@@ -274,6 +274,161 @@ own text; `selftest --deep` already computes both) before the owner decides its 
   the per-switch table and the testing-methodology note (a pre-existing confound in using the arena with
   `selftest --deep`'s own single-run reference, unrelated to P1/P2/P3, found while measuring this): `docs/optimization-roadmap.md` section 4.
 
+### P1/P2/P3 revisited: why K = 8 of 256 degrades more than the papers suggest, and corrected formulas (2026-11-28)
+
+Analysis only; nothing here is implemented or measured. It explains the measurements recorded in the P1-P3 updates
+(paper settings: gate-skip alone KL 2.00e-01 / 9 flips in 16; lambda = 0.5 alone 1.06e-01 / 3; K = 6 alone
+1.56e-01 / 5; all three 4.67e-01 / 8) and proposes formulas whose knob means the same thing at any K and N
+(N = experts per layer).
+
+**What the papers actually ran (checked in the full text today).** HOBBIT: Mixtral-8x7B and Phi-MoE, both K = 2;
+T1 = 0.6 / T2 = 0.9 were chosen by profiling the score distribution of Mixtral only, with no sweep and no word on other
+K [paper]. Cache-Prior (2412.00099): *not* only top-2. Mixtral (2 of 8), Phi-3.5-MoE (2 of 16), Qwen1.5-MoE
+(4 of 60, plus shared experts) and DeepSeek-V2-Lite (6 of 64, plus shared experts). D is the per-layer running mean of
+max(z) - min(z). The paper gives no rule linking lambda to K or N, and notes lambda = 0.8 already over-reuses cached
+experts [paper]. The earlier statement in this document that it was measured only on top-1/top-2 models is wrong for
+P2. SliceMoE: DeepSeek-V2-Lite and Qwen1.5-MoE, with a "single-head" threshold whose value is not stated [paper].
+None of the three ran N = 256.
+
+#### P1: the cumulative score is a statement about the *removed tail mass*, and K = 8 has many more tails
+
+Let the normalized top-K weights be w_(1) >= ... >= w_(K), sum 1, and s_i = sum_{j<i} w_(j). HOBBIT's rule skips
+rank i when s_i > T2. Because s_i is increasing, the skipped set is always a suffix {i0, ..., K}, and its mass is
+
+    delta = sum_{i>=i0} w_(i) = 1 - s_{i0} < 1 - T2.
+
+So the mass bound per (token, layer) is the same at any K: at most 0.1 for T2 = 0.9. The difference is in **how often**
+the bound is reached and **how many experts** fall under T1:
+
+- K = 2: the only candidate is rank 2, skipped iff w_(2) < 0.1, i.e. iff the router is nearly top-1 already. HOBBIT
+  measured that on 3% of misses. Low precision applies iff w_(2) < 0.4: one expert, with at most 0.4 of the mass.
+- K = 8: rank 8 (and often 7) is in the skipped suffix whenever the last one or two weights sum to < 0.1. For a
+  top-8 renormalized softmax that is the *common* case, not the exception. If the weights were near-uniform
+  (w ~ 1/8), the bottom expert alone is 0.125 and nothing is skipped. But the Qwen router is peaked: a typical profile
+  such as (0.30, 0.20, 0.14, 0.10, 0.08, 0.07, 0.06, 0.05) already gives s_8 = 0.95 > 0.9, so rank 8 is skipped on
+  every such token, and s_4..s_8 = 0.64..0.95 > 0.6 puts five of the eight experts in the low-precision class. The
+  arena's 204 skips in 16 tokens agree with this: skips are routine, not rare.
+
+The output error is what drives KL, not the mass bound itself. With renormalization, skipping suffix S changes the
+expert-mixture output y = sum w_i y_i by
+
+    dy = (delta / (1 - delta)) * (ybar_kept - ybar_S),   ybar_A = weighted mean of y_i over A.
+
+To second order, KL(p || p') ~ (1/2) dlogits^T F dlogits (F = Fisher of the next-token distribution). If the
+per-layer perturbations are roughly independent, they add:
+
+    KL ~ c * sum_l E[delta_l^2 * ||ybar_kept - ybar_S||^2]                                  (1)
+
+So what transfers between models is a **per-layer error budget times the event rate**, not a threshold on s. Under
+K = 2, E[delta^2] is about 0.03 * (<0.1)^2, because 97% of the events are empty. Under K = 8 it is about
+p_skip * (0.05..0.1)^2 with p_skip near 1, and it is summed over 40 layers. That is one to two orders of magnitude more
+in (1), which matches the measured jump. The low-precision class adds a second term,
+sum_{i in low} w_i^2 eps_q^2 ||y_i||^2 (eps_q = relative error of the Q2_K copy). At K = 2 it has one term with
+w <= 0.4. At K = 8 it has up to five terms, each small, but they come with every miss.
+
+**Corrected rule (candidate A, budgeted mass).** Replace the two absolute thresholds with a target KL and the
+calibration constant of (1):
+
+    skip the suffix S only while  delta_S <= delta_max,   delta_max = sqrt(KL_target / (c * L * p_miss))
+
+(L = MoE layers, p_miss = fraction of (token, layer) pairs where the tail is non-resident). c is measured once from
+data this project already has. P3's static cut is exactly a skip of the suffix {7, 8} on every token, so
+c = KL(K=6) / sum_l E[delta_l^2 ||.||^2], with delta_l = w_(7) + w_(8) logged per layer. With KL_target = 1e-3 (the
+project's "safe" line), and since the K = 6 run had delta around 0.1 on every layer for KL 0.156, (1) gives
+delta_max ~ 0.1 * sqrt(1e-3 / 0.156) / sqrt(p_miss) ~ 0.008 / sqrt(p_miss) [derived, not measured]. That is
+T2_eff = 1 - delta_max ~ 0.99 at p_miss = 0.5, far from 0.9. The same budget sets the low-precision cut: put rank i
+in the Q2_K class only while sum_{low} w_i^2 <= (KL_target / (c_q L p_miss)), with c_q calibrated by forcing every
+expert to the cold copy once.
+
+**Corrected rule (candidate B, rank-fraction preserving, no calibration).** If the goal is to degrade the same
+*fraction of ranks* that HOBBIT degraded instead of the same fraction of mass, compare each weight with the token's
+effective number of experts, K_eff = exp(H(w)) (H = entropy of the normalized top-K weights):
+
+    skip i (if not resident) iff  w_(i) * K_eff < tau2;    low precision iff  w_(i) * K_eff < tau1.
+
+w * K_eff is an expert's weight relative to a uniform share, so it is scale-free in K. Mapping HOBBIT's Mixtral
+operating point: the skip boundary w_(2) = 0.1 has K_eff(0.9, 0.1) = 1.38, so tau2 = 0.14; the low-precision
+boundary w_(2) = 0.4 has K_eff(0.6, 0.4) = 1.96, so tau1 = 0.78. On the K = 8 example profile above,
+K_eff = 6.6: rank 8 (0.05 * 6.6 = 0.33) is *kept*, and only experts below 0.021 would be skipped. This is a much
+stricter rule than T2 = 0.9 by construction. It is per-expert, not cumulative, so several small experts cannot
+reach the skip class only because the experts above them are large.
+
+Of the two, A is the one with a guarantee (it bounds the quantity that (1) says matters). B is the faithful
+translation of the papers' intent. Both reduce to HOBBIT at K = 2 up to the calibration.
+
+#### P2: D grows with N, while the gap at the selection boundary shrinks with N
+
+The bias lambda * D * m moves a resident expert up by a fixed number of logit units. Whether that changes a
+decision depends on how many ranks that distance spans *at the boundary between rank K and rank K+1*, not on the
+range. Model the N logits of a layer as roughly normal with scale sigma (an approximation; the shape enters only
+through the ratio below):
+
+- D = E[range of N] ~ 2 sigma sqrt(2 ln N): about 2.8 sigma for N = 8, 5.6 sigma for N = 256.
+- the spacing between consecutive order statistics at quantile p = K/N is g ~ sigma / (N phi(Phi^-1(1 - p))):
+  for Mixtral (K = 2, N = 8; p = 0.25) g ~ 0.39 sigma. For Qwen3.6 (K = 8, N = 256; p = 0.031) g ~ 0.055 sigma.
+
+So the bias in units of boundary ranks is
+
+    r = lambda * D / g:   Mixtral 0.5 * 2.8 / 0.39 ~ 3.6 ranks;   Qwen3.6 0.5 * 5.6 / 0.055 ~ 50 ranks.   (2)
+
+At lambda = 0.5 on this model, any resident expert ranked up to about 50 places below the cut can enter the top-8.
+That is a routing replacement, not a tie-break. It explains why the hit rate jumped from 80.5% to 97.7% while KL went
+to 1e-1. The same lambda is about 14x stronger here than on Mixtral. The intermediate models of the paper sit
+between the two (Qwen1.5 4/60: p = 0.067, g ~ 0.12 sigma, D ~ 4.1 sigma, r ~ 17 at lambda = 0.5). This matches
+its finding that the quality cost depends strongly on the model.
+
+**Corrected formula.** Measure the bias in boundary gaps, not in logit range:
+
+    z' = z + lambda * G * m,   G = running mean (per layer) of  (z_(K) - z_(K+kappa)) / kappa
+
+G is the mean logit drop per rank just below the cut. lambda then reads directly as "how many ranks below the cut a
+resident expert may jump" (lambda = 1 means one rank, a true near-tie break). It is independent of N and K by
+construction. To keep the papers' operating point, lambda_new ~ r: lambda_new ~ 3.6 reproduces Mixtral at
+lambda = 0.5. The equivalent conversion of the old knob for this model is lambda_old ~ lambda * (g / D) ~ 0.01 * lambda
+[derived]. The paper's own safe range was "near ties". On Qwen3.6, an independent measurement exists: Prefetch-Steered
+Routing (2610.34721, Table 8, Qwen3.6-35B-A3B FP8, 64 of 256 resident) reports Cache-Prior at lambda = 0.2 with a KL
+of 0.051 from exact routing and a significant MMLU loss (-1.27 after correction) [paper]. The authors chose 0.2
+as "the largest lambda without a significant loss on a generative task" on OLMoE. That is consistent with (2): even
+lambda = 0.2 spans about 20 ranks here. Expect the safe value with the old formula to be around 0.01-0.03, not 0.1-0.2.
+The same paper's own method (PSR: the router may pick only from a deterministic logical cache filled with the next
+layer's predicted experts, at most 1-2 per token) had 0.56x Cache-Prior's KL at equal latency on this model [paper].
+
+Optional, as in the paper: always keep the top-J by z (J = 2 was their choice for top-4/top-6 models). With K = 8,
+J = 4 protects the half of the mixture that holds most of the mass (s_5 ~ 0.74 on the example profile).
+
+#### P3: what "Don't Skip the Baseline" says about K = 8 (full text read today)
+
+The paper runs static top-k reduction against NAEE, DiEP, MoDES and Ada-K on Qwen3-30B-A3B and Gemma4-26B-A4B
+(text) and Qwen3-VL-30B-A3B (multimodal). For the two text models, the per-k results are given **only as figures**
+(Figures 2, 3 and 8). There is no per-k table and no perplexity. What the text states [paper]:
+
+- Reducing k from 8 to 6 "provides a measurable inference speed-up with only a minor quality loss". The paper's
+  recommendation is k_text = 6. Going lower is "heavily model-dependent".
+- Qwen3: GSM8K "collapses sharply once K_eff falls below a model-dependent threshold (~2 for Qwen3)". Gemma4: no
+  strategy keeps reasonable performance below 3 active experts, and some fail at 4.
+- Numbers given for K = 8 -> 6 (Qwen3-VL-30B-A3B, same text tower family): GSM8K 68.8% vs 71.5% full (-2.7 points,
+  -3.8% relative). k_text = 6 with k_vision = 1 on MVBench: 69.95 vs 71.40.
+- Dynamic methods beat the interpolated static baseline by at most ~2.6 points (NAEE, Ada-K). DiEP and MoDES mostly lose
+  to it. MoDES's measured K_eff can differ from its calibrated value by more than 50%.
+- Speed (Qwen3-30B-A3B, vLLM, A100): K_eff 8 -> 1 raises batch-1 output from 111 to 135 tokens/s (1.22x).
+
+What this means for the measurement here: K = 6 costing a few accuracy points on benchmark *accuracy* is fully
+compatible with KL 0.156 and 5 flips in 16 *next-token* comparisons. Benchmark accuracy only checks the final answer
+and absorbs most per-token changes. The KL test checks every token. So the K = 6 result is not a sign of a bug: it is the
+expected per-token cost of a cut that the paper calls "minor" at the task level. Under the project's 1e-3 KL criterion,
+no static cut from 8 is expected to pass. The paper gives no evidence for K = 7 specifically. By (1), its cost is
+roughly a quarter of K = 6's (delta about halves, and the cost goes with delta^2), i.e. KL ~ 4e-2 [derived from the
+measured K = 6 point; not measured].
+
+#### Summary for whoever tests next
+
+1. P1: do not sweep T1/T2. Implement candidate B (w * K_eff against tau1 = 0.78, tau2 = 0.14) or candidate A with c
+   calibrated from the K = 6 run. Either one is stricter than 0.8/0.95 by construction.
+2. P2: change D to the boundary gap G and read lambda as ranks (start at lambda = 0.5-1). With the old formula, try
+   0.01-0.03, not 0.1-0.2.
+3. P3: K = 7 is the only static setting with a chance near the line. The paper offers no evidence that a static cut
+   passes a per-token KL criterion.
+
 ### P4. Two-stage output head with a certified shortlist (exact top-k without the full product)
 
 - **Solves.** The largest single dense product of a token: 248,320 x 2,048, about 0.5 G weights, about 0.15 of a CPU
@@ -744,7 +899,9 @@ Read for this document (abstract page or HTML full text, 2026-11-28):
 - HOBBIT: A Mixed Precision Expert Offloading System for Fast MoE Inference. arXiv:2411.01433. https://arxiv.org/abs/2411.01433
 - SliceMoE (bit-sliced expert caching under miss-rate constraints). arXiv:2512.12990. https://arxiv.org/abs/2512.12990
 - MoBiLE: Efficient Mixture-of-Experts Inference on Consumer GPU with Mixture of Big Little Experts. arXiv:2510.12357. https://arxiv.org/abs/2510.12357
-- Don't Skip the Baseline: A Controlled Comparison of Dynamic Expert Skipping in MoEs. arXiv:2610.28369 (abstract only). https://arxiv.org/abs/2610.28369
+- Don't Skip the Baseline: A Controlled Comparison of Dynamic Expert Skipping in MoEs. arXiv:2610.28369 (abstract 2026-11-28; HTML full text read 2026-11-28 for the P1-P3 revisit). https://arxiv.org/abs/2610.28369
+- Prefetch-Steered Routing: Deterministic Cache-Aware Expert Selection for Offloaded MoE Decoding. arXiv:2610.34721 (PDF full text, 2026-11-28). https://arxiv.org/abs/2610.34721
+- HOBBIT, Cache-Prior and SliceMoE re-read in HTML full text on 2026-11-28 for the models, K and threshold definitions.
 - PreScope / LayerScope: predictive cross-layer scheduling for MoE inference. arXiv:2509.23638 (abstract only). https://arxiv.org/abs/2509.23638
 - FlexEE: Self-Speculative and KV-Compatible Early Exiting for Offloading-Aware LLM Inference. arXiv:2609.17008 (abstract only). https://arxiv.org/abs/2609.17008
 - CECAR: Cache & Expert Co-Aware Routing. NeurIPS 2026 poster (search summary only). https://neurips.cc/virtual/2026/poster/152287
