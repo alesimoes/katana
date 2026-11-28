@@ -35,6 +35,21 @@ Motor de inferência de modelos de linguagem escrito do zero em C. `src/katana.c
   e GLM-4.7-Flash. Testes, medidas, treino, provas e `selftest` sao feitos nos tres. O Qwen3.8-Flash-Next esta em
   construcao. Os modelos de 2024 e 2025 (qwen2.5, OLMoE, Qwen3-30B etc.) foram apagados de `models/` por decisão
   do dono (2026-11-20).
+- Regua de qualidade para tecnicas com perda (decisao do dono, 2026-11-28): o criterio para ligar por padrao uma
+  tecnica que muda a saida (skip/precisao por peso do gate, roteamento consciente do cache, corte de K, etc.) e
+  concordancia em nivel de tarefa (o padrao da literatura, ex. GSM8K/MMLU), nao KL por token. Isso substitui o
+  precedente anterior (~1e-3 KL, 0-1 trocas de argmax em 16-24 tokens) como regua de decisao de default.
+- Exceção ao "minimo 24 GB" so no celular (decisao do dono, 2026-11-28): Granite 4.0 H Tiny (4,3 GB) pode ser
+  perfil so-celular, mesmo abaixo do minimo de 24 GB, porque e o unico MoE que cabe inteiro na RAM livre do
+  Galaxy A56 hoje. A regra de minimo 24 GB continua valendo em todo o resto (notebook e catalogo geral).
+- GLM-4.7-Flash como MoE padrao no celular (decisao do dono, 2026-11-28): enquanto o I/O do celular nao melhorar,
+  o celular usa GLM-4.7-Flash (64 especialistas, top-4) em vez de Qwen3.6 (256 especialistas) como MoE padrao -
+  menos especialistas totais da uma taxa de acerto de cache muito maior com a mesma RAM livre. Qwen3.6 continua
+  o modelo de referencia em todo o resto.
+- SmallThinker-21B-A3B (decisao do dono, 2026-11-28): baixar e avaliar como candidato pro celular, apesar de ser
+  de julho de 2025 (a regra geral apaga modelos de 2025) - excecao justificada por ser o unico modelo achado
+  desenhado especificamente para esse problema (MoE pequeno pra RAM limitada). Exige implementar uma arquitetura
+  nova no motor.
 
 ## Prática
 
