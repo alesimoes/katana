@@ -812,3 +812,62 @@ Same method and tolerance as every other architecture's GPU work this session (g
   GPU path for this architecture at all). Not attempted this session (see above).
 - **The 40-layer reference-engine divergence above**: not fully explained; worth finishing if a GPU-free,
   bit-exact cross-check matters more than it does today.
+
+## All four phone-testing models run on the device with a fresh binary (2026-11-28)
+
+Following the owner's 2026-11-28 widening of the working/testing set (Qwen3.6-35B-A3B, Gemma4 26B-A4B and
+GLM-4.7-Flash, plus Gemma4 E2B on the owner's separate request from the phone — the dense model that already
+showed the best fit for this hardware), a new binary was cross-compiled and all four models were run on the
+Galaxy A56 (Xclipse 540, `RQCY903EZ7F`) to confirm they actually work on the device, not just compile. No
+measurement was taken as a result (project rule); tok/s numbers below are only what `katana run`/`chat` print
+on their own, never presented as a benchmark.
+
+**Binary**: same NDK r27c, `aarch64-linux-android30` cross-compile as before (`android-ndk-r27c`'s
+`toolchains/llvm/prebuilt/linux-x86_64/bin/aarch64-linux-android30-clang`), same single-compilation-unit recipe
+as `build.sh` (`-O2 -ffast-math -I . -I src -I vk/include src/katana.c -lm -ldl`; Vulkan needs no link flag,
+`vk/kvk.h` `dlopen`s `libvulkan.so`/`libvulkan.so.1` at runtime). No new flags were needed: `__ARM_NEON` is
+predefined on aarch64 without an explicit `-march`. Compiled clean (0 errors, same pre-existing warning set as
+a Linux build) at commit `771e017` (current `HEAD`); the previous on-device binary was 6 commits behind
+(`6d165c9`). Pushed to `/data/local/tmp/katana-new2` (the existing `/data/local/tmp/katana-new` from the
+previous session, at `6d165c9`, was left as is).
+
+**Models pushed** (the two not yet on the device; sizes verified byte-for-byte against the source files with
+`adb shell ls -la` after the push): `gemma4-26b-a4b.gguf` (16,947,541,728 bytes) and `glm-4.7-flash.gguf`
+(18,312,339,808 bytes). `model.gguf` (Qwen3.6-35B-A3B) and `gemma4e2b.gguf` (Gemma4 E2B) were already on the
+device from earlier sessions and reused as is.
+
+**Results** (`katana selftest <model>` and the project's 3 standard questions — C Fibonacci, 2024 US election +
+current Pope, internet/real-time-knowledge awareness — via `katana chat`, greedy-ish `temp 0.3`):
+
+| Model | `selftest` | 3 questions | Backend used |
+|---|---|---|---|
+| Qwen3.6-35B-A3B (`model.gguf`) | OK (products, GPU batch, GPU token-by-token, CPU, all against the exact CPU reference) | all 3 coherent (on-topic reasoning trace in English, correctly understood each question; truncated by the small token budget before the final answer, no garbling) | default (Vulkan hybrid, DeltaNet on CPU) |
+| Gemma4 E2B (`gemma4e2b.gguf`) | OK (products, GPU batch, GPU token-by-token, CPU) | all 3 coherent, in Portuguese and English as asked, reaching full answers (e.g. "Donald Trump" / outdated-Pope caveat) | default (Vulkan hybrid) |
+| GLM-4.7-Flash (`glm-4.7-flash.gguf`, `deepseek2`/MLA, 64 experts/4 active) | OK, `KATANA_CPU=1` (products only; GPU not tried, see below) | all 3 coherent with `KATANA_CPU=1` (correct: "Donald Trump ganhou..."-style answer on the election question) | CPU only, by choice (see bug below) |
+| Gemma4 26B-A4B (`gemma4-26b-a4b.gguf`, 128 experts/8 active) | OK with `KATANA_CPU=1`; **crashes the whole device with the default GPU backend** (see bug below) | all 3 coherent and correct with `KATANA_CPU=1` (e.g. "Donald Trump ganhou as eleicoes presidenciais americanas de 2024. O atual Papa e Francisco.", a real C Fibonacci function generated token by token) | CPU only (forced by the bug below) |
+
+**Bug found, not fixed (flagged for the owner, per instructions)**: running `gemma4-26b-a4b.gguf` with the
+default Vulkan GPU backend on this phone **reboots the entire device**, not just the `katana` process — `adb`
+disconnects, and `uptime` on the device reads "up 0 min" afterwards. Reproduced twice, identically: once from
+`katana selftest` and once from a 10-token `katana run`. Both times the crash happens immediately after the
+GPU setup line is printed (`GPU: Vulkan Samsung Xclipse 540 (6.3 GB) - gemma4: camadas na CPU, 206 produtos
+densos na GPU (2570 MB usados)`), before a single product check or token is produced — so the crash is in GPU
+setup/upload itself, not in the forward pass. `KATANA_CPU=1` (GPU fully disabled) runs this same model cleanly,
+both `selftest` and `chat`, with correct, coherent output. The same Vulkan tiled-fp16 path (2026-11-28's
+`COOP=0`/no-coopmat build) already works without issue, on this same device, for Gemma4 E2B (also `gemma4`
+architecture, dense, same binary) and for Qwen3.6 (`qwen35moe`, different GPU code path). The GPU setup line's
+VRAM figure for 26B-A4B (2570 MB) is close to but not identical to E2B's (2402 MB) for a similar "206 produtos
+densos" dense-product count; the most likely difference is the MoE expert-slot cache upload (128 experts/layer
+for 26B-A4B vs. no experts at all for the dense E2B), which had never been exercised for `gemma4` on this
+device before this session (26B-A4B was never pushed to the phone until now). Out of caution, GLM-4.7-Flash
+(also a large MoE, `deepseek2`, never tried with GPU on this device either) was tested `KATANA_CPU=1`-only
+rather than risk a second device reboot; its GPU path on this phone remains untested. Not investigated further
+this session, per the owner's instruction to document rather than fix non-trivial bugs found while testing.
+
+**Device state after all pushes**: `/data/local/tmp` holds `model.gguf` (22.1 GB), `glm-4.7-flash.gguf`
+(18.3 GB), `gemma4-26b-a4b.gguf` (16.9 GB), `granite.gguf` (4.3 GB), `olmoe.gguf` (4.2 GB) and `gemma4e2b.gguf`
+(2.8 GB), plus the `.exb`/`.ktn.*` side files from earlier sessions. `df -h /data` on the device: 99 GB free of
+223 GB (56% used), down from 132 GB free before this session's two pushes (~35 GB of models added, consistent
+with the two file sizes above). The device survived two reboots (both triggered by the Gemma4 26B-A4B GPU bug
+above) and was stable throughout the rest of the session (32+ minutes of continuous CPU-only inference across
+the other three models with no further incident).
