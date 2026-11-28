@@ -31,9 +31,10 @@ Motor de inferência de modelos de linguagem escrito do zero em C. `src/katana.c
 - Sem testes nem medidas nesta fase (decisão do dono, 2026-11-22): a regra antiga de só comparar velocidade com medidas
   alternadas foi retirada. O foco é melhorar o motor. Compilar continua obrigatório; ao relatar, dizer o que foi feito e
   que nada foi medido, sem apresentar estimativa como resultado.
-- Modelo de trabalho: Qwen3.6-35B-A3B, e so ele (decisao do dono, 2026-11-22). Testes, medidas, treino, provas e
-  `selftest` sao feitos nele; nada e testado no Gemma 4, nem regressao. O Qwen3.8-Flash-Next esta em construcao.
-  Os modelos de 2024 e 2025 (qwen2.5, OLMoE, Qwen3-30B etc.) foram apagados de `models/` por decisão do dono (2026-11-20).
+- Modelos de trabalho (decisao do dono, 2026-11-28, amplia a regra de 2026-11-22): Qwen3.6-35B-A3B, Gemma 4 26B-A4B
+  e GLM-4.7-Flash. Testes, medidas, treino, provas e `selftest` sao feitos nos tres. O Qwen3.8-Flash-Next esta em
+  construcao. Os modelos de 2024 e 2025 (qwen2.5, OLMoE, Qwen3-30B etc.) foram apagados de `models/` por decisão
+  do dono (2026-11-20).
 
 ## Prática
 
