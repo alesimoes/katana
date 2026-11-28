@@ -1367,6 +1367,18 @@ static int moe_gate_skip = -1;
 static float moe_gate_t1 = -1.0f, moe_gate_t2 = -1.0f;
 static uint8_t *moe_tier;
 
+/* P10 (pesquisa, docs/research-hardware-algorithms.md: "Confidence-gated half-K token with fallback"):
+   moe_k_force e escrito de fora (lookup.c, halfk_forward) so durante a passada de K/2 - tem prioridade
+   sobre KATANA_MOE_KL/KATANA_MOE_K (que sao um controle estatico separado, do P3, e continuam sem pular
+   busca nenhuma). Ao contrario do corte estatico, aqui os K-Keff especialistas de menor peso tambem
+   entram em moe_tier como MOE_TIER_SKIP (igual o pulo do P1, mas incondicional: nao depende de
+   residencia), para que et_wrap (expert_tier.c) nunca peca a busca deles de verdade - e isso que torna
+   a passada de K/2 mais barata, nao so o peso zerado. Volta a 0 (nenhum corte) logo depois da passada;
+   quando 0, moe_tier das posicoes atuais e sempre resetado para FULL antes de qualquer corte, para
+   nunca sobrar um SKIP de uma passada de K/2 anterior contaminando a passada de fallback (K completo)
+   do mesmo token. */
+static int moe_k_force;
+
 static void moe_route(Model *m, const Layer *L, int l) {
     const Config *c = &m->cfg;
     const int E = c->n_expert, K = c->n_used;
@@ -1381,7 +1393,7 @@ static void moe_route(Model *m, const Layer *L, int l) {
     if (moe_gate_skip < 0) { const char *s = getenv("KATANA_GATE_SKIP"); moe_gate_skip = s && atoi(s) != 0; }
     if (moe_gate_t1 < 0.0f) { const char *s = getenv("KATANA_GATE_T1"); moe_gate_t1 = s ? (float)atof(s) : 0.6f; }
     if (moe_gate_t2 < 0.0f) { const char *s = getenv("KATANA_GATE_T2"); moe_gate_t2 = s ? (float)atof(s) : 0.9f; }
-    if (moe_gate_skip && !moe_tier) moe_tier = xalloc((size_t)c->n_layers * E, 1);
+    if ((moe_gate_skip || moe_k_force > 0) && !moe_tier) moe_tier = xalloc((size_t)c->n_layers * E, 1);
     float *pr = moe.lg, *ch = moe.ch;
     if (moe_lg_ext) memcpy(pr, moe_lg_ext, (size_t)E * sizeof(float));
     else matvec(pr, &L->router, m->xb, E, c->dim);
@@ -1406,9 +1418,15 @@ static void moe_route(Model *m, const Layer *L, int l) {
     if (c->moe_norm) for (int k = 0; k < K; k++) moe.w[k] /= (wsum > eps ? wsum : eps);
     if (c->exp_scale != 1.0f) for (int k = 0; k < K; k++) moe.w[k] *= c->exp_scale;
     if (L->exp_w) for (int k = 0; k < K; k++) moe.w[k] *= L->exp_w[moe.sel[k]];     /* gemma4: escala de cada especialista */
-    int keff = K;                                       /* P3: corta para Keff (por camada, senao o global) */
-    if (moe_k_layer[l] > 0) keff = moe_k_layer[l] < K ? moe_k_layer[l] : K;
+    int keff = K;                                /* P3/P10: corta para Keff (forca do P10 > camada > global) */
+    int keff_force = 0;
+    if (moe_k_force > 0) { keff = moe_k_force < K ? moe_k_force : K; keff_force = 1; }
+    else if (moe_k_layer[l] > 0) keff = moe_k_layer[l] < K ? moe_k_layer[l] : K;
     else if (moe_k_global > 0) keff = moe_k_global < K ? moe_k_global : K;
+    /* reseta para FULL antes de qualquer corte: sem isto, um MOE_TIER_SKIP gravado pela passada de K/2
+       do P10 sobraria para a passada de fallback (K completo) do mesmo token, que tem de ser identica
+       a uma chamada direta sem P10 nenhum */
+    if (moe_tier) for (int k = 0; k < K; k++) moe_tier[(size_t)l * E + moe.sel[k]] = (uint8_t)MOE_TIER_FULL;
     if (keff < K) {
         int order[MOE_KMAX];
         for (int k = 0; k < K; k++) order[k] = k;
@@ -1418,6 +1436,9 @@ static void moe_route(Model *m, const Layer *L, int l) {
         for (int i = keff; i < K; i++) moe.w[order[i]] = 0.0f;
         for (int k = 0; k < K; k++) after += moe.w[k];
         if (after > eps && after < before) { const float scale = before / after; for (int k = 0; k < K; k++) moe.w[k] *= scale; }
+        /* P10: o corte por forca tambem pula a busca de verdade (igual o P1), nao so zera o peso -
+           e isto que poupa a leitura, nao apenas o peso zerado que o P3 simples ja fazia */
+        if (keff_force && moe_tier) for (int i = keff; i < K; i++) moe_tier[(size_t)l * E + moe.sel[order[i]]] = (uint8_t)MOE_TIER_SKIP;
     }
     if (moe_gate_skip) {                                 /* P1: precisao/pulo por importancia, so quem nao esta residente */
         int order[MOE_KMAX], no = 0;
@@ -1838,8 +1859,29 @@ static void loader_request(int l, int e, int E) {
 
 /* Memoria de assunto entre sessoes: o calor de cada especialista e gravado ao sair e, na
    partida seguinte, os mais quentes de cada camada sao pedidos a thread carregadora antes
-   mesmo do primeiro token. */
-static void heat_path(char *out, size_t n) { snprintf(out, n, "%s.heat", shards.dir); }
+   mesmo do primeiro token.
+
+   P5(a) (docs/research-hardware-algorithms.md): perfis de calor por dominio. KATANA_HEAT_DOMAIN=<nome>
+   troca o arquivo de calor usado (gravado e lido) por um especifico daquele dominio
+   ("<modelo>.ktn.heat.<nome>" em vez de "<modelo>.ktn.heat"); sem a variavel, o comportamento e o de
+   sempre (um unico arquivo, sem dominio). Cada dominio acumula seu proprio historico de uso entre
+   sessoes, entao "codigo C" e "prosa em portugues" (por exemplo) aquecem conjuntos diferentes de
+   especialistas em vez de brigar por um unico vetor.
+
+   Quem decide qual dominio usar e a camada UIOE (pre-LLM, src/uioe/classify.c): o pedido ja chega
+   classificado em um dominio (k->domain[0]; g_uioe_domname em src/uioe/types.c tem os nomes -
+   "code", "files", "data", "legal", "finance", "research", "memory", "system", "chat") antes do
+   modelo rodar. A integracao que falta (nao feita
+   aqui: exigiria tocar em src/app/main.c, fora do escopo desta mudanca - outro agente o edita agora)
+   e: na abertura da sessao/carga do modelo, depois de uioe_classify, dar
+   setenv("KATANA_HEAT_DOMAIN", g_uioe_domname[k->domain[0]], 1) antes de heat_load/heat_apply
+   rodarem. Sem isso, o motor so tem o mecanismo (varios vetores salvos, selecionaveis por esta
+   variavel); a escolha automatica do rotulo fica pendente. */
+static void heat_path(char *out, size_t n) {
+    const char *dom = getenv("KATANA_HEAT_DOMAIN");
+    if (dom && *dom) snprintf(out, n, "%s.heat.%s", shards.dir, dom);
+    else snprintf(out, n, "%s.heat", shards.dir);
+}
 static void heat_save(const Model *m) {
     char fn[1100];
     const int32_t hdr[2] = { m->cfg.n_layers, m->cfg.n_expert };

@@ -238,6 +238,7 @@ static int gen_console(Model *m, float *lg, int *pos, int max_tokens, float temp
     }
     lk_finish(m);       /* rascunho pendente: o estado volta ao ultimo token aceito */
     lk_report();
+    halfk_report();
     gr_off();
     con_token_end();
     if (thinking) fprintf(stdout, "%s", CE(C_RESET));
