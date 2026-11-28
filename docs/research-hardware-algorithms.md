@@ -1,8 +1,10 @@
 # Research: data movement across the hardware and algorithms that activate only what matters
 
-Written on 2026-11-28. Research and proposals only: **nothing in this document was implemented**, with one
-exception tagged **[measured]** below (P8, point (d): a standalone kernel benchmark on the real phone, not
-wired into the engine). Every other number is tagged as one of:
+Written on 2026-11-28. Research and proposals: most of this document is unimplemented. Exceptions tagged
+**[measured]** below: P8, point (d) (a standalone kernel benchmark on the real phone, not wired into the engine), and
+P1+P2+P3, implemented behind switches (all off by default) the same day, with a correctness check (KL and top-1
+agreement of the next-token distribution against the unmodified engine, `katana selftest --deep`) in each of their
+own sections and the full writeup in `docs/optimization-roadmap.md` section 4. Every other number is tagged as one of:
 
 - **[katana]** measured earlier in this project (source: `knowledge.md`, `optimization-roadmap.md`, `handoff.md`);
 - **[paper]** reported by the cited paper, on its own hardware and baselines (not comparable across papers);
@@ -164,6 +166,29 @@ own text; `selftest --deep` already computes both) before the owner decides its 
   records. Open point: whether to renormalize the remaining gate weights after a skip (decide by the KL check).
 - **Changes output.** Yes, only on tokens with a miss.
 - **Priority: 1.**
+- **Update [measured] (2026-11-28): implemented behind `KATANA_GATE_SKIP` (default off), `KATANA_GATE_T1`/`_T2`
+  (default 0.6/0.9), in `moe_route` (`src/engine/vk_dense.c`) plus the arena side (`et_bx_pick`/`et_wrap` in
+  `src/engine/expert_tier.c`). The open point above is resolved: renormalize (scale the survivors back up to the
+  mixture's mass before the skip) rather than let the sum drop, for the same reason `moe_norm` renormalizes in the
+  first place — a systematic shrink would bias every skipped token's residual update low, which is a worse and less
+  defensible failure mode than a renormalized mixture over fewer experts. Skip is realized for real: a skipped,
+  non-resident expert is never queued for a fetch in `et_wrap` (confirmed by a new counter, `KATANA_GATE_SKIP:
+  N especialistas pulados` in `expert_tier.c`'s report); it reuses another already-fetched expert's Mats as a
+  placeholder (weight already zero, so the result is discarded, and nothing uninitialized is ever read). Cold is
+  realized by overriding the arena's existing heat-based hi/cold choice for that one fetch; both only apply to calls
+  with one token (`n_x == 1`, i.e. decode, not batched prefill, where the same fetch would otherwise have to serve
+  several tokens' conflicting decisions). Resident experts are untouched by construction (the arena's hit path never
+  consults `et_bx_pick`). **Correctness check** (`katana selftest --deep`, CPU-only, `KATANA_EXPERT_RAM=2`, 16 tokens
+  of the project's own text, comparing against a reference saved by a separate process with every switch at default):
+  gate-skip alone (T1/T2 default) gave KL 2.00e-01 mean / 5.33e-01 max, 9 of 16 top-1 choices flipped (6 by more than
+  the margin `selftest --deep` treats as a tie), and the arena's own counter showed 204 experts actually skipped
+  (never fetched) over the run — the mechanism is real and its effect is large, not negligible. Combined with P2+P3
+  (section 6's order): see P3's update for the joint table. **Decision: stays off by default** — this is far past the
+  `katana selftest --deep` precedent for "too risky" (`KATANA_MOE_ROWS8`, roadmap 3.3, stayed off at KL ~1e-3 and 1
+  flip in 16; this is two orders of magnitude worse at the thresholds tried). Milder thresholds were not swept; see
+  `docs/optimization-roadmap.md` section 4 for the full writeup and a second, degenerate run (gate-skip alone with no
+  resident experts at all) that confirms the mechanism's sensitivity to T1/T2 directly (0 effect at 0.6/0.9, KL 7.96e-01
+  and 10/16 flips at 0.3/0.5, same tokens).
 
 ### P2. Cache-aware routing: let residency break near-ties in the router
 
@@ -190,6 +215,18 @@ own text; `selftest --deep` already computes both) before the owner decides its 
 - **Interaction with P1.** They compose: P2 lowers how often a miss happens, P1 lowers what a miss costs. Tune P2 first;
   it changes which experts are missed.
 - **Priority: 1.**
+- **Update [measured] (2026-11-28): implemented behind `KATANA_MOE_CACHE_LAMBDA` (float, default 0 = off), in
+  `moe_route` (`src/engine/vk_dense.c`). m is read straight from whichever residency source is active and
+  authoritative for that layer/expert at the time of the call — the VRAM heat cache (`gx.slot`) when the GPU path is
+  up, else the RAM arena (`et.where`, via a hook `expert_tier.c` registers) when `KATANA_EXPERT_RAM` is on, else 1
+  for everyone (no tier, no bias, lambda is a true no-op) — never D's own layer-local range as a stand-in for "no
+  information". D is an EMA of the per-layer range of the *selection* score (post gate-bias, pre top-K), decay 0.95.
+  mixing weights are untouched (come from the unmodified softmax/sigmoid probabilities, as specified). **Correctness
+  check**, same method as P1 (CPU-only, `KATANA_EXPERT_RAM=2`, 16 tokens, separate-process reference): lambda = 0.5
+  alone gave KL 1.06e-01 mean / 3.35e-01 max, 3 of 16 top-1 flips (1 past the tie margin) — and, as intended, raised
+  the arena's hit rate for that run from 80.5% (off) to 97.7%, confirming the bias does pull routing toward resident
+  experts, at a real and non-negligible quality cost at lambda = 0.5. **Decision: stays off by default** (lambda = 0),
+  same reasoning as P1 — not swept for a milder lambda that might be safe; see `docs/optimization-roadmap.md` section 4.
 
 ### P3. Static reduction of K, per layer, as the baseline every dynamic rule must beat
 
@@ -210,6 +247,27 @@ own text; `selftest --deep` already computes both) before the owner decides its 
 - **Effort.** Small.
 - **Changes output.** Yes.
 - **Priority: 2** (do it together with P1, as its control).
+- **Update [measured] (2026-11-28): implemented behind `KATANA_MOE_K` (global) and `KATANA_MOE_KL` (per layer,
+  `"layer:k,layer:k,..."`, overrides the global), in `moe_route` (`src/engine/vk_dense.c`). Realized as a weight mask
+  over the unchanged top-K selection (the K - Keff lowest-weight experts get weight 0, survivors renormalized back
+  to the mixture's pre-cut mass) rather than a smaller top-K in the selection loop itself, so `sel[]` always keeps K
+  distinct experts (no duplicate-selection or weight-sum invariants broken) and nothing downstream of `moe_route` had
+  to change. This is the control's one real limitation as implemented: the masked experts are still fetched and
+  computed, so **this does not yet save any bytes or time** — it only establishes, as intended, how much the model's
+  output degrades from using fewer than 8 experts, as a number to compare P1/P2 against. Wiring an actual skip of the
+  K - Keff experts' reads (same technique P1 uses for its own skip) is follow-up work, not done here. **Correctness
+  check**, same method as P1/P2: K = 6 alone (CPU-only, `KATANA_EXPERT_RAM=2`, 16 tokens) gave KL 1.56e-01 mean /
+  6.77e-01 max, 5 of 16 top-1 flips (3 past the tie margin) — the single biggest individual contributor of the three
+  in this sample, confirming the paper's point that the static baseline is "hard to beat", though here that cuts the
+  other way: P1 and P2 both have to do *at least* this well to be worth their extra complexity, and at the settings
+  tried neither clearly beats it (P1 alone: 9 flips; P2 alone: 3 flips; see their own sections). **Decision: stays
+  off by default** (`KATANA_MOE_K` unset), same reasoning as P1/P2. All three together (K = 6, lambda = 0.5,
+  `KATANA_GATE_SKIP=1` at T1/T2 default): KL 4.67e-01 mean / 1.46e+00 max, 8 of 16 flips (7 past the tie margin) —
+  worse than any single one alone, and P1's own skip counter dropped from 204 (alone) to 1 (combined): P2's bias
+  already pulls resident experts into the surviving ranks and P3's cut removes two more before P1 even runs, so with
+  all three on P1 has almost nothing left to do, yet the combination is still the worst case measured. Full writeup,
+  the per-switch table and the testing-methodology note (a pre-existing confound in using the arena with
+  `selftest --deep`'s own single-run reference, unrelated to P1/P2/P3, found while measuring this): `docs/optimization-roadmap.md` section 4.
 
 ### P4. Two-stage output head with a certified shortlist (exact top-k without the full product)
 
@@ -497,7 +555,8 @@ cache (P2) and making the *precision/skip* decision depend on the gate weight (P
 
 1. **P3 + P1 + P2 together, behind switches**, with one quality check (KL and top-1 agreement against the unmodified
    engine on the project's text, as a function of the share of expert uses that were degraded, skipped or rerouted).
-   P3 is the control; P2 is tuned before P1.
+   P3 is the control; P2 is tuned before P1. **Done (2026-11-28): all three implemented and checked, all stay off by
+   default — see their own `[measured]` updates above and `docs/optimization-roadmap.md` section 4.**
 2. **P7** (huge pages on the notebook; page-class check on the phone) and **P5** (domain heat from the UIOE label,
    prefill-informed warm-up): no change of output, small.
 3. **P4** (certified two-stage head): first compute the spectrum of the head and the shortlist size on recorded hidden

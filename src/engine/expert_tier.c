@@ -119,6 +119,7 @@ static struct {
     float *co; float *conn; int *prev;
     /* estatisticas */
     uint64_t hit, miss, bypass, pf_issued, pf_useful, pf_late, pf_wasted, calls;
+    uint64_t gskip;             /* KATANA_GATE_SKIP: especialistas pulados por importancia do portao (P1), nunca pedidos */
     double bytes, t_stall, t_read; uint64_t reads;
     double t_pred;
     EtBx *bx;                   /* indice do pacote; NULL = le as tres regioes do GGUF */
@@ -315,9 +316,18 @@ static void et_slot_take(int s, int l, int e, int demand) {
 /* decide, para a chave de um especialista do pacote, se le a copia fria ou a hi, e onde cada uma esta no arquivo;
    et_force_cold/et_force_hot forcam a escolha nos testes (katana bundle check ... cold). Mesma conta usada pelo
    pedido avulso (et_fill) e pelo agrupador de vizinhos (et_fill_grouped), para nunca divergir entre os dois. */
+static int et_tier_ok;     /* moe_tier liga e esta chamada e de um token so (n_x == 1); setado no topo de et_wrap */
 static void et_bx_pick(int key, int *cold_out, size_t *pos_out, size_t *len_out, const uint32_t **rel_out) {
     const EtBx *b = &et.bx[key];
-    const int cold = b->cpos && (et_force_cold || (!et_force_hot && et.ghot[key] * (double)(et.L * et.E) < et.gsum));
+    int cold;
+    /* P1 (docs/research-hardware-algorithms.md, KATANA_GATE_SKIP): moe_tier (vk_dense.c) marcou este
+       especialista FULL ou COLD para o token que esta rodando agora; so vale com um token por chamada
+       (et_tier_ok), porque em lote (prefill) a mesma vaga serve varios tokens com pesos diferentes e a
+       marca so descreve o ultimo moe_route. Sem a marca (desligado, lote, ou especialista que o token atual
+       nao escolheu), cai na escolha por calor de sempre. SKIP nunca chega aqui: et_wrap filtra antes de pedir. */
+    if (et_tier_ok && moe_tier[key] == MOE_TIER_COLD && b->cpos) cold = 1;
+    else if (et_tier_ok && moe_tier[key] == MOE_TIER_FULL) cold = 0;
+    else cold = b->cpos && (et_force_cold || (!et_force_hot && et.ghot[key] * (double)(et.L * et.E) < et.gsum));
     *cold_out = cold;
     *pos_out = (size_t)(cold ? b->cpos : b->pos);
     *len_out = cold ? b->crec : b->rec;
@@ -420,6 +430,7 @@ static int et_wrap(Model *m, const Layer *L, const int *ex, const int *xi, int n
     if (!eg) { cap = 4096; eg = xalloc(cap, sizeof(Mat)); eu = xalloc(cap, sizeof(Mat)); ed = xalloc(cap, sizeof(Mat)); ex2 = xalloc(cap, 4); uniq = xalloc(cap, 4); map = xalloc(E, 4); }
     if (n > cap) return 0;
     et.calls++;
+    et_tier_ok = moe_tier && n_x == 1;     /* P1: so com um token por chamada (ver et_bx_pick) */
     int nu = 0;
     for (int e = 0; e < E; e++) map[e] = -1;
     for (int j = 0; j < n; j++) { if (map[ex[j]] < 0) { map[ex[j]] = nu; uniq[nu++] = ex[j]; } ex2[j] = map[ex[j]]; }
@@ -448,6 +459,11 @@ static int et_wrap(Model *m, const Layer *L, const int *ex, const int *xi, int n
             if (p->state == 1) { if (p->pf) et.pf_late++; }
             else et.hit++;
             if (p->pf) { et.pf_useful++; p->pf = 0; }
+        /* P1 (KATANA_GATE_SKIP): moe_tier marcou este especialista como pulado para o token de agora - so
+           vale com n_x==1 (um token por chamada; moe_tier e por token, o lote em prefill mistura tokens
+           diferentes e a marca so descreve o ultimo). Nunca pedido: fica slot[u] < 0, sem entrar em need. */
+        } else if (et_tier_ok && moe_tier[l * E + uniq[u]] == MOE_TIER_SKIP) {
+            et.gskip++;
         } else need[nneed++] = u;
     }
     int ok = 1;
@@ -465,16 +481,19 @@ static int et_wrap(Model *m, const Layer *L, const int *ex, const int *xi, int n
     }
     const double t0 = now_sec();
     int waited = 0;
-    for (int u = 0; u < nu; u++) while (et.sl[slot[u]].state != 2) { waited = 1; pthread_cond_wait(&et.cv_done, &et.mu); }
+    for (int u = 0; u < nu; u++) if (slot[u] >= 0) while (et.sl[slot[u]].state != 2) { waited = 1; pthread_cond_wait(&et.cv_done, &et.mu); }
     if (waited) et.t_stall += now_sec() - t0;
     et.clock++;
-    for (int u = 0; u < nu; u++) {
+    for (int u = 0; u < nu; u++) if (slot[u] >= 0) {
         EtSlot *p = &et.sl[slot[u]];
         p->stamp = et.clock; p->heat += et.grow;
     }
     pthread_mutex_unlock(&et.mu);
     const Config *cfg = &m->cfg;
+    int first_valid = -1;
     for (int u = 0; u < nu; u++) {                          /* Mats que apontam para a arena, com o mesmo alinhamento do arquivo */
+        if (slot[u] < 0) continue;                          /* P1: pulado (nunca buscado) - segunda volta, mais abaixo */
+        if (first_valid < 0) first_valid = u;
         eg[u] = L->eg[uniq[u]]; eu[u] = L->eu[uniq[u]]; ed[u] = L->ed[uniq[u]];
         eg[u].q = et_slot_data(slot[u], 0); eu[u].q = et_slot_data(slot[u], 1); ed[u].q = et_slot_data(slot[u], 2);
         if (et.sl[slot[u]].cold) {                          /* vaga com a copia fria: tipo e passo de linha trocados */
@@ -482,6 +501,12 @@ static int et_wrap(Model *m, const Layer *L, const int *ex, const int *xi, int n
             eg[u].stride = eu[u].stride = (size_t)qbytes(et.cold_type, (size_t)cfg->dim);
             ed[u].stride = (size_t)qbytes(et.cold_type, (size_t)cfg->hidden);
         }
+    }
+    for (int u = 0; u < nu; u++) if (slot[u] < 0) {         /* P1: reusa os dados de outro especialista deste lote - o peso
+                                                                deste ja saiu zero de moe_route, o resultado nao importa,
+                                                                e assim nunca le o que nao foi buscado */
+        if (first_valid >= 0) { eg[u] = eg[first_valid]; eu[u] = eu[first_valid]; ed[u] = ed[first_valid]; }
+        else { eg[u] = L->eg[uniq[u]]; eu[u] = L->eu[uniq[u]]; ed[u] = L->ed[uniq[u]]; }   /* nenhum outro disponivel: mapeado, sem pulo real */
     }
     free(slot); free(need);
     Layer tmp = *L; tmp.eg = eg; tmp.eu = eu; tmp.ed = ed;
@@ -524,6 +549,10 @@ static void et_prefetch(Model *m, int lt, const int *pred, int np) {
     }
     pthread_mutex_unlock(&et.mu);
 }
+/* P2 (docs/research-hardware-algorithms.md, KATANA_MOE_CACHE_LAMBDA): residencia da arena de RAM para o
+   vies do roteador (moe_resident em vk_dense.c); registrada em moe_cache_hook so quando a arena liga. */
+static int et_resident(int l, int e) { return et.where[l * et.E + e] >= 0; }
+
 /* no fim de moe_route da camada l: prever a l + d */
 static void et_route(Model *m, const Layer *L, int l) {
     const Config *c = &m->cfg;
@@ -584,6 +613,8 @@ static void et_report(void) {
     }
     if (et.greads) fprintf(stderr, "[expert_tier] leituras agrupadas: %llu preads atenderam %llu especialistas vizinhos (%.2f por pread)\n",
             (unsigned long long)et.greads, (unsigned long long)et.gmembers, (double)et.gmembers / et.greads);
+    if (moe_tier) fprintf(stderr, "[expert_tier] KATANA_GATE_SKIP: %llu especialistas pulados por importancia do portao (P1), nunca pedidos\n",
+            (unsigned long long)et.gskip);
 }
 
 /* liga a arena depois do modelo carregado (chamado no fim de load_model); sem KATANA_EXPERT_RAM nao faz nada */
@@ -647,6 +678,7 @@ static void et_init(Model *m, const char *path, const uint8_t *base) {
     for (int i = 0; i < et.nthr; i++) { pthread_t t; pthread_create(&t, NULL, et_worker, NULL); pthread_detach(t); }
     prefetch_on = 0;
     et_hook_route = et_route;
+    moe_cache_hook = et_resident;
     et_on = 1;
     atexit(et_report);
     fprintf(stderr, "[expert_tier] ligado: %d vagas de %.2f MB = %.2f GB; despejo %s%s, previsao %s (%d por camada, %d camada(s) a frente), %d threads, %s, %s\n",

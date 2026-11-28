@@ -284,6 +284,83 @@ single-thread read speed) and the effect on the 11-14 ms/token of cold experts a
 with the compute pool for memory bandwidth only if a job is still running when the cold products start (it is cancelled
 first). Disabled when the RAM arena (`KATANA_EXPERT_RAM`) is on. Linux only.
 
+**Cache-aware routing, static K, gate-weight precision/skip (P2+P3+P1, `docs/research-hardware-algorithms.md`):
+implemented 2026-11-28, behind switches, all OFF by default (change the output when on).** The three proposals from
+the research document's suggested order, in `src/engine/vk_dense.c` (`moe_route`) and `src/engine/expert_tier.c`
+(the arena side of P1):
+
+- **P3, `KATANA_MOE_K` (global) / `KATANA_MOE_KL` (per layer, `"layer:k,layer:k,..."`, overrides the global).**
+  Static cut of the K experts a token uses. Realized as a weight mask: the K - Keff lowest-weight of the K selected
+  experts get weight 0, the survivors are renormalized back to the mixture's pre-cut mass (dividing instead of
+  leaving the sum low would bias every cut token's residual update systematically down). `sel[]` keeps all K
+  distinct experts regardless — only `w[]` changes — so nothing downstream of `moe_route` needed to change, at the
+  cost of not yet saving any bytes or compute for the masked experts (follow-up work, not done here; this phase is
+  about the quality question, not speed, per the owner's current rule).
+- **P2, `KATANA_MOE_CACHE_LAMBDA` (float, default 0).** Before the top-K, adds `lambda * D` to the selection score of
+  every expert the engine currently considers resident, where D is an EMA (decay 0.95) of that layer's selection-score
+  range. "Resident" is read from whichever residency source is actually authoritative right now: the VRAM heat cache
+  (`gx.slot`) when the GPU path is up, else the RAM arena (`et.where`, via a hook `expert_tier.c` registers into
+  `moe_route`) when `KATANA_EXPERT_RAM` is on, else everyone counts as resident (no tier anywhere -> no bias -> exact
+  no-op, never a bias applied blind). The mixing weights always come from the unbiased probabilities.
+- **P1, `KATANA_GATE_SKIP` (default off), `KATANA_GATE_T1`/`KATANA_GATE_T2` (default 0.6/0.9).** Among the experts a
+  token selected (post P2, post P3), rank 1 (highest weight) and any resident expert always run at full precision.
+  For the rest, s_i = the sum of the (already-normalized, post-P3) weights of the experts ranked strictly better;
+  s_i <= T1 stays full precision; T1 < s_i <= T2 uses the arena's Q2_K cold copy if the expert is not resident and
+  the pacote has one; s_i > T2 skips the expert outright (weight 0) if not resident. **Renormalization after a skip:
+  chosen to rescale survivors back up to the pre-skip mass**, same reasoning as P3 — this is the "decide and document"
+  point the research doc left open. **Skip is real, not just a zeroed weight**: in `et_wrap`, a skipped-and-missing
+  expert is never queued for a fetch at all (a new `et.gskip` counter, printed as `KATANA_GATE_SKIP: N especialistas
+  pulados` in `expert_tier.c`'s report, confirms this on a real run); the Mat triple it would have used is pointed at
+  another already-fetched expert's data from the same call instead of left dangling, so the matmul that still
+  computes its (discarded, zero-weighted) output never reads anything unfetched. **Cold is real too**: `et_bx_pick`'s
+  existing heat-based hi/cold choice is overridden for that one fetch. Both only engage for `n_x == 1` (one token per
+  arena call, i.e. decode) — in a batched prefill call the same fetch would have to serve several tokens' possibly
+  conflicting tier decisions, since `moe_tier` only ever holds the latest `moe_route` call's choice per
+  (layer, expert); P1 silently falls back to the arena's normal heat-based choice for batched calls instead of
+  guessing.
+
+**Testing-methodology finding, not a bug in the above (found while measuring it).** `katana selftest --deep`'s own
+single-run comparison (build a reference with one forward pass over N tokens, then re-run the same N tokens through
+another path and diff) is unreliable once `KATANA_EXPERT_RAM` is on, with every new switch at its *default*: the
+reference-building pass and the comparison pass both go through the same stateful arena, which keeps learning heat
+and residency as it goes, so the *second* pass over the same tokens starts warm where the first one started cold and
+can legitimately fetch a different expert's hi/cold copy at the same (token, layer) — before any code in this change
+runs. Measured: `katana selftest --deep --tokens 16` with `KATANA_EXPERT_RAM=2` and nothing from this change turned
+on still reports "CPU inteira, 1 a 1 FALHOU" (KL 9.72e-02, 367 router choices different from its own reference).
+Worked around for the numbers below by never using that single-run comparison with the arena on: a reference is
+saved (`--save-ref`) by one process with every switch at default, and a *separate* process loads it (`--ref`) with
+the switches under test, each doing exactly one forward pass over the 16 tokens, so there is no second warm pass to
+diverge from the first. This is a pre-existing gap in `selftest --deep` + `KATANA_EXPERT_RAM`, unrelated to P1/P2/P3;
+it was not fixed here (out of scope) but is worth a `selftest --deep` flag to reset or freeze the arena between
+passes if the owner wants that combination tested again.
+
+**Correctness check (`katana selftest --deep`, CPU-only (`KATANA_CPU=1`), `KATANA_EXPERT_RAM=2`, 16 tokens of the
+project's own text, `--only int1,int16`, each row its own process against a separately-saved off reference):**
+
+| switch(es) on | KL médio (1 a 1) | KL max | trocas de argmax (de 16) | especialistas pulados (P1) |
+|---|---|---|---|---|
+| K = 6 só (P3) | 1.56e-01 | 6.77e-01 | 5 (3 acima da margem de empate) | n/a |
+| lambda = 0.5 só (P2) | 1.06e-01 | 3.35e-01 | 3 (1 acima da margem) | n/a |
+| gate-skip só, T1/T2 = 0.6/0.9 (P1) | 2.00e-01 | 5.33e-01 | 9 (6 acima da margem) | 204 |
+| as três juntas (K=6, lambda=0.5, gate-skip) | 4.67e-01 | 1.46e+00 | 8 (7 acima da margem) | 1 |
+
+A second, degenerate run (no `KATANA_EXPERT_RAM`, GPU path up but with its VRAM cache empty of anything actually
+preloaded — confirmed by `moe_resident` consistently answering "not resident" for everyone) shows the gate-skip
+mechanism is working, not silently inert: 0 effect at the default T1/T2 (0.6/0.9, consistent with this router's
+weight distribution rarely accumulating 0.9 of its mass by the last non-top rank when every candidate is
+"not resident"), but KL 7.96e-01 and 10 of 16 flips at T1/T2 = 0.3/0.5 on the same 16 tokens. P2 (lambda alone) on
+that same degenerate run was an exact no-op (bit-identical to off), as the design intends when nothing is resident.
+Also notable: with all three on, P1's own skip counter drops from 204 (alone) to 1 — P2 already pulls resident
+experts into the surviving ranks and P3 removes two more candidates before P1 even runs, so composing them leaves
+P1 little to do, yet the combined KL is still the worst of the four rows.
+
+**Decision: all three stay off by default** (`KATANA_MOE_K` unset, `KATANA_MOE_CACHE_LAMBDA=0`,
+`KATANA_GATE_SKIP=0`) — every row above is one to two orders of magnitude past the project's own precedent for "too
+risky to ship on" (`KATANA_MOE_ROWS8`, section 3.3: KL ~1e-3, 1 flip in 16, already rejected). None of K = 6, lambda
+= 0.5 or T1/T2 = 0.6/0.9 was swept for a milder setting that might turn out safe (e.g. K = 7, a smaller lambda, or
+stricter thresholds); that is open for whoever revisits this. The implementation and the switches stay in the
+engine either way, off, for anyone who wants to explore that space without writing the plumbing again.
+
 ## 5. Loading and startup
 
 | Technique | What it does | Effort |
