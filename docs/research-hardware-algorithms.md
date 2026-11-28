@@ -301,6 +301,7 @@ own text; `selftest --deep` already computes both) before the owner decides its 
 - **Effort.** Medium.
 - **Changes output.** No for greedy and top-k sampling (the kept logits are the exact ones).
 - **Priority: 2.**
+- **Update [measured] (2026-11-28, implemented and run on the real model; `src/engine/headshort.c`, `src/app/svdhead.c`, `docs/optimization-roadmap.md` section 7.2 has the full write-up).** Built end to end (offline Jacobi eigensolver and factorization, `katana svdhead`; run-time bound in `cpu_head`; validation tool `katana svdheadtest`) and run on Qwen3.6-35B-A3B Q4_K_M (vocab 248,320, dim 2,048). **Correctness confirmed exactly:** 64 synthetic positions, 0 of the top-64 logits (the engine's whole sampling ceiling, `TOP_K` in `base.c`) differ from the unmodified full product — both paths call the identical row kernel (`dot_row`) for every row that gets an exact logit, so this is bit identity, not approximate agreement. **The open question this document flagged — the shortlist size — came out large: every one of the 64 tested positions fell back to the full product (0 of 248,320 rows excluded) at r = 256.** Root cause, measured directly from the saved factorization (independent of any input h): the preview captures only 32.45% of each row's `||B_i||^2` energy at r = 256 of 2,048 (top 5 eigenvalues of W^T W: 2.1e4, 701.9, 434, 313.8, 303.8 — a sharp drop after the first direction, then a spectrum flat enough that a 12.5%-wide preview is nowhere near sufficient). So, on this model's actual output head, the technique is correct but currently provides no pruning; `KATANA_HEAD_SHORTLIST` stays off by default for a substantive reason now (not just "unconfirmed"), and turning it on only adds the preview's cost on top of the full product it always falls back to.
 
 ### P5. Domain heat profiles chosen before the first token, and prefill-informed warm-up
 
@@ -466,6 +467,24 @@ own text; `selftest --deep` already computes both) before the owner decides its 
   DeltaNet state; the per-position checkpoint of `lookup.c` can be reused). On the notebook the net is small. On the
   phone, where misses dominate, it is larger, but P1 gets most of the same saving without a second pass.
 - **Effort.** Medium. **Changes output.** Yes. **Priority: 4**, after P1-P3 show what is left.
+- **Update [measured] (2026-11-28): implemented behind `KATANA_MOE_HALFK_FALLBACK` (default off) and
+  `KATANA_MOE_HALFK_THRESH` (default 0.7, this paper's own number); `src/engine/lookup.c` (`halfk_forward`),
+  `src/engine/vk_dense.c` (`moe_k_force`); full write-up in `docs/optimization-roadmap.md` section 4. The
+  DeltaNet-state restore reuses the Vulkan graph's existing whole-state copy (`lk_state`) or a plain `memcpy` of
+  `m->ssm` on the CPU, not a new checkpoint mechanism. **Fallback exactness confirmed bit-for-bit**: forcing
+  100% fallback (threshold 1.01) reproduces the switch-off run to the same float noise floor (KL 1.38e-08 both
+  ways), and per-position tracing confirms every position before the first acceptance sits on that same floor.
+  **Fallback rate at this paper's own threshold (0.7) measured far above its reported 11-21%: 67-94% across two
+  short project texts and a 0.5-1.0 threshold sweep** — this project's K/2 (4 of 8) is a much deeper cut than
+  the top-2-style models the paper evaluates. Accepted-token KL against the K-complete reference (at a
+  not-yet-drifted position) ranged 1.9e-04 (p = 1.000) to 8.5e-02 (p = 0.75), past this project's safe-KL
+  precedent for most non-near-certain acceptances. Acceptance also has a cost P1/P2/P3 do not: the state
+  genuinely changes, so later fallback tokens (which do reproduce K completo exactly given their own drifted
+  input) can no longer match an untouched reference — observed as a real argmax flip several tokens after an
+  acceptance, in every one of four threshold sweeps tried. **Decision: stays off by default**, same reasoning
+  as P1/P2/P3. The "fallback pass prefetches the discarded pass's router choices" idea above is not implemented
+  (follow-up work); the skip is real only for `KATANA_EXPERT_RAM`'s CPU arena (confirmed: 717 experts actually
+  skipped, never fetched, in one measured run), same scope limit as P1.
 
 ### P11. One nested expert format instead of two copies; low-rank shared-basis experts
 

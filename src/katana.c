@@ -13,6 +13,7 @@
 #include "engine/cpu_lowbit.c"         /* produtos inteiros dos tipos de poucos bits (IQ2/IQ3/IQ4, Q2_0): AVX2 e AVX-512 */
 #include "engine/shards.c"             /* SHA-256 e shards (pesos ja no layout da GPU) */
 #include "engine/vk_dense.c"           /* Vulkan: grafo denso e prompt em lote */
+#include "engine/headshort.c"          /* P4: cabeca de saida com lista certificada (katana svdhead, KATANA_HEAD_SHORTLIST) */
 #include "engine/vk_moe.c"             /* Vulkan: MoE, cache de especialistas, MLA */
 #include "engine/qwen35.c"             /* qwen35/qwen35moe: DeltaNet, atencao com portao, grafo Vulkan */
 #include "engine/vk_gemma4.c"          /* gemma4 em Vulkan (hibrido) */
@@ -221,6 +222,7 @@ static const char KATANA_CHANGES[] = "";
 #include "app/toktest.c"              /* katana toktest <gguf>: auditoria do tokenizador (dourados, ida e volta, conferencias) */
 #include "app/main.c"                  /* toktest, subcomandos e main */
 #include "app/convert.c"               /* katana convert: checkpoint do Hugging Face (safetensors) -> GGUF */
+#include "app/svdhead.c"                /* katana svdhead/svdheadtest: cabeca de saida com lista certificada (P4) */
 #include "render/sdconvert.c"           /* katana render convert: pesos do Stable Diffusion 1.5 -> GGUF (docs/render.md) */
 #include "render/sdgguf.c"              /* render: leitor de GGUF (tensores por nome, sem copiar) */
 #include "render/sdops.c"               /* render: convolucao, norma por grupos, SiLU, ampliacao (CPU, NHWC) */

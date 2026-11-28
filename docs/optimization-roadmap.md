@@ -361,6 +361,94 @@ risky to ship on" (`KATANA_MOE_ROWS8`, section 3.3: KL ~1e-3, 1 flip in 16, alre
 stricter thresholds); that is open for whoever revisits this. The implementation and the switches stay in the
 engine either way, off, for anyone who wants to explore that space without writing the plumbing again.
 
+**Confidence-gated half-K token with fallback (P10, `docs/research-hardware-algorithms.md`): implemented
+2026-11-28, behind switches, both OFF by default (changes the output when on).** `KATANA_MOE_HALFK_FALLBACK`
+(default off) and `KATANA_MOE_HALFK_THRESH` (default 0.7, MoBiLE's own number). In `src/engine/lookup.c`
+(`halfk_forward`, the single-token replacement for `forward()` that `lk_plain`/`lk_forward` now call) and
+`src/engine/vk_dense.c` (`moe_route`, a new `moe_k_force` that overrides `KATANA_MOE_KL`/`KATANA_MOE_K` for the
+one call): run the token with K/2 experts (the bottom half of the already-chosen top-K, by weight — same
+selection as P3's static cut, not a different top-K); if the top softmax probability of the resulting logits is
+below the threshold, restore the DeltaNet recurrent state and rerun the same token at full K. Unlike P3's plain
+static cut, the K/2 pass also marks the cut experts `MOE_TIER_SKIP` in `moe_tier` (the same mechanism P1 uses,
+but unconditional on residency, since this is a deliberate cut, not an opportunistic one) — `et_wrap`
+(`expert_tier.c`, read-only for this change) then never queues a real fetch for them, so the K/2 pass actually
+reads fewer bytes on a miss, not just a zeroed weight. Before any cut, `moe_route` now resets `moe_tier` for the
+current token's selected experts to `FULL`: without this, a `SKIP` written by the discarded K/2 pass would still
+be sitting in `moe_tier` for the *fallback* pass at the same position, since nothing else about a plain
+(`keff == K`) call rewrites it — the fallback has to be indistinguishable from a call that never ran K/2 at all.
+State restore reuses what already existed instead of adding a second checkpoint mechanism: the Vulkan graph's
+whole-state copy (`lk_state`, already used by the speculative-decode rollback) when the graph is actually driving
+this token (`vkg.on && !gpu.force_cpu && vkq.on && !vkq.cpuatt`, the same condition `lk_backend` uses for its
+batched path), otherwise a plain `memcpy` of `m->ssm` (the CPU DeltaNet state is already one contiguous array of
+exactly `lk.ck_n`'s size; there is no "per-position" array to reuse here because only one position is ever undone
+at a time, unlike `lk.ck`/`lk_ck_back`'s multi-position rollback for a discarded speculative draft). Applicability
+is the same architecture test `lk_backend` already uses for its batched path (DeltaNet + MoE, no MLA/qwen4exp/
+gemma4/vision) — the only family this engine tests or trains on, Qwen3.6-35B-A3B. A new `katana selftest --deep`
+case, `halfk` (in `src/app/deeptest.c`, a new `dt_lk` flag routes that one case's token-by-token loop through
+`lk_forward` instead of calling `forward()` directly, since only `lk_forward`/`lk_plain` go through
+`halfk_forward` — everywhere else in `selftest --deep`, including the reference pass, is untouched). Two new
+env vars for manual inspection while measuring this, not needed for normal use: `KATANA_MOE_HALFK_TRACE` (one
+line per token: position, top probability, accept/fallback) and `katana selftest --deep`'s own
+`KATANA_DEEP_POS` (one line per compared position: KL and argmax-flip contributed by that position alone,
+instead of only the row's aggregate).
+
+**Correctness check, per-step exactness of the fallback.** Same testing-methodology gap as P1/P2/P3 applies here
+too (single-run `selftest --deep` comparisons are unreliable once anything stateful is warming up across the
+comparison pass) plus a new one specific to P10: accepting a K/2 token changes the DeltaNet state and the
+context from that point on, so *every* token after the first acceptance legitimately diverges from a reference
+that never ran K/2 at all — that is not a bug, it is the same thing that happens after any accepted speculative
+token. To isolate "does the fallback pass reproduce an untouched K-complete call" from "what does accepting a
+K/2 token cost", the fallback was tested at the extremes of the threshold, CPU-only (`KATANA_CPU=1`), against a
+reference saved by a separate process with `KATANA_MOE_HALFK_FALLBACK` unset:
+
+| `KATANA_MOE_HALFK_THRESH` | fallback rate | KL médio (1 a 1) | KL max | trocas de argmax |
+|---|---|---|---|---|
+| unset (switch off) | n/a | 1.38e-08 | 3.35e-08 | 0 (de 16) |
+| 1.01 (nunca aceita K/2, 100% fallback) | 16/16 | 1.38e-08 | 3.35e-08 | 0 (de 16) |
+
+The two rows are the same run to float noise (both numbers identical to three significant figures) — forcing
+every token through K/2-then-discard-then-K-completo is numerically indistinguishable from never having run
+P10 at all, which is exactly the guarantee the fallback has to provide. Per-position tracing
+(`KATANA_MOE_HALFK_TRACE`+`KATANA_DEEP_POS`) over a run with the default threshold (0.7, one accepted token at
+position 7 among 16, every other position falling back) confirms this holds position by position, not just in
+aggregate: every position before the first acceptance has KL around 1e-8 (the same quantization-only noise
+floor as every other CPU path in this project), and only the accepted position itself (p = 1.000, KL = 2.27e-04)
+and positions after it depart from that floor — the expected cascade of having genuinely changed the state once,
+not a sign that some *other* fallback silently failed to reproduce K completo.
+
+**Fallback rate and accepted-token quality at MoBiLE's threshold (0.7).** Measured on two short texts from the
+project itself (CPU-only, `KATANA_EXPERT_RAM=2`, `KATANA_CPU=1`): 15 of 16 tokens (93.8%) of the default deep-test
+text, and 19 of 24 (79.2%) of `CONTRIBUTING.md`, needed the fallback — far above the 11-21% MoBiLE reports for its
+own model/K; this project's K/2 (4 of 8) is a much deeper cut than MoBiLE's (which evaluates top-2-style models),
+so a larger fraction of tokens land below 0.7 confidence. Individual accepted tokens, read off
+`KATANA_MOE_HALFK_TRACE`, ranged from KL 1.9e-04 (p = 1.000, effectively certain) to KL 8.5e-02 (p = 0.75, still
+above the 0.7 threshold) against the K-complete reference at that same, not-yet-drifted position — one to two
+orders of magnitude past this project's own "too risky" precedent (`KATANA_MOE_ROWS8`, section 3.3: KL ~1e-3, at
+most 1 flip in 16) for most of the accepted tokens, only the near-certain ones (p close to 1.0) staying inside
+it. Acceptance also has a cost P1/P2/P3 do not: once one token is accepted, the state has genuinely changed, and
+later *fallback* tokens (which do reproduce K completo exactly, given their own now-drifted input) can no longer
+match the untouched reference trajectory — observed directly as a real argmax flip at a later position across
+four independent threshold sweeps (0.5 through 0.8) on `CONTRIBUTING.md`, each time at a position that itself
+ran at full K. With the RAM arena on (`KATANA_EXPERT_RAM=2`), the skip is real and not just a zeroed weight: on
+the same 24-token `CONTRIBUTING.md` run (threshold 0.5, no `KATANA_GATE_SKIP`), `expert_tier.c`'s exit report
+counted 717 experts skipped (never fetched) that its own text attributes to P1 — in this run that count is
+entirely P10's, since gate-skip was off; `et_wrap` does not distinguish which switch requested the skip.
+
+**Decision: both switches stay off by default** (`KATANA_MOE_HALFK_FALLBACK=0`, `KATANA_MOE_HALFK_THRESH=0.7` as
+the value to use if the owner turns it on). Fallback-exactness is solid and was not the concern; the concern is
+the same one P1/P2/P3 were shelved for — accepted-token KL at the paper's own recommended threshold is past the
+project's established bar for most non-near-certain acceptances, and here it comes with an extra, irreversible
+cost (state drift propagating into later argmax flips) that P1/P2/P3 do not have, since those degrade each token
+independently. A much higher threshold (close to 1.0) would likely stay inside the safe band, trading most of the
+savings away in the process (measured fallback at 0.7 is already 79-94%, i.e. most tokens pay for both passes);
+that sweep was not done here. The ceiling estimate in the research document (expert reads are about a third of a
+token's bytes, so halving them saves about 1/6 before fallbacks) assumed MoBiLE's 11-21% fallback rate; the
+measured 67-94% range at thresholds 0.5-1.0 on this model means the realistic ceiling here, at a threshold safe
+enough to ship, is much smaller than that estimate — most of the token's cost ends up paid twice. The discarded
+K/2 pass's router choices are not used for prefetch on the fallback pass (the idea the research document
+suggested as the mechanism's main remaining upside); that is unimplemented follow-up work, same status as P3's
+own "does not yet save bytes" gap.
+
 ## 5. Loading and startup
 
 | Technique | What it does | Effort |
@@ -520,6 +608,18 @@ unchanged lines, identifiers). Off by default.
   hybrid mode, which crashes with `malloc(): corrupted top size` also on the base commit, unrelated to this work);
   Qwen3.6 itself; temperature > 0 statistics; the agent loop end to end; prefix cache on disk after a turn that used
   the draft (should be safe because the state is restored before the turn ends).
+
+### 7.2 Certified shortlist for the output head (P4, `src/engine/headshort.c`, `src/app/svdhead.c`, implemented and measured on the real model 2026-11-28)
+
+Implements `docs/research-hardware-algorithms.md` P4 end to end: offline factoring of the output head (W: 248,320 x 2,048) into V (eigenvectors of the 2,048 x 2,048 Gram matrix W^T W, from a from-scratch cyclic Jacobi eigensolver, no external dependency) and B = W V, plus the per-row tail norm; a certified Cauchy-Schwarz bound at run time that proves most rows out of the top-k before computing their logit.
+
+- **Offline tool:** `katana svdhead <model.gguf> [r]` (default r = 256) writes `<model.gguf>.ktn.head` next to the model (not tracked by git, like everything under `models/`): V as `Vt` (row j = eigenvector j, ready for `h' = Vt * h`), the preview `Bp` (first r columns of B, row-major, vocab x r) and the per-row tail norm `||B_i[r:]||`. On Qwen3.6-35B-A3B Q4_K_M (vocab 248,320, dim 2,048): the Gram matrix (threaded over vocabulary rows, `pool_for`) is the dominant cost — each thread's 2,048 x 2,048 double accumulator (33.6 MB) does not fit any cache level, so the step is memory-bound, not FLOP-bound; Jacobi itself converged in **11 sweeps** (off-diagonal norm squared from 2.18e+08 to 3.05e-19). Output file: 272,050,192 bytes (header + 16 MB `Vt` + ~242.5 MiB `Bp` at r=256 + ~0.95 MiB tail norms).
+- **Run time:** `cpu_head` (`src/engine/forward.c`) tries the shortlist first (`hs_maybe`); when it is off, unavailable, or the model/vocab/dim recorded in the file do not match the loaded model, it falls through to the existing full `matvec` unchanged. `KATANA_HEAD_SHORTLIST=1` turns it on; **default off**, per the task and because of the measurement below. CPU-only: the GPU path (`vk_emit_head`, `qwen35.c`/`vk_dense.c`) runs the whole graph and never calls `cpu_head`, so this only ever applies when the head is computed on the CPU (`KATANA_CPU=1`, or any hybrid/CPU fallback path).
+- **Certified k = `TOP_K` (`src/engine/base.c`, 64):** the engine's own sampler (`sample`, `forward.c`) never looks past the 64 largest logits for greedy/top-k/top-p/min-p, so certifying exactly the true top-64 makes those samplers exact. **Not safe for two other paths that read the full logits array:** the structured-output grammar's full-vocabulary scan when none of the top candidates satisfy the grammar (`forward.c`, JSON tool-call fallback), and anything computing log-probabilities/KL over the whole vocabulary (`selftest --deep`). Both would see the preview value instead of the exact logit for excluded rows. The switch is scoped to plain sampling by design, documented at the top of `headshort.c`.
+- **Validation (`katana svdheadtest <model.gguf> [N]`, new):** runs N synthetic positions (same token scheme as `rawlogits`, sequential `forward()` so DeltaNet/attention state is real) through the normal full product and, on the identical post-norm hidden state (`m->x`, captured right after the call, same vector `cpu_head` feeds to `matvec`), through `hs_compute` directly (bypassing the switch). On Qwen3.6-35B-A3B Q4_K_M, 64 positions: **0 of the top-64 logits differ from the full product** (exact, as the technique promises — both paths call the identical `dot_row` for the rows that get an exact logit, so this is not approximate agreement).
+- **Measured shortlist size (fact, not a speed benchmark): every one of the 64 tested positions fell back to the full product (248,320 of 248,320 rows "survive", i.e. the certified bound excludes zero rows at r = 256).** Root cause confirmed directly from the saved file (independent of any input h): the preview captures only **32.45% of each row's `||B_i||^2` energy at r = 256 of 2,048** (67.55% is in the tail). The head's singular spectrum is not low-rank in a useful sense beyond the very first direction (top 5 eigenvalues of W^T W: 2.1e4, 701.9, 434, 313.8, 303.8, then presumably a long, much flatter tail) — unlike SVD-softmax's reported result on a differently trained head, a quarter of the dimensions here does not hold most of the energy. The research document itself flagged this as the open risk ("its shortlist size on this model is unknown... if the shortlist comes out large, fall back to the full product"); that is exactly what happens, and correctness holds regardless (confirmed above).
+- **Decision:** `KATANA_HEAD_SHORTLIST` stays off by default. The technique is implemented correctly and exactly (safe to turn on for experimentation), but on Qwen3.6's real output head at r = 256 it provides no pruning at all — every token pays for the r-wide preview pass (an extra ~254 MiB read) on top of the full product it always falls back to, so turning it on can only cost more, never less, on this model as measured. A much larger r (approaching dim) might capture more energy, but the preview cost then approaches the full product's own cost, so there is no reason to expect a useful middle ground without first checking the full eigenvalue spectrum (not saved by the current tool, only the top 5 are printed).
+- **Not done:** trying a larger r end to end (the 32.45%-at-r=256 result already shows the spectrum decays too slowly for this to look promising, and the offline Gram+Jacobi step takes a non-trivial amount of wall time on this model, see above); an 8-bit preview (the research document's storage estimate) — the current preview and tail norms are kept in float32 so the certification has no added quantization-error term, simpler to reason about and to validate exactly, at the cost of a bigger file on disk (see above) than the document's 8-bit estimate; a sign that the eigenbasis of W^T W (which only depends on the head's own row statistics) might not be the right basis to align with hidden-state energy — a basis fit to typical hidden states (e.g. via calibration data) was not tried and is outside this task's scope.
 
 ## 8. New architectures and formats
 

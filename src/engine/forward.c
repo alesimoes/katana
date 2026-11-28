@@ -298,11 +298,13 @@ static void logit_softcap(const Model *m, float *lg) {
     for (int i = 0; i < m->cfg.vocab; i++) lg[i] = s * tanhf(lg[i] / s);
 }
 
-/* norma final + projecao para o vocabulario, na CPU */
+/* norma final + projecao para o vocabulario, na CPU. KATANA_HEAD_SHORTLIST=1 troca o produto completo pela
+   lista certificada (P4, engine/headshort.c) quando <modelo>.ktn.head existe; exato para a amostragem
+   (greedy/top-k/top-p/min-p), ver o comentario no topo de headshort.c para o que NAO cobre. */
 static float *cpu_head(Model *m) {
     const Config *c = &m->cfg;
     if (!c->q4e) rmsnorm(m->x, m->x, m->out_norm, c->dim, c->eps);      /* qwen4exp: o mixer final ja normaliza */
-    matvec(m->logits, &m->lm_head, m->x, c->vocab, c->dim);
+    if (!hs_maybe(m, m->x, m->logits)) matvec(m->logits, &m->lm_head, m->x, c->vocab, c->dim);
     logit_softcap(m, m->logits);
     return m->logits;
 }
