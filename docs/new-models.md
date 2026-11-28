@@ -882,3 +882,50 @@ this session, per the owner's instruction to document rather than fix non-trivia
 with the two file sizes above). The device survived two reboots (both triggered by the Gemma4 26B-A4B GPU bug
 above) and was stable throughout the rest of the session (32+ minutes of continuous CPU-only inference across
 the other three models with no further incident).
+
+## SmallThinker-21B-A3B: new architecture, CPU only (2026-11-28)
+
+Owner decision (2026-11-28): evaluate SmallThinker-21B-A3B (PowerInfer) as a phone candidate despite being a July 2025
+model. No measurement was taken as a result (project rule); tok/s figures below are only what `katana chat` prints.
+
+**Confirmed from the sources** (Hugging Face `PowerInfer/SmallThinker-21BA3B-Instruct`, its `config.json` and
+`modular_smallthinker.py`, the GGUF metadata, and the reference engine's graph for this architecture):
+- License: `apache-2.0` in the model card metadata of both the weights repo and the GGUF repo. **Neither repo has a
+  LICENSE file**; the license is only declared in the card metadata.
+- 52 layers, dim 2560, 28 query heads / 4 KV heads (GQA, head 128), no q/k norm, no biases, vocab 151936 (Qwen2
+  tokenizer, ChatML template with default system prompt "You are SmallThinker. You are a helpful assistant."),
+  rope base 1.5e6, NEOX rotation, 16k trained context.
+- MoE in every layer: 64 experts, 6 used, expert width 768, no shared expert, no dense layer. Router: top-6 of the
+  raw logits then softmax over the 6 (identical to softmax over all + renormalize, which `moe_route` already does).
+- **Router input is the raw residual entering the layer, before the attention norm** (the router weights are applied
+  to `inpL`, not to a normalized vector). Expert activation is **ReGLU**: `down(relu(gate(x)) * up(x))`.
+- Attention layout 3:1: layers with `l % 4 == 0` are global and use **no RoPE (NoPE)**; the others use a 4096 sliding
+  window with RoPE. The GGUF only stores `sliding_window = 4096`; the 1-in-4 pattern is fixed by the architecture.
+- GGUF files: the vendor GGUF repo has QAT Q4_0 (12.23 GB), QAT Q4_K_S (12.33 GB) and **QAT Q4_K_M (13.09 GB,
+  downloaded to `models/smallthinker/`)**, plus non-QAT Q3_K..Q8_0 and F16. The "11.5 GB at Q4_0" in the card is
+  close to IQ4_XS (11.70 GB); the Q4_0 is 12.23 GB.
+
+**Implementation** (`src/engine/smallthinker.c`, commit `abf4b3c`): own layer function `st_layers_n` (batch and one
+token through the same code). The pre-attention router did not need a structural change in the shared pipeline: the
+architecture has its own layer loop (like `granite.c`), so the router is computed from the residual first, then
+attention, then the experts with the already computed choice. Tensors load through the generic MoE branch of
+`model.c` (same names as qwen3moe minus q/k norms); `L->swa = l % 4 != 0`. Experts run in the file itself, grouped by
+expert (one read of each matrix per batch), because the shared expert paths (`moe_cpu_multi`, the SSD tier, shards)
+only have SiLU/GELU. **No GPU**: `gpu_setup` is skipped for this architecture, so the unified-memory budget code is
+not touched and there is no GPU risk on the phone. The KV cache is the generic full one (the window is applied in
+the attention loop); with the default 4096 context the window never cuts anything.
+
+**Verification** (`katana selftest`, `KATANA_CPU=1`):
+- Notebook: products OK (worst exact 5.07e-08, integer 2.20e-06); integer CPU, token by token and batched, against
+  exact CPU over 23 tokens: max logit diff 0.0019, KL 7.1e-08, same argmax: OK.
+- Phone (Galaxy A56, NDK r27c binary, model pushed to `/data/local/tmp/smallthinker.gguf`, `KATANA_CTX=1024`):
+  products OK; the logits are the same as on the notebook (argmax 198, max |logit| 7.33). On ARM the integer and
+  exact paths coincide here (integer error 0), so that comparison is trivial there.
+- `katana chat` (with the template's system prompt) answers correctly on both: notebook gave a correct answer and a
+  correct Python Fibonacci; phone answered "The capital of France is Paris." The phone printed about 0.1 tok/s: the
+  13 GB file does not fit in the ~6 GB free RAM, so experts stream from flash on every token.
+- Not checked against the reference engine's logits (no Linux build of it here).
+
+**Left for later**: ReGLU sparsity (skip the down rows of zero activations: the vendor's main speed claim), starting
+expert reads during attention (the point of the early router), ring KV for the window layers, Vulkan hybrid, a
+smaller quant (Q3_K_S 9.4 GB) for the phone; none started.

@@ -1293,3 +1293,8 @@ Seen only as search summaries (not read):
 
 From memory, not re-checked today: the license of IBM Granite 4.0 (Apache-2.0); the pstore and bug-report paths in
 8.4; HOBBIT's 30% / 3% split is quoted from section 3 of this document, not re-read.
+
+**Result (2026-11-28):** SmallThinker-21B-A3B implemented on the CPU (`src/engine/smallthinker.c`), selftest OK on
+notebook and phone, correct chat answers; on the phone the 13 GB Q4_K_M does not fit in RAM and streams from flash
+(~0.1 tok/s printed, not measured). Its two speed features (ReGLU skipping, reads during attention) are not
+implemented yet. Details in `docs/new-models.md`.
