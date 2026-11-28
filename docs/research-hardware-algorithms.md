@@ -933,3 +933,363 @@ Cited from memory (identifier and claim **not re-checked today**; verify before 
 - SVD-softmax (Shim et al., NeurIPS 2017). Learning to Screen (Chen et al., ICLR 2019). arXiv:1810.12406.
 - Cache sizes of the i7-11800H, DDR4/LPDDR5/PCIe/UFS line rates: public specifications; cache and DRAM latencies are
   order-of-magnitude figures.
+
+---
+
+## 8. Phone: next techniques after P1-P10 (research, 2026-11-28)
+
+Written the same day, after P1-P10 were implemented and measured. Nothing in this section is implemented and
+nothing in it was measured here; it is research and proposals only. Same tags as the rest of the document. Sources
+for this section are in 8.7, split by how they were read.
+
+The question behind it, in the owner's words: *"o que podemos fazer para ter um resultado melhor no celular?"*
+
+What the day's measurements established and this section takes as given: on the Galaxy A56 the working model is
+I/O-bound (about 7% of the experts fit in the free RAM), the proposals that leave the output untouched (P5, P6, P7)
+gave real gains, and the five that cut bytes by changing what is computed (P1, P2, P3, P9, P10) degraded the output
+too much at the settings taken from their papers.
+
+### 8.1 Why the paper thresholds failed on a top-8 model
+
+Three independent findings from the 2026 literature explain the day's results, and they point to a change of
+*formula*, not only of threshold.
+
+**(a) The thresholds are quantiles of a statistic whose distribution depends on K.** P1 used HOBBIT's rule: with
+the selected experts sorted by normalized gate weight, s_i = the sum of the weights ranked above expert i; low
+precision if s_i > 0.6, skip if s_i > 0.9. On a top-2 model s_2 = w_1, which lies in [0.5, 1): 0.6 and 0.9 sit in
+the *tail* of that distribution, and the paper reports that only 30% of misses go to low precision and 3% are
+skipped [paper]. On a top-8 model the same statistic behaves differently by construction [estimate, my arithmetic]:
+
+- w_8 is the smallest of eight weights that sum to 1, so w_8 <= 0.125 always, and s_8 = 1 - w_8 >= 0.875. With any
+  concentration at all s_8 > 0.9: **the last expert is skipped on almost every token, in every layer where it is
+  not resident.**
+- s_5 = w_1 + ... + w_4 >= 0.5 always, and > 0.6 as soon as the top four hold slightly more than their uniform
+  share: **ranks 5 to 8 go to low precision on almost every token.**
+
+So the same two numbers move the rule from "degrade one expert on the confident 30% of misses" to "degrade four of
+eight and drop one, always". The mass removed per event is similar (at most 0.1 in both cases); the *rate* is what
+changed, by more than an order of magnitude. This matches what was measured: 204 experts skipped in 16 tokens x 40
+layers = 640 routing decisions, about one skip every three decisions, counting only non-resident experts. The same
+argument applies to MoBiLE's K/2 (P10): K/2 on a top-2-style model drops the weaker of two experts, on this model it
+drops four, and the measured fallback rate (67-94% against the paper's 11-21%) is the consequence.
+
+**(b) A fine-grained router has a "certain head" and an "uncertain tail".** "Certain Head, Uncertain Tail"
+(2602.02443) measured router scores by rank on Qwen3-30B-A3B (128 experts, 8 active; the predecessor of the working
+model): scores fall sharply from rank 1 to rank 5 (a gap above 3.9%) and are then almost flat, less than 1.5% of
+total difference from rank 5 all the way to rank 32 [paper]. The boundary sits at about K/2. Two consequences:
+(1) ranks 5-8 are individually *not* chosen with confidence: the router has about 28 near-equivalent candidates for
+those four seats; (2) the head (ranks 1 to K/2+1) is where the decision is real. The paper's own method keeps the top
+floor(K/2)+1 experts deterministically and samples the rest from ranks up to 4K, with the original weights
+renormalized over the chosen set, and reports *better* best-of-N accuracy, not worse (pass@32 85.4% -> 91.9% on one
+benchmark) [paper]. P2 as implemented did the opposite of what this structure allows: it added one bonus
+(lambda x the whole logit range) to every resident expert *before* the top-K, so with lambda = 0.5 a resident expert
+far outside the candidate set could displace a head expert. The head must be protected and the substitution confined
+to the tail (P15).
+
+**(c) Fine-grained experts are less substitutable than coarse ones, and sigmoid routers tolerate less.** "Faster MoE
+LLM Inference for Extremely Large Models" (Findings of ACL 2026; the ASET paper) studies skipping on K = 6-8 models:
+on a softmax-routed model (K = 6) the task score stays within 1% down to an average of 3.3 active experts and loses
+6-7.5% at 2; on a sigmoid-routed one (K = 8) the curve is unstable, which the authors attribute to sigmoid weights
+being more uniform across the retained experts, so that removing any of them hurts more; and the best per-layer
+pattern *reverses* between the two models (descending for one, ascending for the other) [paper]. Its unifying
+formula treats skipping as k(x) = the smallest k whose retained probability mass reaches a token-dependent threshold
+tau(x); fixed top-K and fixed thresholds are the special cases where tau ignores the token. "Don't Skip the
+Baseline" (2610.28369, now read in full text) agrees from the other side: on Qwen3-30B-A3B and Gemma4-26B-A4B K = 6
+is "a minor quality loss", quality collapses below about 2 effective experts (Qwen3) or 3 (Gemma 4), and no dynamic
+method beats the static baseline by more than about 2.6 points [paper]. "Super Experts" (2507.23279) adds a hard
+exception: Qwen3-30B-A3B has three experts (layers 1, 2 and 3) whose removal alone takes GSM8K from 89.6 to 42.4 and
+makes the model loop; they are found by the magnitude of their output, not by gate weight or frequency [paper]. Any
+rule that degrades by gate weight or heat can hit them.
+
+**(d) The yardstick differs.** Every paper above reports *task accuracy* ("within 1%"). The project's check is the
+KL of the next-token distribution and top-1 flips over 16 tokens against the unmodified engine, with a precedent of
+"too risky" at KL ~1e-3. These are not the same bar. K = 6, which the controlled comparison calls a minor loss on
+these exact model families, measured KL 1.56e-01 and 5 flips of 16 here. A KL of 0.1 nat is roughly a 10% rise in
+perplexity [estimate]; the cache-prior paper accepted 0.1% to 3%. So part of the gap is real (the settings were too
+aggressive for K = 8, by (a) and (b)), and part is that the project's bar is one to two orders of magnitude stricter
+than the bar under which those papers call a technique "lossless". Which bar applies to the phone is the owner's
+decision (8.5, question 1).
+
+### 8.2 Proposals
+
+Same format and effort scale as section 3. Numbering continues from P13.
+
+### P14. Gate-weighted heat: keep the head resident, let the tail churn
+
+- **Solves.** Misses, without touching the router. The arena's heat goes up by a flat 1.0 per use (`heat[e] += 1.0f`),
+  so an expert that filled an interchangeable tail seat once counts as much as the token's dominant expert.
+- **Idea.** Make the heat increment proportional to the normalized gate weight (for example K x w_i, so the mean
+  increment stays 1), optionally with a small floor. Eviction then prefers to keep head experts, the ones whose
+  reuse on the next token is likely, and to evict tail experts, whose seat is close to a coin toss among about 28
+  candidates (8.1 (b)). A second, independent rule from the same source below: never let the arena budget fall under
+  one token's worth of experts plus a margin (more than 320 entries for this model), because recency-based policies
+  collapse below that point.
+- **Grounding.** "Paging the Experts" (2609.29032) replays cache policies on route traces of *this exact model*
+  (Qwen3.6-35B-A3B, 40 layers x 256 experts, top-8) on an iPhone 17 Pro Max: the minimum reuse distance of an expert
+  is 312 distinct experts on every trace, so an LRU cache of 303 entries (512 MiB) has a hit rate of 0.00% and one
+  of 341 entries (576 MiB) 38.6%; at 606 entries (1,024 MiB) LRU reaches 47.6% while the offline optimum (farthest
+  next use) reaches 68.2%, and already 54.5% at 303 entries [paper]. That 20-point gap between LRU and the oracle at
+  phone-sized budgets is the room an eviction policy has, with the output untouched. Its only predictor, "the
+  previous token's top-weight expert in the same layer", was right 61.3% of the time [paper]: the head persists
+  from token to token. FlashMoE (2601.17063) trains a tiny network on recency and frequency toward the oracle's
+  choices: hit rate up to 21% above LRU on a small model, but only 7% more tokens/s on Qwen3-30B-A3B [paper], so a
+  learned policy is not where to start. That the tail has *lower* reuse probability than the head is my inference
+  from 8.1 (b) plus the 61.3% figure, **not a published result**; `katana tiersim` can replay it on recorded routes.
+- **Already in katana.** Heat with decay per (layer, expert); P5(b) added counting by real occurrences in a batch.
+  The gate weight does not reach the heat update.
+- **Applicability.** Phone first (the budget is near the cliff: about 750 entries). On the notebook it changes which
+  experts hold the VRAM slots.
+- **Effort.** Small.
+- **Changes output.** No by design. Caveat already found today under P5(b)/P6: with a mixed-precision (cold-copy)
+  bundle, *any* change of eviction order changes which precision some experts are read at through the bypass path.
+  That confound has to be closed first (make the bypass path honor the same hi/cold choice), or this must be
+  evaluated without a cold-copy bundle.
+- **Priority: 1.**
+
+### P15. Tail-only cache-aware substitution (P2 with the formula corrected)
+
+- **Solves.** Misses, at the router, without the damage P2 caused at lambda = 0.5.
+- **Idea.** Three changes to P2. (1) **Protect the head**: the top k_keep = floor(K/2) + 1 experts by the unmodified
+  score are always selected (5 of 8 here; 3 of 4 on GLM-4.7-Flash). (2) **Confine the candidates**: the remaining
+  K - k_keep seats are filled from ranks k_keep+1 to r = 4K only (ranks 6 to 32 here), never from outside.
+  (3) **Bound the bonus by the tail's own spread, not by the layer's range**: among those candidates prefer resident
+  experts only when their score is within delta of the score of the expert they displace, with delta a fraction of
+  the gap between rank k_keep and rank r for that token (so a flat tail allows substitution and a steep one forbids
+  it). Mixing weights come from the unmodified scores, renormalized over the selected set, as in P2.
+- **Grounding.** 8.1 (b): the paper that measured the flat tail on this model family replaces the tail by *random*
+  draws from ranks up to 4K and does not lose accuracy [paper, 2602.02443]; choosing by residency instead of by a
+  random draw is the same operation with a useful tie-breaker. The cache-prior paper (2412.00099) already notes the
+  option of always keeping the top-J experts; CECAR (NeurIPS 2026, summary only) warns that a binary residency bias
+  can destabilize routing, which is what the unbounded bonus did. Combining the two is my proposal; nobody has
+  published this exact rule.
+- **Already in katana.** `KATANA_MOE_CACHE_LAMBDA` (P2) has the residency mask and the hook; the selection loop needs
+  the head/tail split and the bounded test in place of the additive bonus.
+- **Applicability.** All three MoE working models. Largest effect expected on Qwen3.6 on the phone, where the tail
+  seats are 3 of 8 uses per layer (37.5% of expert reads) and the tail is the part least likely to be resident.
+- **Effort.** Small (CPU router).
+- **Changes output.** Yes, but only through tail seats and only when a resident near-tie exists. The ceiling on the
+  saving is the tail's share of the reads; it cannot remove head misses (P14 and P6 address those).
+- **Priority: 1** among the proposals that change output. Check it against the same control as before (P3 at matched
+  bytes), and under whichever yardstick the owner picks in 8.5.
+
+### P16. Rate-calibrated, entropy-adaptive degradation with a protected set (P1/P3/P10 with the formula corrected)
+
+- **Solves.** The cost of a miss, with a rule that means the same thing at K = 2, 4 and 8.
+- **Idea.** Replace the fixed cumulative thresholds by four parts.
+  (1) **Protected set, never degraded or skipped**: the head (ranks 1 to floor(K/2)+1), the shared expert, the
+  experts flagged as "super" by output magnitude (one offline pass: maximum |down output| per expert, flag those
+  above the 99.5th percentile and above a tenth of the global maximum), and the first few layers.
+  (2) **Token-adaptive threshold** in ASET's form: over the sorted probabilities p_(1) >= p_(2) >= ..., let
+  S = the mass of the original top-K, H_norm = the normalized entropy of the candidate set, and
+  theta = theta_min + (theta_max - theta_min) x H_norm^gamma; keep the smallest k with
+  p_(1) + ... + p_(k) >= S x theta. A peaked token keeps few experts, a diffuse one keeps all K; the budget is never
+  exceeded. Ranks between k and K are the ones eligible for the low-precision copy or the skip, and only when not
+  resident, as in P1.
+  (3) **Calibrate to a rate, not to a number from a paper**: choose theta_min/theta_max by a search on recorded
+  routing scores of the working model so that the *expected degraded mass per layer* hits a target (MatMoE does
+  exactly this with a binary search for its precision threshold, in under a millisecond). Start from the rate the
+  top-2 papers actually ran at: about 3% of misses skipped, about 30% at low precision.
+  (4) **Per-layer budgets found on this model**, because the best layer pattern is model-specific and reverses
+  between router types (8.1 (c)).
+- **Grounding.** ASET (equations 4-9 of the paper, read in the PDF); "Don't Skip the Baseline" (the control and the
+  collapse points); Super Experts (the protected experts); MatMoE (2611.01704: threshold found by binary search on
+  calibration routing scores; reported against HOBBIT on Qwen3-30B-A3B with offloading, 244-580 ms per token against
+  493-661) [papers]. GEMQ (2605.23078, abstract only) adds a warning: low-bit experts shift the router's inputs
+  downstream, and it fine-tunes the router to compensate, which this project does not do.
+- **Already in katana.** `KATANA_GATE_SKIP`, `KATANA_GATE_T1/_T2`, `KATANA_MOE_K/_KL` and the skip machinery of P1;
+  missing are the protected set, the entropy term and the calibration pass.
+- **Applicability.** Phone. Whether the working model's router is softmax or sigmoid matters (sigmoid tolerates
+  less); read it from the model before choosing the starting rate.
+- **Effort.** Medium (one offline statistics pass, the rule itself is small).
+- **Changes output.** Yes. The first step is output-neutral and cheap: log the sorted normalized gate weights per
+  layer on the project's text and compute, for the current T1/T2 and for candidate settings, the *rate* at which
+  each rank would be degraded. That table alone confirms or refutes 8.1 (a) on Qwen3.6 before any quality run.
+- **Priority: 2** (after P15; the logging step can be done immediately).
+
+### P17. Core roles and heat: compute on the A720s, I/O and decode on the A520s, GPU for prefill only
+
+- **Solves.** Contention for the one memory bus and the sustained-speed loss from thermal throttling.
+- **Idea.** (a) Compute threads = the number of big cores (4 here), pinned to them. (b) Move the expert I/O,
+  `MADV_POPULATE_READ`, checksum/decode and memcpy workers to the four A520s instead: they are idle, they are
+  adequate for work that waits on UFS, and they do not take a big core away from a product. Today P7(c) pins those
+  workers to the *big* cores, the opposite. (c) On the phone use the GPU for prefill and the CPU for decode, and do
+  not run both bandwidth-bound at once. (d) Watch `/sys/class/thermal` (or the drop of `scaling_cur_freq`) and step
+  the thread count down before the governor halves the frequency, instead of after.
+- **Grounding.** The mobile performance study 2410.03613 (v5): decode peaks with the big cores alone and adding
+  little cores *reduces* it on three of four SoCs; frequencies on one flagship SoC nearly halve by the 99th
+  consecutive inference; decode is memory-bound on mobile GPUs (load-store units above 90% busy, L2 miss rate near
+  100%) and is no faster than the CPU, while prefill is several times faster on the GPU; its explicit
+  recommendation is GPU prefill + CPU decode and threads = big cores [paper]. This is the same shape as the
+  project's own phone number (prompt 3.4-4.2 -> 7.0-7.3 tok/s with the tiled shader, generation flat at 3.3-3.8)
+  [katana]. PowerInfer-2 and SERENO (OSDI 2026) were seen only as summaries.
+- **Already in katana.** P7(c) (`et_detect_big`, `KATANA_EXPERT_PINBIG`); the hybrid CPU/GPU split per model. No
+  thermal input anywhere.
+- **Applicability.** Phone only.
+- **Effort.** Small (an inverted mask for the I/O workers, a prefill-only GPU mode, a thermal poll).
+- **Changes output.** No.
+- **Priority: 2.** Note for (c): a prefill-only GPU mode would also keep the GPU out of the decode path where the
+  reboot bug lives (8.4), but it does not avoid the setup-time crash itself.
+
+### P18. Entropy-coded expert records, decoded by the idle cores at fetch time
+
+- **Solves.** Bytes read from UFS per miss, with the output bit-identical.
+- **Idea.** Store each expert record in the `.exb` with its quantization codes entropy-coded (static Huffman or a
+  table-based arithmetic coder per record, in independently decodable chunks so that several cores decode one
+  expert in parallel). Decode once, at fetch time, on the I/O workers; the arena and every kernel keep the present
+  Q4_K/Q2_K layout. The decode cost is paid only on a miss, where the alternative is waiting for flash anyway.
+- **Grounding.** LazyWeights (2611.17108): on GGUF-style 4- to 6-bit codes Huffman coding alone removes 6.2-20.7%
+  of the bytes and lands within 1.2-2.1% of the zeroth-order entropy with all overheads; the same paper is the
+  warning: *software* decoding in the token path took 54-69% of a token on a small board, which is why it must stay
+  out of the hot path and only on misses [paper]. EntroLLM (2505.02380, summary only) is the earlier form with
+  parallel decoding on an edge CPU. ZipMoE (2601.21198) does the cache-and-decompress scheduling for MoE on
+  unified-memory boards, but compresses BF16 weights (to about 68-74%), not quantized ones, so its ratios do not
+  transfer [paper]. "SSD Offloading ... Considered Harmful in Energy Efficiency" (2508.06978, abstract) is the
+  reason fewer flash bytes also matter for the battery: flash reads dominate the energy of an offloaded token.
+- **Ceiling [estimate].** 6-20% fewer bytes per miss; nothing for resident experts. Whether an A520 decodes faster
+  than UFS delivers is unknown and decides the proposal: measure the entropy of the Q4_K and Q2_K code streams of
+  this model first (an offline pass over the file, no engine change). If it is under 5%, drop the idea.
+- **Already in katana.** No. The `.exb` record format and the worker threads are the place for it.
+- **Effort.** Medium (format version, encoder in `katana bundle`, decoder in the fetch path).
+- **Changes output.** No.
+- **Priority: 3.**
+
+### P19. A nested sub-2-bit slice for the experts that are never resident
+
+- **Solves.** Bytes per miss for the coldest experts, and the duplicate storage of P11.
+- **Idea.** Two findings sharpen P11's idea A. (1) MatMoE's "floor and compensation": the low-precision expert is
+  the leading bits of the high-precision codes, plus one constant C = (2^(p_h - p_l) - 1) / 2 added at use; naive
+  truncation collapsed to 0% accuracy in its table, the constant fixes the bias with no extra reads [paper]. That
+  is a concrete recipe for one record with two readable precisions (read the first slice on a miss, the rest only
+  when the expert warms up). (2) Below 2 bits: PT2-LLM (2510.03267, ICLR 2026; abstract only) ternarizes a trained
+  model post-training and claims parity with 2-bit methods; PTQ1.61 (2502.13179, summary only) reaches 1.61 bits
+  with a few 4-bit channels and binary elsewhere.
+- **Against it.** Every method here fits its quantizer with calibration data and an optimizer (MatMoE: 128 segments
+  and 40 epochs of a gradient method); none is a plain re-encoding. In this project that work would have to be
+  written in C or done by an offline tool, and the project only trains at night. MatMoE's own floor is 2 bits with
+  shared experts at 4. And today's P1 result says that reading *more* experts at Q2_K already moved the output by
+  KL 0.2, so a colder copy starts from a worse position unless P16's protected set and rate are in place first.
+- **Already in katana.** The Q2_K cold record and its kernel; `cpu_lowbit.c`.
+- **Effort.** Large.
+- **Changes output.** Yes.
+- **Priority: 4** (not before P16 shows that the cold copy can be used at all at an acceptable rate).
+
+### 8.3 Models better matched to this phone (questions for the owner, nothing downloaded)
+
+Constraint checked first: the project's rule (2026-11-19) is a catalog of expert models for machines with 24 GB,
+no small dense models, no old models. None of the candidates below was downloaded or tested.
+
+| Model | Shape | License | Fit for the A56 | Verdict |
+|---|---|---|---|---|
+| SmallThinker-21B-A3B (2507.20984, July 2025) | 21B total / 3B active, 52 layers, 64 experts, 6 active; router placed **before** attention so expert reads start while attention runs; ReGLU experts (about 60% of neurons inactive, kernels skip them); 1 global + 3 sliding-window attention layers | Apache-2.0 [model card] | Designed for exactly this problem. Its card reports, at Q4_0 limited to 8 GB on a phone SoC, 15.5 tok/s against 0.18 for Qwen3-30B-A3B under the same limit, with its own engine [vendor claim]. 11.5 GB at Q4_0: still twice the free RAM here | The only candidate that changes the phone's situation by design. Costs: a new architecture in the engine (large), a 2025 model (the 2025 models were removed from `models/` by the owner), and its headline speed depends on the two features (pre-attention router, ReGLU skipping) being implemented. **Owner decision.** |
+| IBM Granite 4.0 H Tiny | 7B, 64 experts, 6 active, hybrid state-space + attention | Apache-2.0 [from memory] | 4.3 GB: the only MoE that fits whole in the 5.4 GB. **Already supported by the engine and already on the device** (`granite.gguf`) | No download needed. It is below the 24 GB-class rule as a catalog model; as a phone-only profile it is the zero-cost option. **Owner decision** whether a phone profile may use it. |
+| GLM-4.7-Flash (already a working model) | 64 experts, 4 active | - | Half the expert reads per layer of a top-8 model, and K = 4 is closer to the regime the papers' thresholds were written for | Already chosen; worth making the phone's default MoE over Qwen3.6 until P14-P16 land [estimate]. |
+| MobileMoE S/M/L (Meta, 2026; 2605.27358) | 1.3B/2.8B/5.3B total, 60 experts, 4 active, 0.68-2.75 GB at 4 bits | FAIR Noncommercial Research | Fits easily | **Rejected: non-commercial license**, and far below the model class the project wants. |
+| LFM2-8B-A1B (Liquid AI) | 8.3B / 1.5B active, convolution + attention hybrid | LFM Open License v1.0 (not Apache) | Fits at 4 bits | **Rejected:** license is not a standard permissive one, and its own card advises against programming and knowledge-heavy tasks. |
+
+External reference point for expectations: the iPhone study above runs the *same* Qwen3.6-35B-A3B on an iPhone 17
+Pro Max at 2.2-3.2 tok/s cold with a 512-1,024 MiB expert cache and 1.8-2.1 tok/s sustained over 512 tokens
+[paper]. A flagship with faster flash does not make this model fast either; the model/phone mismatch is structural,
+which is the argument for the first two rows.
+
+### 8.4 Notes for whoever fixes the GPU reboot (Gemma 4 26B-A4B, Xclipse 540)
+
+**Negative result first:** no paper, issue or vendor note was found that documents a *whole-device reboot* from
+Vulkan compute or LLM inference on an Xclipse GPU. Searches covered the reference engine's issue tracker, Xclipse
+and Exynos by name, the Samsung kernel driver, and Android GPU memory accounting. What exists is adjacent:
+
+- Reports that Vulkan LLM inference *works* on Xclipse 940, and one that a vendor runtime's GPU backend fails to
+  initialize on Xclipse 960 [search summaries].
+- The mobile study 2410.03613: GPU runtimes crashed often enough on some Mali devices that two were excluded and
+  one model had to be tested with 32-token prompts [paper].
+- A compute shader that wrote past the end of its buffer "caused the GPU to crash entirely" on Android [forum,
+  summary]; a per-allocation limit distinct from the heap size rejected a 2.0-2.6 GiB buffer on one desktop driver
+  while another accepted it [issue, summary]; Mali returns `VK_ERROR_DEVICE_LOST` when an internal fixed-size
+  region (180 MB) overflows even with correct API use [Vulkan docs, read].
+
+Hypotheses, in the order I would test them. All are **[estimate]**; none is confirmed.
+
+1. **An out-of-range access in the path that only this model exercises.** The crash is at setup, right after the
+   line that reports 2,570 MB, and the same shaders work for E2B at 2,402 MB, so total size is an unlikely cause by
+   itself. What differs is the expert-slot upload for `gemma4`, never run on this driver. Without the
+   `robustBufferAccess` feature an out-of-range read or write is undefined, and a mobile driver may hang instead of
+   returning an error; a hung GPU on a phone ends in a watchdog reset. Test off the phone: Vulkan validation layers
+   and `robustBufferAccess` on the notebook with `KATANA_VK_FORCE_TILED=1` and this model; on the phone, zero expert
+   slots.
+2. **A limit that the 128-expert buffers cross and the dense ones do not:** `maxStorageBufferRange`,
+   `maxMemoryAllocationSize`, `maxBufferSize`, or a 32-bit index x stride overflow inside a shader when one buffer
+   holds a whole layer's experts. `katana vkcaps` can print the three limits.
+3. **Unified-memory exhaustion at the kernel level.** The heap the driver reports (6.3 GB) is close to the total
+   RAM, not to what is free (5.4 GB). GPU buffers are driver pages the low-memory killer cannot reclaim by killing
+   the process quickly; the layers that stay on the CPU for this model add anonymous memory on top. If the kernel
+   cannot reclaim, the result is a panic or a watchdog reset, not a clean `VK_ERROR_OUT_OF_DEVICE_MEMORY`. Use
+   `VK_EXT_memory_budget` if the driver has it, and cap GPU allocations by `MemAvailable` minus a margin instead
+   of by the reported heap.
+4. **A single dispatch or upload that runs long enough to trip a GPU job watchdog.** Split it.
+
+Evidence to collect before changing code [Android documentation, summary; file paths from memory]: the boot reason
+after the crash (`getprop ro.boot.bootreason` and `sys.boot.reason`: `kernel_panic`, `watchdog` and a thermal
+shutdown are different answers and each points to a different hypothesis above), and the previous boot's kernel log
+if the build exposes it (`/sys/fs/pstore/console-ramoops*`, or the last-kmsg section of `adb bugreport`).
+
+### 8.5 Decisions that belong to the owner
+
+1. **Which yardstick decides a lossy switch on the phone:** the present one (KL and top-1 flips against the
+   unmodified engine, precedent about 1e-3) or task-level agreement, as the papers use (8.1 (d)). Under the present
+   bar no proposal that changes the router or the precision is likely to pass, P15 and P16 included; under a
+   task-level bar K = 6 already passes in the literature on these model families.
+2. **SmallThinker-21B-A3B:** download and add its architecture, despite being a 2025 model? (8.3)
+3. **Granite 4.0 H Tiny as a phone-only profile**, although it is below the 24 GB-class rule? (8.3)
+4. **GLM-4.7-Flash instead of Qwen3.6 as the phone's default MoE** until the miss rate of the top-8 model is dealt
+   with? (8.3)
+
+### 8.6 Suggested order for this section
+
+1. Output-neutral and small: **P14** (after closing the cold-copy bypass confound), **P17**, and the logging step
+   of **P16** (the per-rank rate table that tests 8.1 (a) on the working model).
+2. **P15**, checked against the P3 control at matched bytes, under the yardstick chosen in 8.5.
+3. **P16** in full, only if its logging step shows a usable rate.
+4. **P18**, after the offline entropy measurement says there is more than 5% to gain.
+5. **P19** last.
+
+### 8.7 Sources for this section
+
+How they were read matters more than usual here: every page marked "read" was fetched on 2026-11-28 through a tool
+that returns an extraction of the page written by a small model, not the raw text, except the ASET paper, whose PDF
+pages 1-9 were read directly. Long pages were cut at about 100,000 characters, noted below.
+
+Read (full text or model card):
+
+- Certain Head, Uncertain Tail: Expert-Sample for Test-Time Scaling in Fine-Grained MoE. arXiv:2602.02443 (first 100,000 of 109,000 characters). https://arxiv.org/abs/2602.02443
+- Faster MoE LLM Inference for Extremely Large Models (ASET). Findings of ACL 2026, pages 43133-43151 (PDF pages 1-9 read directly; appendices not read). https://aclanthology.org/2026.findings-acl.2140.pdf
+- Don't Skip the Baseline: A Controlled Comparison of Dynamic Expert Skipping in MoEs. arXiv:2610.28369 (HTML; figure values not available as text). https://arxiv.org/abs/2610.28369
+- Unveiling Super Experts in Mixture-of-Experts Large Language Models. arXiv:2507.23279 (first 100,000 characters). https://arxiv.org/abs/2507.23279
+- Routing-quality analysis of top-k routes on Qwen3-30B-A3B (title not captured). arXiv:2605.07260. https://arxiv.org/abs/2605.07260
+- Paging the Experts: A Reproducible Characterization of Flash-Backed MoE Inference on iPhone. arXiv:2609.29032. https://arxiv.org/abs/2609.29032
+- FlashMoE: Reducing SSD I/O Bottlenecks via ML-Based Cache Replacement for MoE Inference on Edge Devices. arXiv:2601.17063. https://arxiv.org/abs/2601.17063
+- MatMoE: Matryoshka Mixture-of-Experts with Dynamic Mixed-Precision Quantization. arXiv:2611.01704. https://arxiv.org/abs/2611.01704
+- LazyWeights: Decode-on-Demand Edge LLMs. arXiv:2611.17108. https://arxiv.org/abs/2611.17108
+- ZipMoE: Efficient On-Device MoE Serving via Lossless Compression and Cache-Affinity Scheduling. arXiv:2601.21198 (first 100,000 characters). https://arxiv.org/abs/2601.21198
+- Understanding Large Language Models in Your Pockets: Performance Study on COTS Mobile Devices. arXiv:2410.03613 v5 (first 100,000 characters). https://arxiv.org/abs/2410.03613
+- SmallThinker: A Family of Efficient LLMs Natively Trained for Local Deployment. arXiv:2507.20984, and the model card. https://huggingface.co/PowerInfer/SmallThinker-21BA3B-Instruct
+- MobileMoE-M-SFT model card. https://huggingface.co/facebook/MobileMoE-M-SFT
+- LFM2-8B-A1B model card. https://huggingface.co/LiquidAI/LFM2-8B-A1B
+- Vulkan samples, "Memory limits with Vulkan" (covers only one Mali limit). https://docs.vulkan.org/samples/latest/docs/memory_limits.html
+
+Abstract page only:
+
+- GEMQ: Global Expert-Level Mixed-Precision Quantization for MoE LLMs. arXiv:2605.23078.
+- BEAM: Binary Expert Activation Masking for Dynamic Routing in MoE. arXiv:2605.14438 (trained masks; not used above).
+- PT2-LLM: Post-Training Ternarization for Large Language Models. arXiv:2510.03267 (ICLR 2026).
+- SSD Offloading for LLM Mixture-of-Experts Weights Considered Harmful in Energy Efficiency. arXiv:2508.06978.
+
+Seen only as search summaries (not read):
+
+- MxMoE. arXiv:2505.05799. MC-MoE. arXiv:2410.06270. MoPEQ. arXiv:2509.02512. QuantMoE-Bench. arXiv:2406.08155.
+- EntroLLM. arXiv:2505.02380. PTQ1.61. arXiv:2502.13179.
+- SERENO (OSDI 2026). https://www.usenix.org/system/files/osdi26-xin.pdf
+- MobileMoE technical report. arXiv:2605.27358.
+- Reference engine issue tracker: Vulkan on Xclipse 940 (issue 7351), per-allocation limit (issue 15054); a vendor runtime's GPU backend failing on Xclipse 960; a forum thread on an out-of-range compute-shader write on Android.
+- Android documentation, "Canonical boot reason". https://source.android.com/docs/core/architecture/bootloader/boot-reason
+
+From memory, not re-checked today: the license of IBM Granite 4.0 (Apache-2.0); the pstore and bug-report paths in
+8.4; HOBBIT's 30% / 3% split is quoted from section 3 of this document, not re-read.
