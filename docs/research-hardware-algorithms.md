@@ -433,7 +433,7 @@ own text; `selftest --deep` already computes both) before the owner decides its 
   proposal too, something the kernel microbenchmark alone could not reveal. Full write-up with the complete
   table: `docs/new-models.md`, "Phone (Xclipse 540, Galaxy A56)" under the Gemma 4 E2B section.
 
-### P9. Activation sparsity inside an expert (measure first)
+### P9. Activation sparsity inside an expert [measured] (2026-11-28, not viable)
 
 - **Solves.** Two thirds of an expert's work (up and down) for the neurons whose gate activation is near zero.
 - **Idea.** After the gate product, neurons with |SiLU(gate_j)| below a threshold are dropped: their `up` row is not
@@ -453,6 +453,44 @@ own text; `selftest --deep` already computes both) before the owner decides its 
   of top-N); medium to large for the kernel and the layout, only if the measurement supports it.
 - **Changes output.** Yes.
 - **Priority: 3 (measurement), 4 (implementation).**
+- **Update [measured] (2026-11-28): extended, measured on the real model, kernel NOT built — the window is
+  worse than the dense case, not better.** `katana sparsity` now detects a model with experts and runs
+  `sparsity_expert` (`src/engine/prepare.c`) instead of the dense path: after the real router choice
+  (`moe_route`, unchanged), `moe_cpu_experts_thresh` (`src/engine/vk_dense.c`), wired into `ffn_moe`
+  (`src/engine/qwen35.c`) only when the measurement is on, recomputes each selected expert's gate/up/SiLU by
+  hand and zeros the neurons whose |SiLU(gate)·up| falls below a **threshold relative to that expert's own
+  largest value at that token** (the threshold form the idea above asks for, not a fixed top-N), before the
+  down product — exactly as the proposal's "idea" describes, just not yet with the neuron-major layout or a
+  kernel. It never touches `moe_cpu_multi`/`et_wrap` (`expert_tier.c`'s RAM arena), so it cannot change which
+  expert is resident or any production path; it is a pure side measurement. Four full evaluation passes (one
+  per threshold) are run from the same post-calibration state — `m->ssm` (DeltaNet recurrent state) is saved
+  once and restored before each pass, the same save/restore `halfk_state_save`/`_restore` (P10, `lookup.c`)
+  already uses, since otherwise the state would drift across repeated passes over the same positions (the KV
+  cache does not need this: each position is overwritten the same way every pass). Measured on the real
+  Qwen3.6-35B-A3B-UD-Q4_K_M, a short two-paragraph project text about katana's own MoE routing (calibration
+  125 tokens, evaluation 82 tokens; K=8 of 128 experts/layer, 512 neurons/expert):
+
+  | threshold (% of the expert's own max \|SiLU(gate)·up\| at that token) | neurons zeroed | next-token prediction changes | mean KL |
+  |---|---|---|---|
+  | 1% | 18.3% | 7 of 82 (8.5%) | 1.44e-02 |
+  | 5% | 52.0% | 12 of 82 (14.6%) | 1.03e-01 |
+  | 10% | 72.4% | 20 of 82 (24.4%) | 2.53e-01 |
+  | 25% | 93.1% | 31 of 82 (37.8%) | 8.77e-01 |
+
+  **Not a viable window — if anything, worse than the dense case it was compared against.** The dense
+  per-token oracle (the *best* 50% of neurons for that exact token) changes only 6% of predictions while
+  dropping half the neurons (`knowledge.md` 4; comparisons.md 8, "ideal per-token choice", 50% kept -> 94%
+  same). Here, the *gentlest* threshold tried (1% of the expert's own max) already zeros 18.3% of neurons —
+  a much smaller cut than the dense oracle's 50% — yet 8.5% of predictions already change, with real
+  divergence (KL 1.44e-02, not a float-noise tie). The threshold is also not an oracle (it does not pick the
+  best neurons, only a per-token-adaptive magnitude cut), so this comparison favors P9 and it still loses.
+  The hope in the "Against it" bullet above — that narrower, more specialized expert neurons would tolerate
+  this better than the dense feed-forward — is not borne out; the opposite is closer to true.
+  **Decision: no kernel.** Per this proposal's own priority order ("3 (measurement), 4 (implementation)"),
+  the neuron-major `down` layout and the row/column skip are not built: the measurement is unfavorable, not
+  just unproven. Moved to "5. Looked at and not recommended" below. Would only be worth revisiting with a
+  *trained or calibrated* cut (as CATS/Deja Vu/PowerInfer do) rather than a plain runtime threshold — that is
+  a materially different, larger proposal, not a tuning of this one.
 
 ### P10. Confidence-gated half-K token with fallback
 
@@ -562,6 +600,7 @@ cache (P2) and making the *precision/skip* decision depend on the gate weight (P
 | Technique | Reason |
 |---|---|
 | Contextual sparsity of the dense parts (attention projections, shared expert) | Measured here as not viable on a SiLU model without retraining (`knowledge.md` 4); the literature needs ReLU-family or retrained models. These parts are half the reads of a token and stay dense. |
+| Runtime-threshold activation sparsity inside a MoE expert (P9) | Measured here on the real Qwen3.6-35B-A3B: a 1% threshold already zeros 18.3% of an expert's neurons and changes 8.5% of next-token predictions (KL 1.44e-02), worse than the dense per-token oracle's 6% change at a much deeper 50% cut. No kernel built; see P9 above for the full table. |
 | Draft trees / several candidate drafts | Already analyzed and rejected with numbers in roadmap 7.1. |
 | A second small draft model | Against "minimum 24 GB class, no small dense models"; costs RAM the phone does not have. |
 | Per-token learned expert allocators | The controlled comparison (2610.28369) finds they do not beat a static K consistently. |

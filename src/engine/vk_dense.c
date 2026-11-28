@@ -1299,6 +1299,12 @@ static float *cpu_head(Model *m);
 /* MoE: contagem de uso de cada especialista [camada][especialista] e os escolhidos do ultimo token */
 static struct { uint32_t *cnt; uint64_t tokens; float *lg, *ch; int sel[MOE_KMAX]; float w[MOE_KMAX]; uint16_t *trace; int ti; } moe;
 
+/* P9 (pesquisa, docs/research-hardware-algorithms.md: "Activation sparsity inside an expert"; so medicao,
+   `katana sparsity` num modelo com especialistas): limiar relativo ao maior |SiLU(gate)*up| do especialista
+   naquele token (nao top-N fixo). esp.on liga moe_cpu_experts_thresh no lugar de moe_cpu_experts;
+   neur_all/neur_kept acumulam, por neuronio de cada especialista escolhido, quantos entram no limiar atual. */
+static struct { int on; float frac; double neur_all, neur_kept; } esp;
+
 /* MoE: o roteador pontua todos os especialistas sobre xb (entrada normalizada do feed-forward);
    so os n_used melhores rodam. Softmax sobre todos, ou sigmoide com vies so na escolha
    (exp_probs_b); pesos opcionalmente normalizados e escalados por exp_scale.
@@ -1716,6 +1722,29 @@ static void moe_cpu_multi(Model *m, const Layer *L, const int *ex, const int *xi
 static void moe_cpu_experts(Model *m, const Layer *L, const int *ex, int n, float *outs) {
     static const int zero[64];
     moe_cpu_multi(m, L, ex, zero, n, 1, m->xb, outs);
+}
+
+/* P9 (medicao): como moe_cpu_experts, mas por limiar - zera (sem rodar down para eles) os neuronios cujo
+   |SiLU(gate)*up| fica abaixo de frac do maior |valor| DAQUELE especialista NAQUELE token (limiar relativo
+   por token, nao top-N fixo da calibracao). So o caminho exato, um especialista por vez (igual ao
+   fallback float de moe_cpu_multi); nunca passa por et_wrap (arena de RAM), entao nunca muda a escolha
+   nem a residencia de ninguem - so mede. Acumula em esp.neur_all/neur_kept. */
+static void moe_cpu_experts_thresh(Model *m, const Layer *L, const int *ex, int n, float *outs, float frac) {
+    const Config *c = &m->cfg;
+    const int d = c->dim, H = c->hidden;
+    static float *hg, *hu;
+    if (!hg) { hg = xalloc(H, sizeof(float)); hu = xalloc(H, sizeof(float)); }
+    for (int j = 0; j < n; j++) {
+        matvec(hg, &L->eg[ex[j]], m->xb, H, d);
+        matvec(hu, &L->eu[ex[j]], m->xb, H, d);
+        float mx = 0.0f;
+        for (int i = 0; i < H; i++) { hg[i] = act_glu(hg[i]) * hu[i]; const float a = fabsf(hg[i]); if (a > mx) mx = a; }
+        const float thr = mx * frac;
+        int kept = 0;
+        for (int i = 0; i < H; i++) { if (fabsf(hg[i]) < thr) hg[i] = 0.0f; else kept++; }
+        esp.neur_all += H; esp.neur_kept += kept;
+        matvec(outs + (size_t)j * d, &L->ed[ex[j]], hg, d, H);
+    }
 }
 
 /* ---- cache de especialistas na VRAM ----

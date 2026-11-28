@@ -449,6 +449,39 @@ K/2 pass's router choices are not used for prefetch on the fallback pass (the id
 suggested as the mechanism's main remaining upside); that is unimplemented follow-up work, same status as P3's
 own "does not yet save bytes" gap.
 
+**Activation sparsity inside an expert (P9, `docs/research-hardware-algorithms.md`): measured on the real
+model, kernel not built — not viable (2026-11-28).** `katana sparsity` now runs `sparsity_expert`
+(`src/engine/prepare.c`) instead of the dense-only path whenever the model has experts (`c->n_expert`), since
+the generic dense path (`vk_gemma4.c`, `sp.mask`/`sp.collect`) never fires for qwen35moe — DeltaNet layers
+go through `qn_layer`/`ffn_moe` (`src/engine/qwen35.c`), which bypass it entirely. The new measurement: after
+the real router choice (`moe_route`, untouched), `moe_cpu_experts_thresh` (`src/engine/vk_dense.c`) recomputes
+each selected expert's gate/up/SiLU by hand and zeros the neurons whose \|SiLU(gate)·up\| is below a
+**threshold relative to that expert's own largest value at that token** (not a fixed top-N) before the down
+product, wired into `ffn_moe` only when the measurement switch (`esp.on`) is set. It never calls
+`moe_cpu_multi`/`et_wrap` (`expert_tier.c`'s RAM arena), so it cannot change expert residency or any
+production path — a pure side measurement, same isolation as `katana routing`/the dense `sparsity`. Because
+the measurement needs one full evaluation pass per threshold from the *same* starting state, `m->ssm`
+(DeltaNet recurrent state) is saved right after calibration and restored before each pass with a plain
+`memcpy`, the same pattern P10's `halfk_state_save`/`_restore` (`lookup.c`) already uses (the KV cache needs
+no such restore: every pass overwrites the same positions the same way). Measured on the real
+Qwen3.6-35B-A3B-UD-Q4_K_M with a short two-paragraph project text about katana's own MoE routing (calibration
+125 tokens, evaluation 82 tokens; K=8 of 128 experts/layer, 512 neurons/expert):
+
+| threshold (% of the expert's own max) | neurons zeroed | next-token prediction changes | mean KL |
+|---|---|---|---|
+| 1% | 18.3% | 7 of 82 (8.5%) | 1.44e-02 |
+| 5% | 52.0% | 12 of 82 (14.6%) | 1.03e-01 |
+| 10% | 72.4% | 20 of 82 (24.4%) | 2.53e-01 |
+| 25% | 93.1% | 31 of 82 (37.8%) | 8.77e-01 |
+
+**Decision: no kernel (neuron-major `down` layout, row/column skip).** The result is not merely
+inconclusive, it is unfavorable, and worse than the dense comparison point it was measured against: the
+dense per-token *oracle* (the actual best 50% of neurons for that token) changes only 6% of predictions at a
+50% cut (`knowledge.md` 4), while a plain 1%-of-max *threshold* on experts — a much weaker criterion, and a
+much shallower cut (18.3% zeroed, not 50%) — already changes 8.5% with real KL, not noise. Expert neurons
+being narrower/more specialized did not make them more tolerant of this cut; if anything less. Full
+write-up and the "not recommended" entry: `docs/research-hardware-algorithms.md`, P9 and section 5.
+
 ## 5. Loading and startup
 
 | Technique | What it does | Effort |

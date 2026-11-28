@@ -342,8 +342,70 @@ static int cmp_float_desc(const void *a, const void *b) {
    2) roda o texto de avaliacao com o modelo inteiro e guarda o token previsto em cada posicao;
    3) repete a avaliacao mantendo so os p% neuronios mais ativos na calibracao (e, para
       comparar, p% escolhidos ao acaso) e conta em quantas posicoes a previsao continua igual. */
+/* P9 (pesquisa, docs/research-hardware-algorithms.md: "Activation sparsity inside an expert", so medicao):
+   dentro de cada especialista ativado por um token do MoE, por limiar relativo ao maior |SiLU(gate)*up|
+   DAQUELE especialista NAQUELE token (nao top-N fixo da calibracao), zera os neuronios abaixo e compara a
+   previsao final (top-1 e KL) com a passada sem zerar nada. Precisa refazer a avaliacao inteira por limiar;
+   o estado recorrente do DeltaNet (m->ssm) e salvo depois da calibracao e restaurado antes de cada passada,
+   senao ele acumula de uma passada para a seguinte e contamina a medida (o cache KV nao precisa: cada posicao
+   e sobrescrita do mesmo jeito em toda passada). So qwen35moe (DeltaNet + MoE), unico modelo de teste do
+   projeto que tem especialistas. */
+static int sparsity_expert(Model *m, const char *calib_path, const char *eval_path) {
+    const Config *c = &m->cfg;
+    if (!c->ssm_inner) die("esparsidade dentro do especialista: por enquanto so qwen35moe (DeltaNet + MoE)");
+    const Tokenizer *tk = &m->tk;
+    const int V = c->vocab;
+    Ids ca = {0}, ev = {0};
+    if (c->add_bos && c->bos >= 0) ids_push(&ca, c->bos);
+    encode(tk, read_text(calib_path), &ca);
+    encode(tk, read_text(eval_path), &ev);
+    if (ca.n + ev.n >= c->ctx) die("textos maiores que o contexto");
+    printf("calibracao: %d tokens | avaliacao: %d tokens | esparsidade DENTRO do especialista (limiar, nao top-N): K=%d hidden=%d\n",
+           ca.n, ev.n, c->n_used, c->hidden);
+
+    for (int i = 0; i < ca.n; i++) forward(m, ca.ids[i], i, 0);
+
+    const size_t ssm_n = (size_t)m->n_lin * dn_state_floats(c);
+    float *ssm0 = xalloc(ssm_n, sizeof(float));
+    memcpy(ssm0, m->ssm, ssm_n * sizeof(float));
+
+    float *base = xalloc((size_t)ev.n * V, sizeof(float));
+    for (int i = 0; i < ev.n; i++) {
+        const float *lg = forward(m, ev.ids[i], ca.n + i, 1);
+        memcpy(base + (size_t)i * V, lg, (size_t)V * sizeof(float));
+    }
+
+    static const float fracs[] = { 0.01f, 0.05f, 0.10f, 0.25f };
+    printf("%-8s %-20s %-18s %-12s\n", "limiar", "neuronios zerados", "previsao mudou", "KL media");
+    for (int fi = 0; fi < 4; fi++) {
+        memcpy(m->ssm, ssm0, ssm_n * sizeof(float));
+        esp.on = 1; esp.frac = fracs[fi]; esp.neur_all = esp.neur_kept = 0.0;
+        int flips = 0; double klsum = 0.0;
+        for (int i = 0; i < ev.n; i++) {
+            const float *lg = forward(m, ev.ids[i], ca.n + i, 1);
+            const float *rf = base + (size_t)i * V;
+            int a = 0, b = 0;
+            for (int j = 1; j < V; j++) { if (rf[j] > rf[a]) a = j; if (lg[j] > lg[b]) b = j; }
+            if (a != b) flips++;
+            double zr = 0.0, zo = 0.0;
+            for (int j = 0; j < V; j++) { zr += exp((double)rf[j] - rf[a]); zo += exp((double)lg[j] - lg[b]); }
+            const double lzr = log(zr) + rf[a], lzo = log(zo) + lg[b];
+            double kl = 0.0;
+            for (int j = 0; j < V; j++) { const double lp = rf[j] - lzr, p = exp(lp); if (p > 1e-12) kl += p * (lp - (lg[j] - lzo)); }
+            if (kl > 0.0) klsum += kl;
+        }
+        esp.on = 0;
+        const double zeroed_pct = 100.0 * (1.0 - esp.neur_kept / (esp.neur_all + 1e-30));
+        printf("%4.0f%%     %5.1f%%               %3d de %-3d       %8.2e\n",
+               100.0 * fracs[fi], zeroed_pct, flips, ev.n, klsum / ev.n);
+    }
+    free(base); free(ssm0);
+    return 0;
+}
+
 static int sparsity(Model *m, const char *calib_path, const char *eval_path) {
     const Config *c = &m->cfg;
+    if (c->n_expert) return sparsity_expert(m, calib_path, eval_path);
     const Tokenizer *tk = &m->tk;
     const int H = c->hidden, L = c->n_layers, V = c->vocab;
     Ids ca = {0}, ev = {0};

@@ -613,7 +613,8 @@ static void ffn_moe(Model *m, const Layer *L, int l, float *out) {
     }
     {
         moe_route(m, L, l);
-        moe_cpu_experts(m, L, moe.sel, K, outs);
+        if (esp.on) moe_cpu_experts_thresh(m, L, moe.sel, K, outs, esp.frac);     /* P9: medicao */
+        else moe_cpu_experts(m, L, moe.sel, K, outs);
         memset(out, 0, d * sizeof(float));
         for (int k = 0; k < K; k++) {
             const float w = moe.w[k], *o = outs + (size_t)k * d;
