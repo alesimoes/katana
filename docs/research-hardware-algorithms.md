@@ -429,6 +429,116 @@ measured K = 6 point; not measured].
 3. P3: K = 7 is the only static setting with a chance near the line. The paper offers no evidence that a static cut
    passes a per-token KL criterion.
 
+#### Measured (2026-11-28): the corrected formulas on the real model, a real implementation bug found and fixed,
+and a deeper gap in P10's exactness guarantee that the fix does not close
+
+Same method as the original P1-P3 table (`katana selftest --deep`, CPU-only, `KATANA_EXPERT_RAM=2`, 16 tokens of
+the project's own text, each row its own process against a separately-saved off reference) unless noted. Both
+corrected-formula knobs from the summary above are now implemented behind switches, in addition to (not replacing)
+the original ones: `KATANA_GATE_SKIP=2` selects candidate B (entropy, per-expert, invariant in K) with its own
+thresholds `KATANA_GATE_EB0`/`KATANA_GATE_EB1` (default 0.14/0.78, exactly the tau2/tau1 derived above from
+HOBBIT's own Mixtral operating point); `KATANA_MOE_CACHE_MODE=1` switches P2's bias statistic from D (layer range)
+to G (mean logit drop per rank just below the cut, `KATANA_MOE_CACHE_KAPPA`, default 4 ranks).
+
+| configuration | mean KL (1-by-1) | KL max | argmax flips (of 16) | note |
+|---|---|---|---|---|
+| P3, K = 7 alone | 1.00e-01 | 7.22e-01 | 1 (1 past the tie margin) | worse than (1) predicted from the K=6 point (~4e-2); no static cut from 8 passes, not even the mildest one |
+| P2, formula G, lambda = 0.01 | 2.57e-07 | 3.03e-06 | 0 | **inside the project's safe line (~1e-3)** |
+| P2, formula G, lambda = 0.015 | 3.90e-02 | 2.20e-01 | 1 (0) | already unsafe - the boundary sits between 0.01 and 0.015 |
+| P2, formula G, lambda = 0.02 / 0.03 | 3.96e-02 | 2.32e-01 | 1 (0) | unsafe, no worse than 0.015 either |
+| P2, formula D (old), lambda = 0.1 (control; only 0.5 had been tried before) | 7.76e-02 | 2.08e-01 | 2 (0) | unsafe; the old formula was never safe at any value tried (0.1, 0.2, 0.5) |
+| P1, formula B, tau0/tau1 = 0.14/0.78 (the values derived above) | 1.88e-01 | 6.66e-01 | 6 (3) | unsafe; only 8 experts actually skipped (vs 204 for formula A's default T1/T2) - 25x fewer events, same order of magnitude of KL |
+| P1, formula A, T1/T2 = 0.6/0.9 (already documented; regression-confirmed after the bug fix below) | 2.00e-01 | 5.33e-01 | 9 (6) | unchanged - the bug fix below is behavior-preserving for everything already measured |
+| P1, either formula, thresholds that never degrade anything (found while isolating the bug) | ~2.19e-01 | ~1.02e+00 | 6 (3) | the floor the bug below explains - not the cost of any real degradation, an unrelated side effect |
+| P10, threshold 0.85 and 0.95, WITHOUT KATANA_EXPERT_RAM (clean measurement, see below) | 5.36e-03 | 2.17e-02 | 0 | ~5x the mean line, 0 flips - the mechanism's real cost, without the arena leak |
+| P10, threshold 0.85 and 0.95, WITH KATANA_EXPERT_RAM (how the original P10 table measured it) | ~2.14e-01 | ~1.08e+00 | 6 (3) | the arena state leak (new finding, not fixed, see below) dominates the measurement |
+
+**P3 alone, the mildest possible setting (K = 7): still bad, and worse than predicted.** Formula (1) predicted
+KL ~4e-2 from the measured K = 6 point (assuming delta halves and the cost scales with delta^2). The real
+measurement gave 1.00e-01 - two and a half times the prediction, with one argmax flip past the tie margin. Cutting
+a single rank-8 expert (the mildest thing P3's static cut can do) is already unsafe on this model. This closes the
+P3 question: no static cut from 8 passes the ~1e-3 criterion, not even the K = 7 the math pointed at as "the one
+static setting with a chance".
+
+**P2 corrected (G instead of D): the corrected formula WORKS - a real finding, not just caution.** The analysis
+predicted a safe lambda of 0.01-0.03 for the old formula's equivalent (or lambda ~ 1 for the new one, read as "how
+many ranks below the cut"); the measurement matches it closely: lambda = 0.01 is **indistinguishable from off**
+(KL 2.57e-07, zero flips, the same order of magnitude as the pure quantization noise the project already accepts
+on other paths), while lambda = 0.015 already falls into the unsafe regime (KL 3.90e-02). The transition is sharp
+(like every other sweep on this model - the router decides by threshold, it does not smooth), but this time there
+is a real, non-trivial safe side: the arena (`KATANA_EXPERT_RAM=2`, 16 tokens, 2 GB of slots) had its residency hit
+rate measured at 87.2% off vs 87.6% at lambda = 0.01 (4465 vs 4484 of 5120 requests, same call, same tokens) - a
+small improvement, within what 16 tokens can show, but consistent and in the right direction (never reversed).
+This is the **first real candidate for default ON** found in this round: inside the project's safety line, with a
+measured (not hypothetical) effect on the hit rate, from a formula correction (not from trial-and-error on a
+milder value of the old formula, which was never safe at any point tried - 0.1, 0.2 or 0.5). The default decision
+stays with the owner; the engine keeps `KATANA_MOE_CACHE_MODE=1` and `KATANA_MOE_CACHE_LAMBDA=0.01` available,
+both off by default (see roadmap section 6).
+
+**P1 corrected (formula B, entropy): the correction did NOT solve the problem - a real answer, not "we tested too
+little".** Formula B is strictly more conservative by construction (tau0/tau1 = 0.14/0.78 against formula A's
+T1/T2 = 0.6/0.9): on the same text, it degraded only 8 experts against formula A's 204 (25x fewer events). If the
+hypothesis were "formula A degrades too much, a more principled formula fixes it", formula B should sit much
+closer to the safe line. Instead its KL stayed in the SAME order of magnitude (1.88e-01 against 2.00e-01), still
+with 3 argmax flips past the margin. This is evidence that the problem is not "degrading too many experts" - it is
+that this model (K = 8 of 256, 40 layers) is sensitive enough that **even a single mis-read expert among the eight
+of one token, in one layer out of forty, can already flip the final argmax**. Tightening the thresholds further
+(tested: tau0/tau1 = 0.02/0.1, down to zero real skips) does not reach a floor lower than the one the bug below
+explains - i.e. no safe window is visible in this space for P1, in either formula.
+
+**The real bug, found while isolating why "never degrade anything" still cost ~0.22 of KL.** Testing formula B with
+thresholds that by construction never trigger skip or cold (`KATANA_GATE_EB0=KATANA_GATE_EB1=0`), and testing
+formula A with `KATANA_GATE_T1=KATANA_GATE_T2=1.0` (s_i never exceeds 1, nothing ever degrades), the measured KL
+did not fall to the noise floor (~1e-8): it stayed at ~2.19e-01, almost as large as the "default T1/T2" row of the
+original table (2.00e-01)! Traced to `moe_route` (`vk_dense.c`): the generic reset of `moe_tier` before any cut
+(original comment: "so a SKIP from an earlier K/2 pass never lingers") wrote `MOE_TIER_FULL` - the SAME value
+`et_bx_pick` (`expert_tier.c`) reads as "P1 decided: force the full-precision copy, override the arena's own heat
+choice". Since `moe_tier` is a static pointer that, once allocated, never goes back to NULL, this meant that from
+the FIRST time P1 or P10 ever touched it - in ANY later call, even one where neither was making a real decision
+(P10's own fallback pass, or any later token with P1 off) - EVERY expert selected in that layer got forced to a
+full-precision read, even where the arena's own pre-existing "mixed quantization" feature (`expert_tier.c`,
+unrelated to this work, already existed before P1/P2/P3) would naturally have read that expert cold (Q2_K) for
+being below-average heat. This is not a small side effect: on its own, with zero real degradation, it already cost
+almost as much KL as the entire "default T1/T2" row of the original table - meaning a large part of what that
+table attributed to "the cost of skipping/cold-reading a few experts" was actually this unrelated effect (forcing
+full precision where the arena would have read cold on its own), not the degradation mechanism itself.
+**Fixed** (`vk_dense.c`, `expert_tier.c`, next commit): new `MOE_TIER_NONE`; the generic reset now writes
+`MOE_TIER_NONE` instead of `MOE_TIER_FULL`; `et_bx_pick` already treated anything other than COLD or FULL as "no
+opinion, fall through to the usual heat-based choice" - nothing needed to change there. P1's own decision loop
+(formula A or B) still writes `MOE_TIER_FULL` deliberately for whoever it decides deserves guaranteed full
+precision ("no matter the cost") - that is intentional, documented, and untouched by the fix. **Regression
+confirmed**: K=6 alone and gate-skip alone (default T1/T2) reproduce the original table's numbers exactly
+(1.56e-01/5 and 2.00e-01/9) - the fix is behavior-preserving for everything already measured and shipped; it only
+changes the case where P10's reset interacted with a `moe_tier` that would otherwise sit idle.
+
+**A deeper leak, found while isolating the bug above for P10, NOT fixed in this round.** Even after the
+`MOE_TIER_NONE` fix, running P10 with `KATANA_EXPERT_RAM=2` at threshold 1.01 ("never accepts K/2, 100% fallback" -
+by definition this has to be numerically identical to running with P10 fully off, exactly what the original P10
+table measured without the arena) still gave KL ~2.20e-01 instead of the ~1e-8 floor. Root cause:
+`halfk_state_save`/`halfk_state_restore` (`lookup.c`) only checkpoint the DeltaNet recurrent state (`m->ssm`) or
+the Vulkan graph's state (`lk_state`) - never expert_tier.c's own RAM arena: which slots hold which experts, their
+heat/usage counters, in-flight reads. The discarded K/2 pass still does real fetches (for its 4 surviving experts
+per layer, across 40 layers) before its result is thrown away - those fetches evict whatever occupied those slots
+and bump the heat counters - and none of that is undone. Confirmed by isolating the variable: the same measurement
+(threshold 1.01) WITHOUT `KATANA_EXPERT_RAM` reproduces the expected floor exactly (KL 1.38e-08, matching to three
+significant figures the "off/1.01" pair the original P10 table already found without the arena). **Conclusion:
+P10's documented exactness guarantee ("the fallback pass has to be indistinguishable from a call that never ran
+K/2") only holds without the RAM arena; combining P10 with `KATANA_EXPERT_RAM` breaks it, and the break is not
+noise - it is a real, large divergence (~0.22 of KL), present from the very first layer of the very first token.**
+Not fixed here: a real fix needs a cheap way to snapshot and restore the arena's own occupancy and heat state per
+speculative token, which is a bigger undertaking (and snapshotting a multi-GB arena once per token could, by
+itself, erase most of the savings P10 is trying to gain) - left as follow-up work, out of scope for this round.
+
+**Clean P10 numbers (without the leak above, i.e. without `KATANA_EXPERT_RAM`), thresholds 0.85 and 0.95.** In the
+default 16-token text there is a single near-certain token (p = 1.000, position 7); raising the threshold from 0.7
+(default) to 0.85 or 0.95 changes nothing on this text (the one accepted token already clears 0.95). Mean KL
+5.36e-03, max KL 2.17e-02, **zero argmax flips in 16** - still ~5x the project's safety line on the mean, but no
+flips at all. Per-position trace: positions 0-6 (before acceptance) sit at the noise floor (~1e-8, as expected);
+the accepted position (7) is at 2.81e-04 (safe, near-certain); positions 8-15 (after acceptance) range from
+2.5e-03 to 2.17e-02 - exactly the cascading-drift cost the docs already predicted (the state genuinely changed
+once, and that propagates), not a sign of broken exactness. This is the cleanest P10 measurement made so far: it
+isolates the mechanism's real cost from the arena leak above.
+
 ### P4. Two-stage output head with a certified shortlist (exact top-k without the full product)
 
 - **Solves.** The largest single dense product of a token: 248,320 x 2,048, about 0.5 G weights, about 0.15 of a CPU

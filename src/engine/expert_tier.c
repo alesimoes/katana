@@ -387,7 +387,12 @@ static void et_bx_pick(int key, int *cold_out, size_t *pos_out, size_t *len_out,
        especialista FULL ou COLD para o token que esta rodando agora; so vale com um token por chamada
        (et_tier_ok), porque em lote (prefill) a mesma vaga serve varios tokens com pesos diferentes e a
        marca so descreve o ultimo moe_route. Sem a marca (desligado, lote, ou especialista que o token atual
-       nao escolheu), cai na escolha por calor de sempre. SKIP nunca chega aqui: et_wrap filtra antes de pedir. */
+       nao escolheu), cai na escolha por calor de sempre. SKIP nunca chega aqui: et_wrap filtra antes de pedir.
+       MOE_TIER_NONE (reset generico do P10 antes do corte, nenhuma opiniao de P1 nem P10 para este
+       especialista agora) cai no mesmo "escolha por calor de sempre" do desligado - so MOE_TIER_FULL
+       escrito pelo proprio laco de decisao do P1 forca a leitura cheia (bug corrigido em 2026-11-28:
+       antes o reset generico usava o mesmo valor que isto, forcando precisao plena sem o P1 ter
+       decidido nada). */
     if (et_tier_ok && moe_tier[key] == MOE_TIER_COLD && b->cpos) cold = 1;
     else if (et_tier_ok && moe_tier[key] == MOE_TIER_FULL) cold = 0;
     else cold = b->cpos && (et_force_cold || (!et_force_hot && et.ghot[key] * (double)(et.L * et.E) < et.gsum));

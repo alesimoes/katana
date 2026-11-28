@@ -361,6 +361,41 @@ risky to ship on" (`KATANA_MOE_ROWS8`, section 3.3: KL ~1e-3, 1 flip in 16, alre
 stricter thresholds); that is open for whoever revisits this. The implementation and the switches stay in the
 engine either way, off, for anyone who wants to explore that space without writing the plumbing again.
 
+**Follow-up (2026-11-28): milder sweep, corrected formulas, one real bug fixed.** The owner asked two direct
+questions about the table above: did we get the implementation wrong, and is there a milder setting that is
+actually safe? Full writeup with derivations in `docs/research-hardware-algorithms.md` ("P1/P2/P3 revisited" and
+the "Measured" subsection right after it); summary here:
+
+- **No bug in P3's or P2's own math** (renormalization, residency mask, EMA) — confirmed by rereading
+  `moe_route`. K = 7 alone (the mildest static cut possible) still gives KL 1.00e-01, 1 flip past the margin —
+  *worse* than the ~4e-2 the math predicted from the K = 6 point, and still nowhere near safe. No static K cut
+  from 8 passes the ~1e-3 line.
+- **A real implementation bug was found and fixed**, in P1/P10's shared `moe_tier` array (`vk_dense.c`,
+  `expert_tier.c`): the generic reset before any cut wrote `MOE_TIER_FULL`, which `et_bx_pick` reads as "force
+  the full-precision copy, override the arena's own heat-based choice" — the same value P1's own decision loop
+  writes deliberately. Since `moe_tier` never goes back to NULL once allocated, this meant *any* call after the
+  first time P1 or P10 touched it — including calls where neither was making a real decision — forced full
+  precision for every selected expert, overriding `KATANA_EXPERT_RAM`'s own pre-existing cold-copy quantization.
+  Measured in isolation (thresholds that by construction degrade nothing): ~2.19e-01 KL on its own, almost the
+  size of the "default T1/T2" row above — meaning a large share of that row's KL was this unrelated effect, not
+  the degradation mechanism. **Fixed**: new `MOE_TIER_NONE`, the generic reset now writes it instead of `FULL`.
+  Regression-confirmed to reproduce the table above unchanged (K=6 alone 1.56e-01/5, gate-skip alone 2.00e-01/9).
+- **P2 corrected (G, the mean logit drop near the cut, instead of D, the whole layer's range): a real safe
+  setting was found.** `KATANA_MOE_CACHE_MODE=1`, `KATANA_MOE_CACHE_LAMBDA=0.01` measures KL 2.57e-07, 0 flips —
+  inside the project's own safe line — with a measured (not hypothetical) residency hit-rate gain (87.2% to
+  87.6% on this 16-token run). `KATANA_MOE_CACHE_LAMBDA=0.015` is already unsafe (KL 3.90e-02); the old D formula
+  was never safe at any lambda tried (0.1, 0.2, 0.3, 0.5). This is the one candidate from this whole round worth
+  the owner's attention for a possible default-on — see the research doc for the full numbers.
+- **P1 corrected (entropy formula B, `KATANA_GATE_SKIP=2`) does not help.** It is strictly more conservative by
+  construction (only 8 experts skipped against formula A's 204 on the same text) yet lands at the same KL order of
+  magnitude (1.88e-01) with 3 flips past the margin. This model's MoE mixture is sensitive enough that even a
+  single mis-read expert among the eight of one token, in one layer of forty, already moves the final argmax —
+  the problem is not "too many experts degraded", so a stricter rule does not fix it. No safe window found for P1
+  in either formula.
+- **Decision unchanged for P1 and P3** (off by default). **P2's corrected formula is a new, real candidate** —
+  the owner may want `KATANA_MOE_CACHE_MODE=1`/`KATANA_MOE_CACHE_LAMBDA=0.01` on by default; left off for now
+  pending that call.
+
 **Confidence-gated half-K token with fallback (P10, `docs/research-hardware-algorithms.md`): implemented
 2026-11-28, behind switches, both OFF by default (changes the output when on).** `KATANA_MOE_HALFK_FALLBACK`
 (default off) and `KATANA_MOE_HALFK_THRESH` (default 0.7, MoBiLE's own number). In `src/engine/lookup.c`
@@ -448,6 +483,28 @@ enough to ship, is much smaller than that estimate — most of the token's cost 
 K/2 pass's router choices are not used for prefetch on the fallback pass (the idea the research document
 suggested as the mechanism's main remaining upside); that is unimplemented follow-up work, same status as P3's
 own "does not yet save bytes" gap.
+
+**Follow-up (2026-11-28): a deeper exactness gap found, and clean numbers without it.** While auditing the P1/P2/P3
+bug above (`moe_tier` reset writing `FULL` instead of a neutral value — fixed, see that section), the same test
+applied to P10 (threshold 1.01, "never accepts K/2", which by definition must reproduce "P10 fully off") kept
+showing KL ~2.20e-01 with `KATANA_EXPERT_RAM=2` even *after* the fix — instead of the ~1e-8 floor the row above
+already found without the arena. Root cause (not fixed, full writeup in `docs/research-hardware-algorithms.md`):
+`halfk_state_save`/`halfk_state_restore` only checkpoint the DeltaNet recurrent state (or the Vulkan graph's
+state) — never `expert_tier.c`'s own RAM arena (slot occupancy, heat counters, in-flight reads). The discarded
+K/2 pass still does real fetches for its surviving experts in every layer before its result is thrown away, and
+those fetches evict and re-heat the arena for good — nothing undoes that. Confirmed by removing the arena from the
+same test: without `KATANA_EXPERT_RAM`, threshold 1.01 reproduces the expected floor exactly (KL 1.38e-08, matching
+the row above to three figures). **So the fallback-exactness guarantee only holds without the RAM arena; combining
+P10 with `KATANA_EXPERT_RAM` breaks it by a real, non-trivial amount, not noise.** Left as follow-up work — a real
+fix needs a cheap arena snapshot/restore per speculative token, which could itself cost more than P10 saves.
+
+Re-measured cleanly (without `KATANA_EXPERT_RAM`, so free of the leak above), thresholds 0.85 and 0.95 behave like
+0.7 on this text (the one near-certain token already clears 0.95): mean KL 5.36e-03, max 2.17e-02, **0 argmax
+flips in 16**, fallback 15/16 (93.8%). Per-position: positions before acceptance sit at the ~1e-8 floor, the
+accepted position is 2.81e-04 (safe), and positions after it carry 2.5e-03 to 2.17e-02 of cascading drift — the
+same irreversible cost already described above, not an exactness failure. This is the cleanest P10 measurement
+made so far, and it is still ~5x the project's safety line on the mean (zero flips, though) — the decision to keep
+both switches off by default stands.
 
 **Activation sparsity inside an expert (P9, `docs/research-hardware-algorithms.md`): measured on the real
 model, kernel not built — not viable (2026-11-28).** `katana sparsity` now runs `sparsity_expert`

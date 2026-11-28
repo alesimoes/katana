@@ -1318,13 +1318,26 @@ static const float *moe_lg_ext;     /* logits do roteador ja calculados (na GPU)
 #define MOE_TIER_FULL 0
 #define MOE_TIER_COLD 1
 #define MOE_TIER_SKIP 2
+#define MOE_TIER_NONE 3     /* bug real achado na auditoria de 2026-11-28 (docs/optimization-roadmap.md):
+   "nenhuma opiniao do P1/P10 para este especialista agora" - ver moe_route, o reset antes do corte */
 
 /* P2 (roteamento consciente do cache, KATANA_MOE_CACHE_LAMBDA, padrao 0 = desligado): antes do top-K,
    z' = z + lambda*D*m, m = 1 se o especialista esta residente (vaga do cache de calor na VRAM, ou da arena
    de RAM de expert_tier.c), D = media corrente (EMA) do range (maior - menor) da pontuacao de escolha da
    camada. Sem nenhuma das duas camadas de memoria ligada, m vale 1 para todos (soma a mesma constante a
-   todos: o top-K nunca muda so por isso). Os pesos da mistura sempre saem de z (pr), nunca de z' (ch). */
+   todos: o top-K nunca muda so por isso). Os pesos da mistura sempre saem de z (pr), nunca de z' (ch).
+
+   KATANA_MOE_CACHE_MODE=1 troca D por G (achado da revisao matematica de 2026-11-28, docs/
+   research-hardware-algorithms.md "P1/P2/P3 revisited" - commit c278bbc): D e o range da camada inteira
+   (maior - menor pontuacao entre os E especialistas), que cresce com E (256 aqui) enquanto o espacamento
+   entre ranks vizinhos do top-K encolhe - o mesmo lambda fica muito mais forte aqui do que num modelo com
+   poucos especialistas (Mixtral, K=2). G e a queda media de pontuacao por rank, medida so perto do corte
+   de verdade (entre o K-esimo e o (K+kappa)-esimo escolhido, kappa = KATANA_MOE_CACHE_KAPPA, padrao 4):
+   G = (z_(K) - z_(K+kappa)) / kappa. Com G em vez de D, lambda passa a significar "quantos ranks um
+   residente pode pular" - independente de E/K, e por isso o lambda seguro esperado e bem menor (0.01-0.03
+   contra 0.1-0.5 de D). moe_D guarda a EMA de qualquer um dos dois (so o que entra nela muda com o modo). */
 static float moe_cache_lambda = -1.0f;
+static int moe_cache_mode = -1, moe_cache_kappa = -1;
 static float *moe_D;
 static int (*moe_cache_hook)(int l, int e);     /* arena de RAM (expert_tier.c): et_resident, et.where[l*E+e] >= 0 */
 
@@ -1358,20 +1371,36 @@ static void moe_k_parse_layers(int NL) {
 }
 
 /* P1 (precisao/pulo por importancia do portao, so para quem nao esta residente): KATANA_GATE_SKIP=1 liga
-   (padrao desligado). KATANA_GATE_T1/T2 (padrao 0.6/0.9): s_i = soma dos pesos normalizados (ja depois do
-   moe_norm/exp_scale/exp_w e do corte do P3) dos especialistas com rank de peso estritamente melhor que i
-   (rank 1 = maior peso, sempre precisao plena, igual os residentes). s_i <= T1: precisao plena custe o que
-   custar; T1 < s_i <= T2: se nao residente, copia fria (Q2_K do pacote .exb, se existir; sem pacote frio,
-   nao ha o que trocar e fica plena); s_i > T2: se nao residente, pulado (peso zerado, nunca buscado).
-   Renormalizacao apos um pulo: os pesos que sobram sao escalados para somar o que somavam antes do pulo
-   (mesma escolha do P3, pela mesma razao - preservar a massa da mistura é mais correto matematicamente do
-   que deixar a soma cair, que enviesaria a saida para baixo de forma sistematica).
+   a formula (A) abaixo (padrao desligado). KATANA_GATE_T1/T2 (padrao 0.6/0.9): s_i = soma dos pesos
+   normalizados (ja depois do moe_norm/exp_scale/exp_w e do corte do P3) dos especialistas com rank de peso
+   estritamente melhor que i (rank 1 = maior peso, sempre precisao plena, igual os residentes). s_i <= T1:
+   precisao plena custe o que custar; T1 < s_i <= T2: se nao residente, copia fria (Q2_K do pacote .exb, se
+   existir; sem pacote frio, nao ha o que trocar e fica plena); s_i > T2: se nao residente, pulado (peso
+   zerado, nunca buscado). Renormalizacao apos um pulo: os pesos que sobram sao escalados para somar o que
+   somavam antes do pulo (mesma escolha do P3, pela mesma razao - preservar a massa da mistura é mais
+   correto matematicamente do que deixar a soma cair, que enviesaria a saida para baixo de forma
+   sistematica).
    moe_tier[camada*E+especialista] fica pronto para a proxima chamada de moe_cpu_multi desta mesma camada e
    token: expert_tier.c (et_bx_pick) le FULL/COLD para escolher o registro buscado numa falta, e et_wrap
    nunca pede o que esta marcado SKIP (reusa os dados de outro especialista deste lote, peso zero, nunca lê
-   lixo nem busca o que foi pulado). */
+   lixo nem busca o que foi pulado).
+
+   KATANA_GATE_SKIP=2 liga a formula (B) (revisao matematica de 2026-11-28, docs/research-hardware-
+   algorithms.md "P1/P2/P3 revisited", commit c278bbc): a formula (A) usa s_i cumulativo e limiares
+   absolutos (T1/T2), que nao levam em conta quantos especialistas o token realmente usa (K) nem o quao
+   concentrado o portao esta - em K=8/E=256 a soma cumulativa passa de T1/T2 bem mais rapido do que nos
+   K=2 dos papers de origem, degradando sufixos muito maiores do que o pretendido. A formula (B) e por
+   especialista, nao cumulativa, e invariante em K: H(w) = entropia de Shannon dos pesos normalizados do
+   portao (sobre os sobreviventes do corte do P3), K_eff = exp(H(w)) ("numero efetivo" de especialistas
+   que o portao esta realmente usando - K_eff = no quando a mistura e uniforme). Para cada especialista i
+   (que nao seja o rank 1 nem residente): metrica_i = p_i * K_eff, onde p_i e o peso normalizado sobre os
+   sobreviventes; metrica_i < KATANA_GATE_EB0 (padrao 0.14): pulado; metrica_i < KATANA_GATE_EB1 (padrao
+   0.78): copia fria; senao, precisao plena. metrica_i = 1 e exatamente "este especialista tem a fatia
+   media de 1/K_eff" - abaixo disso ele contribui menos do que a media dos que o portao esta de fato
+   usando, acima disso mais. Mesma renormalizacao da formula (A) depois do pulo. */
 static int moe_gate_skip = -1;
 static float moe_gate_t1 = -1.0f, moe_gate_t2 = -1.0f;
+static float moe_gate_eb0 = -1.0f, moe_gate_eb1 = -1.0f;
 static uint8_t *moe_tier;
 
 /* P10 (pesquisa, docs/research-hardware-algorithms.md: "Confidence-gated half-K token with fallback"):
@@ -1396,10 +1425,14 @@ static void moe_route(Model *m, const Layer *L, int l) {
     if (moe_k_global == -2) { const char *s = getenv("KATANA_MOE_K"); moe_k_global = s ? atoi(s) : 0; }
     if (!moe_k_layer) moe_k_parse_layers(c->n_layers);
     if (moe_cache_lambda < 0.0f) { const char *s = getenv("KATANA_MOE_CACHE_LAMBDA"); moe_cache_lambda = s ? (float)atof(s) : 0.0f; }
+    if (moe_cache_mode < 0) { const char *s = getenv("KATANA_MOE_CACHE_MODE"); moe_cache_mode = s ? atoi(s) : 0; }
+    if (moe_cache_kappa < 0) { const char *s = getenv("KATANA_MOE_CACHE_KAPPA"); moe_cache_kappa = s ? atoi(s) : 4; if (moe_cache_kappa < 1) moe_cache_kappa = 1; if (moe_cache_kappa > MOE_KMAX - 1) moe_cache_kappa = MOE_KMAX - 1; }
     if (moe_cache_lambda > 0.0f && !moe_D) moe_D = xalloc(c->n_layers, sizeof(float));
-    if (moe_gate_skip < 0) { const char *s = getenv("KATANA_GATE_SKIP"); moe_gate_skip = s && atoi(s) != 0; }
+    if (moe_gate_skip < 0) { const char *s = getenv("KATANA_GATE_SKIP"); moe_gate_skip = s ? atoi(s) : 0; }
     if (moe_gate_t1 < 0.0f) { const char *s = getenv("KATANA_GATE_T1"); moe_gate_t1 = s ? (float)atof(s) : 0.6f; }
     if (moe_gate_t2 < 0.0f) { const char *s = getenv("KATANA_GATE_T2"); moe_gate_t2 = s ? (float)atof(s) : 0.9f; }
+    if (moe_gate_eb0 < 0.0f) { const char *s = getenv("KATANA_GATE_EB0"); moe_gate_eb0 = s ? (float)atof(s) : 0.14f; }
+    if (moe_gate_eb1 < 0.0f) { const char *s = getenv("KATANA_GATE_EB1"); moe_gate_eb1 = s ? (float)atof(s) : 0.78f; }
     if ((moe_gate_skip || moe_k_force > 0) && !moe_tier) moe_tier = xalloc((size_t)c->n_layers * E, 1);
     float *pr = moe.lg, *ch = moe.ch;
     if (moe_lg_ext) memcpy(pr, moe_lg_ext, (size_t)E * sizeof(float));
@@ -1407,10 +1440,28 @@ static void moe_route(Model *m, const Layer *L, int l) {
     if (c->gate_sig) for (int e = 0; e < E; e++) { pr[e] = 1.0f / (1.0f + expf(-pr[e])); ch[e] = pr[e] + (L->exp_bias ? L->exp_bias[e] : 0.0f); }
     else { if (L->router_b) for (int e = 0; e < E; e++) pr[e] += L->router_b[e]; softmax(pr, E); memcpy(ch, pr, (size_t)E * sizeof(float)); }
     if (moe_cache_lambda > 0.0f) {                      /* P2: vies de residencia na pontuacao de escolha, nunca no peso */
-        float mx = ch[0], mn = ch[0];
-        for (int e = 1; e < E; e++) { if (ch[e] > mx) mx = ch[e]; if (ch[e] < mn) mn = ch[e]; }
-        const float range = mx - mn;
-        moe_D[l] = moe_D[l] <= 0.0f ? range : moe_D[l] * 0.95f + range * 0.05f;
+        float stat;
+        if (moe_cache_mode == 1) {
+            /* formula (B), G: queda media de pontuacao por rank perto do corte de K (topv[K-1] = z_(K),
+               topv[kk-1] = z_(K+kappa)), em vez do range da camada inteira - ver o comentario de moe_cache_mode */
+            static float *scratch; if (!scratch) scratch = xalloc(E, sizeof(float));
+            memcpy(scratch, ch, (size_t)E * sizeof(float));
+            int kk = K + moe_cache_kappa; if (kk > E) kk = E; if (kk > MOE_KMAX) kk = MOE_KMAX;
+            float topv[MOE_KMAX];
+            for (int j = 0; j < kk; j++) {
+                int best = 0;
+                for (int e = 1; e < E; e++) if (scratch[e] > scratch[best]) best = e;
+                topv[j] = scratch[best]; scratch[best] = -INFINITY;
+            }
+            const int denom = kk - K;
+            stat = (K >= 1 && K <= kk && denom > 0) ? (topv[K - 1] - topv[kk - 1]) / (float)denom : 0.0f;
+            if (stat < 0.0f) stat = 0.0f;
+        } else {
+            float mx = ch[0], mn = ch[0];
+            for (int e = 1; e < E; e++) { if (ch[e] > mx) mx = ch[e]; if (ch[e] < mn) mn = ch[e]; }
+            stat = mx - mn;
+        }
+        moe_D[l] = moe_D[l] <= 0.0f ? stat : moe_D[l] * 0.95f + stat * 0.05f;
         const float bias = moe_cache_lambda * moe_D[l];
         if (bias > 0.0f) for (int e = 0; e < E; e++) if (moe_resident(c, l, e)) ch[e] += bias;
     }
@@ -1430,10 +1481,24 @@ static void moe_route(Model *m, const Layer *L, int l) {
     if (moe_k_force > 0) { keff = moe_k_force < K ? moe_k_force : K; keff_force = 1; }
     else if (moe_k_layer[l] > 0) keff = moe_k_layer[l] < K ? moe_k_layer[l] : K;
     else if (moe_k_global > 0) keff = moe_k_global < K ? moe_k_global : K;
-    /* reseta para FULL antes de qualquer corte: sem isto, um MOE_TIER_SKIP gravado pela passada de K/2
-       do P10 sobraria para a passada de fallback (K completo) do mesmo token, que tem de ser identica
-       a uma chamada direta sem P10 nenhum */
-    if (moe_tier) for (int k = 0; k < K; k++) moe_tier[(size_t)l * E + moe.sel[k]] = (uint8_t)MOE_TIER_FULL;
+    /* reseta para NONE (nenhuma opiniao do P1/P10) antes de qualquer corte: sem isto, um MOE_TIER_SKIP
+       gravado pela passada de K/2 do P10 sobraria para a passada de fallback (K completo) do mesmo
+       token, que tem de ser identica a uma chamada direta sem P10 nenhum.
+       Bug real corrigido na auditoria de 2026-11-28 (docs/optimization-roadmap.md): este reset escrevia
+       MOE_TIER_FULL, nao MOE_TIER_NONE - e et_bx_pick (expert_tier.c) trata FULL como uma decisao
+       deliberada ("force a leitura cheia, custe o que custar"), nao como "sem marca". Com EXPERT_RAM
+       ligado, isto forcava leitura em precisao plena para TODOS os especialistas escolhidos em TODA
+       chamada depois da primeira vez que moe_tier foi alocado - mesmo em chamadas onde nem P1
+       (moe_gate_skip) nem P10 (moe_k_force) estavam fazendo nenhuma escolha de verdade (ex.: a passada
+       de fallback do P10, ou qualquer token seguinte, com P1 desligado) - sobrescrevendo a escolha
+       natural por calor do arena (et_bx_pick, "quantizacao mista") para especialistas que o P10/P1 nunca
+       opinou sobre. Media com KATANA_EXPERT_RAM=2: isto por si so (sem nenhuma troca de K ou pulo real)
+       ja custava KL ~0.22 contra a referencia, dominando as medidas de P1/P10 com o arena ligado e
+       quebrando exatamente a garantia que o comentario acima promete ("identica a uma chamada sem P10
+       nenhum"). MOE_TIER_FULL continua existindo e e escrito deliberadamente pelo proprio laco do P1
+       (formula A ou B) quando ele decide que aquele especialista merece precisao plena - esse uso fica
+       como estava, documentado e intencional; so o reset generico deixou de usar o mesmo valor. */
+    if (moe_tier) for (int k = 0; k < K; k++) moe_tier[(size_t)l * E + moe.sel[k]] = (uint8_t)MOE_TIER_NONE;
     if (keff < K) {
         int order[MOE_KMAX];
         for (int k = 0; k < K; k++) order[k] = k;
@@ -1447,7 +1512,30 @@ static void moe_route(Model *m, const Layer *L, int l) {
            e isto que poupa a leitura, nao apenas o peso zerado que o P3 simples ja fazia */
         if (keff_force && moe_tier) for (int i = keff; i < K; i++) moe_tier[(size_t)l * E + moe.sel[order[i]]] = (uint8_t)MOE_TIER_SKIP;
     }
-    if (moe_gate_skip) {                                 /* P1: precisao/pulo por importancia, so quem nao esta residente */
+    if (moe_gate_skip == 2) {                     /* P1 formula (B): entropia, por especialista, invariante em K */
+        int order[MOE_KMAX], no = 0, top = -1;
+        for (int k = 0; k < K; k++) if (moe.w[k] > 0.0f) { order[no++] = k; if (top < 0 || moe.w[k] > moe.w[top]) top = k; }
+        float before = 0.0f, after = 0.0f;
+        for (int i = 0; i < no; i++) before += moe.w[order[i]];
+        const float binv = before > eps ? 1.0f / before : 1.0f / eps;
+        double H = 0.0;
+        for (int i = 0; i < no; i++) { const float p = moe.w[order[i]] * binv; if (p > 1e-12f) H -= (double)p * log((double)p); }
+        const float keff_ent = (float)exp(H);
+        for (int i = 0; i < no; i++) {
+            const int k = order[i];
+            const float p = moe.w[k] * binv;
+            const float metric = p * keff_ent;
+            int tier = MOE_TIER_FULL;
+            if (k != top && !moe_resident(c, l, moe.sel[k])) {
+                if (metric < moe_gate_eb0) tier = MOE_TIER_SKIP;
+                else if (metric < moe_gate_eb1) tier = MOE_TIER_COLD;
+            }
+            if (moe_tier) moe_tier[(size_t)l * E + moe.sel[k]] = (uint8_t)tier;
+            if (tier == MOE_TIER_SKIP) moe.w[k] = 0.0f;
+        }
+        for (int i = 0; i < no; i++) after += moe.w[order[i]];
+        if (after > 0.0f && after < before) { const float scale = before / after; for (int i = 0; i < no; i++) moe.w[order[i]] *= scale; }
+    } else if (moe_gate_skip) {                          /* P1 formula (A): precisao/pulo por importancia cumulativa, so quem nao esta residente */
         int order[MOE_KMAX], no = 0;
         for (int k = 0; k < K; k++) if (moe.w[k] > 0.0f) order[no++] = k;
         for (int i = 1; i < no; i++) { int t = order[i], j = i - 1; while (j >= 0 && moe.w[order[j]] < moe.w[t]) { order[j + 1] = order[j]; j--; } order[j + 1] = t; }
