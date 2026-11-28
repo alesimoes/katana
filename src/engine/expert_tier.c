@@ -9,13 +9,25 @@
  *   KATANA_EXPERT_RAM=<GB>      orcamento (maximo 25)
  *   KATANA_EXPERT_POLICY=heat|lru   despejo: frequencia com decaimento (padrao) ou menos recente
  *   KATANA_EXPERT_DECAY=<g>     fator de decaimento por token da frequencia (padrao 0.95)
- *   KATANA_EXPERT_PRED=early|cooc|prev|none   quem adivinha os especialistas da proxima camada (padrao early)
+ *   KATANA_EXPERT_PRED=early|cooc|prev|none|fit   quem adivinha os especialistas da proxima camada (padrao early)
  *   KATANA_EXPERT_PFN=<n>       quantos prever por camada (padrao K)
  *   KATANA_EXPERT_IO=<n>        threads de leitura (padrao 16)
  *   KATANA_EXPERT_DIRECT=0      leitura com cache do sistema em vez de O_DIRECT
  *   KATANA_EXPERT_PFD=<d>       distancia da previsao em camadas (padrao 1; 2 e 3 usam o roteador antecipado)
  *   KATANA_EXPERT_CLASS=0       desliga classes de frequencia no despejo (padrao ligado; ver abaixo)
  *   KATANA_EXPERT_GROUP=0       desliga o agrupamento de leituras vizinhas (padrao ligado; so com pacote .exb)
+ *   KATANA_EXPERT_HEATW=1       pesa o despejo (et_victim) pela contagem real do lote, nao so por unicidade (P5b;
+ *                               desligado por padrao - muda saida se houver copia fria, ver comentario em et_wrap)
+ *   KATANA_EXPERT_GHOTW=1       o mesmo peso no calor global (et.ghot, tambem usado por et_bx_pick); idem, desligado
+ *   KATANA_EXPERT_HUGE=0        desliga paginas de 2 MB na arena (P7a; padrao ligado, nunca muda bytes lidos)
+ *   KATANA_EXPERT_PINBIG=0      desliga afinidade das threads da arena aos cores de maior frequencia (P7c; padrao
+ *                               ligado, sem efeito numa maquina sem cores desiguais)
+ *   KATANA_EXPERT_MMAP=1        paginas limpas mapeadas em arquivo por vaga em vez de copia na arena anonima (P7b;
+ *                               padrao desligado, so com pacote .exb, sem leituras agrupadas neste modo)
+ *   KATANA_EXPERT_PRED=fit      usa o mapa ajustado por `katana tiersim fit` (P6, <modelo>.ktn.pred) na distancia
+ *                               de KATANA_EXPERT_PFD quando existir; sem mapa para essa (camada, distancia), cai
+ *                               no roteador antecipado direto (et_early) - nunca falha, nunca muda o que o
+ *                               roteador real escolhe, so o alvo da leitura adiantada
  *
  * Pacote de especialistas (katana bundle <modelo.gguf>): no GGUF as tres matrizes de um especialista (gate, up, down)
  * ficam em tres regioes afastadas do arquivo, entao trazer um especialista sao tres leituras. O comando grava
@@ -69,6 +81,12 @@
 #ifndef O_DIRECT
 #define O_DIRECT 040000
 #endif
+#ifndef MADV_HUGEPAGE
+#define MADV_HUGEPAGE 14    /* ausente em alguns cabecalhos libc mais antigos */
+#endif
+#ifndef MADV_POPULATE_READ
+#define MADV_POPULATE_READ 22    /* idem; ja usado em qwen4exp.c */
+#endif
 
 static const uint8_t *et_base;                          /* inicio do arquivo mapeado */
 static char et_path[1024];
@@ -84,7 +102,9 @@ typedef struct {
     uint64_t ptick;             /* token em que a previsao a pediu */
     double heat;                /* frequencia com decaimento (escala crescente) */
     int cold;                   /* 1 = a vaga tem a copia fria (et.cold_type), nao a original */
-    size_t doff[3];             /* onde os dados de cada matriz comecam na vaga */
+    size_t doff[3];             /* onde os dados de cada matriz comecam na vaga (ou dentro de fmap, P7b) */
+    void *fmap; size_t fmaplen;  /* P7(b): so com KATANA_EXPERT_MMAP - mmap proprio do registro no pacote,
+                                    paginas limpas mapeadas em arquivo em vez de copia na arena anonima */
 } EtSlot;
 typedef struct { int slot; size_t dst, off, len; } EtJob;      /* le [off, off+len) do arquivo para vaga + dst */
 #define ET_GMAX 8                    /* especialistas vizinhos por leitura agrupada (so pacote .exb) */
@@ -114,6 +134,11 @@ static struct {
     EtGJob *gq; int gqh, gqt;                                /* fila das leituras agrupadas (mesma capacidade de q) */
     int group; uint64_t greads, gmembers;                    /* KATANA_EXPERT_GROUP e suas contagens */
     int hclass;                                              /* KATANA_EXPERT_CLASS: despejo por classe de frequencia */
+    int huge;                                                /* P7(a): a arena caiu em paginas de 2 MB (madvise OK) */
+    int pinbig;                                              /* P7(c): threads da arena nos cores "grandes" (maior freq. maxima) */
+    int filebacked;                                          /* P7(b): KATANA_EXPERT_MMAP - paginas limpas (mmap do .exb) em vez da arena anonima */
+    int heatw;                                               /* KATANA_EXPERT_HEATW: despejo pesado pela contagem real do lote (P5b) */
+    int ghotw;                                               /* KATANA_EXPERT_GHOTW: o mesmo peso no calor GLOBAL (et.ghot), que tambem alimenta hi/fria (et_bx_pick) */
     int stop;
     /* previsao: coocorrencia aprendida e ultima escolha por camada */
     float *co; float *conn; int *prev;
@@ -140,8 +165,37 @@ static int et_pread_full(int fd, void *buf, size_t len, off_t off) {
     }
     return 0;
 }
+/* P7(c) (docs/research-hardware-algorithms.md, celular): mascara dos cores de maior frequencia maxima
+   (A720 no Exynos 1580, contra os A520 - trabalho limitado por banda de memoria rende mais nos "grandes").
+   Le /sys/devices/system/cpu/cpuN/cpufreq/cpuinfo_max_freq de cada N; numa maquina com todos os cores iguais
+   (o notebook deste projeto), nbig cobre todos os cores e et_bigw volta 0 (sem mascara = sem restricao,
+   nunca reduz paralelismo onde nao ha cores desiguais). O pool de threads geral (base.c) ja se adapta a
+   cores desiguais por si (contador atomico); isto so fixa as threads proprias da arena (leitura + memcpy
+   das leituras agrupadas, que sao as que pesam em banda de memoria aqui). */
+#define ET_CPU_MAXW 16     /* ate 1024 cpus (16 * 64 bits) */
+static unsigned long et_bigmask[ET_CPU_MAXW]; static int et_bigw;
+static void et_detect_big(void) {
+    static long freqs[1024]; int n = 0;
+    for (; n < 1024; n++) {
+        char fn[160]; snprintf(fn, sizeof fn, "/sys/devices/system/cpu/cpu%d/cpufreq/cpuinfo_max_freq", n);
+        FILE *f = fopen(fn, "r");
+        if (!f) break;
+        if (fscanf(f, "%ld", &freqs[n]) != 1) freqs[n] = 0;
+        fclose(f);
+    }
+    if (n < 2) return;                                  /* 0 ou 1 cpu: nada a decidir */
+    long mx = 0; for (int i = 0; i < n; i++) if (freqs[i] > mx) mx = freqs[i];
+    if (mx <= 0) return;
+    int nbig = 0;
+    for (int i = 0; i < n; i++) if (freqs[i] >= mx - mx / 20) nbig++;   /* 5% do topo = "grande" */
+    if (nbig >= n) return;                              /* todos os cores iguais: sem mascara */
+    const int w = (n + 63) / 64 < ET_CPU_MAXW ? (n + 63) / 64 : ET_CPU_MAXW;
+    for (int i = 0; i < n && i / 64 < w; i++) if (freqs[i] >= mx - mx / 20) et_bigmask[i / 64] |= 1UL << (i % 64);
+    et_bigw = w;
+}
 static void *et_worker(void *arg) {
     (void)arg;
+    if (et.pinbig && et_bigw) syscall(__NR_sched_setaffinity, 0, (size_t)et_bigw * sizeof(unsigned long), et_bigmask);
     pthread_mutex_lock(&et.mu);
     for (;;) {
         while (!et.stop && et.qh == et.qt && et.gqh == et.gqt && et.pqh == et.pqt) pthread_cond_wait(&et.cv_job, &et.mu);
@@ -150,13 +204,17 @@ static void *et_worker(void *arg) {
             EtJob j = et.q[et.qh++ % et.qcap];
             pthread_mutex_unlock(&et.mu);
             const double t0 = now_sec();
-            uint8_t *dst = et.arena + (size_t)j.slot * et.slot_bytes + j.dst;
-            if (et_pread_full(et.fd, dst, j.len, (off_t)j.off) != 0) { perror("expert_tier: pread"); exit(1); }
+            if (et.filebacked) {        /* P7(b): paginas limpas mapeadas em arquivo - so fazer presentes */
+                if (madvise(et.sl[j.slot].fmap, et.sl[j.slot].fmaplen, MADV_POPULATE_READ) != 0) { perror("expert_tier: madvise (filebacked)"); exit(1); }
+            } else {
+                uint8_t *dst = et.arena + (size_t)j.slot * et.slot_bytes + j.dst;
+                if (et_pread_full(et.fd, dst, j.len, (off_t)j.off) != 0) { perror("expert_tier: pread"); exit(1); }
+            }
             const double dt = now_sec() - t0;
             pthread_mutex_lock(&et.mu);
             et.t_read += dt; et.bytes += (double)j.len; et.reads++;
             if (--et.sl[j.slot].pend == 0) { et.sl[j.slot].state = 2; pthread_cond_broadcast(&et.cv_done); }
-        } else if (et.gqh != et.gqt) {               /* leitura agrupada: varios especialistas vizinhos, um pread so */
+        } else if (et.gqh != et.gqt) {               /* leitura agrupada: varios especialistas vizinhos, um pread so (nunca com et.filebacked - ver et_wrap) */
             EtGJob g = et.gq[et.gqh++ % et.qcap];
             pthread_mutex_unlock(&et.mu);
             const double t0 = now_sec();
@@ -173,8 +231,12 @@ static void *et_worker(void *arg) {
             EtJob j = et.pq[et.pqh++ % et.qcap];
             pthread_mutex_unlock(&et.mu);
             const double t0 = now_sec();
-            uint8_t *dst = et.arena + (size_t)j.slot * et.slot_bytes + j.dst;
-            if (et_pread_full(et.fd, dst, j.len, (off_t)j.off) != 0) { perror("expert_tier: pread"); exit(1); }
+            if (et.filebacked) {        /* P7(b): idem, so faz as paginas presentes */
+                if (madvise(et.sl[j.slot].fmap, et.sl[j.slot].fmaplen, MADV_POPULATE_READ) != 0) { perror("expert_tier: madvise (filebacked)"); exit(1); }
+            } else {
+                uint8_t *dst = et.arena + (size_t)j.slot * et.slot_bytes + j.dst;
+                if (et_pread_full(et.fd, dst, j.len, (off_t)j.off) != 0) { perror("expert_tier: pread"); exit(1); }
+            }
             const double dt = now_sec() - t0;
             pthread_mutex_lock(&et.mu);
             et.t_read += dt; et.bytes += (double)j.len; et.reads++;
@@ -309,6 +371,7 @@ static void et_slot_take(int s, int l, int e, int demand) {
     if (p->key >= 0) {
         if (p->pf) et.pf_wasted++;
         et.where[p->key] = -1;
+        if (et.filebacked && p->fmap) { munmap(p->fmap, p->fmaplen); p->fmap = NULL; p->fmaplen = 0; }     /* P7(b) */
     }
     p->key = l * et.E + e; et.where[p->key] = s; p->state = 1; p->pf = !demand; p->ptick = et.tick;
     p->heat = et.ghot ? et.ghot[p->key] : 0; p->cold = 0;
@@ -343,6 +406,12 @@ static void et_fill(Model *m, int s, int l, int e, int demand) {
         p->cold = cold;
         for (int r = 0; r < 3; r++) p->doff[r] = rel[r];
         if (cold) et.fetch_cold++; else et.fetch_hot++;
+        if (et.filebacked) {            /* P7(b): mapeia o registro no lugar de copiar pra arena anonima; o
+                                            worker so precisa fazer as paginas ficarem presentes (MADV_POPULATE_READ) */
+            void *mp = mmap(NULL, len, PROT_READ, MAP_PRIVATE, et.fd, (off_t)pos);
+            if (mp == MAP_FAILED) { perror("expert_tier: mmap (filebacked)"); die("expert_tier: sem memoria para mapear o pacote"); }
+            p->fmap = mp; p->fmaplen = len;
+        }
         EtJob j = { s, 0, pos, len };
         p->pend = 1;
         if (demand) et.q[et.qt++ % et.qcap] = j; else et.pq[et.pqt++ % et.qcap] = j;
@@ -421,19 +490,25 @@ static int et_fill_grouped(Model *m, int l, const int *uniq, const int *need, in
 }
 
 /* os dados da matriz r (0 gate, 1 up, 2 down) do especialista que esta na vaga s */
-static const uint8_t *et_slot_data(int s, int r) { return et.arena + (size_t)s * et.slot_bytes + et.sl[s].doff[r]; }
+static const uint8_t *et_slot_data(int s, int r) {
+    if (et.filebacked) return (const uint8_t *)et.sl[s].fmap + et.sl[s].doff[r];     /* P7(b) */
+    return et.arena + (size_t)s * et.slot_bytes + et.sl[s].doff[r];
+}
 
 /* chamada do moe_cpu_multi: devolve 0 se a arena nao pode servir (usa o caminho mapeado) */
 static int et_wrap(Model *m, const Layer *L, const int *ex, const int *xi, int n, int n_x, const float *xs, float *outs) {
-    static Mat *eg, *eu, *ed; static int *ex2, *uniq, *map; static int cap;
+    static Mat *eg, *eu, *ed; static int *ex2, *uniq, *map, *cnt; static int cap;
     const int l = (int)(L - m->layers), E = et.E;
-    if (!eg) { cap = 4096; eg = xalloc(cap, sizeof(Mat)); eu = xalloc(cap, sizeof(Mat)); ed = xalloc(cap, sizeof(Mat)); ex2 = xalloc(cap, 4); uniq = xalloc(cap, 4); map = xalloc(E, 4); }
+    if (!eg) { cap = 4096; eg = xalloc(cap, sizeof(Mat)); eu = xalloc(cap, sizeof(Mat)); ed = xalloc(cap, sizeof(Mat)); ex2 = xalloc(cap, 4); uniq = xalloc(cap, 4); map = xalloc(E, 4); cnt = xalloc(cap, 4); }
     if (n > cap) return 0;
     et.calls++;
     et_tier_ok = moe_tier && n_x == 1;     /* P1: so com um token por chamada (ver et_bx_pick) */
     int nu = 0;
     for (int e = 0; e < E; e++) map[e] = -1;
-    for (int j = 0; j < n; j++) { if (map[ex[j]] < 0) { map[ex[j]] = nu; uniq[nu++] = ex[j]; } ex2[j] = map[ex[j]]; }
+    for (int j = 0; j < n; j++) {
+        if (map[ex[j]] < 0) { map[ex[j]] = nu; uniq[nu] = ex[j]; cnt[nu] = 0; nu++; }
+        cnt[map[ex[j]]]++; ex2[j] = map[ex[j]];
+    }
     if (nu > et.nslots) { et.bypass++; return 0; }
     if (l <= et.last_l) {                                   /* novo token: a escala do calor cresce */
         et.tick++; et.grow /= et.decay;
@@ -446,8 +521,27 @@ static int et_wrap(Model *m, const Layer *L, const int *ex, const int *xi, int n
     et.last_l = l;
     pthread_mutex_lock(&et.mu);
     et.serial++;
+    /* P5(b) (docs/research-hardware-algorithms.md): num lote de prefill, n pode trazer o mesmo
+       especialista repetido por varios tokens (B*K pares para B tokens); sem pesar pela contagem real,
+       um especialista usado por 20 dos 24 tokens do lote esquentava igual a um usado por so 1 - o calor
+       so enxergava "usado neste lote", nao "quanto". et.ghot (aqui) decide, por limiar contra a media
+       (et_bx_pick), se um especialista com copia fria le a cheia ou a fria (quantizacao mista) - mudar
+       esse limiar MUDA os bytes lidos, logo a saida: medido (katana run, CPU, KATANA_EXPERT_RAM=2, pacote
+       com copia fria Q2_K, 24 tokens, greedy), ligar KATANA_EXPERT_GHOTW muda o texto gerado a partir do
+       primeiro token.
+
+       O calor por vaga (et.heatw, mais abaixo, so lido por et_victim) parecia seguro por nunca entrar em
+       et_bx_pick - mas TAMBEM mudou a saida na mesma medida, por um caminho indireto: et_victim escolhe
+       quem sai da arena; se nenhuma vaga serve (todas presas por este lote ou pela previsao), a chamada
+       cai no "ok = 0" mais abaixo e usa o caminho MAPEADO (sempre a copia cheia, ignorando et.ghot). Mudar
+       a ordem de despejo muda QUANDO isso acontece, e o mapeado sempre le cheia onde a arena, pelo
+       limiar de et.ghot, poderia ter lido fria - entao uma troca "so de prioridade" muda, por tabela, qual
+       quantizacao cada token usa. Por isso et.heatw e et.ghotw ficam DESLIGADOS por padrao (ambos mudam
+       saida sempre que o pacote tiver copia fria; sem copia fria - pacote gravado com KATANA_BUNDLE_COLD=0,
+       ou sem pacote .exb nenhum - nenhum dos dois pode mudar saida, so a ordem/velocidade de residencia). */
     if (et.ghot) for (int u = 0; u < nu; u++) {             /* calor global por especialista (sobrevive ao despejo da vaga) */
-        et.ghot[l * E + uniq[u]] += et.grow; et.gsum += et.grow;
+        const double g = et.grow * (et.ghotw ? cnt[u] : 1);
+        et.ghot[l * E + uniq[u]] += g; et.gsum += g;
     }
     int *slot = xalloc(nu, 4); int *need = xalloc(nu, 4), nneed = 0;
     for (int u = 0; u < nu; u++) {                          /* 1) o que ja esta (ou esta vindo) */
@@ -467,7 +561,10 @@ static int et_wrap(Model *m, const Layer *L, const int *ex, const int *xi, int n
         } else need[nneed++] = u;
     }
     int ok = 1;
-    if (et.bx && et.group && nneed >= 2) {                  /* 2) o que falta: agrupa vizinhos quando vale a pena */
+    if (et.bx && et.group && !et.filebacked && nneed >= 2) {  /* 2) o que falta: agrupa vizinhos quando vale a pena (P7b:
+                                                                  sem agrupar com mmap por vaga - cada vizinho teria que
+                                                                  compartilhar um mapeamento so, com contagem de referencia;
+                                                                  mais simples pedir um de cada vez, como abaixo) */
         ok = et_fill_grouped(m, l, uniq, need, nneed, slot);
     } else for (int i = 0; i < nneed && ok; i++) {          /* despeja e le um por um */
         const int u = need[i], s = et_victim();
@@ -486,7 +583,7 @@ static int et_wrap(Model *m, const Layer *L, const int *ex, const int *xi, int n
     et.clock++;
     for (int u = 0; u < nu; u++) if (slot[u] >= 0) {
         EtSlot *p = &et.sl[slot[u]];
-        p->stamp = et.clock; p->heat += et.grow;
+        p->stamp = et.clock; p->heat += et.grow * (et.heatw ? cnt[u] : 1);     /* P5(b): so decide despejo (et_victim); nunca os bytes lidos */
     }
     pthread_mutex_unlock(&et.mu);
     const Config *cfg = &m->cfg;
@@ -536,6 +633,71 @@ static void et_early(Model *m, int lt, const float *x, float *lg) {
     rmsnorm(xn, x, m->layers[lt].ffn_norm, c->dim, c->eps);
     matvec(lg, &m->layers[lt].router, xn, c->n_expert, c->dim);
 }
+
+/* ====================== P6: preditor ajustado dos experts 2-4 camadas adiante ======================
+ * docs/research-hardware-algorithms.md: o roteador antecipado (et_early acima) reusa o roteador da
+ * camada alvo l+d sobre o residuo da camada l - bom a uma camada (78.8% de recall), decai com a
+ * distancia (70.0% a duas, 64.1% a tres). A ideia do P6 e ajustar, por camada fonte l e distancia d,
+ * um mapa linear de posto baixo que corrige o desvio do residuo entre l e l+d: y_pred = x^T * U * V,
+ * U (dim x posto) e V (posto x E), ajustados por minimos quadrados com regularizacao de crista
+ * (ridge) nos tracos (residuo na camada l, pontuacao real do roteador na camada l+d) gravados por
+ * `katana tiersim fit`. So leitura preditiva - entra no lugar de et_early dentro de et_route quando
+ * KATANA_EXPERT_PRED=fit e existe um mapa pra (l, et.pfd); nunca muda o que moe_route escolhe. */
+#define PF_DMIN 2            /* o roteador antecipado direto (et.pred==0) ja cobre d=1 bem */
+#define PF_DMAX 4
+#define PF_ND (PF_DMAX - PF_DMIN + 1)
+typedef struct { float *U, *V; int rank; } PfMap;         /* U: dim x rank; V: rank x E; U==NULL = ausente */
+static struct { int L, E, dim, loaded; PfMap *map; } pfm;  /* pf.map[l * PF_ND + (d - PF_DMIN)] */
+#define PF_MAGIC "KTNPRED1"
+static void pfm_path(char *out, size_t n, const char *model) { snprintf(out, n, "%s.ktn.pred", model); }
+/* carrega o arquivo de mapas gravado por `katana tiersim fit`, se existir e combinar com o modelo.
+   Chamada uma vez, no et_init; sem arquivo (ou sem combinar), pf.loaded fica 0 e et.pred==4 cai de
+   volta no roteador antecipado direto (et_early), nunca falha nem muda o resultado. */
+static void pfm_load(const Model *m, const char *model) {
+    char fn[1100]; pfm_path(fn, sizeof fn, model);
+    FILE *f = fopen(fn, "rb");
+    if (!f) return;
+    char magic[8]; int32_t hdr[4];
+    int ok = fread(magic, 8, 1, f) == 1 && !memcmp(magic, PF_MAGIC, 8) && fread(hdr, 4, 4, f) == 4
+          && hdr[0] == m->cfg.n_layers && hdr[1] == m->cfg.n_expert && hdr[2] == m->cfg.dim;
+    if (!ok) { fclose(f); return; }
+    const int L = hdr[0], E = hdr[1], dim = hdr[2];
+    pfm.L = L; pfm.E = E; pfm.dim = dim;
+    pfm.map = xalloc((size_t)L * PF_ND, sizeof(PfMap));
+    for (int l = 0; l < L && ok; l++) for (int d = 0; d < PF_ND; d++) {
+        uint8_t present = 0;
+        if (fread(&present, 1, 1, f) != 1) { ok = 0; break; }
+        if (!present) continue;
+        int32_t rank = 0;
+        if (fread(&rank, 4, 1, f) != 1 || rank <= 0 || rank > 1024) { ok = 0; break; }
+        float *U = xalloc((size_t)dim * rank, 4), *V = xalloc((size_t)rank * E, 4);
+        if (fread(U, 4, (size_t)dim * rank, f) != (size_t)dim * rank || fread(V, 4, (size_t)rank * E, f) != (size_t)rank * E) { ok = 0; free(U); free(V); break; }
+        pfm.map[l * PF_ND + d].U = U; pfm.map[l * PF_ND + d].V = V; pfm.map[l * PF_ND + d].rank = rank;
+    }
+    fclose(f);
+    pfm.loaded = ok;
+    if (!ok) fprintf(stderr, "expert_tier: %s ignorado (nao combina com o modelo ou esta cortado); refaca com katana tiersim fit\n", fn);
+}
+/* aplica o mapa ajustado (l, d) ao residuo x; devolve 1 se havia mapa (lg preenchido), 0 se nao (quem
+   chama cai no roteador antecipado direto). t: espaco de posto (reusado, no maximo 1024) */
+static int pfm_apply(int l, int d, const float *x, float *lg) {
+    static float t[1024];
+    if (!pfm.loaded || l < 0 || l >= pfm.L || d < PF_DMIN || d > PF_DMAX) return 0;
+    const PfMap *mp = &pfm.map[l * PF_ND + (d - PF_DMIN)];
+    if (!mp->U) return 0;
+    const int dim = pfm.dim, E = pfm.E, r = mp->rank;
+    for (int k = 0; k < r; k++) {
+        double s = 0; const float *col = mp->U + (size_t)k;        /* U guardado linha a linha: U[i*r+k] */
+        for (int i = 0; i < dim; i++) s += (double)x[i] * mp->U[(size_t)i * r + k];
+        t[k] = (float)s;
+    }
+    for (int e = 0; e < E; e++) {
+        double s = 0;
+        for (int k = 0; k < r; k++) s += (double)t[k] * mp->V[(size_t)k * E + e];
+        lg[e] = (float)s;
+    }
+    return 1;
+}
 static void et_prefetch(Model *m, int lt, const int *pred, int np) {
     if (lt >= et.L) return;
     pthread_mutex_lock(&et.mu);
@@ -577,6 +739,10 @@ static void et_route(Model *m, const Layer *L, int l) {
     static float *lg, *sc;
     if (!lg) { lg = xalloc(E, 4); sc = xalloc(E, 4); }
     if (et.pred == 0) { et_early(m, lt, m->x, lg); et_topn(lg, E, np, pred); }
+    else if (et.pred == 4) {                            /* P6: mapa ajustado (l, et.pfd); sem mapa, cai no roteador antecipado */
+        if (!pfm_apply(l, et.pfd, m->x, lg)) et_early(m, lt, m->x, lg);
+        et_topn(lg, E, np, pred);
+    }
     else if (et.pred == 1) {
         memset(sc, 0, E * 4);
         for (int a = 0; a < K; a++) {
@@ -643,6 +809,8 @@ static void et_init(Model *m, const char *path, const uint8_t *base) {
     if (!et_no_bundle) et.bx = et_bx_open(m, path, et.L, et.E, &et.fd, et.direct, &et.cold_type);
     if (et.bx) { mx = 0; for (int i = 0; i < et.L * et.E; i++) if (et.bx[i].rec > mx) mx = et.bx[i].rec; }
     et.hclass = (s = getenv("KATANA_EXPERT_CLASS")) ? atoi(s) != 0 : 1;
+    et.heatw = (s = getenv("KATANA_EXPERT_HEATW")) ? atoi(s) != 0 : 0;     /* P5(b): desligado por padrao - muda saida com copia fria, ver comentario em et_wrap */
+    et.ghotw = (s = getenv("KATANA_EXPERT_GHOTW")) ? atoi(s) != 0 : 0;     /* P5(b): idem */
     /* calor global por especialista: alimenta a escolha hi/fria da quantizacao mista E, com KATANA_EXPERT_CLASS,
        o heat inicial de uma vaga que troca de especialista (et_slot_take) - uma unica tabela para as duas coisas */
     if (et.hclass || (et.bx && et.cold_type)) et.ghot = xalloc((size_t)et.L * et.E, sizeof(double));
@@ -653,16 +821,48 @@ static void et_init(Model *m, const char *path, const uint8_t *base) {
     et.nslots = (int)ns;
     et.policy = (s = getenv("KATANA_EXPERT_POLICY")) && !strcmp(s, "lru") ? 1 : 0;
     et.decay = (s = getenv("KATANA_EXPERT_DECAY")) ? atof(s) : 0.95; et.grow = 1.0;
-    et.pred = (s = getenv("KATANA_EXPERT_PRED")) ? (!strcmp(s, "cooc") ? 1 : !strcmp(s, "prev") ? 2 : !strcmp(s, "none") ? 3 : 0) : 0;
+    et.pred = (s = getenv("KATANA_EXPERT_PRED")) ? (!strcmp(s, "cooc") ? 1 : !strcmp(s, "prev") ? 2 : !strcmp(s, "none") ? 3 : !strcmp(s, "fit") ? 4 : 0) : 0;
+    if (et.pred == 4) pfm_load(m, path);     /* P6: KATANA_EXPERT_PRED=fit - sem arquivo, cai no roteador antecipado */
     et.pfn = (s = getenv("KATANA_EXPERT_PFN")) ? atoi(s) : et.K;
     et.pfd = (s = getenv("KATANA_EXPERT_PFD")) ? atoi(s) : 1;
     if (et.pfd < 1) et.pfd = 1;
     if (et.pred == 1) et.pfd = 1;
     et.nthr = (s = getenv("KATANA_EXPERT_IO")) ? atoi(s) : 16;
+    et.pinbig = (s = getenv("KATANA_EXPERT_PINBIG")) ? atoi(s) != 0 : 1;     /* P7(c): ligado por padrao, so restringe se houver cores desiguais */
+    if (et.pinbig && !et_bigw) et_detect_big();
+    /* P7(b) (docs/research-hardware-algorithms.md, celular): paginas limpas mapeadas em arquivo em vez da
+       copia na arena anonima - sob pressao de memoria o Android descarta paginas limpas de graca e relе do
+       UFS, enquanto paginas anonimas sao comprimidas pro zram (custo de CPU nas duas pontas). Desligado por
+       padrao (fora do escopo deste notebook pra validar o ganho real; precisa do pacote .exb). Sem
+       agrupamento de leituras vizinhas neste modo (ver o comentario em et_wrap). */
+    et.filebacked = et.bx && ((s = getenv("KATANA_EXPERT_MMAP")) && atoi(s) != 0);
+    if (!et.bx && getenv("KATANA_EXPERT_MMAP") && atoi(getenv("KATANA_EXPERT_MMAP")) != 0)
+        fprintf(stderr, "expert_tier: KATANA_EXPERT_MMAP precisa do pacote .exb (katana bundle); ignorado\n");
     if (!et.bx) et.fd = open(path, O_RDONLY | (et.direct ? O_DIRECT : 0));
     if (et.fd < 0) { perror("expert_tier: open"); return; }
-    et.arena = mmap(NULL, (size_t)et.nslots * et.slot_bytes, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
-    if (et.arena == MAP_FAILED) { perror("expert_tier: mmap"); return; }
+    if (et.filebacked) {            /* P7(b): cada vaga mapeia o seu proprio pedaco do pacote (et_fill) - a
+                                        arena compartilhada nao serve pra nada neste modo, so gastaria espaco de
+                                        endereco (e, se tocada, RAM anonima de verdade, o oposto do que o modo quer) */
+        et.arena = NULL;
+    } else {
+    /* P7(a) (docs/research-hardware-algorithms.md, notebook): a arena alinhada a 2 MB cabe quase um
+       especialista (1.96 MB) por pagina enorme, em vez de ~480 entradas de TLB de 4 KB por especialista.
+       mmap NORMAL nao garante alinhamento de 2 MB (so de pagina, 4 KB); pedimos slack extra, alinhamos
+       o ponteiro na mao e devolvemos as bordas que nao vao ser usadas. KATANA_EXPERT_HUGE=0 desliga (fica
+       a alocacao simples de antes); sem THP no kernel (ou desligado), madvise falha e et.huge fica 0 -
+       nunca muda o que e lido, so a classe de pagina por tras do mesmo endereco. */
+        const size_t want = (size_t)et.nslots * et.slot_bytes, align = 1u << 21;
+        const char *hv = getenv("KATANA_EXPERT_HUGE");
+        const int try_huge = hv ? atoi(hv) != 0 : 1;
+        uint8_t *raw = mmap(NULL, want + align, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
+        if (raw == MAP_FAILED) { perror("expert_tier: mmap"); return; }
+        uint8_t *aligned = (uint8_t *)(((uintptr_t)raw + align - 1) & ~(uintptr_t)(align - 1));
+        const size_t head = (size_t)(aligned - raw), tail = (want + align) - head - want;
+        if (head) munmap(raw, head);
+        if (tail) munmap(aligned + want, tail);
+        et.arena = aligned;
+        et.huge = try_huge && madvise(et.arena, want, MADV_HUGEPAGE) == 0;
+    }
     et.where = xalloc((size_t)et.L * et.E, 4);
     for (int i = 0; i < et.L * et.E; i++) et.where[i] = -1;
     et.sl = xalloc(et.nslots, sizeof(EtSlot));
@@ -684,11 +884,23 @@ static void et_init(Model *m, const char *path, const uint8_t *base) {
     fprintf(stderr, "[expert_tier] ligado: %d vagas de %.2f MB = %.2f GB; despejo %s%s, previsao %s (%d por camada, %d camada(s) a frente), %d threads, %s, %s\n",
             et.nslots, et.slot_bytes / 1048576.0, (double)et.nslots * et.slot_bytes / 1073741824.0, et.policy ? "lru" : "frequencia",
             et.policy == 0 && et.hclass ? " por classe" : "",
-            et.pred == 0 ? "roteador antecipado" : et.pred == 1 ? "coocorrencia" : et.pred == 2 ? "token anterior" : "nenhuma",
+            et.pred == 0 ? "roteador antecipado" : et.pred == 1 ? "coocorrencia" : et.pred == 2 ? "token anterior" :
+            et.pred == 4 ? (pfm.loaded ? "mapa ajustado (P6)" : "mapa ajustado (P6, sem arquivo - cai no roteador antecipado)") : "nenhuma",
             et.pfn, et.pfd, et.nthr, et.direct ? "O_DIRECT" : "com cache",
             et.bx ? "pacote .exb (1 leitura por especialista)" : "GGUF (3 leituras por especialista)");
     if (et.cold_type) fprintf(stderr, "[expert_tier] quantizacao mista: especialistas abaixo da media de uso leem a copia fria (%s) do pacote\n", qtype_name(et.cold_type));
-    if (et.bx && et.group) fprintf(stderr, "[expert_tier] leituras agrupadas: misses vizinhos no pacote (ate %d, offset proximo) viram um pread so\n", ET_GMAX);
+    if (et.bx && et.group && !et.filebacked) fprintf(stderr, "[expert_tier] leituras agrupadas: misses vizinhos no pacote (ate %d, offset proximo) viram um pread so\n", ET_GMAX);
+    fprintf(stderr, "[expert_tier] P5(b) despejo pesado pela contagem do lote: %s, calor global (hi/fria): %s; P7(a) paginas de 2 MB na arena: %s; P7(c) threads nos cores grandes: %s\n",
+            et.heatw ? "ligado (KATANA_EXPERT_HEATW=1, muda saida com copia fria)" : "desligado (padrao)", et.ghotw ? "ligado (KATANA_EXPERT_GHOTW=1, muda saida com copia fria)" : "desligado (padrao)",
+            et.filebacked ? "n/a (modo mmap, P7b)" : et.huge ? "ligado" : "nao (sem THP ou KATANA_EXPERT_HUGE=0)",
+            et.pinbig && et_bigw ? "ligado" : et.pinbig ? "sem efeito (cores iguais nesta maquina)" : "desligado (KATANA_EXPERT_PINBIG=0)");
+    if (et.filebacked) fprintf(stderr, "[expert_tier] P7(b): paginas limpas mapeadas em arquivo (mmap do pacote por vaga) em vez de copia anonima; sem leituras agrupadas neste modo\n");
+    if (et.pred == 4) {
+        int n = 0;
+        if (pfm.loaded) for (int i = 0; i < pfm.L * PF_ND; i++) n += pfm.map[i].U != NULL;
+        fprintf(stderr, "[expert_tier] P6: mapa ajustado %s (%d de %d entradas (camada, distancia) com mapa; sem mapa numa entrada, cai no roteador antecipado)\n",
+                pfm.loaded ? "carregado" : "nao encontrado (katana tiersim fit grava <modelo>.ktn.pred)", n, pfm.loaded ? pfm.L * PF_ND : 0);
+    }
 }
 
 /* ====================== medidas: katana tiersim run|sim, katana iobench ======================
@@ -1232,10 +1444,254 @@ static int etb_main(int argc, char **argv) {
     return 1;
 }
 
+/* ---- P6: katana tiersim fit <modelo> <texto> <saida.ktn.pred> [posto=96] [tracos_min=16] ----
+ * Para cada camada fonte l, acumula offline as equacoes normais de uma regressao de crista (ridge)
+ * entre o residuo pre-FFN da camada l (x, dim floats - o mesmo que et_early usa) e a pontuacao real
+ * do roteador (pos-ativacao: sigmoide ou softmax, a mesma de moe.lg) das camadas l+2, l+3 e l+4
+ * (PF_DMIN..PF_DMAX): A_l = soma_t x_t x_t^T (dim x dim, uma so por l, compartilhada entre as 3
+ * distancias) e B_{l,d} = soma_t x_t y_{t,l+d}^T (dim x E). x_t e y_{t,l+d} vem do MESMO token:
+ * nao precisa casar tokens diferentes, so um anel pequeno (PF_ND+1 camadas) com o residuo das
+ * ultimas camadas enquanto a passada avanca camada a camada (forward processa uma camada inteira
+ * antes da proxima, entao quando a chamada chega em l+d o residuo de l ainda esta no anel).
+ * Resolve (A_l + lambda I) W = B_{l,d} por fatoracao de Cholesky (A_l e sempre semi-definida
+ * positiva, soma de produtos externos; lambda>0 garante definida positiva) e reduz W (dim x E) a
+ * posto baixo (posto 64-128, padrao 96) pela decomposicao em autovalores/autovetores (Jacobi
+ * ciclico, metodo classico) da matriz pequena E x E W^T W - a SVD truncada de W por essa via
+ * (autovetores de W^T W = vetores singulares a direita; U = W V / sigma = vetores singulares a
+ * esquerda). Grava U (dim x posto) e V (posto x E) por (l, d) que teve pelo menos `tracos_min`
+ * tracos acumulados; sem tracos suficientes (texto curto, ou l perto do fim do modelo), a entrada
+ * fica ausente e a inferencia cai no roteador antecipado direto (pfm_apply devolve 0). */
+#define PFF_RANK_DEF 96
+#define PFF_RING (PF_DMAX + 1)
+/* fatora (A + lambda I) = L L^T, A simetrica n x n guardada cheia (so a triangular inferior e lida/
+   escrita; L.L^T sao escritos de volta em A). Cholesky classico, O(n^3/3). Devolve 0 se, mesmo com a
+   regularizacao, achar uma diagonal <= 0 (nao deveria acontecer: A e soma de produtos externos, PSD,
+   e lambda > 0 a desloca pra definida positiva - um 0 aqui indicaria lambda nao aplicada ou bug). */
+static int pff_chol(double *A, int n, double lambda) {
+    for (int i = 0; i < n; i++) A[(size_t)i * n + i] += lambda;
+    for (int j = 0; j < n; j++) {
+        double sj = A[(size_t)j * n + j];
+        for (int k = 0; k < j; k++) sj -= A[(size_t)j * n + k] * A[(size_t)j * n + k];
+        if (sj <= 0) return 0;
+        const double Ljj = sqrt(sj);
+        A[(size_t)j * n + j] = Ljj;
+        for (int i = j + 1; i < n; i++) {
+            double s2 = A[(size_t)i * n + j];
+            for (int k = 0; k < j; k++) s2 -= A[(size_t)i * n + k] * A[(size_t)j * n + k];
+            A[(size_t)i * n + j] = s2 / Ljj;
+        }
+    }
+    return 1;
+}
+/* resolve L L^T w = b (n) com L na triangular inferior de A (ja fatorada por pff_chol); b entra com o
+   lado direito e sai com a solucao (substituicao direta e depois inversa, no mesmo vetor). */
+static void pff_chol_solve(const double *A, int n, double *b) {
+    for (int i = 0; i < n; i++) {
+        double si = b[i];
+        for (int k = 0; k < i; k++) si -= A[(size_t)i * n + k] * b[k];
+        b[i] = si / A[(size_t)i * n + i];
+    }
+    for (int i = n - 1; i >= 0; i--) {
+        double si = b[i];
+        for (int k = i + 1; k < n; k++) si -= A[(size_t)k * n + i] * b[k];
+        b[i] = si / A[(size_t)i * n + i];
+    }
+}
+/* autovalores/autovetores de uma matriz simetrica n x n pelo metodo de Jacobi ciclico classico
+   (Golub & Van Loan): poucas dezenas de "sweeps" bastam pra zerar o fora-da-diagonal o suficiente
+   pra um corte de posto (nao precisamos de precisao de maquina, so separar os maiores autovalores).
+   a (entrada, n x n cheia) e destruida; ev recebe os autovalores (nao ordenados); V recebe os
+   autovetores em colunas, comecando da identidade. */
+static void pff_jacobi(double *a, int n, double *ev, double *V) {
+    for (int i = 0; i < n; i++) for (int j = 0; j < n; j++) V[(size_t)i * n + j] = (i == j) ? 1.0 : 0.0;
+    for (int sweep = 0; sweep < 60; sweep++) {
+        double off = 0;
+        for (int p = 0; p < n; p++) for (int q = p + 1; q < n; q++) off += a[(size_t)p * n + q] * a[(size_t)p * n + q];
+        if (off < 1e-18) break;
+        for (int p = 0; p < n; p++) for (int q = p + 1; q < n; q++) {
+            const double apq = a[(size_t)p * n + q];
+            if (apq == 0.0) continue;
+            const double app = a[(size_t)p * n + p], aqq = a[(size_t)q * n + q];
+            const double phi = 0.5 * atan2(2.0 * apq, aqq - app);
+            const double c = cos(phi), si = sin(phi);
+            for (int k = 0; k < n; k++) {
+                const double akp = a[(size_t)k * n + p], akq = a[(size_t)k * n + q];
+                a[(size_t)k * n + p] = c * akp - si * akq; a[(size_t)k * n + q] = si * akp + c * akq;
+            }
+            for (int k = 0; k < n; k++) {
+                const double apk = a[(size_t)p * n + k], aqk = a[(size_t)q * n + k];
+                a[(size_t)p * n + k] = c * apk - si * aqk; a[(size_t)q * n + k] = si * apk + c * aqk;
+            }
+            for (int k = 0; k < n; k++) {
+                const double vkp = V[(size_t)k * n + p], vkq = V[(size_t)k * n + q];
+                V[(size_t)k * n + p] = c * vkp - si * vkq; V[(size_t)k * n + q] = si * vkp + c * vkq;
+            }
+        }
+    }
+    for (int i = 0; i < n; i++) ev[i] = a[(size_t)i * n + i];
+}
+/* anel com o residuo das ultimas PFF_RING camadas (uma passada por vez, um token por chamada de
+   forward); acumula nas normais quando o alvo l+d chega. Mutex nao precisa: tiersim fit roda sem
+   threads de leitura da arena (et_on fica desligado neste comando). */
+static struct {
+    int L, E, dim, maxd, ntr_min;
+    float *ring; int have[PFF_RING];
+    double *A;                  /* L * dim * dim (triangular superior acumulada, espelhada no fim) */
+    double *B;                  /* L * PF_ND * dim * E */
+    long *ntr;                  /* L * PF_ND: quantos tracos cada (l,d) recebeu */
+} pff;
+static void pff_route(Model *m, const Layer *L, int l) {
+    const int dim = pff.dim, E = pff.E;
+    float *slot = pff.ring + (size_t)(l % PFF_RING) * dim;
+    memcpy(slot, m->x, (size_t)dim * sizeof(float));
+    pff.have[l % PFF_RING] = l;
+    for (int d = PF_DMIN; d <= pff.maxd; d++) {
+        const int sl = l - d;
+        if (sl < 0) continue;
+        const int idx = sl % PFF_RING;
+        if (pff.have[idx] != sl) continue;
+        const float *x = pff.ring + (size_t)idx * dim;
+        double *Asl = pff.A + (size_t)sl * dim * dim;
+        double *Bsld = pff.B + ((size_t)sl * PF_ND + (d - PF_DMIN)) * (size_t)dim * E;
+        for (int i = 0; i < dim; i++) {                 /* so a triangular superior (espelha no fim) */
+            const double xi = (double)x[i];
+            double *Ai = Asl + (size_t)i * dim;
+            for (int j = i; j < dim; j++) Ai[j] += xi * (double)x[j];
+        }
+        for (int i = 0; i < dim; i++) {
+            const double xi = (double)x[i];
+            double *Bi = Bsld + (size_t)i * E;
+            for (int e = 0; e < E; e++) Bi[e] += xi * (double)moe.lg[e];
+        }
+        pff.ntr[sl * PF_ND + (d - PF_DMIN)]++;
+    }
+    (void)L;
+}
+static int pff_run(const char *model, const char *text, const char *out, int rank, int ntr_min) {
+    Model m; memset(&m, 0, sizeof m);
+    setenv("KATANA_CPU", "1", 1);
+    load_model(&m, model);
+    const Config *c = &m.cfg;
+    if (!c->n_expert) die("modelo sem especialistas");
+    const int L = c->n_layers, E = c->n_expert, dim = c->dim;
+    if (rank < 1) rank = PFF_RANK_DEF;
+    pff.L = L; pff.E = E; pff.dim = dim; pff.maxd = PF_DMAX; pff.ntr_min = ntr_min > 0 ? ntr_min : 16;
+    pff.ring = xalloc((size_t)PFF_RING * dim, sizeof(float));
+    for (int i = 0; i < PFF_RING; i++) pff.have[i] = -1;
+    pff.A = xalloc((size_t)L * dim * dim, sizeof(double));
+    pff.B = xalloc((size_t)L * PF_ND * (size_t)dim * E, sizeof(double));
+    pff.ntr = xalloc((size_t)L * PF_ND, sizeof(long));
+    char *txt = read_text(text);
+    if (!txt) die("nao li o texto de calibracao");
+    Ids ids = {0};
+    if (c->add_bos && c->bos >= 0) ids_push(&ids, c->bos);
+    encode(&m.tk, txt, &ids);
+    if (ids.n < 8) die("texto de calibracao curto demais (poucos tracos)");
+    if (ids.n >= c->ctx) { fprintf(stderr, "%d tokens\n", ids.n); die("texto maior que o contexto (KATANA_CTX)"); }
+    et_hook_route = pff_route;
+    fprintf(stderr, "tiersim fit: %d tokens, %d camadas x %d especialistas (dim=%d), posto %d, distancias %d..%d\n",
+            ids.n, L, E, dim, rank, PF_DMIN, pff.maxd);
+    const double t0 = now_sec();
+    for (int i = 0; i < ids.n; i++) {
+        forward(&m, ids.ids[i], i, 0);
+        if (i % 50 == 49) fprintf(stderr, "  %d tokens, %.1f tracos/s\n", i + 1, (i + 1) / (now_sec() - t0));
+    }
+    et_hook_route = NULL;
+    /* espelha a triangular superior pra baixo (so acumulamos i<=j acima) antes do Cholesky, que le a
+       matriz cheia (mais simples que adaptar pff_chol pra so-superior) */
+    for (int l = 0; l < L; l++) {
+        double *Al = pff.A + (size_t)l * dim * dim;
+        for (int i = 0; i < dim; i++) for (int j = 0; j < i; j++) Al[(size_t)i * dim + j] = Al[(size_t)j * dim + i];
+    }
+    FILE *f = fopen(out, "wb");
+    if (!f) die("nao criei o arquivo de mapas");
+    fwrite(PF_MAGIC, 8, 1, f);
+    int32_t hdr[4] = { L, E, dim, 0 };
+    fwrite(hdr, 4, 4, f);
+    double *Acopy = xalloc((size_t)dim * dim, sizeof(double));
+    double *b = xalloc((size_t)dim, sizeof(double));
+    double *W = xalloc((size_t)dim * E, sizeof(double));
+    double *G = xalloc((size_t)E * E, sizeof(double)), *ev = xalloc(E, sizeof(double)), *Vt = xalloc((size_t)E * E, sizeof(double));
+    float *Uf = xalloc((size_t)dim * rank, sizeof(float)), *Vf = xalloc((size_t)rank * E, sizeof(float));
+    /* um byte de presenca por (l, d) SEMPRE, na mesma ordem que pfm_load espera (mesmo quando o
+       Cholesky falha, faltam tracos, ou o posto efetivo da SVD truncada sai 0) - e o que deixa o
+       formato lido por posicao em vez de por indice explicito. */
+    int n_written = 0;
+    for (int l = 0; l < L; l++) {
+        const double *Al0 = pff.A + (size_t)l * dim * dim;
+        double tr = 0; for (int i = 0; i < dim; i++) tr += Al0[(size_t)i * dim + i];
+        const double lambda = (tr / dim) * 1e-2 + 1e-6;
+        int chol_ok = 0;
+        if (pff.ntr[l * PF_ND + 0] + pff.ntr[l * PF_ND + 1] + pff.ntr[l * PF_ND + 2] > 0) {
+            memcpy(Acopy, Al0, (size_t)dim * dim * sizeof(double));
+            chol_ok = pff_chol(Acopy, dim, lambda);
+        }
+        for (int di = 0; di < PF_ND; di++) {
+            const int d = PF_DMIN + di;
+            int rk = 0;
+            if (chol_ok && pff.ntr[l * PF_ND + di] >= pff.ntr_min) {
+                const double *Bld = pff.B + ((size_t)l * PF_ND + di) * (size_t)dim * E;
+                for (int e = 0; e < E; e++) {
+                    for (int i = 0; i < dim; i++) b[i] = Bld[(size_t)i * E + e];
+                    pff_chol_solve(Acopy, dim, b);
+                    for (int i = 0; i < dim; i++) W[(size_t)i * E + e] = b[i];
+                }
+                memset(G, 0, (size_t)E * E * sizeof(double));
+                for (int k = 0; k < dim; k++) {
+                    const double *Wk = W + (size_t)k * E;
+                    for (int a = 0; a < E; a++) { const double wa = Wk[a]; double *Ga = G + (size_t)a * E; for (int bb = a; bb < E; bb++) Ga[bb] += wa * Wk[bb]; }
+                }
+                for (int a = 0; a < E; a++) for (int bb = 0; bb < a; bb++) G[(size_t)a * E + bb] = G[(size_t)bb * E + a];
+                pff_jacobi(G, E, ev, Vt);
+                int order[4096]; for (int i = 0; i < E; i++) order[i] = i;
+                for (int i = 1; i < E; i++) { int t = order[i], j = i - 1; while (j >= 0 && ev[order[j]] < ev[t]) { order[j + 1] = order[j]; j--; } order[j + 1] = t; }
+                const int r = rank < E ? rank : E;
+                /* quantos dos r maiores sobrevivem ao corte de ruido numerico (sigma minima) - decidido
+                   ANTES de preencher Uf/Vf, pra poder usar esse rk como o passo das linhas de Uf (dim x rk,
+                   cheio e contiguo); indexar pelo r pedido e so escrever rk < r colunas deixaria buracos
+                   entre linhas e o fwrite(dim*rk) abaixo leria lixo fora de posicao. */
+                int rk_final = 0;
+                for (int ri = 0; ri < r; ri++) {
+                    const int ei = order[ri];
+                    const double lam = ev[ei] > 0 ? ev[ei] : 0;
+                    if (sqrt(lam) < 1e-9) break;
+                    rk_final++;
+                }
+                for (int ri = 0; ri < rk_final; ri++) {
+                    const int ei = order[ri];
+                    const double sigma = sqrt(ev[ei] > 0 ? ev[ei] : 0);
+                    for (int k = 0; k < dim; k++) {
+                        double s = 0; const double *Wk = W + (size_t)k * E;
+                        for (int a = 0; a < E; a++) s += Wk[a] * Vt[(size_t)a * E + ei];
+                        Uf[(size_t)k * rk_final + rk] = (float)(s / sigma);
+                    }
+                    for (int a = 0; a < E; a++) Vf[(size_t)rk * E + a] = (float)(sigma * Vt[(size_t)a * E + ei]);
+                    rk++;
+                }
+            }
+            const uint8_t present = rk > 0;
+            fwrite(&present, 1, 1, f);
+            if (present) {
+                int32_t rk32 = rk; fwrite(&rk32, 4, 1, f);
+                fwrite(Uf, 4, (size_t)dim * rk, f);
+                fwrite(Vf, 4, (size_t)rk * E, f);
+                n_written++;
+            }
+            fprintf(stderr, "  camada %d, d=%d: %ld tracos, posto %d%s\n", l, d, pff.ntr[l * PF_ND + di], rk, present ? "" : " (ausente)");
+        }
+    }
+    fclose(f);
+    free(Acopy); free(b); free(W); free(G); free(ev); free(Vt); free(Uf); free(Vf);
+    fprintf(stderr, "tiersim fit: %s gravado, %d de %d entradas (l,d) com mapa, %.0f s\n", out, n_written, L * PF_ND, now_sec() - t0);
+    return 0;
+}
+
 /* despacho dos subcomandos de medida; devolve -1 se o comando nao e nosso */
 static int et_cmd(int argc, char **argv) {
     if (argc >= 5 && !strcmp(argv[1], "tiersim") && !strcmp(argv[2], "run")) return ets_run(argv[3], argv[4], argc > 5 ? argv[5] : "trace.bin");
     if (argc >= 4 && !strcmp(argv[1], "tiersim") && !strcmp(argv[2], "sim")) return ets_sim(argv[3]);
+    if (argc >= 6 && !strcmp(argv[1], "tiersim") && !strcmp(argv[2], "fit"))
+        return pff_run(argv[3], argv[4], argv[5], argc > 6 ? atoi(argv[6]) : 0, argc > 7 ? atoi(argv[7]) : 0);
     if (argc >= 3 && !strcmp(argv[1], "iobench")) return iob_main(argc, argv);
     if (argc >= 2 && !strcmp(argv[1], "bundle")) return etb_main(argc, argv);
     return -1;

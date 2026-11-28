@@ -482,6 +482,71 @@ much shallower cut (18.3% zeroed, not 50%) — already changes 8.5% with real KL
 being narrower/more specialized did not make them more tolerant of this cut; if anything less. Full
 write-up and the "not recommended" entry: `docs/research-hardware-algorithms.md`, P9 and section 5.
 
+**Domain heat profiles, prefill warm-up fix, fitted predictor, page/thread discipline (P5+P6+P7,
+`docs/research-hardware-algorithms.md`): implemented, measured on the real model, mostly off by default
+(2026-11-28).** All in `src/engine/expert_tier.c` (P6's new `tiersim fit` command, the P5(b)/P7 switches) and
+`src/engine/vk_dense.c` (P5(a)'s `heat_path`); none changes which expert the router picks.
+
+- **P5(a), domain heat profiles - engine side only.** `heat_path` now reads `KATANA_HEAT_DOMAIN=<name>` and, when
+  set, saves/loads a separate per-model heat file (`<model>.ktn.heat.<name>`) instead of the single
+  `<model>.ktn.heat`; unset, nothing changes. Several heat vectors per model are now possible, picked by one
+  variable at session start - what is *not* done is wiring that variable to UIOE's own classification
+  (`k->domain[0]`, `src/uioe/classify.c`): that hook belongs in `src/app/main.c`, where the model/session loads,
+  out of scope here (another change was moving through that file at the same time).
+- **P5(b), prefill-informed warm-up - confirmed already working, one real gap fixed and found to carry risk.**
+  Checked in the code as the research document asked: the GPU batched prefill path (`vk_moe_n`,
+  `src/engine/vk_moe.c`) already updates `gx.heat` and issues loads per real prompt token inside the batch loop -
+  nothing to fix there. The CPU RAM arena (`KATANA_EXPERT_RAM`) had a real gap: a whole prefill batch reaches
+  `et_wrap` as one flattened call, and the per-expert heat went up by a flat amount per *unique* expert in the
+  batch, not weighted by how many of the batch's tokens actually picked it. Fixed with a per-batch count
+  (`cnt[]`), split into two switches because measurement found they carry different risk: `KATANA_EXPERT_HEATW`
+  (per-slot eviction heat, `et_victim` only) and `KATANA_EXPERT_GHOTW` (the same weight on the global, persistent
+  `et.ghot`, which also drives `et_bx_pick`'s hi-vs-cold choice for mixed quantization). Measured on the real
+  Qwen3.6-35B-A3B-UD-Q4_K_M (CPU, `KATANA_EXPERT_RAM=2`, its already-built Q2_K-cold `.exb` bundle, 24-token
+  greedy): turning on *either* switch changes the generated text from the first token - `GHOTW` directly (it
+  shifts the hi/cold threshold), and `HEATW` indirectly, through a mechanism this measurement uncovered: changing
+  eviction order changes when `et_wrap`'s own eviction loop fails to find a slot and falls back to the mapped
+  path, which always reads hi regardless of `et.ghot` - so even "pure" residency re-prioritization ends up
+  changing precision for some experts, by way of that fallback. **Both default off.** With both off, the engine
+  reproduces a build from before this change byte for byte on the same prompt (checked against that separate
+  build, not just against the new binary with the switches off).
+- **P6, fitted predictor of the experts 2-4 layers ahead.** New `katana tiersim fit <model> <text> <out.ktn.pred>
+  [rank] [min_traces]`: a single forward pass accumulates ridge-regression normal equations online (a 5-layer
+  ring buffer holds the residual; the target is the real router score the *same* token already produces d
+  layers later, no separate trace file), solved per source layer by Cholesky and reduced to low rank (default 96)
+  through a classical-Jacobi eigen-decomposition of the small `E x E` Gram matrix - a truncated SVD without an
+  SVD routine. Used at inference behind the existing predictor switch, `KATANA_EXPERT_PRED=fit` (default stays
+  `early`): `pfm_apply` substitutes for `et_early` only when a map exists for `(layer, KATANA_EXPERT_PFD)` and
+  matches the loaded model, else falls back with no error. Measured on the real model (~250-token Portuguese
+  calibration text, rank 48, ~280 s): 111 of 120 (layer, distance) entries got a map; the 9 missing are the last
+  layers at the longer distances, short of `min_traces` with this short a text (expected, not a bug). Confirmed
+  output-identical to `early` at the same `KATANA_EXPERT_PFD`, and to the unmodified engine at the default `PFD`
+  (where the fitted distances never apply) - but only once `KATANA_EXPERT_PFD` itself was held constant across
+  the comparison: that existing, unrelated switch already changes output through the same bypass/cold-copy path
+  as P5(b) above when a cold-copy bundle is loaded, which this measurement ran into before isolating it.
+- **P7, page and memory-class discipline.** (a) The expert arena's `mmap` is over-allocated and hand-aligned to
+  2 MB, then `madvise(MADV_HUGEPAGE)` (`KATANA_EXPERT_HUGE=0` turns off, default on). Measured: `/proc/<pid>/smaps`
+  during a `KATANA_EXPERT_RAM=2` run shows the whole ~2 GB arena as `AnonHugePages: 2095104 kB` (about 1023 huge
+  pages instead of ~524,000 4 KB ones). (b) New `KATANA_EXPERT_MMAP=1` (default **off**, phone-specific, no
+  asymmetric-core hardware here to validate against): each arena slot becomes its own `mmap(MAP_PRIVATE,
+  PROT_READ)` directly onto the `.exb` package instead of a `pread` into a shared anonymous buffer; prefetch
+  becomes `madvise(MADV_POPULATE_READ)`; eviction `munmap`s the old mapping. Grouped neighbor-reads are skipped
+  in this mode (one mapping per slot; sharing one mapping across a group would need reference counting, left as
+  follow-up). Measured: a 150-400 token run with `KATANA_EXPERT_MMAP=1` shows, summed over every `.exb` mapping
+  in `/proc/<pid>/smaps`, `Private_Clean: 958244 kB`, `Private_Dirty: 0 kB`, `Anonymous: 0 kB` - every resident
+  expert byte is a clean, file-backed page. (c) `et_detect_big` reads each CPU's `cpufreq/cpuinfo_max_freq` and
+  pins the arena's own IO/memcpy worker threads (a raw `sched_setaffinity` syscall, not the glibc wrapper, which
+  needs `_GNU_SOURCE` defined before `katana.c`'s first system header - too late from this file) to the cores
+  within 5% of the top frequency (`KATANA_EXPERT_PINBIG=0` turns off, default on). On this notebook every core
+  reports the same max frequency, so the mask covers all of them and the feature measures as a confirmed no-op
+  here, by construction - the real effect on the phone's asymmetric cores is not testable in this environment.
+  (a) and (b) reproduce the default path's output byte for byte (diffed); (c) cannot change output.
+
+Full per-item write-up, the exact commands used to measure each number above, and what is still open (UIOE
+wiring for P5(a); `mlock` on the hot set for P7(b); the 9 missing P6 entries with a longer calibration text; no
+asymmetric-core or Android hardware to validate P7(b)/(c) for real): `docs/research-hardware-algorithms.md`, P5,
+P6 and P7.
+
 ## 5. Loading and startup
 
 | Technique | What it does | Effort |
