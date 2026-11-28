@@ -512,6 +512,17 @@ c->kv_shared_n)` bail-out in `gpu_setup`/`vk_g4_build` is gone.
   no reference engine to diff against; tok/s printed by `katana run` itself (not a controlled benchmark): CPU
   ~3.6-3.8 tok/s generation, GPU (default) ~32-36 tok/s generation and ~50-70 tok/s on the prompt, on the same
   RTX 3050 Laptop (4 GB).
+- **Methodology note (2026-11-28), not a bug**: `katana run` sends the prompt text as-is (`generate()` in
+  `src/engine/forward.c` just encodes `text` with no `<start_of_turn>user/model` wrapping); `katana chat` does
+  apply the real template. E2B, GLM-4.7-Flash and Qwen3.6 happen to tolerate the untemplated raw text fine
+  through `katana run`, but the 26B-A4B (instruct-tuned, MoE) does not: it degenerates into repetition loops
+  or outright garbled text within a few dozen tokens. Confirmed NOT an engine bug: `katana chat` on the same
+  model, same GPU path, same two prompts gives coherent output both times. Bisected `katana run`'s
+  degeneration itself to before every MoE-research commit of today (P1/P2/P3/P10/P5/P6/P7/P9) and reproduced
+  it identically with `KATANA_CPU=1`, with `KATANA_EXACT=1` and with `KATANA_VK_G4=0` — so it is specific to
+  running this particular instruct model without its chat template, not to the GPU path, the new MoE switches,
+  or any quantization kernel. When testing 26B-A4B generation quality by hand, use `katana chat`, not
+  `katana run`.
 
 ### Left for later (not started)
 
