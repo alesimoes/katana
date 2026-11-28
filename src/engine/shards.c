@@ -334,11 +334,15 @@ static int host_moe_setup(Model *m) {
     if (getenv("KATANA_EXPERT_MB")) { const size_t lim = (size_t)atoll(getenv("KATANA_EXPERT_MB")) << 20; if (lim < avail) avail = lim; }
     size_t S = avail / per;
     if (S > (size_t)E) S = E;
-    if (S < (size_t)K) {
+    if (S < (size_t)K && !gpu.unified) {
         /* Falta pouco para fechar as K vagas (ex.: gemma4 cabe 7, precisa de 8): o orcamento
            padrao e conservador. Tenta um teto de VRAM um pouco mais alto, ainda seguro (abaixo
            do limite que estoura a alocacao), so o suficiente para as K vagas. So atua neste caso
-           de quase-encaixe; os modelos que ja cabem no orcamento padrao nao sao tocados. */
+           de quase-encaixe; os modelos que ja cabem no orcamento padrao nao sao tocados.
+           Desligado em memoria unificada (celular): la o teto normal ja e conservador (gpu_budget)
+           porque a "VRAM" e a RAM do sistema toda, e insistir mais perto do limite e exatamente o
+           que reiniciou o Galaxy A56 com o gemma4 (2026-11-28) - sem especialistas na VRAM cabendo,
+           o fallback seguro e rodar os especialistas na CPU (host_moe_setup devolve 0 abaixo). */
         const int hpct = getenv("KATANA_VRAM_PCT_HYBRID") ? atoi(getenv("KATANA_VRAM_PCT_HYBRID")) : 91;
         const uint64_t hb = gpu.vram / 100 * (uint64_t)hpct;
         size_t avail2 = hb > gpu.used + keep ? (size_t)(hb - gpu.used - keep) : 0;

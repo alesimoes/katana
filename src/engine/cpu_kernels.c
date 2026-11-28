@@ -1280,6 +1280,7 @@ typedef struct {
     uint64_t vram, used;
     uint64_t avail0;        /* VRAM que este processo podia usar na carga (0 = a placa nao informa) */
     int n_up, n_total;
+    int unified;            /* memoria unificada (celular): a "VRAM" e a RAM do sistema toda, nao um orcamento isolado */
 } Gpu;
 
 static Gpu gpu;
@@ -1300,8 +1301,14 @@ static uint64_t gpu_budget(void) {
 #else
     const int def = 88;     /* Linux: o driver reserva mais; a 92% o cache de especialistas do Qwen3-30B estoura (erro -4) */
 #endif
-    int pct = getenv("KATANA_VRAM_PCT") ? atoi(getenv("KATANA_VRAM_PCT")) : def;
-    if (pct < 10 || pct > 99) pct = def;
+    /* memoria unificada (celular): o heap "VRAM" que o Vulkan reporta e a RAM do sistema toda, disputada
+       com o Android e com o proprio processo (mmap do modelo); nao e um orcamento isolado como numa placa
+       dedicada, onde passar do teto so falha a alocacao com seguranca. Medido no Galaxy A56 (Xclipse 540,
+       2026-11-28): o aparelho reiniciou inteiro (nao so o processo) ao tentar o cache de especialistas do
+       gemma4 perto do teto padrao. Mais conservador aqui, a nao ser que KATANA_VRAM_PCT force outro valor. */
+    const int def_u = 70;
+    int pct = getenv("KATANA_VRAM_PCT") ? atoi(getenv("KATANA_VRAM_PCT")) : (gpu.unified ? def_u : def);
+    if (pct < 10 || pct > 99) pct = gpu.unified ? def_u : def;
     return vram_cap(gpu.vram / 100 * (uint64_t)pct, gpu.avail0);
 }
 /* MB de VRAM a mais que o motor usaria se fosse carregado agora (outro programa liberou a placa); 0 = nada a ganhar */

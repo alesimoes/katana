@@ -724,6 +724,7 @@ static int vk_setup(Model *m) {
     else if (vkg.force_tiled) fprintf(stderr, "Vulkan: KATANA_VK_FORCE_TILED=1: produto em lote por registro bloqueado mesmo com matriz cooperativa disponivel (so para validar)\n");
     snprintf(gpu.name, sizeof gpu.name, "%s", I.name);
     gpu.vram = I.vram_bytes;
+    gpu.unified = I.unified_memory;
     gpu.avail0 = kvk_vram_budget();
     if (getenv("KATANA_VRAM_AVAIL_MB")) gpu.avail0 = (uint64_t)atoll(getenv("KATANA_VRAM_AVAIL_MB")) << 20;    /* so para teste */
     if (gpu.avail0 && gpu.avail0 < gpu.vram / 100 * 80)

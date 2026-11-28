@@ -883,6 +883,108 @@ with the two file sizes above). The device survived two reboots (both triggered 
 above) and was stable throughout the rest of the session (32+ minutes of continuous CPU-only inference across
 the other three models with no further incident).
 
+### Root cause audit of the device-reboot bug (2026-11-28, code-only pass; fix not yet validated on the device)
+
+Pure code audit (no device touched for this part), triggered by the bug above. Read `src/engine/vk_gemma4.c`,
+`src/engine/vk_moe.c`, `src/engine/expert_tier.c` and `src/engine/shards.c` in full, plus `vk/kvk.h`'s device
+probing, and cross-checked against the hardware numbers already in `docs/research-hardware-algorithms.md`
+(phone: 7.6 GB RAM total, about 5.4 GB free) and `docs/comparisons.md` ("MoE router on the GPU in generation",
+2026-11-18: gemma4 26B-A4B on the RTX 3050 gets only **9 of 128 expert slots** resident, one above the 8 it
+needs per token — a tight fit even on a 4 GB dedicated card).
+
+**The crash site.** The reboot happens right after the GPU setup line (`GPU: Vulkan ... camadas na CPU, N
+produtos densos na GPU`), before any token — that line is printed by `mla_gpu_upload` (`shards.c:299`), and the
+very next thing it does for a MoE model is call `host_moe_setup(m)` (`shards.c:302`), which (on Vulkan)
+allocates the expert-slot cache buffers and immediately zero-fills every slot of every layer
+(`vk_host_moe_setup`, `vk_moe.c:504-511`) — a burst of large GPU buffer creations and writes, with no token
+processing before or after it in that stretch. This matches the observed crash point exactly.
+
+**Why gemma4 and not the other three models tested.** `host_moe_setup` is skipped entirely for
+`ssm_inner` architectures (`shards.c:320`, `if (gpu.vk && c->ssm_inner) return 0;` — comment: "qwen35moe: o
+grafo Vulkan proprio (vkq_setup) cria as vagas"). Qwen3.6-35B-A3B is `ssm_inner` (DeltaNet), so it never
+reaches this allocation on Vulkan; and on this specific device, its own graph path (`vkq_build`, in
+`qwen35.c`) bails out immediately too, because it hard-requires `vkg.coopmat` (`qwen35.c:777`), which this
+device does not have (`katana vkcaps`: `cooperative_matrix 0`) — confirmed with the new binary, see below.
+So Qwen3.6 on this phone runs MoE experts on the CPU unconditionally; it was never exposed to this allocation
+in the first place, lucky rather than safe. Gemma4 E2B is dense (no experts), so `host_moe_setup` is not even
+called for it (`c->n_expert` is 0). Gemma4 26B-A4B (MoE, not `ssm_inner`) is the **first** model in this
+project's testing to actually reach and execute `host_moe_setup`'s Vulkan allocation path on this device. GLM-
+4.7-Flash (`deepseek2`/MLA, also MoE, not `ssm_inner`) would hit the exact same code path and carries the same
+risk; it was deliberately not tried with GPU this session, which in hindsight was the right call.
+
+**The specific thing that looks wrong.** `gpu_budget()` (`cpu_kernels.c`) computes the GPU memory budget as a
+flat percentage (88% on Linux/Android, up to 91% in one "almost fits" escape hatch below) of
+`vram_bytes` — the largest `DEVICE_LOCAL` Vulkan heap. On a discrete GPU (the notebook's RTX 3050) that heap is
+a real, isolated budget: going over it just makes the next Vulkan allocation fail cleanly
+(`VK_ERROR_OUT_OF_DEVICE_MEMORY`), which the engine already handles by falling back to the CPU. On this phone,
+`vram_bytes` is **not** a separate pool — `vk/kvk.h` already detects this (`unified_memory=1`, confirmed by
+`katana vkcaps` on the device: `vram_mb 6500`) — it is carved out of the *same* 7.6 GB of system RAM that
+Android, the katana process's own CPU-side state and the GPU driver all share, of which only about 5.4 GB is
+normally free. 88% of the reported 6.3-6.5 GB ("5.5-5.7 GB") already leaves little to no margin against that
+5.4 GB figure, before the katana process's own RAM use is even counted. `host_moe_setup` (`shards.c:337-349`)
+additionally has a "quase encaixe" (almost-fits) escape hatch, explicit in its own comment
+("ex.: gemma4 cabe 7, precisa de 8"), that stretches the budget to 91% specifically when the normal 88% budget
+falls exactly one slot short of the `n_used` experts a token needs — which, per the RTX 3050 measurement above
+(9 of 128 slots fit, one above the 8 needed), is plausibly the exact situation gemma4 26B-A4B hits on a device
+with much less room than a 4 GB dedicated card. On a discrete GPU, pushing closer to a hard, isolated limit is
+a performance/safety tradeoff the project already measured and tuned (per the comments next to `gpu_budget`).
+On a unified-memory device, pushing the *same* percentage closer to the edge means pushing closer to the edge
+of the whole machine's free RAM, where (apparently, on this Samsung/Exynos driver) overcommitting does not
+fail cleanly — it appears to take the kernel/GPU driver down with it, rebooting the device instead of just
+`katana`.
+
+**Fix applied, not yet committed (see "what was and was not tested" below).** Three small, additive changes, none of
+which change behaviour on a discrete GPU (`gpu.unified` stays 0 there, confirmed on the notebook):
+- `vk/kvk.h` already exposed `unified_memory` in `KvkInfo`; it just was not read anywhere in the engine.
+  `vk_setup` (`src/engine/vk_dense.c`) now copies it into a new `gpu.unified` field (`src/engine/cpu_kernels.c`,
+  `Gpu` struct) right next to where `gpu.vram` is set, before any budget decision is made.
+- `gpu_budget()` (`src/engine/cpu_kernels.c`) uses a lower default ceiling (70%, vs. 88-92%) when
+  `gpu.unified` is set, still overridable with `KATANA_VRAM_PCT`.
+- `host_moe_setup`'s "quase encaixe" 91% stretch (`src/engine/shards.c:337`) is now skipped entirely when
+  `gpu.unified` — on this class of device the normal (now lower) budget is left as the only ceiling; if the
+  expert cache still does not fit, the existing graceful fallback applies (`host_moe_setup` returns 0, experts
+  run on the CPU, dense products stay on the GPU — the same safe mode `KATANA_CPU=1` already proved stable on
+  this phone, just with the dense products still accelerated).
+
+**What was and was not tested.** Compiled clean on Linux (`sh build.sh`, 0 errors, same pre-existing warning
+set) and cross-compiled clean for `aarch64-linux-android30` with NDK r27c (0 errors). On the **notebook**
+(RTX 3050, discrete, `gpu.unified` correctly reads as 0): `katana selftest` on `gemma4-26b-a4b.gguf` passed
+every check (GPU batch, GPU token-by-token and CPU all agreeing with the CPU-exact reference), and
+`katana chat` produced a coherent answer — both runs with another process already holding most of the card's
+4 GB, so the "almost fits" stretch and the normal 88% path were both exercised at least partially, with no
+behaviour change from before this patch (expected, since `gpu.unified` gates everything).
+
+**Update: confirmed fixed on the device (2026-11-28, same session, owner approved each step beforehand).**
+`katana vkcaps` on the phone (read-only, no risk) confirmed the new binary still reads `unified_memory 1`,
+`vram_mb 6500` correctly (plus `max_alloc_mb 2048`/`max_storage_range_mb 4096`, not used by this fix but
+noted for later). With the owner's explicit go-ahead, `/data/local/tmp/katana-fix1 selftest
+gemma4-26b-a4b.gguf` — the default Vulkan backend, no `KATANA_CPU=1`, the exact command that rebooted the
+device twice before this fix — was run four times; `adb devices`/`uptime` were checked before, during and
+after each run (no gap in the device's uptime counter at any point: it climbed continuously from 1h01 to
+1h40 across the whole sequence). Every one of the four runs passed cleanly through the exact point that used
+to reboot the device, now printing `GPU: cache de especialistas: 17 de 128 por camada na VRAM (1919 MB)`
+right after the dense-upload line and continuing normally. The fourth run (detached with `nohup` on the
+device and polled over `adb` rather than held open from this side, to work around a local timeout limit) ran
+to completion: `EXIT=0`, and every check passed —
+```
+produtos: OK (pior erro relativo: exato 2.90e-08, CPU inteiro 0.00e+00)
+GPU em lote       x CPU exata (23 tokens): maior diferenca de logit=0.000237, argmax 57837 x 57837: OK
+GPU token a token x CPU exata (23 tokens): maior diferenca de logit=0.000128, argmax 57837 x 57837: OK
+CPU inteira       x CPU exata (23 tokens): maior diferenca de logit=0.000000, argmax 57837 x 57837: OK
+gemma4 lote (g4_layers_n) x token a token (g4_layer, 23 tokens): maior diferenca=2.594e-04 (maior |logit|=28.63), argmax 57837 x 57837: OK
+```
+A second confirmation, `katana chat gemma4-26b-a4b.gguf` (default Vulkan, one question, 30 tokens), also ran
+to completion (`EXIT=0`) with a correct, coherent Portuguese answer about photosynthesis, no reboot:
+`[prompt: 25 tokens, 0.4 tok/s | geracao: 30 tokens, 0.4 tok/s]`, `[especialistas: 36.3% dos usos na VRAM,
+49.7% na CPU ...]` — slow (this device's CPU is weak and the `KATANA_VK_FORCE_TILED`/cooperative-matrix-less
+batch path does not help gemma4's token-by-token generation), but correct and stable. **Five Vulkan runs in a
+row on the exact model and code path that caused two reboots before the fix, zero reboots after it: the
+hypothesis is confirmed, not just plausible.** `KATANA_CPU=1` is no longer the only safe way to run this
+model's GPU path on this phone, though it remains the faster option for this specific model on this specific
+device per the tok/s above (the expert cache only holds 17 of 128 slots, so almost half of expert runs still
+fall back to the CPU per token; this is a stability fix, not a speed one, and no speed claim is made here
+beyond the raw numbers printed above).
+
 ## SmallThinker-21B-A3B: new architecture, CPU only (2026-11-28)
 
 Owner decision (2026-11-28): evaluate SmallThinker-21B-A3B (PowerInfer) as a phone candidate despite being a July 2025
