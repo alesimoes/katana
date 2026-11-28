@@ -61,6 +61,7 @@ typedef struct {
     /* granitehybrid: Mamba-2 (SSD) intercalado com atencao completa, MoE em toda camada. A camada e
        recorrente quando head_count_kv[camada] == 0 no GGUF (lista lida em g4_nkv, reaproveitada). */
     int gr;                /* arquitetura granitehybrid */
+    int st;                /* arquitetura smallthinker (engine/smallthinker.c) */
     float attn_scale;      /* escala de q.k pronta do GGUF (substitui 1/sqrt(hd)); 0 = usa 1/sqrt(hd) */
     float residual_scale;  /* multiplica a saida de cada sub-camada (atencao/ssm e ffn) antes de somar ao residuo */
     float logit_scale;     /* divide os logits finais; 0 = sem */
@@ -1104,6 +1105,7 @@ static void load_model(Model *m, const char *path) {
     else if (strcmp(c->arch, "glm4") == 0) { c->glm = 1; }       /* RoPE NORM (pares consecutivos), parcial */
     else if (strcmp(c->arch, "glm4moe") == 0) { c->glmoe = 1; c->rope_neox = 1; c->moe_norm = 1; }   /* RoPE NEOX parcial; roteador sigmoide+vies, compartilhado */
     else if (strcmp(c->arch, "granitehybrid") == 0) { c->gr = 1; c->moe_norm = 1; }   /* RoPE NORM (pares); Mamba-2 nas camadas com head_count_kv == 0; MoE softmax renormalizado em toda camada */
+    else if (strcmp(c->arch, "smallthinker") == 0) { c->st = 1; c->rope_neox = 1; c->moe_norm = 1; if (!c->swa_win) c->swa_win = 4096; }   /* roteador antes da atencao, ReGLU, l%4==0 global sem RoPE */
     else if (strcmp(c->arch, "llama") != 0)
         fprintf(stderr, "Aviso: arquitetura '%s' nao testada (so 'llama' e 'qwen2' por enquanto)\n", c->arch);
     if (c->n_nextn > 0 && c->n_nextn < c->n_layers) c->n_layers -= c->n_nextn;   /* camadas MTP/nextn: tensores existem mas nao sao processados */
@@ -1428,6 +1430,7 @@ static void load_model(Model *m, const char *path) {
         snprintf(nm, sizeof nm, "blk.%d.attn_v.bias", l);      L->bv = get_tensor(&ts, nm, kvd, 0, np);
         snprintf(nm, sizeof nm, "blk.%d.attn_output.bias", l); L->bo = get_tensor(&ts, nm, d, 0, np);
         if (c->go) { snprintf(nm, sizeof nm, "blk.%d.attn_sinks.weight", l); L->sinks = get_tensor(&ts, nm, c->n_heads, 0, np); L->swa = (l % 2 == 0); }
+        if (c->st) L->swa = (l % 4 != 0);     /* smallthinker: 3 locais (janela, RoPE) para 1 global (NoPE) */
 #undef V1
 #undef M2
     }
@@ -1584,6 +1587,7 @@ static void load_model(Model *m, const char *path) {
     spec_apply(m);                      /* KATANA_SPEC: especializacao por cima do modelo base (app/train.c) */
     if (!c->q4e) et_init(m, path, buf);  /* nivel de SSD: ainda nao cobre modelo em partes */
     if (c->q4e) q4g_setup(m);
+    else if (c->st) fprintf(stderr, "GPU: smallthinker ainda so na CPU\n");
     else if (!getenv("KATANA_CPU")) { gpu_pristine_save(); gpu_setup(m); }
 }
 

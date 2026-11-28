@@ -393,6 +393,41 @@ static int selftest(Model *m) {
         ok = ok && okg;
         free(lg_seq);
     }
+    if (c->st) {    /* smallthinker (so CPU): produto inteiro x CPU exata (token a token) e lote x token a token */
+        const int N = 23, V = c->vocab;
+        int toks[N];
+        for (int i = 0; i < N; i++) toks[i] = (int)((1000003u * (i + 1)) % (unsigned)V);
+        float *ref = xalloc(V, sizeof(float)), *lg_tok = xalloc(V, sizeof(float)), *lg_seq;
+        cpu_exact = 1;
+        for (int i = 0; i < N; i++) lg_seq = forward(m, toks[i], i, i == N - 1);
+        memcpy(ref, lg_seq, V * sizeof(float));
+        cpu_exact = 0;
+        for (int i = 0; i < N; i++) lg_seq = forward(m, toks[i], i, i == N - 1);
+        memcpy(lg_tok, lg_seq, V * sizeof(float));
+        lg_seq = forward_seq(m, toks, N, 0, 1);
+        for (int p = 0; p < 2; p++) {
+            const float *o = p ? lg_seq : lg_tok;
+            int ag = 0, ac = 0; double md = 0.0, mr = 0.0, kl = 0.0, zo = 0.0, zr = 0.0, mo = -1e30, mx = -1e30;
+            for (int i = 0; i < V; i++) {
+                if (o[i] > o[ag]) ag = i;
+                if (ref[i] > ref[ac]) ac = i;
+                if (fabs(o[i] - ref[i]) > md) md = fabs(o[i] - ref[i]);
+                if (fabs(ref[i]) > mr) mr = fabs(ref[i]);
+                if (o[i] > mo) mo = o[i];
+                if (ref[i] > mx) mx = ref[i];
+            }
+            for (int i = 0; i < V; i++) { zo += exp(o[i] - mo); zr += exp(ref[i] - mx); }
+            for (int i = 0; i < V; i++) {
+                const double pr = exp(ref[i] - mx) / zr, lp = (ref[i] - mx) - log(zr), lq = (o[i] - mo) - log(zo);
+                kl += pr * (lp - lq);
+            }
+            const int oks = ag == ac && kl < 0.01;
+            printf("%s x CPU exata (%d tokens): maior diferenca de logit=%.4f (maior |logit|=%.2f), KL=%.2e, argmax %d x %d: %s\n",
+                   p ? "CPU inteiro, lote      " : "CPU inteiro, 1 a 1     ", N, md, mr, kl, ag, ac, oks ? "OK" : "FALHOU");
+            ok = ok && oks;
+        }
+        free(ref); free(lg_tok);
+    }
     if (c->gr) {    /* granitehybrid: logits em lote (prompt, grh_layers_n com B>1) x token a token (B=1), mesma sequencia
                        desde pos0=0 (reseta o estado do Mamba-2 nas duas pontas). Sem GPU ainda (so CPU). */
         const int N = 23, V = c->vocab;
