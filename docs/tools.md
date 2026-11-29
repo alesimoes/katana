@@ -92,6 +92,20 @@ The child environment adds `TERM=dumb` and `NO_COLOR=1`, keeps `GIT_TERMINAL_PRO
 200x50 with `ONLCR` off. If the terminal cannot be opened, the command falls back to stdin from `/dev/null` and output
 straight to the file.
 
+**Trash instead of real deletion (2026-11-29, F4 of the stress test).** When the whole `Bash` command is a single
+`rm` invocation (optionally `-f`, `-r`/`-R`, `-v`, `--force`, `--recursive`, `--verbose`, `--`), with every target
+inside the working folder (or a folder already liberated this session) and either existing or covered by `-f`,
+`ctb_trash_rm` (`src/tools/bash.c`) moves the targets to `~/.katana/trash/<timestamp>-<pid>-<seq>/` instead of
+deleting them, and the result names where each one went. Entries older than 7 days are removed for good the next
+time any such `rm` runs (`trash_cleanup`). Nothing is asked and nothing is blocked: this is a safety net against an
+accidental "delete the important files", not a new confirmation step. Real coverage, stated plainly: anything
+outside that one shape — chained with `;`/`&&`, a pipe, command substitution, a redirection, a subshell, a
+variable, brace expansion, a glob, an unrecognized flag, `-i`, a target outside the working folder, or a target
+that does not exist without `-f` — runs exactly as before, with no net (`find -delete`, `xargs rm`, a script that
+calls `rm` internally, and `rm a; rm b` all fall outside it and really delete). `trash_move` tries `rename()` first
+and falls back to a recursive copy-then-remove on `EXDEV` (home and the working folder are commonly different
+filesystems). Test: `tools/tooltest/trash.sh`.
+
 Question detection: while waiting, after `KATANA_PROMPT_WAIT` ms without new output (default 2000, 300 to 30000), katana
 looks at every thread of every process in the command's session (`/proc/<pid>/stat` for the session,
 `/proc/<pid>/task/<tid>/syscall` and the fd link; x86-64 and arm64). A thread blocked in `read` on the terminal (or

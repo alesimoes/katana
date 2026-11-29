@@ -928,6 +928,198 @@ static void ctb_pkg_note(const char *cmd) {
     const size_t n = strlen(cmd);
     fprintf(stderr, "\n[instalando pacote: %.150s%s]\n", cmd, n > 150 ? " ..." : "");
 }
+
+/* ---------- lixeira do Bash (F4 do teste de stress) ----------
+ * O dono decidiu que o agente apaga sem perguntar (CLAUDE.md: "sem perguntas desnecessarias"; agent_act). Isto
+ * nao muda essa regra: so troca a delecao de verdade por uma mudanca de nome para ~/.katana/trash/<hora>/ quando o
+ * Bash reconhece um `rm` simples. Cobertura real, por decisao de engenharia (documentada tambem em
+ * docs/optimization-roadmap.md secao 10.6): so o caso comum, um `rm` sozinho como o comando inteiro do Bash.
+ * Qualquer coisa fora dele (encadeamento com `;`/`&&`/`&`, pipe, substituicao de comando, redirecionamento,
+ * subshell, variavel, chave, glob, flag desconhecida, -i, alvo que nao existe sem -f, alvo fora da pasta de
+ * trabalho/raizes liberadas) faz o comando rodar do jeito de sempre, SEM rede de seguranca (apaga de verdade):
+ * nao ha meio-termo, o comando inteiro ou usa a lixeira ou roda como sempre. `find -delete`, `xargs rm`, um
+ * script que chama `rm` por dentro, `rm a; rm b` etc. tambem rodam do jeito de sempre: so a chamada direta de
+ * `rm` como o UNICO comando do Bash passa por aqui. */
+#define CTB_TRASH_DAYS 7.0
+static int g_trash_tried;                     /* ja tentou ler ~/.katana/trash nesta chamada? (limpeza uma vez por processo) */
+static void trash_dir_path(char *out, size_t cap) {
+    char h[1024]; agent_home(h, sizeof h);
+    snprintf(out, cap, "%s/.katana/trash", h);
+}
+/* apaga pasta (ou arquivo) inteiro recursivamente; so opendir/readdir/stat, como o resto do codigo (sem nftw: evita
+ * depender de _GNU_SOURCE/_XOPEN_SOURCE so para FTW_* numa unidade de compilacao unica com tudo incluido) */
+static void trash_rm_tree(const char *p) {
+    struct stat st;
+    if (lstat(p, &st) != 0) return;
+    if (!S_ISDIR(st.st_mode)) { remove(p); return; }
+    DIR *d = opendir(p);
+    if (d) {
+        for (struct dirent *e; (e = readdir(d)); ) {
+            if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+            char c[4300]; snprintf(c, sizeof c, "%s/%s", p, e->d_name);
+            trash_rm_tree(c);
+        }
+        closedir(d);
+    }
+    rmdir(p);
+}
+/* apaga de verdade (sem passar pela lixeira) o que esta na lixeira ha mais de CTB_TRASH_DAYS; uma vez por processo */
+static void trash_cleanup(void) {
+    if (g_trash_tried) return;
+    g_trash_tried = 1;
+    char dir[1200]; trash_dir_path(dir, sizeof dir);
+    DIR *d = opendir(dir);
+    if (!d) return;
+    const time_t now = time(NULL);
+    for (struct dirent *e; (e = readdir(d)); ) {
+        if (e->d_name[0] == '.') continue;
+        char p[1500]; snprintf(p, sizeof p, "%s/%s", dir, e->d_name);
+        struct stat st;
+        if (stat(p, &st) != 0 || !S_ISDIR(st.st_mode)) continue;
+        if ((double)(now - st.st_mtime) > CTB_TRASH_DAYS * 86400.0) trash_rm_tree(p);
+    }
+    closedir(d);
+}
+static int trash_copy_file(const char *src, const char *dst) {
+    FILE *f = fopen(src, "rb");
+    if (!f) return 0;
+    FILE *g = fopen(dst, "wb");
+    if (!g) { fclose(f); return 0; }
+    char buf[65536]; size_t n; int ok = 1;
+    while ((n = fread(buf, 1, sizeof buf, f)) > 0) if (fwrite(buf, 1, n, g) != n) { ok = 0; break; }
+    fclose(f);
+    if (fclose(g) != 0) ok = 0;
+    if (!ok) remove(dst);
+    return ok;
+}
+/* copia recursivamente (arquivos, pastas e links simbolicos; dispositivo/fifo/socket nao sao copiados, ok=0
+ * conservador) de src para dst, que ainda nao existe */
+static int trash_copy_tree(const char *src, const char *dst) {
+    struct stat st;
+    if (lstat(src, &st) != 0) return 0;
+    if (S_ISLNK(st.st_mode)) {
+        char tgt[4300];
+        const ssize_t l = readlink(src, tgt, sizeof tgt - 1);
+        if (l < 0) return 0;
+        tgt[l] = 0;
+        return symlink(tgt, dst) == 0;
+    }
+    if (S_ISDIR(st.st_mode)) {
+        if (mkdir(dst, (st.st_mode & 0777) | 0700) != 0 && errno != EEXIST) return 0;
+        DIR *d = opendir(src);
+        if (!d) return 0;
+        int ok = 1;
+        for (struct dirent *e; ok && (e = readdir(d)); ) {
+            if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue;
+            char cs[4300], cd[4300];
+            snprintf(cs, sizeof cs, "%s/%s", src, e->d_name);
+            snprintf(cd, sizeof cd, "%s/%s", dst, e->d_name);
+            if (!trash_copy_tree(cs, cd)) ok = 0;
+        }
+        closedir(d);
+        return ok;
+    }
+    if (S_ISREG(st.st_mode)) return trash_copy_file(src, dst);
+    return 0;             /* dispositivo, fifo, socket: nao copiado (conservador) */
+}
+/* move src (existe) para dst (nao existe ainda) dentro da pasta de lixeira; tenta rename (rapido, mesmo disco) e
+ * cai para copia + remocao da origem quando os dois ficam em discos diferentes (EXDEV: comum aqui, a lixeira em
+ * $HOME e a pasta de trabalho costuma ser outro disco) */
+static int trash_move(const char *src, const char *dst, int is_dir) {
+    if (rename(src, dst) == 0) return 1;
+    if (errno != EXDEV) return 0;
+    if (is_dir) {
+        if (!trash_copy_tree(src, dst)) return 0;    /* copia incompleta: a origem fica como estava, nada e apagado */
+        trash_rm_tree(src);
+        return 1;
+    }
+    if (!trash_copy_file(src, dst)) { remove(dst); return 0; }
+    return unlink(src) == 0;
+}
+/* qualquer destes caracteres em qualquer lugar do comando (mesmo entre aspas: conservador de proposito) faz
+ * ctb_trash_rm desistir e deixar o comando rodar do jeito de sempre, sem rede de seguranca */
+static int ctb_rm_risky(const char *s) {
+    for (const unsigned char *p = (const unsigned char *)s; *p; p++)
+        if (strchr("`$(){}|&;<>*?[~\n", *p)) return 1;
+    return 0;
+}
+/* separa por espaco respeitando aspas simples/duplas (sem aspas aninhadas, sem escape: o pre-filtro acima ja
+ * rejeitou backslash antes de quebra de linha, mas um "\\" solto dentro de uma palavra so passa sem processar) */
+static int ctb_rm_words(const char *s, char w[][280], int max) {
+    int n = 0; size_t o = 0; int q = 0;
+    w[0][0] = 0;
+    for (const char *p = s; ; p++) {
+        const char c = *p;
+        if (q) { if (c == (char)q) { q = 0; continue; } if (!c) return -1; if (o < 279) w[n][o++] = c; continue; }
+        if (c == '\'' || c == '"') { q = c; continue; }
+        if (c == 0 || c == ' ' || c == '\t') {
+            if (o) { w[n][o] = 0; n++; if (n >= max) return -1; o = 0; w[n][0] = 0; }
+            if (!c) break;
+            continue;
+        }
+        if (o < 279) w[n][o++] = c;
+    }
+    return n;
+}
+/* um `rm` simples, SO ele como o comando inteiro (so este verbo, flags conhecidas, sem pipe/substituicao/
+ * variavel/glob/chave/segundo plano/encadeamento com outro comando): move os alvos existentes para a lixeira em
+ * vez de apagar. 0 = nao e este caso (ct_bash roda o comando como sempre, sem rede de seguranca); 1 = tratado
+ * aqui, out tem o resultado (nunca roda o shell de verdade neste caso). "rm a; rm b", "cmd1 && rm a" etc. caem no
+ * filtro de risco acima (";" e "&" estao nele) e tambem rodam do jeito de sempre: dividir um comando em partes
+ * respeitando aspas sem misturar com o fim de uma palavra citada e mais risco do que o ganho vale aqui. */
+static int ctb_trash_rm(const char *cmd, const char *dir, char *out, size_t cap) {
+    if (ctb_rm_risky(cmd)) return 0;
+    char w[80][280]; const int nw = ctb_rm_words(cmd, w, 80);
+    if (nw <= 0 || strcmp(w[0], "rm") != 0) return 0;
+    trash_cleanup();          /* qualquer rm reconhecido aqui aproveita para limpar o que passou dos 7 dias */
+    char targets[64][4300]; int nt = 0;
+    int force = 0, seen_dd = 0;
+    for (int i = 1; i < nw; i++) {
+        const char *a = w[i];
+        if (!seen_dd && !strcmp(a, "--")) { seen_dd = 1; continue; }
+        if (!seen_dd && a[0] == '-' && a[1]) {
+            if (!strcmp(a, "--force")) { force = 1; continue; }
+            if (!strcmp(a, "--recursive") || !strcmp(a, "--verbose")) continue;
+            if (a[1] == '-') return 0;                       /* outra flag longa: nao reconhecida, desiste */
+            int ok = 1;
+            for (const char *c = a + 1; *c; c++) { if (*c == 'f') force = 1; else if (*c != 'r' && *c != 'R' && *c != 'v') { ok = 0; break; } }
+            if (!ok) return 0;                                 /* -i e qualquer outra letra: desiste (deixa o rm de verdade perguntar/recusar) */
+            continue;
+        }
+        if (nt >= 64) return 0;
+        char abs[4300];
+        if (a[0] == '/') snprintf(abs, sizeof abs, "%s", a);
+        else snprintf(abs, sizeof abs, "%s/%s", dir, a);
+        path_norm(abs);
+        if (!ctb_allowed(abs)) return 0;                       /* fora da pasta de trabalho/raizes liberadas: desiste, roda como sempre */
+        struct stat st;
+        if (stat(abs, &st) != 0) { if (force) continue; return 0; }    /* sem -f e nao existe: desiste (o rm de verdade da o erro de sempre) */
+        snprintf(targets[nt++], sizeof targets[0], "%s", abs);
+    }
+    if (!nt) { snprintf(out, cap, "(nothing to remove)"); return 1; }       /* so -f com alvos inexistentes */
+    char tdir[1300], stamp[64];
+    { struct tm tmv; const time_t now = time(NULL); localtime_r(&now, &tmv); strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", &tmv); }
+    static int seq;
+    char base[1200]; trash_dir_path(base, sizeof base);
+    { char bf[1300]; snprintf(bf, sizeof bf, "%s/x", base); mkdir_parents(bf); }
+    for (int tries = 0; tries < 1000; tries++) {
+        snprintf(tdir, sizeof tdir, "%s/%s-%ld-%d", base, stamp, (long)getpid(), ++seq);
+        if (mkdir(tdir, 0700) == 0) break;
+        if (errno != EEXIST) { snprintf(out, cap, "error: cannot create the trash folder %s (%s)", tdir, strerror(errno)); return 1; }
+    }
+    size_t o = 0; int moved = 0, failed = 0;
+    for (int i = 0; i < nt; i++) {
+        struct stat st; stat(targets[i], &st);
+        const char *bn = strrchr(targets[i], '/'); bn = bn ? bn + 1 : targets[i];
+        char dst[1600]; snprintf(dst, sizeof dst, "%.1300s/%.280s", tdir, bn);
+        for (int k = 2; access(dst, F_OK) == 0 && k < 1000; k++) snprintf(dst, sizeof dst, "%.1300s/%.280s-%d", tdir, bn, k);
+        if (trash_move(targets[i], dst, S_ISDIR(st.st_mode))) { moved++; if (o + 200 < cap) o += (size_t)snprintf(out + o, cap - o, "%s%s -> %s", o ? "\n" : "", targets[i], dst); }
+        else { failed++; if (o + 200 < cap) o += (size_t)snprintf(out + o, cap - o, "%s%s: could not move to trash (%s); left in place", o ? "\n" : "", targets[i], strerror(errno)); }
+    }
+    if (o < cap) o += (size_t)snprintf(out + o, cap - o, "\n%d moved to %s (kept there %g days, then removed for good; nothing asked, nothing deleted for real)%s",
+                                        moved, tdir, CTB_TRASH_DAYS, failed ? ", some failed (see above)" : "");
+    return 1;
+}
 static void ct_bash(const char *js, const char *end, char *out, size_t cap) {
     char *cmd = ct_str(js, end, "command");
     if (!cmd || !cmd[strspn(cmd, " \t\r\n")]) { free(cmd); snprintf(out, cap, "error: missing command (the shell command to run)"); return; }
@@ -940,6 +1132,10 @@ static void ct_bash(const char *js, const char *end, char *out, size_t cap) {
     else snprintf(what, sizeof what, "executar o comando");
     free(desc);
     if (!agent_act(what, cmd)) { free(cmd); snprintf(out, cap, "error: the user denied this action"); return; }
+    {
+        char bdir[4200]; ctb_start_dir(bdir, sizeof bdir);
+        if (ctb_trash_rm(cmd, bdir, out, cap)) { if (index_bash_may_change(cmd)) index_tree_changed(); free(cmd); return; }
+    }
     ctb_pkg_note(cmd);
     if (ct_bool(js, end, "run_in_background")) ctb_background(cmd, 0, "Command", out, cap);
     else ct_bash_run(cmd, tmo, out, cap);
