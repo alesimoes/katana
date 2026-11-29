@@ -1783,6 +1783,37 @@ static uint64_t vram_cap(uint64_t b, uint64_t avail) {
     const uint64_t margin = gpu.vram / 20, lim = avail > margin ? avail - margin : 0;
     return lim < b ? lim : b;
 }
+/* Memoria que o sistema realmente tem livre agora (MemAvailable do /proc/meminfo), em bytes; 0 se nao der para ler.
+   Em memoria unificada (celular) a "VRAM" e a RAM do sistema: o heap que o Vulkan informa nao diz quanto sobra do Android, do
+   cache de arquivos e do proprio modelo mapeado (mmap), que fica na RAM mesmo depois de subir para a GPU. */
+static uint64_t mem_available_bytes(void) {
+#ifndef _WIN32
+    FILE *f = fopen("/proc/meminfo", "r");
+    if (!f) return 0;
+    char line[160]; unsigned long long kb = 0;
+    while (fgets(line, sizeof line, f)) if (sscanf(line, "MemAvailable: %llu kB", &kb) == 1) break;
+    fclose(f);
+    return (uint64_t)kb << 10;
+#else
+    return 0;
+#endif
+}
+/* Teto de seguranca em memoria unificada: a GPU nunca pede mais que 30% do que esta livre agora (o resto fica para o Android e
+   para o modelo mapeado, que continua na RAM: o pior caso e GPU + modelo). Medido no Galaxy A56 (2026-11-29): com 4,8 GB livres, subir 3,6 GB para a GPU
+   alem dos 2,5 GB do modelo em RAM reiniciou o aparelho; com ~0,9 GB na GPU rodou limpo. KATANA_MEMGUARD=0 desliga. */
+static uint64_t mem_guard(uint64_t budget) {
+    if (!gpu.unified || (getenv("KATANA_MEMGUARD") && atoi(getenv("KATANA_MEMGUARD")) == 0)) return budget;
+    const uint64_t av = mem_available_bytes();
+    if (!av) return budget;
+    const uint64_t cap = av / 100 * 30;
+    if (cap < budget) {
+        static int said;
+        if (!said) { said = 1; fprintf(stderr, "Vulkan: memoria unificada: %llu MB livres; orcamento da GPU limitado a %llu MB (KATANA_MEMGUARD=0 desliga)\n",
+                                       (unsigned long long)(av >> 20), (unsigned long long)(cap >> 20)); }
+        return cap;
+    }
+    return budget;
+}
 static uint64_t gpu_budget(void) {
     /* 92%: medido com um 7B numa placa de 4 GB. A 95% cabia uma camada a mais, mas a geracao
        caia de 13,4 para 9,8 tokens/s (a placa cheia demais passa a usar memoria compartilhada). */
@@ -1799,7 +1830,7 @@ static uint64_t gpu_budget(void) {
     const int def_u = 70;
     int pct = getenv("KATANA_VRAM_PCT") ? atoi(getenv("KATANA_VRAM_PCT")) : (gpu.unified ? def_u : def);
     if (pct < 10 || pct > 99) pct = gpu.unified ? def_u : def;
-    return vram_cap(gpu.vram / 100 * (uint64_t)pct, gpu.avail0);
+    return mem_guard(vram_cap(gpu.vram / 100 * (uint64_t)pct, gpu.avail0));
 }
 /* MB de VRAM a mais que o motor usaria se fosse carregado agora (outro programa liberou a placa); 0 = nada a ganhar */
 static int gpu_regrow_mb(void) {
