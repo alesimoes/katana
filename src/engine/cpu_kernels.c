@@ -673,6 +673,238 @@ static float dot_q51_i(const uint8_t *row, int cols) {
     }
     return hsum256(acc) + accm;
 }
+#elif defined(__ARM_NEON) && defined(__ARM_FEATURE_DOTPROD)
+/* ---------- produto inteiro com NEON + sdot (ARMv8.2 dotprod: celular/ARM, 2026-11-29) ----------
+   Mesma conta do caminho AVX2 e o mesmo resultado inteiro do par qh/ql do VNNI: a ativacao de 16 bits vira
+   x = alto*256 + baixo (os dois int8 com sinal) e o peso (sempre cabe em int8: 0..15, 0..31, -32..31, -4..3
+   ou o proprio int8 do Q8_0) multiplica cada metade com vdotq_s32 (4 produtos int8 por faixa, direto em
+   32 bits). Soma-se (alto << 8) + baixo em 32 bits (no maximo 8 produtos por faixa por grupo de 32 pesos,
+   bem abaixo de 2^31) e so entao converte para float com a escala. Sem madd/alargamento para 16 bits. */
+#define HAVE_INT_DOT 1
+static void xq_prepare(const float *x, int cols) {
+    if (cols > xq.cap) {
+        free(xq.q); free(xq.bs32); free(xq.xs); free(xq.qh); free(xq.ql); free(xq.bs16);
+        free(xq.bs32_h); free(xq.bs16_h);
+        xq.qh = xalloc((size_t)cols + 64, 1); xq.ql = xalloc((size_t)cols + 64, 1);
+        xq.bs16 = xalloc((size_t)cols / 16 + 16, sizeof(int32_t));
+        xq.bs32_h = xalloc((size_t)cols / 32 + 16, sizeof(int32_t));
+        xq.bs16_h = xalloc((size_t)cols / 16 + 16, sizeof(int32_t));
+        xq.q = xalloc((size_t)cols + 64, sizeof(int16_t));
+        xq.bs32 = xalloc((size_t)cols / 32 + 16, sizeof(int32_t));
+        xq.xs = xalloc((size_t)cols / 256 + 1, sizeof(float));
+        xq.cap = cols;
+    }
+    /* o ultimo bloco pode ter menos de 256 valores (multiplo de 32); os produtos so leem blocos inteiros */
+    for (int b = 0; b < (cols + 255) / 256; b++) {
+        const int len = cols - b * 256 < 256 ? cols - b * 256 : 256, nsub = len / 32;
+        const float *xb = x + b * 256;
+        int16_t *q = xq.q + b * 256;
+        float32x4_t mx = vdupq_n_f32(0.0f);
+        for (int j = 0; j < nsub * 32; j += 4) mx = vmaxq_f32(mx, vabsq_f32(vld1q_f32(xb + j)));
+        const float amax = vmaxvq_f32(mx);
+        if (amax == 0.0f) {
+            memset(q, 0, 256 * sizeof(int16_t)); memset(xq.bs32 + b * 8, 0, 8 * sizeof(int32_t)); xq.xs[b] = 0.0f;
+            memset(xq.qh + b * 256, 0, 256); memset(xq.ql + b * 256, 0, 256); memset(xq.bs16 + b * 16, 0, 16 * sizeof(int32_t));
+            memset(xq.bs32_h + b * 8, 0, 8 * sizeof(int32_t)); memset(xq.bs16_h + b * 16, 0, 16 * sizeof(int32_t));
+            continue;
+        }
+        const float32x4_t is = vdupq_n_f32(32512.0f / amax);
+        const int16x8_t r128 = vdupq_n_s16(128);
+        for (int sub = 0; sub < nsub; sub++) {
+            int32x4_t sum = vdupq_n_s32(0);
+            for (int j = 0; j < 32; j += 8) {
+                const int32x4_t a = vcvtnq_s32_f32(vmulq_f32(vld1q_f32(xb + sub * 32 + j), is));       /* arredonda para o par, como cvtps */
+                const int32x4_t c = vcvtnq_s32_f32(vmulq_f32(vld1q_f32(xb + sub * 32 + j + 4), is));
+                sum = vaddq_s32(sum, vaddq_s32(a, c));
+                const int16x8_t qv = vcombine_s16(vqmovn_s32(a), vqmovn_s32(c));
+                vst1q_s16(q + sub * 32 + j, qv);
+                const int16x8_t ha = vshrq_n_s16(vaddq_s16(qv, r128), 8);                              /* q = alto*256 + baixo */
+                const int16x8_t la = vsubq_s16(qv, vshlq_n_s16(ha, 8));
+                vst1_s8(xq.qh + b * 256 + sub * 32 + j, vmovn_s16(ha));
+                vst1_s8(xq.ql + b * 256 + sub * 32 + j, vmovn_s16(la));
+            }
+            xq.bs32[b * 8 + sub] = vaddvq_s32(sum);
+        }
+        xq.xs[b] = amax / 32512.0f;
+    }
+}
+
+/* 32 pesos (int8, em w0/w1) contra as 32 ativacoes (alto/baixo): 8 produtos por faixa de 32 bits */
+static inline int32x4_t nd_dot32(int8x16_t w0, int8x16_t w1, const int8_t *xh, const int8_t *xl) {
+    int32x4_t h = vdotq_s32(vdupq_n_s32(0), w0, vld1q_s8(xh)); h = vdotq_s32(h, w1, vld1q_s8(xh + 16));
+    int32x4_t l = vdotq_s32(vdupq_n_s32(0), w0, vld1q_s8(xl)); l = vdotq_s32(l, w1, vld1q_s8(xl + 16));
+    return vaddq_s32(vshlq_n_s32(h, 8), l);
+}
+/* 16 pesos (um vetor) */
+static inline int32x4_t nd_dot16(int8x16_t w, const int8_t *xh, const int8_t *xl) {
+    const int32x4_t h = vdotq_s32(vdupq_n_s32(0), w, vld1q_s8(xh)), l = vdotq_s32(vdupq_n_s32(0), w, vld1q_s8(xl));
+    return vaddq_s32(vshlq_n_s32(h, 8), l);
+}
+static inline float nd_h2f(const uint8_t *p) { uint16_t h; memcpy(&h, p, 2); return f16_to_f32(h); }
+/* escalas e minimos de 6 bits dos tipos Q4_K/Q5_K: 8 escalas em u[0..1] e 8 minimos em u[2..3] (bytes) */
+static inline void nd_scmin(const uint8_t *s12, uint32_t u[4]) {
+    const uint32_t k1 = 0x3f3f3f3fu, k2 = 0x0f0f0f0fu, k3 = 0x03030303u;
+    memcpy(u, s12, 12);
+    u[3] = ((u[2] >> 4) & k2) | (((u[1] >> 6) & k3) << 4);
+    const uint32_t aux = u[1] & k1;
+    u[1] = (u[2] & k2) | (((u[0] >> 6) & k3) << 4);
+    u[2] = aux;
+    u[0] &= k1;
+}
+
+static float dot_q4k_i(const uint8_t *row, int cols) {
+    const int8_t *xh = xq.qh, *xl = xq.ql;
+    const int32_t *bs = xq.bs32;
+    const uint8x16_t m4 = vdupq_n_u8(0x0F);
+    float32x4_t acc = vdupq_n_f32(0.0f);
+    float accm = 0.0f;
+    for (int b = 0; b < cols / 256; b++, row += 144, xh += 256, xl += 256, bs += 8) {
+        uint32_t u[4]; nd_scmin(row + 4, u);
+        const uint8_t *sc = (const uint8_t *)u, *mn = sc + 8;
+        const float xs = xq.xs[b], d = nd_h2f(row) * xs, dmin = nd_h2f(row + 2) * xs;
+        int mm = 0;
+        for (int j = 0; j < 8; j++) mm += (int)mn[j] * bs[j];
+        accm += dmin * (float)mm;
+        const uint8_t *q = row + 16;
+        for (int j = 0; j < 4; j++) {
+            const uint8x16_t v0 = vld1q_u8(q + 32 * j), v1 = vld1q_u8(q + 32 * j + 16);
+            acc = vfmaq_n_f32(acc, vcvtq_f32_s32(nd_dot32(vreinterpretq_s8_u8(vandq_u8(v0, m4)), vreinterpretq_s8_u8(vandq_u8(v1, m4)),
+                                                          xh + 64 * j, xl + 64 * j)), d * (float)sc[2 * j]);
+            acc = vfmaq_n_f32(acc, vcvtq_f32_s32(nd_dot32(vreinterpretq_s8_u8(vshrq_n_u8(v0, 4)), vreinterpretq_s8_u8(vshrq_n_u8(v1, 4)),
+                                                          xh + 64 * j + 32, xl + 64 * j + 32)), d * (float)sc[2 * j + 1]);
+        }
+    }
+    return vaddvq_f32(acc) - accm;
+}
+
+/* Q6_K: pesos de 6 bits (-32..31), uma escala int8 para cada 16 pesos */
+static float dot_q6k_i(const uint8_t *row, int cols) {
+    const int8_t *xh = xq.qh, *xl = xq.ql;
+    const uint8x16_t m4 = vdupq_n_u8(0x0F), m2 = vdupq_n_u8(3);
+    const int8x16_t off = vdupq_n_s8(32);
+    float32x4_t acc = vdupq_n_f32(0.0f);
+    for (int b = 0; b < cols / 256; b++, row += 210, xh += 256, xl += 256) {
+        const uint8_t *ql = row, *qh = row + 128;
+        const int8_t *sc = (const int8_t *)(row + 192);
+        const float dv = nd_h2f(row + 208) * xq.xs[b];
+        for (int c = 0; c < 2; c++, ql += 64, qh += 32) {
+            for (int i = 0; i < 2; i++) {       /* metade de 16 bytes: 16 pesos em cada um dos 4 grupos */
+                const uint8x16_t l0 = vld1q_u8(ql + 16 * i), l1 = vld1q_u8(ql + 32 + 16 * i), hv = vld1q_u8(qh + 16 * i);
+                uint8x16_t w[4];
+                w[0] = vorrq_u8(vandq_u8(l0, m4), vshlq_n_u8(vandq_u8(hv, m2), 4));
+                w[1] = vorrq_u8(vandq_u8(l1, m4), vshlq_n_u8(vandq_u8(vshrq_n_u8(hv, 2), m2), 4));
+                w[2] = vorrq_u8(vshrq_n_u8(l0, 4), vshlq_n_u8(vandq_u8(vshrq_n_u8(hv, 4), m2), 4));
+                w[3] = vorrq_u8(vshrq_n_u8(l1, 4), vshlq_n_u8(vshrq_n_u8(hv, 6), 4));
+                for (int k = 0; k < 4; k++) {
+                    const int o = c * 128 + k * 32 + 16 * i;
+                    acc = vfmaq_n_f32(acc, vcvtq_f32_s32(nd_dot16(vsubq_s8(vreinterpretq_s8_u8(w[k]), off), xh + o, xl + o)),
+                                      dv * (float)sc[8 * c + 2 * k + i]);
+                }
+            }
+        }
+    }
+    return vaddvq_f32(acc);
+}
+
+/* Q5_K: como o Q4_K, com o quinto bit de cada peso vindo de uma mascara de 32 bytes */
+static float dot_q5k_i(const uint8_t *row, int cols) {
+    const int8_t *xh = xq.qh, *xl = xq.ql;
+    const int32_t *bs = xq.bs32;
+    const uint8x16_t m4 = vdupq_n_u8(0x0F), one = vdupq_n_u8(1);
+    float32x4_t acc = vdupq_n_f32(0.0f);
+    float accm = 0.0f;
+    for (int b = 0; b < cols / 256; b++, row += 176, xh += 256, xl += 256, bs += 8) {
+        uint32_t u[4]; nd_scmin(row + 4, u);
+        const uint8_t *sc = (const uint8_t *)u, *mn = sc + 8;
+        const float xs = xq.xs[b], d = nd_h2f(row) * xs, dmin = nd_h2f(row + 2) * xs;
+        int mm = 0;
+        for (int j = 0; j < 8; j++) mm += (int)mn[j] * bs[j];
+        accm += dmin * (float)mm;
+        const uint8x16_t h0 = vld1q_u8(row + 16), h1 = vld1q_u8(row + 32);
+        const uint8_t *q = row + 48;
+        for (int j = 0; j < 4; j++) {
+            const uint8x16_t v0 = vld1q_u8(q + 32 * j), v1 = vld1q_u8(q + 32 * j + 16);
+            const int8x16_t s2a = vdupq_n_s8((int8_t)-(2 * j)), s2b = vdupq_n_s8((int8_t)-(2 * j + 1));
+            const uint8x16_t lo0 = vorrq_u8(vandq_u8(v0, m4), vshlq_n_u8(vandq_u8(vshlq_u8(h0, s2a), one), 4));
+            const uint8x16_t lo1 = vorrq_u8(vandq_u8(v1, m4), vshlq_n_u8(vandq_u8(vshlq_u8(h1, s2a), one), 4));
+            const uint8x16_t hi0 = vorrq_u8(vshrq_n_u8(v0, 4), vshlq_n_u8(vandq_u8(vshlq_u8(h0, s2b), one), 4));
+            const uint8x16_t hi1 = vorrq_u8(vshrq_n_u8(v1, 4), vshlq_n_u8(vandq_u8(vshlq_u8(h1, s2b), one), 4));
+            acc = vfmaq_n_f32(acc, vcvtq_f32_s32(nd_dot32(vreinterpretq_s8_u8(lo0), vreinterpretq_s8_u8(lo1), xh + 64 * j, xl + 64 * j)),
+                              d * (float)sc[2 * j]);
+            acc = vfmaq_n_f32(acc, vcvtq_f32_s32(nd_dot32(vreinterpretq_s8_u8(hi0), vreinterpretq_s8_u8(hi1), xh + 64 * j + 32, xl + 64 * j + 32)),
+                              d * (float)sc[2 * j + 1]);
+        }
+    }
+    return vaddvq_f32(acc) - accm;
+}
+
+/* Q3_K: pesos de 3 bits (-4..3) = 2 bits + 1 bit alto numa mascara; 16 escalas de 6 bits */
+static float dot_q3k_i(const uint8_t *row, int cols) {
+    const int8_t *xh = xq.qh, *xl = xq.ql;
+    const uint8x16_t m3 = vdupq_n_u8(3), one = vdupq_n_u8(1);
+    const int8x16_t four = vdupq_n_s8(4);
+    const uint32_t km1 = 0x03030303u, km2 = 0x0f0f0f0fu;
+    float32x4_t acc = vdupq_n_f32(0.0f);
+    for (int b = 0; b < cols / 256; b++, row += 110, xh += 256, xl += 256) {
+        uint32_t aux[4];
+        memcpy(aux, row + 96, 12);
+        const uint32_t tmp = aux[2];
+        aux[2] = ((aux[0] >> 4) & km2) | (((tmp >> 4) & km1) << 4);
+        aux[3] = ((aux[1] >> 4) & km2) | (((tmp >> 6) & km1) << 4);
+        aux[0] = (aux[0] & km2) | (((tmp >> 0) & km1) << 4);
+        aux[1] = (aux[1] & km2) | (((tmp >> 2) & km1) << 4);
+        int8_t sc[16];
+        for (int i = 0; i < 16; i++) sc[i] = (int8_t)(((const uint8_t *)aux)[i] - 32);
+        const float dv = nd_h2f(row + 108) * xq.xs[b];
+        const uint8x16_t hm0 = vld1q_u8(row), hm1 = vld1q_u8(row + 16);
+        for (int j = 0; j < 2; j++) {
+            const uint8x16_t qv0 = vld1q_u8(row + 32 + 32 * j), qv1 = vld1q_u8(row + 48 + 32 * j);
+            for (int k = 0; k < 4; k++) {
+                const int8x16_t sq = vdupq_n_s8((int8_t)-(2 * k)), sh = vdupq_n_s8((int8_t)-(4 * j + k));
+                const uint8x16_t u0 = vorrq_u8(vandq_u8(vshlq_u8(qv0, sq), m3), vshlq_n_u8(vandq_u8(vshlq_u8(hm0, sh), one), 2));
+                const uint8x16_t u1 = vorrq_u8(vandq_u8(vshlq_u8(qv1, sq), m3), vshlq_n_u8(vandq_u8(vshlq_u8(hm1, sh), one), 2));
+                const int o = (j * 4 + k) * 32;
+                acc = vfmaq_n_f32(acc, vcvtq_f32_s32(nd_dot16(vsubq_s8(vreinterpretq_s8_u8(u0), four), xh + o, xl + o)),
+                                  dv * (float)sc[8 * j + 2 * k]);
+                acc = vfmaq_n_f32(acc, vcvtq_f32_s32(nd_dot16(vsubq_s8(vreinterpretq_s8_u8(u1), four), xh + o + 16, xl + o + 16)),
+                                  dv * (float)sc[8 * j + 2 * k + 1]);
+            }
+        }
+    }
+    return vaddvq_f32(acc);
+}
+
+/* Q8_0: blocos de 32 pesos int8 com escala fp16; a ativacao tem uma escala a cada 256 valores (xs[b/8]) */
+static float dot_q8_i(const uint8_t *row, int cols) {
+    const int8_t *xh = xq.qh, *xl = xq.ql;
+    float32x4_t acc = vdupq_n_f32(0.0f);
+    for (int b = 0; b < cols / 32; b++, row += 34, xh += 32, xl += 32) {
+        const float dd = nd_h2f(row) * xq.xs[b >> 3];
+        acc = vfmaq_n_f32(acc, vcvtq_f32_s32(nd_dot32(vld1q_s8((const int8_t *)row + 2), vld1q_s8((const int8_t *)row + 18), xh, xl)), dd);
+    }
+    return vaddvq_f32(acc);
+}
+
+/* Q5_1: peso = d*q + m com q de 5 bits (4 num nibble + 1 de uma mascara de 32 bits); o termo de m usa bs32 */
+static float dot_q51_i(const uint8_t *row, int cols) {
+    const int8_t *xh = xq.qh, *xl = xq.ql;
+    const int32_t *bs = xq.bs32;
+    static const uint8_t bitv[16] = { 1, 2, 4, 8, 16, 32, 64, 128, 1, 2, 4, 8, 16, 32, 64, 128 };
+    const uint8x16_t bitm = vld1q_u8(bitv), m4 = vdupq_n_u8(0x0F), f16b = vdupq_n_u8(0x10);
+    float32x4_t acc = vdupq_n_f32(0.0f);
+    float accm = 0.0f;
+    for (int b = 0; b < cols / 32; b++, row += 24, xh += 32, xl += 32) {
+        const float xs = xq.xs[b >> 3], d = nd_h2f(row) * xs, mm = nd_h2f(row + 2) * xs;
+        const uint8_t *qb = row + 4;
+        const uint8x16_t v = vld1q_u8(row + 8);
+        const uint8x16_t hb0 = vandq_u8(vtstq_u8(vcombine_u8(vdup_n_u8(qb[0]), vdup_n_u8(qb[1])), bitm), f16b);
+        const uint8x16_t hb1 = vandq_u8(vtstq_u8(vcombine_u8(vdup_n_u8(qb[2]), vdup_n_u8(qb[3])), bitm), f16b);
+        const uint8x16_t w0 = vorrq_u8(vandq_u8(v, m4), hb0), w1 = vorrq_u8(vshrq_n_u8(v, 4), hb1);
+        acc = vfmaq_n_f32(acc, vcvtq_f32_s32(nd_dot32(vreinterpretq_s8_u8(w0), vreinterpretq_s8_u8(w1), xh, xl)), d);
+        accm += mm * (float)bs[b];
+    }
+    return vaddvq_f32(acc) + accm;
+}
 #else
 #define HAVE_INT_DOT 0
 static float dot_q8_i(const uint8_t *row, int cols) { (void)row; (void)cols; return 0.0f; }

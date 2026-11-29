@@ -220,6 +220,21 @@ static int qtest(void) {
                 }
             }
         }
+        if (HAVE_INT_DOT && (TT[k].t == T_Q8_0 || TT[k].t == T_Q5_1)) {
+            /* Q8_0/Q5_1 inteiros (usados no down dos especialistas do gemma4): nao passam por mat_int, entao
+               o dot_row acima nao os exercita; o produto de blocos de 32 e conferido aqui contra a referencia */
+            xq_prepare(x, cols);
+            e_r = 0;
+            for (int r = 0; r < rows; r++) {
+                mat_row(row, &W, r, cols);
+                double ref = 0, mag = 0;
+                for (int j = 0; j < cols; j++) { ref += (double)row[j] * x[j]; mag += fabs((double)row[j] * x[j]); }
+                const uint8_t *qr = W.q + (size_t)r * W.stride;
+                const double v = TT[k].t == T_Q8_0 ? dot_q8_i(qr, cols) : dot_q51_i(qr, cols);
+                const double e = fabs(v - ref) / (mag + 1e-30);
+                if (e > e_r) e_r = e;
+            }
+        }
         const int ok = e_f < 1e-4 && e_r < 1e-4 && e_g < 1e-4;
         char gs[32];
         if (e_g < 0) snprintf(gs, sizeof gs, "%s", has_gpu ? "CPU (sem kernel)" : "-");
