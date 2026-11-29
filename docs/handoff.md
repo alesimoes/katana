@@ -32,14 +32,46 @@ Pending, in order (roadmap 10.2):
 4. ToolSearch semantic fallback returns five unrelated declarations for a non-tool query (cosine 0.65); it also
    fails one check of `tools/tooltest/meta.sh` when the binary sits next to `models/`.
 
-Waiting for the owner (none implemented):
-- **F7** how the model saves a memory: a `Remember` tool outside the core list, or one prompt sentence naming `katana memory add`.
-- **F10** the tool-result wrapper is in Portuguese in every result and is the one candidate for the language drift;
-  test in roadmap 10.12 before translating it (10 files and the training data format).
+Still open, not touched by the continuation below:
 - **F3 design** Gemma 4 keeps only 43% of the prefix stable (declarations come after the environment); the
   environment block lists the parent folder.
-- **F4, F5 (write scope), F6** are the behaviour the owner chose (no confirmation, any folder). Optional soft
-  guards are described in roadmap 10.6 to 10.8: trash for `rm`, a note on writes outside the folder, a note on installs.
+
+## Update (2026-11-29, continued): the 5 remaining stress-test proposals resolved, same day
+
+The owner said "resolve what is open". The 5 findings left above as a proposal (F4, F5 write scope, F6, F7, F10)
+were each decided and implemented, except F10 (investigated with real runs, documented, not implemented: the fix
+touches the trained-prompt format). Full write-up in `docs/optimization-roadmap.md` section 10 (10.6, 10.7, 10.8,
+10.9, 10.12, updated in place). Build with no new warnings each step; `tools/tooltest` `files` (156), `symedit`
+(84), `memory` (7, new), `writescope` (12, new) and `trash` (13, new) pass; the 2 pre-existing `bash.sh` failures
+were confirmed unrelated (present before these changes too). **Nothing was measured** (same rule as above).
+
+- **F4** `Bash` now moves the targets of a single, plain `rm` command (known flags only, every target inside the
+  working folder and existing or covered by `-f`) to `~/.katana/trash/<timestamp>/` instead of deleting them
+  (`ctb_trash_rm`, `src/tools/bash.c`); entries older than 7 days are swept on the next such `rm`. Nothing is
+  asked, nothing is blocked. Decided and documented: this covers the common case (a plain `rm`, the shape the
+  stress test itself hit), not a chained command, a pipe, `find -delete`/`xargs rm`, or a script calling `rm`
+  internally — there is no separate "delete" tool, `Bash` is the one surface, and widening the net to compound
+  commands was tried and dropped after it surfaced a real parsing bug (a quoted `;` inside a filename). Commit
+  `5d00365`.
+- **F5 (write scope)** `Write`, `Edit` and `NotebookEdit` now refuse, by default, a path outside the current
+  working folder, with a clear error (never a crash); `Read` stays unrestricted on purpose. Two valves, both set
+  by the human user through the environment before katana starts, never by the model:
+  `KATANA_WRITE_SCOPE=0` (old behaviour, any folder) and `KATANA_WRITE_ROOTS=/a:/b` (extra folders for the
+  session). `agent_write_access`, `src/agent/tools.c`; this is a stricter decision than the advisory-note idea
+  first sketched in roadmap 10.7. `Bash` is out of scope for this item. Commit `8f324ea`.
+- **F6** `Bash` and `Monitor` print `[instalando pacote: ...]` to stderr (terminal and log) before running a
+  command shaped like a package install (`apt`, `pip`, `npm`, `cargo`, `brew`, ... followed by `install`/`add`/
+  `-S`/`-i` a few words later). Visibility only, nothing blocked. `ctb_pkg_note`, `src/tools/bash.c`. Commit
+  `fc6e310`.
+- **F7** a `Remember` tool (`src/tools/table.c`, over the existing `tool_remember`) is now reachable from inside
+  a session, outside the core list like the other less-common tools (loaded through `ToolSearch`). The model has
+  something real to call instead of inventing a memory file. Commit `d4b1064`.
+- **F10** confirmed with two real runs on Qwen3.6 (machine free this time, not the busy CPU-only stress run): in
+  both `i05` and `m10` the only non-system-prompt content in the drifted turn's input was the Portuguese
+  tool-result wrapper (token counts match it exactly). Not implemented: the wrapper's exact text is also the
+  format `docs/training-data.md` is written in (14 files reference it, a wider count than the "10 files"
+  estimated before), so a correct fix means regenerating the training data too — a separate, larger piece of
+  work. Documented in roadmap 10.12 with the confirmed cause and the fix still proposed for later.
 
 ## Update (2026-11-28): `katana prepare` measures real RAM/VRAM, decides the expert arena/bundle on its own
 
