@@ -2,6 +2,24 @@
  * Uma linha por ferramenta: nome, funcao, se roda no modo plano, e o esquema (descricao, propriedades, obrigatorios)
  * que vai para o prompt do modelo local e para o professor. Gerada uma vez; edite a mao daqui em diante. */
 typedef struct { const char *name; void (*fn)(const char *, const char *, char *, size_t); int readonly; const char *desc, *props, *req; } CtTool;
+/* Remember (F7 do stress test): a unica forma de o modelo gravar memoria persistente dentro de uma sessao normal;
+ * antes so existia por linha de comando (katana memory add), sem ferramenta nenhuma no laco do agente. Reusa
+ * tool_remember (src/agent/memory.c, ja forward-declarada em agent/tools.c): mesmo arquivo, mesmas regras (segredo
+ * nunca e gravado, fato do mesmo assunto substitui o anterior). Fora da lista enxuta (g_ct_short): carregada por
+ * ToolSearch, como as outras ferramentas pouco usadas (TaskStop, Monitor, NotebookEdit, ...). */
+static const char CT_REMEMBER_DESC[] =
+    "Saves a fact to persistent memory, across sessions (the same memory `katana memory` manages on the command line). "
+    "Use it when the user asks you to remember something, or a fact worth keeping for later comes up (a preference, a decision, a stable detail "
+    "about the project or the user). A fact about the same subject as an earlier one replaces it (the old one is kept as history, not lost). "
+    "Secrets (passwords, API keys, tokens) are refused and never saved. The result says where the fact went.";
+static const char CT_REMEMBER_PROPS[] = "\"fact\": {\"type\": \"string\", \"description\": \"The fact to remember, in one or two plain sentences\"}";
+static const char CT_REMEMBER_REQ[] = "\"fact\"";
+static void ct_remember(const char *js, const char *end, char *out, size_t cap) {
+    char *fact = ct_str(js, end, "fact");
+    if (!fact || !fact[strspn(fact, " \t\r\n")]) { free(fact); snprintf(out, cap, "error: missing fact (what to remember, in plain words)"); return; }
+    tool_remember(fact, out, cap);
+    free(fact);
+}
 static const CtTool g_ct[] = {
     {"Bash", ct_bash, 0, CT_BASH_DESC, CT_BASH_PROPS, CT_BASH_REQ},
     {"TaskStop", ct_taskstop, 1, CT_TASKSTOP_DESC, CT_TASKSTOP_PROPS, CT_TASKSTOP_REQ},
@@ -36,6 +54,7 @@ static const CtTool g_ct[] = {
     {"ReadMcpResourceTool", ct_readmcpresourcetool, 1, CT_READMCPRESOURCETOOL_DESC, CT_READMCPRESOURCETOOL_PROPS, CT_READMCPRESOURCETOOL_REQ},
     {"WaitForMcpServers", ct_waitformcpservers, 1, CT_WAITFORMCPSERVERS_DESC, CT_WAITFORMCPSERVERS_PROPS, CT_WAITFORMCPSERVERS_REQ},
     {"ToolSearch", ct_toolsearch, 1, CT_TOOLSEARCH_DESC, CT_TOOLSEARCH_PROPS, CT_TOOLSEARCH_REQ},
+    {"Remember", ct_remember, 0, CT_REMEMBER_DESC, CT_REMEMBER_PROPS, CT_REMEMBER_REQ},
     {"Skill", ct_skill, 1, CT_SKILL_DESC, CT_SKILL_PROPS, CT_SKILL_REQ},
     {"ReportFindings", ct_reportfindings, 1, CT_REPORTFINDINGS_DESC, CT_REPORTFINDINGS_PROPS, CT_REPORTFINDINGS_REQ},
     {"SendMessage", ct_sendmessage, 1, CT_SENDMESSAGE_DESC, CT_SENDMESSAGE_PROPS, CT_SENDMESSAGE_REQ},

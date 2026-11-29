@@ -3,7 +3,9 @@
 The katana agent's tools live in `src/tools/`, one file per tool or small family, and the table in
 `src/tools/table.c` is the only list the dispatcher accepts (plus the tools of the connected MCP servers).
 Background commands go through `Bash` with `run_in_background`, `Monitor` and `TaskStop`.
-Recipes are read through `Skill`; the memory file and `katana memory` stay.
+Recipes are read through `Skill`; the memory file and `katana memory` stay, and a session can also write to it
+with the `Remember` tool (`src/tools/table.c`, over `tool_remember` in `src/agent/memory.c`; 2026-11-29, stress-test
+finding F7: without it a model asked to remember something had nothing to call).
 
 Design: one shell tool that keeps its working directory, whole-file and exact-snippet file tools with a
 "read before you change" rule, search with output modes, a task list edited item by item, and the less common tools
@@ -26,20 +28,22 @@ Every tool has a test script in `tools/tooltest/` that runs it without a model
 | `tasks.c`, `askuserquestion.c`, `planmode.c` | `TodoWrite`, `AskUserQuestion`, `EnterPlanMode`, `ExitPlanMode` | 80 |
 | `agent.c`, `messages.c`, `workflow.c` | `Agent`, `SendMessage`, `ListAgents`, `SubagentHandback`, `Workflow` | 42 |
 | `mcpres.c`, `toolsearch.c`, `skill.c`, `reportfindings.c` | `ListMcpResourcesTool`, `ReadMcpResourceTool`, `WaitForMcpServers`, `ToolSearch`, `Skill`, `ReportFindings` | 71 |
+| `table.c` (`ct_remember`, over `agent/memory.c`) | `Remember` (`memory.sh`) | 7 |
 | `worktree.c`, `powershell.c`, `notify.c` | `EnterWorktree`, `ExitWorktree`, `PowerShell`, `PushNotification`, `SendUserFile`, `EndConversation` | 61 |
 | `lsp.c` | `LSP` | 39 |
 | `schedule.c` | `CronCreate`, `CronDelete`, `CronList`, `ScheduleWakeup` | 156 |
 | `render.c` | `Render` (2026-11-24: `katana render generate` for an image and a request; `tools/tooltest/render.sh`, fake engine via `KATANA_RENDER_BIN`; not in the prompt declarations) | 21 |
 
-Measured: the 1244 checks pass; `tools/traintest/run.sh` passes, including a whole-loop run with the tiny test model
+Measured: the 1251 checks pass; `tools/traintest/run.sh` passes, including a whole-loop run with the tiny test model
 and the mock teacher with this set (Write, Edit, Bash with the working-directory reset, Grep).
 
 The prompt declares 12 tools (the lean list of `docs/tools-review.md`): `Bash`, `Read`, `Edit`, `Write`, `Find`, `Symbols`,
 `Grep`, `TodoWrite`, `AskUserQuestion`, `WebSearch`, `WebFetch` and `ToolSearch`, and lists the rest by name
 (`Skill` and `SubagentHandback` are not listed: skills are named in the environment block, the hand-back exists only inside a
 sub-agent). File names are found with `Find` or `Bash ls`, changes in many places are `Grep` plus
-`Edit` (`replace_all`) or a `Bash` script, and the plan is `TodoWrite`. The table has 37 tools. The teacher
-takes its tool list from the prompt, so it follows the switch.
+`Edit` (`replace_all`) or a `Bash` script, and the plan is `TodoWrite`. The table has 38 tools (`Remember` added
+2026-11-29, loaded through `ToolSearch` like the other less common ones). The teacher takes its tool list from the
+prompt, so it follows the switch.
 
 The declarations in the prompt are a short form kept in `src/tools/table.c` (`g_ct_short`): the system prompt is
 8.8k characters (19k with the full descriptions).
