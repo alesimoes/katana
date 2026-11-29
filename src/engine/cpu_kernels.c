@@ -373,7 +373,8 @@ static float dot_q6k(const uint8_t *row, const float *x, int cols) {
  * na casa de 1e-5 (com 8 bits, medido, chegava a trocar o token escolhido).
  * cpu_exact=1 volta aos produtos em float (referencia exata, usada pelo selftest). */
 typedef struct { int16_t *q; int32_t *bs32; float *xs; int cap; int8_t *qh, *ql; int32_t *bs16;
-                 int32_t *bs32_h, *bs16_h; } XQ;
+                 int32_t *bs32_h, *bs16_h;
+                 int8_t *ih, *il; float *ixs; int32_t *ibs; int icap; } XQ;     /* ARM i8mm: qh/ql intercalados com o proximo token (par), ver mmla_pair_prepare */
 /* bs32: soma de cada 32 valores; qh/ql: q = qh*256 + ql em 8 bits e bs16: soma de cada 16 (so com VNNI)
    bs32_h/bs16_h: soma de cada 32/16 valores de qh sozinho (ativacao de 8 bits, escala xs*256; secao 3
    do roadmap, "8-bit activations with scale per block of 256") */
@@ -922,6 +923,196 @@ static float dot_q40_i(const uint8_t *row, int cols) {
 }
 /* tipos de blocos de 32 que o ARM liga no produto inteiro alem dos K (no x86 seguem no caminho em float) */
 #define HAVE_INT_SMALL 1
+
+#if defined(__ARM_FEATURE_MATMUL_INT8)
+/* ---------- lote com i8mm (smmla, ARMv8.6; o A56 tem): 2 linhas de pesos x 2 tokens por instrucao ----------
+   O produto de uma linha por um token com sdot gasta mais instrucoes na volta (somar alto*256+baixo, converter
+   para float, escalar) do que nas multiplicacoes. O smmla devolve 4 somas de uma vez (linhas r0,r1 x tokens t0,t1:
+   c = a . b^T, a = 2x8 de pesos, b = 2x8 de ativacoes), entao essa volta serve a 4 pares. As ativacoes ja
+   quantizadas (qh/ql de dois tokens vizinhos) sao intercaladas de 8 em 8 bytes ([t0 x8][t1 x8]) para o b sair
+   de uma carga de 16 bytes. A conta inteira e a mesma do sdot (so muda a ordem da soma em float). Medido num
+   nucleo grande do A56 (Q4_0, 1536 colunas): 22 GMAC/s contra ~8 do sdot por linha e token. Em lote (B >= 2). */
+#define HAVE_MMLA 1
+static void mmla_pair_prepare(XQ *x0, const XQ *x1, int cols) {
+    const int nc = cols / 8, nxs = cols / 256 + 2;
+    if (cols > x0->icap) {
+        free(x0->ih); free(x0->il); free(x0->ixs); free(x0->ibs);
+        x0->ih = xalloc((size_t)cols * 2 + 64, 1); x0->il = xalloc((size_t)cols * 2 + 64, 1);
+        x0->ixs = xalloc((size_t)nxs * 4, sizeof(float));
+        x0->ibs = xalloc((size_t)(cols / 32 + 1) * 4, sizeof(int32_t));
+        x0->icap = cols;
+    }
+    for (int c = 0; c < nc; c++) {
+        memcpy(x0->ih + c * 16, x0->qh + c * 8, 8); memcpy(x0->il + c * 16, x0->ql + c * 8, 8);
+        if (x1) { memcpy(x0->ih + c * 16 + 8, x1->qh + c * 8, 8); memcpy(x0->il + c * 16 + 8, x1->ql + c * 8, 8); }
+        else { memset(x0->ih + c * 16 + 8, 0, 8); memset(x0->il + c * 16 + 8, 0, 8); }
+    }
+    for (int sb = 0; sb < cols / 32; sb++) {        /* soma de cada 32 ativacoes (termo dos minimos do Q4_K/Q5_K): [t0 t1 t0 t1] */
+        const int32_t a = x0->bs32[sb], c = x1 ? x1->bs32[sb] : 0;
+        x0->ibs[sb * 4] = a; x0->ibs[sb * 4 + 1] = c; x0->ibs[sb * 4 + 2] = a; x0->ibs[sb * 4 + 3] = c;
+    }
+    for (int b = 0; b < cols / 256 + 1; b++) {
+        const float a = x0->xs[b], c = x1 ? x1->xs[b] : 0.0f;
+        x0->ixs[b * 4] = a; x0->ixs[b * 4 + 1] = c; x0->ixs[b * 4 + 2] = a; x0->ixs[b * 4 + 3] = c;
+    }
+}
+/* tipos com tile i8mm: 0 = Q4_0 (bloco de 32, 18 bytes, nibbles - 8), 1 = Q8_0 (34 bytes, int8), 2 = Q4_K e 3 = Q6_K (blocos de 256) */
+static inline int mmla_kind(uint32_t type) { return type == T_Q4_0 ? 0 : type == T_Q8_0 ? 1 : type == T_Q4_K ? 2 : type == T_Q6_K ? 3 : -1; }
+static inline __attribute__((always_inline)) void mmla_tile32(float *out, int rows, int i, const uint8_t *r0, const uint8_t *r1,
+                                                               const XQ *xqs, int B, int q0, int nq, int cols, int kind) {
+    const uint8x16_t m4 = vdupq_n_u8(0x0F);
+    const int8x16_t off = vdupq_n_s8(8);
+    const int nb = cols / 32, stride = kind ? 34 : 18;
+    float32x4_t acc[4];
+    for (int u = 0; u < nq; u++) acc[u] = vdupq_n_f32(0.0f);
+    for (int b = 0; b < nb; b++) {
+        const uint8_t *p0 = r0 + (size_t)b * stride, *p1 = r1 + (size_t)b * stride;
+        int8x16_t w00, w01, w10, w11;
+        if (kind) { w00 = vld1q_s8((const int8_t *)p0 + 2); w01 = vld1q_s8((const int8_t *)p0 + 18);
+                    w10 = vld1q_s8((const int8_t *)p1 + 2); w11 = vld1q_s8((const int8_t *)p1 + 18); }
+        else {
+            const uint8x16_t v0 = vld1q_u8(p0 + 2), v1 = vld1q_u8(p1 + 2);
+            w00 = vsubq_s8(vreinterpretq_s8_u8(vandq_u8(v0, m4)), off); w01 = vsubq_s8(vreinterpretq_s8_u8(vshrq_n_u8(v0, 4)), off);
+            w10 = vsubq_s8(vreinterpretq_s8_u8(vandq_u8(v1, m4)), off); w11 = vsubq_s8(vreinterpretq_s8_u8(vshrq_n_u8(v1, 4)), off);
+        }
+        const int8x16_t a0 = vcombine_s8(vget_low_s8(w00), vget_low_s8(w10)), a1 = vcombine_s8(vget_high_s8(w00), vget_high_s8(w10));
+        const int8x16_t a2 = vcombine_s8(vget_low_s8(w01), vget_low_s8(w11)), a3 = vcombine_s8(vget_high_s8(w01), vget_high_s8(w11));
+        const float32x4_t dv = vcombine_f32(vdup_n_f32(nd_h2f(p0)), vdup_n_f32(nd_h2f(p1)));
+        for (int u = 0; u < nq; u++) {
+            const XQ *x = &xqs[2 * (q0 + u)];
+            const int8_t *bh = x->ih + (size_t)b * 64, *bl = x->il + (size_t)b * 64;
+            int32x4_t ah = vdupq_n_s32(0), al = vdupq_n_s32(0);
+            ah = vmmlaq_s32(ah, a0, vld1q_s8(bh));      al = vmmlaq_s32(al, a0, vld1q_s8(bl));
+            ah = vmmlaq_s32(ah, a1, vld1q_s8(bh + 16)); al = vmmlaq_s32(al, a1, vld1q_s8(bl + 16));
+            ah = vmmlaq_s32(ah, a2, vld1q_s8(bh + 32)); al = vmmlaq_s32(al, a2, vld1q_s8(bl + 32));
+            ah = vmmlaq_s32(ah, a3, vld1q_s8(bh + 48)); al = vmmlaq_s32(al, a3, vld1q_s8(bl + 48));
+            acc[u] = vfmaq_f32(acc[u], vcvtq_f32_s32(vaddq_s32(vshlq_n_s32(ah, 8), al)), vmulq_f32(dv, vld1q_f32(x->ixs + 4 * (b >> 3))));
+        }
+    }
+    for (int u = 0; u < nq; u++) {
+        float t[4]; vst1q_f32(t, acc[u]);
+        const int tk = 2 * (q0 + u);
+        out[(size_t)tk * rows + i] = t[0]; out[(size_t)tk * rows + i + 1] = t[2];
+        if (tk + 1 < B) { out[(size_t)(tk + 1) * rows + i] = t[1]; out[(size_t)(tk + 1) * rows + i + 1] = t[3]; }
+    }
+}
+
+/* Q4_K: 8 sub-blocos de 32 por bloco de 256; cada um com escala d*sc e minimo dmin*mn proprios (o minimo usa a soma das ativacoes, ibs) */
+static inline __attribute__((always_inline)) void mmla_tile_q4k(float *out, int rows, int i, const uint8_t *r0, const uint8_t *r1,
+                                                                 const XQ *xqs, int B, int q0, int nq, int cols) {
+    const uint8x16_t m4 = vdupq_n_u8(0x0F);
+    float32x4_t acc[4], accm[4];
+    for (int u = 0; u < nq; u++) { acc[u] = vdupq_n_f32(0.0f); accm[u] = vdupq_n_f32(0.0f); }
+    for (int b = 0; b < cols / 256; b++) {
+        const uint8_t *p0 = r0 + (size_t)b * 144, *p1 = r1 + (size_t)b * 144;
+        uint32_t u0[4], u1[4]; nd_scmin(p0 + 4, u0); nd_scmin(p1 + 4, u1);
+        const uint8_t *sc0 = (const uint8_t *)u0, *mn0 = sc0 + 8, *sc1 = (const uint8_t *)u1, *mn1 = sc1 + 8;
+        const float d0 = nd_h2f(p0), dm0 = nd_h2f(p0 + 2), d1 = nd_h2f(p1), dm1 = nd_h2f(p1 + 2);
+        const uint8_t *q0p = p0 + 16, *q1p = p1 + 16;
+        for (int j = 0; j < 4; j++) {
+            const uint8x16_t v00 = vld1q_u8(q0p + 32 * j), v01 = vld1q_u8(q0p + 32 * j + 16), v10 = vld1q_u8(q1p + 32 * j), v11 = vld1q_u8(q1p + 32 * j + 16);
+            for (int half = 0; half < 2; half++) {
+                const int s = 2 * j + half, gb = b * 8 + s;
+                const int8x16_t w00 = vreinterpretq_s8_u8(half ? vshrq_n_u8(v00, 4) : vandq_u8(v00, m4)), w01 = vreinterpretq_s8_u8(half ? vshrq_n_u8(v01, 4) : vandq_u8(v01, m4));
+                const int8x16_t w10 = vreinterpretq_s8_u8(half ? vshrq_n_u8(v10, 4) : vandq_u8(v10, m4)), w11 = vreinterpretq_s8_u8(half ? vshrq_n_u8(v11, 4) : vandq_u8(v11, m4));
+                const int8x16_t a0 = vcombine_s8(vget_low_s8(w00), vget_low_s8(w10)), a1 = vcombine_s8(vget_high_s8(w00), vget_high_s8(w10));
+                const int8x16_t a2 = vcombine_s8(vget_low_s8(w01), vget_low_s8(w11)), a3 = vcombine_s8(vget_high_s8(w01), vget_high_s8(w11));
+                const float32x4_t sv = vcombine_f32(vdup_n_f32(d0 * sc0[s]), vdup_n_f32(d1 * sc1[s]));
+                const float32x4_t mv = vcombine_f32(vdup_n_f32(dm0 * mn0[s]), vdup_n_f32(dm1 * mn1[s]));
+                for (int u = 0; u < nq; u++) {
+                    const XQ *x = &xqs[2 * (q0 + u)];
+                    const int8_t *bh = x->ih + (size_t)gb * 64, *bl = x->il + (size_t)gb * 64;
+                    int32x4_t ah = vdupq_n_s32(0), al = vdupq_n_s32(0);
+                    ah = vmmlaq_s32(ah, a0, vld1q_s8(bh));      al = vmmlaq_s32(al, a0, vld1q_s8(bl));
+                    ah = vmmlaq_s32(ah, a1, vld1q_s8(bh + 16)); al = vmmlaq_s32(al, a1, vld1q_s8(bl + 16));
+                    ah = vmmlaq_s32(ah, a2, vld1q_s8(bh + 32)); al = vmmlaq_s32(al, a2, vld1q_s8(bl + 32));
+                    ah = vmmlaq_s32(ah, a3, vld1q_s8(bh + 48)); al = vmmlaq_s32(al, a3, vld1q_s8(bl + 48));
+                    const float32x4_t xsv = vld1q_f32(x->ixs + 4 * b);
+                    acc[u] = vfmaq_f32(acc[u], vcvtq_f32_s32(vaddq_s32(vshlq_n_s32(ah, 8), al)), vmulq_f32(sv, xsv));
+                    accm[u] = vfmaq_f32(accm[u], vcvtq_f32_s32(vld1q_s32(x->ibs + 4 * gb)), vmulq_f32(mv, xsv));
+                }
+            }
+        }
+    }
+    for (int u = 0; u < nq; u++) {
+        float t[4]; vst1q_f32(t, vsubq_f32(acc[u], accm[u]));
+        const int tk = 2 * (q0 + u);
+        out[(size_t)tk * rows + i] = t[0]; out[(size_t)tk * rows + i + 1] = t[2];
+        if (tk + 1 < B) { out[(size_t)(tk + 1) * rows + i] = t[1]; out[(size_t)(tk + 1) * rows + i + 1] = t[3]; }
+    }
+}
+/* Q6_K: grupos de 16 pesos (-32..31), uma escala int8 por grupo; cada grupo vale 2 smmla de 8 */
+static inline __attribute__((always_inline)) void mmla_tile_q6k(float *out, int rows, int i, const uint8_t *r0, const uint8_t *r1,
+                                                                 const XQ *xqs, int B, int q0, int nq, int cols) {
+    const uint8x16_t m4 = vdupq_n_u8(0x0F), m2 = vdupq_n_u8(3);
+    const int8x16_t off = vdupq_n_s8(32);
+    float32x4_t acc[4];
+    for (int u = 0; u < nq; u++) acc[u] = vdupq_n_f32(0.0f);
+    for (int b = 0; b < cols / 256; b++) {
+        const uint8_t *p0 = r0 + (size_t)b * 210, *p1 = r1 + (size_t)b * 210;
+        const int8_t *sc0 = (const int8_t *)(p0 + 192), *sc1 = (const int8_t *)(p1 + 192);
+        const float d0 = nd_h2f(p0 + 208), d1 = nd_h2f(p1 + 208);
+        for (int c = 0; c < 2; c++) {
+            for (int h = 0; h < 2; h++) {       /* metade de 16 bytes */
+                int8x16_t w0[4], w1[4];
+                for (int r = 0; r < 2; r++) {
+                    const uint8_t *ql = (r ? p1 : p0) + 64 * c, *qh = (r ? p1 : p0) + 128 + 32 * c;
+                    const uint8x16_t l0 = vld1q_u8(ql + 16 * h), l1 = vld1q_u8(ql + 32 + 16 * h), hv = vld1q_u8(qh + 16 * h);
+                    uint8x16_t w[4];
+                    w[0] = vorrq_u8(vandq_u8(l0, m4), vshlq_n_u8(vandq_u8(hv, m2), 4));
+                    w[1] = vorrq_u8(vandq_u8(l1, m4), vshlq_n_u8(vandq_u8(vshrq_n_u8(hv, 2), m2), 4));
+                    w[2] = vorrq_u8(vshrq_n_u8(l0, 4), vshlq_n_u8(vandq_u8(vshrq_n_u8(hv, 4), m2), 4));
+                    w[3] = vorrq_u8(vshrq_n_u8(l1, 4), vshlq_n_u8(vshrq_n_u8(hv, 6), 4));
+                    for (int k = 0; k < 4; k++) { const int8x16_t v = vsubq_s8(vreinterpretq_s8_u8(w[k]), off); if (r) w1[k] = v; else w0[k] = v; }
+                }
+                for (int k = 0; k < 4; k++) {
+                    const int c8 = (b * 256 + c * 128 + k * 32 + 16 * h) / 8;      /* primeiro bloco de 8 ativacoes deste grupo de 16 */
+                    const int8x16_t alo = vcombine_s8(vget_low_s8(w0[k]), vget_low_s8(w1[k])), ahi = vcombine_s8(vget_high_s8(w0[k]), vget_high_s8(w1[k]));
+                    const int g = 8 * c + 2 * k + h;
+                    const float32x4_t sv = vcombine_f32(vdup_n_f32(d0 * sc0[g]), vdup_n_f32(d1 * sc1[g]));
+                    for (int u = 0; u < nq; u++) {
+                        const XQ *x = &xqs[2 * (q0 + u)];
+                        const int8_t *bh = x->ih + (size_t)c8 * 16, *bl = x->il + (size_t)c8 * 16;
+                        int32x4_t ah = vdupq_n_s32(0), al = vdupq_n_s32(0);
+                        ah = vmmlaq_s32(ah, alo, vld1q_s8(bh));      al = vmmlaq_s32(al, alo, vld1q_s8(bl));
+                        ah = vmmlaq_s32(ah, ahi, vld1q_s8(bh + 16)); al = vmmlaq_s32(al, ahi, vld1q_s8(bl + 16));
+                        acc[u] = vfmaq_f32(acc[u], vcvtq_f32_s32(vaddq_s32(vshlq_n_s32(ah, 8), al)), vmulq_f32(sv, vld1q_f32(x->ixs + 4 * b)));
+                    }
+                }
+            }
+        }
+    }
+    for (int u = 0; u < nq; u++) {
+        float t[4]; vst1q_f32(t, acc[u]);
+        const int tk = 2 * (q0 + u);
+        out[(size_t)tk * rows + i] = t[0]; out[(size_t)tk * rows + i + 1] = t[2];
+        if (tk + 1 < B) { out[(size_t)(tk + 1) * rows + i] = t[1]; out[(size_t)(tk + 1) * rows + i + 1] = t[3]; }
+    }
+}
+static float dot_row(const Mat *W, size_t i, const float *x, const float *sx, int cols);
+/* linhas [i0, i1) de W contra B tokens (xqs ja preparado com mmla_pair_prepare nos pares): out[t*rows + i] */
+static void mmla_rows(float *out, const Mat *W, XQ *xqs, int B, int rows, int cols, int i0, int i1) {
+    const int kind = mmla_kind(W->type), np = (B + 1) / 2;
+    int i = i0;
+    for (; i + 1 < i1; i += 2) {
+        const uint8_t *r0 = W->q + (size_t)i * W->stride, *r1 = r0 + W->stride;
+        for (int q0 = 0; q0 < np; ) {
+            const int nq = np - q0 < 4 ? np - q0 : 4;
+#define MMLA_RUN(CALL4, CALL1) if (nq == 4) { CALL4; } else for (int u = 0; u < nq; u++) { CALL1; }
+            if (kind == 0) { MMLA_RUN(mmla_tile32(out, rows, i, r0, r1, xqs, B, q0, 4, cols, 0), mmla_tile32(out, rows, i, r0, r1, xqs, B, q0 + u, 1, cols, 0)) }
+            else if (kind == 1) { MMLA_RUN(mmla_tile32(out, rows, i, r0, r1, xqs, B, q0, 4, cols, 1), mmla_tile32(out, rows, i, r0, r1, xqs, B, q0 + u, 1, cols, 1)) }
+            else if (kind == 2) { MMLA_RUN(mmla_tile_q4k(out, rows, i, r0, r1, xqs, B, q0, 4, cols), mmla_tile_q4k(out, rows, i, r0, r1, xqs, B, q0 + u, 1, cols)) }
+            else { MMLA_RUN(mmla_tile_q6k(out, rows, i, r0, r1, xqs, B, q0, 4, cols), mmla_tile_q6k(out, rows, i, r0, r1, xqs, B, q0 + u, 1, cols)) }
+#undef MMLA_RUN
+            q0 += nq;
+        }
+    }
+    if (i < i1) {       /* linha sobrando: produto por token, como sempre */
+        for (int t = 0; t < B; t++) { xq_tls = &xqs[t]; out[(size_t)t * rows + i] = dot_row(W, (size_t)i, NULL, NULL, cols); }
+        xq_tls = NULL;
+    }
+}
+#endif
 #else
 #define HAVE_INT_DOT 0
 static float dot_q8_i(const uint8_t *row, int cols) { (void)row; (void)cols; return 0.0f; }
@@ -931,6 +1122,9 @@ static float dot_q3k_i(const uint8_t *row, int cols) { (void)row; (void)cols; re
 static void xq_prepare(const float *x, int cols) { (void)x; (void)cols; }
 static float dot_q4k_i(const uint8_t *row, int cols) { (void)row; (void)cols; return 0.0f; }
 static float dot_q6k_i(const uint8_t *row, int cols) { (void)row; (void)cols; return 0.0f; }
+#endif
+#ifndef HAVE_MMLA
+#define HAVE_MMLA 0
 #endif
 #ifndef HAVE_INT_SMALL
 #define HAVE_INT_SMALL 0

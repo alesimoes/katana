@@ -216,6 +216,10 @@ static struct { char (*name)[96]; uint64_t *bytes; int n; } g_unread;
 
 typedef struct { TInfo *t; uint64_t n; } Tensors;
 
+#if defined(__aarch64__) && defined(__ARM_NEON)
+/* ARM64: fp16 -> fp32 e uma instrucao (fcvt); a versao por software abaixo (varios desvios) rodava uma vez por bloco de 32 pesos nos kernels inteiros */
+static inline float f16_to_f32(uint16_t h) { __fp16 t; memcpy(&t, &h, 2); return (float)t; }
+#else
 static float f16_to_f32(uint16_t h) {
     uint32_t s = (h >> 15) & 1, m = h & 0x3ff, u;
     int e = (h >> 10) & 0x1f;
@@ -232,6 +236,7 @@ static float f16_to_f32(uint16_t h) {
     float f; memcpy(&f, &u, 4);
     return f;
 }
+#endif
 
 static uint16_t f32_to_f16(float f);     /* src/app/main.c, mais abaixo no TU: f32 -> f16 sem SIMD, usada no porte ARM */
 

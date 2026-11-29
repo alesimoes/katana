@@ -235,6 +235,32 @@ static int qtest(void) {
                 if (e > e_r) e_r = e;
             }
         }
+#if HAVE_MMLA
+        if (mmla_kind(TT[k].t) >= 0) {
+            /* lote com i8mm (mm_job -> mmla_rows) contra a referencia em double: B ímpar (par de tokens incompleto), numero ímpar de
+               linhas e a faixa cortada no meio (como o pool corta), que exercitam os tres restos do tile */
+            enum { QB = 5 };
+            const int qrows = rows - 1;
+            static XQ qx[QB + 1]; float *X = xalloc((size_t)QB * cols, sizeof(float)), *outb = xalloc((size_t)QB * qrows, sizeof(float));
+            for (int t = 0; t < QB; t++) for (int j = 0; j < cols; j++) X[(size_t)t * cols + j] = (float)rand() / RAND_MAX * 2.0f - 1.0f + 0.01f * t;
+            mm_prepare(qx, X, QB, cols);
+            MmJob job = { outb, &W, qx, QB, qrows, cols };
+            mm_job(&job, 0, 37); mm_job(&job, 37, qrows);
+            double e_m = 0;
+            for (int r = 0; r < qrows; r++) {
+                mat_row(row, &W, r, cols);
+                for (int t = 0; t < QB; t++) {
+                    double ref = 0, mag = 0;
+                    for (int j = 0; j < cols; j++) { ref += (double)row[j] * X[(size_t)t * cols + j]; mag += fabs((double)row[j] * X[(size_t)t * cols + j]); }
+                    const double e = fabs(outb[(size_t)t * qrows + r] - ref) / (mag + 1e-30);
+                    if (e > e_m) e_m = e;
+                }
+            }
+            if (e_m > e_r) e_r = e_m;
+            printf("%-8s lote i8mm (smmla, B=%d, %d linhas): erro %.2e %s\n", TT[k].nome, QB, qrows, e_m, e_m < 1e-4 ? "OK" : "FALHOU");
+            free(X); free(outb);
+        }
+#endif
         const int ok = e_f < 1e-4 && e_r < 1e-4 && e_g < 1e-4;
         char gs[32];
         if (e_g < 0) snprintf(gs, sizeof gs, "%s", has_gpu ? "CPU (sem kernel)" : "-");

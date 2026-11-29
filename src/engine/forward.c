@@ -15,6 +15,9 @@ static void st_layers_n(Model *m, int l0, int l1, int pos0, int B, float *X);
 typedef struct { float *out; const Mat *W; XQ *xqs; int B, rows, cols; } MmJob;
 static void mm_job(void *c, int i0, int i1) {
     const MmJob *j = c;
+#if HAVE_MMLA
+    if (j->B >= 2 && mmla_kind(j->W->type) >= 0 && mat_int(j->W)) { mmla_rows(j->out, j->W, j->xqs, j->B, j->rows, j->cols, i0, i1); return; }
+#endif
     if (lowbit_ok(j->W->type)) {    /* tipos de poucos bits: a linha e decodificada uma vez para um grupo de ate LB_MAXB tokens */
         float tmp[LB_MAXB];
         for (int t0 = 0; t0 < j->B; t0 += LB_MAXB) {
@@ -47,6 +50,9 @@ static void mq_job(void *c, int i0, int i1) {
 static void mm_prepare(XQ *xqs, const float *X, int B, int cols) {
     MqJob job = { xqs, X, cols };
     pool_for(mq_job, &job, B, B / (pool.n * 2) + 1);
+#if HAVE_MMLA
+    for (int q = 0; q < B; q += 2) mmla_pair_prepare(&xqs[q], q + 1 < B ? &xqs[q + 1] : NULL, cols);
+#endif
 }
 /* out[t*rows + i] = W[i] . X[t], com X ja quantizado em xqs (so para tipos com produto inteiro) */
 static void mm_run(float *out, const Mat *W, XQ *xqs, int B, int rows, int cols) {
@@ -392,6 +398,17 @@ static int g4_batch(const Model *m) {
     return 1;
 }
 
+/* modelo denso comum em CPU pura: o prompt vai em lote por cpu_layers_n (cada produto le os pesos uma vez para o lote todo;
+   antes cada token passava sozinho por matvec e o prompt custava o mesmo que a geracao). So onde cpu_layers_nc faz o mesmo que
+   cpu_layers (token a token): sem MoE, MLA, gpt-oss, gemma4 (tem o proprio lote), hibridos nem GPU. KATANA_CPU_BATCH=0 desliga. */
+static int cpu_dense_batch(const Model *m) {
+    static int v = -2;
+    if (v == -2) v = getenv("KATANA_CPU_BATCH") ? atoi(getenv("KATANA_CPU_BATCH")) : 1;
+    const Config *c = &m->cfg;
+    return v && !c->n_expert && !c->ssm_inner && !c->g4 && !c->go && !c->mla && !c->gr && !c->st && !c->q4e &&
+           (gpu.force_cpu || (!vkg.on && gpu.n_gl <= 0));
+}
+
 /* processa n tokens seguidos a partir de pos0 (em lotes, na GPU); logits do ultimo se pedido */
 static float *forward_seq_in(Model *m, const int *toks, int n, int pos0, int want_logits);
 static float *forward_seq(Model *m, const int *toks, int n, int pos0, int want_logits) {
@@ -520,6 +537,20 @@ static float *forward_seq_in(Model *m, const int *toks, int n, int pos0, int wan
             i += nb;
         }
         return lg;
+    }
+    if (n > 1 && cpu_dense_batch(m)) {
+        const int d = m->cfg.dim;
+        static float *X; static int xd;
+        if (xd < d) { free(X); X = xalloc((size_t)CPU_NB * d, sizeof(float)); xd = d; }
+        int last = 0;
+        while (i < n) {
+            const int B = n - i < CPU_NB ? n - i : CPU_NB;
+            for (int t = 0; t < B; t++) embed_row(m, X + (size_t)t * d, toks[i + t]);
+            cpu_layers_n(m, 0, m->cfg.n_layers, pos0 + i, B, X);
+            last = B - 1; i += B;
+        }
+        memcpy(m->x, X + (size_t)last * d, d * sizeof(float));
+        return want_logits ? cpu_head(m) : NULL;
     }
     for (; i < n; i++) lg = forward(m, toks[i], pos0 + i, want_logits && i == n - 1);
     return lg;
