@@ -143,7 +143,12 @@ static int place_note_raw(const char *msg, char *out, size_t cap) {
     char cands[4][700]; int nc = 0;
     static const char *const trig[] = {"pasta", "folder", "diretorio", "projeto", "project", "repo", "repositorio", "repository", NULL};
     static const char *const filler[] = {"chamado", "chamada", "named", "called", "o", "a", "de", "do", "da", "the", "um", "uma", "nome", NULL};
-    char w[700]; int wl = 0; const char *p = msg; int armed = 0, skipped = 0;
+    /* "create a folder notes": a pasta ainda nao existe porque o pedido e cria-la; procurar no disco outra pasta com esse nome mandava o modelo
+       trabalhar num projeto alheio (teste de stress t04). Um verbo de criar nas 3 palavras antes de pasta/projeto desarma a busca pelo nome */
+    static const char *const mkverb[] = {"create", "creates", "creating", "make", "makes", "making", "mkdir", "new", "add", "init", "initialize", "start", "scaffold", "generate",
+        "crie", "cria", "criar", "criando", "faca", "fazer", "nova", "novo", "gere", "gerar", "inicie", "iniciar", "adicione", "adicionar", NULL};
+    static const char *const mkloc[] = {"in", "inside", "into", "under", "from", "at", "within", "em", "na", "no", "dentro", "sob", NULL};
+    char w[700]; int wl = 0; const char *p = msg; int armed = 0, skipped = 0, mk_age = 99;
     for (;; p++) {
         const int c = (unsigned char)*p;
         const int wc = c && !isspace(c) && c != ',' && c != ';' && c != ':' && c != '"' && c != '\'' && c != '(' && c != ')' && c != '`' && c != '?' && c != '!';
@@ -171,7 +176,10 @@ static int place_note_raw(const char *msg, char *out, size_t cap) {
                     if (ok && nc < 4) { char t[1500]; snprintf(t, sizeof t, "%s/%s", cwd, w); if (access(t, F_OK) != 0) snprintf(cands[nc++], sizeof cands[0], "%s", t); }
                 }
             }
-            for (int i = 0; trig[i]; i++) if (!strcmp(lw, trig[i])) { armed = 1; skipped = 0; }
+            for (int i = 0; trig[i]; i++) if (!strcmp(lw, trig[i])) { armed = mk_age > 3; skipped = 0; }
+            mk_age++;
+            for (int i = 0; mkverb[i]; i++) if (!strcmp(lw, mkverb[i])) mk_age = 0;
+            for (int i = 0; mkloc[i]; i++) if (!strcmp(lw, mkloc[i])) mk_age = 99;      /* "create x.txt in the folder foo": foo e um lugar que ja existe */
             wl = 0;
         }
         if (!c) break;

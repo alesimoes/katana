@@ -245,6 +245,11 @@ static int pfx_load(Model *m, uint64_t key, int n, int ngl, int esz, int backend
     free(buf);
     fclose(f);
     if (ok && backend == 2) cl.Finish(gpu.queue);
+#ifndef _WIN32
+    /* usado agora: a limpeza de pfx_save apaga o arquivo de data mais antiga, e a parte estavel (igual em qualquer pasta) e gravada
+       uma vez so; sem renovar a data ela era a primeira a sair depois de PFX_KEEP prefixos novos, e o prompt inteiro era recalculado */
+    if (ok) utimensat(AT_FDCWD, path, NULL, 0);
+#endif
     return ok;
 }
 

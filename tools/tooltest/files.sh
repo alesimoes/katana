@@ -281,7 +281,14 @@ has "edits: dois separadores" "two ======= lines"
 run Read "$R" Edit '{"file_path":"m.txt","edits":"<<<<<<<\ntres\n=======\na"}'
 has "edits: bloco aberto" "is not closed"
 run Read "$R" Edit '{"file_path":"m.txt","edits":"troque tres por 3"}'
-has "edits: texto sem bloco" "expected a line <<<<<<<"
+has "edits: texto sem bloco" "edits has no <<<<<<< block"
+has "edits: texto sem bloco mostra a troca unica" "send old_string"
+# o modelo repete um trecho em edits e manda old_string/new_string (Gemma 4, teste de stress): vale a troca unica
+printf 'um\ndois\n' > g.txt
+run Read '{"file_path":"g.txt"}' Edit '{"file_path":"g.txt","edits":"dois","old_string":"dois","new_string":"2"}'
+has "edits: texto sem bloco com old_string e new_string faz a troca" "has been updated (1 replacement"
+fileis "edits: texto sem bloco com old_string e new_string, arquivo" g.txt 'um
+2'
 run Read "$R" Edit '{"file_path":"m.txt","edits":[]}'
 has "edits: vazio" "edits is empty"
 run Read "$R" Edit '{"file_path":"m.txt","old_string":"tres","new_string":"3","edits":[{"old_string":"a","new_string":"b"}]}'

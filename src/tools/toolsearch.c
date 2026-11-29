@@ -86,6 +86,7 @@ static int tsr_emit(const TsrCand *c, char *out, size_t cap, size_t *o) {
     return fits;
 }
 
+static int agent_tool_declared(const char *name);      /* src/agent/prompt.c */
 static void ct_toolsearch(const char *js, const char *end, char *out, size_t cap) {
     char *q = ct_str(js, end, "query");
     if (!q || !*q) { snprintf(out, cap, "error: query is required (select:Name1,Name2 or keywords)"); free(q); return; }
@@ -96,14 +97,23 @@ static void ct_toolsearch(const char *js, const char *end, char *out, size_t cap
     int *pick = (int *)calloc((size_t)(n ? n : 1), sizeof(int)); int np = 0;
     char *p = q;
     while (*p == ' ') p++;
-    if (strncasecmp(p, "select:", 7) == 0) {
-        for (char *t = strtok(p + 7, ", \t"); t; t = strtok(NULL, ", \t"))
+    char unk[400] = "", had[300] = ""; size_t uo = 0, ho = 0;      /* select: nomes que nao sao ferramenta; ferramentas que o prompt ja declara */
+    const int sel = strncasecmp(p, "select:", 7) == 0;
+    if (sel) {
+        for (char *t = strtok(p + 7, ", \t"); t; t = strtok(NULL, ", \t")) {
+            if (!strncasecmp(t, "select:", 7)) t += 7;      /* "select:A, select:B" */
+            if (!*t) continue;
+            int found = 0;
             for (int i = 0; i < n; i++) if (strcasecmp(v[i].name, t) == 0 || strcasecmp(v[i].name + (strncmp(v[i].name, "mcp__", 5) == 0 ? 5 : 0), t + (strncmp(t, "mcp__", 5) == 0 ? 5 : 0)) == 0) {
                 int dup = 0;
                 for (int k = 0; k < np; k++) if (pick[k] == i) dup = 1;
                 if (!dup) pick[np++] = i;
+                if (!dup && agent_tool_declared(v[i].name) && ho + strlen(v[i].name) + 3 < sizeof had) ho += (size_t)snprintf(had + ho, sizeof had - ho, "%s%s", ho ? ", " : "", v[i].name);
+                found = 1;
                 break;
             }
+            if (!found && uo + 64 < sizeof unk) uo += (size_t)snprintf(unk + uo, sizeof unk - uo, "%s%.60s", uo ? ", " : "", t);
+        }
     } else {
         char *req[16], *opt[16]; int nr = 0, no = 0;
         for (char *t = strtok(p, " \t\n"); t; t = strtok(NULL, " \t\n")) {
@@ -151,8 +161,24 @@ static void ct_toolsearch(const char *js, const char *end, char *out, size_t cap
         shown++;
     }
     if (o && out[o - 1] == '\n') out[--o] = 0;
-    if (!np) snprintf(out, cap, "No matching tools");
-    else if (!shown) snprintf(out, cap, "error: the matching definition is too large for the result buffer; ask for fewer tools");
+    if (!np) o = (size_t)snprintf(out, cap, "No matching tools");
+    else if (!shown) o = (size_t)snprintf(out, cap, "error: the matching definition is too large for the result buffer; ask for fewer tools");
+    if (o >= cap) o = cap ? cap - 1 : 0;
+    /* select com um nome que nao e ferramenta (nome de arquivo, de funcao, de linguagem): diz o que o ToolSearch faz e lista os nomes que existem,
+       em vez de so "No matching tools" (o modelo repetia a busca com outro nome inventado) */
+    if (sel && unk[0] && o + 300 < cap) {
+        o += (size_t)snprintf(out + o, cap - o, "%sno tool is named %s. ToolSearch only loads the definition of a TOOL; it does not find files, functions or code "
+                              "(use Find or Grep for those, Write to create a file, Bash to run a program). Tools that exist: ", np ? "\n" : ": ", unk);
+        size_t added = 0;
+        for (int i = 0; i < n && o + strlen(v[i].name) + 24 < cap && added < 1500; i++) {
+            const int w = snprintf(out + o, cap - o, "%s%s", added ? ", " : "", v[i].name);
+            o += (size_t)w; added += (size_t)w;
+        }
+        if (o + 2 < cap) { out[o++] = '.'; out[o] = 0; }
+    }
+    /* ferramenta que o prompt de sistema ja declara: a definicao completa vai, com o aviso de que a chamada nao era necessaria */
+    if (had[0] && shown && o + strlen(had) + 160 < cap)
+        snprintf(out + o, cap - o, "\n[%s: already in your tool list, so no ToolSearch is needed before calling %s. Call the tool directly.]", had, strchr(had, ',') ? "them" : "it");
     free(pick); tsr_free(v, n); free(q);
 }
 

@@ -115,7 +115,23 @@ static int ct_ed_parse(const char *js, const char *end, CtEd *ed, char *out, siz
             free(w.p); free(t);
             return n;
         }
-        if (*q) { n = ct_ed_blocks(t, ed, out, cap); if (n == 0) { snprintf(out, cap, "error: edits has no blocks"); n = -1; } }
+        if (*q) {
+            /* texto sem nenhuma linha <<<<<<<: nao e uma lista de blocos. Com old_string e new_string na mesma chamada (o Gemma 4 repete
+               um dos trechos em edits) vale a troca unica; sem eles, o erro mostra as duas formas certas */
+            int mark = 0;
+            for (const char *l = t; *l && !mark;) { const char *e = strchr(l, '\n'); if (!e) e = l + strlen(l); mark = ct_ed_mark(l, e, '<'); l = *e ? e + 1 : e; }
+            if (!mark) {
+                char *o1 = ct_str(js, end, "old_string"), *n1 = ct_str(js, end, "new_string");
+                const int single = o1 && n1 && *o1;
+                free(o1); free(n1); free(t);
+                if (single) return 0;
+                snprintf(out, cap, "error: edits has no <<<<<<< block, so nothing was changed. For ONE change do not send edits: send old_string (the exact text that is in the file now, "
+                                   "without the line numbers) and new_string. For several changes edits is one block per change: a line <<<<<<<, the old text, a line =======, the new text, a line >>>>>>>.");
+                return -1;
+            }
+            n = ct_ed_blocks(t, ed, out, cap);
+            if (n == 0) { snprintf(out, cap, "error: edits has no blocks"); n = -1; }
+        }
         free(t);
         return n;
     }

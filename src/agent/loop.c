@@ -9,6 +9,15 @@ static char g_sess_path[1024], g_resume_path[1024];
    andamento (FEED total feito); o resultado e o mesmo de uma passada so */
 static float *agent_feed(Model *m, const int *ids, int n, int pos) {
     const int step = 256;
+    if (n >= 2 * step && g_hl && !getenv("KATANA_UI")) {      /* headless: uma linha a cada ~15 s enquanto le uma entrada grande (resultado de ferramenta) */
+        int i = 0; const double t0 = now_sec(); double tl = t0;
+        for (; n - i > step; i += step) {
+            forward_seq(m, ids + i, step, pos + i, 0);
+            const double t = now_sec();
+            if (t - tl >= 15.0) { tl = t; fprintf(stderr, "[reading: %d of %d tokens, %.1f tok/s]\n", i + step, n, (i + step) / (t - t0 + 1e-9)); }
+        }
+        return forward_seq(m, ids + i, n - i, pos + i, 1);
+    }
     if (n < 2 * step || !getenv("KATANA_UI")) return forward_seq(m, ids, n, pos, 1);
     int i = 0;
     for (; n - i > step; i += step) {
@@ -758,7 +767,7 @@ static int agent(Model *m, int max_tokens, float temp) {
         }
         {   const char *du = getenv("KATANA_UIOE_DUMP");      /* teste: a mensagem do usuario como ela chega ao modelo (depois de todas as notas), uma por pedido */
             if (du && *du) { FILE *df = fopen(du, "ab"); if (df) { fputs(line, df); fputs("\n<<END OF USER MESSAGE>>\n", df); fclose(df); } } }
-        int lim = rl_block(), rl_forced = 0, rl_files = 0, rl_done0 = 0, pl_calls = 0;
+        int lim = rl_block(), rl_forced = 0, rl_files = 0, rl_done0 = 0, pl_calls = 0, rl_close = 0;
         int pl_old = 0; { int td = 0; const int tn = todo_count(&td); pl_old = tn > td; }      /* ja havia plano em aberto */
         { int td = 0; todo_count(&td); rl_done0 = td; }
         prole = 'u'; buf_clear(&pend); buf_str(&pend, line);
@@ -872,6 +881,12 @@ static int agent(Model *m, int max_tokens, float temp) {
             buf_str(&tr, "Assistente: "); buf_str(&tr, reply.p ? reply.p : ""); buf_str(&tr, "\n");
             launch_reply(reply.p ? reply.p : "", reply.n);
             if (g_stop) { if (cml) rz_interrupted(); break; }      /* interrompido: nao executa ferramentas; o proximo pedido recebe o bloco curto de reentrada */
+            if (rl_close && round == lim - 1) {      /* rodada extra de encerrar: so a resposta vale; chamadas de ferramenta nao rodam mais. Tirar a marca de abrir chamada do sorteio foi tentado e nao ficou: o Gemma 4 E2B passou a gerar milhares de tokens sem fechar a resposta */
+                const char *rq = reply.p ? reply.p : "";
+                if (!go && (strstr(rq, "<tool_call>") || strstr(rq, "<|tool_call>")))
+                    fprintf(stderr, "%s[rodadas esgotadas: o modelo pediu outra ferramenta em vez de responder; a chamada nao foi executada]%s\n", CE(C_DIM), CE(C_RESET));
+                break;
+            }
             if (round == lim - 2 && !rl_forced && !g_max_turns && lim + rl_block() <= RL_CAP) {      /* fim do bloco: continua se houve progresso */
                 int td = 0; todo_count(&td);
                 if (rl_files || td > rl_done0) {
@@ -1064,12 +1079,24 @@ static int agent(Model *m, int max_tokens, float temp) {
                 else snprintf(text, sizeof text, "%s%s%s%s%s%s", tf_end(), tf_user(), nm, tf_end(), tf_asst(), think_pre(c));
                 continue;
             }
+            /* o modelo chamou ferramenta na ultima rodada, apesar da nota de encerrar: as ferramentas ja rodaram; uma rodada a mais, uma vez so,
+               para ele ler o resultado e responder (antes o pedido acabava ali, com a ultima fala sendo "Let me fix it:"). A nota de rodadas vai de
+               novo, agora num turno do usuario depois dos resultados: dentro do resultado da ferramenta o Qwen3.6 e o Gemma 4 a ignoraram.
+               Esse turno fica so no cache KV, nao no historico (uma compactacao posterior nao o repete) */
+            int rl_closing = 0;
+            if (round == lim - 1 && !rl_close) { rl_close = 1; rl_closing = 1; lim++; }
             if (cml) {          /* resultados das ferramentas: mensagem do usuario depois do cabecalho (gemma4: direto no turno do modelo) */
                 const size_t h0 = g4 ? 0 : strlen(tf_end()) + strlen(tf_tool());
                 prole = 't'; buf_clear(&pend);
                 if (tl > h0) buf_add(&pend, text + h0, tl - h0);
             }
-            if (g4) { if (g4_think()) snprintf(text + tl, sizeof text - tl, "<|channel>thought\n"); }
+            if (rl_closing) {
+                char kn[700]; KNOTE(ROUNDS, kn, sizeof kn);
+                const char *k = kn + (kn[0] == '\n');
+                if (g4) snprintf(text + tl, sizeof text - tl, "<turn|>\n<|turn>user\n%s<turn|>\n<|turn>model\n%s", k, g4_answer_pre());
+                else snprintf(text + tl, sizeof text - tl, "%s%s%s%s%s%s", tf_end(), tf_user(), k, tf_end(), tf_asst(), think_pre(c));
+            }
+            else if (g4) { if (g4_think()) snprintf(text + tl, sizeof text - tl, "<|channel>thought\n"); }
             else snprintf(text + tl, sizeof text - tl, "%s%s%s", tf_end(), tf_asst(), think_pre(c));
         }
         buf_str(&tr, "\n");

@@ -195,6 +195,42 @@ static float dot_q8(const uint8_t *row, const float *x, int cols) {
 #endif
 }
 
+/* produto de uma linha Q4_0 (blocos: f16 escala + 16 bytes com 32 nibbles; peso = d * (nibble - 8), os 16 nibbles baixos primeiro) por um
+   vetor float. Mesma conta do dequant + dot, sem o vetor intermediario */
+static float dot_q40(const uint8_t *row, const float *x, int cols) {
+    const int nb = cols / 32;
+#ifdef __AVX2__
+    const __m128i m4 = _mm_set1_epi8(0x0F), off = _mm_set1_epi8(8);
+    __m256 acc = _mm256_setzero_ps();
+    for (int b = 0; b < nb; b++, row += 18, x += 32) {
+        uint16_t h; memcpy(&h, row, 2);
+        const __m256 d = _mm256_set1_ps(_mm_cvtss_f32(_mm_cvtph_ps(_mm_cvtsi32_si128(h))));
+        const __m128i q = _mm_loadu_si128((const __m128i *)(row + 2));
+        const __m128i lo = _mm_sub_epi8(_mm_and_si128(q, m4), off);                         /* pesos 0..15 */
+        const __m128i hi = _mm_sub_epi8(_mm_and_si128(_mm_srli_epi16(q, 4), m4), off);      /* pesos 16..31 */
+#define Q4F(v) _mm256_cvtepi32_ps(_mm256_cvtepi8_epi32(v))
+        __m256 s = _mm256_mul_ps(Q4F(lo), _mm256_loadu_ps(x));
+        s = _mm256_fmadd_ps(Q4F(_mm_srli_si128(lo, 8)), _mm256_loadu_ps(x + 8), s);
+        s = _mm256_fmadd_ps(Q4F(hi), _mm256_loadu_ps(x + 16), s);
+        s = _mm256_fmadd_ps(Q4F(_mm_srli_si128(hi, 8)), _mm256_loadu_ps(x + 24), s);
+#undef Q4F
+        acc = _mm256_fmadd_ps(s, d, acc);
+    }
+    __m128 lo4 = _mm_add_ps(_mm256_castps256_ps128(acc), _mm256_extractf128_ps(acc, 1));
+    lo4 = _mm_hadd_ps(lo4, lo4); lo4 = _mm_hadd_ps(lo4, lo4);
+    return _mm_cvtss_f32(lo4);
+#else
+    float total = 0.0f;
+    for (int b = 0; b < nb; b++, row += 18, x += 32) {
+        uint16_t h; memcpy(&h, row, 2);
+        float s = 0.0f;
+        for (int j = 0; j < 16; j++) s += ((row[2 + j] & 0xF) - 8) * x[j] + ((row[2 + j] >> 4) - 8) * x[j + 16];
+        total += s * f16_to_f32(h);
+    }
+    return total;
+#endif
+}
+
 #ifdef __AVX2__
 static float hsum256(__m256 v) {
     __m128 lo = _mm_add_ps(_mm256_castps256_ps128(v), _mm256_extractf128_ps(v, 1));
@@ -1178,6 +1214,7 @@ static float dot_row(const Mat *W, size_t i, const float *x, const float *sx, in
     if (W->type == T_Q4_K) return dot_q4k(row, x, sx, cols);
     if (W->type == T_Q6_K) return dot_q6k(row, x, cols);
     if (W->type == T_Q8_0) return dot_q8(row, x, cols);
+    if (W->type == T_Q4_0 && x) return dot_q40(row, x, cols);
     if (W->type == T_MXFP4 || W->type == T_IQ4_NL || W->type == T_IQ4_XS || W->type == T_Q4_1) return dot_lut4(W->type, row, x, cols);
     {   /* demais tipos (Q4_0, Q5_x, Q2_K, Q3_K, Q5_K, IQ1..IQ3, TQ): dequantiza cada bloco e multiplica em float */
         const int unit = qunit(W->type);

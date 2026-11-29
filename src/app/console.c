@@ -182,7 +182,12 @@ static int gen_console(Model *m, float *lg, int *pos, int max_tokens, float temp
     /* harmony (gpt-oss): canal atual (1 analise, 2 final, 3 comentario), lendo nome do canal, dentro do corpo, cabecalho de analise impresso */
     int go_ch = go_reason() ? 1 : 2, go_rdch = 0, go_body = c->chat_fmt == 9, go_an = 0;
     if (thinking) { fprintf(stdout, "%s[raciocinio]\n", CE(C_DIM)); fflush(stdout); }
+    const double hl_t0 = g_hl ? now_sec() : 0.0; double hl_tl = hl_t0;      /* headless: uma linha de andamento a cada ~15 s de geracao */
     while (gen < max_tokens && *pos < c->ctx - 1 && !g_stop) {
+        if (g_hl && gen && (gen & 7) == 0) {
+            const double t = now_sec();
+            if (t - hl_tl >= 15.0) { hl_tl = t; fprintf(stderr, "[generating: %d tokens so far, %.1f tok/s]\n", gen, gen / (t - hl_t0 + 1e-9)); }
+        }
         g_gr.left = max_tokens - gen;
         mcpch_tick(0);
         const int t0 = sample_c(lg, c->vocab, temp, c->eos);

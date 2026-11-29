@@ -136,13 +136,23 @@ static void agent_env(char *out, size_t cap) {
 static size_t ct_decl(char *out, size_t cap, const char *name);                 /* src/tools/table.c */
 static size_t ct_names(char *out, size_t cap, const char *const *skip);
 static int render_have(int flux);                                               /* src/tools/render.c */
+/* ferramentas declaradas inteiras no prompt de sistema; g_sys_decl = 1 quando o bloco de declaracoes foi montado neste processo */
+static const char *const g_sys_core[] = {"Bash", "Read", "Edit", "Write", "Find", "Symbols", "Grep", "TodoWrite", "AskUserQuestion", NULL};
+static const char *const g_sys_web[] = {"WebSearch", "WebFetch", NULL};
+static int g_sys_decl;
+/* o modelo ja tem a declaracao desta ferramenta no prompt? (o ToolSearch avisa que a chamada foi a toa) */
+static int agent_tool_declared(const char *name) {
+    if (!g_sys_decl || !launch_tool_allowed(name)) return 0;
+    for (int i = 0; g_sys_core[i]; i++) if (!strcasecmp(g_sys_core[i], name)) return 1;
+    if (g_web) for (int i = 0; g_sys_web[i]; i++) if (!strcasecmp(g_sys_web[i], name)) return 1;
+    return !strcasecmp(name, "ToolSearch");
+}
 static void agent_build_sys(char *out, size_t cap, const char *extra) {
     static char facts[12000];
     mem_tail(20, facts, sizeof facts);
     size_t o = 0; int nodecl = 0;
     {
-        static const char *const core[] = {"Bash", "Read", "Edit", "Write", "Find", "Symbols", "Grep", "TodoWrite", "AskUserQuestion", NULL};
-        static const char *const web[] = {"WebSearch", "WebFetch", NULL};
+        const char *const *core = g_sys_core, *const *web = g_sys_web;
         static const char *const skip[] = {"Bash", "Read", "Edit", "Write", "Find", "Symbols", "Grep", "TodoWrite", "AskUserQuestion", "WebSearch", "WebFetch", "ToolSearch", "Skill", "SubagentHandback", NULL};      /* SubagentHandback so existe dentro do subagente; Skill ja aparece na linha do ambiente */
         o += (size_t)snprintf(out + o, cap - o,
             "You are katana, an agent running locally on the user's machine. The user is in control: whatever they ask, you can do, "
@@ -189,6 +199,7 @@ static void agent_build_sys(char *out, size_t cap, const char *extra) {
         o += ct_decl(out + o, cap - o, "ToolSearch");
     }
 tools_end:
+    g_sys_decl = !nodecl;
     if (nodecl) ;
     else if (g_tool_glm) o += (size_t)snprintf(out + o, cap - o,
         "</tools>\n\nFor each function call, output the function name and arguments within the following XML format:\n"

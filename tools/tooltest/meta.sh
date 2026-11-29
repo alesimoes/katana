@@ -122,7 +122,7 @@ export KATANA_MCP_CONFIG="$T/none.json"
 R=$("$K" tool ToolSearch '{"query":"zzzqqq"}')
 eq "toolsearch: sem resultado" "$R" "No matching tools"
 R=$("$K" tool ToolSearch '{"query":"select:NoSuchTool"}')
-eq "toolsearch: select desconhecido" "$R" "No matching tools"
+has "toolsearch: select desconhecido" "$R" "No matching tools: no tool is named NoSuchTool"
 R=$("$K" tool ToolSearch '{}'); has "toolsearch: sem query" "$R" "error: query is required"
 R=$("$K" tool ToolSearch '{"query":"select:Read"}')
 case $R in
