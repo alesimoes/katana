@@ -901,6 +901,33 @@ static const char CT_BASH_PROPS[] =
 static const char CT_BASH_REQ[] = "\"command\"";
 static void index_tree_changed(void);                       /* src/coder/indexctl.c */
 static int index_bash_may_change(const char *cmd);
+/* F6 do teste de stress: so visibilidade, nunca bloqueio nem pergunta (a regra do dono continua sendo rodar
+ * sem confirmar). Deteccao simples por palavras, na ordem (gerenciador seguido do verbo de instalar a poucas
+ * palavras de distancia, no mesmo comando): falso positivo/negativo tanto faz, e so um aviso no terminal/log. */
+static int ctb_is_pkg_install(const char *cmd) {
+    static const char *const mgr[] = { "apt", "apt-get", "dpkg", "pip", "pip3", "pipx", "npm", "yarn", "pnpm",
+                                        "cargo", "gem", "go", "brew", "snap", "dnf", "yum", "pacman", "apk", NULL };
+    static const char *const verb[] = { "install", "add", "-S", "-i", "--install", NULL };
+    char buf[2048];
+    snprintf(buf, sizeof buf, "%s", cmd);
+    char *w[160]; int n = 0;
+    for (char *t = strtok(buf, " \t\r\n"); t && n < 160; t = strtok(NULL, " \t\r\n")) w[n++] = t;
+    for (int i = 0; i < n; i++) {
+        int ism = 0;
+        for (int k = 0; mgr[k]; k++) if (!strcmp(w[i], mgr[k])) { ism = 1; break; }
+        if (!ism) continue;
+        for (int j = i + 1; j < n && j <= i + 5; j++) {
+            if (!strcmp(w[j], ";") || !strcmp(w[j], "&&") || !strcmp(w[j], "|")) break;
+            for (int k = 0; verb[k]; k++) if (!strcmp(w[j], verb[k])) return 1;
+        }
+    }
+    return 0;
+}
+static void ctb_pkg_note(const char *cmd) {
+    if (!ctb_is_pkg_install(cmd)) return;
+    const size_t n = strlen(cmd);
+    fprintf(stderr, "\n[instalando pacote: %.150s%s]\n", cmd, n > 150 ? " ..." : "");
+}
 static void ct_bash(const char *js, const char *end, char *out, size_t cap) {
     char *cmd = ct_str(js, end, "command");
     if (!cmd || !cmd[strspn(cmd, " \t\r\n")]) { free(cmd); snprintf(out, cap, "error: missing command (the shell command to run)"); return; }
@@ -913,6 +940,7 @@ static void ct_bash(const char *js, const char *end, char *out, size_t cap) {
     else snprintf(what, sizeof what, "executar o comando");
     free(desc);
     if (!agent_act(what, cmd)) { free(cmd); snprintf(out, cap, "error: the user denied this action"); return; }
+    ctb_pkg_note(cmd);
     if (ct_bool(js, end, "run_in_background")) ctb_background(cmd, 0, "Command", out, cap);
     else ct_bash_run(cmd, tmo, out, cap);
     if (index_bash_may_change(cmd)) index_tree_changed();      /* o indice do coder revalida a arvore na proxima consulta (comandos de leitura simples nao contam) */
@@ -978,6 +1006,7 @@ static void ct_monitor(const char *js, const char *end, char *out, size_t cap) {
     snprintf(what, sizeof what, "monitorar o comando%s%.200s%s", desc && *desc ? " (" : "", desc ? desc : "", desc && *desc ? ")" : "");
     free(desc);
     if (!agent_act(what, cmd)) { free(cmd); snprintf(out, cap, "error: the user denied this action"); return; }
+    ctb_pkg_note(cmd);
     ctb_background(cmd, (int)((ms + 999) / 1000), "Monitor", out, cap);
     free(cmd);
 }
