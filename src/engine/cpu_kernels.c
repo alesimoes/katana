@@ -905,6 +905,23 @@ static float dot_q51_i(const uint8_t *row, int cols) {
     }
     return vaddvq_f32(acc) + accm;
 }
+
+/* Q4_0: peso = d * (nibble - 8); os 16 nibbles baixos do bloco primeiro, depois os 16 altos. O peso -8..7 cabe em int8. */
+static float dot_q40_i(const uint8_t *row, int cols) {
+    const int8_t *xh = xq.qh, *xl = xq.ql;
+    const uint8x16_t m4 = vdupq_n_u8(0x0F);
+    const int8x16_t off = vdupq_n_s8(8);
+    float32x4_t acc = vdupq_n_f32(0.0f);
+    for (int b = 0; b < cols / 32; b++, row += 18, xh += 32, xl += 32) {
+        const float dd = nd_h2f(row) * xq.xs[b >> 3];
+        const uint8x16_t v = vld1q_u8(row + 2);
+        const int8x16_t w0 = vsubq_s8(vreinterpretq_s8_u8(vandq_u8(v, m4)), off), w1 = vsubq_s8(vreinterpretq_s8_u8(vshrq_n_u8(v, 4)), off);
+        acc = vfmaq_n_f32(acc, vcvtq_f32_s32(nd_dot32(w0, w1, xh, xl)), dd);
+    }
+    return vaddvq_f32(acc);
+}
+/* tipos de blocos de 32 que o ARM liga no produto inteiro alem dos K (no x86 seguem no caminho em float) */
+#define HAVE_INT_SMALL 1
 #else
 #define HAVE_INT_DOT 0
 static float dot_q8_i(const uint8_t *row, int cols) { (void)row; (void)cols; return 0.0f; }
@@ -914,6 +931,10 @@ static float dot_q3k_i(const uint8_t *row, int cols) { (void)row; (void)cols; re
 static void xq_prepare(const float *x, int cols) { (void)x; (void)cols; }
 static float dot_q4k_i(const uint8_t *row, int cols) { (void)row; (void)cols; return 0.0f; }
 static float dot_q6k_i(const uint8_t *row, int cols) { (void)row; (void)cols; return 0.0f; }
+#endif
+#ifndef HAVE_INT_SMALL
+#define HAVE_INT_SMALL 0
+static float dot_q40_i(const uint8_t *row, int cols) { (void)row; (void)cols; return 0.0f; }   /* so existe no ARM com sdot */
 #endif
 
 /* ---------- produto inteiro com VNNI (AVX-512, vetores de 256 bits) ----------
@@ -1423,10 +1444,11 @@ static int lowbit_ok(uint32_t type);
 static float lowbit_dot(const Mat *W, const uint8_t *row, int cols);
 static float lowbit_bf16_dot(const uint8_t *row, const float *x, int cols);
 
-/* a matriz usa o produto inteiro? (so tipos K, e se nao estiver no modo exato) */
+/* a matriz usa o produto inteiro? (tipos K e, no ARM com sdot, Q4_0/Q8_0/Q5_1; nunca no modo exato) */
 static int mat_int(const Mat *W) {
     return HAVE_INT_DOT && !cpu_exact && W->q &&
-           (W->type == T_Q4_K || W->type == T_Q6_K || W->type == T_Q5_K || W->type == T_Q3_K || lowbit_ok(W->type));
+           (W->type == T_Q4_K || W->type == T_Q6_K || W->type == T_Q5_K || W->type == T_Q3_K || lowbit_ok(W->type) ||
+            (HAVE_INT_SMALL && (W->type == T_Q4_0 || W->type == T_Q8_0 || W->type == T_Q5_1)));
 }
 
 static float dot_row(const Mat *W, size_t i, const float *x, const float *sx, int cols) {
@@ -1441,6 +1463,11 @@ static float dot_row(const Mat *W, size_t i, const float *x, const float *sx, in
 #endif
     if (mat_int(W) && lowbit_ok(W->type)) return lowbit_dot(W, row, cols);
     if (W->type == T_BF16 && x) return lowbit_bf16_dot(row, x, cols);
+#if HAVE_INT_SMALL
+    if (mat_int(W) && W->type == T_Q4_0) return dot_q40_i(row, cols);
+    if (mat_int(W) && W->type == T_Q8_0) return dot_q8_i(row, cols);
+    if (mat_int(W) && W->type == T_Q5_1) return dot_q51_i(row, cols);
+#endif
     if (mat_int(W)) return W->type == T_Q4_K ? dot_q4k_i(row, cols) : W->type == T_Q6_K ? dot_q6k_i(row, cols)
                          : W->type == T_Q5_K ? dot_q5k_i(row, cols) : dot_q3k_i(row, cols);
     if (W->type == T_Q4_K) return dot_q4k(row, x, sx, cols);
