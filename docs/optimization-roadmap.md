@@ -1152,3 +1152,23 @@ runaway generation of 10.13 while it was happening).
 6. KV: used positions, prefix reuse, shifting.
 7. Sampling and exact pre-tokenizer.
 8. Low-rank attention (DeepSeek/Kimi).
+
+## NEON check of `efaf54e` on the Galaxy A56 (2026-11-29)
+
+- **Path is really used**: `__ARM_NEON` is predefined by NDK r27c for `aarch64-linux-android30` (no extra flag);
+  the device binary takes the NEON branches. On the device, `KATANA_CPU=1 katana qtest` prints
+  `Q4_K NEON x escalar: maior diferenca 0.00e+00: OK` (bit-exact). Note: the same qtest reports `Q4_1` GPU
+  (Vulkan) `FALHOU` (3.4e-04) - a GPU shader issue, unrelated to NEON.
+- **Attention gain, re-measured today** (`katana attbench 1024 4096 16384`, `KATANA_CPU=1`, 4 threads, binaries
+  built from clean `efaf54e^` and `HEAD` with the same NDK recipe, one pass each, device load average ~13 because
+  another session was using it - treat as indicative): batched attention ("agora (64)") 6.30 -> 4.68 ms (1.3x),
+  28.0 -> 19.8 ms (1.4x), 112 -> 74 ms (1.5x); the older attention path ("antes") 2.5-2.7x faster at 4k/16k.
+  Single-token attention was within noise (1.0-1.2x, one point slower). This supports "NEON helped" for
+  attention-bound work (long context, prompt batches); it does not measure full generation, which is still
+  disk-bound for Qwen3.6 on this phone.
+- **What is still scalar on ARM in committed `HEAD`**: float `dot_q6k`, `dot_q8`, `dot_q40`, `dot_lut4`, and the
+  generic dequant+dot fallback. An uncommitted sdot (ARMv8.2 dotprod) integer path for Q4_K/Q6_K/Q5_K/Q3_K/Q8_0
+  was in progress in `cpu_kernels.c` by another session at the time of this check.
+- **Recommendation**: finish/land the sdot integer path (it covers the MoE expert weights), then move effort to
+  I/O (expert cache hit rate, read pattern). More NEON beyond that is unlikely to change Qwen3.6 tok/s while
+  reads dominate; it matters for models that fit in RAM (GLM-4.7-Flash hits, Granite).
