@@ -137,7 +137,7 @@ and the other variables of the engine work as always.
 | `--channel NAME` | this MCP server may push messages into the console and answer confirmations (`docs/channels.md`) |
 | `--allowed-tools 'a,b'` | only these tools; shell-style globs (`*`, `?`) over tool names; MCP tools match under both spellings `server__tool` and `mcp__server__tool`; `mcp__server` allows a whole server; `Bash(git:*)` counts as `Bash` |
 | `--disallowed-tools 'a,b'` | never these (wins over the allow-list) |
-| `--max-turns N` | at most N model turns (rounds) for the request; no extension for progress |
+| `--max-turns N` | at most N model turns (rounds) for the request; no extension for progress. If the model still calls a tool on round N, those tools run and one extra round follows for the answer only (a tool call in it is not executed) |
 | `--system-prompt-file F` | replace the rules part of the system prompt with the file (the tool declarations and the environment block stay) |
 | `--append-system-prompt TEXT` | add text at the end of the system prompt |
 | `--cwd DIR` | work in DIR |

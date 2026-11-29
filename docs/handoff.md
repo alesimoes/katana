@@ -5,6 +5,42 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-11-29): stress-test findings checked against the code, seven fixes, the rest proposed
+
+The 12 findings of `docs/stress-test-qwen-vs-gemma-cpu.md` were each checked in the code and in the saved outputs
+of the run. Full write-up, causes and priorities: `docs/optimization-roadmap.md` section 10. Fixes are in commit
+`edccf52`; build with no new warnings; `tools/tooltest` `meta`, `files`, `loopnotes` and `pfx` pass; `katana
+selftest` on Gemma 4 E2B passes; one headless run per model. **Nothing was measured.**
+
+Fixed:
+- **F1** Q4_0 had no product kernel (scalar dequantize per block, and the batch fell back to one product per
+  token); new AVX2 `dot_q40`. The batched prompt path for gemma4 already existed.
+- **F3** the stable system prefix was deleted by the 8-file cleanup because its date was never renewed; `pfx_load`
+  now renews it.
+- **F5 (engine part)** "Create a folder notes" made the cited-place search find another project's `notes` folder
+  and tell the model to work there; a creation verb now disarms the search.
+- **F8** Edit accepts a stray marker-less `edits` when `old_string` and `new_string` are present.
+- **F9** ToolSearch explains an unknown `select:` name and lists the real tools; says when a tool was already declared.
+- **F11** a tool call on the last round gets one extra answer-only round with the rounds note as a user turn.
+  Works on Qwen3.6 in the one case tried; Gemma 4 E2B still ends with the max-turns error.
+- **F12** headless mode prints a progress line on stderr every ~15 s while generating or reading.
+
+Pending, in order (roadmap 10.2):
+1. Integer Q4_0 path in `mat_int`/`mm_run` so a batch reads each matrix once (also Q5_0, Q4_1, Q5_1).
+2. CPU-only `qwen35moe` batch above 16 tokens (expert reuse); F2 itself is not a bug, tool results already use the batched path.
+3. An answer-only closing turn through the call-format constraint (the token ban was tried and dropped).
+4. ToolSearch semantic fallback returns five unrelated declarations for a non-tool query (cosine 0.65); it also
+   fails one check of `tools/tooltest/meta.sh` when the binary sits next to `models/`.
+
+Waiting for the owner (none implemented):
+- **F7** how the model saves a memory: a `Remember` tool outside the core list, or one prompt sentence naming `katana memory add`.
+- **F10** the tool-result wrapper is in Portuguese in every result and is the one candidate for the language drift;
+  test in roadmap 10.12 before translating it (10 files and the training data format).
+- **F3 design** Gemma 4 keeps only 43% of the prefix stable (declarations come after the environment); the
+  environment block lists the parent folder.
+- **F4, F5 (write scope), F6** are the behaviour the owner chose (no confirmation, any folder). Optional soft
+  guards are described in roadmap 10.6 to 10.8: trash for `rm`, a note on writes outside the folder, a note on installs.
+
 ## Update (2026-11-28): `katana prepare` measures real RAM/VRAM, decides the expert arena/bundle on its own
 
 Portability bug fixed: `recomendar_quant()` in `src/engine/prepare.c` used fixed constants (`vram = 3.4e9`,
