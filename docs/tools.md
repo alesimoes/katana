@@ -184,6 +184,16 @@ check and undo.
 `NotebookEdit(notebook_path, cell_id, new_source, cell_type, edit_mode)`: replace, insert, delete; untouched cells
 stay byte for byte.
 
+**Write scope (2026-11-29, F5 of the stress test).** `Write`, `Edit` (plain, `edits` and by `symbol`, including
+`where=delete`) and `NotebookEdit` refuse a `file_path` outside the current working folder, with a clear `error:`
+that names the folder (never a crash); `Read` is unaffected, on purpose (a model may need to read outside to get
+context). `agent_write_access` (`src/agent/tools.c`) decides: `KATANA_WRITE_SCOPE=0` removes the limit for the
+whole session (the old behaviour: any folder); `KATANA_WRITE_ROOTS=/a:/b` (colon-separated absolute paths) opens
+extra folders for the session without removing the limit everywhere. Both are read once, from the environment the
+human user set before starting katana: the model cannot widen its own scope. `Bash` is not covered (a shell
+redirection or `rm` outside the folder still works as before, by the owner's design: "the user's request is the
+authorization"); only the dedicated file tools gained a scope. Test: `tools/tooltest/writescope.sh`.
+
 **Map of a large file (2026-11-22).** `Read(file_path)` with neither `offset` nor `limit` on a source or text file of a known
 extension (c h cpp hpp cc js mjs cjs ts tsx py kt java go rs sh md qml ps1) that has more than 200 lines or 8 KB does not return
 the whole file. It returns a header line (`[path: N lines, B bytes]`), a map of at most 60 symbols with their line numbers in

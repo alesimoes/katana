@@ -20,6 +20,13 @@ static int ct_f_abs(const char *in, char *abs, size_t cap, char *err, size_t eca
     if (!in || !*in) { snprintf(err, ecap, "error: file_path is empty"); return 0; }
     return agent_write_path(in, abs, cap, err, ecap);
 }
+/* como ct_f_abs, mas tambem autoriza a escrita (F5 do teste de stress: fora da pasta de trabalho atual e
+ * recusado por padrao, ver agent_write_access em agent/tools.c). Write, Edit, NotebookEdit e Edit por simbolo
+ * usam esta; Read continua chamando ct_f_abs direto (so resolve o caminho, nunca recusa por escopo). */
+static int ct_f_abs_w(const char *in, char *abs, size_t cap, char *err, size_t ecap) {
+    if (!ct_f_abs(in, abs, cap, err, ecap)) return 0;
+    return agent_write_access(abs, err, ecap);
+}
 /* le o arquivo inteiro (memoria nova, com um zero no fim); NULL com a mensagem em err */
 static char *ct_f_slurp(const char *abs, size_t *n, char *err, size_t ecap) {
     struct stat st;

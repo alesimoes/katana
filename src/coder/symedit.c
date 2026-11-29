@@ -338,7 +338,7 @@ static void ct_edit_symbol(const char *js, const char *end, char *out, size_t ca
         else { snprintf(out, cap, "error: where must be replace, body, before, after or delete (got `%s`)", w); break; }
         if (wk != W_DELETE && (!ns || !*ns)) { snprintf(out, cap, "error: where=%s needs new_string (the new text, without the symbol's own indentation). To remove the symbol use where=delete.", w); break; }
         if (wk == W_DELETE && ns && *ns) { snprintf(out, cap, "error: where=delete takes no new_string"); break; }
-        if (!ct_f_abs(fp, abs, sizeof abs, err, sizeof err)) { snprintf(out, cap, "%s", err); break; }
+        if (!ct_f_abs_w(fp, abs, sizeof abs, err, sizeof err)) { snprintf(out, cap, "%s", err); break; }
         struct stat st;
         if (stat(abs, &st) != 0) { snprintf(out, cap, "error: %s does not exist. To create a file use Write.", abs); break; }
         if (S_ISDIR(st.st_mode)) { snprintf(out, cap, "error: %s is a directory; give the path of a file", abs); break; }

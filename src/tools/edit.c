@@ -183,7 +183,7 @@ static void ct_edit(const char *js, const char *end, char *out, size_t cap) {
             else if (multi && !ed[i].os[0]) { snprintf(out, cap, "error: %sthe old text is empty.%s", pre, post); bad = 1; }
         }
         if (bad) break;
-        if (!ct_f_abs(fp, abs, sizeof abs, err, sizeof err)) { snprintf(out, cap, "%s", err); break; }
+        if (!ct_f_abs_w(fp, abs, sizeof abs, err, sizeof err)) { snprintf(out, cap, "%s", err); break; }
         struct stat st;
         const int exists = stat(abs, &st) == 0;
         if (exists && S_ISDIR(st.st_mode)) { snprintf(out, cap, "error: %s is a directory; give the path of a file", abs); break; }

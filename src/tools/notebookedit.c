@@ -234,7 +234,7 @@ static void ct_notebookedit(const char *js, const char *end, char *out, size_t c
         if (!del && !src) { snprintf(out, cap, "error: missing new_source (required for %s)", m); break; }
         if (ins && !ctype) { snprintf(out, cap, "error: cell_type (code or markdown) is required when edit_mode is insert"); break; }
         if (!ins && !cid) { snprintf(out, cap, "error: cell_id is required for %s; Read the notebook to see the ids (cell-N for cells without one)", m); break; }
-        if (!ct_f_abs(fp, abs, sizeof abs, err, sizeof err)) { snprintf(out, cap, "%s", err); break; }
+        if (!ct_f_abs_w(fp, abs, sizeof abs, err, sizeof err)) { snprintf(out, cap, "%s", err); break; }
         struct stat st;
         if (stat(abs, &st) != 0) { snprintf(out, cap, "error: %s does not exist", abs); break; }
         if (S_ISDIR(st.st_mode)) { snprintf(out, cap, "error: %s is a directory", abs); break; }

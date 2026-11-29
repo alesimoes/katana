@@ -413,7 +413,49 @@ static int agent_write_path(const char *in, char *res, size_t cap, char *err, si
     }
     if (strcmp(base, "/") == 0) snprintf(res, cap, "%s", tail[0] ? tail : "/");
     else snprintf(res, cap, "%s%s", base, tail);
-    return 1;     /* o pedido do usuario ja e a autorizacao: qualquer pasta; so o sistema pode negar (ai entra o sudo) */
+    return 1;     /* so resolve o caminho; a autorizacao de escrita e separada (agent_write_access), como Read separa
+                     agent_write_path (resolucao) de agent_read_access (autorizacao) */
+}
+
+/* escopo de escrita (F5 do teste de stress): por padrao, Write/Edit/NotebookEdit e a delecao de simbolo (Edit
+ * where=delete) so valem dentro da pasta de trabalho atual; fora dela a chamada e recusada com uma mensagem clara
+ * ao modelo (nunca um crash). Leitura continua livre (agent_read_access, sem recusa, so avisa no log). Duas valvulas,
+ * as duas so o usuario humano controla (variavel de ambiente, lida uma vez no inicio do processo): KATANA_WRITE_SCOPE=0
+ * tira o limite inteiro (comportamento antigo: qualquer pasta); KATANA_WRITE_ROOTS (caminhos absolutos separados por
+ * ':') libera pastas extra so para esta sessao. g_wroots/g_nwroots ja existiam (usados por ctb_allowed em tools/bash.c)
+ * sem nada que os preenchesse; write_scope_init() e quem fecha essa ponta. */
+static int g_write_scope_off, g_ws_inited;
+/* le as duas valvulas uma vez (uma por processo: a primeira chamada de agent_write_access ou trust_init, o que vier
+ * primeiro); chamar de novo nao faz nada (sem isso, cada escrita acrescentaria KATANA_WRITE_ROOTS outra vez a g_wroots) */
+static void write_scope_init(void) {
+    if (g_ws_inited) return;
+    g_ws_inited = 1;
+    const char *e = getenv("KATANA_WRITE_SCOPE");
+    g_write_scope_off = e && !strcmp(e, "0");
+    const char *w = getenv("KATANA_WRITE_ROOTS");
+    if (!w || !*w) return;
+    char buf[4096];
+    snprintf(buf, sizeof buf, "%s", w);
+    char *sv = NULL;
+    for (char *p = buf, *tok; (tok = strtok_r(p, ":", &sv)) != NULL; p = NULL) {
+        char rp[4200];
+        if (g_nwroots < 32 && realpath(tok, rp)) snprintf(g_wroots[g_nwroots++], sizeof g_wroots[0], "%.1023s", rp);
+    }
+}
+/* autoriza escrever/apagar em res (ja resolvido por agent_write_path); 0 = recusado, com a mensagem em err.
+ * write_scope_init() de novo aqui (e nao so em trust_init): "katana tool Nome '...'" de uma chamada so (main.c)
+ * roda ferramentas sem passar por trust_init, para nao imprimir o banner da pasta de trabalho. */
+static int agent_write_access(const char *res, char *err, size_t ecap) {
+    write_scope_init();
+    if (g_write_scope_off) return 1;
+    char cwd[4200];
+    if (!agent_resolve(".", cwd, sizeof cwd)) return 1;          /* nao deu para saber a pasta atual: nao bloqueia */
+    if (path_under(cwd, res)) return 1;
+    for (int i = 0; i < g_nwroots; i++) if (path_under(g_wroots[i], res)) return 1;
+    snprintf(err, ecap, "error: %.300s is outside the working folder (%.300s); writing and deleting there is refused by default. "
+             "Tell the user: to allow it for this session, start katana with KATANA_WRITE_ROOTS=%.300s (several paths separated by ':'), "
+             "or with KATANA_WRITE_SCOPE=0 to remove the limit entirely.", res, cwd, res);
+    return 0;
 }
 
 /* mkdir -p do diretorio que contem o arquivo */
@@ -430,6 +472,7 @@ static void trust_init(void) {
     if (!getcwd(cwd, sizeof cwd) || !realpath(cwd, rc)) snprintf(rc, sizeof rc, "?");
     const char *e = getenv("KATANA_TRUST");
     g_trust = !(e && *e && atoi(e) == 0);
+    write_scope_init();
     if (getenv("KATANA_UI")) { printf("\x01" "CWD %s\t%d\n", rc, g_trust); fflush(stdout); }
     else fprintf(stderr, "[working folder: %s]\n", rc);
 }

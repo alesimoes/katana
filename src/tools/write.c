@@ -17,7 +17,7 @@ static void ct_write(const char *js, const char *end, char *out, size_t cap) {
     do {
         if (!fp) { snprintf(out, cap, "error: missing file_path"); break; }
         if (!content) { snprintf(out, cap, "error: missing content (pass content as a string, empty if the file should be empty)"); break; }
-        if (!ct_f_abs(fp, abs, sizeof abs, err, sizeof err)) { snprintf(out, cap, "%s", err); break; }
+        if (!ct_f_abs_w(fp, abs, sizeof abs, err, sizeof err)) { snprintf(out, cap, "%s", err); break; }
         struct stat st;
         const int exists = stat(abs, &st) == 0;
         if (exists && S_ISDIR(st.st_mode)) { snprintf(out, cap, "error: %s is a directory; give the path of a file", abs); break; }
