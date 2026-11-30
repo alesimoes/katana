@@ -30,7 +30,7 @@ static void ct_trim(char *s) {
 /* faz uma pergunta ao usuario com os rotulos como opcoes. Devolve 1 e a resposta em ans, ou 0 e o texto de erro/cancelamento
    (para o modelo) em ans */
 static int ct_ask(const char *question, char (*labels)[80], int n, char *ans, size_t cap) {
-    static char js[4000];
+    static char js[12000];      /* o plano de ExitPlanMode vai inteiro (ate 3000 caracteres, que o JSON pode dobrar) */
     size_t o = 0;
     js[0] = 0;
     char opts[800]; size_t oo = 0;
@@ -176,7 +176,8 @@ static void ct_askuserquestion(const char *js, const char *end, char *out, size_
         }
         if (q->multi) snprintf(text + t, sizeof text - t, " You may choose several: type the labels separated by commas.");
         if (!ct_ask(text, lab, q->nopt, ans, sizeof ans)) {
-            if (strncmp(ans, "error:", 6) == 0 || i == 0) snprintf(out, cap, "%s", ans);
+            if (i == 0) snprintf(out, cap, "%s", ans);
+            else if (strncmp(ans, "error:", 6) == 0) snprintf(out, cap, "%s%d. %s", acc, i + 1, ans);      /* as respostas ja dadas nao se perdem */
             else snprintf(out, cap, "%s%d. cancelled: the user did not answer the remaining questions. Do not ask again; choose the safest reasonable option and continue.", acc, i + 1);
             goto done;
         }

@@ -25,6 +25,8 @@ W='{"todos":[{"content":"Run tests","status":"completed","activeForm":"Running t
 
 # ---------- TodoWrite ----------
 chk "TodoWrite resultado" "Todos updated: 3 tasks (1 completed, 1 in progress, 1 pending). Now step 2 of 3: Fix bug. Do it, then mark it completed." "$(t TodoWrite "$W")"
+chk "TodoWrite: ok no fim do passo e texto do passo" "Todos updated: 2 tasks (0 completed, 0 in progress, 2 pending)." "$(t TodoWrite '{"todos":"Check login: OK\nWrite docs"}' | sed 's/ Now step.*//')"
+chk "TodoWrite: lista reenviada sem marcador nao volta o progresso" "error: the list did not change." "$(t TodoWrite '{"todos":"Passo A\nPasso B\nPasso C"}' TodoWrite '{"done":2}' TodoWrite '{"todos":"Passo A\nPasso B\nPasso C"}' | tail -1 | cut -c1-31)"
 o=$(KATANA_UI=1 "$K" tool TodoWrite "$W" 2>/dev/null </dev/null)
 chk "TodoWrite marcador TODO igual ao do todo antigo" "${SOH}TODO [x] Run tests\\n[ ] Fix bug\\n[ ] Write docs\\n" "$(printf '%s\n' "$o" | sed -n '1p' | tr -d '\n')"
 # plano em linhas de texto (mais barato que o array): [x] feito, [>] ou [~] em andamento, [ ] ou nada pendente
@@ -108,7 +110,7 @@ has "EnterPlanMode emite MODE plan" "${SOH}MODE plan" "$o"
 has "EnterPlanMode de novo" "Plan mode was already on" "$(t EnterPlanMode '{}' EnterPlanMode '{}')"
 P='{"plan":"1. Read the code\n2. Change it"}'
 has "ExitPlanMode sem plano" "error: plan is required" "$(t EnterPlanMode '{}' ExitPlanMode '{}')"
-has "ExitPlanMode sem ninguem" "error: nobody can answer right now" "$(t EnterPlanMode '{}' ExitPlanMode "$P")"
+has "ExitPlanMode sem ninguem" "Plan mode stays ON" "$(t EnterPlanMode '{}' ExitPlanMode "$P")"
 o=$( (printf '%s\n' "${SOH}ANS Approve") | KATANA_UI=1 "$K" tool EnterPlanMode '{}' ExitPlanMode "$P" 2>/dev/null)
 has "ExitPlanMode mostra o plano na pergunta" "${SOH}CHOICE Plan for approval: 1. Read the code 2. Change it Approve it, or type what to change.	Approve	Keep planning" "$o"
 has "ExitPlanMode aprovado" "The user approved the plan. Plan mode is OFF" "$o"
@@ -122,7 +124,7 @@ o=$( (printf '%s\n%s\n' "${SOH}ANS Keep planning" "${SOH}ANS yes") | KATANA_UI=1
 has "Keep planning mantem o modo" "gave no details. Plan mode stays ON" "$o"
 has "depois de Keep planning ainda aprova" "The user approved the plan" "$o"
 o=$( (printf '%s\n' "${SOH}ANS") | KATANA_UI=1 "$K" tool EnterPlanMode '{}' ExitPlanMode "$P" 2>/dev/null)
-has "cancelado mantem o modo" "the user gave no answer (cancelled)" "$o"
+has "cancelado mantem o modo" "Plan mode stays ON" "$o"
 no  "cancelado nao desliga" "${SOH}MODE normal" "$o"
 
 # ---------- dispatcher normal (uma ferramenta) e modo plano ----------

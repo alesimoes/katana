@@ -523,6 +523,56 @@ static int wn_try_twin(const char *url, const char *twin_url, char *buf, double 
     return 0;
 }
 
+/* ---- texto da pagina em UTF-8 ----
+ * O curl entrega os bytes como o servidor mandou. Pagina em ISO-8859-1/windows-1252 (ou outro conjunto) deixava bytes invalidos no texto, no cache
+ * e nos resultados. Se os bytes ja sao UTF-8 valido, nada muda; senao o conjunto declarado em <meta charset> (ou http-equiv) decide: latin1/
+ * windows-1252/iso-8859-15 e a ausencia de declaracao viram UTF-8 pela tabela do windows-1252; qualquer outro conjunto perde so os bytes invalidos. */
+static int wn_utf8_valid(const unsigned char *s, long n) {
+    for (long i = 0; i < n; ) {
+        const unsigned char c = s[i];
+        if (c < 0x80) { i++; continue; }
+        const int k = (c >= 0xC2 && c <= 0xDF) ? 1 : (c >= 0xE0 && c <= 0xEF) ? 2 : (c >= 0xF0 && c <= 0xF4) ? 3 : 0;
+        if (!k || i + k >= n) return 0;
+        for (int j = 1; j <= k; j++) if ((s[i + j] & 0xC0) != 0x80) return 0;
+        i += k + 1;
+    }
+    return 1;
+}
+static char *wn_to_utf8(char *raw, long *n) {
+    if (!raw || *n <= 0 || wn_utf8_valid((const unsigned char *)raw, *n)) return raw;
+    static const unsigned short cp[32] = {0x20AC,0xFFFD,0x201A,0x0192,0x201E,0x2026,0x2020,0x2021,0x02C6,0x2030,0x0160,0x2039,0x0152,0xFFFD,0x017D,0xFFFD,
+                                          0xFFFD,0x2018,0x2019,0x201C,0x201D,0x2022,0x2013,0x2014,0x02DC,0x2122,0x0161,0x203A,0x0153,0xFFFD,0x017E,0x0178};
+    int legacy = 1;      /* sem declaracao, ou latin1/windows-1252/iso-8859-15 */
+    const long head = *n < 3000 ? *n : 3000;
+    for (long i = 0; i + 8 < head; i++) if (strncasecmp(raw + i, "charset=", 8) == 0) {
+        const char *v = raw + i + 8; while (*v == '"' || *v == '\'' || *v == ' ') v++;
+        legacy = strncasecmp(v, "iso-8859-1", 10) == 0 || strncasecmp(v, "latin1", 6) == 0 || strncasecmp(v, "windows-1252", 12) == 0 || strncasecmp(v, "cp1252", 6) == 0 || strncasecmp(v, "iso-8859-15", 11) == 0;
+        break;
+    }
+    char *o = (char *)malloc((size_t)*n * 3 + 1);
+    if (!o) return raw;
+    size_t k = 0;
+    for (long i = 0; i < *n; ) {
+        const unsigned char c = (unsigned char)raw[i];
+        if (c < 0x80) { o[k++] = (char)c; i++; continue; }
+        if (!legacy) {      /* conjunto desconhecido: fica a sequencia UTF-8 valida, o byte invalido vira ? */
+            const int len = (c >= 0xC2 && c <= 0xDF) ? 1 : (c >= 0xE0 && c <= 0xEF) ? 2 : (c >= 0xF0 && c <= 0xF4) ? 3 : 0;
+            int ok = len > 0 && i + len < *n;
+            for (int j = 1; ok && j <= len; j++) if ((raw[i + j] & 0xC0) != 0x80) ok = 0;
+            if (ok) { memcpy(o + k, raw + i, (size_t)len + 1); k += (size_t)len + 1; i += len + 1; } else { o[k++] = '?'; i++; }
+            continue;
+        }
+        unsigned u = c < 0xA0 ? cp[c - 0x80] : c;
+        if (u < 0x800) { o[k++] = (char)(0xC0 | (u >> 6)); o[k++] = (char)(0x80 | (u & 63)); }
+        else { o[k++] = (char)(0xE0 | (u >> 12)); o[k++] = (char)(0x80 | ((u >> 6) & 63)); o[k++] = (char)(0x80 | (u & 63)); }
+        i++;
+    }
+    o[k] = 0;
+    free(raw);
+    *n = (long)k;
+    return o;
+}
+
 /* converte o HTML baixado (raw, de tamanho RAW+1, n bytes; toma posse), roda a escada e guarda a pagina. allow_render 0: nunca abre
    o navegador nem busca gemeos (so a leitura simples) */
 static WnPage *wn_ingest(const char *url, char *raw, long n, int rendered, int allow_render, char *err, size_t ecap) {
@@ -533,6 +583,7 @@ static WnPage *wn_ingest(const char *url, char *raw, long n, int rendered, int a
         snprintf(g_wn_errst, sizeof g_wn_errst, "error"); snprintf(g_wn_errroute, sizeof g_wn_errroute, "plain");
         free(raw); return NULL;
     }
+    raw = wn_to_utf8(raw, &n);
     WnTry cur;
     if (!wn_try_make(&cur, url, raw, n, 0)) { free(raw); snprintf(err, ecap, "error: out of memory"); snprintf(g_wn_errst, sizeof g_wn_errst, "error"); return NULL; }
     char route[24], tried[160] = "", alt[1100] = "";

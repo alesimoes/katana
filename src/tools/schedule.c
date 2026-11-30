@@ -221,6 +221,12 @@ static void ct_croncreate(const char *js, const char *end, char *out, size_t cap
     if (g_ct_cron_n >= CT_SCHED_MAX) { snprintf(out, cap, "error: too many scheduled tasks (maximum %d); use CronList and CronDelete to remove some", CT_SCHED_MAX); goto done; }
     CtCron c; memset(&c, 0, sizeof c);
     if (ct_sc_parse(expr, &c, out, cap)) goto done;
+    for (int i = 0; i < g_ct_cron_n; i++)      /* mesma agenda e mesmo prompt: devolve a tarefa que ja existe (um prompt que manda "agende de novo" nao enche a lista) */
+        if (g_ct_cron[i].recurring == rec && strcmp(g_ct_cron[i].expr, c.expr) == 0 && g_ct_cron[i].prompt && strcmp(g_ct_cron[i].prompt, prompt) == 0) {
+            char nb2[48]; ct_sc_fmt(g_ct_cron[i].next, nb2, sizeof nb2);
+            snprintf(out, cap, "Already scheduled: task %s has the same schedule (%s) and the same prompt, so nothing new was created. Next fire: %s.", g_ct_cron[i].id, c.expr, nb2);
+            goto done;
+        }
     c.next = ct_sc_next(&c, now);
     if (c.next <= 0) { snprintf(out, cap, "error: cron expression '%s' never matches a real date within 5 years (for example February 30); fix the day-of-month and month fields", c.expr); goto done; }
     c.recurring = rec; c.created = now; c.prompt = prompt; prompt = NULL;

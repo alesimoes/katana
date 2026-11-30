@@ -26,10 +26,12 @@ static void pump_later(pid_t p) {
 static int job_prompt_max(void) { const char *e = getenv("KATANA_PROMPT_MAX"); return e && atoi(e) > 0 ? atoi(e) : 900; }
 static void job_close_in(Job *j) { if (j->mfd > 0) { close(j->mfd - 1); j->mfd = 0; } if (j->pump > 0) { pump_later(j->pump); j->pump = 0; } }
 static void job_kill(Job *j);
+/* o shell de um comando passado para segundo plano ainda escreve <saida>.cwd ao sair (trap EXIT); acabou, o arquivo nao serve mais */
+static void job_rm_cwd(const Job *j) { char c[1400]; snprintf(c, sizeof c, "%s.cwd", j->log); remove(c); }
 static void job_poll(Job *j) {
     int st;
     if (!j->id || j->done) { if (j->id) job_close_in(j); return; }
-    if (waitpid(j->pid, &st, WNOHANG) == j->pid) { j->done = 1; j->rc = WIFEXITED(st) ? WEXITSTATUS(st) : 128 + (WIFSIGNALED(st) ? WTERMSIG(st) : 0); job_close_in(j); return; }
+    if (waitpid(j->pid, &st, WNOHANG) == j->pid) { j->done = 1; j->rc = WIFEXITED(st) ? WEXITSTATUS(st) : 128 + (WIFSIGNALED(st) ? WTERMSIG(st) : 0); job_close_in(j); job_rm_cwd(j); return; }
     if (j->asked) {                                          /* pergunta sem resposta: limite de espera */
         struct stat sb;
         const long sz = stat(j->log, &sb) == 0 ? (long)sb.st_size : 0;
@@ -44,6 +46,7 @@ static void job_kill(Job *j) {
     kill(-j->pid, SIGTERM);
     for (int i = 0; i < 20 && !j->done; i++) { usleep(50000); job_poll(j); }
     if (!j->done) { kill(-j->pid, SIGKILL); int st; waitpid(j->pid, &st, 0); j->done = 1; j->rc = 137; }
+    job_rm_cwd(j);
 }
 static int rz_keep_logs(void);      /* resume.c: com o estado da sessao em arquivo, a saida das tarefas fica (o texto do estado aponta para ela) */
 static void job_all_kill(void) { for (int i = 0; i < JOB_N; i++) { job_kill(&g_jobs[i]); if (g_jobs[i].id && !rz_keep_logs()) remove(g_jobs[i].log); } }

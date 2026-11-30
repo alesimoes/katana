@@ -3,7 +3,7 @@
  * fica no motor: volta para o contexto depois de uma compactacao e, se o modelo encerra a resposta com passos em
  * aberto que ele mesmo listou neste pedido, o laco lembra uma vez. */
 #define TODO_MAX 12
-static char g_todo[3000];
+static char g_todo[13000];      /* ate 64 passos de 180 caracteres: a lista nunca perde passo na tela nem no contexto */
 static int g_todo_touched;      /* a lista foi gravada durante o pedido atual */
 
 static int todo_count(int *done) {

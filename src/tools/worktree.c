@@ -49,6 +49,27 @@ static char *ct_wt_git(const char *args, int *rc) {
     while (n && (o[n - 1] == '\n' || o[n - 1] == '\r')) o[--n] = 0;
     return o;
 }
+/* .katana/worktrees e do katana, nao do projeto: fica fora do `git status` do repositorio (info/exclude, que nao entra em commit nenhum) */
+static void ct_wt_exclude(const char *root) {
+    char q[4400], a[4600]; int rc;
+    ct_wt_q(q, sizeof q, root);
+    snprintf(a, sizeof a, "-C %s rev-parse --git-path info/exclude", q);
+    char *p = ct_wt_git(a, &rc);
+    if (rc == 0 && p[0]) {
+        char fp[4300];
+        if (p[0] == '/') snprintf(fp, sizeof fp, "%s", p); else snprintf(fp, sizeof fp, "%s/%s", root, p);
+        char *cur = NULL;
+        FILE *f = fopen(fp, "rb");
+        if (f) { char t[4096]; size_t n; Buf b = {0}; while ((n = fread(t, 1, sizeof t, f)) > 0) buf_add(&b, t, n); fclose(f); buf_add(&b, "", 1); cur = b.p; }
+        if (!cur || !strstr(cur, "\n.katana/worktrees/\n")) {
+            mkdir_parents(fp);
+            FILE *w = fopen(fp, "ab");
+            if (w) { fputs("\n.katana/worktrees/\n", w); fclose(w); }
+        }
+        free(cur);
+    }
+    free(p);
+}
 static void ct_wt_ui(void) { if (getenv("KATANA_UI")) { char cwd[4200]; if (getcwd(cwd, sizeof cwd)) { printf("\x01" "CWD %s\t%d\n", cwd, g_trust); fflush(stdout); } } }
 static int ct_wt_name_ok(const char *n) {
     if (!*n || strlen(n) > 100 || n[0] == '.') return 0;
@@ -111,9 +132,20 @@ static void ct_enterworktree(const char *js, const char *end, char *out, size_t 
         if (rc != 0) { snprintf(out, cap, "error: git worktree add failed: %.1500s", o); free(o); goto done; }
         free(o);
         g_wt_created = 1;
+        ct_wt_exclude(root);
     }
     ct_wt_branch_of(root, g_wt_origbranch, sizeof g_wt_origbranch);
-    if (chdir(dir) != 0) { snprintf(out, cap, "error: cannot enter %s", dir); goto done; }
+    if (chdir(dir) != 0) {
+        snprintf(out, cap, "error: cannot enter %s", dir);
+        if (g_wt_created) {      /* o worktree acabou de ser criado e nao vai ser usado: nao deixa orfao */
+            char qd[4400], qb[400], rd[4400], rm[10000]; int rrc;
+            ct_wt_q(qd, sizeof qd, dir); ct_wt_q(qb, sizeof qb, branch); ct_wt_q(rd, sizeof rd, root);
+            snprintf(rm, sizeof rm, "-C %s worktree remove --force %s", rd, qd); free(ct_wt_git(rm, &rrc));
+            snprintf(rm, sizeof rm, "-C %s branch -D %s", rd, qb); free(ct_wt_git(rm, &rrc));
+            g_wt_created = 0;
+        }
+        goto done;
+    }
     snprintf(g_wt_orig, sizeof g_wt_orig, "%s", cwd);
     snprintf(g_wt_dir, sizeof g_wt_dir, "%s", dir);
     snprintf(g_wt_branch, sizeof g_wt_branch, "%s", branch);

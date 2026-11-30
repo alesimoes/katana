@@ -83,6 +83,10 @@ static void ct_workflow(const char *js, const char *end, char *out, size_t cap) 
             if (*a == '"') src = ct_unquote(a, b, NULL);
             else if (*a == '{') { src = (char *)malloc((size_t)(b - a) + 1); memcpy(src, a, (size_t)(b - a)); src[b - a] = 0; }
         } else if (sp || nm) {
+            if (!sp && nm && (!*nm || strchr(nm, '/') || strchr(nm, '\\') || strstr(nm, ".."))) {      /* name e so o nome de um fluxo salvo, nao um caminho */
+                snprintf(out, cap, "error: name must be the plain name of a saved workflow (letters, digits, - and _), without folders; use scriptPath for a file elsewhere");
+                free(sp); free(nm); return;
+            }
             char path[1200];
             if (sp) snprintf(path, sizeof path, "%s", sp);
             else {
@@ -155,10 +159,10 @@ static void ct_workflow(const char *js, const char *end, char *out, size_t cap) 
     char *ans = (char *)malloc(AC + 1);
     char *prev = strdup("");
     Buf lines = {0};
-    int nok = 0, nfail = 0, ph = 0;
+    int nok = 0, nfail = 0, ph = 0, stopped = 0;
     const double tw = now_sec();
     const char *it = ps + 1, *es, *ee;
-    while (wf_next(&it, pe, &es, &ee)) {
+    while (!stopped && wf_next(&it, pe, &es, &ee)) {
         ph++;
         char *title = wf_str(es, ee, "title");
         const char *as, *ae;
@@ -166,6 +170,7 @@ static void ct_workflow(const char *js, const char *end, char *out, size_t cap) 
         Buf res = {0};
         const char *it2 = as + 1, *xs, *xe; int na = 0;
         while (wf_next(&it2, ae, &xs, &xe)) {
+            if (g_stop) { stopped = 1; break; }      /* Ctrl-C: nao abre mais subagentes (cada um grava e carrega o cache de contexto em disco) */
             na++;
             char *lab = wf_str(xs, xe, "label"), *pr = wf_str(xs, xe, "prompt");
             char lb[120];
@@ -175,7 +180,7 @@ static void ct_workflow(const char *js, const char *end, char *out, size_t cap) 
             const double t0 = now_sec();
             const int ok = ct_sub_call(full, ans, AC);
             const double dt = now_sec() - t0;
-            ct_agents_note(full, ok ? ans : "error");
+            ct_agents_note(full, ok ? ans : "error: sub-agent failed");
             char ln[400];
             if (ok) snprintf(ln, sizeof ln, "- %s%s%s: ok, %.0f s\n", title ? title : "", title ? " / " : "", lb, dt);
             else snprintf(ln, sizeof ln, "- %s%s%s: failed, %.0f s (%.200s)\n", title ? title : "", title ? " / " : "", lb, dt, ans);
@@ -191,12 +196,12 @@ static void ct_workflow(const char *js, const char *end, char *out, size_t cap) 
         buf_add(&res, "", 1);
         char *th = wf_str(es, ee, "then");
         free(prev);
-        if (th && *th) {
+        if (th && *th && !stopped && !g_stop) {
             char *full = wf_subst(th, args, res.p);
             const double t0 = now_sec();
             const int ok = ct_sub_call(full, ans, AC);
             const double dt = now_sec() - t0;
-            ct_agents_note(full, ok ? ans : "error");
+            ct_agents_note(full, ok ? ans : "error: sub-agent failed");
             char ln[400];
             snprintf(ln, sizeof ln, "- %s%sthen: %s, %.0f s\n", title ? title : "", title ? " / " : "", ok ? "ok" : "failed", dt);
             buf_add(&lines, ln, strlen(ln));
@@ -206,6 +211,7 @@ static void ct_workflow(const char *js, const char *end, char *out, size_t cap) 
         } else prev = strdup(res.p);
         free(th); free(res.p); free(title);
     }
+    if (stopped || g_stop) { const char *sm = "- stopped by the user: the remaining runs were skipped\n"; buf_add(&lines, sm, strlen(sm)); }
     buf_add(&lines, "", 1);
     /* resultado: relatorio da ultima fase e uma linha por agente (as linhas vao inteiras; o relatorio e cortado se preciso) */
     const size_t ll = strlen(lines.p);

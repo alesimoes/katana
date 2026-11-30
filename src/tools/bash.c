@@ -713,9 +713,9 @@ static void ctb_background(const char *cmd, int prazo_s, const char *tool, char 
     char *script = ctb_script(cmd, dir, NULL, 0);
     if (!script) { snprintf(out, cap, "error: out of memory"); return; }
     if (prazo_s > 0) {                                       /* prazo: o proprio shell arma um vigia que encerra o grupo */
-        char *s2 = (char *)malloc(strlen(script) + 200);
+        char *s2 = (char *)malloc(strlen(script) + 360);
         if (!s2) { free(script); snprintf(out, cap, "error: out of memory"); return; }
-        sprintf(s2, "( sleep %d; kill -TERM -$$ 2>/dev/null; sleep 3; kill -KILL -$$ 2>/dev/null ) >/dev/null 2>&1 &\n%s", prazo_s, script);
+        sprintf(s2, "( i=0; while [ $i -lt %d ] && kill -0 $$ 2>/dev/null; do sleep 1; i=$((i+1)); done; kill -0 $$ 2>/dev/null || exit 0; kill -TERM -$$ 2>/dev/null; sleep 3; kill -0 $$ 2>/dev/null && kill -KILL -$$ 2>/dev/null ) >/dev/null 2>&1 &\n%s", prazo_s, script);      /* o vigia sai assim que o shell acaba: nao fica dormindo nem sinaliza um grupo de processos reaproveitado */
         free(script); script = s2;
     }
     CtbPty t;

@@ -23,7 +23,7 @@
 #endif
 
 /* ---- execucao de um subagente: caminho real (o mesmo da ferramenta Agent) ou falso (testes) ---- */
-static char g_ct_handback[4000];        /* relatorio entregue por SubagentHandback dentro do subagente */
+static char g_ct_handback[8000];        /* relatorio entregue por SubagentHandback dentro do subagente */
 static int g_ct_handback_set;
 static void ct_subagenthandback(const char *js, const char *end, char *out, size_t cap);
 
@@ -39,7 +39,7 @@ static void ct_sub_real(const char *prompt, char *out, size_t cap) {
         else a[o++] = (char)ch;
     }
     o += (size_t)sprintf(a + o, "\"}");
-    ct_agent(a, a + o, out, cap);
+    tool_delegate(a, a + o, out, cap);      /* direto, nao por ct_agent: quem chama (SendMessage, Workflow) registra o subagente uma vez so e nao quer a marca [agent-N] no texto */
     free(a);
 }
 /* falso: "fake: <60 primeiros caracteres>"; FAIL no prompt da erro; HANDBACK chama SubagentHandback de dentro */
@@ -68,12 +68,19 @@ static int ct_sub_call(const char *prompt, char *ans, size_t cap) {
     char *tmp = (char *)malloc(cap + 1);
     tmp[0] = 0;
     g_ct_sub_run(prompt, tmp, cap);
-    const int ok = strncmp(tmp, "error", 5) != 0;
+    const int ok = strncmp(tmp, "error:", 6) != 0;      /* "error rates in X..." e resposta valida, so "error:" e falha */
     const char *p = tmp;
     if (ok && strncmp(p, "[sub-agent answer", 17) == 0) { const char *nl = strchr(p, '\n'); p = nl ? nl + 1 : p + strlen(p); }
     /* relatorio entregue por SubagentHandback vale como resposta final */
     if (g_ct_handback_set && ok) p = g_ct_handback;
+    const size_t full = strlen(p);
     snprintf(ans, cap, "%s", p);
+    if (full >= cap && cap > 80) {      /* o relatorio nao coube: o corte aparece no texto, nao some */
+        char t[64]; const int tl = snprintf(t, sizeof t, "\n[cut: the report had %zu bytes]", full);
+        size_t pos = cap - 1 - (size_t)tl;
+        while (pos > 0 && ((unsigned char)ans[pos] & 0xC0) == 0x80) pos--;
+        snprintf(ans + pos, cap - pos, "%s", t);
+    }
     free(tmp);
     g_ct_handback_set = 0;
     return ok;
@@ -88,7 +95,7 @@ static int g_ct_ag_n, g_ct_ag_next = 1;
 static int ct_agents_note(const char *task, const char *report) {
     if (g_ct_ag_n == CT_AG_MAX) { free(g_ct_ag[0].task); free(g_ct_ag[0].report); memmove(g_ct_ag, g_ct_ag + 1, sizeof(CtAg) * (CT_AG_MAX - 1)); g_ct_ag_n--; }
     const char *r = report ? report : "";
-    const int ok = strncmp(r, "error", 5) != 0;
+    const int ok = strncmp(r, "error:", 6) != 0;
     if (ok && strncmp(r, "[sub-agent answer", 17) == 0) { const char *nl = strchr(r, '\n'); r = nl ? nl + 1 : r + strlen(r); }
     g_ct_ag[g_ct_ag_n] = (CtAg){ g_ct_ag_next++, strdup(task ? task : ""), strdup(r), ok, 1 };
     return g_ct_ag[g_ct_ag_n++].id;
@@ -346,6 +353,7 @@ static void ct_subagenthandback(const char *js, const char *end, char *out, size
     char *m = ct_str(js, end, "message");
     if (!m || !*m) { free(m); m = ct_str(js, end, "report"); }
     if (!m || !*m) { free(m); snprintf(out, cap, "error: missing message (your full final report)"); return; }
+    if (strlen(m) >= sizeof g_ct_handback) { snprintf(out, cap, "error: the report has %zu bytes and at most %zu fit: shorten it (the facts the main agent needs, not the whole log) and call SubagentHandback again", strlen(m), sizeof g_ct_handback - 1); free(m); return; }
     snprintf(g_ct_handback, sizeof g_ct_handback, "%s", m);
     g_ct_handback_set = 1;
     free(m);

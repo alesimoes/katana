@@ -1,7 +1,7 @@
-# Tool set review (2026-11-23)
+# Tool set review (2026-11-23, sizes refreshed 2026-11-30)
 
 The agent declares 12 tools in the prompt: `Bash, Read, Edit, Write, Find, Symbols, Grep, TodoWrite, AskUserQuestion, WebSearch, WebFetch, ToolSearch`
-(`Symbols` has a short form in `g_ct_short`). Everything else is reachable by name through `ToolSearch`. Nothing in this document was measured:
+(all 12 have a short form in `g_ct_short`). Everything else is reachable by name through `ToolSearch`. Nothing in this document was measured:
 the sizes were counted from the code and from `katana agentsys`; statements marked **(opinion)** are judgments.
 
 Related: `docs/uioe-code-audit.md`, `docs/tools.md`, `docs/curriculum.md`, `docs/code-index-lifecycle.md` (the `Symbols tree` design).
@@ -17,41 +17,47 @@ the tokenizer was not run)**.
 
 | | bytes |
 |---|---|
-| prompt without declaration block (what the specialized model sees; `KATANA_TOOL_DECL=0`) | 5270 |
-| prompt with the block (`KATANA_TOOL_DECL=1`, base models, Gemma 4 path) | 10747 |
-| difference (the block: 12 declarations, the `# Tools` header and the call-format instructions) | 5477 |
-| the 12 declarations alone, short form | 4893 |
+| prompt without declaration block (what the specialized model sees; `KATANA_TOOL_DECL=0`) | 6170 |
+| prompt with the block (`KATANA_TOOL_DECL=1`, base models, Gemma 4 path) | 12632 |
+| difference (the block: 12 declarations, the `# Tools` header and the call-format instructions) | 6462 |
+| the 12 declarations alone, short form | 5861 |
 | "More tools exist ..." paragraph (29 names) | 805 |
 | the Find/Grep/Glob/Symbols/Read rule paragraph | 811 |
 | the whole rules-and-tools part (from "You are katana" to "# Environment") | 4086 |
 
 ### 3.2 Short form (what is declared today; `g_ct_short` in `table.c`)
 
+Counted from the declaration lines of `katana agentsys` with `KATANA_TOOL_DECL=1` (characters, newline included; total 5861).
+
 | tool | chars | | tool | chars |
 |---|---|---|---|---|
-| Edit | 613 | | WebFetch | 303 |
-| Grep | 581 | | ToolSearch | 301 |
-| Bash | 541 | | WebSearch | 302 |
-| AskUserQuestion | 500 | | Write | 289 |
-| Find | 490 |
-| TodoWrite | 354 | | Read | 342 |
+| Edit | 952 | | Find | 490 |
+| Symbols | 731 | | Read | 393 |
+| Grep | 705 | | TodoWrite | 354 |
+| Bash | 541 | | WebFetch | 303 |
+| AskUserQuestion | 500 | | WebSearch | 302 |
+| ToolSearch | 301 | | Write | 289 |
 
 ### 3.3 Long form (what `ToolSearch` returns, and what `ct_decl` uses for anything without a short form)
 
-Largest: Grep 3436, Symbols 2743, Edit 1875, WebFetch 1718, WebSearch 1508, Read 1505, LSP 1424,
-NotebookEdit 1408, Find 1406, CronCreate 1335, Bash 1333, ReportFindings 1278, AskUserQuestion 1288. Smallest: CronList 271, CronDelete 300, EnterPlanMode 363, SubagentHandback 404, TaskStop 433. The others are between 457 and 1095.
+Counted from `katana tool ToolSearch '{"query":"select:Name"}'` for the 40 tools of the table that a main agent can load
+(`SubagentHandback` is not offered outside a sub-agent).
 
-**All 46 in the long form: 45,935 characters, about 11k tokens (opinion).** The same 12 declared ones in the short form are 4893.
+Largest: Grep 3436, Edit 3165, Symbols 3053, Render 2744, Bash 2044, WebFetch 1753, SendInput 1657, Read 1606.
+Smallest: CronList 271, CronDelete 300, EnterPlanMode 363, TaskStop 433, ExitPlanMode 457.
+
+**All 40 in the long form: 46,126 characters, about 11.5k tokens (opinion).** The same 12 declared ones in the short form are 5861.
 `docs/tools.md` already records the same effect ("19k with the full descriptions, 8.8k short form" of the older, whole prompt).
-Per `ToolSearch` fetch the cost is the long form of the tool (194 to 3436 characters), paid once per session per tool, and a
-`select:` of several names in one call costs the sum.
+Per `ToolSearch` fetch the cost is the long form of the tool (271 to 3436 characters), paid once per session per tool, and a
+`select:` of several names in one call costs the sum. The result buffer holds a few long definitions: a `select:` that does not fit
+says which names were left out, and they are fetched again in a separate call.
 
 Two facts the sizes expose:
 
-- `Symbols` is the second most expensive declaration (2743) and **has no short form**, which is part of why it is not in
-  `core[]`. A short form of about 500 characters like Find's would fit it in the central list.
-- The short forms drop all argument descriptions (`Find` short has `query, path, limit, mode` with no text); for the working
+- The short forms drop most argument descriptions (`Find` short has `query, path, limit, mode` with no text); for the working
   model this is irrelevant (it has no declarations), for a base model it is the only description it gets.
+- `Edit` is now the biggest short form (952): it carries the multi-edit text format and the `symbol` forms. `Symbols` got its short
+  form (731), so the old proposal "give `Symbols` a short form of about 500 characters" is done.
 
 ## 6. The proposed central list (12)
 

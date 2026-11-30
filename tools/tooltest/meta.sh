@@ -110,6 +110,12 @@ R=$("$K" tool ToolSearch '{"query":"select:withres__ping"}' 2>/dev/null)
 has "toolsearch: select MCP" "$R" '{"type": "function", "function": {"name": "withres__ping", "description": "Ping the fake server res (MCP server withres)", "parameters": {"type":"object","properties":{"host":{"type":"string"}},"required":["host"]}}}'
 R=$("$K" tool ToolSearch '{"query":"ping","max_results":1}' 2>/dev/null)
 eq "toolsearch: max_results" "$(printf '%s\n' "$R" | wc -l | tr -d ' ')" "1"
+R=$("$K" tool ToolSearch '{"query":"select:Read,Write,Edit,Grep","max_results":2}' 2>/dev/null)
+eq "toolsearch: select carrega todos os nomes (4), max_results nao corta" "$(printf '%s\n' "$R" | grep -c '^{"type": "function"')" "4"
+R=$("$K" tool ToolSearch '{"query":"select:Read,Write,Edit,Grep,Find,Bash,Symbols"}' 2>/dev/null)
+has "toolsearch: select que nao cabe no resultado diz o que ficou de fora" "$R" "more not shown"
+R=$("$K" tool ToolSearch '{"query":"select:SubagentHandback"}' 2>/dev/null)
+hasnt "toolsearch: SubagentHandback fora de um subagente" "$R" '"name": "SubagentHandback"'
 R=$("$K" tool ToolSearch '{"query":"+nores ping"}' 2>/dev/null)
 has "toolsearch: +palavra no nome" "$R" '"name": "nores__ping"'
 hasnt "toolsearch: +palavra exclui os outros" "$R" 'withres__ping'

@@ -7,7 +7,7 @@
 typedef struct { int id; int st; char subject[300]; char desc[1000]; char active[300]; int rec; } CtTask;     /* st: 0 pendente, 1 andando, 2 feita; rec: so anotada (TaskCreate), ninguem comecou */
 static CtTask g_ct_tasks[CT_TASK_MAX];
 static int g_ct_ntasks, g_ct_nextid = 1;
-static char g_ct_rendered[3000];                 /* o que escrevemos em g_todo por ultimo */
+static char g_ct_rendered[13000];                 /* o que escrevemos em g_todo por ultimo */
 static const char *const CT_ST_NAME[3] = { "pending", "in_progress", "completed" };
 
 static void ct_task_render(void) {
@@ -84,7 +84,7 @@ static int ct_todo_lines(const char *txt, CtTask *nt, char *out, size_t cap) {
         while (l && (p[l - 1] == ' ' || p[l - 1] == '\r')) l--;
         {   /* o modelo marca o passo feito escrevendo no fim da linha (" - DONE", "(done)", "- feito"): vale como [x] e sai do texto.
                A sessao de 25/11 reenviou a lista 30 vezes assim e recebeu "the list did not change" em todas */
-            static const char *const sfx[] = {"done", "DONE", "Done", "feito", "FEITO", "Feito", "ok", "OK", "concluido", "completed", "COMPLETED", NULL};
+            static const char *const sfx[] = {"done", "DONE", "Done", "feito", "FEITO", "Feito", "concluido", "completed", "COMPLETED", NULL};      /* "ok" nao entra: "Check login: OK" e o texto do passo, nao o passo feito */
             for (int si = 0; sfx[si]; si++) {
                 const size_t sl = strlen(sfx[si]); size_t k = l;
                 if (k && p[k - 1] == ')') k--;
@@ -144,6 +144,12 @@ static void ct_todowrite(const char *js, const char *end, char *out, size_t cap)
         const int n = txt ? ct_todo_lines(txt, nt, out, cap) : 0;
         if (!txt) snprintf(out, cap, "error: todos is empty");
         free(txt);
+        if (n > 0) {      /* lista reenviada sem marcador nenhum: os passos que ja estavam feitos ou em andamento continuam assim (nao volta o progresso) */
+            int marked = 0;
+            for (int i = 0; i < n; i++) if (nt[i].st) marked = 1;
+            for (int i = 0; i < n && !marked; i++)
+                for (int j = 0; j < g_ct_ntasks; j++) if (g_ct_tasks[j].st && strcmp(g_ct_tasks[j].subject, nt[i].subject) == 0) { nt[i].st = g_ct_tasks[j].st; break; }
+        }
         if (n > 0 && ct_find(js, end, "done", &a, &b)) {      /* todos e done na mesma chamada: done diz quantos passos estao feitos (antes era ignorado) */
             long d = (long)ct_int(js, end, "done", 0); if (d < 0) d = 0; if (d > n) d = n;
             for (int i = 0; i < n; i++) if (i < d) nt[i].st = 2; else if (i == d && nt[i].st == 0) nt[i].st = 1;

@@ -383,7 +383,7 @@ static char *g_hl_last;                /* texto limpo da ultima resposta do mode
 static char g_hl_sid[160];             /* id da sessao (vazio: sem sessao gravada) */
 static Buf g_hl_calls;                 /* "tool_calls" do resultado final (elementos de um array JSON) */
 static LcCall g_cur;                   /* chamada de ferramenta em andamento */
-static char g_hl_plan[3000];
+static char g_hl_plan[13000];
 
 static void hl_emit(const char *line) { if (g_hl_fmt == 2 && g_hl_out) { fputs(line, g_hl_out); fputc('\n', g_hl_out); fflush(g_hl_out); } }
 
@@ -461,7 +461,7 @@ static int g_con_color;                  /* cores e spinner (terminal e sem NO_C
 static int g_con_cols = 80;
 static double g_req_t0;                  /* inicio do pedido atual */
 static long g_req_in, g_req_gen; static double g_req_model_s; static int g_req_rounds, g_req_pos, g_req_ctx;
-static char g_con_plan[3000];
+static char g_con_plan[13000];
 
 static void con_term_cols(void) {
 #ifndef _WIN32

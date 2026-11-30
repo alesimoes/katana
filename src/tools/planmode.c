@@ -27,10 +27,13 @@ static void ct_exitplanmode(const char *js, const char *end, char *out, size_t c
     if (!g_plan_mode) { snprintf(out, cap, "error: plan mode is not on, so there is nothing to exit. Just do the work."); goto done; }
     if (!plan || !plan[0]) { snprintf(out, cap, "error: plan is required: the plan text to show the user (a short numbered list)"); goto done; }
     if (!getenv("KATANA_UI") && K_ISATTY(0)) fprintf(stderr, "\n[katana plan]\n%s\n", plan);       /* no terminal o plano aparece inteiro */
-    static char q[1500], ans[1500];
+    static char q[3400], ans[1500];
     char lab[2][80] = { "Approve", "Keep planning" };
-    snprintf(q, sizeof q, "Plan for approval: %.1100s%s Approve it, or type what to change.", plan, strlen(plan) > 1100 ? " [...]" : "");
-    if (!ct_ask(q, lab, 2, ans, sizeof ans)) { snprintf(out, cap, "%s", ans); goto done; }
+    snprintf(q, sizeof q, "Plan for approval: %.3000s%s Approve it, or type what to change.", plan, strlen(plan) > 3000 ? " [...]" : "");
+    if (!ct_ask(q, lab, 2, ans, sizeof ans)) {      /* sem resposta (execucao sem usuario, ou cancelou): o modo plano continua ligado, e a mensagem diz isso */
+        snprintf(out, cap, "The plan was not approved: nobody answered (a run without a user, or the question was cancelled). Plan mode stays ON, so the engine still refuses changes. Give the user the plan in your final answer and stop; do not call ExitPlanMode again.");
+        goto done;
+    }
     ct_trim(ans);
     static const char *const yes[] = { "approve", "approved", "yes", "y", "ok", "sim", "go", "/go", NULL };
     int approved = 0;

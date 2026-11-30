@@ -39,7 +39,7 @@ typedef struct {
     char goal[400], last_req[240]; int req;
     FlowPos stk[FL_DEPTH]; int depth, task, cycles, webcalls, badfetch;       /* espelho de g_fl */
     char path[400], err[170], errfile[330];
-    char todo[3000]; int plan_mode, worktree;
+    char todo[13000]; int plan_mode, worktree;
     char open_tool[24], open_subj[120]; uint64_t open_sig;                    /* chamada iniciada e sem resultado */
     char ask[240]; int ask_task;                                              /* pergunta pendente ao usuario */
     RzJob job[RZ_NJOB]; RzFile file[RZ_FILE]; int nfile;

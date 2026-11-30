@@ -22,7 +22,7 @@ static const char CT_TOOLSEARCH_DESC[] =
     "or \"No matching tools\".";
 static const char CT_TOOLSEARCH_PROPS[] =
     "\"query\": {\"type\": \"string\", \"description\": \"select:Name1,Name2 to load tools by exact name, or keywords (+word requires it in the name)\"}, "
-    "\"max_results\": {\"type\": \"integer\", \"description\": \"Maximum number of results (default 5)\"}";
+    "\"max_results\": {\"type\": \"integer\", \"description\": \"Maximum number of results of a keyword search (default 5); select: always loads every name given\"}";
 static const char CT_TOOLSEARCH_REQ[] = "\"query\"";
 
 typedef struct { char *name, *desc, *schema; int score; int order; } TsrCand;   /* schema: JSON do objeto "parameters" */
@@ -46,6 +46,9 @@ static int tsr_collect(TsrCand **v) {
     if (TSR_HAVE_TABLE) {
         const char *nm, *ds, *pr, *rq;
         for (int i = 0; ct_tool_info(i, &nm, &ds, &pr, &rq); i++) {
+            /* so o que o agente pode chamar de fato: fora o que --allowed-tools/--disallowed-tools recusa, o que ainda nao esta pronto e o relatorio do
+             * subagente fora de um subagente (a definicao levaria a uma chamada que o despacho recusa) */
+            if (!launch_tool_allowed(nm) || strstr(ds, "(not implemented yet)") || (!strcmp(nm, "SubagentHandback") && !g_in_sub)) continue;
             McpB sc = {0};
             mcp_bputs(&sc, "{\"type\": \"object\", \"properties\": {"); mcp_bputs(&sc, pr);
             mcp_bputs(&sc, "}, \"required\": ["); mcp_bputs(&sc, rq); mcp_bputs(&sc, "]}");
@@ -154,16 +157,22 @@ static void ct_toolsearch(const char *js, const char *end, char *out, size_t cap
         for (int k = 0; k < nrk; k++) pick[np++] = rank[k].order;
         free(rank);
     }
-    size_t o = 0; int shown = 0;
+    size_t o = 0; int shown = 0, cutbuf = 0;
     out[0] = 0;
-    for (int k = 0; k < np && shown < max; k++) {
-        if (!tsr_emit(&v[pick[k]], out, cap, &o)) break;
+    const long long lim = sel ? 50 : max;      /* select:A,B,C carrega exatamente esses: max_results so limita a busca por palavras */
+    for (int k = 0; k < np && shown < lim; k++) {
+        if (!tsr_emit(&v[pick[k]], out, cap, &o)) { cutbuf = 1; break; }
         shown++;
     }
     if (o && out[o - 1] == '\n') out[--o] = 0;
     if (!np) o = (size_t)snprintf(out, cap, "No matching tools");
     else if (!shown) o = (size_t)snprintf(out, cap, "error: the matching definition is too large for the result buffer; ask for fewer tools");
     if (o >= cap) o = cap ? cap - 1 : 0;
+    if (shown && shown < np && (sel || cutbuf)) {      /* o que ficou de fora porque o resultado encheu (max_results pedido pelo modelo nao e corte): diz quais, para pedir de novo */
+        char more[400] = ""; size_t mo = 0;
+        for (int k = shown; k < np && mo + 64 < sizeof more; k++) mo += (size_t)snprintf(more + mo, sizeof more - mo, "%s%.60s", mo ? ", " : "", v[pick[k]].name);
+        if (o + mo + 140 < cap) o += (size_t)snprintf(out + o, cap - o, "\n[%d more not shown: %s. Ask for them with select:Name, in a separate call]", np - shown, more);
+    }
     /* select com um nome que nao e ferramenta (nome de arquivo, de funcao, de linguagem): diz o que o ToolSearch faz e lista os nomes que existem,
        em vez de so "No matching tools" (o modelo repetia a busca com outro nome inventado) */
     if (sel && unk[0] && o + 300 < cap) {
