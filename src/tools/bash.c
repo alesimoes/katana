@@ -377,8 +377,11 @@ static int ctb_is_secret(int m, const char *l) {
     char lo[256];
     ctb_lower(l, lo, sizeof lo);
     if (strstr(lo, "password") || strstr(lo, "passphrase") || strstr(lo, "passwd") || strstr(lo, "senha") || strstr(lo, "one-time") || strstr(lo, "two-factor") || strstr(lo, "verification")) return 1;
-    static const char *const w[] = { "pin", "otp", "2fa", "code", "token", "secret", NULL };
+    if (strstr(lo, "passcode") || strstr(lo, "credential") || strstr(lo, "api key") || strstr(lo, "api-key") || strstr(lo, "apikey") || strstr(lo, "private key") || strstr(lo, "access key") || strstr(lo, "secret key")) return 1;
+    static const char *const w[] = { "pin", "otp", "2fa", "mfa", "token", "secret", NULL };
     for (int i = 0; w[i]; i++) if (ctb_word(lo, w[i])) return 1;
+    /* "code" so e segredo quando e codigo de verificacao ou de seguranca ("country code", "zip code", "source code" nao) */
+    if (ctb_word(lo, "code") && (strstr(lo, "verif") || strstr(lo, "security") || strstr(lo, "auth") || strstr(lo, "sms") || strstr(lo, "confirm") || strstr(lo, "login") || strstr(lo, "enter the code") || strstr(lo, "digit"))) return 1;
     return 0;
 }
 static double ctb_wait_s(void) {
@@ -558,15 +561,9 @@ static int ctb_hints(const char *label, const char *ctx, CtbHint *h) {
         return ctb_path_hints(label, ctx, wants_dir, h, n);
     const int mail = ctb_word(lo, "email") || ctb_word(lo, "e-mail") || strstr(lo, "mail") != NULL;
     if (mail || ctb_word(lo, "user") || ctb_word(lo, "username") || ctb_word(lo, "login") || ctb_word(lo, "account") || strstr(lo, "user name")) {
-        char em[300] = "";
-        int rc = 1;
-        char *g = run_collect("git config user.email 2>/dev/null", 3, 290, &rc);
-        if (g && rc == 0) { size_t l = strcspn(g, "\r\n"); snprintf(em, sizeof em, "%.*s", (int)l, g); }
-        free(g);
+        /* o e-mail do git nao e oferecido: e dado pessoal do dono e iria para o texto do modelo; quem precisa dele pergunta ao usuario */
         const struct passwd *pw = getpwuid(getuid());
-        if (mail) n = ctb_hint_add(h, n, em, "git config user.email");
-        if (pw && pw->pw_name) n = ctb_hint_add(h, n, pw->pw_name, "user name on this computer");
-        n = ctb_hint_add(h, n, em, "git config user.email");
+        if (!mail && pw && pw->pw_name) n = ctb_hint_add(h, n, pw->pw_name, "user name on this computer");
     }
     return n;
 }
@@ -759,6 +756,7 @@ static void ct_bash_run(const char *cmd, long long tmo_ms, char *out, size_t cap
     char label[240];
     const int why = ctb_watch(pid, &t, log, (double)tmo_ms / 1000.0, 1, &seen, &st, label, sizeof label);
     int exited = why == CW_EXIT, timedout = why == CW_TIME, intr = why == CW_INTR;
+    int slotfull = 0;                                        /* parou numa pergunta mas nao ha vaga em segundo plano: nao foi tempo esgotado */
     if (exited) {                                            /* o copiador grava o resto; a interface ve o fim */
         ctb_pty_close(&t, 1.0);
         char buf[8192];
@@ -792,7 +790,7 @@ static void ct_bash_run(const char *cmd, long long tmo_ms, char *out, size_t cap
             free(tl);
             return;
         }
-        if (why == CW_PROMPT) timedout = 1;                  /* tabela cheia: nao ha como esperar a resposta */
+        if (why == CW_PROMPT) { timedout = 1; slotfull = 1; }  /* tabela cheia: nao ha como esperar a resposta */
     }
     if (!exited) {                                           /* sleep, Ctrl+C ou tabela cheia: encerra o grupo */
         kill(-pid, SIGTERM);
@@ -863,7 +861,8 @@ static void ct_bash_run(const char *cmd, long long tmo_ms, char *out, size_t cap
         if (o < cap) o += (size_t)snprintf(out + o, cap - o, "%s", body + s);
     }
     if (o >= cap) o = cap - 1;
-    if (timedout) o += (size_t)snprintf(out + o, cap - o, "\nCommand timed out after %ss and was killed (%s)", secs, ctb_is_sleep(cmd) ? "commands starting with sleep are not moved to the background" : "no free background slot; stop a task with TaskStop");
+    if (slotfull) o += (size_t)snprintf(out + o, cap - o, "\nThe command stopped at a question and was killed: all background slots are busy. Stop a task with TaskStop, then run it again");
+    else if (timedout) o += (size_t)snprintf(out + o, cap - o, "\nCommand timed out after %ss and was killed (%s)", secs, ctb_is_sleep(cmd) ? "commands starting with sleep are not moved to the background" : "all background slots are busy, so it could not be moved there; send a larger timeout or stop a task with TaskStop");
     if (intr && o < cap) o += (size_t)snprintf(out + o, cap - o, "\n[interrupted by the user]");
     if (rc != 0 && o < cap) o += (size_t)snprintf(out + o, cap - o, "\nExit code %d", rc);
     if (o < cap) o += (size_t)snprintf(out + o, cap - o, "%s", note);

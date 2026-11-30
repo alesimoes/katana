@@ -87,11 +87,13 @@ run Bash '{"command":"sleep 4; echo fim"}'; hasnt "sleep 4 nao e pergunta" "[wai
 run Bash '{"command":"printf Carregando:; sleep 5; echo fim"}'; hasnt "Carregando: e sleep nao e pergunta" "[waiting for input"
 run Bash '{"command":"for i in 1 2 3 4 5; do printf Carregando:; sleep 1; done; echo"}'; hasnt "Carregando: repetido nao e pergunta" "[waiting for input"
 
-# dicas de usuario (nome do sistema e git config user.email) e de sim/nao (o padrao entre colchetes primeiro)
+# dicas de usuario (nome do sistema; o e-mail do git nao entra) e de sim/nao (o padrao entre colchetes primeiro)
 printf '[user]\n\temail = ana@example.org\n' > "$HOME/.gitconfig"
 run Bash '{"command":"printf \"Username: \"; read -r u; echo u:$u","timeout":30000}' TaskStop '{"task_id":"1"}'
 has "dica de usuario: nome do sistema" "\"$(id -un)\" (user name on this computer)"
-has "dica de usuario: e-mail do git" '"ana@example.org" (git config user.email)'
+hasnt "dica de usuario: o e-mail do git nao e oferecido" "ana@example.org"
+run Bash '{"command":"printf \"E-mail: \"; read -r m; echo m:$m","timeout":30000}' TaskStop '{"task_id":"1"}'
+hasnt "pergunta de e-mail: sem o e-mail do git" "ana@example.org"
 run Bash '{"command":"printf \"Continue? [y/N] \"; read -r a; echo a:$a","timeout":30000}' TaskStop '{"task_id":"1"}'
 has "dica de sim/nao: padrao primeiro" '"n" (default shown in brackets); "y"'
 run Bash '{"command":"printf \"Password: \"; read -rs p","timeout":30000}'
