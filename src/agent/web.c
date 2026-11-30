@@ -18,6 +18,83 @@ static int url_safe(const char *u, char *out, size_t cap) {
     return 1;
 }
 
+/* ---- enderecos locais e internos: nenhuma ferramenta de internet le o que esta na maquina ou na rede privada ----
+ * Recusa: localhost e nomes internos (.local, .internal, .lan...), host sem ponto, qualquer forma numerica de IPv4 (127.1, 0x7f000001,
+ * 2130706433, octal) em faixa privada, loopback, link-local (inclui 169.254.169.254), 0.0.0.0, CGNAT, multicast, IPv6 equivalente
+ * (e ::ffff:IPv4), e nome que RESOLVE para um desses (nip.io e parecidos). Nome que nao resolve passa (o curl falha sozinho).
+ * KATANA_WEB_ALLOW_LOCAL=1 e o gancho de teste de servidor local. */
+#ifndef _WIN32
+#include <arpa/inet.h>
+#include <netdb.h>
+#include <sys/socket.h>
+#endif
+static int web_allow_local(void) { const char *e = getenv("KATANA_WEB_ALLOW_LOCAL"); return e && *e && atoi(e) != 0; }
+/* host (minusculo, sem usuario, porta nem colchetes) de uma URL http(s); 0 se nao for URL */
+static int web_url_host(const char *url, char *host, size_t cap) {
+    const char *p = strstr(url, "://");
+    if (!p) return 0;
+    p += 3;
+    size_t n = strcspn(p, "/?#"), s = 0;
+    const char *at = (const char *)memchr(p, '@', n);
+    if (at) s = (size_t)(at - p) + 1;
+    size_t e = n;
+    if (p[s] == '[') { const char *rb = (const char *)memchr(p + s, ']', n - s); if (!rb) return 0; s++; e = (size_t)(rb - p); }
+    else { const char *c = (const char *)memchr(p + s, ':', n - s); if (c) e = (size_t)(c - p); }
+    if (e <= s || e - s + 1 > cap) return 0;
+    for (size_t i = s; i < e; i++) host[i - s] = (char)tolower((unsigned char)p[i]);
+    host[e - s] = 0;
+    return 1;
+}
+#ifndef _WIN32
+static int web_v4_private(uint32_t a) {      /* a em ordem de rede convertida: 1o octeto nos 8 bits altos */
+    const unsigned b1 = a >> 24, b2 = (a >> 16) & 255;
+    return b1 == 0 || b1 == 10 || b1 == 127 || b1 >= 224 || (b1 == 169 && b2 == 254) || (b1 == 172 && b2 >= 16 && b2 <= 31) ||
+           (b1 == 192 && b2 == 168) || (b1 == 100 && b2 >= 64 && b2 <= 127) || (b1 == 192 && b2 == 0 && ((a >> 8) & 255) == 0);
+}
+static int web_v6_private(const unsigned char *x) {
+    int zero = 1; for (int i = 0; i < 15; i++) if (x[i]) { zero = 0; break; }
+    if (zero && (x[15] == 0 || x[15] == 1)) return 1;                       /* :: e ::1 */
+    if (x[0] == 0xfe && (x[1] & 0xc0) == 0x80) return 1;                    /* fe80::/10 */
+    if ((x[0] & 0xfe) == 0xfc) return 1;                                    /* fc00::/7 */
+    if (x[0] == 0xff) return 1;                                             /* multicast */
+    int mapped = 1; for (int i = 0; i < 10; i++) if (x[i]) { mapped = 0; break; }
+    if (mapped && x[10] == 0xff && x[11] == 0xff) return web_v4_private(((uint32_t)x[12] << 24) | ((uint32_t)x[13] << 16) | ((uint32_t)x[14] << 8) | x[15]);
+    return 0;
+}
+#endif
+static int web_host_blocked(const char *host0) {
+    if (web_allow_local()) return 0;
+    char host[300]; snprintf(host, sizeof host, "%s", host0[0] == '[' ? host0 + 1 : host0);      /* IPv6 vem entre colchetes */
+    size_t hl = strlen(host);
+    if (hl && host[hl - 1] == ']') host[--hl] = 0;
+    while (hl && host[hl - 1] == '.') host[--hl] = 0;
+    if (!hl) return 1;
+    static const char *const suf[] = {".localhost", ".local", ".internal", ".lan", ".localdomain", ".intranet", ".home.arpa", ".corp", NULL};
+    if (!strcmp(host, "localhost")) return 1;
+    for (int i = 0; suf[i]; i++) { const size_t sl = strlen(suf[i]); if (hl > sl && !strcmp(host + hl - sl, suf[i])) return 1; }
+#ifndef _WIN32
+    struct in6_addr a6; struct in_addr a4;
+    if (strchr(host, ':')) return inet_pton(AF_INET6, host, &a6) != 1 || web_v6_private((const unsigned char *)&a6);
+    if (inet_aton(host, &a4)) return web_v4_private(ntohl(a4.s_addr));      /* aceita 127.1, 0x7f000001, 2130706433 e octal, como o curl */
+    if (!strchr(host, '.')) return 1;
+    struct addrinfo hints, *res = NULL;
+    memset(&hints, 0, sizeof hints); hints.ai_socktype = SOCK_STREAM;
+    if (getaddrinfo(host, NULL, &hints, &res) == 0) {
+        int bad = 0;
+        for (struct addrinfo *r = res; r && !bad; r = r->ai_next) {
+            if (r->ai_family == AF_INET) bad = web_v4_private(ntohl(((struct sockaddr_in *)r->ai_addr)->sin_addr.s_addr));
+            else if (r->ai_family == AF_INET6) bad = web_v6_private((const unsigned char *)&((struct sockaddr_in6 *)r->ai_addr)->sin6_addr);
+        }
+        freeaddrinfo(res);
+        return bad;
+    }
+    return 0;
+#else
+    return !strchr(host, '.');
+#endif
+}
+static int web_url_blocked(const char *url) { char h[300]; return !web_url_host(url, h, sizeof h) || web_host_blocked(h); }
+
 /* percent-encode total (para valores de consulta) */
 static void url_enc(const char *s, char *out, size_t cap) {
     size_t n = 0;
@@ -52,11 +129,12 @@ static int g_curl_tmo;              /* segundos maximos da proxima curl_get (0: 
 static FILE *curl_open(const char *url, int max_time) {
     char safe[4400], cmd[7000];
     if (!url_safe(url, safe, sizeof safe)) return NULL;
+    if (web_url_blocked(safe)) return NULL;      /* local ou interno: nao busca */
     snprintf(cmd, sizeof cmd,
-        CURL_BIN " -sS -L --max-time %d --max-redirs 5 --max-filesize 3000000 --compressed "
+        CURL_BIN " -sS -g -L --max-time %d --max-redirs 5 --max-filesize 3000000 --compressed "
         "--proto " CURL_Q "=http,https" CURL_Q " --proto-redir " CURL_Q "=http,https" CURL_Q " %s"
         "-A " CURL_Q "Mozilla/5.0 (compatible; katana-agent)" CURL_Q " -- " CURL_Q "%s" CURL_Q " 2>" CURL_NUL, max_time,
-        g_curl_want_status ? "-w " CURL_Q "\\nKATANA-HTTP-STATUS:%{http_code}" CURL_Q " " : "", safe);
+        g_curl_want_status ? "-w " CURL_Q "\\nKATANA-HTTP-STATUS:%{http_code}\\nKATANA-URL:%{url_effective}" CURL_Q " " : "", safe);
 #ifdef _WIN32
     return _popen(cmd, "rb");
 #else
@@ -90,8 +168,15 @@ static long curl_get(const char *url, char *buf, size_t cap, int *rc) {
     if (!f) return -2;
     long n = curl_finish(f, buf, cap, rc);
     const size_t ml = strlen(CURL_STATUS_MARK);
-    for (long i = n - (long)ml; i >= 0 && i >= n - (long)ml - 3; i--)
-        if (memcmp(buf + i, CURL_STATUS_MARK, ml) == 0) { g_curl_http = atoi(buf + i + ml); n = i; buf[n] = 0; break; }
+    for (long i = n - (long)ml; i >= 0 && i >= n - (long)ml - 2100; i--)
+        if (memcmp(buf + i, CURL_STATUS_MARK, ml) == 0) {
+            g_curl_http = atoi(buf + i + ml);
+            const char *eff = strstr(buf + i + ml, "\nKATANA-URL:");
+            char ef[2200]; ef[0] = 0; if (eff) snprintf(ef, sizeof ef, "%s", eff + 12);
+            n = i; buf[n] = 0;
+            if (ef[0] && web_url_blocked(ef)) { buf[0] = 0; g_curl_http = 0; return -2; }      /* terminou num endereco local ou interno (redirecionamento): o conteudo nao e lido */
+            break;
+        }
     return n;
 }
 /* nome curto de um codigo HTTP de erro */

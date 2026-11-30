@@ -75,6 +75,8 @@ static int mr_list_one(McpSrv *s, MrOut *b) {
             if (ds && strlen(ds) > 200) ds[200] = 0;
             if (nm) mr_oneline(nm);
             if (ds) mr_oneline(ds);
+            if (mt) mr_oneline(mt);
+            mr_oneline(uri);      /* o que o servidor manda nao forja linhas do resultado */
             mr_puts(b, s->name); mr_puts(b, " | "); mr_puts(b, uri); mr_puts(b, " | "); mr_puts(b, nm ? nm : "");
             mr_puts(b, " | "); mr_puts(b, mt ? mt : ""); mr_puts(b, " | "); mr_puts(b, ds ? ds : ""); mr_puts(b, "\n");
             total++;
