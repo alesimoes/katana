@@ -25,8 +25,9 @@ static void ct_write(const char *js, const char *end, char *out, size_t cap) {
         if (exists) {
             const int sn = ct_seen(abs);
             if (sn == 0 || sn == 1) {
-                snprintf(out, cap, "error: %s already exists and you have %s it. Read the whole file with Read first, then write; or use Edit for a small change.",
-                         abs, sn == 0 ? "not read" : "only read part of");
+                snprintf(out, cap, "error: %s already exists and you have %s it. %s",
+                         abs, sn == 0 ? "not read" : "only read part of",
+                         sn == 0 ? "Read it with Read first, then write; or use Edit for a small change." : "Keep reading from where the last Read stopped until its end, then write; or use Edit for a small change (the text you replace must match once).");
                 break;
             }
             size_t on = 0;

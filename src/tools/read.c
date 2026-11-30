@@ -457,7 +457,10 @@ static void ct_read(const char *js, const char *end, char *out, size_t cap) {
             if (sqnote[0]) { const size_t ol = strlen(out), sl = strlen(sqnote); if (ol + sl + 2 < cap) { out[ol] = '\n'; memcpy(out + ol + 1, sqnote, sl + 1); } }
             if (cnote[0]) { const size_t ol = strlen(out), cl = strlen(cnote); if (ol + cl + 1 < cap) { memmove(out + cl, out, ol + 1); memcpy(out, cnote, cl); } }
             if (mnynote[0]) { const size_t ol = strlen(out), ml = strlen(mnynote); if (ol + ml + 1 < cap) memcpy(out + ol, mnynote, ml + 1); }
-            ct_seen_mark(res, partial); if (!partial) rd_delta_put(res, b, n); }
+            /* faixas seguidas que ja cobrem 1..total contam como arquivo lido inteiro (Edit e Write exigem), mesmo acima do teto por resultado */
+            RdCur *wc = rc_find(res, (long long)st.st_size, (long long)st.st_mtime);
+            const int whole = wc && wc->total > 0 && wc->cov_end >= wc->total;
+            ct_seen_mark(res, partial && !whole); if (!partial) rd_delta_put(res, b, n); }
     } while (0);
     free(b); free(fp); free(pages);
 }

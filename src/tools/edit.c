@@ -201,8 +201,8 @@ static void ct_edit(const char *js, const char *end, char *out, size_t cap) {
             break;
         }
         const int sn = ct_seen(abs);
-        if (sn == 0 || sn == 1) {
-            snprintf(out, cap, "error: you have %s %s. Read the whole file with Read first, then Edit (a large file: Read it with offset=1 and a limit as large as its line count).", sn == 0 ? "not read" : "only read part of", abs);
+        if (sn == 0) {
+            snprintf(out, cap, "error: you have not read %s. Read it with Read first (the part you will change is enough: offset and limit), then Edit.", abs);
             break;
         }
         b = ct_f_slurp(abs, &n, err, sizeof err);
@@ -219,6 +219,10 @@ static void ct_edit(const char *js, const char *end, char *out, size_t cap) {
             int cnt = 0;
             if (ol) for (const char *p = strstr(b, os); p; p = strstr(p + ol, os)) cnt++;
             else cnt = 1;
+            if (sn == 1 && cnt > 1) {      /* arquivo lido so em parte: texto que casa em varios lugares nao se troca sem ver o contexto */
+                snprintf(out, cap, "error: %sold_string matches %d places in %s and you have only read part of it. Read the lines around the text you are changing (Read with offset and limit) and copy old_string from them, with enough surrounding lines to match once.%s", pre, cnt, abs, post);
+                bad = 1; break;
+            }
             if (cnt == 0) { snprintf(out, cap, "error: %sold_string was not found in %s (0 matches). It must match exactly, including spaces, tabs and line breaks, and without the line number prefix from Read. Read the file again if it may have changed.%s", pre, abs, post); bad = 1; break; }
             if (cnt > 1 && !ed[i].all) { snprintf(out, cap, "error: %sold_string matches %d places in %s; it must be unique. Add more surrounding lines to old_string to make it unique, or set replace_all to true to replace all %d.%s", pre, cnt, abs, cnt, post); bad = 1; break; }
             char *nb = (char *)malloc(n + (size_t)cnt * nl + 1);
