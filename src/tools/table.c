@@ -43,13 +43,13 @@ static const CtTool g_ct[] = {
     {"ExitWorktree", ct_exitworktree, 0, CT_EXITWORKTREE_DESC, CT_EXITWORKTREE_PROPS, CT_EXITWORKTREE_REQ},
     {"PowerShell", ct_powershell, 0, CT_POWERSHELL_DESC, CT_POWERSHELL_PROPS, CT_POWERSHELL_REQ},
     {"LSP", ct_lsp, 1, CT_LSP_DESC, CT_LSP_PROPS, CT_LSP_REQ},
-    {"CronCreate", ct_croncreate, 1, CT_CRONCREATE_DESC, CT_CRONCREATE_PROPS, CT_CRONCREATE_REQ},
-    {"CronDelete", ct_crondelete, 1, CT_CRONDELETE_DESC, CT_CRONDELETE_PROPS, CT_CRONDELETE_REQ},
+    {"CronCreate", ct_croncreate, 0, CT_CRONCREATE_DESC, CT_CRONCREATE_PROPS, CT_CRONCREATE_REQ},
+    {"CronDelete", ct_crondelete, 0, CT_CRONDELETE_DESC, CT_CRONDELETE_PROPS, CT_CRONDELETE_REQ},
     {"CronList", ct_cronlist, 1, CT_CRONLIST_DESC, CT_CRONLIST_PROPS, CT_CRONLIST_REQ},
-    {"ScheduleWakeup", ct_schedulewakeup, 1, CT_SCHEDULEWAKEUP_DESC, CT_SCHEDULEWAKEUP_PROPS, CT_SCHEDULEWAKEUP_REQ},
-    {"PushNotification", ct_pushnotification, 1, CT_PUSHNOTIFICATION_DESC, CT_PUSHNOTIFICATION_PROPS, CT_PUSHNOTIFICATION_REQ},
-    {"SendUserFile", ct_senduserfile, 1, CT_SENDUSERFILE_DESC, CT_SENDUSERFILE_PROPS, CT_SENDUSERFILE_REQ},
-    {"EndConversation", ct_endconversation, 1, CT_ENDCONVERSATION_DESC, CT_ENDCONVERSATION_PROPS, CT_ENDCONVERSATION_REQ},
+    {"ScheduleWakeup", ct_schedulewakeup, 0, CT_SCHEDULEWAKEUP_DESC, CT_SCHEDULEWAKEUP_PROPS, CT_SCHEDULEWAKEUP_REQ},
+    {"PushNotification", ct_pushnotification, 0, CT_PUSHNOTIFICATION_DESC, CT_PUSHNOTIFICATION_PROPS, CT_PUSHNOTIFICATION_REQ},
+    {"SendUserFile", ct_senduserfile, 0, CT_SENDUSERFILE_DESC, CT_SENDUSERFILE_PROPS, CT_SENDUSERFILE_REQ},
+    {"EndConversation", ct_endconversation, 0, CT_ENDCONVERSATION_DESC, CT_ENDCONVERSATION_PROPS, CT_ENDCONVERSATION_REQ},
     {"ListMcpResourcesTool", ct_listmcpresourcestool, 1, CT_LISTMCPRESOURCESTOOL_DESC, CT_LISTMCPRESOURCESTOOL_PROPS, CT_LISTMCPRESOURCESTOOL_REQ},
     {"ReadMcpResourceTool", ct_readmcpresourcetool, 1, CT_READMCPRESOURCETOOL_DESC, CT_READMCPRESOURCETOOL_PROPS, CT_READMCPRESOURCETOOL_REQ},
     {"WaitForMcpServers", ct_waitformcpservers, 1, CT_WAITFORMCPSERVERS_DESC, CT_WAITFORMCPSERVERS_PROPS, CT_WAITFORMCPSERVERS_REQ},
@@ -57,7 +57,7 @@ static const CtTool g_ct[] = {
     {"Remember", ct_remember, 0, CT_REMEMBER_DESC, CT_REMEMBER_PROPS, CT_REMEMBER_REQ},
     {"Skill", ct_skill, 1, CT_SKILL_DESC, CT_SKILL_PROPS, CT_SKILL_REQ},
     {"ReportFindings", ct_reportfindings, 1, CT_REPORTFINDINGS_DESC, CT_REPORTFINDINGS_PROPS, CT_REPORTFINDINGS_REQ},
-    {"SendMessage", ct_sendmessage, 1, CT_SENDMESSAGE_DESC, CT_SENDMESSAGE_PROPS, CT_SENDMESSAGE_REQ},
+    {"SendMessage", ct_sendmessage, 0, CT_SENDMESSAGE_DESC, CT_SENDMESSAGE_PROPS, CT_SENDMESSAGE_REQ},
     {"ListAgents", ct_listagents, 1, CT_LISTAGENTS_DESC, CT_LISTAGENTS_PROPS, CT_LISTAGENTS_REQ},
     {"SubagentHandback", ct_subagenthandback, 1, CT_SUBAGENTHANDBACK_DESC, CT_SUBAGENTHANDBACK_PROPS, CT_SUBAGENTHANDBACK_REQ},
     {"Workflow", ct_workflow, 0, CT_WORKFLOW_DESC, CT_WORKFLOW_PROPS, CT_WORKFLOW_REQ},
@@ -242,6 +242,7 @@ static void ct_session_reset(void) {
     ct_seen_reset(); facts_reset(); rd_delta_reset(); cp_reset();
     ct_sched_reset();
 #ifndef _WIN32
+    if (g_wt_active && g_wt_orig[0] && chdir(g_wt_orig) != 0) {}      /* conversa nova: a pasta de trabalho volta para a original, nao fica dentro do worktree */
     g_wt_active = 0;
 #endif
 }

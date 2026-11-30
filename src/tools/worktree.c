@@ -166,6 +166,7 @@ static void ct_exitworktree(const char *js, const char *end, char *out, size_t c
         }
         free(st); free(lg);
     }
+    if (remove && !g_wt_created) { snprintf(out, cap, "error: this worktree already existed (EnterWorktree only switched into it with path), so remove is refused: it is not yours to delete. Use action=\"keep\" to go back to %s", g_wt_orig); goto done; }
     if (remove && !agent_act("remover o worktree do git", g_wt_dir)) { snprintf(out, cap, "error: the user denied this action"); goto done; }
     if (chdir(g_wt_orig) != 0) { snprintf(out, cap, "error: cannot return to %s", g_wt_orig); goto done; }
     snprintf(dirsave, sizeof dirsave, "%s", g_wt_dir); snprintf(brsave, sizeof brsave, "%s", g_wt_branch);

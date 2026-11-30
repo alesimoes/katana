@@ -53,28 +53,31 @@ has "remove apaga o ramo" "$o" "Branch worktree-limpo deleted"
 [ ! -d "$R/.katana/worktrees/limpo" ] && ok "pasta removida" || bad "pasta removida" ""
 if git branch --list worktree-limpo | grep -q .; then bad "ramo removido" ""; else ok "ramo removido"; fi
 
+# remove so vale para o worktree que o proprio EnterWorktree criou (name); o que ja existia (path) nao e dele para apagar.
+# O estado da sessao de worktree vive num processo so: criar, sujar e sair na mesma chamada
+"$K" tool EnterWorktree '{"name":"antigo"}' ExitWorktree '{"action":"keep"}' >/dev/null 2>&1
+o=$("$K" tool EnterWorktree '{"path":"'"$R"'/.katana/worktrees/antigo"}' ExitWorktree '{"action":"remove"}' 2>&1)
+has "remove recusa o worktree que ja existia" "$o" "already existed"
+[ -d "$R/.katana/worktrees/antigo" ] && ok "worktree que ja existia continua" || bad "worktree que ja existia continua" ""
+o=$("$K" tool EnterWorktree '{"path":"'"$R"'/.katana/worktrees/antigo"}' ExitWorktree '{"action":"keep"}' 2>&1)
+has "keep no worktree que ja existia volta para a pasta original" "$o" "left the worktree"
+
 # remove com mudancas nao commitadas
-"$K" tool EnterWorktree '{"name":"sujo"}' >/dev/null 2>&1; echo x > "$R/.katana/worktrees/sujo/novo.txt"
-o=$("$K" tool EnterWorktree '{"path":"'"$R"'/.katana/worktrees/sujo"}' ExitWorktree '{"action":"remove"}' 2>&1)
+o=$("$K" tool EnterWorktree '{"name":"sujo"}' Bash '{"command":"echo x > '"$R"'/.katana/worktrees/sujo/novo.txt"}' ExitWorktree '{"action":"remove"}' 2>&1)
 has "remove recusa mudancas" "$o" "error: the worktree has work that remove would lose"
 has "lista as mudancas" "$o" "novo.txt"
 [ -d "$R/.katana/worktrees/sujo" ] && ok "nada removido apos recusa" || bad "nada removido apos recusa" ""
-o=$("$K" tool EnterWorktree '{"path":"'"$R"'/.katana/worktrees/sujo"}' ExitWorktree '{"action":"remove","discard_changes":true}' 2>&1)
+o=$("$K" tool EnterWorktree '{"name":"sujo2"}' Bash '{"command":"echo x > '"$R"'/.katana/worktrees/sujo2/novo.txt"}' ExitWorktree '{"action":"remove","discard_changes":true}' 2>&1)
 has "discard_changes remove" "$o" "removed the worktree"
-[ ! -d "$R/.katana/worktrees/sujo" ] && ok "pasta sujo removida" || bad "pasta sujo removida" ""
+[ ! -d "$R/.katana/worktrees/sujo2" ] && ok "pasta sujo2 removida" || bad "pasta sujo2 removida" ""
 
 # o que o interpretador gera sozinho (__pycache__, .pyc sem rastreio) nao segura o remove; um arquivo de verdade ao lado segura
-"$K" tool EnterWorktree '{"name":"gerado"}' >/dev/null 2>&1
-mkdir -p "$R/.katana/worktrees/gerado/pkg/__pycache__"; echo x > "$R/.katana/worktrees/gerado/pkg/__pycache__/m.cpython-312.pyc"; echo y > "$R/.katana/worktrees/gerado/solto.pyc"
-mkdir -p "$R/.katana/worktrees/gerado/__pycache__"; echo z > "$R/.katana/worktrees/gerado/__pycache__/t.pyc"
-echo w > "$R/.katana/worktrees/gerado/nota.txt"
-o=$("$K" tool EnterWorktree '{"path":"'"$R"'/.katana/worktrees/gerado"}' ExitWorktree '{"action":"remove"}' 2>&1)
+o=$("$K" tool EnterWorktree '{"name":"gerado"}' Bash '{"command":"G='"$R"'/.katana/worktrees/gerado; mkdir -p $G/pkg/__pycache__ $G/__pycache__; echo x > $G/pkg/__pycache__/m.cpython-312.pyc; echo y > $G/solto.pyc; echo z > $G/__pycache__/t.pyc; echo w > $G/nota.txt"}' ExitWorktree '{"action":"remove"}' 2>&1)
 has "arquivo de verdade ao lado do __pycache__ segura o remove" "$o" "nota.txt"
-hasnt "a recusa nao lista o __pycache__" "$o" "__pycache__"
-rm "$R/.katana/worktrees/gerado/nota.txt"
-o=$("$K" tool EnterWorktree '{"path":"'"$R"'/.katana/worktrees/gerado"}' ExitWorktree '{"action":"remove"}' 2>&1)
-has "__pycache__ e .pyc nao seguram o remove" "$o" "removed the worktree $R/.katana/worktrees/gerado"
-[ ! -d "$R/.katana/worktrees/gerado" ] && ok "pasta gerado removida" || bad "pasta gerado removida" ""
+hasnt "a recusa nao lista o __pycache__" "$(printf '%s\n' "$o" | sed -n '/^error: the worktree has work/,$p')" "__pycache__"
+o=$("$K" tool EnterWorktree '{"name":"gerado2"}' Bash '{"command":"G='"$R"'/.katana/worktrees/gerado2; mkdir -p $G/pkg/__pycache__ $G/__pycache__; echo x > $G/pkg/__pycache__/m.cpython-312.pyc; echo y > $G/solto.pyc; echo z > $G/__pycache__/t.pyc"}' ExitWorktree '{"action":"remove"}' 2>&1)
+has "__pycache__ e .pyc nao seguram o remove" "$o" "removed the worktree $R/.katana/worktrees/gerado2"
+[ ! -d "$R/.katana/worktrees/gerado2" ] && ok "pasta gerado2 removida" || bad "pasta gerado2 removida" ""
 
 # remove com commit fora do ramo original
 "$K" tool EnterWorktree '{"name":"commitado"}' >/dev/null 2>&1
@@ -111,7 +114,7 @@ has "PowerShell codigo de saida" "$o" "[exit code 0]"
 o=$(PATH="$T/fake:$PATH" "$K" tool PowerShell '{"command":"Write-Output '"'"'it'"'"'s'"'"'"}' 2>&1)
 has "PowerShell aspas simples chegam inteiras" "$o" "[exit code 3]"
 o=$(PATH="$T/fake:$PATH" "$K" tool PowerShell '{"command":"sleep","timeout":1000}' 2>&1)
-has "PowerShell timeout em ms" "$o" "[timeout apos 1 s]"
+has "PowerShell timeout em ms" "$o" "[timed out after 1 s]"
 rm "$T/fake/pwsh"
 printf '#!/bin/sh\necho legado\n' > "$T/fake/powershell"; chmod +x "$T/fake/powershell"
 o=$(PATH="$T/fake:$PATH" "$K" tool PowerShell '{"command":"x"}' 2>&1); has "PowerShell usa powershell se nao ha pwsh" "$o" "legado"
