@@ -304,3 +304,56 @@ static int ct_seen(const char *abs) {
     }
     return 0;
 }
+
+/* ---- gravacao de arquivo do agente (Write, Edit, NotebookEdit, edicao por simbolo) ---- */
+static void index_touch(const char *path);                   /* src/coder/indexctl.c */
+/* depois de gravar, o que o Read e o Find entregaram desse arquivo deixa de valer (o tamanho e a data em segundos podem ser os mesmos): uma
+ * nova leitura entrega o texto de novo e o Find nao diz "ja mostrado" para linhas que mudaram */
+static void ct_delivered_forget(const char *abs) {
+    rp_drop_path(abs);
+    for (int i = 0; i < g_rs_n; ) { if (!strcmp(g_rs[i].path, abs)) g_rs[i] = g_rs[--g_rs_n]; else i++; }
+    for (int i = 0; i < g_rc_n; ) { if (!strcmp(g_rc[i].path, abs)) g_rc[i] = g_rc[--g_rc_n]; else i++; }
+}
+static int g_f_noundo;      /* a ultima gravacao nao deixou copia para o /undo: o resultado avisa (ct_noundo_note) */
+static void ct_noundo_note(char *out, size_t cap) {
+    if (!g_f_noundo) return;
+    g_f_noundo = 0;
+    const size_t l = strlen(out);
+    if (l + 140 < cap) snprintf(out + l, cap - l, "\n[note: /undo cannot restore this file: no copy was kept (it is larger than 8 MB or could not be copied)]");
+}
+/* grava o arquivo (cria ou sobrescreve) sem deixar pela metade: escreve num temporario ao lado e troca por rename; so cai na gravacao direta
+ * quando a pasta nao aceita um arquivo novo mas o arquivo aceita. 1 se foi, senao a mensagem em out */
+static int ct_f_save(const char *abs, const char *data, size_t n, char *out, size_t cap) {
+    mkdir_parents(abs);
+    g_f_noundo = !undo_note(abs);
+    struct stat st;
+    const int had = stat(abs, &st) == 0;
+    char tmp[4400];
+    snprintf(tmp, sizeof tmp, "%s.katana-%ld.tmp", abs, (long)getpid());
+    FILE *f = fopen(tmp, "wb");
+    const int atomic = f != NULL;
+    if (!f) f = fopen(abs, "wb");
+    if (!f) {
+        const int perm = errno == EACCES || errno == EPERM || errno == EROFS;
+        snprintf(out, cap, "error: cannot write %s (%s).%s", abs, strerror(errno), perm ? " It needs more permission: use Bash with sudo (for example: sudo tee <path>) if the user wants this." : "");
+        return 0;
+    }
+    const size_t w = fwrite(data, 1, n, f);
+    int bad = w != n || fflush(f) != 0;
+    if (!bad && atomic) fsync(fileno(f));
+    if (fclose(f) != 0) bad = 1;
+    if (!bad && atomic) {
+        if (had) chmod(tmp, st.st_mode & 07777);
+        if (rename(tmp, abs) != 0) bad = 1;
+    }
+    if (bad) {
+        const int e = errno;
+        if (atomic) remove(tmp);      /* o original continua como estava */
+        snprintf(out, cap, "error: write to %s failed (%s)%s", abs, strerror(e), atomic ? "; the file was left as it was" : "");
+        index_touch(abs);
+        return 0;
+    }
+    ct_delivered_forget(abs);
+    index_touch(abs);          /* o indice do coder revalida a arvore na proxima consulta */
+    return 1;
+}

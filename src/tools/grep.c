@@ -291,7 +291,7 @@ static void ct_gline(CtGrep *g, const char *disp, const char *buf, const size_t 
     size_t l = nlen;
     while (l && buf[ls[i] + l - 1] == '\r') l--;
     const int cut = l > 500;
-    if (cut) l = 500;
+    if (cut) { l = 500; while (l > 0 && ((unsigned char)buf[ls[i] + l] & 0xC0) == 0x80) l--; }      /* nao parte um caractere UTF-8 */
     char *t = (char *)malloc(hl + l + 4);
     memcpy(t, head, hl); memcpy(t + hl, buf + ls[i], l);
     size_t tl = hl + l;
@@ -556,13 +556,17 @@ static void ct_grep_format(CtGrep *g, const char *note, char *out, size_t cap) {
     const size_t fixed = n + strlen(head) + strlen(tail) + strlen(lim) + 200;
     size_t budget = cap > fixed ? cap - 1 - fixed : 0;
     int cut = 0;
+    long kept = 0;
     if (g->sb.n > budget) {
         size_t b = budget;
         while (b > 0 && g->sb.p[b - 1] != '\n') b--;
         g->sb.n = b; if (g->sb.p) g->sb.p[b] = 0; cut = 1;
+        kept = 0; for (size_t k = 0; k < b; k++) if (g->sb.p[k] == '\n') kept++;      /* entradas que couberam: o proximo offset parte delas */
+        if (g->more) snprintf(lim, sizeof lim, "(Output limited to %ld entries starting at offset %ld; more results exist. Use offset=%ld to continue, or narrow with path, glob or type.)",
+                              g->limit, g->offset, g->offset + kept);
     }
     n += (size_t)snprintf(out + n, cap - n, "%s%s", head, g->sb.p ? g->sb.p : "");
-    if (cut) n += (size_t)snprintf(out + n, cap - n, "(Output truncated at the size limit. Narrow with path, glob or type, use head_limit and offset to page, or search with a more specific pattern.)\n");
+    if (cut) n += (size_t)snprintf(out + n, cap - n, "(Output truncated at the size limit after %ld entries. Continue with offset=%ld, or narrow with path, glob or type, or search with a more specific pattern.)\n", kept, g->offset + kept);
     if (lim[0]) n += (size_t)snprintf(out + n, cap - n, "%s\n", lim);
     if (tail[0]) n += (size_t)snprintf(out + n, cap - n, "%s\n", tail);
     while (n > 0 && out[n - 1] == '\n') out[--n] = 0;

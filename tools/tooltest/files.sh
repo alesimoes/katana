@@ -478,5 +478,25 @@ cs=json.load(open(sys.argv[1]))["cells"]
 assert len(cs)==1 and cs[0]["source"]==["so uma"]
 PY
 
+# ---------------- lote C: CRLF no Edit, gravacao atomica, o que foi entregue vale ate o proximo Edit ----------------
+printf 'um\r\ndois\r\ntres\r\n' > crlf.txt
+run Read '{"file_path":"crlf.txt"}' Edit '{"file_path":"crlf.txt","old_string":"um\ndois","new_string":"UM\nDOIS\nmeio"}'
+has "Edit: arquivo CRLF casa old_string com barra-n" "has been updated"
+if [ "$(od -An -c crlf.txt | tr -d ' \n')" = '\\r\\nU\\r\\nD\\r\\n' ] || printf 'UM\r\nDOIS\r\nmeio\r\ntres\r\n' | cmp -s - crlf.txt; then ok "Edit: arquivo CRLF fica so com CRLF"; else fail "Edit: arquivo CRLF fica so com CRLF"; fi
+printf 'a\nb\r\nc\n' > mixed.txt
+run Read '{"file_path":"mixed.txt"}' Edit '{"file_path":"mixed.txt","old_string":"b\nc","new_string":"B\nC"}'
+has "Edit: arquivo misto casa o trecho CRLF" "has been updated"
+printf 'x\n' > mode.sh; chmod 750 mode.sh
+run Read '{"file_path":"mode.sh"}' Write '{"file_path":"mode.sh","content":"y\n"}'
+has "Write: sobrescreve" "overwritten"
+[ "$(stat -c %a mode.sh)" = 750 ] && ok "Write: mantem o modo do arquivo" || fail "Write: mantem o modo do arquivo"
+[ -z "$(ls | grep 'katana-.*tmp')" ] && ok "Write: nao sobra arquivo temporario" || fail "Write: nao sobra arquivo temporario"
+printf 'um\ndois\n' > fresh.txt
+run Read '{"file_path":"fresh.txt"}' Edit '{"file_path":"fresh.txt","old_string":"um","new_string":"1"}' Read '{"file_path":"fresh.txt"}'
+has "Edit: Read depois do Edit entrega o texto de novo" "1	"
+printf 'dois\n' > chg.txt
+run Read '{"file_path":"chg.txt"}' Bash '{"command":"sleep 1; printf tres > chg.txt; echo","description":"muda o arquivo no disco"}' Write '{"file_path":"chg.txt","content":"quatro\n"}'
+has "Write: arquivo mudado no disco avisa" "other changes on disk"
+
 HOME=$HOME_SAVE
 if [ "$BAD" -eq 0 ]; then echo "OK $N checks"; exit 0; else echo "FAILED $BAD (de $N checks)"; exit 1; fi

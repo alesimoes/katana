@@ -305,7 +305,7 @@ static void ct_read_pdf(const char *abs, const char *pages, long long offset, lo
 #endif
 
 static const char CT_READ_DESC[] =
-    "Reads a file from the local filesystem. file_path should be an absolute path. By default it returns up to 2000 lines from the start; "
+    "Reads a file from the local filesystem. file_path should be an absolute path. By default it returns the start of the file: up to 2000 lines, but one result holds about 10 KB of text, so a longer file comes back with a PARTIAL notice; "
     "use offset (first line, 1-based) and limit (number of lines) to read a part of a long file. Each line comes back as its line number, a tab, "
     "then the text. A large source file read without offset and limit comes back as a map of its symbols with line numbers plus its first 40 lines: read the part you need with offset and limit, or search with Grep. If the range does not fit in one result, a PARTIAL view notice tells which lines were returned and how to continue. "
     "Also reads PDFs as text (pass pages like \"1-5\", at most 20 pages at a time) and Jupyter notebooks (all cells with their text outputs). "

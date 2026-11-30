@@ -206,7 +206,7 @@ static char *ct_nb_apply(const char *b, size_t n, CtSplice *sp, int ns, size_t *
 static const char CT_NOTEBOOKEDIT_DESC[] =
     "Edits a cell of a Jupyter notebook (.ipynb). notebook_path should be an absolute path. edit_mode is replace (default: puts new_source in the cell; "
     "a code cell also gets its outputs and execution count cleared), insert (adds a new cell after the cell with cell_id, or at the start when cell_id is "
-    "left out; cell_type is required) or delete (removes the cell). Cells are named by their id; notebooks whose cells have no id field use cell-N, where N is "
+    "left out; cell_type is required) or delete (removes the cell; new_source is not needed). new_source is required for replace and insert. Cells are named by their id; notebooks whose cells have no id field use cell-N, where N is "
     "the zero-based position of the cell (Read on the notebook shows the ids). Only the touched cell changes: the rest of the file stays byte for byte as it was.";
 static const char CT_NOTEBOOKEDIT_PROPS[] =
     "\"notebook_path\": {\"type\": \"string\", \"description\": \"The absolute path of the .ipynb file\"}, "
@@ -214,7 +214,7 @@ static const char CT_NOTEBOOKEDIT_PROPS[] =
     "\"new_source\": {\"type\": \"string\", \"description\": \"The new source of the cell\"}, "
     "\"cell_type\": {\"type\": \"string\", \"enum\": [\"code\", \"markdown\"], \"description\": \"The type of the cell. Required for insert; for replace it changes the type\"}, "
     "\"edit_mode\": {\"type\": \"string\", \"enum\": [\"replace\", \"insert\", \"delete\"], \"description\": \"replace (default), insert or delete\"}";
-static const char CT_NOTEBOOKEDIT_REQ[] = "\"notebook_path\", \"new_source\"";
+static const char CT_NOTEBOOKEDIT_REQ[] = "\"notebook_path\"";
 
 static void ct_notebookedit(const char *js, const char *end, char *out, size_t cap) {
     static char abs[4300], err[1400];

@@ -17,7 +17,7 @@ static const char CT_LSP_PROPS[] =
     "\"description\": \"The LSP operation to perform\"}, "
     "\"filePath\": {\"type\": \"string\", \"description\": \"The file to operate on (absolute or relative)\"}, "
     "\"line\": {\"type\": \"integer\", \"description\": \"Line number, 1-based as shown in editors\"}, "
-    "\"character\": {\"type\": \"integer\", \"description\": \"Column, 1-based as shown in editors\"}, "
+    "\"character\": {\"type\": \"integer\", \"description\": \"Column in BYTES of the line, 1-based (an accent or a tab counts as its bytes, not as one column)\"}, "
     "\"query\": {\"type\": \"string\", \"description\": \"Search text for workspaceSymbol\"}";
 static const char CT_LSP_REQ[] = "\"operation\", \"filePath\"";
 

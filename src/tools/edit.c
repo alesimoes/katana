@@ -25,21 +25,6 @@ static const char CT_EDIT_REQ[] = "\"file_path\"";
 
 static void index_touch(const char *path);                   /* src/coder/indexctl.c */
 static void ct_edit_symbol(const char *js, const char *end, char *out, size_t cap);   /* src/coder/symedit.c */
-/* grava o arquivo (cria ou sobrescreve); 1 se foi, senao a mensagem em out */
-static int ct_f_save(const char *abs, const char *data, size_t n, char *out, size_t cap) {
-    mkdir_parents(abs);
-    undo_note(abs);
-    FILE *f = fopen(abs, "wb");
-    if (!f) {
-        const int perm = errno == EACCES || errno == EPERM || errno == EROFS;
-        snprintf(out, cap, "error: cannot write %s (%s).%s", abs, strerror(errno), perm ? " It needs more permission: use Bash with sudo if the user wants this." : "");
-        return 0;
-    }
-    const size_t w = fwrite(data, 1, n, f);
-    if (fclose(f) != 0 || w != n) { snprintf(out, cap, "error: write to %s failed (%s)", abs, strerror(errno)); index_touch(abs); return 0; }
-    index_touch(abs);          /* o indice do coder revalida a arvore na proxima consulta */
-    return 1;
-}
 /* linhas first..last (1-based) de b, numeradas, para mostrar ao redor de uma mudanca */
 static size_t ct_ctx_lines(const char *b, size_t n, long long first, long long last, char *o, size_t cap) {
     size_t w = 0, s = 0;
@@ -60,6 +45,18 @@ static size_t ct_ctx_lines(const char *b, size_t n, long long first, long long l
 
 /* uma troca; del = bloco de texto sem linhas novas: apaga tambem a quebra de linha que sobraria */
 typedef struct { char *os, *ns; int all, del; } CtEd;
+/* texto com cada \n solto virando \r\n (o Read tira o \r das linhas; num arquivo CRLF o modelo escreve com \n). Devolve copia alocada */
+static char *ct_to_crlf(const char *s) {
+    size_t n = strlen(s), extra = 0;
+    for (size_t i = 0; i < n; i++) if (s[i] == '\n' && (i == 0 || s[i - 1] != '\r')) extra++;
+    char *r = (char *)malloc(n + extra + 1);
+    if (!r) return NULL;
+    size_t o = 0;
+    for (size_t i = 0; i < n; i++) { if (s[i] == '\n' && (i == 0 || s[i - 1] != '\r')) r[o++] = '\r'; r[o++] = s[i]; }
+    r[o] = 0;
+    return r;
+}
+static int ct_has_bare_lf(const char *s, size_t n) { for (size_t i = 0; i < n; i++) if (s[i] == '\n' && (i == 0 || s[i - 1] != '\r')) return 1; return 0; }
 #define CT_ED_MAX 64
 static void ct_ed_free(CtEd *e, int n) { for (int i = 0; i < n; i++) { free(e[i].os); free(e[i].ns); } }
 static char *ct_ed_dup(const char *a, const char *b) {
@@ -197,6 +194,7 @@ static void ct_edit(const char *js, const char *end, char *out, size_t cap) {
             if (!ct_f_save(abs, ed[0].ns, nl, out, cap)) break;
             ct_seen_mark(abs, 0);
             snprintf(out, cap, "File created successfully at: %s (%zu bytes, %lld lines)", abs, nl, ct_count_lines(ed[0].ns, nl));
+            ct_noundo_note(out, cap);
             code_check(abs, 0, out, cap);
             break;
         }
@@ -209,13 +207,21 @@ static void ct_edit(const char *js, const char *end, char *out, size_t cap) {
         if (!b) { snprintf(out, cap, "%s", err); break; }
         if (memchr(b, 0, n) || !ct_utf8_ok((const unsigned char *)b, n)) { snprintf(out, cap, "error: %s is not a valid UTF-8 text file; editing would corrupt it. Use Bash for this file.", abs); break; }
         if (!ed[0].os[0] && n) { snprintf(out, cap, "error: old_string is empty but %s already has content. Give the exact text to replace, or use Write to replace the whole file.", abs); break; }
+        const int crlf = strstr(b, "\r\n") != NULL, pure_crlf = crlf && !ct_has_bare_lf(b, n);      /* arquivo CRLF: o texto do modelo (com \n) e convertido para casar */
         int total = 0;
         Buf dt = {0};
         for (int i = 0; i < ne; i++) {                   /* cada troca no texto que a anterior deixou, em memoria: so grava se todas valem */
             if (multi) { snprintf(pre, sizeof pre, "edit %d of %d: ", i + 1, ne); if (i) buf_str(&dt, "\n---\n"); }
             const char *os = ed[i].os, *ns = ed[i].ns;
-            const size_t ol = strlen(os), nl = strlen(ns);
+            size_t ol = strlen(os), nl = strlen(ns);
             buf_str(&dt, os);
+            if (crlf && (pure_crlf || (ol && !strstr(b, os)))) {      /* arquivo so CRLF: sempre; arquivo misto: so se o texto nao casa como veio */
+                char *o2 = ct_to_crlf(os), *n2 = ct_to_crlf(ns);
+                if (o2 && n2 && (strcmp(o2, os) || strcmp(n2, ns)) && (!ol || pure_crlf || strstr(b, o2))) {
+                    free(ed[i].os); free(ed[i].ns); ed[i].os = o2; ed[i].ns = n2; os = o2; ns = n2;
+                    ol = strlen(os); nl = strlen(ns);
+                } else { free(o2); free(n2); }
+            }
             int cnt = 0;
             if (ol) for (const char *p = strstr(b, os); p; p = strstr(p + ol, os)) cnt++;
             else cnt = 1;
@@ -270,6 +276,7 @@ static void ct_edit(const char *js, const char *end, char *out, size_t cap) {
             if (w < cap) w += ct_ctx_lines(b, n, from, to, out + w, cap - w);
         }
         if (w > 0 && w < cap && out[w - 1] == '\n') out[w - 1] = 0;
+        ct_noundo_note(out, cap);
         code_check(abs, 0, out, cap);
     } while (0);
     ct_ed_free(ed, ne);

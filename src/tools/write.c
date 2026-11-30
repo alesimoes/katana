@@ -10,7 +10,6 @@ static const char CT_WRITE_PROPS[] =
     "\"content\": {\"type\": \"string\", \"description\": \"The whole content to write to the file\"}";
 static const char CT_WRITE_REQ[] = "\"file_path\", \"content\"";
 
-static void index_touch(const char *path);                   /* src/coder/indexctl.c */
 static void ct_write(const char *js, const char *end, char *out, size_t cap) {
     static char abs[4300], err[1400];
     char *fp = ct_str(js, end, "file_path"), *content = ct_str(js, end, "content"), *old = NULL;
@@ -22,8 +21,9 @@ static void ct_write(const char *js, const char *end, char *out, size_t cap) {
         const int exists = stat(abs, &st) == 0;
         if (exists && S_ISDIR(st.st_mode)) { snprintf(out, cap, "error: %s is a directory; give the path of a file", abs); break; }
         const size_t len = strlen(content);
+        int sn = 0;
         if (exists) {
-            const int sn = ct_seen(abs);
+            sn = ct_seen(abs);
             if (sn == 0 || sn == 1) {
                 snprintf(out, cap, "error: %s already exists and you have %s it. %s",
                          abs, sn == 0 ? "not read" : "only read part of",
@@ -40,19 +40,11 @@ static void ct_write(const char *js, const char *end, char *out, size_t cap) {
         char what[4400];
         snprintf(what, sizeof what, "%s o arquivo %s (%zu bytes)", exists ? "sobrescrever" : "criar", abs, len);
         if (!agent_act(what, content)) { snprintf(out, cap, "error: the user denied this action"); break; }
-        mkdir_parents(abs);
-        undo_note(abs);
-        FILE *f = fopen(abs, "wb");
-        if (!f) {
-            const int perm = errno == EACCES || errno == EPERM || errno == EROFS;
-            snprintf(out, cap, "error: cannot write %s (%s).%s", abs, strerror(errno), perm ? " It needs more permission: use Bash with sudo (for example: sudo tee <path>) if the user wants this." : "");
-            break;
-        }
-        const size_t w = fwrite(content, 1, len, f);
-        const int cl = fclose(f); index_touch(abs);
-        if (cl != 0 || w != len) { snprintf(out, cap, "error: write to %s failed (%s)", abs, strerror(errno)); break; }
+        if (!ct_f_save(abs, content, len, out, cap)) break;
         ct_seen_mark(abs, 0);
         snprintf(out, cap, "%s %s (%zu bytes, %lld lines)", exists ? "The file has been overwritten:" : "File created successfully at:", abs, len, ct_count_lines(content, len));
+        if (sn == 3) { const size_t l = strlen(out); snprintf(out + l, cap - l, "\n[note: the file had other changes on disk since you last read it; they were overwritten. /undo restores the previous version.]"); }
+        ct_noundo_note(out, cap);
         code_check(abs, 0, out, cap);
     } while (0);
     free(fp); free(content); free(old);
