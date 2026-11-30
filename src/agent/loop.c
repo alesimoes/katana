@@ -554,6 +554,7 @@ static int rr_is_plan(const char *name) {
 static void rr_after(const char *name, uint64_t csig, int failed) {
     rr_total++;
     if (!rr_covered(name)) { if (!loop_plan_readonly(name) && !rr_is_plan(name)) rr_n = 0; return; }      /* atualizar o plano nao muda arquivos: nao apaga o que ja foi lido */
+    if (!strcmp(name, "Agent")) rr_n = 0;      /* o subagente pode ter mexido em arquivos: as leituras anteriores deixam de valer, mas ele proprio entra na tabela */
     if (failed || rr_n >= 128) return;
     rr_sig[rr_n] = csig; rr_step[rr_n] = rr_total; rr_reps[rr_n] = 0; rr_n++;
 }
