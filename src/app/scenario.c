@@ -45,6 +45,8 @@ static int g_x_planok;            /* v7: a conversa mostra de proposito a nota "
 static int g_x_port;             /* servidor local de paginas (0 = nao subiu) */
 static int g_x_realgit;          /* a conversa precisa de um repositorio git de verdade */
 static pid_t g_x_srv;
+static int g_x_loopnotes;      /* x-stuck: x_run anexa as notas do laco do motor para falhas e resultado repetido (x_loop_notes, scenario_term.c) */
+static void x_loop_notes(const char *name, uint64_t csig, const char *args, char *res, size_t cap);
 static void (*g_x_prehook)(const Scn *s);      /* x-rare: liga um servidor MCP de verdade depois dos do cenario e antes do prompt */
 
 static void agent_tool_run(const char *name, const char *js, const char *end, char *out, size_t cap);
@@ -93,6 +95,7 @@ static const char *x_run(const char *name, const char *args, int flags) {
     dup2(so, 1); dup2(se, 2); close(so); close(se); close(dn);
     if (!known) cu_die("ferramenta fora da tabela do motor: %s", name);
     rr_after(name, csig, rp_failed(g_x_res));
+    if (g_x_loopnotes) x_loop_notes(name, csig, args, g_x_res, 60000);
     g_cu_pl++;
     loop_plan_note(g_x_res, 60000, name, g_cu_pl, g_cu_plold);
     if (!g_x_planok && (strstr(g_x_res, "[katana: plan first") || strstr(g_x_res, "[katana: still no plan"))) cu_die("o motor cobraria o plano aqui (%d chamadas sem TodoWrite, %s)", g_cu_pl, g_x.cell);
@@ -267,6 +270,11 @@ static char *x_norm(const char *s) {
     for (const char *p = s; *p; ) {
         if (pl && !strncmp(p, g_cu_sb, pl)) { p += pl; continue; }
         if (!strncmp(p, "/.katana/jobs/bash-", 19)) { buf_str(&b, "/.katana/jobs/bash-1000"); p += 19; while (isdigit((unsigned char)*p)) p++; continue; }
+        if (!strncmp(p, "/.katana/trash/", 15) && isdigit((unsigned char)p[15])) {      /* pasta da lixeira: data, hora e pid do dia viram fixos (o numero depois deles fica) */
+            const char *q = p + 15; int ok = 1; for (int i = 0; i < 8 && ok; i++) ok = isdigit((unsigned char)*q++);
+            if (ok && *q == '-') { q++; for (int i = 0; i < 6 && ok; i++) ok = isdigit((unsigned char)*q++); }
+            if (ok && *q == '-') { q++; while (isdigit((unsigned char)*q)) q++; buf_str(&b, "/.katana/trash/20260105-100000-1000"); p = q; continue; }
+        }
         if (!strncmp(p, "/.katana/context/", 17)) { buf_str(&b, "/.katana/context/1000"); p += 17; while (isdigit((unsigned char)*p) || *p == '-') p++; continue; }
         if (g_x_port && !strncmp(p, port, ol)) { buf_str(&b, "https://docs.example"); p += ol; continue; }
         { int hit = 0; for (int i = 0; i < g_x.nsub && !hit; i++) { const size_t fl = strlen(g_x.sfrom[i]); if (fl && !strncmp(p, g_x.sfrom[i], fl)) { buf_str(&b, g_x.sto[i]); p += fl; hit = 1; } } if (hit) continue; }
@@ -713,9 +721,16 @@ static void x_proj_write(const XProj *p) {
 }
 
 /* ---- a pasta e o estado do motor para uma conversa nova ---- */
+/* terminais do Bash de uma conversa nova: tarefas encerradas e numeracao do zero (o numero da tarefa e o do arquivo de saida entram no texto gravado) */
+static void x_term_reset(void) {
+    for (int i = 0; i < JOB_N; i++) { job_kill(&g_jobs[i]); if (g_jobs[i].id) remove(g_jobs[i].log); memset(&g_jobs[i], 0, sizeof g_jobs[i]); }
+    g_job_seq = 0; g_ctb_seq = 0; g_ctb_ask_seq = 0; g_ctb_cwd[0] = 0;
+    unsetenv("KATANA_UI");
+}
 static void x_begin(const char *fam, Scn *s, XProj *p, int nskills, int nmcp) {
     free(g_x.ask.p);
     g_x_planok = 0;
+    x_term_reset();
     rr_reset();
     memset(&g_x, 0, sizeof g_x); g_x.fam = fam; buf_str(&g_x.ask, ""); g_x.ask.n = 0; g_x.k = -1;
     g_x_pname = p ? p->name : NULL;

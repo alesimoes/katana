@@ -5,6 +5,22 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-11-30): curriculum families for the terminal of `Bash`, `SendInput` and the loop notes (compiled and generated, not trained)
+
+Step 1 of the nightly round for Qwen3.6 only: two new generator families in `src/app/scenario_term.c` (details and tables in
+`docs/curriculum.md`, section "v8"). `x-term`: a script stops at a question and the model answers with `SendInput` when it knows the value
+(request, hint, `[y/N]`), asks the user with `ask_user=true` when it does not, and does nothing when the question is a secret (the engine
+asks the user; the result carries only `[secret entered by the user]`). `x-stuck`: repeated read, same result, three failures around a missing
+program, a usage error, and the write-scope refusal (F5); the repeating call is `train: false`. `x_run` now mirrors the loop's failure notes
+for this family only (`x_loop_notes`), `x_begin` resets the job table (`x_term_reset`), and `x_norm` normalises the trash folder.
+Checked: build; 150 conversations of the two families generated with no drop and replayed identically by `check` (0 problems); holdout of 50
+clean; 400 conversations with all default weights replay clean except 6 lines of other families (4 `x-clean` trash timestamps, fixed
+afterwards in `x_norm` and rechecked on `x-clean`; 1 `x-concept` whose tool declaration list differs, not investigated).
+**Not done:** `\x01STEER` (the place of the note depends on the template, see the docs), the hard refusal of a call that failed twice, the
+nightly run itself (`generate.sh`, `katana specialize`): no training was started, the desktop is using the Qwen. **Nothing was measured.**
+Next, in order: generate the full pool with `tools/curriculum/generate.sh` (`KATANA_VOCAB_MODEL` = the Qwen3.6 file), then
+`katana specialize <Qwen3.6> --hours H --wait-idle` with the desktop closed.
+
 ## Update (2026-11-29): stress-test findings checked against the code, seven fixes, the rest proposed
 
 The 12 findings of `docs/stress-test-qwen-vs-gemma-cpu.md` were each checked in the code and in the saved outputs

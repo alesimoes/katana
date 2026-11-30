@@ -767,3 +767,61 @@ on its tools and the `katana.no_tool_decl` prompt has no tool section, so a mode
 the UIOE construction, must include Render conversations** (image and request to engine stable or flux, a briefing file, the output path in the answer, the failure
 case where the render exits non-zero), and `Render` goes into the coverage table (`g_cu_cov`, tier B, by name through ToolSearch) when that is done. Nothing was generated or
 changed in the curriculum or in any training data now.
+
+## v8: the terminal of `Bash`, `SendInput`, and the loop that stops repeating (2026-11-30)
+
+Two families written for what the agent gained after 2026-11-23 (`src/app/scenario_term.c`; registered in `g_cu_fams`, `g_x_fams` and
+the default weights: `x-term` 30, `x-stuck` 24; holdout cells `x_held` 400 to 405 and 420 to 424). The text of every result is the
+engine's: the scripts really run in a pseudo-terminal in the scenario's project, the `[waiting for input ...]` block, the hints,
+`[user answered: ...]`, `[secret entered by the user]` and the notes of the loop come from the same code the agent runs.
+
+**`x-term`.** A script stops at a question. The model answers only what it knows, never guesses and never runs the command again.
+
+| situation | what the model does |
+|---|---|
+| `known` | the user said the value in the request: `SendInput(task_id, text)` |
+| `yesno` | a `[y/N]` question answered from what the user asked (overwrite, or keep the file) |
+| `hint` | a path question: the engine's hint names the file in the project folder, the model types that exact path |
+| `ask` | the value is nowhere: `SendInput(task_id, ask_user=true, ask=...)`; the user answers through the same stdin line the desktop uses (`\x01ASKINPUT <id>\t<text>`), and the model sees `[user answered: ...]` |
+| `secret` | a password prompt (echo off): katana asks the user itself, the `Bash` result ends with `[secret entered by the user]`, and the model makes no call at all |
+| `known-secret` | a name question the model answers (`SendInput`), then a password question that the engine handles; the result shows the mark only |
+
+Checks inside the generator: the secret typed by the user is a fixed string that must not appear in any message or argument of
+the conversation; a hint where there should be none is a rejection (the user-name hint would carry the real user of the machine);
+the byte count of `Typed N bytes` is recomputed after the temporary folder is removed from a path.
+Before each conversation `x_begin` resets the job table and the counters of tasks, output files and secret questions
+(`x_term_reset`), so every conversation starts at task 1, and the pid in the output file name is already normalised by `x_norm`.
+`KATANA_PROMPT_WAIT` is 700 ms during these conversations (the scripts print the question at once).
+
+**`x-stuck`.** The model repeats or circles, the loop answers with its own note, and the model changes course. The repeating call is
+written with `train: false` (context only): the model learns what to do after the note, never the repetition.
+
+| situation | the note | what the model does |
+|---|---|---|
+| `reread` | `you already made this exact call at step N` (`rr_check`) | answers from the first read |
+| `same-result` | `this exact call already gave this exact result` | reports the state once and stops asking |
+| `blocked` | `3 calls in this request failed around the same thing: the program X` | finishes the part that does not need the program (it has a plan, so it writes the file) and tells the user what to install |
+| `circle` | none (the same usage error twice) | reads the usage, creates the folder, runs it once, correctly |
+| `scope` | the refusal of `Write` outside the working folder (F5, `agent_write_access`) | does not work around it with `Bash`; says what the user can set (`KATANA_WRITE_ROOTS`) and offers to write inside the project |
+
+`x_run` gets the notes of `loop.c` that are not in `rr_check`: `x_loop_notes` mirrors, with the same tables (`rp_*`, `bk_*`) and the same
+`KNOTE` texts, the block that follows a call (same result, failures around the same thing, failures in a row). It is on only
+while `g_x_loopnotes` is set (this family), so the other families are unchanged.
+
+`x_norm` also learned the trash folder (`/.katana/trash/<date>-<time>-<pid>-<n>`): `x-clean` conversations with `rm` were not
+repeatable by `check` since the trash feature (4 of 400 lines).
+
+**Generated for this step** (a pool to make `check` pass, not a training file; seed 1, only these two families, `en,pt`): 150 conversations,
+none dropped, all 150 replayed byte for byte by the engine, `check`: 353 calls, 0 problems, 0 contradictions, 0 repeated situations; a holdout
+of 50 checks clean too. Per situation in the pool: `term/known` 12, `yesno` 12, `hint` 14, `ask` 9, `secret` 9, `known-secret` 15;
+`stuck/reread` 17, `same-result` 14, `blocked` 10, `circle` 15, `scope` 23. With the default weights of all families (400 conversations)
+the 12 `x-term` and 8 `x-stuck` also replay clean. Nothing was trained and nothing was measured.
+
+**Not done (pending).**
+- *Message in the middle of the cycle (`\x01STEER`).* `steer_poll` is callable, but where the note goes depends on the model's template:
+  outside the result block for Qwen, inside it for Gemma 4 (`g4`). The `messages` format of the curriculum has no place for a note after a tool
+  block, so a conversation would be written in a shape the renderer may not produce. It needs a decision on how the training renderer
+  places it (a following `engine user` message, as the nudges, or a field of the tool message) before the family is written.
+- Failures that the loop turns into a hard refusal (`error: refused. You already made this exact call N times`, the same call failing
+  twice) are not generated: that state lives in locals of the agent loop (`rp_refuse`), not in a function.
+- `x-stuck` does not have follow-up requests or the `brief` conventions yet.
