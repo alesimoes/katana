@@ -134,8 +134,8 @@ static int root_open(void) {
             strncmp(*e, "GIT_TERMINAL_PROMPT=", 20) && strncmp(*e, "DEBIAN_FRONTEND=", 16)) envp[ne++] = *e;
     envp[ne++] = (char *)"TERM=dumb"; envp[ne++] = (char *)"PAGER=cat"; envp[ne++] = (char *)"GIT_PAGER=cat";
     envp[ne++] = (char *)"GIT_TERMINAL_PROMPT=0"; envp[ne++] = (char *)"DEBIAN_FRONTEND=noninteractive";
-    if (g_sudo_pw[0] && g_askpass_path[0]) {
-        snprintf(pwenv, sizeof pwenv, "KATANA_PW=%s", g_sudo_pw); snprintf(apenv, sizeof apenv, "SUDO_ASKPASS=%s", g_askpass_path);
+    if (g_sudo_pw[0] && g_askpass_path[0]) {      /* o shell root abre uma vez e nao sabe os comandos: so o caminho do arquivo da senha (0600) vai no ambiente, nunca a senha */
+        snprintf(pwenv, sizeof pwenv, "KATANA_PWFILE=%s", pwfile_path()); snprintf(apenv, sizeof apenv, "SUDO_ASKPASS=%s", g_askpass_path);
         envp[ne++] = pwenv; envp[ne++] = apenv;
     }
     envp[ne] = NULL;

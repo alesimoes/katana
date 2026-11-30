@@ -34,7 +34,17 @@ TRASH2=$(find "$HOME/.katana/trash" -mindepth 1 -maxdepth 1 -type d | grep -v "^
 [ -n "$TRASH2" ] && exists "rm -rf pasta: a subpasta foi com o conteudo" "$TRASH2/d1/sub/b.txt" \
                   || { N=$((N+1)); BAD=$((BAD+1)); echo "FAIL rm -rf pasta: nao criou segunda pasta de lixeira"; }
 
-has  "rm -f alvo inexistente: nada a fazer, sem erro" "nothing to remove" "$(bash_ 'rm -f nope.txt')"
+hasnt "rm -f alvo inexistente: roda o rm de verdade, sem inventar resposta" "nothing to remove" "$(bash_ 'rm -f nope.txt')"
+o=$(bash_ 'rm')
+has  "rm sem operando: o rm de verdade reclama" "missing operand" "$o"
+mkdir -p dircheck && echo x > dircheck/f.txt
+o=$(bash_ 'rm dircheck')
+has  "rm de pasta sem -r: o rm de verdade diz que e pasta" "directory" "$o"
+exists "rm de pasta sem -r: a pasta continua" "$WORK/dircheck/f.txt"
+o=$(bash_ 'rm -rf .')
+has  "rm -rf . : o rm de verdade recusa" "refusing" "$o"
+exists "rm -rf . : a pasta de trabalho continua" "$WORK/dircheck/f.txt"
+rm -rf dircheck
 
 echo x > nope2.txt
 o=$(bash_ 'rm nope2.txt nope3.txt')

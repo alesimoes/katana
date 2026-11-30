@@ -165,6 +165,8 @@ static void cmd_on_sigint(int s) { (void)s; g_cmd_int = 1; }
 /* roda `sh -c cmd` em novo grupo de processos (setsid), stdin /dev/null, stdout+stderr no mesmo cano.
  * tmo = segundos (0 = sem limite). Devolve 0, ou -1 se nao conseguiu iniciar. */
 static char g_sudo_pw[256], g_askpass_path[512];   /* senha do sudo desta sessao (so em memoria) */
+static int sudo_word(const char *cmd);              /* agent/sudo.c */
+static const char *pwfile_path(void);
 static int g_ui_live;   /* 1 so durante o Bash do agente: repassa a saida ao vivo para a interface (marcador TOOLLIVE) */
 static size_t g_live_total;
 static void ui_live(const char *b, size_t n) {
@@ -221,8 +223,8 @@ static int run_cmd_ex(const char *cmd, int tmo, HT *ht, int *rc, int *timedout, 
     for (char **e = environ; e && *e && ne < 4090; e++) if (strncmp(*e, "GIT_TERMINAL_PROMPT=", 20) && strncmp(*e, "PAGER=", 6)) envp[ne++] = *e;
     envp[ne++] = (char *)"GIT_TERMINAL_PROMPT=0"; envp[ne++] = (char *)"PAGER=cat";
     static char pwenv[300], apenv[560];
-    if (g_sudo_pw[0] && g_askpass_path[0] && ne < 4092) {     /* senha do sudo so no ambiente do filho; o sudo -A a le pelo askpass */
-        snprintf(pwenv, sizeof pwenv, "KATANA_PW=%s", g_sudo_pw); snprintf(apenv, sizeof apenv, "SUDO_ASKPASS=%s", g_askpass_path);
+    if (g_sudo_pw[0] && g_askpass_path[0] && ne < 4092 && sudo_word(cmd)) {     /* so o comando que usa sudo; a senha vai por arquivo 0600 (o askpass le), nunca no ambiente */
+        snprintf(pwenv, sizeof pwenv, "KATANA_PWFILE=%s", pwfile_path()); snprintf(apenv, sizeof apenv, "SUDO_ASKPASS=%s", g_askpass_path);
         envp[ne++] = pwenv; envp[ne++] = apenv;
     }
     envp[ne] = NULL;

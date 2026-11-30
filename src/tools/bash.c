@@ -129,7 +129,7 @@ static void ctb_pump(int m, int lf) {
 
 /* inicia o roteiro em nova sessao, com um pseudo-terminal como stdin/stdout/stderr e o copiador gravando a saida em log;
  * devolve o pid ou -1. Sem pseudo-terminal (falhou ao abrir): stdin /dev/null e a saida direto no arquivo (t->mfd = 0). */
-static pid_t ctb_spawn(const char *script, const char *log, CtbPty *t) {
+static pid_t ctb_spawn(const char *script, const char *log, CtbPty *t, int sudo) {
     static char *envp[4096];                                 /* ambiente herdado + variaveis que evitam prompts e cores */
     int ne = 0;
     for (char **e = environ; e && *e && ne < 4080; e++)
@@ -141,8 +141,8 @@ static pid_t ctb_spawn(const char *script, const char *log, CtbPty *t) {
     envp[ne++] = (char *)"GIT_TERMINAL_PROMPT=0"; envp[ne++] = (char *)"PAGER=cat";
     envp[ne++] = (char *)"TERM=dumb"; envp[ne++] = (char *)"NO_COLOR=1";
     static char pwenv[300], apenv[560];
-    if (g_sudo_pw[0] && g_askpass_path[0]) {
-        snprintf(pwenv, sizeof pwenv, "KATANA_PW=%s", g_sudo_pw); snprintf(apenv, sizeof apenv, "SUDO_ASKPASS=%s", g_askpass_path);
+    if (sudo && g_sudo_pw[0] && g_askpass_path[0]) {          /* so o comando que usa sudo; a senha vai por arquivo 0600 (o askpass le), nunca no ambiente */
+        snprintf(pwenv, sizeof pwenv, "KATANA_PWFILE=%s", pwfile_path()); snprintf(apenv, sizeof apenv, "SUDO_ASKPASS=%s", g_askpass_path);
         envp[ne++] = pwenv; envp[ne++] = apenv;
     }
     envp[ne] = NULL;
@@ -719,7 +719,7 @@ static void ctb_background(const char *cmd, int prazo_s, const char *tool, char 
         free(script); script = s2;
     }
     CtbPty t;
-    const pid_t pid = ctb_spawn(script, log, &t);
+    const pid_t pid = ctb_spawn(script, log, &t, 0);      /* segundo plano nunca usa sudo (recusado acima) */
     free(script);
     if (pid < 0) { snprintf(out, cap, "error: cannot start the command (output file %s)", log); return; }
     Job *j = ctb_adopt(pid, log, cmd, time(NULL), &t);
@@ -741,7 +741,7 @@ static void ct_bash_run(const char *cmd, long long tmo_ms, char *out, size_t cap
     if (!script) { snprintf(out, cap, "error: out of memory"); return; }
     cmd_term_hook();
     CtbPty t;
-    const pid_t pid = ctb_spawn(script, log, &t);
+    const pid_t pid = ctb_spawn(script, log, &t, sudo);
     free(script);
     if (pid < 0) { snprintf(out, cap, "error: cannot start the command (output file %s)", log); return; }
     const time_t t0w = time(NULL);
@@ -1072,20 +1072,23 @@ static int ctb_trash_rm(const char *cmd, const char *dir, char *out, size_t cap)
     if (nw <= 0 || strcmp(w[0], "rm") != 0) return 0;
     trash_cleanup();          /* qualquer rm reconhecido aqui aproveita para limpar o que passou dos 7 dias */
     char targets[64][4300]; int nt = 0;
-    int force = 0, seen_dd = 0;
+    int force = 0, seen_dd = 0, rec = 0;
     for (int i = 1; i < nw; i++) {
         const char *a = w[i];
         if (!seen_dd && !strcmp(a, "--")) { seen_dd = 1; continue; }
         if (!seen_dd && a[0] == '-' && a[1]) {
             if (!strcmp(a, "--force")) { force = 1; continue; }
-            if (!strcmp(a, "--recursive") || !strcmp(a, "--verbose")) continue;
+            if (!strcmp(a, "--recursive")) { rec = 1; continue; }
+            if (!strcmp(a, "--verbose")) continue;
             if (a[1] == '-') return 0;                       /* outra flag longa: nao reconhecida, desiste */
             int ok = 1;
-            for (const char *c = a + 1; *c; c++) { if (*c == 'f') force = 1; else if (*c != 'r' && *c != 'R' && *c != 'v') { ok = 0; break; } }
+            for (const char *c = a + 1; *c; c++) { if (*c == 'f') force = 1; else if (*c == 'r' || *c == 'R') rec = 1; else if (*c != 'v') { ok = 0; break; } }
             if (!ok) return 0;                                 /* -i e qualquer outra letra: desiste (deixa o rm de verdade perguntar/recusar) */
             continue;
         }
         if (nt >= 64) return 0;
+        { const size_t al = strlen(a);      /* "." e ".." (e x/. , x/..): o rm de verdade recusa; nao finge que apagou a pasta de trabalho */
+          if (!strcmp(a, ".") || !strcmp(a, "..") || (al >= 2 && !strcmp(a + al - 2, "/.")) || (al >= 3 && !strcmp(a + al - 3, "/.."))) return 0; }
         char abs[4300];
         if (a[0] == '/') snprintf(abs, sizeof abs, "%s", a);
         else snprintf(abs, sizeof abs, "%s/%s", dir, a);
@@ -1093,9 +1096,10 @@ static int ctb_trash_rm(const char *cmd, const char *dir, char *out, size_t cap)
         if (!ctb_allowed(abs)) return 0;                       /* fora da pasta de trabalho/raizes liberadas: desiste, roda como sempre */
         struct stat st;
         if (stat(abs, &st) != 0) { if (force) continue; return 0; }    /* sem -f e nao existe: desiste (o rm de verdade da o erro de sempre) */
+        if (S_ISDIR(st.st_mode) && !rec) return 0;         /* pasta sem -r: o rm de verdade da "Is a directory"; o resultado tem de ser o mesmo */
         snprintf(targets[nt++], sizeof targets[0], "%s", abs);
     }
-    if (!nt) { snprintf(out, cap, "(nothing to remove)"); return 1; }       /* so -f com alvos inexistentes */
+    if (!nt) return 0;      /* sem operando ou so -f com alvos inexistentes: o rm de verdade responde (erro "missing operand" ou nada) */
     char tdir[1300], stamp[64];
     { struct tm tmv; const time_t now = time(NULL); localtime_r(&now, &tmv); strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", &tmv); }
     static int seq;

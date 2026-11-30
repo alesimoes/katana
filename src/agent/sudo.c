@@ -10,7 +10,7 @@ static int pw_detect(const char *o) {
 
 /* Bash: stdin fechado, stderr+stdout, timeout, codigo de saida, inicio+fim da saida, dica de senha */
 /* sudo: se o comando usa sudo e ele pede senha, pergunta ao usuario uma vez (terminal ou, no desktop, marcador NEEDPASS) e
- * guarda so em memoria; os comandos seguintes usam sudo -A com um askpass que le a senha do ambiente do filho.
+ * guarda so em memoria; os comandos seguintes que usam sudo recebem sudo -A com um askpass que le a senha de um arquivo 0600 (KATANA_PWFILE), nunca do ambiente.
  * Devolve 1 se o comando deve rodar com o sudo -A. */
 static int sudo_word(const char *cmd) {
     for (const char *q = cmd; (q = strstr(q, "sudo")); q += 4)
@@ -155,7 +155,7 @@ static int sudo_prepare(const char *cmd, int force) {
             snprintf(g_askpass_path, sizeof g_askpass_path, "%s/.katana/askpass.sh", home);
             FILE *f = fopen(g_askpass_path, "w");
             if (!f) { g_askpass_path[0] = 0; return 0; }
-            fputs("#!/bin/sh\nif [ -n \"$KATANA_PWFILE\" ] && [ -r \"$KATANA_PWFILE\" ]; then cat \"$KATANA_PWFILE\"; else printf '%s\\n' \"$KATANA_PW\"; fi\n", f); fclose(f);
+            fputs("#!/bin/sh\n[ -r \"$KATANA_PWFILE\" ] && cat \"$KATANA_PWFILE\"\n", f); fclose(f);
             chmod(g_askpass_path, 0700);
             snprintf(g_sudo_pw, sizeof g_sudo_pw, "%s", pw);
             memset(pw, 0, sizeof pw);
