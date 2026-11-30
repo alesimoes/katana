@@ -5,6 +5,50 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-11-30, later): tool review before the night, batches A and B applied (compiled; checks of the tools run; nothing trained or measured)
+
+Four read-only reviews (Bash/tasks/terminal; files and search; web/MCP/plan; agents, loop and declarations) listed about 40 findings. Each was
+confirmed in the code before changing it. Applied, with the commits `0ec9196`, `edf6791`, `cb3d424`, `16aefc2` (batch A) and `aa08744`, `ee13094`,
+`1de6293`, `b747b9a` (batch B):
+
+- **Batch A (what the model learns from).** `TodoWrite`: the long declaration now says the same as the short one (write the plan once, one step
+  per line, then only `done=N`). PowerShell timeout and "all background slots busy" have their own correct messages (no `job`, no
+  `background=true` that does not exist). `Read`/`Edit`/`Write`: slices that cover lines 1..total count as a whole read (before, a file above ~10 KB
+  could never be "read whole" and `Edit` answered the same refusal forever); `Edit` on a partly read file accepts text that matches once and
+  refuses text that matches many places, with a message that does not tell the model to repeat the call. Loop (`src/agent/loop.c`): one shared
+  call signature (`rp_call_sig`, also used by the curriculum generator), `Bash`/`PowerShell` signed by `command` only (a rewritten `description`
+  is not another call), repetition counted per signature (the 4th identical call or result ends the request even when other calls were
+  interleaved), 512 calls and 64 failure keys per request (were 128 and 16), failures without a "missing/not found" word count per program and
+  target (limit 12; the external-obstacle key stays at 8; `Edit` "old_string" failures never count as an external obstacle), `Agent` is covered by
+  the repeat control and clears the read table. Short declarations of `Read` (`pages`), `Grep` (`head_limit`, `offset`) and `Symbols` (`depth`;
+  `tree (file: folder)`). The `git config user.email` hint is gone from the `Bash` question hints; the secret list knows `key`, `credential`,
+  `passcode`, `mfa`, and `code` is secret only for verification or security codes.
+- **Batch B (security).** One filter (`web_host_blocked`, `src/agent/web.c`) for `WebFetch`, `WebSearch` and every curl: loopback, private,
+  link-local (169.254.169.254), CGNAT, `0.0.0.0`, numeric forms (`127.1`, `0x7f000001`, `2130706433`), IPv6 and `::ffff:IPv4`, internal suffixes
+  (`.local`, `.internal`, `.lan`...), and names that resolve to them (nip.io). A fetch that ends on such an address after a redirect is dropped
+  (`curl -w %{url_effective}`); `--globoff`. The web footers say the page text is data, not instructions. `ReadMcpResourceTool`,
+  `ListMcpResourcesTool` and `WaitForMcpServers` go through the escape of `[katana: ...]` notes, and the server's `uri`/`mimeType` cannot forge lines. The sudo password
+  is no longer in the environment: the child gets `KATANA_PWFILE` (a 0600 file the askpass reads), and only for a command that uses sudo (never
+  in the background); the persistent root shell gets only the file path. `rm .`, `rm ..`, `rm dir` without `-r` and `rm` without operands now run the real `rm`
+  (before, the trash simulation answered success where the real one refuses). `ExitWorktree remove` is refused on a worktree that existed
+  before (`path`); `/new` returns to the original folder; `CronCreate`, `CronDelete`, `ScheduleWakeup`, `PushNotification`, `SendUserFile`,
+  `EndConversation` and `SendMessage` are no longer "read only" (blocked in plan mode and for read-only sub-agents).
+- **Generator.** `scenario.c` now resets the `Read` intent (last `Find`/`Grep` terms) at the start of each conversation: it leaked from one
+  conversation to the next and turned the `Read` map into the other variant. Tool tests (`tools/tooltest/`): `files`, `loopnotes`, `web`, `schedule`,
+  `find`, `search`, `regex`, `mcpx`, `agents`, `writescope` pass as before; `bash` (2) and `tasks` (1) fail the same checks on the commit before the
+  review; `trash`, `misc`, `sendinput` were updated for the new behaviour (they pass). `meta` depends on the embedding service: with
+  `KATANA_EMBED=0` it passes.
+- **Prompt size** (`katana agentsys`): 12411 -> 12632 bytes with the declarations, 6170 -> 6170 without (what the specialized model sees).
+- **Not done (batch C, after the night).** `Edit` with CRLF files; atomic `Write`; page charset conversion in `WebFetch`; `ToolSearch select:` with more
+  than 5 names; MCP result cut (2700 bytes, UTF-8 boundary, no way to read the rest); `.katana/mcp/<server>.md` in the trust hash; `mcp_dec` of
+  `\u0000`; the `Monitor` watcher that can signal a reused process group; `.cwd` leftovers; `TodoWrite` text mode (progress regression, 3000-byte
+  list, "ok" suffix); `Read` description ("up to 2000 lines" against the real ~10 KB cap); `docs/tools-review.md` numbers (the 12 short
+  declarations are now ~5.7 KB). Kept on purpose: `rm` of an explicit absolute path equal to the working folder still goes to the trash (recoverable
+  for 7 days). Redirects are followed (only the final address is checked): reporting every redirect to the model would break http to https and
+  `www` redirects for the parallel fetches and the feeds; the declaration now says what is true.
+- Because declarations, loop notes and results changed, the curriculum had to be regenerated (`~/.katana/training/cur-2026-11-30-b`); the first
+  one (`cur-2026-11-30`) was deleted.
+
 ## Update (2026-11-30): curriculum families for the terminal of `Bash`, `SendInput` and the loop notes (compiled and generated, not trained)
 
 Step 1 of the nightly round for Qwen3.6 only: two new generator families in `src/app/scenario_term.c` (details and tables in

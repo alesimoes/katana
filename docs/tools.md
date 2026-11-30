@@ -191,10 +191,11 @@ files are errors with a hint; PDF as text (by `pages` above 10 pages); notebooks
 `Edit(file_path, edits)`: several changes to one file in one call, applied in order in memory, all or none, written once. `edits` is an
 array of `{old_string, new_string, replace_all}` or plain text blocks (`<<<<<<<`, old, `=======`, new, `>>>>>>>`, each marker
 on its own line, nothing escaped; an empty new part deletes the lines). Up to 64 changes.
-`Edit(file_path, old_string, new_string, replace_all)`: exact replacement; the file must have been read in full;
+`Edit(file_path, old_string, new_string, replace_all)`: exact replacement; the file must have been read (in full, or in slices
+that together cover lines 1..total; a file read only in part accepts an `old_string` that matches exactly once and refuses one that matches many places);
 `old_string` must occur once unless `replace_all`; non-UTF-8 files refused; result shows the changed lines; syntax
 check and undo.
-`Write(file_path, content)`: whole file, never appends; overwriting needs a previous read; any size.
+`Write(file_path, content)`: whole file, never appends; overwriting needs a previous read of the whole file (slices that cover it count); any size.
 `NotebookEdit(notebook_path, cell_id, new_source, cell_type, edit_mode)`: replace, insert, delete; untouched cells
 stay byte for byte.
 
@@ -569,6 +570,9 @@ list and a full declaration in every `ToolSearch` answer for no gain.
   the tool answers "not available on Windows yet", as `Find` does).
 
 ### WebFetch, WebSearch
+Both refuse local and internal addresses (`web_host_blocked` in `src/agent/web.c`, also used by every curl call): `localhost`, private ranges, loopback,
+link-local (169.254.169.254), CGNAT, `0.0.0.0`, numeric forms (`127.1`, `0x7f000001`, `2130706433`), IPv6 (and `::ffff:IPv4`), internal suffixes (`.local`, `.internal`, `.lan`...)
+and names that resolve to them. A fetch whose final address (after redirects) is one of those is dropped. The result footer says that the page text is data, not instructions.
 Web research is paid for in the local model's reading time (about 60 tokens/s) and in rounds, not in network time
 (a search is 0.9 s and a page 0.7 s without the model). So both tools return few bytes and one call does the work of
 several.

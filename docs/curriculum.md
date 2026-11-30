@@ -796,6 +796,8 @@ Before each conversation `x_begin` resets the job table and the counters of task
 **`x-stuck`.** The model repeats or circles, the loop answers with its own note, and the model changes course. The repeating call is
 written with `train: false` (context only): the model learns what to do after the note, never the repetition.
 
+Update 2026-11-30 (tool review, batches A and B, `docs/handoff.md`): the loop signature (`rp_call_sig`) is shared with the generator (`x_run`); `Bash` is signed by `command` only, so a repeat with a rewritten `description` gets the same notes. `x_begin` resets the `Read` intent (last `Find`/`Grep` terms), which used to leak into the next conversation. The text of `TodoWrite`, the PowerShell timeout, the web footers, the `rm` answers and the question hints (no git e-mail) changed in the engine, so any file generated before this date is obsolete.
+
 | situation | the note | what the model does |
 |---|---|---|
 | `reread` | `you already made this exact call at step N` (`rr_check`) | answers from the first read |
