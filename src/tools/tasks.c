@@ -53,10 +53,11 @@ static void ct_cpy(char *dst, size_t cap, const char *s) { snprintf(dst, cap, "%
 static int ct_task_count(int st) { int n = 0; for (int i = 0; i < g_ct_ntasks; i++) n += g_ct_tasks[i].st == st; return n; }
 
 static const char CT_TODOWRITE_DESC[] =
-    "Create and update the task list for the work in progress. Send the WHOLE list every time (it replaces the previous one). "
-    "Use it for work with 3 or more steps; keep exactly one task in_progress while you work on it, and mark each task completed as soon as it is done.";
+    "Your plan for a job of 3 or more steps. Write it once: todos, one step per line ([x] done, [>] in progress, nothing for pending). "
+    "After that send only done=N (how many steps are finished), in the same turn as the next action; do not resend the list. "
+    "The array of {content, status, activeForm} is also accepted, but the lines are cheaper.";
 static const char CT_TODOWRITE_PROPS[] =
-    "\"todos\": {\"type\": \"array\", \"description\": \"The complete task list\", \"items\": {\"type\": \"object\", \"properties\": {"
+    "\"todos\": {\"type\": \"array\", \"description\": \"The plan, sent once (a string with one step per line is also accepted)\", \"items\": {\"type\": \"object\", \"properties\": {"
     "\"content\": {\"type\": \"string\", \"description\": \"What to do, in the imperative (Run the tests)\"}, "
     "\"status\": {\"type\": \"string\", \"enum\": [\"pending\", \"in_progress\", \"completed\"]}, "
     "\"activeForm\": {\"type\": \"string\", \"description\": \"The same task while it runs (Running the tests)\"}}, "
