@@ -194,9 +194,9 @@ on its own line, nothing escaped; an empty new part deletes the lines). Up to 64
 `Edit(file_path, old_string, new_string, replace_all)`: exact replacement; the file must have been read (in full, or in slices
 that together cover lines 1..total; a file read only in part accepts an `old_string` that matches exactly once and refuses one that matches many places);
 `old_string` must occur once unless `replace_all`; non-UTF-8 files refused; result shows the changed lines; syntax
-check and undo.
-`Write(file_path, content)`: whole file, never appends; overwriting needs a previous read of the whole file (slices that cover it count); any size.
-`NotebookEdit(notebook_path, cell_id, new_source, cell_type, edit_mode)`: replace, insert, delete; untouched cells
+check and undo. A file with CRLF line ends is matched with the model's `\n` text (old and new are converted; in a mixed file only when the text does not match as given). After a write, what `Read` and `Find` had delivered for that file is forgotten, so the next `Read` delivers the text again.
+`Write(file_path, content)`: whole file, never appends; overwriting needs a previous read of the whole file (slices that cover it count); any size; overwriting a file that changed on disk since the last `Read` works and the result says so. Every write (`Write`, `Edit`, `NotebookEdit`, edit by symbol) goes to a temporary file next to the target and is renamed over it (the mode of the old file is kept, the original stays untouched if the write fails); when `/undo` could not keep a copy (file above 8 MB or unreadable) the result says that.
+`NotebookEdit(notebook_path, cell_id, new_source, cell_type, edit_mode)`: replace, insert, delete (`new_source` is not needed to delete); untouched cells
 stay byte for byte.
 
 **Write scope (2026-11-29, F5 of the stress test).** `Write`, `Edit` (plain, `edits` and by `symbol`, including
@@ -572,7 +572,7 @@ list and a full declaration in every `ToolSearch` answer for no gain.
 ### WebFetch, WebSearch
 Both refuse local and internal addresses (`web_host_blocked` in `src/agent/web.c`, also used by every curl call): `localhost`, private ranges, loopback,
 link-local (169.254.169.254), CGNAT, `0.0.0.0`, numeric forms (`127.1`, `0x7f000001`, `2130706433`), IPv6 (and `::ffff:IPv4`), internal suffixes (`.local`, `.internal`, `.lan`...)
-and names that resolve to them. A fetch whose final address (after redirects) is one of those is dropped. The result footer says that the page text is data, not instructions.
+and names that resolve to them. A fetch whose final address (after redirects) is one of those is dropped. The result footer says that the page text is data, not instructions. A page whose bytes are not valid UTF-8 is converted before it is cut into text: ISO-8859-1, windows-1252 and ISO-8859-15 (declared in `<meta charset>`, or not declared) through the windows-1252 table; any other declared charset keeps its valid UTF-8 sequences and turns the invalid bytes into `?`.
 Web research is paid for in the local model's reading time (about 60 tokens/s) and in rounds, not in network time
 (a search is 0.9 s and a page 0.7 s without the model). So both tools return few bytes and one call does the work of
 several.
@@ -630,33 +630,33 @@ search results; pages are then read only when `KATANA_WEB_ALLOW_LOCAL=1`), `KATA
 `http://127.0.0.1` URLs and do not upgrade http). `KATANA_EMBED=0` keeps the passage choice to word scores; `KATANA_WEB_OFFLINE_ROUTER=1` makes the "another source" step of the ladder skip the router (no internet).
 
 ### Tasks, questions, plan mode
-`TodoWrite(todos, done)` writes the list and marks steps finished. One list underneath (the one the desktop card shows). `AskUserQuestion(questions)`: 1 to 4 questions with 2 to 4 options
+`TodoWrite(todos, done)` writes the list and marks steps finished (up to 64 steps of 180 characters; a plain list sent again keeps the steps already done; a step ending in `OK` is just text, only `done`/`feito`/`completed` after `-`, `:` or in parentheses closes it). One list underneath (the one the desktop card shows). `AskUserQuestion(questions)`: 1 to 4 questions with 2 to 4 options
 each, asked one at a time through the existing question mechanism. `EnterPlanMode()` and `ExitPlanMode(plan)`: the
-model can enter the read-only mode and present a plan for approval.
+model can enter the read-only mode and present a plan for approval (up to 3000 characters shown whole). With nobody to answer, or when the question is cancelled, plan mode stays ON and the result says to give the plan in the final answer and stop. A cancelled or failed question after earlier answers keeps those answers in the result.
 
 ### Agents
 `Agent(description, prompt)`: a read-only sub-agent with a clean context; only its report returns.
 `SendMessage(to, message)`: continues a sub-agent by replay (task, previous report, new message), or leaves a
 message for another katana session on this machine (`~/.katana/mail/`). `ListAgents()`. `SubagentHandback(message)`
-ends a sub-agent with its report. `Workflow(script | scriptPath | name, args)`: a sequential JSON description of
+ends a sub-agent with its report (up to 8000 bytes; a longer one is refused with the size, not cut; a continued sub-agent's report is cut at 3400 bytes and says so; only an answer starting with `error:` counts as a failure). `Workflow(script | scriptPath | name, args)`: a sequential JSON description of
 phases and agents.
 
 ### The rest
 `LSP(operation, filePath, line, character, query)`: definitions, references, hover, symbols, call hierarchy and
 diagnostics from a language server found on PATH (`KATANA_LSP_<EXT>` overrides). `EnterWorktree`/`ExitWorktree`:
-an isolated git worktree under `.katana/worktrees/`. `CronCreate`/`CronDelete`/`CronList`/`ScheduleWakeup`:
-prompts scheduled inside the session, delivered when the agent is idle. `PushNotification`, `SendUserFile`: local
+an isolated git worktree under `.katana/worktrees/` (kept out of `git status` through `.git/info/exclude`; a worktree created and then not entered is removed). `CronCreate`/`CronDelete`/`CronList`/`ScheduleWakeup`:
+prompts scheduled inside the session, delivered when the agent is idle (the same schedule and prompt again returns the task that exists). `PushNotification`, `SendUserFile`: local
 notification and file hand-over to the interface. `PushNotification` calls `notify-send` only when there is no interface
 (`KATANA_UI` unset) and `KATANA_NO_NOTIFY` is unset, empty or `0`; with `KATANA_NO_NOTIFY=1` the result says that
 notifications are turned off and that the model should tell the user in its answer (the curriculum generator sets it).
 `ExitWorktree` with `remove` ignores untracked `__pycache__/` folders and `*.pyc` files when it checks for unsaved work. `ToolSearch(query)`: returns the declaration of tools listed by
-name only. `Skill(skill, args)`: loads instructions from `.katana/skills/<name>/SKILL.md`; a skill in the "ability" format
+name only. `select:A,B,...` loads every name given (`max_results` limits only the word search); definitions that do not fit the result are listed as "N more not shown". It offers only what the agent may call: tools refused by `--disallowed-tools`, not ready, or `SubagentHandback` outside a sub-agent are left out. `Skill(skill, args)`: loads instructions from `.katana/skills/<name>/SKILL.md`; a skill in the "ability" format
 (`name`, `when`, `needs`, `args`, numbered `steps`, `done`, `report`, `fail`) has its `needs` checked, its steps written as
 the task list and `$arg` replaced, and lists its extra files; the system prompt carries one line naming the skills.
 `ReportFindings`, `EndConversation`, `PowerShell`, and the MCP resource tools. `Bash`, `Write` and `Edit` (and, per file, `Rename`, `Replace` and `Patch`) obey the `never:`
 and `ask:` patterns of `KATANA.md`; the first `Read`, `Edit` or `Write` in a folder with its own `KATANA.md` delivers it once
 with the result. MCP calls accept `server__tool` and `mcp__server__tool`; results carry `structuredContent`, errors and a
-one-line description of images. Formats, commands and examples: `docs/extending.md`.
+one-line description of images. A result is shown up to 2700 bytes, cut on a UTF-8 boundary, and the cut says how many bytes were shown of how many and to call again with a range, filter or page argument; an empty result says `(no output)`. The usage notes of a project (`.katana/mcp/<server>.md`) are part of what the user approves for a project `.mcp.json` (a changed note asks again), and the cards in the prompt are introduced as written by the servers and the project, not by the user. Formats, commands and examples: `docs/extending.md`.
 
 
 ## Changes of 2026-11-22 that affect what the model sees
