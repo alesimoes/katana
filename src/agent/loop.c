@@ -321,8 +321,25 @@ static int sess_resume(Model *m, const char *path, const char *sys, AHist *hist,
 }
 
 /* ---- insistencia no erro: chamadas deste pedido (assinatura da chamada, do resultado, se falhou) ---- */
-static uint64_t rp_sig[128], rp_res[128]; static char rp_err[128]; static int rp_n, rp_fail, rp_refused, rp_stuck;     /* rp_stuck: chamadas repetidas seguidas (resultado igual ou nota de repeticao) */
+#define RPCALL_MAX 512      /* chamadas lembradas por pedido (pedidos longos passam de 128) */
+static uint64_t rp_sig[RPCALL_MAX], rp_res[RPCALL_MAX]; static char rp_err[RPCALL_MAX]; static int rp_n, rp_fail, rp_refused, rp_stuck;     /* rp_stuck: chamadas repetidas seguidas (resultado igual ou nota de repeticao) */
 static uint64_t rp_hash(const char *s, size_t n, uint64_t h) { for (size_t i = 0; i < n; i++) { h ^= (unsigned char)s[i]; h *= 1099511628211ULL; } return h; }
+/* assinatura da chamada, igual no laco e nos cenarios do curriculo. Bash e PowerShell contam so o comando (a descricao reescrita nao faz outra chamada);
+   WebFetch, so o endereco e o offset */
+static uint64_t rp_call_sig(const char *name, const char *ap, const char *end) {
+    uint64_t csig = rp_hash(ap, (size_t)(end - ap), rp_hash(name, strlen(name), 1469598103934665603ULL));
+    if (!strcmp(name, "WebFetch")) {      /* a mesma pagina com outro prompt ou com render mudado e a mesma busca: so o endereco e o offset contam (a sessao de 25/11 abriu a mesma pagina 7 vezes) */
+        const char *u = NULL; for (const char *q = ap; q + 4 < end; q++) if (!strncmp(q, "http", 4)) { u = q; break; }
+        if (u) { const char *ue = u; while (ue < end && *ue != '"' && *ue != '\'' && *ue != '<' && *ue != ' ' && *ue != '\n' && *ue != '\\') ue++;
+            csig = rp_hash(u, (size_t)(ue - u), rp_hash(name, strlen(name), 1469598103934665603ULL));
+            for (const char *q = ap; q + 6 < end; q++) if (!strncmp(q, "offset", 6)) { const char *d = q + 6; while (d < end && (*d < '0' || *d > '9') && d - q < 12) d++; const char *de = d; while (de < end && *de >= '0' && *de <= '9') de++; csig = rp_hash(d, (size_t)(de - d), csig); break; } }
+    }
+    if (!strcmp(name, "Bash") || !strcmp(name, "PowerShell")) {
+        static char cbuf[16384];
+        if (json_str(ap, end, "command", cbuf, sizeof cbuf)) csig = rp_hash(cbuf, strlen(cbuf), rp_hash(name, strlen(name), 1469598103934665603ULL));
+    }
+    return csig;
+}
 /* o resultado e de uma chamada que falhou? erro da ferramenta, ou comando com codigo de saida diferente de zero */
 static int rp_failed(const char *r) {
     if (!strncmp(r, "error:", 6)) return 1;
@@ -338,7 +355,8 @@ static int rp_failed(const char *r) {
  * do caminho (outras ferramentas). So conta a falha cujo texto fala de algo ausente ou bloqueado. No log real de
  * 2026-11-21 as falhas em volta do mesmo programa vinham intercaladas com chamadas de ajuda que dao certo, entao a
  * sequencia de 4 falhas seguidas nunca disparava; aqui a contagem e por pedido e a nota sai na 3a e na 6a ---- */
-static char bk_key[16][96]; static int bk_cnt[16], bk_n;
+#define BK_MAX 64
+static char bk_key[BK_MAX][96]; static int bk_cnt[BK_MAX], bk_n;
 static int bk_blocked_text(const char *r) {
     static const char *const kw[] = {"not found", "no such file", "could not read", "could not find", "cannot access", "cannot open", "can't open",
         "unsupported", "requires", "required", "login", "log in", "logged out", "not logged", "permission denied", "not installed", "missing",
@@ -382,7 +400,22 @@ static int bk_prog(const char *cmd, char *out, size_t cap) {
 /* a chave da falha (vazia: nao conta) */
 static void bk_key_of(const char *name, const char *ap, const char *end, const char *r, char *key, size_t cap) {
     key[0] = 0;
-    if (!bk_blocked_text(r)) return;
+    if (!bk_blocked_text(r)) {      /* falha sem palavra de ausencia (compilacao, teste, erro do programa): conta a parte, por programa e alvo */
+        char v[2048], pr[80];
+        if ((!strcmp(name, "Bash") || !strcmp(name, "PowerShell")) && json_str(ap, end, "command", v, sizeof v) && bk_prog(v, pr, sizeof pr)) {
+            const char *at = strstr(v, pr); const char *tg = at ? at + strlen(pr) : NULL; char t1[60] = "";
+            while (tg && *tg) {
+                while (*tg == ' ') tg++;
+                const char *te = tg; while (*te && *te != ' ' && *te != '&' && *te != '|' && *te != ';' && *te != '\n') te++;
+                if (te == tg) break;
+                if (*tg != '-') { snprintf(t1, sizeof t1, "%.*s", (int)(te - tg) < 58 ? (int)(te - tg) : 58, tg); break; }
+                tg = te;
+            }
+            snprintf(key, cap, "the failing command %s%s%s", pr, t1[0] ? " " : "", t1);
+        }
+        return;
+    }
+    if (strstr(r, "old_string")) return;      /* Edit: texto nao achado ou ambiguo se corrige lendo o arquivo de novo, nao e obstaculo externo */
     const char *nf = strstr(r, ": command not found");
     if (nf) {       /* "...: prog: command not found" */
         const char *b = nf; while (b > r && b[-1] != ' ' && b[-1] != ':' && b[-1] != '\n') b--;
@@ -402,10 +435,13 @@ static void bk_key_of(const char *name, const char *ap, const char *end, const c
 static int bk_count(const char *key) {
     if (!key[0]) return 0;
     for (int i = 0; i < bk_n; i++) if (!strcmp(bk_key[i], key)) return ++bk_cnt[i];
-    if (bk_n >= 16) return 0;
+    if (bk_n >= BK_MAX) return 0;
     snprintf(bk_key[bk_n], sizeof bk_key[0], "%s", key); bk_cnt[bk_n] = 1;
     return bk_cnt[bk_n++];
 }
+/* quantas falhas em volta da mesma chave encerram o pedido: o obstaculo externo (programa ou pasta ausente) 8; o comando que falha por outro motivo 12
+   (um teste que falha enquanto o modelo corrige o codigo e trabalho normal) */
+static int bk_limit(const char *key) { return !strncmp(key, "the failing command ", 20) ? 12 : 8; }
 /* ferramenta que so le ou pergunta: nao e trabalho que peca plano (uma pergunta respondida com leituras nao e um servico longo) */
 static int loop_plan_readonly(const char *name) {
     static const char *const ro[] = {"Read", "Grep", "Find", "Symbols", "LSP", "ToolSearch", "WebSearch", "WebFetch", "CronList", "ListAgents",
@@ -433,6 +469,7 @@ static void loop_plan_note(char *result, size_t cap, const char *name, int pl_ca
  * ferramenta MCP marcada readOnlyHint de servidor do usuario); Bash, Write e Edit podem repetir de proposito. Uma ferramenta que
  * muda coisas (qualquer uma fora da lista de leitura) zera a tabela: depois dela a mesma leitura pode dar outro resultado, e ai
  * vale a leitura por diferenca (facts.c). ---- */
+static int g_rr_reps;      /* repeticoes da ultima chamada que rr_check barrou (por assinatura, nao so as seguidas) */
 static uint64_t rr_sig[128]; static int rr_step[128], rr_reps[128], rr_n, rr_total;
 /* ---- ao comecar a trabalhar numa pasta (abrir o agente, /cd): o indice do coder dela (Find e Symbols) e criado ou atualizado em segundo plano,
  * num processo a parte (katana coder index <pasta>), para a primeira pergunta nao pagar o custo. Nao na home nem em /. KATANA_AUTOINDEX=0 desliga ---- */
@@ -489,7 +526,7 @@ static int bash_env_hint(const char *r) {
 static void uioe_loop_state(UioeLoopState *o) { o->rr_n = rr_n; o->rr_total = rr_total; o->rp_n = rp_n; o->rp_fail = rp_fail; o->rp_refused = rp_refused; o->rp_stuck = rp_stuck; o->bk_n = bk_n; }      /* uioe/state.c: so leitura */
 static int rr_covered(const char *name) {
     if (!strcmp(name, "Read") || !strcmp(name, "Grep") || !strcmp(name, "Find") || !strcmp(name, "Symbols") ||
-        !strcmp(name, "WebSearch") || !strcmp(name, "WebFetch")) return 1;      /* a mesma busca na web foi repetida 12 vezes numa sessao: agora tambem recebe a nota e o corte */
+        !strcmp(name, "WebSearch") || !strcmp(name, "WebFetch") || !strcmp(name, "Agent")) return 1;      /* a mesma busca na web foi repetida 12 vezes numa sessao: agora tambem recebe a nota e o corte */
     return strstr(name, "__") ? mcpx_plan_ok(name) : 0;
 }
 /* antes de executar: 1 = a chamada e repeticao e out ja tem a nota (nao executar) */
@@ -498,6 +535,7 @@ static int rr_check(const char *name, uint64_t csig, char *out, size_t cap) {
     if (!rr_covered(name)) return 0;
     for (int i = 0; i < rr_n; i++) if (rr_sig[i] == csig) {
         const int reps = ++rr_reps[i];
+        g_rr_reps = reps;
         if (reps < 3)
             KNOTE(REPEAT1, out, cap, rr_step[i]);
         else
@@ -965,13 +1003,7 @@ static int agent(Model *m, int max_tokens, float temp) {
                     ui_tool_mark(name, ap, end);
                 }
                 /* insistencia no erro: a mesma chamada que ja falhou duas vezes neste pedido nao roda de novo */
-                uint64_t csig = rp_hash(ap, (size_t)(end - ap), rp_hash(name, strlen(name), 1469598103934665603ULL));
-                if (!strcmp(name, "WebFetch")) {      /* a mesma pagina com outro prompt ou com render mudado e a mesma busca: so o endereco e o offset contam (a sessao de 25/11 abriu a mesma pagina 7 vezes) */
-                    const char *u = NULL; for (const char *q = ap; q + 4 < end; q++) if (!strncmp(q, "http", 4)) { u = q; break; }
-                    if (u) { const char *ue = u; while (ue < end && *ue != '"' && *ue != '\'' && *ue != '<' && *ue != ' ' && *ue != '\n' && *ue != '\\') ue++;
-                        csig = rp_hash(u, (size_t)(ue - u), rp_hash(name, strlen(name), 1469598103934665603ULL));
-                        for (const char *q = ap; q + 6 < end; q++) if (!strncmp(q, "offset", 6)) { const char *d = q + 6; while (d < end && (*d < '0' || *d > '9') && d - q < 12) d++; const char *de = d; while (de < end && *de >= '0' && *de <= '9') de++; csig = rp_hash(d, (size_t)(de - d), csig); break; } }
-                }
+                uint64_t csig = rp_call_sig(name, ap, end);
                 int rp_same_fail = 0;
                 for (int i = 0; i < rp_n; i++) if (rp_sig[i] == csig && rp_err[i]) rp_same_fail++;
                 const int rp_refuse = !trunc && rp_same_fail >= (!strcmp(name, "TodoWrite") ? 1 : 2);      /* a lista igual so reescrita e o laco mais comum: a 2a chamada ja nao roda */
@@ -992,21 +1024,21 @@ static int agent(Model *m, int max_tokens, float temp) {
                    22/11 que repetiu a busca 12 vezes rodou num binario sem este corte (ele entrou em 23/11 07:55, commit 9eb554a), o que explica
                    por que a nota de rodadas nunca apareceu; nao foi reproduzido com modelo. Com round >= lim - 2 o corte so marca rl_forced (a nota de rodadas ja vai; fecha a prorrogacao do bloco). */
                 if (rp_refuse) { if (++rp_refused >= 2) { if (round < lim - 2) round = lim - 2; rl_forced = 1; } }     /* insistiu de novo: estes resultados ja levam o aviso de encerrar e relatar */
-                else if (rr_hit) { if (++rp_stuck >= 3) { if (round < lim - 2) round = lim - 2; rl_forced = 1; } }     /* o modelo ignora a nota de repeticao: encerra e relata */
+                else if (rr_hit) { if (++rp_stuck >= 3 || g_rr_reps >= 3) { if (round < lim - 2) round = lim - 2; rl_forced = 1; } }     /* o modelo ignora a nota de repeticao: encerra e relata */
                 else if (!trunc) {
                     const int failed = rp_failed(result);
                     const uint64_t rs = rp_hash(result, strlen(result), 1469598103934665603ULL);
                     int same = 0;
                     for (int i = 0; i < rp_n; i++) if (rp_sig[i] == csig && rp_res[i] == rs) same++;
-                    if (same >= 1) { if (++rp_stuck >= 3) { if (round < lim - 2) round = lim - 2; rl_forced = 1; } } else rp_stuck = 0;
+                    if (same >= 1) { if (++rp_stuck >= 3 || same >= 3) { if (round < lim - 2) round = lim - 2; rl_forced = 1; } } else rp_stuck = 0;
                     rr_after(name, csig, failed);
-                    if (rp_n < 128) { rp_sig[rp_n] = csig; rp_res[rp_n] = rs; rp_err[rp_n] = (char)failed; rp_n++; }
+                    if (rp_n < RPCALL_MAX) { rp_sig[rp_n] = csig; rp_res[rp_n] = rs; rp_err[rp_n] = (char)failed; rp_n++; }
                     rp_fail = failed ? rp_fail + 1 : 0;
                     if (!failed && rl_writes(name)) rl_files++;
                     pl_calls++;
                     char bkey[96]; int bk = 0;
                     if (failed) { bk_key_of(name, ap, end, result, bkey, sizeof bkey); bk = bk_count(bkey); }
-                    if (bk >= 8) { if (round < lim - 2) round = lim - 2; rl_forced = 1; }      /* 8 falhas em volta da mesma coisa e as notas da 3a e da 6a nao o fizeram mudar: encerra o pedido e relata (a sessao de 25/11: ~30 variacoes do mesmo comando que falhava, sem uma repeticao identica) */
+                    if (bk && bk >= bk_limit(bkey)) { if (round < lim - 2) round = lim - 2; rl_forced = 1; }      /* 8 falhas em volta da mesma coisa e as notas da 3a e da 6a nao o fizeram mudar: encerra o pedido e relata (a sessao de 25/11: ~30 variacoes do mesmo comando que falhava, sem uma repeticao identica) */
                     const size_t rl = strlen(result);
                     if (same >= 1 && rl + 500 < sizeof result)
                         KNOTE(SAME_RESULT, result + rl, sizeof result - rl, same + 1);

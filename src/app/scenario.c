@@ -84,7 +84,7 @@ static const char *x_run(const char *name, const char *args, int flags) {
     g_x_res[0] = 0;
     /* v7: a chamada passa pelo mesmo controle de repeticao do laco do motor (rr_check / rr_after): uma leitura identica a uma que ja deu certo neste
        pedido nao roda de novo e devolve a nota do motor; uma chamada que muda arquivos zera a tabela */
-    const uint64_t csig = rp_hash(args, strlen(args), rp_hash(name, strlen(name), 1469598103934665603ULL));
+    const uint64_t csig = rp_call_sig(name, args, args + strlen(args));
     if (!(flags & XF_MCP) && rr_check(name, csig, g_x_res, 60000)) return g_x_res;
     fflush(stdout); fflush(stderr);
     const int so = dup(1), se = dup(2), dn = open("/dev/null", O_WRONLY);
@@ -788,6 +788,7 @@ static void x_begin(const char *fam, Scn *s, XProj *p, int nskills, int nmcp) {
     g_trust = 1; g_con_rich = 1;
     g_todo[0] = 0; ct_task_sync(); g_todo_touched = 0;
     ct_session_reset(); g_rd_delta_on = 1; g_plan_mode = 0;
+    intent_set_user("");      /* a intencao do Read (ultimo Find/Grep) nao passa de uma conversa para a outra: o mapa do Read depende dela */
     g_cp_seq = 0; g_cp_dir[0] = 0;
     job_all_kill(); memset(g_jobs, 0, sizeof g_jobs);      /* nada em segundo plano sobra da conversa anterior (nem o registro: os ids recomecam) */
     g_ctb_seq = 0; g_job_seq = 0;      /* numeracao das tarefas em segundo plano: recomeca a cada conversa */

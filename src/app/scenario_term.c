@@ -127,7 +127,7 @@ static void x_loop_notes(const char *name, uint64_t csig, const char *args, char
     const uint64_t rs = rp_hash(res, strlen(res), 1469598103934665603ULL);
     int same = 0;
     for (int i = 0; i < rp_n; i++) if (rp_sig[i] == csig && rp_res[i] == rs) same++;
-    if (rp_n < 128) { rp_sig[rp_n] = csig; rp_res[rp_n] = rs; rp_err[rp_n] = (char)failed; rp_n++; }
+    if (rp_n < RPCALL_MAX) { rp_sig[rp_n] = csig; rp_res[rp_n] = rs; rp_err[rp_n] = (char)failed; rp_n++; }
     rp_fail = failed ? rp_fail + 1 : 0;
     char bkey[96]; int bk = 0;
     if (failed) { bk_key_of(name, args, args + strlen(args), res, bkey, sizeof bkey); bk = bk_count(bkey); }
