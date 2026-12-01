@@ -629,6 +629,7 @@ static void pipe_web(UioeOrch *o) {
     const int wi = po_step_find(o->rt, "web");
     if (got || wi < 0 || o->rt->step[wi].status) {
         if (!got && !ntyped) rc_limit(o->rc, "the web was not searched before the model: KATANA_UIOE_WEB is not 1 (policy 3.8.6), so no search terms left the machine");
+        if (!got && o->k->fresh_web) rc_limit(o->rc, "live: this needs a current source and none was consulted: do not invent a current answer; say it could not be checked");
         return;
     }
     memset(&q, 0, sizeof q); snprintf(q.arg, sizeof q.arg, "%.419s", o->terms); q.limit = 4; q.tier = 3; o->st = "P3";
@@ -644,12 +645,14 @@ static void pipe_web(UioeOrch *o) {
         if (s2 == UR_EMPTY) rc_limit(o->rc, "web.fetch: %.200s", r.notfound[0] ? r.notfound : "the page returned nothing");
         ur_free(&r);
     } else if (!best[0] && po_usable(st)) rc_limit(o->rc, "web.search returned no result with an address to read");
+    if (o->k->fresh_web && !best[0]) rc_limit(o->rc, "live: no current source was read: do not invent a current answer; say it could not be checked");
 }
 static void pipe_place(UioeOrch *o) {
     o->st = "P3"; UioeCall q = {0}; snprintf(q.arg, sizeof q.arg, "%s", o->a->nplaces ? o->a->places[0] : o->a->root); q.tier = 1; UioeResult r; int map[256];
     po_run(o, "place", "place.resolve", &q, &r, map, 1); ur_free(&r);
 }
 static void po_pipeline(UioeOrch *o) {
+    if (o->rt->fresh_note[0]) rc_limit(o->rc, "%s", o->rt->fresh_note);      /* atualidade: so aparece se um bloco sair */
     if (o->k->retrieve == 2) { pipe_place(o); return; }
     switch (o->k->kind) {
     case UI_LOCATE: pipe_locate(o); break;

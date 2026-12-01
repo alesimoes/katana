@@ -39,6 +39,8 @@ static void uioe_render_text(UioeBuf *b, const UioeAsk *a, const UioeClass *k, c
     for (int i = 1; i < k->ndomain; i++) uioe_bprintf(b, "+%s", g_uioe_domname[k->domain[i]]);
     uioe_bprintf(b, " (rule D%d: %s)   kind %s (R%d%s: %s)   complexity %s\n", k->rule_domain, k->why_domain, g_uioe_kindname[k->kind], k->rule_kind, k->sure ? ", sure" : ", not sure", k->why_kind, g_uioe_cxname[k->complexity]);
     uioe_bprintf(b, "          retrieve %d (C%d: %s)   change %d   risk: %s\n", k->retrieve, k->rule_retrieve, k->why_retrieve, k->change, risk);
+    if (k->fresh.has) uioe_bprintf(b, "fresh     %s (conf %d) %s\n", g_uioe_freshname[k->fresh.cls % 3], k->fresh.conf, k->fresh.why);
+    if (rt->fresh_note[0]) uioe_bprintf(b, "          fresh note: %s\n", rt->fresh_note);
     if (!rt->nstep) uioe_bprintf(b, "route     no pipeline (%s)\n", k->retrieve == 0 ? "nothing to retrieve" : "retrieve = 2: no steps");
     else uioe_bprintf(b, "route     pipeline %s   deadline %d ms   ceiling %d tokens   confidence before retrieval %d\n", rt->pipeline, rt->deadline_ms, rt->token_ceiling, rt->confidence);
     if (!rt->nstep) uioe_bprintf(b, "          confidence n/a\n");
@@ -72,6 +74,7 @@ static void uioe_render_json(UioeBuf *b, const UioeAsk *a, const UioeClass *k, c
     for (int i = 0; i < k->ndomain; i++) uioe_bprintf(b, "%s\"%s\"", i ? "," : "", g_uioe_domname[k->domain[i]]);
     uioe_bprintf(b, "],\"kind\":\"%s\",\"rule\":\"R%d\",\"sure\":%s,\"complexity\":\"%s\",\"retrieve\":%d,\"retrieve_rule\":\"C%d\",\"change\":%s,\"risk\":\"%s\"}",
                  g_uioe_kindname[k->kind], k->rule_kind, k->sure ? "true" : "false", g_uioe_cxname[k->complexity], k->retrieve, k->rule_retrieve, k->change ? "true" : "false", risk);
+    if (k->fresh.has) { uioe_bprintf(b, ",\"fresh\":{\"class\":\"%s\",\"confidence\":%d,\"why\":", g_uioe_freshname[k->fresh.cls % 3], k->fresh.conf); ui_json_str(b, k->fresh.why); uioe_bprintf(b, ",\"note\":"); ui_json_str(b, rt->fresh_note); uioe_bprintf(b, "}"); }
     uioe_bprintf(b, ",\"route\":{\"pipeline\":\"%s\",\"deadline_ms\":%d,\"token_ceiling\":%d,\"confidence\":%d,\"gate_rule\":%d,\"decision\":\"%s\",\"steps\":[",
                  rt->pipeline, rt->deadline_ms, rt->token_ceiling, rt->confidence, rt->rule, g_ui_decname[rt->decision]);
     for (int i = 0; i < rt->nstep; i++) {
@@ -191,7 +194,7 @@ static int uioe_cmd_session(int argc, char **argv) {
 }
 /* ---- explain: o registro do traco, repetido na arvore de agora, com o que mudou ---- */
 static int ex_cmp_line(const char *l) {         /* linhas comparaveis: as decisoes, sem os tempos (depois de " | ") */
-    static const char *const pre[] = {"ask ", "route ", "step ", "signal ", "gate ", "scope ", "degrade ", "state ", "call ", "path ", "link ", "item ", "limit ", "hyp ", NULL};
+    static const char *const pre[] = {"ask ", "fresh ", "route ", "step ", "signal ", "gate ", "scope ", "degrade ", "state ", "call ", "path ", "link ", "item ", "limit ", "hyp ", NULL};
     for (int i = 0; pre[i]; i++) if (!strncmp(l, pre[i], strlen(pre[i]))) return 1;
     return 0;
 }
@@ -270,6 +273,8 @@ static int uioe_main(int argc, char **argv) {
                "  session [--cwd DIR] [--json]                         one request per stdin line, in the same session (breakers, request state)\n"
                "  connectors [--cwd DIR]                               the registry: what each source answers and whether it is available here\n"
                "  state                                                the per-request state (inside the agent: /uioe)\n"
+               "  fresh-train [args]                                   train the freshness classifier (linear n-gram weights) from the labelled set\n"
+               "KATANA_UIOE_FRESH=off (debug only): no freshness axis (stable / slow / live), the behaviour as before it existed\n"
                "KATANA_UIOE=off|pack|full (default pack: the agent calls the door before the model; off is the escape)   trace: KATANA_UIOE_LOG (default ~/.katana/uioe.log, 0 = off)\n"
                "KATANA_UIOE_MS (request deadline, 400)   KATANA_UIOE_GATE (G4 threshold, 70)   KATANA_UIOE_DET=1 (no time cuts)   KATANA_UIOE_FAULT=connector=timeout|error|partial,... (test hook)\n");
         return argc < 1 ? 2 : 0;
@@ -280,6 +285,7 @@ static int uioe_main(int argc, char **argv) {
     if (!strcmp(argv[0], "session")) return uioe_cmd_session(argc - 1, argv + 1);
     if (!strcmp(argv[0], "connectors")) return uioe_cmd_connectors(argc - 1, argv + 1);
     if (!strcmp(argv[0], "state")) return uioe_cmd_state();
-    fprintf(stderr, "uioe: unknown subcommand \"%s\" (ask, plan, explain, session, connectors, state)\n", argv[0]);
+    if (!strcmp(argv[0], "fresh-train")) return uf_train_main(argc - 1, argv + 1);
+    fprintf(stderr, "uioe: unknown subcommand \"%s\" (ask, plan, explain, session, connectors, state, fresh-train)\n", argv[0]);
     return 2;
 }

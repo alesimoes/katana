@@ -97,7 +97,7 @@ static int up_gate(const UioeCtx *cx, const UioeRequest *r, char *why, size_t ca
     if (k->domain[0] != UD_CODE && k->domain[0] != UD_FILES && !memreq && !webreq) NO("door 2: domain %s has no connector in this build; only code and files are served", g_uioe_domname[k->domain[0]]);
     if (a->ambiguous) NO("door 1: the request is ambiguous (%s)", a->amb);
     if (k->retrieve != 1) NO("door 1: retrieve = %d (a cited place only: the place note says it)", k->retrieve);
-    if (rc->decision == UG_LIMITS) { const char *e = getenv("KATANA_UIOE_LIMITS"); snprintf(why, cap, "door 3: G5, the limits form (%s)%s", rc->decision_note, e && atoi(e) ? "" : "; not injected by default (KATANA_UIOE_LIMITS=1 injects it)"); return e && atoi(e) ? 2 : 0; }
+    if (rc->decision == UG_LIMITS) { const char *e = getenv("KATANA_UIOE_LIMITS"); snprintf(why, cap, "door 3: G5, the limits form (%s)%s", rc->decision_note, e && atoi(e) ? "" : "; not injected by default (KATANA_UIOE_LIMITS=1 injects it)"); const int inj = (e && atoi(e)) || k->fresh_web; return inj ? 2 : 0; }
     if (rc->decision != UG_PACKET) NO("door 3: not G4 (%s)", rc->decision_note);
     if (rc->conf_after < UIOE_PACK_MIN_CONF && !memreq && !webreq) NO("door 3: confidence %d after retrieval is below the pack threshold %d (UIOE_PACK_MIN_CONF)", rc->conf_after, UIOE_PACK_MIN_CONF);
     int sup = 0;

@@ -66,6 +66,7 @@ static void uioe_fmt_trace(UioeBuf *b, const UioeCtx *c, const UioeRequest *r) {
     uioe_bprintf(b, "ask     lang=%s gap=n/a ambiguous=%s   class domain=%s kind=%s sure=%d rule=R%d (%s) retrieve=%d (C%d)\n", a->lang, a->ambiguous ? "yes" : "no",
                  g_uioe_domname[k->domain[0]], g_uioe_kindname[k->kind], k->sure, k->rule_kind, k->why_kind, k->retrieve, k->rule_retrieve);
     uioe_bprintf(b, "        text: %.300s\n", a->text);
+    if (k->fresh.has) uioe_bprintf(b, "fresh   %s (conf %d) %s%s%.200s\n", g_uioe_freshname[k->fresh.cls % 3], k->fresh.conf, k->fresh.why, rt->fresh_note[0] ? "; note: " : "", rt->fresh_note);
     if (a->nent) { uioe_bprintf(b, "        entities:\n"); uioe_fmt_ents(b, a, "          "); }
     if (a->nterms) { uioe_bprintf(b, "        terms:"); for (int i = 0; i < a->nterms; i++) uioe_bprintf(b, " %s>%s", a->terms[i], a->norm[i]); uioe_bprintf(b, "\n"); }
     if (a->ndropped) { uioe_bprintf(b, "        dropped:"); for (int i = 0; i < a->ndropped; i++) uioe_bprintf(b, " %s", a->dropped[i]); uioe_bprintf(b, "\n"); }
