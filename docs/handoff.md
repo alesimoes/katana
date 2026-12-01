@@ -49,6 +49,15 @@ confirmed in the code before changing it. Applied, with the commits `0ec9196`, `
 - Because declarations, loop notes and results changed, the curriculum had to be regenerated (`~/.katana/training/cur-2026-11-30-b`); the first
   one (`cur-2026-11-30`) was deleted.
 
+## Update (2026-12-01, evening): UIOE freshness axis, general-question classification, MCP tools hidden without a server (compiled; nothing measured; not trained)
+
+Follow-up of the 16:45 session (the model invented an MCP server for a health question). Commits `2e9565f`, `4420e5b`..`146d0a0`.
+- **Classification** (`src/uioe/classify.c`): a request with no code entity, no project folder and no code/file/system cue is a general question (domain chat, kind none, retrieve 0); the R99 default no longer sends it to code.
+- **Freshness axis** (`docs/uioe.md` section 12): `stable` (the model answers alone), `slow` (answers with a note that it may be outdated), `live` (a current source; the web for world facts, local git/files for the user's own repo or machine). Cascade in `classify.c` (`ui_fresh_cascade`): `uf_rules` (`fresh_rules.c`, temporal-expression tagger, entity and topic tables) decides alone at confidence >= 80; otherwise rules, `uf_linear` (`fresh_linear.c` + `fresh_weights.inc`, hashed n-gram softmax trained by `katana uioe fresh-train`) and `uf_embed` (`fresh_embed.c`, prototypes; only when the embedder is already loaded, which it is not on this machine) vote; no agreement means `slow`, never `live`. `KATANA_UIOE_FRESH=off` turns it off. Live on a world-fact domain becomes a web request; with the web off the limits say so. Test: `tools/tooltest/fresh.sh` (75 checks), `meta` 107.
+- **MCP**: `ListMcpResourcesTool`, `ReadMcpResourceTool`, `WaitForMcpServers` are hidden from the by-name list and from `ToolSearch` when no server is configured (the direct call still answers "No MCP servers are configured"); the loop counts their failures under one key and the first such failure carries a note; `TodoWrite done=N` right after a failed call carries a note.
+- **Not measured.** The linear classifier's 94.8% is on synthetic templates (train 100%: overfit to them); the 25 hand-written sentences are optimistic. The embedding thresholds (0.45 / 0.04 / 0.15) are guesses. The `slow` note appears only when a packet is sent anyway (gate G6). Better algorithms discussed (not built): a linear probe on embedder vectors, a probe on the model's own hidden state, teaching the judgement through the curriculum, conformal thresholds; they need a labeled set of real requests.
+- **Curriculum**: `cur-2026-11-30-c` is stale (prompt, classifier and MCP rows changed). `cur-2026-12-01` is regenerated with the final binary; `~/.katana/training/night-run.sh` must point to it.
+
 ## Update (2026-12-01, later): MCP resource tools with no server (compiled; `loopnotes` 62/62; nothing trained or measured)
 
 Found in the owner's session of 16:45: the model invented a server `katana` and `katana://...` uris, called `ReadMcpResourceTool` twice
