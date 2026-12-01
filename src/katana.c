@@ -160,6 +160,9 @@
 #include "uioe/state.c"
 #include "uioe/registry.c"
 #include "uioe/interpret.c"
+#include "uioe/fresh_rules.c"           /* UIOE: atualidade, detector por regras */
+#include "uioe/fresh_linear.c"          /* UIOE: atualidade, classificador linear */
+#include "uioe/fresh_embed.c"           /* UIOE: atualidade, protipos de embedding */
 #include "uioe/classify.c"
 #include "uioe/route.c"
 #include "uioe/evgraph.c"              /* UIOE U3: grafo de evidencias, fusao e ordem */

@@ -17,6 +17,10 @@ typedef enum { UIOE_OFF = 0, UIOE_PACK = 1, UIOE_FULL = 2 } UioeMode;
 typedef enum { UD_CODE, UD_FILES, UD_DATA, UD_LEGAL, UD_FINANCE, UD_RESEARCH, UD_MEMORY, UD_SYSTEM, UD_CHAT } UioeDomain;
 typedef enum { UI_NONE, UI_WEB, UI_HISTORY, UI_ERROR, UI_IMPACT, UI_CONFIG, UI_FLOW, UI_USAGE, UI_HOWTO, UI_OVERVIEW, UI_LOCATE, UI_FINDINGS } UioeKind;
 typedef enum { UX_LOOKUP, UX_MULTIHOP, UX_MULTISOURCE } UioeComplex;
+/* atualidade do que o pedido quer saber (eixo novo, docs/uioe.md "Freshness"): o modelo responde sozinho (STABLE), responde e avisa que pode ter mudado (SLOW),
+ * ou so uma fonte viva responde (LIVE). Cada detector devolve um veredito (has=1) ou nenhum (has=0); a cascata esta em classify.c */
+typedef enum { UF_STABLE, UF_SLOW, UF_LIVE } UioeFreshCls;
+typedef struct { uint8_t cls; uint8_t has; int conf; char why[160]; } UioeFresh;     /* conf 0-100; why: o sinal que decidiu, numa linha */
 typedef enum { UG_NONE, UG_LIMITS, UG_PACKET } UioeDecision;
 typedef enum { UO_REQUEST, UO_TOOL, UO_CLI } UioeOrigin;
 /* tipos de entidade (3.3) */
