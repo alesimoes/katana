@@ -1041,6 +1041,14 @@ static int agent(Model *m, int max_tokens, float temp) {
                     rp_fail = failed ? rp_fail + 1 : 0;
                     if (!failed && rl_writes(name)) rl_files++;
                     pl_calls++;
+                    {   /* done=N logo depois de uma chamada que falhou: o passo nao esta feito so porque a ferramenta foi chamada (sessao de 2026-12-01: dois passos "feitos" com a leitura falha) */
+                        static int td_lastfail;
+                        const size_t tl = strlen(result);
+                        if (!strcmp(name, "TodoWrite")) {
+                            if (td_lastfail && ci_find(ap, (size_t)(end - ap), "\"done\"", 6) && tl + 330 < sizeof result)
+                                snprintf(result + tl, sizeof result - tl, "\n[katana: the call before this one failed. A step is done when its result is what the plan needed, not when the tool was called: if that call was part of the step, the step is NOT done. Fix it, use another way, or tell the user what could not be done.]");
+                        } else td_lastfail = failed;
+                    }
                     char bkey[96]; int bk = 0;
                     if (failed) { bk_key_of(name, ap, end, result, bkey, sizeof bkey); bk = bk_count(bkey); }
                     if (bk && bk >= bk_limit(bkey)) { if (round < lim - 2) round = lim - 2; rl_forced = 1; }      /* 8 falhas em volta da mesma coisa e as notas da 3a e da 6a nao o fizeram mudar: encerra o pedido e relata (a sessao de 25/11: ~30 variacoes do mesmo comando que falhava, sem uma repeticao identica) */

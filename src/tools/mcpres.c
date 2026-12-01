@@ -52,6 +52,13 @@ static int mr_find(const char *name) {
 static void mr_names(MrOut *b) {
     for (int i = 0; i < g_nmcp; i++) { if (i) mr_puts(b, ", "); mr_puts(b, g_mcp[i].name); }
 }
+/* sem nenhum servidor MCP configurado estas tres ferramentas nao existem para o modelo (nem na lista de nomes, nem no ToolSearch):
+ * o modelo que as ve inventa servidor e uri (sessao de 2026-12-01). A chamada direta (katana tool, curriculo) continua respondendo mr_none. */
+static int mr_hidden(const char *name) {
+    if (strcmp(name, "ListMcpResourcesTool") && strcmp(name, "ReadMcpResourceTool") && strcmp(name, "WaitForMcpServers")) return 0;
+    mcp_init(0);
+    return g_nmcp == 0;
+}
 static const char mr_none[] = "No MCP servers are configured (add them to ~/.katana/mcp.json or set KATANA_MCP_CONFIG).";
 
 /* lista os recursos de um servidor; -1 se ele nao oferece recursos (erro ou sem resposta), senao quantos */

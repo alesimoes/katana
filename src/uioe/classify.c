@@ -124,6 +124,7 @@ static void uioe_classify(UioeCtx *cx, const UioeAsk *a, UioeClass *k) {
         else if (pc == 2 || filecue || ui_has_ent(a, UK_FOLDER)) { dm[nd++] = UD_FILES; drule = 3; snprintf(k->why_domain, sizeof k->why_domain, "a document path, a folder or a file cue"); }
         else if (codecue) { dm[nd++] = UD_CODE; drule = 4; snprintf(k->why_domain, sizeof k->why_domain, "code cue words"); }
         else if (syscue) { dm[nd++] = UD_SYSTEM; drule = 5; snprintf(k->why_domain, sizeof k->why_domain, "system cue words"); }
+        else if (ncode == 0 && !proj && kind == UI_LOCATE && !a->change) { dm[nd++] = UD_CHAT; drule = 9; snprintf(k->why_domain, sizeof k->why_domain, "a general question: no code entity, project folder, file or system cue, nothing of the project to look up"); k->kind = UI_NONE; k->rule_kind = 10; k->sure = 0; snprintf(k->why_kind, sizeof k->why_kind, "a general question: only common words, nothing to locate"); }
         else { dm[nd++] = UD_CODE; drule = 4; snprintf(k->why_domain, sizeof k->why_domain, "default for a retrievable request"); }
         if (nd < 3 && dm[0] != UD_FILES && (pc == 2 || (filecue && !ncode && !proj))) dm[nd++] = UD_FILES;
         if (nd < 3 && dm[0] != UD_SYSTEM && syscue && (kind == UI_HOWTO || kind == UI_LOCATE)) dm[nd++] = UD_SYSTEM;
@@ -139,7 +140,7 @@ static void uioe_classify(UioeCtx *cx, const UioeAsk *a, UioeClass *k) {
     const int create = uw_any(W, g_ui_x_create, &which) >= 0 && ncode == 0 && !ui_has_ent(a, UK_FOLDER) && kind != UI_HOWTO;
     if (kind == UI_NONE && !shell) { ret = 0; cr = 1; snprintf(k->why_retrieve, sizeof k->why_retrieve, "nothing to look up (greeting, acknowledgement or too short)"); }
     else if (shell) { ret = 0; cr = 4; snprintf(k->why_retrieve, sizeof k->why_retrieve, "a command to run and no question"); }
-    else if (dm[0] == UD_CHAT || rewrite) { ret = 0; cr = 2; snprintf(k->why_retrieve, sizeof k->why_retrieve, "the material is in the request itself"); }
+    else if (dm[0] == UD_CHAT || rewrite) { ret = 0; cr = 2; snprintf(k->why_retrieve, sizeof k->why_retrieve, drule == 9 && !rewrite ? "a general question: nothing of the project to look up" : "the material is in the request itself"); }
     else if (kind == UI_OVERVIEW) { ret = 1; cr = 6; snprintf(k->why_retrieve, sizeof k->why_retrieve, "an overview needs no entity (folder listing and title lines)"); }
     else if (create) { ret = a->place_note ? 2 : 0; cr = 3; snprintf(k->why_retrieve, sizeof k->why_retrieve, "creation request that names nothing existing"); }
     else if (ncode > 0 || nent > 0 || nterm >= 2) {
