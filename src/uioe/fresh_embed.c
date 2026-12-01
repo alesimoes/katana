@@ -130,7 +130,7 @@ static int uf_build(void) {
 static float uf_dot(const float *a, const float *b) { float s = 0.0f; for (int i = 0; i < ES_DIM; i++) s += a[i] * b[i]; return s; }
 
 /* Decisao a partir dos cossenos de todos os protipos (sim[classe][i]). Pura: testavel sem modelo. 1 = decidiu (f preenchido) */
-static int uf_decide(float sim[3][UF_PER_CLASS], UioeFresh *f) {
+static int ufe_decide(float sim[3][UF_PER_CLASS], UioeFresh *f) {
     float score[3]; int near[3];
     for (int c = 0; c < 3; c++) {
         float top[UF_TOPK]; int ti[UF_TOPK];
@@ -166,7 +166,7 @@ static int uf_embed(const char *text, UioeFresh *f) {
     if (g_uf_vec(q, qv, 1) != 0) return 0;
     float sim[3][UF_PER_CLASS];
     for (int c = 0; c < 3; c++) for (int i = 0; i < UF_PER_CLASS; i++) sim[c][i] = uf_dot(qv, g_uf_pv[c][i]);
-    uf_decide(sim, f);
+    ufe_decide(sim, f);
     return 0;
 }
 
