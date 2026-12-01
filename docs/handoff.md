@@ -49,6 +49,18 @@ confirmed in the code before changing it. Applied, with the commits `0ec9196`, `
 - Because declarations, loop notes and results changed, the curriculum had to be regenerated (`~/.katana/training/cur-2026-11-30-b`); the first
   one (`cur-2026-11-30`) was deleted.
 
+## Update (2026-12-01, later): MCP resource tools with no server (compiled; `loopnotes` 62/62; nothing trained or measured)
+
+Found in the owner's session of 16:45: the model invented a server `katana` and `katana://...` uris, called `ReadMcpResourceTool` twice
+(`No MCP servers are configured`), marked both steps done and answered. The engine had chosen nothing (UIOE: R99 default, confidence 25, no packet;
+`mcp (no connector card installed)`). Fix in `src/agent/loop.c`: a failure of `ReadMcpResourceTool`, `ListMcpResourcesTool` or `WaitForMcpServers`
+counts under one key (`the MCP servers`), so the 3rd and 6th failures get the circling note and the 8th ends the request; and the
+`No MCP servers are configured` result carries a note on the first failure (no server exists, do not invent one, do not present anything as coming
+from a server). The tool text itself is unchanged on purpose: 47 training rows of `cur-2026-11-30-c` contain it.
+**Not done:** hiding these three tools from `ToolSearch`/the prompt when no server is configured (it changes declarations and `select:` results, so the
+curriculum would have to be regenerated); the UIOE still labels a health question `code/locate` by R99 (harmless: the G6 gate sends no packet);
+`TodoWrite` still lets the model mark a step done after its tool failed.
+
 ## Update (2026-12-01, batch C applied; curriculum regenerated, nothing trained)
 
 Batch C from the handoff above, applied and confirmed in code before changing it (commits `49ef61d`, `0f97ff6`):

@@ -400,6 +400,10 @@ static int bk_prog(const char *cmd, char *out, size_t cap) {
 /* a chave da falha (vazia: nao conta) */
 static void bk_key_of(const char *name, const char *ap, const char *end, const char *r, char *key, size_t cap) {
     key[0] = 0;
+    if (!strcmp(name, "ReadMcpResourceTool") || !strcmp(name, "ListMcpResourcesTool") || !strcmp(name, "WaitForMcpServers")) {
+        snprintf(key, cap, "the MCP servers");      /* servidor inexistente, fora do ar ou sem recurso: qualquer variacao de nome ou uri bate no mesmo obstaculo */
+        return;
+    }
     if (!bk_blocked_text(r)) {      /* falha sem palavra de ausencia (compilacao, teste, erro do programa): conta a parte, por programa e alvo */
         char v[2048], pr[80];
         if ((!strcmp(name, "Bash") || !strcmp(name, "PowerShell")) && json_str(ap, end, "command", v, sizeof v) && bk_prog(v, pr, sizeof pr)) {
@@ -1041,7 +1045,9 @@ static int agent(Model *m, int max_tokens, float temp) {
                     if (failed) { bk_key_of(name, ap, end, result, bkey, sizeof bkey); bk = bk_count(bkey); }
                     if (bk && bk >= bk_limit(bkey)) { if (round < lim - 2) round = lim - 2; rl_forced = 1; }      /* 8 falhas em volta da mesma coisa e as notas da 3a e da 6a nao o fizeram mudar: encerra o pedido e relata (a sessao de 25/11: ~30 variacoes do mesmo comando que falhava, sem uma repeticao identica) */
                     const size_t rl = strlen(result);
-                    if (same >= 1 && rl + 500 < sizeof result)
+                    if (failed && strstr(result, "No MCP servers are configured") && rl + 400 < sizeof result)
+                        snprintf(result + rl, sizeof result - rl, "\n[katana: there is no MCP server on this machine, so no server name or uri exists to try. Do not retry or invent one: answer the user without MCP (another tool, or say plainly that you could not check), and do not present anything as coming from a server.]");
+                    else if (same >= 1 && rl + 500 < sizeof result)
                         KNOTE(SAME_RESULT, result + rl, sizeof result - rl, same + 1);
                     else if ((bk == 3 || bk == 6) && rl + 900 < sizeof result) {
                         char le[130]; size_t k = 0;      /* inicio do erro, numa linha */
