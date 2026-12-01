@@ -49,6 +49,64 @@ confirmed in the code before changing it. Applied, with the commits `0ec9196`, `
 - Because declarations, loop notes and results changed, the curriculum had to be regenerated (`~/.katana/training/cur-2026-11-30-b`); the first
   one (`cur-2026-11-30`) was deleted.
 
+## Update (2026-12-01, batch C applied; curriculum regenerated, nothing trained)
+
+Batch C from the handoff above, applied and confirmed in code before changing it (commits `49ef61d`, `0f97ff6`):
+
+- **Files.** `Edit` matches `\n` against a CRLF file (`ct_to_crlf`; a mixed file only when the plain-`\n` text does not match as given).
+  `Write`/`Edit`/`NotebookEdit`/edit-by-symbol now save through `ct_f_save`: write a temp file next to the target, `fsync`, `rename` (mode kept,
+  original untouched on failure); the `/undo` note says when no backup copy was kept. `Write` warns when the file changed on disk since the last
+  `Read` (it used to overwrite in silence). A write makes `Read`/`Find` forget what they had delivered of that file (`ct_delivered_forget`), so a
+  later `Read` returns the text again instead of "already shown". `Grep`'s size cut now counts the entries that actually fit and tells the next
+  offset; the line cut (500 bytes) and the result cut no longer split a UTF-8 character. `LSP`'s `character` is documented as bytes in both the
+  short and the long text (the code already used bytes). `NotebookEdit` no longer requires `new_source` for `delete`. `Read`'s description now
+  says the real ~10 KB cap instead of "2000 lines".
+- **Web and MCP.** Pages are converted to UTF-8 before being cut into text (`wn_to_utf8`): ISO-8859-1/windows-1252/ISO-8859-15 (declared or absent)
+  through the windows-1252 table, any other declared charset keeps valid UTF-8 and turns bad bytes into `?`. MCP results are cut at 2700 bytes on a
+  UTF-8 boundary with a note of how many of how many bytes were shown and what argument to call again with; an empty result says `(no output)`.
+  `\u0000` and a lone UTF-16 surrogate half from `mcp_dec` become U+FFFD instead of corrupting the string. A project's `.katana/mcp/<server>.md`
+  usage notes are now part of the hash the user approves for that project's MCP servers, and the cards in the prompt say they were written by
+  the servers and the project.
+- **ToolSearch.** `select:A,B,C` loads every name given regardless of `max_results` (that limit is for the keyword search only); a result that does
+  not fit says which names were left out, to ask for in a separate call. It only offers what the agent could actually call: a tool `--disallowed-tools`
+  blocks, one not ready, or `SubagentHandback` outside a sub-agent are left out of both the keyword search and `select:`.
+- **Tasks and plan.** `TodoWrite`'s text mode keeps the status of a step already marked when the same list is resent with no markers (it used to
+  reset progress); the buffer grew to 64 steps of 180 characters (was cutting the list in silence above 3000 bytes); "ok"/"OK" at the end of a step
+  is no longer read as done (only `-`/`:`/`()` before `done`/`feito`/`completed`), since it is often just the step's own text ("Check login: OK").
+  `ExitPlanMode` with nobody to answer (or a cancelled question) keeps plan mode ON and tells the model to give the plan in its final answer and
+  stop, instead of answering as if the run were non-interactive. A cancelled question after earlier ones were answered keeps those answers in the
+  result instead of discarding them; the plan shown for approval grew from 1100 to 3000 characters.
+- **Agents and schedule.** `SendMessage`/`ct_sub_call` treat only an answer starting with the exact prefix `error:` as a failure (a report that
+  starts with the word "error" in another sense no longer counts as one); a report too long for the result buffer says how many bytes were cut
+  instead of silently truncating. `SubagentHandback`'s buffer doubled to 8000 bytes and a longer report is refused with its size instead of being
+  cut. `CronCreate` with the same schedule and the same prompt as an existing task returns that task's id instead of creating a duplicate.
+  `Workflow` checks `g_stop` between sub-agents (no new one starts after Ctrl-C) and no longer double-registers each sub-agent or leaves the
+  `[agent-N]` tag inside a phase's `{{results}}`; `name` is restricted to a plain name (no `/`, no `..`), since it is a saved-workflow lookup, not a
+  path. `EnterWorktree`/`ExitWorktree`: `.katana/worktrees/` is added to the repository's `info/exclude` (it no longer shows as untracked), and a
+  worktree created by `EnterWorktree` that fails to `chdir` into is removed instead of left orphaned.
+- **A bug found while applying batch C, outside its list.** `ctb_trash_rm`'s folder counter (`.katana/trash/<date>-<pid>-N`) was a counter for the
+  whole generator process, not per conversation; `x_norm` normalizes the date and pid but keeps `N`, so its value depended on how many earlier `rm`
+  calls happened in that run. `train.jsonl`/`validation.jsonl` are a SUBSET of the generated pool (picked for coverage), so re-checking only that
+  subset replayed `rm` calls in a different relative order than generation did, and the baked-in `N` stopped matching (seen as 5 `x-clean`
+  mismatches in `cur-2026-11-30-c`'s first run). Fixed with `ctb_trash_seq_reset()`, called at the two points where the generator already resets
+  per-conversation state (`src/app/scenario.c`, `src/app/curriculum.c`): each conversation's trash numbering now starts at 1 on its own, so a
+  subset checks the same as the full pool. Commit `1167e20`.
+- **Tool tests:** `files` gained CRLF, atomic-write and "forgets what was delivered" checks (all pass); `meta` gained a `select:` over-the-limit
+  check and a check that `SubagentHandback` is absent outside a sub-agent (both pass); `tasks` gained the text-mode no-regression check and the
+  `ExitPlanMode`-stays-on wording (both pass; the pre-existing `TaskStop sem tarefa` failure is unrelated and was already failing before this batch).
+  `docs/tools-review.md` numbers refreshed from the rebuilt binary (12632/6170 bytes with/without declarations; the 12 short declarations are 5861
+  bytes, `Edit` now the biggest at 952; `select:` and `SubagentHandback` findings folded in).
+- **Curriculum regenerated for Qwen3.6 with more scenarios** (`~/.katana/training/cur-2026-11-30-c`, replacing `-b`; `generate.sh ... 6000 2027`):
+  3951 training conversations (18626 trained turns, 5242 requests), 596 validation; 0 tools below the coverage minimum in training (23 still
+  below in the small validation split, as before: `x-ps1`, `WaitForMcpServers` and a few MCP tool names need more conversations than 596 give
+  them room for). `x-stuck` 98 train / 18 validation, `x-term` 48 / 15. Non-repeatable lines dropped by `generate.sh`'s own retry loop: 55 of 6000
+  pool conversations (~0.9%), consistent with the rate the script already documents. After the trash fix, the full check (`check-train.txt`,
+  `check-validation.txt`) found only 1 remaining mismatch in 19046 calls (an `x-web` conversation whose link list is read from a race in the
+  stand-in network, already known to be occasionally non-repeatable) and 0 contradictions, 0 repeated situations. Checksums in `SHA256SUMS`.
+- **Not done, still batch-C-adjacent:** the `x-web` non-repeatable case above was not chased further (same documented ~0.2-0.9% class as before);
+  `rm` of an absolute path equal to the working folder still goes to the trash on purpose (recoverable for 7 days); redirects are still followed
+  with only the final address checked (reporting every hop would break http-to-https and `www` redirects).
+
 ## Update (2026-11-30): curriculum families for the terminal of `Bash`, `SendInput` and the loop notes (compiled and generated, not trained)
 
 Step 1 of the nightly round for Qwen3.6 only: two new generator families in `src/app/scenario_term.c` (details and tables in
