@@ -2007,3 +2007,72 @@ inside UIOE and which are neighbours it only talks to; the order (the observed s
 builder, then execution feedback and context management, because wrong answers and slow steps are what the owner
 hits); how the external references being collected map onto each block; and whether environment state (L1) should
 be a source like the others or part of Interpret.
+
+## 12. Freshness (temporal vs timeless)
+
+Status: written and compiled, not measured. Everything below is synthetic reasoning, not a result; the classes were never
+compared against a labelled set of real requests, and no model was run on the output. By project rule, turning on by default a
+technique that changes the output needs agreement at task level (as in GSM8K or MMLU), not a per-token statistic; that has not
+been done, so the axis is on but its detectors are unmeasured, and `KATANA_UIOE_FRESH=off` (debugging only) restores the
+behaviour from before it existed.
+
+### 12.1 The axis
+
+A new answer next to domain, kind, complexity, retrieve and risk: does the answer need a live source, or can the model answer alone?
+
+| Class | Meaning | Example | What the door does |
+|---|---|---|---|
+| `stable` | timeless | "how does a statin lower cholesterol" (a health mechanism), a greeting | the model answers alone; never the web; no retrieval for a general chat question |
+| `slow` | changes slowly | "is this drug legal in my country" (legal status) | the model answers, plus a note that it may be outdated: `answer from knowledge; it may be outdated: <topic>`; a cheap check only if a source is available |
+| `live` | only a current source answers | "what is the dollar quote now" | world facts: a web step (`web.search`, the `UI_WEB` pipeline); the owner's own repository or machine: local sources (git, files), never the web |
+
+### 12.2 The cascade (`src/uioe/classify.c`, `ui_fresh_cascade`)
+
+1. A greeting, an acknowledgement or a shell command is `stable` (confidence 95) without asking any detector.
+2. `uf_rules` (`fresh_rules.c`, deterministic, microseconds) goes first. A verdict with confidence >= 80 is final.
+3. Otherwise `uf_linear` (`fresh_linear.c`, n-gram classifier trained by `katana uioe fresh-train`) and `uf_embed`
+   (`fresh_embed.c`, embedding prototypes, only with the embedder on) vote together with a weaker rules verdict.
+   Verdicts that agree are accepted and raise the confidence (best + 10 per extra agreeing detector, capped at 100); a single
+   verdict is accepted only with confidence >= 70.
+4. Disagreement, a weak single verdict or no verdict at all gives the conservative default: `slow`, with a `why` that starts
+   with `undecided` and says which of the three cases it was. The default is never `live`: a wrong `live` costs a web call and
+   sends words off the machine, a wrong `slow` costs one sentence.
+
+The `why` string always names the detector that decided (`rules:`, `linear:`, `embed:`, `linear+embed:` or `undecided:`) and is
+shown in `katana uioe plan|ask` (`fresh <class> (conf N) <why>`), in the `fresh` object of `--json`, and in the trace
+(`~/.katana/uioe.log`, line `fresh`). With the three detectors still stubs, the result is `stable` for greetings and shell
+commands and `slow` (undecided) for everything else, so nothing changes in routing.
+
+### 12.3 How routing changes (`route.c`, `pipes.c`, `api.c`)
+
+- `stable`: nothing is added. A general chat question stays a request with nothing to retrieve, so there is no web step and no packet.
+  An explicit web cue or a URL in the request still keeps its web step: the user asked for it.
+- `slow`: no forced step. The route carries a note (`fresh note` line) and, only when a context packet would be sent anyway, the same
+  sentence is added to the packet limits. No packet is created for it, and gate G6 is unchanged. A default (`undecided`) `slow`
+  on a code, files, system or memory request adds no note, to avoid a warning on every code packet.
+- `live`, world fact (domain chat, legal, finance, data): the request becomes the web kind (`UI_WEB`, rule R21, domain research) with the
+  step `web.search`/`web.fetch` annotated `live: needs a current source`. The existing web policy still applies (`KATANA_WEB=0`, and the
+  search itself only with `KATANA_UIOE_WEB=1`). When the web is not available the route note and the packet limits say so
+  (`do not invent a current answer, say it could not be checked`), and for this case only the limits form is injected even without
+  `KATANA_UIOE_LIMITS=1`, so the model is told instead of left to invent a source.
+- `live`, the owner's own repository or machine (domain code, files, system, memory): stays on the local connectors; the note says
+  `local (git, files), never the web`.
+
+### 12.4 What is NOT measured
+
+Accuracy of any detector; the false-live rate (web calls that were not needed); the false-stable rate (an answer that should have been
+checked); the latency of the cascade; whether the `may be outdated` sentence changes what the model writes; the rules, linear and embedding
+detectors themselves (written by separate work and judged by their own documents). The training set is synthetic. The confidence
+numbers (80, 70, +10) are provisional judgment, not calibrated.
+
+### 12.5 Algorithms considered
+
+- Temporal-expression tagger (now, today, latest, this year, dates, "current" in two languages): cheap and precise on the live end, blind to
+  topics that are volatile without a marker word (a quote, a score). It is the core of `uf_rules`.
+- Linear n-gram classifier (fastText style) trained on the project's own labelled sentences: handles the markerless cases, microseconds, tiny
+  weights; its weakness is the synthetic training set.
+- Embedding prototypes (one centroid per class, nearest wins): robust to wording and language; needs the embedder, so it is optional.
+- Model uncertainty (ask the model, or read its entropy, whether it knows): the most general signal, but it costs a model call before the
+  model call, so it is a last resort only and is not built.
+- Decay by document age for ranking (older retrieved evidence counts less for a `slow` or `live` request): not built; it belongs to the
+  fusion step, not to this classifier.

@@ -79,6 +79,8 @@ typedef struct {
     char why_kind[160], why_retrieve[160], why_domain[160];
     uint8_t memcue;                     /* U8: o pedido pede historico, preferencia ou decisao anterior: a memoria entra como evidencia datada */
     char why_memory[160];
+    UioeFresh fresh;                    /* atualidade: has=0 quando KATANA_UIOE_FRESH=off */
+    uint8_t fresh_web;                  /* a busca na web veio da atualidade (UF_LIVE de assunto do mundo), nao de uma pista de web */
 } UioeClass;
 
 typedef struct {
@@ -104,6 +106,7 @@ typedef struct {
     char decision_note[200];
     char notrouted[300];                /* fontes que nao entram e por que */
     char sends_out[400];
+    char fresh_note[260];               /* atualidade: a nota da rota (vai tambem para os limites do bloco) */
 } UioeRoute;
 
 /* ---- U3: grafo de evidencias, resultado de conector, recuperacao (docs/uioe.md 3.6, 3.7, 4.5) ---- */
@@ -219,6 +222,7 @@ struct UioeCtx {
     char vpath[420]; char *vbuf; size_t vn; size_t *vln; int vnl, vok; uint64_t vsize; int64_t vmtime;   /* arquivo lido pela verificacao */
 };
 
+static const char *const g_uioe_freshname[] = {"stable", "slow", "live"};
 static const char *const g_uioe_domname[] = {"code", "files", "data", "legal", "finance", "research", "memory", "system", "chat"};
 static const char *const g_uioe_kindname[] = {"none", "web", "history", "error", "impact", "config", "flow", "usage", "howto", "overview", "locate", "findings"};
 static const char *const g_uioe_entname[] = {"symbol", "path", "folder", "literal", "error-text", "key", "env", "url", "date", "amount", "name", "concept"};

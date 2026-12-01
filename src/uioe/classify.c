@@ -63,6 +63,31 @@ static int ui_folder_project(const UioeAsk *a) {
     for (int i = 0; i < a->nent; i++) if (a->ent[i].kind == UK_FOLDER && a->ent[i].resolved[0] && ui_is_project(a->ent[i].resolved)) return 1;
     return 0;
 }
+/* ---- atualidade: cascata de detectores (docs/uioe.md "Freshness"). Regras primeiro; com confianca >= 80 decide sozinha. Senao o linear e os prototipos
+ * de embedding votam: dois que concordam somam confianca; um so vale com >= 70; discordancia ou nenhum voto = SLOW ("undecided"), NUNCA LIVE por padrao. ---- */
+static int ui_fresh_off(void) { const char *e = getenv("KATANA_UIOE_FRESH"); return e && !strcmp(e, "off"); }
+static void ui_fresh_set(UioeFresh *o, int cls, int conf, const char *tag, const char *why) {
+    o->has = 1; o->cls = (uint8_t)cls; o->conf = conf < 0 ? 0 : conf > 100 ? 100 : conf; snprintf(o->why, sizeof o->why, "%s: %.140s", tag, why ? why : "");
+}
+static void ui_fresh_cascade(const UioeAsk *a, UioeFresh *out) {
+    UioeFresh r, l, e; memset(&r, 0, sizeof r); memset(&l, 0, sizeof l); memset(&e, 0, sizeof e);
+    const int hr = uf_rules(a, &r) && r.has;
+    if (hr && r.conf >= 80) { ui_fresh_set(out, r.cls, r.conf, "rules", r.why); return; }
+    const int hl = uf_linear(a->text, &l) && l.has, he = uf_embed(a->text, &e) && e.has;
+    const UioeFresh *v[3]; const char *nm[3]; int n = 0;
+    if (hr) { v[n] = &r; nm[n++] = "rules"; }
+    if (hl) { v[n] = &l; nm[n++] = "linear"; }
+    if (he) { v[n] = &e; nm[n++] = "embed"; }
+    if (n == 0) { ui_fresh_set(out, UF_SLOW, 50, "undecided", "no detector had a verdict; default slow (answer and say it may be outdated)"); return; }
+    int agree = 1, best = 0; for (int i = 0; i < n; i++) { if (v[i]->cls != v[0]->cls) agree = 0; if (v[i]->conf > best) best = v[i]->conf; }
+    if (!agree) {
+        char w[160] = ""; size_t o = 0; for (int i = 0; i < n && o + 30 < sizeof w; i++) o += (size_t)snprintf(w + o, sizeof w - o, "%s%s=%s", i ? ", " : "", nm[i], g_uioe_freshname[v[i]->cls % 3]);
+        char m[200]; snprintf(m, sizeof m, "detectors disagree (%s); default slow", w); ui_fresh_set(out, UF_SLOW, 50, "undecided", m); return; }
+    if (n == 1) { if (best < 70) { char m[200]; snprintf(m, sizeof m, "only %s answered, with confidence %d < 70; default slow", nm[0], best); ui_fresh_set(out, UF_SLOW, 50, "undecided", m); return; }
+        ui_fresh_set(out, v[0]->cls, best, nm[0], v[0]->why); return; }
+    { char tag[40] = ""; size_t o = 0; for (int i = 0; i < n; i++) o += (size_t)snprintf(tag + o, sizeof tag - o, "%s%s", i ? "+" : "", nm[i]);
+      ui_fresh_set(out, v[0]->cls, best + 10 * (n - 1), tag, v[0]->why); }
+}
 static void ui_note(char *dst, size_t cap, const char *fmt, const char *a) { snprintf(dst, cap, fmt, a ? a : ""); }
 
 static void uioe_classify(UioeCtx *cx, const UioeAsk *a, UioeClass *k) {
@@ -151,6 +176,21 @@ static void uioe_classify(UioeCtx *cx, const UioeAsk *a, UioeClass *k) {
     if (a->place_note && ret == 0 && !shell && kind != UI_NONE) { ret = 2; cr = 5; snprintf(k->why_retrieve, sizeof k->why_retrieve, "a cited place had to be located; saying where it is saves a step"); }
     k->retrieve = (uint8_t)ret; k->rule_retrieve = (uint16_t)cr;
     if (rewrite) { k->domain[0] = UD_CHAT; k->ndomain = 1; k->rule_domain = 9; k->complexity = UX_LOOKUP; snprintf(k->why_domain, sizeof k->why_domain, "a rewrite or translation of text that is in the request"); }
+    /* ---- atualidade (docs/uioe.md "Freshness"): o modelo responde sozinho, responde e avisa, ou so uma fonte viva responde ---- */
+    k->fresh.has = 0; k->fresh_web = 0;
+    if (!ui_fresh_off()) {
+        UioeFresh *f = &k->fresh;
+        if (greet || shell) ui_fresh_set(f, UF_STABLE, 95, "rules", greet ? "greeting or acknowledgement: nothing to look up" : "a shell command: nothing to look up");
+        else ui_fresh_cascade(a, f);
+        const int world = dm[0] == UD_CHAT || dm[0] == UD_LEGAL || dm[0] == UD_FINANCE || dm[0] == UD_DATA;
+        /* LIVE sobre assunto do mundo vira busca na web; LIVE sobre o repositorio ou a maquina do dono fica nas fontes locais (nunca a web) */
+        if (f->cls == UF_LIVE && !greet && !shell && !rewrite && !a->change && world && k->kind != UI_WEB) {
+            k->kind = UI_WEB; k->sure = f->conf >= 80; k->rule_kind = 21; snprintf(k->why_kind, sizeof k->why_kind, "live: needs a current source (%.110s)", f->why);
+            dm[0] = UD_RESEARCH; k->domain[0] = UD_RESEARCH; k->ndomain = 1; nd = 1; k->rule_domain = 6; snprintf(k->why_domain, sizeof k->why_domain, "live: a world fact that only a current source answers");
+            k->complexity = UX_LOOKUP; k->retrieve = 1; k->rule_retrieve = 8; snprintf(k->why_retrieve, sizeof k->why_retrieve, "live: the answer needs a current source (web)");
+            k->fresh_web = 1; k->memcue = 0; k->why_memory[0] = 0;
+        }
+    }
     /* ---- risco ---- */
     uint8_t risk = 0;
     if (k->change) risk |= UR_CHANGES_FILES;

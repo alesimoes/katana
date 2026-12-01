@@ -132,6 +132,21 @@ static void uioe_route(UioeCtx *cx, const UioeAsk *a, const UioeClass *k, UioeRo
     if (rt->nstep && k->retrieve == 1 && (k->domain[0] == UD_CODE || k->domain[0] == UD_FILES) && k->kind != UI_HOWTO && k->kind != UI_HISTORY && k->kind != UI_WEB)
         ui_step(cx, rt, "verify", UQ_VERIFY, "file.windows", "reread every line that will be shown (40 ranges, 150 ms)", 0);
 gate:
+    /* ---- atualidade: a nota da rota (docs/uioe.md "Freshness"). STABLE nao muda nada; SLOW so anota (e so vira limite se um bloco sair de qualquer forma);
+       LIVE de assunto do mundo ganha o passo web (acima, via UI_WEB) e, sem fonte, a nota diz ao modelo para nao inventar; LIVE do repositorio/maquina fica local ---- */
+    rt->fresh_note[0] = 0;
+    if (k->fresh.has) {
+        const UioeFresh *f = &k->fresh; const int decided = strncmp(f->why, "undecided", 9) != 0;
+        const int local = k->domain[0] == UD_CODE || k->domain[0] == UD_FILES || k->domain[0] == UD_SYSTEM || k->domain[0] == UD_MEMORY;
+        char topic[100]; snprintf(topic, sizeof topic, "%.90s", ts[0] ? ts : a->text);
+        if (f->cls == UF_LIVE && local) snprintf(rt->fresh_note, sizeof rt->fresh_note, "live: needs a current source; for the owner's own repository or machine that is local (git, files), never the web");
+        else if (f->cls == UF_LIVE) {
+            const int wi = ui_step_ix(rt, "web"); const int wok = wi >= 0 && !rt->step[wi].status;
+            if (wi >= 0) { const size_t l = strlen(rt->step[wi].note); snprintf(rt->step[wi].note + l, sizeof rt->step[wi].note - l, "%slive: needs a current source", l ? "; " : ""); }
+            snprintf(rt->fresh_note, sizeof rt->fresh_note, "live: needs a current source%s", wok ? "" : "; no web source is available here (KATANA_WEB=0, policy or no connector): do not invent a current answer, say it could not be checked");
+        }
+        else if (f->cls == UF_SLOW && k->retrieve == 1 && (decided || !local)) snprintf(rt->fresh_note, sizeof rt->fresh_note, "answer from knowledge; it may be outdated: %s", topic);
+    }
     /* ---- fontes que nao entram ---- */
     { size_t o = 0; rt->notrouted[0] = 0;
       int web = 0, wsearch = 0, mem = 0, mcp = 1; for (int i = 0; i < rt->nstep; i++) { if (!strncmp(rt->step[i].conn, "web.", 4) && !rt->step[i].status) web = 1; if (!strcmp(rt->step[i].conn, "web.search") && !rt->step[i].status) wsearch = 1; if (!strncmp(rt->step[i].conn, "memory.", 7) || !strncmp(rt->step[i].conn, "history.", 8)) mem = 1; }
