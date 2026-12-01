@@ -1039,7 +1039,7 @@ static void cu_sb_begin(const Scn *s, const CuD *d) {
     }
     setenv("HOME", s->home, 1); setenv("USER", s->user, 1); setenv("SHELL", "/bin/bash", 1);
     g_trust = 1; g_con_rich = 1;
-    g_todo[0] = 0; ct_task_sync(); g_todo_touched = 0; ct_seen_reset();
+    g_todo[0] = 0; ct_task_sync(); g_todo_touched = 0; ct_seen_reset(); ctb_trash_seq_reset();
     g_undo_req++; g_cu_pl = 0; g_cu_plold = 0; g_cu_note[0] = 0;
 }
 static void cu_req_begin(void) {
@@ -2182,7 +2182,7 @@ static int curriculum_check(const char *path, int stats_only) {
         char root[700]; snprintf(root, sizeof root, "%s/k%ld", g_cu_sbroot, nl);
         if (!stats_only) {
             cu_mkdirs(root); if (chdir(root) != 0) {}
-            g_trust = 1; g_con_rich = 1; g_todo[0] = 0; ct_task_sync(); g_todo_touched = 0; ct_seen_reset(); g_undo_req++;
+            g_trust = 1; g_con_rich = 1; g_todo[0] = 0; ct_task_sync(); g_todo_touched = 0; ct_seen_reset(); ctb_trash_seq_reset(); g_undo_req++;
         }
         for (const char *p = msgs ? msgs + 1 : ""; msgs && (e = gs_elem(p, &el)); p = e) {
             const char *role = cu_jstr(cu_jget(el, "role")), *content = cu_jstr(cu_jget(el, "content"));

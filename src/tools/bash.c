@@ -941,6 +941,9 @@ static void ctb_pkg_note(const char *cmd) {
  * `rm` como o UNICO comando do Bash passa por aqui. */
 #define CTB_TRASH_DAYS 7.0
 static int g_trash_tried;                     /* ja tentou ler ~/.katana/trash nesta chamada? (limpeza uma vez por processo) */
+static int g_trash_seq;                       /* contador das pastas da lixeira; ctb_trash_seq_reset zera por conversa no gerador do curriculo, senao o numero
+                                                  depende de quantos rm vieram antes nesta execucao e diverge ao conferir so um subconjunto (train.jsonl) */
+static void ctb_trash_seq_reset(void) { g_trash_seq = 0; }
 static void trash_dir_path(char *out, size_t cap) {
     char h[1024]; agent_home(h, sizeof h);
     snprintf(out, cap, "%s/.katana/trash", h);
@@ -1102,11 +1105,10 @@ static int ctb_trash_rm(const char *cmd, const char *dir, char *out, size_t cap)
     if (!nt) return 0;      /* sem operando ou so -f com alvos inexistentes: o rm de verdade responde (erro "missing operand" ou nada) */
     char tdir[1300], stamp[64];
     { struct tm tmv; const time_t now = time(NULL); localtime_r(&now, &tmv); strftime(stamp, sizeof stamp, "%Y%m%d-%H%M%S", &tmv); }
-    static int seq;
     char base[1200]; trash_dir_path(base, sizeof base);
     { char bf[1300]; snprintf(bf, sizeof bf, "%s/x", base); mkdir_parents(bf); }
     for (int tries = 0; tries < 1000; tries++) {
-        snprintf(tdir, sizeof tdir, "%s/%s-%ld-%d", base, stamp, (long)getpid(), ++seq);
+        snprintf(tdir, sizeof tdir, "%s/%s-%ld-%d", base, stamp, (long)getpid(), ++g_trash_seq);
         if (mkdir(tdir, 0700) == 0) break;
         if (errno != EEXIST) { snprintf(out, cap, "error: cannot create the trash folder %s (%s)", tdir, strerror(errno)); return 1; }
     }

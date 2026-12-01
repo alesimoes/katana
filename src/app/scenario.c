@@ -786,7 +786,7 @@ static void x_begin(const char *fam, Scn *s, XProj *p, int nskills, int nmcp) {
     setenv("KATANA_CACHE_DIR", cu_fmt("%s/cache", g_cu_sb), 1);
     setenv("KATANA_NO_NOTIFY", "1", 1);      /* nenhuma notificacao de verdade sai do gerador */
     g_trust = 1; g_con_rich = 1;
-    g_todo[0] = 0; ct_task_sync(); g_todo_touched = 0;
+    g_todo[0] = 0; ct_task_sync(); g_todo_touched = 0; ctb_trash_seq_reset();
     ct_session_reset(); g_rd_delta_on = 1; g_plan_mode = 0;
     intent_set_user("");      /* a intencao do Read (ultimo Find/Grep) nao passa de uma conversa para a outra: o mapa do Read depende dela */
     g_cp_seq = 0; g_cp_dir[0] = 0;
