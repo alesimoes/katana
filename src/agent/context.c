@@ -72,8 +72,8 @@ static int ah_shrink_call(AMsg *mg);
    soma o que o excesso ja custou; quando passa do preco de reler, compacta. Tarefa curta nunca chega la (simulacao das 24
    sessoes da prova: nao compactar e o melhor; ref/research/2026-11-22-context-engine.md). Limites: nunca antes de
    prefixo + CP_MIN, sempre acima de 60% do contexto. KATANA_CONTEXT_BASE=N troca por um limite fixo (para medir). */
-#define CP_MIN 14000
-#define CP_KEEP 8000            /* conversa que sobra depois de compactar, em tokens */
+#define CP_MIN 40000
+#define CP_KEEP 24000           /* conversa que sobra depois de compactar, em tokens */
 #define CP_P1 1.64e-6           /* segundos a mais por token lido, por token de contexto (ajuste das 24 sessoes, ate 9,5 mil) */
 #define CP_G1 1.41e-6           /* idem, por token gerado */
 #define CP_R 0.025              /* segundos por token relido */
@@ -754,9 +754,9 @@ static int compact_test(void) {
         ah_clear(&d); free(d.v);
     }
     cp_reset(); setenv("KATANA_CONTEXT_BASE", "0", 1);
-    CK(!cp_due(2400, 78000, 16000, 0), "divida: sem divida nao compacta");
-    { int r = 0, len = 2400; while (r < 500 && !cp_due(2400, 78000, len, 0)) { len += 550; cp_tick(2400, len, 400, 150); r++; }
-      CK(len > 2400 + CP_MIN && len < 40000, "divida: conversa longa compacta entre o minimo e 40 mil"); if (len <= 16400 || len >= 40000) printf("  len %d\n", len); }
+    CK(!cp_due(2400, 100000, 16000, 0), "divida: sem divida nao compacta");
+    { int r = 0, len = 2400; while (r < 500 && !cp_due(2400, 100000, len, 0)) { len += 550; cp_tick(2400, len, 400, 150); r++; }
+      CK(len > 2400 + CP_MIN && len < 100000, "divida: conversa longa compacta entre o minimo e 100 mil"); if (len <= 2400 + CP_MIN || len >= 100000) printf("  len %d\n", len); }
     cp_reset(); CK(cp_due(2400, 78000, 78001, 0), "acima de 60% do contexto sempre"); 
     unsetenv("KATANA_CONTEXT_BASE");
     facts_reset();

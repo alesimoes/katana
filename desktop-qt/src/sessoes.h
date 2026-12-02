@@ -24,7 +24,7 @@ struct Session {
 };
 
 namespace Sessoes {
-constexpr int maxContexto = 6000;  // caracteres do resumo enviado ao agente ao retomar
+constexpr int maxContexto = 32000;  // caracteres do resumo enviado ao agente ao retomar
 
 bool validId(const QString &id);
 QString agoraIso();
