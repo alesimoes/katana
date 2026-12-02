@@ -68,7 +68,7 @@ enum { KN_BUDGET = 1 };                                    /* flag: conta no orc
 #define KNF_ROUNDS "\n[katana: this request has used its tool rounds. Do not call a tool now. Tell the user in a few sentences what you did, " \
     "what is left and what you need from them; they can ask you to continue.]"
 #define KNF_TODO_OPEN "[katana: your todo list still has unfinished steps]\n%sIf they are really done, mark them done with %s and give the final answer. " \
-    "The user's newest message comes first: if it changed the plan, rewrite the list or drop the old steps and say so. Otherwise continue with the next step now."
+    "The user's newest message comes first: if it changed the plan, change only the steps it affects and keep the ones already done. Otherwise continue with the next step now."
 #define KNF_NO_TTY "\n[katana: this command runs in a terminal, but a question it asked was not answered, so running it again fails the same way. " \
     "When a command stops at a question you get [waiting for input: ..., task <id>] with the lines before it and [hints]: answer it with SendInput(task_id, text) " \
     "instead of starting it again, but only with a value you KNOW (the user said it, it is in the files or in [hints]); if you do not know it, call " \
@@ -81,7 +81,7 @@ enum { KN_BUDGET = 1 };                                    /* flag: conta no orc
 #define KNF_USER_DONE "%s\n[katana: the user says something here is already done or installed, or that you are repeating yourself. Believe the user: do not redo it. Check the current state with ONE quick command (which, --version, ls), then take the next step that is still undone. If you cannot go on, stop and tell the user in two sentences what blocks you.]"
 #define KNF_GIVE_CMD "%s\n[katana: the user asked you to GIVE them the command (or text), so they run or use it themselves. Do not run it, do not search, do not plan: write the exact command now in a code block, with one line saying what it does. If you do not know it, say what you tried and what is missing.]"
 #define KNF_TODO_PREV "%s\n[katana: your todo list from before still has %d unfinished steps. This message is newer and comes first: " \
-    "if it changes the plan, follow it and rewrite or drop the old steps.]"
+    "answer it first. Keep the steps already done; change only the steps this message changes.]"
 #define KN_LINKS_HEAD "\n[katana: linked files you have not read yet: "
 #define KNF_LINKS KN_LINKS_HEAD "%s]"
 #define KNF_READ_CURSOR "[katana: lines 1-%lld of %s were already given to you in %s; here is the rest, from line %lld]\n"

@@ -27,6 +27,7 @@ W='{"todos":[{"content":"Run tests","status":"completed","activeForm":"Running t
 chk "TodoWrite resultado" "Todos updated: 3 tasks (1 completed, 1 in progress, 1 pending). Now step 2 of 3: Fix bug. Do it, then mark it completed." "$(t TodoWrite "$W")"
 chk "TodoWrite: ok no fim do passo e texto do passo" "Todos updated: 2 tasks (0 completed, 0 in progress, 2 pending)." "$(t TodoWrite '{"todos":"Check login: OK\nWrite docs"}' | sed 's/ Now step.*//')"
 chk "TodoWrite: lista reenviada sem marcador nao volta o progresso" "error: the list did not change." "$(t TodoWrite '{"todos":"Passo A\nPasso B\nPasso C"}' TodoWrite '{"done":2}' TodoWrite '{"todos":"Passo A\nPasso B\nPasso C"}' | tail -1 | cut -c1-31)"
+chk "TodoWrite: lista reenviada com [>] no primeiro nao refaz os passos concluidos" "Now step 3 of 5: Passo C." "$(t TodoWrite '{"todos":"Passo A\nPasso B\nPasso C\nPasso D"}' TodoWrite '{"done":2}' TodoWrite '{"todos":"[>] Passo A\n[ ] Passo B\n[ ] Passo C\n[ ] Passo D\n[ ] Passo E"}' | tail -1 | sed 's/.*\(Now step 3 of 5: Passo C\.\).*/\1/')"
 o=$(KATANA_UI=1 "$K" tool TodoWrite "$W" 2>/dev/null </dev/null)
 chk "TodoWrite marcador TODO igual ao do todo antigo" "${SOH}TODO [x] Run tests\\n[ ] Fix bug\\n[ ] Write docs\\n" "$(printf '%s\n' "$o" | sed -n '1p' | tr -d '\n')"
 # plano em linhas de texto (mais barato que o array): [x] feito, [>] ou [~] em andamento, [ ] ou nada pendente

@@ -234,7 +234,7 @@ static void cxb_limits(const UioeCtx *cx, const UioeRequest *r, const UioeTarget
         if (!strncmp(l, "code.flow:", 10) || !strncmp(l, "code.symbols", 12) || !strncmp(l, "docs.search:", 12) || !strncmp(l, "scope:", 6) || !strncmp(l, "not consulted:", 14)) continue;
         CL("%s", l);
     }
-    if (cx->s && cx->s->todo_open > 0) CL("an earlier todo list still has %d unfinished step(s); this message is newer and comes first: if it changes the plan, follow it and rewrite or drop the old steps", cx->s->todo_open);
+    if (cx->s && cx->s->todo_open > 0) CL("an earlier todo list still has %d unfinished step(s); this message is newer and comes first: answer it first, keep the steps already done and change only what it changes", cx->s->todo_open);
     if (rt->notrouted[0]) { char nr[300]; snprintf(nr, sizeof nr, "%s", rt->notrouted); for (char *p = nr; *p; p++) if (*p == ';') *p = ','; size_t L = strlen(nr); while (L && (nr[L - 1] == ' ' || nr[L - 1] == ',')) nr[--L] = 0; CL("not consulted: %s", nr); }
     if (rc->nnotreread) CL("%d item(s) are shown without a reread (verification budget)", rc->nnotreread);
     if (rc->nstale) CL("%d item(s) failed the reread because the file changed since it was indexed, and were left out", rc->nstale);

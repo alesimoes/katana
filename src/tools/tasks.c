@@ -192,6 +192,10 @@ static void ct_todowrite(const char *js, const char *end, char *out, size_t cap)
 }
 /* grava a lista nova no lugar da antiga e escreve o resultado */
 static void ct_todo_commit(CtTask *nt, int n, char *out, size_t cap) {
+    /* passo concluido nao volta: o modelo reenvia a lista (depois de uma mensagem nova) com os feitos como pendentes e o
+       primeiro como [>]; o texto igual ao de um passo ja feito continua feito (senao o motor manda refazer o passo 1) */
+    for (int i = 0; i < n; i++)
+        for (int j = 0; j < g_ct_ntasks; j++) if (g_ct_tasks[j].st == 2 && nt[i].st != 2 && strcmp(g_ct_tasks[j].subject, nt[i].subject) == 0) { nt[i].st = 2; break; }
     /* plano vazio ou igual nao e progresso: o modelo ficava em laco so reescrevendo a lista (prova de 21/11/2026) */
     if (g_ct_ntasks && ct_task_count(2) < g_ct_ntasks) {
         int same = n == g_ct_ntasks, cur = 0;
