@@ -140,7 +140,10 @@ static void agent_home(char *out, size_t cap) {
 
 /* registro de acoes: ~/.katana/agente.log (KATANA_LOG muda o caminho); uma linha: data, ferramenta, argumentos, resultado.
  * Argumentos ate 2000 e resultado ate 1000 caracteres; o que passa disso e cortado e termina em "...[+N]" (N = o que faltou).
- * Os leitores (katana agentlog, learn, export, dashboard, desktop) leem esse formato de linha.
+ * Quinto campo: "origin=<origem>[/<sessao>]". Origem: console, ui (desktop ou web), headless (katana -p), mcp-serve, teacher; "test" quando
+ * nao ha origem (katana tool, toolrun, toolparse, distill e outros comandos de teste) e KATANA_LOG esta definido. Sem origem e sem KATANA_LOG
+ * nada e gravado: o registro padrao so recebe uso real do agente (os testes sujavam o registro do dono). katana agentlog separa pela origem.
+ * Os leitores (katana agentlog, learn, export, dashboard, desktop) leem esse formato de linha; alog_origin_cut separa o quinto campo.
  * Segunda saida opcional (KATANA_LOG_JSON=1): ~/.katana/agente.jsonl (ao lado do KATANA_LOG, se este existir), uma linha JSON por
  * chamada, com os argumentos e o resultado ate 16 KB, duracao, codigo de saida/erro e o pedido/sessao; modo 0600; passa para
  * agente.jsonl.1 ao chegar a 64 MB. */
@@ -151,6 +154,18 @@ static void agent_home(char *out, size_t cap) {
 static double g_alog_t0;                  /* inicio da chamada (monotonico, segundos); 0 = sem medida (posto por dispatch.c) */
 static int g_alog_req = -1;               /* numero do pedido (g_undo_req) */
 static char g_alog_sess[256];             /* nome da sessao gravada, se houver */
+static char g_alog_origin[24];            /* de onde vem a chamada (console, ui, headless, mcp-serve, teacher); vazio = teste ou comando de desenvolvimento */
+/* separa o quinto campo ("\torigin=...") do resultado de uma linha do registro: corta o resultado ali e devolve a origem (sem a sessao, em
+ * org), ou NULL se a linha nao tem origem (gravada antes de 2026-12-03) */
+static const char *alog_origin_cut(char *res, char *org, size_t cap) {
+    char *o = strstr(res, "\torigin=");
+    if (!o) { if (cap) org[0] = 0; return NULL; }
+    *o = 0; o += 8;
+    size_t n = strcspn(o, "/\t\r\n");
+    if (n >= cap) n = cap - 1;
+    memcpy(org, o, n); org[n] = 0;
+    return o;
+}
 static double alog_now(void) {
 #ifdef _WIN32
     return (double)GetTickCount64() / 1000.0;
@@ -219,6 +234,7 @@ static void alog_json(const char *dir, const char *name, const char *args, const
     if (code >= 0) fprintf(f, "%d", code); else fputs("null", f);
     fprintf(f, ",\"request\":%d,\"session\":", g_alog_req);
     if (g_alog_sess[0]) alog_jesc(f, g_alog_sess, 255, &cx); else fputs("null", f);
+    fputs(",\"origin\":", f); alog_jesc(f, g_alog_origin[0] ? g_alog_origin : "test", 23, &cx);
     fprintf(f, ",\"pid\":%d}\n", (int)getpid());
     fclose(f);
 }
@@ -259,6 +275,7 @@ static void agent_log_raw(const char *name, const char *args, const char *res) {
     g_alog_t0 = 0;
     const char *e = getenv("KATANA_LOG");
     if (e && *e) snprintf(p, sizeof p, "%s", e);
+    else if (!g_alog_origin[0]) return;      /* teste ou comando de desenvolvimento sem KATANA_LOG: nada no registro do dono */
     else {
         char h[1024];
         agent_home(h, sizeof h);
@@ -294,7 +311,7 @@ static void agent_log_raw(const char *name, const char *args, const char *res) {
     char ts[32];
     const time_t t = time(NULL);
     strftime(ts, sizeof ts, "%Y-%m-%d %H:%M:%S", localtime(&t));
-    fprintf(f, "%s\t%s\t%s\t%s\n", ts, name, a, r);
+    fprintf(f, "%s\t%s\t%s\t%s\torigin=%s%s%s\n", ts, name, a, r, g_alog_origin[0] ? g_alog_origin : "test", g_alog_sess[0] ? "/" : "", g_alog_sess);
     fclose(f);
 }
 

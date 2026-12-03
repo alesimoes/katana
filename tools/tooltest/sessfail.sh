@@ -93,7 +93,7 @@ has "pasta dada: as sessoes das subpastas" "conversation failures in 1 session f
 printf 'x' > "$T/bad.ksess"
 o=$("$K" agentlog "$T/bad.ksess" 2>&1)
 has "arquivo que nao e sessao: aviso" "is not a readable katana session" "$o"
-printf '2026-12-03 10:00:00\tRead\t{"file_path": "a"}\tok\n' > "$T/al.log"
+printf '2026-12-03 10:00:00\tRead\t{"file_path": "a"}\tok\torigin=console\n' > "$T/al.log"
 o=$("$K" agentlog "$T/al.log" 2>&1)
 has "registro dado sozinho: a tabela do registro" "1 calls" "$o"
 no "registro dado sozinho: sem as sessoes" "conversation failures" "$o"

@@ -623,6 +623,8 @@ static void cb_read_log(const char *path, CbMetrics *m) {
             char *t1 = p + 19, *t2 = strchr(t1 + 1, '\t');
             if (t2) {
                 char *t3 = strchr(t2 + 1, '\t');
+                char org[24];
+                if (t3) alog_origin_cut(t3 + 1, org, sizeof org);
                 const char *res = t3 ? t3 + 1 : "";
                 uint64_t h = 1469598103934665603ULL;
                 for (const char *q = t1 + 1; q < t2; q++) { h ^= (unsigned char)*q; h *= 1099511628211ULL; }

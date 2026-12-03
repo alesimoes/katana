@@ -7,6 +7,7 @@ K=${1:?usage: memory.sh /path/to/katana}
 case $K in /*) ;; *) K=$(pwd)/$K ;; esac
 export KATANA_MEM=$(mktemp -u)/memoria.txt
 mkdir -p "$(dirname "$KATANA_MEM")"
+export KATANA_LOG="$(dirname "$KATANA_MEM")/agente.log"     # as chamadas destes testes nao vao para o ~/.katana/agente.log do dono
 trap 'rm -rf "$(dirname "$KATANA_MEM")"' EXIT
 N=0; F=0
 has() { N=$((N+1)); case $3 in *"$2"*) echo "ok   $1" ;; *) F=$((F+1)); echo "FAIL $1"; echo "  faltou: $2"; echo "  obtido: $3" ;; esac; }
