@@ -236,6 +236,67 @@ Not covered: the child processes' log files (`part.log`, `train.log`) are writte
 disk there is caught only through the missing `import_stats:` line or the failed exit code; `katana train` writing the
 `.kspec` is checked by its existing return value (not re-tested here with a full disk).
 
+### The task gate (2026-12-03, plan row N1)
+
+A lower validation loss on synthetic curriculum data does not prove that the agent got better at real work. Since
+2026-12-03 a new `.kspec` becomes the desktop's spec only after it passes the task gate:
+
+```
+katana codebench gate --model M.gguf --spec new.kspec [--base-spec old.kspec] [--tasks 'a,b-*'] [--extra DIR]
+                      [--repeat N] [--timeout S] [--out gate.json] [--katana BIN] [--env K=V]...
+```
+
+- **Two sides, the same tasks.** The base side runs the agent with `KATANA_SPEC=0` (the model without any spec) or,
+  with `--base-spec`, with the spec active today; the candidate side runs it with `KATANA_SPEC=new.kspec`. Each run is
+  an ordinary codebench run (fresh folder, own `HOME`, hidden tests, process group killed at the time limit).
+- **Alternating, as the measuring rules require** (`docs/knowledge.md` section 7): the two sides of one task run back
+  to back and the order flips every pair (base, candidate / candidate, base / ...), so drift over the night falls on
+  both sides alike. With `--repeat N` the whole task list runs N times in that pattern.
+- **Verdict.** Only pairs where both sides ran count (a task whose setup failed on either side is left out of both).
+  `PASS` when the candidate solves at least as many runs as the base; `FAIL` when it solves fewer, and also when the
+  candidate never reached the model (no round and no call in any run: the `.kspec` did not load), even if the base
+  solved nothing; `ERROR` when nothing ran or the base side never reached the model. Exit code 0 = PASS (activate),
+  1 = FAIL, 2 = could not judge (missing spec file, no tasks, base never started). Any code other than 0 means
+  "do not activate". A tie passes: the spec is trained for conventions and tools, and the gate only guards against
+  losing ground on real tasks.
+- **Output.** One line per run, then the verdict line, e.g.
+  `gate: PASS  candidate 6/8  base 5/8  gained 2  lost 1  skipped 0  (54 min) - ...`. With `--out gate.json`
+  the result is a JSON object: `verdict`, `reason`, `model`, `candidate_spec`, `base_spec`, `pairs`, `base_solved`,
+  `candidate_solved`, `repeat`, `timeout`, `seconds`, `gained` / `lost` / `skipped` (task names), `order` (`"b"`/`"c"`
+  in the order the runs happened), `tasks` (per task: `dir`, and `base` / `candidate` as one `true`/`false`/`null`
+  per attempt) and `runs` (the path of `gate.json.runs.jsonl`, one codebench result line per run, labels `base` and
+  `candidate`, readable by `codebench compare` after splitting by label). Without `--out` the JSON goes to stdout.
+- **Default task set** (`tools/codebench/gate.txt`, one name or glob per line): `conv-brief-test`, `conv-brief-never`,
+  `conv-skill-order`, `conv-mcp-call` (conventions the curriculum teaches), `lru`, `intervals`, `find-port` (small
+  fixes and a terminal job) and `write-todo-cli` (a program from nothing): 8 tasks, 16 runs per round. All offline
+  and deterministic. The default time limit per run in the gate is 600 s, so the worst case is 160 minutes.
+  **Estimated** time, not measured (no codebench run with Qwen3.6 exists yet): 2 to 6 minutes per run for these
+  tasks including the model load, so about 30 to 100 minutes per round. The night script runs the gate after
+  each round, so a night has fewer rounds than before.
+- **Replays of real sessions** (N2 will produce the seeds). A replay is an ordinary codebench task in a private folder
+  outside the repository (session content is the owner's), passed with `--extra DIR` (`DIR/tasks/<name>/`); every
+  task there joins the gate. The format, checked by `katana codebench verify --dir DIR`:
+  `instruction.md` = the user's message that failed (as typed); `repo/` = the files the agent needs to start (may be
+  just `.keep`); `hidden/test_hidden*.py` = a check of the outcome the user wanted, through side effects only (files,
+  logs of a fake MCP server), never the model's words; `solution/` or `solution/solve.sh` = a reference that passes;
+  optional `setup.py` (servers, variables) as in any task; optional `replay.json` with
+  `{"session": "...", "turn": N, "pattern": "repeated-call|asked-known-fact|replan|no-text-answer"}`, not read by the
+  runner. Name them `replay-<date>-<short>`.
+- **Night script.** `tools/night/continuous-run.sh` is the canonical night script (the copy in `~/.katana/training`
+  comes from it). After a round writes a `.kspec`, it runs the gate with `--base-spec ~/.katana/specs/katana.kspec`
+  when one is active (`GATE_BASE=none` compares with the model without a spec), `--extra ~/.katana/gate` when that
+  folder has `tasks/`, `GATE_REPEAT` (1) and `GATE_TIMEOUT` (600); writes `gate-<date>-r<round>.json` and `.log` in the
+  training folder and the verdict line in the night log; copies the spec to `~/.katana/specs/katana.kspec` only on
+  exit code 0. A rejected round does not stop the night: the next round still continues from the latest trained
+  state (the training chain is not reset to the active spec). `GATE=0` turns the gate off (activation by validation
+  loss as before, for diagnosis only); `SMOKE=1 SMOKE_GATE=1` runs one round and the gate without activating.
+- **Tests without a model** (`tools/traintest/gate_part.sh`, part of `tools/traintest/run.sh`): a stand-in agent that
+  solves tasks depending on `KATANA_SPEC` checks PASS (8/10 against 4/10, with an extra replay task, `--base-spec` and
+  `--repeat 2`), the order of the runs as the agent saw them, FAIL when a task is lost, FAIL when the candidate never
+  reaches the model, a tie passing, exit code 2 for a missing spec file, and the night script with a stand-in
+  `specialize` and gate: the approved round becomes the active spec, the rejected one does not, and the gate of the
+  second round compares against the active spec. Not run with the real model.
+
 ## Commands
 
 ```

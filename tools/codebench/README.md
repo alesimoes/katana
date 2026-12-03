@@ -60,6 +60,15 @@ Limits to keep in mind: 21 tasks is a small sample, so only large differences me
 p-value); the tasks are small and in one language; the agent can read the visible code and write its own tests, but
 never sees `hidden/`.
 
+## Task gate (`gate`)
+
+`katana codebench gate --model M.gguf --spec new.kspec [--base-spec old.kspec] [--tasks ...] [--extra DIR] [--repeat N]
+[--timeout S] [--out gate.json]` runs the same tasks with and without a specialization (`KATANA_SPEC`), alternating
+with the order flipped every pair, and prints `gate: PASS|FAIL|ERROR` with the solved counts of each side; exit code 0
+means the candidate solves at least what the base solves. Default tasks: `gate.txt` in this folder; `--extra DIR` adds
+every task of `DIR/tasks/` (private replays of real sessions). Details, JSON fields and the replay task format:
+`docs/specialization.md`, "The task gate".
+
 ## Terminal tasks (`term-*`)
 
 These can only be solved by really using the shell; the answer goes to a file that the hidden test checks.

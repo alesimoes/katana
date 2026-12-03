@@ -988,6 +988,162 @@ static int cb_run(CbOpt *o) {
     return 0;
 }
 
+/* ---- gate: o portao de tarefas da especializacao ----
+ * Roda o mesmo conjunto de tarefas com o lado base (KATANA_SPEC=0, ou --base-spec) e com o candidato (KATANA_SPEC=
+ * --spec), intercalados por tarefa e com a ordem trocada a cada par (base cand, cand base, ...) para que a deriva da
+ * maquina caia nos dois lados. Veredito: PASS quando o candidato resolve pelo menos o que a base resolve (soma das
+ * execucoes que valem; um par em que um dos lados foi pulado sai dos dois). O lado que nunca chegou ao modelo (nenhuma
+ * rodada nem chamada em nenhuma execucao) nao conta como zero: base assim e erro (codigo 2), candidato assim e FAIL
+ * (o .kspec nao carregou). Codigo de saida: 0 PASS (ativar), 1 FAIL, 2 nao deu para julgar. */
+typedef struct { const char *dir; char *name; } CbGTask;
+typedef struct { int ran, passed, skipped, started; } CbGRun;
+
+/* lista de tarefas do arquivo gate.txt: uma por linha (nome ou glob), # comenta; devolve "a,b,c" (NULL se nao ha) */
+static char *cb_gate_list(const char *path) {
+    char *t = cb_slurp(path, NULL);
+    if (!t) return NULL;
+    Buf b = {0};
+    for (char *p = t; *p; ) {
+        char *nl = strchr(p, '\n'); if (nl) *nl = 0;
+        char *h = strchr(p, '#'); if (h) *h = 0;
+        char *s = p; while (*s == ' ' || *s == '\t' || *s == '\r') s++;
+        size_t n = strlen(s); while (n && (s[n - 1] == ' ' || s[n - 1] == '\t' || s[n - 1] == '\r')) s[--n] = 0;
+        if (n) { if (b.n) buf_str(&b, ","); buf_str(&b, s); }
+        if (!nl) break;
+        p = nl + 1;
+    }
+    free(t);
+    return b.p;
+}
+
+static void cb_gate_names(Buf *j, const CbGTask *ts, const int *idx, int n) {
+    buf_str(j, "[");
+    for (int i = 0; i < n; i++) { if (i) buf_str(j, ", "); cb_json_str(j, ts[idx[i]].name); }
+    buf_str(j, "]");
+}
+
+static int cb_gate(CbOpt *o, const char *spec, const char *base_spec, const char *extra, const char *json_out) {
+    /* tarefas: as da lista (gate.txt ou --tasks) na pasta do codebench, mais todas as da pasta extra (replays) */
+    CbGTask *ts = NULL; int nt = 0;
+    char **names; int n = cb_select(o, &names);
+    for (int i = 0; i < n; i++) { ts = realloc(ts, sizeof *ts * (size_t)(nt + 1)); ts[nt].dir = o->dir; ts[nt++].name = names[i]; }
+    free(names);
+    if (extra) {
+        CbOpt ox = *o; ox.dir = extra; ox.tasks = NULL;
+        n = cb_select(&ox, &names);
+        for (int i = 0; i < n; i++) { ts = realloc(ts, sizeof *ts * (size_t)(nt + 1)); ts[nt].dir = extra; ts[nt++].name = names[i]; }
+        free(names);
+    }
+    if (!nt) { fprintf(stderr, "gate: nenhuma tarefa (pasta %s/tasks, lista %s)\n", o->dir, o->tasks ? o->tasks : "-"); free(ts); return 2; }
+    const int R = o->repeat, runs = nt * R * 2;
+    printf("gate: %d tasks x %d attempts x 2 sides = %d runs, time limit %d s per run (at most %.0f min)\n", nt, R, runs, o->timeout, runs * o->timeout / 60.0);
+    printf("gate: base %s, candidate %s\n", base_spec ? base_spec : "(no spec)", spec);
+    fflush(stdout);
+    /* arquivo das execucoes (uma linha JSON por execucao, como o run): sempre novo */
+    char runs_path[2600] = "";
+    if (json_out) { snprintf(runs_path, sizeof runs_path, "%s.runs.jsonl", json_out); FILE *f = fopen(runs_path, "wb"); if (f) fclose(f); else runs_path[0] = 0; }
+    char env_base[2600], env_cand[2600];
+    snprintf(env_base, sizeof env_base, "KATANA_SPEC=%s", base_spec ? base_spec : "0");
+    snprintf(env_cand, sizeof env_cand, "KATANA_SPEC=%s", spec);
+    CbGRun *res = xalloc((size_t)nt * (size_t)R * 2, sizeof(CbGRun));      /* [tarefa][tentativa][lado: 0 base, 1 candidato] */
+    Buf order = {0};
+    const double t0 = cb_now();
+    int pair = 0;
+    for (int k = 0; k < R; k++) for (int i = 0; i < nt; i++, pair++) {
+        for (int step = 0; step < 2; step++) {
+            const int side = (pair & 1) ? 1 - step : step;              /* par par: base primeiro; par impar: candidato primeiro */
+            CbOpt ot = *o; ot.dir = ts[i].dir; ot.label = side ? "candidate" : "base";
+            if (ot.nenv < 64) ot.envs[ot.nenv++] = side ? env_cand : env_base;      /* depois dos --env: vale este */
+            Buf rec = {0}; double secs = 0; int tools = 0, gen = 0, to = 0;
+            const int passed = cb_run_task(&ot, ts[i].name, k, &rec, &secs, &tools, &gen, &to);
+            CbGRun *g = &res[((size_t)i * R + k) * 2 + side];
+            g->ran = 1; g->passed = passed;
+            CbObj ob;
+            if (rec.p && cb_parse_obj(rec.p, &ob)) {
+                g->skipped = cb_num(&ob, "skipped", 0) != 0;
+                g->started = cb_num(&ob, "rounds", 0) > 0 || cb_num(&ob, "calls", 0) > 0;
+                cb_obj_free(&ob);
+            }
+            if (runs_path[0]) { FILE *f = fopen(runs_path, "ab"); if (f) { fwrite(rec.p, 1, rec.n, f); fputc('\n', f); fclose(f); } }
+            free(rec.p);
+            if (order.n) buf_str(&order, ", ");
+            buf_str(&order, side ? "\"c\"" : "\"b\"");
+            char att[40] = ""; if (R > 1) snprintf(att, sizeof att, "  attempt %d", k);
+            printf("%-20s %-9s %s  %5.0fs  tools=%d  gen=%d%s%s\n", ts[i].name, side ? "candidate" : "base", g->skipped ? "skip" : passed ? "PASS" : "fail",
+                   secs, tools, gen, to ? "  TIMEOUT" : "", att);
+            fflush(stdout);
+        }
+    }
+    /* contagem: so os pares em que os dois lados valeram */
+    int sb = 0, sc = 0, pairs = 0, started[2] = {0, 0};
+    int *gained = xalloc((size_t)nt + 1, sizeof(int)), *lost = xalloc((size_t)nt + 1, sizeof(int)), *skipped = xalloc((size_t)nt + 1, sizeof(int));
+    int ng = 0, nl = 0, ns = 0;
+    for (int i = 0; i < nt; i++) {
+        int pb = 0, pc = 0, any_skip = 0;
+        for (int k = 0; k < R; k++) {
+            const CbGRun *b = &res[((size_t)i * R + k) * 2], *c = b + 1;
+            if (b->skipped || c->skipped) { any_skip = 1; continue; }
+            pairs++; pb += b->passed; pc += c->passed;
+            started[0] += b->started; started[1] += c->started;
+        }
+        sb += pb; sc += pc;
+        if (any_skip) skipped[ns++] = i;
+        if (pc > pb) gained[ng++] = i;
+        if (pc < pb) lost[nl++] = i;
+    }
+    const char *verdict, *reason;
+    int rc;
+    if (!pairs) { verdict = "ERROR"; reason = "no task ran on both sides (every pair skipped)"; rc = 2; }
+    else if (!started[0]) { verdict = "ERROR"; reason = "the base side never reached the model (no round and no call in any run)"; rc = 2; }
+    else if (!started[1]) { verdict = "FAIL"; reason = "the candidate never reached the model (the .kspec did not load?)"; rc = 1; }
+    else if (sc >= sb) { verdict = "PASS"; reason = "the candidate solves at least what the base solves"; rc = 0; }
+    else { verdict = "FAIL"; reason = "the candidate solves less than the base"; rc = 1; }
+    const double secs = cb_now() - t0;
+    printf("gate: %s  candidate %d/%d  base %d/%d  gained %d  lost %d  skipped %d  (%.0f min) - %s\n", verdict, sc, pairs, sb, pairs, ng, nl, ns, secs / 60, reason);
+    /* resultado em JSON */
+    Buf j = {0}; char num[160];
+    buf_str(&j, "{\"verdict\": "); cb_json_str(&j, verdict);
+    buf_str(&j, ", \"reason\": "); cb_json_str(&j, reason);
+    buf_str(&j, ", \"model\": "); cb_json_str(&j, o->model);
+    buf_str(&j, ", \"candidate_spec\": "); cb_json_str(&j, spec);
+    buf_str(&j, ", \"base_spec\": "); if (base_spec) cb_json_str(&j, base_spec); else buf_str(&j, "null");
+    snprintf(num, sizeof num, ", \"pairs\": %d, \"base_solved\": %d, \"candidate_solved\": %d, \"repeat\": %d, \"timeout\": %d, \"seconds\": %.1f",
+             pairs, sb, sc, R, o->timeout, secs);
+    buf_str(&j, num);
+    buf_str(&j, ", \"gained\": "); cb_gate_names(&j, ts, gained, ng);
+    buf_str(&j, ", \"lost\": "); cb_gate_names(&j, ts, lost, nl);
+    buf_str(&j, ", \"skipped\": "); cb_gate_names(&j, ts, skipped, ns);
+    buf_str(&j, ", \"order\": ["); buf_str(&j, order.p ? order.p : ""); buf_str(&j, "]");
+    buf_str(&j, ", \"tasks\": [");
+    for (int i = 0; i < nt; i++) {
+        if (i) buf_str(&j, ", ");
+        buf_str(&j, "{\"task\": "); cb_json_str(&j, ts[i].name);
+        buf_str(&j, ", \"dir\": "); cb_json_str(&j, ts[i].dir);
+        for (int side = 0; side < 2; side++) {
+            buf_str(&j, side ? ", \"candidate\": [" : ", \"base\": [");
+            for (int k = 0; k < R; k++) {
+                const CbGRun *g = &res[((size_t)i * R + k) * 2 + side];
+                if (k) buf_str(&j, ", ");
+                buf_str(&j, g->skipped ? "null" : g->passed ? "true" : "false");
+            }
+            buf_str(&j, "]");
+        }
+        buf_str(&j, "}");
+    }
+    buf_str(&j, "]");
+    if (runs_path[0]) { buf_str(&j, ", \"runs\": "); cb_json_str(&j, runs_path); }
+    buf_str(&j, "}\n");
+    if (json_out) {
+        FILE *f = fopen(json_out, "wb");
+        if (!f || fwrite(j.p, 1, j.n, f) != j.n) { fprintf(stderr, "gate: nao gravou %s\n", json_out); if (rc == 0) rc = 2; }
+        if (f) fclose(f);
+    } else fputs(j.p, stdout);
+    free(j.p); free(order.p); free(res); free(gained); free(lost); free(skipped);
+    for (int i = 0; i < nt; i++) free(ts[i].name);
+    free(ts);
+    return rc;
+}
+
 static void cb_self(char *out, size_t cap) {
     const ssize_t n = readlink("/proc/self/exe", out, cap - 1);
     if (n > 0) out[n] = 0; else out[0] = 0;
@@ -1008,7 +1164,11 @@ static void cb_usage(void) {
         "                         [--teacher URL --teacher-model M --distill-out f.jsonl [--teacher-key-env VAR] [--teacher-format qwen|json|gemma4|glm]]\n"
         "     katana codebench verify [--tasks ...]      cada tarefa falha intacta e passa com a solucao (sem modelo)\n"
         "     katana codebench compare A.jsonl B.jsonl   ganhas, perdidas, teste do sinal, custo medio e medidas do registro do agente\n"
-        "     katana codebench list [--tasks ...]\n");
+        "     katana codebench list [--tasks ...]\n"
+        "     katana codebench gate --model M.gguf --spec new.kspec [--base-spec old.kspec] [--tasks 'a,b-*'] [--extra PASTA] [--repeat N]\n"
+        "                          [--timeout S] [--out gate.json] [--katana BIN] [--env K=V]...\n"
+        "                          portao da especializacao: base e candidato intercalados; PASS (codigo 0) quando o candidato\n"
+        "                          resolve pelo menos o que a base resolve; 1 FAIL; 2 nao deu para julgar. Tarefas padrao: gate.txt\n");
 }
 
 static int codebench_main(int argc, char **argv) {
@@ -1018,7 +1178,9 @@ static int codebench_main(int argc, char **argv) {
         if (argc != 3) { cb_usage(); return 1; }
         return cb_compare(argv[1], argv[2]);
     }
-    if (strcmp(sub, "run") && strcmp(sub, "verify") && strcmp(sub, "list")) { cb_usage(); return 1; }
+    if (strcmp(sub, "run") && strcmp(sub, "verify") && strcmp(sub, "list") && strcmp(sub, "gate")) { cb_usage(); return 1; }
+    const int gate = !strcmp(sub, "gate");
+    const char *spec = NULL, *base_spec = NULL, *extra = NULL; int timeout_set = 0;
     signal(SIGPIPE, SIG_IGN);
     CbOpt o; memset(&o, 0, sizeof o);
     o.timeout = 900; o.repeat = 1; o.label = "run"; o.mode = "agent"; o.python = "python3"; o.tkeyenv = "TEACHER_API_KEY"; o.tformat = "qwen";
@@ -1031,7 +1193,10 @@ static int codebench_main(int argc, char **argv) {
         if (!strcmp(k, "--model")) o.model = v;
         else if (!strcmp(k, "--out")) o.out = v;
         else if (!strcmp(k, "--tasks")) o.tasks = v;
-        else if (!strcmp(k, "--timeout")) o.timeout = atoi(v);
+        else if (!strcmp(k, "--timeout")) { o.timeout = atoi(v); timeout_set = 1; }
+        else if (gate && !strcmp(k, "--spec")) spec = v;
+        else if (gate && !strcmp(k, "--base-spec")) base_spec = v;
+        else if (gate && !strcmp(k, "--extra")) extra = v;
         else if (!strcmp(k, "--label")) o.label = v;
         else if (!strcmp(k, "--katana")) o.katana = v;
         else if (!strcmp(k, "--mode")) { if (strcmp(v, "agent")) { fprintf(stderr, "codebench: --mode e agent\n"); return 1; } o.mode = v; }
@@ -1062,6 +1227,32 @@ static int codebench_main(int argc, char **argv) {
     { char t[2400]; cb_abspath(o.dir, t, sizeof t); snprintf(dir_buf, sizeof dir_buf, "%s", t); o.dir = dir_buf; }
     if (!strcmp(sub, "list")) return cb_list(&o);
     if (!strcmp(sub, "verify")) return cb_verify(&o);
+    if (gate) {
+        if (!o.model || !spec) { fprintf(stderr, "gate: --model e --spec sao obrigatorios\n"); return 2; }
+        if (o.teacher || o.sessions) { fprintf(stderr, "gate: --teacher e --sessions nao valem aqui\n"); return 2; }
+        static char spec_abs[2500], base_abs[2500], extra_abs[2500];
+        if (!cb_exists(spec)) { fprintf(stderr, "gate: o candidato %s nao existe\n", spec); return 2; }
+        if (base_spec && !cb_exists(base_spec)) { fprintf(stderr, "gate: a base %s nao existe\n", base_spec); return 2; }
+        cb_abspath(spec, spec_abs, sizeof spec_abs); spec = spec_abs;
+        if (base_spec) { cb_abspath(base_spec, base_abs, sizeof base_abs); base_spec = base_abs; }
+        if (extra) {
+            char t[2600]; snprintf(t, sizeof t, "%s/tasks", extra);
+            if (!cb_isdir(t)) { fprintf(stderr, "gate: %s nao tem tasks/\n", extra); return 2; }
+            cb_abspath(extra, extra_abs, sizeof extra_abs); extra = extra_abs;
+        }
+        static char *list;
+        if (!o.tasks) {                                            /* conjunto padrao: gate.txt na pasta do codebench */
+            char gp[2600]; snprintf(gp, sizeof gp, "%s/gate.txt", o.dir);
+            list = cb_gate_list(gp);
+            if (!list) { fprintf(stderr, "gate: sem --tasks e sem %s\n", gp); return 2; }
+            o.tasks = list;
+        }
+        if (!timeout_set) o.timeout = 600;
+        const char *json_out = o.out; o.out = NULL;
+        cb_abspath(o.katana ? o.katana : self, katana_abs, sizeof katana_abs); o.katana = katana_abs;
+        cb_abspath(o.model, model_abs, sizeof model_abs); o.model = model_abs;
+        return cb_gate(&o, spec, base_spec, extra, json_out);
+    }
     /* run */
     if (o.teacher) {
         if (!o.tmodel || !o.distill_out || !o.out) { fprintf(stderr, "codebench: --teacher precisa de --teacher-model, --distill-out e --out\n"); return 1; }

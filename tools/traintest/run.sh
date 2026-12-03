@@ -423,6 +423,8 @@ else echo "distill: FALHOU"; fail=1; fi
 if $K import "$D/llama.gguf" "$D/teacher.jsonl" "$D/teacher_train.jsonl" 2>/dev/null | grep -q "^import: 1 de 2"; then echo "import do professor (so a aprovada): ok"; else echo "import do professor: FALHOU"; fail=1; fi
 # 11b. katana codebench (o juiz em C): verify, compare, prazo, limpeza e medidas do registro, sem modelo
 . tools/traintest/codebench_part.sh
+# 11c. portao de tarefas da especializacao (katana codebench gate) e o script da noite, com agente e treino de mentira
+. tools/traintest/gate_part.sh
 # 12. selecao do katana import e katana specialize (teacher, tools, code)
 . tools/traintest/specialize_part.sh
 # o agente no formato do Gemma 4: os mesmos cenarios do ChatML, compactacao ao vivo, notas, subagente, conferencia com o template

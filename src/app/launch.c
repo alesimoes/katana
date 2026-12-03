@@ -1428,6 +1428,8 @@ static void main_usage(FILE *f) {
         "  katana codebench run --model M.gguf --out r.jsonl [--tasks 'a,b-*'] [--repeat N] [--timeout S] [--label L] [--env K=V]...\n"
         "  katana codebench verify|list [--tasks ...]   /   katana codebench compare A.jsonl B.jsonl\n"
         "                                 o juiz: tarefas com testes escondidos (tools/codebench); o agente roda como processo filho\n"
+        "  katana codebench gate --model M.gguf --spec new.kspec [--base-spec old.kspec] [--out gate.json]\n"
+        "                                 portao da especializacao: base e candidato intercalados; codigo 0 = ativar\n"
         "  katana specialize <modelo.gguf> [all|teacher|tools|code|knowledge] [--from PASTA] [--sessions PASTA] [--hours H] [--wait-idle [H]] [--dry-run]\n"
         "                                 a rotina da noite: conhecimento, dados, plano de memoria, treino e relatorio (padroes no katana.cfg)\n"
         "  katana specialize --status           relatorio das noites (janelas vistas, perda, comandos para testar e ativar)\n"
