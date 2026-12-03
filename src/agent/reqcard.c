@@ -20,7 +20,8 @@ static void rk_qkey(const char *a, size_t n, char *k, size_t cap) {
 /* quantidade em s+i: numero seguido de unidade conhecida; devolve o fim (0 = nao e quantidade) e o fim do numero+unidade em *ue */
 static size_t rk_qty_at(const char *s, size_t i, size_t *ue) {
     static const char *const U[] = {"kcal", "mcg", "\xc2\xb5g", "mg", "kg", "ml", "iu", "ui", "cm", "mm", "km", "gb", "mb", "tb", "kb", "min", "anos", "years",
-        "dias", "days", "semanas", "weeks", "meses", "months", "horas", "hours", "vezes", "times", "reais", "%", "g", "l", "m", "h", NULL};
+        "dias", "days", "semanas", "weeks", "meses", "months", "horas", "hours", "vezes", "times", "reais", "segundos", "seconds", "sec", "ms",
+        "workers", "conexoes", "conex\xc3\xb5" "es", "connections", "threads", "linhas", "rows", "%", "g", "l", "m", "h", NULL};
     static const char *const R[] = {"/semana", "/week", "/dia", "/day", "/mes", "/month", "/h", " por semana", " por dia", " ao dia", " por mes", " per week", " per day", " a week", " a day", " semanais", " diarios", NULL};
     size_t j = i;
     if (!isdigit((unsigned char)s[j])) return 0;
@@ -74,6 +75,30 @@ static void rk_scan(const char *s, int msg, int add, char *keys, size_t kcap) {
             if (t - i >= 3) { char k[100]; snprintf(k, sizeof k, "%.*s", (int)(t - i), s + i); if (add) rk_push(RK_PATH, s + i, t - i, k, msg); RK_KEY(k); }
             i = e; continue;
         }
+        if (bow && s[i] == '`') {      /* nome entre crases: funcao, variavel, arquivo */
+            const char *q = strchr(s + i + 1, '`');
+            if (q && q - (s + i) - 1 >= 2 && q - (s + i) - 1 <= 60 && !memchr(s + i + 1, '\n', (size_t)(q - (s + i) - 1))) {
+                char k[100]; snprintf(k, sizeof k, "%.*s", (int)(q - (s + i) + 1), s + i);
+                if (add) rk_push(RK_PATH, s + i, (size_t)(q - (s + i) + 1), k, msg);
+                RK_KEY(k);
+                i = (size_t)(q - s) + 1; continue;
+            }
+        }
+        if (bow && (isalnum((unsigned char)s[i]) || s[i] == '_')) {      /* caminho relativo (src/a.py) ou arquivo com extensao (settings.conf) */
+            size_t e = i; int sl = 0, dot = 0, alpha = 0;
+            while (e < n && !isspace((unsigned char)s[e]) && !strchr(")]>\"'`,;", s[e])) { if (s[e] == '/') sl = 1; if (s[e] == '.') dot = 1; if (isalpha((unsigned char)s[e])) alpha = 1; e++; }
+            size_t t = e; while (t > i && strchr(".:!?", s[t - 1])) t--;
+            const char *ld = NULL; for (size_t j = i; j < t; j++) if (s[j] == '.') ld = s + j;
+            int ext = ld && t - (size_t)(ld - s) - 1 >= 1 && t - (size_t)(ld - s) - 1 <= 5;
+            for (const char *x = ld ? ld + 1 : NULL; x && x < s + t; x++) if (!isalnum((unsigned char)*x)) ext = 0;
+            if (ext && ld && isdigit((unsigned char)ld[1])) ext = 0;      /* 2.5, 1.6: numero */
+            if (alpha && t - i >= 4 && ((sl && s[i] != '/' && memchr(s + i, '/', t - i) != s + t - 1) || (dot && ext && !sl))) {
+                char k[100]; snprintf(k, sizeof k, "%.*s", (int)(t - i), s + i);
+                if (add) rk_push(RK_PATH, s + i, t - i, k, msg);
+                RK_KEY(k);
+                i = e; continue;
+            }
+        }
         if (isdigit((unsigned char)s[i]) && (i == 0 || (!rk_alpha((unsigned char)s[i - 1]) && !isdigit((unsigned char)s[i - 1]) && s[i - 1] != '.' && s[i - 1] != ','))) {
             size_t ue = 0; const size_t e = rk_qty_at(s, i, &ue);
             if (e) {
@@ -100,30 +125,63 @@ static size_t rk_sent(const char *p) {
     for (; p[l] && p[l] != '\n'; l++) if (strchr(".!?", p[l]) && (!p[l + 1] || isspace((unsigned char)p[l + 1]))) break;
     return l;
 }
-/* o pedido do usuario: a primeira frase com cara de pedido (ou a primeira frase da primeira mensagem), curta e literal */
+/* palavra de pedido no comeco de uma palavra da frase lo (minusculas): pergunta, verbo de pedido ou de acao */
+static int rk_marked(const char *lo) {
+    static const char *const M[] = {"quero", "queria", "preciso", "gostaria", "pode", "poderia", "fa\xc3\xa7", "faca", "faz", "fazer", "monte", "montar", "monta", "crie", "criar", "cria",
+        "me ajud", "me d", "me cita", "me mostr", "plano", "acrescent", "adicion", "corrig", "consert", "troc", "mud", "mostr", "ach", "procur", "verific", "confer", "rod", "remov",
+        "apag", "explic", "manda", "envi", "imprim", "export", "cancel", "abr", "compar", "sobe", "copi", "renomei", "configur", "instal", "escrev", "le ", "leia", "ve ", "veja",
+        "quanto", "quantos", "quantas", "qual", "quais", "onde", "como", "o que", "por que", "want", "need", "please", "can you", "could you", "would you", "make", "create", "help",
+        "write", "build", "plan", "add", "fix", "rename", "show", "find", "check", "list", "run", "remove", "delete", "update", "change", "explain", "tell", "give", "send", "print",
+        "export", "report", "cancel", "set up", "look", "read", "open", "compare", "install", "use", "audit", "what", "where", "how", "which", "who", "why", "when", "is there", NULL};
+    if (strchr(lo, '?')) return 1;
+    for (const char *w = lo; *w; w++) {
+        if (w != lo && rk_alpha((unsigned char)w[-1])) continue;
+        for (int i = 0; M[i]; i++) { const size_t l = strlen(M[i]); if (!strncmp(w, M[i], l) && (M[i][l - 1] == ' ' || !rk_alpha((unsigned char)w[l]) || l >= 4)) return 1; }
+    }
+    return 0;
+}
+/* linha colada de saida de programa (falha de teste, erro, pilha): nao e o pedido */
+static int rk_pasted(const char *p) {
+    static const char *const P[] = {"FAIL", "ERROR", "Error", "Traceback", "PASS", "File \"", "  ", "\t", "at ", "E ", "> ", "$ ", "panic:", "warning:", "error:", NULL};
+    for (int i = 0; P[i]; i++) if (!strncmp(p, P[i], strlen(P[i]))) return 1;
+    return 0;
+}
+/* o pedido do usuario: as frases com cara de pedido, na ordem, ate 88 bytes; sem cumprimento ("Oi!", "e ai"), sem a abertura de cortesia
+ * ("Por gentileza:", "rapidinho:"), sem frase so de contexto e sem linha colada. Frase de pedido curta ("qual, e para que?") leva junto a
+ * frase anterior, que diz do que se trata. Sem nenhuma, a frase mais longa da primeira mensagem */
 static void rk_ask(const char *s, int msg) {
-    static const char *const M[] = {"?", "quero", "queria", "preciso", "gostaria", "pode ", "poderia", "fa\xc3\xa7", "faca", "fazer", "monte", "montar", "crie", "criar",
-        "me ajud", "me d", "plano", "want", "need", "please", "can you", "could you", "make", "create", "help", "write", "build", "plan", NULL};
     while (*s && isspace((unsigned char)*s)) s++;
     if (strlen(s) < 20) return;      /* "ok", "continue", "oi, tudo bem?": nao e pedido a lembrar */
     { int w = 0; for (const char *p = s; *p; p++) if (*p == ' ' && p[1] && p[1] != ' ') w++; if (w < 2) return; }      /* sem tres palavras nao e frase (comando, marca) */
-    const char *best = NULL; size_t bl = 0;
-    for (const char *p = s; *p && !best; ) {
-        size_t l = rk_sent(p); if (p[l] == '?' || p[l] == '!') l++;
-        char lo[400]; size_t m = l < sizeof lo - 1 ? l : sizeof lo - 1;
-        for (size_t i = 0; i < m; i++) lo[i] = (char)tolower((unsigned char)p[i]);
+    char t[400]; size_t tl = 0; t[0] = 0;
+    const char *prev = NULL, *lng = NULL; size_t prevl = 0, lngl = 0; int bol = 1;
+    for (const char *p = s; *p; ) {
+        size_t l = rk_sent(p); if (p[l] == '?' || p[l] == '!' || p[l] == '.') l++;
+        const char *q = p; size_t ql = l; const int pasted = bol && rk_pasted(p);
+        bol = p[l] == '\n' || !p[l];
+        { const char *c = memchr(q, ':', ql < 30 ? ql : 30);      /* abertura de cortesia ate os dois pontos */
+          if (c && c[1] == ' ') { int w = 1; for (const char *x = q; x < c; x++) if (*x == ' ') w++; if (w <= 4) { ql -= (size_t)(c + 1 - q); q = c + 1; while (ql && *q == ' ') { q++; ql--; } } } }
+        while (ql && isspace((unsigned char)q[ql - 1])) ql--;
+        char lo[400]; size_t m = ql < sizeof lo - 1 ? ql : sizeof lo - 1;
+        for (size_t i = 0; i < m; i++) lo[i] = (char)tolower((unsigned char)q[i]);
         lo[m] = 0;
-        for (int i = 0; M[i]; i++) if (strstr(lo, M[i])) { best = p; bl = l; break; }
-        p += l; while (*p && (strchr(".!?\n", *p) || isspace((unsigned char)*p))) p++;
+        int words = 1; for (size_t i = 0; i < m; i++) if (lo[i] == ' ') words++;
+        if (!pasted && words >= 2 && rk_marked(lo)) {
+            if (!tl && ql < 25 && prev && prevl + ql + 2 < sizeof t) tl = (size_t)snprintf(t, sizeof t, "%.*s ", (int)prevl, prev);      /* pedido curto: a frase anterior da o assunto */
+            if (tl + ql + 2 < sizeof t) tl += (size_t)snprintf(t + tl, sizeof t - tl, "%s%.*s", tl && t[tl - 1] != ' ' ? " " : "", (int)ql, q);
+        }
+        if (!pasted && words >= 4) { prev = q; prevl = ql; if (ql > lngl) { lng = q; lngl = ql; } }
+        p += l; while (*p && (strchr(".!?\n", *p) || isspace((unsigned char)*p))) { if (*p == '\n') bol = 1; p++; }
     }
-    if (!best && msg == 1) { best = s; bl = rk_sent(s); }
-    if (!best) return;
-    while (bl && isspace((unsigned char)best[bl - 1])) bl--;
-    char t[100];
-    if (bl > 88) { size_t c = 88; while (c > 40 && best[c] != ' ') c--; snprintf(t, sizeof t, "%.*s...", (int)c, best); }
-    else snprintf(t, sizeof t, "%.*s", (int)bl, best);
+    if (!tl && msg == 1 && lng && lngl < sizeof t) tl = (size_t)snprintf(t, sizeof t, "%.*s", (int)lngl, lng);
+    if (!tl) return;
+    while (tl && (isspace((unsigned char)t[tl - 1]) || t[tl - 1] == '.')) t[--tl] = 0;
+    for (char *c = t; *c; c++) if (*c == '"') *c = '\'';
+    char o[100];
+    if (tl > 88) { size_t c = 88; while (c > 40 && t[c] != ' ') c--; while (c && strchr(",;:", t[c - 1])) c--; snprintf(o, sizeof o, "%.*s...", (int)c, t); }
+    else snprintf(o, sizeof o, "%s", t);
     char k[100]; snprintf(k, sizeof k, "%d", msg);
-    rk_push(RK_ASK, t, strlen(t), k, msg);
+    rk_push(RK_ASK, o, strlen(o), k, msg);
 }
 /* a lista dos fatos de mensagens anteriores que `skip` (chaves da mensagem nova, uma por linha; NULL = nenhuma) nao repete, ate cap bytes:
  * primeiro os fatos, depois os pedidos, na ordem em que vieram. Devolve quantos itens entraram */
