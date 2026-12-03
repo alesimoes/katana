@@ -207,11 +207,12 @@ static void rp_absorb(void) {
 static void rc_clear(void) { g_rc_n = 0; g_rs_n = 0; g_rd_toomany = 0; }
 static void rc_reset(void) { rp_absorb(); rc_clear(); }
 static void rs_forget_read(const char *abs);
-static void rd_forget_all(void) { g_rp_n = 0; g_rpc_n = 0; g_rc_n = 0; for (int i = 0; i < g_rs_n; ) { g_rs[i].how &= ~2; if (!g_rs[i].how) g_rs[i] = g_rs[--g_rs_n]; else i++; } }
+static void rd_forget_all(void) { ru_clear(); g_rp_n = 0; g_rpc_n = 0; g_rc_n = 0; for (int i = 0; i < g_rs_n; ) { g_rs[i].how &= ~2; if (!g_rs[i].how) g_rs[i] = g_rs[--g_rs_n]; else i++; } }
 /* o resultado de um Read de `key` (o caminho como o modelo o escreveu: absoluto ou relativo) saiu do contexto: o que foi entregue desse
  * arquivo deixa de valer, e uma releitura entrega o texto de novo */
 static void rd_forget_key(const char *key) {
     if (!key || !*key) return;
+    ru_forget("Read", key);      /* a releitura identica roda de novo (reuse.c) */
     while (key[0] == '.' && key[1] == '/') key += 2;
     const size_t kl = strlen(key);
     if (!kl) return;

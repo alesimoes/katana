@@ -1060,9 +1060,16 @@ static int run_main(int argc, char **argv) {
            linhas "FORGET <caminho>" e "COMPACT": resultado de Read saiu do contexto / conversa compactada; linha "END": o modelo respondeu sem chamar ferramenta (imprime se o motor fecha o ultimo passo e se manda o lembrete) */
         static char res[TOOL_WEB + 512], ln[20000];
         int pl = 0, pl_old = 0;
-        g_web = 0; g_rd_delta_on = 1;      /* a leitura por diferenca liga como no laco */
+        g_web = getenv("KATANA_WEB") && !strcmp(getenv("KATANA_WEB"), "1"); g_rd_delta_on = 1;      /* a leitura por diferenca liga como no laco; web so com KATANA_WEB=1 (teste com servidor local) */
         while (fgets(ln, sizeof ln, stdin)) {
             ln[strcspn(ln, "\r\n")] = 0;
+            if (!strncmp(ln, "SAY ", 4)) {      /* teste: mensagem do usuario; imprime a ficha do pedido como a nota sem bloco do UIOE (vazia: nada a lembrar) */
+                static char ck[240], nt[4000]; rcard_user(ln + 4, ck, 200);
+                if (ck[0]) KNOTE(CARD, nt, sizeof nt, ln + 4, ck); else snprintf(nt, sizeof nt, "%s", ln + 4);
+                printf("%s\n----\n", nt);
+                rr_reset(); int td = 0; const int tn = todo_count(&td); pl_old = tn > td; pl = 0; g_todo_touched = 0; continue;
+            }
+            if (!strcmp(ln, "CARD")) { static char ck[400]; rcard_all(ck, 300); printf("[card: %s]\n----\n", ck); continue; }      /* teste: a ficha inteira (capsula do resumo) */
             if (!strcmp(ln, "USER")) { rr_reset(); int td = 0; const int tn = todo_count(&td); pl_old = tn > td; pl = 0; g_todo_touched = 0; continue; }
             if (!strncmp(ln, "FORGET ", 7)) { rd_forget_key(ln + 7); continue; }      /* o resultado de um Read desse arquivo saiu do contexto (context.c) */
             if (!strcmp(ln, "COMPACT")) { rd_forget_all(); continue; }      /* a conversa foi compactada */
@@ -1079,6 +1086,7 @@ static int run_main(int argc, char **argv) {
             if (rr_check(ln, csig, res, sizeof res)) { printf("%s\n----\n", res); continue; }
             agent_tool_run(ln, sp + 1, sp + 1 + strlen(sp + 1), res, sizeof res);
             rr_after(ln, csig, rp_failed(res));
+            ru_after(ln, csig, sp + 1, sp + 1 + strlen(sp + 1), rp_failed(res));
             loop_plan_note(res, sizeof res, ln, ++pl, pl_old);
             printf("%s\n----\n", res);
         }

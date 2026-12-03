@@ -37,6 +37,8 @@ typedef enum {
     KN_FINISH_EXAMPLE, KN_FINISH_TEST, KN_FINISH_DONE,   /* T2, T3: antes de encerrar */
     KN_FLOW_EVID, KN_FLOW_DECL,            /* F2, F3: evidencia buscada pelo estado do fluxo; declaracao de ferramenta carregada para o passo (agent/flowmem.c, flow.c; desligadas por padrao) */
     KN_FLOW_NEXT,                          /* F1: estado do fluxo e proximo passo (agent/flow.c, docs/flows.md); fim de um resultado ou do pedido */
+    KN_REUSE,                              /* R21: chamada de leitura identica a uma de um pedido anterior desta conversa, resultado ainda no contexto (agent/reuse.c; KATANA_REUSE=0 desliga) */
+    KN_CARD,                               /* Q6: ficha do pedido: fatos das mensagens anteriores que a nova nao repete (agent/reqcard.c); so sai SEM bloco do UIOE: com bloco vira clausula de `Not found / limits` (ctxb.c) */
     KN_RESUME,                             /* F4: o bloco de reentrada (agent/resume_note.c, docs/flow-resume.md); fim do pedido que segue a reentrada */
     KN_COUNT
 } KnKind;
@@ -82,6 +84,9 @@ enum { KN_BUDGET = 1 };                                    /* flag: conta no orc
 #define KNF_GIVE_CMD "%s\n[katana: the user asked you to GIVE them the command (or text), so they run or use it themselves. Do not run it, do not search, do not plan: write the exact command now in a code block, with one line saying what it does. If you do not know it, say what you tried and what is missing.]"
 #define KNF_TODO_PREV "%s\n[katana: your todo list from before still has %d unfinished steps. This message is newer and comes first: " \
     "answer it first. Keep the steps already done; change only the steps this message changes.]"
+#define KNF_REUSE "[katana: this exact call was already made earlier in this conversation and its full result is above, unchanged. " \
+    "It was not run again and the result is not repeated here: use the result above.]"
+#define KNF_CARD "%s\n[katana: earlier messages of this conversation already gave: %s. Use these; do not ask the user for them again.]"
 #define KN_LINKS_HEAD "\n[katana: linked files you have not read yet: "
 #define KNF_LINKS KN_LINKS_HEAD "%s]"
 #define KNF_READ_CURSOR "[katana: lines 1-%lld of %s were already given to you in %s; here is the rest, from line %lld]\n"
@@ -175,6 +180,8 @@ static const KnSpec KN_TAB[KN_COUNT] = {
     [KN_FLOW_EVID]       = {"flow_evidence",   KN_INFO,  KN_RESULT, 0, 0, KNF_FLOW_EVID},
     [KN_FLOW_DECL]       = {"flow_decl",       KN_INFO,  KN_RESULT, 0, 0, KNF_FLOW_DECL},
     [KN_FLOW_NEXT]       = {"flow_next",       KN_ORDER, KN_RESULT, 0, 0, KNF_FLOW_NEXT},
+    [KN_REUSE]           = {"reuse",           KN_INFO,  KN_RESULT, 0, 0, KNF_REUSE},
+    [KN_CARD]            = {"card",            KN_INFO,  KN_REQUEST,0, 0, KNF_CARD},
     [KN_RESUME]          = {"resume",          KN_ORDER, KN_REQUEST,0, 0, KNF_RESUME},
 };
 
