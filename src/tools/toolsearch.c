@@ -16,12 +16,12 @@ int ct_tool_info(int i, const char **name, const char **desc, const char **props
 #endif
 
 static const char CT_TOOLSEARCH_DESC[] =
-    "Load the full definition (name, description, parameters) of tools that were announced by name only, so you can call them. "
-    "Query forms: \"select:Name1,Name2\" loads exactly those tools; otherwise a keyword search over tool names and descriptions "
-    "(a word written +word must appear in the name; the other words rank the results). Returns one JSON definition per line, "
-    "or \"No matching tools\".";
+    "Find a tool for a job by words: a keyword search over tool names and descriptions (a word written +word must appear in the name; "
+    "the other words rank the results). Returns one JSON definition per line, or \"No matching tools\". Not needed to call a tool you can name: "
+    "every tool is called directly by name, and a call with wrong arguments returns that tool's usage. \"select:Name\" returns the definition of "
+    "that tool.";
 static const char CT_TOOLSEARCH_PROPS[] =
-    "\"query\": {\"type\": \"string\", \"description\": \"select:Name1,Name2 to load tools by exact name, or keywords (+word requires it in the name)\"}, "
+    "\"query\": {\"type\": \"string\", \"description\": \"Keywords (+word requires it in the name), or select:Name for one tool's definition\"}, "
     "\"max_results\": {\"type\": \"integer\", \"description\": \"Maximum number of results of a keyword search (default 5); select: always loads every name given\"}";
 static const char CT_TOOLSEARCH_REQ[] = "\"query\"";
 
@@ -185,9 +185,14 @@ static void ct_toolsearch(const char *js, const char *end, char *out, size_t cap
         }
         if (o + 2 < cap) { out[o++] = '.'; out[o] = 0; }
     }
-    /* ferramenta que o prompt de sistema ja declara: a definicao completa vai, com o aviso de que a chamada nao era necessaria */
-    if (had[0] && shown && o + strlen(had) + 160 < cap)
-        snprintf(out + o, cap - o, "\n[%s: already in your tool list, so no ToolSearch is needed before calling %s. Call the tool directly.]", had, strchr(had, ',') ? "them" : "it");
+    /* select de uma ferramenta que existe: a definicao vai, com o aviso de que a chamada nao era necessaria. Toda ferramenta se chama direto
+       pelo nome (as declaradas, as da lista curta do prompt e as dos servidores MCP); uma chamada errada devolve o uso dela no erro */
+    char nm[300] = ""; size_t no2 = 0;      /* so as da tabela: o esquema inteiro de uma ferramenta MCP que o cartao corta e um uso legitimo */
+    for (int k = 0; sel && k < shown && no2 + 64 < sizeof nm; k++) if (!strstr(v[pick[k]].name, "__")) no2 += (size_t)snprintf(nm + no2, sizeof nm - no2, "%s%.60s", no2 ? ", " : "", v[pick[k]].name);
+    if (nm[0] && o + 200 < cap) {
+        snprintf(out + o, cap - o, "\n[%s%s: no ToolSearch is needed before a call. Call %s directly by name; a call with wrong arguments returns the usage.]",
+                 nm, had[0] ? " (already declared in your tool list)" : "", strchr(nm, ',') ? "them" : "it");
+    }
     free(pick); tsr_free(v, n); free(q);
 }
 

@@ -136,7 +136,7 @@ enum { KN_BUDGET = 1 };                                    /* flag: conta no orc
 #define KNF_PLAN_DONE "\n[katana: ran plan %s without a turn; all %d steps are done, results above: answer the user.]"
 #define KNF_PLAN_FAIL "\n[katana: plan step %d failed, so katana stopped running the plan there%s. Fix that step or do it another way; the later steps did not run.]"
 #define KNF_FLOW_EVID "\n[katana: evidence for the next step: %s]\n"
-#define KNF_FLOW_DECL "\n[katana: declaration of %s, loaded for this step (no ToolSearch needed)]\n"
+#define KNF_FLOW_DECL "\n[katana: declaration of %s, loaded for this step (call it directly)]\n"
 
 typedef struct {
     const char *name;           /* rotulo estavel (log, relatorio) */

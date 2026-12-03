@@ -9,7 +9,7 @@ finding F7: without it a model asked to remember something had nothing to call).
 
 Design: one shell tool that keeps its working directory, whole-file and exact-snippet file tools with a
 "read before you change" rule, search with output modes, a task list edited item by item, and the less common tools
-announced by name only and loaded on demand (`ToolSearch`), so they cost no context until used.
+listed by name with their required arguments and called directly (no loading step; a wrong call returns the tool's usage).
 
 ## Status (2026-11-21)
 
@@ -37,17 +37,48 @@ Every tool has a test script in `tools/tooltest/` that runs it without a model
 Measured: the 1251 checks pass; `tools/traintest/run.sh` passes, including a whole-loop run with the tiny test model
 and the mock teacher with this set (Write, Edit, Bash with the working-directory reset, Grep).
 
-The prompt declares 12 tools (the lean list of `docs/tools-review.md`): `Bash`, `Read`, `Edit`, `Write`, `Find`, `Symbols`,
-`Grep`, `TodoWrite`, `AskUserQuestion`, `WebSearch`, `WebFetch` and `ToolSearch`, and lists the rest by name
-(`Skill` and `SubagentHandback` are not listed: skills are named in the environment block, the hand-back exists only inside a
-sub-agent). File names are found with `Find` or `Bash ls`, changes in many places are `Grep` plus
-`Edit` (`replace_all`) or a `Bash` script, and the plan is `TodoWrite`. The table has 38 tools (`Remember` added
-2026-11-29, loaded through `ToolSearch` like the other less common ones). The teacher takes its tool list from the
+The prompt declares 11 tools (the lean list of `docs/tools-review.md`): `Bash`, `Read`, `Edit`, `Write`, `Find`, `Symbols`,
+`Grep`, `TodoWrite`, `AskUserQuestion`, `WebSearch` and `WebFetch`, and lists the rest with their required arguments, to be
+called directly by name (see "Direct calls" below; `Skill`, `ToolSearch` and `SubagentHandback` are not listed: skills are named in
+the environment block, `ToolSearch` is only a keyword search, the hand-back exists only inside a sub-agent). File names are found with `Find` or `Bash ls`, changes in many places are `Grep` plus
+`Edit` (`replace_all`) or a `Bash` script, and the plan is `TodoWrite`. The table has 41 tools (`Remember` added
+2026-11-29, listed by name like the other less common ones). The teacher takes its tool list from the
 prompt, so it follows the switch.
 
 The declarations in the prompt are a short form kept in `src/tools/table.c` (`g_ct_short`): the system prompt is
 8.8k characters (19k with the full descriptions).
 `ToolSearch` returns the full description and schema of any tool.
+
+## Direct calls (N7, 2026-12-03)
+
+Real log (`~/.katana/agente.log`, last 7 days, 821 calls): 118 calls (14%) were `ToolSearch`, each a full model turn (about 70 s on
+this machine), even `select:Write`, `select:Read` and `select:Bash`. Now no tool needs a loading step:
+
+- **Prompt.** The "more tools" line lists every tool of the table that is not declared, with its required arguments, `...` when it
+  has optional ones: `TaskStop(task_id), Monitor(command, description, ...), ..., Remember(fact), ...` (`ct_sig`, `ct_sigs` in
+  `table.c`). `ToolSearch` is no longer declared.
+- **Argument check against the full schema** (`ct_check_args` in `table.c`, before every tool of the table): a number or a
+  true/false argument with another value (`limit: "abc"`) is refused before the tool runs, with the usage. A missing required argument
+  or a name the schema does not have does not block (some tools accept another shape); if the tool then fails, its error is followed
+  by `wrong arguments for X: missing ... / Y is not an argument of X` and the usage. An unknown argument on a call that works gets
+  `[katana: Y is not an argument of X and was ignored; its arguments: X(a, b?, ...)]`.
+- **Usage on the first error.** The usage (`Usage of X:` first sentence of the description, then each argument with type,
+  `required` and its description, cut at 110 characters; `ct_usage`) follows the first error of a tool in a conversation, for tools
+  outside the lean list (the lean ones are declared, or trained into the model). MCP tools: the first error of a tool carries
+  `[katana: arguments of X: <schema>]`.
+- **`ToolSearch`** stays for a keyword search, a question about a tool's description, and the full schema of an MCP tool whose card is
+  cut. `select:` of a tool of the table still answers (no turn is saved once the call is made, so the answer is useful), with
+  `[X: no ToolSearch is needed before a call. Call it directly by name; ...]`.
+- **Constrained decoding** (`callgrammar.c`) takes every tool of the table with its full schema first; a tool the prompt also declares
+  keeps the full set of properties, but the required list and the free-text properties are those of the short declaration (what the
+  model read). Found on the way: the scan of the `<tools>` block stopped at the phrase "within <tools></tools> XML tags" of the
+  prompt and found no tool at all, so the declared required lists were never applied.
+- **Curriculum.** `x-tools` and `x-rare` call the tools directly (no `ToolSearch select:` before, no "get the tool" plan step; the
+  `sel` column of `x-rare` is gone); `curriculum check` rejects a `ToolSearch select:` of a table tool followed by a call to it; the
+  coverage tier of `ToolSearch` is C. `x-concept` (a question answered from a tool's description) and `mcp-schema` keep their `select:`.
+- Prompt sizes (`katana agentsys`, bytes, same machine): qwen 10650 -> 10556, json 10422 -> 10328, glm 10489 -> 10395,
+  gemma4 9710 -> 9630.
+- Test: `tools/tooltest/directcall.sh` (38 checks), `katana calltest` (149, 7 new for direct calls). Nothing measured with a model.
 
 Not measured, not done:
 - No run with Qwen3.6 or Gemma 4 yet: the effect of this set on the local models is unknown.
@@ -666,8 +697,8 @@ prompts scheduled inside the session, delivered when the agent is idle (the same
 notification and file hand-over to the interface. `PushNotification` calls `notify-send` only when there is no interface
 (`KATANA_UI` unset) and `KATANA_NO_NOTIFY` is unset, empty or `0`; with `KATANA_NO_NOTIFY=1` the result says that
 notifications are turned off and that the model should tell the user in its answer (the curriculum generator sets it).
-`ExitWorktree` with `remove` ignores untracked `__pycache__/` folders and `*.pyc` files when it checks for unsaved work. `ToolSearch(query)`: returns the declaration of tools listed by
-name only. `select:A,B,...` loads every name given (`max_results` limits only the word search); definitions that do not fit the result are listed as "N more not shown". It offers only what the agent may call: tools refused by `--disallowed-tools`, not ready, or `SubagentHandback` outside a sub-agent are left out. `Skill(skill, args)`: loads instructions from `.katana/skills/<name>/SKILL.md`; a skill in the "ability" format
+`ExitWorktree` with `remove` ignores untracked `__pycache__/` folders and `*.pyc` files when it checks for unsaved work. `ToolSearch(query)`: keyword search over the tools (not
+needed to call one: see "Direct calls"). `select:A,B,...` returns every name given (`max_results` limits only the word search); definitions that do not fit the result are listed as "N more not shown". It offers only what the agent may call: tools refused by `--disallowed-tools`, not ready, or `SubagentHandback` outside a sub-agent are left out. `Skill(skill, args)`: loads instructions from `.katana/skills/<name>/SKILL.md`; a skill in the "ability" format
 (`name`, `when`, `needs`, `args`, numbered `steps`, `done`, `report`, `fail`) has its `needs` checked, its steps written as
 the task list and `$arg` replaced, and lists its extra files; the system prompt carries one line naming the skills.
 `ReportFindings`, `EndConversation`, `PowerShell`, and the MCP resource tools. `Bash`, `Write` and `Edit` (and, per file, `Rename`, `Replace` and `Patch`) obey the `never:`

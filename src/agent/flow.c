@@ -531,7 +531,7 @@ static int flow_before(const char *name, const char *js, const char *end, char *
         const int dup = fl_job_same_cmd(cmd);
         if (dup) { snprintf(g_fl.dev, sizeof g_fl.dev, "this same command is ALREADY running as task %d; a second copy will stop at the same place. ", dup); g_fl.task = dup; if (!fl_in(FL_TERMINAL)) fl_enter(FL_TERMINAL, 1, 1, "duplicate command"); }
         else if (t && t->id == FL_IMAGE && !strstr(cmd, "render generate") && t->st != 3) snprintf(g_fl.dev, sizeof g_fl.dev, "off the flow: a picture is made by the Render tool, not by a shell command. ");
-        else if (strstr(cmd, "katana render") && !fl_in(FL_IMAGE) && (render_have(0) || render_have(1))) snprintf(g_fl.dev, sizeof g_fl.dev, "pictures are made with the Render tool (ToolSearch select:Render), not with the katana command line. ");
+        else if (strstr(cmd, "katana render") && !fl_in(FL_IMAGE) && (render_have(0) || render_have(1))) snprintf(g_fl.dev, sizeof g_fl.dev, "pictures are made with the Render tool, not with the katana command line. ");
     }
     free(cmd);
 #ifndef _WIN32
@@ -546,7 +546,7 @@ static int flow_before(const char *name, const char *js, const char *end, char *
     }
     if (!g_fl.dev[0] && !strcmp(name, "WebSearch")) {      /* a web nao documenta o programa em que o modelo roda */
         char *q = ct_str(js, end, "query"); char f[300] = ""; if (q) fl_fold(q, f, sizeof f); free(q);
-        if (strstr(f, "katana")) { g_fl.dev_soft = 1; snprintf(g_fl.dev, sizeof g_fl.dev, "if you mean the katana program you run in: the web does not document it. Its help is local (`katana <command>` with no arguments prints the usage; ToolSearch gives each tool's declaration). "); }
+        if (strstr(f, "katana")) { g_fl.dev_soft = 1; snprintf(g_fl.dev, sizeof g_fl.dev, "if you mean the katana program you run in: the web does not document it. Its help is local (`katana <command>` with no arguments prints the usage). "); }
     }
     rz_dead_check(name, js, end);      /* tentativa morta de antes da reentrada (resume.c): so anota o desvio */
     return 0;

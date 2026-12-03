@@ -1,7 +1,10 @@
 # Tool set review (2026-11-23, sizes refreshed 2026-11-30)
 
-The agent declares 12 tools in the prompt: `Bash, Read, Edit, Write, Find, Symbols, Grep, TodoWrite, AskUserQuestion, WebSearch, WebFetch, ToolSearch`
-(all 12 have a short form in `g_ct_short`). Everything else is reachable by name through `ToolSearch`. Nothing in this document was measured:
+The agent declares 11 tools in the prompt: `Bash, Read, Edit, Write, Find, Symbols, Grep, TodoWrite, AskUserQuestion, WebSearch, WebFetch`
+(all have a short form in `g_ct_short`; `ToolSearch` keeps one but is no longer declared). Since 2026-12-03 (N7) everything else is
+listed with its required arguments and called directly by name; a wrong call returns the usage (`docs/tools.md`, "Direct calls").
+The sizes below are of 2026-11-30, before that change (the "More tools" paragraph now carries the signatures, and the prompt went
+from 10650 to 10556 bytes in the qwen format). Nothing in this document was measured:
 the sizes were counted from the code and from `katana agentsys`; statements marked **(opinion)** are judgments.
 
 Related: `docs/uioe-code-audit.md`, `docs/tools.md`, `docs/curriculum.md`, `docs/code-index-lifecycle.md` (the `Symbols tree` design).

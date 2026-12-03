@@ -108,18 +108,47 @@ static void cg_add_parameters(const char *name, const char *params) {
 }
 int ct_tool_info(int i, const char **name, const char **desc, const char **props, const char **req);
 
-/* lista das ferramentas: as declaradas no bloco <tools> do prompt e, no segundo conjunto, as da tabela de src/tools */
+/* a ferramenta ja veio da tabela e o prompt tambem a declara (forma curta): valem as propriedades da tabela (o esquema inteiro,
+ * entao qualquer argumento que a ferramenta aceita pode sair), mas a lista de obrigatorios e a do prompt, que foi o que o modelo
+ * leu, e uma propriedade que o prompt declara como texto continua texto livre */
+static void cg_merge_sys(CgTool *t, const char *params) {
+    char k[64]; const char *v, *e, *p, *props = NULL, *req = NULL;
+    if (!params || *params != '{') return;
+    for (p = params + 1; (e = gs_member(p, k, sizeof k, &v)); p = e) {
+        if (!strcmp(k, "properties")) props = v;
+        else if (!strcmp(k, "required")) req = v;
+    }
+    if (props && *props == '{')
+        for (p = props + 1; (e = gs_member(p, k, sizeof k, &v)); p = e) {
+            int i = 0;
+            while (i < t->np && strcmp(t->pk[i], k)) i++;
+            if (i == t->np) {
+                if (t->np >= CG_MAXP) continue;
+                t->np++; snprintf(t->pk[i], CG_NAME, "%s", k);
+                t->pt[i] = (signed char)cg_typeclass(v);
+                if (t->pt[i]) t->pn[i] = gn_build(v, 0);
+            } else if (!cg_typeclass(v) && t->pt[i] != 2) t->pt[i] = 0;
+        }
+    if (req && *req == '[') {
+        t->req = 0;
+        for (p = req + 1; (e = gs_elem(p, &v)); p = e) {
+            if (*v != '"') continue;
+            for (int i = 0; i < t->np; i++) {
+                const size_t L = strlen(t->pk[i]);
+                if (!strncmp(v + 1, t->pk[i], L) && v[1 + L] == '"') t->req |= 1ULL << i;
+            }
+        }
+    }
+}
+
+/* lista das ferramentas: primeiro todas as da tabela de src/tools com o esquema completo (o modelo chama pelo nome qualquer uma,
+ * declarada ou nao, sem ToolSearch antes), depois as do bloco <tools> do prompt (as que a tabela nao tem entram; as que ela tem
+ * so ajustam os obrigatorios e o que e texto livre) */
 static void cg_setup(const char *sys) {
     g_cg.nt = 0; g_cg.err = 0;
     gr_reset();
     /* gemma4: o prompt ja tem as declaracoes nativas; as ferramentas declaradas vem do bloco JSON guardado na conversao */
     if (sys && g_cg.fmt == CGF_G4 && !strstr(sys, "<tools>") && g_g4_tools_json[0] && !g_cg_only_sys) sys = g_g4_tools_json;
-    if (sys) {
-        static const char *pv[GN_MAXE]; static char names[GN_MAXE][64];
-        int nt = 0;
-        gr_tools_scan(sys, pv, names, &nt);
-        for (int i = 0; i < nt; i++) cg_add_parameters(names[i], pv[i]);
-    }
     if (g_cg_only_sys <= 0) {
         const char *nm, *ds, *pr, *rq;
         for (int i = 0; ct_tool_info(i, &nm, &ds, &pr, &rq); i++) {
@@ -129,6 +158,17 @@ static void cg_setup(const char *sys) {
             buf_str(&b, "["); buf_str(&b, rq); buf_str(&b, "]");
             cg_add(nm, a.p, b.p);
             free(a.p); free(b.p);
+        }
+    }
+    if (sys) {
+        static const char *pv[GN_MAXE]; static char names[GN_MAXE][64];
+        int nt = 0;
+        const char *intro = strstr(sys, "<tools></tools>");      /* a frase de abertura cita a marca antes do bloco de verdade */
+        gr_tools_scan(intro ? intro + 15 : sys, pv, names, &nt);
+        for (int i = 0; i < nt; i++) {
+            CgTool *t = cg_find(names[i]);
+            if (t) cg_merge_sys(t, pv[i]);
+            else cg_add_parameters(names[i], pv[i]);
         }
     }
     if (g_cg_only_sys <= 0) {
@@ -664,6 +704,21 @@ static int calltest(void) {
             CT_EXPECT(cg_prepare(f, rs) && g_cg.nt > 30, w);
         }
         g_tool_xml = x0;
+    }
+    {   /* chamada direta pelo nome (N7): com o prompt real, uma ferramenta so listada sai com o esquema inteiro; uma declarada aceita os
+           argumentos do esquema completo, mas os obrigatorios sao os da declaracao curta */
+        static char rs[32000];
+        const int x0 = g_tool_xml, w0 = g_web; g_tool_xml = 1; g_web = 1;      /* com internet: WebFetch declarada */
+        agent_build_sys(rs, sizeof rs, "");
+        g_tool_xml = x0; g_web = w0;
+        cg_prepare(CGF_XML, rs);
+        CT_EXPECT(cg_text("\n<function=Remember>\n<parameter=fact>\nthe build uses cmake\n</parameter>\n</function>\n</tool_call>", 0) == 2, "direct: Remember only listed by name");
+        CT_EXPECT(cg_text("\n<function=Remember>\n</function>", 0) == 0, "direct: Remember needs fact");
+        CT_EXPECT(cg_text("\n<function=NotebookEdit>\n<parameter=notebook_path>\na.ipynb\n</parameter>\n<parameter=cell_id>\nx\n</parameter>\n<parameter=new_source>\ny\n</parameter>\n</function>\n</tool_call>", 0) == 2, "direct: NotebookEdit full schema");
+        CT_EXPECT(cg_text("\n<function=Grep>\n<parameter=pattern>\na\n</parameter>\n<parameter=multiline>\ntrue\n</parameter>\n</function>\n</tool_call>", 0) == 2, "direct: declared Grep takes a full-schema argument");
+        CT_EXPECT(cg_text("\n<function=WebFetch>\n<parameter=url>\nhttp://x\n</parameter>\n</function>\n</tool_call>", 0) == 2, "direct: WebFetch required list of the prompt (url only)");
+        CT_EXPECT(cg_text("\n<function=WebFetch>\n<parameter=url>\nhttp://x\n</parameter>\n<parameter=prompt>\nq\n</parameter>\n</function>\n</tool_call>", 0) == 2, "direct: WebFetch with prompt");
+        CT_EXPECT(cg_text("\n<function=ToolSearch>\n<parameter=query>\nnotebook\n</parameter>\n</function>\n</tool_call>", 0) == 2, "direct: ToolSearch still callable");
     }
     printf("calltest: %d tests, %d failures\n", n, fail);
 #undef CT_EXPECT

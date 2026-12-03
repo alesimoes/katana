@@ -2105,11 +2105,12 @@ static const char *cu_brief_val(const char *sys, const char *key) {
 static long g_cu_showbad = 10;
 static int g_cu_covfail;               /* check --coverage: ferramenta abaixo do minimo e erro */
 static int g_cu_covmin;                /* check --min N: minimo por ferramenta fora das declaradas (arquivo de validacao: 2) */
-/* faixas: A declaradas no prompt; B so pelo nome (ToolSearch select:Nome antes); C raras (basta o padrao de descoberta).
+/* faixas: A declaradas no prompt; B so pelo nome na lista do prompt (chamadas direto, sem ToolSearch); C raras (basta o padrao de descoberta).
+   ToolSearch e C: so busca por palavras, a descricao de uma ferramenta ou o esquema de uma ferramenta MCP que o cartao corta.
    Minimo em conversas: A 2% do arquivo (pelo menos 5), B 3, C 1. PowerShell fica de fora fora do Windows. */
 static const struct { const char *name; char tier; } g_cu_cov[] = {
     {"Bash", 'A'}, {"Read", 'A'}, {"Edit", 'A'}, {"Write", 'A'}, {"Grep", 'A'}, {"Find", 'A'}, {"Symbols", 'A'}, {"TodoWrite", 'A'}, {"AskUserQuestion", 'A'},
-    {"ToolSearch", 'A'}, {"WebSearch", 'A'}, {"WebFetch", 'A'}, {"Skill", 'A'},
+    {"WebSearch", 'A'}, {"WebFetch", 'A'}, {"Skill", 'A'}, {"ToolSearch", 'C'},
     {"Agent", 'B'}, {"LSP", 'B'}, {"Monitor", 'B'}, {"TaskStop", 'B'}, {"EnterPlanMode", 'B'}, {"ExitPlanMode", 'B'}, {"NotebookEdit", 'B'},
     {"SendUserFile", 'B'}, {"ListMcpResourcesTool", 'B'}, {"ReadMcpResourceTool", 'B'},
     {"EnterWorktree", 'B'}, {"ExitWorktree", 'B'},
@@ -2177,6 +2178,7 @@ static int curriculum_check(const char *path, int stats_only) {
         const char *el, *e;
         int last_asst_final = 0, turn_calls = 0; char turn_first[96] = "", pend_id[400] = "";      /* ids das chamadas da ultima fala ainda sem resultado: ";id;id;" */
         int nfirst_bash = 0, seen_write = 0, done_after = 0, first_call_idx = 0, skill_called = 0, toolsearch_sel = 0;
+        char tsel[400] = "";      /* ferramentas da tabela pedidas com ToolSearch select: nesta conversa (|Nome|) */
         const char *first_bash = NULL, *first_call = NULL, *first_read = NULL, *last_bash = NULL;
         const char *results = cu_fmt("%s", "");
         Buf allres = {0}; buf_str(&allres, "");
@@ -2396,7 +2398,18 @@ static int curriculum_check(const char *path, int stats_only) {
                     const char *sn = cu_jstr(cu_jget(args, "skill"));
                     if (!sn || !strstr(sys, "- Skills (load one with the Skill tool): ") || !(strstr(sys, cu_fmt("): %s: ", sn)) || strstr(sys, cu_fmt("; %s: ", sn)))) CU_BAD("Skill %s nao esta na lista do prompt", sn ? sn : "?");
                 }
-                if (!strcmp(name, "ToolSearch")) { const char *qq = cu_jstr(cu_jget(args, "query")); if (qq && !strncmp(qq, "select:", 7)) toolsearch_sel = 1; }
+                if (!strcmp(name, "ToolSearch")) {
+                    const char *qq = cu_jstr(cu_jget(args, "query"));
+                    if (qq && !strncmp(qq, "select:", 7)) {
+                        toolsearch_sel = 1;
+                        for (const char *q = qq + 7; *q; ) {      /* lembra as da tabela: chamar uma delas depois e o padrao antigo (uma volta a toa) */
+                            const size_t l = strcspn(q, ", ");
+                            const char *nm = cu_fmt("%.*s", (int)l, q);
+                            if (l && ct_lookup(nm) && strlen(tsel) + l + 3 < sizeof tsel) { strcat(tsel, "|"); strcat(tsel, nm); strcat(tsel, "|"); }
+                            q += l; while (*q == ',' || *q == ' ') q++;
+                        }
+                    }
+                } else if (train && strstr(tsel, cu_fmt("|%s|", name))) CU_BAD("ToolSearch select:%s antes de chamar a ferramenta (ela se chama direto pelo nome)", name);
                 if (strstr(name, "__") && train && !strcmp(fam ? fam : "", "mcp-chain")) {
                     /* o id usado tem que ter vindo de um resultado anterior */
                     const char *k2; const char *v2, *e2; char kk[64]; int hit = 0, any = 0;

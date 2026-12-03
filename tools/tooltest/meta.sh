@@ -136,7 +136,7 @@ case $R in
   *) has "toolsearch: select Read" "$R" '{"type": "function", "function": {"name": "Read", "description": '
      has "toolsearch: esquema do Read" "$R" '"parameters": {"type": "object", "properties": {'
      R=$("$K" tool ToolSearch '{"query":"select:read,GREP"}')
-     eq "toolsearch: select ignora maiusculas, 2 ferramentas" "$(printf '%s\n' "$R" | wc -l | tr -d ' ')" "2"
+     eq "toolsearch: select ignora maiusculas, 2 ferramentas" "$(printf '%s\n' "$R" | grep -c '"type": "function"')" "2"
      R=$("$K" tool ToolSearch '{"query":"+notebook"}')
      has "toolsearch: +notebook" "$R" '"name": "NotebookEdit"'
      R=$("$K" tool ToolSearch '{"query":"search the web","max_results":2}')
@@ -220,7 +220,7 @@ has "findings: campos opcionais" "$R" "   Short summary: null
    Outcome: fixed"
 has "findings: segundo sem linha" "$R" '2. b.c
    Leak with "quotes"'
-R=$("$K" tool ReportFindings '{"findings":[{"file":"a.c","summary":"x"}]}'); eq "findings: falta failure_scenario" "$R" "error: findings[0] is missing failure_scenario (file, summary and failure_scenario are required)"
+R=$("$K" tool ReportFindings '{"findings":[{"file":"a.c","summary":"x"}]}'); eq "findings: falta failure_scenario" "$(printf '%s\n' "$R" | head -1)" "error: findings[0] is missing failure_scenario (file, summary and failure_scenario are required)"
 R=$("$K" tool ReportFindings '{"findings":[{"file":"a.c","summary":"x","failure_scenario":"y"},{"summary":"x","failure_scenario":"y"}]}'); has "findings: falta file no segundo" "$R" "error: findings[1] is missing file"
 R=$("$K" tool ReportFindings '{"findings":["texto"]}'); has "findings: item nao objeto" "$R" "error: findings[0] must be an object"
 R=$("$K" tool ReportFindings '{}'); has "findings: sem o array" "$R" "error: findings must be an array"

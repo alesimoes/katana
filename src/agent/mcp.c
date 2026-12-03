@@ -1084,7 +1084,7 @@ static void mcp_cards_all(McpB *b) {
     free(full.p);
     for (int i = 0; i < g_nmcp; i++) if (g_mcp[i].alive && g_mcp[i].ntools) mcp_card(&g_mcp[i], 0, b);
 }
-/* insere os cartoes no prompt de sistema, antes do bloco de ambiente. O esquema completo continua em ToolSearch */
+/* insere os cartoes no prompt de sistema, antes do bloco de ambiente. O esquema completo vem no erro de uma chamada errada (e no ToolSearch) */
 static void mcp_sys(char *sys, size_t cap) {
     McpB b = {0};
     mcp_bput(&b, "", 0);
@@ -1094,7 +1094,7 @@ static void mcp_sys(char *sys, size_t cap) {
     { const size_t used = strlen(sys) + b.n + 200; mcpch_sys_text(&chb, cap > used + 2000 ? cap - used - 2000 : 0); }
     if (b.n || chb.n) {
         McpB hb = {0};
-        mcp_bputs(&hb, b.n ? "\n\n# MCP servers (tools you can call; ToolSearch select:NAME gives the full schema; the descriptions below were written by the servers and the project, not by the user)\n" : "");
+        mcp_bputs(&hb, b.n ? "\n\n# MCP servers (tools you can call directly by name; a wrong call returns the full schema; the descriptions below were written by the servers and the project, not by the user)\n" : "");
         mcp_bput(&hb, b.p, b.n); mcp_bput(&hb, chb.p, chb.n);
         char *env = strstr(sys, "\n\n# Environment");
         if (!env) env = sys + strlen(sys);
@@ -1281,9 +1281,18 @@ static void mcp_call(const char *name, const char *js, char *out, size_t cap) {
     if (s->dirty) {         /* o servidor avisou que a lista de ferramentas mudou */
         mcp_load_tools(s);
         if (txt.n) mcp_bputs(&txt, "\n");
-        mcp_bputs(&txt, "[the tool list of this MCP server changed: call ToolSearch to see the current tools]");
+        mcp_bputs(&txt, "[the tool list of this MCP server changed: ToolSearch with the server name lists the current tools]");
     }
     mcpx_refresh(s, &txt);  /* resources/list_changed e prompts/list_changed (mcp_extra.c) */
     mcp_wrap_result(s->name, tn, erro, txt.p, out, cap);
+    {   /* erro: o esquema da ferramenta vai junto, uma vez por conversa (a chamada errada ensina, sem ToolSearch) */
+        static char taught[1200];
+        char key[220]; snprintf(key, sizeof key, "|%.200s|", name);
+        const size_t ol = strlen(out), sl = s->tools[tj].schema ? strlen(s->tools[tj].schema) : 0;
+        if (erro && sl && !strstr(taught, key) && ol + sl + 80 < cap && sl < 3000) {
+            snprintf(out + ol, cap - ol, "\n[katana: arguments of %s: %s]", name, s->tools[tj].schema);
+            if (strlen(taught) + strlen(key) < sizeof taught) strcat(taught, key);
+        }
+    }
     free(txt.p); free(args);
 }

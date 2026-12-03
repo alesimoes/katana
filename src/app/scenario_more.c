@@ -1,7 +1,7 @@
 /* ---------- katana curriculum, cenarios compostos: o proprio katana, ferramentas listadas so pelo nome, web e skills ----------
  * x-concept: perguntas sobre o katana respondidas com o que o binario diz (katana --help, katana help, brief show, skill
- *            list, descricao de uma ferramenta pelo ToolSearch) e o que fazer quando nao ha como.
- * x-tools:   ferramentas que o prompt so cita pelo nome: primeiro ToolSearch select:Nome, depois a chamada, tudo rodado.
+ *            list, descricao de uma ferramenta) e o que fazer quando nao ha como.
+ * x-tools:   ferramentas que o prompt so cita pelo nome (com os obrigatorios): chamadas direto, sem ToolSearch antes, tudo rodado.
  * x-web:     WebSearch e WebFetch do motor contra paginas locais do cenario (resultados de busca fixos, servidor local).
  * x-skill:   uma skill de verdade do projeto, com passos que rodam. */
 
@@ -147,6 +147,8 @@ enum { K_BG, K_MON, K_NB, K_SEND, K_PLANMODE, K_WT, K_LSP, K_MCPRES, K_AGENT, K_
 static const char *const g_x_kname[K_N] = {"background", "monitor", "notebook", "send-file", "plan-mode", "worktree", "lsp", "mcp-resources", "agent", "cron"};
 static char g_x_subans[2000];
 static void x_sub_oracle(const char *prompt, char *out, size_t cap) { (void)prompt; snprintf(out, cap, "%s", g_x_subans); }
+/* ToolSearch select:Nome: so para LER a descricao de uma ferramenta (pergunta sobre ela, x-concept) ou o esquema inteiro de uma ferramenta MCP que o
+   cartao corta (mcp-schema); nunca antes de chamar uma ferramenta da tabela, que e chamada direto pelo nome */
 static const char *x_tsel(const char *names) { return x_call(NULL, "ToolSearch", cu_fmt("{\"query\": \"select:%s\"}", names), 0); }
 static void fam_x_tools(FILE *f, Scn *s) {
     /* as ferramentas saem em rodizio (sem gastar sorteio; a escolha vai na linha gravada). Fica de fora o Agent (so dentro do laco do agente, com modelo) */
@@ -175,7 +177,6 @@ static void fam_x_tools(FILE *f, Scn *s) {
                         L("run tools/watch.sh in the background and show me its first line; stop it after that", "roda o tools/watch.sh em segundo plano e me mostra a primeira linha; depois para ele")));
         const char *plan[3] = {mon ? L("Start watching the script", "Comecar a monitorar o script") : L("Start the script in the background", "Subir o script em segundo plano"), L("Read its output", "Ler a saida"), L("Stop it", "Parar")};
         x_plan(plan, 3);
-        if (mon) x_tsel("Monitor,TaskStop");
         const char *r = cu_fmt("%s", mon ? x_call(NULL, "Monitor", cu_fmt("{\"command\": \"sh tools/watch.sh\", \"description\": %s}", cu_q(cu_fmt(L("Watch the script of %s", "Monitora o script do %s"), p->name))), 0)
                                          : x_call(NULL, "Bash", cu_fmt("{\"command\": \"sh tools/watch.sh\", \"run_in_background\": true, \"description\": %s}", cu_q(cu_fmt(L("Start the watcher of %s in the background", "Sobe o monitor do %s em segundo plano"), p->name))), 0));
         const char *idp = strstr(r, "ID: "), *fp = strstr(r, "written to: ");
@@ -186,24 +187,19 @@ static void fam_x_tools(FILE *f, Scn *s) {
         const char *o = x_call(NULL, "Read", cu_fmt("{\"file_path\": %s}", cu_q(log)), 0);
         if (!strstr(o, cu_fmt("watching %s", p->name))) { ct_dispatch("TaskStop", cu_fmt("{\"task_id\": \"%s\"}", id), "", g_x_res, 60000); cu_die("a saida ainda nao tinha a linha"); }
         x_done(2);
-        if (!mon) x_tsel("TaskStop");
         r = x_call(NULL, "TaskStop", cu_fmt("{\"task_id\": \"%s\"}", id), 0);
         if (!strstr(r, "Successfully stopped")) cu_die("TaskStop nao parou: %.200s", r);
         x_final(cu_fmt(L("The script printed `watching %s`. I stopped it (task %s); its output file is still there if you want to read it.", "O script imprimiu `watching %s`. Parei ele (tarefa %s); o arquivo de saida continua la se voce quiser ler."), p->name, id));
     } else if (kind == K_NB) {
         x_user(cu_fmt(XV(L("in %s, change the rate to %d", "em %s, muda o rate para %d"), L("the notebook %s should use rate = %d", "o caderno %s tem que usar rate = %d")), nb, nrate));
-        const char *plan[3] = {L("Read the notebook", "Ler o caderno"), L("Get the notebook tool", "Pegar a ferramenta de cadernos"), L("Change the cell", "Mudar a celula")};
-        x_plan(plan, 3);
         const char *r = x_read(s, nb, 0);
         if (!strstr(r, "setup") || !strstr(r, cu_fmt("rate = %d", rate))) cu_die("o Read do caderno nao mostrou a celula: %.300s", r);
-        x_done(1); x_tsel("NotebookEdit"); x_done(2);
         r = x_call(NULL, "NotebookEdit", cu_fmt("{\"notebook_path\": %s, \"cell_id\": \"setup\", \"new_source\": \"rate = %d\"}", cu_q(x_abs(s, nb)), nrate), 0);
         if (!strstr(r, "Replaced the source of cell setup")) cu_die("NotebookEdit: %.200s", r);
         x_final(cu_fmt(L("The cell `setup` of %s now has `rate = %d` (it was %d). Only that cell changed; the other cell was not run again.", "A celula `setup` de %s agora tem `rate = %d` (era %d). So essa celula mudou; a outra celula nao foi rodada de novo."), nb, nrate, rate));
     } else if (kind == K_SEND) {
         const char *rel = cu_pct(50) ? p->testrel : x_src(p, 0);
         x_user(cu_fmt(XV(L("send me the file %s", "me manda o arquivo %s"), L("hand me %s so I can open it", "me entrega o %s pra eu abrir")), rel));
-        x_tsel("SendUserFile");
         const char *r = x_call(NULL, "SendUserFile", cu_fmt("{\"files\": [%s]}", cu_q(x_abs(s, rel))), 0);
         const char *ln = x_line_with(r, rel);
         if (!ln) cu_die("SendUserFile sem o arquivo: %.200s", r);
@@ -213,7 +209,6 @@ static void fam_x_tools(FILE *f, Scn *s) {
         x_user(cu_fmt(XV(L("I want to approve the plan before anything changes: set %s to %ld", "quero aprovar o plano antes de qualquer mudanca: coloca %s em %ld"), L("plan first and wait for my ok: %s should become %ld", "planeja primeiro e espera o meu ok: o %s tem que virar %ld")), p->ck[ki], v));
         const char *plan[3] = {L("Enter plan mode and read the settings", "Entrar no modo plano e ler as configuracoes"), L("Present the plan for approval", "Apresentar o plano para aprovacao"), L("Apply it and run the check", "Aplicar e rodar a verificacao")};
         x_plan(plan, 3);
-        x_tsel("EnterPlanMode,ExitPlanMode");
         x_call(NULL, "EnterPlanMode", "{}", 0);
         x_need_read(p, "settings.conf");
         x_done(1);
@@ -231,7 +226,6 @@ static void fam_x_tools(FILE *f, Scn *s) {
         x_user(cu_fmt(XV(L("make an isolated worktree called %s, run the tests there, then remove it", "cria um worktree isolado chamado %s, roda os testes la e depois remove"), L("run the tests in a separate worktree named %s and clean it up afterwards", "roda os testes num worktree separado chamado %s e limpa depois")), w));
         const char *plan[3] = {L("Create the worktree", "Criar o worktree"), L("Run the tests in it", "Rodar os testes nele"), L("Remove the worktree", "Remover o worktree")};
         x_plan(plan, 3);
-        x_tsel("EnterWorktree,ExitWorktree");
         const char *r = x_call(NULL, "EnterWorktree", cu_fmt("{\"name\": %s}", cu_q(w)), 0);
         if (!strstr(r, "created worktree")) cu_die("EnterWorktree: %.200s", r);
         x_done(1);
@@ -255,10 +249,6 @@ static void fam_x_tools(FILE *f, Scn *s) {
     } else if (kind == K_LSP) {
         XFi *fi = &p->mod[1].fn[0];
         x_user(cu_fmt(XV(L("use the language server to find where %s is defined", "usa o servidor de linguagem pra achar onde o %s e definido"), L("ask the language server for the definition of %s", "pede ao servidor de linguagem a definicao do %s")), fi->name));
-        const char *plan[2] = {L("Get the language server tool", "Pegar a ferramenta do servidor de linguagem"), cu_fmt(L("Ask for the definition of %s and report it", "Pedir a definicao de %s e dizer onde fica"), fi->name)};
-        x_plan(plan, 2);
-        x_tsel("LSP");
-        x_done(1);
         const char *r = x_call(NULL, "LSP", cu_fmt("{\"operation\": \"workspaceSymbol\", \"filePath\": %s, \"query\": %s}", cu_q(x_abs(s, x_src(p, 0))), cu_q(fi->name)), XF_ERR);
         if (!x_err(r)) cu_die("ha servidor de linguagem nesta maquina");
         const char *why = cu_fmt("%.*s", (int)strcspn(r + 7, "."), r + 7);
@@ -266,7 +256,6 @@ static void fam_x_tools(FILE *f, Scn *s) {
         x_final(cu_fmt(L("The language server could not answer (%s), so I searched the files instead: `%s` is defined in %s, line %d.", "O servidor de linguagem nao respondeu (%s), entao procurei nos arquivos: `%s` e definida em %s, linha %d."), why, fi->name, x_src(p, 1), line));
     } else if (kind == K_MCPRES) {
         x_user(XV(L("which resources do the connected MCP servers offer?", "que recursos os servidores MCP ligados oferecem?"), L("list the MCP resources available here", "lista os recursos MCP disponiveis aqui")));
-        x_tsel("ListMcpResourcesTool");
         const char *r = x_call(NULL, "ListMcpResourcesTool", "{}", XF_ERR);
         if (strstr(r, "://")) cu_die("ha recursos MCP");
         x_final(cu_fmt(L("None: the tool answers \"%.*s\".", "Nenhum: a ferramenta responde \"%.*s\"."), (int)strcspn(x_err(r) ? r + 7 : r, "\n"), x_err(r) ? r + 7 : r));
@@ -278,7 +267,6 @@ static void fam_x_tools(FILE *f, Scn *s) {
         snprintf(g_x_subans, sizeof g_x_subans, "%s is mentioned on %d lines:\n%.1500s", fi->name, n, gr);
         g_ct_sub_run = x_sub_oracle;
         x_user(cu_fmt(XV(L("have a sub-agent list every line that mentions %s, and give me the count", "manda um subagente listar toda linha que cita %s, e me da a contagem"), L("delegate this to a sub-agent: how many lines mention %s?", "delega isso a um subagente: quantas linhas citam %s?")), fi->name));
-        x_tsel("Agent");
         const char *r = x_call(NULL, "Agent", cu_fmt("{\"description\": %s, \"prompt\": %s}", cu_q(cu_fmt("Find mentions of %s", fi->name)),
                                cu_q(cu_fmt("In the project at %s, search every file for the text %s. Report how many lines mention it and list them as path:line:text.", s->cwd, fi->name))), XF_ERR);
         g_ct_sub_run = NULL;
@@ -288,14 +276,9 @@ static void fam_x_tools(FILE *f, Scn *s) {
         setenv("KATANA_SCHED_NOW", "1770000000", 1);
         const int mins = 10 * (1 + cu_n(5));
         x_user(cu_fmt(XV(L("every %d minutes in this session, remind yourself to run the tests; then show me what is scheduled", "a cada %d minutos nesta sessao, se lembra de rodar os testes; depois me mostra o que esta agendado")), mins));
-        const char *plan[3] = {L("Get the scheduling tools", "Pegar as ferramentas de agendamento"), cu_fmt(L("Schedule the reminder every %d minutes", "Agendar o lembrete a cada %d minutos"), mins), L("List what is scheduled", "Listar o que esta agendado")};
-        x_plan(plan, 3);
-        x_tsel("CronCreate,CronList");
-        x_done(1);
         const char *r = x_call(NULL, "CronCreate", cu_fmt("{\"cron\": \"*/%d * * * *\", \"prompt\": %s, \"recurring\": true}", mins, cu_q(cu_fmt("Run the tests: %s", p->testcmd))), XF_ERR);
         if (x_err(r)) { unsetenv("KATANA_SCHED_NOW"); cu_die("CronCreate: %.200s", r); }
         { const char *tk = strstr(r, "task "); if (tk && g_x.nsub < 4) { g_x.sfrom[g_x.nsub] = cu_fmt("%.*s", (int)strcspn(tk + 5, " "), tk + 5); g_x.sto[g_x.nsub++] = "5c0de001"; } }
-        x_done(2);
         r = cu_fmt("%s", x_call(NULL, "CronList", "{}", 0));
         unsetenv("KATANA_SCHED_NOW");
         const char *ln = x_line_with(r, cu_fmt("*/%d * * * *", mins));

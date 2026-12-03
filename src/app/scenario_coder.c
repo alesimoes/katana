@@ -1,8 +1,8 @@
 /* ---------- curriculo do agente de codigo com a lista enxuta de ferramentas ----------
  * Sem versao no nome: o curriculo e atualizado no lugar e regerado do zero. Tudo na mesma maquina de scenario.c (projeto de verdade, toda
  * chamada passa pelo despacho do motor, `curriculum check` refaz a conversa byte a byte). Seis familias, escritas sobre os projetos de
- * sete linguagens do scenario_v7.c (X7N, x7_*), com as 12 ferramentas declaradas: Bash, Read, Edit, Write, Find, Symbols, Grep, TodoWrite,
- * AskUserQuestion, WebSearch, WebFetch, ToolSearch. Nao ha Glob: arquivo por nome e Find (ou Bash) e listar pasta e Symbols tree.
+ * sete linguagens do scenario_v7.c (X7N, x7_*), com as 11 ferramentas declaradas: Bash, Read, Edit, Write, Find, Symbols, Grep, TodoWrite,
+ * AskUserQuestion, WebSearch, WebFetch. Nao ha Glob: arquivo por nome e Find (ou Bash) e listar pasta e Symbols tree.
  *   x-nav         navegar com Symbols e Find: refs, uses, tree, flow (chaves de texto), a regra "sabe o nome exato? Symbols; so palavras? Find;
  *                 texto exato? Grep" em situacoes pareadas, Find seguido de Symbols.
  *   x-ctx         o bloco `[katana: context for this request ...]` depois do texto do usuario (o motor o monta de verdade com uioe_prepare em
