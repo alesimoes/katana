@@ -608,6 +608,8 @@ static int rl_writes(const char *name) {
 
 static int ct_todo_autofinish(void);       /* src/tools/tasks.c */
 static int agent(Model *m, int max_tokens, float temp) {
+    { const char *te = getenv("KATANA_TEACHER");      /* origem das linhas do registro de acoes (tools.c) */
+      snprintf(g_alog_origin, sizeof g_alog_origin, "%s", te && *te && strcmp(te, "0") ? "teacher" : getenv("KATANA_UI") ? "ui" : g_hl ? "headless" : "console"); }
     g_rd_delta_on = 1;       /* Read do mesmo arquivo devolve so o que mudou, enquanto a leitura anterior esta no contexto */
     const Config *c = &m->cfg;
     const Tokenizer *tk = &m->tk;
@@ -922,7 +924,7 @@ static int agent(Model *m, int max_tokens, float temp) {
             g_busy = 0;
             printf("\n"); fflush(stdout);
             stats_line(ids.n, t1 - t0, gen, t2 - t1, pos, c->ctx);
-            if (!tskip) agent_log_turn(tn_new, tn_reuse, t1 - t0, t2 - t1, gen);
+            if (!tskip) { alog_sess_set(); agent_log_turn(tn_new, tn_reuse, t1 - t0, t2 - t1, gen); }
             if (cml && !tskip) cp_tick(cp_sys(m, sys), pos, ids.n, gen);
             if (getenv("KATANA_UI")) { printf("\x01" "TOKENS %d %d\n", pos, c->ctx); fflush(stdout); }
             if (cml) {

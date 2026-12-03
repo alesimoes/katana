@@ -51,6 +51,12 @@ static void agent_tool_run(const char *name, const char *js, const char *end, ch
 
 /* O que vem de fora (shell, web, MCP) nao pode imitar uma nota do katana: kn_escape (agent/knote.c) quebra a marca no inicio de linha. */
 
+/* sessao gravada atual, para o campo origin do registro de acoes (tools.c) */
+static void alog_sess_set(void) {
+    const char *sb = strrchr(g_sess_path, '/');
+    snprintf(g_alog_sess, sizeof g_alog_sess, "%s", g_sess_path[0] ? (sb ? sb + 1 : g_sess_path) : "");
+}
+
 /* executa a ferramenta e registra data, ferramenta, argumentos e resultado (ok, erro ou codigo de saida)
  * em ~/.katana/agente.log (KATANA_LOG muda o caminho) */
 static void agent_tool(const char *name, const char *js, const char *end, char *out, size_t cap) {
@@ -58,7 +64,7 @@ static void agent_tool(const char *name, const char *js, const char *end, char *
     snprintf(g_chn_tool, sizeof g_chn_tool, "%s", name);
     g_vis.npend = 0;
     g_alog_t0 = alog_now(); g_alog_req = g_undo_req;
-    { const char *sb = strrchr(g_sess_path, '/'); snprintf(g_alog_sess, sizeof g_alog_sess, "%s", g_sess_path[0] ? (sb ? sb + 1 : g_sess_path) : ""); }
+    alog_sess_set();
     agent_tool_run(name, js, end, out, cap);
     if (kn_external(name)) kn_escape(out, cap);      /* o que vem de fora (shell, web, MCP) nao pode imitar uma nota do katana */
     char a[8192], ra[8192];

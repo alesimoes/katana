@@ -178,6 +178,7 @@ static int mcps_serve_cli(int argc, char **argv) {
     dup2(2, 1);
     { int dn = open("/dev/null", O_RDONLY); if (dn >= 0) { dup2(dn, 0); close(dn); } }
     unsetenv("KATANA_UI");
+    snprintf(g_alog_origin, sizeof g_alog_origin, "mcp-serve");      /* uso real: outro programa chama as ferramentas do katana */
     signal(SIGPIPE, SIG_IGN);
     fprintf(stderr, "katana mcp serve: folder %s%s%s (MCP 2025-11-25)\n", g_mcps_root[0], g_mcps_shell ? ", shell ON" : ", shell off", g_mcps_readonly ? ", read-only" : "");
     FILE *in = fdopen(pin, "r");

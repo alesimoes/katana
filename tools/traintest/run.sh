@@ -141,7 +141,9 @@ $K train "$D/llama.gguf" "$D/copy.jsonl" --batch 4 --steps 400 --lr 0.05 --sched
 # katana export: sessao do agente -> dados (mesmos trechos que o exportador em Python, com texto nao ASCII)
 python3 tools/tinymodel/make_tiny_gguf.py "$D/agent.gguf" --template chatml-xml >/dev/null
 mkdir -p "$D/home"
-printf 'oi, tudo bem? \303\247\303\243 \346\227\245\346\234\254\n/exit\n' | HOME="$D/home" $K agent "$D/agent.gguf" --sessao "$D/s1.ksess" >/dev/null 2>&1 || true
+printf 'oi, tudo bem? \303\247\303\243 \346\227\245\346\234\254\n/exit\n' | HOME="$D/home" KATANA_LOG= $K agent "$D/agent.gguf" --sessao "$D/s1.ksess" >/dev/null 2>&1 || true
+# N10: a sessao do agente grava no registro padrao com a origem e a sessao (os comandos de teste nao gravam: tools/tooltest/agentlog.sh)
+if [ -s "$D/home/.katana/agente.log" ] && ! grep -v "$(printf '\torigin=console/s1.ksess$')" "$D/home/.katana/agente.log" | grep -q .; then echo "registro com origem: ok"; else echo "registro com origem: FALHOU"; fail=1; fi
 $K export "$D/exp_c.jsonl" "$D/s1.ksess" >/dev/null 2>&1
 python3 tools/dataset/ksess2jsonl.py "$D/s1.ksess" -o "$D/exp_p.jsonl" >/dev/null 2>&1
 python3 - "$D/exp_c.jsonl" "$D/exp_p.jsonl" <<'EOF' || fail=1
@@ -239,7 +241,7 @@ if grep -q "Plano cobrado." "$D/cli91_out.txt" 2>/dev/null && grep -q "Plano seg
 else echo "plano antes de executar: FALHOU"; grep -a "FALHA" "$D/cli91_out.txt" "$D/cli92_out.txt" 2>/dev/null | cut -c1-600 | head -3; fail=1; fi
 # katana agentlog: registro com os dois conjuntos, tabulacao e quebra de linha dentro do resultado
 printf '2026-11-21 10:00:00\tBash\t"arguments": {"command": "x"}\tError: a Exit code 1\n2026-11-21 10:00:01\tBash\t"arguments": {"command": "x"}\tError: a\twith tab Exit code 1\nsecond line\n2026-11-21 10:00:02\tFind\t{"path": "a"}\tok\n2026-11-21 10:00:03\tFind\t{"path": "a"}\terror: b\n2026-11-21 10:00:04\tFind\t{"path": "b"}\terror: b\n2026-11-21 10:00:05\tRead\t{"file_path": "c"}\terror: c\n' >"$D/al.log"
-AL=$($K agentlog "$D/al.log" 2>&1)
+AL=$($K agentlog "$D/al.log" --all 2>&1)      # linhas sem origem (formato antigo): --all
 if echo "$AL" | grep -q "^agent log .*: 6 calls .* 5 failed (83%), 2 identical repeats" && echo "$AL" | grep -q "^Find  *3  *2  *67%  *1" \
    && echo "$AL" | grep -q "^ *2  Find  *error: b$" && echo "$AL" | grep -q "^ *3  2026-11-21 10:00:03 to 10:00:05  Find, Read$" \
    && echo "$AL" | grep -q "Error: a with tab Exit code 1 second line"; then echo "katana agentlog: ok (chamadas, falhas, repeticoes, erros, sequencias)"

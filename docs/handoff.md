@@ -5,6 +5,20 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-03): clean agent log (plan N10, closes A5; compiled; no-model checks only; no model run)
+
+The owner's `~/.katana/agente.log` had test lines (Remember "fact too short"/"API key" clusters from `tools/tooltest/memory.sh`, which
+had no `KATANA_LOG`; `nope` paths, `zzzqqq` and `teste__soma` from scripts and manual runs before they set `KATANA_LOG`) and pre-rename
+tool names. Now (`src/agent/tools.c`): each line has a fifth field `origin=<origin>[/<session file>]`; the origin is set by the agent
+session (`agent()` in `loop.c`: `console`, `ui` with `KATANA_UI`, `headless` for `katana -p`, `teacher` with `KATANA_TEACHER`) and by
+`katana mcp serve` (`mcp-serve`). Without an origin (`katana tool`, `toolrun`, `toolparse`, `distill`, any other command) nothing is
+written unless `KATANA_LOG` is set, and then the origin is `test`; the same for `agente.jsonl` (`"origin"`). `katana agentlog` counts only
+console/ui/headless/mcp-serve lines by default (`--real`; `--all` counts every line), prints one line with how many it left out (test, no
+origin, teacher), and lists the pre-rename names (lowercase, not MCP, not in the tool table: `run_command`, `read_file`, ...) in one line
+outside the table. Every line written before 2026-12-03 has no origin, so the default table starts empty; `katana agentlog --all` reads the
+old log as before (without the old names). Readers that take the result (`katana flow learn`, `codebench`) cut the fifth field off;
+`flow learn` skips `origin=test`. Checks: `tools/tooltest/agentlog.sh`; `tools/traintest/run.sh` checks the session line.
+
 ## Update (2026-12-03): failure detector in `katana agentlog` (plan N2; compiled; no-model check `sessfail.sh` 15/15; no model run)
 
 `katana agentlog` now also reads the session files (`src/agent/sessfail.c`). Usage: `katana agentlog` (the action-log table, then the
