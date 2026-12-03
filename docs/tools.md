@@ -694,7 +694,37 @@ search results; pages are then read only when `KATANA_WEB_ALLOW_LOCAL=1`), `KATA
 `http://127.0.0.1` URLs and do not upgrade http). `KATANA_EMBED=0` keeps the passage choice to word scores; `KATANA_WEB_OFFLINE_ROUTER=1` makes the "another source" step of the ladder skip the router (no internet).
 
 ### Tasks, questions, plan mode
-`TodoWrite(todos, done)` writes the list and marks steps finished (up to 64 steps of 180 characters; a plain list sent again keeps the steps already done; a step ending in `OK` is just text, only `done`/`feito`/`completed` after `-`, `:` or in parentheses closes it). One list underneath (the one the desktop card shows).
+`TodoWrite(todos, done)` writes the list and marks steps finished (up to 64 steps of 180 characters; a plain list sent again keeps the steps already done). One list underneath (the one the desktop card shows).
+
+**Plan bookkeeping without turns and a guaranteed final answer** (N11, 2026-12-03; `ct_strip_done`/`ct_todo_state` in
+`src/tools/tasks.c`, `loop_todo_textonly`/`loop_reply_has_text` in `src/agent/loop.c`, `cg_textonly_check` in
+`src/agent/callgrammar.c`). Done marks the model really writes count as `[x]` and leave the step text: a check mark
+(U+2713, U+2714, U+2705, U+2611) at the start, at the end or as `[✓]`; `~~struck~~` text; a trailing parenthesis that starts
+with a done word (`(done)`, `(already done, 40 lines)`, `(ja feito: resultado = 1)`, `(completed)`, `(ok)`); and a trailing
+done word after `:` or `-` (`Check login: OK`, `Read it - done`, `: feito`). `OK` inside the text (`Check OK button`) stays
+text. Because the text is cleaned, an annotated list sent again matches the steps already recorded. A list identical to the
+recorded one (same steps, same done set) or a `done=N` that is already true is not an error and changes nothing: the result is
+one line, "Plan already recorded; continue with step N of M: STEP. ... send done=N together with the call that finishes the
+step" (or, with the plan complete, "... all M steps are completed. No more tool calls: tell the user what was done"). The
+declaration says to send `done=N` in the same turn as the next step's call, never in a turn of its own; several calls per turn
+were already accepted and the generator already pairs them (`x_done`, `cu_todo`).
+
+Text-only turns: while `g_cg_textonly` is on, every sampled token that would complete a call opener outside the reasoning
+(`<tool_call>`, `<|tool_call>`, `<function=`; in Harmony also `to=functions` and the `<|call|>` token) is refused and the token
+is drawn again among the others, the same lazy way the call grammar works. It does not depend on the call grammar being on, so
+it covers ChatML with XML or JSON calls (Qwen3.6), Gemma 4, GLM (its calls open with `<tool_call>`) and Harmony. The loop turns
+it on for one generation when: (1) the plan became complete during the turn (`done=N`, a full list, or the plan queue) and no
+call of that turn failed; (2) `TodoWrite` came with no change while the plan is complete, or twice in a row with the plan open
+(the second gets note R24, `plan_repeat`); (3) the round is the last of the request (`round == lim - 1`; repeat, failure and
+"too many slices" limits all end there, so they get it too); (4) the model stopped with no words for the user (only reasoning,
+only a call that did not parse, nothing): the loop then adds one user turn with note R23 (`final_answer`) and runs one
+text-only turn, once per request. If the constraint ever gives up (every candidate is an opener) and a call comes anyway, it is
+not run. Limits: the scripted teacher's turns are not constrained (they come from outside); the old closing round
+(`rl_close`) stays as a fallback; the early note in the loop says removing the opener once made a small Gemma 4 run on for
+thousands of tokens without closing, so the text-only turn still ends at `max_tokens` (nothing measured with the working
+models). Tested without a model: `katana calltest` (no opener passes, any token size, every format),
+`tools/tooltest/loopnotes.sh` (`[next turn: text only]` decisions, `REPLY` text detection), `tools/tooltest/tasks.sh` (the done
+forms).
 
 **Plan and execute** (2026-12-03, `pr_build`/`pr_after` in `src/tools/tasks.c`, loop in `src/agent/loop.c`). A step line may end
 with ` => Tool args`: `args` is a JSON object, or for the short form the main argument alone (`Read path`, `Grep pattern`,

@@ -607,6 +607,38 @@ static int rl_writes(const char *name) {
 }
 
 static int ct_todo_autofinish(void);       /* src/tools/tasks.c */
+/* N11, depois de um TodoWrite que deu certo: 1 se o proximo turno deve ser so texto. nochange vem de ct_todo_state; *streak conta as
+   listas/done=N sem mudanca seguidas neste pedido. Plano completo repetido: so falta a resposta. Plano aberto repetido duas vezes:
+   o modelo esta preso no registro do plano; a nota diz o que fazer e o turno seguinte responde ao usuario */
+static int loop_todo_textonly(int *streak, char *result, size_t cap) {
+    int cpl = 0; const int nc = ct_todo_state(&cpl);
+    *streak = nc ? *streak + 1 : 0;
+    if (nc && cpl) return 1;
+    if (nc && *streak >= 2) {
+        int td = 0; todo_count(&td);
+        const size_t rl = strlen(result);
+        if (rl + 300 < cap) KNOTE(PLAN_REPEAT, result + rl, cap - rl, td + 1);
+        return 1;
+    }
+    return 0;
+}
+/* N11: a resposta tem texto para o usuario fora do raciocinio e das chamadas? (think_open: o raciocinio abriu no prompt e nao fechou) */
+static int loop_reply_has_text(const char *rp, int g4, int think_open) {
+    const char *m = g4 ? "<channel|>" : "</think>";
+    const char *s = strstr(rp, m);
+    if (s) s += strlen(m); else if (think_open || (g4 && strstr(rp, "<|channel>"))) return 0; else s = rp;
+    while (*s) {
+        const char *o1 = strstr(s, "<tool_call>"), *o2 = strstr(s, "<|tool_call>");
+        const char *o = o1 && (!o2 || o1 < o2) ? o1 : o2;
+        const char *e = o ? o : s + strlen(s);
+        for (const char *q = s; q < e; q++) if (isalnum((unsigned char)*q) || (unsigned char)*q >= 0x80) return 1;
+        if (!o) break;
+        const char *c = strstr(o, o == o1 ? "</tool_call>" : "<tool_call|>");
+        if (!c) break;
+        s = c + 12;      /* </tool_call> e <tool_call|> tem 12 bytes */
+    }
+    return 0;
+}
 static int agent(Model *m, int max_tokens, float temp) {
     g_rd_delta_on = 1;       /* Read do mesmo arquivo devolve so o que mudou, enquanto a leitura anterior esta no contexto */
     const Config *c = &m->cfg;
@@ -831,6 +863,7 @@ static int agent(Model *m, int max_tokens, float temp) {
         {   const char *du = getenv("KATANA_UIOE_DUMP");      /* teste: a mensagem do usuario como ela chega ao modelo (depois de todas as notas), uma por pedido */
             if (du && *du) { FILE *df = fopen(du, "ab"); if (df) { fputs(line, df); fputs("\n<<END OF USER MESSAGE>>\n", df); fclose(df); } } }
         int lim = rl_block(), rl_forced = 0, rl_files = 0, rl_done0 = 0, pl_calls = 0, rl_close = 0;
+        int to_next = 0, ft_done = 0, td_nc = 0;      /* N11: proximo turno so texto; turno final ja feito; TodoWrite sem mudanca seguidos */
         int pl_old = 0; { int td = 0; const int tn = todo_count(&td); pl_old = tn > td; }      /* ja havia plano em aberto */
         { int td = 0; todo_count(&td); rl_done0 = td; }
         prole = 'u'; buf_clear(&pend); buf_str(&pend, line);
@@ -911,12 +944,16 @@ static int agent(Model *m, int max_tokens, float temp) {
                     free(ti.ids);
                 }
             } else {
+                /* N11: turno so de texto: plano completo ou repetido, ultima rodada, resposta final que faltou */
+                g_cg_textonly = to_next || (round >= lim - 1 && round > 0);      /* com um limite de 1 rodada (--max-turns 1) a primeira ainda pode chamar */
                 /* gemma4 com raciocinio: depois de resultados o prompt ja abre o canal de pensamento; a geracao comeca nele */
                 const size_t xl = strlen(text);
                 g_g4_thought_open = g4 && xl >= 18 && !strcmp(text + xl - 18, "<|channel>thought\n");
                 gen = gen_console(m, lg, &pos, max_tokens, temp, go ? -1 : im_end, &reply);
                 g_g4_thought_open = 0;
             }
+            const int to_turn = g_cg_textonly;
+            g_cg_textonly = 0; to_next = 0;
             const int cut = tcut || gen >= max_tokens || pos >= c->ctx - 2;     /* a resposta parou no limite (tokens ou contexto), nao porque o modelo terminou */
             const double t2 = now_sec();
             g_busy = 0;
@@ -944,6 +981,13 @@ static int agent(Model *m, int max_tokens, float temp) {
             buf_str(&tr, "Assistente: "); buf_str(&tr, reply.p ? reply.p : ""); buf_str(&tr, "\n");
             launch_reply(reply.p ? reply.p : "", reply.n);
             if (g_stop) { if (cml) rz_interrupted(); break; }      /* interrompido: nao executa ferramentas; o proximo pedido recebe o bloco curto de reentrada */
+            if (to_turn && round < lim - 1) {      /* turno so de texto que ainda assim trouxe chamada (a restricao desistiu): nao roda */
+                const char *rq = reply.p ? reply.p : "";
+                if (strstr(rq, "<tool_call>") || strstr(rq, "<|tool_call>") || (go && strstr(rq, "to=functions."))) {
+                    fprintf(stderr, "%s[turno so de texto: o modelo abriu uma chamada mesmo assim; ela nao foi executada]%s\n", CE(C_DIM), CE(C_RESET));
+                    break;
+                }
+            }
             if (rl_close && round == lim - 1) {      /* rodada extra de encerrar: so a resposta vale; chamadas de ferramenta nao rodam mais. Tirar a marca de abrir chamada do sorteio foi tentado e nao ficou: o Gemma 4 E2B passou a gerar milhares de tokens sem fechar a resposta */
                 const char *rq = reply.p ? reply.p : "";
                 if (!go && (strstr(rq, "<tool_call>") || strstr(rq, "<|tool_call>")))
@@ -989,7 +1033,16 @@ static int agent(Model *m, int max_tokens, float temp) {
                     calls++;
                     if (tl + 2 * TOOL_WEB + 2048 >= sizeof text) break;
                 }
-                if (!calls) break;
+                if (!calls) {      /* N11: acabou sem fala no canal final: um turno so de texto com a nota */
+                    if (!ft_done && !cut && !g_stop && !strstr(rp, "<|channel|>final")) {
+                        char fa[600]; KNOTE(FINAL_ANSWER, fa, sizeof fa);
+                        snprintf(text, sizeof text, "<|end|><|start|>user<|message|>%s<|end|><|start|>assistant", fa);
+                        ft_done = 1; to_next = 1; if (lim < round + 2) lim = round + 2;
+                        fprintf(stderr, "%s[o pedido ia acabar sem resposta: um turno final so de texto]%s\n", CE(C_DIM), CE(C_RESET));
+                        continue;
+                    }
+                    break;
+                }
                 snprintf(text + tl, sizeof text - tl, "<|start|>assistant");
                 continue;
             }
@@ -1002,6 +1055,7 @@ static int agent(Model *m, int max_tokens, float temp) {
                generico <tool_call>{json}</tool_call> (fallback), parseia esse */
             const int g4_native = g4 && strstr(scan, "<|tool_call>") != NULL;
             const char *open_t = g4_native ? "<|tool_call>" : "<tool_call>", *close_t = g4_native ? "<tool_call|>" : "</tool_call>";
+            int turn_fail = 0, cpl0 = 0; ct_todo_state(&cpl0);      /* N11: alguma chamada falhou neste turno; o plano ja estava completo antes dele */
             int aq_on = 0;      /* 1: rodando a fila do plano (pr_build, tools/tasks.c) depois das chamadas do modelo */
             g_pr_n = 0;
             for (const char *tc = strstr(scan, open_t); ; tc = strstr(tc + 1, open_t)) {
@@ -1091,7 +1145,7 @@ static int agent(Model *m, int max_tokens, float temp) {
                     const size_t rl = strlen(result);
                     if (failed && strstr(result, "No MCP servers are configured") && rl + 400 < sizeof result)
                         snprintf(result + rl, sizeof result - rl, "\n[katana: there is no MCP server on this machine, so no server name or uri exists to try. Do not retry or invent one: answer the user without MCP (another tool, or say plainly that you could not check), and do not present anything as coming from a server.]");
-                    else if (same >= 1 && rl + 500 < sizeof result)
+                    else if (same >= 1 && strcmp(name, "TodoWrite") && rl + 500 < sizeof result)      /* TodoWrite sem mudanca tem a sua nota (N11) */
                         KNOTE(SAME_RESULT, result + rl, sizeof result - rl, same + 1);
                     else if ((bk == 3 || bk == 6) && rl + 900 < sizeof result) {
                         char le[130]; size_t k = 0;      /* inicio do erro, numa linha */
@@ -1111,7 +1165,8 @@ static int agent(Model *m, int max_tokens, float temp) {
                     }
                 }
                 if (aq_on) pr_after(trunc || rp_refuse || (!rr_hit && rp_failed(result)), result, sizeof result);      /* rotulo do passo; feito ou fila parada; nota na ultima */
-                else if (!strcmp(name, "TodoWrite") && !trunc && !rp_refuse && !rp_failed(result)) pr_build();      /* passos seguintes com chamada de leitura completa: rodam depois das chamadas deste turno */
+                else if (!strcmp(name, "TodoWrite") && !trunc && !rp_refuse && !rp_failed(result)) { pr_build(); if (loop_todo_textonly(&td_nc, result, sizeof result)) to_next = 1; }      /* passos seguintes com chamada de leitura completa: rodam depois das chamadas deste turno; lista repetida: N11 */
+                else if (!trunc && (rp_refuse || rp_failed(result))) turn_fail = 1;
                 if (g_rd_toomany && !strcmp(name, "Read") && !trunc) { g_rd_toomany = 0; if (round < lim - 2) round = lim - 2; rl_forced = 1; }      /* muitas fatias do mesmo arquivo: encerra e relata */
                 if (!trunc && !rp_refuse && !rr_hit && !rp_failed(result)) fg_neighbor_note(name, ap, end, result, sizeof result);      /* vizinhos ainda nao lidos (grafo do Find) */
                 if (!trunc && !rp_refuse) loop_plan_note(result, sizeof result, name, pl_calls, pl_old);     /* planejar antes de executar, e seguir o plano em ordem */
@@ -1140,6 +1195,16 @@ static int agent(Model *m, int max_tokens, float temp) {
             if (!calls) {
                 int td = 0;
                 const int tn = todo_count(&td);
+                if (cml && !cut && !ft_done && !loop_reply_has_text(rp, g4, !g4 && c->think && !strncmp(think_pre(c), "<think>", 7) && !strstr(think_pre(c), "</think>"))) {
+                    /* N11: o modelo parou sem uma palavra para o usuario (so raciocinio, chamada quebrada, nada): um turno final so de texto */
+                    static char fa[600]; KNOTE(FINAL_ANSWER, fa, sizeof fa);
+                    fprintf(stderr, "%s[o pedido ia acabar sem resposta: um turno final so de texto]%s\n", CE(C_DIM), CE(C_RESET));
+                    prole = 'u'; buf_clear(&pend); buf_str(&pend, fa);
+                    if (g4) snprintf(text, sizeof text, "<turn|>\n<|turn>user\n%s<turn|>\n<|turn>model\n%s", fa, g4_answer_pre());
+                    else snprintf(text, sizeof text, "%s%s%s%s%s%s", tf_end(), tf_user(), fa, tf_end(), tf_asst(), think_pre(c));
+                    ft_done = 1; to_next = 1; nudged = 1; if (lim < round + 2) lim = round + 2;
+                    continue;
+                }
                 {   /* arquivos mudaram neste pedido e a verificacao do projeto (test:/done: do KATANA.md) nao rodou: avisa uma vez */
                     static char bn[4000];
                     const int bv = cml && !cut && brief_end_note(bn, sizeof bn);
@@ -1168,6 +1233,8 @@ static int agent(Model *m, int max_tokens, float temp) {
                para ele ler o resultado e responder (antes o pedido acabava ali, com a ultima fala sendo "Let me fix it:"). A nota de rodadas vai de
                novo, agora num turno do usuario depois dos resultados: dentro do resultado da ferramenta o Qwen3.6 e o Gemma 4 a ignoraram.
                Esse turno fica so no cache KV, nao no historico (uma compactacao posterior nao o repete) */
+            {   int cpl = 0; ct_todo_state(&cpl);      /* N11: o plano ficou completo neste turno (done=N, lista, fila) e nada falhou: o proximo turno so responde */
+                if (cpl && !cpl0 && g_todo_touched && !turn_fail) to_next = 1; }
             int rl_closing = 0;
             if (round == lim - 1 && !rl_close) { rl_close = 1; rl_closing = 1; lim++; }
             if (cml) {          /* resultados das ferramentas: mensagem do usuario depois do cabecalho (gemma4: direto no turno do modelo) */

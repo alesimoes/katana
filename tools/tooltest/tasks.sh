@@ -25,8 +25,19 @@ W='{"todos":[{"content":"Run tests","status":"completed","activeForm":"Running t
 
 # ---------- TodoWrite ----------
 chk "TodoWrite resultado" "Todos updated: 3 tasks (1 completed, 1 in progress, 1 pending). Now step 2 of 3: Fix bug. Do it, then mark it completed." "$(t TodoWrite "$W")"
-chk "TodoWrite: ok no fim do passo e texto do passo" "Todos updated: 2 tasks (0 completed, 0 in progress, 2 pending)." "$(t TodoWrite '{"todos":"Check login: OK\nWrite docs"}' | sed 's/ Now step.*//')"
-chk "TodoWrite: lista reenviada sem marcador nao volta o progresso" "error: the list did not change." "$(t TodoWrite '{"todos":"Passo A\nPasso B\nPasso C"}' TodoWrite '{"done":2}' TodoWrite '{"todos":"Passo A\nPasso B\nPasso C"}' | tail -1 | cut -c1-31)"
+chk "TodoWrite: ': OK' no fim e passo feito e sai do texto (N11)" "Todos updated: 2 tasks (1 completed, 0 in progress, 1 pending). Now step 2 of 2: Write docs. Do it, then mark it completed." "$(t TodoWrite '{"todos":"Check login: OK\nWrite docs"}')"
+chk "TodoWrite: lista reenviada sem marcador nao volta o progresso" "Plan already recorded; continue with step 3 of 3: Passo C." "$(t TodoWrite '{"todos":"Passo A\nPasso B\nPasso C"}' TodoWrite '{"done":2}' TodoWrite '{"todos":"Passo A\nPasso B\nPasso C"}' | tail -1 | cut -c1-58)"
+# ---------- N11: as formas que o modelo usa de verdade para marcar feito ----------
+chk "N11: numerado com visto" "Todos updated: 3 tasks (2 completed, 0 in progress, 1 pending). Now step 3 of 3: Fix it. Do it, then mark it completed." "$(t TodoWrite '{"todos":"1. Reproduce the bug \u2713\n2. Read the code \u2714\n3. Fix it"}')"
+chk "N11: visto no comeco e [visto]" "Todos updated: 3 tasks (2 completed, 0 in progress, 1 pending). Now step 3 of 3: c. Do it, then mark it completed." "$(t TodoWrite '{"todos":"\u2705 a\n[\u2713] b\nc"}')"
+chk "N11: riscado e (done)" "Todos updated: 3 tasks (2 completed, 0 in progress, 1 pending). Now step 3 of 3: c. Do it, then mark it completed." "$(t TodoWrite '{"todos":"~~a~~\nb (done)\nc"}')"
+chk "N11: anotacao (ja feito: ...) sai do texto" "Todos updated: 2 tasks (1 completed, 0 in progress, 1 pending). Now step 2 of 2: Mostrar o resultado. Do it, then mark it completed." "$(t TodoWrite '{"todos":"Somar os valores (ja feito: resultado = 1)\nMostrar o resultado"}')"
+chk "N11: lista anotada reenviada casa com o passo limpo" "Todos updated: 3 tasks (2 completed, 0 in progress, 1 pending). Now step 3 of 3: Fix it. Do it, then mark it completed." "$(t TodoWrite '{"todos":"1. Reproduce\n2. Read the code\n3. Fix it"}' TodoWrite '{"todos":"1. Reproduce \u2713\n2. Read the code (already done, 40 lines)\n3. Fix it"}' | tail -1)"
+has "N11: OK no meio do texto nao e marca" "Now step 1 of 1: Check OK button" "$(t TodoWrite '{"todos":"Check OK button"}')"
+has "N11: lista igual nao e erro" "Plan already recorded; continue with step 1 of 2: a." "$(t TodoWrite '{"todos":"a\nb"}' TodoWrite '{"todos":"[>] a\n[ ] b"}' | tail -1)"
+has "N11: done=N repetido com plano completo" "Already recorded: all 2 steps are completed. No more tool calls: tell the user what was done." "$(t TodoWrite '{"todos":"a\nb"}' TodoWrite '{"done":2}' TodoWrite '{"done":2}' | tail -1)"
+has "N11: done=N repetido com plano aberto" "Already recorded: step 2 of 2 is next: b. Do it now; send done=2 together with the call that finishes it." "$(t TodoWrite '{"todos":"a\nb"}' TodoWrite '{"done":1}' TodoWrite '{"done":1}' | tail -1)"
+has "N11: lista igual com plano completo" "Plan already recorded: all 2 steps are completed. No more tool calls" "$(t TodoWrite '{"todos":"[x] a\n[x] b"}' TodoWrite '{"todos":"a \u2713\nb \u2713"}' | tail -1)"
 chk "TodoWrite: lista reenviada com [>] no primeiro nao refaz os passos concluidos" "Now step 3 of 5: Passo C." "$(t TodoWrite '{"todos":"Passo A\nPasso B\nPasso C\nPasso D"}' TodoWrite '{"done":2}' TodoWrite '{"todos":"[>] Passo A\n[ ] Passo B\n[ ] Passo C\n[ ] Passo D\n[ ] Passo E"}' | tail -1 | sed 's/.*\(Now step 3 of 5: Passo C\.\).*/\1/')"
 o=$(KATANA_UI=1 "$K" tool TodoWrite "$W" 2>/dev/null </dev/null)
 chk "TodoWrite marcador TODO igual ao do todo antigo" "${SOH}TODO [x] Run tests\\n[ ] Fix bug\\n[ ] Write docs\\n" "$(printf '%s\n' "$o" | sed -n '1p' | tr -d '\n')"

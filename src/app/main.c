@@ -1059,7 +1059,7 @@ static int run_main(int argc, char **argv) {
         /* teste: como toolrun, mas com as notas que o laco anexa (plano) e a decisao do fim do pedido. Linha "USER": pedido novo;
            linhas "FORGET <caminho>" e "COMPACT": resultado de Read saiu do contexto / conversa compactada; linha "END": o modelo respondeu sem chamar ferramenta (imprime se o motor fecha o ultimo passo e se manda o lembrete) */
         static char res[TOOL_WEB + 512], ln[20000];
-        int pl = 0, pl_old = 0;
+        int pl = 0, pl_old = 0, td_nc = 0;
         g_web = getenv("KATANA_WEB") && !strcmp(getenv("KATANA_WEB"), "1"); g_rd_delta_on = 1;      /* a leitura por diferenca liga como no laco; web so com KATANA_WEB=1 (teste com servidor local) */
         while (fgets(ln, sizeof ln, stdin)) {
             ln[strcspn(ln, "\r\n")] = 0;
@@ -1070,9 +1070,16 @@ static int run_main(int argc, char **argv) {
                 rr_reset(); int td = 0; const int tn = todo_count(&td); pl_old = tn > td; pl = 0; g_todo_touched = 0; continue;
             }
             if (!strcmp(ln, "CARD")) { static char ck[400]; rcard_all(ck, 300); printf("[card: %s]\n----\n", ck); continue; }      /* teste: a ficha inteira (capsula do resumo) */
-            if (!strcmp(ln, "USER")) { rr_reset(); int td = 0; const int tn = todo_count(&td); pl_old = tn > td; pl = 0; g_todo_touched = 0; continue; }
+            if (!strcmp(ln, "USER")) { td_nc = 0; rr_reset(); int td = 0; const int tn = todo_count(&td); pl_old = tn > td; pl = 0; g_todo_touched = 0; continue; }
             if (!strncmp(ln, "FORGET ", 7)) { rd_forget_key(ln + 7); continue; }      /* o resultado de um Read desse arquivo saiu do contexto (context.c) */
             if (!strcmp(ln, "COMPACT")) { rd_forget_all(); continue; }      /* a conversa foi compactada */
+            if (!strncmp(ln, "REPLY ", 6)) {      /* N11: a resposta do modelo (\\n vira quebra) tem texto para o usuario? 0 = o motor roda o turno final so de texto */
+                static char rb[20000]; size_t o = 0;
+                for (const char *q = ln + 6; *q && o + 1 < sizeof rb; q++) { if (q[0] == '\\' && q[1] == 'n') { rb[o++] = '\n'; q++; } else rb[o++] = *q; }
+                rb[o] = 0;
+                printf("[reply: text=%d]\n----\n", loop_reply_has_text(rb, strstr(rb, "<|channel>") != NULL || strstr(rb, "<channel|>") != NULL, 0));
+                continue;
+            }
             if (!strcmp(ln, "END")) {
                 int td = 0; const int tn = todo_count(&td);
                 const int fin = tn - td == 1 && ct_todo_autofinish();
@@ -1089,6 +1096,7 @@ static int run_main(int argc, char **argv) {
             ru_after(ln, csig, sp + 1, sp + 1 + strlen(sp + 1), rp_failed(res));
             loop_plan_note(res, sizeof res, ln, ++pl, pl_old);
             const int todo_ok = !strcmp(ln, "TodoWrite") && !rp_failed(res);
+            if (todo_ok && loop_todo_textonly(&td_nc, res, sizeof res)) { const size_t rl = strlen(res); snprintf(res + rl, sizeof res - rl, "\n[next turn: text only]"); }      /* N11 */
             printf("%s\n----\n", res);
             if (todo_ok && pr_build()) while (pr_active()) {      /* fila do plano, como no laco: cada passo passa pelos mesmos controles */
                 const CtTask *t = &g_ct_tasks[g_pr_step[g_pr_i]];

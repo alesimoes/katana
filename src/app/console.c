@@ -168,6 +168,7 @@ static int cg_turn_begin(const Config *c, const Tokenizer *tk, int V);         /
 static void mcpch_tick(int announce);                                           /* src/agent/mcp_channel.c */
 static int cg_check(const float *lg, int V, float temp, int t0);
 static void cg_after(const Tokenizer *tk, int V, const Buf *cap, int t, int thinking);
+static int cg_textonly_check(const Tokenizer *tk, const float *lg, int V, float temp, int t0, const Buf *cap, int thinking, int harmony);
 static int g_g4_thought_open;      /* gemma4: o prompt termina com o canal de pensamento aberto (depois de resultados de ferramenta) */
 static int gen_console(Model *m, float *lg, int *pos, int max_tokens, float temp, int stop2, Buf *cap) {
     const Config *c = &m->cfg;
@@ -191,7 +192,8 @@ static int gen_console(Model *m, float *lg, int *pos, int max_tokens, float temp
         g_gr.left = max_tokens - gen;
         mcpch_tick(0);
         const int t0 = sample_c(lg, c->vocab, temp, c->eos);
-        const int t = cg_check(lg, c->vocab, temp, t0);
+        int t = cg_check(lg, c->vocab, temp, t0);
+        if (g_agent_sys) t = cg_textonly_check(tk, lg, c->vocab, temp, t, cap, thinking, c->chat_fmt == 9);      /* turno so de texto (N11): nao abre chamada */
         if (t != t0) smp_replace(t0, t);          /* a camada de chamadas trocou o token: o historico do sampler segue o definitivo */
         if (t == c->eos || t == stop2) break;
         if (c->chat_fmt == 9) { if (t == 200012) break; }   /* <|call|>: chamada de ferramenta */
