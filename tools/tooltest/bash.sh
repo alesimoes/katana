@@ -67,6 +67,51 @@ run Bash '{"command":"cd a"}' Bash '{"command":"pwd > where.txt","run_in_backgro
 rm -rf "$J"; run Monitor '{"command":"echo m1; sleep 10; echo m2","description":"watch","timeout_ms":1000}' Bash '{"command":"sleep 2.5; cat '"$J"'/*-1.log"}' TaskStop '{"task_id":"1"}'
 has "Monitor: id" "Monitor started with ID: 1 (stops after 1 s)"; has "Monitor: linha" "m1"; hasnt "Monitor: prazo" "m2"; has "Monitor: parou no prazo" "is not running"
 run Monitor '{"description":"x"}'; has "Monitor sem command" "error: missing command"
+# N9: o Bash conhece a maquina. PATH falso (so os programas abaixo); python3 falso responde a sonda com KT_FAKE_PY
+# ("managed venv pipmod") e imprime o que rodou; pip falso imprime a recusa do PEP 668
+FB="$T/fakebin"; mkdir -p "$FB" "$T/w/n9"
+cat > "$FB/python3" <<'EOF'
+#!/bin/sh
+case "$1" in
+  -I) echo "kt-py ${KT_FAKE_PY:-1 1 1}";;
+  needyaml) echo "ModuleNotFoundError: No module named 'yaml'"; exit 1;;
+  *) echo "py3 ran: $*";;
+esac
+EOF
+cat > "$FB/pip" <<'EOF'
+#!/bin/sh
+echo "error: externally-managed-environment"; echo "x This environment is externally managed"; exit 1
+EOF
+printf '#!/bin/sh\necho "pip3 ran: $*"\n' > "$FB/pip3"
+printf '#!/bin/sh\necho "node:internal/modules/cjs/loader:1210"; echo "Error: Cannot find module '"'"'$1'"'"'"; exit 1\n' > "$FB/node"
+printf '#!/bin/sh\n[ "$1" = devices ] && { echo "error: no devices/emulators found"; echo "List of devices attached"; exit 0; }\necho "adb: no devices/emulators found"; exit 1\n' > "$FB/adb"
+chmod +x "$FB"/*
+runp() { OUT=$(cd "$T/w/n9" && PATH="$FB" KT_FAKE_PY="${KP:-1 1 1}" "$K" tool "$@" 2>/dev/null); }
+runp Bash '{"command":"python hello.py"}'; has "python vira python3" "py3 ran: hello.py"
+case "$OUT" in "[rewritten: \`python\` is not installed here, so it ran as python3]"*) ok "troca na primeira linha";; *) bad "troca na primeira linha";; esac
+runp Bash '{"command":"command -v python || echo nopython"}'; has "command -v sem troca" "nopython"; hasnt "command -v sem aviso" "[rewritten:"
+runp Bash '{"command":"echo python; python x.py"}'; has "uso misto: sem troca" "python: command not found"; has "uso misto: dica python3" "only python3: run the same command with python3"
+runp Bash '{"command":"echo \"use python\" && python x.py"}'; has "aspas nao contam" "py3 ran: x.py"
+runp Bash '{"command":"pip install pandas requests"}'; has "pep668: venv" "python3 -m venv .venv && .venv/bin/pip install pandas requests"; has "pep668: sem break" "Do not add --break-system-packages"
+KP="1 0 1"; runp Bash '{"command":"pip install pandas"}'; has "pep668 sem venv" "python3 -m venv does not work here"; KP=
+mkdir -p "$T/w/n9/.venv/bin"; : > "$T/w/n9/.venv/bin/pip"; : > "$T/w/n9/.venv/bin/python"
+runp Bash '{"command":"pip install -q pandas"}'; has "pep668 com .venv" "This folder already has .venv: .venv/bin/pip install pandas"
+runp Bash '{"command":"python3 needyaml"}'; has "modulo: .venv existente" "this folder has .venv: run with .venv/bin/python"
+rm -rf "$T/w/n9/.venv"
+runp Bash '{"command":"python3 needyaml"}'; has "modulo: nome do pacote e venv" ".venv/bin/pip install pyyaml"
+runp Bash '{"command":"source .venv/bin/activate"}'; has "activate sem venv" "activate does not carry over"
+rm "$FB/pip"
+runp Bash '{"command":"pip install x"}'; has "pip vira pip3" "pip3 ran: install x"; has "pip: aviso" "[rewritten: \`pip\` is not installed here, so it ran as pip3]"
+runp Bash '{"command":"node /tmp/nao/adb.sh --help"}'; has "node: caminho de script" "It is a shell script: run it with bash"
+printf '#!/bin/sh\necho "Error: Cannot find module '"'"'leftpad'"'"'"; exit 1\n' > "$FB/node"
+runp Bash '{"command":"node x.js"}'; has "node: pacote sem package.json" "npm init -y && npm install leftpad"
+runp Bash '{"command":"adb shell getprop"}'; has "adb sem aparelho" "no Android device is usable"
+runp Bash '{"command":"adb devices"}'; has "adb devices codigo 0" "no Android device is usable"
+# o padrao inteiro (KT + A + SELFN9) so aparece no roteiro: no argv deste katana de teste o A vem escrito como escape do JSON
+BS=$(printf '\134'); run Bash '{"command":"pkill -f KT'"$BS"'u0041SELFN9; echo alive"}'; has "pkill -f nao mata o shell" "alive"; hasnt "pkill -f sem 143" "Exit code 143"
+run Bash '{"command":"kill -TERM $$"}'; has "143 com kill" "matched the process that ran it"
+run Bash '{"command":"exit 143"}'; has "143 de fora" "stopped by SIGTERM from outside"
+run Bash '{"command":"exit 124"}'; has "124 do timeout" "the \`timeout\` inside this command"
 echo
 if [ $F -gt 0 ]; then echo "FAILED $F"; exit 1; fi
 echo "OK $N checks"

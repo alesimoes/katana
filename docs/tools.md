@@ -178,6 +178,49 @@ stay in the model's own conversation, like any tool argument, which is why secre
 `~/.local/bin`, `~/.cargo/bin`, `~/.local/share/swiftly/bin`, `~/go/bin`, `~/.bun/bin`, `~/.deno/bin`, `~/.dotnet/tools`,
 the newest `~/.nvm/versions/node/*/bin` and `/usr/local/go/bin` (`ctb_path`).
 
+**Bash knows the environment (N9, 2026-12-03).** In `~/.katana/agente.log` over the 7 days before, 30 of 221 `Bash` calls
+failed, and almost all of them for environment reasons rather than a wrong command: `python: command not found` (the
+machine has only `python3`), `pip` refused by PEP 668 (`externally-managed-environment`), Node's `Cannot find module` for
+a path that did not exist (a `.sh` run with `node`), `adb: no devices/emulators found`, and exit 143 from a
+`pkill -f <pattern>` that killed its own shell. What changed:
+- *The script no longer travels in the shell's command line.* `ctb_spawn` passes it in the environment variable
+  `__KT_S` and runs `bash -c '__KT_s=$__KT_S; unset __KT_S; eval "$__KT_s"'`, so `pkill -f`/`pgrep -f` no longer match
+  the shell running the command. Error messages, `$?`, `exit` and the `EXIT` trap behave as before.
+- *Automatic rewrites, only where the meaning stays the same* (`ctb_rewrites`, `src/tools/bash.c`). When `python` is
+  missing from PATH and `python3` exists, the script defines `python() { command python3 "$@"; }`. When `pip` is missing,
+  it defines `pip` as `pip3`, or as `python3 -m pip` when that module exists. This happens only when every
+  occurrence of the name outside quotes is in command position (`ctb_cmdpos_only`). So `command -v python`,
+  `which pip`, `sudo python`, `timeout 5 python`, `xargs python` or `env python` leave the command unchanged, and the
+  hint below handles them. The first line of the result says what happened:
+  `` [rewritten: `python` is not installed here, so it ran as python3] ``.
+  Everything else gives only a hint and never changes the command (no `--break-system-packages`, no package installs).
+- *Hints that know the machine* (`cmd_hint`, `src/agent/diagnose.c`). `diag_which` searches the Bash PATH. `diag_py`
+  probes `python3 -I` once per process to learn whether it is externally managed (PEP 668), whether `python3 -m venv`
+  works (on Debian/Ubuntu it does not without `python3-venv`) and whether `python3 -m pip` exists. Each hint is one
+  line and uses the shell's final folder (`g_diag_dir`). The hints:
+  - `pip install` refused: if a `.venv` already exists, use `.venv/bin/pip install <the packages from the command>`.
+    Otherwise run `python3 -m venv .venv && .venv/bin/pip install ...`, or, when venv is missing, install
+    `sudo apt install python3-venv` first or use `python3-<name>`. Mention `pipx` when it is installed. Use
+    `--break-system-packages` only when the user asks for it.
+  - `ModuleNotFoundError`: if a `.venv` exists, run with `.venv/bin/python`. On an externally managed machine, give
+    the venv route. Give the pip name when it differs from the module name (`yaml` -> `pyyaml`, `cv2` ->
+    `opencv-python`, `PIL` -> `pillow`, ...).
+  - `python`/`pip`/`pip3: command not found` when no rewrite ran: use `python3`, `pip3` or `python3 -m pip`, or the
+    venv route.
+  - Any other `command not found`: `/usr/lib/command-not-found` (Ubuntu/Debian, 3 s at most) gives the apt package
+    (`sudo apt install fastboot`), or the full path when the program exists outside PATH.
+  - `source .venv/bin/activate` with no venv: activation does not carry to the next call anyway, so call
+    `.venv/bin/python` directly.
+  - Node `Cannot find module`: for a path, say the file is not there (and use `bash` or `python3` for a `.sh` or `.py`).
+    For a package, run `npm install` where `package.json` is, or `npm init -y && npm install <name>` when there is none.
+  - `no devices/emulators found`, `device unauthorized` or `device offline`, even with exit 0 from `adb devices`: ask the
+    user to connect the device and accept USB debugging, check with `adb devices -l`, and do not retry in a loop.
+  - Exit 143 (SIGTERM): when the command has a kill, its pattern matched the process that ran it, so check with
+    `pgrep -af`. Otherwise the stop came from outside the command. Exit 124 from a `timeout` inside the command: give
+    it a longer limit or use `run_in_background`.
+  Katana's own timeout keeps its existing message. Tested without a model in `tools/tooltest/bash.sh` (fake PATH with
+  a fake `python3` that answers the probe, a fake `pip` that prints the PEP 668 refusal, and fake `pip3`, `node` and `adb`).
+
 Engine notes after a failed `Bash` (`bash_env_hint`, `src/agent/loop.c`): output that says the command wanted a terminal or
 an answer (`Operation unsupported`, `not a tty`, `no tty present`, ...) gets the `no_tty` note (answer the question with
 `SendInput` when the value is known, `ask_user=true` when it is not, never type secrets, or use the flag form; check the real state first); `command not found` and similar get

@@ -165,6 +165,9 @@ static pid_t ctb_spawn(const char *script, const char *log, CtbPty *t, int sudo)
         }
     }
     const char *sh = ctb_shell();
+    char *se = (char *)malloc(strlen(script) + 8);         /* __KT_S=<roteiro> (ver o filho) */
+    if (!se) { if (m >= 0) close(m); if (s >= 0) close(s); close(lf); if (dn >= 0) close(dn); return -1; }
+    sprintf(se, "__KT_S=%s", script);
     fflush(stdout); fflush(stderr);
     const pid_t pid = fork();
     if (pid == 0) {
@@ -174,9 +177,13 @@ static pid_t ctb_spawn(const char *script, const char *log, CtbPty *t, int sudo)
         else { if (dn >= 0) dup2(dn, 0); dup2(lf, 1); dup2(lf, 2); }
         if (lf > 2) close(lf);
         if (dn > 2) close(dn);
-        execve(sh, (char *const[]){ (char *)sh, (char *)"-c", (char *)script, NULL }, envp);
+        /* o roteiro vai numa variavel de ambiente, nao na linha de comando: `pkill -f <padrao>` casava com o proprio shell
+         * (o texto do comando estava no argv) e o matava (codigo 143 no agente.log); o shell copia e apaga a variavel */
+        envp[ne] = se; envp[ne + 1] = NULL;
+        execve(sh, (char *const[]){ (char *)sh, (char *)"-c", (char *)"__KT_s=$__KT_S; unset __KT_S; eval \"$__KT_s\"", (char *)sh, NULL }, envp);
         _exit(127);
     }
+    free(se);
     if (s >= 0) close(s);
     if (pid < 0) { if (m >= 0) close(m); close(lf); if (dn >= 0) close(dn); return -1; }
     reap_add(pid);
@@ -208,14 +215,83 @@ static void ctb_pty_close(CtbPty *t, double wait_s) {
     }
     if (t->mfd > 0) { close(t->mfd - 1); t->mfd = 0; }
 }
-/* roteiro: entra na pasta, (opcional) grava a pasta final ao sair, funcao sudo -A, e o comando */
+/* ---------- N9: o Bash conhece a maquina ----------
+ * Troca automatica so quando o sentido e o mesmo e o nome pedido NAO existe: `python` sem python no PATH roda python3;
+ * `pip` sem pip roda pip3 (ou python3 -m pip). E uma funcao do shell definida no roteiro, so quando TODA ocorrencia do
+ * nome fora de aspas esta em posicao de comando (assim `command -v python`, `which pip`, `sudo python`, `timeout 5 python`
+ * ou `xargs python` ficam como estao e caem na dica). A primeira linha do resultado diz a troca. O resto (pip recusado pelo
+ * PEP 668, modulo que falta, aparelho do adb, codigo 143/124) e so dica: cmd_hint (agent/diagnose.c), sem mudar o comando. */
+static char g_ctb_rw[300];         /* aviso da troca feita no ultimo roteiro ("" = nenhuma) */
+
+/* 1 se name aparece no comando (fora de aspas) e toda ocorrencia esta em posicao de comando que uma funcao do shell atende */
+static int ctb_cmdpos_only(const char *cmd, const char *name) {
+    static const char *const kw[] = { "if", "then", "else", "elif", "do", "while", "until", "!", "time", "{", NULL };
+    const size_t nl = strlen(name);
+    int pos = 1, q = 0, hit = 0;
+    for (const char *p = cmd; *p; ) {
+        if (q) { if (*p == '\\' && q == '"' && p[1]) p++; else if (*p == q) q = 0; p++; continue; }
+        if (*p == '\'' || *p == '"') { q = *p++; pos = 0; continue; }
+        if (*p == '\\' && p[1]) { p += 2; pos = 0; continue; }
+        if (*p == '#' && (p == cmd || p[-1] == ' ' || p[-1] == '\t' || p[-1] == '\n')) { while (*p && *p != '\n') p++; continue; }
+        if (*p == '&' && ((p > cmd && p[-1] == '>') || p[1] == '>')) { p++; continue; }       /* 2>&1, &> */
+        if (strchr(";&|(){}`\n", *p)) { pos = 1; p++; continue; }
+        if (*p == '$' && p[1] == '(') { pos = 1; p += 2; continue; }
+        if (*p == ' ' || *p == '\t') { p++; continue; }
+        const size_t l = strcspn(p, " \t\n;&|()`'\"<>");
+        if (!l) { pos = 0; p++; continue; }
+        if (l == nl && !strncmp(p, name, nl)) { if (!pos) return 0; hit = 1; pos = 0; p += l; continue; }
+        int stay = 0;
+        if (pos) {
+            const char *eq = memchr(p, '=', l);
+            if (eq && eq > p) stay = 1;                                  /* VAR=valor antes do comando */
+            for (int i = 0; kw[i] && !stay; i++) if (strlen(kw[i]) == l && !strncmp(p, kw[i], l)) stay = 1;
+        }
+        pos = stay;
+        p += l;
+    }
+    return hit;
+}
+/* funcoes de troca para o roteiro (em pre) e o aviso em g_ctb_rw */
+static void ctb_rewrites(const char *cmd, char *pre, size_t cap) {
+    size_t n = 0;
+    pre[0] = 0; g_ctb_rw[0] = 0;
+    char note[300] = "";
+    if (strstr(cmd, "python") && !diag_which("python", NULL, 0) && diag_which("python3", NULL, 0) && ctb_cmdpos_only(cmd, "python")) {
+        n += (size_t)snprintf(pre + n, cap - n, "python() { command python3 \"$@\"; }\n");
+        snprintf(note, sizeof note, "`python` is not installed here, so it ran as python3");
+    }
+    if (strstr(cmd, "pip") && !diag_which("pip", NULL, 0) && ctb_cmdpos_only(cmd, "pip")) {
+        const char *to = diag_which("pip3", NULL, 0) ? "pip3" : diag_which("python3", NULL, 0) && diag_py()->pipmod ? "python3 -m pip" : NULL;
+        if (to && n < cap) {
+            n += (size_t)snprintf(pre + n, cap - n, "pip() { command %s \"$@\"; }\n", to);
+            const size_t k = strlen(note);
+            snprintf(note + k, sizeof note - k, "%s`pip` is not installed here, so it ran as %s", k ? "; " : "", to);
+        }
+    }
+    if (note[0]) snprintf(g_ctb_rw, sizeof g_ctb_rw, "[rewritten: %s]", note);
+}
+/* poe o aviso da troca na primeira linha do resultado */
+static void ctb_rw_prepend(char *out, size_t cap) {
+    if (!g_ctb_rw[0]) return;
+    const size_t k = strlen(g_ctb_rw) + 1, l = strlen(out);
+    if (k + 1 >= cap) return;
+    const size_t keep = l + k + 1 <= cap ? l : cap - k - 1;
+    memmove(out + k, out, keep); out[k + keep] = 0;
+    memcpy(out, g_ctb_rw, k - 1); out[k - 1] = '\n';
+    g_ctb_rw[0] = 0;
+}
+
+/* roteiro: entra na pasta, (opcional) grava a pasta final ao sair, funcao sudo -A, trocas do N9 e o comando */
 static char *ctb_script(const char *cmd, const char *dir, const char *cwdfile, int sudo) {
-    char *s = (char *)malloc(strlen(cmd) + strlen(dir) * 4 + (cwdfile ? strlen(cwdfile) * 4 : 0) + 256);
+    char pre[300];
+    ctb_rewrites(cmd, pre, sizeof pre);
+    char *s = (char *)malloc(strlen(cmd) + strlen(dir) * 4 + (cwdfile ? strlen(cwdfile) * 4 : 0) + strlen(pre) + 256);
     if (!s) return NULL;
     size_t n = 0;
     if (cwdfile) { n += (size_t)sprintf(s + n, "trap 'pwd -P > \"$__KT_CWD\" 2>/dev/null' EXIT\n__KT_CWD="); n += ctb_q(s + n, cwdfile); s[n++] = '\n'; }
     n += (size_t)sprintf(s + n, "cd -- "); n += ctb_q(s + n, dir); n += (size_t)sprintf(s + n, " || exit 1\n");
     if (sudo) n += (size_t)sprintf(s + n, "sudo() { command sudo -A \"$@\"; }\n");
+    n += (size_t)sprintf(s + n, "%s", pre);
     sprintf(s + n, "%s\n", cmd);
     return s;
 }
@@ -870,7 +946,10 @@ static void ct_bash_run(const char *cmd, long long tmo_ms, char *out, size_t cap
     {
         size_t n = ctb_read(log, sz > 4000 ? sz - 4000 : 0, body, lim < 4000 ? lim : 4000);
         body[n] = 0;
-        if (fail && o < cap) cmd_hint(rc, timedout, body, cmd, out + o, cap - o);
+        char hd[4200]; ctb_start_dir(hd, sizeof hd);          /* pasta onde o shell terminou: .venv, package.json, caminhos */
+        g_diag_dir = hd;
+        if ((fail || rc == 0) && o < cap) cmd_hint(fail ? rc : 0, timedout, body, cmd, out + o, cap - o);
+        g_diag_dir = NULL;
         cmdlog_add(cmd, rc, body);
     }
     free(body);
@@ -1144,6 +1223,7 @@ static void ct_bash(const char *js, const char *end, char *out, size_t cap) {
     ctb_pkg_note(cmd);
     if (ct_bool(js, end, "run_in_background")) ctb_background(cmd, 0, "Command", out, cap);
     else ct_bash_run(cmd, tmo, out, cap);
+    ctb_rw_prepend(out, cap);
     if (index_bash_may_change(cmd)) index_tree_changed();      /* o indice do coder revalida a arvore na proxima consulta (comandos de leitura simples nao contam) */
     free(cmd);
 }
@@ -1209,6 +1289,7 @@ static void ct_monitor(const char *js, const char *end, char *out, size_t cap) {
     if (!agent_act(what, cmd)) { free(cmd); snprintf(out, cap, "error: the user denied this action"); return; }
     ctb_pkg_note(cmd);
     ctb_background(cmd, (int)((ms + 999) / 1000), "Monitor", out, cap);
+    ctb_rw_prepend(out, cap);
     free(cmd);
 }
 
