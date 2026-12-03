@@ -1002,17 +1002,31 @@ static int agent(Model *m, int max_tokens, float temp) {
                generico <tool_call>{json}</tool_call> (fallback), parseia esse */
             const int g4_native = g4 && strstr(scan, "<|tool_call>") != NULL;
             const char *open_t = g4_native ? "<|tool_call>" : "<tool_call>", *close_t = g4_native ? "<tool_call|>" : "</tool_call>";
-            for (const char *tc = strstr(scan, open_t); tc; tc = strstr(tc + 1, open_t)) {
+            int aq_on = 0;      /* 1: rodando a fila do plano (pr_build, tools/tasks.c) depois das chamadas do modelo */
+            g_pr_n = 0;
+            for (const char *tc = strstr(scan, open_t); ; tc = strstr(tc + 1, open_t)) {
+                if (!tc) {      /* acabaram as chamadas do modelo: segue a fila do plano, no formato generico, sem rodada do modelo */
+                    if (aq_on || !pr_active()) break;
+                    aq_on = 1; open_t = "<tool_call>"; close_t = "</tool_call>";
+                    tc = strstr(g_pr_buf, open_t);
+                    if (!tc) break;
+                }
+                if (aq_on && !pr_active()) break;      /* um passo da fila falhou: os seguintes nao rodam */
                 const char *end = strstr(tc, close_t);
                 const int trunc = !end && cut;      /* chamada aberta e a resposta foi cortada: nao executa pela metade */
                 if (!end) end = rp + reply.n;
                 static char xjs[98304];
                 const char *ap;
-                if (g4_native) {
+                if (aq_on) {      /* passo da fila: nome e argumentos do plano, na forma que o leitor das chamadas produz (a assinatura casa com a chamada igual do modelo) */
+                    const CtTask *qt = &g_ct_tasks[g_pr_step[g_pr_i]];
+                    snprintf(name, sizeof name, "%s", qt->cname);
+                    snprintf(xjs, sizeof xjs, "\"arguments\": %s", qt->cargs);
+                    ap = xjs; end = xjs + strlen(xjs);
+                } else if (g4_native) {
                     if (!g4_call_parse(tc, end, name, sizeof name, xjs, sizeof xjs)) continue;
                     ap = xjs; end = xjs + strlen(xjs);
-                } else if (glm && glm_call_parse(tc, end, name, sizeof name, xjs, sizeof xjs)) { ap = xjs; end = xjs + strlen(xjs); }
-                else if (tool_xml_parse(tc, end, name, sizeof name, xjs, sizeof xjs)) { ap = xjs; end = xjs + strlen(xjs); }
+                } else if (!aq_on && glm && glm_call_parse(tc, end, name, sizeof name, xjs, sizeof xjs)) { ap = xjs; end = xjs + strlen(xjs); }
+                else if (!aq_on && tool_xml_parse(tc, end, name, sizeof name, xjs, sizeof xjs)) { ap = xjs; end = xjs + strlen(xjs); }
                 else {
                     if (!json_str(tc, end, "name", name, sizeof name)) continue;
                     const char *args = strstr(tc, "\"arguments\"");
@@ -1033,13 +1047,14 @@ static int agent(Model *m, int max_tokens, float temp) {
                 for (int i = 0; i < rp_n; i++) if (rp_sig[i] == csig && rp_err[i]) rp_same_fail++;
                 const int rp_refuse = !trunc && rp_same_fail >= (!strcmp(name, "TodoWrite") ? 1 : 2);      /* a lista igual so reescrita e o laco mais comum: a 2a chamada ja nao roda */
                 const int rr_hit = !trunc && !rp_refuse && rr_check(name, csig, result, sizeof result);      /* repeticao de leitura que deu certo */
-                const int fl_ref = cml && !trunc && !rp_refuse && !rr_hit && flow_before(name, ap, end, result, sizeof result);      /* fora do fluxo: so anota o desvio */
+                const int fl_ref = cml && !aq_on && !trunc && !rp_refuse && !rr_hit && flow_before(name, ap, end, result, sizeof result);      /* fora do fluxo: so anota o desvio */
                 if (trunc) snprintf(result, sizeof result, "error: your tool call was cut off because the answer reached the limit of %d tokens (or the context), so NOTHING was run. %s", max_tokens,
                         "For a long file call Write with the first 150 lines or so, then add the rest in parts with Bash (cat >> file <<'EOF' ... EOF); or make the script shorter.");
                     else if (rp_refuse) snprintf(result, sizeof result, "error: refused. You already made this exact call %d times in this request and it failed the same way each time, so it was NOT run again. "
                                                  "Do not send it again. Read the error it gave, change the arguments or use another tool, or stop and tell the user in words what is blocking you.", rp_same_fail);
                     else if (rr_hit || fl_ref) { }
                     else { if (cml) rz_before(name, ap, end); g_agent_m = m; g_agent_pos = pos; agent_tool(name, ap, end, result, sizeof result); }
+                    if (aq_on && rr_hit) snprintf(result, sizeof result, "same call as above; its result is there");      /* o modelo ja tinha mandado a chamada do passo neste turno */
                     ui_toolout(name, result);
                 if (!g_con_rich) fprintf(stderr, "%s[ferramenta %s: %zu bytes de resultado]%s\n", CE(C_DIM), name, strlen(result), CE(C_RESET));
                 /* Corte da repeticao (rp_stuck), conferido lendo o codigo em 2026-11-23: a 2a, 3a e 4a chamada identica que o rr_check pega (rr_hit) e
@@ -1049,7 +1064,7 @@ static int agent(Model *m, int max_tokens, float temp) {
                    22/11 que repetiu a busca 12 vezes rodou num binario sem este corte (ele entrou em 23/11 07:55, commit 9eb554a), o que explica
                    por que a nota de rodadas nunca apareceu; nao foi reproduzido com modelo. Com round >= lim - 2 o corte so marca rl_forced (a nota de rodadas ja vai; fecha a prorrogacao do bloco). */
                 if (rp_refuse) { if (++rp_refused >= 2) { if (round < lim - 2) round = lim - 2; rl_forced = 1; } }     /* insistiu de novo: estes resultados ja levam o aviso de encerrar e relatar */
-                else if (rr_hit) { if (++rp_stuck >= 3 || g_rr_reps >= 3) { if (round < lim - 2) round = lim - 2; rl_forced = 1; } }     /* o modelo ignora a nota de repeticao: encerra e relata */
+                else if (rr_hit) { if (!aq_on && (++rp_stuck >= 3 || g_rr_reps >= 3)) { if (round < lim - 2) round = lim - 2; rl_forced = 1; } }     /* o modelo ignora a nota de repeticao: encerra e relata */
                 else if (!trunc) {
                     const int failed = rp_failed(result);
                     const uint64_t rs = rp_hash(result, strlen(result), 1469598103934665603ULL);
@@ -1095,6 +1110,8 @@ static int agent(Model *m, int max_tokens, float temp) {
                         else if (eh == 2 && rl2 + 500 < sizeof result) KNOTE(NOT_IN_PATH, result + rl2, sizeof result - rl2);
                     }
                 }
+                if (aq_on) pr_after(trunc || rp_refuse || (!rr_hit && rp_failed(result)), result, sizeof result);      /* rotulo do passo; feito ou fila parada; nota na ultima */
+                else if (!strcmp(name, "TodoWrite") && !trunc && !rp_refuse && !rp_failed(result)) pr_build();      /* passos seguintes com chamada de leitura completa: rodam depois das chamadas deste turno */
                 if (g_rd_toomany && !strcmp(name, "Read") && !trunc) { g_rd_toomany = 0; if (round < lim - 2) round = lim - 2; rl_forced = 1; }      /* muitas fatias do mesmo arquivo: encerra e relata */
                 if (!trunc && !rp_refuse && !rr_hit && !rp_failed(result)) fg_neighbor_note(name, ap, end, result, sizeof result);      /* vizinhos ainda nao lidos (grafo do Find) */
                 if (!trunc && !rp_refuse) loop_plan_note(result, sizeof result, name, pl_calls, pl_old);     /* planejar antes de executar, e seguir o plano em ordem */

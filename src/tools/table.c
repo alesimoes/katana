@@ -98,7 +98,7 @@ static const char *const g_ct_short[][4] = {
     {"Symbols", "Exact facts about a name or a file you already know, from the code index. action: def (where it is defined), refs (definition and uses), callers, callees, uses, impact (what a change breaks; depth), outline (file: what it contains), tree (file: a folder, listed with sizes; depth), at (file and line: the function around it), deps (file), flow (text keys between processes). Only words or an error message: Find",
         S("action") ", " S("name") ", " S("file") ", " I("line") ", " I("depth") ", " S("path"), "\"action\""},
     {"Skill", "Load a skill by its name: its steps become your plan", S("skill") ", " S("args"), "\"skill\""},
-    {"TodoWrite", "Your plan for a job of 3+ steps. Write it once: todos, one step per line. After that send only done=N (steps finished), in the same turn as the next action",
+    {"TodoWrite", "Your plan for a job of 3+ steps. Write it once: todos, one step per line. After that send only done=N (steps finished), in the same turn as the next action. A step whose call you know can end with => Tool args (Read path, Grep pattern, Find words, or JSON): katana runs the read-only ones in a row",
         S("todos") ", " I("done"), ""},
     {"AskUserQuestion", "Ask the user to choose; they may also type another answer",
         "\"questions\": {\"type\": \"array\", \"items\": {\"type\": \"object\", \"properties\": {" S("question") ", \"options\": {\"type\": \"array\", \"items\": {\"type\": \"object\", \"properties\": {" S("label") ", " S("description") "}}}}, \"required\": [\"question\", \"options\"]}}", "\"questions\""},

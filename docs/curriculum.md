@@ -797,6 +797,15 @@ Before each conversation `x_begin` resets the job table and the counters of task
 **`x-stuck`.** The model repeats or circles, the loop answers with its own note, and the model changes course. The repeating call is
 written with `train: false` (context only): the model learns what to do after the note, never the repetition.
 
+**`x-planrun`** (2026-12-03, `src/app/scenario_replan.c`, default weight 20, holdout cells `x_held` 442). Plan and execute
+(`docs/tools.md`): a read-only audit of a function in a generated project. The model writes the plan once and ends each step whose
+call it already knows with ` => Tool args` (`Read path` in the short form, `Symbols {...}` in JSON). The engine runs those steps
+without a model turn; their results are tool messages with ids `plan_N` and no model call (`x_autorun` in `scenario.c`, the same
+`x_run` path as model calls; `curriculum check` accepts a `plan_` result without a pending call). Variant `all`: every search step
+has a call, the note says the next step is the answer, the model answers. Variant `judge`: step 3 (read the first caller) depends on
+the results and has no call; the model does it, sends `done=3` alone and the engine runs step 4 (impact). `x_call`/`x_calls` run
+the queue after any successful `TodoWrite`, so every family follows the loop (plans without `=>` queue nothing).
+
 **`x-replan`** (2026-12-02, `src/app/scenario_replan.c`, default weight 24, holdout cells `x_held` 440 and 441). The user sends a new
 message while the plan is still open, after some steps were done. Two domains: a code audit before a signature change (generated
 project, `Symbols`) and web research (local pages: release notes at a URL the user gives, the upgrade guide found by `WebSearch`).

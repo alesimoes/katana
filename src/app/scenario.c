@@ -11,7 +11,7 @@
 #define XF_MCP 4                /* ferramenta de servidor MCP (fora da tabela): sem esquema da tabela nem controle de repeticao */
 
 typedef struct { const char *name, *args; int id; } XCall;
-typedef struct { char role; const char *text, *card; XCall c[4]; int nc, train; } XMsg;      /* card: ficha do pedido (reqcard.c) que o laco poria como nota no fim desta mensagem do usuario */      /* role: s u e(nota do motor) a t; ate 4 chamadas na mesma fala (v6: leituras independentes juntas) */
+typedef struct { char role; const char *text, *card; XCall c[4]; int nc, train, autop; } XMsg;      /* autop: resultado de um passo do plano que o motor rodou sem rodada do modelo (x_autorun) */      /* card: ficha do pedido (reqcard.c) que o laco poria como nota no fim desta mensagem do usuario */      /* role: s u e(nota do motor) a t; ate 4 chamadas na mesma fala (v6: leituras independentes juntas) */
 #define X_MAXM 240
 static struct {
     XMsg m[X_MAXM]; int n, nid;
@@ -80,12 +80,14 @@ static void x_feed(const char *line) {
 }
 static void x_unfeed(void) { unsetenv("KATANA_UI"); if (!freopen("/dev/null", "r", stdin)) {} }
 /* roda a ferramenta do motor, com a saida de console do motor escondida, e anexa as notas do laco */
+static int g_x_rrhit;      /* a ultima x_run foi barrada pelo controle de repeticao (a nota do motor no lugar do resultado) */
 static const char *x_run(const char *name, const char *args, int flags) {
     g_x_res[0] = 0;
     /* v7: a chamada passa pelo mesmo controle de repeticao do laco do motor (rr_check / rr_after): uma leitura identica a uma que ja deu certo neste
        pedido nao roda de novo e devolve a nota do motor; uma chamada que muda arquivos zera a tabela */
     const uint64_t csig = rp_call_sig(name, args, args + strlen(args));
-    if (!(flags & XF_MCP) && rr_check(name, csig, g_x_res, 60000)) return g_x_res;
+    g_x_rrhit = 0;
+    if (!(flags & XF_MCP) && rr_check(name, csig, g_x_res, 60000)) { g_x_rrhit = 1; return g_x_res; }
     fflush(stdout); fflush(stderr);
     const int so = dup(1), se = dup(2), dn = open("/dev/null", O_WRONLY);
     dup2(dn, 1); if (!getenv("KATANA_CU_DEBUG")) dup2(dn, 2);
@@ -104,6 +106,20 @@ static const char *x_run(const char *name, const char *args, int flags) {
 static void x_seq(const char *name) {
     const size_t l = strlen(g_x.seq);
     snprintf(g_x.seq + l, sizeof g_x.seq - l, "%s%s", l ? ">" : "", strstr(name, "__") ? "mcp" : name);
+}
+/* plano e execucao: depois de um TodoWrite que deu certo, o laco roda os passos seguintes cuja chamada so le e esta completa (pr_build,
+   tools/tasks.c), sem rodada do modelo, depois das chamadas do turno. Aqui o mesmo, pelo mesmo x_run (repeticao, notas do laco); cada
+   resultado entra como mensagem de ferramenta sem chamada do modelo (id plan_N no arquivo, x_end), rotulado com o passo por pr_after */
+static void x_autorun(void) {
+    if (!pr_build()) return;
+    while (pr_active()) {
+        const CtTask *t = &g_ct_tasks[g_pr_step[g_pr_i]];
+        const char *nm = cu_fmt("%s", t->cname), *ar = cu_fmt("%s", t->cargs);
+        char *r = (char *)x_run(nm, ar, 0);
+        if (g_x_rrhit) snprintf(r, 60000, "same call as above; its result is there");
+        pr_after(!g_x_rrhit && rp_failed(r), r, 60000);
+        XMsg *m = x_push('t', r, 1); m->c[0].name = nm; m->c[0].args = ar; m->c[0].id = ++g_x.nid; m->nc = 1; m->autop = 1;
+    }
 }
 /* chamada do modelo: valida contra o esquema do motor, roda, grava a fala e o resultado; devolve o resultado */
 static const char *x_call(const char *say, const char *name, const char *args, int flags) {
@@ -129,6 +145,7 @@ static const char *x_call(const char *say, const char *name, const char *args, i
     if (strstr(r, "[syntax check FAILED") && !(flags & XF_ERR)) cu_die("%s: a checagem de sintaxe do motor falhou (%s)", name, g_x.cell);
     XMsg *t = x_push('t', r, 1); t->c[0] = c1; t->nc = 1;
     if (train) x_seq(name);
+    if ((nc == 2 || !strcmp(name, "TodoWrite")) && strncmp(r, "error:", 6)) x_autorun();      /* fila do plano depois das chamadas do turno */
     return t->text;
 }
 /* v6: varias chamadas independentes na MESMA fala do modelo (ate 4 contando o progresso do plano). Cada uma passa pelo despacho do
@@ -161,6 +178,7 @@ static void x_calls(const char *say, int n, const char *const *names, const char
         const size_t l = strlen(g_x.seq);
         snprintf(g_x.seq + l, sizeof g_x.seq - l, "%s%s", i ? "+" : (l ? ">" : ""), strstr(names[i], "__") ? "mcp" : names[i]);
     }
+    if (first) x_autorun();
 }
 static int x_err(const char *r) { return !strncmp(r, "error:", 6); }
 static const char *x_abs(const Scn *s, const char *rel) { return rel[0] == '/' ? rel : cu_fmt("%s/%s", s->cwd, rel); }
@@ -338,7 +356,7 @@ static void x_end(FILE *f) {
         if (m->role == 's') buf_str(&o, cu_fmt("{\"role\": \"system\", \"content\": %s}", cu_q(m->text)));
         else if (m->role == 'u' && m->card) { static char nl[16384]; KNOTE(CARD, nl, sizeof nl, m->text, m->card); buf_str(&o, cu_fmt("{\"role\": \"user\", \"content\": %s}", cu_q(nl))); }
         else if (m->role == 'u' || m->role == 'e') buf_str(&o, cu_fmt("{\"role\": \"user\", \"content\": %s}", cu_q(m->text)));
-        else if (m->role == 't') buf_str(&o, cu_fmt("{\"role\": \"tool\", \"tool_call_id\": \"call_%d\", \"name\": %s, \"content\": %s}", m->c[0].id, cu_q(m->c[0].name), cu_q(m->text)));
+        else if (m->role == 't') buf_str(&o, cu_fmt("{\"role\": \"tool\", \"tool_call_id\": \"%s_%d\", \"name\": %s, \"content\": %s}", m->autop ? "plan" : "call", m->c[0].id, cu_q(m->c[0].name), cu_q(m->text)));
         else {
             buf_str(&o, cu_fmt("{\"role\": \"assistant\", \"content\": %s", cu_q(m->text)));
             if (m->nc) {
