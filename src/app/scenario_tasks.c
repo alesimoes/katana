@@ -463,26 +463,26 @@ static void fam_x_add(FILE *f, Scn *s) {
         x_edit(s, rel, old, cu_fmt("%s\n%s, %s };", x_block(p->st, nf.name, nf.f, nf.num), nw0, nf.name), 0, 0);
     } else {
         const char *old = x_strip(x_block(p->st, last->name, last->f, last->num));
-        x_edit(s, rel, old, cu_fmt("%s%s%s", old, p->st == X_PY ? "\n\n\n" : "\n\n", x_strip(x_block(p->st, nf.name, nf.f, nf.num))), 0, 0);
+        x_insert(s, rel, old, cu_fmt("%s%s", p->st == X_PY ? "\n\n" : "\n", x_strip(x_block(p->st, nf.name, nf.f, nf.num))), 0);
     }
     if (p->st == X_C) {
         x_need_read(p, x_hdr(p, mi));
         const char *old = x_strip(x_proto(last->name, last->f));
-        x_edit(s, x_hdr(p, mi), old, cu_fmt("%s\n%s", old, x_strip(x_proto(nf.name, nf.f))), 0, 0);
+        x_insert(s, x_hdr(p, mi), old, x_strip(x_proto(nf.name, nf.f)), 0);
     }
     x_done(1);
     x_find_testcmd(p);
     x_need_read(p, p->testrel);
     {   const XMod *lm = &p->mod[p->nmod - 1]; const XFi *lf = &lm->fn[lm->nfn - 1];
         const char *old = x_strip(x_case(p, lm->name, lf->name, lf->f, lf->a[1], lf->want[1]));
-        x_edit(s, p->testrel, old, cu_fmt("%s\n%s", old, x_strip(x_case(p, m->name, nf.name, nf.f, nf.a[0], nf.want[0]))), 0, 0);
+        x_insert(s, p->testrel, old, x_strip(x_case(p, m->name, nf.name, nf.f, nf.a[0], nf.want[0])), 0);
     }
     x_done(2);
     if (p->docs) {
         x_need_read(p, "docs/functions.md");
         const char *cur = x_slurp(s, "docs/functions.md"), *old = x_line_with(cur, cu_fmt("- `%s(", last->name));
         if (!old) cu_die("docs sem a entrada de %s", last->name);
-        x_edit(s, "docs/functions.md", old, cu_fmt("%s\n- `%s`: %s. Example: `%s` is %ld.", old, sig, nf.f->en, shown, nf.want[0]), 0, 0);
+        x_insert(s, "docs/functions.md", old, cu_fmt("- `%s`: %s. Example: `%s` is %ld.", sig, nf.f->en, shown, nf.want[0]), 0);
         x_done(3);
     }
     const char *out = x_test(p, NULL); char nm[4][48];

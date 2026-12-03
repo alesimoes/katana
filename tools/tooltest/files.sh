@@ -330,7 +330,7 @@ TRES
 dois
 quatro"
 run Read '{"file_path":"e.txt"}' Edit '{"file_path":"e.txt","old_string":"naoexiste","new_string":"x"}'
-has "Edit: zero ocorrencias" "0 matches"
+has "Edit: zero ocorrencias" "was not found"
 run Read '{"file_path":"e.txt"}' Edit '{"file_path":"e.txt","old_string":"dois","new_string":"2","replace_all":true}'
 has "Edit: replace_all" "2 replacements, first at line 2"
 fileis "Edit: replace_all trocou as duas" e.txt "UM
@@ -339,7 +339,9 @@ TRES
 2
 quatro"
 run Edit '{"file_path":"e.txt","old_string":"UM","new_string":"UM"}'
-has "Edit: iguais" "identical"
+has "Edit: iguais" "is the same as old_string"
+has "Edit: iguais aponta insert_after" "insert_after"
+hasnt "Edit: iguais nao convida a repetir" "try again"
 run Edit '{"file_path":"e.txt","old_string":"UM"}'
 has "Edit: sem new_string" "missing new_string"
 run Edit '{"file_path":"e.txt","new_string":"x"}'
@@ -497,6 +499,90 @@ has "Edit: Read depois do Edit entrega o texto de novo" "1	"
 printf 'dois\n' > chg.txt
 run Read '{"file_path":"chg.txt"}' Bash '{"command":"sleep 1; printf tres > chg.txt; echo","description":"muda o arquivo no disco"}' Write '{"file_path":"chg.txt","content":"quatro\n"}'
 has "Write: arquivo mudado no disco avisa" "other changes on disk"
+
+# ---------------- N8: Edit para modelo pequeno (iguais, ja aplicado, insert_after, espacos, ambiguidade, numeros do Read) ----------------
+printf '# Plano\n\n## O que o site diz\nusar 1x por semana\n\n## Efeitos\nnausea\n' > pl.md
+run Read '{"file_path":"pl.md"}' Edit '{"file_path":"pl.md","old_string":"## O que o site diz","new_string":"## O que o site diz"}'
+has "Edit N8: iguais e erro" "error: new_string is the same"
+run Read '{"file_path":"pl.md"}' Edit '{"file_path":"pl.md","insert_after":"usar 1x por semana","new_string":"dose: 2,5 mg"}'
+has "Edit N8: insert_after insere" "1 insertion, first at line 5"
+fileis "Edit N8: insert_after depois da linha" pl.md "# Plano
+
+## O que o site diz
+usar 1x por semana
+dose: 2,5 mg
+
+## Efeitos
+nausea"
+run Read '{"file_path":"pl.md"}' Edit '{"file_path":"pl.md","insert_after":"usar 1x por semana","new_string":"dose: 2,5 mg"}'
+has "Edit N8: insert_after repetido ja aplicado" "No change needed"
+hasnt "Edit N8: ja aplicado nao e erro" "error:"
+run Read '{"file_path":"pl.md"}' Edit '{"file_path":"pl.md","insert_after":"","new_string":"## Treino\nmusculacao 4x\n"}'
+has "Edit N8: insert_after vazio acrescenta no fim" "has been updated"
+fileis "Edit N8: fim do arquivo" pl.md "# Plano
+
+## O que o site diz
+usar 1x por semana
+dose: 2,5 mg
+
+## Efeitos
+nausea
+## Treino
+musculacao 4x"
+run Read '{"file_path":"pl.md"}' Edit '{"file_path":"pl.md","insert_after":"","new_string":"## Treino\nmusculacao 4x\n"}'
+has "Edit N8: acrescentar no fim repetido ja aplicado" "No change needed"
+run Read '{"file_path":"pl.md"}' Edit '{"file_path":"pl.md","old_string":"nausea","new_string":"nausea e vomito"}' Edit '{"file_path":"pl.md","old_string":"nausea","new_string":"nausea e vomito"}'
+has "Edit N8: troca reenviada depois do sucesso: ja aplicada" "already applied"
+hasnt "Edit N8: reenviada nao e erro" "error:"
+run Read '{"file_path":"pl.md"}' Edit '{"file_path":"pl.md","old_string":"naoha nada","new_string":"outra coisa"}'
+has "Edit N8: nada casa diz o que fazer" "not even ignoring spaces"
+run Read '{"file_path":"pl.md"}' Edit '{"file_path":"pl.md","insert_after":"naoha","new_string":"x"}'
+has "Edit N8: insert_after sem o trecho" "insert_after was not found"
+printf 'def f(x):\n    if x:\n        return 1\n    return 0\n' > ind.py
+run Read '{"file_path":"ind.py"}' Edit '{"file_path":"ind.py","old_string":"if x:\n    return 1","new_string":"if x > 0:\n    return 2"}'
+has "Edit N8: indentacao diferente casa" "ignoring indentation"
+fileis "Edit N8: new_string reindentado" ind.py "def f(x):
+    if x > 0:
+        return 2
+    return 0"
+printf 'a = 1   \nb = 2\n' > tw.txt
+run Read '{"file_path":"tw.txt"}' Edit '{"file_path":"tw.txt","old_string":"a = 1\nb = 2","new_string":"a = 10\nb = 20"}'
+has "Edit N8: espaco no fim tolerado" "spaces at line ends"
+fileis "Edit N8: espaco no fim trocado" tw.txt "a = 10
+b = 20"
+printf '  x = 1\ny\n    x = 1\n' > amb.txt
+run Read '{"file_path":"amb.txt"}' Edit '{"file_path":"amb.txt","old_string":"x = 1\n","new_string":"x = 2\n"}'
+has "Edit N8: exato ambiguo" "matches 2 places"
+run Read '{"file_path":"amb.txt"}' Edit '{"file_path":"amb.txt","old_string":"x  = 1","new_string":"x = 2"}'
+has "Edit N8: sem lugar nenhum" "was not found"
+printf 'p\n  q = 1\nr\n    q = 1\n' > amb2.txt
+run Read '{"file_path":"amb2.txt"}' Edit '{"file_path":"amb2.txt","old_string":"q = 1\nr\nq = 1","new_string":"Q"}'
+has "Edit N8: aproximado unico de varias linhas" "has been updated"
+printf 'k\n  z = 1\n    z = 1\n' > amb3.txt
+run Read '{"file_path":"amb3.txt"}' Edit '{"file_path":"amb3.txt","old_string":"z = 1 ","new_string":"z = 2"}'
+has "Edit N8: aproximado ambiguo lista as linhas" "lines 2, 3"
+fileis "Edit N8: ambiguo nao grava" amb3.txt "k
+  z = 1
+    z = 1"
+printf 'um\ndois\ntres\n' > ln.txt
+run Read '{"file_path":"ln.txt"}' Edit '{"file_path":"ln.txt","old_string":"     2\tdois\n     3\ttres","new_string":"     2\tDOIS\n     3\tTRES"}'
+has "Edit N8: numeros do Read tirados" "line numbers copied from Read"
+fileis "Edit N8: numeros do Read nao vao para o arquivo" ln.txt "um
+DOIS
+TRES"
+printf 'um\r\ndois\r\n' > cr2.txt
+run Read '{"file_path":"cr2.txt"}' Edit '{"file_path":"cr2.txt","insert_after":"um","new_string":"meio"}'
+printf 'um\r\nmeio\r\ndois\r\n' | cmp -s - cr2.txt && ok "Edit N8: insert_after em arquivo CRLF usa CRLF" || fail "Edit N8: insert_after em arquivo CRLF usa CRLF"
+printf '\tif (a) {\n\t\tb();\n\t}\n' > tab.c
+run Read '{"file_path":"tab.c"}' Edit '{"file_path":"tab.c","old_string":"if (a) {\n\tb();\n}","new_string":"if (a) {\n\tc();\n}"}'
+printf '\tif (a) {\n\t\tc();\n\t}\n' | cmp -s - tab.c && ok "Edit N8: indentacao com tab reindentada" || fail "Edit N8: indentacao com tab reindentada"
+printf 'alfa\nbeta\n' > mul.txt
+run Read '{"file_path":"mul.txt"}' Edit '{"file_path":"mul.txt","edits":[{"old_string":"alfa","new_string":"ALFA"},{"insert_after":"beta","new_string":"gama"}]}'
+fileis "Edit N8: edits com insert_after" mul.txt "ALFA
+beta
+gama"
+run Read '{"file_path":"mul.txt"}' Edit '{"file_path":"mul.txt","edits":[{"old_string":"alfa","new_string":"ALFA"},{"insert_after":"beta","new_string":"gama"}]}'
+has "Edit N8: edits todos ja aplicados" "No change needed"
 
 HOME=$HOME_SAVE
 if [ "$BAD" -eq 0 ]; then echo "OK $N checks"; exit 0; else echo "FAILED $BAD (de $N checks)"; exit 1; fi

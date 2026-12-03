@@ -31,7 +31,7 @@ Counted from the declaration lines of `katana agentsys` with `KATANA_TOOL_DECL=1
 
 | tool | chars | | tool | chars |
 |---|---|---|---|---|
-| Edit | 952 | | Find | 490 |
+| Edit | 952 (1086 since N8, 2026-12-03: `insert_after` and "already applied"; the long form went from 3165 to 2598) | | Find | 490 |
 | Symbols | 731 | | Read | 393 |
 | Grep | 705 | | TodoWrite | 354 |
 | Bash | 541 | | WebFetch | 303 |
@@ -155,7 +155,7 @@ sent by the model in the 263 curriculum calls); keep `mode` but let `Symbols ref
 `--no-tool-decl`):
 
 - The **name** of any tool in the curriculum's 14 big tools.
-- The **argument keys**: Read `file_path`, `offset`, `limit`; Edit `file_path`, `old_string`, `new_string`, `replace_all`, `edits`; Write
+- The **argument keys**: Read `file_path`, `offset`, `limit`; Edit `file_path`, `old_string`, `new_string`, `insert_after`, `replace_all`, `edits`; Write
   `file_path`, `content`; Bash `command`, `description`, `run_in_background`; Grep `pattern`, `path`, `glob`, `output_mode`, `-i`, `-n`,
   `-A`; Find `query`, `path`, `mode`; Symbols `action`, `name`, `file`, `line`, `depth`, `path`; TodoWrite
   `todos`, `done`; ToolSearch `query` (`select:`).

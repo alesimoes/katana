@@ -192,6 +192,10 @@ static const char *x_write(const Scn *s, const char *say, const char *rel, const
 static const char *x_edit(const Scn *s, const char *rel, const char *old, const char *nw, int all, int flags) {
     return x_call(NULL, "Edit", cu_fmt("{\"file_path\": %s, \"old_string\": %s, \"new_string\": %s%s}", cu_q(x_abs(s, rel)), cu_q(old), cu_q(nw), all ? ", \"replace_all\": true" : ""), flags);
 }
+/* acrescentar linhas depois de um trecho do arquivo: insert_after com o trecho e new_string so com as linhas novas */
+static const char *x_insert(const Scn *s, const char *rel, const char *after, const char *add, int flags) {
+    return x_call(NULL, "Edit", cu_fmt("{\"file_path\": %s, \"insert_after\": %s, \"new_string\": %s}", cu_q(x_abs(s, rel)), cu_q(after), cu_q(add)), flags);
+}
 /* varias trocas no mesmo arquivo numa chamada so: blocos <<<<<<< / ======= / >>>>>>> */
 static const char *x_edits(const Scn *s, const char *rel, const char *const *old, const char *const *nw, int n) {
     Buf b = {0}; buf_str(&b, "");

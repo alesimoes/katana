@@ -528,7 +528,7 @@ static void fam_x_make(FILE *f, Scn *s) {
                 x_user_mid(XV(L("wait, before you check it: also forbid deleting the test runner", "espera, antes de conferir: proibe tambem apagar o arquivo de testes"), L("hold on. it also needs a never rule for the test runner", "pera. ele tambem precisa de uma regra never pro arquivo de testes")));
                 x_call(NULL, "TodoWrite", cu_fmt("{\"todos\": %s}", cu_q(cu_fmt("[x] %s\n[x] %s\n[>] %s\n[ ] %s", x_p0(pl[0]), pl[1], L("Add the never: item for the test runner", "Acrescentar o item never: do arquivo de testes"), pl[2]))), 0);
                 const char *last = cu_fmt("  %s  the test runner with its cases", p->st == X_JS ? "test/" : "tests/");
-                x_edit(s, "KATANA.md", last, cu_fmt("%s\n%s", last, x_strip(neverline)), 0, 0);
+                x_insert(s, "KATANA.md", last, x_strip(neverline), 0);
                 x_done(3);
             } else x_done(2);
             r = x_bash(NULL, chk, cu_fmt(L("Check the project file of %s", "Confere o arquivo de projeto do %s"), p->name), 0);
@@ -541,7 +541,7 @@ static void fam_x_make(FILE *f, Scn *s) {
                 x_dep(); x_shape_tag("goal");
                 x_user(XV(L("actually, also forbid deleting the test runner in it", "na verdade, proibe tambem apagar o arquivo de testes nele"), L("add a never rule for the test runner too", "poe tambem uma regra never pro arquivo de testes")));
                 const char *last = cu_fmt("  %s  the test runner with its cases", p->st == X_JS ? "test/" : "tests/");
-                x_edit(s, "KATANA.md", last, cu_fmt("%s\n%s", last, x_strip(neverline)), 0, 0);
+                x_insert(s, "KATANA.md", last, x_strip(neverline), 0);
                 r = x_bash(NULL, chk, cu_fmt(L("Check the project file of %s again", "Confere o arquivo de projeto do %s de novo"), p->name), 0);
                 if (!strstr(r, "KATANA.md: 0 error(s)")) cu_die("o katana brief check achou erro depois da regra: %.300s", r);
                 x_verify(p);
@@ -569,7 +569,7 @@ static void fam_x_make(FILE *f, Scn *s) {
             x_need_read(p, "KATANA.md");
             x_done(1);
             const char *last = cu_fmt("  %s  the test runner with its cases", p->st == X_JS ? "test/" : "tests/");
-            x_edit(s, "KATANA.md", last, cu_fmt("%s\n%s", last, x_strip(neverline)), 0, 0);
+            x_insert(s, "KATANA.md", last, x_strip(neverline), 0);
             x_done(2);
             r = x_bash(NULL, chk, cu_fmt(L("Check the project file of %s", "Confere o arquivo de projeto do %s"), p->name), 0);
             if (!strstr(r, "KATANA.md: 0 error(s)")) cu_die("o katana brief check achou erro: %.300s", r);

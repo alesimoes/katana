@@ -238,6 +238,27 @@ on its own line, nothing escaped; an empty new part deletes the lines). Up to 64
 that together cover lines 1..total; a file read only in part accepts an `old_string` that matches exactly once and refuses one that matches many places);
 `old_string` must occur once unless `replace_all`; non-UTF-8 files refused; result shows the changed lines; syntax
 check and undo. A file with CRLF line ends is matched with the model's `\n` text (old and new are converted; in a mixed file only when the text does not match as given). After a write, what `Read` and `Find` had delivered for that file is forgotten, so the next `Read` delivers the text again.
+
+**Edit for a small model (N8, 2026-12-03).** Built from the failures of the last 7 days of `agente.log` (Edit failed 10 of 18) and
+session 20261201-193312-406, where the model sent the same `old_string == new_string` Edit 8 times (old and new were both the
+heading `## O que o Landerlan diz`: the plan driver reopened the "write the protocol" step, the file was already written, the fetched
+pages had been removed from the context, and the model wanted to add a section under that heading without having the content;
+the error "identical; nothing to change" told it neither what to do instead nor that the file was fine). What changed:
+- `Edit(file_path, insert_after, new_string)`: adds `new_string` (only the new lines) on its own line right after the line that
+  contains `insert_after`; `insert_after ""` appends at the end of the file. Also allowed as an item of the `edits` array.
+- `old_string == new_string` is still an error, but the message says in one line what to do: if the file is right, do not call Edit
+  again (mark the step or answer); to add lines, use `insert_after`.
+- **Already applied:** when `old_string` is not in the file but `new_string` is (re-sent after a success), when a replacement whose
+  `new_string` contains `old_string` is re-sent (it would otherwise apply twice), or when the lines of an `insert_after` are already
+  right after the anchor (or at the end), nothing is written and the result is `No change needed: ... already applied. Do not send it
+  again; go on with the next step.` It is not an `error:`, so it does not count as a failure; in `edits`, skipped items are marked
+  and nothing is written when all are already applied.
+- **Tolerant match, unique only:** with no exact match, the old text is searched by whole lines, first ignoring spaces at line ends,
+  then also the indentation; it is used only when it matches exactly one place (otherwise the error lists up to six line numbers).
+  On an indentation match `new_string` is re-indented by the difference (spaces or tabs). Line-number prefixes copied from `Read`
+  (`    12<TAB>`) are removed from old and new when every line has one. The result notes which tolerance was used.
+- Every message ends with the next action; none invites repeating the same call. The write itself was already atomic (temporary
+  file renamed over the target, batch C), for `Write` too. Tests: `tools/tooltest/files.sh` (section N8).
 `Write(file_path, content)`: whole file, never appends; overwriting needs a previous read of the whole file (slices that cover it count); any size; overwriting a file that changed on disk since the last `Read` works and the result says so. Every write (`Write`, `Edit`, `NotebookEdit`, edit by symbol) goes to a temporary file next to the target and is renamed over it (the mode of the old file is kept, the original stays untouched if the write fails); when `/undo` could not keep a copy (file above 8 MB or unreadable) the result says that.
 `NotebookEdit(notebook_path, cell_id, new_source, cell_type, edit_mode)`: replace, insert, delete (`new_source` is not needed to delete); untouched cells
 stay byte for byte.
