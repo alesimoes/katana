@@ -165,5 +165,26 @@ awk 'BEGIN{for(i=1;i<=400;i++) print "linha numero " i}' > s.txt
 o=$(printf '%s\n' USER 'Read {"file_path":"s.txt","offset":100,"limit":80}' USER 'Read {"file_path":"t.txt","offset":1,"limit":50}' 'Read {"file_path":"s.txt","offset":100,"limit":80}' | r)
 has "outro arquivo no meio nao apaga o cursor" "lines 100-179 of" "$o"
 
+# ---------- N11: turno so de texto e resposta final garantida ----------
+o=$(printf '%s\n' USER 'TodoWrite {"todos":"a\nb\nc"}' 'TodoWrite {"done":3}' | r)
+no "plano completo por done=N: a decisao vem do fim do turno, nao da chamada" "[next turn: text only]" "$o"
+o=$(printf '%s\n' USER 'TodoWrite {"todos":"a\nb\nc"}' 'TodoWrite {"done":3}' 'TodoWrite {"done":3}' | r)
+has "done=N repetido com plano completo: proximo turno so texto" "Already recorded: all 3 steps are completed. No more tool calls: tell the user what was done.
+[next turn: text only]" "$o"
+o=$(printf '%s\n' USER 'TodoWrite {"todos":"a\nb\nc"}' 'TodoWrite {"todos":"a\nb\nc"}' | r)
+has "lista igual uma vez: so a nota" "Plan already recorded; continue with step 1 of 3: a." "$o"
+no "lista igual uma vez: o modelo ainda trabalha" "[next turn: text only]" "$o"
+o=$(printf '%s\n' USER 'TodoWrite {"todos":"a\nb\nc"}' 'TodoWrite {"todos":"a\nb\nc"}' 'TodoWrite {"todos":"[>] a\nb\nc"}' | r)
+has "lista igual duas vezes: nota e turno so texto" "[katana: the same plan came again without change. The next turn is text only: tell the user where the work stands and what keeps step 1 from being done.]
+[next turn: text only]" "$o"
+o=$(printf '%s\n' USER 'TodoWrite {"todos":"a\nb\nc"}' 'TodoWrite {"todos":"a\nb\nc"}' 'TodoWrite {"done":1}' 'TodoWrite {"todos":"a\nb\nc"}' | r)
+no "mudanca no meio zera a contagem" "[next turn: text only]" "$o"
+o=$(printf '%s\n' 'REPLY <think>\nok\n</think>\n\n<tool_call>\n<function=Read>\n</function>\n</tool_call>' 'REPLY </think>\nDone: the bug was in parse().' 'REPLY </think>\n\n' 'REPLY <|channel>thought\nhm<channel|><|tool_call>call:Read{}<tool_call|>' 'REPLY <|channel>thought\nhm<channel|>Pronto.' | r)
+has "resposta so com chamada: sem texto" "[reply: text=0]" "$(printf '%s' "$o" | sed -n 1p)"
+has "resposta com texto" "[reply: text=1]" "$(printf '%s' "$o" | sed -n 3p)"
+has "resposta vazia depois do raciocinio: sem texto" "[reply: text=0]" "$(printf '%s' "$o" | sed -n 5p)"
+has "gemma 4 so chamada: sem texto" "[reply: text=0]" "$(printf '%s' "$o" | sed -n 7p)"
+has "gemma 4 com texto" "[reply: text=1]" "$(printf '%s' "$o" | sed -n 9p)"
+
 if [ "$F" -eq 0 ]; then echo "OK $N checks"; exit 0; fi
 echo "FAILED $F of $N"; exit 1

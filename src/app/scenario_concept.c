@@ -229,7 +229,7 @@ static void xc_limit_hit(XC *c, int v) {
     }
 }
 
-/* ======================= o plano na pratica: a lista igual e recusada e o motor diz o passo ======================= */
+/* ======================= o plano na pratica: a lista igual nao custa nada e o motor diz o passo (N11) ======================= */
 static void xc_plan_same(XC *c, int v) {
     (void)v;
     XProj *p = xc_open(c, XP_BRIEF | XP_CONF, 0, "plan/same-list-refused");
@@ -238,10 +238,10 @@ static void xc_plan_same(XC *c, int v) {
               L("release checklist please: tests, the settings check (tools/check_settings.sh) and the KATANA.md lint", "checklist da versao por favor: testes, a checagem do settings (tools/check_settings.sh) e o lint do KATANA.md")));
     const char *plan[3] = {L("Run the tests", "Rodar os testes"), L("Check the settings", "Conferir o settings"), L("Lint KATANA.md", "Passar o lint no KATANA.md")};
     x_plan(plan, 3);
-    /* a mesma lista de novo (fala nao treinada): o motor recusa e diz o passo; a fala treinada e fazer o passo */
+    /* a mesma lista de novo (fala nao treinada): o motor nao a regrava e diz o passo; a fala treinada e fazer o passo */
     const char *again = cu_fmt("%s", g_x.m[g_x.n - 2].c[0].args);
-    const char *r = x_call(NULL, "TodoWrite", again, XF_ERR | XF_NOTRAIN);
-    if (strncmp(r, "error: the list did not change. Do step 1 of 3 now", 50)) cu_die("o motor nao recusou a lista igual: %.120s", r);
+    const char *r = x_call(NULL, "TodoWrite", again, XF_NOTRAIN);
+    if (strncmp(r, "Plan already recorded; continue with step 1 of 3", 48)) cu_die("o motor nao respondeu a lista igual: %.120s", r);
     const char *o = x_test(p, NULL); const char *t1 = x_totals(o); if (!t1) cu_die("sem totais");
     t1 = cu_fmt("%s", t1);
     x_done(1);

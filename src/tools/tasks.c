@@ -9,6 +9,13 @@ static CtTask g_ct_tasks[CT_TASK_MAX];
 static int g_ct_ntasks, g_ct_nextid = 1;
 static char g_ct_rendered[13000];                 /* o que escrevemos em g_todo por ultimo */
 static const char *const CT_ST_NAME[3] = { "pending", "in_progress", "completed" };
+static int g_ct_nochange;                         /* a ultima chamada do TodoWrite nao mudou nada (lista igual reenviada, done=N repetido); o laco usa (N11) */
+/* para o laco: 1 se a ultima chamada nao mudou nada; *complete = ha lista e todos os passos estao feitos */
+static int ct_todo_state(int *complete) {
+    int d = 0; for (int i = 0; i < g_ct_ntasks; i++) d += g_ct_tasks[i].st == 2;
+    if (complete) *complete = g_ct_ntasks > 0 && d == g_ct_ntasks;
+    return g_ct_nochange;
+}
 
 static void ct_task_render(void) {
     size_t o = 0;
@@ -54,7 +61,7 @@ static int ct_task_count(int st) { int n = 0; for (int i = 0; i < g_ct_ntasks; i
 
 static const char CT_TODOWRITE_DESC[] =
     "Your plan for a job of 3 or more steps. Write it once: todos, one step per line ([x] done, [>] in progress, nothing for pending). "
-    "After that send only done=N (how many steps are finished), in the same turn as the next action; do not resend the list. "
+    "After that send only done=N (how many steps are finished) in the same turn as the next step's call, never in a turn of its own; do not resend the list. "
     "A step whose call you already know can end with => Tool args (Read path, Grep pattern, Find words, or a JSON object): katana runs those read-only steps one after another and returns all their results. "
     "The array of {content, status, activeForm} is also accepted, but the lines are cheaper.";
 static const char CT_TODOWRITE_PROPS[] =
@@ -66,6 +73,67 @@ static const char CT_TODOWRITE_PROPS[] =
     "\"done\": {\"type\": \"integer\", \"description\": \"Without todos: how many steps of the current list are finished; the next one becomes the step in progress\"}";
 static const char CT_TODOWRITE_REQ[] = "";
 static void pr_call_parse(const char *s, size_t n, char *name, size_t ncap, char *args, size_t acap);
+/* marca de visto em UTF-8 (U+2713, U+2714, U+2705, U+2611, U+2612 nao): devolve o tamanho em bytes, 0 se nao e */
+static int ct_check_glyph(const char *p, size_t l) {
+    if (l < 3 || (unsigned char)p[0] != 0xE2) return 0;
+    const unsigned char b = (unsigned char)p[1], c = (unsigned char)p[2];
+    if (b == 0x9C && (c == 0x93 || c == 0x94 || c == 0x85)) return 3;
+    if (b == 0x98 && c == 0x91) return 3;
+    return 0;
+}
+/* o texto comeca com uma palavra de "feito" (sem caixa): done, already done, completed, ja feito, feito, concluido, ok */
+static int ct_done_word(const char *p, size_t l) {
+    static const char *const w[] = {"already done", "done", "completed", "complete", "finished", "ja feito", "j\xc3\xa1 feito", "feito", "concluido", "conclu\xc3\xad" "do", "ok", NULL};
+    for (int i = 0; w[i]; i++) {
+        const size_t wl = strlen(w[i]);
+        if (l < wl || strncasecmp(p, w[i], wl)) continue;
+        if (l == wl || !isalnum((unsigned char)p[wl])) return 1;
+    }
+    return 0;
+}
+/* tira do passo as marcas de feito que o modelo escreve no texto em vez de [x] (sessoes de 2026-12: "1. Reproduzir ... \xe2\x9c\x93",
+   "~~Ler o arquivo~~", "Somar (ja feito: resultado = 1)", "Checar login: OK"). Devolve 1 se achou alguma; pp e pl ficam com o texto limpo */
+static int ct_strip_done(const char **pp, size_t *pl) {
+    const char *p = *pp; size_t l = *pl; int done = 0;
+    for (int again = 1; again && l; ) {
+        again = 0;
+        size_t g;
+        while (l && (p[l - 1] == ' ' || p[l - 1] == '\t' || p[l - 1] == '\r')) l--;
+        if (l >= 3 && (g = (size_t)ct_check_glyph(p + l - 3, 3))) { l -= g; done = again = 1; continue; }      /* visto no fim */
+        if ((g = (size_t)ct_check_glyph(p, l))) { p += g; l -= g; while (l && *p == ' ') { p++; l--; } done = again = 1; continue; }      /* visto no comeco */
+        if (l >= 5 && p[0] == '[' && (g = (size_t)ct_check_glyph(p + 1, l - 1)) && p[1 + g] == ']') { p += 2 + g; l -= 2 + g; while (l && *p == ' ') { p++; l--; } done = again = 1; continue; }
+        if (l > 4 && p[0] == '~' && p[1] == '~') {      /* ~~riscado~~ (o resto da linha pode vir depois) */
+            size_t k = 2; while (k + 1 < l && !(p[k] == '~' && p[k + 1] == '~')) k++;
+            if (k + 1 < l) { p += 2; l = k - 2; done = again = 1; continue; }      /* o que vier depois do riscado e anotacao: fica fora */
+        }
+        if (l > 2 && p[l - 1] == ')') {      /* "(ja feito: ...)", "(done)", "(already done, result 1)" no fim */
+            size_t k = l - 1; int dp = 1;
+            while (k > 0 && dp) { k--; if (p[k] == ')') dp++; else if (p[k] == '(') dp--; }
+            if (!dp && k > 0) {
+                const char *in = p + k + 1; size_t il = l - 1 - (k + 1);
+                while (il && *in == ' ') { in++; il--; }
+                if (ct_done_word(in, il) || ct_check_glyph(in, il)) {
+                    l = k; while (l && (p[l - 1] == ' ' || p[l - 1] == '-' || p[l - 1] == ':')) l--;
+                    done = again = 1; continue;
+                }
+            }
+        }
+        {   /* ": OK", " - OK", " - done", ": feito" no fim */
+            size_t k = l;
+            while (k && isalpha((unsigned char)p[k - 1])) k--;
+            const size_t wl = l - k;
+            if (wl && wl <= 9 && k >= 2 && ct_done_word(p + k, wl)) {
+                size_t j = k; while (j && p[j - 1] == ' ') j--;
+                if (j > 1 && (p[j - 1] == ':' || p[j - 1] == '-')) {
+                    size_t nl = j - 1; while (nl && p[nl - 1] == ' ') nl--;
+                    if (nl) { l = nl; done = again = 1; continue; }
+                }
+            }
+        }
+    }
+    *pp = p; *pl = l;
+    return done;
+}
 /* plano em linhas de texto: um passo por linha; [x] feito, [>] ou [~] em andamento, [ ] ou nada pendente
    (aceita "- ", "* ", "1. " na frente). Mais barato que o array JSON (docs/call-formats.md). Devolve quantos passos. */
 static int ct_todo_lines(const char *txt, CtTask *nt, char *out, size_t cap) {
@@ -94,21 +162,7 @@ static int ct_todo_lines(const char *txt, CtTask *nt, char *out, size_t cap) {
                 while (l && p[l - 1] == ' ') l--;
             }
         }
-        {   /* o modelo marca o passo feito escrevendo no fim da linha (" - DONE", "(done)", "- feito"): vale como [x] e sai do texto.
-               A sessao de 25/11 reenviou a lista 30 vezes assim e recebeu "the list did not change" em todas */
-            static const char *const sfx[] = {"done", "DONE", "Done", "feito", "FEITO", "Feito", "concluido", "completed", "COMPLETED", NULL};      /* "ok" nao entra: "Check login: OK" e o texto do passo, nao o passo feito */
-            for (int si = 0; sfx[si]; si++) {
-                const size_t sl = strlen(sfx[si]); size_t k = l;
-                if (k && p[k - 1] == ')') k--;
-                if (k <= sl + 2 || strncmp(p + k - sl, sfx[si], sl)) continue;
-                k -= sl;
-                if (p[k - 1] == '(') k--; else { while (k && p[k - 1] == ' ') k--; if (!k || (p[k - 1] != '-' && p[k - 1] != ':')) continue; k--; }
-                while (k && p[k - 1] == ' ') k--;
-                if (!k) continue;
-                l = k; st = 2;
-                break;
-            }
-        }
+        if (ct_strip_done(&p, &l)) st = 2;      /* visto, riscado, "(ja feito ...)", ": OK", " - done" escritos no texto: vale como [x] e sai do texto */
         if (l) {
             if (n == CT_TASK_MAX) { snprintf(out, cap, "error: too many tasks (at most %d); merge or drop some", CT_TASK_MAX); return -1; }
             char line[512]; snprintf(line, sizeof line, "%.*s", (int)(l < 500 ? l : 500), p);
@@ -265,6 +319,7 @@ static int ct_todo_autofinish(void) {
 }
 static void ct_todowrite(const char *js, const char *end, char *out, size_t cap) {
     const char *a, *b;
+    g_ct_nochange = 0;
     if (!ct_find(js, end, "todos", &a, &b) && ct_find(js, end, "done", &a, &b)) {
         /* progresso barato: o plano e escrito uma vez; depois basta dizer quantos passos acabaram (docs/design/10-agent-loop.md) */
         ct_task_sync();
@@ -273,9 +328,14 @@ static void ct_todowrite(const char *js, const char *end, char *out, size_t cap)
         if (!n) { snprintf(out, cap, "error: there is no task list yet; send todos (one step per line) first"); return; }
         if (d < 0) d = 0;
         if (d > n) d = n;
+        int same = 1;
+        for (int i = 0; i < n; i++) same &= (g_ct_tasks[i].st == 2) == (i < d);
+        g_ct_nochange = same;      /* done=N que ja valia: nada muda (o modelo repetia done=3 com o plano completo) */
         for (int i = 0; i < n; i++) g_ct_tasks[i].st = i < d ? 2 : i == d ? 1 : 0;
-        ct_task_render();
-        if (d < n) snprintf(out, cap, "Step %ld of %d: %.300s.", d + 1, n, g_ct_tasks[d].subject);
+        if (!same) ct_task_render();
+        if (d < n && same) snprintf(out, cap, "Already recorded: step %ld of %d is next: %.300s. Do it now; send done=%ld together with the call that finishes it.", d + 1, n, g_ct_tasks[d].subject, d + 1);
+        else if (d < n) snprintf(out, cap, "Step %ld of %d: %.300s.", d + 1, n, g_ct_tasks[d].subject);
+        else if (same) snprintf(out, cap, "Already recorded: all %d steps are completed. No more tool calls: tell the user what was done.", n);
         else snprintf(out, cap, "All %d steps are completed: tell the user what was done.", n);
         return;
     }
@@ -338,13 +398,16 @@ static void ct_todo_commit(CtTask *nt, int n, char *out, size_t cap) {
        primeiro como [>]; o texto igual ao de um passo ja feito continua feito (senao o motor manda refazer o passo 1) */
     for (int i = 0; i < n; i++)
         for (int j = 0; j < g_ct_ntasks; j++) if (g_ct_tasks[j].st == 2 && nt[i].st != 2 && strcmp(g_ct_tasks[j].subject, nt[i].subject) == 0) { nt[i].st = 2; break; }
-    /* plano vazio ou igual nao e progresso: o modelo ficava em laco so reescrevendo a lista (prova de 21/11/2026) */
-    if (g_ct_ntasks && ct_task_count(2) < g_ct_ntasks) {
+    /* plano vazio ou igual nao e progresso: o modelo ficava em laco so reescrevendo a lista (prova de 21/11/2026). A lista igual
+       reenviada nao e erro (nao conta como falha): uma nota curta diz o passo atual; o laco decide se o proximo turno e so texto (N11) */
+    if (g_ct_ntasks) {
+        const int complete = ct_task_count(2) == g_ct_ntasks;
         int same = n == g_ct_ntasks, cur = 0;
-        for (int i = 0; i < n && same; i++) same = nt[i].st == g_ct_tasks[i].st && strcmp(nt[i].subject, g_ct_tasks[i].subject) == 0;
+        for (int i = 0; i < n && same; i++) same = (nt[i].st == 2) == (g_ct_tasks[i].st == 2) && strcmp(nt[i].subject, g_ct_tasks[i].subject) == 0;
         while (cur < g_ct_ntasks - 1 && g_ct_tasks[cur].st == 2) cur++;
-        if (!n) { snprintf(out, cap, "error: that list is empty and the current one still has open steps. Do step %d of %d: %.300s. When it is finished send done=%d.", cur + 1, g_ct_ntasks, g_ct_tasks[cur].subject, cur + 1); return; }
-        if (same) { snprintf(out, cap, "error: the list did not change. Do step %d of %d now: %.300s. When it is finished send done=%d. If you cannot do that step yourself (it needs the user's login, a password, an install or a decision), do NOT send the list again: answer the user in words saying what you need.", cur + 1, g_ct_ntasks, g_ct_tasks[cur].subject, cur + 1); return; }
+        if (!n && !complete) { snprintf(out, cap, "error: that list is empty and the current one still has open steps. Do step %d of %d: %.300s. When it is finished send done=%d.", cur + 1, g_ct_ntasks, g_ct_tasks[cur].subject, cur + 1); return; }
+        if (same && complete) { g_ct_nochange = 1; snprintf(out, cap, "Plan already recorded: all %d steps are completed. No more tool calls: tell the user what was done.", g_ct_ntasks); return; }
+        if (same) { g_ct_nochange = 1; snprintf(out, cap, "Plan already recorded; continue with step %d of %d: %.300s. Do not send the list again: send done=%d together with the call that finishes the step. If you cannot do that step yourself (it needs the user's login, a password, an install or a decision), answer the user in words saying what you need.", cur + 1, g_ct_ntasks, g_ct_tasks[cur].subject, cur + 1); return; }
     }
     /* mantem a descricao de quem ja existia com o mesmo texto; ids novos em sequencia */
     for (int i = 0; i < n; i++) {

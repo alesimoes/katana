@@ -130,6 +130,10 @@ static const char *x_call(const char *say, const char *name, const char *args, i
         if (!schema) cu_die("ferramenta desconhecida: %s", name);
         if (!cu_ct_ok(name, args, err, sizeof err)) cu_die("%s (%s): %s\nargumentos: %s", name, g_x.cell, err, args);
     }
+    {   /* N11: com o plano completo neste pedido o laco so deixa responder em texto (turno so de texto): o treino nao mostra chamada ai */
+        int cpl = 0; ct_todo_state(&cpl);
+        if (train && cpl && g_todo_touched && !g_x.pdone) cu_die("chamada de %s com o plano ja completo: o motor so deixaria responder em texto (%s)", name, g_x.cell);
+    }
     XMsg *a = x_push('a', say, train);
     if (g_x.pdone && strcmp(name, "TodoWrite")) { a->c[a->nc].name = "TodoWrite"; a->c[a->nc].args = cu_fmt("{\"done\": %d}", g_x.pdone); a->c[a->nc++].id = ++g_x.nid; }
     g_x.pdone = 0;

@@ -1148,6 +1148,10 @@ static void cv_call(const char *say, const char *name, const char *args, int tra
     if (!schema) cu_die("ferramenta desconhecida: %s", name);
     if (!cu_valid(schema, args, name, err, sizeof err)) cu_die("%s (familia %s): %s\nargumentos: %s", name, g_cv.fam, err, args);
     if (!g_cv.tcalls) snprintf(g_cv.tfirst, sizeof g_cv.tfirst, "%s", name);
+    {   /* N11: com o plano completo neste pedido o laco so deixa responder em texto: o treino nao mostra chamada ai */
+        int cpl = 0; ct_todo_state(&cpl);
+        if (train && cpl && g_todo_touched && !g_cv.pdone) cu_die("chamada de %s com o plano ja completo: o motor so deixaria responder em texto (familia %s)", name, g_cv.fam);
+    }
     g_cv.tcalls++;
     g_cv.nid++;
     if (g_cv.pdone && strcmp(name, "TodoWrite")) {       /* o progresso do plano vai junto com a proxima acao, na mesma fala */

@@ -40,6 +40,8 @@ typedef enum {
     KN_REUSE,                              /* R21: chamada de leitura identica a uma de um pedido anterior desta conversa, resultado ainda no contexto (agent/reuse.c; KATANA_REUSE=0 desliga) */
     KN_CARD,                               /* Q6: ficha do pedido: fatos das mensagens anteriores que a nova nao repete (agent/reqcard.c); so sai SEM bloco do UIOE: com bloco vira clausula de `Not found / limits` (ctxb.c) */
     KN_RESUME,                             /* F4: o bloco de reentrada (agent/resume_note.c, docs/flow-resume.md); fim do pedido que segue a reentrada */
+    KN_FINAL_ANSWER,                       /* R23: o pedido ia acabar sem resposta em texto; turno final so de texto (N11, loop.c) */
+    KN_PLAN_REPEAT,                        /* R24: a lista foi reenviada sem mudanca duas vezes seguidas; o proximo turno e so texto (N11) */
     KN_PLAN_RUN, KN_PLAN_DONE, KN_PLAN_FAIL,   /* R22: passos do plano com chamada de leitura rodados sem rodada do modelo (tools/tasks.c, pr_after): parou num passo / todos feitos / falhou */
     KN_COUNT
 } KnKind;
@@ -135,6 +137,9 @@ enum { KN_BUDGET = 1 };                                    /* flag: conta no orc
 #define KNF_PLAN_RUN "\n[katana: ran plan %s without a turn and marked done; results above. Now step %d of %d: %.200s (%s).]"
 #define KNF_PLAN_DONE "\n[katana: ran plan %s without a turn; all %d steps are done, results above: answer the user.]"
 #define KNF_PLAN_FAIL "\n[katana: plan step %d failed, so katana stopped running the plan there%s. Fix that step or do it another way; the later steps did not run.]"
+/* R23/R24: resposta final garantida (N11): o turno seguinte nao consegue abrir chamada de ferramenta */
+#define KNF_FINAL_ANSWER "[katana: the request is ending and the user has no answer in words yet. No tool call is possible now: answer the user in plain text with what was done, the result, and anything still open.]"
+#define KNF_PLAN_REPEAT "\n[katana: the same plan came again without change. The next turn is text only: tell the user where the work stands and what keeps step %d from being done.]"
 #define KNF_FLOW_EVID "\n[katana: evidence for the next step: %s]\n"
 #define KNF_FLOW_DECL "\n[katana: declaration of %s, loaded for this step (no ToolSearch needed)]\n"
 
@@ -188,6 +193,8 @@ static const KnSpec KN_TAB[KN_COUNT] = {
     [KN_REUSE]           = {"reuse",           KN_INFO,  KN_RESULT, 0, 0, KNF_REUSE},
     [KN_CARD]            = {"card",            KN_INFO,  KN_REQUEST,0, 0, KNF_CARD},
     [KN_RESUME]          = {"resume",          KN_ORDER, KN_REQUEST,0, 0, KNF_RESUME},
+    [KN_FINAL_ANSWER]    = {"final_answer",    KN_ORDER, KN_TURN,   0, 0, KNF_FINAL_ANSWER},
+    [KN_PLAN_REPEAT]     = {"plan_repeat",     KN_ORDER, KN_RESULT, 0, 0, KNF_PLAN_REPEAT},
     [KN_PLAN_RUN]        = {"plan_run",        KN_ORDER, KN_RESULT, 0, 0, KNF_PLAN_RUN},
     [KN_PLAN_DONE]       = {"plan_done",       KN_ORDER, KN_RESULT, 0, 0, KNF_PLAN_DONE},
     [KN_PLAN_FAIL]       = {"plan_fail",       KN_ORDER, KN_RESULT, 0, 0, KNF_PLAN_FAIL},
