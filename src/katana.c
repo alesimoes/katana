@@ -190,6 +190,7 @@
 #include "agent/resume.c"              /* estado duravel do trabalho: registro de eventos, carga, ponto de salvamento (docs/flow-resume.md) */
 #include "agent/resume_note.c"         /* as projecoes do estado: bloco resume, capsula, katana flow state */
 #include "agent/loop.c"                /* sessoes (gravar, retomar) e o laco do agente */
+#include "agent/sessfail.c"            /* katana agentlog: falhas de conversa nas sessoes gravadas (chamada repetida, fato pedido de novo, plano refeito) */
 #include "agent/agentlog.c"            /* katana agentlog: chamadas, falhas e repeticoes por ferramenta no registro de acoes */
 #include "app/server.c"                /* servidor HTTP (pagina, /api/chat, rede, fila do modelo) */
 #include "app/openai.c"                /* API no formato da OpenAI (/v1/chat/completions, /v1/models) */
