@@ -744,7 +744,7 @@ static int agent(Model *m, int max_tokens, float temp) {
         if (reset) {
             if (cml && !first && hist.n) { g_busy = 1; sess_save(m, sys, &hist, &slog, 0); g_busy = 0; }   /* fecha a sessao */
             g_sess_path[0] = 0;
-            pos = 0; first = 1; ah_clear(&hist); ah_clear(&slog); todo_clear(); ct_session_reset(); rcard_reset(); undo_pend = 0; uioe_inv_reset(usess); flow_reset(); rz_close();
+            pos = 0; first = 1; ah_clear(&hist); ah_clear(&slog); todo_clear(); ct_session_reset(); rcard_reset(); ru_clear(); undo_pend = 0; uioe_inv_reset(usess); flow_reset(); rz_close();
         }
         if (cmd == 3) snprintf(line, sizeof line, "%s", g_ext_msg);      /* /init, /skill, /nome, /servidor:prompt: a mensagem vai ao modelo */
         else if (cmd) continue;

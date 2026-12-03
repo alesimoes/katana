@@ -29,6 +29,7 @@ code in that folder, so the text in an example is the engine's text, not a copy 
 | results of `Read`, `Write`, `Edit`, `Grep`, `TodoWrite`, `Skill`, `ToolSearch` | the tool runs (`ct_dispatch`) |
 | results of `ls` and of `katana ...` commands (`brief check`, `skill check`, `mcp add`, `mcp card`) | `Bash` runs them; `mcp card` talks to a small real MCP server written into the project |
 | `never:` refusal, `ask:` refusal | `brief_guard` |
+| request card on every later user message (facts and questions of earlier messages the new one does not repeat): the `[katana: earlier messages of this conversation already gave: ...]` note, or the same clause in `Not found / limits` when that message carries the context block | `rcard_user` (`src/agent/reqcard.c`), reset per conversation, called on each user message as the loop does (`x_user`/`cv_user`; `x7c_request` passes it to the UIOE session before `uioe_prepare`) |
 | end-of-request verification note | `brief_end_note` |
 | plan notes appended to results, reminder of unfinished steps | `loop_plan_note`, `loop_todo_nudge` (`src/agent/loop.c`) |
 | wrapper of an MCP result | `mcp_wrap_result` (`src/agent/mcp.c`) |

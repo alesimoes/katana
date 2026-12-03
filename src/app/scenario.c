@@ -11,7 +11,7 @@
 #define XF_MCP 4                /* ferramenta de servidor MCP (fora da tabela): sem esquema da tabela nem controle de repeticao */
 
 typedef struct { const char *name, *args; int id; } XCall;
-typedef struct { char role; const char *text; XCall c[4]; int nc, train; } XMsg;      /* role: s u e(nota do motor) a t; ate 4 chamadas na mesma fala (v6: leituras independentes juntas) */
+typedef struct { char role; const char *text, *card; XCall c[4]; int nc, train; } XMsg;      /* card: ficha do pedido (reqcard.c) que o laco poria como nota no fim desta mensagem do usuario */      /* role: s u e(nota do motor) a t; ate 4 chamadas na mesma fala (v6: leituras independentes juntas) */
 #define X_MAXM 240
 static struct {
     XMsg m[X_MAXM]; int n, nid;
@@ -209,12 +209,16 @@ static void x_plan(const char *const *items, int n) {
     x_call(NULL, "TodoWrite", cu_fmt("{\"todos\": %s}", cu_q(cu_keep(o.p))), 0);
 }
 static void x_done(int k) { g_x.pdone = k; }
+/* ficha do pedido: a mesma chamada do laco (loop.c, rcard_user no texto do usuario); sem bloco do UIOE vira a nota KN_CARD no fim da
+   mensagem (x_end), com bloco a familia passa a ficha para a sessao antes do uioe_prepare e zera m->card */
+static void x_card(XMsg *m) { static char ck[240]; m->card = rcard_user(m->text, ck, 200) && ck[0] ? cu_fmt("%s", ck) : NULL; }
 #include "app/scenario_shape.c"      /* formas de pedido: contexto, educado, seco, erros de digitacao, mistura de linguas, reservadas */
 static void x_user(const char *t) {
     if (g_x.merge == 3) {      /* segundo pedido da mesma mensagem: nada recomeca no motor */
         const char *j = g_cu_lang ? CU_PA(((const char *const[]){" Alem disso: ", " E tambem: ", " Depois disso: ", " Outra coisa: "})) : CU_PA(((const char *const[]){" Also: ", " And then: ", " After that: ", " One more thing: "}));
         g_x.m[g_x.mu].text = x_shape(cu_fmt("%s%s%s", g_x.mraw, j, t), 0);
         g_x.merge = 4; x_shape_tag("two");
+        x_card(&g_x.m[g_x.mu]);      /* a mensagem fundida e uma so: a ficha olha o texto inteiro */
         return;
     }
     rr_reset();      /* o laco zera o controle de repeticao e o cursor de leitura a cada pedido */
@@ -226,7 +230,8 @@ static void x_user(const char *t) {
     }
     g_x.pdone = 0;
     if (g_x.merge == 1) { g_x.merge = 2; g_x.mu = g_x.n; g_x.mraw = cu_fmt("%s", t); }
-    x_push('u', g_x.merge == 2 ? t : x_shape(t, g_x.nreq), 1);
+    XMsg *um = x_push('u', g_x.merge == 2 ? t : x_shape(t, g_x.nreq), 1);
+    if (g_x.merge != 2) x_card(um);
     g_x.nreq++;
     { const size_t l = strlen(g_x.seq); if (l) snprintf(g_x.seq + l, sizeof g_x.seq - l, "|"); }
 }
@@ -331,6 +336,7 @@ static void x_end(FILE *f) {
         const XMsg *m = &g_x.m[i];
         if (i) buf_str(&o, ", ");
         if (m->role == 's') buf_str(&o, cu_fmt("{\"role\": \"system\", \"content\": %s}", cu_q(m->text)));
+        else if (m->role == 'u' && m->card) { static char nl[16384]; KNOTE(CARD, nl, sizeof nl, m->text, m->card); buf_str(&o, cu_fmt("{\"role\": \"user\", \"content\": %s}", cu_q(nl))); }
         else if (m->role == 'u' || m->role == 'e') buf_str(&o, cu_fmt("{\"role\": \"user\", \"content\": %s}", cu_q(m->text)));
         else if (m->role == 't') buf_str(&o, cu_fmt("{\"role\": \"tool\", \"tool_call_id\": \"call_%d\", \"name\": %s, \"content\": %s}", m->c[0].id, cu_q(m->c[0].name), cu_q(m->text)));
         else {
@@ -731,7 +737,7 @@ static void x_begin(const char *fam, Scn *s, XProj *p, int nskills, int nmcp) {
     free(g_x.ask.p);
     g_x_planok = 0;
     x_term_reset();
-    rr_reset();
+    rr_reset(); rcard_reset(); ru_clear();      /* conversa nova: nada de pedidos de outra conversa para lembrar ou reaproveitar */
     memset(&g_x, 0, sizeof g_x); g_x.fam = fam; buf_str(&g_x.ask, ""); g_x.ask.n = 0; g_x.k = -1;
     g_x_pname = p ? p->name : NULL;
     g_x.srng = g_x_rng0 * 0x9E3779B97F4A7C15ull + 0x632BE59BD9B4E019ull;

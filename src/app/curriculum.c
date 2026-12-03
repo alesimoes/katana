@@ -1086,7 +1086,7 @@ static void cu_turn_check(void) {
 static void cv_msg(const char *json) { buf_str(&g_cv.b, g_cv.nmsg++ ? ", " : ""); buf_str(&g_cv.b, json); }
 static void cv_start(const char *fam, const Scn *s, const CuD *d) {
     free(g_cv.b.p); free(g_cv.seen.p);
-    memset(&g_cv, 0, sizeof g_cv); g_cv.fam = fam; g_cv.s = s;
+    memset(&g_cv, 0, sizeof g_cv); g_cv.fam = fam; g_cv.s = s; rcard_reset(); ru_clear();
     buf_str(&g_cv.seen, "");
     buf_str(&g_cv.b, "{\"messages\": [");
     cu_sb_begin(s, d);
@@ -1094,7 +1094,12 @@ static void cv_start(const char *fam, const Scn *s, const CuD *d) {
     if (*sys) cv_msg(cu_fmt("{\"role\": \"system\", \"content\": %s}", cu_q(sys)));
     g_cu_missing = NULL; g_cu_extra = NULL; g_cu_askno = 0;
 }
-static void cv_user(const char *t) { cu_turn_check(); if (g_cv.nmsg > 1) cu_req_begin(); buf_str(&g_cv.seen, t); buf_str(&g_cv.seen, "\n"); cv_msg(cu_fmt("{\"role\": \"user\", \"content\": %s}", cu_q(t))); }
+static void cv_user(const char *t) {
+    cu_turn_check(); if (g_cv.nmsg > 1) cu_req_begin(); buf_str(&g_cv.seen, t); buf_str(&g_cv.seen, "\n");
+    static char ck[240], nl[16384];      /* ficha do pedido: a mesma chamada do laco (loop.c); estas familias nao tem bloco do UIOE, entao vira a nota */
+    if (rcard_user(t, ck, 200) && ck[0]) { KNOTE(CARD, nl, sizeof nl, t, ck); t = nl; }
+    cv_msg(cu_fmt("{\"role\": \"user\", \"content\": %s}", cu_q(t)));
+}
 /* fala do motor no lugar do usuario (nota de fim de pedido, lembrete): continua o mesmo pedido */
 static void cv_engine_user(const char *t) { cv_msg(cu_fmt("{\"role\": \"user\", \"content\": %s}", cu_q(t))); }
 /* esquema de uma ferramenta MCP do cenario */

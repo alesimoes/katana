@@ -28,11 +28,13 @@ static int x7c_request(const char *t) {
     g_x7c_blk = "";
     setenv("KATANA_UIOE", "pack", 1); setenv("KATANA_UIOE_DET", "1", 1);
     if (!g_x7c_sess) g_x7c_sess = uioe_session_new();
+    if (g_x7c_sess) snprintf(g_x7c_sess->card, sizeof g_x7c_sess->card, "%s", m->card ? m->card : "");      /* como no laco: a ficha vai para "Not found / limits" */
     static char blk[10000]; UioePrep pp; memset(&pp, 0, sizeof pp); blk[0] = 0;
     if (g_x7c_sess && uioe_prepare(g_x7c_sess, NULL, m->text, blk, sizeof blk, &pp) && strstr(blk, "[katana: context for this request") && strstr(blk, "[end of context]")) {
         g_x7c_blk = cu_fmt("%s", blk);
         m->text = cu_fmt("%s\n\n%s", m->text, blk);
         uioe_commit(g_x7c_sess);            /* o que o bloco mostrou conta como mostrado para o Read */
+        m->card = NULL;                     /* com bloco a ficha ja esta nele: sem nota */
         return 1;
     }
     static char pn[2400];
