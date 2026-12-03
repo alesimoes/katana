@@ -5,6 +5,30 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-03): failure detector in `katana agentlog` (plan N2; compiled; no-model check `sessfail.sh` 15/15; no model run)
+
+`katana agentlog` now also reads the session files (`src/agent/sessfail.c`). Usage: `katana agentlog` (the action-log table, then the
+conversation failures of every `.ksess` under `~/.katana/desktop/sessoes` and `~/.katana/sessions/<folder>/`), `katana agentlog --sessions`
+(only the sessions), `katana agentlog S.ksess|DIR ...` (only those sessions), `katana agentlog LOG` (only that log, as before), `--days N`
+(log lines and session files of the last N days), `--json` (only the session findings, one JSON object per line with `pattern`, `session`,
+`message` (0-based index in the full message list), `request` (1-based user message), `tool`, `args` (the call's arguments as a JSON
+object, or null) and `excerpt`; meant as seeds for curriculum families). Patterns, all without a model:
+- `read-repeat`: a read-only call (Read, Grep, Find, Symbols, WebSearch, WebFetch; same signature as the loop's `rp_call_sig`) repeated in a
+  later request of the same conversation. A successful Edit/Write of the same file drops the Read; a command or subagent drops every
+  read except the web ones.
+- `asked-known-fact`: a sentence of the model that asks for information ("qual", "me diga", "tell me", ...) with a word of the fact's kind
+  (dose/quantity, link/URL, path/folder), when an earlier user message gave such a fact (request card, `reqcard.c`); for quantities a word
+  of the fact's subject ("venvanse") must also appear in the reply.
+- `plan-restart`: a TodoWrite list (read as the tool reads it, `ct_todo_lines`) where steps finished in an earlier request are pending again.
+- `no-text-answer`: the last model turn of a request has only calls (ending with AskUserQuestion or an MCP "ask the user" tool does not count).
+- `write-repeat`: an identical Edit/Write/MultiEdit/NotebookEdit call made again in the conversation.
+
+On the 2026-12-01 diet session (20261201-193312-406) it reports the WebFetch of the same page at messages 15, 29, 45 (first at 7), the search
+"tirzepatide side effects" at 17, 31, 47 (first at 9), the Read at 53 (first at 23), the identical Edit 7 more times (35 to 57, first at 33),
+the plan reset to step 1 at 27 and 43, and the request for doses already given at 41 and 59. Over all 30 local sessions (13 with findings): 39 read
+repeats, 2 questions about known facts, 3 plan restarts, 12 requests that ended with calls only, 7 identical edits. Not yet done: feed the `--json`
+output into the curriculum generator.
+
 ## Update (2026-12-02): request card and reuse of repeated read-only calls (compiled; no-model checks `reuse.sh` 18/18; no model run, nothing measured)
 
 A real session (Qwen3.6, thinking off) fetched the same page three times and repeated the same search three times over four follow-ups (tool

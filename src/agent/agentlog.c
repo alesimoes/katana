@@ -3,7 +3,10 @@
  * caracteres) e as sequencias mais longas de falhas seguidas, com a hora. Uma linha do registro: data, ferramenta,
  * argumentos, resultado, separados por tabulacao. Os dois conjuntos de ferramentas aparecem com seus proprios nomes
  * (o segundo grava os argumentos como "arguments": {...}). Uma linha que nao comeca com data continua o registro
- * anterior; tabulacoes depois da terceira ficam no resultado. */
+ * anterior; tabulacoes depois da terceira ficam no resultado.
+ * Depois da tabela, as falhas de conversa nas sessoes gravadas (sessfail.c): sem argumento, as de ~/.katana/desktop/sessoes e
+ * ~/.katana/sessions/<pasta>/. Argumento .ksess ou pasta: so essas sessoes (sem o registro); --sessions: so as sessoes das pastas
+ * padrao; --json: so os achados das sessoes, uma linha JSON por achado. Um arquivo de registro dado sozinho: so o registro. */
 
 /* a linha comeca com "AAAA-MM-DD HH:MM:SS\t"? */
 static int al_is_rec(const char *p) {
@@ -34,13 +37,43 @@ static void al_run_close(AlRun *top, int ntop, const AlRun *cur) {
     if (k >= 0 && top[k].n < cur->n) top[k] = *cur;
 }
 
+static int al_log(const char *logpath, double days);
 static int agentlog_main(int argc, char **argv) {
     char path[1200] = ""; double days = 0;
+    int json = 0, only_sess = 0;
+    char **sp = NULL; int nsp = 0, csp = 0;
     for (int i = 0; i < argc; i++) {
+        const size_t l = strlen(argv[i]);
+        struct stat st;
         if (!strcmp(argv[i], "--days") && i + 1 < argc) days = atof(argv[++i]);
-        else if (argv[i][0] == '-') { fprintf(stderr, "usage: katana agentlog [file] [--days N]\n"); return 2; }
+        else if (!strcmp(argv[i], "--json")) json = 1;
+        else if (!strcmp(argv[i], "--sessions")) only_sess = 1;
+        else if (argv[i][0] == '-') { fprintf(stderr, "usage: katana agentlog [log file | session.ksess | session folder ...] [--days N] [--sessions] [--json]\n"); return 2; }
+        else if (l > 6 && !strcmp(argv[i] + l - 6, ".ksess")) {
+            if (nsp == csp) { csp = csp ? 2 * csp : 16; sp = realloc(sp, sizeof(char *) * (size_t)csp); }
+            sp[nsp++] = strdup(argv[i]); only_sess = 1;
+        } else if (stat(argv[i], &st) == 0 && S_ISDIR(st.st_mode)) { sf_scan(argv[i], 1, days, &sp, &nsp, &csp); only_sess = 1; }
         else snprintf(path, sizeof path, "%s", argv[i]);
     }
+    int rc = 0;
+    if (!only_sess && !json) rc = al_log(path, days);
+    if (rc) return rc;
+    if (path[0] && !only_sess && !json) return 0;      /* registro dado sozinho: so o registro */
+    if (!nsp && (only_sess || json || !path[0])) {
+        char h[1024], d[1200]; agent_home(h, sizeof h);
+        snprintf(d, sizeof d, "%s/.katana/desktop/sessoes", h); sf_scan(d, 0, days, &sp, &nsp, &csp);
+        snprintf(d, sizeof d, "%s/.katana/sessions", h); sf_scan(d, 1, days, &sp, &nsp, &csp);
+    }
+    if (!json && !only_sess) printf("\n");
+    sf_report(sp, nsp, json);
+    for (int i = 0; i < nsp; i++) free(sp[i]);
+    free(sp);
+    return 0;
+}
+/* a tabela do registro de acoes */
+static int al_log(const char *logpath, double days) {
+    char path[1200];
+    snprintf(path, sizeof path, "%s", logpath);
     if (!path[0]) {
         const char *e = getenv("KATANA_LOG");
         if (e && *e) snprintf(path, sizeof path, "%s", e);
