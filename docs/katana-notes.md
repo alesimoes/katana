@@ -542,7 +542,7 @@ Three kinds added to `KN_TAB`, all emitted by `src/agent/flow.c` and `src/agent/
 |---|---|---|---|---|
 | F1 `flow_next` | "next FLOW i/n STATE: CLAUSES NEXT STEP" (without a flow: "next: CLAUSES") | end of a tool result; end of the user request that opens or continues a flow | ORDER | on |
 | F2 `flow_evidence` | "evidence for the next step: WHAT" + the lines | before F1 in the same result | INFO | off (`KATANA_FLOW_RETRIEVE`) |
-| F3 `flow_decl` | "declaration of TOOL, loaded for this step (no ToolSearch needed)" + the declaration | after F1 | INFO | off (`KATANA_FLOW_JIT`) |
+| F3 `flow_decl` | "declaration of TOOL, loaded for this step (call it directly)" + the declaration | after F1 | INFO | off (`KATANA_FLOW_JIT`) |
 
 A fourth kind, built on 2026-11-26 (compiled, no model run, nothing measured; design in `docs/flow-resume.md`, code in
 `src/agent/resume.c` and `src/agent/resume_note.c`):

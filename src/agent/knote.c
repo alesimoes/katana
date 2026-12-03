@@ -141,7 +141,7 @@ enum { KN_BUDGET = 1 };                                    /* flag: conta no orc
 #define KNF_FINAL_ANSWER "[katana: the request is ending and the user has no answer in words yet. No tool call is possible now: answer the user in plain text with what was done, the result, and anything still open.]"
 #define KNF_PLAN_REPEAT "\n[katana: the same plan came again without change. The next turn is text only: tell the user where the work stands and what keeps step %d from being done.]"
 #define KNF_FLOW_EVID "\n[katana: evidence for the next step: %s]\n"
-#define KNF_FLOW_DECL "\n[katana: declaration of %s, loaded for this step (no ToolSearch needed)]\n"
+#define KNF_FLOW_DECL "\n[katana: declaration of %s, loaded for this step (call it directly)]\n"
 
 typedef struct {
     const char *name;           /* rotulo estavel (log, relatorio) */

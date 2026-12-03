@@ -76,6 +76,120 @@ static const CtTool *ct_lookup(const char *name) {
     return NULL;
 }
 static void js_escape(Buf *b, const char *s, size_t n);      /* src/app/server.c */
+/* ---- uso compacto e conferencia dos argumentos (chamada direta pelo nome, sem ToolSearch) ----
+ * O modelo pode chamar qualquer ferramenta da tabela pelo nome. Os argumentos sao conferidos contra o esquema completo; uma chamada
+ * errada volta com o uso da ferramenta no erro, entao a primeira falha ensina (em vez de uma volta inteira com ToolSearch). */
+/* percorre o objeto {props}: chama f para cada chave com o tipo e a descricao (texto cru do JSON, sem as aspas) */
+typedef struct { char k[64], type[16]; const char *ds; size_t dl; } CtProp;
+static int ct_props(const char *props, CtProp *pp, int max) {
+    int n = 0; const char *p = props, *end = props + strlen(props);
+    for (;;) {
+        while (p < end && (isspace((unsigned char)*p) || *p == ',')) p++;
+        if (p >= end || *p != '"' || n >= max) break;
+        const char *ke = ct_skip(p, end); if (!ke) break;
+        CtProp *c = &pp[n]; memset(c, 0, sizeof *c);
+        snprintf(c->k, sizeof c->k, "%.*s", (int)(ke - p - 2 < 63 ? ke - p - 2 : 63), p + 1);
+        p = ke; while (p < end && (isspace((unsigned char)*p) || *p == ':')) p++;
+        const char *ve = ct_skip(p, end); if (!ve) break;
+        const char *ty = strstr(p, "\"type\": \"");
+        if (ty && ty < ve) snprintf(c->type, sizeof c->type, "%.*s", (int)strcspn(ty + 9, "\""), ty + 9);
+        const char *d = strstr(p, "\"description\": \"");
+        if (d && d < ve) { c->ds = d + 16; const char *q = c->ds; while (q < ve && *q != '"') q += *q == '\\' ? 2 : 1; c->dl = (size_t)(q - c->ds); }
+        n++; p = ve;
+    }
+    return n;
+}
+static int ct_isreq(const CtTool *t, const char *k) {
+    char q[80]; snprintf(q, sizeof q, "\"%s\"", k);
+    return strstr(t->req, q) != NULL;
+}
+/* assinatura curta: Nome(obrig1, obrig2, ...), "..." quando ha opcionais; all = 1 lista tambem os opcionais, com "?" */
+static size_t ct_sig(char *out, size_t cap, const CtTool *t, int all) {
+    CtProp pp[40]; const int n = ct_props(t->props, pp, 40);
+    size_t o = (size_t)snprintf(out, cap, "%s(", t->name); int k = 0, opt = 0;
+    for (int i = 0; i < n && o + 70 < cap; i++) {
+        const int rq = ct_isreq(t, pp[i].k);
+        if (!rq && !all) { opt = 1; continue; }
+        o += (size_t)snprintf(out + o, cap - o, "%s%s%s", k++ ? ", " : "", pp[i].k, rq ? "" : "?");
+    }
+    if (opt && o + 8 < cap) o += (size_t)snprintf(out + o, cap - o, "%s...", k ? ", " : "");
+    if (o + 2 < cap) { out[o++] = ')'; out[o] = 0; }
+    return o;
+}
+/* uso compacto: a primeira frase da descricao e cada argumento com tipo, se e obrigatorio e a descricao (cortada) */
+static size_t ct_usage(char *out, size_t cap, const CtTool *t) {
+    CtProp pp[40]; const int n = ct_props(t->props, pp, 40);
+    const char *d = t->desc; size_t dl = strcspn(d, ".");
+    if (dl > 220) dl = 220;
+    size_t o = (size_t)snprintf(out, cap, "Usage of %s: %.*s.", t->name, (int)dl, d);
+    if (!n && o + 40 < cap) o += (size_t)snprintf(out + o, cap - o, " No arguments.");
+    for (int i = 0; i < n && o + 200 < cap; i++) {
+        size_t l = pp[i].dl; if (l > 110) l = 110;
+        o += (size_t)snprintf(out + o, cap - o, "\n  %s (%s%s)%s", pp[i].k, pp[i].type[0] ? pp[i].type : "any", ct_isreq(t, pp[i].k) ? ", required" : "", l ? ": " : "");
+        for (size_t j = 0; j < l && o + 2 < cap; j++) {      /* a descricao vem escapada do JSON: \" vira " */
+            if (pp[i].ds[j] == '\\' && j + 1 < l) j++;
+            out[o++] = pp[i].ds[j];
+        }
+        if (l < pp[i].dl && o + 4 < cap) { memcpy(out + o, "...", 3); o += 3; }
+        out[o] = 0;
+    }
+    return o;
+}
+/* confere os argumentos contra o esquema completo. Valor de tipo errado (numero, verdadeiro/falso): devolve 1 e escreve o erro (com o
+ * uso) em out, a chamada nao roda. Obrigatorio que falta e argumento que o esquema nao tem nao barram (algumas ferramentas aceitam outra
+ * forma): ficam em miss e unk, e se a ferramenta falhar o diagnostico com o uso substitui o erro dela (ct_args_error) */
+static size_t ct_args_error(char *out, size_t cap, const CtTool *t, const char *miss, const char *unk, const char *bad) {
+    size_t o = (size_t)snprintf(out, cap, "error: wrong arguments for %s:", t->name);
+    if (miss[0] && o < cap) o += (size_t)snprintf(out + o, cap - o, " missing %s.", miss);
+    if (unk[0] && o < cap) o += (size_t)snprintf(out + o, cap - o, " %s %s not an argument of %s.", unk, strchr(unk, ',') ? "are" : "is", t->name);
+    if (bad[0] && o < cap) o += (size_t)snprintf(out + o, cap - o, " %s.", bad);
+    if (o + 100 < cap) { o += (size_t)snprintf(out + o, cap - o, " Call it again with the right arguments.\n"); o += ct_usage(out + o, cap - o, t); }
+    return o;
+}
+static int ct_check_args(const CtTool *t, const char *js, const char *end, char *out, size_t cap, char *unk, size_t ucap, char *miss, size_t mcap) {
+    CtProp pp[40]; const int n = ct_props(t->props, pp, 40);
+    char bad[300] = ""; size_t mo = 0, bo = 0, uo = 0; unk[0] = 0; miss[0] = 0;
+    for (int i = 0; i < n; i++) {
+        const char *vs, *ve;
+        const int has = ct_find(js, end, pp[i].k, &vs, &ve) && !(ve - vs == 4 && !memcmp(vs, "null", 4));
+        if (!has) { if (ct_isreq(t, pp[i].k) && mo + 70 < mcap) mo += (size_t)snprintf(miss + mo, mcap - mo, "%s%s", mo ? ", " : "", pp[i].k); continue; }
+        const int isint = !strcmp(pp[i].type, "integer") || !strcmp(pp[i].type, "number"), isbool = !strcmp(pp[i].type, "boolean");
+        if (!isint && !isbool) continue;
+        const char *a = vs, *b = ve;
+        if (*a == '"' && b - a >= 2) { a++; b--; }          /* nos formatos XML todo valor chega como texto */
+        while (a < b && isspace((unsigned char)*a)) a++;
+        while (b > a && isspace((unsigned char)b[-1])) b--;
+        int ok;
+        if (isint) { char *e2 = NULL; char tmp[64]; snprintf(tmp, sizeof tmp, "%.*s", (int)(b - a < 63 ? b - a : 63), a); strtod(tmp, &e2); ok = b > a && e2 && !*e2; }
+        else ok = (b - a == 4 && !strncasecmp(a, "true", 4)) || (b - a == 5 && !strncasecmp(a, "false", 5)) || (b - a == 1 && (*a == '0' || *a == '1'));
+        if (!ok && bo + 90 < sizeof bad) bo += (size_t)snprintf(bad + bo, sizeof bad - bo, "%s%s must be %s", bo ? "; " : "", pp[i].k, isint ? "a number" : "true or false");
+    }
+    {   /* chaves que o esquema nao tem */
+        const char *p = ct_obj(js, end);
+        if (p) for (p++;;) {
+            while (p < end && (isspace((unsigned char)*p) || *p == ',')) p++;
+            if (p >= end || *p != '"') break;
+            const char *ke = ct_skip(p, end); if (!ke) break;
+            int known = 0;
+            for (int i = 0; i < n; i++) if ((size_t)(ke - p - 2) == strlen(pp[i].k) && !memcmp(p + 1, pp[i].k, strlen(pp[i].k))) known = 1;
+            if (!known && uo + (size_t)(ke - p) + 4 < ucap && ke - p < 60) uo += (size_t)snprintf(unk + uo, ucap - uo, "%s%.*s", uo ? ", " : "", (int)(ke - p - 2), p + 1);
+            p = ke; while (p < end && (isspace((unsigned char)*p) || *p == ':')) p++;
+            const char *ve = ct_skip(p, end); if (!ve) break; p = ve;
+        }
+    }
+    if (!bad[0]) return 0;
+    ct_args_error(out, cap, t, miss, unk, bad);
+    return 1;
+}
+/* ferramentas cujo uso ja foi entregue nesta conversa (o erro seguinte da mesma ferramenta nao repete o uso) */
+static char g_ct_taught[600];
+static int ct_taught(const char *name) {
+    char q[80]; snprintf(q, sizeof q, "|%s|", name);
+    if (strstr(g_ct_taught, q)) return 1;
+    if (strlen(g_ct_taught) + strlen(q) < sizeof g_ct_taught) { if (!g_ct_taught[0]) strcat(g_ct_taught, "|"); strcat(g_ct_taught, q + 1); }
+    return 0;
+}
+static int agent_tool_declared(const char *name);      /* src/agent/prompt.c */
 /* declaracoes curtas das ferramentas principais, para o prompt (cada caractere ali custa contexto em toda conversa).
    A descricao e o esquema completos de cada arquivo continuam valendo para o ToolSearch; os argumentos que nao
    aparecem aqui continuam aceitos. */
@@ -105,7 +219,7 @@ static const char *const g_ct_short[][4] = {
     {"WebSearch", "Search the web; the top pages are read and their passages come with the list (read=0: list only)", S("query") ", " I("read"), "\"query\""},
     {"WebFetch", "Read a web page as text; prompt says what you are looking for and selects the passages of a long page",
         S("url") ", " S("prompt"), "\"url\""},
-    {"ToolSearch", "Get how to call a tool that is listed by name only: query select:Name (several separated by commas), or words to search for",
+    {"ToolSearch", "Find a tool for a job by words (tools listed by name can be called directly, without this)",
         S("query"), "\"query\""},
 };
 #undef S
@@ -139,6 +253,20 @@ static size_t ct_names(char *out, size_t cap, const char *const *skip) {
         for (int k = 0; skip && skip[k]; k++) if (strcmp(skip[k], g_ct[i].name) == 0) s = 1;
         if (s || !launch_tool_allowed(g_ct[i].name) || mr_hidden(g_ct[i].name) || o + strlen(g_ct[i].name) + 3 >= cap) continue;
         o += (size_t)snprintf(out + o, cap - o, "%s%s", o ? ", " : "", g_ct[i].name);
+    }
+    return o;
+}
+/* as mesmas ferramentas de ct_names, cada uma com a assinatura curta (ct_sig): a lista "chame direto pelo nome" do prompt */
+static size_t ct_sigs(char *out, size_t cap, const char *const *skip) {
+    size_t o = 0; out[0] = 0;
+    for (int i = 0; i < CT_N; i++) {
+        if (!ct_ready(&g_ct[i])) continue;
+        int s = 0;
+        for (int k = 0; skip && skip[k]; k++) if (strcmp(skip[k], g_ct[i].name) == 0) s = 1;
+        if (s || !launch_tool_allowed(g_ct[i].name) || mr_hidden(g_ct[i].name)) continue;
+        char sg[300]; const size_t l = ct_sig(sg, sizeof sg, &g_ct[i], 0);
+        if (o + l + 3 >= cap) break;
+        o += (size_t)snprintf(out + o, cap - o, "%s%s", o ? ", " : "", sg);
     }
     return o;
 }
@@ -196,9 +324,27 @@ static int ct_dispatch(const char *name, const char *js, const char *end, char *
     out[0] = 0;
     if (brief_guard(name, js, end, out, cap)) return 1;
     g_ct_depth++;
-    char *fix = ct_unwrap(t, js, end);
-    if (fix) { t->fn(fix, fix + strlen(fix), out, cap); free(fix); }
-    else t->fn(js, end, out, cap);
+    char *fix = ct_unwrap(t, js, end), unk[200], miss[300];
+    const char *aj = fix ? fix : js, *ae = fix ? fix + strlen(fix) : end;
+    if (ct_check_args(t, aj, ae, out, cap, unk, sizeof unk, miss, sizeof miss)) { free(fix); ct_taught(name); g_ct_depth--; return 1; }
+    t->fn(aj, ae, out, cap);
+    free(fix);
+    if (!strncmp(out, "error:", 6) && (miss[0] || unk[0]) && !strstr(out, "Usage of ")) {      /* falhou com argumento faltando ou chutado: o erro dela, o diagnostico pelo esquema e o uso */
+        const size_t ol = strlen(out);
+        if (ol + 2000 < cap) { out[ol] = '\n'; ct_args_error(out + ol + 1, cap - ol - 1, t, miss, unk, ""); memmove(out + ol + 1, out + ol + 8, strlen(out + ol + 8) + 1); }
+        ct_taught(name); unk[0] = 0;
+    }
+    {   /* erro de uma ferramenta que o prompt nao declara inteira: o uso vai junto, uma vez por conversa; argumento desconhecido: avisa */
+        const size_t ol = strlen(out);
+        int lean = 0;      /* as da lista enxuta (declaracao curta) o modelo ja conhece: o prompt as declara, ou o modelo treinado nelas */
+        for (size_t i = 0; i < sizeof g_ct_short / sizeof g_ct_short[0]; i++) if (!strcmp(g_ct_short[i][0], name)) lean = 1;
+        if (!strncmp(out, "error:", 6) && !lean && !agent_tool_declared(name) && !strstr(out, "Usage of ") && !ct_taught(name) && ol + 1500 < cap) {
+            out[ol] = '\n'; ct_usage(out + ol + 1, cap - ol - 1, t);
+        } else if (unk[0] && ol + 300 < cap) {
+            char sg[400]; ct_sig(sg, sizeof sg, t, 1);
+            snprintf(out + ol, cap - ol, "\n[katana: %s %s not an argument of %s and was ignored; its arguments: %s]", unk, strchr(unk, ',') ? "are" : "is", name, sg);
+        }
+    }
     if (strcmp(name, "Read") == 0 || strcmp(name, "Edit") == 0 || strcmp(name, "Write") == 0) {      /* KATANA.md da subpasta do arquivo: entregue uma vez */
         char *fp = ct_str(js, end, "file_path");
         if (fp && *fp && strncmp(out, "error:", 6) != 0) proj_sub_note(fp, out, cap);
@@ -240,6 +386,7 @@ static int ct_main(int argc, char **argv) {
 static void ct_session_reset(void) {
     proj_sub_reset();
     ct_seen_reset(); facts_reset(); rd_delta_reset(); cp_reset();
+    g_ct_taught[0] = 0;
     ct_sched_reset();
 #ifndef _WIN32
     if (g_wt_active && g_wt_orig[0] && chdir(g_wt_orig) != 0) {}      /* conversa nova: a pasta de trabalho volta para a original, nao fica dentro do worktree */
