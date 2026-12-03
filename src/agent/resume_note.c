@@ -69,6 +69,10 @@ static void rz_body_lvl(char *o, size_t cap, int form, int lvl) {
         for (int i = 0; i < s->nfile; i++) if (s->file[i].op == RZF_MADE && !s->file[i].shown) rz_app(b, sizeof b, "%smade, not shown yet: %s", b[0] ? "; " : "", s->file[i].path);
         rz_lab(o, cap, "done: ", b, form == 2 ? 700 : 300);
     }
+    if (form == 2) {      /* ficha do pedido (reqcard.c): o que o usuario ja deu nao se perde no resumo */
+        b[0] = 0; rcard_all(b, 300);
+        rz_lab(o, cap, "the user gave: ", b, 300);
+    }
     if (form == 2) {      /* arquivos editados */
         b[0] = 0; int got = 0;
         for (int i = 0; i < s->nfile; i++) if (s->file[i].op == RZF_WRITE) { rz_app(b, sizeof b, "%s%s", got ? "; " : "edited: ", s->file[i].path); got++; }

@@ -141,13 +141,15 @@ awk 'BEGIN{for(i=1;i<=400;i++){ if(i%50==1) print "function handler" i "() {"; e
 o=$(printf '%s\n' USER 'Read {"file_path":"g.js","limit":120}' | r)
 has "limit sem offset em arquivo grande: mapa" "file has 400 lines; this is its map" "$o"
 no "limit sem offset em arquivo grande: nao entrega as 120 linhas" "   120${TAB}" "$o"
-o=$(printf '%s\n' USER 'Read {"file_path":"g.js"}' USER 'Read {"file_path":"g.js"}' | r)
+o=$(printf '%s\n' USER 'Read {"file_path":"g.js"}' USER 'Read {"file_path":"g.js"}' | KATANA_REUSE=0 r)
 has "mapa ja entregue em pedido anterior: nao despeja o resto" "you already have the map and the start of" "$o"
 no "mapa ja entregue: o fim do arquivo nao vem" "   400${TAB}" "$o"
 # ---------- o cursor vale entre pedidos da mesma conversa ----------
-o=$(printf '%s\n' USER 'Read {"file_path":"s.txt","offset":100,"limit":80}' USER 'Read {"file_path":"s.txt","offset":100,"limit":80}' | r)
+o=$(printf '%s\n' USER 'Read {"file_path":"s.txt","offset":100,"limit":80}' USER 'Read {"file_path":"s.txt","offset":100,"limit":80}' | KATANA_REUSE=0 r)
 has "pedido novo, mesma faixa: ja entregue nesta conversa" "lines 100-179 of" "$o"
 has "pedido novo: a nota diz conversa" "given to you in this conversation" "$o"
+o=$(printf '%s\n' USER 'Read {"file_path":"s.txt","offset":100,"limit":80}' USER 'Read {"file_path":"s.txt","offset":100,"limit":80}' | r)
+has "pedido novo, mesma chamada, resultado no contexto: reuse" "this exact call was already made earlier in this conversation" "$o"
 o=$(printf '%s\n' USER 'Read {"file_path":"s.txt","offset":1,"limit":150}' USER 'Read {"file_path":"s.txt","offset":120,"limit":32}' | r)
 has "pedido novo, faixa deslocada: segue do trecho novo, nota diz conversa" "were already given to you in this conversation; here are the next lines, from line 151]" "$o"
 o=$(printf '%s\n' USER 'Read {"file_path":"s.txt","offset":1,"limit":150}' USER 'Read {"file_path":"s.txt"}' | r)

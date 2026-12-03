@@ -546,6 +546,7 @@ static int rr_check(const char *name, uint64_t csig, char *out, size_t cap) {
             KNOTE(REPEATN, out, cap, reps + 1, reps + 1 == 3 ? "rd" : "th", rr_step[i]);
         return 1;
     }
+    if (ru_hit(csig)) { g_rr_reps = 1; KNOTE(REUSE, out, cap); return 1; }      /* feita num pedido anterior desta conversa, resultado ainda no contexto (reuse.c) */
     return 0;
 }
 /* ferramentas que so mexem na lista de tarefas do modelo: nao alteram arquivos nem o estado do projeto */
@@ -561,6 +562,18 @@ static void rr_after(const char *name, uint64_t csig, int failed) {
     if (!strcmp(name, "Agent")) rr_n = 0;      /* o subagente pode ter mexido em arquivos: as leituras anteriores deixam de valer, mas ele proprio entra na tabela */
     if (failed || rr_n >= 128) return;
     rr_sig[rr_n] = csig; rr_step[rr_n] = rr_total; rr_reps[rr_n] = 0; rr_n++;
+}
+/* depois de executar, para a conversa inteira (reuse.c): a leitura que deu certo entra com o assunto (o mesmo que ah_call_key le) e, no Read,
+   o arquivo; ferramenta que muda coisas tira as leituras que dependem dela */
+static void ru_after(const char *name, uint64_t csig, const char *ap, const char *end, int failed) {
+    if (!rr_covered(name)) { if (!loop_plan_readonly(name) && !rr_is_plan(name)) ru_mutated(); return; }
+    if (!strcmp(name, "Agent")) { ru_mutated(); return; }
+    if (failed) return;
+    static const char *const P[] = {"file_path", "command", "pattern", "path", "url", "query", NULL};
+    char key[200] = "", ab[4200] = "";
+    for (int i = 0; P[i] && !key[0]; i++) json_str(ap, end, P[i], key, sizeof key);
+    if (!strcmp(name, "Read") && key[0] && !realpath(key, ab)) return;
+    ru_add(name, csig, key, ab);
 }
 /* lembrete (uma vez por pedido) quando o modelo encerra com passos em aberto na lista que gravou neste pedido */
 static void loop_todo_nudge(char *nm, size_t cap) {
@@ -731,7 +744,7 @@ static int agent(Model *m, int max_tokens, float temp) {
         if (reset) {
             if (cml && !first && hist.n) { g_busy = 1; sess_save(m, sys, &hist, &slog, 0); g_busy = 0; }   /* fecha a sessao */
             g_sess_path[0] = 0;
-            pos = 0; first = 1; ah_clear(&hist); ah_clear(&slog); todo_clear(); ct_session_reset(); undo_pend = 0; uioe_inv_reset(usess); flow_reset(); rz_close();
+            pos = 0; first = 1; ah_clear(&hist); ah_clear(&slog); todo_clear(); ct_session_reset(); rcard_reset(); undo_pend = 0; uioe_inv_reset(usess); flow_reset(); rz_close();
         }
         if (cmd == 3) snprintf(line, sizeof line, "%s", g_ext_msg);      /* /init, /skill, /nome, /servidor:prompt: a mensagem vai ao modelo */
         else if (cmd) continue;
@@ -755,12 +768,14 @@ static int agent(Model *m, int max_tokens, float temp) {
             snprintf(line, sizeof line, "%s", nl);
         }
         intent_set_user(line);          /* o que o usuario pediu: o Read usa para mostrar o trecho certo de um arquivo grande */
+        static char rkcard[240]; rkcard[0] = 0;       /* ficha do pedido (reqcard.c): fatos das mensagens anteriores que esta nao repete */
+        if (cml && g_ct_depth <= 1) rcard_user(ureq, rkcard, 200);
         int ublk = 0; static char ublock[10000];
         if (cml && uioe_mode() != UIOE_OFF) {      /* UIOE (docs/uioe.md 3.10.1): o pedido e interpretado, classificado e roteado; a recuperacao roda; a porta decide; o Construtor monta o bloco.
                                                       Sem bloco (conversa, pedido vago, confianca baixa, prazo estourado) nada muda: o laco faz o de antes (docsel e nota de pasta abaixo).
                                                       Com bloco, ele substitui os dois: a pasta citada vai em "Question understood as" e "Next", os documentos escolhidos em "Evidence" */
             if (!usess) usess = uioe_session_new();
-            if (usess) { int td0 = 0; const int tn0 = todo_count(&td0); usess->todo_open = (tn0 > td0 && !first) ? tn0 - td0 : 0; }      /* Q3 passa para o bloco (Not found / limits) em vez de nota solta */
+            if (usess) { int td0 = 0; const int tn0 = todo_count(&td0); usess->todo_open = (tn0 > td0 && !first) ? tn0 - td0 : 0; snprintf(usess->card, sizeof usess->card, "%s", rkcard); }      /* Q3 passa para o bloco (Not found / limits) em vez de nota solta */
             UioePrep upp;
             if (usess && uioe_prepare(usess, &m->tk, ureq, ublock, sizeof ublock, &upp) && strlen(line) + strlen(ublock) + 4 < sizeof line) {
                 ublk = 1;
@@ -791,7 +806,7 @@ static int agent(Model *m, int max_tokens, float temp) {
         else if (says_already_done(line)) { static char gl[16384]; KNOTE(USER_DONE, gl, sizeof gl, line); snprintf(line, sizeof line, "%s", gl); }
         {   /* fluxo declarado (agent/flow.c): o pedido escolhe, continua ou encerra o playbook; a linha do proximo passo vai no fim do pedido */
             static char fn[9000];
-            if (cml) { rz_request_begin(ureq); if (says_already_done(ureq)) rz_forgive_attempts(); }      /* estado duravel do trabalho (resume.c): o pedido; o que o usuario diz ja feito nao e mais "nao repita" */
+            if (cml) { rz_request_begin(ureq); if (says_already_done(ureq)) rz_forgive_attempts(); static char rks[2400]; rcard_save(rks, sizeof rks); rz_ev('K', rks, NULL); }      /* estado duravel do trabalho (resume.c): o pedido; o que o usuario diz ja feito nao e mais "nao repita" */
             const int cmdreq = asks_for_command(ureq) || says_already_done(ureq);      /* essas notas ja mandam o que fazer: a linha do fluxo nao concorre com elas */
             const size_t fnl = cml ? flow_request(ureq, fn, sizeof fn) : 0;
             static char rb[4000];
@@ -800,6 +815,11 @@ static int agent(Model *m, int max_tokens, float temp) {
             if (fnl && !cmdreq && strlen(line) + strlen(fn) + 2 < sizeof line) strcat(line, fn);
         }
         if (ublk) uioe_commit(usess);      /* o que o bloco mostrou conta como mostrado para o Find e o Read (o rr_reset acima apagou o estado anterior) */
+        if (rkcard[0] && !ublk) {      /* com bloco, a ficha ja esta em "Not found / limits" (ctxb.c) */
+            static char nl[16384];
+            KNOTE(CARD, nl, sizeof nl, line, rkcard);
+            snprintf(line, sizeof line, "%s", nl);
+        }
         {   /* a lista de um pedido anterior ainda tem passos em aberto: a mensagem nova do usuario vem antes deles */
             int td = 0; const int tn = todo_count(&td);
             if (tn > td && !first && !ublk) {      /* com bloco, a lista antiga ja esta em "Not found / limits" (ctxb.c): a nota nao se repete */
@@ -1037,6 +1057,7 @@ static int agent(Model *m, int max_tokens, float temp) {
                     for (int i = 0; i < rp_n; i++) if (rp_sig[i] == csig && rp_res[i] == rs) same++;
                     if (same >= 1) { if (++rp_stuck >= 3 || same >= 3) { if (round < lim - 2) round = lim - 2; rl_forced = 1; } } else rp_stuck = 0;
                     rr_after(name, csig, failed);
+                    ru_after(name, csig, ap, end, failed);
                     if (rp_n < RPCALL_MAX) { rp_sig[rp_n] = csig; rp_res[rp_n] = rs; rp_err[rp_n] = (char)failed; rp_n++; }
                     rp_fail = failed ? rp_fail + 1 : 0;
                     if (!failed && rl_writes(name)) rl_files++;

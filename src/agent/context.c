@@ -123,6 +123,7 @@ static int ah_shrink_call(AMsg *mg) {
     return 1;
 }
 static int ah_shrink_tool(AMsg *mg) {
+    if (mg->role == 't') ru_clear();      /* resultados encolhidos: nenhuma chamada repetida reaproveita o que saiu (reuse.c) */
     if (g_ah_g4) return ah_shrink_tool_g4(mg);
     const char *K = "<tool_response>\n[resultado da ferramenta ";
     if (mg->role != 't' || !strstr(mg->s, K)) return 0;
@@ -276,6 +277,7 @@ static int ah_mask_at(AHist *h, int from, size_t budget, int keep_from, int firs
             if (pass < 3 && keep_from > 0 && R[i].msg >= keep_from) continue;
             if (pass == 0 ? !old : pass == 1 ? R[i].newest : 0) continue;
             R[i].drop = 1; total -= n - 160 < n ? n - 160 : n; out++;
+            ru_forget(R[i].name, R[i].key);      /* o resultado saiu do contexto: a mesma chamada roda de novo (reuse.c) */
             if (!strcmp(R[i].name, "Read")) rd_forget_key(R[i].key);      /* o que esse Read entregou saiu do contexto: uma releitura entrega de novo */
         }
     if (left) { *left = total; g_ah_first = h->n; for (int i = 0; i < nr; i++) if (R[i].drop) { g_ah_first = R[i].msg; break; } return out; }

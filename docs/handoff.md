@@ -5,6 +5,16 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-02): request card and reuse of repeated read-only calls (compiled; no-model checks `reuse.sh` 18/18; no model run, nothing measured)
+
+A real session (Qwen3.6, thinking off) fetched the same page three times and repeated the same search three times over four follow-ups (tool
+results were 82% of the context), then asked the user for doses he had given in the first message. Two deterministic fixes, no model call:
+the **request card** (`src/agent/reqcard.c`) keeps the URLs, paths, quantities with units and short request excerpts the user wrote, and on
+each later message adds one line (note Q6 `card`, or a clause of the UIOE block) with the earlier facts the new message does not repeat; it is
+kept in the work state (event `K`) and in the compaction capsule (`the user gave:`). The **reuse** table (`src/agent/reuse.c`, checked in
+`rr_check`) answers a read-only call repeated in a later request of the same conversation with note R21 instead of running it again, while the
+earlier result is still in the context and, for Read, the file is unchanged; `KATANA_REUSE=0` turns it off. Not yet in the curriculum.
+
 ## Update (2026-11-30, later): tool review before the night, batches A and B applied (compiled; checks of the tools run; nothing trained or measured)
 
 Four read-only reviews (Bash/tasks/terminal; files and search; web/MCP/plan; agents, loop and declarations) listed about 40 findings. Each was

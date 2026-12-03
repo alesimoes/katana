@@ -40,6 +40,7 @@ typedef struct {
     FlowPos stk[FL_DEPTH]; int depth, task, cycles, webcalls, badfetch;       /* espelho de g_fl */
     char path[400], err[170], errfile[330];
     char todo[13000]; int plan_mode, worktree;
+    char card[2400];                                                          /* ficha do pedido (reqcard.c, rcard_save) */
     char open_tool[24], open_subj[120]; uint64_t open_sig;                    /* chamada iniciada e sem resultado */
     char ask[240]; int ask_task;                                              /* pergunta pendente ao usuario */
     RzJob job[RZ_NJOB]; RzFile file[RZ_FILE]; int nfile;
@@ -250,6 +251,7 @@ static void rz_apply(char kind, char **f, int n, long long ts) {
         break; }
     case 'Q': s->ask_task = atoi(FLD(0)); rz_cpy(s->ask, sizeof s->ask, FLD(1)); break;
     case 'T': rz_cpy(s->todo, sizeof s->todo, FLD(0)); break;
+    case 'K': rz_cpy(s->card, sizeof s->card, FLD(0)); break;
     case 'M': s->plan_mode = atoi(FLD(0)) != 0; s->worktree = atoi(FLD(1)) != 0; break;
     case 'S': s->nseen = 0; for (int i = 0; i < n && s->nseen < RZ_SEEN; i++) s->seen[s->nseen++] = strtoull(f[i], NULL, 16); break;
     case 'R': s->nring = 0;
@@ -349,6 +351,7 @@ static long rz_dump(FILE *fp) {
     if (s->err[0]) rz_wl(fp, &seq, ts, 'X', "err", s->err, NULL);
     if (s->errfile[0]) rz_wl(fp, &seq, ts, 'X', "errfile", s->errfile, NULL);
     if (s->todo[0]) rz_wl(fp, &seq, ts, 'T', s->todo, NULL);
+    if (s->card[0]) rz_wl(fp, &seq, ts, 'K', s->card, NULL);
     rz_wl(fp, &seq, ts, 'M', rz_i(s->plan_mode), rz_i(s->worktree), NULL);
     if (s->ask[0]) rz_wl(fp, &seq, ts, 'Q', rz_i(s->ask_task), s->ask, NULL);
     for (int i = 0; i < RZ_NJOB; i++) {
@@ -495,7 +498,7 @@ static int rz_open(const char *sess_path, int adopt) {
         rz_header(sess_path);
     }
     if (g_rz.file[0] && !g_rz.readonly) g_rz_keep = 1;
-    if (g_rz.loaded) { g_rz.grace = 1; g_rz.grace_age = 0; rz_ev('N', "session", "0", NULL); g_rz.enter_reason = RZR_SESSION; rz_restore_flow(); rz_restore_misc(); rz_reconcile(); }      /* graca: o primeiro pedido depois da carga nao encerra o trabalho aberto so por nao ser uma palavra de "continue" */
+    if (g_rz.loaded) { g_rz.grace = 1; g_rz.grace_age = 0; rz_ev('N', "session", "0", NULL); g_rz.enter_reason = RZR_SESSION; rz_restore_flow(); rz_restore_misc(); rz_reconcile(); rcard_load(g_rz.s.card); ru_clear(); }      /* graca: o primeiro pedido depois da carga nao encerra o trabalho aberto so por nao ser uma palavra de "continue" */
     return g_rz.loaded;
 }
 /* a sessao foi apagada (sess_purge): o estado dela vai junto */
