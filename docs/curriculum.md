@@ -796,6 +796,14 @@ Before each conversation `x_begin` resets the job table and the counters of task
 **`x-stuck`.** The model repeats or circles, the loop answers with its own note, and the model changes course. The repeating call is
 written with `train: false` (context only): the model learns what to do after the note, never the repetition.
 
+**`x-replan`** (2026-12-02, `src/app/scenario_replan.c`, default weight 24, holdout cells `x_held` 440 and 441). The user sends a new
+message while the plan is still open, after some steps were done. Two domains: a code audit before a signature change (generated
+project, `Symbols`) and web research (local pages: release notes at a URL the user gives, the upgrade guide found by `WebSearch`).
+The first request states facts (seconds, workers, pool size, file, URL). The second message adds a requirement, asks about a done
+step, says a done step was not done, or corrects a fact. The model answers the question first (in the text before the next call),
+keeps the done steps (`[x]` in a resent list or `done=N`), changes only what the message changes, never repeats a call already made,
+and closes with a short answer that uses the facts from the first message without asking for them again.
+
 Update 2026-11-30 (tool review, batches A and B, `docs/handoff.md`): the loop signature (`rp_call_sig`) is shared with the generator (`x_run`); `Bash` is signed by `command` only, so a repeat with a rewritten `description` gets the same notes. `x_begin` resets the `Read` intent (last `Find`/`Grep` terms), which used to leak into the next conversation. Batch C (same date, applied 2026-12-01) added `ctb_trash_seq_reset()` to that same
 reset, fixing a real bug it found: `.katana/trash/<date>-<pid>-N`'s `N` was a counter for the whole generator process, so checking
 `train.jsonl`/`validation.jsonl` alone (a SUBSET of the generated pool, picked for coverage) replayed `rm` calls in a different order than
