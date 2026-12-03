@@ -3,6 +3,25 @@
 Written on 2026-11-15. Each step has a measurable done criterion. Context is in
 `knowledge.md`; techniques are in `optimization-roadmap.md`.
 
+## Now (2026-12-03): close the loop
+
+State: the agent, tools, UIOE, code index, curriculum generator and `katana specialize` are built; almost nothing is measured with the
+working model on real tasks. Since 2026-12-02 the agent also has the request card (`src/agent/reqcard.c`) and the reuse of repeated read-only
+calls (`src/agent/reuse.c`), the curriculum carries the card on every user message and has the `x-replan` family, and the system prompt is
+3.8 KB. The night training runs from `~/.katana/training/continuous-run.sh` (rounds of 1100 steps; the `.kspec` of a round goes to
+`~/.katana/specs/katana.kspec` when its validation loss is below the base).
+
+What is missing, in order (rows A to T below keep their criteria):
+
+| # | What | Done when |
+|---|---|---|
+| N1 | **Task gate.** After each training round, a fixed set of real tasks (codebench, plus replays of real sessions that failed) runs on the base and on the new `.kspec`; the spec is activated only when it solves at least what the base solves. Today activation uses only the validation loss on synthetic data. Covers D4 and H step 3 | the night script calls it and the activation follows its verdict; checked without a model on a stand-in |
+| N2 | **Failure detector.** `katana agentlog` (A4) and the session files point out the patterns that already broke real sessions (identical call repeated across requests, question about a fact the user gave, plan rewritten from step 1, request ended without a text answer), with the session and turn, as seeds for curriculum families | the detector finds the 2026-12-01 diet session's failures from its session file |
+| N3 | **Plan and execute.** The model states the plan once with the calls it already knows; the engine runs the independent read-only calls back to back without returning to the model between them, and returns to the model only for steps that need judgment or when a call fails | a multi-step read-only request takes fewer model turns, checked with the scripted stand-in |
+| N4 | **Document search.** Hybrid search (words and vectors), re-ranking, chunks with their context and checked citations for documents and knowledge (code search stays as it is). Continues T3 (U9 and later) | a question over a folder of documents gets the passage and its source in the context block |
+| N5 | **Security** (T2, postponed on purpose by the owner) | as in T2 |
+| N6 | Engine bug found 2026-12-03: `katana train` refuses to start on some validation splits ("with the adapters at zero the output differs from the base", max logit difference 0.965, reproducible with `--steps 3`), while the 1100-step split passes | adapters at zero give exactly the base on every split |
+
 ## Current goal (2026-11-21): an independent local agent, pleasant and stable to use, that other applications can use as their agent
 
 Set by the owner on 2026-11-21; it replaces the order of the priorities below, which are from 2026-11-15 and mostly
