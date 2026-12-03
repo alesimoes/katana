@@ -53,6 +53,10 @@ static int ru_hit(uint64_t sig) {
     for (int i = 0; i < g_ru_n; i++) if (g_ru[i].sig == sig) {
         if (g_ru[i].path[0]) {
             long long sz = 0, mt = 0;
+            if (g_ru[i].key[0] && g_ru[i].key[0] != '/') {      /* caminho relativo: depois de trocar de pasta pode ser outro arquivo */
+                char ab[4200];
+                if (!realpath(g_ru[i].key, ab) || strcmp(ab, g_ru[i].path)) { g_ru[i] = g_ru[--g_ru_n]; return 0; }
+            }
             if (!ru_stat(g_ru[i].path, &sz, &mt) || sz != g_ru[i].size || mt != g_ru[i].mt) { g_ru[i] = g_ru[--g_ru_n]; return 0; }      /* o arquivo mudou: roda de novo */
         }
         return 1;
