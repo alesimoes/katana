@@ -630,7 +630,24 @@ search results; pages are then read only when `KATANA_WEB_ALLOW_LOCAL=1`), `KATA
 `http://127.0.0.1` URLs and do not upgrade http). `KATANA_EMBED=0` keeps the passage choice to word scores; `KATANA_WEB_OFFLINE_ROUTER=1` makes the "another source" step of the ladder skip the router (no internet).
 
 ### Tasks, questions, plan mode
-`TodoWrite(todos, done)` writes the list and marks steps finished (up to 64 steps of 180 characters; a plain list sent again keeps the steps already done; a step ending in `OK` is just text, only `done`/`feito`/`completed` after `-`, `:` or in parentheses closes it). One list underneath (the one the desktop card shows). `AskUserQuestion(questions)`: 1 to 4 questions with 2 to 4 options
+`TodoWrite(todos, done)` writes the list and marks steps finished (up to 64 steps of 180 characters; a plain list sent again keeps the steps already done; a step ending in `OK` is just text, only `done`/`feito`/`completed` after `-`, `:` or in parentheses closes it). One list underneath (the one the desktop card shows).
+
+**Plan and execute** (2026-12-03, `pr_build`/`pr_after` in `src/tools/tasks.c`, loop in `src/agent/loop.c`). A step line may end
+with ` => Tool args`: `args` is a JSON object, or for the short form the main argument alone (`Read path`, `Grep pattern`,
+`Find words`, `WebSearch query`, `WebFetch url`; quotes or backticks around it are dropped). The JSON form is rewritten to the
+spacing the call readers produce, so the same call sent by the model has the same signature. The call is not part of the step's
+text. After a `TodoWrite` that succeeds (the list, or `done=N`), and after the other calls of that turn, the loop runs the
+consecutive steps from the current one whose call is read-only (`Read`, `Grep`, `Find`, `Symbols`, `LSP`, `WebSearch`,
+`WebFetch`) and complete, without a model turn between them (at most 16 in a row). Each one goes through the same path as a
+model call (repeat control `rr_check`, the conversation reuse table, the read table, the size budget, plan notes, flow); its result
+is prefixed `[plan step N]` and the step is marked done. A call the model already sent in that turn is not run again ("same call as
+above; its result is there") and still counts as done. The queue stops at the first step without a call, with a call that changes
+things (Write, Edit, Bash, PowerShell, any other tool: they stay model turns), with an incomplete call (no argument, unclosed JSON,
+a placeholder such as `<file>` or `...`), or at the first failure; one line (`plan_run`, `plan_done`, `plan_fail`,
+`docs/katana-notes.md` R22) at the end of the last result says what ran and where it stopped. Why this and not only "send all
+read-only calls in the first turn" (which the loop already accepts): the steps carry their own calls, so the engine also marks
+them done and resumes after a judgment step (`done=N` alone runs the next planned reads), and the model never re-emits a call it
+already wrote in the plan. Tested without a model by `tools/tooltest/planrun.sh`; curriculum family `x-planrun`. `AskUserQuestion(questions)`: 1 to 4 questions with 2 to 4 options
 each, asked one at a time through the existing question mechanism. `EnterPlanMode()` and `ExitPlanMode(plan)`: the
 model can enter the read-only mode and present a plan for approval (up to 3000 characters shown whole). With nobody to answer, or when the question is cancelled, plan mode stays ON and the result says to give the plan in the final answer and stop. A cancelled or failed question after earlier answers keeps those answers in the result.
 

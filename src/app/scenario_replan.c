@@ -159,3 +159,89 @@ static void fam_x_replan(FILE *f, Scn *s) {
     if (cu_pct(55)) r8_code(f, s, v); else r8_web(f, s, v);
 }
 /* FIM x-replan */
+
+/* ---------- x-planrun: plano e execucao (TodoWrite com chamada no passo, pr_build em tools/tasks.c) ----------
+ * Auditoria so de leitura de uma funcao. O modelo escreve o plano uma vez e poe no fim de cada passo que ja sabe fazer a chamada
+ * ("=> Symbols {...}", "=> Read caminho"); o motor roda esses passos em seguida, sem rodada do modelo, e devolve os resultados
+ * rotulados com o passo e uma nota de uma linha. Variante "all": todos os passos de busca tem chamada, a nota diz que o proximo e
+ * escrever a resposta e o modelo responde. Variante "judge": o passo 3 depende do resultado (ler o primeiro chamador) e fica sem
+ * chamada; o modelo o faz, manda done=3 sozinho e o motor roda o passo 4 (impacto). Holdout: x_held 442. */
+enum { PR_ALL, PR_JUDGE, PR_NV };
+static const char *const g_prv_names[PR_NV] = {"all", "judge"};
+/* texto do k-esimo resultado rodado pelo motor a partir da mensagem i0 */
+static const char *xpr_auto(int i0, int k) {
+    for (int i = i0; i < g_x.n; i++) if (g_x.m[i].role == 't' && g_x.m[i].autop && k-- == 0) return g_x.m[i].text;
+    cu_die("passo do plano que o motor nao rodou (%s)", g_x.cell);
+    return "";
+}
+/* o resultado depois do rotulo "[plan step N] " */
+static const char *xpr_body(const char *r) { return !strncmp(r, "[plan step ", 11) && strchr(r, ']') ? strchr(r, ']') + 2 : r; }
+static void fam_x_planrun(FILE *f, Scn *s) {
+    x7c_lang();
+    x7c_begin();
+    int lang, v;
+    for (int t = 0; ; t++) {
+        if (t > 400) cu_die("sem celula de planrun");
+        v = cu_n(PR_NV);
+        lang = CU_PA(((const int[]){N7_PY, N7_JS, N7_C, N7_TS, N7_GO}));
+        if (x_held(442, v, lang, 0, 0) == (g_cu_hold != 0)) break;
+    }
+    X7N *n = &g_x7n;
+    x7n_gen(n, s, lang, 3 + cu_n(2), 4 + cu_n(2), 3 + cu_n(2), 2, 0, 0);
+    g_x_prehook = x7_prehook;
+    x_begin("x-planrun", s, NULL, 0, 0);
+    g_x_prehook = NULL; rr_reset();
+    x7c_index(s->cwd);
+    x_cell("planrun/%s/%s", g_prv_names[v], g_n7_ext[lang]);
+    int cs[16], ti;
+    do ti = cu_n(n->nf); while (!n->f[ti].nc || x7n_callers(n, ti, cs) < 1);
+    const char *tn = n->f[ti].name; int a, b; const char *rel = x7c_fn_range(n, ti, &a, &b);
+    x7_user(cu_fmt(XV(L("audit `%s` in %s for me: who calls it, what it calls and what a change to it reaches. Do not change anything.",
+                        "audita a `%s` em %s pra mim: quem chama, o que ela chama e ate onde uma mudanca nela chega. Nao mude nada."),
+                      L("before I touch `%s` (%s): callers, callees and impact, please", "antes de eu mexer na `%s` (%s): chamadores, o que ela chama e o impacto, por favor")), tn, rel));
+    const char *qn = cu_q(tn);
+    const char *ccall = cu_fmt("Symbols {\"action\": \"callers\", \"name\": %s}", qn), *ecall = cu_fmt("Symbols {\"action\": \"callees\", \"name\": %s}", qn),
+               *icall = cu_fmt("Symbols {\"action\": \"impact\", \"name\": %s}", qn);
+    const int i0 = g_x.n;
+    const char *r1, *r2, *r3, *cfn = NULL;
+    if (v == PR_ALL) {
+        const char *plan = cu_fmt("[>] %s => Read %s\n[ ] %s => %s\n[ ] %s => %s\n[ ] %s => %s\n[ ] %s",
+            L("Read the function's file", "Ler o arquivo da funcao"), rel, L("Find who calls it", "Achar quem chama"), ccall,
+            L("List what it calls", "Listar o que ela chama"), ecall, L("Check what a change reaches", "Ver ate onde uma mudanca chega"), icall,
+            L("Write the answer", "Escrever a resposta"));
+        x_call(NULL, "TodoWrite", cu_fmt("{\"todos\": %s}", cu_q(plan)), 0);
+        const char *r0 = xpr_auto(i0, 0);
+        if (strncmp(r0, "[plan step 1]", 13) || !strstr(r0, tn)) cu_die("o motor nao leu o arquivo no passo 1 (%s): %.200s", g_x.cell, r0);
+        r1 = xpr_auto(i0, 1); r2 = xpr_auto(i0, 2); r3 = xpr_auto(i0, 3);
+        if (!strstr(r3, "[katana: ran plan steps 1-4 without a turn and marked done")) cu_die("nota do plano ausente: %.300s", r3);
+    } else {
+        const char *plan = cu_fmt("[>] %s => %s\n[ ] %s => %s\n[ ] %s\n[ ] %s => %s\n[ ] %s",
+            L("Find who calls it", "Achar quem chama"), ccall, L("List what it calls", "Listar o que ela chama"), ecall,
+            L("Read the code of the first caller", "Ler o codigo do primeiro chamador"), L("Check what a change reaches", "Ver ate onde uma mudanca chega"), icall,
+            L("Write the answer", "Escrever a resposta"));
+        x_call(NULL, "TodoWrite", cu_fmt("{\"todos\": %s}", cu_q(plan)), 0);
+        r1 = xpr_auto(i0, 0); r2 = xpr_auto(i0, 1);
+        if (!strstr(r2, "[katana: ran plan steps 1-2 without a turn and marked done") || !strstr(r2, "it has no call, so it is yours")) cu_die("nota do plano ausente: %.300s", r2);
+        X7Hit h[16]; const int nh = x7_hits(xpr_body(r1), h, 16); int ca, cb;
+        if (nh < 1 || !x7_range_in(h[0].rest, &ca, &cb)) cu_die("chamador sem faixa (%s)", g_x.cell);
+        cfn = x7_after(h[0].rest, " in ");
+        const char *rc = x7_read(s, h[0].path, ca, cb - ca + 1, 0);
+        if (!strstr(rc, tn)) cu_die("o chamador lido nao chama %s (%s)", tn, g_x.cell);
+        const int i1 = g_x.n;
+        x_call(NULL, "TodoWrite", "{\"done\": 3}", 0);
+        r3 = xpr_auto(i1, 0);
+        if (strncmp(r3, "[plan step 4]", 13) || !strstr(r3, "[katana: ran plan step 4 without a turn and marked done")) cu_die("passo 4 nao rodou: %.300s", r3);
+    }
+    for (int i = i0; i < g_x.n; i++) if (g_x.m[i].autop && !strcmp(g_x.m[i].c[0].name, "Symbols")) x7_idx_norm(g_x.m[i].text);
+    X7Hit h1[16], h2[8], h3[24];
+    const int n1 = x7_hits(xpr_body(r1), h1, 16), n2 = x7_hits(xpr_body(r2), h2, 8), n3 = x7_hits(xpr_body(r3), h3, 24);
+    if (n1 != x7n_callers(n, ti, cs) || n2 != n->f[ti].nc) cu_die("auditoria de %s (%s): %d/%d chamadores, %d/%d chamadas", tn, g_x.cell, n1, x7n_callers(n, ti, cs), n2, n->f[ti].nc);
+    Buf b2 = {0}; buf_str(&b2, ""); for (int i = 0; i < n2; i++) buf_str(&b2, cu_fmt("%s`%s`", i ? ", " : "", x7_after(h2[i].rest, "call ")));
+    const char *callees = cu_keep(b2.p);
+    const char *cnote = cfn ? cu_fmt(L(" I read `%s`, the first caller, to see how it uses it.", " Li a `%s`, o primeiro chamador, para ver como ela a usa."), cfn) : "";
+    x_final(cu_fmt(L("`%s` (%s, lines %d-%d) is called by %s and calls %s.%s A change to it reaches %d function%s up the call graph; nothing was changed.",
+                     "`%s` (%s, linhas %d-%d) e chamada por %s e chama %s.%s Uma mudanca nela chega a %d funcao%s no grafo de chamadas; nada foi alterado."),
+                   tn, rel, a, b, x7_callers_text(h1, n1, tn), callees, cnote, n3, n3 == 1 ? "" : L("s", "es")));
+    x_end(f);
+}
+/* FIM x-planrun */

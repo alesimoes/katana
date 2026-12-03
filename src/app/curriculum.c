@@ -2042,7 +2042,7 @@ static const struct { const char *name; CuFam fn; } g_cu_fams[] = {
     {"x-find6", fam_x_find6}, {"x-batch", fam_x_batch}, {"x-script", fam_x_script},
     {"x-symbols", fam_x_symbols}, {"x-find7", fam_x_find7}, {"x-place", fam_x_place}, {"x-cursor", fam_x_cursor}, {"x-katananotes", fam_x_katananotes},
     {"x-nav", fam_x_nav}, {"x-ctx", fam_x_ctx}, {"x-ctxlimits", fam_x_ctxlimits}, {"x-notes", fam_x_notes}, {"x-plan", fam_x_plan}, {"x-multi", fam_x_multi},
-    {"x-term", fam_x_term}, {"x-stuck", fam_x_stuck}, {"x-replan", fam_x_replan}};
+    {"x-term", fam_x_term}, {"x-stuck", fam_x_stuck}, {"x-replan", fam_x_replan}, {"x-planrun", fam_x_planrun}};
 #define CU_NFAM CU_N(g_cu_fams)
 
 /* ======================= stats e check ======================= */
@@ -2242,7 +2242,7 @@ static int curriculum_check(const char *path, int stats_only) {
             if (!strcmp(role, "tool")) {
                 const char *id = cu_jstr(cu_jget(el, "tool_call_id"));
                 char *hit = id ? strstr(pend_id, cu_fmt(";%s;", id)) : NULL;
-                if (!hit) CU_BAD("resultado sem chamada correspondente");
+                if (!hit) { if (!id || strncmp(id, "plan_", 5)) CU_BAD("resultado sem chamada correspondente"); }      /* plan_N: passo do plano rodado pelo motor sem chamada do modelo (pr_build) */
                 else memmove(hit, hit + strlen(id) + 1, strlen(hit + strlen(id) + 1) + 1);
                 if (!strcmp(pend_id, ";")) pend_id[0] = 0;
                 if (content) { buf_str(&allres, content); st[fi].ctx += (long)strlen(content); }
@@ -2580,7 +2580,7 @@ static int curriculum_main(int argc, char **argv) {
     static const struct { const char *nm; int w; } defw[] = {{"x-fix", 24}, {"x-add", 16}, {"x-rename", 14}, {"x-find", 10}, {"x-explain", 10}, {"x-run", 8}, {"x-config", 24}, {"x-clean", 18}, {"x-investigate", 12},
         {"x-web", 26}, {"x-concept", 58}, {"x-tools", 36}, {"x-skill", 10}, {"x-rare", 95}, {"x-ps1", 22}, {"x-mcp", 60}, {"x-ability", 30}, {"x-make", 40}, {"x-docs", 30}, {"x-find6", 30}, {"x-batch", 20}, {"x-script", 20}, {"x-symbols", 40}, {"x-find7", 25}, {"x-place", 20}, {"x-cursor", 15}, {"x-katananotes", 15},
         {"x-nav", 40}, {"x-ctx", 100}, {"x-ctxlimits", 20}, {"x-notes", 15}, {"x-plan", 15}, {"x-multi", 25},
-        {"x-term", 30}, {"x-stuck", 24}, {"x-replan", 24}};
+        {"x-term", 30}, {"x-stuck", 24}, {"x-replan", 24}, {"x-planrun", 20}};
     for (int i = 0; i < CU_NFAM; i++) {
         const char *nm = g_cu_fams[i].name;
         w[i] = 0;

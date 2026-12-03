@@ -1088,7 +1088,23 @@ static int run_main(int argc, char **argv) {
             rr_after(ln, csig, rp_failed(res));
             ru_after(ln, csig, sp + 1, sp + 1 + strlen(sp + 1), rp_failed(res));
             loop_plan_note(res, sizeof res, ln, ++pl, pl_old);
+            const int todo_ok = !strcmp(ln, "TodoWrite") && !rp_failed(res);
             printf("%s\n----\n", res);
+            if (todo_ok && pr_build()) while (pr_active()) {      /* fila do plano, como no laco: cada passo passa pelos mesmos controles */
+                const CtTask *t = &g_ct_tasks[g_pr_step[g_pr_i]];
+                const char *a = t->cargs, *ae = a + strlen(a);
+                const uint64_t qs = rp_hash(a, strlen(a), rp_hash(t->cname, strlen(t->cname), 1469598103934665603ULL));
+                int failed = 0;
+                if (rr_check(t->cname, qs, res, sizeof res)) snprintf(res, sizeof res, "same call as above; its result is there");
+                else {
+                    agent_tool_run(t->cname, a, ae, res, sizeof res);
+                    failed = rp_failed(res);
+                    rr_after(t->cname, qs, failed);
+                    ru_after(t->cname, qs, a, ae, failed);
+                }
+                pr_after(failed, res, sizeof res);
+                printf("[auto %s]\n%s\n----\n", t->cname, res);
+            }
         }
         return 0;
     }

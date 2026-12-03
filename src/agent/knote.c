@@ -40,6 +40,7 @@ typedef enum {
     KN_REUSE,                              /* R21: chamada de leitura identica a uma de um pedido anterior desta conversa, resultado ainda no contexto (agent/reuse.c; KATANA_REUSE=0 desliga) */
     KN_CARD,                               /* Q6: ficha do pedido: fatos das mensagens anteriores que a nova nao repete (agent/reqcard.c); so sai SEM bloco do UIOE: com bloco vira clausula de `Not found / limits` (ctxb.c) */
     KN_RESUME,                             /* F4: o bloco de reentrada (agent/resume_note.c, docs/flow-resume.md); fim do pedido que segue a reentrada */
+    KN_PLAN_RUN, KN_PLAN_DONE, KN_PLAN_FAIL,   /* R22: passos do plano com chamada de leitura rodados sem rodada do modelo (tools/tasks.c, pr_after): parou num passo / todos feitos / falhou */
     KN_COUNT
 } KnKind;
 
@@ -130,6 +131,10 @@ enum { KN_BUDGET = 1 };                                    /* flag: conta no orc
 #define KNF_FLOW_NEXT "\n[katana: next%s: %s%s]"
 #define KNF_RESUME "\n[katana: resume (%s)\n%s]"
 #define KNF_RESUME_CAPSULE "\n\n[katana: state of the work, kept by the engine; where it differs from the summary above, this is right]\n"
+/* R22: plano e execucao (tools/tasks.c, pr_after): uma linha so, no fim do resultado do ultimo passo rodado */
+#define KNF_PLAN_RUN "\n[katana: ran plan %s without a turn and marked done; results above. Now step %d of %d: %.200s (%s).]"
+#define KNF_PLAN_DONE "\n[katana: ran plan %s without a turn; all %d steps are done, results above: answer the user.]"
+#define KNF_PLAN_FAIL "\n[katana: plan step %d failed, so katana stopped running the plan there%s. Fix that step or do it another way; the later steps did not run.]"
 #define KNF_FLOW_EVID "\n[katana: evidence for the next step: %s]\n"
 #define KNF_FLOW_DECL "\n[katana: declaration of %s, loaded for this step (no ToolSearch needed)]\n"
 
@@ -183,6 +188,9 @@ static const KnSpec KN_TAB[KN_COUNT] = {
     [KN_REUSE]           = {"reuse",           KN_INFO,  KN_RESULT, 0, 0, KNF_REUSE},
     [KN_CARD]            = {"card",            KN_INFO,  KN_REQUEST,0, 0, KNF_CARD},
     [KN_RESUME]          = {"resume",          KN_ORDER, KN_REQUEST,0, 0, KNF_RESUME},
+    [KN_PLAN_RUN]        = {"plan_run",        KN_ORDER, KN_RESULT, 0, 0, KNF_PLAN_RUN},
+    [KN_PLAN_DONE]       = {"plan_done",       KN_ORDER, KN_RESULT, 0, 0, KNF_PLAN_DONE},
+    [KN_PLAN_FAIL]       = {"plan_fail",       KN_ORDER, KN_RESULT, 0, 0, KNF_PLAN_FAIL},
 };
 
 /* Orcamento (proposta do docs/katana-notes.md, secao 7.1; os valores abaixo sao mais folgados do que a proposta de 1200 bytes por
