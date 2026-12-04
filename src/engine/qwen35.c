@@ -819,18 +819,17 @@ static int vkq_build(Model *m) {
     vkg.kv16 = getenv("KATANA_KV16") ? atoi(getenv("KATANA_KV16")) != 0 : kv32 > ((size_t)256 << 20);
     gpu.kv16 = vkg.kv16;
     /* atencao completa na CPU (cache KV na RAM, qn_core/qn_core_n): o grafo deixa de depender do contexto e cabe
-       com contextos longos; padrao quando o cache em 16 bits passaria de 512 MB. KATANA_QN_CPUATT=0/1 forca. */
-    vkq.cpuatt = getenv("KATANA_QN_CPUATT") ? atoi(getenv("KATANA_QN_CPUATT")) != 0 : kv32 / 2 > ((size_t)512 << 20);
-    if (vkq.cpuatt && !m->kcache && !m->kh && !m->kq8) vkq.cpuatt = 0;
+       com contextos longos; padrao quando o cache em 16 bits passaria de 512 MB, ou quando o cache KV na VRAM
+       tiraria as vagas minimas de especialistas (decidido abaixo, depois dos buffers do lote). KATANA_QN_CPUATT=0/1 forca. */
+    const int att_forced = getenv("KATANA_QN_CPUATT") != NULL;
+    const int cpu_kv = m->kcache || m->kh || m->kq8;
+    vkq.cpuatt = att_forced ? atoi(getenv("KATANA_QN_CPUATT")) != 0 : kv32 / 2 > ((size_t)512 << 20);
+    if (vkq.cpuatt && !cpu_kv) vkq.cpuatt = 0;
     vkg.nl = c->n_layers;
     vkg.x = vk_wk(d * 4, &fail); vkg.xn = vk_wk((d + (size_t)c->n_expert) * 4, &fail);     /* logits do roteador depois da entrada */
     vkg.k = vk_wk(kvd * 4, &fail); vkg.v = vk_wk(kvd * 4, &fail);
     vkg.lg = vk_wk((c->vocab + 128) * 4, &fail);
-    const int actx = vkq.cpuatt ? 128 : c->ctx;      /* com atencao na CPU os buffers da atencao na GPU ficam minimos */
-    vkg.att = vk_wk((size_t)c->n_heads * actx * 4, &fail); vkg.meta = vk_wk(16, &fail); vkg.dummy = vk_wk(256, &fail);
-    vkg.chunk = 128 * ((actx + 128 * 32 - 1) / (128 * 32));
-    vkg.nchunk = (actx + vkg.chunk - 1) / vkg.chunk;
-    vkg.part = vk_wk((size_t)c->n_heads * vkg.nchunk * (c->hd + 2) * 4, &fail);
+    vkg.meta = vk_wk(16, &fail); vkg.dummy = vk_wk(256, &fail);
     {   /* frequencias e, depois delas, espaco para os angulos de um lote (so usado quando a conversa tem imagem) */
         const size_t hf = (size_t)c->hd / 2, room = 512 * (size_t)(vkq.nrot / 2);
         float *t = xalloc(hf + room, sizeof(float));
@@ -844,7 +843,6 @@ static int vkq_build(Model *m) {
     vkg.kc = xalloc(NL, sizeof(KvkBuf)); vkg.vc = xalloc(NL, sizeof(KvkBuf));
     vkq.cw = xalloc(m->n_lin, sizeof(KvkBuf)); vkq.pr = xalloc(m->n_lin, sizeof(KvkBuf));
     vkq.ring = xalloc(m->n_lin, sizeof(KvkBuf)); vkq.st = xalloc(m->n_lin, sizeof(KvkBuf));
-    const size_t kvb = (size_t)actx * kvd * (vkg.kv16 ? 2 : 4);
     float *prv = xalloc(2 * (size_t)NV + D, sizeof(float));
     for (size_t l = 0; l < NL && !fail; l++) {
         const Layer *L = &m->layers[l];
@@ -857,7 +855,6 @@ static int vkq_build(Model *m) {
             vkq.ring[li] = vk_wk(4 * CH * 4, &fail); vkq.st[li] = vk_wk((size_t)NV * D * D * 4, &fail);
         } else {
             vkg.qn[l] = vk_vec(L->q_norm, c->hd, &fail); vkg.kn[l] = vk_vec(L->k_norm, c->hd, &fail);
-            vkg.kc[l] = vk_wk(kvb, &fail); vkg.vc[l] = vk_wk(kvb, &fail);
         }
     }
     free(prv);
@@ -883,6 +880,37 @@ static int vkq_build(Model *m) {
     vkq.ys = vk_wk(d * Pp * 4, &fail); vkq.yc = vk_wk(d * Pp * 4, &fail);
     vkq.meta = vk_wk(2 * Pp * (K + 2) * 4, &fail);
     vkq.xf = vk_wk(d * Pp * 4, &fail);
+    /* cache KV e buffers da atencao por ultimo: so ficam na VRAM se, depois deles, ainda couberem as vagas minimas
+       de especialistas (K residentes por camada + algumas temporarias do lote) e os buffers do MoE do lote; senao a
+       atencao vai para a CPU, em vez de o MoE inteiro cair no modo hibrido */
+    if (!fail && !vkq.cpuatt && !att_forced && cpu_kv) {
+        size_t per = 0, ts = 0;
+        for (size_t l = 0; l < NL; l++) {
+            const Layer *L = &m->layers[l];
+            const size_t bg = 2 * gpu_mat_bytes(&L->w_gate, H, d), bd = gpu_mat_bytes(&L->w_down, d, H);
+            per += bg + bd;
+            if (bg + bd > ts) ts = bg + bd;
+        }
+        const size_t E = c->n_expert, Hs2 = (size_t)c->n_shared * H, Hm2 = H > Hs2 ? H : Hs2;
+        const size_t moen = (Hm2 + 4 * d + E + 2 * (K + 2)) * Pp * 4 + (E % 32 == 0 ? NL * E * d * 4 : 0);
+        const size_t moe1 = ((size_t)K * H + 128 + (K + 1) * d + 8 * (K + 1) + (size_t)c->n_shared * H + 128) * 4;
+        const size_t need = (size_t)K * per + 8 * ts + moen + moe1 + ((size_t)32 << 20);
+        const size_t kvg = (size_t)n_att * 2 * c->ctx * kvd * (vkg.kv16 ? 2 : 4) + (size_t)c->n_heads * c->ctx * 4 * 2;
+        const uint64_t budget = gpu_budget();
+        const size_t avail = budget > gpu.used ? (size_t)(budget - gpu.used) : 0;
+        if (avail < need + kvg) {
+            vkq.cpuatt = 1;
+            fprintf(stderr, "Vulkan: cache KV na VRAM (%zu MB) tiraria as vagas minimas de especialistas: atencao na CPU\n", kvg >> 20);
+        }
+    }
+    const int actx = vkq.cpuatt ? 128 : c->ctx;      /* com atencao na CPU os buffers da atencao na GPU ficam minimos */
+    vkg.att = vk_wk((size_t)c->n_heads * actx * 4, &fail);
+    vkg.chunk = 128 * ((actx + 128 * 32 - 1) / (128 * 32));
+    vkg.nchunk = (actx + vkg.chunk - 1) / vkg.chunk;
+    vkg.part = vk_wk((size_t)c->n_heads * vkg.nchunk * (c->hd + 2) * 4, &fail);
+    const size_t kvb = (size_t)actx * kvd * (vkg.kv16 ? 2 : 4);
+    for (size_t l = 0; l < NL && !fail; l++)
+        if (!m->layers[l].lin) { vkg.kc[l] = vk_wk(kvb, &fail); vkg.vc[l] = vk_wk(kvb, &fail); }
     if (fail) { fprintf(stderr, "Vulkan: sem memoria para o grafo do qwen35moe (%s): modo hibrido\n", kvk_error()); return 0; }
     kvk_wait();
     const uint32_t id0 = 0, hdv = (uint32_t)c->hd, sid[3] = { 0, 1, 2 }, sv[3] = { (uint32_t)NK, (uint32_t)NV, 1 };
