@@ -743,8 +743,8 @@ static int vk_setup(Model *m) {
     const size_t maxr = V > maxc ? V : maxc;
     gpu.vxb = kvk_buf_create(maxc * sizeof(float), KVK_USAGE_RW);
     gpu.vob = kvk_buf_create((maxr + 128) * sizeof(float), KVK_USAGE_RW);
-    if (!gpu.vxb.b || !gpu.vob.b) { fprintf(stderr, "Vulkan: sem memoria para os buffers (%s)\n", kvk_error()); kvk_shutdown(); gpu.vk = 0; return 0; }
-    gpu.used = (maxc + maxr + 128) * sizeof(float);
+    if (!gpu.vxb.b || !gpu.vob.b) { fprintf(stderr, "Vulkan: sem memoria para os buffers (%s)\n", kvk_error()); vk_lr_forget(); kvk_shutdown(); gpu.vk = 0; return 0; }
+    gpu.used = (maxc + maxr + 128) * sizeof(float) + vklr.bytes;     /* + adaptadores da especializacao (vk_lr_upload) */
     if (c->mla || c->ssm_inner || c->g4) {
         mla_gpu_upload(m); kvk_wait();
         /* grafo completo do qwen35moe (DeltaNet); granitehybrid (c->gr, tambem com ssm_inner > 0) tem o proprio

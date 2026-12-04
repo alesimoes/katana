@@ -485,9 +485,15 @@ static void vk_lr_upload(void) {
     vklr.t = kvk_buf_create(vklr.tcap * 4, KVK_USAGE_RW);
     if (!vklr.t.b) fail = 1;
     vklr.bytes = bytes + (vklr.t.b ? vklr.tcap * 4 : 0);
-    gpu.used += vklr.bytes;      /* entra no orcamento antes de decidir camadas e vagas */
+    /* entra no orcamento em vk_setup (gpu.used), antes de decidir camadas e vagas */
     if (fail) fprintf(stderr, "especializacao: faltou VRAM para algum adaptador (%s); os produtos com ele saem da GPU\n", kvk_error());
     else fprintf(stderr, "especializacao: %d adaptadores de baixo posto na VRAM (%.1f MB)\n", g_nlr, bytes / 1048576.0);
+}
+
+/* o dispositivo vai ser destruido: esquece os handles (a proxima subida nao os destroi) */
+static void vk_lr_forget(void) {
+    for (int i = 0; i < g_nlr; i++) if (g_lr[i]->ga) { ((KvkBuf *)g_lr[i]->ga)->b = 0; ((KvkBuf *)g_lr[i]->gb)->b = 0; }
+    vklr.t.b = 0; vklr.bytes = 0;
 }
 
 static int vk_lr(const MatLr *lr, KvkBuf x, KvkBuf y, int rows, int cols, int B, int x16) {
