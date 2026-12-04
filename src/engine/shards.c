@@ -58,21 +58,23 @@ static void sha_hex(const void *data, size_t n, char *hex) {
 typedef struct { char name[32]; size_t bytes; char hex[65]; } Shard;
 static struct { char dir[1024]; int use, n, cap; Shard *e; size_t nbase; const Mat **dirty; int ndirty, capdirty; } shards;
 
-/* identidade barata do GGUF de origem: tamanho, data de modificacao e SHA-256 do cabecalho (1 MB), do fim (64 KB) e
+/* identidade barata do GGUF de origem (sem a data: uma copia sem preservar a data continua valendo): tamanho e SHA-256 do cabecalho (1 MB), do fim (64 KB) e
    de 32 blocos de 64 KB espalhados pelo arquivo. Um GGUF regravado com o mesmo tamanho muda a identidade e os shards
    deixam de valer (katana pack refaz). 0 se nao abriu o arquivo. */
 static int shards_ident(const char *path, char hex[65]) {
+#ifdef _WIN32
+    struct _stat64 st;
+    if (_stat64(path, &st) != 0) return 0;
+#else
     struct stat st;
     if (stat(path, &st) != 0) return 0;
+#endif
     FILE *f = fopen(path, "rb");
     if (!f) return 0;
     const size_t HB = (size_t)1 << 20, BB = (size_t)64 << 10, NB = 32;
     uint8_t *b = malloc(32 + HB + (NB + 1) * BB);
     if (!b) { fclose(f); return 0; }
-    uint64_t meta[4] = { (uint64_t)st.st_size, (uint64_t)st.st_mtime, 0, 0 };
-#if !defined(_WIN32) && !defined(__APPLE__)
-    meta[2] = (uint64_t)st.st_mtim.tv_nsec;
-#endif
+    const uint64_t meta[4] = { (uint64_t)st.st_size, 0, 0, 0 };
     memcpy(b, meta, 32);
     size_t n = 32;
     const uint64_t fs = (uint64_t)st.st_size;
