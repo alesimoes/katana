@@ -961,6 +961,7 @@ static void lr_fuse_all(Model *m) {
             }
             lr_drop(lr);
             memset(w, 0, sizeof(Mat)); w->f = f; n++;
+            shards_mark_dirty(w);       /* peso fundido: o shard da base nao serve mais */
         }
     }
     fprintf(stderr, "especializacao: OpenCL sem adaptador em tempo de execucao: %d matrizes fundidas em float32\n", n);

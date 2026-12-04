@@ -1214,6 +1214,7 @@ static int run_main(int argc, char **argv) {
     }
     if (argc >= 3 && strcmp(argv[1], "prepare") == 0) {
         Model m; memset(&m, 0, sizeof m);
+        putenv_dup("KATANA_SPEC=");      /* o prepare pode reempacotar: shards sao do modelo base */
         load_model(&m, argv[2]);
         print_info(&m);
         return prepare(&m, argv[2]);
