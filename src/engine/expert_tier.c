@@ -424,7 +424,7 @@ static void et_fill(Model *m, int s, int l, int e, int demand) {
         return;
     }
     size_t off[3], len[3], pos = 0;
-    et_regions(m, l, e, off, len);
+    if (!et_regions(m, l, e, off, len)) die("expert_tier: especialista sem pesos quantizados na arena");
     p->pend = 3;
     for (int r = 0; r < 3; r++) {
         size_t a, b; et_span(off[r], len[r], &a, &b);
@@ -453,10 +453,9 @@ static void et_group_meta(int s, int l, int e, int demand, int cold, const uint3
    tomar). Devolve 0 se uma vaga faltou no meio (mesmo efeito do loop avulso: o resto do lote e abandonado e o
    chamador cai no caminho mapeado) - os membros ja enfileirados ate ali continuam normalmente, so nao sao usados
    por esta chamada. */
-static int et_fill_grouped(Model *m, int l, const int *uniq, const int *need, int nneed, int *slot) {
+static int et_fill_grouped64(Model *m, int l, const int *uniq, const int *need, int n, int *slot) {
     typedef struct { int u, cold; size_t pos, len; const uint32_t *rel; } Cand;
     Cand c[64];
-    const int n = nneed > 64 ? 64 : nneed;
     for (int i = 0; i < n; i++) {
         const int u = need[i]; int cold; size_t pos, len; const uint32_t *rel;
         et_bx_pick(l * et.E + uniq[u], &cold, &pos, &len, &rel);
@@ -492,6 +491,14 @@ static int et_fill_grouped(Model *m, int l, const int *uniq, const int *need, in
         i = j;
     }
     return ok;
+}
+/* pedidos em lotes de 64 (o prefill pede bem mais que K por camada): todo pedido recebe vaga ou a chamada devolve 0;
+   nenhum fica com slot -1 e calculado com os pesos de outra vaga */
+static int et_fill_grouped(Model *m, int l, const int *uniq, const int *need, int nneed, int *slot) {
+    (void)m;
+    for (int o = 0; o < nneed; o += 64)
+        if (!et_fill_grouped64(m, l, uniq, need + o, nneed - o > 64 ? 64 : nneed - o, slot)) return 0;
+    return 1;
 }
 
 /* os dados da matriz r (0 gate, 1 up, 2 down) do especialista que esta na vaga s */
