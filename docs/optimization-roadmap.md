@@ -703,8 +703,8 @@ unchanged lines, identifiers). Off by default.
   - Draft search cost: the backward scan over 100,000 tokens takes at most 38 microseconds (measured in isolation) against
     80 to 250 ms per token, so a hash index was not added; it would only matter at contexts far beyond the model's.
   - Decision: stays off (`KATANA_LOOKUP=1` to enable). It would pay only with a verification pass that costs close to one token
-    (dense model, or an expert-grouped block kernel) or on a path that is not bandwidth-bound; `KATANA_DRAFT` is already the
-    name of the specialization setting, so the switch keeps its name. The gate is still the engine's own timing, so turning it
+    (dense model, or an expert-grouped block kernel) or on a path that is not bandwidth-bound; `KATANA_SPEC` is the
+    specialization setting and `KATANA_DRAFT` the dense graph's repetition draft, so this switch keeps its own name. The gate is still the engine's own timing, so turning it
     on for experiments cannot make generation much slower, only the first 4 tokens and the probes.
 - **Optimization pass, 2026-11-24 (branch `feat-spec-optimize`).** Goal: make the draft pay on the CPU. What was changed and
   what each change was worth (same model, `KATANA_CPU=1 KATANA_THINK=0`, temperature 0; the machine was shared: 16 threads,

@@ -630,7 +630,8 @@ Checked on a tiny model: a folder with one matching and one foreign `.kspec` giv
 (`tools/traintest/run.sh`). Not checked: two specializations of the same base applied together (they were trained
 separately, each from the base, so their sum is not something either training saw), and the desktop start with a
 real `.kspec` in the folder. Found on the way: `KATANA_SPEC=<file>` also switched off the speculative decoding of
-`katana chat`, which reads the same variable as a 0/1 switch; now only the value `0` does.
+`katana chat`, which read the same variable as a 0/1 switch. Since 2026-12-04 the draft has its own key,
+`KATANA_DRAFT=0`, and `KATANA_SPEC` only selects specializations (`KATANA_SPEC=0` means none).
 
 ## Tools known by training instead of by the prompt (2026-11-21)
 

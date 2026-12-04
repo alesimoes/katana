@@ -161,7 +161,7 @@ static int lk_state(Model *m, int dir) {
             if (!fail) lk.sst[li] = vk_wk(vkq.st[li].size, &fail);
         }
         if (fail) {
-            fprintf(stderr, "[KATANA_LOOKUP: sem VRAM para a copia do estado recorrente; rascunho desligado]\n");
+            fprintf(stderr, "[sem VRAM para a copia do estado recorrente: rascunho (KATANA_LOOKUP) e meio-K (KATANA_MOE_HALFK_FALLBACK) desligados]\n");
             lk.vkfail = 1;
             return 0;
         }
