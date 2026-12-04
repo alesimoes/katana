@@ -275,7 +275,7 @@ norm is scale invariant), picks the N most likely experts that are NOT in the VR
 down blocks of each one line by line (one load per 64 bytes plus software prefetch). This takes the page faults of
 the mapped file and brings the lines to L2/L3 before the cold-expert products run. Volume per layer is capped at half
 the L3 (sysconf, then sysfs, default 8 MB) and the thread stops within a page when the real layer arrives. It only
-reads, so no numeric output changes. Controls: `KATANA_MOE_PREDICT=0` turns it off, `KATANA_MOE_PREDICT_N` (default 12),
+reads, so no numeric output changes. Off by default since 2026-12-04 (A/B at the end of this file). Controls: `KATANA_MOE_PREDICT=1` turns it on, `KATANA_MOE_PREDICT_N` (default 12),
 `KATANA_MOE_PREDICT_MB`, and `KATANA_MOE_PREDICT_STATS=1` (or `KATANA_DEBUG`) prints at exit the jobs, cancelled jobs, MB read and
 how many of the real cold experts were predicted (fully read / at least started). Nothing was measured: the recall of
 this proxy input (FFN input of layer l instead of the residual after the MoE of layer l and the attention of layer
@@ -1273,3 +1273,53 @@ is a difference in summation order.
 
 Still open: 512-token passes (`KATANA_VK_PASS=512`) were not retried. They need VRAM that now goes to temporary slots.
 Reads could use more than one thread.
+
+## Generation audit follow-up (2026-12-04)
+
+Five items from the generation audit (Qwen3.6-35B-A3B UD-Q4_K_M, RTX 3050 4 GB Vulkan, 61 GB RAM, i7-11800H,
+`KATANA_CTX=131072`, so full attention runs on the CPU). Every run was `katana run`, greedy, `KATANA_PFX=0`, inside the
+shared GPU lock, with runs alternated. Prompts were the first 5 KB (1701 tokens) and 25 KB (8853 tokens) of
+`src/agent/context.c` plus a summary request. A is main `fa44b36`. Other jobs shared the machine, so the numbers are noisy.
+
+| Item | Variant | Prompt | Prompt tok/s, run 1 / 2 | Gen tok/s, run 1 / 2 | Result |
+|---|---|---|---|---|---|
+| 1 attention core | A | 1701 | 103.5 / 95.5 | 23.3 / 22.0 | out |
+| 1 attention core | job order by chunk | 1701 | 97.8 / 94.0 | 20.4 / 22.8 | |
+| 1 attention core | A | 8853 | 81.0 / 79.4 | 18.7 / 18.4 | |
+| 1 attention core | job order by chunk | 8853 | 79.5 / 81.0 | 19.2 / 17.5 | |
+| 2 cold experts | three dispatches (`KATANA_MOE_FUSE=0`) | 1701 | 93.3 / 95.6 | 20.1 / 20.7 | in |
+| 2 cold experts | one dispatch + one write | 1701 | 93.4 / 92.3 | 21.8 / 21.2 | |
+| 2 cold experts | three dispatches | 8853 | 75.7 / 74.4 | 17.5 / 17.4 | |
+| 2 cold experts | one dispatch + one write | 8853 | 78.7 / 77.8 | 18.7 / 19.1 | |
+| 3 L3 prefetch (200 tokens) | N = 12 (old default) | 1701 | 110.8 / 97.3 | 25.0 / 22.1 | off by default |
+| 3 L3 prefetch | N = 3 | 1701 | 107.5 / 95.2 | 23.7 / 22.5 | |
+| 3 L3 prefetch | N = 4 | 1701 | 102.0 / 95.1 | 23.1 / 22.9 | |
+| 3 L3 prefetch | off | 1701 | 99.1 / 93.5 | 23.4 / 23.1 | |
+| 4 pool spin (200 tokens) | 20000 (current) | 1701 | 95.1 / 95.0 | 22.7 / 22.3 | out |
+| 4 pool spin | 2000 | 1701 | 94.8 / 94.2 | 21.4 / 21.1 | |
+| 4 pool spin | 200 | 1701 | 93.3 / 94.1 | 21.1 / 21.0 | |
+| 5 frozen placement | A, `KATANA_NOHEAT=1` | 8853 | 78.2 / 77.5 | 17.8 / 17.9 | in |
+| 5 frozen placement | all kept items, `KATANA_NOHEAT=1` | 8853 | 80.3 / 79.6 | 18.6 / 18.7 | |
+
+**Output.** With `KATANA_NOHEAT=1` on both sides, 24 greedy tokens are byte-identical to main on both prompts. Without
+it, the `.ktn.heat` file rewritten by each run changes the next run's residents, so the text can move after 24 tokens
+whatever binary runs.
+
+1. **Attention core.** `katana attbench` (no model) shows the cause is not split, chunk size, fp16 conversion or the join.
+   Per row and head, one thread spends about 135 cycles converting K, 137 on the 8 dot products, 136 converting V and
+   107 on the sums. The products already run at the limit of the single 512-bit FMA port. The conversions wait on
+   memory, at the per-core miss limit of about 11 GB/s. Smaller chunks (256, 128) and 8 or 16 threads did not help.
+   Software prefetch of the next block did not help either. One thing did: ordering the jobs chunk-first, so the
+   two kv heads of a chunk are read together as whole cache lines. That gave 3.73 -> 3.13 ms at 4096 positions and
+   7.2 -> 6.4 ms at 8192 for 10 layers, bit-identical. In the model the gain is under 1 ms out of ~53 ms per token,
+   inside the noise, so it was not committed.
+2. **Cold experts.** gate/up, activation and down now run in one pool dispatch. Row cuts are unchanged, so the math
+   is unchanged. Cold outputs go to consecutive `bt` rows and are uploaded in one write. The sum still follows
+   order j through the row table.
+3. **L3 prefetch.** No variant beat off, so it is now off by default (`KATANA_MOE_PREDICT=1` turns it on).
+4. **Hot loop.** Less spinning made generation slower, so it stays at 20000. The sampler buffers for DRY and
+   typical-p cannot be measured with greedy runs, so they were left out.
+5. **Placement.** The threshold now comes from bandwidth x per-pair cost, frozen at the first measurement and
+   rounded to a power of 2. It shows as `limiar congelado` in `KATANA_QN_PROF`. With `KATANA_NOHEAT=1`, two runs of
+   the 8853-token prompt gave identical per-batch counters (for example "temporarios 68683 (2160 subidas), CPU 13237"
+   both times). Main moved (68983/2206/12937 vs 69078/2225/12842). The heat file stays as it is (owner decision).
