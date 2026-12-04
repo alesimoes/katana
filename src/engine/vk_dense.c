@@ -320,6 +320,7 @@ static struct {
     KvkBuf tg, td; int T, cmin, *ccnt, *tmpe; size_t tgb, tdb; uint8_t *stage; FILE **pf;
     KvkBuf th; uint8_t *thp;        /* T regioes (tgb + tdb) na memoria da CPU visivel pela GPU: a thread de leitura grava do arquivo */
     double bw, cpair;               /* banda da subida medida na carga (bytes/s) e custo medido de um par na CPU (s) */
+    double rfix;                    /* bw * cpair congelado na primeira medida, em potencia de 2 (bytes); 0 = ainda nao */
     int cdone, off_c;               /* frios da CPU ja somados em xc; deslocamento da tabela deles */
     double t_rd, t_route, t_cpu, t_tmp, t_frd; long n_hot, n_cold, n_tmp, n_tmpe;
 } vkbm;

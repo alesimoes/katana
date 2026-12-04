@@ -1300,9 +1300,10 @@ static float *vk_qn_forward_n(Model *m, int B, int pos0, int want_logits) {
         vkq.t_rd = vkq.t_route = vkq.t_cpu = 0; vkq.n_hot = vkq.n_cold = 0;
         if (vkbm.on) {
             fprintf(stderr, "[lote qwen35moe MoE] leitura/espera %.3f, roteamento %.3f, frios na CPU %.3f, espera da leitura das temporarias %.3f; "
-                    "pares: residentes %ld, temporarios %ld (%ld subidas), CPU %ld; vagas %d + %d temporarias; par na CPU %.1f us, subida %.2f GB/s\n",
+                    "pares: residentes %ld, temporarios %ld (%ld subidas), CPU %ld; vagas %d + %d temporarias; par na CPU %.1f us, subida %.2f GB/s, "
+                    "limiar congelado %.0f KB\n",
                     vkbm.t_rd, vkbm.t_route, vkbm.t_cpu, vkbm.t_tmp, vkbm.n_hot - vkbm.n_tmp, vkbm.n_tmp, vkbm.n_tmpe, vkbm.n_cold,
-                    gx.S, vkbm.T, 1e6 * vkbm.cpair, vkbm.bw / 1e9);
+                    gx.S, vkbm.T, 1e6 * vkbm.cpair, vkbm.bw / 1e9, vkbm.rfix / 1024);
             vkbm.t_rd = vkbm.t_route = vkbm.t_cpu = vkbm.t_tmp = 0; vkbm.n_hot = vkbm.n_cold = vkbm.n_tmp = vkbm.n_tmpe = 0;
         }
     }

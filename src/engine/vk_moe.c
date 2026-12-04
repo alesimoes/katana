@@ -465,12 +465,17 @@ static void vk_moe_cold_cpu(Model *m, const Layer *L, int l, int B, int *pnc, in
 }
 
 /* menor numero de pares no lote que paga a subida de uma vaga temporaria: tempo de subida (bytes / banda medida na
-   carga) sobre o custo medido de um par na CPU. KATANA_VK_COLDMIN fixa o valor; antes da primeira medida, 2 */
+   carga) sobre o custo medido de um par na CPU. KATANA_VK_COLDMIN fixa o valor; antes da primeira medida, 2.
+   O produto banda x custo e congelado na primeira medida e arredondado para potencia de 2: a escolha de quem sobe
+   deixa de seguir a media movel do tempo, e o mesmo prompt da a mesma colocacao (e a mesma saida) de uma execucao
+   para outra (o degrau so muda se a primeira medida cair perto da fronteira entre duas potencias). */
 static int vk_tmp_cmin(int l) {
     if (getenv("KATANA_VK_COLDMIN")) return vkbm.cmin;
-    if (vkbm.bw <= 0 || vkbm.cpair <= 0) return 2;
-    const double up = (double)(gx.bg[l] + gx.bd[l]) / vkbm.bw;
-    const int c = (int)ceil(up / vkbm.cpair);
+    if (vkbm.rfix <= 0) {
+        if (vkbm.bw <= 0 || vkbm.cpair <= 0) return 2;
+        vkbm.rfix = exp2(round(log2(vkbm.bw * vkbm.cpair)));
+    }
+    const int c = (int)ceil((double)(gx.bg[l] + gx.bd[l]) / vkbm.rfix);
     return c < 1 ? 1 : c;
 }
 
