@@ -107,7 +107,7 @@ static int up_gate(const UioeCtx *cx, const UioeRequest *r, char *why, size_t ca
     if (webreq) for (int i = 0; i < rc->nitems && !sup; i++) if (g->n[rc->items[i]].kind == UN_FACT && !g->n[rc->items[i]].dropped) sup = 1;      /* U9: uma pagina ou resultado lido, rotulado (guess) e com URL e data no bloco */
     if (!sup) NO("door 4: no verified support (a reread path of two steps, or a reread tier-1/2 item with confidence >= 75)");
     int named = 0, other = 0; for (int i = 0; i < a->nent; i++) { const int e = a->ent[i].kind; if (e == UK_PATH && a->ent[i].resolved[0]) named++; else if (e == UK_SYMBOL || e == UK_KEY || e == UK_ENV || e == UK_LITERAL || e == UK_ERRTEXT) other++; }
-    if (named && !other && (k->kind == UI_LOCATE || k->kind == UI_HOWTO || k->kind == UI_OVERVIEW || k->kind == UI_CONFIG)) NO("door 5: the request already names the exact file; there is nothing to look for");
+    if (named && !other && (k->kind == UI_LOCATE || k->kind == UI_HOWTO || k->kind == UI_OVERVIEW || k->kind == UI_CONFIG || k->kind == UI_DOCS)) NO("door 5: the request already names the exact file; there is nothing to look for");
     if (a->inherits) {      /* P2 RECALL (3.7.1): a investigacao herdada so recebe bloco se ha algo NOVO no caminho; o que ja foi mostrado nao se manda de novo */
         int fresh = 0;
         if (rc->npath >= 2) { for (int i = 0; i < rc->npath; i++) { const UioeNode *n = &g->n[rc->path[i]]; if (!n->shown && !n->read) fresh++; } }

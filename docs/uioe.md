@@ -998,6 +998,32 @@ a question for sales-db; call `mcp__sales-db__run_named`" in `Next:`.
 | External connectors (database, legal, financial) | only what the card's `auto` allows, read-only tools of a trusted server | yes, unchanged |
 | Anything that changes state | never | the tool's own rules (`KATANA_CONFIRM`) |
 
+#### 3.8.7 Document search: `docs.search` (plan N4)
+
+A question over a folder of documents should get the passage that answers it and its source in the context block. Code search is not
+touched. What goes in, and why:
+
+| Piece | What | Why |
+|---|---|---|
+| Files | `.md .markdown .txt .rst .adoc .html .htm .xhtml` anywhere under the root (root, `docs/` and READMEs first), at most 400 files / 24 MB; secret-looking files are never read | the formats katana can read without a third-party library. PDF and office files are **not** read: the engine has no text extractor for them (a `.docx` would need zip+deflate, and a cited line could not be found literally in the file) |
+| Text | markdown and text as they are; HTML without tags, `script`/`style` and the common entities, **newlines kept** | the line of the clean text is the line of the file, so a citation needs no offset table |
+| Passages | paragraphs inside a section, at most 6 lines; each keeps its heading path (`Billing policy > Refunds`, markdown `#`, setext/rst underlines, AsciiDoc `=`, HTML `<title>`/`<hN>`) and the file name | a passage with its context: the heading and the file name join the word score and the vector title |
+| Words | BM25 over passages (text + headings with weight 2 + file name); a term matches a word by a common prefix only when both are 5+ letters; English/Portuguese function words are dropped | the lexical index of the coder is built for code (identifiers, keys); prose needs term frequency per passage. Same tokenizer rules as the old line scan |
+| Vectors | the optional embedder (`embeddinggemma-2`, CPU, `app/embsvc.c`): cosine of the question with each passage (first 1000 bytes, title = file and heading path); words-first order; inside the connector deadline; what is not embedded in time is embedded by a background thread (at most 64 passages per question, `KATANA_DOCS_WARM=0` turns it off) into the disk cache, so the next question has it for free | paraphrase and other languages ("lodging" for "hotel", a Portuguese question over English text). The cosine of this model has a high floor (unrelated text is near 0.6), so the cut is relative: median of the passages + 0.04 |
+| Fusion | weighted reciprocal-rank fusion (k = 60): the word list weighs 0.5 to 1 by the share of the question's terms the passage covers, the vector list 1; a small bonus for term coverage and for both lists agreeing | RRF needs no score calibration between BM25 and cosine; the weight stops one loose word from tying with the best vector |
+| Re-ranking | only the cheap one above; no cross-encoder | the engine has no small re-ranking model, and the large model is not used before the answer |
+| Citation | the quoted line is the passage line with most terms; `vkey` is a **literal** piece of that line of the file (in HTML, the longest text run between tags), so `verify.c` rereads the file and checks the text is there, at that line (a moved line is corrected; a missing one is dropped) | checked citations: the block never shows a passage that is not in the file |
+
+Routing: a new task kind `docs` (rule R92) when the root is a folder of documents and not a code project (`ui_is_project` false and
+document files within three levels), or when the request names documents outside a code project. The route is one step, `docs.search`;
+the confidence gets +20 when the first passage was reread in its file with tier 2 and confidence 75 or more (it is first by words with two
+terms or more, first by both lists, or first by vectors clearly above the median). The block line reads
+`1. [78] guides/backup.txt:4 passage under "Backup guide" (lines 3-4): <the passage>`; the `Not found / limits` clause says which formats
+were read. No new tool for the model (D1): inside the loop the model keeps `Grep` and `Read`; a facade for documents only pays off after a
+model is trained on the block. `docs.search` also serves the old callers (how-to, config, flow corroboration, web), now by passage.
+Test: `tools/tooltest/docs.sh` (words only, and words with vectors when the embedding model is present). Switches: `KATANA_EMBED=0`,
+`KATANA_DOCS_COS` (floor of the cosine cut), `KATANA_DOCS_EMBED_MS`, `KATANA_DOCS_PASSAGE_MS`, `KATANA_DOCS_WARM`, `KATANA_DOCS_DEBUG`.
+
 ### 3.9 CONTEXT BUILDER
 
 A component of its own (`src/uioe/ctxb.c`), between UIOE and the model. UIOE hands it the evidence graph, the route
@@ -1731,6 +1757,18 @@ finding a cited folder walks the disk). What exists beyond the text above, or di
 |---|---|---|---|---|
 | **U6. General Interpret and Classify** | dates and periods, amounts, proper names, constraints, ambiguity; all domains of 3.4 with their cue tables; complexity; the retrieve rules C1 to C7; risk bits; follow-ups that inherit an open investigation | `interpret.c`, `classify.c`, new `dates.c` | `katana uioe plan` on 20 non-code requests written by the owner shows the periods normalized and the domains named; requests for uninstalled domains produce the "no connector installed" limits line | 3 |
 | **U7. Context Builder, complete** | deduplication against the request text and the request state; budgets per source; the `Findings` skeleton; target profiles (Qwen now; the Gemma 4 profile as a table entry, untested by the owner's rule); the 25%-of-free-context rule; the desktop marker with the block's size | `ctxb.c`, new `target.c`, `desktop-qt/` (display only) | a request that already names a file gets a block that does not explain the file back; a second request in the same session does not quote ranges already shown | 2 to 3 |
+
+### 6.2d N4 status (2026-12-04): document search (compiled, tested without a model, not measured)
+
+`src/uioe/conn_docs.c` (new `docs.search`: passages, BM25, vectors, weighted RRF, literal citations, background warm-up), `classify.c`
+(kind `docs`, rule R92), `route.c`, `pipes.c` (`pipe_docs`), `orch.c` (+20 for a reread first passage), `ctxb.c` (passage line with the
+section and the passage range; the limits clause; `Next` of the limits form), `verify.c` (a passage keeps the connector's clean text, the
+literal `vkey` is what is checked), `registry.c` (`docs.search` no longer needs the code index). `tools/tooltest/docs.sh`: 16 checks with
+words only, 24 with vectors (paraphrase with no shared word, synonyms, a Portuguese question over English text, HTML, rst, nested
+markdown sections, secret file never read, a code project not routed to `docs`). Nothing measured with a model: no model was trained on the
+block, so what a model does with the passage is not known. Open: PDF and office text, a document facade inside the loop, a persistent
+passage index (today each question rereads the files: about 40 ms for the 62 files of `docs/`), and vectors for a cold folder (the first
+questions run on words while the cache fills).
 
 ### 6.2c U9 status (2026-11-26): the web connectors (compiled, not measured, no model run)
 

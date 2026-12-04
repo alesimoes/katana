@@ -11,7 +11,7 @@
  *   - o teto de tokens do bloco e o do tipo (3.7.2) limitado por KATANA_UIOE_TOKENS (padrao 1500, maximo 3000). */
 static int ui_ceiling(UioeKind k, int change) {
     int c = k == UI_LOCATE ? 500 : k == UI_USAGE ? 600 : k == UI_IMPACT ? 1200 : k == UI_FLOW ? 1500 : k == UI_CONFIG ? 600 : k == UI_ERROR ? 1500 :
-            k == UI_HOWTO ? 700 : k == UI_HISTORY ? 400 : k == UI_WEB ? 300 : k == UI_OVERVIEW ? 400 : k == UI_FINDINGS ? 1000 : 0;
+            k == UI_HOWTO ? 700 : k == UI_HISTORY ? 400 : k == UI_WEB ? 300 : k == UI_OVERVIEW ? 400 : k == UI_FINDINGS ? 1000 : k == UI_DOCS ? 700 : 0;
     if (change && c) c = 1500;
     return c;
 }
@@ -102,6 +102,9 @@ static void uioe_route(UioeCtx *cx, const UioeAsk *a, const UioeClass *k, UioeRo
         ui_step(cx, rt, "docsearch", UQ_DOC, "docs.search", ts, 0);
         ui_step(cx, rt, "recipes", UQ_RECIPE, "howto.recipes", ts, 0);
         ui_step(cx, rt, "skill", UQ_RECIPE, "skill.match", ts, 0);
+        break;
+    case UI_DOCS:
+        ui_step(cx, rt, "docs", UQ_DOC, "docs.search", "passages by words and vectors, fused by reciprocal rank", 0);
         break;
     case UI_HISTORY:
         ui_step(cx, rt, "facts", UQ_FACT, "session.facts", ts, 0);

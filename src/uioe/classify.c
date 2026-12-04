@@ -89,6 +89,22 @@ static void ui_fresh_cascade(const UioeAsk *a, UioeFresh *out) {
       ui_fresh_set(out, v[0]->cls, best + 10 * (n - 1), tag, v[0]->why); }
 }
 static void ui_note(char *dst, size_t cap, const char *fmt, const char *a) { snprintf(dst, cap, fmt, a ? a : ""); }
+static int ud_doc_ext(const char *name);      /* uioe/conn_docs.c */
+/* N4: a pasta e de documentos? nao e projeto (ui_is_project) e tem documentos (.md, .txt, .rst, .adoc, .html) ate 3 niveis; para em 400 entradas */
+static int ui_docs_walk(const char *dir, int depth, int *seen) {
+    DIR *d = opendir(dir); if (!d) return 0;
+    int n = 0; struct dirent *e;
+    while ((e = readdir(d)) && *seen < 400 && !n) {
+        if (e->d_name[0] == '.') continue;
+        (*seen)++;
+        char p[2400]; snprintf(p, sizeof p, "%.1100s/%.255s", dir, e->d_name);
+        struct stat st; if (stat(p, &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) { if (depth < 3 && !sf_skip_dir(e->d_name)) n += ui_docs_walk(p, depth + 1, seen); }
+        else if (S_ISREG(st.st_mode) && ud_doc_ext(e->d_name)) n++;
+    }
+    closedir(d); return n;
+}
+static int ui_docs_folder(const char *dir) { if (!dir || !dir[0] || ui_is_project(dir)) return 0; int seen = 0; return ui_docs_walk(dir, 0, &seen) > 0; }
 
 static void uioe_classify(UioeCtx *cx, const UioeAsk *a, UioeClass *k) {
     (void)cx; memset(k, 0, sizeof *k);
@@ -123,6 +139,11 @@ static void uioe_classify(UioeCtx *cx, const UioeAsk *a, UioeClass *k) {
     if (kind < 0 && !firstp) { const int pf = uw_any(W, g_ui_k_flow, &which); if (pf >= 0) { kind = UI_FLOW; sure = 1; rule = 70; ui_note(k->why_kind, sizeof k->why_kind, "cue \"%s\"", which); } }
     if (kind < 0 && !firstp && (a->rel & (UREL_SEND | UREL_RECV)) && nterm >= 1) { kind = UI_FLOW; sure = 0; rule = 70; snprintf(k->why_kind, sizeof k->why_kind, "send/receive relation bit with informative terms"); }
     if (kind < 0 && uw_any(W, g_ui_k_usage, &which) >= 0) { kind = UI_USAGE; sure = 1; rule = 80; ui_note(k->why_kind, sizeof k->why_kind, "cue \"%s\"", which); }
+    /* N4: pergunta numa pasta de documentos (sem projeto de codigo) ou que pede o que os documentos dizem: busca nos documentos */
+    if (kind < 0 && ncode == 0 && nterm >= 1) {
+        const int docsdir = ui_docs_folder(a->root), cue = uw_any(W, g_ui_d_files, &which) >= 0 && !ui_is_project(a->root);
+        if (docsdir || cue) { kind = UI_DOCS; sure = docsdir; rule = 92; if (docsdir) snprintf(k->why_kind, sizeof k->why_kind, "a question in a folder of documents (no code project)"); else ui_note(k->why_kind, sizeof k->why_kind, "document cue \"%s\" outside a code project", which); }
+    }
     if (kind < 0 && uw_any(W, g_ui_k_howto, &which) >= 0 && ncode == 0) { kind = UI_HOWTO; sure = 1; rule = 90; ui_note(k->why_kind, sizeof k->why_kind, "cue \"%s\", no code entity", which); }
     if (kind < 0 && ncode == 0 && uw_any(W, g_ui_k_overview, &which) >= 0) { kind = UI_OVERVIEW; sure = 1; rule = 95; ui_note(k->why_kind, sizeof k->why_kind, "cue \"%s\", no entity", which); }
     if (kind < 0 && (nent >= 1 || nterm >= 2)) { kind = UI_LOCATE; sure = 0; rule = 99;
@@ -142,6 +163,7 @@ static void uioe_classify(UioeCtx *cx, const UioeAsk *a, UioeClass *k) {
     if (kind == UI_NONE) { dm[nd++] = shell ? UD_SYSTEM : UD_CHAT; drule = shell ? 8 : 9; snprintf(k->why_domain, sizeof k->why_domain, shell ? "a command to run" : "nothing to retrieve"); }
     else if (kind == UI_WEB) { dm[nd++] = UD_RESEARCH; drule = 6; snprintf(k->why_domain, sizeof k->why_domain, "web cue or URL"); }
     else if (kind == UI_HISTORY) { dm[nd++] = UD_MEMORY; drule = 7; snprintf(k->why_domain, sizeof k->why_domain, "past-tense cue about earlier work"); }
+    else if (kind == UI_DOCS) { dm[nd++] = UD_FILES; drule = 3; snprintf(k->why_domain, sizeof k->why_domain, "documents answer it"); }
     else {
         if (ncode - (pc == 2 ? 1 : 0) > 0 && (ncode > 0) && !(pc == 2 && ncode == 1)) { dm[nd++] = UD_CODE; drule = 1; snprintf(k->why_domain, sizeof k->why_domain, "a symbol, key, literal or code path was recognized"); }
         else if (proj) { dm[nd++] = UD_CODE; drule = 1; snprintf(k->why_domain, sizeof k->why_domain, "the cited folder is a project"); }

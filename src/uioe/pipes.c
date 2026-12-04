@@ -571,6 +571,15 @@ static void pipe_howto(UioeOrch *o) {
     if (!r2.nnode) rc_limit(o->rc, "the project's documents (README, docs/, KATANA.md) have no line that matches: \"%.100s\"", dq);
     ur_free(&r2);
 }
+/* N4: pergunta sobre documentos. A consulta por palavras e a pergunta inteira (o conector tira as palavras vazias: os termos normalizados e as
+   expansoes da base de conhecimento sao de codigo e atrapalham em texto corrido); os vetores usam a pergunta como foi escrita. */
+static void pipe_docs(UioeOrch *o) {
+    o->st = "P3"; UioeResult r; int map[256]; UioeCall q = {0};
+    snprintf(q.arg, sizeof q.arg, "%.419s", o->a->text); snprintf(q.arg2, sizeof q.arg2, "%.219s", o->a->text); q.limit = 5; q.tier = 2;
+    po_run(o, "docs", "docs.search", &q, &r, map, 0);
+    if (!r.nnode) rc_limit(o->rc, "no passage of the documents in this folder matches the question");
+    ur_free(&r);
+}
 static void pipe_overview(UioeOrch *o) {
     o->st = "P3"; UioeResult r; int map[256]; UioeCall q = {0}; snprintf(q.arg, sizeof q.arg, "*"); q.limit = 20; q.tier = 3;
     po_run(o, "tree", "file.glob", &q, &r, map, 0); ur_free(&r);
@@ -663,6 +672,7 @@ static void po_pipeline(UioeOrch *o) {
     case UI_ERROR: pipe_error(o); break;
     case UI_HOWTO: pipe_howto(o); break;
     case UI_OVERVIEW: pipe_overview(o); break;
+    case UI_DOCS: pipe_docs(o); break;
     case UI_HISTORY: pipe_memory(o); break;
     case UI_WEB: pipe_web(o); break;
     default: rc_limit(o->rc, "this kind of request (%s) needs sources that are not built (external connectors: U10 to U12)", g_uioe_kindname[o->k->kind]); break;

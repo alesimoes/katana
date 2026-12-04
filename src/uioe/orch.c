@@ -45,7 +45,7 @@ static void orch_relevance(UioeOrch *o) {
         UioeNode *n = &o->g->n[i]; char hay[700]; snprintf(hay, sizeof hay, "%s %s %s %s", n->name, n->sig, n->text, po_base(n->path));
         int rel = n->relevance + 10 * ug_terms_in(o->a, hay); if (n->anchor) rel += 10;
         if (po_is_test(o, n->path)) rel -= 15;
-        if (po_is_doc(n->path) && !(o->qflags & 1) && o->k->kind != UI_HOWTO && o->k->kind != UI_CONFIG) rel -= 8;
+        if (po_is_doc(n->path) && !(o->qflags & 1) && o->k->kind != UI_HOWTO && o->k->kind != UI_CONFIG && o->k->kind != UI_DOCS) rel -= 8;
         n->relevance = rel < 0 ? 0 : rel > 100 ? 100 : rel;
     }
 }
@@ -119,12 +119,14 @@ static void orch_gate(UioeOrch *o) {
     for (int i = 0; i < g->ne; i++) { const UioeEdge *e = &g->e[i]; if (k->kind != UI_FLOW && e->kind == UE_CALLS && e->ver == UV_OK && e->conf >= 75) strong = 1; if (e->kind == UE_MENTIONS) agree = 1; }
     for (int i = 0; i < g->nn; i++) if (g->n[i].kind == UN_DOCLINE && !g->n[i].dropped && g->n[i].relevance >= 20 && rc->npath >= 2) agree = 1;
     int docfinding = 0;       /* como instalar, visao geral: a resposta esta em documentos; uma linha de documento relida, com dois termos ou mais, e o achado (nao ha estrutura de codigo a seguir) */
-    if ((k->kind == UI_HOWTO || k->kind == UI_OVERVIEW) && o->cx->verify) for (int i = 0; i < g->nn; i++) { const UioeNode *n = &g->n[i]; if (n->kind == UN_DOCLINE && !n->dropped && (n->ver == UV_OK || n->ver == UV_MOVED) && n->conf >= 55 && n->tier <= 3) docfinding = 1; }
+    if ((k->kind == UI_HOWTO || k->kind == UI_OVERVIEW || k->kind == UI_DOCS) && o->cx->verify) for (int i = 0; i < g->nn; i++) { const UioeNode *n = &g->n[i]; if (n->kind == UN_DOCLINE && !n->dropped && (n->ver == UV_OK || n->ver == UV_MOVED) && n->conf >= 55 && n->tier <= 3) docfinding = 1; }
     const int memfinding = k->kind == UI_HISTORY && nfact > 0;      /* U8: o achado de um pedido de historico e uma nota salva, datada e de baixa confianca */
     const int webfinding = k->kind == UI_WEB && nfact > 0;      /* U9: uma pagina ou um resultado da web: datado, de baixa confianca, nunca verificado contra o codigo */
     if (webfinding) { conf += 10; GS("+10 a web page or result was retrieved (outside content, dated, not verified)"); }
     if (memfinding) { conf += 10; GS("+10 a saved note matched the request (the owner's memory: dated, low confidence, not verified against the code)"); }
     if (!o->cx->verify) strong = 0;
+    if (k->kind == UI_DOCS && docfinding) { int pass = 0; for (int i = 0; i < g->nn; i++) { const UioeNode *n = &g->n[i]; if (n->kind == UN_DOCLINE && !n->dropped && !strcmp(n->cls, "passage") && (n->ver == UV_OK || n->ver == UV_MOVED) && n->tier <= 2 && n->conf >= 75) pass = 1; }
+        if (pass) { conf += 20; GS("+20 the first document passage (words and, when on, vectors) was reread in its file: the cited text is there, at that line"); } }
     if (strong && o->structural) { conf += 20; GS("+20 a verified structural finding with confidence >= 75 (reread in the files)"); }
     else if (docfinding) GS("+0 a document line matching two or more terms was reread in the file: the finding of a how-to request is a document, not a code structure");
     if (agree) { conf += 10; GS("+10 independent sources agree (a document names the files of the chain, or two connectors returned the same item)"); }

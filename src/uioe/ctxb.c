@@ -87,6 +87,9 @@ static void cxb_node_text(char *out, size_t cap, const UioeNode *n, int role, in
         if (!strcmp(n->cls, "caller")) { const int d = cxb_depth(n); if (d > 1) { size_t l = strlen(t); snprintf(t + l, sizeof t - l, " (depth %d)", d); } }
     } else if (n->kind == UN_SYMBOL) {
         snprintf(t, sizeof t, "defines %s %s%s%s", n->cls[0] ? n->cls : "symbol", nm, sg[0] && !q[0] ? " " : "", q[0] ? "" : sg);
+    } else if (n->kind == UN_DOCLINE && !strcmp(n->cls, "passage")) {      /* N4: o trecho com a secao e a faixa do pedaco (os vizinhos que o Read mostra) */
+        if (nm[0]) snprintf(t, sizeof t, "passage under \"%s\" (%s)", nm, sg[0] ? sg : "one line"); else snprintf(t, sizeof t, "passage (%s)", sg[0] ? sg : "one line");
+        if (quote && n->text[0] && !n->secret) cxb_esc(q, sizeof q, n->text, 2 * cols < 200 ? 2 * cols : 200);      /* o trecho inteiro do pedaco, nao so a linha */
     } else if (n->kind == UN_DOCLINE) {
         snprintf(t, sizeof t, "document text");
         if (!q[0] && n->text[0]) cxb_esc(q, sizeof q, n->text, cols);
@@ -223,6 +226,7 @@ static void cxb_limits(const UioeCtx *cx, const UioeRequest *r, const UioeTarget
     char sc[260]; cxb_esc(sc, sizeof sc, rc->scope, 200);
     if (k->kind == UI_WEB) CL("web content comes from outside the machine and is shown as read at the time given; it is not checked against the code or the files and may be wrong or out of date");
     else if (k->kind == UI_HISTORY) CL("only the owner's saved memory was searched, not the code or the files; a note is the owner's own dated recollection");
+    else if (k->kind == UI_DOCS) CL("only the documents of this folder were searched (markdown, text, reStructuredText, AsciiDoc and HTML; PDF and office files are not read); each passage was found again, literally, at the line given");
     else if (rc->idx_mode == 2) CL("only the indexed set was searched (%s); another project, an ignored folder or a file outside it is not seen", sc);
     else if (rc->idx_mode == 1) CL("the index is partial (%s): what is listed is what exists so far, and a match may be missing", sc);
     else CL("no index covers this folder (%s): files were scanned by text only", sc);
@@ -261,6 +265,11 @@ static void cxb_question(const UioeCtx *cx, const UioeRequest *r, char *out, siz
         int dup = 0; for (int j = 0; j < nt; j++) if (!strcasecmp(seen[j], w)) dup = 1; if (dup) continue;
         snprintf(seen[nt], sizeof seen[0], "%.47s", w); size_t l = strlen(terms); char e[80]; cxb_esc(e, sizeof e, w, 40); snprintf(terms + l, sizeof terms - l, "%s%s", nt ? ", " : "", e); nt++;
     }
+    if (k->kind == UI_DOCS) {      /* N4: em texto corrido, as palavras do pedido como foram escritas (sem as expansoes de codigo da base de conhecimento) */
+        terms[0] = 0; nt = 0;
+        for (int i = 0; i < a->nterms && nt < 5; i++) { char lw[48]; snprintf(lw, sizeof lw, "%s", a->terms[i]); for (char *p = lw; *p; p++) *p = (char)tolower((unsigned char)*p);
+            if (strlen(lw) < 3 || ud_stop(lw)) continue; size_t l = strlen(terms); char e[80]; cxb_esc(e, sizeof e, a->terms[i], 40); snprintf(terms + l, sizeof terms - l, "%s%s", nt ? ", " : "", e); nt++; }
+    }
     char sym[130] = ""; for (int i = 0; i < a->nent; i++) if (a->ent[i].kind == UK_SYMBOL || a->ent[i].kind == UK_ENV || a->ent[i].kind == UK_KEY) { cxb_esc(sym, sizeof sym, a->ent[i].text, 100); break; }
     char what[520];
     switch (k->kind) {
@@ -271,6 +280,7 @@ static void cxb_question(const UioeCtx *cx, const UioeRequest *r, char *out, siz
     case UI_ERROR: snprintf(what, sizeof what, "find where this error comes from%s%s", nt ? " (" : "", nt ? terms : ""); if (nt) { size_t l = strlen(what); snprintf(what + l, sizeof what - l, ")"); } break;
     case UI_HOWTO: snprintf(what, sizeof what, "find what the project documents say about %s", nt ? terms : "this"); break;
     case UI_OVERVIEW: snprintf(what, sizeof what, "describe the structure and purpose of the project"); break;
+    case UI_DOCS: snprintf(what, sizeof what, "find what the documents say about %s", nt ? terms : "this"); break;
     case UI_WEB: snprintf(what, sizeof what, "find out from the web%s%s%s", nt ? " (" : "", nt ? terms : "", nt ? ")" : ""); break;
     case UI_HISTORY: snprintf(what, sizeof what, "recall what the owner saved in memory about %s (earlier agreements, preferences or decisions)", nt ? terms : "this"); break;
     default: snprintf(what, sizeof what, "locate %s", sym[0] ? sym : nt ? terms : "what was asked"); break;
@@ -288,6 +298,7 @@ static void cxb_next(const UioeCtx *cx, const UioeRequest *r, const CbDoc *D, in
     if (limits_form) {
         if (a->place_note || strstr(rc->decision_note, "cited place")) snprintf(act, sizeof act, "Pass path=%s to Find, Symbols and Grep, then answer.", root);
         else if (strstr(rc->decision_note, "does not exist")) snprintf(act, sizeof act, "Tell the user the name does not exist in this project, or ask for the exact name.");
+        else if (r->cls.kind == UI_DOCS) snprintf(act, sizeof act, "Grep the documents%s%s with other words for the question, Read what matches, then answer with the file and line.", foreign ? " under " : "", foreign ? root : "");
         else snprintf(act, sizeof act, "Use Grep and Bash ls%s%s%s; the index does not cover everything yet.", foreign ? " with path=" : "", foreign ? root : "", "");
         snprintf(out, cap, "%s", act); return;
     }

@@ -101,7 +101,8 @@ static int uioe_verify_node(UioeCtx *cx, UioeNode *n) {
     if (found != line) { const int d = found - line; n->line0 += d; n->line1 += d; n->vline = found; n->ver = UV_MOVED; snprintf(n->vnote, sizeof n->vnote, "line corrected: moved %+d line(s) since indexed", d); }
     else { n->vline = found; n->ver = UV_OK; if (chg == 1) snprintf(n->vnote, sizeof n->vnote, "the file changed since it was indexed, the line still says it"); else if (chg < 0) snprintf(n->vnote, sizeof n->vnote, "freshness against the index not known"); }
     if (n->cver <= 0) { n->conf += 4; if (n->conf > 99) n->conf = 99; }
-    if (uv_line(cx, found, t, sizeof t)) { snprintf(n->text, sizeof n->text, "%.190s", t); uioe_mask_line(n->text); if (n->secret) n->text[0] = 0; }
+    if (n->kind == UN_DOCLINE && !strcmp(n->cls, "passage") && n->text[0] && n->vkey[0]) { if (n->secret) n->text[0] = 0; }      /* N4: o vkey (literal) esta na linha; o texto fica o do conector, sem as marcas de HTML */
+    else if (uv_line(cx, found, t, sizeof t)) { snprintf(n->text, sizeof n->text, "%.190s", t); uioe_mask_line(n->text); if (n->secret) n->text[0] = 0; }
     return n->ver;
 }
 /* verifica os nos ids[0..n) na ordem de prioridade dada, dentro do orcamento; agrupa por arquivo para nao reler. Devolve quantos foram relidos. */
