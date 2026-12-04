@@ -56,8 +56,49 @@ static int vk_moe_init(Model *m) {
     if (getenv("KATANA_EXPERT_MB")) { const size_t lim = (size_t)atoll(getenv("KATANA_EXPERT_MB")) << 20; if (lim < avail) avail = lim; }
     size_t S = avail / per;
     if (S > (size_t)E) S = E;
-    if (S < (size_t)K) { fprintf(stderr, "Vulkan: sobra VRAM para %zu vagas por camada, precisa de %d\n", S, K); return 0; }
     int fail = 0;
+    if (vkbm.tg.b && vkbm.T) {     /* vagas temporarias do lote: cedem lugar ao minimo de residentes, ou crescem na sobra */
+        const size_t ts = vkbm.tgb + vkbm.tdb;
+        int T = vkbm.T;
+        if (S < (size_t)K) {
+            const size_t need = (size_t)K * per - avail;
+            const int drop = (int)((need + ts - 1) / ts);
+            T = drop < T ? T - drop : 0;
+        } else if (!getenv("KATANA_VK_COLDT") && S < (size_t)E) {
+            T += (int)((avail - S * per) / ts);
+            if (T > VK_TMAX) T = VK_TMAX;
+        }
+        if (T != vkbm.T) {
+            kvk_buf_destroy(&vkbm.tg); kvk_buf_destroy(&vkbm.td);
+            gpu.used -= (size_t)vkbm.T * ts;
+            avail += (size_t)vkbm.T * ts;
+            for (;;) {
+                int f = 0;
+                vkbm.tg = vk_wk((size_t)(T ? T : 1) * vkbm.tgb, &f); vkbm.td = vk_wk((size_t)(T ? T : 1) * vkbm.tdb, &f);
+                if (!f) break;
+                if (vkbm.tg.b) { kvk_buf_destroy(&vkbm.tg); gpu.used -= (size_t)(T ? T : 1) * vkbm.tgb; }
+                if (vkbm.td.b) { kvk_buf_destroy(&vkbm.td); gpu.used -= (size_t)(T ? T : 1) * vkbm.tdb; }
+                if (T == 0) { fail = 1; break; }
+                T = T > 8 ? T - 8 : 0;
+            }
+            if (!fail) {
+                fprintf(stderr, "Vulkan: %d vagas temporarias no lote (eram %d)\n", T, vkbm.T);
+                avail -= (size_t)(T ? T : 1) * ts;
+                vkbm.T = T;
+                S = avail / per;
+                if (S > (size_t)E) S = E;
+            }
+        }
+        if (!fail && vkbm.T) {      /* banda da subida: grava as vagas uma vez (reserva a memoria agora) */
+            const size_t n = (size_t)vkbm.T * vkbm.tgb;
+            void *z = calloc(1, n);
+            const double t0 = now_sec();
+            if (z && kvk_buf_write(vkbm.tg, 0, z, n) && kvk_wait()) { const double dt = now_sec() - t0; if (dt > 0) vkbm.bw = n / dt; }
+            free(z);
+        }
+        fail = 0;
+    }
+    if (S < (size_t)K) { fprintf(stderr, "Vulkan: sobra VRAM para %zu vagas por camada, precisa de %d\n", S, K); return 0; }
     vkm.hb = vk_wk((K * H + 128) * 4, &fail); vkm.bt = vk_wk((size_t)(K + 1) * d * 4, &fail); vkm.meta = vk_wk((size_t)8 * (K + 1) * 4, &fail);
     if (vkm.sh) vkm.hs = vk_wk(((size_t)c->n_shared * H + 128) * 4, &fail);
     vk_sg = xalloc(NL, sizeof(KvkBuf)); vk_sd = xalloc(NL, sizeof(KvkBuf));
@@ -237,35 +278,167 @@ static void vk_moe_tmp_load(Model *m, const Layer *L, int l, int e, int j) {
         die("falha ao subir especialista (Vulkan, lote)");
     free(cg); free(cd);
 }
-/* Vida util: vkbm.tstage e os arquivos vkbm.pf duram o processo todo. A regiao j so e regravada pela thread da camada
-   seguinte, que comeca depois da leitura bloqueante do vk_moe_n (GPU ociosa: as copias anteriores ja terminaram);
-   a thread sempre e juntada antes do vk_moe_n voltar, e o fallback so usa o arquivo depois do join.
-   A thread le do shard para vkbm.tstage; a principal sobe com kvk_buf_write_q (copia os bytes na hora para o anel de
-   staging, sem depender de coerencia de memoria mapeada). done[j]: 1 pronto, -1 falhou. */
-static struct { int l, n; size_t bg, bd; volatile long done[64]; } vk_trd;
-static void vk_trd_run(void) {
-    FILE *f = vkbm.pf[vk_trd.l];
-    for (int j = 0; j < vk_trd.n; j++) {
-        uint8_t *dst = vkbm.tstage + (size_t)j * (vkbm.tgb + vkbm.tdb);
-        const int e = vkbm.tmpe[j];
-        const int ok = f && FSEEK64(f, (int64_t)((size_t)e * (vk_trd.bg + vk_trd.bd)), SEEK_SET) == 0
-                       && fread(dst, 1, vk_trd.bg, f) == vk_trd.bg && fread(dst + vkbm.tgb, 1, vk_trd.bd, f) == vk_trd.bd;
-        ATOM_SET(&vk_trd.done[j], ok ? 1 : -1);
+/* Leitura dos frios temporarios: uma thread so, viva o processo todo (criada no primeiro uso). Le do shard direto para
+   a memoria da CPU visivel pela GPU (vkbm.th, regiao j de tgb + tdb bytes): uma copia so, e a GPU copia dali para as
+   vagas com kvk_buf_copy. A principal espera cada especialista dormindo (sem espera ocupada).
+   Vida util: a regiao j so e regravada pela leitura da camada seguinte, que comeca depois da leitura bloqueante do
+   vk_moe_n (GPU ociosa: as copias anteriores ja terminaram). Antes de sair, o vk_moe_n espera todas as leituras do
+   pedido; com uma leitura falha, espera o pedido inteiro antes de usar o arquivo pelo caminho comum.
+   done[j]: 1 pronto, -1 falhou. */
+static struct {
+    int l, n, up; size_t bg, bd; long gen; volatile long done[VK_TMAX];
+#ifdef _WIN32
+    CRITICAL_SECTION mu; CONDITION_VARIABLE cv, cw;
+#else
+    pthread_mutex_t mu; pthread_cond_t cv, cw;
+#endif
+} vk_trd;
+#ifdef _WIN32
+#define TRD_LOCK() EnterCriticalSection(&vk_trd.mu)
+#define TRD_UNLOCK() LeaveCriticalSection(&vk_trd.mu)
+#define TRD_WAIT(c) SleepConditionVariableCS(&vk_trd.c, &vk_trd.mu, INFINITE)
+#define TRD_WAKE(c) WakeAllConditionVariable(&vk_trd.c)
+#else
+#define TRD_LOCK() pthread_mutex_lock(&vk_trd.mu)
+#define TRD_UNLOCK() pthread_mutex_unlock(&vk_trd.mu)
+#define TRD_WAIT(c) pthread_cond_wait(&vk_trd.c, &vk_trd.mu)
+#define TRD_WAKE(c) pthread_cond_broadcast(&vk_trd.c)
+#endif
+static void vk_trd_loop(void) {
+    long last = 0;
+    for (;;) {
+        TRD_LOCK();
+        while (vk_trd.gen == last) TRD_WAIT(cv);
+        last = vk_trd.gen;
+        const int l = vk_trd.l, n = vk_trd.n;
+        const size_t bg = vk_trd.bg, bd = vk_trd.bd;
+        TRD_UNLOCK();
+        FILE *f = vkbm.pf[l];
+        for (int j = 0; j < n; j++) {
+            uint8_t *dst = vkbm.thp + (size_t)j * (vkbm.tgb + vkbm.tdb);
+            const int e = vkbm.tmpe[j];
+            const int ok = f && FSEEK64(f, (int64_t)((size_t)e * (bg + bd)), SEEK_SET) == 0
+                           && fread(dst, 1, bg, f) == bg && fread(dst + vkbm.tgb, 1, bd, f) == bd;
+            TRD_LOCK();
+            vk_trd.done[j] = ok ? 1 : -1;
+            TRD_WAKE(cw);
+            TRD_UNLOCK();
+        }
     }
 }
 #ifdef _WIN32
-static DWORD WINAPI vk_trd_thread(LPVOID a) { (void)a; vk_trd_run(); return 0; }
+static DWORD WINAPI vk_trd_thread(LPVOID a) { (void)a; vk_trd_loop(); return 0; }
 #else
-static void *vk_trd_thread(void *a) { (void)a; vk_trd_run(); return NULL; }
+static void *vk_trd_thread(void *a) { (void)a; vk_trd_loop(); return NULL; }
 #endif
-/* frios do lote na CPU (blocos de ate GPU_BMAX tokens), somados em vkbm.xc; *nc vira 0 */
-static void vk_moe_cold_cpu(Model *m, const Layer *L, int l, int B, int *pnc) {
+/* pede a leitura dos ntmp temporarios da camada l; 0 = sem thread (sobe pelo caminho comum, na principal) */
+static int vk_trd_start(int l, int ntmp) {
+    if (!vk_trd.up) {
+#ifdef _WIN32
+        InitializeCriticalSection(&vk_trd.mu); InitializeConditionVariable(&vk_trd.cv); InitializeConditionVariable(&vk_trd.cw);
+        HANDLE h = CreateThread(NULL, 0, vk_trd_thread, NULL, 0, NULL);
+        if (!h) return 0;
+        CloseHandle(h);
+#else
+        pthread_mutex_init(&vk_trd.mu, NULL); pthread_cond_init(&vk_trd.cv, NULL); pthread_cond_init(&vk_trd.cw, NULL);
+        pthread_t t;
+        if (pthread_create(&t, NULL, vk_trd_thread, NULL) != 0) return 0;
+        pthread_detach(t);
+#endif
+        vk_trd.up = 1;
+    }
+    if (!vkbm.thp) {        /* memoria visivel pela GPU para as T regioes (some no gpu_suspend junto com o vkbm) */
+        void *p = NULL;
+        vkbm.th = kvk_buf_create_host((size_t)vkbm.T * (vkbm.tgb + vkbm.tdb), &p);
+        if (!vkbm.th.b) return 0;
+        vkbm.thp = p;
+    }
+    TRD_LOCK();
+    vk_trd.l = l; vk_trd.n = ntmp; vk_trd.bg = gx.bg[l]; vk_trd.bd = gx.bd[l];
+    for (int t = 0; t < ntmp; t++) vk_trd.done[t] = 0;
+    vk_trd.gen++;
+    TRD_WAKE(cv);
+    TRD_UNLOCK();
+    return 1;
+}
+static long vk_trd_wait(int j) {
+    if (vk_trd.done[j]) return vk_trd.done[j];
+    TRD_LOCK();
+    while (!vk_trd.done[j]) TRD_WAIT(cw);
+    TRD_UNLOCK();
+    return vk_trd.done[j];
+}
+
+/* estado do lote de uma camada para a subida das temporarias, que avanca entre os blocos dos frios da CPU */
+static struct { Model *m; const Layer *L; int l, B, n, nxt, thr, off_v, ok; } vtp;
+
+/* despacho dos especialistas de uma vaga (residente ou temporaria) para os tokens da tabela meta */
+static int vk_moe_slot_run(const Layer *L, int l, int B, int v, KvkBuf sg, KvkBuf sd, uint32_t og, uint32_t od) {
+    const int d = vtp.m->cfg.dim, H = vtp.m->cfg.hidden, n = vkbm.cnt[v], mo = vtp.off_v + 2 * vkbm.ofs[v];
+    const uint32_t kg = gpu_kind(&L->eg[0]), kd = gpu_kind(&L->ed[0]);
+    const size_t wg = gpu_wpr(&L->eg[0], d), wd = gpu_wpr(&L->ed[0], H);
+    const int gp[4] = { d, B, n, mo };
+    int ok = 1;
+    (void)l;
+    if (vkbm.prec) {
+        const KvkBuf gb[3] = { vkbm.xf, vkbm.xg, vkbm.meta };
+        ok &= kvk_dispatch(vkbm.gath32, gb, 3, gp, sizeof gp, (uint32_t)(((size_t)d * n + 255) / 256), 1, 1);
+        ok &= vk_mm_pw(kg, sg, og, wg, vkbm.xg, vkb.hb, H, d, n, 0, 2);
+        ok &= vk_mm_pw(kd, sd, od, wd, vkb.hb, vkbm.ys, d, H, n, 0, 1);
+    } else {
+        const KvkBuf gb[3] = { vkb.xh, vkbm.xg, vkbm.meta };
+        ok &= kvk_dispatch(vkbm.gath, gb, 3, gp, sizeof gp, (uint32_t)(((size_t)d * n + 255) / 256), 1, 1);
+        ok &= vk_mm_raw(kg, sg, og, wg, vkbm.xg, vkb.hb, H, d, n, 0, 1);
+        ok &= vk_mm_raw(kd, sd, od, wd, vkb.hb, vkbm.ys, d, H, n, 0, 0);
+    }
+    ok &= vk_moe_scat(vkbm.ys, d, B, n, mo);
+    return ok;
+}
+
+/* sobe e despacha as temporarias ja lidas, na ordem (a ordem das somas na GPU nao muda); block: espera todas.
+   Submete a cada 4 (ou no fim), para a GPU comecar sem esperar o resto e sem encher o anel de envios */
+static void vk_tmp_pump(int block) {
+    const int l = vtp.l, S = gx.S;
+    int sent = 0;
+    while (vtp.nxt < vtp.n) {
+        const int j = vtp.nxt, v = S + j;
+        if (vtp.thr) {
+            if (!block && !vk_trd.done[j]) break;
+            const double t0 = now_sec();
+            const long r = vk_trd_wait(j);
+            vkbm.t_tmp += now_sec() - t0;
+            if (r > 0) {
+                const size_t so = (size_t)j * (vkbm.tgb + vkbm.tdb);
+                if (!kvk_buf_copy(vkbm.tg, (size_t)j * vkbm.tgb, vkbm.th, so, gx.bg[l])
+                    || !kvk_buf_copy(vkbm.td, (size_t)j * vkbm.tdb, vkbm.th, so + vkbm.tgb, gx.bd[l])) die("falha ao subir especialista (Vulkan, lote)");
+            } else {            /* falhou a leitura: espera o pedido inteiro e segue pelo caminho comum */
+                for (int t = 0; t < vtp.n; t++) vk_trd_wait(t);
+                vtp.thr = 0;
+                vk_moe_tmp_load(vtp.m, vtp.L, l, vkbm.tmpe[j], j);
+            }
+        } else {
+            const double t0 = now_sec();
+            vk_moe_tmp_load(vtp.m, vtp.L, l, vkbm.tmpe[j], j);
+            vkbm.t_tmp += now_sec() - t0;
+        }
+        vtp.ok &= vk_moe_slot_run(vtp.L, l, vtp.B, v, vkbm.tg, vkbm.td, (uint32_t)((size_t)j * (vkbm.tgb / 4)), (uint32_t)((size_t)j * (vkbm.tdb / 4)));
+        vtp.nxt++;
+        if (++sent % 4 == 0 && !kvk_flush()) die("falha na execucao em Vulkan (MoE do lote)");
+    }
+    if (sent % 4 && !kvk_flush()) die("falha na execucao em Vulkan (MoE do lote)");
+}
+
+/* frios do lote na CPU (blocos de ate GPU_BMAX tokens), somados em vkbm.xc; *nc vira 0. Entre os blocos, sobe as
+   temporarias que a thread ja leu (pump != 0). Mede o custo por par (vkbm.cpair) para o ponto de equilibrio */
+static void vk_moe_cold_cpu(Model *m, const Layer *L, int l, int B, int *pnc, int pump) {
     const int d = m->cfg.dim, nc = *pnc;
     if (nc <= 0) return;
-    const double t0 = now_sec();
+    double tc = 0;
     memset(vkbm.xc, 0, (size_t)d * B * sizeof(float));
     int p = 0;
     while (p < nc) {
+        if (pump) vk_tmp_pump(0);
+        const double t0 = now_sec();
         const int b0 = vkbm.cb[p];
         int q = p;
         while (q < nc && vkbm.cb[q] < b0 + GPU_BMAX) q++;
@@ -279,12 +452,26 @@ static void vk_moe_cold_cpu(Model *m, const Layer *L, int l, int B, int *pnc) {
             for (int r = 0; r < d; r++) vkbm.xc[(size_t)r * B + b] += w * o[r];
         }
         p = q;
+        tc += now_sec() - t0;
     }
     gx.cpu_runs += nc;
-    gx.t_cpu += now_sec() - t0; vkbm.t_cpu += now_sec() - t0;
+    gx.t_cpu += tc; vkbm.t_cpu += tc;
+    const double cp = tc / nc;
+    vkbm.cpair = vkbm.cpair > 0 ? 0.9 * vkbm.cpair + 0.1 * cp : cp;
     vkbm.cdone = 1; *pnc = 0;
     (void)l;
 }
+
+/* menor numero de pares no lote que paga a subida de uma vaga temporaria: tempo de subida (bytes / banda medida na
+   carga) sobre o custo medido de um par na CPU. KATANA_VK_COLDMIN fixa o valor; antes da primeira medida, 2 */
+static int vk_tmp_cmin(int l) {
+    if (getenv("KATANA_VK_COLDMIN")) return vkbm.cmin;
+    if (vkbm.bw <= 0 || vkbm.cpair <= 0) return 2;
+    const double up = (double)(gx.bg[l] + gx.bd[l]) / vkbm.bw;
+    const int c = (int)ceil(up / vkbm.cpair);
+    return c < 1 ? 1 : c;
+}
+
 static void vk_moe_n(Model *m, const Layer *L, int l, int B) {
     const Config *c = &m->cfg;
     const int d = c->dim, K = c->n_used, E = c->n_expert, H = c->hidden, Hs = c->n_shared * H, prec = vkbm.prec;
@@ -340,13 +527,14 @@ static void vk_moe_n(Model *m, const Layer *L, int l, int B) {
             else { vkbm.ce[nc] = e; vkbm.cb[nc] = b; vkbm.cw[nc++] = moe.w[j]; }
         }
     }
-    /* frios com cmin ou mais tokens no lote: vagas temporarias na GPU (os mais usados primeiro) */
+    /* frios com mais pares no lote vao para as vagas temporarias (os mais usados primeiro, ate T), se pagarem a subida */
     int ntmp = 0;
     if (vkbm.T && nc > 0) {
+        const int cmin = vk_tmp_cmin(l);
         for (int i = 0; i < nc; i++) vkbm.ccnt[vkbm.ce[i]]++;
         while (ntmp < vkbm.T) {
             int be = -1;
-            for (int e = 0; e < E; e++) if (vkbm.ccnt[e] >= vkbm.cmin && (be < 0 || vkbm.ccnt[e] > vkbm.ccnt[be])) be = e;
+            for (int e = 0; e < E; e++) if (vkbm.ccnt[e] >= cmin && (be < 0 || vkbm.ccnt[e] > vkbm.ccnt[be])) be = e;
             if (be < 0) break;
             vkbm.tmpe[ntmp] = be; vkbm.ccnt[be] = -1 - ntmp; ntmp++;
         }
@@ -363,6 +551,17 @@ static void vk_moe_n(Model *m, const Layer *L, int l, int B) {
     const int nv = gx.S + ntmp;
     const double tc = now_sec();
     vkbm.t_route += tc - tb; vkbm.n_hot += np; vkbm.n_cold += nc;
+    /* a leitura dos temporarios comeca ja, enquanto os quentes sao gravados e rodam */
+    int thr = 0;
+    if (ntmp > 0 && gx.pf && gx.pf[l] && !(getenv("KATANA_VK_TMPTHR") && atoi(getenv("KATANA_VK_TMPTHR")) == 0)) {
+        if (!vkbm.pf[l]) {
+            char fn[1100];
+            snprintf(fn, sizeof fn, "%s/L%03d.exps.bin", shards.dir, l);
+            vkbm.pf[l] = fopen(fn, "rb");
+            if (vkbm.pf[l]) setvbuf(vkbm.pf[l], NULL, _IONBF, 0);
+        }
+        if (vkbm.pf[l]) thr = vk_trd_start(l, ntmp);
+    }
     /* meta: [compartilhado: (b, sw)] [por vaga: (b, w)...] [frios somados: (b, 1)] */
     uint32_t *mt = vkbm.mt;
     const int off_sh = 0, off_v = 2 * B;
@@ -389,91 +588,19 @@ static void vk_moe_n(Model *m, const Layer *L, int l, int B) {
         }
         ok &= vk_moe_scat(vkbm.ys, d, B, B, off_sh);
     }
-    const uint32_t kg = gpu_kind(&L->eg[0]), kd = gpu_kind(&L->ed[0]);
-    const size_t wg = gpu_wpr(&L->eg[0], d), wd = gpu_wpr(&L->ed[0], H);
-    /* frios temporarios: leitura do shard numa thread, ao mesmo tempo que os quentes e os frios da CPU */
-    int thr = 0;
-#ifdef _WIN32
-    HANDLE th = NULL;
-#else
-    pthread_t th;
-#endif
-    if (ntmp > 0 && vkbm.tstage && gx.pf && gx.pf[l]) {
-        if (!vkbm.pf[l]) {
-            char fn[1100];
-            snprintf(fn, sizeof fn, "%s/L%03d.exps.bin", shards.dir, l);
-            vkbm.pf[l] = fopen(fn, "rb");
-            if (vkbm.pf[l]) setvbuf(vkbm.pf[l], NULL, _IONBF, 0);
-        }
-        if (vkbm.pf[l]) {
-            vk_trd.l = l; vk_trd.n = ntmp; vk_trd.bg = gx.bg[l]; vk_trd.bd = gx.bd[l];
-            for (int t = 0; t < ntmp; t++) vk_trd.done[t] = 0;
-#ifdef _WIN32
-            th = CreateThread(NULL, 0, vk_trd_thread, NULL, 0, NULL);
-            thr = th != NULL;
-#else
-            thr = pthread_create(&th, NULL, vk_trd_thread, NULL) == 0;
-#endif
-        }
+    vtp.m = m; vtp.L = L; vtp.l = l; vtp.B = B; vtp.n = ntmp; vtp.nxt = 0; vtp.thr = thr; vtp.off_v = off_v; vtp.ok = 1;
+    for (int v = 0; v < gx.S && ok; v++) {      /* residentes */
+        if (!vkbm.cnt[v]) continue;
+        ok &= vk_moe_slot_run(L, l, B, v, vk_sg[l], vk_sd[l], (uint32_t)((size_t)v * (gx.bg[l] / 4)), (uint32_t)((size_t)v * (gx.bd[l] / 4)));
     }
-    for (int v = 0; v < nv && ok; v++) {
-        const int n = vkbm.cnt[v], mo = off_v + 2 * vkbm.ofs[v];
-        if (!n) continue;
-        KvkBuf sg = vk_sg[l], sd = vk_sd[l];
-        uint32_t og = (uint32_t)((size_t)v * (gx.bg[l] / 4)), od = (uint32_t)((size_t)v * (gx.bd[l] / 4));
-        if (v >= gx.S) {        /* vaga temporaria */
-            const int j = v - gx.S;
-            if (j == 0) {
-                if (!kvk_flush()) die("falha na execucao em Vulkan (MoE do lote)");
-                if (thr) vk_moe_cold_cpu(m, L, l, B, &nc);     /* frios da CPU enquanto a thread le e a GPU roda os quentes */
-            }
-            const double t0 = now_sec();
-            if (thr) {
-                while (!vk_trd.done[j]) CPU_RELAX();
-                if (vk_trd.done[j] > 0) {
-                    const uint8_t *src = vkbm.tstage + (size_t)j * (vkbm.tgb + vkbm.tdb);
-                    if (!kvk_buf_write_q(vkbm.tg, (size_t)j * vkbm.tgb, src, gx.bg[l])
-                        || !kvk_buf_write_q(vkbm.td, (size_t)j * vkbm.tdb, src + vkbm.tgb, gx.bd[l])) die("falha ao subir especialista (Vulkan, lote)");
-                } else {            /* falhou a leitura: espera a thread acabar e sobe pelo caminho comum */
-#ifdef _WIN32
-                    WaitForSingleObject(th, INFINITE); CloseHandle(th);
-#else
-                    pthread_join(th, NULL);
-#endif
-                    thr = 0;
-                    vk_moe_tmp_load(m, L, l, vkbm.tmpe[j], j);
-                }
-            } else vk_moe_tmp_load(m, L, l, vkbm.tmpe[j], j);
-            vkbm.t_tmp += now_sec() - t0;
-            sg = vkbm.tg; sd = vkbm.td;
-            og = (uint32_t)((size_t)j * (vkbm.tgb / 4)); od = (uint32_t)((size_t)j * (vkbm.tdb / 4));
-        }
-        const int gp[4] = { d, B, n, mo };
-        if (prec) {
-            const KvkBuf gb[3] = { vkbm.xf, vkbm.xg, vkbm.meta };
-            ok &= kvk_dispatch(vkbm.gath32, gb, 3, gp, sizeof gp, (uint32_t)(((size_t)d * n + 255) / 256), 1, 1);
-            ok &= vk_mm_pw(kg, sg, og, wg, vkbm.xg, vkb.hb, H, d, n, 0, 2);
-            ok &= vk_mm_pw(kd, sd, od, wd, vkb.hb, vkbm.ys, d, H, n, 0, 1);
-        } else {
-            const KvkBuf gb[3] = { vkb.xh, vkbm.xg, vkbm.meta };
-            ok &= kvk_dispatch(vkbm.gath, gb, 3, gp, sizeof gp, (uint32_t)(((size_t)d * n + 255) / 256), 1, 1);
-            ok &= vk_mm_raw(kg, sg, og, wg, vkbm.xg, vkb.hb, H, d, n, 0, 1);
-            ok &= vk_mm_raw(kd, sd, od, wd, vkb.hb, vkbm.ys, d, H, n, 0, 0);
-        }
-        ok &= vk_moe_scat(vkbm.ys, d, B, n, mo);
-    }
-    if (thr) {
-#ifdef _WIN32
-        WaitForSingleObject(th, INFINITE); CloseHandle(th);
-#else
-        pthread_join(th, NULL);
-#endif
-    }
-    if (!ok) die("falha na execucao em Vulkan (MoE do lote)");
-    if (nc > 0) {
-        kvk_flush();
-        vk_moe_cold_cpu(m, L, l, B, &nc);
-    }
+    if (!ok || !kvk_flush()) die("falha na execucao em Vulkan (MoE do lote)");
+    /* temporarias e frios da CPU ao mesmo tempo: entre os blocos da CPU sobem as que ja foram lidas (a GPU copia e
+       calcula enquanto a CPU calcula). KATANA_VK_OVERLAP=0: frios da CPU antes, temporarias depois */
+    const int ovl = !(getenv("KATANA_VK_OVERLAP") && atoi(getenv("KATANA_VK_OVERLAP")) == 0);
+    if (ovl) vk_tmp_pump(0);
+    vk_moe_cold_cpu(m, L, l, B, &nc, ovl);
+    vk_tmp_pump(1);
+    if (!vtp.ok) die("falha na execucao em Vulkan (MoE do lote)");
     if (vkbm.cdone) {
         vkbm.cdone = 0;
         if (!kvk_buf_write_q(vkbm.yc, 0, vkbm.xc, (size_t)d * B * sizeof(float)) || !vk_moe_scat(vkbm.yc, d, B, B, vkbm.off_c))
@@ -1184,7 +1311,7 @@ static int vk_mla_build(Model *m) {
     vkbm.T = getenv("KATANA_VK_COLDT") ? atoi(getenv("KATANA_VK_COLDT")) : 16;
     vkbm.cmin = getenv("KATANA_VK_COLDMIN") ? atoi(getenv("KATANA_VK_COLDMIN")) : 2;
     if (vkbm.T < 0) vkbm.T = 0;
-    if (vkbm.T > 64) vkbm.T = 64;
+    if (vkbm.T > VK_TMAX) vkbm.T = VK_TMAX;
     if (vkbm.T && !fail) {
         for (int l = 0; l < NL; l++) {
             const Layer *L = &m->layers[l];
@@ -1196,7 +1323,6 @@ static int vk_mla_build(Model *m) {
         vkbm.tg = vk_wk(vkbm.T * vkbm.tgb, &fail); vkbm.td = vk_wk(vkbm.T * vkbm.tdb, &fail);
         vkbm.stage = xalloc(vkbm.tgb + vkbm.tdb, 1);
         vkbm.pf = xalloc(NL, sizeof(FILE *));
-        if (!getenv("KATANA_VK_TMPTHR") || atoi(getenv("KATANA_VK_TMPTHR"))) vkbm.tstage = xalloc(vkbm.T * (vkbm.tgb + vkbm.tdb), 1);
     }
     if (fail || !kvk_wait()) {
         fprintf(stderr, "Vulkan: sem memoria para o lote MLA (%s): prompt token a token\n", kvk_error());
@@ -1207,8 +1333,8 @@ static int vk_mla_build(Model *m) {
     vkbm.xn = xalloc(d * P, sizeof(float)); vkbm.lgT = xalloc((size_t)E * P, sizeof(float)); vkbm.xc = xalloc(d * P, sizeof(float));
     vkbm.outs = xalloc((size_t)GPU_BMAX * K * d, sizeof(float)); vkbm.sw = xalloc(P, sizeof(float));
     vkbm.mt = xalloc(2 * P * (K + 2), sizeof(uint32_t));
-    vkbm.ccnt = xalloc(E, sizeof(int)); vkbm.tmpe = xalloc(64, sizeof(int));
-    vkbm.cnt = xalloc(E + 66, sizeof(int)); vkbm.ofs = xalloc(E + 66, sizeof(int));
+    vkbm.ccnt = xalloc(E, sizeof(int)); vkbm.tmpe = xalloc(VK_TMAX, sizeof(int));
+    vkbm.cnt = xalloc(E + VK_TMAX + 2, sizeof(int)); vkbm.ofs = xalloc(E + VK_TMAX + 2, sizeof(int));
     vkbm.pv = xalloc(P * K, sizeof(int)); vkbm.pb = xalloc(P * K, sizeof(int)); vkbm.pw = xalloc(P * K, sizeof(float));
     vkbm.ce = xalloc(P * K, sizeof(int)); vkbm.cb = xalloc(P * K, sizeof(int)); vkbm.cw = xalloc(P * K, sizeof(float));
     vkbm.prec = 1;

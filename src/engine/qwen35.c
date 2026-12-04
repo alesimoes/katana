@@ -731,10 +731,12 @@ static void vkq_moen_build(Model *m, size_t P) {
         free(row); free(wr);
         if (!fail) vkm.rt = 1;
     }
-    vkbm.T = getenv("KATANA_VK_COLDT") ? atoi(getenv("KATANA_VK_COLDT")) : 16;
+    /* vagas temporarias: pede o teto; o vk_moe_init corta ate sobrar o minimo de vagas residentes (uma vaga residente
+       ocupa uma vaga em cada camada, ~40 temporarias, e no prefill as temporarias rendem mais) */
+    vkbm.T = getenv("KATANA_VK_COLDT") ? atoi(getenv("KATANA_VK_COLDT")) : VK_TMAX;
     vkbm.cmin = getenv("KATANA_VK_COLDMIN") ? atoi(getenv("KATANA_VK_COLDMIN")) : 2;
     if (vkbm.T < 0) vkbm.T = 0;
-    if (vkbm.T > 64) vkbm.T = 64;
+    if (vkbm.T > VK_TMAX) vkbm.T = VK_TMAX;
     if (vkbm.T && !fail) {
         for (size_t l = 0; l < NL; l++) {
             const Layer *L = &m->layers[l];
@@ -743,10 +745,17 @@ static void vkq_moen_build(Model *m, size_t P) {
             if (bg > vkbm.tgb) vkbm.tgb = bg;
             if (bd > vkbm.tdb) vkbm.tdb = bd;
         }
-        vkbm.tg = vk_wk(vkbm.T * vkbm.tgb, &fail); vkbm.td = vk_wk(vkbm.T * vkbm.tdb, &fail);
+        for (;;) {      /* sem memoria para todas: menos vagas, sem desligar o MoE do lote */
+            int f = 0;
+            vkbm.tg = vk_wk(vkbm.T * vkbm.tgb, &f); vkbm.td = vk_wk(vkbm.T * vkbm.tdb, &f);
+            if (!f) break;
+            if (vkbm.tg.b) { kvk_buf_destroy(&vkbm.tg); gpu.used -= vkbm.T * vkbm.tgb; }
+            if (vkbm.td.b) { kvk_buf_destroy(&vkbm.td); gpu.used -= vkbm.T * vkbm.tdb; }
+            if (vkbm.T <= 1) { fail = 1; break; }
+            vkbm.T /= 2;
+        }
         vkbm.stage = xalloc(vkbm.tgb + vkbm.tdb, 1);
         vkbm.pf = xalloc(NL, sizeof(FILE *));
-        if (!getenv("KATANA_VK_TMPTHR") || atoi(getenv("KATANA_VK_TMPTHR"))) vkbm.tstage = xalloc(vkbm.T * (vkbm.tgb + vkbm.tdb), 1);
     }
     if (fail || !kvk_wait()) {
         fprintf(stderr, "Vulkan: sem memoria para o MoE do lote do qwen35moe (%s): frios do lote na CPU\n", kvk_error());
@@ -757,8 +766,8 @@ static void vkq_moen_build(Model *m, size_t P) {
     vkbm.xn = xalloc(d * P, sizeof(float)); vkbm.lgT = xalloc(E * P, sizeof(float)); vkbm.xc = xalloc(d * P, sizeof(float));
     vkbm.outs = xalloc((size_t)GPU_BMAX * K * d, sizeof(float)); vkbm.sw = xalloc(P, sizeof(float));
     vkbm.mt = xalloc(2 * P * (K + 2), sizeof(uint32_t));
-    vkbm.ccnt = xalloc(E, sizeof(int)); vkbm.tmpe = xalloc(64, sizeof(int));
-    vkbm.cnt = xalloc(E + 66, sizeof(int)); vkbm.ofs = xalloc(E + 66, sizeof(int));
+    vkbm.ccnt = xalloc(E, sizeof(int)); vkbm.tmpe = xalloc(VK_TMAX, sizeof(int));
+    vkbm.cnt = xalloc(E + VK_TMAX + 2, sizeof(int)); vkbm.ofs = xalloc(E + VK_TMAX + 2, sizeof(int));
     vkbm.pv = xalloc(P * K, sizeof(int)); vkbm.pb = xalloc(P * K, sizeof(int)); vkbm.pw = xalloc(P * K, sizeof(float));
     vkbm.ce = xalloc(P * K, sizeof(int)); vkbm.cb = xalloc(P * K, sizeof(int)); vkbm.cw = xalloc(P * K, sizeof(float));
     vkbm.prec = 1;
@@ -1289,6 +1298,13 @@ static float *vk_qn_forward_n(Model *m, int B, int pos0, int want_logits) {
         fprintf(stderr, "[lote qwen35moe] %d tokens em %.3f s: leitura/espera %.3f, norma+roteamento %.3f, frios na CPU %.3f (pares GPU %ld, CPU %ld)\n",
                 B, now_sec() - t0, vkq.t_rd, vkq.t_route, vkq.t_cpu, vkq.n_hot, vkq.n_cold);
         vkq.t_rd = vkq.t_route = vkq.t_cpu = 0; vkq.n_hot = vkq.n_cold = 0;
+        if (vkbm.on) {
+            fprintf(stderr, "[lote qwen35moe MoE] leitura/espera %.3f, roteamento %.3f, frios na CPU %.3f, espera da leitura das temporarias %.3f; "
+                    "pares: residentes %ld, temporarios %ld (%ld subidas), CPU %ld; vagas %d + %d temporarias; par na CPU %.1f us, subida %.2f GB/s\n",
+                    vkbm.t_rd, vkbm.t_route, vkbm.t_cpu, vkbm.t_tmp, vkbm.n_hot - vkbm.n_tmp, vkbm.n_tmp, vkbm.n_tmpe, vkbm.n_cold,
+                    gx.S, vkbm.T, 1e6 * vkbm.cpair, vkbm.bw / 1e9);
+            vkbm.t_rd = vkbm.t_route = vkbm.t_cpu = vkbm.t_tmp = 0; vkbm.n_hot = vkbm.n_cold = vkbm.n_tmp = vkbm.n_tmpe = 0;
+        }
     }
     if (!want_logits) { if (!kvk_flush()) die("falha na execucao em Vulkan"); return NULL; }
     const KvkBuf gb[2] = { vkb.x, vkg.x };

@@ -45,6 +45,7 @@ int  kvk_active(void);
 
 /* buffers (VRAM; so o shader enxerga o conteudo, host usa write/read) */
 KvkBuf kvk_buf_create(size_t bytes, int usage);
+KvkBuf kvk_buf_create_host(size_t bytes, void **map);   /* memoria da CPU visivel e coerente para a GPU, mapeada em *map; origem de kvk_buf_copy */
 void   kvk_buf_destroy(KvkBuf *b);                 /* espera a GPU, invalida descritores em cache */
 size_t kvk_bytes_allocated(void);                  /* VRAM alocada pela camada (buffers do usuario) */
 int    kvk_buf_write(KvkBuf b, size_t off, const void *src, size_t n);   /* completa antes de retornar */
@@ -375,6 +376,16 @@ KvkBuf kvk_buf_create(size_t bytes, int usage) {
     size_t real = 0; void *nomap = NULL;
     if (!kvk__mkbuf(sz, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, 0, &r.b, &r.m, &nomap, NULL, &real)) { memset(&r, 0, sizeof r); return r; }
     r.size = bytes; G.bytes_alloc += real;
+    return r;
+}
+
+KvkBuf kvk_buf_create_host(size_t bytes, void **map) {
+    KvkBuf r; memset(&r, 0, sizeof r); *map = NULL;
+    if (!G.up) { kvk__seterr("kvk nao inicializado"); return r; }
+    size_t sz = (bytes + 15) & ~(size_t)15; if (sz < 16) sz = 16;
+    size_t real = 0;
+    if (!kvk__mkbuf(sz, VK_BUFFER_USAGE_TRANSFER_SRC_BIT, 1, &r.b, &r.m, map, NULL, &real)) { memset(&r, 0, sizeof r); *map = NULL; return r; }
+    r.size = bytes;
     return r;
 }
 

@@ -307,6 +307,7 @@ typedef struct {
     double t_emb, t_emit, t_wait; long passes, toks;
 } VkB;
 static VkB vkb;
+#define VK_TMAX 128                 /* teto de vagas temporarias do lote */
 /* MoE do lote (grafo completo): entrada normalizada em fp32 (roteador e frios) e fp16 (especialistas), colunas de
    cada vaga juntadas (moe_gath), saida de cada vaga (ys) somada pesada no residual (moe_scat), frios somados (yc) */
 static struct {
@@ -317,7 +318,8 @@ static struct {
     int *cnt, *ofs, *pv, *pb, *ce, *cb;
     /* frios do lote levados a GPU: T vagas temporarias (tg, td), para os frios com pelo menos cmin tokens no lote */
     KvkBuf tg, td; int T, cmin, *ccnt, *tmpe; size_t tgb, tdb; uint8_t *stage; FILE **pf;
-    uint8_t *tstage;                /* T regioes (tgb + tdb): a thread de leitura grava do arquivo, a principal sobe com write_q */
+    KvkBuf th; uint8_t *thp;        /* T regioes (tgb + tdb) na memoria da CPU visivel pela GPU: a thread de leitura grava do arquivo */
+    double bw, cpair;               /* banda da subida medida na carga (bytes/s) e custo medido de um par na CPU (s) */
     int cdone, off_c;               /* frios da CPU ja somados em xc; deslocamento da tabela deles */
     double t_rd, t_route, t_cpu, t_tmp, t_frd; long n_hot, n_cold, n_tmp, n_tmpe;
 } vkbm;
@@ -490,7 +492,7 @@ static int vk_batch_build(Model *m) {
         vkbm.T = getenv("KATANA_VK_COLDT") ? atoi(getenv("KATANA_VK_COLDT")) : 16;
         vkbm.cmin = getenv("KATANA_VK_COLDMIN") ? atoi(getenv("KATANA_VK_COLDMIN")) : 2;
         if (vkbm.T < 0) vkbm.T = 0;
-        if (vkbm.T > 64) vkbm.T = 64;
+        if (vkbm.T > VK_TMAX) vkbm.T = VK_TMAX;
         if (vkbm.T) {
             for (int l = 0; l < c->n_layers; l++) {
                 const Layer *L = &m->layers[l];
@@ -501,10 +503,9 @@ static int vk_batch_build(Model *m) {
             vkbm.tg = vk_wk(vkbm.T * vkbm.tgb, &fail); vkbm.td = vk_wk(vkbm.T * vkbm.tdb, &fail);
             vkbm.stage = xalloc(vkbm.tgb + vkbm.tdb, 1);
             vkbm.pf = xalloc(c->n_layers, sizeof(FILE *));
-            if (!getenv("KATANA_VK_TMPTHR") || atoi(getenv("KATANA_VK_TMPTHR"))) vkbm.tstage = xalloc(vkbm.T * (vkbm.tgb + vkbm.tdb), 1);
         }
-        vkbm.ccnt = xalloc(E, sizeof(int)); vkbm.tmpe = xalloc(64, sizeof(int));
-        vkbm.cnt = xalloc(E + 66, sizeof(int)); vkbm.ofs = xalloc(E + 66, sizeof(int));
+        vkbm.ccnt = xalloc(E, sizeof(int)); vkbm.tmpe = xalloc(VK_TMAX, sizeof(int));
+        vkbm.cnt = xalloc(E + VK_TMAX + 2, sizeof(int)); vkbm.ofs = xalloc(E + VK_TMAX + 2, sizeof(int));
         vkbm.pv = xalloc(Pp * K, sizeof(int)); vkbm.pb = xalloc(Pp * K, sizeof(int)); vkbm.pw = xalloc(Pp * K, sizeof(float));
         vkbm.ce = xalloc(Pp * K, sizeof(int)); vkbm.cb = xalloc(Pp * K, sizeof(int)); vkbm.cw = xalloc(Pp * K, sizeof(float));
         vkbm.prec = getenv("KATANA_VK_MOEP") ? atoi(getenv("KATANA_VK_MOEP")) : 1;     /* fp16 troca roteamentos quase empatados (OLMoE no selftest) */
