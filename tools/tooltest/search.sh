@@ -154,7 +154,7 @@ a.c" "$(run Grep '{"pattern":"(?i)todo"}')"
     chk "$L multiline com ^ em cada linha" "notes.txt:2:beta
 notes.txt:3:gamma" "$(run Grep '{"pattern":"^beta\\n^gamma$","multiline":true,"output_mode":"content"}')"
     chk "$L CRLF: \$ antes do \\r" "crlf.txt:1:end here" "$(run Grep '{"pattern":"here$","path":"crlf.txt","output_mode":"content"}')"
-    chk "$L sem pattern" "error: missing \`pattern\`. Example: {\"pattern\": \"TODO\", \"output_mode\": \"content\"}" "$(run Grep '{}')"
+    o=$(run Grep '{}'); chk "$L sem pattern" "error: missing \`pattern\`. Example: {\"pattern\": \"TODO\", \"output_mode\": \"content\"}" "$(printf '%s\n' "$o" | head -1)"      # o uso da ferramenta vem junto na primeira falha (N7)
     chk "$L output_mode invalido" "error: output_mode must be \"files_with_matches\", \"content\" or \"count\", not \"zzz\"" "$(run Grep '{"pattern":"x","output_mode":"zzz"}')"
     chk "$L path inexistente" "error: path does not exist: nope. Check the spelling, or list the parent folder with Bash ls to see what is there." "$(run Grep '{"pattern":"x","path":"nope"}')"
     chk "$L binario ignorado mesmo direto" "No matches found" "$(run Grep '{"pattern":"TODO","path":"bin.dat"}')"

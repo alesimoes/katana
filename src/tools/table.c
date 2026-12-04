@@ -146,6 +146,16 @@ static size_t ct_args_error(char *out, size_t cap, const CtTool *t, const char *
     if (o + 100 < cap) { o += (size_t)snprintf(out + o, cap - o, " Call it again with the right arguments.\n"); o += ct_usage(out + o, cap - o, t); }
     return o;
 }
+/* nomes alternativos que a propria ferramenta le alem do esquema (o modelo os escreve; ela os traduz): nao sao "desconhecidos" */
+static const char *const g_ct_alias[][2] = {
+    { "Grep", "|include|case_insensitive|ignore_case|regex|fixed_strings|" },
+};
+static int ct_alias_ok(const char *tool, const char *k, size_t kl) {
+    char q[64]; if (kl + 3 > sizeof q) return 0;
+    snprintf(q, sizeof q, "|%.*s|", (int)kl, k);
+    for (size_t i = 0; i < sizeof g_ct_alias / sizeof g_ct_alias[0]; i++) if (!strcmp(g_ct_alias[i][0], tool) && strstr(g_ct_alias[i][1], q)) return 1;
+    return 0;
+}
 static int ct_check_args(const CtTool *t, const char *js, const char *end, char *out, size_t cap, char *unk, size_t ucap, char *miss, size_t mcap) {
     CtProp pp[40]; const int n = ct_props(t->props, pp, 40);
     char bad[300] = ""; size_t mo = 0, bo = 0, uo = 0; unk[0] = 0; miss[0] = 0;
@@ -172,6 +182,7 @@ static int ct_check_args(const CtTool *t, const char *js, const char *end, char 
             const char *ke = ct_skip(p, end); if (!ke) break;
             int known = 0;
             for (int i = 0; i < n; i++) if ((size_t)(ke - p - 2) == strlen(pp[i].k) && !memcmp(p + 1, pp[i].k, strlen(pp[i].k))) known = 1;
+            if (!known && ke - p >= 2) known = ct_alias_ok(t->name, p + 1, (size_t)(ke - p - 2));
             if (!known && uo + (size_t)(ke - p) + 4 < ucap && ke - p < 60) uo += (size_t)snprintf(unk + uo, ucap - uo, "%s%.*s", uo ? ", " : "", (int)(ke - p - 2), p + 1);
             p = ke; while (p < end && (isspace((unsigned char)*p) || *p == ':')) p++;
             const char *ve = ct_skip(p, end); if (!ve) break; p = ve;
