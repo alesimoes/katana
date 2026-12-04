@@ -227,7 +227,6 @@ Changes made against the first design of this work, and why:
 | `KATANA_RESUME=0` | on | turns the durable work state off: no `.kstate` file, no `resume` block | - |
 | `KATANA_RESUME_MAX=N` | 1200 | byte cap of the `resume` block (400 to 3000) | - |
 | `KATANA_RESUME_IDLE_MIN=N` | 30 | minutes of silence after which the next request gets the short block | - |
-| `KATANA_RESUME_REHYDRATE=0` | on | on session resume, old turns are replaced by the capsule | - |
 | `KATANA_RESUME_PROBE=0` | on | one logit probe after re-entry (also needs `KATANA_FLOW_RERANK=1`) | - |
 | `KATANA_RESUME_WAKE=0` | on | a task that ends while the agent is idle starts a turn | - |
 | `KATANA_RESUME_RECALL=0` | on | a suspended job is restored when the user returns to it | - |

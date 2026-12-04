@@ -33,7 +33,7 @@ static int launch_cmd(const char *line, Model *m, int pos, const char *sys, cons
 /* A placa estava dividida com outro programa quando o modelo subiu e agora liberou: entre dois turnos o agente
    grava a sessao e se recarrega (mesmo processo, mesmos canais) para ocupar a memoria que sobrou; a conversa
    volta pela sessao gravada. No maximo uma vez a cada 5 minutos e so quando o ganho passa de 600 MB. */
-static void sess_save(Model *m, const char *sys, const AHist *hist, const AHist *full, int allow_sum);
+static void sess_save(Model *m, const char *sys, const AHist *hist, const AHist *full, int keep_kv);
 static void agent_regrow(Model *m, const char *sys, const AHist *hist, const AHist *slog) {
 #ifndef _WIN32
     if (!g_orig_argv || getenv("KATANA_NO_REGROW")) return;
@@ -52,7 +52,7 @@ static void agent_regrow(Model *m, const char *sys, const AHist *hist, const AHi
     const ssize_t n = readlink("/proc/self/exe", self, sizeof self - 1);
     if (n <= 0) return;
     self[n] = 0;
-    if (hist->n) sess_save(m, sys, hist, slog, 0);
+    if (hist->n) sess_save(m, sys, hist, slog, 1);
     char **av = xalloc((size_t)g_orig_argc + 3, sizeof(char *));
     int k = 0;
     for (int i = 0; i < g_orig_argc; i++) {
@@ -151,28 +151,23 @@ static void sess_purge(const char *path) {
     (void)path;
 #endif
 }
-/* monta a versao compacta (resumo + ultimos turnos) que cabe em 1500 tokens de mensagens. allow_sum: pode resumir com o modelo (estraga o cache KV: so ao trocar de sessao ou sair). */
-static void sess_compact(Model *m, const AHist *hist, const char *sys, int allow_sum, AHist *out) {
-    const int budget = 1500;
-    int last = hist->n - 1;
-    while (last >= 0 && hist->v[last].role != 'a') last--;      /* termina numa resposta */
-    for (int i = 0; i <= last; i++) ah_push(out, hist->v[i].role, hist->v[i].s, strlen(hist->v[i].s));
+/* versao curta da conversa para a retomada a frio (sem o cache KV dela em disco): recalcular custa caro (cerca de 6 tok/s com
+   18 mil tokens no contexto, sessao de 01/12), entao ficam os dois ultimos pedidos do usuario em ate SESS_COLD tokens de
+   mensagens. O que vem antes vira a capsula do estado do trabalho (pedido, feito, o que o usuario deu, arquivos), sem chamar o
+   modelo; os resultados que nao cabem saem com ah_mask (guardados em disco; os da web deixam as linhas que casam com a busca). */
+#define SESS_COLD 1500
+static void sess_compact(Model *m, const AHist *hist, const char *sys, AHist *out) {
+    const int budget = SESS_COLD;
+    for (int i = 0; i < hist->n; i++) ah_push(out, hist->v[i].role, hist->v[i].s, strlen(hist->v[i].s));
     if (out->n == 0 || sess_msg_tokens(m, out, sys) <= budget) return;
-    /* guarda os dois ultimos pedidos do usuario (com o que veio depois); resume o resto */
     int k = -1, nu = 0;
     for (int i = out->n - 1; i >= 0; i--) if (out->v[i].role == 'u' && ++nu == 2) { k = i; break; }
     if (k <= 0) for (int i = out->n - 1; i >= 0; i--) if (out->v[i].role == 'u') { k = i; break; }
     if (k <= 0) return;
-    char *sm = allow_sum ? ah_summary(m, out, k) : NULL;
     AHist nh = {0};
-    if (sm) {
-        Buf u = {0};
-        buf_str(&u, "[Resumo da conversa anterior, feito para economizar contexto]\n"); buf_str(&u, sm); rz_capsule(&u);
-        ah_push(&nh, 'u', u.p, u.n); ah_push(&nh, 'a', "Entendido. Sigo a partir do resumo.", 35);
-        free(u.p); free(sm);
-    } else if (out->v[0].role == 'u' && strncmp(out->v[0].s, "[Resumo da conversa anterior", 28) == 0 && out->n > 1) {
-        ah_push(&nh, 'u', out->v[0].s, strlen(out->v[0].s)); ah_push(&nh, 'a', out->v[1].s, strlen(out->v[1].s));   /* resumo que ja existia */
-    }
+    {   Buf u = {0};
+        if (rz_capsule(&u) && u.n > 2) { ah_push(&nh, 'u', u.p + 2, u.n - 2); ah_push(&nh, 'a', "Understood. I continue from this state.", 39); }
+        free(u.p); }
     for (int i = k; i < out->n; i++) ah_push(&nh, out->v[i].role, out->v[i].s, strlen(out->v[i].s));
     if (!g_ah_g4 && sess_msg_tokens(m, &nh, sys) > budget * 2) ah_mask(&nh, 0, (size_t)budget * 4, 0);      /* o que sai fica guardado em disco e volta com o Read */
     while (nh.n > 2 && sess_msg_tokens(m, &nh, sys) > budget * 2) {      /* ainda grande demais: encolhe ferramentas */
@@ -180,7 +175,7 @@ static void sess_compact(Model *m, const AHist *hist, const char *sys, int allow
         for (int i = 0; i < nh.n; i++) ch += ah_shrink_tool(&nh.v[i]);
         if (!ch) break;
     }
-    rd_forget_all();      /* a conversa foi resumida: o que o Read entregou saiu do contexto */
+    rd_forget_all();      /* a conversa encolheu: o que o Read entregou saiu do contexto */
     ah_clear(out); free(out->v); *out = nh;
 }
 /* bloco extra no fim do .ksess (versao 1), para gerar dados de treino a partir das sessoes (tools/dataset):
@@ -220,18 +215,28 @@ static void sess_wext(FILE *f, const Model *m, const char *sys, const AHist *his
     for (int i = 0; i < full->n; i++) { fputc(full->v[i].role, f); fwrite(off + 2 * i, 4, 2, f); }
     free(off); free(r.p);
 }
-/* grava a sessao em g_sess_path (se houver). full: conversa inteira; hist: o que esta no cache */
-static void sess_save(Model *m, const char *sys, const AHist *hist, const AHist *full, int allow_sum) {
+/* grava a sessao em g_sess_path (se houver). full: conversa inteira; hist: o que esta no cache, gravado inteiro ate a ultima
+   resposta (a versao curta so e feita na retomada a frio, sess_compact). keep_kv: fechamento (sair, trocar de sessao, recarga):
+   grava tambem o cache KV, se ele e exatamente essa conversa, e a retomada a abre inteira na hora (sess_resume). */
+static void sess_save(Model *m, const char *sys, const AHist *hist, const AHist *full, int keep_kv) {
     if (!g_sess_path[0] || !hist->n || !sys[0]) return;
     const Config *c = &m->cfg;
     AHist cp = {0};
-    sess_compact(m, hist, sys, allow_sum, &cp);
+    int last = hist->n - 1;
+    while (last >= 0 && hist->v[last].role != 'a') last--;      /* termina numa resposta */
+    for (int i = 0; i <= last; i++) ah_push(&cp, hist->v[i].role, hist->v[i].s, strlen(hist->v[i].s));
     if (!cp.n) { free(cp.v); return; }
     Buf r = {0}; Ids ids = {0};
     ah_render(&cp, sys, &r);
     if (c->add_bos && c->bos >= 0) ids_push(&ids, c->bos);
     encode(&m->tk, r.p, &ids);
     free(r.p);
+    int kvs = 0;
+    if (keep_kv && kvt.on && !kvt.bad && kvt.n == ids.n && memcmp(kvt.ids, ids.ids, sizeof(int) * (size_t)ids.n) == 0) {
+        int ngl, esz, backend;
+        if (pfx_geom(m, &ngl, &esz, &backend) && !(getenv("KATANA_PFX") && atoi(getenv("KATANA_PFX")) == 0))
+            kvs = pfx_save(m, pfx_key(m, ids.ids, ids.n, ngl, esz, backend), ids.n, ngl, esz, backend);
+    }
     char tmp[1100]; snprintf(tmp, sizeof tmp, "%s.tmp", g_sess_path);
     FILE *f = fopen(tmp, "wb");
     if (f) {
@@ -248,13 +253,14 @@ static void sess_save(Model *m, const char *sys, const AHist *hist, const AHist 
         const int ok = !ferror(f);
         if (fclose(f) == 0 && ok) { remove(g_sess_path); if (rename(tmp, g_sess_path) != 0) remove(tmp); }
         else remove(tmp);
-        fprintf(stderr, "%s[sessao gravada: %d mensagens compactas (%d tokens), %d no total, calor de %d camadas]%s\n",
-                CE(C_DIM), cp.n, ids.n, full->n, NL, CE(C_RESET));
+        fprintf(stderr, "%s[sessao gravada: %d mensagens (%d tokens)%s, %d no total, calor de %d camadas]%s\n",
+                CE(C_DIM), cp.n, ids.n, kvs ? ", cache KV em disco" : "", full->n, NL, CE(C_RESET));
         sess_purge(g_sess_path);
     }
     free(ids.ids); ah_clear(&cp); free(cp.v);
 }
-/* retoma a sessao do arquivo: aquece os especialistas dela e poe a conversa compacta no cache.
+/* retoma a sessao do arquivo: aquece os especialistas dela e poe a conversa no cache. Com o cache KV dela em disco (gravado no
+   fechamento), a conversa volta inteira; sem ele, longa demais para recalcular, volta a versao curta (sess_compact).
    Devolve o novo pos (ou -1). */
 static int sess_resume(Model *m, const char *path, const char *sys, AHist *hist, AHist *full) {
     const Config *c = &m->cfg;
@@ -283,7 +289,6 @@ static int sess_resume(Model *m, const char *path, const char *sys, AHist *hist,
     const AHist *use = &cp;
     for (int i = 0; i < use->n; i++) ah_push(hist, use->v[i].role, use->v[i].s, strlen(use->v[i].s));
     for (int i = 0; i < fl.n; i++) ah_push(full, fl.v[i].role, fl.v[i].s, strlen(fl.v[i].s));
-    if (rz_flag("KATANA_RESUME_REHYDRATE")) rz_rehydrate(m, hist, sys);      /* o contexto vem do estado do trabalho, nao de turnos velhos (resume_note.c; desligado) */
     Buf r = {0}; Ids ids = {0};
     ah_render(hist, sys, &r);
     if (c->add_bos && c->bos >= 0) ids_push(&ids, c->bos);
@@ -291,16 +296,28 @@ static int sess_resume(Model *m, const char *path, const char *sys, AHist *hist,
     free(r.p);
     const int ids_eq = ids.n == nid && memcmp(ids.ids, sid, sizeof(int) * (size_t)nid) == 0;
     free(sid);
+    int ngl, esz, backend, kv = 0, cold = 0;
+    const int geo = pfx_geom(m, &ngl, &esz, &backend) && !(getenv("KATANA_PFX") && atoi(getenv("KATANA_PFX")) == 0);
+    if (geo && pfx_load(m, pfx_key(m, ids.ids, ids.n, ngl, esz, backend), ids.n, ngl, esz, backend)) { kv = 1; vis_seq(m, ids.ids, ids.n, 0); kvt_load(ids.ids, ids.n); }
+    else if (sess_msg_tokens(m, hist, sys) > SESS_COLD) {      /* sem o cache: a versao curta */
+        AHist sh = {0};
+        sess_compact(m, hist, sys, &sh);
+        ah_clear(hist); free(hist->v); *hist = sh; cold = 1;
+        ids.n = 0;
+        ah_render(hist, sys, &r);
+        if (c->add_bos && c->bos >= 0) ids_push(&ids, c->bos);
+        encode(&m->tk, r.p, &ids);
+        free(r.p);
+    }
     if (getenv("KATANA_RESUME_DBG")) fprintf(stderr, "[retomar: %d tokens prontos em %.2f s]\n", ids.n, now_sec() - t0);
     if (ids.n + 64 >= c->ctx) {
         fprintf(stderr, "[retomar: a conversa (%d tokens) nao cabe no contexto de %d]\n", ids.n, c->ctx);
         free(ids.ids); ah_clear(hist); ah_clear(&cp); ah_clear(&fl); free(cp.v); free(fl.v); return -1;
     }
-    int ngl, esz, backend, kv = 0;
-    const int geo = pfx_geom(m, &ngl, &esz, &backend) && !(getenv("KATANA_PFX") && atoi(getenv("KATANA_PFX")) == 0);
     const uint64_t key = geo ? pfx_key(m, ids.ids, ids.n, ngl, esz, backend) : 0;
-    if (getenv("KATANA_RESUME_DBG")) fprintf(stderr, "[retomar: geo=%d chave=%016llx em %.2f s]\n", geo, (unsigned long long)key, now_sec() - t0);
-    if (geo && pfx_load(m, key, ids.n, ngl, esz, backend)) { kv = 1; vis_seq(m, ids.ids, ids.n, 0); kvt_load(ids.ids, ids.n); }
+    if (getenv("KATANA_RESUME_DBG")) fprintf(stderr, "[retomar: geo=%d chave=%016llx kv=%d curta=%d em %.2f s]\n", geo, (unsigned long long)key, kv, cold, now_sec() - t0);
+    if (kv) {}
+    else if (geo && pfx_load(m, key, ids.n, ngl, esz, backend)) { kv = 1; vis_seq(m, ids.ids, ids.n, 0); kvt_load(ids.ids, ids.n); }
     else {
         if (ids.n > 800) {
             fprintf(stderr, "[retomar: recalculando %d tokens (so na primeira vez; depois o cache em disco abre na hora)]\n", ids.n);
@@ -311,8 +328,8 @@ static int sess_resume(Model *m, const char *path, const char *sys, AHist *hist,
         if (geo && ids.n >= 32) pfx_save(m, key, ids.n, ngl, esz, backend);
     }
     const double dt = now_sec() - t0;
-    fprintf(stderr, "%s[sessao retomada: %d mensagens (%d no total), %d tokens %s em %.2f s; %d especialistas aquecidos%s%s]%s\n",
-            CE(C_DIM), hist->n, fl.n, ids.n, kv ? "com o KV carregado do disco" : "recalculados", dt, warm,
+    fprintf(stderr, "%s[sessao retomada: %d mensagens%s (%d no total), %d tokens %s em %.2f s; %d especialistas aquecidos%s%s]%s\n",
+            CE(C_DIM), hist->n, cold ? " (versao curta: sem o cache dela em disco)" : "", fl.n, ids.n, kv ? "com o KV carregado do disco" : "recalculados", dt, warm,
             same ? "" : "; modelo diferente do que gravou (calor ignorado)", ids_eq ? "" : "; ids refeitos (sistema mudou)", CE(C_RESET));
     if (getenv("KATANA_UI")) { printf("\x01" "RESUME %d %d %d %d %.2f %s\n", hist->n, fl.n, ids.n, warm, dt, kv ? "kv" : "calc"); printf("\x01" "TOKENS %d %d\n", ids.n, c->ctx); fflush(stdout); }
     const int n = ids.n;
@@ -718,7 +735,7 @@ static int agent(Model *m, int max_tokens, float temp) {
             while (*pa == ' ') pa++;
             if (!cml) { fprintf(stderr, "[sessions: not supported in this format]\n"); g_no_ready = !res; continue; }
             g_stop = 0; g_busy = 1;
-            if (!first && hist.n && (res || strcmp(pa, g_sess_path) != 0)) sess_save(m, sys, &hist, &slog, 0);   /* fecha a sessao atual */
+            if (!first && hist.n && (res || strcmp(pa, g_sess_path) != 0)) sess_save(m, sys, &hist, &slog, 1);   /* fecha a sessao atual */
             ct_session_reset(); flow_reset();      /* o fluxo da conversa anterior nao pode sobrar na nova */
             if (res || (g_rz.file[0] && strcmp(pa, g_sess_path) != 0)) rz_close();      /* o estado da sessao que sai */
             if (res) {
@@ -776,7 +793,7 @@ static int agent(Model *m, int max_tokens, float temp) {
         const int cmd = console_cmd(line, &tr, extra, sizeof extra, &reset);   /* /sistema acrescenta instrucoes ao prompt do agente */
         if (cmd == 2) break;
         if (reset) {
-            if (cml && !first && hist.n) { g_busy = 1; sess_save(m, sys, &hist, &slog, 0); g_busy = 0; }   /* fecha a sessao */
+            if (cml && !first && hist.n) { g_busy = 1; sess_save(m, sys, &hist, &slog, 1); g_busy = 0; }   /* fecha a sessao */
             g_sess_path[0] = 0;
             pos = 0; first = 1; ah_clear(&hist); ah_clear(&slog); todo_clear(); ct_session_reset(); rcard_reset(); ru_clear(); undo_pend = 0; uioe_inv_reset(usess); flow_reset(); rz_close();
         }
@@ -976,7 +993,7 @@ static int agent(Model *m, int max_tokens, float temp) {
                     FILE *df = fopen(getenv("KATANA_CTX_DUMP"), "wb"); if (df) { if (rr.p) fwrite(rr.p, 1, rr.n, df); fclose(df); }
                     free(rr.p);
                 }
-                sess_save(m, sys, &hist, &slog, 0);      /* barato: sem resumir (nao mexe no cache KV) */
+                sess_save(m, sys, &hist, &slog, 0);      /* barato: so o texto (o cache KV vai no fechamento) */
                 if (rz_on()) rz_ev('C', rz_i(hist.n), NULL);      /* ponto limpo: o modelo respondeu */
             }
             free(ids.ids);
@@ -1255,7 +1272,7 @@ static int agent(Model *m, int max_tokens, float temp) {
         }
         buf_str(&tr, "\n");
     }
-    if (cml && !first && hist.n) { g_stop = 0; sess_save(m, sys, &hist, &slog, 1); }    /* ao sair: resume se precisar */
+    if (cml && !first && hist.n) { g_stop = 0; sess_save(m, sys, &hist, &slog, 1); }    /* ao sair: com o cache KV em disco */
     rz_close();
 #undef AGENT_SYS
     moe_report();

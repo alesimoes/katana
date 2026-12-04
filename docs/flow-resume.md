@@ -68,7 +68,6 @@ the tree).
 | `KATANA_RESUME=0` | on | turns the whole feature off: no file, no block | - |
 | `KATANA_RESUME_MAX=N` | 1200 | byte cap of the `resume` block (clamped to 400..3000) | - |
 | `KATANA_RESUME_IDLE_MIN=N` | 30 | minutes of silence after which the next request gets the short block | - |
-| `KATANA_RESUME_REHYDRATE=0` | on | on session resume, old turns are replaced by the capsule | - |
 | `KATANA_RESUME_PROBE=0` | on | one logit probe after re-entry checks the model's next tool | - |
 | `KATANA_RESUME_WAKE=0` | on | a task that ends while the agent is idle starts a turn | - |
 | `KATANA_RESUME_RECALL=0` | on | a suspended job is restored when the user returns to it | - |
@@ -374,20 +373,21 @@ deltas, live tasks) go in the tail block. Stable-first ordering keeps the recomp
 `g_fl.emitted_st = -1` (the `fresh` test of `flow.c:588` then re-emits the `next` line on the following result) and
 write `N summary`. The summary instruction text (`KNF_COMPACT`) does not change.
 
-### 7.5 Rehydration (off: `KATANA_RESUME_REHYDRATE=1`)
+### 7.5 Session resume (2026-12-03)
 
-Today a resumed context is "old summary if one exists + the last two requests, tool results masked"
-(`sess_compact`, `loop.c:143-173`). After a crash there is no summary at all. Rehydration builds the context from
-the state instead of from old turns, with no model call:
+The `.ksess` file holds the whole conversation that was in the cache, up to the last answer (`sess_save`). On the
+closing saves (quit, session switch, `/new`, GPU reload) the KV cache of that conversation is also written to disk
+(`pfx_save`), but only when the cache holds exactly that conversation (`kvt` ids equal to the re-encoded text). On
+resume (`sess_resume`), when the KV file for the whole conversation exists, it is loaded and the conversation comes
+back whole, with nothing recomputed. Without it, and with more than `SESS_COLD` (1500) tokens of messages, the cold
+path (`sess_compact`) keeps the last two user requests and replaces everything before them by two messages: user =
+`KNF_RESUME_CAPSULE` body (the capsule), assistant = `Understood. I continue from this state.`; results over budget
+leave with `ah_mask` (web results keep the lines that match the query). No model call. The cold path is short because
+recomputing is slow: on 2026-12-01, 519 new tokens over an 18k-token context took 90 s.
 
-`rz_rehydrate(m, hist, sys)`, called in `sess_resume` right after `hist` is filled (`loop.c:272`) and before the
-ids are encoded (`loop.c:274`). It applies only when the state has work (7.1) and the messages before the last
-user request hold more than 600 tokens. It replaces everything before the last user request by two messages: user
-= `KNF_RESUME_CAPSULE` body (the capsule), assistant = `Understood. I continue from this state.`; the last request
-and what followed stay whole, masked with `ah_mask` as `loop.c:165` does if over 3000 tokens. The full transcript
-(`full`, the visible conversation) is untouched: this is the same class of change as compaction, not a rollback.
-Because the capsule is deterministic and stable, the second resume of the same session finds its KV on disk under
-the same key (`pfx_save`, `loop.c:298`).
+Before this, every save wrote a 1500-token version and the rehydration (on by default) cut the resumed context to the
+last request with 6000 bytes of results, so a resumed session lost the web pages it was working from (the Edit loop of
+2026-12-01). Rehydration was removed; the cold path took its place.
 
 ## 8. Using the state after re-entry
 
@@ -526,7 +526,7 @@ step (the owner pushes). Steps 11 to 14 are off by default behind their variable
    in `flow_after` (`flow.c:580`); the short form in `rz_body`. Done: compiles.
 10. **Dead attempts and score.** The `rz_before` deviation of 8.1 inside `flow_before` (`flow.c:499`), strict
     mode; the passive score of section 9 and `katana flow resume-report`. Done: compiles.
-11. **Rehydration (off).** `rz_rehydrate()` and its call at `loop.c:272`. Done: compiles; default path unchanged.
+11. **Rehydration.** Removed on 2026-12-03; the cold path of the session resume (7.5) took its place.
 12. **Probe (off).** `rz_probe()` in the first `flow_after` after a re-entry. Done: compiles.
 13. **Wake and recall (off).** `rz_wake_line` in `ct_idle_line` (`tools/table.c:239`, prototype there);
     `rz_suspend`, `rz_try_recall` in `flow_request`. Done: compiles.

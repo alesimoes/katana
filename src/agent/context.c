@@ -231,6 +231,61 @@ static void ah_outline(const char *a, const char *e, Buf *o) {
         l = z + 1;
     }
 }
+/* resultado da web que sai do contexto: ficam as linhas que mais casam com a busca (palavras de 4 ou mais letras do endereco ou da
+   consulta; numero conta um pouco), ate AH_WEB_KEEP bytes, na ordem do texto; sem nenhuma que case, o comeco. Era o material que
+   faltava depois: em 01/12 o Edit repetiu 8 vezes sem nada novo para escrever, em 24/11 a mesma busca rodou 16 vezes. */
+#define AH_WEB_KEEP 600
+static int ah_wch(unsigned char c) { return (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c >= 0x80; }
+static int ah_has_ci(const char *s, size_t n, const char *w) {
+    const size_t wl = strlen(w);
+    for (size_t i = 0; i + wl <= n; i++) {
+        size_t k = 0;
+        while (k < wl) { unsigned char a = (unsigned char)s[i + k]; if (a >= 'A' && a <= 'Z') a = (unsigned char)(a + 32); if (a != (unsigned char)w[k]) break; k++; }
+        if (k == wl) return 1;
+    }
+    return 0;
+}
+static void ah_web_lines(const char *a, const char *e, const char *key, Buf *o) {
+    static const char *const SKIP[] = { "http", "https", "www", "html", "htm", "php", "index", NULL };
+    char w[16][32]; int nw = 0;
+    for (const char *p = key; *p && nw < 16;) {
+        while (*p && !ah_wch((unsigned char)*p)) p++;
+        const char *s = p; while (*p && ah_wch((unsigned char)*p)) p++;
+        const size_t n = (size_t)(p - s);
+        if (n < 4 || n >= 32) continue;
+        for (size_t k = 0; k < n; k++) { unsigned char c = (unsigned char)s[k]; w[nw][k] = (char)(c >= 'A' && c <= 'Z' ? c + 32 : c); }
+        w[nw][n] = 0;
+        int sk = 0; for (int k = 0; SKIP[k]; k++) if (!strcmp(w[nw], SKIP[k])) sk = 1;
+        for (int k = 0; k < nw && !sk; k++) if (!strcmp(w[k], w[nw])) sk = 1;
+        if (!sk) nw++;
+    }
+    enum { NL = 512 };
+    static struct { const char *s; size_t n; int sc, pick; } ln[NL];
+    int nl = 0;
+    for (const char *l = a; l < e && nl < NL;) {
+        const char *z = memchr(l, '\n', (size_t)(e - l)); if (!z) z = e;
+        const char *s = l; while (s < z && (*s == ' ' || *s == '\t')) s++;
+        size_t n = (size_t)(z - s); while (n && (s[n - 1] == ' ' || s[n - 1] == '\r')) n--;
+        if (n >= 3) {
+            if (n > 200) { n = 200; while (n && ((unsigned char)s[n] & 0xC0) == 0x80) n--; }
+            int sc = 0;
+            for (int k = 0; k < nw; k++) sc += 2 * ah_has_ci(s, n, w[k]);
+            if (sc) for (size_t k = 0; k < n; k++) if (s[k] >= '0' && s[k] <= '9') { sc++; break; }
+            ln[nl].s = s; ln[nl].n = n; ln[nl].sc = sc; ln[nl].pick = 0; nl++;
+        }
+        l = z + 1;
+    }
+    size_t used = 0;
+    for (int got = 1; got;) {      /* a melhor que ainda cabe, de novo e de novo */
+        got = 0; int b = -1;
+        for (int i = 0; i < nl; i++) if (!ln[i].pick && ln[i].sc > 0 && used + ln[i].n + 1 <= AH_WEB_KEEP && (b < 0 || ln[i].sc > ln[b].sc)) b = i;
+        if (b >= 0) { ln[b].pick = 1; used += ln[b].n + 1; got = 1; }
+    }
+    if (!used) for (int i = 0; i < nl && used + ln[i].n + 1 <= AH_WEB_KEEP * 2 / 3; i++) { ln[i].pick = 1; used += ln[i].n + 1; }
+    if (!used) return;
+    buf_str(o, "\nkept lines:");
+    for (int i = 0; i < nl; i++) if (ln[i].pick) { buf_str(o, "\n"); buf_add(o, ln[i].s, ln[i].n); }
+}
 static int g_ah_first;      /* so contando: a primeira mensagem que mudaria */
 /* first: mensagens antes dela nao mudam; passes: quantas voltas; left: so conta (nada muda) e devolve ali o que sobraria */
 static int ah_mask_at(AHist *h, int from, size_t budget, int keep_from, int first, int passes, size_t *left) {
@@ -276,7 +331,9 @@ static int ah_mask_at(AHist *h, int from, size_t budget, int keep_from, int firs
             const int old = R[i].whole && R[i].key[0] && !R[i].newest;
             if (pass < 3 && keep_from > 0 && R[i].msg >= keep_from) continue;
             if (pass == 0 ? !old : pass == 1 ? R[i].newest : 0) continue;
-            R[i].drop = 1; total -= n - 160 < n ? n - 160 : n; out++;
+            const size_t kept = 160 + (!strcmp(R[i].name, "WebSearch") || !strcmp(R[i].name, "WebFetch") ? AH_WEB_KEEP + 16 : 0);
+            if (n <= kept + 200) continue;      /* tirar quase nao liberaria nada */
+            R[i].drop = 1; total -= n - kept; out++;
             ru_forget(R[i].name, R[i].key);      /* o resultado saiu do contexto: a mesma chamada roda de novo (reuse.c) */
             if (!strcmp(R[i].name, "Read")) rd_forget_key(R[i].key);      /* o que esse Read entregou saiu do contexto: uma releitura entrega de novo */
         }
@@ -300,7 +357,7 @@ static int ah_mask_at(AHist *h, int from, size_t budget, int keep_from, int firs
         const int web = !strcmp(R[i].name, "WebSearch") || !strcmp(R[i].name, "WebFetch");
         if (web) f[0] = 0;
         KNOTE(REMOVED, t, sizeof t, R[i].name, R[i].key[0] ? " " : "", R[i].key, R[i].e - R[i].a,
-              old ? "a newer reading of this file is below" : web ? "run it again, with a different query or page if you can, only if you need more of it" : !strcmp(R[i].name, "Read") || !f[0] ? "call it again if you need it" : "to see it again, Read ", !old && strcmp(R[i].name, "Read") && f[0] ? f : "", "");
+              old ? "a newer reading of this file is below" : web ? "the lines that matched the search are kept below; run it again, with a different query or page if you can, only if you need more of it" : !strcmp(R[i].name, "Read") || !f[0] ? "call it again if you need it" : "to see it again, Read ", !old && strcmp(R[i].name, "Read") && f[0] ? f : "", "");
         buf_str(&o, t);
         if (!strcmp(R[i].name, "Bash")) {                /* o fim da saida de um comando costuma ser o que importa (erro, codigo) */
             const char *b = mg->s + R[i].a, *e = mg->s + R[i].e, *f = NULL;
@@ -313,6 +370,7 @@ static int ah_mask_at(AHist *h, int from, size_t budget, int keep_from, int firs
             }
         }
         if (!strcmp(R[i].name, "Read") && !old && in && fim) ah_outline(in + 1, fim, &o);
+        if (web && in && fim) ah_web_lines(in + 1, fim, R[i].key, &o);
         buf_str(&o, "\n</tool_response>");
         buf_str(&o, mg->s + R[i].e);
         free(mg->s); mg->s = o.p;
@@ -742,6 +800,21 @@ static int compact_test(void) {
     ah_push(&g, 't', two, strlen(two));
     for (int i = 0; i < 3; i++) { ah_push(&g, 'a', call[6], strlen(call[6])); ah_push(&g, 't', "<tool_response>\n[resultado da ferramenta Bash, x]\nok\n[fim do resultado da ferramenta Bash]\n</tool_response>", 106); }
     CK(ah_mask(&g, 0, 4000, 0) == 1 && strstr(g.v[2].s, "Read a.c was removed") && strstr(g.v[2].s, "BB "), "duas respostas na mesma mensagem");
+    {   /* resultado da web que sai: ficam as linhas que casam com a busca */
+        AHist wb = {0}; Buf w = {0};
+        const char *wc = "<tool_call>\n<function=WebFetch>\n<parameter=url>\nhttps://loja.example/produtos/lipoland-tirzepatida-15mg/\n</parameter>\n</function>\n</tool_call>";
+        ah_push(&wb, 'u', "p", 1); ah_push(&wb, 'a', wc, strlen(wc));
+        buf_str(&w, "<tool_response>\n[resultado da ferramenta WebFetch, x]\n");
+        for (int i = 0; i < 60; i++) buf_str(&w, "menu carrinho entrar cadastro rodape politica de privacidade\n");
+        buf_str(&w, "Lipoland tirzepatida 15 mg: aplicar 1 vez por semana, subcutanea\n");
+        for (int i = 0; i < 60; i++) buf_str(&w, "frete gratis nas compras acima de cem reais\n");
+        buf_str(&w, "[fim do resultado da ferramenta WebFetch]\n</tool_response>");
+        ah_push(&wb, 't', w.p, w.n);
+        for (int i = 0; i < 3; i++) { ah_push(&wb, 'a', call[6], strlen(call[6])); ah_push(&wb, 't', "<tool_response>\n[resultado da ferramenta Bash, x]\nok\n[fim do resultado da ferramenta Bash]\n</tool_response>", 106); }
+        CK(ah_mask(&wb, 0, 1000, 0) == 1 && strstr(wb.v[2].s, "was removed") && strstr(wb.v[2].s, "kept lines:\nLipoland tirzepatida 15 mg: aplicar 1 vez por semana") && !strstr(wb.v[2].s, "frete gratis"), "web: sai e deixa a linha que casa com a busca");
+        CK(strstr(wb.v[2].s, "</tool_response>") && strlen(wb.v[2].s) < 1200, "web: o que fica e curto e fechado");
+        ah_clear(&wb); free(wb.v); free(w.p);
+    }
     {   /* leitura inteira + parcial + nota de diferenca do mesmo arquivo */
         AHist d = {0}; char w[4000], rd[200];
         const char *rc = "<tool_call>\n<function=Read>\n<parameter=file_path>\nz.c\n</parameter>\n</function>\n</tool_call>";
