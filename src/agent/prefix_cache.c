@@ -80,13 +80,20 @@ static int pfx_ssm_io(Model *m, FILE *f, int n, int backend, int dir) {      /* 
 /* ajustes por variavel de ambiente que mudam os numeros do cache KV (quantos e quais especialistas, pulo pelo portao,
    cache de especialistas consciente do roteamento, copia fria da arena, conta exata, estado do DeltaNet na GPU):
    entram na chave em ordem de nome, para um prefixo gravado com um ajuste nunca ser lido com outro */
-static const char *const pfx_env_pre[] = { "KATANA_MOE_", "KATANA_GATE_", "KATANA_EXPERT_", "KATANA_EXACT", "KATANA_CPU_KV", "KATANA_KV16", "KATANA_QN_", "KATANA_VK_ROUTER", "KATANA_VK_GPUROUTER" };
+static const char *const pfx_env_pre[] = { "KATANA_MOE_", "KATANA_GATE_", "KATANA_EXPERT_", "KATANA_EXACT", "KATANA_CPU_KV", "KATANA_KV16", "KATANA_QN_", "KATANA_VK_ROUTER", "KATANA_VK_GPUROUTER", "KATANA_SPEC_Q8" };
+/* dentro desses prefixos, as que so mexem em leitura, previsao, perfil ou depuracao (nao mudam os numeros do KV) */
+static const char *const pfx_env_skip[] = { "KATANA_EXPERT_IO=", "KATANA_EXPERT_DIRECT=", "KATANA_EXPERT_HUGE=", "KATANA_EXPERT_MMAP=", "KATANA_EXPERT_PFD=",
+    "KATANA_EXPERT_PFN=", "KATANA_EXPERT_PRED=", "KATANA_EXPERT_PINBIG=", "KATANA_EXPERT_GROUP=", "KATANA_MOE_PF", "KATANA_MOE_PREDICT",
+    "KATANA_QN_DBG=", "KATANA_QN_PROF=" };
 static int pfx_env_cmp(const void *x, const void *y) { return strcmp(*(char *const *)x, *(char *const *)y); }
 static uint64_t pfx_env_hash(uint64_t h) {
     extern char **environ;
     const char *v[256]; int n = 0;
     for (char **e = environ; e && *e && n < 256; e++) {
         if (strstr(*e, "_TRACE=") || strstr(*e, "_STATS=") || strstr(*e, "_PROF=")) continue;     /* so impressao */
+        int skip = 0;
+        for (size_t i = 0; i < sizeof pfx_env_skip / sizeof *pfx_env_skip && !skip; i++) skip = !strncmp(*e, pfx_env_skip[i], strlen(pfx_env_skip[i]));
+        if (skip) continue;
         for (size_t i = 0; i < sizeof pfx_env_pre / sizeof *pfx_env_pre; i++)
             if (!strncmp(*e, pfx_env_pre[i], strlen(pfx_env_pre[i]))) { v[n++] = *e; break; }
     }
