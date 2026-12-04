@@ -1352,6 +1352,7 @@ static int run_main(int argc, char **argv) {
         return 0;
     }
     if (argc >= 3 && strcmp(argv[1], "selftest") == 0) {
+        perfil_apply(argv[2], 0);      /* mesmo perfil (backend, KV, contexto) do uso real: testa o grafo que roda */
         Model m; memset(&m, 0, sizeof m);
         load_model(&m, argv[2]);
         print_info(&m);

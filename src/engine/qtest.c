@@ -348,7 +348,10 @@ static int selftest(Model *m) {
     }
     int ok = worst < 1e-4 && worst_int < 1e-4;
     printf("produtos: %s (pior erro relativo: exato %.2e, CPU inteiro %.2e)\n", ok ? "OK" : "FALHOU", worst, worst_int);
-    if (gpu.vk && !vkg.on) printf("Vulkan: grafo na CPU (verificacoes de grafo completo puladas)\n");
+    /* GPU Vulkan presente sem o grafo completo (modo hibrido): as verificacoes do grafo nao rodam; o resumo diz
+       NAO TESTADO e o retorno e 2, nunca OK silencioso */
+    const int untested = gpu.vk && !vkg.on;
+    if (untested) printf("Vulkan: grafo completo NAO TESTADO (modo hibrido: verificacoes de grafo completo puladas)\n");
 
     if (gpu.n_gl > 0 || vkg.on || gpu.mv_host) {   /* mesma sequencia pela GPU (em lote e token a token) e pela CPU pura */
         const int V = c->vocab, N = 23;
@@ -489,7 +492,8 @@ static int selftest(Model *m) {
         ok = ok && oke;
         free(lg_seq);
     }
-    return ok ? 0 : 1;
+    printf("selftest: %s\n", !ok ? "FALHOU" : untested ? "NAO TESTADO (grafo completo da GPU pulado)" : vkg.on ? "OK (grafo completo da GPU testado)" : "OK");
+    return !ok ? 1 : untested ? 2 : 0;
 }
 
 /* comando oculto `vkcheck modelo texto.txt [ngen]`: processa o texto (ate ~600 tokens) em lote e depois token a token em Vulkan
