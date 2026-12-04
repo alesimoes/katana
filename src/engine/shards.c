@@ -46,16 +46,63 @@ static void sha_hex(const void *data, size_t n, char *hex) {
     for (int k = 0; k < 8; k++) snprintf(hex + 8 * k, 9, "%08x", s.h[k]);
 }
 
+#ifdef _WIN32
+#define FSEEK64 _fseeki64
+#else
+#define FSEEK64 fseeko
+#endif
 /* ---------- shards: buffers ja no layout da GPU, um arquivo cada, com hash no manifesto ----------
  * <modelo>.gguf.ktn/manifest.txt + <nome>.bin. `katana pack` gera, a carga usa se existir
  * (pula a conversao do GGUF) e `katana verify` confere os hashes. E a unidade que uma rede
  * p2p distribuiria: cada shard e autocontido e verificavel pelo hash. */
 typedef struct { char name[32]; size_t bytes; char hex[65]; } Shard;
-static struct { char dir[1024]; int use, n, cap; Shard *e; } shards;
+static struct { char dir[1024]; int use, n, cap; Shard *e; size_t nbase; const Mat **dirty; int ndirty, capdirty; } shards;
+
+/* identidade barata do GGUF de origem: tamanho, data de modificacao e SHA-256 do cabecalho (1 MB), do fim (64 KB) e
+   de 32 blocos de 64 KB espalhados pelo arquivo. Um GGUF regravado com o mesmo tamanho muda a identidade e os shards
+   deixam de valer (katana pack refaz). 0 se nao abriu o arquivo. */
+static int shards_ident(const char *path, char hex[65]) {
+    struct stat st;
+    if (stat(path, &st) != 0) return 0;
+    FILE *f = fopen(path, "rb");
+    if (!f) return 0;
+    const size_t HB = (size_t)1 << 20, BB = (size_t)64 << 10, NB = 32;
+    uint8_t *b = malloc(32 + HB + (NB + 1) * BB);
+    if (!b) { fclose(f); return 0; }
+    uint64_t meta[4] = { (uint64_t)st.st_size, (uint64_t)st.st_mtime, 0, 0 };
+#if !defined(_WIN32) && !defined(__APPLE__)
+    meta[2] = (uint64_t)st.st_mtim.tv_nsec;
+#endif
+    memcpy(b, meta, 32);
+    size_t n = 32;
+    const uint64_t fs = (uint64_t)st.st_size;
+    n += fread(b + n, 1, HB, f);
+    for (size_t i = 0; i <= NB; i++) {
+        const uint64_t at = i == NB ? (fs > BB ? fs - BB : 0) : fs / (NB + 1) * (i + 1);
+        if (FSEEK64(f, (int64_t)at, SEEK_SET) != 0) break;
+        n += fread(b + n, 1, BB, f);
+    }
+    fclose(f);
+    sha_hex(b, n, hex);
+    free(b);
+    return 1;
+}
+
+/* matriz trocada por uma especializacao (KATANA_SPEC, tensor inteiro treinado): o shard do modelo base nao serve
+   para ela (ex.: uma cabeca treinada nao pode pegar o head.bin da base) */
+static void shards_mark_dirty(const Mat *w) {
+    if (shards.ndirty == shards.capdirty) { shards.capdirty = shards.capdirty ? 2 * shards.capdirty : 64; shards.dirty = realloc(shards.dirty, (size_t)shards.capdirty * sizeof *shards.dirty); }
+    shards.dirty[shards.ndirty++] = w;
+}
+static int shards_pristine(Mat **ms, int n) {
+    for (int i = 0; i < n; i++) for (int k = 0; k < shards.ndirty; k++) if (shards.dirty[k] == ms[i]) return 0;
+    return 1;
+}
 
 static void shards_open(const char *path, int64_t fsz) {
-    char mf[1100], line[256];
+    char mf[1100], line[256], ident[80] = "", want[65];
     long long origem = -1;
+    shards.nbase = (size_t)fsz; shards.n = 0; shards.use = 0;
     snprintf(shards.dir, sizeof shards.dir, "%s.ktn", path);
     if (getenv("KATANA_NOSHARDS")) return;
     snprintf(mf, sizeof mf, "%s/manifest.txt", shards.dir);
@@ -64,6 +111,7 @@ static void shards_open(const char *path, int64_t fsz) {
     while (fgets(line, sizeof line, f)) {
         Shard e; unsigned long long b;
         if (sscanf(line, "origem %lld", &origem) == 1) continue;
+        if (sscanf(line, "ident %64s", ident) == 1) continue;
         if (sscanf(line, "%64s %llu %31s", e.hex, &b, e.name) == 3 && strlen(e.hex) == 64) {
             if (shards.n == shards.cap) { shards.cap = shards.cap ? shards.cap * 2 : 256; shards.e = realloc(shards.e, shards.cap * sizeof(Shard)); }
             e.bytes = (size_t)b;
@@ -71,7 +119,8 @@ static void shards_open(const char *path, int64_t fsz) {
         }
     }
     fclose(f);
-    shards.use = origem == (long long)fsz && shards.n > 0;
+    shards.use = origem == (long long)fsz && shards.n > 0 && shards_ident(path, want) && !strcmp(ident, want);
+    if (!shards.use && shards.n) fprintf(stderr, "shards: %s nao confere com o GGUF (tamanho ou identidade); ignorados (rode: katana pack)\n", shards.dir);
     if (!shards.use) shards.n = 0;
 }
 
@@ -119,11 +168,6 @@ static uint32_t *gpu_build_buf(Mat **ms, int n, size_t rows, size_t cols, size_t
 }
 
 /* envia n matrizes para um unico buffer na VRAM (do shard, se houver; senao convertendo o GGUF) */
-#ifdef _WIN32
-#define FSEEK64 _fseeki64
-#else
-#define FSEEK64 fseeko
-#endif
 /* estado do cache de especialistas (MoE) na VRAM; explicado junto de expert_ensure */
 typedef struct { uint32_t *glu, *down; int slot, pending; } ExpSlot;  /* blobs mornos (RAM), vaga na VRAM (-1 = fora), pedido em curso */
 /* fila circular de cargas em segundo plano: a thread carregadora le (ou converte) o especialista
@@ -171,7 +215,7 @@ static void gpu_upload_n(Mat **ms, int n, size_t rows, size_t cols, const char *
     gpu.n_total += n;
     if (!gpu_has(ms[0])) return;        /* tipo sem kernel de GPU: fica na CPU */
     if (gpu.used + bytes > gpu_budget()) return;
-    uint32_t *buf = shards.use ? shard_read(name, bytes) : NULL;
+    uint32_t *buf = shards.use && shards_pristine(ms, n) ? shard_read(name, bytes) : NULL;
     if (buf) gpu.n_shard++;
     else buf = gpu_build_buf(ms, n, rows, cols, &bytes);
     if (!buf) return;

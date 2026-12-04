@@ -225,7 +225,7 @@ static int prepare(Model *m, const char *path) {
     else if (getenv("KATANA_PREP_NOPACK")) printf("  - pack: pulado (KATANA_PREP_NOPACK)\n");
     else {
         printf("  - pack: gerando shards (pode demorar em modelos grandes)...\n");
-        if (pack(m, path, m->fsize) == 0) { did_pack = 1; shards_open(path, m->fsize); }
+        if (pack(m, path, m->fsize) == 0) { did_pack = 1; shards_open(path, (int64_t)shards.nbase); }
         else printf("    pack falhou\n");
     }
 

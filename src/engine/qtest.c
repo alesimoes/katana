@@ -805,7 +805,9 @@ static int pack(Model *m, const char *path, int64_t fsz) {
     snprintf(mfn, sizeof mfn, "%s/manifest.txt", shards.dir);
     FILE *mf = fopen(mfn, "w");
     if (!mf) { fprintf(stderr, "Nao consegui criar %s\n", mfn); return 1; }
-    fprintf(mf, "katana-shards 1\norigem %lld\n", (long long)fsz);
+    char ident[65];
+    if (!shards_ident(path, ident)) { fprintf(stderr, "Nao consegui ler %s\n", path); fclose(mf); return 1; }
+    fprintf(mf, "katana-shards 2\norigem %lld\nident %s\n", (long long)fsz, ident);
     for (int l = 0; l < c->n_layers && ok; l++) {
         Layer *L = &m->layers[l];
         Mat *one;

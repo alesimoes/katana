@@ -2018,9 +2018,10 @@ static int spec_apply_file(Model *m, const char *path, int strict) {
         const int quant = p->mat_w->q && p->mat_w->type != T_F32 && kind == 0 && !strstr(name, "_exps.weight.e");
         uint8_t *q8 = quant ? spec_q8(w, r, cc) : NULL;      /* matriz inteira: de volta a um formato quantizado (Q8_0) */
         memset(p->mat_w, 0, sizeof(Mat));                     /* o adaptador anterior (se havia) ja entrou em w */
+        shards_mark_dirty(p->mat_w);                          /* o shard da base nao serve mais para esta matriz */
         if (q8) { free(w); p->mat_w->q = q8; p->mat_w->type = T_Q8_0; p->mat_w->stride = (size_t)(cc / 32 * 34); n_q8++; }
         else { p->mat_w->f = w; n_f32++; }
-        if (was_head) m->lm_head = m->tok_emb;       /* saida amarrada ao embedding: continua amarrada */
+        if (was_head) { m->lm_head = m->tok_emb; shards_mark_dirty(&m->lm_head); }      /* saida amarrada ao embedding: continua amarrada */
     }
     fclose(f);
     tm_dsec_free(&dsec);

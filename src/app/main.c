@@ -1208,6 +1208,7 @@ static int run_main(int argc, char **argv) {
     if (argc >= 3 && strcmp(argv[1], "pack") == 0) {
         Model m; memset(&m, 0, sizeof m);
         _putenv("KATANA_CPU=1");
+        putenv_dup("KATANA_SPEC=");      /* shards sao do modelo base, nunca de uma especializacao */
         load_model(&m, argv[2]);
         return pack(&m, argv[2], m.fsize);
     }
