@@ -1288,7 +1288,7 @@ shared GPU lock, with runs alternated. Prompts were the first 5 KB (1701 tokens)
 | 1 attention core | job order by chunk | 1701 | 97.8 / 94.0 | 20.4 / 22.8 | |
 | 1 attention core | A | 8853 | 81.0 / 79.4 | 18.7 / 18.4 | |
 | 1 attention core | job order by chunk | 8853 | 79.5 / 81.0 | 19.2 / 17.5 | |
-| 2 cold experts | three dispatches (`KATANA_MOE_FUSE=0`) | 1701 | 93.3 / 95.6 | 20.1 / 20.7 | in |
+| 2 cold experts | three dispatches (old path, now removed) | 1701 | 93.3 / 95.6 | 20.1 / 20.7 | in |
 | 2 cold experts | one dispatch + one write | 1701 | 93.4 / 92.3 | 21.8 / 21.2 | |
 | 2 cold experts | three dispatches | 8853 | 75.7 / 74.4 | 17.5 / 17.4 | |
 | 2 cold experts | one dispatch + one write | 8853 | 78.7 / 77.8 | 18.7 / 19.1 | |
@@ -1320,7 +1320,7 @@ whatever binary runs.
 3. **L3 prefetch.** No variant beat off, so it is now off by default (`KATANA_MOE_PREDICT=1` turns it on).
 4. **Hot loop.** Less spinning made generation slower, so it stays at 20000. The sampler buffers for DRY and
    typical-p cannot be measured with greedy runs, so they were left out.
-5. **Placement.** The threshold now comes from bandwidth x per-pair cost, frozen at the first measurement and
-   rounded to a power of 2. It shows as `limiar congelado` in `KATANA_QN_PROF`. With `KATANA_NOHEAT=1`, two runs of
+5. **Placement.** The threshold is now `ceil(expert bytes / 256 KB)`, with no measurement (a first version froze the
+   first bandwidth x per-pair cost sample, 303-329 KB normally but 483 KB with a busy CPU, which flipped the step). With `KATANA_NOHEAT=1`, two runs of
    the 8853-token prompt gave identical per-batch counters (for example "temporarios 68683 (2160 subidas), CPU 13237"
    both times). Main moved (68983/2206/12937 vs 69078/2225/12842). The heat file stays as it is (owner decision).

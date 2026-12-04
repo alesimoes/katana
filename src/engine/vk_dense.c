@@ -319,8 +319,6 @@ static struct {
     /* frios do lote levados a GPU: T vagas temporarias (tg, td), para os frios com pelo menos cmin tokens no lote */
     KvkBuf tg, td; int T, cmin, *ccnt, *tmpe; size_t tgb, tdb; uint8_t *stage; FILE **pf;
     KvkBuf th; uint8_t *thp;        /* T regioes (tgb + tdb) na memoria da CPU visivel pela GPU: a thread de leitura grava do arquivo */
-    double bw, cpair;               /* banda da subida medida na carga (bytes/s) e custo medido de um par na CPU (s) */
-    double rfix;                    /* bw * cpair congelado na primeira medida, em potencia de 2 (bytes); 0 = ainda nao */
     int cdone, off_c;               /* frios da CPU ja somados em xc; deslocamento da tabela deles */
     double t_rd, t_route, t_cpu, t_tmp, t_frd; long n_hot, n_cold, n_tmp, n_tmpe;
 } vkbm;
@@ -1818,9 +1816,6 @@ static void moe_fuse_job(void *c, int t0, int t1) {
         }
     }
 }
-static int moe_fuse = -1;      /* KATANA_MOE_FUSE=0: tres despachos (gate/up, ativacao, down) */
-/* medida das fases (microbancada): quantizar entrada, gate/up, ativacao+quantizar, down */
-static int moe_prof_on; static double moe_prof[4];
 static int moe_grouped = -1;      /* agrupar os pares por especialista (KATANA_MOE_GROUP=0 desliga) */
 static void moe_cpu_multi(Model *m, const Layer *L, const int *ex, const int *xi, int n, int n_x, const float *xs, float *outs) {
     static float *hg, *hu;
@@ -1845,7 +1840,6 @@ static void moe_cpu_multi(Model *m, const Layer *L, const int *ex, const int *xi
         }
         return;
     }
-    double t0 = moe_prof_on ? now_sec() : 0.0, t1 = 0.0;
     for (int b = 0; b < n_x; b++) { xq_tls = &xin[b]; xq_prepare(xs + (size_t)b * d, d); }
     xq_tls = NULL;
     MoeJob job = { L->eg, L->eu, L->ed, ex, xi, H, d, hg, hu, outs, xin, xh, NULL, NULL, NULL, 0 };
@@ -1864,8 +1858,7 @@ static void moe_cpu_multi(Model *m, const Layer *L, const int *ex, const int *xi
     int total = (job.ng ? job.ng : n) * 2 * H, chunk = total / (pool.n * 8), minc = 32768 / d + 1;
     if (chunk < minc) chunk = minc;
     if (moe_opt_align) chunk = (chunk + 15) & ~15;
-    if (moe_fuse < 0) moe_fuse = !(getenv("KATANA_MOE_FUSE") && atoi(getenv("KATANA_MOE_FUSE")) == 0);
-    if (moe_fuse && !moe_prof_on) {
+    {
         static atom_t cnt[MOE_NMAX]; static volatile int rdy[MOE_NMAX];
         const int U = job.ng ? job.ng : n, tot2 = U * d;
         int c2 = tot2 / (pool.n * 8), minc2 = 32768 / H + 1;
@@ -1876,18 +1869,7 @@ static void moe_cpu_multi(Model *m, const Layer *L, const int *ex, const int *xi
         for (int u = 0; u < U; u++) { cnt[u] = 0; rdy[u] = 0; }
         MoeFuseJob fj = { &job, (total + chunk - 1) / chunk, chunk, total, c2, tot2, U, cnt, rdy };
         pool_for(moe_fuse_job, &fj, fj.n1 + (tot2 + c2 - 1) / c2, 1);
-        return;
     }
-    if (moe_prof_on) { t1 = now_sec(); moe_prof[0] += t1 - t0; t0 = t1; }
-    pool_for(job.ng ? moe_gjob : moe_job, &job, total, chunk);
-    if (moe_prof_on) { t1 = now_sec(); moe_prof[1] += t1 - t0; t0 = t1; }
-    pool_for(moe_act_job, &job, n, 1);
-    total = (job.ng ? job.ng : n) * d; chunk = total / (pool.n * 8); minc = 32768 / H + 1;
-    if (chunk < minc) chunk = minc;
-    if (moe_opt_align) chunk = (chunk + 15) & ~15;
-    if (moe_prof_on) { t1 = now_sec(); moe_prof[2] += t1 - t0; t0 = t1; }
-    pool_for(job.ng ? moe_gdown_job : moe_down_job, &job, total, chunk);
-    if (moe_prof_on) moe_prof[3] += now_sec() - t0;
 }
 /* n especialistas sobre a mesma entrada m->xb */
 static void moe_cpu_experts(Model *m, const Layer *L, const int *ex, int n, float *outs) {

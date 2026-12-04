@@ -92,8 +92,7 @@ static int vk_moe_init(Model *m) {
         if (!fail && vkbm.T) {      /* banda da subida: grava as vagas uma vez (reserva a memoria agora) */
             const size_t n = (size_t)vkbm.T * vkbm.tgb;
             void *z = calloc(1, n);
-            const double t0 = now_sec();
-            if (z && kvk_buf_write(vkbm.tg, 0, z, n) && kvk_wait()) { const double dt = now_sec() - t0; if (dt > 0) vkbm.bw = n / dt; }
+            if (z && kvk_buf_write(vkbm.tg, 0, z, n)) kvk_wait();
             free(z);
         }
         fail = 0;
@@ -431,7 +430,7 @@ static void vk_tmp_pump(int block) {
 }
 
 /* frios do lote na CPU (blocos de ate GPU_BMAX tokens), somados em vkbm.xc; *nc vira 0. Entre os blocos, sobe as
-   temporarias que a thread ja leu (pump != 0). Mede o custo por par (vkbm.cpair) para o ponto de equilibrio */
+   temporarias que a thread ja leu (pump != 0) */
 static void vk_moe_cold_cpu(Model *m, const Layer *L, int l, int B, int *pnc, int pump) {
     const int d = m->cfg.dim, nc = *pnc;
     if (nc <= 0) return;
@@ -458,24 +457,18 @@ static void vk_moe_cold_cpu(Model *m, const Layer *L, int l, int B, int *pnc, in
     }
     gx.cpu_runs += nc;
     gx.t_cpu += tc; vkbm.t_cpu += tc;
-    const double cp = tc / nc;
-    vkbm.cpair = vkbm.cpair > 0 ? 0.9 * vkbm.cpair + 0.1 * cp : cp;
     vkbm.cdone = 1; *pnc = 0;
     (void)l;
 }
 
-/* menor numero de pares no lote que paga a subida de uma vaga temporaria: tempo de subida (bytes / banda medida na
-   carga) sobre o custo medido de um par na CPU. KATANA_VK_COLDMIN fixa o valor; antes da primeira medida, 2.
-   O produto banda x custo e congelado na primeira medida e arredondado para potencia de 2: a escolha de quem sobe
-   deixa de seguir a media movel do tempo, e o mesmo prompt da a mesma colocacao (e a mesma saida) de uma execucao
-   para outra (o degrau so muda se a primeira medida cair perto da fronteira entre duas potencias). */
+/* menor numero de pares no lote que paga a subida de uma vaga temporaria: tempo de subida (bytes / banda) sobre o
+   custo de um par na CPU. Sem medida: banda x custo por par fica em VK_TMP_RB bytes (a medida dava 300-330 KB na
+   maquina de referencia e ia a 480 KB com a CPU ocupada), assim a colocacao nao depende da carga da CPU e o mesmo prompt da a mesma
+   colocacao (e a mesma saida) em toda execucao. KATANA_VK_COLDMIN fixa o valor. */
+#define VK_TMP_RB (256.0 * 1024.0)
 static int vk_tmp_cmin(int l) {
     if (getenv("KATANA_VK_COLDMIN")) return vkbm.cmin;
-    if (vkbm.rfix <= 0) {
-        if (vkbm.bw <= 0 || vkbm.cpair <= 0) return 2;
-        vkbm.rfix = exp2(round(log2(vkbm.bw * vkbm.cpair)));
-    }
-    const int c = (int)ceil((double)(gx.bg[l] + gx.bd[l]) / vkbm.rfix);
+    const int c = (int)ceil((double)(gx.bg[l] + gx.bd[l]) / VK_TMP_RB);
     return c < 1 ? 1 : c;
 }
 
