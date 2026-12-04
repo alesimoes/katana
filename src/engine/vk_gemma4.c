@@ -82,7 +82,7 @@ static int vk_g4_build(Model *m) {
         vkbm.T = getenv("KATANA_VK_COLDT") ? atoi(getenv("KATANA_VK_COLDT")) : 4;
         vkbm.cmin = getenv("KATANA_VK_COLDMIN") ? atoi(getenv("KATANA_VK_COLDMIN")) : 2;
         if (vkbm.T < 0) vkbm.T = 0;
-        if (vkbm.T > 64) vkbm.T = 64;
+        if (vkbm.T > VK_TMAX) vkbm.T = VK_TMAX;
         if (vkbm.T && !f2) {
             for (int l = 0; l < NL; l++) {
                 const Layer *L = &m->layers[l];
@@ -94,7 +94,6 @@ static int vk_g4_build(Model *m) {
             vkbm.tg = vk_wk(vkbm.T * vkbm.tgb, &f2); vkbm.td = vk_wk(vkbm.T * vkbm.tdb, &f2);
             vkbm.stage = xalloc(vkbm.tgb + vkbm.tdb, 1);
             vkbm.pf = xalloc(NL, sizeof(FILE *));
-            if (!getenv("KATANA_VK_TMPTHR") || atoi(getenv("KATANA_VK_TMPTHR"))) vkbm.tstage = xalloc(vkbm.T * (vkbm.tgb + vkbm.tdb), 1);
         }
         if (f2 || !kvk_wait()) {
             fprintf(stderr, "Vulkan: sem memoria para o MoE do lote do gemma4 (%s): MoE do lote na CPU\n", kvk_error());
@@ -104,8 +103,8 @@ static int vk_g4_build(Model *m) {
             vkbm.xn = xalloc(d * P, sizeof(float)); vkbm.lgT = xalloc(E, sizeof(float)); vkbm.xc = xalloc(d * P, sizeof(float));
             vkbm.outs = xalloc((size_t)GPU_BMAX * K * d, sizeof(float)); vkbm.sw = xalloc(P, sizeof(float));
             vkbm.mt = xalloc(2 * P * (K + 2), sizeof(uint32_t));
-            vkbm.ccnt = xalloc(E, sizeof(int)); vkbm.tmpe = xalloc(64, sizeof(int));
-            vkbm.cnt = xalloc(E + 66, sizeof(int)); vkbm.ofs = xalloc(E + 66, sizeof(int));
+            vkbm.ccnt = xalloc(E, sizeof(int)); vkbm.tmpe = xalloc(VK_TMAX, sizeof(int));
+            vkbm.cnt = xalloc(E + VK_TMAX + 2, sizeof(int)); vkbm.ofs = xalloc(E + VK_TMAX + 2, sizeof(int));
             vkbm.pv = xalloc(P * K, sizeof(int)); vkbm.pb = xalloc(P * K, sizeof(int)); vkbm.pw = xalloc(P * K, sizeof(float));
             vkbm.ce = xalloc(P * K, sizeof(int)); vkbm.cb = xalloc(P * K, sizeof(int)); vkbm.cw = xalloc(P * K, sizeof(float));
             vkbm.prec = 1;

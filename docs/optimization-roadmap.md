@@ -1223,3 +1223,53 @@ are requantized to Q8_0 when the base is quantized (the spec measured here has n
 Output: the 24 generated tokens of the new path are byte-identical to the old merged path; without the spec the text
 differs (the specialization is applied). Gemma 4 uses the same `matvec`/`vk_mm_p` hooks; GLM-4.7-Flash is not
 supported by the trainer, so it has no specs. Neither was run here.
+
+## Prompt MoE for qwen35moe: temporary slots overlapped with the CPU, break-even choice, more slots (2026-12-04)
+
+`vk_moe_n` (the batch MoE used by qwen35moe, gemma4 and granitehybrid) changed in four ways:
+
+- **Overlap.** The hot (resident) experts are dispatched and submitted first. A persistent reader thread (one for the
+  whole process, not one per layer per batch) reads the temporary experts from the shard straight into host-visible GPU
+  memory (`kvk_buf_create_host`, one copy instead of two), and the GPU copies them into the temporary slots with
+  `kvk_buf_copy`. Between the 16-token blocks of the CPU cold experts, the main thread submits the temporaries already
+  read, so the GPU copies and computes them while the CPU computes the rest. Waits sleep on a condition variable, with no
+  busy wait. The order of the sums on the GPU does not change. `KATANA_VK_OVERLAP=0` runs the CPU cold experts first.
+- **Break-even choice.** The cold experts with the most pairs in the batch go to the temporary slots, up to the number of
+  slots, if `pairs >= ceil(upload time / CPU cost per pair)`. The upload time comes from the bandwidth measured at load
+  (writing the slots once, ~3.2-3.8 GB/s here), and the CPU cost per pair from a running average of the measured CPU
+  time (90-120 us here). That gives ~5-7 pairs. `KATANA_VK_COLDMIN` fixes the threshold.
+- **More slots.** qwen35moe asks for the cap of 128 temporary slots (`VK_TMAX`). `vk_moe_init` cuts them until the
+  minimum number of resident slots (the K active experts) fits, instead of falling back to the hybrid mode when one
+  resident slot is missing. When temporary slots were set by hand (`KATANA_VK_COLDT`), only the cut applies. Otherwise,
+  VRAM left over after the residents also goes to temporary slots. On the 4 GB card that means 8 residents + 56
+  temporary slots (before: 9 + 16). One resident slot costs one slot in each of the 40 layers, about 40 temporary
+  slots, and on prompts the temporary slots pay far more. Generation did not change beyond noise.
+- **Profile.** `KATANA_QN_PROF=1` prints the `vkbm` counters: pairs on residents, temporaries and CPU, uploads, CPU
+  time, wait for the reader, measured CPU cost per pair and upload bandwidth.
+
+Measured on the owner's laptop (RTX 3050 4 GB, 61 GB RAM), Qwen3.6-35B-A3B UD-Q4_K_M, `katana run`, 24 tokens greedy,
+`KATANA_CTX=131072 KATANA_PFX=0`. Prompts: the first 4 KB and 40 KB of `src/agent/context.c` plus a summary request.
+A = main `fbe53a1`, B = this change. Runs alternate A/B. The machine had heavy outside load (load average 20-23), so
+the numbers are noisy. Round 2 of the long prompt had a stall that also hit generation (6 tok/s), so that run does not
+count.
+
+| Prompt | Round | A prompt tok/s | B prompt tok/s | A gen tok/s | B gen tok/s |
+|---|---|---|---|---|---|
+| 1442 tokens | 1 | 57.4 | 103.4 | 21.7 | 21.0 |
+| 1442 tokens | 2 | 47.6 | 95.4 | 19.0 | 19.8 |
+| 1442 tokens | 3 | 43.4 | 76.9 (`KATANA_VK_OVERLAP=0`) | 20.3 | 20.5 |
+| 14353 tokens | 1 | 42.6 | 67.9 | 17.0 | 16.2 |
+| 14353 tokens | 2 | 39.3 | 33.5 (stall) | 16.9 | 6.0 |
+| 14353 tokens | 3 | 37.5 | 57.8 | 15.4 | 14.6 |
+
+Single runs, 1442 tokens: B with `KATANA_VK_COLDT=40` (8 + 40) gave 96.3. The default B run of round 3 timed out waiting for the shared GPU lock. Before the slot change, B with 9 + 19 slots gave 69.7. Per 256-token batch (1442 tokens), the CPU
+share went from ~35% of the 81,920 pairs (9 + 19 slots) to ~12% (8 + 56 slots). CPU time per batch went from 2.7 s to
+1.1 s.
+
+Output: the text matches main on both prompts, except one run of the long prompt where B left out one word
+("mecanismo de compactação de contexto" vs "... inteligente"). The threshold follows the measured times, so which pairs
+run on the GPU and which on the CPU can change from run to run. The GPU product is not bit-exact with the CPU, so that
+is a difference in summation order.
+
+Still open: 512-token passes (`KATANA_VK_PASS=512`) were not retried. They need VRAM that now goes to temporary slots.
+Reads could use more than one thread.
