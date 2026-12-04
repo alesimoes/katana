@@ -316,9 +316,10 @@ single-token products (`vk_gmv_ex`, hybrid `vk_matvecs`) and the batched prompt 
 two small kernels (`vk/shaders/lr_a.comp`, `lr_b.comp`) run after the base product with A and B in VRAM (fp32,
 about 22 MB for a rank-8 attention spec on Qwen3.6). Stacked specs concatenate ranks. Still merged into float32 at
 load, as before: adapters on gate/up/down, experts (`_exps.weight.e*`, which also force `KATANA_CPU=1`), DeltaNet
-alpha/beta, embedding and output, and any adapter with a DoRA magnitude. Whole trained matrices (kind 0) are
-requantized to Q8_0 (the engine's only quantizer) when the base was quantized; norms stay float. OpenCL refuses an
-unmerged adapter (use Vulkan or `KATANA_CPU=1`).
+alpha/beta, embedding and output, and any adapter with a DoRA magnitude. Whole trained matrices (kind 0) stay float32
+(exact); `KATANA_SPEC_Q8=1` requantizes them to Q8_0 (lossy, off until it passes a task-level check). With the OpenCL
+backend the adapters are merged into float32 at GPU setup (its fused q/k/v kernel does not see them). A and B and the
+scratch buffer count in the VRAM budget.
 
 - `--train`: comma-separated patterns over GGUF tensor names, `*` matches anything (`blk.*.ffn_*`,
   `blk.1*.attn_q.weight`, `output_norm.weight`, `all`). Default `all`.
@@ -629,7 +630,8 @@ Checked on a tiny model: a folder with one matching and one foreign `.kspec` giv
 (`tools/traintest/run.sh`). Not checked: two specializations of the same base applied together (they were trained
 separately, each from the base, so their sum is not something either training saw), and the desktop start with a
 real `.kspec` in the folder. Found on the way: `KATANA_SPEC=<file>` also switched off the speculative decoding of
-`katana chat`, which reads the same variable as a 0/1 switch; now only the value `0` does.
+`katana chat`, which read the same variable as a 0/1 switch. Since 2026-12-04 the draft has its own key,
+`KATANA_DRAFT=0`, and `KATANA_SPEC` only selects specializations (`KATANA_SPEC=0` means none).
 
 ## Tools known by training instead of by the prompt (2026-11-21)
 

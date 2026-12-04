@@ -744,8 +744,8 @@ static int vk_setup(Model *m) {
     const size_t maxr = V > maxc ? V : maxc;
     gpu.vxb = kvk_buf_create(maxc * sizeof(float), KVK_USAGE_RW);
     gpu.vob = kvk_buf_create((maxr + 128) * sizeof(float), KVK_USAGE_RW);
-    if (!gpu.vxb.b || !gpu.vob.b) { fprintf(stderr, "Vulkan: sem memoria para os buffers (%s)\n", kvk_error()); kvk_shutdown(); gpu.vk = 0; return 0; }
-    gpu.used = (maxc + maxr + 128) * sizeof(float);
+    if (!gpu.vxb.b || !gpu.vob.b) { fprintf(stderr, "Vulkan: sem memoria para os buffers (%s)\n", kvk_error()); vk_lr_forget(); kvk_shutdown(); gpu.vk = 0; return 0; }
+    gpu.used = (maxc + maxr + 128) * sizeof(float) + vklr.bytes;     /* + adaptadores da especializacao (vk_lr_upload) */
     if (c->mla || c->ssm_inner || c->g4) {
         mla_gpu_upload(m); kvk_wait();
         /* grafo completo do qwen35moe (DeltaNet); granitehybrid (c->gr, tambem com ssm_inner > 0) tem o proprio
@@ -943,6 +943,32 @@ static int gx_setup(Model *m, uint64_t vram_budget, int all_layers) {
     return 1;
 }
 
+/* funde os adaptadores de baixo posto no peso (float32, como a carga fazia antes): para backends sem a correcao */
+static void lr_fuse_all(Model *m) {
+    if (!g_nlr) return;
+    int n = 0;
+    for (int l = 0; l < m->cfg.n_layers; l++) {
+        Layer *L = &m->layers[l];
+        Mat *ms[] = { &L->wq, &L->wk, &L->wv, &L->wo, &L->wqkv, &L->wz, &L->wssm_out };
+        for (size_t j = 0; j < sizeof ms / sizeof *ms; j++) {
+            Mat *w = ms[j]; MatLr *lr = w->lr;
+            if (!lr) continue;
+            const int R = lr->rows, C = lr->cols, rk = lr->rk;
+            float *f = xalloc((size_t)R * C, sizeof(float));
+            for (int i = 0; i < R; i++) {
+                float *wi = f + (size_t)i * C;
+                mat_row(wi, w, i, C);
+                for (int k = 0; k < rk; k++) { const float bk = lr->b[(size_t)i * rk + k]; const float *ak = lr->a + (size_t)k * C; for (int c2 = 0; c2 < C; c2++) wi[c2] += bk * ak[c2]; }
+            }
+            lr_drop(lr);
+            memset(w, 0, sizeof(Mat)); w->f = f; n++;
+            shards_mark_dirty(w);       /* peso fundido: o shard da base nao serve mais */
+        }
+    }
+    fprintf(stderr, "especializacao: OpenCL sem adaptador em tempo de execucao: %d matrizes fundidas em float32\n", n);
+    if (g_nlr) die("especializacao: adaptador fora das matrizes conhecidas no OpenCL");
+}
+
 static void gpu_setup(Model *m) {
     const Config *c = &m->cfg;
     if (c->go) { fprintf(stderr, "GPU: gpt-oss ainda so na CPU (hibrido Vulkan pendente)\n"); return; }
@@ -963,6 +989,7 @@ static void gpu_setup(Model *m) {
         }
     }
     if (c->g4) { fprintf(stderr, "GPU: gemma4 so tem caminho em Vulkan; usando CPU\n"); return; }
+    lr_fuse_all(m);     /* o OpenCL tem produtos fundidos (q, k e v num kernel) que nao veem o adaptador */
     if (!gpu_init()) { fprintf(stderr, "GPU: nenhuma disponivel via OpenCL, usando CPU\n"); return; }
     gpu_cfg_load();     /* ajuste desta placa, se `katana tune` ja rodou */
     const uint64_t vram_budget = gpu_budget();

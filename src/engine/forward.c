@@ -1398,7 +1398,7 @@ static void print_info(const Model *m) {
  * (o token atual + 3 rascunhos) numa unica passada em lote; cada rascunho so vale se for
  * exatamente o token que o modelo escolheria naquela posicao, entao a saida e a mesma de
  * gerar um por um. Compensa em texto repetitivo (codigo, citacoes, listas); um controle
- * de acerto desliga a aposta quando ela nao esta pagando. KATANA_SPEC=0 desliga. */
+ * de acerto desliga a aposta quando ela nao esta pagando. KATANA_DRAFT=0 desliga. */
 static struct { long steps, drafted, accepted; } spec_stat;
 
 /* procura a ocorrencia anterior mais recente dos ultimos K tokens; devolve os 3 seguintes */
@@ -1458,7 +1458,7 @@ static int generate(Model *m, const char *text, int max_tokens, float temp, int 
     srand((unsigned)time(NULL));
     float *lg = NULL, *col = xalloc(V, sizeof(float));
     int pos = 0, gen = 0, n_prompt = ids.n, stop = 0;
-    const KSet *ks4 = getenv("KATANA_SPEC") && !strcmp(getenv("KATANA_SPEC"), "0") ? NULL : spec_set();
+    const KSet *ks4 = getenv("KATANA_DRAFT") && !strcmp(getenv("KATANA_DRAFT"), "0") ? NULL : spec_set();
     double ema = 1.5;       /* media movel de rascunhos aceitos por aposta */
     long probe = 0;
     const int json = gr_env_begin(tk, V, -1);

@@ -77,6 +77,31 @@ static int pfx_ssm_io(Model *m, FILE *f, int n, int backend, int dir) {      /* 
     return ok;
 }
 
+/* ajustes por variavel de ambiente que mudam os numeros do cache KV (quantos e quais especialistas, pulo pelo portao,
+   cache de especialistas consciente do roteamento, copia fria da arena, conta exata, estado do DeltaNet na GPU):
+   entram na chave em ordem de nome, para um prefixo gravado com um ajuste nunca ser lido com outro */
+static const char *const pfx_env_pre[] = { "KATANA_MOE_", "KATANA_GATE_", "KATANA_EXPERT_", "KATANA_EXACT", "KATANA_CPU_KV", "KATANA_KV16", "KATANA_QN_", "KATANA_VK_ROUTER", "KATANA_VK_GPUROUTER", "KATANA_SPEC_Q8" };
+/* dentro desses prefixos, as que so mexem em leitura, previsao, perfil ou depuracao (nao mudam os numeros do KV) */
+static const char *const pfx_env_skip[] = { "KATANA_EXPERT_IO=", "KATANA_EXPERT_DIRECT=", "KATANA_EXPERT_HUGE=", "KATANA_EXPERT_MMAP=", "KATANA_EXPERT_PFD=",
+    "KATANA_EXPERT_PFN=", "KATANA_EXPERT_PRED=", "KATANA_EXPERT_PINBIG=", "KATANA_EXPERT_GROUP=", "KATANA_MOE_PF", "KATANA_MOE_PREDICT",
+    "KATANA_QN_DBG=", "KATANA_QN_PROF=" };
+static int pfx_env_cmp(const void *x, const void *y) { return strcmp(*(char *const *)x, *(char *const *)y); }
+static uint64_t pfx_env_hash(uint64_t h) {
+    extern char **environ;
+    const char *v[256]; int n = 0;
+    for (char **e = environ; e && *e && n < 256; e++) {
+        if (strstr(*e, "_TRACE=") || strstr(*e, "_STATS=") || strstr(*e, "_PROF=")) continue;     /* so impressao */
+        int skip = 0;
+        for (size_t i = 0; i < sizeof pfx_env_skip / sizeof *pfx_env_skip && !skip; i++) skip = !strncmp(*e, pfx_env_skip[i], strlen(pfx_env_skip[i]));
+        if (skip) continue;
+        for (size_t i = 0; i < sizeof pfx_env_pre / sizeof *pfx_env_pre; i++)
+            if (!strncmp(*e, pfx_env_pre[i], strlen(pfx_env_pre[i]))) { v[n++] = *e; break; }
+    }
+    qsort(v, (size_t)n, sizeof *v, pfx_env_cmp);
+    for (int i = 0; i < n; i++) h = pfx_hash(h, v[i], strlen(v[i]) + 1);
+    return h;
+}
+
 static uint64_t pfx_key(const Model *m, const int *ids, int n, int ngl, int esz, int backend) {
     const Config *c = &m->cfg;
     uint64_t h = 1469598103934665603ULL;
@@ -90,6 +115,8 @@ static uint64_t pfx_key(const Model *m, const int *ids, int n, int ngl, int esz,
     h = pfx_hash(h, m->rope_freq, sizeof(float) * (size_t)(c->hd / 2)); h = pfx_hash(h, &c->kq_mul, sizeof c->kq_mul); h = pfx_hash(h, &c->yarn_factor, sizeof c->yarn_factor);      /* KATANA_ROPE_SCALE */
     h = pfx_hash(h, m->out_norm, sizeof(float) * (size_t)(c->dim < 256 ? c->dim : 256));
     if (m->kh) { const int k16 = 1; h = pfx_hash(h, &k16, sizeof k16); }
+    if (m->kq8) { const int k8 = 8; h = pfx_hash(h, &k8, sizeof k8); }
+    h = pfx_env_hash(h);
     if (c->g4) for (int l = 0; l < c->n_layers; l++) {
         const int32_t gl[] = { m->layers[l].kv_cap, m->layers[l].nkv_l, m->layers[l].hd_l, m->layers[l].swa };
         h = pfx_hash(h, gl, sizeof gl);

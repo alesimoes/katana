@@ -2015,12 +2015,16 @@ static int spec_apply_file(Model *m, const char *path, int strict) {
             fprintf(stderr, "especializacao com especialistas treinados: rodando na CPU (o cache da GPU ainda nao mistura formatos)\n");
         }
         const int was_head = p->mat_w == &m->tok_emb && m->lm_head.f == m->tok_emb.f && m->lm_head.q == m->tok_emb.q;
-        const int quant = p->mat_w->q && p->mat_w->type != T_F32 && kind == 0 && !strstr(name, "_exps.weight.e");
-        uint8_t *q8 = quant ? spec_q8(w, r, cc) : NULL;      /* matriz inteira: de volta a um formato quantizado (Q8_0) */
-        memset(p->mat_w, 0, sizeof(Mat));                     /* o adaptador anterior (se havia) ja entrou em w */
+        /* matriz inteira: float32 (exato). KATANA_SPEC_Q8=1 requantiza para Q8_0 (com perda; desligado ate passar pela regua de tarefa) */
+        static int q8on = -1; if (q8on < 0) q8on = getenv("KATANA_SPEC_Q8") && atoi(getenv("KATANA_SPEC_Q8")) != 0;
+        const int quant = q8on && p->mat_w->q && p->mat_w->type != T_F32 && kind == 0 && !strstr(name, "_exps.weight.e");
+        uint8_t *q8 = quant ? spec_q8(w, r, cc) : NULL;
+        if (p->mat_w->lr) lr_drop(p->mat_w->lr);             /* o adaptador anterior (se havia) ja entrou em w */
+        memset(p->mat_w, 0, sizeof(Mat));
+        shards_mark_dirty(p->mat_w);                          /* o shard da base nao serve mais para esta matriz */
         if (q8) { free(w); p->mat_w->q = q8; p->mat_w->type = T_Q8_0; p->mat_w->stride = (size_t)(cc / 32 * 34); n_q8++; }
         else { p->mat_w->f = w; n_f32++; }
-        if (was_head) m->lm_head = m->tok_emb;       /* saida amarrada ao embedding: continua amarrada */
+        if (was_head) { m->lm_head = m->tok_emb; shards_mark_dirty(&m->lm_head); }      /* saida amarrada ao embedding: continua amarrada */
     }
     fclose(f);
     tm_dsec_free(&dsec);
