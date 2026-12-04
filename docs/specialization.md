@@ -309,6 +309,17 @@ katana train <model.gguf> <data.jsonl> [--train PATTERNS] [--rank R] [--alpha A]
 KATANA_SPEC=file.kspec katana serve|chat|agent|run <model.gguf> ...
 ```
 
+**How `KATANA_SPEC` loads (2026-12-04).** The base weights stay in their GGUF quantization. Adapters on the attention
+projections (`attn_q`, `attn_k`, `attn_v`, `attn_output`, `attn_qkv`, `attn_gate`, `ssm_out`) are attached to the
+matrix and applied at run time, `y = W x + (s B) (A x)`, by every product path: CPU `matvec`/`matmat`, the Vulkan
+single-token products (`vk_gmv_ex`, hybrid `vk_matvecs`) and the batched prompt products (`vk_mm_p`/`vk_mm`), where
+two small kernels (`vk/shaders/lr_a.comp`, `lr_b.comp`) run after the base product with A and B in VRAM (fp32,
+about 22 MB for a rank-8 attention spec on Qwen3.6). Stacked specs concatenate ranks. Still merged into float32 at
+load, as before: adapters on gate/up/down, experts (`_exps.weight.e*`, which also force `KATANA_CPU=1`), DeltaNet
+alpha/beta, embedding and output, and any adapter with a DoRA magnitude. Whole trained matrices (kind 0) are
+requantized to Q8_0 (the engine's only quantizer) when the base was quantized; norms stay float. OpenCL refuses an
+unmerged adapter (use Vulkan or `KATANA_CPU=1`).
+
 - `--train`: comma-separated patterns over GGUF tensor names, `*` matches anything (`blk.*.ffn_*`,
   `blk.1*.attn_q.weight`, `output_norm.weight`, `all`). Default `all`.
 - `--experts N` (MoE models): heat-guided choice of N trainable experts per layer (see point 5). Without `--train`,

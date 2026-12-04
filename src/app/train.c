@@ -78,6 +78,7 @@ static void tm_adapter_update(TPar *p, float sc, float lr, float wd, float c1, f
 static uint32_t tm_save_dora(FILE *f, const TTab *tt);
 static TmDsec tm_dora_read(const char *path);
 static void tm_dsec_free(TmDsec *s);
+static const float *tm_dsec_find(const TmDsec *s, const char *name, uint64_t rows);
 static void tm_dora_apply(const TmDsec *s, const char *name, float *w, uint64_t r, uint64_t cc);
 static int tm_dora_resume(const char *path, TTab *tt);
 static int tm_gradcheck(Model *m, int T);
@@ -1901,6 +1902,61 @@ static int spec_save(const Model *m, const TTab *tt, const char *path) {
     return fclose(f) == 0 && ok;
 }
 
+/* adaptador aplicado em tempo de execucao (y = W x + B (A x), W fica no formato do arquivo): so nas projecoes que
+   todos os caminhos de produto cobrem (matvec, matmat, vk_gmv_ex, vk_mm_p/vk_mm, vk_matvecs). Ficam de fora e sao
+   fundidas em float32 como antes: gate/up (produto fundido com a ativacao), down e especialistas (despachos proprios),
+   alpha/beta do DeltaNet (juntados numa matriz so na GPU), embedding e saida */
+static int spec_lr_ok(const char *name) {
+    static const char *ok[] = { ".attn_q.weight", ".attn_k.weight", ".attn_v.weight", ".attn_output.weight",
+                                ".attn_qkv.weight", ".attn_gate.weight", ".ssm_out.weight" };
+    if (strncmp(name, "blk.", 4)) return 0;
+    const size_t n = strlen(name);
+    for (size_t i = 0; i < sizeof ok / sizeof *ok; i++) { const size_t k = strlen(ok[i]); if (n > k && !strcmp(name + n - k, ok[i])) return 1; }
+    return 0;
+}
+
+/* junta um adaptador (A [rk][cols], Bs [rows][rk] ja escalado) ao da matriz: especializacoes empilhadas somam postos */
+static void spec_lr_add(Mat *w, int rk, int rows, int cols, float *A, float *Bs) {
+    MatLr *o = w->lr;
+    if (!o) {
+        if (g_nlr >= LR_MAX) die("KATANA_SPEC: adaptadores demais");
+        MatLr *lr = xalloc(1, sizeof(MatLr));
+        lr->rk = rk; lr->rows = rows; lr->cols = cols; lr->a = A; lr->b = Bs;
+        g_lr[g_nlr++] = lr; w->lr = lr;
+        return;
+    }
+    const int R = o->rk + rk;
+    float *a = xalloc((size_t)R * cols, 4), *b = xalloc((size_t)rows * R, 4);
+    memcpy(a, o->a, (size_t)o->rk * cols * 4); memcpy(a + (size_t)o->rk * cols, A, (size_t)rk * cols * 4);
+    for (int i = 0; i < rows; i++) { memcpy(b + (size_t)i * R, o->b + (size_t)i * o->rk, (size_t)o->rk * 4); memcpy(b + (size_t)i * R + o->rk, Bs + (size_t)i * rk, (size_t)rk * 4); }
+    free(o->a); free(o->b); free(A); free(Bs);
+    o->a = a; o->b = b; o->rk = R;
+}
+
+/* linha i da matriz em float com o adaptador ja somado (quando a matriz vai ser fundida por outro motivo) */
+static void spec_row(float *wi, const Mat *w, int i, int cols) {
+    mat_row(wi, w, i, cols);
+    const MatLr *lr = w->lr;
+    if (!lr) return;
+    for (int k = 0; k < lr->rk; k++) { const float bk = lr->b[(size_t)i * lr->rk + k]; const float *ak = lr->a + (size_t)k * cols; for (int c = 0; c < cols; c++) wi[c] += bk * ak[c]; }
+}
+
+/* matriz inteira treinada (kind 0) de volta a um formato quantizado: o quantizador do motor e o Q8_0 (blocos de 32
+   com escala fp16); devolve NULL se nao der (colunas fora de multiplo de 32) */
+static uint8_t *spec_q8(const float *w, uint64_t r, uint64_t cc) {
+    if (cc % 32) return NULL;
+    const size_t st = cc / 32 * 34;
+    uint8_t *q = xalloc((size_t)(r * st), 1);
+    for (uint64_t i = 0; i < r; i++) for (uint64_t b = 0; b < cc / 32; b++) {
+        const float *x = w + i * cc + b * 32; uint8_t *o = q + i * st + b * 34;
+        float am = 0; for (int j = 0; j < 32; j++) { const float a = fabsf(x[j]); if (a > am) am = a; }
+        const float d = am / 127.0f, id = d > 0 ? 1.0f / d : 0.0f;
+        const uint16_t h = f32_to_f16(d); memcpy(o, &h, 2);
+        for (int j = 0; j < 32; j++) { int v = (int)lrintf(x[j] * id); v = v > 127 ? 127 : v < -127 ? -127 : v; o[2 + j] = (uint8_t)(int8_t)v; }
+    }
+    return q;
+}
+
 /* aplica uma especializacao sobre o modelo carregado. strict: arquivo dado pelo nome, qualquer problema encerra;
    sem strict (arquivo de uma pasta): o que nao e deste modelo base e pulado com um aviso. 1 = aplicou */
 static int spec_apply_file(Model *m, const char *path, int strict) {
@@ -1919,6 +1975,7 @@ static int spec_apply_file(Model *m, const char *path, int strict) {
     const char *err = tt_build(m, &tt);
     if (err) { fprintf(stderr, "KATANA_SPEC: %s\n", err); exit(1); }
     TmDsec dsec = tm_dora_read(path);                /* magnitudes do DoRA (secao opcional no fim do arquivo) */
+    int n_lr = 0, n_q8 = 0, n_f32 = 0;
     for (int k = 0; k < n; k++) {
         uint32_t nl = 0, kind = 0; uint64_t r = 0, cc = 0; char name[128];
         if (fread(&nl, 4, 1, f) != 1 || nl == 0 || nl >= sizeof name || fread(name, 1, nl, f) != nl || fread(&kind, 4, 1, f) != 1
@@ -1928,33 +1985,46 @@ static int spec_apply_file(Model *m, const char *path, int strict) {
         TPar *p = NULL;
         for (int i = 0; i < tt.n && !p; i++) if (!strcmp(tt.p[i].name, name)) p = &tt.p[i];
         if (!p || p->rows != r || p->cols != cc) { fprintf(stderr, "KATANA_SPEC: tensor %s nao confere com o modelo\n", name); exit(1); }
-        float *w = xalloc((size_t)(r * cc), sizeof(float));
-        if (kind == 1) {        /* adaptador: W = W_base + s * B A, desquantizando so esta matriz */
+        float *w = NULL;
+        if (kind == 1) {
             int32_t rk = 0; float sc = 0;
             if (!p->mat || fread(&rk, 4, 1, f) != 1 || fread(&sc, 4, 1, f) != 1 || rk < 1 || rk > 4096) die("KATANA_SPEC: adaptador invalido");
             float *A = xalloc((size_t)rk * cc, 4), *Bm = xalloc((size_t)r * rk, 4);
             if (fread(A, 4, (size_t)rk * cc, f) != (size_t)rk * cc || fread(Bm, 4, (size_t)(r * rk), f) != (size_t)(r * rk)) die("KATANA_SPEC: arquivo cortado");
+            for (uint64_t i = 0; i < r * rk; i++) Bm[i] *= sc;
+            if (p->mat_w && spec_lr_ok(name) && !tm_dsec_find(&dsec, name, r)) {   /* em tempo de execucao: o peso base fica como esta */
+                spec_lr_add(p->mat_w, rk, (int)r, (int)cc, A, Bm); n_lr++;
+                continue;
+            }
+            /* fundido: W = W_base + s * B A em float32 (DoRA: linhas escaladas por m_i / |w_i|) */
+            w = xalloc((size_t)(r * cc), sizeof(float));
             for (uint64_t i = 0; i < r; i++) {
                 float *wi = w + i * cc;
-                mat_row(wi, p->mat, (int)i, (int)cc);
-                for (int kk = 0; kk < rk; kk++) { const float bk = sc * Bm[i * rk + kk]; if (bk == 0.0f) continue; const float *ak = A + (size_t)kk * cc; for (uint64_t c2 = 0; c2 < cc; c2++) wi[c2] += bk * ak[c2]; }
+                spec_row(wi, p->mat, (int)i, (int)cc);
+                for (int kk = 0; kk < rk; kk++) { const float bk = Bm[i * rk + kk]; if (bk == 0.0f) continue; const float *ak = A + (size_t)kk * cc; for (uint64_t c2 = 0; c2 < cc; c2++) wi[c2] += bk * ak[c2]; }
             }
             free(A); free(Bm);
             tm_dora_apply(&dsec, name, w, r, cc);
-        } else if (fread(w, 4, (size_t)(r * cc), f) != (size_t)(r * cc)) die("KATANA_SPEC: arquivo cortado");
+        } else {
+            w = xalloc((size_t)(r * cc), sizeof(float));
+            if (fread(w, 4, (size_t)(r * cc), f) != (size_t)(r * cc)) die("KATANA_SPEC: arquivo cortado");
+        }
         if (p->vec_w) { *p->vec_w = w; continue; }
         if (strstr(name, "_exps.weight.e") && !getenv("KATANA_CPU")) {      /* o cache de especialistas da GPU supoe um formato so */
             putenv_dup("KATANA_CPU=1");
             fprintf(stderr, "especializacao com especialistas treinados: rodando na CPU (o cache da GPU ainda nao mistura formatos)\n");
         }
         const int was_head = p->mat_w == &m->tok_emb && m->lm_head.f == m->tok_emb.f && m->lm_head.q == m->tok_emb.q;
-        memset(p->mat_w, 0, sizeof(Mat));
-        p->mat_w->f = w;
+        const int quant = p->mat_w->q && p->mat_w->type != T_F32 && kind == 0 && !strstr(name, "_exps.weight.e");
+        uint8_t *q8 = quant ? spec_q8(w, r, cc) : NULL;      /* matriz inteira: de volta a um formato quantizado (Q8_0) */
+        memset(p->mat_w, 0, sizeof(Mat));                     /* o adaptador anterior (se havia) ja entrou em w */
+        if (q8) { free(w); p->mat_w->q = q8; p->mat_w->type = T_Q8_0; p->mat_w->stride = (size_t)(cc / 32 * 34); n_q8++; }
+        else { p->mat_w->f = w; n_f32++; }
         if (was_head) m->lm_head = m->tok_emb;       /* saida amarrada ao embedding: continua amarrada */
     }
     fclose(f);
     tm_dsec_free(&dsec);
-    fprintf(stderr, "especializacao: %s (%d tensores)\n", path, n);
+    fprintf(stderr, "especializacao: %s (%d tensores: %d adaptadores em tempo de execucao, %d matrizes em Q8_0, %d em float32)\n", path, n, n_lr, n_q8, n_f32);
     free(tt.p); free(tt.an);
     {   const char *bn = strrchr(path, '/'); bn = bn ? bn + 1 : path;
         if (!strcmp(bn, "tools.kspec")) g_spec_tools = 1; }    /* regra antiga pelo nome, para arquivos sem a marca */

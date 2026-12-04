@@ -1,0 +1,26 @@
+#version 450
+/* adaptador de baixo posto, primeira metade: t[b][k] = A[k] . x[b]. Um grupo por (k, b).
+   Ativacoes transpostas como no lote: x[coluna*B + token] (B = 1: um token). X16: entrada em fp16 */
+#ifdef X16
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#extension GL_EXT_shader_16bit_storage : require
+#endif
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) readonly buffer AB { float a[]; };
+#ifdef X16
+layout(std430, binding = 1) readonly buffer XB { float16_t x[]; };
+#else
+layout(std430, binding = 1) readonly buffer XB { float x[]; };
+#endif
+layout(std430, binding = 2) buffer TB { float t[]; };
+layout(push_constant) uniform P { uint cols, rk, B; } pc;
+shared float part[64];
+void main() {
+    const uint k = gl_WorkGroupID.x, b = gl_WorkGroupID.y, l = gl_LocalInvocationID.x;
+    float s = 0.0;
+    for (uint c = l; c < pc.cols; c += 64u) s += a[k * pc.cols + c] * float(x[c * pc.B + b]);
+    part[l] = s;
+    barrier();
+    for (uint h = 32u; h > 0u; h >>= 1) { if (l < h) part[l] += part[l + h]; barrier(); }
+    if (l == 0u) t[b * pc.rk + k] = part[0];
+}

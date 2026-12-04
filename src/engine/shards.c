@@ -446,6 +446,65 @@ static int vk_kind_idx(uint32_t kind) { return kind == T_F32 ? 0 : kind == T_Q8_
 static KvkPipe vk_pipe2[7][9];     /* mesmos kernels com NR=2 (par gate/up) */
 static int vk_nmat, vk_mx, vk_mo, vk_mcol;     /* modo de varias matrizes (vk_gmv_multi) */
 
+/* ---------- adaptador de baixo posto (especializacao) em tempo de execucao ----------
+   y += B (A x), com B ja escalado. Na CPU: ativacoes token a token, X[t*cols + c] e out[t*rows + i] */
+static void lr_cpu(float *out, const MatLr *lr, const float *X, int B, int rows, int cols) {
+    float zs[64]; const int rk = lr->rk;
+    float *z = rk <= 64 ? zs : xalloc((size_t)rk, sizeof(float));
+    for (int t = 0; t < B; t++) {
+        const float *x = X + (size_t)t * cols; float *o = out + (size_t)t * rows;
+        for (int k = 0; k < rk; k++) z[k] = dot(lr->a + (size_t)k * cols, x, cols);
+        for (int i = 0; i < rows; i++) { const float *bi = lr->b + (size_t)i * rk; float s = 0.0f; for (int k = 0; k < rk; k++) s += bi[k] * z[k]; o[i] += s; }
+    }
+    if (z != zs) free(z);
+}
+
+/* na VRAM: dois despachos pequenos depois do produto (lr_a: t = A x; lr_b: y += B t). Ativacoes no layout do lote,
+   x[coluna*B + token] (B = 1: um token); x16: entrada em fp16. Estado em vklr (gpu_suspend devolve ao inicial) */
+static struct { KvkPipe pa, pa16, pb; KvkBuf t; size_t tcap; size_t bytes; } vklr;
+
+/* sobe os adaptadores para a VRAM logo depois do kvk_init (gravar buffers nao vale dentro de um grafo gravado) */
+static void vk_lr_upload(void) {
+    if (!g_nlr) return;
+    int rkmax = 1, fail = 0; size_t bytes = 0;
+    for (int i = 0; i < g_nlr; i++) {
+        MatLr *lr = g_lr[i];
+        if (lr->rk > rkmax) rkmax = lr->rk;
+        if (!lr->ga) { lr->ga = xalloc(1, sizeof(KvkBuf)); lr->gb = xalloc(1, sizeof(KvkBuf)); }
+        KvkBuf *ga = lr->ga, *gb = lr->gb;
+        const size_t na = (size_t)lr->rk * lr->cols * 4, nb = (size_t)lr->rows * lr->rk * 4;
+        *ga = kvk_buf_create(na, KVK_USAGE_RW); *gb = kvk_buf_create(nb, KVK_USAGE_RW);
+        if (!ga->b || !gb->b || !kvk_buf_write(*ga, 0, lr->a, na) || !kvk_buf_write(*gb, 0, lr->b, nb)) { fail = 1; ga->b = 0; gb->b = 0; continue; }
+        bytes += na + nb;
+    }
+    vklr.tcap = (size_t)8192 * rkmax;          /* ate 8192 tokens por lote */
+    vklr.t = kvk_buf_create(vklr.tcap * 4, KVK_USAGE_RW);
+    if (!vklr.t.b) fail = 1;
+    vklr.bytes = bytes;
+    if (fail) fprintf(stderr, "especializacao: faltou VRAM para algum adaptador (%s); os produtos com ele saem da GPU\n", kvk_error());
+    else fprintf(stderr, "especializacao: %d adaptadores de baixo posto na VRAM (%.1f MB)\n", g_nlr, bytes / 1048576.0);
+}
+
+static int vk_lr(const MatLr *lr, KvkBuf x, KvkBuf y, int rows, int cols, int B, int x16) {
+    if (!lr) return 1;
+    const KvkBuf *ga = lr->ga, *gb = lr->gb;
+    if (!ga || !ga->b || !gb->b || !vklr.t.b || (size_t)B * lr->rk > vklr.tcap || lr->rows != rows || lr->cols != cols) {
+        fprintf(stderr, "Vulkan: adaptador de baixo posto indisponivel (%dx%d, lote %d)\n", rows, cols, B); return 0;
+    }
+    KvkPipe *pa = x16 ? &vklr.pa16 : &vklr.pa;
+    if (!pa->p) { *pa = x16 ? kvk_pipe_create(lr_a16_spv, sizeof lr_a16_spv, 3, 12, NULL, NULL, 0) : kvk_pipe_create(lr_a_spv, sizeof lr_a_spv, 3, 12, NULL, NULL, 0); if (!pa->p) return 0; }
+    if (!vklr.pb.p) { vklr.pb = kvk_pipe_create(lr_b_spv, sizeof lr_b_spv, 3, 16, NULL, NULL, 0); if (!vklr.pb.p) return 0; }
+    const uint32_t pc1[3] = { (uint32_t)cols, (uint32_t)lr->rk, (uint32_t)B };
+    const KvkBuf b1[3] = { *ga, x, vklr.t };
+    int ok = kvk_barrier() && kvk_dispatch(*pa, b1, 3, pc1, sizeof pc1, (uint32_t)lr->rk, (uint32_t)B, 1);
+    const size_t G = ((size_t)rows * B + 63) / 64;
+    const uint32_t gx = G < 65535 ? (uint32_t)G : 65535u, gy = (uint32_t)((G + gx - 1) / gx);
+    const uint32_t pc2[4] = { (uint32_t)rows, (uint32_t)lr->rk, (uint32_t)B, gx };
+    const KvkBuf b2[3] = { *gb, vklr.t, y };
+    ok = ok && kvk_barrier() && kvk_dispatch(vklr.pb, b2, 3, pc2, sizeof pc2, gx, gy, 1);
+    return ok;
+}
+
 /* enfileira out = W * x (um token) sem esperar; mesmo layout, gs/go e nseg dos kernels OpenCL.
    mode: 0 grava, 1 soma, 2 SwiGLU com out, bit 4 = soma bias (buffer `bias`), pair = gate/up intercalados (grava silu(g)*u) */
 static int vk_gmv_raw(uint32_t kind, KvkBuf wb, KvkBuf x, KvkBuf out, KvkBuf bias, int rows, int cols, int mode, int pair, int gs, int go, int woff, int ooff) {
@@ -484,7 +543,8 @@ static int vk_gmv_multi(uint32_t kind, KvkBuf wb, KvkBuf x, KvkBuf out, KvkBuf m
 }
 
 static int vk_gmv_ex(const Mat *W, KvkBuf x, KvkBuf out, KvkBuf bias, int rows, int cols, int mode, int pair) {
-    return vk_gmv_raw(gpu_kind(W), *(const KvkBuf *)W->gbuf, x, out, bias, rows, cols, mode, pair, pair ? 1 : W->gs, pair ? 0 : W->go, 0, 0);
+    return vk_gmv_raw(gpu_kind(W), *(const KvkBuf *)W->gbuf, x, out, bias, rows, cols, mode, pair, pair ? 1 : W->gs, pair ? 0 : W->go, 0, 0)
+        && vk_lr(W->lr, x, out, rows, cols, 1, 0);      /* adaptador: so em matrizes sem par gate/up (spec_lr_ok) */
 }
 
 static int vk_gmv(const Mat *W, KvkBuf x, KvkBuf out, int rows, int cols, int mode) {
@@ -501,7 +561,7 @@ static int vk_readv(const KvkBuf *b, void *const *dst, const size_t *n, int k) {
 }
 
 static void vk_matvec(float *out, const Mat *W, const float *x, int rows, int cols) {
-    if (!kvk_buf_write_q(gpu.vxb, 0, x, (size_t)cols * sizeof(float)) || !vk_gmv(W, gpu.vxb, gpu.vob, rows, cols, 0)
+    if (!kvk_buf_write_q(gpu.vxb, 0, x, (size_t)cols * sizeof(float)) || !vk_gmv_raw(gpu_kind(W), *(const KvkBuf *)W->gbuf, gpu.vxb, gpu.vob, gpu.vxb, rows, cols, 0, 0, W->gs, W->go, 0, 0)   /* sem o adaptador: o matvec soma na CPU */
         || !kvk_buf_read(gpu.vob, 0, out, (size_t)rows * sizeof(float))) die("falha na execucao em Vulkan");
 }
 
@@ -528,6 +588,7 @@ static int vk_matvecs(float *const *out, const Mat *const *W, const int *rows, i
     if (!ok || !kvk_buf_read(gpu.vob, 0, buf, tot * sizeof(float))) die("falha na execucao em Vulkan");
     o = 0;
     for (int i = 0; i < k; i++) { memcpy(out[i], buf + o, (size_t)rows[i] * sizeof(float)); o += ((size_t)rows[i] + 127) & ~(size_t)127; }
+    for (int i = 0; i < k; i++) if (W[i]->lr) lr_cpu(out[i], W[i]->lr, x, 1, rows[i], cols);
     return 1;
 }
 

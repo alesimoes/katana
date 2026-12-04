@@ -71,6 +71,7 @@ static void matmat(float *out, const Mat *W, const float *X, XQ *xqs, int *prepa
     }
     if (!*prepared) { mm_prepare(xqs, X, B, cols); *prepared = 1; }
     mm_run(out, W, xqs, B, rows, cols);
+    if (W->lr) lr_cpu(out, W->lr, X, B, rows, cols);
 }
 
 typedef struct {

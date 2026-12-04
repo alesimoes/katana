@@ -8,7 +8,7 @@
  * Cobre so o qwen35moe no grafo Vulkan (o modelo de trabalho); o resto devolve 0 e o chamador segue como antes.
  * Sem Windows (a thread carregadora nao tem juncao la). KATANA_GPU_SUSPEND=0 desliga. */
 #define GS_LIST(X) X(gpu) X(vkg) X(vkb) X(vkbm) X(vkq) X(vkm) X(vkml) X(gx) X(vkqd) X(vkg4) X(vk_pipe) X(vk_pipe2) X(vk_sg) X(vk_sd) \
-    X(vk_moe_out) X(vkq_posn) X(vkq_pos1) X(vk_pos_live) X(m_nused) X(gprof)
+    X(vk_moe_out) X(vkq_posn) X(vkq_pos1) X(vk_pos_live) X(m_nused) X(gprof) X(vklr)
 #define GS_DECL(v) static unsigned char gs_pr_##v[sizeof(v)];
 GS_LIST(GS_DECL)
 static int gs_pr_ok, gs_down;

@@ -64,6 +64,9 @@
 #undef G
 #undef F
 #include "vk/shaders/mv_f32.h"
+#include "vk/shaders/lr_a.h"
+#include "vk/shaders/lr_a16.h"
+#include "vk/shaders/lr_b.h"
 #include "vk/shaders/mv_q8.h"
 #include "vk/shaders/mv_q51.h"
 #include "vk/shaders/mv_q4k.h"

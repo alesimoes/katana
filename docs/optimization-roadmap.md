@@ -1189,3 +1189,37 @@ laptop (RTX 3050 4 GB, 61 GB RAM), Qwen3.6-35B-A3B Q4_K_M, `katana run`, 1317-to
 No gain beyond run-to-run noise, so the branch is not merged. The slow prompt reading of real sessions (519 new tokens
 in 90 s, about 6 tok/s, on 2026-12-01) happens with an 18k-token context; at 1.3k tokens the same path reads 54 tok/s.
 The cost that grows with the context is what to attack.
+
+## Specializations without merging: low-rank adapters at run time (2026-12-04)
+
+**Cause.** `spec_apply_file` merged every adapter into its base matrix (`W = W_base + s B A`) and stored the result as
+float32, so each Q4_K attention matrix of Qwen3.6 became about 7 times larger. With the rank-8 attention spec
+`model-2026-11-25.kspec` (160 tensors: 100 adapters, 60 norms) the dense products took 2866 MB of VRAM instead of
+1910 MB, layer 26 no longer fit, the engine fell back to hybrid mode and lost the full qwen35moe graph, the expert
+cache and prefetch.
+
+**Change.** The base stays in its GGUF quantization. `Mat` carries an optional `MatLr` (A [r][cols], B [rows][r]
+with the scale folded in) and every product path adds `B (A x)` after the base product: CPU `matvec` and `matmat`,
+hybrid `vk_matvecs`, Vulkan single-token `vk_gmv_ex`, and the batched prompt products `vk_mm_p`/`vk_mm`, through two
+small kernels (`vk/shaders/lr_a.comp`: `t = A x`, one workgroup per rank row and token; `lr_b.comp`: `y += B t`, one
+thread per output). A and B go to VRAM in fp32 right after `kvk_init` (21.6 MB for this spec). Covered projections:
+`attn_q/k/v/output`, `attn_qkv`, `attn_gate`, `ssm_out`. Still merged into float32 (unchanged behavior): adapters on
+gate/up (fused with the activation), down and experts (own dispatches; experts still force `KATANA_CPU=1`), DeltaNet
+alpha/beta (joined into one GPU matrix), embedding/output, and adapters with DoRA magnitudes. Whole trained matrices
+are requantized to Q8_0 when the base is quantized (the spec measured here has none). Training is untouched
+(`katana train` clears `KATANA_SPEC`).
+
+**Measured** on the owner's laptop (RTX 3050 4 GB Vulkan, 61 GB RAM), Qwen3.6-35B-A3B Q4_K_M, `katana run`,
+1564-token prompt, 24 tokens greedy, `KATANA_CTX=131072`, `KATANA_PFX=0`, one run each in this order:
+
+| Run | Configuration lines | Prompt tok/s | Generation tok/s |
+|---|---|---|---|
+| old binary (merged float32), with spec | 170 dense products on GPU, layer 26 off VRAM: hybrid | 4.7 | 6.4 |
+| new, no spec | full graph, expert cache 9/256 | 40.0 | 18.1 |
+| new, with spec | full graph, expert cache 9/256, 251 dense products (1910 MB) | 45.0 | 18.3 |
+| new, no spec | same | 44.7 | 21.5 |
+| new, with spec | same | 46.7 | 18.8 |
+
+Output: the 24 generated tokens of the new path are byte-identical to the old merged path; without the spec the text
+differs (the specialization is applied). Gemma 4 uses the same `matvec`/`vk_mm_p` hooks; GLM-4.7-Flash is not
+supported by the trainer, so it has no specs. Neither was run here.

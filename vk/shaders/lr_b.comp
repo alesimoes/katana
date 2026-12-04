@@ -1,0 +1,16 @@
+#version 450
+/* adaptador de baixo posto, segunda metade: y[i][b] += sum_k B[i][k] * t[b][k] (B ja com a escala).
+   Uma thread por saida, indice i*B + b (leitura e escrita coalescidas em y) */
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) readonly buffer BB { float bm[]; };
+layout(std430, binding = 1) readonly buffer TB { float t[]; };
+layout(std430, binding = 2) buffer YB { float y[]; };
+layout(push_constant) uniform P { uint rows, rk, B, gx; } pc;
+void main() {
+    const uint idx = (gl_WorkGroupID.y * pc.gx + gl_WorkGroupID.x) * 64u + gl_LocalInvocationID.x;
+    if (idx >= pc.rows * pc.B) return;
+    const uint i = idx / pc.B, b = idx - i * pc.B;
+    float s = 0.0;
+    for (uint k = 0u; k < pc.rk; k++) s += bm[i * pc.rk + k] * t[b * pc.rk + k];
+    y[idx] += s;
+}

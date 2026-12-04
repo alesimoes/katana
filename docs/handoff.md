@@ -751,7 +751,8 @@ are allowed, written here). Full description, measurements and next steps: `docs
   in pairs or halves, SwiGLU, bias, tied or separate output), AdamW with clipping, low-rank adapters (`--rank`),
   frozen weights read straight from the GGUF quantization, loss only on marked spans (`train_spans`).
 - `.kspec` (`KSPEC2`): only the trained tensors (whole or adapters), tied to the base by file size and parameter count;
-  `KATANA_SPEC=file` applies it in `load_model` before `gpu_setup` (adapters merged at load).
+  `KATANA_SPEC=file` applies it in `load_model` before `gpu_setup`. Since 2026-12-04 adapters on the attention
+  projections stay unmerged (`W x + B (A x)` at run time, base kept quantized); see `docs/specialization.md`.
 - Measured on tiny random models only (2 cores, no GPU): training forward equals the engine to 5e-6; gradcheck passes
   for 21 tensors and 36 adapter A/B on llama, qwen2 (GQA, bias) and a Q8_0 base; the tiny model learns three answers
   (loss 12 -> 0.0002) and `katana serve` with the `.kspec` answers them word for word. ASan/UBSan clean.

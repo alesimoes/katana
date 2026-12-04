@@ -68,11 +68,24 @@ typedef struct {
     char arch[64];
 } Config;
 
+/* adaptador de baixo posto de uma especializacao (KATANA_SPEC), aplicado em tempo de execucao por quem faz o produto:
+   y = W x + B (A x). A [rk][cols], B [rows][rk] ja multiplicado pela escala; especializacoes empilhadas somam postos.
+   ga/gb: copias na VRAM (KvkBuf *), enviadas na subida do Vulkan (vk_lr_upload) */
+typedef struct MatLr {
+    int rk, rows, cols;
+    float *a, *b;
+    void *ga, *gb;
+} MatLr;
+#define LR_MAX 4096
+static MatLr *g_lr[LR_MAX];     /* todos os adaptadores do modelo carregado (subida para a VRAM) */
+static int g_nlr;
+
 /* matriz de pesos: float32 (f) ou quantizada (q aponta direto para o arquivo mapeado) */
 typedef struct {
     float *f; const uint8_t *q; uint32_t type; size_t stride;
     void *gbuf;         /* buffer na VRAM (pode ser compartilhado com outra matriz) */
     int gs, go, pair;   /* matrizes intercaladas no buffer: quantas, qual; par gate/up fundido */
+    MatLr *lr;          /* adaptador de baixo posto (especializacao) ou NULL */
 } Mat;
 
 typedef struct {

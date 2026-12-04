@@ -379,7 +379,8 @@ static int vk_mm_raw(uint32_t kind, KvkBuf wb, uint32_t woff, size_t wpr, KvkBuf
    1e-5) que o erro do fp16 vira, e um especialista trocado leva o token a ~5% de erro (docs/new-models.md) */
 static int vk_mm_pw(uint32_t kind, KvkBuf wb, uint32_t woff, size_t wpr, KvkBuf x, KvkBuf y, int rows, int cols, int B, int add, int xs);
 static int vk_mm_p(const Mat *W, KvkBuf x, KvkBuf y, int rows, int cols, int B, int add, int xs) {
-    return vk_mm_pw(gpu_kind(W), *(const KvkBuf *)W->gbuf, 0, gpu_wpr(W, cols), x, y, rows, cols, B, add, xs);
+    return vk_mm_pw(gpu_kind(W), *(const KvkBuf *)W->gbuf, 0, gpu_wpr(W, cols), x, y, rows, cols, B, add, xs)
+        && (xs == 2 || vk_lr(W->lr, x, y, rows, cols, B, xs == 0));    /* glu: o adaptador nao entra (spec_lr_ok) */
 }
 /* idem com o buffer de pesos explicito (vaga de especialista: woff); xs = 2: glu (gate/up intercalados), y fp32 */
 static int vk_mm_pw(uint32_t kind, KvkBuf wb, uint32_t woff, size_t wpr, KvkBuf x, KvkBuf y, int rows, int cols, int B, int add, int xs) {
@@ -419,7 +420,8 @@ static int vk_mm_pw(uint32_t kind, KvkBuf wb, uint32_t woff, size_t wpr, KvkBuf 
     return kvk_dispatch(*pp, bufs, 3, pc, sizeof pc, (uint32_t)((rows + gm - 1) / gm), (uint32_t)((B + vk_mm_bn[v0] - 1) / vk_mm_bn[v0]), 1);
 }
 static int vk_mm(const Mat *W, KvkBuf xh, KvkBuf y, int rows, int cols, int B, int add, int glu) {
-    return vk_mm_raw(gpu_kind(W), *(const KvkBuf *)W->gbuf, 0, gpu_wpr(W, cols), xh, y, rows, cols, B, add, glu);
+    return vk_mm_raw(gpu_kind(W), *(const KvkBuf *)W->gbuf, 0, gpu_wpr(W, cols), xh, y, rows, cols, B, add, glu)
+        && (glu || vk_lr(W->lr, xh, y, rows, cols, B, 1));
 }
 
 /* o lote Vulkan so vale para camadas que o caminho acima sabe fazer */
@@ -704,6 +706,7 @@ static int vk_setup(Model *m) {
     }
     if (!kvk_init_wait(&I)) { fprintf(stderr, "Vulkan: indisponivel (%s)\n", kvk_error()); return 0; }
     gpu.vk = 1;
+    vk_lr_upload();
     vkg.sg32 = I.subgroup_size == 32;
     vkg.coopmat = 0;      /* produto 16x16x16 fp16 x fp16 -> fp32 no escopo de subgrupo (VK_COMPONENT_TYPE_FLOAT16 = 0, FLOAT32 = 1, SCOPE_SUBGROUP = 3) */
     if (I.coopmat && I.fp16 && I.storage16 && I.max_shared >= 32768)
@@ -1161,6 +1164,7 @@ static void prof_report(void) {
    ocupar a GPU inteira. Em lote (ks->nb > 1), matrizes Q4_K exigem g_bsum(x) antes. */
 static void gmv(const KSet *ks, const Mat *W, clh x, clh out, clh bias, int rows, int cols, int mode) {
     const uint32_t kind = gpu_kind(W);
+    if (W->lr) die("especializacao com adaptador de baixo posto: o OpenCL nao aplica (use o Vulkan ou KATANA_CPU=1)");
     clh k = kind == T_F32 ? ks->k_f32 : kind == T_Q4_K ? ks->k_q4k : kind == T_Q5_K ? ks->k_q5k : kind == T_Q6_K ? ks->k_q6k : ks->k_q8;
     const size_t rowsP = ((size_t)rows + 127) & ~(size_t)127, threads = rowsP / ks->nr;
     const int nb = kind == T_F32 ? 1 : kind == T_Q8_0 ? cols / 32 : cols / 256;
@@ -1219,8 +1223,8 @@ static void mv_job(void *c, int i0, int i1) {
     for (int i = i0; i < i1; i++) j->out[i] = dot_row(j->W, (size_t)i, j->x, j->sx, j->cols);
 }
 
-/* out[rows] = W[rows][cols] * x[cols] */
-static void matvec(float *out, const Mat *W, const float *x, int rows, int cols) {
+/* out[rows] = W[rows][cols] * x[cols], sem o adaptador */
+static void matvec_w(float *out, const Mat *W, const float *x, int rows, int cols) {
     float sx[MAX_SX];
     int i;
     if (W->gbuf && (gpu.test_mv || (gpu.mv_host && !gpu.force_cpu))) { gpu_matvec(out, W, x, rows, cols); return; }
@@ -1246,6 +1250,12 @@ static void matvec(float *out, const Mat *W, const float *x, int rows, int cols)
         const int k = !W->q ? 0 : W->type == T_Q4_K ? 2 : W->type == T_Q6_K ? 3 : 1;
         cprof[k].t += now_sec() - t1; cprof[k].w += (double)rows * cols; cprof[k].n++;
     }
+}
+
+/* out[rows] = W[rows][cols] * x[cols] (+ adaptador de baixo posto da especializacao) */
+static void matvec(float *out, const Mat *W, const float *x, int rows, int cols) {
+    matvec_w(out, W, x, rows, cols);
+    if (W->lr) lr_cpu(out, W->lr, x, 1, rows, cols);
 }
 
 /* embedding de um token (com a escala do modelo, quando tem) */
