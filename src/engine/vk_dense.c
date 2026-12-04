@@ -1762,6 +1762,35 @@ static void moe_down_job(void *c, int i0, int i1) {
     }
     xq_tls = NULL;
 }
+/* gate/up, ativacao e down num despacho so do pool: os blocos de gate/up vem primeiro (mesmos cortes de linhas do
+   despacho separado, entao as mesmas contas); quem termina as linhas de uma unidade (par ou grupo de pares do mesmo
+   especialista) faz a ativacao dela; um bloco de down espera so a ativacao da sua unidade. Todos os blocos de gate/up
+   ja foram pegos quando o primeiro de down e pego, entao a espera sempre termina. */
+typedef struct { const MoeJob *q; int n1, c1, tot1, c2, tot2, U; atom_t *cnt; volatile int *rdy; } MoeFuseJob;
+static void moe_unit_act(const MoeJob *q, int u) {
+    if (q->ng) { const int *pj = q->ord + q->gs[u]; for (int k = 0; k < q->gn[u]; k++) moe_act_job((void *)q, pj[k], pj[k] + 1); }
+    else moe_act_job((void *)q, u, u + 1);
+}
+static void moe_fuse_job(void *c, int t0, int t1) {
+    const MoeFuseJob *f = c;
+    const MoeJob *q = f->q;
+    const int H2 = 2 * q->H, d = q->d;
+    for (int t = t0; t < t1; t++) {
+        if (t < f->n1) {
+            const int a = t * f->c1, b = a + f->c1 < f->tot1 ? a + f->c1 : f->tot1;
+            (q->ng ? moe_gjob : moe_job)((void *)q, a, b);
+            for (int u = a / H2; u * H2 < b; u++) {
+                const int lo = u * H2 > a ? u * H2 : a, hi = (u + 1) * H2 < b ? (u + 1) * H2 : b;
+                if ((int)ATOM_XADD(&f->cnt[u], hi - lo) + (hi - lo) == H2) { moe_unit_act(q, u); __atomic_store_n(&f->rdy[u], 1, __ATOMIC_RELEASE); }
+            }
+        } else {
+            const int a = (t - f->n1) * f->c2, b = a + f->c2 < f->tot2 ? a + f->c2 : f->tot2;
+            for (int u = a / d; u * d < b; u++) while (!__atomic_load_n(&f->rdy[u], __ATOMIC_ACQUIRE)) CPU_RELAX();
+            (q->ng ? moe_gdown_job : moe_down_job)((void *)q, a, b);
+        }
+    }
+}
+static int moe_fuse = -1;      /* KATANA_MOE_FUSE=0: tres despachos (gate/up, ativacao, down) */
 /* medida das fases (microbancada): quantizar entrada, gate/up, ativacao+quantizar, down */
 static int moe_prof_on; static double moe_prof[4];
 static int moe_grouped = -1;      /* agrupar os pares por especialista (KATANA_MOE_GROUP=0 desliga) */
@@ -1807,6 +1836,20 @@ static void moe_cpu_multi(Model *m, const Layer *L, const int *ex, const int *xi
     int total = (job.ng ? job.ng : n) * 2 * H, chunk = total / (pool.n * 8), minc = 32768 / d + 1;
     if (chunk < minc) chunk = minc;
     if (moe_opt_align) chunk = (chunk + 15) & ~15;
+    if (moe_fuse < 0) moe_fuse = !(getenv("KATANA_MOE_FUSE") && atoi(getenv("KATANA_MOE_FUSE")) == 0);
+    if (moe_fuse && !moe_prof_on) {
+        static atom_t cnt[MOE_NMAX]; static volatile int rdy[MOE_NMAX];
+        const int U = job.ng ? job.ng : n, tot2 = U * d;
+        int c2 = tot2 / (pool.n * 8), minc2 = 32768 / H + 1;
+        if (c2 < minc2) c2 = minc2;
+        if (moe_opt_align) c2 = (c2 + 15) & ~15;
+        if (chunk < 1) chunk = 1;
+        if (c2 < 1) c2 = 1;
+        for (int u = 0; u < U; u++) { cnt[u] = 0; rdy[u] = 0; }
+        MoeFuseJob fj = { &job, (total + chunk - 1) / chunk, chunk, total, c2, tot2, U, cnt, rdy };
+        pool_for(moe_fuse_job, &fj, fj.n1 + (tot2 + c2 - 1) / c2, 1);
+        return;
+    }
     if (moe_prof_on) { t1 = now_sec(); moe_prof[0] += t1 - t0; t0 = t1; }
     pool_for(job.ng ? moe_gjob : moe_job, &job, total, chunk);
     if (moe_prof_on) { t1 = now_sec(); moe_prof[1] += t1 - t0; t0 = t1; }

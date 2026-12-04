@@ -170,7 +170,7 @@ static void vk_moe_ffn_x(Model *m, const Layer *L, int l, KvkBuf nnorm) {
     for (int i = 0; i < nh; i++) {   /* gate/up: (vaga, entrada 0, saida i em hb); down: (vaga, entrada i, linha j em bt) */
         uint32_t *t = meta + 6 * i;
         t[0] = (uint32_t)((size_t)hit_v[i] * (gx.bg[l] / 4)); t[1] = 0; t[2] = (uint32_t)i;
-        t[3] = (uint32_t)((size_t)hit_v[i] * (gx.bd[l] / 4)); t[4] = (uint32_t)i; t[5] = (uint32_t)hit_j[i];
+        t[3] = (uint32_t)((size_t)hit_v[i] * (gx.bd[l] / 4)); t[4] = (uint32_t)i; t[5] = (uint32_t)i;
     }
     if (sh) {               /* compartilhado: linha K de bt, peso = portao sigmoide escalar (ou 1) */
         const int Hs = c->n_shared * H;
@@ -180,7 +180,10 @@ static void vk_moe_ffn_x(Model *m, const Layer *L, int l, KvkBuf nnorm) {
         memcpy(&meta[mo + K], &sw, 4);
     }
     for (int j = 0; j < K; j++) memcpy(&meta[mo + j], &moe.w[j], 4);
-    for (int j = 0; j < Kt; j++) meta[mo + Kt + j] = (uint32_t)j;
+    /* linhas de bt: quentes em 0..nh-1, frios em nh..K-1 (uma escrita so), compartilhado em K; a soma segue a ordem j */
+    for (int i = 0; i < nh; i++) meta[mo + Kt + hit_j[i]] = (uint32_t)i;
+    for (int i = 0; i < n_cpu; i++) meta[mo + Kt + cpu_j[i]] = (uint32_t)(nh + i);
+    if (sh) meta[mo + Kt + K] = (uint32_t)K;
     ok &= kvk_buf_write_q(vkm.meta, 0, meta, (size_t)(mo + 2 * Kt) * 4);
     if (nh > 0) {           /* quentes: gate/up+SiLU num lancamento, down noutro */
         ok &= vk_gmv_multi(kg, vk_sg[l], vkg.xn, vkm.hb, vkm.meta, H, d, 1, nh, 0, H, 0);
@@ -191,8 +194,7 @@ static void vk_moe_ffn_x(Model *m, const Layer *L, int l, KvkBuf nnorm) {
         const double t0 = now_sec();
         kvk_flush();
         moe_cpu_multi(m, L, cpu_e, zero, n_cpu, 1, gx.xn, gx.cpu_out);
-        for (int i = 0; i < n_cpu; i++)
-            if (!kvk_buf_write_q(vkm.bt, (size_t)cpu_j[i] * d * 4, gx.cpu_out + (size_t)i * d, (size_t)d * 4)) die("falha na execucao em Vulkan (MoE, CPU)");
+        if (!kvk_buf_write_q(vkm.bt, (size_t)nh * d * 4, gx.cpu_out, (size_t)n_cpu * d * 4)) die("falha na execucao em Vulkan (MoE, CPU)");
         gx.cpu_runs += n_cpu;
         gx.t_cpu += now_sec() - t0; gprof.t_cold += now_sec() - t0;
     }
