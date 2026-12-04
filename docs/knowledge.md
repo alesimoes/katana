@@ -225,6 +225,9 @@ arena then does one read per expert instead of three. Used automatically when th
 model. Cost: a second copy of the expert bytes on disk (18.3 GB for Qwen3.6). Correctness: `katana bundle check` reads
 every expert through the real arena path and compares with the mapped GGUF (10,240 experts, 18.2 GB, identical; a
 flipped byte in the bundle is caught); greedy output of 40 tokens identical between bundle, GGUF arena and mapped path.
+This holds only for a bundle without a cold copy: when the bundle carries the Q2_K cold copy, the arena reads it for the
+less-used experts, which is a lossy technique (audit 2026-12-04, Qwen3.6: ~41% of reads cold, KL 2.6e-2 to 4.2e-2
+against the CPU path without the arena).
 Measured on the notebook NVMe, CPU path (`KATANA_CPU=1`), O_DIRECT, 16 threads, Qwen3.6:
 
 | | GGUF, 3 reads | bundle, 1 read |

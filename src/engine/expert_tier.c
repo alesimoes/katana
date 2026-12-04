@@ -3,8 +3,10 @@
  * Desligado por padrao. KATANA_EXPERT_RAM=<GB> liga um orcamento explicito de RAM para os especialistas
  * lidos pelo caminho da CPU (moe_cpu_multi): em vez de paginas do arquivo mapeado (falta de pagina = leitura
  * de 4 KB por vez, sincrona), cada especialista e lido do arquivo por varias threads, com O_DIRECT, para
- * uma vaga de uma arena de RAM. Os bytes na vaga sao os do arquivo (mesmo alinhamento dentro da pagina), entao
- * o resultado dos produtos e identico bit a bit ao do caminho mapeado.
+ * uma vaga de uma arena de RAM. Os bytes na vaga sao os do arquivo (mesmo alinhamento dentro da pagina): lendo do
+ * GGUF, ou de um pacote sem copia fria, o resultado e identico bit a bit ao do caminho mapeado. Com pacote que tem
+ * copia fria (Q2_K), a arena le a copia fria dos especialistas pouco usados: tecnica COM PERDA (Qwen3.6, ~41% das
+ * leituras frias, KL 2,6e-2 a 4,2e-2 contra a CPU sem arena).
  *
  *   KATANA_EXPERT_RAM=<GB>      orcamento (maximo 25)
  *   KATANA_EXPERT_POLICY=heat|lru   despejo: frequencia com decaimento (padrao) ou menos recente
@@ -33,7 +35,8 @@
  * ficam em tres regioes afastadas do arquivo, entao trazer um especialista sao tres leituras. O comando grava
  * <modelo.gguf>.exb com as tres juntas, um registro por especialista comecando em fronteira de pagina, e a arena
  * passa a fazer UMA leitura por especialista. Os bytes sao os do GGUF e cada matriz fica no mesmo alinhamento
- * de 64 bytes do original, entao o resultado continua identico bit a bit. Se o arquivo existe e confere com o
+ * de 64 bytes do original, entao a copia cheia continua identica bit a bit (a copia fria, quando o pacote tem uma,
+ * muda a saida; ver acima). Se o arquivo existe e confere com o
  * modelo (tamanho do GGUF, posicao e tamanho de cada matriz), a arena o usa sozinha; se nao confere, avisa e le
  * do GGUF. katana bundle check confere os bytes pelo caminho real da arena; katana bundle bench mede as leituras.
  *
@@ -376,7 +379,8 @@ static void et_slot_take(int s, int l, int e, int demand) {
     p->key = l * et.E + e; et.where[p->key] = s; p->state = 1; p->pf = !demand; p->ptick = et.tick;
     p->heat = et.ghot ? et.ghot[p->key] : 0; p->cold = 0;
 }
-/* decide, para a chave de um especialista do pacote, se le a copia fria ou a hi, e onde cada uma esta no arquivo;
+/* decide, para a chave de um especialista do pacote, se le a copia fria ou a hi, e onde cada uma esta no arquivo
+   (a copia fria e Q2_K: muda a saida, nao e identica ao caminho mapeado);
    et_force_cold/et_force_hot forcam a escolha nos testes (katana bundle check ... cold). Mesma conta usada pelo
    pedido avulso (et_fill) e pelo agrupador de vizinhos (et_fill_grouped), para nunca divergir entre os dois. */
 static int et_tier_ok;     /* moe_tier liga e esta chamada e de um token so (n_x == 1); setado no topo de et_wrap */
