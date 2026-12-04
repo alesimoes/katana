@@ -1172,3 +1172,20 @@ runaway generation of 10.13 while it was happening).
 - **Recommendation**: finish/land the sdot integer path (it covers the MoE expert weights), then move effort to
   I/O (expert cache hit rate, read pattern). More NEON beyond that is unlikely to change Qwen3.6 tok/s while
   reads dominate; it matters for models that fit in RAM (GLM-4.7-Flash hits, Granite).
+
+## Large CPU prefill chunks for qwen35moe: measured, not merged (2026-12-04)
+
+Branch commit `9bba531` (`KATANA_PREFILL_BATCH`, chunks up to 256 tokens in `qn_layers_n`) was measured on the owner's
+laptop (RTX 3050 4 GB, 61 GB RAM), Qwen3.6-35B-A3B Q4_K_M, `katana run`, 1317-token prompt, 24 tokens greedy,
+`KATANA_PFX=0`, one run each, nothing else running:
+
+| Run | Prompt tok/s | Generation tok/s | Text |
+|---|---|---|---|
+| main, default hybrid path (token by token) | 53.9 | 23.0 | reference |
+| branch, `KATANA_QN_BATCH=1`, chunk 16 | 59.0 | 24.6 | identical |
+| branch, `KATANA_QN_BATCH=1`, chunk 64 | 54.9 | 24.0 | identical |
+| branch, `KATANA_QN_BATCH=1`, chunk 128 | 55.4 | 23.9 | identical |
+
+No gain beyond run-to-run noise, so the branch is not merged. The slow prompt reading of real sessions (519 new tokens
+in 90 s, about 6 tok/s, on 2026-12-01) happens with an 18k-token context; at 1.3k tokens the same path reads 54 tok/s.
+The cost that grows with the context is what to attack.

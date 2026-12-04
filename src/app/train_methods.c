@@ -715,8 +715,13 @@ static double tm_baseline(Model *m, TTab *tt, TAct *A, const TSet *S, int seq, i
         const int T = w->ids.n, V = m->cfg.vocab;
         A->T = T;
         float *l0 = xalloc((size_t)T * V, 4), *l1 = xalloc((size_t)T * V, 4);
+        /* GPU ou CPU por produto fixa nas duas passadas: a escolha comum segue o tempo medido e de 64 em 64 chamadas experimenta o
+           outro lado, entao as duas passadas somavam em ordens diferentes, a escolha dos especialistas virava e a conferencia recusava
+           o treino em alguns cortes da validacao (diferenca 0.965 com --steps 3, 2026-12-03) */
+        const int fx = tg.fixed; tg_init(); tg.fixed = 1;
         tm_off = 1; t_forward(m, tt, w->ids.ids, A); t_logits(m, tt, A->xnf, T, l0);
         tm_off = 0; t_forward(m, tt, w->ids.ids, A); t_logits(m, tt, A->xnf, T, l1);
+        tg.fixed = fx;
         double worst = 0; for (size_t i = 0; i < (size_t)T * V; i++) { const double d = fabs((double)l0[i] - l1[i]); if (d > worst) worst = d; }
         A->T = seq;
         free(l0); free(l1);
