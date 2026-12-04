@@ -496,12 +496,12 @@ static int spec_time(Model *m, const char *file, int R) {
     if (m->cfg.add_bos && m->cfg.bos >= 0) ids_push(&ids, m->cfg.bos);
     encode(&m->tk, txt, &ids);
     int Bs[] = { 1, 2, 3, 5, 9 }, NB = 5;
-    if (getenv("KATANA_SPEC_B")) { Bs[0] = atoi(getenv("KATANA_SPEC_B")); NB = 1; }      /* so este B (para o perf) */
+    if (getenv("KATANA_DRAFT_B")) { Bs[0] = atoi(getenv("KATANA_DRAFT_B")); NB = 1; }      /* so este B (para o perf) */
     const int base = ids.n / 2;                 /* prefixo; os tokens medidos vem de depois dele */
-    const int ab = getenv("KATANA_SPEC_AB") != NULL;
+    const int ab = getenv("KATANA_DRAFT_AB") != NULL;
     double *t = xalloc((size_t)NB * 2 * R, sizeof(double));
     forward_seq(m, ids.ids, base, 0, 0);
-    qn_prof_on = getenv("KATANA_SPEC_PROF") != NULL;
+    qn_prof_on = getenv("KATANA_DRAFT_PROF") != NULL;
     for (int r = -1; r < R; r++)
         for (int bi = 0; bi < NB; bi++) {
             const int B = Bs[(bi + (r < 0 ? 0 : r)) % NB], idx = (bi + (r < 0 ? 0 : r)) % NB;

@@ -413,7 +413,7 @@ Most useful environment variables; the full list is in [`docs/handoff.md`](docs/
 | `KATANA_EXPERT_MB` | MoE: cap the expert cache in VRAM |
 | `KATANA_SWAP` | MoE: how much hotter than the coldest resident an expert must be to take its slot |
 | `KATANA_NOHEAT=1` | MoE: do not save or read heat between sessions |
-| `KATANA_SPEC=0` | disable repetition speculation |
+| `KATANA_DRAFT=0` | disable repetition speculation (draft tokens) |
 | `KATANA_DEBUG=1` | per-kernel GPU profile and per-type CPU product profile |
 | `KATANA_WEB=0` | agent: disable `WebSearch` and `WebFetch` |
 | `KATANA_SEARX=<url>` | agent: use an existing SearXNG for `WebSearch` |

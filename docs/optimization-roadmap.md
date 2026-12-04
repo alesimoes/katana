@@ -673,7 +673,7 @@ unchanged lines, identifiers). Off by default.
   graph with attention on the CPU (`vkq.cpuatt`), images in the context, and if the VRAM copy cannot be allocated.
   Hooked loops: `katana run` (`generate`) and the console/agent (`gen_console`). The HTTP servers (`server.c`,
   `openai.c`) and `knowledge.c` keep their own loops and do not use it; the hook in `forward` only records history
-  there. The older 3-token repetition draft of the dense Vulkan graph (`KATANA_SPEC`) is turned off when
+  there. The older 3-token repetition draft of the dense Vulkan graph (`KATANA_DRAFT`) is turned off when
   `KATANA_LOOKUP=1`.
 - **MoE risk.** Verifying k+1 positions activates up to 8(k+1) distinct experts per layer; on the CPU and on the
   expert-cache paths this can cost close to k+1 times the expert reads of one token. That is why the feature is off
@@ -703,7 +703,7 @@ unchanged lines, identifiers). Off by default.
   - Draft search cost: the backward scan over 100,000 tokens takes at most 38 microseconds (measured in isolation) against
     80 to 250 ms per token, so a hash index was not added; it would only matter at contexts far beyond the model's.
   - Decision: stays off (`KATANA_LOOKUP=1` to enable). It would pay only with a verification pass that costs close to one token
-    (dense model, or an expert-grouped block kernel) or on a path that is not bandwidth-bound; `KATANA_SPEC` is already the
+    (dense model, or an expert-grouped block kernel) or on a path that is not bandwidth-bound; `KATANA_DRAFT` is already the
     name of the specialization setting, so the switch keeps its name. The gate is still the engine's own timing, so turning it
     on for experiments cannot make generation much slower, only the first 4 tokens and the probes.
 - **Optimization pass, 2026-11-24 (branch `feat-spec-optimize`).** Goal: make the draft pay on the CPU. What was changed and
@@ -712,13 +712,13 @@ unchanged lines, identifiers). Off by default.
   desktop job on it).
   - *Cost of the batch pass, measured first* (`katana spectime <model> <file>`, new: alternates passes of B = 1, 2, 3, 5, 9
     positions that continue a copied context, median of rounds): one pass of B positions costs about 0.65 B + 0.35 plain
-    tokens (B=2: 1.7 to 2.0x, B=3: 2.2x, B=5: 3.3x, B=9: 5.6 to 6.0x). Phase profile of a B=5 pass (`KATANA_SPEC_PROF=1`,
-    `KATANA_SPEC_B=5`): dense projections of the attention/DeltaNet layers and the shared expert about 56%, routed experts
+    tokens (B=2: 1.7 to 2.0x, B=3: 2.2x, B=5: 3.3x, B=9: 5.6 to 6.0x). Phase profile of a B=5 pass (`KATANA_DRAFT_PROF=1`,
+    `KATANA_DRAFT_B=5`): dense projections of the attention/DeltaNet layers and the shared expert about 56%, routed experts
     about 24%, DeltaNet conv + recurrence about 12%, router 2%. So the marginal position is limited by compute in the dense
     integer dot products, not by reading expert weights; the original diagnosis (union of experts) explains only the 24%.
   - *Expert-grouped MoE block* (`moe_gjob`, `KATANA_MOE_GROUP=0` turns it off): pairs (token, expert) are sorted by expert;
     each expert row is read once and dotted with the inputs of all tokens that chose it. Alternated in the same process
-    (`KATANA_SPEC_AB=1`): B=5 3.30x -> 3.10x of a token, B=9 6.00x -> 5.30x (B=2, 3: no difference, within noise). Kept.
+    (`KATANA_DRAFT_AB=1`): B=5 3.30x -> 3.10x of a token, B=9 6.00x -> 5.30x (B=2, 3: no difference, within noise). Kept.
   - *Cheap rollback of the recurrent state (CPU)*: during the pass the DeltaNet state is copied after each position
     (`qn_ckpt`, 66 MB per position, taken while the layer state is still in cache). A disagreement restores the state after the
     last correct position and the new pass starts right there; nothing is replayed and no copy is taken before the pass.
