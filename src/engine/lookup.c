@@ -298,15 +298,18 @@ static int halfk_applicable(const Config *c, Model *m) {
     return c->ssm_inner && c->n_expert && !c->q4e && !c->g4 && !m->ckv && !vis_rp;
 }
 
-/* grafo Vulkan de verdade para este token (mesma condicao de lk_backend para be==2, sem as partes
-   que so importam para o rascunho em lote: vb.ok e lk.vkfail) */
-static int halfk_gpu_state(void) { return vkg.on && !gpu.force_cpu && vkq.on && !vkq.cpuatt; }
+/* grafo Vulkan de verdade para este token: o estado do DeltaNet avanca na VRAM (vkq.ring/vkq.st), tambem com a
+   atencao na CPU (vkq.cpuatt: so a atencao e o cache KV vao para a RAM; vk_qn_forward_1 continua avancando o
+   estado recorrente na GPU), entao a copia tem de ser a da VRAM nos dois casos */
+static int halfk_gpu_state(void) { return vkg.on && !gpu.force_cpu && vkq.on; }
 
-static void halfk_state_save(Model *m) {
-    if (halfk_gpu_state()) { lk_state(m, 1); return; }
+/* devolve 0 se nao deu para guardar o estado (sem VRAM para a copia): quem chama roda so o K completo */
+static int halfk_state_save(Model *m) {
+    if (halfk_gpu_state()) return !lk.vkfail && lk_state(m, 1);
     const size_t n = (size_t)m->n_lin * dn_state_floats(&m->cfg);
     if (halfk_ssm_n_ != n) { free(halfk_ssm_); halfk_ssm_ = xalloc(n, sizeof(float)); halfk_ssm_n_ = n; }
     memcpy(halfk_ssm_, m->ssm, n * sizeof(float));
+    return 1;
 }
 static void halfk_state_restore(Model *m) {
     if (halfk_gpu_state()) { lk_state(m, 0); return; }
@@ -329,7 +332,7 @@ static float *halfk_forward(Model *m, int token, int pos) {
     if (halfk_thresh_ < 0.0f) { const char *s = getenv("KATANA_MOE_HALFK_THRESH"); halfk_thresh_ = s ? (float)atof(s) : 0.7f; }
     const int halfK = c->n_used / 2;
     if (halfK < 1 || halfK >= c->n_used) return forward(m, token, pos, 1);
-    halfk_state_save(m);
+    if (!halfk_state_save(m)) return forward(m, token, pos, 1);
     moe_k_force = halfK;
     float *lg = forward(m, token, pos, 1);
     moe_k_force = 0;
