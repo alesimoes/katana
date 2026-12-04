@@ -493,14 +493,15 @@ static int vk_nmat, vk_mx, vk_mo, vk_mcol;     /* modo de varias matrizes (vk_gm
 /* ---------- adaptador de baixo posto (especializacao) em tempo de execucao ----------
    y += B (A x), com B ja escalado. Na CPU: ativacoes token a token, X[t*cols + c] e out[t*rows + i] */
 static void lr_cpu(float *out, const MatLr *lr, const float *X, int B, int rows, int cols) {
-    float zs[64]; const int rk = lr->rk;
-    float *z = rk <= 64 ? zs : xalloc((size_t)rk, sizeof(float));
+    static _Thread_local float *zb; static _Thread_local int zcap;      /* rascunho reaproveitado */
+    const int rk = lr->rk;
+    if (zcap < rk) { free(zb); zb = xalloc((size_t)rk, sizeof(float)); zcap = rk; }
+    float *z = zb;
     for (int t = 0; t < B; t++) {
         const float *x = X + (size_t)t * cols; float *o = out + (size_t)t * rows;
         for (int k = 0; k < rk; k++) z[k] = dot(lr->a + (size_t)k * cols, x, cols);
         for (int i = 0; i < rows; i++) { const float *bi = lr->b + (size_t)i * rk; float s = 0.0f; for (int k = 0; k < rk; k++) s += bi[k] * z[k]; o[i] += s; }
     }
-    if (z != zs) free(z);
 }
 
 /* na VRAM: dois despachos pequenos depois do produto (lr_a: t = A x; lr_b: y += B t). Ativacoes no layout do lote,
@@ -516,17 +517,27 @@ static void vk_lr_upload(void) {
         if (lr->rk > rkmax) rkmax = lr->rk;
         if (!lr->ga) { lr->ga = xalloc(1, sizeof(KvkBuf)); lr->gb = xalloc(1, sizeof(KvkBuf)); }
         KvkBuf *ga = lr->ga, *gb = lr->gb;
+        if (ga->b) kvk_buf_destroy(ga);      /* segunda subida no mesmo dispositivo (gpu_suspend zera antes de soltar a placa) */
+        if (gb->b) kvk_buf_destroy(gb);
         const size_t na = (size_t)lr->rk * lr->cols * 4, nb = (size_t)lr->rows * lr->rk * 4;
         *ga = kvk_buf_create(na, KVK_USAGE_RW); *gb = kvk_buf_create(nb, KVK_USAGE_RW);
         if (!ga->b || !gb->b || !kvk_buf_write(*ga, 0, lr->a, na) || !kvk_buf_write(*gb, 0, lr->b, nb)) { fail = 1; ga->b = 0; gb->b = 0; continue; }
         bytes += na + nb;
     }
     vklr.tcap = (size_t)8192 * rkmax;          /* ate 8192 tokens por lote */
+    if (vklr.t.b) kvk_buf_destroy(&vklr.t);
     vklr.t = kvk_buf_create(vklr.tcap * 4, KVK_USAGE_RW);
     if (!vklr.t.b) fail = 1;
-    vklr.bytes = bytes;
+    vklr.bytes = bytes + (vklr.t.b ? vklr.tcap * 4 : 0);
+    /* entra no orcamento em vk_setup (gpu.used), antes de decidir camadas e vagas */
     if (fail) fprintf(stderr, "especializacao: faltou VRAM para algum adaptador (%s); os produtos com ele saem da GPU\n", kvk_error());
     else fprintf(stderr, "especializacao: %d adaptadores de baixo posto na VRAM (%.1f MB)\n", g_nlr, bytes / 1048576.0);
+}
+
+/* o dispositivo vai ser destruido: esquece os handles (a proxima subida nao os destroi) */
+static void vk_lr_forget(void) {
+    for (int i = 0; i < g_nlr; i++) if (g_lr[i]->ga) { ((KvkBuf *)g_lr[i]->ga)->b = 0; ((KvkBuf *)g_lr[i]->gb)->b = 0; }
+    vklr.t.b = 0; vklr.bytes = 0;
 }
 
 static int vk_lr(const MatLr *lr, KvkBuf x, KvkBuf y, int rows, int cols, int B, int x16) {
