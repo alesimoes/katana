@@ -8,7 +8,8 @@
  * as linhas para L2/L3. O volume fica limitado a metade do L3 (sysconf/sysfs; padrao 8 MB) e a thread para na hora em
  * que a camada real chega (pf_before). So le: nenhuma saida numerica muda.
  *
- *   KATANA_MOE_PREDICT=0             desliga (padrao ligado)
+ *   KATANA_MOE_PREDICT=1             liga (padrao desligado: A/B de 2026-12-04 com N=12, 4 e 3 contra desligado ficou
+ *                                    dentro do ruido; a janela por camada e curta demais para ler o orcamento)
  *   KATANA_MOE_PREDICT_N=<n>         quantos prever por camada (padrao 12; recall 79% com 8 e 90% com 12 no previsor)
  *   KATANA_MOE_PREDICT_MB=<mb>       limite de volume por camada em MB (padrao metade do L3)
  *   KATANA_MOE_PREDICT_STATS=1       imprime previsoes certas/erradas no fim (tambem com KATANA_DEBUG) */
@@ -140,7 +141,7 @@ static void pf_start(Model *m) {
     pf.init = 1;
     const char *s = getenv("KATANA_MOE_PREDICT");
     const Config *c = &m->cfg;
-    if ((s && atoi(s) == 0) || et_on || !c->n_expert || !gx.slot || c->dim > 8192 || c->n_expert > 4096) return;
+    if (!(s && atoi(s) != 0) || et_on || !c->n_expert || !gx.slot || c->dim > 8192 || c->n_expert > 4096) return;
     pf.m = m; pf.E = c->n_expert; pf.d = c->dim; pf.nl = c->n_layers;
     pf.N = (s = getenv("KATANA_MOE_PREDICT_N")) ? atoi(s) : 12;
     if (pf.N < 1) return;

@@ -379,7 +379,7 @@ Done, not measured: prefix cache for the small-context Vulkan graph of Qwen3.6 (
 (1) Per-turn log line `[turn] new= reused= prefill_s= gen_s= gen_tok=` in `agente.log`, summed by `katana agentlog` (`KATANA_LOG_TURNS=0` off).
 (2) Prefix cache for the Qwen3.6 Vulkan graph with small context (backend 4: GPU KV bytes plus DeltaNet state); to check with `snaptest`/`deeptest` that logits match the recomputed prefix.
 (3) Cold-expert CPU kernels: 4-row VNNI Q4_K/Q6_K, vectorized SiLU, aligned slices (`KATANA_MOE_ROWS`, `KATANA_MOE_PF`, `KATANA_MOE_ACT`, `KATANA_MOE_ALIGN`, all on, `=0` off); `MOEB_SYNTH=1 tools/moebench/moebench x` passes (relative difference 6e-7 to 8e-6); `MOEB_CHECK=1` on real tensors never ran.
-(4) Predictive prefetch of the next layer's cold experts during the GPU wait (`src/engine/expert_pf.c`, `KATANA_MOE_PREDICT=0` off, `_N`, `_MB`, `_STATS=1`); expected gain small (about 0.4 ms window).
+(4) Predictive prefetch of the next layer's cold experts during the GPU wait (`src/engine/expert_pf.c`, `KATANA_MOE_PREDICT=1` on, `_N`, `_MB`, `_STATS=1`); off by default since 2026-12-04: N = 12, 4 and 3 measured within noise of off.
 
 **2026-11-27, second round of parallel agents (merged, compiled; only synthetic checks run, nothing measured on Qwen3.6).**
 (1) Sampler (`src/engine/sampler.c`): min-p, typical-p, mirostat v2, DRY, repeat/presence/frequency penalties, `logit_bias`, seed; request fields and `KATANA_*` variables, neutral defaults, applied after the call grammar and the flow bias and never raising a cut logit; `katana samplertest` 34/0; API fields in `docs/api.md`. Open: DRY breakers come from a vocabulary scan; console and agent only keep generated tokens as history.
