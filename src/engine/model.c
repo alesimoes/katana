@@ -79,6 +79,11 @@ typedef struct MatLr {
 #define LR_MAX 4096
 static MatLr *g_lr[LR_MAX];     /* todos os adaptadores do modelo carregado (subida para a VRAM) */
 static int g_nlr;
+/* tira um adaptador do registro e libera (a matriz deixa de usa-lo); as copias na VRAM, se havia, ficam ate o fim */
+static void lr_drop(MatLr *lr) {
+    for (int i = 0; i < g_nlr; i++) if (g_lr[i] == lr) { g_lr[i] = g_lr[--g_nlr]; break; }
+    free(lr->a); free(lr->b); lr->a = lr->b = NULL; lr->rk = 0;
+}
 
 /* matriz de pesos: float32 (f) ou quantizada (q aponta direto para o arquivo mapeado) */
 typedef struct {

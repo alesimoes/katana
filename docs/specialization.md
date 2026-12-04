@@ -316,9 +316,10 @@ single-token products (`vk_gmv_ex`, hybrid `vk_matvecs`) and the batched prompt 
 two small kernels (`vk/shaders/lr_a.comp`, `lr_b.comp`) run after the base product with A and B in VRAM (fp32,
 about 22 MB for a rank-8 attention spec on Qwen3.6). Stacked specs concatenate ranks. Still merged into float32 at
 load, as before: adapters on gate/up/down, experts (`_exps.weight.e*`, which also force `KATANA_CPU=1`), DeltaNet
-alpha/beta, embedding and output, and any adapter with a DoRA magnitude. Whole trained matrices (kind 0) are
-requantized to Q8_0 (the engine's only quantizer) when the base was quantized; norms stay float. OpenCL refuses an
-unmerged adapter (use Vulkan or `KATANA_CPU=1`).
+alpha/beta, embedding and output, and any adapter with a DoRA magnitude. Whole trained matrices (kind 0) stay float32
+(exact); `KATANA_SPEC_Q8=1` requantizes them to Q8_0 (lossy, off until it passes a task-level check). With the OpenCL
+backend the adapters are merged into float32 at GPU setup (its fused q/k/v kernel does not see them). A and B and the
+scratch buffer count in the VRAM budget.
 
 - `--train`: comma-separated patterns over GGUF tensor names, `*` matches anything (`blk.*.ffn_*`,
   `blk.1*.attn_q.weight`, `output_norm.weight`, `all`). Default `all`.

@@ -1206,7 +1206,8 @@ thread per output). A and B go to VRAM in fp32 right after `kvk_init` (21.6 MB f
 `attn_q/k/v/output`, `attn_qkv`, `attn_gate`, `ssm_out`. Still merged into float32 (unchanged behavior): adapters on
 gate/up (fused with the activation), down and experts (own dispatches; experts still force `KATANA_CPU=1`), DeltaNet
 alpha/beta (joined into one GPU matrix), embedding/output, and adapters with DoRA magnitudes. Whole trained matrices
-are requantized to Q8_0 when the base is quantized (the spec measured here has none). Training is untouched
+stay float32 (`KATANA_SPEC_Q8=1` requantizes to Q8_0; lossy, off by default). OpenCL merges the adapters at GPU
+setup. Adapter VRAM counts in `gpu.used`. Training is untouched
 (`katana train` clears `KATANA_SPEC`).
 
 **Measured** on the owner's laptop (RTX 3050 4 GB Vulkan, 61 GB RAM), Qwen3.6-35B-A3B Q4_K_M, `katana run`,

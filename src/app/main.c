@@ -1285,6 +1285,7 @@ static int run_main(int argc, char **argv) {
     if (argc >= 3 && strcmp(argv[1], "gradcheck") == 0) {     /* treino: forward de treino x motor e gradientes x diferencas finitas */
         Model m; memset(&m, 0, sizeof m);
         putenv_dup("KATANA_CPU=1");
+        putenv_dup("KATANA_SPEC=");      /* o forward de treino nao ve adaptadores em tempo de execucao */
         load_model(&m, argv[2]);
         return train_gradcheck(&m, argc > 3 ? atoi(argv[3]) : 12);
     }
