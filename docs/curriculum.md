@@ -559,19 +559,19 @@ the 10% target, in the generated file alone.
 The prompt with a spec is now byte-identical to the production prompt without one (`docs/specialization.md`, "One
 prompt for base and spec"), so every conversation carries the engine's whole prompt, tool declarations and call-format
 instruction included (about 10,400 characters; was about 4,000). Nothing else in the generator changed.
-`~/.katana/training/cur-2026-12-05-v3` was generated with the frozen binary of commit `9e90f0e` (`katana-bin`, `COMMIT`
+`~/.katana/training/cur-2026-12-05-v3` was regenerated after the merge with main (call repair grammar, escaped short declarations) with the frozen binary of commit `2b599ff` (`katana-bin`, `COMMIT`
 in the folder), `generate.sh ... 2400 2026` as v2:
 
 | measure | `cur-2026-12-04-v2` | `cur-2026-12-05-v3` |
 |---|---|---|
-| conversations (train / holdout) | 1,573 / 240 | 1,576 / 229 |
+| conversations (train / holdout) | 1,573 / 240 | 1,576 / 236 |
 | system prompt with the `<tools>` declarations | 0 | 1,576 (100%) |
-| median system prompt length (characters) | 3,967 | 10,403 |
-| TodoWrite share / first call TodoWrite / `done` after failure | 10.9% / 128 / 0 | 10.8% / 127 / 0 |
+| median system prompt length (characters) | 3,967 | 10,407 |
+| TodoWrite share / first call TodoWrite / `done` after failure | 10.9% / 128 / 0 | 10.9% / 127 / 0 |
 | calls with text before them | 28.5% | 28.5% |
-| Bash: commands / shapes / 5 commonest / compound | 867 / 82 / 58% / 20.2% | 865 / 82 / 58% / 20.2% |
-| `next` lines in tool results / requests | 535 (11.4%) / 239 | 541 (11.5%) / 241 |
-| `curriculum check` problems left (train / holdout) | 1 / 0 | 2 / 0 (the six drop passes ran out) |
+| Bash: commands / shapes / 5 commonest / compound | 867 / 82 / 58% / 20.2% | 864 / 82 / 58% / 20.0% |
+| `next` lines in tool results / requests | 535 (11.4%) / 239 | 546 (11.6%) / 237 |
+| `curriculum check` problems left (train / holdout) | 1 / 0 | 0 / 0 (5 lines dropped as not repeatable) |
 
 `approved/` in the same folder has the 16 approved codebench sessions of `v2-proof` that may be trained: the 19 that
 passed minus `csvsum` (the model imitated an engine note; `katana import` drops it) and the gate tasks `slugify` and

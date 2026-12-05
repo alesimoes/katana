@@ -80,8 +80,8 @@ for kind in tools code teacher; do
   if [ -s "$D/sp_$kind/$kind.kspec" ] && grep -q "KATANA_SPEC=$D/sp_$kind/$kind.kspec" "$D/sp_$kind/report.txt" && grep -q '"steps": 3' "$D/sp_$kind/train.log" \
      && [ -s "$D/sp_$kind/plan.log" ] && [ -s "$D/sp_$kind/steps.jsonl" ]; then echo "specialize $kind: ok"; else echo "specialize $kind: FALHOU"; tail -5 "$D/sp_$kind.out"; fail=1; fi
 done
-grep -q "TodoWrite" "$D/sp_code/data.jsonl" && grep -q "HELLO" "$D/sp_code/data.jsonl" && ! grep -q "<tools>" "$D/sp_tools/sys.txt" && grep -q "<tools>" "$D/sp_code/sys.txt" \
-  && echo "specialize: plano nos dados de code, troca aplicada, prompt de tools sem declaracoes: ok" || { echo "specialize (dados): FALHOU"; fail=1; }
+grep -q "TodoWrite" "$D/sp_code/data.jsonl" && grep -q "HELLO" "$D/sp_code/data.jsonl" && grep -q "<tools>" "$D/sp_tools/sys.txt" && cmp -s "$D/sp_tools/sys.txt" "$D/sp_code/sys.txt" \
+  && echo "specialize: plano nos dados de code, troca aplicada, prompt de producao inteiro (com declaracoes) em todos os tipos: ok" || { echo "specialize (dados): FALHOU"; fail=1; }
 HOME="$D/home" $K specialize "$SM" code --from "$D/sel" --out "$D/sp_dry" --dry-run --margin-mb 0 > /dev/null 2>&1 || true
 [ -s "$D/sp_dry/plan.log" ] && [ ! -e "$D/sp_dry/code.kspec" ] && echo "specialize --dry-run: ok" || { echo "specialize --dry-run: FALHOU"; fail=1; }
 HOME="$D/home" $K specialize "$SM" code --from "$D/sel" --out "$D/sp_mem" --dry-run --margin-mb 99999999 > /dev/null 2>&1 && { echo "specialize sem memoria: FALHOU"; fail=1; } || echo "specialize recusa sem memoria: ok"
@@ -108,12 +108,10 @@ ok = len(h) == 2 and h[0]["resumed_from"] is None and h[1]["resumed_from"].endsw
 ok = ok and h[1]["loss_first10"] < h[0]["loss_first10"] - 0.5 and set(h[0]["sources"]) >= {"tools", "code", "knowledge"}
 ok = ok and bool(mix) and "tools 40 janelas (50%)" in mix[0] and "code 24 janelas (30%)" in mix[0] and "knowledge 16 janelas (20%)" in mix[0]      # 20 passos de 4 janelas
 print("all: noite 1 perda %.3f -> %.3f; noite 2 (retomada) comeca em %.3f; %s" % (h[0]["loss_first10"], h[0]["loss_last10"], h[1]["loss_first10"], mix[0] if mix else "sem mistura"))
-fl = lambda p: open(p, "rb").read()[-8:]
-ok = ok and fl(D + "/sp_root/all-2/katana.kspec") == b"KSXF\x01\x00\x00\x00" and fl(D + "/sp_code/code.kspec") == b"KSXF\x00\x00\x00\x00"
 sys.exit(0 if ok else 1)
 PY
-then echo "specialize all: ok (mistura exata, segunda noite retoma da primeira, historico, marca no .kspec)"; else echo "specialize all: FALHOU"; tail -5 "$D/sp_all2.out"; fail=1; fi
-# a marca tira a secao de ferramentas do prompt do agente: com KATANA_SPEC e no GGUF fundido (katana merge)
+then echo "specialize all: ok (mistura exata, segunda noite retoma da primeira, historico)"; else echo "specialize all: FALHOU"; tail -5 "$D/sp_all2.out"; fail=1; fi
+# as declaracoes ficam no prompt do agente com a especializacao: com KATANA_SPEC e no GGUF fundido (katana merge)
 $K merge "$SM" "$D/sp_root/all-2/katana.kspec" "$D/sp_merged.gguf" >/dev/null 2>&1 || true
 mkdir -p "$D/sp_ag"
 (cd "$D/sp_ag" && printf 'oi\n/exit\n' | env HOME="$D/home" KATANA_MAXTOK=4 $K agent "$SM" --sessao "$D/sp_ag/base.ksess" >/dev/null 2>&1) || true
@@ -122,6 +120,6 @@ mkdir -p "$D/sp_ag"
 if python3 - "$D/sp_ag" <<'PY'
 import sys
 r = lambda n: open(sys.argv[1] + "/" + n, "rb").read()
-sys.exit(0 if b"<tools>" in r("base.ksess") and b"<tools>" not in r("spec.ksess") and b"<tools>" not in r("merged.ksess") else 1)
+sys.exit(0 if all(b"<tools>" in r(n + ".ksess") for n in ("base", "spec", "merged")) else 1)
 PY
-then echo "marca sem declaracoes de ferramentas (KATANA_SPEC e GGUF fundido): ok"; else echo "marca sem declaracoes: FALHOU"; fail=1; fi
+then echo "declaracoes presentes com especializacao (KATANA_SPEC e GGUF fundido): ok"; else echo "declaracoes com especializacao: FALHOU"; fail=1; fi
