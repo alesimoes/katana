@@ -23,6 +23,66 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 - **Next.** Train from v3 with `--approved ~/.katana/training/cur-2026-12-05-v3/approved/runs.jsonl` once the trainer
   is faster; gate in production mode (no `--env`).
 
+## Update (2026-12-05): harness redesign (one context block, facts-only results, no flow lines)
+
+Details: `docs/harness.md`. Compiles; model-free checks pass (`calltest`, `compacttest`, `tools/tooltest/reqctx.sh`,
+`loopnotes.sh`, `reuse.sh`, `planrun.sh`, `docs.sh`, `extend.sh`, the new `prefix.sh`). **Nothing was run with a real
+model and nothing was measured at task level.**
+
+- **One context block per request**, at the end of the user turn, labeled as information (`src/agent/reqctx.c`). The
+  folder change, undo, plan mode, old todo list, re-entry state, found folder and documents excerpt became items of it;
+  the UIOE block is the same block. Removed: the request card in messages, the "give the command" and "already done"
+  keyword notes, the cancel note. Sample session: 436 injected tokens before, 167 after.
+- **System prompt rule changed**: `[katana: ...]` lines are information; the user's request decides.
+- **Flow playbooks out of the decision path**: no keyword classifier, no `next` line, no grammar bias against "off-flow"
+  tools, no just-in-time declarations or evidence. The event-driven state stays for the durable work state.
+  `tools/tooltest/flow.sh` removed; `reqctx.sh` replaces it.
+- **Tool results carry facts only** (truncation, error, repeat not run, same result again, read ranges, last round).
+- **Verification nudge** once per request also without KATANA.md `test:` (the project's own test command).
+- **Loop detector**: identical call with identical result gets one factual note on the second time.
+- **Compaction**: summary asks for decisions and open errors; recent files appended; `ctx_trim_results` exposes the
+  truncation policy for the training-data import.
+- **Curriculum generator**: adjusted only so it compiles and keeps generating with the new texts (plan-first and flow
+  line checks removed). The next curriculum must be regenerated with this loop, since the notes the examples contain
+  changed.
+
+## Update (2026-12-05): generation profile per token and cold-expert deferral (opt-in)
+
+Branch `worktree-agent-af45d01e8411229a3`. Qwen3.6-35B-A3B Q4_K_M, RTX 3050 4 GB, 8 pool threads, 20-token prompt +
+128 generated tokens, greedy, frozen heat (`KATANA_HEAT_DOMAIN=decbench`), load 3-5 from other jobs on the machine
+(indicative; one prompt, 2-3 alternating runs each).
+
+- **Where a generated token goes** (new line `[decprof: ...]` under `KATANA_VK_GENPROF=1`; 39.4-39.6 ms/token):
+  waiting for the GPU at the per-layer read 16.6 ms (42%), cold experts on the CPU 16.6-16.8 ms (42%; 73% of the
+  expert uses are cold with 8 slots of 256), output head 2.5 ms, router on the CPU 2.2 ms, command recording and the
+  rest 1.5 ms. During the 16.6 ms of GPU wait the CPU pool is idle, and during the cold experts the GPU is idle after
+  the hot ones (`KATANA_VK_GENPROF=2` measures that leftover): the two halves do not overlap.
+- **Cold-expert deferral, `KATANA_MOE_DEFER=1`, off by default, changes the output.** With cold experts in a layer,
+  the hot sum (and the shared expert) enters the residual, the next layer's mixer (DeltaNet, or attention when it runs
+  on the GPU) is queued, and only then the CPU computes the cold experts, which enter the residual after that mixer
+  and before the next feed-forward norm. The next mixer sees the residual without this layer's cold experts.
+  Measured: 32.3-33.2 tok/s against 22.9-24.6 (+35%); GPU wait 16.6 -> 5.0-5.5 ms/token. The text stays coherent
+  but diverges from the exact one after about 40 tokens. **Quality was not measured**: by the owner's rule it needs
+  task-level agreement before it can become the default. Second series with the committed binary, load 4-8.5
+  (noisier; the cold experts alone ranged 17.8-28.7 ms/token): exact 14.6-24.9 tok/s with the output identical to
+  the previous binary, deferral 25.2 and 32.0; with `KATANA_CTX=131072` (attention on the CPU, deferral only into
+  DeltaNet layers) 21.1 -> 28.5.
+- **Tried and left out** (same series): fewer or more pool threads (6: 23.4, 8: 24.5, 16: 22.9 tok/s); pinning one
+  thread per physical core (13.7-15.2 tok/s, confounded with the next item); longer spin before sleeping (21.5, also confounded);
+  one barrier for the mixer's independent products (within noise); router on the GPU (25.1, within noise, already an
+  option). An adaptive thread limit driven by involuntary context switches (meant for a machine busy with other
+  jobs, where 4 threads gave 11.1 tok/s against 4.9-6.3 with the default) misfired under light load, dropped to 2
+  of 8 threads and did not recover within the run (15.2 tok/s): removed. The plain pool also fell to 14.6 tok/s in
+  one run of the second series, so part of that drop may have been the load itself; the limit was never compared
+  against the plain pool under the same heavy load. A limit that checks measured throughput before shrinking is
+  still open.
+- **Not done.** Slot scheduling/eviction beyond the current decayed-heat policy with swap margin; `katana selftest`
+  on the model for this branch; any quality measurement of the deferral.
+- **Next.** (1) Task-level agreement of `KATANA_MOE_DEFER=1` against exact on the three working models. (2) An
+  exact overlap has no room in the current graph (the next mixer needs the whole feed-forward output); the exact
+  lever left is the hit rate of the slots (fewer cold experts per token).
+
+
 ## Update (2026-12-05): training in the production context; proof run failed the gate for a new reason
 
 Branch work of 2026-12-04/05 (details and numbers: `docs/specialization.md`, "Training in the production context" and

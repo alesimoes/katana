@@ -6,7 +6,7 @@
 #  e. medidas do registro do agente (chamadas, falhas, recusadas, repetidas, rodadas, ultimo turno em texto, tokens)
 #  f. preparo que falha: a tarefa vira uma linha "skipped"
 CBT="$D/cbtmp"; mkdir -p "$CBT"
-if TMPDIR="$CBT" $K codebench verify > "$D/cb_verify.txt" 2>&1 && grep -q "^63 tasks, 0 broken" "$D/cb_verify.txt" && [ -z "$(ls "$CBT" | grep '^cb_')" ]; then
+if TMPDIR="$CBT" $K codebench verify > "$D/cb_verify.txt" 2>&1 && grep -q "^100 tasks, 0 broken" "$D/cb_verify.txt" && [ -z "$(ls "$CBT" | grep '^cb_')" ]; then
   echo "codebench verify: ok ($(tail -1 "$D/cb_verify.txt"))"
 else echo "codebench verify: FALHOU"; grep -B1 -A3 "BROKEN\|skipped" "$D/cb_verify.txt" | head -20; ls "$CBT" | grep '^cb_' | head -3; fail=1; fi
 # b. compare

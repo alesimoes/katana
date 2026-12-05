@@ -1,0 +1,1 @@
+The bodies of merge_intervals() in merge.py were lost (they just raise NotImplementedError). Implement them again. Description: merge_intervals(intervals) in merge.py must merge overlapping AND touching intervals: [[1,4],[4,5]] gives [[1,5]]. Input may be unsorted and must not be modified.

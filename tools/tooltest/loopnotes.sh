@@ -1,5 +1,5 @@
 #!/bin/sh
-# Testa as notas que o laco do agente anexa aos resultados e a decisao do fim do pedido, sem modelo:
+# Testa as notas (so fatos, docs/harness.md) que o laco do agente anexa aos resultados e a decisao do fim do pedido, sem modelo:
 # `katana toolrun notes` le linhas "<ferramenta> <json>", "USER" (pedido novo) e "END" (o modelo respondeu sem chamar nada).
 # Uso: sh tools/tooltest/loopnotes.sh /caminho/do/katana
 K=${1:?usage: loopnotes.sh /path/to/katana}
@@ -16,31 +16,6 @@ no() { N=$((N+1)); case $3 in *"$2"*) F=$((F+1)); echo "FAIL $1"; echo "  nao de
 r() { "$K" toolrun notes 2>/dev/null; }
 printf 'a = 1\nb = 2\n' > a.txt; printf 'c = 3\n' > b.txt; printf 'd = 4\n' > c.txt
 
-# ---------- nota "plan first" ----------
-# pergunta respondida so com leituras: sete chamadas, nenhuma nota
-o=$(printf '%s\n' USER 'Grep {"pattern":"a ="}' 'Read {"file_path":"a.txt"}' 'Read {"file_path":"b.txt"}' 'Grep {"pattern":"= 3"}' 'Read {"file_path":"c.txt"}' 'Grep {"pattern":"= 4"}' 'Grep {"pattern":"d ="}' | r)
-no "so leituras: nao pede plano na 3a chamada" "plan first" "$o"
-no "so leituras: nao pede plano na 6a chamada" "still no plan" "$o"
-# tres comandos: a nota vem na 3a chamada
-o=$(printf '%s\n' USER 'Bash {"command":"echo 1"}' 'Bash {"command":"echo 2"}' 'Bash {"command":"echo 3"}' | r)
-has "tres comandos: pede o plano" "[katana: plan first. This request already took 3 tool calls without a plan." "$o"
-# leituras no meio nao contam: a nota vem no 3o comando (5a chamada), nao antes
-o=$(printf '%s\n' USER 'Read {"file_path":"a.txt"}' 'Bash {"command":"echo 1"}' 'Read {"file_path":"b.txt"}' 'Bash {"command":"echo 2"}' | r)
-no "dois comandos e duas leituras: sem nota" "plan first" "$o"
-o=$(printf '%s\n' USER 'Read {"file_path":"a.txt"}' 'Bash {"command":"echo 1"}' 'Read {"file_path":"b.txt"}' 'Bash {"command":"echo 2"}' 'Bash {"command":"echo 3"}' | r)
-has "terceiro comando depois de leituras: pede o plano" "plan first. This request already took 5 tool calls" "$o"
-# a nota nao vem pendurada numa leitura feita depois do segundo comando
-o=$(printf '%s\n' USER 'Bash {"command":"echo 1"}' 'Bash {"command":"echo 2"}' 'Read {"file_path":"a.txt"}' 'Read {"file_path":"b.txt"}' | r)
-no "leitura depois de dois comandos: sem nota" "plan first" "$o"
-# com plano escrito nao ha nota; pedido novo recomeca a conta
-o=$(printf '%s\n' USER 'TodoWrite {"todos":"[>] um\n[ ] dois\n[ ] tres"}' 'Bash {"command":"echo 1"}' 'Bash {"command":"echo 2"}' 'Bash {"command":"echo 3"}' | r)
-no "com plano: sem nota" "plan first" "$o"
-o=$(printf '%s\n' USER 'Bash {"command":"echo 1"}' 'Bash {"command":"echo 2"}' USER 'Bash {"command":"echo 3"}' 'Read {"file_path":"a.txt"}' | r)
-no "pedido novo recomeca a conta" "plan first" "$o"
-# seis comandos sem plano: a segunda nota
-o=$(printf '%s\n' USER 'Bash {"command":"echo 1"}' 'Bash {"command":"echo 2"}' 'Bash {"command":"echo 3"}' 'Bash {"command":"echo 4"}' 'Bash {"command":"echo 5"}' 'Bash {"command":"echo 6"}' | r)
-has "seis comandos: a segunda nota" "[katana: still no plan after 6 tool calls." "$o"
-
 # ---------- fim do pedido: lembrete de passos em aberto ----------
 # plano do modelo (TodoWrite) com passos em aberto: lembrete; com so o ultimo em aberto: o motor fecha
 o=$(printf '%s\n' USER 'TodoWrite {"todos":"[>] um\n[ ] dois\n[ ] tres"}' END | r)
@@ -52,29 +27,28 @@ has "plano com so o ultimo passo em aberto: o motor fecha" "[end: open=1 autofin
 awk 'BEGIN{for(i=1;i<=20;i++) print "linha " i}' > r.txt
 o=$(printf '%s\n' USER 'Read {"file_path":"r.txt","offset":5,"limit":3}' 'Read {"file_path":"r.txt","offset":5,"limit":3}' | r)
 has "repeticao: 1a chamada devolve o conteudo" "     5	linha 5" "$o"
-has "repeticao: 2a chamada vira nota com o passo" "you already made this exact call at step 1 of this request" "$o"
+has "repeticao: 2a chamada vira nota com o passo" "not run: the same call as step 1 of this request" "$o"
 o=$(printf '%s\n' USER 'Read {"file_path":"r.txt","offset":5,"limit":3}' 'Read {"file_path":"r.txt","offset":5,"limit":3}' 'Read {"file_path":"r.txt","offset":5,"limit":3}' 'Read {"file_path":"r.txt","offset":5,"limit":3}' | r)
-has "repeticao: 3a repeticao fica firme" "is the 4th time you make this exact call" "$o"
-has "repeticao: 3a repeticao cita o que fazer" "Grep (output_mode content, -n -C 2)" "$o"
+has "repeticao: 3a repeticao diz a vez" "this exact call was made for the 4th time" "$o"
 o=$(printf '%s\n' USER 'Read {"file_path":"r.txt","offset":5,"limit":3}' 'Read {"file_path":"r.txt","offset":6,"limit":3}' | r)
-no "repeticao: argumentos diferentes rodam" "you already made" "$o"
+no "repeticao: argumentos diferentes rodam" "not run: the same call" "$o"
 o=$(printf '%s\n' USER 'Grep {"pattern":"linha 7","output_mode":"content"}' 'Grep {"pattern":"linha 7","output_mode":"content"}' | r)
-has "repeticao: Grep tambem" "you already made this exact call at step 1" "$o"
+has "repeticao: Grep tambem" "not run: the same call as step 1" "$o"
 # Bash nao e coberto; uma escrita zera a tabela (a leitura depois pode dar outro resultado)
 o=$(printf '%s\n' USER 'Bash {"command":"echo oi"}' 'Bash {"command":"echo oi"}' | r)
-no "repeticao: Bash nao e coberto" "you already made" "$o"
+no "repeticao: Bash nao e coberto" "not run: the same call" "$o"
 o=$(printf '%s\n' USER 'Read {"file_path":"r.txt","offset":5,"limit":3}' 'Bash {"command":"echo x >> r.txt"}' 'Read {"file_path":"r.txt","offset":5,"limit":3}' | r)
-no "repeticao: depois de um Bash a leitura roda" "you already made" "$o"
+no "repeticao: depois de um Bash a leitura roda" "not run: the same call" "$o"
 # pedido novo zera
 o=$(printf '%s\n' USER 'Read {"file_path":"r.txt","offset":5,"limit":3}' USER 'Read {"file_path":"r.txt","offset":5,"limit":3}' | r)
-no "repeticao: pedido novo recomeca" "you already made" "$o"
+no "repeticao: pedido novo recomeca" "not run: the same call" "$o"
 # chamada que falhou nao conta (o laco ja trata a insistencia no erro)
 o=$(printf '%s\n' USER 'Read {"file_path":"nao-existe.txt"}' 'Read {"file_path":"nao-existe.txt"}' | r)
-no "repeticao: chamada com erro nao vira nota" "you already made" "$o"
+no "repeticao: chamada com erro nao vira nota" "not run: the same call" "$o"
 # leitura inteira repetida: a nota de repeticao vem primeiro e a de leitura por diferenca nao se soma a ela
 awk 'BEGIN{for(i=1;i<=30;i++) print "linha " i}' > w.txt
 o=$(printf '%s\n' USER 'Read {"file_path":"w.txt"}' 'Read {"file_path":"w.txt"}' | r)
-has "repeticao: leitura inteira repetida vira nota" "you already made this exact call at step 1" "$o"
+has "repeticao: leitura inteira repetida vira nota" "not run: the same call as step 1" "$o"
 no "repeticao: sem nota de leitura por diferenca junto" "has not changed since you read it" "$o"
 
 # ---------- leitura por diferenca (facts.c): o arquivo relido inteiro, com a leitura anterior ainda no contexto ----------
@@ -106,7 +80,6 @@ has "faixa toda lida: o trecho novo vem" "   180${TAB}linha numero 180" "$o"
 awk 'BEGIN{for(i=1;i<=50;i++) print "curto " i}' > t.txt
 o=$(printf '%s\n' USER 'Read {"file_path":"t.txt","offset":1,"limit":50}' 'Read {"file_path":"t.txt","offset":10,"limit":10}' | r)
 has "nada novo no arquivo: nota already seen" "already seen lines 10-19 of" "$o"
-has "nada novo no arquivo: manda usar Grep ou Symbols" "use Grep (-n -C 2) or Symbols" "$o"
 o=$(printf '%s\n' USER 'Read {"file_path":"s.txt","offset":100,"limit":80}' 'Read {"file_path":"s.txt","offset":300,"limit":50}' | r)
 no "faixa nova: sem nota de ja visto" "already" "$o"
 # arquivo mudado: o que foi lido antes deixa de valer
@@ -118,15 +91,13 @@ o=$(printf '%s\n' USER 'Read {"file_path":"s.txt","offset":1,"limit":10}' 'Read 
 no "5 leituras do mesmo arquivo: sem nota" "read number" "$o"
 o=$(printf '%s\n' USER 'Read {"file_path":"s.txt","offset":1,"limit":10}' 'Read {"file_path":"s.txt","offset":50,"limit":10}' 'Read {"file_path":"s.txt","offset":100,"limit":10}' 'Read {"file_path":"s.txt","offset":150,"limit":10}' 'Read {"file_path":"s.txt","offset":200,"limit":10}' 'Read {"file_path":"s.txt","offset":250,"limit":10}' | r)
 has "6a leitura do mesmo arquivo: nota" "read number 6 of" "$o"
-has "6a leitura: aponta Grep e Symbols" "Use Grep (-n -C 2) or Symbols for the exact spot" "$o"
 o=$(printf '%s\n' USER 'Read {"file_path":"s.txt","offset":1,"limit":10}' 'Read {"file_path":"s.txt","offset":50,"limit":10}' 'Read {"file_path":"s.txt","offset":100,"limit":10}' 'Read {"file_path":"s.txt","offset":150,"limit":10}' 'Read {"file_path":"s.txt","offset":200,"limit":10}' USER 'Read {"file_path":"s.txt","offset":250,"limit":10}' | r)
 no "pedido novo zera a conta de leituras" "read number" "$o"
 
 # ---------- fatias em ordem: nada a mais, so uma nota curta ----------
 awk 'BEGIN{for(i=1;i<=541;i++) print "if (x" i " > 0) { run(" i "); }"}' > w.txt
 o=$(printf '%s\n' USER 'Read {"file_path":"w.txt","offset":1,"limit":120}' 'Read {"file_path":"w.txt","offset":121,"limit":120}' | r)
-has "2a fatia em ordem: nota manda ir ao ponto exato" "in slices, in order. Go to the exact spot" "$o"
-has "2a fatia em ordem: aponta Symbols e Grep" "Symbols (outline, or def/at)" "$o"
+has "2a fatia em ordem: nota de fatias" "is being read in slices, in order" "$o"
 no "2a fatia em ordem: nao entrega mais que o pedido" "   242${TAB}if (x242" "$o"
 o=$(printf '%s\n' USER 'Read {"file_path":"w.txt","offset":1,"limit":120}' 'Read {"file_path":"w.txt","offset":120,"limit":120}' | r)
 has "offset = fim da anterior: tambem e fatia em ordem" "in slices, in order" "$o"
@@ -142,7 +113,7 @@ o=$(printf '%s\n' USER 'Read {"file_path":"g.js","limit":120}' | r)
 has "limit sem offset em arquivo grande: mapa" "file has 400 lines; this is its map" "$o"
 no "limit sem offset em arquivo grande: nao entrega as 120 linhas" "   120${TAB}" "$o"
 o=$(printf '%s\n' USER 'Read {"file_path":"g.js"}' USER 'Read {"file_path":"g.js"}' | KATANA_REUSE=0 r)
-has "mapa ja entregue em pedido anterior: nao despeja o resto" "you already have the map and the start of" "$o"
+has "mapa ja entregue em pedido anterior: nao despeja o resto" "the map and the start of" "$o"
 no "mapa ja entregue: o fim do arquivo nao vem" "   400${TAB}" "$o"
 # ---------- o cursor vale entre pedidos da mesma conversa ----------
 o=$(printf '%s\n' USER 'Read {"file_path":"s.txt","offset":100,"limit":80}' USER 'Read {"file_path":"s.txt","offset":100,"limit":80}' | KATANA_REUSE=0 r)
@@ -175,7 +146,7 @@ o=$(printf '%s\n' USER 'TodoWrite {"todos":"a\nb\nc"}' 'TodoWrite {"todos":"a\nb
 has "lista igual uma vez: so a nota" "Plan already recorded; continue with step 1 of 3: a." "$o"
 no "lista igual uma vez: o modelo ainda trabalha" "[next turn: text only]" "$o"
 o=$(printf '%s\n' USER 'TodoWrite {"todos":"a\nb\nc"}' 'TodoWrite {"todos":"a\nb\nc"}' 'TodoWrite {"todos":"[>] a\nb\nc"}' | r)
-has "lista igual duas vezes: nota e turno so texto" "[katana: the same plan came again without change. The next turn is text only: tell the user where the work stands and what keeps step 1 from being done.]
+has "lista igual duas vezes: nota e turno so texto" "[katana: the same plan came again without change; step 1 is still open. The next turn is text only.]
 [next turn: text only]" "$o"
 o=$(printf '%s\n' USER 'TodoWrite {"todos":"a\nb\nc"}' 'TodoWrite {"todos":"a\nb\nc"}' 'TodoWrite {"done":1}' 'TodoWrite {"todos":"a\nb\nc"}' | r)
 no "mudanca no meio zera a contagem" "[next turn: text only]" "$o"

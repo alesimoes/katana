@@ -245,7 +245,8 @@ static int ksx_line(const KsxSess *s, const char *source, FILE *out, int only_te
 }
 
 /* caminhos das sessoes que passaram, a partir dos resultados do codebench ({"session": ..., "passed": true}) */
-static int ksx_bench(const char *path, char ***list) {
+/* tarefas separadas (o portao) ficam de fora e contam em *refused */
+static int ksx_bench(const char *path, char ***list, const HoList *ho, int *refused) {
     FILE *f = fopen(path, "rb");
     if (!f) return -1;
     int n = 0;
@@ -256,11 +257,14 @@ static int ksx_bench(const char *path, char ***list) {
         if (line) line[k] = 0;
         if (k) {
             char key[64]; const char *v, *e, *q = js_ws(line);
-            int passed = 0; char sess[2048] = "";
+            int passed = 0; char sess[2048] = "", task[512] = "";
             if (*q == '{') for (q++; (e = gs_member(q, key, sizeof key, &v)); q = e) {
                 if (!strcmp(key, "passed")) passed = !strncmp(v, "true", 4);
+                else if (!strcmp(key, "task") && *v == '"') { const char *p = v; Buf b = {0}; if (js_string(&p, &b) && b.p) snprintf(task, sizeof task, "%s", b.p); free(b.p); }
                 else if (!strcmp(key, "session") && *v == '"') { const char *p = v; Buf b = {0}; if (js_string(&p, &b) && b.p) snprintf(sess, sizeof sess, "%s", b.p); free(b.p); }
             }
+            if (passed && sess[0] && !task[0]) ho_task_of_session(sess, task, sizeof task);
+            if (passed && sess[0] && ho_is_heldout(ho, task)) { (*refused)++; passed = 0; }
             if (passed && sess[0]) { *list = realloc(*list, sizeof(char *) * (size_t)(n + 1)); (*list)[n++] = strdup(sess); }
         }
         if (ch == EOF) break;
@@ -283,8 +287,12 @@ static int export_main(int argc, char **argv) {
     }
     if (!outp || (!np && !bench)) { fprintf(stderr, "uso: katana export <saida.jsonl> <sessoes.ksess ou pastas...> [--bench resultados.jsonl] [--inexact] [--append] [--teacher]\n"); return 1; }
     if (bench) {                                       /* com --bench: so as que passaram (e, se houver caminhos, so as listadas) */
-        char **ok = NULL; const int n = ksx_bench(bench, &ok);
+        HoList ho;
+        if (!ho_load(NULL, &ho)) { fprintf(stderr, "export: nao achei tools/codebench/gate.txt (a lista das tarefas do portao, que nunca entram no treino)\n"); return 1; }
+        char **ok = NULL; int refused = 0; const int n = ksx_bench(bench, &ok, &ho, &refused);
+        ho_free(&ho);
         if (n < 0) { fprintf(stderr, "export: nao abriu %s\n", bench); return 1; }
+        if (refused) fprintf(stderr, "export: %d sessoes de tarefas do portao (gate.txt) ficaram de fora: o portao nunca vira treino\n", refused);
         for (int i = 0; i < np; i++) free(paths[i]);
         free(paths); paths = ok; np = n;
     } else {                                           /* pastas: todos os .ksess dentro */
@@ -510,14 +518,17 @@ static int learn_main(const char *argv0, int argc, char **argv) {
     char **all = NULL; const int na = lr_tasks(tdir, &all);
     if (!na) { fprintf(stderr, "learn: nenhuma tarefa em %s (use --bench)\n", tdir); return 1; }
     Buf tr = {0}, ev = {0};
+    HoList ho;
+    if (!ho_load(bench, &ho)) { fprintf(stderr, "learn: sem %s/gate.txt (a lista das tarefas do portao, que nunca entram no treino)\n", bench); return 1; }
     for (int i = 0; i < na; i++) {
         const int is_eval = eval_opt ? lr_in(eval_opt, all[i]) : i % 4 == 3;
-        const int is_train = !is_eval && (!tasks_opt || lr_in(tasks_opt, all[i]));
+        const int is_train = !is_eval && (!tasks_opt || lr_in(tasks_opt, all[i])) && !ho_is_heldout(&ho, all[i]);      /* tarefa do portao nunca treina */
         Buf *b = is_eval ? &ev : is_train ? &tr : NULL;
         if (!b) continue;
         if (b->n) buf_str(b, ",");
         buf_str(b, all[i]);
     }
+    ho_free(&ho);
     if (!tr.n || !ev.n) { fprintf(stderr, "learn: precisa de tarefas de treino e de avaliacao (treino: %s; avaliacao: %s)\n", tr.n ? tr.p : "-", ev.n ? ev.p : "-"); return 1; }
     if (!lr_mkdir(dir)) { fprintf(stderr, "learn: nao criou %s\n", dir); return 1; }
     char home[1200], data[1200], logp[1200], best[1200];

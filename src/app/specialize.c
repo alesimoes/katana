@@ -774,28 +774,26 @@ static int specialize_main(const char *argv0, int argc, char **argv) {
     if (approved) {
         FILE *rf = fopen(approved, "rb");
         if (!rf) { sp_say("PAROU: nao abri %s: %s", approved, strerror(errno)); return 3; }
-        /* as tarefas do portao (tools/codebench/gate.txt, na pasta atual ou ao lado do binario) nunca entram: treinar nelas
-           contamina o portao */
-        char *gate = NULL;
-        {   char gp[2600]; snprintf(gp, sizeof gp, "tools/codebench/gate.txt");
-            if (!sp_exists(gp)) { const char *sl = strrchr(self, '/'); snprintf(gp, sizeof gp, "%.*s/tools/codebench/gate.txt", sl ? (int)(sl - self) : 1, sl ? self : "."); }
-            gate = cb_gate_list(gp);
-            if (!gate) { sp_say("PAROU: nao li a lista de tarefas do portao (%s); sem ela uma sessao de tarefa do portao entraria no treino", gp); fclose(rf); return 3; } }
-        char *ln = NULL; size_t lcap = 0; int nl2; long n2, nok = 0, nval = 0, nfail = 0, nmiss = 0, ngate = 0;
+        /* tarefas do portao (gate.txt e familias, replays) nunca entram: o portao mediria o que foi treinado */
+        HoList ho;
+        if (!ho_load(NULL, &ho)) { fclose(rf); sp_say("PAROU: nao achei tools/codebench/gate.txt (a lista das tarefas do portao, que nunca entram no treino)"); return 3; }
+        char *ln = NULL; size_t lcap = 0; int nl2; long n2, nok = 0, nval = 0, nfail = 0, nmiss = 0, nheld = 0;
         while ((n2 = sp_getline(rf, &ln, &lcap, &nl2)) >= 0) {
-            char sess[2400], task[256];
+            char sess[2400], task[512] = "";
             if (!strstr(ln, "\"passed\": true")) { nfail++; continue; }
-            if (sp_jstr(ln, "task", task, sizeof task) && cb_match_any(gate, task)) { ngate++; continue; }
             if (!sp_jstr(ln, "session", sess, sizeof sess) || !sp_exists(sess)) { nmiss++; continue; }
+            if (!sp_jstr(ln, "task", task, sizeof task)) ho_task_of_session(sess, task, sizeof task);
+            if (ho_is_heldout(&ho, task)) { nheld++; continue; }
             const int to_val = have_val && nok % 8 == 7;
             x.approved = 1; if (to_val) x.dst = "val.jsonl";
             const int oka = sp_import(&x, sess, SP_CODE);
             x.approved = 0; x.dst = NULL;
-            if (!oka) { free(ln); fclose(rf); return 3; }
+            if (!oka) { free(ln); fclose(rf); ho_free(&ho); return 3; }
             nok++; nval += to_val;
         }
-        free(ln); fclose(rf); free(gate);
-        sp_say("sessoes aprovadas de %s: %ld (%ld para a validacao); %ld reprovadas ficaram de fora, %ld de tarefas do portao, %ld sem arquivo de sessao", approved, nok, nval, nfail, ngate, nmiss);
+        free(ln); fclose(rf); ho_free(&ho);
+        sp_say("sessoes aprovadas de %s: %ld (%ld para a validacao); %ld reprovadas ficaram de fora, %ld sem arquivo de sessao, %ld recusadas por serem de tarefas do portao",
+               approved, nok, nval, nfail, nmiss, nheld);
     }
     if (have_val) sp_say("validacao: %ld conversas separadas (holdout do curriculo%s), %ld falas", x.v_kept, approved ? " e sessoes aprovadas" : "", x.v_turns);
     if (!x.ninputs) { sp_say("nenhuma entrada para o tipo %s: use --from PASTA (ou transcripts=PASTA no katana.cfg), --sessions PASTA e/ou --corpus ARQ", x.kind); return 3; }

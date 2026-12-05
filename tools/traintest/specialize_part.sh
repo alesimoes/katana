@@ -80,8 +80,8 @@ for kind in tools code teacher; do
   if [ -s "$D/sp_$kind/$kind.kspec" ] && grep -q "KATANA_SPEC=$D/sp_$kind/$kind.kspec" "$D/sp_$kind/report.txt" && grep -q '"steps": 3' "$D/sp_$kind/train.log" \
      && [ -s "$D/sp_$kind/plan.log" ] && [ -s "$D/sp_$kind/steps.jsonl" ]; then echo "specialize $kind: ok"; else echo "specialize $kind: FALHOU"; tail -5 "$D/sp_$kind.out"; fail=1; fi
 done
-grep -q "TodoWrite" "$D/sp_code/data.jsonl" && grep -q "HELLO" "$D/sp_code/data.jsonl" && grep -q "<tools>" "$D/sp_tools/sys.txt" && cmp -s "$D/sp_tools/sys.txt" "$D/sp_code/sys.txt" \
-  && echo "specialize: plano nos dados de code, troca aplicada, prompt de producao inteiro (com declaracoes) em todos os tipos: ok" || { echo "specialize (dados): FALHOU"; fail=1; }
+grep -q "TodoWrite" "$D/sp_code/data.jsonl" && grep -q "HELLO" "$D/sp_code/data.jsonl" && grep -q "<tools>" "$D/sp_tools/sys.txt" && [ "$(sed '/^# Environment/q' "$D/sp_tools/sys.txt")" = "$(sed '/^# Environment/q' "$D/sp_code/sys.txt")" ] \
+  && echo "specialize: plano nos dados de code, troca aplicada, prompt de producao inteiro (com declaracoes; igual ate o ambiente) em todos os tipos: ok" || { echo "specialize (dados): FALHOU"; fail=1; }
 HOME="$D/home" $K specialize "$SM" code --from "$D/sel" --out "$D/sp_dry" --dry-run --margin-mb 0 > /dev/null 2>&1 || true
 [ -s "$D/sp_dry/plan.log" ] && [ ! -e "$D/sp_dry/code.kspec" ] && echo "specialize --dry-run: ok" || { echo "specialize --dry-run: FALHOU"; fail=1; }
 HOME="$D/home" $K specialize "$SM" code --from "$D/sel" --out "$D/sp_mem" --dry-run --margin-mb 99999999 > /dev/null 2>&1 && { echo "specialize sem memoria: FALHOU"; fail=1; } || echo "specialize recusa sem memoria: ok"

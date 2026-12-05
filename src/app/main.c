@@ -1055,21 +1055,22 @@ static int run_main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "calltest") == 0) return calltest();
     if (argc == 2 && strcmp(argv[1], "samplertest") == 0) return samplertest();
     if (argc == 3 && strcmp(argv[1], "toolrun") == 0 && strcmp(argv[2], "notes") == 0) {
-        /* teste: como toolrun, mas com as notas que o laco anexa (plano) e a decisao do fim do pedido. Linha "USER": pedido novo;
+        /* teste: como toolrun, mas com as notas que o laco anexa e a decisao do fim do pedido. Linha "USER": pedido novo;
            linhas "FORGET <caminho>" e "COMPACT": resultado de Read saiu do contexto / conversa compactada; linha "END": o modelo respondeu sem chamar ferramenta (imprime se o motor fecha o ultimo passo e se manda o lembrete) */
         static char res[TOOL_WEB + 512], ln[20000];
-        int pl = 0, pl_old = 0, td_nc = 0;
+        int td_nc = 0;
         g_web = getenv("KATANA_WEB") && !strcmp(getenv("KATANA_WEB"), "1"); g_rd_delta_on = 1;      /* a leitura por diferenca liga como no laco; web so com KATANA_WEB=1 (teste com servidor local) */
         while (fgets(ln, sizeof ln, stdin)) {
             ln[strcspn(ln, "\r\n")] = 0;
-            if (!strncmp(ln, "SAY ", 4)) {      /* teste: mensagem do usuario; imprime a ficha do pedido como a nota sem bloco do UIOE (vazia: nada a lembrar) */
-                static char ck[240], nt[4000]; rcard_user(ln + 4, ck, 200);
-                if (ck[0]) KNOTE(CARD, nt, sizeof nt, ln + 4, ck); else snprintf(nt, sizeof nt, "%s", ln + 4);
+            if (!strncmp(ln, "SAY ", 4)) {      /* teste: mensagem do usuario como chega ao modelo (com o bloco do pedido, agent/reqctx.c, quando ha o que dizer) */
+                static char ck[240], nt[8000]; rcard_user(ln + 4, ck, 200);
+                RqCtx rq = {0}; int td = 0; const int tn = todo_count(&td); rq.todo_open = tn > td ? tn - td : 0; rq.plan_mode = g_plan_mode;
+                snprintf(nt, sizeof nt, "%s", ln + 4); rq_append(nt, sizeof nt, &rq);
                 printf("%s\n----\n", nt);
-                rr_reset(); int td = 0; const int tn = todo_count(&td); pl_old = tn > td; pl = 0; g_todo_touched = 0; continue;
+                rr_reset(); rp_n = 0; g_todo_touched = 0; continue;
             }
             if (!strcmp(ln, "CARD")) { static char ck[400]; rcard_all(ck, 300); printf("[card: %s]\n----\n", ck); continue; }      /* teste: a ficha inteira (capsula do resumo) */
-            if (!strcmp(ln, "USER")) { td_nc = 0; rr_reset(); int td = 0; const int tn = todo_count(&td); pl_old = tn > td; pl = 0; g_todo_touched = 0; continue; }
+            if (!strcmp(ln, "USER")) { td_nc = 0; rr_reset(); rp_n = 0; g_todo_touched = 0; continue; }
             if (!strncmp(ln, "FORGET ", 7)) { rd_forget_key(ln + 7); continue; }      /* o resultado de um Read desse arquivo saiu do contexto (context.c) */
             if (!strcmp(ln, "COMPACT")) { rd_forget_all(); continue; }      /* a conversa foi compactada */
             if (!strncmp(ln, "REPLY ", 6)) {      /* N11: a resposta do modelo (\\n vira quebra) tem texto para o usuario? 0 = o motor roda o turno final so de texto */
@@ -1093,7 +1094,7 @@ static int run_main(int argc, char **argv) {
             agent_tool_run(ln, sp + 1, sp + 1 + strlen(sp + 1), res, sizeof res);
             rr_after(ln, csig, rp_failed(res));
             ru_after(ln, csig, sp + 1, sp + 1 + strlen(sp + 1), rp_failed(res));
-            loop_plan_note(res, sizeof res, ln, ++pl, pl_old);
+            rp_track(ln, csig, res, sizeof res);      /* detector de laco, como no laco */
             const int todo_ok = !strcmp(ln, "TodoWrite") && !rp_failed(res);
             if (todo_ok && loop_todo_textonly(&td_nc, res, sizeof res)) { const size_t rl = strlen(res); snprintf(res + rl, sizeof res - rl, "\n[next turn: text only]"); }      /* N11 */
             printf("%s\n----\n", res);

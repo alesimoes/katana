@@ -1,0 +1,1 @@
+{"source": "roman", "kind": "mutant", "ops": "off1", "file": "roman.py", "line": 2, "fails": "test_range", "seed": 1, "runs": 0, "solve_rate": null, "difficulty": null}

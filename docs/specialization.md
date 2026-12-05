@@ -242,45 +242,78 @@ A lower validation loss on synthetic curriculum data does not prove that the age
 
 ```
 katana codebench gate --model M.gguf --spec new.kspec [--base-spec old.kspec] [--tasks 'a,b-*'] [--extra DIR]
-                      [--repeat N] [--timeout S] [--out gate.json] [--katana BIN] [--env K=V]...
+                      [--repeat N] [--min-repeat N] [--adaptive 0|1] [--budget MIN] [--margin POINTS]
+                      [--timeout S] [--out gate.json] [--katana BIN] [--env K=V]...
 ```
+
+Redesigned on 2026-12-05: with 10 tasks the standard error of a solve rate near 50% is about 16 points, so the old gate
+could only see jumps of 15 points or more, and its rule ("the candidate solves at least what the base solves") had no
+notion of noise. Even 500-task public benchmarks move 2 to 6 points between runs of the same agent.
 
 - **Two sides, the same tasks.** The base side runs the agent with `KATANA_SPEC=0` (the model without any spec) or,
   with `--base-spec`, with the spec active today; the candidate side runs it with `KATANA_SPEC=new.kspec`. Each run is
   an ordinary codebench run (fresh folder, own `HOME`, hidden tests, process group killed at the time limit).
 - **Alternating, as the measuring rules require** (`docs/knowledge.md` section 7): the two sides of one task run back
   to back and the order flips every pair (base, candidate / candidate, base / ...), so drift over the night falls on
-  both sides alike. With `--repeat N` the whole task list runs N times in that pattern.
-- **Verdict.** Only pairs where both sides ran count (a task whose setup failed on either side is left out of both).
-  `FAIL` when the candidate solves fewer runs than the base; when the
-  candidate makes clearly more bad calls (failed + repeated + refused, summed over the runs: more than 50% above the
-  base and more than one per run above it); and when the candidate never reached the model (no round and no call in
-  any run: the `.kspec` did not load), even if the base solved nothing. `PASS` otherwise; `ERROR` when nothing ran or the base side never reached the model. Exit code 0 = PASS (activate),
-  1 = FAIL, 2 = could not judge (missing spec file, no tasks, base never started). Any code other than 0 means
-  "do not activate". A tie passes: the gate only guards against losing ground on real tasks.
-- **Three attempts by default** (`--repeat 3`, since 2026-12-04): one attempt per task does not separate a loss from
-  noise (the first real gate had the base at 7/8 and a rerun of the two lost tasks was needed to believe it).
-- **Rejected specs are marked.** On `FAIL` the gate writes `<spec>.rejected` (the reason and the counts) next to the
-  candidate, and removes it on `PASS`. `katana specialize` skips a spec with that file when it looks for the run to
-  continue from, so training never resumes from a rejected state.
-- **Output.** One line per run, then the verdict line, e.g.
-  `gate: PASS  candidate 6/8  base 5/8  gained 2  lost 1  skipped 0  (54 min) - ...`, preceded by the bad-call
-  line. With `--out gate.json`
-  the result is a JSON object: `verdict`, `reason`, `model`, `candidate_spec`, `base_spec`, `pairs`, `base_solved`,
-  `candidate_solved`, `base_bad_calls`, `candidate_bad_calls`, `repeat`, `timeout`, `seconds`, `gained` / `lost` / `skipped` (task names), `order` (`"b"`/`"c"`
-  in the order the runs happened), `tasks` (per task: `dir`, and `base` / `candidate` as one `true`/`false`/`null`
-  per attempt) and `runs` (the path of `gate.json.runs.jsonl`, one codebench result line per run, labels `base` and
-  `candidate`, readable by `codebench compare` after splitting by label). Without `--out` the JSON goes to stdout.
-- **Default task set** (`tools/codebench/gate.txt`, one name or glob per line): `conv-brief-test`, `conv-brief-never`,
-  `conv-skill-order`, `conv-mcp-call` (conventions the curriculum teaches), `lru`, `intervals`, `find-port` (small
-  fixes and a terminal job), `write-todo-cli` (a program from nothing), `write-wordstats` and `slugify` (a program
-  written from a description and a library fix, shapes the curriculum generator does not produce; `write-miniconf` and
-  `extend-agenda` were tried first and the base model ran out of the 600 s in 6 of 6 runs): 10 tasks, 60 runs with
-  three attempts. Sessions of gate tasks must not be collected for `--approved`. All offline and deterministic. The default time limit per run in the gate is 600 s. Measured on
-  2026-12-04 with Qwen3.6: 16 runs of the first 8 tasks took 30 minutes (52 to 146 s per run when nothing timed out).
+  both sides alike. A round is the whole task list once on each side.
+- **Paired comparison, clustered by task.** Attempts of one task are not independent (a task is easy or hard for both
+  sides), so the task is the unit: each task gives `d_i` = candidate solve rate minus base solve rate over its
+  attempts, and the standard error is `sd(d_i) / sqrt(n)` over the n tasks, with a floor of `0.5 / n` (n identical
+  differences would otherwise claim certainty). The interval uses Student's t with n - 1 degrees of freedom; an exact
+  sign test over the tasks that changed is printed too. The same paired measure is computed for tokens written per
+  run, bad calls per run (failed + repeated + refused) and format errors per run (results that say the call itself was
+  malformed: unknown tool, missing or invalid argument, list or object outside the schema, call cut off). Only pairs
+  where both sides ran count (a task whose setup failed on either side is left out of both).
+- **Verdict.** `FAIL` when the candidate is significantly worse at solving (interval entirely below 0), makes
+  significantly more bad calls (and at least half a call more per run) or more format errors (a quarter more per run),
+  forgets (the `qa-*` tasks: at least two runs and a quarter of them lost), or never reaches the model (no round and no
+  call in any run: the `.kspec` did not load; the gate stops after 6 pairs in that case). `PASS` when the candidate
+  solves significantly more (interval entirely above 0), or when it is non-inferior (interval above minus the margin,
+  `--margin`, 10 points) and clearly better on cost (tokens per run significantly lower and at least 10% lower) or on
+  call quality (bad calls or format errors significantly lower). `INCONCLUSIVE` otherwise, including a tie: it does
+  not activate. `ERROR` when nothing ran or the base side never reached the model. Exit code 0 = PASS (activate),
+  1 = FAIL, 2 = could not judge, 3 = INCONCLUSIVE.
+- **Adaptive sampling** (on by default, `--adaptive 0` runs every round). After each round from `--min-repeat` (1) on,
+  the gate looks at the verdict at the 1% level (looking several times inflates false positives, so interim looks are
+  stricter); when it is PASS or FAIL it stops, otherwise it runs another round, up to `--repeat` rounds (2 by default).
+  `--budget MIN` (180) stops starting new pairs once the next one would not fit, after the first `--min-repeat` rounds;
+  the final verdict is then taken at the 5% level on what ran. The JSON says why it stopped (`stopped`) and at which
+  level (`alpha`).
+- **What it reports.** The paired solve-rate difference with its interval and the clustered standard error; pass@1 of
+  each side; pass^k (tasks solved in every one of k attempts) and pass@k (in any) when two or more rounds ran; tokens
+  and rounds per solved run; bad calls and format errors per run; the forgetting check; regressions (tasks the base
+  solved every time and the candidate never) and fixes (the reverse).
+- **Rejected specs are marked.** On `FAIL` and `INCONCLUSIVE` the gate writes `<spec>.rejected` (verdict, reason and
+  counts) next to the candidate, and removes it on `PASS`. `katana specialize` skips a spec with that file when it
+  looks for the run to continue from, so training never resumes from a rejected or unproven state.
+- **Output.** One line per run, a line per interim look, then the statistics and the verdict line, e.g.
+  `gate: PASS  candidate 30/51  base 22/51  gained 9  lost 1  skipped 0  (118 min, verdict clear ...) - ...`. With
+  `--out gate.json` the result is a JSON object: `verdict`, `reason`, `stopped`, `model`, `candidate_spec`,
+  `base_spec`, `pairs`, `base_solved`, `candidate_solved`, `base_bad_calls`, `candidate_bad_calls`, `repeat` (the
+  maximum), `rounds` (complete rounds run), `timeout`, `seconds`, `alpha`, `margin`, `sign_test_p`, `solve_rate`,
+  `tokens_per_run`, `bad_calls_per_run`, `format_errors_per_run` (each `{tasks, base, candidate, diff, se, ci_low,
+  ci_high}`), `pass_all_k`, `pass_any_k`, `format_errors`, `per_solved`, `forgetting`, `gained` / `lost` /
+  `regressed` / `fixed` / `skipped` (task names), `order` (`"b"`/`"c"` in the order the runs happened), `tasks` (per
+  task: `dir`, and `base` / `candidate` as one `true`/`false`/`null` per attempt run) and `runs` (the path of
+  `gate.json.runs.jsonl`, one codebench result line per run, labels `base` and `candidate`). Without `--out` the JSON
+  goes to stdout.
+- **Default task set and held-out split** (`tools/codebench/gate.txt`): 51 tasks. 14 hand-made (`conv-brief-test`,
+  `conv-brief-never`, `conv-skill-order`, `conv-mcp-call`, `lru`, `intervals`, `slugify`, `bsearch`, `roman`,
+  `duration`, `find-port`, `web-json`, `write-todo-cli`, `write-wordstats`), 4 question tasks for the forgetting check
+  (`qa-world`, `qa-math`, `qa-ptbr`, `qa-units`) and 33 forged from the held-out families (`katana codebench forge`,
+  injected bugs and rewrites, committed). The list is the held-out split: no session of these tasks, of their
+  families (`lru.m01` is of `lru`) or of `~/.katana/gate/tasks` is ever training data; `codebench run --sessions`
+  refuses them and `specialize --approved`, `export --bench` and `learn` leave them out (`src/app/heldout.c`). All
+  offline and deterministic. The default time limit per run is 600 s.
+- **What 51 tasks can see.** With one round, a solve rate near 50% and independent sides, the standard error of the
+  difference would be about 10 points; pairing removes the shared part (most tasks are solved or failed by both
+  sides), so with a discordance of about one task in five the clustered standard error is about 6 points and the gate
+  separates differences of about 12 points at the 5% level, against 25 to 30 points for the old gate of 10 tasks and three attempts
+  (these are calculations from the formulas above, not measurements). Two rounds narrow it mainly for tasks whose
+  result flips between attempts.
 - **Replays of real sessions** (N2 will produce the seeds). A replay is an ordinary codebench task in a private folder
   outside the repository (session content is the owner's), passed with `--extra DIR` (`DIR/tasks/<name>/`); every
-  task there joins the gate. The format, checked by `katana codebench verify --dir DIR`:
+  task there joins the gate and is held out. The format, checked by `katana codebench verify --dir DIR`:
   `instruction.md` = the user's message that failed (as typed); `repo/` = the files the agent needs to start (may be
   just `.keep`); `hidden/test_hidden*.py` = a check of the outcome the user wanted, through side effects only (files,
   logs of a fake MCP server), never the model's words; `solution/` or `solution/solve.sh` = a reference that passes;
@@ -290,21 +323,23 @@ katana codebench gate --model M.gguf --spec new.kspec [--base-spec old.kspec] [-
 - **Night script.** `tools/night/continuous-run.sh` is the canonical night script (the copy in `~/.katana/training`
   comes from it). After a round writes a `.kspec`, it runs the gate with `--base-spec ~/.katana/specs/katana.kspec`
   when one is active (`GATE_BASE=none` compares with the model without a spec), `--extra ~/.katana/gate` when that
-  folder has `tasks/`, `GATE_REPEAT` (3) and `GATE_TIMEOUT` (600); writes `gate-<date>-r<round>.json` and `.log` in the
-  training folder and the verdict line in the night log; copies the spec to `~/.katana/specs/katana.kspec` only on
-  exit code 0. A rejected round does not stop the night, but the next round does not continue from it: the rejected
-  spec has its `.rejected` mark (the script also writes it when the gate could not judge), so `specialize` continues
-  from the newest spec that is not rejected, or from the base model when there is none. `ROUNDS=N` limits the number
-  of rounds, `APPROVED=RUNS.jsonl` passes `--approved`, `WAIT_IDLE=1` passes `--wait-idle`, and
-  `tools/night/night-run.sh` (one round after the machine is idle, for cron) is the canonical source of
-  `~/.katana/training/night-run.sh`, which had no source in the repository before. `GATE=0` turns the gate off (activation by validation
-  loss as before, for diagnosis only); `SMOKE=1 SMOKE_GATE=1` runs one round and the gate without activating.
-- **Tests without a model** (`tools/traintest/gate_part.sh`, part of `tools/traintest/run.sh`): a stand-in agent that
-  solves tasks depending on `KATANA_SPEC` checks PASS (8/10 against 4/10, with an extra replay task, `--base-spec` and
-  `--repeat 2`), the order of the runs as the agent saw them, FAIL when a task is lost, FAIL when the candidate never
-  reaches the model, a tie passing, exit code 2 for a missing spec file, and the night script with a stand-in
-  `specialize` and gate: the approved round becomes the active spec, the rejected one does not, and the gate of the
-  second round compares against the active spec. Not run with the real model.
+  folder has `tasks/`, `GATE_REPEAT` (2 rounds at most), `GATE_BUDGET` (180 minutes) and `GATE_TIMEOUT` (600); writes
+  `gate-<date>-r<round>.json` and `.log` in the training folder and the verdict line in the night log; copies the spec
+  to `~/.katana/specs/katana.kspec` only on exit code 0. A rejected round does not stop the night, but the next round
+  does not continue from it: the rejected spec has its `.rejected` mark (the script also writes it when the gate could
+  not judge), so `specialize` continues from the newest spec that is not rejected, or from the base model when there
+  is none. `ROUNDS=N` limits the number of rounds, `APPROVED=RUNS.jsonl` passes `--approved`, `WAIT_IDLE=1` passes
+  `--wait-idle`, and `tools/night/night-run.sh` (one round after the machine is idle, for cron) is the canonical
+  source of `~/.katana/training/night-run.sh`. `GATE=0` turns the gate off (activation by validation loss as before,
+  for diagnosis only); `SMOKE=1 SMOKE_GATE=1` runs one round and the gate without activating.
+- **Tests without a model** (`tools/traintest/gate_part.sh` and `forge_part.sh`, part of `tools/traintest/run.sh`): a
+  stand-in agent that solves tasks depending on `KATANA_SPEC` checks a significant PASS (18/18 against 2/18 with an
+  extra replay task, `--base-spec`, two fixed rounds), the order of the runs as the agent saw them, a significant FAIL
+  that stops at the first interim look, FAIL when the candidate never reaches the model, a tie that is INCONCLUSIVE and
+  stopped by the budget, exit code 2 for a missing spec file, FAIL for more bad calls, PASS for a cheaper candidate
+  within the margin, FAIL for forgetting, the `.rejected` mark, the held-out refusals (`run --sessions`,
+  `export --bench`), the task factory (mutants with several operators and a combined one, a rewrite, `verify` on all
+  of them, the same seed giving the same tasks, `--rate`), and the night script with a stand-in `specialize` and gate.
 
 ## Training in the production context (2026-12-04)
 
@@ -377,9 +412,8 @@ a shorter run), `--val-max max(12, windows/10)`. Options of `specialize` that ch
 `"passed": true` and a `session` file is imported as the `code` source with `katana import --system session`: the
 system prompt is the session's own, as recorded (the production prompt, declarations included), so the working folder
 in the prompt is the one the session used; every model turn counts. With a holdout validation, one approved session in
-eight goes to validation. Sessions of the gate's own tasks are skipped (task names and globs of
-`tools/codebench/gate.txt`, in the current folder or next to the binary; `specialize` stops if it cannot read it): the
-gate would otherwise measure what was trained. The default `--mix`
+eight goes to validation. Sessions of the gate's own tasks (`gate.txt`, their families and `~/.katana/gate/tasks`) are
+refused here and counted in the log line: the gate would otherwise measure what was trained. The default `--mix`
 (`tools=30,code=30,conventions=40,...`, renormalized over the sources present) gives 43% of the windows to `code` and
 57% to `conventions` when those are the two sources.
 

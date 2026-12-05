@@ -1,20 +1,64 @@
-# Default task set of `katana codebench gate` (the night task gate, docs/specialization.md "Task gate").
-# One task name or glob per line; '#' starts a comment. Offline and deterministic tasks only (no news-*), chosen to be
-# short: the gate runs every task 3 times on each side (base and candidate) after each training round.
-# Conventions the curriculum teaches (brief, skill, MCP)
+# Default task set of `katana codebench gate`, and the frozen held-out split of the codebench.
+# One task name or glob per line; '#' starts a comment. Offline and deterministic tasks only (no news-*).
+#
+# Held out: no session of these tasks, nor of any task of the same family (the name up to the first '.', so the forged
+# tasks lru.m01, lru.s01 ... belong to lru), and no task in ~/.katana/gate/tasks ever becomes training data:
+# `codebench run --sessions`, `specialize --approved`, `export --bench` and `learn` refuse them (src/app/heldout.c).
+# Changing this list changes what the gate measures: keep it frozen between rounds that are compared with each other.
+#
+# Hand-made tasks (14): conventions the curriculum teaches, small fixes, a terminal job, a local web API, programs
+# written from nothing.
 conv-brief-test
 conv-brief-never
 conv-skill-order
 conv-mcp-call
-# Small bug fixes and a terminal job
 lru
 intervals
-find-port
-# Writing a program from nothing
-write-todo-cli
-# Replays of real sessions that failed (N2) go in a private folder outside the repository, passed with --extra
-# Code outside the shapes the curriculum generates: a program written from a description and a small library fix.
-# (write-miniconf and extend-agenda were tried on 2026-12-05: the base model ran out of the 600 s in 6 of 6 runs, no signal.)
-# Sessions of these tasks must not be collected for `specialize --approved`.
-write-wordstats
 slugify
+bsearch
+roman
+duration
+find-port
+web-json
+write-todo-cli
+write-wordstats
+# Forgetting check (4): questions with exact answers and no code; a candidate that loses two or more of these fails.
+qa-world
+qa-math
+qa-ptbr
+qa-units
+# Forged from the held-out families above (33, `katana codebench forge`, seed 1, committed as they are): injected bugs
+# (.mNN) and rewrites from the description (.s01).
+lru.m01
+lru.m02
+lru.m03
+lru.s01
+intervals.m01
+intervals.m02
+intervals.m03
+intervals.m04
+intervals.s01
+slugify.m01
+slugify.s01
+bsearch.m01
+bsearch.m02
+bsearch.m03
+bsearch.m04
+bsearch.s01
+roman.m01
+roman.m02
+roman.m03
+roman.s01
+duration.m01
+duration.m02
+duration.m03
+duration.s01
+write-todo-cli.m01
+write-todo-cli.m02
+write-todo-cli.m03
+write-todo-cli.m04
+write-todo-cli.s01
+write-wordstats.m01
+write-wordstats.m02
+write-wordstats.m03
+write-wordstats.s01

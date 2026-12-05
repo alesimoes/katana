@@ -1,0 +1,1 @@
+{"source": "duration", "kind": "mutant", "ops": "branch+off1", "file": "duration.py", "line": 5, "fails": "test_bad,test_ok", "seed": 1, "runs": 0, "solve_rate": null, "difficulty": null}
