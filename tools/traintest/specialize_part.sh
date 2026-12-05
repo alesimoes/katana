@@ -106,7 +106,7 @@ t2 = open(D + "/sp_root/all-2/train.log").read()
 mix = [l for l in t2.splitlines() if l.startswith("mistura realizada:")]
 ok = len(h) == 2 and h[0]["resumed_from"] is None and h[1]["resumed_from"].endswith("all-1/katana.kspec") and "retomado de" in t2
 ok = ok and h[1]["loss_first10"] < h[0]["loss_first10"] - 0.5 and set(h[0]["sources"]) >= {"tools", "code", "knowledge"}
-ok = ok and bool(mix) and "tools 10 janelas (50%)" in mix[0] and "code 6 janelas (30%)" in mix[0] and "knowledge 4 janelas (20%)" in mix[0]
+ok = ok and bool(mix) and "tools 40 janelas (50%)" in mix[0] and "code 24 janelas (30%)" in mix[0] and "knowledge 16 janelas (20%)" in mix[0]      # 20 passos de 4 janelas
 print("all: noite 1 perda %.3f -> %.3f; noite 2 (retomada) comeca em %.3f; %s" % (h[0]["loss_first10"], h[0]["loss_last10"], h[1]["loss_first10"], mix[0] if mix else "sem mistura"))
 fl = lambda p: open(p, "rb").read()[-8:]
 ok = ok and fl(D + "/sp_root/all-2/katana.kspec") == b"KSXF\x01\x00\x00\x00" and fl(D + "/sp_code/code.kspec") == b"KSXF\x00\x00\x00\x00"

@@ -518,10 +518,10 @@ generator changed so that a conversation is what the agent sends and receives in
   curriculum of silent calls taught the model to drop it.
 - **Plans only for long jobs.** A plan of up to 3 steps is skipped 85% of the time (`x_plan`); if the request then
   passes 2 work calls without a plan the engine's own `plan first` note would appear and the conversation is discarded,
-  so only really short jobs stay without a plan. Middle steps report progress together (`done=N` is held 75% of the
+  so only really short jobs stay without a plan. Middle steps report progress together (`done=N` is held 85% of the
   time and covers the earlier steps; the last step always closes). The families that teach the plan itself (`x-plan`,
-  `x-planrun`, `x-replan`, `x-katananotes`, `x-stuck`) keep every `done=N`, and the three plan families weigh half or
-  less of what they did.
+  `x-planrun`, `x-replan`, `x-katananotes`, `x-stuck`) keep every `done=N`, and the plan families weigh a third to a half
+  of what they did.
 - **`done=N` never right after a failure.** The progress of the plan waits for the first call after a result that did
   not fail.
 - **Project layouts.** The tests are in `tests/`, `test/`, `t/`, `checks/`, `spec/` or the project root, and the file is
@@ -536,7 +536,23 @@ sizes, and the `next` lines. `generate.sh` writes it to `stats.txt`.
 
 | measure | `cur-2026-12-04` | `cur-2026-12-04-v2` |
 |---|---|---|
-| (filled in after the regeneration) | | |
+| conversations (train / holdout) | 3,951 / 421 split from train | 1,573 / 240 |
+| system prompt: production prompt without declarations | 0 | 1,573 (100%) |
+| system prompt: environment block only / prompt with declarations | 3,477 / 474 | 0 / 0 |
+| TodoWrite share of the calls | 26.1% (3,936 of 15,055) | 10.9% (500 of 4,582) |
+| conversations whose first call is TodoWrite | 1,054 (27%) | 128 (8%) |
+| `done=N` right after a failed call | 176 | 0 |
+| calls with text before them | 9.4% | 28.5% |
+| Bash commands: distinct shapes / share of the 5 commonest / compound | 100 / 55% / 19.5% | 82 / 58% / 20.2% |
+| commonest Bash description | "List the files by name", 385 times | none 68 times, then 18 |
+| `Write` median lines / `.py` files / `Edit` median lines | 7 / 0 / 1 | 7 / 0 / 1 |
+| tool results with a `next` line / requests with one | 0 / 0 | 535 of 4,710 (11.4%) / 239 |
+| `next` lines followed by the next action | - | 525 of 760 (69%) |
+| `curriculum check` problems after dropping the unrepeatable lines | 2 | 1 (train), 0 (holdout) |
+
+The Bash shapes and the size of `Write` and `Edit` did not move: the synthetic projects are still small arithmetic
+modules. Real code comes from the approved sessions, not from this generator. The TodoWrite share is 10.9%, just over
+the 10% target, in the generated file alone.
 
 ## Commands
 

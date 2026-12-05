@@ -20,7 +20,7 @@ def chk(c, w):
 h = [json.loads(l) for l in open(O + "/trn/history.jsonl")]
 chk(len(h) == 2 and h[0]["night"] == 1 and h[1]["night"] == 2 and h[0]["resumed_from"] is None and h[1]["resumed_from"], "historico com 2 noites e retomada")
 chk(h[0]["model"].endswith("agent.gguf"), "modelo no historico")
-chk(sum(h[0]["windows"].values()) == 12 and sum(h[0]["available"].values()) > 12, "janelas treinadas e disponiveis")
+chk(sum(h[0]["windows"].values()) == 48 and sum(h[0]["available"].values()) > 12, "janelas treinadas (12 passos de 4 janelas) e disponiveis")
 d1 = sorted(glob.glob(O + "/trn/all-*/data.jsonl"))
 txt = open(d1[0]).read()
 chk("HELLO" in txt and "GCC" in txt, "replace do katana.cfg aplicado")
