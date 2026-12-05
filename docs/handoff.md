@@ -5,6 +5,29 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-05): harness redesign (one context block, facts-only results, no flow lines)
+
+Details: `docs/harness.md`. Compiles; model-free checks pass (`calltest`, `compacttest`, `tools/tooltest/reqctx.sh`,
+`loopnotes.sh`, `reuse.sh`, `planrun.sh`, `docs.sh`, `extend.sh`, the new `prefix.sh`). **Nothing was run with a real
+model and nothing was measured at task level.**
+
+- **One context block per request**, at the end of the user turn, labeled as information (`src/agent/reqctx.c`). The
+  folder change, undo, plan mode, old todo list, re-entry state, found folder and documents excerpt became items of it;
+  the UIOE block is the same block. Removed: the request card in messages, the "give the command" and "already done"
+  keyword notes, the cancel note. Sample session: 436 injected tokens before, 167 after.
+- **System prompt rule changed**: `[katana: ...]` lines are information; the user's request decides.
+- **Flow playbooks out of the decision path**: no keyword classifier, no `next` line, no grammar bias against "off-flow"
+  tools, no just-in-time declarations or evidence. The event-driven state stays for the durable work state.
+  `tools/tooltest/flow.sh` removed; `reqctx.sh` replaces it.
+- **Tool results carry facts only** (truncation, error, repeat not run, same result again, read ranges, last round).
+- **Verification nudge** once per request also without KATANA.md `test:` (the project's own test command).
+- **Loop detector**: identical call with identical result gets one factual note on the second time.
+- **Compaction**: summary asks for decisions and open errors; recent files appended; `ctx_trim_results` exposes the
+  truncation policy for the training-data import.
+- **Curriculum generator**: adjusted only so it compiles and keeps generating with the new texts (plan-first and flow
+  line checks removed). The next curriculum must be regenerated with this loop, since the notes the examples contain
+  changed.
+
 ## Update (2026-12-05): training in the production context; proof run failed the gate for a new reason
 
 Branch work of 2026-12-04/05 (details and numbers: `docs/specialization.md`, "Training in the production context" and

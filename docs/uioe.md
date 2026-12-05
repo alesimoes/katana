@@ -1,5 +1,9 @@
 # UIOE: Unified Intelligence Orchestration Engine (design)
 
+> **Note (2026-12-05, `docs/harness.md`).** The block header now says the block is information and the user's request
+> decides; `Next:` is `Suggested next:` without "Do not search again"; the request-card and old-todo clauses left
+> `Not found / limits` (the old todo list is an item the loop adds after the header, `src/agent/reqctx.c`).
+
 Status (2026-11-23, `main` at `44748e1`): the design was written first and phases U0 to U5, U8 and U9 are now built (section 6 has the state of each; compiled, not measured, no model trained on the block). U10 and later are not started.
 document. Numbers marked "observed" were read from the owner's real sessions (`~/.katana/agente.log` and
 `~/.katana/desktop/sessoes/*.json`); numbers marked "estimate" are arithmetic or judgment, not results. Function and
