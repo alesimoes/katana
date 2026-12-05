@@ -54,10 +54,33 @@ Branch work of 2026-12-04/05 (details and numbers: `docs/specialization.md`, "Tr
   (2) Trainer speed: 11 tokens/s gives about 50 steps of 4 windows per 10-hour night. (3) Validation sampled per
   source; more approved sessions (19 of 31 tasks passed, several timed out at 600 s with the machine shared).
   (4) Projects without tests and compound commands are still only in the approved sessions.
-- **Tests without a model.** `tools/traintest/run.sh` stops at the first gate case that returns 1 (`set -e`), on `main`
-  too; run without `set -e` it has 28 failing lines on `main` on this machine and the same 28 on this branch (the
-  teacher, gemma4 and curriculum-generator parts), plus `chamadas validas com modelo aleatorio` once while the
-  training was using the CPU. The gate, night-script and specialize parts pass.
+- **Tests without a model.** Fixed the same day (next section): `tools/traintest/run.sh` runs to the end with 0 failures.
+
+## Update (2026-12-05): the no-model training suite passes again (compiled; no model run, nothing measured)
+
+`tools/traintest/run.sh` stopped at the first gate case that returns 1 (`set -e`); without `set -e` it had 28 failing
+lines. Each one was traced to a cause:
+
+- **Bugs fixed in the code.** (1) `sess_resume` (`src/agent/loop.c`) freed the render buffer and then rendered the
+  short (cold) version of the session into it again: heap corruption and an abort on `katana -c -p` and on `/model`
+  when a session had no KV cache on disk (seen with AddressSanitizer). (2) The short tool declarations
+  (`g_ct_short` in `src/tools/table.c`) went into the JSON without escaping: the quotes in `Read` (`pages ("1-5")`)
+  and `Edit` (`insert_after ""`) made the `<tools>` block and the OpenAI-format teacher request invalid JSON; the
+  distill teacher rejected every request. The prompt bytes of those two declarations change (escaped quotes), so a
+  curriculum generated before this has a slightly different prompt. (3) The UIOE limits form kept only the first 3
+  clauses of `Not found / limits` and cut the conversation clauses (earlier todo list still open, facts already given),
+  while the loop leaves those notes out whenever a block is sent: the reminder was lost (`src/uioe/ctxb.c`).
+  (4) `plugins/teacher-anthropic/run` was not executable in git.
+- **Stale tests updated.** The scripted teachers still required `ToolSearch` among the declared tools (it is no longer
+  declared since the direct calls of 2026-12-03); "esqueca" is a cancel since 2026-11-27 and drops the old list, so
+  the plan-change scenario now checks both a plain new message (the open-list note) and a cancel (the cancel note);
+  `katana` with no model points to `katana setup` (2026-11-27); `--max-turns 2` reports 3 turns because of the extra
+  answer-only round (F11, `docs/console.md`); `gemma4_part.sh` passed the scenario variables as a command name
+  (the `env` was lost on 2026-11-23), so every Gemma 4 scenario ran without them; the curriculum generator needs a
+  vocabulary for `x-docs` (`KATANA_VOCAB_MODEL`, the tiny model's is enough).
+- **Runner.** `set -e` stays; expected non-zero exits are written `rc=0; cmd || rc=$?` (`gate_part.sh`), and the exit
+  trap prints `traintest: FALHOU (...)` when a command outside a check stops the run. `callgrammar_e2e.sh` samples
+  with a fixed seed (`KATANA_SEED`) and `KATANA_UIOE_DET=1`, so it no longer depends on the clock or the CPU load.
 
 ## Update (2026-12-03): clean agent log (plan N10, closes A5; compiled; no-model checks only; no model run)
 

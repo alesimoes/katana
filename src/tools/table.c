@@ -242,8 +242,11 @@ static size_t ct_decl(char *out, size_t cap, const char *name) {
     const CtTool *t = ct_lookup(name);
     if (!ct_ready(t) || cap < 64 || !launch_tool_allowed(name) || mr_hidden(name)) return 0;
     for (size_t i = 0; i < sizeof g_ct_short / sizeof g_ct_short[0]; i++) if (strcmp(g_ct_short[i][0], name) == 0) {
+        Buf sd = {0};      /* a descricao curta tem aspas (Read: pages ("1-5"); Edit: insert_after ""): sem escape o JSON saia invalido */
+        js_escape(&sd, g_ct_short[i][1], strlen(g_ct_short[i][1]));
         const int n = snprintf(out, cap, "{\"type\": \"function\", \"function\": {\"name\": \"%s\", \"description\": \"%s\", \"parameters\": {\"type\": \"object\", \"properties\": {%s}, \"required\": [%s]}}}\n",
-                               name, g_ct_short[i][1], g_ct_short[i][2], g_ct_short[i][3]);
+                               name, sd.p ? sd.p : "", g_ct_short[i][2], g_ct_short[i][3]);
+        free(sd.p);
         if (n < 0 || (size_t)n >= cap) { out[0] = 0; return 0; }
         return (size_t)n;
     }
