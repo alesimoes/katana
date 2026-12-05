@@ -1,0 +1,3 @@
+[gMASK]<sop><|system|>Plain.<|user|>Hi<|assistant|></think>Yes.<tool_call>Edit<arg_key>file_path</arg_key><arg_value>x.c</arg_value><arg_key>old_string</arg_key><arg_value>a = 1;
+</arg_value><arg_key>new_string</arg_key><arg_value>a = "ç";
+</arg_value><arg_key>flag</arg_key><arg_value>true</arg_value><arg_key>n</arg_key><arg_value>2.5</arg_value></tool_call><|observation|><tool_response>edited</tool_response><|assistant|><think>

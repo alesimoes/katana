@@ -1,0 +1,5 @@
+<bos><|turn>system
+Sys with spaces.<|tool>declaration:Read{description:<|"|>Read a file.<|"|>,parameters:{properties:{file_path:{type:<|"|>STRING<|"|>}},required:[<|"|>file_path<|"|>],type:<|"|>OBJECT<|"|>}}<tool|><turn|>
+<|turn>user
+Olá, ação! "quotes" and \ backslash	Tab<turn|>
+<|turn>model

@@ -1,0 +1,36 @@
+<|start_of_role|>system<|end_of_role|>You are katana.
+
+# Environment
+Folder: /tmp/x
+
+You are a helpful assistant with access to the following tools. You may call one or more tools to assist with the user query.
+
+You are provided with function signatures within <tools></tools> XML tags:
+<tools>
+{"type": "function", "function": {"name": "Bash", "description": "Run a shell command.", "parameters": {"type": "object", "properties": {"command": {"type": "string", "description": "The command"}, "timeout": {"type": "integer", "description": "Seconds"}}, "required": ["command"]}}}
+{"type": "function", "function": {"name": "TodoWrite", "description": "Plan steps.", "parameters": {"type": "object", "properties": {"todos": {"type": "array", "items": {"type": "object", "properties": {"content": {"type": "string"}, "status": {"type": "string", "enum": ["pending", "in_progress", "completed"]}}, "required": ["content", "status"]}, "description": "The steps"}, "done": {"type": "integer"}}, "required": ["todos"]}}}
+</tools>
+
+For each tool call, return a json object with function name and arguments within <tool_call></tool_call> XML tags:
+<tool_call>
+{"name": <function-name>, "arguments": <args-json-object>}
+</tool_call>. If a tool does not exist in the provided list of tools, notify the user that you do not have the ability to fulfill the request.<|end_of_text|>
+<|start_of_role|>user<|end_of_role|>List the files and plan.<|end_of_text|>
+<|start_of_role|>assistant<|end_of_role|>I will look first.
+<tool_call>
+{"name": "Bash", "arguments": {"command": "ls -la", "timeout": 30}}
+</tool_call>
+<tool_call>
+{"name": "TodoWrite", "arguments": {"todos": [{"content": "read", "status": "pending"}], "done": 0}}
+</tool_call><|end_of_text|>
+<|start_of_role|>user<|end_of_role|>
+<tool_response>
+a.txt
+b.txt
+</tool_response>
+<tool_response>
+ok
+</tool_response><|end_of_text|>
+<|start_of_role|>assistant<|end_of_role|>There are two files: a.txt and b.txt.<|end_of_text|>
+<|start_of_role|>user<|end_of_role|>Thanks.<|end_of_text|>
+<|start_of_role|>assistant<|end_of_role|>

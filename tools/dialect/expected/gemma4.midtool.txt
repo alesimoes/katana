@@ -1,0 +1,7 @@
+<bos><|turn>system
+Be brief.<|tool>declaration:Read{description:<|"|>Read a file.<|"|>,parameters:{properties:{file_path:{type:<|"|>STRING<|"|>},offset:{type:<|"|>INTEGER<|"|>}},required:[<|"|>file_path<|"|>],type:<|"|>OBJECT<|"|>}}<tool|><turn|>
+<|turn>user
+Show a.py<turn|>
+<|turn>model
+<|tool_call>call:Read{file_path:<|"|>a.py<|"|>}<tool_call|><|tool_response>response:Read{value:<|"|>print("oi")
+<|"|>}<tool_response|>

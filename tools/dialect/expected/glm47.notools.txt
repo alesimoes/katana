@@ -1,0 +1,1 @@
+[gMASK]<sop><|system|>Plain.<|user|>Hi<|assistant|></think>Hello!<|user|>Again<|assistant|><think>

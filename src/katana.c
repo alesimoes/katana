@@ -7,6 +7,7 @@
  *   app/     console, servidor HTTP, subcomandos e main
  */
 #include "engine/base.c"               /* includes, utilitarios, pool de threads, mapa string->int */
+#include "engine/dialect.c"            /* dialeto do modelo: interpreta o template de conversa do GGUF (unico lugar que conhece formatos) */
 #include "engine/model.c"              /* estruturas, leitura do GGUF, tipos de quantizacao, carga do modelo */
 #include "engine/tokenizer.c"          /* tokenizadores (BPE, SentencePiece, pre-tokenizacao por familia) */
 #include "engine/cpu_kernels.c"        /* matematica e produtos na CPU (float, inteiros, VNNI), backends de GPU base */

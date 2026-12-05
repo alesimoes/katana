@@ -1,0 +1,13 @@
+<bos><|turn>system
+Plain.<turn|>
+<|turn>user
+Hi<turn|>
+<|turn>model
+<think>
+hidden
+</think>
+
+Hello!<turn|>
+<|turn>user
+Again<turn|>
+<|turn>model

@@ -1,0 +1,10 @@
+<bos><|turn>system
+<|think|>
+Plain.<turn|>
+<|turn>user
+Hi<turn|>
+<|turn>model
+<|tool_call>call:Edit{file_path:<|"|>x.c<|"|>,flag:true,n:2.5,new_string:<|"|>a = "ç";
+<|"|>,old_string:<|"|>a = 1;
+<|"|>}<tool_call|><|tool_response>response:Edit{value:<|"|>edited<|"|>}<tool_response|>Yes.<turn|>
+<|channel>thought
