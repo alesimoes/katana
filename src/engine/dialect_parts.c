@@ -18,6 +18,7 @@ typedef struct {
     char *think_open, *think_close;   /* marcas do bloco de raciocinio que o modelo escreve (vazias sem raciocinio) */
     char *call_open, *call_close;     /* marcas de uma chamada na resposta */
     int call_kind;
+    char *answer_pre, *answer_off;  /* inicio da resposta que o template escreve (com e sem raciocinio) */
     char *tf_sys, *tf_end, *tf_user, *tf_asst, *tf_tool;   /* marcas de turno soltas (abertura do sistema, fecho, usuario, resposta, resultados) */
     int stop_answer, stop_call;  /* tokens em que a geracao para (fim da resposta; fim do turno com chamada) */
     char err[300];
@@ -94,7 +95,7 @@ static int dl_first_tok(const Tokenizer *tk, const char *s) {
 static void dl_form_free(void) {
     char **f[] = {&g_dlf.user_open, &g_dlf.user_gen, &g_dlf.asst_close, &g_dlf.call_tail, &g_dlf.res_open, &g_dlf.res_sep,
                   &g_dlf.res_gen, &g_dlf.res_user, &g_dlf.think_open, &g_dlf.think_close, &g_dlf.call_open, &g_dlf.call_close,
-                  &g_dlf.tf_sys, &g_dlf.tf_end, &g_dlf.tf_user, &g_dlf.tf_asst, &g_dlf.tf_tool};
+                  &g_dlf.answer_pre, &g_dlf.answer_off, &g_dlf.tf_sys, &g_dlf.tf_end, &g_dlf.tf_user, &g_dlf.tf_asst, &g_dlf.tf_tool};
     for (size_t i = 0; i < sizeof f / sizeof f[0]; i++) { free(*f[i]); *f[i] = NULL; }
     dl_free(&g_dlf.d);
 }
@@ -229,6 +230,21 @@ static int dl_form_init(const char *tmpl, const Tokenizer *tk, const char *bos, 
         if (ul && !strncmp(t, g_dlf.tf_user, ul)) tl = ul;              /* resultados num turno do usuario */
         else { const char *g = strchr(t, '>'); tl = g ? (size_t)(g + 1 - t) : 0; }     /* papel proprio dos resultados */
         g_dlf.tf_tool = dl_sdup(t, tl);
+        g_dlf.answer_pre = dl_sdup(a + al, strlen(a + al));
+        /* sem raciocinio: o mesmo pedido com enable_thinking falso */
+        char *vs = dl_sdup(g_dlf.vars, strlen(g_dlf.vars));
+        snprintf(g_dlf.vars, sizeof g_dlf.vars, "{\"enable_thinking\": false}");
+        DlMsg q[] = {{"system", DL_SS}, {"user", DL_SU}};
+        char *rq = dl_rend(q, 2, NULL, 1);
+        snprintf(g_dlf.vars, sizeof g_dlf.vars, "%s", vs); free(vs);
+        const char *qa = rq ? strstr(rq, DL_SU) : NULL;
+        if (qa) {
+            qa += strlen(DL_SU);
+            if (!strncmp(qa, g_dlf.tf_end, el)) qa += el;
+            if (!strncmp(qa, g_dlf.tf_asst, strlen(g_dlf.tf_asst))) qa += strlen(g_dlf.tf_asst);
+            g_dlf.answer_off = dl_sdup(qa, strlen(qa));
+        } else g_dlf.answer_off = dl_sdup("", 0);
+        free(rq);
     }
     ok = 1;
 out:
@@ -251,6 +267,12 @@ static char *dl_first(const char *sys, const char *tools, const char *user) {
 /* mensagem do usuario depois de uma resposta que terminou no token de parada (o fecho vem aqui) */
 static void dl_user_after_answer(DlS *o, const char *user) {
     dls_str(o, g_dlf.asst_close); dls_str(o, g_dlf.user_open); dls_str(o, user); dls_str(o, g_dlf.user_gen);
+}
+/* conversa no formato do modelo, terminando no inicio da resposta: first leva o sistema; nos seguintes, o texto
+   comeca pelo fecho da resposta anterior (o token de parada nao entra no cache KV) */
+static void dl_turn(char *out, size_t n, const char *sys, const char *user, int first) {
+    if (first) { char *r = dl_first(sys, NULL, user); snprintf(out, n, "%s", r ? r : ""); free(r); return; }
+    DlS o = {0}; dl_user_after_answer(&o, user); snprintf(out, n, "%s", o.p ? o.p : ""); free(o.p);
 }
 /* abertura de mensagem do usuario sem o fecho da resposta (inicio de conversa sem sistema) */
 static void dl_user_turn(DlS *o, const char *user) { dls_str(o, g_dlf.user_open); dls_str(o, user); dls_str(o, g_dlf.user_gen); }
@@ -286,6 +308,7 @@ static void dl_form_print(const Tokenizer *tk) {
     dl_show("call_open", g_dlf.call_open); dl_show("call_close", g_dlf.call_close); dl_show("call_tail", g_dlf.call_tail);
     dl_show("res_open", g_dlf.res_open); dl_show("res_sep", g_dlf.res_sep); dl_show("res_gen", g_dlf.res_gen); dl_show("res_user", g_dlf.res_user);
     dl_show("tf_sys", g_dlf.tf_sys); dl_show("tf_end", g_dlf.tf_end); dl_show("tf_user", g_dlf.tf_user); dl_show("tf_asst", g_dlf.tf_asst); dl_show("tf_tool", g_dlf.tf_tool);
+    dl_show("answer_pre", g_dlf.answer_pre); dl_show("answer_off", g_dlf.answer_off);
     dl_show("think_open", g_dlf.think_open); dl_show("think_close", g_dlf.think_close);
     printf("%-12s %s\n%-12s %d\n", "call_kind", kinds[g_dlf.call_kind], "think", g_dlf.think);
     printf("%-12s %d (%s)\n%-12s %d (%s)\n", "stop_answer", g_dlf.stop_answer, g_dlf.stop_answer >= 0 ? tk->tok[g_dlf.stop_answer] : "-",
