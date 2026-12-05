@@ -799,8 +799,74 @@ static void et_report(void) {
             (unsigned long long)et.gskip);
 }
 
+/* ---------- precisao mista por especialista no caminho mapeado (KATANA_MOE_MIXPREC=<fracao>) ----------
+   A geracao com o MoE fora da VRAM e limitada pelos bytes dos especialistas frios lidos pela CPU a cada token.
+   Sem arena de RAM, cada camada ganha um vetor proprio de Mats: os especialistas menos usados (pelo arquivo de
+   calor <modelo>.ktn.heat) apontam para a copia fria do pacote .exb (katana bundle, Q2_K, mapeado), os demais
+   para o GGUF como sempre. Por camada, do mais frio para o mais quente, entram na copia fria enquanto a soma do
+   calor deles fica ate <fracao> do calor da camada: a fracao e a parte dos usos (nao dos especialistas) que vai
+   para a precisao menor. Escolha fixa na carga (sem custo por token); os especialistas na VRAM nao mudam.
+   Muda a saida (tecnica com perda): desligada por padrao, ver docs/knowledge.md 5c. Nao combina com a arena
+   (KATANA_EXPERT_RAM), que ja escolhe hi/fria pelo calor dela. */
+static void mx_report(void) {
+    if (!mx_calls) return;
+    const double tok = (double)mx_calls;
+    fprintf(stderr, "[mixprec] %.0f tokens: %.2f especialistas na CPU por token, %.1f%% na copia fria; %.1f MB/token lidos (%.1f MB originais + %.1f MB frios)\n",
+            tok, mx_pairs / tok, mx_pairs ? 100.0 * mx_lo / mx_pairs : 0.0, (mx_bhi + mx_blo) / tok / 1048576.0, mx_bhi / tok / 1048576.0, mx_blo / tok / 1048576.0);
+}
+static void mx_init(Model *m, const char *path) {
+    const Config *c = &m->cfg;
+    const char *s = getenv("KATANA_MOE_MIXSTATS");
+    if (s && atoi(s) && c->n_expert) { mx_stats = 1; atexit(mx_report); }
+    s = getenv("KATANA_MOE_MIXPREC");
+    const double frac = s ? atof(s) : 0.0;
+    if (frac <= 0.0 || !c->n_expert) return;
+    if (getenv("KATANA_EXPERT_RAM") && atof(getenv("KATANA_EXPERT_RAM")) > 0) { fprintf(stderr, "mixprec: a arena de RAM ja escolhe a precisao, ignorado\n"); return; }
+    const int L = c->n_layers, E = c->n_expert;
+    for (int l = 0; l < L; l++) if (!m->layers[l].eg) { fprintf(stderr, "mixprec: camada %d sem especialistas empilhados, ignorado\n", l); return; }
+    int fd = -1; uint32_t ct = 0;
+    EtBx *bx = et_bx_open(m, path, L, E, &fd, 0, &ct);
+    if (!bx || !ct) { fprintf(stderr, "mixprec: sem pacote .exb com copia fria (katana bundle %s), ignorado\n", path); if (bx) { free(bx); close(fd); } return; }
+    struct stat sb;
+    void *map = fstat(fd, &sb) == 0 ? mmap(NULL, (size_t)sb.st_size, PROT_READ, MAP_SHARED, fd, 0) : MAP_FAILED;
+    close(fd);
+    if (map == MAP_FAILED) { perror("mixprec: mmap do pacote"); free(bx); return; }
+    char fn[1100]; snprintf(fn, sizeof fn, "%s.ktn.heat", path);
+    float *heat = xalloc((size_t)L * E, sizeof(float));
+    int32_t hdr[2] = { 0, 0 };
+    FILE *f = fopen(fn, "rb");
+    const int ok = f && fread(hdr, sizeof hdr, 1, f) == 1 && hdr[0] == L && hdr[1] == E && fread(heat, sizeof(float), (size_t)L * E, f) == (size_t)L * E;
+    if (f) fclose(f);
+    if (!ok) { fprintf(stderr, "mixprec: sem arquivo de calor %s, ignorado (rode o modelo uma vez para criar)\n", fn); munmap(map, (size_t)sb.st_size); free(bx); free(heat); return; }
+    mx_eg = xalloc((size_t)L * E, sizeof(Mat)); mx_eu = xalloc((size_t)L * E, sizeof(Mat)); mx_ed = xalloc((size_t)L * E, sizeof(Mat));
+    int *idx = xalloc(E, sizeof(int)), n_lo = 0;
+    for (int l = 0; l < L; l++) {
+        const Layer *Ly = &m->layers[l]; const float *h = heat + (size_t)l * E;
+        double tot = 0.0, cum = 0.0;
+        for (int e = 0; e < E; e++) { mx_eg[l * E + e] = Ly->eg[e]; mx_eu[l * E + e] = Ly->eu[e]; mx_ed[l * E + e] = Ly->ed[e]; idx[e] = e; tot += h[e] > 0 ? h[e] : 0; }
+        for (int i = 1; i < E; i++) { const int v = idx[i]; int j = i; while (j > 0 && h[idx[j - 1]] > h[v]) { idx[j] = idx[j - 1]; j--; } idx[j] = v; }
+        for (int i = 0; i < E; i++) {
+            const int e = idx[i]; const EtBx *b = &bx[(size_t)l * E + e];
+            cum += h[e] > 0 ? h[e] : 0;
+            if (tot > 0 && cum > frac * tot) break;
+            if (!b->cpos) continue;
+            Mat *g = &mx_eg[l * E + e], *u = &mx_eu[l * E + e], *dn = &mx_ed[l * E + e];
+            const uint8_t *r = (const uint8_t *)map + b->cpos;
+            g->q = (uint8_t *)(r + b->crel[0]); u->q = (uint8_t *)(r + b->crel[1]); dn->q = (uint8_t *)(r + b->crel[2]);
+            g->type = u->type = dn->type = ct;
+            g->stride = u->stride = (size_t)qbytes(ct, (size_t)c->dim);
+            dn->stride = (size_t)qbytes(ct, (size_t)c->hidden);
+            n_lo++;
+        }
+    }
+    free(idx); free(heat); free(bx);
+    fprintf(stderr, "[mixprec] %d de %d especialistas na copia fria (%s), ate %.0f%% dos usos de cada camada pelo calor\n",
+            n_lo, L * E, qtype_name(ct), 100.0 * frac);
+}
+
 /* liga a arena depois do modelo carregado (chamado no fim de load_model); sem KATANA_EXPERT_RAM nao faz nada */
 static void et_init(Model *m, const char *path, const uint8_t *base) {
+    mx_init(m, path);
     et_base = base;
     snprintf(et_path, sizeof et_path, "%s", path);
     const char *ev = getenv("KATANA_EXPERT_RAM");

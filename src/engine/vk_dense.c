@@ -1640,7 +1640,7 @@ typedef struct { const Mat *eg, *eu, *ed; const int *ex, *xi; int H, d; float *h
 /* produto de uma linha de especialista com a entrada quantizada em xq: tipos K pelo dot_row, e
    Q8_0/Q5_1 (down do gemma4) pelos produtos inteiros de blocos de 32 */
 static int moe_int(const Mat *W) {
-    return mat_int(W) || (HAVE_INT_DOT && !cpu_exact && W->q && (W->type == T_Q8_0 || W->type == T_Q5_1));
+    return mat_int(W) || (HAVE_INT_DOT && !cpu_exact && W->q && (W->type == T_Q8_0 || W->type == T_Q5_1 || W->type == T_Q2_K));
 }
 /* Q2_K sem kernel inteiro dedicado (aparece na copia fria do pacote de especialistas, expert_tier.c
    "quantizacao mista por calor", e em especialistas que 'katana quantize'/'prepare' tenham escolhido Q2_K):
@@ -1649,6 +1649,33 @@ static int moe_int(const Mat *W) {
    precisa do kernel proprio aqui, reconstruindo a entrada do xq em vez de usar x. */
 static float moe_dot_q2k(const uint8_t *row, int cols) {
     const XQ *q = xq_tls ? xq_tls : &xq0;
+#ifdef __AVX2__
+    /* inteiro: por grupo de 16, soma(escala*q*x) e soma(minimo*x) em int32; d e dmin entram uma vez por bloco */
+    const __m256i m3 = _mm256_set1_epi8(3);
+    __m256 acc = _mm256_setzero_ps();
+    for (int b = 0; b < cols / 256; b++, row += 84) {
+        const int16_t *x = q->q + (size_t)b * 256;
+        __m256i sq = _mm256_setzero_si256(), sm = _mm256_setzero_si256();
+        int is = 0;
+        for (int c = 0; c < 2; c++) {
+            const __m256i v = _mm256_loadu_si256((const __m256i *)(row + 16 + 32 * c));
+            for (int sh = 0; sh < 8; sh += 2, x += 32, is += 2) {
+                const __m256i bits = _mm256_and_si256(_mm256_srli_epi16(v, sh), m3);
+                const int s0 = row[is], s1 = row[is + 1];
+                const __m256i x0 = _mm256_loadu_si256((const __m256i *)x), x1 = _mm256_loadu_si256((const __m256i *)(x + 16));
+                const __m256i w0 = _mm256_mullo_epi16(_mm256_cvtepu8_epi16(_mm256_castsi256_si128(bits)), _mm256_set1_epi16((short)(s0 & 15)));
+                const __m256i w1 = _mm256_mullo_epi16(_mm256_cvtepu8_epi16(_mm256_extracti128_si256(bits, 1)), _mm256_set1_epi16((short)(s1 & 15)));
+                sq = _mm256_add_epi32(sq, _mm256_add_epi32(_mm256_madd_epi16(w0, x0), _mm256_madd_epi16(w1, x1)));
+                sm = _mm256_add_epi32(sm, _mm256_add_epi32(_mm256_madd_epi16(_mm256_set1_epi16((short)(s0 >> 4)), x0),
+                                                           _mm256_madd_epi16(_mm256_set1_epi16((short)(s1 >> 4)), x1)));
+            }
+        }
+        const float xs = q->xs[b];
+        acc = _mm256_fmadd_ps(_mm256_cvtepi32_ps(sq), _mm256_set1_ps(h2f(row + 80) * xs), acc);
+        acc = _mm256_fnmadd_ps(_mm256_cvtepi32_ps(sm), _mm256_set1_ps(h2f(row + 82) * xs), acc);
+    }
+    return hsum256(acc);
+#endif
     const size_t rb = qbytes(T_Q2_K, 256);
     float tmp[256], xf[256], total = 0.0f;
     for (int b = 0; b < cols / 256; b++) {
@@ -1830,6 +1857,24 @@ static void moe_cpu_multi(Model *m, const Layer *L, const int *ex, const int *xi
     moe_opt_init();
     if (n > MOE_NMAX || n_x > GPU_BMAX) die("MoE: pares demais num lote");
     if (et_on && et_wrap(m, L, ex, xi, n, n_x, xs, outs)) return;     /* especialistas da arena de RAM (expert_tier.c) */
+    Layer mxl;
+    const Layer *L0 = L;
+    if (mx_eg && L >= m->layers && L < m->layers + c->n_layers) {     /* precisao mista: Mats com a copia fria nos pouco usados */
+        const size_t o = (size_t)(L - m->layers) * c->n_expert;
+        mxl = *L; mxl.eg = mx_eg + o; mxl.eu = mx_eu + o; mxl.ed = mx_ed + o; L = &mxl;
+    }
+    if (mx_stats && n_x == 1 && L0 >= m->layers && L0 < m->layers + c->n_layers) {     /* bytes lidos pela CPU num token (decodificacao) */
+        static int last = 1 << 30;
+        const int l = (int)(L0 - m->layers);
+        if (l <= last) mx_calls++;          /* camada menor ou igual a anterior: token novo */
+        last = l;
+        for (int j = 0; j < n; j++) {
+            const Mat *g = &L->eg[ex[j]], *dn = &L->ed[ex[j]];
+            const double b = 2.0 * g->stride * H + (double)dn->stride * d;
+            mx_pairs++;
+            if (g->type == T_Q2_K) { mx_lo++; mx_blo += b; } else mx_bhi += b;
+        }
+    }
     if (!moe_int(&L->eg[ex[0]]) || !moe_int(&L->eu[ex[0]]) || !moe_int(&L->ed[ex[0]]) || pool.n <= 1) {
         for (int j = 0; j < n; j++) {       /* caminho exato/float: um a um */
             const float *x = xs + (size_t)xi[j] * d;
