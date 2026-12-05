@@ -26,10 +26,12 @@
 # 13. o comando katana: console na pasta atual e modo headless (tools/tooltest/launch.sh: escolha do modelo, install, sessoes por
 #     pasta, adopt, lista de ferramentas, katana -p em text/json/stream-json, MCP por --mcp-config, console num terminal de mentira)
 # Uso: sh tools/traintest/run.sh   (a partir da raiz do repositorio, com ./katana compilado)
+# set -e: um comando que falha fora de uma conferencia para o teste; o trap diz isso em voz alta. Codigo diferente de 0 que e
+# esperado e conferido a mao usa "rc=0; comando || rc=$?" (gate_part.sh) ou "set +e ... set -e" (specialize_oneshot.sh)
 set -e
 K=$(pwd)/katana
 D=$(mktemp -d)
-trap 'rm -rf "$D"; kill $SRV 2>/dev/null || true' EXIT
+trap 'rc=$?; rm -rf "$D"; kill $SRV 2>/dev/null || true; [ "$rc" = 0 ] || [ -n "$TT_END" ] || echo "traintest: FALHOU (um comando falhou fora de uma conferencia, codigo $rc; rode sem set -e para ver qual)"' EXIT
 python3 tools/tinymodel/make_tiny_gguf.py "$D/llama.gguf" >/dev/null
 python3 tools/tinymodel/make_tiny_gguf.py "$D/qwen2.gguf" --arch qwen2 --kv 2 >/dev/null
 $K quantize "$D/llama.gguf" "$D/q8.gguf" Q8_0 >/dev/null 2>&1
@@ -223,12 +225,13 @@ done
 if grep -q "Dez arquivos gravados sem parar." "$D/cli71_out.txt" 2>/dev/null && [ "$(ls "$D/tw71" | wc -l)" = 10 ] && grep -q "Limite relatado." "$D/cli72_out.txt" 2>/dev/null; then
   echo "limite de rodadas: ok (10 rodadas com progresso num bloco de 4; sem progresso, nota na 3a rodada)"
 else echo "limite de rodadas: FALHOU"; grep -a "FALHA" "$D/cli71_out.txt" "$D/cli72_out.txt" 2>/dev/null | cut -c1-300 | head -3; fail=1; fi
-# o usuario muda o plano: o lembrete da lista e a mensagem nova dizem que a mensagem mais nova vem primeiro
+# o usuario muda o plano: o lembrete da lista e a mensagem nova dizem que a mensagem mais nova vem primeiro; o cancelamento
+# ("esqueca") descarta a lista e leva a nota de cancelamento no lugar do lembrete
 mkdir -p "$D/tw8"
-(cd "$D/tw8" && printf 'faca a lista\nesqueca a lista, faca outra coisa\n/exit\n' | HOME="$D/home" KATANA_CPU=1 KATANA_TEACHER=1 MOCK_REDIRECT=1 MOCK_TOOLS=2 \
+(cd "$D/tw8" && printf 'faca a lista\nfaca outra coisa\nesqueca a lista\n/exit\n' | HOME="$D/home" KATANA_CPU=1 KATANA_TEACHER=1 MOCK_REDIRECT=1 MOCK_TOOLS=2 \
    KATANA_TEACHER_CMD="python3 $OLDPWD/tools/traintest/mock_teacher_prog.py" MOCK_TEACHER_LOG="$D/cli8.jsonl" $K agent "$D/agent.gguf" >"$D/cli8_out.txt" 2>/dev/null) || true
-if grep -q "Lembrete ok." "$D/cli8_out.txt" 2>/dev/null && grep -q "Plano novo." "$D/cli8_out.txt" && ! grep -q "FALHA" "$D/cli8_out.txt"; then
-  echo "mensagem nova muda o plano: ok (lembrete da lista e pedido novo dizem que a mensagem nova vem primeiro)"
+if grep -q "Lembrete ok." "$D/cli8_out.txt" 2>/dev/null && grep -q "Plano novo." "$D/cli8_out.txt" && grep -q "Lista cancelada." "$D/cli8_out.txt" && ! grep -q "FALHA" "$D/cli8_out.txt"; then
+  echo "mensagem nova muda o plano: ok (lembrete da lista e pedido novo dizem que a mensagem nova vem primeiro; cancelamento descarta a lista)"
 else echo "mensagem nova muda o plano: FALHOU"; grep -a "FALHA" "$D/cli8_out.txt" 2>/dev/null | cut -c1-600 | head -3; fail=1; fi
 # planejar antes de executar: sem lista a 3a e a 6a chamada levam a nota; com lista o passo atual aparece e o proximo e nomeado
 for R in 1 2; do
@@ -438,14 +441,18 @@ if $K import "$D/llama.gguf" "$D/teacher.jsonl" "$D/teacher_train.jsonl" 2>/dev/
 if $K calltest > "$D/ct.txt"; then echo "calltest: ok ($(tail -1 "$D/ct.txt"))"; else echo "calltest: FALHOU"; grep FAILED "$D/ct.txt"; fail=1; fi
 if sh tools/traintest/callgrammar_e2e.sh "$K" > "$D/cg_e2e.txt" 2>&1; then echo "chamadas validas com modelo aleatorio: ok ($(tail -1 "$D/cg_e2e.txt"))"; else echo "chamadas validas com modelo aleatorio: FALHOU"; grep -a FAIL "$D/cg_e2e.txt"; fail=1; fi
 . tools/traintest/specialize_oneshot.sh
-# 13. katana curriculum: 200 conversas das convencoes (KATANA.md, skills, MCP), check, import nos tres formatos
+# 13. katana curriculum: 200 conversas das convencoes (KATANA.md, skills, MCP), check, import nos tres formatos. A familia x-docs
+# roda o seletor de documentos do motor e precisa do vocabulario de um modelo: o do modelo minusculo basta (sem pesos)
+export KATANA_VOCAB_MODEL="$D/llama.gguf"
 $K curriculum "$D/cur.jsonl" --n 200 --seed 3 --holdout "$D/cur_hold.jsonl" >/dev/null 2>&1 || { echo "curriculum: FALHOU (gerador)"; fail=1; }
 if $K curriculum check "$D/cur.jsonl" 2>&1 | grep -q "^check: 200 conversas, .* 0 com problema" && $K curriculum check "$D/cur_hold.jsonl" 2>&1 | grep -q " 0 com problema"; then echo "curriculum check: ok"; else echo "curriculum check: FALHOU"; fail=1; fi
 for t in chatml chatml-xml gemma4; do
   python3 tools/tinymodel/make_tiny_gguf.py "$D/cur_$t.gguf" --template $t >/dev/null
   if $K import "$D/cur_$t.gguf" "$D/cur.jsonl" "$D/cur_$t.out.jsonl" --system keep 2>/dev/null | grep -q "^import: 200 de 200"; then echo "curriculum import $t: ok"; else echo "curriculum import $t: FALHOU"; fail=1; fi
 done
+unset KATANA_VOCAB_MODEL
 # 13. katana sem subcomando (console) e katana -p (headless), com o professor de mentira
 if sh tools/tooltest/launch.sh "$K" > "$D/launch.out" 2>&1; then echo "launch (console e headless): ok ($(tail -1 "$D/launch.out"))"
 else echo "launch (console e headless): FALHOU"; grep -A8 '^FAIL' "$D/launch.out" | head -30; fail=1; fi
+TT_END=1
 if [ $fail = 0 ]; then echo "traintest: ok"; else echo "traintest: FALHOU"; exit 1; fi

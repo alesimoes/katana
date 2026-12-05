@@ -58,11 +58,11 @@ EOF
 echo "task net" > "$FX/src/tasks/net/instruction.md"; : > "$FX/src/tasks/net/repo/.keep"; echo "x = 1" > "$FX/src/tasks/net/solution/n.py"
 echo "def setup(work): return {}" > "$FX/src/tasks/net/setup.py"; echo "import unittest" > "$FX/src/tasks/net/hidden/test_hidden_net.py"
 printf 'clamp\n' > "$FX/src/gate.txt"
-TMPDIR="$FT" $K codebench forge --dir "$FX/src" --out "$FX/o1" --per-task 5 --combined 1 > "$FX/f1.out" 2>&1; rf1=$?
-TMPDIR="$FT" $K codebench forge --dir "$FX/src" --out "$FX/o2" --per-task 5 --combined 1 > "$FX/f2.out" 2>&1
-TMPDIR="$FT" $K codebench verify --dir "$FX/o1" > "$FX/v.out" 2>&1; rv=$?
+rf1=0; TMPDIR="$FT" $K codebench forge --dir "$FX/src" --out "$FX/o1" --per-task 5 --combined 1 > "$FX/f1.out" 2>&1 || rf1=$?
+TMPDIR="$FT" $K codebench forge --dir "$FX/src" --out "$FX/o2" --per-task 5 --combined 1 > "$FX/f2.out" 2>&1 || true
+rv=0; TMPDIR="$FT" $K codebench verify --dir "$FX/o1" > "$FX/v.out" 2>&1 || rv=$?
 printf '{"task": "clamp.m01", "passed": true}\n{"task": "clamp.m01", "passed": false}\n{"task": "clamp.s01", "passed": false}\n' > "$FX/runs.jsonl"
-$K codebench forge --rate "$FX/runs.jsonl" --out "$FX/o1" > "$FX/r.out" 2>&1; rr=$?
+rr=0; $K codebench forge --rate "$FX/runs.jsonl" --out "$FX/o1" > "$FX/r.out" 2>&1 || rr=$?
 python3 - "$FX" "$rf1" "$rv" "$rr" <<'EOP' || fail=1
 import json, os, sys, filecmp
 fx = sys.argv[1]; rf1, rv, rr = map(int, sys.argv[2:5])

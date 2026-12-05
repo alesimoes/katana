@@ -8,6 +8,7 @@
 # padrao do gate.txt, candidato que nunca chega ao modelo, .kspec que nao existe; a separacao das tarefas do portao
 # (codebench run --sessions e katana export --bench recusam as tarefas do gate.txt e as familias delas); e o script
 # da noite (tools/night/continuous-run.sh) com treino e portao de mentira: so copia o .kspec quando o portao passa.
+# os codigos de saida diferentes de 0 sao esperados em alguns casos: rcN=0; comando || rcN=$? (o run.sh roda com set -e)
 GX="$D/cbgate"; GT="$GX/tmp"; mkdir -p "$GX/tasks" "$GX/extra/tasks" "$GT"
 for t in g-a g-b g-c g-d g-e g-f g-g g-h qa-a qa-b qa-c qa-d extra/replay-x; do
   case $t in extra/*) td="$GX/extra/tasks/${t#extra/}" ;; *) td="$GX/tasks/$t" ;; esac
@@ -37,17 +38,17 @@ chmod +x "$GX/agent.sh"
 gate() { TMPDIR="$GT" GATE_NEW="$GX/new.kspec" $K codebench gate --dir "$GX" --katana "$GX/agent.sh" --model "$D/llama.gguf" --spec "$GX/new.kspec" --timeout 20 "$@"; }
 : > "$GX/order.txt"
 # g2 primeiro (FAIL grava a marca), depois g1 (PASS apaga)
-GATE_ORDER="$GX/order2.txt" GATE_BASE="g-*" GATE_CAND="g-a" gate --out "$GX/g2.json" > "$GX/g2.out" 2>&1; rc2=$?
+rc2=0; GATE_ORDER="$GX/order2.txt" GATE_BASE="g-*" GATE_CAND="g-a" gate --out "$GX/g2.json" > "$GX/g2.out" 2>&1 || rc2=$?
 rej2=no; [ -s "$GX/new.kspec.rejected" ] && rej2=yes
-GATE_ORDER="$GX/order.txt" GATE_BASE="g-a" GATE_CAND="* replay-x" gate --base-spec "$GX/old.kspec" --extra "$GX/extra" --repeat 2 --adaptive 0 --out "$GX/g1.json" > "$GX/g1.out" 2>&1; rc1=$?
+rc1=0; GATE_ORDER="$GX/order.txt" GATE_BASE="g-a" GATE_CAND="* replay-x" gate --base-spec "$GX/old.kspec" --extra "$GX/extra" --repeat 2 --adaptive 0 --out "$GX/g1.json" > "$GX/g1.out" 2>&1 || rc1=$?
 rej1=no; [ -e "$GX/new.kspec.rejected" ] && rej1=yes
-GATE_ORDER="$GX/order3.txt" GATE_BROKEN=1 GATE_BASE="" GATE_CAND="" gate --tasks 'g-a' --out "$GX/g3.json" > "$GX/g3.out" 2>&1; rc3=$?
-GATE_ORDER="$GX/order4.txt" GATE_BASE="g-a" GATE_CAND="g-a" gate --tasks 'g-a,g-b' --repeat 3 --budget 0.0001 --out "$GX/g4.json" > "$GX/g4.out" 2>&1; rc4=$?
+rc3=0; GATE_ORDER="$GX/order3.txt" GATE_BROKEN=1 GATE_BASE="" GATE_CAND="" gate --tasks 'g-a' --out "$GX/g3.json" > "$GX/g3.out" 2>&1 || rc3=$?
+rc4=0; GATE_ORDER="$GX/order4.txt" GATE_BASE="g-a" GATE_CAND="g-a" gate --tasks 'g-a,g-b' --repeat 3 --budget 0.0001 --out "$GX/g4.json" > "$GX/g4.out" 2>&1 || rc4=$?
 rej4=no; [ -s "$GX/new.kspec.rejected" ] && rej4=yes
-GATE_ORDER="$GX/order6.txt" GATE_BASE="g-*" GATE_CAND="g-*" GATE_BADCAND=4 gate --repeat 1 --out "$GX/g6.json" > "$GX/g6.out" 2>&1; rc6=$?
-GATE_ORDER="$GX/order7.txt" GATE_BASE="g-*" GATE_CAND="g-*" GATE_TOKCAND=50 gate --repeat 1 --margin 20 --out "$GX/g7.json" > "$GX/g7.out" 2>&1; rc7=$?
-GATE_ORDER="$GX/order8.txt" GATE_BASE="g-a g-b qa-*" GATE_CAND="g-* qa-a qa-b" gate --tasks 'g-*,qa-*' --repeat 1 --out "$GX/g8.json" > "$GX/g8.out" 2>&1; rc8=$?
-TMPDIR="$GT" $K codebench gate --dir "$GX" --katana "$GX/agent.sh" --model "$D/llama.gguf" --spec "$GX/nao-existe.kspec" > "$GX/g5.out" 2>&1; rc5=$?
+rc6=0; GATE_ORDER="$GX/order6.txt" GATE_BASE="g-*" GATE_CAND="g-*" GATE_BADCAND=4 gate --repeat 1 --out "$GX/g6.json" > "$GX/g6.out" 2>&1 || rc6=$?
+rc7=0; GATE_ORDER="$GX/order7.txt" GATE_BASE="g-*" GATE_CAND="g-*" GATE_TOKCAND=50 gate --repeat 1 --margin 20 --out "$GX/g7.json" > "$GX/g7.out" 2>&1 || rc7=$?
+rc8=0; GATE_ORDER="$GX/order8.txt" GATE_BASE="g-a g-b qa-*" GATE_CAND="g-* qa-a qa-b" gate --tasks 'g-*,qa-*' --repeat 1 --out "$GX/g8.json" > "$GX/g8.out" 2>&1 || rc8=$?
+rc5=0; TMPDIR="$GT" $K codebench gate --dir "$GX" --katana "$GX/agent.sh" --model "$D/llama.gguf" --spec "$GX/nao-existe.kspec" > "$GX/g5.out" 2>&1 || rc5=$?
 python3 - "$GX" "$rc1" "$rc2" "$rc3" "$rc4" "$rc5" "$rc6" "$rc7" "$rc8" "$rej2" "$rej1" "$rej4" <<'EOP' || fail=1
 import json, sys
 gx = sys.argv[1]; rc = [int(x) for x in sys.argv[2:10]]; rej2, rej1, rej4 = sys.argv[10:13]
@@ -104,11 +105,11 @@ EOP
 if [ -n "$(ls "$GT" | grep '^cb_')" ]; then echo "codebench gate: FALHOU (sobrou pasta temporaria)"; fail=1; fi
 # separacao: tarefas do portao (e a familia delas) nao geram sessoes de treino nem entram no export --bench
 mkdir -p "$GX/tasks/g-a.m01/repo" "$GX/tasks/g-a.m01/hidden"; cp "$GX/tasks/g-a/instruction.md" "$GX/tasks/g-a.m01/"
-TMPDIR="$GT" $K codebench run --dir "$GX" --katana "$GX/agent.sh" --model "$D/llama.gguf" --tasks 'g-a.m01,qa-a' --sessions "$GX/sess" --out "$GX/r.jsonl" > "$GX/ho1.out" 2>&1; rch=$?
+rch=0; TMPDIR="$GT" $K codebench run --dir "$GX" --katana "$GX/agent.sh" --model "$D/llama.gguf" --tasks 'g-a.m01,qa-a' --sessions "$GX/sess" --out "$GX/r.jsonl" > "$GX/ho1.out" 2>&1 || rch=$?
 mkdir -p "$GX/hs"; : > "$GX/hs/lru.0.ksess"; : > "$GX/hs/lru.m03.0.ksess"
 printf '{"task": "lru", "passed": true, "session": "%s"}\n{"task": "lru.m03", "passed": true, "session": "%s"}\n{"passed": true, "session": "%s"}\n' \
   "$GX/hs/lru.0.ksess" "$GX/hs/lru.m03.0.ksess" "$GX/hs/lru.0.ksess" > "$GX/hs/runs.jsonl"
-$K export "$GX/hs/out.jsonl" --bench "$GX/hs/runs.jsonl" > "$GX/ho2.out" 2>&1
+$K export "$GX/hs/out.jsonl" --bench "$GX/hs/runs.jsonl" > "$GX/ho2.out" 2>&1 || true
 if [ "$rch" = 1 ] && grep -q "g-a.m01" "$GX/ho1.out" && ! grep -q "qa-a," "$GX/ho1.out" && [ ! -e "$GX/r.jsonl" ] && grep -q "export: 3 sessoes de tarefas do portao" "$GX/ho2.out"; then
   echo "separacao do portao: ok (run --sessions recusa a familia de uma tarefa do gate.txt; export --bench deixa de fora lru, lru.m03 e a sessao sem campo task)"
 else echo "separacao do portao: FALHOU (codigo $rch)"; cat "$GX/ho1.out" "$GX/ho2.out" | head -10; fail=1; fi
@@ -132,7 +133,7 @@ esac
 EOS
 chmod +x "$NX/katana.sh"
 NX="$NX" NIGHT_RCS="0 1" KATANA_INHIBITED=1 KATANA="$NX/katana.sh" KATANA_TRAINING="$NX/train" KATANA_SPECS="$NX/specs" CUR="$NX/train/cur" \
-  GATE_EXTRA="$NX/no-extra" bash tools/night/continuous-run.sh > "$NX/out.txt" 2>&1
+  GATE_EXTRA="$NX/no-extra" bash tools/night/continuous-run.sh > "$NX/out.txt" 2>&1 || true      # o resultado e conferido abaixo
 NL=$(ls "$NX/train"/continuous-*.log 2>/dev/null | head -1)
 if [ "$(cat "$NX/specs/katana.kspec" 2>/dev/null)" = "spec da rodada 1" ] && grep -q "^1 gate .*--spec $NX/st/r1.kspec" "$NX/st/gate-args" \
    && ! grep "^1 " "$NX/st/gate-args" | grep -q -- "--base-spec" && grep -q "^2 gate .*--spec $NX/st/r2.kspec .*--base-spec $NX/specs/katana.kspec" "$NX/st/gate-args" \

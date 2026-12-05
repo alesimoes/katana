@@ -104,7 +104,7 @@ static void cxb_node_text(char *out, size_t cap, const UioeNode *n, int role, in
 /* ---- as linhas ---- */
 #define CB_MAXLINE 14
 typedef struct { char mark[12]; char loc[430]; char txt[900]; char qless[420]; int id; int hasq; } CbLine;       /* qless: o texto sem a citacao (corte de 4.6.3) */
-typedef struct { CbLine step[8]; int nstep; CbLine ev[CB_MAXLINE]; int nev; char link[8][400]; int nlink; char lim[14][320]; int nlim; char leftout[400]; char already[420]; char tests[420]; CbLine mem[4]; int nmem; } CbDoc;      /* mem: lembrancas do dono (U8), sempre depois do resto de Evidence */
+typedef struct { CbLine step[8]; int nstep; CbLine ev[CB_MAXLINE]; int nev; char link[8][400]; int nlink; char lim[14][320]; int nlim, sess0, sess1; char leftout[400]; char already[420]; char tests[420]; CbLine mem[4]; int nmem; } CbDoc;      /* mem: lembrancas do dono (U8), sempre depois do resto de Evidence */
 
 static void cxb_line_from(CbLine *L, const UioeGraph *g, int id, int role, int quote, int cols) {
     const UioeNode *n = &g->n[id]; L->id = id;
@@ -238,8 +238,10 @@ static void cxb_limits(const UioeCtx *cx, const UioeRequest *r, const UioeTarget
         if (!strncmp(l, "code.flow:", 10) || !strncmp(l, "code.symbols", 12) || !strncmp(l, "docs.search:", 12) || !strncmp(l, "scope:", 6) || !strncmp(l, "not consulted:", 14)) continue;
         CL("%s", l);
     }
+    D->sess0 = D->nlim;      /* clausulas da conversa (ficha e lista em aberto): o formulario de limites nao as corta */
     if (cx->s && cx->s->card[0]) CL("earlier messages of this conversation already gave: %s; use these and do not ask the user for them again", cx->s->card);
     if (cx->s && cx->s->todo_open > 0) CL("an earlier todo list still has %d unfinished step(s); this message is newer and comes first: answer it first, keep the steps already done and change only what it changes", cx->s->todo_open);
+    D->sess1 = D->nlim;
     if (rt->notrouted[0]) { char nr[300]; snprintf(nr, sizeof nr, "%s", rt->notrouted); for (char *p = nr; *p; p++) if (*p == ';') *p = ','; size_t L = strlen(nr); while (L && (nr[L - 1] == ' ' || nr[L - 1] == ',')) nr[--L] = 0; CL("not consulted: %s", nr); }
     if (rc->nnotreread) CL("%d item(s) are shown without a reread (verification budget)", rc->nnotreread);
     if (rc->nstale) CL("%d item(s) failed the reread because the file changed since it was indexed, and were left out", rc->nstale);
@@ -359,7 +361,12 @@ static size_t ctxb_build(const UioeCtx *cx, const UioeRequest *r, const UioeTarg
     cxb_question(cx, r, question, sizeof question);
     if (cx->tool_form && r->ask.nterms <= 1 && r->ask.nent == 1 && r->ask.ent[0].kind == UK_SYMBOL) question[0] = 0;      /* 4.6.6: identificador, sem a linha de entendimento */
     cxb_limits(cx, r, t, D); cxb_next(cx, r, D, limits_form, next, sizeof next);
-    if (limits_form && D->nlim > 3) D->nlim = 3;      /* escopo primeiro; o resto fica no traco */
+    if (limits_form && D->nlim > 3) {      /* escopo primeiro; o resto fica no traco, menos as clausulas da conversa: com bloco o laco nao poe a nota da
+                                              ficha nem a da lista em aberto (loop.c), entao cortar aqui apagava o aviso */
+        int k = 3;
+        for (int i = D->sess0 > 3 ? D->sess0 : 3; i < D->sess1 && i < D->nlim; i++) { if (i != k) memcpy(D->lim[k], D->lim[i], sizeof D->lim[0]); k++; }
+        D->nlim = k;
+    }
     /* U8: a memoria usa ate 10% do teto (no minimo um bom trecho) quando ha codigo; num pedido de historico ela e a resposta e nao tem esse limite */
     const int memonly = !D->nstep && !D->nev;
     if (!memonly) { size_t share = maxb / 10; if (share < 260) share = 260; size_t used = 0; int keep = 0;
