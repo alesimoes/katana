@@ -844,11 +844,12 @@ static void mx_init(Model *m, const char *path) {
         const Layer *Ly = &m->layers[l]; const float *h = heat + (size_t)l * E;
         double tot = 0.0, cum = 0.0;
         for (int e = 0; e < E; e++) { mx_eg[l * E + e] = Ly->eg[e]; mx_eu[l * E + e] = Ly->eu[e]; mx_ed[l * E + e] = Ly->ed[e]; idx[e] = e; tot += h[e] > 0 ? h[e] : 0; }
+        if (tot <= 0) continue;     /* camada sem calor registrado: fica toda no original (antes ia toda para a copia fria) */
         for (int i = 1; i < E; i++) { const int v = idx[i]; int j = i; while (j > 0 && h[idx[j - 1]] > h[v]) { idx[j] = idx[j - 1]; j--; } idx[j] = v; }
         for (int i = 0; i < E; i++) {
             const int e = idx[i]; const EtBx *b = &bx[(size_t)l * E + e];
             cum += h[e] > 0 ? h[e] : 0;
-            if (tot > 0 && cum > frac * tot) break;
+            if (cum > frac * tot) break;
             if (!b->cpos) continue;
             Mat *g = &mx_eg[l * E + e], *u = &mx_eu[l * E + e], *dn = &mx_ed[l * E + e];
             const uint8_t *r = (const uint8_t *)map + b->cpos;
