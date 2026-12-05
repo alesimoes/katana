@@ -4,6 +4,7 @@
 #     q/k por cabeca); qwen3moe com compartilhado e camada densa inicial; olmoe (norma no vetor, MoE sem renormalizar);
 #     qwen35moe (layout do Qwen3.6: Gated DeltaNet + atencao com portao + MoE) e qwen35 denso; gemma4 (layout do
 #     Gemma 4 26B-A4B: janela deslizante, normas extras, GELU, FFN denso em paralelo com o MoE, softcap), denso e Q8_0
+#     e o gradcheck amostrado (o modo do modelo real) em tres deles
 #  2. treino com tensores inteiros, com adaptadores sobre a base quantizada e com especialistas quentes num MoE
 #  3. o servidor com KATANA_SPEC responde exatamente o que foi treinado (temperatura 0)
 #  4. katana import: conversas de fora viram dados de treino; as chamadas voltam pelos leitores do agente
@@ -47,6 +48,12 @@ fail=0
 for m in llama qwen2 q8 qwen3 moe olmoe q35 q35d g4 g4d g4q8; do
   if KATANA_TRAIN_GPU=0 $K gradcheck "$D/$m.gguf" 12 2>/dev/null | grep -q "gradcheck: ok"; then echo "gradcheck $m: ok"; else echo "gradcheck $m: FALHOU"; fail=1; fi
 done
+# o modo amostrado (o que roda sozinho num modelo real, onde os tensores inteiros nao cabem), pedido aqui no minusculo;
+# e a recusa quando nem a amostra cabe na memoria livre
+for m in moe q35 g4; do
+  if KATANA_TRAIN_GPU=0 KATANA_GC_SAMPLE=1 $K gradcheck "$D/$m.gguf" 12 2>/dev/null | grep -q "gradcheck: ok (amostrado"; then echo "gradcheck amostrado $m: ok"; else echo "gradcheck amostrado $m: FALHOU"; fail=1; fi
+done
+if KATANA_TRAIN_GPU=0 KATANA_RAM_AVAIL_MB=1 $K gradcheck "$D/q35.gguf" 12 2>&1 | grep -q "nem a conferencia amostrada cabe"; then echo "gradcheck recusa sem memoria: ok"; else echo "gradcheck recusa sem memoria: FALHOU"; fail=1; fi
 # treino na GPU (vk/shaders/tmm.comp)
 gcc -O1 -mavx2 -mfma -mf16c -w -I . -I src -I vk/include tools/traintest/tmm_ref.c -o "$D/tmm_ref" -lm -lpthread -ldl && "$D/tmm_ref" "$D/tmm_cases.bin"
 if command -v g++ >/dev/null 2>&1; then

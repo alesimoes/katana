@@ -17,12 +17,19 @@ static float *tk_scratch(size_t n) {
     if (n > tk_tls_n) { free(tk_tls); tk_tls = (float *)xalloc(n, sizeof(float)); tk_tls_n = n; }
     return tk_tls;
 }
-/* memoria do chamador (acumuladores por pedaco), compartilhada: os produtos nao se aninham */
+/* memoria do chamador (acumuladores por pedaco de W^T dy e da volta da atencao), compartilhada: os produtos nao se
+   aninham. Ate TK_KEEP floats o rascunho fica guardado e e reaproveitado; acima disso (janelas longas: centenas de MB) e
+   pedido a cada uso e devolvido em tk_big_done, para o processo nao segurar o maior tamanho ja pedido ate o fim.
+   Quem pede escreve tudo antes de ler: nao e zerado. tk_big_drop solta o guardado (entre fases do treino). */
+#define TK_KEEP ((size_t)16 << 20)
 static float *tk_acc; static size_t tk_acc_n;
-static float *tk_accbuf(size_t n) {
+static float *tk_big(size_t n) {
+    if (n > TK_KEEP) { float *p = (float *)malloc(n * sizeof(float)); if (!p) die("sem memoria"); return p; }
     if (n > tk_acc_n) { free(tk_acc); tk_acc = (float *)xalloc(n, sizeof(float)); tk_acc_n = n; }
     return tk_acc;
 }
+static void tk_big_done(float *p) { if (p != tk_acc) free(p); }
+static void tk_big_drop(void) { free(tk_acc); tk_acc = NULL; tk_acc_n = 0; }
 
 /* ---- desquantizacao SIMD (AVX2) dos formatos que os modelos usam; o resto cai em dequant() ---- */
 #ifdef __AVX2__
@@ -368,12 +375,13 @@ static void tk_mvT(const TPar *p, float *dx, const float *dy, int B) {
     int chunk = (R + nch - 1) / nch;
     chunk = (chunk + 7) & ~7;
     nch = (R + chunk - 1) / chunk;
-    float *acc = tk_accbuf((size_t)nch * B * C);
+    float *acc = tk_big((size_t)nch * B * C);
     TkMtJob j = { p, dy, acc, B, chunk };
     pool_for(tk_mt_job, &j, R, chunk);
     TkRedJob rj = { dx, acc, (size_t)B * C, nch };
     const int n = B * (int)C;
     pool_for(tk_red_job, &rj, n, n / (pool.n * 2) + 64);
+    tk_big_done(acc);
 }
 
 /* ---- gradiente de W: g[r][c] += sum_b dy[b][r] x[b][c]; 4 tokens por passada sobre g ---- */
