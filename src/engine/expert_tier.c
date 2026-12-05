@@ -867,8 +867,8 @@ static void mx_init(Model *m, const char *path) {
 
 /* liga a arena depois do modelo carregado (chamado no fim de load_model); sem KATANA_EXPERT_RAM nao faz nada */
 static void et_init(Model *m, const char *path, const uint8_t *base) {
+    et_base = base;                 /* antes do mx_init: et_regions (conferencia do pacote) mede os offsets a partir dela */
     mx_init(m, path);
-    et_base = base;
     snprintf(et_path, sizeof et_path, "%s", path);
     const char *ev = getenv("KATANA_EXPERT_RAM");
     if (!ev || atof(ev) <= 0) return;
