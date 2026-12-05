@@ -1009,15 +1009,15 @@ static int agent(Model *m, int max_tokens, float temp) {
 
             /* chamadas de ferramenta na resposta (depois do raciocinio, se houver) */
             const char *rp = reply.p ? reply.p : "";
-            const char *scan = strstr(rp, g4 ? "<channel|>" : "</think>");
+            const char *scan = dl_after_think(rp);      /* depois do fecho do raciocinio que o template usa */
             scan = scan ? scan : rp;
             size_t tl = g4 ? 0 : (size_t)snprintf(text, sizeof text, "%s%s", tf_end(), tf_tool());
             if (g4) text[0] = 0;
             int calls = 0;
             /* Gemma 4: formato nativo <|tool_call>call:nome{..}<tool_call|>; se o modelo usar o formato
                generico <tool_call>{json}</tool_call> (fallback), parseia esse */
-            const int g4_native = g4 && strstr(scan, "<|tool_call>") != NULL;
-            const char *open_t = g4_native ? "<|tool_call>" : "<tool_call>", *close_t = g4_native ? "<tool_call|>" : "</tool_call>";
+            const int g4_native = g4 && *dl_call_open() && strstr(scan, dl_call_open()) != NULL;      /* marcas da chamada achadas no template */
+            const char *open_t = g4_native ? dl_call_open() : "<tool_call>", *close_t = g4_native ? dl_call_close() : "</tool_call>";
             int turn_fail = 0, cpl0 = 0; ct_todo_state(&cpl0);      /* N11: alguma chamada falhou neste turno; o plano ja estava completo antes dele */
             int aq_on = 0;      /* 1: rodando a fila do plano (pr_build, tools/tasks.c) depois das chamadas do modelo */
             g_pr_n = 0;
@@ -1163,8 +1163,7 @@ static int agent(Model *m, int max_tokens, float temp) {
                     static char fa[600]; KNOTE(FINAL_ANSWER, fa, sizeof fa);
                     fprintf(stderr, "%s[o pedido ia acabar sem resposta: um turno final so de texto]%s\n", CE(C_DIM), CE(C_RESET));
                     prole = 'u'; buf_clear(&pend); buf_str(&pend, fa);
-                    if (g4) snprintf(text, sizeof text, "<turn|>\n<|turn>user\n%s<turn|>\n<|turn>model\n%s", fa, g4_answer_pre());
-                    else snprintf(text, sizeof text, "%s%s%s%s%s%s", tf_end(), tf_user(), fa, tf_end(), tf_asst(), think_pre(c));
+                    dl_turn(text, sizeof text, NULL, fa, 0);      /* mensagem do usuario depois da resposta, como o template escreve */
                     ft_done = 1; to_next = 1; nudged = 1; if (lim < round + 2) lim = round + 2;
                     continue;
                 }
@@ -1175,8 +1174,7 @@ static int agent(Model *m, int max_tokens, float temp) {
                     if (bv || bx) {
                         fprintf(stderr, bv ? "%s[verificacao do projeto nao rodou depois das mudancas; o modelo foi avisado]%s\n" : "%s[o pedido traz exemplos: o modelo foi lembrado de conferir com eles]%s\n", CE(C_DIM), CE(C_RESET));
                         prole = 'u'; buf_clear(&pend); buf_str(&pend, bn);
-                        if (g4) snprintf(text, sizeof text, "<turn|>\n<|turn>user\n%s<turn|>\n<|turn>model\n%s", bn, g4_answer_pre());
-                        else snprintf(text, sizeof text, "%s%s%s%s%s%s", tf_end(), tf_user(), bn, tf_end(), tf_asst(), think_pre(c));
+                        dl_turn(text, sizeof text, NULL, bn, 0);      /* mensagem do usuario depois da resposta, como o template escreve */
                         continue;
                     }
                 }
@@ -1188,8 +1186,7 @@ static int agent(Model *m, int max_tokens, float temp) {
                 loop_todo_nudge(nm, sizeof nm);
                 fprintf(stderr, "%s[lista de tarefas: %d de %d passos em aberto; o modelo foi lembrado]%s\n", CE(C_DIM), tn - td, tn, CE(C_RESET));
                 prole = 'u'; buf_clear(&pend); buf_str(&pend, nm);
-                if (g4) snprintf(text, sizeof text, "<turn|>\n<|turn>user\n%s<turn|>\n<|turn>model\n%s", nm, g4_answer_pre());
-                else snprintf(text, sizeof text, "%s%s%s%s%s%s", tf_end(), tf_user(), nm, tf_end(), tf_asst(), think_pre(c));
+                dl_turn(text, sizeof text, NULL, nm, 0);      /* mensagem do usuario depois da resposta, como o template escreve */
                 continue;
             }
             /* o modelo chamou ferramenta na ultima rodada, apesar da nota de encerrar: as ferramentas ja rodaram; uma rodada a mais, uma vez so,
