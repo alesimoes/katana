@@ -453,7 +453,9 @@ if sh tools/traintest/callgrammar_e2e.sh "$K" > "$D/cg_e2e.txt" 2>&1; then echo 
 # roda o seletor de documentos do motor e precisa do vocabulario de um modelo: o do modelo minusculo basta (sem pesos)
 export KATANA_VOCAB_MODEL="$D/llama.gguf"
 $K curriculum "$D/cur.jsonl" --n 200 --seed 3 --holdout "$D/cur_hold.jsonl" >/dev/null 2>&1 || { echo "curriculum: FALHOU (gerador)"; fail=1; }
-if $K curriculum check "$D/cur.jsonl" 2>&1 | grep -q "^check: 200 conversas, .* 0 com problema" && $K curriculum check "$D/cur_hold.jsonl" 2>&1 | grep -q " 0 com problema"; then echo "curriculum check: ok"; else echo "curriculum check: FALHOU"; fail=1; fi
+$K curriculum check "$D/cur.jsonl" > "$D/curchk.txt" 2>&1; $K curriculum check "$D/cur_hold.jsonl" > "$D/curchk_hold.txt" 2>&1
+if grep -q "^check: 200 conversas, .* 0 com problema" "$D/curchk.txt" && grep -q " 0 com problema" "$D/curchk_hold.txt"; then echo "curriculum check: ok"
+else echo "curriculum check: FALHOU"; grep -av "ABAIXO\|^  [C-]" "$D/curchk.txt" "$D/curchk_hold.txt" | tail -25; fail=1; fi
 for t in chatml chatml-xml gemma4; do
   python3 tools/tinymodel/make_tiny_gguf.py "$D/cur_$t.gguf" --template $t >/dev/null
   if $K import "$D/cur_$t.gguf" "$D/cur.jsonl" "$D/cur_$t.out.jsonl" --system keep 2>/dev/null | grep -q "^import: 200 de 200"; then echo "curriculum import $t: ok"; else echo "curriculum import $t: FALHOU"; fail=1; fi
