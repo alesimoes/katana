@@ -18,6 +18,10 @@ and "Limits today".
 - **`katana gradcheck` on a real model** runs a sampled check instead of refusing (`KATANA_GC_SECONDS`, default 1200).
   Qwen3.6-35B-A3B: 211 of 211 gradient parts inside the tolerance in 6 of 40 layers, peak 6.6 GB, 11 min 23 s; the
   forward comparison gave 2.68e-3 (1.5e-4 relative), which is why that test now has a relative limit on real models.
+- **Rerun after the review (engine reference in float):** Qwen3.6 with `KATANA_TRAIN_GPU=0`: forward 3.5e-5 (was 2.68e-3
+  against the quantized engine path), 211 of 211 gradient parts ok, peak 6.9 GB, 26 min wall (machine shared). With the
+  GPU on (fp16 products) the same check gave 22 parts at 2-40% error: finite differences need the float CPU path, so run
+  the sampled gradcheck with `KATANA_TRAIN_GPU=0`.
 - **Gemma 4 26B-A4B, parked (owner: Qwen3.6 only for now).** Found so far: the forward mismatch (0.99 on a logit) was
   the engine reference, not the trainer. Part 1 now runs the engine in float (`cpu_exact`, float K/V cache) and, on
   Gemma 4, prints the error after each layer: all 30 layers within 1e-4 relative, logits 7.5e-3 at max 28.5, same
