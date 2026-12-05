@@ -140,8 +140,17 @@ def build(a):
     inner, CH = nv * dv, 2 * ng * dk + nv * dv
     E, He, Hs = a.experts, 64 if a.gpu else 32, 64
     tmpl = TEMPLATES[a.template]
-    if a.template == "chatml-xml" and A not in ("qwen35moe", "qwen35"):     # raciocinio <think> so nas arquiteturas do Qwen3.6/3.8
+    # raciocinio <think> no prompt de geracao so nas arquiteturas do Qwen3.6/3.8, nos dois templates ChatML (como o modelo real)
+    if a.template == "chatml-xml" and A not in ("qwen35moe", "qwen35"):
         tmpl = tmpl.replace(_THINK_GEN, "")
+    if a.template == "chatml" and A in ("qwen35moe", "qwen35"):
+        gen = "{% if add_generation_prompt %}<|im_start|>assistant\n{% endif %}"
+        assert tmpl.count(gen) == 1
+        tmpl = tmpl.replace(gen, "{% if add_generation_prompt %}<|im_start|>assistant\n" + _THINK_GEN + "{% endif %}")
+        asst = "{% elif m.role == 'assistant' %}<|im_start|>assistant\n{{ m.content }}"     # resposta com raciocinio, como no real
+        assert tmpl.count(asst) == 1
+        tmpl = tmpl.replace(asst, "{% elif m.role == 'assistant' %}<|im_start|>assistant\n"
+                            "{% if m.reasoning_content %}<think>\n{{ m.reasoning_content }}\n</think>\n\n{% endif %}{{ m.content }}")
     kvs = [
         kv_str("general.architecture", A),
         kv_str("general.name", "katana-tiny-test"),
