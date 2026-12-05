@@ -712,17 +712,15 @@ static int cg_to_text_ok(const char *txt, int step, int harmony) {
  *     texto inventado fica antes da chamada, como texto. Voltar o cache exigiria desfazer o estado recorrente (DeltaNet) no meio
  *     da geracao; o texto da resposta continua igual ao que o cache viu.
  * Cada conserto grava uma linha "[call repair]" no registro do agente (when=early|late, fmt, n=total do processo, o trecho).
- * KATANA_CALL_REPAIR=0 desliga. */
+ */
 typedef struct { int fence, bt, ls; long span; char prev; } PsScan;
-static struct { PsScan sc; size_t off; int named, off_env; const char *sys; } g_ps;
+static struct { PsScan sc; size_t off; int named; const char *sys; } g_ps;
 static const char *const CG_TAGW[] = {"tool_call", "tool_calls", "toolcall", "toolcalls", "tool_code", "tool_use", "tooluse", "function_call",
                                       "functioncall", "function", "functions", "invoke", "tool", NULL};
 static const char *const CG_JKEY[] = {"name", "tool", "tool_name", "function", NULL};
 static void ps_scan_reset(PsScan *p) { p->fence = 0; p->bt = 0; p->ls = 1; p->span = -1; p->prev = '\n'; }
 static void ps_turn_begin(void) {
     ps_scan_reset(&g_ps.sc); g_ps.off = 0; g_ps.named = 0;
-    const char *e = getenv("KATANA_CALL_REPAIR");
-    g_ps.off_env = e && !strcmp(e, "0");
 }
 static int ps_wc(char c) { return isalnum((unsigned char)c) || c == '_' || c == '-'; }
 static int ps_names(void) {         /* a lista de ferramentas do turno (uma vez por geracao) */
@@ -781,7 +779,7 @@ static void ps_byte(PsScan *p, const char *base, long i) {
     }
     if (p->span >= 0 && (i - p->span > 160 || !ps_match(base + p->span, (size_t)(i - p->span + 1)))) p->span = -1;
 }
-static int ps_live(void) { return g_cg.ready && !g_cg.on && !g_ps.off_env && !g_cg_textonly && (g_cg.fmt == CGF_XML || g_cg.fmt == CGF_JSON || g_cg.fmt == CGF_G4); }
+static int ps_live(void) { return g_cg.ready && !g_cg.on && !g_cg_textonly && (g_cg.fmt == CGF_XML || g_cg.fmt == CGF_JSON || g_cg.fmt == CGF_G4); }
 /* le o texto novo da resposta; skip: so avanca (raciocinio, chamada nativa em curso) */
 static void cg_ps_sync(const Buf *cap, int skip) {
     if (!cap || !cap->p) { g_ps.off = 0; return; }

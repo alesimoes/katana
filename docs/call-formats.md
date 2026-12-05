@@ -158,7 +158,7 @@ accepted): the accepted part of the span is still a prefix of the native opener 
 token is replaced by the rest of the opener and the grammar continues; nothing in the cache is undone. Late repair (the
 made-up span already went in): the native opener is forced on a new line and the made-up text stays as text before the
 call (rolling back would mean undoing the recurrent state mid-generation). Each repair writes one `[call repair]` line
-to the agent log (`when=early|late fmt=.. n=.. text=..`). `KATANA_CALL_REPAIR=0` turns it off. Argument text stays free.
+to the agent log (`when=early|late fmt=.. n=.. text=..`). Argument text stays free.
 
 Integration: `gen_console` in `src/app/console.c` (the sampling loop of the agent): `cg_turn_begin` when a
 generation starts, `cg_check` on the sampled token, `cg_after` on the accepted token.
