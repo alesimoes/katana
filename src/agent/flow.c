@@ -286,16 +286,24 @@ static int fl_classify(const char *t) {
     static const char *const codeish[] = {"funcao", "function", "codigo", " code", "script", "classe", "class ", "html", "css", "endpoint", "arquivo", " file", "modulo", "module", "teste", "test", "metodo", "method", ".c ", ".py", ".js", ".ts", "api", NULL};
     static const char *const web[] = {"pesquis", "busque", "procure na", "na web", "na internet", "search the web", "search for", "look up", "noticia", "news", "google", NULL};
     static const char *const dbg[] = {" erro", "error", " bug", "falha", "nao funciona", "not work", "crash", "quebr", "traceback", "segfault", "exception", "stack trace", "nao compila", "does not compile", NULL};
-    static const char *const chg[] = {"implement", "adicion", "add ", "refator", "refactor", "alter", "modifi", "mude ", "muda ", "troque", "renome", "rename", "escreva um", "write a ", "crie um", "create a ", "corrij", "conserte", "fix ", NULL};
+    static const char *const chg[] = {"implement", "adicion", "add ", "refator", "refactor", "alter", "modifi", "mude ", "muda ", "troque", "renome", "rename", "escreva um", "write a ", "crie um", "cria ", "create a ", "modulo novo", "novo modulo", "new module", "corrij", "conserte", "fix ", NULL};
     static const char *const rev[] = {"revise o codigo", "revisao de codigo", "code review", "review the", "review this", "revise a mudanca", "revise o diff", NULL};
     static const char *const dlv[] = {"me envi", "me mand", "send me", "me entregue", NULL};
     static const char *const dlv_n[] = {"arquivo", "file", "pdf", "planilha", "relatorio", "report", NULL};
-    static const char *const sch[] = {"agende", "agendar", "schedule", "todo dia", "every day", "a cada ", "me lembre", "remind me", "cron", NULL};
+    /* pedido de construir (programa novo, modulo novo, stubs a preencher): "erro", "error", "quebrado" ou "traceback" no texto descrevem o
+       comportamento pedido (mensagem de erro, codigo de saida, "sem quebrar"), nao uma falha a remover; debug so com pedido explicito de conserto */
+    static const char *const mk_v[] = {"faz pra mim", "faca pra mim", "faz um", "faca um", "faz uma", "faca uma", "crie", "criar", "cria ", "escrev", "gere ", "gerar", "desenvolv", "monte ", "write", "creat", "build", "make", "implement", NULL};
+    static const char *const mk_n[] = {"programa", "projeto", "aplicativo", " app", "ferramenta", "script", "servidor", "biblioteca", "jogo", "program", "project", "tool", "server", "library", "game", "cli", NULL};
+    static const char *const fix_s[] = {"fix ", "fix.", "corrij", "corrig", "conserte", "conserta", "crash", "fails", "failing", "falha ", "falhando", "nao funciona", "not work", "doesn't work", "nao compila", "does not compile", "segfault", NULL};
+    static const char *const sch[] = {"agende", "agendar", "schedule", "me lembre", "remind me", "cron", NULL};
+    static const char *const sch_t[] = {"todo dia", "every day", "a cada ", NULL};      /* so a frequencia: num pedido de construir ela descreve o programa */
     if (fl_any(t, img_n) && fl_any(t, img_v) && !fl_any(t, codeish) && (render_have(0) || render_have(1))) return FL_IMAGE;
     if (fl_any(t, rev)) return FL_REVIEW;
     if (fl_any(t, sch)) return FL_SCHEDULE;
     if (fl_any(t, web)) return FL_WEB;
     if (fl_any(t, dlv) && fl_any(t, dlv_n)) return FL_DELIVER;
+    if (!fl_any(t, fix_s) && ((fl_any(t, mk_v) && fl_any(t, mk_n)) || (fl_any(t, chg) && fl_any(t, codeish)))) return FL_CODE;
+    if (fl_any(t, sch_t)) return FL_SCHEDULE;
     if (fl_any(t, dbg)) return FL_DEBUG;
     if (fl_any(t, chg) && fl_any(t, codeish)) return FL_CODE;
     return FL_NONE;

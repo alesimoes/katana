@@ -254,6 +254,10 @@ Designed, not built (order follows beyond-rag section 7):
 7. **Training.** The `next` line is a new note: the model has not been trained on it. `katana-notes.md` lists it;
    a curriculum family for following it is not written.
 
+A build request (a new program, module or stubs to fill) picks `code` even when its text says "error", "broken" or
+"traceback" to describe the wanted behaviour; `debug` needs an explicit fix (fix, crash, fails, conserte). `tools/tooltest/flow.sh`
+checks the classifier, including the codebench instructions.
+
 To see it without a model: `katana flow list`, `katana flow tools`, `katana flow classify "<request>"`,
 `katana flow sim <script>` (lines `U<TAB>request`, `C<TAB>tool<TAB>json args<TAB>result`, and `R` for a restart: the state is
 written, memory is cleared, the state is read back and reconciled, and the next `U` prints the `resume` block),
