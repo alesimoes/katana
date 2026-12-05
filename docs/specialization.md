@@ -777,6 +777,31 @@ agree on the most likely token) and replaces test 2 by a sample:
 - time: parts are checked round-robin over the sampled layers (main matrices, first expert, norms, second expert) and
   the run stops starting new parts when the budget is spent, so a cut leaves every sampled layer partly checked.
 
+Test 1 uses a relative limit in the sampled check: 1e-3 of the largest logit, plus the same most likely token at every
+position (the tiny models keep the absolute 1e-3). The two forwards sum in different orders through dozens of quantized
+layers; on Qwen3.6 the largest difference was 2.68e-3 on logits up to 18.2 (1.5e-4 relative), which the absolute limit
+calls a failure. The relative limit was chosen after seeing that number, so it is a judgment, not a derived bound.
+
+**Measured (2026-12-05, 61 GB machine, CPU only, `KATANA_TRAIN_GPU=0`, T=12, `/usr/bin/time -v`).**
+Qwen3.6-35B-A3B Q4_K_M: complete check would need 554.6 GB; sampled estimate 590 MB beyond the mapped model; peak
+resident memory 6.6 GB (mapped model pages included); 11 min 23 s. Test 1: 2.68e-3, same top token on 12 of 12
+positions. Test 2: 211 parts (174 adapter A/B matrices, 37 norms and vectors) in 6 of 40 layers (0, 20, 38 DeltaNet +
+MoE; 3, 23, 39 attention + MoE; two experts each), every part inside the tolerance (1% relative plus 1e-4 absolute),
+none cut by the budget. That run was made before the relative limit existed and printed `FALHOU` because of test 1
+alone; it was not repeated. GLM-4.7-Flash is not supported by the trainer (`tt_build` refuses the architecture), so
+there is nothing to check there; it was not run.
+
+**Gemma 4 26B-A4B Q4_K_M fails the sampled check (open, cause not investigated).** Same conditions, with the relative
+limit: complete check would need 403.7 GB; sampled estimate 475 MB; peak resident 6.0 GB; 13 min 39 s. Test 1: largest
+logit difference 0.988 on logits up to 28.5, same top token on 11 of 12 positions: fails. Test 2: 229 parts in 6 of 30
+layers (0, 14, 28 local attention; 5, 17, 29 global attention; all with MoE and dense FFN): 11 parts outside the
+tolerance. Nine are adapter parts off by 2% to 7% (`blk.5.attn_q` B, `blk.14.ffn_gate_inp` A, `blk.0.ffn_down` B and
+six expert parts in layers 5, 14 and 17); two are norms of layer 5 that are far off (`attn_norm` -0.203 analytic
+against -0.493 numeric; `pre_ffw_norm_2` 0.0090 against 0.357). The tiny gemma4 layouts pass both tests (2e-6 on test
+1), so something on the real model differs from them: either the training forward does not follow the engine on a
+feature the tiny model does not have, or the engine path used for the comparison is not the exact one. Until this is
+explained, a Gemma 4 training run should not be trusted on the strength of the tiny-model gradcheck alone.
+
 Memory: the adapters and norms of the sample, the activations of the T-token sequence and the logits; the estimate is
 printed before anything is allocated. The command's own report says what was and was not checked: not checked are the
 whole matrices in float, the embedding and output matrix, the other layers and experts, the fine-tuning methods

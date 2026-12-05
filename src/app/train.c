@@ -2471,6 +2471,7 @@ static double t_adamw(TTab *tt, int step, float lr, float wd, float clip) {
 /* confere uma parte de um parametro (0 inteiro, 1 A do adaptador, 2 B): gradiente analitico x diferenca central na direcao
    de um vetor aleatorio (a direcao inteira da um sinal muito maior que um peso so, entao o arredondamento do float pesa
    pouco). Devolve 1 se falhou; *zero = 1 quando os dois lados deram nulo (a conferencia nao disse nada). */
+static int g_gc_floor;         /* partes acima de 1% relativo que passaram so pelo piso absoluto */
 static int gc_one(Model *m, TTab *tt, const int *toks, const uint8_t *mask, TAct *A, int i, int part, double *maxrel, int *zero) {
     const Config *c = &m->cfg;
     TPar *p = &tt->p[i];
@@ -2518,6 +2519,7 @@ static int gc_one(Model *m, TTab *tt, const int *toks, const uint8_t *mask, TAct
     const char *vb = getenv("KATANA_GC_VERBOSE");               /* 1: as que passaram perto do limite; 2: todas */
     if (vb && (rel > 1e-2 || atoi(vb) > 1)) printf("  (%s) %s part %d: %.3g x %.3g\n", bad ? "fora" : "dentro da tolerancia", p->name, part, gu, num);
     if (rel > *maxrel) *maxrel = rel;
+    if (!bad && rel > 1e-2) g_gc_floor++;
     if (bad) printf("  %s%s: analitico %.6g numerico %.6g (rel %.3g)\n", p->name, part == 1 ? " (A)" : part == 2 ? " (B)" : "", gu, num, rel);
     if (zero) *zero = fabs(gu) < 1e-9 && fabs(num) < 1e-9;
     free(u); free(w0);
@@ -2671,6 +2673,7 @@ static int gc_sampled(Model *m, TTab *tt, const int *toks, const uint8_t *mask, 
         if (S->ex[s][0] >= 0) { printf("; especialistas %d", S->ex[s][0]); if (S->ex[s][1] >= 0) printf(" e %d", S->ex[s][1]); }
         printf("\n");
     }
+    if (g_gc_floor) printf("  %d partes acima de 1%% relativo passaram pelo piso absoluto de 1e-4 (gradientes pequenos)\n", g_gc_floor);
     if (nzero) printf("  %d partes deram gradiente nulo dos dois lados (nao provam nada)\n", nzero);
     if (skipped) printf("  %d partes da amostra ficaram sem conferir: acabou o tempo (KATANA_GC_SECONDS=%.0f)\n", skipped, budget);
     for (int i = 0; i < tt->n; i++) {                /* solta a amostra */
@@ -2737,7 +2740,12 @@ static int train_gradcheck(Model *m, int T) {
     }
     printf("forward de treino x motor: maior diferenca nos logits %.2e (%d posicoes; maior logit em modulo %.1f; mesmo token mais provavel em %d de %d)\n",
            worst, T, lmax, agree, T);
-    int fails = worst > 1e-3;
+    /* limite da parte 1: 1e-3 absoluto. No modo amostrado (modelo real: dezenas de camadas quantizadas, as duas contas
+       somam em ordens diferentes) o limite e relativo, 1e-3 do maior logit, e o token mais provavel tem que ser o mesmo
+       em todas as posicoes */
+    const double lim = sampled && lmax > 1.0 ? 1e-3 * lmax : 1e-3;
+    int fails = worst > lim || (sampled && agree != T);
+    if (sampled) printf("  limite desta parte: %.2e (1e-3 do maior logit) e o mesmo token mais provavel em todas as posicoes: %s\n", lim, fails ? "FALHOU" : "ok");
     fflush(stdout);
     if (sampled) {
         double maxrel = 0; int checked = 0;

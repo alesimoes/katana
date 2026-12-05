@@ -5,6 +5,24 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-05, evening): trainer memory and gradcheck on the real model
+
+Branch `worktree-agent-a855aa4b5e663521c` (not merged). Details: `docs/specialization.md`, "How correctness is checked"
+and "Limits today".
+
+- **Trainer memory.** The attention-backward accumulators are no longer a static buffer that is never freed (they are
+  compact and returned per call); the `W^T dy` accumulator is kept only up to 64 MB; the trainer returns memory to the
+  system at the end of each phase (`malloc_trim`); the `KATANA_TRAIN_PROF` class table has a mutex. Measured only on a
+  wide tiny model (dim 1024, 512-token windows, 3 steps): peak 240 MB -> 204 MB, resident between phases 128 MB, same
+  final loss. Not measured on a real model.
+- **`katana gradcheck` on a real model** runs a sampled check instead of refusing (`KATANA_GC_SECONDS`, default 1200).
+  Qwen3.6-35B-A3B: 211 of 211 gradient parts inside the tolerance in 6 of 40 layers, peak 6.6 GB, 11 min 23 s; the
+  forward comparison gave 2.68e-3 (1.5e-4 relative), which is why that test now has a relative limit on real models.
+- **Open: Gemma 4 26B-A4B fails the sampled check** (forward differs from the engine by up to 0.99 on a logit, 11 of
+  229 gradient parts outside the tolerance, two norms of layer 5 far off). Not investigated. Next step: find the first
+  layer where the training forward leaves the engine on the real model.
+- GLM-4.7-Flash: the trainer does not support the architecture; nothing run.
+
 ## Update (2026-12-05, later): one prompt for base and spec; curriculum v3
 
 - **Changed.** The prompt with a spec is byte-identical to the production prompt (declarations and call format kept).
