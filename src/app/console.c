@@ -168,7 +168,7 @@ static void mcpch_tick(int announce);                                           
 static int cg_check(const float *lg, int V, float temp, int t0);
 static void cg_pseudo_check(const Tokenizer *tk, int V, const Buf *cap, int t0, int thinking);
 static void cg_after(const Tokenizer *tk, int V, const Buf *cap, int t, int thinking);
-static int cg_textonly_check(const Tokenizer *tk, const float *lg, int V, float temp, int t0, const Buf *cap, int thinking, int harmony);
+static int cg_textonly_check(const Tokenizer *tk, const float *lg, int V, float temp, int t0, const Buf *cap, int thinking);
 static int g_g4_thought_open;      /* gemma4: o prompt termina com o canal de pensamento aberto (depois de resultados de ferramenta) */
 static int gen_console(Model *m, float *lg, int *pos, int max_tokens, float temp, int stop2, Buf *cap) {
     const Config *c = &m->cfg;
@@ -192,7 +192,7 @@ static int gen_console(Model *m, float *lg, int *pos, int max_tokens, float temp
         const int t0 = sample_c(lg, c->vocab, temp, c->eos);
         if (cg) cg_pseudo_check(tk, c->vocab, cap, t0, thinking);       /* chamada improvisada: liga a gramatica no abridor nativo */
         int t = cg_check(lg, c->vocab, temp, t0);
-        if (g_agent_sys) t = cg_textonly_check(tk, lg, c->vocab, temp, t, cap, thinking, 0);      /* turno so de texto (N11): nao abre chamada */
+        if (g_agent_sys) t = cg_textonly_check(tk, lg, c->vocab, temp, t, cap, thinking);      /* turno so de texto (N11): nao abre chamada */
         if (t != t0) smp_replace(t0, t);          /* a camada de chamadas trocou o token: o historico do sampler segue o definitivo */
         if (t == c->eos || t == stop2) break;
         if (tk->toktype && tk->toktype[t] == 3) break;

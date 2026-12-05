@@ -631,45 +631,43 @@ static void cg_after(const Tokenizer *tk, int V, const Buf *cap, int t, int thin
 
 /* ---- turno so de texto (N11, docs/tools.md "Guaranteed final answer") ----
  * Com g_cg_textonly ligado, a geracao do agente nao pode abrir chamada de ferramenta: fora do raciocinio, todo token que completaria
- * um abridor (<tool_call>, <|tool_call>, <function=; no formato harmony "to=functions" e o token <|call|>) e recusado e o token e
+ * um abridor (<tool_call>, <|tool_call>, <function=) e recusado e o token e
  * sorteado de novo entre os outros, do mesmo jeito preguicoso de cg_check. Vale para todos os formatos do laco, inclusive GLM
  * (abre com <tool_call>) e os que nao tem gramatica de chamada. O laco liga para um turno (plano completo, lista repetida sem
  * mudanca, ultima rodada, resposta final que faltou) e desliga depois. */
 static int g_cg_textonly;
 static long g_cg_to_fixed;
 #define CG_TO_TAIL 15
-static int cg_to_bad(const char *tail, int tn, const char *b, int n, int harmony) {
-    static const char *const op[] = {"<tool_call>", "<|tool_call>", "<function=", "to=functions", NULL};
+static int cg_to_bad(const char *tail, int tn, const char *b, int n) {
+    static const char *const op[] = {"<tool_call>", "<|tool_call>", "<function=", NULL};
     char w[CG_TO_TAIL + 260];
     if (n <= 0) return 0;
     if (n > 250) n = 250;
     memcpy(w, tail, (size_t)tn); memcpy(w + tn, b, (size_t)n);
     const int L = tn + n;
     for (int i = 0; op[i]; i++) {
-        if (i == 3 && !harmony) continue;
         const int ol = (int)strlen(op[i]);
         for (int k = 0; k + ol <= L; k++) if (k + ol > tn && !memcmp(w + k, op[i], (size_t)ol)) return 1;      /* o abridor termina dentro do token novo */
     }
     return 0;
 }
-static int cg_to_tok_ok(const char *tail, int tn, int t, int harmony) {
-    if (harmony && t == 200012) return 0;      /* <|call|> */
+static int cg_to_tok_ok(const char *tail, int tn, int t) {
     if (t < 0 || t >= g_gr.V) return 1;
-    return !cg_to_bad(tail, tn, g_gr.tt + g_gr.toff[t], g_gr.tlen[t], harmony);
+    return !cg_to_bad(tail, tn, g_gr.tt + g_gr.toff[t], g_gr.tlen[t]);
 }
-static int cg_textonly_check(const Tokenizer *tk, const float *lg, int V, float temp, int t0, const Buf *cap, int thinking, int harmony) {
-    if (!g_cg_textonly || (thinking && !harmony)) return t0;
+static int cg_textonly_check(const Tokenizer *tk, const float *lg, int V, float temp, int t0, const Buf *cap, int thinking) {
+    if (!g_cg_textonly || thinking) return t0;
     gr_prepare(tk, V);
     const int tn = cap && cap->p ? (int)(cap->n < CG_TO_TAIL ? cap->n : CG_TO_TAIL) : 0;
     const char *tail = tn ? cap->p + cap->n - tn : "";
-    if (cg_to_tok_ok(tail, tn, t0, harmony)) return t0;
+    if (cg_to_tok_ok(tail, tn, t0)) return t0;
     lg = smp_view(lg);
     int best = -1; float bv = -1e30f;
     int idx[TOP_K]; float val[TOP_K]; int k = 0;
     const int want = temp <= 0.0f ? 1 : (g_top_k > 0 && g_top_k < TOP_K ? g_top_k : TOP_K);
     for (int t = 0; t < V; t++) {
         if (k == want && lg[t] <= val[k - 1]) continue;
-        if (!cg_to_tok_ok(tail, tn, t, harmony)) continue;
+        if (!cg_to_tok_ok(tail, tn, t)) continue;
         int j = k < want ? k++ : k - 1;
         while (j > 0 && val[j - 1] < lg[t]) { val[j] = val[j - 1]; idx[j] = idx[j - 1]; j--; }
         val[j] = lg[t]; idx[j] = t;
@@ -689,12 +687,12 @@ static int cg_textonly_check(const Tokenizer *tk, const float *lg, int V, float 
     return r;
 }
 /* teste sem modelo: o texto inteiro, partido em pedacos de step bytes como tokens, passa sem completar abridor? */
-static int cg_to_text_ok(const char *txt, int step, int harmony) {
+static int cg_to_text_ok(const char *txt, int step) {
     const int L = (int)strlen(txt);
     for (int i = 0; i < L; i += step) {
         const int n = i + step <= L ? step : L - i;
         const int tn = i < CG_TO_TAIL ? i : CG_TO_TAIL;
-        if (cg_to_bad(txt + i - tn, tn, txt + i, n, harmony)) return 0;
+        if (cg_to_bad(txt + i - tn, tn, txt + i, n)) return 0;
     }
     return 1;
 }
@@ -963,20 +961,18 @@ static int calltest(void) {
         g_tool_xml = x0;
     }
     {   /* turno so de texto (N11): nenhum abridor de chamada passa, em nenhum formato, partido em qualquer tamanho de token */
-        static const struct { const char *txt; int harmony, ok; const char *what; } TO[] = {
-            {"All 3 steps are done: the bug was in parse().", 0, 1, "text only: plain answer passes"},
-            {"I will call <tool_call>\n<function=Read>", 0, 0, "text only: ChatML/GLM opener refused"},
-            {"x <|tool_call>call:Read{", 0, 0, "text only: Gemma 4 opener refused"},
-            {"<function=Read>", 0, 0, "text only: bare XML function refused"},
-            {"<|channel|>commentary to=functions.Read <|message|>{}", 1, 0, "text only: harmony call header refused"},
-            {"use <tool or a function call", 0, 1, "text only: near-openers pass"},
+        static const struct { const char *txt; int ok; const char *what; } TO[] = {
+            {"All 3 steps are done: the bug was in parse().", 1, "text only: plain answer passes"},
+            {"I will call <tool_call>\n<function=Read>", 0, "text only: ChatML/GLM opener refused"},
+            {"x <|tool_call>call:Read{", 0, "text only: Gemma 4 opener refused"},
+            {"<function=Read>", 0, "text only: bare XML function refused"},
+            {"use <tool or a function call", 1, "text only: near-openers pass"},
         };
         for (size_t i = 0; i < sizeof TO / sizeof TO[0]; i++)
             for (int step = 1; step <= 12; step++) {
                 char w[160]; snprintf(w, sizeof w, "%s (token size %d)", TO[i].what, step);
-                CT_EXPECT(cg_to_text_ok(TO[i].txt, step, TO[i].harmony) == TO[i].ok, w);
+                CT_EXPECT(cg_to_text_ok(TO[i].txt, step) == TO[i].ok, w);
             }
-        CT_EXPECT(!cg_to_tok_ok("", 0, 200012, 1), "text only: harmony <|call|> token refused");
     }
     {   /* chamada direta pelo nome (N7): com o prompt real, uma ferramenta so listada sai com o esquema inteiro; uma declarada aceita os
            argumentos do esquema completo, mas os obrigatorios sao os da declaracao curta */

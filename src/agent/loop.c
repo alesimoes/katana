@@ -1205,8 +1205,7 @@ static int agent(Model *m, int max_tokens, float temp) {
             if (rl_closing) {
                 char kn[700]; KNOTE(ROUNDS, kn, sizeof kn);
                 const char *k = kn + (kn[0] == '\n');
-                if (g4) snprintf(text + tl, sizeof text - tl, "<turn|>\n<|turn>user\n%s<turn|>\n<|turn>model\n%s", k, g4_answer_pre());
-                else snprintf(text + tl, sizeof text - tl, "%s%s%s%s%s%s", tf_end(), tf_user(), k, tf_end(), tf_asst(), think_pre(c));
+                snprintf(text + tl, sizeof text - tl, "%s%s%s%s%s%s", tf_end(), tf_user(), k, tf_end(), tf_asst(), think_pre(c));
             }
             else if (g4) { if (g4_think()) snprintf(text + tl, sizeof text - tl, "<|channel>thought\n"); }
             else snprintf(text + tl, sizeof text - tl, "%s%s%s", tf_end(), tf_asst(), think_pre(c));
