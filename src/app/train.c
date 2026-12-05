@@ -2489,10 +2489,14 @@ static void tset_emit_parts(TSet *S, const TEx *e, const int (*pt)[2], int np, i
     }
 }
 static void tset_add_req(TSet *S, const TEx *e, int seq) {
-    const int st = S == g_ws_for, H = e->sys_end;
+    /* janela pequena demais para o prompt de sistema com contexto util (modelo de contexto curto): o exemplo e cortado so pelo
+       trecho recente, sem cabeca, e entra na conta dos exemplos sem pedido marcado. O contexto minimo encolhe com a janela */
+    const int ctx = g_win_ctx < seq / 8 ? g_win_ctx : seq / 8;
+    const int fits = e->sys_end + 2 * ctx + 32 <= seq;
+    const int st = S == g_ws_for, H = fits ? e->sys_end : 0;
     int last = -1, nt = 0;
     for (int t = 0; t + 1 < e->ids.n; t++) if (e->mask[t]) { last = t; nt++; }
-    if (st) { g_ws.ex++; g_ws.toks += e->ids.n; g_ws.tgt_all += nt; g_ws.after_last += last >= 0 ? e->ids.n - (last + 2) : e->ids.n; g_ws.noreq_ex += !e->nreq; }
+    if (st) { g_ws.ex++; g_ws.toks += e->ids.n; g_ws.tgt_all += nt; g_ws.after_last += last >= 0 ? e->ids.n - (last + 2) : e->ids.n; g_ws.noreq_ex += !e->nreq || !fits; }
     int cur = last + 2;                                  /* fim (exclusivo) da proxima janela; os alvos dela sao t <= cur - 2 */
     while (cur >= 2) {
         int lt = -1;
@@ -2501,7 +2505,7 @@ static void tset_add_req(TSet *S, const TEx *e, int seq) {
         cur = lt + 2;
         if (cur <= seq) { const int pt[1][2] = {{0, cur}}; tset_emit_parts(S, e, pt, 1, 0, st); break; }      /* a conversa ate aqui cabe inteira */
         int ra = H, rb = H;
-        if (!tset_req_of(e, lt, &ra, &rb) || ra < H) ra = rb = H;
+        if (!fits || !tset_req_of(e, lt, &ra, &rb) || ra < H) ra = rb = H;
         const int room = seq - H;
         if (cur - ra <= room) {                          /* do pedido ate o alvo cabe: sistema + o trecho contiguo mais longo que termina no alvo */
             int s0 = cur - room; if (s0 < H) s0 = H;
@@ -2511,7 +2515,7 @@ static void tset_add_req(TSet *S, const TEx *e, int seq) {
             continue;
         }
         const int tail = room - (rb - ra);               /* sistema + pedido + trecho mais recente */
-        if (H >= seq || tail < 2 * g_win_ctx || tail < 32) {      /* o pedido nao cabe com contexto util: os alvos dele ficam de fora */
+        if (tail < 2 * ctx || tail < 16) {      /* o pedido nao cabe com contexto util: os alvos dele ficam de fora */
             long nd = 0; for (int t = rb; t <= lt; t++) nd += e->mask[t];
             if (st) { g_ws.req_drop += nd; g_ws.dropped_tgt += nd; g_ws.dropped++; }
             cur = ra + 1;
@@ -2519,7 +2523,7 @@ static void tset_add_req(TSet *S, const TEx *e, int seq) {
         }
         const int s0 = cur - tail;
         int fo = -1;
-        for (int t = s0 + g_win_ctx; t <= lt; t++) if (e->mask[t]) { fo = t; break; }
+        for (int t = s0 + ctx; t <= lt; t++) if (e->mask[t]) { fo = t; break; }
         if (fo < 0) fo = lt;
         const int pt[3][2] = {{0, H}, {ra, rb}, {s0, cur}};
         tset_emit_parts(S, e, pt, 3, fo, st);

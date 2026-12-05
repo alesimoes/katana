@@ -192,7 +192,7 @@ static const char *x_call(const char *say, const char *name, const char *args, i
     int hold = g_x.pdone && g_x.lastfail && strcmp(name, "TodoWrite");
     if (g_x.pdone && !hold && !g_x.keepdone && strcmp(name, "TodoWrite")) {      /* passos do meio: o progresso vai junto de varios de uma vez (done=N cobre os anteriores); o ultimo passo sempre fecha */
         int td = 0; const int tn = todo_count(&td);
-        if (g_x.pdone < tn && xs_n(100) < 75) hold = 1;
+        if (g_x.pdone < tn && xs_n(100) < 85) hold = 1;
     }
     if (g_x.pdone && !hold && strcmp(name, "TodoWrite")) { a->c[a->nc].name = "TodoWrite"; a->c[a->nc].args = cu_fmt("{\"done\": %d}", g_x.pdone); a->c[a->nc++].id = ++g_x.nid; }
     if (!hold) g_x.pdone = 0;
