@@ -1,0 +1,11 @@
+sku,name,price,tax_class,tiers
+LMP-100,Desk lamp,39.90,standard,10:5;50:8
+LMP-220,Floor lamp,129.00,standard,5:4
+BLB-E27,LED bulb E27,4.45,standard,20:10;100:15
+CBL-3M,Extension cable 3m,13.35,standard,
+TEA-GRN,Green tea 100g,8.90,food,12:5
+CFE-500,Coffee beans 500g,26.70,food,6:3
+BK-ELEC,Basic Electricity (book),45.50,books,
+SRV-INST,Installation hour,85.00,service,
+SRV-VISIT,Technical visit,49.90,service,
+BAT-AA,AA battery 4-pack,6.15,standard,25:7

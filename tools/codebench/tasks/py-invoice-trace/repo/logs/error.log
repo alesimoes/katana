@@ -1,0 +1,9 @@
+2026-11-29T02:00:03Z nightly-reconcile[4411] INFO loading 2 invoices for 2026-11-28
+2026-11-29T02:00:03Z nightly-reconcile[4411] ERROR reconcile failed
+Traceback (most recent call last):
+  File "/srv/billing/billing/cli.py", line 41, in main
+    n = reconcile.check([storage.load(p) for p in a.invoices], ledger)
+  File "/srv/billing/billing/reconcile.py", line 31, in check
+    raise ReconcileError("; ".join(problems))
+billing.errors.ReconcileError: INV-2026-0412 total 391.03 != ledger 391.02; INV-2026-0413 total 319.38 != ledger 319.37
+2026-11-29T02:00:04Z nightly-reconcile[4411] WARNING customer C-118 complained: invoice one cent off from the quote; the orders are in data/orders/

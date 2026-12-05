@@ -1,0 +1,3 @@
+# ledger export 2026-11-28 (accounting system, authoritative)
+INV-2026-0412;391.02
+INV-2026-0413;319.37

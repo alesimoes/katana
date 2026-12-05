@@ -1,0 +1,14 @@
+2026-11-04 02:00:01,112 etl.nightly INFO read 23 records, 1 re-sent dropped, wrote 9 rows to out/hourly.csv
+2026-11-04 02:00:01,113 etl.check WARNING valve-7: hour 2026-10-25T00:00Z has 5 events and 2026-10-25T01:00Z has none; the device sends at most 3 per hour (did the clock change on 25/10 do something?)
+2026-11-05 02:00:01,407 etl.nightly ERROR job failed
+Traceback (most recent call last):
+  File "/opt/etl/etl/nightly.py", line 24, in run
+    eid, dev, utc, value = convert(source, line, rec)
+  File "/opt/etl/etl/transform.py", line 14, in convert
+    utc = to_utc(rec["ts"], rec["tz"], rec["dst"])
+  File "/opt/etl/etl/timeutil.py", line 39, in to_utc
+    return parse_offset_ts(ts)
+  File "/opt/etl/etl/timeutil.py", line 24, in parse_offset_ts
+    sign = 1 if ts[19] == "+" else -1
+IndexError: string index out of range
+2026-11-05 02:00:01,408 etl.nightly INFO vendor A upgraded the pumps to firmware 5 on 2026-11-03

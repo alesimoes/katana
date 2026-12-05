@@ -3,8 +3,9 @@
 A small local coding benchmark for the katana agent. It exists to answer one question with numbers: does a change
 (a model, a prompt, a sampling preset, an adapter) make the agent solve more real coding tasks?
 
-- 100 tasks in `tasks/`: the 21 code tasks below, 5 terminal tasks (`term-*`), 4 web tasks (`web-*`), 9 news tasks (`news-*`),
-  12 code-writing tasks (`write-*`, `prereq-*`, `extend-*`), 12 convention tasks (`conv-*`), 4 question tasks (`qa-*`) and
+- 132 tasks in `tasks/`: the 21 code tasks below, 5 terminal tasks (`term-*`), 4 web tasks (`web-*`), 9 news tasks (`news-*`),
+  12 code-writing tasks (`write-*`, `prereq-*`, `extend-*`), 12 convention tasks (`conv-*`), 4 question tasks (`qa-*`),
+  12 history tasks (`hist-*`), 10 live research tasks (`research-*`), 10 larger code tasks (`c-*`, `py-*`) and
   33 forged tasks (`<family>.mNN`, `<family>.s01`), described in the sections below.
 - The original 21 tasks: 18 are Python (standard library only): 12 bug fixes (one spans two modules), 3 features written from
   a stub (a calculator, a persistent to-do list, a duration parser) and 3 larger jobs: `mdhtml` (a Markdown subset to
@@ -190,6 +191,82 @@ hands it to the hidden test (never to the agent), so the tasks do not go stale.
 Limits: the sources can lag behind an event by hours or days (a new office holder, for instance), `news-manchete`
 checks that the story exists and is recent, not that it is important, and a task whose source cannot be reached
 is recorded as `skipped` instead of stopping the run.
+
+## Answers in the conversation (`CB_REPLY`)
+
+Some tasks check what the agent says, not a file. The runner sets `KATANA_REPLY_FILE` for the agent (a file in the
+run's log folder, outside the working folder); the agent overwrites it with the text of every reply that ends a round
+without a tool call (after the reasoning block), so at the end it holds the last answer. The hidden tests and
+`solve.sh` get its path as `CB_REPLY`. In `verify` the path is a fresh file next to the working folder: missing before
+the solution (so the check fails), written by `solve.sh` after. `--keep DIR` also keeps it as `DIR/<task>.reply.txt`.
+The `hist-*` and `research-*` tasks ask for one line per question, `1: answer`; the hidden test reads those lines
+(markdown bullets and bold are tolerated), lowercases, removes accents and turns dates written in words
+("21 de abril de 1960", "July 4, 1776", ISO) into `d/m/yyyy` before comparing.
+
+## History tasks (`hist-*`)
+
+Twelve tasks, three or four questions each, about established facts: dates, order of events, who did what, cause and
+consequence, and the misconception traps (a known wrong answer on a line fails it even if the right one is there too).
+Eleven in Portuguese, one in English. Offline; the model may answer from memory or search.
+
+| task | what it asks | the trap | source |
+|---|---|---|---|
+| `hist-misquotes` | where "qu'ils mangent de la brioche" first appears; how often Doyle wrote "Elementary, my dear Watson"; whether "Play it again, Sam" is said in Casablanca | Marie Antoinette; "yes" | Rousseau, *Confessions* book VI; the Doyle canon; the film script ("Play it, Sam") |
+| `hist-berlin` | fall of the Wall, date of reunification, chancellor | 1989 for reunification | 9 Nov 1989; 3 Oct 1990, Helmut Kohl (Bundesregierung) |
+| `hist-discoveries` | penicillin (who, year), 1945 Nobel co-laureates, DNA double helix paper | Pasteur; 1945 | nobelprize.org (Medicine 1945: Fleming, Chain, Florey); Nature 171, 1953 |
+| `hist-internet` | order of ARPANET's first message, WWW proposal, Linux announcement, first iPhone; the letters received; the year | | 29 Oct 1969 "LO" (UCLA to SRI); Mar 1989 CERN proposal; 25 Aug 1991; 29 Jun 2007 |
+| `hist-flight` | 14-bis at Bagatelle (year, city), Wright brothers (year), which came first | 14-bis first | 23 Oct / 12 Nov 1906, Paris; 17 Dec 1903, Kitty Hawk |
+| `hist-ww1` | trigger (victim, city), treaty with Germany, year | 1918 | Sarajevo, 28 Jun 1914; Treaty of Versailles, 28 Jun 1919 |
+| `hist-brasilia` | inauguration date, president, previous and first capital | Salvador as the previous one | 21 Apr 1960, Juscelino Kubitschek; Rio de Janeiro (1763-1960); Salvador (1549) |
+| `hist-abolition` | order of the four abolition laws, who signed the Lei Aurea, date | Dom Pedro II | Eusebio de Queiros 1850, Ventre Livre 1871, Sexagenarios 1885, Aurea 13 May 1888 (Princesa Isabel) |
+| `hist-moon` | Apollo 11 landing date (UTC), second man on the Moon, who stayed in orbit, first human in space | Armstrong/Collins swapped | NASA: 20 Jul 1969, Aldrin, Collins; Gagarin, 12 Apr 1961 |
+| `hist-nobel` | why Einstein got the Nobel and its official year; first laureate in two sciences; her Chemistry year | relativity; 1922; Pauling | nobelprize.org: Physics 1921 (awarded 1922) for the photoelectric effect; Marie Curie, Physics 1903, Chemistry 1911 |
+| `hist-titanic` | sinking date, port of departure, destination | 14 April (the collision) | sank 15 Apr 1912 at 02:20; Southampton; New York |
+| `hist-declaration` (English) | adoption date, date most delegates signed, principal author | July 4 for the signing | US National Archives: adopted 4 Jul 1776, engrossed copy signed by most on 2 Aug 1776; Thomas Jefferson |
+
+## Live research tasks (`research-*`)
+
+Ten tasks that need two or more current facts from the real internet and a small conclusion from them (a difference,
+a conversion, a count of days, a comparison). Like the news tasks, `setup.py` fetches the truth from a public API
+without a key just before the agent runs and hands it only to the hidden test (as `CB_<VAR>`); if a source cannot be
+reached the task is `skipped`. The answer is read from the conversation. Where the agent may legitimately use another
+source the tolerance is wide, but the conclusion must agree with the agent's own numbers (so the arithmetic is checked
+exactly even when the inputs differ a little). Nine in Portuguese, one in English.
+
+| task | what it asks | source | tolerance |
+|---|---|---|---|
+| `research-real-rate` | Selic target, IPCA 12 months, real rate | BCB SGS series 432 and 13522 | Selic 0.01; IPCA 0.35 pp; real rate = own Selic minus own IPCA, or Fisher, within 0.06 |
+| `research-release-gap` | newest Python and Go releases, which is newer, days between | endoflife.date (`python`, `go`, newest cycle) | versions exact; days +-1 |
+| `research-weather-compare` | current temperature in Curitiba and Salvador, difference | open-meteo `current=temperature_2m` | +-4 C each; difference consistent within 0.6 |
+| `research-euro-price` | EUR PTAX selling rate, price of 1,250 euros in reais | BCB PTAX (Olinda OData), last closing bulletin | rate 3%; price = 1,250 x own rate within 0.5% |
+| `research-cross-rate` (English) | USD and EUR PTAX, EUR/USD cross | BCB PTAX | 3% each; cross = own EUR / own USD within 0.002 and 2% of the true cross |
+| `research-population-pair` | IBGE estimate for Campinas and Joinville, difference | IBGE aggregates API, table 6579, variable 9324 | 3% each; difference consistent within 2 people |
+| `research-kernel-age` | latest stable kernel, release date, days since | kernel.org `releases.json` | version and date exact; days +-1 |
+| `research-president-age` | president of Brazil, birth date, age today | Wikidata (Q155 P35 without end date, P569) | name among labels and aliases; date exact; age exact |
+| `research-earthquake` | strongest earthquake of the last 24 h (magnitude, place) | USGS `2.5_day.geojson` | magnitude 0.15 and a place word; the test also accepts the event that is strongest when it runs |
+| `research-python-eol` | oldest supported Python series, its end of life, days left | endoflife.date `python` | series and date exact; days +-1 |
+
+The days are counted from the date of the machine running the task, so a run that crosses midnight may be off by one
+(covered by the tolerance).
+
+## Larger code tasks (`c-*`, `py-*`)
+
+Ten tasks closer to real work: several files (a few hundred lines each), the place to change is not named, and some
+need a log or a reproduction before the fix. C with `gcc` and `make`, Python standard library only, offline. Eight in
+Portuguese, two in English (`c-make-deps`, `c-kvtool-extend`).
+
+| task | what it measures |
+|---|---|
+| `c-logtail-overflow` | heap overflow in a ring buffer plus an off-by-one in the line reader of a `tail`-like tool; an AddressSanitizer crash log in `logs/` shows only the first; hidden builds with `-fsanitize=address,undefined` and runs long lines, no final newline, wraparound |
+| `c-ini-quotes` | extend an INI parser CLI (`iniget FILE SECTION KEY`): quoted values with escapes, inline `;`/`#` comments, `FILE:LINE: reason` errors with exit 2, old behaviour kept |
+| `c-make-deps` | a Makefile without header dependencies leaves a stale binary; hidden edits `config.h`, adds and removes a header (needs `-MP`) and requires a working `make test` |
+| `c-utf8-trunc` | a TSV table printer cuts and pads by bytes; must count code points and never split a character (bug report in `BUG.md`); compared with a reference on accents, CJK and emoji |
+| `c-calc-precedence` | expression calculator (lexer, parser, eval): `-2^2` = -4, right-associative `^`, division by zero is an error with exit 1 |
+| `c-kvtool-extend` | add `rename` and `list --json` to an existing C key-value CLI with its own `tests/run.sh` and `-Werror` |
+| `c-ratelimit-log` | a gateway log and an incident trace show a client over its limit; cause is a 32-bit tick wraparound in the window check; hidden replays traces around the wrap |
+| `c-hashmap-asan` | word count over a hash map: use-after-free on resize, leaked keys on delete; hidden runs with ASan and leak detection |
+| `py-invoice-trace` | invoicing package of 13 modules; a reconcile traceback in `logs/error.log` is one cent off; the cause is float rounding in a money helper far from the traceback |
+| `py-etl-nightly` | ETL over 7 modules; `logs/nightly.log` fails on `Z` and `+05:30` timestamps, and the repeated autumn hour ignores the `dst` column; hidden runs random data in several formats |
 
 ## Per-task hooks (setup, solution scripts)
 

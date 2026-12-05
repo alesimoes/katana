@@ -1,0 +1,15 @@
+{
+  "customer": {
+    "id": "C-118",
+    "name": "Casa Norte Ltda",
+    "region": "south"
+  },
+  "items": [
+    {
+      "sku": "CFE-500",
+      "qty": 17
+    }
+  ],
+  "coupon": "SPRING12",
+  "date": "2026-11-28"
+}

@@ -1,0 +1,19 @@
+{
+  "customer": {
+    "id": "C-204",
+    "name": "Pedro Alves",
+    "region": "north"
+  },
+  "items": [
+    {
+      "sku": "BLB-E27",
+      "qty": 6
+    },
+    {
+      "sku": "CBL-3M",
+      "qty": 24
+    }
+  ],
+  "coupon": "PARTNER15",
+  "date": "2026-11-28"
+}

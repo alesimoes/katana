@@ -1,0 +1,18 @@
+{
+  "customer": {
+    "id": "C-001",
+    "name": "Ana Lima",
+    "region": "north"
+  },
+  "items": [
+    {
+      "sku": "LMP-100",
+      "qty": 2
+    },
+    {
+      "sku": "CBL-3M",
+      "qty": 1
+    }
+  ],
+  "date": "2026-03-02"
+}
