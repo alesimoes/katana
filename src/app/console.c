@@ -163,7 +163,6 @@ static int console_cmd(const char *line, Buf *tr, char *sys, size_t syscap, int 
 /* gera a resposta em streaming a partir dos logits lg; para no fim de turno (eos, token de controle
  * ou stop2), no limite de tokens, no contexto cheio ou em Ctrl+C. Acumula o texto em cap (se nao NULL) */
 static const char *think_pre(const Config *c);
-static int go_reason(void);
 static int cg_turn_begin(const Config *c, const Tokenizer *tk, int V);         /* src/agent/callgrammar.c */
 static void mcpch_tick(int announce);                                           /* src/agent/mcp_channel.c */
 static int cg_check(const float *lg, int V, float temp, int t0);
@@ -181,8 +180,6 @@ static int gen_console(Model *m, float *lg, int *pos, int max_tokens, float temp
     /* raciocinio (<think> aberto no prompt): aparece apagado e separado da resposta */
     int thinking = c->think && strncmp(think_pre(c), "<think>", 7) == 0 && !strstr(think_pre(c), "</think>"), skipnl = 0, skiplabel = 0;
     if (c->chat_fmt == 8 && g_g4_thought_open) thinking = 1;     /* a restricao de chamada nao liga dentro do pensamento */
-    /* harmony (gpt-oss): canal atual (1 analise, 2 final, 3 comentario), lendo nome do canal, dentro do corpo, cabecalho de analise impresso */
-    int go_ch = go_reason() ? 1 : 2, go_rdch = 0, go_body = c->chat_fmt == 9, go_an = 0;
     if (thinking) { fprintf(stdout, "%s[raciocinio]\n", CE(C_DIM)); fflush(stdout); }
     const double hl_t0 = g_hl ? now_sec() : 0.0; double hl_tl = hl_t0;      /* headless: uma linha de andamento a cada ~15 s de geracao */
     while (gen < max_tokens && *pos < c->ctx - 1 && !g_stop) {
@@ -195,28 +192,12 @@ static int gen_console(Model *m, float *lg, int *pos, int max_tokens, float temp
         const int t0 = sample_c(lg, c->vocab, temp, c->eos);
         if (cg) cg_pseudo_check(tk, c->vocab, cap, t0, thinking);       /* chamada improvisada: liga a gramatica no abridor nativo */
         int t = cg_check(lg, c->vocab, temp, t0);
-        if (g_agent_sys) t = cg_textonly_check(tk, lg, c->vocab, temp, t, cap, thinking, c->chat_fmt == 9);      /* turno so de texto (N11): nao abre chamada */
+        if (g_agent_sys) t = cg_textonly_check(tk, lg, c->vocab, temp, t, cap, thinking, 0);      /* turno so de texto (N11): nao abre chamada */
         if (t != t0) smp_replace(t0, t);          /* a camada de chamadas trocou o token: o historico do sampler segue o definitivo */
         if (t == c->eos || t == stop2) break;
-        if (c->chat_fmt == 9) { if (t == 200012) break; }   /* <|call|>: chamada de ferramenta */
-        else if (tk->toktype && tk->toktype[t] == 3) break;
+        if (tk->toktype && tk->toktype[t] == 3) break;
         const int tl = tok_append(tk, t, tmp, 0, sizeof tmp - 1);
         tmp[tl] = 0;
-        if (c->chat_fmt == 9) {         /* harmony: estrutura em canais (<|channel|>nome<|message|> ... <|end|>) */
-            if (t == 200005) { go_rdch = 1; go_body = 0; }          /* <|channel|> */
-            else if (go_rdch) { if (t == 200008) { go_rdch = 0; go_body = 1; } else go_ch = t == 35644 ? 1 : t == 17196 ? 2 : 3; }  /* nome: analysis/final/outro */
-            else if (t == 200008) go_body = 1;                      /* <|message|> */
-            else if (t == 200007 || t == 200006) go_body = 0;       /* <|end|> / <|start|> */
-            else if (go_body) {
-                if (go_ch == 2) { if (go_an) { fprintf(stdout, "%s\n", CE(C_RESET)); go_an = 0; } con_token(tk, t); if (cap && !g_agent_sys) buf_add(cap, tmp, tl); }
-                else if (go_ch == 1 && go_reason()) { if (!go_an) { fprintf(stdout, "%s[raciocinio]\n", CE(C_DIM)); go_an = 1; } con_token(tk, t); }
-            }
-            if (cap && g_agent_sys) buf_add(cap, tmp, tl);    /* agente: texto cru para achar a chamada de ferramenta */
-            fflush(stdout);
-            gen++;
-            lg = lk_forward(m, t, (*pos)++);
-            continue;
-        }
         if (c->chat_fmt == 8 && !thinking && strcmp(tmp, "<|channel>") == 0) {   /* gemma4: canal de raciocinio */
             thinking = 1; skiplabel = 1;
             fprintf(stdout, "%s[raciocinio]\n", CE(C_DIM));
@@ -401,7 +382,6 @@ static const char *tf_end(void)  { return dl_or0(g_dlf.tf_end); }
 
 static int g4_think(void) { const char *e = getenv("KATANA_THINK"); return e && atoi(e) != 0; }
 static const char *g4_answer_pre(void) { return think_pre(NULL); }
-static int go_reason(void) { const char *e = getenv("KATANA_THINK"); return e && atoi(e) != 0; }
 /* texto de um turno do usuario no formato do modelo, terminando no inicio da resposta (src/engine/dialect_parts.c) */
 static void turn_text(const Config *c, char *out, size_t n, const char *sys, const char *user, int first) { (void)c; dl_turn(out, n, sys, user, first); }
 
