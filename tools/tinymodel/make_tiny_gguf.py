@@ -140,6 +140,8 @@ def build(a):
     inner, CH = nv * dv, 2 * ng * dk + nv * dv
     E, He, Hs = a.experts, 64 if a.gpu else 32, 64
     tmpl = TEMPLATES[a.template]
+    if a.template == "chatml-xml" and A not in ("qwen35moe", "qwen35"):     # raciocinio <think> so nas arquiteturas do Qwen3.6/3.8
+        tmpl = tmpl.replace(_THINK_GEN, "")
     kvs = [
         kv_str("general.architecture", A),
         kv_str("general.name", "katana-tiny-test"),
@@ -286,6 +288,7 @@ _CHATML_TOOL = (
     "{% elif m.role == 'tool' %}{% if loop.first or messages[loop.index0 - 1].role != 'tool' %}<|im_start|>user{% endif %}{{ '\\n' }}"
     "<tool_response>\n{{ m.content }}\n</tool_response>"
     "{% if loop.last or messages[loop.index0 + 1].role != 'tool' %}<|im_end|>\n{% endif %}")
+_THINK_GEN = "{% if enable_thinking is defined and not enable_thinking %}<think>\n\n</think>\n\n{% else %}<think>\n{% endif %}"
 TEMPLATES = {
     # chamadas em JSON
     "chatml": _CHATML_HEAD + (
@@ -304,7 +307,7 @@ TEMPLATES = {
         "{% for k, v in tc.function.arguments | items %}<parameter={{ k }}>\n{{ v }}\n</parameter>\n{% endfor %}</function>\n</tool_call>{% endfor %}{% endif %}<|im_end|>\n"
         + _CHATML_TOOL + "{% endif %}{% endfor %}"
         "{% if add_generation_prompt %}<|im_start|>assistant\n"
-        "{% if enable_thinking is defined and not enable_thinking %}<think>\n\n</think>\n\n{% else %}<think>\n{% endif %}{% endif %}"),
+        + _THINK_GEN + "{% endif %}"),
     # Gemma 4: chamadas <|tool_call>call:nome{..}<tool_call|>, resultados dentro do turno do modelo, canal de raciocinio
     "gemma4": (
         "{% if messages[0].role == 'system' or tools or enable_thinking %}<|turn>system\n"
