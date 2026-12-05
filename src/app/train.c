@@ -13,6 +13,10 @@
  * tensores treinados, que o motor aplica por cima do GGUF na carga (KATANA_SPEC=arquivo), sem fundir nem
  * reescrever o modelo base. */
 
+#ifdef __GLIBC__
+#include <malloc.h>
+#endif
+
 typedef struct {
     char name[96];
     const Mat *mat;             /* peso do modelo (matriz) ou NULL */
@@ -28,6 +32,7 @@ typedef struct {
        versao do mestre em float e de onde veio */
     int gstat, gar; size_t goff; uint64_t gver; const void *gsrc;
     struct TmPar *tm;           /* estado dos metodos de ajuste fino (train_methods.c): DoRA, media movel, PiSSA */
+    int pcls;                   /* classe do tensor na medida dos produtos (1 + indice; 0 = ainda nao vista) */
     int tmid;                   /* indice na tabela (semente das mascaras do dropout) */
 } TPar;
 
@@ -532,15 +537,65 @@ static double tg_end(void) {
 }
 
 /* medida das partes do passo (KATANA_TRAIN_PROF=1 imprime no fim): segundos somados por parte */
-enum { TP_MV, TP_MVT, TP_GRAD, TP_ATT_F, TP_ATT_B, TP_HEAD, TP_FWD, TP_BACK, TP_OPT, TP_DN_F, TP_DN_B, TP_MOE_F, TP_MOE_B, TP_NPROF };
+enum { TP_MV, TP_MVT, TP_GRAD, TP_ATT_F, TP_ATT_B, TP_HEAD, TP_FWD, TP_BACK, TP_OPT, TP_DN_F, TP_DN_B, TP_MOE_F, TP_MOE_B, TP_ANCHOR, TP_DN_RF, TP_DN_RB, TP_NPROF };
 static double tprof[TP_NPROF];
 static const char *tprof_name[TP_NPROF] = { "produto W x (ida)", "produto W^T dy (volta)", "gradiente dos pesos", "atencao (ida)", "atencao (volta)",
                                             "saida: logits e perda", "ida inteira", "volta inteira", "otimizador",
-                                            "deltanet sem produtos (ida)", "deltanet sem produtos (volta)", "moe sem produtos (ida)", "moe sem produtos (volta)" };
+                                            "deltanet sem produtos (ida)", "deltanet sem produtos (volta)", "moe sem produtos (ida)", "moe sem produtos (volta)",
+                                            "ancora: ida do modelo base", "deltanet: so a recorrencia (ida)", "deltanet: so a recorrencia (volta)" };
+
+/* medida dos produtos por classe de tensor (nome sem a camada e sem o especialista), por modo (0 W x, 1 W^T dy, 2 gradiente)
+   e por lado (0 GPU, 1 CPU): segundos, produtos e multiplicacoes. Inclui a parte de posto baixo dos adaptadores. */
+static struct { char nm[40]; double t[3][2], macs[3][2]; long n[3][2]; } tpc[64];
+static int ntpc;
+static void tpc_add(const TPar *cp, int mode, int cpu, int B, double sec) {
+    TPar *p = (TPar *)cp;
+    if (!p->pcls) {
+        const char *s = p->name;
+        if (!strncmp(s, "blk.", 4)) { s += 4; while (*s && *s != '.') s++; if (*s) s++; }
+        char nm[sizeof p->name]; snprintf(nm, sizeof nm, "%s", s);
+        char *w = strstr(nm, ".weight"); if (w) *w = 0;
+        nm[sizeof tpc[0].nm - 1] = 0;
+        int i = 0;
+        while (i < ntpc && strcmp(tpc[i].nm, nm)) i++;
+        if (i == ntpc) { if (ntpc == 64) i = 63; else { memcpy(tpc[i].nm, nm, sizeof tpc[i].nm); ntpc++; } }
+        p->pcls = i + 1;
+    }
+    typeof(tpc[0]) *c = &tpc[p->pcls - 1];
+    c->t[mode][cpu] += sec; c->n[mode][cpu]++; c->macs[mode][cpu] += (double)p->rows * p->cols * B;
+}
+static void tpc_print(void) {
+    printf("produtos por classe de tensor (s = segundos, G = bilhoes de multiplicacoes):\n");
+    static const char *mn[3] = { "W x", "W^T dy", "grad" };
+    for (;;) {                                           /* da classe mais cara para a mais barata */
+        int b = -1; double bt = 0;
+        for (int i = 0; i < ntpc; i++) { double t = 0; for (int m = 0; m < 3; m++) t += tpc[i].t[m][0] + tpc[i].t[m][1]; if (t > bt) { bt = t; b = i; } }
+        if (b < 0) break;
+        printf("  %-22s %7.2f s:", tpc[b].nm, bt);
+        for (int m = 0; m < 3; m++) for (int s = 0; s < 2; s++) if (tpc[b].n[m][s])
+            printf("  %s %s %ld em %.2f s (%.0f G)", mn[m], s ? "CPU" : "GPU", tpc[b].n[m][s], tpc[b].t[m][s], tpc[b].macs[m][s] / 1e9);
+        printf("\n");
+        memset(tpc[b].t, 0, sizeof tpc[b].t);
+    }
+}
 
 /* tempo de uma parte sem os produtos que ela chama (os produtos tem os seus proprios contadores) */
 #define TPX_BEGIN double tpx_t = now_sec(), tpx_p = tprof[TP_MV] + tprof[TP_MVT] + tprof[TP_GRAD]
 #define TPX_END(i) (tprof[i] += now_sec() - tpx_t - (tprof[TP_MV] + tprof[TP_MVT] + tprof[TP_GRAD] - tpx_p))
+
+/* rascunho grande que quem pede escreve inteiro antes de ler: nao e zerado (zerar centenas de MB por camada custa segundos por janela) */
+static void *t_tmp(size_t n, size_t sz) {
+    const size_t bytes = n * sz;
+    void *p = malloc(bytes > 0 ? bytes : 1);
+    if (!p) die("sem memoria");
+    return p;
+}
+
+/* trabalho pequeno roda na thread principal; pool_for so compensa com trabalho suficiente */
+static void t_pfor(PoolFn fn, void *ctx, int total, size_t work) {
+    if (work < 40000 || pool.n <= 1) fn(ctx, 0, total);
+    else pool_for(fn, ctx, total, total / (pool.n * 4) + 1);
+}
 
 /* ---- produtos com um parametro (treinavel em float, ou congelado direto do formato do GGUF) ---- */
 typedef struct { const TPar *p; float *out; const float *x; float *tmp; int B; } TMvJob;
@@ -618,36 +673,92 @@ static void tmv_job(void *ctx, int r0, int r1) {
     free(tmp);
 }
 /* z[b][k] = A[k] . x[b] */
+/* partes de posto baixo dos produtos, em threads por token (ou por linha do gradiente); cada tarefa usa os campos de que precisa */
+typedef struct { const TPar *p; const float *x, *dy, *z; float *o, *t; int B; } TLrJob;
+static void tlr_az_job(void *ctx, int b0, int b1) {                 /* o[b][k] = A[k] . x[b] */
+    const TLrJob *j = (const TLrJob *)ctx; const TPar *p = j->p; const size_t C = p->cols;
+    for (int b = b0; b < b1; b++) for (int k = 0; k < p->r; k++) j->o[(size_t)b * p->r + k] = dot(p->a + (size_t)k * C, j->x + (size_t)b * C, (int)C);
+}
+static void tlr_bz_job(void *ctx, int b0, int b1) {                 /* o[b][i] += s B[i] . z[b] */
+    const TLrJob *j = (const TLrJob *)ctx; const TPar *p = j->p; const size_t R = p->rows;
+    for (int b = b0; b < b1; b++) {
+        const float *zb = j->z + (size_t)b * p->r;
+        float *o = j->o + (size_t)b * R;
+        for (size_t i = 0; i < R; i++) o[i] += p->s * dot(p->b + i * p->r, zb, p->r);
+    }
+}
+static void tlr_bt_job(void *ctx, int b0, int b1) {                 /* t[b][k] = sum_i dy[b][i] B[i][k] */
+    const TLrJob *j = (const TLrJob *)ctx; const TPar *p = j->p; const size_t R = p->rows;
+    for (int b = b0; b < b1; b++) {
+        float *t = j->t + (size_t)b * p->r;
+        const float *d = j->dy + (size_t)b * R;
+        memset(t, 0, sizeof(float) * p->r);
+        for (size_t i = 0; i < R; i++) { const float a = d[i]; if (a == 0.0f) continue; const float *bi = p->b + i * p->r; for (int k = 0; k < p->r; k++) t[k] += a * bi[k]; }
+    }
+}
+static void tlr_at_job(void *ctx, int b0, int b1) {                 /* o[b] += s A^T t[b], com a mascara do dropout */
+    const TLrJob *j = (const TLrJob *)ctx; const TPar *p = j->p; const int C = (int)p->cols;
+    float *u = tm_drop_on(p) ? xalloc(C, 4) : NULL;
+    for (int b = b0; b < b1; b++) {
+        const float *t = j->t + (size_t)b * p->r;
+        float *o = j->o + (size_t)b * C;
+        if (u) memset(u, 0, (size_t)C * 4);
+        float *oo = u ? u : o;
+        for (int k = 0; k < p->r; k++) { const float tk = p->s * t[k]; const float *ak = p->a + (size_t)k * C; for (int c = 0; c < C; c++) oo[c] += tk * ak[c]; }
+        if (u) { tm_drop_row(p, b, u, C); for (int c = 0; c < C; c++) o[c] += u[c]; }     /* a mascara do dropout vale tambem na volta */
+    }
+    free(u);
+}
+static void tlr_gb_job(void *ctx, int i0, int i1) {                 /* gB[i] += s sum_b dy[b][i] z[b] (tokens em ordem) */
+    const TLrJob *j = (const TLrJob *)ctx; TPar *p = (TPar *)j->p; const size_t R = p->rows;
+    for (int b = 0; b < j->B; b++) {
+        const float *d = j->dy + (size_t)b * R, *zb = j->z + (size_t)b * p->r;
+        for (int i = i0; i < i1; i++) {
+            const float a = d[i]; if (a == 0.0f) continue;
+            float *gb = p->gb + (size_t)i * p->r;
+            for (int k = 0; k < p->r; k++) gb[k] += p->s * a * zb[k];
+        }
+    }
+}
+static void tlr_ga_job(void *ctx, int k0, int k1) {                 /* gA[k] += s sum_b t[b][k] x[b] (tokens em ordem) */
+    const TLrJob *j = (const TLrJob *)ctx; TPar *p = (TPar *)j->p; const size_t C = p->cols;
+    for (int k = k0; k < k1; k++) {
+        float *ga = p->ga + (size_t)k * C;
+        for (int b = 0; b < j->B; b++) {
+            const float tk = p->s * j->t[(size_t)b * p->r + k]; if (tk == 0.0f) continue;
+            const float *xb = j->x + (size_t)b * C;
+            for (size_t c = 0; c < C; c++) ga[c] += tk * xb[c];
+        }
+    }
+}
 static float *tp_az(const TPar *p, const float *x, int B) {
     const size_t C = p->cols;
     float *z = xalloc((size_t)B * p->r, 4);
     float *xd = tm_drop_x(p, x, B);                      /* dropout do adaptador (so no treino): mascara sobre a entrada */
-    const float *xs = xd ? xd : x;
-    for (int b = 0; b < B; b++) for (int k = 0; k < p->r; k++) z[(size_t)b * p->r + k] = dot(p->a + (size_t)k * C, xs + (size_t)b * C, (int)C);
+    TLrJob j = { .p = p, .x = xd ? xd : x, .o = z, .B = B };
+    t_pfor(tlr_az_job, &j, B, (size_t)B * p->r * C);
     free(xd);
     return z;
 }
 static void tp_mv(const TPar *p, float *out, const float *x, int B) {
     TMvJob j = { p, out, x, NULL, B };
     const double p0 = now_sec();
+    int cpu = 0;
     if (!(tm_off && p->w) && tp_split(0, p, x, out, B)) {}
     else if (tg_prod(0, (TPar *)p, x, NULL, out, B)) { tg_ts[0][0] += now_sec() - p0; tg_ns[0][0]++; }
     else {
         const double c0 = now_sec();
         if (tk_on()) tk_mv(p, out, x, B); else pool_for(tmv_job, &j, (int)p->rows, 16);
         tg_note_cpu(0, (double)p->rows * p->cols * B, now_sec() - c0);
+        cpu = 1;
     }
-    if (!p->r || tm_off) { tprof[TP_MV] += now_sec() - p0; return; }
+    if (!p->r || tm_off) { tprof[TP_MV] += now_sec() - p0; tpc_add(p, 0, cpu, B, now_sec() - p0); return; }
     float *z = tp_az(p, x, B);
-    const size_t R = p->rows;
-    for (int b = 0; b < B; b++) {
-        const float *zb = z + (size_t)b * p->r;
-        float *o = out + (size_t)b * R;
-        for (size_t i = 0; i < R; i++) o[i] += p->s * dot(p->b + i * p->r, zb, p->r);
-    }
+    TLrJob lj = { .p = p, .z = z, .o = out, .B = B };
+    t_pfor(tlr_bz_job, &lj, B, (size_t)B * p->rows * p->r);
     free(z);
     if (!tm_nodora && tm_has_dora(p)) { tm_dora_prep(p); tm_dora_scale(p, out, B); }
-    tprof[TP_MV] += now_sec() - p0;
+    tprof[TP_MV] += now_sec() - p0; tpc_add(p, 0, cpu, B, now_sec() - p0);
 }
 
 /* dx[b][c] += sum_r dy[b][r] W[r][c] (transposto): cada thread soma num pedaco das colunas */
@@ -677,28 +788,22 @@ static void tp_mvT_(const TPar *p, float *dx, const float *dy, int B) {
     TMtJob j = { p, dx, dy, B };
     const int C = (int)p->cols;
     const double p0 = now_sec();
+    int cpu = 0;
     if (!(tm_off && p->w) && tp_split(1, p, dy, dx, B)) {}
     else if (tg_prod(1, (TPar *)p, dy, NULL, dx, B)) { tg_ts[1][0] += now_sec() - p0; tg_ns[1][0]++; }
     else {
         const double c0 = now_sec();
         if (tk_on()) tk_mvT(p, dx, dy, B); else pool_for(tmt_job, &j, C, C / (pool.n > 1 ? pool.n : 1) + 1);
         tg_note_cpu(1, (double)p->rows * p->cols * B, now_sec() - c0);
+        cpu = 1;
     }
-    if (!p->r || tm_off) { tprof[TP_MVT] += now_sec() - p0; return; }
-    const size_t R = p->rows;
-    float *t = xalloc(p->r, 4), *u = tm_drop_on(p) ? xalloc(C, 4) : NULL;
-    for (int b = 0; b < B; b++) {                      /* dx += s * A^T (B^T dy) */
-        memset(t, 0, sizeof(float) * p->r);
-        const float *d = dy + (size_t)b * R;
-        for (size_t i = 0; i < R; i++) { const float a = d[i]; if (a == 0.0f) continue; const float *bi = p->b + i * p->r; for (int k = 0; k < p->r; k++) t[k] += a * bi[k]; }
-        float *o = dx + (size_t)b * C;
-        if (u) memset(u, 0, (size_t)C * 4);
-        float *oo = u ? u : o;
-        for (int k = 0; k < p->r; k++) { const float tk = p->s * t[k]; const float *ak = p->a + (size_t)k * C; for (int c = 0; c < C; c++) oo[c] += tk * ak[c]; }
-        if (u) { tm_drop_row(p, b, u, C); for (int c = 0; c < C; c++) o[c] += u[c]; }     /* a mascara do dropout vale tambem na volta */
-    }
-    free(t); free(u);
-    tprof[TP_MVT] += now_sec() - p0;
+    if (!p->r || tm_off) { tprof[TP_MVT] += now_sec() - p0; tpc_add(p, 1, cpu, B, now_sec() - p0); return; }
+    float *t = xalloc((size_t)B * p->r, 4);               /* dx += s * A^T (B^T dy) */
+    TLrJob lj = { .p = p, .dy = dy, .t = t, .o = dx, .B = B };
+    t_pfor(tlr_bt_job, &lj, B, (size_t)B * p->rows * p->r);
+    t_pfor(tlr_at_job, &lj, B, (size_t)B * p->r * C);
+    free(t);
+    tprof[TP_MVT] += now_sec() - p0; tpc_add(p, 1, cpu, B, now_sec() - p0);
 }
 
 /* gradiente de W: g[r][c] += sum_b dy[b][r] x[b][c] (so se treinavel) */
@@ -723,23 +828,18 @@ static void tp_grad(TPar *p, const float *dy, const float *x, int B) {
     tp_grad_(p, dys ? dys : dy, x, B);
     free(dys);
     tprof[TP_GRAD] += now_sec() - p0;
+    if (p->r || p->g) tpc_add(p, 2, 1, B, now_sec() - p0);
 }
 static void tp_grad_(TPar *p, const float *dy, const float *x, int B) {
     if (p->r) {                                        /* gB += s dy (A x)^T ; gA += s (B^T dy) x^T */
         const size_t R = p->rows, C = p->cols;
-        float *z = tp_az(p, x, B), *t = xalloc(p->r, 4);
+        float *z = tp_az(p, x, B), *t = xalloc((size_t)B * p->r, 4);
         float *xd = tm_drop_x(p, x, B);
-        const float *xs = xd ? xd : x;
-        for (int b = 0; b < B; b++) {
-            const float *d = dy + (size_t)b * R, *zb = z + (size_t)b * p->r, *xb = xs + (size_t)b * C;
-            memset(t, 0, sizeof(float) * p->r);
-            for (size_t i = 0; i < R; i++) {
-                const float a = d[i]; if (a == 0.0f) continue;
-                float *gb = p->gb + i * p->r; const float *bi = p->b + i * p->r;
-                for (int k = 0; k < p->r; k++) { gb[k] += p->s * a * zb[k]; t[k] += a * bi[k]; }
-            }
-            for (int k = 0; k < p->r; k++) { const float tk = p->s * t[k]; if (tk == 0.0f) continue; float *ga = p->ga + (size_t)k * C; for (size_t c = 0; c < C; c++) ga[c] += tk * xb[c]; }
-        }
+        TLrJob lj = { .p = p, .x = xd ? xd : x, .dy = dy, .z = z, .t = t, .B = B };
+        t_pfor(tlr_bt_job, &lj, B, (size_t)B * R * p->r);
+        const size_t wb = (size_t)B * R * p->r, wa = (size_t)B * p->r * C;
+        if (wb < 40000 || pool.n <= 1) tlr_gb_job(&lj, 0, (int)R); else pool_for(tlr_gb_job, &lj, (int)R, (int)R / (pool.n * 2) + 1);
+        if (wa < 40000 || pool.n <= 1) tlr_ga_job(&lj, 0, p->r); else pool_for(tlr_ga_job, &lj, p->r, 1);
         free(z); free(t); free(xd);
         return;
     }
@@ -753,12 +853,6 @@ static void tp_grad_(TPar *p, const float *dy, const float *x, int B) {
 #include "train_kernels_test.c"   /* katana kerneltest: kernels em blocos x lacos simples */
 
 static const float *tp_vec(const TPar *p) { return p->w && !tm_off ? p->w : p->vec; }
-
-/* trabalho pequeno roda na thread principal; pool_for so compensa com trabalho suficiente */
-static void t_pfor(PoolFn fn, void *ctx, int total, size_t work) {
-    if (work < 40000 || pool.n <= 1) fn(ctx, 0, total);
-    else pool_for(fn, ctx, total, total / (pool.n * 4) + 1);
-}
 
 /* RMSNorm de B vetores: y = g * x * inv, inv guardado para o passo para tras */
 typedef struct { const float *g, *x; float *y, *inv; int d; float eps; } TRmsJob;
@@ -980,11 +1074,12 @@ static void t_moe_fwd(Model *m, TTab *tt, TAct *A, int l, const float *xr, const
     free(ch);
     memset(out, 0, (size_t)T * d * 4);
     const int tvd = tv_moe_fwd(m, tt, l, T, E, K, sel, ew, x, ea, eu, eh, eo, out);
-    /* agrupa os pares (token, k) por especialista: um lote por especialista */
+    /* agrupa os pares (token, k) por especialista: um lote por especialista (so se o lote da placa nao fez) */
     int *ix = xalloc((size_t)T * K, sizeof(int)), *off = xalloc((size_t)E + 1, sizeof(int));
     t_moe_bucket(sel, T * K, E, ix, off);
-    float *xb = xalloc((size_t)T * K * d, 4), *ab = xalloc((size_t)T * K * He, 4), *ub = xalloc((size_t)T * K * He, 4);
-    float *hb = xalloc((size_t)T * K * He, 4), *ob = xalloc((size_t)T * K * d, 4);
+    const size_t nb = tvd ? 1 : (size_t)T * K;
+    float *xb = t_tmp(nb * d, 4), *ab = t_tmp(nb * He, 4), *ub = t_tmp(nb * He, 4);
+    float *hb = t_tmp(nb * He, 4), *ob = t_tmp(nb * d, 4);
     for (int e = 0; e < E && !tvd; e++) {
         const int n = off[e + 1] - off[e];
         if (!n) continue;
@@ -1015,6 +1110,11 @@ static void t_moe_fwd(Model *m, TTab *tt, TAct *A, int l, const float *xr, const
     TPX_END(TP_MOE_F);
 }
 
+typedef struct { const float *eo, *dy; float *dwa; int d, K; } TMoeDw;
+static void t_moe_dw_job(void *ctx, int j0, int j1) {
+    const TMoeDw *t = (const TMoeDw *)ctx;
+    for (int j = j0; j < j1; j++) t->dwa[j] = dot(t->eo + (size_t)j * t->d, t->dy + (size_t)(j / t->K) * t->d, t->d);
+}
 static void t_moe_back(Model *m, TTab *tt, TAct *A, int l, const float *xr, const float *x, const float *dy, float *dxr, float *dx) {
     const Config *c = &m->cfg;
     TPX_BEGIN;
@@ -1027,9 +1127,8 @@ static void t_moe_back(Model *m, TTab *tt, TAct *A, int l, const float *xr, cons
     /* especialistas, agrupados como no forward */
     int *ix = xalloc((size_t)T * K, sizeof(int)), *off = xalloc((size_t)E + 1, sizeof(int));
     t_moe_bucket(sel, T * K, E, ix, off);
-    float *xb = xalloc((size_t)T * K * d, 4), *ab = xalloc((size_t)T * K * He, 4), *ub = xalloc((size_t)T * K * He, 4);
-    float *hb = xalloc((size_t)T * K * He, 4), *db = xalloc((size_t)T * K * d, 4), *dxb = xalloc((size_t)T * K * d, 4);
-    for (int j = 0; j < T * K; j++) dwa[j] = dot(eo + (size_t)j * d, dy + (size_t)(j / K) * d, d);     /* d peso do escolhido */
+    float *xb = NULL, *ab = NULL, *ub = NULL, *hb = NULL, *db = NULL, *dxb = NULL;      /* alocados so se o lote da placa nao fizer */
+    { TMoeDw dj = { eo, dy, dwa, d, K }; t_pfor(t_moe_dw_job, &dj, T * K, (size_t)T * K * d); }      /* d peso do escolhido */
     if (tt->ews[l] >= 0) {                             /* escala por especialista: w = w0 * s[e] */
         TPar *pe = &tt->p[tt->ews[l]];
         const float *sv = tp_vec(pe);
@@ -1040,6 +1139,10 @@ static void t_moe_back(Model *m, TTab *tt, TAct *A, int l, const float *xr, cons
         }
     }
     const int tvd = tv_moe_back(m, tt, l, T, E, K, sel, ew, ea, eu, dy, dx);
+    if (!tvd) {
+        const size_t nb = (size_t)T * K;
+        xb = t_tmp(nb * d, 4); ab = t_tmp(nb * He, 4); ub = t_tmp(nb * He, 4); hb = t_tmp(nb * He, 4); db = t_tmp(nb * d, 4); dxb = t_tmp(nb * d, 4);
+    }
     for (int e = 0; e < E && !tvd; e++) {
         const int n = off[e + 1] - off[e];
         if (!n) continue;
@@ -1129,20 +1232,17 @@ typedef struct {
     TPar *pcv;
 } TDn;
 
-/* um passo da recorrencia de uma cabeca h: S0 -> S1 (buffers diferentes), saida ot (dv valores) opcional */
-static void t_dn_hstep(const Config *c, int h, const float *qkt, const float *cst, float dd, float bb, const float *S0, float *S1, float *ot) {
+/* um passo da recorrencia de uma cabeca h: S0 -> S1 (podem ser o mesmo buffer: o estado anda no lugar), saida ot (dv valores) opcional */
+static void t_dn_hstep(const Config *c, int h, const float *qkt, const float *cst, float dd, float bb, const float *S0, float *S1, float *ot, float *vk) {
     const int dk = c->ssm_state, ng = c->ssm_groups, nv = c->ssm_rank, dv = c->ssm_inner / nv, kd = ng * dk;
     float kvv[512];
     const int kg = t_dn_group(c, h);
     const float *q = qkt + (size_t)kg * dk, *k = qkt + kd + (size_t)kg * dk, *v = cst + 2 * kd + (size_t)h * dv;
     for (int j = 0; j < dv; j++) kvv[j] = 0;
-    for (int i = 0; i < dk; i++) for (int j = 0; j < dv; j++) { S1[(size_t)i * dv + j] = dd * S0[(size_t)i * dv + j]; kvv[j] += S1[(size_t)i * dv + j] * k[i]; }
-    for (int j = 0; j < dv; j++) kvv[j] = (v[j] - kvv[j]) * bb;
+    for (int i = 0; i < dk; i++) tk_dn_decay(S1 + (size_t)i * dv, S0 + (size_t)i * dv, dd, k[i], kvv, dv);
+    for (int j = 0; j < dv; j++) { const float e = v[j] - kvv[j]; if (vk) vk[j] = e; kvv[j] = e * bb; }      /* vk: v - S^T k, antes do beta */
     if (ot) for (int j = 0; j < dv; j++) ot[j] = 0;
-    for (int i = 0; i < dk; i++) for (int j = 0; j < dv; j++) {
-        S1[(size_t)i * dv + j] += k[i] * kvv[j];
-        if (ot) ot[j] += S1[(size_t)i * dv + j] * q[i];
-    }
+    for (int i = 0; i < dk; i++) tk_dn_update(S1 + (size_t)i * dv, k[i], kvv, q[i], ot, dv);
 }
 
 static void t_dn_conv_job(void *ctx, int c0, int c1) {              /* convolucao causal por canal e SiLU */
@@ -1175,17 +1275,16 @@ static void t_dn_decbet_job(void *ctx, int t0, int t1) {
 static void t_dn_rec_job(void *ctx, int h0, int h1) {               /* recorrencia: uma cabeca por vez, todos os tokens */
     const TDn *J = (const TDn *)ctx;
     const size_t dkdv = (size_t)J->dk * J->dv;
-    float *cur = xalloc(dkdv, 4), *nxt = xalloc(dkdv, 4);
+    float *cur = xalloc(dkdv, 4);                                    /* o estado anda no lugar: metade da memoria tocada por passo */
     for (int h = h0; h < h1; h++) {
         memset(cur, 0, dkdv * 4);                                    /* estado zero no inicio da sequencia */
         for (int t = 0; t < J->T; t++) {
             if (t % J->CK == 0) memcpy(J->S + (size_t)(t / J->CK) * J->NS + (size_t)h * dkdv, cur, dkdv * 4);   /* ponto de controle */
             t_dn_hstep(J->c, h, J->qk + (size_t)t * 2 * J->kd, J->cs + (size_t)t * J->C, J->dec[(size_t)t * J->nv + h], J->bet[(size_t)t * J->nv + h],
-                       cur, nxt, J->o + (size_t)t * J->in + (size_t)h * J->dv);
-            float *sw = cur; cur = nxt; nxt = sw;
+                       cur, cur, J->o + (size_t)t * J->in + (size_t)h * J->dv, NULL);
         }
     }
-    free(cur); free(nxt);
+    free(cur);
 }
 static void t_dn_gate_job(void *ctx, int i0, int i1) {
     const TDn *J = (const TDn *)ctx;
@@ -1215,7 +1314,9 @@ static void t_dn_fwd(Model *m, TTab *tt, TAct *A, int l, const float *x, float *
     t_pfor(t_dn_conv_job, &J, C, (size_t)T * C * (K + 8));
     t_pfor(t_dn_l2_job, &J, T, (size_t)T * 2 * ng * dk * 4);
     t_pfor(t_dn_decbet_job, &J, T, (size_t)T * nv * 40);
+    const double pr0 = now_sec();
     t_pfor(t_dn_rec_job, &J, nv, (size_t)T * nv * dk * dv * 4);
+    tprof[TP_DN_RF] += now_sec() - pr0;
     t_rms(&tt->p[tt->dsn[l]], o, on, io, T * nv, dv, c->eps);
     t_pfor(t_dn_gate_job, &J, T * in, (size_t)T * in * 20);
     tp_mv(&tt->p[tt->dout[l]], out, og, T);
@@ -1230,84 +1331,75 @@ static void t_dn_dg_job(void *ctx, int i0, int i1) {                /* gradiente
         J->dz[i] = J->dog[i] * J->on[i] * sg * (1.0f + g * (1.0f - sg));
     }
 }
-/* recorrencia de tras para frente, um grupo q/k por tarefa (as cabecas de um grupo dividem dq e dk, e entram em ordem
-   como no laco sequencial); dS e o gradiente do estado depois do passo; os estados vem dos pontos de controle,
-   refeitos um bloco por vez para cada cabeca do grupo */
+/* recorrencia de tras para frente, um grupo q/k por tarefa (as cabecas de um grupo dividem dq e dk; em cada posicao a soma
+   entra na ordem das cabecas); dS e o gradiente do estado depois do passo. Os estados vem dos pontos de controle em dois
+   niveis, para a memoria tocada caber no cache da thread: de cada ponto de controle guardado (um a cada CK tokens) o bloco e
+   refeito no lugar, guardando um estado a cada SB tokens; depois cada pedaco de SB tokens e refeito com todos os estados e
+   volta. Uma cabeca inteira do bloco por vez. */
 static void t_dn_rb_job(void *ctx, int g0, int g1) {
     const TDn *J = (const TDn *)ctx;
     const Config *c = J->c;
     const int T = J->T, dk = J->dk, dv = J->dv, nv = J->nv, in = J->in, kd = J->kd, C = J->C, CK = J->CK;
+    const int SB = CK < 8 ? CK : 8, nsub = (CK + SB - 1) / SB;
     const size_t dkdv = (size_t)dk * dv;
     int *hs = xalloc((size_t)nv, sizeof(int));
-    float *Sp = xalloc(dkdv, 4);
-    float kvv[512], dlt[512], ddl[512], dkv[512];
+    float *cur = xalloc(dkdv, 4), *sub = xalloc((size_t)nsub * dkdv, 4), *Sl = xalloc((size_t)(SB + 1) * dkdv, 4), *vkb = xalloc((size_t)SB * dv, 4);
+    float dlt[512], ddl[512], dkv[512];
     for (int kg = g0; kg < g1; kg++) {
         int nh = 0;
         for (int h = 0; h < nv; h++) if (t_dn_group(c, h) == kg) hs[nh++] = h;
-        if (!nh) continue;
-        float *Sl = xalloc((size_t)nh * (CK + 1) * dkdv, 4);       /* estados do bloco, por cabeca */
-        int blk = -1;
-        for (int t = T - 1; t >= 0; t--) {
-            const int t0 = t / CK * CK;
-            if (blk != t0) {
-                blk = t0;
-                const int t1 = t0 + CK < T ? t0 + CK : T;
-                for (int hi = 0; hi < nh; hi++) {
-                    const int h = hs[hi];
-                    float *Slh = Sl + (size_t)hi * (CK + 1) * dkdv;
-                    memcpy(Slh, J->Sck + (size_t)(t0 / CK) * J->NS + (size_t)h * dkdv, dkdv * 4);
-                    for (int u = t0; u < t1; u++)
-                        t_dn_hstep(c, h, J->qk + (size_t)u * 2 * kd, J->cs + (size_t)u * C, J->dec[(size_t)u * nv + h], J->bet[(size_t)u * nv + h],
-                                   Slh + (size_t)(u - t0) * dkdv, Slh + (size_t)(u - t0 + 1) * dkdv, NULL);
-                }
-            }
+        for (int t0 = (T - 1) / CK * CK; t0 >= 0 && nh; t0 -= CK) {
+            const int t1 = t0 + CK < T ? t0 + CK : T, ns = (t1 - t0 + SB - 1) / SB;
             for (int hi = 0; hi < nh; hi++) {
                 const int h = hs[hi];
-                const float *Slh = Sl + (size_t)hi * (CK + 1) * dkdv;
-                const float *q = J->qk + (size_t)t * 2 * kd + (size_t)kg * dk, *k = J->qk + (size_t)t * 2 * kd + kd + (size_t)kg * dk;
-                const float *v = J->cs + (size_t)t * C + 2 * kd + (size_t)h * dv;
-                const float *S0 = Slh + (size_t)(t - t0) * dkdv, *Sn = Slh + (size_t)(t - t0 + 1) * dkdv;
-                const float *doh = J->dor + (size_t)t * in + (size_t)h * dv;
                 float *dSh = J->dS + (size_t)h * dkdv;
-                float *dq = J->dqk + (size_t)t * 2 * kd + (size_t)kg * dk, *dk_ = J->dqk + (size_t)t * 2 * kd + kd + (size_t)kg * dk;
-                float *dvv = J->dcs + (size_t)t * C + 2 * kd + (size_t)h * dv;
-                const float dd = J->dec[(size_t)t * nv + h], bb = J->bet[(size_t)t * nv + h];
-                /* refaz o passo: Sp = dd S0, kvv = Sp^T k, delta = bb (v - kvv) */
-                for (int j = 0; j < dv; j++) kvv[j] = 0;
-                for (int i = 0; i < dk; i++) for (int j = 0; j < dv; j++) { Sp[(size_t)i * dv + j] = dd * S0[(size_t)i * dv + j]; kvv[j] += Sp[(size_t)i * dv + j] * k[i]; }
-                for (int j = 0; j < dv; j++) dlt[j] = bb * (v[j] - kvv[j]);
-                /* o = Sn^T q */
-                for (int i = 0; i < dk; i++) {
-                    float s = 0;
-                    for (int j = 0; j < dv; j++) { dSh[(size_t)i * dv + j] += q[i] * doh[j]; s += Sn[(size_t)i * dv + j] * doh[j]; }
-                    dq[i] += s;
+                /* nivel 1: um estado a cada SB tokens do bloco */
+                memcpy(cur, J->Sck + (size_t)(t0 / CK) * J->NS + (size_t)h * dkdv, dkdv * 4);
+                for (int u = t0; u < t0 + (ns - 1) * SB + 1; u++) {
+                    if ((u - t0) % SB == 0) memcpy(sub + (size_t)((u - t0) / SB) * dkdv, cur, dkdv * 4);
+                    if (u < t0 + (ns - 1) * SB)
+                        t_dn_hstep(c, h, J->qk + (size_t)u * 2 * kd, J->cs + (size_t)u * C, J->dec[(size_t)u * nv + h], J->bet[(size_t)u * nv + h], cur, cur, NULL, NULL);
                 }
-                /* Sn = Sp + k delta^T */
-                for (int j = 0; j < dv; j++) ddl[j] = 0;
-                for (int i = 0; i < dk; i++) {
-                    float s = 0;
-                    for (int j = 0; j < dv; j++) { ddl[j] += dSh[(size_t)i * dv + j] * k[i]; s += dSh[(size_t)i * dv + j] * dlt[j]; }
-                    dk_[i] += s;
+                for (int sb = ns - 1; sb >= 0; sb--) {
+                    const int a = t0 + sb * SB, b = a + SB < t1 ? a + SB : t1;
+                    /* nivel 2: todos os estados do pedaco, e v - S^T k de cada passo */
+                    memcpy(Sl, sub + (size_t)sb * dkdv, dkdv * 4);
+                    for (int u = a; u < b; u++)
+                        t_dn_hstep(c, h, J->qk + (size_t)u * 2 * kd, J->cs + (size_t)u * C, J->dec[(size_t)u * nv + h], J->bet[(size_t)u * nv + h],
+                                   Sl + (size_t)(u - a) * dkdv, Sl + (size_t)(u - a + 1) * dkdv, NULL, vkb + (size_t)(u - a) * dv);
+                    for (int t = b - 1; t >= a; t--) {
+                        const float *q = J->qk + (size_t)t * 2 * kd + (size_t)kg * dk, *k = J->qk + (size_t)t * 2 * kd + kd + (size_t)kg * dk;
+                        const float *S0 = Sl + (size_t)(t - a) * dkdv, *Sn = Sl + (size_t)(t - a + 1) * dkdv, *vk = vkb + (size_t)(t - a) * dv;
+                        const float *doh = J->dor + (size_t)t * in + (size_t)h * dv;
+                        float *dq = J->dqk + (size_t)t * 2 * kd + (size_t)kg * dk, *dk_ = J->dqk + (size_t)t * 2 * kd + kd + (size_t)kg * dk;
+                        float *dvv = J->dcs + (size_t)t * C + 2 * kd + (size_t)h * dv;
+                        const float dd = J->dec[(size_t)t * nv + h], bb = J->bet[(size_t)t * nv + h];
+                        /* o passo: Sp = dd S0, delta = bb (v - Sp^T k), Sn = Sp + k delta^T, o = Sn^T q */
+                        for (int j = 0; j < dv; j++) { dlt[j] = bb * vk[j]; ddl[j] = 0; }
+                        /* o = Sn^T q e Sn = Sp + k delta^T: as duas contas de cada linha do estado numa passada */
+                        for (int i = 0; i < dk; i++) {
+                            float sq, sk;
+                            tk_dn_back1(dSh + (size_t)i * dv, Sn + (size_t)i * dv, doh, dlt, q[i], k[i], ddl, &sq, &sk, dv);
+                            dq[i] += sq; dk_[i] += sk;
+                        }
+                        /* delta = bb (v - kvv) */
+                        double db = 0;
+                        for (int j = 0; j < dv; j++) { dvv[j] += bb * ddl[j]; dkv[j] = -bb * ddl[j]; db += (double)ddl[j] * vk[j]; }
+                        J->dbet[(size_t)t * nv + h] += (float)db;
+                        /* kvv = Sp^T k: dSp = dSn + k dkv^T; depois Sp = dd S0 (Sp . dkv = dd (S0 . dkv): Sp nao e montado) */
+                        double sd = 0;
+                        for (int i = 0; i < dk; i++) {
+                            float sk, s0;
+                            tk_dn_back2(dSh + (size_t)i * dv, S0 + (size_t)i * dv, S0 + (size_t)i * dv, dkv, k[i], dd, &sk, &s0, dv);
+                            dk_[i] += dd * sk; sd += s0;
+                        }
+                        J->ddec[(size_t)t * nv + h] += (float)sd;
+                    }
                 }
-                /* delta = bb (v - kvv) */
-                double db = 0;
-                for (int j = 0; j < dv; j++) { dvv[j] += bb * ddl[j]; dkv[j] = -bb * ddl[j]; db += (double)ddl[j] * (v[j] - kvv[j]); }
-                J->dbet[(size_t)t * nv + h] += (float)db;
-                /* kvv = Sp^T k: dSp = dSn + k dkv^T */
-                for (int i = 0; i < dk; i++) {
-                    float s = 0;
-                    for (int j = 0; j < dv; j++) { s += Sp[(size_t)i * dv + j] * dkv[j]; dSh[(size_t)i * dv + j] += k[i] * dkv[j]; }
-                    dk_[i] += s;
-                }
-                /* Sp = dd S0 */
-                double sd = 0;
-                for (size_t i = 0; i < dkdv; i++) { sd += (double)dSh[i] * S0[i]; dSh[i] *= dd; }
-                J->ddec[(size_t)t * nv + h] += (float)sd;
             }
         }
-        free(Sl);
     }
-    free(hs); free(Sp);
+    free(hs); free(cur); free(sub); free(Sl); free(vkb);
 }
 static void t_dn_l2b_job(void *ctx, int t0, int t1) {               /* volta das normas L2 de q e k: y = x * inv, inv = s / sqrt(x.x + eps) */
     const TDn *J = (const TDn *)ctx;
@@ -1365,7 +1457,9 @@ static void t_dn_back(Model *m, TTab *tt, TAct *A, int l, const float *x, const 
               .dog = dog, .don = don, .dz = dz, .dor = dor, .dqk = dqk, .dcs = dcs, .ddec = ddec, .dbet = dbet, .dS = dS, .dcy = dcy, .draw = draw, .pcv = pcv };
     t_pfor(t_dn_dg_job, &J, T * in, (size_t)T * in * 20);
     t_rms_back(&tt->p[tt->dsn[l]], o, io, don, dor, T * nv, dv);
+    const double pr0 = now_sec();
     t_pfor(t_dn_rb_job, &J, ng, (size_t)T * nv * dk * dv * 12);
+    tprof[TP_DN_RB] += now_sec() - pr0;
     /* decaimento e beta -> alpha, dt_bias, ssm_a, beta */
     float *dal = xalloc((size_t)T * nv, 4), *dbe = xalloc((size_t)T * nv, 4);
     for (int t = 0; t < T; t++) for (int h = 0; h < nv; h++) {
@@ -1391,83 +1485,106 @@ static void t_dn_back(Model *m, TTab *tt, TAct *A, int l, const float *x, const 
     TPX_END(TP_DN_B);
 }
 
-/* ---- atencao causal (janela win; win >= T = completa) para todas as cabecas, em threads ----
-   ida: cada (posicao, cabeca) e independente. volta: uma thread por cabeca, com dk e dv proprios da cabeca (varias
-   cabecas dividem a mesma cabeca kv); a soma em dk e dv e feita depois, cabeca a cabeca em ordem. */
-typedef struct { const float *q, *k, *v, *dao; float *ao, *dq, *dkp, *dvp, *dk, *dv; int T, nh, hd, group, qd, kvd, win; float scale; } TAttJob;
+/* ---- atencao causal (janela win; win >= T = completa), em threads ----
+   As cabecas que dividem uma cabeca kv andam juntas, ate 8 por vez (kernels tk_dots, tk_wsum e tk_wspread): cada linha de
+   k e de v e lida uma vez para todas. ida: cada (posicao, cabeca kv) e independente. volta: as posicoes se dividem em
+   TA_NCH pedacos fixos de trabalho parecido, cada um com os seus acumuladores de dk e dv, somados no fim em ordem (o
+   resultado nao depende de quantas threads ha). */
+#define TA_NCH 16
+typedef struct { const float *q, *k, *v, *dao; float *ao, *dq, *dk, *dv, *acc; int T, nh, nkv, hd, group, qd, kvd, win, nch, cb[TA_NCH + 1]; float scale; } TAttJob;
 static void t_att_f_job(void *ctx, int i0, int i1) {
     const TAttJob *j = (const TAttJob *)ctx;
-    const int hd = j->hd;
-    float *P = xalloc((size_t)j->T, 4);
+    const int hd = j->hd, T = j->T;
+    float *P = xalloc((size_t)8 * T, 4);
     for (int i = i0; i < i1; i++) {
-        const int t = i / j->nh, hh = i % j->nh, kvh = (hh / j->group) * hd;
+        const int t = i / j->nkv, g = i % j->nkv;
         const int t0 = t - j->win + 1 > 0 ? t - j->win + 1 : 0, n = t - t0 + 1;
-        const float *qh = j->q + (size_t)t * j->qd + (size_t)hh * hd;
-        for (int s = 0; s < n; s++) P[s] = dot(qh, j->k + (size_t)(t0 + s) * j->kvd + kvh, hd) * j->scale;
-        softmax(P, n);
-        float *o = j->ao + (size_t)t * j->qd + (size_t)hh * hd;
-        memset(o, 0, (size_t)hd * 4);
-        for (int s = 0; s < n; s++) { const float w = P[s]; const float *vh = j->v + (size_t)(t0 + s) * j->kvd + kvh; for (int e = 0; e < hd; e++) o[e] += w * vh[e]; }
+        const float *kb = j->k + (size_t)t0 * j->kvd + (size_t)g * hd, *vb = j->v + (size_t)t0 * j->kvd + (size_t)g * hd;
+        for (int h0 = 0; h0 < j->group; h0 += 8) {
+            const int G = j->group - h0 < 8 ? j->group - h0 : 8, hh = g * j->group + h0;
+            tk_dots(j->q + (size_t)t * j->qd + (size_t)hh * hd, hd, G, kb, j->kvd, n, hd, j->scale, P, T);
+            for (int a = 0; a < G; a++) softmax(P + (size_t)a * T, n);
+            float *o = j->ao + (size_t)t * j->qd + (size_t)hh * hd;
+            memset(o, 0, (size_t)G * hd * 4);
+            tk_wsum(P, T, G, vb, j->kvd, n, hd, o, hd);
+        }
     }
     free(P);
 }
 static void t_att_fwd(const float *q, const float *k, const float *v, float *ao, int T, int nh, int nkv, int hd, int win, float scale) {
-    TAttJob j = { q, k, v, NULL, ao, NULL, NULL, NULL, NULL, NULL, T, nh, hd, nh / nkv, nh * hd, nkv * hd, win, scale };
+    TAttJob j = { .q = q, .k = k, .v = v, .ao = ao, .T = T, .nh = nh, .nkv = nkv, .hd = hd, .group = nh / nkv, .qd = nh * hd, .kvd = nkv * hd, .win = win, .scale = scale };
     const double pa0 = now_sec();
-    t_pfor(t_att_f_job, &j, T * nh, (size_t)T * nh * (T < win ? T : win) * hd);
+    t_pfor(t_att_f_job, &j, T * nkv, (size_t)T * nh * (T < win ? T : win) * hd);
     tprof[TP_ATT_F] += now_sec() - pa0;
 }
-static void t_att_b_job(void *ctx, int h0, int h1) {
+static void t_att_b_job(void *ctx, int c0, int c1) {
     const TAttJob *j = (const TAttJob *)ctx;
-    const int hd = j->hd, T = j->T;
-    float *P = xalloc((size_t)T, 4), *dP = xalloc((size_t)T, 4);
-    for (int hh = h0; hh < h1; hh++) {
-        const int kvh = (hh / j->group) * hd;
-        float *dkp = j->dkp + (size_t)hh * T * hd, *dvp = j->dvp + (size_t)hh * T * hd;
-        for (int t = 0; t < T; t++) {
+    const int hd = j->hd, T = j->T, kvd = j->kvd;
+    float *P = xalloc((size_t)16 * T, 4), *dP = P + (size_t)8 * T;
+    for (int c = c0; c < c1; c++) {
+        const int ta = j->cb[c], tb = j->cb[c + 1];
+        if (tb <= ta) continue;
+        float *ack = j->acc + (size_t)c * 2 * T * kvd, *acv = ack + (size_t)T * kvd;
+        const int lo = ta - j->win + 1 > 0 ? ta - j->win + 1 : 0;
+        memset(ack + (size_t)lo * kvd, 0, (size_t)(tb - lo) * kvd * 4); memset(acv + (size_t)lo * kvd, 0, (size_t)(tb - lo) * kvd * 4);
+        for (int t = ta; t < tb; t++) for (int g = 0; g < j->nkv; g++) {
             const int t0 = t - j->win + 1 > 0 ? t - j->win + 1 : 0, n = t - t0 + 1;
-            const float *qh = j->q + (size_t)t * j->qd + (size_t)hh * hd, *dout = j->dao + (size_t)t * j->qd + (size_t)hh * hd;
-            for (int s = 0; s < n; s++) P[s] = dot(qh, j->k + (size_t)(t0 + s) * j->kvd + kvh, hd) * j->scale;     /* refaz a linha */
-            softmax(P, n);
-            double sum = 0;
-            for (int s = 0; s < n; s++) {
-                dP[s] = dot(dout, j->v + (size_t)(t0 + s) * j->kvd + kvh, hd);
-                sum += (double)P[s] * dP[s];
-                float *dvh = dvp + (size_t)(t0 + s) * hd;
-                for (int e = 0; e < hd; e++) dvh[e] += P[s] * dout[e];
-            }
-            float *dqh = j->dq + (size_t)t * j->qd + (size_t)hh * hd;
-            for (int s = 0; s < n; s++) {
-                const float ds = P[s] * (dP[s] - (float)sum) * j->scale;
-                if (ds == 0.0f) continue;
-                const float *kh = j->k + (size_t)(t0 + s) * j->kvd + kvh;
-                float *dkh = dkp + (size_t)(t0 + s) * hd;
-                for (int e = 0; e < hd; e++) { dqh[e] += ds * kh[e]; dkh[e] += ds * qh[e]; }
+            const float *kb = j->k + (size_t)t0 * kvd + (size_t)g * hd, *vb = j->v + (size_t)t0 * kvd + (size_t)g * hd;
+            for (int h0 = 0; h0 < j->group; h0 += 8) {
+                const int G = j->group - h0 < 8 ? j->group - h0 : 8, hh = g * j->group + h0;
+                const float *qh = j->q + (size_t)t * j->qd + (size_t)hh * hd, *dout = j->dao + (size_t)t * j->qd + (size_t)hh * hd;
+                tk_dots(qh, hd, G, kb, kvd, n, hd, j->scale, P, T);                 /* refaz as linhas */
+                tk_dots(dout, hd, G, vb, kvd, n, hd, 1.0f, dP, T);
+                for (int a = 0; a < G; a++) {
+                    float *Pa = P + (size_t)a * T, *dPa = dP + (size_t)a * T;
+                    softmax(Pa, n);
+                    double sum = 0;
+                    for (int s = 0; s < n; s++) sum += (double)Pa[s] * dPa[s];
+                    for (int s = 0; s < n; s++) dPa[s] = Pa[s] * (dPa[s] - (float)sum) * j->scale;      /* gradiente nos logits da atencao */
+                }
+                tk_wspread(P, T, G, dout, hd, n, hd, acv + (size_t)t0 * kvd + (size_t)g * hd, kvd);
+                tk_wsum(dP, T, G, kb, kvd, n, hd, j->dq + (size_t)t * j->qd + (size_t)hh * hd, hd);
+                tk_wspread(dP, T, G, qh, hd, n, hd, ack + (size_t)t0 * kvd + (size_t)g * hd, kvd);
             }
         }
     }
-    free(P); free(dP);
+    free(P);
 }
 static void t_att_sum_job(void *ctx, int s0, int s1) {
     const TAttJob *j = (const TAttJob *)ctx;
-    const int hd = j->hd, T = j->T;
-    for (int hh = 0; hh < j->nh; hh++) {
-        const size_t kvh = (size_t)(hh / j->group) * hd;
-        for (int s = s0; s < s1; s++) {
-            float *dk = j->dk + (size_t)s * j->kvd + kvh, *dv = j->dv + (size_t)s * j->kvd + kvh;
-            const float *pk = j->dkp + ((size_t)hh * T + s) * hd, *pv = j->dvp + ((size_t)hh * T + s) * hd;
-            for (int e = 0; e < hd; e++) { dk[e] += pk[e]; dv[e] += pv[e]; }
-        }
+    const int T = j->T, kvd = j->kvd;
+    for (int c = 0; c < j->nch; c++) {
+        const int ta = j->cb[c], tb = j->cb[c + 1];
+        if (tb <= ta) continue;
+        const int lo = ta - j->win + 1 > 0 ? ta - j->win + 1 : 0;
+        const float *ack = j->acc + (size_t)c * 2 * T * kvd, *acv = ack + (size_t)T * kvd;
+        const int a = s0 > lo ? s0 : lo, b = s1 < tb ? s1 : tb;
+        for (size_t i = (size_t)a * kvd; i < (size_t)b * kvd && a < b; i++) { j->dk[i] += ack[i]; j->dv[i] += acv[i]; }
     }
 }
 /* dq, dk, dv chegam zerados (ou com o que ja houver: a volta soma) */
 static void t_att_back(const float *q, const float *k, const float *v, const float *dao, float *dq, float *dk, float *dv, int T, int nh, int nkv, int hd, int win, float scale) {
-    TAttJob j = { q, k, v, dao, NULL, dq, NULL, NULL, dk, dv, T, nh, hd, nh / nkv, nh * hd, nkv * hd, win, scale };
+    TAttJob j = { .q = q, .k = k, .v = v, .dao = dao, .dq = dq, .dk = dk, .dv = dv, .T = T, .nh = nh, .nkv = nkv, .hd = hd, .group = nh / nkv,
+                  .qd = nh * hd, .kvd = nkv * hd, .win = win, .scale = scale };
     const double pa0 = now_sec();
-    j.dkp = xalloc((size_t)nh * T * hd, 4); j.dvp = xalloc((size_t)nh * T * hd, 4);
-    t_pfor(t_att_b_job, &j, nh, (size_t)T * nh * (T < win ? T : win) * hd);
+    /* pedacos de trabalho parecido: a posicao t custa min(t + 1, win) */
+    j.nch = T < TA_NCH ? T : TA_NCH;
+    double tot = 0, cum = 0;
+    for (int t = 0; t < T; t++) tot += t + 1 < win ? t + 1 : win;
+    j.cb[0] = 0;
+    for (int t = 0, c = 1; t < T && c < j.nch; t++) {
+        cum += t + 1 < win ? t + 1 : win;
+        while (c < j.nch && cum >= tot * c / j.nch) j.cb[c++] = t + 1;
+    }
+    for (int c = 1; c < j.nch; c++) if (j.cb[c] < j.cb[c - 1] || j.cb[c] > T) j.cb[c] = T;
+    j.cb[j.nch] = T;
+    static float *acc; static size_t nacc;
+    const size_t need = (size_t)j.nch * 2 * T * j.kvd;
+    if (need > nacc) { free(acc); acc = xalloc(need, 4); nacc = need; }
+    j.acc = acc;
+    const size_t work = (size_t)T * nh * (T < win ? T : win) * hd;
+    if (work < 40000 || pool.n <= 1) t_att_b_job(&j, 0, j.nch); else pool_for(t_att_b_job, &j, j.nch, 1);
     t_pfor(t_att_sum_job, &j, T, (size_t)T * nh * hd);
-    free(j.dkp); free(j.dvp);
     tprof[TP_ATT_B] += now_sec() - pa0;
 }
 
@@ -1867,9 +1984,7 @@ static double t_step(Model *m, TTab *tt, const int *toks, const uint8_t *mask, T
 #define KSPEC_MAGIC_DORA "KSPEC3\0\0"
 static int spec_magic_ok(const char *mg) { return !memcmp(mg, KSPEC_MAGIC, 8) || !memcmp(mg, KSPEC_MAGIC_DORA, 8); }
 /* fim do arquivo (desde 2026-11-21): "KSXF" + marcas de 32 bits. Leitores antigos param antes e nao veem; arquivos
-   antigos nao tem e valem marca 0. KSPEC_NO_TOOL_DECL: treinado com o prompt de sistema sem a secao de ferramentas
-   (o agente tira a secao quando esta especializacao esta aplicada) */
-#define KSPEC_NO_TOOL_DECL 1u
+   antigos nao tem e valem marca 0 (marcas: KSPEC_DORA) */
 static unsigned g_spec_save_flags;
 static unsigned spec_flags(const char *path) {
     FILE *f = fopen(path, "rb");
@@ -2030,9 +2145,6 @@ static int spec_apply_file(Model *m, const char *path, int strict) {
     tm_dsec_free(&dsec);
     fprintf(stderr, "especializacao: %s (%d tensores: %d adaptadores em tempo de execucao, %d matrizes em Q8_0, %d em float32)\n", path, n, n_lr, n_q8, n_f32);
     free(tt.p); free(tt.an);
-    {   const char *bn = strrchr(path, '/'); bn = bn ? bn + 1 : path;
-        if (!strcmp(bn, "tools.kspec")) g_spec_tools = 1; }    /* regra antiga pelo nome, para arquivos sem a marca */
-    if (spec_flags(path) & KSPEC_NO_TOOL_DECL) g_spec_tools = 1;
     model_fid(m, path);          /* o cache de prefixo do modelo base nao vale com a especializacao */
     return 1;
 }
@@ -2319,6 +2431,17 @@ static int train_gradcheck(Model *m, int T) {
     const char *err = tt_build(m, &tt);
     if (err) { fprintf(stderr, "%s\n", err); return 1; }
     if (T > c->ctx) T = c->ctx;
+    {   /* a segunda parte treina todos os tensores inteiros em float (peso, gradiente e dois momentos: 16 bytes por
+           parametro): so cabe nos modelos minusculos de teste; num modelo real esgota a RAM e o sistema mata o processo */
+        size_t np = 0;
+        for (int i = 0; i < tt.n; i++) np += tt.p[i].rows * tt.p[i].cols;
+        const uint64_t need = (uint64_t)np * 16, avail = ram_avail();
+        if (avail && need > avail / 10 * 8) {
+            fprintf(stderr, "gradcheck: precisa de %.1f GB para treinar todos os tensores inteiros e ha %.1f GB livres; "
+                    "use o modelo minusculo de teste (tools/tinymodel, tools/traintest/run.sh)\n", need / 1e9, avail / 1e9);
+            return 1;
+        }
+    }
     srand(7);
     int *toks = xalloc(T, sizeof(int));
     for (int t = 0; t < T; t++) toks[t] = rand() % c->vocab;
@@ -2688,7 +2811,6 @@ static int train_main(Model *m, const char *model_path, int argc, char **argv) {
     const char *mix = NULL, *resume = NULL;
     int wtgt = 0, probe = 0, vmax = 0, optstate = -1, resopt = 1, rs = 0, ckpt = 0; long btgt = 0; double probe_top = 0, minrel = 0; float init_a = 1.0f;
     for (int i = 1; i < argc; i += 2) {
-        if (!strcmp(argv[i], "--no-tool-decl")) { g_spec_save_flags |= KSPEC_NO_TOOL_DECL; i--; continue; }   /* opcao sem valor */
         if (tm_flag(argv[i])) { i--; continue; }                       /* --allow-worse, --dora, --pissa */
         if (i + 1 >= argc) break;
         const char *k = argv[i], *v = argv[i + 1];
@@ -2738,6 +2860,11 @@ static int train_main(Model *m, const char *model_path, int argc, char **argv) {
     if (seq < 2) seq = 2;
     if (batch < 1) batch = 1;
     if (tm_validate(rank, resume != NULL)) return 1;
+#ifdef __GLIBC__
+    /* os rascunhos de cada camada (centenas de MB) saem e voltam para o heap em vez de irem e virem do sistema: sem isso cada
+       camada paga de novo as faltas de pagina de toda a memoria que acabou de devolver */
+    mallopt(M_MMAP_MAX, 0); mallopt(M_TRIM_THRESHOLD, 0x7fffffff); mallopt(M_TOP_PAD, 256 << 20);
+#endif
     tm_describe();
     if (btgt > 0) wtgt = 1;                       /* lote por alvos: cada janela pesa pelos seus alvos */
     TTab tt = {0};
@@ -2759,10 +2886,31 @@ static int train_main(Model *m, const char *model_path, int argc, char **argv) {
         g_win_dense = sd; g_win_min = sm;
         if (!ok) return 1;
     }
-    if (vmax > 0 && vas.n > vmax) {               /* subamostra deterministica da validacao: janelas igualmente espacadas */
-        TEx *sub = xalloc((size_t)vmax, sizeof(TEx));
-        for (int i = 0; i < vmax; i++) sub[i] = vas.w[(long)i * vas.n / vmax];
-        vas.w = sub; vas.n = vmax;
+    if (vmax > 0 && vas.n > vmax) {
+        /* subamostra deterministica da validacao, por fonte: cada fonte com janelas recebe uma cota proporcional (pelo menos 1)
+           e, dentro dela, janelas igualmente espacadas. Uma amostra so igualmente espacada no arquivo inteiro deixava de fora
+           a fonte pequena do fim (as sessoes aprovadas da fonte code nunca eram medidas) */
+        long cnt[16] = {0}; int q[16] = {0}, tot = 0;
+        for (long i = 0; i < vas.n; i++) cnt[vas.w[i].src & 15]++;
+        for (int s = 0; s < 16; s++) if (cnt[s]) { q[s] = (int)((long)vmax * cnt[s] / vas.n); if (q[s] < 1) q[s] = 1; if (q[s] > cnt[s]) q[s] = (int)cnt[s]; tot += q[s]; }
+        while (tot != vmax) {                      /* acerta o total na fonte maior que ainda tem folga (ou que ainda pode ceder) */
+            int b = -1;
+            for (int s = 0; s < 16; s++) {
+                if (tot < vmax ? q[s] >= cnt[s] : q[s] <= 1) continue;
+                if (b < 0 || cnt[s] > cnt[b]) b = s;
+            }
+            if (b < 0) break;
+            q[b] += tot < vmax ? 1 : -1; tot += tot < vmax ? 1 : -1;
+        }
+        TEx *sub = xalloc((size_t)tot, sizeof(TEx)); int k = 0;
+        for (int s = 0; s < 16; s++) if (q[s]) {
+            long seen = 0, next = 0; int got = 0;
+            for (long i = 0; i < vas.n && got < q[s]; i++) {
+                if ((vas.w[i].src & 15) != s) continue;
+                if (seen++ == next) { sub[k++] = vas.w[i]; got++; next = (long)got * cnt[s] / q[s]; }
+            }
+        }
+        vas.w = sub; vas.n = k;
     }
     TEx *ex = trs.w; const int nex = trs.n;
     if (!nex) { fprintf(stderr, "nenhum exemplo com alvo marcado em %s\n", data); return 1; }
@@ -3013,6 +3161,7 @@ static int train_main(Model *m, const char *model_path, int argc, char **argv) {
         printf("partes do treino (segundos; os produtos estao dentro da ida e da volta):\n");
         for (int i = 0; i < TP_NPROF; i++) printf("  %-26s %9.2f  %5.1f%%\n", tprof_name[i], tprof[i], el > 0 ? 100.0 * tprof[i] / el : 0.0);
         if (tg.on) for (int m = 0; m < 2; m++) printf("  produtos modo %d: GPU %ld em %.2f s, CPU %ld em %.2f s\n", m, tg_ns[m][0], tg_ts[m][0], tg_ns[m][1], tg_ts[m][1]);
+        tpc_print();
     }
     A.T = seq;
     /* perda final em todas as janelas de treino (do estado final; com validacao, o arquivo gravado e o do melhor passo) */

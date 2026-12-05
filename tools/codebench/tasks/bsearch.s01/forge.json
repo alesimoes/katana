@@ -1,0 +1,1 @@
+{"source": "bsearch", "kind": "spec", "ops": "stub", "file": "search.py", "line": 0, "fails": "test_all_found,test_missing", "seed": 1, "runs": 0, "solve_rate": null, "difficulty": null}

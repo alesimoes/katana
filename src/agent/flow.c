@@ -1,13 +1,9 @@
-/* ---------- fluxos declarados (playbooks) e a linha `[katana: next ...]` (docs/flows.md) ----------
- * O motor, e nao o modelo, guarda em que ponto de um trabalho a conversa esta. Um playbook e uma maquina de estados
- * declarada em tabela: estados (com o texto do proximo passo e as ferramentas esperadas), transicoes por EVENTO e a lista
- * de ferramentas que nao tem lugar no fluxo. O evento vem do que a ferramenta devolveu (fl_event), nunca do que o modelo
- * disse que fez. A cada resultado de ferramenta o laco chama flow_after: o estado anda e, quando ha o que dizer (estado
- * novo, erro, desvio, repeticao entre pedidos, ou algumas voltas sem lembrete), UMA linha curta entra no fim do resultado:
- *     [katana: next <fluxo> <i>/<n> <estado>: <proximo passo>]
- * A linha vai sempre no fim do contexto (fim de um resultado ou do pedido do usuario): nada que ja foi lido e reescrito,
- * entao o cache de prefixo nao e tocado. O estado e da CONVERSA (o controle de repeticao rr_ e rp_ do laco e do pedido).
- * O motor nunca recusa uma chamada fora do fluxo: so anota o desvio na linha. */
+/* ---------- fluxos declarados (playbooks): o estado do trabalho por eventos (docs/flows.md) ----------
+ * O motor guarda em que ponto de um trabalho a conversa esta. Um playbook e uma maquina de estados declarada em tabela: estados,
+ * transicoes por EVENTO e a lista de ferramentas que nao tem lugar no fluxo. O evento vem do que a ferramenta devolveu (fl_event),
+ * nunca do que o modelo disse que fez, e nunca das palavras do pedido. Quem le o estado e o estado duravel do trabalho (resume.c,
+ * resume_note.c: reentrada, capsula do resumo, katana flow state). Nada daqui entra no texto que o modelo le a cada chamada: o pedido
+ * do usuario decide o que fazer (docs/harness.md). O estado e da CONVERSA. */
 
 enum { FL_NONE, FL_IMAGE, FL_TERMINAL, FL_DEBUG, FL_CODE, FL_WEB, FL_PLAN, FL_DELEGATE, FL_WORKTREE, FL_PLANMODE, FL_SCHEDULE, FL_MCP, FL_REVIEW, FL_DELIVER, FL_COUNT };
 typedef enum {
@@ -220,7 +216,6 @@ static struct {
     struct { uint64_t sig, res; int n, req; } ring[FL_RING]; int ring_n, ring_w;   /* chamadas da conversa: repeticao entre pedidos */
     uint64_t cur_sig;
     uint64_t seen[256]; int seen_n, seen_w;           /* o que a conversa ja viu: resultados e assinaturas de erro (evidencia ganha por passo) */
-    char jit[240];                                    /* declaracoes ja entregues nesta conversa (KATANA_FLOW_JIT) */
     int stall, plan_was;                              /* passos seguidos sem ganho; passos do plano fechados na ultima conta */
 } g_fl;
 static int g_fl_last_ev, g_fl_last_gain;           /* o evento e o ganho da ultima chamada (flow_after): o estado duravel os le (resume.c) */
@@ -246,7 +241,7 @@ static void fl_log(const char *fmt, ...) {
     va_list ap; va_start(ap, fmt); vfprintf(f, fmt, ap); va_end(ap);
     fputc('\n', f); fclose(f);
 }
-static void flow_reset(void) { memset(&g_fl, 0, sizeof g_fl); g_fl.emitted_st = -1; g_cg_skip = 0; }      /* conversa nova */
+static void flow_reset(void) { memset(&g_fl, 0, sizeof g_fl); g_fl.emitted_st = -1; }      /* conversa nova */
 static void fl_set(int st) { FlowPos *t = fl_top(); if (t) t->st = (unsigned char)st; }
 static void fl_pop(const char *why) {
     if (!g_fl.depth) return;
@@ -278,50 +273,13 @@ static void fl_fold(const char *s, char *o, size_t cap) {
     }
     o[n] = 0;
 }
-static int fl_any(const char *t, const char *const *v) { for (int i = 0; v[i]; i++) if (strstr(t, v[i])) return 1; return 0; }
-/* fluxo que o pedido pede, pelas palavras dele (FL_NONE: nenhum claro). Regras estreitas de proposito: sem fluxo o laco faz o de antes */
-static int fl_classify(const char *t) {
-    static const char *const img_n[] = {"imagem", "image", "ilustracao", "illustration", "desenho", "desenhe", "picture", "wallpaper", "uma foto", "a photo", NULL};
-    static const char *const img_v[] = {"cri", "ger", "faz", "faca", "desenh", "draw", "generat", "creat", "make", "render", "quero", "produz", NULL};
-    static const char *const codeish[] = {"funcao", "function", "codigo", " code", "script", "classe", "class ", "html", "css", "endpoint", "arquivo", " file", "modulo", "module", "teste", "test", "metodo", "method", ".c ", ".py", ".js", ".ts", "api", NULL};
-    static const char *const web[] = {"pesquis", "busque", "procure na", "na web", "na internet", "search the web", "search for", "look up", "noticia", "news", "google", NULL};
-    static const char *const dbg[] = {" erro", "error", " bug", "falha", "nao funciona", "not work", "crash", "quebr", "traceback", "segfault", "exception", "stack trace", "nao compila", "does not compile", NULL};
-    static const char *const chg[] = {"implement", "adicion", "add ", "refator", "refactor", "alter", "modifi", "mude ", "muda ", "troque", "renome", "rename", "escreva um", "write a ", "crie um", "cria ", "create a ", "modulo novo", "novo modulo", "new module", "corrij", "conserte", "fix ", NULL};
-    static const char *const rev[] = {"revise o codigo", "revisao de codigo", "code review", "review the", "review this", "revise a mudanca", "revise o diff", NULL};
-    static const char *const dlv[] = {"me envi", "me mand", "send me", "me entregue", NULL};
-    static const char *const dlv_n[] = {"arquivo", "file", "pdf", "planilha", "relatorio", "report", NULL};
-    /* pedido de construir (programa novo, modulo novo, stubs a preencher): "erro", "error", "quebrado" ou "traceback" no texto descrevem o
-       comportamento pedido (mensagem de erro, codigo de saida, "sem quebrar"), nao uma falha a remover; debug so com pedido explicito de conserto */
-    static const char *const mk_v[] = {"faz pra mim", "faca pra mim", "faz um", "faca um", "faz uma", "faca uma", "crie", "criar", "cria ", "escrev", "gere ", "gerar", "desenvolv", "monte ", "write", "creat", "build", "make", "implement", NULL};
-    static const char *const mk_n[] = {"programa", "projeto", "aplicativo", " app", "ferramenta", "script", "servidor", "biblioteca", "jogo", "program", "project", "tool", "server", "library", "game", "cli", NULL};
-    static const char *const fix_s[] = {"fix ", "fix.", "corrij", "corrig", "conserte", "conserta", "crash", "fails", "failing", "falha ", "falhando", "nao funciona", "not work", "doesn't work", "nao compila", "does not compile", "segfault", NULL};
-    static const char *const sch[] = {"agende", "agendar", "schedule", "me lembre", "remind me", "cron", NULL};
-    static const char *const sch_t[] = {"todo dia", "every day", "a cada ", NULL};      /* so a frequencia: num pedido de construir ela descreve o programa */
-    if (fl_any(t, img_n) && fl_any(t, img_v) && !fl_any(t, codeish) && (render_have(0) || render_have(1))) return FL_IMAGE;
-    if (fl_any(t, rev)) return FL_REVIEW;
-    if (fl_any(t, sch)) return FL_SCHEDULE;
-    if (fl_any(t, web)) return FL_WEB;
-    if (fl_any(t, dlv) && fl_any(t, dlv_n)) return FL_DELIVER;
-    if (!fl_any(t, fix_s) && ((fl_any(t, mk_v) && fl_any(t, mk_n)) || (fl_any(t, chg) && fl_any(t, codeish)))) return FL_CODE;
-    if (fl_any(t, sch_t)) return FL_SCHEDULE;
-    if (fl_any(t, dbg)) return FL_DEBUG;
-    if (fl_any(t, chg) && fl_any(t, codeish)) return FL_CODE;
-    return FL_NONE;
-}
-
 /* ---- o que o resultado diz ---- */
 static int fl_num_after(const char *r, const char *mark) { const char *p = strstr(r, mark); if (!p) return 0; p += strlen(mark); while (*p == ' ' || *p == '"') p++; return atoi(p); }
 #ifndef _WIN32
 static Job *fl_job(int id) { for (int i = 0; i < JOB_N; i++) if (id && g_jobs[i].id == id) { job_poll(&g_jobs[i]); return &g_jobs[i]; } return NULL; }
 static int fl_job_alive(int id) { Job *j = fl_job(id); return j && !j->done; }
-/* tarefa em andamento que roda este mesmo comando (0: nenhuma) */
-static int fl_job_same_cmd(const char *cmd) {
-    for (int i = 0; i < JOB_N; i++) { Job *j = &g_jobs[i]; if (!j->id || j->done) continue; job_poll(j); if (!j->done && j->cmd[0] && !strncmp(j->cmd, cmd, strlen(j->cmd))) return j->id; }
-    return 0;
-}
 #else
 static int fl_job_alive(int id) { (void)id; return 0; }
-static int fl_job_same_cmd(const char *cmd) { (void)cmd; return 0; }
 #endif
 /* primeira linha de erro de uma saida e o arquivo:linha que ela (ou outra linha) aponta e que existe no disco */
 static void fl_first_error(const char *r) {
@@ -379,43 +337,6 @@ static FlowEv fl_event(const char *name, const char *js, const char *end, const 
     return ev;
 }
 
-/* texto do proximo passo do estado atual, com as variaveis trocadas */
-static void fl_next_text(char *o, size_t cap) {
-    const FlowPos *t = fl_top(); o[0] = 0; if (!t) return;
-    const char *s = FL_BOOK[t->id].st[t->st].next; size_t n = 0;
-    char step[260] = "";
-    if (t->id == FL_PLAN) {
-        ct_task_sync(); int cur = -1; for (int i = 0; i < g_ct_ntasks && cur < 0; i++) if (g_ct_tasks[i].st != 2) cur = i;
-        if (cur >= 0) snprintf(step, sizeof step, "step %d of %d: %.180s", cur + 1, g_ct_ntasks, g_ct_tasks[cur].subject);
-    }
-    for (; *s && n + 1 < cap; s++) {
-        if (*s != '$' || !s[1]) { o[n++] = *s; continue; }
-        const char c = *++s;
-        if (c == 'T') n += (size_t)snprintf(o + n, cap - n, "%d", g_fl.task);
-        else if (c == 'P') n += (size_t)snprintf(o + n, cap - n, "%s", g_fl.path[0] ? g_fl.path : "<path>");
-        else if (c == 'E') n += (size_t)snprintf(o + n, cap - n, "%.120s", g_fl.err[0] ? g_fl.err : "the error above");
-        else if (c == 'F') n += (size_t)snprintf(o + n, cap - n, "%s", g_fl.errfile);
-        else if (c == 'V') n += (size_t)snprintf(o + n, cap - n, "%s", g_fl.verify);
-        else if (c == 'S') n += (size_t)snprintf(o + n, cap - n, "%s", step[0] ? step : "the next open step");
-        else { o[n++] = '$'; if (n + 1 < cap) o[n++] = c; }
-        if (n >= cap) n = cap - 1;
-    }
-    o[n] = 0;
-}
-/* a linha: "\n[katana: next <fluxo> <i>/<n> <estado>: <pre><texto>]"; sem fluxo, "\n[katana: next: <pre>]". Devolve o tamanho */
-static size_t fl_line(char *out, size_t cap, const char *pre) {
-    const FlowPos *t = fl_top();
-    char nx[900], head[80];
-    if (!t) {      /* sem fluxo: so o aviso (desvio, repeticao, falta de progresso, licao) */
-        if (!pre || !pre[0]) return 0;
-        char p2[700]; snprintf(p2, sizeof p2, "%s", pre); size_t l = strlen(p2); while (l && p2[l - 1] == ' ') p2[--l] = 0;
-        return KNOTE(FLOW_NEXT, out, cap, "", p2, "");
-    }
-    fl_next_text(nx, sizeof nx);
-    snprintf(head, sizeof head, " %s %d/%d %s", FL_BOOK[t->id].name, t->st + 1, FL_BOOK[t->id].nst, FL_BOOK[t->id].st[t->st].name);
-    g_fl.since_emit = 0; g_fl.emitted_st = t->st; g_fl.emitted_id = t->id;
-    return KNOTE(FLOW_NEXT, out, cap, head, pre ? pre : "", nx);
-}
 /* aplica o evento ao fluxo mais alto da pilha que o conhece: 1 = o estado mudou */
 static int fl_step(FlowEv ev) {
     for (int d = g_fl.depth - 1; d >= 0; d--) {
@@ -458,10 +379,6 @@ static int fl_gain(FlowEv ev, const char *result, size_t rl, int failed, int cha
     { int td = 0; todo_count(&td); if (td > g_fl.plan_was) g = 1; g_fl.plan_was = td; }
     return g;
 }
-static int flow_retrieve(const char *name, const char *result, char *out, size_t cap);      /* flowmem.c */
-static void flow_grammar_mask(void);
-static void flow_jit(char *out, size_t cap);
-static size_t flow_memory_note(const char *name, const char *js, const char *end, const char *result, int failed, char *out, size_t cap);      /* flowmem.c */
 static int rz_grace(void);      /* resume_note.c: o primeiro pedido depois de reabrir a sessao nao encerra o trabalho aberto */
 static size_t rz_block(char *out, size_t cap);
 static void rz_request_begin(const char *ureq);
@@ -470,7 +387,6 @@ static void rz_after(const char *name, const char *js, const char *end, const ch
 static int rz_cmd_state(const char *file);
 static void rz_suspend(void);      /* resume_note.c (KATANA_RESUME_RECALL) */
 static void rz_try_recall(const char *t, int is_go);
-static size_t rz_probe_clause(char *out, size_t cap);      /* resume_note.c (KATANA_RESUME_PROBE) */
 static void rz_dead_check(const char *name, const char *js, const char *end);
 static int rz_cmd_report(int argc, char **argv);
 static size_t rz_job_clause(char *out, size_t cap);      /* resume.c: tarefas terminadas que o modelo nao soube */
@@ -478,94 +394,34 @@ static void rz_sim_begin(void), rz_sim_restart(void), rz_sim_end(void);
 
 /* ---- pedido novo do usuario: escolhe, continua ou encerra o fluxo; out recebe a linha para o fim do pedido (0: nada) ---- */
 static void rz_sync_flow(void);      /* resume.c: o espelho durável do estado do fluxo */
-static size_t flow_request_body(const char *ureq, char *out, size_t cap) {
-    static const char *const yes[] = {"aprov", "sim", "pode", "gostei", "perfeito", "otim", "approved", "yes", "looks good", "alta defini", "flux", "final", NULL};
-    static const char *const chg[] = {"mais ", "menos", "cor", "mude", "muda", "troque", "troca", "change", "more ", "less ", "add", "adicion", "remov", "tir", "coloc", "fundo", "estilo", "style", "maior", "menor", "outra", "de novo", "again", "nao gostei", "refaz", NULL};
-    static const char *const go[] = {"continu", "segue", "siga", "go on", "prossiga", "vai", "pode", "sim", "ok", "yes", NULL};
-    /* o usuario cancela ou troca o objetivo no meio da conversa (nao so uma mudanca de detalhe, como "chg" acima): o plano
-       antigo (TodoWrite) e descartado e o proximo pedido do motor avisa para nao reciclar a moldura, o plano nem as
-       conclusoes de antes. Sem isto o modelo seguia preso ao pedido original (visto na pasta rea, 2026-11-27: o usuario
-       disse para esquecer o flash.locked e buscar root, e o modelo repetiu o plano e a resposta de antes por duas vezes). */
-    static const char *const cancel[] = {"esquec", "mudei de ideia", "muda de ideia", "nao e isso", "nao quero mais isso", "nao quero isso",
-        "deixa isso de lado", "ignora isso", "ignore isso", "scratch that", "never mind", "forget it", "forget about", "nevermind", NULL};
+/* ---- pedido novo: o fluxo que nao e de longa duracao (terminal, plano, worktree, modo plano) acaba; nada e escrito para o modelo ---- */
+static void flow_request(const char *ureq) {
     char t[2048]; fl_fold(ureq, t, sizeof t);
-    const int canceled = fl_any(t, cancel);
     g_fl.req++; g_fl.dev[0] = 0; g_fl.plan_calls = 0;
-    out[0] = 0;
-    if (canceled) { todo_clear(); g_fl.stall = 0; g_fl.plan_was = 0; }      /* plano velho fora: o proximo TodoWrite comeca do zero */
     if (fl_in(FL_TERMINAL) && !fl_job_alive(g_fl.task)) { g_fl.depth = fl_in(FL_TERMINAL); fl_pop("task gone"); }      /* a tarefa acabou entre os pedidos */
-    const int want = fl_classify(t);
     const FlowPos *top = fl_top();
-    if (top && top->id == FL_IMAGE && (top->st == 1 || top->st == 5) && want != FL_IMAGE) {      /* imagem mostrada: sim, mudanca, ou outro assunto */
-        if (top->st == 1 && fl_any(t, yes) && strlen(t) < 160) fl_step(FE_USER_YES);
-        else if (fl_any(t, chg)) fl_step(FE_USER_CHANGE);
-        else { rz_suspend(); g_fl.depth = 0; fl_log("end\timage\t-\tnew subject"); }
-    } else if (want != FL_NONE) {
-        const int ti = fl_in(FL_TERMINAL);                       /* a tarefa viva continua por cima do fluxo novo */
-        FlowPos tp = {0, 0}; if (ti) tp = g_fl.stk[ti - 1];
-        rz_suspend(); g_fl.depth = 0; fl_enter(want, 0, 0, "request");
-        if (ti && want != FL_IMAGE) g_fl.stk[g_fl.depth++] = tp;
-    } else if (top && top->id != FL_TERMINAL && top->id != FL_PLAN && top->id != FL_WORKTREE && top->id != FL_PLANMODE) {
-        const int closed = FL_BOOK[top->id].st[top->st].expect && !FL_BOOK[top->id].st[top->st].expect[0];      /* estado de responder: o fluxo ja acabou */
-        if (!rz_grace() && (closed || !(fl_any(t, go) && strlen(t) < 120))) { rz_suspend(); fl_log("end\t%s\t-\tnew request", FL_BOOK[top->id].name); g_fl.depth = 0; }
+    if (top && top->id != FL_TERMINAL && top->id != FL_PLAN && top->id != FL_WORKTREE && top->id != FL_PLANMODE && !rz_grace()) {
+        rz_suspend(); fl_log("end\t%s\t-\tnew request", FL_BOOK[top->id].name); g_fl.depth = 0;
     }
-    if (want == FL_NONE && !g_fl.depth) rz_try_recall(t, fl_any(t, go) && strlen(t) < 120);      /* o usuario volta a um trabalho suspenso (desligado) */
+    if (!g_fl.depth) rz_try_recall(t, 0);      /* o usuario volta a um trabalho suspenso (desligado) */
     if (fl_id() == FL_CODE) fl_find_verify();
-    flow_grammar_mask();
-    static const char CANCEL_NOTE[] =
-        "[katana: the user just canceled or redirected the previous goal in this message. Do not reuse the earlier framing, "
-        "the earlier plan or the earlier conclusions, even if the new goal looks related; if you wrote a TodoWrite plan or an "
-        "answer about the old goal, that plan and that answer no longer apply. Treat only this message as what the user wants now.]\n";
-    if (!fl_top()) { if (canceled) snprintf(out, cap, "%s", CANCEL_NOTE); return strlen(out); }
-    g_fl.emitted_st = -1;
-    size_t n = canceled ? (size_t)snprintf(out, cap, "%s", CANCEL_NOTE) : 0;
-    n += fl_line(out + n, cap - n, "");
-    if (n + 400 < cap) flow_jit(out + n, cap - n);
-    return strlen(out);
+    rz_sync_flow();
 }
 
-static size_t flow_request(const char *ureq, char *out, size_t cap) { const size_t r = flow_request_body(ureq, out, cap); rz_sync_flow(); return r; }
-
-/* ---- antes de a ferramenta rodar: desvio do fluxo. Nunca recusa (devolve 0): guarda o desvio para a linha ---- */
-static int flow_before(const char *name, const char *js, const char *end, char *out, size_t cap) {
+/* ---- antes de a ferramenta rodar: a assinatura da chamada (repeticao entre pedidos) e a tentativa morta de antes da reentrada (resume.c) ---- */
+static void flow_before(const char *name, const char *js, const char *end) {
     g_fl.dev[0] = 0; g_fl.dev_soft = 0;
-    const FlowPos *t = fl_top();
     char *cmd = (!strcmp(name, "Bash") || !strcmp(name, "PowerShell")) ? ct_str(js, end, "command") : NULL;
-    {   /* assinatura da chamada para a repeticao entre pedidos: o comando (Bash), senao os argumentos */
-        const uint64_t h0 = fl_hash(name, strlen(name), 1469598103934665603ULL);
-        g_fl.cur_sig = cmd ? fl_hash(cmd, strlen(cmd), h0) : fl_hash(js, (size_t)(end - js), h0);
-    }
-    if (cmd) {
-        const int dup = fl_job_same_cmd(cmd);
-        if (dup) { snprintf(g_fl.dev, sizeof g_fl.dev, "this same command is ALREADY running as task %d; a second copy will stop at the same place. ", dup); g_fl.task = dup; if (!fl_in(FL_TERMINAL)) fl_enter(FL_TERMINAL, 1, 1, "duplicate command"); }
-        else if (t && t->id == FL_IMAGE && !strstr(cmd, "render generate") && t->st != 3) snprintf(g_fl.dev, sizeof g_fl.dev, "off the flow: a picture is made by the Render tool, not by a shell command. ");
-        else if (strstr(cmd, "katana render") && !fl_in(FL_IMAGE) && (render_have(0) || render_have(1))) snprintf(g_fl.dev, sizeof g_fl.dev, "pictures are made with the Render tool, not with the katana command line. ");
-    }
+    const uint64_t h0 = fl_hash(name, strlen(name), 1469598103934665603ULL);
+    g_fl.cur_sig = cmd ? fl_hash(cmd, strlen(cmd), h0) : fl_hash(js, (size_t)(end - js), h0);
     free(cmd);
-#ifndef _WIN32
-    if (!g_fl.dev[0] && !strcmp(name, "TaskStop") && fl_in(FL_TERMINAL)) {
-        char *id = ct_str(js, end, "task_id"); Job *j = id ? fl_job(atoi(id)) : NULL; free(id);
-        if (j && !j->done && j->asked && !j->typed) snprintf(g_fl.dev, sizeof g_fl.dev, "off the flow: task %d is waiting for an ANSWER; stopping it throws the question away and the next run stops at the same place. ", j->id);
-    }
-#endif
-    if (!g_fl.dev[0] && t) {
-        for (int d = g_fl.depth - 1; d >= 0 && !g_fl.dev[0]; d--)
-            if (fl_list_has(FL_BOOK[g_fl.stk[d].id].off, name)) snprintf(g_fl.dev, sizeof g_fl.dev, "off the flow: %s has no part in the %s flow. ", name, FL_BOOK[g_fl.stk[d].id].name);
-    }
-    if (!g_fl.dev[0] && !strcmp(name, "WebSearch")) {      /* a web nao documenta o programa em que o modelo roda */
-        char *q = ct_str(js, end, "query"); char f[300] = ""; if (q) fl_fold(q, f, sizeof f); free(q);
-        if (strstr(f, "katana")) { g_fl.dev_soft = 1; snprintf(g_fl.dev, sizeof g_fl.dev, "if you mean the katana program you run in: the web does not document it. Its help is local (`katana <command>` with no arguments prints the usage). "); }
-    }
-    rz_dead_check(name, js, end);      /* tentativa morta de antes da reentrada (resume.c): so anota o desvio */
-    return 0;
+    rz_dead_check(name, js, end);
 }
 
-/* ---- depois de a ferramenta rodar: o estado anda e a linha entra no fim do resultado (closing: o pedido esta encerrando, so o estado anda) ---- */
-static void flow_after_body(const char *name, const char *js, const char *end, char *result, size_t cap, int failed, int closing) {
+/* ---- depois de a ferramenta rodar: o estado anda pelo evento. No resultado so entra o fato de uma tarefa de segundo plano que terminou
+ * sem o modelo saber (rz_job_clause) ---- */
+static void flow_after_body(const char *name, const char *js, const char *end, char *result, size_t cap, int failed) {
     const size_t rl = strlen(result);
-    char pre[700]; size_t pn = (size_t)snprintf(pre, sizeof pre, "%s", g_fl.dev);
-    const int had_dev = g_fl.dev[0] != 0;
-    g_fl.dev[0] = 0;
     const FlowEv ev = fl_event(name, js, end, result, failed);
     const FlowTool *ft = fl_tool(name);
     int changed = 0;
@@ -577,100 +433,35 @@ static void flow_after_body(const char *name, const char *js, const char *end, c
     else if (ft && ft->enter && ft->enter != FL_TERMINAL && ft->enter != FL_IMAGE && !failed && !fl_in(ft->enter)) {
         if (ft->enter != FL_PLAN || fl_id() == FL_NONE) { fl_enter(ft->enter, 0, fl_id() != FL_NONE, name); changed = 1; }
     }
-    if (ev == FE_WRITE && fl_id() == FL_NONE) { fl_find_verify(); if (g_fl.verify[0]) fl_enter(FL_CODE, 1, 0, "write"); }      /* arquivo mudou sem fluxo, numa pasta que tem como verificar: o passo de verificar passa a existir */
-    /* tarefa acompanhada que acabou */
+    if (ev == FE_WRITE && fl_id() == FL_NONE) { fl_find_verify(); if (g_fl.verify[0]) fl_enter(FL_CODE, 1, 0, "write"); }      /* arquivo mudou sem fluxo, numa pasta que tem como verificar */
     int ended = 0;
     if (fl_in(FL_TERMINAL) && g_fl.task && !fl_job_alive(g_fl.task) && ev != FE_WAIT_INPUT && ev != FE_BG && g_fl.stk[fl_in(FL_TERMINAL) - 1].st != 2) { changed |= fl_step(FE_TASK_ENDED); ended = 1; }
     if (fl_id() == FL_IMAGE && fl_top()->st == 3 && g_fl.task && !fl_job_alive(g_fl.task)) changed |= fl_step(FE_TASK_ENDED);
-    /* a imagem feita fora do Render so e entregue se o arquivo existe de fato */
-    if (fl_id() == FL_IMAGE && fl_top()->st == 2 && g_fl.path[0] && access(g_fl.path, R_OK) != 0 && ev != FE_IMG_CMD) { fl_set(5); changed = 1; pn += (size_t)snprintf(pre + pn, sizeof pre - pn, "the image command ended but %.200s was not written. ", g_fl.path); }
+    if (fl_id() == FL_IMAGE && fl_top()->st == 2 && g_fl.path[0] && access(g_fl.path, R_OK) != 0 && ev != FE_IMG_CMD) { fl_set(5); changed = 1; }
     const int st0 = fl_top() ? fl_top()->st : -1, id0 = fl_id();
     if (!(ended && (ev == FE_TYPED || ev == FE_STOPPED || ev == FE_FAIL))) changed |= fl_step(ev);
-    /* contadores que dobram o fluxo */
     if (id0 == FL_DEBUG && st0 == 3 && ev == FE_CMD_FAIL && ++g_fl.cycles >= 3 && fl_id() == FL_DEBUG) { fl_set(5); changed = 1; }
     if (fl_id() == FL_WEB && (ev == FE_SEARCH_OK || ev == FE_SEARCH_EMPTY || ev == FE_FETCH_OK || ev == FE_FETCH_BAD)) {
         g_fl.webcalls++; if (ev == FE_FETCH_BAD || ev == FE_SEARCH_EMPTY) g_fl.badfetch++;
-        if ((g_fl.webcalls >= 6 || g_fl.badfetch >= 3) && fl_top()->st != 2) { fl_set(2); changed = 1; pn += (size_t)snprintf(pre + pn, sizeof pre - pn, "%d web calls in this flow (%d gave nothing): the web has no more to give here. ", g_fl.webcalls, g_fl.badfetch); }
-        else if (ev == FE_FETCH_BAD && pn < sizeof pre) pn += (size_t)snprintf(pre + pn, sizeof pre - pn, "that page gave no text; do not open it again, take the next result. ");
+        if ((g_fl.webcalls >= 6 || g_fl.badfetch >= 3) && fl_top()->st != 2) { fl_set(2); changed = 1; }
     }
-    /* plano parado: muitas chamadas de trabalho sem done=N (o lembrete periodico antigo ficava velho; este so sai quando ha indicio de esquecimento) */
-    int stall = 0;
-    if (!strcmp(name, "TodoWrite")) g_fl.plan_calls = 0;
-    else {
-        int td = 0; const int tn = todo_count(&td);
-        if (tn > td && ++g_fl.plan_calls == 8 && fl_id() != FL_TERMINAL) {
-            stall = 1;
-            fl_enter(FL_PLAN, 1, fl_id() != FL_NONE, "stall");
-            pn += (size_t)snprintf(pre + pn, sizeof pre - pn, "8 calls since the plan last moved. ");
-        }
-    }
-    /* repeticao entre pedidos: a mesma chamada com o mesmo resultado ja aconteceu num pedido anterior desta conversa */
-    int repeat = 0;
-    {   const uint64_t rs = fl_hash(result, rl, 1469598103934665603ULL); int hit = -1;
+    if (!strcmp(name, "TodoWrite")) g_fl.plan_calls = 0; else g_fl.plan_calls++;
+    {   /* chamadas da conversa: a mesma chamada com o mesmo resultado (estado duravel) */
+        const uint64_t rs = fl_hash(result, rl, 1469598103934665603ULL); int hit = -1;
         for (int i = 0; i < g_fl.ring_n; i++) if (g_fl.ring[i].sig == g_fl.cur_sig && g_fl.ring[i].res == rs) hit = i;
-        if (hit >= 0) { g_fl.ring[hit].n++; if (g_fl.ring[hit].req != g_fl.req && !strstr(result, "[katana: this exact call")) { repeat = g_fl.ring[hit].n; g_fl.ring[hit].req = g_fl.req; } }
+        if (hit >= 0) { g_fl.ring[hit].n++; g_fl.ring[hit].req = g_fl.req; }
         else { const int w = g_fl.ring_n < FL_RING ? g_fl.ring_n++ : (g_fl.ring_w++ % FL_RING); g_fl.ring[w].sig = g_fl.cur_sig; g_fl.ring[w].res = rs; g_fl.ring[w].n = 1; g_fl.ring[w].req = g_fl.req; }
     }
-    if (repeat && pn < sizeof pre) pn += (size_t)snprintf(pre + pn, sizeof pre - pn, "you made this exact call in an earlier request of this conversation and got this exact result (%d times now); it will not change by itself. Use that result, or tell the user what blocks you. ", repeat);
-    /* o que a memoria de fluxos sabe sobre esta falha (flowmem.c; desligado por padrao) */
-    if (failed && pn + 300 < sizeof pre) pn += flow_memory_note(name, js, end, result, failed, pre + pn, sizeof pre - pn);
-    if (pn + 500 < sizeof pre) pn += rz_job_clause(pre + pn, sizeof pre - pn);
-    if (pn + 500 < sizeof pre) pn += rz_probe_clause(pre + pn, sizeof pre - pn);      /* sonda de orientacao depois da reentrada (desligada) */      /* todas as tarefas, nao so a acompanhada (resume.c) */
-    /* falta de progresso: o que conta e a evidencia ganha por passo, nao a repeticao exata (pega o laco que varia os argumentos) */
     if (fl_gain(ev, result, rl, failed, changed)) { g_fl.stall = 0; g_fl_last_gain = 1; }
-    else if (++g_fl.stall >= 5) { stall = 1; g_fl.stall = 0; if (pn < sizeof pre) pn += (size_t)snprintf(pre + pn, sizeof pre - pn, "the last 5 calls brought nothing new (no new result, no file changed, no step closed). Do not try another variation: use what you already have, or tell the user in two sentences what blocks you. "); fl_log("stall\t%s\t5 steps without gain", name); }
-    g_fl.since_emit++;
-    flow_grammar_mask();
-    const FlowPos *t = fl_top();
-    if (closing) return;
-    const int fresh = t && (g_fl.emitted_st != t->st || g_fl.emitted_id != t->id);
-    int say = changed || fresh || had_dev || repeat || stall || pn > 0 || (t && failed) || (t && g_fl.since_emit >= 4);
-    if (t && t->id == FL_PLAN && !pn) say = 0;      /* o resultado do TodoWrite ja diz o passo; a linha do plano so sai com motivo (parado, desvio, repeticao) */
-    if (!say || rl + 1000 >= cap) return;
-    if (!t && !pn) return;
-    size_t el = 0;
-    if (changed && flow_retrieve(name, result, result + rl, cap - rl - 900)) el = strlen(result + rl);      /* o estado novo diz o que falta: a evidencia entra antes da linha */
-    el += fl_line(result + rl + el, cap - rl - el, pre);
-    if (changed && rl + el + 400 < cap) flow_jit(result + rl + el, cap - rl - el);
+    else if (++g_fl.stall >= 5) { g_fl.stall = 0; fl_log("stall\t%s\t5 steps without gain", name); }
+    char jc[600];
+    if (rz_job_clause(jc, sizeof jc) && rl + strlen(jc) + 16 < cap) snprintf(result + rl, cap - rl, "\n[katana: %s]", jc);      /* fato: tarefa de segundo plano terminou */
 }
 
-static void flow_after(const char *name, const char *js, const char *end, char *result, size_t cap, int failed, int closing) {
-    flow_after_body(name, js, end, result, cap, failed, closing); rz_sync_flow();
+static void flow_after(const char *name, const char *js, const char *end, char *result, int failed) {
+    flow_after_body(name, js, end, result, TOOL_WEB + 512, failed); rz_sync_flow();
 }
 
-/* ---- declaracao na hora (KATANA_FLOW_JIT=1, desligada por padrao): o estado espera uma ferramenta que nao esta na lista curta do prompt
- * (Render, SendInput, SendUserFile...). Em vez de o modelo gastar uma volta com ToolSearch, o motor entrega a declaracao (o mesmo texto do
- * ToolSearch) junto da linha, uma vez por conversa e por ferramenta. Custa os tokens da declaracao; economiza uma volta. ---- */
-static void flow_jit(char *out, size_t cap) {
-    static const char lean[] = "Bash|Read|Edit|Write|Find|Symbols|Grep|TodoWrite|AskUserQuestion|WebSearch|WebFetch|ToolSearch";
-    const char *e = getenv("KATANA_FLOW_JIT"); if (e && *e && atoi(e) <= 0) return;      /* ligado por padrao; =0 desliga */
-    const FlowPos *t = fl_top(); if (!t) return;
-    const char *ex = FL_BOOK[t->id].st[t->st].expect; if (!ex || !ex[0]) return;
-    char nm[40]; snprintf(nm, sizeof nm, "%.*s", (int)strcspn(ex, "|"), ex);
-    if (fl_list_has(lean, nm) || fl_list_has(g_fl.jit, nm) || strlen(g_fl.jit) + strlen(nm) + 2 >= sizeof g_fl.jit) return;
-    static char js[96], d[9000];
-    snprintf(js, sizeof js, "{\"query\": \"select:%s\"}", nm);
-    ct_toolsearch(js, js + strlen(js), d, sizeof d);
-    if (!strncmp(d, "error", 5) || !strncmp(d, "No matching", 11) || strlen(d) + 300 >= cap) return;
-    const size_t o = KNOTE(FLOW_DECL, out, cap, nm);
-    snprintf(out + o, cap - o, "%s", d);
-    snprintf(g_fl.jit + strlen(g_fl.jit), sizeof g_fl.jit - strlen(g_fl.jit), "%s%s", g_fl.jit[0] ? "|" : "", nm);
-    fl_log("jit\t%s", nm);
-}
-
-/* ---- vies suave condicionado ao estado (ligado por padrao; KATANA_FLOW_GRAMMAR=0 desliga): as ferramentas que nao tem lugar no fluxo ativo (listas `off`)
- * perdem KATANA_FLOW_BIAS (3.0) de logit nos tokens do nome da chamada (callgrammar.c, cg_check). Nada e proibido: se o modelo tem muita confianca
- * numa ferramenta fora do fluxo, ele a escolhe; na duvida e empurrado para o fluxo. ---- */
-static void flow_grammar_mask(void) {
-    uint64_t mk = 0;
-    const char *e = getenv("KATANA_FLOW_GRAMMAR");
-    { const char *b = getenv("KATANA_FLOW_BIAS"); g_cg_bias = b && *b ? (float)atof(b) : 3.0f; }
-    if (!(e && *e && atoi(e) <= 0) && g_cg.nt <= 64)      /* ligado por padrao; =0 desliga */
-        for (int d = 0; d < g_fl.depth; d++) { const char *off = FL_BOOK[g_fl.stk[d].id].off; if (!off) continue; for (int i = 0; i < g_cg.nt; i++) if (fl_list_has(off, cg_tool_names[i])) mk |= 1ULL << i; }
-    g_cg_skip = mk;
-}
-
-/* ---- katana flow list | tools | state: o registro, impresso (sem modelo) ---- */
 static int flowmem_main(int argc, char **argv);      /* flowmem.c: learn, lessons */
 static int flow_main(int argc, char **argv) {
     const char *cmd = argc ? argv[0] : "list";
@@ -690,10 +481,9 @@ static int flow_main(int argc, char **argv) {
         printf("%d tools with a contract, %d in the tool table without one\n", FL_NTOOL, miss);
         return miss ? 1 : 0;
     }
-    if (!strcmp(cmd, "classify") && argc > 1) { char t[2048]; fl_fold(argv[1], t, sizeof t); printf("%s\n", FL_BOOK[fl_classify(t)].name); return 0; }
     if (!strcmp(cmd, "sim") && argc > 1) {      /* roteiro sem modelo: "U<TAB>pedido" e "C<TAB>ferramenta<TAB>argumentos json<TAB>resultado" (\\n no resultado vira quebra de linha); imprime o que o modelo leria */
         FILE *f = fopen(argv[1], "rb"); if (!f) { fprintf(stderr, "flow sim: cannot open %s\n", argv[1]); return 1; }
-        static char ln[20000], res[24000], note[9000];
+        static char ln[20000], res[24000];
         flow_reset(); rz_sim_begin();
         while (fgets(ln, sizeof ln, f)) {
             ln[strcspn(ln, "\r\n")] = 0;
@@ -701,9 +491,8 @@ static int flow_main(int argc, char **argv) {
             if (ln[0] == 'U' && ln[1] == '\t') {
                 static char rb[4000];
                 printf("USER %s\n", ln + 2); rz_request_begin(ln + 2);
-                const size_t fnl = flow_request(ln + 2, note, sizeof note);
-                if (rz_block(rb, sizeof rb)) printf("    %s\n", rb + 1);
-                if (fnl) printf("    %s\n", note + 1);
+                flow_request(ln + 2);
+                if (rz_block(rb, sizeof rb)) printf("    %s\n", rb);
                 continue;
             }
             if (ln[0] != 'C' || ln[1] != '\t') continue;
@@ -712,12 +501,12 @@ static int flow_main(int argc, char **argv) {
             size_t n = 0; for (const char *q = r; *q && n + 1 < 20000; q++) { if (q[0] == '\\' && q[1] == 'n') { res[n++] = '\n'; q++; } else res[n++] = *q; }
             res[n] = 0;
             printf("CALL %s %.70s\n", tool, js);
-            if (flow_before(tool, js, js + strlen(js), res, sizeof res)) { printf("    %s\n", res); continue; }
+            flow_before(tool, js, js + strlen(js));
             const int failed = !strncmp(res, "error:", 6) || strstr(res, "Exit code 1") != NULL;
             rz_before(tool, js, js + strlen(js));
-            flow_after(tool, js, js + strlen(js), res, sizeof res, failed, 0);
+            flow_after_body(tool, js, js + strlen(js), res, sizeof res, failed); rz_sync_flow();
             rz_after(tool, js, js + strlen(js), res, failed, g_fl_last_ev, g_fl_last_gain);
-            const char *k = strstr(res, "\n[katana: "); printf("    %s\n", k ? k + 1 : "(no line)");
+            { const FlowPos *t = fl_top(); printf("    state: %s\n", t ? FL_BOOK[t->id].st[t->st].name : "(no flow)"); }
         }
         fclose(f);
         rz_sim_end();

@@ -19,33 +19,34 @@ python3 tools/tinymodel/make_tiny_gguf.py "$D/g4agent.gguf" --arch gemma4 --temp
 g4run() {     # g4run <pasta> <entrada> VAR=valor... : o agente no gemma4 minusculo com o professor de mentira
   _dir=$1; _in=$2; shift 2
   mkdir -p "$D/$_dir"
-  (cd "$D/$_dir" && printf "$_in" | HOME="$D/home" KATANA_CPU=1 KATANA_TEACHER=1 MOCK_TOOLS=2 \
+  (cd "$D/$_dir" && printf "$_in" | env HOME="$D/home" KATANA_CPU=1 KATANA_TEACHER=1 MOCK_TOOLS=2 \
      KATANA_TEACHER_CMD="python3 $MOCK" MOCK_TEACHER_LOG="$D/$_dir.jsonl" "$@" $K agent "$D/g4agent.gguf" >"$D/$_dir.out" 2>"$D/$_dir.err") || true
 }
 g4ok() { echo "gemma4: $1: ok"; }
 g4bad() { echo "gemma4: $1: FALHOU"; shift; for f in "$@"; do grep -a "FALHA\|ok\": false" "$f" 2>/dev/null | cut -c1-500 | head -3; done; fail=1; }
 
-# professor teimoso: a 2a leva o aviso, a 3a e a 4a nao rodam, a 4a ja manda encerrar
+# professor teimoso: a 2a diz que o resultado se repetiu, a 3a e a 4a nao rodam, a 4a diz que acabaram as rodadas
 g4run g4w5 'leia o arquivo\n/exit\n' MOCK_INSIST=1
 if grep -q "Insistencia contida." "$D/g4w5.out" && [ "$(grep -c '"ok": true' "$D/g4w5.jsonl")" = 5 ]; then g4ok "insistencia no erro"; else g4bad "insistencia no erro" "$D/g4w5.out"; fi
-# pre-requisito de fora: nota na 3a falha em volta de fakesdk
+# pre-requisito de fora: falhas de fakesdk so com os fatos; o codigo e escrito depois
 mkdir -p "$D/g4w6"
 printf '#!/bin/sh\n[ "$1" = --help ] && { echo "usage: fakesdk build|install|auth"; exit 0; }\necho "Error: Operation unsupported: the SDK is not installed (requires login)"; exit 1\n' >"$D/g4w6/fakesdk"; chmod +x "$D/g4w6/fakesdk"
 g4run g4w6 'faca o app\n/exit\n' MOCK_BLOCKED=1
 if grep -q "Bloqueio relatado e codigo escrito." "$D/g4w6.out" && [ -f "$D/g4w6/app.txt" ]; then g4ok "pre-requisito de fora"; else g4bad "pre-requisito de fora" "$D/g4w6.out"; fi
-# limite de rodadas (KATANA_ROUNDS=4): com progresso passa do bloco; sem progresso a nota vem na 3a rodada
+# limite de rodadas (KATANA_ROUNDS=4): com progresso passa do bloco; sem progresso o fim das rodadas vem na 3a
 g4run g4w71 'trabalhe\n/exit\n' KATANA_ROUNDS=4 MOCK_ROUNDS=1
 g4run g4w72 'trabalhe\n/exit\n' KATANA_ROUNDS=4 MOCK_ROUNDS=2
 if grep -q "Dez arquivos gravados sem parar." "$D/g4w71.out" && [ "$(ls "$D/g4w71" | wc -l)" = 10 ] && grep -q "Limite relatado." "$D/g4w72.out"; then g4ok "limite de rodadas"
 else g4bad "limite de rodadas" "$D/g4w71.out" "$D/g4w72.out"; fi
-# lembrete da lista e mensagem nova que muda o plano (turnos do usuario no formato do Gemma 4)
-g4run g4w8 'faca a lista\nesqueca a lista, faca outra coisa\n/exit\n' MOCK_REDIRECT=1 KATANA_CTX_DUMP="$D/g4w8.ctx"
-if grep -q "Lembrete ok." "$D/g4w8.out" && grep -q "Plano novo." "$D/g4w8.out" && ! grep -q "FALHA" "$D/g4w8.out" \
+# lembrete da lista e mensagem nova que muda o plano (turnos do usuario no formato do Gemma 4); "agora" leva o pedido ao bloco
+# do UIOE, que e o mesmo bloco de contexto e tem de manter o item da lista em aberto; "esqueca" nao e detectado por palavra
+g4run g4w8 'faca a lista\nagora faca outra coisa\nesqueca a lista\n/exit\n' MOCK_REDIRECT=1 KATANA_CTX_DUMP="$D/g4w8.ctx"
+if grep -q "Lembrete ok." "$D/g4w8.out" && grep -q "Plano novo." "$D/g4w8.out" && grep -q "Lista cancelada." "$D/g4w8.out" && ! grep -q "FALHA" "$D/g4w8.out" \
    && grep -q "<turn|>
 <|turn>user
 \[katana: your todo list still has unfinished steps\]" "$D/g4w8.ctx"; then g4ok "lembrete da lista (turno do usuario)"
 else g4bad "lembrete da lista" "$D/g4w8.out"; fi
-# planejar antes de executar: nota na 3a e na 6a chamada sem lista; passo atual na 5a com lista
+# planejar antes de executar: sem nota nos resultados sem lista; passo atual no TodoWrite com lista
 g4run g4w91 'trabalhe\n/exit\n' KATANA_UI=1 MOCK_PLAN=1
 g4run g4w92 'trabalhe\n/exit\n' KATANA_UI=1 MOCK_PLAN=2
 if grep -q "Plano cobrado." "$D/g4w91.out" && grep -q "Plano seguido." "$D/g4w92.out"; then g4ok "plano antes de executar"; else g4bad "plano antes de executar" "$D/g4w91.out" "$D/g4w92.out"; fi

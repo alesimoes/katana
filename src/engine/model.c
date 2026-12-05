@@ -11,9 +11,6 @@ typedef struct {
     int hidden_exp;
     int hd_key;         /* largura de cada cabeca quando nao e dim/cabecas (qwen3moe) */
     int chat_fmt;       /* 0 = ChatML, 1 = Llama 3, 2 = Zephyr, 3 = [INST], 4 = texto simples, 5 = DeepSeek, 6 = Kimi, 7 = OLMoE, 8 = Gemma 4 */
-    const char *def_sys;    /* prompt de sistema que o template do modelo poe quando o usuario nao manda (Qwen2.5) */
-    int trim_msgs;          /* o template aplica |trim as mensagens */
-    int llama_hdr;          /* template do Llama 3.1/3.2: sempre abre com o bloco de sistema com a data */
     char bos_text[48], eos_text[48];    /* texto dos tokens bos/eos (formatos de conversa que os escrevem) */
     /* atencao latente (MLA, deepseek2): o cache guarda so o latente c_kv e a parte rope de k */
     int mla;            /* largura do latente (kv_lora_rank); 0 = atencao comum */
@@ -770,6 +767,8 @@ static Mat get_mat(const Tensors *ts, const char *name, size_t rows, size_t cols
     return m;
 }
 
+static int dl_form_init(const char *tmpl, const Tokenizer *tk, const char *bos, const char *eos);     /* dialect_parts.c */
+static void dl_form_kind(int *ok, int *kind, int *think);     /* dialect_parts.c */
 static int g_vocab_only;    /* toktest: carrega so metadados e vocabulario, sem os pesos */
 static int pre_kind(const char *sv, int sl);
 static int pre_has_nfc(int kind);
@@ -967,7 +966,6 @@ static void model_fid(Model *m, const char *path) {
 #endif
     for (int i = 0; i < 3; i++) m->fid = (m->fid ^ v[i]) * 0x9E3779B97F4A7C15ULL + (m->fid >> 29);
 }
-static int g_spec_tools = 0;        /* uma especializacao chamada tools.kspec foi aplicada: o modelo ja conhece as ferramentas do agente */
 static void load_model(Model *m, const char *path) {
     int64_t fsz = 0;
     const uint8_t *buf = map_file(path, &fsz);
@@ -997,9 +995,6 @@ static void load_model(Model *m, const char *path) {
             if (sl > 63) sl = 63;
             memcpy(c->arch, s, sl);
         } else if (kl > 9 && memcmp(k, "qwen4exp.", 9) == 0 && q4_kv(m, k, kl, t, &r)) {
-        } else if (t == 8 && key_is(k, kl, "katana.no_tool_decl")) {   /* GGUF fundido de uma especializacao que conhece as ferramentas */
-            int sl; const char *s = rd_str(&r, &sl);
-            if (sl > 0 && s[0] == '1') g_spec_tools = 1;
         } else if (t == 9 && key_is(k, kl, "tokenizer.ggml.tokens")) {
             uint32_t et = rd_u32(&r); uint64_t n = rd_u64(&r);
             if (et != 8) die("tokens: tipo inesperado");
@@ -1021,9 +1016,6 @@ static void load_model(Model *m, const char *path) {
         } else if (t == 8 && key_is(k, kl, "tokenizer.chat_template")) {
             int sl; const char *sv = rd_str(&r, &sl);
             tmpl = xalloc((size_t)sl + 1, 1); memcpy(tmpl, sv, sl);
-            c->tool_xml = strstr(tmpl, "<function=") != NULL;
-            c->glm_args = strstr(tmpl, "<arg_key>") != NULL;
-            c->tool_tmpl = strstr(tmpl, "tool") != NULL;
         } else if (t == 9 && key_is(k, kl, "tokenizer.ggml.scores")) {
             uint32_t et = rd_u32(&r); uint64_t n = rd_u64(&r);
             tk->score = xalloc(n, sizeof(float));
@@ -1114,9 +1106,9 @@ static void load_model(Model *m, const char *path) {
     else if (strcmp(c->arch, "qwen3") == 0) { c->rope_neox = 1; c->qk_norm = 2; }
     else if (strcmp(c->arch, "qwen3moe") == 0) { c->rope_neox = 1; c->qk_norm = 2; c->moe_norm = 1; }
     else if (strcmp(c->arch, "deepseek2") == 0) c->rope_neox = 0;
-    else if (strcmp(c->arch, "qwen35moe") == 0) { c->rope_neox = 1; c->qk_norm = 2; c->moe_norm = 1; c->attn_gated = 1; c->think = 1; }
-    else if (strcmp(c->arch, "qwen35") == 0) { c->rope_neox = 1; c->qk_norm = 2; c->attn_gated = 1; c->think = 1; }   /* Qwen3.8 denso: DeltaNet + atencao com portao + FFN denso */
-    else if (strcmp(c->arch, "qwen4exp") == 0) { c->q4e = 1; c->rope_neox = 1; c->qk_norm = 2; c->moe_norm = 1; c->attn_gated = 1; c->think = 1; }   /* Qwen3.8-Flash-Next */
+    else if (strcmp(c->arch, "qwen35moe") == 0) { c->rope_neox = 1; c->qk_norm = 2; c->moe_norm = 1; c->attn_gated = 1; }
+    else if (strcmp(c->arch, "qwen35") == 0) { c->rope_neox = 1; c->qk_norm = 2; c->attn_gated = 1; }   /* Qwen3.8 denso: DeltaNet + atencao com portao + FFN denso */
+    else if (strcmp(c->arch, "qwen4exp") == 0) { c->q4e = 1; c->rope_neox = 1; c->qk_norm = 2; c->moe_norm = 1; c->attn_gated = 1; }   /* Qwen3.8-Flash-Next */
     else if (strcmp(c->arch, "gemma4") == 0) {
         c->g4 = 1; c->rope_neox = 1; c->moe_norm = 1; g_gelu = 1;
         c->emb_scale = sqrtf((float)c->dim);
@@ -1185,29 +1177,18 @@ static void load_model(Model *m, const char *path) {
     if (tk->spm && !tk->score) tk->score = xalloc(tk->n, sizeof(float));
     if (c->add_bos < 0) c->add_bos = tk->spm;      /* SentencePiece comeca com BOS por padrao */
     tokenizer_finish(tk, merges, mlen, n_merges);
-    /* formato de conversa: pelo template do proprio modelo; sem template, pelo vocabulario */
-    if (tmpl && strstr(tmpl, "[gMASK]") && strstr(tmpl, "<sop>")) c->chat_fmt = 10;   /* glm4 */
-    else if (tmpl && strstr(tmpl, "<|turn>")) c->chat_fmt = 8;
-    else if (tmpl && strstr(tmpl, "<|im_start|>")) c->chat_fmt = 0;
-    else if (tmpl && strstr(tmpl, "<|start_header_id|>")) c->chat_fmt = 1;
-    else if (tmpl && strstr(tmpl, "<|user|>")) c->chat_fmt = 2;
-    else if (tmpl && strstr(tmpl, "[INST]")) c->chat_fmt = 3;
-    else if (tmpl && strstr(tmpl, "<|im_user|>")) c->chat_fmt = 6;
-    else if (tmpl && strstr(tmpl, "'User: '")) c->chat_fmt = 5;
-    else if (map_get(&tk->vocab, "<|im_start|>", 12) >= 0) c->chat_fmt = 0;
-    else if (map_get(&tk->vocab, "<|start_header_id|>", 19) >= 0) c->chat_fmt = 1;
-    else c->chat_fmt = 4;
-    if (tmpl && strcmp(c->arch, "olmoe") == 0 && strstr(tmpl, "<|user|>")) c->chat_fmt = 7;
-    if (c->go) c->chat_fmt = 9;     /* gpt-oss: formato harmony */
-    if (c->chat_fmt != 10) c->glm_args = 0;
-    if (c->glm_args && strstr(tmpl, "</think>")) c->think = 1;     /* a resposta abre com <think> (ou </think>, sem raciocinio) */
-    if (tmpl && strstr(tmpl, "You are Qwen, created by Alibaba Cloud. You are a helpful assistant."))
-        c->def_sys = "You are Qwen, created by Alibaba Cloud. You are a helpful assistant.";
-    if (tmpl && c->chat_fmt == 8 && strstr(tmpl, "| trim")) c->trim_msgs = 1;
-    if (tmpl && strstr(tmpl, "|trim")) c->trim_msgs = 1;
-    if (tmpl && strstr(tmpl, "Cutting Knowledge Date")) c->llama_hdr = 1;
     if (c->bos >= 0 && c->bos < tk->n && tk->toklen[c->bos] < 48) { memcpy(c->bos_text, tk->tok[c->bos], tk->toklen[c->bos]); }
     if (c->eos >= 0 && c->eos < tk->n && tk->toklen[c->eos] < 48) { memcpy(c->eos_text, tk->tok[c->eos], tk->toklen[c->eos]); }
+    dl_form_init(tmpl, tk, c->add_bos ? "" : c->bos_text, c->eos_text);     /* dialeto: as pecas da conversa saem do template (dialect_parts.c) */
+    /* formato de conversa e de chamada: so o que o dialeto achou no template (nada por substring) */
+    {
+        int ok, kind, think; dl_form_kind(&ok, &kind, &think);
+        c->chat_fmt = !ok ? 4 : kind == DLC_G4 ? 8 : kind == DLC_GLM ? 10 : 0;
+        c->glm_args = kind == DLC_GLM;
+        c->tool_xml = kind == DLC_XML;
+        c->tool_tmpl = ok && kind != DLC_NONE;
+        c->think = think;
+    }
     free(tmpl);
     if (g_vocab_only) return;
     if (c->q4e) q4_config(m);

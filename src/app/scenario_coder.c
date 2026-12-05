@@ -28,23 +28,21 @@ static int x7c_request(const char *t) {
     g_x7c_blk = "";
     setenv("KATANA_UIOE", "pack", 1); setenv("KATANA_UIOE_DET", "1", 1);
     if (!g_x7c_sess) g_x7c_sess = uioe_session_new();
-    if (g_x7c_sess) snprintf(g_x7c_sess->card, sizeof g_x7c_sess->card, "%s", m->card ? m->card : "");      /* como no laco: a ficha vai para "Not found / limits" */
     static char blk[10000]; UioePrep pp; memset(&pp, 0, sizeof pp); blk[0] = 0;
     if (g_x7c_sess && uioe_prepare(g_x7c_sess, NULL, m->text, blk, sizeof blk, &pp) && strstr(blk, "[katana: context for this request") && strstr(blk, "[end of context]")) {
         g_x7c_blk = cu_fmt("%s", blk);
         m->text = cu_fmt("%s\n\n%s", m->text, blk);
         uioe_commit(g_x7c_sess);            /* o que o bloco mostrou conta como mostrado para o Read */
-        m->card = NULL;                     /* com bloco a ficha ja esta nele: sem nota */
         return 1;
     }
     static char pn[2400];
     if (place_note(m->text, pn, sizeof pn)) m->text = cu_fmt("%s\n\n%s", m->text, pn);
     return 0;
 }
-/* `Next: Read FILE lines a-b, ...`: faz a leitura que o bloco manda; 1 se leu */
+/* `Suggested next: Read FILE lines a-b, ...`: faz a leitura que o bloco sugere; 1 se leu */
 static int x7c_next_read(const Scn *s, const char **out) {
-    const char *nx = strstr(g_x7c_blk, "\nNext: Read "); if (!nx) return 0;
-    nx += 12;
+    const char *nx = strstr(g_x7c_blk, "\nSuggested next: Read "); if (!nx) return 0;
+    nx += 22;
     char file[300]; const size_t k = strcspn(nx, " "); int a = 0, b = 0;
     if (!k || k >= sizeof file) return 0;
     memcpy(file, nx, k); file[k] = 0;

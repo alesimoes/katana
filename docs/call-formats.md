@@ -145,6 +145,21 @@ allowed it gives up and leaves the call alone (counted in `g_cg.gaveup`). `KATAN
 `=2` prints each correction. The earlier constraint in `forward.c` (JSON calls from the `<tools>` block, and only the
 function name in XML) is still used for formats this module does not handle.
 
+After a call closes, the rest of the turn may only hold whitespace, another call or the turn end (the native formats
+have no text after the calls).
+
+Made-up envelopes (2026-12-05): a model that decides to act but writes `<Bash>ls</Bash>`, `<ToolCall>`, `<tool_code>`,
+`<function=..>` without the opener, or a bare `{"name": "Read", ...}` used to bypass the grammar. A cheap scanner
+follows the answer text (not the reasoning, not inside ``` fenced blocks); a candidate span starts with `<` or `{` at
+line start or after whitespace/punctuation, so `List<T>`, `<b>`, HTML and inline code do not trigger. A span counts
+when the name after `<` is one of the agent's tools (table, `<tools>` block and MCP tools) or a call word, or when the
+JSON key is `name`/`tool`/`tool_name`/`function` and its value is a tool name. Early repair (before the token is
+accepted): the accepted part of the span is still a prefix of the native opener (`<`, `<tool`), so the diverging
+token is replaced by the rest of the opener and the grammar continues; nothing in the cache is undone. Late repair (the
+made-up span already went in): the native opener is forced on a new line and the made-up text stays as text before the
+call (rolling back would mean undoing the recurrent state mid-generation). Each repair writes one `[call repair]` line
+to the agent log (`when=early|late fmt=.. n=.. text=..`). Argument text stays free.
+
 Integration: `gen_console` in `src/app/console.c` (the sampling loop of the agent): `cg_turn_begin` when a
 generation starts, `cg_check` on the sampled token, `cg_after` on the accepted token.
 

@@ -7,8 +7,10 @@
  *   app/     console, servidor HTTP, subcomandos e main
  */
 #include "engine/base.c"               /* includes, utilitarios, pool de threads, mapa string->int */
+#include "engine/dialect.c"            /* dialeto do modelo: interpreta o template de conversa do GGUF (unico lugar que conhece formatos) */
 #include "engine/model.c"              /* estruturas, leitura do GGUF, tipos de quantizacao, carga do modelo */
 #include "engine/tokenizer.c"          /* tokenizadores (BPE, SentencePiece, pre-tokenizacao por familia) */
+#include "engine/dialect_parts.c"      /* dialeto: marcas de turno, chamada e resultados recortadas do template do modelo */
 #include "engine/cpu_kernels.c"        /* matematica e produtos na CPU (float, inteiros, VNNI), backends de GPU base */
 #include "engine/cpu_lowbit.c"         /* produtos inteiros dos tipos de poucos bits (IQ2/IQ3/IQ4, Q2_0): AVX2 e AVX-512 */
 #include "engine/shards.c"             /* SHA-256 e shards (pesos ja no layout da GPU) */
@@ -70,7 +72,6 @@
 #include "agent/fmt_gemma4.c"          /* ferramentas no formato nativo do Gemma 4 */
 #include "agent/prefix_cache.c"        /* cache de prefixo persistente e aquecimento */
 #include "agent/snapshots.c"            /* fotos do estado recorrente na RAM, para voltar atras */
-#include "agent/fmt_harmony.c"         /* ferramentas no formato harmony (gpt-oss) */
 #include "agent/reuse.c"               /* chamada de leitura repetida na conversa: resultado ainda no contexto, nao roda de novo (KATANA_REUSE) */
 #include "agent/reqcard.c"             /* ficha do pedido: fatos que o usuario ja deu, lembrados nas mensagens seguintes */
 #include "agent/facts.c"               /* caderno de fatos e leitura por diferenca */
@@ -186,10 +187,11 @@
 #include "agent/mcp_serve.c"           /* katana mcp serve: o katana como servidor MCP (stdio) */
 #include "agent/callgrammar.c"         /* chamadas de ferramenta validas por construcao (nome, chaves, valores tipados) */
 #include "agent/teacher.c"             /* modo professor: um modelo maior responde no lugar do local (API de mensagens) */
-#include "agent/flow.c"                /* fluxos declarados (playbooks), estado por conversa e a linha [katana: next ...] (docs/flows.md) */
+#include "agent/flow.c"                /* fluxos declarados (playbooks): o estado do trabalho por eventos, lido pelo estado duravel (docs/flows.md) */
 #include "agent/flowmem.c"             /* memoria de fluxos: licoes de "falha seguida de sucesso", recuperacao pelo estado, reordenacao pelo modelo */
 #include "agent/resume.c"              /* estado duravel do trabalho: registro de eventos, carga, ponto de salvamento (docs/flow-resume.md) */
 #include "agent/resume_note.c"         /* as projecoes do estado: bloco resume, capsula, katana flow state */
+#include "agent/reqctx.c"              /* o bloco unico de contexto de cada pedido, no fim da mensagem do usuario (docs/harness.md) */
 #include "agent/loop.c"                /* sessoes (gravar, retomar) e o laco do agente */
 #include "agent/sessfail.c"            /* katana agentlog: falhas de conversa nas sessoes gravadas (chamada repetida, fato pedido de novo, plano refeito) */
 #include "agent/agentlog.c"            /* katana agentlog: chamadas, falhas e repeticoes por ferramenta no registro de acoes */
@@ -201,6 +203,7 @@
 #include "app/importer.c"              /* katana import: conversas de fora -> dados de treino no formato do modelo */
 #include "app/knowledge.c"             /* katana knowledge: notas de texto das sessoes anteriores (build, search, stats) */
 #include "app/distill.c"               /* katana distill: um modelo professor trabalha com as ferramentas do katana */
+#include "app/heldout.c"               /* tarefas separadas do codebench (o portao): nunca viram dados de treino */
 #include "app/learn.c"                 /* katana export (sessoes -> dados) e katana learn (aprende com o proprio uso) */
 #ifndef KATANA_BUILD
 #define KATANA_BUILD "?"
@@ -218,6 +221,7 @@ static const char KATANA_CHANGES[] = "";
 #endif
 #include "app/webui.c"                 /* a pagina do agente no navegador (katana serve --agent, katana web; docs/web.md) */
 #include "app/codebench.c"             /* katana codebench: o juiz (tarefas com testes escondidos): run, verify, compare, list */
+#include "app/forge.c"                 /* katana codebench forge: tarefas novas por mutacao e reescrita das existentes */
 #include "app/update.c"                /* katana update: compila, confere e troca o programa instalado */
 #include "app/specialize.c"            /* katana specialize: versoes especialistas (teacher, tools, code) de ponta a ponta */
 #include "app/curriculum.c"            /* katana curriculum: as convencoes (KATANA.md, skills, MCP) viram dados de treino */

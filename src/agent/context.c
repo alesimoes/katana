@@ -19,25 +19,26 @@ static void ah_clear(AHist *h) { for (int i = 0; i < h->n; i++) free(h->v[i].s);
 static void ah_render(const AHist *h, const char *sys, Buf *o) {
     buf_clear(o);
     if (g_ah_g4) {      /* gemma4: mensagens ja no texto exato do cache (u: so o pedido; a: resposta; t: resposta de ferramenta) */
-        if (sys[0] || g4_think()) { buf_str(o, "<|turn>system\n"); if (g4_think()) buf_str(o, "<|think|>\n"); buf_str(o, sys); buf_str(o, "<turn|>\n"); }
+        { char *st = dl_sys(sys, NULL); if (st) buf_str(o, st); free(st); }      /* turno do sistema como o template escreve */
         for (int i = 0; i < h->n; i++) {
             const char r = h->v[i].role;
             if (r == 'u') {
-                if (i) buf_str(o, "<turn|>\n");
-                buf_str(o, "<|turn>user\n"); buf_str(o, h->v[i].s); buf_str(o, "<turn|>\n<|turn>model\n"); buf_str(o, g4_answer_pre());
+                if (i) buf_str(o, tf_end());
+                size_t un; const char *u = dl_user_span(h->v[i].s, &un);      /* aparado quando o template apara, como no turno ao vivo */
+                buf_str(o, tf_user()); buf_add(o, u, un); buf_str(o, tf_end()); buf_str(o, tf_asst()); buf_str(o, think_pre());
             } else {
                 buf_str(o, h->v[i].s);
-                if (r == 't' && g4_think()) buf_str(o, "<|channel>thought\n");
+                if (r == 't') buf_str(o, g_dlf.res_after);      /* resultados dentro do turno do modelo: o que o template poe depois deles */
             }
         }
         return;
     }
-    if (sys[0]) { buf_str(o, tf_sys()); buf_str(o, sys); buf_str(o, tf_end()); }     /* sem prompt de sistema: sem o bloco (o agente sempre tem um) */
-    else if (g_glm) buf_str(o, "[gMASK]<sop>");
+    { char *st = dl_sys(sys, NULL); if (st) buf_str(o, st); free(st); }      /* turno do sistema (ou so o comeco da conversa) como o template escreve */
     for (int i = 0; i < h->n; i++) {
         if (i) buf_str(o, tf_end());
         buf_str(o, h->v[i].role == 'a' ? tf_asst() : h->v[i].role == 't' ? tf_tool() : tf_user());
-        buf_str(o, h->v[i].s);
+        if (h->v[i].role == 'u') { size_t un; const char *u = dl_user_span(h->v[i].s, &un); buf_add(o, u, un); }      /* aparado quando o template apara, como no turno ao vivo */
+        else buf_str(o, h->v[i].s);
     }
 }
 static int ah_count(const Model *m, const char *t) {
@@ -178,9 +179,11 @@ static int ah_call_key(const char *s, int k, char *name, size_t nc, char *key, s
 /* guarda um resultado que sai do contexto; o aviso no lugar dele da o caminho para o Read trazer de volta. 0600 em pasta
    0700: e o mesmo conteudo que ja esta nas sessoes gravadas. */
 static int g_cp_seq; static char g_cp_dir[700];      /* fora da funcao: o gerador de curriculo zera os dois a cada conversa (pasta HOME propria) */
+static int g_cp_pure;      /* 1: so o texto muda (ctx_trim_results): nada vai para o disco nem para as tabelas de leitura do laco */
 static int cp_stash(const char *a, size_t n, char *path, size_t cap) {
     int *const seqp = &g_cp_seq; char *const dir = g_cp_dir; const size_t dirsz = sizeof g_cp_dir;
     path[0] = 0;
+    if (g_cp_pure) return 0;
     if (!dir[0]) {
         const char *home = getenv("HOME");
         if (!home || !*home) return 0;
@@ -334,8 +337,10 @@ static int ah_mask_at(AHist *h, int from, size_t budget, int keep_from, int firs
             const size_t kept = 160 + (!strcmp(R[i].name, "WebSearch") || !strcmp(R[i].name, "WebFetch") ? AH_WEB_KEEP + 16 : 0);
             if (n <= kept + 200) continue;      /* tirar quase nao liberaria nada */
             R[i].drop = 1; total -= n - kept; out++;
-            ru_forget(R[i].name, R[i].key);      /* o resultado saiu do contexto: a mesma chamada roda de novo (reuse.c) */
-            if (!strcmp(R[i].name, "Read")) rd_forget_key(R[i].key);      /* o que esse Read entregou saiu do contexto: uma releitura entrega de novo */
+            if (!g_cp_pure) {
+                ru_forget(R[i].name, R[i].key);      /* o resultado saiu do contexto: a mesma chamada roda de novo (reuse.c) */
+                if (!strcmp(R[i].name, "Read")) rd_forget_key(R[i].key);      /* o que esse Read entregou saiu do contexto: uma releitura entrega de novo */
+            }
         }
     if (left) { *left = total; g_ah_first = h->n; for (int i = 0; i < nr; i++) if (R[i].drop) { g_ah_first = R[i].msg; break; } return out; }
     for (int i = 0; i < nr; i++) {                       /* saiu a leitura inteira: as notas "mudou/nao mudou" que apontam para ela saem junto */
@@ -378,6 +383,35 @@ static int ah_mask_at(AHist *h, int from, size_t budget, int keep_from, int firs
     return out;
 }
 static int ah_mask(AHist *h, int from, size_t budget, int keep_from) { return ah_mask_at(h, from, budget, keep_from, 0, 4, NULL); }
+/* A politica de corte de resultados, exposta para quem monta conversas fora do laco (importacao de sessoes para treino): tira os
+   resultados de ferramenta mais velhos primeiro (leitura inteira superada por outra mais nova, depois o resto), nunca os das ultimas
+   AH_KEEP_ROUNDS rodadas, ate sobrarem `budget` bytes de resultados; no lugar fica a nota KN_REMOVED com o fim da saida de um comando,
+   os nomes que o arquivo lido define ou as linhas da web que casam com a busca. Sem efeito fora do texto (nada vai para o disco nem
+   para as tabelas de leitura). Devolve quantos resultados sairam. */
+static int ctx_trim_results(AHist *h, size_t budget) {
+    g_cp_pure = 1;
+    const int n = ah_mask_at(h, 0, budget, 0, 0, 4, NULL);
+    g_cp_pure = 0;
+    return n;
+}
+/* os arquivos mais recentes que o trabalho tocou (Read, Edit, Write), do mais novo para o mais velho: vao no resumo da compactacao,
+   para o modelo saber onde estava sem reler a conversa. 1 se acrescentou algo */
+static int cp_recent_files(const AHist *h, Buf *o) {
+    char seen[8][200]; int ns = 0;
+    for (int i = h->n - 1; i >= 0 && ns < 8; i--) {
+        if (h->v[i].role != 'a') continue;
+        char nm[48], key[200];
+        for (int k = 0; ah_call_key(h->v[i].s, k, nm, sizeof nm, key, sizeof key) && ns < 8; k++) {
+            if (!key[0] || (strcmp(nm, "Read") && strcmp(nm, "Edit") && strcmp(nm, "Write") && strcmp(nm, "NotebookEdit"))) continue;
+            int dup = 0; for (int j = 0; j < ns; j++) if (!strcmp(seen[j], key)) dup = 1;
+            if (!dup) snprintf(seen[ns++], sizeof seen[0], "%s", key);
+        }
+    }
+    if (!ns) return 0;
+    buf_str(o, "\n\n[Files used most recently, newest first]");
+    for (int j = 0; j < ns; j++) { buf_str(o, "\n- "); buf_str(o, seen[j]); }
+    return 1;
+}
 /* custo do sufixo: tudo depois do primeiro byte mudado e lido de novo, entao quem mexe so no que vem depois de uma foto do
    estado rele menos, mas tambem libera menos. Compara a ordem de sempre (0) com cada foto, entre resultados igualmente
    dispensaveis (superados ou velhos, fora da etapa atual: as duas primeiras voltas), pelo custo por rodada do ciclo:
@@ -443,7 +477,7 @@ static void ah_cut(Buf *o, const char *s, size_t cap) {
 static char *ah_summary(Model *m, const AHist *h, int upto) {
     const Config *c = &m->cfg;
     const Tokenizer *tk = &m->tk;
-    const int im_end = map_get(&tk->vocab, "<|im_end|>", 10);
+    const int im_end = g_dlf.stop_answer;     /* fim da resposta, achado no template */
     Buf tx = {0};
     for (int i = 0; i < upto; i++) {
         const char *s = h->v[i].s;
@@ -469,18 +503,13 @@ static char *ah_summary(Model *m, const AHist *h, int upto) {
         buf_add(&t2, tx.p, a); buf_str(&t2, "\n[...]\n"); buf_add(&t2, tx.p + bs, tx.n - bs);
         free(tx.p); tx = t2;
     }
-    Buf pr = {0};
-    buf_str(&pr, g_ah_g4 ? "<|turn>system\nVoce resume conversas de forma fiel e curta.<turn|>\n<|turn>user\n"
-                         : g_glm ? "[gMASK]<sop><|system|>Voce resume conversas de forma fiel e curta.<|user|>"
-                         : "<|im_start|>system\nVoce resume conversas de forma fiel e curta.<|im_end|>\n<|im_start|>user\n");
-    buf_str(&pr, "Resuma a conversa abaixo em no maximo 15 linhas, no idioma da conversa: o que o usuario quer, fatos e decisoes, "
+    Buf pu = {0};
+    buf_str(&pu, "Resuma a conversa abaixo em no maximo 15 linhas, no idioma da conversa: o que o usuario quer, fatos e decisoes, "
                  "arquivos, comandos e ferramentas usados com os resultados importantes, e o que ainda falta fazer. Nao invente nada.\n\n<conversa>\n");
-    buf_str(&pr, tx.p); free(tx.p);
-    if (g_ah_g4) { buf_str(&pr, "</conversa><turn|>\n<|turn>model\n"); buf_str(&pr, g4_answer_pre()); }
-    else {
-        buf_str(&pr, "</conversa>"); buf_str(&pr, tf_end()); buf_str(&pr, tf_asst());
-        buf_str(&pr, think_off(c));
-    }
+    buf_str(&pu, tx.p); free(tx.p);
+    buf_str(&pu, "</conversa>");
+    Buf pr = {0};
+    { char *f = dl_first_off("Voce resume conversas de forma fiel e curta.", pu.p); buf_str(&pr, f ? f : ""); free(f); free(pu.p); }      /* pedido de resumo no formato do modelo, sem raciocinio */
     Ids ids = {0};
     if (c->add_bos && c->bos >= 0) ids_push(&ids, c->bos);
     encode(tk, pr.p, &ids);
@@ -520,21 +549,23 @@ static int cp_live_on(void) { const char *e = getenv("KATANA_COMPACT_LIVE"); ret
 static char *ah_summary_live(Model *m, int pos, const char *pending) {
     const Config *c = &m->cfg;
     const Tokenizer *tk = &m->tk;
-    const int im_end = map_get(&tk->vocab, "<|im_end|>", 10);
+    const int im_end = g_dlf.stop_answer;     /* fim da resposta, achado no template */
     const int tcall = g_ah_g4 ? map_get(&tk->vocab, "<|tool_call>", 12) : -1;
     Buf pr = {0};
     if (g_ah_g4) {
-        static const char MO[] = "<turn|>\n<|turn>model\n", TH[] = "<|channel>thought\n";
+        const char *TH = g_dlf.res_after ? g_dlf.res_after : "";
+        char MO[64]; snprintf(MO, sizeof MO, "%s%s", tf_end(), tf_asst());
         const char *cut = NULL;
         for (const char *q = strstr(pending, MO); q; q = strstr(q + 1, MO)) cut = q;      /* o pendente e um turno do usuario */
-        if (cut) { buf_add(&pr, pending, (size_t)(cut - pending)); buf_str(&pr, "\n\n" CP_NOTE "<turn|>\n"); }
+        if (cut) { buf_add(&pr, pending, (size_t)(cut - pending)); buf_str(&pr, "\n\n" CP_NOTE); buf_str(&pr, tf_end()); }
         else {          /* resultados de ferramenta (ou nada): fecha o turno do modelo; tira o canal de pensamento ja aberto */
             size_t n = strlen(pending);
-            if (n >= sizeof TH - 1 && !strcmp(pending + n - (sizeof TH - 1), TH)) n -= sizeof TH - 1;
+            const size_t thl = strlen(TH);
+            if (thl && n >= thl && !strcmp(pending + n - thl, TH)) n -= thl;
             buf_add(&pr, pending, n);
-            buf_str(&pr, "<turn|>\n<|turn>user\n" CP_NOTE "<turn|>\n");
+            buf_str(&pr, tf_end()); buf_str(&pr, tf_user()); buf_str(&pr, CP_NOTE); buf_str(&pr, tf_end());
         }
-        buf_str(&pr, "<|turn>model\n<|channel>thought\n<channel|>");
+        buf_str(&pr, tf_asst()); buf_str(&pr, think_off());
     } else {
         char K[64]; snprintf(K, sizeof K, "%s%s", tf_end(), tf_asst());
         const char *cut = NULL;
@@ -543,7 +574,7 @@ static char *ah_summary_live(Model *m, int pos, const char *pending) {
         else if (!*pending) { buf_str(&pr, tf_end()); buf_str(&pr, tf_user()); buf_str(&pr, CP_NOTE); }     /* /compact: turno novo */
         else return NULL;
         buf_str(&pr, K);
-        buf_str(&pr, think_off(c));
+        buf_str(&pr, think_off());
     }
     if (getenv("KATANA_COMPACT_DUMP")) { FILE *df = fopen(getenv("KATANA_COMPACT_DUMP"), "ab"); if (df) { fputs(pr.p, df); fputs("\n=====\n", df); fclose(df); } }   /* teste */
     Ids ids = {0};
@@ -640,7 +671,7 @@ static int agent_compact(Model *m, AHist *h, const char *sys, const char *pendin
             if (rq) req = rq + strlen(CP_REQ_HEAD);                 /* pedido original dentro de um resumo anterior */
             AHist nh = {0};
             Buf u = {0};
-            buf_str(&u, CP_SUM_HEAD); buf_str(&u, sm); { Buf fx = {0}; if (facts_text(&fx)) { buf_str(&u, "\n\n"); buf_str(&u, fx.p); } free(fx.p); } if (g_todo[0]) { buf_str(&u, "\n\n[Your todo list]\n"); buf_str(&u, g_todo); } rz_capsule(&u); buf_str(&u, CP_REQ_HEAD); buf_str(&u, req);
+            buf_str(&u, CP_SUM_HEAD); buf_str(&u, sm); { Buf fx = {0}; if (facts_text(&fx)) { buf_str(&u, "\n\n"); buf_str(&u, fx.p); } free(fx.p); } if (g_todo[0]) { buf_str(&u, "\n\n[Your todo list]\n"); buf_str(&u, g_todo); } cp_recent_files(h, &u); rz_capsule(&u); buf_str(&u, CP_REQ_HEAD); buf_str(&u, req);
             fprintf(stderr, "%s[resumo]\n%s%s\n", CE(C_DIM), sm, CE(C_RESET));
             ah_push(&nh, 'u', u.p, u.n);
             /* as ultimas rodadas ficam inteiras: o resumo perde nomes e detalhes, e o modelo relia tudo */
@@ -672,7 +703,7 @@ static int agent_compact(Model *m, AHist *h, const char *sys, const char *pendin
         if (sm) {
             AHist nh = {0};
             Buf u = {0};
-            buf_str(&u, "[Resumo da conversa anterior, feito para economizar contexto]\n"); buf_str(&u, sm); { Buf fx = {0}; if (facts_text(&fx)) { buf_str(&u, "\n\n"); buf_str(&u, fx.p); } free(fx.p); } if (g_todo[0]) { buf_str(&u, "\n\n[Your todo list]\n"); buf_str(&u, g_todo); }
+            buf_str(&u, "[Resumo da conversa anterior, feito para economizar contexto]\n"); buf_str(&u, sm); { Buf fx = {0}; if (facts_text(&fx)) { buf_str(&u, "\n\n"); buf_str(&u, fx.p); } free(fx.p); } if (g_todo[0]) { buf_str(&u, "\n\n[Your todo list]\n"); buf_str(&u, g_todo); } cp_recent_files(h, &u);
             rz_capsule(&u);
             fprintf(stderr, "%s[resumo]\n%s%s\n", CE(C_DIM), sm, CE(C_RESET));
             ah_push(&nh, 'u', u.p, u.n);
@@ -775,6 +806,15 @@ static int compact_test(void) {
         AHist e = {0}; for (int i = 0; i < h.n; i++) ah_push(&e, h.v[i].role, h.v[i].s, strlen(h.v[i].s));
         CK(ah_mask_at(&e, 0, by - 2000, 0, 4, 2, NULL) == 1 && !strcmp(e.v[2].s, T(0)) && strstr(e.v[6].s, "Bash make test was removed"), "com o corte, o que vem antes fica byte a byte");
         ah_clear(&e); free(e.v); free(r.p);
+        /* a politica exposta para a importacao: mesmo corte, sem disco; as ultimas rodadas ficam */
+        AHist f = {0}; for (int i = 0; i < h.n; i++) ah_push(&f, h.v[i].role, h.v[i].s, strlen(h.v[i].s));
+        const int seq0 = g_cp_seq;
+        const int cut = ctx_trim_results(&f, 4000);
+        CK(cut >= 1 && g_cp_seq == seq0 && strstr(f.v[2].s, "was removed to save context") && strstr(f.v[f.n - 1].s, "R6 "), "ctx_trim_results: tira os velhos, nada no disco, a ultima rodada fica");
+        CK(!strstr(f.v[6].s, "to see it again, Read"), "ctx_trim_results: sem caminho de arquivo guardado");
+        Buf rf = {0};
+        CK(cp_recent_files(&h, &rf) && strstr(rf.p, "- c.c\n- a.c\n- b.c"), "resumo: arquivos mais recentes primeiro, sem repetir");
+        free(rf.p); ah_clear(&f); free(f.v);
     }
     CK(ah_mask(&h, 0, 19200, 0) == 1 && strstr(T(0), "result of Read a.c was removed"), "a leitura superada sai primeiro");
     CK(strstr(T(0), "newer reading") != NULL, "superada: nao manda trazer de volta");

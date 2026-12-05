@@ -6,19 +6,16 @@
  *
  * O tipo diz a classe da nota (ORDEM manda o modelo fazer algo; INFO conta um fato; ESTADO conta o que o usuario fez), onde ela entra
  * (RESULT = fim de um resultado de ferramenta, REQUEST = fim do pedido do usuario, TURN = turno proprio) e se entra no orcamento.
- * Quem escreve em uma saida que ja tem texto passa `out + n, cap - n`; knote nunca apaga o que veio antes. */
+ * Quem escreve em uma saida que ja tem texto passa `out + n, cap - n`; knote nunca apaga o que veio antes.
+ * Regra do arnes (docs/harness.md): dentro de um resultado de ferramenta so entra INFO (truncamento, erro, repeticao, o que a leitura
+ * deixou de fora); o que o motor sabe sobre o pedido vai num bloco unico no fim da mensagem do usuario (agent/reqctx.c), rotulado como
+ * informacao; ORDEM so em turno proprio (TURN: resposta final que faltou, verificacao que nao rodou, lista em aberto, resumo). */
 
 typedef enum {
-    KN_PLAN_FIRST, KN_PLAN_STILL,          /* R7, R8: pedir o plano (3a e 6a chamada que nao seja so leitura) */
     KN_REPEAT1, KN_REPEATN,                /* R1, R2: chamada identica que ja deu certo (2a vez; 3a em diante) */
     KN_SAME_RESULT,                        /* R3: mesma chamada, mesmo resultado */
-    KN_FAIL_AROUND, KN_FAIL_ROW,           /* R4, R5: falhas em volta da mesma coisa; falhas seguidas */
     KN_ROUNDS,                             /* R6: ultima rodada de ferramentas do pedido */
     KN_TODO_OPEN,                          /* T1: o modelo parou com passos em aberto (turno proprio) */
-    KN_NO_TTY, KN_NOT_IN_PATH,             /* R19, R20: comando que quer terminal (pergunta ao usuario); programa fora do PATH (loop.c, depois de um Bash) */
-    KN_USER_DONE,                          /* Q5: o usuario diz que algo ja esta feito/instalado ou que o modelo esta em loop (loop.c, entrada do pedido) */
-    KN_GIVE_CMD,                           /* Q4: o usuario pede para RECEBER o comando/texto (loop.c, entrada do pedido): responder com ele, sem ferramentas */
-    KN_TODO_PREV,                          /* Q3: pedido novo com lista antiga em aberto (loop.c, entrada do pedido); so sai SEM bloco do UIOE: com bloco vira clausula de `Not found / limits` (ctxb.c) */
     KN_LINKS,                              /* R10: arquivos ligados ainda nao lidos (grafo do Find) */
     KN_READ_CURSOR,                        /* R12: Read continua de onde o anterior parou */
     KN_READ_SEEN, KN_READ_SEEN_ALL,        /* R12b: faixa pedida quase toda ja entregue (offset deslocado): segue do primeiro trecho novo / nada novo */
@@ -34,11 +31,8 @@ typedef enum {
     KN_CUT,                                /* R18: mensagem de canal cortada */
     KN_PLACE,                              /* Q1: pasta citada que nao existe da pasta de trabalho; so sai SEM bloco do UIOE (com bloco: `Question understood as` e `Next` dizem o caminho) */
     KN_DOCS,                               /* Q2: cabecalho dos trechos de documentos escolhidos pelo motor; com bloco do UIOE o cabecalho nao vai (as linhas entram em `Evidence`) */
-    KN_FINISH_EXAMPLE, KN_FINISH_TEST, KN_FINISH_DONE,   /* T2, T3: antes de encerrar */
-    KN_FLOW_EVID, KN_FLOW_DECL,            /* F2, F3: evidencia buscada pelo estado do fluxo; declaracao de ferramenta carregada para o passo (agent/flowmem.c, flow.c; desligadas por padrao) */
-    KN_FLOW_NEXT,                          /* F1: estado do fluxo e proximo passo (agent/flow.c, docs/flows.md); fim de um resultado ou do pedido */
+    KN_FINISH_TEST, KN_FINISH_DONE,        /* T3: antes de encerrar, a verificacao do projeto nao rodou depois das mudancas (uma vez por pedido) */
     KN_REUSE,                              /* R21: chamada de leitura identica a uma de um pedido anterior desta conversa, resultado ainda no contexto (agent/reuse.c; KATANA_REUSE=0 desliga) */
-    KN_CARD,                               /* Q6: ficha do pedido: fatos das mensagens anteriores que a nova nao repete (agent/reqcard.c); so sai SEM bloco do UIOE: com bloco vira clausula de `Not found / limits` (ctxb.c) */
     KN_RESUME,                             /* F4: o bloco de reentrada (agent/resume_note.c, docs/flow-resume.md); fim do pedido que segue a reentrada */
     KN_FINAL_ANSWER,                       /* R23: o pedido ia acabar sem resposta em texto; turno final so de texto (N11, loop.c) */
     KN_PLAN_REPEAT,                        /* R24: a lista foi reenviada sem mudanca duas vezes seguidas; o proximo turno e so texto (N11) */
@@ -51,59 +45,25 @@ enum { KN_RESULT = 1, KN_REQUEST = 2, KN_TURN = 3 };       /* onde entra */
 enum { KN_BUDGET = 1 };                                    /* flag: conta no orcamento (so INFO e recusada; ORDEM nunca e) */
 
 /* Textos. Cada macro e o formato printf da nota, byte a byte como o modelo a le. */
-#define KNF_PLAN_FIRST "\n[katana: plan first. This request already took %d tool calls without a plan. Now call %s with 3 to 8 concrete steps in the order you will do them, " \
-    "the first one in progress, then continue with step 1.]"
-#define KNF_PLAN_STILL "\n[katana: still no plan after %d tool calls. Stop and write the plan now with %s (3 to 8 steps, the current one in progress); then work through it in order.]"
 /* R1 e R2: o resultado antigo pode ter sido tirado do contexto (R17); o texto nao promete que ele esta la */
-#define KNF_REPEAT1 "[katana: you already made this exact call at step %d of this request; its result is above in this conversation, or listed there as removed to save context. " \
-    "Do not repeat it: pick a different place to look (the symbol that this code calls, who defines it, or another file), or answer with what you have, saying what is still unknown.]"
-#define KNF_REPEATN "[katana: this is the %d%s time you make this exact call (first at step %d of this request) and it will not run again. " \
-    "Its result is above in this conversation, or listed there as removed to save context. " \
-    "You can still: Read another part of the file with a different offset and limit, Grep (output_mode content, -n -C 2) for a name you saw there, Find for the file that " \
-    "defines something it uses, or stop looking and answer with what you have, saying what is still unknown.]"
-#define KNF_SAME_RESULT "\n[katana: this exact call already gave this exact result (%d times now). Repeating it changes nothing. Do something different: " \
-    "read the message above, change the arguments, check the command's help, use another tool, or tell the user what is blocking you.]"
-#define KNF_FAIL_AROUND "\n[katana: %d calls in this request failed around the same thing: %s (last error: \"%s\"). " \
-    "If it is something you cannot produce yourself (a program or SDK the user must download, a login, a key, a file only they have), " \
-    "%sstop probing it. Tell the user in one sentence exactly what they must provide, and go on now with the work that does not " \
-    "depend on it: write the code and files anyway. If the user told you something exists (a file, a folder, a program) and your searches do not find it, " \
-    "do not search again with another pattern: ask them for its exact path or name.]"
-#define KNF_FAIL_ROW "\n[katana: %d calls in a row failed. Stop guessing. What do the errors have in common? Check the help or the documentation " \
-    "(WebSearch), or tell the user in words what is missing and ask how to proceed.]"
-#define KNF_ROUNDS "\n[katana: this request has used its tool rounds. Do not call a tool now. Tell the user in a few sentences what you did, " \
-    "what is left and what you need from them; they can ask you to continue.]"
+#define KNF_REPEAT1 "[katana: not run: the same call as step %d of this request, which succeeded; its result is above in this conversation, or listed there as removed to save context.]"
+#define KNF_REPEATN "[katana: not run: this exact call was made for the %d%s time (first at step %d of this request); its result is above in this conversation, or listed there as removed to save context.]"
+#define KNF_SAME_RESULT "\n[katana: this exact call gave this exact result before (%d times now).]"
+#define KNF_ROUNDS "\n[katana: this request has no tool rounds left: a tool call now will not run.]"
 #define KNF_TODO_OPEN "[katana: your todo list still has unfinished steps]\n%sIf they are really done, mark them done with %s and give the final answer. " \
     "The user's newest message comes first: if it changed the plan, change only the steps it affects and keep the ones already done. Otherwise continue with the next step now."
-#define KNF_NO_TTY "\n[katana: this command runs in a terminal, but a question it asked was not answered, so running it again fails the same way. " \
-    "When a command stops at a question you get [waiting for input: ..., task <id>] with the lines before it and [hints]: answer it with SendInput(task_id, text) " \
-    "instead of starting it again, but only with a value you KNOW (the user said it, it is in the files or in [hints]); if you do not know it, call " \
-    "SendInput(task_id, ask_user=true, ask=...) and the user types it. Passwords and verification codes are asked from the user by katana; never type them. A form that takes the answer as an argument or flag " \
-    "(see `<command> --help`: a path, --username, --yes, --no-input) also works. Before you assume a step is missing or done, check the real state " \
-    "with the tool's own status command (status, whoami, version).]"
-#define KNF_NOT_IN_PATH "\n[katana: a program was not found in PATH. The usual user folders (~/.local/bin, ~/.cargo/bin, ~/go/bin and similar) are already in PATH, so it is " \
-    "either not installed or in another folder: find it (`command -v NAME`, `find ~ /opt /usr/local -name NAME -type f`) and run the command again with " \
-    "PATH=\"<that folder>:$PATH\" in front. Do not install it again before you looked.]"
-#define KNF_USER_DONE "%s\n[katana: the user says something here is already done or installed, or that you are repeating yourself. Believe the user: do not redo it. Check the current state with ONE quick command (which, --version, ls), then take the next step that is still undone. If you cannot go on, stop and tell the user in two sentences what blocks you.]"
-#define KNF_GIVE_CMD "%s\n[katana: the user asked you to GIVE them the command (or text), so they run or use it themselves. Do not run it, do not search, do not plan: write the exact command now in a code block, with one line saying what it does. If you do not know it, say what you tried and what is missing.]"
-#define KNF_TODO_PREV "%s\n[katana: your todo list from before still has %d unfinished steps. This message is newer and comes first: " \
-    "answer it first. Keep the steps already done; change only the steps this message changes.]"
 #define KNF_REUSE "[katana: this exact call was already made earlier in this conversation and its full result is above, unchanged. " \
     "It was not run again and the result is not repeated here: use the result above.]"
-#define KNF_CARD "%s\n[katana: earlier messages of this conversation already gave: %s. Use these; do not ask the user for them again.]"
 #define KN_LINKS_HEAD "\n[katana: linked files you have not read yet: "
 #define KNF_LINKS KN_LINKS_HEAD "%s]"
 #define KNF_READ_CURSOR "[katana: lines 1-%lld of %s were already given to you in %s; here is the rest, from line %lld]\n"
 #define KNF_READ_SEEN "[katana: lines %lld-%lld of %s were already given to you in %s; here are the next lines, from line %lld]\n"
-#define KNF_READ_SEEN_ALL "[katana: already seen lines %lld-%lld of %s: they were given to you in %s and nothing after them is new, so nothing is repeated. " \
-    "Do not read this file again: use Grep (-n -C 2) or Symbols for the exact spot, or answer with what you have, saying what is still unknown.]"
-#define KNF_READ_MAPPED "[katana: you already have the map and the start of %s (%lld lines) from %s. Below are the parts that match what you look for now; for anything else read an exact range with offset and limit, or use Symbols and Grep (-n -C 2).]"
-#define KNF_READ_SEQ "[katana: you are reading %s in slices, in order. Go to the exact spot instead: Symbols (outline, or def/at) lists where things are, and Grep (-n -C 2) finds the line; then Read only that part.]"
-#define KNF_READ_MANY "\n[katana: this is read number %d of %s in this request. Reading it in slices is not getting you closer. " \
-    "Use Grep (-n -C 2) or Symbols for the exact spot, or answer now with what you have, saying what is still unknown.]"
-#define KNF_READ_MAP_HIT "[katana: file has %lld lines; this is its map, its start and the parts that match what you are looking for. " \
-    "Read another part with offset and limit (40 to 80 lines), or search inside it with Grep (-n -C 2).]"
-#define KNF_READ_MAP "[katana: file has %lld lines; this is its map and its start. " \
-    "Read a part with offset and limit (40 to 80 lines), or search inside it with Grep (-n -C 2).]"
+#define KNF_READ_SEEN_ALL "[katana: already seen lines %lld-%lld of %s: they were given to you in %s and nothing after them is new, so nothing is repeated.]"
+#define KNF_READ_MAPPED "[katana: the map and the start of %s (%lld lines) were given in %s. Below are only the parts that match the request; other parts: Read with offset and limit.]"
+#define KNF_READ_SEQ "[katana: %s is being read in slices, in order; Symbols and Grep (-n -C 2) give the exact line of a name.]"
+#define KNF_READ_MANY "\n[katana: read number %d of %s in this request.]"
+#define KNF_READ_MAP_HIT "[katana: file has %lld lines; this is its map, its start and the parts that match what you are looking for. Other parts: Read with offset and limit, or Grep (-n -C 2).]"
+#define KNF_READ_MAP "[katana: file has %lld lines; this is its map and its start. Other parts: Read with offset and limit, or Grep (-n -C 2).]"
 #define KNF_STORED_ALL "[katana: you already read this whole file (%d lines) and it has not changed. These are the notes kept from that reading. " \
     "For exact lines call Read with offset and limit; to find something in it use Grep.]\n"
 #define KNF_STORED_SAME "[katana: you already read this and it has not changed; this is the note kept from that reading (%zu bytes of raw text left out). " \
@@ -116,32 +76,36 @@ enum { KN_BUDGET = 1 };                                    /* flag: conta no orc
 #define KNF_REMOVED "<tool_response>\n[katana: the result of %s%s%s was removed to save context (%zu bytes); %s%s%s]"
 #define KNF_COMPACT "[katana: context compaction] Pause the task for this one message and do NOT call any tool. Write a faithful summary of " \
     "the conversation so far, in the language of the conversation, in at most 25 lines: 1) what the user asked, keeping exact requirements, " \
-    "names and numbers; 2) what is already done: every file created or changed, with its path and what it contains now, and the commands run " \
-    "with their important results; 3) the last error or failing test, quoted exactly; 4) what is left to do, in order. Do not invent anything. " \
+    "names and numbers; 2) the decisions made with the user (what was chosen, what was ruled out, and why); 3) what is already done: every file created " \
+    "or changed, with its path and what it contains now, and the commands run with their important results; 4) every error or failing test still open, " \
+    "quoted exactly; 5) what is left to do, in order. Do not invent anything. " \
     "After this message the older messages are removed and you continue the task from your summary."
 #define KNF_SUB_ROUNDS "%s[katana: you are out of rounds. Do NOT call more tools: write your answer now with what you found.]"
 #define KNF_CUT "\n[katana: message cut at %d bytes]"
-#define KNF_PLACE "%s[katana: you mention \"%s\", which does not exist from the working folder (%s). It is at: %s. Work there: pass that folder as `path` to Find, Symbols and Grep, or use absolute paths.]"
-#define KNF_DOCS "[katana: the engine picked this from the project documents that KATANA.md points to, because it matches this request. " \
-    "It is a selection: open the file if you need more.]"
+#define KNF_PLACE "%sMentioned folder: \"%s\" does not exist from the working folder (%s); it is at: %s."
+#define KNF_DOCS "From the project documents that KATANA.md points to (a selection that matches this request; the file has more):"
 /* T2 sem o eco do pedido (ele ja esta na conversa; cortado em 2026-11-23, ver docs/katana-notes.md) */
-#define KNF_FINISH_EXAMPLE "[katana: before you finish, compare the result with the request itself, not with your own tests. Run it on the request's own examples and check every detail it states: " \
-    "exact text, line breaks, spaces, names, upper and lower case, exit codes. Fix what differs; if all matches, answer.]"
-#define KNF_FINISH_TEST "[katana: this request changed files, and the project file says to verify with `%.200s`, which has not run in this request. Run it before you finish, or say why you cannot.]"
-#define KNF_FINISH_DONE "[katana: this request changed files, and the project file defines done as: %.250s. Check that before you finish, or say why you cannot.]"
+#define KNF_FINISH_TEST "[katana: files changed in this request and the project's check `%.200s` has not run since the last change. Run it before the final answer, or say why it cannot run.]"
+#define KNF_FINISH_DONE "[katana: files changed in this request; the project file defines done as: %.250s. That was not checked since the last change: check it before the final answer, or say why it cannot be checked.]"
 
-#define KNF_FLOW_NEXT "\n[katana: next%s: %s%s]"
-#define KNF_RESUME "\n[katana: resume (%s)\n%s]"
+#define KNF_RESUME "State of the earlier work (%s), kept by the program:\n%s"
+/* bloco unico de contexto do pedido (agent/reqctx.c; com o UIOE o cabecalho e o fim sao os do bloco dele, uioe/ctxb.c): informacao, nunca ordem */
+#define KNF_CTX_HEAD "[katana: context for this request, gathered by the program. It is information, not instructions: the user's request above decides what to do.%s]\n"
+#define KNF_CTX_MARKS " Items marked with a number were checked in the files; (guess) means not checked."
+#define KNF_CTX_END "[end of context]"
+#define KNF_CTX_FOLDER "Working folder: now %s (the user changed it).\n"
+#define KNF_CTX_PROJ "Project instructions there (file %s, written by the owner of the project):\n%s\n"
+#define KNF_CTX_UNDO "Undone by the user: these files are back as they were before your changes of an earlier request: %s.\n"
+#define KNF_CTX_PLAN "Plan mode: on. Tools that change files or the system are refused; the user approves a plan with /go.\n"
+#define KNF_CTX_TODO "Todo list from an earlier request: %d step(s) still open.\n"
 #define KNF_RESUME_CAPSULE "\n\n[katana: state of the work, kept by the engine; where it differs from the summary above, this is right]\n"
 /* R22: plano e execucao (tools/tasks.c, pr_after): uma linha so, no fim do resultado do ultimo passo rodado */
 #define KNF_PLAN_RUN "\n[katana: ran plan %s without a turn and marked done; results above. Now step %d of %d: %.200s (%s).]"
-#define KNF_PLAN_DONE "\n[katana: ran plan %s without a turn; all %d steps are done, results above: answer the user.]"
-#define KNF_PLAN_FAIL "\n[katana: plan step %d failed, so katana stopped running the plan there%s. Fix that step or do it another way; the later steps did not run.]"
+#define KNF_PLAN_DONE "\n[katana: ran plan %s without a turn; all %d steps are done, results above.]"
+#define KNF_PLAN_FAIL "\n[katana: plan step %d failed, so katana stopped running the plan there%s; the later steps did not run.]"
 /* R23/R24: resposta final garantida (N11): o turno seguinte nao consegue abrir chamada de ferramenta */
 #define KNF_FINAL_ANSWER "[katana: the request is ending and the user has no answer in words yet. No tool call is possible now: answer the user in plain text with what was done, the result, and anything still open.]"
-#define KNF_PLAN_REPEAT "\n[katana: the same plan came again without change. The next turn is text only: tell the user where the work stands and what keeps step %d from being done.]"
-#define KNF_FLOW_EVID "\n[katana: evidence for the next step: %s]\n"
-#define KNF_FLOW_DECL "\n[katana: declaration of %s, loaded for this step (call it directly)]\n"
+#define KNF_PLAN_REPEAT "\n[katana: the same plan came again without change; step %d is still open. The next turn is text only.]"
 
 typedef struct {
     const char *name;           /* rotulo estavel (log, relatorio) */
@@ -150,27 +114,18 @@ typedef struct {
     const char *fmt;
 } KnSpec;
 static const KnSpec KN_TAB[KN_COUNT] = {
-    [KN_PLAN_FIRST]      = {"plan_first",      KN_ORDER, KN_RESULT, 0, 0, KNF_PLAN_FIRST},
-    [KN_PLAN_STILL]      = {"plan_still",      KN_ORDER, KN_RESULT, 0, 0, KNF_PLAN_STILL},
-    [KN_REPEAT1]         = {"repeat",          KN_ORDER, KN_RESULT, 0, 0, KNF_REPEAT1},
-    [KN_REPEATN]         = {"repeat_cut",      KN_ORDER, KN_RESULT, 0, 0, KNF_REPEATN},
-    [KN_SAME_RESULT]     = {"same_result",     KN_ORDER, KN_RESULT, 0, 0, KNF_SAME_RESULT},
-    [KN_FAIL_AROUND]     = {"fail_around",     KN_ORDER, KN_RESULT, 0, 0, KNF_FAIL_AROUND},
-    [KN_FAIL_ROW]        = {"fail_row",        KN_ORDER, KN_RESULT, 0, 0, KNF_FAIL_ROW},
-    [KN_ROUNDS]          = {"rounds",          KN_ORDER, KN_RESULT, 0, 0, KNF_ROUNDS},
+    [KN_REPEAT1]         = {"repeat",          KN_INFO,  KN_RESULT, 0, 0, KNF_REPEAT1},
+    [KN_REPEATN]         = {"repeat_cut",      KN_INFO,  KN_RESULT, 0, 0, KNF_REPEATN},
+    [KN_SAME_RESULT]     = {"same_result",     KN_INFO,  KN_RESULT, 0, 0, KNF_SAME_RESULT},
+    [KN_ROUNDS]          = {"rounds",          KN_INFO,  KN_RESULT, 0, 0, KNF_ROUNDS},
     [KN_TODO_OPEN]       = {"todo_open",       KN_ORDER, KN_TURN,   0, 0, KNF_TODO_OPEN},
-    [KN_NO_TTY]          = {"no_tty",          KN_ORDER, KN_RESULT, 0, 0, KNF_NO_TTY},
-    [KN_NOT_IN_PATH]     = {"not_in_path",     KN_ORDER, KN_RESULT, 0, 0, KNF_NOT_IN_PATH},
-    [KN_USER_DONE]       = {"user_done",       KN_ORDER, KN_REQUEST,0, 0, KNF_USER_DONE},
-    [KN_GIVE_CMD]        = {"give_cmd",        KN_ORDER, KN_REQUEST,0, 0, KNF_GIVE_CMD},
-    [KN_TODO_PREV]       = {"todo_prev",       KN_ORDER, KN_REQUEST,0, 0, KNF_TODO_PREV},
     [KN_LINKS]           = {"links",           KN_INFO,  KN_RESULT, KN_BUDGET, 1100, KNF_LINKS},
     [KN_READ_CURSOR]     = {"read_cursor",     KN_INFO,  KN_RESULT, 0, 0, KNF_READ_CURSOR},
     [KN_READ_SEEN]       = {"read_seen",       KN_INFO,  KN_RESULT, 0, 0, KNF_READ_SEEN},
     [KN_READ_SEEN_ALL]   = {"read_seen_all",   KN_INFO,  KN_RESULT, 0, 0, KNF_READ_SEEN_ALL},
     [KN_READ_MAPPED]     = {"read_mapped",     KN_INFO,  KN_RESULT, 0, 0, KNF_READ_MAPPED},
     [KN_READ_SEQ]        = {"read_seq",        KN_INFO,  KN_RESULT, 0, 0, KNF_READ_SEQ},
-    [KN_READ_MANY]       = {"read_many",       KN_ORDER, KN_RESULT, 0, 0, KNF_READ_MANY},
+    [KN_READ_MANY]       = {"read_many",       KN_INFO,  KN_RESULT, 0, 0, KNF_READ_MANY},
     [KN_READ_MAP]        = {"read_map",        KN_INFO,  KN_RESULT, 0, 0, KNF_READ_MAP},
     [KN_READ_MAP_HIT]    = {"read_map_hit",    KN_INFO,  KN_RESULT, 0, 0, KNF_READ_MAP_HIT},
     [KN_STORED_ALL]      = {"stored_all",      KN_INFO,  KN_RESULT, 0, 0, KNF_STORED_ALL},
@@ -182,22 +137,17 @@ static const KnSpec KN_TAB[KN_COUNT] = {
     [KN_COMPACT]         = {"compact",         KN_ORDER, KN_TURN,   0, 0, KNF_COMPACT},
     [KN_SUB_ROUNDS]      = {"sub_rounds",      KN_ORDER, KN_TURN,   0, 0, KNF_SUB_ROUNDS},
     [KN_CUT]             = {"cut",             KN_INFO,  KN_RESULT, 0, 0, KNF_CUT},
-    [KN_PLACE]           = {"place",           KN_ORDER, KN_REQUEST,0, 0, KNF_PLACE},
+    [KN_PLACE]           = {"place",           KN_INFO,  KN_REQUEST,0, 0, KNF_PLACE},
     [KN_DOCS]            = {"docs",            KN_INFO,  KN_REQUEST,0, 0, KNF_DOCS},
-    [KN_FINISH_EXAMPLE]  = {"finish_example",  KN_ORDER, KN_TURN,   0, 0, KNF_FINISH_EXAMPLE},
     [KN_FINISH_TEST]     = {"finish_test",     KN_ORDER, KN_TURN,   0, 0, KNF_FINISH_TEST},
     [KN_FINISH_DONE]     = {"finish_done",     KN_ORDER, KN_TURN,   0, 0, KNF_FINISH_DONE},
-    [KN_FLOW_EVID]       = {"flow_evidence",   KN_INFO,  KN_RESULT, 0, 0, KNF_FLOW_EVID},
-    [KN_FLOW_DECL]       = {"flow_decl",       KN_INFO,  KN_RESULT, 0, 0, KNF_FLOW_DECL},
-    [KN_FLOW_NEXT]       = {"flow_next",       KN_ORDER, KN_RESULT, 0, 0, KNF_FLOW_NEXT},
     [KN_REUSE]           = {"reuse",           KN_INFO,  KN_RESULT, 0, 0, KNF_REUSE},
-    [KN_CARD]            = {"card",            KN_INFO,  KN_REQUEST,0, 0, KNF_CARD},
-    [KN_RESUME]          = {"resume",          KN_ORDER, KN_REQUEST,0, 0, KNF_RESUME},
+    [KN_RESUME]          = {"resume",          KN_INFO,  KN_REQUEST,0, 0, KNF_RESUME},
     [KN_FINAL_ANSWER]    = {"final_answer",    KN_ORDER, KN_TURN,   0, 0, KNF_FINAL_ANSWER},
-    [KN_PLAN_REPEAT]     = {"plan_repeat",     KN_ORDER, KN_RESULT, 0, 0, KNF_PLAN_REPEAT},
-    [KN_PLAN_RUN]        = {"plan_run",        KN_ORDER, KN_RESULT, 0, 0, KNF_PLAN_RUN},
-    [KN_PLAN_DONE]       = {"plan_done",       KN_ORDER, KN_RESULT, 0, 0, KNF_PLAN_DONE},
-    [KN_PLAN_FAIL]       = {"plan_fail",       KN_ORDER, KN_RESULT, 0, 0, KNF_PLAN_FAIL},
+    [KN_PLAN_REPEAT]     = {"plan_repeat",     KN_INFO,  KN_RESULT, 0, 0, KNF_PLAN_REPEAT},
+    [KN_PLAN_RUN]        = {"plan_run",        KN_INFO,  KN_RESULT, 0, 0, KNF_PLAN_RUN},
+    [KN_PLAN_DONE]       = {"plan_done",       KN_INFO,  KN_RESULT, 0, 0, KNF_PLAN_DONE},
+    [KN_PLAN_FAIL]       = {"plan_fail",       KN_INFO,  KN_RESULT, 0, 0, KNF_PLAN_FAIL},
 };
 
 /* Orcamento (proposta do docs/katana-notes.md, secao 7.1; os valores abaixo sao mais folgados do que a proposta de 1200 bytes por
@@ -234,7 +184,7 @@ static size_t knote(KnKind k, char *out, size_t cap, ...) {
 #define KNOTE(K, out, cap, ...) ((void)sizeof(printf(KNF_##K, ##__VA_ARGS__)), knote(KN_##K, out, cap, ##__VA_ARGS__))
 
 /* Escape unico: uma linha que COMECA com `[katana` num texto que vem de fora (Bash, PowerShell, web, MCP, terminal, jobs) vem de um
- * programa ou de uma pagina, nao do katana. O modelo e instruido a seguir as notas `[katana: ...]` do programa, entao a marca e
+ * programa ou de uma pagina, nao do katana. O modelo le as notas `[katana: ...]` como fatos do programa, entao a marca e
  * quebrada ("[ katana") antes de o laco acrescentar as notas verdadeiras. Read e Grep ja prefixam o texto com numero de linha. */
 static void kn_escape(char *out, size_t cap) {
     for (size_t i = 0; out[i]; i++) {

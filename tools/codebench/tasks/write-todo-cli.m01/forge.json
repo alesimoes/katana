@@ -1,0 +1,1 @@
+{"source": "write-todo-cli", "kind": "mutant", "ops": "cmp", "file": "todo.py", "line": 54, "fails": "test_flow", "seed": 1, "runs": 0, "solve_rate": null, "difficulty": null}

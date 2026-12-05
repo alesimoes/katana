@@ -980,7 +980,7 @@ static char *kn_gen(Model *m, const char *question, int max_tokens) {
     const Config *c = &m->cfg; const Tokenizer *tk = &m->tk; const int V = c->vocab;
     const size_t cap = strlen(question) + 8192;
     char *text = xalloc(cap, 1);
-    turn_text(c, text, cap, getenv("KATANA_SYSTEM"), question, 1);
+    if (!dl_turn(text, cap, getenv("KATANA_SYSTEM"), question, 1)) exit(1);      /* o motivo ja saiu em stderr */
     Ids ids = {0};
     if (c->add_bos && c->bos >= 0) ids_push(&ids, c->bos);
     encode(tk, text, &ids);

@@ -867,7 +867,6 @@ static int cu_margs(const CuMt *t, CuArg *a, int cap) {
 }
 static const char *cu_sys(const Scn *s) {
     static char sys[60000];
-    setenv("KATANA_TOOL_DECL", "0", 1);      /* o prompt de producao com a especializacao: sem a secao de declaracoes */
     g_tool_xml = 1; g_tool_glm = 0; g_web = 1;
     agent_build_sys(sys, sizeof sys, "");
     mcp_sys(sys, sizeof sys);
@@ -1034,11 +1033,9 @@ static void cu_req_begin(void) {
     if (tn > td) cu_die("pedido novo com plano em aberto (o motor anexaria um aviso ao pedido)");
     g_undo_req++; g_todo_touched = 0; g_cu_pl = 0; g_cu_plold = 0; g_cv.nudged = 0;
 }
-/* o que o laco do agente faz depois de cada resultado: conta a chamada e anexa as notas do plano */
+/* o que o laco do agente faz depois de cada resultado: conta a chamada (nenhuma nota de plano entra no resultado) */
 static void cu_after(const char *name) {
-    g_cu_pl++;
-    loop_plan_note(g_cu_res, 60000, name, g_cu_pl, g_cu_plold);
-    if (strstr(g_cu_res, "[katana: plan first") || strstr(g_cu_res, "[katana: still no plan")) cu_die("o motor cobraria o plano aqui (%d chamadas sem TodoWrite)", g_cu_pl);
+    g_cu_pl++; (void)name;
 }
 /* executa a ferramenta do katana de verdade, na pasta do cenario */
 static const char *cu_exec(const char *name, const char *args) {
@@ -1083,8 +1080,8 @@ static void cv_start(const char *fam, const Scn *s, const CuD *d) {
 }
 static void cv_user(const char *t) {
     cu_turn_check(); if (g_cv.nmsg > 1) cu_req_begin(); buf_str(&g_cv.seen, t); buf_str(&g_cv.seen, "\n");
-    static char ck[240], nl[16384];      /* ficha do pedido: a mesma chamada do laco (loop.c); estas familias nao tem bloco do UIOE, entao vira a nota */
-    if (rcard_user(t, ck, 200) && ck[0]) { KNOTE(CARD, nl, sizeof nl, t, ck); t = nl; }
+    static char ck[240];      /* ficha do pedido: a mesma chamada do laco (loop.c); so o estado do trabalho e o resumo a usam */
+    rcard_user(t, ck, 200);
     cv_msg(cu_fmt("{\"role\": \"user\", \"content\": %s}", cu_q(t)));
 }
 /* fala do motor no lugar do usuario (nota de fim de pedido, lembrete): continua o mesmo pedido */

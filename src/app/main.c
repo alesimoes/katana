@@ -50,10 +50,10 @@ static int toktest(Model *m, const char *path, int chat) {
         }
         char *t1 = xalloc(strlen(fld[1]) + 8192, 1), *t2 = xalloc(strlen(fld[1]) + strlen(fld[2]) + strlen(fld[3]) + 16384, 1);
         char *tmp = xalloc(strlen(fld[3]) + 8192, 1);
-        turn_text(c, t1, strlen(fld[1]) + 8192, fld[0], fld[1], 1);
+        if (!dl_turn(t1, strlen(fld[1]) + 8192, fld[0], fld[1], 1)) exit(1);
         /* a resposta simulada: o que o modelo geraria. O DeepSeek gera um espaco logo depois de "Assistant:" */
-        snprintf(t2, strlen(fld[1]) + strlen(fld[2]) + strlen(fld[3]) + 16384, "%s%s%s", t1, c->chat_fmt == 5 ? " " : "", fld[2]);
-        turn_text(c, tmp, strlen(fld[3]) + 8192, NULL, fld[3], 0);
+        snprintf(t2, strlen(fld[1]) + strlen(fld[2]) + strlen(fld[3]) + 16384, "%s%s%s", t1, "", fld[2]);
+        dl_turn(tmp, strlen(fld[3]) + 8192, NULL, fld[3], 0);
         strcat(t2, tmp);
         const char *pre = (c->add_bos && c->bos >= 0) ? c->bos_text : "";
         tt_hexline(pre, t1); tt_print(m, t1, 1);
@@ -106,8 +106,7 @@ static int tokenize_cmd(Model *m, const char *path, int show_ids) {
         Buf t = {0};
         const char *sys = NULL;
         int first = 1, prev = ids.n;
-        static const char *FMT[] = {"ChatML", "Llama 3", "Zephyr", "[INST]", "texto", "DeepSeek", "Kimi", "OLMoE", "Gemma 4", "harmony", "GLM-4"};
-        printf("conversa, formato %s\n", c->chat_fmt >= 0 && c->chat_fmt <= 10 ? FMT[c->chat_fmt] : "?");
+        printf("conversa, no formato do template do modelo\n");
         for (char *p = in.p; *p; ) {
             char *e = strchr(p, '\n'); size_t l = e ? (size_t)(e - p) : strlen(p);
             if (e) *e = 0;
@@ -123,7 +122,7 @@ static int tokenize_cmd(Model *m, const char *path, int show_ids) {
                     if (strcmp(p, "user") == 0) {
                         size_t cap = strlen(msg) + (sys ? strlen(sys) : 0) + 8192;
                         char *o = xalloc(cap, 1);
-                        turn_text(c, o, cap, first ? sys : NULL, msg, first);
+                        if (!dl_turn(o, cap, first ? sys : NULL, msg, first)) exit(1);
                         buf_str(&t, o); free(o);
                         first = 0;
                     } else buf_str(&t, msg);   /* resposta do assistente: o texto que o modelo geraria (fecho no proximo turno) */
@@ -867,13 +866,12 @@ static int merge_cmd(const char *in, const char *spec, const char *out) {
         int kl; const char *k = rd_str(&r2, &kl);
         const uint32_t t = rd_u32(&r2);
         const uint8_t *vs = r2.p; rd_skip(&r2, t);
-        if (key_is(k, kl, "katana.specialization") || key_is(k, kl, "katana.no_tool_decl")) continue;
+        if (key_is(k, kl, "katana.specialization")) continue;
         gbuf_gstr(&kv, k, (uint64_t)kl); gbuf_u32(&kv, t); gbuf_bytes(&kv, vs, (size_t)(r2.p - vs)); nkv++;
     }
     {
         const char *b = strrchr(spec, '/'); b = b ? b + 1 : spec;
         gkv_str(&kv, "katana.specialization", b); nkv++;
-        if (spec_flags(spec) & KSPEC_NO_TOOL_DECL) { gkv_str(&kv, "katana.no_tool_decl", "1"); nkv++; }   /* o modelo fundido roda sem a secao de ferramentas */
     }
     GBuf tib = {0};
     for (uint64_t i = 0; i < n_tensors; i++) {
@@ -1054,23 +1052,25 @@ static int run_main(int argc, char **argv) {
     if (argc >= 2 && strcmp(argv[1], "vision") == 0) return vision_main(argc - 2, argv + 2);
     if (argc >= 2 && strcmp(argv[1], "compacttest") == 0) return compact_test();
     if (argc == 2 && strcmp(argv[1], "calltest") == 0) return calltest();
+    if (argc >= 2 && argc <= 3 && strcmp(argv[1], "dialecttest") == 0) return dialect_test(argc == 3 ? argv[2] : "models");
     if (argc == 2 && strcmp(argv[1], "samplertest") == 0) return samplertest();
     if (argc == 3 && strcmp(argv[1], "toolrun") == 0 && strcmp(argv[2], "notes") == 0) {
-        /* teste: como toolrun, mas com as notas que o laco anexa (plano) e a decisao do fim do pedido. Linha "USER": pedido novo;
+        /* teste: como toolrun, mas com as notas que o laco anexa e a decisao do fim do pedido. Linha "USER": pedido novo;
            linhas "FORGET <caminho>" e "COMPACT": resultado de Read saiu do contexto / conversa compactada; linha "END": o modelo respondeu sem chamar ferramenta (imprime se o motor fecha o ultimo passo e se manda o lembrete) */
         static char res[TOOL_WEB + 512], ln[20000];
-        int pl = 0, pl_old = 0, td_nc = 0;
+        int td_nc = 0;
         g_web = getenv("KATANA_WEB") && !strcmp(getenv("KATANA_WEB"), "1"); g_rd_delta_on = 1;      /* a leitura por diferenca liga como no laco; web so com KATANA_WEB=1 (teste com servidor local) */
         while (fgets(ln, sizeof ln, stdin)) {
             ln[strcspn(ln, "\r\n")] = 0;
-            if (!strncmp(ln, "SAY ", 4)) {      /* teste: mensagem do usuario; imprime a ficha do pedido como a nota sem bloco do UIOE (vazia: nada a lembrar) */
-                static char ck[240], nt[4000]; rcard_user(ln + 4, ck, 200);
-                if (ck[0]) KNOTE(CARD, nt, sizeof nt, ln + 4, ck); else snprintf(nt, sizeof nt, "%s", ln + 4);
+            if (!strncmp(ln, "SAY ", 4)) {      /* teste: mensagem do usuario como chega ao modelo (com o bloco do pedido, agent/reqctx.c, quando ha o que dizer) */
+                static char ck[240], nt[8000]; rcard_user(ln + 4, ck, 200);
+                RqCtx rq = {0}; int td = 0; const int tn = todo_count(&td); rq.todo_open = tn > td ? tn - td : 0; rq.plan_mode = g_plan_mode;
+                snprintf(nt, sizeof nt, "%s", ln + 4); rq_append(nt, sizeof nt, &rq);
                 printf("%s\n----\n", nt);
-                rr_reset(); int td = 0; const int tn = todo_count(&td); pl_old = tn > td; pl = 0; g_todo_touched = 0; continue;
+                rr_reset(); rp_n = 0; g_todo_touched = 0; continue;
             }
             if (!strcmp(ln, "CARD")) { static char ck[400]; rcard_all(ck, 300); printf("[card: %s]\n----\n", ck); continue; }      /* teste: a ficha inteira (capsula do resumo) */
-            if (!strcmp(ln, "USER")) { td_nc = 0; rr_reset(); int td = 0; const int tn = todo_count(&td); pl_old = tn > td; pl = 0; g_todo_touched = 0; continue; }
+            if (!strcmp(ln, "USER")) { td_nc = 0; rr_reset(); rp_n = 0; g_todo_touched = 0; continue; }
             if (!strncmp(ln, "FORGET ", 7)) { rd_forget_key(ln + 7); continue; }      /* o resultado de um Read desse arquivo saiu do contexto (context.c) */
             if (!strcmp(ln, "COMPACT")) { rd_forget_all(); continue; }      /* a conversa foi compactada */
             if (!strncmp(ln, "REPLY ", 6)) {      /* N11: a resposta do modelo (\\n vira quebra) tem texto para o usuario? 0 = o motor roda o turno final so de texto */
@@ -1094,7 +1094,7 @@ static int run_main(int argc, char **argv) {
             agent_tool_run(ln, sp + 1, sp + 1 + strlen(sp + 1), res, sizeof res);
             rr_after(ln, csig, rp_failed(res));
             ru_after(ln, csig, sp + 1, sp + 1 + strlen(sp + 1), rp_failed(res));
-            loop_plan_note(res, sizeof res, ln, ++pl, pl_old);
+            rp_track(ln, csig, res, sizeof res);      /* detector de laco, como no laco */
             const int todo_ok = !strcmp(ln, "TodoWrite") && !rp_failed(res);
             if (todo_ok && loop_todo_textonly(&td_nc, res, sizeof res)) { const size_t rl = strlen(res); snprintf(res + rl, sizeof res - rl, "\n[next turn: text only]"); }      /* N11 */
             printf("%s\n----\n", res);
@@ -1390,6 +1390,13 @@ static int run_main(int argc, char **argv) {
         if (n) printf("%s\n", out); else printf("(nada para entregar: nenhum trecho casa com o pedido)\n");
         return 0;
     }
+    if (argc == 3 && strcmp(argv[1], "dialect") == 0) {     /* as pecas da conversa achadas no template do modelo (sem os pesos) */
+        g_vocab_only = 1;
+        Model m; memset(&m, 0, sizeof m);
+        load_model(&m, argv[2]);
+        dl_form_print(&m.tk);
+        return !g_dlf.ok;
+    }
     if (argc >= 3 && strcmp(argv[1], "tokenize") == 0) {    /* contagem de tokens de texto ou conversa, sem os pesos */
         g_vocab_only = 1;
         const char *src = NULL; int ids = 0;
@@ -1450,7 +1457,7 @@ static int run_main(int argc, char **argv) {
 
         size_t n = strlen(argv[3]) + 8192;
         char *p = xalloc(n, 1);
-        turn_text(&m.cfg, p, n, getenv("KATANA_SYSTEM"), argv[3], 1);
+        if (!dl_turn(p, n, getenv("KATANA_SYSTEM"), argv[3], 1)) return 1;
         return generate(&m, p, max_tokens, temp, 0);
     }
     main_usage(stderr);

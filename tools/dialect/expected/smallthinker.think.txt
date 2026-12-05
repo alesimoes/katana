@@ -1,0 +1,14 @@
+<|im_start|>system
+Plain.<|im_end|>
+<|im_start|>user
+Hi<|im_end|>
+<|im_start|>assistant
+Yes.
+<tool_call>
+{"name": "Edit", "arguments": {"file_path": "x.c", "old_string": "a = 1;\n", "new_string": "a = \"ç\";\n", "flag": true, "n": 2.5}}
+</tool_call><|im_end|>
+<|im_start|>user
+<tool_response>
+edited
+</tool_response><|im_end|>
+<|im_start|>assistant

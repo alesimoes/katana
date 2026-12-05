@@ -1,0 +1,1 @@
+Alguma coisa quebrou (acho que em to_roman() de roman.py) depois da ultima mudanca: a verificacao "range" da resultado errado. O erro: `AssertionError: ValueError not raised`. Acha o bug e corrige, sem mexer no resto.

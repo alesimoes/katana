@@ -64,8 +64,8 @@ Reads one conversation per line, in the messages format (`role`/`content`, `tool
 - Each output line also has `sys_end` and `req_spans` (character offsets of the end of the system message and of
   every user request), used by `katana train --window request` to keep the system prompt and the request in every
   window (`docs/specialization.md`).
-- `--system session` (input is a `.ksess`): the session's own system prompt with the tool declarations cut out, the
-  prompt the agent sends when a specialization knows the tools. Used for codebench sessions that passed
+- `--system session` (input is a `.ksess`): the session's own system prompt as recorded (the production prompt, the
+  same with or without a specialization). Used for codebench sessions that passed
   (`katana specialize --approved`).
 - `--system`: `keep` (the conversation's own system message), `ksess:FILE` (the exact system prompt of a real katana
   agent session, from its `KSX1` block: the imported data then conditions on the prompt the agent really uses),

@@ -15,6 +15,8 @@
  *   --dora               decomposicao magnitude/direcao (Liu et al. 2024), norma fora do gradiente como no artigo
  *   --anchor L           KL(base || modelo) nas posicoes de contexto (fora dos alvos), peso L
  *   --anchor-stride N    a ancora usa uma posicao de contexto a cada N (padrao 1: todas); N > 1 barateia a saida
+ *   --anchor-every N     a ancora entra numa janela a cada N (padrao 1: todas), com peso N vezes maior: a media do gradiente
+ *                        da ancora e a mesma e as outras janelas nao pagam a passada do modelo base
  *   --label-smoothing E  suavizacao de rotulos
  *   --tool-weight W      peso W para os tokens dentro de chamadas de ferramenta (nome e argumentos)
  *   --optimizer muon     Muon (Jordan et al. 2024) nas matrizes dos adaptadores, escala de Liu et al. 2025
@@ -30,8 +32,10 @@ typedef struct {
     uint64_t key;               /* chave da janela atual: ruido e mascaras sao funcao dela (deterministico) */
     int force_w;                /* gradcheck: pesos por posicao pelo padrao fixo, sem olhar o texto */
     int astride;                /* ancora: uma posicao de contexto a cada astride */
+    int aevery, askip;          /* ancora: uma janela de treino a cada aevery; askip = a janela atual fica sem ancora */
+    long awin;                  /* janelas de treino ja vistas (conta para o aevery) */
 } TmCfg;
-static TmCfg tm = { 0, 0, 0, 0, 0, 0, 1.0f, 0, 0, 0, 5.0, 5, 0, 0, 1 };
+static TmCfg tm = { 0, 0, 0, 0, 0, 0, 1.0f, 0, 0, 0, 5.0, 5, 0, 0, 1, 1, 0, 0 };
 
 struct TmPar {
     float *mag, *gmag, *mm1, *mm2;          /* DoRA: magnitude por linha, gradiente e momentos */
@@ -50,7 +54,10 @@ static uint64_t tm_mix(uint64_t x) {
 }
 static float tm_unif(uint64_t k) { return (float)((tm_mix(k) >> 40) * (1.0 / 16777216.0)); }       /* [0, 1) */
 static int tm_finite(double x) { union { double d; uint64_t u; } v; v.d = x; return ((v.u >> 52) & 0x7ff) != 0x7ff; }   /* a prova de -ffast-math */
-static void tm_set_key(unsigned seed, long step, int bi) { tm.key = tm_mix((uint64_t)seed * 0x100000001b3ull + (uint64_t)step * 1315423911u + (uint64_t)bi + 1); }
+static void tm_set_key(unsigned seed, long step, int bi) {
+    tm.key = tm_mix((uint64_t)seed * 0x100000001b3ull + (uint64_t)step * 1315423911u + (uint64_t)bi + 1);
+    tm.askip = tm.aevery > 1 && tm.awin++ % tm.aevery != 0;
+}
 
 /* ---- ruido nos embeddings (NEFTune): x += alfa / sqrt(L d) * U(-1, 1) ---- */
 static void tm_neft_add(float *x, int T, int d) {
@@ -156,7 +163,7 @@ static void tm_dora_freeze(TTab *tt, int on) {
 /* ---- perda moldada: pesos por token, suavizacao, ancora KL (so no treino) ---- */
 static double tm_kl_row(const float *zb, const float *zs, int V);
 static int tm_shape(void) { return tm.smooth > 0 || tm.tool_w != 1.0f || tm.anchor > 0 || tm.force_w; }
-static int tm_anchor_on(void) { return tm.anchor > 0; }
+static int tm_anchor_on(void) { return tm.anchor > 0 && !tm.askip; }
 
 /* t_tool_flags: fl[j] = 1 se o token j esta dentro de uma chamada de ferramenta (<tool_call>...</tool_call> ou o par do Gemma 4) */
 static void tm_tool_flags(const Model *m, const int *toks, int T, uint8_t *fl) {
@@ -237,13 +244,13 @@ static double tm_loss(const Model *m, const int *toks, int last, const int *pos,
             }
         } else if (blg && tm.anchor > 0 && nc > 0) {          /* contexto: KL(base || modelo), gradiente p_m - p_b */
             const float *zb = blg + (size_t)(jc++) * V;
-            shaped += tm.anchor / nc * tm_kl_row(zb, z, V);
+            shaped += tm.anchor * tm.aevery / nc * tm_kl_row(zb, z, V);
             if (g) {
                 float mx = z[0], mb = zb[0];
                 for (int e = 1; e < V; e++) { if (z[e] > mx) mx = z[e]; if (zb[e] > mb) mb = zb[e]; }
                 double se = 0, sb = 0;
                 for (int e = 0; e < V; e++) { se += exp((double)z[e] - mx); sb += exp((double)zb[e] - mb); }
-                const double sc = (double)t_gscale * tm.anchor / nc;
+                const double sc = (double)t_gscale * tm.anchor * tm.aevery / nc;
                 for (int e = 0; e < V; e++) g[e] = (float)(sc * (exp((double)z[e] - mx) / se - exp((double)zb[e] - mb) / sb));
             }
         } else continue;
@@ -263,6 +270,7 @@ static float *tm_base_lg(Model *m, TTab *tt, const int *toks, void *Av, const in
     if (nsel) { sel = xalloc(nsel, sizeof(int)); memcpy(sel, A->sel, nsel * sizeof(int)); }
     A->fixsel = 0; tm_off = 1;
     const int on = tm_on; tm_on = 0;
+    const double pa0 = now_sec();
     t_forward(m, tt, toks, A);
     float *xs = xalloc((size_t)nc * d + 1, 4), *lg = xalloc((size_t)nc * V + 1, 4);
     for (int i = 0, j = 0; i < Nr; i++) if (ys[i] < 0) memcpy(xs + (size_t)(j++) * d, A->xnf + (size_t)pos[i] * d, (size_t)d * 4);
@@ -270,6 +278,7 @@ static float *tm_base_lg(Model *m, TTab *tt, const int *toks, void *Av, const in
     free(xs);
     tm_on = on; tm_off = 0; A->fixsel = fx;
     if (sel) { memcpy(A->sel, sel, nsel * sizeof(int)); free(sel); }
+    tprof[TP_ANCHOR] += now_sec() - pa0;
     return lg;
 }
 
@@ -623,6 +632,7 @@ static int tm_opt(const char *k, const char *v) {     /* opcoes com valor; 1 = r
     else if (!strcmp(k, "--adapter-dropout")) tm.drop = (float)atof(v);
     else if (!strcmp(k, "--anchor")) tm.anchor = (float)atof(v);
     else if (!strcmp(k, "--anchor-stride")) tm.astride = atoi(v) > 0 ? atoi(v) : 1;
+    else if (!strcmp(k, "--anchor-every")) tm.aevery = atoi(v) > 0 ? atoi(v) : 1;
     else if (!strcmp(k, "--label-smoothing")) tm.smooth = (float)atof(v);
     else if (!strcmp(k, "--tool-weight")) tm.tool_w = (float)atof(v);
     else if (!strcmp(k, "--spike")) tm.spike = atof(v);
@@ -648,7 +658,7 @@ static void tm_describe(void) {
     if (tm.neft > 0) { printf(" neftune %.3g", tm.neft); any = 1; }
     if (tm.drop > 0) { printf(" adapter-dropout %.3g", tm.drop); any = 1; }
     if (tm.dora) { printf(" dora"); any = 1; }
-    if (tm.anchor > 0) { printf(" anchor-kl %.3g", tm.anchor); if (tm.astride > 1) printf(" (1 posicao de contexto a cada %d)", tm.astride); any = 1; }
+    if (tm.anchor > 0) { printf(" anchor-kl %.3g", tm.anchor); if (tm.astride > 1) printf(" (1 posicao de contexto a cada %d)", tm.astride); if (tm.aevery > 1) printf(" (1 janela a cada %d, peso x%d)", tm.aevery, tm.aevery); any = 1; }
     if (tm.smooth > 0) { printf(" label-smoothing %.3g", tm.smooth); any = 1; }
     if (tm.tool_w != 1.0f) { printf(" tool-weight %.3g", tm.tool_w); any = 1; }
     if (tm.muon) { printf(" muon"); any = 1; }
@@ -904,7 +914,7 @@ static int tm_compare_main(Model *m, int argc, char **argv) {
 /* ---- gradcheck dos metodos que mudam o gradiente: ruido, dropout, perda moldada (suavizacao, pesos, ancora) e DoRA ----
    A perda diferenciada e a moldada (tm_ret_shaped); a chave do ruido e das mascaras fica fixa, entao e uma funcao
    determinista dos pesos. No DoRA a norma das linhas fica congelada (o artigo tira a norma do gradiente). */
-static void tm_reset(void) { memset(&tm, 0, sizeof tm); tm.tool_w = 1.0f; tm.spike = 5.0; tm.max_skips = 5; tm.astride = 1; }
+static void tm_reset(void) { memset(&tm, 0, sizeof tm); tm.tool_w = 1.0f; tm.spike = 5.0; tm.max_skips = 5; tm.astride = 1; tm.aevery = 1; }
 static int tm_gradcheck(Model *m, int T) {
     const Config *c = &m->cfg;
     TTab tt = {0};

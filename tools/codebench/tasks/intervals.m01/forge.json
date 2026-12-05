@@ -1,0 +1,1 @@
+{"source": "intervals", "kind": "mutant", "ops": "cmp", "file": "merge.py", "line": 4, "fails": "test_touching,test_unsorted_and_input_untouched", "seed": 1, "runs": 0, "solve_rate": null, "difficulty": null}

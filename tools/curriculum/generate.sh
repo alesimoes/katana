@@ -2,8 +2,8 @@
 # Regenerates the whole training curriculum from zero with the binary at hand: every family, the default weights of the binary.
 # usage: sh generate.sh <katana binary> <output folder> [conversations (default 3000)] [seed (default 2026)]
 # Writes train.jsonl.gz, validation.jsonl.gz, the check reports, the per family counts and SHA256SUMS into <output folder>.
-# Every conversation carries the system prompt the agent sends in production with the specialization (the engine's prompt without the
-# tool declarations) and the `[katana: next ...]` lines the engine appends; there is no other prompt mode.
+# Every conversation carries the system prompt the agent sends in production (the same with or without a specialization, tool
+# declarations included) and the `[katana: next ...]` lines the engine appends; there is no other prompt mode.
 # The files depend on the generator's source, on the engine's prompt and tools, and on the vocabulary of the model (KATANA_VOCAB_MODEL,
 # used by the x-docs family): a binary of another commit will not give the same bytes. Nothing here names a version.
 B=${1:?binary}; OUT=${2:?output folder}; N=${3:-3000}; SEED=${4:-2026}

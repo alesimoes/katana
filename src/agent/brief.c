@@ -201,8 +201,33 @@ static int br_match_path(const char *pat, const char *file) {
     const char *base = strrchr(file, '/');
     return base && pat[0] == '*' && pat[1] == '.' && br_glob(pat, base + 1);
 }
-static int g_br_changed, g_br_ran, g_br_noted, g_br_exnoted, g_br_seen_req = -1;
-static void br_sync(void) { if (g_br_seen_req != g_undo_req) { g_br_seen_req = g_undo_req; g_br_changed = g_br_ran = g_br_noted = g_br_exnoted = 0; } }
+static int g_br_changed, g_br_code, g_br_ran, g_br_noted, g_br_seen_req = -1;      /* g_br_code: mudou arquivo que nao e texto (.md, .txt, .rst) */
+static void br_sync(void) { if (g_br_seen_req != g_undo_req) { g_br_seen_req = g_undo_req; g_br_changed = g_br_code = g_br_ran = g_br_noted = 0; } }
+/* o comando de testes que o proprio projeto tem, quando o KATANA.md nao diz (test:/done:): so o que existe de fato na pasta. 1 se achou */
+static int br_project_check(char *out, size_t cap) {
+    out[0] = 0;
+    char *mk = mcp_slurp("Makefile", NULL);
+    const int mt = mk && (!strncmp(mk, "test:", 5) || strstr(mk, "\ntest:") || !strncmp(mk, "check:", 6) || strstr(mk, "\ncheck:"));
+    if (mt) snprintf(out, cap, "%s", !strncmp(mk, "test:", 5) || strstr(mk, "\ntest:") ? "make test" : "make check");
+    free(mk);
+    if (out[0]) return 1;
+    char *pj = mcp_slurp("package.json", NULL);
+    const int nt = pj && strstr(pj, "\"test\"") && !strstr(pj, "no test specified");
+    free(pj);
+    if (nt) { snprintf(out, cap, "npm test"); return 1; }
+    if (access("Cargo.toml", R_OK) == 0) { snprintf(out, cap, "cargo test"); return 1; }
+    if (access("go.mod", R_OK) == 0) { snprintf(out, cap, "go test ./..."); return 1; }
+    if (access("pytest.ini", R_OK) == 0 || access("tests", R_OK) == 0 || access("test", R_OK) == 0) {
+        char *pp = mcp_slurp("pyproject.toml", NULL); const int py = pp != NULL || access("pytest.ini", R_OK) == 0 || access("setup.py", R_OK) == 0; free(pp);
+        if (py) { snprintf(out, cap, "python3 -m pytest -q"); return 1; }
+#ifndef _WIN32
+        DIR *d = opendir(access("tests", R_OK) == 0 ? "tests" : "test"); int pyt = 0;
+        if (d) { struct dirent *e; while ((e = readdir(d)) && !pyt) { const size_t l = strlen(e->d_name); pyt = !strncmp(e->d_name, "test_", 5) && l > 3 && !strcmp(e->d_name + l - 3, ".py"); } closedir(d); }
+        if (pyt) { snprintf(out, cap, "python3 -m pytest -q"); return 1; }
+#endif
+    }
+    return 0;
+}
 static int brief_guard_subject(int bash, const char *subj, char *out, size_t cap);
 /* antes de Bash/Write/Edit: 1 se a regra do projeto recusa (out recebe o motivo) */
 static int brief_guard(const char *name, const char *js, const char *end, char *out, size_t cap) {
@@ -261,8 +286,10 @@ static void brief_track(const char *name, const char *js, const char *end, const
         char *fp = ct_str(js, end, strcmp(name, "NotebookEdit") == 0 ? "notebook_path" : "file_path");
         const char *bn = fp ? strrchr(fp, '/') : NULL; bn = bn ? bn + 1 : fp;
         const int conf = fp && (strstr(fp, "/.katana/") || !strncmp(fp, ".katana/", 8) || !strcmp(bn, "SKILL.md") || !strcmp(bn, "KATANA.md"));
+        const char *dot = bn ? strrchr(bn, '.') : NULL;
+        const int doc = dot && (!strcmp(dot, ".md") || !strcmp(dot, ".txt") || !strcmp(dot, ".rst"));
         free(fp);
-        if (!conf) { g_br_changed = 1; g_br_ran = 0; }       /* mudou depois de verificar: a verificacao nao vale mais */
+        if (!conf) { g_br_changed = 1; g_br_ran = 0; if (!doc) g_br_code = 1; }       /* mudou depois de verificar: a verificacao nao vale mais */
         return;
     }
     if (strcmp(name, "Bash") != 0) return;
@@ -272,32 +299,14 @@ static void brief_track(const char *name, const char *js, const char *end, const
     const char *tc = br_single(b, "test", ""), *dn = br_single(b, "done", "");
     char dc[300];
     if (br_done_cmd(dn, dc, sizeof dc)) { if (strstr(cmd, dc)) g_br_ran = 1; }       /* done: com comando proprio: e ele que vale */
-    else {
+    else if ((tc && *tc) || dn) {
         if (tc && *tc && strstr(cmd, tc)) g_br_ran = 1;
         for (int i = 0; i < b->ns; i++) if (strcmp(b->s[i].key, "test") == 0 && strstr(cmd, b->s[i].val)) g_br_ran = 1;
+    } else {      /* sem test: no KATANA.md: vale o comando de testes do projeto, ou qualquer comando que rode testes */
+        char pc[80];
+        if ((br_project_check(pc, sizeof pc) && strstr(cmd, pc)) || strstr(cmd, "test") || strstr(cmd, "check")) g_br_ran = 1;
     }
     free(cmd);
-}
-/* o pedido traz exemplos de saida ou formato? (palavras nos dois idiomas, setas, trechos entre crases) */
-static int br_has_example(const char *req) {
-    static const char *const W[] = { "exemplo", "example", "for instance", "por ex", "e assim", "\xc3\xa9 assim", "like this", "saida", "sa\xc3\xad" "da", "output", "imprim", "print", "escreve no std", "must be", "tem que dar", "deve dar", "returns", "retorna", "->", "=>", NULL };
-    if (!req) return 0;
-    char *l = strdup(req); if (!l) return 0;
-    for (char *p = l; *p; p++) if (*p >= 'A' && *p <= 'Z') *p += 32;
-    int hit = 0;
-    for (int i = 0; W[i] && !hit; i++) hit = strstr(l, W[i]) != NULL;
-    free(l);
-    return hit;
-}
-/* nota (uma vez por pedido): arquivos mudaram e o pedido tem exemplos; o modelo conferia o proprio trabalho contra ele mesmo e
-   nao contra o que foi pedido (tres falhas iguais na prova de 21/11/2026). KATANA_EXAMPLE_NOTE=0 desliga. */
-static int brief_example_note(const char *req, char *out, size_t cap) {
-    br_sync();
-    const char *e = getenv("KATANA_EXAMPLE_NOTE");
-    if ((e && !atoi(e)) || g_br_exnoted || !g_br_changed || !br_has_example(req)) return 0;
-    g_br_exnoted = 1;
-    KNOTE(FINISH_EXAMPLE, out, cap);      /* sem o eco do pedido (cortado em 2026-11-23): ele ja esta na conversa */
-    return 1;
 }
 /* nota (uma vez por pedido) para o fim do pedido: arquivos mudaram e a verificacao do projeto nao rodou. 0 = nada a dizer.
    Chamada pelo laco no ponto em que o pedido termina (ver o relatorio). */
@@ -306,7 +315,8 @@ static int brief_end_note(char *out, size_t cap) {
     if (!g_br_changed || g_br_ran || g_br_noted) return 0;
     const Brief *b = br_cur();
     const char *tc = br_single(b, "test", ""), *dn = br_single(b, "done", "");
-    if (!tc && !dn) return 0;
+    static char pc[80];
+    if (!tc && !dn) { if (!g_br_code || !br_project_check(pc, sizeof pc)) return 0; tc = pc; }      /* o projeto tem testes mesmo sem dizer no KATANA.md: so quando mudou codigo, nao texto */
     g_br_noted = 1;
     char dc[300];
     if (br_done_cmd(dn, dc, sizeof dc) && !(tc && strstr(tc, dc))) tc = dc;      /* o test: ja contem o comando de done: */

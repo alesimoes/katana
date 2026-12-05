@@ -242,8 +242,11 @@ static size_t ct_decl(char *out, size_t cap, const char *name) {
     const CtTool *t = ct_lookup(name);
     if (!ct_ready(t) || cap < 64 || !launch_tool_allowed(name) || mr_hidden(name)) return 0;
     for (size_t i = 0; i < sizeof g_ct_short / sizeof g_ct_short[0]; i++) if (strcmp(g_ct_short[i][0], name) == 0) {
+        Buf sd = {0};      /* a descricao curta tem aspas (Read: pages ("1-5"); Edit: insert_after ""): sem escape o JSON saia invalido */
+        js_escape(&sd, g_ct_short[i][1], strlen(g_ct_short[i][1]));
         const int n = snprintf(out, cap, "{\"type\": \"function\", \"function\": {\"name\": \"%s\", \"description\": \"%s\", \"parameters\": {\"type\": \"object\", \"properties\": {%s}, \"required\": [%s]}}}\n",
-                               name, g_ct_short[i][1], g_ct_short[i][2], g_ct_short[i][3]);
+                               name, sd.p ? sd.p : "", g_ct_short[i][2], g_ct_short[i][3]);
+        free(sd.p);
         if (n < 0 || (size_t)n >= cap) { out[0] = 0; return 0; }
         return (size_t)n;
     }
@@ -327,7 +330,6 @@ static char *ct_unwrap(const CtTool *t, const char *js, const char *end) {
 /* executa a ferramenta se o nome for desta tabela; 0 se nao for */
 static int brief_guard(const char *name, const char *js, const char *end, char *out, size_t cap);      /* agent/brief.c: never e ask do KATANA.md */
 static int brief_end_note(char *out, size_t cap);
-static int brief_example_note(const char *req, char *out, size_t cap);
 static void brief_track(const char *name, const char *js, const char *end, const char *res);
 static int ct_dispatch(const char *name, const char *js, const char *end, char *out, size_t cap) {
     const CtTool *t = ct_lookup(name);
@@ -388,7 +390,6 @@ static int ct_main(int argc, char **argv) {
         if (strncmp(out, "error:", 6) == 0) bad = 1;
     }
     if (getenv("KATANA_BRIEF_NOTE")) { static char nt[600]; if (brief_end_note(nt, sizeof nt)) printf("=== end-of-request note\n%s\n", nt); }
-    if (getenv("KATANA_EXAMPLE_REQ")) { static char nt[4000]; if (brief_example_note(getenv("KATANA_EXAMPLE_REQ"), nt, sizeof nt)) printf("=== example note\n%s\n", nt); }     /* teste: a nota de fim de pedido */
     return bad;
 }
 

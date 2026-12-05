@@ -1,0 +1,1 @@
+{"source": "duration", "kind": "spec", "ops": "stub", "file": "duration.py", "line": 0, "fails": "test_bad,test_ok", "seed": 1, "runs": 0, "solve_rate": null, "difficulty": null}

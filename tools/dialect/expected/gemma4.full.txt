@@ -1,0 +1,15 @@
+<bos><|turn>system
+You are katana.
+
+# Environment
+Folder: /tmp/x<|tool>declaration:Bash{description:<|"|>Run a shell command.<|"|>,parameters:{properties:{command:{description:<|"|>The command<|"|>,type:<|"|>STRING<|"|>},timeout:{description:<|"|>Seconds<|"|>,type:<|"|>INTEGER<|"|>}},required:[<|"|>command<|"|>],type:<|"|>OBJECT<|"|>}}<tool|><|tool>declaration:TodoWrite{description:<|"|>Plan steps.<|"|>,parameters:{properties:{done:{type:<|"|>INTEGER<|"|>},todos:{description:<|"|>The steps<|"|>,items:{properties:{content:{type:<|"|>STRING<|"|>},status:{enum:[<|"|>pending<|"|>,<|"|>in_progress<|"|>,<|"|>completed<|"|>],type:<|"|>STRING<|"|>}},required:[<|"|>content<|"|>,<|"|>status<|"|>],type:<|"|>OBJECT<|"|>},type:<|"|>ARRAY<|"|>}},required:[<|"|>todos<|"|>],type:<|"|>OBJECT<|"|>}}<tool|><turn|>
+<|turn>user
+List the files and plan.<turn|>
+<|turn>model
+<|tool_call>call:Bash{command:<|"|>ls -la<|"|>,timeout:30}<tool_call|><|tool_call>call:TodoWrite{done:0,todos:[{content:<|"|>read<|"|>,status:<|"|>pending<|"|>}]}<tool_call|><|tool_response>response:Bash{value:<|"|>a.txt
+b.txt<|"|>}<tool_response|><|tool_response>response:TodoWrite{value:<|"|>ok<|"|>}<tool_response|>I will look first.There are two files: a.txt and b.txt.<turn|>
+<|turn>user
+Thanks.<turn|>
+<|turn>model
+<|channel>thought
+<channel|>

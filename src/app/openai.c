@@ -294,7 +294,7 @@ static const char *oa_parse(const char *js, OaReq *r) {
 
 /* abre um bloco de raciocinio no inicio da resposta? (o texto gerado comeca dentro dele) */
 static int oa_think_open(const Config *c) {
-    const char *tp = think_pre(c);
+    const char *tp = think_pre();
     return !strcmp(tp, "<think>\n") || !strcmp(tp, "<think>");
 }
 
@@ -312,7 +312,7 @@ static const char *oa_prompt(const Config *c, const OaReq *r, Buf *text) {
         }
         const size_t cap = user.n + sys.n + 4096;
         char *piece = xalloc(cap, 1);
-        turn_text(c, piece, cap, sys.p ? sys.p : "", user.p ? user.p : "", first);
+        if (!dl_turn(piece, cap, sys.p ? sys.p : "", user.p ? user.p : "", first)) { free(piece); free(sys.p); free(user.p); return "the model chat template could not render the conversation"; }
         buf_str(text, piece);
         free(piece);
         first = 0;
@@ -443,7 +443,7 @@ static const char *oa_prompt_tools(const Config *c, const OaReq *r, Buf *text, B
     ah_render(&h, sys.p ? sys.p : "", text);
     int topen = 0;
     if (!g4) {
-        buf_str(text, tf_end()); buf_str(text, tf_asst()); buf_str(text, think_pre(c));
+        buf_str(text, tf_end()); buf_str(text, tf_asst()); buf_str(text, think_pre());
         topen = oa_think_open(c);
     } else if (last == 't' && g4_think()) topen = 2;   /* ah_render ja abriu o canal de pensamento */
     if (r->choice >= 2) {                              /* chamada obrigatoria: o turno ja comeca pela abertura dela */
@@ -774,8 +774,8 @@ static void oa_chat(Model *m, sock_t s, const char *body) {
         for (int i = common; i < ids.n; i++) ids_push(&srv_cache, ids.ids[i]);
         t1 = now_sec();
         if (rq->rf) { if (rq->rf == 2) gr_json_schema(rq->rf_schema); else gr_json_any(); }
-        /* Gemma 4 e GLM: o modelo para ao abrir a resposta da ferramenta (como no agente) */
-        const int stop2 = c->chat_fmt == 8 ? map_get(&tk->vocab, "<|tool_response>", 16) : c->chat_fmt == 10 ? map_get(&tk->vocab, "<|observation|>", 15) : -1;
+        /* o modelo para no token que o template poe depois de uma chamada (como no agente) */
+        const int stop2 = g_dlf.stop_call;
         char tmp[256];
         while (gen < max_tokens && pos < c->ctx - 1 && o.alive && !o.stopped) {
             g_gr.left = max_tokens - gen;

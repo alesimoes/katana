@@ -864,8 +864,8 @@ static void fam_x_katananotes(FILE *f, Scn *s) {
         const char *r1 = x7_call(NULL, tl, a1, 0); x7_idx_norm(r1);
         if (tool != 1 && !strstr(r1, cn)) cu_die("a primeira consulta nao mostrou %s (%s)", cn, g_x.cell);
         const char *r2 = x7_call(NULL, tl, a1, XF_NOTRAIN);
-        if (!strstr(r2, "you already made this exact call at step 1")) cu_die("sem a nota de repeticao: %.200s", r2);
-        const char *r3 = x7_sym(L("The note says to look somewhere else: the callers of the caller.", "A nota diz para olhar em outro lugar: os chamadores do chamador."), cu_fmt("{\"action\": \"callers\", \"name\": %s}", cu_q(cn)));
+        if (!strstr(r2, "the same call as step 1")) cu_die("sem a nota de repeticao: %.200s", r2);
+        const char *r3 = x7_sym(L("That call already ran and its result is above: the next level is the callers of the caller.", "Essa chamada ja rodou e o resultado esta acima: o proximo nivel sao os chamadores do chamador."), cu_fmt("{\"action\": \"callers\", \"name\": %s}", cu_q(cn)));
         X7Hit h[16]; const int nh = x7_hits(r3, h, 16); int ec[16]; const int ne = x7n_callers(n, c1, ec);
         if (nh != ne) cu_die("callers de %s: esperava %d, deu %d", cn, ne, nh);
         x_final(cu_fmt(L("`%s` is called by `%s`, and `%s` is called by %s. So the chain goes up from `%s` through `%s` to those callers.", "`%s` e chamada por `%s`, e `%s` e chamada por %s. A cadeia sobe de `%s` por `%s` ate esses chamadores."), tn, cn, cn, x7_callers_text(h, nh, cn), tn, cn));
@@ -875,7 +875,6 @@ static void fam_x_katananotes(FILE *f, Scn *s) {
         x7_user(cu_fmt(v == 0 ? L("remove every call to `%s`; the callers do not need it any more", "remove toda chamada a `%s`; os chamadores nao precisam mais dela") : v == 1 ? L("`%s` is retired: take its calls out of the functions that use it", "`%s` foi aposentada: tira as chamadas dela das funcoes que a usam") : L("drop the calls to `%s` from its callers", "tira as chamadas a `%s` dos chamadores dela"), tn));
         const char *r = x7_sym(x7_say(), cu_fmt("{\"action\": \"callers\", \"name\": %s}", cu_q(tn)));
         X7Hit h[8]; const int nh = x7_hits(r, h, 8); if (nh != 3) cu_die("callers do hub");
-        g_x_planok = 1;
         { int rd[4], nr = 0; for (int i = 0; i < 3; i++) { const int md = n->f[cs[i]].mod; int dup = 0; for (int j = 0; j < nr; j++) dup |= rd[j] == md; if (!dup) { rd[nr++] = md; x_read(s, x7n_file(n, md), 0); } } }
         for (int i = 0; i < 3; i++) {
             X7F *c = &n->f[cs[i]]; int ci = -1; for (int q = 0; q < c->nc; q++) if (c->call[q] == 0) ci = q;
@@ -884,9 +883,7 @@ static void fam_x_katananotes(FILE *f, Scn *s) {
             const char *nw = c->nc ? x7n_expr(n, cs[i]) : cu_fmt("%d", c->k); *c = sv;
             int cnt = 0; for (const char *q = txt; (q = strstr(q, old)); q++) cnt++;
             if (cnt != 1) cu_die("a expressao nao e unica no arquivo (%d)", cnt);
-            const char *rr = x_edit(s, x7n_file(n, c->mod), old, nw, 0, 0);
-            if (i == 2 && !strstr(rr, "[katana: plan first")) cu_die("o motor nao pediu o plano na terceira mudanca: %.300s", rr);
-            if (i < 2 && strstr(rr, "[katana: plan first")) cu_die("o plano foi pedido cedo demais");
+            x_edit(s, x7n_file(n, c->mod), old, nw, 0, 0);
         }
         const char *it[3] = {L("Check that nothing calls the function any more", "Conferir que nada mais chama a funcao"), L("Run the syntax check on the changed files", "Rodar a checagem de sintaxe nos arquivos mudados"), L("Report what changed", "Relatar o que mudou")};
         x_plan(it, 3); x_done(1);

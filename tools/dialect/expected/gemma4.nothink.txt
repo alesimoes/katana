@@ -1,0 +1,7 @@
+<bos><|turn>system
+Plain.<turn|>
+<|turn>user
+Hi<turn|>
+<|turn>model
+<|channel>thought
+<channel|>

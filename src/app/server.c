@@ -611,6 +611,23 @@ static size_t utf8_seq(const unsigned char *s, size_t n) {
     return k;
 }
 
+/* bytes de uma sequencia UTF-8 invalida que viram um unico U+FFFD: a maior subparte valida (regra do Unicode, a mesma
+ * do decode("utf-8", "replace") do Python); no minimo 1 */
+static size_t utf8_bad(const unsigned char *s, size_t n) {
+    const unsigned c = s[0];
+    size_t k; unsigned lo = 0x80, hi = 0xBF;
+    if (c >= 0xC2 && c <= 0xDF) k = 2;
+    else if (c >= 0xE0 && c <= 0xEF) { k = 3; if (c == 0xE0) lo = 0xA0; if (c == 0xED) hi = 0x9F; }
+    else if (c >= 0xF0 && c <= 0xF4) { k = 4; if (c == 0xF0) lo = 0x90; if (c == 0xF4) hi = 0x8F; }
+    else return 1;
+    size_t i = 1;
+    for (; i < k && i < n; i++) {
+        if (s[i] < lo || s[i] > hi) break;
+        lo = 0x80; hi = 0xBF;
+    }
+    return i;
+}
+
 /* escapa texto UTF-8 para dentro de uma string JSON; bytes que nao formam UTF-8 valido viram U+FFFD */
 static void js_escape(Buf *b, const char *s, size_t n) {
     for (size_t i = 0; i < n; i++) {
@@ -689,7 +706,7 @@ static void srv_chat(Model *m, sock_t s, const char *body) {
         if (strcmp(rq->msg[i].role, "user") != 0) continue;
         const size_t cap = strlen(rq->msg[i].content) + strlen(sys) + 1024;
         char *piece = xalloc(cap, 1);
-        turn_text(c, piece, cap, sys, rq->msg[i].content, first);
+        if (!dl_turn(piece, cap, sys, rq->msg[i].content, first)) { free(piece); free(text.p); http_error(s, 500, "o template de conversa do modelo nao renderizou a conversa"); srv_req_free(rq); free(rq); return; }
         buf_str(&text, piece);
         free(piece);
         first = 0;

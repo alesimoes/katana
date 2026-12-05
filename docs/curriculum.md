@@ -554,6 +554,31 @@ The Bash shapes and the size of `Write` and `Edit` did not move: the synthetic p
 modules. Real code comes from the approved sessions, not from this generator. The TodoWrite share is 10.9%, just over
 the 10% target, in the generated file alone.
 
+## Version 10 (2026-12-05): the full production prompt
+
+The prompt with a spec is now byte-identical to the production prompt without one (`docs/specialization.md`, "One
+prompt for base and spec"), so every conversation carries the engine's whole prompt, tool declarations and call-format
+instruction included (about 10,400 characters; was about 4,000). Nothing else in the generator changed.
+`~/.katana/training/cur-2026-12-05-v3` was regenerated after the merges with main (call repair grammar, escaped short declarations; the harness redesign: one context block, facts-only results, no `next` lines) with the frozen binary of commit `fdda8fb` (`katana-bin`, `COMMIT`
+in the folder), `generate.sh ... 2400 2026` as v2:
+
+| measure | `cur-2026-12-04-v2` | `cur-2026-12-05-v3` |
+|---|---|---|
+| conversations (train / holdout) | 1,573 / 240 | 1,578 / 240 |
+| system prompt with the `<tools>` declarations | 0 | 1,578 (100%) |
+| median system prompt length (characters) | 3,967 | 10,406 |
+| TodoWrite share / first call TodoWrite / `done` after failure | 10.9% / 128 / 0 | 5.7% / 69 / 0 |
+| calls with text before them | 28.5% | 29.0% |
+| Bash: commands / shapes / 5 commonest / compound | 867 / 82 / 58% / 20.2% | 1,096 / 80 / 63% / 20.3% |
+| `next` lines in tool results / requests | 535 (11.4%) / 239 | 0 / 0 (the harness removed them) |
+| `curriculum check` problems left (train / holdout) | 1 / 0 | 0 / 0 (4 lines dropped as not repeatable) |
+
+`approved/` in the same folder has the 16 approved codebench sessions of `v2-proof` that may be trained: the 19 that
+passed minus `csvsum` (the model imitated an engine note; `katana import` drops it) and the gate tasks `slugify` and
+`write-wordstats`. `approved/runs.jsonl` points at the copies in `approved/ks/` and is what `specialize --approved`
+takes; `approved/import.jsonl` is the `katana import --system session` output of the 16 (all kept, all with the
+declarations), only to look at.
+
 ## Commands
 
 ```

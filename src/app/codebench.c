@@ -39,6 +39,7 @@ typedef struct {
 } CbOpt;
 
 typedef struct { Buf out, err; int rc, timed_out; } CbRes;
+static int cb_forge_main(CbOpt *o, const char *out, int per_task, int ncomb, unsigned seed, int with_spec, const char *rate);      /* src/app/forge.c */
 
 typedef struct {                                  /* contexto do preparo de uma tarefa */
     CbKVs vars, agent_env;
@@ -181,32 +182,7 @@ static char *cb_slurp(const char *path, size_t *len) {
     return s;
 }
 
-/* glob simples: * ? [abc] [a-z] */
-static int cb_glob(const char *p, const char *s) {
-    for (; *p; p++, s++) {
-        if (*p == '*') {
-            while (p[1] == '*') p++;
-            if (!p[1]) return 1;
-            for (; *s; s++) if (cb_glob(p + 1, s)) return 1;
-            return cb_glob(p + 1, s);
-        }
-        if (!*s) return 0;
-        if (*p == '?') continue;
-        if (*p == '[') {
-            const char *q = p + 1; int neg = 0, ok = 0;
-            if (*q == '!' || *q == '^') { neg = 1; q++; }
-            for (int first = 1; *q && (*q != ']' || first); q++, first = 0) {
-                if (q[1] == '-' && q[2] && q[2] != ']') { if (*s >= q[0] && *s <= q[2]) ok = 1; q += 2; }
-                else if (*q == *s) ok = 1;
-            }
-            if (ok == neg) return 0;
-            p = *q ? q : q - 1;
-            continue;
-        }
-        if (*p != *s) return 0;
-    }
-    return !*s;
-}
+static int cb_glob(const char *p, const char *s) { return ho_glob(p, s); }
 static int cb_match_any(const char *list, const char *name) {      /* a, b-*, ... */
     char tmp[2048]; snprintf(tmp, sizeof tmp, "%s", list);
     for (char *t = strtok(tmp, ","); t; t = strtok(NULL, ",")) if (cb_glob(t, name)) return 1;
@@ -524,26 +500,29 @@ static int cb_apply_solution(const CbOpt *o, const char *work, const char *name,
     return 0;
 }
 
-/* copia os testes escondidos e roda; devolve 1 se passou; out recebe o fim da saida */
-static int cb_hidden(const CbOpt *o, const char *work, const char *name, CbCtx *c, char *out, size_t cap) {
+/* copia os testes escondidos e roda; devolve 1 se passou; out recebe o fim da saida (full, se dado, a saida inteira) */
+static double g_cb_hidden_tmo = 120;
+static int cb_hidden_full(const CbOpt *o, const char *work, const char *name, CbCtx *c, char *out, size_t cap, Buf *full) {
     char hd[2400]; snprintf(hd, sizeof hd, "%s/tasks/%s/hidden", o->dir, name);
     cb_copy_tree(hd, work);
     char **e = cb_ctx_env(o, c, 0); CbRes r;
     char *av[] = { (char *)o->python, "-m", "unittest", "discover", "-p", "test_hidden*.py", NULL };
-    cb_exec(av, work, e, NULL, 120, &r);
+    cb_exec(av, work, e, NULL, g_cb_hidden_tmo, &r);
     cb_env_free(e);
     int pass = 0;
-    if (r.timed_out) snprintf(out, cap, "hidden tests timed out");
+    if (r.timed_out) { snprintf(out, cap, "hidden tests timed out"); if (full) buf_str(full, "hidden tests timed out"); }
     else {
         pass = r.rc == 0;
         Buf all = {0}; if (r.out.p) buf_str(&all, r.out.p); if (r.err.p) buf_str(&all, r.err.p);
         const size_t from = all.n > 600 ? all.n - 600 : 0;
         snprintf(out, cap, "%s", all.p ? all.p + from : "");
+        if (full && all.p) buf_str(full, all.p);
         free(all.p);
     }
     cb_res_free(&r);
     return pass;
 }
+static int cb_hidden(const CbOpt *o, const char *work, const char *name, CbCtx *c, char *out, size_t cap) { return cb_hidden_full(o, work, name, c, out, cap, NULL); }
 
 /* ---- verify ---- */
 static int cb_verify(const CbOpt *o) {
@@ -592,7 +571,7 @@ static int cb_verify(const CbOpt *o) {
 }
 
 /* ---- medidas do registro do proprio agente (KATANA_LOG) e da saida de erro ---- */
-typedef struct { int calls, failed, refused, repeated, rounds, last_text; long tok_in, tok_out; } CbMetrics;
+typedef struct { int calls, failed, refused, repeated, rounds, last_text, format; long tok_in, tok_out; } CbMetrics;
 
 static int cb_log_is_rec(const char *p) {
     for (int i = 0; i < 19; i++) {
@@ -608,6 +587,16 @@ static int cb_log_failed(const char *r) {
     while (*r == ' ') r++;
     if (!strncasecmp(r, "error", 5) || !strncmp(r, "Traceback", 9)) return 1;
     for (const char *e = strstr(r, "xit code "); e; e = strstr(e + 1, "xit code ")) if (e[9] >= '1' && e[9] <= '9') return 1;
+    return 0;
+}
+
+/* erro de formato: o resultado diz que a chamada estava mal formada (ferramenta que nao existe, argumento que falta ou
+   nao vale, lista ou objeto fora do esquema), nao que a acao falhou */
+static int cb_log_format(const char *r) {
+    static const char *pre[] = { "error: unknown tool", "error: missing ", "error: invalid ", "error: empty path", "error: edits ", "error: questions ",
+                                 "error: todos ", "error: findings ", "error: task_id must", "error: your tool call was cut off", NULL };
+    while (*r == ' ') r++;
+    for (int i = 0; pre[i]; i++) if (!strncmp(r, pre[i], strlen(pre[i]))) return 1;
     return 0;
 }
 
@@ -633,7 +622,7 @@ static void cb_read_log(const char *path, CbMetrics *m) {
                 int rep = 0;
                 for (int k = 0; k < nl20 && k < 20; k++) if (last[k] == h) { rep = 1; break; }
                 last[nl20 % 20] = h; nl20++;
-                m->calls++; m->failed += cb_log_failed(res); m->repeated += rep;
+                m->calls++; m->failed += cb_log_failed(res); m->repeated += rep; m->format += cb_log_format(res);
             }
         }
         if (!nl) break;
@@ -808,8 +797,8 @@ static int cb_run_task(const CbOpt *o, const char *name, int attempt, Buf *rec, 
         buf_str(rec, ", \"instruction\": "); cb_json_str(rec, mb.p);
     }
     {   char m2[400];
-        snprintf(m2, sizeof m2, ", \"calls\": %d, \"failed_calls\": %d, \"refused_calls\": %d, \"repeated_calls\": %d, \"rounds\": %d, \"last_text\": %s, "
-                                "\"tokens_read\": %ld, \"tokens_written\": %ld}", met.calls, met.failed, met.refused, met.repeated, met.rounds,
+        snprintf(m2, sizeof m2, ", \"calls\": %d, \"failed_calls\": %d, \"refused_calls\": %d, \"repeated_calls\": %d, \"format_errors\": %d, \"rounds\": %d, \"last_text\": %s, "
+                                "\"tokens_read\": %ld, \"tokens_written\": %ld}", met.calls, met.failed, met.refused, met.repeated, met.format, met.rounds,
                  met.last_text ? "true" : "false", met.tok_in, met.tok_out);
         buf_str(rec, m2); }
 
@@ -902,7 +891,7 @@ static int cb_compare(const char *pa, const char *pb) {
         printf("mean %-11s A %.1f   B %.1f\n", basic[k], ma / d, mb / d);
     }
     /* medidas lidas do registro do agente (so nas linhas que as trazem, as de runs antigos ficam de fora) */
-    static const char *extra[] = { "calls", "failed_calls", "refused_calls", "repeated_calls", "rounds", "tokens_read", "tokens_written", NULL };
+    static const char *extra[] = { "calls", "failed_calls", "refused_calls", "repeated_calls", "rounds", "tokens_read", "tokens_written", "format_errors", NULL };
     printf("from the agent log (runs that recorded it):\n");
     double tot_calls[2] = {0, 0}, tot_failed[2] = {0, 0};
     for (int k = 0; extra[k]; k++) {
@@ -951,6 +940,14 @@ static int cb_list(const CbOpt *o) {
 static int cb_run(CbOpt *o) {
     char **names; const int n = cb_select(o, &names);
     if (!n) { fprintf(stderr, "codebench: nenhuma tarefa (pasta %s/tasks, filtro %s)\n", o->dir, o->tasks ? o->tasks : "-"); return 1; }
+    if (o->sessions) {      /* sessoes viram treino: as tarefas do portao (gate.txt, familias, replays) nunca */
+        HoList ho; char gp[2600]; snprintf(gp, sizeof gp, "%s/gate.txt", o->dir);
+        if (!(cb_exists(gp) ? ho_load(o->dir, &ho) : ho_load(NULL, &ho))) { fprintf(stderr, "codebench: --sessions precisa da lista do portao (tools/codebench/gate.txt) para deixar as tarefas dele de fora\n"); return 1; }
+        int bad = 0;
+        for (int i = 0; i < n; i++) if (ho_is_heldout(&ho, names[i])) { fprintf(stderr, "%s%s", bad ? ", " : "codebench: tarefas do portao nao geram sessoes de treino: ", names[i]); bad++; }
+        ho_free(&ho);
+        if (bad) { fprintf(stderr, "\n(tire-as de --tasks; o portao so mede o que o treino nunca viu)\n"); for (int i = 0; i < n; i++) free(names[i]); free(names); return 1; }
+    }
     /* execucao interrompida continua de onde parou */
     CbRecs done; cb_load_all(o->out, &done);
     for (int k = 0; k < o->repeat; k++) for (int i = 0; i < n; i++) {
@@ -993,28 +990,31 @@ static int cb_run(CbOpt *o) {
 /* ---- gate: o portao de tarefas da especializacao ----
  * Roda o mesmo conjunto de tarefas com o lado base (KATANA_SPEC=0, ou --base-spec) e com o candidato (KATANA_SPEC=
  * --spec), intercalados por tarefa e com a ordem trocada a cada par (base cand, cand base, ...) para que a deriva da
- * maquina caia nos dois lados. Veredito: PASS quando o candidato resolve pelo menos o que a base resolve (soma das
- * execucoes que valem; um par em que um dos lados foi pulado sai dos dois). O lado que nunca chegou ao modelo (nenhuma
- * rodada nem chamada em nenhuma execucao) nao conta como zero: base assim e erro (codigo 2), candidato assim e FAIL
- * (o .kspec nao carregou). Codigo de saida: 0 PASS (ativar), 1 FAIL, 2 nao deu para julgar. */
+ * maquina caia nos dois lados. A unidade estatistica e a tarefa: as tentativas de uma tarefa nao sao independentes
+ * (a mesma tarefa e facil ou dificil para os dois lados), entao cada tarefa vira uma diferenca pareada d_i = taxa do
+ * candidato - taxa da base, e o erro padrao e o das d_i (erro agrupado por tarefa), com o intervalo t de Student; o
+ * teste do sinal exato sobre as tarefas que mudaram vai junto. O mesmo vale para o custo (tokens escritos por
+ * execucao), as chamadas ruins (falharam, repetidas, recusadas) e os erros de formato (ferramenta que nao existe,
+ * argumento que falta ou nao vale, lista mal formada) por execucao.
+ * Veredito: PASS quando o candidato resolve significativamente mais, ou quando nao e pior que a base alem da margem
+ * (--margin, 10 pontos) e e claramente mais barato (tokens, pelo menos 10% e significativo) ou mais limpo (chamadas
+ * ruins ou erros de formato, significativo). FAIL quando e significativamente pior em resolver, em chamadas ruins ou em
+ * erros de formato, quando esquece (tarefas qa-*: perguntas sem codigo com resposta exata) ou quando nunca chega ao
+ * modelo. O resto e INCONCLUSIVE (nao ativa). Amostragem adaptativa (padrao): as rodadas (todas as tarefas, uma
+ * tentativa por lado) seguem ate o veredito ficar claro, ate --repeat rodadas ou ate o orcamento (--budget minutos);
+ * nas olhadas intermediarias o nivel e 1% em vez de 5% (olhar varias vezes infla o falso positivo).
+ * Codigo de saida: 0 PASS (ativar), 1 FAIL, 2 nao deu para julgar, 3 INCONCLUSIVE. FAIL e INCONCLUSIVE gravam
+ * <spec>.rejected (o treino nunca continua de um candidato que nao provou nada); PASS apaga. */
 typedef struct { const char *dir; char *name; } CbGTask;
-typedef struct { int ran, passed, skipped, started;  int bad; } CbGRun;      /* bad: chamadas que falharam, repetidas ou recusadas pelo motor nesta execucao */
+typedef struct { int ran, passed, skipped, started, bad, fmt, calls, rounds; long tok; double secs; } CbGRun;
 
 /* lista de tarefas do arquivo gate.txt: uma por linha (nome ou glob), # comenta; devolve "a,b,c" (NULL se nao ha) */
 static char *cb_gate_list(const char *path) {
-    char *t = cb_slurp(path, NULL);
-    if (!t) return NULL;
+    HoList l;
+    if (!ho_read_list(path, &l)) return NULL;
     Buf b = {0};
-    for (char *p = t; *p; ) {
-        char *nl = strchr(p, '\n'); if (nl) *nl = 0;
-        char *h = strchr(p, '#'); if (h) *h = 0;
-        char *s = p; while (*s == ' ' || *s == '\t' || *s == '\r') s++;
-        size_t n = strlen(s); while (n && (s[n - 1] == ' ' || s[n - 1] == '\t' || s[n - 1] == '\r')) s[--n] = 0;
-        if (n) { if (b.n) buf_str(&b, ","); buf_str(&b, s); }
-        if (!nl) break;
-        p = nl + 1;
-    }
-    free(t);
+    for (int i = 0; i < l.n; i++) { if (b.n) buf_str(&b, ","); buf_str(&b, l.e[i]); }
+    ho_free(&l);
     return b.p;
 }
 
@@ -1024,7 +1024,135 @@ static void cb_gate_names(Buf *j, const CbGTask *ts, const int *idx, int n) {
     buf_str(j, "]");
 }
 
-static int cb_gate(CbOpt *o, const char *spec, const char *base_spec, const char *extra, const char *json_out) {
+/* quantil bilateral da t de Student (aproximacao de Cornish-Fisher sobre a normal; boa para df >= 3) */
+static double cb_tcrit(int df, double alpha) {
+    const double z = alpha <= 0.011 ? 2.5758293 : alpha <= 0.051 ? 1.9599640 : 1.6448536;
+    if (df < 1) return 1e9;
+    if (df == 1) return alpha <= 0.011 ? 63.657 : 12.706;
+    if (df == 2) return alpha <= 0.011 ? 9.925 : 4.303;
+    const double z3 = z * z * z, z5 = z3 * z * z, d = df;
+    return z + (z3 + z) / (4 * d) + (5 * z5 + 16 * z3 + 3 * z) / (96 * d * d);
+}
+
+/* diferenca pareada por tarefa: media, erro padrao agrupado e intervalo; o erro tem piso de 0,5/n (todas as d_i iguais
+   dariam erro zero e uma certeza que 10 tarefas nao dao) */
+typedef struct { int n; double mean, se, lo, hi, base, cand; } CbPaired;
+static CbPaired cb_paired(const double *b, const double *c, int n, double alpha) {
+    CbPaired p; memset(&p, 0, sizeof p); p.n = n;
+    if (n < 1) { p.lo = -1e9; p.hi = 1e9; p.se = 1e9; return p; }
+    double s = 0, ss = 0;
+    for (int i = 0; i < n; i++) { const double d = c[i] - b[i]; s += d; p.base += b[i]; p.cand += c[i]; }
+    p.mean = s / n; p.base /= n; p.cand /= n;
+    for (int i = 0; i < n; i++) { const double d = c[i] - b[i] - p.mean; ss += d * d; }
+    const double scale = fabs(p.base) > fabs(p.cand) ? fabs(p.base) : fabs(p.cand);
+    p.se = n > 1 ? sqrt(ss / (n - 1) / n) : 1e9;
+    const double floor_ = 0.5 / n * (scale > 1 ? scale : 1);
+    if (p.se < floor_) p.se = floor_;
+    const double t = cb_tcrit(n - 1, alpha);
+    p.lo = p.mean - t * p.se; p.hi = p.mean + t * p.se;
+    return p;
+}
+
+static void cb_json_paired(Buf *j, const char *key, const CbPaired *p) {
+    char num[320];
+    snprintf(num, sizeof num, ", \"%s\": {\"tasks\": %d, \"base\": %.4f, \"candidate\": %.4f, \"diff\": %.4f, \"se\": %.4f, \"ci_low\": %.4f, \"ci_high\": %.4f}",
+             key, p->n, p->base, p->cand, p->mean, p->se, p->lo, p->hi);
+    buf_str(j, num);
+}
+
+typedef struct { const char *verdict, *reason; int rc, clear; } CbVerdict;
+typedef struct {
+    int pairs, sb, sc, started[2], tasks, regressed, fixed, kmin, allk[2], anyk[2], qa_pairs, qa_b, qa_c;
+    long badb, badc, fmtb, fmtc, callsb, callsc, tokb, tokc, roundsb, roundsc;
+    double p_sign;
+    CbPaired solve, tok, bad, fmt;
+    int ng, nl, ns, nreg, nfix; int *gained, *lost, *skipped, *reg, *fix;
+} CbGStats;
+
+/* junta as execucoes ja feitas (so os pares em que os dois lados valeram) e calcula as medidas pareadas */
+static void cb_gate_stats(const CbGTask *ts, int nt, const CbGRun *res, int R, double alpha, CbGStats *st) {
+    int *keep[5] = { st->gained, st->lost, st->skipped, st->reg, st->fix };
+    memset(st, 0, sizeof *st);
+    st->gained = keep[0]; st->lost = keep[1]; st->skipped = keep[2]; st->reg = keep[3]; st->fix = keep[4];
+    double *rb = xalloc((size_t)nt + 1, sizeof(double)), *rc = xalloc((size_t)nt + 1, sizeof(double));
+    double *tb = xalloc((size_t)nt + 1, sizeof(double)), *tc = xalloc((size_t)nt + 1, sizeof(double));
+    double *bb = xalloc((size_t)nt + 1, sizeof(double)), *bc = xalloc((size_t)nt + 1, sizeof(double));
+    double *fb = xalloc((size_t)nt + 1, sizeof(double)), *fc = xalloc((size_t)nt + 1, sizeof(double));
+    int n = 0, wins = 0, losses = 0; st->kmin = 1 << 30;
+    for (int i = 0; i < nt; i++) {
+        int pb = 0, pc = 0, np = 0, any_skip = 0; long tkb = 0, tkc = 0, bdb = 0, bdc = 0, fmb = 0, fmc = 0;
+        for (int k = 0; k < R; k++) {
+            const CbGRun *b = &res[((size_t)i * R + k) * 2], *c = b + 1;
+            if (!b->ran || !c->ran) continue;
+            if (b->skipped || c->skipped) { any_skip = 1; continue; }
+            np++; pb += b->passed; pc += c->passed;
+            st->started[0] += b->started; st->started[1] += c->started;
+            bdb += b->bad; bdc += c->bad; fmb += b->fmt; fmc += c->fmt; tkb += b->tok; tkc += c->tok;
+            st->callsb += b->calls; st->callsc += c->calls; st->roundsb += b->rounds; st->roundsc += c->rounds;
+        }
+        if (any_skip) st->skipped[st->ns++] = i;
+        if (!np) continue;
+        st->pairs += np; st->sb += pb; st->sc += pc;
+        st->badb += bdb; st->badc += bdc; st->fmtb += fmb; st->fmtc += fmc; st->tokb += tkb; st->tokc += tkc;
+        if (pc > pb) st->gained[st->ng++] = i;
+        if (pc < pb) st->lost[st->nl++] = i;
+        if (pb == np && pc == 0) st->reg[st->nreg++] = i;            /* a base sempre resolve, o candidato nunca: regressao */
+        if (pc == np && pb == 0) st->fix[st->nfix++] = i;
+        if (!strncmp(ts[i].name, "qa-", 3)) { st->qa_pairs += np; st->qa_b += pb; st->qa_c += pc; }
+        if (np < st->kmin) st->kmin = np;
+        st->allk[0] += pb == np; st->allk[1] += pc == np; st->anyk[0] += pb > 0; st->anyk[1] += pc > 0;
+        rb[n] = (double)pb / np; rc[n] = (double)pc / np;
+        tb[n] = (double)tkb / np; tc[n] = (double)tkc / np;
+        bb[n] = (double)bdb / np; bc[n] = (double)bdc / np;
+        fb[n] = (double)fmb / np; fc[n] = (double)fmc / np;
+        wins += rc[n] > rb[n]; losses += rc[n] < rb[n];
+        n++;
+    }
+    st->tasks = n;
+    if (st->kmin == 1 << 30) st->kmin = 0;
+    st->solve = cb_paired(rb, rc, n, alpha); st->tok = cb_paired(tb, tc, n, alpha);
+    st->bad = cb_paired(bb, bc, n, alpha); st->fmt = cb_paired(fb, fc, n, alpha);
+    st->p_sign = cb_sign_test(wins, losses);
+    free(rb); free(rc); free(tb); free(tc); free(bb); free(bc); free(fb); free(fc);
+}
+
+static CbVerdict cb_gate_verdict(const CbGStats *st, double margin, int final_) {
+    CbVerdict v = { "INCONCLUSIVE", "", 3, 0 };
+    if (!st->pairs) { v.verdict = "ERROR"; v.reason = "no task ran on both sides (every pair skipped)"; v.rc = 2; v.clear = final_; return v; }
+    if (!st->started[0]) { v.verdict = "ERROR"; v.reason = "the base side never reached the model (no round and no call in any run)"; v.rc = 2; v.clear = 1; return v; }
+    if (!st->started[1]) { v.verdict = "FAIL"; v.reason = "the candidate never reached the model (the .kspec did not load?)"; v.rc = 1; v.clear = 1; return v; }
+    v.clear = 1; v.rc = 1; v.verdict = "FAIL";
+    if (st->solve.hi < 0) { v.reason = "the candidate solves significantly less than the base"; return v; }
+    if (st->bad.lo > 0 && st->bad.mean > 0.5) { v.reason = "the candidate makes significantly more failed, repeated or refused calls"; return v; }
+    if (st->fmt.lo > 0 && st->fmt.mean > 0.25) { v.reason = "the candidate makes significantly more format errors in its calls"; return v; }
+    if (st->qa_pairs && st->qa_b - st->qa_c >= 2 && (st->qa_b - st->qa_c) * 4 >= st->qa_pairs) { v.reason = "the candidate forgot answers the base knows (qa tasks)"; return v; }
+    v.rc = 0; v.verdict = "PASS";
+    if (st->solve.lo > 0) { v.reason = "the candidate solves significantly more than the base"; return v; }
+    const int noninf = st->solve.lo > -margin;
+    const int cheaper = st->tok.hi < 0 && st->tok.base > 0 && -st->tok.mean >= 0.10 * st->tok.base;
+    const int cleaner = st->bad.hi < 0 || st->fmt.hi < 0;
+    if (noninf && cheaper) { v.reason = "not worse than the base beyond the margin, and clearly cheaper (tokens per run)"; return v; }
+    if (noninf && cleaner) { v.reason = "not worse than the base beyond the margin, and clearly cleaner (bad calls or format errors)"; return v; }
+    v.verdict = "INCONCLUSIVE"; v.rc = 3; v.clear = final_;
+    v.reason = noninf ? "not worse than the base beyond the margin, but no significant gain in solving, cost or call quality"
+                      : "no significant difference, and the tasks cannot rule out a loss larger than the margin";
+    return v;
+}
+
+static void cb_gate_print(const CbGStats *st, int rounds) {
+    printf("gate: paired over %d tasks (%d pairs, %d round%s): solve rate base %.1f%%  candidate %.1f%%  diff %+.1f points, 95%% CI [%+.1f, %+.1f] (task-clustered SE %.1f), sign test p = %.3f\n",
+           st->tasks, st->pairs, rounds, rounds == 1 ? "" : "s", 100 * st->solve.base, 100 * st->solve.cand, 100 * st->solve.mean, 100 * st->solve.lo, 100 * st->solve.hi, 100 * st->solve.se, st->p_sign);
+    if (st->kmin >= 2) printf("gate: pass^%d (every attempt) base %d/%d  candidate %d/%d; pass@%d (any attempt) base %d/%d  candidate %d/%d\n",
+                              st->kmin, st->allk[0], st->tasks, st->allk[1], st->tasks, st->kmin, st->anyk[0], st->tasks, st->anyk[1], st->tasks);
+    printf("gate: tokens written per run base %.0f  candidate %.0f (diff %+.0f, CI [%+.0f, %+.0f]); per solved run base %.0f  candidate %.0f\n",
+           st->tok.base, st->tok.cand, st->tok.mean, st->tok.lo, st->tok.hi, st->sb ? (double)st->tokb / st->sb : 0.0, st->sc ? (double)st->tokc / st->sc : 0.0);
+    printf("gate: rounds per solved run base %.1f  candidate %.1f; bad calls per run base %.2f  candidate %.2f (CI [%+.2f, %+.2f]); format errors per 100 calls base %.1f  candidate %.1f\n",
+           st->sb ? (double)st->roundsb / st->sb : 0.0, st->sc ? (double)st->roundsc / st->sc : 0.0, st->bad.base, st->bad.cand, st->bad.lo, st->bad.hi,
+           st->callsb ? 100.0 * st->fmtb / st->callsb : 0.0, st->callsc ? 100.0 * st->fmtc / st->callsc : 0.0);
+    if (st->qa_pairs) printf("gate: forgetting check (qa tasks): base %d/%d  candidate %d/%d\n", st->qa_b, st->qa_pairs, st->qa_c, st->qa_pairs);
+}
+
+static int cb_gate(CbOpt *o, const char *spec, const char *base_spec, const char *extra, const char *json_out, int adaptive, int min_rounds, double budget_min, double margin) {
     /* tarefas: as da lista (gate.txt ou --tasks) na pasta do codebench, mais todas as da pasta extra (replays) */
     CbGTask *ts = NULL; int nt = 0;
     char **names; int n = cb_select(o, &names);
@@ -1037,8 +1165,12 @@ static int cb_gate(CbOpt *o, const char *spec, const char *base_spec, const char
         free(names);
     }
     if (!nt) { fprintf(stderr, "gate: nenhuma tarefa (pasta %s/tasks, lista %s)\n", o->dir, o->tasks ? o->tasks : "-"); free(ts); return 2; }
-    const int R = o->repeat, runs = nt * R * 2;
-    printf("gate: %d tasks x %d attempts x 2 sides = %d runs, time limit %d s per run (at most %.0f min)\n", nt, R, runs, o->timeout, runs * o->timeout / 60.0);
+    const int R = o->repeat;
+    if (min_rounds > R) min_rounds = R;
+    if (min_rounds < 1) min_rounds = 1;
+    printf("gate: %d tasks x up to %d round%s x 2 sides (at least %d round%s%s), time limit %d s per run\n", nt, R, R == 1 ? "" : "s", min_rounds, min_rounds == 1 ? "" : "s",
+           adaptive ? ", then more only while the verdict is unclear" : "", o->timeout);
+    if (budget_min > 0) printf("gate: budget %.0f min (no new pair starts after it, once %d round%s are done)\n", budget_min, min_rounds, min_rounds == 1 ? "" : "s");
     printf("gate: base %s, candidate %s\n", base_spec ? base_spec : "(no spec)", spec);
     fflush(stdout);
     /* arquivo das execucoes (uma linha JSON por execucao, como o run): sempre novo */
@@ -1048,84 +1180,113 @@ static int cb_gate(CbOpt *o, const char *spec, const char *base_spec, const char
     snprintf(env_base, sizeof env_base, "KATANA_SPEC=%s", base_spec ? base_spec : "0");
     snprintf(env_cand, sizeof env_cand, "KATANA_SPEC=%s", spec);
     CbGRun *res = xalloc((size_t)nt * (size_t)R * 2, sizeof(CbGRun));      /* [tarefa][tentativa][lado: 0 base, 1 candidato] */
+    CbGStats st; memset(&st, 0, sizeof st);
+    st.gained = xalloc((size_t)nt + 1, sizeof(int)); st.lost = xalloc((size_t)nt + 1, sizeof(int)); st.skipped = xalloc((size_t)nt + 1, sizeof(int));
+    st.reg = xalloc((size_t)nt + 1, sizeof(int)); st.fix = xalloc((size_t)nt + 1, sizeof(int));
     Buf order = {0};
     const double t0 = cb_now();
-    int pair = 0;
-    for (int k = 0; k < R; k++) for (int i = 0; i < nt; i++, pair++) {
-        for (int step = 0; step < 2; step++) {
-            const int side = (pair & 1) ? 1 - step : step;              /* par par: base primeiro; par impar: candidato primeiro */
-            CbOpt ot = *o; ot.dir = ts[i].dir; ot.label = side ? "candidate" : "base";
-            if (ot.nenv < 64) ot.envs[ot.nenv++] = side ? env_cand : env_base;      /* depois dos --env: vale este */
-            Buf rec = {0}; double secs = 0; int tools = 0, gen = 0, to = 0;
-            const int passed = cb_run_task(&ot, ts[i].name, k, &rec, &secs, &tools, &gen, &to);
-            CbGRun *g = &res[((size_t)i * R + k) * 2 + side];
-            g->ran = 1; g->passed = passed;
-            CbObj ob;
-            if (rec.p && cb_parse_obj(rec.p, &ob)) {
-                g->skipped = cb_num(&ob, "skipped", 0) != 0;
-                g->started = cb_num(&ob, "rounds", 0) > 0 || cb_num(&ob, "calls", 0) > 0;
-                g->bad = (int)(cb_num(&ob, "failed_calls", 0) + cb_num(&ob, "repeated_calls", 0) + cb_num(&ob, "refused_calls", 0));
-                cb_obj_free(&ob);
+    int pair = 0, rounds_done = 0, stop = 0, started_any[2] = {0, 0}; double pair_secs = 0; int npairs_run = 0;
+    const char *stop_why = "all rounds ran";
+    for (int k = 0; k < R && !stop; k++) {
+        for (int i = 0; i < nt && !stop; i++, pair++) {
+            if (budget_min > 0 && k >= min_rounds && npairs_run) {          /* orcamento: o proximo par nao cabe */
+                const double el = cb_now() - t0;
+                if (el + pair_secs / npairs_run > budget_min * 60) { stop = 1; stop_why = "budget reached"; break; }
             }
-            if (runs_path[0]) { FILE *f = fopen(runs_path, "ab"); if (f) { fwrite(rec.p, 1, rec.n, f); fputc('\n', f); fclose(f); } }
-            free(rec.p);
-            if (order.n) buf_str(&order, ", ");
-            buf_str(&order, side ? "\"c\"" : "\"b\"");
-            char att[40] = ""; if (R > 1) snprintf(att, sizeof att, "  attempt %d", k);
-            printf("%-20s %-9s %s  %5.0fs  tools=%d  gen=%d%s%s\n", ts[i].name, side ? "candidate" : "base", g->skipped ? "skip" : passed ? "PASS" : "fail",
-                   secs, tools, gen, to ? "  TIMEOUT" : "", att);
+            const double tp = cb_now();
+            for (int step = 0; step < 2; step++) {
+                const int side = (pair & 1) ? 1 - step : step;              /* par par: base primeiro; par impar: candidato primeiro */
+                CbOpt ot = *o; ot.dir = ts[i].dir; ot.label = side ? "candidate" : "base";
+                if (ot.nenv < 64) ot.envs[ot.nenv++] = side ? env_cand : env_base;      /* depois dos --env: vale este */
+                Buf rec = {0}; double secs = 0; int tools = 0, gen = 0, to = 0;
+                const int passed = cb_run_task(&ot, ts[i].name, k, &rec, &secs, &tools, &gen, &to);
+                CbGRun *g = &res[((size_t)i * R + k) * 2 + side];
+                g->ran = 1; g->passed = passed; g->secs = secs;
+                CbObj ob;
+                if (rec.p && cb_parse_obj(rec.p, &ob)) {
+                    g->skipped = cb_num(&ob, "skipped", 0) != 0;
+                    g->started = cb_num(&ob, "rounds", 0) > 0 || cb_num(&ob, "calls", 0) > 0;
+                    g->bad = (int)(cb_num(&ob, "failed_calls", 0) + cb_num(&ob, "repeated_calls", 0) + cb_num(&ob, "refused_calls", 0));
+                    g->fmt = (int)cb_num(&ob, "format_errors", 0);
+                    g->calls = (int)cb_num(&ob, "calls", 0); g->rounds = (int)cb_num(&ob, "rounds", 0);
+                    g->tok = (long)cb_num(&ob, "tokens_written", 0);
+                    cb_obj_free(&ob);
+                }
+                started_any[side] |= g->started;
+                if (runs_path[0]) { FILE *f = fopen(runs_path, "ab"); if (f) { fwrite(rec.p, 1, rec.n, f); fputc('\n', f); fclose(f); } }
+                free(rec.p);
+                if (order.n) buf_str(&order, ", ");
+                buf_str(&order, side ? "\"c\"" : "\"b\"");
+                char att[40] = ""; if (R > 1) snprintf(att, sizeof att, "  attempt %d", k);
+                printf("%-20s %-9s %s  %5.0fs  tools=%d  gen=%d%s%s\n", ts[i].name, side ? "candidate" : "base", g->skipped ? "skip" : passed ? "PASS" : "fail",
+                       secs, tools, gen, to ? "  TIMEOUT" : "", att);
+                fflush(stdout);
+            }
+            pair_secs += cb_now() - tp; npairs_run++;
+            /* o candidato que nao carrega aparece logo: 6 pares sem nenhuma rodada dele, com a base rodando, encerram */
+            if (npairs_run >= 6 && started_any[0] && !started_any[1]) { stop = 1; stop_why = "the candidate never reached the model"; }
+        }
+        if (!stop) rounds_done = k + 1;
+        if (!stop && adaptive && rounds_done >= min_rounds && rounds_done < R) {     /* olhada intermediaria: nivel de 1% */
+            cb_gate_stats(ts, nt, res, R, 0.01, &st);
+            const CbVerdict v = cb_gate_verdict(&st, margin, 0);
+            printf("gate: after round %d: %s (diff %+.1f points, 99%% CI [%+.1f, %+.1f])%s\n", rounds_done, v.verdict, 100 * st.solve.mean, 100 * st.solve.lo, 100 * st.solve.hi,
+                   v.clear ? " - clear, stopping" : " - not clear yet, one more round");
             fflush(stdout);
+            if (v.clear) { stop = 1; stop_why = "verdict clear at an interim look (1% level)"; }
         }
     }
-    /* contagem: so os pares em que os dois lados valeram */
-    int sb = 0, sc = 0, pairs = 0, started[2] = {0, 0};
-    int *gained = xalloc((size_t)nt + 1, sizeof(int)), *lost = xalloc((size_t)nt + 1, sizeof(int)), *skipped = xalloc((size_t)nt + 1, sizeof(int));
-    int ng = 0, nl = 0, ns = 0;
-    long badb = 0, badc = 0;      /* chamadas ruins de cada lado */
-    for (int i = 0; i < nt; i++) {
-        int pb = 0, pc = 0, any_skip = 0;
-        for (int k = 0; k < R; k++) {
-            const CbGRun *b = &res[((size_t)i * R + k) * 2], *c = b + 1;
-            if (b->skipped || c->skipped) { any_skip = 1; continue; }
-            pairs++; pb += b->passed; pc += c->passed;
-            started[0] += b->started; started[1] += c->started;
-            badb += b->bad; badc += c->bad;
-        }
-        sb += pb; sc += pc;
-        if (any_skip) skipped[ns++] = i;
-        if (pc > pb) gained[ng++] = i;
-        if (pc < pb) lost[nl++] = i;
-    }
-    const char *verdict, *reason;
-    int rc;
-    if (!pairs) { verdict = "ERROR"; reason = "no task ran on both sides (every pair skipped)"; rc = 2; }
-    else if (!started[0]) { verdict = "ERROR"; reason = "the base side never reached the model (no round and no call in any run)"; rc = 2; }
-    else if (!started[1]) { verdict = "FAIL"; reason = "the candidate never reached the model (the .kspec did not load?)"; rc = 1; }
-    else if (sc < sb) { verdict = "FAIL"; reason = "the candidate solves less than the base"; rc = 1; }
-    /* subida clara de chamadas ruins (falharam, repetidas, recusadas): mais de 50% acima da base e mais de uma por execucao a mais */
-    else if (badc > badb + badb / 2 && badc - badb > pairs) { verdict = "FAIL"; reason = "the candidate makes clearly more failed, repeated or refused calls than the base"; rc = 1; }
-    else { verdict = "PASS"; reason = "the candidate solves at least what the base solves, without a clear rise in bad calls"; rc = 0; }
-    {   /* marca ao lado do .kspec: o treino nunca continua de um candidato reprovado (katana specialize olha este arquivo) */
+    /* veredito final: 5% se rodou o plano inteiro (ou parou pelo orcamento), 1% se parou numa olhada intermediaria */
+    const double alpha = !strncmp(stop_why, "verdict clear", 13) ? 0.01 : 0.05;
+    cb_gate_stats(ts, nt, res, R, alpha, &st);
+    const CbVerdict v = cb_gate_verdict(&st, margin, 1);
+    {   /* marca ao lado do .kspec: o treino nunca continua de um candidato reprovado ou nao provado (katana specialize olha este arquivo) */
         char rj[2700]; snprintf(rj, sizeof rj, "%s.rejected", spec);
-        if (rc == 1) { FILE *rf = fopen(rj, "wb"); if (rf) { fprintf(rf, "%s: candidate %d/%d, base %d/%d, bad calls %ld against %ld\n", reason, sc, pairs, sb, pairs, badc, badb); fclose(rf); } }
-        else if (rc == 0) remove(rj);
+        if (v.rc == 1 || v.rc == 3) {
+            FILE *rf = fopen(rj, "wb");
+            if (rf) { fprintf(rf, "%s: %s: candidate %d/%d, base %d/%d, diff %+.1f points (CI %+.1f to %+.1f), bad calls %ld against %ld\n", v.verdict, v.reason,
+                              st.sc, st.pairs, st.sb, st.pairs, 100 * st.solve.mean, 100 * st.solve.lo, 100 * st.solve.hi, st.badc, st.badb); fclose(rf); }
+        } else if (v.rc == 0) remove(rj);
     }
     const double secs = cb_now() - t0;
-    printf("gate: bad calls (failed + repeated + refused): candidate %ld, base %ld in %d runs each\n", badc, badb, pairs);
-    printf("gate: %s  candidate %d/%d  base %d/%d  gained %d  lost %d  skipped %d  (%.0f min) - %s\n", verdict, sc, pairs, sb, pairs, ng, nl, ns, secs / 60, reason);
+    cb_gate_print(&st, rounds_done ? rounds_done : 1);
+    printf("gate: bad calls (failed + repeated + refused): candidate %ld, base %ld in %d runs each\n", st.badc, st.badb, st.pairs);
+    if (st.nreg || st.nfix) {
+        printf("gate: regressions (base always, candidate never):");
+        for (int i = 0; i < st.nreg; i++) printf(" %s", ts[st.reg[i]].name);
+        printf("%s; fixed (candidate always, base never):", st.nreg ? "" : " none");
+        for (int i = 0; i < st.nfix; i++) printf(" %s", ts[st.fix[i]].name);
+        printf("%s\n", st.nfix ? "" : " none");
+    }
+    printf("gate: %s  candidate %d/%d  base %d/%d  gained %d  lost %d  skipped %d  (%.0f min, %s) - %s\n", v.verdict, st.sc, st.pairs, st.sb, st.pairs, st.ng, st.nl, st.ns,
+           secs / 60, stop_why, v.reason);
     /* resultado em JSON */
-    Buf j = {0}; char num[160];
-    buf_str(&j, "{\"verdict\": "); cb_json_str(&j, verdict);
-    buf_str(&j, ", \"reason\": "); cb_json_str(&j, reason);
+    Buf j = {0}; char num[400];
+    buf_str(&j, "{\"verdict\": "); cb_json_str(&j, v.verdict);
+    buf_str(&j, ", \"reason\": "); cb_json_str(&j, v.reason);
+    buf_str(&j, ", \"stopped\": "); cb_json_str(&j, stop_why);
     buf_str(&j, ", \"model\": "); cb_json_str(&j, o->model);
     buf_str(&j, ", \"candidate_spec\": "); cb_json_str(&j, spec);
     buf_str(&j, ", \"base_spec\": "); if (base_spec) cb_json_str(&j, base_spec); else buf_str(&j, "null");
-    snprintf(num, sizeof num, ", \"pairs\": %d, \"base_solved\": %d, \"candidate_solved\": %d, \"base_bad_calls\": %ld, \"candidate_bad_calls\": %ld, \"repeat\": %d, \"timeout\": %d, \"seconds\": %.1f",
-             pairs, sb, sc, badb, badc, R, o->timeout, secs);
+    snprintf(num, sizeof num, ", \"pairs\": %d, \"base_solved\": %d, \"candidate_solved\": %d, \"base_bad_calls\": %ld, \"candidate_bad_calls\": %ld, \"repeat\": %d, \"rounds\": %d, "
+             "\"timeout\": %d, \"seconds\": %.1f, \"alpha\": %.2f, \"margin\": %.2f, \"sign_test_p\": %.4f",
+             st.pairs, st.sb, st.sc, st.badb, st.badc, R, rounds_done, o->timeout, secs, alpha, margin, st.p_sign);
     buf_str(&j, num);
-    buf_str(&j, ", \"gained\": "); cb_gate_names(&j, ts, gained, ng);
-    buf_str(&j, ", \"lost\": "); cb_gate_names(&j, ts, lost, nl);
-    buf_str(&j, ", \"skipped\": "); cb_gate_names(&j, ts, skipped, ns);
+    cb_json_paired(&j, "solve_rate", &st.solve); cb_json_paired(&j, "tokens_per_run", &st.tok);
+    cb_json_paired(&j, "bad_calls_per_run", &st.bad); cb_json_paired(&j, "format_errors_per_run", &st.fmt);
+    snprintf(num, sizeof num, ", \"pass_all_k\": {\"k\": %d, \"base\": %d, \"candidate\": %d, \"tasks\": %d}, \"pass_any_k\": {\"base\": %d, \"candidate\": %d}, "
+             "\"format_errors\": {\"base\": %ld, \"candidate\": %ld, \"base_calls\": %ld, \"candidate_calls\": %ld}, "
+             "\"per_solved\": {\"base_tokens\": %.1f, \"candidate_tokens\": %.1f, \"base_rounds\": %.2f, \"candidate_rounds\": %.2f}, "
+             "\"forgetting\": {\"pairs\": %d, \"base\": %d, \"candidate\": %d}",
+             st.kmin, st.allk[0], st.allk[1], st.tasks, st.anyk[0], st.anyk[1], st.fmtb, st.fmtc, st.callsb, st.callsc,
+             st.sb ? (double)st.tokb / st.sb : 0.0, st.sc ? (double)st.tokc / st.sc : 0.0, st.sb ? (double)st.roundsb / st.sb : 0.0, st.sc ? (double)st.roundsc / st.sc : 0.0,
+             st.qa_pairs, st.qa_b, st.qa_c);
+    buf_str(&j, num);
+    buf_str(&j, ", \"gained\": "); cb_gate_names(&j, ts, st.gained, st.ng);
+    buf_str(&j, ", \"lost\": "); cb_gate_names(&j, ts, st.lost, st.nl);
+    buf_str(&j, ", \"regressed\": "); cb_gate_names(&j, ts, st.reg, st.nreg);
+    buf_str(&j, ", \"fixed\": "); cb_gate_names(&j, ts, st.fix, st.nfix);
+    buf_str(&j, ", \"skipped\": "); cb_gate_names(&j, ts, st.skipped, st.ns);
     buf_str(&j, ", \"order\": ["); buf_str(&j, order.p ? order.p : ""); buf_str(&j, "]");
     buf_str(&j, ", \"tasks\": [");
     for (int i = 0; i < nt; i++) {
@@ -1134,9 +1295,12 @@ static int cb_gate(CbOpt *o, const char *spec, const char *base_spec, const char
         buf_str(&j, ", \"dir\": "); cb_json_str(&j, ts[i].dir);
         for (int side = 0; side < 2; side++) {
             buf_str(&j, side ? ", \"candidate\": [" : ", \"base\": [");
+            int first = 1;
             for (int k = 0; k < R; k++) {
                 const CbGRun *g = &res[((size_t)i * R + k) * 2 + side];
-                if (k) buf_str(&j, ", ");
+                if (!g->ran) continue;
+                if (!first) buf_str(&j, ", ");
+                first = 0;
                 buf_str(&j, g->skipped ? "null" : g->passed ? "true" : "false");
             }
             buf_str(&j, "]");
@@ -1146,12 +1310,13 @@ static int cb_gate(CbOpt *o, const char *spec, const char *base_spec, const char
     buf_str(&j, "]");
     if (runs_path[0]) { buf_str(&j, ", \"runs\": "); cb_json_str(&j, runs_path); }
     buf_str(&j, "}\n");
+    int rc = v.rc;
     if (json_out) {
         FILE *f = fopen(json_out, "wb");
         if (!f || fwrite(j.p, 1, j.n, f) != j.n) { fprintf(stderr, "gate: nao gravou %s\n", json_out); if (rc == 0) rc = 2; }
         if (f) fclose(f);
     } else fputs(j.p, stdout);
-    free(j.p); free(order.p); free(res); free(gained); free(lost); free(skipped);
+    free(j.p); free(order.p); free(res); free(st.gained); free(st.lost); free(st.skipped); free(st.reg); free(st.fix);
     for (int i = 0; i < nt; i++) free(ts[i].name);
     free(ts);
     return rc;
@@ -1179,9 +1344,11 @@ static void cb_usage(void) {
         "     katana codebench compare A.jsonl B.jsonl   ganhas, perdidas, teste do sinal, custo medio e medidas do registro do agente\n"
         "     katana codebench list [--tasks ...]\n"
         "     katana codebench gate --model M.gguf --spec new.kspec [--base-spec old.kspec] [--tasks 'a,b-*'] [--extra PASTA] [--repeat N]\n"
-        "                          [--timeout S] [--out gate.json] [--katana BIN] [--env K=V]...\n"
-        "                          portao da especializacao: base e candidato intercalados; PASS (codigo 0) quando o candidato\n"
-        "                          resolve pelo menos o que a base resolve; 1 FAIL; 2 nao deu para julgar. Tarefas padrao: gate.txt\n");
+        "                          [--min-repeat N] [--adaptive 0|1] [--budget MIN] [--margin PONTOS] [--timeout S] [--out gate.json] [--katana BIN] [--env K=V]...\n"
+        "                          portao da especializacao: base e candidato intercalados, comparacao pareada por tarefa (erro agrupado);\n"
+        "                          0 PASS, 1 FAIL, 2 nao deu para julgar, 3 INCONCLUSIVE. Tarefas padrao: gate.txt\n"
+        "     katana codebench forge [--tasks ...] [--out PASTA] [--per-task N] [--seed S] [--no-spec]   tarefas novas por mutacao\n"
+        "     katana codebench forge --rate RUNS.jsonl [--out PASTA]   dificuldade pela taxa de acerto do modelo base\n");
 }
 
 static int codebench_main(int argc, char **argv) {
@@ -1191,9 +1358,10 @@ static int codebench_main(int argc, char **argv) {
         if (argc != 3) { cb_usage(); return 1; }
         return cb_compare(argv[1], argv[2]);
     }
-    if (strcmp(sub, "run") && strcmp(sub, "verify") && strcmp(sub, "list") && strcmp(sub, "gate")) { cb_usage(); return 1; }
-    const int gate = !strcmp(sub, "gate");
-    const char *spec = NULL, *base_spec = NULL, *extra = NULL; int timeout_set = 0, repeat_set = 0;
+    if (strcmp(sub, "run") && strcmp(sub, "verify") && strcmp(sub, "list") && strcmp(sub, "gate") && strcmp(sub, "forge")) { cb_usage(); return 1; }
+    const int gate = !strcmp(sub, "gate"), forge = !strcmp(sub, "forge");
+    int per_task = 6, ncomb = 2, with_spec = 1; unsigned seed = 1; const char *rate = NULL;
+    const char *spec = NULL, *base_spec = NULL, *extra = NULL; int timeout_set = 0, repeat_set = 0, adaptive = 1, min_rounds = 1; double budget = 180, margin = 0.10;
     signal(SIGPIPE, SIG_IGN);
     CbOpt o; memset(&o, 0, sizeof o);
     o.timeout = 900; o.repeat = 1; o.label = "run"; o.mode = "agent"; o.python = "python3"; o.tkeyenv = "TEACHER_API_KEY"; o.tformat = "qwen";
@@ -1201,6 +1369,7 @@ static int codebench_main(int argc, char **argv) {
     static char katana_abs[2500], model_abs[2500], dir_buf[2500];
     for (int i = 1; i < argc; i++) {
         const char *k = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL;
+        if (forge && !strcmp(k, "--no-spec")) { with_spec = 0; continue; }
         if (!v) { fprintf(stderr, "codebench: falta o valor de %s\n", k); return 1; }
         i++;
         if (!strcmp(k, "--model")) o.model = v;
@@ -1210,6 +1379,14 @@ static int codebench_main(int argc, char **argv) {
         else if (gate && !strcmp(k, "--spec")) spec = v;
         else if (gate && !strcmp(k, "--base-spec")) base_spec = v;
         else if (gate && !strcmp(k, "--extra")) extra = v;
+        else if (forge && !strcmp(k, "--per-task")) per_task = atoi(v);
+        else if (forge && !strcmp(k, "--combined")) ncomb = atoi(v);
+        else if (forge && !strcmp(k, "--seed")) seed = (unsigned)strtoul(v, NULL, 10);
+        else if (forge && !strcmp(k, "--rate")) rate = v;
+        else if (gate && !strcmp(k, "--adaptive")) adaptive = atoi(v) != 0;
+        else if (gate && !strcmp(k, "--min-repeat")) min_rounds = atoi(v);
+        else if (gate && !strcmp(k, "--budget")) budget = atof(v);
+        else if (gate && !strcmp(k, "--margin")) margin = atof(v) / 100.0;
         else if (!strcmp(k, "--label")) o.label = v;
         else if (!strcmp(k, "--katana")) o.katana = v;
         else if (!strcmp(k, "--mode")) { if (strcmp(v, "agent")) { fprintf(stderr, "codebench: --mode e agent\n"); return 1; } o.mode = v; }
@@ -1240,6 +1417,7 @@ static int codebench_main(int argc, char **argv) {
     { char t[2400]; cb_abspath(o.dir, t, sizeof t); snprintf(dir_buf, sizeof dir_buf, "%s", t); o.dir = dir_buf; }
     if (!strcmp(sub, "list")) return cb_list(&o);
     if (!strcmp(sub, "verify")) return cb_verify(&o);
+    if (forge) return cb_forge_main(&o, o.out, per_task, ncomb, seed, with_spec, rate);
     if (gate) {
         if (!o.model || !spec) { fprintf(stderr, "gate: --model e --spec sao obrigatorios\n"); return 2; }
         if (o.teacher || o.sessions) { fprintf(stderr, "gate: --teacher e --sessions nao valem aqui\n"); return 2; }
@@ -1261,11 +1439,11 @@ static int codebench_main(int argc, char **argv) {
             o.tasks = list;
         }
         if (!timeout_set) o.timeout = 600;
-        if (!repeat_set) o.repeat = 3;                             /* uma tentativa so nao separa perda de ruido: o portao repete 3 vezes */
+        if (!repeat_set) o.repeat = 2;                             /* rodadas no maximo: mais tarefas valem mais que mais tentativas (a tarefa e a unidade) */
         const char *json_out = o.out; o.out = NULL;
         cb_abspath(o.katana ? o.katana : self, katana_abs, sizeof katana_abs); o.katana = katana_abs;
         cb_abspath(o.model, model_abs, sizeof model_abs); o.model = model_abs;
-        return cb_gate(&o, spec, base_spec, extra, json_out);
+        return cb_gate(&o, spec, base_spec, extra, json_out, adaptive, min_rounds, budget, margin);
     }
     /* run */
     if (o.teacher) {
