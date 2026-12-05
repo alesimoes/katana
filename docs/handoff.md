@@ -22,14 +22,19 @@ Branch `worktree-agent-af45d01e8411229a3`. Qwen3.6-35B-A3B Q4_K_M, RTX 3050 4 GB
   and before the next feed-forward norm. The next mixer sees the residual without this layer's cold experts.
   Measured: 32.3-33.2 tok/s against 22.9-24.6 (+35%); GPU wait 16.6 -> 5.0-5.5 ms/token. The text stays coherent
   but diverges from the exact one after about 40 tokens. **Quality was not measured**: by the owner's rule it needs
-  task-level agreement before it can become the default.
+  task-level agreement before it can become the default. Second series with the committed binary, load 4-8.5
+  (noisier; the cold experts alone ranged 17.8-28.7 ms/token): exact 14.6-24.9 tok/s with the output identical to
+  the previous binary, deferral 25.2 and 32.0; with `KATANA_CTX=131072` (attention on the CPU, deferral only into
+  DeltaNet layers) 21.1 -> 28.5.
 - **Tried and left out** (same series): fewer or more pool threads (6: 23.4, 8: 24.5, 16: 22.9 tok/s); pinning one
   thread per physical core (13.7-15.2 tok/s, confounded with the next item); longer spin before sleeping (21.5, also confounded);
   one barrier for the mixer's independent products (within noise); router on the GPU (25.1, within noise, already an
   option). An adaptive thread limit driven by involuntary context switches (meant for a machine busy with other
   jobs, where 4 threads gave 11.1 tok/s against 4.9-6.3 with the default) misfired under light load, dropped to 2
-  of 8 threads and did not recover within the run (15.2 tok/s): removed. A limit that checks measured throughput
-  before shrinking is still open.
+  of 8 threads and did not recover within the run (15.2 tok/s): removed. The plain pool also fell to 14.6 tok/s in
+  one run of the second series, so part of that drop may have been the load itself; the limit was never compared
+  against the plain pool under the same heavy load. A limit that checks measured throughput before shrinking is
+  still open.
 - **Not done.** Slot scheduling/eviction beyond the current decayed-heat policy with swap margin; `katana selftest`
   on the model for this branch; any quality measurement of the deferral.
 - **Next.** (1) Task-level agreement of `KATANA_MOE_DEFER=1` against exact on the three working models. (2) An
