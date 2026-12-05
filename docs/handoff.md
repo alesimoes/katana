@@ -28,7 +28,9 @@ Branch work of 2026-12-04/05 (details and numbers: `docs/specialization.md`, "Tr
   has its `.rejected` mark.
 - **Next, in order.** (1) Keep the call-format instruction and one-line tool signatures in the prompt when a spec is
   loaded, so a spec works from step 0 (prompt change, then regenerate the curriculum: its prompt must be the same).
-  (2) Trainer speed: 11 tokens/s gives about 50 steps of 4 windows per 10-hour night. (3) Validation sampled per
+  (2) Trainer speed: 11 tokens/s gave about 50 steps of 4 windows per 10-hour night; the branch
+  `worktree-agent-a47ca30479e5ef045` (not merged, waiting for review) measured 29.3 tokens/s on one step of 4 windows
+  (245 s), about 145 steps per night: see "Trainer speed work of 2026-12-05" in `docs/specialization.md`. (3) Validation sampled per
   source; more approved sessions (19 of 31 tasks passed, several timed out at 600 s with the machine shared).
   (4) Projects without tests and compound commands are still only in the approved sessions.
 - **Tests without a model.** `tools/traintest/run.sh` stops at the first gate case that returns 1 (`set -e`), on `main`
