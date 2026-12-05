@@ -17,6 +17,7 @@ typedef struct {
     char *think_open, *think_close;   /* marcas do bloco de raciocinio que o modelo escreve (vazias sem raciocinio) */
     char *call_open, *call_close;     /* marcas de uma chamada na resposta */
     int call_kind;
+    char *res_close, *res_after;    /* fecho de um resultado; o que o template poe depois do ultimo antes da resposta */
     char *answer_pre, *answer_off;  /* inicio da resposta que o template escreve (com e sem raciocinio) */
     char *tf_sys, *tf_end, *tf_user, *tf_asst, *tf_tool;   /* marcas de turno soltas (abertura do sistema, fecho, usuario, resposta, resultados) */
     int stop_answer, stop_call;
@@ -95,7 +96,7 @@ static int dl_first_tok(const Tokenizer *tk, const char *s) {
 static void dl_form_free(void) {
     char **f[] = {&g_dlf.user_open, &g_dlf.user_gen, &g_dlf.asst_close, &g_dlf.call_tail, &g_dlf.res_open, &g_dlf.res_sep,
                   &g_dlf.res_gen, &g_dlf.res_user, &g_dlf.think_open, &g_dlf.think_close, &g_dlf.call_open, &g_dlf.call_close,
-                  &g_dlf.answer_pre, &g_dlf.answer_off, &g_dlf.tf_sys, &g_dlf.tf_end, &g_dlf.tf_user, &g_dlf.tf_asst, &g_dlf.tf_tool};
+                  &g_dlf.res_close, &g_dlf.res_after, &g_dlf.answer_pre, &g_dlf.answer_off, &g_dlf.tf_sys, &g_dlf.tf_end, &g_dlf.tf_user, &g_dlf.tf_asst, &g_dlf.tf_tool};
     for (size_t i = 0; i < sizeof f / sizeof f[0]; i++) { free(*f[i]); *f[i] = NULL; }
     dl_free(&g_dlf.d);
 }
@@ -232,6 +233,12 @@ static int dl_form_init(const char *tmpl, const Tokenizer *tk, const char *bos, 
         else { const char *g = strchr(t, '>'); tl = g ? (size_t)(g + 1 - t) : 0; }     /* papel proprio dos resultados */
         g_dlf.tf_tool = dl_sdup(t, tl);
         g_dlf.answer_pre = dl_sdup(a + al, strlen(a + al));
+        {   /* fecho do resultado: o comeco comum de "entre dois resultados" e "depois do ultimo", ate a ultima marca inteira */
+            size_t k = 0; while (g_dlf.res_sep[k] && g_dlf.res_sep[k] == g_dlf.res_gen[k]) k++;
+            while (k && g_dlf.res_gen[k - 1] != '>') k--;
+            g_dlf.res_close = dl_sdup(g_dlf.res_gen, k);
+            g_dlf.res_after = dl_sdup(g_dlf.res_gen + k, strlen(g_dlf.res_gen + k));
+        }
         /* sem raciocinio: o mesmo pedido com enable_thinking falso */
         char *vs = dl_sdup(g_dlf.vars, strlen(g_dlf.vars));
         snprintf(g_dlf.vars, sizeof g_dlf.vars, "{\"enable_thinking\": false}");
@@ -318,6 +325,7 @@ static void dl_form_print(const Tokenizer *tk) {
     dl_show("call_open", g_dlf.call_open); dl_show("call_close", g_dlf.call_close); dl_show("call_tail", g_dlf.call_tail);
     dl_show("res_open", g_dlf.res_open); dl_show("res_sep", g_dlf.res_sep); dl_show("res_gen", g_dlf.res_gen); dl_show("res_user", g_dlf.res_user);
     dl_show("tf_sys", g_dlf.tf_sys); dl_show("tf_end", g_dlf.tf_end); dl_show("tf_user", g_dlf.tf_user); dl_show("tf_asst", g_dlf.tf_asst); dl_show("tf_tool", g_dlf.tf_tool);
+    dl_show("res_close", g_dlf.res_close); dl_show("res_after", g_dlf.res_after);
     dl_show("answer_pre", g_dlf.answer_pre); dl_show("answer_off", g_dlf.answer_off);
     dl_show("think_open", g_dlf.think_open); dl_show("think_close", g_dlf.think_close);
     printf("%-12s %s\n%-12s %d\n", "call_kind", kinds[g_dlf.call_kind], "think", g_dlf.think);

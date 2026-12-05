@@ -318,7 +318,7 @@ TEMPLATES = {
         "{% for k, v in tc.function.arguments | items %}{% if not loop.first %},{% endif %}{{ k }}:<|\"|>{{ v }}<|\"|>{% endfor %}{{ '}' }}<tool_call|>{% endfor %}"
         "{% else %}<turn|>\n{% endif %}"
         "{% elif m.role == 'tool' %}<|tool_response>response:{{ m.name }}{value:<|\"|>{{ m.content }}<|\"|>}<tool_response|>{% endif %}{% endfor %}"
-        "{% if add_generation_prompt %}{% if messages[-1].role != 'tool' %}<|turn>model\n{% endif %}"
+        "{% if add_generation_prompt and messages[-1].role != 'tool' %}<|turn>model\n"
         "{% if not enable_thinking %}<|channel>thought\n<channel|>{% endif %}{% endif %}"),
     # GLM 4.5 em diante: marcas sem quebra de linha, chamada nome<arg_key>k</arg_key><arg_value>v</arg_value>
     "glm": (

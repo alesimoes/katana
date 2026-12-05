@@ -952,7 +952,11 @@ static int agent(Model *m, int max_tokens, float temp) {
                 g_cg_textonly = to_next || (round >= lim - 1 && round > 0);      /* com um limite de 1 rodada (--max-turns 1) a primeira ainda pode chamar */
                 /* gemma4 com raciocinio: depois de resultados o prompt ja abre o canal de pensamento; a geracao comeca nele */
                 const size_t xl = strlen(text);
-                g_g4_thought_open = g4 && xl >= 18 && !strcmp(text + xl - 18, "<|channel>thought\n");
+                {   /* o prompt termina com o raciocinio aberto pelo template depois dos resultados */
+                    const char *ra = g_dlf.res_after ? g_dlf.res_after : ""; const size_t rl = strlen(ra);
+                    g_g4_thought_open = g4 && rl && xl >= rl && !strcmp(text + xl - rl, ra) && *g_dlf.think_open && strstr(ra, g_dlf.think_open)
+                                        && !(*g_dlf.think_close && strstr(ra, g_dlf.think_close));
+                }
                 gen = gen_console(m, lg, &pos, max_tokens, temp, im_end, &reply);
                 g_g4_thought_open = 0;
             }
@@ -1207,7 +1211,7 @@ static int agent(Model *m, int max_tokens, float temp) {
                 const char *k = kn + (kn[0] == '\n');
                 snprintf(text + tl, sizeof text - tl, "%s%s%s%s%s%s", tf_end(), tf_user(), k, tf_end(), tf_asst(), think_pre(c));
             }
-            else if (g4) { if (g4_think()) snprintf(text + tl, sizeof text - tl, "<|channel>thought\n"); }
+            else if (g4) snprintf(text + tl, sizeof text - tl, "%s", g_dlf.res_after);      /* resultados dentro do turno do modelo: o que o template poe depois deles */
             else snprintf(text + tl, sizeof text - tl, "%s%s%s", tf_end(), tf_asst(), think_pre(c));
         }
         buf_str(&tr, "\n");

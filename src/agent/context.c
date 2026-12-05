@@ -27,7 +27,7 @@ static void ah_render(const AHist *h, const char *sys, Buf *o) {
                 buf_str(o, tf_user()); buf_str(o, h->v[i].s); buf_str(o, tf_end()); buf_str(o, tf_asst()); buf_str(o, think_pre(NULL));
             } else {
                 buf_str(o, h->v[i].s);
-                if (r == 't' && g4_think()) buf_str(o, "<|channel>thought\n");
+                if (r == 't') buf_str(o, g_dlf.res_after);      /* resultados dentro do turno do modelo: o que o template poe depois deles */
             }
         }
         return;
@@ -518,14 +518,15 @@ static char *ah_summary_live(Model *m, int pos, const char *pending) {
     const int tcall = g_ah_g4 ? map_get(&tk->vocab, "<|tool_call>", 12) : -1;
     Buf pr = {0};
     if (g_ah_g4) {
-        static const char TH[] = "<|channel>thought\n";
+        const char *TH = g_dlf.res_after ? g_dlf.res_after : "";
         char MO[64]; snprintf(MO, sizeof MO, "%s%s", tf_end(), tf_asst());
         const char *cut = NULL;
         for (const char *q = strstr(pending, MO); q; q = strstr(q + 1, MO)) cut = q;      /* o pendente e um turno do usuario */
         if (cut) { buf_add(&pr, pending, (size_t)(cut - pending)); buf_str(&pr, "\n\n" CP_NOTE); buf_str(&pr, tf_end()); }
         else {          /* resultados de ferramenta (ou nada): fecha o turno do modelo; tira o canal de pensamento ja aberto */
             size_t n = strlen(pending);
-            if (n >= sizeof TH - 1 && !strcmp(pending + n - (sizeof TH - 1), TH)) n -= sizeof TH - 1;
+            const size_t thl = strlen(TH);
+            if (thl && n >= thl && !strcmp(pending + n - thl, TH)) n -= thl;
             buf_add(&pr, pending, n);
             buf_str(&pr, tf_end()); buf_str(&pr, tf_user()); buf_str(&pr, CP_NOTE); buf_str(&pr, tf_end());
         }
