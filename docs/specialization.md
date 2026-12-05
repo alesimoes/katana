@@ -538,10 +538,12 @@ katana train <model.gguf> <data.jsonl> [--train PATTERNS] [--rank R] [--alpha A]
 KATANA_SPEC=file.kspec katana serve|chat|agent|run <model.gguf> ...
 ```
 
-`katana gradcheck` makes every tensor trainable in full float32 (weight, gradient and two Adam moments: 16 bytes per
-parameter), so it is only for the tiny test models (`tools/tinymodel`, `tools/traintest/run.sh`). On a real model it
-refuses before allocating: Qwen3.6-35B-A3B would need ~555 GB (on 2026-12-05 a run on it reached 60 GB and was killed by
-the kernel OOM killer).
+`katana gradcheck` in its complete form makes every tensor trainable in full float32 (weight, gradient and two Adam
+moments: 16 bytes per parameter), which only fits the tiny test models (`tools/tinymodel`, `tools/traintest/run.sh`):
+Qwen3.6-35B-A3B would need ~555 GB (on 2026-12-05 a run on it reached 60 GB and was killed by the kernel OOM killer).
+The command computes that size before allocating; when it is above 80% of the free memory it runs the **sampled
+check** instead (see "How correctness is checked"), and refuses only if the sampled check does not fit either.
+`KATANA_GC_SAMPLE=1` asks for the sampled check on a small model; `KATANA_GC_SECONDS` (default 1200) is its time budget.
 
 **How `KATANA_SPEC` loads (2026-12-04).** The base weights stay in their GGUF quantization. Adapters on the attention
 projections (`attn_q`, `attn_k`, `attn_v`, `attn_output`, `attn_qkv`, `attn_gate`, `ssm_out`) are attached to the
@@ -761,6 +763,25 @@ of `W`); label smoothing and the Halko et al. algorithm are cited from memory an
    central difference and by Richardson extrapolation (central differences at h and h/2, which removes the h^2
    curvature error that matters for parameters inside exponentials such as the DeltaNet decay); the closer estimate
    counts. A wrong formula misses both.
+
+**Sampled check (real models, 2026-12-05).** When the whole tensors in float do not fit, `katana gradcheck` keeps
+test 1 complete (every layer, every position; it also prints the largest logit and on how many positions both forwards
+agree on the most likely token) and replaces test 2 by a sample:
+
+- layers: the first, the middle and the last layer of each kind (DeltaNet, attention, local attention, with or without
+  MoE and dense FFN), so each kind of backward code is exercised at the bottom, the middle and the top of the stack;
+- tensors of a sampled layer: rank-3 adapters (random A and B) on every matrix, the norms and other vectors whole, and
+  the three matrices of two experts per MoE layer. The experts are the two the router picks most on this sequence,
+  chosen bottom-up after the adapters below them are in place (an expert that is never picked has a zero gradient
+  and would prove nothing); the output norm is included;
+- time: parts are checked round-robin over the sampled layers (main matrices, first expert, norms, second expert) and
+  the run stops starting new parts when the budget is spent, so a cut leaves every sampled layer partly checked.
+
+Memory: the adapters and norms of the sample, the activations of the T-token sequence and the logits; the estimate is
+printed before anything is allocated. The command's own report says what was and was not checked: not checked are the
+whole matrices in float, the embedding and output matrix, the other layers and experts, the fine-tuning methods
+(NEFTune, dropout, smoothing, KL anchor, DoRA; these are checked on the tiny models), and any sampled part left out
+by the time budget. Parts whose gradient is zero on both sides are counted separately.
 
 `tools/traintest/run.sh` runs the gradcheck on three layouts of the tiny random model (`tools/tinymodel`), trains it
 with whole tensors and with adapters on a Q8_0 base, and checks that the server with `KATANA_SPEC` answers exactly the
@@ -1044,6 +1065,13 @@ would gain after training.
   recomputes one block at a time from that checkpoint; attention probabilities are not stored either (each row is
   recomputed in the backward pass). Activations still grow with the window times the model width; the window is
   `--seq`. MoE tokens are grouped by expert, so each expert row is read once per window, not once per token.
+- Scratch memory (2026-12-05): the per-chunk accumulators of the attention backward are sized to the positions each
+  chunk reaches (not the whole window per chunk) and are returned at the end of the call; the accumulator of `W^T dy`
+  is kept for reuse only up to 64 MB. Inside a phase the heap is not trimmed on purpose (layer scratch would go to the
+  system and back at every layer); at the end of each phase (hot-expert pass, probe, base validation, each
+  validation, the step loop, the run) the trainer drops the kept scratch and calls `malloc_trim`, so the process no
+  longer holds the peak of its most expensive phase until it exits. `KATANA_TRAIN_PROF=1` prints the resident memory
+  before and after each release and the process peak; its per-class product table is behind a mutex.
 - Only the weight products run on the GPU; attention, DeltaNet and MoE routing are on the CPU, and each product copies
   its activations to the GPU and back. One sequence per step.
 - Adapters are merged at load, so an adapted matrix costs float memory at serving time.
