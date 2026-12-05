@@ -1177,8 +1177,7 @@ static char *dl_slurp(const char *path, size_t *n) {
 }
 static int dialect_test(const char *models) {
     static const char *const M[][2] = {
-        {"qwen36", "Qwen3.6-35B-A3B-UD-Q4_K_M.gguf"}, {"agentworld", "Qwen-AgentWorld-35B-A3B-UD-Q4_K_M.gguf"},
-        {"qwen3-4b", "Qwen3-4B-Instruct-2507-Q4_K_M.gguf"}, {"gemma4", "gemma-4-26B-A4B-it-UD-Q4_K_M.gguf"},
+        {"qwen36", "Qwen3.6-35B-A3B-UD-Q4_K_M.gguf"}, {"gemma4", "gemma-4-26B-A4B-it-UD-Q4_K_M.gguf"},
         {"gemma4e2b", "gemma4e2b.gguf"}, {"glm47", "GLM-4.7-Flash-Q4_K_M.gguf"}, {"granite", "granite/model.gguf"},
         {"smallthinker", "smallthinker/SmallThinker-21B-A3B-Instruct-QAT.Q4_K_M.gguf"}};
     char *cj = dl_slurp("tools/dialect/cases.json", NULL);

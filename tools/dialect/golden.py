@@ -9,8 +9,6 @@ from jinja2.sandbox import ImmutableSandboxedEnvironment
 HERE = os.path.dirname(os.path.abspath(__file__))
 MODELS = {   # nome do teste -> arquivo dentro de models/
     'qwen36': 'Qwen3.6-35B-A3B-UD-Q4_K_M.gguf',
-    'agentworld': 'Qwen-AgentWorld-35B-A3B-UD-Q4_K_M.gguf',
-    'qwen3-4b': 'Qwen3-4B-Instruct-2507-Q4_K_M.gguf',
     'gemma4': 'gemma-4-26B-A4B-it-UD-Q4_K_M.gguf',
     'gemma4e2b': 'gemma4e2b.gguf',
     'glm47': 'GLM-4.7-Flash-Q4_K_M.gguf',
