@@ -1,5 +1,9 @@
 # Flow resume: durable work state, reconciliation and re-entry
 
+> **Note (2026-12-05, `docs/harness.md`).** The re-entry block is now an item of the single per-request context block
+> ("State of the earlier work"), the `next` line it was paired with is gone, and the orientation probe
+> (`KATANA_RESUME_PROBE`) was removed with it.
+
 Written 2026-11-26. **Built the same day (section 12 lists where the build differs from this text). Compiled; nothing was run with a model and nothing was measured.**
 Every number is a design value. It is the build specification for the work described in `docs/flows.md` section 7
 item 6 ("flow state saved with the session") and it extends that item to every way the agent comes back to a job.

@@ -186,10 +186,11 @@
 #include "agent/mcp_serve.c"           /* katana mcp serve: o katana como servidor MCP (stdio) */
 #include "agent/callgrammar.c"         /* chamadas de ferramenta validas por construcao (nome, chaves, valores tipados) */
 #include "agent/teacher.c"             /* modo professor: um modelo maior responde no lugar do local (API de mensagens) */
-#include "agent/flow.c"                /* fluxos declarados (playbooks), estado por conversa e a linha [katana: next ...] (docs/flows.md) */
+#include "agent/flow.c"                /* fluxos declarados (playbooks): o estado do trabalho por eventos, lido pelo estado duravel (docs/flows.md) */
 #include "agent/flowmem.c"             /* memoria de fluxos: licoes de "falha seguida de sucesso", recuperacao pelo estado, reordenacao pelo modelo */
 #include "agent/resume.c"              /* estado duravel do trabalho: registro de eventos, carga, ponto de salvamento (docs/flow-resume.md) */
 #include "agent/resume_note.c"         /* as projecoes do estado: bloco resume, capsula, katana flow state */
+#include "agent/reqctx.c"              /* o bloco unico de contexto de cada pedido, no fim da mensagem do usuario (docs/harness.md) */
 #include "agent/loop.c"                /* sessoes (gravar, retomar) e o laco do agente */
 #include "agent/sessfail.c"            /* katana agentlog: falhas de conversa nas sessoes gravadas (chamada repetida, fato pedido de novo, plano refeito) */
 #include "agent/agentlog.c"            /* katana agentlog: chamadas, falhas e repeticoes por ferramenta no registro de acoes */

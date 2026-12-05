@@ -84,18 +84,17 @@ mkdir -p "$P/old"
 R=$(printf '\001ANS 0\n' | KATANA_UI=1 "$K" tool Bash '{"command":"rm -r old"}' 2>&1); has "ask com resposta nao recusa" "$R" "needs the user's yes"
 # nota: arquivo mudou e o test: nao rodou
 R=$(KATANA_BRIEF_NOTE=1 "$K" tool Write '{"file_path":"sub/z.txt","content":"x"}' Read '{"file_path":"x.txt"}' 2>&1)
-has "nota de fim: arquivo mudou sem rodar o teste" "$R" "has not run in this request"
+has "nota de fim: arquivo mudou sem rodar o teste" "$R" "has not run since the last change"
 has "nota de fim: cita o comando do test: (camada local vence)" "$R" "sh test.sh --quick"
 R=$(KATANA_BRIEF_NOTE=1 "$K" tool Write '{"file_path":"sub/z.txt","content":"x"}' Bash '{"command":"sh test.sh --quick"}' 2>&1)
 hasnt "nota de fim: some quando o teste rodou" "$R" "end-of-request note"
 R=$(KATANA_BRIEF_NOTE=1 "$K" tool Read '{"file_path":"x.txt"}' Read '{"file_path":"x.txt"}' 2>&1); hasnt "nota de fim: so se arquivos mudaram" "$R" "end-of-request note"
 
-# conferir com o exemplo do pedido
-W='{"file_path":"sub/ex.txt","content":"x"}'; rm -f sub/ex.txt
-R=$(KATANA_EXAMPLE_REQ='faz um script; a saida e assim: n=5' "$K" tool Write "$W" Read '{"file_path":"x.txt"}' 2>&1); has "exemplo: lembra de conferir com o pedido" "$R" "compare the result with the request itself"; hasnt "exemplo: nao repete o pedido (cortado em 2026-11-23)" "$R" "The request:"
-rm -f sub/ex.txt; R=$(KATANA_EXAMPLE_REQ='renomeia a funcao soma' "$K" tool Write "$W" Read '{"file_path":"x.txt"}' 2>&1); hasnt "exemplo: pedido sem exemplo nao tem nota" "$R" "example note"
-R=$(KATANA_EXAMPLE_REQ='a saida e assim: n=5' "$K" tool Read '{"file_path":"x.txt"}' Read '{"file_path":"x.txt"}' 2>&1); hasnt "exemplo: so se arquivos mudaram" "$R" "example note"
-rm -f sub/ex.txt; R=$(KATANA_EXAMPLE_NOTE=0 KATANA_EXAMPLE_REQ='a saida e assim: n=5' "$K" tool Write "$W" Read '{"file_path":"x.txt"}' 2>&1); hasnt "exemplo: desliga por ambiente" "$R" "example note"
+# sem test: no KATANA.md, o comando de testes que o projeto tem (Makefile com alvo test)
+AU=$(mktemp -d) && printf 'test:\n\ttrue\n' > "$AU/Makefile"
+R=$(cd "$AU" && KATANA_BRIEF_NOTE=1 "$K" tool Write '{"file_path":"z.py","content":"x = 1"}' Read '{"file_path":"z.py"}' 2>&1); has "verificacao: o projeto sem test: usa o make test" "$R" "make test"
+R=$(cd "$AU" && KATANA_BRIEF_NOTE=1 "$K" tool Write '{"file_path":"z.py","content":"x = 1"}' Bash '{"command":"make test"}' 2>&1); hasnt "verificacao: some quando os testes rodaram" "$R" "end-of-request note"
+rm -rf "$AU"
 
 ########## camadas: chaves de um valor, blocos, never ##########
 R=$("$K" brief show 2>&1)

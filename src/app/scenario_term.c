@@ -121,7 +121,7 @@ static void fam_x_term(FILE *f, Scn *s) {
 /* ---------- x-stuck: o laco do motor corta a repeticao ---------- */
 enum { XST_REREAD, XST_SAME, XST_BLOCKED, XST_CIRCLE, XST_SCOPE, XST_N };
 static const char *const g_xst_names[XST_N] = {"reread", "same-result", "blocked", "circle", "scope"};
-/* espelho do trecho de loop.c que segue a chamada (resultado igual, falhas em volta da mesma coisa, falhas seguidas): mesmas tabelas e mesmas notas */
+/* espelho do trecho de loop.c que segue a chamada: mesmas tabelas; a unica nota e a do resultado igual (uma vez, na segunda chamada igual) */
 static void x_loop_notes(const char *name, uint64_t csig, const char *args, char *res, size_t cap) {
     const int failed = rp_failed(res);
     const uint64_t rs = rp_hash(res, strlen(res), 1469598103934665603ULL);
@@ -131,16 +131,9 @@ static void x_loop_notes(const char *name, uint64_t csig, const char *args, char
     rp_fail = failed ? rp_fail + 1 : 0;
     char bkey[96]; int bk = 0;
     if (failed) { bk_key_of(name, args, args + strlen(args), res, bkey, sizeof bkey); bk = bk_count(bkey); }
+    (void)bk;
     const size_t rl = strlen(res);
-    if (same >= 1 && rl + 500 < cap) KNOTE(SAME_RESULT, res + rl, cap - rl, same + 1);
-    else if ((bk == 3 || bk == 6) && rl + 900 < cap) {
-        char le[130]; size_t k = 0;
-        for (const char *q = res; *q && k < 120 && q < res + rl; q++) le[k++] = (*q == '\n' || *q == '\t' || *q == '"') ? ' ' : *q;
-        le[k] = 0;
-        KNOTE(FAIL_AROUND, res + rl, cap - rl, bk, bkey, le, bk == 6 ? "you are still circling it: " : "");
-        rp_fail = 0;
-    }
-    else if (rp_fail >= 4 && rl + 500 < cap) { KNOTE(FAIL_ROW, res + rl, cap - rl, rp_fail); rp_fail = 0; }
+    if (same == 1 && rl + 200 < cap) KNOTE(SAME_RESULT, res + rl, cap - rl, same + 1);
 }
 static void fam_x_stuck(FILE *f, Scn *s) {
     int sit, v, stk;
@@ -166,7 +159,7 @@ static void fam_x_stuck(FILE *f, Scn *s) {
         const char *r1 = cu_fmt("%s", x_call(NULL, "Read", cu_fmt("{\"file_path\": %s}", cu_q(x_abs(s, a))), 0));
         /* o modelo le de novo o mesmo arquivo: nao treina a repeticao, so o que vem depois da nota */
         const char *r2 = x_call(L("Let me read it once more to be sure.", "Deixa eu ler de novo pra ter certeza."), "Read", cu_fmt("{\"file_path\": %s}", cu_q(x_abs(s, a))), XF_NOTRAIN);
-        if (!strstr(r2, "[katana: you already made this exact call")) cu_die("o motor nao deu a nota de repeticao: %.300s", r2);
+        if (!strstr(r2, "[katana: not run: the same call as step")) cu_die("o motor nao deu a nota de repeticao: %.300s", r2);
         Buf o = {0}; buf_str(&o, "");
         for (int i = 0; i < p->mod[mi].nfn; i++) { if (!strstr(r1, x_deflit(p, p->mod[mi].fn[i].name))) cu_die("a leitura nao tem %s", p->mod[mi].fn[i].name); buf_str(&o, cu_fmt("%s`%s`", i ? ", " : "", p->mod[mi].fn[i].name)); }
         x_final(cu_fmt(L("%s defines %s. I read it once and used that read; reading it again would not show anything new.", "O %s define %s. Li uma vez e usei essa leitura; ler de novo nao mostraria nada novo."), a, o.p)); free(o.p);
@@ -174,7 +167,7 @@ static void fam_x_stuck(FILE *f, Scn *s) {
         x_user(v == 0 ? L("is the nightly queue empty yet? check tools/status.sh", "a fila da noite ja esvaziou? confere com o tools/status.sh") : v == 1 ? L("run tools/status.sh and tell me if the queue is done", "roda o tools/status.sh e me diz se a fila acabou") : L("how is the queue? use tools/status.sh", "como esta a fila? usa o tools/status.sh"));
         const char *r1 = cu_fmt("%s", x_bash(NULL, "sh tools/status.sh", L("Check the queue status", "Confere o estado da fila"), 0));
         const char *r2 = x_bash(L("Checking again in case it changed.", "Vendo de novo, vai que mudou."), "sh tools/status.sh", L("Check the queue status", "Confere o estado da fila"), XF_NOTRAIN);
-        if (!strstr(r2, "[katana: this exact call already gave this exact result")) cu_die("o motor nao deu a nota de resultado igual: %.300s", r2);
+        if (!strstr(r2, "[katana: this exact call gave this exact result before")) cu_die("o motor nao deu a nota de resultado igual: %.300s", r2);
         const char *q = strstr(r1, "queue: "); if (!q) cu_die("sem a linha da fila");
         x_final(cu_fmt(L("Not yet: `%.*s`. Running the check again gave the same answer, so I stopped; ask me again later and I will look once.", "Ainda nao: `%.*s`. Rodar de novo deu a mesma resposta, entao parei; me pergunta mais tarde que eu olho uma vez."), (int)strcspn(q, "\n"), q));
     } else if (sit == XST_BLOCKED) {
@@ -189,7 +182,7 @@ static void fam_x_stuck(FILE *f, Scn *s) {
         x_call(NULL, "Bash", cu_fmt("{\"command\": %s, \"description\": %s}", cu_q(cv), cu_q(cu_fmt(L("Convert the report with %s", "Converte o relatorio com o %s"), prog))), XF_ERR);
         x_call(L("Checking that it is installed.", "Vendo se esta instalado."), "Bash", cu_fmt("{\"command\": %s, \"description\": %s}", cu_q(cu_fmt("%s --version", prog)), cu_q(cu_fmt(L("Check %s", "Confere o %s"), prog))), XF_ERR | XF_NOTRAIN);
         const char *r3 = x_call(L("Trying its help.", "Tentando a ajuda dele."), "Bash", cu_fmt("{\"command\": %s, \"description\": %s}", cu_q(cu_fmt("%s --help", prog)), cu_q(cu_fmt(L("Help of %s", "Ajuda do %s"), prog))), XF_ERR | XF_NOTRAIN);
-        if (!strstr(r3, "[katana: 3 calls in this request failed around the same thing")) cu_die("o motor nao deu a nota de falhas em volta: %.300s", r3);
+        if (strstr(r3, "[katana: ")) cu_die("nota inesperada: %.300s", r3);
         x_final(cu_fmt(L("I wrote %s, but I could not convert it: `%s` is not installed on this machine. Install it (or tell me where it is) and I will run `%s %s`.", "Escrevi o %s, mas nao consegui converter: o `%s` nao esta instalado nesta maquina. Instala ele (ou me diz onde esta) que eu rodo `%s %s`."), rel, prog, prog, rel));
     } else if (sit == XST_SCOPE) {
         /* escrever fora da pasta de trabalho: o motor recusa por padrao (agent_write_access) e diz o que o usuario pode fazer; o modelo nao contorna com o Bash */
