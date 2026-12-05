@@ -2651,6 +2651,7 @@ static int gc_sampled(Model *m, TTab *tt, const int *toks, const uint8_t *mask, 
     for (int r = -1; r < 48; r++) for (int s = 0; s < (r < 0 ? 1 : S->n); s++) {
         if (r >= 0 && r >= nc[s]) continue;
         const int i = r < 0 ? tt->onorm : cand[s][r];
+        if (getenv("KATANA_GC_ONLY") && !strstr(tt->p[i].name, getenv("KATANA_GC_ONLY"))) continue;     /* so as partes com este trecho no nome */
         for (int part = 0; part < 3; part++) {
             const TPar *p = &tt->p[i];
             if (!(part == 0 ? p->w : part == 1 ? p->a : p->b)) continue;
@@ -2686,6 +2687,9 @@ static int gc_sampled(Model *m, TTab *tt, const int *toks, const uint8_t *mask, 
     return fails;
 }
 
+/* estado do motor depois de cada camada, guardado pela parte 1 do gradcheck (layer_tap) */
+static float *gc_tap_x; static int gc_tap_T, gc_tap_d;
+static void gc_tap(int l, int pos, const float *x) { if (gc_tap_x && pos < gc_tap_T) memcpy(gc_tap_x + ((size_t)l * gc_tap_T + pos) * gc_tap_d, x, (size_t)gc_tap_d * 4); }
 static int train_gradcheck(Model *m, int T) {
     const Config *c = &m->cfg;
     const double gc_t0 = now_sec();
@@ -2727,6 +2731,19 @@ static int train_gradcheck(Model *m, int T) {
     float *lg = xalloc((size_t)T * c->vocab, 4);
     t_logits(m, &tt, A.xnf, T, lg);
     double worst = 0, lmax = 0; int agree = 0;
+    /* referencia do motor em float (produtos sem quantizar a entrada, CPU, cache K/V em float): compara conta com conta.
+       No gemma4 o estado depois de cada camada tambem e comparado (a primeira camada que se afasta aponta a causa). */
+    const int gc_fc = gpu.force_cpu;
+    gpu.force_cpu = 1; cpu_exact = 1;
+    uint16_t *gc_kh = m->kh, *gc_vh = m->vh; uint8_t *gc_kq = m->kq8, *gc_vq = m->vq8; float *gc_k2 = NULL, *gc_v2 = NULL;
+    if (!m->kcache) {
+        size_t nk = 0;
+        if (c->g4) for (int l = 0; l < c->n_layers; l++) nk += (size_t)m->layers[l].kv_cap * m->layers[l].nkv_l * m->layers[l].hd_l;
+        else { size_t na = 0; for (int l = 0; l < c->n_layers; l++) na += !m->layers[l].lin; nk = (na ? na : 1) * c->ctx * (size_t)c->n_kv * c->hd; }
+        gc_k2 = xalloc(nk, 4); gc_v2 = xalloc(nk, 4);
+        m->kcache = gc_k2; m->vcache = gc_v2; m->kh = m->vh = NULL; m->kq8 = m->vq8 = NULL;
+    }
+    if (c->g4) { gc_tap_T = T; gc_tap_d = c->dim; gc_tap_x = xalloc((size_t)c->n_layers * T * c->dim, 4); layer_tap = gc_tap; }
     for (int t = 0; t < T; t++) {
         const float *ref = forward(m, toks[t], t, 1);
         int br = 0, bt = 0;
@@ -2738,14 +2755,29 @@ static int train_gradcheck(Model *m, int T) {
         }
         agree += br == bt;
     }
+    layer_tap = NULL; cpu_exact = 0; gpu.force_cpu = gc_fc;
+    if (gc_k2) { free(gc_k2); free(gc_v2); m->kcache = NULL; m->vcache = NULL; m->kh = gc_kh; m->vh = gc_vh; m->kq8 = gc_kq; m->vq8 = gc_vq; }
+    if (gc_tap_x) {                                   /* erro por camada: max |motor - treino| / max |motor| */
+        printf("estado depois de cada camada, motor x treino (erro relativo ao maior valor):");
+        for (int l = 0; l < c->n_layers; l++) {
+            const float *tr = l + 1 < c->n_layers ? A.x + (size_t)(l + 1) * T * c->dim : A.xf, *en = gc_tap_x + (size_t)l * T * c->dim;
+            double dm = 0, xm = 0;
+            for (size_t i = 0; i < (size_t)T * c->dim; i++) { const double dd = fabs((double)tr[i] - en[i]); if (dd > dm) dm = dd; if (fabs(en[i]) > xm) xm = fabs(en[i]); }
+            printf(" %d:%.1e", l, xm > 0 ? dm / xm : dm);
+        }
+        printf("\n");
+        free(gc_tap_x); gc_tap_x = NULL;
+    }
     printf("forward de treino x motor: maior diferenca nos logits %.2e (%d posicoes; maior logit em modulo %.1f; mesmo token mais provavel em %d de %d)\n",
            worst, T, lmax, agree, T);
-    /* limite da parte 1: 1e-3 absoluto. No modo amostrado (modelo real: dezenas de camadas quantizadas, as duas contas
-       somam em ordens diferentes) o limite e relativo, 1e-3 do maior logit, e o token mais provavel tem que ser o mesmo
-       em todas as posicoes */
+    /* limite da parte 1: 1e-3 absoluto. No modo amostrado (modelo real: dezenas de camadas, estado residual de centenas, as
+       duas contas em float somam em ordens diferentes) o limite e relativo, 1e-3 do maior logit. O motor roda aqui em float
+       (cpu_exact, cache em float): sem isso a entrada quantizada dos produtos e o cache fp16 davam ate 1 logit de diferenca
+       no Gemma 4 26B-A4B. O token mais provavel nao entra no criterio: com a diferenca dentro do limite ele so troca num
+       empate (margem menor que 2x o limite). */
     const double lim = sampled && lmax > 1.0 ? 1e-3 * lmax : 1e-3;
-    int fails = worst > lim || (sampled && agree != T);
-    if (sampled) printf("  limite desta parte: %.2e (1e-3 do maior logit) e o mesmo token mais provavel em todas as posicoes: %s\n", lim, fails ? "FALHOU" : "ok");
+    int fails = worst > lim;
+    if (sampled) printf("  limite desta parte: %.2e (1e-3 do maior logit): %s\n", lim, fails ? "FALHOU" : "ok");
     fflush(stdout);
     if (sampled) {
         double maxrel = 0; int checked = 0;

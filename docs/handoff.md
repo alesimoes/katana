@@ -18,9 +18,13 @@ and "Limits today".
 - **`katana gradcheck` on a real model** runs a sampled check instead of refusing (`KATANA_GC_SECONDS`, default 1200).
   Qwen3.6-35B-A3B: 211 of 211 gradient parts inside the tolerance in 6 of 40 layers, peak 6.6 GB, 11 min 23 s; the
   forward comparison gave 2.68e-3 (1.5e-4 relative), which is why that test now has a relative limit on real models.
-- **Open: Gemma 4 26B-A4B fails the sampled check** (forward differs from the engine by up to 0.99 on a logit, 11 of
-  229 gradient parts outside the tolerance, two norms of layer 5 far off). Not investigated. Next step: find the first
-  layer where the training forward leaves the engine on the real model.
+- **Gemma 4 26B-A4B, parked (owner: Qwen3.6 only for now).** Found so far: the forward mismatch (0.99 on a logit) was
+  the engine reference, not the trainer. Part 1 now runs the engine in float (`cpu_exact`, float K/V cache) and, on
+  Gemma 4, prints the error after each layer: all 30 layers within 1e-4 relative, logits 7.5e-3 at max 28.5, same
+  argmax 12/12. Still open: 11 of 229 gradient parts outside the tolerance (layer 5, the first global layer:
+  `attn_norm` -0.203 analytic vs -0.493 numeric, `pre_ffw_norm_2` 0.009 vs 0.357; adapters 2-7% off elsewhere). Not
+  yet known whether it is a backward bug or finite-difference noise; next step: `KATANA_GC_ONLY=blk.5.
+  KATANA_GC_VERBOSE=2` with `KATANA_GC_H=1` and `0.25` (a stable numeric value across step sizes means a backward bug).
 - GLM-4.7-Flash: the trainer does not support the architecture; nothing run.
 
 ## Update (2026-12-05, evening): model dialect review fixes
