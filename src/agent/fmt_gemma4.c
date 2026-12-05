@@ -191,7 +191,13 @@ static int g4_call_parse(const char *tc, const char *end, char *name, size_t nca
         o += (size_t)snprintf(js + o, jcap - o, "%s\"%.*s\": ", first ? "" : ", ", (int)kl, p);
         first = 0;
         p += kl + 1;
-        if (strncmp(p, G4Q, ql) == 0) {         /* texto: ate o proximo <|"|>, escapado para JSON */
+        {   /* a gramatica de chamada aceita espacos antes do valor; sem pular, um texto com virgula ou chave
+               cairia no ramo de baixo e cortaria ali, e o JSON sairia quebrado */
+            const char *q = p;
+            while (q < end && (*q == ' ' || *q == '\n' || *q == '\t' || *q == '\r')) q++;
+            if (end - q >= (long)ql && strncmp(q, G4Q, ql) == 0) p = q;
+        }
+        if (end - p >= (long)ql && strncmp(p, G4Q, ql) == 0) {         /* texto: ate o proximo <|"|>, escapado para JSON */
             const char *v = p + ql, *ve = strstr(v, G4Q);
             if (!ve || ve > end) ve = end;
             js[o++] = '"';
@@ -207,9 +213,18 @@ static int g4_call_parse(const char *tc, const char *end, char *name, size_t nca
             js[o++] = '"';
             p = ve < end ? ve + ql : end;
         } else {                                /* numero, booleano, null, lista ou objeto: copiado, <|"|> vira aspas */
-            int depth = 0;
+            int depth = 0, instr = 0;      /* instr: dentro de um texto <|"|>...<|"|>; virgula e chaves ali sao conteudo */
             while (p < end && o + 8 < jcap) {
-                if (strncmp(p, G4Q, ql) == 0) { js[o++] = '"'; p += ql; continue; }
+                if (end - p >= (long)ql && strncmp(p, G4Q, ql) == 0) { js[o++] = '"'; p += ql; instr = !instr; continue; }
+                if (instr) {
+                    const unsigned char ch = (unsigned char)*p++;
+                    if (ch == '"' || ch == '\\') { js[o++] = '\\'; js[o++] = (char)ch; }
+                    else if (ch == '\n') { js[o++] = '\\'; js[o++] = 'n'; }
+                    else if (ch == '\r') { js[o++] = '\\'; js[o++] = 'r'; }
+                    else if (ch == '\t') { js[o++] = '\\'; js[o++] = 't'; }
+                    else js[o++] = ch < 0x20 ? ' ' : (char)ch;
+                    continue;
+                }
                 if (*p == '{' || *p == '[') depth++;
                 else if (*p == '}' || *p == ']') { if (!depth) break; depth--; }
                 else if (*p == ',' && !depth) break;

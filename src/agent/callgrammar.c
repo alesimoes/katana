@@ -936,6 +936,13 @@ static int calltest(void) {
         cg_prepare(CGF_G4, sys);
         CT_EXPECT(cg_text("<|tool_call>call:Read{", 1) == 1, "g4: before opener");
     }
+    {   /* leitor do gemma4: espacos antes de <|"|> (a gramatica deixa) e texto com virgula, chave e aspas */
+        static const char g4c[] = "<|tool_call>call:Read{file_path:  <|\"|>a,b}c\"d<|\"|>,offset:12,pages:[<|\"|>x],y<|\"|>],limit:-3}<tool_call|>";
+        char nm[64], js[512];
+        CT_EXPECT(g4_call_parse(g4c, g4c + strlen(g4c), nm, sizeof nm, js, sizeof js) && !strcmp(nm, "Read")
+                  && !strcmp(js, "\"arguments\": {\"file_path\": \"a,b}c\\\"d\", \"offset\": 12, \"pages\": [\"x],y\"], \"limit\": -3}"),
+                  "g4 reader: text after spaces and strings with commas stay one value");
+    }
     g_cg_only_sys = -1;                     /* a tabela */
     {   /* segundo conjunto: as ferramentas da tabela de src/tools */
         cg_prepare(CGF_XML, "");
