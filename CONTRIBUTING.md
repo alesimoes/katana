@@ -10,6 +10,11 @@ sh build.sh              # Linux x86_64, gcc; produces ./katana (about 85 s)
 ./katana                 # agent console in the current folder
 ```
 
+Heavy runs (anything that loads a real model: train, specialize, bench, curriculum, traintest parts) go through
+`tools/heavy.sh <command> [args]`: one at a time on the machine (`flock /tmp/katana-gpu.lock`) and in their own cgroup
+with a memory cap of total RAM minus 10 GB (`KATANA_HEAVY_RESERVE_MB`). A run that exceeds it is killed alone, not the
+terminal that started it.
+
 The desktop app (`desktop-qt/`) needs Qt 6.5+ and CMake 3.21+ (`sh desktop-qt/build.sh`). Windows (`build.bat`) is not compiled or tested here.
 
 ## Where things are
