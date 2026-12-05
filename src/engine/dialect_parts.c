@@ -274,6 +274,14 @@ static void dl_turn(char *out, size_t n, const char *sys, const char *user, int 
     if (first) { char *r = dl_first(sys, NULL, user); snprintf(out, n, "%s", r ? r : ""); free(r); return; }
     DlS o = {0}; dl_user_after_answer(&o, user); snprintf(out, n, "%s", o.p ? o.p : ""); free(o.p);
 }
+/* primeiro pedido sem raciocinio (resumos, notas internas): o template com enable_thinking falso */
+static char *dl_first_off(const char *sys, const char *user) {
+    char vs[sizeof g_dlf.vars]; memcpy(vs, g_dlf.vars, sizeof vs);
+    snprintf(g_dlf.vars, sizeof g_dlf.vars, "{\"enable_thinking\": false}");
+    char *r = dl_first(sys, NULL, user);
+    memcpy(g_dlf.vars, vs, sizeof vs);
+    return r;
+}
 /* abertura de mensagem do usuario sem o fecho da resposta (inicio de conversa sem sistema) */
 static void dl_user_turn(DlS *o, const char *user) { dls_str(o, g_dlf.user_open); dls_str(o, user); dls_str(o, g_dlf.user_gen); }
 /* resultados de ferramenta depois do turno com chamadas; next_user: mensagem do usuario que segue (ou NULL: a resposta continua) */
