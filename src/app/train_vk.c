@@ -220,12 +220,39 @@ static int tv_res(TPar *p, size_t bytes) {
 /* nj trabalhos da mesma forma e tipo (mode 0: out = W in; 1: out += W^T in; trabalhos diferentes tem saidas diferentes).
    cpu[0..nc): trabalhos feitos na CPU enquanto a placa termina. 0 = nada foi feito (caminho fp32); erro da placa no meio
    encerra, como no tg_prod */
+static double tv_cpu_sec;      /* segundos nos trabalhos da CPU (a medida por classe desconta do lote da placa) */
 static void tv_cpu(int mode, const TvJob *c, int nc) {
+    const double t0 = now_sec();
     tv.cpu = 1;
     for (int i = 0; i < nc; i++) if (mode == 0) tp_mv(c[i].p, c[i].out, c[i].in, c[i].n); else tp_mvT(c[i].p, c[i].out, c[i].in, c[i].n);
     tv.cpu = 0;
+    tv_cpu_sec += now_sec() - t0;
 }
+static int tv_run_(int mode, const TvJob *jobs, int nj, const TvJob *cpu, int nc);
+/* um trabalho com mais vetores do que cabem numa area (janela longa contra uma matriz larga) e cortado em pedacos de tokens:
+   cada token e independente nos dois modos */
 static int tv_run(int mode, const TvJob *jobs, int nj, const TvJob *cpu, int nc) {
+    if (!nj || !tv_init()) return tv_run_(mode, jobs, nj, cpu, nc);
+    const TPar *p0 = jobs[0].p;
+    const size_t K = mode == 0 ? p0->cols : p0->rows, M = mode == 0 ? p0->rows : p0->cols;
+    const size_t vx = TV_XB / (K * 4), vo = TV_OB / (M * 4);
+    const int vmax = (int)(vx < vo ? vx : vo) - 64, piece = vmax & ~63;
+    int np = 0, big = 0;
+    for (int i = 0; i < nj; i++) { if (jobs[i].n > vmax) big = 1; np += piece >= 64 ? (jobs[i].n + piece - 1) / piece : 1; }
+    if (!big || piece < 64) return tv_run_(mode, jobs, nj, cpu, nc);
+    TvJob *xj = xalloc((size_t)np, sizeof *xj); int k = 0;
+    for (int i = 0; i < nj; i++) {
+        if (jobs[i].n <= vmax) { xj[k++] = jobs[i]; continue; }
+        for (int b = 0; b < jobs[i].n; b += piece) {
+            xj[k].p = jobs[i].p; xj[k].in = jobs[i].in + (size_t)b * K; xj[k].out = jobs[i].out + (size_t)b * M;
+            xj[k].n = jobs[i].n - b < piece ? jobs[i].n - b : piece; k++;
+        }
+    }
+    const int ok = tv_run_(mode, xj, k, cpu, nc);
+    free(xj);
+    return ok;
+}
+static int tv_run_(int mode, const TvJob *jobs, int nj, const TvJob *cpu, int nc) {
     if (!nj) { tv_cpu(mode, cpu, nc); return 1; }
     if (!tv_init()) return 0;
     const TPar *p0 = jobs[0].p;
@@ -382,7 +409,14 @@ static int tv_part(int mode, TTab *tt, int l, const TvExp *ex, int ne, int part,
         const int g = J[i].n >= tv.min_tok || tv_res(J[i].p, J[i].p->rows * tg_stride(J[i].p));
         if (g) J[ng++] = J[i]; else C[nc++] = J[i];
     }
-    return tv_run(mode, J, ng, C, nc) ? 1 : 0;
+    const double t0 = now_sec(), c0 = tv_cpu_sec;
+    if (!tv_run(mode, J, ng, C, nc)) return 0;
+    if (ng) {                                             /* medida por classe: o lote inteiro conta como um produto da placa */
+        const double sec = now_sec() - t0 - (tv_cpu_sec - c0);
+        int nt = 0; for (int i = 0; i < ng; i++) nt += J[i].n;
+        tpc_add(J[0].p, mode, 0, nt, sec);
+    }
+    return 1;
 }
 static void tv_all(int mode, TTab *tt, int l, const TvExp *ex, int ne, int part, const float *in, int di, float *out, int dq, TvJob *J) {   /* tudo na CPU */
     for (int i = 0; i < ne; i++) { J[i].p = &tt->p[tt->ex0[l] + 3 * ex[i].e + part]; J[i].in = in + (size_t)ex[i].i0 * di; J[i].out = out + (size_t)ex[i].i0 * dq; J[i].n = ex[i].n; }
@@ -396,7 +430,7 @@ static int tv_moe_fwd(Model *m, TTab *tt, int l, int T, int E, int Kx, const int
     const int ne = tv_moe_list(m, tt, l, E, TK, sel, ix, ex);
     int ok = ne > 0;
     if (ok) {
-        float *xb = xalloc((size_t)TK * d, 4), *ab = xalloc((size_t)TK * He, 4), *ub = xalloc((size_t)TK * He, 4), *hb = xalloc((size_t)TK * He, 4), *ob = xalloc((size_t)TK * d, 4);
+        float *xb = t_tmp((size_t)TK * d, 4), *ab = t_tmp((size_t)TK * He, 4), *ub = t_tmp((size_t)TK * He, 4), *hb = t_tmp((size_t)TK * He, 4), *ob = t_tmp((size_t)TK * d, 4);
         tv_gather(ix, TK, x, xb, d, Kx, NULL);
         const double p0 = now_sec(), c0 = tprof[TP_MV] + tprof[TP_MVT];
         tv.exp = 1;
@@ -424,7 +458,7 @@ static int tv_moe_back(Model *m, TTab *tt, int l, int T, int E, int Kx, const in
     const int ne = tv_moe_list(m, tt, l, E, TK, sel, ix, ex);
     int ok = ne > 0;
     if (ok) {
-        float *db = xalloc((size_t)TK * d, 4), *dh = xalloc((size_t)TK * He, 4), *ab = xalloc((size_t)TK * He, 4), *ub = xalloc((size_t)TK * He, 4), *da = xalloc((size_t)TK * He, 4), *xb = xalloc((size_t)TK * d, 4);
+        float *db = t_tmp((size_t)TK * d, 4), *dh = t_tmp((size_t)TK * He, 4), *ab = t_tmp((size_t)TK * He, 4), *ub = t_tmp((size_t)TK * He, 4), *da = t_tmp((size_t)TK * He, 4), *xb = t_tmp((size_t)TK * d, 4);
         tv_gather(ix, TK, dy, db, d, Kx, ew); tv_gather(ix, TK, ea, ab, He, 1, NULL); tv_gather(ix, TK, eu, ub, He, 1, NULL);
         memset(dh, 0, (size_t)TK * He * 4); memset(xb, 0, (size_t)TK * d * 4);
         const double p0 = now_sec(), c0 = tprof[TP_MV] + tprof[TP_MVT];

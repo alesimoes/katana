@@ -394,8 +394,41 @@ tokens. With the new recipe (request windows of 1,714 tokens on average, the anc
 11.1 tokens/s: 157 s per window, 666 s per step of 4 windows. A night of 10 hours is about 50 steps. **That is the
 real limit of this pipeline today**: a 300-step run with production windows needs more than two days.
 
+**Trainer speed work of 2026-12-05 (branch `worktree-agent-a47ca30479e5ef045`).** Measured on the same data and recipe,
+2048-token request windows, short runs, machine shared with other agents (load 4 to 14), one run per variant, so the
+figures are indicative:
+
+| run (GPU, `--batch 1`, 2 steps, same two windows) | tokens/s | s per window |
+|---|---|---|
+| before | 7.6 | 205 |
+| DeltaNet, attention and adapter kernels | 12.4 | 125 |
+| + long-window products split for the GPU matrix units, DeltaNet backward on two checkpoint levels | 19.2 | 81 |
+
+With `--batch 4 --anchor-every 4` (what `specialize` now passes), one step of 4 windows (7,193 tokens) took 245.5 s:
+29.3 tokens/s, against 666 s per step in the proof run (different windows, so this is not a same-window comparison).
+At that rate a 10-hour night is about 145 steps instead of about 50. What changed:
+
+- The DeltaNet recurrence updates its state in place and its backward pass recomputes states from two levels of
+  checkpoints; attention and the low-rank adapter products have their own kernels (`katana kerneltest` covers them).
+- A product with more token rows than fit in one GPU area (a long window against a wide matrix) is cut into pieces of
+  tokens instead of leaving the matrix units. These products used to go through the older GPU path; with the split,
+  the first-step loss and gradient norm at 2048 tokens are 1.130908 / 3.21111 on the GPU against 1.130903 / 3.21151
+  with everything on the CPU in fp32 (the old GPU path gave 1.130846 / 3.23873).
+- `--anchor-every N`: the anchor (one more forward pass of the base model, 26 to 28% of a window) runs on one window in
+  N with N times the weight. With N = batch the anchor share of a step fell to 12.7%. Its effect on the quality of the
+  trained spec was not measured.
+- `KATANA_TRAIN_PROF=1` now also prints the anchor pass, the DeltaNet recurrence alone and the products per tensor
+  class (GPU and CPU, seconds and multiplications).
+
+Correctness: CPU-only at 512 tokens, the first two steps give the same loss and gradient norm before and after to
+about 1e-6 (1.947852 / 3.815964 and 0.942637 / 0.515474); `katana gradcheck` passes on the 11 tiny layouts at T=12 and
+T=37, on the CPU and on the GPU; `kerneltest` passes. Where the time goes now (2 windows at 2048, GPU, 161 s): products
+56% (W x 30%, W^T dy 27%), the anchor pass 28%, DeltaNet without products 17%, attention 12%, MoE without products 7%
+(the parts overlap: the anchor pass contains products). Not done: adapters on the experts through the GPU batch, the
+anchor reusing the trained forward pass, a full `specialize` run with the new speed.
+
 **The recipe `specialize` passes to `katana train`.** `--window request --win-ctx 256 --batch 4 --clip 1 --lr 1e-4
---anchor 0.3 --anchor-stride 8 --warmup max(2, steps/10) --ckpt 200`, validation every 200 steps (or at half and end of
+--anchor 0.3 --anchor-stride 8 --anchor-every <batch> --warmup max(2, steps/10) --ckpt 200`, validation every 200 steps (or at half and end of
 a shorter run), `--val-max max(12, windows/10)`. Options of `specialize` that change it: `--seq`, `--lr`, `--batch`,
 `--anchor X` (0 turns it off), `--ckpt N`, `--val-curriculum FILE` (default: `validation.jsonl` next to
 `--curriculum`), `--approved RUNS.jsonl`.
@@ -403,6 +436,9 @@ a shorter run), `--val-max max(12, windows/10)`. Options of `specialize` that ch
 - `--anchor-stride N` (new in `katana train`): the KL anchor uses one context position in N instead of all of them,
   so the output projection runs on about twice the target rows instead of on the whole window. The anchor still costs
   one more forward pass of the base model per window.
+- `--anchor-every N` (new in `katana train`): the anchor runs on one training window in N, with N times the weight, so
+  the other windows do not pay the forward pass of the base model. `specialize` passes the batch size: one anchored
+  window per step.
 - `--ckpt N`: writes `<out>.step<N>` every N steps, whatever the validation says, so a long run can be gated or resumed
   from the middle.
 - The step log (`--log`) has the gradient norm of every step (`"grad"`).
@@ -498,7 +534,7 @@ katana train <model.gguf> <data.jsonl> [--train PATTERNS] [--rank R] [--alpha A]
              [--seq T] [--wd X] [--clip X] [--seed N] [--every N] [--out file.kspec] [--allow-worse]
              [--ema D] [--neft A] [--adapter-dropout P] [--dora] [--anchor L] [--label-smoothing E]
              [--tool-weight W] [--optimizer adamw|muon] [--pissa] [--spike F] [--max-skips N]
-             [--window fixed|dense|request] [--win-ctx N] [--anchor-stride N] [--ckpt N]
+             [--window fixed|dense|request] [--win-ctx N] [--anchor-stride N] [--anchor-every N] [--ckpt N]
 KATANA_SPEC=file.kspec katana serve|chat|agent|run <model.gguf> ...
 ```
 

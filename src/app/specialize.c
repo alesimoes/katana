@@ -832,7 +832,7 @@ static int specialize_main(const char *argv0, int argc, char **argv) {
         sp_a(&base, "--train"); sp_a(&base, "blk.*.attn_*"); sp_a(&base, "--rank"); sp_a(&base, rank); sp_a(&base, "--seq"); sp_a(&base, sq);
         sp_a(&base, "--window"); sp_a(&base, "request"); sp_a(&base, "--win-ctx"); sp_a(&base, "256");
         sp_a(&base, "--batch"); sp_a(&base, batch); sp_a(&base, "--clip"); sp_a(&base, "1");
-        if (atof(anchor) > 0) { sp_a(&base, "--anchor"); sp_a(&base, anchor); sp_a(&base, "--anchor-stride"); sp_a(&base, "8"); }
+        if (atof(anchor) > 0) { sp_a(&base, "--anchor"); sp_a(&base, anchor); sp_a(&base, "--anchor-stride"); sp_a(&base, "8"); sp_a(&base, "--anchor-every"); sp_a(&base, batch); }   /* uma janela ancorada por passo */
         sp_a(&base, "--lr"); sp_a(&base, lr); sp_a(&base, "--final"); sp_a(&base, "0"); sp_a(&base, "--val"); sp_a(&base, "0");
         sp_a(&base, "--seed"); sp_a(&base, seedarg);
         if (all) { sp_a(&base, "--mix"); sp_a(&base, mix); }
