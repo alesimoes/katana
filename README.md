@@ -137,11 +137,13 @@ as published. `katana setup` marks the LLM, vision and embedder by default; imag
 
 - **Main targets, used every day:** Qwen3.6 MoE (`qwen35moe`, hybrid Gated DeltaNet + attention) and Gemma 4 MoE (`gemma4`).
 - **Also implemented, less exercised:** Qwen3 MoE and OLMoE (`qwen3moe`, `olmoe`); dense Llama, Qwen2 and Qwen3 (`llama`, `qwen2`, `qwen3`);
-  DeepSeek-V2 / Moonlight with multi-head latent attention (`deepseek2`); GLM-4 and GLM-4.5-Air (`glm4`, `glm4moe`); gpt-oss (`gpt-oss`).
+  DeepSeek-V2 / Moonlight with multi-head latent attention (`deepseek2`); GLM-4 and GLM-4.5-Air (`glm4`, `glm4moe`); gpt-oss (`gpt-oss`, generation only: its hand-written harmony
+  conversation was removed).
   `docs/handoff.md` says what is validated for each and what is still open.
 
 Quantization formats are read straight from GGUF (F32, F16, BF16, the Q*_0 / Q*_K families, IQ4_NL / IQ4_XS, MXFP4 and others; `katana qtest`
-checks them). Tokenizers (BPE variants and SentencePiece) and chat templates come from the GGUF itself.
+checks them). Tokenizers (BPE variants and SentencePiece) and chat templates come from the GGUF itself; every conversation is built
+by the model's own template ([`docs/dialect.md`](docs/dialect.md)).
 
 ## Architecture
 

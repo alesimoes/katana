@@ -5,6 +5,28 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-05, evening): model dialect review fixes
+
+Details: `docs/dialect.md`. Compiles; `calltest` (with new dialect cases), `compacttest` and `dialecttest` pass. Nothing measured.
+
+- **Fixed.** Later user turns are trimmed when (and only when) the model template trims (`trim_user`, found by a probe);
+  the history re-render (session, importer, compaction) trims the same way; `|trim`/`strip()` remove Unicode spaces
+  like the template language. GLM with `KATANA_THINK=0`: `tf_asst` is `<|assistant|>` and `answer_pre`/`answer_off` are
+  `</think>` (before, the close leaked into `tf_asst` and the answer start was empty). A failed render stops with the
+  reason instead of sending an empty prompt. Dead code removed (`dl_results`, `dl_user_turn`, `tf_sys`, `turn_text`,
+  `g4_answer_pre`, the always-true `cml`, probe-only fields). Tiny model templates now trim and the Gemma 4 one opens
+  the thought channel after results.
+- **GLM separator, open.** Teacher/imported GLM turns write `</think>\n<tool_call>` (unchanged from before); the real
+  GLM-4.7 template renders a past turn as `</think><tool_call>` (and `<think>r</think>text<tool_call>`, no newline).
+  Changing it changes GLM training text: owner decision.
+- **Pending (from the review).**
+  - Hand-written marks still left: `src/agent/delegate.c` (results), `src/agent/context.c` (tool result shrink,
+    summary turn), `src/agent/loop.c` (tool results assembled per format), `src/agent/teacher.c`, `src/app/openai.c`
+    (past answers, tool results, calls), `src/app/importer.c` (`im_think`, results), `src/app/snaptest.c`.
+  - `g_dlf` is a global rebuilt at every `load_model` (`src/engine/model.c`); two models in one process share it.
+  - `chat_fmt = 0` means "any template that is not Gemma 4 nor GLM" (`src/engine/model.c`); the remaining `chat_fmt`
+    checks should ask the dialect instead.
+
 ## Update (2026-12-05, later): one prompt for base and spec; curriculum v3
 
 - **Changed.** The prompt with a spec is byte-identical to the production prompt (declarations and call format kept).
@@ -1541,7 +1563,6 @@ Went into main in this session:
 - **Batch prompt of the MoEs on Vulkan** (qwen3moe, olmoe): Qwen3-30B prompt ~48 -> ~145 tok/s; OLMoE ~140 -> ~370.
   Batch attention in fp32 in precise mode (fp16 turned into near-tied router choices).
 - **New architectures**: `gemma4` (Google, hybrid Vulkan), `gpt-oss` (OpenAI, CPU only), `glm4`/`glm4moe` (Zhipu, CPU only).
-  Conversation formats: gpt-oss harmony = `chat_fmt` 9; glm = `chat_fmt` 10 (collision resolved at the merge).
 - **`gemma4` expert cache** fits the 8 slots (uses up to 91% of the VRAM only in the near-fit): cold generation 0.8 -> 3.4 tok/s.
 - **`katana prepare <model>`**: inspects model+machine, decides the plan, generates shards/heat and saves a per-model profile
   (`<model>.gguf.ktn.prof`); chat/serve/agent use the profile on their own; user variable wins.
@@ -1570,8 +1591,8 @@ Note: the expert cache is only worthwhile for MoE; on dense models the equivalen
 
 - Dense models (`llama`, `qwen2`, `qwen3`) and mixture-of-experts models (`olmoe`, `qwen3moe`, `deepseek2`,
   `qwen35moe`, `gemma4`, `gpt-oss`) from GGUF. `gemma4` (see 2.2b) has correct CPU and a hybrid path on
-  Vulkan; it still needs to be measured on the free GPU. `gpt-oss` (see 2.2c) has correct CPU, tokenizer, harmony conversation and
-  agent with tools; the Vulkan path is missing (CPU only for now).
+  Vulkan; it still needs to be measured on the free GPU. `gpt-oss` (see 2.2c) has correct CPU and tokenizer; its hand-written harmony
+  conversation and tool format were removed with the model dialect; the Vulkan path is missing (CPU only for now).
 - Two GPU backends, chosen by `KATANA_BACKEND`:
   - `opencl` (default): everything, including MoE with expert cache and models larger than the VRAM.
   - `vulkan`: only dense models that fit entirely in the VRAM; generation with recorded graph and batch prompt with
@@ -1715,15 +1736,8 @@ reference (`ref/llama-src`: `src/models/openai-moe.cpp`, `llama-graph.cpp`, `lla
 - `gpt-4o`/o200k tokenizer (byte-level BPE with the rule of upper-case*/lower-case+, contractions, numbers 1-3,
   punctuation with `\r\n/`, spaces): new pre-tokenizer `PRE_GPT4O` (`match_gpt4o`). **29/29** cases match
   the reference's `llama-tokenize` (ASCII, CJK, accents, code, camelCase, ALLCAPS, URLs).
-- **Harmony** conversation (`chat_fmt = 9`): system message (You are ChatGPT... Reasoning: low/high...
-  channels), developer with the user prompt, turn `<|start|>user<|message|>...<|end|>` and
-  `<|start|>assistant`. **Reasoning off by default** (the answer already starts at
-  `<|channel|>final<|message|>`); `KATANA_THINK=1` opens the analysis channel (shown as `[raciocinio]`).
-  `gen_console` understands the channels (only stops at `<|return|>` / `<|call|>`). Control tokens
-  (200002 return, 200005 channel, 200006 start, 200007 end, 200008 message, 200012 call) come from the text.
-- Agent with **tools in harmony format**: `go_agent_sys` converts the `<tools>` list to the TypeScript
-  namespace; the model calls `...to=functions.name...<|message|>{args}<|call|>`, the agent
-  executes and returns `<|start|>functions.name to=assistant<|channel|>commentary<|message|>...<|end|>`.
+- The hand-written harmony conversation and tool format were removed (2026-12-05) with the model dialect
+  (`docs/dialect.md`); conversation goes through the model's own template like every model.
 - `gpu_setup` sends `gpt-oss` to the CPU (guard); no Vulkan path yet.
 
 **Pending for gpt-oss**:
