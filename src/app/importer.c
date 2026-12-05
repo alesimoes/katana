@@ -430,6 +430,13 @@ static int im_line0(const Config *c, const char *line, const char *sys_fixed, in
             const char *s0 = r.p ? r.p : "";
             const char *at = prev <= r.n ? strstr(s0 + prev, h.v[i].s) : NULL;
             if (at && h.v[i].role == 'a' && !(i < ntcap && nt[i]) && sel[i]) {
+                {   /* fala que comeca imitando uma nota do motor ("[katana: next ..." escrito pelo proprio modelo, visto numa sessao
+                       aprovada do modelo base): a conversa inteira sai, para o treino nao ensinar o modelo a escrever as notas */
+                    const char *b0 = at;
+                    if (!strncmp(b0, "<think>", 7)) { const char *te = strstr(b0, "</think>"); if (te) b0 = te + 8; }      /* o bloco de raciocinio, vazio ou nao */
+                    while (*b0 == '\n' || *b0 == ' ') b0++;
+                    if (!strncmp(b0, "[katana:", 8)) { free(r.p); free(sp); free(rq); *why = "a model turn imitates an engine note ([katana: ...])"; goto fail; }
+                }
                 long a0 = (long)(at - s0);
                 /* --mask-prefill: o comeco da fala que o proprio motor escreve (think_pre: "<think>\n", ou o bloco vazio com KATANA_THINK=0) nao e alvo */
                 const char *tp = g_im_mask_prefill ? think_pre(c) : "";

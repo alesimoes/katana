@@ -13,6 +13,8 @@ find-port
 # Writing a program from nothing
 write-todo-cli
 # Replays of real sessions that failed (N2) go in a private folder outside the repository, passed with --extra
-# Code written or extended from a description (outside the shapes the curriculum generates)
-write-miniconf
-extend-agenda
+# Code outside the shapes the curriculum generates: a program written from a description and a small library fix.
+# (write-miniconf and extend-agenda were tried on 2026-12-05: the base model ran out of the 600 s in 6 of 6 runs, no signal.)
+# Sessions of these tasks must not be collected for `specialize --approved`.
+write-wordstats
+slugify
