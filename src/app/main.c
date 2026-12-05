@@ -1391,6 +1391,13 @@ static int run_main(int argc, char **argv) {
         if (n) printf("%s\n", out); else printf("(nada para entregar: nenhum trecho casa com o pedido)\n");
         return 0;
     }
+    if (argc == 3 && strcmp(argv[1], "dialect") == 0) {     /* as pecas da conversa achadas no template do modelo (sem os pesos) */
+        g_vocab_only = 1;
+        Model m; memset(&m, 0, sizeof m);
+        load_model(&m, argv[2]);
+        dl_form_print(&m.tk);
+        return !g_dlf.ok;
+    }
     if (argc >= 3 && strcmp(argv[1], "tokenize") == 0) {    /* contagem de tokens de texto ou conversa, sem os pesos */
         g_vocab_only = 1;
         const char *src = NULL; int ids = 0;

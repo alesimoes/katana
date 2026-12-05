@@ -770,6 +770,7 @@ static Mat get_mat(const Tensors *ts, const char *name, size_t rows, size_t cols
     return m;
 }
 
+static int dl_form_init(const char *tmpl, const Tokenizer *tk, const char *bos, const char *eos);     /* dialect_parts.c */
 static int g_vocab_only;    /* toktest: carrega so metadados e vocabulario, sem os pesos */
 static int pre_kind(const char *sv, int sl);
 static int pre_has_nfc(int kind);
@@ -1203,6 +1204,7 @@ static void load_model(Model *m, const char *path) {
     if (tmpl && strstr(tmpl, "Cutting Knowledge Date")) c->llama_hdr = 1;
     if (c->bos >= 0 && c->bos < tk->n && tk->toklen[c->bos] < 48) { memcpy(c->bos_text, tk->tok[c->bos], tk->toklen[c->bos]); }
     if (c->eos >= 0 && c->eos < tk->n && tk->toklen[c->eos] < 48) { memcpy(c->eos_text, tk->tok[c->eos], tk->toklen[c->eos]); }
+    dl_form_init(tmpl, tk, c->add_bos ? "" : c->bos_text, c->eos_text);     /* dialeto: as pecas da conversa saem do template (dialect_parts.c) */
     free(tmpl);
     if (g_vocab_only) return;
     if (c->q4e) q4_config(m);
