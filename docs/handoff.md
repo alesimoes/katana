@@ -13,10 +13,11 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
   Trainer: the `--val-max` subsample is per source. `specialize --approved` skips the tasks of
   `tools/codebench/gate.txt`. traintest: the specialize checks now assert the declarations are present with a spec (sys.txt
   of every kind equal, `<tools>` in the session with `KATANA_SPEC` and with the merged GGUF). `import` dropping a turn that imitates an engine note was verified on `csvsum`.
-- **Generated.** `~/.katana/training/cur-2026-12-05-v3` (1,576 / 236 conversations, 4,584 calls, 100% with the
-  declarations), regenerated after the merge with main (call repair grammar, escaped short declarations) by the binary
-  of commit 2b599ff; check 0 problems. The system prompt of every conversation equals `katana agentsys` up to the
-  environment lines (date, user, folders, scenario MCP servers, the machine's Render line). Its `approved/` (16 sessions). Numbers: `docs/curriculum.md`, "Version 10". No training was started.
+- **Generated.** `~/.katana/training/cur-2026-12-05-v3` (1,578 / 240 conversations, 4,634 calls, 100% with the
+  declarations), regenerated after the merges with main (call repair grammar; harness redesign) by the binary of
+  commit fdda8fb; check 0 problems. The system prompt of every conversation equals `katana agentsys` up to the
+  environment lines (date, user, folders, scenario MCP servers and their MCP tools, the machine's Render line). TodoWrite
+  fell to 5.7% of the calls (was 10.9%) with the harness merge; not looked into. Its `approved/` (16 sessions). Numbers: `docs/curriculum.md`, "Version 10". No training was started.
 - **Sanity run (base model, production prompt, frozen binary):** `paginate`, `roman`, `bsearch` all passed, 30 calls,
   1 failed call, 0 refused or repeated. Before the course change one run of `bsearch` with a short signature block
   instead of the declarations also passed (16 calls); that variant was dropped.
