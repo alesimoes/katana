@@ -253,26 +253,31 @@ katana codebench gate --model M.gguf --spec new.kspec [--base-spec old.kspec] [-
   to back and the order flips every pair (base, candidate / candidate, base / ...), so drift over the night falls on
   both sides alike. With `--repeat N` the whole task list runs N times in that pattern.
 - **Verdict.** Only pairs where both sides ran count (a task whose setup failed on either side is left out of both).
-  `PASS` when the candidate solves at least as many runs as the base; `FAIL` when it solves fewer, and also when the
-  candidate never reached the model (no round and no call in any run: the `.kspec` did not load), even if the base
-  solved nothing; `ERROR` when nothing ran or the base side never reached the model. Exit code 0 = PASS (activate),
+  `FAIL` when the candidate solves fewer runs than the base; when the
+  candidate makes clearly more bad calls (failed + repeated + refused, summed over the runs: more than 50% above the
+  base and more than one per run above it); and when the candidate never reached the model (no round and no call in
+  any run: the `.kspec` did not load), even if the base solved nothing. `PASS` otherwise; `ERROR` when nothing ran or the base side never reached the model. Exit code 0 = PASS (activate),
   1 = FAIL, 2 = could not judge (missing spec file, no tasks, base never started). Any code other than 0 means
-  "do not activate". A tie passes: the spec is trained for conventions and tools, and the gate only guards against
-  losing ground on real tasks.
+  "do not activate". A tie passes: the gate only guards against losing ground on real tasks.
+- **Three attempts by default** (`--repeat 3`, since 2026-12-04): one attempt per task does not separate a loss from
+  noise (the first real gate had the base at 7/8 and a rerun of the two lost tasks was needed to believe it).
+- **Rejected specs are marked.** On `FAIL` the gate writes `<spec>.rejected` (the reason and the counts) next to the
+  candidate, and removes it on `PASS`. `katana specialize` skips a spec with that file when it looks for the run to
+  continue from, so training never resumes from a rejected state.
 - **Output.** One line per run, then the verdict line, e.g.
-  `gate: PASS  candidate 6/8  base 5/8  gained 2  lost 1  skipped 0  (54 min) - ...`. With `--out gate.json`
+  `gate: PASS  candidate 6/8  base 5/8  gained 2  lost 1  skipped 0  (54 min) - ...`, preceded by the bad-call
+  line. With `--out gate.json`
   the result is a JSON object: `verdict`, `reason`, `model`, `candidate_spec`, `base_spec`, `pairs`, `base_solved`,
-  `candidate_solved`, `repeat`, `timeout`, `seconds`, `gained` / `lost` / `skipped` (task names), `order` (`"b"`/`"c"`
+  `candidate_solved`, `base_bad_calls`, `candidate_bad_calls`, `repeat`, `timeout`, `seconds`, `gained` / `lost` / `skipped` (task names), `order` (`"b"`/`"c"`
   in the order the runs happened), `tasks` (per task: `dir`, and `base` / `candidate` as one `true`/`false`/`null`
   per attempt) and `runs` (the path of `gate.json.runs.jsonl`, one codebench result line per run, labels `base` and
   `candidate`, readable by `codebench compare` after splitting by label). Without `--out` the JSON goes to stdout.
 - **Default task set** (`tools/codebench/gate.txt`, one name or glob per line): `conv-brief-test`, `conv-brief-never`,
   `conv-skill-order`, `conv-mcp-call` (conventions the curriculum teaches), `lru`, `intervals`, `find-port` (small
-  fixes and a terminal job) and `write-todo-cli` (a program from nothing): 8 tasks, 16 runs per round. All offline
-  and deterministic. The default time limit per run in the gate is 600 s, so the worst case is 160 minutes.
-  **Estimated** time, not measured (no codebench run with Qwen3.6 exists yet): 2 to 6 minutes per run for these
-  tasks including the model load, so about 30 to 100 minutes per round. The night script runs the gate after
-  each round, so a night has fewer rounds than before.
+  fixes and a terminal job), `write-todo-cli` (a program from nothing), `write-miniconf` and `extend-agenda` (code
+  written or extended from a description, shapes the curriculum generator does not produce): 10 tasks, 60 runs with
+  three attempts. All offline and deterministic. The default time limit per run in the gate is 600 s. Measured on
+  2026-12-04 with Qwen3.6: 16 runs of the first 8 tasks took 30 minutes (52 to 146 s per run when nothing timed out).
 - **Replays of real sessions** (N2 will produce the seeds). A replay is an ordinary codebench task in a private folder
   outside the repository (session content is the owner's), passed with `--extra DIR` (`DIR/tasks/<name>/`); every
   task there joins the gate. The format, checked by `katana codebench verify --dir DIR`:
@@ -285,10 +290,14 @@ katana codebench gate --model M.gguf --spec new.kspec [--base-spec old.kspec] [-
 - **Night script.** `tools/night/continuous-run.sh` is the canonical night script (the copy in `~/.katana/training`
   comes from it). After a round writes a `.kspec`, it runs the gate with `--base-spec ~/.katana/specs/katana.kspec`
   when one is active (`GATE_BASE=none` compares with the model without a spec), `--extra ~/.katana/gate` when that
-  folder has `tasks/`, `GATE_REPEAT` (1) and `GATE_TIMEOUT` (600); writes `gate-<date>-r<round>.json` and `.log` in the
+  folder has `tasks/`, `GATE_REPEAT` (3) and `GATE_TIMEOUT` (600); writes `gate-<date>-r<round>.json` and `.log` in the
   training folder and the verdict line in the night log; copies the spec to `~/.katana/specs/katana.kspec` only on
-  exit code 0. A rejected round does not stop the night: the next round still continues from the latest trained
-  state (the training chain is not reset to the active spec). `GATE=0` turns the gate off (activation by validation
+  exit code 0. A rejected round does not stop the night, but the next round does not continue from it: the rejected
+  spec has its `.rejected` mark (the script also writes it when the gate could not judge), so `specialize` continues
+  from the newest spec that is not rejected, or from the base model when there is none. `ROUNDS=N` limits the number
+  of rounds, `APPROVED=RUNS.jsonl` passes `--approved`, `WAIT_IDLE=1` passes `--wait-idle`, and
+  `tools/night/night-run.sh` (one round after the machine is idle, for cron) is the canonical source of
+  `~/.katana/training/night-run.sh`, which had no source in the repository before. `GATE=0` turns the gate off (activation by validation
   loss as before, for diagnosis only); `SMOKE=1 SMOKE_GATE=1` runs one round and the gate without activating.
 - **Tests without a model** (`tools/traintest/gate_part.sh`, part of `tools/traintest/run.sh`): a stand-in agent that
   solves tasks depending on `KATANA_SPEC` checks PASS (8/10 against 4/10, with an extra replay task, `--base-spec` and
@@ -296,6 +305,82 @@ katana codebench gate --model M.gguf --spec new.kspec [--base-spec old.kspec] [-
   reaches the model, a tie passing, exit code 2 for a missing spec file, and the night script with a stand-in
   `specialize` and gate: the approved round becomes the active spec, the rejected one does not, and the gate of the
   second round compares against the active spec. Not run with the real model.
+
+## Training in the production context (2026-12-04)
+
+The run of 2026-12-04 (1,100 steps from the base model on `cur-2026-12-04`) lowered the validation loss from 1.52 to 0.55
+and then lost the task gate (candidate 5/8, base 7/8; `lru` and `write-todo-cli` lost twice). The loss was measured on
+text the agent never sends. What was wrong, and what `katana specialize` does now:
+
+| What was wrong | Now |
+|---|---|
+| The system prompt the agent sends with a spec (the engine's prompt without the tool declarations, about 4,080 characters) was in 0 of 3,951 conversations: 88% had only the environment block, 12% the prompt with declarations | The generator has one prompt, the production one (`docs/curriculum.md`, "Version 9") |
+| Fixed 512-token windows: 42% of the trained targets had their user request in the window and 31% the system prompt (measured with `katana curriculum windows` on the old file) | Request windows (`--window request`), 2048 tokens: every trained target has the system prompt and its request |
+| The `[katana: next ...]` line the loop appends was never in the data | The generator calls the loop's flow hooks; the lines are where production puts them |
+| TodoWrite was 26% of the calls and came with `done=N` right after failed calls; 9% of the calls had any text before them | Plans only where the engine itself would demand one, `done=N` never right after a failure, a short sentence before about 30% of the calls |
+| No real code: `Write` median 7 lines, `Edit` median 1 line, only the `conventions` source | `--approved RUNS.jsonl`: codebench sessions the base model solved join as the `code` source |
+| lr 2e-4, one window per step, no anchor, 48 steps skipped by the spike guard | 4 windows per step, lr 1e-4, gradient-norm clipping at 1, KL anchor against the base model |
+| Validation on 10% of the training file | Validation on the holdout `validation.jsonl` (reserved values) plus one in eight approved sessions |
+| The night script continued round 2 from the spec the gate had rejected | The gate writes `<spec>.rejected`; `specialize` never resumes from such a file |
+
+**Request windows (`katana train --window request`).** `katana import` writes two more fields per line: `sys_end` (the
+character where the system message ends) and `req_spans` (the character range of every user request: header, text and
+end-of-message token; ChatML and GLM only). The trainer builds each window backwards from the last target that has no
+window yet:
+
+1. the conversation up to that target fits in `--seq`: the window is the conversation from the start;
+2. otherwise, if the text from the governing request (the last user request before the target) to the target fits
+   after the system prompt: the window is the system prompt plus the longest contiguous stretch that ends at the target,
+   and only the targets from that request on count (earlier turns in the stretch are context);
+3. otherwise the window is stitched: system prompt + the governing request + the most recent stretch that fills the rest.
+   The middle is left out, as the agent's own compaction does. Only targets with at least `--win-ctx` tokens (256 in
+   `specialize`) of the stretch before them count; the earlier ones go to the next window.
+
+Targets whose system prompt and request leave less than `2 * --win-ctx` tokens are dropped and counted. `katana train`
+and `katana curriculum windows <model> <data> --seq N --window fixed|dense|request` print the coverage line: the share
+of trained targets whose window has the request, the system prompt, and both. Validation uses the same windows. Data
+without `req_spans` falls back to the stretch alone and is counted in "exemplos sem pedido marcado".
+
+Measured on the old curriculum file re-imported (3,951 conversations, Qwen3.6 tokenizer, no model run):
+
+| windows | windows | trained tokens | targets | targets that see the request | the system prompt | both |
+|---|---|---|---|---|---|---|
+| fixed, 512 (the old default) | 9,705 | 3,953,798 | 1,027,317 | 42.4% | 30.7% | 30.7% |
+| request, 2048, ctx 256 | 3,813 | 3,966,026 | 920,265 | 100% | 100% | 100% |
+
+(10.4% of the old file's targets are dropped in the second row: they belong to the 474 conversations whose system
+prompt carried the tool declarations and does not leave room in 2048 tokens. The new curriculum has no such prompt.)
+
+**Memory and time (measured, Qwen3.6-35B-A3B Q4_K_M, RTX 3050 4 GB + CPU).** Activations of one window: 9,486 MB at 512
+tokens, 18,892 MB at 1024, 37,705 MB at 2048. `specialize` tries 2048, then 1536, then 1024 and takes the first whose
+activations plus the 6 GB margin fit in the free memory (`--seq N` fixes it). Training speed with the old data: 15.8
+tokens/s at 512 (the 1,100-step run), 14.8 at 1024 and 12.8 at 2048 (3 steps each): the cost is close to linear in
+tokens, so a full 2048-token window takes about 2.5 minutes and a night of 10 hours trains about 450,000 tokens, which
+is some 60 steps of 4 windows. **That is the real limit of this pipeline today**: a 300-step run with production
+windows needs about two days. See "Next steps".
+
+**The recipe `specialize` passes to `katana train`.** `--window request --win-ctx 256 --batch 4 --clip 1 --lr 1e-4
+--anchor 0.3 --anchor-stride 8 --warmup max(2, steps/10) --ckpt 200`, validation every 200 steps (or at half and end of
+a shorter run), `--val-max max(12, windows/10)`. Options of `specialize` that change it: `--seq`, `--lr`, `--batch`,
+`--anchor X` (0 turns it off), `--ckpt N`, `--val-curriculum FILE` (default: `validation.jsonl` next to
+`--curriculum`), `--approved RUNS.jsonl`.
+
+- `--anchor-stride N` (new in `katana train`): the KL anchor uses one context position in N instead of all of them,
+  so the output projection runs on about twice the target rows instead of on the whole window. The anchor still costs
+  one more forward pass of the base model per window.
+- `--ckpt N`: writes `<out>.step<N>` every N steps, whatever the validation says, so a long run can be gated or resumed
+  from the middle.
+- The step log (`--log`) has the gradient norm of every step (`"grad"`).
+
+**Approved sessions (`--approved RUNS.jsonl`).** `RUNS.jsonl` is the result file of
+`katana codebench run --model M --sessions DIR --out RUNS.jsonl --tasks ...` with the base model. Every line with
+`"passed": true` and a `session` file is imported as the `code` source with `katana import --system session`: the
+system prompt is the session's own, with the tool declarations cut out (`sys_strip_decl` in `src/agent/prompt.c`, byte
+for byte what the agent builds with `KATANA_TOOL_DECL=0`), so the working folder in the prompt is the one the session
+used; every model turn counts. With a holdout validation, one approved session in eight goes to validation. Sessions
+of the gate's own tasks must not be collected: the gate would then measure what was trained. The default `--mix`
+(`tools=30,code=30,conventions=40,...`, renormalized over the sources present) gives 43% of the windows to `code` and
+57% to `conventions` when those are the two sources.
 
 ## Commands
 
@@ -306,6 +391,7 @@ katana train <model.gguf> <data.jsonl> [--train PATTERNS] [--rank R] [--alpha A]
              [--seq T] [--wd X] [--clip X] [--seed N] [--every N] [--out file.kspec] [--allow-worse]
              [--ema D] [--neft A] [--adapter-dropout P] [--dora] [--anchor L] [--label-smoothing E]
              [--tool-weight W] [--optimizer adamw|muon] [--pissa] [--spike F] [--max-skips N]
+             [--window fixed|dense|request] [--win-ctx N] [--anchor-stride N] [--ckpt N]
 KATANA_SPEC=file.kspec katana serve|chat|agent|run <model.gguf> ...
 ```
 

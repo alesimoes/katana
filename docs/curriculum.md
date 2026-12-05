@@ -494,34 +494,69 @@ last full run). `katana curriculum` removes its partial output file when it abor
 ("the request would already match a document" / "the engine delivered something where it should be missing"): the situations need a phrase
 the engine's document matcher does not match, and the matcher is fuzzy, so the generator draws again; the discards cost generation time only.
 
+## Version 9 (2026-12-04): the production context
+
+The first run that reached the task gate lost it (`docs/specialization.md`, "Training in the production context"). The
+generator changed so that a conversation is what the agent sends and receives in production with the specialization:
+
+- **One system prompt.** Every conversation has the engine's prompt without the tool declarations (`agent_build_sys`
+  with `KATANA_TOOL_DECL=0`, about 4,000 characters plus the scenario's blocks). `--system` and `--decl` are gone, and
+  so are the `blocks` and `real` modes: training on another prompt teaches another context. The `scn` object of a line
+  no longer has `mode` and `decl`.
+- **The `[katana: next ...]` lines.** `x_user` calls `flow_request` and `x_run` calls `flow_before` and `flow_after`,
+  the loop's own hooks (`src/agent/flow.c`), after the other loop notes, so the line is at the end of the user request
+  and of the tool results exactly where the loop puts it. A new conversation resets the flow and the durable state as
+  the loop does. The scenario's policy does not read the line. When the flow's state expects another tool than the one
+  the policy calls (the classifier took a web question for a code job, the `edit` state came before the file was read,
+  a plan step was still open), the conversation shows the case where the line is wrong and the right thing is the
+  user's request. Each line records `"flow": [lines, followed]`: how many next lines the model saw and how many times
+  the next action was one the line's state expects (writing the plan is neither). On a 600-conversation sample: 272
+  lines in 23% of the conversations, 176 followed (65%).
+- **Text before a call.** About 30% of the calls that had no text get one short sentence built from the call itself
+  (the file of a `Read`, `Edit` or `Write`, the description or the command of a `Bash`, the pattern of a `Grep`), in the
+  conversation's language. With `KATANA_THINK=0` this text is the only visible reasoning of the base model, and a
+  curriculum of silent calls taught the model to drop it.
+- **Plans only for long jobs.** A plan of up to 3 steps is skipped 85% of the time (`x_plan`); if the request then
+  passes 2 work calls without a plan the engine's own `plan first` note would appear and the conversation is discarded,
+  so only really short jobs stay without a plan. Middle steps report progress together (`done=N` is held 75% of the
+  time and covers the earlier steps; the last step always closes). The families that teach the plan itself (`x-plan`,
+  `x-planrun`, `x-replan`, `x-katananotes`, `x-stuck`) keep every `done=N`, and the three plan families weigh half or
+  less of what they did.
+- **`done=N` never right after a failure.** The progress of the plan waits for the first call after a result that did
+  not fail.
+- **Project layouts.** The tests are in `tests/`, `test/`, `t/`, `checks/`, `spec/` or the project root, and the file is
+  `test_<name>` or `<name>_test` (C keeps `tests/`, the Makefile points there; Node does not go to the root). The
+  descriptions of the commonest commands have 6 to 8 variants and are sometimes absent.
+- **Not done:** projects without tests and compound shell commands in the synthetic families (a pipe changes the exit
+  code the policies read). Both come from the approved sessions of real work (`specialize --approved`).
+
+`tools/curriculum/stats.py <train.jsonl[.gz]>` prints what was wrong before, so a regeneration can be compared: system
+prompt kinds, TodoWrite share and `done` after a failure, calls with text before them, Bash shapes, `Write` and `Edit`
+sizes, and the `next` lines. `generate.sh` writes it to `stats.txt`.
+
+| measure | `cur-2026-12-04` | `cur-2026-12-04-v2` |
+|---|---|---|
+| (filled in after the regeneration) | | |
+
 ## Commands
 
 ```
 katana curriculum out.jsonl [--n N] [--seed S] [--families a,b=2,...] [--lang pt,en] [--holdout H.jsonl]
-                            [--system full|real|blocks|mix:full=F,blocks=B,real=R] [--decl PCT]
 katana curriculum stats out.jsonl      # conversations, model turns, characters to learn, 512-token windows (estimate)
 katana curriculum check out.jsonl [--all]   # the engine re-does what it can and checks the rest (--all: every reason)
 katana curriculum pick pool.jsonl out.jsonl --n N   # chooses by coverage: quotas, tool minimums, one of each tool sequence, unseen cells
 katana curriculum variety train.jsonl [validation.jsonl] [-v]   # the measures of this document, with their definitions
 katana curriculum matrix out.jsonl     # cells (task x obstacle), stacks, conventions, tools per family
 katana curriculum show out.jsonl [index|family|part of the cell] [--sys]   # conversations as plain text
-katana curriculum windows <model.gguf> data.jsonl [--seq N] [--window dense --win-ctx N]   # training windows, model tokenizer
+katana curriculum windows <model.gguf> data.jsonl [--seq N] [--window dense|request --win-ctx N]   # training windows and request coverage, model tokenizer
 katana import <model.gguf> out.jsonl data.jsonl --system keep [--mask-prefill]
 katana specialize <model.gguf> all ... --curriculum out.jsonl     # source added by the specialize owner
 ```
 
 Each line has the form `{"messages": [...], "source": "curriculum", "family": "<name>"}`.
 
-System prompt modes (Qwen3.6 tokenizer, measured on 360 conversations; the rest of a conversation is about 405 tokens):
-
-| mode | system message | tokens per conversation |
-|---|---|---|
-| `blocks` | only the scenario blocks cut out of the engine's prompt (MCP cards, skills line, project block) | 213 |
-| `full` (default) | the engine's prompt without the tools section, as a model specialized on the tools sees it | 1,097 |
-| `real` | the engine's prompt with the tools section, as the base model sees it | 2,388 |
-| `mix:full=F,blocks=B,real=R` | one of the three per conversation, by weight | weighted |
-
-`--decl PCT` gives the tools section to that share of the `full` conversations. Import with `--system keep`.
+The system message is always the engine's prompt without the tools section, as a model specialized on the tools sees
+it (about 1,100 tokens with the Qwen3.6 tokenizer). Import with `--system keep`.
 
 **`--mask-prefill` (import).** The start of every assistant turn that the engine itself writes (`<think>\n`, or the
 empty reasoning block when `KATANA_THINK=0`) is left out of the loss. Import with the same `KATANA_THINK` as the model

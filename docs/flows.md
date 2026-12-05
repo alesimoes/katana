@@ -251,8 +251,9 @@ Designed, not built (order follows beyond-rag section 7):
 6. **`done=N` checked against evidence** (failure 12), the Gemma 4 and harmony result paths (only the ChatML loop path
    is hooked), Windows (the task checks are POSIX only). Flow state saved with the session is built (compiled, not run
    with a model, not measured): `docs/flow-resume.md`.
-7. **Training.** The `next` line is a new note: the model has not been trained on it. `katana-notes.md` lists it;
-   a curriculum family for following it is not written.
+7. **Training.** Since 2026-12-04 the curriculum generator calls the flow hooks, so every generated conversation has
+   the `next` lines the loop would add, including the cases where the line does not fit the request
+   (`docs/curriculum.md`, "Version 9"). A family written to teach following the line is still not written.
 
 A build request (a new program, module or stubs to fill) picks `code` even when its text says "error", "broken" or
 "traceback" to describe the wanted behaviour; `debug` needs an explicit fix (fix, crash, fails, conserte). `tools/tooltest/flow.sh`

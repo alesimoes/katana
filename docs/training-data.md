@@ -61,6 +61,12 @@ Reads one conversation per line, in the messages format (`role`/`content`, `tool
   special-token defanging.
 - Reasoning goes in the thinking block (`<think>`, or the Gemma 4 thought channel) when the model reasons; an
   assistant turn without reasoning gets the empty block the template expects.
+- Each output line also has `sys_end` and `req_spans` (character offsets of the end of the system message and of
+  every user request), used by `katana train --window request` to keep the system prompt and the request in every
+  window (`docs/specialization.md`).
+- `--system session` (input is a `.ksess`): the session's own system prompt with the tool declarations cut out, the
+  prompt the agent sends when a specialization knows the tools. Used for codebench sessions that passed
+  (`katana specialize --approved`).
 - `--system`: `keep` (the conversation's own system message), `ksess:FILE` (the exact system prompt of a real katana
   agent session, from its `KSX1` block: the imported data then conditions on the prompt the agent really uses),
   `file:FILE`, or `none`. Calls to tools the system prompt does not mention are counted; `--only-known-tools` drops
