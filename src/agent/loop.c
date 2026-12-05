@@ -629,6 +629,19 @@ static int loop_reply_has_text(const char *rp, int g4, int think_open) {
     }
     return 0;
 }
+/* KATANA_REPLY_FILE: grava ali o texto da ultima resposta sem chamada (depois do raciocinio), sobrescrevendo a cada
+ * resposta; o codebench entrega esse arquivo aos testes escondidos das tarefas que conferem a resposta da conversa */
+static void loop_reply_file(const char *rp) {
+    const char *path = getenv("KATANA_REPLY_FILE");
+    if (!path || !*path) return;
+    const char *s = dl_after_think(rp);
+    if (!s) s = rp;
+    FILE *f = fopen(path, "wb");
+    if (!f) return;
+    fputs(s, f);
+    fclose(f);
+}
+
 static int agent(Model *m, int max_tokens, float temp) {
     { const char *te = getenv("KATANA_TEACHER");      /* origem das linhas do registro de acoes (tools.c) */
       snprintf(g_alog_origin, sizeof g_alog_origin, "%s", te && *te && strcmp(te, "0") ? "teacher" : getenv("KATANA_UI") ? "ui" : g_hl ? "headless" : "console"); }
@@ -1061,6 +1074,7 @@ static int agent(Model *m, int max_tokens, float temp) {
                 if (tl + 2 * TOOL_WEB + 2048 >= sizeof text) break;
             }
             if (!calls) {
+                if (loop_reply_has_text(rp, g4, 0)) loop_reply_file(rp);
                 int td = 0;
                 const int tn = todo_count(&td);
                 if (!cut && !ft_done && !loop_reply_has_text(rp, g4, !g4 && c->think && !strncmp(think_pre(), "<think>", 7) && !strstr(think_pre(), "</think>"))) {

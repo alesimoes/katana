@@ -45,6 +45,7 @@ typedef struct {                                  /* contexto do preparo de uma 
     CbKVs vars, agent_env;
     char home[1100];                              /* HOME so desta tarefa: nada da casa do dono e lido nem mudado */
     pid_t shim; int wfd;                          /* hospedeiro do setup.py (0: tarefa sem preparo) */
+    char reply[1200];                             /* ultima resposta do agente na conversa (CB_REPLY dos testes e do solve.sh) */
 } CbCtx;
 
 static double cb_now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (double)t.tv_sec + t.tv_nsec * 1e-9; }
@@ -101,6 +102,7 @@ static char **cb_ctx_env(const CbOpt *o, const CbCtx *c, int agent) {
             cb_env_set(&e, k, c->vars.kv[i].v);
         }
         for (int i = 0; i < o->nenv; i++) cb_env_set_kv(&e, o->envs[i]);
+        if (c->reply[0]) cb_env_set(&e, "CB_REPLY", c->reply);
     }
     return e;
 }
@@ -539,6 +541,7 @@ static int cb_verify(const CbOpt *o) {
             printf("%-14s skipped (setup failed: %.120s)\n", names[i], msg);
             skipped++; cb_rmtree(w); continue;
         }
+        snprintf(c.reply, sizeof c.reply, "%s.reply", w); unlink(c.reply);
         int leaked = 0; char lk[300] = "";
         { static const char *bad_[] = { "solution", "hidden", "solve.sh", "setup.py", "site", NULL };
           for (int k = 0; bad_[k]; k++) { char p[1300]; snprintf(p, sizeof p, "%s/%s", w, bad_[k]); if (cb_exists(p)) { leaked++; if (strlen(lk) + 20 < sizeof lk) { strcat(lk, lk[0] ? ", " : ""); strcat(lk, bad_[k]); } } } }
@@ -549,6 +552,7 @@ static int cb_verify(const CbOpt *o) {
         int after = 0; out[0] = 0;
         if (cb_setup(o, names[i], w2, &c, msg, sizeof msg)) { snprintf(out, sizeof out, "setup falhou na segunda copia: %s", msg); }
         else {
+            snprintf(c.reply, sizeof c.reply, "%s.reply", w2); unlink(c.reply);
             if (cb_apply_solution(o, w2, names[i], &c, msg, sizeof msg)) snprintf(out, sizeof out, "%s", msg);
             else after = cb_hidden(o, w2, names[i], &c, out, sizeof out);
             cb_finish(&c);
@@ -560,6 +564,7 @@ static int cb_verify(const CbOpt *o) {
         printf("%-14s before=%s after=%s %s\n", names[i], before ? "pass" : "fail", after ? "pass" : "fail", ok ? "ok" : "BROKEN TASK");
         if (!ok) printf("%s\n", extra);
         bad += !ok;
+        { char rp[1300]; snprintf(rp, sizeof rp, "%s.reply", w); unlink(rp); snprintf(rp, sizeof rp, "%s.reply", w2); unlink(rp); }
         cb_rmtree(w); cb_rmtree(w2);
     }
     printf("%d tasks, %d broken", n, bad);
@@ -718,7 +723,8 @@ static int cb_run_task(const CbOpt *o, const char *name, int attempt, Buf *rec, 
     char **env = cb_ctx_env(o, &c, 1);
     for (int i = 0; i < o->nenv; i++) cb_env_set_kv(&env, o->envs[i]);
     char logdir[1100], logp[1200] = "";
-    if (cb_mkdtemp("cb_log_", logdir, sizeof logdir) == 0) { snprintf(logp, sizeof logp, "%s/agent.log", logdir); cb_env_set(&env, "KATANA_LOG", logp); }
+    if (cb_mkdtemp("cb_log_", logdir, sizeof logdir) == 0) { snprintf(logp, sizeof logp, "%s/agent.log", logdir); cb_env_set(&env, "KATANA_LOG", logp);
+        snprintf(c.reply, sizeof c.reply, "%s/reply.txt", logdir); cb_env_set(&env, "KATANA_REPLY_FILE", c.reply); }
 
     char *av[40]; int na = 0; char dtmp[1200] = "", ddir[1100] = "", sess[2400] = "";
     if (o->sessions) {
@@ -808,6 +814,8 @@ static int cb_run_task(const CbOpt *o, const char *name, int attempt, Buf *rec, 
         FILE *f = fopen(kp, "wb"); if (f) { fwrite(log.p, 1, log.n, f); fclose(f); }
         if (o->repeat > 1) snprintf(kp, sizeof kp, "%s/%s.%d.agent.log", o->keep, name, attempt); else snprintf(kp, sizeof kp, "%s/%s.agent.log", o->keep, name);
         if (logp[0] && cb_exists(logp)) { struct stat st; if (!stat(logp, &st)) cb_copy_file(logp, kp, &st); }
+        if (o->repeat > 1) snprintf(kp, sizeof kp, "%s/%s.%d.reply.txt", o->keep, name, attempt); else snprintf(kp, sizeof kp, "%s/%s.reply.txt", o->keep, name);
+        { char rp[1300]; snprintf(rp, sizeof rp, "%s/reply.txt", logdir); struct stat st; if (logdir[0] && !stat(rp, &st)) cb_copy_file(rp, kp, &st); }
         snprintf(kp, sizeof kp, "%s/%s", o->keep, name);
         cb_copy_tree(work, kp);
     }
