@@ -670,7 +670,7 @@ static int agent(Model *m, int max_tokens, float temp) {
     const int g4 = c->chat_fmt == 8;
     const int go = c->chat_fmt == 9;     /* gpt-oss harmony */
     const int glm = c->chat_fmt == 10 && c->glm_args;     /* GLM 4.5 em diante: marcas de turno e chamada proprias */
-    const int im_end = g4 ? map_get(&tk->vocab, "<|tool_response>", 16) : glm ? map_get(&tk->vocab, "<|observation|>", 15) : map_get(&tk->vocab, "<|im_end|>", 10);   /* gemma4: para ao abrir a resposta da ferramenta */
+    const int im_end = g_dlf.stop_call;     /* token em que o turno com chamada para (do template: fim de turno, abertura dos resultados) */
     int pos = 0, first = 1;
     AHist hist = {0};                    /* mensagens no cache (ChatML ou Gemma 4), para compactar */
     AHist slog = {0};                    /* conversa inteira da sessao (sem compactar), gravada com a sessao */
@@ -679,7 +679,7 @@ static int agent(Model *m, int max_tokens, float temp) {
     const char *ce = getenv("KATANA_COMPACT");
     const int auto_cp = cml && !(ce && atoi(ce) == 0);
     char prole = 0; Buf pend = {0};      /* mensagem do turno atual que entra no cache com o texto pendente */
-    if ((c->chat_fmt != 0 && !g4 && !go && !glm) || (!go && im_end < 0)) die("o agente precisa de um modelo com formato ChatML (ex.: Qwen), Gemma 4, gpt-oss ou GLM (4.5 em diante)");
+    if (!g_dlf.ok || g_dlf.call_kind == DLC_NONE || im_end < 0) { fprintf(stderr, "%s\n", g_dlf.err); die("o agente precisa de um modelo cujo template de conversa saiba chamar ferramentas (katana dialect <modelo> mostra o que foi achado)"); }
     g_tool_xml = c->tool_xml;
     g_agent_sys = sys;
     g_sudo_agent = 1;

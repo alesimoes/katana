@@ -1185,3 +1185,5 @@ static int dialect_test(const char *models) {
     printf("dialecttest: %d ok, %d falhas, %d modelos ausentes\n", ok, fail, skip);
     return fail != 0;
 }
+
+enum { DLC_NONE, DLC_XML, DLC_JSON, DLC_G4, DLC_GLM };      /* forma da chamada, vista na chamada renderizada (dialect_parts.c) */

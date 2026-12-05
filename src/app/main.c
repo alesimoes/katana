@@ -52,7 +52,7 @@ static int toktest(Model *m, const char *path, int chat) {
         char *tmp = xalloc(strlen(fld[3]) + 8192, 1);
         turn_text(c, t1, strlen(fld[1]) + 8192, fld[0], fld[1], 1);
         /* a resposta simulada: o que o modelo geraria. O DeepSeek gera um espaco logo depois de "Assistant:" */
-        snprintf(t2, strlen(fld[1]) + strlen(fld[2]) + strlen(fld[3]) + 16384, "%s%s%s", t1, c->chat_fmt == 5 ? " " : "", fld[2]);
+        snprintf(t2, strlen(fld[1]) + strlen(fld[2]) + strlen(fld[3]) + 16384, "%s%s%s", t1, "", fld[2]);
         turn_text(c, tmp, strlen(fld[3]) + 8192, NULL, fld[3], 0);
         strcat(t2, tmp);
         const char *pre = (c->add_bos && c->bos >= 0) ? c->bos_text : "";

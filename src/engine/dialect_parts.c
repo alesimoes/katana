@@ -5,7 +5,6 @@
  * conversas so por estas funcoes (dl_*), nunca com marcas escritas a mao. Com o template ausente ou que nao
  * renderiza as sondas, o modelo nao serve para conversa (dlf.ok = 0). */
 
-enum { DLC_NONE, DLC_XML, DLC_JSON, DLC_G4, DLC_GLM };      /* forma da chamada, vista na chamada renderizada */
 typedef struct {
     int ok, think;               /* think: a resposta abre um bloco de raciocinio que o modelo fecha */
     Dialect d;
@@ -254,6 +253,7 @@ out:
 }
 
 /* ---- o que o resto do katana usa ---- */
+static void dl_form_kind(int *ok, int *kind, int *think) { *ok = g_dlf.ok; *kind = g_dlf.call_kind; *think = g_dlf.think; }
 /* turno do sistema (com as ferramentas, onde o template as poe): o prefixo de toda conversa */
 static char *dl_sys(const char *sys, const char *tools) {
     DlMsg a[] = {{"system", sys}};

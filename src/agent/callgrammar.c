@@ -565,11 +565,13 @@ static int cg_check(const float *lg, int V, float temp, int t0) {
 static int cg_fmt_of(const Config *c) {
     const char *e = getenv("KATANA_CALL_GRAMMAR");
     if (e && !strcmp(e, "0")) return CGF_OFF;
-    if (c->chat_fmt == 8) return CGF_G4;
-    if (c->chat_fmt == 10 || c->glm_args || c->chat_fmt == 9) return CGF_OFF;
-    if (c->tool_xml) return CGF_XML;
-    if (c->chat_fmt == 0) return CGF_JSON;
-    return CGF_OFF;
+    (void)c;
+    switch (g_dlf.call_kind) {      /* a forma da chamada achada no template (src/engine/dialect_parts.c) */
+        case DLC_G4: return CGF_G4;
+        case DLC_XML: return CGF_XML;
+        case DLC_JSON: return CGF_JSON;
+        default: return CGF_OFF;
+    }
 }
 static void ps_turn_begin(void);
 static void cg_ps_post(const Buf *cap);
