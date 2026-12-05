@@ -867,13 +867,12 @@ static int merge_cmd(const char *in, const char *spec, const char *out) {
         int kl; const char *k = rd_str(&r2, &kl);
         const uint32_t t = rd_u32(&r2);
         const uint8_t *vs = r2.p; rd_skip(&r2, t);
-        if (key_is(k, kl, "katana.specialization") || key_is(k, kl, "katana.no_tool_decl")) continue;
+        if (key_is(k, kl, "katana.specialization")) continue;
         gbuf_gstr(&kv, k, (uint64_t)kl); gbuf_u32(&kv, t); gbuf_bytes(&kv, vs, (size_t)(r2.p - vs)); nkv++;
     }
     {
         const char *b = strrchr(spec, '/'); b = b ? b + 1 : spec;
         gkv_str(&kv, "katana.specialization", b); nkv++;
-        if (spec_flags(spec) & KSPEC_NO_TOOL_DECL) { gkv_str(&kv, "katana.no_tool_decl", "1"); nkv++; }   /* o modelo fundido roda sem a secao de ferramentas */
     }
     GBuf tib = {0};
     for (uint64_t i = 0; i < n_tensors; i++) {

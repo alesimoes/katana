@@ -142,8 +142,8 @@ case $R in
      R=$("$K" tool ToolSearch '{"query":"search the web","max_results":2}')
      has "toolsearch: palavras" "$R" '"name": "Web'
      eq "toolsearch: max 2" "$(printf '%s\n' "$R" | wc -l | tr -d ' ')" "2"
-     # o que o ToolSearch devolve concorda com a declaracao curta do prompt (KATANA_TOOL_DECL=1 poe o bloco de ferramentas)
-     SYS=$(KATANA_TOOL_DECL=1 "$K" agentsys 2>/dev/null)
+     # o que o ToolSearch devolve concorda com a declaracao curta do prompt 
+     SYS=$("$K" agentsys 2>/dev/null)
      R=$("$K" tool ToolSearch '{"query":"select:Edit"}')
      has "toolsearch: Edit.edits e texto" "$R" '"edits": {"type": "string"'
      hasnt "toolsearch: Edit.edits nao e declarado como lista" "$R" '"edits": {"type": "array"'

@@ -28,7 +28,8 @@
  * 1536 e 1024 se a memoria nao der), lote de 4 janelas por passo, lr 1e-4, corte do gradiente em 1, ancora KL contra o modelo
  * base, pontos de controle a cada 200 passos e validacao no holdout do curriculo (validation.jsonl ao lado do --curriculum, ou
  * --val-curriculum ARQ). --approved RUNS.jsonl acrescenta, na fonte code, as sessoes de codebench que passaram nos testes
- * (katana codebench run --sessions): todas as falas contam e o prompt e o da propria sessao sem a secao de ferramentas.
+ * (katana codebench run --sessions): todas as falas contam e o prompt e o da propria sessao, como foi gravado;
+ * sessoes de tarefas do portao (gate.txt) ficam de fora.
  * Uma especializacao reprovada pelo portao (arquivo <spec>.rejected, gravado por katana codebench gate) nunca e retomada. */
 
 #define SP_KEYRX "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}=00000000-0000-0000-0000-000000000000"
@@ -216,7 +217,7 @@ static int sp_import(SpCtx *x, const char *in, int src) {
     snprintf(log, sizeof log, "%s/part.log", x->out);
     snprintf(all, sizeof all, "%s/%s", x->out, x->dst ? x->dst : "data.jsonl");
     /* o prompt de sistema por fonte: as conversas de conventions trazem o seu (arquivo de instrucoes do projeto, skills, cartoes MCP
-       do cenario) e ele fica (--system keep); uma sessao aprovada fica com o dela, sem a secao de ferramentas (--system session);
+       do cenario) e ele fica (--system keep); uma sessao aprovada fica com o dela, como foi gravado (--system session);
        nas outras o do agente de hoje (--system file:), que o import poe no lugar do da conversa */
     if (src == SP_CONV) snprintf(sysarg, sizeof sysarg, "keep");
     else if (x->approved) snprintf(sysarg, sizeof sysarg, "session");
@@ -672,16 +673,14 @@ static int specialize_main(const char *argv0, int argc, char **argv) {
     sp_say("saida: %s", outdir);
     if (wait_h > 0) { const int rw = sp_wait_idle(wait_h, sessdef); if (rw) return rw; }
 
-    /* 1. prompt de sistema do agente, no formato do modelo. Sem a secao de ferramentas (o modelo as aprende pelo
-       treino) em tools, knowledge e all; teacher e code ficam com o prompt completo */
-    const int short_sys = all || kind == SP_TOOLS || kind == SP_KNOW || kind == SP_CONV;
+    /* 1. prompt de sistema do agente, no formato do modelo: o de producao inteiro, declaracoes inclusas (o mesmo com ou
+       sem especializacao) */
     Model m; memset(&m, 0, sizeof m);
     g_vocab_only = 1;
     load_model(&m, x.model);
     g_vocab_only = 0;
     const Config *c = &m.cfg;
     const char *fmt = c->chat_fmt == 8 ? "gemma4" : c->chat_fmt == 10 && c->glm_args ? "glm" : c->tool_xml ? "qwen" : "json";
-    sp_env("KATANA_TOOL_DECL", short_sys ? "0" : "1");
     g_web = 1;
     static char sys[32000];
     ds_agent_sys(fmt, sys, sizeof sys);
@@ -689,7 +688,7 @@ static int specialize_main(const char *argv0, int argc, char **argv) {
     {   FILE *f = fopen(sysf, "wb");
         if (!f) { sp_say("PAROU: nao gravei %s: %s", sysf, strerror(errno)); return 1; }
         if (!io_puts(f, sys, sysf) | !io_close(f, sysf)) { sp_say("PAROU: nao gravei %s", sysf); return 1; } }
-    sp_say("prompt de sistema: formato %s, %zu caracteres%s", fmt, strlen(sys), short_sys ? " (sem a secao de ferramentas)" : "");
+    sp_say("prompt de sistema: formato %s, %zu caracteres", fmt, strlen(sys));
 
     /* 2. conhecimento (base incremental, corpus e holdout) e dados: cada fonte com as regras do seu tipo */
     char corpus_auto[2400], hold_auto[2400], kdir_buf[2400];
@@ -775,10 +774,18 @@ static int specialize_main(const char *argv0, int argc, char **argv) {
     if (approved) {
         FILE *rf = fopen(approved, "rb");
         if (!rf) { sp_say("PAROU: nao abri %s: %s", approved, strerror(errno)); return 3; }
-        char *ln = NULL; size_t lcap = 0; int nl2; long n2, nok = 0, nval = 0, nfail = 0, nmiss = 0;
+        /* as tarefas do portao (tools/codebench/gate.txt, na pasta atual ou ao lado do binario) nunca entram: treinar nelas
+           contamina o portao */
+        char *gate = NULL;
+        {   char gp[2600]; snprintf(gp, sizeof gp, "tools/codebench/gate.txt");
+            if (!sp_exists(gp)) { const char *sl = strrchr(self, '/'); snprintf(gp, sizeof gp, "%.*s/tools/codebench/gate.txt", sl ? (int)(sl - self) : 1, sl ? self : "."); }
+            gate = cb_gate_list(gp);
+            if (!gate) { sp_say("PAROU: nao li a lista de tarefas do portao (%s); sem ela uma sessao de tarefa do portao entraria no treino", gp); fclose(rf); return 3; } }
+        char *ln = NULL; size_t lcap = 0; int nl2; long n2, nok = 0, nval = 0, nfail = 0, nmiss = 0, ngate = 0;
         while ((n2 = sp_getline(rf, &ln, &lcap, &nl2)) >= 0) {
-            char sess[2400];
+            char sess[2400], task[256];
             if (!strstr(ln, "\"passed\": true")) { nfail++; continue; }
+            if (sp_jstr(ln, "task", task, sizeof task) && cb_match_any(gate, task)) { ngate++; continue; }
             if (!sp_jstr(ln, "session", sess, sizeof sess) || !sp_exists(sess)) { nmiss++; continue; }
             const int to_val = have_val && nok % 8 == 7;
             x.approved = 1; if (to_val) x.dst = "val.jsonl";
@@ -787,8 +794,8 @@ static int specialize_main(const char *argv0, int argc, char **argv) {
             if (!oka) { free(ln); fclose(rf); return 3; }
             nok++; nval += to_val;
         }
-        free(ln); fclose(rf);
-        sp_say("sessoes aprovadas de %s: %ld (%ld para a validacao); %ld reprovadas ficaram de fora, %ld sem arquivo de sessao", approved, nok, nval, nfail, nmiss);
+        free(ln); fclose(rf); free(gate);
+        sp_say("sessoes aprovadas de %s: %ld (%ld para a validacao); %ld reprovadas ficaram de fora, %ld de tarefas do portao, %ld sem arquivo de sessao", approved, nok, nval, nfail, ngate, nmiss);
     }
     if (have_val) sp_say("validacao: %ld conversas separadas (holdout do curriculo%s), %ld falas", x.v_kept, approved ? " e sessoes aprovadas" : "", x.v_turns);
     if (!x.ninputs) { sp_say("nenhuma entrada para o tipo %s: use --from PASTA (ou transcripts=PASTA no katana.cfg), --sessions PASTA e/ou --corpus ARQ", x.kind); return 3; }
@@ -830,7 +837,6 @@ static int specialize_main(const char *argv0, int argc, char **argv) {
         if (atof(anchor) > 0) { sp_a(&base, "--anchor"); sp_a(&base, anchor); sp_a(&base, "--anchor-stride"); sp_a(&base, "8"); }
         sp_a(&base, "--lr"); sp_a(&base, lr); sp_a(&base, "--final"); sp_a(&base, "0"); sp_a(&base, "--val"); sp_a(&base, "0");
         sp_a(&base, "--seed"); sp_a(&base, seedarg);
-        if (short_sys) sp_a(&base, "--no-tool-decl");
         if (all) { sp_a(&base, "--mix"); sp_a(&base, mix); }
         if (resume[0]) { sp_a(&base, "--resume"); sp_a(&base, resume); }
         a = base; sp_a(&a, "--plan"); sp_a(&a, "1");

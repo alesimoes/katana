@@ -1867,9 +1867,7 @@ static double t_step(Model *m, TTab *tt, const int *toks, const uint8_t *mask, T
 #define KSPEC_MAGIC_DORA "KSPEC3\0\0"
 static int spec_magic_ok(const char *mg) { return !memcmp(mg, KSPEC_MAGIC, 8) || !memcmp(mg, KSPEC_MAGIC_DORA, 8); }
 /* fim do arquivo (desde 2026-11-21): "KSXF" + marcas de 32 bits. Leitores antigos param antes e nao veem; arquivos
-   antigos nao tem e valem marca 0. KSPEC_NO_TOOL_DECL: treinado com o prompt de sistema sem a secao de ferramentas
-   (o agente tira a secao quando esta especializacao esta aplicada) */
-#define KSPEC_NO_TOOL_DECL 1u
+   antigos nao tem e valem marca 0 (marcas: KSPEC_DORA) */
 static unsigned g_spec_save_flags;
 static unsigned spec_flags(const char *path) {
     FILE *f = fopen(path, "rb");
@@ -2030,9 +2028,6 @@ static int spec_apply_file(Model *m, const char *path, int strict) {
     tm_dsec_free(&dsec);
     fprintf(stderr, "especializacao: %s (%d tensores: %d adaptadores em tempo de execucao, %d matrizes em Q8_0, %d em float32)\n", path, n, n_lr, n_q8, n_f32);
     free(tt.p); free(tt.an);
-    {   const char *bn = strrchr(path, '/'); bn = bn ? bn + 1 : path;
-        if (!strcmp(bn, "tools.kspec")) g_spec_tools = 1; }    /* regra antiga pelo nome, para arquivos sem a marca */
-    if (spec_flags(path) & KSPEC_NO_TOOL_DECL) g_spec_tools = 1;
     model_fid(m, path);          /* o cache de prefixo do modelo base nao vale com a especializacao */
     return 1;
 }
@@ -2688,7 +2683,6 @@ static int train_main(Model *m, const char *model_path, int argc, char **argv) {
     const char *mix = NULL, *resume = NULL;
     int wtgt = 0, probe = 0, vmax = 0, optstate = -1, resopt = 1, rs = 0, ckpt = 0; long btgt = 0; double probe_top = 0, minrel = 0; float init_a = 1.0f;
     for (int i = 1; i < argc; i += 2) {
-        if (!strcmp(argv[i], "--no-tool-decl")) { g_spec_save_flags |= KSPEC_NO_TOOL_DECL; i--; continue; }   /* opcao sem valor */
         if (tm_flag(argv[i])) { i--; continue; }                       /* --allow-worse, --dora, --pissa */
         if (i + 1 >= argc) break;
         const char *k = argv[i], *v = argv[i + 1];
@@ -2759,10 +2753,31 @@ static int train_main(Model *m, const char *model_path, int argc, char **argv) {
         g_win_dense = sd; g_win_min = sm;
         if (!ok) return 1;
     }
-    if (vmax > 0 && vas.n > vmax) {               /* subamostra deterministica da validacao: janelas igualmente espacadas */
-        TEx *sub = xalloc((size_t)vmax, sizeof(TEx));
-        for (int i = 0; i < vmax; i++) sub[i] = vas.w[(long)i * vas.n / vmax];
-        vas.w = sub; vas.n = vmax;
+    if (vmax > 0 && vas.n > vmax) {
+        /* subamostra deterministica da validacao, por fonte: cada fonte com janelas recebe uma cota proporcional (pelo menos 1)
+           e, dentro dela, janelas igualmente espacadas. Uma amostra so igualmente espacada no arquivo inteiro deixava de fora
+           a fonte pequena do fim (as sessoes aprovadas da fonte code nunca eram medidas) */
+        long cnt[16] = {0}; int q[16] = {0}, tot = 0;
+        for (long i = 0; i < vas.n; i++) cnt[vas.w[i].src & 15]++;
+        for (int s = 0; s < 16; s++) if (cnt[s]) { q[s] = (int)((long)vmax * cnt[s] / vas.n); if (q[s] < 1) q[s] = 1; if (q[s] > cnt[s]) q[s] = (int)cnt[s]; tot += q[s]; }
+        while (tot != vmax) {                      /* acerta o total na fonte maior que ainda tem folga (ou que ainda pode ceder) */
+            int b = -1;
+            for (int s = 0; s < 16; s++) {
+                if (tot < vmax ? q[s] >= cnt[s] : q[s] <= 1) continue;
+                if (b < 0 || cnt[s] > cnt[b]) b = s;
+            }
+            if (b < 0) break;
+            q[b] += tot < vmax ? 1 : -1; tot += tot < vmax ? 1 : -1;
+        }
+        TEx *sub = xalloc((size_t)tot, sizeof(TEx)); int k = 0;
+        for (int s = 0; s < 16; s++) if (q[s]) {
+            long seen = 0, next = 0; int got = 0;
+            for (long i = 0; i < vas.n && got < q[s]; i++) {
+                if ((vas.w[i].src & 15) != s) continue;
+                if (seen++ == next) { sub[k++] = vas.w[i]; got++; next = (long)got * cnt[s] / q[s]; }
+            }
+        }
+        vas.w = sub; vas.n = k;
     }
     TEx *ex = trs.w; const int nex = trs.n;
     if (!nex) { fprintf(stderr, "nenhum exemplo com alvo marcado em %s\n", data); return 1; }

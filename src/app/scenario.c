@@ -921,10 +921,9 @@ static void x_begin(const char *fam, Scn *s, XProj *p, int nskills, int nmcp) {
     g_ctb_seq = 0; g_job_seq = 0;      /* numeracao das tarefas em segundo plano: recomeca a cada conversa */
     g_ct_ag_n = 0; g_ct_ag_next = 1;   /* subagentes de conversas anteriores nao aparecem no ListAgents desta */
     g_undo_req++; g_cu_pl = 0; g_cu_plold = 0; g_cu_note[0] = 0;
-    /* o prompt e o que o agente manda em producao com a especializacao: o do motor inteiro, sem a secao de declaracoes de
-       ferramentas (o .kspec leva a marca no_tool_decl). Nao ha outro modo: treinar com outro prompt ensina outro contexto */
+    /* o prompt e o que o agente manda em producao (com ou sem especializacao e o mesmo, declaracoes inclusas). Nao ha
+       outro modo: treinar com outro prompt ensina outro contexto */
     static char sys[60000];
-    setenv("KATANA_TOOL_DECL", "0", 1);
     g_tool_xml = 1; g_tool_glm = 0; g_web = 1;
     agent_build_sys(sys, sizeof sys, "");
     mcp_sys(sys, sizeof sys);

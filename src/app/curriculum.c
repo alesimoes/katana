@@ -867,7 +867,6 @@ static int cu_margs(const CuMt *t, CuArg *a, int cap) {
 }
 static const char *cu_sys(const Scn *s) {
     static char sys[60000];
-    setenv("KATANA_TOOL_DECL", "0", 1);      /* o prompt de producao com a especializacao: sem a secao de declaracoes */
     g_tool_xml = 1; g_tool_glm = 0; g_web = 1;
     agent_build_sys(sys, sizeof sys, "");
     mcp_sys(sys, sizeof sys);

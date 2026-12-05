@@ -734,10 +734,9 @@ static int import_main(const char *model_path, int argc, char **argv) {
     } else if (!strncmp(sysopt, "ksess:", 6)) {     /* prompt de sistema exato de uma sessao do agente (bloco KSX1) */
         sys_fixed = im_ksess_sys(sysopt + 6);
         if (!sys_fixed) return 1;
-    } else if (!strcmp(sysopt, "session")) {        /* o prompt da propria sessao de entrada, sem as declaracoes de ferramentas */
+    } else if (!strcmp(sysopt, "session")) {        /* o prompt da propria sessao de entrada, como foi gravado (o de producao) */
         sys_fixed = im_ksess_sys(in);
         if (!sys_fixed) return 1;
-        sys_strip_decl(sys_fixed);
     } else { fprintf(stderr, "import: --system keep, session, none, file:ARQ ou ksess:ARQ\n"); return 1; }
     int is_ks = 0;                                 /* sessao do agente (.ksess) */
     {   FILE *fk = fopen(in, "rb"); uint64_t mg = 0;

@@ -62,13 +62,12 @@ The nightly use is `katana specialize <model>` alone: see "The nightly routine" 
   starting point; the AdamW moments are not stored in the file, so the optimizer state restarts (and the warm-up runs
   again). Each night appends one line to `<root>/history.jsonl`: date, kind, steps, hours, mean loss of the first and
   last 10 steps, the `.kspec` it resumed from, and conversations, turns and characters per source.
-- **The flag instead of the file name.** A specialization trained with the short system prompt (no tools section) is
-  marked inside the `.kspec` (`katana train --no-tool-decl`; trailer `KSXF` + flags at the end of the file, which
-  older readers ignore and older files lack). When it is applied, the agent leaves the tools section out. The old
-  rule (a file named `tools.kspec`) stays as a fallback for files written before the flag.
+- **One prompt, with or without a spec (2026-12-05).** The system prompt with a specialization applied is byte for
+  byte the production prompt without one: tool declarations and call-format instruction included. The earlier
+  `no_tool_decl` mode (the `.kspec` flag, `katana train --no-tool-decl`, the `katana.no_tool_decl` GGUF key, the
+  `tools.kspec` name rule and `KATANA_TOOL_DECL`) is gone; see "One prompt for base and spec" below.
 - **The final product is a GGUF.** `katana merge <model.gguf> katana.kspec <out.gguf>` writes the specialization into
-  a new GGUF and carries the flag as `katana.no_tool_decl = "1"`; the loader reads it, so the merged model also runs
-  without the tools section.
+  a new GGUF.
 - Common steps: the agent's own system prompt built in-process in the model's format (ChatML XML/JSON, Gemma 4,
   GLM); `katana import` of every input with key-shaped strings (8-4-4-4-12 hex) always masked plus `--replace` /
   `--cut-matching`; the memory plan (`--plan 1`), refused when activations + trainer state + `--margin-mb` (default
@@ -376,10 +375,11 @@ a shorter run), `--val-max max(12, windows/10)`. Options of `specialize` that ch
 **Approved sessions (`--approved RUNS.jsonl`).** `RUNS.jsonl` is the result file of
 `katana codebench run --model M --sessions DIR --out RUNS.jsonl --tasks ...` with the base model. Every line with
 `"passed": true` and a `session` file is imported as the `code` source with `katana import --system session`: the
-system prompt is the session's own, with the tool declarations cut out (`sys_strip_decl` in `src/agent/prompt.c`, byte
-for byte what the agent builds with `KATANA_TOOL_DECL=0`), so the working folder in the prompt is the one the session
-used; every model turn counts. With a holdout validation, one approved session in eight goes to validation. Sessions
-of the gate's own tasks must not be collected: the gate would then measure what was trained. The default `--mix`
+system prompt is the session's own, as recorded (the production prompt, declarations included), so the working folder
+in the prompt is the one the session used; every model turn counts. With a holdout validation, one approved session in
+eight goes to validation. Sessions of the gate's own tasks are skipped (task names and globs of
+`tools/codebench/gate.txt`, in the current folder or next to the binary; `specialize` stops if it cannot read it): the
+gate would otherwise measure what was trained. The default `--mix`
 (`tools=30,code=30,conventions=40,...`, renormalized over the sources present) gives 43% of the windows to `code` and
 57% to `conventions` when those are the two sources.
 
@@ -435,8 +435,25 @@ outside the gate were run, 19 passed). Everything is in `~/.katana/training/v2-p
    "More tools" line already does for the others. The model then calls tools from step 0 and training only has to
    improve behaviour. Not done here: it changes the agent's prompt for every spec.
 2. Until then, gate short runs with `--env KATANA_TOOL_DECL=1` and treat a tie as "no harm", nothing more.
+   (Both points are superseded: see "One prompt for base and spec".)
 3. Training speed is the other limit: 72 windows in 3.6 hours. Speed work on the trainer (activations kept in VRAM,
    attention on the GPU) decides how many steps a night has.
+
+### One prompt for base and spec (2026-12-05)
+
+Decision after the proof run: the prompt with a spec is byte-identical to the production prompt without one. A format
+mismatch between training and production does not transfer (tool-call skills move poorly across scaffolds, and the
+gate showed 2/30 without the declarations against 21/30 with them). The ~1,400 tokens of declarations sit in the
+stable prefix, which the prefix cache keeps, so their cost per turn is small. Removed: `KATANA_TOOL_DECL`, the
+`.kspec` flag and `katana train --no-tool-decl`, the `katana.no_tool_decl` GGUF key written by `katana merge` and read
+by the loader, the `tools.kspec` name rule, and the cut of the declarations in `katana import --system session`
+(which now keeps the session's prompt as recorded). `katana curriculum`, the scenario runner and `katana specialize`
+all build the plain production prompt. Specs trained with the old short prompt are not supported; data rendered with
+it is regenerated (`docs/curriculum.md`, "Version 10"), not migrated.
+
+Two fixes from the proof run came with it: the trainer's `--val-max` subsample is taken per source (each source with
+windows gets a proportional share, at least one window, evenly spaced inside the source), so the approved sessions in
+the validation file are measured; and `--approved` skips the gate's tasks.
 
 ## Commands
 
@@ -777,26 +794,8 @@ real `.kspec` in the folder. Found on the way: `KATANA_SPEC=<file>` also switche
 
 ## Tools known by training instead of by the prompt (2026-11-21)
 
-Owner's decision: the tool declarations should not cost context in every conversation. When a specialization named
-`tools.kspec` is applied, the agent's system prompt leaves out the whole tools section (the declarations and the call
-format): 4.1k characters instead of 8.8k (measured with `katana agentsys`). Without that file the section stays,
-because the base model does not know the names or the arguments. `KATANA_TOOL_DECL=0` leaves it out always, `=1`
-keeps it always. The training data for `tools.kspec` must be rendered with the same short prompt:
-
-```
-KATANA_TOOL_DECL=0 ./katana agentsys | sed '$d' > sys.txt
-./katana import <model> <transcripts folder> data.jsonl --system file:sys.txt [--replace ...] [--cut-matching ...]
-KATANA_TRAIN_GPU=0 ./katana train <model> data.jsonl --train 'blk.*.attn_*' --rank 8 --seq 512 --lr 2e-4 \
-    --final 0 --val 0 --steps 75 --out tools.kspec
-```
-
-`--val 0` because the default validation (10% of the windows every 20 steps) costs more than the training itself on
-this model. First run started on 2026-11-21 on Qwen-AgentWorld-35B-A3B (CPU, 369 episodes, 4803 calls, 75 steps of one
-512-token window, about 1% of the windows; first step of the earlier attempt: 77.5 s). **Not measured**: whether a
-model trained this way calls the tools correctly without the section. Do not copy `tools.kspec` to `~/.katana/specs`
-before codebench with it (and no declarations) matches the base model with declarations. `teacher.kspec` from
-`katana specialize ... teacher` is still rendered with the declarations; `tools`, `knowledge` and `all` are rendered
-without them and carry the flag in the `.kspec`.
+Superseded on 2026-12-05 ("One prompt for base and spec"): the agent keeps the tool declarations with any
+specialization, and the training data is rendered with the same production prompt.
 
 ## Plan: teach the models katana's tools (2026-11-21)
 
