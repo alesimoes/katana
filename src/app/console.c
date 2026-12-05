@@ -396,13 +396,14 @@ static const char *think_pre(const Config *c) {
     if (e && atoi(e) == 0) return think_off(c);
     return c->glm_args ? "<think>" : "<think>\n";
 }
-/* marcas de turno do agente: ChatML ou GLM (g_glm; no GLM o inicio de um turno ja fecha o anterior) */
-static int g_glm;
-static const char *tf_sys(void)  { return g_glm ? "[gMASK]<sop><|system|>" : "<|im_start|>system\n"; }
-static const char *tf_user(void) { return g_glm ? "<|user|>" : "<|im_start|>user\n"; }
-static const char *tf_asst(void) { return g_glm ? "<|assistant|>" : "<|im_start|>assistant\n"; }
-static const char *tf_tool(void) { return g_glm ? "<|observation|>" : "<|im_start|>user\n"; }     /* resultados de ferramenta */
-static const char *tf_end(void)  { return g_glm ? "" : "<|im_end|>\n"; }
+static int g_glm;     /* GLM: chamadas com <arg_key>/<arg_value> */
+/* marcas de turno do agente: recortadas do template do modelo (src/engine/dialect_parts.c) */
+static const char *dl_or0(const char *s) { return s ? s : ""; }
+static const char *tf_sys(void)  { return dl_or0(g_dlf.tf_sys); }
+static const char *tf_user(void) { return dl_or0(g_dlf.tf_user); }
+static const char *tf_asst(void) { return dl_or0(g_dlf.tf_asst); }
+static const char *tf_tool(void) { return dl_or0(g_dlf.tf_tool); }     /* resultados de ferramenta */
+static const char *tf_end(void)  { return dl_or0(g_dlf.tf_end); }
 
 /* texto de um turno do usuario no formato do modelo, terminando no inicio da resposta. first = 1 no primeiro turno
    (leva o prompt de sistema); nos seguintes, o texto comeca pelo fecho do turno anterior (o token de fim de turno

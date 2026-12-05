@@ -18,6 +18,7 @@ typedef struct {
     char *think_open, *think_close;   /* marcas do bloco de raciocinio que o modelo escreve (vazias sem raciocinio) */
     char *call_open, *call_close;     /* marcas de uma chamada na resposta */
     int call_kind;
+    char *tf_sys, *tf_end, *tf_user, *tf_asst, *tf_tool;   /* marcas de turno soltas (abertura do sistema, fecho, usuario, resposta, resultados) */
     int stop_answer, stop_call;  /* tokens em que a geracao para (fim da resposta; fim do turno com chamada) */
     char err[300];
 } DlForm;
@@ -92,7 +93,8 @@ static int dl_first_tok(const Tokenizer *tk, const char *s) {
 }
 static void dl_form_free(void) {
     char **f[] = {&g_dlf.user_open, &g_dlf.user_gen, &g_dlf.asst_close, &g_dlf.call_tail, &g_dlf.res_open, &g_dlf.res_sep,
-                  &g_dlf.res_gen, &g_dlf.res_user, &g_dlf.think_open, &g_dlf.think_close, &g_dlf.call_open, &g_dlf.call_close};
+                  &g_dlf.res_gen, &g_dlf.res_user, &g_dlf.think_open, &g_dlf.think_close, &g_dlf.call_open, &g_dlf.call_close,
+                  &g_dlf.tf_sys, &g_dlf.tf_end, &g_dlf.tf_user, &g_dlf.tf_asst, &g_dlf.tf_tool};
     for (size_t i = 0; i < sizeof f / sizeof f[0]; i++) { free(*f[i]); *f[i] = NULL; }
     dl_free(&g_dlf.d);
 }
@@ -209,6 +211,25 @@ static int dl_form_init(const char *tmpl, const Tokenizer *tk, const char *bos, 
             while (l && (c[l - 1] == '\n' || c[l - 1] == ' ')) c[--l] = 0;
         }
     }
+    {   /* marcas soltas: abertura e fecho do sistema na sonda; usuario e resposta sem o fecho do turno anterior e sem o raciocinio */
+        const char *ss = strstr(r0, DL_SS);
+        g_dlf.tf_sys = dl_sdup(r0, (size_t)(ss - r0));
+        g_dlf.tf_end = dl_sdup(ss + strlen(DL_SS), strlen(ss + strlen(DL_SS)));
+        const size_t el = strlen(g_dlf.tf_end);
+        const char *u = g_dlf.user_open; if (!strncmp(u, g_dlf.tf_end, el)) u += el;
+        g_dlf.tf_user = dl_sdup(u, strlen(u));
+        const char *a = g_dlf.user_gen; if (!strncmp(a, g_dlf.tf_end, el)) a += el;
+        size_t al = strlen(a);
+        const char *th = *g_dlf.think_open ? strstr(a, g_dlf.think_open) : NULL;
+        if (th) al = (size_t)(th - a);
+        g_dlf.tf_asst = dl_sdup(a, al);
+        const char *t = g_dlf.res_open; if (!strncmp(t, g_dlf.tf_end, el)) t += el;
+        const size_t ul = strlen(g_dlf.tf_user);
+        size_t tl = 0;
+        if (ul && !strncmp(t, g_dlf.tf_user, ul)) tl = ul;              /* resultados num turno do usuario */
+        else { const char *g = strchr(t, '>'); tl = g ? (size_t)(g + 1 - t) : 0; }     /* papel proprio dos resultados */
+        g_dlf.tf_tool = dl_sdup(t, tl);
+    }
     ok = 1;
 out:
     free(r0); free(r1); free(r2); free(r3); free(r4); free(r5); free(r6); free(r7);
@@ -264,6 +285,7 @@ static void dl_form_print(const Tokenizer *tk) {
     dl_show("user_open", g_dlf.user_open); dl_show("user_gen", g_dlf.user_gen); dl_show("asst_close", g_dlf.asst_close);
     dl_show("call_open", g_dlf.call_open); dl_show("call_close", g_dlf.call_close); dl_show("call_tail", g_dlf.call_tail);
     dl_show("res_open", g_dlf.res_open); dl_show("res_sep", g_dlf.res_sep); dl_show("res_gen", g_dlf.res_gen); dl_show("res_user", g_dlf.res_user);
+    dl_show("tf_sys", g_dlf.tf_sys); dl_show("tf_end", g_dlf.tf_end); dl_show("tf_user", g_dlf.tf_user); dl_show("tf_asst", g_dlf.tf_asst); dl_show("tf_tool", g_dlf.tf_tool);
     dl_show("think_open", g_dlf.think_open); dl_show("think_close", g_dlf.think_close);
     printf("%-12s %s\n%-12s %d\n", "call_kind", kinds[g_dlf.call_kind], "think", g_dlf.think);
     printf("%-12s %d (%s)\n%-12s %d (%s)\n", "stop_answer", g_dlf.stop_answer, g_dlf.stop_answer >= 0 ? tk->tok[g_dlf.stop_answer] : "-",

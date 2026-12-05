@@ -286,8 +286,10 @@ static int pfx_load(Model *m, uint64_t key, int n, int ngl, int esz, int backend
 static void pfx_tokens(Model *m, const char *sys, Ids *p, int *stable) {
     const Config *c = &m->cfg;
     static char ptext[40000];
-    if (c->g4) snprintf(ptext, sizeof ptext, "<|turn>system\n%s%s<turn|>\n", g4_think() ? "<|think|>\n" : "", sys);
-    else snprintf(ptext, sizeof ptext, "%s%s%s", tf_sys(), sys, tf_end());
+    {   /* turno do sistema como o template do modelo o escreve */
+        char *st = dl_sys(sys, NULL);
+        snprintf(ptext, sizeof ptext, "%s", st ? st : sys); free(st);
+    }
     if (c->add_bos && c->bos >= 0) ids_push(p, c->bos);
     encode(&m->tk, ptext, p);
     *stable = 0;
