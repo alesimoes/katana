@@ -998,7 +998,7 @@ static int cb_run(CbOpt *o) {
  * rodada nem chamada em nenhuma execucao) nao conta como zero: base assim e erro (codigo 2), candidato assim e FAIL
  * (o .kspec nao carregou). Codigo de saida: 0 PASS (ativar), 1 FAIL, 2 nao deu para julgar. */
 typedef struct { const char *dir; char *name; } CbGTask;
-typedef struct { int ran, passed, skipped, started; } CbGRun;
+typedef struct { int ran, passed, skipped, started;  int bad; } CbGRun;      /* bad: chamadas que falharam, repetidas ou recusadas pelo motor nesta execucao */
 
 /* lista de tarefas do arquivo gate.txt: uma por linha (nome ou glob), # comenta; devolve "a,b,c" (NULL se nao ha) */
 static char *cb_gate_list(const char *path) {
@@ -1064,6 +1064,7 @@ static int cb_gate(CbOpt *o, const char *spec, const char *base_spec, const char
             if (rec.p && cb_parse_obj(rec.p, &ob)) {
                 g->skipped = cb_num(&ob, "skipped", 0) != 0;
                 g->started = cb_num(&ob, "rounds", 0) > 0 || cb_num(&ob, "calls", 0) > 0;
+                g->bad = (int)(cb_num(&ob, "failed_calls", 0) + cb_num(&ob, "repeated_calls", 0) + cb_num(&ob, "refused_calls", 0));
                 cb_obj_free(&ob);
             }
             if (runs_path[0]) { FILE *f = fopen(runs_path, "ab"); if (f) { fwrite(rec.p, 1, rec.n, f); fputc('\n', f); fclose(f); } }
@@ -1080,6 +1081,7 @@ static int cb_gate(CbOpt *o, const char *spec, const char *base_spec, const char
     int sb = 0, sc = 0, pairs = 0, started[2] = {0, 0};
     int *gained = xalloc((size_t)nt + 1, sizeof(int)), *lost = xalloc((size_t)nt + 1, sizeof(int)), *skipped = xalloc((size_t)nt + 1, sizeof(int));
     int ng = 0, nl = 0, ns = 0;
+    long badb = 0, badc = 0;      /* chamadas ruins de cada lado */
     for (int i = 0; i < nt; i++) {
         int pb = 0, pc = 0, any_skip = 0;
         for (int k = 0; k < R; k++) {
@@ -1087,6 +1089,7 @@ static int cb_gate(CbOpt *o, const char *spec, const char *base_spec, const char
             if (b->skipped || c->skipped) { any_skip = 1; continue; }
             pairs++; pb += b->passed; pc += c->passed;
             started[0] += b->started; started[1] += c->started;
+            badb += b->bad; badc += c->bad;
         }
         sb += pb; sc += pc;
         if (any_skip) skipped[ns++] = i;
@@ -1098,9 +1101,17 @@ static int cb_gate(CbOpt *o, const char *spec, const char *base_spec, const char
     if (!pairs) { verdict = "ERROR"; reason = "no task ran on both sides (every pair skipped)"; rc = 2; }
     else if (!started[0]) { verdict = "ERROR"; reason = "the base side never reached the model (no round and no call in any run)"; rc = 2; }
     else if (!started[1]) { verdict = "FAIL"; reason = "the candidate never reached the model (the .kspec did not load?)"; rc = 1; }
-    else if (sc >= sb) { verdict = "PASS"; reason = "the candidate solves at least what the base solves"; rc = 0; }
-    else { verdict = "FAIL"; reason = "the candidate solves less than the base"; rc = 1; }
+    else if (sc < sb) { verdict = "FAIL"; reason = "the candidate solves less than the base"; rc = 1; }
+    /* subida clara de chamadas ruins (falharam, repetidas, recusadas): mais de 50% acima da base e mais de uma por execucao a mais */
+    else if (badc > badb + badb / 2 && badc - badb > pairs) { verdict = "FAIL"; reason = "the candidate makes clearly more failed, repeated or refused calls than the base"; rc = 1; }
+    else { verdict = "PASS"; reason = "the candidate solves at least what the base solves, without a clear rise in bad calls"; rc = 0; }
+    {   /* marca ao lado do .kspec: o treino nunca continua de um candidato reprovado (katana specialize olha este arquivo) */
+        char rj[2700]; snprintf(rj, sizeof rj, "%s.rejected", spec);
+        if (rc == 1) { FILE *rf = fopen(rj, "wb"); if (rf) { fprintf(rf, "%s: candidate %d/%d, base %d/%d, bad calls %ld against %ld\n", reason, sc, pairs, sb, pairs, badc, badb); fclose(rf); } }
+        else if (rc == 0) remove(rj);
+    }
     const double secs = cb_now() - t0;
+    printf("gate: bad calls (failed + repeated + refused): candidate %ld, base %ld in %d runs each\n", badc, badb, pairs);
     printf("gate: %s  candidate %d/%d  base %d/%d  gained %d  lost %d  skipped %d  (%.0f min) - %s\n", verdict, sc, pairs, sb, pairs, ng, nl, ns, secs / 60, reason);
     /* resultado em JSON */
     Buf j = {0}; char num[160];
@@ -1109,8 +1120,8 @@ static int cb_gate(CbOpt *o, const char *spec, const char *base_spec, const char
     buf_str(&j, ", \"model\": "); cb_json_str(&j, o->model);
     buf_str(&j, ", \"candidate_spec\": "); cb_json_str(&j, spec);
     buf_str(&j, ", \"base_spec\": "); if (base_spec) cb_json_str(&j, base_spec); else buf_str(&j, "null");
-    snprintf(num, sizeof num, ", \"pairs\": %d, \"base_solved\": %d, \"candidate_solved\": %d, \"repeat\": %d, \"timeout\": %d, \"seconds\": %.1f",
-             pairs, sb, sc, R, o->timeout, secs);
+    snprintf(num, sizeof num, ", \"pairs\": %d, \"base_solved\": %d, \"candidate_solved\": %d, \"base_bad_calls\": %ld, \"candidate_bad_calls\": %ld, \"repeat\": %d, \"timeout\": %d, \"seconds\": %.1f",
+             pairs, sb, sc, badb, badc, R, o->timeout, secs);
     buf_str(&j, num);
     buf_str(&j, ", \"gained\": "); cb_gate_names(&j, ts, gained, ng);
     buf_str(&j, ", \"lost\": "); cb_gate_names(&j, ts, lost, nl);
@@ -1182,7 +1193,7 @@ static int codebench_main(int argc, char **argv) {
     }
     if (strcmp(sub, "run") && strcmp(sub, "verify") && strcmp(sub, "list") && strcmp(sub, "gate")) { cb_usage(); return 1; }
     const int gate = !strcmp(sub, "gate");
-    const char *spec = NULL, *base_spec = NULL, *extra = NULL; int timeout_set = 0;
+    const char *spec = NULL, *base_spec = NULL, *extra = NULL; int timeout_set = 0, repeat_set = 0;
     signal(SIGPIPE, SIG_IGN);
     CbOpt o; memset(&o, 0, sizeof o);
     o.timeout = 900; o.repeat = 1; o.label = "run"; o.mode = "agent"; o.python = "python3"; o.tkeyenv = "TEACHER_API_KEY"; o.tformat = "qwen";
@@ -1205,7 +1216,7 @@ static int codebench_main(int argc, char **argv) {
         else if (!strcmp(k, "--env")) { if (o.nenv < 64) o.envs[o.nenv++] = (char *)v; }
         else if (!strcmp(k, "--keep")) o.keep = v;
         else if (!strcmp(k, "--sessions")) o.sessions = v;
-        else if (!strcmp(k, "--repeat")) o.repeat = atoi(v);
+        else if (!strcmp(k, "--repeat")) { o.repeat = atoi(v); repeat_set = 1; }
         else if (!strcmp(k, "--teacher")) o.teacher = v;
         else if (!strcmp(k, "--teacher-model")) o.tmodel = v;
         else if (!strcmp(k, "--teacher-key-env")) o.tkeyenv = v;
@@ -1250,6 +1261,7 @@ static int codebench_main(int argc, char **argv) {
             o.tasks = list;
         }
         if (!timeout_set) o.timeout = 600;
+        if (!repeat_set) o.repeat = 3;                             /* uma tentativa so nao separa perda de ruido: o portao repete 3 vezes */
         const char *json_out = o.out; o.out = NULL;
         cb_abspath(o.katana ? o.katana : self, katana_abs, sizeof katana_abs); o.katana = katana_abs;
         cb_abspath(o.model, model_abs, sizeof model_abs); o.model = model_abs;

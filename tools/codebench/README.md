@@ -64,8 +64,10 @@ never sees `hidden/`.
 
 `katana codebench gate --model M.gguf --spec new.kspec [--base-spec old.kspec] [--tasks ...] [--extra DIR] [--repeat N]
 [--timeout S] [--out gate.json]` runs the same tasks with and without a specialization (`KATANA_SPEC`), alternating
-with the order flipped every pair, and prints `gate: PASS|FAIL|ERROR` with the solved counts of each side; exit code 0
-means the candidate solves at least what the base solves. Default tasks: `gate.txt` in this folder; `--extra DIR` adds
+with the order flipped every pair, three attempts per task by default, and prints `gate: PASS|FAIL|ERROR` with the
+solved counts of each side; exit code 0 means the candidate solves at least what the base solves and does not make clearly more failed, repeated or refused
+calls. A failed candidate gets a
+`<spec>.rejected` file next to it. Default tasks: `gate.txt` in this folder; `--extra DIR` adds
 every task of `DIR/tasks/` (private replays of real sessions). Details, JSON fields and the replay task format:
 `docs/specialization.md`, "The task gate".
 

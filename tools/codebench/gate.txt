@@ -1,6 +1,6 @@
 # Default task set of `katana codebench gate` (the night task gate, docs/specialization.md "Task gate").
 # One task name or glob per line; '#' starts a comment. Offline and deterministic tasks only (no news-*), chosen to be
-# short: the gate runs every task twice (base and candidate) after each training round.
+# short: the gate runs every task 3 times on each side (base and candidate) after each training round.
 # Conventions the curriculum teaches (brief, skill, MCP)
 conv-brief-test
 conv-brief-never
@@ -13,3 +13,6 @@ find-port
 # Writing a program from nothing
 write-todo-cli
 # Replays of real sessions that failed (N2) go in a private folder outside the repository, passed with --extra
+# Code written or extended from a description (outside the shapes the curriculum generates)
+write-miniconf
+extend-agenda
