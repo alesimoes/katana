@@ -172,13 +172,13 @@ ok = len(r) == 3 and r[1]["accepted"] and not r[2]["accepted"] and r[1]["data"] 
 print("learn: %s" % ("ok (rodada 1 aceita, rodada 2 recusada, dados acumulados 6 -> 12)" if ok else "FALHOU %s" % r))
 sys.exit(0 if ok else 1)
 EOF
-# modo professor do agente: a API de mensagens de mentira (plugins/teacher-anthropic/test/mock_api.py) recusa pedido fora das
+# modo professor do agente: a API de mensagens de mentira (plugins/teacher-external/test/mock_api.py) recusa pedido fora das
 # regras; o professor grava um arquivo, confere e responde; depois a sessao e retomada com o professor ligado no
 # meio da conversa (historico refeito a partir da sessao) e o export --teacher marca so as falas dele
-python3 plugins/teacher-anthropic/test/mock_api.py 8199 "$D/tch_req.jsonl" & TMOCK=$!
+python3 plugins/teacher-external/test/mock_api.py 8199 "$D/tch_req.jsonl" & TMOCK=$!
 sleep 1
 mkdir -p "$D/tw"
-TENV="HOME=$D/home KATANA_CPU=1 KATANA_MAXTOK=24 KATANA_TEACHER_KEY=sk-mock-key KATANA_TEACHER_CMD=$PWD/plugins/teacher-anthropic/run KATANA_TEACHER_URL=http://127.0.0.1:8199"
+TENV="HOME=$D/home KATANA_CPU=1 KATANA_MAXTOK=24 KATANA_TEACHER_KEY=sk-mock-key KATANA_TEACHER_CMD=$PWD/plugins/teacher-external/run KATANA_TEACHER_URL=http://127.0.0.1:8199"
 (cd "$D/tw" && printf 'grave uma nota em nota.txt\n/exit\n' | env $TENV KATANA_TEACHER=1 $K agent "$D/agent.gguf" --sessao "$D/tch.ksess" >/dev/null 2>&1) || true
 (cd "$D/tw" && printf 'diga oi\n/teacher on\ngrave a nota de novo\n/exit\n' | env $TENV $K agent "$D/agent.gguf" --retomar "$D/tch.ksess" >/dev/null 2>&1) || true
 kill $TMOCK 2>/dev/null || true
