@@ -293,7 +293,7 @@ static int sess_resume(Model *m, const char *path, const char *sys, AHist *hist,
     ah_render(hist, sys, &r);
     if (c->add_bos && c->bos >= 0) ids_push(&ids, c->bos);
     encode(&m->tk, r.p, &ids);
-    free(r.p);
+    free(r.p); r = (Buf){0};      /* a versao curta abaixo renderiza de novo em r: sem zerar, escrevia no bloco liberado */
     const int ids_eq = ids.n == nid && memcmp(ids.ids, sid, sizeof(int) * (size_t)nid) == 0;
     free(sid);
     int ngl, esz, backend, kv = 0, cold = 0;
