@@ -39,7 +39,7 @@ static void cu_rv_scan(const char *line, CuRv *v) {
     const char *fam = cu_jstr(cu_jget(line, "family")), *shape = cu_jstr(cu_jget(line, "shape")), *cell = cu_jstr(cu_jget(line, "cell")), *dep = cu_jget(line, "dep"), *sc = cu_jget(line, "scn");
     snprintf(v->fam, sizeof v->fam, "%s", fam ? fam : "?"); snprintf(v->shape, sizeof v->shape, "%s", shape && *shape ? shape : "plain"); snprintf(v->cell, sizeof v->cell, "%s", cell ? cell : "");
     v->dep = dep && *dep == '1'; v->lang = -1; v->mode = -1;
-    if (sc) { const char *lg = cu_jget(sc, "lang"), *md = cu_jget(sc, "mode"); if (lg) v->lang = atoi(lg); if (md) v->mode = atoi(md); }
+    if (sc) { const char *lg = cu_jget(sc, "lang"); if (lg) v->lang = atoi(lg); }
     const char *msgs = cu_jget(line, "messages"), *el, *e; int first = 1;
     if (!msgs || *msgs != '[') { v->seq = sq.p; return; }
     for (const char *p = msgs + 1; (e = gs_elem(p, &el)); p = e) {
@@ -201,7 +201,7 @@ static int cu_matrix_main(int argc, char **argv) {
         n++;
         const char *fam = cu_jstr(cu_jget(line, "family")), *cell = cu_jstr(cu_jget(line, "cell")), *sc = cu_jget(line, "scn");
         cu_cnt_add(&fams, fam ? fam : "?");
-        if (sc) { const char *md = cu_jget(sc, "mode"), *lg = cu_jget(sc, "lang"); cu_cnt_add(&modes, cu_fmt("%s/%s", md && *md == '0' ? "full" : md && *md == '1' ? "blocks" : "real", lg && *lg == '1' ? "pt" : "en")); }
+        if (sc) { const char *lg = cu_jget(sc, "lang"); cu_cnt_add(&modes, lg && *lg == '1' ? "pt" : "en"); }
         char *p[8]; int np = 0; char *cp = cu_fmt("%s", cell ? cell : "");
         for (char *t = strtok(cp, "/"); t && np < 8; t = strtok(NULL, "/")) p[np++] = t;
         int ist = 0; if (np >= 7) for (int i = 0; i < CU_N(tasks); i++) ist |= !strcmp(p[1], tasks[i]);

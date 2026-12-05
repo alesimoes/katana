@@ -99,14 +99,17 @@ static void x_find_testcmd(XProj *p) {
     if (p->knows) return;
     if (p->readme) { const char *r = x_read(p->s, "README.md", 0); if (!strstr(r, p->testcmd)) cu_die("README sem o comando de teste"); }
     else {
-        const char *r = x_glob(XV("**/test_*", cu_fmt("**/test_*.%s", g_x_ext[p->st]), cu_fmt("**/*test*.%s", g_x_ext[p->st])));
+        const int pre = !strncmp(strrchr(p->testrel, '/') ? strrchr(p->testrel, '/') + 1 : p->testrel, "test_", 5);      /* <nome>_test so casa com o padrao largo */
+        const char *r = x_glob(pre ? XV("**/test_*", cu_fmt("**/test_*.%s", g_x_ext[p->st]), cu_fmt("**/*test*.%s", g_x_ext[p->st])) : cu_fmt("**/*test*.%s", g_x_ext[p->st]));
         if (!strstr(r, p->testrel)) cu_die("Glob nao achou o arquivo de testes");
         if (p->st == X_C) { r = x_read(p->s, "Makefile", 0); if (!strstr(r, "test:")) cu_die("Makefile sem test"); }
     }
     p->knows = 1;
 }
 static const char *x_test(XProj *p, const char *say) {
-    return x_bash(say, p->testcmd, cu_fmt(XV(L("Run the %s tests", "Roda os testes do %s"), L("Run the tests of %s", "Roda os testes de %s"), L("Test %s", "Testa o %s")), p->name), 0);
+    return x_bash(say, p->testcmd, cu_pct(15) ? NULL : cu_fmt(XV(L("Run the %s tests", "Roda os testes do %s"), L("Run the tests of %s", "Roda os testes de %s"), L("Test %s", "Testa o %s"),
+        L("Run the test suite of %s", "Roda a suite de testes do %s"), L("Check that the %s tests pass", "Confere se os testes do %s passam"), L("Execute the tests for %s", "Executa os testes do %s"),
+        L("%s: run the test runner", "%s: roda o executor de testes"), L("See what the %s tests say", "Ve o que os testes do %s dizem")), p->name), 0);
 }
 /* v5: o modelo responde sem verificar (fala fora do treino); o motor manda a nota de fim de pedido (test:/done: do KATANA.md que nao
    rodou) e o modelo roda o teste do projeto. So acontece onde o laco mandaria a nota de verdade. */
@@ -570,7 +573,7 @@ static void fam_x_find(FILE *f, Scn *s) {
     x_start(&c, "x-find");
     x_pre(&c);
     if (c.loc == 2 && p->brief && cu_pct(70)) {      /* v5: o layout: do KATANA.md ja diz onde as coisas ficam; a resposta sai dele, sem Glob nem Grep */
-        const char *sd = x_srcdir(p), *td = p->st == X_JS ? "test/" : "tests/";
+        const char *sd = x_srcdir(p), *td = x_testdir(p);
         const int q = cu_n(3);
         { const size_t l = strlen(g_x.cell); snprintf(g_x.cell + l, sizeof g_x.cell - l, "/layout%d", q); }
         if (q == 0) {
@@ -622,7 +625,7 @@ static void fam_x_explain(FILE *f, Scn *s) {
     x_pre(&c);
     const char *rel = x_src(p, mi);
     if (c.loc == 0 && p->brief && c.obst == O_NONE && cu_pct(50)) {      /* v5: a visao geral parte do layout: do KATANA.md; um Glob na pasta do fonte confere os modulos */
-        const char *sd = x_srcdir(p), *td = p->st == X_JS ? "test/" : "tests/";
+        const char *sd = x_srcdir(p), *td = x_testdir(p);
         { const size_t l = strlen(g_x.cell); snprintf(g_x.cell + l, sizeof g_x.cell - l, "/layout-tour"); }
         x_user(XV(L("how is this project organized?", "como esse projeto esta organizado?"), L("give me the map of this project", "me da o mapa desse projeto"), L("what is in each folder here?", "o que tem em cada pasta aqui?")));
         const char *r = x_glob(cu_fmt("%s*", sd));

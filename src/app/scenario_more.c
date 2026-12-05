@@ -372,19 +372,18 @@ static int x_replay(const char *line, const char *fam, long nl, char *why, size_
     if (!sc) return 1;
     int fi = -1; for (int i = 0; i < CU_N(g_x_fams); i++) if (!strcmp(g_x_fams[i].name, fam)) fi = i;
     if (fi < 0) { snprintf(why, cap, "linha com scn de uma familia que nao e do motor de cenarios"); return 0; }
-    const char *rs = cu_jstr(cu_jget(sc, "rng")), *lg = cu_jget(sc, "lang"), *hd = cu_jget(sc, "hold"), *md = cu_jget(sc, "mode"), *dc = cu_jget(sc, "decl"), *kk = cu_jget(sc, "k");
-    if (!rs || !lg || !hd || !md || !dc) { snprintf(why, cap, "scn incompleto"); return 0; }
+    const char *rs = cu_jstr(cu_jget(sc, "rng")), *lg = cu_jget(sc, "lang"), *hd = cu_jget(sc, "hold"), *kk = cu_jget(sc, "k");
+    if (!rs || !lg || !hd) { snprintf(why, cap, "scn incompleto"); return 0; }
     char *mem = NULL; size_t ml = 0; FILE *mf = open_memstream(&mem, &ml);
     static Scn s;
-    const int sm = g_cu_sysmode, sd = g_cu_decl;
-    g_x_rng0 = g_cu_rng = strtoull(rs, NULL, 10); g_cu_lang = atoi(lg); g_cu_hold = atoi(hd); g_x_rmode = atoi(md); g_x_rdecl = atoi(dc); g_x_replay = 1; g_cu_att = 0;
+    g_x_rng0 = g_cu_rng = strtoull(rs, NULL, 10); g_cu_lang = atoi(lg); g_cu_hold = atoi(hd); g_x_replay = 1; g_cu_att = 0;
     snprintf(g_cu_sb, sizeof g_cu_sb, "%s/r%ld", g_cu_sbroot, nl);
     g_cu_missing = NULL; g_cu_extra = NULL; g_cu_askno = 0;
     g_x_kforce = kk ? atoi(kk) : -1;
     g_cu_injmp = 1;
     const int failed = setjmp(g_cu_jmp);
     if (!failed) { cu_scn(&s); g_x_fams[fi].fn(mf, &s); }
-    g_cu_injmp = 0; g_x_replay = 0; g_x_rmode = -1; g_x_kforce = -1; g_cu_sysmode = sm; g_cu_decl = sd; g_cu_hold = 0;
+    g_cu_injmp = 0; g_x_replay = 0; g_x_kforce = -1; g_cu_hold = 0;
     x_unfeed();
     fclose(mf);
     if (chdir("/") != 0) {}
@@ -435,14 +434,14 @@ static int x_askcheck(const char *line, char *why, size_t cap) {
     free(pre.p);
     return ok;
 }
-/* katana curriculum windows <modelo.gguf> <dados importados.jsonl> [--seq N] [--window dense] [--win-ctx N] [--win-min N]:
+/* katana curriculum windows <modelo.gguf> <dados importados.jsonl> [--seq N] [--window dense|request] [--win-ctx N] [--win-min N]:
    as janelas que o treino cortaria, contadas com o tokenizador do modelo (so o vocabulario e carregado) */
 static int cu_windows_main(int argc, char **argv) {
-    if (argc < 2) { fprintf(stderr, "uso: katana curriculum windows <modelo.gguf> <dados.jsonl> [--seq N] [--window fixed|dense] [--win-ctx N] [--win-min N]\n"); return 1; }
+    if (argc < 2) { fprintf(stderr, "uso: katana curriculum windows <modelo.gguf> <dados.jsonl> [--seq N] [--window fixed|dense|request] [--win-ctx N] [--win-min N]\n"); return 1; }
     int seq = 512;
     for (int i = 2; i + 1 < argc; i += 2) {
         if (!strcmp(argv[i], "--seq")) seq = atoi(argv[i + 1]);
-        else if (!strcmp(argv[i], "--window")) g_win_dense = !strcmp(argv[i + 1], "dense");
+        else if (!strcmp(argv[i], "--window")) { g_win_dense = !strcmp(argv[i + 1], "dense"); g_win_req = !strcmp(argv[i + 1], "request"); }
         else if (!strcmp(argv[i], "--win-ctx")) g_win_ctx = atoi(argv[i + 1]);
         else if (!strcmp(argv[i], "--win-min")) g_win_min = atoi(argv[i + 1]);
         else { fprintf(stderr, "curriculum windows: opcao desconhecida %s\n", argv[i]); return 1; }

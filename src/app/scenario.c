@@ -11,7 +11,7 @@
 #define XF_MCP 4                /* ferramenta de servidor MCP (fora da tabela): sem esquema da tabela nem controle de repeticao */
 
 typedef struct { const char *name, *args; int id; } XCall;
-typedef struct { char role; const char *text, *card; XCall c[4]; int nc, train, autop; } XMsg;      /* autop: resultado de um passo do plano que o motor rodou sem rodada do modelo (x_autorun) */      /* card: ficha do pedido (reqcard.c) que o laco poria como nota no fim desta mensagem do usuario */      /* role: s u e(nota do motor) a t; ate 4 chamadas na mesma fala (v6: leituras independentes juntas) */
+typedef struct { char role; const char *text, *card, *flow; XCall c[4]; int nc, train, autop; } XMsg;      /* flow: linha do fluxo que o laco poe no fim do pedido do usuario */      /* autop: resultado de um passo do plano que o motor rodou sem rodada do modelo (x_autorun) */      /* card: ficha do pedido (reqcard.c) que o laco poria como nota no fim desta mensagem do usuario */      /* role: s u e(nota do motor) a t; ate 4 chamadas na mesma fala (v6: leituras independentes juntas) */
 #define X_MAXM 240
 static struct {
     XMsg m[X_MAXM]; int n, nid;
@@ -19,7 +19,11 @@ static struct {
     int pdone;                   /* progresso do plano a mandar junto da proxima acao */
     char seq[1600];              /* ferramentas das falas treinadas, na ordem */
     Buf ask;                     /* provas das perguntas (JSON) */
-    int mode, decl;              /* modo do prompt desta conversa */
+    int noplan;                  /* o plano deste pedido foi dispensado (trabalho curto): x_done nao manda nada */
+    int keepdone;                /* familia que ensina o proprio plano: cada passo fechado manda o seu done=N */
+    int lastfail;                /* a ultima chamada do modelo (fora o plano) falhou: o done=N espera a proxima que der certo */
+    int fl_pend; const char *fl_exp;      /* a ultima linha [katana: next ...] e as ferramentas que o estado dela espera */
+    int fl_lines, fl_follow;     /* linhas next vistas pelo modelo e quantas a acao seguinte seguiu */
     int web;                     /* a conversa usa o servidor local de paginas */
     int nudge_ok;                /* a conversa deixa tarefas abertas de proposito (Task*): o lembrete do motor aparece e a resposta se repete */
     int k, k2;                   /* variante sorteada fora do gerador de numeros (x-tools: qual ferramenta; x-rare, com k2: qual situacao); -1 = nenhuma */
@@ -35,7 +39,6 @@ static struct {
 static const CuMs *g_x_ms_must;  /* servidor que tem de estar entre os do cenario (scenario_conv.c) */
 static uint64_t g_x_rng0;        /* estado do sorteio no comeco desta tentativa (vai na linha gravada) */
 static int g_x_replay;           /* 1: refazendo uma linha no check (sem o filtro de situacao repetida) */
-static int g_x_rmode = -1, g_x_rdecl;      /* refazendo: modo e bloco de ferramentas da linha original */
 static int g_x_kforce = -1;      /* refazendo: a variante da linha original */
 static long g_x_cycle2;          /* x-rare: as situacoes saem em rodizio */
 static long g_x_cycle3;          /* x-ps1: idem */
@@ -81,6 +84,22 @@ static void x_feed(const char *line) {
 static void x_unfeed(void) { unsetenv("KATANA_UI"); if (!freopen("/dev/null", "r", stdin)) {} }
 /* roda a ferramenta do motor, com a saida de console do motor escondida, e anexa as notas do laco */
 static int g_x_rrhit;      /* a ultima x_run foi barrada pelo controle de repeticao (a nota do motor no lugar do resultado) */
+/* linhas [katana: next ...] (agent/flow.c): o gerador chama os mesmos ganchos do laco (flow_request no pedido, flow_before e
+   flow_after em cada chamada), entao a conversa leva as linhas que a producao poria, no mesmo lugar. A politica do cenario nao
+   le a linha: quando o estado do fluxo espera outra ferramenta, a conversa mostra o caso em que a linha esta errada e o certo e
+   seguir o pedido do usuario. x_flow_note guarda o que a ultima linha espera; x_flow_judge conta se a acao seguinte a seguiu
+   (campo "flow": [linhas, seguidas] da conversa gravada; curriculum variety soma). */
+static void x_flow_note(void) {
+    const FlowPos *t = fl_top();
+    g_x.fl_pend = 1; g_x.fl_exp = t && FL_BOOK[t->id].st[t->st].expect ? FL_BOOK[t->id].st[t->st].expect : NULL;
+}
+static void x_flow_judge(const char *name) {      /* name NULL: o modelo respondeu em texto */
+    if (!g_x.fl_pend || (name && !strcmp(name, "TodoWrite"))) return;      /* escrever o plano nao segue nem contraria a linha: vale a acao seguinte */
+    g_x.fl_pend = 0; g_x.fl_lines++;
+    const char *ex = g_x.fl_exp;
+    if (!ex) { g_x.fl_follow++; return; }             /* linha sem estado (so um aviso): nada a contrariar */
+    if (name ? (ex[0] && fl_list_has(ex, name)) : !ex[0]) g_x.fl_follow++;
+}
 static const char *x_run(const char *name, const char *args, int flags) {
     g_x_res[0] = 0;
     /* v7: a chamada passa pelo mesmo controle de repeticao do laco do motor (rr_check / rr_after): uma leitura identica a uma que ja deu certo neste
@@ -92,6 +111,7 @@ static const char *x_run(const char *name, const char *args, int flags) {
     const int so = dup(1), se = dup(2), dn = open("/dev/null", O_WRONLY);
     dup2(dn, 1); if (!getenv("KATANA_CU_DEBUG")) dup2(dn, 2);
     const int known = (flags & XF_MCP) || ct_lookup(name) != NULL;
+    if (known) flow_before(name, args, args + strlen(args), g_x_res, 60000);
     if (known) agent_tool_run(name, args, args + strlen(args), g_x_res, 60000);      /* o despacho do laco: inclui a trava do modo plano */
     fflush(stdout); fflush(stderr);
     dup2(so, 1); dup2(se, 2); close(so); close(se); close(dn);
@@ -101,6 +121,11 @@ static const char *x_run(const char *name, const char *args, int flags) {
     g_cu_pl++;
     loop_plan_note(g_x_res, 60000, name, g_cu_pl, g_cu_plold);
     if (!g_x_planok && (strstr(g_x_res, "[katana: plan first") || strstr(g_x_res, "[katana: still no plan"))) cu_die("o motor cobraria o plano aqui (%d chamadas sem TodoWrite, %s)", g_cu_pl, g_x.cell);
+    {   /* o estado do fluxo anda e a linha next entra no fim do resultado, depois das outras notas (a ordem do laco) */
+        const size_t l0 = strlen(g_x_res);
+        flow_after(name, args, args + strlen(args), g_x_res, 60000, rp_failed(g_x_res), 0);
+        if (strstr(g_x_res + l0, "[katana: next")) x_flow_note();
+    }
     return g_x_res;
 }
 static void x_seq(const char *name) {
@@ -121,9 +146,37 @@ static void x_autorun(void) {
         XMsg *m = x_push('t', r, 1); m->c[0].name = nm; m->c[0].args = ar; m->c[0].id = ++g_x.nid; m->nc = 1; m->autop = 1;
     }
 }
+static int xs_n(int n);      /* scenario_shape.c: sorteio das formas, fora do sorteio do cenario */
+/* uma frase curta antes da chamada, tirada da propria chamada (o arquivo, a descricao do comando, o padrao buscado): numa parte
+   das falas o modelo diz o que vai fazer. Com KATANA_THINK=0 esse texto e o unico raciocinio visivel do modelo base, e um
+   curriculo so de chamadas mudas ensinava a apaga-lo. NULL = sem frase */
+static const char *x_say_auto(const char *name, const char *args) {
+    if (xs_n(100) >= 32) return NULL;
+    const char *end = args + strlen(args);
+    const int pt = g_cu_lang != 0, v = xs_n(4);
+    char *fp = ct_str(args, end, "file_path"), *ds = ct_str(args, end, "description"), *pa = ct_str(args, end, "pattern"), *cm = ct_str(args, end, "command");
+    const char *base = fp ? (strrchr(fp, '/') ? strrchr(fp, '/') + 1 : fp) : NULL, *out = NULL;
+#define XSAY_OK(t) ((t) && *(t) && strlen(t) < 70 && !strchr(t, '\n') && !strchr(t, '`') && !strstr(t, "bash-") && !strstr(t, "/.katana/"))      /* nada que mude de uma execucao para outra (arquivo de saida de tarefa) */
+    if (!strcmp(name, "Read") && XSAY_OK(base)) out = cu_fmt(pt ? (const char *const[]){"Primeiro leio `%s`.", "Vou olhar `%s`.", "Leio `%s` para ver o codigo exato.", "Comeco por `%s`."}[v]
+                                                              : (const char *const[]){"I'll read `%s` first.", "Let me look at `%s`.", "Reading `%s` to see the exact code.", "Starting with `%s`."}[v], base);
+    else if (!strcmp(name, "Edit") && XSAY_OK(base)) out = cu_fmt(pt ? (const char *const[]){"Agora a mudanca em `%s`.", "Edito `%s`.", "A correcao vai em `%s`.", "Mudo so o necessario em `%s`."}[v]
+                                                                   : (const char *const[]){"Now the change in `%s`.", "I'll edit `%s`.", "The fix goes in `%s`.", "Changing only what is needed in `%s`."}[v], base);
+    else if (!strcmp(name, "Write") && XSAY_OK(base)) out = cu_fmt(pt ? (const char *const[]){"Escrevo `%s`.", "Crio o arquivo `%s`.", "Agora o arquivo `%s`.", "Gravo `%s` inteiro."}[v]
+                                                                    : (const char *const[]){"I'll write `%s`.", "Creating `%s`.", "Now the file `%s`.", "Writing `%s` in full."}[v], base);
+    else if (!strcmp(name, "Bash") && XSAY_OK(ds) && v < 2) out = cu_fmt(pt ? (const char *const[]){"Agora: %s.", "Proximo passo: %s."}[v] : (const char *const[]){"Next: %s.", "Now: %s."}[v], ds);
+    else if (!strcmp(name, "Bash") && XSAY_OK(cm) && strlen(cm) < 48) out = cu_fmt(pt ? (v == 2 ? "Rodo `%s`." : "Vou rodar `%s` e ler a saida.") : (v == 2 ? "I'll run `%s`." : "Running `%s` and reading the output."), cm);
+    else if (!strcmp(name, "Grep") && XSAY_OK(pa)) out = cu_fmt(pt ? (const char *const[]){"Procuro `%s` no codigo.", "Busco por `%s`.", "Vejo onde `%s` aparece.", "Grep em `%s`."}[v]
+                                                                 : (const char *const[]){"Searching the code for `%s`.", "I'll grep for `%s`.", "Checking where `%s` appears.", "Looking for `%s`."}[v], pa);
+#undef XSAY_OK
+    free(fp); free(ds); free(pa); free(cm);
+    return out && strlen(out) <= 140 ? out : NULL;
+}
 /* chamada do modelo: valida contra o esquema do motor, roda, grava a fala e o resultado; devolve o resultado */
 static const char *x_call(const char *say, const char *name, const char *args, int flags) {
     const int train = !(flags & XF_NOTRAIN);
+    if (g_x.noplan) { g_x.pdone = 0; if (!strcmp(name, "TodoWrite")) cu_die("TodoWrite num pedido cujo plano foi dispensado (%s)", g_x.cell); }
+    if (!say && train && !(flags & (XF_ERR | XF_MCP))) say = x_say_auto(name, args);
+    x_flow_judge(name);
     if (say && (strlen(say) > 140 || strchr(say, '\n'))) cu_die("texto antes da chamada longo demais: %s", say);
     if (!(flags & XF_MCP)) {
         char err[400]; const char *schema = cu_ct_schema(name);
@@ -135,8 +188,14 @@ static const char *x_call(const char *say, const char *name, const char *args, i
         if (train && cpl && g_todo_touched && !g_x.pdone) cu_die("chamada de %s com o plano ja completo: o motor so deixaria responder em texto (%s)", name, g_x.cell);
     }
     XMsg *a = x_push('a', say, train);
-    if (g_x.pdone && strcmp(name, "TodoWrite")) { a->c[a->nc].name = "TodoWrite"; a->c[a->nc].args = cu_fmt("{\"done\": %d}", g_x.pdone); a->c[a->nc++].id = ++g_x.nid; }
-    g_x.pdone = 0;
+    /* o progresso do plano nunca vem logo depois de uma chamada que falhou: espera a proxima fala depois de um resultado bom */
+    int hold = g_x.pdone && g_x.lastfail && strcmp(name, "TodoWrite");
+    if (g_x.pdone && !hold && !g_x.keepdone && strcmp(name, "TodoWrite")) {      /* passos do meio: o progresso vai junto de varios de uma vez (done=N cobre os anteriores); o ultimo passo sempre fecha */
+        int td = 0; const int tn = todo_count(&td);
+        if (g_x.pdone < tn && xs_n(100) < 75) hold = 1;
+    }
+    if (g_x.pdone && !hold && strcmp(name, "TodoWrite")) { a->c[a->nc].name = "TodoWrite"; a->c[a->nc].args = cu_fmt("{\"done\": %d}", g_x.pdone); a->c[a->nc++].id = ++g_x.nid; }
+    if (!hold) g_x.pdone = 0;
     a->c[a->nc].name = cu_fmt("%s", name); a->c[a->nc].args = cu_fmt("%s", args); a->c[a->nc++].id = ++g_x.nid;
     const XCall c0 = a->c[0], c1 = a->c[a->nc - 1]; const int nc = a->nc;
     if (nc == 2) {
@@ -145,6 +204,7 @@ static const char *x_call(const char *say, const char *name, const char *args, i
         XMsg *t = x_push('t', r, 1); t->c[0] = c0; t->nc = 1;
     }
     const char *r = x_run(name, args, flags);
+    if (strcmp(name, "TodoWrite")) g_x.lastfail = rp_failed(r);
     if (train && !(flags & XF_ERR) && !strncmp(r, "error:", 6)) cu_die("%s falhou no motor (%s): %.300s", name, g_x.cell, r);
     if (strstr(r, "[syntax check FAILED") && !(flags & XF_ERR)) cu_die("%s: a checagem de sintaxe do motor falhou (%s)", name, g_x.cell);
     XMsg *t = x_push('t', r, 1); t->c[0] = c1; t->nc = 1;
@@ -162,6 +222,9 @@ static void x_calls(const char *say, int n, const char *const *names, const char
         char err[400]; if (!cu_ct_schema(names[i])) cu_die("ferramenta desconhecida: %s", names[i]);
         if (!cu_ct_ok(names[i], args[i], err, sizeof err)) cu_die("%s (%s): %s\nargumentos: %s", names[i], g_x.cell, err, args[i]);
     }
+    if (g_x.noplan) g_x.pdone = 0;
+    if (g_x.pdone && g_x.lastfail) cu_die("progresso do plano logo depois de uma falha, em varias chamadas (%s)", g_x.cell);
+    x_flow_judge(names[0]);
     XMsg *a = x_push('a', say, 1);
     int first = 0;
     if (g_x.pdone) { if (n + 1 > 4) cu_die("chamadas demais na fala"); a->c[0].name = "TodoWrite"; a->c[0].args = cu_fmt("{\"done\": %d}", g_x.pdone); a->c[0].id = ++g_x.nid; a->nc = 1; first = 1; }
@@ -176,7 +239,7 @@ static void x_calls(const char *say, int n, const char *const *names, const char
         if (!strncmp(r, "error:", 6)) cu_die("%s falhou no motor (%s): %.300s", cs[i].name, g_x.cell, r);
         if (strstr(r, "[syntax check FAILED")) cu_die("%s: a checagem de sintaxe do motor falhou (%s)", cs[i].name, g_x.cell);
         XMsg *t = x_push('t', r, 1); t->c[0] = cs[i]; t->nc = 1;
-        if (!tw) { if (res) res[i - first] = t->text; }
+        if (!tw) { g_x.lastfail = 0; if (res) res[i - first] = t->text; }
     }
     for (int i = 0; i < n; i++) {
         const size_t l = strlen(g_x.seq);
@@ -222,15 +285,28 @@ static const char *x_findcmd(const char *pat) {
     if (!*base) base = "*";
     return cu_fmt("find \"$PWD%s%s\" %s-type f -name '%s' -not -path '*/.g" "it/*' | sort", dir[0] ? "/" : "", dir, rec ? "" : "-maxdepth 1 ", base);
 }
-static const char *x_glob(const char *pat) { return x_bash(NULL, x_findcmd(pat), "List the files by name", 0); }
+static const char *x_glob(const char *pat) {
+    static const char *const d[] = {"List the files by name", "Find the files with that name", "Look for the file in the tree", "Locate the files by name pattern", "Search the folder by file name", "Which files match the name", NULL, NULL};
+    return x_bash(NULL, x_findcmd(pat), CU_PA(d), 0);
+}
 /* plano: escrito uma vez, em linhas; depois so done=N junto da proxima acao */
 static const char *g_x_pname;      /* nome do projeto desta conversa (NULL sem projeto) */
 static const char *g_x_plan0;      /* o primeiro passo do ultimo plano, como foi escrito (com o nome do projeto) */
 static const char *x_p0(const char *orig) { return g_x_plan0 ? g_x_plan0 : orig; }
 static void x_plan(const char *const *items, int n) {
+    {   /* plano so em trabalho longo: um plano de ate 3 passos e dispensado na maior parte das vezes. Se o pedido passar de 2 chamadas
+           de trabalho sem plano o motor cobraria (nota plan first) e a conversa e descartada: sobra sem plano so o que e curto de fato.
+           As familias que ensinam o proprio plano ficam sempre com ele */
+        static const char *const keep[] = {"x-plan", "x-planrun", "x-replan", "x-katananotes", "x-stuck"};
+        int k = 0; for (size_t i = 0; i < sizeof keep / sizeof keep[0]; i++) k |= !strcmp(g_x.fam, keep[i]);
+        for (int i = 0; i < n; i++) k |= strstr(items[i], "=>") != NULL;
+        g_x.keepdone = k;
+        g_x.noplan = !k && n <= 3 && xs_n(100) < 85;
+    }
     Buf o = {0}; buf_str(&o, "");
     int named = !g_x_pname; for (int i = 0; i < n && !named; i++) named = strstr(items[i], g_x_pname) != NULL;
     g_x_plan0 = !named ? cu_fmt("%s (%s)", items[0], g_x_pname) : cu_fmt("%s", items[0]);
+    if (g_x.noplan) { free(o.p); return; }
     for (int i = 0; i < n; i++) buf_str(&o, cu_fmt("%s%s %s", i ? "\n" : "", i ? "[ ]" : "[>]", i ? items[i] : g_x_plan0));
     x_call(NULL, "TodoWrite", cu_fmt("{\"todos\": %s}", cu_q(cu_keep(o.p))), 0);
 }
@@ -248,6 +324,7 @@ static void x_user(const char *t) {
         return;
     }
     rr_reset();      /* o laco zera o controle de repeticao e o cursor de leitura a cada pedido */
+    g_x.noplan = 0; g_x.lastfail = 0; g_x.fl_pend = 0;
     if (g_x.n > 1) {
         int td = 0; const int tn = todo_count(&td);
         if (tn > td && !g_x.mid) cu_die("pedido novo com plano em aberto (%s)", g_x.cell);
@@ -258,6 +335,11 @@ static void x_user(const char *t) {
     if (g_x.merge == 1) { g_x.merge = 2; g_x.mu = g_x.n; g_x.mraw = cu_fmt("%s", t); }
     XMsg *um = x_push('u', g_x.merge == 2 ? t : x_shape(t, g_x.nreq), 1);
     if (g_x.merge != 2) x_card(um);
+    {   /* a linha do fluxo no fim do pedido, como o laco (as notas de "me da o comando" e "ja fiz" mandam sozinhas) */
+        static char fn[9000];
+        const size_t fnl = flow_request(um->text, fn, sizeof fn);
+        if (fnl && !asks_for_command(um->text) && !says_already_done(um->text)) { um->flow = cu_fmt("%s", fn); if (strstr(fn, "[katana: next")) x_flow_note(); }
+    }
     g_x.nreq++;
     { const size_t l = strlen(g_x.seq); if (l) snprintf(g_x.seq + l, sizeof g_x.seq - l, "|"); }
 }
@@ -272,6 +354,7 @@ static void x_final(const char *t) {
     if (g_x.merge == 4) { t = cu_fmt("%s %s", g_x.mfin, t); g_x.merge = 0; }
     if (g_x.merge) cu_die("pedido fundido sem a segunda parte (%s)", g_x.cell);
     if (strlen(t) > 700) cu_die("resposta final longa demais (%s)", g_x.cell);
+    x_flow_judge(NULL);
     g_x.pdone = 0;
     x_push('a', t, 1);
     char note[1400];
@@ -362,8 +445,8 @@ static void x_end(FILE *f) {
         const XMsg *m = &g_x.m[i];
         if (i) buf_str(&o, ", ");
         if (m->role == 's') buf_str(&o, cu_fmt("{\"role\": \"system\", \"content\": %s}", cu_q(m->text)));
-        else if (m->role == 'u' && m->card) { static char nl[16384]; KNOTE(CARD, nl, sizeof nl, m->text, m->card); buf_str(&o, cu_fmt("{\"role\": \"user\", \"content\": %s}", cu_q(nl))); }
-        else if (m->role == 'u' || m->role == 'e') buf_str(&o, cu_fmt("{\"role\": \"user\", \"content\": %s}", cu_q(m->text)));
+        else if (m->role == 'u' && m->card) { static char nl[16384]; KNOTE(CARD, nl, sizeof nl, m->flow ? cu_fmt("%s%s", m->text, m->flow) : m->text, m->card); buf_str(&o, cu_fmt("{\"role\": \"user\", \"content\": %s}", cu_q(nl))); }
+        else if (m->role == 'u' || m->role == 'e') buf_str(&o, cu_fmt("{\"role\": \"user\", \"content\": %s}", cu_q(m->flow ? cu_fmt("%s%s", m->text, m->flow) : m->text)));
         else if (m->role == 't') buf_str(&o, cu_fmt("{\"role\": \"tool\", \"tool_call_id\": \"%s_%d\", \"name\": %s, \"content\": %s}", m->autop ? "plan" : "call", m->c[0].id, cu_q(m->c[0].name), cu_q(m->text)));
         else {
             buf_str(&o, cu_fmt("{\"role\": \"assistant\", \"content\": %s", cu_q(m->text)));
@@ -383,8 +466,8 @@ static void x_end(FILE *f) {
         if (g_cu_nsits == g_cu_csits) { g_cu_csits = g_cu_csits ? g_cu_csits * 2 : 4096; g_cu_sits = realloc(g_cu_sits, sizeof *g_cu_sits * (size_t)g_cu_csits); }
         g_cu_sits[g_cu_nsits++] = h;
     }
-    buf_str(&o, cu_fmt("], \"source\": \"curriculum\", \"family\": %s, \"cell\": %s, \"seq\": %s, \"shape\": %s, \"dep\": %d, \"scn\": {\"rng\": \"%llu\", \"lang\": %d, \"hold\": %d, \"mode\": %d, \"decl\": %d, \"k\": %d}",
-                       cu_q(g_x.fam), cu_q(g_x.cell), cu_q(g_x.seq), cu_q(g_x.shape[0] ? g_x.shape : "plain"), g_x.dep, (unsigned long long)g_x_rng0, g_cu_lang, g_cu_hold, g_x.mode, g_x.decl, g_x.k));
+    buf_str(&o, cu_fmt("], \"source\": \"curriculum\", \"family\": %s, \"cell\": %s, \"seq\": %s, \"shape\": %s, \"dep\": %d, \"flow\": [%d, %d], \"scn\": {\"rng\": \"%llu\", \"lang\": %d, \"hold\": %d, \"k\": %d}",
+                       cu_q(g_x.fam), cu_q(g_x.cell), cu_q(g_x.seq), cu_q(g_x.shape[0] ? g_x.shape : "plain"), g_x.dep, g_x.fl_lines, g_x.fl_follow, (unsigned long long)g_x_rng0, g_cu_lang, g_cu_hold, g_x.k));
     if (g_x.k >= 0 && !g_x_replay) { if (g_x.k2 == 2) g_x_cycle3++; else if (g_x.k2) g_x_cycle2++; else g_x_cycle++; }
     if (g_x.ask.n) { buf_str(&o, ", \"ask\": ["); buf_str(&o, g_x.ask.p); buf_str(&o, "]"); }
     buf_str(&o, "}\n");
@@ -465,6 +548,7 @@ typedef struct {
     int nread; const char *readf[24];      /* arquivos ja lidos inteiros nesta conversa */
     const char *xrel[8], *xtxt[8]; int xmode[8], nx;      /* arquivos a mais da tarefa */
     const char *ck[8], *cv[8], *cr[8]; int nck;           /* settings.conf: chave, valor, faixa */
+    const char *tdir;            /* pasta dos testes ("" = na raiz do projeto) */
     int cmt;                     /* v6: cada funcao leva um comentario de uma linha acima (o que ela faz, em palavras comuns) */
     int wrap, wm, wfm; const XFi *wf;      /* v6: com wrap, o modulo wm tem uma funcao report_<f> que chama f (wf) do modulo wfm */
 } XProj;
@@ -536,6 +620,7 @@ static const char *x_block(int st, const char *name, const XFn *f, const char *n
     default:   return cu_fmt("sub %s {\n    my (%s) = @_;\n    return %s;\n}\n", name, x_arglist(f, "$", ", "), e);
     }
 }
+static const char *x_testdir(const XProj *p);
 static const char *x_proto(const char *name, const XFn *f) { return cu_fmt("int %s(%s);\n", name, x_arglist(f, "int ", ", ")); }
 static const char *x_srcdir(const XProj *p) { return p->st == X_PY ? cu_fmt("%s/", p->name) : p->st == X_JS || p->st == X_C ? "src/" : "lib/"; }
 static const char *x_src(const XProj *p, int mi) { return cu_fmt("%s%s.%s", x_srcdir(p), p->mod[mi].name, g_x_ext[p->st]); }
@@ -607,6 +692,7 @@ static const char *x_hdr_text(const XProj *p, int mi) {
     return cu_keep(b.p);
 }
 static const char *x_test_text(const XProj *p) {
+    const int root = !p->tdir[0];      /* testes na raiz: os caminhos para o codigo nao sobem uma pasta */
     Buf b = {0}, c = {0}; buf_str(&c, "");
     for (int mi = 0; mi < p->nmod; mi++) for (int i = 0; i < p->mod[mi].nfn; i++) for (int k = 0; k < 2; k++) {
         const XFi *fi = &p->mod[mi].fn[i];
@@ -619,13 +705,13 @@ static const char *x_test_text(const XProj *p) {
                      : p->st == X_C ? cu_fmt("#include \"../src/%s.h\"\n", n) : cu_fmt("require \"./lib/%s.pl\";\n", n));
     }
     switch (p->st) {
-    case X_PY: buf_str(&b, cu_fmt("import os\nimport sys\n\nsys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)), \"..\"))\nfrom %s import %s\n\nCASES = [\n%s]\n\n"
+    case X_PY: buf_str(&b, cu_fmt("import os\nimport sys\n\nsys.path.insert(0, %s)\nfrom %s import %s\n\nCASES = [\n%s]\n\n"
         "failed = 0\nfor fn, args, want in CASES:\n    got = fn(*args)\n    shown = \"%%s(%%s)\" %% (fn.__name__, \", \".join(str(a) for a in args))\n%s"
-        "        failed += 1\n        print(\"FAIL %%s: got %%s, want %%s\" %% (shown, got, want))\n%sprint(\"%%d passed, %%d failed\" %% (len(CASES) - failed, failed))\nsys.exit(1 if failed else 0)\n", p->name, im.p, c.p, p->verbose ? "    if got == want:\n        print(\"ok \" + shown)\n    else:\n" : "    if got != want:\n", p->failfast ? "        print(\"stopped at the first failure\")\n        sys.exit(1)\n" : "")); break;
+        "        failed += 1\n        print(\"FAIL %%s: got %%s, want %%s\" %% (shown, got, want))\n%sprint(\"%%d passed, %%d failed\" %% (len(CASES) - failed, failed))\nsys.exit(1 if failed else 0)\n", root ? "os.path.dirname(os.path.abspath(__file__))" : "os.path.join(os.path.dirname(os.path.abspath(__file__)), \"..\")", p->name, im.p, c.p, p->verbose ? "    if got == want:\n        print(\"ok \" + shown)\n    else:\n" : "    if got != want:\n", p->failfast ? "        print(\"stopped at the first failure\")\n        sys.exit(1)\n" : "")); break;
     case X_JS: buf_str(&b, cu_fmt("'use strict';\n%s\nconst CASES = [\n%s];\n\nlet failed = 0;\nfor (const [fn, args, want] of CASES) {\n  const got = fn(...args);\n  const shown = `${fn.name}(${args.join(', ')})`;\n"
         "  %s{ failed++; console.log(`FAIL ${shown}: got ${got}, want ${want}`);%s }\n}\nconsole.log(`${CASES.length - failed} passed, ${failed} failed`);\nprocess.exit(failed ? 1 : 0);\n", im.p, c.p, p->verbose ? "if (got === want) console.log('ok ' + shown);\n  else " : "if (got !== want) ", p->failfast ? " console.log('stopped at the first failure'); process.exit(1);" : "")); break;
-    case X_SH: buf_str(&b, cu_fmt("#!/bin/sh\ncd \"$(dirname \"$0\")/..\" || exit 2\n%spassed=0; failed=0\ncheck() {\n    want=$1; shift\n    got=$(\"$@\")\n    name=$1; shift\n    shown=\"$name($(echo \"$*\" | sed 's/ /, /g'))\"\n"
-        "    if [ \"$got\" = \"$want\" ]; then passed=$((passed + 1))%s\n    else failed=$((failed + 1)); echo \"FAIL $shown: got $got, want $want\"%s; fi\n}\n%secho \"$passed passed, $failed failed\"\n[ \"$failed\" -eq 0 ]\n", im.p, p->verbose ? "; echo \"ok $shown\"" : "", p->failfast ? "; echo \"stopped at the first failure\"; exit 1" : "", c.p)); break;
+    case X_SH: buf_str(&b, cu_fmt("#!/bin/sh\ncd \"$(dirname \"$0\")%s\" || exit 2\n%spassed=0; failed=0\ncheck() {\n    want=$1; shift\n    got=$(\"$@\")\n    name=$1; shift\n    shown=\"$name($(echo \"$*\" | sed 's/ /, /g'))\"\n"
+        "    if [ \"$got\" = \"$want\" ]; then passed=$((passed + 1))%s\n    else failed=$((failed + 1)); echo \"FAIL $shown: got $got, want $want\"%s; fi\n}\n%secho \"$passed passed, $failed failed\"\n[ \"$failed\" -eq 0 ]\n", root ? "" : "/..", im.p, p->verbose ? "; echo \"ok $shown\"" : "", p->failfast ? "; echo \"stopped at the first failure\"; exit 1" : "", c.p)); break;
     case X_C: buf_str(&b, cu_fmt("#include <stdio.h>\n%s\nstatic int passed, failed;\n#define CHECK(call, want) do { int got = (call); if (got == (want)) { passed++;%s } \\\n"
         "    else { failed++; printf(\"FAIL %%s: got %%d, want %%d\\n\", #call, got, (want));%s } } while (0)\n\nint main(void) {\n%s    printf(\"%%d passed, %%d failed\\n\", passed, failed);\n    return failed ? 1 : 0;\n}\n", im.p, p->verbose ? " printf(\"ok %s\\n\", #call);" : "", p->failfast ? " printf(\"stopped at the first failure\\n\"); return 1;" : "", c.p)); break;
     default: buf_str(&b, cu_fmt("use strict;\nuse warnings;\n%s\nmy ($passed, $failed) = (0, 0);\nsub check {\n    my ($name, $args, $want) = @_;\n    no strict 'refs';\n    my $got = &$name(@$args);\n"
@@ -678,7 +764,7 @@ static const char *x_docs_text(const XProj *p) {
 }
 static const char *x_brief_text(const XProj *p) {
     Buf b = {0};
-    buf_str(&b, cu_fmt("# %s: %s helpers in %s\ntest: %s\nlayout:\n  %s  source, one file per module\n  %s  the test runner with its cases\n", p->name, p->what, g_x_lang[p->st], p->testcmd, x_srcdir(p), p->st == X_JS ? "test/" : "tests/"));
+    buf_str(&b, cu_fmt("# %s: %s helpers in %s\ntest: %s\nlayout:\n  %s  source, one file per module\n  %s  the test runner with its cases\n", p->name, p->what, g_x_lang[p->st], p->testcmd, x_srcdir(p), x_testdir(p)));
     if (p->rules) buf_str(&b, "rules:\n  - Add a test case for every new function.\n");
     else if (p->psrule) buf_str(&b, "rules:\n  - Every script in tools/ exists as .sh and as .ps1 with the same behaviour.\n");
     if (p->never) buf_str(&b, cu_fmt("never:\n  - delete the test runner `rm*test_%s*`\n", p->name));
@@ -732,9 +818,18 @@ static void x_proj(XProj *p, const Scn *s, int st, int nmod, int nfn) {
             x_cases(x);
         }
     }
-    p->testrel = cu_fmt("%s/test_%s.%s", st == X_JS ? "test" : "tests", p->name, g_x_ext[st]);
+    {   /* onde ficam os testes muda de projeto para projeto: tests/, test/, t/, checks/, spec/ ou a raiz, e o arquivo e test_<nome> ou
+           <nome>_test. O C fica em tests/ (o Makefile aponta para la); o Node nao vai para a raiz (os require sao relativos) */
+        static const char *const dpy[] = {"tests", "tests", "tests", "test", "test", "t", "checks", "", "", ""}, *const djs[] = {"test", "test", "test", "tests", "tests", "spec"};
+        p->tdir = st == X_C ? "tests" : st == X_JS ? CU_PA(djs) : CU_PA(dpy);
+        const int suf = st != X_C && cu_pct(30);
+        const char *fn = suf ? cu_fmt("%s_test.%s", p->name, g_x_ext[st]) : cu_fmt("test_%s.%s", p->name, g_x_ext[st]);
+        p->testrel = p->tdir[0] ? cu_fmt("%s/%s", p->tdir, fn) : fn;
+    }
     p->testcmd = st == X_PY ? cu_fmt("python3 %s", p->testrel) : st == X_JS ? cu_fmt("node %s", p->testrel) : st == X_SH ? cu_fmt("sh %s", p->testrel) : st == X_C ? "make test" : cu_fmt("perl %s", p->testrel);
 }
+/* como o projeto chama o lugar dos testes num texto: a pasta com a barra, ou o proprio arquivo quando ele fica na raiz */
+static const char *x_testdir(const XProj *p) { return p->tdir[0] ? cu_fmt("%s/", p->tdir) : p->testrel; }
 static void x_docs_write(const XProj *p);      /* scenario_docs.c */
 static void x_proj_write(const XProj *p) {
     const Scn *s = p->s;
@@ -763,7 +858,7 @@ static void x_begin(const char *fam, Scn *s, XProj *p, int nskills, int nmcp) {
     free(g_x.ask.p);
     g_x_planok = 0;
     x_term_reset();
-    rr_reset(); rcard_reset(); ru_clear();      /* conversa nova: nada de pedidos de outra conversa para lembrar ou reaproveitar */
+    rr_reset(); rcard_reset(); ru_clear(); flow_reset(); rz_close();      /* conversa nova, como no laco: nada de pedidos de outra conversa para lembrar ou reaproveitar, nem fluxo aberto, nem estado duravel */
     memset(&g_x, 0, sizeof g_x); g_x.fam = fam; buf_str(&g_x.ask, ""); g_x.ask.n = 0; g_x.k = -1;
     g_x_pname = p ? p->name : NULL;
     g_x.srng = g_x_rng0 * 0x9E3779B97F4A7C15ull + 0x632BE59BD9B4E019ull;
@@ -826,24 +921,14 @@ static void x_begin(const char *fam, Scn *s, XProj *p, int nskills, int nmcp) {
     g_ctb_seq = 0; g_job_seq = 0;      /* numeracao das tarefas em segundo plano: recomeca a cada conversa */
     g_ct_ag_n = 0; g_ct_ag_next = 1;   /* subagentes de conversas anteriores nao aparecem no ListAgents desta */
     g_undo_req++; g_cu_pl = 0; g_cu_plold = 0; g_cu_note[0] = 0;
-    /* o modo do prompt sai do estado inicial do sorteio, sem gastar sorteio (o check refaz com o mesmo) */
-    const int wsum = g_cu_mixw[0] + g_cu_mixw[1] + g_cu_mixw[2];
-    int mode = g_cu_sysmode;
-    if (wsum > 0) { const int r = (int)((g_x_rng0 >> 24) % (uint64_t)wsum); mode = r < g_cu_mixw[0] ? 0 : r < g_cu_mixw[0] + g_cu_mixw[1] ? 1 : 2; }
-    int decl = mode == 2 || (mode == 0 && (int)((g_x_rng0 >> 40) % 100) < g_cu_decl);
-    if (g_x_rmode >= 0) { mode = g_x_rmode; decl = g_x_rdecl; }
-    g_x.mode = mode; g_x.decl = decl;
+    /* o prompt e o que o agente manda em producao com a especializacao: o do motor inteiro, sem a secao de declaracoes de
+       ferramentas (o .kspec leva a marca no_tool_decl). Nao ha outro modo: treinar com outro prompt ensina outro contexto */
     static char sys[60000];
-    setenv("KATANA_TOOL_DECL", decl ? "1" : "0", 1);
+    setenv("KATANA_TOOL_DECL", "0", 1);
     g_tool_xml = 1; g_tool_glm = 0; g_web = 1;
     agent_build_sys(sys, sizeof sys, "");
     mcp_sys(sys, sizeof sys);
     char *dt = strstr(sys, "- Today's date: ");
     if (dt && strlen(dt) > 27) memcpy(dt + 16, s->date, 10);
-    const char *txt = sys;
-    if (mode == 1) {      /* blocks: do prompt do motor ficam os cartoes MCP, o ambiente (pasta, arquivos, skills) e o bloco do projeto */
-        const char *m = strstr(sys, "\n\n# MCP servers ("), *env = strstr(sys, "\n\n# Environment");
-        txt = m && env && m < env ? m + 2 : env ? env + 2 : sys;
-    }
-    x_push('s', txt, 1);
+    x_push('s', sys, 1);
 }

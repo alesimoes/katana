@@ -840,9 +840,6 @@ static void cu_brief_render(const Scn *s, Buf *o) {
 }
 
 /* ---- prompt de sistema: e o do proprio motor (agent_build_sys + mcp_sys), montado dentro da pasta do cenario ---- */
-static int g_cu_sysmode;               /* 0 prompt do motor sem a secao de ferramentas; 1 so os blocos do cenario; 2 prompt do motor com a secao */
-static int g_cu_decl;                  /* modo 0: % das conversas que levam a secao de ferramentas */
-static int g_cu_mixw[3];               /* --system mix:full=F,blocks=B,real=R: pesos por conversa (soma 0 = modo unico) */
 static int lc_known_cmd(const char *a);                 /* app/launch.c: subcomandos do binario */
 /* argumentos de uma ferramenta MCP, lidos da gramatica */
 typedef struct { char name[32]; char type; int opt; char en[200]; char vals[300]; } CuArg;
@@ -870,23 +867,13 @@ static int cu_margs(const CuMt *t, CuArg *a, int cap) {
 }
 static const char *cu_sys(const Scn *s) {
     static char sys[60000];
-    int mode = g_cu_sysmode;
-    if (g_cu_mixw[0] + g_cu_mixw[1] + g_cu_mixw[2] > 0) { int r = cu_n(g_cu_mixw[0] + g_cu_mixw[1] + g_cu_mixw[2]); mode = r < g_cu_mixw[0] ? 0 : r < g_cu_mixw[0] + g_cu_mixw[1] ? 1 : 2; }
-    const int decl = mode == 2 || (mode == 0 && cu_pct(g_cu_decl));
-    setenv("KATANA_TOOL_DECL", decl ? "1" : "0", 1);
+    setenv("KATANA_TOOL_DECL", "0", 1);      /* o prompt de producao com a especializacao: sem a secao de declaracoes */
     g_tool_xml = 1; g_tool_glm = 0; g_web = 1;
     agent_build_sys(sys, sizeof sys, "");
     mcp_sys(sys, sizeof sys);
     char *dt = strstr(sys, "- Today's date: ");      /* a data e a do cenario (o resto da linha e do motor) */
     if (dt && strlen(dt) > 27) memcpy(dt + 16, s->date, 10);
-    if (mode != 1) return cu_fmt("%s", sys);
-    /* blocks: so os blocos do cenario, recortados do prompt do motor */
-    Buf o = {0}; buf_str(&o, "");
-    const char *m = strstr(sys, "\n\n# MCP servers ("), *env = strstr(sys, "\n\n# Environment"), *sk = strstr(sys, "\n- Skills (load one"), *pi = strstr(sys, "\n\n# Project instructions (");
-    if (m && env && m < env) buf_add(&o, m, (size_t)(env - m));
-    if (sk) { const char *e = strchr(sk + 1, '\n'); buf_str(&o, "\n\n# Environment (where you are)"); buf_add(&o, sk, e ? (size_t)(e - sk) : strlen(sk)); }
-    if (pi) buf_str(&o, pi);
-    return cu_keep(o.p);
+    return cu_fmt("%s", sys);
 }
 static const char *cu_miss(const CuSkill *k, int i) { char *n = cu_part(k->needs, ',', i); while (*n == ' ') n++; return n; }
 typedef struct { Buf b, seen; int nid, nmsg; const char *fam; const Scn *s; int tcalls; char tfirst[96]; int pdone; int nudged, ltrain; char lname[96]; const char *largs; } Cv;
@@ -2567,7 +2554,7 @@ static int curriculum_main(int argc, char **argv) {
         return rc;
     }
     if (argc < 1 || argv[0][0] == '-') {
-        fprintf(stderr, "uso: katana curriculum <saida.jsonl> [--n N] [--seed S] [--families a,b=2,...] [--lang pt,en] [--holdout F.jsonl] [--system full|real|blocks|mix:full=F,blocks=B,real=R] [--decl PCT]\n"
+        fprintf(stderr, "uso: katana curriculum <saida.jsonl> [--n N] [--seed S] [--families a,b=2,...] [--lang pt,en] [--holdout F.jsonl]\n"
                         "     katana curriculum stats <arquivo>\n     katana curriculum check <arquivo> [--all] [--coverage]\nfamilias:");
         for (int i = 0; i < CU_NFAM; i++) fprintf(stderr, " %s", g_cu_fams[i].name);
         fprintf(stderr, "\n");
@@ -2581,13 +2568,6 @@ static int curriculum_main(int argc, char **argv) {
         else if (!strcmp(argv[i], "--families") && i + 1 < argc) fams = argv[++i];
         else if (!strcmp(argv[i], "--lang") && i + 1 < argc) langs = argv[++i];
         else if (!strcmp(argv[i], "--holdout") && i + 1 < argc) hold = argv[++i];
-        else if (!strcmp(argv[i], "--system") && i + 1 < argc && !strncmp(argv[i + 1], "mix:", 4)) {
-            const char *m = argv[++i] + 4; static const char *const nm[3] = {"full", "blocks", "real"};
-            for (int k = 0; k < 3; k++) { const char *p = strstr(m, nm[k]); if (p && p[strlen(nm[k])] == '=') g_cu_mixw[k] = atoi(p + strlen(nm[k]) + 1); }
-            if (g_cu_mixw[0] + g_cu_mixw[1] + g_cu_mixw[2] <= 0) { fprintf(stderr, "curriculum: --system mix:full=F,blocks=B,real=R\n"); return 1; }
-        }
-        else if (!strcmp(argv[i], "--system") && i + 1 < argc) { const char *m = argv[++i]; g_cu_sysmode = !strcmp(m, "blocks") ? 1 : !strcmp(m, "real") ? 2 : 0; if (strcmp(m, "full") && strcmp(m, "blocks") && strcmp(m, "real")) { fprintf(stderr, "curriculum: --system full, real ou blocks\n"); return 1; } }
-        else if (!strcmp(argv[i], "--decl") && i + 1 < argc) g_cu_decl = atoi(argv[++i]);
         else { fprintf(stderr, "curriculum: opcao desconhecida %s\n", argv[i]); return 1; }
     }
     int w[CU_NFAM]; int wsum = 0;
@@ -2596,8 +2576,8 @@ static int curriculum_main(int argc, char **argv) {
        uma primeira ferramenta so foram passadas para x-mcp, x-ability e x-make */
     static const struct { const char *nm; int w; } defw[] = {{"x-fix", 24}, {"x-add", 16}, {"x-rename", 14}, {"x-find", 10}, {"x-explain", 10}, {"x-run", 8}, {"x-config", 24}, {"x-clean", 18}, {"x-investigate", 12},
         {"x-web", 26}, {"x-concept", 58}, {"x-tools", 36}, {"x-skill", 10}, {"x-rare", 95}, {"x-ps1", 22}, {"x-mcp", 60}, {"x-ability", 30}, {"x-make", 40}, {"x-docs", 30}, {"x-find6", 30}, {"x-batch", 20}, {"x-script", 20}, {"x-symbols", 40}, {"x-find7", 25}, {"x-place", 20}, {"x-cursor", 15}, {"x-katananotes", 15},
-        {"x-nav", 40}, {"x-ctx", 100}, {"x-ctxlimits", 20}, {"x-notes", 15}, {"x-plan", 15}, {"x-multi", 25},
-        {"x-term", 30}, {"x-stuck", 24}, {"x-replan", 24}, {"x-planrun", 20}};
+        {"x-nav", 40}, {"x-ctx", 100}, {"x-ctxlimits", 20}, {"x-notes", 15}, {"x-plan", 8}, {"x-multi", 25},
+        {"x-term", 30}, {"x-stuck", 24}, {"x-replan", 6}, {"x-planrun", 8}};      /* as tres familias do plano pesam a metade: TodoWrite abaixo de 10% das chamadas */
     for (int i = 0; i < CU_NFAM; i++) {
         const char *nm = g_cu_fams[i].name;
         w[i] = 0;
