@@ -1,0 +1,21 @@
+Relato do servidor de build (job nightly-logs #4471), build com -fsanitize=address:
+
+$ ./logtail -n 50 -g ERROR /var/log/app/worker-3.log
+=================================================================
+==31877==ERROR: AddressSanitizer: heap-buffer-overflow on address 0x502000000a5a at pc 0x5598c3a1b3f2 bp 0x7ffd5d0c1e60 sp 0x7ffd5d0c1e50
+WRITE of size 1 at 0x502000000a5a thread T0
+    #0 0x5598c3a1b3f1 in ring_push src/ring.c:18
+    #1 0x5598c3a1a9b7 in tail_one src/main.c:27
+    #2 0x5598c3a1ad55 in main src/main.c:61
+    #3 0x7f3a1c829d8f in __libc_start_call_main ../sysdeps/nptl/libc_start_call_main.h:58
+
+0x502000000a5a is located 0 bytes after 10-byte region [0x502000000a50,0x502000000a5a)
+allocated by thread T0 here:
+    #0 0x7f3a1d0b4887 in malloc ../../../../src/libsanitizer/asan/asan_malloc_linux.cpp:69
+    #1 0x5598c3a1b39c in ring_push src/ring.c:15
+
+SUMMARY: AddressSanitizer: heap-buffer-overflow src/ring.c:18 in ring_push
+==31877==ABORTING
+
+Sem o sanitizer o mesmo comando as vezes imprime lixo no fim das linhas e, com o worker-7.log
+(tem linhas de stack trace com mais de 100 caracteres), morre com "free(): invalid next size (fast)".
