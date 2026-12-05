@@ -686,7 +686,7 @@ static void qn_layer(Model *m, const Layer *L, int l, int pos) {
    o compartilhado e cada especialista quente rodam sobre as colunas dos seus tokens (moe_gath, mm glu e down com
    a vaga por deslocamento, moe_scat soma pesada); os frios rodam na CPU enquanto isso e sobem somados. */
 static struct {
-    int on, NK, NV, CH, nrot, kmap, dim, P, dnstep, blk, cpuatt, pos1, r1, moedn;   /* r1: roteador de um token na GPU */
+    int on, NK, NV, CH, nrot, kmap, dim, P, dnstep, blk, cpuatt, pos1, r1, moedn, defer;   /* r1: roteador de um token na GPU; defer: adiamento dos frios */
     float *hq, *hk, *hv, *ho, *hT;          /* atencao na CPU (cpuatt): q/portao, k, v e saida por token */
     Mat *wab;                               /* por camada linear: [alpha | beta] float */
     KvkBuf qkv, z, ab, o, qg;               /* um token */
@@ -980,6 +980,7 @@ static void vkq_setup(Model *m) {
         if (!vkm.rpipe.p) vkm.rpipe = kvk_pipe_create(moe_router_spv, sizeof moe_router_spv, 3, 8, NULL, NULL, 0);
         vkq.r1 = vkm.rpipe.p != 0;
     }
+    vkq.defer = getenv("KATANA_MOE_DEFER") && atoi(getenv("KATANA_MOE_DEFER")) != 0;
     gpu.mv_host = 0; vkg.on = 1; vkg.rec = 0; vkb.ok = 1; vkq.on = 1;
     fprintf(stderr, "GPU: Vulkan - grafo completo do qwen35moe (DeltaNet + atencao com portao + MoE, lote de ate %d), %.0f MB usados%s\n",
             vkb.P, gpu.used / 1048576.0, vkq.cpuatt ? ", atencao completa na CPU (cache KV na RAM)" : vkg.kv16 ? ", cache KV em 16 bits" : "");
@@ -997,53 +998,68 @@ static int vkq_angles(const Model *m, int pos0, int B) {
     return 1;
 }
 
+/* norma de entrada e misturador da camada l para um token, somado no residual. DeltaNet e atencao na GPU nao
+   esperam a GPU; com a atencao na CPU (vkq.cpuatt) ha uma leitura no meio. */
+static int vkq_mix_1(Model *m, int l) {
+    const Config *c = &m->cfg;
+    const Layer *L = &m->layers[l];
+    const int d = c->dim, hd = c->hd, nh = c->n_heads, kvd = c->n_kv * hd, qd = nh * hd, NV = vkq.NV, inner = c->ssm_inner;
+    const struct { int n; float eps; int B; } rp = { d, c->eps, 1 };
+    const KvkBuf rb[3] = { vkg.x, vkg.an[l], vkg.xn };
+    int ok = kvk_dispatch(vkg.rms, rb, 3, &rp, sizeof rp, 1, 1, 1);
+    if (L->lin) {
+        const int li = L->lin_i;
+        ok &= vk_gmv_ex(&L->wqkv, vkg.xn, vkq.qkv, vkg.dummy, vkq.CH, d, 0, 0);
+        ok &= vk_gmv_ex(&L->wz, vkg.xn, vkq.z, vkg.dummy, inner, d, 0, 0);
+        ok &= vk_gmv_ex(&vkq.wab[li], vkg.xn, vkq.ab, vkg.dummy, 2 * NV, d, 0, 0);
+        const KvkBuf sb[9] = { vkq.qkv, vkq.z, vkq.ab, vkq.cw[li], vkq.pr[li], vkq.ring[li], vkq.st[li], vkq.o, vkg.meta };
+        const struct { int pos, kmap; float e1, e2; } stp = { 0, vkq.kmap, c->eps, c->eps };
+        ok &= kvk_dispatch(vkq.step, sb, 9, &stp, sizeof stp, (uint32_t)NV, 1, 1);
+        ok &= vk_gmv_ex(&L->wssm_out, vkq.o, vkg.x, vkg.dummy, d, inner, 1, 0);
+        return ok;
+    }
+    ok &= vk_gmv_ex(&L->wq, vkg.xn, vkq.qg, vkg.dummy, 2 * qd, d, 0, 0);
+    ok &= vk_gmv_ex(&L->wk, vkg.xn, vkg.k, vkg.dummy, kvd, d, 0, 0);
+    ok &= vk_gmv_ex(&L->wv, vkg.xn, vkg.v, vkg.dummy, kvd, d, 0, 0);
+    if (vkq.cpuatt) {     /* atencao na CPU: q/portao, k, v descem; a saida sobe para o produto de saida */
+        const KvkBuf rd[3] = { vkq.qg, vkg.k, vkg.v };     /* uma espera so pelos tres */
+        void *const rt[3] = { vkq.hq, vkq.hk, vkq.hv };
+        const size_t rn[3] = { (size_t)2 * qd * 4, (size_t)kvd * 4, (size_t)kvd * 4 };
+        const double ta0 = now_sec();
+        ok &= vk_readv(rd, rt, rn, 3);
+        if (!ok) die("falha na execucao em Vulkan (qwen35moe, leitura da atencao)");
+        const double ta1 = now_sec();
+        qn_core(m, L, l, vkq_pos1, vkq.hq, vkq.hk, vkq.hv, vkq.ho);
+        gprof.t_attrd += ta1 - ta0; gprof.t_att += now_sec() - ta1;
+        ok &= kvk_buf_write_q(vkq.o, 0, vkq.ho, (size_t)qd * 4);
+        return ok & vk_gmv_ex(&L->wo, vkq.o, vkg.x, vkg.dummy, d, qd, 1, 0);
+    }
+    const KvkBuf ab[15] = { vkq.qg, vkg.k, vkg.v, vkg.dummy, vkg.dummy, vkg.dummy, vkg.kc[l], vkg.vc[l], vkg.att, vkq.o,
+                            vkg.freq, vkg.qn[l], vkg.kn[l], vkg.meta, vkg.part };
+    const struct { int base, ctx, hd, kvd, group, neox, has_bias, norm, d; float scale, eps; int chunk, nchunk, nrot, qst, gate; } ap =
+        { 0, c->ctx, hd, kvd, nh / c->n_kv, 1, 0, 2, qd, 1.0f / sqrtf((float)hd), c->eps, vkg.chunk, vkg.nchunk, vkq.nrot, 2 * hd, 1 };
+    ok &= kvk_dispatch(vkg.att1f, ab, 15, &ap, sizeof ap, (uint32_t)nh, (uint32_t)vkg.nchunk, 1);
+    if (vkg.nchunk > 1) {
+        const KvkBuf pb[2] = { vkg.part, vkq.o };
+        const struct { int hd, nchunk; } rp2 = { hd, vkg.nchunk };
+        ok &= kvk_dispatch(vkg.att1r, pb, 2, &rp2, sizeof rp2, (uint32_t)nh, 1, 1);
+    }
+    return ok & vk_gmv_ex(&L->wo, vkq.o, vkg.x, vkg.dummy, d, qd, 1, 0);
+}
+
 /* um token (vkg.x e meta ja escritos) */
 static float *vk_qn_forward_1(Model *m, int want_logits) {
     const Config *c = &m->cfg;
-    const int d = c->dim, hd = c->hd, nh = c->n_heads, kvd = c->n_kv * hd, qd = nh * hd, NV = vkq.NV, inner = c->ssm_inner;
+    const int d = c->dim;
     const struct { int n; float eps; int B; } rp = { d, c->eps, 1 };
+    const double tt0 = now_sec();
+    if (!gprof.lvl) gprof.lvl = getenv("KATANA_VK_GENPROF") ? atoi(getenv("KATANA_VK_GENPROF")) : -1;
+    gprof.tok++;
+    int pre = 0;        /* o misturador desta camada ja foi para a fila (adiamento dos frios da anterior) */
     for (int l = 0; l < c->n_layers; l++) {
         const Layer *L = &m->layers[l];
         int ok = 1;
-        const KvkBuf rb[3] = { vkg.x, vkg.an[l], vkg.xn };
-        ok &= kvk_dispatch(vkg.rms, rb, 3, &rp, sizeof rp, 1, 1, 1);
-        if (L->lin) {
-            const int li = L->lin_i;
-            ok &= vk_gmv_ex(&L->wqkv, vkg.xn, vkq.qkv, vkg.dummy, vkq.CH, d, 0, 0);
-            ok &= vk_gmv_ex(&L->wz, vkg.xn, vkq.z, vkg.dummy, inner, d, 0, 0);
-            ok &= vk_gmv_ex(&vkq.wab[li], vkg.xn, vkq.ab, vkg.dummy, 2 * NV, d, 0, 0);
-            const KvkBuf sb[9] = { vkq.qkv, vkq.z, vkq.ab, vkq.cw[li], vkq.pr[li], vkq.ring[li], vkq.st[li], vkq.o, vkg.meta };
-            const struct { int pos, kmap; float e1, e2; } stp = { 0, vkq.kmap, c->eps, c->eps };
-            ok &= kvk_dispatch(vkq.step, sb, 9, &stp, sizeof stp, (uint32_t)NV, 1, 1);
-            ok &= vk_gmv_ex(&L->wssm_out, vkq.o, vkg.x, vkg.dummy, d, inner, 1, 0);
-        } else {
-            ok &= vk_gmv_ex(&L->wq, vkg.xn, vkq.qg, vkg.dummy, 2 * qd, d, 0, 0);
-            ok &= vk_gmv_ex(&L->wk, vkg.xn, vkg.k, vkg.dummy, kvd, d, 0, 0);
-            ok &= vk_gmv_ex(&L->wv, vkg.xn, vkg.v, vkg.dummy, kvd, d, 0, 0);
-            if (vkq.cpuatt) {     /* atencao na CPU: q/portao, k, v descem; a saida sobe para o produto de saida */
-                const KvkBuf rd[3] = { vkq.qg, vkg.k, vkg.v };     /* uma espera so pelos tres */
-                void *const rt[3] = { vkq.hq, vkq.hk, vkq.hv };
-                const size_t rn[3] = { (size_t)2 * qd * 4, (size_t)kvd * 4, (size_t)kvd * 4 };
-                ok &= vk_readv(rd, rt, rn, 3);
-                if (!ok) die("falha na execucao em Vulkan (qwen35moe, leitura da atencao)");
-                qn_core(m, L, l, vkq_pos1, vkq.hq, vkq.hk, vkq.hv, vkq.ho);
-                ok &= kvk_buf_write_q(vkq.o, 0, vkq.ho, (size_t)qd * 4);
-                ok &= vk_gmv_ex(&L->wo, vkq.o, vkg.x, vkg.dummy, d, qd, 1, 0);
-                goto qn1_ffn;
-            }
-            const KvkBuf ab[15] = { vkq.qg, vkg.k, vkg.v, vkg.dummy, vkg.dummy, vkg.dummy, vkg.kc[l], vkg.vc[l], vkg.att, vkq.o,
-                                    vkg.freq, vkg.qn[l], vkg.kn[l], vkg.meta, vkg.part };
-            const struct { int base, ctx, hd, kvd, group, neox, has_bias, norm, d; float scale, eps; int chunk, nchunk, nrot, qst, gate; } ap =
-                { 0, c->ctx, hd, kvd, nh / c->n_kv, 1, 0, 2, qd, 1.0f / sqrtf((float)hd), c->eps, vkg.chunk, vkg.nchunk, vkq.nrot, 2 * hd, 1 };
-            ok &= kvk_dispatch(vkg.att1f, ab, 15, &ap, sizeof ap, (uint32_t)nh, (uint32_t)vkg.nchunk, 1);
-            if (vkg.nchunk > 1) {
-                const KvkBuf pb[2] = { vkg.part, vkq.o };
-                const struct { int hd, nchunk; } rp2 = { hd, vkg.nchunk };
-                ok &= kvk_dispatch(vkg.att1r, pb, 2, &rp2, sizeof rp2, (uint32_t)nh, 1, 1);
-            }
-            ok &= vk_gmv_ex(&L->wo, vkq.o, vkg.x, vkg.dummy, d, qd, 1, 0);
-        }
-    qn1_ffn:;
+        if (!pre) ok &= vkq_mix_1(m, l);
         const KvkBuf rb2[3] = { vkg.x, vkg.fn[l], vkg.xn };
         ok &= kvk_dispatch(vkg.rms, rb2, 3, &rp, sizeof rp, 1, 1, 1);
         if (vkq.r1) {
@@ -1058,12 +1074,18 @@ static float *vk_qn_forward_1(Model *m, int want_logits) {
         pf_before(m, l);                    /* a camada real chegou: para o prefetch dos frios */
         if (layer_tap) layer_tap(l, vkq_pos1, gx.xn);
         moe_lg_ext = vkq.r1 ? gx.xn + d : NULL;
+        /* adiamento: so quando o misturador seguinte nao precisa esperar a GPU (DeltaNet, ou atencao na GPU) */
+        vk_defer_emit = vkq.defer && l + 1 < c->n_layers && (m->layers[l + 1].lin || !vkq.cpuatt) ? vkq_mix_1 : NULL;
+        vk_defer_done = 0;
         vk_moe_ffn(m, L, l);
+        vk_defer_emit = NULL; pre = vk_defer_done;
         moe_lg_ext = NULL;
         pf_after(m, l);                     /* conta acertos e manda prever a camada seguinte durante a espera pela GPU */
     }
-    if (!want_logits) { if (!kvk_flush()) die("falha na execucao em Vulkan"); return NULL; }
+    if (!want_logits) { if (!kvk_flush()) die("falha na execucao em Vulkan"); gprof.t_tot += now_sec() - tt0; return NULL; }
+    const double th0 = now_sec();
     if (!vk_emit_head(m) || !kvk_buf_read(vkg.lg, 0, m->logits, (size_t)c->vocab * sizeof(float))) die("falha na execucao em Vulkan (cabeca)");
+    gprof.t_head += now_sec() - th0; gprof.t_tot += now_sec() - tt0;
     return m->logits;
 }
 

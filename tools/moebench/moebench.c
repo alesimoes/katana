@@ -2,7 +2,10 @@
    Sem GPU: carrega o modelo (mapeado), sorteia K especialistas distintos por camada e chama
    moe_cpu_multi em todas as camadas MoE, como num token. Tambem mede a banda de leitura da RAM.
    Compilar: tools/moebench/build.sh   Uso: tools/moebench/moebench <modelo.gguf> [tokens] [reps]
-   MOEB_DUMP=arquivo grava a saida de uma camada fixa (para comparar versoes). */
+   MOEB_DUMP=arquivo grava a saida de uma camada fixa (para comparar versoes).
+   MOEB_COLD=n usa n especialistas por camada (padrao K) e MOEB_GAP_US=t faz a thread principal girar t microssegundos
+   entre as camadas, como na geracao real (espera pela GPU com as outras threads ociosas); o tempo impresso nao
+   conta esse giro. */
 #define main katana_main_
 #include "../../src/katana.c"
 #undef main
@@ -170,19 +173,24 @@ int main(int argc, char **argv) {
             }
     static const int zero[64];
     double chk = 0;
+    int nc = getenv("MOEB_COLD") ? atoi(getenv("MOEB_COLD")) : K;
+    if (nc < 1 || nc > K) nc = K;
+    const double gap = getenv("MOEB_GAP_US") ? atof(getenv("MOEB_GAP_US")) * 1e-6 : 0.0;
     for (int r = 0; r < R; r++) {
         moe_prof_on = getenv("MOEB_PROF") != NULL;
         memset(moe_prof, 0, sizeof moe_prof);
+        double tg = 0.0;
         const double t0 = now_sec();
         for (int t = 0; t < T; t++)
             for (int l = 0; l < c->n_layers; l++) {
                 const Layer *L = &m.layers[l];
                 if (!L->eg) continue;
-                moe_cpu_multi(&m, L, sel + ((size_t)t * c->n_layers + l) * K, zero, K, 1, x, outs);
+                if (gap > 0.0) { const double g0 = now_sec(); while (now_sec() - g0 < gap) CPU_RELAX(); tg += now_sec() - g0; }
+                moe_cpu_multi(&m, L, sel + ((size_t)t * c->n_layers + l) * K, zero, nc, 1, x, outs);
                 chk += outs[l % d];
             }
-        const double dt = (now_sec() - t0) / T;
-        fprintf(stderr, "rep %d: %.2f ms/token  %.1f GB/s efetivos\n", r, dt * 1e3, bytes / dt / 1e9);
+        const double dt = (now_sec() - t0 - tg) / T;
+        fprintf(stderr, "rep %d: %.2f ms/token  %.1f GB/s efetivos\n", r, dt * 1e3, bytes * ((double)nc / K) / dt / 1e9);
         if (moe_prof_on) fprintf(stderr, "  fases ms/token: xq %.2f  gate/up %.2f  ativ+xq %.2f  down %.2f\n",
                                  moe_prof[0] * 1e3 / T, moe_prof[1] * 1e3 / T, moe_prof[2] * 1e3 / T, moe_prof[3] * 1e3 / T);
     }
