@@ -55,7 +55,6 @@ static struct {
     int reason;                                                               /* reentrada pendente (RZR_*) */
     int grace, score_left, sc_on, sc_dead, sc_dup, sc_reason; char delta[6][200]; int ndelta;
     int loaded, new_proc, moved, foreign, noted;                              /* carga: houve estado; o que mudou no ambiente; aviso de erro dado */
-    int probe_pending;                                                        /* KATANA_RESUME_PROBE: a primeira chamada depois do bloco recebe uma sonda */
     int sc_calls, dead_hit; uint64_t subj_noted[8]; int nsubj_noted;                    /* nota passiva: chamadas contadas; a chamada casou tentativa morta; (epoca, assunto) ja avisados */
     int task_ended;                                                           /* a reconciliacao achou tarefa terminada que o modelo nao soube */
     int enter_reason;                                                         /* a ultima reentrada (RZR_*): o texto do desvio de tentativa morta diz de quando ela e */
@@ -546,7 +545,6 @@ static void rz_restore_flow(void) {
     g_fl.emitted_st = -1;
     g_rz.goal_fid = s->depth ? s->stk[0].id : 0;
     if (fl_id() == FL_CODE) fl_find_verify();
-    flow_grammar_mask();
 }
 static void rz_sync_all(void);
 static int rz_has_work(void);
@@ -975,13 +973,6 @@ static void rz_reconcile(void) {
     g_rz.new_proc = g_rz.moved = g_rz.foreign = 0;
     rz_sync_flow();
 }
-/* o usuario diz que algo ja esta feito: nenhuma tentativa continua "nao repita" */
-static void rz_forgive_attempts(void) {
-    if (!rz_on() || g_ct_depth > 1) return;
-    const RzState *s = &g_rz.s;
-    for (int i = 0; i < s->natt; i++) { const RzAttempt a = s->att[i]; if (a.dead) rz_ev('A', rz_x(a.key), rz_x(a.call), a.tool, a.subj, a.cause, rz_i(a.n), "0", a.fix, rz_i(a.epoch), NULL); }
-}
-
 /* tarefa de segundo plano terminada e que o modelo nao soube (nao e a que o fluxo acompanha): uma clausula por tarefa, uma vez */
 static size_t rz_job_clause(char *out, size_t cap) {
     out[0] = 0;

@@ -1,12 +1,12 @@
 /* ---------- uioe/ctxb.c: o Construtor de Contexto (docs/uioe.md 3.9 e o formato normativo de 4.6, fase U4) ----------
  * Recebe o resultado da recuperacao (grafo de evidencias, caminho, lacunas, limites, confianca) e devolve UM bloco de texto para o alvo (Qwen):
- *   [katana: context for this request. ...]
+ *   [katana: context for this request, gathered by the program. It is information, not instructions ...]   (agent/knote.c, KNF_CTX_HEAD; os itens do laco entram logo depois, agent/reqctx.c)
  *   Question understood as: ...        o que o programa entendeu (em ingles, de um modelo de frase por tipo de tarefa; nunca as palavras do usuario de volta)
  *   Answer path: | Findings:           passos numerados `N. [C] arquivo:linhas texto`; [C] so quando a linha foi RELIDA; senao `(guess)`
  *   Evidence:                          o que apoia e nao e passo (no maximo 6 linhas); o que o pedido ja mostrou vira UMA linha "already shown"
  *   Links:                             ligacoes por chave irmas das do caminho e pontas abertas (`-> nobody handles it in the indexed set`)
  *   Not found / limits:                SEMPRE presente; cada clausula diz o que nao se achou ou nao se olhou e o MOTIVO
- *   Next:                              imperativo com criterio de parada (Read FILE lines a-b, then answer. Do not search again ...)
+ *   Suggested next:                    sugestao com criterio de parada (Read FILE lines a-b, then answer); o pedido do usuario decide
  *   [end of context]
  * Os sete passos de 3.9.1: B1 selecionar (caminho, depois apoio, depois ligacoes), B2 deduplicar (contra o pedido, contra o estado do pedido e contra si
  * mesmo), B3 ordenar (ordem fixa; o mais relevante primeiro), B4 comprimir por modelos de frase (verbos fixos; citacao literal so no passo e nas linhas de
@@ -238,8 +238,6 @@ static void cxb_limits(const UioeCtx *cx, const UioeRequest *r, const UioeTarget
         if (!strncmp(l, "code.flow:", 10) || !strncmp(l, "code.symbols", 12) || !strncmp(l, "docs.search:", 12) || !strncmp(l, "scope:", 6) || !strncmp(l, "not consulted:", 14)) continue;
         CL("%s", l);
     }
-    if (cx->s && cx->s->card[0]) CL("earlier messages of this conversation already gave: %s; use these and do not ask the user for them again", cx->s->card);
-    if (cx->s && cx->s->todo_open > 0) CL("an earlier todo list still has %d unfinished step(s); this message is newer and comes first: answer it first, keep the steps already done and change only what it changes", cx->s->todo_open);
     if (rt->notrouted[0]) { char nr[300]; snprintf(nr, sizeof nr, "%s", rt->notrouted); for (char *p = nr; *p; p++) if (*p == ';') *p = ','; size_t L = strlen(nr); while (L && (nr[L - 1] == ' ' || nr[L - 1] == ',')) nr[--L] = 0; CL("not consulted: %s", nr); }
     if (rc->nnotreread) CL("%d item(s) are shown without a reread (verification budget)", rc->nnotreread);
     if (rc->nstale) CL("%d item(s) failed the reread because the file changed since it was indexed, and were left out", rc->nstale);
@@ -289,7 +287,7 @@ static void cxb_question(const UioeCtx *cx, const UioeRequest *r, char *out, siz
     snprintf(out, cap, "%s%s.", what, root); (void)cx;
 }
 
-/* Next: imperativo, no maximo duas acoes, com criterio de parada */
+/* Suggested next: no maximo duas acoes, com criterio de parada (uma sugestao; o pedido decide) */
 static void cxb_next(const UioeCtx *cx, const UioeRequest *r, const CbDoc *D, int limits_form, char *out, size_t cap) {
     const UioeRecall *rc = &r->rc; const UioeAsk *a = &r->ask; const UioeGraph *g = rc->g; char act[420] = "";
     char root[300]; cxb_escp(root, sizeof root, a->root);
@@ -312,14 +310,14 @@ static void cxb_next(const UioeCtx *cx, const UioeRequest *r, const CbDoc *D, in
     } else if (D->nstep > 0) snprintf(act, sizeof act, "Answer from the path above.");
     else snprintf(act, sizeof act, "Answer from the evidence above.");
     if (foreign && (a->place_note)) { size_t l = strlen(act); snprintf(act + l, sizeof act - l, " If you must search, pass path=%s to Find, Symbols and Grep.", root); }
-    snprintf(out, cap, "%s Do not search again for what is listed above.", act);
+    snprintf(out, cap, "%s", act);
 }
 
 /* B6: escreve o bloco a partir do documento e dos cortes pedidos; devolve os bytes */
 static size_t cxb_render(const UioeCtx *cx, const UioeRequest *r, const CbDoc *D, int limits_form, int findings, int nev_max, int nlink_max, int quote_upto, const char *question, const char *next, char *out, size_t cap, UioePackStats *st) {
     (void)r; size_t o = 0; int mark[7] = {0};
 #define W(...) do { if (o + 2 < cap) o += (size_t)snprintf(out + o, cap - o, __VA_ARGS__); } while (0)
-    if (!cx->tool_form) W("[katana: context for this request. Gathered by the program before you started. Items marked with a number were checked in the files; (guess) means not checked.]\n");
+    if (!cx->tool_form) W(KNF_CTX_HEAD, KNF_CTX_MARKS);
     if (!cx->tool_form || question[0]) W("Question understood as: %s\n", question);      /* facade: question vazia = a consulta e um identificador (4.6.6) */
     mark[0] = (int)o;
     if (!limits_form) {
@@ -338,7 +336,7 @@ static size_t cxb_render(const UioeCtx *cx, const UioeRequest *r, const CbDoc *D
     if (D->nlim <= 3) { W("Not found / limits: "); for (int i = 0; i < D->nlim; i++) W("%s%s", i ? "; " : "", D->lim[i]); W("\n"); }
     else { W("Not found / limits:\n"); for (int i = 0; i < D->nlim; i++) W("- %s\n", D->lim[i]); }
     mark[4] = (int)o;
-    if (cx->tool_form) W("Next: %s", next); else { W("Next: %s\n", next); W("[end of context]"); }
+    if (cx->tool_form) W("Next: %s", next); else { W("Suggested next: %s\n", next); W("%s", KNF_CTX_END); }
     mark[5] = (int)o;
 #undef W
     if (st) { st->tok_head = (mark[0] * 10) / g_uioe_target_qwen.bpt10; st->tok_path = ((mark[1] - mark[0]) * 10) / g_uioe_target_qwen.bpt10; st->tok_evid = ((mark[2] - mark[1]) * 10) / g_uioe_target_qwen.bpt10; st->tok_links = ((mark[3] - mark[2]) * 10) / g_uioe_target_qwen.bpt10; st->tok_lim = ((mark[4] - mark[3]) * 10) / g_uioe_target_qwen.bpt10; st->tok_next = ((mark[5] - mark[4]) * 10) / g_uioe_target_qwen.bpt10; }

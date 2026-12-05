@@ -30,16 +30,16 @@ has "passos rodados ficam feitos" "[end: open=1 autofinish=1" "$o"
 
 # todos os passos so leem: a nota manda responder
 o=$(printf '%s\n' USER 'TodoWrite {"todos":"[>] a => Read a.txt\n[ ] b => Read `b.txt`\n[ ] c => Read \"c.txt\""}' | r)
-has "todos lidos: responder" "[katana: ran plan steps 1-3 without a turn; all 3 steps are done, results above: answer the user.]" "$o"
+has "todos lidos: responder" "[katana: ran plan steps 1-3 without a turn; all 3 steps are done, results above.]" "$o"
 has "caminho entre crases" "[plan step 2]      1	b = 2" "$o"
 has "caminho entre aspas" "[plan step 3]      1	c = 3" "$o"
 
 # falha: para ali e os seguintes nao rodam
 o=$(printf '%s\n' USER 'TodoWrite {"todos":"[>] a => Read a.txt\n[ ] x => Read nao_existe.txt\n[ ] c => Read c.txt"}' | r)
-has "falha: nota" "[katana: plan step 2 failed, so katana stopped running the plan there (step 1 ran and marked done). Fix that step or do it another way; the later steps did not run.]" "$o"
+has "falha: nota" "[katana: plan step 2 failed, so katana stopped running the plan there (step 1 ran and marked done); the later steps did not run.]" "$o"
 no "falha: passo 3 nao roda" "c = 3" "$o"
 o=$(printf '%s\n' USER 'TodoWrite {"todos":"[>] x => Read nao_existe.txt\n[ ] c => Read c.txt"}' | r)
-has "falha no primeiro passo" "[katana: plan step 1 failed, so katana stopped running the plan there. Fix" "$o"
+has "falha no primeiro passo" "[katana: plan step 1 failed, so katana stopped running the plan there;" "$o"
 
 # passo atual sem chamada, Bash, chamada incompleta: nada roda
 o=$(printf '%s\n' USER 'TodoWrite {"todos":"[>] think\n[ ] a => Read a.txt"}' | r)

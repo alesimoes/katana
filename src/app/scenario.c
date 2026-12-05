@@ -11,7 +11,7 @@
 #define XF_MCP 4                /* ferramenta de servidor MCP (fora da tabela): sem esquema da tabela nem controle de repeticao */
 
 typedef struct { const char *name, *args; int id; } XCall;
-typedef struct { char role; const char *text, *card, *flow; XCall c[4]; int nc, train, autop; } XMsg;      /* flow: linha do fluxo que o laco poe no fim do pedido do usuario */      /* autop: resultado de um passo do plano que o motor rodou sem rodada do modelo (x_autorun) */      /* card: ficha do pedido (reqcard.c) que o laco poria como nota no fim desta mensagem do usuario */      /* role: s u e(nota do motor) a t; ate 4 chamadas na mesma fala (v6: leituras independentes juntas) */
+typedef struct { char role; const char *text; XCall c[4]; int nc, train, autop; } XMsg;      /* autop: resultado de um passo do plano que o motor rodou sem rodada do modelo (x_autorun) */      /* role: s u e(nota do motor) a t; ate 4 chamadas na mesma fala (v6: leituras independentes juntas) */
 #define X_MAXM 240
 static struct {
     XMsg m[X_MAXM]; int n, nid;
@@ -22,8 +22,6 @@ static struct {
     int noplan;                  /* o plano deste pedido foi dispensado (trabalho curto): x_done nao manda nada */
     int keepdone;                /* familia que ensina o proprio plano: cada passo fechado manda o seu done=N */
     int lastfail;                /* a ultima chamada do modelo (fora o plano) falhou: o done=N espera a proxima que der certo */
-    int fl_pend; const char *fl_exp;      /* a ultima linha [katana: next ...] e as ferramentas que o estado dela espera */
-    int fl_lines, fl_follow;     /* linhas next vistas pelo modelo e quantas a acao seguinte seguiu */
     int web;                     /* a conversa usa o servidor local de paginas */
     int nudge_ok;                /* a conversa deixa tarefas abertas de proposito (Task*): o lembrete do motor aparece e a resposta se repete */
     int k, k2;                   /* variante sorteada fora do gerador de numeros (x-tools: qual ferramenta; x-rare, com k2: qual situacao); -1 = nenhuma */
@@ -44,7 +42,6 @@ static long g_x_cycle2;          /* x-rare: as situacoes saem em rodizio */
 static long g_x_cycle3;          /* x-ps1: idem */
 static long g_x_cycle;           /* x-tools: as ferramentas saem em rodizio, para nenhuma ficar abaixo do minimo */
 static char g_x_res[70000];
-static int g_x_planok;            /* v7: a conversa mostra de proposito a nota "plan first" do motor (x-katananotes) */
 static int g_x_port;             /* servidor local de paginas (0 = nao subiu) */
 static int g_x_realgit;          /* a conversa precisa de um repositorio git de verdade */
 static pid_t g_x_srv;
@@ -84,22 +81,6 @@ static void x_feed(const char *line) {
 static void x_unfeed(void) { unsetenv("KATANA_UI"); if (!freopen("/dev/null", "r", stdin)) {} }
 /* roda a ferramenta do motor, com a saida de console do motor escondida, e anexa as notas do laco */
 static int g_x_rrhit;      /* a ultima x_run foi barrada pelo controle de repeticao (a nota do motor no lugar do resultado) */
-/* linhas [katana: next ...] (agent/flow.c): o gerador chama os mesmos ganchos do laco (flow_request no pedido, flow_before e
-   flow_after em cada chamada), entao a conversa leva as linhas que a producao poria, no mesmo lugar. A politica do cenario nao
-   le a linha: quando o estado do fluxo espera outra ferramenta, a conversa mostra o caso em que a linha esta errada e o certo e
-   seguir o pedido do usuario. x_flow_note guarda o que a ultima linha espera; x_flow_judge conta se a acao seguinte a seguiu
-   (campo "flow": [linhas, seguidas] da conversa gravada; curriculum variety soma). */
-static void x_flow_note(void) {
-    const FlowPos *t = fl_top();
-    g_x.fl_pend = 1; g_x.fl_exp = t && FL_BOOK[t->id].st[t->st].expect ? FL_BOOK[t->id].st[t->st].expect : NULL;
-}
-static void x_flow_judge(const char *name) {      /* name NULL: o modelo respondeu em texto */
-    if (!g_x.fl_pend || (name && !strcmp(name, "TodoWrite"))) return;      /* escrever o plano nao segue nem contraria a linha: vale a acao seguinte */
-    g_x.fl_pend = 0; g_x.fl_lines++;
-    const char *ex = g_x.fl_exp;
-    if (!ex) { g_x.fl_follow++; return; }             /* linha sem estado (so um aviso): nada a contrariar */
-    if (name ? (ex[0] && fl_list_has(ex, name)) : !ex[0]) g_x.fl_follow++;
-}
 static const char *x_run(const char *name, const char *args, int flags) {
     g_x_res[0] = 0;
     /* v7: a chamada passa pelo mesmo controle de repeticao do laco do motor (rr_check / rr_after): uma leitura identica a uma que ja deu certo neste
@@ -111,7 +92,7 @@ static const char *x_run(const char *name, const char *args, int flags) {
     const int so = dup(1), se = dup(2), dn = open("/dev/null", O_WRONLY);
     dup2(dn, 1); if (!getenv("KATANA_CU_DEBUG")) dup2(dn, 2);
     const int known = (flags & XF_MCP) || ct_lookup(name) != NULL;
-    if (known) flow_before(name, args, args + strlen(args), g_x_res, 60000);
+    if (known) flow_before(name, args, args + strlen(args));
     if (known) agent_tool_run(name, args, args + strlen(args), g_x_res, 60000);      /* o despacho do laco: inclui a trava do modo plano */
     fflush(stdout); fflush(stderr);
     dup2(so, 1); dup2(se, 2); close(so); close(se); close(dn);
@@ -119,13 +100,7 @@ static const char *x_run(const char *name, const char *args, int flags) {
     rr_after(name, csig, rp_failed(g_x_res));
     if (g_x_loopnotes) x_loop_notes(name, csig, args, g_x_res, 60000);
     g_cu_pl++;
-    loop_plan_note(g_x_res, 60000, name, g_cu_pl, g_cu_plold);
-    if (!g_x_planok && (strstr(g_x_res, "[katana: plan first") || strstr(g_x_res, "[katana: still no plan"))) cu_die("o motor cobraria o plano aqui (%d chamadas sem TodoWrite, %s)", g_cu_pl, g_x.cell);
-    {   /* o estado do fluxo anda e a linha next entra no fim do resultado, depois das outras notas (a ordem do laco) */
-        const size_t l0 = strlen(g_x_res);
-        flow_after(name, args, args + strlen(args), g_x_res, 60000, rp_failed(g_x_res), 0);
-        if (strstr(g_x_res + l0, "[katana: next")) x_flow_note();
-    }
+    flow_after(name, args, args + strlen(args), g_x_res, rp_failed(g_x_res));      /* o estado do trabalho anda, como no laco */
     return g_x_res;
 }
 static void x_seq(const char *name) {
@@ -176,7 +151,6 @@ static const char *x_call(const char *say, const char *name, const char *args, i
     const int train = !(flags & XF_NOTRAIN);
     if (g_x.noplan) { g_x.pdone = 0; if (!strcmp(name, "TodoWrite")) cu_die("TodoWrite num pedido cujo plano foi dispensado (%s)", g_x.cell); }
     if (!say && train && !(flags & (XF_ERR | XF_MCP))) say = x_say_auto(name, args);
-    x_flow_judge(name);
     if (say && (strlen(say) > 140 || strchr(say, '\n'))) cu_die("texto antes da chamada longo demais: %s", say);
     if (!(flags & XF_MCP)) {
         char err[400]; const char *schema = cu_ct_schema(name);
@@ -224,7 +198,6 @@ static void x_calls(const char *say, int n, const char *const *names, const char
     }
     if (g_x.noplan) g_x.pdone = 0;
     if (g_x.pdone && g_x.lastfail) cu_die("progresso do plano logo depois de uma falha, em varias chamadas (%s)", g_x.cell);
-    x_flow_judge(names[0]);
     XMsg *a = x_push('a', say, 1);
     int first = 0;
     if (g_x.pdone) { if (n + 1 > 4) cu_die("chamadas demais na fala"); a->c[0].name = "TodoWrite"; a->c[0].args = cu_fmt("{\"done\": %d}", g_x.pdone); a->c[0].id = ++g_x.nid; a->nc = 1; first = 1; }
@@ -311,9 +284,8 @@ static void x_plan(const char *const *items, int n) {
     x_call(NULL, "TodoWrite", cu_fmt("{\"todos\": %s}", cu_q(cu_keep(o.p))), 0);
 }
 static void x_done(int k) { g_x.pdone = k; }
-/* ficha do pedido: a mesma chamada do laco (loop.c, rcard_user no texto do usuario); sem bloco do UIOE vira a nota KN_CARD no fim da
-   mensagem (x_end), com bloco a familia passa a ficha para a sessao antes do uioe_prepare e zera m->card */
-static void x_card(XMsg *m) { static char ck[240]; m->card = rcard_user(m->text, ck, 200) && ck[0] ? cu_fmt("%s", ck) : NULL; }
+/* ficha do pedido: a mesma chamada do laco (loop.c, rcard_user no texto do usuario); so o estado do trabalho e o resumo a usam */
+static void x_card(XMsg *m) { static char ck[240]; rcard_user(m->text, ck, 200); }
 #include "app/scenario_shape.c"      /* formas de pedido: contexto, educado, seco, erros de digitacao, mistura de linguas, reservadas */
 static void x_user(const char *t) {
     if (g_x.merge == 3) {      /* segundo pedido da mesma mensagem: nada recomeca no motor */
@@ -324,7 +296,7 @@ static void x_user(const char *t) {
         return;
     }
     rr_reset();      /* o laco zera o controle de repeticao e o cursor de leitura a cada pedido */
-    g_x.noplan = 0; g_x.lastfail = 0; g_x.fl_pend = 0;
+    g_x.noplan = 0; g_x.lastfail = 0;
     if (g_x.n > 1) {
         int td = 0; const int tn = todo_count(&td);
         if (tn > td && !g_x.mid) cu_die("pedido novo com plano em aberto (%s)", g_x.cell);
@@ -335,11 +307,7 @@ static void x_user(const char *t) {
     if (g_x.merge == 1) { g_x.merge = 2; g_x.mu = g_x.n; g_x.mraw = cu_fmt("%s", t); }
     XMsg *um = x_push('u', g_x.merge == 2 ? t : x_shape(t, g_x.nreq), 1);
     if (g_x.merge != 2) x_card(um);
-    {   /* a linha do fluxo no fim do pedido, como o laco (as notas de "me da o comando" e "ja fiz" mandam sozinhas) */
-        static char fn[9000];
-        const size_t fnl = flow_request(um->text, fn, sizeof fn);
-        if (fnl && !asks_for_command(um->text) && !says_already_done(um->text)) { um->flow = cu_fmt("%s", fn); if (strstr(fn, "[katana: next")) x_flow_note(); }
-    }
+    flow_request(um->text);      /* o estado do trabalho, como no laco */
     g_x.nreq++;
     { const size_t l = strlen(g_x.seq); if (l) snprintf(g_x.seq + l, sizeof g_x.seq - l, "|"); }
 }
@@ -354,7 +322,6 @@ static void x_final(const char *t) {
     if (g_x.merge == 4) { t = cu_fmt("%s %s", g_x.mfin, t); g_x.merge = 0; }
     if (g_x.merge) cu_die("pedido fundido sem a segunda parte (%s)", g_x.cell);
     if (strlen(t) > 700) cu_die("resposta final longa demais (%s)", g_x.cell);
-    x_flow_judge(NULL);
     g_x.pdone = 0;
     x_push('a', t, 1);
     char note[1400];
@@ -445,8 +412,7 @@ static void x_end(FILE *f) {
         const XMsg *m = &g_x.m[i];
         if (i) buf_str(&o, ", ");
         if (m->role == 's') buf_str(&o, cu_fmt("{\"role\": \"system\", \"content\": %s}", cu_q(m->text)));
-        else if (m->role == 'u' && m->card) { static char nl[16384]; KNOTE(CARD, nl, sizeof nl, m->flow ? cu_fmt("%s%s", m->text, m->flow) : m->text, m->card); buf_str(&o, cu_fmt("{\"role\": \"user\", \"content\": %s}", cu_q(nl))); }
-        else if (m->role == 'u' || m->role == 'e') buf_str(&o, cu_fmt("{\"role\": \"user\", \"content\": %s}", cu_q(m->flow ? cu_fmt("%s%s", m->text, m->flow) : m->text)));
+        else if (m->role == 'u' || m->role == 'e') buf_str(&o, cu_fmt("{\"role\": \"user\", \"content\": %s}", cu_q(m->text)));
         else if (m->role == 't') buf_str(&o, cu_fmt("{\"role\": \"tool\", \"tool_call_id\": \"%s_%d\", \"name\": %s, \"content\": %s}", m->autop ? "plan" : "call", m->c[0].id, cu_q(m->c[0].name), cu_q(m->text)));
         else {
             buf_str(&o, cu_fmt("{\"role\": \"assistant\", \"content\": %s", cu_q(m->text)));
@@ -466,8 +432,8 @@ static void x_end(FILE *f) {
         if (g_cu_nsits == g_cu_csits) { g_cu_csits = g_cu_csits ? g_cu_csits * 2 : 4096; g_cu_sits = realloc(g_cu_sits, sizeof *g_cu_sits * (size_t)g_cu_csits); }
         g_cu_sits[g_cu_nsits++] = h;
     }
-    buf_str(&o, cu_fmt("], \"source\": \"curriculum\", \"family\": %s, \"cell\": %s, \"seq\": %s, \"shape\": %s, \"dep\": %d, \"flow\": [%d, %d], \"scn\": {\"rng\": \"%llu\", \"lang\": %d, \"hold\": %d, \"k\": %d}",
-                       cu_q(g_x.fam), cu_q(g_x.cell), cu_q(g_x.seq), cu_q(g_x.shape[0] ? g_x.shape : "plain"), g_x.dep, g_x.fl_lines, g_x.fl_follow, (unsigned long long)g_x_rng0, g_cu_lang, g_cu_hold, g_x.k));
+    buf_str(&o, cu_fmt("], \"source\": \"curriculum\", \"family\": %s, \"cell\": %s, \"seq\": %s, \"shape\": %s, \"dep\": %d, \"scn\": {\"rng\": \"%llu\", \"lang\": %d, \"hold\": %d, \"k\": %d}",
+                       cu_q(g_x.fam), cu_q(g_x.cell), cu_q(g_x.seq), cu_q(g_x.shape[0] ? g_x.shape : "plain"), g_x.dep, (unsigned long long)g_x_rng0, g_cu_lang, g_cu_hold, g_x.k));
     if (g_x.k >= 0 && !g_x_replay) { if (g_x.k2 == 2) g_x_cycle3++; else if (g_x.k2) g_x_cycle2++; else g_x_cycle++; }
     if (g_x.ask.n) { buf_str(&o, ", \"ask\": ["); buf_str(&o, g_x.ask.p); buf_str(&o, "]"); }
     buf_str(&o, "}\n");
@@ -856,7 +822,6 @@ static void x_term_reset(void) {
 }
 static void x_begin(const char *fam, Scn *s, XProj *p, int nskills, int nmcp) {
     free(g_x.ask.p);
-    g_x_planok = 0;
     x_term_reset();
     rr_reset(); rcard_reset(); ru_clear(); flow_reset(); rz_close();      /* conversa nova, como no laco: nada de pedidos de outra conversa para lembrar ou reaproveitar, nem fluxo aberto, nem estado duravel */
     memset(&g_x, 0, sizeof g_x); g_x.fam = fam; buf_str(&g_x.ask, ""); g_x.ask.n = 0; g_x.k = -1;

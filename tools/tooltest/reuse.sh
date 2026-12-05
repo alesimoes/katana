@@ -1,6 +1,6 @@
 #!/bin/sh
 # Testa, sem modelo, a ficha do pedido (agent/reqcard.c) e o reaproveitamento da chamada de leitura repetida na conversa (agent/reuse.c):
-# `katana toolrun notes` le "SAY <texto>" (mensagem do usuario: imprime a nota da ficha), "CARD" (a ficha inteira), "FORGET <caminho>",
+# `katana toolrun notes` le "SAY <texto>" (mensagem do usuario: imprime como ela chega ao modelo), "CARD" (a ficha inteira), "FORGET <caminho>",
 # "COMPACT" e linhas "<ferramenta> <json>".
 # Uso: sh tools/tooltest/reuse.sh /caminho/do/katana
 K=${1:?usage: reuse.sh /path/to/katana}
@@ -18,18 +18,16 @@ r() { "$K" toolrun notes 2>/dev/null; }
 M1='Uso Venvanse 70 mg, testosterona enantato 250 mg e Lipoland 2,5mg por semana. Quero um plano de dieta para perder gordura.'
 
 # ---------- ficha do pedido ----------
+# a ficha nao entra mais nas mensagens (a conversa inteira ja esta no contexto): so no estado do trabalho e na capsula do resumo
 o=$(printf '%s\n' "SAY $M1" | r)
 no "ficha: primeira mensagem sem nota" "earlier messages of this conversation" "$o"
 o=$(printf '%s\n' "SAY $M1" 'SAY e esse produto https://exemplo.com/p.html serve?' | r)
-has "ficha: mensagem seguinte lembra os fatos" "[katana: earlier messages of this conversation already gave: Venvanse 70 mg; enantato 250 mg; Lipoland 2,5mg por semana; asked \"Quero um plano de dieta para perder gordura\". Use these; do not ask the user for them again.]" "$o"
-o=$(printf '%s\n' "SAY $M1" 'SAY troquei para Lipoland 2.5 mg, refaz' | r)
-has "ficha: fato repetido na mensagem nova nao volta" "already gave: Venvanse 70 mg; enantato 250 mg; asked" "$o"
-o=$(printf '%s\n' "SAY $M1" 'SAY e esse produto https://exemplo.com/p.html serve?' 'SAY ok' | r)
-has "ficha: o endereco entra nas seguintes" "250 mg; Lipoland 2,5mg por semana; https://exemplo.com/p.html" "$o"
+no "ficha: a mensagem seguinte nao repete os fatos" "earlier messages of this conversation" "$o"
+no "ficha: mensagem sem item de contexto nao ganha bloco" "[katana: context for this request" "$o"
+o=$(printf '%s\n' "SAY $M1" 'SAY e esse produto https://exemplo.com/p.html serve?' 'SAY ok' CARD | r)
+has "ficha: a capsula guarda os fatos e o endereco" "250 mg; Lipoland 2,5mg por semana; https://exemplo.com/p.html" "$o"
 o=$(printf '%s\n' "SAY $M1" 'SAY ok' CARD | r)
 has "ficha: a ficha inteira (capsula)" "[card: Venvanse 70 mg;" "$o"
-o=$(printf '%s\n' 'SAY oi, tudo bem?' 'SAY e ai' | r)
-no "ficha: sem fatos, sem nota" "[katana: earlier messages" "$o"
 
 # ---------- chamada repetida em outro pedido ----------
 printf 'a = 1\nb = 2\n' > a.txt

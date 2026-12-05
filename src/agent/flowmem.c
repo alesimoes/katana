@@ -1,15 +1,7 @@
-/* ---------- memoria de fluxos (docs/flows.md, secoes 4 e 5) ----------
- * Quatro pecas que usam o estado do fluxo (agent/flow.c). Nenhuma escreve texto de treino; todas nascem desligadas, menos o minerador
- * (um comando offline) e o detector de falta de progresso (so conta).
- *  1. Minerador (`katana flow learn`): le o registro de acoes e tira duas tabelas, sem modelo: licoes "falha seguida de sucesso"
- *     (ferramenta, assunto, assinatura do erro -> a chamada que deu certo logo depois) e transicoes entre ferramentas com o desfecho.
- *  2. Licoes no laco (KATANA_FLOW_LESSONS=N): uma falha cuja chave ja tem licao vista N vezes ou mais recebe, na linha `next`, a forma
- *     que resolveu antes.
- *  3. Recuperacao guiada pelo estado (KATANA_FLOW_RETRIEVE=1): o ESTADO diz o que falta (as linhas em volta do erro; onde um nome do
- *     erro aparece; qual resultado da busca abrir) e o motor busca so isso, sem pergunta em linguagem natural.
- *  4. Sonda de conjunto fechado (KATANA_FLOW_RERANK=1): os candidatos entram depois do prefixo ja em cache, o motor le os logitos dos
- *     numeros "1".."9" numa unica passada, desconta a mesma passada com candidatos vazios (o vies do modelo por cada numero) e volta o
- *     contexto ao ponto de antes. Nao gera texto nem deixa rastro na conversa. */
+/* ---------- memoria de fluxos (docs/flows.md, secao 5) ----------
+ * O minerador (`katana flow learn`): le o registro de acoes e tira, sem modelo, licoes "falha seguida de sucesso" (ferramenta, assunto,
+ * assinatura do erro -> a chamada que deu certo logo depois) e transicoes entre ferramentas com o desfecho. Nada daqui entra no texto que
+ * o modelo le (docs/harness.md); as chaves de falha (fm_subject, fm_errsig, fm_shape) tambem servem ao estado duravel (resume.c). */
 
 /* ---- chave de uma falha: ferramenta, assunto (programa do comando, senao a ferramenta), assinatura do erro (1a linha, numeros trocados por #) ---- */
 static void fm_subject(const char *name, const char *js, const char *end, char *o, size_t cap) {
@@ -68,154 +60,6 @@ static void fm_load(void) {
     }
     fclose(f);
 }
-static int fm_lessons_min(void) { const char *e = getenv("KATANA_FLOW_LESSONS"); return e && *e ? atoi(e) : 2; }      /* ligado por padrao: so licao vista 2 vezes ou mais; 0 desliga; N = N vezes ou mais */
-static int flow_retrieve(const char *name, const char *result, char *out, size_t cap);
-/* chamado por flow_after quando a chamada falhou: o que a memoria sabe. Devolve quantos bytes escreveu */
-static size_t flow_memory_note(const char *name, const char *js, const char *end, const char *result, int failed, char *out, size_t cap) {
-    const int mn = fm_lessons_min();
-    if (!failed || mn <= 0 || cap < 200) return 0;
-    fm_load();
-    char subj[44], sig[96]; fm_subject(name, js, end, subj, sizeof subj); fm_errsig(result, sig, sizeof sig);
-    for (int i = 0; i < g_fm_n; i++) {
-        const FmLesson *l = &g_fm[i];
-        if (l->n < mn || strcmp(l->tool, name) || strcmp(l->subj, subj) || strcmp(l->sig, sig)) continue;
-        fl_log("lesson\t%s\t%s\t%s", name, subj, sig);
-        return (size_t)snprintf(out, cap, "a failure like this one was solved %d time(s) before on this machine by: %.300s. ", l->n, l->fix);
-    }
-    return 0;
-}
-
-/* ---- sonda de conjunto fechado: ordena ate 9 candidatos pela resposta do proprio modelo, no prefixo em cache ---- */
-static int fm_rerank_on(void) { const char *e = getenv("KATANA_FLOW_RERANK"); return !(e && *e && atoi(e) <= 0); }      /* ligado por padrao; =0 desliga */
-/* uma passada: logitos dos numeros depois de `text`, a partir de mpos. 0 = falhou */
-static int fm_probe_pass(Model *m, int mpos, const char *text, const int *dig, int n, float *score) {
-    Ids ids = {0};
-    encode(&m->tk, text, &ids);
-    if (ids.n <= 0 || mpos + ids.n + 8 >= m->cfg.ctx) { free(ids.ids); return 0; }
-    const float *lg = forward_seq(m, ids.ids, ids.n, mpos, 1);
-    free(ids.ids);
-    if (!lg) return 0;
-    for (int i = 0; i < n; i++) score[i] = lg[dig[i]];
-    return 1;
-}
-/* order recebe os indices dos candidatos, do melhor para o pior. 0 = sonda indisponivel (a ordem lexical de quem chamou fica) */
-static int fm_probe_rank(const char *question, const char *const *item, int n, int *order) {
-    Model *m = g_agent_m;
-    if (!fm_rerank_on() || !m || g_in_sub || n < 2 || n > 9 || m->cfg.chat_fmt != 0) return 0;
-    int dig[9];
-    for (int i = 0; i < n; i++) {      /* cada numero precisa ser um token so */
-        char d[2] = {(char)('1' + i), 0}; Ids one = {0}; encode(&m->tk, d, &one);
-        const int ok = one.n == 1; if (ok) dig[i] = one.ids[0];
-        free(one.ids);
-        if (!ok) return 0;
-    }
-    int ngl, esz, backend;
-    if (!pfx_geom(m, &ngl, &esz, &backend)) return 0;
-    const int mpos = g_agent_pos;
-    const uint64_t key = 0x464C4F5700000000ULL ^ ((uint64_t)getpid() << 20) ^ (uint64_t)mpos;
-    static char text[9000], base[3000];
-    size_t o = (size_t)snprintf(text, sizeof text, "<|im_end|>\n<|im_start|>user\nWhich ONE of these is the most useful for: %.400s\n", question);
-    size_t b = (size_t)snprintf(base, sizeof base, "<|im_end|>\n<|im_start|>user\nWhich ONE of these is the most useful for: %.400s\n", question);
-    for (int i = 0; i < n; i++) {
-        o += (size_t)snprintf(text + o, sizeof text - o, "[%d] %.600s\n", i + 1, item[i]);
-        b += (size_t)snprintf(base + b, sizeof base - b, "[%d] (empty)\n", i + 1);
-        if (o + 800 >= sizeof text) return 0;
-    }
-    snprintf(text + o, sizeof text - o, "Answer with its number only.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n[");
-    snprintf(base + b, sizeof base - b, "Answer with its number only.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n[");
-    if (!pfx_save(m, key, mpos, ngl, esz, backend)) return 0;
-    snap_hold();
-    float s1[9], s0[9];
-    const double t0 = now_sec();
-    int ok = fm_probe_pass(m, mpos, text, dig, n, s1);
-    int back = pfx_load(m, key, mpos, ngl, esz, backend);
-    if (ok && back) { ok = fm_probe_pass(m, mpos, base, dig, n, s0); back = pfx_load(m, key, mpos, ngl, esz, backend); } else ok = 0;
-    snap_release(back, mpos);
-    { char p[1000]; pfx_path(p, sizeof p, key, 0); remove(p); }
-    if (!back) g_ctx_lost = 1;                          /* o laco recalcula a conversa */
-    if (!ok) return 0;
-    for (int i = 0; i < n; i++) { s1[i] -= s0[i]; order[i] = i; }      /* desconta o vies do modelo por cada numero */
-    for (int i = 0; i < n; i++) for (int j = i + 1; j < n; j++) if (s1[order[j]] > s1[order[i]]) { const int t = order[i]; order[i] = order[j]; order[j] = t; }
-    if (s1[order[0]] - s1[order[n - 1]] < 0.5f) { fl_log("probe\tno signal\t%d candidates\t%.1fs", n, now_sec() - t0); return 0; }      /* a sonda pode responder "sem sinal" */
-    fl_log("probe\tranked\t%d candidates, best %d (margin %.2f)\t%.1fs", n, order[0] + 1, s1[order[0]] - s1[order[1]], now_sec() - t0);
-    return 1;
-}
-
-/* ---- recuperacao guiada pelo estado: o estado do fluxo decide O QUE buscar ---- */
-static int fm_retrieve_on(void) { const char *e = getenv("KATANA_FLOW_RETRIEVE"); return !(e && *e && atoi(e) <= 0); }      /* ligado por padrao; =0 desliga */
-/* linhas a-b de um arquivo, numeradas, em out */
-static size_t fm_lines(const char *path, int a, int b, char *out, size_t cap) {
-    FILE *f = fopen(path, "rb"); if (!f) return 0;
-    char ln[600]; int no = 0; size_t o = 0;
-    while (fgets(ln, sizeof ln, f) && no < b) { no++; if (no < a) continue; ln[strcspn(ln, "\r\n")] = 0; if (o + 220 >= cap) break; o += (size_t)snprintf(out + o, cap - o, "%6d  %.200s\n", no, ln); }
-    fclose(f);
-    return o;
-}
-/* o nome mais especifico da linha de erro: o identificador mais longo com _ ou maiuscula no meio, ou o mais longo */
-static void fm_ident(const char *s, char *o, size_t cap) {
-    static const char *const stop[] = {"error", "Error", "undefined", "reference", "expected", "cannot", "failed", "warning", "function", "declaration", "implicit", NULL};
-    size_t bl = 0; int bs = 0; o[0] = 0;
-    for (const char *p = s; *p; ) {
-        if (!(isalpha((unsigned char)*p) || *p == '_')) { p++; continue; }
-        const char *a = p; int sc = 0;
-        while (isalnum((unsigned char)*p) || *p == '_') { if (*p == '_' || (p > a && isupper((unsigned char)*p))) sc = 1; p++; }
-        const size_t l = (size_t)(p - a); if (l < 4 || l + 1 >= cap) continue;
-        int skip = 0; for (int i = 0; stop[i]; i++) if (strlen(stop[i]) == l && !strncmp(stop[i], a, l)) skip = 1;
-        if (skip) continue;
-        if (sc > bs || (sc == bs && l > bl)) { bs = sc; bl = l; memcpy(o, a, l); o[l] = 0; }
-    }
-}
-/* chamado por flow_after depois de o estado andar; devolve 1 se acrescentou evidencia ao resultado */
-static int flow_retrieve(const char *name, const char *result, char *out, size_t cap) {
-    (void)name;
-    if (!fm_retrieve_on() || cap < 1200) return 0;
-    const FlowPos *t = fl_top(); if (!t) return 0;
-    const int need_code = (t->id == FL_DEBUG && t->st == 1) || (t->id == FL_CODE && t->st == 3);
-    if (need_code && g_fl.errfile[0]) {      /* o erro aponta arquivo:linha que existe: as linhas em volta sao a evidencia, sem busca nenhuma */
-        char path[300]; int line = 0;
-        const char *a = strstr(g_fl.errfile, "at "); if (!a) return 0; a += 3;
-        const char *c = strrchr(a, ':'); if (!c) return 0;
-        snprintf(path, sizeof path, "%.*s", (int)(c - a), a); line = atoi(c + 1);
-        char hd[400]; snprintf(hd, sizeof hd, "%s lines %d-%d, read by the engine", path, line > 4 ? line - 4 : 1, line + 4);
-        size_t o = KNOTE(FLOW_EVID, out, cap, hd);
-        const size_t n = fm_lines(path, line > 4 ? line - 4 : 1, line + 4, out + o, cap - o);
-        if (!n) { out[0] = 0; return 0; }
-        fl_log("retrieve\tlines\t%s:%d", path, line);
-        return 1;
-    }
-    if (need_code && g_fl.err[0]) {         /* sem arquivo:linha: onde o nome mais especifico do erro aparece (lexical), reordenado pela sonda se ligada */
-        char id[80]; fm_ident(g_fl.err, id, sizeof id); if (!id[0]) return 0;
-        static char js[300], gr[6000];
-        snprintf(js, sizeof js, "{\"pattern\": \"%s\", \"literal\": true, \"output_mode\": \"content\", \"head_limit\": 9}", id);
-        ct_grep(js, js + strlen(js), gr, sizeof gr);
-        if (!strncmp(gr, "error:", 6) || !strchr(gr, ':')) return 0;
-        const char *item[9]; static char buf[9][260]; int n = 0;
-        for (const char *p = gr; *p && n < 9; ) { const char *e = strchr(p, '\n'); const size_t l = e ? (size_t)(e - p) : strlen(p); if (l > 6 && memchr(p, ':', l)) { snprintf(buf[n], sizeof buf[n], "%.*s", (int)(l < 250 ? l : 250), p); item[n] = buf[n]; n++; } if (!e) break; p = e + 1; }
-        if (!n) return 0;
-        int order[9]; for (int i = 0; i < n; i++) order[i] = i;
-        char q[300]; snprintf(q, sizeof q, "finding where this error comes from: %.200s", g_fl.err);
-        const int ranked = n > 1 ? fm_probe_rank(q, item, n, order) : 0;
-        char hd[200]; snprintf(hd, sizeof hd, "where `%s` appears%s", id, ranked ? ", best first by the model's own reading" : "");
-        size_t o = KNOTE(FLOW_EVID, out, cap, hd);
-        for (int i = 0; i < n && i < 4 && o + 270 < cap; i++) o += (size_t)snprintf(out + o, cap - o, "%s\n", item[order[i]]);
-        fl_log("retrieve\tident\t%s\t%d hit(s)%s", id, n, ranked ? " ranked" : "");
-        return 1;
-    }
-    if (t->id == FL_WEB && t->st == 1 && fm_rerank_on()) {      /* qual resultado abrir: os titulos da busca, ordenados pela sonda */
-        const char *item[9]; static char buf[9][400]; int n = 0;
-        for (const char *p = result; *p && n < 9; ) { const char *e = strchr(p, '\n'); const size_t l = e ? (size_t)(e - p) : strlen(p);
-            if (l > 4 && isdigit((unsigned char)p[0]) && (p[1] == '.' || p[2] == '.')) { const char *u = e ? e + 1 : NULL; size_t ul = u ? strcspn(u, "\n") : 0; snprintf(buf[n], sizeof buf[n], "%.*s %.*s", (int)(l < 180 ? l : 180), p, (int)(ul < 180 ? ul : 180), u ? u : ""); item[n] = buf[n]; n++; }
-            if (!e) break; p = e + 1; }
-        int order[9];
-        if (n < 2 || !fm_probe_rank("answering the user's question", item, n, order)) return 0;
-        char hd[400]; snprintf(hd, sizeof hd, "of the results above, open this one first: %.300s", item[order[0]]);
-        KNOTE(FLOW_EVID, out, cap, hd);
-        fl_log("retrieve\tweb\t%d result(s)", n);
-        return 1;
-    }
-    return 0;
-}
-
 /* ---- minerador: katana flow learn [arquivo] [--days N] [--print] ---- */
 typedef struct { char *t, *tool, *args, *res; } FmRec;
 static int fm_rec_failed(const char *r) {
@@ -268,7 +112,7 @@ static int flowmem_main(int argc, char **argv) {
     if (!strcmp(cmd, "lessons")) {
         fm_load();
         for (int i = 0; i < g_fm_n; i++) printf("%3d  %s %s | %s\n       -> %s\n", g_fm[i].n, g_fm[i].tool, g_fm[i].subj, g_fm[i].sig, g_fm[i].fix);
-        printf("%d lesson(s); used in the loop only with KATANA_FLOW_LESSONS=N (N = minimum times seen)\n", g_fm_n);
+        printf("%d lesson(s)\n", g_fm_n);
         return 0;
     }
     if (strcmp(cmd, "learn")) { fprintf(stderr, "usage: katana flow list | tools | classify \"<request>\" | sim <script> | learn [log] [--days N] [--print] | lessons\n"); return 2; }

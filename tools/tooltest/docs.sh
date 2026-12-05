@@ -72,7 +72,7 @@ export KATANA_EMBED=0
 o=$( (cd "$D" && "$K" uioe plan "how long is a backup copy kept?" --no-trace 2>/dev/null) )
 has "palavras: pasta de documentos vira o tipo docs" "kind docs (R92" "$o"
 o=$(ask "how long is a backup copy kept?")
-has "palavras: bloco injetado" "[katana: context for this request." "$o"
+has "palavras: bloco injetado" "[katana: context for this request," "$o"
 has "palavras: o trecho e a fonte" "guides/backup.txt:4 passage under \"Backup guide\" (lines 3-4)" "$o"
 has "palavras: o texto do trecho" "Each copy is kept for 90 days and then deleted automatically." "$o"
 cites "palavras: a linha citada existe no arquivo" "kept for 90 days" "$o"
