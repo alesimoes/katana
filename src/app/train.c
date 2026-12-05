@@ -548,8 +548,11 @@ static const char *tprof_name[TP_NPROF] = { "produto W x (ida)", "produto W^T dy
    e por lado (0 GPU, 1 CPU): segundos, produtos e multiplicacoes. Inclui a parte de posto baixo dos adaptadores. */
 static struct { char nm[40]; double t[3][2], macs[3][2]; long n[3][2]; } tpc[64];
 static int ntpc;
+/* a tabela e o indice da classe guardado no tensor mudam aqui: uma trava para quem chama de mais de uma thread */
+static pthread_mutex_t tpc_mu = PTHREAD_MUTEX_INITIALIZER;
 static void tpc_add(const TPar *cp, int mode, int cpu, int B, double sec) {
     TPar *p = (TPar *)cp;
+    pthread_mutex_lock(&tpc_mu);
     if (!p->pcls) {
         const char *s = p->name;
         if (!strncmp(s, "blk.", 4)) { s += 4; while (*s && *s != '.') s++; if (*s) s++; }
@@ -563,10 +566,12 @@ static void tpc_add(const TPar *cp, int mode, int cpu, int B, double sec) {
     }
     typeof(tpc[0]) *c = &tpc[p->pcls - 1];
     c->t[mode][cpu] += sec; c->n[mode][cpu]++; c->macs[mode][cpu] += (double)p->rows * p->cols * B;
+    pthread_mutex_unlock(&tpc_mu);
 }
 static void tpc_print(void) {
     printf("produtos por classe de tensor (s = segundos, G = bilhoes de multiplicacoes):\n");
     static const char *mn[3] = { "W x", "W^T dy", "grad" };
+    pthread_mutex_lock(&tpc_mu);
     for (;;) {                                           /* da classe mais cara para a mais barata */
         int b = -1; double bt = 0;
         for (int i = 0; i < ntpc; i++) { double t = 0; for (int m = 0; m < 3; m++) t += tpc[i].t[m][0] + tpc[i].t[m][1]; if (t > bt) { bt = t; b = i; } }
@@ -577,6 +582,7 @@ static void tpc_print(void) {
         printf("\n");
         memset(tpc[b].t, 0, sizeof tpc[b].t);
     }
+    pthread_mutex_unlock(&tpc_mu);
 }
 
 /* tempo de uma parte sem os produtos que ela chama (os produtos tem os seus proprios contadores) */
@@ -896,6 +902,36 @@ static void t_rms_back(TPar *gp, const float *x, const float *inv, const float *
 }
 
 static int t_dn_ck(void);
+/* fim de uma fase do treino (calor dos especialistas, sonda, validacao, o laco dos passos): solta o rascunho guardado e
+   devolve ao sistema o que o heap segura livre. Dentro de uma fase o heap nao encolhe de proposito (mallopt em train_main:
+   os rascunhos de cada camada iriam e voltariam do sistema); sem isto o processo ficava com o pico da fase mais cara ate sair. */
+static void t_mem_release(void) {
+    tk_big_drop();
+#ifdef __GLIBC__
+    malloc_trim(0);
+#endif
+}
+/* memoria residente do processo agora e o pico (MB); 0 = nao sei (so Linux) */
+static void t_mem_now(double *rss, double *peak) {
+    *rss = *peak = 0;
+#ifdef __linux__
+    FILE *f = fopen("/proc/self/status", "r");
+    char ln[160]; unsigned long long kb;
+    while (f && fgets(ln, sizeof ln, f)) {
+        if (sscanf(ln, "VmHWM: %llu kB", &kb) == 1) *peak = kb / 1024.0;
+        if (sscanf(ln, "VmRSS: %llu kB", &kb) == 1) *rss = kb / 1024.0;
+    }
+    if (f) fclose(f);
+#endif
+}
+static void t_mem_phase(const char *what) {              /* fim de fase: devolve e, com KATANA_TRAIN_PROF, mostra quanto */
+    double r0, r1, pk;
+    t_mem_now(&r0, &pk);
+    t_mem_release();
+    t_mem_now(&r1, &pk);
+    if (getenv("KATANA_TRAIN_PROF") && pk > 0) printf("memoria apos %s: residente %.0f MB -> %.0f MB (pico do processo %.0f MB)\n", what, r0, r1, pk);
+}
+
 /* ---- ativacoes de uma sequencia ---- */
 typedef struct {
     int T, Tmax, H, Hs, K, E;   /* T: tokens desta sequencia (<= Tmax, o alocado); H: largura do feed-forward denso; Hs: compartilhados */
@@ -917,7 +953,8 @@ typedef struct {
 } TAct;
 
 static size_t g_ta_bytes;      /* bytes das ativacoes da ultima tact_alloc */
-static void *ta_alloc(size_t n, size_t sz) { g_ta_bytes += n * sz; return xalloc(n, sz); }
+static int g_ta_dry;              /* 1: tact_alloc so faz a conta (g_ta_bytes), sem alocar */
+static void *ta_alloc(size_t n, size_t sz) { g_ta_bytes += n * sz; return g_ta_dry ? NULL : xalloc(n, sz); }
 static void tact_alloc(TAct *A, const Config *c, int T) {
     g_ta_bytes = 0;
     const size_t hdm = c->g4 && c->hd_swa > c->hd ? (size_t)c->hd_swa : (size_t)c->hd;
@@ -1489,9 +1526,10 @@ static void t_dn_back(Model *m, TTab *tt, TAct *A, int l, const float *x, const 
    As cabecas que dividem uma cabeca kv andam juntas, ate 8 por vez (kernels tk_dots, tk_wsum e tk_wspread): cada linha de
    k e de v e lida uma vez para todas. ida: cada (posicao, cabeca kv) e independente. volta: as posicoes se dividem em
    TA_NCH pedacos fixos de trabalho parecido, cada um com os seus acumuladores de dk e dv, somados no fim em ordem (o
-   resultado nao depende de quantas threads ha). */
+   resultado nao depende de quantas threads ha). O acumulador do pedaco [ta, tb) so tem as posicoes que ele alcanca,
+   [ta - win + 1, tb), a partir de co[c]; o rascunho todo vem de tk_big e volta no fim da chamada. */
 #define TA_NCH 16
-typedef struct { const float *q, *k, *v, *dao; float *ao, *dq, *dk, *dv, *acc; int T, nh, nkv, hd, group, qd, kvd, win, nch, cb[TA_NCH + 1]; float scale; } TAttJob;
+typedef struct { const float *q, *k, *v, *dao; float *ao, *dq, *dk, *dv, *acc; int T, nh, nkv, hd, group, qd, kvd, win, nch, cb[TA_NCH + 1]; size_t co[TA_NCH + 1]; float scale; } TAttJob;
 static void t_att_f_job(void *ctx, int i0, int i1) {
     const TAttJob *j = (const TAttJob *)ctx;
     const int hd = j->hd, T = j->T;
@@ -1524,9 +1562,9 @@ static void t_att_b_job(void *ctx, int c0, int c1) {
     for (int c = c0; c < c1; c++) {
         const int ta = j->cb[c], tb = j->cb[c + 1];
         if (tb <= ta) continue;
-        float *ack = j->acc + (size_t)c * 2 * T * kvd, *acv = ack + (size_t)T * kvd;
         const int lo = ta - j->win + 1 > 0 ? ta - j->win + 1 : 0;
-        memset(ack + (size_t)lo * kvd, 0, (size_t)(tb - lo) * kvd * 4); memset(acv + (size_t)lo * kvd, 0, (size_t)(tb - lo) * kvd * 4);
+        float *ack = j->acc + j->co[c], *acv = ack + (size_t)(tb - lo) * kvd;         /* linha 0 = posicao lo */
+        memset(ack, 0, (size_t)(tb - lo) * kvd * 2 * 4);
         for (int t = ta; t < tb; t++) for (int g = 0; g < j->nkv; g++) {
             const int t0 = t - j->win + 1 > 0 ? t - j->win + 1 : 0, n = t - t0 + 1;
             const float *kb = j->k + (size_t)t0 * kvd + (size_t)g * hd, *vb = j->v + (size_t)t0 * kvd + (size_t)g * hd;
@@ -1542,9 +1580,9 @@ static void t_att_b_job(void *ctx, int c0, int c1) {
                     for (int s = 0; s < n; s++) sum += (double)Pa[s] * dPa[s];
                     for (int s = 0; s < n; s++) dPa[s] = Pa[s] * (dPa[s] - (float)sum) * j->scale;      /* gradiente nos logits da atencao */
                 }
-                tk_wspread(P, T, G, dout, hd, n, hd, acv + (size_t)t0 * kvd + (size_t)g * hd, kvd);
+                tk_wspread(P, T, G, dout, hd, n, hd, acv + (size_t)(t0 - lo) * kvd + (size_t)g * hd, kvd);
                 tk_wsum(dP, T, G, kb, kvd, n, hd, j->dq + (size_t)t * j->qd + (size_t)hh * hd, hd);
-                tk_wspread(dP, T, G, qh, hd, n, hd, ack + (size_t)t0 * kvd + (size_t)g * hd, kvd);
+                tk_wspread(dP, T, G, qh, hd, n, hd, ack + (size_t)(t0 - lo) * kvd + (size_t)g * hd, kvd);
             }
         }
     }
@@ -1552,14 +1590,15 @@ static void t_att_b_job(void *ctx, int c0, int c1) {
 }
 static void t_att_sum_job(void *ctx, int s0, int s1) {
     const TAttJob *j = (const TAttJob *)ctx;
-    const int T = j->T, kvd = j->kvd;
+    const int kvd = j->kvd;
     for (int c = 0; c < j->nch; c++) {
         const int ta = j->cb[c], tb = j->cb[c + 1];
         if (tb <= ta) continue;
         const int lo = ta - j->win + 1 > 0 ? ta - j->win + 1 : 0;
-        const float *ack = j->acc + (size_t)c * 2 * T * kvd, *acv = ack + (size_t)T * kvd;
+        const float *ack = j->acc + j->co[c], *acv = ack + (size_t)(tb - lo) * kvd;
         const int a = s0 > lo ? s0 : lo, b = s1 < tb ? s1 : tb;
-        for (size_t i = (size_t)a * kvd; i < (size_t)b * kvd && a < b; i++) { j->dk[i] += ack[i]; j->dv[i] += acv[i]; }
+        const size_t sh = (size_t)lo * kvd;
+        for (size_t i = (size_t)a * kvd; i < (size_t)b * kvd && a < b; i++) { j->dk[i] += ack[i - sh]; j->dv[i] += acv[i - sh]; }
     }
 }
 /* dq, dk, dv chegam zerados (ou com o que ja houver: a volta soma) */
@@ -1578,13 +1617,17 @@ static void t_att_back(const float *q, const float *k, const float *v, const flo
     }
     for (int c = 1; c < j.nch; c++) if (j.cb[c] < j.cb[c - 1] || j.cb[c] > T) j.cb[c] = T;
     j.cb[j.nch] = T;
-    static float *acc; static size_t nacc;
-    const size_t need = (size_t)j.nch * 2 * T * j.kvd;
-    if (need > nacc) { free(acc); acc = xalloc(need, 4); nacc = need; }
-    j.acc = acc;
+    size_t need = 0;
+    for (int c = 0; c < j.nch; c++) {
+        const int ta = j.cb[c], tb = j.cb[c + 1], lo = ta - win + 1 > 0 ? ta - win + 1 : 0;
+        j.co[c] = need;
+        if (tb > ta) need += (size_t)(tb - lo) * 2 * j.kvd;
+    }
+    j.acc = tk_big(need ? need : 1);
     const size_t work = (size_t)T * nh * (T < win ? T : win) * hd;
     if (work < 40000 || pool.n <= 1) t_att_b_job(&j, 0, j.nch); else pool_for(t_att_b_job, &j, j.nch, 1);
     t_pfor(t_att_sum_job, &j, T, (size_t)T * nh * hd);
+    tk_big_done(j.acc);
     tprof[TP_ATT_B] += now_sec() - pa0;
 }
 
@@ -2425,21 +2468,256 @@ static double t_adamw(TTab *tt, int step, float lr, float wd, float clip) {
 }
 
 /* katana gradcheck <modelo>: forward de treino x forward do motor, e gradientes x diferencas finitas */
+/* confere uma parte de um parametro (0 inteiro, 1 A do adaptador, 2 B): gradiente analitico x diferenca central na direcao
+   de um vetor aleatorio (a direcao inteira da um sinal muito maior que um peso so, entao o arredondamento do float pesa
+   pouco). Devolve 1 se falhou; *zero = 1 quando os dois lados deram nulo (a conferencia nao disse nada). */
+static int g_gc_floor;         /* partes acima de 1% relativo que passaram so pelo piso absoluto */
+static int gc_one(Model *m, TTab *tt, const int *toks, const uint8_t *mask, TAct *A, int i, int part, double *maxrel, int *zero) {
+    const Config *c = &m->cfg;
+    TPar *p = &tt->p[i];
+    float *W = part == 0 ? p->w : part == 1 ? p->a : p->b;
+    const float *G = part == 0 ? p->g : part == 1 ? p->ga : p->gb;
+    const size_t n = part == 0 ? p->rows * p->cols : part == 1 ? (size_t)p->r * p->cols : p->rows * (size_t)p->r;
+    float *u = xalloc(n, 4), *w0 = xalloc(n, 4);
+    memcpy(w0, W, n * 4);
+    double wn = 0, un = 0, gu = 0;
+    for (size_t j = 0; j < n; j++) wn += (double)w0[j] * w0[j];
+    for (size_t j = 0; j < n; j++) {
+        const int used = part || i != tt->tok || (int)(j / p->cols) < c->vocab;
+        u[j] = used ? (float)rand() / RAND_MAX - 0.5f : 0.0f;
+        un += (double)u[j] * u[j];
+    }
+    const double hs0 = getenv("KATANA_GC_H") ? atof(getenv("KATANA_GC_H")) : 1.0;   /* escala do passo (para conferir a convergencia) */
+    const double wl = 1e-3 * sqrt(wn);
+    for (size_t j = 0; j < n; j++) gu += (double)G[j] * u[j];
+    double nd[2] = {0, 0}, num = 0, rel = 1;
+    /* dois tamanhos de passo (o segundo so se o primeiro nao fecha): o pequeno sofre com o ruido do float (na GPU as somas
+       mudam de ordem), o grande com a curvatura; um gradiente errado erra nos dois */
+    for (int tries = 0; tries < 2; tries++) {
+        const double hs = hs0 * (tries ? 4.0 : 1.0), h = hs * (wl > 2e-2 ? wl : 2e-2) / sqrt(un);    /* passo com piso: tensor pequeno da sinal pequeno */
+        for (int r = 0; r < 2; r++) {                     /* diferenca central com h e h/2 */
+            const double hh = r ? h / 2 : h;
+            for (size_t j = 0; j < n; j++) W[j] = w0[j] + (float)(hh * u[j]);
+            tg.ver++;                                     /* o mestre mudou: a copia da GPU sobe de novo */
+            const double lp = t_step(m, tt, toks, mask, A, 0, NULL);
+            for (size_t j = 0; j < n; j++) W[j] = w0[j] - (float)(hh * u[j]);
+            tg.ver++;
+            const double lm = t_step(m, tt, toks, mask, A, 0, NULL);
+            nd[r] = (lp - lm) / (2.0 * hh);
+        }
+        /* duas estimativas: diferenca central simples (menos ruido do float) e Richardson (sem o erro de curvatura de
+           ordem h^2); vale a que chega mais perto. Um gradiente errado erra nas duas. */
+        const double nr = (4.0 * nd[1] - nd[0]) / 3.0;
+        num = fabs(nr - gu) < fabs(nd[0] - gu) ? nr : nd[0];
+        rel = fabs(num - gu) / (fabs(num) + fabs(gu) + 1e-8);
+        if (fabs(num - gu) <= 1e-2 * (fabs(num) + fabs(gu)) + 1e-4) break;
+    }
+    memcpy(W, w0, n * 4);
+    tg.ver++;
+    /* tolerancia: 1% relativo mais um piso absoluto de 1e-4 (o arredondamento do float domina nos gradientes pequenos) */
+    const int bad = fabs(num - gu) > 1e-2 * (fabs(num) + fabs(gu)) + 1e-4;
+    const char *vb = getenv("KATANA_GC_VERBOSE");               /* 1: as que passaram perto do limite; 2: todas */
+    if (vb && (rel > 1e-2 || atoi(vb) > 1)) printf("  (%s) %s part %d: %.3g x %.3g\n", bad ? "fora" : "dentro da tolerancia", p->name, part, gu, num);
+    if (rel > *maxrel) *maxrel = rel;
+    if (!bad && rel > 1e-2) g_gc_floor++;
+    if (bad) printf("  %s%s: analitico %.6g numerico %.6g (rel %.3g)\n", p->name, part == 1 ? " (A)" : part == 2 ? " (B)" : "", gu, num, rel);
+    if (zero) *zero = fabs(gu) < 1e-9 && fabs(num) < 1e-9;
+    free(u); free(w0);
+    return bad;
+}
+
+/* ---- gradcheck amostrado (modelo real) ----
+   Num modelo de verdade os tensores inteiros em float nao cabem (16 bytes por parametro). O que cabe: a parte 1 inteira
+   (forward de treino x motor) e o gradiente de adaptadores de posto 3 e das normas numa amostra de camadas: a primeira, a
+   do meio e a ultima de cada tipo (DeltaNet, atencao, atencao local, MoE, feed-forward denso), mais dois especialistas por
+   camada MoE, os que o roteador mais escolhe nesta sequencia (os nao escolhidos tem gradiente nulo: nao provam nada). */
+#define GC_NL 24
+typedef struct { int n, l[GC_NL], sig[GC_NL], ex[GC_NL][2]; } GcSample;
+static int gc_sig(const Model *m, const TTab *tt, int l) {
+    return (tt->dqkv[l] >= 0) | (tt->q[l] >= 0) << 1 | (tt->rt[l] >= 0 && tt->ex0[l] >= 0) << 2 | (tt->gt[l] >= 0) << 3 | (m->layers[l].swa != 0) << 4;
+}
+static void gc_kind(int sig, char *dst, size_t cap) {
+    snprintf(dst, cap, "%s%s%s%s", sig & 1 ? "deltanet" : "", sig & 2 ? (sig & 16 ? "atencao local" : "atencao") : "",
+             sig & 4 ? " + moe" : "", sig & 8 ? " + ffn denso" : "");
+}
+static void gc_sample(const Model *m, const TTab *tt, GcSample *S) {
+    const int L = m->cfg.n_layers;
+    memset(S, 0, sizeof *S);
+    for (int sg = 0; sg < 32; sg++) {
+        int cnt = 0, k = 0;
+        for (int l = 0; l < L; l++) cnt += gc_sig(m, tt, l) == sg;
+        if (!cnt) continue;
+        for (int l = 0; l < L; l++) {
+            if (gc_sig(m, tt, l) != sg) continue;
+            if ((k == 0 || k == cnt / 2 || k == cnt - 1) && S->n < GC_NL) { S->l[S->n] = l; S->sig[S->n] = sg; S->n++; }
+            k++;
+        }
+    }
+    for (int i = 1; i < S->n; i++) for (int j = i; j > 0 && S->l[j] < S->l[j - 1]; j--) {      /* em ordem de camada */
+        const int a = S->l[j], b = S->sig[j]; S->l[j] = S->l[j - 1]; S->sig[j] = S->sig[j - 1]; S->l[j - 1] = a; S->sig[j - 1] = b;
+    }
+    for (int i = 0; i < S->n; i++) S->ex[i][0] = S->ex[i][1] = -1;
+}
+/* tensores de uma camada da amostra, fora os especialistas: which 0 = matrizes principais, 1 = normas e vetores */
+static int gc_fields(const TTab *tt, int l, int which, int *out) {
+    const int a[] = { tt->dqkv[l], tt->q[l], tt->k[l], tt->v[l], tt->o[l], tt->dout[l], tt->rt[l], tt->gt[l], tt->up[l], tt->dn[l],
+                      tt->dz[l], tt->dal[l], tt->dbe[l], tt->sg[l], tt->su[l], tt->sd[l] };
+    const int b[] = { tt->an[l], tt->fn[l], tt->qn[l], tt->kn[l], tt->dcv[l], tt->dsa[l], tt->ddt[l], tt->dsn[l], tt->sgv[l], tt->ews[l],
+                      tt->gpan[l], tt->gpfn[l], tt->gp1[l], tt->gp2[l], tt->gpre2[l], tt->grsc[l] };
+    const int *src = which ? b : a;
+    int n = 0;
+    for (int i = 0; i < 16; i++) if (src[i] >= 0) out[n++] = src[i];
+    return n;
+}
+/* bytes que a conferencia de um parametro pede: adaptador de posto 3 (A, B e gradientes) ou vetor inteiro, mais a direcao e a copia */
+static size_t gc_bytes(const TPar *p) {
+    if (p->mat) return (size_t)3 * (p->rows + p->cols) * 4 * 2 + (size_t)3 * (p->rows > p->cols ? p->rows : p->cols) * 4 * 2;
+    return p->rows * p->cols * 4 * 4;
+}
+static void gc_enable(TTab *tt, int i) {
+    TPar *p = &tt->p[i];
+    if (p->w || p->r) return;
+    if (p->mat) {                                    /* adaptador de posto 3 com A e B aleatorios */
+        p->r = 3; p->s = 2.0f / 3;
+        p->a = xalloc(3 * p->cols, 4); p->b = xalloc(p->rows * 3, 4); p->ga = xalloc(3 * p->cols, 4); p->gb = xalloc(p->rows * 3, 4);
+        for (size_t j = 0; j < 3 * p->cols; j++) p->a[j] = ((float)rand() / RAND_MAX - 0.5f) * 0.2f;
+        for (size_t j = 0; j < p->rows * 3; j++) p->b[j] = ((float)rand() / RAND_MAX - 0.5f) * 0.2f;
+    } else {                                         /* norma ou vetor: inteiro em float */
+        const size_t n = p->rows * p->cols;
+        p->w = xalloc(n, 4); p->g = xalloc(n, 4);
+        memcpy(p->w, p->vec, n * 4);
+    }
+}
+/* memoria que o modo amostrado pede alem do modelo mapeado (bytes): ativacoes, logits das duas contas, amostra e folga */
+static uint64_t gc_sample_need(const Model *m, const TTab *tt, const GcSample *S, int T) {
+    const Config *c = &m->cfg;
+    TAct D;
+    g_ta_dry = 1; tact_alloc(&D, c, T); g_ta_dry = 0;
+    uint64_t need = g_ta_bytes + (uint64_t)T * c->vocab * 4 * 3 + ((uint64_t)256 << 20);
+    int f[16];
+    for (int s = 0; s < S->n; s++) {
+        const int l = S->l[s];
+        for (int w = 0; w < 2; w++) { const int n = gc_fields(tt, l, w, f); for (int i = 0; i < n; i++) need += gc_bytes(&tt->p[f[i]]); }
+        if (S->sig[s] & 4) for (int part = 0; part < 3; part++) need += 2 * gc_bytes(&tt->p[tt->ex0[l] + part]);
+    }
+    return need + gc_bytes(&tt->p[tt->onorm]);
+}
+static int gc_sampled(Model *m, TTab *tt, const int *toks, const uint8_t *mask, TAct *A, int T, GcSample *S, double t0, int *nchecked, double *maxrel) {
+    const int K = A->K, E = A->E;
+    int last = -1;
+    for (int t = 0; t + 1 < T; t++) if (mask[t]) last = t;
+    const int Ts = last + 1;                         /* tokens que o t_step usa: o layout das ativacoes dentro dele */
+    const double budget = getenv("KATANA_GC_SECONDS") ? atof(getenv("KATANA_GC_SECONDS")) : 1200.0;
+    int f[16];
+    /* 1. adaptadores e normas das camadas da amostra, fora os especialistas */
+    for (int s = 0; s < S->n; s++) for (int w = 0; w < 2; w++) { const int n = gc_fields(tt, S->l[s], w, f); for (int i = 0; i < n; i++) gc_enable(tt, f[i]); }
+    gc_enable(tt, tt->onorm);
+    /* 2. especialistas, de baixo para cima: a escolha do roteador da camada l so depende do que esta abaixo dela e da parte
+          de atencao dela, que ja estao como vao ficar; ligar os especialistas de l so muda as camadas de cima */
+    for (int s = 0; s < S->n; s++) {
+        const int l = S->l[s];
+        if (!(S->sig[s] & 4)) continue;
+        A->fixsel = 0;
+        t_step(m, tt, toks, mask, A, 0, NULL);
+        int *cnt = xalloc(E, sizeof(int));
+        const int *sel = A->sel + (size_t)l * Ts * K;
+        for (int j = 0; j < Ts * K; j++) cnt[sel[j]]++;
+        for (int k = 0; k < 2; k++) {
+            int best = -1;
+            for (int e = 0; e < E; e++) if (cnt[e] > 0 && (best < 0 || cnt[e] > cnt[best])) best = e;
+            if (best < 0) break;
+            S->ex[s][k] = best; cnt[best] = 0;
+            for (int part = 0; part < 3; part++) gc_enable(tt, tt->ex0[l] + 3 * best + part);
+        }
+        free(cnt);
+    }
+    /* 3. ordem: uma volta por todas as camadas da amostra a cada posicao da lista (matrizes principais, primeiro especialista,
+          normas, segundo especialista), para o corte por tempo deixar todas as camadas com alguma coisa conferida */
+    int (*cand)[48] = xalloc(S->n, sizeof *cand), *nc = xalloc(S->n, sizeof(int)), *done = xalloc(S->n, sizeof(int)), *tot = xalloc(S->n, sizeof(int));
+    for (int s = 0; s < S->n; s++) {
+        const int l = S->l[s];
+        int n = gc_fields(tt, l, 0, cand[s]);
+        if (S->ex[s][0] >= 0) for (int part = 0; part < 3; part++) cand[s][n++] = tt->ex0[l] + 3 * S->ex[s][0] + part;
+        n += gc_fields(tt, l, 1, cand[s] + n);
+        if (S->ex[s][1] >= 0) for (int part = 0; part < 3; part++) cand[s][n++] = tt->ex0[l] + 3 * S->ex[s][1] + part;
+        nc[s] = n;
+    }
+    t_clear_grads(tt);
+    A->fixsel = 0;
+    t_step(m, tt, toks, mask, A, 1, NULL);
+    A->fixsel = 1;          /* MoE: as diferencas finitas usam os mesmos escolhidos (a derivada so existe com a escolha fixa) */
+    int fails = 0, checked = 0, skipped = 0, nzero = 0, nad = 0, nvec = 0;
+    double per = 0;
+    for (int r = -1; r < 48; r++) for (int s = 0; s < (r < 0 ? 1 : S->n); s++) {
+        if (r >= 0 && r >= nc[s]) continue;
+        const int i = r < 0 ? tt->onorm : cand[s][r];
+        if (getenv("KATANA_GC_ONLY") && !strstr(tt->p[i].name, getenv("KATANA_GC_ONLY"))) continue;     /* so as partes com este trecho no nome */
+        for (int part = 0; part < 3; part++) {
+            const TPar *p = &tt->p[i];
+            if (!(part == 0 ? p->w : part == 1 ? p->a : p->b)) continue;
+            if (r >= 0) tot[s]++;
+            if (now_sec() - t0 + per > budget) { skipped++; continue; }
+            const double c0 = now_sec();
+            int zero = 0;
+            fails += gc_one(m, tt, toks, mask, A, i, part, maxrel, &zero);
+            if (now_sec() - c0 > per) per = now_sec() - c0;
+            checked++; nzero += zero;
+            if (part) nad++; else nvec++;
+            if (r >= 0) done[s]++;
+        }
+    }
+    printf("gradientes (amostra): %d partes conferidas (%d matrizes A/B de adaptadores de posto 3, %d normas e vetores inteiros), maior erro relativo %.2e\n",
+           checked, nad, nvec, *maxrel);
+    for (int s = 0; s < S->n; s++) {
+        char kd[64]; gc_kind(S->sig[s], kd, sizeof kd);
+        printf("  camada %d (%s): %d de %d partes", S->l[s], kd, done[s], tot[s]);
+        if (S->ex[s][0] >= 0) { printf("; especialistas %d", S->ex[s][0]); if (S->ex[s][1] >= 0) printf(" e %d", S->ex[s][1]); }
+        printf("\n");
+    }
+    if (g_gc_floor) printf("  %d partes acima de 1%% relativo passaram pelo piso absoluto de 1e-4 (gradientes pequenos)\n", g_gc_floor);
+    if (nzero) printf("  %d partes deram gradiente nulo dos dois lados (nao provam nada)\n", nzero);
+    if (skipped) printf("  %d partes da amostra ficaram sem conferir: acabou o tempo (KATANA_GC_SECONDS=%.0f)\n", skipped, budget);
+    for (int i = 0; i < tt->n; i++) {                /* solta a amostra */
+        TPar *p = &tt->p[i];
+        if (p->r) { free(p->a); free(p->b); free(p->ga); free(p->gb); p->a = p->b = p->ga = p->gb = NULL; p->r = 0; }
+        if (p->w) { free(p->w); free(p->g); p->w = p->g = NULL; }
+    }
+    free(cand); free(nc); free(done); free(tot);
+    *nchecked = checked;
+    return fails;
+}
+
+/* estado do motor depois de cada camada, guardado pela parte 1 do gradcheck (layer_tap) */
+static float *gc_tap_x; static int gc_tap_T, gc_tap_d;
+static void gc_tap(int l, int pos, const float *x) { if (gc_tap_x && pos < gc_tap_T) memcpy(gc_tap_x + ((size_t)l * gc_tap_T + pos) * gc_tap_d, x, (size_t)gc_tap_d * 4); }
 static int train_gradcheck(Model *m, int T) {
     const Config *c = &m->cfg;
+    const double gc_t0 = now_sec();
     TTab tt = {0};
     const char *err = tt_build(m, &tt);
     if (err) { fprintf(stderr, "%s\n", err); return 1; }
     if (T > c->ctx) T = c->ctx;
-    {   /* a segunda parte treina todos os tensores inteiros em float (peso, gradiente e dois momentos: 16 bytes por
-           parametro): so cabe nos modelos minusculos de teste; num modelo real esgota a RAM e o sistema mata o processo */
+    /* a conferencia completa treina todos os tensores inteiros em float (peso, gradiente e dois momentos: 16 bytes por
+       parametro): so cabe nos modelos minusculos de teste. Quando nao cabe, roda o modo amostrado (gc_sampled), e recusa
+       se nem ele couber. A conta e feita antes de alocar. KATANA_GC_SAMPLE=1 pede o modo amostrado num modelo pequeno. */
+    int sampled = getenv("KATANA_GC_SAMPLE") && atoi(getenv("KATANA_GC_SAMPLE"));
+    GcSample S;
+    {
         size_t np = 0;
         for (int i = 0; i < tt.n; i++) np += tt.p[i].rows * tt.p[i].cols;
         const uint64_t need = (uint64_t)np * 16, avail = ram_avail();
-        if (avail && need > avail / 10 * 8) {
-            fprintf(stderr, "gradcheck: precisa de %.1f GB para treinar todos os tensores inteiros e ha %.1f GB livres; "
-                    "use o modelo minusculo de teste (tools/tinymodel, tools/traintest/run.sh)\n", need / 1e9, avail / 1e9);
-            return 1;
+        if (avail && need > avail / 10 * 8) sampled = 1;
+        if (sampled) {
+            gc_sample(m, &tt, &S);
+            const uint64_t ns = gc_sample_need(m, &tt, &S, T);
+            printf("gradcheck amostrado: a conferencia completa pede %.1f GB (todos os tensores inteiros em float) e ha %.1f GB livres; "
+                   "a amostrada pede %.0f MB alem do modelo mapeado\n", need / 1e9, avail / 1e9, ns / 1048576.0);
+            if (avail && ns > avail / 10 * 8) {
+                fprintf(stderr, "gradcheck: nem a conferencia amostrada cabe (%.0f MB para %.0f MB livres); use uma sequencia menor ou o modelo "
+                        "minusculo de teste (tools/tinymodel, tools/traintest/run.sh)\n", ns / 1048576.0, avail / 1048576.0);
+                return 1;
+            }
+            fflush(stdout);
         }
     }
     srand(7);
@@ -2452,15 +2730,67 @@ static int train_gradcheck(Model *m, int T) {
     t_forward(m, &tt, toks, &A);
     float *lg = xalloc((size_t)T * c->vocab, 4);
     t_logits(m, &tt, A.xnf, T, lg);
-    double worst = 0;
+    double worst = 0, lmax = 0; int agree = 0;
+    /* referencia do motor em float (produtos sem quantizar a entrada, CPU, cache K/V em float): compara conta com conta.
+       No gemma4 o estado depois de cada camada tambem e comparado (a primeira camada que se afasta aponta a causa). */
+    const int gc_fc = gpu.force_cpu;
+    gpu.force_cpu = 1; cpu_exact = 1;
+    uint16_t *gc_kh = m->kh, *gc_vh = m->vh; uint8_t *gc_kq = m->kq8, *gc_vq = m->vq8; float *gc_k2 = NULL, *gc_v2 = NULL;
+    if (!m->kcache) {
+        size_t nk = 0;
+        if (c->g4) for (int l = 0; l < c->n_layers; l++) nk += (size_t)m->layers[l].kv_cap * m->layers[l].nkv_l * m->layers[l].hd_l;
+        else { size_t na = 0; for (int l = 0; l < c->n_layers; l++) na += !m->layers[l].lin; nk = (na ? na : 1) * c->ctx * (size_t)c->n_kv * c->hd; }
+        gc_k2 = xalloc(nk, 4); gc_v2 = xalloc(nk, 4);
+        m->kcache = gc_k2; m->vcache = gc_v2; m->kh = m->vh = NULL; m->kq8 = m->vq8 = NULL;
+    }
+    if (c->g4) { gc_tap_T = T; gc_tap_d = c->dim; gc_tap_x = xalloc((size_t)c->n_layers * T * c->dim, 4); layer_tap = gc_tap; }
     for (int t = 0; t < T; t++) {
         const float *ref = forward(m, toks[t], t, 1);
-        for (int i = 0; i < c->vocab; i++) { const double dd = fabs((double)ref[i] - lg[(size_t)t * c->vocab + i]); if (dd > worst) worst = dd; }
+        int br = 0, bt = 0;
+        for (int i = 0; i < c->vocab; i++) {
+            const double dd = fabs((double)ref[i] - lg[(size_t)t * c->vocab + i]); if (dd > worst) worst = dd;
+            if (fabs((double)ref[i]) > lmax) lmax = fabs((double)ref[i]);
+            if (ref[i] > ref[br]) br = i;
+            if (lg[(size_t)t * c->vocab + i] > lg[(size_t)t * c->vocab + bt]) bt = i;
+        }
+        agree += br == bt;
     }
-    printf("forward de treino x motor: maior diferenca nos logits %.2e (%d posicoes)\n", worst, T);
-    int fails = worst > 1e-3;
-    /* 2. gradiente analitico x diferenca central na direcao de um vetor aleatorio, tensor por tensor
-          (a direcao inteira da um sinal muito maior que um peso so, entao o arredondamento do float pesa pouco) */
+    layer_tap = NULL; cpu_exact = 0; gpu.force_cpu = gc_fc;
+    if (gc_k2) { free(gc_k2); free(gc_v2); m->kcache = NULL; m->vcache = NULL; m->kh = gc_kh; m->vh = gc_vh; m->kq8 = gc_kq; m->vq8 = gc_vq; }
+    if (gc_tap_x) {                                   /* erro por camada: max |motor - treino| / max |motor| */
+        printf("estado depois de cada camada, motor x treino (erro relativo ao maior valor):");
+        for (int l = 0; l < c->n_layers; l++) {
+            const float *tr = l + 1 < c->n_layers ? A.x + (size_t)(l + 1) * T * c->dim : A.xf, *en = gc_tap_x + (size_t)l * T * c->dim;
+            double dm = 0, xm = 0;
+            for (size_t i = 0; i < (size_t)T * c->dim; i++) { const double dd = fabs((double)tr[i] - en[i]); if (dd > dm) dm = dd; if (fabs(en[i]) > xm) xm = fabs(en[i]); }
+            printf(" %d:%.1e", l, xm > 0 ? dm / xm : dm);
+        }
+        printf("\n");
+        free(gc_tap_x); gc_tap_x = NULL;
+    }
+    printf("forward de treino x motor: maior diferenca nos logits %.2e (%d posicoes; maior logit em modulo %.1f; mesmo token mais provavel em %d de %d)\n",
+           worst, T, lmax, agree, T);
+    /* limite da parte 1: 1e-3 absoluto. No modo amostrado (modelo real: dezenas de camadas, estado residual de centenas, as
+       duas contas em float somam em ordens diferentes) o limite e relativo, 1e-3 do maior logit. O motor roda aqui em float
+       (cpu_exact, cache em float): sem isso a entrada quantizada dos produtos e o cache fp16 davam ate 1 logit de diferenca
+       no Gemma 4 26B-A4B. O token mais provavel nao entra no criterio: com a diferenca dentro do limite ele so troca num
+       empate (margem menor que 2x o limite). */
+    const double lim = sampled && lmax > 1.0 ? 1e-3 * lmax : 1e-3;
+    int fails = worst > lim;
+    if (sampled) printf("  limite desta parte: %.2e (1e-3 do maior logit): %s\n", lim, fails ? "FALHOU" : "ok");
+    fflush(stdout);
+    if (sampled) {
+        double maxrel = 0; int checked = 0;
+        fails += gc_sampled(m, &tt, toks, mask, &A, T, &S, gc_t0, &checked, &maxrel);
+        printf("conferido: forward de treino x motor em %d posicoes (todas as %d camadas); gradiente de adaptadores de posto 3 e de normas em %d de %d camadas, "
+               "com os especialistas mais escolhidos (%d partes)\n", T, c->n_layers, S.n, c->n_layers, checked);
+        printf("nao conferido: tensores inteiros em float (matrizes), embedding e matriz de saida, as outras %d camadas, os outros especialistas, "
+               "os metodos de ajuste fino (neftune, dropout, suavizacao, ancora KL, DoRA)\n", c->n_layers - S.n);
+        printf(fails ? "gradcheck: FALHOU (amostrado, %.0f s)\n" : "gradcheck: ok (amostrado, %.0f s)\n", now_sec() - gc_t0);
+        tact_free(&A); free(lg); free(toks); free(mask);
+        return fails != 0;
+    }
+    /* 2. gradiente analitico x diferenca central na direcao de um vetor aleatorio, tensor por tensor */
     tt_select(&tt, "all");
     double maxrel = 0;
     int checked = 0;
@@ -2482,53 +2812,10 @@ static int train_gradcheck(Model *m, int T) {
     t_step(m, &tt, toks, mask, &A, 1, NULL);
     A.fixsel = 1;          /* MoE: as diferencas finitas usam os mesmos escolhidos (a derivada so existe com a escolha fixa) */
     for (int i = 0; i < tt.n; i++) for (int part = 0; part < 3; part++) {
-        TPar *p = &tt.p[i];
-        float *W = part == 0 ? p->w : part == 1 ? p->a : p->b;
-        const float *G = part == 0 ? p->g : part == 1 ? p->ga : p->gb;
-        if (!W) continue;
-        const size_t n = part == 0 ? p->rows * p->cols : part == 1 ? (size_t)p->r * p->cols : p->rows * (size_t)p->r;
-        float *u = xalloc(n, 4), *w0 = xalloc(n, 4);
-        memcpy(w0, W, n * 4);
-        double wn = 0, un = 0, gu = 0;
-        for (size_t j = 0; j < n; j++) wn += (double)w0[j] * w0[j];
-        for (size_t j = 0; j < n; j++) {
-            const int used = part || i != tt.tok || (int)(j / p->cols) < c->vocab;
-            u[j] = used ? (float)rand() / RAND_MAX - 0.5f : 0.0f;
-            un += (double)u[j] * u[j];
-        }
-        const double hs0 = getenv("KATANA_GC_H") ? atof(getenv("KATANA_GC_H")) : 1.0;   /* escala do passo (para conferir a convergencia) */
-        const double wl = 1e-3 * sqrt(wn);
-        for (size_t j = 0; j < n; j++) gu += (double)G[j] * u[j];
-        double nd[2] = {0, 0}, num = 0, rel = 1;
-        /* dois tamanhos de passo (o segundo so se o primeiro nao fecha): o pequeno sofre com o ruido do float (na GPU as somas
-           mudam de ordem), o grande com a curvatura; um gradiente errado erra nos dois */
-        for (int tries = 0; tries < 2; tries++) {
-            const double hs = hs0 * (tries ? 4.0 : 1.0), h = hs * (wl > 2e-2 ? wl : 2e-2) / sqrt(un);    /* passo com piso: tensor pequeno da sinal pequeno */
-            for (int r = 0; r < 2; r++) {                     /* diferenca central com h e h/2 */
-                const double hh = r ? h / 2 : h;
-                for (size_t j = 0; j < n; j++) W[j] = w0[j] + (float)(hh * u[j]);
-                tg.ver++;                                     /* o mestre mudou: a copia da GPU sobe de novo */
-                const double lp = t_step(m, &tt, toks, mask, &A, 0, NULL);
-                for (size_t j = 0; j < n; j++) W[j] = w0[j] - (float)(hh * u[j]);
-                tg.ver++;
-                const double lm = t_step(m, &tt, toks, mask, &A, 0, NULL);
-                nd[r] = (lp - lm) / (2.0 * hh);
-            }
-            /* duas estimativas: diferenca central simples (menos ruido do float) e Richardson (sem o erro de curvatura de
-               ordem h^2); vale a que chega mais perto. Um gradiente errado erra nas duas. */
-            const double nr = (4.0 * nd[1] - nd[0]) / 3.0;
-            num = fabs(nr - gu) < fabs(nd[0] - gu) ? nr : nd[0];
-            rel = fabs(num - gu) / (fabs(num) + fabs(gu) + 1e-8);
-            if (fabs(num - gu) <= 1e-2 * (fabs(num) + fabs(gu)) + 1e-4) break;
-        }
-        memcpy(W, w0, n * 4);
-        tg.ver++;
-        /* tolerancia: 1% relativo mais um piso absoluto de 1e-4 (o arredondamento do float domina nos gradientes pequenos) */
-        if (getenv("KATANA_GC_VERBOSE") && rel > 1e-2) printf("  (dentro da tolerancia) %s part %d: %.3g x %.3g\n", p->name, part, gu, num);
-        if (rel > maxrel) maxrel = rel;
-        if (fabs(num - gu) > 1e-2 * (fabs(num) + fabs(gu)) + 1e-4) { printf("  %s%s: analitico %.6g numerico %.6g (rel %.3g)\n", p->name, part == 1 ? " (A)" : part == 2 ? " (B)" : "", gu, num, rel); fails++; }
+        const TPar *p = &tt.p[i];
+        if (!(part == 0 ? p->w : part == 1 ? p->a : p->b)) continue;
+        fails += gc_one(m, &tt, toks, mask, &A, i, part, &maxrel, NULL);
         checked++;
-        free(u); free(w0);
     }
     }
     printf("gradientes: %d conferidos (tensores inteiros e adaptadores A/B, derivada direcional), maior erro relativo %.2e\n", checked, maxrel);
@@ -2933,6 +3220,7 @@ static int train_main(Model *m, const char *model_path, int argc, char **argv) {
             }
         }
         H0.T = seq; tact_free(&H0);
+        t_mem_phase("o calor dos especialistas");
         double cov = 0; int nl = 0;
         for (int l = 0; l < L; l++) {
             if (tt.rt[l] < 0) continue;
@@ -2990,6 +3278,7 @@ static int train_main(Model *m, const char *model_path, int argc, char **argv) {
             free(srt);
         }
         tact_free(&PA); free(nrm);
+        t_mem_phase("a sonda");
         if (probe_top <= 0) return 0;
     }
     /* --mix fonte=peso,...: cada passo tira a janela da fonte mais atrasada em relacao a sua parte (exato a menos de
@@ -3037,6 +3326,7 @@ static int train_main(Model *m, const char *model_path, int argc, char **argv) {
         base_val = tm_baseline(m, &tt, &A, &vas, seq, resume == NULL && !tm.pissa);
         if (base_val < 0) return 1;
         if (!tm.allow_worse) best = sig = base_val;     /* so grava (e so conta como melhora) um estado que vence o base */
+        t_mem_phase("a validacao do modelo base");
     }
     long toks = 0;
     int diverged = 0, nskip = 0;
@@ -3125,12 +3415,14 @@ static int train_main(Model *m, const char *model_path, int argc, char **argv) {
             if (signif) { sig = vl; bad = 0; }
             else if (patience && ++bad >= patience) { printf("parada antecipada: %d avaliacoes sem melhorar%s\n", bad, minrel > 0 ? " o suficiente" : ""); done = 1; }
             tm_eval_done(&tt, uema);
+            t_mem_phase("a validacao");
         }
         fflush(stdout);
         if (done) break;
     }
     if (st > steps) st = steps;
     free(ord);
+    t_mem_phase("os passos");
     if (g_skips) printf("guardas: %d passos pulados (perda/gradiente nao finitos ou pico de perda)\n", g_skips);
     if (vas.n) {                                                       /* base x melhor, por fonte */
         if (saved) {
@@ -3143,9 +3435,10 @@ static int train_main(Model *m, const char *model_path, int argc, char **argv) {
                 base_val, diverged ? " (o treino divergiu)" : "");
         printf("resultado: {\"out\": null, \"steps\": %d, \"train_loss\": null, \"val_loss\": null, \"base_val_loss\": %.6f, \"best_step\": 0, \"refused\": true}\n", st, base_val);
         A.T = seq; tact_free(&A);
+        t_mem_phase("o treino");
         return 2;
     }
-    if (diverged && !saved && !tm.allow_worse) { fprintf(stderr, "o treino divergiu e nada foi gravado\n"); A.T = seq; tact_free(&A); return 2; }
+    if (diverged && !saved && !tm.allow_worse) { fprintf(stderr, "o treino divergiu e nada foi gravado\n"); A.T = seq; tact_free(&A); t_mem_phase("o treino"); return 2; }
     if (mix) {
         printf("mistura realizada:");
         for (int s = 0; s < g_ntsrc; s++) { printf(" %s %ld janelas (%.0f%%)", g_tsrc[s], mcnt[s], mdrawn ? 100.0 * mcnt[s] / mdrawn : 0.0); free(mord[s]); }
@@ -3185,5 +3478,6 @@ static int train_main(Model *m, const char *model_path, int argc, char **argv) {
            oe, st, fin, vb, bb, best_step, nlines, vlines);
     if (lf) { fprintf(lf, "{\"final_train_loss\": %.6f, \"best_val_loss\": %s, \"best_step\": %d}\n", fin, vb, best_step); fclose(lf); }
     A.T = seq; tact_free(&A);
+    t_mem_phase("o treino");
     return 0;
 }

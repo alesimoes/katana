@@ -5,6 +5,32 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-05, evening): trainer memory and gradcheck on the real model
+
+Branch `worktree-agent-a855aa4b5e663521c` (not merged). Details: `docs/specialization.md`, "How correctness is checked"
+and "Limits today".
+
+- **Trainer memory.** The attention-backward accumulators are no longer a static buffer that is never freed (they are
+  compact and returned per call); the `W^T dy` accumulator is kept only up to 64 MB; the trainer returns memory to the
+  system at the end of each phase (`malloc_trim`); the `KATANA_TRAIN_PROF` class table has a mutex. Measured only on a
+  wide tiny model (dim 1024, 512-token windows, 3 steps): peak 240 MB -> 204 MB, resident between phases 128 MB, same
+  final loss. Not measured on a real model.
+- **`katana gradcheck` on a real model** runs a sampled check instead of refusing (`KATANA_GC_SECONDS`, default 1200).
+  Qwen3.6-35B-A3B: 211 of 211 gradient parts inside the tolerance in 6 of 40 layers, peak 6.6 GB, 11 min 23 s; the
+  forward comparison gave 2.68e-3 (1.5e-4 relative), which is why that test now has a relative limit on real models.
+- **Rerun after the review (engine reference in float):** Qwen3.6 with `KATANA_TRAIN_GPU=0`: forward 3.5e-5 (was 2.68e-3
+  against the quantized engine path), 211 of 211 gradient parts ok, peak 6.9 GB, 26 min wall (machine shared). With the
+  GPU on (fp16 products) the same check gave 22 parts at 2-40% error: finite differences need the float CPU path, so run
+  the sampled gradcheck with `KATANA_TRAIN_GPU=0`.
+- **Gemma 4 26B-A4B, parked (owner: Qwen3.6 only for now).** Found so far: the forward mismatch (0.99 on a logit) was
+  the engine reference, not the trainer. Part 1 now runs the engine in float (`cpu_exact`, float K/V cache) and, on
+  Gemma 4, prints the error after each layer: all 30 layers within 1e-4 relative, logits 7.5e-3 at max 28.5, same
+  argmax 12/12. Still open: 11 of 229 gradient parts outside the tolerance (layer 5, the first global layer:
+  `attn_norm` -0.203 analytic vs -0.493 numeric, `pre_ffw_norm_2` 0.009 vs 0.357; adapters 2-7% off elsewhere). Not
+  yet known whether it is a backward bug or finite-difference noise; next step: `KATANA_GC_ONLY=blk.5.
+  KATANA_GC_VERBOSE=2` with `KATANA_GC_H=1` and `0.25` (a stable numeric value across step sizes means a backward bug).
+- GLM-4.7-Flash: the trainer does not support the architecture; nothing run.
+
 ## Update (2026-12-05, evening): model dialect review fixes
 
 Details: `docs/dialect.md`. Compiles; `calltest` (with new dialect cases), `compacttest` and `dialecttest` pass. Nothing measured.
