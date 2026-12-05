@@ -23,6 +23,28 @@ and "Limits today".
   layer where the training forward leaves the engine on the real model.
 - GLM-4.7-Flash: the trainer does not support the architecture; nothing run.
 
+## Update (2026-12-05, evening): model dialect review fixes
+
+Details: `docs/dialect.md`. Compiles; `calltest` (with new dialect cases), `compacttest` and `dialecttest` pass. Nothing measured.
+
+- **Fixed.** Later user turns are trimmed when (and only when) the model template trims (`trim_user`, found by a probe);
+  the history re-render (session, importer, compaction) trims the same way; `|trim`/`strip()` remove Unicode spaces
+  like the template language. GLM with `KATANA_THINK=0`: `tf_asst` is `<|assistant|>` and `answer_pre`/`answer_off` are
+  `</think>` (before, the close leaked into `tf_asst` and the answer start was empty). A failed render stops with the
+  reason instead of sending an empty prompt. Dead code removed (`dl_results`, `dl_user_turn`, `tf_sys`, `turn_text`,
+  `g4_answer_pre`, the always-true `cml`, probe-only fields). Tiny model templates now trim and the Gemma 4 one opens
+  the thought channel after results.
+- **GLM separator, open.** Teacher/imported GLM turns write `</think>\n<tool_call>` (unchanged from before); the real
+  GLM-4.7 template renders a past turn as `</think><tool_call>` (and `<think>r</think>text<tool_call>`, no newline).
+  Changing it changes GLM training text: owner decision.
+- **Pending (from the review).**
+  - Hand-written marks still left: `src/agent/delegate.c` (results), `src/agent/context.c` (tool result shrink,
+    summary turn), `src/agent/loop.c` (tool results assembled per format), `src/agent/teacher.c`, `src/app/openai.c`
+    (past answers, tool results, calls), `src/app/importer.c` (`im_think`, results), `src/app/snaptest.c`.
+  - `g_dlf` is a global rebuilt at every `load_model` (`src/engine/model.c`); two models in one process share it.
+  - `chat_fmt = 0` means "any template that is not Gemma 4 nor GLM" (`src/engine/model.c`); the remaining `chat_fmt`
+    checks should ask the dialect instead.
+
 ## Update (2026-12-05, later): one prompt for base and spec; curriculum v3
 
 - **Changed.** The prompt with a spec is byte-identical to the production prompt (declarations and call format kept).
@@ -146,7 +168,7 @@ lines. Each one was traced to a cause:
   curriculum generated before this has a slightly different prompt. (3) The UIOE limits form kept only the first 3
   clauses of `Not found / limits` and cut the conversation clauses (earlier todo list still open, facts already given),
   while the loop leaves those notes out whenever a block is sent: the reminder was lost (`src/uioe/ctxb.c`).
-  (4) `plugins/teacher-anthropic/run` was not executable in git.
+  (4) `plugins/teacher-external/run` was not executable in git.
 - **Stale tests updated.** The scripted teachers still required `ToolSearch` among the declared tools (it is no longer
   declared since the direct calls of 2026-12-03); "esqueca" is a cancel since 2026-11-27 and drops the old list, so
   the plan-change scenario now checks both a plain new message (the open-list note) and a cancel (the cancel note);
@@ -543,7 +565,7 @@ Done, not measured: prefix cache for the small-context Vulkan graph of Qwen3.6 (
 
 To resume: `plan.md` (backlog T1 to T7 and the current goal), then `uioe.md` section 6 for U10, then `curriculum.md` for the data.
 
-**2026-11-23, the teacher is an external plugin.** The vendor part of teacher mode left the binary: `src/agent/teacher.c` now runs a configured program (`KATANA_TEACHER_CMD`, `~/.katana/teacher.cmd` or `~/.katana/plugins/teacher/run`) with a JSON-lines protocol (`docs/teacher-protocol.md`) and keeps everything vendor-free (rewrite in the student's syntax, history and KV cache, `<session>.teacher`, `export --teacher`, on/off in the middle of a conversation). The Messages API and CLI connections, key reading, default model/URL/effort and the fallback are in `plugins/teacher-anthropic/` (Python, standard library). Install it once (`ln -s plugins/teacher-anthropic ~/.katana/plugins/teacher`) or the teacher refuses to turn on. `/teacher api|cli` are gone (use `KATANA_TEACHER_VIA`). Checked: build; a shell stand-in teacher (text + tool call) on a tiny model through `/teacher on`, tool ran, `export --teacher` ok; the plugin against its mock API server (6 requests accepted, signed reasoning round trip, 6 teacher spans); `tools/tooltest/channel.sh` 76/0; the plugin's cli connection with a fake program. **Not checked**: the plugin against the real API and the real `claude` program (no key), the rest of `tools/traintest/run.sh`, `tools/tooltest/launch.sh`/`extend.sh`/`console_pty.py`, `tools/servertest` (scripts updated, not re-run), the desktop build (QML/C++ text and defaults only changed).
+**2026-11-23, the teacher is an external plugin.** The vendor part of teacher mode left the binary: `src/agent/teacher.c` now runs a configured program (`KATANA_TEACHER_CMD`, `~/.katana/teacher.cmd` or `~/.katana/plugins/teacher/run`) with a JSON-lines protocol (`docs/teacher-protocol.md`) and keeps everything vendor-free (rewrite in the student's syntax, history and KV cache, `<session>.teacher`, `export --teacher`, on/off in the middle of a conversation). The Messages API and CLI connections, key reading, default model/URL/effort and the fallback are in `plugins/teacher-external/` (Python, standard library). Install it once (`ln -s plugins/teacher-external ~/.katana/plugins/teacher`) or the teacher refuses to turn on. `/teacher api|cli` are gone (use `KATANA_TEACHER_VIA`). Checked: build; a shell stand-in teacher (text + tool call) on a tiny model through `/teacher on`, tool ran, `export --teacher` ok; the plugin against its mock API server (6 requests accepted, signed reasoning round trip, 6 teacher spans); `tools/tooltest/channel.sh` 76/0; the plugin's cli connection with a fake program. **Not checked**: the plugin against the real API and the real `claude` program (no key), the rest of `tools/traintest/run.sh`, `tools/tooltest/launch.sh`/`extend.sh`/`console_pty.py`, `tools/servertest` (scripts updated, not re-run), the desktop build (QML/C++ text and defaults only changed).
 
 **2026-11-27, expert bundle: one read per expert.** `katana bundle <model.gguf>` writes `<model.gguf>.exb` (gate, up and
 down of each expert contiguous, page-aligned record, same bytes and 64-byte alignment as the GGUF); with
@@ -807,7 +829,7 @@ before and after, on Qwen3.6 and Gemma 4, is the measurement to do next.
 ## 0s. Teacher mode in the agent and the desktop (2026-11-20)
 
 
-*Since 2026-11-23 the vendor-specific parts below (Messages API, `claude -p`, key, defaults) live in the plugin `plugins/teacher-anthropic/`; the binary speaks `docs/teacher-protocol.md`. The text that follows is the history of what was built.*
+*Since 2026-11-23 the vendor-specific parts below (Messages API, `claude -p`, key, defaults) live in the plugin `plugins/teacher-external/`; the binary speaks `docs/teacher-protocol.md`. The text that follows is the history of what was built.*
 
 Owner request: when the local model cannot finish a task, a larger model does it inside the same agent, and its
 answers become training data for the local model.
@@ -848,7 +870,7 @@ answers become training data for the local model.
   them (compacted sessions included: the teacher saw the whole conversation). Then `katana train`.
 - *Desktop*: "professor" button beside "plano" (marker `TEACHER 0|1 model`, error marker `TEACHERR`), key and model
   dialog (also in the settings popup); the state is remembered between runs.
-- *Measured*: only against a stand-in API (`plugins/teacher-anthropic/test/mock_api.py`, which rejects requests the real API
+- *Measured*: only against a stand-in API (`plugins/teacher-external/test/mock_api.py`, which rejects requests the real API
   would reject: roles, tool_use/tool_result pairing, changed thinking blocks, sampling parameters). Tiny model: 6
   requests accepted over a session, a resume and a mid-conversation switch; step 10 of `tools/traintest/run.sh`.
   Qwen-AgentWorld on the GPU, one run: 3 teacher turns, then the local model answered a follow-up from the same
@@ -1559,7 +1581,6 @@ Went into main in this session:
 - **Batch prompt of the MoEs on Vulkan** (qwen3moe, olmoe): Qwen3-30B prompt ~48 -> ~145 tok/s; OLMoE ~140 -> ~370.
   Batch attention in fp32 in precise mode (fp16 turned into near-tied router choices).
 - **New architectures**: `gemma4` (Google, hybrid Vulkan), `gpt-oss` (OpenAI, CPU only), `glm4`/`glm4moe` (Zhipu, CPU only).
-  Conversation formats: gpt-oss harmony = `chat_fmt` 9; glm = `chat_fmt` 10 (collision resolved at the merge).
 - **`gemma4` expert cache** fits the 8 slots (uses up to 91% of the VRAM only in the near-fit): cold generation 0.8 -> 3.4 tok/s.
 - **`katana prepare <model>`**: inspects model+machine, decides the plan, generates shards/heat and saves a per-model profile
   (`<model>.gguf.ktn.prof`); chat/serve/agent use the profile on their own; user variable wins.
@@ -1588,8 +1609,8 @@ Note: the expert cache is only worthwhile for MoE; on dense models the equivalen
 
 - Dense models (`llama`, `qwen2`, `qwen3`) and mixture-of-experts models (`olmoe`, `qwen3moe`, `deepseek2`,
   `qwen35moe`, `gemma4`, `gpt-oss`) from GGUF. `gemma4` (see 2.2b) has correct CPU and a hybrid path on
-  Vulkan; it still needs to be measured on the free GPU. `gpt-oss` (see 2.2c) has correct CPU, tokenizer, harmony conversation and
-  agent with tools; the Vulkan path is missing (CPU only for now).
+  Vulkan; it still needs to be measured on the free GPU. `gpt-oss` (see 2.2c) has correct CPU and tokenizer; its hand-written harmony
+  conversation and tool format were removed with the model dialect; the Vulkan path is missing (CPU only for now).
 - Two GPU backends, chosen by `KATANA_BACKEND`:
   - `opencl` (default): everything, including MoE with expert cache and models larger than the VRAM.
   - `vulkan`: only dense models that fit entirely in the VRAM; generation with recorded graph and batch prompt with
@@ -1733,15 +1754,8 @@ reference (`ref/llama-src`: `src/models/openai-moe.cpp`, `llama-graph.cpp`, `lla
 - `gpt-4o`/o200k tokenizer (byte-level BPE with the rule of upper-case*/lower-case+, contractions, numbers 1-3,
   punctuation with `\r\n/`, spaces): new pre-tokenizer `PRE_GPT4O` (`match_gpt4o`). **29/29** cases match
   the reference's `llama-tokenize` (ASCII, CJK, accents, code, camelCase, ALLCAPS, URLs).
-- **Harmony** conversation (`chat_fmt = 9`): system message (You are ChatGPT... Reasoning: low/high...
-  channels), developer with the user prompt, turn `<|start|>user<|message|>...<|end|>` and
-  `<|start|>assistant`. **Reasoning off by default** (the answer already starts at
-  `<|channel|>final<|message|>`); `KATANA_THINK=1` opens the analysis channel (shown as `[raciocinio]`).
-  `gen_console` understands the channels (only stops at `<|return|>` / `<|call|>`). Control tokens
-  (200002 return, 200005 channel, 200006 start, 200007 end, 200008 message, 200012 call) come from the text.
-- Agent with **tools in harmony format**: `go_agent_sys` converts the `<tools>` list to the TypeScript
-  namespace; the model calls `...to=functions.name...<|message|>{args}<|call|>`, the agent
-  executes and returns `<|start|>functions.name to=assistant<|channel|>commentary<|message|>...<|end|>`.
+- The hand-written harmony conversation and tool format were removed (2026-12-05) with the model dialect
+  (`docs/dialect.md`); conversation goes through the model's own template like every model.
 - `gpu_setup` sends `gpt-oss` to the CPU (guard); no Vulkan path yet.
 
 **Pending for gpt-oss**:

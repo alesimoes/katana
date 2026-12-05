@@ -185,13 +185,17 @@ static int ksx_messages(const char *path, TrOpt *o, int only_teacher, Buf *l, co
     return 1;
 }
 
-/* texto -> UTF-8 valido (bytes invalidos viram U+FFFD) com o mapa de posicoes antigas para novas */
+/* texto -> UTF-8 valido (cada subparte invalida vira um U+FFFD) com o mapa de posicoes antigas para novas */
 static char *ksx_clean(const char *s, size_t n, size_t *on, size_t **map) {
     char *o = xalloc(n * 3 + 8, 1); size_t *mp = xalloc(n + 1, sizeof(size_t)), k = 0;
     for (size_t i = 0; i < n; ) {
         mp[i] = k;
         const size_t q = (unsigned char)s[i] < 0x80 ? 1 : utf8_seq((const unsigned char *)s + i, n - i);
-        if (!q) { memcpy(o + k, "\xEF\xBF\xBD", 3); k += 3; i++; continue; }
+        if (!q) {                          /* um U+FFFD por subparte invalida, como o ksess2jsonl.py */
+            const size_t b = utf8_bad((const unsigned char *)s + i, n - i);
+            for (size_t j = 0; j < b; j++) mp[i + j] = k;
+            memcpy(o + k, "\xEF\xBF\xBD", 3); k += 3; i += b; continue;
+        }
         for (size_t j = 1; j < q; j++) mp[i + j] = k;
         memcpy(o + k, s + i, q); k += q; i += q;
     }

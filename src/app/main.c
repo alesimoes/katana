@@ -50,10 +50,10 @@ static int toktest(Model *m, const char *path, int chat) {
         }
         char *t1 = xalloc(strlen(fld[1]) + 8192, 1), *t2 = xalloc(strlen(fld[1]) + strlen(fld[2]) + strlen(fld[3]) + 16384, 1);
         char *tmp = xalloc(strlen(fld[3]) + 8192, 1);
-        turn_text(c, t1, strlen(fld[1]) + 8192, fld[0], fld[1], 1);
+        if (!dl_turn(t1, strlen(fld[1]) + 8192, fld[0], fld[1], 1)) exit(1);
         /* a resposta simulada: o que o modelo geraria. O DeepSeek gera um espaco logo depois de "Assistant:" */
-        snprintf(t2, strlen(fld[1]) + strlen(fld[2]) + strlen(fld[3]) + 16384, "%s%s%s", t1, c->chat_fmt == 5 ? " " : "", fld[2]);
-        turn_text(c, tmp, strlen(fld[3]) + 8192, NULL, fld[3], 0);
+        snprintf(t2, strlen(fld[1]) + strlen(fld[2]) + strlen(fld[3]) + 16384, "%s%s%s", t1, "", fld[2]);
+        dl_turn(tmp, strlen(fld[3]) + 8192, NULL, fld[3], 0);
         strcat(t2, tmp);
         const char *pre = (c->add_bos && c->bos >= 0) ? c->bos_text : "";
         tt_hexline(pre, t1); tt_print(m, t1, 1);
@@ -106,8 +106,7 @@ static int tokenize_cmd(Model *m, const char *path, int show_ids) {
         Buf t = {0};
         const char *sys = NULL;
         int first = 1, prev = ids.n;
-        static const char *FMT[] = {"ChatML", "Llama 3", "Zephyr", "[INST]", "texto", "DeepSeek", "Kimi", "OLMoE", "Gemma 4", "harmony", "GLM-4"};
-        printf("conversa, formato %s\n", c->chat_fmt >= 0 && c->chat_fmt <= 10 ? FMT[c->chat_fmt] : "?");
+        printf("conversa, no formato do template do modelo\n");
         for (char *p = in.p; *p; ) {
             char *e = strchr(p, '\n'); size_t l = e ? (size_t)(e - p) : strlen(p);
             if (e) *e = 0;
@@ -123,7 +122,7 @@ static int tokenize_cmd(Model *m, const char *path, int show_ids) {
                     if (strcmp(p, "user") == 0) {
                         size_t cap = strlen(msg) + (sys ? strlen(sys) : 0) + 8192;
                         char *o = xalloc(cap, 1);
-                        turn_text(c, o, cap, first ? sys : NULL, msg, first);
+                        if (!dl_turn(o, cap, first ? sys : NULL, msg, first)) exit(1);
                         buf_str(&t, o); free(o);
                         first = 0;
                     } else buf_str(&t, msg);   /* resposta do assistente: o texto que o modelo geraria (fecho no proximo turno) */
@@ -1053,6 +1052,7 @@ static int run_main(int argc, char **argv) {
     if (argc >= 2 && strcmp(argv[1], "vision") == 0) return vision_main(argc - 2, argv + 2);
     if (argc >= 2 && strcmp(argv[1], "compacttest") == 0) return compact_test();
     if (argc == 2 && strcmp(argv[1], "calltest") == 0) return calltest();
+    if (argc >= 2 && argc <= 3 && strcmp(argv[1], "dialecttest") == 0) return dialect_test(argc == 3 ? argv[2] : "models");
     if (argc == 2 && strcmp(argv[1], "samplertest") == 0) return samplertest();
     if (argc == 3 && strcmp(argv[1], "toolrun") == 0 && strcmp(argv[2], "notes") == 0) {
         /* teste: como toolrun, mas com as notas que o laco anexa e a decisao do fim do pedido. Linha "USER": pedido novo;
@@ -1390,6 +1390,13 @@ static int run_main(int argc, char **argv) {
         if (n) printf("%s\n", out); else printf("(nada para entregar: nenhum trecho casa com o pedido)\n");
         return 0;
     }
+    if (argc == 3 && strcmp(argv[1], "dialect") == 0) {     /* as pecas da conversa achadas no template do modelo (sem os pesos) */
+        g_vocab_only = 1;
+        Model m; memset(&m, 0, sizeof m);
+        load_model(&m, argv[2]);
+        dl_form_print(&m.tk);
+        return !g_dlf.ok;
+    }
     if (argc >= 3 && strcmp(argv[1], "tokenize") == 0) {    /* contagem de tokens de texto ou conversa, sem os pesos */
         g_vocab_only = 1;
         const char *src = NULL; int ids = 0;
@@ -1450,7 +1457,7 @@ static int run_main(int argc, char **argv) {
 
         size_t n = strlen(argv[3]) + 8192;
         char *p = xalloc(n, 1);
-        turn_text(&m.cfg, p, n, getenv("KATANA_SYSTEM"), argv[3], 1);
+        if (!dl_turn(p, n, getenv("KATANA_SYSTEM"), argv[3], 1)) return 1;
         return generate(&m, p, max_tokens, temp, 0);
     }
     main_usage(stderr);

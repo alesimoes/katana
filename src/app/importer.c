@@ -199,7 +199,7 @@ static void im_think(const Config *c, Buf *out, const char *reason) {
         if (g4_think()) { buf_str(out, "<|channel>thought\n"); if (reason) buf_str(out, reason); buf_str(out, "<channel|>"); }
         return;
     }
-    const char *tp = think_pre(c);
+    const char *tp = think_pre();
     if (!c->think || !*tp) return;
     if (!strcmp(tp, "<think>\n")) { buf_str(out, "<think>\n"); if (reason) buf_str(out, reason); buf_str(out, "\n</think>\n\n"); }
     else if (!strcmp(tp, "<think>")) { buf_str(out, "<think>"); if (reason) buf_str(out, reason); buf_str(out, "</think>"); }
@@ -439,7 +439,7 @@ static int im_line0(const Config *c, const char *line, const char *sys_fixed, in
                 }
                 long a0 = (long)(at - s0);
                 /* --mask-prefill: o comeco da fala que o proprio motor escreve (think_pre: "<think>\n", ou o bloco vazio com KATANA_THINK=0) nao e alvo */
-                const char *tp = g_im_mask_prefill ? think_pre(c) : "";
+                const char *tp = g_im_mask_prefill ? think_pre() : "";
                 if (*tp && !strncmp(at, tp, strlen(tp)) && strlen(h.v[i].s) > strlen(tp)) a0 += (long)strlen(tp);
                 sp[2 * nsp] = a0; sp[2 * nsp + 1] = (long)(at - s0) + (long)strlen(h.v[i].s); nsp++;
             }
@@ -447,7 +447,7 @@ static int im_line0(const Config *c, const char *line, const char *sys_fixed, in
         }
         if (!nsp) { free(r.p); free(sp); free(rq); *why = "no model turn selected for the loss"; goto fail; }
         pre.n = h.n; ah_render(&pre, sys.p ? sys.p : "", &r);
-        if (h.v[h.n - 1].role == 'a') buf_str(&r, c->chat_fmt == 8 ? "<turn|>" : c->chat_fmt == 10 ? "<|user|>" : "<|im_end|>");
+        if (h.v[h.n - 1].role == 'a') buf_str(&r, g_dlf.stop_text);      /* fim da resposta, achado no template */
         static const char *stops[] = { "<|im_end|>", "<|tool_response>", "<turn|>", "<|observation|>", "<|user|>" };
         Buf o = {0};
         buf_str(&o, "{\"source\": \"import\", \"exact\": true, \"text\": \"");

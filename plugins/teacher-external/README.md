@@ -1,4 +1,4 @@
-# teacher-anthropic: a katana teacher plugin
+# teacher-external: a katana teacher plugin
 
 Third-party plugin for katana's teacher mode (protocol: `docs/teacher-protocol.md`). It lets a larger model, reached
 through the Anthropic Messages API, answer in place of the local model. It is a standalone Python 3 program (standard
@@ -20,13 +20,13 @@ Pick one:
 ```sh
 # 1. a folder katana finds by itself (~/.katana/plugins/teacher/run)
 mkdir -p ~/.katana/plugins
-ln -s "$PWD/plugins/teacher-anthropic" ~/.katana/plugins/teacher     # run from the katana repository root
+ln -s "$PWD/plugins/teacher-external" ~/.katana/plugins/teacher     # run from the katana repository root
 
 # 2. a command line in a file
-echo "python3 $PWD/plugins/teacher-anthropic/teacher.py" > ~/.katana/teacher.cmd
+echo "python3 $PWD/plugins/teacher-external/teacher.py" > ~/.katana/teacher.cmd
 
 # 3. an environment variable
-export KATANA_TEACHER_CMD="python3 $PWD/plugins/teacher-anthropic/teacher.py"
+export KATANA_TEACHER_CMD="python3 $PWD/plugins/teacher-external/teacher.py"
 ```
 
 Then, in the agent: `/teacher on` (or start with `KATANA_TEACHER=1`). `/teacher off` returns to the local model.

@@ -118,9 +118,9 @@ the local syntax) and noted in `<session>.teacher` (`message index`, `length`, `
 
 ## Plugins
 
-- `plugins/teacher-anthropic/`: a plugin for the Anthropic Messages API and, optionally, the `claude` command line
+- `plugins/teacher-external/`: a plugin for the Anthropic Messages API and, optionally, the `claude` command line
   program. See its README for installation and for the mapping of the old `KATANA_TEACHER_*` settings.
 
 Tests: `tools/traintest/mock_teacher_prog.py` is a scripted teacher speaking this protocol (used by
 `tools/traintest/run.sh`, `tools/tooltest/*` and `tools/servertest`); the plugin has its own mock server in
-`plugins/teacher-anthropic/test/`.
+`plugins/teacher-external/test/`.

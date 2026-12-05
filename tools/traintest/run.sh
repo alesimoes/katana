@@ -179,13 +179,13 @@ ok = len(r) == 3 and r[1]["accepted"] and not r[2]["accepted"] and r[1]["data"] 
 print("learn: %s" % ("ok (rodada 1 aceita, rodada 2 recusada, dados acumulados 6 -> 12)" if ok else "FALHOU %s" % r))
 sys.exit(0 if ok else 1)
 EOF
-# modo professor do agente: a API de mensagens de mentira (plugins/teacher-anthropic/test/mock_api.py) recusa pedido fora das
+# modo professor do agente: a API de mensagens de mentira (plugins/teacher-external/test/mock_api.py) recusa pedido fora das
 # regras; o professor grava um arquivo, confere e responde; depois a sessao e retomada com o professor ligado no
 # meio da conversa (historico refeito a partir da sessao) e o export --teacher marca so as falas dele
-python3 plugins/teacher-anthropic/test/mock_api.py 8199 "$D/tch_req.jsonl" & TMOCK=$!
+python3 plugins/teacher-external/test/mock_api.py 8199 "$D/tch_req.jsonl" & TMOCK=$!
 sleep 1
 mkdir -p "$D/tw"
-TENV="HOME=$D/home KATANA_CPU=1 KATANA_MAXTOK=24 KATANA_TEACHER_KEY=sk-mock-key KATANA_TEACHER_CMD=$PWD/plugins/teacher-anthropic/run KATANA_TEACHER_URL=http://127.0.0.1:8199"
+TENV="HOME=$D/home KATANA_CPU=1 KATANA_MAXTOK=24 KATANA_TEACHER_KEY=sk-mock-key KATANA_TEACHER_CMD=$PWD/plugins/teacher-external/run KATANA_TEACHER_URL=http://127.0.0.1:8199"
 (cd "$D/tw" && printf 'grave uma nota em nota.txt\n/exit\n' | env $TENV KATANA_TEACHER=1 $K agent "$D/agent.gguf" --sessao "$D/tch.ksess" >/dev/null 2>&1) || true
 (cd "$D/tw" && printf 'diga oi\n/teacher on\ngrave a nota de novo\n/exit\n' | env $TENV $K agent "$D/agent.gguf" --retomar "$D/tch.ksess" >/dev/null 2>&1) || true
 kill $TMOCK 2>/dev/null || true
@@ -207,21 +207,21 @@ EOF
 mkdir -p "$D/tw2"
 (cd "$D/tw2" && printf 'grave uma nota em nota.txt\n/exit\n' | HOME="$D/home" KATANA_CPU=1 KATANA_TEACHER=1 \
    KATANA_TEACHER_CMD="python3 $OLDPWD/tools/traintest/mock_teacher_prog.py" MOCK_TEACHER_LOG="$D/cli.jsonl" $K agent "$D/agent.gguf" >"$D/cli_out.txt" 2>/dev/null) || true
-# insistencia no erro: o professor repete a mesma chamada que falha; a 2a leva um aviso, a 3a e a 4a nao rodam, e a 4a
-# ja leva a ordem de encerrar e relatar ao usuario
+# insistencia no erro: o professor repete a mesma chamada que falha; a 2a diz que o resultado se repetiu, a 3a e a 4a nao
+# rodam, e a 4a ja diz que o pedido nao tem mais rodadas (so fatos, docs/harness.md secao 4)
 mkdir -p "$D/tw5"
 (cd "$D/tw5" && printf 'leia o arquivo\n/exit\n' | HOME="$D/home" KATANA_CPU=1 KATANA_TEACHER=1 MOCK_INSIST=1 MOCK_TOOLS=2 \
    KATANA_TEACHER_CMD="python3 $OLDPWD/tools/traintest/mock_teacher_prog.py" MOCK_TEACHER_LOG="$D/cli5.jsonl" $K agent "$D/agent.gguf" >"$D/cli5_out.txt" 2>/dev/null) || true
 if grep -q "Insistencia contida." "$D/cli5_out.txt" 2>/dev/null && [ "$(grep -c '"ok": true' "$D/cli5.jsonl" 2>/dev/null)" = 5 ]; then
-  echo "insistencia no erro: ok (aviso na 2a, recusa na 3a e na 4a, encerra e relata)"
+  echo "insistencia no erro: ok (resultado repetido na 2a, recusa na 3a e na 4a, fim das rodadas na 4a)"
 else echo "insistencia no erro: FALHOU"; tail -3 "$D/cli5_out.txt" 2>/dev/null | cut -c1-600; fail=1; fi
-# pre-requisito de fora: tres falhas em volta do mesmo programa levam a nota que o nomeia e manda seguir com o codigo
+# pre-requisito de fora: as falhas em volta do mesmo programa chegam so com os fatos (sem nota do motor); o codigo e escrito
 mkdir -p "$D/tw6"
 printf '#!/bin/sh\n[ "$1" = --help ] && { echo "usage: fakesdk build|install|auth"; exit 0; }\necho "Error: Operation unsupported: the SDK is not installed (requires login)"; exit 1\n' >"$D/tw6/fakesdk"; chmod +x "$D/tw6/fakesdk"
 (cd "$D/tw6" && printf 'faca o app\n/exit\n' | HOME="$D/home" KATANA_CPU=1 KATANA_TEACHER=1 MOCK_BLOCKED=1 MOCK_TOOLS=2 \
    KATANA_TEACHER_CMD="python3 $OLDPWD/tools/traintest/mock_teacher_prog.py" MOCK_TEACHER_LOG="$D/cli6.jsonl" $K agent "$D/agent.gguf" >"$D/cli6_out.txt" 2>/dev/null) || true
 if grep -q "Bloqueio relatado e codigo escrito." "$D/cli6_out.txt" 2>/dev/null && [ -f "$D/tw6/app.txt" ]; then
-  echo "pre-requisito de fora: ok (nota na 3a falha em volta de fakesdk, o codigo e escrito depois)"
+  echo "pre-requisito de fora: ok (falhas de fakesdk so com saida e codigo de saida, o codigo e escrito depois)"
 else echo "pre-requisito de fora: FALHOU"; grep -a "FALHA" "$D/cli6_out.txt" 2>/dev/null | cut -c1-600 | head -3; fail=1; fi
 # limite de rodadas por blocos (KATANA_ROUNDS=4): com progresso passa do bloco; sem progresso para no fim do primeiro
 for R in 1 2; do
@@ -230,17 +230,18 @@ for R in 1 2; do
      KATANA_TEACHER_CMD="python3 $OLDPWD/tools/traintest/mock_teacher_prog.py" MOCK_TEACHER_LOG="$D/cli7$R.jsonl" $K agent "$D/agent.gguf" >"$D/cli7${R}_out.txt" 2>/dev/null) || true
 done
 if grep -q "Dez arquivos gravados sem parar." "$D/cli71_out.txt" 2>/dev/null && [ "$(ls "$D/tw71" | wc -l)" = 10 ] && grep -q "Limite relatado." "$D/cli72_out.txt" 2>/dev/null; then
-  echo "limite de rodadas: ok (10 rodadas com progresso num bloco de 4; sem progresso, nota na 3a rodada)"
+  echo "limite de rodadas: ok (10 rodadas com progresso num bloco de 4; sem progresso, fim das rodadas na 3a)"
 else echo "limite de rodadas: FALHOU"; grep -a "FALHA" "$D/cli71_out.txt" "$D/cli72_out.txt" 2>/dev/null | cut -c1-300 | head -3; fail=1; fi
-# o usuario muda o plano: o lembrete da lista e a mensagem nova dizem que a mensagem mais nova vem primeiro; o cancelamento
-# ("esqueca") descarta a lista e leva a nota de cancelamento no lugar do lembrete
+# o usuario muda o plano: o lembrete da lista diz que a mensagem mais nova vem primeiro; a mensagem nova leva no bloco de
+# contexto a lista em aberto e o cabecalho que diz que o pedido decide; "esqueca" nao e detectado por palavra (a lista
+# continua informada e o modelo decide)
 mkdir -p "$D/tw8"
 (cd "$D/tw8" && printf 'faca a lista\nfaca outra coisa\nesqueca a lista\n/exit\n' | HOME="$D/home" KATANA_CPU=1 KATANA_TEACHER=1 MOCK_REDIRECT=1 MOCK_TOOLS=2 \
    KATANA_TEACHER_CMD="python3 $OLDPWD/tools/traintest/mock_teacher_prog.py" MOCK_TEACHER_LOG="$D/cli8.jsonl" $K agent "$D/agent.gguf" >"$D/cli8_out.txt" 2>/dev/null) || true
 if grep -q "Lembrete ok." "$D/cli8_out.txt" 2>/dev/null && grep -q "Plano novo." "$D/cli8_out.txt" && grep -q "Lista cancelada." "$D/cli8_out.txt" && ! grep -q "FALHA" "$D/cli8_out.txt"; then
-  echo "mensagem nova muda o plano: ok (lembrete da lista e pedido novo dizem que a mensagem nova vem primeiro; cancelamento descarta a lista)"
+  echo "mensagem nova muda o plano: ok (lembrete da lista; pedido novo com a lista em aberto no bloco de contexto; sem detector de cancelamento)"
 else echo "mensagem nova muda o plano: FALHOU"; grep -a "FALHA" "$D/cli8_out.txt" 2>/dev/null | cut -c1-600 | head -3; fail=1; fi
-# planejar antes de executar: sem lista a 3a e a 6a chamada levam a nota; com lista o passo atual aparece e o proximo e nomeado
+# planejar antes de executar: sem lista nenhum resultado leva nota; com lista o passo atual aparece e o proximo e nomeado
 for R in 1 2; do
   mkdir -p "$D/tw9$R"
   (cd "$D/tw9$R" && printf 'trabalhe\n/exit\n' | HOME="$D/home" KATANA_CPU=1 KATANA_UI=1 KATANA_TEACHER=1 MOCK_PLAN=$R MOCK_TOOLS=2 \
@@ -248,7 +249,7 @@ for R in 1 2; do
 done
 if grep -q "Plano cobrado." "$D/cli91_out.txt" 2>/dev/null && grep -q "Plano seguido." "$D/cli92_out.txt" 2>/dev/null \
    && grep -aq "TOOL Bash	.*echo 1.*	Mostra um numero$" "$D/cli92_out.txt"; then
-  echo "plano antes de executar: ok (nota na 3a e na 6a chamada sem lista; passo atual na 5a; proximo passo no TodoWrite; descricao no marcador TOOL)"
+  echo "plano antes de executar: ok (sem nota nos resultados sem lista; passo atual na 1a; proximo passo no TodoWrite; descricao no marcador TOOL)"
 else echo "plano antes de executar: FALHOU"; grep -a "FALHA" "$D/cli91_out.txt" "$D/cli92_out.txt" 2>/dev/null | cut -c1-600 | head -3; fail=1; fi
 # katana agentlog: registro com os dois conjuntos, tabulacao e quebra de linha dentro do resultado
 printf '2026-11-21 10:00:00\tBash\t"arguments": {"command": "x"}\tError: a Exit code 1\n2026-11-21 10:00:01\tBash\t"arguments": {"command": "x"}\tError: a\twith tab Exit code 1\nsecond line\n2026-11-21 10:00:02\tFind\t{"path": "a"}\tok\n2026-11-21 10:00:03\tFind\t{"path": "a"}\terror: b\n2026-11-21 10:00:04\tFind\t{"path": "b"}\terror: b\n2026-11-21 10:00:05\tRead\t{"file_path": "c"}\terror: c\n' >"$D/al.log"

@@ -107,6 +107,8 @@ def build(a):
     specials = ["<|endoftext|>", "<|im_start|>", "<|im_end|>"]
     if a.template == "gemma4":       # o agente para a geracao do Gemma 4 em <|tool_response> (precisa existir no vocabulario)
         specials.append("<|tool_response>")
+    if a.template == "glm":          # marcas de turno do GLM (o fim da resposta e a abertura do proximo turno)
+        specials += ["[gMASK]", "<sop>", "<|system|>", "<|user|>", "<|assistant|>", "<|observation|>"]
     if a.vision: specials += ["<|vision_start|>", "<|vision_end|>"]
     for sp in specials:
         tokens.append(sp)
@@ -137,14 +139,9 @@ def build(a):
     if a.gpu: dk, ng, nv, dv = 128, 16, 32, 128
     inner, CH = nv * dv, 2 * ng * dk + nv * dv
     E, He, Hs = a.experts, 64 if a.gpu else 32, 64
-    tmpl = ("{% for message in messages %}{{'<|im_start|>' + message['role'] + '\\n' + message['content'] + '<|im_end|>' + '\\n'}}"
-            "{% endfor %}{% if add_generation_prompt %}{{ '<|im_start|>assistant\\n' }}{% endif %}")
-    if a.template == "chatml-xml":   # chamadas de ferramenta em XML, como no template do Qwen3.6
-        tmpl += "{# tools: <tool_call><function=name><parameter=k>v</parameter></function></tool_call> #}"
-    elif a.template == "gemma4":
-        tmpl = "{{ '<|turn>' + role + '\\n' + content + '<turn|>' }}{# <|tool_call>call:name{} #}"
-    elif a.template == "glm":
-        tmpl = "[gMASK]<sop>{{ '<|user|>' + content + '<|assistant|>' }}{# <tool_call>name<arg_key>k</arg_key><arg_value>v</arg_value></tool_call> </think> #}"
+    tmpl = TEMPLATES[a.template]
+    if a.template == "chatml-xml" and A not in ("qwen35moe", "qwen35"):     # raciocinio <think> so nas arquiteturas do Qwen3.6/3.8
+        tmpl = tmpl.replace(_THINK_GEN, "")
     kvs = [
         kv_str("general.architecture", A),
         kv_str("general.name", "katana-tiny-test"),
@@ -278,6 +275,68 @@ def build(a):
                 heads=heads, kvh=kvh, hd=hd, hidden=hidden, layers=layers, ctx=ctx, E=E, used=a.used, He=He, Hs=Hs, dk=dk, ng=ng, nv=nv,
                 dv=dv, CK=CK, inner=inner, CH=CH, arch=A, hyb=hyb, moe=moe, dense=a.dense)
     return kvs, tensors, info
+
+
+
+# Templates de conversa minimos, escritos para os testes (o katana deriva deles o formato de conversa e de chamada,
+# como faz com o template de um modelo de verdade: src/engine/dialect_parts.c). Mesma forma dos modelos de trabalho,
+# inclusive nos detalhes que o dialeto precisa achar: |trim no texto do sistema e do usuario (Qwen3.6, Gemma 4; o GLM
+# nao apara) e o canal de pensamento que o Gemma 4 abre depois de resultados com o raciocinio ligado.
+_CHATML_HEAD = (
+    "{% if tools %}<|im_start|>system\n{% if messages[0].role == 'system' %}{{ messages[0].content | trim }}\n\n{% endif %}"
+    "# Tools\n\n<tools>{% for t in tools %}\n{{ t | tojson }}{% endfor %}\n</tools><|im_end|>\n"
+    "{% elif messages[0].role == 'system' %}<|im_start|>system\n{{ messages[0].content | trim }}<|im_end|>\n{% endif %}")
+_CHATML_TOOL = (
+    "{% elif m.role == 'tool' %}{% if loop.first or messages[loop.index0 - 1].role != 'tool' %}<|im_start|>user{% endif %}{{ '\\n' }}"
+    "<tool_response>\n{{ m.content }}\n</tool_response>"
+    "{% if loop.last or messages[loop.index0 + 1].role != 'tool' %}<|im_end|>\n{% endif %}")
+_THINK_GEN = "{% if enable_thinking is defined and not enable_thinking %}<think>\n\n</think>\n\n{% else %}<think>\n{% endif %}"
+TEMPLATES = {
+    # chamadas em JSON
+    "chatml": _CHATML_HEAD + (
+        "{% for m in messages %}{% if m.role == 'user' %}<|im_start|>user\n{{ m.content | trim }}<|im_end|>\n"
+        "{% elif m.role == 'assistant' %}<|im_start|>assistant\n{{ m.content }}"
+        "{% if m.tool_calls %}{% for tc in m.tool_calls %}{% if m.content or not loop.first %}\n{% endif %}<tool_call>\n"
+        "{\"name\": \"{{ tc.function.name }}\", \"arguments\": {{ tc.function.arguments | tojson }}}\n</tool_call>{% endfor %}{% endif %}<|im_end|>\n"
+        + _CHATML_TOOL + "{% endif %}{% endfor %}"
+        "{% if add_generation_prompt %}<|im_start|>assistant\n{% endif %}"),
+    # chamadas em XML e raciocinio <think>, como o Qwen3.6
+    "chatml-xml": _CHATML_HEAD + (
+        "{% for m in messages %}{% if m.role == 'user' %}<|im_start|>user\n{{ m.content | trim }}<|im_end|>\n"
+        "{% elif m.role == 'assistant' %}<|im_start|>assistant\n"
+        "{% if m.reasoning_content %}<think>\n{{ m.reasoning_content }}\n</think>\n\n{% endif %}{{ m.content }}"
+        "{% if m.tool_calls %}{% for tc in m.tool_calls %}{% if m.content or not loop.first %}\n{% endif %}<tool_call>\n<function={{ tc.function.name }}>\n"
+        "{% for k, v in tc.function.arguments | items %}<parameter={{ k }}>\n{{ v }}\n</parameter>\n{% endfor %}</function>\n</tool_call>{% endfor %}{% endif %}<|im_end|>\n"
+        + _CHATML_TOOL + "{% endif %}{% endfor %}"
+        "{% if add_generation_prompt %}<|im_start|>assistant\n"
+        + _THINK_GEN + "{% endif %}"),
+    # Gemma 4: chamadas <|tool_call>call:nome{..}<tool_call|>, resultados dentro do turno do modelo, canal de raciocinio
+    "gemma4": (
+        "{% if messages[0].role == 'system' or tools or enable_thinking %}<|turn>system\n"
+        "{% if enable_thinking %}<|think|>\n{% endif %}{% if messages[0].role == 'system' %}{{ messages[0].content | trim }}{% endif %}"
+        "{% for t in tools %}<|tool>declaration:{{ t.function.name }}{}<tool|>{% endfor %}<turn|>\n{% endif %}"
+        "{% for m in messages %}{% if m.role == 'user' %}{% if not loop.first and messages[loop.index0 - 1].role == 'tool' %}<turn|>\n{% endif %}"
+        "<|turn>user\n{{ m.content | trim }}<turn|>\n"
+        "{% elif m.role == 'assistant' %}{% if loop.first or messages[loop.index0 - 1].role != 'tool' %}<|turn>model\n{% endif %}"
+        "{% if m.reasoning_content %}<|channel>thought\n{{ m.reasoning_content }}<channel|>{% endif %}{{ m.content }}"
+        "{% if m.tool_calls %}{% for tc in m.tool_calls %}<|tool_call>call:{{ tc.function.name }}{{ '{' }}"
+        "{% for k, v in tc.function.arguments | items %}{% if not loop.first %},{% endif %}{{ k }}:<|\"|>{{ v }}<|\"|>{% endfor %}{{ '}' }}<tool_call|>{% endfor %}"
+        "{% else %}<turn|>\n{% endif %}"
+        "{% elif m.role == 'tool' %}<|tool_response>response:{{ m.name }}{value:<|\"|>{{ m.content }}<|\"|>}<tool_response|>{% endif %}{% endfor %}"
+        "{% if add_generation_prompt and messages[-1].role != 'tool' %}<|turn>model\n"
+        "{% if not enable_thinking %}<|channel>thought\n<channel|>{% endif %}"
+        "{% elif add_generation_prompt and enable_thinking %}<|channel>thought\n{% endif %}"),
+    # GLM 4.5 em diante: marcas sem quebra de linha, chamada nome<arg_key>k</arg_key><arg_value>v</arg_value>
+    "glm": (
+        "[gMASK]<sop>{% if tools %}<|system|>\n# Tools\n\n<tools>{% for t in tools %}\n{{ t | tojson }}{% endfor %}\n</tools>{% endif %}"
+        "{% for m in messages %}{% if m.role == 'user' %}<|user|>{{ m.content }}"
+        "{% elif m.role == 'assistant' %}<|assistant|>{% if m.reasoning_content %}<think>{{ m.reasoning_content }}</think>{% else %}</think>{% endif %}{{ m.content }}"
+        "{% if m.tool_calls %}{% for tc in m.tool_calls %}<tool_call>{{ tc.function.name }}"
+        "{% for k, v in tc.function.arguments | items %}<arg_key>{{ k }}</arg_key><arg_value>{{ v }}</arg_value>{% endfor %}</tool_call>{% endfor %}{% endif %}"
+        "{% elif m.role == 'tool' %}{% if loop.first or messages[loop.index0 - 1].role != 'tool' %}<|observation|>{% endif %}<tool_response>{{ m.content }}</tool_response>"
+        "{% elif m.role == 'system' %}<|system|>{{ m.content }}{% endif %}{% endfor %}"
+        "{% if add_generation_prompt %}<|assistant|>{% if enable_thinking is defined and not enable_thinking %}</think>{% else %}<think>{% endif %}{% endif %}"),
+}
 
 
 def main():

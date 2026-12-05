@@ -7,8 +7,10 @@
  *   app/     console, servidor HTTP, subcomandos e main
  */
 #include "engine/base.c"               /* includes, utilitarios, pool de threads, mapa string->int */
+#include "engine/dialect.c"            /* dialeto do modelo: interpreta o template de conversa do GGUF (unico lugar que conhece formatos) */
 #include "engine/model.c"              /* estruturas, leitura do GGUF, tipos de quantizacao, carga do modelo */
 #include "engine/tokenizer.c"          /* tokenizadores (BPE, SentencePiece, pre-tokenizacao por familia) */
+#include "engine/dialect_parts.c"      /* dialeto: marcas de turno, chamada e resultados recortadas do template do modelo */
 #include "engine/cpu_kernels.c"        /* matematica e produtos na CPU (float, inteiros, VNNI), backends de GPU base */
 #include "engine/cpu_lowbit.c"         /* produtos inteiros dos tipos de poucos bits (IQ2/IQ3/IQ4, Q2_0): AVX2 e AVX-512 */
 #include "engine/shards.c"             /* SHA-256 e shards (pesos ja no layout da GPU) */
@@ -70,7 +72,6 @@
 #include "agent/fmt_gemma4.c"          /* ferramentas no formato nativo do Gemma 4 */
 #include "agent/prefix_cache.c"        /* cache de prefixo persistente e aquecimento */
 #include "agent/snapshots.c"            /* fotos do estado recorrente na RAM, para voltar atras */
-#include "agent/fmt_harmony.c"         /* ferramentas no formato harmony (gpt-oss) */
 #include "agent/reuse.c"               /* chamada de leitura repetida na conversa: resultado ainda no contexto, nao roda de novo (KATANA_REUSE) */
 #include "agent/reqcard.c"             /* ficha do pedido: fatos que o usuario ja deu, lembrados nas mensagens seguintes */
 #include "agent/facts.c"               /* caderno de fatos e leitura por diferenca */

@@ -194,7 +194,7 @@ static int snap_rewind(Model *m, const int *ids, int n, int common, int nnew) {
    separa deste (a resposta volta reescrita, sem o raciocinio) */
 static float *snap_feed(Model *m, const int *ids, int n, int from) {
     if (snap_on(m)) {
-        const int im = map_get(&m->tk.vocab, "<|im_start|>", 12);
+        const int im = dl_first_tok(&m->tk, tf_user());      /* abertura de turno, achada no template */
         int p = n - 1;
         while (im >= 0 && p > from && ids[p] != im) p--;
         if (im >= 0 && p > from) {

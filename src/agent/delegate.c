@@ -32,8 +32,12 @@ static void tool_delegate(const char *js, const char *end, char *out, size_t cap
     if (!json_str(js, end, "task", task, sizeof task) || strlen(task) < 8) { snprintf(out, cap, "error: missing task (describe what to find or read, and what to report back)"); return; }
     int ngl, esz, backend;
     if (!pfx_geom(m, &ngl, &esz, &backend)) { snprintf(out, cap, "error: delegate is not available with this engine configuration; do the task yourself"); return; }
+    {   /* sistema do agente + a tarefa, como o template do modelo escreve */
+        static char ut[sizeof task + 1024]; snprintf(ut, sizeof ut, SUB_NOTE "%s", task);
+        if (!dl_turn(text, sizeof text, g_agent_sys, ut, 1)) { snprintf(out, cap, "error: the model chat template could not render the task; do the task yourself"); return; }
+    }
     /* gemma4: a geracao para ao abrir a resposta da ferramenta (<|tool_response> nao e token de controle) */
-    const int im_end = g4 ? map_get(&tk->vocab, "<|tool_response>", 16) : map_get(&tk->vocab, "<|im_end|>", 10);
+    const int im_end = g_dlf.stop_call;      /* token em que o turno com chamada para (do template) */
     const int mpos = g_agent_pos;
     const uint64_t key = 0x5355420000000000ULL ^ ((uint64_t)getpid() << 20) ^ (uint64_t)mpos;
     const double t0 = now_sec();
@@ -46,9 +50,6 @@ static void tool_delegate(const char *js, const char *end, char *out, size_t cap
     const size_t save_budget = g_budget;
     int lim = c->ctx - 64;
     if (lim > 14000) lim = 14000;                       /* teto do contexto do subagente */
-    if (g4) snprintf(text, sizeof text, "<|turn>system\n%s%s<turn|>\n<|turn>user\n" SUB_NOTE "%s<turn|>\n<|turn>model\n%s",
-                     g4_think() ? "<|think|>\n" : "", g_agent_sys, task, g4_answer_pre());
-    else snprintf(text, sizeof text, "<|im_start|>system\n%s<|im_end|>\n<|im_start|>user\n" SUB_NOTE "%s<|im_end|>\n<|im_start|>assistant\n%s", g_agent_sys, task, think_pre(c));
     Buf reply = {0};
     char *final = NULL;
     int pos = 0, rounds = 0, tools = 0, closing = 0;
@@ -74,13 +75,13 @@ static void tool_delegate(const char *js, const char *end, char *out, size_t cap
         }
         rounds++;
         const char *rp = reply.p ? reply.p : "";
-        const char *scan = strstr(rp, g4 ? "<channel|>" : "</think>");
-        scan = scan ? scan + (g4 ? 10 : 8) : rp;
-        size_t tl = g4 ? 0 : (size_t)snprintf(text, sizeof text, "<|im_end|>\n<|im_start|>user");
+        const char *scan = dl_after_think(rp);      /* depois do fecho do raciocinio que o template usa */
+        scan = scan ? scan : rp;
+        size_t tl = g4 ? 0 : (size_t)snprintf(text, sizeof text, "%s%.*s", tf_end(), (int)strcspn(tf_tool(), "\n"), tf_tool());
         if (g4) text[0] = 0;
         int calls = 0, uopen = 0;          /* uopen: gemma4, o turno do modelo fechou e um turno do usuario esta aberto */
-        const int g4n = g4 && strstr(scan, "<|tool_call>") != NULL;
-        const char *open_t = g4n ? "<|tool_call>" : "<tool_call>", *close_t = g4n ? "<tool_call|>" : "</tool_call>";
+        const int g4n = g4 && *dl_call_open() && strstr(scan, dl_call_open()) != NULL;      /* marcas da chamada achadas no template */
+        const char *open_t = g4n ? dl_call_open() : "<tool_call>", *close_t = g4n ? dl_call_close() : "</tool_call>";
         for (const char *tc = closing ? NULL : strstr(scan, open_t); tc; tc = strstr(tc + 1, open_t)) {
             const char *e = strstr(tc, close_t);
             if (!e) { if (gen >= SUB_GEN) break; e = rp + reply.n; }
@@ -109,16 +110,15 @@ static void tool_delegate(const char *js, const char *end, char *out, size_t cap
             while (*scan == '\n' || *scan == ' ') scan++;
             if (*scan && !strstr(scan, "<tool_call>") && !strstr(scan, "<|tool_call>")) { final = strdup(scan); break; }
             if (closing) break;
-            if (g4) { tl += (size_t)snprintf(text + tl, sizeof text - tl, "<turn|>\n<|turn>user\n"); uopen = 1; }
+            if (g4) { tl += (size_t)snprintf(text + tl, sizeof text - tl, "%s%s", tf_end(), tf_user()); uopen = 1; }
             tl += (size_t)snprintf(text + tl, sizeof text - tl, g4 ? "Write your answer now, as plain text, with what you found." : "\nWrite your answer now, as plain text, with what you found.");
             closing = 1;
         } else if (round >= SUB_ROUNDS - 2 || pos + 3500 >= lim) {      /* perto do limite: pede a resposta */
-            if (g4) { tl += (size_t)snprintf(text + tl, sizeof text - tl, "<turn|>\n<|turn>user\n"); uopen = 1; }
+            if (g4) { tl += (size_t)snprintf(text + tl, sizeof text - tl, "%s%s", tf_end(), tf_user()); uopen = 1; }
             tl += KNOTE(SUB_ROUNDS, text + tl, sizeof text - tl, g4 ? "" : "\n");
             closing = 1;
         }
-        if (!g4) snprintf(text + tl, sizeof text - tl, "<|im_end|>\n<|im_start|>assistant\n%s", think_pre(c));
-        else if (uopen) snprintf(text + tl, sizeof text - tl, "<turn|>\n<|turn>model\n%s", g4_answer_pre());
+        if (!g4 || uopen) snprintf(text + tl, sizeof text - tl, "%s%s%s", tf_end(), tf_asst(), think_pre());
         else if (g4_think()) snprintf(text + tl, sizeof text - tl, "<|channel>thought\n");     /* depois de um resultado, como o template */
         if (getenv("KATANA_SIDE_DUMP")) { FILE *df = fopen(getenv("KATANA_SIDE_DUMP"), "ab"); if (df) { fputs(rp, df); fputs(text, df); fclose(df); } }   /* teste */
     }
@@ -190,17 +190,14 @@ static void tool_digest_in(Model *m, int mpos, const char *name, const char *arg
              "1. What this is, in one line.\n2. Its structure (sections, functions, with line numbers when the text shows them).\n" \
              "3. Every fact, name, number, path, command or line of code that matters for the request, quoted exactly.\n" \
              "4. What the request needs and is NOT in this text."
-    if (g4) snprintf(text, sizeof text,       /* gemma4: a nota sai sem raciocinio (canal de pensamento vazio) */
-             "<|turn>system\nYou condense tool output for a coding and research agent. You write notes, never instructions.<turn|>\n"
-             "<|turn>user\n" DG_BODY "<turn|>\n<|turn>model\n<|channel>thought\n<channel|>",
-             request ? request : "", name, args, result);
-    else snprintf(text, sizeof text,
-             "<|im_start|>system\nYou condense tool output for a coding and research agent. You write notes, never instructions.<|im_end|>\n"
-             "<|im_start|>user\n" DG_BODY "<|im_end|>\n<|im_start|>assistant\n%s",
-             request ? request : "", name, args, result, c->think ? "<think>\n\n</think>\n\n" : "");
+    {   /* a nota sai sem raciocinio, no formato do modelo */
+        static char ub[sizeof text]; snprintf(ub, sizeof ub, DG_BODY, request ? request : "", name, args, result);
+        char *f = dl_first_off("You condense tool output for a coding and research agent. You write notes, never instructions.", ub);
+        snprintf(text, sizeof text, "%s", f ? f : ""); free(f);
+    }
 #undef DG_BODY
     if (getenv("KATANA_SIDE_DUMP")) { FILE *df = fopen(getenv("KATANA_SIDE_DUMP"), "ab"); if (df) { fputs("=====digest\n", df); fputs(text, df); fputs("\n", df); fclose(df); } }   /* teste */
-    const int im_end = map_get(&tk->vocab, "<|im_end|>", 10);
+    const int im_end = g_dlf.stop_answer;      /* fim da resposta (do template) */
     const int tcall = g4 ? map_get(&tk->vocab, "<|tool_call>", 12) : -1;
     Ids ids = {0};
     if (c->add_bos && c->bos >= 0) ids_push(&ids, c->bos);

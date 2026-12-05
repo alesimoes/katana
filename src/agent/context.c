@@ -19,25 +19,26 @@ static void ah_clear(AHist *h) { for (int i = 0; i < h->n; i++) free(h->v[i].s);
 static void ah_render(const AHist *h, const char *sys, Buf *o) {
     buf_clear(o);
     if (g_ah_g4) {      /* gemma4: mensagens ja no texto exato do cache (u: so o pedido; a: resposta; t: resposta de ferramenta) */
-        if (sys[0] || g4_think()) { buf_str(o, "<|turn>system\n"); if (g4_think()) buf_str(o, "<|think|>\n"); buf_str(o, sys); buf_str(o, "<turn|>\n"); }
+        { char *st = dl_sys(sys, NULL); if (st) buf_str(o, st); free(st); }      /* turno do sistema como o template escreve */
         for (int i = 0; i < h->n; i++) {
             const char r = h->v[i].role;
             if (r == 'u') {
-                if (i) buf_str(o, "<turn|>\n");
-                buf_str(o, "<|turn>user\n"); buf_str(o, h->v[i].s); buf_str(o, "<turn|>\n<|turn>model\n"); buf_str(o, g4_answer_pre());
+                if (i) buf_str(o, tf_end());
+                size_t un; const char *u = dl_user_span(h->v[i].s, &un);      /* aparado quando o template apara, como no turno ao vivo */
+                buf_str(o, tf_user()); buf_add(o, u, un); buf_str(o, tf_end()); buf_str(o, tf_asst()); buf_str(o, think_pre());
             } else {
                 buf_str(o, h->v[i].s);
-                if (r == 't' && g4_think()) buf_str(o, "<|channel>thought\n");
+                if (r == 't') buf_str(o, g_dlf.res_after);      /* resultados dentro do turno do modelo: o que o template poe depois deles */
             }
         }
         return;
     }
-    if (sys[0]) { buf_str(o, tf_sys()); buf_str(o, sys); buf_str(o, tf_end()); }     /* sem prompt de sistema: sem o bloco (o agente sempre tem um) */
-    else if (g_glm) buf_str(o, "[gMASK]<sop>");
+    { char *st = dl_sys(sys, NULL); if (st) buf_str(o, st); free(st); }      /* turno do sistema (ou so o comeco da conversa) como o template escreve */
     for (int i = 0; i < h->n; i++) {
         if (i) buf_str(o, tf_end());
         buf_str(o, h->v[i].role == 'a' ? tf_asst() : h->v[i].role == 't' ? tf_tool() : tf_user());
-        buf_str(o, h->v[i].s);
+        if (h->v[i].role == 'u') { size_t un; const char *u = dl_user_span(h->v[i].s, &un); buf_add(o, u, un); }      /* aparado quando o template apara, como no turno ao vivo */
+        else buf_str(o, h->v[i].s);
     }
 }
 static int ah_count(const Model *m, const char *t) {
@@ -476,7 +477,7 @@ static void ah_cut(Buf *o, const char *s, size_t cap) {
 static char *ah_summary(Model *m, const AHist *h, int upto) {
     const Config *c = &m->cfg;
     const Tokenizer *tk = &m->tk;
-    const int im_end = map_get(&tk->vocab, "<|im_end|>", 10);
+    const int im_end = g_dlf.stop_answer;     /* fim da resposta, achado no template */
     Buf tx = {0};
     for (int i = 0; i < upto; i++) {
         const char *s = h->v[i].s;
@@ -502,18 +503,13 @@ static char *ah_summary(Model *m, const AHist *h, int upto) {
         buf_add(&t2, tx.p, a); buf_str(&t2, "\n[...]\n"); buf_add(&t2, tx.p + bs, tx.n - bs);
         free(tx.p); tx = t2;
     }
-    Buf pr = {0};
-    buf_str(&pr, g_ah_g4 ? "<|turn>system\nVoce resume conversas de forma fiel e curta.<turn|>\n<|turn>user\n"
-                         : g_glm ? "[gMASK]<sop><|system|>Voce resume conversas de forma fiel e curta.<|user|>"
-                         : "<|im_start|>system\nVoce resume conversas de forma fiel e curta.<|im_end|>\n<|im_start|>user\n");
-    buf_str(&pr, "Resuma a conversa abaixo em no maximo 15 linhas, no idioma da conversa: o que o usuario quer, fatos e decisoes, "
+    Buf pu = {0};
+    buf_str(&pu, "Resuma a conversa abaixo em no maximo 15 linhas, no idioma da conversa: o que o usuario quer, fatos e decisoes, "
                  "arquivos, comandos e ferramentas usados com os resultados importantes, e o que ainda falta fazer. Nao invente nada.\n\n<conversa>\n");
-    buf_str(&pr, tx.p); free(tx.p);
-    if (g_ah_g4) { buf_str(&pr, "</conversa><turn|>\n<|turn>model\n"); buf_str(&pr, g4_answer_pre()); }
-    else {
-        buf_str(&pr, "</conversa>"); buf_str(&pr, tf_end()); buf_str(&pr, tf_asst());
-        buf_str(&pr, think_off(c));
-    }
+    buf_str(&pu, tx.p); free(tx.p);
+    buf_str(&pu, "</conversa>");
+    Buf pr = {0};
+    { char *f = dl_first_off("Voce resume conversas de forma fiel e curta.", pu.p); buf_str(&pr, f ? f : ""); free(f); free(pu.p); }      /* pedido de resumo no formato do modelo, sem raciocinio */
     Ids ids = {0};
     if (c->add_bos && c->bos >= 0) ids_push(&ids, c->bos);
     encode(tk, pr.p, &ids);
@@ -553,21 +549,23 @@ static int cp_live_on(void) { const char *e = getenv("KATANA_COMPACT_LIVE"); ret
 static char *ah_summary_live(Model *m, int pos, const char *pending) {
     const Config *c = &m->cfg;
     const Tokenizer *tk = &m->tk;
-    const int im_end = map_get(&tk->vocab, "<|im_end|>", 10);
+    const int im_end = g_dlf.stop_answer;     /* fim da resposta, achado no template */
     const int tcall = g_ah_g4 ? map_get(&tk->vocab, "<|tool_call>", 12) : -1;
     Buf pr = {0};
     if (g_ah_g4) {
-        static const char MO[] = "<turn|>\n<|turn>model\n", TH[] = "<|channel>thought\n";
+        const char *TH = g_dlf.res_after ? g_dlf.res_after : "";
+        char MO[64]; snprintf(MO, sizeof MO, "%s%s", tf_end(), tf_asst());
         const char *cut = NULL;
         for (const char *q = strstr(pending, MO); q; q = strstr(q + 1, MO)) cut = q;      /* o pendente e um turno do usuario */
-        if (cut) { buf_add(&pr, pending, (size_t)(cut - pending)); buf_str(&pr, "\n\n" CP_NOTE "<turn|>\n"); }
+        if (cut) { buf_add(&pr, pending, (size_t)(cut - pending)); buf_str(&pr, "\n\n" CP_NOTE); buf_str(&pr, tf_end()); }
         else {          /* resultados de ferramenta (ou nada): fecha o turno do modelo; tira o canal de pensamento ja aberto */
             size_t n = strlen(pending);
-            if (n >= sizeof TH - 1 && !strcmp(pending + n - (sizeof TH - 1), TH)) n -= sizeof TH - 1;
+            const size_t thl = strlen(TH);
+            if (thl && n >= thl && !strcmp(pending + n - thl, TH)) n -= thl;
             buf_add(&pr, pending, n);
-            buf_str(&pr, "<turn|>\n<|turn>user\n" CP_NOTE "<turn|>\n");
+            buf_str(&pr, tf_end()); buf_str(&pr, tf_user()); buf_str(&pr, CP_NOTE); buf_str(&pr, tf_end());
         }
-        buf_str(&pr, "<|turn>model\n<|channel>thought\n<channel|>");
+        buf_str(&pr, tf_asst()); buf_str(&pr, think_off());
     } else {
         char K[64]; snprintf(K, sizeof K, "%s%s", tf_end(), tf_asst());
         const char *cut = NULL;
@@ -576,7 +574,7 @@ static char *ah_summary_live(Model *m, int pos, const char *pending) {
         else if (!*pending) { buf_str(&pr, tf_end()); buf_str(&pr, tf_user()); buf_str(&pr, CP_NOTE); }     /* /compact: turno novo */
         else return NULL;
         buf_str(&pr, K);
-        buf_str(&pr, think_off(c));
+        buf_str(&pr, think_off());
     }
     if (getenv("KATANA_COMPACT_DUMP")) { FILE *df = fopen(getenv("KATANA_COMPACT_DUMP"), "ab"); if (df) { fputs(pr.p, df); fputs("\n=====\n", df); fclose(df); } }   /* teste */
     Ids ids = {0};

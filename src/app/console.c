@@ -162,14 +162,13 @@ static int console_cmd(const char *line, Buf *tr, char *sys, size_t syscap, int 
 
 /* gera a resposta em streaming a partir dos logits lg; para no fim de turno (eos, token de controle
  * ou stop2), no limite de tokens, no contexto cheio ou em Ctrl+C. Acumula o texto em cap (se nao NULL) */
-static const char *think_pre(const Config *c);
-static int go_reason(void);
+static const char *think_pre(void);
 static int cg_turn_begin(const Config *c, const Tokenizer *tk, int V);         /* src/agent/callgrammar.c */
 static void mcpch_tick(int announce);                                           /* src/agent/mcp_channel.c */
 static int cg_check(const float *lg, int V, float temp, int t0);
 static void cg_pseudo_check(const Tokenizer *tk, int V, const Buf *cap, int t0, int thinking);
 static void cg_after(const Tokenizer *tk, int V, const Buf *cap, int t, int thinking);
-static int cg_textonly_check(const Tokenizer *tk, const float *lg, int V, float temp, int t0, const Buf *cap, int thinking, int harmony);
+static int cg_textonly_check(const Tokenizer *tk, const float *lg, int V, float temp, int t0, const Buf *cap, int thinking);
 static int g_g4_thought_open;      /* gemma4: o prompt termina com o canal de pensamento aberto (depois de resultados de ferramenta) */
 static int gen_console(Model *m, float *lg, int *pos, int max_tokens, float temp, int stop2, Buf *cap) {
     const Config *c = &m->cfg;
@@ -179,10 +178,8 @@ static int gen_console(Model *m, float *lg, int *pos, int max_tokens, float temp
     if (!g_agent_sys) gr_env_begin(tk, c->vocab, stop2);       /* KATANA_JSON: so fora do agente */
     const int cg = cg_turn_begin(c, tk, c->vocab);              /* agente: chamadas validas por construcao */
     /* raciocinio (<think> aberto no prompt): aparece apagado e separado da resposta */
-    int thinking = c->think && strncmp(think_pre(c), "<think>", 7) == 0 && !strstr(think_pre(c), "</think>"), skipnl = 0, skiplabel = 0;
+    int thinking = c->think && strncmp(think_pre(), "<think>", 7) == 0 && !strstr(think_pre(), "</think>"), skipnl = 0, skiplabel = 0;
     if (c->chat_fmt == 8 && g_g4_thought_open) thinking = 1;     /* a restricao de chamada nao liga dentro do pensamento */
-    /* harmony (gpt-oss): canal atual (1 analise, 2 final, 3 comentario), lendo nome do canal, dentro do corpo, cabecalho de analise impresso */
-    int go_ch = go_reason() ? 1 : 2, go_rdch = 0, go_body = c->chat_fmt == 9, go_an = 0;
     if (thinking) { fprintf(stdout, "%s[raciocinio]\n", CE(C_DIM)); fflush(stdout); }
     const double hl_t0 = g_hl ? now_sec() : 0.0; double hl_tl = hl_t0;      /* headless: uma linha de andamento a cada ~15 s de geracao */
     while (gen < max_tokens && *pos < c->ctx - 1 && !g_stop) {
@@ -195,28 +192,12 @@ static int gen_console(Model *m, float *lg, int *pos, int max_tokens, float temp
         const int t0 = sample_c(lg, c->vocab, temp, c->eos);
         if (cg) cg_pseudo_check(tk, c->vocab, cap, t0, thinking);       /* chamada improvisada: liga a gramatica no abridor nativo */
         int t = cg_check(lg, c->vocab, temp, t0);
-        if (g_agent_sys) t = cg_textonly_check(tk, lg, c->vocab, temp, t, cap, thinking, c->chat_fmt == 9);      /* turno so de texto (N11): nao abre chamada */
+        if (g_agent_sys) t = cg_textonly_check(tk, lg, c->vocab, temp, t, cap, thinking);      /* turno so de texto (N11): nao abre chamada */
         if (t != t0) smp_replace(t0, t);          /* a camada de chamadas trocou o token: o historico do sampler segue o definitivo */
         if (t == c->eos || t == stop2) break;
-        if (c->chat_fmt == 9) { if (t == 200012) break; }   /* <|call|>: chamada de ferramenta */
-        else if (tk->toktype && tk->toktype[t] == 3) break;
+        if (tk->toktype && tk->toktype[t] == 3) break;
         const int tl = tok_append(tk, t, tmp, 0, sizeof tmp - 1);
         tmp[tl] = 0;
-        if (c->chat_fmt == 9) {         /* harmony: estrutura em canais (<|channel|>nome<|message|> ... <|end|>) */
-            if (t == 200005) { go_rdch = 1; go_body = 0; }          /* <|channel|> */
-            else if (go_rdch) { if (t == 200008) { go_rdch = 0; go_body = 1; } else go_ch = t == 35644 ? 1 : t == 17196 ? 2 : 3; }  /* nome: analysis/final/outro */
-            else if (t == 200008) go_body = 1;                      /* <|message|> */
-            else if (t == 200007 || t == 200006) go_body = 0;       /* <|end|> / <|start|> */
-            else if (go_body) {
-                if (go_ch == 2) { if (go_an) { fprintf(stdout, "%s\n", CE(C_RESET)); go_an = 0; } con_token(tk, t); if (cap && !g_agent_sys) buf_add(cap, tmp, tl); }
-                else if (go_ch == 1 && go_reason()) { if (!go_an) { fprintf(stdout, "%s[raciocinio]\n", CE(C_DIM)); go_an = 1; } con_token(tk, t); }
-            }
-            if (cap && g_agent_sys) buf_add(cap, tmp, tl);    /* agente: texto cru para achar a chamada de ferramenta */
-            fflush(stdout);
-            gen++;
-            lg = lk_forward(m, t, (*pos)++);
-            continue;
-        }
         if (c->chat_fmt == 8 && !thinking && strcmp(tmp, "<|channel>") == 0) {   /* gemma4: canal de raciocinio */
             thinking = 1; skiplabel = 1;
             fprintf(stdout, "%s[raciocinio]\n", CE(C_DIM));
@@ -386,102 +367,19 @@ static int read_line(char *line, size_t cap) {
  * O processo fica vivo e o cache KV guarda a conversa: cada turno so processa o texto novo.
  * Num MoE isso tambem mantem na VRAM os especialistas do assunto. Comandos: /novo recomeca,
  * /sair termina. Quando o contexto enche, a conversa recomeca (mantendo o prompt de sistema). */
-/* inicio da resposta do assistente em modelos que raciocinam (<think>): KATANA_THINK=0 desliga o
-   raciocinio (bloco vazio, como o proprio modelo preve); padrao: raciocina */
-/* bloco de raciocinio vazio (o modelo responde direto); GLM: so o fecho, como no template dele */
-static const char *think_off(const Config *c) { return !c->think ? "" : c->glm_args ? "</think>" : "<think>\n\n</think>\n\n"; }
-static const char *think_pre(const Config *c) {
-    if (!c->think || c->chat_fmt == 8) return "";
-    const char *e = getenv("KATANA_THINK");
-    if (e && atoi(e) == 0) return think_off(c);
-    return c->glm_args ? "<think>" : "<think>\n";
-}
-/* marcas de turno do agente: ChatML ou GLM (g_glm; no GLM o inicio de um turno ja fecha o anterior) */
-static int g_glm;
-static const char *tf_sys(void)  { return g_glm ? "[gMASK]<sop><|system|>" : "<|im_start|>system\n"; }
-static const char *tf_user(void) { return g_glm ? "<|user|>" : "<|im_start|>user\n"; }
-static const char *tf_asst(void) { return g_glm ? "<|assistant|>" : "<|im_start|>assistant\n"; }
-static const char *tf_tool(void) { return g_glm ? "<|observation|>" : "<|im_start|>user\n"; }     /* resultados de ferramenta */
-static const char *tf_end(void)  { return g_glm ? "" : "<|im_end|>\n"; }
+/* inicio da resposta como o template do modelo o escreve: com raciocinio (KATANA_THINK manda, senao o padrao do
+   template) e sem (bloco vazio ou canal fechado, como o proprio modelo preve) */
+static const char *think_off(void) { return g_dlf.answer_off ? g_dlf.answer_off : ""; }
+static const char *think_pre(void) { return g_dlf.answer_pre ? g_dlf.answer_pre : ""; }
+static int g_glm;     /* GLM: chamadas com <arg_key>/<arg_value> */
+/* marcas de turno do agente: recortadas do template do modelo (src/engine/dialect_parts.c) */
+static const char *dl_or0(const char *s) { return s ? s : ""; }
+static const char *tf_user(void) { return dl_or0(g_dlf.tf_user); }
+static const char *tf_asst(void) { return dl_or0(g_dlf.tf_asst); }
+static const char *tf_tool(void) { return dl_or0(g_dlf.tf_tool); }     /* resultados de ferramenta */
+static const char *tf_end(void)  { return dl_or0(g_dlf.tf_end); }
 
-/* texto de um turno do usuario no formato do modelo, terminando no inicio da resposta. first = 1 no primeiro turno
-   (leva o prompt de sistema); nos seguintes, o texto comeca pelo fecho do turno anterior (o token de fim de turno
-   nao entra no cache KV, entao o fecho vai aqui). Reproduz o chat_template do modelo. */
-/* Gemma 4: raciocinio so com KATANA_THINK=1 (o template do modelo o deixa desligado por padrao). Ligado, o sistema
-   abre com <|think|> e o modelo escreve <|channel>thought ... <channel|> antes da resposta; desligado, o inicio
-   da resposta ja traz o canal vazio. */
 static int g4_think(void) { const char *e = getenv("KATANA_THINK"); return e && atoi(e) != 0; }
-static const char *g4_answer_pre(void) { return g4_think() ? "" : "<|channel>thought\n<channel|>"; }
-/* gpt-oss (harmony): raciocinio desligado por padrao (KATANA_THINK=1 liga). Desligado, a resposta ja
-   comeca no canal final, entao o modelo nao escreve o canal de analise. */
-static int go_reason(void) { const char *e = getenv("KATANA_THINK"); return e && atoi(e) != 0; }
-static const char *go_answer_pre(void) { return go_reason() ? "<|channel|>analysis<|message|>" : "<|channel|>final<|message|>"; }
-
-static void turn_text(const Config *c, char *out, size_t n, const char *sys, const char *user, int first) {
-    char sp[4096] = "";
-    char *ut = NULL, *st = NULL;
-    if (c->trim_msgs) {     /* o template aplica |trim as mensagens */
-        while (*user == ' ' || (*user >= 9 && *user <= 13)) user++;
-        size_t l = strlen(user);
-        while (l && (user[l - 1] == ' ' || (user[l - 1] >= 9 && user[l - 1] <= 13))) l--;
-        ut = xalloc(l + 1, 1); memcpy(ut, user, l); user = ut;
-        if (sys) {
-            while (*sys == ' ' || (*sys >= 9 && *sys <= 13)) sys++;
-            l = strlen(sys);
-            while (l && (sys[l - 1] == ' ' || (sys[l - 1] >= 9 && sys[l - 1] <= 13))) l--;
-            st = xalloc(l + 1, 1); memcpy(st, sys, l); sys = st;
-        }
-    }
-    int sp_done = 0;
-    if (first && c->chat_fmt == 1 && c->llama_hdr) {      /* data do dia: KATANA_DATE fixa (testes) */
-        char dt[64];
-        const char *e = getenv("KATANA_DATE");
-        if (e) snprintf(dt, sizeof dt, "%s", e);
-        else { time_t t = time(NULL); strftime(dt, sizeof dt, "%d %b %Y", localtime(&t)); }
-        snprintf(sp, sizeof sp, "<|start_header_id|>system<|end_header_id|>\n\nCutting Knowledge Date: December 2023\nToday Date: %s\n\n%s<|eot_id|>", dt, sys ? sys : "");
-        sp_done = 1;
-    }
-    if (first && !(sys && *sys) && c->chat_fmt == 0 && c->def_sys) sys = c->def_sys;
-    if (!sp_done && first && sys && *sys) switch (c->chat_fmt) {
-        case 0:  snprintf(sp, sizeof sp, "<|im_start|>system\n%s<|im_end|>\n", sys); break;
-        case 1:  snprintf(sp, sizeof sp, "<|start_header_id|>system<|end_header_id|>\n\n%s<|eot_id|>", sys); break;
-        case 2:  snprintf(sp, sizeof sp, "<|system|>\n%s</s>\n", sys); break;
-        case 3:  snprintf(sp, sizeof sp, "%s\n\n", sys); break;
-        case 5:  snprintf(sp, sizeof sp, "%s\n\n", sys); break;
-        case 6:  snprintf(sp, sizeof sp, "<|im_system|>system<|im_middle|>%s<|im_end|>", sys); break;
-        case 7:  snprintf(sp, sizeof sp, "<|system|>\n%s\n", sys); break;
-        case 8:  break;
-        case 9:  break;
-        case 10: snprintf(sp, sizeof sp, c->glm_args ? "<|system|>%s" : "<|system|>\n%s", sys); break;
-        default: snprintf(sp, sizeof sp, "%s\n", sys); break;
-    }
-    if (c->chat_fmt == 8 && first && ((sys && *sys) || g4_think()))
-        snprintf(sp, sizeof sp, "<|turn>system\n%s%s<turn|>\n", g4_think() ? "<|think|>\n" : "", sys ? sys : "");
-    if (c->chat_fmt == 9 && first) {       /* harmony: mensagem de sistema (+ developer com o prompt do usuario) */
-        const char *reason = go_reason() ? "high" : "low";
-        char dev[3072] = "";
-        if (sys && *sys) snprintf(dev, sizeof dev, "<|start|>developer<|message|># Instructions\n\n%s<|end|>", sys);
-        snprintf(sp, sizeof sp, "<|start|>system<|message|>You are ChatGPT, a large language model trained by OpenAI.\n\nReasoning: %s\n\n# Valid channels: analysis, final. Channel must be included for every message.<|end|>%s", reason, dev);
-    }
-    switch (c->chat_fmt) {
-        case 0:  snprintf(out, n, "%s%s<|im_start|>user\n%s<|im_end|>\n<|im_start|>assistant\n%s", first ? "" : "<|im_end|>\n", sp, user, think_pre(c)); break;
-        case 1:  snprintf(out, n, "%s%s%s<|start_header_id|>user<|end_header_id|>\n\n%s<|eot_id|><|start_header_id|>assistant<|end_header_id|>\n\n",
-                          first ? "" : "<|eot_id|>", first && !c->add_bos ? "<|begin_of_text|>" : "", sp, user); break;
-        case 2:  snprintf(out, n, "%s%s<|user|>\n%s</s>\n<|assistant|>\n", first ? "" : "</s>\n", sp, user); break;
-        case 3:  snprintf(out, n, "%s[INST] %s%s [/INST]", first ? "" : "</s>", sp, user); break;
-        case 5:  snprintf(out, n, "%s%sUser: %s\n\nAssistant:", first ? "" : c->eos_text, sp, user); break;     /* o template fecha a resposta com o eos */
-        case 6:  snprintf(out, n, "%s%s<|im_user|>user<|im_middle|>%s<|im_end|><|im_assistant|>assistant<|im_middle|>", first ? "" : "<|im_end|>",
-                          first && !*sp ? "<|im_system|>system<|im_middle|>You are a helpful assistant<|im_end|>" : sp, user); break;
-        case 7:  snprintf(out, n, "%s%s%s<|user|>\n%s\n<|assistant|>\n", first ? c->bos_text : c->eos_text, first ? "" : "\n", sp, user); break;
-        case 8:  snprintf(out, n, "%s%s<|turn>user\n%s<turn|>\n<|turn>model\n%s", first ? "" : "<turn|>\n", sp, user, g4_answer_pre()); break;
-        case 9:  snprintf(out, n, "%s%s<|start|>user<|message|>%s<|end|><|start|>assistant%s", first ? "" : "<|end|>", sp, user, go_answer_pre()); break;
-        case 10: if (c->glm_args) snprintf(out, n, "%s%s<|user|>%s<|assistant|>%s", first ? "[gMASK]<sop>" : "", sp, user, think_pre(c));
-                 else snprintf(out, n, "%s%s<|user|>\n%s<|assistant|>", first ? "[gMASK]<sop>" : "", sp, user);
-                 break;
-        default: snprintf(out, n, "%s%sUser: %s\nAssistant:", first ? "" : "\n", sp, user); break;
-    }
-    free(ut); free(st);
-}
 
 static int session(Model *m, const char *sys0, int max_tokens, float temp) {
     const Config *c = &m->cfg;
@@ -513,7 +411,7 @@ static int session(Model *m, const char *sys0, int max_tokens, float temp) {
         for (int attempt = 0; attempt < 2; attempt++) {
             ids.n = 0;
             if (first && c->add_bos && c->bos >= 0) ids_push(&ids, c->bos);
-            turn_text(c, text, sizeof text, sys, line, first);
+            if (!dl_turn(text, sizeof text, sys, line, first)) { ids.n = 0; break; }      /* o motivo ja saiu em stderr */
             encode(tk, text, &ids);
             if (pos + ids.n + 64 < c->ctx) break;
             if (first) { fprintf(stderr, "[mensagem maior que o contexto]\n"); ids.n = 0; break; }

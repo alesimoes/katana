@@ -562,14 +562,15 @@ static int cg_check(const float *lg, int V, float temp, int t0) {
     return r;
 }
 
-static int cg_fmt_of(const Config *c) {
+static int cg_fmt_of(void) {
     const char *e = getenv("KATANA_CALL_GRAMMAR");
     if (e && !strcmp(e, "0")) return CGF_OFF;
-    if (c->chat_fmt == 8) return CGF_G4;
-    if (c->chat_fmt == 10 || c->glm_args || c->chat_fmt == 9) return CGF_OFF;
-    if (c->tool_xml) return CGF_XML;
-    if (c->chat_fmt == 0) return CGF_JSON;
-    return CGF_OFF;
+    switch (g_dlf.call_kind) {      /* a forma da chamada achada no template (src/engine/dialect_parts.c) */
+        case DLC_G4: return CGF_G4;
+        case DLC_XML: return CGF_XML;
+        case DLC_JSON: return CGF_JSON;
+        default: return CGF_OFF;
+    }
 }
 static void ps_turn_begin(void);
 static void cg_ps_post(const Buf *cap);
@@ -578,7 +579,7 @@ static void cg_ps_sync(const Buf *cap, int skip);
 static int cg_turn_begin(const Config *c, const Tokenizer *tk, int V) {
     g_cg.on = 0;
     if (!g_agent_sys) return g_cg.ready = 0;
-    const int fmt = cg_fmt_of(c);
+    const int fmt = cg_fmt_of();
     g_cg.ready = fmt != CGF_OFF;
     if (!g_cg.ready) return 0;
     g_cg.fmt = fmt;
@@ -629,45 +630,43 @@ static void cg_after(const Tokenizer *tk, int V, const Buf *cap, int t, int thin
 
 /* ---- turno so de texto (N11, docs/tools.md "Guaranteed final answer") ----
  * Com g_cg_textonly ligado, a geracao do agente nao pode abrir chamada de ferramenta: fora do raciocinio, todo token que completaria
- * um abridor (<tool_call>, <|tool_call>, <function=; no formato harmony "to=functions" e o token <|call|>) e recusado e o token e
+ * um abridor (<tool_call>, <|tool_call>, <function=) e recusado e o token e
  * sorteado de novo entre os outros, do mesmo jeito preguicoso de cg_check. Vale para todos os formatos do laco, inclusive GLM
  * (abre com <tool_call>) e os que nao tem gramatica de chamada. O laco liga para um turno (plano completo, lista repetida sem
  * mudanca, ultima rodada, resposta final que faltou) e desliga depois. */
 static int g_cg_textonly;
 static long g_cg_to_fixed;
 #define CG_TO_TAIL 15
-static int cg_to_bad(const char *tail, int tn, const char *b, int n, int harmony) {
-    static const char *const op[] = {"<tool_call>", "<|tool_call>", "<function=", "to=functions", NULL};
+static int cg_to_bad(const char *tail, int tn, const char *b, int n) {
+    static const char *const op[] = {"<tool_call>", "<|tool_call>", "<function=", NULL};
     char w[CG_TO_TAIL + 260];
     if (n <= 0) return 0;
     if (n > 250) n = 250;
     memcpy(w, tail, (size_t)tn); memcpy(w + tn, b, (size_t)n);
     const int L = tn + n;
     for (int i = 0; op[i]; i++) {
-        if (i == 3 && !harmony) continue;
         const int ol = (int)strlen(op[i]);
         for (int k = 0; k + ol <= L; k++) if (k + ol > tn && !memcmp(w + k, op[i], (size_t)ol)) return 1;      /* o abridor termina dentro do token novo */
     }
     return 0;
 }
-static int cg_to_tok_ok(const char *tail, int tn, int t, int harmony) {
-    if (harmony && t == 200012) return 0;      /* <|call|> */
+static int cg_to_tok_ok(const char *tail, int tn, int t) {
     if (t < 0 || t >= g_gr.V) return 1;
-    return !cg_to_bad(tail, tn, g_gr.tt + g_gr.toff[t], g_gr.tlen[t], harmony);
+    return !cg_to_bad(tail, tn, g_gr.tt + g_gr.toff[t], g_gr.tlen[t]);
 }
-static int cg_textonly_check(const Tokenizer *tk, const float *lg, int V, float temp, int t0, const Buf *cap, int thinking, int harmony) {
-    if (!g_cg_textonly || (thinking && !harmony)) return t0;
+static int cg_textonly_check(const Tokenizer *tk, const float *lg, int V, float temp, int t0, const Buf *cap, int thinking) {
+    if (!g_cg_textonly || thinking) return t0;
     gr_prepare(tk, V);
     const int tn = cap && cap->p ? (int)(cap->n < CG_TO_TAIL ? cap->n : CG_TO_TAIL) : 0;
     const char *tail = tn ? cap->p + cap->n - tn : "";
-    if (cg_to_tok_ok(tail, tn, t0, harmony)) return t0;
+    if (cg_to_tok_ok(tail, tn, t0)) return t0;
     lg = smp_view(lg);
     int best = -1; float bv = -1e30f;
     int idx[TOP_K]; float val[TOP_K]; int k = 0;
     const int want = temp <= 0.0f ? 1 : (g_top_k > 0 && g_top_k < TOP_K ? g_top_k : TOP_K);
     for (int t = 0; t < V; t++) {
         if (k == want && lg[t] <= val[k - 1]) continue;
-        if (!cg_to_tok_ok(tail, tn, t, harmony)) continue;
+        if (!cg_to_tok_ok(tail, tn, t)) continue;
         int j = k < want ? k++ : k - 1;
         while (j > 0 && val[j - 1] < lg[t]) { val[j] = val[j - 1]; idx[j] = idx[j - 1]; j--; }
         val[j] = lg[t]; idx[j] = t;
@@ -687,12 +686,12 @@ static int cg_textonly_check(const Tokenizer *tk, const float *lg, int V, float 
     return r;
 }
 /* teste sem modelo: o texto inteiro, partido em pedacos de step bytes como tokens, passa sem completar abridor? */
-static int cg_to_text_ok(const char *txt, int step, int harmony) {
+static int cg_to_text_ok(const char *txt, int step) {
     const int L = (int)strlen(txt);
     for (int i = 0; i < L; i += step) {
         const int n = i + step <= L ? step : L - i;
         const int tn = i < CG_TO_TAIL ? i : CG_TO_TAIL;
-        if (cg_to_bad(txt + i - tn, tn, txt + i, n, harmony)) return 0;
+        if (cg_to_bad(txt + i - tn, tn, txt + i, n)) return 0;
     }
     return 1;
 }
@@ -961,20 +960,18 @@ static int calltest(void) {
         g_tool_xml = x0;
     }
     {   /* turno so de texto (N11): nenhum abridor de chamada passa, em nenhum formato, partido em qualquer tamanho de token */
-        static const struct { const char *txt; int harmony, ok; const char *what; } TO[] = {
-            {"All 3 steps are done: the bug was in parse().", 0, 1, "text only: plain answer passes"},
-            {"I will call <tool_call>\n<function=Read>", 0, 0, "text only: ChatML/GLM opener refused"},
-            {"x <|tool_call>call:Read{", 0, 0, "text only: Gemma 4 opener refused"},
-            {"<function=Read>", 0, 0, "text only: bare XML function refused"},
-            {"<|channel|>commentary to=functions.Read <|message|>{}", 1, 0, "text only: harmony call header refused"},
-            {"use <tool or a function call", 0, 1, "text only: near-openers pass"},
+        static const struct { const char *txt; int ok; const char *what; } TO[] = {
+            {"All 3 steps are done: the bug was in parse().", 1, "text only: plain answer passes"},
+            {"I will call <tool_call>\n<function=Read>", 0, "text only: ChatML/GLM opener refused"},
+            {"x <|tool_call>call:Read{", 0, "text only: Gemma 4 opener refused"},
+            {"<function=Read>", 0, "text only: bare XML function refused"},
+            {"use <tool or a function call", 1, "text only: near-openers pass"},
         };
         for (size_t i = 0; i < sizeof TO / sizeof TO[0]; i++)
             for (int step = 1; step <= 12; step++) {
                 char w[160]; snprintf(w, sizeof w, "%s (token size %d)", TO[i].what, step);
-                CT_EXPECT(cg_to_text_ok(TO[i].txt, step, TO[i].harmony) == TO[i].ok, w);
+                CT_EXPECT(cg_to_text_ok(TO[i].txt, step) == TO[i].ok, w);
             }
-        CT_EXPECT(!cg_to_tok_ok("", 0, 200012, 1), "text only: harmony <|call|> token refused");
     }
     {   /* chamada direta pelo nome (N7): com o prompt real, uma ferramenta so listada sai com o esquema inteiro; uma declarada aceita os
            argumentos do esquema completo, mas os obrigatorios sao os da declaracao curta */
@@ -1085,6 +1082,62 @@ static int calltest(void) {
         }
         g_ps.sys = NULL; g_cg.ready = 0;
         *ms = ms0; g_nmcp = nm0;
+    }
+    {   /* dialeto (dialect_parts.c) com templates pequenos na forma dos modelos de trabalho, sem modelo */
+        static const char *const QW =      /* ChatML com |trim no usuario e <think> na resposta, como o Qwen3.6 */
+            "{% for m in messages %}{% if m.role == 'system' %}<|im_start|>system\n{{ m.content | trim }}<|im_end|>\n"
+            "{% elif m.role == 'user' %}<|im_start|>user\n{{ m.content | trim }}<|im_end|>\n"
+            "{% elif m.role == 'assistant' %}<|im_start|>assistant\n{{ m.content }}"
+            "{% for tc in m.tool_calls %}\n<tool_call>\n<function={{ tc.function.name }}>\n{% for k, v in tc.function.arguments | items %}<parameter={{ k }}>\n{{ v }}\n</parameter>\n{% endfor %}</function>\n</tool_call>{% endfor %}<|im_end|>\n"
+            "{% elif m.role == 'tool' %}<|im_start|>user\n<tool_response>\n{{ m.content }}\n</tool_response><|im_end|>\n{% endif %}{% endfor %}"
+            "{% if add_generation_prompt %}<|im_start|>assistant\n{% if enable_thinking is defined and not enable_thinking %}<think>\n\n</think>\n\n{% else %}<think>\n{% endif %}{% endif %}";
+        static const char *const NT =      /* o mesmo sem |trim: o texto do usuario vai como veio */
+            "{% for m in messages %}{% if m.role == 'system' %}<|im_start|>system\n{{ m.content }}<|im_end|>\n"
+            "{% elif m.role == 'user' %}<|im_start|>user\n{{ m.content }}<|im_end|>\n"
+            "{% elif m.role == 'assistant' %}<|im_start|>assistant\n{{ m.content }}"
+            "{% for tc in m.tool_calls %}\n<tool_call>\n<function={{ tc.function.name }}>\n{% for k, v in tc.function.arguments | items %}<parameter={{ k }}>\n{{ v }}\n</parameter>\n{% endfor %}</function>\n</tool_call>{% endfor %}<|im_end|>\n"
+            "{% elif m.role == 'tool' %}<|im_start|>user\n<tool_response>\n{{ m.content }}\n</tool_response><|im_end|>\n{% endif %}{% endfor %}"
+            "{% if add_generation_prompt %}<|im_start|>assistant\n{% endif %}";
+        static const char *const GL =      /* GLM: marcas sem quebra de linha; sem raciocinio a resposta comeca so com o fecho */
+            "[gMASK]<sop>{% if tools %}<|system|>\n# Tools\n<tools>{% for t in tools %}\n{{ t | tojson }}{% endfor %}\n</tools>{% endif %}"
+            "{% for m in messages %}{% if m.role == 'user' %}<|user|>{{ m.content }}"
+            "{% elif m.role == 'assistant' %}<|assistant|>{% if m.reasoning_content %}<think>{{ m.reasoning_content }}</think>{% else %}</think>{% endif %}{{ m.content }}"
+            "{% for tc in m.tool_calls %}<tool_call>{{ tc.function.name }}{% for k, v in tc.function.arguments | items %}<arg_key>{{ k }}</arg_key><arg_value>{{ v }}</arg_value>{% endfor %}</tool_call>{% endfor %}"
+            "{% elif m.role == 'tool' %}{% if loop.first or messages[loop.index0 - 1].role != 'tool' %}<|observation|>{% endif %}<tool_response>{{ m.content }}</tool_response>"
+            "{% elif m.role == 'system' %}<|system|>{{ m.content }}{% endif %}{% endfor %}"
+            "{% if add_generation_prompt %}<|assistant|>{% if enable_thinking is defined and not enable_thinking %}</think>{% else %}<think>{% endif %}{% endif %}";
+        const char *te0 = getenv("KATANA_THINK"); char te_s[16] = ""; if (te0) snprintf(te_s, sizeof te_s, "%s", te0);
+        unsetenv("KATANA_THINK");
+        static char t[4096];
+        CT_EXPECT(dl_form_init(QW, NULL, "", "<|im_end|>"), "dialect: qwen-like template forms");
+        CT_EXPECT(g_dlf.trim_user, "dialect: qwen-like template trims the user text");
+        dl_turn(t, sizeof t, NULL, "  outra\n", 0);
+        CT_EXPECT(strstr(t, "user\noutra<|im_end|>") != NULL, "dialect: later user turns are trimmed like the template");
+        dl_turn(t, sizeof t, NULL, "\xc2\xa0 x \xe3\x80\x80", 0);
+        CT_EXPECT(strstr(t, "user\nx<|im_end|>") != NULL, "dialect: Unicode spaces are trimmed like the template");
+        dl_turn(t, sizeof t, "  sis  ", "  oi  ", 1);
+        CT_EXPECT(strstr(t, "system\nsis<|im_end|>") && strstr(t, "user\noi<|im_end|>"), "dialect: first turn trimmed by the template");
+        {   /* historico re-renderizado (sessao, compactacao): igual ao turno ao vivo */
+            AHist h = {0}; Buf r = {0};
+            ah_push(&h, 'u', "  oi  \n", 7); ah_push(&h, 'a', "ok", 2); ah_push(&h, 'u', " de novo ", 9);
+            const int g0 = g_ah_g4; g_ah_g4 = 0;
+            ah_render(&h, "  sis  ", &r);
+            g_ah_g4 = g0;
+            CT_EXPECT(r.p && strstr(r.p, "user\noi<|im_end|>") && strstr(r.p, "user\nde novo") && !strstr(r.p, "user\n "), "dialect: history render trims the user text like the template");
+            CT_EXPECT(r.p && strstr(r.p, "system\nsis<|im_end|>"), "dialect: history render trims the system text like the template");
+            ah_clear(&h); free(h.v); free(r.p);
+        }
+        CT_EXPECT(dl_form_init(NT, NULL, "", "<|im_end|>") && !g_dlf.trim_user, "dialect: template without trim keeps the user text");
+        dl_turn(t, sizeof t, NULL, "  outra\n", 0);
+        CT_EXPECT(strstr(t, "user\n  outra\n<|im_end|>") != NULL, "dialect: no trim when the template does not trim");
+        setenv("KATANA_THINK", "0", 1);
+        CT_EXPECT(dl_form_init(GL, NULL, "[gMASK]", ""), "dialect: glm-like template forms (think off)");
+        CT_EXPECT(!strcmp(g_dlf.tf_asst, "<|assistant|>"), "dialect: glm think off: the answer mark has no think close");
+        CT_EXPECT(!strcmp(g_dlf.answer_pre, "</think>") && !strcmp(g_dlf.answer_off, "</think>"), "dialect: glm think off: the answer starts with the think close");
+        setenv("KATANA_THINK", "1", 1);
+        CT_EXPECT(dl_form_init(GL, NULL, "[gMASK]", "") && !strcmp(g_dlf.tf_asst, "<|assistant|>") && !strcmp(g_dlf.answer_pre, "<think>") && !strcmp(g_dlf.answer_off, "</think>"), "dialect: glm think on: marks");
+        if (te_s[0]) setenv("KATANA_THINK", te_s, 1); else unsetenv("KATANA_THINK");
+        dl_form_free(); memset(&g_dlf, 0, sizeof g_dlf);
     }
     printf("calltest: %d tests, %d failures\n", n, fail);
 #undef CT_EXPECT
