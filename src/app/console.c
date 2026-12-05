@@ -332,6 +332,7 @@ static int steer_raw_line(char *l, size_t cap, int drain) {
    a nota com cada mensagem. out e o resultado inteiro (cap = tamanho do buffer); se faltar espaco, o fim do
    resultado cede lugar a nota. 1 se alguma mensagem foi entregue. */
 static int steer_poll(char *out, size_t cap, char *after, size_t acap) {      /* after != NULL: a nota vai para after (fora do resultado, que o prompt rotula como dados) */
+    if (after) after[0] = 0;      /* antes de qualquer saida: sem KATANA_UI o laco colava o lixo da pilha depois do fim do resultado, no prompt */
     if (!getenv("KATANA_UI")) return 0;
 #ifndef _WIN32
     for (int i = 0; i < 16 && !g_line_back_ok; i++) {
@@ -344,7 +345,6 @@ static int steer_poll(char *out, size_t cap, char *after, size_t acap) {      /*
     }
 #endif
     const size_t lim = after ? acap : cap;
-    if (after) after[0] = 0;
     if (!g_steer_q[0] || lim < 4 * STEER_MAX) return 0;
     static char note[sizeof g_steer_q + 2048];
     size_t nl = 0;
