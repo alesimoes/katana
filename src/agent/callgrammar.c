@@ -9,7 +9,10 @@
  * number ou boolean segue a gramatica JSON do motor (forward.c); valor de texto fica LIVRE (texto cru ate o marcador
  * de fim do formato): nenhum byte de texto e proibido. TodoWrite.todos aceita o array JSON ou linhas de texto.
  * Uso preguicoso: o token sorteado normalmente so e conferido; so quando ele e recusado a mascara do vocabulario
- * e calculada e o token e sorteado de novo entre os permitidos. KATANA_CALL_GRAMMAR=0 desliga; =2 mostra as correcoes. */
+ * e calculada e o token e sorteado de novo entre os permitidos. KATANA_CALL_GRAMMAR=0 desliga; =2 mostra as correcoes.
+ * Depois que a chamada fecha, o turno so aceita espacos, outra chamada ou o fim do turno (os formatos nativos nao tem texto
+ * depois das chamadas). Chamada improvisada (o modelo decide agir mas escreve <Bash>ls</Bash>, <ToolCall>, <tool_code>, um JSON
+ * {"name": ...} sem o abridor): ver "chamada improvisada" mais abaixo. */
 #define CG_MAXT 160
 #define CG_MAXP 40
 #define CG_NAME 64
@@ -29,10 +32,10 @@ enum {
     CX_FUNC = 1, CX_LB, CX_NAME, CX_TAG, CX_PNAME, CX_VSTART, CX_STR, CX_JSON, CX_AFTERV, CX_END,
     CJ_JSON, CJ_END,
     CG_CALL, CG_GNAME, CG_KEY, CG_KEY2, CG_VSTART, CG_QOPEN, CG_GSTR, CG_GJSON, CG_SEP, CG_CLOSE,
-    CG_OPEN, CG_DONE
+    CG_OPEN, CG_DONE, CG_AFTER
 };
 typedef struct {
-    int ph, pos, ws, n, tool, prop, qm, bare, opened;
+    int ph, pos, ws, n, tool, prop, qm, bare, opened, after;   /* after: 1 = depois do fecho so espacos, outra chamada ou fim */
     uint64_t used;
     const char *force; int fpos;  /* teste: texto forcado no inicio (abre a chamada) */
     char nb[CG_NAME];
@@ -44,7 +47,7 @@ static struct {
     CgTool t[CG_MAXT];
     int jroot;
     CgState st;
-    long checked, fixed, calls, gaveup;
+    long checked, fixed, calls, gaveup, repairs;
 } g_cg;
 
 static int g_cg_only_sys;          /* teste: 1 so as ferramentas do bloco <tools>; -1 sempre as da tabela */
@@ -268,12 +271,28 @@ static void cg_enter(CgState *s, int ph) { s->ph = ph; s->pos = 0; s->ws = 0; s-
 
 static int cg_step_xml(CgState *s, unsigned char c);
 static int cg_step_g4(CgState *s, unsigned char c);
+static void cg_start(CgState *s, int before_opener);
 
 static int cg_step(CgState *s, unsigned char c) {
     if (s->ph == CG_DONE) return 1;
     if (s->force && s->force[s->fpos]) { if (c != (unsigned char)s->force[s->fpos]) return 0; s->fpos++; }
+    if (s->ph == CG_AFTER) {      /* depois da chamada: espacos, outra chamada ou o fim do turno */
+        static const char *const A[] = {"<|tool_response>", "<turn|>", "<|im_end|>", "<|endoftext|>", NULL};
+        const char *op = g_cg.fmt == CGF_G4 ? "<|tool_call>" : "<tool_call>";
+        if (s->pos == 0 && cg_isws(c)) return 1;
+        if (s->pos + 1 >= CG_NAME) return 0;
+        s->nb[s->pos++] = (char)c;
+        const size_t L = (size_t)s->pos;
+        if (strlen(op) >= L && !memcmp(op, s->nb, L)) {
+            if (!op[L]) { cg_start(s, 0); s->after = 1; }       /* outra chamada */
+            return 1;
+        }
+        for (int i = 0; A[i]; i++) if (strlen(A[i]) >= L && !memcmp(A[i], s->nb, L)) { if (!A[i][L]) { s->ph = CG_DONE; s->after = 0; } return 1; }
+        return 0;
+    }
     if (s->ph == CG_OPEN) {
         const char *op = g_cg.fmt == CGF_G4 ? "<|tool_call>" : "<tool_call>";
+        if (s->pos == 0 && cg_isws(c)) return 1;                /* conserto tardio: quebra de linha antes do abridor */
         if (c != (unsigned char)op[s->pos]) return 0;
         if (!op[++s->pos]) { s->opened = 1; cg_enter(s, g_cg.fmt == CGF_XML ? CX_FUNC : g_cg.fmt == CGF_JSON ? CJ_JSON : CG_CALL); if (g_cg.fmt == CGF_JSON) cg_json_begin(s, g_cg.jroot); }
         return 1;
@@ -473,7 +492,11 @@ static int cg_step_g4(CgState *s, unsigned char c) {
 }
 
 static int cg_bytes(CgState *s, const char *b, int n) {
-    for (int i = 0; i < n; i++) { if (s->ph == CG_DONE) return 1; if (!cg_step(s, (unsigned char)b[i])) return 0; }
+    for (int i = 0; i < n; i++) {
+        if (s->ph == CG_DONE) { if (s->after != 1) return 1; s->ph = CG_AFTER; s->pos = 0; }
+        if (!cg_step(s, (unsigned char)b[i])) return 0;
+    }
+    if (s->ph == CG_DONE && s->after == 1) { s->ph = CG_AFTER; s->pos = 0; }
     return 1;
 }
 static size_t cg_size(const CgState *s) { return offsetof(CgState, js) + offsetof(GState, f) + sizeof(GFrame) * (size_t)s->js.sp; }
@@ -498,7 +521,7 @@ static int cg_prepare(int fmt, const char *sys) {
 /* ---- amostragem preguicosa ---- */
 static int cg_tok_ok(const CgState *s, int t) {
     const int n = g_gr.tlen[t];
-    if (n <= 0) return s->ph == CG_DONE;
+    if (n <= 0) return s->ph == CG_DONE || s->ph == CG_AFTER;     /* tokens de controle: fim de turno */
     const char *b = g_gr.tt + g_gr.toff[t];
     if ((s->ph == CX_STR || s->ph == CG_GSTR) && s->pos == 0 && !g_cg.budget && !memchr(b, '<', (size_t)n) && !(s->force && s->force[s->fpos])) return 1;
     CgState tmp;
@@ -548,6 +571,9 @@ static int cg_fmt_of(const Config *c) {
     if (c->chat_fmt == 0) return CGF_JSON;
     return CGF_OFF;
 }
+static void ps_turn_begin(void);
+static void cg_ps_post(const Buf *cap);
+static void cg_ps_sync(const Buf *cap, int skip);
 /* inicio de uma geracao do agente; 1 se o formato e restringido aqui (senao a geracao segue livre em forward.c) */
 static int cg_turn_begin(const Config *c, const Tokenizer *tk, int V) {
     g_cg.on = 0;
@@ -565,8 +591,9 @@ static int cg_turn_begin(const Config *c, const Tokenizer *tk, int V) {
     if (fo && *fo && !forced) {
         forced = 1;
         gr_prepare(tk, V);
-        if (cg_prepare(fmt, g_agent_sys)) { cg_start(&g_cg.st, 1); g_cg.st.force = fo; g_cg.on = 1; g_cg.calls++; }
+        if (cg_prepare(fmt, g_agent_sys)) { cg_start(&g_cg.st, 1); g_cg.st.force = fo; g_cg.st.after = 1; g_cg.on = 1; g_cg.calls++; }
     }
+    ps_turn_begin();
     return 1;
 }
 /* token aceito: avanca o automato, ou liga quando o modelo abre uma chamada (fora do raciocinio) */
@@ -576,21 +603,24 @@ static void cg_after(const Tokenizer *tk, int V, const Buf *cap, int t, int thin
         const int n = t >= 0 && t < g_gr.V ? g_gr.tlen[t] : 0;
         if (n > 0 && !cg_bytes(&g_cg.st, g_gr.tt + g_gr.toff[t], n)) { g_cg.on = 0; g_cg.gaveup++; }
         if (g_cg.st.ph == CG_DONE) g_cg.on = 0;
+        cg_ps_sync(cap, 1);
         return;
     }
-    if (thinking || !cap || !cap->p) return;
+    if (!cap || !cap->p) return;
+    if (thinking) { cg_ps_sync(cap, 1); return; }
     const char *op = g_cg.fmt == CGF_G4 ? "<|tool_call>" : "<tool_call>";
     const size_t ol = strlen(op);
     gr_prepare(tk, V);
     const int tl = t >= 0 && t < g_gr.V ? g_gr.tlen[t] : 0;
-    if (cap->n < ol) return;
+    if (cap->n < ol) { cg_ps_post(cap); return; }
     /* o abridor termina dentro do ultimo token */
     size_t from = cap->n >= ol + (size_t)tl ? cap->n - ol - (size_t)tl : 0;
     const char *hit = NULL;
     for (size_t i = from; i + ol <= cap->n; i++) if (!memcmp(cap->p + i, op, ol)) hit = cap->p + i;
-    if (!hit) return;
+    if (!hit) { cg_ps_post(cap); return; }
+    cg_ps_sync(cap, 1);
     if (!cg_prepare(g_cg.fmt, g_agent_sys)) return;
-    cg_start(&g_cg.st, 0);
+    cg_start(&g_cg.st, 0); g_cg.st.after = 1;
     g_cg.on = 1; g_cg.calls++;
     const char *rest = hit + ol;
     if (rest < cap->p + cap->n && !cg_bytes(&g_cg.st, rest, (int)(cap->p + cap->n - rest))) { g_cg.on = 0; g_cg.gaveup++; }
@@ -665,6 +695,161 @@ static int cg_to_text_ok(const char *txt, int step, int harmony) {
         if (cg_to_bad(txt + i - tn, tn, txt + i, n, harmony)) return 0;
     }
     return 1;
+}
+
+/* ---- chamada improvisada ----
+ * O modelo decide agir mas escreve um envelope inventado: <Bash>ls</Bash>, <ToolCall>Read</ToolCall>, <tool_code>, <function=..>
+ * sem o abridor, um JSON {"name": "Read", ...} solto. A gramatica so liga depois do abridor nativo, entao isso passava direto.
+ * Um leitor barato acompanha o texto da resposta (fora do raciocinio e fora de blocos ``` cercados): um trecho candidato comeca
+ * com '<' ou '{' no inicio da linha ou depois de espaco ou pontuacao (".:!?)"); "List<T>", "`<Bash>`" nao comecam trecho. O trecho
+ * vale se o nome depois de '<' e uma ferramenta que o agente tem (lista de cg_setup: tabela, bloco <tools> e MCP; maiusculas
+ * contam) ou uma palavra de chamada (tool_call, ToolCall, tool_code, function, invoke...; maiusculas nao contam), ou se o JSON
+ * comeca com "name"/"tool"/"tool_name"/"function" e o valor e o nome de uma ferramenta. Dois consertos:
+ *   - cedo (antes de aceitar o token): o texto ja aceito do trecho ainda e comeco do abridor nativo ("<", "<tool") e o token novo
+ *     desviaria para o envelope inventado ("Bash", "Tool", "_code"). O token e trocado pelo resto do abridor nativo (forcado) e a
+ *     gramatica segue dali: volta ao comeco do trecho sem desfazer nada no cache, porque o que ja entrou e comum aos dois.
+ *   - tarde (o trecho inventado ja entrou: "<B" + "ash>", JSON solto): o abridor nativo e forcado logo depois, em linha nova; o
+ *     texto inventado fica antes da chamada, como texto. Voltar o cache exigiria desfazer o estado recorrente (DeltaNet) no meio
+ *     da geracao; o texto da resposta continua igual ao que o cache viu.
+ * Cada conserto grava uma linha "[call repair]" no registro do agente (when=early|late, fmt, n=total do processo, o trecho).
+ */
+typedef struct { int fence, bt, ls; long span; char prev; } PsScan;
+static struct { PsScan sc; size_t off; int named; const char *sys; } g_ps;
+static const char *const CG_TAGW[] = {"tool_call", "tool_calls", "toolcall", "toolcalls", "tool_code", "tool_use", "tooluse", "function_call",
+                                      "functioncall", "function", "functions", "invoke", "tool", NULL};
+static const char *const CG_JKEY[] = {"name", "tool", "tool_name", "function", NULL};
+static void ps_scan_reset(PsScan *p) { p->fence = 0; p->bt = 0; p->ls = 1; p->span = -1; p->prev = '\n'; }
+static void ps_turn_begin(void) {
+    ps_scan_reset(&g_ps.sc); g_ps.off = 0; g_ps.named = 0;
+}
+static int ps_wc(char c) { return isalnum((unsigned char)c) || c == '_' || c == '-'; }
+static int ps_names(void) {         /* a lista de ferramentas do turno (uma vez por geracao) */
+    if (!g_ps.named) g_ps.named = cg_prepare(g_cg.fmt, g_ps.sys ? g_ps.sys : g_agent_sys) ? 1 : -1;
+    return g_ps.named > 0;
+}
+/* w (n bytes) e uma palavra de chamada ou o nome de uma ferramenta; pre: basta ser comeco de uma delas */
+static int ps_word(const char *w, size_t n, int pre) {
+    for (int i = 0; CG_TAGW[i]; i++) { const size_t L = strlen(CG_TAGW[i]); if ((pre ? n <= L : n == L) && !strncasecmp(CG_TAGW[i], w, n)) return 1; }
+    if (!ps_names()) return 0;
+    for (int i = 0; i < g_cg.nt; i++) { const size_t L = strlen(g_cg.t[i].name); if ((pre ? n <= L : n == L) && !strncmp(g_cg.t[i].name, w, n)) return 1; }
+    return 0;
+}
+static int ps_tool(const char *w, size_t n, int pre) {
+    if (!ps_names()) return 0;
+    for (int i = 0; i < g_cg.nt; i++) { const size_t L = strlen(g_cg.t[i].name); if ((pre ? n <= L : n == L) && !strncmp(g_cg.t[i].name, w, n)) return 1; }
+    return 0;
+}
+/* o trecho T (n bytes, comeca em '<' ou '{'): 0 nao pode ser chamada improvisada, 1 ainda pode, 2 e (decidido) */
+static int ps_match(const char *T, size_t n) {
+    if (T[0] == '<') {
+        size_t i = 1;
+        while (i < n && ps_wc(T[i])) i++;
+        if (i == n) return i == 1 || ps_word(T + 1, i - 1, 1);
+        if (i == 1 || !strchr(">= \n\t/", T[i])) return 0;
+        return ps_word(T + 1, i - 1, 0) ? 2 : 0;
+    }
+    size_t i = 1, k0, k1, v0;
+#define PS_WS() while (i < n && cg_isws((unsigned char)T[i])) i++
+    PS_WS(); if (i == n) return 1;
+    if (T[i++] != '"') return 0;
+    k0 = i; while (i < n && T[i] != '"') i++;
+    k1 = i;
+    { int ok = 0; for (int j = 0; CG_JKEY[j]; j++) { const size_t L = strlen(CG_JKEY[j]); if ((i == n ? k1 - k0 <= L : k1 - k0 == L) && !strncmp(CG_JKEY[j], T + k0, k1 - k0)) ok = 1; } if (!ok) return 0; }
+    if (i == n) return 1;
+    i++; PS_WS(); if (i == n) return 1;
+    if (T[i++] != ':') return 0;
+    PS_WS(); if (i == n) return 1;
+    if (T[i++] != '"') return 0;
+    v0 = i; while (i < n && T[i] != '"') i++;
+    if (i == n) return ps_tool(T + v0, i - v0, 1);
+    return ps_tool(T + v0, i - v0, 0) ? 2 : 0;
+#undef PS_WS
+}
+/* um byte (base[i]) do texto da resposta: cercas de codigo, inicio de linha e o trecho candidato */
+static void ps_byte(PsScan *p, const char *base, long i) {
+    const char c = base[i];
+    if (c == '\n') { p->ls = 1; p->bt = 0; if (p->span >= 0 && base[p->span] == '<') p->span = -1; p->prev = c; }
+    else if (p->ls && c == '`') { if (++p->bt == 3) { p->fence ^= 1; p->ls = 0; p->bt = 0; p->span = -1; } p->prev = c; return; }
+    else if (p->ls && !p->bt && (c == ' ' || c == '\t')) return;
+    else {
+        const int at = p->ls && !p->bt;
+        p->ls = 0; p->bt = 0;
+        if (!p->fence && (c == '<' || c == '{') && (at || strchr(" \t.:!?)", p->prev)) && (p->span < 0 || c == '<' || base[p->span] != '{')) { p->span = i; p->prev = c; return; }
+        p->prev = c;
+    }
+    if (p->span >= 0 && (i - p->span > 160 || !ps_match(base + p->span, (size_t)(i - p->span + 1)))) p->span = -1;
+}
+static int ps_live(void) { return g_cg.ready && !g_cg.on && !g_cg_textonly && (g_cg.fmt == CGF_XML || g_cg.fmt == CGF_JSON || g_cg.fmt == CGF_G4); }
+/* le o texto novo da resposta; skip: so avanca (raciocinio, chamada nativa em curso) */
+static void cg_ps_sync(const Buf *cap, int skip) {
+    if (!cap || !cap->p) { g_ps.off = 0; return; }
+    if (g_ps.off > cap->n) g_ps.off = 0;
+    if (skip) { g_ps.off = cap->n; g_ps.sc.span = -1; return; }
+    for (; g_ps.off < cap->n; g_ps.off++) ps_byte(&g_ps.sc, cap->p, (long)g_ps.off);
+}
+static void ps_log(const char *when, const char *T, size_t n) {
+    char a[200], t[96]; size_t k = 0;
+    for (size_t i = 0; i < n && k < sizeof t - 1; i++) t[k++] = T[i] == '\n' || T[i] == '\t' ? ' ' : T[i];
+    t[k] = 0;
+    snprintf(a, sizeof a, "when=%s fmt=%s n=%ld text=%s", when, g_cg.fmt == CGF_XML ? "xml" : g_cg.fmt == CGF_JSON ? "json" : "g4", g_cg.repairs, t);
+    agent_log_raw("[call repair]", a, "ok");
+    if (g_cg.verbose) fprintf(stderr, "[call repair: %s]\n", a);
+}
+static char g_ps_force[64];
+/* conserto: a gramatica liga antes do abridor; pos = bytes do abridor ja aceitos; force = o que tem de sair agora */
+static int ps_open(int pos, const char *force) {
+    if (!cg_prepare(g_cg.fmt, g_ps.sys ? g_ps.sys : g_agent_sys)) return 0;
+    snprintf(g_ps_force, sizeof g_ps_force, "%s", force);
+    cg_start(&g_cg.st, 1);
+    g_cg.st.pos = pos; g_cg.st.force = g_ps_force; g_cg.st.after = 1;
+    g_cg.on = 1; g_cg.calls++; g_cg.repairs++;
+    g_ps.sc.span = -1;
+    return 1;
+}
+/* antes de aceitar o token (bytes b, n): ele desviaria do abridor nativo para um envelope inventado? Entao a gramatica liga com o
+   resto do abridor forcado (cg_check troca o token). 1 se ligou */
+static int cg_ps_pre_bytes(const Buf *cap, const char *b, int n) {
+    if (!ps_live() || n <= 0 || n > 200 || !cap) return 0;
+    cg_ps_sync(cap, 0);
+    char W[400]; PsScan sc = g_ps.sc; size_t cn = 0;
+    if (sc.span >= 0) {
+        cn = cap->n - (size_t)sc.span;
+        if (cn + (size_t)n >= sizeof W) return 0;
+        memcpy(W, cap->p + sc.span, cn); sc.span = 0;
+    }
+    memcpy(W + cn, b, (size_t)n);
+    for (int i = 0; i < n; i++) ps_byte(&sc, W, (long)cn + i);     /* sc.prev ja e o ultimo byte aceito */
+    if (sc.span < 0 || W[sc.span] != '<') return 0;
+    const char *T = W + sc.span; const size_t tl = cn + (size_t)n - (size_t)sc.span;
+    const size_t committed = (size_t)sc.span < cn ? cn - (size_t)sc.span : 0;
+    const char *op = g_cg.fmt == CGF_G4 ? "<|tool_call>" : "<tool_call>";
+    const size_t ol = strlen(op);
+    size_t sh = 0; while (sh < tl && sh < ol && T[sh] == op[sh]) sh++;
+    if (sh == tl || sh == ol || committed > sh) return 0;       /* ainda o abridor nativo, ou o desvio ja entrou (conserto tarde) */
+    size_t i = 1; while (i < tl && ps_wc(T[i])) i++;
+    if (i == 1 || (i < tl && !strchr(">= \n\t/", T[i])) || !ps_word(T + 1, i - 1, 0)) return 0;
+    const size_t pre = committed ? 0 : (size_t)sc.span - cn;    /* bytes do token antes do '<': so espacos */
+    for (size_t k = 0; k < pre; k++) if (!cg_isws((unsigned char)b[k])) return 0;
+    char f[64]; snprintf(f, sizeof f, "%.*s%s", (int)pre, b, op + committed);
+    if (!ps_open((int)committed, f)) return 0;
+    ps_log("early", T, tl);
+    return 1;
+}
+static void cg_pseudo_check(const Tokenizer *tk, int V, const Buf *cap, int t0, int thinking) {
+    if (thinking || !ps_live()) return;
+    gr_prepare(tk, V);
+    if (t0 < 0 || t0 >= g_gr.V || g_gr.tlen[t0] <= 0) return;
+    cg_ps_pre_bytes(cap, g_gr.tt + g_gr.toff[t0], g_gr.tlen[t0]);
+}
+/* depois de aceitar o token: o trecho inventado ja entrou e ficou decidido; o abridor nativo e forcado em linha nova */
+static void cg_ps_post(const Buf *cap) {
+    if (!ps_live()) { cg_ps_sync(cap, 1); return; }
+    cg_ps_sync(cap, 0);
+    if (g_ps.sc.span < 0) return;
+    const char *T = cap->p + g_ps.sc.span; const size_t tl = cap->n - (size_t)g_ps.sc.span;
+    if (ps_match(T, tl) != 2) return;
+    char f[64]; snprintf(f, sizeof f, "%s%s", cap->n && cap->p[cap->n - 1] == '\n' ? "" : "\n", g_cg.fmt == CGF_G4 ? "<|tool_call>" : "<tool_call>");
+    if (ps_open(0, f)) ps_log("late", T, tl);
 }
 
 /* ---- teste sem modelo: katana calltest ---- */
@@ -805,6 +990,101 @@ static int calltest(void) {
         CT_EXPECT(cg_text("\n<function=WebFetch>\n<parameter=url>\nhttp://x\n</parameter>\n</function>\n</tool_call>", 0) == 2, "direct: WebFetch required list of the prompt (url only)");
         CT_EXPECT(cg_text("\n<function=WebFetch>\n<parameter=url>\nhttp://x\n</parameter>\n<parameter=prompt>\nq\n</parameter>\n</function>\n</tool_call>", 0) == 2, "direct: WebFetch with prompt");
         CT_EXPECT(cg_text("\n<function=ToolSearch>\n<parameter=query>\nnotebook\n</parameter>\n</function>\n</tool_call>", 0) == 2, "direct: ToolSearch still callable");
+    }
+    {   /* chamada improvisada: cada forma vira a chamada nativa; texto comum, HTML, genericos e blocos cercados nao disparam */
+        static const struct { int fmt; const char *toks; int want; const char *tail; const char *what; } PC[] = {
+            {CGF_XML, "<|Bash|>|ls|</|Bash|>", 1, "\n<function=Bash>\n<parameter=command>\nls\n</parameter>\n</function>\n</tool_call>", "pseudo xml: <Bash>"},
+            {CGF_XML, "I will list the files.|\n|<|Tool|Call|>|Bash", 1, "\n<function=Bash>\n<parameter=command>\nls\n</parameter>\n</function>\n</tool_call>", "pseudo xml: <ToolCall> after text"},
+            {CGF_XML, "<tool|_code|>\n|print", 1, "\n<function=Read>\n<parameter=file_path>\na.c\n</parameter>\n</function>\n</tool_call>", "pseudo xml: <tool_code>"},
+            {CGF_XML, "Done reading. |<|function|=Read|>", 1, "\n<function=Read>\n<parameter=file_path>\na.c\n</parameter>\n</function>\n</tool_call>", "pseudo xml: <function= without opener"},
+            {CGF_XML, "<|B|ash|>|ls", 2, "\n<function=Bash>\n<parameter=command>\nls\n</parameter>\n</function>\n</tool_call>", "pseudo xml: <Bash> split (late)"},
+            {CGF_XML, "{\"|name|\":| \"|Read|\"|, \"arguments\"", 2, "\n<function=Read>\n<parameter=file_path>\na.c\n</parameter>\n</function>\n</tool_call>", "pseudo xml: bare JSON blob (late)"},
+            {CGF_XML, "{\n  \"|tool|\": \"|Bash|\"|,", 2, "\n<function=Bash>\n<parameter=command>\nls\n</parameter>\n</function>\n</tool_call>", "pseudo xml: pretty JSON with tool key (late)"},
+            {CGF_XML, "<|srv__echo|>", 1, "\n<function=srv__echo>\n<parameter=text>\nhi\n</parameter>\n</function>\n</tool_call>", "pseudo xml: MCP tool name"},
+            {CGF_JSON, "<|Bash|>|ls", 1, "\n{\"name\": \"Bash\", \"arguments\": {\"command\": \"ls\"}}\n</tool_call>", "pseudo json: <Bash>"},
+            {CGF_JSON, "{\"|name|\": \"|Grep|\"", 2, "\n{\"name\": \"Grep\", \"arguments\": {\"pattern\": \"*.c\"}}\n</tool_call>", "pseudo json: bare JSON blob (late)"},
+            {CGF_G4, "<|tool|_call|>", 1, "call:Bash{command:<|\"|>ls<|\"|>}<tool_call|>", "pseudo g4: <tool_call>"},
+            {CGF_G4, "<|Read|>", 1, "call:Read{file_path:<|\"|>a.c<|\"|>}<tool_call|>", "pseudo g4: <Read>"},
+            /* sem disparo */
+            {CGF_XML, "Use <|b|>bold</|b|> here.", 0, NULL, "no repair: <b> markup"},
+            {CGF_XML, "<|div| class=\"x\">|hi|</|div|>", 0, NULL, "no repair: HTML"},
+            {CGF_XML, "A List<|T|> and Map<|K|, V> and <|T|> alone.", 0, NULL, "no repair: generics"},
+            {CGF_XML, "```xml\n|<|Bash|>|ls|</Bash>\n|<|tool|_code|>\n|{\"name\": \"Read\"}\n|```\n|ok", 0, NULL, "no repair: inside fenced code"},
+            {CGF_XML, "  ```\n  <|Bash|>\n  ```", 0, NULL, "no repair: indented fence"},
+            {CGF_XML, "if a < b and c > d", 0, NULL, "no repair: comparison"},
+            {CGF_XML, "{\"name\": \"John\", \"age\": 3}", 0, NULL, "no repair: ordinary JSON"},
+            {CGF_XML, "inline `<|Bash|>` code", 0, NULL, "no repair: inline code"},
+            {CGF_G4, "Use <|b|>x</|b|> and List<|T|>.", 0, NULL, "no repair g4: markup"},
+        };
+        g_cg_only_sys = -1;
+        McpTool mt = {0}; mt.name = (char *)"echo"; mt.schema = (char *)"{\"type\": \"object\", \"properties\": {\"text\": {\"type\": \"string\"}}, \"required\": [\"text\"]}";
+        const int nm0 = g_nmcp; McpSrv *ms = &g_mcp[g_nmcp++]; McpSrv ms0 = *ms; memset(ms, 0, sizeof *ms);
+        snprintf(ms->name, sizeof ms->name, "srv"); ms->tools = &mt; ms->ntools = 1;
+        g_ps.sys = "";
+        for (size_t i = 0; i < sizeof PC / sizeof PC[0]; i++)
+            for (int whole = 0; whole < (PC[i].want ? 1 : 4); whole++) {      /* sem disparo: tambem em pedacos de 1, 2 e 3 bytes */
+                g_cg.fmt = PC[i].fmt; g_cg.ready = 1; g_cg.on = 0; g_cg_textonly = 0;
+                ps_turn_begin();
+                Buf cap = {0}; int got = 0;
+                const char *p = PC[i].toks;
+                while (*p && !got) {
+                    size_t L = whole ? (size_t)whole : strcspn(p, "|");
+                    if (strlen(p) < L) L = strlen(p);
+                    if (!whole && !L) { p++; continue; }
+                    const long r0 = g_cg.repairs;
+                    if (cg_ps_pre_bytes(&cap, p, (int)L)) { got = 1; break; }
+                    buf_add(&cap, p, L); p += L;
+                    if (!whole && *p == '|') p++;
+                    cg_ps_post(&cap);
+                    if (g_cg.repairs != r0) got = 2;
+                }
+                char w[200];
+                snprintf(w, sizeof w, "%s (got %d, want %d%s)", PC[i].what, got, PC[i].want, whole ? ", byte split" : "");
+                CT_EXPECT(got == PC[i].want, w);
+                if (got && PC[i].tail) {
+                    const char *f = g_cg.st.force + g_cg.st.fpos;
+                    buf_str(&cap, f);
+                    const int ok1 = cg_bytes(&g_cg.st, f, (int)strlen(f));
+                    buf_str(&cap, PC[i].tail);
+                    const int ok2 = cg_bytes(&g_cg.st, PC[i].tail, (int)strlen(PC[i].tail));
+                    snprintf(w, sizeof w, "%s: native call completes", PC[i].what);
+                    CT_EXPECT(ok1 && ok2 && g_cg.st.ph == CG_AFTER, w);
+                    const char *op = PC[i].fmt == CGF_G4 ? "<|tool_call>call:" : PC[i].fmt == CGF_XML ? "<tool_call>\n<function=" : "<tool_call>\n{\"name\": ";
+                    snprintf(w, sizeof w, "%s: text holds the native call", PC[i].what);
+                    CT_EXPECT(cap.p && strstr(cap.p, op), w);
+                    if (got == 1) {         /* cedo: o envelope inventado nao entrou no texto */
+                        snprintf(w, sizeof w, "%s: no made-up envelope left", PC[i].what);
+                        CT_EXPECT(!strstr(cap.p, "<Bash") && !strstr(cap.p, "<Tool") && !strstr(cap.p, "<tool_code") && !strstr(cap.p, "<Read") && !strstr(cap.p, "<srv"), w);
+                    }
+                    CgState t; memcpy(&t, &g_cg.st, sizeof t);
+                    snprintf(w, sizeof w, "%s: text after the call refused", PC[i].what);
+                    CT_EXPECT(!cg_bytes(&t, "</Bash>", 7), w);
+                    memcpy(&t, &g_cg.st, sizeof t);
+                    snprintf(w, sizeof w, "%s: whitespace after the call accepted", PC[i].what);
+                    CT_EXPECT(cg_bytes(&t, "\n\n", 2), w);
+                }
+                g_cg.on = 0;
+                free(cap.p);
+            }
+        {   /* depois da chamada: outra chamada e o fim de turno do Gemma 4 passam */
+            cg_prepare(CGF_XML, "");
+            cg_start(&g_cg.st, 0); g_cg.st.after = 1;
+            const char *two = "\n<function=Read>\n<parameter=file_path>\na\n</parameter>\n</function>\n</tool_call>\n<tool_call>\n<function=Read>\n<parameter=file_path>\nb\n</parameter>\n</function>\n</tool_call>\n";
+            CT_EXPECT(cg_bytes(&g_cg.st, two, (int)strlen(two)) && g_cg.st.ph == CG_AFTER, "after call: second call accepted");
+            CT_EXPECT(!cg_bytes(&g_cg.st, "Now I", 5), "after call: prose refused");
+            cg_prepare(CGF_G4, "");
+            cg_start(&g_cg.st, 0); g_cg.st.after = 1;
+            const char *g = "call:Read{file_path:<|\"|>a<|\"|>}<tool_call|><|tool_response>";
+            CT_EXPECT(cg_bytes(&g_cg.st, g, (int)strlen(g)) && g_cg.st.ph == CG_DONE, "after call g4: tool response opener accepted");
+        }
+        {   /* turno so de texto: nenhum conserto */
+            g_cg.fmt = CGF_XML; g_cg.ready = 1; g_cg.on = 0; g_cg_textonly = 1; ps_turn_begin();
+            Buf cap = {0}; buf_str(&cap, "<");
+            CT_EXPECT(!cg_ps_pre_bytes(&cap, "Bash", 4), "text only turn: no repair");
+            g_cg_textonly = 0; free(cap.p);
+        }
+        g_ps.sys = NULL; g_cg.ready = 0;
+        *ms = ms0; g_nmcp = nm0;
     }
     printf("calltest: %d tests, %d failures\n", n, fail);
 #undef CT_EXPECT

@@ -34,8 +34,9 @@ if MCP:
         fail("tools: allowed tools not filtered (fake__ping %s, Write %s, Bash %s, ToolSearch %s)" % tuple(n in names for n in ("fake__ping", "Write", "Bash", "ToolSearch")))
 elif "<tool_call>" in system or "Write" not in names:
     fail("system prompt or tools")
-if not MCP and ("write_file" in names or "file_path" not in json.dumps(req["tools"]) or "Bash" not in names or "ToolSearch" not in names):
-    fail("tools: old tool names or missing new ones")
+# ToolSearch nao e mais declarado (chamada direta pelo nome, d67bcbb): so busca por palavras
+if not MCP and ("write_file" in names or "file_path" not in json.dumps(req["tools"]) or "Bash" not in names or "ToolSearch" in names):
+    fail("tools: old tool names, missing new ones or ToolSearch declared")
 ms = req["messages"]
 if not ms or ms[0]["role"] != "user" or ms[-1]["role"] != "user" or any(i and m["role"] == ms[i - 1]["role"] for i, m in enumerate(ms)):
     fail("roles")
@@ -155,12 +156,18 @@ elif os.environ.get("MOCK_LONG") == "1":
     else:
         out = {"text": "Longo pronto.", "tool_calls": []}
 elif os.environ.get("MOCK_REDIRECT") == "1":
-    # o usuario muda o plano no meio: o lembrete da lista e a mensagem nova dizem que a mensagem nova vem primeiro
+    # o usuario muda o plano no meio: o lembrete da lista e a mensagem nova dizem que a mensagem nova vem primeiro; quando
+    # o usuario cancela ("esqueca", 54cbda1) a lista antiga e descartada e a nota de cancelamento vem no lugar do lembrete
     ut = " ".join(x.get("text", "") for x in ms[last_user_text]["content"] if x["type"] == "text")
     if "your todo list still has unfinished steps" in ut:
         out = {"text": "Lembrete ok." if "newest message comes first" in ut and "TodoWrite" in ut else "FALHA lembrete: %s" % ut[:300], "tool_calls": []}
     elif "esqueca a lista" in ut:
-        good = "todo list from before still has 2 unfinished steps" in ut and "comes first" in ut
+        good = "canceled or redirected the previous goal" in ut and "todo list from before" not in ut
+        out = {"text": "Lista cancelada." if good else "FALHA cancelamento: %s" % ut[:300], "tool_calls": []}
+    elif "faca outra coisa" in ut:
+        # nota solta (sem bloco do UIOE) ou clausula do bloco em "Not found / limits" (com bloco)
+        good = ("todo list from before still has 2 unfinished steps" in ut or "earlier todo list still has 2 unfinished step" in ut) \
+            and "comes first" in ut and "canceled" not in ut
         out = {"text": "Plano novo." if good else "FALHA pedido novo: %s" % ut[:300], "tool_calls": []}
     elif step == 0:
         out = {"text": "", "tool_calls": [{"name": "TodoWrite", "arguments": {"todos": [
