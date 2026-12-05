@@ -15,4 +15,4 @@ D=$(cd "$D" && pwd)
 export KATANA_THINK=0
 set -- specialize "$M" all --curriculum "$D/train.jsonl" --steps "$STEPS" --fresh --out "$OUT"
 [ -n "${APPROVED:-}" ] && set -- "$@" --approved "$APPROVED"
-exec flock /tmp/katana-gpu.lock "$K" "$@"
+exec "$(dirname "$0")/../heavy.sh" "$K" "$@"

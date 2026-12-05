@@ -76,6 +76,65 @@ static int tk_selftest(void) {
         }
         free(q);
     }
+    /* atencao: grupos de 1 a 13 cabecas, largura de cabeca que nao e multiplo de 8, contra os lacos simples */
+    for (int hd = 7; hd <= 44; hd += 37) for (int G = 1; G <= 13; G += (G < 3 ? 1 : 5)) {
+        const int n = 37; const size_t sa = (size_t)hd + 3, sb = (size_t)2 * hd + 1, so = (size_t)n + 2;
+        float *a = (float *)xalloc((size_t)G * sa, 4), *b = (float *)xalloc((size_t)n * sb, 4), *w = (float *)xalloc((size_t)G * so, 4);
+        float *o1 = (float *)xalloc((size_t)G * so, 4), *o2 = (float *)xalloc((size_t)G * so, 4);
+        float *y1 = (float *)xalloc((size_t)n * sb, 4), *y2 = (float *)xalloc((size_t)n * sb, 4), *z1 = (float *)xalloc((size_t)G * sa, 4), *z2 = (float *)xalloc((size_t)G * sa, 4);
+        for (size_t i = 0; i < (size_t)G * sa; i++) { a[i] = tkt_rand(); z1[i] = z2[i] = 0.5f; }
+        for (size_t i = 0; i < (size_t)n * sb; i++) { b[i] = tkt_rand(); y1[i] = y2[i] = 0.25f; }
+        for (size_t i = 0; i < (size_t)G * so; i++) w[i] = tkt_rand();
+        for (int g = 0; g < G; g++) for (int q = 0; q < n; q++) {
+            double r = 0; for (int c = 0; c < hd; c++) r += (double)a[g * sa + c] * b[q * sb + c];
+            o1[g * so + q] = (float)(r * 0.3);
+            for (int c = 0; c < hd; c++) { z1[g * sa + c] += w[g * so + q] * b[q * sb + c]; y1[q * sb + c] += w[g * so + q] * a[g * sa + c]; }
+        }
+        for (int g0 = 0; g0 < G; g0 += 8) {             /* como a atencao chama: ate 8 por vez */
+            const int gn = G - g0 < 8 ? G - g0 : 8;
+            tk_dots(a + g0 * sa, sa, gn, b, sb, n, hd, 0.3f, o2 + g0 * so, so);
+            tk_wsum(w + g0 * so, so, gn, b, sb, n, hd, z2 + g0 * sa, sa);
+            tk_wspread(w + g0 * so, so, gn, a + g0 * sa, sa, n, hd, y2, sb);
+        }
+        float e1 = 0, e2 = 0, e3 = 0;
+        for (int g = 0; g < G; g++) {
+            const float x1 = tkt_maxrel(o2 + g * so, o1 + g * so, n), x2 = tkt_maxrel(z2 + g * sa, z1 + g * sa, hd);
+            if (x1 > e1) e1 = x1;
+            if (x2 > e2) e2 = x2;
+        }
+        for (int q = 0; q < n; q++) { const float x3 = tkt_maxrel(y2 + q * sb, y1 + q * sb, hd); if (x3 > e3) e3 = x3; }
+        printf("atencao hd=%d G=%d  produtos %.2e   soma %.2e   espalha %.2e\n", hd, G, e1, e2, e3);
+        if (e1 > 1e-4f || e2 > 1e-4f || e3 > 1e-4f) bad = 1;
+        free(a); free(b); free(w); free(o1); free(o2); free(y1); free(y2); free(z1); free(z2);
+    }
+    /* linhas do estado do DeltaNet, largura que nao e multiplo de 8 */
+    for (int n = 5; n <= 43; n += 19) {
+        float v[9][64], r[5][64], x[5][64];
+        for (int i = 0; i < 9; i++) for (int j = 0; j < 64; j++) v[i][j] = tkt_rand();
+        const float dd = 0.9f, k = 0.37f, q = -0.61f;
+        float e = 0, sa, sb, ta = 0, tb = 0;
+#define TKT_CMP(A, B) do { const float y = tkt_maxrel(A, B, (size_t)n); if (y > e) e = y; } while (0)
+        memcpy(r[1], v[1], sizeof r[1]); memcpy(x[1], v[1], sizeof r[1]);
+        for (int j = 0; j < n; j++) { r[0][j] = dd * v[0][j]; r[1][j] += r[0][j] * k; }
+        tk_dn_decay(x[0], v[0], dd, k, x[1], n); TKT_CMP(x[0], r[0]); TKT_CMP(x[1], r[1]);
+        memcpy(r[0], v[2], sizeof r[0]); memcpy(x[0], v[2], sizeof r[0]); memcpy(r[1], v[3], sizeof r[1]); memcpy(x[1], v[3], sizeof r[1]);
+        for (int j = 0; j < n; j++) { r[0][j] += k * v[4][j]; r[1][j] += r[0][j] * q; }
+        tk_dn_update(x[0], k, v[4], q, x[1], n); TKT_CMP(x[0], r[0]); TKT_CMP(x[1], r[1]);
+        memcpy(r[0], v[2], sizeof r[0]); memcpy(x[0], v[2], sizeof r[0]);
+        for (int j = 0; j < n; j++) r[0][j] += k * v[4][j];
+        tk_dn_update(x[0], k, v[4], q, NULL, n); TKT_CMP(x[0], r[0]);
+        memcpy(r[0], v[5], sizeof r[0]); memcpy(x[0], v[5], sizeof r[0]); memcpy(r[1], v[6], sizeof r[1]); memcpy(x[1], v[6], sizeof r[1]);
+        for (int j = 0; j < n; j++) { r[0][j] += q * v[7][j]; ta += v[0][j] * v[7][j]; r[1][j] += r[0][j] * k; tb += r[0][j] * v[8][j]; }
+        tk_dn_back1(x[0], v[0], v[7], v[8], q, k, x[1], &sa, &sb, n); TKT_CMP(x[0], r[0]); TKT_CMP(x[1], r[1]);
+        if (fabsf(sa - ta) > 1e-4f * (fabsf(ta) + 1.0f) || fabsf(sb - tb) > 1e-4f * (fabsf(tb) + 1.0f)) e = 1;
+        memcpy(r[0], v[5], sizeof r[0]); memcpy(x[0], v[5], sizeof r[0]); ta = tb = 0;
+        for (int j = 0; j < n; j++) { ta += v[1][j] * v[7][j]; r[0][j] += k * v[7][j]; tb += r[0][j] * v[2][j]; r[0][j] *= dd; }
+        tk_dn_back2(x[0], v[1], v[2], v[7], k, dd, &sa, &sb, n); TKT_CMP(x[0], r[0]);
+        if (fabsf(sa - ta) > 1e-4f * (fabsf(ta) + 1.0f) || fabsf(sb - tb) > 1e-4f * (fabsf(tb) + 1.0f)) e = 1;
+#undef TKT_CMP
+        printf("deltanet n=%d  linhas do estado %.2e\n", n, e);
+        if (e > 1e-4f) bad = 1;
+    }
     printf(bad ? "kerneltest: FALHOU\n" : "kerneltest: ok\n");
     return bad;
 }

@@ -5,6 +5,25 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-05, later): one prompt for base and spec; curriculum v3
+
+- **Changed.** The prompt with a spec is byte-identical to the production prompt (declarations and call format kept).
+  The `no_tool_decl` mode is gone entirely (`KATANA_TOOL_DECL`, the `.kspec` flag, `--no-tool-decl`, the
+  `katana.no_tool_decl` GGUF key, the `tools.kspec` name rule, the declaration cut in `import --system session`).
+  Trainer: the `--val-max` subsample is per source. `specialize --approved` skips the tasks of
+  `tools/codebench/gate.txt`. traintest: the specialize checks now assert the declarations are present with a spec (sys.txt
+  of every kind equal, `<tools>` in the session with `KATANA_SPEC` and with the merged GGUF). `import` dropping a turn that imitates an engine note was verified on `csvsum`.
+- **Generated.** `~/.katana/training/cur-2026-12-05-v3` (1,578 / 240 conversations, 4,634 calls, 100% with the
+  declarations), regenerated after the merges with main (call repair grammar; harness redesign) by the binary of
+  commit fdda8fb; check 0 problems. The system prompt of every conversation equals `katana agentsys` up to the
+  environment lines (date, user, folders, scenario MCP servers and their MCP tools, the machine's Render line). TodoWrite
+  fell to 5.7% of the calls (was 10.9%) with the harness merge; not looked into. Its `approved/` (16 sessions). Numbers: `docs/curriculum.md`, "Version 10". No training was started.
+- **Sanity run (base model, production prompt, frozen binary):** `paginate`, `roman`, `bsearch` all passed, 30 calls,
+  1 failed call, 0 refused or repeated. Before the course change one run of `bsearch` with a short signature block
+  instead of the declarations also passed (16 calls); that variant was dropped.
+- **Next.** Train from v3 with `--approved ~/.katana/training/cur-2026-12-05-v3/approved/runs.jsonl` once the trainer
+  is faster; gate in production mode (no `--env`).
+
 ## Update (2026-12-05): harness redesign (one context block, facts-only results, no flow lines)
 
 Details: `docs/harness.md`. Compiles; model-free checks pass (`calltest`, `compacttest`, `tools/tooltest/reqctx.sh`,
@@ -88,7 +107,9 @@ Branch work of 2026-12-04/05 (details and numbers: `docs/specialization.md`, "Tr
   has its `.rejected` mark.
 - **Next, in order.** (1) Keep the call-format instruction and one-line tool signatures in the prompt when a spec is
   loaded, so a spec works from step 0 (prompt change, then regenerate the curriculum: its prompt must be the same).
-  (2) Trainer speed: 11 tokens/s gives about 50 steps of 4 windows per 10-hour night. (3) Validation sampled per
+  (2) Trainer speed: 11 tokens/s gave about 50 steps of 4 windows per 10-hour night; the branch
+  `worktree-agent-a47ca30479e5ef045` (not merged, waiting for review) measured 29.3 tokens/s on one step of 4 windows
+  (245 s), about 145 steps per night: see "Trainer speed work of 2026-12-05" in `docs/specialization.md`. (3) Validation sampled per
   source; more approved sessions (19 of 31 tasks passed, several timed out at 600 s with the machine shared).
   (4) Projects without tests and compound commands are still only in the approved sessions.
 - **Tests without a model.** Fixed the same day (next section): `tools/traintest/run.sh` runs to the end with 0 failures.
@@ -107,7 +128,7 @@ lines. Each one was traced to a cause:
   curriculum generated before this has a slightly different prompt. (3) The UIOE limits form kept only the first 3
   clauses of `Not found / limits` and cut the conversation clauses (earlier todo list still open, facts already given),
   while the loop leaves those notes out whenever a block is sent: the reminder was lost (`src/uioe/ctxb.c`).
-  (4) `plugins/teacher-anthropic/run` was not executable in git.
+  (4) `plugins/teacher-external/run` was not executable in git.
 - **Stale tests updated.** The scripted teachers still required `ToolSearch` among the declared tools (it is no longer
   declared since the direct calls of 2026-12-03); "esqueca" is a cancel since 2026-11-27 and drops the old list, so
   the plan-change scenario now checks both a plain new message (the open-list note) and a cancel (the cancel note);
@@ -504,7 +525,7 @@ Done, not measured: prefix cache for the small-context Vulkan graph of Qwen3.6 (
 
 To resume: `plan.md` (backlog T1 to T7 and the current goal), then `uioe.md` section 6 for U10, then `curriculum.md` for the data.
 
-**2026-11-23, the teacher is an external plugin.** The vendor part of teacher mode left the binary: `src/agent/teacher.c` now runs a configured program (`KATANA_TEACHER_CMD`, `~/.katana/teacher.cmd` or `~/.katana/plugins/teacher/run`) with a JSON-lines protocol (`docs/teacher-protocol.md`) and keeps everything vendor-free (rewrite in the student's syntax, history and KV cache, `<session>.teacher`, `export --teacher`, on/off in the middle of a conversation). The Messages API and CLI connections, key reading, default model/URL/effort and the fallback are in `plugins/teacher-anthropic/` (Python, standard library). Install it once (`ln -s plugins/teacher-anthropic ~/.katana/plugins/teacher`) or the teacher refuses to turn on. `/teacher api|cli` are gone (use `KATANA_TEACHER_VIA`). Checked: build; a shell stand-in teacher (text + tool call) on a tiny model through `/teacher on`, tool ran, `export --teacher` ok; the plugin against its mock API server (6 requests accepted, signed reasoning round trip, 6 teacher spans); `tools/tooltest/channel.sh` 76/0; the plugin's cli connection with a fake program. **Not checked**: the plugin against the real API and the real `claude` program (no key), the rest of `tools/traintest/run.sh`, `tools/tooltest/launch.sh`/`extend.sh`/`console_pty.py`, `tools/servertest` (scripts updated, not re-run), the desktop build (QML/C++ text and defaults only changed).
+**2026-11-23, the teacher is an external plugin.** The vendor part of teacher mode left the binary: `src/agent/teacher.c` now runs a configured program (`KATANA_TEACHER_CMD`, `~/.katana/teacher.cmd` or `~/.katana/plugins/teacher/run`) with a JSON-lines protocol (`docs/teacher-protocol.md`) and keeps everything vendor-free (rewrite in the student's syntax, history and KV cache, `<session>.teacher`, `export --teacher`, on/off in the middle of a conversation). The Messages API and CLI connections, key reading, default model/URL/effort and the fallback are in `plugins/teacher-external/` (Python, standard library). Install it once (`ln -s plugins/teacher-external ~/.katana/plugins/teacher`) or the teacher refuses to turn on. `/teacher api|cli` are gone (use `KATANA_TEACHER_VIA`). Checked: build; a shell stand-in teacher (text + tool call) on a tiny model through `/teacher on`, tool ran, `export --teacher` ok; the plugin against its mock API server (6 requests accepted, signed reasoning round trip, 6 teacher spans); `tools/tooltest/channel.sh` 76/0; the plugin's cli connection with a fake program. **Not checked**: the plugin against the real API and the real `claude` program (no key), the rest of `tools/traintest/run.sh`, `tools/tooltest/launch.sh`/`extend.sh`/`console_pty.py`, `tools/servertest` (scripts updated, not re-run), the desktop build (QML/C++ text and defaults only changed).
 
 **2026-11-27, expert bundle: one read per expert.** `katana bundle <model.gguf>` writes `<model.gguf>.exb` (gate, up and
 down of each expert contiguous, page-aligned record, same bytes and 64-byte alignment as the GGUF); with
@@ -768,7 +789,7 @@ before and after, on Qwen3.6 and Gemma 4, is the measurement to do next.
 ## 0s. Teacher mode in the agent and the desktop (2026-11-20)
 
 
-*Since 2026-11-23 the vendor-specific parts below (Messages API, `claude -p`, key, defaults) live in the plugin `plugins/teacher-anthropic/`; the binary speaks `docs/teacher-protocol.md`. The text that follows is the history of what was built.*
+*Since 2026-11-23 the vendor-specific parts below (Messages API, `claude -p`, key, defaults) live in the plugin `plugins/teacher-external/`; the binary speaks `docs/teacher-protocol.md`. The text that follows is the history of what was built.*
 
 Owner request: when the local model cannot finish a task, a larger model does it inside the same agent, and its
 answers become training data for the local model.
@@ -809,7 +830,7 @@ answers become training data for the local model.
   them (compacted sessions included: the teacher saw the whole conversation). Then `katana train`.
 - *Desktop*: "professor" button beside "plano" (marker `TEACHER 0|1 model`, error marker `TEACHERR`), key and model
   dialog (also in the settings popup); the state is remembered between runs.
-- *Measured*: only against a stand-in API (`plugins/teacher-anthropic/test/mock_api.py`, which rejects requests the real API
+- *Measured*: only against a stand-in API (`plugins/teacher-external/test/mock_api.py`, which rejects requests the real API
   would reject: roles, tool_use/tool_result pairing, changed thinking blocks, sampling parameters). Tiny model: 6
   requests accepted over a session, a resume and a mid-conversation switch; step 10 of `tools/traintest/run.sh`.
   Qwen-AgentWorld on the GPU, one run: 3 teacher turns, then the local model answered a follow-up from the same

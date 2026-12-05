@@ -961,7 +961,6 @@ static void model_fid(Model *m, const char *path) {
 #endif
     for (int i = 0; i < 3; i++) m->fid = (m->fid ^ v[i]) * 0x9E3779B97F4A7C15ULL + (m->fid >> 29);
 }
-static int g_spec_tools = 0;        /* uma especializacao chamada tools.kspec foi aplicada: o modelo ja conhece as ferramentas do agente */
 static void load_model(Model *m, const char *path) {
     int64_t fsz = 0;
     const uint8_t *buf = map_file(path, &fsz);
@@ -991,9 +990,6 @@ static void load_model(Model *m, const char *path) {
             if (sl > 63) sl = 63;
             memcpy(c->arch, s, sl);
         } else if (kl > 9 && memcmp(k, "qwen4exp.", 9) == 0 && q4_kv(m, k, kl, t, &r)) {
-        } else if (t == 8 && key_is(k, kl, "katana.no_tool_decl")) {   /* GGUF fundido de uma especializacao que conhece as ferramentas */
-            int sl; const char *s = rd_str(&r, &sl);
-            if (sl > 0 && s[0] == '1') g_spec_tools = 1;
         } else if (t == 9 && key_is(k, kl, "tokenizer.ggml.tokens")) {
             uint32_t et = rd_u32(&r); uint64_t n = rd_u64(&r);
             if (et != 8) die("tokens: tipo inesperado");

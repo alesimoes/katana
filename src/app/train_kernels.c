@@ -415,3 +415,188 @@ static void tk_grad(TPar *p, const float *dy, const float *x, int B) {
     TkGJob j = { p, dy, x, B };
     pool_for(tk_g_job, &j, (int)p->rows, 16);
 }
+
+/* ---- linhas do estado do Gated DeltaNet (dv valores por linha): os lacos da recorrencia, ida e volta ----
+   decay:  s1 = dd s0;  kv += k s1
+   update: s1 += k dl;  o += q s1 (o opcional)
+   back1:  dS += q doh;  *a = Sn . doh;  ddl += k dS;  *b = dS . dlt
+   back2:  *a = Sp . dkv;  dS += k dkv;  *b = dS . S0;  dS *= dd */
+#ifdef __AVX2__
+static inline void tk_dn_decay(float *s1, const float *s0, float dd, float k, float *kv, int n) {
+    const __m256 vd = _mm256_set1_ps(dd), vk = _mm256_set1_ps(k);
+    int j = 0;
+    for (; j + 8 <= n; j += 8) {
+        const __m256 s = _mm256_mul_ps(vd, _mm256_loadu_ps(s0 + j));
+        _mm256_storeu_ps(s1 + j, s);
+        _mm256_storeu_ps(kv + j, _mm256_fmadd_ps(s, vk, _mm256_loadu_ps(kv + j)));
+    }
+    for (; j < n; j++) { s1[j] = dd * s0[j]; kv[j] += s1[j] * k; }
+}
+static inline void tk_dn_update(float *s1, float k, const float *dl, float q, float *o, int n) {
+    const __m256 vk = _mm256_set1_ps(k), vq = _mm256_set1_ps(q);
+    int j = 0;
+    if (o) {
+        for (; j + 8 <= n; j += 8) {
+            const __m256 s = _mm256_fmadd_ps(vk, _mm256_loadu_ps(dl + j), _mm256_loadu_ps(s1 + j));
+            _mm256_storeu_ps(s1 + j, s);
+            _mm256_storeu_ps(o + j, _mm256_fmadd_ps(s, vq, _mm256_loadu_ps(o + j)));
+        }
+        for (; j < n; j++) { s1[j] += k * dl[j]; o[j] += s1[j] * q; }
+    } else {
+        for (; j + 8 <= n; j += 8) _mm256_storeu_ps(s1 + j, _mm256_fmadd_ps(vk, _mm256_loadu_ps(dl + j), _mm256_loadu_ps(s1 + j)));
+        for (; j < n; j++) s1[j] += k * dl[j];
+    }
+}
+static inline void tk_dn_back1(float *dS, const float *Sn, const float *doh, const float *dlt, float q, float k, float *ddl, float *a, float *b, int n) {
+    const __m256 vq = _mm256_set1_ps(q), vk = _mm256_set1_ps(k);
+    __m256 sa = _mm256_setzero_ps(), sb = _mm256_setzero_ps();
+    int j = 0;
+    for (; j + 8 <= n; j += 8) {
+        const __m256 d = _mm256_loadu_ps(doh + j);
+        const __m256 g = _mm256_fmadd_ps(vq, d, _mm256_loadu_ps(dS + j));
+        _mm256_storeu_ps(dS + j, g);
+        sa = _mm256_fmadd_ps(_mm256_loadu_ps(Sn + j), d, sa);
+        _mm256_storeu_ps(ddl + j, _mm256_fmadd_ps(g, vk, _mm256_loadu_ps(ddl + j)));
+        sb = _mm256_fmadd_ps(g, _mm256_loadu_ps(dlt + j), sb);
+    }
+    float fa = tk_hsum(sa), fb = tk_hsum(sb);
+    for (; j < n; j++) { dS[j] += q * doh[j]; fa += Sn[j] * doh[j]; ddl[j] += dS[j] * k; fb += dS[j] * dlt[j]; }
+    *a = fa; *b = fb;
+}
+static inline void tk_dn_back2(float *dS, const float *Sp, const float *S0, const float *dkv, float k, float dd, float *a, float *b, int n) {
+    const __m256 vk = _mm256_set1_ps(k), vd = _mm256_set1_ps(dd);
+    __m256 sa = _mm256_setzero_ps(), sb = _mm256_setzero_ps();
+    int j = 0;
+    for (; j + 8 <= n; j += 8) {
+        const __m256 e = _mm256_loadu_ps(dkv + j);
+        sa = _mm256_fmadd_ps(_mm256_loadu_ps(Sp + j), e, sa);
+        const __m256 g = _mm256_fmadd_ps(vk, e, _mm256_loadu_ps(dS + j));
+        sb = _mm256_fmadd_ps(g, _mm256_loadu_ps(S0 + j), sb);
+        _mm256_storeu_ps(dS + j, _mm256_mul_ps(g, vd));
+    }
+    float fa = tk_hsum(sa), fb = tk_hsum(sb);
+    for (; j < n; j++) { fa += Sp[j] * dkv[j]; dS[j] += k * dkv[j]; fb += dS[j] * S0[j]; dS[j] *= dd; }
+    *a = fa; *b = fb;
+}
+#else
+static inline void tk_dn_decay(float *s1, const float *s0, float dd, float k, float *kv, int n) {
+    for (int j = 0; j < n; j++) { s1[j] = dd * s0[j]; kv[j] += s1[j] * k; }
+}
+static inline void tk_dn_update(float *s1, float k, const float *dl, float q, float *o, int n) {
+    for (int j = 0; j < n; j++) { s1[j] += k * dl[j]; if (o) o[j] += s1[j] * q; }
+}
+static inline void tk_dn_back1(float *dS, const float *Sn, const float *doh, const float *dlt, float q, float k, float *ddl, float *a, float *b, int n) {
+    float fa = 0, fb = 0;
+    for (int j = 0; j < n; j++) { dS[j] += q * doh[j]; fa += Sn[j] * doh[j]; ddl[j] += dS[j] * k; fb += dS[j] * dlt[j]; }
+    *a = fa; *b = fb;
+}
+static inline void tk_dn_back2(float *dS, const float *Sp, const float *S0, const float *dkv, float k, float dd, float *a, float *b, int n) {
+    float fa = 0, fb = 0;
+    for (int j = 0; j < n; j++) { fa += Sp[j] * dkv[j]; dS[j] += k * dkv[j]; fb += dS[j] * S0[j]; dS[j] *= dd; }
+    *a = fa; *b = fb;
+}
+#endif
+
+/* ---- atencao: ate 8 cabecas que dividem a mesma cabeca kv por vez (cada linha de k ou v e lida uma vez para todas) ----
+   dots:    out[g][s] = (a_g . b_s) * scale            (a: G vetores com passo sa; b: n linhas com passo sb)
+   wsum:    o_g += sum_s P[g][s] v_s                    (saida da atencao; dq)
+   wspread: y_s += sum_g w[g][s] x_g                    (dv e dk) */
+#ifdef __AVX2__
+static inline __attribute__((always_inline)) void tk_dots_n(const float *a, size_t sa, const float *b, size_t sb, int n, int hd, float scale,
+                                                           float *out, size_t so, const int G) {
+    const int h8 = hd & ~7;
+    for (int s = 0; s < n; s++) {
+        const float *bs = b + (size_t)s * sb;
+        __m256 acc[8];
+        for (int g = 0; g < G; g++) acc[g] = _mm256_setzero_ps();
+        for (int c = 0; c < h8; c += 8) {
+            const __m256 bv = _mm256_loadu_ps(bs + c);
+            for (int g = 0; g < G; g++) acc[g] = _mm256_fmadd_ps(_mm256_loadu_ps(a + (size_t)g * sa + c), bv, acc[g]);
+        }
+        for (int g = 0; g < G; g++) {
+            float r = tk_hsum(acc[g]);
+            for (int c = h8; c < hd; c++) r += a[(size_t)g * sa + c] * bs[c];
+            out[(size_t)g * so + s] = r * scale;
+        }
+    }
+}
+static inline __attribute__((always_inline)) void tk_wsum_n(const float *P, size_t sp, const float *v, size_t sv, int n, int hd, float *o, size_t so, const int G) {
+    const int h8 = hd & ~7;
+    for (int s0 = 0; s0 < n; s0 += 16) {
+        const int s1 = s0 + 16 < n ? s0 + 16 : n;
+        for (int c = 0; c < h8; c += 8) {
+            __m256 acc[8];
+            for (int g = 0; g < G; g++) acc[g] = _mm256_loadu_ps(o + (size_t)g * so + c);
+            for (int s = s0; s < s1; s++) {
+                const __m256 vv = _mm256_loadu_ps(v + (size_t)s * sv + c);
+                for (int g = 0; g < G; g++) acc[g] = _mm256_fmadd_ps(_mm256_broadcast_ss(P + (size_t)g * sp + s), vv, acc[g]);
+            }
+            for (int g = 0; g < G; g++) _mm256_storeu_ps(o + (size_t)g * so + c, acc[g]);
+        }
+        for (int c = h8; c < hd; c++) for (int g = 0; g < G; g++) {
+            float r = o[(size_t)g * so + c];
+            for (int s = s0; s < s1; s++) r += P[(size_t)g * sp + s] * v[(size_t)s * sv + c];
+            o[(size_t)g * so + c] = r;
+        }
+    }
+}
+static inline __attribute__((always_inline)) void tk_wspread_n(const float *w, size_t sw, const float *x, size_t sx, int n, int hd, float *y, size_t sy, const int G) {
+    const int h8 = hd & ~7;
+    for (int s = 0; s < n; s++) {
+        float *ys = y + (size_t)s * sy;
+        __m256 wv[8];
+        for (int g = 0; g < G; g++) wv[g] = _mm256_broadcast_ss(w + (size_t)g * sw + s);
+        for (int c = 0; c < h8; c += 8) {
+            __m256 acc = _mm256_loadu_ps(ys + c);
+            for (int g = 0; g < G; g++) acc = _mm256_fmadd_ps(wv[g], _mm256_loadu_ps(x + (size_t)g * sx + c), acc);
+            _mm256_storeu_ps(ys + c, acc);
+        }
+        for (int c = h8; c < hd; c++) { float r = ys[c]; for (int g = 0; g < G; g++) r += w[(size_t)g * sw + s] * x[(size_t)g * sx + c]; ys[c] = r; }
+    }
+}
+#else
+static inline void tk_dots_n(const float *a, size_t sa, const float *b, size_t sb, int n, int hd, float scale, float *out, size_t so, const int G) {
+    for (int s = 0; s < n; s++) for (int g = 0; g < G; g++) {
+        float r = 0;
+        for (int c = 0; c < hd; c++) r += a[(size_t)g * sa + c] * b[(size_t)s * sb + c];
+        out[(size_t)g * so + s] = r * scale;
+    }
+}
+static inline void tk_wsum_n(const float *P, size_t sp, const float *v, size_t sv, int n, int hd, float *o, size_t so, const int G) {
+    for (int g = 0; g < G; g++) for (int s = 0; s < n; s++) {
+        const float p = P[(size_t)g * sp + s];
+        for (int c = 0; c < hd; c++) o[(size_t)g * so + c] += p * v[(size_t)s * sv + c];
+    }
+}
+static inline void tk_wspread_n(const float *w, size_t sw, const float *x, size_t sx, int n, int hd, float *y, size_t sy, const int G) {
+    for (int s = 0; s < n; s++) for (int g = 0; g < G; g++) {
+        const float p = w[(size_t)g * sw + s];
+        for (int c = 0; c < hd; c++) y[(size_t)s * sy + c] += p * x[(size_t)g * sx + c];
+    }
+}
+#endif
+/* G qualquer (ate 8): tamanhos fixos para o compilador manter os acumuladores em registradores */
+static void tk_dots(const float *a, size_t sa, int G, const float *b, size_t sb, int n, int hd, float scale, float *out, size_t so) {
+    while (G > 0) {
+        const int c = G >= 8 ? 8 : G >= 4 ? 4 : G >= 2 ? 2 : 1;
+        if (c == 8) tk_dots_n(a, sa, b, sb, n, hd, scale, out, so, 8); else if (c == 4) tk_dots_n(a, sa, b, sb, n, hd, scale, out, so, 4);
+        else if (c == 2) tk_dots_n(a, sa, b, sb, n, hd, scale, out, so, 2); else tk_dots_n(a, sa, b, sb, n, hd, scale, out, so, 1);
+        a += (size_t)c * sa; out += (size_t)c * so; G -= c;
+    }
+}
+static void tk_wsum(const float *P, size_t sp, int G, const float *v, size_t sv, int n, int hd, float *o, size_t so) {
+    while (G > 0) {
+        const int c = G >= 8 ? 8 : G >= 4 ? 4 : G >= 2 ? 2 : 1;
+        if (c == 8) tk_wsum_n(P, sp, v, sv, n, hd, o, so, 8); else if (c == 4) tk_wsum_n(P, sp, v, sv, n, hd, o, so, 4);
+        else if (c == 2) tk_wsum_n(P, sp, v, sv, n, hd, o, so, 2); else tk_wsum_n(P, sp, v, sv, n, hd, o, so, 1);
+        P += (size_t)c * sp; o += (size_t)c * so; G -= c;
+    }
+}
+static void tk_wspread(const float *w, size_t sw, int G, const float *x, size_t sx, int n, int hd, float *y, size_t sy) {
+    while (G > 0) {
+        const int c = G >= 8 ? 8 : G >= 4 ? 4 : G >= 2 ? 2 : 1;
+        if (c == 8) tk_wspread_n(w, sw, x, sx, n, hd, y, sy, 8); else if (c == 4) tk_wspread_n(w, sw, x, sx, n, hd, y, sy, 4);
+        else if (c == 2) tk_wspread_n(w, sw, x, sx, n, hd, y, sy, 2); else tk_wspread_n(w, sw, x, sx, n, hd, y, sy, 1);
+        w += (size_t)c * sw; x += (size_t)c * sx; G -= c;
+    }
+}

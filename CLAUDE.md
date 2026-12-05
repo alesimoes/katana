@@ -53,6 +53,9 @@ Motor de inferência de modelos de linguagem escrito do zero em C. `src/katana.c
 
 ## Prática
 
+- Processo com modelo de verdade (treino, specialize, bench, curriculo, traintest, gradcheck, run/chat) so por
+  `tools/heavy.sh <comando>` (um por vez + cgroup com teto de RAM; se estourar morre so ele, nao a sessao). Dois OOMs em
+  2026-12-05 derrubaram a sessao; um hook bloqueia o comando que roda modelo sem o heavy.sh.
 - Compilar: `cmd //c "cd /d C:\source\katana && .\build.bat"`.
 - Editar os arquivos de `src/` com scripts Python de substituição gravados em arquivo (com `assert` de
   contagem); comandos embutidos no shell estragam `\n` e aspas.

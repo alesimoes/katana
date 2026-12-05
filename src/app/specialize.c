@@ -28,7 +28,8 @@
  * 1536 e 1024 se a memoria nao der), lote de 4 janelas por passo, lr 1e-4, corte do gradiente em 1, ancora KL contra o modelo
  * base, pontos de controle a cada 200 passos e validacao no holdout do curriculo (validation.jsonl ao lado do --curriculum, ou
  * --val-curriculum ARQ). --approved RUNS.jsonl acrescenta, na fonte code, as sessoes de codebench que passaram nos testes
- * (katana codebench run --sessions): todas as falas contam e o prompt e o da propria sessao sem a secao de ferramentas.
+ * (katana codebench run --sessions): todas as falas contam e o prompt e o da propria sessao, como foi gravado;
+ * sessoes de tarefas do portao (gate.txt) ficam de fora.
  * Uma especializacao reprovada pelo portao (arquivo <spec>.rejected, gravado por katana codebench gate) nunca e retomada. */
 
 #define SP_KEYRX "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}=00000000-0000-0000-0000-000000000000"
@@ -216,7 +217,7 @@ static int sp_import(SpCtx *x, const char *in, int src) {
     snprintf(log, sizeof log, "%s/part.log", x->out);
     snprintf(all, sizeof all, "%s/%s", x->out, x->dst ? x->dst : "data.jsonl");
     /* o prompt de sistema por fonte: as conversas de conventions trazem o seu (arquivo de instrucoes do projeto, skills, cartoes MCP
-       do cenario) e ele fica (--system keep); uma sessao aprovada fica com o dela, sem a secao de ferramentas (--system session);
+       do cenario) e ele fica (--system keep); uma sessao aprovada fica com o dela, como foi gravado (--system session);
        nas outras o do agente de hoje (--system file:), que o import poe no lugar do da conversa */
     if (src == SP_CONV) snprintf(sysarg, sizeof sysarg, "keep");
     else if (x->approved) snprintf(sysarg, sizeof sysarg, "session");
@@ -672,16 +673,14 @@ static int specialize_main(const char *argv0, int argc, char **argv) {
     sp_say("saida: %s", outdir);
     if (wait_h > 0) { const int rw = sp_wait_idle(wait_h, sessdef); if (rw) return rw; }
 
-    /* 1. prompt de sistema do agente, no formato do modelo. Sem a secao de ferramentas (o modelo as aprende pelo
-       treino) em tools, knowledge e all; teacher e code ficam com o prompt completo */
-    const int short_sys = all || kind == SP_TOOLS || kind == SP_KNOW || kind == SP_CONV;
+    /* 1. prompt de sistema do agente, no formato do modelo: o de producao inteiro, declaracoes inclusas (o mesmo com ou
+       sem especializacao) */
     Model m; memset(&m, 0, sizeof m);
     g_vocab_only = 1;
     load_model(&m, x.model);
     g_vocab_only = 0;
     const Config *c = &m.cfg;
     const char *fmt = c->chat_fmt == 8 ? "gemma4" : c->chat_fmt == 10 && c->glm_args ? "glm" : c->tool_xml ? "qwen" : "json";
-    sp_env("KATANA_TOOL_DECL", short_sys ? "0" : "1");
     g_web = 1;
     static char sys[32000];
     ds_agent_sys(fmt, sys, sizeof sys);
@@ -689,7 +688,7 @@ static int specialize_main(const char *argv0, int argc, char **argv) {
     {   FILE *f = fopen(sysf, "wb");
         if (!f) { sp_say("PAROU: nao gravei %s: %s", sysf, strerror(errno)); return 1; }
         if (!io_puts(f, sys, sysf) | !io_close(f, sysf)) { sp_say("PAROU: nao gravei %s", sysf); return 1; } }
-    sp_say("prompt de sistema: formato %s, %zu caracteres%s", fmt, strlen(sys), short_sys ? " (sem a secao de ferramentas)" : "");
+    sp_say("prompt de sistema: formato %s, %zu caracteres", fmt, strlen(sys));
 
     /* 2. conhecimento (base incremental, corpus e holdout) e dados: cada fonte com as regras do seu tipo */
     char corpus_auto[2400], hold_auto[2400], kdir_buf[2400];
@@ -833,10 +832,9 @@ static int specialize_main(const char *argv0, int argc, char **argv) {
         sp_a(&base, "--train"); sp_a(&base, "blk.*.attn_*"); sp_a(&base, "--rank"); sp_a(&base, rank); sp_a(&base, "--seq"); sp_a(&base, sq);
         sp_a(&base, "--window"); sp_a(&base, "request"); sp_a(&base, "--win-ctx"); sp_a(&base, "256");
         sp_a(&base, "--batch"); sp_a(&base, batch); sp_a(&base, "--clip"); sp_a(&base, "1");
-        if (atof(anchor) > 0) { sp_a(&base, "--anchor"); sp_a(&base, anchor); sp_a(&base, "--anchor-stride"); sp_a(&base, "8"); }
+        if (atof(anchor) > 0) { sp_a(&base, "--anchor"); sp_a(&base, anchor); sp_a(&base, "--anchor-stride"); sp_a(&base, "8"); sp_a(&base, "--anchor-every"); sp_a(&base, batch); }   /* uma janela ancorada por passo */
         sp_a(&base, "--lr"); sp_a(&base, lr); sp_a(&base, "--final"); sp_a(&base, "0"); sp_a(&base, "--val"); sp_a(&base, "0");
         sp_a(&base, "--seed"); sp_a(&base, seedarg);
-        if (short_sys) sp_a(&base, "--no-tool-decl");
         if (all) { sp_a(&base, "--mix"); sp_a(&base, mix); }
         if (resume[0]) { sp_a(&base, "--resume"); sp_a(&base, resume); }
         a = base; sp_a(&a, "--plan"); sp_a(&a, "1");
