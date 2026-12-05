@@ -117,6 +117,16 @@ static int agent_tool_declared(const char *name) {
     if (g_web) for (int i = 0; g_sys_web[i]; i++) if (!strcasecmp(g_sys_web[i], name)) return 1;
     return 0;
 }
+/* tira do prompt a secao de declaracoes de ferramentas (de "# Tools" ate o bloco do ambiente): sobra o prompt que
+   agent_build_sys monta com KATANA_TOOL_DECL=0, o que o agente manda quando a especializacao conhece as ferramentas.
+   1 se tirou (sessoes gravadas com o modelo base viram dados de treino com o prompt de producao: katana import --system session) */
+static int sys_strip_decl(char *sys) {
+    char *a = strstr(sys, "\n# Tools\n\nYou may call one or more functions");
+    char *b = a ? strstr(a, "\n\n# Environment") : NULL;
+    if (!b) return 0;
+    memmove(a, b, strlen(b) + 1);
+    return 1;
+}
 static void agent_build_sys(char *out, size_t cap, const char *extra) {
     static char facts[12000];
     mem_tail(20, facts, sizeof facts);

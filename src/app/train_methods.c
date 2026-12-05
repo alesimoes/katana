@@ -14,6 +14,7 @@
  *   --adapter-dropout P  dropout na entrada dos adaptadores (LoRA dropout), mascara deterministica pela semente
  *   --dora               decomposicao magnitude/direcao (Liu et al. 2024), norma fora do gradiente como no artigo
  *   --anchor L           KL(base || modelo) nas posicoes de contexto (fora dos alvos), peso L
+ *   --anchor-stride N    a ancora usa uma posicao de contexto a cada N (padrao 1: todas); N > 1 barateia a saida
  *   --label-smoothing E  suavizacao de rotulos
  *   --tool-weight W      peso W para os tokens dentro de chamadas de ferramenta (nome e argumentos)
  *   --optimizer muon     Muon (Jordan et al. 2024) nas matrizes dos adaptadores, escala de Liu et al. 2025
@@ -28,8 +29,9 @@ typedef struct {
     double spike; int max_skips;
     uint64_t key;               /* chave da janela atual: ruido e mascaras sao funcao dela (deterministico) */
     int force_w;                /* gradcheck: pesos por posicao pelo padrao fixo, sem olhar o texto */
+    int astride;                /* ancora: uma posicao de contexto a cada astride */
 } TmCfg;
-static TmCfg tm = { 0, 0, 0, 0, 0, 0, 1.0f, 0, 0, 0, 5.0, 5, 0, 0 };
+static TmCfg tm = { 0, 0, 0, 0, 0, 0, 1.0f, 0, 0, 0, 5.0, 5, 0, 0, 1 };
 
 struct TmPar {
     float *mag, *gmag, *mm1, *mm2;          /* DoRA: magnitude por linha, gradiente e momentos */
@@ -189,9 +191,9 @@ static void tm_tool_flags(const Model *m, const int *toks, int T, uint8_t *fl) {
    ate a ultima posicao da janela. As linhas sao as posicoes pos[i], em ordem. */
 static void tm_rows(const uint8_t *mask, const int *toks, int last, int ctx, int **pos, int **ys, int *nr) {
     int n = 0;
-    for (int t = 0; t <= last; t++) n += ctx || mask[t];
+    for (int t = 0; t <= last; t++) n += mask[t] || (ctx && t % tm.astride == 0);
     *pos = xalloc((size_t)n, sizeof(int)); *ys = xalloc((size_t)n, sizeof(int));
-    for (int t = 0, i = 0; t <= last; t++) if (ctx || mask[t]) { (*pos)[i] = t; (*ys)[i] = mask[t] ? toks[t + 1] : -1; i++; }
+    for (int t = 0, i = 0; t <= last; t++) if (mask[t] || (ctx && t % tm.astride == 0)) { (*pos)[i] = t; (*ys)[i] = mask[t] ? toks[t + 1] : -1; i++; }
     *nr = n;
 }
 
@@ -620,6 +622,7 @@ static int tm_opt(const char *k, const char *v) {     /* opcoes com valor; 1 = r
     else if (!strcmp(k, "--neft")) tm.neft = (float)atof(v);
     else if (!strcmp(k, "--adapter-dropout")) tm.drop = (float)atof(v);
     else if (!strcmp(k, "--anchor")) tm.anchor = (float)atof(v);
+    else if (!strcmp(k, "--anchor-stride")) tm.astride = atoi(v) > 0 ? atoi(v) : 1;
     else if (!strcmp(k, "--label-smoothing")) tm.smooth = (float)atof(v);
     else if (!strcmp(k, "--tool-weight")) tm.tool_w = (float)atof(v);
     else if (!strcmp(k, "--spike")) tm.spike = atof(v);
@@ -645,7 +648,7 @@ static void tm_describe(void) {
     if (tm.neft > 0) { printf(" neftune %.3g", tm.neft); any = 1; }
     if (tm.drop > 0) { printf(" adapter-dropout %.3g", tm.drop); any = 1; }
     if (tm.dora) { printf(" dora"); any = 1; }
-    if (tm.anchor > 0) { printf(" anchor-kl %.3g", tm.anchor); any = 1; }
+    if (tm.anchor > 0) { printf(" anchor-kl %.3g", tm.anchor); if (tm.astride > 1) printf(" (1 posicao de contexto a cada %d)", tm.astride); any = 1; }
     if (tm.smooth > 0) { printf(" label-smoothing %.3g", tm.smooth); any = 1; }
     if (tm.tool_w != 1.0f) { printf(" tool-weight %.3g", tm.tool_w); any = 1; }
     if (tm.muon) { printf(" muon"); any = 1; }
@@ -901,7 +904,7 @@ static int tm_compare_main(Model *m, int argc, char **argv) {
 /* ---- gradcheck dos metodos que mudam o gradiente: ruido, dropout, perda moldada (suavizacao, pesos, ancora) e DoRA ----
    A perda diferenciada e a moldada (tm_ret_shaped); a chave do ruido e das mascaras fica fixa, entao e uma funcao
    determinista dos pesos. No DoRA a norma das linhas fica congelada (o artigo tira a norma do gradiente). */
-static void tm_reset(void) { memset(&tm, 0, sizeof tm); tm.tool_w = 1.0f; tm.spike = 5.0; tm.max_skips = 5; }
+static void tm_reset(void) { memset(&tm, 0, sizeof tm); tm.tool_w = 1.0f; tm.spike = 5.0; tm.max_skips = 5; tm.astride = 1; }
 static int tm_gradcheck(Model *m, int T) {
     const Config *c = &m->cfg;
     TTab tt = {0};

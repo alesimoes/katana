@@ -418,9 +418,15 @@ static int im_line0(const Config *c, const char *line, const char *sys_fixed, in
         AHist pre = h;
         size_t prev; pre.n = 0; ah_render(&pre, sys.p ? sys.p : "", &r); prev = r.n;
         long *sp = xalloc((size_t)h.n * 2 + 2, sizeof(long)); int nsp = 0;
+        /* fim do prompt de sistema e trecho de cada pedido do usuario (cabecalho, texto e fim da mensagem), em bytes: o treino
+           monta janelas que levam o sistema e o pedido (katana train --window request). So no ChatML e no GLM */
+        const long sys_b = g_ah_g4 ? 0 : (long)prev;
+        long *rq = xalloc((size_t)h.n * 2 + 2, sizeof(long)); int nrq = 0;
+        const size_t tel = g_ah_g4 ? 0 : strlen(tf_end());
         for (int i = 0; i < h.n; i++) {
             pre.n = i + 1;
             ah_render(&pre, sys.p ? sys.p : "", &r);
+            if (!g_ah_g4 && h.v[i].role == 'u' && i + 1 < h.n) { rq[2 * nrq] = (long)(prev + (i ? tel : 0)); rq[2 * nrq + 1] = (long)(r.n + tel); nrq++; }
             const char *s0 = r.p ? r.p : "";
             const char *at = prev <= r.n ? strstr(s0 + prev, h.v[i].s) : NULL;
             if (at && h.v[i].role == 'a' && !(i < ntcap && nt[i]) && sel[i]) {
@@ -432,7 +438,7 @@ static int im_line0(const Config *c, const char *line, const char *sys_fixed, in
             }
             prev = r.n;
         }
-        if (!nsp) { free(r.p); free(sp); *why = "no model turn selected for the loss"; goto fail; }
+        if (!nsp) { free(r.p); free(sp); free(rq); *why = "no model turn selected for the loss"; goto fail; }
         pre.n = h.n; ah_render(&pre, sys.p ? sys.p : "", &r);
         if (h.v[h.n - 1].role == 'a') buf_str(&r, c->chat_fmt == 8 ? "<turn|>" : c->chat_fmt == 10 ? "<|user|>" : "<|im_end|>");
         static const char *stops[] = { "<|im_end|>", "<|tool_response>", "<turn|>", "<|observation|>", "<|user|>" };
@@ -449,11 +455,17 @@ static int im_line0(const Config *c, const char *line, const char *sys_fixed, in
             snprintf(t2, sizeof t2, "%s[%ld, %ld]", i ? ", " : "", c0, c1);
             buf_str(&o, t2);
         }
+        {   char t2[64]; snprintf(t2, sizeof t2, "], \"sys_end\": %ld, \"req_spans\": [", im_chars(r.p, (size_t)sys_b)); buf_str(&o, t2);
+            int first = 1;
+            for (int i = 0; i < nrq; i++) {
+                if (rq[2 * i + 1] > (long)r.n) continue;
+                snprintf(t2, sizeof t2, "%s[%ld, %ld]", first ? "" : ", ", im_chars(r.p, (size_t)rq[2 * i]), im_chars(r.p, (size_t)rq[2 * i + 1])); buf_str(&o, t2); first = 0;
+            } }
         buf_str(&o, "], \"system\": \"");
         js_escape(&o, sys.p ? sys.p : "", sys.n);
         buf_str(&o, "\"}\n");
         io_write(out, o.p, o.n, g_im_outpath);
-        free(o.p); free(r.p); free(sp);
+        free(o.p); free(r.p); free(sp); free(rq);
         g_ims_kept++; g_ims_turns += nsp;
         for (int i = 0; i < nev; i++) if (sel[ev[i].turn] && !(ev[i].turn < ntcap && nt[ev[i].turn])) im_tool_add(ev[i].name, ev[i].chars);
     }
@@ -637,12 +649,34 @@ static void im_tr_emit(void *ud, const char *line) {
     else fprintf(stderr, "episodio %ld ignorado: %s\n", t->nin, why ? why : "?");
 }
 
-/* katana import <modelo.gguf> <entrada> <saida.jsonl> [--system keep|ksess:ARQ|file:ARQ|none] [--only-known-tools]
+/* prompt de sistema gravado numa sessao do agente (bloco KSX1); NULL se a sessao nao tem o bloco */
+static char *im_ksess_sys(const char *path) {
+    FILE *f = fopen(path, "rb");
+    if (!f) { fprintf(stderr, "import: nao abriu %s\n", path); return NULL; }
+    char *sys = NULL;
+    uint64_t mg = 0, fp = 0; int64_t t = 0; int32_t NL = 0, E = 0, nid = 0;
+    AHist a = {0}, b = {0};
+    int ok = fread(&mg, 8, 1, f) == 1 && mg == SESS_MAGIC && fread(&fp, 8, 1, f) == 1 && fread(&t, 8, 1, f) == 1 && fread(&NL, 4, 1, f) == 1 && fread(&E, 4, 1, f) == 1;
+    if (ok && NL > 0) ok = fseek(f, (long)NL * E * 4, SEEK_CUR) == 0;
+    ok = ok && sess_rmsgs(f, &a) && fread(&nid, 4, 1, f) == 1 && fseek(f, (long)nid * 4, SEEK_CUR) == 0 && sess_rmsgs(f, &b);
+    uint32_t xm = 0;
+    if (ok && fread(&xm, 4, 1, f) == 1 && xm == SESS_EXT_MAGIC) {
+        char *arch = sess_rstr(f); int32_t fmt, th, ex; ok = arch && fread(&fmt, 4, 1, f) == 1 && fread(&th, 4, 1, f) == 1 && fread(&ex, 4, 1, f) == 1;
+        if (ok) sys = sess_rstr(f);
+        free(arch);
+    }
+    fclose(f); ah_clear(&a); free(a.v); ah_clear(&b); free(b.v);
+    if (!sys) fprintf(stderr, "import: %s nao tem o bloco KSX1 (sessao gravada antes de 2026-11-20?)\n", path);
+    return sys;
+}
+/* katana import <modelo.gguf> <entrada> <saida.jsonl> [--system keep|session|ksess:ARQ|file:ARQ|none] [--only-known-tools]
+   --system session: a entrada e uma sessao do agente e o prompt e o dela mesma, sem a secao de declaracoes de ferramentas
+   (o prompt de producao de uma especializacao: mesmo ambiente e mesma pasta em que a sessao trabalhou)
    entrada: .jsonl de conversas (mensagens ou ShareGPT), sessao do agente (.ksess; --teacher: so as falas do professor
    contam; aceita --replace), ou transcricao de um agente de programacao (arquivo ou pasta), que
    aceita tambem [--replace REGEX=TEXTO]... [--cut-matching REGEX] [--max-result N] [--whole] */
 static int import_main(const char *model_path, int argc, char **argv) {
-    if (argc < 2) { fprintf(stderr, "uso: katana import <modelo.gguf> <entrada.jsonl|sessao.ksess|transcricao|pasta> <saida.jsonl> [--system keep|ksess:ARQ|file:ARQ|none] [--only-known-tools] [--teacher] [--mask-prefill]\n"
+    if (argc < 2) { fprintf(stderr, "uso: katana import <modelo.gguf> <entrada.jsonl|sessao.ksess|transcricao|pasta> <saida.jsonl> [--system keep|session|ksess:ARQ|file:ARQ|none] [--only-known-tools] [--teacher] [--mask-prefill]\n"
                                     "     transcricao: [--replace REGEX=TEXTO]... [--cut-matching REGEX] [--max-result N] [--whole]\n"
                                     "     selecao: [--train-tools A,B] [--train-final] [--require-tools A,B] [--min-calls N] [--drop-failed-streak N] [--verified]\n"
                                     "              [--train-first N] [--plan-first] [--plan-updates]\n"); return 1; }
@@ -691,22 +725,13 @@ static int import_main(const char *model_path, int argc, char **argv) {
         while ((n = fread(tmp, 1, sizeof tmp, f)) > 0) buf_add(&b, tmp, n);
         fclose(f); sys_fixed = b.p ? b.p : strdup("");
     } else if (!strncmp(sysopt, "ksess:", 6)) {     /* prompt de sistema exato de uma sessao do agente (bloco KSX1) */
-        FILE *f = fopen(sysopt + 6, "rb");
-        if (!f) { fprintf(stderr, "import: nao abriu %s\n", sysopt + 6); return 1; }
-        uint64_t mg = 0, fp = 0; int64_t t = 0; int32_t NL = 0, E = 0, nid = 0;
-        AHist a = {0}, b = {0};
-        int ok = fread(&mg, 8, 1, f) == 1 && mg == SESS_MAGIC && fread(&fp, 8, 1, f) == 1 && fread(&t, 8, 1, f) == 1 && fread(&NL, 4, 1, f) == 1 && fread(&E, 4, 1, f) == 1;
-        if (ok && NL > 0) ok = fseek(f, (long)NL * E * 4, SEEK_CUR) == 0;
-        ok = ok && sess_rmsgs(f, &a) && fread(&nid, 4, 1, f) == 1 && fseek(f, (long)nid * 4, SEEK_CUR) == 0 && sess_rmsgs(f, &b);
-        uint32_t xm = 0;
-        if (ok && fread(&xm, 4, 1, f) == 1 && xm == SESS_EXT_MAGIC) {
-            char *arch = sess_rstr(f); int32_t fmt, th, ex; ok = arch && fread(&fmt, 4, 1, f) == 1 && fread(&th, 4, 1, f) == 1 && fread(&ex, 4, 1, f) == 1;
-            if (ok) sys_fixed = sess_rstr(f);
-            free(arch);
-        }
-        fclose(f); ah_clear(&a); free(a.v); ah_clear(&b); free(b.v);
-        if (!sys_fixed) { fprintf(stderr, "import: %s nao tem o bloco KSX1 (sessao gravada antes de 2026-11-20?)\n", sysopt + 6); return 1; }
-    } else { fprintf(stderr, "import: --system keep, none, file:ARQ ou ksess:ARQ\n"); return 1; }
+        sys_fixed = im_ksess_sys(sysopt + 6);
+        if (!sys_fixed) return 1;
+    } else if (!strcmp(sysopt, "session")) {        /* o prompt da propria sessao de entrada, sem as declaracoes de ferramentas */
+        sys_fixed = im_ksess_sys(in);
+        if (!sys_fixed) return 1;
+        sys_strip_decl(sys_fixed);
+    } else { fprintf(stderr, "import: --system keep, session, none, file:ARQ ou ksess:ARQ\n"); return 1; }
     int is_ks = 0;                                 /* sessao do agente (.ksess) */
     {   FILE *fk = fopen(in, "rb"); uint64_t mg = 0;
         if (fk) { is_ks = fread(&mg, 8, 1, fk) == 1 && mg == SESS_MAGIC; fclose(fk); } }

@@ -2162,7 +2162,7 @@ static void spec_apply(Model *m) {
 }
 
 /* ---- dados: JSONL com "text" e "train_spans" (posicoes em caracteres), como o ksess2jsonl.py grava ---- */
-typedef struct { Ids ids; uint8_t *mask; int src; } TEx;
+typedef struct { Ids ids; uint8_t *mask; int src; int sys_end, nreq, *req; } TEx;      /* sys_end: tokens do prompt de sistema; req: pares [inicio, fim) em tokens de cada pedido do usuario */
 /* fontes dos dados (campo "source" de cada linha), para a mistura do --mix */
 static char g_tsrc[16][32]; static int g_ntsrc;
 static int t_src_of(const char *line) {
@@ -2181,6 +2181,7 @@ static int t_load_line(const Model *m, const char *line, TEx *ex) {
     q++;
     Buf text = {0};
     int *sp = NULL, nsp = 0, have_spans = 0;
+    int *rq = NULL, nrq = 0; long sys_c = 0;           /* trechos dos pedidos e fim do prompt de sistema, em caracteres */
     while ((e = gs_member(q, k, sizeof k, &v))) {
         if (!strcmp(k, "text") && *v == '"') { const char *p = v; buf_clear(&text); if (!js_string(&p, &text)) { free(text.p); free(sp); return 0; } }
         else if (!strcmp(k, "train_spans") && *v == '[') {
@@ -2196,9 +2197,22 @@ static int t_load_line(const Model *m, const char *line, TEx *ex) {
                 q2 = e2;
             }
         }
+        else if (!strcmp(k, "sys_end")) sys_c = strtol(v, NULL, 10);
+        else if (!strcmp(k, "req_spans") && *v == '[') {
+            const char *q2 = v + 1, *el, *e2;
+            while ((e2 = gs_elem(q2, &el))) {
+                if (*el == '[') {
+                    const char *p = el + 1; char *end;
+                    const long a = strtol(p, &end, 10); p = end; while (*p == ' ' || *p == ',') p++;
+                    const long b = strtol(p, &end, 10);
+                    rq = realloc(rq, sizeof(int) * (size_t)(nrq + 1) * 2); rq[2 * nrq] = (int)a; rq[2 * nrq + 1] = (int)b; nrq++;
+                }
+                q2 = e2;
+            }
+        }
         q = e;
     }
-    if (!text.n) { free(text.p); free(sp); return 0; }
+    if (!text.n) { free(text.p); free(sp); free(rq); return 0; }
     /* posicao em caracteres -> byte (o JSON conta caracteres Unicode) */
     int *c2b = xalloc(text.n + 2, sizeof(int)); int nc = 0;
     for (size_t i = 0; i < text.n; ) {
@@ -2218,7 +2232,15 @@ static int t_load_line(const Model *m, const char *line, TEx *ex) {
     tb[ex->ids.n] = (int)pos;
     if (pos != text.n) {                        /* tokens nao refazem o texto: os trechos nao dariam certo */
         fprintf(stderr, "aviso: exemplo ignorado (os tokens nao reproduzem o texto: %zu de %zu bytes)\n", pos, text.n);
-        free(c2b); free(tb); free(sp); free(text.p); free(ex->ids.ids); memset(ex, 0, sizeof *ex); return 0;
+        free(c2b); free(tb); free(sp); free(rq); free(text.p); free(ex->ids.ids); memset(ex, 0, sizeof *ex); return 0;
+    }
+    {   /* caractere -> token: o primeiro token que comeca no byte do caractere ou depois dele */
+        int j = 0;
+#define T_C2T(ch, dst) do { const int by = (ch) < 0 ? 0 : (ch) > nc ? (int)text.n : c2b[(ch)]; while (j < ex->ids.n && tb[j] < by) j++; (dst) = j; } while (0)
+        T_C2T(sys_c, ex->sys_end);
+        ex->req = nrq ? xalloc((size_t)nrq * 2, sizeof(int)) : NULL; ex->nreq = nrq;
+        for (int s = 0; s < nrq; s++) { T_C2T(rq[2 * s], ex->req[2 * s]); T_C2T(rq[2 * s + 1], ex->req[2 * s + 1]); }
+#undef T_C2T
     }
     ex->mask = xalloc((size_t)ex->ids.n, 1);
     for (int t = 0; t + 1 < ex->ids.n; t++) {     /* mask[t]: o alvo e o token t+1 */
@@ -2231,7 +2253,7 @@ static int t_load_line(const Model *m, const char *line, TEx *ex) {
             if (tb[j] < b && tb[j + 1] > a) { ex->mask[t] = 1; break; }
         }
     }
-    free(c2b); free(tb); free(sp); free(text.p);
+    free(c2b); free(tb); free(sp); free(rq); free(text.p);
     return 1;
 }
 
@@ -2412,8 +2434,29 @@ typedef struct { TEx *w; int n, cap; } TSet;
    g_win_ctx tokens antes do primeiro alvo que ela possui (o resto da frente e contexto que nenhum alvo usa);
    --win-min N derruba janelas com menos de N alvos. Cada alvo pertence a uma janela so, nos dois modos. */
 static int g_win_dense, g_win_ctx = 64, g_win_min;
+/* modo request (--window request): toda janela comeca pelo prompt de sistema e leva o pedido do usuario que rege os seus alvos
+   (o ultimo pedido antes deles), como o contexto que o agente manda em producao. Se a conversa inteira cabe, a janela e ela;
+   senao a janela e sistema + pedido + o trecho mais recente (o meio sai, como na compactacao do agente), e cada alvo tem pelo
+   menos g_win_ctx tokens do trecho antes dele. Alvos cujo sistema + pedido nao cabem na janela sao descartados e contados. */
+static int g_win_req;
 static const void *g_ws_for;      /* conjunto que entra nas estatisticas */
-static struct { long ex, toks, after_last, win, wtoks, tgt, tgt_all, nowin, nowin_toks, lowd, lowd_toks, dropped, dropped_tgt, dropped_toks, h[6]; } g_ws;
+static struct { long ex, toks, after_last, win, wtoks, tgt, tgt_all, nowin, nowin_toks, lowd, lowd_toks, dropped, dropped_tgt, dropped_toks, h[6];
+                long cov_tgt, cov_req, cov_sys, cov_both, noreq_ex, stitched, req_drop; } g_ws;
+/* pedido que rege o alvo t: o ultimo que comeca antes dele. 0 = a conversa nao tem pedido marcado antes de t */
+static int tset_req_of(const TEx *e, int t, int *ra, int *rb) {
+    int hit = 0;
+    for (int k = 0; k < e->nreq; k++) if (e->req[2 * k] <= t) { *ra = e->req[2 * k]; *rb = e->req[2 * k + 1]; hit = 1; }
+    return hit;
+}
+/* cobertura de uma janela contigua [s0, s0+len): quantos alvos dela veem o seu pedido inteiro e o prompt de sistema */
+static void tset_cover(const TEx *e, int s0, int len) {
+    for (int t = s0; t + 1 < s0 + len; t++) {
+        if (!e->mask[t]) continue;
+        int ra = 0, rb = 0;
+        const int has = tset_req_of(e, t, &ra, &rb), sr = has && ra >= s0, ss = s0 == 0;
+        g_ws.cov_tgt++; g_ws.cov_req += sr; g_ws.cov_sys += ss; g_ws.cov_both += sr && ss;
+    }
+}
 static void tset_emit(TSet *S, const TEx *e, int s0, int len) {
     if (S->n == S->cap) { S->cap = S->cap * 2 + 16; S->w = realloc(S->w, sizeof(TEx) * (size_t)S->cap); }
     TEx *w = &S->w[S->n++];
@@ -2423,11 +2466,72 @@ static void tset_emit(TSet *S, const TEx *e, int s0, int len) {
     w->mask = xalloc((size_t)len, 1); memcpy(w->mask, e->mask + s0, (size_t)len);
     w->mask[len - 1] = 0;
 }
+/* janela costurada: ate 3 trechos [a, b) do exemplo, em ordem; so os alvos t >= own0 do ultimo trecho contam */
+static void tset_emit_parts(TSet *S, const TEx *e, const int (*pt)[2], int np, int own0, int st) {
+    if (S->n == S->cap) { S->cap = S->cap * 2 + 16; S->w = realloc(S->w, sizeof(TEx) * (size_t)S->cap); }
+    TEx *w = &S->w[S->n++];
+    memset(w, 0, sizeof *w);
+    w->src = e->src;
+    int len = 0; for (int i = 0; i < np; i++) len += pt[i][1] - pt[i][0];
+    w->mask = xalloc((size_t)len + 1, 1);
+    int o = 0, cnt = 0;
+    for (int i = 0; i < np; i++) for (int t = pt[i][0]; t < pt[i][1]; t++) {
+        ids_push(&w->ids, e->ids.ids[t]);
+        w->mask[o] = i == np - 1 && t >= own0 && t + 1 < pt[i][1] ? e->mask[t] : 0;      /* o token seguinte do alvo tem de ser o seguinte na janela */
+        cnt += w->mask[o]; o++;
+    }
+    if (st) {
+        g_ws.win++; g_ws.wtoks += len; g_ws.tgt += cnt; g_ws.stitched += np == 3;
+        g_ws.cov_tgt += cnt; g_ws.cov_req += cnt; g_ws.cov_sys += cnt; g_ws.cov_both += cnt;
+        const double d = len ? (double)cnt / len : 0;
+        g_ws.h[d < 0.05 ? 0 : d < 0.1 ? 1 : d < 0.2 ? 2 : d < 0.4 ? 3 : d < 0.7 ? 4 : 5]++;
+        if (d < 0.05) { g_ws.lowd++; g_ws.lowd_toks += len; }
+    }
+}
+static void tset_add_req(TSet *S, const TEx *e, int seq) {
+    const int st = S == g_ws_for, H = e->sys_end;
+    int last = -1, nt = 0;
+    for (int t = 0; t + 1 < e->ids.n; t++) if (e->mask[t]) { last = t; nt++; }
+    if (st) { g_ws.ex++; g_ws.toks += e->ids.n; g_ws.tgt_all += nt; g_ws.after_last += last >= 0 ? e->ids.n - (last + 2) : e->ids.n; g_ws.noreq_ex += !e->nreq; }
+    int cur = last + 2;                                  /* fim (exclusivo) da proxima janela; os alvos dela sao t <= cur - 2 */
+    while (cur >= 2) {
+        int lt = -1;
+        for (int t = cur - 2; t >= 0; t--) if (e->mask[t]) { lt = t; break; }
+        if (lt < 0) break;
+        cur = lt + 2;
+        if (cur <= seq) { const int pt[1][2] = {{0, cur}}; tset_emit_parts(S, e, pt, 1, 0, st); break; }      /* a conversa ate aqui cabe inteira */
+        int ra = H, rb = H;
+        if (!tset_req_of(e, lt, &ra, &rb) || ra < H) ra = rb = H;
+        const int room = seq - H;
+        if (cur - ra <= room) {                          /* do pedido ate o alvo cabe: sistema + o trecho contiguo mais longo que termina no alvo */
+            int s0 = cur - room; if (s0 < H) s0 = H;
+            const int pt[2][2] = {{0, H}, {s0, cur}};
+            tset_emit_parts(S, e, pt, 2, ra, st);
+            cur = ra + 1;
+            continue;
+        }
+        const int tail = room - (rb - ra);               /* sistema + pedido + trecho mais recente */
+        if (H >= seq || tail < 2 * g_win_ctx || tail < 32) {      /* o pedido nao cabe com contexto util: os alvos dele ficam de fora */
+            long nd = 0; for (int t = rb; t <= lt; t++) nd += e->mask[t];
+            if (st) { g_ws.req_drop += nd; g_ws.dropped_tgt += nd; g_ws.dropped++; }
+            cur = ra + 1;
+            continue;
+        }
+        const int s0 = cur - tail;
+        int fo = -1;
+        for (int t = s0 + g_win_ctx; t <= lt; t++) if (e->mask[t]) { fo = t; break; }
+        if (fo < 0) fo = lt;
+        const int pt[3][2] = {{0, H}, {ra, rb}, {s0, cur}};
+        tset_emit_parts(S, e, pt, 3, fo, st);
+        cur = fo + 1;
+    }
+}
 static void tset_add(TSet *S, const TEx *e, int seq) {
+    if (g_win_req) { tset_add_req(S, e, seq); return; }
     const int st = S == g_ws_for;
     int last = -1, nt = 0;
     for (int t = 0; t + 1 < e->ids.n; t++) if (e->mask[t]) { last = t; nt++; }
-    if (st) { g_ws.ex++; g_ws.toks += e->ids.n; g_ws.tgt_all += nt; g_ws.after_last += last >= 0 ? e->ids.n - (last + 2) : e->ids.n; }
+    if (st) { g_ws.ex++; g_ws.toks += e->ids.n; g_ws.tgt_all += nt; g_ws.after_last += last >= 0 ? e->ids.n - (last + 2) : e->ids.n; g_ws.noreq_ex += !e->nreq; }
     if (last < 0) return;
     const int endx = g_win_dense ? last + 2 : e->ids.n;     /* ate onde o exemplo conta */
     int cur = g_win_dense ? endx : 0;                        /* denso: fim (exclusivo) da proxima janela; fixo: inicio */
@@ -2445,6 +2549,7 @@ static void tset_add(TSet *S, const TEx *e, int seq) {
             const double d = (double)cnt / len;
             g_ws.h[d < 0.05 ? 0 : d < 0.1 ? 1 : d < 0.2 ? 2 : d < 0.4 ? 3 : d < 0.7 ? 4 : 5]++;
             if (d < 0.05) { g_ws.lowd++; g_ws.lowd_toks += len; }
+            if (e->nreq) tset_cover(e, s0, len);
         }
         tset_emit(S, e, s0, len);
     }
@@ -2452,13 +2557,18 @@ static void tset_add(TSet *S, const TEx *e, int seq) {
 static void tset_stats_print(void) {
     const double nw = g_ws.win ? (double)g_ws.win : 1;
     printf("janelas (%s%s): %ld exemplos, %ld tokens, %ld alvos; %ld janelas, %ld tokens, %ld alvos (%.1f alvos e %.1f tokens por janela, densidade %.1f%%)\n",
-           g_win_dense ? "denso" : "fixo", g_win_min ? ", com --win-min" : "", g_ws.ex, g_ws.toks, g_ws.tgt_all, g_ws.win, g_ws.wtoks, g_ws.tgt,
+           g_win_req ? "pedido" : g_win_dense ? "denso" : "fixo", g_win_min ? ", com --win-min" : "", g_ws.ex, g_ws.toks, g_ws.tgt_all, g_ws.win, g_ws.wtoks, g_ws.tgt,
            g_ws.tgt / nw, g_ws.wtoks / nw, g_ws.wtoks ? 100.0 * g_ws.tgt / g_ws.wtoks : 0.0);
     printf("  tokens depois do ultimo alvo: %ld (%.1f%% dos tokens dos exemplos); janelas sem alvo: %ld (%ld tokens); janelas com densidade < 5%%: %ld (%ld tokens)\n",
            g_ws.after_last, g_ws.toks ? 100.0 * g_ws.after_last / g_ws.toks : 0.0, g_ws.nowin, g_ws.nowin_toks, g_ws.lowd, g_ws.lowd_toks);
-    if (g_ws.dropped) printf("  --win-min %d derrubou %ld janelas (%ld alvos, %.1f%% dos alvos; %ld tokens)\n", g_win_min, g_ws.dropped, g_ws.dropped_tgt,
+    if (g_ws.dropped && !g_win_req) printf("  --win-min %d derrubou %ld janelas (%ld alvos, %.1f%% dos alvos; %ld tokens)\n", g_win_min, g_ws.dropped, g_ws.dropped_tgt,
            g_ws.tgt_all ? 100.0 * g_ws.dropped_tgt / g_ws.tgt_all : 0.0, g_ws.dropped_toks);
     printf("  densidade de alvos por janela: <5%% %ld, <10%% %ld, <20%% %ld, <40%% %ld, <70%% %ld, >=70%% %ld\n", g_ws.h[0], g_ws.h[1], g_ws.h[2], g_ws.h[3], g_ws.h[4], g_ws.h[5]);
+    if (g_ws.cov_tgt) printf("  cobertura: %.1f%% dos alvos treinados veem o pedido do usuario na janela, %.1f%% o prompt de sistema, %.1f%% os dois (%ld alvos com pedido marcado)\n",
+           100.0 * g_ws.cov_req / g_ws.cov_tgt, 100.0 * g_ws.cov_sys / g_ws.cov_tgt, 100.0 * g_ws.cov_both / g_ws.cov_tgt, g_ws.cov_tgt);
+    if (g_win_req) printf("  janelas costuradas (sistema + pedido + trecho recente): %ld; alvos descartados porque sistema + pedido nao cabem: %ld (%.1f%%)\n",
+           g_ws.stitched, g_ws.req_drop, g_ws.tgt_all ? 100.0 * g_ws.req_drop / g_ws.tgt_all : 0.0);
+    if (g_ws.noreq_ex) printf("  exemplos sem pedido marcado (dados sem req_spans): %ld\n", g_ws.noreq_ex);
 }
 /* le um JSONL; cada linha vai para a validacao com probabilidade vf (a conversa inteira, para nao vazar) */
 static int tset_load(const Model *m, const char *path, int seq, TSet *tr, TSet *va, double vf, unsigned seed, int *nlines, int *nval) {
@@ -2480,7 +2590,7 @@ static int tset_load(const Model *m, const char *path, int seq, TSet *tr, TSet *
                 const int to_val = va && u < vf;
                 tset_add(to_val ? va : tr, &e, seq);
                 nv += to_val;
-                free(e.ids.ids); free(e.mask);
+                free(e.ids.ids); free(e.mask); free(e.req);
                 nl++;
             }
         }
@@ -2572,7 +2682,7 @@ static int train_main(Model *m, const char *model_path, int argc, char **argv) {
     int steps = 200, seq = 256, every = 10, rank = 0, hot = 0, pats_set = 0, plan = 0; float lr = 1e-3f, wd = 0.0f, clip = 1.0f, alpha = 0; unsigned seed = 1;
     int batch = 1, eval = 0, patience = 0, cosine = 1, warm = -1, final = 1; double vfrac = -1; const char *vdata = NULL, *logp = NULL;
     const char *mix = NULL, *resume = NULL;
-    int wtgt = 0, probe = 0, vmax = 0, optstate = -1, resopt = 1, rs = 0; long btgt = 0; double probe_top = 0, minrel = 0; float init_a = 1.0f;
+    int wtgt = 0, probe = 0, vmax = 0, optstate = -1, resopt = 1, rs = 0, ckpt = 0; long btgt = 0; double probe_top = 0, minrel = 0; float init_a = 1.0f;
     for (int i = 1; i < argc; i += 2) {
         if (!strcmp(argv[i], "--no-tool-decl")) { g_spec_save_flags |= KSPEC_NO_TOOL_DECL; i--; continue; }   /* opcao sem valor */
         if (tm_flag(argv[i])) { i--; continue; }                       /* --allow-worse, --dora, --pissa */
@@ -2602,7 +2712,8 @@ static int train_main(Model *m, const char *model_path, int argc, char **argv) {
         else if (!strcmp(k, "--final")) final = atoi(v);
         else if (!strcmp(k, "--mix")) mix = v;
         else if (!strcmp(k, "--resume")) resume = v;
-        else if (!strcmp(k, "--window")) { if (!strcmp(v, "dense")) g_win_dense = 1; else if (!strcmp(v, "fixed")) g_win_dense = 0; else { fprintf(stderr, "--window: fixed ou dense\n"); return 1; } }
+        else if (!strcmp(k, "--window")) { g_win_dense = g_win_req = 0; if (!strcmp(v, "dense")) g_win_dense = 1; else if (!strcmp(v, "request")) g_win_req = 1; else if (strcmp(v, "fixed")) { fprintf(stderr, "--window: fixed, dense ou request\n"); return 1; } }
+        else if (!strcmp(k, "--ckpt")) ckpt = atoi(v);
         else if (!strcmp(k, "--win-ctx")) g_win_ctx = atoi(v);
         else if (!strcmp(k, "--win-min")) g_win_min = atoi(v);
         else if (!strcmp(k, "--lr-b")) g_lr_b = (float)atof(v);
@@ -2637,7 +2748,8 @@ static int train_main(Model *m, const char *model_path, int argc, char **argv) {
     if (!tset_load(m, data, seq, &trs, vfrac > 0 ? &vas : NULL, vfrac, seed, &nlines, &vlines)) return 1;
     g_ws_for = NULL;
     tset_stats_print();
-    {   /* a validacao usa sempre janelas fixas completas: as opcoes de janela valem so para o treino */
+    {   /* a validacao usa janelas fixas completas (as opcoes de janela valem so para o treino); no modo request ela tambem e
+           cortada por pedido (g_win_req fica), para medir o modelo no contexto em que ele trabalha */
         const int sd = g_win_dense, sm = g_win_min; g_win_dense = 0; g_win_min = 0;
         const int ok = !vdata || tset_load(m, vdata, seq, &vas, NULL, 0, seed, &vlines, NULL);
         g_win_dense = sd; g_win_min = sm;
@@ -2837,7 +2949,12 @@ static int train_main(Model *m, const char *model_path, int argc, char **argv) {
         if (st == 1 || st % every == 0 || st == steps)
             printf("passo %4d  perda %.4f  media %.4f  |grad| %.3f  lr %.2e  (%d alvos, %.1f s)\n", st, loss, ema, gn, lr_t, N, now_sec() - t0);
         if (getenv("KATANA_TRAIN_PROF")) printf("passo %d: perda %.9g |grad| %.9g\n", st, (double)loss, (double)gn);
-        if (lf) fprintf(lf, "{\"step\": %d, \"loss\": %.6f, \"lr\": %.6g}\n", st, loss, lr_t);
+        if (lf) fprintf(lf, "{\"step\": %d, \"loss\": %.6f, \"lr\": %.6g, \"grad\": %.4f}\n", st, loss, lr_t, gn);
+        if (ckpt > 0 && st % ckpt == 0 && st < steps) {      /* ponto de controle: o estado deste passo, ao lado da saida */
+            char cp[1200]; snprintf(cp, sizeof cp, "%s.step%d", out, st);
+            if (!spec_save(m, &tt, cp)) { fprintf(stderr, "nao consegui gravar %s\n", cp); return 1; }
+            printf("ponto de controle: %s\n", cp);
+        }
         if (vas.n && (st % eval == 0 || st == steps)) {
             int vn = 0, uema = 0;
             const double vl = tm_eval_point(m, &tt, &A, &vas, seq, &vn, &uema);

@@ -23,7 +23,13 @@
  * fontes), plano de memoria (recusa se nao cabe), tempo de um passo, quantos passos cabem em --hours, katana train com
  * adaptadores na atencao, conferencia de que o modelo responde com o treino, relatorio para uma pessoa.
  * Toda gravacao e conferida (io_write/io_close): disco cheio ou outro erro para tudo com o arquivo e a causa.
- * Os passos pesados rodam o proprio binario como processo filho, como o katana learn. Nada e aplicado sozinho. */
+ * Os passos pesados rodam o proprio binario como processo filho, como o katana learn. Nada e aplicado sozinho.
+ * Treino no contexto de producao (2026-12-04): janelas por pedido (katana train --window request, 2048 tokens, descendo para
+ * 1536 e 1024 se a memoria nao der), lote de 4 janelas por passo, lr 1e-4, corte do gradiente em 1, ancora KL contra o modelo
+ * base, pontos de controle a cada 200 passos e validacao no holdout do curriculo (validation.jsonl ao lado do --curriculum, ou
+ * --val-curriculum ARQ). --approved RUNS.jsonl acrescenta, na fonte code, as sessoes de codebench que passaram nos testes
+ * (katana codebench run --sessions): todas as falas contam e o prompt e o da propria sessao sem a secao de ferramentas.
+ * Uma especializacao reprovada pelo portao (arquivo <spec>.rejected, gravado por katana codebench gate) nunca e retomada. */
 
 #define SP_KEYRX "[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}=00000000-0000-0000-0000-000000000000"
 
@@ -136,6 +142,9 @@ typedef struct {
     long kept, dropped, turns, chars; int ninputs;
     long s_kept[SP_NSRC], s_turns[SP_NSRC], s_chars[SP_NSRC];
     const char *extra[16]; int nextra;           /* opcoes de selecao a mais para a fonte code */
+    const char *dst;                             /* arquivo de destino dentro da saida (NULL = data.jsonl; val.jsonl = validacao, fora da contagem) */
+    int approved;                                /* a entrada e uma sessao aprovada do codebench: prompt da sessao, todas as falas */
+    long v_kept, v_turns;                        /* conversas e falas da validacao */
 } SpCtx;
 
 /* ---------- configuracao: katana.cfg (linhas chave=valor; # comenta) ----------
@@ -205,17 +214,20 @@ static int sp_import(SpCtx *x, const char *in, int src) {
     char part[2300], log[2300], all[2300], sysarg[2300], line[512], why[1024];
     snprintf(part, sizeof part, "%s/part.jsonl", x->out);
     snprintf(log, sizeof log, "%s/part.log", x->out);
-    snprintf(all, sizeof all, "%s/data.jsonl", x->out);
+    snprintf(all, sizeof all, "%s/%s", x->out, x->dst ? x->dst : "data.jsonl");
     /* o prompt de sistema por fonte: as conversas de conventions trazem o seu (arquivo de instrucoes do projeto, skills, cartoes MCP
-       do cenario) e ele fica (--system keep); nas outras o do agente de hoje (--system file:), que o import poe no lugar do da conversa */
-    if (src == SP_CONV) snprintf(sysarg, sizeof sysarg, "keep"); else snprintf(sysarg, sizeof sysarg, "file:%s", x->sysf);
+       do cenario) e ele fica (--system keep); uma sessao aprovada fica com o dela, sem a secao de ferramentas (--system session);
+       nas outras o do agente de hoje (--system file:), que o import poe no lugar do da conversa */
+    if (src == SP_CONV) snprintf(sysarg, sizeof sysarg, "keep");
+    else if (x->approved) snprintf(sysarg, sizeof sysarg, "session");
+    else snprintf(sysarg, sizeof sysarg, "file:%s", x->sysf);
     SpArgs a = {0};
     sp_a(&a, x->self); sp_a(&a, "import"); sp_a(&a, x->model); sp_a(&a, in); sp_a(&a, part);
     sp_a(&a, "--system"); sp_a(&a, sysarg); sp_a(&a, "--replace"); sp_a(&a, SP_KEYRX);
     for (int i = 0; i < x->nrep; i++) { sp_a(&a, "--replace"); sp_a(&a, x->rep[i]); }
     if (x->cut) { sp_a(&a, "--cut-matching"); sp_a(&a, x->cut); }
     if (src == SP_TEACHER) sp_a(&a, "--teacher");
-    if (src == SP_CODE) {                         /* trabalho planejado */
+    if (src == SP_CODE && !x->approved) {         /* trabalho planejado */
         sp_a(&a, "--plan-first"); sp_a(&a, "--train-first"); sp_a(&a, "2");
         sp_a(&a, "--train-tools"); sp_a(&a, "TodoWrite,Write,Edit"); sp_a(&a, "--train-final");
         sp_a(&a, "--drop-failed-streak"); sp_a(&a, "4"); sp_a(&a, "--min-calls"); sp_a(&a, "4");
@@ -239,8 +251,11 @@ static int sp_import(SpCtx *x, const char *in, int src) {
         if (got < 0) { sp_say("PAROU: nao consegui acrescentar os dados de %s em %s (veja a mensagem acima)", in, all); return 0; }
         if (got != k) { sp_say("PAROU: o import de %s disse %ld conversas gravadas e o arquivo tem %ld linhas", in, k, got); return 0; }
     }
-    x->kept += k; x->dropped += d; x->turns += t; x->chars += c; x->ninputs++;
-    x->s_kept[src] += k; x->s_turns[src] += t; x->s_chars[src] += c;
+    if (x->dst) { x->v_kept += k; x->v_turns += t; }
+    else {
+        x->kept += k; x->dropped += d; x->turns += t; x->chars += c; x->ninputs++;
+        x->s_kept[src] += k; x->s_turns[src] += t; x->s_chars[src] += c;
+    }
     remove(part); remove(log);
     return 1;
 }
@@ -353,6 +368,8 @@ static int sp_newest(const char *root, const char *kind, const char *file, const
         char p[2400], dir[2400]; struct stat st;
         snprintf(dir, sizeof dir, "%s/%s", root, de->d_name);
         if (!strcmp(dir, skip)) continue;
+        snprintf(p, sizeof p, "%s/%s.rejected", dir, file);
+        if (!stat(p, &st)) continue;                 /* reprovado pelo portao de tarefas: o treino nunca continua dele */
         snprintf(p, sizeof p, "%s/%s", dir, file);
         if (stat(p, &st) || st.st_size == 0) continue;
         if (!found || st.st_mtime > best) { best = st.st_mtime; snprintf(out, cap, "%s", p); found = 1; }
@@ -574,7 +591,8 @@ static int specialize_main(const char *argv0, int argc, char **argv) {
     for (int s = 0; s < SP_NSRC; s++) if (!strcmp(x.kind, sp_srcname[s])) kind = s;
     const int all = !strcmp(x.kind, "all");
     if (kind < 0 && !all) { fprintf(stderr, "specialize: tipo %s desconhecido (all, tools, code, teacher, knowledge ou conventions)\n", x.kind); return 1; }
-    const char *from = NULL, *sessions = NULL, *corpus = NULL, *outdir = NULL, *rank = "8", *seq = "512", *lr = "2e-4", *kdir = NULL, *trdir = NULL;
+    const char *from = NULL, *sessions = NULL, *corpus = NULL, *outdir = NULL, *rank = "8", *seq = NULL, *lr = "1e-4", *kdir = NULL, *trdir = NULL;
+    const char *approved = NULL, *valcur = NULL, *batch = "4", *anchor = "0.3"; int ckpt = 200;
     const char *mix = "tools=30,code=30,conventions=40,teacher=15,knowledge=15";
     const char *curriculum = NULL;
     double hours = 5, wait_h = 0, valf = 0.1; int steps = 0, dry = 0, check = 1, fresh = 0, refresh = 1, valmax = 0, allow_worse = 0; long margin = 6000;
@@ -590,6 +608,11 @@ static int specialize_main(const char *argv0, int argc, char **argv) {
         else if (!strcmp(o, "--corpus") && more) corpus = argv[++i];
         else if (!strcmp(o, "--knowledge") && more) kdir = argv[++i];
         else if (!strcmp(o, "--curriculum") && more) curriculum = argv[++i];
+        else if (!strcmp(o, "--val-curriculum") && more) valcur = argv[++i];
+        else if (!strcmp(o, "--approved") && more) approved = argv[++i];
+        else if (!strcmp(o, "--batch") && more) batch = argv[++i];
+        else if (!strcmp(o, "--anchor") && more) anchor = argv[++i];
+        else if (!strcmp(o, "--ckpt") && more) ckpt = atoi(argv[++i]);
         else if (!strcmp(o, "--training-dir") && more) trdir = argv[++i];
         else if (!strcmp(o, "--no-refresh")) refresh = 0;
         else if (!strcmp(o, "--status")) status = 1;
@@ -730,12 +753,50 @@ static int specialize_main(const char *argv0, int argc, char **argv) {
         }
         if (curriculum) if (!sp_import(&x, curriculum, SP_CONV)) return 3;
     }
+    /* validacao no holdout do curriculo: valores e celulas que o arquivo de treino nao tem */
+    char val_auto[2400], valp[2400]; int have_val = 0;
+    snprintf(valp, sizeof valp, "%s/val.jsonl", outdir);
+    if (!valcur && curriculum) {
+        snprintf(val_auto, sizeof val_auto, "%s", curriculum);
+        char *sl = strrchr(val_auto, '/');
+        snprintf(sl ? sl + 1 : val_auto, sizeof val_auto - (size_t)(sl ? sl + 1 - val_auto : 0), "validation.jsonl");
+        if (sp_exists(val_auto)) valcur = val_auto;
+    }
+    if (valcur && valf > 0) {
+        if (!sp_truncate(valp)) { sp_say("PAROU: nao consegui criar %s", valp); return 1; }
+        x.dst = "val.jsonl";
+        const int okv = sp_import(&x, valcur, SP_CONV);
+        x.dst = NULL;
+        if (!okv) return 3;
+        have_val = x.v_kept > 0;
+    }
+    /* sessoes aprovadas (katana codebench run --sessions DIR --out RUNS.jsonl): cada linha com "passed": true e "session" entra na
+       fonte code; com validacao, uma em cada 8 fica so para medir */
+    if (approved) {
+        FILE *rf = fopen(approved, "rb");
+        if (!rf) { sp_say("PAROU: nao abri %s: %s", approved, strerror(errno)); return 3; }
+        char *ln = NULL; size_t lcap = 0; int nl2; long n2, nok = 0, nval = 0, nfail = 0, nmiss = 0;
+        while ((n2 = sp_getline(rf, &ln, &lcap, &nl2)) >= 0) {
+            char sess[2400];
+            if (!strstr(ln, "\"passed\": true")) { nfail++; continue; }
+            if (!sp_jstr(ln, "session", sess, sizeof sess) || !sp_exists(sess)) { nmiss++; continue; }
+            const int to_val = have_val && nok % 8 == 7;
+            x.approved = 1; if (to_val) x.dst = "val.jsonl";
+            const int oka = sp_import(&x, sess, SP_CODE);
+            x.approved = 0; x.dst = NULL;
+            if (!oka) { free(ln); fclose(rf); return 3; }
+            nok++; nval += to_val;
+        }
+        free(ln); fclose(rf);
+        sp_say("sessoes aprovadas de %s: %ld (%ld para a validacao); %ld reprovadas ficaram de fora, %ld sem arquivo de sessao", approved, nok, nval, nfail, nmiss);
+    }
+    if (have_val) sp_say("validacao: %ld conversas separadas (holdout do curriculo%s), %ld falas", x.v_kept, approved ? " e sessoes aprovadas" : "", x.v_turns);
     if (!x.ninputs) { sp_say("nenhuma entrada para o tipo %s: use --from PASTA (ou transcripts=PASTA no katana.cfg), --sessions PASTA e/ou --corpus ARQ", x.kind); return 3; }
     for (int s = 0; s < SP_NSRC; s++) if (x.s_kept[s])
         sp_say("fonte %-9s: %ld conversas, %ld falas que contam, %ld caracteres a aprender", sp_srcname[s], x.s_kept[s], x.s_turns[s], x.s_chars[s]);
-    sp_say("dados: %ld conversas gravadas, %ld descartadas, %ld falas do modelo que contam, %ld caracteres a aprender "
-           "(estimativa: cerca de %.0f janelas de 512 tokens); detalhes por motivo e por ferramenta em import.log",
-           x.kept, x.dropped, x.turns, x.chars, x.chars / 3.3 / 512.0);
+    sp_say("dados: %ld conversas gravadas, %ld descartadas, %ld falas do modelo que contam, %ld caracteres a aprender; "
+           "detalhes por motivo e por ferramenta em import.log",
+           x.kept, x.dropped, x.turns, x.chars);
     if (!sp_verify(path, &x)) return 7;
     if (!x.turns) { sp_say("nenhuma fala a aprender: nada a treinar"); return 3; }
 
@@ -752,28 +813,48 @@ static int specialize_main(const char *argv0, int argc, char **argv) {
     char seedarg[32]; snprintf(seedarg, sizeof seedarg, "%d", night);       /* a semente muda a cada noite: sem isso toda noite treinava as mesmas janelas */
     snprintf(data, sizeof data, "%s/data.jsonl", outdir);
     snprintf(plan, sizeof plan, "%s/plan.log", outdir);
-    SpArgs base = {0};
-    sp_a(&base, self); sp_a(&base, "train"); sp_a(&base, x.model); sp_a(&base, data);
-    sp_a(&base, "--train"); sp_a(&base, "blk.*.attn_*"); sp_a(&base, "--rank"); sp_a(&base, rank); sp_a(&base, "--seq"); sp_a(&base, seq);
-    sp_a(&base, "--lr"); sp_a(&base, lr); sp_a(&base, "--final"); sp_a(&base, "0"); sp_a(&base, "--val"); sp_a(&base, "0");
-    sp_a(&base, "--seed"); sp_a(&base, seedarg);
-    if (short_sys) sp_a(&base, "--no-tool-decl");
-    if (all) { sp_a(&base, "--mix"); sp_a(&base, mix); }
-    if (resume[0]) { sp_a(&base, "--resume"); sp_a(&base, resume); }
-    SpArgs a = base; sp_a(&a, "--plan"); sp_a(&a, "1");
+    /* janela: a pedida por --seq, ou a maior de 2048, 1536 e 1024 tokens cujas ativacoes cabem na memoria livre agora. O contexto
+       de producao com a especializacao tem de 1,5 a 2,5 mil tokens; abaixo de 1024 o prompt de sistema nem cabe com o pedido */
+    static const char *const seqs[] = {"2048", "1536", "1024"};
+    const int nseq = seq ? 1 : 3;
+    SpArgs base = {0}, a = {0};
     time_t t0 = time(NULL);
-    int rc = sp_run(a.v, plan);
-    const long load_s = (long)(time(NULL) - t0);
-    double act = -1, st = -1;
-    if (sp_grep(plan, "memoria:", line, sizeof line, 1)) {
-        const char *p = strstr(line, " tokens "); if (p) act = atof(p + 8);
-        p = strstr(line, "estado do treino "); if (p) st = atof(p + 17);
+    int rc = 0; long load_s = 0;
+    for (int si = 0; si < nseq; si++) {
+        const char *sq = seq ? seq : seqs[si];
+        memset(&base, 0, sizeof base);
+        sp_a(&base, self); sp_a(&base, "train"); sp_a(&base, x.model); sp_a(&base, data);
+        sp_a(&base, "--train"); sp_a(&base, "blk.*.attn_*"); sp_a(&base, "--rank"); sp_a(&base, rank); sp_a(&base, "--seq"); sp_a(&base, sq);
+        sp_a(&base, "--window"); sp_a(&base, "request"); sp_a(&base, "--win-ctx"); sp_a(&base, "256");
+        sp_a(&base, "--batch"); sp_a(&base, batch); sp_a(&base, "--clip"); sp_a(&base, "1");
+        if (atof(anchor) > 0) { sp_a(&base, "--anchor"); sp_a(&base, anchor); sp_a(&base, "--anchor-stride"); sp_a(&base, "8"); }
+        sp_a(&base, "--lr"); sp_a(&base, lr); sp_a(&base, "--final"); sp_a(&base, "0"); sp_a(&base, "--val"); sp_a(&base, "0");
+        sp_a(&base, "--seed"); sp_a(&base, seedarg);
+        if (short_sys) sp_a(&base, "--no-tool-decl");
+        if (all) { sp_a(&base, "--mix"); sp_a(&base, mix); }
+        if (resume[0]) { sp_a(&base, "--resume"); sp_a(&base, resume); }
+        a = base; sp_a(&a, "--plan"); sp_a(&a, "1");
+        t0 = time(NULL);
+        rc = sp_run(a.v, plan);
+        load_s = (long)(time(NULL) - t0);
+        double act = -1, st = -1;
+        if (sp_grep(plan, "memoria:", line, sizeof line, 1)) {
+            const char *p = strstr(line, " tokens "); if (p) act = atof(p + 8);
+            p = strstr(line, "estado do treino "); if (p) st = atof(p + 17);
+        }
+        const long avail = sp_mem_avail_mb();
+        if (rc != 0 || act < 0) { sp_say("o plano de treino falhou (codigo %d); veja %s", rc, plan); return 4; }
+        sp_say("memoria: janela de %s tokens, ativacoes %.0f MB + estado do treino %.0f MB + margem %ld MB; disponivel agora %ld MB", sq, act, st < 0 ? 0 : st, margin, avail);
+        if (avail >= 0 && act + (st < 0 ? 0 : st) + margin > avail) {
+            if (si + 1 < nseq) { sp_say("nao cabe: tento a janela de %s tokens", seqs[si + 1]); continue; }
+            sp_say("memoria insuficiente: NAO treinei"); return 4;
+        }
+        seq = sq;
+        break;
     }
-    const long avail = sp_mem_avail_mb();
-    if (rc != 0 || act < 0) { sp_say("o plano de treino falhou (codigo %d); veja %s", rc, plan); return 4; }
     if (sp_grep(plan, "mistura pedida:", line, sizeof line, 1)) sp_say("%s", line);
-    sp_say("memoria: ativacoes %.0f MB + estado do treino %.0f MB + margem %ld MB; disponivel agora %ld MB", act, st < 0 ? 0 : st, margin, avail);
-    if (avail >= 0 && act + (st < 0 ? 0 : st) + margin > avail) { sp_say("memoria insuficiente: NAO treinei"); return 4; }
+    if (sp_grep(plan, "cobertura:", line, sizeof line, 1)) sp_say("%s", line);
+    if (sp_grep(plan, "janelas costuradas", line, sizeof line, 1)) sp_say("%s", line);
     long wavail[SP_NSRC] = {0};
     if (!sp_win_parse(plan, "mistura pedida:", 0, wavail) && sp_grep(plan, "treino: ", line, sizeof line, 0) && kind >= 0) wavail[kind] = atol(strstr(line, "treino: ") + 8);
     { long tot = 0; for (int s = 0; s < SP_NSRC; s++) tot += wavail[s];
@@ -785,7 +866,7 @@ static int specialize_main(const char *argv0, int argc, char **argv) {
     if (steps <= 0) {
         char ml[2400], mk[2400];
         snprintf(ml, sizeof ml, "%s/measure.log", outdir); snprintf(mk, sizeof mk, "%s/measure.kspec", outdir);
-        a = base; sp_a(&a, "--steps"); sp_a(&a, "2"); sp_a(&a, "--out"); sp_a(&a, mk);
+        a = base; sp_a(&a, "--steps"); sp_a(&a, "2"); sp_a(&a, "--batch"); sp_a(&a, "1"); sp_a(&a, "--out"); sp_a(&a, mk);
         rc = sp_run(a.v, ml);
         if (rc != 0) { sp_say("o treino de 2 passos falhou (codigo %d); veja %s", rc, ml); return 5; }
         double step_s = 0;
@@ -793,9 +874,10 @@ static int specialize_main(const char *argv0, int argc, char **argv) {
         if (step_s <= 0) step_s = 60;
         step_s += 1;
         remove(mk);
-        long n = (long)(hours * 3600 / step_s); if (n > 400) n = 400; if (n < 4) n = 4;
+        const int nb = atoi(batch) > 0 ? atoi(batch) : 1;
+        long n = (long)(hours * 3600 / (step_s * nb)); if (n > 400) n = 400; if (n < 4) n = 4;
         steps = (int)n;
-        sp_say("medido: carga %ld s, cerca de %.0f s por passo (janela de %s tokens, produtos na CPU); %d passos cabem em %.1f h", load_s, step_s, seq, steps, hours);
+        sp_say("medido: carga %ld s, cerca de %.0f s por janela de ate %s tokens; %d passos de %d janelas cabem em %.1f h", load_s, step_s, seq, steps, nb, hours);
     } else sp_say("passos: %d (dados por --steps, sem medir)", steps);
 
     /* 5. treino */
@@ -806,15 +888,22 @@ static int specialize_main(const char *argv0, int argc, char **argv) {
     snprintf(trl, sizeof trl, "%s/train.log", outdir);
     remove(logf);
     a = base; sp_a(&a, "--steps"); sp_a(&a, nsteps); sp_a(&a, "--log"); sp_a(&a, logf); sp_a(&a, "--out"); sp_a(&a, spec);
+    char nwarm[32], nckpt[32];
+    snprintf(nwarm, sizeof nwarm, "%d", steps / 10 > 2 ? steps / 10 : 2); sp_a(&a, "--warmup"); sp_a(&a, nwarm);
+    if (ckpt > 0) { snprintf(nckpt, sizeof nckpt, "%d", ckpt); sp_a(&a, "--ckpt"); sp_a(&a, nckpt); }
+    sp_say("passo: %s janelas com gradiente acumulado, lr %s, corte do gradiente 1, ancora KL %s, ponto de controle a cada %d passos", batch, lr, anchor, ckpt);
     /* validacao separada por conversa (a semente do treino fixa quais). Mede a base antes do passo 1 e o estado do treino na
        metade e no fim (3 medidas); cada medida custa cerca de um terco de uma janela de treino por janela de validacao, entao
        com no maximo steps/10 janelas o conjunto todo custa cerca de 10% do treino. O treino recusa gravar o que nao vence a base. */
     char nval[32], nvmax[32], neval[32];
     if (valf > 0) {
-        long vm = valmax > 0 ? valmax : steps / 10; if (vm < 6) vm = 6;
-        snprintf(nval, sizeof nval, "%g", valf); snprintf(nvmax, sizeof nvmax, "%ld", vm); snprintf(neval, sizeof neval, "%d", steps > 1 ? steps / 2 : 1);
-        sp_a(&a, "--val"); sp_a(&a, nval); sp_a(&a, "--val-max"); sp_a(&a, nvmax); sp_a(&a, "--eval"); sp_a(&a, neval);
-        sp_say("validacao: %s das conversas separadas, no maximo %ld janelas, medida na base, na metade e no fim", nval, vm);
+        long vm = valmax > 0 ? valmax : (long)steps * (atoi(batch) > 0 ? atoi(batch) : 1) / 10; if (vm < 12) vm = 12;
+        const int ev = ckpt > 0 && steps > 2 * ckpt ? ckpt : steps > 1 ? steps / 2 : 1;      /* junto dos pontos de controle; treino curto: metade e fim */
+        snprintf(nval, sizeof nval, "%g", valf); snprintf(nvmax, sizeof nvmax, "%ld", vm); snprintf(neval, sizeof neval, "%d", ev);
+        if (have_val) { sp_a(&a, "--val-data"); sp_a(&a, valp); } else { sp_a(&a, "--val"); sp_a(&a, nval); }
+        sp_a(&a, "--val-max"); sp_a(&a, nvmax); sp_a(&a, "--eval"); sp_a(&a, neval);
+        if (have_val) sp_say("validacao: holdout (%s), no maximo %ld janelas, medida na base e a cada %d passos", valp, vm, ev);
+        else sp_say("validacao: %s das conversas de treino separadas (sem holdout), no maximo %ld janelas, medida na base e a cada %d passos", nval, vm, ev);
     } else sp_say("validacao desligada (--val 0): nao ha como saber se o treino melhorou o modelo");
     if (allow_worse) sp_a(&a, "--allow-worse");
     t0 = time(NULL);
