@@ -162,7 +162,7 @@ static int console_cmd(const char *line, Buf *tr, char *sys, size_t syscap, int 
 
 /* gera a resposta em streaming a partir dos logits lg; para no fim de turno (eos, token de controle
  * ou stop2), no limite de tokens, no contexto cheio ou em Ctrl+C. Acumula o texto em cap (se nao NULL) */
-static const char *think_pre(const Config *c);
+static const char *think_pre(void);
 static int cg_turn_begin(const Config *c, const Tokenizer *tk, int V);         /* src/agent/callgrammar.c */
 static void mcpch_tick(int announce);                                           /* src/agent/mcp_channel.c */
 static int cg_check(const float *lg, int V, float temp, int t0);
@@ -178,7 +178,7 @@ static int gen_console(Model *m, float *lg, int *pos, int max_tokens, float temp
     if (!g_agent_sys) gr_env_begin(tk, c->vocab, stop2);       /* KATANA_JSON: so fora do agente */
     const int cg = cg_turn_begin(c, tk, c->vocab);              /* agente: chamadas validas por construcao */
     /* raciocinio (<think> aberto no prompt): aparece apagado e separado da resposta */
-    int thinking = c->think && strncmp(think_pre(c), "<think>", 7) == 0 && !strstr(think_pre(c), "</think>"), skipnl = 0, skiplabel = 0;
+    int thinking = c->think && strncmp(think_pre(), "<think>", 7) == 0 && !strstr(think_pre(), "</think>"), skipnl = 0, skiplabel = 0;
     if (c->chat_fmt == 8 && g_g4_thought_open) thinking = 1;     /* a restricao de chamada nao liga dentro do pensamento */
     if (thinking) { fprintf(stdout, "%s[raciocinio]\n", CE(C_DIM)); fflush(stdout); }
     const double hl_t0 = g_hl ? now_sec() : 0.0; double hl_tl = hl_t0;      /* headless: uma linha de andamento a cada ~15 s de geracao */
@@ -369,21 +369,17 @@ static int read_line(char *line, size_t cap) {
  * /sair termina. Quando o contexto enche, a conversa recomeca (mantendo o prompt de sistema). */
 /* inicio da resposta como o template do modelo o escreve: com raciocinio (KATANA_THINK manda, senao o padrao do
    template) e sem (bloco vazio ou canal fechado, como o proprio modelo preve) */
-static const char *think_off(const Config *c) { (void)c; return g_dlf.answer_off ? g_dlf.answer_off : ""; }
-static const char *think_pre(const Config *c) { (void)c; return g_dlf.answer_pre ? g_dlf.answer_pre : ""; }
+static const char *think_off(void) { return g_dlf.answer_off ? g_dlf.answer_off : ""; }
+static const char *think_pre(void) { return g_dlf.answer_pre ? g_dlf.answer_pre : ""; }
 static int g_glm;     /* GLM: chamadas com <arg_key>/<arg_value> */
 /* marcas de turno do agente: recortadas do template do modelo (src/engine/dialect_parts.c) */
 static const char *dl_or0(const char *s) { return s ? s : ""; }
-static const char *tf_sys(void)  { return dl_or0(g_dlf.tf_sys); }
 static const char *tf_user(void) { return dl_or0(g_dlf.tf_user); }
 static const char *tf_asst(void) { return dl_or0(g_dlf.tf_asst); }
 static const char *tf_tool(void) { return dl_or0(g_dlf.tf_tool); }     /* resultados de ferramenta */
 static const char *tf_end(void)  { return dl_or0(g_dlf.tf_end); }
 
 static int g4_think(void) { const char *e = getenv("KATANA_THINK"); return e && atoi(e) != 0; }
-static const char *g4_answer_pre(void) { return think_pre(NULL); }
-/* texto de um turno do usuario no formato do modelo, terminando no inicio da resposta (src/engine/dialect_parts.c) */
-static void turn_text(const Config *c, char *out, size_t n, const char *sys, const char *user, int first) { (void)c; dl_turn(out, n, sys, user, first); }
 
 static int session(Model *m, const char *sys0, int max_tokens, float temp) {
     const Config *c = &m->cfg;
@@ -415,7 +411,7 @@ static int session(Model *m, const char *sys0, int max_tokens, float temp) {
         for (int attempt = 0; attempt < 2; attempt++) {
             ids.n = 0;
             if (first && c->add_bos && c->bos >= 0) ids_push(&ids, c->bos);
-            turn_text(c, text, sizeof text, sys, line, first);
+            if (!dl_turn(text, sizeof text, sys, line, first)) { ids.n = 0; break; }      /* o motivo ja saiu em stderr */
             encode(tk, text, &ids);
             if (pos + ids.n + 64 < c->ctx) break;
             if (first) { fprintf(stderr, "[mensagem maior que o contexto]\n"); ids.n = 0; break; }

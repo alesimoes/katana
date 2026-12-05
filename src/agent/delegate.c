@@ -32,6 +32,10 @@ static void tool_delegate(const char *js, const char *end, char *out, size_t cap
     if (!json_str(js, end, "task", task, sizeof task) || strlen(task) < 8) { snprintf(out, cap, "error: missing task (describe what to find or read, and what to report back)"); return; }
     int ngl, esz, backend;
     if (!pfx_geom(m, &ngl, &esz, &backend)) { snprintf(out, cap, "error: delegate is not available with this engine configuration; do the task yourself"); return; }
+    {   /* sistema do agente + a tarefa, como o template do modelo escreve */
+        static char ut[sizeof task + 1024]; snprintf(ut, sizeof ut, SUB_NOTE "%s", task);
+        if (!dl_turn(text, sizeof text, g_agent_sys, ut, 1)) { snprintf(out, cap, "error: the model chat template could not render the task; do the task yourself"); return; }
+    }
     /* gemma4: a geracao para ao abrir a resposta da ferramenta (<|tool_response> nao e token de controle) */
     const int im_end = g_dlf.stop_call;      /* token em que o turno com chamada para (do template) */
     const int mpos = g_agent_pos;
@@ -46,10 +50,6 @@ static void tool_delegate(const char *js, const char *end, char *out, size_t cap
     const size_t save_budget = g_budget;
     int lim = c->ctx - 64;
     if (lim > 14000) lim = 14000;                       /* teto do contexto do subagente */
-    {   /* sistema do agente + a tarefa, como o template do modelo escreve */
-        static char ut[sizeof task + 1024]; snprintf(ut, sizeof ut, SUB_NOTE "%s", task);
-        dl_turn(text, sizeof text, g_agent_sys, ut, 1);
-    }
     Buf reply = {0};
     char *final = NULL;
     int pos = 0, rounds = 0, tools = 0, closing = 0;
@@ -118,7 +118,7 @@ static void tool_delegate(const char *js, const char *end, char *out, size_t cap
             tl += KNOTE(SUB_ROUNDS, text + tl, sizeof text - tl, g4 ? "" : "\n");
             closing = 1;
         }
-        if (!g4 || uopen) snprintf(text + tl, sizeof text - tl, "%s%s%s", tf_end(), tf_asst(), think_pre(c));
+        if (!g4 || uopen) snprintf(text + tl, sizeof text - tl, "%s%s%s", tf_end(), tf_asst(), think_pre());
         else if (g4_think()) snprintf(text + tl, sizeof text - tl, "<|channel>thought\n");     /* depois de um resultado, como o template */
         if (getenv("KATANA_SIDE_DUMP")) { FILE *df = fopen(getenv("KATANA_SIDE_DUMP"), "ab"); if (df) { fputs(rp, df); fputs(text, df); fclose(df); } }   /* teste */
     }

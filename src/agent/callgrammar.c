@@ -562,10 +562,9 @@ static int cg_check(const float *lg, int V, float temp, int t0) {
     return r;
 }
 
-static int cg_fmt_of(const Config *c) {
+static int cg_fmt_of(void) {
     const char *e = getenv("KATANA_CALL_GRAMMAR");
     if (e && !strcmp(e, "0")) return CGF_OFF;
-    (void)c;
     switch (g_dlf.call_kind) {      /* a forma da chamada achada no template (src/engine/dialect_parts.c) */
         case DLC_G4: return CGF_G4;
         case DLC_XML: return CGF_XML;
@@ -580,7 +579,7 @@ static void cg_ps_sync(const Buf *cap, int skip);
 static int cg_turn_begin(const Config *c, const Tokenizer *tk, int V) {
     g_cg.on = 0;
     if (!g_agent_sys) return g_cg.ready = 0;
-    const int fmt = cg_fmt_of(c);
+    const int fmt = cg_fmt_of();
     g_cg.ready = fmt != CGF_OFF;
     if (!g_cg.ready) return 0;
     g_cg.fmt = fmt;
@@ -1083,6 +1082,62 @@ static int calltest(void) {
         }
         g_ps.sys = NULL; g_cg.ready = 0;
         *ms = ms0; g_nmcp = nm0;
+    }
+    {   /* dialeto (dialect_parts.c) com templates pequenos na forma dos modelos de trabalho, sem modelo */
+        static const char *const QW =      /* ChatML com |trim no usuario e <think> na resposta, como o Qwen3.6 */
+            "{% for m in messages %}{% if m.role == 'system' %}<|im_start|>system\n{{ m.content | trim }}<|im_end|>\n"
+            "{% elif m.role == 'user' %}<|im_start|>user\n{{ m.content | trim }}<|im_end|>\n"
+            "{% elif m.role == 'assistant' %}<|im_start|>assistant\n{{ m.content }}"
+            "{% for tc in m.tool_calls %}\n<tool_call>\n<function={{ tc.function.name }}>\n{% for k, v in tc.function.arguments | items %}<parameter={{ k }}>\n{{ v }}\n</parameter>\n{% endfor %}</function>\n</tool_call>{% endfor %}<|im_end|>\n"
+            "{% elif m.role == 'tool' %}<|im_start|>user\n<tool_response>\n{{ m.content }}\n</tool_response><|im_end|>\n{% endif %}{% endfor %}"
+            "{% if add_generation_prompt %}<|im_start|>assistant\n{% if enable_thinking is defined and not enable_thinking %}<think>\n\n</think>\n\n{% else %}<think>\n{% endif %}{% endif %}";
+        static const char *const NT =      /* o mesmo sem |trim: o texto do usuario vai como veio */
+            "{% for m in messages %}{% if m.role == 'system' %}<|im_start|>system\n{{ m.content }}<|im_end|>\n"
+            "{% elif m.role == 'user' %}<|im_start|>user\n{{ m.content }}<|im_end|>\n"
+            "{% elif m.role == 'assistant' %}<|im_start|>assistant\n{{ m.content }}"
+            "{% for tc in m.tool_calls %}\n<tool_call>\n<function={{ tc.function.name }}>\n{% for k, v in tc.function.arguments | items %}<parameter={{ k }}>\n{{ v }}\n</parameter>\n{% endfor %}</function>\n</tool_call>{% endfor %}<|im_end|>\n"
+            "{% elif m.role == 'tool' %}<|im_start|>user\n<tool_response>\n{{ m.content }}\n</tool_response><|im_end|>\n{% endif %}{% endfor %}"
+            "{% if add_generation_prompt %}<|im_start|>assistant\n{% endif %}";
+        static const char *const GL =      /* GLM: marcas sem quebra de linha; sem raciocinio a resposta comeca so com o fecho */
+            "[gMASK]<sop>{% if tools %}<|system|>\n# Tools\n<tools>{% for t in tools %}\n{{ t | tojson }}{% endfor %}\n</tools>{% endif %}"
+            "{% for m in messages %}{% if m.role == 'user' %}<|user|>{{ m.content }}"
+            "{% elif m.role == 'assistant' %}<|assistant|>{% if m.reasoning_content %}<think>{{ m.reasoning_content }}</think>{% else %}</think>{% endif %}{{ m.content }}"
+            "{% for tc in m.tool_calls %}<tool_call>{{ tc.function.name }}{% for k, v in tc.function.arguments | items %}<arg_key>{{ k }}</arg_key><arg_value>{{ v }}</arg_value>{% endfor %}</tool_call>{% endfor %}"
+            "{% elif m.role == 'tool' %}{% if loop.first or messages[loop.index0 - 1].role != 'tool' %}<|observation|>{% endif %}<tool_response>{{ m.content }}</tool_response>"
+            "{% elif m.role == 'system' %}<|system|>{{ m.content }}{% endif %}{% endfor %}"
+            "{% if add_generation_prompt %}<|assistant|>{% if enable_thinking is defined and not enable_thinking %}</think>{% else %}<think>{% endif %}{% endif %}";
+        const char *te0 = getenv("KATANA_THINK"); char te_s[16] = ""; if (te0) snprintf(te_s, sizeof te_s, "%s", te0);
+        unsetenv("KATANA_THINK");
+        static char t[4096];
+        CT_EXPECT(dl_form_init(QW, NULL, "", "<|im_end|>"), "dialect: qwen-like template forms");
+        CT_EXPECT(g_dlf.trim_user, "dialect: qwen-like template trims the user text");
+        dl_turn(t, sizeof t, NULL, "  outra\n", 0);
+        CT_EXPECT(strstr(t, "user\noutra<|im_end|>") != NULL, "dialect: later user turns are trimmed like the template");
+        dl_turn(t, sizeof t, NULL, "\xc2\xa0 x \xe3\x80\x80", 0);
+        CT_EXPECT(strstr(t, "user\nx<|im_end|>") != NULL, "dialect: Unicode spaces are trimmed like the template");
+        dl_turn(t, sizeof t, "  sis  ", "  oi  ", 1);
+        CT_EXPECT(strstr(t, "system\nsis<|im_end|>") && strstr(t, "user\noi<|im_end|>"), "dialect: first turn trimmed by the template");
+        {   /* historico re-renderizado (sessao, compactacao): igual ao turno ao vivo */
+            AHist h = {0}; Buf r = {0};
+            ah_push(&h, 'u', "  oi  \n", 7); ah_push(&h, 'a', "ok", 2); ah_push(&h, 'u', " de novo ", 9);
+            const int g0 = g_ah_g4; g_ah_g4 = 0;
+            ah_render(&h, "  sis  ", &r);
+            g_ah_g4 = g0;
+            CT_EXPECT(r.p && strstr(r.p, "user\noi<|im_end|>") && strstr(r.p, "user\nde novo") && !strstr(r.p, "user\n "), "dialect: history render trims the user text like the template");
+            CT_EXPECT(r.p && strstr(r.p, "system\nsis<|im_end|>"), "dialect: history render trims the system text like the template");
+            ah_clear(&h); free(h.v); free(r.p);
+        }
+        CT_EXPECT(dl_form_init(NT, NULL, "", "<|im_end|>") && !g_dlf.trim_user, "dialect: template without trim keeps the user text");
+        dl_turn(t, sizeof t, NULL, "  outra\n", 0);
+        CT_EXPECT(strstr(t, "user\n  outra\n<|im_end|>") != NULL, "dialect: no trim when the template does not trim");
+        setenv("KATANA_THINK", "0", 1);
+        CT_EXPECT(dl_form_init(GL, NULL, "[gMASK]", ""), "dialect: glm-like template forms (think off)");
+        CT_EXPECT(!strcmp(g_dlf.tf_asst, "<|assistant|>"), "dialect: glm think off: the answer mark has no think close");
+        CT_EXPECT(!strcmp(g_dlf.answer_pre, "</think>") && !strcmp(g_dlf.answer_off, "</think>"), "dialect: glm think off: the answer starts with the think close");
+        setenv("KATANA_THINK", "1", 1);
+        CT_EXPECT(dl_form_init(GL, NULL, "[gMASK]", "") && !strcmp(g_dlf.tf_asst, "<|assistant|>") && !strcmp(g_dlf.answer_pre, "<think>") && !strcmp(g_dlf.answer_off, "</think>"), "dialect: glm think on: marks");
+        if (te_s[0]) setenv("KATANA_THINK", te_s, 1); else unsetenv("KATANA_THINK");
+        dl_form_free(); memset(&g_dlf, 0, sizeof g_dlf);
     }
     printf("calltest: %d tests, %d failures\n", n, fail);
 #undef CT_EXPECT

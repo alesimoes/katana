@@ -24,7 +24,8 @@ static void ah_render(const AHist *h, const char *sys, Buf *o) {
             const char r = h->v[i].role;
             if (r == 'u') {
                 if (i) buf_str(o, tf_end());
-                buf_str(o, tf_user()); buf_str(o, h->v[i].s); buf_str(o, tf_end()); buf_str(o, tf_asst()); buf_str(o, think_pre(NULL));
+                size_t un; const char *u = dl_user_span(h->v[i].s, &un);      /* aparado quando o template apara, como no turno ao vivo */
+                buf_str(o, tf_user()); buf_add(o, u, un); buf_str(o, tf_end()); buf_str(o, tf_asst()); buf_str(o, think_pre());
             } else {
                 buf_str(o, h->v[i].s);
                 if (r == 't') buf_str(o, g_dlf.res_after);      /* resultados dentro do turno do modelo: o que o template poe depois deles */
@@ -36,7 +37,8 @@ static void ah_render(const AHist *h, const char *sys, Buf *o) {
     for (int i = 0; i < h->n; i++) {
         if (i) buf_str(o, tf_end());
         buf_str(o, h->v[i].role == 'a' ? tf_asst() : h->v[i].role == 't' ? tf_tool() : tf_user());
-        buf_str(o, h->v[i].s);
+        if (h->v[i].role == 'u') { size_t un; const char *u = dl_user_span(h->v[i].s, &un); buf_add(o, u, un); }      /* aparado quando o template apara, como no turno ao vivo */
+        else buf_str(o, h->v[i].s);
     }
 }
 static int ah_count(const Model *m, const char *t) {
@@ -563,7 +565,7 @@ static char *ah_summary_live(Model *m, int pos, const char *pending) {
             buf_add(&pr, pending, n);
             buf_str(&pr, tf_end()); buf_str(&pr, tf_user()); buf_str(&pr, CP_NOTE); buf_str(&pr, tf_end());
         }
-        buf_str(&pr, tf_asst()); buf_str(&pr, think_off(c));
+        buf_str(&pr, tf_asst()); buf_str(&pr, think_off());
     } else {
         char K[64]; snprintf(K, sizeof K, "%s%s", tf_end(), tf_asst());
         const char *cut = NULL;
@@ -572,7 +574,7 @@ static char *ah_summary_live(Model *m, int pos, const char *pending) {
         else if (!*pending) { buf_str(&pr, tf_end()); buf_str(&pr, tf_user()); buf_str(&pr, CP_NOTE); }     /* /compact: turno novo */
         else return NULL;
         buf_str(&pr, K);
-        buf_str(&pr, think_off(c));
+        buf_str(&pr, think_off());
     }
     if (getenv("KATANA_COMPACT_DUMP")) { FILE *df = fopen(getenv("KATANA_COMPACT_DUMP"), "ab"); if (df) { fputs(pr.p, df); fputs("\n=====\n", df); fclose(df); } }   /* teste */
     Ids ids = {0};

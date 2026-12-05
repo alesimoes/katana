@@ -725,13 +725,43 @@ static DlV *de_slice(DlE *E, DlV *o, DlV *lo, DlV *hi, DlV *st) {
     DlV *r = dv_strn(E->c, s.p ? s.p : "", s.n); free(s.p); return r;
 }
 static int dl_isws(char ch) { return ch == ' ' || ch == '\t' || ch == '\n' || ch == '\r' || ch == '\v' || ch == '\f'; }
+/* espaco no sentido de str.strip() sem argumento (o que |trim usa): ASCII, \x1c-\x1f e os espacos Unicode */
+static int dl_isws_cp(unsigned cp) {
+    return (cp >= 9 && cp <= 13) || (cp >= 0x1c && cp <= 0x20) || cp == 0x85 || cp == 0xa0 || cp == 0x1680 ||
+           (cp >= 0x2000 && cp <= 0x200a) || cp == 0x2028 || cp == 0x2029 || cp == 0x202f || cp == 0x205f || cp == 0x3000;
+}
+/* bytes do espaco que comeca em s[i] (0 se nao for espaco) */
+static int dl_ws_at(const char *s, int i, int n) {
+    const unsigned char *u = (const unsigned char *)s + i; const int m = n - i;
+    if (m <= 0) return 0;
+    if (u[0] < 0x80) return dl_isws_cp(u[0]) ? 1 : 0;
+    if ((u[0] & 0xE0) == 0xC0 && m >= 2) return dl_isws_cp(((u[0] & 0x1Fu) << 6) | (u[1] & 0x3Fu)) ? 2 : 0;
+    if ((u[0] & 0xF0) == 0xE0 && m >= 3) return dl_isws_cp(((u[0] & 0x0Fu) << 12) | ((u[1] & 0x3Fu) << 6) | (u[2] & 0x3Fu)) ? 3 : 0;
+    return 0;
+}
+/* bytes do espaco que termina em s[n-1] (0 se nao for espaco) */
+static int dl_ws_end(const char *s, int n) {
+    int k = 1; while (k < 3 && k < n && ((unsigned char)s[n - k] & 0xC0) == 0x80) k++;
+    for (; k >= 1; k--) if (n - k >= 0 && dl_ws_at(s, n - k, n) == k) return k;
+    return 0;
+}
+/* [*a, *b) sem os espacos das pontas, como str.strip() */
+static void dl_trim_span(const char *s, int *a, int *b) {
+    int w;
+    while (*a < *b && (w = dl_ws_at(s, *a, *b)) > 0) *a += w;
+    while (*b > *a && (w = dl_ws_end(s + *a, *b - *a)) > 0) *b -= w;
+}
 static DlV *dl_strip(DlCtx *c, DlV *s, int l, int r, DlV *chars) {
     if (s->t != DV_STR) s = dv_tostr(c, s);
     int a = 0, b = s->n;
-    #define DL_IN(ch) (chars && chars->t == DV_STR ? memchr(chars->s, (ch), chars->n) != NULL : dl_isws(ch))
-    if (l) while (a < b && DL_IN(s->s[a])) a++;
-    if (r) while (b > a && DL_IN(s->s[b - 1])) b--;
-    #undef DL_IN
+    if (!(chars && chars->t == DV_STR)) {
+        int a2 = 0, b2 = s->n; dl_trim_span(s->s, &a2, &b2);
+        if (l) a = a2;
+        if (r) { b = s->n; int w; while (b > a && (w = dl_ws_end(s->s + a, b - a)) > 0) b -= w; }
+        return dv_strn(c, s->s + a, b - a);
+    }
+    if (l) while (a < b && memchr(chars->s, s->s[a], chars->n)) a++;
+    if (r) while (b > a && memchr(chars->s, s->s[b - 1], chars->n)) b--;
     return dv_strn(c, s->s + a, b - a);
 }
 static DlV *dl_split(DlCtx *c, DlV *s, DlV *sep) {

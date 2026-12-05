@@ -435,7 +435,7 @@ static int teacher_turn(const Config *c, const char *sys, const AHist *slog, con
         im_call(c, &a, tu[i].name, args ? args : "{}");
         free(args);
     }
-    const char *pre = g4 ? g4_answer_pre() : think_pre(c);
+    const char *pre = g4 ? think_pre() : think_pre();
     const size_t pl = strlen(pre);
     size_t skip = a.p && pl <= a.n && !strncmp(a.p, pre, pl) ? pl : 0;
     /* gemma4 com raciocinio: depois de resultados o prompt ja abriu o canal de pensamento; a fala so o continua */

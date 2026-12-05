@@ -288,7 +288,8 @@ static void pfx_tokens(Model *m, const char *sys, Ids *p, int *stable) {
     static char ptext[40000];
     {   /* turno do sistema como o template do modelo o escreve */
         char *st = dl_sys(sys, NULL);
-        snprintf(ptext, sizeof ptext, "%s", st ? st : sys); free(st);
+        if (!st) { fprintf(stderr, "[dialeto: o template de conversa nao renderizou o sistema: %s]\n", g_dlf.err); die("prefixo de sistema sem forma"); }
+        snprintf(ptext, sizeof ptext, "%s", st); free(st);
     }
     if (c->add_bos && c->bos >= 0) ids_push(p, c->bos);
     encode(&m->tk, ptext, p);

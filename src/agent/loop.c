@@ -646,10 +646,9 @@ static int agent(Model *m, int max_tokens, float temp) {
     int pos = 0, first = 1;
     AHist hist = {0};                    /* mensagens no cache (ChatML ou Gemma 4), para compactar */
     AHist slog = {0};                    /* conversa inteira da sessao (sem compactar), gravada com a sessao */
-    const int cml = 1;                   /* historico/compactacao */
     g_ah_g4 = g4; g_glm = glm; g_tool_glm = glm;
     const char *ce = getenv("KATANA_COMPACT");
-    const int auto_cp = cml && !(ce && atoi(ce) == 0);
+    const int auto_cp = !(ce && atoi(ce) == 0);
     char prole = 0; Buf pend = {0};      /* mensagem do turno atual que entra no cache com o texto pendente */
     if (!g_dlf.ok || g_dlf.call_kind == DLC_NONE || im_end < 0) { fprintf(stderr, "%s\n", g_dlf.err); die("o agente precisa de um modelo cujo template de conversa saiba chamar ferramentas (katana dialect <modelo> mostra o que foi achado)"); }
     g_tool_xml = c->tool_xml;
@@ -677,11 +676,11 @@ static int agent(Model *m, int max_tokens, float temp) {
     if (g_sess_path[0] && !g_resume_path[0]) rz_open(g_sess_path, 1);      /* estado do trabalho da sessao (resume.c); o --retomar abre pelo /resume abaixo */
     autoindex_start();
     snap_on(m);                                             /* fotos do estado recorrente (agent/snapshots.c) */
-    if (cml && !g_resume_path[0]) { AGENT_SYS(); pfx_warm(m, sys); }     /* motor aquecido antes da primeira mensagem */
+    if (!g_resume_path[0]) { AGENT_SYS(); pfx_warm(m, sys); }     /* motor aquecido antes da primeira mensagem */
     for (int rs = 1;; rs = 0) {
         if (rs && g_resume_path[0]) snprintf(line, sizeof line, "/resume %s", g_resume_path);
         else {
-        if (cml && !rs) agent_regrow(m, sys, &hist, &slog);     /* fim de turno: a placa liberou? */
+        if (!rs) agent_regrow(m, sys, &hist, &slog);     /* fim de turno: a placa liberou? */
         if (ct_end_check()) break;                              /* o modelo chamou EndConversation */
         prompt_user();
         if (!ct_read_line(line, sizeof line)) break;            /* tambem entrega tarefa agendada e mensagem de outra sessao */
@@ -705,7 +704,6 @@ static int agent(Model *m, int max_tokens, float temp) {
             const int res = line[1] == 'r';
             const char *pa = line + (res ? 8 : 9);
             while (*pa == ' ') pa++;
-            if (!cml) { fprintf(stderr, "[sessions: not supported in this format]\n"); g_no_ready = !res; continue; }
             g_stop = 0; g_busy = 1;
             if (!first && hist.n && (res || strcmp(pa, g_sess_path) != 0)) sess_save(m, sys, &hist, &slog, 1);   /* fecha a sessao atual */
             ct_session_reset(); flow_reset();      /* o fluxo da conversa anterior nao pode sobrar na nova */
@@ -726,8 +724,7 @@ static int agent(Model *m, int max_tokens, float temp) {
             continue;
         }
         if (strcmp(line, "/compact") == 0) {
-            if (!cml) fprintf(stderr, "[/compact: only for the ChatML and Gemma 4 formats]\n");
-            else if (pos == 0 || !hist.n) fprintf(stderr, "[nothing to compact]\n");
+            if (pos == 0 || !hist.n) fprintf(stderr, "[nothing to compact]\n");
             else {
                 g_stop = 0; g_busy = 1;
                 float *lg_c;
@@ -765,7 +762,7 @@ static int agent(Model *m, int max_tokens, float temp) {
         const int cmd = console_cmd(line, &tr, extra, sizeof extra, &reset);   /* /sistema acrescenta instrucoes ao prompt do agente */
         if (cmd == 2) break;
         if (reset) {
-            if (cml && !first && hist.n) { g_busy = 1; sess_save(m, sys, &hist, &slog, 1); g_busy = 0; }   /* fecha a sessao */
+            if (!first && hist.n) { g_busy = 1; sess_save(m, sys, &hist, &slog, 1); g_busy = 0; }   /* fecha a sessao */
             g_sess_path[0] = 0;
             pos = 0; first = 1; ah_clear(&hist); ah_clear(&slog); todo_clear(); ct_session_reset(); rcard_reset(); ru_clear(); undo_pend = 0; uioe_inv_reset(usess); flow_reset(); rz_close();
         }
@@ -785,9 +782,9 @@ static int agent(Model *m, int max_tokens, float temp) {
         }
         if (undo_pend) { undo_pend = 0; rq.undo = undo_txt; }      /* o usuario desfez alteracoes: os arquivos voltaram */
         intent_set_user(line);          /* o que o usuario pediu: o Read usa para mostrar o trecho certo de um arquivo grande */
-        if (cml && g_ct_depth <= 1) { static char rkcard[240]; rcard_user(ureq, rkcard, 200); }      /* ficha do pedido (reqcard.c): so para o estado do trabalho e o resumo; a conversa inteira ja esta no contexto */
+        if (g_ct_depth <= 1) { static char rkcard[240]; rcard_user(ureq, rkcard, 200); }      /* ficha do pedido (reqcard.c): so para o estado do trabalho e o resumo; a conversa inteira ja esta no contexto */
         int ublk = 0; static char ublock[10000];
-        if (cml && uioe_mode() != UIOE_OFF) {      /* UIOE (docs/uioe.md 3.10.1): o pedido e interpretado, classificado e roteado; a recuperacao roda; a porta decide; o Construtor monta o bloco.
+        if (uioe_mode() != UIOE_OFF) {      /* UIOE (docs/uioe.md 3.10.1): o pedido e interpretado, classificado e roteado; a recuperacao roda; a porta decide; o Construtor monta o bloco.
                                                       Sem bloco (conversa, pedido vago, confianca baixa, prazo estourado) entram os trechos de documentos e a pasta citada abaixo */
             if (!usess) usess = uioe_session_new();
             UioePrep upp;
@@ -796,7 +793,7 @@ static int agent(Model *m, int max_tokens, float temp) {
                 fprintf(stderr, "%s[context: about %d tokens from the project index, %d verified step(s) (UIOE; KATANA_UIOE=off turns it off)]%s\n", CE(C_DIM), upp.tokens, upp.st.nsteps, CE(C_RESET));
             }
         }
-        if (cml && !ublk) {      /* o motor escolhe, nos .md que o KATANA.md aponta, so o que importa para este pedido */
+        if (!ublk) {      /* o motor escolhe, nos .md que o KATANA.md aponta, so o que importa para este pedido */
             char cwdb[2048];
             const int dn = getcwd(cwdb, sizeof cwdb) ? ds_select(&m->tk, ureq, br_cur(), cwdb, rq_docs, sizeof rq_docs) : 0;
             if (dn) { rq.docs = rq_docs; fprintf(stderr, "%s[docs: %d trecho(s) escolhido(s) pelo motor para este pedido]%s\n", CE(C_DIM), dn, CE(C_RESET)); }
@@ -811,7 +808,7 @@ static int agent(Model *m, int max_tokens, float temp) {
         (void)plan_go;
         g_undo_req++; g_todo_touched = 0; nudged = 0;
         rp_n = 0; rp_fail = 0; rp_refused = 0; rp_stuck = 0; bk_n = 0; rr_reset();        /* estado deste pedido */
-        if (cml) {      /* estado duravel do trabalho (resume.c): o pedido; o bloco de reentrada, quando ha, vira item do bloco */
+        {      /* estado duravel do trabalho (resume.c): o pedido; o bloco de reentrada, quando ha, vira item do bloco */
             rz_request_begin(ureq); static char rks[2400]; rcard_save(rks, sizeof rks); rz_ev('K', rks, NULL);
             flow_request(ureq);
             if (rz_block(rq_rz, sizeof rq_rz)) rq.resume = rq_rz;
@@ -826,7 +823,7 @@ static int agent(Model *m, int max_tokens, float temp) {
             { int td = 0; todo_count(&td); rl_done0 = td; }
         prole = 'u'; buf_clear(&pend); buf_str(&pend, line);
         if (first) { AGENT_SYS(); ah_clear(&slog); }   /* memoria + ferramentas MCP */
-        dl_turn(text, sizeof text, sys, line, first);      /* turno do usuario como o template do modelo escreve */
+        if (!dl_turn(text, sizeof text, sys, line, first)) continue;      /* turno do usuario como o template do modelo escreve (falhou: o motivo saiu em stderr) */
         buf_str(&tr, "Voce: "); buf_str(&tr, line); buf_str(&tr, "\n");
 
         for (int round = 0; round < lim; round++) {      /* resposta, e de novo a cada resultado de ferramenta */
@@ -837,9 +834,9 @@ static int agent(Model *m, int max_tokens, float temp) {
             /* professor: o modelo local nao le nada enquanto o professor trabalha (ler cada resultado custava minutos por
                rodada); o cache dele fica para tras e, quando o professor sair, a conversa e recalculada do historico.
                KATANA_TEACHER_FEED=1 volta a manter o cache local em dia a cada rodada */
-            const int tskip = g_teacher && cml && !(getenv("KATANA_TEACHER_FEED") && atoi(getenv("KATANA_TEACHER_FEED")));
+            const int tskip = g_teacher && !(getenv("KATANA_TEACHER_FEED") && atoi(getenv("KATANA_TEACHER_FEED")));
             if (tskip) g_ctx_lost = 1;
-            const int need = !tskip && !first && cml && hist.n && (pos + ids.n + 64 >= c->ctx || (auto_cp && cp_due(cp_sys(m, sys), cp_hard(m), pos + ids.n, g_cp_step)) || g_ctx_lost);
+            const int need = !tskip && !first && hist.n && (pos + ids.n + 64 >= c->ctx || (auto_cp && cp_due(cp_sys(m, sys), cp_hard(m), pos + ids.n, g_cp_step)) || g_ctx_lost);
             const int cp_stepped = g_cp_step;
             if (g_cp_step) { g_cp_step = 0; g_cp_phase = hist.n; }       /* a etapa nova comeca depois do que ja esta no historico */
             if (!tskip) { g_cp_nolive = g_ctx_lost; g_ctx_lost = 0; }      /* o cache nao esta em dia (subagente, professor): o caminho de compactacao recalcula a conversa */
@@ -872,12 +869,12 @@ static int agent(Model *m, int max_tokens, float temp) {
                 lg = agent_feed(m, ids.ids + np, ids.n - np, pos + np);
                 pos += ids.n; first = 0;
             }
-            if (cml && prole) { ah_push(&hist, prole, pend.p ? pend.p : "", pend.n); ah_push(&slog, prole, pend.p ? pend.p : "", pend.n); }
+            if (prole) { ah_push(&hist, prole, pend.p ? pend.p : "", pend.n); ah_push(&slog, prole, pend.p ? pend.p : "", pend.n); }
             prole = 0;
             const double t1 = now_sec();
             buf_clear(&reply);
             int gen = 0, tcut = 0;
-            if (g_teacher && cml) {       /* professor: a fala vem de fora, ja na sintaxe deste modelo, e entra no cache como se fosse dele */
+            if (g_teacher) {       /* professor: a fala vem de fora, ja na sintaxe deste modelo, e entra no cache como se fosse dele */
                 if (teacher_turn(c, sys, &slog, g_sess_path, &reply, &tcut) && reply.n) {
                     Ids ti = {0};
                     encode(tk, reply.p, &ti);
@@ -908,11 +905,11 @@ static int agent(Model *m, int max_tokens, float temp) {
             printf("\n"); fflush(stdout);
             stats_line(ids.n, t1 - t0, gen, t2 - t1, pos, c->ctx);
             if (!tskip) { alog_sess_set(); agent_log_turn(tn_new, tn_reuse, t1 - t0, t2 - t1, gen); }
-            if (cml && !tskip) cp_tick(cp_sys(m, sys), pos, ids.n, gen);
+            if (!tskip) cp_tick(cp_sys(m, sys), pos, ids.n, gen);
             if (getenv("KATANA_UI")) { printf("\x01" "TOKENS %d %d\n", pos, c->ctx); fflush(stdout); }
-            if (cml) {
+            {
                 Buf ab = {0};
-                if (!g4) buf_str(&ab, think_pre(c));
+                if (!g4) buf_str(&ab, think_pre());
                 if (reply.p) buf_add(&ab, reply.p, reply.n);
                 ah_push(&hist, 'a', ab.p ? ab.p : "", ab.n);
                 ah_push(&slog, 'a', ab.p ? ab.p : "", ab.n);
@@ -928,7 +925,7 @@ static int agent(Model *m, int max_tokens, float temp) {
             free(ids.ids);
             buf_str(&tr, "Assistente: "); buf_str(&tr, reply.p ? reply.p : ""); buf_str(&tr, "\n");
             launch_reply(reply.p ? reply.p : "", reply.n);
-            if (g_stop) { if (cml) rz_interrupted(); break; }      /* interrompido: nao executa ferramentas; o proximo pedido recebe o bloco curto de reentrada */
+            if (g_stop) { rz_interrupted(); break; }      /* interrompido: nao executa ferramentas; o proximo pedido recebe o bloco curto de reentrada */
             if (to_turn && round < lim - 1) {      /* turno so de texto que ainda assim trouxe chamada (a restricao desistiu): nao roda */
                 const char *rq = reply.p ? reply.p : "";
                 if (strstr(rq, "<tool_call>") || strstr(rq, "<|tool_call>")) {
@@ -1008,12 +1005,12 @@ static int agent(Model *m, int max_tokens, float temp) {
                 for (int i = 0; i < rp_n; i++) if (rp_sig[i] == csig && rp_err[i]) rp_same_fail++;
                 const int rp_refuse = !trunc && rp_same_fail >= (!strcmp(name, "TodoWrite") ? 1 : 2);      /* a lista igual so reescrita e o laco mais comum: a 2a chamada ja nao roda */
                 const int rr_hit = !trunc && !rp_refuse && rr_check(name, csig, result, sizeof result);      /* repeticao de leitura que deu certo */
-                if (cml && !aq_on && !trunc && !rp_refuse && !rr_hit) flow_before(name, ap, end);      /* o estado do trabalho registra a chamada (resume.c); nada e anotado */
+                if (!aq_on && !trunc && !rp_refuse && !rr_hit) flow_before(name, ap, end);      /* o estado do trabalho registra a chamada (resume.c); nada e anotado */
                 if (trunc) snprintf(result, sizeof result, "error: your tool call was cut off because the answer reached the limit of %d tokens (or the context), so NOTHING was run. %s", max_tokens,
                         "For a long file call Write with the first 150 lines or so, then add the rest in parts with Bash (cat >> file <<'EOF' ... EOF); or make the script shorter.");
                     else if (rp_refuse) snprintf(result, sizeof result, "error: not run: this exact call already failed %d times in this request.", rp_same_fail);
                     else if (rr_hit) { }
-                    else { if (cml) rz_before(name, ap, end); g_agent_m = m; g_agent_pos = pos; agent_tool(name, ap, end, result, sizeof result); }
+                    else { rz_before(name, ap, end); g_agent_m = m; g_agent_pos = pos; agent_tool(name, ap, end, result, sizeof result); }
                     if (aq_on && rr_hit) snprintf(result, sizeof result, "same call as above; its result is there");      /* o modelo ja tinha mandado a chamada do passo neste turno */
                     ui_toolout(name, result);
                 if (!g_con_rich) fprintf(stderr, "%s[ferramenta %s: %zu bytes de resultado]%s\n", CE(C_DIM), name, strlen(result), CE(C_RESET));
@@ -1041,13 +1038,13 @@ static int agent(Model *m, int max_tokens, float temp) {
                 else if (!strcmp(name, "TodoWrite") && !trunc && !rp_refuse && !rp_failed(result)) { pr_build(); if (loop_todo_textonly(&td_nc, result, sizeof result)) to_next = 1; }      /* passos seguintes com chamada de leitura completa: rodam depois das chamadas deste turno; lista repetida: N11 */
                 else if (!trunc && (rp_refuse || rp_failed(result))) turn_fail = 1;
                 if (g_rd_toomany && !strcmp(name, "Read") && !trunc) { g_rd_toomany = 0; if (round < lim - 2) round = lim - 2; rl_forced = 1; }      /* muitas fatias do mesmo arquivo: encerra e relata */
-                if (cml && !trunc && !rp_refuse && !rr_hit) { flow_after(name, ap, end, result, rp_failed(result)); rz_after(name, ap, end, result, rp_failed(result), g_fl_last_ev, g_fl_last_gain); }      /* o estado do trabalho anda (resume.c); nada entra no resultado */
+                if (!trunc && !rp_refuse && !rr_hit) { flow_after(name, ap, end, result, rp_failed(result)); rz_after(name, ap, end, result, rp_failed(result), g_fl_last_ev, g_fl_last_gain); }      /* o estado do trabalho anda (resume.c); nada entra no resultado */
                 if (round == lim - 2) {      /* penultima rodada deste pedido (ou insistencia): a proxima fala tem de ser a resposta ao usuario */
                     const size_t rl = strlen(result);
                     if (rl + 400 < sizeof result)
                         KNOTE(ROUNDS, result + rl, sizeof result - rl);
                 }
-                if (cml && !trunc) tool_digest(m, pos, name, ap, end, result, sizeof result, line);     /* leitura grande: so a nota entra */
+                if (!trunc) tool_digest(m, pos, name, ap, end, result, sizeof result, line);     /* leitura grande: so a nota entra */
                 char sa[8192], sas[8192];
                 steer_poll(result, sizeof result, (g4_native || g4) ? NULL : sa, sizeof sa);      /* mensagem do usuario enviada durante o ciclo (console.c); fora do bloco de dados, exceto no gemma4 (nota dentro do resultado) */
                 if (g4_native || g4) sas[0] = 0; else defang(sa, sas, sizeof sas);
@@ -1066,7 +1063,7 @@ static int agent(Model *m, int max_tokens, float temp) {
             if (!calls) {
                 int td = 0;
                 const int tn = todo_count(&td);
-                if (cml && !cut && !ft_done && !loop_reply_has_text(rp, g4, !g4 && c->think && !strncmp(think_pre(c), "<think>", 7) && !strstr(think_pre(c), "</think>"))) {
+                if (!cut && !ft_done && !loop_reply_has_text(rp, g4, !g4 && c->think && !strncmp(think_pre(), "<think>", 7) && !strstr(think_pre(), "</think>"))) {
                     /* N11: o modelo parou sem uma palavra para o usuario (so raciocinio, chamada quebrada, nada): um turno final so de texto */
                     static char fa[600]; KNOTE(FINAL_ANSWER, fa, sizeof fa);
                     fprintf(stderr, "%s[o pedido ia acabar sem resposta: um turno final so de texto]%s\n", CE(C_DIM), CE(C_RESET));
@@ -1077,7 +1074,7 @@ static int agent(Model *m, int max_tokens, float temp) {
                 }
                 {   /* arquivos mudaram neste pedido e a verificacao do projeto (test:/done: do KATANA.md, ou o comando de testes que o projeto tem) nao rodou depois: avisa uma vez */
                     static char bn[4000];
-                    if (cml && !cut && brief_end_note(bn, sizeof bn)) {
+                    if (!cut && brief_end_note(bn, sizeof bn)) {
                         fprintf(stderr, "%s[verificacao do projeto nao rodou depois das mudancas; o modelo foi avisado]%s\n", CE(C_DIM), CE(C_RESET));
                         prole = 'u'; buf_clear(&pend); buf_str(&pend, bn);
                         dl_turn(text, sizeof text, NULL, bn, 0);      /* mensagem do usuario depois da resposta, como o template escreve */
@@ -1085,7 +1082,7 @@ static int agent(Model *m, int max_tokens, float temp) {
                     }
                 }
                 if (tn - td == 1 && ct_todo_autofinish()) break;      /* so faltava o ultimo passo e o modelo ja respondeu */
-                if (!cml || nudged || tn == td || cut || !loop_todo_should_nudge()) break;
+                if (nudged || tn == td || cut || !loop_todo_should_nudge()) break;
                 /* o modelo encerrou com passos em aberto na lista que ele mesmo gravou neste pedido: lembra uma vez */
                 static char nm[3600];
                 nudged = 1;
@@ -1103,7 +1100,7 @@ static int agent(Model *m, int max_tokens, float temp) {
                 if (cpl && !cpl0 && g_todo_touched && !turn_fail) to_next = 1; }
             int rl_closing = 0;
             if (round == lim - 1 && !rl_close) { rl_close = 1; rl_closing = 1; lim++; }
-            if (cml) {          /* resultados das ferramentas: mensagem do usuario depois do cabecalho (gemma4: direto no turno do modelo) */
+            {          /* resultados das ferramentas: mensagem do usuario depois do cabecalho (gemma4: direto no turno do modelo) */
                 const size_t h0 = g4 ? 0 : strlen(tf_end()) + strlen(tf_tool());
                 prole = 't'; buf_clear(&pend);
                 if (tl > h0) buf_add(&pend, text + h0, tl - h0);
@@ -1111,14 +1108,14 @@ static int agent(Model *m, int max_tokens, float temp) {
             if (rl_closing) {
                 char kn[700]; KNOTE(ROUNDS, kn, sizeof kn);
                 const char *k = kn + (kn[0] == '\n');
-                snprintf(text + tl, sizeof text - tl, "%s%s%s%s%s%s", tf_end(), tf_user(), k, tf_end(), tf_asst(), think_pre(c));
+                snprintf(text + tl, sizeof text - tl, "%s%s%s%s%s%s", tf_end(), tf_user(), k, tf_end(), tf_asst(), think_pre());
             }
             else if (g4) snprintf(text + tl, sizeof text - tl, "%s", g_dlf.res_after);      /* resultados dentro do turno do modelo: o que o template poe depois deles */
-            else snprintf(text + tl, sizeof text - tl, "%s%s%s", tf_end(), tf_asst(), think_pre(c));
+            else snprintf(text + tl, sizeof text - tl, "%s%s%s", tf_end(), tf_asst(), think_pre());
         }
         buf_str(&tr, "\n");
     }
-    if (cml && !first && hist.n) { g_stop = 0; sess_save(m, sys, &hist, &slog, 1); }    /* ao sair: com o cache KV em disco */
+    if (!first && hist.n) { g_stop = 0; sess_save(m, sys, &hist, &slog, 1); }    /* ao sair: com o cache KV em disco */
     rz_close();
 #undef AGENT_SYS
     moe_report();

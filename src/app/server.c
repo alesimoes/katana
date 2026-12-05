@@ -706,7 +706,7 @@ static void srv_chat(Model *m, sock_t s, const char *body) {
         if (strcmp(rq->msg[i].role, "user") != 0) continue;
         const size_t cap = strlen(rq->msg[i].content) + strlen(sys) + 1024;
         char *piece = xalloc(cap, 1);
-        turn_text(c, piece, cap, sys, rq->msg[i].content, first);
+        if (!dl_turn(piece, cap, sys, rq->msg[i].content, first)) { free(piece); free(text.p); http_error(s, 500, "o template de conversa do modelo nao renderizou a conversa"); srv_req_free(rq); free(rq); return; }
         buf_str(&text, piece);
         free(piece);
         first = 0;
