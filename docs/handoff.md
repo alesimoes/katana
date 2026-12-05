@@ -5,6 +5,21 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-05, later): one prompt for base and spec; curriculum v3
+
+- **Changed.** The prompt with a spec is byte-identical to the production prompt (declarations and call format kept).
+  The `no_tool_decl` mode is gone entirely (`KATANA_TOOL_DECL`, the `.kspec` flag, `--no-tool-decl`, the
+  `katana.no_tool_decl` GGUF key, the `tools.kspec` name rule, the declaration cut in `import --system session`).
+  Trainer: the `--val-max` subsample is per source. `specialize --approved` skips the tasks of
+  `tools/codebench/gate.txt`. `import` dropping a turn that imitates an engine note was verified on `csvsum`.
+- **Generated.** `~/.katana/training/cur-2026-12-05-v3` (1,576 / 229 conversations, 100% with the declarations) and
+  its `approved/` (16 sessions). Numbers: `docs/curriculum.md`, "Version 10". No training was started.
+- **Sanity run (base model, production prompt, frozen binary):** `paginate`, `roman`, `bsearch` all passed, 30 calls,
+  1 failed call, 0 refused or repeated. Before the course change one run of `bsearch` with a short signature block
+  instead of the declarations also passed (16 calls); that variant was dropped.
+- **Next.** Train from v3 with `--approved ~/.katana/training/cur-2026-12-05-v3/approved/runs.jsonl` once the trainer
+  is faster; gate in production mode (no `--env`).
+
 ## Update (2026-12-05): training in the production context; proof run failed the gate for a new reason
 
 Branch work of 2026-12-04/05 (details and numbers: `docs/specialization.md`, "Training in the production context" and

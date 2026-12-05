@@ -554,6 +554,31 @@ The Bash shapes and the size of `Write` and `Edit` did not move: the synthetic p
 modules. Real code comes from the approved sessions, not from this generator. The TodoWrite share is 10.9%, just over
 the 10% target, in the generated file alone.
 
+## Version 10 (2026-12-05): the full production prompt
+
+The prompt with a spec is now byte-identical to the production prompt without one (`docs/specialization.md`, "One
+prompt for base and spec"), so every conversation carries the engine's whole prompt, tool declarations and call-format
+instruction included (about 10,400 characters; was about 4,000). Nothing else in the generator changed.
+`~/.katana/training/cur-2026-12-05-v3` was generated with the frozen binary of commit `9e90f0e` (`katana-bin`, `COMMIT`
+in the folder), `generate.sh ... 2400 2026` as v2:
+
+| measure | `cur-2026-12-04-v2` | `cur-2026-12-05-v3` |
+|---|---|---|
+| conversations (train / holdout) | 1,573 / 240 | 1,576 / 229 |
+| system prompt with the `<tools>` declarations | 0 | 1,576 (100%) |
+| median system prompt length (characters) | 3,967 | 10,403 |
+| TodoWrite share / first call TodoWrite / `done` after failure | 10.9% / 128 / 0 | 10.8% / 127 / 0 |
+| calls with text before them | 28.5% | 28.5% |
+| Bash: commands / shapes / 5 commonest / compound | 867 / 82 / 58% / 20.2% | 865 / 82 / 58% / 20.2% |
+| `next` lines in tool results / requests | 535 (11.4%) / 239 | 541 (11.5%) / 241 |
+| `curriculum check` problems left (train / holdout) | 1 / 0 | 2 / 0 (the six drop passes ran out) |
+
+`approved/` in the same folder has the 16 approved codebench sessions of `v2-proof` that may be trained: the 19 that
+passed minus `csvsum` (the model imitated an engine note; `katana import` drops it) and the gate tasks `slugify` and
+`write-wordstats`. `approved/runs.jsonl` points at the copies in `approved/ks/` and is what `specialize --approved`
+takes; `approved/import.jsonl` is the `katana import --system session` output of the 16 (all kept, all with the
+declarations), only to look at.
+
 ## Commands
 
 ```
