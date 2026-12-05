@@ -101,7 +101,7 @@ static int fm_probe_pass(Model *m, int mpos, const char *text, const int *dig, i
 /* order recebe os indices dos candidatos, do melhor para o pior. 0 = sonda indisponivel (a ordem lexical de quem chamou fica) */
 static int fm_probe_rank(const char *question, const char *const *item, int n, int *order) {
     Model *m = g_agent_m;
-    if (!fm_rerank_on() || !m || g_in_sub || n < 2 || n > 9 || m->cfg.chat_fmt != 0) return 0;
+    if (!fm_rerank_on() || !m || g_in_sub || n < 2 || n > 9) return 0;
     int dig[9];
     for (int i = 0; i < n; i++) {      /* cada numero precisa ser um token so */
         char d[2] = {(char)('1' + i), 0}; Ids one = {0}; encode(&m->tk, d, &one);
@@ -114,15 +114,15 @@ static int fm_probe_rank(const char *question, const char *const *item, int n, i
     const int mpos = g_agent_pos;
     const uint64_t key = 0x464C4F5700000000ULL ^ ((uint64_t)getpid() << 20) ^ (uint64_t)mpos;
     static char text[9000], base[3000];
-    size_t o = (size_t)snprintf(text, sizeof text, "<|im_end|>\n<|im_start|>user\nWhich ONE of these is the most useful for: %.400s\n", question);
-    size_t b = (size_t)snprintf(base, sizeof base, "<|im_end|>\n<|im_start|>user\nWhich ONE of these is the most useful for: %.400s\n", question);
+    size_t o = (size_t)snprintf(text, sizeof text, "%s%sWhich ONE of these is the most useful for: %.400s\n", tf_end(), tf_user(), question);
+    size_t b = (size_t)snprintf(base, sizeof base, "%s%sWhich ONE of these is the most useful for: %.400s\n", tf_end(), tf_user(), question);
     for (int i = 0; i < n; i++) {
         o += (size_t)snprintf(text + o, sizeof text - o, "[%d] %.600s\n", i + 1, item[i]);
         b += (size_t)snprintf(base + b, sizeof base - b, "[%d] (empty)\n", i + 1);
         if (o + 800 >= sizeof text) return 0;
     }
-    snprintf(text + o, sizeof text - o, "Answer with its number only.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n[");
-    snprintf(base + b, sizeof base - b, "Answer with its number only.<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\n[");
+    snprintf(text + o, sizeof text - o, "Answer with its number only.%s%s%s[", tf_end(), tf_asst(), think_off(NULL));
+    snprintf(base + b, sizeof base - b, "Answer with its number only.%s%s%s[", tf_end(), tf_asst(), think_off(NULL));
     if (!pfx_save(m, key, mpos, ngl, esz, backend)) return 0;
     snap_hold();
     float s1[9], s0[9];
