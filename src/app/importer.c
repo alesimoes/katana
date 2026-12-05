@@ -447,7 +447,7 @@ static int im_line0(const Config *c, const char *line, const char *sys_fixed, in
         }
         if (!nsp) { free(r.p); free(sp); free(rq); *why = "no model turn selected for the loss"; goto fail; }
         pre.n = h.n; ah_render(&pre, sys.p ? sys.p : "", &r);
-        if (h.v[h.n - 1].role == 'a') buf_str(&r, c->chat_fmt == 8 ? "<turn|>" : c->chat_fmt == 10 ? "<|user|>" : "<|im_end|>");
+        if (h.v[h.n - 1].role == 'a') buf_str(&r, g_dlf.stop_text);      /* fim da resposta, achado no template */
         static const char *stops[] = { "<|im_end|>", "<|tool_response>", "<turn|>", "<|observation|>", "<|user|>" };
         Buf o = {0};
         buf_str(&o, "{\"source\": \"import\", \"exact\": true, \"text\": \"");

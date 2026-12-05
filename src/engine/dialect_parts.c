@@ -19,7 +19,8 @@ typedef struct {
     int call_kind;
     char *answer_pre, *answer_off;  /* inicio da resposta que o template escreve (com e sem raciocinio) */
     char *tf_sys, *tf_end, *tf_user, *tf_asst, *tf_tool;   /* marcas de turno soltas (abertura do sistema, fecho, usuario, resposta, resultados) */
-    int stop_answer, stop_call;  /* tokens em que a geracao para (fim da resposta; fim do turno com chamada) */
+    int stop_answer, stop_call;
+    char stop_text[48];          /* texto do token stop_answer */  /* tokens em que a geracao para (fim da resposta; fim do turno com chamada) */
     char err[300];
 } DlForm;
 static DlForm g_dlf;
@@ -129,6 +130,7 @@ static int dl_form_init(const char *tmpl, const Tokenizer *tk, const char *bos, 
         if (strlen(ac) < ul || strcmp(ac + strlen(ac) - ul, g_dlf.user_open)) { free(ac); snprintf(g_dlf.err, sizeof g_dlf.err, "template: abertura do usuario muda no meio da conversa"); goto out; }
         ac[strlen(ac) - ul] = 0; g_dlf.asst_close = ac;
         g_dlf.stop_answer = dl_first_tok(tk, *ac ? ac : g_dlf.user_open);
+        if (g_dlf.stop_answer >= 0 && tk->toklen[g_dlf.stop_answer] < (int)sizeof g_dlf.stop_text) memcpy(g_dlf.stop_text, tk->tok[g_dlf.stop_answer], (size_t)tk->toklen[g_dlf.stop_answer]);
     }
     {   /* raciocinio: o inicio da resposta deixa um bloco aberto? as marcas vem de uma resposta com raciocinio renderizada */
         DlS js = {0};

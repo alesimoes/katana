@@ -774,8 +774,8 @@ static void oa_chat(Model *m, sock_t s, const char *body) {
         for (int i = common; i < ids.n; i++) ids_push(&srv_cache, ids.ids[i]);
         t1 = now_sec();
         if (rq->rf) { if (rq->rf == 2) gr_json_schema(rq->rf_schema); else gr_json_any(); }
-        /* Gemma 4 e GLM: o modelo para ao abrir a resposta da ferramenta (como no agente) */
-        const int stop2 = c->chat_fmt == 8 ? map_get(&tk->vocab, "<|tool_response>", 16) : c->chat_fmt == 10 ? map_get(&tk->vocab, "<|observation|>", 15) : -1;
+        /* o modelo para no token que o template poe depois de uma chamada (como no agente) */
+        const int stop2 = g_dlf.stop_call;
         char tmp[256];
         while (gen < max_tokens && pos < c->ctx - 1 && o.alive && !o.stopped) {
             g_gr.left = max_tokens - gen;
