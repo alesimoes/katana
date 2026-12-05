@@ -279,11 +279,13 @@ def build(a):
 
 
 # Templates de conversa minimos, escritos para os testes (o katana deriva deles o formato de conversa e de chamada,
-# como faz com o template de um modelo de verdade: src/engine/dialect_parts.c). Mesma forma dos modelos de trabalho.
+# como faz com o template de um modelo de verdade: src/engine/dialect_parts.c). Mesma forma dos modelos de trabalho,
+# inclusive nos detalhes que o dialeto precisa achar: |trim no texto do sistema e do usuario (Qwen3.6, Gemma 4; o GLM
+# nao apara) e o canal de pensamento que o Gemma 4 abre depois de resultados com o raciocinio ligado.
 _CHATML_HEAD = (
-    "{% if tools %}<|im_start|>system\n{% if messages[0].role == 'system' %}{{ messages[0].content }}\n\n{% endif %}"
+    "{% if tools %}<|im_start|>system\n{% if messages[0].role == 'system' %}{{ messages[0].content | trim }}\n\n{% endif %}"
     "# Tools\n\n<tools>{% for t in tools %}\n{{ t | tojson }}{% endfor %}\n</tools><|im_end|>\n"
-    "{% elif messages[0].role == 'system' %}<|im_start|>system\n{{ messages[0].content }}<|im_end|>\n{% endif %}")
+    "{% elif messages[0].role == 'system' %}<|im_start|>system\n{{ messages[0].content | trim }}<|im_end|>\n{% endif %}")
 _CHATML_TOOL = (
     "{% elif m.role == 'tool' %}{% if loop.first or messages[loop.index0 - 1].role != 'tool' %}<|im_start|>user{% endif %}{{ '\\n' }}"
     "<tool_response>\n{{ m.content }}\n</tool_response>"
@@ -292,7 +294,7 @@ _THINK_GEN = "{% if enable_thinking is defined and not enable_thinking %}<think>
 TEMPLATES = {
     # chamadas em JSON
     "chatml": _CHATML_HEAD + (
-        "{% for m in messages %}{% if m.role == 'user' %}<|im_start|>user\n{{ m.content }}<|im_end|>\n"
+        "{% for m in messages %}{% if m.role == 'user' %}<|im_start|>user\n{{ m.content | trim }}<|im_end|>\n"
         "{% elif m.role == 'assistant' %}<|im_start|>assistant\n{{ m.content }}"
         "{% if m.tool_calls %}{% for tc in m.tool_calls %}{% if m.content or not loop.first %}\n{% endif %}<tool_call>\n"
         "{\"name\": \"{{ tc.function.name }}\", \"arguments\": {{ tc.function.arguments | tojson }}}\n</tool_call>{% endfor %}{% endif %}<|im_end|>\n"
@@ -300,7 +302,7 @@ TEMPLATES = {
         "{% if add_generation_prompt %}<|im_start|>assistant\n{% endif %}"),
     # chamadas em XML e raciocinio <think>, como o Qwen3.6
     "chatml-xml": _CHATML_HEAD + (
-        "{% for m in messages %}{% if m.role == 'user' %}<|im_start|>user\n{{ m.content }}<|im_end|>\n"
+        "{% for m in messages %}{% if m.role == 'user' %}<|im_start|>user\n{{ m.content | trim }}<|im_end|>\n"
         "{% elif m.role == 'assistant' %}<|im_start|>assistant\n"
         "{% if m.reasoning_content %}<think>\n{{ m.reasoning_content }}\n</think>\n\n{% endif %}{{ m.content }}"
         "{% if m.tool_calls %}{% for tc in m.tool_calls %}{% if m.content or not loop.first %}\n{% endif %}<tool_call>\n<function={{ tc.function.name }}>\n"
@@ -311,10 +313,10 @@ TEMPLATES = {
     # Gemma 4: chamadas <|tool_call>call:nome{..}<tool_call|>, resultados dentro do turno do modelo, canal de raciocinio
     "gemma4": (
         "{% if messages[0].role == 'system' or tools or enable_thinking %}<|turn>system\n"
-        "{% if enable_thinking %}<|think|>\n{% endif %}{% if messages[0].role == 'system' %}{{ messages[0].content }}{% endif %}"
+        "{% if enable_thinking %}<|think|>\n{% endif %}{% if messages[0].role == 'system' %}{{ messages[0].content | trim }}{% endif %}"
         "{% for t in tools %}<|tool>declaration:{{ t.function.name }}{}<tool|>{% endfor %}<turn|>\n{% endif %}"
         "{% for m in messages %}{% if m.role == 'user' %}{% if not loop.first and messages[loop.index0 - 1].role == 'tool' %}<turn|>\n{% endif %}"
-        "<|turn>user\n{{ m.content }}<turn|>\n"
+        "<|turn>user\n{{ m.content | trim }}<turn|>\n"
         "{% elif m.role == 'assistant' %}{% if loop.first or messages[loop.index0 - 1].role != 'tool' %}<|turn>model\n{% endif %}"
         "{% if m.reasoning_content %}<|channel>thought\n{{ m.reasoning_content }}<channel|>{% endif %}{{ m.content }}"
         "{% if m.tool_calls %}{% for tc in m.tool_calls %}<|tool_call>call:{{ tc.function.name }}{{ '{' }}"
@@ -322,7 +324,8 @@ TEMPLATES = {
         "{% else %}<turn|>\n{% endif %}"
         "{% elif m.role == 'tool' %}<|tool_response>response:{{ m.name }}{value:<|\"|>{{ m.content }}<|\"|>}<tool_response|>{% endif %}{% endfor %}"
         "{% if add_generation_prompt and messages[-1].role != 'tool' %}<|turn>model\n"
-        "{% if not enable_thinking %}<|channel>thought\n<channel|>{% endif %}{% endif %}"),
+        "{% if not enable_thinking %}<|channel>thought\n<channel|>{% endif %}"
+        "{% elif add_generation_prompt and enable_thinking %}<|channel>thought\n{% endif %}"),
     # GLM 4.5 em diante: marcas sem quebra de linha, chamada nome<arg_key>k</arg_key><arg_value>v</arg_value>
     "glm": (
         "[gMASK]<sop>{% if tools %}<|system|>\n# Tools\n\n<tools>{% for t in tools %}\n{{ t | tojson }}{% endfor %}\n</tools>{% endif %}"
