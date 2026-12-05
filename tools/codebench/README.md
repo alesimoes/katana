@@ -3,8 +3,9 @@
 A small local coding benchmark for the katana agent. It exists to answer one question with numbers: does a change
 (a model, a prompt, a sampling preset, an adapter) make the agent solve more real coding tasks?
 
-- 63 tasks in `tasks/`: the 21 code tasks below, 5 terminal tasks (`term-*`), 4 web tasks (`web-*`), 9 news tasks (`news-*`),
-  12 code-writing tasks (`write-*`, `prereq-*`, `extend-*`) and 12 convention tasks (`conv-*`), described in the sections below.
+- 100 tasks in `tasks/`: the 21 code tasks below, 5 terminal tasks (`term-*`), 4 web tasks (`web-*`), 9 news tasks (`news-*`),
+  12 code-writing tasks (`write-*`, `prereq-*`, `extend-*`), 12 convention tasks (`conv-*`), 4 question tasks (`qa-*`) and
+  33 forged tasks (`<family>.mNN`, `<family>.s01`), described in the sections below.
 - The original 21 tasks: 18 are Python (standard library only): 12 bug fixes (one spans two modules), 3 features written from
   a stub (a calculator, a persistent to-do list, a duration parser) and 3 larger jobs: `mdhtml` (a Markdown subset to
   HTML converter, about 80 lines), `kvstore` (a package written from nothing: a log-structured store plus a command
@@ -63,13 +64,59 @@ never sees `hidden/`.
 ## Task gate (`gate`)
 
 `katana codebench gate --model M.gguf --spec new.kspec [--base-spec old.kspec] [--tasks ...] [--extra DIR] [--repeat N]
-[--timeout S] [--out gate.json]` runs the same tasks with and without a specialization (`KATANA_SPEC`), alternating
-with the order flipped every pair, three attempts per task by default, and prints `gate: PASS|FAIL|ERROR` with the
-solved counts of each side; exit code 0 means the candidate solves at least what the base solves and does not make clearly more failed, repeated or refused
-calls. A failed candidate gets a
-`<spec>.rejected` file next to it. Default tasks: `gate.txt` in this folder; `--extra DIR` adds
-every task of `DIR/tasks/` (private replays of real sessions). Details, JSON fields and the replay task format:
-`docs/specialization.md`, "The task gate".
+[--min-repeat N] [--adaptive 0|1] [--budget MIN] [--margin POINTS] [--timeout S] [--out gate.json]` runs the same tasks
+with and without a specialization (`KATANA_SPEC`), alternating with the order flipped every pair, and compares the two
+sides task by task: the task is the statistical unit, so each task gives one paired difference (candidate solve rate
+minus base solve rate over its attempts) and the standard error is the one of those differences (clustered by task),
+with a Student t interval and an exact sign test. It prints `gate: PASS|FAIL|INCONCLUSIVE|ERROR`, the paired
+difference with its 95% interval, pass^k and pass@k, tokens and rounds per solved run, bad calls and format errors per
+run, the forgetting check and the regressions. Exit code 0 = PASS (activate), 1 = FAIL, 2 = could not judge,
+3 = INCONCLUSIVE. FAIL and INCONCLUSIVE write `<spec>.rejected` next to the candidate. Default tasks: `gate.txt` in this
+folder (51 tasks, the frozen held-out split); `--extra DIR` adds every task of `DIR/tasks/` (private replays of real
+sessions). Details, the statistics, JSON fields and the replay task format: `docs/specialization.md`, "The task gate".
+
+## Held-out split
+
+`gate.txt` is also the held-out list: no session of a task named there, of a task of the same family (the name up to
+the first `.`: `lru.m01` and `lru.s01` are of the family `lru`) or of a task in `~/.katana/gate/tasks` ever becomes
+training data. `codebench run --sessions` refuses to run them, and `specialize --approved`, `export --bench` and `learn`
+leave them out (the session's `task` field, or the session file name). Without a `gate.txt` these commands stop rather
+than guess (`src/app/heldout.c`).
+
+## Task factory (`forge`)
+
+`katana codebench forge [--tasks 'a,b-*'] [--out DIR] [--per-task N] [--combined N] [--seed S] [--no-spec]` makes new
+tasks from every task that has a reference solution in files (`solution/` without `solve.sh` and without `setup.py`).
+It rebuilds the correct project (`repo/` plus `solution/`) and, for the Python files of the solution:
+
+- **mutants** (`<family>.mNN`): one injected bug (comparison swap, `+`/`-` swap, `and`/`or` swap, off by one, wrong
+  constant, wrong one-character separator, removed `if`/`elif` branch, swapped call arguments) or two of them combined
+  (`--combined`, default 2 per family). A mutant is kept only if it parses, makes the family's hidden tests fail without
+  hitting the 20 s limit, and its set of failing tests is new for that file (equivalent and duplicate mutants are
+  dropped). `--per-task` (default 6) caps the single mutants per family, spread over the files.
+- **rewrites** (`<family>.s01`, off with `--no-spec`): the bodies of the functions of one file (two lines or more, not
+  `__dunder__` methods) become `raise NotImplementedError`, and the request is the family's description with the
+  sentences about the old bug removed.
+
+The request is written like a user would: the symptom (the failing test name turned into a phrase), sometimes the
+pasted error, sometimes the file or the function, in English or Portuguese, never the fix. The reference fix is the
+original file. Every forged task carries `forge.json` (`source`, `kind`, `ops`, `file`, `line`, `fails`, `seed`, and
+after `--rate` the `runs`, `solve_rate` and `difficulty`: easy >= 90%, medium >= 50%, hard >= 10%, unsolved below).
+`katana codebench forge --rate RUNS.jsonl [--out DIR]` fills those from a `codebench run` result file of the base model.
+The same seed gives the same tasks. The default output is `~/.katana/codebench/forged` (a codebench folder: use it with
+`--dir`), so the generated training pool stays out of git; only the forged tasks of the held-out families that the gate
+uses are committed here (seed 1, `--per-task 3 --combined 1`). Forged tasks never become sources again.
+
+Yield on 2026-12-05 over the whole folder (defaults, seed 1): 190 tasks from 30 families in 7 minutes; of 453
+candidates, 1 did not parse, 50 survived the hidden tests, 12 timed out and 200 repeated a failing set already kept.
+
+## Question tasks (`qa-*`)
+
+Four tasks with three questions each and exact answers, no code: `qa-world` (capital, chemical symbol, planet),
+`qa-math` (arithmetic and geometry), `qa-ptbr` (Portuguese plural, a novel's author, the number of states) and
+`qa-units` (minutes in a day, boiling point, inch). The agent writes the answers to `answers.txt`, one per line; the
+hidden test compares them after lowercasing and removing accents and numbering. In the gate they are the forgetting
+check: a candidate that loses two or more of their runs (and at least a quarter of them) fails.
 
 ## Terminal tasks (`term-*`)
 

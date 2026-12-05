@@ -1,0 +1,1 @@
+{"source": "roman", "kind": "spec", "ops": "stub", "file": "roman.py", "line": 0, "fails": "test_range,test_values", "seed": 1, "runs": 0, "solve_rate": null, "difficulty": null}

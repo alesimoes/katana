@@ -1427,6 +1427,11 @@ static void moe_report(void) {
         fprintf(stderr, "[geracao MoE: %ld camadas, %ld (%.1f%%) com os %d escolhidos todos nas vagas | leitura bloqueante por camada %.3f ms, roteador na CPU %.3f ms, frios na CPU %.3f ms (medias por camada)]\n",
                 gprof.lay, gprof.allhit, 100.0 * gprof.allhit / gprof.lay, m_nused, 1e3 * gprof.t_rd / gprof.lay,
                 1e3 * gprof.t_route / gprof.lay, 1e3 * gprof.t_cold / gprof.lay);
+    if (getenv("KATANA_VK_GENPROF") && gprof.tok && gprof.t_tot > 0) {
+        const double k = 1e3 / gprof.tok, oth = gprof.t_tot - gprof.t_rd - gprof.t_attrd - gprof.t_att - gprof.t_route - gprof.t_cold - gprof.t_hotleft - gprof.t_sync - gprof.t_head;
+        fprintf(stderr, "[decprof: %ld tokens, %.2f ms/token = espera da GPU na leitura da camada %.2f + espera na leitura da atencao %.2f + atencao na CPU %.2f + roteador %.2f + frios na CPU %.2f (envio %.2f) + sobra dos quentes %.2f + ida e volta vazia %.2f + cabeca %.2f + gravacao dos comandos e resto %.2f]\n",
+                gprof.tok, k * gprof.t_tot, k * gprof.t_rd, k * gprof.t_attrd, k * gprof.t_att, k * gprof.t_route, k * gprof.t_cold, k * gprof.t_flush, k * gprof.t_hotleft, k * gprof.t_sync, k * gprof.t_head, k * oth);
+    }
     const double uses = (double)(gx.hits + gx.miss);
     fprintf(stderr, "[especialistas: %.1f%% dos usos na VRAM, %.1f%% na CPU (%.2f s) | %llu subidas (%llu conversoes, %llu trocas) em %.2f s, leitura do disco %.2f s]\n",
             100.0 * gx.hits / (uses + 1e-9), 100.0 * gx.cpu_runs / (uses + 1e-9), gx.t_cpu,

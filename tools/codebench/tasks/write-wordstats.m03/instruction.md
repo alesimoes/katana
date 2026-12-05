@@ -1,0 +1,1 @@
+Users say that the "render and exports" check gives the wrong result in wordstats/report.py. The error: `AssertionError: 'b: 3\na: 2\nc: 1\nd: 1' != 'b: 3\na: 2\nc: 1'`. Can you find out why and fix it?

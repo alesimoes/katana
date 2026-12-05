@@ -1,5 +1,9 @@
 # The `[katana: ...]` notes: inventory, real use, effect and consolidation proposal
 
+> **Superseded on 2026-12-05 by `docs/harness.md`.** The per-request notes became items of one context block, the
+> imperative result notes were removed or reworded to facts, and the flow `next` line is gone. This document is kept
+> as the history of how the notes were used.
+
 Status: analysis written 2026-11-23 (no code changed, no model run, nothing measured for the analysis itself). Implementation status,
 same day, is in section 9; sections 1 to 8 are the analysis as written and still describe the tree before that work.
 Everything marked "observed" was read from the owner's saved sessions (`~/.katana/desktop/sessoes/*.ksess`, 8 files,

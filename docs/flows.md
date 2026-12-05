@@ -1,5 +1,10 @@
 # Flows: declared playbooks, the per-turn `next` line, and state-guided retrieval
 
+> **Changed on 2026-12-05 (`docs/harness.md`, section 3).** The keyword classifier, the `next` line, the grammar bias,
+> the just-in-time declarations, the lessons note and the state-guided retrieval were removed from the agent loop. The
+> playbooks remain only as the event-driven work state read by the durable state (`docs/flow-resume.md`). Sections
+> below describe the earlier design.
+
 Written 2026-11-25. **Nothing in this document was measured, and none of it ran with Qwen3.6.** It compiles; the
 state machines were stepped only by the scripted simulator (`katana flow sim`, no model). Every number is a design
 value. Research background: `docs/research/beyond-rag.md` (its sources marked [V]/[L] were not verified in full).

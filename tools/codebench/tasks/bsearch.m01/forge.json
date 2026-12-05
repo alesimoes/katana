@@ -1,0 +1,1 @@
+{"source": "bsearch", "kind": "mutant", "ops": "cmp", "file": "search.py", "line": 3, "fails": "test_all_found", "seed": 1, "runs": 0, "solve_rate": null, "difficulty": null}

@@ -163,6 +163,7 @@ for t in t1 t2 t3 t4 t5 t6 t7 t8; do
   echo "task $t: say ok" > "$D/bench/tasks/$t/instruction.md"; : > "$D/bench/tasks/$t/repo/.keep"
   sed "s/@TASK@/$t/" tools/traintest/mock_bench/test_hidden.py > "$D/bench/tasks/$t/hidden/test_hidden_mock.py"
 done
+: > "$D/bench/gate.txt"      # lista do portao vazia: nenhuma tarefa de mentira e separada
 $K learn "$D/agent.gguf" --bench "$D/bench" --dir "$D/learn" --rounds 2 --repeat 2 -- --steps 30 --seq 256 >/dev/null 2>&1
 python3 - "$D/learn/learn.jsonl" <<'EOF' || fail=1
 import json, sys
@@ -430,6 +431,8 @@ if $K import "$D/llama.gguf" "$D/teacher.jsonl" "$D/teacher_train.jsonl" 2>/dev/
 . tools/traintest/codebench_part.sh
 # 11c. portao de tarefas da especializacao (katana codebench gate) e o script da noite, com agente e treino de mentira
 . tools/traintest/gate_part.sh
+# 11d. fabrica de tarefas (katana codebench forge): mutantes e reescritas conferidos pelos testes escondidos
+. tools/traintest/forge_part.sh
 # 12. selecao do katana import e katana specialize (teacher, tools, code)
 . tools/traintest/specialize_part.sh
 # o agente no formato do Gemma 4: os mesmos cenarios do ChatML, compactacao ao vivo, notas, subagente, conferencia com o template

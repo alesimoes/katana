@@ -19,7 +19,8 @@
 #   KATANA_REPO  repositorio (padrao: dois niveis acima deste script)
 #   KATANA_TRAINING  pasta de treino (~/.katana/training); KATANA_SPECS  pasta dos specs ativos (~/.katana/specs)
 #   GATE_BASE  active (padrao: compara com o spec ativo) ou none (compara com o modelo sem spec)
-#   GATE_TASKS lista de tarefas do portao (padrao: tools/codebench/gate.txt); GATE_REPEAT tentativas por tarefa (3)
+#   GATE_TASKS lista de tarefas do portao (padrao: tools/codebench/gate.txt); GATE_REPEAT rodadas no maximo (2; o portao para antes quando o veredito fica claro);
+#   GATE_BUDGET minutos do portao (180)
 #   GATE_TIMEOUT segundos por execucao (600); GATE_EXTRA pasta com tasks/ de replays (padrao ~/.katana/gate, se existir)
 #   GATE=0     sem portao (ativa como antes, pela validacao); so para diagnostico
 #   SMOKE=1    teste: uma rodada, pasta de treino separada em SMOKE_DIR, nao ativa o spec nem para o treino de verdade;
@@ -44,7 +45,8 @@ SMOKE=${SMOKE:-0}
 KATANA=${KATANA:-./katana}
 GATE=${GATE:-1}
 GATE_BASE=${GATE_BASE:-active}
-GATE_REPEAT=${GATE_REPEAT:-3}
+GATE_REPEAT=${GATE_REPEAT:-2}
+GATE_BUDGET=${GATE_BUDGET:-180}
 GATE_TIMEOUT=${GATE_TIMEOUT:-600}
 GATE_EXTRA=${GATE_EXTRA:-$HOME/.katana/gate}
 LOG=$T/continuous-$D.log; [ "$SMOKE" = 1 ] && LOG=${SMOKE_DIR:?}/smoke.log
@@ -75,7 +77,7 @@ gate() {   # $1 .kspec novo, $2 rodada
   local sp=$1 r=$2 out gl args rc
   out=$T/gate-$D-r$r.json; gl=$T/gate-$D-r$r.log
   [ "$SMOKE" = 1 ] && { out=$SMOKE_DIR/gate-smoke.json; gl=$SMOKE_DIR/gate-smoke.log; }
-  args=(codebench gate --model "$M" --spec "$sp" --repeat "$GATE_REPEAT" --timeout "$GATE_TIMEOUT" --out "$out")
+  args=(codebench gate --model "$M" --spec "$sp" --repeat "$GATE_REPEAT" --budget "$GATE_BUDGET" --timeout "$GATE_TIMEOUT" --out "$out")
   if [ "$GATE_BASE" = active ] && [ -s "$SPECS/katana.kspec" ]; then args+=(--base-spec "$SPECS/katana.kspec"); fi
   [ -n "${GATE_TASKS:-}" ] && args+=(--tasks "$GATE_TASKS")
   [ -d "$GATE_EXTRA/tasks" ] && args+=(--extra "$GATE_EXTRA")
