@@ -30,8 +30,7 @@ dry() { ( cd "${DIR:-$T/work}" && "$K" "$@" 2>&1 ); }
 M="$T/models"; mkdir -p "$M"
 export KATANA_MODELS="$M"
 OUT=$(dry); RC=$?
-has "sem modelo instalado: diz o que fazer" "$OUT" "katana catalog"
-has "sem modelo instalado: pull" "$OUT" "katana pull"
+has "sem modelo instalado: aponta para o katana setup" "$OUT" "katana setup"
 ( cd "$T/work" && KATANA_LAUNCH_DRYRUN=1 "$K" >/dev/null 2>&1 ); eq "sem modelo instalado: codigo de saida 2" "$?" "2"
 
 : > "$M/alfa-small.gguf"; head -c 1000 /dev/zero > "$M/beta-big.gguf"; head -c 500 /dev/zero > "$M/Beta-Mid.gguf"
@@ -245,7 +244,8 @@ OUT=$(cd "$T/h8" 2>/dev/null || mkdir -p "$T/h8"; cd "$T/h8" && env $TENV MOCK_S
 eq "sem resposta final: codigo 1" "$RC" "1"
 eq "sem resposta final: is_error" "$(printf '%s' "$OUT" | jq_ 'd["is_error"]')" "True"
 eq "sem resposta final: subtype" "$(printf '%s' "$OUT" | jq_ 'd["subtype"]')" "error_max_turns"
-eq "--max-turns: so 2 rodadas" "$(printf '%s' "$OUT" | jq_ 'd["num_turns"]')" "2"
+# docs/console.md: com chamada na rodada N as ferramentas rodam e vem uma rodada a mais so para a resposta (F11)
+eq "--max-turns: 2 rodadas e a rodada extra de encerrar" "$(printf '%s' "$OUT" | jq_ 'd["num_turns"]')" "3"
 has "sem resposta final: o motivo no erro padrao" "$(cat "$T/err.txt")" "max turns"
 OUT=$(cd "$T/h8" && env $TENV MOCK_SILENT=1 MOCK_TEACHER_LOG="$T/cli.jsonl" "$K" -p "faca" --max-turns 2 --quiet 2>/dev/null); RC=$?
 eq "erro em texto: codigo 1 e nada no stdout" "$RC$OUT" "1"

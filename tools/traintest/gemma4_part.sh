@@ -19,7 +19,7 @@ python3 tools/tinymodel/make_tiny_gguf.py "$D/g4agent.gguf" --arch gemma4 --temp
 g4run() {     # g4run <pasta> <entrada> VAR=valor... : o agente no gemma4 minusculo com o professor de mentira
   _dir=$1; _in=$2; shift 2
   mkdir -p "$D/$_dir"
-  (cd "$D/$_dir" && printf "$_in" | HOME="$D/home" KATANA_CPU=1 KATANA_TEACHER=1 MOCK_TOOLS=2 \
+  (cd "$D/$_dir" && printf "$_in" | env HOME="$D/home" KATANA_CPU=1 KATANA_TEACHER=1 MOCK_TOOLS=2 \
      KATANA_TEACHER_CMD="python3 $MOCK" MOCK_TEACHER_LOG="$D/$_dir.jsonl" "$@" $K agent "$D/g4agent.gguf" >"$D/$_dir.out" 2>"$D/$_dir.err") || true
 }
 g4ok() { echo "gemma4: $1: ok"; }
@@ -38,9 +38,10 @@ g4run g4w71 'trabalhe\n/exit\n' KATANA_ROUNDS=4 MOCK_ROUNDS=1
 g4run g4w72 'trabalhe\n/exit\n' KATANA_ROUNDS=4 MOCK_ROUNDS=2
 if grep -q "Dez arquivos gravados sem parar." "$D/g4w71.out" && [ "$(ls "$D/g4w71" | wc -l)" = 10 ] && grep -q "Limite relatado." "$D/g4w72.out"; then g4ok "limite de rodadas"
 else g4bad "limite de rodadas" "$D/g4w71.out" "$D/g4w72.out"; fi
-# lembrete da lista e mensagem nova que muda o plano (turnos do usuario no formato do Gemma 4)
-g4run g4w8 'faca a lista\nesqueca a lista, faca outra coisa\n/exit\n' MOCK_REDIRECT=1 KATANA_CTX_DUMP="$D/g4w8.ctx"
-if grep -q "Lembrete ok." "$D/g4w8.out" && grep -q "Plano novo." "$D/g4w8.out" && ! grep -q "FALHA" "$D/g4w8.out" \
+# lembrete da lista e mensagem nova que muda o plano (turnos do usuario no formato do Gemma 4); "agora" leva o pedido ao bloco
+# do UIOE (formulario de limites), que tem de manter a clausula da lista em aberto; o cancelamento descarta a lista
+g4run g4w8 'faca a lista\nagora faca outra coisa\nesqueca a lista\n/exit\n' MOCK_REDIRECT=1 KATANA_CTX_DUMP="$D/g4w8.ctx"
+if grep -q "Lembrete ok." "$D/g4w8.out" && grep -q "Plano novo." "$D/g4w8.out" && grep -q "Lista cancelada." "$D/g4w8.out" && ! grep -q "FALHA" "$D/g4w8.out" \
    && grep -q "<turn|>
 <|turn>user
 \[katana: your todo list still has unfinished steps\]" "$D/g4w8.ctx"; then g4ok "lembrete da lista (turno do usuario)"
