@@ -274,9 +274,10 @@ katana codebench gate --model M.gguf --spec new.kspec [--base-spec old.kspec] [-
   `candidate`, readable by `codebench compare` after splitting by label). Without `--out` the JSON goes to stdout.
 - **Default task set** (`tools/codebench/gate.txt`, one name or glob per line): `conv-brief-test`, `conv-brief-never`,
   `conv-skill-order`, `conv-mcp-call` (conventions the curriculum teaches), `lru`, `intervals`, `find-port` (small
-  fixes and a terminal job), `write-todo-cli` (a program from nothing), `write-miniconf` and `extend-agenda` (code
-  written or extended from a description, shapes the curriculum generator does not produce): 10 tasks, 60 runs with
-  three attempts. All offline and deterministic. The default time limit per run in the gate is 600 s. Measured on
+  fixes and a terminal job), `write-todo-cli` (a program from nothing), `write-wordstats` and `slugify` (a program
+  written from a description and a library fix, shapes the curriculum generator does not produce; `write-miniconf` and
+  `extend-agenda` were tried first and the base model ran out of the 600 s in 6 of 6 runs): 10 tasks, 60 runs with
+  three attempts. Sessions of gate tasks must not be collected for `--approved`. All offline and deterministic. The default time limit per run in the gate is 600 s. Measured on
   2026-12-04 with Qwen3.6: 16 runs of the first 8 tasks took 30 minutes (52 to 146 s per run when nothing timed out).
 - **Replays of real sessions** (N2 will produce the seeds). A replay is an ordinary codebench task in a private folder
   outside the repository (session content is the owner's), passed with `--extra DIR` (`DIR/tasks/<name>/`); every
@@ -355,9 +356,9 @@ prompt carried the tool declarations and does not leave room in 2048 tokens. The
 tokens, 18,892 MB at 1024, 37,705 MB at 2048. `specialize` tries 2048, then 1536, then 1024 and takes the first whose
 activations plus the 6 GB margin fit in the free memory (`--seq N` fixes it). Training speed with the old data: 15.8
 tokens/s at 512 (the 1,100-step run), 14.8 at 1024 and 12.8 at 2048 (3 steps each): the cost is close to linear in
-tokens, so a full 2048-token window takes about 2.5 minutes and a night of 10 hours trains about 450,000 tokens, which
-is some 60 steps of 4 windows. **That is the real limit of this pipeline today**: a 300-step run with production
-windows needs about two days. See "Next steps".
+tokens. With the new recipe (request windows of 1,714 tokens on average, the anchor on) the run of 2026-12-05 trained
+11.1 tokens/s: 157 s per window, 666 s per step of 4 windows. A night of 10 hours is about 50 steps. **That is the
+real limit of this pipeline today**: a 300-step run with production windows needs more than two days.
 
 **The recipe `specialize` passes to `katana train`.** `--window request --win-ctx 256 --batch 4 --clip 1 --lr 1e-4
 --anchor 0.3 --anchor-stride 8 --warmup max(2, steps/10) --ckpt 200`, validation every 200 steps (or at half and end of
@@ -381,6 +382,61 @@ used; every model turn counts. With a holdout validation, one approved session i
 of the gate's own tasks must not be collected: the gate would then measure what was trained. The default `--mix`
 (`tools=30,code=30,conventions=40,...`, renormalized over the sources present) gives 43% of the windows to `code` and
 57% to `conventions` when those are the two sources.
+
+### The proof run of 2026-12-05: what it showed (measured)
+
+One run from the base model with the frozen binary `e5d7499`, curriculum `~/.katana/training/cur-2026-12-04-v2` (1,573
+conversations, holdout 240) and 19 approved codebench sessions of the base model (17 trained, 2 held out; 31 tasks
+outside the gate were run, 19 passed). Everything is in `~/.katana/training/v2-proof/`.
+
+- **Data.** 2,331 request windows (2,208 conventions, 123 code), 100% of the trained targets with the system prompt and
+  their request in the window, 520 stitched windows, 214 targets (0.1%) dropped. Realised mix: 41 conventions windows
+  and 31 code windows (57% / 43%). The code source has real files (`Write` of 3 to 192 lines, median 40) and 16.4%
+  TodoWrite calls (the base model plans because the loop asks for it), so the mix is at about 13% TodoWrite, above the
+  10% target.
+- **Training.** 18 steps of 4 windows in 3.6 hours (`--hours 3.8`), no step skipped by the guards, gradient norm
+  10.3 at step 1 and 0.5 to 0.7 afterwards (clipped at 1). Holdout validation loss (12 windows, 1,736 targets):
+  base 0.9344, step 9 0.8489, step 18 0.8324. The 12 evenly spaced validation windows all came from the curriculum
+  holdout: the two held-out sessions were not sampled (to fix: sample per source).
+- **Gate, production mode (the `.kspec` carries `no_tool_decl`), 10 tasks x 3 attempts: FAIL, candidate 2/30, base
+  21/30.** Not a behaviour regression: the candidate cannot call tools. Without the declarations and the call-format
+  instruction in the prompt it writes `<ToolCall>Read</ToolCall>`, `<Bash>ls -la</Bash>`, `<tool_code>` or a list of
+  `katana: next` lines, and the request ends after one round (20 to 150 generated tokens). 18 steps do not teach the
+  call syntax that the prompt no longer shows; the run of 2026-12-04 had 1,100 steps and did call tools.
+
+  | task | base | candidate |
+  |---|---|---|
+  | conv-brief-never | PPP | ffP |
+  | conv-brief-test | PPP | fff |
+  | conv-mcp-call | fff | fff |
+  | conv-skill-order | PPP | Pff |
+  | extend-agenda | fff (3 timeouts) | fff |
+  | find-port | PPP | fff |
+  | intervals | PPP | fff |
+  | lru | PPP | fff |
+  | write-miniconf | fff (3 timeouts) | fff |
+  | write-todo-cli | PPP | fff |
+
+- **Same spec with the declarations forced on both sides** (`--env KATANA_TOOL_DECL=1`, the 8 original tasks x 3):
+  candidate 21/24, base 21/24 (gained `conv-mcp-call` once, lost `lru` once), bad calls 29 against 10, 365 calls
+  against 297. With the prompt it was not trained on, the 18-step adapter neither helps nor costs solved tasks, and it
+  makes more failed or repeated calls. This is a diagnosis, not the production mode: the spec keeps its
+  `.rejected` mark.
+- **One contaminated session.** In the approved `csvsum` session the base model itself began a turn with
+  `[katana: next code 2/5 read: ...]` before its call, and that turn was a training target. `katana import` now drops a
+  conversation in which a model turn starts by imitating an engine note.
+
+**What follows from it.**
+
+1. A spec with `no_tool_decl` is only usable after it has learned the whole tool syntax, which at 11 tokens/s is days
+   of training. A short run can never pass the gate in that mode, so the gate cannot be used to steer the recipe.
+   The cheapest way out is in the prompt, not in the trainer: with a spec, drop the JSON declarations (about 1,300
+   tokens) but keep the call-format instruction and a one-line signature per core tool (about 150 tokens), as the
+   "More tools" line already does for the others. The model then calls tools from step 0 and training only has to
+   improve behaviour. Not done here: it changes the agent's prompt for every spec.
+2. Until then, gate short runs with `--env KATANA_TOOL_DECL=1` and treat a tie as "no harm", nothing more.
+3. Training speed is the other limit: 72 windows in 3.6 hours. Speed work on the trainer (activations kept in VRAM,
+   attention on the GPU) decides how many steps a night has.
 
 ## Commands
 

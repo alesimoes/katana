@@ -5,6 +5,37 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-05): training in the production context; proof run failed the gate for a new reason
+
+Branch work of 2026-12-04/05 (details and numbers: `docs/specialization.md`, "Training in the production context" and
+"The proof run of 2026-12-05"; `docs/curriculum.md`, "Version 9").
+
+- **Changed.** Curriculum generator: one system prompt (the production one), the `[katana: next ...]` lines through the
+  loop's own hooks, text before about 30% of the calls, plans only where the engine would ask for one, no `done=N`
+  after a failure, varied test layouts. Trainer: request windows (`--window request`), `--ckpt`, `--anchor-stride`.
+  `katana specialize`: 2048-token request windows, batch 4, lr 1e-4, anchor, holdout validation, `--approved RUNS.jsonl`
+  (codebench sessions that passed, as the `code` source), token-based `--hours`. Gate: 3 attempts by default, FAIL on
+  a clear rise of bad calls, `<spec>.rejected` and no resume from it. Night scripts: `tools/night/continuous-run.sh`
+  and the new `tools/night/night-run.sh`; the copies in `~/.katana/training/` are older than both and should be
+  replaced by copies of these.
+- **Measured.** Curriculum `cur-2026-12-04-v2`: production prompt in 100% of the conversations (was 0%), TodoWrite
+  10.9% of the calls (was 26.1%), text before 28.5% of the calls (was 9.4%), `next` lines in 11.4% of the results
+  (was 0). Request coverage of the trained targets 100% (was 42%). Proof run: 18 steps in 3.6 h, holdout loss
+  0.934 -> 0.849 -> 0.832. Gate in production mode: FAIL, candidate 2/30 against 21/30, because a spec with
+  `no_tool_decl` and 18 steps does not know the call syntax. With the declarations forced on: 21/24 against 21/24,
+  bad calls 29 against 10.
+- **Not promoted.** The active spec was not touched. `~/.katana/training/v2-proof/all-20261205-012755/katana.kspec`
+  has its `.rejected` mark.
+- **Next, in order.** (1) Keep the call-format instruction and one-line tool signatures in the prompt when a spec is
+  loaded, so a spec works from step 0 (prompt change, then regenerate the curriculum: its prompt must be the same).
+  (2) Trainer speed: 11 tokens/s gives about 50 steps of 4 windows per 10-hour night. (3) Validation sampled per
+  source; more approved sessions (19 of 31 tasks passed, several timed out at 600 s with the machine shared).
+  (4) Projects without tests and compound commands are still only in the approved sessions.
+- **Tests without a model.** `tools/traintest/run.sh` stops at the first gate case that returns 1 (`set -e`), on `main`
+  too; run without `set -e` it has 28 failing lines on `main` on this machine and the same 28 on this branch (the
+  teacher, gemma4 and curriculum-generator parts), plus `chamadas validas com modelo aleatorio` once while the
+  training was using the CPU. The gate, night-script and specialize parts pass.
+
 ## Update (2026-12-03): clean agent log (plan N10, closes A5; compiled; no-model checks only; no model run)
 
 The owner's `~/.katana/agente.log` had test lines (Remember "fact too short"/"API key" clusters from `tools/tooltest/memory.sh`, which
