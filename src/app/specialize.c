@@ -852,6 +852,11 @@ static int specialize_main(const char *argv0, int argc, char **argv) {
         seq = sq;
         break;
     }
+    double win_toks = 0;      /* tokens por janela de treino, em media (linha "janelas (...)" do plano) */
+    if (sp_grep(plan, "janelas (", line, sizeof line, 0)) {
+        const char *p = strstr(line, "; "); long nw = 0, nt = 0;
+        if (p && sscanf(p + 2, "%ld janelas, %ld tokens", &nw, &nt) == 2 && nw > 0) win_toks = (double)nt / (double)nw;
+    }
     if (sp_grep(plan, "mistura pedida:", line, sizeof line, 1)) sp_say("%s", line);
     if (sp_grep(plan, "cobertura:", line, sizeof line, 1)) sp_say("%s", line);
     if (sp_grep(plan, "janelas costuradas", line, sizeof line, 1)) sp_say("%s", line);
@@ -875,9 +880,15 @@ static int specialize_main(const char *argv0, int argc, char **argv) {
         step_s += 1;
         remove(mk);
         const int nb = atoi(batch) > 0 ? atoi(batch) : 1;
-        long n = (long)(hours * 3600 / (step_s * nb)); if (n > 400) n = 400; if (n < 4) n = 4;
+        /* o custo de uma janela e quase linear nos tokens e as duas janelas medidas podem ser curtas: a conta usa os tokens por
+           segundo medidos e o tamanho medio das janelas do plano. A validacao (base, meio e fim) fica com cerca de 15% do tempo */
+        double tps = 0;
+        if (sp_grep(ml, "velocidade:", line, sizeof line, 1)) { const char *p = strstr(line, "velocidade: "); if (p) tps = atof(p + 12); }
+        const double win_s = tps > 0 && win_toks > 0 ? win_toks / tps : step_s;
+        long n = (long)(0.85 * hours * 3600 / (win_s * nb)); if (n > 400) n = 400; if (n < 4) n = 4;
         steps = (int)n;
-        sp_say("medido: carga %ld s, cerca de %.0f s por janela de ate %s tokens; %d passos de %d janelas cabem em %.1f h", load_s, step_s, seq, steps, nb, hours);
+        sp_say("medido: carga %ld s, %.1f tokens/s de treino, janelas de %.0f tokens em media (ate %s): cerca de %.0f s por janela; %d passos de %d janelas cabem em %.1f h com a validacao",
+               load_s, tps, win_toks, seq, win_s, steps, nb, hours);
     } else sp_say("passos: %d (dados por --steps, sem medir)", steps);
 
     /* 5. treino */
