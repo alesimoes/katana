@@ -2431,6 +2431,17 @@ static int train_gradcheck(Model *m, int T) {
     const char *err = tt_build(m, &tt);
     if (err) { fprintf(stderr, "%s\n", err); return 1; }
     if (T > c->ctx) T = c->ctx;
+    {   /* a segunda parte treina todos os tensores inteiros em float (peso, gradiente e dois momentos: 16 bytes por
+           parametro): so cabe nos modelos minusculos de teste; num modelo real esgota a RAM e o sistema mata o processo */
+        size_t np = 0;
+        for (int i = 0; i < tt.n; i++) np += tt.p[i].rows * tt.p[i].cols;
+        const uint64_t need = (uint64_t)np * 16, avail = ram_avail();
+        if (avail && need > avail / 10 * 8) {
+            fprintf(stderr, "gradcheck: precisa de %.1f GB para treinar todos os tensores inteiros e ha %.1f GB livres; "
+                    "use o modelo minusculo de teste (tools/tinymodel, tools/traintest/run.sh)\n", need / 1e9, avail / 1e9);
+            return 1;
+        }
+    }
     srand(7);
     int *toks = xalloc(T, sizeof(int));
     for (int t = 0; t < T; t++) toks[t] = rand() % c->vocab;

@@ -538,6 +538,11 @@ katana train <model.gguf> <data.jsonl> [--train PATTERNS] [--rank R] [--alpha A]
 KATANA_SPEC=file.kspec katana serve|chat|agent|run <model.gguf> ...
 ```
 
+`katana gradcheck` makes every tensor trainable in full float32 (weight, gradient and two Adam moments: 16 bytes per
+parameter), so it is only for the tiny test models (`tools/tinymodel`, `tools/traintest/run.sh`). On a real model it
+refuses before allocating: Qwen3.6-35B-A3B would need ~555 GB (on 2026-12-05 a run on it reached 60 GB and was killed by
+the kernel OOM killer).
+
 **How `KATANA_SPEC` loads (2026-12-04).** The base weights stay in their GGUF quantization. Adapters on the attention
 projections (`attn_q`, `attn_k`, `attn_v`, `attn_output`, `attn_qkv`, `attn_gate`, `ssm_out`) are attached to the
 matrix and applied at run time, `y = W x + (s B) (A x)`, by every product path: CPU `matvec`/`matmat`, the Vulkan
