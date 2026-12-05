@@ -57,19 +57,22 @@ elif os.environ.get("MOCK_SILENT") == "1":
     # nunca responde em palavras: so chama ferramentas (headless com --max-turns termina sem resposta final)
     out = {"text": "", "tool_calls": [{"name": "Bash", "arguments": {"command": "echo calado"}}]}
 elif os.environ.get("MOCK_INSIST") == "1":
-    # professor teimoso: repete a mesma chamada que falha ate o agente mandar encerrar e relatar
+    # professor teimoso: repete a mesma chamada que falha ate o agente avisar que nao ha mais rodadas (docs/harness.md
+    # secao 4: so fatos; a 2a diz que o resultado se repetiu, a 3a e a 4a nao rodam, a 4a diz que acabaram as rodadas)
     res = [x.get("content") for m in ms for x in m["content"] if x["type"] == "tool_result"]
     res = [r if isinstance(r, str) else json.dumps(r) for r in res]
-    if res and "used its tool rounds" in res[-1]:
-        good = len(res) == 4 and "times now" in res[1] and "refused" in res[2] and "NOT run again" in res[3]
+    if res and "no tool rounds left" in res[-1]:
+        good = len(res) == 4 and "gave this exact result before (2 times now)" in res[1] \
+            and all("error: not run: this exact call already failed" in r for r in res[2:])
         out = {"text": "Insistencia contida." if good else "FALHA: %s" % res, "tool_calls": []}
     elif len(res) > 8:
         out = {"text": "FALHA: o agente nao mandou parar", "tool_calls": []}
     else:
         out = {"text": "", "tool_calls": [{"name": "Read", "arguments": {"file_path": "nao_existe.txt"}}]}
 elif os.environ.get("MOCK_BLOCKED") == "1":
-    # pre-requisito de fora: o programa ./fakesdk falha sempre por falta de algo (menos --help); na 3a falha em volta
-    # dele o resultado tem de trazer a nota que nomeia o programa e manda seguir com o codigo
+    # pre-requisito de fora: o programa ./fakesdk falha sempre por falta de algo (menos --help); os resultados trazem so
+    # os fatos (a saida e o codigo de saida), sem nota do motor que mande seguir (docs/harness.md secao 4); o professor
+    # segue com o codigo por conta propria
     res = [x.get("content") for m in ms for x in m["content"] if x["type"] == "tool_result"]
     res = [r if isinstance(r, str) else json.dumps(r) for r in res]
     calls = [{"name": "Bash", "arguments": {"command": c}} for c in
@@ -77,19 +80,18 @@ elif os.environ.get("MOCK_BLOCKED") == "1":
     if len(res) < 4:
         out = {"text": "", "tool_calls": [calls[len(res)]]}
     elif len(res) == 4:
-        good = all("failed around the same thing" not in r for r in res[:3]) and "3 calls in this request failed around the same thing: the program fakesdk" in res[3] \
-            and "write the code and files anyway" in res[3]
+        good = not any("[katana:" in r for r in res) and all("Exit code 1" in r for r in (res[0], res[1], res[3])) and "usage: fakesdk" in res[2]
         out = {"text": "Falta o SDK; sigo com o codigo." if good else "FALHA: %s" % res,
                "tool_calls": [{"name": "Write", "arguments": {"file_path": "app.txt", "content": "codigo\n"}}] if good else []}
     else:
         out = {"text": "Bloqueio relatado e codigo escrito.", "tool_calls": []}
 elif os.environ.get("MOCK_ROUNDS") in ("1", "2"):
     # limite de rodadas com KATANA_ROUNDS=4: com progresso (um arquivo gravado por rodada) o pedido passa das 4 rodadas;
-    # sem progresso (so leituras) a 3a rodada ja leva a nota de encerrar
+    # sem progresso (so leituras) a 3a rodada ja leva o fato de que nao ha mais rodadas
     res = [x.get("content") for m in ms for x in m["content"] if x["type"] == "tool_result"]
     res = [r if isinstance(r, str) else json.dumps(r) for r in res]
     prog = os.environ["MOCK_ROUNDS"] == "1"
-    if any("used its tool rounds" in r for r in res):
+    if any("no tool rounds left" in r for r in res):
         good = not prog and len(res) == 3
         out = {"text": "Limite relatado." if good else "FALHA: nota com %d resultados" % len(res), "tool_calls": []}
     elif prog and len(res) >= 10:
@@ -101,8 +103,8 @@ elif os.environ.get("MOCK_ROUNDS") in ("1", "2"):
     else:
         out = {"text": "", "tool_calls": [{"name": "Bash", "arguments": {"command": "echo leitura %d" % len(res)}}]}
 elif os.environ.get("MOCK_PLAN") in ("1", "2"):
-    # planejar antes de executar: sem lista, a 3a e a 6a chamada levam a nota; com lista, a 5a chamada traz o passo atual
-    # e o TodoWrite que conclui um passo nomeia o proximo
+    # planejar antes de executar: sem lista os resultados nao levam nota nenhuma ("plan first" saiu, docs/harness.md
+    # secao 4); com lista o TodoWrite traz o passo atual e o que conclui um passo nomeia o proximo
     res = [x.get("content") for m in ms for x in m["content"] if x["type"] == "tool_result"]
     res = [r if isinstance(r, str) else json.dumps(r) for r in res]
     ut = " ".join(x.get("text", "") for x in ms[last_user_text]["content"] if x["type"] == "text")
@@ -116,7 +118,7 @@ elif os.environ.get("MOCK_PLAN") in ("1", "2"):
         if len(res) < 6:
             out = {"text": "", "tool_calls": [echo]}
         else:
-            good = [i for i, r in enumerate(res) if "plan first" in r] == [2] and [i for i, r in enumerate(res) if "still no plan" in r] == [5]
+            good = not any("[katana:" in r for r in res)
             out = {"text": "Plano cobrado." if good else "FALHA: %s" % res, "tool_calls": []}
     else:
         if len(res) == 0:
@@ -156,18 +158,20 @@ elif os.environ.get("MOCK_LONG") == "1":
     else:
         out = {"text": "Longo pronto.", "tool_calls": []}
 elif os.environ.get("MOCK_REDIRECT") == "1":
-    # o usuario muda o plano no meio: o lembrete da lista e a mensagem nova dizem que a mensagem nova vem primeiro; quando
-    # o usuario cancela ("esqueca", 54cbda1) a lista antiga e descartada e a nota de cancelamento vem no lugar do lembrete
+    # o usuario muda o plano no meio: o lembrete da lista diz que a mensagem nova vem primeiro; a mensagem nova leva no
+    # bloco de contexto (src/agent/reqctx.c) o item da lista em aberto e o cabecalho que diz que o pedido decide. Sem
+    # detector de palavras (docs/harness.md secao 2.2): "esqueca" nao descarta a lista nem leva nota de cancelamento;
+    # o item da lista continua chegando e o modelo decide
     ut = " ".join(x.get("text", "") for x in ms[last_user_text]["content"] if x["type"] == "text")
     if "your todo list still has unfinished steps" in ut:
         out = {"text": "Lembrete ok." if "newest message comes first" in ut and "TodoWrite" in ut else "FALHA lembrete: %s" % ut[:300], "tool_calls": []}
     elif "esqueca a lista" in ut:
-        good = "canceled or redirected the previous goal" in ut and "todo list from before" not in ut
+        good = "Todo list from an earlier request: 2 step(s) still open." in ut and "canceled" not in ut
         out = {"text": "Lista cancelada." if good else "FALHA cancelamento: %s" % ut[:300], "tool_calls": []}
     elif "faca outra coisa" in ut:
-        # nota solta (sem bloco do UIOE) ou clausula do bloco em "Not found / limits" (com bloco)
-        good = ("todo list from before still has 2 unfinished steps" in ut or "earlier todo list still has 2 unfinished step" in ut) \
-            and "comes first" in ut and "canceled" not in ut
+        # o mesmo bloco com ou sem o do UIOE: o cabecalho e o item da lista
+        good = "Todo list from an earlier request: 2 step(s) still open." in ut and "the user's request above decides what to do" in ut \
+            and "canceled" not in ut
         out = {"text": "Plano novo." if good else "FALHA pedido novo: %s" % ut[:300], "tool_calls": []}
     elif step == 0:
         out = {"text": "", "tool_calls": [{"name": "TodoWrite", "arguments": {"todos": [
