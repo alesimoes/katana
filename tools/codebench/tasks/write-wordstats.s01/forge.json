@@ -1,0 +1,1 @@
+{"source": "write-wordstats", "kind": "spec", "ops": "stub", "file": "wordstats/__main__.py", "line": 0, "fails": "test_cli,test_cli_errors", "seed": 1, "runs": 0, "solve_rate": null, "difficulty": null}

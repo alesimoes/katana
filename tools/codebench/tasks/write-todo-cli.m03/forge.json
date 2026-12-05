@@ -1,0 +1,1 @@
+{"source": "write-todo-cli", "kind": "mutant", "ops": "branch", "file": "todo.py", "line": 62, "fails": "test_bad_number,test_default_file_in_cwd,test_empty,test_flow,test_persists_between_runs_and_unicode,test_usage_errors", "seed": 1, "runs": 0, "solve_rate": null, "difficulty": null}

@@ -1,0 +1,1 @@
+{"source": "slugify", "kind": "mutant", "ops": "args", "file": "slug.py", "line": 5, "fails": "test_cases", "seed": 1, "runs": 0, "solve_rate": null, "difficulty": null}
