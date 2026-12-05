@@ -5,6 +5,7 @@
 # conjunto padrao do gate.txt, candidato que nunca chega ao modelo, empate, .kspec que nao existe, e o script da noite
 # (tools/night/continuous-run.sh) com treino e portao de mentira: so copia o .kspec quando o portao passa. Tambem: 3 tentativas
 # por padrao, a marca <spec>.rejected (gravada no FAIL, apagada no PASS) e o FAIL por subida clara de chamadas ruins.
+# os codigos de saida diferentes de 0 sao esperados em alguns casos: rcN=0; comando || rcN=$? (o run.sh roda com set -e)
 GX="$D/cbgate"; GT="$GX/tmp"; mkdir -p "$GX/tasks" "$GX/extra/tasks" "$GT"
 for t in g-a g-b g-c g-d extra/replay-x; do
   case $t in extra/*) td="$GX/extra/tasks/${t#extra/}" ;; *) td="$GX/tasks/$t" ;; esac
@@ -31,14 +32,14 @@ EOS
 chmod +x "$GX/agent.sh"
 gate() { TMPDIR="$GT" GATE_NEW="$GX/new.kspec" $K codebench gate --dir "$GX" --katana "$GX/agent.sh" --model "$D/llama.gguf" --spec "$GX/new.kspec" --timeout 20 "$@"; }
 : > "$GX/order.txt"; : > "$GX/order2.txt"
-GATE_ORDER="$GX/order.txt" GATE_BASE="g-a g-b" GATE_CAND="g-a g-c g-d replay-x" gate --base-spec "$GX/old.kspec" --extra "$GX/extra" --repeat 2 --out "$GX/g1.json" > "$GX/g1.out" 2>&1; rc1=$?
-GATE_ORDER="$GX/order2.txt" GATE_BASE="g-a g-b" GATE_CAND="g-a" gate --tasks 'g-a,g-b' --out "$GX/g2.json" > "$GX/g2.out" 2>&1; rc2=$?
+rc1=0; GATE_ORDER="$GX/order.txt" GATE_BASE="g-a g-b" GATE_CAND="g-a g-c g-d replay-x" gate --base-spec "$GX/old.kspec" --extra "$GX/extra" --repeat 2 --out "$GX/g1.json" > "$GX/g1.out" 2>&1 || rc1=$?
+rc2=0; GATE_ORDER="$GX/order2.txt" GATE_BASE="g-a g-b" GATE_CAND="g-a" gate --tasks 'g-a,g-b' --out "$GX/g2.json" > "$GX/g2.out" 2>&1 || rc2=$?
 rej2=no; [ -s "$GX/new.kspec.rejected" ] && rej2=yes
-GATE_ORDER="$GX/order3.txt" GATE_BROKEN=1 GATE_BASE="" GATE_CAND="" gate --tasks 'g-a' --out "$GX/g3.json" > "$GX/g3.out" 2>&1; rc3=$?
-GATE_ORDER="$GX/order4.txt" GATE_BASE="g-a" GATE_CAND="g-a" gate --tasks 'g-a,g-b' --out "$GX/g4.json" > "$GX/g4.out" 2>&1; rc4=$?
+rc3=0; GATE_ORDER="$GX/order3.txt" GATE_BROKEN=1 GATE_BASE="" GATE_CAND="" gate --tasks 'g-a' --out "$GX/g3.json" > "$GX/g3.out" 2>&1 || rc3=$?
+rc4=0; GATE_ORDER="$GX/order4.txt" GATE_BASE="g-a" GATE_CAND="g-a" gate --tasks 'g-a,g-b' --out "$GX/g4.json" > "$GX/g4.out" 2>&1 || rc4=$?
 rej4=no; [ -e "$GX/new.kspec.rejected" ] && rej4=yes
-GATE_ORDER="$GX/order6.txt" GATE_BASE="g-a" GATE_CAND="g-a" GATE_BADCAND=4 gate --tasks 'g-a' --out "$GX/g6.json" > "$GX/g6.out" 2>&1; rc6=$?
-TMPDIR="$GT" $K codebench gate --dir "$GX" --katana "$GX/agent.sh" --model "$D/llama.gguf" --spec "$GX/nao-existe.kspec" > "$GX/g5.out" 2>&1; rc5=$?
+rc6=0; GATE_ORDER="$GX/order6.txt" GATE_BASE="g-a" GATE_CAND="g-a" GATE_BADCAND=4 gate --tasks 'g-a' --out "$GX/g6.json" > "$GX/g6.out" 2>&1 || rc6=$?
+rc5=0; TMPDIR="$GT" $K codebench gate --dir "$GX" --katana "$GX/agent.sh" --model "$D/llama.gguf" --spec "$GX/nao-existe.kspec" > "$GX/g5.out" 2>&1 || rc5=$?
 python3 - "$GX" "$rc1" "$rc2" "$rc3" "$rc4" "$rc5" "$rc6" "$rej2" "$rej4" <<'EOP' || fail=1
 import json, sys
 gx = sys.argv[1]; rc = [int(x) for x in sys.argv[2:8]]; rej2, rej4 = sys.argv[8], sys.argv[9]
@@ -106,7 +107,7 @@ esac
 EOS
 chmod +x "$NX/katana.sh"
 NX="$NX" NIGHT_RCS="0 1" KATANA_INHIBITED=1 KATANA="$NX/katana.sh" KATANA_TRAINING="$NX/train" KATANA_SPECS="$NX/specs" CUR="$NX/train/cur" \
-  GATE_EXTRA="$NX/no-extra" bash tools/night/continuous-run.sh > "$NX/out.txt" 2>&1
+  GATE_EXTRA="$NX/no-extra" bash tools/night/continuous-run.sh > "$NX/out.txt" 2>&1 || true      # o resultado e conferido abaixo
 NL=$(ls "$NX/train"/continuous-*.log 2>/dev/null | head -1)
 if [ "$(cat "$NX/specs/katana.kspec" 2>/dev/null)" = "spec da rodada 1" ] && grep -q "^1 gate .*--spec $NX/st/r1.kspec" "$NX/st/gate-args" \
    && ! grep "^1 " "$NX/st/gate-args" | grep -q -- "--base-spec" && grep -q "^2 gate .*--spec $NX/st/r2.kspec .*--base-spec $NX/specs/katana.kspec" "$NX/st/gate-args" \
