@@ -95,6 +95,45 @@ model and nothing was measured at task level.**
   line checks removed). The next curriculum must be regenerated with this loop, since the notes the examples contain
   changed.
 
+## Update (2026-12-05): cold-expert deferral on by default, with a mass budget
+
+Owner's decision: deferral stays on. `KATANA_MOE_DEFER=0` gives the exact mode (comparisons, equality tests).
+New default: only the lowest-weight cold experts, up to half of the layer's router mass
+(`KATANA_MOE_DEFER_MASS=0.5`; 1 = defer all cold experts as before), go after the next mixer; the heavier cold
+experts run before it, still overlapped with the hot experts on the GPU.
+
+Measured (Qwen3.6 Q4_K_M, prompts `p1-p3` of the mixed-precision study, 96 generated tokens, greedy, the exact run's
+tokens forced on every variant, `KATANA_NOHEAT=1`, single runs, speed noise about +-1 tok/s):
+
+| variant | mean KL per token (p1 / p2 / p3) | argmax agreement | tok/s (exact: 22.2 / 22.6 / 24.0) |
+|---|---|---|---|
+| defer all (old) | 4.1e-2 / 4.6e-2 / 4.9e-2 | 0.958 / 0.948 / 0.896 | 28.4 / 30.5 / 29.3 |
+| mass 0.6 | 1.6e-2 / 7.8e-3 / 3.5e-2 | 0.948 / 0.969 / 0.948 | 27.7 / 28.4 / 29.9 |
+| **mass 0.5 (default)** | 1.3e-2 / 4.6e-3 / 2.1e-2 | 0.958 / 0.969 / 0.948 | 27.7 / 28.6 / 29.8 |
+| mass 0.4 | 9.8e-3 / 2.9e-3 / 1.2e-2 | 0.958 / 0.990 / 0.969 | 26.0 / 27.3 / 28.9 |
+| mass 0.25 / 0.1 (p1) | 3.9e-3 / 1.9e-3 | 0.990 / 0.958 | 24.3 / 22.6 |
+| skip layer 0 / layers 0-3 (p1) | 2.7e-2 / 3.1e-2 | 0.938 / 0.948 | 27.4 / 27.0 |
+| defer only into DeltaNet / attention (p1) | 3.4e-2 / 1.0e-2 | 0.958 / 0.969 | 26.8 / 22.9 |
+
+Where the drift comes from (p1, per-layer taps of the feed-forward input, deferred vs exact):
+- The cold experts carry most of the router mass (50-96% per layer without a heat file) and their weighted sum is
+  12-24% of the residual norm. Deferring them gives a relative error of 26% in the feed-forward input of layer 1
+  already (layer 0's cold experts missing from layer 1's DeltaNet), rising to 40-46% in the middle layers; it does
+  not grow along the generation (steady 25-45% at the last layer).
+- One-step impulse (`KATANA_MOE_DEFER_AT=10`, deferral on one token only): 15% error at the last layer on that
+  token, 2-8% on the next 5 tokens, 1-3% afterwards (the recurrent state and the K/V cache keep a small residue);
+  mean KL 1.6e-3 over the following 22 tokens. So most of the error is the per-step part; accumulation through state roughly
+  doubles it.
+- DeltaNet layers dominate (deferring only into the 30 DeltaNet layers gives 85% of the KL); attention-only
+  deferral gives little error but no speed.
+- Rejected corrections: predicting the cold sum from the previous token at the same layer (cosine 0.05-0.23, at most
+  ~5% error reduction); exact recomputation or a first-order fix of the mixer after the cold experts arrive (costs
+  about one more mixer on the GPU, serial, which is the time the overlap saves).
+- Diagnostics added (all env, no effect when unset): `KATANA_FORCE_TOKENS`, `KATANA_SAVE_TOKENS`,
+  `KATANA_DUMP_GENLOGITS`, `KATANA_TAPDUMP`, `KATANA_MOE_DEFERSTATS`, `KATANA_MOE_DEFER_AT`,
+  `KATANA_MOE_DEFER_INTO=lin|att`, `KATANA_MOE_DEFER_FROM=n`.
+- Task-level agreement (codebench) still decides; not run here.
+
 ## Update (2026-12-05): generation profile per token and cold-expert deferral (opt-in)
 
 Branch `worktree-agent-af45d01e8411229a3`. Qwen3.6-35B-A3B Q4_K_M, RTX 3050 4 GB, 8 pool threads, 20-token prompt +

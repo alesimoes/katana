@@ -133,7 +133,8 @@ static void vk_moe_ffn_x(Model *m, const Layer *L, int l, KvkBuf nnorm);
 static int (*vk_defer_emit)(Model *m, int l);
 static int vk_defer_done;
 /* adiamento parcial (KATANA_MOE_DEFER_MASS=f): so os frios de menor peso, ate a fracao f da massa do roteador da
-   camada, ficam para depois do misturador; os outros rodam antes, ainda sobrepostos aos quentes. 1 = todos */
+   camada, ficam para depois do misturador; os outros rodam antes, ainda sobrepostos aos quentes. 1 = todos.
+   Padrao 0,5 (medido em 3 prompts, 96 tokens forcados): KL media 2-10x menor que adiar todos, quase o mesmo ganho */
 static float vk_defer_mass = -1.0f;
 /* diagnostico (KATANA_MOE_DEFERSTATS=arquivo): uma linha por camada com frios adiados: posicao, camada, frios,
    adiados, massa dos frios, massa adiada, |soma adiada|, |residual|, cosseno da soma adiada com a do token anterior */
@@ -203,7 +204,7 @@ static void vk_moe_ffn_x(Model *m, const Layer *L, int l, KvkBuf nnorm) {
     }
     int n_early = 0;        /* frios que rodam antes do misturador seguinte (os de maior peso) */
     float wsum = 0.0f, wcold = 0.0f, wdef = 0.0f;
-    if (vk_defer_mass < 0.0f) { const char *s = getenv("KATANA_MOE_DEFER_MASS"); vk_defer_mass = s ? (float)atof(s) : 1.0f; }
+    if (vk_defer_mass < 0.0f) { const char *s = getenv("KATANA_MOE_DEFER_MASS"); vk_defer_mass = s ? (float)atof(s) : 0.5f; }
     if (n_cpu > 0 && vk_defer_emit && !nnorm.b) {
         for (int j = 0; j < K; j++) wsum += moe.w[j];
         for (int i = 1; i < n_cpu; i++)         /* frios em ordem de peso decrescente */

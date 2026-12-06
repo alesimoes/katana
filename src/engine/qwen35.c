@@ -686,7 +686,7 @@ static void qn_layer(Model *m, const Layer *L, int l, int pos) {
    o compartilhado e cada especialista quente rodam sobre as colunas dos seus tokens (moe_gath, mm glu e down com
    a vaga por deslocamento, moe_scat soma pesada); os frios rodam na CPU enquanto isso e sobem somados. */
 static struct {
-    int on, NK, NV, CH, nrot, kmap, dim, P, dnstep, blk, cpuatt, pos1, r1, moedn, defer, defer_at, defer_into;   /* r1: roteador de um token na GPU; defer: adiamento dos frios */
+    int on, NK, NV, CH, nrot, kmap, dim, P, dnstep, blk, cpuatt, pos1, r1, moedn, defer, defer_at, defer_into, defer_from;   /* r1: roteador de um token na GPU; defer: adiamento dos frios */
     float *hq, *hk, *hv, *ho, *hT;          /* atencao na CPU (cpuatt): q/portao, k, v e saida por token */
     Mat *wab;                               /* por camada linear: [alpha | beta] float */
     KvkBuf qkv, z, ab, o, qg;               /* um token */
@@ -984,6 +984,7 @@ static void vkq_setup(Model *m) {
     vkq.defer = !(getenv("KATANA_MOE_DEFER") && atoi(getenv("KATANA_MOE_DEFER")) == 0);
     /* diagnostico: KATANA_MOE_DEFER_AT=n adia so no n-esimo token gerado (resposta a um passo);
        KATANA_MOE_DEFER_INTO=lin|att adia so quando a camada seguinte e DeltaNet / atencao */
+    vkq.defer_from = getenv("KATANA_MOE_DEFER_FROM") ? atoi(getenv("KATANA_MOE_DEFER_FROM")) : 0;
     vkq.defer_at = getenv("KATANA_MOE_DEFER_AT") ? atoi(getenv("KATANA_MOE_DEFER_AT")) : 0;
     vkq.defer_into = getenv("KATANA_MOE_DEFER_INTO") ? (!strcmp(getenv("KATANA_MOE_DEFER_INTO"), "lin") ? 1 : !strcmp(getenv("KATANA_MOE_DEFER_INTO"), "att") ? 2 : 0) : 0;
     if (getenv("KATANA_MOE_DEFERSTATS")) vk_dstats = fopen(getenv("KATANA_MOE_DEFERSTATS"), "w");
@@ -1082,7 +1083,7 @@ static float *vk_qn_forward_1(Model *m, int want_logits) {
         moe_lg_ext = vkq.r1 ? gx.xn + d : NULL;
         /* adiamento: so quando o misturador seguinte nao precisa esperar a GPU (DeltaNet, ou atencao na GPU) */
         vk_defer_emit = vkq.defer && l + 1 < c->n_layers && (m->layers[l + 1].lin || !vkq.cpuatt)
-                        && (!vkq.defer_at || gprof.tok == vkq.defer_at)
+                        && l >= vkq.defer_from && (!vkq.defer_at || gprof.tok == vkq.defer_at)
                         && (!vkq.defer_into || (vkq.defer_into == 1) == (m->layers[l + 1].lin != 0)) ? vkq_mix_1 : NULL;
         vk_defer_done = 0;
         vk_moe_ffn(m, L, l);
