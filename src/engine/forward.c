@@ -1438,6 +1438,14 @@ static void moe_report(void) {
             (unsigned long long)gx.loads, (unsigned long long)gx.conv, (unsigned long long)gx.evict, gx.t_up, gx.t_read);
 }
 
+/* diagnostico da geracao: KATANA_TAPDUMP=arquivo grava a entrada do feed-forward de cada camada nos tokens gerados
+   (int pos, int camada, float[dim]) */
+static FILE *gen_tapf; static int gen_tap_from, gen_tap_d;
+static void gen_tap(int l, int pos, const float *x) {
+    if (pos < gen_tap_from) return;
+    fwrite(&pos, 4, 1, gen_tapf); fwrite(&l, 4, 1, gen_tapf); fwrite(x, 4, (size_t)gen_tap_d, gen_tapf);
+}
+
 static int generate(Model *m, const char *text, int max_tokens, float temp, int echo) {
     const Config *c = &m->cfg;
     const Tokenizer *tk = &m->tk;
@@ -1479,13 +1487,29 @@ static int generate(Model *m, const char *text, int max_tokens, float temp, int 
         if (fl) { fwrite(lg, sizeof(float), V, fl); fclose(fl); }
     }
     if (echo && !json) { fputs(text, stdout); fflush(stdout); }
+    /* diagnostico: KATANA_FORCE_TOKENS=arquivo (ids em texto) forca os tokens gerados (comparar modos no mesmo
+       caminho); KATANA_SAVE_TOKENS grava os gerados; KATANA_DUMP_GENLOGITS grava os logits de cada passo (float32) */
+    int *frc = NULL, nfrc = 0;
+    FILE *fsave = getenv("KATANA_SAVE_TOKENS") ? fopen(getenv("KATANA_SAVE_TOKENS"), "w") : NULL;
+    FILE *fgl = getenv("KATANA_DUMP_GENLOGITS") ? fopen(getenv("KATANA_DUMP_GENLOGITS"), "wb") : NULL;
+    if (getenv("KATANA_FORCE_TOKENS")) {
+        FILE *ff = fopen(getenv("KATANA_FORCE_TOKENS"), "r");
+        int t, cap = 0;
+        while (ff && fscanf(ff, "%d", &t) == 1) { if (nfrc == cap) { cap = cap ? 2 * cap : 256; frc = realloc(frc, (size_t)cap * sizeof(int)); } frc[nfrc++] = t; }
+        if (ff) fclose(ff);
+    }
+    if (frc || fgl) ks4 = NULL;
+    if (getenv("KATANA_TAPDUMP") && (gen_tapf = fopen(getenv("KATANA_TAPDUMP"), "wb"))) { gen_tap_from = pos; gen_tap_d = c->dim; layer_tap = gen_tap; }
 
 #define EMIT_TOKEN(t) { if ((t) == c->eos || (tk->toktype && tk->toktype[t] == 3)) { stop = 1; } \
     else { print_token(tk, (t), stdout); fflush(stdout); gen++; ids_push(&ids, (t)); gr_accept(t); } }
 
     while (!stop && gen < max_tokens && pos < c->ctx) {
         g_gr.left = max_tokens - gen;
+        if (fgl) fwrite(lg, sizeof(float), V, fgl);
         int next = sample_c(lg, V, temp, c->eos), draft[3];
+        if (gen < nfrc) next = frc[gen];
+        if (fsave) fprintf(fsave, "%d\n", next);
         EMIT_TOKEN(next)
         if (stop) break;
         /* aposta so com rascunho disponivel e taxa de acerto que pague a passada em lote */
@@ -1520,6 +1544,11 @@ static int generate(Model *m, const char *text, int max_tokens, float temp, int 
         }
     }
 #undef EMIT_TOKEN
+    if (fsave) fclose(fsave);
+    if (fgl) fclose(fgl);
+    if (gen_tapf) { fclose(gen_tapf); gen_tapf = NULL; layer_tap = NULL; }
+    free(frc);
+    if (vk_dstats) fflush(vk_dstats);
     lk_finish(m);
     gr_off();
     double t2 = now_sec();
