@@ -18,6 +18,7 @@ Four front ends over one agent. Console and desktop spawn the same loop; `katana
 | Desktop | Qt 6 / QML, no browser. Conversations, tool cards, plan, context meter, image mode, embedded terminal on a real pty, secret-input dialog for password prompts (the secret goes to the program, never to the model), mid-task message box. | `desktop-qt/` | **working** | Selftest with real events and a stand-in engine. The pty terminal and password dialog are new: compiled and narrowly checked. Linux only. |
 | `katana web` | The desktop UI in a local browser tab with a token. | `web/`, `src/app/webui.c` | **partial** | Checked by screenshots against a stand-in engine, never with the real model. |
 | `katana serve` | Chat-completions HTTP API (`/v1/chat/completions`) with client-side tools (sampler parameters accepted; `image_url` parts when a projector is loaded) and `--agent` for `/v1/agent/sessions`. | `src/app/server.c`, `openai.c`, `agentapi.c` | **partial** | Tested with tiny models and fixed output, not with Qwen3.6; one agent session at a time. |
+| `setup`, `pull`, `update`, `install` | `katana hw` probes the machine, `catalog`/`pull` download sha256-pinned files, `setup` picks a model and extras; `update` rebuilds, checks and swaps the installed program; `install`/`adopt` put it on the path. | `src/app/catalog.c`, `update.c`, `launch.c` | **partial** | Compiled; no download or update run for this page. |
 
 ### L7. Image engine
 
@@ -55,6 +56,7 @@ Per-folder index (`katana coder`, root by `katana init`), queried by `Find` and 
 | `Symbols` | `def`, `refs`, `callers`, `callees`, `uses`, `outline`, `at`, `deps`, `impact`, `flow` (links by equal text keys), `tree`. | `src/coder/symindex.c`, `symquery.c`, `flow.c`, `symtool.c` | **working** | Callers are by equal name, not name resolution. |
 | `Edit` by symbol | Fresh parse, new text indented by the engine, bracket and scanner checks and the language syntax tool run before the write; a refused edit leaves the file untouched; findings graded `[structural]`, `[derived]`, `[lsp NAME]`. | `src/coder/symedit.c`, `src/tools/edit.c` | **working** | `tools/tooltest/symedit.sh`. |
 | LSP diagnostics | Optional, before and after an edit. | `src/tools/lsp.c` | **partial** | Only against a fake server; no real language server exercised. |
+| Text keys, pattern KB | Links by equal text keys (events, routes, environment, messages; `katana coder flow`) and a knowledge base of code patterns (`katana coder kb`). | `src/coder/keys.c`, `flow.c`, `kb.c` | **partial** | Built; not measured. |
 
 ### L4. UIOE
 
@@ -65,6 +67,10 @@ The layer before the model, in C, no model call: Interpret, Classify, Route, Ret
 | U0 to U4 | Context/session/request objects, trace, request state; interpret (entities, language, task kind), classify, route plan with confidence gates; orchestrator state machine, per-task pipelines, evidence graph, fusion, re-reading of cited lines, deadlines and circuit breaker; Context Builder and the `uioe_prepare` hook in `loop.c`. | `src/uioe/types.c`, `registry.c`, `interpret.c`, `classify.c`, `route.c`, `orch.c`, `pipes.c`, `evgraph.c`, `verify.c`, `budget.c`, `ctxb.c`, `api.c` | **partial** | Compiled and checked by hand (`katana uioe ask --pack`, the loop on a tiny random model). The model was not trained for the block and its effect on answers was not measured. |
 | Connectors | `code.*`, `file.*`, `docs.*`, `place.resolve` over the code index; U5 facades answering `Find` and `Symbols` on the same engine; U8 `memory.recall` (memory as dated, low-confidence evidence); U9 `web.fetch` (a page as an evidence node with URL and time). | `src/uioe/conn_code.c`, `conn_file.c`, `conn_memory.c`, `conn_web.c`, `facade.c` | **partial** | URLs typed by the user are read before the model even with `KATANA_UIOE_WEB=0`; web search and the best result page only with `KATANA_UIOE_WEB=1`. The live web path was not run. |
 | Not built | Result cache, `session.facts`, history and skill connectors, external connectors through MCP (financial, legal, databases), trust classes against prompt injection. | `docs/uioe.md` | **planned** | Designed only. |
+| Evidence graph, verify | Fusion and ordering of what the connectors return; the cited lines are re-read before they enter the block. | `src/uioe/evgraph.c`, `verify.c` | **partial** | Built; no model run. |
+| Freshness axis | Decides whether a request needs current information: rule detector, linear classifier, embedding prototypes. | `src/uioe/fresh_rules.c`, `fresh_linear.c`, `fresh_embed.c` | **partial** | Compiled; not measured. |
+| Deadlines, circuit breaker | One call per connector with a deadline; a breaker stops a connector that keeps failing. | `src/uioe/budget.c` | **partial** | Built. |
+| `docs.search`, `web.search` | Hybrid search in documents (words, vectors, rank fusion); web search over the source router of `src/agent/websrc.c`. | `src/uioe/conn_docs.c`, `conn_web.c` | **partial** | Built; narrow checks. |
 
 ### L3. Agent and tools
 
@@ -83,6 +89,14 @@ The loop: prompt, model, tool call, result as data, repeat until a text answer. 
 | `LSP` | definition, references, diagnostics. | `src/tools/lsp.c` | **partial** | 39 checks against a fake server. |
 | `Render` | Calls the image engine: `image`, `request`, `brief`, `engine` (stable or flux); not declared in the prompt, called by name; stable first, ask the user, FLUX only after approval. | `src/tools/render.c` | **working** | Check script with the image engine and with a fake one; GPU sharing open (L7). |
 | Safety model | Every call is shown and logged; results are data, not instructions; no confirmation by default (`KATANA_CONFIRM=1` asks). `Write`/`Edit` are refused outside the working folder (`KATANA_WRITE_SCOPE=0`, `KATANA_WRITE_ROOTS`); a plain `rm` goes to `~/.katana/trash`; web tools refuse private addresses. `Bash` is not confined. | `src/agent/loop.c`, `brief.c` | **partial** | The untrusted-content gap is known and postponed (`docs/plan.md` T2). |
+| Context compaction | Summary that keeps decisions and open errors, recent files appended; exposes the truncation policy to the training import. | `src/agent/context.c` | **working** | `katana compacttest`. |
+| Request context block | One block per request at the end of the user turn, labeled as information; folder change, undo, plan mode, todo list and UIOE items go in it. | `src/agent/reqctx.c` | **partial** | `tools/tooltest/reqctx.sh`; no model run. |
+| Call reader per format | Reads tool calls in XML, GLM and Gemma 4 native formats and dispatches them; the call grammar repairs malformed calls. | `src/agent/dispatch.c`, `fmt_glm.c`, `fmt_gemma4.c` | **working** | `katana calltest`. |
+| Reuse, request card | A repeated read-only call is answered from the result still in context (`KATANA_REUSE`); facts the user already gave are kept. | `src/agent/reuse.c`, `reqcard.c` | **partial** | `tools/tooltest/reuse.sh`; nothing measured. |
+| Teacher mode | A larger model answers in place of the local one, through an external program (`plugins/teacher-external`). | `src/agent/teacher.c` | **working** | Scripted teachers in `tools/traintest`. |
+| Background jobs | `Bash` in background, `Monitor`, `TaskStop`; a reaper ends the agent's commands when it dies. | `src/agent/jobs.c`, `reaper.c`, `src/tools/bash.c` | **partial** | Narrow checks. |
+| Plan mode, undo, trash | Read-only until the user approves (`/plan`, `/go`); `/undo` restores the previous version of changed files; a plain `rm` goes to the trash. | `src/agent/planmode.c`, `undo.c` | **partial** | `planrun.sh`, `trash.sh`. |
+| Agent log | `katana agentlog`: calls, failures and repeats per tool, and conversation failures in saved sessions. | `src/agent/agentlog.c`, `sessfail.c` | **partial** | `sessfail.sh`; no model run. |
 
 ### L2. Specialization (offline)
 
@@ -92,6 +106,10 @@ Never in the request path.
 |---|---|---|---|---|
 | `specialize`, `train`, `curriculum`, `.kspec` | LoRA-style adapters trained at night so the model follows katana's tool conventions and the context block; the `.kspec` loads into the model graph. | `src/app/specialize.c`, `train*.c`, `curriculum.c` | **partial** | A proof run on the real model (2026-12-05) did not pass the task gate; no spec was promoted ([`specialization.md`](specialization.md)). |
 | `codebench`, task gate | 132 tasks with hidden tests; `run`, `verify`, `compare`, `gate`. Real-model runs go through `tools/heavy.sh` (one at a time, capped RAM). | `src/app/codebench.c`, `tools/codebench/`, `tools/heavy.sh` | **working** | Used for the cold-expert deferral comparison (`comparisons.md` 19). |
+| `gradcheck`, `kerneltest` | Training forward against the engine and gradients against finite differences; CPU training kernels against plain loops. | `src/app/train*.c`, `main.c` | **working** | `tools/traintest/run.sh` with a tiny model. |
+| `import`, `export`, `learn`, `distill` | Sessions, transcripts and a teacher model working with katana's tools become training data in the model's own format. | `src/app/importer.c`, `transcript.c`, `learn.c`, `distill.c` | **partial** | Used to build curricula; quality not measured. |
+| `knowledge` | Text notes from earlier sessions (build, search, stats). | `src/app/knowledge.c` | **partial** | Built. |
+| Checks | `selftest`, `qtest`, `toktest`, `calltest`, `dialecttest`, `samplertest`, `compacttest`, `snaptest`; script suites in `tools/traintest` and `tools/tooltest`. Real-model jobs only through `tools/heavy.sh`. | `src/app/main.c`, `tools/` | **working** | Results recorded in `docs/`. |
 
 ### L1. Inference engine
 
@@ -115,6 +133,12 @@ One compilation unit (`src/katana.c`), GGUF in, tokens out, no external service.
 | Vision | PNG/JPEG decode, resize, ViT encoder; the `mmproj*.gguf` projector next to the model produces image embeddings; integrated in console, agent and server (`image_url`). | `src/vision/`, `src/app/launch.c`, `openai.c` | **partial** | Compiled; `katana vision` test command; not part of this audit. |
 | EmbeddingGemma | CPU embedder (`katana embed`), matches the reference implementation; used by tools only to reorder candidates, never to decide or exclude. | `src/app/embed.c`, `embsvc.c` | **partial** | Wired by hand into some tools; an embedder-loading race in the pool was fixed (`pool_for` now has one owner at a time) and is not re-measured. |
 | Catalog, `setup`, convert, quantize | Catalog items have a kind (`llm`, `vision`, `embedder`, `image`) and may hold several files, each pinned by sha256; `katana setup` picks an LLM and the extras. `convert` turns a Hugging Face checkpoint into GGUF. | `src/app/catalog.c`, `convert.c` | **partial** | Compiled only; `convert` checked on tiny checkpoints; the converted files are on Hugging Face, pinned in the catalog by revision. |
+| Model profile (`prepare`) | Measures real RAM and VRAM and decides the expert arena and bundle on its own; recommends a quantization. | `src/engine/prepare.c` | **partial** | Compiled; narrow checks. |
+| Graphs per architecture | `qwen35moe` (Gated DeltaNet + gated attention, MoE) is the working path; Gemma 4, GLM-4, gpt-oss, DeepSeek-V2 (MLA), Qwen3 MoE and dense graphs are implemented; SmallThinker runs on the CPU only; Granite 4.0 hybrid (Mamba-2) and Qwen3.8-Flash-Next (`qwen4exp`) are under construction. | `src/engine/qwen35.c`, `vk_gemma4.c`, `vk_moe.c`, `smallthinker.c`, `granite.c`, `qwen4exp.c` | **partial** | Qwen3.6 working; SmallThinker not checked against the reference engine; the last two partial. |
+| Batched prefill | The prompt runs in batches with cooperative-matrix kernels on Vulkan. | `src/engine/vk_dense.c`, `qwen35.c` | **working** | Throughput in `docs/comparisons.md`. |
+| Output head shortlist | Certified top-k output head on the CPU from an offline factorization (`katana svdhead`); exact for top-k sampling. | `src/engine/headshort.c`, `src/app/svdhead.c` | **disabled** | Off by default (`KATANA_HEAD_SHORTLIST=1`). |
+| State snapshots | Recurrent state kept in RAM so the agent can step back. | `src/agent/snapshots.c`, `src/app/snaptest.c` | **partial** | `katana snaptest`. |
+| GPU release | When the agent calls `Render`, it frees its VRAM and rebuilds it afterwards, context saved and restored (Qwen3.6 on Vulkan only). | `src/engine/gpu_suspend.c`, `src/tools/render.c` | **partial** | Compiled; `KATANA_GPU_SUSPEND=0` turns it off. |
 
 ### L0. Hardware and backends
 
