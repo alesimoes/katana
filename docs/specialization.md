@@ -394,7 +394,7 @@ tokens. With the new recipe (request windows of 1,714 tokens on average, the anc
 11.1 tokens/s: 157 s per window, 666 s per step of 4 windows. A night of 10 hours is about 50 steps. **That is the
 real limit of this pipeline today**: a 300-step run with production windows needs more than two days.
 
-**Trainer speed work of 2026-12-05 (branch `worktree-agent-a47ca30479e5ef045`).** Measured on the same data and recipe,
+**Trainer speed work of 2026-12-05 (in `main`).** Measured on the same data and recipe,
 2048-token request windows, short runs, machine shared with other agents (load 4 to 14), one run per variant, so the
 figures are indicative:
 
