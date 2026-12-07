@@ -1,6 +1,6 @@
 # katana: architecture
 
-Layers L0 to L8 with every module and every connection between them, status read from the repository on 2026-11-27, with the rows that changed since updated on 2026-12-07 (the diagram is still the one of 2026-11-27). Nothing here is a new measurement: "working" means a recorded test or measurement exists; "partial" mostly means compiled and narrowly checked, not measured on the model.
+Layers L0 to L8 with every module and every connection between them, status read from the repository on 2026-11-27; what changed since was checked against the code and the documents on 2026-12-07. Nothing was newly measured for this page: "working" means a recorded test or measurement exists; "partial" mostly means compiled and narrowly checked, not measured on the model.
 
 ![katana architecture](img/architecture.svg)
 
@@ -114,7 +114,7 @@ One compilation unit (`src/katana.c`), GGUF in, tokens out, no external service.
 | Lookup decoding | Draft from the context, verified in one batched pass; output identical to plain generation. | `src/engine/lookup.c` | **disabled** | Off by default (`KATANA_LOOKUP=1`). Measured 0.7x to 0.8x of plain generation: on the CPU a verify pass costs about 3 plain tokens (`docs/optimization-roadmap.md`). |
 | Vision | PNG/JPEG decode, resize, ViT encoder; the `mmproj*.gguf` projector next to the model produces image embeddings; integrated in console, agent and server (`image_url`). | `src/vision/`, `src/app/launch.c`, `openai.c` | **partial** | Compiled; `katana vision` test command; not part of this audit. |
 | EmbeddingGemma | CPU embedder (`katana embed`), matches the reference implementation; used by tools only to reorder candidates, never to decide or exclude. | `src/app/embed.c`, `embsvc.c` | **partial** | Wired by hand into some tools; an embedder-loading race in the pool was fixed (`pool_for` now has one owner at a time) and is not re-measured. |
-| Catalog, `setup`, convert, quantize | Catalog items have a kind (`llm`, `vision`, `embedder`, `image`) and may hold several files, each pinned by sha256; `katana setup` picks an LLM and the extras. `convert` turns a Hugging Face checkpoint into GGUF. | `src/app/catalog.c`, `convert.c` | **partial** | Compiled only; `convert` checked on tiny checkpoints; the converted files are pinned in the catalog by revision. |
+| Catalog, `setup`, convert, quantize | Catalog items have a kind (`llm`, `vision`, `embedder`, `image`) and may hold several files, each pinned by sha256; `katana setup` picks an LLM and the extras. `convert` turns a Hugging Face checkpoint into GGUF. | `src/app/catalog.c`, `convert.c` | **partial** | Compiled only; `convert` checked on tiny checkpoints; the converted files are on Hugging Face, pinned in the catalog by revision. |
 
 ### L0. Hardware and backends
 
@@ -152,18 +152,22 @@ One compilation unit (`src/katana.c`), GGUF in, tokens out, no external service.
 - **`.kspec`**: LoRA-style specialization adapter; `.kcode` is a code spec, a different file.
 - **brief**: the one-line text prompt the `Render` tool sends to the image engine.
 - **expert cache**: MoE experts in VRAM slots by heat; cold experts run on the CPU from the mapped file.
+- **model dialect**: the conversation pieces (turns, reasoning, tool calls and results) read from the model's own chat template (`docs/dialect.md`).
+- **deferral**: the lightest cold experts of a layer enter the result after the next layer's mixer; faster, and the output changes.
+- **expert bundle (`.exb`)**: a file written by `katana bundle` with each expert's matrices side by side, for the RAM tier.
+- **codebench**: the local task benchmark: each task is judged by tests the agent never sees.
 
 ## Status
 
 - **working**: built, and a recorded test, selftest or measurement shows it doing its job; it may never have run with the real model.
-- **partial**: built, but not measured, not run with the real model, or limited to part of the design. Everything added in the last days (pty terminal, web router and fetch connector, sampler, Vulkan prefix cache, cold-expert kernels, prefetch thread) is here: compiled plus narrow synthetic checks only.
+- **partial**: built, but not measured, not run with the real model, or limited to part of the design. Recent additions such as the pty terminal, the web router and fetch connector, the sampler, the Vulkan prefix cache and the cold-expert kernels are here.
 - **planned**: designed in a document, not built.
-- **disabled**: built, measured, and switched off because the measurement did not justify it.
+- **disabled**: built and switched off by default, because a measurement did not justify it or because it is lossy and not accepted yet.
 
 ## What this audit could not verify
 
-- Nothing here was measured again. Figures cited in `docs/` were taken on one machine (RTX 3050 Laptop 4 GB, Linux) on earlier dates, and nothing about the changes of the last days was measured on the model.
-- The engine was not rebuilt and no test was run for this page; status comes from the code present and the checks the documents record. Component names and file lists were checked against `src/` and `docs/` on 2026-11-27.
+- Nothing here was measured again. Figures cited in `docs/` were taken on one machine (RTX 3050 Laptop 4 GB, Linux) on earlier dates, and many recent changes were never measured on the model.
+- The engine was not rebuilt and no test was run for this page; status comes from the code present and the checks the documents record. Component names and file lists were checked against `src/` and `docs/` on 2026-11-27; on 2026-12-07 only what changed since then was checked again.
 - Whether the UIOE, the tool set, the grammar, the sampler or the index improve the real model's answers is unknown: no Qwen3.6 measurement of them is recorded.
 - Windows was not built after the recent work. Specialization and codegen were judged from code and notes; the codegen tests were not re-run.
 - Some older notes still carry stale status lines (for example the code-index design note and the embedding notes).

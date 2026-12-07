@@ -1,6 +1,6 @@
 # Distribution
 
-How the converted model files and the Linux binary are meant to be published. Everything here is prepared but nothing has been uploaded: the scripts in `tools/release/` only act when the owner runs them. Nothing in this plan was measured or tested.
+How the converted model files and the Linux binary are published. The GitHub repository and the two Hugging Face repos `alesimoes/katana-embeddinggemma` and `alesimoes/katana-flux2-klein` are public (checked on 2026-12-07: HTTP 200 without a token). There is no binary release yet. The scripts in `tools/release/` only act when the owner runs them. Nothing here was measured.
 
 ## What is hosted where
 
@@ -11,7 +11,7 @@ How the converted model files and the Linux binary are meant to be published. Ev
 | Stable Diffusion 1.5 render files (3 files, about 5.3 GB) | `<owner>/katana-sd15`, **not publishable yet** (license BLOCKED) | none |
 | Linux x86_64 binary | GitHub release asset `katana-linux-x86_64.tar.gz` | `tools/release/package-linux.sh` |
 
-Repos are created private; `--public` is an explicit choice. The sha256 and size of every hosted file are in `tools/release/MANIFEST.txt` (regenerate with `tools/release/manifest.sh`).
+The upload script creates repos private; `--public` is an explicit choice. The sha256 and size of every hosted file are in `tools/release/MANIFEST.txt` (regenerate with `tools/release/manifest.sh`).
 
 The files are format conversions only (GGUF re-encoding and quantization), with no retraining. Cards say so.
 
@@ -19,7 +19,7 @@ The files are format conversions only (GGUF re-encoding and quantization), with 
 
 The catalog is fixed in the engine (`src/app/catalog.c`): each item names a repo, an exact revision (commit sha) and the sha256 of the file. `katana pull <id>` downloads from `https://huggingface.co/<repo>/resolve/<rev>/<file>` with curl, resumes interrupted downloads and verifies the sha256. Pinning the revision means a later change to the repo cannot alter what katana downloads.
 
-Today the catalog has only the two chat models. To make the hosted files pullable, each file needs an entry with: `repo` = `<owner>/katana-...`, `rev` = the commit sha printed by `hf-upload.sh`, `sha` and `bytes` = from `MANIFEST.txt`. A private repo needs a Hugging Face token at download time, so the catalog entries should only be switched on once the repos are public. `katana setup` uses the same catalog.
+The catalog has the two chat models, the vision projector, the embedder and the FLUX.2 klein files. A new hosted file needs an entry with: `repo` = `<owner>/katana-...`, `rev` = the commit sha printed by `hf-upload.sh`, `sha` and `bytes` = from `MANIFEST.txt`. A private repo needs a Hugging Face token at download time (`HF_TOKEN`), so an entry should only be added once its repo is public. `katana setup` uses the same catalog.
 
 ## Licence status per file
 
@@ -44,6 +44,6 @@ Details and quotes are in `tools/release/LICENSES.md`.
 2. Dry run, which prints repos, files and sizes and sends nothing: `sh tools/release/hf-upload.sh <owner>`.
 3. Upload for real, private first: `sh tools/release/hf-upload.sh <owner> --yes`. Check the repos on the site, then publish by rerunning with `--public` or by changing visibility in the repo settings. The script prints the commit sha of each upload.
 4. Paste the revisions, sha256 and sizes into `src/app/catalog.c`, build, commit.
-5. Open the DeepMind license link from the EmbeddingGemma card (see above) before making that repo public.
+5. Open the DeepMind license link from the EmbeddingGemma card (see above) and confirm it is Apache 2.0. The repo is already public; this document does not record that the check was made.
 6. Resolve the SD 1.5 license problem (add license texts and restrictions, write `cards/katana-sd15.md`) or leave that group unpublished.
-7. The GitHub repository is private. Either make it public, or create a separate releases-only public repo and attach the tarball there, so the source stays private.
+7. The GitHub repository is public: attach the tarball to a release there.

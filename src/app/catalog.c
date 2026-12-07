@@ -13,8 +13,8 @@
 
 /* organizacao no Hugging Face que hospeda os arquivos convertidos pelo katana (embedder, imagem). */
 #define KATANA_HF_ORG "alesimoes"
-/* revisoes exatas (hash do commit) dos repositorios com os arquivos convertidos, enviados em 2026-11-27 (privados por enquanto:
-   o download so funciona com token ate o repositorio ficar publico). O sha256 e o tamanho abaixo sao conferidos no download.
+/* revisoes exatas (hash do commit) dos repositorios com os arquivos convertidos, enviados em 2026-11-27 (repositorios
+   publicos: o download nao precisa de token). O sha256 e o tamanho abaixo sao conferidos no download.
    O sd15 ainda nao foi enviado (licenca em revisao, ver tools/release/LICENSES.md): a revisao "main" e provisoria. */
 #define KATANA_REV_FLUX "97cc03901b5925c3fe372a63407c9375442fd92c"
 #define KATANA_REV_EMBED "e2057c5b795ebbe0890c8bebe609c53c26792a68"
