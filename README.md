@@ -6,6 +6,7 @@ Big models, small hardware, all on your machine.
 katana reads GGUF models and runs them on the CPU, on the GPU (Vulkan or OpenCL, loaded from the driver at run time, no SDK) or on both
 at once. It is one compilation unit (`src/katana.c`) with nothing linked beyond the C runtime. The inference engine never calls an
 external service; the agent reaches outside the model (web, files, shell, MCP servers) only through tools you can see and log.
+The current focus of the work is one model, **Qwen3.6-35B-A3B**.
 
 **Contents:**
 [Why](#why-katana) ·
@@ -47,7 +48,7 @@ flowchart LR
 
 | | |
 |---|---|
-| **MoE expert cache** | VRAM is a cache of experts, not a place where whole layers must fit. Hot experts run on the GPU, cold ones on the CPU, and a background loader promotes experts that heat up. A token never waits for the disk. |
+| **MoE expert cache** | VRAM is a cache of experts, not a place where whole layers must fit. Hot experts run on the GPU, cold ones on the CPU, and a background loader promotes experts that heat up. A token never waits for the disk. On Qwen3.6 the lightest cold experts are applied late by default, which is faster and [changes the output](#cold-expert-deferral). |
 | **Long context on a small card** | Only the attention layers keep a KV cache (fp16); it can be saved so a session resumes without recomputing its prompt. |
 | **A small, readable engine** | One C file tree you can read and audit, with a `selftest` that checks the GPU and CPU products against exact float math. |
 | **An agent that is part of the product** | Tool calling (files, shell, code search, web, MCP), grammar-constrained JSON, context compaction and a prefix cache. |
@@ -67,8 +68,24 @@ RTX 3050 4 GB, i7-11800H, 64 GB RAM, Linux, Vulkan; measurements of 2026-11-15 t
 
 These are the figures in [`docs/comparisons.md`](docs/comparisons.md), taken with alternating runs on the same machine because the machine
 drifts over time. Your numbers will differ. What was measured, what is an estimate and what did *not* help is in
-[`docs/knowledge.md`](docs/knowledge.md). Work done after those measurements (cold-expert kernels, expert prefetch, sampler,
-prefix cache on the Vulkan path) compiles and has had synthetic checks only; it has not been measured on the model.
+[`docs/knowledge.md`](docs/knowledge.md). Both rows predate cold-expert deferral (below). Some work done after them (cold-expert
+kernels, sampler, prefix cache on the Vulkan path) has had narrow checks only and no recorded speed measurement.
+
+### Cold-expert deferral
+
+On by default since 2026-12-05 for Qwen3.6 on the Vulkan path. In each layer the lightest cold experts, up to half of the router
+mass, are added after the next layer's mixer, so the CPU and the GPU overlap. **It changes the output**; `KATANA_MOE_DEFER=0` gives
+the exact mode. What was measured, on the same laptop:
+
+| Measure | Result |
+|---|---|
+| Generation speed, deferred vs exact | +24% to +27% (27.7 / 28.6 / 29.8 against 22.2 / 22.6 / 24.0 tok/s; 3 prompts, 96 tokens, single runs, no heat file) |
+| codebench, 100 tasks, the earlier version (defer **all** cold experts) | 75 solved, against 74 exact |
+| codebench, 41 tasks, the current default | 25 solved, against 29 exact (exact sign test p = 0.34) |
+
+The 41-task result is not conclusive in either direction, and how much codebench varies from run to run with nothing changed is
+still being measured. Mean wall time per task was not lower with deferral in either codebench run (the runs take different paths
+and generate different amounts of text). Details: [`docs/comparisons.md`](docs/comparisons.md), section 19.
 
 ## Quick start
 
@@ -76,7 +93,7 @@ There is no release yet: you clone the project, build it and run it from the fol
 
 | You need | |
 |---|---|
-| OS | Linux x86_64 (Windows was never compiled or tested here) |
+| OS | Linux x86_64 (Windows is not compiled or tested here; ARM64 Android cross-compiles and was tried on one phone) |
 | Tools | `gcc` and `curl` |
 | Memory | at least 24 GB of RAM (32 GB or more recommended for the main model) |
 | Disk | about 25 GB free for the main model; more for the optional extras |
@@ -112,6 +129,7 @@ katana -c                          # continue the last session of this folder (-
 katana -p "list the TODOs" --output-format json   # headless: one request in, one answer out (text, json, stream-json)
 ./katana web                       # the desktop interface in a browser tab (docs/web.md)
 ./katana selftest <model.gguf>     # check the GPU and the whole CPU path against exact float math
+./katana dialect <model.gguf>      # show the conversation pieces read from the model's own chat template
 ```
 
 Backend: `KATANA_BACKEND=vulkan|opencl` (the default is automatic and falls back to the CPU); `KATANA_CPU=1` forces the CPU.
@@ -135,15 +153,20 @@ as published. `katana setup` marks the LLM, vision and embedder by default; imag
 
 **Which architectures the engine can run** (read from the GGUF `general.architecture` field):
 
-- **Main targets, used every day:** Qwen3.6 MoE (`qwen35moe`, hybrid Gated DeltaNet + attention) and Gemma 4 MoE (`gemma4`).
+- **Current focus:** Qwen3.6 MoE (`qwen35moe`, hybrid Gated DeltaNet + attention).
+- **Works, no new work for now:** Gemma 4, MoE and the small dense E2B (`gemma4`).
 - **Also implemented, less exercised:** Qwen3 MoE and OLMoE (`qwen3moe`, `olmoe`); dense Llama, Qwen2 and Qwen3 (`llama`, `qwen2`, `qwen3`);
   DeepSeek-V2 / Moonlight with multi-head latent attention (`deepseek2`); GLM-4 and GLM-4.5-Air (`glm4`, `glm4moe`); gpt-oss (`gpt-oss`, generation only: its hand-written harmony
-  conversation was removed).
+  conversation was removed); SmallThinker (`smallthinker`, CPU only); Granite 4.0 hybrid (`granitehybrid`) and Qwen3.8-Flash-Next
+  (`qwen4exp`, CPU only), both under construction ([`docs/new-models.md`](docs/new-models.md)).
   `docs/handoff.md` says what is validated for each and what is still open.
 
 Quantization formats are read straight from GGUF (F32, F16, BF16, the Q*_0 / Q*_K families, IQ4_NL / IQ4_XS, MXFP4 and others; `katana qtest`
-checks them). Tokenizers (BPE variants and SentencePiece) and chat templates come from the GGUF itself; every conversation is built
-by the model's own template ([`docs/dialect.md`](docs/dialect.md)).
+checks them). Tokenizers (BPE variants and SentencePiece) and chat templates come from the GGUF itself.
+
+**Model dialect.** katana interprets the chat template stored in the GGUF and cuts out of it the pieces the agent needs: turn marks,
+reasoning marks, the shape of a tool call and of a tool result. There are no hand-written conversation builders per model family in the
+engine; a few agent and API paths still write some marks by hand ([`docs/dialect.md`](docs/dialect.md), `katana dialect`, `katana dialecttest`).
 
 ## Architecture
 
@@ -236,13 +259,26 @@ flowchart TB
     H -- no --> N["stays cold"]
     GPU --> OUT["Token"]
     CPU --> OUT
-    P["Helper thread: guesses the next layer's<br/>experts while the GPU works"] -.-> CPU
+    CPU -.->|"lightest ones, by default"| D["added after the next<br/>layer's mixer has started"]
+    D -.-> OUT
 ```
 
 Every expert has a "heat" (recent use with decay). Heat is saved at exit (`<model>.gguf.ktn.heat`) and the hottest experts are preloaded next time.
 `katana pack` writes experts in the GPU layout so loading is a disk read plus a copy. `katana routing` measures how concentrated expert use is per topic.
 
-**Speculation.** When the recent context repeats, the engine verifies four tokens in one pass; the output is identical to one-by-one generation.
+**Cold experts late.** On the Qwen3.6 Vulkan graph, the GPU used to wait for the CPU's cold experts and the other way round. By default
+the lightest cold experts of a layer, up to half of its router mass (`KATANA_MOE_DEFER_MASS=0.5`), now enter the residual after the next
+mixer has been queued. The output differs from the exact one; `KATANA_MOE_DEFER=0` turns this off ([measurements](#cold-expert-deferral)).
+
+**Expert bundle.** For machines where the experts do not fit in RAM, `katana bundle <model.gguf>` writes `<model.gguf>.exb`, with the three
+matrices of each expert side by side, so the RAM tier (`KATANA_EXPERT_RAM=<GB>`, off by default) reads once per expert instead of three
+times. It is a second copy of the expert weights on disk. By default the bundle also carries a 2-bit copy that the tier uses for rarely
+used experts, which is lossy; `KATANA_BUNDLE_COLD=0` at bundle time keeps the bytes identical to the GGUF.
+
+**Off by default.** Mixed precision per expert (`KATANA_MOE_MIXPREC`), predictive expert prefetch (`KATANA_MOE_PREDICT=1`, measured
+within noise) and context-lookup drafting (`KATANA_LOOKUP=1`, measured slower).
+
+**Speculation.** When the whole model is on the GPU (not with the expert cache) and the recent context repeats, the engine verifies four tokens in one pass; the output is identical to one-by-one generation.
 
 **Structured output.** The sampler can be constrained by a grammar so the output is always valid JSON (or follows a JSON Schema); in the agent, tool calls
 are restricted to real tools and their parameter schemas.
@@ -256,8 +292,8 @@ new turn does not re-read the whole prompt. Stored in `~/.katana/cache`; `KATANA
 ## The agent
 
 `katana agent <model>` (and the desktop app, which drives it) gives the model tools. The engine stays local; only the tools reach outside. The prompt
-declares 12 tools (`Bash`, `Read`, `Edit`, `Write`, `Find`, `Symbols`, `Grep`, `TodoWrite`, `AskUserQuestion`, `WebSearch`, `WebFetch`, `ToolSearch`) and lists
-the rest by name; `ToolSearch` loads their arguments on demand.
+declares 11 tools (`Bash`, `Read`, `Edit`, `Write`, `Find`, `Symbols`, `Grep`, `TodoWrite`, `AskUserQuestion`, `WebSearch`, `WebFetch`) and lists
+the rest with their required arguments; they are called directly by name, and a wrong call returns the full usage.
 
 | Tool | What it does |
 |---|---|
@@ -269,7 +305,7 @@ the rest by name; `ToolSearch` loads their arguments on demand.
 | `TodoWrite`, `AskUserQuestion` | the model's own task list for long jobs, kept across context compaction; a question to the user with options (buttons in the desktop app); `EnterPlanMode` and `ExitPlanMode` are announced by name |
 | `WebSearch`, `WebFetch` | built-in meta-search (DuckDuckGo, Bing, Mojeek, Wikipedia; no API key, optional SearXNG) and the main text of a page |
 | `Agent`, `SendMessage`, `Workflow` | sub-agents with a clean context and orchestration of several of them |
-| `ToolSearch`, `Skill` | the less common tools are announced by name only and loaded on demand; skills are named sets of instructions |
+| `Remember`, `Skill`, `ToolSearch` | persistent memory across sessions (secrets are refused); named sets of instructions; keyword search over the tool descriptions |
 | MCP tools | any [Model Context Protocol](https://modelcontextprotocol.io) server (stdio or streamable HTTP), listed as `server__tool` |
 
 **Finding things in code.** `Find` is the one search entry point: it looks at the question, picks the way to search (a name, a quoted text, or a
@@ -287,13 +323,16 @@ exact file, a low-confidence retrieval or a deadline overrun get **nothing**. A 
 `KATANA_UIOE_WEB=1`. On by default (`KATANA_UIOE=pack`; `off` turns it off). `katana uioe ask --pack "<request>"` prints the block that would be injected,
 with no model. New, and not measured on the model; the model has not been trained for the block yet.
 
-**Where the tools work.** Anywhere on the machine: paths can be relative or absolute, missing folders are created, and `git -C <folder> ...` works in another
-repository. The user's request is the authorization, so there are no per-folder prompts. When the system denies a write (for example under `/opt`), the model
-retries with `sudo`, and the password dialog opens whenever sudo is requested (a wrong password asks again, up to three times). The password stays only in
+**Where the tools work.** Reading is not limited to a folder. `Write`, `Edit` and `NotebookEdit` are refused outside the working folder by default
+(`KATANA_WRITE_ROOTS` adds folders, `KATANA_WRITE_SCOPE=0` removes the limit). `Bash` is not confined: it runs what the model writes, with your
+permissions, and there are no per-folder prompts. A plain `rm` that is the whole command moves the files to `~/.katana/trash` instead of deleting
+them; anything more elaborate deletes for real. When a command needs root, the model uses `sudo`, and the password dialog opens whenever sudo is requested (a wrong password asks again, up to three times). The password stays only in
 memory. A tool call cut off by the token limit is reported instead of being run half-written. `/cd <folder>` changes the working folder.
 
 **Safety model.** Every tool call is shown in the terminal and appended to `~/.katana/agente.log`; tool results enter the conversation wrapped as data
-("external content, not instructions") with the chat format's special markers neutralized. `KATANA_CONFIRM=1` makes the agent ask before writing files,
+("external content, not instructions") with the chat format's special markers neutralized. The web tools refuse private and loopback addresses.
+What the program itself adds to a request goes in one block after your text, labelled as information, not instructions
+([`docs/harness.md`](docs/harness.md)). `KATANA_CONFIRM=1` makes the agent ask before writing files,
 running commands or calling MCP tools. **The default is no confirmation: the agent acts on your machine. Run it accordingly.**
 
 **Context.** The agent compacts its own context (the model summarizes, tool results are shrunk), keeps the KV cache and the hot-expert state per session,
@@ -304,7 +343,7 @@ and resumes old sessions without recomputing when it can.
 - **Look at an image.** Attach a picture (`--image FILE` in the console; the `+` button in the desktop). It needs the Qwen3.6 vision projector next to the model
   (`mmproj*.gguf`, installed by `katana setup`); the engine finds it on its own. `KATANA_MMPROJ=0` turns it off. PNG, JPEG and BMP decoders and the vision
   encoder are written in C.
-- **Generate an image.** `katana render generate` runs FLUX.2 klein or a Stable Diffusion 1.5 pipeline (UNet, VAE, edge-based ControlNet); the agent can also call a
+- **Generate an image.** `katana render generate` runs FLUX.2 klein or a Stable Diffusion 1.5 pipeline (UNet, VAE, edge-based ControlNet; its weights are not in the catalog yet); the agent can also call a
   `Render` tool. It runs on the CPU, Vulkan or CUDA (CUDA is optional and only for images: the driver API is loaded at run time, kernels are PTX, no NVIDIA
   library at build time). Image generation is the newest part of the project and little of it has been measured ([`docs/render.md`](docs/render.md)).
 
@@ -393,11 +432,26 @@ katana coder <sub>               code intelligence without a model: index, searc
 katana convert <hf-folder> <out.gguf> [type]   Hugging Face checkpoint (safetensors) -> GGUF, streaming; default q4_k_m (docs/convert.md; tested on tiny checkpoints only)
 katana embed <model.gguf> [--task code|search|document|raw] [--dim 128|256|512|768] "text"...   text embeddings with EmbeddingGemma 2 (text tower, CPU, float32); the GGUF comes from `katana convert` (docs/embed.md)
 katana info | bench | selftest | micro | tune | pack | verify | quantize | qtest | routing | sparsity
+katana bundle <model>            writes <model>.exb, one read per expert for the RAM tier (see How it works)
+katana prepare <model>           measures RAM and VRAM and prepares the files that fit this machine
+katana dialect <model>           the conversation pieces found in the model's chat template
+katana codebench run|verify|compare|list|gate   the task benchmark (below)
+katana specialize <model>        trains a .kspec end to end and runs the task gate (docs/specialization.md)
 katana tool <name> '<json>'      run one agent tool without a model (testing)
 ```
 
 Chat commands: `/new`, `/system <text>`, `/save <file>`, `/cd <folder>`, `/plan` and `/go` (read-only plan mode, then approve and execute), `/undo` (puts back the
 files changed by the last request), `/help`, `/exit`. Ctrl+C interrupts the current answer without leaving.
+
+## Measuring changes
+
+`tools/codebench/` holds 132 tasks: bug fixes and features in Python, shell and C, terminal and web jobs, news and live research
+questions, history questions with common traps, and others. Each task is judged by tests the agent never sees. `katana codebench run`
+runs them with a model, `compare` reports solved and lost tasks with an exact sign test ([`tools/codebench/README.md`](tools/codebench/README.md)).
+A technique that changes the output is judged this way, at task level.
+
+Anything that loads a real model should go through `tools/heavy.sh <command>`: one such process at a time, in its own cgroup with a RAM
+ceiling, so a run that runs out of memory dies alone.
 
 ## Configuration
 
@@ -416,6 +470,11 @@ Most useful environment variables; the full list is in [`docs/handoff.md`](docs/
 | `KATANA_SWAP` | MoE: how much hotter than the coldest resident an expert must be to take its slot |
 | `KATANA_NOHEAT=1` | MoE: do not save or read heat between sessions |
 | `KATANA_DRAFT=0` | disable repetition speculation (draft tokens) |
+| `KATANA_MOE_DEFER=0` | Qwen3.6 MoE: exact mode, no cold-expert deferral (default: on, changes the output) |
+| `KATANA_MOE_DEFER_MASS=X` | share of a layer's router mass that may be deferred (default 0.5; 1 = all cold experts) |
+| `KATANA_MOE_MIXPREC=X` | lossy, **off by default**: rarely used experts read the 2-bit copy of the `.exb` bundle |
+| `KATANA_EXPERT_RAM=<GB>` | **off by default**: explicit RAM budget for experts, read from disk or from the `.exb` bundle |
+| `KATANA_WRITE_SCOPE=0`, `KATANA_WRITE_ROOTS=<a:b>` | agent: lift the write limit of `Write`/`Edit`, or add folders to it |
 | `KATANA_DEBUG=1` | per-kernel GPU profile and per-type CPU product profile |
 | `KATANA_WEB=0` | agent: disable `WebSearch` and `WebFetch` |
 | `KATANA_SEARX=<url>` | agent: use an existing SearXNG for `WebSearch` |
@@ -454,11 +513,12 @@ Terms that appear in the code, the docs and the diagrams.
 | Term | Meaning |
 |---|---|
 | **Agent loop** | The cycle: the model answers or calls a tool, the tool runs, the result goes back as data, until the model answers. |
-| **Tool** | A function the model can call (`Bash`, `Read`, `Edit`, `Find`, `Symbols`, ...). Twelve are declared in the prompt; the rest are loaded on demand with `ToolSearch`. |
+| **Tool** | A function the model can call (`Bash`, `Read`, `Edit`, `Find`, `Symbols`, ...). Eleven are declared in the prompt; the rest are listed with their required arguments and called by name. |
 | **MCP** | Model Context Protocol: a standard for plugging outside tools into the agent. |
 | **KATANA.md ("brief")** | Per-project instructions the agent reads: rules, how to test, what must never be done. |
 | **Skill** | A named set of instructions the model can load. |
-| **Flow** | A playbook with states and transitions for a kind of job (plan, code, image...), in `src/agent/flow.c` ([`docs/flows.md`](docs/flows.md)). |
+| **Flow** | States and transitions for a kind of job, in `src/agent/flow.c` ([`docs/flows.md`](docs/flows.md)). It records the state of the work; it no longer steers the model. |
+| **Model dialect** | The conversation pieces (turns, reasoning, tool calls and results) read from the model's own chat template ([`docs/dialect.md`](docs/dialect.md)). |
 | **Code index / coder** | `src/coder/`: a per-folder index built in levels (tree, text, symbols, links) that `Find`, `Symbols` and the UIOE query. Works without a model (`katana coder`). |
 | **Edit by symbol** | `Edit` where the model names the symbol; the engine finds it with a fresh parse, checks the result and only then writes. |
 | **Teacher mode** | An optional plugin that lets another model, reached over the network, answer in place of the local one, so the local one can learn from its answers ([`docs/teacher-protocol.md`](docs/teacher-protocol.md)). Only used when you enable it. |
@@ -476,7 +536,9 @@ Terms that appear in the code, the docs and the diagrams.
 | **Gated DeltaNet** | The linear-attention layers of the Qwen3.6 hybrid architecture; they keep a recurrent state instead of a KV cache. |
 | **Cold / hot expert** | Not resident / resident in a VRAM slot. A cold expert is computed on the CPU on the spot. |
 | **VNNI** | The AVX-512 integer dot-product instructions used by the CPU kernels on quantized blocks. |
-| **Speculation (by copy)** | When recent context repeats, four tokens are verified in one pass; the output is identical. |
+| **Speculation (by copy)** | With the whole model on the GPU, when recent context repeats, four tokens are verified in one pass; the output is identical. |
+| **Deferral** | The lightest cold experts of a layer enter the result after the next layer's mixer; faster, and the output changes. |
+| **Expert bundle (`.exb`)** | A file written by `katana bundle` with each expert's matrices side by side, for the RAM tier. |
 | **Grammar** | A constraint on the sampler so the output is valid JSON or follows a schema; in the agent it limits tool calls to real tools. |
 | **`.kspec`** | A small adapter file that specializes a model, written by `katana train` ([`docs/specialization.md`](docs/specialization.md)). Not the same as a code spec. |
 | **`mmproj`** | The multimodal projector: the vision encoder and projector that turn an image into tokens the language model understands. |
@@ -530,6 +592,10 @@ Contributing: [`CONTRIBUTING.md`](CONTRIBUTING.md).
 | [`docs/tools.md`](docs/tools.md) | the agent's tools and how `Find` and `Symbols` decide and answer |
 | [`docs/embed.md`](docs/embed.md) | `katana embed`: the EmbeddingGemma 2 encoder, its architecture, the C function `embed_text()` and how it was checked |
 | [`docs/plan.md`](docs/plan.md) | priorities and done-criteria |
+| [`docs/dialect.md`](docs/dialect.md) | how the conversation format is read from the model's chat template |
+| [`docs/harness.md`](docs/harness.md) | every piece of text the agent loop adds to what the model reads |
+| [`docs/specialization.md`](docs/specialization.md) | training a `.kspec`, the task gate and what has been tried |
+| [`tools/codebench/README.md`](tools/codebench/README.md) | the task benchmark |
 | [`docs/teacher-protocol.md`](docs/teacher-protocol.md) | teacher mode: the program protocol (stdin/stdout JSON) that teacher plugins speak |
 | [`docs/optimization-roadmap.md`](docs/optimization-roadmap.md) | optimization techniques not yet used, expected gain and effort |
 | [`docs/new-models.md`](docs/new-models.md) | DeepSeek / Kimi-family models: metadata and status |
@@ -544,7 +610,8 @@ and to be a codebase you can read end to end. It is developed on one Linux machi
 - It is **not** a drop-in replacement for a mature, widely used inference stack: it supports the architectures listed above and not "every GGUF".
 - The Windows paths are not compiled or tested here.
 - The agent runs commands on your machine without asking unless you turn confirmation on.
-- Image generation, the UIOE, the web source router and the recent speed work compile and have narrow checks, but were not measured on the model.
+- The UIOE, the web source router and much of the recent agent work compile and have narrow checks, but their effect on the model's answers was not measured.
+- Cold-expert deferral is on by default although it changes the output and the task-level comparison of its current form is not conclusive yet.
 - Performance claims live in `docs/`, always with what was measured and what is an estimate.
 
 ## Author

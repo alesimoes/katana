@@ -406,3 +406,29 @@ Same session, GPU serialised with a lock, other jobs on the CPU. `katana render 
 | `render generate --engine flux --steps 2 --size 576x320`, end to end | | 18.3 s (reported by the Vulkan branch) | 13.9 s | |
 
 Single runs; noise was not measured. The Vulkan end-to-end and VAE numbers are the ones its branch reports, not re-measured here.
+
+## 19. Cold-expert deferral, Qwen3.6 (Linux, RTX 3050 4 GB, 2026-12-05 and 2026-12-06)
+
+Deferral changes the output. On by default since 2026-12-05; `KATANA_MOE_DEFER=0` is the exact mode.
+
+**Speed and drift.** Q4_K_M, three prompts, 96 generated tokens, greedy, the exact run's tokens forced on every variant,
+`KATANA_NOHEAT=1`, single runs (speed noise about +-1 tok/s).
+
+| variant | mean KL per token (p1 / p2 / p3) | argmax agreement | tok/s (p1 / p2 / p3) |
+|---|---|---|---|
+| exact | - | - | 22.2 / 22.6 / 24.0 |
+| defer all cold experts | 4.1e-2 / 4.6e-2 / 4.9e-2 | 0.958 / 0.948 / 0.896 | 28.4 / 30.5 / 29.3 |
+| mass budget 0.5 (default) | 1.3e-2 / 4.6e-3 / 2.1e-2 | 0.958 / 0.969 / 0.948 | 27.7 / 28.6 / 29.8 |
+
+The default is +24% to +27% over exact on these runs. The other budgets and variants are in `handoff.md`.
+
+**Task level (`katana codebench`).** Exact and deferred sides alternate in blocks, one attempt per task, 900 s limit.
+
+| run | tasks | exact | deferred | only deferred / only exact | exact sign test | mean seconds per task, exact / deferred |
+|---|---|---|---|---|---|---|
+| defer all cold experts (the version before the mass budget) | 100 | 74 | 75 | 5 / 4 | p = 1.00 | 147.5 / 166.2 |
+| current default (mass 0.5): the 32 newest tasks and 9 earlier time-outs | 41 | 29 | 25 | 3 / 7 | p = 0.34 | 270.7 / 296.3 |
+
+Neither difference is significant. The second set is not a random sample of the benchmark. How much codebench varies between two
+runs of the same configuration is being measured. Wall time per task was not lower with deferral: the two sides take different
+paths and generate different amounts of text.

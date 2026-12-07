@@ -229,7 +229,7 @@
 <div class="facts" role="list">
   <div role="listitem"><b>C</b><span>one engine, written from scratch; nothing linked beyond the C runtime</span></div>
   <div role="listitem"><b>4 GB</b><span>of VRAM on the laptop GPU it is developed on</span></div>
-  <div role="listitem"><b>24.9 tok/s</b><span>Qwen3.6-35B-A3B generation on that laptop (measured, see below)</span></div>
+  <div role="listitem"><b>24.9 tok/s</b><span>Qwen3.6-35B-A3B generation on that laptop, exact mode (measured, see below)</span></div>
   <div role="listitem"><b>0</b><span>external services the engine calls</span></div>
 </div>
 
@@ -251,7 +251,7 @@
     <div class="f"><div class="ic"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 5h16v11H9l-5 4z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linejoin="round"/><path d="M8 10h8" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></div>
       <h3>Talk while it works <span class="badge new">new</span></h3><p>A message sent mid-task reaches the model right after the current tool call. The agent notices when it loops, and changes approach or says what blocks it.</p></div>
     <div class="f"><div class="ic"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><rect x="4" y="4" width="16" height="16" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><rect x="8" y="8" width="8" height="8" rx="1" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M9 1v3m6-3v3M9 20v3m6-3v3M1 9h3m-3 6h3m16-6h3m-3 6h3" stroke="currentColor" stroke-width="1.8"/></svg></div>
-      <h3>MoE with a VRAM cache</h3><p>Attention stays in VRAM, hot experts take VRAM slots, cold ones run on the CPU from the memory-mapped file, and a background loader promotes the ones that heat up.</p></div>
+      <h3>MoE with a VRAM cache</h3><p>Attention stays in VRAM, hot experts take VRAM slots, cold ones run on the CPU from the memory-mapped file, and a background loader promotes the ones that heat up. An optional bundle file (<code>katana bundle</code>) helps when they do not fit in RAM.</p></div>
     <div class="f"><div class="ic"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><rect x="2.5" y="4" width="19" height="14" rx="2" fill="none" stroke="currentColor" stroke-width="1.8"/><path d="M2.5 8h19M8 21h8M12 18v3" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></div>
       <h3>Native desktop</h3><p>A Qt 6 window, no browser: conversations, tool cards, the plan, a context meter and a built-in terminal. Conversations are saved and resume with their context.</p></div>
     <div class="f"><div class="ic"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><use href="#i-cube"/></svg></div>
@@ -263,9 +263,9 @@
     <div class="f"><div class="ic"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h9m4 0h3M4 17h3m4 0h9M13 4v6M7 14v6" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
       <h3>Sampling controls <span class="badge new">new</span></h3><p>min-p, typical-p, Mirostat, DRY, repeat, presence and frequency penalties, logit bias and a seed, per request or by environment variable. Defaults are neutral.</p></div>
     <div class="f"><div class="ic"><svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><path d="M13 2 4 14h7l-1 8 9-12h-7z" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"/></svg></div>
-      <h3>Faster cold experts <span class="badge new">new</span></h3><p>Four-row AVX-512 VNNI kernels for the experts that run on the CPU, software prefetch, and a helper thread that guesses the next layer's experts while the GPU works.</p></div>
+      <h3>Faster cold experts <span class="badge new">new</span></h3><p>Four-row AVX-512 VNNI kernels on the CPU, and on Qwen3.6 the lightest cold experts are applied late by default so the CPU and GPU overlap. Faster, and it changes the output; <code>KATANA_MOE_DEFER=0</code> is exact.</p></div>
   </div>
-  <p class="note" style="text-align:center;margin-top:18px">Items marked <span class="badge new">new</span> compile and have had narrow synthetic checks, but have not been measured on the model or against real tasks.</p>
+  <p class="note" style="text-align:center;margin-top:18px">Items marked <span class="badge new">new</span> are recent: most have had narrow checks only. What was measured about late cold experts is under Models.</p>
 </section>
 
 <section id="images" aria-labelledby="h-images">
@@ -363,7 +363,7 @@
       <li><strong>Image</strong> (~8.5 GB): FLUX.2 klein 4B (transformer, text encoder and VAE), converted to GGUF by katana. Hosted on Hugging Face under <code>alesimoes</code>; format conversion, no retraining.</li>
     </ul>
   </div>
-  <p class="note">Alternating runs on the same machine, because the machine drifts over time; taken before the latest changes to the agent and not repeated since. Your numbers will differ with your hardware. <code>katana convert</code> turns a Hugging Face checkpoint into GGUF for this architecture; it has only been checked on tiny test checkpoints.</p>
+  <p class="note">Alternating runs on the same machine, because the machine drifts over time; taken before the latest changes to the agent and before cold-expert deferral, and not repeated since. Your numbers will differ with your hardware. Deferral, on by default for Qwen3.6, measured +24% to +27% generation speed over exact mode (3 prompts, 96 tokens, single runs, no heat file). On the task benchmark, an earlier version that deferred every cold expert tied with exact mode (75 against 74 of 100 tasks); the current default solved 25 against 29 of 41 (p = 0.34, not conclusive), and the benchmark's own run-to-run variation is still being measured. Conversations are formatted by the chat template stored in each model file. <code>katana convert</code> turns a Hugging Face checkpoint into GGUF for this architecture; it has only been checked on tiny test checkpoints.</p>
   <div class="side">
     <div class="panel">
       <h3>Where it looks for models</h3>
@@ -428,7 +428,7 @@
   <div class="sh">
     <div class="kicker">Desktop</div>
     <h2 id="h-desktop">A native window for the agent</h2>
-    <p>The app has a light and a dark theme, chosen in its settings. Enter sends, Shift+Enter breaks the line, Esc stops the answer, <code>Ctrl+`</code> opens a built-in terminal. You can keep typing while the agent works.</p>
+    <p>The app has light, dark and editor-style themes, chosen in its settings. Enter sends, Shift+Enter breaks the line, Esc stops the answer, <code>Ctrl+`</code> opens a built-in terminal. You can keep typing while the agent works.</p>
   </div>
   <div class="gallery">
     <figure>
@@ -450,7 +450,7 @@
     <h2 id="h-not">What it is not</h2>
   </div>
   <div class="prose">
-    <p>katana is a personal, from-scratch engine, developed and tested on a single Linux machine. It supports the architectures it implements (Qwen3.6, Gemma 4, Qwen3 MoE, OLMoE, dense Llama and Qwen, DeepSeek-V2, GLM-4 and gpt-oss), not every GGUF file. It is not a drop-in replacement for a mature, widely used inference stack, and the Windows build is not tested here. For how the pieces fit, <a href="architecture">read the architecture</a>.</p>
+    <p>katana is a personal, from-scratch engine, developed and tested on a single Linux machine. The current focus is Qwen3.6. It supports the architectures it implements (also Gemma 4, Qwen3 MoE, OLMoE, dense Llama and Qwen, DeepSeek-V2, GLM-4, gpt-oss and SmallThinker, with less use), not every GGUF file. Changes that alter the output are judged on a local benchmark of 132 tasks with hidden tests. It is not a drop-in replacement for a mature, widely used inference stack, and the Windows build is not tested here. For how the pieces fit, <a href="architecture">read the architecture</a>.</p>
   </div>
 </section>
 

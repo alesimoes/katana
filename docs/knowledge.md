@@ -5,15 +5,18 @@ Written on 2026-11-15. Everything marked **measured** was measured on this machi
 is estimate or code reading and is marked as such. Plans are in `plan.md`; the catalog of
 techniques not yet used is in `optimization-roadmap.md`.
 
-## 0. State in one paragraph (2026-11-23)
+## 0. State in one paragraph (2026-12-07)
 
-The working model is Qwen3.6-35B-A3B only. The engine runs it on the CPU, Vulkan and OpenCL paths with the expert tiers (GPU, RAM, SSD); the agent
-sits on a lean tool set whose search and symbol tools read one code index (`docs/coder.md`: roots by `katana init`, a crawler that builds
-levels N0 to N3 on demand, a session watch for freshness, ignored content shown with its reason). A pre-LLM layer (UIOE, `docs/uioe.md`, U0 to U5
-and U8 built) prepares a context block before the model runs. The legacy code and the old training data were removed (the tool list is 12 tools); the
-curriculum generator was regenerated for it and training runs only at night. As of commit `44748e1` (main). **The recent work (index, UIOE, tools) was compiled and not
-measured**; every measured number in this file carries its date and belongs to the engine as it was then (sections 3 to 10 describe the
-engine of 2026-11-15 to 2026-11-22, `katana.c` has since been split into `src/engine/`, `src/agent/`, `src/coder/`, `src/tools/`, `src/app/`).
+The focus is Qwen3.6-35B-A3B. The engine runs it on the CPU, Vulkan and OpenCL paths with the expert tiers (GPU, RAM, SSD). Cold-expert
+deferral is on by default on its Vulkan graph (`KATANA_MOE_DEFER=0` is exact): measured +24% to +27% generation speed, with the task-level
+comparison of the current form not conclusive (`comparisons.md` section 19). Mixed precision per expert is off. The conversation format comes
+from each model's chat template (`dialect.md`). The agent declares 11 tools and calls the others by name; its search and symbol tools read one
+code index (`coder.md`); a pre-LLM layer (UIOE, `uioe.md`) prepares a context block; the program's own additions follow `harness.md`.
+`tools/codebench/` (132 tasks) is the task-level judge, and anything that loads a real model runs under `tools/heavy.sh`. Training a `.kspec`
+has been tried and the proof run did not pass the task gate (`specialization.md`). **Most of the agent, index and UIOE work was compiled and
+not measured on the model**; every measured number in this file carries its date and belongs to the engine as it was then (sections 3 to 10
+describe the engine of 2026-11-15 to 2026-11-22, when it was a single `katana.c`; it is now split into `src/engine/`, `src/agent/`,
+`src/uioe/`, `src/coder/`, `src/tools/`, `src/app/` and others).
 
 ## 1. Goal
 
@@ -454,22 +457,21 @@ Vulkan headers in `ref/vk/include` (outside git; decide whether they go into the
 
 | Path | What |
 |---|---|
-| `katana.c`, `build.bat` | the engine and how to build it |
-| `compare.sh` | alternating comparison with the reference engine |
-| `docs/` | this document, the plan and the techniques roadmap |
-| `tools/vkprobe`, `tools/vkgemm` | Vulkan prototypes |
-| `models/` (outside git) | GGUFs and `.ktn` folders with shards |
-| `ref/` (outside git) | reference engine binaries and code, Vulkan headers, shader compiler, old copies of katana for comparison |
+| `src/katana.c`, `build.sh` | the single compilation unit and how to build it (`build.bat` on Windows, not tested here) |
+| `compare.sh` | alternating comparison with the reference engine, if present |
+| `docs/` | this document, the plan, the handoff and the techniques roadmap |
+| `tools/codebench`, `tools/heavy.sh` | the task benchmark; the one-at-a-time, capped-memory runner for real models |
+| `models/` (outside git) | GGUFs, `.exb` bundles, heat files and `.ktn` folders with shards |
+| `ref/` (outside git) | reference engine binaries and code, Vulkan headers, shader compiler |
 
-Models on disk: SmolLM2 135M, TinyLlama (several formats), Qwen2.5 1.5B/7B/14B, Llama 3.2 3B,
-Mistral 7B, OLMoE-1B-7B, Qwen3-30B-A3B.
+The small and older models used in sections 3 to 10 (SmolLM2, TinyLlama, Qwen2.5, Llama 3.2, Mistral, OLMoE, Qwen3-30B) were deleted
+from `models/` on 2026-11-20.
 
 ## 12. Tips for working on the code
 
-- `katana.c` is large: edit with Python replacement scripts with a count `assert`, saved
+- The files in `src/` are large: edit with Python replacement scripts with a count `assert`, saved
   to a file. Commands embedded in the shell mangle `\n` and quotes.
-- Build: `cmd //c "cd /d C:\source\katana && .\build.bat"` (the warning about `vswhere.exe` is harmless).
-- After any kernel change: `selftest` on a dense model, on OLMoE and on Qwen3-30B
-  (the latter with `KATANA_KV16=0 KATANA_CTX=512` to fit and compare in 32 bits).
+- Build: `sh build.sh` on Linux.
+- After any kernel change: `tools/heavy.sh ./katana selftest <model.gguf>` on the working model.
 - Large downloads: in parallel ranges with resume and size check before joining.
 - Do not run measurements with a download, packing or another benchmark in parallel.

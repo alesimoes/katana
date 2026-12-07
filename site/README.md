@@ -3,7 +3,7 @@
 Static site for katana (a home page and an architecture page), served by Firebase Hosting (hosting is the right product here:
 the page is static, so no Firestore database is needed).
 
-- `public/index.html`: the home page (inline CSS, no JavaScript, no external requests).
+- `public/index.html`: the home page (inline CSS, a few lines of inline JavaScript for the copy buttons, no external requests).
 - `public/architecture.html`: the architecture page (`/architecture`, `cleanUrls`): the layer diagram as inline SVG (a wide and a narrow layout, switched by CSS, light and dark through `prefers-color-scheme`), the layers with the status of each component, the glossary. Same rules as the home page. Its text comes from `docs/architecture.md`; the diagram is also saved as `docs/img/architecture.svg`. When the status of a component changes, change `docs/architecture.md` first and then this page and the SVG.
 - `firebase.json`: Hosting configuration (public folder, cache and security headers).
 
@@ -25,5 +25,5 @@ firebase use --add                   # pick or create the Firebase project; writ
 firebase deploy --only hosting
 ```
 
-Publishing puts the page on a public URL (`<project>.web.app`). The repository itself stays private.
+Publishing puts the page on a public URL (`<project>.web.app`).
 Keep the text in `index.html` and `architecture.html` in sync with the repository `README.md` when the project changes.

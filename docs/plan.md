@@ -3,6 +3,19 @@
 Written on 2026-11-15. Each step has a measurable done criterion. Context is in
 `knowledge.md`; techniques are in `optimization-roadmap.md`.
 
+## Update (2026-12-07)
+
+The focus is Qwen3.6-35B-A3B only. Since the table below was written: the agent calls tools directly (11 declared, the others by name),
+the harness injects one context block and no flow lines (`harness.md`), the conversation format comes from the model's template
+(`dialect.md`), `tools/codebench` has 132 tasks and the gate's default set has 51, and cold-expert deferral is on by default.
+Open on top of the table:
+
+| What | Done when |
+|---|---|
+| Cold-expert deferral changes the output and is already on | the run-to-run variation of codebench is known and the current default is compared with exact mode over enough tasks to decide (`comparisons.md` section 19) |
+| Training a `.kspec` that passes the task gate | a spec trained on the production prompt passes `katana codebench gate` (`specialization.md`) |
+| Hand-written conversation marks left in some agent and API paths | they go through the dialect (`handoff.md`) |
+
 ## Now (2026-12-03): close the loop
 
 State: the agent, tools, UIOE, code index, curriculum generator and `katana specialize` are built; almost nothing is measured with the
