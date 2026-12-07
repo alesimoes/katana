@@ -30,7 +30,7 @@ Reached through the `Render` tool or the desktop image mode. Cascade: view PNG, 
 | Stable preview | SD 1.5 UNet + ControlNet canny + LCM, CLIP, VAE, Euler sampler, image-to-image from the view. CPU, CUDA, Vulkan. | `src/render/sd*.c`, `tools/cuda/`, `vk/shaders/sd_*.comp` | **working** | Checked stage by stage against float32 reference tensors; timings in `docs/render.md`. The SD 1.5 weights are not in the catalog until their license is reviewed. |
 | FLUX final | FLUX.2 klein 4B: Qwen3-4B text encoder, 5 double + 20 single transformer blocks, VAE, flow-match sampler, up to two reference images. CPU, Vulkan, CUDA (exact and fast precision). | `src/render/fx*.c` | **working** | Timings in `docs/render.md`; the text encoder and the reference VAE encoder still run on the CPU. LoRA training (`flux-train`) is partial: one optimizer step measured, no real run. |
 | Krea 2 Turbo, inpaint, outpaint | A second final engine; masks. Inpaint and outpaint are recognised in the request and run as image-to-image. | `src/render/sdspec.c` | **planned** | Not started. |
-| GPU sharing | The agent holds most of a 4 GB card, so FLUX called from the agent falls back to the CPU; the desktop frees the card by closing the agent during FLUX. | `desktop-qt/` | **partial** | Open problem inside the agent. |
+| GPU sharing | When the agent calls Render it releases the card for the image process and rebuilds it afterwards (Qwen3.6 on Vulkan, not on Windows); the desktop also frees the card by closing the agent during FLUX. | `src/engine/gpu_suspend.c`, `src/tools/render.c`, `desktop-qt/` | **partial** | Other graphs keep the card. |
 
 ### L6. Codegen
 
