@@ -91,7 +91,19 @@ codebench run (the runs take different paths and generate different amounts of t
 
 ## Quick start
 
-There is no release yet: you clone the project, build it and run it from the folder, with nothing installed on the system.
+There are two ways in, and neither installs anything on the system.
+
+**Prebuilt binary** ([v0.1.0](https://github.com/alesimoes/katana/releases/tag/v0.1.0), Linux x86_64 with AVX2 and glibc 2.38 or newer; the
+desktop app is not included, and it was only tested on the machine that built it):
+
+```
+curl -LO https://github.com/alesimoes/katana/releases/download/v0.1.0/katana-linux-x86_64.tar.gz
+tar -xzf katana-linux-x86_64.tar.gz && cd katana-linux-x86_64
+./katana setup
+./katana
+```
+
+**From source**: clone the project, build it and run it from the folder.
 
 | You need | |
 |---|---|
@@ -261,7 +273,7 @@ flowchart TB
     H -- no --> N["stays cold"]
     GPU --> OUT["Token"]
     CPU --> OUT
-    CPU -.->|"lightest ones, by default"| D["added after the next<br/>layer's mixer has started"]
+    CPU -.->|"by default"| D["added after the next<br/>layer's mixer has started"]
     D -.-> OUT
 ```
 
