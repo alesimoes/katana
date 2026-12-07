@@ -7,12 +7,12 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 
 ## Update (2026-12-07): cold-expert deferral, decision: defer all is the default
 
-Owner's criterion: nothing that loses speed. Branch `decide-defer` (not merged). Compiles; `calltest` and `kerneltest` pass.
+Owner's criterion: nothing that loses speed. Merged into `main` (156517b). Compiles; `calltest` and `kerneltest` pass.
 
 - **Decision.** The default defers all cold experts of a layer again (`KATANA_MOE_DEFER_MASS` default 1; it was 0.5 since
   83d8dc5). `KATANA_MOE_DEFER_MASS=0.5` stays as a knob (smaller drift per token, about 5% slower); `KATANA_MOE_DEFER=0` is
-  exact. The per-token verification (`worktree-agent-a7ee09b8f832b57e7`) and the partial redo
-  (`worktree-agent-a5b43367513e67cf3`) are dropped and not merged: verified deferral gave 0-10% over exact, and a redone
+  exact. The per-token verification and the partial redo
+  were discarded and their branches deleted (figures in `docs/optimization-roadmap.md`, "Discarded branches"): verified deferral gave 0-10% over exact, and a redone
   step costs 95-97% of an exact one.
 - **Speed, measured for this decision** (agent configuration: `KATANA_CTX=131072`, attention on the CPU; real heat file,
   restored before each run; 1833-token prompt of a codebench C task; 300 tokens, the exact run's tokens forced; order
@@ -40,7 +40,7 @@ Owner's criterion: nothing that loses speed. Branch `decide-defer` (not merged).
 
 ## Update (2026-12-05, evening): trainer memory and gradcheck on the real model
 
-Branch `worktree-agent-a855aa4b5e663521c` (not merged). Details: `docs/specialization.md`, "How correctness is checked"
+Merged into `main`. Details: `docs/specialization.md`, "How correctness is checked"
 and "Limits today".
 
 - **Trainer memory.** The attention-backward accumulators are no longer a static buffer that is never freed (they are
@@ -227,8 +227,7 @@ Branch work of 2026-12-04/05 (details and numbers: `docs/specialization.md`, "Tr
   has its `.rejected` mark.
 - **Next, in order.** (1) Keep the call-format instruction and one-line tool signatures in the prompt when a spec is
   loaded, so a spec works from step 0 (prompt change, then regenerate the curriculum: its prompt must be the same).
-  (2) Trainer speed: 11 tokens/s gave about 50 steps of 4 windows per 10-hour night; the branch
-  `worktree-agent-a47ca30479e5ef045` (not merged, waiting for review) measured 29.3 tokens/s on one step of 4 windows
+  (2) Trainer speed: 11 tokens/s gave about 50 steps of 4 windows per 10-hour night; later work (now in `main`) measured 29.3 tokens/s on one step of 4 windows
   (245 s), about 145 steps per night: see "Trainer speed work of 2026-12-05" in `docs/specialization.md`. (3) Validation sampled per
   source; more approved sessions (19 of 31 tasks passed, several timed out at 600 s with the machine shared).
   (4) Projects without tests and compound commands are still only in the approved sessions.
@@ -1681,7 +1680,7 @@ Went into main in this session:
 
 Note: the expert cache is only worthwhile for MoE; on dense models the equivalent is fitting entirely on the GPU. MoE still without it: gpt-oss and GLM-4.5-Air (item 1).
 
-**Branch not merged:** `worktree-agent-ac5031c6105442724` has the MLA batch prompt (Moonlight/DeepSeek, prompt 2.4-4x faster), with the segmentation fault already fixed (commits up to ~ef87c0a); only the selftests were left to revalidate. Cancelled at request; resume from here if wanted.
+**MLA batch prompt** (Moonlight/DeepSeek, prompt 2.4-4x faster, segmentation fault fixed): its commits are in `main`; the selftests were not revalidated. The branch no longer exists.
 
 ## 1. State on one page (as of 2026-11-16; superseded by "Current state" at the top, kept for its dated numbers)
 
