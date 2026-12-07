@@ -1324,3 +1324,26 @@ whatever binary runs.
    first bandwidth x per-pair cost sample, 303-329 KB normally but 483 KB with a busy CPU, which flipped the step). With `KATANA_NOHEAT=1`, two runs of
    the 8853-token prompt gave identical per-batch counters (for example "temporarios 68683 (2160 subidas), CPU 13237"
    both times). Main moved (68983/2206/12937 vs 69078/2225/12842). The heat file stays as it is (owner decision).
+
+## Discarded branches (2026-12-07)
+
+Four branches were measured or reviewed, left out of `main` and deleted by the owner's decision. The rule applied:
+nothing that loses speed. Figures are from the branch reports, on the owner's laptop (RTX 3050 4 GB, 61 GB RAM,
+Qwen3.6-35B-A3B Q4_K_M); they were not repeated for this note.
+
+- **Per-token verification of cold-expert deferral** (`17e0d40`). A step whose top-1/top-2 margin was under 1.5 logits
+  (or whose draw fell near a boundary) was run again exact; the DeltaNet state used two buffers, so undoing a step cost
+  nothing (63 MB more VRAM). On real agent trajectories, with the mass 0.5 default of the time: 85 of 9702 deferred
+  steps chose differently from exact (none in a function or parameter name); with the margin at 1.5, none of them got
+  through and 9.9% of the steps were run again. Speed over exact fell to 0-10%, against 10-20% without verification.
+- **Partial redo of the verified step** (`5fa66dd`). Restarting after the first deferring layer cost 95-97% of a full
+  exact step. Reusing the cold experts already computed is not possible past layer 0: from layer 1 on the feed-forward
+  input differs by 5-15% and the router picks the same 8 experts in only 40-70% of the layers.
+- **Large CPU prefill chunks** (`9bba531`). No gain beyond noise; see the section of 2026-12-04 above.
+- **Read budget that follows the prefill speed** (`42c94c5`). Under 15 tok/s of prefill, a tool result was cut to what
+  could be read in about 60 s. Never measured; it gains time by making the agent read less. The reading progress line
+  is already in `main`.
+
+Still open, neither merged nor discarded: **expert heat that adapts only between sessions** (`98b2c70`). Same output
+across three runs from the same heat file; the effect on speed when the subject changes inside a conversation has not
+been measured, and it only goes in if it is not slower.
