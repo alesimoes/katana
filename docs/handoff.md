@@ -5,6 +5,39 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-07): cold-expert deferral, decision: defer all is the default
+
+Owner's criterion: nothing that loses speed. Branch `decide-defer` (not merged). Compiles; `calltest` and `kerneltest` pass.
+
+- **Decision.** The default defers all cold experts of a layer again (`KATANA_MOE_DEFER_MASS` default 1; it was 0.5 since
+  83d8dc5). `KATANA_MOE_DEFER_MASS=0.5` stays as a knob (smaller drift per token, about 5% slower); `KATANA_MOE_DEFER=0` is
+  exact. The per-token verification (`worktree-agent-a7ee09b8f832b57e7`) and the partial redo
+  (`worktree-agent-a5b43367513e67cf3`) are dropped and not merged: verified deferral gave 0-10% over exact, and a redone
+  step costs 95-97% of an exact one.
+- **Speed, measured for this decision** (agent configuration: `KATANA_CTX=131072`, attention on the CPU; real heat file,
+  restored before each run; 1833-token prompt of a codebench C task; 300 tokens, the exact run's tokens forced; order
+  a b e e b a under one hold of the lock; load 6-7): exact 22.4 / 22.0 tok/s, mass 0.5 25.6 / 26.2, defer all 27.4 / 27.4.
+  Defer all is +24% over exact and +6% over mass 0.5; the two runs of each variant differ by at most 0.6 tok/s. One prompt.
+  Files: `/mnt/dados/scratch-claude/decide/m1/`.
+- **Quality, what the files say.** Defer all against exact, 100 codebench tasks: 75 x 74 (5 / 4 discordant). Mass 0.5
+  against exact, 41 tasks: 25 x 29 (3 / 7, p = 0.34). Exact against exact, 35 of the same 41 tasks so far
+  (`/mnt/dados/scratch-claude/aa/`): 28 x 25 (1 / 4, p = 0.38), time-outs 3 x 5 in the first 33, mean seconds 289.5 x 362.0. So the
+  loss of mass 0.5 in the 41-task run is the size of the benchmark's own variation, and neither form has a shown task-level
+  loss.
+- **Correction.** The audit on real agent trajectories (0.88% of the choices differ from exact, none in a function or
+  parameter name; 9702 steps) ran on the verification branch with its default mass 0.5 (`audit.sh` does not set
+  `KATANA_MOE_DEFER_MASS`). It describes mass 0.5, not defer all. The "always-defer" speed column of that section
+  (10-20% over exact) is also mass 0.5.
+- **Not proven.** The per-step change rate of defer all on agent trajectories (on short prompts without a heat file its KL
+  per token is 2-10x that of mass 0.5). Defer all on the 41 newer tasks. That the binary of the 100-task run was not rebuilt
+  during the run (it ran from 20:39 to 05:26 across the merge of 83d8dc5 at 00:01; the binary in the folder dates from
+  05:28, after the run ended, and nothing records an earlier rebuild). The speed with other prompts.
+- **Removed.** `KATANA_MOE_DEFER_INTO` and `KATANA_MOE_DEFER_FROM` (variants measured and rejected: slower).
+  `KATANA_MOE_DEFER_AT`, `KATANA_MOE_DEFERSTATS`, `KATANA_FORCE_TOKENS`, `KATANA_SAVE_TOKENS`, `KATANA_DUMP_GENLOGITS` and
+  `KATANA_TAPDUMP` stay for the drift work.
+- **Next.** If the drift is to be reduced it has to cost no speed (the verification does not qualify). Defer all against exact
+  on the 41 newer tasks only makes sense with repeats, given the variation above.
+
 ## Update (2026-12-05, evening): trainer memory and gradcheck on the real model
 
 Branch `worktree-agent-a855aa4b5e663521c` (not merged). Details: `docs/specialization.md`, "How correctness is checked"
@@ -98,7 +131,7 @@ model and nothing was measured at task level.**
 ## Update (2026-12-05): cold-expert deferral on by default, with a mass budget
 
 Owner's decision: deferral stays on. `KATANA_MOE_DEFER=0` gives the exact mode (comparisons, equality tests).
-New default: only the lowest-weight cold experts, up to half of the layer's router mass
+(Superseded on 2026-12-07: the default is defer all again, see the top of this file.) New default: only the lowest-weight cold experts, up to half of the layer's router mass
 (`KATANA_MOE_DEFER_MASS=0.5`; 1 = defer all cold experts as before), go after the next mixer; the heavier cold
 experts run before it, still overlapped with the hot experts on the GPU.
 

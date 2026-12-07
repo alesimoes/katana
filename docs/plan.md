@@ -12,7 +12,7 @@ Open on top of the table:
 
 | What | Done when |
 |---|---|
-| Cold-expert deferral changes the output and is already on | the run-to-run variation of codebench is known and the current default is compared with exact mode over enough tasks to decide (`comparisons.md` section 19) |
+| Cold-expert deferral changes the output and is already on | decided on 2026-12-07 by speed: defer all stays the default (`comparisons.md` section 19). Still open: defer all against exact on the 41 newer tasks, with enough repeats to beat the run-to-run variation |
 | Training a `.kspec` that passes the task gate | a spec trained on the production prompt passes `katana codebench gate` (`specialization.md`) |
 | Hand-written conversation marks left in some agent and API paths | they go through the dialect (`handoff.md`) |
 

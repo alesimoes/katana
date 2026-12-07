@@ -48,7 +48,7 @@ flowchart LR
 
 | | |
 |---|---|
-| **MoE expert cache** | VRAM is a cache of experts, not a place where whole layers must fit. Hot experts run on the GPU, cold ones on the CPU, and a background loader promotes experts that heat up. A token never waits for the disk. On Qwen3.6 the lightest cold experts are applied late by default, which is faster and [changes the output](#cold-expert-deferral). |
+| **MoE expert cache** | VRAM is a cache of experts, not a place where whole layers must fit. Hot experts run on the GPU, cold ones on the CPU, and a background loader promotes experts that heat up. A token never waits for the disk. On Qwen3.6 the cold experts are applied late by default, which is faster and [changes the output](#cold-expert-deferral). |
 | **Long context on a small card** | Only the attention layers keep a KV cache (fp16); it can be saved so a session resumes without recomputing its prompt. |
 | **A small, readable engine** | One C file tree you can read and audit, with a `selftest` that checks the GPU and CPU products against exact float math. |
 | **An agent that is part of the product** | Tool calling (files, shell, code search, web, MCP), grammar-constrained JSON, context compaction and a prefix cache. |
@@ -73,19 +73,21 @@ kernels, sampler, prefix cache on the Vulkan path) has had narrow checks only an
 
 ### Cold-expert deferral
 
-On by default since 2026-12-05 for Qwen3.6 on the Vulkan path. In each layer the lightest cold experts, up to half of the router
-mass, are added after the next layer's mixer, so the CPU and the GPU overlap. **It changes the output**; `KATANA_MOE_DEFER=0` gives
-the exact mode. What was measured, on the same laptop:
+On by default since 2026-12-05 for Qwen3.6 on the Vulkan path. In each layer the cold experts are added after the next layer's
+mixer, so the CPU and the GPU overlap. **It changes the output**; `KATANA_MOE_DEFER=0` gives the exact mode. Since 2026-12-07 the
+default defers all cold experts of a layer (the fastest form); `KATANA_MOE_DEFER_MASS=0.5` defers only the lightest ones, up to
+half of the router mass (smaller drift per token, about 5% slower). What was measured, on the same laptop:
 
 | Measure | Result |
 |---|---|
-| Generation speed, deferred vs exact | +24% to +27% (27.7 / 28.6 / 29.8 against 22.2 / 22.6 / 24.0 tok/s; 3 prompts, 96 tokens, single runs, no heat file) |
-| codebench, 100 tasks, the earlier version (defer **all** cold experts) | 75 solved, against 74 exact |
-| codebench, 41 tasks, the current default | 25 solved, against 29 exact (exact sign test p = 0.34) |
+| Generation speed in the agent configuration (131072 context, real heat file, 300 forced tokens, two runs each) | exact 22.0 / 22.4, mass 0.5 25.6 / 26.2, defer all (default) 27.4 / 27.4 tok/s: +24% over exact |
+| codebench, 100 tasks, defer all (default) | 75 solved, against 74 exact |
+| codebench, 41 tasks, mass 0.5 | 25 solved, against 29 exact (exact sign test p = 0.34) |
+| codebench, exact against exact, 35 of the same 41 tasks (run still going) | 28 solved, against 25 (p = 0.38): run-to-run variation |
 
-The 41-task result is not conclusive in either direction, and how much codebench varies from run to run with nothing changed is
-still being measured. Mean wall time per task was not lower with deferral in either codebench run (the runs take different paths
-and generate different amounts of text). Details: [`docs/comparisons.md`](docs/comparisons.md), section 19.
+No task-level difference from exact mode was shown for either form: two runs of exact mode differ from each other as much as the
+41-task run differs. Defer all was not run on the 41 newer tasks. Mean wall time per task was not lower with deferral in either
+codebench run (the runs take different paths and generate different amounts of text). Details: [`docs/comparisons.md`](docs/comparisons.md), section 19.
 
 ## Quick start
 
@@ -267,8 +269,8 @@ Every expert has a "heat" (recent use with decay). Heat is saved at exit (`<mode
 `katana pack` writes experts in the GPU layout so loading is a disk read plus a copy. `katana routing` measures how concentrated expert use is per topic.
 
 **Cold experts late.** On the Qwen3.6 Vulkan graph, the GPU used to wait for the CPU's cold experts and the other way round. By default
-the lightest cold experts of a layer, up to half of its router mass (`KATANA_MOE_DEFER_MASS=0.5`), now enter the residual after the next
-mixer has been queued. The output differs from the exact one; `KATANA_MOE_DEFER=0` turns this off ([measurements](#cold-expert-deferral)).
+the cold experts of a layer now enter the residual after the next mixer has been queued (`KATANA_MOE_DEFER_MASS=0.5` defers only the
+lightest ones, up to half of the layer's router mass). The output differs from the exact one; `KATANA_MOE_DEFER=0` turns this off ([measurements](#cold-expert-deferral)).
 
 **Expert bundle.** For machines where the experts do not fit in RAM, `katana bundle <model.gguf>` writes `<model.gguf>.exb`, with the three
 matrices of each expert side by side, so the RAM tier (`KATANA_EXPERT_RAM=<GB>`, off by default) reads once per expert instead of three
@@ -471,7 +473,7 @@ Most useful environment variables; the full list is in [`docs/handoff.md`](docs/
 | `KATANA_NOHEAT=1` | MoE: do not save or read heat between sessions |
 | `KATANA_DRAFT=0` | disable repetition speculation (draft tokens) |
 | `KATANA_MOE_DEFER=0` | Qwen3.6 MoE: exact mode, no cold-expert deferral (default: on, changes the output) |
-| `KATANA_MOE_DEFER_MASS=X` | share of a layer's router mass that may be deferred (default 0.5; 1 = all cold experts) |
+| `KATANA_MOE_DEFER_MASS=X` | share of a layer's router mass that may be deferred (default 1 = all cold experts; 0.5 = smaller drift, about 5% slower) |
 | `KATANA_MOE_MIXPREC=X` | lossy, **off by default**: rarely used experts read the 2-bit copy of the `.exb` bundle |
 | `KATANA_EXPERT_RAM=<GB>` | **off by default**: explicit RAM budget for experts, read from disk or from the `.exb` bundle |
 | `KATANA_WRITE_SCOPE=0`, `KATANA_WRITE_ROOTS=<a:b>` | agent: lift the write limit of `Write`/`Edit`, or add folders to it |
@@ -537,7 +539,7 @@ Terms that appear in the code, the docs and the diagrams.
 | **Cold / hot expert** | Not resident / resident in a VRAM slot. A cold expert is computed on the CPU on the spot. |
 | **VNNI** | The AVX-512 integer dot-product instructions used by the CPU kernels on quantized blocks. |
 | **Speculation (by copy)** | With the whole model on the GPU, when recent context repeats, four tokens are verified in one pass; the output is identical. |
-| **Deferral** | The lightest cold experts of a layer enter the result after the next layer's mixer; faster, and the output changes. |
+| **Deferral** | The cold experts of a layer enter the result after the next layer's mixer; faster, and the output changes. |
 | **Expert bundle (`.exb`)** | A file written by `katana bundle` with each expert's matrices side by side, for the RAM tier. |
 | **Grammar** | A constraint on the sampler so the output is valid JSON or follows a schema; in the agent it limits tool calls to real tools. |
 | **`.kspec`** | A small adapter file that specializes a model, written by `katana train` ([`docs/specialization.md`](docs/specialization.md)). Not the same as a code spec. |
@@ -611,7 +613,7 @@ and to be a codebase you can read end to end. It is developed on one Linux machi
 - The Windows paths are not compiled or tested here.
 - The agent runs commands on your machine without asking unless you turn confirmation on.
 - The UIOE, the web source router and much of the recent agent work compile and have narrow checks, but their effect on the model's answers was not measured.
-- Cold-expert deferral is on by default although it changes the output and the task-level comparison of its current form is not conclusive yet.
+- Cold-expert deferral is on by default although it changes the output; on the task benchmark it tied with exact mode (75 against 74 of 100 tasks), and it was not run on the 41 newer tasks.
 - Performance claims live in `docs/`, always with what was measured and what is an estimate.
 
 ## Author

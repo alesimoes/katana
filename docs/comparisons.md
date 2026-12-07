@@ -407,9 +407,10 @@ Same session, GPU serialised with a lock, other jobs on the CPU. `katana render 
 
 Single runs; noise was not measured. The Vulkan end-to-end and VAE numbers are the ones its branch reports, not re-measured here.
 
-## 19. Cold-expert deferral, Qwen3.6 (Linux, RTX 3050 4 GB, 2026-12-05 and 2026-12-06)
+## 19. Cold-expert deferral, Qwen3.6 (Linux, RTX 3050 4 GB, 2026-12-05 to 2026-12-07)
 
-Deferral changes the output. On by default since 2026-12-05; `KATANA_MOE_DEFER=0` is the exact mode.
+Deferral changes the output. On by default since 2026-12-05; `KATANA_MOE_DEFER=0` is the exact mode. Since 2026-12-07 the default
+defers all cold experts (`KATANA_MOE_DEFER_MASS=1`); from 2026-12-06 to 2026-12-07 it was the mass budget 0.5.
 
 **Speed and drift.** Q4_K_M, three prompts, 96 generated tokens, greedy, the exact run's tokens forced on every variant,
 `KATANA_NOHEAT=1`, single runs (speed noise about +-1 tok/s).
@@ -417,18 +418,33 @@ Deferral changes the output. On by default since 2026-12-05; `KATANA_MOE_DEFER=0
 | variant | mean KL per token (p1 / p2 / p3) | argmax agreement | tok/s (p1 / p2 / p3) |
 |---|---|---|---|
 | exact | - | - | 22.2 / 22.6 / 24.0 |
-| defer all cold experts | 4.1e-2 / 4.6e-2 / 4.9e-2 | 0.958 / 0.948 / 0.896 | 28.4 / 30.5 / 29.3 |
-| mass budget 0.5 (default) | 1.3e-2 / 4.6e-3 / 2.1e-2 | 0.958 / 0.969 / 0.948 | 27.7 / 28.6 / 29.8 |
+| defer all cold experts (default) | 4.1e-2 / 4.6e-2 / 4.9e-2 | 0.958 / 0.948 / 0.896 | 28.4 / 30.5 / 29.3 |
+| mass budget 0.5 | 1.3e-2 / 4.6e-3 / 2.1e-2 | 0.958 / 0.969 / 0.948 | 27.7 / 28.6 / 29.8 |
 
-The default is +24% to +27% over exact on these runs. The other budgets and variants are in `handoff.md`.
+Mass 0.5 is +24% to +27% over exact on these runs and defer all +25% to +35%. The other budgets and variants are in `handoff.md`.
+
+**Speed in the agent configuration** (2026-12-07). `KATANA_CTX=131072` (attention on the CPU), the real heat file (a copy, restored
+before each run), a 1833-token prompt (a codebench C task with its sources), 300 generated tokens, the exact run's tokens forced on
+every variant, order a b e e b a under one hold of the model lock, machine load 6-7.
+
+| variant | tok/s (two runs) | over exact |
+|---|---|---|
+| exact | 22.4 / 22.0 (the unforced reference run: 22.1) | - |
+| mass budget 0.5 | 25.6 / 26.2 | +17% |
+| defer all cold experts (default) | 27.4 / 27.4 | +24% |
+
+One prompt, two runs per variant. Per-token verification of the deferred step (branch `worktree-agent-a7ee09b8f832b57e7`, not
+merged) measured 0-10% over exact in agent trajectories and was dropped.
 
 **Task level (`katana codebench`).** Exact and deferred sides alternate in blocks, one attempt per task, 900 s limit.
 
 | run | tasks | exact | deferred | only deferred / only exact | exact sign test | mean seconds per task, exact / deferred |
 |---|---|---|---|---|---|---|
-| defer all cold experts (the version before the mass budget) | 100 | 74 | 75 | 5 / 4 | p = 1.00 | 147.5 / 166.2 |
-| current default (mass 0.5): the 32 newest tasks and 9 earlier time-outs | 41 | 29 | 25 | 3 / 7 | p = 0.34 | 270.7 / 296.3 |
+| defer all cold experts (default) | 100 | 74 | 75 | 5 / 4 | p = 1.00 | 147.5 / 166.2 |
+| mass 0.5: the 32 newest tasks and 9 earlier time-outs | 41 | 29 | 25 | 3 / 7 | p = 0.34 | 270.7 / 296.3 |
+| exact against exact (both columns exact), 35 of the same 41 tasks, run still going on 2026-12-07 | 35 | 28 | 25 | 1 / 4 | p = 0.38 | 289.5 / 362.0 |
 
-Neither difference is significant. The second set is not a random sample of the benchmark. How much codebench varies between two
-runs of the same configuration is being measured. Wall time per task was not lower with deferral: the two sides take different
-paths and generate different amounts of text.
+Neither difference is significant, and two runs of exact mode differ from each other as much as the mass 0.5 run differs from
+exact. The second set is not a random sample of the benchmark. Defer all was not run on the 41-task set. Wall time per task was
+not lower with deferral: the two sides take different paths and generate different amounts of text, and in the exact-against-exact
+run the two sides differ by 25% in mean seconds, so wall time per task does not measure the engine here.
