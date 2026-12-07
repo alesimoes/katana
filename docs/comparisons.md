@@ -442,7 +442,7 @@ merged) measured 0-10% over exact in agent trajectories and was dropped.
 |---|---|---|---|---|---|---|
 | defer all cold experts (default) | 100 | 74 | 75 | 5 / 4 | p = 1.00 | 147.5 / 166.2 |
 | mass 0.5: the 32 newest tasks and 9 earlier time-outs | 41 | 29 | 25 | 3 / 7 | p = 0.34 | 270.7 / 296.3 |
-| exact against exact (both columns exact), 35 of the same 41 tasks, run still going on 2026-12-07 | 35 | 28 | 25 | 1 / 4 | p = 0.38 | 289.5 / 362.0 |
+| exact against exact (both columns exact), the same 41 tasks, 2026-12-07 | 41 | 29 | 26 | 1 / 4 | p = 0.38 | 311.0 / 385.7 |
 
 Neither difference is significant, and two runs of exact mode differ from each other as much as the mass 0.5 run differs from
 exact. The second set is not a random sample of the benchmark. Defer all was not run on the 41-task set. Wall time per task was

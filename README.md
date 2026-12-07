@@ -83,7 +83,7 @@ half of the router mass (smaller drift per token, about 5% slower). What was mea
 | Generation speed in the agent configuration (131072 context, real heat file, 300 forced tokens, two runs each) | exact 22.0 / 22.4, mass 0.5 25.6 / 26.2, defer all (default) 27.4 / 27.4 tok/s: +24% over exact |
 | codebench, 100 tasks, defer all (default) | 75 solved, against 74 exact |
 | codebench, 41 tasks, mass 0.5 | 25 solved, against 29 exact (exact sign test p = 0.34) |
-| codebench, exact against exact, 35 of the same 41 tasks (run still going) | 28 solved, against 25 (p = 0.38): run-to-run variation |
+| codebench, exact against exact, the same 41 tasks | 29 solved, against 26 (p = 0.38): run-to-run variation |
 
 No task-level difference from exact mode was shown for either form: two runs of exact mode differ from each other as much as the
 41-task run differs. Defer all was not run on the 41 newer tasks. Mean wall time per task was not lower with deferral in either

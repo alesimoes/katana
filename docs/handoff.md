@@ -20,8 +20,8 @@ Owner's criterion: nothing that loses speed. Branch `decide-defer` (not merged).
   Defer all is +24% over exact and +6% over mass 0.5; the two runs of each variant differ by at most 0.6 tok/s. One prompt.
   Files: `/mnt/dados/scratch-claude/decide/m1/`.
 - **Quality, what the files say.** Defer all against exact, 100 codebench tasks: 75 x 74 (5 / 4 discordant). Mass 0.5
-  against exact, 41 tasks: 25 x 29 (3 / 7, p = 0.34). Exact against exact, 35 of the same 41 tasks so far
-  (`/mnt/dados/scratch-claude/aa/`): 28 x 25 (1 / 4, p = 0.38), time-outs 3 x 5 in the first 33, mean seconds 289.5 x 362.0. So the
+  against exact, 41 tasks: 25 x 29 (3 / 7, p = 0.34). Exact against exact, the same 41 tasks
+  (`/mnt/dados/scratch-claude/aa/`): 29 x 26 (1 / 4, p = 0.38), mean seconds 311.0 x 385.7. So the
   loss of mass 0.5 in the 41-task run is the size of the benchmark's own variation, and neither form has a shown task-level
   loss.
 - **Correction.** The audit on real agent trajectories (0.88% of the choices differ from exact, none in a function or
