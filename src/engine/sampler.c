@@ -176,7 +176,7 @@ static int smp_is_brk(int t) { return g_smps.brk && t >= 0 && t < g_smps.brk_V &
 
 /* Guarda de laco: para cada periodo P (1..SMP_LOOP_P), L = quantos tokens do fim do historico DESTA geracao repetem o
  * bloco de P tokens anterior (h[H-1-j] == h[H-1-j-P]). Dispara quando L >= max(limiar, 2P) (3 copias ou mais) e
- * penaliza so o token que continuaria o laco, h[H-P]: logit -= 0,5 * (L - limiar + 1), sem teto. Varios P que
+ * penaliza so o token que continuaria o laco, h[H-P]: logit -= 0,5 * (L - max(limiar, 2P) + 1), sem teto. Varios P que
  * disparam no mesmo token (multiplos do periodo) valem pelo maior. Cada episodio novo baixa o limiar pela metade
  * (piso 16) para o resto da geracao: quem sai do laco e volta e cortado mais cedo. */
 #define SMP_LOOP_P 256

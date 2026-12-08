@@ -14,7 +14,7 @@ field. Causes: the agent sampler had no repetition defense by default (`rep_pen`
 
 **Defense A, loop guard (`src/engine/sampler.c`, `smp_loop_guard`).** For each period P from 1 to 256, L = how many
 tokens at the end of THIS generation repeat the block of P tokens before them. When L >= max(limit, 2P) (3+ copies), only
-the token that would continue the loop (h[H-P]) gets `0.5 * (L - limit + 1)` subtracted, with no ceiling. Each new
+the token that would continue the loop (h[H-P]) gets `0.5 * (L - max(limit, 2P) + 1)` subtracted, with no ceiling. Each new
 episode halves the limit for the rest of the generation (floor 16). A marker set at the start of every generation
 (`smp_gen_begin`, in `gen_console` and `generate`) keeps tokens of earlier turns and of the prompt out. Without a firing
 the logits are bit for bit the originals. On by default only in the agent (`loop_min` 128, set in `main.c` after
@@ -47,11 +47,19 @@ comparisons do not isolate the guard; the forced-token count does. Agent headles
 inside `todos`, `--max-turns 3`): with `KATANA_LOOP_GUARD=0` the argument was cut at 1024 tokens (answer of 1122), the
 call did not run, the next turn wrote a normal todo list; the final text answer then looped for 6500+ tokens (stopped by
 hand) - B only covers tool arguments. With the default guard the same run ended the final answer at 486 tokens (2
-episodes, 16 tokens penalized). Not done: a codebench pass with the guard on.
+episodes, 16 tokens penalized). A codebench pass with the guard on by default (12 tasks, as reported by the implementer; not re-run by the reviewer):
+10 passed, 2 timed out, the guard fired 0 times and no argument was cut. A full codebench A/B is not done.
 
 **Known limits.** A legitimate output that repeats a 128+ token block back to back 3+ times (a table of identical rows)
 is bent on purpose; `KATANA_LOOP_GUARD=0` turns it off. Internal greedy steps (compaction, sub-agent summaries) call
 `sample()` directly and stay outside the guard. A paragraph-sized loop (period > 256 tokens) is not seen by A.
+Review notes (2026-12-08, independent pass, nothing measured): `loop.c` finds the cut call as the last call opener in
+the answer, so a cut argument whose own text contains a literal call opener would make the real call run with the cut
+value (needs a 16384-token argument with that literal in it; not fixed). An MCP tool that takes a file body gets the
+4096 limit, since tools outside the table have no class. If the grammar gives up after the cut (no valid token), the
+closers are no longer forced; the call is still refused as long as it is the last one. The implementer reports that
+`snaptest` fails the same way on the base commit (086a802); not re-run here, but `src/app/snaptest.c` does not reach the
+sampler, the call grammar or `gen_console`.
 
 ## Update (2026-12-07): cold-expert deferral, decision: defer all is the default
 
