@@ -160,7 +160,6 @@ typedef struct {
     float *g4_ple;                      /* [G4_NB][n_layers][ple_dim]: entrada por camada, pronta, de cada token do lote atual */
     struct Q4 *q4;                      /* qwen4exp: pesos e estado proprios (qwen4exp.c) */
     size_t n_params;
-    const char *path;                   /* caminho do arquivo do modelo (P4: acha o .ktn.head ao lado) */
 } Model;
 
 /* ================= leitura do GGUF ================= */
@@ -967,7 +966,6 @@ static void load_model(Model *m, const char *path) {
     int64_t fsz = 0;
     const uint8_t *buf = map_file(path, &fsz);
     if (!buf) { fprintf(stderr, "Nao consegui abrir %s\n", path); exit(1); }
-    m->path = path;
 
     Rd r = { buf, buf + fsz };
     if (rd_u32(&r) != 0x46554747u) die("nao e um arquivo GGUF");

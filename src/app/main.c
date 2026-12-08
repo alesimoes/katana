@@ -585,8 +585,6 @@ static uint32_t tensor_target(const TInfo *t, uint32_t base, size_t n) {
 
 static int convert_main(int argc, char **argv);   /* app/convert.c */
 static int embed_main(int argc, char **argv);     /* app/embed.c */
-static int svdhead_main(int argc, char **argv);    /* app/svdhead.c (P4, docs/research-hardware-algorithms.md) */
-static int svdheadtest_main(int argc, char **argv); /* app/svdhead.c */
 static int render_main(int argc, char **argv);    /* render/sdconvert.c */
 static int quantize_cmd(const char *in, const char *out_arg, const char *type_arg) {
     int64_t fsz = 0;
@@ -1254,8 +1252,6 @@ static int run_main(int argc, char **argv) {
     if (strcmp(argv[1], "render") == 0) return render_main(argc - 2, argv + 2);       /* imagens: pesos do Stable Diffusion (render/) */
     if (strcmp(argv[1], "embed") == 0) return embed_main(argc - 2, argv + 2);       /* embeddings de texto na CPU (app/embed.c) */
     if (strcmp(argv[1], "convert") == 0) return convert_main(argc - 2, argv + 2);   /* checkpoint do Hugging Face -> GGUF (app/convert.c) */
-    if (argc >= 3 && strcmp(argv[1], "svdhead") == 0) return svdhead_main(argc - 2, argv + 2);       /* fatora a cabeca de saida (P4) */
-    if (argc >= 3 && strcmp(argv[1], "svdheadtest") == 0) return svdheadtest_main(argc - 2, argv + 2); /* confere a lista certificada contra o produto completo */
     if (strcmp(argv[1], "quantize") == 0) {
         if (argc < 3) { fprintf(stderr, "uso: katana quantize <entrada.gguf> [saida.gguf] [tipo]\n"); return 1; }
         const char *in = argv[2], *out = NULL, *type = NULL;
