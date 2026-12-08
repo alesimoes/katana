@@ -160,7 +160,6 @@ typedef struct {
     float *g4_ple;                      /* [G4_NB][n_layers][ple_dim]: entrada por camada, pronta, de cada token do lote atual */
     struct Q4 *q4;                      /* qwen4exp: pesos e estado proprios (qwen4exp.c) */
     size_t n_params;
-    const char *path;                   /* caminho do arquivo do modelo (P4: acha o .ktn.head ao lado) */
 } Model;
 
 /* ================= leitura do GGUF ================= */
@@ -863,9 +862,6 @@ static void (*et_hook_route)(Model *, const Layer *, int);     /* no fim de moe_
 static void (*et_hook_post)(Model *, int);                     /* ao fim de uma camada MoE do qwen35moe */
 static int et_wrap(Model *m, const Layer *L, const int *ex, const int *xi, int n, int n_x, const float *xs, float *outs);
 static void et_init(Model *m, const char *path, const uint8_t *base);
-/* prefetch dos especialistas frios durante a espera pela GPU (engine/expert_pf.c; KATANA_MOE_PF=0 desliga) */
-static void pf_before(Model *m, int l);
-static void pf_after(Model *m, int l);
 
 /* mapeia o arquivo em memoria (somente leitura): o SO carrega as paginas sob demanda
    e o mapeamento fica vivo ate o processo terminar */
@@ -970,7 +966,6 @@ static void load_model(Model *m, const char *path) {
     int64_t fsz = 0;
     const uint8_t *buf = map_file(path, &fsz);
     if (!buf) { fprintf(stderr, "Nao consegui abrir %s\n", path); exit(1); }
-    m->path = path;
 
     Rd r = { buf, buf + fsz };
     if (rd_u32(&r) != 0x46554747u) die("nao e um arquivo GGUF");

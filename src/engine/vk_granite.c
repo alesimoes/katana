@@ -108,7 +108,6 @@ static int vk_gr_build(Model *m) {
     vkbm.cnt = xalloc(E + 66, sizeof(int)); vkbm.ofs = xalloc(E + 66, sizeof(int));
     vkbm.pv = xalloc(Pp * K, sizeof(int)); vkbm.pb = xalloc(Pp * K, sizeof(int)); vkbm.pw = xalloc(Pp * K, sizeof(float));
     vkbm.ce = xalloc(Pp * K, sizeof(int)); vkbm.cb = xalloc(Pp * K, sizeof(int)); vkbm.cw = xalloc(Pp * K, sizeof(float));
-    vkbm.prec = 1;
     vkb.xT = xalloc(d * Pp, sizeof(float));
     vkgr.moe = 1;
     vkgr.P = (int)P; vkgr.ok = 1;

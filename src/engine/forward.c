@@ -204,7 +204,6 @@ static void cpu_layers_n(Model *m, int l0, int l1, int pos0, int B, float *X) {
 /* qwen35moe, B tokens (B <= GPU_BMAX) a partir de pos0 na CPU: projecoes, saidas e feed-forward em
    lote (cada matriz lida uma vez para os B tokens; os pares (token, especialista) da camada saem num
    despacho so); convolucao, recorrencia do DeltaNet e atencao seguem token a token. X: B x dim. */
-static float *qn_ckpt; static size_t qn_ckpt_n;      /* decodificacao especulativa: onde guardar o estado recorrente depois de cada posicao do lote (qn_ckpt_n floats por posicao) */
 static double qn_prof[6]; static int qn_prof_on;      /* spectime: projecoes+DeltaNet/atencao, roteador, especialistas, compartilhado */
 static void qn_layers_n(Model *m, int l0, int l1, int pos0, int B, float *X) {
     const Config *c = &m->cfg;
@@ -241,7 +240,6 @@ static void qn_layers_n(Model *m, int l0, int l1, int pos0, int B, float *X) {
                 dn_conv(c, L, dn_CV(m, L), qkv);
                 dn_recur(m, L, qkv, AL + (size_t)t * nv, BE + (size_t)t * nv, o);
                 dn_gate(c, L, o, Z + (size_t)t * inner);
-                if (qn_ckpt && t < B - 1) memcpy(qn_ckpt + (size_t)t * qn_ckpt_n + (size_t)L->lin_i * dn_state_floats(c), dn_S(m, L), dn_state_floats(c) * sizeof(float));
             }
             if (qn_prof_on) qn_prof[5] += now_sec() - pt1;     /* [5] conv + recorrencia + portao */
             if (qn_prof_on) { pt1 = now_sec(); qn_prof[4] += pt1 - pt0; pt0 = pt1; }     /* [4] projecoes de entrada + conv/recorrencia */
@@ -251,9 +249,7 @@ static void qn_layers_n(Model *m, int l0, int l1, int pos0, int B, float *X) {
             matmat(P1, &L->wq, Xb, xqs, &prep, B, 2 * qd, d);
             matmat(KK, &L->wk, Xb, xqs, &prep, B, kvd, d);
             matmat(VV, &L->wv, Xb, xqs, &prep, B, kvd, d);
-            static int attb = -1;      /* KATANA_QN_ATTB=0: atencao do lote token a token (conferencia) */
-            if (attb < 0) attb = getenv("KATANA_QN_ATTB") ? atoi(getenv("KATANA_QN_ATTB")) != 0 : 1;
-            if (attb && B > 1) qn_core_n(m, L, l, pos0, B, P1, KK, VV, O);
+            if (B > 1) qn_core_n(m, L, l, pos0, B, P1, KK, VV, O);
             else
                 for (int t = 0; t < B; t++)
                     qn_core(m, L, l, pos0 + t, P1 + (size_t)t * 2 * qd, KK + (size_t)t * kvd, VV + (size_t)t * kvd, O + (size_t)t * qd);
@@ -307,24 +303,15 @@ static void logit_softcap(const Model *m, float *lg) {
     for (int i = 0; i < m->cfg.vocab; i++) lg[i] = s * tanhf(lg[i] / s);
 }
 
-/* norma final + projecao para o vocabulario, na CPU. KATANA_HEAD_SHORTLIST=1 troca o produto completo pela
-   lista certificada (P4, engine/headshort.c) quando <modelo>.ktn.head existe; exato para a amostragem
-   (greedy/top-k/top-p/min-p), ver o comentario no topo de headshort.c para o que NAO cobre. */
+/* norma final + projecao para o vocabulario, na CPU */
 static float *cpu_head(Model *m) {
     const Config *c = &m->cfg;
     if (!c->q4e) rmsnorm(m->x, m->x, m->out_norm, c->dim, c->eps);      /* qwen4exp: o mixer final ja normaliza */
-    if (!hs_maybe(m, m->x, m->logits)) matvec(m->logits, &m->lm_head, m->x, c->vocab, c->dim);
+    matvec(m->logits, &m->lm_head, m->x, c->vocab, c->dim);
     logit_softcap(m, m->logits);
     return m->logits;
 }
 
-/* decodificacao especulativa por consulta ao contexto (engine/lookup.c): -1 ainda nao lido, 0 desligada */
-static int lk_on_ = -1, lk_pend_;
-static void lk_hook(Model *m, const int *toks, int n, int pos0);
-static void lk_init(Model *m);
-static void lk_finish(Model *m);
-static float *lk_forward(Model *m, int token, int pos);
-static void lk_report(void);
 /* as camadas da GPU so sao usadas pelo grafo da GPU; na CPU os produtos sao sempre locais */
 /* o que esta no cache KV (ids por linha) e ate onde o estado recorrente foi: so com as fotos do estado ligadas (kvt.on,
    agent/snapshots.c). Todo token processado passa por forward ou forward_seq */
@@ -345,7 +332,6 @@ static void kvt_load(const int *ids, int n) {
     if (ids && n <= kvt.cap) { memcpy(kvt.ids, ids, sizeof(int) * (size_t)n); kvt.n = n; kvt.bad = 0; kvt.cpu = gpu.force_cpu != 0; }
 }
 static float *forward(Model *m, int token, int pos, int want_logits) {
-    if (lk_on_) lk_hook(m, &token, 1, pos);
     if (kvt.on) { kvt_note(&token, 1, pos); if (kvt.dry) { m->logits[m->cfg.eos] = kvt.dry++ % 390 ? -5.0f : 5.0f; return m->logits; } }
     const Config *c = &m->cfg;
     if (vis_rp || token >= VIS_BASE) vis_seq(m, &token, 1, pos);
@@ -424,7 +410,6 @@ static float *forward_seq(Model *m, const int *toks, int n, int pos0, int want_l
 static float *forward_seq_in(Model *m, const int *toks, int n, int pos0, int want_logits) {
     float *lg = NULL;
     int i = 0;
-    if (lk_on_) lk_hook(m, toks, n, pos0);
     vis_seq(m, toks, n, pos0);      /* sem imagem nenhuma, nao faz nada */
     if (m->cfg.q4e) return q4_forward(m, toks, n, pos0, want_logits);
     if (m->cfg.st) {        /* smallthinker: so CPU, lote de ate GPU_BMAX tokens */
@@ -485,8 +470,7 @@ static float *forward_seq_in(Model *m, const int *toks, int n, int pos0, int wan
     if (gpu.n_gl > 0 && !gpu.force_cpu) {
         while (i < n) {
             const KSet *ks = &gpu.set[gpu.n_sets - 1];
-            if (!gx.on || !getenv("KATANA_MOE_NOBATCH"))
-                for (int s = 0; s < gpu.n_sets; s++) if (gpu.set[s].nb <= n - i) { ks = &gpu.set[s]; break; }
+            for (int s = 0; s < gpu.n_sets; s++) if (gpu.set[s].nb <= n - i) { ks = &gpu.set[s]; break; }
             lg = gpu_forward_n(m, ks, toks + i, pos0 + i, want_logits && i + ks->nb == n);
             i += ks->nb;
         }
@@ -1476,8 +1460,6 @@ static int generate(Model *m, const char *text, int max_tokens, float temp, int 
     long probe = 0;
     const int json = gr_env_begin(tk, V, -1);
     if (json) ks4 = NULL;             /* com gramatica nao ha aposta de rascunho */
-    if (lk_on_ < 0) lk_init(m);
-    if (lk_on_ > 0) ks4 = NULL;       /* KATANA_LOOKUP: o rascunho por consulta ao contexto substitui este */
     double t0 = now_sec();
     lg = forward_seq(m, ids.ids, ids.n, bpos, 1);
     pos = bpos + ids.n;
@@ -1516,7 +1498,7 @@ static int generate(Model *m, const char *text, int max_tokens, float temp, int 
         /* aposta so com rascunho disponivel e taxa de acerto que pague a passada em lote */
         int try_spec = ks4 && pos + 4 < c->ctx && gen + 3 < max_tokens && find_draft(ids.ids, ids.n, draft);
         if (try_spec && ema < 1.0 && (++probe % 8) != 0) try_spec = 0;
-        if (!try_spec) { lg = lk_forward(m, next, pos++); continue; }
+        if (!try_spec) { lg = forward(m, next, pos++, 1); continue; }
 
         int toks[4] = { next, draft[0], draft[1], draft[2] }, ok = 0;
         gpu.want_all = 1;
@@ -1550,7 +1532,6 @@ static int generate(Model *m, const char *text, int max_tokens, float temp, int 
     if (gen_tapf) { fclose(gen_tapf); gen_tapf = NULL; layer_tap = NULL; }
     free(frc);
     if (vk_dstats) fflush(vk_dstats);
-    lk_finish(m);
     gr_off();
     smp_loop_report();
     double t2 = now_sec();
@@ -1565,7 +1546,6 @@ static int generate(Model *m, const char *text, int max_tokens, float temp, int 
     if (spec_stat.steps)
         fprintf(stderr, "[especulacao: %ld apostas, %ld de %ld rascunhos aceitos]\n",
                 spec_stat.steps, spec_stat.accepted, spec_stat.drafted);
-    lk_report();
     free(ids.ids); free(col);
     return 0;
 }

@@ -77,13 +77,13 @@ static int pfx_ssm_io(Model *m, FILE *f, int n, int backend, int dir) {      /* 
     return ok;
 }
 
-/* ajustes por variavel de ambiente que mudam os numeros do cache KV (quantos e quais especialistas, pulo pelo portao,
+/* ajustes por variavel de ambiente que mudam os numeros do cache KV (quais especialistas,
    cache de especialistas consciente do roteamento, copia fria da arena, conta exata, estado do DeltaNet na GPU):
    entram na chave em ordem de nome, para um prefixo gravado com um ajuste nunca ser lido com outro */
-static const char *const pfx_env_pre[] = { "KATANA_MOE_", "KATANA_GATE_", "KATANA_EXPERT_", "KATANA_EXACT", "KATANA_CPU_KV", "KATANA_KV16", "KATANA_QN_", "KATANA_VK_ROUTER", "KATANA_VK_GPUROUTER", "KATANA_SPEC_Q8" };
+static const char *const pfx_env_pre[] = { "KATANA_MOE_", "KATANA_EXPERT_", "KATANA_EXACT", "KATANA_CPU_KV", "KATANA_KV16", "KATANA_QN_", "KATANA_VK_GPUROUTER" };
 /* dentro desses prefixos, as que so mexem em leitura, previsao, perfil ou depuracao (nao mudam os numeros do KV) */
-static const char *const pfx_env_skip[] = { "KATANA_EXPERT_IO=", "KATANA_EXPERT_DIRECT=", "KATANA_EXPERT_HUGE=", "KATANA_EXPERT_MMAP=", "KATANA_EXPERT_PFD=",
-    "KATANA_EXPERT_PFN=", "KATANA_EXPERT_PRED=", "KATANA_EXPERT_PINBIG=", "KATANA_EXPERT_GROUP=", "KATANA_MOE_PF", "KATANA_MOE_PREDICT",
+static const char *const pfx_env_skip[] = { "KATANA_EXPERT_IO=", "KATANA_EXPERT_DIRECT=", "KATANA_EXPERT_MMAP=", "KATANA_EXPERT_PFD=",
+    "KATANA_EXPERT_PFN=", "KATANA_EXPERT_PRED=",
     "KATANA_QN_DBG=", "KATANA_QN_PROF=" };
 static int pfx_env_cmp(const void *x, const void *y) { return strcmp(*(char *const *)x, *(char *const *)y); }
 static uint64_t pfx_env_hash(uint64_t h) {

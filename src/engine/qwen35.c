@@ -686,7 +686,7 @@ static void qn_layer(Model *m, const Layer *L, int l, int pos) {
    o compartilhado e cada especialista quente rodam sobre as colunas dos seus tokens (moe_gath, mm glu e down com
    a vaga por deslocamento, moe_scat soma pesada); os frios rodam na CPU enquanto isso e sobem somados. */
 static struct {
-    int on, NK, NV, CH, nrot, kmap, dim, P, dnstep, blk, cpuatt, pos1, r1, moedn, defer, defer_at;   /* r1: roteador de um token na GPU; defer: adiamento dos frios */
+    int on, NK, NV, CH, nrot, kmap, dim, P, dnstep, blk, cpuatt, pos1, r1, defer, defer_at;   /* r1: roteador de um token na GPU; defer: adiamento dos frios */
     float *hq, *hk, *hv, *ho, *hT;          /* atencao na CPU (cpuatt): q/portao, k, v e saida por token */
     Mat *wab;                               /* por camada linear: [alpha | beta] float */
     KvkBuf qkv, z, ab, o, qg;               /* um token */
@@ -717,7 +717,7 @@ static void vkq_moen_build(Model *m, size_t P) {
     if (!vkbm.rms32.p || !vkbm.gath32.p || !vkbm.scat.p) fail = 1;
     /* roteador na GPU (float32, grupos de 32 linhas) */
     /* E % 32: os pesos vao em grupos de 32 linhas (como em vk_moe.c); com outro E o ultimo grupo passaria do buffer de E*d floats (estouro de heap no modelo minusculo de 8 especialistas); o roteador fica na CPU */
-    if (!fail && !vkm.rw && E % 32 == 0 && !(getenv("KATANA_VK_ROUTER") && atoi(getenv("KATANA_VK_ROUTER")) == 0)) {
+    if (!fail && !vkm.rw && E % 32 == 0) {
         float *wr = xalloc(E * d, sizeof(float)), *row = xalloc(d, sizeof(float));
         vkm.rw = xalloc(NL, sizeof(KvkBuf));
         for (size_t l = 0; l < NL && !fail; l++) {
@@ -770,7 +770,6 @@ static void vkq_moen_build(Model *m, size_t P) {
     vkbm.cnt = xalloc(E + VK_TMAX + 2, sizeof(int)); vkbm.ofs = xalloc(E + VK_TMAX + 2, sizeof(int));
     vkbm.pv = xalloc(P * K, sizeof(int)); vkbm.pb = xalloc(P * K, sizeof(int)); vkbm.pw = xalloc(P * K, sizeof(float));
     vkbm.ce = xalloc(P * K, sizeof(int)); vkbm.cb = xalloc(P * K, sizeof(int)); vkbm.cw = xalloc(P * K, sizeof(float));
-    vkbm.prec = 1;
     vkbm.on = 1;
 }
 
@@ -948,7 +947,6 @@ static int vkq_build(Model *m) {
     /* host do lote */
     vkb.P = P; vkg.P = P; vkb.flash = 1; vkq.P = P;
     vkq.dnstep = getenv("KATANA_QN_DNSTEP") && atoi(getenv("KATANA_QN_DNSTEP")) != 0;
-    vkq.moedn = !(getenv("KATANA_QN_MOEDN") && atoi(getenv("KATANA_QN_MOEDN")) == 0);      /* 0: MoE das camadas DeltaNet pelo vkq_moe_n (conferencia) */
     vkq.blk = getenv("KATANA_QN_CHUNK") && atoi(getenv("KATANA_QN_CHUNK")) != 0;
     vkb.xT = xalloc(d * Pp, sizeof(float));
     if (!(getenv("KATANA_QN_MOEN") && atoi(getenv("KATANA_QN_MOEN")) == 0)) vkq_moen_build(m, Pp);
@@ -1075,7 +1073,6 @@ static float *vk_qn_forward_1(Model *m, int want_logits) {
         const double tr0 = now_sec();
         if (!kvk_buf_read(vkg.xn, 0, gx.xn, (size_t)(d + (vkq.r1 ? c->n_expert : 0)) * sizeof(float))) die("falha na execucao em Vulkan (leitura)");
         gprof.t_rd += now_sec() - tr0;
-        pf_before(m, l);                    /* a camada real chegou: para o prefetch dos frios */
         if (layer_tap) layer_tap(l, vkq_pos1, gx.xn);
         moe_lg_ext = vkq.r1 ? gx.xn + d : NULL;
         /* adiamento: so quando o misturador seguinte nao precisa esperar a GPU (DeltaNet, ou atencao na GPU) */
@@ -1085,7 +1082,6 @@ static float *vk_qn_forward_1(Model *m, int want_logits) {
         vk_moe_ffn(m, L, l);
         vk_defer_emit = NULL; pre = vk_defer_done;
         moe_lg_ext = NULL;
-        pf_after(m, l);                     /* conta acertos e manda prever a camada seguinte durante a espera pela GPU */
     }
     if (!want_logits) { if (!kvk_flush()) die("falha na execucao em Vulkan"); gprof.t_tot += now_sec() - tt0; return NULL; }
     const double th0 = now_sec();
@@ -1161,7 +1157,7 @@ static void vkq_moe_n(Model *m, const Layer *L, int l, int B) {
                     if (cand < 0 || heat[own[i]] < heat[own[cand]]) cand = i;
                 }
                 if (gx.loader) { if (cand >= 0 && own[cand] < 0) loader_request(l, e, E); }   /* lote: so vaga livre */
-                else if (cand >= 0 && (own[cand] < 0 || !gx.cpu_cold || heat[e] > heat[own[cand]] + 0.5f)) { expert_load(m, l, e, cand); v = cand; }
+                else if (cand >= 0 && (own[cand] < 0 || heat[e] > heat[own[cand]] + 0.5f)) { expert_load(m, l, e, cand); v = cand; }
             }
             if (v >= 0) { st[v] = tick; vkq.pv[np] = v; vkq.pb[np] = b; vkq.pw[np++] = moe.w[j]; vkq.cnt[v]++; }
             else { vkq.ce[nc] = e; vkq.cb[nc] = b; vkq.cw_[nc++] = moe.w[j]; }
@@ -1282,7 +1278,7 @@ static float *vk_qn_forward_n(Model *m, int B, int pos0, int want_logits) {
                 ok &= kvk_dispatch(vkq.cst, io2, 2, &pc2, sizeof pc2, (uint32_t)((vkq.CH + 255) / 256), 1, 1);
                 ok &= vk_mm_p(&L->wssm_out, vkq.ub, vkb.x, d, inner, B, 1, 1);
                 if (!ok) die("falha na execucao em Vulkan (lote qwen35moe)");
-                if (vkbm.on && vkq.moedn && !dbg_on) vk_moe_n(m, L, l, B);      /* frios de varios tokens em vagas temporarias, como na camada de atencao */
+                if (vkbm.on && !dbg_on) vk_moe_n(m, L, l, B);      /* frios de varios tokens em vagas temporarias, como na camada de atencao */
                 else vkq_moe_n(m, L, l, B);
                 continue;
             }

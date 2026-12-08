@@ -281,18 +281,20 @@ Every expert has a "heat" (recent use with decay). Heat is saved at exit (`<mode
 `katana pack` writes experts in the GPU layout so loading is a disk read plus a copy. `katana routing` measures how concentrated expert use is per topic.
 
 **Cold experts late.** On the Qwen3.6 Vulkan graph, the GPU used to wait for the CPU's cold experts and the other way round. By default
-the cold experts of a layer now enter the residual after the next mixer has been queued (`KATANA_MOE_DEFER_MASS=0.5` defers only the
-lightest ones, up to half of the layer's router mass). The output differs from the exact one; `KATANA_MOE_DEFER=0` turns this off ([measurements](#cold-expert-deferral)).
+all the cold experts of a layer now enter the residual after the next mixer has been queued (`KATANA_MOE_DEFER_MASS`, default 1). The
+output differs from the exact one. `KATANA_MOE_DEFER_MASS=0.5` defers only the lightest ones, up to half of the layer's router mass
+(smaller drift, about 5% slower); `KATANA_MOE_DEFER=0` turns deferral off and gives the exact mode ([measurements](#cold-expert-deferral)).
 
 **Expert bundle.** For machines where the experts do not fit in RAM, `katana bundle <model.gguf>` writes `<model.gguf>.exb`, with the three
 matrices of each expert side by side, so the RAM tier (`KATANA_EXPERT_RAM=<GB>`, off by default) reads once per expert instead of three
 times. It is a second copy of the expert weights on disk. By default the bundle also carries a 2-bit copy that the tier uses for rarely
 used experts, which is lossy; `KATANA_BUNDLE_COLD=0` at bundle time keeps the bytes identical to the GGUF.
 
-**Off by default.** Mixed precision per expert (`KATANA_MOE_MIXPREC`), predictive expert prefetch (`KATANA_MOE_PREDICT=1`, measured
-within noise) and context-lookup drafting (`KATANA_LOOKUP=1`, measured slower).
+**Off by default.** Mixed precision per expert (`KATANA_MOE_MIXPREC`, lossy, not measured yet). Techniques that were measured
+and did not help (predictive expert prefetch, context-lookup drafting and others) were removed from the code on 2026-12-08;
+[`docs/optimization-roadmap.md`](docs/optimization-roadmap.md) keeps one line for each with the measured number.
 
-**Speculation.** When the whole model is on the GPU (not with the expert cache) and the recent context repeats, the engine verifies four tokens in one pass; the output is identical to one-by-one generation.
+**Speculation.** When the whole model is on the GPU and the recent context repeats, the engine verifies four tokens in one pass; the output is identical to one-by-one generation. It does not act on Qwen3.6 with the expert cache, which is how Qwen3.6 runs on a 4 GB card.
 
 **Structured output.** The sampler can be constrained by a grammar so the output is always valid JSON (or follows a JSON Schema); in the agent, tool calls
 are restricted to real tools and their parameter schemas.
@@ -487,7 +489,7 @@ Most useful environment variables; the full list is in [`docs/handoff.md`](docs/
 | `KATANA_EXPERT_MB` | MoE: cap the expert cache in VRAM |
 | `KATANA_SWAP` | MoE: how much hotter than the coldest resident an expert must be to take its slot |
 | `KATANA_NOHEAT=1` | MoE: do not save or read heat between sessions |
-| `KATANA_DRAFT=0` | disable repetition speculation (draft tokens) |
+| `KATANA_DRAFT=0` | disable repetition speculation (draft tokens; only acts with the whole model on the GPU) |
 | `KATANA_MOE_DEFER=0` | Qwen3.6 MoE: exact mode, no cold-expert deferral (default: on, changes the output) |
 | `KATANA_MOE_DEFER_MASS=X` | share of a layer's router mass that may be deferred (default 1 = all cold experts; 0.5 = smaller drift, about 5% slower) |
 | `KATANA_MOE_MIXPREC=X` | lossy, **off by default**: rarely used experts read the 2-bit copy of the `.exb` bundle |
@@ -554,7 +556,7 @@ Terms that appear in the code, the docs and the diagrams.
 | **Gated DeltaNet** | The linear-attention layers of the Qwen3.6 hybrid architecture; they keep a recurrent state instead of a KV cache. |
 | **Cold / hot expert** | Not resident / resident in a VRAM slot. A cold expert is computed on the CPU on the spot. |
 | **VNNI** | The AVX-512 integer dot-product instructions used by the CPU kernels on quantized blocks. |
-| **Speculation (by copy)** | With the whole model on the GPU, when recent context repeats, four tokens are verified in one pass; the output is identical. |
+| **Speculation (by copy)** | With the whole model on the GPU, when recent context repeats, four tokens are verified in one pass; the output is identical. Does not act on Qwen3.6 with the expert cache. |
 | **Deferral** | The cold experts of a layer enter the result after the next layer's mixer; faster, and the output changes. |
 | **Expert bundle (`.exb`)** | A file written by `katana bundle` with each expert's matrices side by side, for the RAM tier. |
 | **Grammar** | A constraint on the sampler so the output is valid JSON or follows a schema; in the agent it limits tool calls to real tools. |

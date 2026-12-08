@@ -97,12 +97,6 @@ static size_t dt_kv_floats(const Model *m) {
     return (na ? na : 1) * c->ctx * (size_t)c->n_kv * c->hd;
 }
 
-/* P10 (docs/research-hardware-algorithms.md): quando ligado, o passo de um token em dt_run passa por
-   lk_forward (lookup.c) em vez de forward() direto, para exercitar o halfk_forward de dentro (KATANA_
-   MOE_HALFK_FALLBACK/_THRESH, lidos de fora deste processo como qualquer outra variavel de ambiente) -
-   o resto de selftest --deep (incluindo a referencia em fp32) continua chamando forward() direto. */
-static int dt_lk;
-
 /* roda os N tokens e compara; chunk 1 = token a token; senao forward_seq em pedacos e compara no fim de cada um */
 static void dt_run(Model *m, const int *toks, int N, int chunk, const float *ref, DtStat *s) {
     const int V = m->cfg.vocab;
@@ -116,7 +110,7 @@ static void dt_run(Model *m, const int *toks, int N, int chunk, const float *ref
     const double t0 = now_sec();
     for (int i = 0; i < N; ) {
         const int nb = chunk > 1 ? (N - i < chunk ? N - i : chunk) : 1;
-        const float *o = chunk > 1 ? forward_seq(m, toks + i, nb, i, 1) : dt_lk ? lk_forward(m, toks[i], i) : forward(m, toks[i], i, 1);
+        const float *o = chunk > 1 ? forward_seq(m, toks + i, nb, i, 1) : forward(m, toks[i], i, 1);
         i += nb;
         const double kl0 = s->kl; const int flips0 = s->flips;
         dt_add(s, ref + (size_t)(i - 1) * V, o, V);
@@ -340,18 +334,6 @@ static int selftest_deep(Model *m, int argc, char **argv) {
         DT_CASE("int1", "CPU inteira, 1 a 1", , 1, )
         DT_CASE("int16", "CPU inteira, lote 16", , 16, )
         DT_CASE("int5", "CPU inteira, lote 5", , 5, )
-        if (c->ssm_inner && c->n_expert && dt_want(only, "halfk")) {     /* P10: so no Qwen3.6 (DeltaNet + MoE) */
-            long t0h, f0h, t1h, f1h;
-            halfk_stats(&t0h, &f0h);
-            dt_lk = 1;
-            dt_run(m, ids.ids, N, 1, ref, &s);
-            dt_lk = 0;
-            halfk_stats(&t1h, &f1h);
-            fails += !dt_print("CPU 1 a 1, K/2+fallback (P10)", &s);
-            const long nt = t1h - t0h, nf = f1h - f0h;
-            printf("    P10 (KATANA_MOE_HALFK_FALLBACK=%s): %ld tokens em K/2, %ld com fallback para K completo (%.1f%%)\n",
-                   getenv("KATANA_MOE_HALFK_FALLBACK") ? getenv("KATANA_MOE_HALFK_FALLBACK") : "0", nt, nf, nt ? 100.0 * nf / nt : 0.0);
-        }
         if (!m->kcache || c->g4 || c->ssm_inner) {
             uint16_t *kh = m->kh, *vh = m->vh; uint8_t *kq = m->kq8, *vq = m->vq8; float *kf = m->kcache, *vf = m->vcache;
             const size_t nk = dt_kv_floats(m);

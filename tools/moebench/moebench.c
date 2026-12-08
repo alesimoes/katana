@@ -23,7 +23,7 @@ static void bw_job(void *c, int i0, int i1) {
 }
 
 /* MOEB_SYNTH=1: corretude sem modelo. Especialistas Q4_K/Q6_K sinteticos (bytes aleatorios, escalas validas) e
-   compara o caminho novo (KATANA_MOE_*: prefetch, 4 linhas, SiLU vetorizado, fatias alinhadas) com o anterior,
+   compara o caminho novo (moe_opt_*: prefetch, 4 linhas, SiLU vetorizado, fatias alinhadas) com o anterior,
    por moe_cpu_multi (1 token e lote agrupado) e por moe_rows com contagens que nao sao multiplo de 4. */
 static void synth_mat(Mat *w, int rows, int cols, uint32_t type) {
     const int bb = type == T_Q4_K ? 144 : 210, nb = cols / 256;
@@ -41,7 +41,6 @@ static void synth_mat(Mat *w, int rows, int cols, uint32_t type) {
 static int synth_check(void) {
     int bad = 0;
     srand(5);
-    moe_opt_init();
     const int d = 512, H = 256, E = 16, K = 8, B = 4;
     Model m; memset(&m, 0, sizeof m);
     m.cfg.dim = d; m.cfg.hidden = H; m.cfg.n_expert = E; m.cfg.n_used = K;
@@ -119,8 +118,7 @@ int main(int argc, char **argv) {
     load_model(&m, argv[1]);
     const Config *c = &m.cfg;
     const int d = c->dim, H = c->hidden, E = c->n_expert, K = c->n_used;
-    if (getenv("MOEB_CHECK")) {     /* corretude: caminho novo (KATANA_MOE_*) contra o anterior, mesmas entradas; sem tempos */
-        moe_opt_init();
+    if (getenv("MOEB_CHECK")) {     /* corretude: caminho novo (moe_opt_*) contra o laco simples, mesmas entradas; sem tempos */
         const int B = 4, NP = B * K;
         float *xs = xalloc((size_t)B * d, sizeof(float)), *o0 = xalloc((size_t)NP * d, sizeof(float)), *o1 = xalloc((size_t)NP * d, sizeof(float));
         int ex[MOE_NMAX], xi[MOE_NMAX], cnt = 0, bad = 0;

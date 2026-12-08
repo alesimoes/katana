@@ -225,11 +225,8 @@ static int gen_console(Model *m, float *lg, int *pos, int max_tokens, float temp
             }
         }
         gen++;
-        lg = lk_forward(m, t, (*pos)++);
+        lg = forward(m, t, (*pos)++, 1);
     }
-    lk_finish(m);       /* rascunho pendente: o estado volta ao ultimo token aceito */
-    lk_report();
-    halfk_report();
     smp_loop_report();
     gr_off();
     con_token_end();

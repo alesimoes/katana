@@ -106,7 +106,6 @@ static void shards_open(const char *path, int64_t fsz) {
     long long origem = -1;
     shards.nbase = (size_t)fsz; shards.n = 0; shards.use = 0;
     snprintf(shards.dir, sizeof shards.dir, "%s.ktn", path);
-    if (getenv("KATANA_NOSHARDS")) return;
     snprintf(mf, sizeof mf, "%s/manifest.txt", shards.dir);
     FILE *f = fopen(mf, "r");
     if (!f) return;
@@ -199,7 +198,6 @@ static struct {
     uint8_t *stage;                 /* um especialista lido do arquivo, a caminho da VRAM */
     float *heat;                    /* [camada][especialista]: uso recente (decai a cada token) */
     float *cpu_out;                 /* saidas dos especialistas que rodaram na CPU neste token */
-    int cpu_cold;                   /* especialista frio roda na CPU ate esquentar */
     uint64_t clock, hits, miss, evict, conv, cpu_runs, loads;
     double t_up, t_cpu, t_read;
 } gx;
@@ -237,7 +235,7 @@ static void gpu_upload(Mat *W, size_t rows, size_t cols, const char *name) { gpu
 
 /* gate e up tem o mesmo tipo? entao vao intercalados num buffer so (um kernel faz o SwiGLU) */
 static int glu_pair(const Mat *gate, const Mat *up) {
-    return (gate->q != NULL) == (up->q != NULL) && gate->type == up->type && !getenv("KATANA_NOPAIR");
+    return (gate->q != NULL) == (up->q != NULL) && gate->type == up->type;
 }
 
 static void gpu_upload_glu(Mat *gate, Mat *up, size_t rows, size_t cols, int l) {
@@ -362,7 +360,7 @@ static int host_moe_setup(Model *m) {
     const Config *c = &m->cfg;
     const int NL = c->n_layers, E = c->n_expert, K = c->n_used;
     const size_t d = c->dim, H = c->hidden, Hs = (size_t)c->n_shared * H;
-    if (getenv("KATANA_NOEXPCACHE") || getenv("KATANA_NOGX")) return 0;
+    if (getenv("KATANA_NOEXPCACHE")) return 0;
     if (gpu.vk && c->ssm_inner) return 0;      /* qwen35moe: o grafo Vulkan proprio (vkq_setup) cria as vagas */
     gx.bg = xalloc(NL, sizeof(size_t)); gx.bd = xalloc(NL, sizeof(size_t));
     size_t per = 0;
@@ -411,7 +409,7 @@ static int host_moe_setup(Model *m) {
     gx.bmeta = cl.CreateBuffer(gpu.ctx, 1, (size_t)K * 8 * 4, NULL, &e5);
     gx.bsh = cl.CreateBuffer(gpu.ctx, 1, (Hs + 128) * 4, NULL, &e6);
     gx.bso = cl.CreateBuffer(gpu.ctx, 1, (d + 128) * 4, NULL, &e7);
-    if (!e1 && !e2 && !getenv("KATANA_NOTOUCH")) {     /* reserva a memoria agora, fora do primeiro token */
+    if (!e1 && !e2) {     /* reserva a memoria agora, fora do primeiro token */
         const uint32_t zero = 0;
         for (int l = 0; l < NL; l++) if (gx.sg[l]) {
             cl.EnqueueFillBuffer(gpu.queue, gx.sg[l], &zero, 4, 0, S * gx.bg[l], 0, NULL, NULL);
@@ -608,13 +606,9 @@ static int vk_gmv(const Mat *W, KvkBuf x, KvkBuf out, int rows, int cols, int mo
     return vk_gmv_ex(W, x, out, x, rows, cols, mode, 0);
 }
 
-/* le k buffers com uma espera so; KATANA_VK_READV=0: um de cada vez (conferencia) */
+/* le k buffers com uma espera so */
 static int vk_readv(const KvkBuf *b, void *const *dst, const size_t *n, int k) {
-    static int on = -1;
-    if (on < 0) on = getenv("KATANA_VK_READV") ? atoi(getenv("KATANA_VK_READV")) != 0 : 1;
-    if (on) return kvk_buf_readv(b, dst, n, k);
-    for (int i = 0; i < k; i++) if (!kvk_buf_read(b[i], 0, dst[i], n[i])) return 0;
-    return 1;
+    return kvk_buf_readv(b, dst, n, k);
 }
 
 static void vk_matvec(float *out, const Mat *W, const float *x, int rows, int cols) {
@@ -623,11 +617,9 @@ static void vk_matvec(float *out, const Mat *W, const float *x, int rows, int co
 }
 
 /* k produtos com a mesma entrada (q, k e v; gate e up): a entrada sobe uma vez, as saidas ficam lado a lado em vob e
-   descem numa leitura so. 0 = nao da (alguma matriz fora da placa): quem chama faz um a um. KATANA_VK_MVS=0 desliga */
+   descem numa leitura so. 0 = nao da (alguma matriz fora da placa): quem chama faz um a um */
 static int vk_matvecs(float *const *out, const Mat *const *W, const int *rows, int k, const float *x, int cols) {
-    static int on = -1;
-    if (on < 0) on = getenv("KATANA_VK_MVS") ? atoi(getenv("KATANA_VK_MVS")) != 0 : 1;
-    if (!on || !gpu.vk || !gpu.mv_host || gpu.force_cpu || gpu.test_mv) return 0;
+    if (!gpu.vk || !gpu.mv_host || gpu.force_cpu || gpu.test_mv) return 0;
     size_t tot = 0;
     for (int i = 0; i < k; i++) {
         if (!W[i]->gbuf) return 0;

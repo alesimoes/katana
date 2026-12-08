@@ -107,7 +107,6 @@ static int vk_g4_build(Model *m) {
             vkbm.cnt = xalloc(E + VK_TMAX + 2, sizeof(int)); vkbm.ofs = xalloc(E + VK_TMAX + 2, sizeof(int));
             vkbm.pv = xalloc(P * K, sizeof(int)); vkbm.pb = xalloc(P * K, sizeof(int)); vkbm.pw = xalloc(P * K, sizeof(float));
             vkbm.ce = xalloc(P * K, sizeof(int)); vkbm.cb = xalloc(P * K, sizeof(int)); vkbm.cw = xalloc(P * K, sizeof(float));
-            vkbm.prec = 1;
             vkm.sh = 0; vkm.rt = 0;
             vkg.fn = pre2;      /* vk_moe_n normaliza a entrada dos especialistas com pre_ffw_norm_2 */
             vkb.xT = xalloc(d * P, sizeof(float));
