@@ -308,12 +308,12 @@ typedef struct {
 } VkB;
 static VkB vkb;
 #define VK_TMAX 128                 /* teto de vagas temporarias do lote */
-/* MoE do lote (grafo completo): entrada normalizada em fp32 (roteador e frios) e fp16 (especialistas), colunas de
-   cada vaga juntadas (moe_gath), saida de cada vaga (ys) somada pesada no residual (moe_scat), frios somados (yc) */
+/* MoE do lote (grafo completo): entrada normalizada em fp32 (roteador, especialistas e frios), colunas de
+   cada vaga juntadas (moe_gath32), saida de cada vaga (ys) somada pesada no residual (moe_scat), frios somados (yc) */
 static struct {
-    int on, prec;
+    int on;
     KvkBuf xf, xg, ys, yc, lg, meta;
-    KvkPipe rms32, gath, gath32, scat, flash32;
+    KvkPipe rms32, gath32, scat, flash32;
     float *xn, *lgT, *xc, *outs, *sw, *pw, *cw; uint32_t *mt;
     int *cnt, *ofs, *pv, *pb, *ce, *cb;
     /* frios do lote levados a GPU: T vagas temporarias (tg, td), para os frios com pelo menos cmin tokens no lote */
@@ -480,13 +480,12 @@ static int vk_batch_build(Model *m) {
         const size_t Hs = (size_t)(c->n_shared ? c->n_shared : 1) * H;
         kvk_buf_destroy(&vkb.hb); vkb.hb = vk_wk((Hs > H ? Hs : H) * Pp * 4, &fail);    /* fp32 no modo preciso */
         vkbm.rms32 = kvk_pipe_create(rms_wg32_spv, sizeof rms_wg32_spv, 3, 12, NULL, NULL, 0);
-        vkbm.gath = kvk_pipe_create(moe_gath_spv, sizeof moe_gath_spv, 3, 16, NULL, NULL, 0);
         vkbm.gath32 = kvk_pipe_create(moe_gath32_spv, sizeof moe_gath32_spv, 3, 16, NULL, NULL, 0);
         vkbm.scat = kvk_pipe_create(moe_scat_spv, sizeof moe_scat_spv, 3, 16, NULL, NULL, 0);
         {   const uint32_t fi[2] = { 0, 1 }, fw[2] = { (uint32_t)c->hd, (uint32_t)(c->n_heads / c->n_kv) };
             if (vkb.flash) vkbm.flash32 = vkg.kv16 ? kvk_pipe_create(att_flash32_kv16_spv, sizeof att_flash32_kv16_spv, 4, 24, fi, fw, 2)
                                                    : kvk_pipe_create(att_flash32_kv32_spv, sizeof att_flash32_kv32_spv, 4, 24, fi, fw, 2); }
-        if (!vkbm.rms32.p || !vkbm.gath.p || !vkbm.gath32.p || !vkbm.scat.p || (vkb.flash && !vkbm.flash32.p)) fail = 1;
+        if (!vkbm.rms32.p || !vkbm.gath32.p || !vkbm.scat.p || (vkb.flash && !vkbm.flash32.p)) fail = 1;
         vkbm.xn = xalloc(d * Pp, sizeof(float)); vkbm.lgT = xalloc(E * Pp, sizeof(float)); vkbm.xc = xalloc(d * Pp, sizeof(float));
         vkbm.outs = xalloc((size_t)GPU_BMAX * K * d, sizeof(float)); vkbm.sw = xalloc(Pp, sizeof(float));
         vkbm.mt = xalloc(2 * Pp * (K + 2), sizeof(uint32_t));
@@ -509,7 +508,6 @@ static int vk_batch_build(Model *m) {
         vkbm.cnt = xalloc(E + VK_TMAX + 2, sizeof(int)); vkbm.ofs = xalloc(E + VK_TMAX + 2, sizeof(int));
         vkbm.pv = xalloc(Pp * K, sizeof(int)); vkbm.pb = xalloc(Pp * K, sizeof(int)); vkbm.pw = xalloc(Pp * K, sizeof(float));
         vkbm.ce = xalloc(Pp * K, sizeof(int)); vkbm.cb = xalloc(Pp * K, sizeof(int)); vkbm.cw = xalloc(Pp * K, sizeof(float));
-        vkbm.prec = getenv("KATANA_VK_MOEP") ? atoi(getenv("KATANA_VK_MOEP")) : 1;     /* fp16 troca roteamentos quase empatados (OLMoE no selftest) */
         vkbm.on = 1;
     }
     if (fail) { fprintf(stderr, "Vulkan: sem memoria para o lote (%s): prompt token a token\n", kvk_error()); vkg.P = 0; return 0; }
@@ -551,7 +549,7 @@ static int vk_emit_n(const Model *m, int B, int pos0, int head) {
 #define OR_DUMMY(v) ((v).b ? (v) : vkg.dummy)
         /* MoE no modo preciso: a atencao tambem em fp32 (norma fp32, produtos alta + resto, atencao com saida fp32).
            Com fp16 o residual muda o bastante para virar escolhas quase empatadas do roteador nas camadas seguintes */
-        const int p32 = vkbm.on && vkbm.prec && vkb.flash;
+        const int p32 = vkbm.on && vkb.flash;
         if (p32) { const KvkBuf rb[3] = { vkb.x, vkg.an[l], vkbm.xf }; ok &= kvk_dispatch(vkbm.rms32, rb, 3, &rp, sizeof rp, (uint32_t)((B + 7) / 8), 1, 1); }
         else if (VKS(1)) { const KvkBuf rb[3] = { vkb.x, vkg.an[l], vkb.xh }; ok &= kvk_dispatch(vkb.rms16, rb, 3, &rp, sizeof rp, (uint32_t)((B + 7) / 8), 1, 1); }
         if (p32) {
@@ -913,7 +911,7 @@ static int gx_setup(Model *m, uint64_t vram_budget, int all_layers) {
                 gx.sd[l] = cl.CreateBuffer(gpu.ctx, 4, S * gx.bd[l], NULL, &e2);
                 if (e1 || e2) break;
             }
-            if (!e1 && !e2 && !getenv("KATANA_NOTOUCH")) {
+            if (!e1 && !e2) {
                 /* a placa so reserva a memoria de um buffer no primeiro uso; preencher agora tira
                    esse custo do caminho do primeiro token */
                 const double tt = now_sec();

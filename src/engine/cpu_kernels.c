@@ -2163,7 +2163,7 @@ static int gpu_build_set(KSet *ks, int nb, int nr, clh dev) {
         }
     }
     ks->k_mv3 = ks->k_att1 = ks->k_att1f = NULL;
-    if (nb == 1 && nr == 1 && !getenv("KATANA_NOFUSE")) { KERN(prog, k_mv3, "mv3"); KERN(prog, k_att1, "att1"); KERN(prog, k_att1f, "att1f"); }
+    if (nb == 1 && nr == 1) { KERN(prog, k_mv3, "mv3"); KERN(prog, k_att1, "att1"); KERN(prog, k_att1f, "att1f"); }
 #undef KERN
     return 1;
 }

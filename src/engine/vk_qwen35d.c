@@ -3,7 +3,7 @@
  * VRAM saem em lote na GPU (vk_mm_p), B tokens por passada: cada matriz e percorrida uma vez para o lote todo, em
  * vez de uma vez por token. Convolucao e recorrencia do DeltaNet e a atencao seguem na CPU, como no qn_layers_n.
  * Matriz que nao subiu (VRAM curta) ou de formato fora do kernel (linhas ou colunas nao multiplas de 64) vai pelo
- * matmat da CPU. KATANA_VK_QD=0 desliga (prompt token a token, como antes); KATANA_VK_PASS muda o lote. */
+ * matmat da CPU. KATANA_VK_PASS muda o lote. */
 static struct {
     int ok, P;
     KvkBuf xin, y;
@@ -20,7 +20,6 @@ static int vk_qd_build(Model *m) {
     const Config *c = &m->cfg;
     memset(&vkqd, 0, sizeof vkqd);
     if (!c->ssm_inner || c->n_expert || !gpu.vk || !vkg.coop) return 0;
-    if (getenv("KATANA_VK_QD") && atoi(getenv("KATANA_VK_QD")) == 0) return 0;
     const size_t d = c->dim, qd = (size_t)c->n_heads * c->hd, kvd = (size_t)c->n_kv * c->hd, H = c->hidden;
     const size_t C = dn_channels(c), inner = c->ssm_inner, nv = c->ssm_rank;
     size_t P = getenv("KATANA_VK_PASS") ? (size_t)atoi(getenv("KATANA_VK_PASS")) : 64;
