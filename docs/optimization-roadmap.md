@@ -4,6 +4,11 @@ Techniques known from inference engines that katana does not yet use (or only pa
 what each one solves, the expected gain and the effort. Gains marked *estimate* were not
 measured here; they only become fact after being measured with `compare.sh` or `katana bench`.
 
+Techniques that were implemented, measured, rejected and then **removed from the code** are listed once, with the
+measured number, in "Removed techniques (2026-12-08)" at the end of this file. The older sections that describe them
+(3.3, 7.1, 7.2 and P1, P3, P5(b), P10 inside section 4) are kept as the record of how they were measured; the
+switches they name no longer exist.
+
 Measured situation (RTX 3050 4 GB, i7-11800H, Qwen3-30B-A3B Q4_K_M): generation tied with the reference
 engine when it uses an expert cache on the GPU (12.5–14.9 versus 13.2–14.4 tok/s); short
 cold prompt ~1.8x faster on katana.
@@ -57,7 +62,7 @@ Measured on 2026-11-15 (RTX 3050, NVIDIA OpenCL driver):
 
 - each `clEnqueueNDRangeKernel` costs 22–25 µs on the host; `clSetKernelArg` costs ~0.08 µs. On a 28-layer dense model that is ~226 launches per token, ~5.6 ms of the 10.8 ms. That is the floor.
 - busy-wait in place of the blocking read: no effect. Kernels with bound arguments would not help either (the cost is not in the arguments).
-- `-cl-fast-relaxed-math`: no effect (stays optional, `KATANA_FASTMATH=1`).
+- `-cl-fast-relaxed-math`: no effect (the `KATANA_FASTMATH=1` switch was removed on 2026-12-08).
 - only two paths remain: fuse kernels (each launch less per layer is worth ~0.7 ms per token across 28 layers) or switch to an API with a command buffer recorded once and submitted per token (Vulkan), which eliminates the cost per launch. The second is a rewrite of the backend.
 
 Correction after fusing the whole attention into one launch (one less per layer, checked on five models): generation did not change on any model of 1 B or more (Qwen 1.5B 10.9 ms, Llama 3B 18.7 ms, OLMoE ~10 ms per token, with and without the fusion). Conclusion: in those models the host finishes enqueuing in ~5.6 ms and waits for the GPU; the time per token is the GPU's work in the products (Qwen 1.5B reads ~0.85 GB of weights per token, ~78 GB/s), not the cost per launch. Fewer launches (or a recorded command buffer) only pays off on tiny models, such as the 135 M one. For the models that matter, what counts is the throughput of the product kernels and the part that runs on the CPU.
@@ -126,7 +131,8 @@ the VNNI kernel (`dot_q6k_v`) and is unchanged.
 ### 3.2 Cold-expert path on the CPU (`moe_cpu_multi`, implemented 2026-11-26, NOT measured)
 
 Goal: cut the ~11-14 ms/token that cold experts cost on the CPU in Qwen3.6-35B-A3B generation. Everything below
-is on by default and each piece has an off switch. Nothing was measured on the real Qwen3.6 (only a correctness
+is on by default (the per-piece off switches `KATANA_MOE_PF/ROWS/ACT/ALIGN=0` were removed on 2026-12-08;
+`tools/moebench` still turns each piece off in the process to check it against the plain loop). Nothing was measured on the real Qwen3.6 (only a correctness
 check on synthetic Q4_K/Q6_K experts); the expected gain is unknown until measured.
 
 | Switch | What it does |
@@ -148,7 +154,7 @@ counts 1..9 at unaligned starts, and `silu_mul_v`. Result: relative difference o
 SiLU polynomial plus summation order), `silu_mul_v` 3e-7. `MOEB_CHECK=1 moebench <model.gguf>` does the same on
 real expert tensors (written, not run). `katana lbtest` still passes.
 
-### 3.3 8-bit activations, AVX-512 VNNI (512-bit) and 8 rows per step (`src/engine/cpu_kernels.c`, implemented 2026-11-28, measured on the real model 2026-11-28: not safe, stays off)
+### 3.3 [removed 2026-12-08] 8-bit activations, AVX-512 VNNI (512-bit) and 8 rows per step (`src/engine/cpu_kernels.c`, implemented 2026-11-28, measured on the real model 2026-11-28: not safe, stays off)
 
 Builds on top of the existing VNNI path (`dot_q4k_v`/`dot_q6k_v`/`dot_q4k_v4`/`dot_q6k_v4`, which already used
 `vpdpbusd` at 256-bit width with an EXACT 16-bit activation split into two signed 8-bit halves, `qh`/`ql`, two
@@ -635,7 +641,7 @@ P6 and P7.
 | Exact pre-tokenizer | state machine by type declared in the GGUF (`tokenizer.ggml.pre`): digit grouping (1 or 1–3), last space before the word, line breaks, contractions, Unicode letter and number classes; split the special tokens beforehand | medium |
 | Chat format by detection in the template | we already do it by template fragments; Gemma, Phi, Mistral, DeepSeek, Kimi are missing | small |
 
-### 7.1 Prompt lookup decoding (`src/engine/lookup.c`, written 2026-11-22, measured 2026-11-24: optimized the same day, 1.17x on whole-file reproduction and neutral elsewhere on the CPU, off by default)
+### 7.1 [removed 2026-12-08] Prompt lookup decoding (`src/engine/lookup.c`, written 2026-11-22, measured 2026-11-24: optimized the same day, 1.17x on whole-file reproduction and neutral elsewhere on the CPU, off by default)
 
 Speculative decoding with a free draft taken from the context, aimed at code (an Edit repeats the old text,
 unchanged lines, identifiers). Off by default.
@@ -764,7 +770,7 @@ unchanged lines, identifiers). Off by default.
   Qwen3.6 itself; temperature > 0 statistics; the agent loop end to end; prefix cache on disk after a turn that used
   the draft (should be safe because the state is restored before the turn ends).
 
-### 7.2 Certified shortlist for the output head (P4, `src/engine/headshort.c`, `src/app/svdhead.c`, implemented and measured on the real model 2026-11-28)
+### 7.2 [removed 2026-12-08] Certified shortlist for the output head (P4, `src/engine/headshort.c`, `src/app/svdhead.c`, implemented and measured on the real model 2026-11-28)
 
 Implements `docs/research-hardware-algorithms.md` P4 end to end: offline factoring of the output head (W: 248,320 x 2,048) into V (eigenvectors of the 2,048 x 2,048 Gram matrix W^T W, from a from-scratch cyclic Jacobi eigensolver, no external dependency) and B = W V, plus the per-row tail norm; a certified Cauchy-Schwarz bound at run time that proves most rows out of the top-k before computing their logit.
 
@@ -1347,3 +1353,44 @@ Qwen3.6-35B-A3B Q4_K_M); they were not repeated for this note.
 Still open, neither merged nor discarded: **expert heat that adapts only between sessions** (`98b2c70`). Same output
 across three runs from the same heat file; the effect on speed when the subject changes inside a conversation has not
 been measured, and it only goes in if it is not slower.
+
+## Removed techniques (2026-12-08)
+
+Everything below was built, sat behind a switch that was off by default, and was deleted from the code on 2026-12-08
+by the owner's decision (project rule: no legacy, nothing that loses speed). One line each, with the number that
+decided it, so nobody builds it again without a new idea. Machine: RTX 3050 4 GB, 61 GB RAM, Qwen3.6-35B-A3B Q4_K_M
+unless said otherwise. The figures are the ones recorded in the sections above; none was repeated for this note.
+
+| Technique | Switch that existed | What was measured | Why it went |
+|---|---|---|---|
+| Lookup decoding (draft copied from the context, verified in one batched pass; 7.1) | `KATANA_LOOKUP=1` (`_N`, `_K`, `_ADAPT`, `_TRACE`, `_FORCED`), `katana lookuptest`, `tools/spectest.sh` | 0.7x to 0.8x of plain generation on the CPU; 1.17x only when reproducing a whole file | With the MoE a 5-position verify pass costs about 3 plain tokens, so ordinary text never pays it back |
+| Half-K token with fallback (P10) | `KATANA_MOE_HALFK_FALLBACK=1` (`_THRESH`, `_TRACE`) | The fallback to the full K ran on 79% to 94% of the tokens | Most tokens paid twice, and the K/2 pass drifted the state (argmax flips) |
+| Predictive prefetch of cold experts into the CPU cache | `KATANA_MOE_PREDICT=1` (`_N`, `_MB`, `_STATS`) | A/B of 2026-12-04 with N = 12, 4 and 3: none beat "off" beyond noise | The window per layer is too short to read the budget |
+| Skip or low precision by gate weight (P1, formulas A and B) | `KATANA_GATE_SKIP=1/2` (`KATANA_GATE_T1/T2/EB0/EB1`) | KL 2.0e-01 and 1.9e-01 against exact; 9 and 3 argmax flips in 16 tokens | No threshold window was both safe and useful |
+| Static K, fewer than 8 experts per token (P3) | `KATANA_MOE_K`, `KATANA_MOE_KL` | K = 6: KL 1.56e-01; K = 7: KL 1.0e-01 | Large drift, and it saved no bytes (it only zeroed weights) |
+| 8-bit activations for the cold experts, 8 rows per step, 512-bit VNNI (3.3) | `KATANA_MOE_ROWS8=1` (`KATANA_ACT8`, `KATANA_VNNI512`) | KL 1.1e-03, 1 argmax flip in 16 tokens, 48 different routings | Changes the routing for a gain that was never shown |
+| Certified shortlist for the output head (P4, 7.2) | `KATANA_HEAD_SHORTLIST=1`, `katana svdhead`, `katana svdheadtest` | On Qwen3.6 it prunes nothing, and every token reads 254 MiB more | Slower than the full product it was meant to replace |
+| Batch-weighted heat in the RAM tier (P5b) | `KATANA_EXPERT_HEATW=1`, `KATANA_EXPERT_GHOTW=1` | Changed the generated text from the first token when the bundle has a cold copy; the gain was never measured | Changes the output with no measured benefit |
+| Output head uploaded before the layers (dense, OpenCL) | `KATANA_HEAD_GPU=1` | 7B dense model in 4 GB: it displaced 3 layers and the whole got slower | Slower |
+| OpenCL relaxed math | `KATANA_FASTMATH=1` | No effect on speed (section 1) | No effect |
+| `.kspec` adapter requantized to Q8_0 | `KATANA_SPEC_Q8=1` | Never measured; lossy | Never adopted; full matrices stay float32 |
+
+Removed the same day, with no technique behind them: the switches that only went back to the previous code path
+(`KATANA_MOE_NOBATCH`, `KATANA_MOE_PF/ROWS/ACT/ALIGN=0`, `KATANA_MOE_GROUP=0`, `KATANA_MOE_CPU=0`, `KATANA_NOLOADER`,
+`KATANA_QN_ATTB=0`, `KATANA_QN_MOEDN=0`, `KATANA_VK_MOEP=0`, `KATANA_VK_TMPTHR=0`, `KATANA_VK_OVERLAP=0`,
+`KATANA_VK_ROUTER=0`, `KATANA_VK_QD=0`, `KATANA_VK_MLA=0`, `KATANA_VK_MVS=0`, `KATANA_VK_READV=0`, `KATANA_NOFUSE`,
+`KATANA_NOPAIR`, `KATANA_NOATTF`, `KATANA_NOTOUCH`, `KATANA_NOSHARDS`, `KATANA_NOGX`,
+`KATANA_EXPERT_CLASS/GROUP/HUGE/PINBIG=0`). Where the previous path is still what another machine or model uses (a
+card without the feature, short VRAM, a format outside the kernel) the path stays and is chosen by the same conditions
+as before; where only the switch reached it (fp16 expert products of the batched MoE, heat-only eviction in the RAM
+tier) the path went with the switch. `KATANA_MOE_DEFER=0` stays: it is the exact reference mode.
+
+Kept, because they select the path that is the default on other hardware or because the case was not clear:
+`KATANA_VNNI=0` and `KATANA_QN_512=0` (CPU without AVX-512), `KATANA_VK_GRAPH=0`, `KATANA_VK_QN=0` and `KATANA_VK_ATT=3`
+(card without the full graph or without 32-wide subgroups), `KATANA_EXPERT_DIRECT=0` (file system without `O_DIRECT`),
+`KATANA_PRIO=0` and `KATANA_WARM=0` (Windows only, not built here).
+
+Still in the code and off, waiting for a measurement (not touched): mixed precision per expert
+(`KATANA_MOE_MIXPREC`), the one-token router on the GPU (`KATANA_VK_GPUROUTER`), cache-aware routing (P2,
+`KATANA_MOE_CACHE_MODE`/`_LAMBDA`), heat per domain (`KATANA_HEAT_DOMAIN`), the embedding rerank of `Grep`
+(`KATANA_EMBED_GREP`).
