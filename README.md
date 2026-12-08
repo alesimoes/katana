@@ -298,7 +298,9 @@ within noise) and context-lookup drafting (`KATANA_LOOKUP=1`, measured slower).
 are restricted to real tools and their parameter schemas.
 
 **Sampling.** min-p, typical-p, Mirostat v2, DRY, repeat / presence / frequency penalties, logit bias and a seed, per request or by environment
-variable (`KATANA_MIN_P`, `KATANA_TYPICAL_P`, `KATANA_MIROSTAT`, `KATANA_REPEAT_PENALTY`, ...). Defaults are neutral. `katana samplertest` checks them without a model.
+variable (`KATANA_MIN_P`, `KATANA_TYPICAL_P`, `KATANA_MIROSTAT`, `KATANA_REPEAT_PENALTY`, ...). Defaults are neutral, with one exception: the agent turns on
+the loop guard (`KATANA_LOOP_GUARD`, a penalty only on the token that would continue a back-to-back repeated block of 128+ tokens), and its
+tool calls have a token limit per argument (`KATANA_CALL_FIELD_MAX`). `katana samplertest` checks them without a model.
 
 **Prefix cache.** The conversation prefix (the system prompt and, on the Vulkan path of Qwen3.6, the attention and DeltaNet state) is kept and reused, so a
 new turn does not re-read the whole prompt. Stored in `~/.katana/cache`; `KATANA_PFX=0` turns it off. Each agent turn logs how much was new and how much was reused.
@@ -478,6 +480,8 @@ Most useful environment variables; the full list is in [`docs/handoff.md`](docs/
 | `KATANA_GPU_LAYERS=N` | at most N layers on the GPU |
 | `KATANA_VRAM_PCT=N` | share of VRAM the engine may use (default 92) |
 | `KATANA_CTX=N` | maximum context (agent default: 131072 for Qwen3.6 and Gemma 4) |
+| `KATANA_LOOP_GUARD=N` | loop guard limit in repeated tokens (agent default 128; 0 = off; off by default elsewhere) |
+| `KATANA_CALL_FIELD_MAX=N` | token limit of every tool-call argument (default per argument: 16384 file contents, 4096 commands and prompts, 1024 the rest; 0 = no limit) |
 | `KATANA_KV16=0/1` | force the KV cache to float32 or float16 |
 | `KATANA_THREADS=N` | CPU threads |
 | `KATANA_EXPERT_MB` | MoE: cap the expert cache in VRAM |

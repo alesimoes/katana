@@ -296,9 +296,10 @@ endpoint, plus `seed`).
 | `dry_sequence_breakers` | `KATANA_DRY_BREAKERS` (`a\|b\|\n`) | `\n`, `:`, `"`, `*` | a token containing a breaker ends any repeated sequence |
 | `logit_bias` | `KATANA_LOGIT_BIAS` (`id:value,id:value`) | none | added to the token logit, clamped to -100..100 (-100 effectively bans a token) |
 | `seed` | `KATANA_SEED` | none | own generator: the same seed and prompt give the same sequence (without a seed, the process generator is used) |
+| `loop_guard` | `KATANA_LOOP_GUARD` | 0 (off) in the API, `run` and `chat`; **128 in the agent** | periodic loop guard: when the tokens of this generation repeat a block of P tokens back to back (at least 3 copies and at least this many repeated tokens), the one token that would continue the loop gets `0.5 * (L - limit + 1)` subtracted, growing while the loop insists; each new episode halves the limit for the rest of the generation (floor 16). Without a loop the logits are unchanged bit for bit. `true` = 128, 0 = off. This is the only default that differs between the agent and the API |
 | `stop` | - | none | already supported by the OpenAI endpoint, see the table above |
 
-Order of the pipeline: logit_bias, repeat penalty, presence/frequency, DRY, typical-p, min-p, Mirostat, then
+Order of the pipeline: logit_bias, repeat penalty, presence/frequency, DRY, loop guard, typical-p, min-p, Mirostat, then
 temperature, top-k and top-p. It works on a copy of the logits and only lowers logits or sets them to a very
 negative value; cut tokens are never restored. The call grammar and the flow bias run on those same processed
 logits: when the sampled token is not valid for the tool-call grammar, the re-draw happens over the already

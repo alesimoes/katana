@@ -99,6 +99,19 @@ the record of files seen in the conversation (`ct_seen_mark`, `ct_seen`). `src/t
 dispatcher, the declarations for the prompt and the hooks the agent loop calls (`ct_session_reset`, `ct_read_line`,
 `ct_end_check`). The result is text in `out`; an error starts with `error: ` and tells the model what to do next.
 
+**Token limit per argument (2026-12-08).** Every argument of a tool call has a token limit enforced by the call
+grammar (`src/agent/callgrammar.c`, `cg_field_cap`): 16384 for file contents and long texts (`Write.content`,
+`Edit.old_string/new_string/edits/insert_after`, `NotebookEdit.new_source`, `Workflow.script`, `ExitPlanMode.plan`,
+`Agent.prompt`, `SubagentHandback.message`), 4096 for commands and prompts (`Bash/PowerShell/Monitor.command`,
+`SendInput.text`, `SendMessage.message`, `CronCreate/ScheduleWakeup.prompt`, `WebFetch.prompt`,
+`Render.request/brief`, `ReportFindings.findings`, `AskUserQuestion.questions`, and any argument of a tool outside the
+table, such as MCP tools), 1024 for everything else (paths, patterns, queries, `TodoWrite.todos`, ...). Past the limit
+only the closer of the argument, of the call and of the turn can be generated (no new argument, no new call), and the
+loop does not run the cut call; the model gets:
+`error: the `<argument>` argument of <Tool> passed the limit of N tokens and was cut, so NOTHING was run. Send it again,
+shorter; for a long file write the first part with Write and append the rest with Bash (cat >> file <<'EOF').`
+Calls earlier in the same turn run normally. `KATANA_CALL_FIELD_MAX=N` sets one limit for every argument; 0 turns it off.
+
 ## The tools
 
 ### Bash, TaskStop, Monitor, SendInput

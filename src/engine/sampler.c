@@ -1,6 +1,6 @@
 /* Amostrador: tudo o que decide o proximo token alem de temperatura, top-k e top-p (esses ficam em forward.c).
  * Pipeline sobre uma COPIA dos logits (smp_apply), na ordem: logit_bias, penalidade de repeticao (janela),
- * presence/frequency (semantica da API compativel com OpenAI), DRY, typical-p, min-p, mirostat v2. Os filtros
+ * presence/frequency (semantica da API compativel com OpenAI), DRY, guarda de laco, typical-p, min-p, mirostat v2. Os filtros
  * nao removem token: botam -1e30 no logit (SMP_OFF). A gramatica de chamadas e o vies de fluxo conferem o token
  * escolhido (e reamostram sobre estes mesmos logits, smp_view), entao nada aqui devolve um token proibido: nenhum
  * passo SOBE um logit, exceto o logit_bias, que e pedido explicito do chamador, e a gramatica ainda confere o resultado.
