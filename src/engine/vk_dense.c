@@ -1382,7 +1382,6 @@ static int moe_resident(const Config *c, int l, int e) {
     return 1;
 }
 
-
 static void moe_route(Model *m, const Layer *L, int l) {
     const Config *c = &m->cfg;
     const int E = c->n_expert, K = c->n_used;

@@ -27,7 +27,7 @@
 #include "engine/granite.c"            /* granitehybrid: Mamba-2 (SSD) intercalado com atencao, MoE em toda camada */
 #include "engine/smallthinker.c"       /* smallthinker: roteador antes da atencao, ReGLU, janela 3:1 com NoPE nas globais */
 #include "engine/vk_granite.c"         /* granitehybrid em Vulkan (hibrido): produtos densos na GPU, Mamba-2 e atencao na CPU */
-#include "engine/lookup.c"             /* decodificacao especulativa por consulta ao contexto (KATANA_LOOKUP) */
+#include "engine/spectime.c"           /* katana spectime: custo da passada em lote em relacao a um token */
 #include "engine/qtest.c"              /* katana qtest: teste dos tipos de quantizacao */
 #include "engine/expert_pf.c"            /* prefetch dos especialistas frios para a cache da CPU durante a espera pela GPU */
 #include "engine/expert_tier.c"          /* camadas de memoria dos especialistas: RAM com leitura paralela do SSD, previsao, medidas */

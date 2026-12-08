@@ -97,7 +97,6 @@ static size_t dt_kv_floats(const Model *m) {
     return (na ? na : 1) * c->ctx * (size_t)c->n_kv * c->hd;
 }
 
-
 /* roda os N tokens e compara; chunk 1 = token a token; senao forward_seq em pedacos e compara no fim de cada um */
 static void dt_run(Model *m, const int *toks, int N, int chunk, const float *ref, DtStat *s) {
     const int V = m->cfg.vocab;
