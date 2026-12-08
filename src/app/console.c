@@ -177,6 +177,7 @@ static int gen_console(Model *m, float *lg, int *pos, int max_tokens, float temp
     char tmp[256];
     if (!g_agent_sys) gr_env_begin(tk, c->vocab, stop2);       /* KATANA_JSON: so fora do agente */
     const int cg = cg_turn_begin(c, tk, c->vocab);              /* agente: chamadas validas por construcao */
+    smp_gen_begin();                                            /* guarda de laco: so os tokens desta geracao */
     /* raciocinio (<think> aberto no prompt): aparece apagado e separado da resposta */
     int thinking = c->think && strncmp(think_pre(), "<think>", 7) == 0 && !strstr(think_pre(), "</think>"), skipnl = 0, skiplabel = 0;
     if (c->chat_fmt == 8 && g_g4_thought_open) thinking = 1;     /* a restricao de chamada nao liga dentro do pensamento */
@@ -229,6 +230,7 @@ static int gen_console(Model *m, float *lg, int *pos, int max_tokens, float temp
     lk_finish(m);       /* rascunho pendente: o estado volta ao ultimo token aceito */
     lk_report();
     halfk_report();
+    smp_loop_report();
     gr_off();
     con_token_end();
     if (thinking) fprintf(stdout, "%s", CE(C_RESET));

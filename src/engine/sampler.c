@@ -4,6 +4,8 @@
  * nao removem token: botam -1e30 no logit (SMP_OFF). A gramatica de chamadas e o vies de fluxo conferem o token
  * escolhido (e reamostram sobre estes mesmos logits, smp_view), entao nada aqui devolve um token proibido: nenhum
  * passo SOBE um logit, exceto o logit_bias, que e pedido explicito do chamador, e a gramatica ainda confere o resultado.
+ * Guarda de laco (loop_min > 0): repeticao periodica adjacente na geracao atual (ver smp_loop_guard); fora do laco os
+ * logits ficam bit a bit iguais. Ligada por padrao so no agente (main.c); na API e no run/chat continua neutra.
  * Valores padrao neutros: sem nenhum parametro o sampler fica desligado (smp_active() = 0) e nada muda.
  * Variaveis de ambiente (console/agente) e campos do corpo (servidor/API): ver docs/api.md. Teste sem modelo: katana samplertest. */
 #define SMP_OFF (-1.0e30f)
@@ -14,6 +16,7 @@
 typedef struct {
     float min_p, typ_p, rep_pen, pres, freq, mir_tau, mir_eta, dry_mult, dry_base;
     int rep_win, dry_alen, dry_range, mir, top_k, has_seed;
+    int loop_min;                              /* guarda de laco: tokens repetidos para disparar (0 = desligada) */
     unsigned long long seed;
     int nbias, bias_tok[SMP_MAXB]; float bias_val[SMP_MAXB];
     int nbrk; char brk[SMP_MAXK][32];          /* nbrk < 0: separadores padrao; 0: nenhum */
@@ -22,6 +25,8 @@ typedef struct {
 static SmpCfg g_smp;
 static struct {
     int *h, n, cap, nprompt;                  /* historico: prompt (so repeticao e DRY) + gerados */
+    int gen0;                                 /* inicio da geracao atual no historico (guarda de laco olha so dai pra frente) */
+    int lp_thr, lp_ep, lp_on, lp_fires, lp_pen; /* guarda: limiar efetivo, limiar do episodio, disparando, episodios, tokens penalizados */
     unsigned long long rng; int rng_on;
     float mu, lastz; int mu_on;
     float *proc, *pr; int pn;                 /* copia processada dos logits e probabilidades antes do corte (mirostat) */
@@ -43,7 +48,7 @@ static void smp_defaults(SmpCfg *c) {
 }
 static int smp_active_cfg(const SmpCfg *c) {
     return c->min_p > 0 || c->typ_p < 1 || c->rep_pen != 1.0f || c->pres != 0 || c->freq != 0 || c->mir == 2 ||
-           c->dry_mult > 0 || c->nbias > 0;
+           c->dry_mult > 0 || c->nbias > 0 || c->loop_min > 0;
 }
 static int smp_active(void) { return smp_active_cfg(&g_smp); }
 
@@ -79,6 +84,7 @@ static void smp_clamp(SmpCfg *c) {
     if (c->rep_pen <= 0) c->rep_pen = 1.0f;
     if (c->mir != 2) c->mir = 0;
     if (c->dry_alen < 1) c->dry_alen = 1;
+    if (c->loop_min < 0) c->loop_min = 0;
 }
 /* variaveis de ambiente -> g_smp (chamado ao carregar o modelo) */
 static void smp_env_load(void) {
@@ -99,6 +105,7 @@ static void smp_env_load(void) {
     if ((e = getenv("KATANA_DRY_RANGE"))) c->dry_range = atoi(e);
     if ((e = getenv("KATANA_DRY_BREAKERS"))) smp_parse_brk(c, e);
     if ((e = getenv("KATANA_LOGIT_BIAS"))) smp_parse_bias(c, e);
+    if ((e = getenv("KATANA_LOOP_GUARD")) && *e) c->loop_min = atoi(e);
     if ((e = getenv("KATANA_SEED")) && *e) { c->seed = strtoull(e, NULL, 10); c->has_seed = 1; }
     smp_clamp(c);
     if (c->has_seed) { g_smps.rng = c->seed * 0x9E3779B97F4A7C15ull + 0x632BE59BD9B4E019ull; g_smps.rng_on = 1; }
@@ -120,12 +127,19 @@ static float smp_rand01(void) {
 /* comeco de uma geracao: zera historico e mirostat; prime = tokens do prompt (contam so para repeticao e DRY) */
 static void smp_hist_alloc(void) { if (!g_smps.h) { g_smps.cap = SMP_HIST + 64; g_smps.h = xalloc((size_t)g_smps.cap, sizeof(int)); } }
 static void smp_begin(const int *prime, int n) {
-    g_smps.n = 0; g_smps.nprompt = 0; g_smps.mu_on = 0;
+    g_smps.n = 0; g_smps.nprompt = 0; g_smps.mu_on = 0; g_smps.gen0 = 0;
+    g_smps.lp_thr = g_smps.lp_on = g_smps.lp_fires = g_smps.lp_pen = 0;
     if (prime && n > 0) {
         if (n > SMP_HIST / 2) { prime += n - SMP_HIST / 2; n = SMP_HIST / 2; }
         smp_hist_alloc();
-        memcpy(g_smps.h, prime, (size_t)n * sizeof(int)); g_smps.n = g_smps.nprompt = n;
+        memcpy(g_smps.h, prime, (size_t)n * sizeof(int)); g_smps.n = g_smps.nprompt = g_smps.gen0 = n;
     }
+}
+/* comeco de uma geracao sem zerar o historico (console: as penalidades continuam vendo os turnos anteriores); a guarda
+ * de laco so olha os tokens desta geracao e recomeca o limiar */
+static void smp_gen_begin(void) {
+    g_smps.gen0 = g_smps.n;
+    g_smps.lp_thr = g_smps.lp_on = g_smps.lp_fires = g_smps.lp_pen = 0;
 }
 static void smp_push(int t) {
     smp_hist_alloc();
@@ -133,6 +147,7 @@ static void smp_push(int t) {
         const int drop = SMP_HIST / 4;
         memmove(g_smps.h, g_smps.h + drop, (size_t)(g_smps.n - drop) * sizeof(int));
         g_smps.n -= drop; g_smps.nprompt = g_smps.nprompt > drop ? g_smps.nprompt - drop : 0;
+        g_smps.gen0 = g_smps.gen0 > drop ? g_smps.gen0 - drop : 0;
     }
     g_smps.h[g_smps.n++] = t;
 }
@@ -158,6 +173,40 @@ static void smp_brk_build(void) {
     }
 }
 static int smp_is_brk(int t) { return g_smps.brk && t >= 0 && t < g_smps.brk_V && g_smps.brk[t]; }
+
+/* Guarda de laco: para cada periodo P (1..SMP_LOOP_P), L = quantos tokens do fim do historico DESTA geracao repetem o
+ * bloco de P tokens anterior (h[H-1-j] == h[H-1-j-P]). Dispara quando L >= max(limiar, 2P) (3 copias ou mais) e
+ * penaliza so o token que continuaria o laco, h[H-P]: logit -= 0,5 * (L - limiar + 1), sem teto. Varios P que
+ * disparam no mesmo token (multiplos do periodo) valem pelo maior. Cada episodio novo baixa o limiar pela metade
+ * (piso 16) para o resto da geracao: quem sai do laco e volta e cortado mais cedo. */
+#define SMP_LOOP_P 256
+static void smp_loop_guard(float *p, int n, int H) {
+    const int *h = g_smps.h, g0 = g_smps.gen0;
+    if (!g_smps.lp_thr) g_smps.lp_thr = g_smp.loop_min;
+    const int thr = g_smps.lp_on ? g_smps.lp_ep : g_smps.lp_thr;
+    int tok = -1; float best = 0;
+    for (int P = 1; P <= SMP_LOOP_P && H - g0 >= 3 * P; P++) {
+        const int need = thr > 2 * P ? thr : 2 * P;
+        if (H - g0 - P < need) continue;
+        int L = 0;
+        while (H - 1 - L - P >= g0 && h[H - 1 - L] == h[H - 1 - L - P]) L++;
+        if (L < need) continue;
+        const int t = h[H - P];
+        if (t < 0 || t >= n) continue;
+        const float q = 0.5f * (float)(L - need + 1);
+        if (tok < 0 || q > best) { best = q; tok = t; }
+    }
+    if (tok < 0) { g_smps.lp_on = 0; return; }
+    if (!g_smps.lp_on) {
+        g_smps.lp_on = 1; g_smps.lp_ep = thr; g_smps.lp_fires++;
+        g_smps.lp_thr = thr / 2 > 16 ? thr / 2 : 16;
+    }
+    p[tok] -= best; g_smps.lp_pen++;
+}
+/* fim de uma geracao: avisa no stderr se a guarda disparou */
+static void smp_loop_report(void) {
+    if (g_smps.lp_fires) fprintf(stderr, "\n[loop guard: %d episode(s), %d token(s) penalized]\n", g_smps.lp_fires, g_smps.lp_pen);
+}
 
 static float *g_smp_key;
 static int smp_cmp_dev(const void *a, const void *b) {
@@ -220,6 +269,7 @@ static const float *smp_apply(const float *lg, int n, float temp) {
         for (int i = 0; i < nt; i++) { p[touched[i]] -= pen[touched[i]]; pen[touched[i]] = 0; }
         free(touched);
     }
+    if (c->loop_min > 0) smp_loop_guard(p, n, H);
     if (temp > 0.0f && (c->typ_p < 1 || c->min_p > 0 || c->mir == 2)) {
         float mx = -3.4e38f;
         for (int i = 0; i < n; i++) if (p[i] > mx) mx = p[i];
@@ -305,6 +355,7 @@ static int smp_json_field(SmpCfg *c, const char *k, const char *v) {
     else if (!strcmp(k, "dry_base")) { if (isnum && d >= 1) c->dry_base = (float)d; }
     else if (!strcmp(k, "dry_allowed_length")) { if (isnum) c->dry_alen = d < 1 ? 1 : (int)d; }
     else if (!strcmp(k, "dry_range")) { if (isnum) c->dry_range = d < 0 ? 0 : (int)d; }
+    else if (!strcmp(k, "loop_guard")) { if (isnum) c->loop_min = d > 0 ? (int)d : 0; else if (!strncmp(v, "true", 4)) c->loop_min = 128; else if (!strncmp(v, "false", 5)) c->loop_min = 0; }
     else if (!strcmp(k, "top_k")) { if (isnum && d >= 1) c->top_k = (int)d; }
     else if (!strcmp(k, "dry_sequence_breakers") && *v == '[') {
         c->nbrk = 0; const char *e, *q = v + 1, *el;
@@ -442,6 +493,48 @@ static int samplertest(void) {
       for (int i = 0; i < N; i++) { smp_begin(NULL, 0); p = smp_apply(lg, 5, 1.0f); const int t = sample(p, 5, 1.0f); cnt[t]++; smp_accept(t); }
       ST_EXPECT(cnt[3] == 0 && cnt[4] == 0, "amostras nunca saem do conjunto filtrado");
       ST_EXPECT(fabs(cnt[0] / (double)N - 0.5 / 0.9) < 0.02 && fabs(cnt[1] / (double)N - 0.25 / 0.9) < 0.02, "frequencias seguem a distribuicao renormalizada"); }
+    /* guarda de laco: periodo 5 x 30 copias, limiar 128 */
+    smp_defaults(&g_smp); g_smp.loop_min = 128;
+    ST_EXPECT(smp_active(), "guarda: liga o sampler");
+    { int pm[3] = { 7, 8, 9 }; smp_begin(pm, 3); float l9[10] = { 0 }; int before = 0, ramp = 1, other = 0; float prev = 0;
+      for (int i = 0; i < 150; i++) {
+          const int nx = 1 + (i % 5);           /* continuacao do laco */
+          p = smp_apply(l9, 10, 1.0f);
+          const int L = i >= 5 ? i - 5 : 0;      /* tokens que repetem o bloco anterior */
+          for (int k = 0; k < 10; k++) if (k != nx && p[k] != 0) other = 1;
+          if (L < 128 && p[nx] != 0) before = 1;
+          if (L >= 128) { if (!(p[nx] < prev || (L == 128 && p[nx] == -0.5f))) ramp = 0; prev = p[nx]; }
+          smp_accept(nx);
+      }
+      ST_EXPECT(!before, "guarda: nada antes de L=128");
+      ST_EXPECT(ramp && prev < -5.0f, "guarda: so a continuacao e penalizada, crescendo");
+      ST_EXPECT(!other, "guarda: resto dos logits intacto");
+      ST_EXPECT(g_smps.lp_fires == 1, "guarda: um episodio");
+      /* recaida: sai do laco e volta; o segundo disparo usa 64 */
+      smp_accept(0); p = smp_apply(l9, 10, 1.0f); ST_EXPECT(!g_smps.lp_on, "guarda: saiu do laco");
+      int first = -1;
+      for (int i = 0; i < 100; i++) { const int nx = 1 + (i % 5); p = smp_apply(l9, 10, 1.0f); if (first < 0 && p[nx] < 0) first = i; smp_accept(nx); }
+      ST_EXPECT(g_smps.lp_fires == 2 && first == 64 + 5, "guarda: recaida dispara com o limiar pela metade"); }
+    /* periodo 1 */
+    smp_defaults(&g_smp); g_smp.loop_min = 32; smp_begin(NULL, 0);
+    { float l9[10] = { 0 }; for (int i = 0; i < 40; i++) smp_accept(3); p = smp_apply(l9, 10, 1.0f);
+      ST_EXPECT(p[3] < 0 && p[2] == 0, "guarda: periodo 1"); }
+    /* copia longa NAO adjacente: nada dispara */
+    smp_defaults(&g_smp); g_smp.loop_min = 32; smp_begin(NULL, 0);
+    { float l9[300] = { 0 }; int bad = 0;
+      for (int i = 0; i < 100; i++) smp_accept(100 + i);
+      for (int i = 0; i < 20; i++) smp_accept(250 + i);
+      for (int i = 0; i < 100; i++) { p = smp_apply(l9, 300, 1.0f); for (int k = 0; k < 300; k++) if (p[k] != 0) bad = 1; smp_accept(100 + i); }
+      ST_EXPECT(!bad, "guarda: copia literal nao adjacente nao dispara"); }
+    /* gen0: repeticao que comeca no prompt nao conta */
+    smp_defaults(&g_smp); g_smp.loop_min = 32;
+    { int pm[100]; for (int i = 0; i < 100; i++) pm[i] = 1 + i % 2; smp_begin(pm, 100); float l9[10] = { 0 };
+      p = smp_apply(l9, 10, 1.0f); ST_EXPECT(p[1] == 0 && p[2] == 0, "guarda: laco do prompt nao conta");
+      for (int i = 0; i < 20; i++) smp_accept(1 + i % 2);
+      smp_gen_begin(); for (int i = 0; i < 20; i++) smp_accept(1 + i % 2);
+      p = smp_apply(l9, 10, 1.0f); ST_EXPECT(p[1] == 0 && p[2] == 0, "guarda: turno anterior nao conta (smp_gen_begin)"); }
+    { SmpCfg c3; smp_defaults(&c3); ST_EXPECT(!smp_active_cfg(&c3), "guarda: padrao desligado");
+      ST_EXPECT(smp_json_field(&c3, "loop_guard", "64") && c3.loop_min == 64, "json: loop_guard"); }
     /* JSON da API */
     smp_defaults(&g_smp);
     { SmpCfg c2; smp_defaults(&c2);

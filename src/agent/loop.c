@@ -984,7 +984,10 @@ static int agent(Model *m, int max_tokens, float temp) {
                 }
                 if (aq_on && !pr_active()) break;      /* um passo da fila falhou: os seguintes nao rodam */
                 const char *end = strstr(tc, close_t);
-                const int trunc = !end && cut;      /* chamada aberta e a resposta foi cortada: nao executa pela metade */
+                /* argumento que passou do teto de tokens (callgrammar.c, cg_count_value): a gramatica fechou a chamada e o turno,
+                   entao e a ultima; as anteriores do mesmo turno rodam normalmente */
+                const int capcut = !aq_on && g_cg.capped.on && !strstr(tc + 1, open_t);
+                const int trunc = (!end && cut) || capcut;      /* chamada aberta e a resposta foi cortada: nao executa pela metade */
                 if (!end) end = rp + reply.n;
                 static char xjs[98304];
                 const char *ap;
@@ -1019,7 +1022,13 @@ static int agent(Model *m, int max_tokens, float temp) {
                 const int rp_refuse = !trunc && rp_same_fail >= (!strcmp(name, "TodoWrite") ? 1 : 2);      /* a lista igual so reescrita e o laco mais comum: a 2a chamada ja nao roda */
                 const int rr_hit = !trunc && !rp_refuse && rr_check(name, csig, result, sizeof result);      /* repeticao de leitura que deu certo */
                 if (!aq_on && !trunc && !rp_refuse && !rr_hit) flow_before(name, ap, end);      /* o estado do trabalho registra a chamada (resume.c); nada e anotado */
-                if (trunc) snprintf(result, sizeof result, "error: your tool call was cut off because the answer reached the limit of %d tokens (or the context), so NOTHING was run. %s", max_tokens,
+                if (capcut) {
+                    char an[96];
+                    if (g_cg.capped.prop[0]) snprintf(an, sizeof an, "the `%s` argument", g_cg.capped.prop); else snprintf(an, sizeof an, "an argument");
+                    snprintf(result, sizeof result, "error: %s of %s passed the limit of %d tokens and was cut, so NOTHING was run. Send it again, shorter; "
+                             "for a long file write the first part with Write and append the rest with Bash (cat >> file <<'EOF').", an, name, g_cg.capped.lim);
+                    turn_fail = 1;
+                } else if (trunc) snprintf(result, sizeof result, "error: your tool call was cut off because the answer reached the limit of %d tokens (or the context), so NOTHING was run. %s", max_tokens,
                         "For a long file call Write with the first 150 lines or so, then add the rest in parts with Bash (cat >> file <<'EOF' ... EOF); or make the script shorter.");
                     else if (rp_refuse) snprintf(result, sizeof result, "error: not run: this exact call already failed %d times in this request.", rp_same_fail);
                     else if (rr_hit) { }

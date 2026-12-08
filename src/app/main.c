@@ -1177,6 +1177,8 @@ static int run_main(int argc, char **argv) {
         if (!getenv("KATANA_THINK")) putenv("KATANA_THINK=0");     /* agente responde direto; KATANA_THINK=1 liga o raciocinio */
         Model m; memset(&m, 0, sizeof m);
         load_model(&m, argv[2]);
+        /* guarda de laco ligada por padrao so no agente (depois de load_model: smp_bind le o ambiente) */
+        if (!getenv("KATANA_LOOP_GUARD")) g_smp.loop_min = 128;
         print_info(&m);
         g_vis.store = 1; vis_init(&m, argv[2]); vis_cli_images();
         if (!m.cfg.tool_tmpl)

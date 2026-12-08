@@ -7,7 +7,9 @@
  * O nome so pode ser de uma ferramenta que o agente tem; a chave so pode ser uma propriedade do esquema dessa
  * ferramenta, cada uma uma vez, e a chamada so fecha depois das obrigatorias. Valor de tipo array, object, integer,
  * number ou boolean segue a gramatica JSON do motor (forward.c); valor de texto fica LIVRE (texto cru ate o marcador
- * de fim do formato): nenhum byte de texto e proibido. TodoWrite.todos aceita o array JSON ou linhas de texto.
+ * de fim do formato): nenhum byte de texto e proibido, ate o teto de tokens do argumento (pcap, ver cg_field_cap): passado
+ * o teto, so o fecho do campo, da chamada e do turno passam, e o laco do agente recusa a chamada cortada (g_cg.capped).
+ * TodoWrite.todos aceita o array JSON ou linhas de texto.
  * Uso preguicoso: o token sorteado normalmente so e conferido; so quando ele e recusado a mascara do vocabulario
  * e calculada e o token e sorteado de novo entre os permitidos. KATANA_CALL_GRAMMAR=0 desliga; =2 mostra as correcoes.
  * Depois que a chamada fecha, o turno so aceita espacos, outra chamada ou o fim do turno (os formatos nativos nao tem texto
@@ -24,6 +26,7 @@ typedef struct {
     char pk[CG_MAXP][CG_NAME];
     signed char pt[CG_MAXP];      /* 0 texto livre, 1 valor JSON tipado, 2 JSON ou linhas (TodoWrite.todos) */
     int pn[CG_MAXP];              /* no da gramatica JSON do valor tipado */
+    int pcap[CG_MAXP];            /* teto de tokens do valor (cg_field_cap) */
     uint64_t req;
 } CgTool;
 
@@ -36,6 +39,7 @@ enum {
 };
 typedef struct {
     int ph, pos, ws, n, tool, prop, qm, bare, opened, after;   /* after: 1 = depois do fecho so espacos, outra chamada ou fim */
+    int vtok, close;              /* tokens do valor atual; 1 = passou do teto: so o fecho do campo, da chamada e do turno */
     uint64_t used;
     const char *force; int fpos;  /* teste: texto forcado no inicio (abre a chamada) */
     char nb[CG_NAME];
@@ -48,6 +52,8 @@ static struct {
     int jroot;
     CgState st;
     long checked, fixed, calls, gaveup, repairs;
+    int fmax;                     /* KATANA_CALL_FIELD_MAX: 0 tabela (padrao), -1 sem teto, N teto unico */
+    struct { int on, lim; char tool[CG_NAME], prop[CG_NAME]; } capped;   /* argumento cortado neste turno */
 } g_cg;
 
 static int g_cg_only_sys;          /* teste: 1 so as ferramentas do bloco <tools>; -1 sempre as da tabela */
@@ -64,6 +70,33 @@ static int cg_typeclass(const char *schema) {
         }
     return 0;
 }
+/* Teto de tokens por argumento (o turno inteiro tem outro teto, bem maior). Um laco dentro de um campo de texto livre
+ * (ex.: TodoWrite.todos repetindo a mesma linha por 29 mil tokens) termina aqui. Longos: conteudo de arquivo e textos
+ * grandes; medios: comandos e pedidos; curtos: todo o resto das ferramentas da tabela. Ferramenta fora da tabela (MCP,
+ * declarada so no prompt): medio. */
+#define CG_CAP_LONG 16384
+#define CG_CAP_MID 4096
+#define CG_CAP_SHORT 1024
+static const char *const g_cg_cap_long[] = { "Write.content", "Edit.new_string", "Edit.old_string", "Edit.edits",
+    "Edit.insert_after", "NotebookEdit.new_source", "Workflow.script", "ExitPlanMode.plan", "Agent.prompt",
+    "SubagentHandback.message", NULL };
+static const char *const g_cg_cap_mid[] = { "Bash.command", "PowerShell.command", "Monitor.command", "SendInput.text",
+    "SendMessage.message", "CronCreate.prompt", "ScheduleWakeup.prompt", "WebFetch.prompt", "Render.request",
+    "Render.brief", "ReportFindings.findings", "AskUserQuestion.questions", NULL };
+static int cg_cap_in(const char *const *l, const char *tool, const char *prop) {
+    const size_t tl = strlen(tool);
+    for (int i = 0; l[i]; i++) if (!strncmp(l[i], tool, tl) && l[i][tl] == '.' && !strcmp(l[i] + tl + 1, prop)) return 1;
+    return 0;
+}
+int ct_tool_info(int i, const char **name, const char **desc, const char **props, const char **req);
+static int cg_field_cap(const char *tool, const char *prop) {
+    if (g_cg.fmax > 0) return g_cg.fmax;
+    if (cg_cap_in(g_cg_cap_long, tool, prop)) return CG_CAP_LONG;
+    if (cg_cap_in(g_cg_cap_mid, tool, prop)) return CG_CAP_MID;
+    const char *nm, *ds, *pr, *rq;
+    for (int i = 0; ct_tool_info(i, &nm, &ds, &pr, &rq); i++) if (!strcmp(nm, tool)) return CG_CAP_SHORT;
+    return CG_CAP_MID;
+}
 static CgTool *cg_find(const char *name) {
     for (int i = 0; i < g_cg.nt; i++) if (!strcmp(g_cg.t[i].name, name)) return &g_cg.t[i];
     return NULL;
@@ -79,6 +112,7 @@ static void cg_add(const char *name, const char *props, const char *req) {
         for (p = props + 1; t->np < CG_MAXP && (e = gs_member(p, k, sizeof k, &v)); p = e) {
             const int i = t->np++;
             snprintf(t->pk[i], CG_NAME, "%s", k);
+            t->pcap[i] = cg_field_cap(name, k);
             t->pt[i] = (signed char)cg_typeclass(v);
             if (!strcmp(name, CG_TODO_TOOL) && !strcmp(k, CG_TODO_PROP)) {
                 /* linhas de texto ou array: o declarado, ou o do esquema completo se o prompt declara texto */
@@ -109,8 +143,6 @@ static void cg_add_parameters(const char *name, const char *params) {
         }
     cg_add(name, props, req);
 }
-int ct_tool_info(int i, const char **name, const char **desc, const char **props, const char **req);
-
 /* a ferramenta ja veio da tabela e o prompt tambem a declara (forma curta): valem as propriedades da tabela (o esquema inteiro,
  * entao qualquer argumento que a ferramenta aceita pode sair), mas a lista de obrigatorios e a do prompt, que foi o que o modelo
  * leu, e uma propriedade que o prompt declara como texto continua texto livre */
@@ -128,6 +160,7 @@ static void cg_merge_sys(CgTool *t, const char *params) {
             if (i == t->np) {
                 if (t->np >= CG_MAXP) continue;
                 t->np++; snprintf(t->pk[i], CG_NAME, "%s", k);
+                t->pcap[i] = cg_field_cap(t->name, k);
                 t->pt[i] = (signed char)cg_typeclass(v);
                 if (t->pt[i]) t->pn[i] = gn_build(v, 0);
             } else if (!cg_typeclass(v) && t->pt[i] != 2) t->pt[i] = 0;
@@ -230,7 +263,7 @@ static void cg_json_begin(CgState *s, int node) {
 }
 /* um byte do valor JSON tipado; 1 = consumido, 0 = recusado, 2 = o valor ja terminou e o byte e do que vem depois */
 static int cg_json_byte(CgState *s, unsigned char c) {
-    if (g_cg.budget && s->n >= g_cg.budget) {     /* teste: orcamento do valor acabou, so o caminho mais curto ate o fim */
+    if ((g_cg.budget && s->n >= g_cg.budget) || s->close) {     /* teste: orcamento do valor acabou, so o caminho mais curto ate o fim */
         char comp[256];
         const int cl = s->js.sp ? gr_completion(&s->js, comp, sizeof comp) : 0;
         if (cl == 0) return 2;
@@ -283,7 +316,7 @@ static int cg_step(CgState *s, unsigned char c) {
         if (s->pos + 1 >= CG_NAME) return 0;
         s->nb[s->pos++] = (char)c;
         const size_t L = (size_t)s->pos;
-        if (strlen(op) >= L && !memcmp(op, s->nb, L)) {
+        if (!s->close && strlen(op) >= L && !memcmp(op, s->nb, L)) {      /* argumento cortado: nenhuma chamada nova */
             if (!op[L]) { cg_start(s, 0); s->after = 1; }       /* outra chamada */
             return 1;
         }
@@ -303,7 +336,7 @@ static int cg_step(CgState *s, unsigned char c) {
             /* teste: orcamento por valor (texto ou numero aberto no topo) e total; o forcado nao conta */
             const int top = s->js.sp ? s->js.f[s->js.sp - 1].t : -1, inval = top == GF_STR || top == GF_NUM;
             const int forcing = s->force && s->force[s->fpos];
-            if (g_cg.budget && !forcing && ((inval && s->n >= g_cg.budget) || s->ws >= g_cg.budget * 40)) {
+            if (!forcing && ((g_cg.budget && ((inval && s->n >= g_cg.budget) || s->ws >= g_cg.budget * 40)) || s->close)) {
                 char comp[256]; const int cl = gr_completion(&s->js, comp, sizeof comp);
                 if (cl > 0 && c != (unsigned char)comp[0]) return 0;
             }
@@ -331,7 +364,7 @@ static int cg_step_xml(CgState *s, unsigned char c) {
         case CX_TAG: {                  /* <parameter= ou </function> (este so com as obrigatorias) */
             if (s->pos == 0 && cg_isws(c)) return ++s->ws <= CG_WS;
             const uint64_t all = t->np >= 64 ? ~0ULL : (1ULL << t->np) - 1;
-            const int canp = (s->used & all) != all, canf = !(t->req & ~s->used);
+            const int canp = !s->close && (s->used & all) != all, canf = s->close || !(t->req & ~s->used);
             static const char *const L[2] = { "<parameter=", "</function>" };
             int ok = 0;
             for (int i = 0; i < 2; i++) if ((i ? canf : canp) && L[i][s->pos] == (char)c && !strncmp(L[i], s->nb, (size_t)s->pos)) ok = 1;
@@ -377,7 +410,7 @@ static int cg_step_xml(CgState *s, unsigned char c) {
         }
         case CX_AFTERV: return cg_lit(s, c, PEND, CX_TAG);
         case CX_STR:                    /* texto livre ate </parameter> */
-            if (g_cg.budget && s->n >= g_cg.budget && c != (unsigned char)PEND[s->pos]) return 0;
+            if (((g_cg.budget && s->n >= g_cg.budget) || s->close) && c != (unsigned char)PEND[s->pos]) return 0;
             s->n++;
             if (c == (unsigned char)PEND[s->pos]) { if (!PEND[++s->pos]) cg_enter(s, CX_TAG); }
             else s->pos = c == '<';
@@ -435,7 +468,8 @@ static int cg_step_g4(CgState *s, unsigned char c) {
             return 1;
         }
         case CG_KEY: case CG_KEY2: {
-            if (s->ph == CG_KEY && s->pos == 0 && c == '}') { if (t->req & ~s->used) return 0; cg_enter(s, CG_CLOSE); return 1; }
+            if (s->ph == CG_KEY && s->pos == 0 && c == '}') { if ((t->req & ~s->used) && !s->close) return 0; cg_enter(s, CG_CLOSE); return 1; }
+            if (s->close) return 0;
             const char *pn[CG_MAXP]; cg_prop_names(t, pn);
             const int r = cg_name_byte(s, c, pn, t->np, s->used, ':');
             if (r == -2) return 0;
@@ -452,7 +486,7 @@ static int cg_step_g4(CgState *s, unsigned char c) {
             cg_enter(s, CG_GJSON);
             continue;
         case CG_GSTR:                    /* texto livre ate <|"|> */
-            if (g_cg.budget && s->n >= g_cg.budget && c != (unsigned char)CG_G4Q[s->pos]) return 0;
+            if (((g_cg.budget && s->n >= g_cg.budget) || s->close) && c != (unsigned char)CG_G4Q[s->pos]) return 0;
             s->n++;
             if (c == (unsigned char)CG_G4Q[s->pos]) { if (!CG_G4Q[++s->pos]) { cg_enter(s, CG_SEP); return 1; } }
             else s->pos = c == '<';
@@ -482,8 +516,8 @@ static int cg_step_g4(CgState *s, unsigned char c) {
             return r;
         }
         case CG_SEP:
-            if (c == ',') { cg_enter(s, CG_KEY2); return 1; }
-            if (c == '}') { if (t->req & ~s->used) return 0; cg_enter(s, CG_CLOSE); return 1; }
+            if (c == ',' && !s->close) { cg_enter(s, CG_KEY2); return 1; }
+            if (c == '}') { if ((t->req & ~s->used) && !s->close) return 0; cg_enter(s, CG_CLOSE); return 1; }
             return 0;
         case CG_CLOSE: return cg_lit(s, c, "<tool_call|>", CG_DONE);
         default: return 0;
@@ -523,7 +557,7 @@ static int cg_tok_ok(const CgState *s, int t) {
     const int n = g_gr.tlen[t];
     if (n <= 0) return s->ph == CG_DONE || s->ph == CG_AFTER;     /* tokens de controle: fim de turno */
     const char *b = g_gr.tt + g_gr.toff[t];
-    if ((s->ph == CX_STR || s->ph == CG_GSTR) && s->pos == 0 && !g_cg.budget && !memchr(b, '<', (size_t)n) && !(s->force && s->force[s->fpos])) return 1;
+    if ((s->ph == CX_STR || s->ph == CG_GSTR) && s->pos == 0 && !g_cg.budget && !s->close && !memchr(b, '<', (size_t)n) && !(s->force && s->force[s->fpos])) return 1;
     CgState tmp;
     memcpy(&tmp, s, cg_size(s));
     return cg_bytes(&tmp, b, n);
@@ -578,6 +612,7 @@ static void cg_ps_sync(const Buf *cap, int skip);
 /* inicio de uma geracao do agente; 1 se o formato e restringido aqui (senao a geracao segue livre em forward.c) */
 static int cg_turn_begin(const Config *c, const Tokenizer *tk, int V) {
     g_cg.on = 0;
+    memset(&g_cg.capped, 0, sizeof g_cg.capped);
     if (!g_agent_sys) return g_cg.ready = 0;
     const int fmt = cg_fmt_of();
     g_cg.ready = fmt != CGF_OFF;
@@ -587,6 +622,8 @@ static int cg_turn_begin(const Config *c, const Tokenizer *tk, int V) {
     g_cg.verbose = e && !strcmp(e, "2");
     const char *bd = getenv("KATANA_CALL_GRAMMAR_BUDGET");     /* teste: bytes no maximo por valor */
     g_cg.budget = bd ? atoi(bd) : 0;
+    const char *fm = getenv("KATANA_CALL_FIELD_MAX");          /* 0 desliga o teto por argumento; N = teto unico (teste) */
+    g_cg.fmax = fm && *fm ? (atoi(fm) > 0 ? atoi(fm) : -1) : 0;
     static int forced;
     const char *fo = getenv("KATANA_CALL_FORCE");               /* teste: forca a abertura (e o comeco) da primeira chamada */
     if (fo && *fo && !forced) {
@@ -598,11 +635,35 @@ static int cg_turn_begin(const Config *c, const Tokenizer *tk, int V) {
     return 1;
 }
 /* token aceito: avanca o automato, ou liga quando o modelo abre uma chamada (fora do raciocinio) */
+/* o automato esta dentro do valor de um argumento? (JSON: texto ou numero aberto no topo da pilha) */
+static int cg_in_value(const CgState *s) {
+    switch (s->ph) {
+    case CX_VSTART: case CX_LB: case CX_STR: case CX_JSON: case CG_VSTART: case CG_QOPEN: case CG_GSTR: case CG_GJSON: return 1;
+    case CJ_JSON: { const int top = s->js.sp ? s->js.f[s->js.sp - 1].t : -1; return top == GF_STR || top == GF_NUM; }
+    default: return 0;
+    }
+}
+/* conta os tokens do valor atual; passou do teto do argumento: liga o fecho forcado e anota o corte */
+static void cg_count_value(CgState *s) {
+    if (g_cg.fmax < 0 || (s->force && s->force[s->fpos])) return;
+    if (!cg_in_value(s)) { s->vtok = 0; return; }
+    s->vtok++;
+    if (s->close) return;
+    const CgTool *t = g_cg.fmt != CGF_JSON && s->tool >= 0 && s->prop >= 0 ? &g_cg.t[s->tool] : NULL;
+    const int lim = t ? t->pcap[s->prop] : g_cg.fmax > 0 ? g_cg.fmax : CG_CAP_LONG;
+    if (lim <= 0 || s->vtok < lim) return;
+    s->close = 1;
+    g_cg.capped.on = 1; g_cg.capped.lim = lim;
+    snprintf(g_cg.capped.tool, sizeof g_cg.capped.tool, "%s", t ? t->name : "");
+    snprintf(g_cg.capped.prop, sizeof g_cg.capped.prop, "%s", t ? t->pk[s->prop] : "");
+    fprintf(stderr, "\n%s[argumento cortado em %d tokens]%s\n", CE(C_DIM), lim, CE(C_RESET));
+}
 static void cg_after(const Tokenizer *tk, int V, const Buf *cap, int t, int thinking) {
     if (!g_cg.ready) return;
     if (g_cg.on) {
         const int n = t >= 0 && t < g_gr.V ? g_gr.tlen[t] : 0;
         if (n > 0 && !cg_bytes(&g_cg.st, g_gr.tt + g_gr.toff[t], n)) { g_cg.on = 0; g_cg.gaveup++; }
+        else cg_count_value(&g_cg.st);
         if (g_cg.st.ph == CG_DONE) g_cg.on = 0;
         cg_ps_sync(cap, 1);
         return;
@@ -868,6 +929,35 @@ static int cg_text_split(const char *txt, int step) {
     }
     return g_cg.st.ph == CG_DONE ? 2 : 1;
 }
+/* teto por argumento: o texto em pedacos de step bytes, como tokens, contando o valor como cg_after conta; devolve
+ * quantos pedacos passaram (todos = o texto inteiro) */
+static int cg_feed(const char *txt, int step) {
+    const int L = (int)strlen(txt); int k = 0;
+    for (int i = 0; i < L; i += step, k++) {
+        const int n = i + step <= L ? step : L - i;
+        CgState tmp; memcpy(&tmp, &g_cg.st, cg_size(&g_cg.st));
+        if (!cg_bytes(&tmp, txt + i, n)) return k;
+        memcpy(&g_cg.st, &tmp, cg_size(&tmp));
+        cg_count_value(&g_cg.st);
+    }
+    return k;
+}
+static int cg_feed_all(const char *txt, int step) { const int L = (int)strlen(txt); return cg_feed(txt, step) == (L + step - 1) / step; }
+/* o laco do bug: "=> tool: Bash\n" repetido em pedacos de 5 bytes; devolve quantos pedacos passaram ate a recusa (ou reps*3) */
+static int cg_loop_run(int fmt, int reps) {
+    cg_prepare(fmt, ""); memset(&g_cg.capped, 0, sizeof g_cg.capped);
+    cg_start(&g_cg.st, 0); g_cg.st.after = 1;
+    const char *head = fmt == CGF_XML ? "\n<function=TodoWrite>\n<parameter=todos>\n" : fmt == CGF_JSON ? "\n{\"name\": \"TodoWrite\", \"arguments\": {\"todos\": \"" : "call:TodoWrite{todos:<|\"|>";
+    if (!cg_feed_all(head, 64)) return -1;
+    const char *rep = fmt == CGF_XML || fmt == CGF_G4 ? "=> tool: Bash\n" : "=> tool: Bash\\n";
+    int got = 0;
+    for (int r = 0; r < reps; r++) {
+        const int L = (int)strlen(rep), k = cg_feed(rep, 5), want = (L + 4) / 5;
+        got += k;
+        if (k < want) break;
+    }
+    return got;
+}
 static int calltest(void) {
     int fail = 0, n = 0;
 #define CT_EXPECT(cond, what) do { n++; if (!(cond)) { fail++; printf("FAILED: %s\n", what); } } while (0)
@@ -1080,6 +1170,47 @@ static int calltest(void) {
             cg_start(&g_cg.st, 0); g_cg.st.after = 1;
             const char *g = "call:Read{file_path:<|\"|>a<|\"|>}<tool_call|><|tool_response>";
             CT_EXPECT(cg_bytes(&g_cg.st, g, (int)strlen(g)) && g_cg.st.ph == CG_DONE, "after call g4: tool response opener accepted");
+        }
+        {   /* teto por argumento: o laco do bug (TodoWrite.todos repetindo "=> tool: Bash") termina; sem o teto vai ate o fim */
+            const int f0 = g_cg.fmax;
+            g_cg.fmax = -1;
+            const int off = cg_loop_run(CGF_XML, 2000);
+            CT_EXPECT(off == 6000, "field cap off: the loop text is accepted to the end (6000 tokens)");
+            g_cg.fmax = 0;
+            const int on = cg_loop_run(CGF_XML, 2000);
+            printf("calltest: loop of the bug, 6000 tokens: accepted %d without the cap, cut at %d with it\n", off, on);
+            CT_EXPECT(on >= 1020 && on <= 1030 && g_cg.st.close, "field cap: TodoWrite.todos closes near 1024 tokens");
+            CT_EXPECT(g_cg.capped.on && !strcmp(g_cg.capped.tool, "TodoWrite") && !strcmp(g_cg.capped.prop, "todos") && g_cg.capped.lim == 1024, "field cap: capped names tool and argument");
+            CT_EXPECT(!cg_feed_all("=> t", 4), "field cap: more text refused");
+            CT_EXPECT(!cg_feed_all("\n<parameter=x>", 1) && cg_feed_all("</parameter>\n", 3), "field cap: only the field closer passes");
+            CT_EXPECT(!cg_feed_all("<parameter=", 11), "field cap: no new argument");
+            CT_EXPECT(cg_feed_all("</function>\n</tool_call>\n", 4), "field cap: call closes");
+            CT_EXPECT(!cg_feed_all("<tool_call>", 11) && cg_feed_all("<|im_end|>", 10), "field cap: no new call, end of turn passes");
+            /* Write.content com 2000 tokens: dentro do teto longo */
+            cg_prepare(CGF_XML, ""); memset(&g_cg.capped, 0, sizeof g_cg.capped); cg_start(&g_cg.st, 0); g_cg.st.after = 1;
+            int okw = cg_feed_all("\n<function=Write>\n<parameter=file_path>\na.txt\n</parameter>\n<parameter=content>\n", 64);
+            for (int i = 0; i < 2000 && okw; i++) okw = cg_feed_all("line ", 5);
+            okw = okw && cg_feed_all("\n</parameter>\n</function>\n</tool_call>", 7);
+            CT_EXPECT(okw && !g_cg.capped.on && g_cg.st.ph == CG_AFTER, "field cap: Write.content with 2000 tokens passes");
+            /* valor tipado em laco (array JSON), teto 20: so o caminho mais curto ate o fim do valor */
+            g_cg.fmax = 20;
+            cg_prepare(CGF_XML, ""); memset(&g_cg.capped, 0, sizeof g_cg.capped); cg_start(&g_cg.st, 0); g_cg.st.after = 1;
+            int okt = cg_feed_all("\n<function=AskUserQuestion>\n<parameter=questions>\n[{\"question\": \"", 64);
+            for (int i = 0; i < 40 && !g_cg.st.close; i++) okt = okt && cg_feed_all("ab", 2);
+            CT_EXPECT(okt && g_cg.st.close && g_cg.capped.on && !strcmp(g_cg.capped.prop, "questions"), "field cap: typed value counts");
+            CT_EXPECT(!cg_feed_all("ab", 2), "field cap: typed value refuses more text");
+            { char comp[256]; const int cl = gr_completion(&g_cg.st.js, comp, sizeof comp);
+              CT_EXPECT(cl > 0 && cg_feed_all(comp, 1) && cg_feed_all("\n</parameter>\n</function>\n</tool_call>", 5), "field cap: typed value closes by the shortest path"); }
+            /* JSON e Gemma 4, teto 10 */
+            g_cg.fmax = 10;
+            CT_EXPECT(cg_loop_run(CGF_JSON, 100) < 20 && g_cg.st.close && g_cg.capped.on, "field cap json: cut");
+            { char comp[256]; const int cl = gr_completion(&g_cg.st.js, comp, sizeof comp);
+              CT_EXPECT(!cg_feed_all("x", 1) && cl > 0 && cg_feed_all(comp, 1) && cg_feed_all("\n</tool_call>\n", 3), "field cap json: only the shortest completion");
+              CT_EXPECT(!cg_feed_all("<tool_call>", 11), "field cap json: no new call"); }
+            CT_EXPECT(cg_loop_run(CGF_G4, 100) < 20 && g_cg.st.close && !strcmp(g_cg.capped.prop, "todos"), "field cap g4: cut");
+            CT_EXPECT(!cg_feed_all("x", 1) && cg_feed_all("<|\"|>", 5) && !cg_feed_all(",", 1) && cg_feed_all("}<tool_call|>", 13), "field cap g4: closer only");
+            CT_EXPECT(!cg_feed_all("<|tool_call>", 12), "field cap g4: no new call");
+            g_cg.fmax = f0; memset(&g_cg.capped, 0, sizeof g_cg.capped);
         }
         {   /* turno so de texto: nenhum conserto */
             g_cg.fmt = CGF_XML; g_cg.ready = 1; g_cg.on = 0; g_cg_textonly = 1; ps_turn_begin();
