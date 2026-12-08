@@ -161,7 +161,7 @@ static int lk_state(Model *m, int dir) {
             if (!fail) lk.sst[li] = vk_wk(vkq.st[li].size, &fail);
         }
         if (fail) {
-            fprintf(stderr, "[sem VRAM para a copia do estado recorrente: rascunho (KATANA_LOOKUP) e meio-K (KATANA_MOE_HALFK_FALLBACK) desligados]\n");
+            fprintf(stderr, "[sem VRAM para a copia do estado recorrente: rascunho (KATANA_LOOKUP) desligado]\n");
             lk.vkfail = 1;
             return 0;
         }
@@ -273,96 +273,9 @@ static void lk_finish(Model *m) {
     lk_account(0, used - 1, 0);
 }
 
-/* ---------- P10 (pesquisa, docs/research-hardware-algorithms.md: "Confidence-gated half-K token with
- * fallback"): roda o token com metade dos especialistas (K/2, moe_k_force em vk_dense.c); se a maior
- * probabilidade do proximo token (softmax dos logits) ficar abaixo do limiar, descarta e refaz com K
- * completo. KATANA_MOE_HALFK_FALLBACK=1 liga (desligado por padrao); KATANA_MOE_HALFK_THRESH (padrao
- * 0.7, MoBiLE) e o limiar.
- *
- * Estado recorrente do DeltaNet: a passada de K/2 tem que ser desfeita antes do fallback, senao o
- * motor conta o token duas vezes. Reusa o que ja existe em vez de duplicar a logica de checkpoint:
- * no grafo Vulkan (vkg.on, sem forcar CPU, vkq.on e sem atencao na CPU - a mesma condicao de
- * lk_backend para be==2) a copia e lk_state (guarda/volta vkq.ring/vkq.st inteiros); na CPU o estado
- * e m->ssm, contiguo e do tamanho de lk.ck_n (mesma conta de lk_run), uma copia simples basta (nao ha
- * aqui um array por posicao como o de lk.ck/lk_ck_back porque so existe uma posicao para desfazer).
- *
- * Aplicavel apenas ao Qwen3.6 (DeltaNet + MoE), a mesma condicao do caminho em lote de lk_backend;
- * nos demais modelos (sem especialistas, ou MLA/qwen4exp/gemma4/imagem) e so forward() direto. */
-static int halfk_on_ = -1;
-static float halfk_thresh_ = -1.0f;
-static float *halfk_ssm_;
-static size_t halfk_ssm_n_;
-static long halfk_tokens_, halfk_fallbacks_;
-
-static int halfk_applicable(const Config *c, Model *m) {
-    return c->ssm_inner && c->n_expert && !c->q4e && !c->g4 && !m->ckv && !vis_rp;
-}
-
-/* grafo Vulkan de verdade para este token: o estado do DeltaNet avanca na VRAM (vkq.ring/vkq.st), tambem com a
-   atencao na CPU (vkq.cpuatt: so a atencao e o cache KV vao para a RAM; vk_qn_forward_1 continua avancando o
-   estado recorrente na GPU), entao a copia tem de ser a da VRAM nos dois casos */
-static int halfk_gpu_state(void) { return vkg.on && !gpu.force_cpu && vkq.on; }
-
-/* devolve 0 se nao deu para guardar o estado (sem VRAM para a copia): quem chama roda so o K completo */
-static int halfk_state_save(Model *m) {
-    if (halfk_gpu_state()) return !lk.vkfail && lk_state(m, 1);
-    const size_t n = (size_t)m->n_lin * dn_state_floats(&m->cfg);
-    if (halfk_ssm_n_ != n) { free(halfk_ssm_); halfk_ssm_ = xalloc(n, sizeof(float)); halfk_ssm_n_ = n; }
-    memcpy(halfk_ssm_, m->ssm, n * sizeof(float));
-    return 1;
-}
-static void halfk_state_restore(Model *m) {
-    if (halfk_gpu_state()) { lk_state(m, 0); return; }
-    memcpy(m->ssm, halfk_ssm_, halfk_ssm_n_ * sizeof(float));
-}
-
-/* maior probabilidade (softmax) do proximo token, sem alocar nem alterar lg */
-static float halfk_top_prob(const float *lg, int n) {
-    float mx = lg[0];
-    for (int i = 1; i < n; i++) if (lg[i] > mx) mx = lg[i];
-    double sum = 0.0;
-    for (int i = 0; i < n; i++) sum += exp((double)(lg[i] - mx));
-    return (float)(1.0 / sum);
-}
-
-static float *halfk_forward(Model *m, int token, int pos) {
-    const Config *c = &m->cfg;
-    if (halfk_on_ < 0) { const char *s = getenv("KATANA_MOE_HALFK_FALLBACK"); halfk_on_ = s && atoi(s) != 0; }
-    if (!halfk_on_ || !halfk_applicable(c, m)) return forward(m, token, pos, 1);
-    if (halfk_thresh_ < 0.0f) { const char *s = getenv("KATANA_MOE_HALFK_THRESH"); halfk_thresh_ = s ? (float)atof(s) : 0.7f; }
-    const int halfK = c->n_used / 2;
-    if (halfK < 1 || halfK >= c->n_used) return forward(m, token, pos, 1);
-    if (!halfk_state_save(m)) return forward(m, token, pos, 1);
-    moe_k_force = halfK;
-    float *lg = forward(m, token, pos, 1);
-    moe_k_force = 0;
-    halfk_tokens_++;
-    const float p = halfk_top_prob(lg, c->vocab);
-    if (p >= halfk_thresh_) {
-        if (getenv("KATANA_MOE_HALFK_TRACE")) fprintf(stderr, "  [halfk pos %d] p=%.3f >= %.2f: aceito em K/2=%d\n", pos, p, halfk_thresh_, halfK);
-        return lg;      /* aceita o K/2 */
-    }
-    if (getenv("KATANA_MOE_HALFK_TRACE")) fprintf(stderr, "  [halfk pos %d] p=%.3f < %.2f: fallback para K=%d\n", pos, p, halfk_thresh_, c->n_used);
-    halfk_fallbacks_++;
-    halfk_state_restore(m);
-    return forward(m, token, pos, 1);     /* K completo, estado identico ao de antes do K/2 */
-}
-
-/* katana selftest --deep (--only halfk): contagem desta chamada, para a taxa de fallback medida */
-static void halfk_stats(long *tokens, long *fallbacks) {
-    if (tokens) *tokens = halfk_tokens_;
-    if (fallbacks) *fallbacks = halfk_fallbacks_;
-}
-
-static void halfk_report(void) {
-    if (halfk_on_ <= 0 || !halfk_tokens_) return;
-    fprintf(stderr, "[halfk: %ld tokens em K/2, %ld com fallback para K completo (%.1f%%) | K/2=%d de K=%d | limiar %.2f]\n",
-            halfk_tokens_, halfk_fallbacks_, 100.0 * halfk_fallbacks_ / halfk_tokens_, lk.m ? lk.m->cfg.n_used / 2 : 0, lk.m ? lk.m->cfg.n_used : 0, halfk_thresh_);
-}
-
 static float *lk_plain(Model *m, int token, int pos) {
     const double t0 = now_sec();
-    float *lg = halfk_forward(m, token, pos);
+    float *lg = forward(m, token, pos, 1);
     const double dt = now_sec() - t0;
     lk.plain = lk.np ? 0.8 * lk.plain + 0.2 * dt : dt;
     lk.np++; lk.plain_toks++;
@@ -372,7 +285,7 @@ static float *lk_plain(Model *m, int token, int pos) {
 /* troca de forward(m, token, pos, 1) no laco de geracao */
 static float *lk_forward(Model *m, int token, int pos) {
     if (lk_on_ < 0 || lk.m != m) lk_init(m);
-    if (!lk_on_) return halfk_forward(m, token, pos);
+    if (!lk_on_) return forward(m, token, pos, 1);
     if (pos >= 0 && pos < lk.hcap) lk.hist[pos] = token;
     int dr[LK_MAXB], ml = 0;
     if (lk_pend_) {
