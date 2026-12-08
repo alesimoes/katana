@@ -664,9 +664,6 @@ static void et_prefetch(Model *m, int lt, const int *pred, int np) {
     }
     pthread_mutex_unlock(&et.mu);
 }
-/* P2 (docs/research-hardware-algorithms.md, KATANA_MOE_CACHE_LAMBDA): residencia da arena de RAM para o
-   vies do roteador (moe_resident em vk_dense.c); registrada em moe_cache_hook so quando a arena liga. */
-static int et_resident(int l, int e) { return et.where[l * et.E + e] >= 0; }
 
 /* no fim de moe_route da camada l: prever a l + d */
 static void et_route(Model *m, const Layer *L, int l) {
@@ -889,7 +886,6 @@ static void et_init(Model *m, const char *path, const uint8_t *base) {
     for (int i = 0; i < et.nthr; i++) { pthread_t t; pthread_create(&t, NULL, et_worker, NULL); pthread_detach(t); }
     prefetch_on = 0;
     et_hook_route = et_route;
-    moe_cache_hook = et_resident;
     et_on = 1;
     atexit(et_report);
     fprintf(stderr, "[expert_tier] ligado: %d vagas de %.2f MB = %.2f GB; despejo %s%s, previsao %s (%d por camada, %d camada(s) a frente), %d threads, %s, %s\n",

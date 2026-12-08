@@ -1344,39 +1344,6 @@ static struct { int on; float frac; double neur_all, neur_kept; } esp;
    Preenche moe.sel e moe.w. */
 static const float *moe_lg_ext;     /* logits do roteador ja calculados (na GPU); NULL = calcula aqui */
 
-/* ---- pesquisa P2 (docs/research-hardware-algorithms.md): atras de switch, OFF por padrao, muda o resultado
-   (logits) quando ligada. Entra antes do route_tap/et_hook_route, na mesma moe_route: decide quem o top-K escolhe. */
-
-/* P2 (roteamento consciente do cache, KATANA_MOE_CACHE_LAMBDA, padrao 0 = desligado): antes do top-K,
-   z' = z + lambda*D*m, m = 1 se o especialista esta residente (vaga do cache de calor na VRAM, ou da arena
-   de RAM de expert_tier.c), D = media corrente (EMA) do range (maior - menor) da pontuacao de escolha da
-   camada. Sem nenhuma das duas camadas de memoria ligada, m vale 1 para todos (soma a mesma constante a
-   todos: o top-K nunca muda so por isso). Os pesos da mistura sempre saem de z (pr), nunca de z' (ch).
-
-   KATANA_MOE_CACHE_MODE=1 troca D por G (achado da revisao matematica de 2026-11-28, docs/
-   research-hardware-algorithms.md "P1/P2/P3 revisited" - commit c278bbc): D e o range da camada inteira
-   (maior - menor pontuacao entre os E especialistas), que cresce com E (256 aqui) enquanto o espacamento
-   entre ranks vizinhos do top-K encolhe - o mesmo lambda fica muito mais forte aqui do que num modelo com
-   poucos especialistas (Mixtral, K=2). G e a queda media de pontuacao por rank, medida so perto do corte
-   de verdade (entre o K-esimo e o (K+kappa)-esimo escolhido, kappa = KATANA_MOE_CACHE_KAPPA, padrao 4):
-   G = (z_(K) - z_(K+kappa)) / kappa. Com G em vez de D, lambda passa a significar "quantos ranks um
-   residente pode pular" - independente de E/K, e por isso o lambda seguro esperado e bem menor (0.01-0.03
-   contra 0.1-0.5 de D). moe_D guarda a EMA de qualquer um dos dois (so o que entra nela muda com o modo). */
-static float moe_cache_lambda = -1.0f;
-static int moe_cache_mode = -1, moe_cache_kappa = -1;
-static float *moe_D;
-static int (*moe_cache_hook)(int l, int e);     /* arena de RAM (expert_tier.c): et_resident, et.where[l*E+e] >= 0 */
-
-static int moe_resident(const Config *c, int l, int e) {
-    /* gx.on: o cache de calor na VRAM esta ligado e e a autoridade (falta nele e falta de verdade, roda frio
-       na CPU) - responde 0 ou 1 de verdade, nunca cai no padrao abaixo so porque faltou nele. Sem GPU, quem
-       responde e a arena de RAM (moe_cache_hook, registrado por expert_tier.c). Sem nenhuma das duas camadas
-       de memoria, nao ha conceito de falta: residente por padrao, sem viés nem degradacao possivel. */
-    if (gx.on && gx.slot) return gx.slot[(size_t)l * c->n_expert + e].slot >= 0;
-    if (moe_cache_hook) return moe_cache_hook(l, e);
-    return 1;
-}
-
 static void moe_route(Model *m, const Layer *L, int l) {
     const Config *c = &m->cfg;
     const int E = c->n_expert, K = c->n_used;
@@ -1384,41 +1351,11 @@ static void moe_route(Model *m, const Layer *L, int l) {
         if (K > MOE_KMAX) die("MoE: especialistas ativos demais por token");
         moe.lg = xalloc(E, sizeof(float)); moe.ch = xalloc(E, sizeof(float));
     }
-    if (moe_cache_lambda < 0.0f) { const char *s = getenv("KATANA_MOE_CACHE_LAMBDA"); moe_cache_lambda = s ? (float)atof(s) : 0.0f; }
-    if (moe_cache_mode < 0) { const char *s = getenv("KATANA_MOE_CACHE_MODE"); moe_cache_mode = s ? atoi(s) : 0; }
-    if (moe_cache_kappa < 0) { const char *s = getenv("KATANA_MOE_CACHE_KAPPA"); moe_cache_kappa = s ? atoi(s) : 4; if (moe_cache_kappa < 1) moe_cache_kappa = 1; if (moe_cache_kappa > MOE_KMAX - 1) moe_cache_kappa = MOE_KMAX - 1; }
-    if (moe_cache_lambda > 0.0f && !moe_D) moe_D = xalloc(c->n_layers, sizeof(float));
     float *pr = moe.lg, *ch = moe.ch;
     if (moe_lg_ext) memcpy(pr, moe_lg_ext, (size_t)E * sizeof(float));
     else matvec(pr, &L->router, m->xb, E, c->dim);
     if (c->gate_sig) for (int e = 0; e < E; e++) { pr[e] = 1.0f / (1.0f + expf(-pr[e])); ch[e] = pr[e] + (L->exp_bias ? L->exp_bias[e] : 0.0f); }
     else { if (L->router_b) for (int e = 0; e < E; e++) pr[e] += L->router_b[e]; softmax(pr, E); memcpy(ch, pr, (size_t)E * sizeof(float)); }
-    if (moe_cache_lambda > 0.0f) {                      /* P2: vies de residencia na pontuacao de escolha, nunca no peso */
-        float stat;
-        if (moe_cache_mode == 1) {
-            /* formula (B), G: queda media de pontuacao por rank perto do corte de K (topv[K-1] = z_(K),
-               topv[kk-1] = z_(K+kappa)), em vez do range da camada inteira - ver o comentario de moe_cache_mode */
-            static float *scratch; if (!scratch) scratch = xalloc(E, sizeof(float));
-            memcpy(scratch, ch, (size_t)E * sizeof(float));
-            int kk = K + moe_cache_kappa; if (kk > E) kk = E; if (kk > MOE_KMAX) kk = MOE_KMAX;
-            float topv[MOE_KMAX];
-            for (int j = 0; j < kk; j++) {
-                int best = 0;
-                for (int e = 1; e < E; e++) if (scratch[e] > scratch[best]) best = e;
-                topv[j] = scratch[best]; scratch[best] = -INFINITY;
-            }
-            const int denom = kk - K;
-            stat = (K >= 1 && K <= kk && denom > 0) ? (topv[K - 1] - topv[kk - 1]) / (float)denom : 0.0f;
-            if (stat < 0.0f) stat = 0.0f;
-        } else {
-            float mx = ch[0], mn = ch[0];
-            for (int e = 1; e < E; e++) { if (ch[e] > mx) mx = ch[e]; if (ch[e] < mn) mn = ch[e]; }
-            stat = mx - mn;
-        }
-        moe_D[l] = moe_D[l] <= 0.0f ? stat : moe_D[l] * 0.95f + stat * 0.05f;
-        const float bias = moe_cache_lambda * moe_D[l];
-        if (bias > 0.0f) for (int e = 0; e < E; e++) if (moe_resident(c, l, e)) ch[e] += bias;
-    }
     float wsum = 0.0f;
     for (int k = 0; k < K; k++) {
         int best = 0;
