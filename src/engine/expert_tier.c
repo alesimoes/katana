@@ -16,11 +16,6 @@
  *   KATANA_EXPERT_IO=<n>        threads de leitura (padrao 16)
  *   KATANA_EXPERT_DIRECT=0      leitura com cache do sistema em vez de O_DIRECT
  *   KATANA_EXPERT_PFD=<d>       distancia da previsao em camadas (padrao 1; 2 e 3 usam o roteador antecipado)
- *   KATANA_EXPERT_CLASS=0       desliga classes de frequencia no despejo (padrao ligado; ver abaixo)
- *   KATANA_EXPERT_GROUP=0       desliga o agrupamento de leituras vizinhas (padrao ligado; so com pacote .exb)
- *   KATANA_EXPERT_HUGE=0        desliga paginas de 2 MB na arena (P7a; padrao ligado, nunca muda bytes lidos)
- *   KATANA_EXPERT_PINBIG=0      desliga afinidade das threads da arena aos cores de maior frequencia (P7c; padrao
- *                               ligado, sem efeito numa maquina sem cores desiguais)
  *   KATANA_EXPERT_MMAP=1        paginas limpas mapeadas em arquivo por vaga em vez de copia na arena anonima (P7b;
  *                               padrao desligado, so com pacote .exb, sem leituras agrupadas neste modo)
  *   KATANA_EXPERT_PRED=fit      usa o mapa ajustado por `katana tiersim fit` (P6, <modelo>.ktn.pred) na distancia
@@ -53,7 +48,7 @@
  * .stride) muda por chamada conforme a vaga que serviu o pedido: o motor ja escolhe o kernel pelo tipo de cada
  * Mat, entao misturar hi e fria no mesmo lote de tokens funciona sem mudar os kernels de produto.
  *
- * Classes de frequencia no despejo (KATANA_EXPERT_CLASS=0 desliga, padrao ligado): et.ghot (acima) ja guarda o
+ * Classes de frequencia no despejo: et.ghot (acima) ja guarda o
  * calor por especialista independente da vaga; agora o despejo (et_victim, politica "heat") tambem usa esse
  * calor acumulado em vez de reiniciar em zero a cada vez que uma vaga troca de especialista. et_fill inicializa
  * p->heat com et.ghot[chave] (e nao mais 0), entao um especialista que ja foi quente, foi despejado e volta,
@@ -65,7 +60,7 @@
  * sem estruturas extras - nslots e pequeno (poucas centenas a poucos milhares), entao o custo e o mesmo de antes.
  * Nunca muda qual especialista o roteador escolhe, so a ordem/velocidade de quem fica residente.
  *
- * Leituras agrupadas (KATANA_EXPERT_GROUP=0 desliga, padrao ligado; so com pacote .exb): quando uma chamada erra
+ * Leituras agrupadas (so com pacote .exb): quando uma chamada erra
  * varios especialistas de uma vez (troca de camada), em vez de um pread por especialista, os que vao ler regioes
  * vizinhas do arquivo (offset proximo, a distancia de ate um registro) sao ordenados por posicao e agrupados numa
  * leitura so, do inicio do primeiro ao fim do ultimo do grupo, com ate ET_GMAX especialistas por grupo; os bytes
@@ -132,10 +127,8 @@ static struct {
     pthread_mutex_t mu; pthread_cond_t cv_job, cv_done;
     EtJob *q; int qh, qt, qcap; EtJob *pq; int pqh, pqt;     /* fila da demanda (q) e da previsao (pq) */
     EtGJob *gq; int gqh, gqt;                                /* fila das leituras agrupadas (mesma capacidade de q) */
-    int group; uint64_t greads, gmembers;                    /* KATANA_EXPERT_GROUP e suas contagens */
-    int hclass;                                              /* KATANA_EXPERT_CLASS: despejo por classe de frequencia */
+    uint64_t greads, gmembers;                               /* leituras agrupadas: contagens */
     int huge;                                                /* P7(a): a arena caiu em paginas de 2 MB (madvise OK) */
-    int pinbig;                                              /* P7(c): threads da arena nos cores "grandes" (maior freq. maxima) */
     int filebacked;                                          /* P7(b): KATANA_EXPERT_MMAP - paginas limpas (mmap do .exb) em vez da arena anonima */
     int stop;
     /* previsao: coocorrencia aprendida e ultima escolha por camada */
@@ -192,7 +185,7 @@ static void et_detect_big(void) {
 }
 static void *et_worker(void *arg) {
     (void)arg;
-    if (et.pinbig && et_bigw) syscall(__NR_sched_setaffinity, 0, (size_t)et_bigw * sizeof(unsigned long), et_bigmask);
+    if (et_bigw) syscall(__NR_sched_setaffinity, 0, (size_t)et_bigw * sizeof(unsigned long), et_bigmask);
     pthread_mutex_lock(&et.mu);
     for (;;) {
         while (!et.stop && et.qh == et.qt && et.gqh == et.gqt && et.pqh == et.pqt) pthread_cond_wait(&et.cv_job, &et.mu);
@@ -329,18 +322,18 @@ bad:
 
 /* classe de frequencia de um valor de calor decaido (et.ghot ou EtSlot.heat): o expoente binario, equivalente a
    log2 discretizado (v = mantissa * 2^classe, 0.5 <= mantissa < 1). Nunca usado (v <= 0) cai na classe mais fria
-   possivel, sai primeiro. So usada quando KATANA_EXPERT_CLASS esta ligado (et.hclass). */
+   possivel, sai primeiro. */
 static int et_class(double v) {
     if (v <= 0) return -1000000000;
     int c; frexp(v, &c);
     return c;
 }
 /* escolhe a vaga a despejar: menor valor entre as prontas, sem uso na chamada e sem previsao pendente de uso
-   (previsao so despeja as outras). Com et.hclass, o despejo compara a classe de frequencia (et_class do heat, que
-   agora sobrevive a troca de especialista na vaga - ver et_slot_take) antes do heat continuo: a vaga na classe
+   (previsao so despeja as outras). O despejo compara a classe de frequencia (et_class do heat, que
+   sobrevive a troca de especialista na vaga - ver et_slot_take) antes do heat continuo: a vaga na classe
    mais fria sai, e dentro da mesma classe a mais velha (stamp) - o mesmo resultado de uma fila por classe (a mais
-   velha da classe mais fria nao-vazia sai primeiro), so que por varredura em vez de filas separadas. Sem
-   et.hclass, compara o heat continuo como antes (so para KATANA_EXPERT_CLASS=0). Chamada com o mutex tomado.
+   velha da classe mais fria nao-vazia sai primeiro), so que por varredura em vez de filas separadas.
+   Chamada com o mutex tomado.
    Devolve -1 se nao houver vaga. */
 static int et_victim(void) {
     int best = -1;
@@ -351,17 +344,15 @@ static int et_victim(void) {
         if (best < 0) { best = s; continue; }
         const EtSlot *b = &et.sl[best];
         if (et.policy != 0) { if (p->stamp < b->stamp) best = s; continue; }
-        if (et.hclass) {
-            const int pc = et_class(p->heat), bc = et_class(b->heat);
-            if (pc < bc || (pc == bc && p->stamp < b->stamp)) best = s;
-        } else if (p->heat < b->heat || (p->heat == b->heat && p->stamp < b->stamp)) best = s;
+        const int pc = et_class(p->heat), bc = et_class(b->heat);
+        if (pc < bc || (pc == bc && p->stamp < b->stamp)) best = s;
     }
     return best;
 }
 /* registra que a vaga s passa a guardar (l, e); limpa o mapeamento da chave antiga (se havia) e inicializa o
    calor com o acumulado global (et.ghot), que sobrevive ao despejo - sem isso, um especialista que ja foi quente
    e foi despejado voltaria sempre "frio" (heat 0) e poderia ser despejado de novo antes de voltar a acumular uso.
-   Sem et.ghot (KATANA_EXPERT_CLASS=0 e sem quantizacao mista), comeca em 0 como antes. Chamada com o mutex tomado;
+   Chamada com o mutex tomado;
    nao mexe em p->cold nem p->doff (quem chama decide a copia hi/fria e os deslocamentos). */
 static void et_slot_take(int s, int l, int e, int demand) {
     EtSlot *p = &et.sl[s];
@@ -532,7 +523,7 @@ static int et_wrap(Model *m, const Layer *L, const int *ex, const int *xi, int n
         } else need[nneed++] = u;
     }
     int ok = 1;
-    if (et.bx && et.group && !et.filebacked && nneed >= 2) {  /* 2) o que falta: agrupa vizinhos quando vale a pena (P7b:
+    if (et.bx && !et.filebacked && nneed >= 2) {  /* 2) o que falta: agrupa vizinhos quando vale a pena (P7b:
                                                                   sem agrupar com mmap por vaga - cada vizinho teria que
                                                                   compartilhar um mapeamento so, com contagem de referencia;
                                                                   mais simples pedir um de cada vez, como abaixo) */
@@ -835,10 +826,9 @@ static void et_init(Model *m, const char *path, const uint8_t *base) {
     et.fd = -1;
     if (!et_no_bundle) et.bx = et_bx_open(m, path, et.L, et.E, &et.fd, et.direct, &et.cold_type);
     if (et.bx) { mx = 0; for (int i = 0; i < et.L * et.E; i++) if (et.bx[i].rec > mx) mx = et.bx[i].rec; }
-    et.hclass = (s = getenv("KATANA_EXPERT_CLASS")) ? atoi(s) != 0 : 1;
-    /* calor global por especialista: alimenta a escolha hi/fria da quantizacao mista E, com KATANA_EXPERT_CLASS,
-       o heat inicial de uma vaga que troca de especialista (et_slot_take) - uma unica tabela para as duas coisas */
-    if (et.hclass || (et.bx && et.cold_type)) et.ghot = xalloc((size_t)et.L * et.E, sizeof(double));
+    /* calor global por especialista: alimenta a escolha hi/fria da quantizacao mista e o heat inicial de uma
+       vaga que troca de especialista (et_slot_take) - uma unica tabela para as duas coisas */
+    et.ghot = xalloc((size_t)et.L * et.E, sizeof(double));
     et.slot_bytes = (mx + ET_PG - 1) & ~(size_t)(ET_PG - 1);
     size_t ns = (size_t)(gb * 1073741824.0 / (double)et.slot_bytes);
     if (ns > (size_t)et.L * et.E) ns = (size_t)et.L * et.E;
@@ -853,8 +843,7 @@ static void et_init(Model *m, const char *path, const uint8_t *base) {
     if (et.pfd < 1) et.pfd = 1;
     if (et.pred == 1) et.pfd = 1;
     et.nthr = (s = getenv("KATANA_EXPERT_IO")) ? atoi(s) : 16;
-    et.pinbig = (s = getenv("KATANA_EXPERT_PINBIG")) ? atoi(s) != 0 : 1;     /* P7(c): ligado por padrao, so restringe se houver cores desiguais */
-    if (et.pinbig && !et_bigw) et_detect_big();
+    if (!et_bigw) et_detect_big();      /* P7(c): so restringe se houver cores desiguais */
     /* P7(b) (docs/research-hardware-algorithms.md, celular): paginas limpas mapeadas em arquivo em vez da
        copia na arena anonima - sob pressao de memoria o Android descarta paginas limpas de graca e relе do
        UFS, enquanto paginas anonimas sao comprimidas pro zram (custo de CPU nas duas pontas). Desligado por
@@ -873,12 +862,10 @@ static void et_init(Model *m, const char *path, const uint8_t *base) {
     /* P7(a) (docs/research-hardware-algorithms.md, notebook): a arena alinhada a 2 MB cabe quase um
        especialista (1.96 MB) por pagina enorme, em vez de ~480 entradas de TLB de 4 KB por especialista.
        mmap NORMAL nao garante alinhamento de 2 MB (so de pagina, 4 KB); pedimos slack extra, alinhamos
-       o ponteiro na mao e devolvemos as bordas que nao vao ser usadas. KATANA_EXPERT_HUGE=0 desliga (fica
-       a alocacao simples de antes); sem THP no kernel (ou desligado), madvise falha e et.huge fica 0 -
+       o ponteiro na mao e devolvemos as bordas que nao vao ser usadas. Sem THP no kernel (ou desligado),
+       madvise falha e et.huge fica 0 -
        nunca muda o que e lido, so a classe de pagina por tras do mesmo endereco. */
         const size_t want = (size_t)et.nslots * et.slot_bytes, align = 1u << 21;
-        const char *hv = getenv("KATANA_EXPERT_HUGE");
-        const int try_huge = hv ? atoi(hv) != 0 : 1;
         uint8_t *raw = mmap(NULL, want + align, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE, -1, 0);
         if (raw == MAP_FAILED) { perror("expert_tier: mmap"); return; }
         uint8_t *aligned = (uint8_t *)(((uintptr_t)raw + align - 1) & ~(uintptr_t)(align - 1));
@@ -886,7 +873,7 @@ static void et_init(Model *m, const char *path, const uint8_t *base) {
         if (head) munmap(raw, head);
         if (tail) munmap(aligned + want, tail);
         et.arena = aligned;
-        et.huge = try_huge && madvise(et.arena, want, MADV_HUGEPAGE) == 0;
+        et.huge = madvise(et.arena, want, MADV_HUGEPAGE) == 0;
     }
     et.where = xalloc((size_t)et.L * et.E, 4);
     for (int i = 0; i < et.L * et.E; i++) et.where[i] = -1;
@@ -894,8 +881,7 @@ static void et_init(Model *m, const char *path, const uint8_t *base) {
     for (int i = 0; i < et.nslots; i++) et.sl[i].key = -1;
     et.qcap = 1 << 16;
     et.q = xalloc(et.qcap, sizeof(EtJob)); et.pq = xalloc(et.qcap, sizeof(EtJob));
-    et.group = (s = getenv("KATANA_EXPERT_GROUP")) ? atoi(s) != 0 : 1;
-    if (et.bx && et.group) et.gq = xalloc(et.qcap, sizeof(EtGJob));
+    if (et.bx) et.gq = xalloc(et.qcap, sizeof(EtGJob));
     et.prev = xalloc((size_t)et.L * et.K, 4);
     if (et.pred == 1) { et.co = xalloc((size_t)et.L * et.E * et.E, 4); et.conn = xalloc((size_t)et.L * et.E, 4); }
     et.last_l = 1 << 30;
@@ -908,16 +894,16 @@ static void et_init(Model *m, const char *path, const uint8_t *base) {
     atexit(et_report);
     fprintf(stderr, "[expert_tier] ligado: %d vagas de %.2f MB = %.2f GB; despejo %s%s, previsao %s (%d por camada, %d camada(s) a frente), %d threads, %s, %s\n",
             et.nslots, et.slot_bytes / 1048576.0, (double)et.nslots * et.slot_bytes / 1073741824.0, et.policy ? "lru" : "frequencia",
-            et.policy == 0 && et.hclass ? " por classe" : "",
+            et.policy == 0 ? " por classe" : "",
             et.pred == 0 ? "roteador antecipado" : et.pred == 1 ? "coocorrencia" : et.pred == 2 ? "token anterior" :
             et.pred == 4 ? (pfm.loaded ? "mapa ajustado (P6)" : "mapa ajustado (P6, sem arquivo - cai no roteador antecipado)") : "nenhuma",
             et.pfn, et.pfd, et.nthr, et.direct ? "O_DIRECT" : "com cache",
             et.bx ? "pacote .exb (1 leitura por especialista)" : "GGUF (3 leituras por especialista)");
     if (et.cold_type) fprintf(stderr, "[expert_tier] quantizacao mista: especialistas abaixo da media de uso leem a copia fria (%s) do pacote\n", qtype_name(et.cold_type));
-    if (et.bx && et.group && !et.filebacked) fprintf(stderr, "[expert_tier] leituras agrupadas: misses vizinhos no pacote (ate %d, offset proximo) viram um pread so\n", ET_GMAX);
+    if (et.bx && !et.filebacked) fprintf(stderr, "[expert_tier] leituras agrupadas: misses vizinhos no pacote (ate %d, offset proximo) viram um pread so\n", ET_GMAX);
     fprintf(stderr, "[expert_tier] P7(a) paginas de 2 MB na arena: %s; P7(c) threads nos cores grandes: %s\n",
-            et.filebacked ? "n/a (modo mmap, P7b)" : et.huge ? "ligado" : "nao (sem THP ou KATANA_EXPERT_HUGE=0)",
-            et.pinbig && et_bigw ? "ligado" : et.pinbig ? "sem efeito (cores iguais nesta maquina)" : "desligado (KATANA_EXPERT_PINBIG=0)");
+            et.filebacked ? "n/a (modo mmap, P7b)" : et.huge ? "ligado" : "nao (sem THP)",
+            et_bigw ? "ligado" : "sem efeito (cores iguais nesta maquina)");
     if (et.filebacked) fprintf(stderr, "[expert_tier] P7(b): paginas limpas mapeadas em arquivo (mmap do pacote por vaga) em vez de copia anonima; sem leituras agrupadas neste modo\n");
     if (et.pred == 4) {
         int n = 0;
