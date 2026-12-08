@@ -5,6 +5,54 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-08): token loop inside a tool-call argument; loop guard and per-argument token limit
+
+**The bug.** Session `20261208-015133-458.ksess`: the answer opened `TodoWrite` and, inside `todos`, generated
+`=> tool: Bash\n` 17,364 times (28,955 tokens, 3623 s) until the owner stopped it. No command ran; it was text inside the
+field. Causes: the agent sampler had no repetition defense by default (`rep_pen` 1, DRY off), and a free-text argument
+(`src/agent/callgrammar.c`, `CX_STR`) had no limit of its own, only the turn limit (32768 tokens).
+
+**Defense A, loop guard (`src/engine/sampler.c`, `smp_loop_guard`).** For each period P from 1 to 256, L = how many
+tokens at the end of THIS generation repeat the block of P tokens before them. When L >= max(limit, 2P) (3+ copies), only
+the token that would continue the loop (h[H-P]) gets `0.5 * (L - limit + 1)` subtracted, with no ceiling. Each new
+episode halves the limit for the rest of the generation (floor 16). A marker set at the start of every generation
+(`smp_gen_begin`, in `gen_console` and `generate`) keeps tokens of earlier turns and of the prompt out. Without a firing
+the logits are bit for bit the originals. On by default only in the agent (`loop_min` 128, set in `main.c` after
+`load_model`); `run`, `chat` and the API stay neutral (`KATANA_LOOP_GUARD=N`, body field `loop_guard`). Why not the
+existing penalties: offline (looptest/fp2.py), the repeat penalty touches 65.6% of real code tokens, and default DRY
+misses this exact pattern (the line breaks at its separators). Limit 128 checked offline on 1182 repo files as text
+(regex tokens, finer than the model tokenizer, so conservative): 21 files would fire at 32, 11 at 64, 4 at 96, 2 at 128
+(`desktop-qt/src/selftest.cpp` P=140, `src/coder/search.c` P=1); kept 128.
+
+**Defense B, token limit per argument (`callgrammar.c`, `cg_field_cap`, `cg_count_value`).** 16384 tokens for file
+contents and long texts, 4096 for commands and prompts (and any argument of a tool outside the table), 1024 for the rest
+(including `TodoWrite.todos`); table in `docs/tools.md`. Typed (JSON) values count too; in the JSON call format one limit
+(16384) for an open string or number. Past the limit only the field closer, `</function>` / `}` and the end of the turn
+pass (no new argument, no new call), and `loop.c` does not run the cut call (same path as a truncated call, own error
+text, counts as a failed call). `KATANA_CALL_FIELD_MAX=N` one limit for all; 0 off.
+
+**Checked without a model.** `samplertest` 47/47 (guard: nothing before L=128, ramp only on the continuation token, rest
+intact, relapse at 64, period 1, non-adjacent long copy does not fire, prompt/earlier turn does not count). `calltest`
+349/349: the bug's text in 5-byte tokens, 6000 tokens: accepted to the end without the limit, cut at 1023 with it;
+closers only after the cut in XML, JSON and Gemma 4; `Write.content` with 2000 tokens passes; typed array closes by
+the shortest path. `kerneltest` ok, `compacttest` 43/43.
+
+**Checked with Qwen3.6 (tools/heavy.sh).** Reproduction (`run`, looptest/repro_prompt.txt, temp 0.3, seed 1, 400
+tokens): without the guard all 400 tokens kept repeating; with 128 the generation ended by itself at 145 tokens (1
+episode, 13 tokens penalized). Normal use (mixprec p1-p3, greedy and temp 0.3, 300 tokens): the guard fired 0 times;
+the token sequences of the unguarded runs forced into guarded runs (`KATANA_FORCE_TOKENS`) also fired 0 times, so on
+those sequences the processed logits are the originals bit for bit. Note: two unguarded greedy runs of the same prompt
+already differ from each other (p1 at token 6, p3 at token 3), exactly where the guarded runs differ, so free-run token
+comparisons do not isolate the guard; the forced-token count does. Agent headless (`KATANA_CALL_FORCE` seeding the loop
+inside `todos`, `--max-turns 3`): with `KATANA_LOOP_GUARD=0` the argument was cut at 1024 tokens (answer of 1122), the
+call did not run, the next turn wrote a normal todo list; the final text answer then looped for 6500+ tokens (stopped by
+hand) - B only covers tool arguments. With the default guard the same run ended the final answer at 486 tokens (2
+episodes, 16 tokens penalized). Not done: a codebench pass with the guard on.
+
+**Known limits.** A legitimate output that repeats a 128+ token block back to back 3+ times (a table of identical rows)
+is bent on purpose; `KATANA_LOOP_GUARD=0` turns it off. Internal greedy steps (compaction, sub-agent summaries) call
+`sample()` directly and stay outside the guard. A paragraph-sized loop (period > 256 tokens) is not seen by A.
+
 ## Update (2026-12-07): cold-expert deferral, decision: defer all is the default
 
 Owner's criterion: nothing that loses speed. Merged into `main` (156517b). Compiles; `calltest` and `kerneltest` pass.
