@@ -1610,24 +1610,6 @@ static void moe_cpu_multi(Model *m, const Layer *L, const int *ex, const int *xi
     if (n <= 0) return;
     if (n > MOE_NMAX || n_x > GPU_BMAX) die("MoE: pares demais num lote");
     if (et_on && et_wrap(m, L, ex, xi, n, n_x, xs, outs)) return;     /* especialistas da arena de RAM (expert_tier.c) */
-    Layer mxl;
-    const Layer *L0 = L;
-    if (mx_eg && L >= m->layers && L < m->layers + c->n_layers) {     /* precisao mista: Mats com a copia fria nos pouco usados */
-        const size_t o = (size_t)(L - m->layers) * c->n_expert;
-        mxl = *L; mxl.eg = mx_eg + o; mxl.eu = mx_eu + o; mxl.ed = mx_ed + o; L = &mxl;
-    }
-    if (mx_stats && n_x == 1 && L0 >= m->layers && L0 < m->layers + c->n_layers) {     /* bytes lidos pela CPU num token (decodificacao) */
-        static int last = 1 << 30;
-        const int l = (int)(L0 - m->layers);
-        if (l <= last) mx_calls++;          /* camada menor ou igual a anterior: token novo */
-        last = l;
-        for (int j = 0; j < n; j++) {
-            const Mat *g = &L->eg[ex[j]], *dn = &L->ed[ex[j]];
-            const double b = 2.0 * g->stride * H + (double)dn->stride * d;
-            mx_pairs++;
-            if (g->type == T_Q2_K) { mx_lo++; mx_blo += b; } else mx_bhi += b;
-        }
-    }
     if (!moe_int(&L->eg[ex[0]]) || !moe_int(&L->eu[ex[0]]) || !moe_int(&L->ed[ex[0]]) || pool.n <= 1) {
         for (int j = 0; j < n; j++) {       /* caminho exato/float: um a um */
             const float *x = xs + (size_t)xi[j] * d;

@@ -853,11 +853,6 @@ static void warm_start(const Model *m) {
 static void prefetch_setup(int64_t fsz);
 /* camadas de memoria dos especialistas (engine/expert_tier.c): ganchos, desligados por padrao */
 static int et_on;                                               /* a arena de RAM esta ligada (KATANA_EXPERT_RAM) */
-/* precisao mista por especialista no caminho mapeado (KATANA_MOE_MIXPREC, engine/expert_tier.c): Mats por
-   (camada, especialista) em que os pouco usados apontam para a copia fria do pacote .exb; NULL = desligada */
-static Mat *mx_eg, *mx_eu, *mx_ed;
-static int mx_stats;                                            /* KATANA_MOE_MIXSTATS=1: bytes por token no fim */
-static uint64_t mx_calls /* tokens */, mx_pairs, mx_lo; static double mx_bhi, mx_blo;
 static void (*et_hook_route)(Model *, const Layer *, int);     /* no fim de moe_route */
 static void (*et_hook_post)(Model *, int);                     /* ao fim de uma camada MoE do qwen35moe */
 static int et_wrap(Model *m, const Layer *L, const int *ex, const int *xi, int n, int n_x, const float *xs, float *outs);
