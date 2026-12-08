@@ -1030,9 +1030,6 @@ static void gpu_setup(Model *m) {
     int max_layers = getenv("KATANA_GPU_LAYERS") ? atoi(getenv("KATANA_GPU_LAYERS")) : c->n_layers;
     if (max_layers > c->n_layers) max_layers = c->n_layers;
     int n_gl = 0, fail = 0;
-    /* KATANA_HEAD_GPU=1: a projecao final sobe antes das camadas. Medido no 7B em 4 GB: ela
-       desloca 3 camadas e o conjunto fica mais lento, por isso nao e o padrao. */
-    if (gpu.kv16 && getenv("KATANA_HEAD_GPU")) gpu_upload(&m->lm_head, V, d, "head");
     for (int l = 0; l < max_layers; l++) {
         Layer *L = &m->layers[l];
         const size_t Hl = c->n_expert && !L->eg ? (size_t)c->hidden_dense : H;

@@ -2127,8 +2127,7 @@ static int cl_load(void) {
 static clh gpu_compile(int nb, int nr, clh dev) {
     int32_t err = 0;
     char opts[160];
-    snprintf(opts, sizeof opts, "-cl-mad-enable %s-DNB=%d -DNR=%d -DKV16=%d",
-             getenv("KATANA_FASTMATH") && atoi(getenv("KATANA_FASTMATH")) ? "-cl-fast-relaxed-math " : "", nb, nr, gpu.kv16);
+    snprintf(opts, sizeof opts, "-cl-mad-enable -DNB=%d -DNR=%d -DKV16=%d", nb, nr, gpu.kv16);
     clh prog = cl.CreateProgramWithSource(gpu.ctx, 1, &GPU_SRC, NULL, &err);
     if (err) return NULL;
     if (cl.BuildProgram(prog, 1, &dev, opts, NULL, NULL) != 0) {

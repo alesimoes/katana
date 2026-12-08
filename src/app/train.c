@@ -2099,22 +2099,6 @@ static void spec_row(float *wi, const Mat *w, int i, int cols) {
     for (int k = 0; k < lr->rk; k++) { const float bk = lr->b[(size_t)i * lr->rk + k]; const float *ak = lr->a + (size_t)k * cols; for (int c = 0; c < cols; c++) wi[c] += bk * ak[c]; }
 }
 
-/* matriz inteira treinada (kind 0) de volta a um formato quantizado: o quantizador do motor e o Q8_0 (blocos de 32
-   com escala fp16); devolve NULL se nao der (colunas fora de multiplo de 32) */
-static uint8_t *spec_q8(const float *w, uint64_t r, uint64_t cc) {
-    if (cc % 32) return NULL;
-    const size_t st = cc / 32 * 34;
-    uint8_t *q = xalloc((size_t)(r * st), 1);
-    for (uint64_t i = 0; i < r; i++) for (uint64_t b = 0; b < cc / 32; b++) {
-        const float *x = w + i * cc + b * 32; uint8_t *o = q + i * st + b * 34;
-        float am = 0; for (int j = 0; j < 32; j++) { const float a = fabsf(x[j]); if (a > am) am = a; }
-        const float d = am / 127.0f, id = d > 0 ? 1.0f / d : 0.0f;
-        const uint16_t h = f32_to_f16(d); memcpy(o, &h, 2);
-        for (int j = 0; j < 32; j++) { int v = (int)lrintf(x[j] * id); v = v > 127 ? 127 : v < -127 ? -127 : v; o[2 + j] = (uint8_t)(int8_t)v; }
-    }
-    return q;
-}
-
 /* aplica uma especializacao sobre o modelo carregado. strict: arquivo dado pelo nome, qualquer problema encerra;
    sem strict (arquivo de uma pasta): o que nao e deste modelo base e pulado com um aviso. 1 = aplicou */
 static int spec_apply_file(Model *m, const char *path, int strict) {
@@ -2133,7 +2117,7 @@ static int spec_apply_file(Model *m, const char *path, int strict) {
     const char *err = tt_build(m, &tt);
     if (err) { fprintf(stderr, "KATANA_SPEC: %s\n", err); exit(1); }
     TmDsec dsec = tm_dora_read(path);                /* magnitudes do DoRA (secao opcional no fim do arquivo) */
-    int n_lr = 0, n_q8 = 0, n_f32 = 0;
+    int n_lr = 0, n_f32 = 0;
     for (int k = 0; k < n; k++) {
         uint32_t nl = 0, kind = 0; uint64_t r = 0, cc = 0; char name[128];
         if (fread(&nl, 4, 1, f) != 1 || nl == 0 || nl >= sizeof name || fread(name, 1, nl, f) != nl || fread(&kind, 4, 1, f) != 1
@@ -2173,20 +2157,16 @@ static int spec_apply_file(Model *m, const char *path, int strict) {
             fprintf(stderr, "especializacao com especialistas treinados: rodando na CPU (o cache da GPU ainda nao mistura formatos)\n");
         }
         const int was_head = p->mat_w == &m->tok_emb && m->lm_head.f == m->tok_emb.f && m->lm_head.q == m->tok_emb.q;
-        /* matriz inteira: float32 (exato). KATANA_SPEC_Q8=1 requantiza para Q8_0 (com perda; desligado ate passar pela regua de tarefa) */
-        static int q8on = -1; if (q8on < 0) q8on = getenv("KATANA_SPEC_Q8") && atoi(getenv("KATANA_SPEC_Q8")) != 0;
-        const int quant = q8on && p->mat_w->q && p->mat_w->type != T_F32 && kind == 0 && !strstr(name, "_exps.weight.e");
-        uint8_t *q8 = quant ? spec_q8(w, r, cc) : NULL;
+        /* matriz inteira: float32 (exato) */
         if (p->mat_w->lr) lr_drop(p->mat_w->lr);             /* o adaptador anterior (se havia) ja entrou em w */
         memset(p->mat_w, 0, sizeof(Mat));
         shards_mark_dirty(p->mat_w);                          /* o shard da base nao serve mais para esta matriz */
-        if (q8) { free(w); p->mat_w->q = q8; p->mat_w->type = T_Q8_0; p->mat_w->stride = (size_t)(cc / 32 * 34); n_q8++; }
-        else { p->mat_w->f = w; n_f32++; }
+        p->mat_w->f = w; n_f32++;
         if (was_head) { m->lm_head = m->tok_emb; shards_mark_dirty(&m->lm_head); }      /* saida amarrada ao embedding: continua amarrada */
     }
     fclose(f);
     tm_dsec_free(&dsec);
-    fprintf(stderr, "especializacao: %s (%d tensores: %d adaptadores em tempo de execucao, %d matrizes em Q8_0, %d em float32)\n", path, n, n_lr, n_q8, n_f32);
+    fprintf(stderr, "especializacao: %s (%d tensores: %d adaptadores em tempo de execucao, %d matrizes em float32)\n", path, n, n_lr, n_f32);
     free(tt.p); free(tt.an);
     model_fid(m, path);          /* o cache de prefixo do modelo base nao vale com a especializacao */
     return 1;
