@@ -1500,6 +1500,7 @@ static int generate(Model *m, const char *text, int max_tokens, float temp, int 
     }
     if (frc || fgl) ks4 = NULL;
     if (getenv("KATANA_TAPDUMP") && (gen_tapf = fopen(getenv("KATANA_TAPDUMP"), "wb"))) { gen_tap_from = pos; gen_tap_d = c->dim; layer_tap = gen_tap; }
+    smp_gen_begin();                  /* guarda de laco (opt-in fora do agente): so os tokens desta geracao */
 
 #define EMIT_TOKEN(t) { if ((t) == c->eos || (tk->toktype && tk->toktype[t] == 3)) { stop = 1; } \
     else { print_token(tk, (t), stdout); fflush(stdout); gen++; ids_push(&ids, (t)); gr_accept(t); } }
@@ -1508,7 +1509,7 @@ static int generate(Model *m, const char *text, int max_tokens, float temp, int 
         g_gr.left = max_tokens - gen;
         if (fgl) fwrite(lg, sizeof(float), V, fgl);
         int next = sample_c(lg, V, temp, c->eos), draft[3];
-        if (gen < nfrc) next = frc[gen];
+        if (gen < nfrc) { if (frc[gen] != next) smp_replace(next, frc[gen]); next = frc[gen]; }     /* o historico do sampler segue o forcado */
         if (fsave) fprintf(fsave, "%d\n", next);
         EMIT_TOKEN(next)
         if (stop) break;
@@ -1551,6 +1552,7 @@ static int generate(Model *m, const char *text, int max_tokens, float temp, int 
     if (vk_dstats) fflush(vk_dstats);
     lk_finish(m);
     gr_off();
+    smp_loop_report();
     double t2 = now_sec();
     printf("\n");
     fflush(stdout);
