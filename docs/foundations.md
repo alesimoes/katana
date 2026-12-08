@@ -99,7 +99,7 @@ Per `docs/knowledge.md`, `docs/comparisons.md`, `docs/optimization-roadmap.md`, 
 
 - **Established basis.** DeltaNet parallelization (arXiv 2406.06484) and Gated Delta Networks (2412.06464), both checked; the model's own technical report is the real specification and was not opened beyond the Qwen3 one.
 - **Departure.** Implemented from scratch for CPU and Vulkan; in training, recurrent state is checkpointed every 64 tokens and recomputed in the backward pass.
-- **Evidence.** Checked against exact float math in selftest; the lookup decoder's recurrent-state copy and restore is tested for equivalence (section 3.7). I did not find a comparison of katana's outputs against the original model implementation on the same text beyond the logit-difference notes (`docs/comparisons.md` around line 331).
+- **Evidence.** Checked against exact float math in selftest. I did not find a comparison of katana's outputs against the original model implementation on the same text beyond the logit-difference notes (`docs/comparisons.md` around line 331).
 - **Class.** grounded.
 - **Action.** Record top-1 agreement with the model's reference implementation on a text sample (part of 3.1's table).
 
@@ -111,13 +111,13 @@ Per `docs/knowledge.md`, `docs/comparisons.md`, `docs/optimization-roadmap.md`, 
 - **Class.** grounded, deviation justified.
 - **Action.** None.
 
-### 3.7 Speculative decoding by copy ("prompt lookup", `src/engine/lookup.c`)
+### 3.7 Speculative decoding by copy ("prompt lookup"; removed from the code on 2026-12-08)
 
 - **Established basis.** Speculative decoding (Leviathan et al., arXiv 2211.17192) and speculative sampling (Chen et al., 2302.01318), both checked; the draft-from-the-prompt variant (`prompt-lookup-decoding` repository, opened; its README text was not read beyond the title).
 - **Departure.** Adds exponential back-off driven by measured seconds per token, and a copy/restore of the DeltaNet recurrent state (about 66 MB on Qwen3.6) so a rejected draft can be undone; verified with a batch whose MoE experts may multiply reads.
 - **Evidence.** Measured 2026-11-24 on Qwen3.6, CPU: output byte-identical to plain decoding in 5 of 5 runs; acceptance 35% to 61% on copy-heavy tasks; **no speed gain, 0.7x to 0.8x**, so the feature is off. The machine was loaded (load average 10 to 22), the GPU graph was not tried (`docs/optimization-roadmap.md` 7.1).
 - **Class.** grounded, deviation justified (the equivalence is measured; the lack of gain is measured and acted on by leaving it off).
-- **Action.** Either retest on the Vulkan graph once, on an idle machine, or delete the dead path. Do not leave a measured-negative feature accumulating complexity indefinitely.
+- **Action taken.** The dead path was deleted on 2026-12-08 (`docs/optimization-roadmap.md`, "Removed techniques"); this section stays as the record.
 
 ---
 
@@ -268,7 +268,6 @@ Other collisions worth fixing: **"spec"** is used for the adapter file (`.kspec`
 | Prefix cache | prompt caching / KV-cache reuse | |
 | Expert cache, VRAM slots | MoE expert offloading with an LRU/hot-set cache | FlexGen-style offload, arXiv 2303.06865 |
 | Early router | expert prefetching by predicted routing | |
-| Prompt lookup (`lookup.c`) | prompt-lookup decoding, a form of speculative decoding | arXiv 2211.17192 |
 | `.kspec` | LoRA/DoRA/PiSSA adapter file | arXiv 2106.09685 |
 | Curriculum | training data schedule / SFT dataset | |
 | Teacher mode | distillation / data generation by a stronger model | |
@@ -303,7 +302,6 @@ Each item is the smallest experiment that would let the owner decide. All need t
 | 8 Engine quality | KL and top-1 agreement vs float reference on 20k tokens, per backend, KV fp16 vs f32 | KL below a pre-stated bound (for example the one the reference engine's own quantization shows); report even if worse | `katana selftest`, new table in `docs/comparisons.md` |
 | 9 Code intelligence | scanner vs tree-sitter on 3 repos x 3 languages; editbench with/without validation; one real LSP server | precision/recall of defs and call sites; edit success rate; the real-server run completes | `tools/editbench`, `tools/tooltest/symedit.sh` |
 | 10 Names | name the code spec (done); resolve `spec` overload | grep for the old term returns nothing outside history | docs, `src/coder/codegen*` |
-| 3.7 Lookup decoding | retest once on the Vulkan graph, idle machine | decoded tokens per second plain vs lookup, 5 alternations; keep only if faster by more than the noise | `tools/spectest.sh` |
 | 9.2, 9.4 Strength/guidance | sweep strength 0.4-0.9, guidance on 10 real views | edge-overlap and CLIP score; defaults at the knee | `render generate` |
 | 9.5 Tiling | tiled vs untiled decode of one latent where both fit | PSNR in the seam band as a function of overlap | `flux-vae selftest` style |
 

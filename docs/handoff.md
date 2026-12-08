@@ -5,6 +5,30 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-08): what was switched off and rejected left the code
+
+Branch `worktree-agent-a0640454eddb56f11`, not merged. Builds with no new warning; `calltest`, `kerneltest`,
+`samplertest`, `compacttest` and `toktest` pass at each commit. About 2000 lines left `src/` and `tools/`.
+
+- **Removed techniques** (each with its measured number in `docs/optimization-roadmap.md`, "Removed techniques"):
+  lookup decoding (`KATANA_LOOKUP`, `lookuptest`, `tools/spectest.sh`; `src/engine/lookup.c` became `spectime.c`, which
+  keeps only the `spectime` timing command), the half-K token with fallback (P10), predictive prefetch of cold experts
+  (`expert_pf.c`), skip by gate weight (P1), static K (P3), 8-bit activations with the 8-row and 512-bit VNNI kernels,
+  the output head shortlist (`headshort.c`, `svdhead.c`, `katana svdhead`), batch-weighted heat in the RAM tier,
+  the head on the GPU of the dense OpenCL path, OpenCL relaxed math and the Q8 `.kspec` adapter.
+- **Removed switches that only went back to the previous path**: listed in the same roadmap section. Two old paths
+  went with their switch because nothing else reached them: the fp16 expert products of the batched MoE
+  (`KATANA_VK_MOEP=0`) and heat-only eviction in the RAM tier (`KATANA_EXPERT_CLASS=0`). `KATANA_MOE_DEFER=0` stays.
+- **Kept on purpose** (left in doubt, for the owner to decide): `KATANA_VNNI`, `KATANA_QN_512`, `KATANA_VK_GRAPH`,
+  `KATANA_VK_QN`, `KATANA_VK_ATT=3`, `KATANA_EXPERT_DIRECT=0`, `KATANA_PRIO`, `KATANA_WARM`; not in the inventory and
+  not touched: `KATANA_VKC_EXACT`, `KATANA_SPIN`, `KATANA_VK_PASS`, `KATANA_QN_MOEN`.
+- **Not touched**: what waits for a measurement (mixed precision, GPU router of one token, cache-aware routing, heat
+  per domain, embedding rerank of `Grep`).
+- **Leftover on disk**: `models/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf.ktn.head` (272 MB, written by the removed
+  `katana svdhead`) is no longer read by anything; it was not deleted.
+- **Proof against the approved binary** (`/mnt/dados/katana-bom/2026-12-07-156517b/katana`): pending (output
+  equality and speed on Qwen3.6; not run yet).
+
 ## Update (2026-12-07): cold-expert deferral, decision: defer all is the default
 
 Owner's criterion: nothing that loses speed. Merged into `main` (156517b). Compiles; `calltest` and `kerneltest` pass.
