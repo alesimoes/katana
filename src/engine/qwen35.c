@@ -686,7 +686,7 @@ static void qn_layer(Model *m, const Layer *L, int l, int pos) {
    o compartilhado e cada especialista quente rodam sobre as colunas dos seus tokens (moe_gath, mm glu e down com
    a vaga por deslocamento, moe_scat soma pesada); os frios rodam na CPU enquanto isso e sobem somados. */
 static struct {
-    int on, NK, NV, CH, nrot, kmap, dim, P, dnstep, blk, cpuatt, pos1, r1, defer, defer_at;   /* r1: roteador de um token na GPU; defer: adiamento dos frios */
+    int on, NK, NV, CH, nrot, kmap, dim, P, dnstep, blk, cpuatt, pos1, defer, defer_at;   /* defer: adiamento dos frios */
     float *hq, *hk, *hv, *ho, *hT;          /* atencao na CPU (cpuatt): q/portao, k, v e saida por token */
     Mat *wab;                               /* por camada linear: [alpha | beta] float */
     KvkBuf qkv, z, ab, o, qg;               /* um token */
@@ -825,7 +825,7 @@ static int vkq_build(Model *m) {
     vkq.cpuatt = att_forced ? atoi(getenv("KATANA_QN_CPUATT")) != 0 : kv32 / 2 > ((size_t)512 << 20);
     if (vkq.cpuatt && !cpu_kv) vkq.cpuatt = 0;
     vkg.nl = c->n_layers;
-    vkg.x = vk_wk(d * 4, &fail); vkg.xn = vk_wk((d + (size_t)c->n_expert) * 4, &fail);     /* logits do roteador depois da entrada */
+    vkg.x = vk_wk(d * 4, &fail); vkg.xn = vk_wk(d * 4, &fail);
     vkg.k = vk_wk(kvd * 4, &fail); vkg.v = vk_wk(kvd * 4, &fail);
     vkg.lg = vk_wk((c->vocab + 128) * 4, &fail);
     vkg.meta = vk_wk(16, &fail); vkg.dummy = vk_wk(256, &fail);
@@ -969,15 +969,6 @@ static void vkq_setup(Model *m) {
     if (!vkq_build(m)) return;
     if (!vk_moe_init(m)) { fprintf(stderr, "Vulkan: cache de especialistas indisponivel: modo hibrido\n"); return; }
     if (vkbm.on && vkm.rw) vkm.rt = 1;     /* roteador do lote na GPU */
-    /* roteador de um token na GPU (KATANA_VK_GPUROUTER=1; padrao desligado: ganho medido ~1%, dentro do ruido): os
-       logits saem junto com a entrada do feed-forward na mesma leitura por camada, sem o produto do roteador na CPU.
-       Nao tira a leitura bloqueante: so 0,3% das camadas tem os 8 escolhidos todos nas vagas (17 de 256), entao a
-       CPU quase sempre precisa da entrada para os frios */
-    vkq.r1 = 0;
-    if (vkm.rt && c->n_expert % 32 == 0 && getenv("KATANA_VK_GPUROUTER") && atoi(getenv("KATANA_VK_GPUROUTER")) != 0) {
-        if (!vkm.rpipe.p) vkm.rpipe = kvk_pipe_create(moe_router_spv, sizeof moe_router_spv, 3, 8, NULL, NULL, 0);
-        vkq.r1 = vkm.rpipe.p != 0;
-    }
     /* adiamento dos frios: ligado por padrao (decisao do dono, 2026-12-05); KATANA_MOE_DEFER=0 da o modo exato */
     vkq.defer = !(getenv("KATANA_MOE_DEFER") && atoi(getenv("KATANA_MOE_DEFER")) == 0);
     /* diagnostico: KATANA_MOE_DEFER_AT=n adia so no n-esimo token gerado (resposta a um passo) */
@@ -1064,24 +1055,17 @@ static float *vk_qn_forward_1(Model *m, int want_logits) {
         if (!pre) ok &= vkq_mix_1(m, l);
         const KvkBuf rb2[3] = { vkg.x, vkg.fn[l], vkg.xn };
         ok &= kvk_dispatch(vkg.rms, rb2, 3, &rp, sizeof rp, 1, 1, 1);
-        if (vkq.r1) {
-            const KvkBuf rr[3] = { vkm.rw[l], vkg.xn, vkg.xn };
-            const int rpc[2] = { d, d };
-            ok &= kvk_dispatch(vkm.rpipe, rr, 3, rpc, sizeof rpc, (uint32_t)(c->n_expert / 32), 1, 1);
-        }
         if (!ok) die("falha na execucao em Vulkan (qwen35moe)");
         const double tr0 = now_sec();
-        if (!kvk_buf_read(vkg.xn, 0, gx.xn, (size_t)(d + (vkq.r1 ? c->n_expert : 0)) * sizeof(float))) die("falha na execucao em Vulkan (leitura)");
+        if (!kvk_buf_read(vkg.xn, 0, gx.xn, (size_t)d * sizeof(float))) die("falha na execucao em Vulkan (leitura)");
         gprof.t_rd += now_sec() - tr0;
         if (layer_tap) layer_tap(l, vkq_pos1, gx.xn);
-        moe_lg_ext = vkq.r1 ? gx.xn + d : NULL;
         /* adiamento: so quando o misturador seguinte nao precisa esperar a GPU (DeltaNet, ou atencao na GPU) */
         vk_defer_emit = vkq.defer && l + 1 < c->n_layers && (m->layers[l + 1].lin || !vkq.cpuatt)
                         && (!vkq.defer_at || gprof.tok == vkq.defer_at) ? vkq_mix_1 : NULL;
         vk_defer_done = 0;
         vk_moe_ffn(m, L, l);
         vk_defer_emit = NULL; pre = vk_defer_done;
-        moe_lg_ext = NULL;
     }
     if (!want_logits) { if (!kvk_flush()) die("falha na execucao em Vulkan"); gprof.t_tot += now_sec() - tt0; return NULL; }
     const double th0 = now_sec();
