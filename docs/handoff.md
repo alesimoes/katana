@@ -26,8 +26,20 @@ Branch `worktree-agent-a0640454eddb56f11`, not merged. Builds with no new warnin
   per domain, embedding rerank of `Grep`).
 - **Leftover on disk**: `models/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf.ktn.head` (272 MB, written by the removed
   `katana svdhead`) is no longer read by anything; it was not deleted.
-- **Proof against the approved binary** (`/mnt/dados/katana-bom/2026-12-07-156517b/katana`): pending (output
-  equality and speed on Qwen3.6; not run yet).
+- **Proof against the approved binary** (`/mnt/dados/katana-bom/2026-12-07-156517b/katana`), Qwen3.6, 1833-token
+  prompt of a codebench C task, the same heat file put back before each run (the model was opened through a scratch
+  path, so the owner's heat file was never read or written). Files: `/mnt/dados/scratch-claude/clean/eq/`, `sp/`.
+  - *Output*: greedy, 200 tokens: tokens and per-token logits byte-identical between the two binaries in the four
+    pairs (`KATANA_MOE_DEFER=0` and default, each with `KATANA_CTX=131072` and without). Deferral was active in the
+    default runs (their logits differ from the exact ones).
+  - *Speed*: 300 tokens, alternated (old new new old old new), one hold of the lock, owner's katana closed, but the
+    machine was not idle (load rose from 6 to 17 during the runs). Generation tok/s, agent configuration: old 22.7 /
+    23.8 / 17.3, new 23.2 / 25.5 / 17.1; default: old 22.9 / 26.3 / 22.4, new 26.9 / 28.2 / 27.8. Prompt tok/s, agent:
+    old 82.8 / 81.8 / 69.1, new 84.8 / 83.6 / 66.8; default: old 41.6 / 49.5 / 42.1, new 45.1 / 57.6 / 46.2. No drop
+    in any neighbouring pair; the spread between runs of the same binary is larger than any difference between the
+    binaries, so this shows "not slower", not a gain.
+- **Tool tests** (`tools/tooltest/*.sh`, 35 scripts): the same result, line by line, as the binary of the base commit;
+  7 fail in both (`bash`, `extend`, `lsp`, `reap`, `regex`, `tasks`, `web`).
 
 ## Update (2026-12-07): cold-expert deferral, decision: defer all is the default
 
