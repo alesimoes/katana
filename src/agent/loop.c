@@ -1020,14 +1020,28 @@ static int agent(Model *m, int max_tokens, float temp) {
                 int rp_same_fail = 0;
                 for (int i = 0; i < rp_n; i++) if (rp_sig[i] == csig && rp_err[i]) rp_same_fail++;
                 const int rp_refuse = !trunc && rp_same_fail >= (!strcmp(name, "TodoWrite") ? 1 : 2);      /* a lista igual so reescrita e o laco mais comum: a 2a chamada ja nao roda */
+                /* a mesma chamada que ja teve um argumento cortado pelo teto (callgrammar.c) nao roda de novo igual: o modelo nao
+                   aprende com o erro e manda o mesmo argumento gigante de novo (sessao de 08/12: 12 cortes, 5+ rodadas de 4118
+                   tokens cada, ~20min, so parou porque o dono fechou o app). capcut cai direto no "trunc" e por isso escapava
+                   do rp_refuse de cima; aqui grava a assinatura mesmo cortada, para a proxima rodada igual ja contar */
+                const int cap_refuse = capcut && rp_same_fail >= 1;
                 const int rr_hit = !trunc && !rp_refuse && rr_check(name, csig, result, sizeof result);      /* repeticao de leitura que deu certo */
                 if (!aq_on && !trunc && !rp_refuse && !rr_hit) flow_before(name, ap, end);      /* o estado do trabalho registra a chamada (resume.c); nada e anotado */
-                if (capcut) {
+                if (cap_refuse) {
+                    char an[96];
+                    if (g_cg.capped.prop[0]) snprintf(an, sizeof an, "the `%s` argument", g_cg.capped.prop); else snprintf(an, sizeof an, "an argument");
+                    snprintf(result, sizeof result, "error: not run: %s of %s was already cut at the same %d-token limit before. Sending the identical "
+                             "oversized argument again will not work. Use the shorter form from the earlier error (ranges instead of listing every value, "
+                             "or split with Write then Bash append).", an, name, g_cg.capped.lim);
+                    turn_fail = 1;
+                    if (rp_n < RPCALL_MAX) { rp_sig[rp_n] = csig; rp_res[rp_n] = 0; rp_err[rp_n] = 1; rp_n++; }
+                } else if (capcut) {
                     char an[96];
                     if (g_cg.capped.prop[0]) snprintf(an, sizeof an, "the `%s` argument", g_cg.capped.prop); else snprintf(an, sizeof an, "an argument");
                     snprintf(result, sizeof result, "error: %s of %s passed the limit of %d tokens and was cut, so NOTHING was run. Send it again, shorter; "
                              "for a long file write the first part with Write and append the rest with Bash (cat >> file <<'EOF').", an, name, g_cg.capped.lim);
                     turn_fail = 1;
+                    if (rp_n < RPCALL_MAX) { rp_sig[rp_n] = csig; rp_res[rp_n] = 0; rp_err[rp_n] = 1; rp_n++; }
                 } else if (trunc) snprintf(result, sizeof result, "error: your tool call was cut off because the answer reached the limit of %d tokens (or the context), so NOTHING was run. %s", max_tokens,
                         "For a long file call Write with the first 150 lines or so, then add the rest in parts with Bash (cat >> file <<'EOF' ... EOF); or make the script shorter.");
                     else if (rp_refuse) snprintf(result, sizeof result, "error: not run: this exact call already failed %d times in this request.", rp_same_fail);
@@ -1042,7 +1056,7 @@ static int agent(Model *m, int max_tokens, float temp) {
                    pode responder. rr_covered inclui WebSearch e WebFetch, entao a mesma busca repetida cai no corte na 4a chamada. A sessao de
                    22/11 que repetiu a busca 12 vezes rodou num binario sem este corte (ele entrou em 23/11 07:55, commit 9eb554a), o que explica
                    por que a nota de rodadas nunca apareceu; nao foi reproduzido com modelo. Com round >= lim - 2 o corte so marca rl_forced (a nota de rodadas ja vai; fecha a prorrogacao do bloco). */
-                if (rp_refuse) { if (++rp_refused >= 2) { if (round < lim - 2) round = lim - 2; rl_forced = 1; } }     /* insistiu de novo: estes resultados ja levam o aviso de encerrar e relatar */
+                if (rp_refuse || cap_refuse) { if (++rp_refused >= 2) { if (round < lim - 2) round = lim - 2; rl_forced = 1; } }     /* insistiu de novo: estes resultados ja levam o aviso de encerrar e relatar */
                 else if (rr_hit) { if (!aq_on && (++rp_stuck >= 3 || g_rr_reps >= 3)) { if (round < lim - 2) round = lim - 2; rl_forced = 1; } }     /* o modelo ignora a nota de repeticao: encerra e relata */
                 else if (!trunc) {
                     const int failed = rp_failed(result);

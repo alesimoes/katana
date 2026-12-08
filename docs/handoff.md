@@ -86,6 +86,33 @@ closers are no longer forced; the call is still refused as long as it is the las
 `snaptest` fails the same way on the base commit (086a802); not re-run here, but `src/app/snaptest.c` does not reach the
 sampler, the call grammar or `gen_console`.
 
+## Update (2026-12-08): the per-argument cap (Defense B above) could loop across turns; fixed
+
+**The bug, found in real use (`20261208-082852-082.ksess`).** The owner asked katana agent to find a Samsung TV on
+the network; the model wrote an `nmap -p` command enumerating every port one by one instead of a range, which hit
+Defense B's 4096-token cap on the `Bash.command` argument. The call never ran (same as any capped call), the model
+got the error text back, and then sent the *identical* oversized command again - and again: 12 cuts in a row, 5+
+full turns of exactly 4118 generated tokens each (~150-260 s per turn, ~20 min total), until the owner closed the app.
+Cause: a cut call sets `trunc=1` in `loop.c`, and the existing cross-turn repeat guard (`rp_refuse`, the one that
+already stops an identical call that failed twice in the same request) is gated on `!trunc` - so a capped call never
+got recorded into the failure table and never tripped the guard; nothing else resets per generation, not per turn.
+
+**Fix (`src/agent/loop.c`).** A new `cap_refuse` check: a capped call (`capcut`) whose signature already failed
+once before in this request (`rp_same_fail >= 1`, same hash as `rp_refuse` uses) is refused outright - "not run,
+already cut once before" - instead of running the grammar/cap path again. Every capped call (refused or not) now also
+gets recorded into the same `rp_sig`/`rp_err` table `rp_track` uses, so the second identical oversized attempt is
+seen. Two refusals escalate `rl_forced` the same way `rp_refuse` does (forces the next turn to be the final, text-only
+answer), so the request still ends even if the model keeps insisting. The `Bash` tool description also got a line
+pointing at range syntax (`-p 1-65535` instead of `-p 1,2,3,...`) as the fix for the *cause*, not just the loop.
+
+**Checked without a model.** Build clean (no new errors; same preexisting format-truncation warnings as before).
+`samplertest` 47/47, and the three shell suites that already cover `rp_track`/`rr_check`/the repeat guard
+(`loopnotes.sh` 61, `sessfail.sh` 15, `reuse.sh` 17) all pass unchanged - they do not exercise `capcut` itself (that
+only happens inside the real grammar-constrained decode, which they do not simulate), but confirm nothing else in the
+repeat-detection path regressed. Not checked with a model (no reproduction run through `tools/heavy.sh`): the fix is
+pure bookkeeping on an existing, already-tested mechanism (same hash, same table, same escalation), reasoned from
+reading `loop.c`'s turn loop line by line, not re-run live.
+
 ## Update (2026-12-08): what was switched off and rejected left the code
 
 Merged into `main`. Builds with no new warning; `calltest`, `kerneltest`,
