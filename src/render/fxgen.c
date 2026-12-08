@@ -119,10 +119,13 @@ static int fxg_generate(const char *prompt, const char *ref1, const char *ref2, 
     const char *ref[FXG_MAXREF]; int nref = 0;
     if (ref1) ref[nref++] = ref1;
     if (ref2) ref[nref++] = ref2;
-    if ((!w || !h) && nref) {
+    if (nref) {
         int iw, ih;
         if (!sdp_peek_size(ref[0], &iw, &ih)) { fprintf(stderr, "render: nao consegui ler o tamanho de %s\n", ref[0]); return 0; }
-        const double s = 576.0 / (iw > ih ? iw : ih);
+        /* sem w/h: lado maior 576; com w/h, lado maior pedido - sempre pela proporcao da referencia
+         * (um w/h que nao bate com a proporcao da foto esticaria/achataria ao redimensionar) */
+        const double side = (!w || !h) ? 576.0 : (w > h ? w : h);
+        const double s = side / (iw > ih ? iw : ih);
         w = (int)(iw * s / 16.0 + 0.5) * 16; h = (int)(ih * s / 16.0 + 0.5) * 16;
         if (w < 16) w = 16; if (h < 16) h = 16;
     }

@@ -216,10 +216,13 @@ static int sdp_model_path(const SdpParams *P, char *out, size_t cap) {
 
 static int sdp_generate(const SdpParams *P) {
     int W = P->w, H = P->h; char path[1100];
-    if ((!W || !H) && (P->control || P->init)) {                         /* tamanho pela proporcao da imagem, lado maior 512 */
+    if (P->control || P->init) {
         int iw, ih; const char *src = P->init ? P->init : P->control;
         if (!sdp_peek_size(src, &iw, &ih)) { fprintf(stderr, "render: nao consegui ler o tamanho de %s\n", src); return 1; }
-        const double s = 512.0 / (iw > ih ? iw : ih);
+        /* tamanho pela proporcao da imagem: sem --size, lado maior 512; com --size, lado maior pedido
+         * (um --size que nao bate com a proporcao da foto esticaria/achataria ao redimensionar) */
+        const double side = (!W || !H) ? 512.0 : (W > H ? W : H);
+        const double s = side / (iw > ih ? iw : ih);
         W = sdp_round64(iw * s); H = sdp_round64(ih * s);
     }
     if (!W || !H) { W = 512; H = 512; }
