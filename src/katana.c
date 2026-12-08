@@ -29,7 +29,6 @@
 #include "engine/vk_granite.c"         /* granitehybrid em Vulkan (hibrido): produtos densos na GPU, Mamba-2 e atencao na CPU */
 #include "engine/spectime.c"           /* katana spectime: custo da passada em lote em relacao a um token */
 #include "engine/qtest.c"              /* katana qtest: teste dos tipos de quantizacao */
-#include "engine/expert_pf.c"            /* prefetch dos especialistas frios para a cache da CPU durante a espera pela GPU */
 #include "engine/expert_tier.c"          /* camadas de memoria dos especialistas: RAM com leitura paralela do SSD, previsao, medidas */
 #include "engine/prepare.c"            /* perfil por modelo e katana prepare */
 #include "app/console.c"               /* console (cores, Ctrl+C, comandos de barra) e conversa simples */
