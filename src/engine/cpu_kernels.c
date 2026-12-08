@@ -1198,7 +1198,7 @@ VNNI_T static float dot_q6k_v(const uint8_t *row, int cols) {
 
 /* ---------- 4 linhas por passo (VNNI): a ativacao de cada bloco e lida uma vez e usada por 4 linhas,
    com acumuladores independentes; mesmo resultado inteiro de dot_q4k_v/dot_q6k_v (so muda a ordem das somas em float).
-   KATANA_MOE_ROWS=0 desliga (moe_opt_rows). Escreve out[0..3] ---------- */
+   Escreve out[0..3] ---------- */
 VNNI_T static void dot_q4k_v4(const uint8_t *row0, size_t stride, int cols, float *out) {
     const __m256i m4 = _mm256_set1_epi8(0x0F), zero = _mm256_setzero_si256();
     const uint32_t k1 = 0x3f3f3f3fu, k2 = 0x0f0f0f0fu, k3 = 0x03030303u;
@@ -1293,7 +1293,7 @@ VNNI_T static void dot_q6k_v4(const uint8_t *row0, size_t stride, int cols, floa
     for (int r = 0; r < 4; r++) out[r] = hsum256(acc[r]);
 }
 
-/* SiLU vetorizado: g/(1+exp(-g)) com exp por polinomio de grau 6 (erro relativo ~2e-7); KATANA_MOE_ACT=0 desliga */
+/* SiLU vetorizado: g/(1+exp(-g)) com exp por polinomio de grau 6 (erro relativo ~2e-7) */
 VNNI_T static void silu_mul_v(float *g, const float *u, int n) {
     const __m256 l2e = _mm256_set1_ps(1.4426950409f), ln2 = _mm256_set1_ps(0.6931471806f), one = _mm256_set1_ps(1.0f);
     const __m256 c1 = _mm256_set1_ps(1.0f), c2 = _mm256_set1_ps(0.5f), c3 = _mm256_set1_ps(0.16666667f),

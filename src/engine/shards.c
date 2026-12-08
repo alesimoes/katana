@@ -199,7 +199,6 @@ static struct {
     uint8_t *stage;                 /* um especialista lido do arquivo, a caminho da VRAM */
     float *heat;                    /* [camada][especialista]: uso recente (decai a cada token) */
     float *cpu_out;                 /* saidas dos especialistas que rodaram na CPU neste token */
-    int cpu_cold;                   /* especialista frio roda na CPU ate esquentar */
     uint64_t clock, hits, miss, evict, conv, cpu_runs, loads;
     double t_up, t_cpu, t_read;
 } gx;

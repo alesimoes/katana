@@ -1530,18 +1530,13 @@ static inline float moe_dot(const Mat *W, size_t r, int cols) {
     if (W->type == T_Q2_K) return moe_dot_q2k(W->q + r * W->stride, cols);
     return dot_row(W, r, NULL, NULL, cols);
 }
-/* opcoes do caminho frio dos especialistas, todas ligadas (=0 desliga):
-   KATANA_MOE_PF    prefetch por software das proximas linhas de pesos
-   KATANA_MOE_ROWS  4 linhas por passo (VNNI) compartilhando a carga da ativacao
-   KATANA_MOE_ACT   SiLU vetorizado (exp polinomial)
-   KATANA_MOE_ALIGN fatias do pool multiplas de 16 linhas (sem falso compartilhamento nas saidas) */
-static int moe_opt_pf = -1, moe_opt_rows = -1, moe_opt_act = -1, moe_opt_align = -1;
-static int moe_env_on(const char *n) { const char *v = getenv(n); return !(v && atoi(v) == 0); }
-static void moe_opt_init(void) {
-    if (moe_opt_pf >= 0) return;
-    moe_opt_pf = moe_env_on("KATANA_MOE_PF"); moe_opt_rows = moe_env_on("KATANA_MOE_ROWS");
-    moe_opt_act = moe_env_on("KATANA_MOE_ACT"); moe_opt_align = moe_env_on("KATANA_MOE_ALIGN");
-}
+/* partes do caminho frio dos especialistas, sempre ligadas; so a conferencia (tools/moebench) desliga uma a uma
+   para comparar com o laco simples:
+   pf     prefetch por software das proximas linhas de pesos
+   rows   4 linhas por passo (VNNI) compartilhando a carga da ativacao
+   act    SiLU vetorizado (exp polinomial)
+   align  fatias do pool multiplas de 16 linhas (sem falso compartilhamento nas saidas) */
+static int moe_opt_pf = 1, moe_opt_rows = 1, moe_opt_act = 1, moe_opt_align = 1;
 /* prefetch das linhas r0..r0+n-1 de W (contiguas na memoria), uma linha de cache por vez */
 static inline void moe_prefetch(const Mat *W, size_t r0, int n, size_t rows_total) {
     if (!W->q || r0 >= rows_total) return;
@@ -1667,7 +1662,7 @@ static void moe_fuse_job(void *c, int t0, int t1) {
         }
     }
 }
-static int moe_grouped = -1;      /* agrupar os pares por especialista (KATANA_MOE_GROUP=0 desliga) */
+static int moe_grouped = 1;       /* agrupar os pares por especialista (o katana spectime desliga para comparar) */
 static void moe_cpu_multi(Model *m, const Layer *L, const int *ex, const int *xi, int n, int n_x, const float *xs, float *outs) {
     static float *hg, *hu;
     static XQ xin[GPU_BMAX], *xh;
@@ -1678,7 +1673,6 @@ static void moe_cpu_multi(Model *m, const Layer *L, const int *ex, const int *xi
         xh = xalloc(MOE_NMAX, sizeof(XQ));
     }
     if (n <= 0) return;
-    moe_opt_init();
     if (n > MOE_NMAX || n_x > GPU_BMAX) die("MoE: pares demais num lote");
     if (et_on && et_wrap(m, L, ex, xi, n, n_x, xs, outs)) return;     /* especialistas da arena de RAM (expert_tier.c) */
     Layer mxl;
@@ -1714,7 +1708,6 @@ static void moe_cpu_multi(Model *m, const Layer *L, const int *ex, const int *xi
     MoeJob job = { L->eg, L->eu, L->ed, ex, xi, H, d, hg, hu, outs, xin, xh, NULL, NULL, NULL, 0 };
     /* agrupa os pares por especialista (ordenacao por contagem) quando algum especialista se repete */
     static int ord[MOE_NMAX], gs[MOE_NMAX], gn[MOE_NMAX], ecnt[1024];
-    if (moe_grouped < 0) moe_grouped = getenv("KATANA_MOE_GROUP") ? atoi(getenv("KATANA_MOE_GROUP")) != 0 : 1;
     if (moe_grouped && n > 1 && c->n_expert <= 1024) {
         const int E = c->n_expert;
         memset(ecnt, 0, sizeof(int) * (size_t)E);
@@ -2064,7 +2057,6 @@ static void moe_tables(Model *m, size_t S, size_t per) {
     for (size_t i = 0; i < (size_t)NL * S; i++) gx.owner[i] = -1;
     gx.heat = xalloc((size_t)NL * E, sizeof(float));
     gx.cpu_out = xalloc((size_t)GPU_BMAX * c->n_used * d, sizeof(float));
-    gx.cpu_cold = !getenv("KATANA_MOE_CPU") || atoi(getenv("KATANA_MOE_CPU")) != 0;
     gx.decay = getenv("KATANA_HEAT_DECAY") ? (float)atof(getenv("KATANA_HEAT_DECAY")) : 0.98f;
     if (!(gx.decay > 0.0f && gx.decay < 1.0f)) gx.decay = 0.98f;
     if (shards.use) {       /* especialistas empacotados por `katana pack`: um arquivo por camada */
@@ -2090,7 +2082,7 @@ static void moe_tables(Model *m, size_t S, size_t per) {
         if (n_pk != n_moe) { for (int l = 0; l < NL; l++) if (gx.pf[l]) { fclose(gx.pf[l]); gx.pf[l] = NULL; } }
         if (n_pk) fprintf(stderr, "GPU: especialistas de %d camadas direto dos shards em %s\n", n_pk, shards.dir);
     }
-    if (gx.cpu_cold && !getenv("KATANA_NOLOADER")) {
+    {
         size_t maxper = 0;
         for (int l = 0; l < NL; l++) if (gx.bg[l] + gx.bd[l] > maxper) maxper = gx.bg[l] + gx.bd[l];
         loader_start(m, maxper);

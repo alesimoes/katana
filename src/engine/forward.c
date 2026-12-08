@@ -249,9 +249,7 @@ static void qn_layers_n(Model *m, int l0, int l1, int pos0, int B, float *X) {
             matmat(P1, &L->wq, Xb, xqs, &prep, B, 2 * qd, d);
             matmat(KK, &L->wk, Xb, xqs, &prep, B, kvd, d);
             matmat(VV, &L->wv, Xb, xqs, &prep, B, kvd, d);
-            static int attb = -1;      /* KATANA_QN_ATTB=0: atencao do lote token a token (conferencia) */
-            if (attb < 0) attb = getenv("KATANA_QN_ATTB") ? atoi(getenv("KATANA_QN_ATTB")) != 0 : 1;
-            if (attb && B > 1) qn_core_n(m, L, l, pos0, B, P1, KK, VV, O);
+            if (B > 1) qn_core_n(m, L, l, pos0, B, P1, KK, VV, O);
             else
                 for (int t = 0; t < B; t++)
                     qn_core(m, L, l, pos0 + t, P1 + (size_t)t * 2 * qd, KK + (size_t)t * kvd, VV + (size_t)t * kvd, O + (size_t)t * qd);
@@ -472,8 +470,7 @@ static float *forward_seq_in(Model *m, const int *toks, int n, int pos0, int wan
     if (gpu.n_gl > 0 && !gpu.force_cpu) {
         while (i < n) {
             const KSet *ks = &gpu.set[gpu.n_sets - 1];
-            if (!gx.on || !getenv("KATANA_MOE_NOBATCH"))
-                for (int s = 0; s < gpu.n_sets; s++) if (gpu.set[s].nb <= n - i) { ks = &gpu.set[s]; break; }
+            for (int s = 0; s < gpu.n_sets; s++) if (gpu.set[s].nb <= n - i) { ks = &gpu.set[s]; break; }
             lg = gpu_forward_n(m, ks, toks + i, pos0 + i, want_logits && i + ks->nb == n);
             i += ks->nb;
         }

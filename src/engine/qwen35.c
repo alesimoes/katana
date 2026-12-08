@@ -1159,7 +1159,7 @@ static void vkq_moe_n(Model *m, const Layer *L, int l, int B) {
                     if (cand < 0 || heat[own[i]] < heat[own[cand]]) cand = i;
                 }
                 if (gx.loader) { if (cand >= 0 && own[cand] < 0) loader_request(l, e, E); }   /* lote: so vaga livre */
-                else if (cand >= 0 && (own[cand] < 0 || !gx.cpu_cold || heat[e] > heat[own[cand]] + 0.5f)) { expert_load(m, l, e, cand); v = cand; }
+                else if (cand >= 0 && (own[cand] < 0 || heat[e] > heat[own[cand]] + 0.5f)) { expert_load(m, l, e, cand); v = cand; }
             }
             if (v >= 0) { st[v] = tick; vkq.pv[np] = v; vkq.pb[np] = b; vkq.pw[np++] = moe.w[j]; vkq.cnt[v]++; }
             else { vkq.ce[nc] = e; vkq.cb[nc] = b; vkq.cw_[nc++] = moe.w[j]; }

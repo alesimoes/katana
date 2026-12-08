@@ -187,7 +187,7 @@ static void vk_moe_ffn_x(Model *m, const Layer *L, int l, KvkBuf nnorm) {
             }
             if (gx.loader) {    /* roda na CPU agora; se merecer, sobe num proximo token */
                 if (cand >= 0 && (own[cand] < 0 || heat[e] > heat[own[cand]] + gx.swap_margin)) loader_request(l, e, E);
-            } else if (cand >= 0 && (own[cand] < 0 || !gx.cpu_cold || heat[e] > heat[own[cand]] + 0.5f)) {
+            } else if (cand >= 0 && (own[cand] < 0 || heat[e] > heat[own[cand]] + 0.5f)) {
                 expert_load(m, l, e, cand); v = cand;
             }
         }
@@ -609,7 +609,7 @@ static void vk_moe_n(Model *m, const Layer *L, int l, int B) {
                     if (cand < 0 || heat[own[i]] < heat[own[cand]]) cand = i;
                 }
                 if (gx.loader) { if (cand >= 0 && own[cand] < 0) loader_request(l, e, E); }   /* lote: so vaga livre */
-                else if (cand >= 0 && (own[cand] < 0 || !gx.cpu_cold || heat[e] > heat[own[cand]] + 0.5f)) { expert_load(m, l, e, cand); v = cand; }
+                else if (cand >= 0 && (own[cand] < 0 || heat[e] > heat[own[cand]] + 0.5f)) { expert_load(m, l, e, cand); v = cand; }
             }
             if (v >= 0) { st[v] = tick; vkbm.pv[np] = v; vkbm.pb[np] = b; vkbm.pw[np++] = moe.w[j]; vkbm.cnt[v]++; }
             else { vkbm.ce[nc] = e; vkbm.cb[nc] = b; vkbm.cw[nc++] = moe.w[j]; }
@@ -771,7 +771,7 @@ static void vk_host_moe_ffn(Model *m, const Layer *L, int l, float *out) {
             }
             if (gx.loader) {
                 if (cand >= 0 && (own[cand] < 0 || heat[e] > heat[own[cand]] + gx.swap_margin)) loader_request(l, e, E);
-            } else if (cand >= 0 && (own[cand] < 0 || !gx.cpu_cold || heat[e] > heat[own[cand]] + 0.5f)) {
+            } else if (cand >= 0 && (own[cand] < 0 || heat[e] > heat[own[cand]] + 0.5f)) {
                 expert_load(m, l, e, cand); v = cand;
             }
         }
@@ -915,7 +915,7 @@ static void gpu_moe_ffn(Model *m, const KSet *ks, const Layer *L, int l) {
                 if (gx.loader) {    /* roda na CPU agora; se merecer, sobe num proximo token */
                     /* em lote (prompt) so ocupa vaga livre: nao expulsa os especialistas da geracao */
                     if (cand >= 0 && (own[cand] < 0 || (B == 1 && heat[e] > heat[own[cand]] + gx.swap_margin))) loader_request(l, e, E);
-                } else if (cand >= 0 && (own[cand] < 0 || !gx.cpu_cold || heat[e] > heat[own[cand]] + 0.5f)) {
+                } else if (cand >= 0 && (own[cand] < 0 || heat[e] > heat[own[cand]] + 0.5f)) {
                     expert_load(m, l, e, cand); v = cand;
                 }
             }
@@ -997,7 +997,7 @@ static void host_moe_ffn(Model *m, const Layer *L, int l, float *out) {
             }
             if (gx.loader) {
                 if (cand >= 0 && (own[cand] < 0 || heat[e] > heat[own[cand]] + gx.swap_margin)) loader_request(l, e, E);
-            } else if (cand >= 0 && (own[cand] < 0 || !gx.cpu_cold || heat[e] > heat[own[cand]] + 0.5f)) {
+            } else if (cand >= 0 && (own[cand] < 0 || heat[e] > heat[own[cand]] + 0.5f)) {
                 expert_load(m, l, e, cand); v = cand;
             }
         }
