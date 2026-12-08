@@ -597,14 +597,10 @@ isolates the mechanism's real cost from the arena leak above.
 - **Effort.** Small.
 - **Changes output.** No.
 - **Priority: 2.**
-- **Update [measured] (2026-11-28):** (a) implemented on the engine side only, as planned if the UIOE integration
-  turned out large: `heat_path` (`src/engine/vk_dense.c`) now reads `KATANA_HEAT_DOMAIN=<name>`, and when set, the
-  per-model heat file used by `heat_save`/`heat_load`/`heat_apply` becomes `<model>.ktn.heat.<name>` instead of the
-  single `<model>.ktn.heat` - unset, the file name and behavior are exactly what they were before. The engine now
-  supports any number of named heat vectors per model, picked at session start by one variable; nothing wires the
-  variable to UIOE's own label yet (`k->domain[0]`, `g_uioe_domname` in `src/uioe/types.c`: "code", "files", "data",
-  "legal", "finance", "research", "memory", "system", "chat") - that hook belongs where the session/model loads, in
-  `src/app/main.c`, out of scope for this change (another change was moving through that file at the same time).
+- **Update [measured] (2026-11-28):** (a) implemented on the engine side only (`KATANA_HEAT_DOMAIN=<name>`
+  picked a per-domain heat file) and later removed (2026-12-08) for the same reason it was incomplete: nothing ever
+  wired it to UIOE's label or set the variable, and per-request labels do not match a heat file loaded once per
+  session. The engine uses the single `<model>.ktn.heat` again.
   (b) Checked in the code, as the "not checked" note above asked: the GPU batched prefill path (`vk_moe_n`,
   `src/engine/vk_moe.c`) already decays and bumps `gx.heat` once per real prompt token inside the batch loop
   (`for (int b = 0; b < B; b++) { ... heat[e] *= gx.decay; heat[moe.sel[j]] += 1.0f; ... }`), and already issues
@@ -989,7 +985,7 @@ cache (P2) and making the *precision/skip* decision depend on the gate weight (P
    engine on the project's text, as a function of the share of expert uses that were degraded, skipped or rerouted).
    P3 is the control; P2 is tuned before P1. **Done (2026-11-28): all three implemented and checked, all stay off by
    default — see their own `[measured]` updates above and `docs/optimization-roadmap.md` section 4.**
-2. **P7** (huge pages on the notebook; page-class check on the phone) and **P5** (domain heat from the UIOE label,
+2. **P7** (huge pages on the notebook; page-class check on the phone) and **P5** (domain heat from the UIOE label - an idea, not built;
    prefill-informed warm-up): no change of output, small.
 3. **P4** (certified two-stage head): first compute the spectrum of the head and the shortlist size on recorded hidden
    states; build only if the shortlist is small.

@@ -5,6 +5,18 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-08): domain heat profiles (`KATANA_HEAT_DOMAIN`) removed
+
+- **What**: the per-domain heat file switch in `heat_path` (`src/engine/vk_dense.c`) is gone; the engine always uses
+  the single `<model>.ktn.heat`.
+- **Why**: dead code. It was never wired to the UIOE classification and nothing in the binary set the variable (only
+  a manual `getenv`). The classification is per request while heat loads once per model/session, and that
+  granularity mismatch was never solved.
+- **Output**: identical in every real run today, since the variable was never set automatically.
+- **Measurement note**: the decprof measurement of 2026-12-05 used `KATANA_HEAT_DOMAIN=decbench` to freeze a
+  read-only heat file. To freeze heat in a future measurement, copy the frozen file (e.g.
+  `models/<model>.gguf.ktn.heat.decbench`, kept on disk) over `<model>.gguf.ktn.heat` and `chmod a-w` it by hand.
+
 ## Update (2026-12-08): three more measured techniques left the code (branch `limpeza-fase2`, not merged)
 
 Second pass of the cleanup, after the three were measured (figures from the measuring pass, not repeated here; one
@@ -130,7 +142,7 @@ Merged into `main`. Builds with no new warning; `calltest`, `kerneltest`,
 - **Kept on purpose** (left in doubt, for the owner to decide): `KATANA_VNNI`, `KATANA_QN_512`, `KATANA_VK_GRAPH`,
   `KATANA_VK_QN`, `KATANA_VK_ATT=3`, `KATANA_EXPERT_DIRECT=0`, `KATANA_PRIO`, `KATANA_WARM`; not in the inventory and
   not touched: `KATANA_VKC_EXACT`, `KATANA_SPIN`, `KATANA_VK_PASS`, `KATANA_QN_MOEN`.
-- **Not touched**: what waits for a measurement (heat per domain, embedding rerank of `Grep`). Mixed precision, the
+- **Not touched**: what waits for a measurement (embedding rerank of `Grep`). Mixed precision, the
   GPU router of one token and cache-aware routing were measured and removed later the same day (update above).
 - **Leftover on disk**: `models/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf.ktn.head` (272 MB, written by the removed
   `katana svdhead`) is no longer read by anything; it was not deleted.
@@ -314,7 +326,7 @@ Where the drift comes from (p1, per-layer taps of the feed-forward input, deferr
 ## Update (2026-12-05): generation profile per token and cold-expert deferral (opt-in)
 
 Branch `worktree-agent-af45d01e8411229a3`. Qwen3.6-35B-A3B Q4_K_M, RTX 3050 4 GB, 8 pool threads, 20-token prompt +
-128 generated tokens, greedy, frozen heat (`KATANA_HEAT_DOMAIN=decbench`), load 3-5 from other jobs on the machine
+128 generated tokens, greedy, frozen heat (`KATANA_HEAT_DOMAIN=decbench`; variable removed later on 2026-12-08; to freeze heat for a future measurement, copy the frozen file over `<model>.ktn.heat` and `chmod a-w` it by hand instead), load 3-5 from other jobs on the machine
 (indicative; one prompt, 2-3 alternating runs each).
 
 - **Where a generated token goes** (new line `[decprof: ...]` under `KATANA_VK_GENPROF=1`; 39.4-39.6 ms/token):

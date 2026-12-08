@@ -545,17 +545,16 @@ much shallower cut (18.3% zeroed, not 50%) — already changes 8.5% with real KL
 being narrower/more specialized did not make them more tolerant of this cut; if anything less. Full
 write-up and the "not recommended" entry: `docs/research-hardware-algorithms.md`, P9 and section 5.
 
-**Domain heat profiles, prefill warm-up fix, fitted predictor, page/thread discipline (P5+P6+P7,
+**Prefill warm-up fix, fitted predictor, page/thread discipline (P5+P6+P7,
 `docs/research-hardware-algorithms.md`): implemented, measured on the real model, mostly off by default
-(2026-11-28).** All in `src/engine/expert_tier.c` (P6's new `tiersim fit` command, the P5(b)/P7 switches) and
-`src/engine/vk_dense.c` (P5(a)'s `heat_path`); none changes which expert the router picks.
+(2026-11-28).** All in `src/engine/expert_tier.c` (P6's new `tiersim fit` command, the P5(b)/P7 switches);
+none changes which expert the router picks.
 
-- **P5(a), domain heat profiles - engine side only.** `heat_path` now reads `KATANA_HEAT_DOMAIN=<name>` and, when
-  set, saves/loads a separate per-model heat file (`<model>.ktn.heat.<name>`) instead of the single
-  `<model>.ktn.heat`; unset, nothing changes. Several heat vectors per model are now possible, picked by one
-  variable at session start - what is *not* done is wiring that variable to UIOE's own classification
-  (`k->domain[0]`, `src/uioe/classify.c`): that hook belongs in `src/app/main.c`, where the model/session loads,
-  out of scope here (another change was moving through that file at the same time).
+- **P5(a), domain heat profiles - removed (2026-12-08).** It was built on the engine side only: `heat_path` read
+  `KATANA_HEAT_DOMAIN=<name>` and used `<model>.ktn.heat.<name>` instead of the single heat file. It was never wired
+  to UIOE's classification and nothing in the binary set the variable (only a manual `getenv`); UIOE classifies per
+  request while heat loads once per model/session, a granularity mismatch that was never solved. Removed as dead
+  code; the engine is back to the single `<model>.ktn.heat`.
 - **P5(b), prefill-informed warm-up - confirmed already working, one real gap fixed and found to carry risk.**
   Checked in the code as the research document asked: the GPU batched prefill path (`vk_moe_n`,
   `src/engine/vk_moe.c`) already updates `gx.heat` and issues loads per real prompt token inside the batch loop -
@@ -605,8 +604,7 @@ write-up and the "not recommended" entry: `docs/research-hardware-algorithms.md`
   here, by construction - the real effect on the phone's asymmetric cores is not testable in this environment.
   (a) and (b) reproduce the default path's output byte for byte (diffed); (c) cannot change output.
 
-Full per-item write-up, the exact commands used to measure each number above, and what is still open (UIOE
-wiring for P5(a); `mlock` on the hot set for P7(b); the 9 missing P6 entries with a longer calibration text; no
+Full per-item write-up, the exact commands used to measure each number above, and what is still open (`mlock` on the hot set for P7(b); the 9 missing P6 entries with a longer calibration text; no
 asymmetric-core or Android hardware to validate P7(b)/(c) for real): `docs/research-hardware-algorithms.md`, P5,
 P6 and P7.
 
@@ -1377,6 +1375,7 @@ unless said otherwise. The figures are the ones recorded in the sections above; 
 | One-token router on the GPU (Qwen3.6 Vulkan graph) | `KATANA_VK_GPUROUTER=1` | Same speed as the default, within noise | No gain |
 | Cache-aware routing: a bias toward resident experts before the top-K (P2) | `KATANA_MOE_CACHE_LAMBDA` (`KATANA_MOE_CACHE_MODE=1`, `KATANA_MOE_CACHE_KAPPA`) | Mode 1, lambda 0.01: an apparent gain of 2.4% that came from generating a different text; generating the same text, no gain | No gain |
 | Mixed precision per expert: rarely used experts read the 2-bit copy of the `.exb` bundle on the mapped path | `KATANA_MOE_MIXPREC=X` (`KATANA_MOE_MIXSTATS`) | 15.8 to 19.8 tokens/s against 18.7 to 20.9 of the default; KL 3.8e-02 mean, 4 argmax flips in 160 steps | Slower, and it changes the output |
+| Domain heat profiles (P5(a)) | `KATANA_HEAT_DOMAIN=<name>` | Not measured | Dead code: never wired to UIOE's classification, nothing set the variable; per-request labels vs per-session heat load unsolved |
 
 The last three rows left in a second pass on the same day; their figures come from the measurement made for that
 decision (2026-12-08), not from the sections above. For mixed precision only the read path in inference went:
@@ -1398,5 +1397,5 @@ Kept, because they select the path that is the default on other hardware or beca
 (card without the full graph or without 32-wide subgroups), `KATANA_EXPERT_DIRECT=0` (file system without `O_DIRECT`),
 `KATANA_PRIO=0` and `KATANA_WARM=0` (Windows only, not built here).
 
-Still in the code and off, waiting for a measurement (not touched): heat per domain (`KATANA_HEAT_DOMAIN`), the
+Still in the code and off, waiting for a measurement (not touched): the
 embedding rerank of `Grep` (`KATANA_EMBED_GREP`).

@@ -1820,28 +1820,9 @@ static void loader_request(int l, int e, int E) {
 
 /* Memoria de assunto entre sessoes: o calor de cada especialista e gravado ao sair e, na
    partida seguinte, os mais quentes de cada camada sao pedidos a thread carregadora antes
-   mesmo do primeiro token.
-
-   P5(a) (docs/research-hardware-algorithms.md): perfis de calor por dominio. KATANA_HEAT_DOMAIN=<nome>
-   troca o arquivo de calor usado (gravado e lido) por um especifico daquele dominio
-   ("<modelo>.ktn.heat.<nome>" em vez de "<modelo>.ktn.heat"); sem a variavel, o comportamento e o de
-   sempre (um unico arquivo, sem dominio). Cada dominio acumula seu proprio historico de uso entre
-   sessoes, entao "codigo C" e "prosa em portugues" (por exemplo) aquecem conjuntos diferentes de
-   especialistas em vez de brigar por um unico vetor.
-
-   Quem decide qual dominio usar e a camada UIOE (pre-LLM, src/uioe/classify.c): o pedido ja chega
-   classificado em um dominio (k->domain[0]; g_uioe_domname em src/uioe/types.c tem os nomes -
-   "code", "files", "data", "legal", "finance", "research", "memory", "system", "chat") antes do
-   modelo rodar. A integracao que falta (nao feita
-   aqui: exigiria tocar em src/app/main.c, fora do escopo desta mudanca - outro agente o edita agora)
-   e: na abertura da sessao/carga do modelo, depois de uioe_classify, dar
-   setenv("KATANA_HEAT_DOMAIN", g_uioe_domname[k->domain[0]], 1) antes de heat_load/heat_apply
-   rodarem. Sem isso, o motor so tem o mecanismo (varios vetores salvos, selecionaveis por esta
-   variavel); a escolha automatica do rotulo fica pendente. */
+   mesmo do primeiro token. */
 static void heat_path(char *out, size_t n) {
-    const char *dom = getenv("KATANA_HEAT_DOMAIN");
-    if (dom && *dom) snprintf(out, n, "%s.heat.%s", shards.dir, dom);
-    else snprintf(out, n, "%s.heat", shards.dir);
+    snprintf(out, n, "%s.heat", shards.dir);
 }
 static void heat_save(const Model *m) {
     char fn[1100];
