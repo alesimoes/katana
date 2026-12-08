@@ -256,7 +256,7 @@ machine: indicative). Averages per MoE layer, generation only:
 | cold on the CPU | 0.27-0.35 ms (~11-14 ms/token) | 0.64 ms (~19 ms/token) |
 | generation | ~34 ms/token | ~46-48 ms/token |
 
-One-token router on the GPU in qwen35moe (`KATANA_VK_GPUROUTER=1`), alternating 0/1 in the same hour, 3 series,
+One-token router on the GPU in qwen35moe (`KATANA_VK_GPUROUTER=1`; removed from the code on 2026-12-08), alternating 0/1 in the same hour, 3 series,
 rounds 2-3 (ms/token):
 
 | series | off | on |

@@ -290,8 +290,8 @@ matrices of each expert side by side, so the RAM tier (`KATANA_EXPERT_RAM=<GB>`,
 times. It is a second copy of the expert weights on disk. By default the bundle also carries a 2-bit copy that the tier uses for rarely
 used experts, which is lossy; `KATANA_BUNDLE_COLD=0` at bundle time keeps the bytes identical to the GGUF.
 
-**Off by default.** Mixed precision per expert (`KATANA_MOE_MIXPREC`, lossy, not measured yet). Techniques that were measured
-and did not help (predictive expert prefetch, context-lookup drafting and others) were removed from the code on 2026-12-08;
+**Removed.** Techniques that were measured
+and did not help (predictive expert prefetch, context-lookup drafting, mixed precision per expert and others) were removed from the code on 2026-12-08;
 [`docs/optimization-roadmap.md`](docs/optimization-roadmap.md) keeps one line for each with the measured number.
 
 **Speculation.** When the whole model is on the GPU and the recent context repeats, the engine verifies four tokens in one pass; the output is identical to one-by-one generation. It does not act on Qwen3.6 with the expert cache, which is how Qwen3.6 runs on a 4 GB card.
@@ -492,7 +492,6 @@ Most useful environment variables; the full list is in [`docs/handoff.md`](docs/
 | `KATANA_DRAFT=0` | disable repetition speculation (draft tokens; only acts with the whole model on the GPU) |
 | `KATANA_MOE_DEFER=0` | Qwen3.6 MoE: exact mode, no cold-expert deferral (default: on, changes the output) |
 | `KATANA_MOE_DEFER_MASS=X` | share of a layer's router mass that may be deferred (default 1 = all cold experts; 0.5 = smaller drift, about 5% slower) |
-| `KATANA_MOE_MIXPREC=X` | lossy, **off by default**: rarely used experts read the 2-bit copy of the `.exb` bundle |
 | `KATANA_EXPERT_RAM=<GB>` | **off by default**: explicit RAM budget for experts, read from disk or from the `.exb` bundle |
 | `KATANA_WRITE_SCOPE=0`, `KATANA_WRITE_ROOTS=<a:b>` | agent: lift the write limit of `Write`/`Edit`, or add folders to it |
 | `KATANA_DEBUG=1` | per-kernel GPU profile and per-type CPU product profile |

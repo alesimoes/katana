@@ -473,7 +473,8 @@ This is the **first real candidate for default ON** found in this round: inside 
 measured (not hypothetical) effect on the hit rate, from a formula correction (not from trial-and-error on a
 milder value of the old formula, which was never safe at any point tried - 0.1, 0.2 or 0.5). The default decision
 stays with the owner; the engine keeps `KATANA_MOE_CACHE_MODE=1` and `KATANA_MOE_CACHE_LAMBDA=0.01` available,
-both off by default (see roadmap section 6).
+both off by default (see roadmap section 6). Update (2026-12-08): measured for speed with this setting (no gain when
+the same text is generated) and removed from the code; `docs/optimization-roadmap.md`, "Removed techniques".
 
 **P1 corrected (formula B, entropy): the correction did NOT solve the problem - a real answer, not "we tested too
 little".** Formula B is strictly more conservative by construction (tau0/tau1 = 0.14/0.78 against formula A's
@@ -1173,7 +1174,8 @@ Same format and effort scale as section 3. Numbering continues from P13.
   can destabilize routing, which is what the unbounded bonus did. Combining the two is my proposal; nobody has
   published this exact rule.
 - **Already in katana.** `KATANA_MOE_CACHE_LAMBDA` (P2) has the residency mask and the hook; the selection loop needs
-  the head/tail split and the bounded test in place of the additive bonus.
+  the head/tail split and the bounded test in place of the additive bonus. (2026-12-08: P2 was removed from the
+  code, mask and hook included; this proposal would have to bring them back.)
 - **Applicability.** All three MoE working models. Largest effect expected on Qwen3.6 on the phone, where the tail
   seats are 3 of 8 uses per layer (37.5% of expert reads) and the tail is the part least likely to be resident.
 - **Effort.** Small (CPU router).

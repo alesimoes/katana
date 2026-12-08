@@ -6,7 +6,7 @@ measured here; they only become fact after being measured with `compare.sh` or `
 
 Techniques that were implemented, measured, rejected and then **removed from the code** are listed once, with the
 measured number, in "Removed techniques (2026-12-08)" at the end of this file. The older sections that describe them
-(3.3, 7.1, 7.2 and P1, P3, P5(b), P10 inside section 4) are kept as the record of how they were measured; the
+(3.3, 7.1, 7.2 and P1, P2, P3, P5(b), P10 inside section 4) are kept as the record of how they were measured; the
 switches they name no longer exist.
 
 Measured situation (RTX 3050 4 GB, i7-11800H, Qwen3-30B-A3B Q4_K_M): generation tied with the reference
@@ -400,7 +400,7 @@ the "Measured" subsection right after it); summary here:
   in either formula.
 - **Decision unchanged for P1 and P3** (off by default). **P2's corrected formula is a new, real candidate** —
   the owner may want `KATANA_MOE_CACHE_MODE=1`/`KATANA_MOE_CACHE_LAMBDA=0.01` on by default; left off for now
-  pending that call.
+  pending that call. (2026-12-08: measured for speed and removed, see "Removed techniques".)
 
 **Confidence-gated half-K token with fallback (P10, `docs/research-hardware-algorithms.md`): implemented
 2026-11-28, behind switches, both OFF by default (changes the output when on).** `KATANA_MOE_HALFK_FALLBACK`
@@ -1374,6 +1374,14 @@ unless said otherwise. The figures are the ones recorded in the sections above; 
 | Output head uploaded before the layers (dense, OpenCL) | `KATANA_HEAD_GPU=1` | 7B dense model in 4 GB: it displaced 3 layers and the whole got slower | Slower |
 | OpenCL relaxed math | `KATANA_FASTMATH=1` | No effect on speed (section 1) | No effect |
 | `.kspec` adapter requantized to Q8_0 | `KATANA_SPEC_Q8=1` | Never measured; lossy | Never adopted; full matrices stay float32 |
+| One-token router on the GPU (Qwen3.6 Vulkan graph) | `KATANA_VK_GPUROUTER=1` | Same speed as the default, within noise | No gain |
+| Cache-aware routing: a bias toward resident experts before the top-K (P2) | `KATANA_MOE_CACHE_LAMBDA` (`KATANA_MOE_CACHE_MODE=1`, `KATANA_MOE_CACHE_KAPPA`) | Mode 1, lambda 0.01: an apparent gain of 2.4% that came from generating a different text; generating the same text, no gain | No gain |
+| Mixed precision per expert: rarely used experts read the 2-bit copy of the `.exb` bundle on the mapped path | `KATANA_MOE_MIXPREC=X` (`KATANA_MOE_MIXSTATS`) | 15.8 to 19.8 tokens/s against 18.7 to 20.9 of the default; KL 3.8e-02 mean, 4 argmax flips in 160 steps | Slower, and it changes the output |
+
+The last three rows left in a second pass on the same day; their figures come from the measurement made for that
+decision (2026-12-08), not from the sections above. For mixed precision only the read path in inference went:
+`katana bundle`, the `.exb` bundle with its 2-bit copy and the RAM tier that reads it (`KATANA_EXPERT_RAM`) stay, off
+by default, for machines with little RAM.
 
 Removed the same day, with no technique behind them: the switches that only went back to the previous code path
 (`KATANA_MOE_NOBATCH`, `KATANA_MOE_PF/ROWS/ACT/ALIGN=0`, `KATANA_MOE_GROUP=0`, `KATANA_MOE_CPU=0`, `KATANA_NOLOADER`,
@@ -1390,7 +1398,5 @@ Kept, because they select the path that is the default on other hardware or beca
 (card without the full graph or without 32-wide subgroups), `KATANA_EXPERT_DIRECT=0` (file system without `O_DIRECT`),
 `KATANA_PRIO=0` and `KATANA_WARM=0` (Windows only, not built here).
 
-Still in the code and off, waiting for a measurement (not touched): mixed precision per expert
-(`KATANA_MOE_MIXPREC`), the one-token router on the GPU (`KATANA_VK_GPUROUTER`), cache-aware routing (P2,
-`KATANA_MOE_CACHE_MODE`/`_LAMBDA`), heat per domain (`KATANA_HEAT_DOMAIN`), the embedding rerank of `Grep`
-(`KATANA_EMBED_GREP`).
+Still in the code and off, waiting for a measurement (not touched): heat per domain (`KATANA_HEAT_DOMAIN`), the
+embedding rerank of `Grep` (`KATANA_EMBED_GREP`).

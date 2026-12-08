@@ -9,7 +9,7 @@ techniques not yet used is in `optimization-roadmap.md`.
 
 The focus is Qwen3.6-35B-A3B. The engine runs it on the CPU, Vulkan and OpenCL paths with the expert tiers (GPU, RAM, SSD). Cold-expert
 deferral is on by default on its Vulkan graph (`KATANA_MOE_DEFER=0` is exact): all cold experts of a layer are deferred; measured +24% generation speed
-in the agent configuration, and a tie with exact mode on 100 codebench tasks (`comparisons.md` section 19). Mixed precision per expert is off. The conversation format comes
+in the agent configuration, and a tie with exact mode on 100 codebench tasks (`comparisons.md` section 19). The conversation format comes
 from each model's chat template (`dialect.md`). The agent declares 11 tools and calls the others by name; its search and symbol tools read one
 code index (`coder.md`); a pre-LLM layer (UIOE, `uioe.md`) prepares a context block; the program's own additions follow `harness.md`.
 `tools/codebench/` (132 tasks) is the task-level judge, and anything that loads a real model runs under `tools/heavy.sh`. Training a `.kspec`

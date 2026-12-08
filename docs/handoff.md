@@ -5,6 +5,31 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-08): three more measured techniques left the code (branch `limpeza-fase2`, not merged)
+
+Second pass of the cleanup, after the three were measured (figures from the measuring pass, not repeated here; one
+line each in `docs/optimization-roadmap.md`, "Removed techniques"):
+
+- **One-token router on the GPU** (`KATANA_VK_GPUROUTER`, `src/engine/qwen35.c`): same speed as the default, within
+  noise. The batch router on the GPU and the `moe_router` kernel stay (the batch and the generic MoE path use them).
+- **Cache-aware routing, P2** (`KATANA_MOE_CACHE_LAMBDA`, `_MODE`, `_KAPPA`; `moe_route` in `vk_dense.c` and the
+  residency hook of the RAM tier): with mode 1 and lambda 0.01 the apparent 2.4% gain came from generating a different
+  text; generating the same text, no gain. The whole bias went, both formulas.
+- **Mixed precision per expert** (`KATANA_MOE_MIXPREC`, with its counter `KATANA_MOE_MIXSTATS`): 15.8 to 19.8 tokens/s
+  against 18.7 to 20.9 of the default, KL 3.8e-02 mean and 4 argmax flips in 160 steps. Only the use in inference
+  went (`mx_init` and the swap in `moe_cpu_multi`). `katana bundle`, the `.exb` bundle with its 2-bit copy and the RAM
+  tier (`KATANA_EXPERT_RAM`) are untouched and stay off by default.
+
+178 lines left `src/`. Each code commit builds with the same 354 warnings as the base; `calltest` (349), `kerneltest`,
+`samplertest` (47) and `compacttest` (43) pass at each one. An independent read of the diff found nothing that changes
+the default path. The drawing lost the "Mixed precision" box (wide and narrow).
+
+**Proof against the binary of `main` (399193b)**, same method as the first pass (Qwen3.6, 1833-token prompt, greedy,
+200 tokens, model opened through a scratch path with the same heat file put back before each run): tokens, prompt
+logits and per-token generation logits byte-identical between the two binaries, both with `KATANA_MOE_DEFER=0` and in
+the default (deferral active: its logits differ from the exact ones). One run per binary and mode; speed was not
+compared. Files: `/mnt/dados/scratch-claude/clean2/eq/` (checksums in `sha256.txt`; the logit dumps were deleted).
+
 ## Update (2026-12-08): token loop inside a tool-call argument; loop guard and per-argument token limit
 
 **The bug.** Session `20261208-015133-458.ksess`: the answer opened `TodoWrite` and, inside `todos`, generated
@@ -78,8 +103,8 @@ Merged into `main`. Builds with no new warning; `calltest`, `kerneltest`,
 - **Kept on purpose** (left in doubt, for the owner to decide): `KATANA_VNNI`, `KATANA_QN_512`, `KATANA_VK_GRAPH`,
   `KATANA_VK_QN`, `KATANA_VK_ATT=3`, `KATANA_EXPERT_DIRECT=0`, `KATANA_PRIO`, `KATANA_WARM`; not in the inventory and
   not touched: `KATANA_VKC_EXACT`, `KATANA_SPIN`, `KATANA_VK_PASS`, `KATANA_QN_MOEN`.
-- **Not touched**: what waits for a measurement (mixed precision, GPU router of one token, cache-aware routing, heat
-  per domain, embedding rerank of `Grep`).
+- **Not touched**: what waits for a measurement (heat per domain, embedding rerank of `Grep`). Mixed precision, the
+  GPU router of one token and cache-aware routing were measured and removed later the same day (update above).
 - **Leftover on disk**: `models/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf.ktn.head` (272 MB, written by the removed
   `katana svdhead`) is no longer read by anything; it was not deleted.
 - **Proof against the approved binary** (`/mnt/dados/katana-bom/2026-12-07-156517b/katana`), Qwen3.6, 1833-token
@@ -1493,6 +1518,7 @@ fp32 weights that the batch already uploaded in `vkm.rw`), the logits come out i
 within noise. 80-token greedy generation identical with 0 and 1; selftest with `KATANA_VK_GPUROUTER=1`: Qwen3.6
 (batch 0.00045, token by token 0.00032, batch 16 0.00041, OK), gemma4 (batch 0.0015, token by token 0.0028, OK),
 Qwen3-30B `KATANA_KV16=0 KATANA_CTX=512` (batch 0.00049, token by token 0.00078 OK, batch 16 0.00046).
+(Removed on 2026-12-08: measured again, same speed as the default; the switch no longer exists.)
 
 Where the real gain in generation of these models is: the cold ones on the CPU (more slots, smaller experts in VRAM,
 or more threads/better kernel in `moe_cpu_multi`).
