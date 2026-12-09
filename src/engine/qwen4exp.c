@@ -1,4 +1,4 @@
-/* ---------- qwen4exp (Qwen3.8-Flash-Next) na CPU ----------
+/* ---------- qwen4exp (Qwen3.8-Flash-Next, Qwen4-35B-A3B) na CPU ----------
    Camadas do qwen35moe (Gated DeltaNet, atencao com portao, MoE com compartilhado) com quatro diferencas:
    - residual em R ramos (hc): o estado de um token tem R x dim. Cada bloco le uma mistura dos ramos, com um portao por
      elemento de posto baixo (sobre o estado normalizado por ramo), e soma a saida em cada ramo com um peso por ramo:
@@ -13,7 +13,11 @@
      e uma convolucao dilatada por canal acrescenta o contexto. A tabela fica no disco (arquivo mapeado com aviso de
      acesso aleatorio): so as paginas usadas entram na RAM, pedidas juntas antes de um lote.
    - o portao da saida do DeltaNet e sigmoide(z), nao SiLU(z).
-   Matrizes BF16 (hc, roteador, projecoes do ple) ficam no arquivo mapeado, sem copia em float32. */
+   Matrizes BF16 (hc, roteador, projecoes do ple) ficam no arquivo mapeado, sem copia em float32.
+   Pares de projecoes da mesma entrada podem vir num tensor so, as linhas de uma depois as da outra: hc_*_down_inject
+   (down, inject), attn_qkv_gate (qkv, gate) e ssm_beta_alpha (beta, alpha). A forma fundida e reconhecida pelo nome, par a
+   par e camada a camada, e cada metade vira uma matriz propria apontando para as suas linhas (q4_pair, sem copia); o resto
+   do motor nao ve diferenca. */
 #define Q4_BMAX 1024             /* maior lote por passada */
 /* opcoes de velocidade (KATANA_Q4_OPT; mascaras alternadas pelo q4bench). Todas dao o mesmo resultado dentro do arredondamento:
    1 lotes grandes no prompt (KATANA_Q4_BATCH, padrao 256), 2 produtos em lote com a linha aberta uma vez tambem em Q4_K/Q5_K/Q6_K
@@ -140,14 +144,32 @@ static Mat q4_mat(Model *m, const Tensors *ts, const char *name, size_t rows, si
     }
     return get_mat(ts, name, rows, cols, 1, &m->n_params);
 }
+/* linhas r0.. de W como matriz propria (mesmo arquivo ou mesmo vetor, sem copia) */
+static Mat q4_rows(Mat W, size_t r0, size_t cols) {
+    if (W.q) W.q += r0 * W.stride; else W.f += r0 * cols;
+    return W;
+}
+/* duas projecoes da mesma entrada: um tensor so (as ra linhas de a, depois as rb de b) ou dois tensores, conforme o arquivo */
+static void q4_pair(Model *m, const Tensors *ts, const char *pre, const char *sab, const char *sa, const char *sb,
+                    Mat *a, size_t ra, Mat *b, size_t rb, size_t cols) {
+    char nm[128];
+    snprintf(nm, sizeof nm, "%s%s", pre, sab);
+    if (q4_find(ts, nm)) {
+        *a = q4_mat(m, ts, nm, ra + rb, cols);
+        *b = q4_rows(*a, ra, cols);
+        return;
+    }
+    snprintf(nm, sizeof nm, "%s%s", pre, sa); *a = q4_mat(m, ts, nm, ra, cols);
+    snprintf(nm, sizeof nm, "%s%s", pre, sb); *b = q4_mat(m, ts, nm, rb, cols);
+}
 static void q4_hc_load(Model *m, const Tensors *ts, Q4Hc *h, const char *pre, int inject) {
     const Q4 *q = m->q4;
     const size_t D = (size_t)q->R * m->cfg.dim;
     char nm[96];
     snprintf(nm, sizeof nm, "%s_norm.weight", pre); h->norm = get_tensor(ts, nm, D, 1, &m->n_params);
-    snprintf(nm, sizeof nm, "%s_down.weight", pre); h->down = q4_mat(m, ts, nm, q->rank, D);
     snprintf(nm, sizeof nm, "%s_up.weight", pre);   h->up = q4_mat(m, ts, nm, D, q->rank);
-    if (inject) { snprintf(nm, sizeof nm, "%s_inject.weight", pre); h->inj = q4_mat(m, ts, nm, q->R, D); }
+    if (inject) q4_pair(m, ts, pre, "_down_inject.weight", "_down.weight", "_inject.weight", &h->down, q->rank, &h->inj, q->R, D);
+    else { snprintf(nm, sizeof nm, "%s_down.weight", pre); h->down = q4_mat(m, ts, nm, q->rank, D); }
 }
 static void q4_load(Model *m, const Tensors *ts) {
     Config *c = &m->cfg;
@@ -170,10 +192,8 @@ static void q4_load(Model *m, const Tensors *ts) {
         if (L->lin) {
             const size_t nv = c->ssm_rank, C = dn_channels(c);
             L->lin_i = m->n_lin++;
-            L->wqkv = q4_mat(m, ts, QN("attn_qkv.weight"), C, d);
-            L->wz = q4_mat(m, ts, QN("attn_gate.weight"), c->ssm_inner, d);
-            L->walpha = q4_mat(m, ts, QN("ssm_alpha.weight"), nv, d);
-            L->wbeta = q4_mat(m, ts, QN("ssm_beta.weight"), nv, d);
+            q4_pair(m, ts, QN(""), "attn_qkv_gate.weight", "attn_qkv.weight", "attn_gate.weight", &L->wqkv, C, &L->wz, c->ssm_inner, d);
+            q4_pair(m, ts, QN(""), "ssm_beta_alpha.weight", "ssm_beta.weight", "ssm_alpha.weight", &L->wbeta, nv, &L->walpha, nv, d);
             L->wssm_out = q4_mat(m, ts, QN("ssm_out.weight"), d, c->ssm_inner);
             L->conv_w = get_tensor(ts, QN("ssm_conv1d.weight"), C * c->ssm_conv, 1, np);
             L->ssm_a = get_tensor(ts, QN("ssm_a"), nv, 1, np);

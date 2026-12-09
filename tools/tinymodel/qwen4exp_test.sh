@@ -11,6 +11,14 @@ for c in "1 72" "2 72" "3 72" "4 9" "5 200"; do
   python3 tools/tinymodel/qwen4exp_ref.py "$D" --seed "$1" --n "$2" >/dev/null || fail=1
   if chk; then echo "semente $1, $2 tokens: ok"; else echo "semente $1, $2 tokens: FALHOU"; fail=1; fi
 done
+# pares fundidos num tensor so (como nos arquivos do Qwen4): mesmas contas; na ordem trocada o teste tem que falhar
+for c in "1 72" "5 200"; do
+  set -- $c
+  python3 tools/tinymodel/qwen4exp_ref.py "$D" --seed "$1" --n "$2" --fused >/dev/null || fail=1
+  if chk; then echo "pares fundidos, semente $1, $2 tokens: ok"; else echo "pares fundidos, semente $1, $2 tokens: FALHOU"; fail=1; fi
+done
+python3 tools/tinymodel/qwen4exp_ref.py "$D" --seed 1 --fused swap >/dev/null || fail=1
+if chk; then echo "pares fundidos na ordem trocada: passou (FALHOU)"; fail=1; else echo "pares fundidos na ordem trocada: acusada, ok"; fi
 python3 tools/tinymodel/qwen4exp_ref.py "$D" --seed 1 >/dev/null
 if KATANA_CPU_KV16=1 chk; then echo "cache fp16: ok"; else echo "cache fp16: FALHOU"; fail=1; fi
 # ativacoes saturadas (|x| > 88: expf estoura): nada pode virar NaN
@@ -24,6 +32,10 @@ python3 tools/tinymodel/qwen4exp_ref.py "$D" --seed 3 --n 20 --gpu >/dev/null
 env -u KATANA_CPU ./katana q4check "$D/q4-00001-of-00002.gguf" "$D/ref.bin" >"$D/gpu.out" 2>&1
 if ! grep -q "GPU: Vulkan" "$D/gpu.out"; then echo "sem placa: teste da geracao na placa pulado, ok"
 elif grep -q "q4check: OK" "$D/gpu.out"; then echo "geracao na placa: ok"; else echo "geracao na placa: FALHOU"; fail=1; fi
+python3 tools/tinymodel/qwen4exp_ref.py "$D" --seed 3 --n 20 --gpu --fused >/dev/null
+env -u KATANA_CPU ./katana q4check "$D/q4-00001-of-00002.gguf" "$D/ref.bin" >"$D/gpu.out" 2>&1
+if ! grep -q "GPU: Vulkan" "$D/gpu.out"; then echo "sem placa: teste da placa com pares fundidos pulado, ok"
+elif grep -q "q4check: OK" "$D/gpu.out"; then echo "geracao na placa, pares fundidos: ok"; else echo "geracao na placa, pares fundidos: FALHOU"; fail=1; fi
 # todas as regras da referencia, uma errada por vez: o teste precisa falhar
 for m in nosparse rowpos noeos silu nodilation meaninject notile norelu; do
   python3 tools/tinymodel/qwen4exp_ref.py "$D" --seed 1 --mutate $m >/dev/null || fail=1

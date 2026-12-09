@@ -8,13 +8,17 @@ conventions (1 + w, -exp(A_log), value heads interleaved across the groups, spli
 So the test covers the tensor mapping as well as the arithmetic, and the incremental decode of katana is compared
 with a reference that has no incremental state.
 
-  python3 tools/tinymodel/qwen4exp_ref.py DIR [--seed 1] [--n 72] [--mutate NAME]
+  python3 tools/tinymodel/qwen4exp_ref.py DIR [--seed 1] [--n 72] [--mutate NAME] [--fused [swap]]
   ./katana q4check DIR/q4-00001-of-00002.gguf DIR/ref.bin
 
 --mutate changes one rule of the reference (the file stays the same); q4check must then fail:
   nosparse (every position visible), rowpos (block keys rotated with the last position of the block), noeos (n-grams do
   not stop at end of text), silu (SiLU gate after the linear attention), nodilation (n-gram convolution without
   dilation), meaninject (no write gate), notile (value heads taken in file order), norelu (block scores without ReLU).
+
+--fused writes the pairs of projections that read the same input as one tensor each, as the Qwen4 files do: rows of the
+first, then rows of the second (hc_*_down_inject, attn_qkv_gate, ssm_beta_alpha). --fused swap writes each pair in the
+wrong order (second, then first): q4check must then fail.
 """
 import argparse, math, os, random, struct
 
@@ -29,6 +33,7 @@ ap.add_argument("dir")
 ap.add_argument("--seed", type=int, default=1)
 ap.add_argument("--n", type=int, default=72)
 ap.add_argument("--mutate", default="")
+ap.add_argument("--fused", nargs="?", const="ab", default="", choices=["ab", "swap"], help="pairs of projections fused in one tensor (swap: wrong order)")
 ap.add_argument("--big", type=float, default=1.0, help="scale of the weights before every sigmoid/SiLU (saturated activations)")
 ap.add_argument("--gpu", action="store_true", help="DeltaNet heads of 128 and BF16 projections: the shape the Vulkan path accepts (slower to build; use a small --n)")
 a = ap.parse_args()
@@ -156,11 +161,17 @@ T = [("token_embd.weight", [d, V], 0, pack(0, flat(W["emb"]))), ("output.weight"
 
 
 def add(name, dims, t, v): T.append((name, dims, t, v if isinstance(v, bytes) else pack(t, v)))
+def add_pair(pre, fused, na, nb, cols, t, ra, rb):
+    """two projections of the same input: two tensors, or one with the rows of a then the rows of b (--fused)"""
+    if not a.fused:
+        add(pre + na, [cols, len(ra) // cols], t, ra); add(pre + nb, [cols, len(rb) // cols], t, rb)
+    else:
+        add(pre + fused, [cols, (len(ra) + len(rb)) // cols], t, ra + rb if a.fused == "ab" else rb + ra)
 def add_hc(pre, h):
     add(pre + "_norm.weight", [D], 0, [1 + x for x in h["norm"]])
-    add(pre + "_down.weight", [D, RANK], 30, flat(h["down"]))
     add(pre + "_up.weight", [RANK, D], 30, flat(h["up"]))
-    if "inj" in h: add(pre + "_inject.weight", [D, R], 30, flat(h["inj"]))
+    if "inj" in h: add_pair(pre, "_down_inject.weight", "_down.weight", "_inject.weight", D, 30, flat(h["down"]), flat(h["inj"]))
+    else: add(pre + "_down.weight", [D, RANK], 30, flat(h["down"]))
 
 
 add_hc("output_hc", W["hc"])
@@ -169,10 +180,8 @@ for l, p in enumerate(W["l"]):
     add_hc(b + "hc_attn", p["hc_attn"]); add_hc(b + "hc_ffn", p["hc_ffn"])
     if p["lin"]:
         kd = 2 * NG * DK
-        add(b + "attn_qkv.weight", [d, C], PT, flat(p["qkv"][:kd] + tile(p["qkv"][kd:], DV)))
-        add(b + "attn_gate.weight", [d, INNER], PT, flat(tile(p["z"], DV)))
-        add(b + "ssm_alpha.weight", [d, NV], 30, flat(tile(p["al"], 1)))
-        add(b + "ssm_beta.weight", [d, NV], 30, flat(tile(p["be"], 1)))
+        add_pair(b, "attn_qkv_gate.weight", "attn_qkv.weight", "attn_gate.weight", d, PT, flat(p["qkv"][:kd] + tile(p["qkv"][kd:], DV)), flat(tile(p["z"], DV)))
+        add_pair(b, "ssm_beta_alpha.weight", "ssm_beta.weight", "ssm_alpha.weight", d, 30, flat(tile(p["be"], 1)), flat(tile(p["al"], 1)))
         add(b + "ssm_conv1d.weight", [CK, C], 0, flat(p["conv"][:kd] + tile(p["conv"][kd:], DV)))
         add(b + "ssm_a", [NV], 0, [-math.exp(x) for x in tile(p["a_log"], 1)])
         add(b + "ssm_dt.bias", [NV], 0, tile(p["dt"], 1))
