@@ -5,6 +5,15 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-09): Qwen4-35B-A3B generation goes to the Vulkan card
+
+Qwen4 fell back entirely to the CPU because the card path (`src/engine/vk_qwen4exp.c`) refused two tensor types:
+Q8_0 (mixers, DeltaNet projections) and F32 (fused `ssm_beta_alpha`). Both are supported now (`q4mv.comp` branches
+`WT == 8` and `WT == 0`, `q4g_test` covers them). Tested: builds with no new warnings, `qwen4exp_test.sh`, calltest,
+kerneltest, samplertest and compacttest pass, the real model loads on the RTX 3050 ("GPU: Vulkan ... 2177 MB") and a
+short generation is coherent. Not measured: formal speed against Qwen3.6 (pending, see below). The tiny test model
+never enables the card path, so `q4g_test` itself only runs with a real Qwen4 under `q4check`.
+
 ## Update (2026-12-09): Qwen4-35B-A3B measured against Qwen3.6, speed clearly behind
 
 Owner asked to make sure Qwen4 is better and faster than Qwen3.6 before trusting it as the default (it already

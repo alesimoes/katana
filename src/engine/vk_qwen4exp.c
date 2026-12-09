@@ -30,16 +30,16 @@ static KvkBuf q4g_vec(const float *v, size_t n, int *fail) {
     if (!*fail && !kvk_buf_write(b, 0, v, n * 4)) *fail = 1;
     return b;
 }
-static int q4g_type(uint32_t t) { return t == T_Q4_K || t == T_Q5_K || t == T_Q6_K || t == T_IQ3_S || t == T_IQ4_XS || t == T_BF16 || t == T_IQ4_NL || t == T_Q2_0; }
+static int q4g_type(uint32_t t) { return t == T_Q4_K || t == T_Q5_K || t == T_Q6_K || t == T_IQ3_S || t == T_IQ4_XS || t == T_BF16 || t == T_IQ4_NL || t == T_Q2_0 || t == T_Q8_0 || t == T_F32; }
 /* sobe k matrizes de mesmo tipo e largura, uma embaixo da outra */
 static Q4Gm q4g_mat(const Mat *const *Ws, const size_t *rows, int k, size_t cols, int *fail) {
     Q4Gm g = { 0 };
     const uint32_t t = Ws[0]->type;
-    for (int i = 0; i < k; i++) if (!Ws[i]->q || Ws[i]->type != t || !q4g_type(t)) { *fail = 1; return g; }
-    const int blk = t == T_IQ4_NL ? 32 : t == T_Q2_0 ? 64 : t != T_BF16 || cols % 256 == 0 ? 256 : cols % 64 == 0 ? 64 : (int)cols;
+    for (int i = 0; i < k; i++) if (!(t == T_F32 ? (const void *)Ws[i]->f : (const void *)Ws[i]->q) || Ws[i]->type != t || !q4g_type(t)) { *fail = 1; return g; }
+    const int blk = t == T_IQ4_NL || t == T_Q8_0 || t == T_F32 ? 32 : t == T_Q2_0 ? 64 : t != T_BF16 || cols % 256 == 0 ? 256 : cols % 64 == 0 ? 64 : (int)cols;
     if (cols % blk || (t == T_BF16 && blk % 2)) { *fail = 1; return g; }
     const int nb = (int)(cols / blk);
-    const size_t src = t == T_BF16 ? (size_t)blk * 2 : qbytes(t, blk), dst = (src + 3) & ~(size_t)3;
+    const size_t src = t == T_BF16 ? (size_t)blk * 2 : t == T_F32 ? (size_t)blk * 4 : qbytes(t, blk), dst = (src + 3) & ~(size_t)3;
     size_t tot = 0;
     for (int i = 0; i < k; i++) tot += rows[i];
     g.rows = (int)tot; g.rw = (int)(nb * dst / 4);
@@ -50,9 +50,9 @@ static Q4Gm q4g_mat(const Mat *const *Ws, const size_t *rows, int k, size_t cols
     for (int i = 0; i < k; i++)
         for (size_t r = 0; r < rows[i]; r++)
             for (int b = 0; b < nb; b++) {
-                const uint8_t *s = Ws[i]->q + r * Ws[i]->stride + (size_t)b * src;
+                const uint8_t *s = t == T_F32 ? (const uint8_t *)(Ws[i]->f + r * cols) + (size_t)b * src : Ws[i]->q + r * Ws[i]->stride + (size_t)b * src;     /* F32 (ssm_beta_alpha do Qwen4) mora em f */
                 if (n + dst > ((size_t)1 << 20)) { if (!kvk_buf_write_q(g.b, off, tmp, n)) *fail = 1; off += n; n = 0; }
-                if (t == T_IQ3_S || t == T_IQ4_NL || t == T_Q2_0) { memcpy(tmp + n, s, 2); tmp[n + 2] = tmp[n + 3] = 0; memcpy(tmp + n + 4, s + 2, src - 2); }     /* a escala ganha 2 bytes: o resto alinha em 32 bits */
+                if (t == T_IQ3_S || t == T_IQ4_NL || t == T_Q2_0 || t == T_Q8_0) { memcpy(tmp + n, s, 2); tmp[n + 2] = tmp[n + 3] = 0; memcpy(tmp + n + 4, s + 2, src - 2); }     /* a escala ganha 2 bytes: o resto alinha em 32 bits */
                 else { memset(tmp + n + dst - 4, 0, 4); memcpy(tmp + n, s, src); }
                 n += dst;
             }
@@ -288,17 +288,18 @@ static void q4g_token(Model *m, int tok, int pos) {
 static int q4g_test(void) {
     if (!q4g.on) return 1;
     enum { ROWS = 40 };
-    const uint32_t ty[8] = { T_Q4_K, T_Q5_K, T_Q6_K, T_IQ3_S, T_IQ4_XS, T_BF16, T_IQ4_NL, T_Q2_0 };
-    const int cols[8] = { 2560, 6144, 6144, 2560, 2560, 10240, 640, 640 };
+    const uint32_t ty[10] = { T_Q4_K, T_Q5_K, T_Q6_K, T_IQ3_S, T_IQ4_XS, T_BF16, T_IQ4_NL, T_Q2_0, T_Q8_0, T_F32 };
+    const int cols[10] = { 2560, 6144, 6144, 2560, 2560, 10240, 640, 640, 640, 640 };
     int ok = 1;
     srand(11);
-    for (int k = 0; k < 8; k++) {
+    for (int k = 0; k < 10; k++) {
         const int C = cols[k];
         const size_t sb = qbytes(ty[k], C), ub = ty[k] == T_BF16 ? 512 : qbytes(ty[k], qunit(ty[k]));
         uint8_t *q = xalloc(ROWS * sb, 1);
         float *x = xalloc(C, 4), *w = xalloc(C, 4), *o = xalloc(ROWS, 4);
         for (size_t i = 0; i < ROWS * sb; i++) q[i] = (uint8_t)(rand() >> 7);
         if (ty[k] == T_BF16) for (int i = 0; i < ROWS * C; i++) { const float v = rand() / (float)RAND_MAX - 0.5f; memcpy(q + 2 * (size_t)i, (const uint8_t *)&v + 2, 2); }
+        else if (ty[k] == T_F32) for (int i = 0; i < ROWS * C; i++) ((float *)q)[i] = rand() / (float)RAND_MAX - 0.5f;
         else for (size_t b = 0; b < ROWS * sb / ub; b++) {
             const uint16_t h = (uint16_t)(0x1800 + (rand() & 0x3ff)), h2 = (uint16_t)(0x1400 + (rand() & 0x3ff));
             uint8_t *p = q + b * ub;
@@ -306,7 +307,8 @@ static int q4g_test(void) {
         }
         for (int i = 0; i < C; i++) x[i] = rand() / (float)RAND_MAX - 0.5f;
         Mat W = { 0 };
-        W.q = q; W.type = ty[k]; W.stride = sb;
+        if (ty[k] == T_F32) W.f = (float *)q; else W.q = q;
+        W.type = ty[k]; W.stride = sb;
         int fail = 0;
         Q4Gm g = q4g_mat1(&W, ROWS, C, &fail);
         KvkBuf bx = q4g_vec(x, C, &fail), bo = q4g_buf(ROWS * 4, &fail);

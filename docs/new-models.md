@@ -378,9 +378,12 @@ and `--fused swap` (each pair in the wrong order) must fail: it does.
   22 ms (8%), shared expert 13 ms, output head 13 ms. The dense Q8_0 projections (`attn_qkv_gate` alone is 25M weights
   per DeltaNet layer, 2x the bytes of Q4_K) cost more than the experts; `q4_mm` has batched BF16 and K-quant kernels but
   Q8_0 goes through the generic `dot_row` path. Finding, not fixed.
-- GPU: without `KATANA_CPU` the mixers and DeltaNet do not go to the card (`q4g_type` has no Q8_0) and the engine says
-  so and falls back to the CPU cleanly ("mixers e DeltaNet nao foram para a placa (8 de 3604 MB; ): geracao na CPU";
-  the empty reason in parentheses is cosmetic: the refusal is the tensor type, not a Vulkan error).
+- GPU (fixed 2026-12-09): the card path refused the file for two tensor types, not for memory. `q4g_type` had no
+  Q8_0 (mixers, `attn_qkv_gate`, `ssm_out`, optional attention/shared-expert matrices) and no F32 (the fused
+  `ssm_beta_alpha`, kept in `Mat.f`). Both are now uploaded: Q8_0 as 36 bytes per 32 weights (f16 scale in the low half
+  of the first word, then the 32 int8), F32 as is; `q4mv` has a branch for each and `q4g_test` checks both against
+  `dequant`. On the RTX 3050 4 GB the card now takes mixers, DeltaNet, attention of 10 layers, router and shared expert
+  of 40 (2177 MB) and a short generation is coherent. Speed was not formally measured.
 
 ### Open points found while testing (not fixed)
 
