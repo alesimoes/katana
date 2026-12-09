@@ -35,6 +35,13 @@ Motor de inferência de modelos de linguagem escrito do zero em C. `src/katana.c
   e GLM-4.7-Flash. Testes, medidas, treino, provas e `selftest` sao feitos nos tres. O Qwen3.8-Flash-Next esta em
   construcao. Os modelos de 2024 e 2025 (qwen2.5, OLMoE, Qwen3-30B etc.) foram apagados de `models/` por decisão
   do dono (2026-11-20).
+- Migracao para o Qwen4-35B-A3B (decisao do dono, 2026-12-09): Qwen4-35B-A3B substitui o Qwen3.6-35B-A3B como modelo
+  de referencia. Antes da migracao foram corrigidos os dois bloqueios que o Qwen4 tinha (motor sempre Fable+Opus):
+  o parser de dialeto nao entendia o bloco `{% generation %}` nem o filtro Jinja `sort` do template do Qwen4, e o
+  pre-tokenizador caia num fallback legado em vez do correto (regex do qwen35, sem NFC, com ignore_merges - medido
+  1701/1701 contra o tokenizador oficial). `katana chat` real testado e funcionando. Pendencia documentada, nao
+  resolvida: o turno de resultado de ferramenta que o agente monta (`<tool_response>`) difere do formato nativo do
+  Qwen4 (`<|im_start|>tool`). Qwen3.6 sai de foco, no mesmo lugar que Gemma 4 e GLM-4.7-Flash estao hoje.
 - Regua de qualidade para tecnicas com perda (decisao do dono, 2026-11-28): o criterio para ligar por padrao uma
   tecnica que muda a saida (skip/precisao por peso do gate, roteamento consciente do cache, corte de K, etc.) e
   concordancia em nivel de tarefa (o padrao da literatura, ex. GSM8K/MMLU), nao KL por token. Isso substitui o
