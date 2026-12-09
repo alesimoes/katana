@@ -5,6 +5,20 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-09): Qwen4-35B-A3B measured against Qwen3.6, speed clearly behind
+
+Owner asked to make sure Qwen4 is better and faster than Qwen3.6 before trusting it as the default (it already
+replaced Qwen3.6 as reference model, see `CLAUDE.md`). Full numbers and method in `docs/comparisons.md`, section
+20. Short version: Qwen4 is **slower**, not faster - about 6-7x on generation under default settings (its Q8_0
+dense mixers and DeltaNet are not supported by the Vulkan path yet on this card, so it runs entirely on the CPU
+while Qwen3.6 uses the GPU), and still about 2.8x slower even forcing both to the CPU (`KATANA_CPU=1`), so part of
+the gap is architecture (55.5B total parameters against 34.7B) and part is the missing GPU path. On an 8-task
+codebench subset covering code/news/qa/web, Qwen4 solved 7/8 against Qwen3.6's 5/8 (no losses, two gains:
+`mdhtml`, `qa-units`), but the sample is too small to call that a real quality result (sign test p = 0.50). Not
+done in this session: Vulkan/CUDA support for Qwen4's Q8_0 mixers/DeltaNet (would close most of the speed gap), and
+a full 132-task codebench pass on both models. Owner's call whether the speed regression blocks using Qwen4 as the
+default; this update only measures and reports.
+
 ## Update (2026-12-09): Qwen4-35B-A3B chat works (template, pre-tokenizer, mid-answer marks)
 
 `katana chat` now works with Qwen4-35B-A3B. Fixes:

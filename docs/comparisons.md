@@ -448,3 +448,70 @@ Neither difference is significant, and two runs of exact mode differ from each o
 exact. The second set is not a random sample of the benchmark. Defer all was not run on the 41-task set. Wall time per task was
 not lower with deferral: the two sides take different paths and generate different amounts of text, and in the exact-against-exact
 run the two sides differ by 25% in mean seconds, so wall time per task does not measure the engine here.
+
+## 20. Qwen4-35B-A3B against Qwen3.6-35B-A3B, speed and codebench subset (Linux, RTX 3050 Laptop 4 GB, 2026-12-09)
+
+Owner decided on 2026-12-09 that Qwen4-35B-A3B replaces Qwen3.6-35B-A3B as the reference model (`CLAUDE.md`), after
+the template and pre-tokenizer blockers were fixed (`handoff.md`, same date). This section checks that Qwen4 is not
+worse before trusting it as the default: speed with the same real prompt, then a codebench subset covering code,
+news, qa and web. Everything under `tools/heavy.sh`, one model at a time.
+
+**Speed.** `katana chat <model> @prompt 200 0` (greedy), same ~500-token Portuguese agent-task prompt (a real
+`mdhtml` task instruction plus the file stub), `KATANA_CTX=4096`. Two alternating rounds per condition (A B B A);
+Qwen3.6's heat file was snapshotted and restored before each of its rounds (Qwen4 had no heat file yet: first real
+use of the shard/tier path on this model). The qwen4exp loader reports `mixers e DeltaNet nao foram para a placa (8
+de 3604 MB): geracao na CPU` on every run: on this card, Qwen4's Q8_0 dense mixers and DeltaNet are not supported by
+the Vulkan path yet, so generation runs on the CPU even when the GPU is free; Qwen3.6 uses the GPU (Vulkan expert
+cache plus dense products) normally.
+
+| condition | Qwen3.6 prompt tok/s | Qwen3.6 gen tok/s | Qwen4 prompt tok/s | Qwen4 gen tok/s |
+|---|---|---|---|---|
+| default backend, round 1 | 77.4 | 24.1 | 22.3 | 4.3 |
+| default backend, round 2 | 22.4 | 4.2 | 77.8 | 31.4 |
+| `KATANA_CPU=1`, round 1 | 18.8 | 11.4 | 21.5 | 4.1 |
+| `KATANA_CPU=1`, round 2 | 3.4 (outlier, see below) | 1.8 (outlier) | 16.0 | 2.5 |
+
+(Rows show A1/B1 then B2/A2 in run order; read Qwen3.6 and Qwen4 columns independently, not left-to-right as a
+single round.) The `KATANA_CPU=1` round 2 Qwen3.6 numbers are an outlier: machine load average was 18-20 and swap
+was at 100% (8/8 GB) during that run, against 6-9 load and partial swap for every other row; excluded from the
+conclusion below, not hidden (raw lines in `chat_speed_results.txt`, not committed, scratch only).
+
+Reading the clean rows: under the **default backend** (GPU present, as a real user would run it), Qwen4 generates
+at 4.2-4.3 tok/s against Qwen3.6's 24.1-31.4 tok/s - **about 6-7x slower** - because Qwen4 falls back to the CPU
+entirely while Qwen3.6 uses the GPU. Under **`KATANA_CPU=1` forced on both** (apples to apples, same backend), the
+one clean pair (round 1: Qwen3.6 11.4 against Qwen4 4.1 tok/s) still shows Qwen4 **about 2.8x slower**, so part of
+the gap is the Vulkan path missing Qwen4's Q8_0 mixers and part is the architecture itself (55.5B total parameters
+against 34.7B, same 256-expert/8-active MoE shape and layer count, but heavier dense projections per the
+qwen4exp loader; matches the open item already in `handoff.md`, "dense Q8_0 projections take more time than the
+experts on the CPU").
+
+**Quality (codebench subset).** Full 132-task codebench did not fit this session (one task alone, `c-ini-quotes`,
+used its full 900 s budget on both models); ran the 8-task subset that covers the four categories the owner asked
+for (2 tasks each): `mdhtml`, `c-ini-quotes` (code), `news-kernel`, `news-python` (news), `qa-math`, `qa-units`
+(qa), `web-json`, `web-report` (web). One attempt per task, `--timeout 900`.
+
+| category | task | Qwen3.6 | Qwen4 |
+|---|---|---|---|
+| code | mdhtml | fail (148s) | **PASS (889s)** |
+| code | c-ini-quotes | fail, TIMEOUT (901s) | fail, TIMEOUT (902s) |
+| news | news-kernel | PASS (76s) | PASS (171s) |
+| news | news-python | PASS (88s) | PASS (211s) |
+| qa | qa-math | PASS (37s) | PASS (84s) |
+| qa | qa-units | fail (34s) | **PASS (108s)** |
+| web | web-json | PASS (129s) | PASS (194s) |
+| web | web-report | PASS (71s) | PASS (266s) |
+
+Solved: Qwen3.6 5/8, Qwen4 7/8 (`katana codebench compare`: newly solved by Qwen4 `mdhtml` and `qa-units`, nothing
+lost; exact sign test p = 0.50, the tool's own line says to treat it as noise at 8 tasks). Mean seconds per task:
+Qwen3.6 185.7, Qwen4 353.1 (slower, consistent with the CPU-fallback speed above). Mean tool calls: Qwen3.6 15.2,
+Qwen4 9.6 (fewer calls). Mean generated tokens: Qwen3.6 1122.2, Qwen4 911.5. By the project's own rule for
+lossy-technique defaults (no task-level loss is enough to keep something on), Qwen4 shows no loss and two gains
+here, but 8 tasks is far too few to call this a real quality result; a full codebench pass is still open.
+
+**Verdict.** Speed: Qwen4 is clearly slower than Qwen3.6 on this machine, by about 6-7x under default settings
+(no Vulkan support yet for Qwen4's Q8_0 mixers/DeltaNet, so it never touches the GPU) and by about 2.8x even
+forcing both to the CPU. Quality: on this small 8-task sample Qwen4 did not lose on any task and solved two more
+than Qwen3.6, but the sample is too small to be a real measurement either way. Per the owner's instruction, this is
+reported as is; whether the speed regression blocks using Qwen4 as the default is the owner's call, not made here.
+Open follow-up (not done in this session): Vulkan/CUDA support for Qwen4's Q8_0 mixers and DeltaNet, and a full
+132-task codebench pass on both models once that exists or once the CPU path is faster.
