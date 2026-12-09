@@ -4,6 +4,7 @@
 # Uso: python3 tools/dialect/golden.py MODELS_DIR   (grava tools/dialect/expected/<modelo>.<caso>.txt)
 import json, os, struct, sys
 import jinja2
+import jinja2.ext
 from jinja2.sandbox import ImmutableSandboxedEnvironment
 
 HERE = os.path.dirname(os.path.abspath(__file__))
@@ -13,8 +14,15 @@ MODELS = {   # nome do teste -> arquivo dentro de models/
     'gemma4e2b': 'gemma4e2b.gguf',
     'glm47': 'GLM-4.7-Flash-Q4_K_M.gguf',
     'granite': 'granite/model.gguf',
+    'qwen4': 'Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf',
     'smallthinker': 'smallthinker/SmallThinker-21B-A3B-Instruct-QAT.Q4_K_M.gguf',
 }
+
+class Generation(jinja2.ext.Extension):   # {% generation %} (mascara de treino): so o corpo importa
+    tags = {'generation'}
+    def parse(self, parser):
+        next(parser.stream)
+        return parser.parse_statements(['name:endgeneration'], drop_needle=True)
 
 def gguf_meta(path, keys):
     out = {}
@@ -45,7 +53,7 @@ def gguf_meta(path, keys):
     return out
 
 def render(tmpl, bos, eos, case):
-    env = ImmutableSandboxedEnvironment(trim_blocks=True, lstrip_blocks=True, extensions=['jinja2.ext.loopcontrols'])
+    env = ImmutableSandboxedEnvironment(trim_blocks=True, lstrip_blocks=True, extensions=['jinja2.ext.loopcontrols', Generation])
     def tojson(x, ensure_ascii=False, indent=None, separators=None, sort_keys=False):
         return json.dumps(x, ensure_ascii=ensure_ascii, indent=indent, separators=separators, sort_keys=sort_keys)
     def raise_exception(m): raise jinja2.exceptions.TemplateError(m)

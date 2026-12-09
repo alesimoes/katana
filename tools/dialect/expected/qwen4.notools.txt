@@ -1,0 +1,16 @@
+<|im_start|>system
+Reasoning effort is set to high.<|im_end|>
+<|im_start|>system
+Plain.<|im_end|>
+<|im_start|>user
+Hi<|im_end|>
+<|im_start|>assistant
+<think></think><think>
+hidden
+</think>
+
+Hello!<|im_end|>
+<|im_start|>user
+Again<|im_end|>
+<|im_start|>assistant
+<think>

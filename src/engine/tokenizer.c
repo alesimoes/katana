@@ -274,19 +274,19 @@ static int u_han(uint32_t c) {        /* Script=Han */
 static int k_U(uint32_t c) { return ut_in(UT_U, UT_U_N, c) && !u_han(c); }      /* [\p{Lu}\p{Lt}\p{Lm}\p{Lo}\p{M}&&[^\p{Han}]] */
 static int k_W(uint32_t c) { return ut_in(UT_W, UT_W_N, c) && !u_han(c); }      /* [\p{Ll}\p{Lm}\p{Lo}\p{M}&&[^\p{Han}]] */
 
-enum { PRE_LEGACY = 0, PRE_QWEN2, PRE_QWEN35, PRE_LLAMA3, PRE_GPT2, PRE_KIMI, PRE_DEEPSEEK, PRE_OLMO, PRE_GPT4O };
+enum { PRE_LEGACY = 0, PRE_QWEN2, PRE_QWEN35, PRE_LLAMA3, PRE_GPT2, PRE_KIMI, PRE_DEEPSEEK, PRE_OLMO, PRE_GPT4O, PRE_QWEN4 };
 
 static int pre_has_nfc(int kind) { return kind == PRE_QWEN2 || kind == PRE_QWEN35 || kind == PRE_OLMO; }
 
-/* tokenizer.json oficial: ignore_merges = true no Llama 3 e no GLM (verificado); KATANA_TOK_IGNMERGES=0 desliga */
+/* tokenizer.json oficial: ignore_merges = true no Llama 3, no GLM e no Qwen4 (verificado; o Qwen4 tambem nao tem NFC); KATANA_TOK_IGNMERGES=0 desliga */
 static int pre_has_ignore_merges(int kind) {
     const char *e = getenv("KATANA_TOK_IGNMERGES");
-    return kind == PRE_LLAMA3 && !(e && e[0] == '0');
+    return (kind == PRE_LLAMA3 || kind == PRE_QWEN4) && !(e && e[0] == '0');
 }
 
 static int pre_kind(const char *sv, int sl) {
     static const struct { const char *nome; int kind; } t[] = {
-        { "qwen2", PRE_QWEN2 }, { "qwen35", PRE_QWEN35 }, { "llama-bpe", PRE_LLAMA3 }, { "glm4", PRE_LLAMA3 }, { "olmo", PRE_OLMO }, { "gpt-2", PRE_GPT2 },
+        { "qwen2", PRE_QWEN2 }, { "qwen35", PRE_QWEN35 }, { "qwen4", PRE_QWEN4 }, { "llama-bpe", PRE_LLAMA3 }, { "glm4", PRE_LLAMA3 }, { "olmo", PRE_OLMO }, { "gpt-2", PRE_GPT2 },
         { "kimi-k2", PRE_KIMI }, { "deepseek-llm", PRE_DEEPSEEK }, { "gpt-4o", PRE_GPT4O } };
     for (size_t i = 0; i < sizeof t / sizeof t[0]; i++)
         if ((int)strlen(t[i].nome) == sl && memcmp(sv, t[i].nome, sl) == 0) return t[i].kind;
@@ -490,7 +490,7 @@ static void encode_pre(const Tokenizer *tk, const uint8_t *s, int n, Ids *out) {
             int e;
             switch (tk->pre) {
             case PRE_QWEN2:  e = match_qwen(&p, i, 0, 1); break;
-            case PRE_QWEN35: e = match_qwen(&p, i, 1, 1); break;
+            case PRE_QWEN35: case PRE_QWEN4: e = match_qwen(&p, i, 1, 1); break;
             case PRE_LLAMA3: e = match_qwen(&p, i, 0, 3); break;
             case PRE_GPT4O:  e = match_gpt4o(&p, i); break;
             case PRE_KIMI:   e = match_kimi(&p, i); break;

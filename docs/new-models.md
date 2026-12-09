@@ -384,15 +384,15 @@ and `--fused swap` (each pair in the wrong order) must fail: it does.
 
 ### Open points found while testing (not fixed)
 
-- Chat template: the Qwen4 template does not compile in the dialect (`katana chat` says "o template de conversa nao
-  renderizou o pedido: dialeto sem template"); the parser stops at `{% generation %}` ... `{% endgeneration %}` (the
-  Hugging Face assistant-mask block), which only needs to render its body. Until then only `katana run` (raw text)
-  works with this model.
-- Pre-tokenizer: `tokenizer.ggml.pre = "qwen4"` is unknown to katana and falls back to the legacy splitter. Tokens and
-  merges are byte-identical to Qwen3.6's (`qwen35`); on six sample texts the legacy splitter matched Qwen3.6's
-  tokenization in five, and differed on code (`def f(x):` splits `(x):` differently). Mapping `qwen4` to the `qwen35`
-  rules is likely right but was not done: a new pre name usually means the converter saw a different tokenization of
-  its check text, and there is no reference tokenizer here to confirm.
+- Chat template (fixed 2026-12-09): the dialect now renders `{% generation %}` ... `{% endgeneration %}` (body only)
+  and has a `sort` filter (stable; `attribute=` single name, `reverse=`; no dotted attribute, no `case_sensitive=`).
+  The tool-result turn mark includes the role line (`<|im_start|>tool\n`). Think/call marks that the GGUF types as
+  control are retyped to 4 (`dl_form_unstop`) so `</think>` and `<tool_call>` do not stop generation.
+  `dialecttest`: 42 ok (6 new qwen4 cases). Real chat on CPU: reasoning + answer, stops by itself at `<|im_end|>`;
+  `KATANA_THINK=0` answers directly.
+- Pre-tokenizer (fixed 2026-12-09): `PRE_QWEN4` = `qwen35` split regex, no NFC, `ignore_merges` on. Against the
+  official tokenizer on 1701 cases: legacy 1200, `qwen35` with NFC 1591, this mapping 1701/1701. `toktest`: APROVADO.
+- Pending: native Qwen4 tool-result layout (`<tool_response>`) vs what the agent sends was not checked in agent use.
 - Images/video: `rope.dimension_sections = [11, 11, 10, 0]` (3-axis RoPE) and `ple.image_token_id = 248056` are read
   as text-only (all axes share the position, which is the same as plain RoPE for text). No vision projector, no MTP.
 

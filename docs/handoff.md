@@ -5,6 +5,34 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-09): Qwen4-35B-A3B chat works (template, pre-tokenizer, mid-answer marks)
+
+`katana chat` now works with Qwen4-35B-A3B. Fixes:
+- Dialect (`src/engine/dialect.c`): `{% generation %}...{% endgeneration %}` (Hugging Face assistant mask) renders its
+  body; new `sort` filter (stable, `attribute=` with a single name, `reverse=`, strings case-insensitive; dotted
+  attributes and `case_sensitive=` not handled, the template does not use them).
+- Dialect parts (`dialect_parts.c`): when the tool-result turn opens with the common turn mark (`<|im_start|>`), the
+  role name up to the end of line is part of the mark (`tf_tool` = `<|im_start|>tool\n`). `dl_form_unstop` (called from
+  `model.c`) turns the think and call marks found in the template from control (type 3) into type 4 when the GGUF
+  marks them as control: they stay single special tokens but no longer stop generation; the template's stop tokens
+  and eos are untouched.
+- Tokenizer: `PRE_QWEN4` (`tokenizer.ggml.pre = "qwen4"`): same split regex as `qwen35`, but no NFC and with
+  `ignore_merges`. Against the official Qwen4 tokenizer on 1701 cases (measured by the design pass, off-line): legacy
+  fallback 1200/1701, `qwen35` as-is (with NFC) 1591/1701, `qwen35` regex without NFC plus `ignore_merges` 1701/1701.
+  `toktest` knows `qwen4` (qwen35 golden cases, minus the NFC-only one; normalization expected "different").
+- `tools/dialect/golden.py`: no-op `generation` extension, `qwen4` model; `expected/qwen4.*.txt` (6 cases).
+
+Checked: `katana dialect` output byte-identical before/after for GLM-4.7, Qwen3.6, Gemma 4 26B, gemma4e2b, Granite;
+`dialecttest` 42 ok, 0 failures; `toktest` Qwen4: pre=qwen4, NFC=0, ignore_merges=1, 41 pre + 9 token golden cases,
+0 round-trip failures, APROVADO; `toktest` Qwen3.6 still APROVADO. Real model, CPU: "Quanto e 17 vezes 23?" -> no
+dialect warning, reasoning then `</think>` then a Portuguese answer (391, three methods), stops by itself at
+`<|im_end|>` after 515 tokens; `KATANA_THINK=0` "capital da Franca" -> "A capital da Franca e **Paris**." (14 tokens,
+stopped by itself). ~4 tok/s generation, single runs.
+
+Open: the agent's tool results go in a `<|im_start|>tool` turn derived from the template; whether this matches the
+native Qwen4 `<tool_response>` layout exactly in multi-turn agent use was not checked (decide later).
+
+
 ## Update (2026-12-09): Qwen4-35B-A3B loads and generates (fused tensor pairs in `qwen4exp`)
 
 The Qwen4-35B-A3B GGUF (`qwen4exp`, same architecture as Qwen3.8-Flash-Next) failed to load with "Tensor

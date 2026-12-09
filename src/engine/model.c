@@ -768,6 +768,7 @@ static Mat get_mat(const Tensors *ts, const char *name, size_t rows, size_t cols
 
 static int dl_form_init(const char *tmpl, const Tokenizer *tk, const char *bos, const char *eos);     /* dialect_parts.c */
 static void dl_form_kind(int *ok, int *kind, int *think);     /* dialect_parts.c */
+static void dl_form_unstop(Tokenizer *tk, int eos);     /* dialect_parts.c */
 static int g_vocab_only;    /* toktest: carrega so metadados e vocabulario, sem os pesos */
 static int pre_kind(const char *sv, int sl);
 static int pre_has_nfc(int kind);
@@ -1179,6 +1180,7 @@ static void load_model(Model *m, const char *path) {
         c->tool_tmpl = ok && kind != DLC_NONE;
         c->think = think;
     }
+    dl_form_unstop(tk, c->eos);     /* marcas de raciocinio e de chamada nao param a geracao, mesmo vindas como controle no GGUF */
     free(tmpl);
     if (g_vocab_only) return;
     if (c->q4e) q4_config(m);

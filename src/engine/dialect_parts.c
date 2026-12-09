@@ -232,7 +232,11 @@ static int dl_form_init(const char *tmpl, const Tokenizer *tk, const char *bos, 
         const size_t ul = strlen(g_dlf.tf_user);
         size_t tl = 0;
         if (ul && !strncmp(t, g_dlf.tf_user, ul)) tl = ul;              /* resultados num turno do usuario */
-        else { const char *g = strchr(t, '>'); tl = g ? (size_t)(g + 1 - t) : 0; }     /* papel proprio dos resultados */
+        else {      /* papel proprio dos resultados */
+            const char *g = strchr(t, '>'); tl = g ? (size_t)(g + 1 - t) : 0;
+            /* a marca achada e a abertura comum de todo turno (<|im_start|>): o nome do papel vem depois dela, ate o fim da linha */
+            if (tl && !strncmp(g_dlf.tf_user, t, tl) && !strncmp(g_dlf.tf_asst, t, tl)) { const char *nl = strchr(t + tl, '\n'); if (nl) tl = (size_t)(nl + 1 - t); }
+        }
         g_dlf.tf_tool = dl_sdup(t, tl);
         g_dlf.answer_pre = dl_sdup(a + al, strlen(a + al));
         {   /* fecho do resultado: o comeco comum de "entre dois resultados" e "depois do ultimo", ate a ultima marca inteira */
@@ -262,6 +266,18 @@ out:
     free(res_open); free(res_sep); free(res_gen);
     g_dlf.ok = ok;
     return ok;
+}
+
+/* Marcas que o modelo escreve no meio da resposta (raciocinio, chamada), achadas no template: quando o GGUF as traz
+   como controle (tipo 3) a geracao pararia nelas (o motor para em todo token de controle). Passam a tipo 4: seguem
+   especiais (um token so) e nao param. Os tokens de parada do proprio template ficam como estao. */
+static void dl_form_unstop(Tokenizer *tk, int eos) {
+    if (!g_dlf.ok || !tk->toktype) return;
+    const char *const mid[] = {g_dlf.think_open, g_dlf.think_close, g_dlf.call_open, g_dlf.call_close};
+    for (size_t i = 0; i < sizeof mid / sizeof mid[0]; i++) {
+        const int id = mid[i] && *mid[i] ? map_get(&tk->vocab, mid[i], (int)strlen(mid[i])) : -1;
+        if (id >= 0 && id != eos && id != g_dlf.stop_answer && id != g_dlf.stop_call && tk->toktype[id] == 3) tk->toktype[id] = 4;
+    }
 }
 
 /* ---- o que o resto do katana usa ---- */

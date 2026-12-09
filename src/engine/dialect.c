@@ -632,6 +632,13 @@ static DlN *dp_stmt(DlPar *P) {
         n->b = dp_body(P, st); P->T.i++;
         return n;
     }
+    if (dx_kw(&x, "generation")) {      /* marca de mascara de treino: so o corpo importa */
+        P->T.i++;
+        dx_ws(&x); if (x.s < x.e) DL_FAIL(&pp, "generation: sobra '%.30s'", x.s);
+        static const char *const st[] = {"endgeneration", NULL};
+        DlN *n = dp_body(P, st); P->T.i++;
+        return n;
+    }
     if (dx_kw(&x, "break")) { P->T.i++; return dn_new(c, N_BREAK); }
     if (dx_kw(&x, "continue")) { P->T.i++; return dn_new(c, N_CONT); }
     DL_FAIL(&pp, "comando nao suportado: '%.40s'", t->s);
@@ -799,6 +806,7 @@ static DlV *dl_items(DlCtx *c, DlV *d) {
     return r;
 }
 static DlV *de_call_macro(DlE *E, DlV *m, DlV **args, int na, char **kw, DlV **kv, int nk);
+static int dv_cmp(DlE *E, DlV *a, DlV *b);
 static DlV *de_kwarg(char **kw, DlV **kv, int nk, const char *name) { for (int i = 0; i < nk; i++) if (!strcmp(kw[i], name)) return kv[i]; return NULL; }
 static DlV *de_filter(DlE *E, const char *nm, DlV *v, DlV **args, int na, char **kw, DlV **kv, int nk) {
     DlCtx *c = E->c;
@@ -835,6 +843,22 @@ static DlV *de_filter(DlE *E, const char *nm, DlV *v, DlV **args, int na, char *
         DlV *it = dl_items(c, v);
         for (int i = 1; i < it->n; i++) for (int j = i; j > 0 && dl_ci_cmp(it->a[j - 1]->a[0]->s, it->a[j]->a[0]->s) > 0; j--) { DlV *t = it->a[j]; it->a[j] = it->a[j - 1]; it->a[j - 1] = t; }
         return it;
+    }
+    if (!strcmp(nm, "sort")) {       /* estavel; attribute= (um nome) e reverse=; texto sem diferenciar maiusculas */
+        DlV *at = de_kwarg(kw, kv, nk, "attribute"), *rv = de_kwarg(kw, kv, nk, "reverse");
+        if (!rv && na) rv = args[0];
+        if (at && at->t != DV_STR) DE_FAIL(E, "sort: attribute precisa ser um nome");
+        const int desc = rv && dv_true(rv);
+        DlV *l = dl_iterlist(c, v), *r = dv_new(c, DV_LIST);
+        for (int i = 0; i < l->n; i++) dv_push(c, r, l->a[i]);
+        for (int i = 1; i < r->n; i++) for (int j = i; j > 0; j--) {
+            DlV *a = r->a[j - 1], *b = r->a[j];
+            if (at) { a = a->t == DV_DICT ? dv_get(a, at->s) : NULL; b = b->t == DV_DICT ? dv_get(b, at->s) : NULL; if (!a || !b) DE_FAIL(E, "sort: item sem o atributo %s", at->s); }
+            const int cmp = a->t == DV_STR && b->t == DV_STR ? dl_ci_cmp(a->s, b->s) : dv_cmp(E, a, b);
+            if (desc ? cmp >= 0 : cmp <= 0) break;
+            DlV *t = r->a[j]; r->a[j] = r->a[j - 1]; r->a[j - 1] = t;
+        }
+        return r;
     }
     if (!strcmp(nm, "map")) {
         if (!na || args[0]->t != DV_STR) DE_FAIL(E, "map sem nome de filtro");
@@ -1178,7 +1202,7 @@ static char *dl_slurp(const char *path, size_t *n) {
 static int dialect_test(const char *models) {
     static const char *const M[][2] = {
         {"qwen36", "Qwen3.6-35B-A3B-UD-Q4_K_M.gguf"}, {"gemma4", "gemma-4-26B-A4B-it-UD-Q4_K_M.gguf"},
-        {"gemma4e2b", "gemma4e2b.gguf"}, {"glm47", "GLM-4.7-Flash-Q4_K_M.gguf"}, {"granite", "granite/model.gguf"},
+        {"gemma4e2b", "gemma4e2b.gguf"}, {"glm47", "GLM-4.7-Flash-Q4_K_M.gguf"}, {"granite", "granite/model.gguf"}, {"qwen4", "Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf"},
         {"smallthinker", "smallthinker/SmallThinker-21B-A3B-Instruct-QAT.Q4_K_M.gguf"}};
     char *cj = dl_slurp("tools/dialect/cases.json", NULL);
     if (!cj) { fprintf(stderr, "dialecttest: rode na raiz do repositorio (falta tools/dialect/cases.json)\n"); return 1; }

@@ -161,7 +161,7 @@ static void tt_case(const Model *m, const char *name, const char *text, size_t n
     }
     free(d.p);
     /* ignore_merges ligado x desligado */
-    if (tk->pre == PRE_LLAMA3) {
+    if (tk->pre == PRE_LLAMA3 || tk->pre == PRE_QWEN4) {
         Tokenizer t2 = *tk; t2.ignore_merges = !tk->ignore_merges;
         Ids o = {0};
         encode(&t2, text, &o);
@@ -230,11 +230,13 @@ static void tt_walk(const Model *m, const char *dir, const char *ext, int recurs
 static int tt_audit(Model *m, const char *root) {
     const Config *c = &m->cfg;
     const Tokenizer *tk = &m->tk;
-    int fam = tk->spm == 2 ? 4 : tk->pre == PRE_QWEN35 ? 1 : tk->pre == PRE_LLAMA3 ? 2 : 0;
+    /* qwen4: mesmo corte do qwen35 (casos fam 1), mas sem NFC */
+    const int q4 = tk->pre == PRE_QWEN4;
+    int fam = tk->spm == 2 ? 4 : tk->pre == PRE_QWEN35 || q4 ? 1 : tk->pre == PRE_LLAMA3 ? 2 : 0;
     int fail = 0;
     printf("modelo: arquitetura %s, vocabulario %d, tokenizer.ggml.model=%s, pre-tokenizador=%s, NFC=%d, ignore_merges=%d, add_bos=%d (bos=%d)\n",
            c->arch, tk->n, tk->spm == 2 ? "gemma4" : tk->spm ? "llama" : "gpt2",
-           tk->spm ? "(sem; corte por quebra de linha + BPE de caracteres)" : tk->pre == PRE_QWEN35 ? "qwen35" : tk->pre == PRE_LLAMA3 ? "llama-bpe/glm4" : "outro",
+           tk->spm ? "(sem; corte por quebra de linha + BPE de caracteres)" : tk->pre == PRE_QWEN35 ? "qwen35" : q4 ? "qwen4" : tk->pre == PRE_LLAMA3 ? "llama-bpe/glm4" : "outro",
            tk->nfc, tk->ignore_merges, c->add_bos, c->bos);
     printf("especiais reconhecidos no texto: %d\n", tk->n_special);
     if (!fam) printf("(sem casos dourados para esta familia; so ida e volta e contagem)\n");
@@ -245,13 +247,14 @@ static int tt_audit(Model *m, const char *root) {
         for (size_t i = 0; i < sizeof TT_PRE / sizeof TT_PRE[0]; i++) {
             const TtPre *g = &TT_PRE[i];
             if (!(g->fam & fam)) continue;
+            if (q4 && strcmp(g->text, "a\xcc\x81") == 0) continue;      /* caso so do NFC */
             np++;
             g_tok_trace = tt_trace; g_tt_nl = 0;
             Ids ids = {0};
             encode(tk, g->text, &ids);
             g_tok_trace = NULL;
             Buf got = {0};
-            if (fam == 1 && strcmp(g->text, "a\xcc\x81") == 0) {      /* NFC muda o texto: compara o pedaco normalizado */
+            if (fam == 1 && !q4 && strcmp(g->text, "a\xcc\x81") == 0) {      /* NFC muda o texto: compara o pedaco normalizado */
                 int nn = 0; uint8_t *t = nfc_norm((const uint8_t *)g->text, (int)strlen(g->text), &nn);
                 buf_add(&got, (const char *)t, (size_t)nn); free(t);
             } else {
@@ -264,7 +267,7 @@ static int tt_audit(Model *m, const char *root) {
             const size_t el = strlen(g->pieces);
             if (got.n != el || (el && memcmp(got.p, g->pieces, el) != 0)) {
                 npf++;
-                printf("  FALHA pre-tokenizador [%s] ", fam == 1 ? "qwen35" : "glm4"); tt_show(g->text, strlen(g->text));
+                printf("  FALHA pre-tokenizador [%s] ", q4 ? "qwen4" : fam == 1 ? "qwen35" : "glm4"); tt_show(g->text, strlen(g->text));
                 printf("\n    esperado: "); tt_show(g->pieces, el);
                 printf("\n    obtido:   "); tt_show(got.p ? got.p : "", got.n);
                 printf("\n    regra:    %s\n", g->why);
@@ -301,7 +304,7 @@ static int tt_audit(Model *m, const char *root) {
         encode(tk, "e\xcc\x81", &a); encode(tk, "\xc3\xa9", &b);
         const int eq = tt_ids_eq(&a, &b);
         nt++;
-        if (eq != (fam == 1)) { ntf++; printf("  FALHA normalizacao: e+U+0301 %s o mesmo que U+00E9 (esperado %s)\n", eq ? "e" : "nao e", fam == 1 ? "igual (NFC)" : "diferente (sem normalizador)"); }
+        if (eq != (fam == 1 && !q4)) { ntf++; printf("  FALHA normalizacao: e+U+0301 %s o mesmo que U+00E9 (esperado %s)\n", eq ? "e" : "nao e", fam == 1 && !q4 ? "igual (NFC)" : "diferente (sem normalizador)"); }
         free(a.ids); free(b.ids);
     }
     /* BOS: Qwen e GLM nao acrescentam (o template do GLM traz [gMASK]<sop>); gemma4 acrescenta <bos> (id 2) */
@@ -362,7 +365,7 @@ static int tt_audit(Model *m, const char *root) {
            st.cases, nfiles, st.bytes, st.tokens, st.tokens ? (double)st.bytes / (double)st.tokens : 0.0, st.secs > 0 ? (double)st.bytes / 1e6 / st.secs : 0.0);
     printf("ida e volta: %ld falhas; %ld so diferem pela normalizacao NFC (esperado); %ld com U+2581 no texto (nao reversivel no gemma4)\n", st.rt_fail, st.rt_nfc, st.rt_skip);
     fail += (int)st.rt_fail;
-    if (tk->pre == PRE_LLAMA3)
+    if (tk->pre == PRE_LLAMA3 || tk->pre == PRE_QWEN4)
         printf("ignore_merges ligado x desligado: %ld de %ld casos mudam de tokens (a chave KATANA_TOK_IGNMERGES=0 volta ao comportamento anterior)\n", st.im_diff, st.cases);
     if (tk->spm == 2) {
         printf("gemma4, BPE de heap x versao lenta anterior: %ld casos diferem (%ld casos com linhas > 3000 bytes ficaram de fora da conferencia)\n", st.g4_ref_diff, st.g4_ref_skip);
