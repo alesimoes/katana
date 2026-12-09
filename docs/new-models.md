@@ -321,6 +321,81 @@ File: `models/flash-next/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf`
   token id in the n-gram hashes (the original feeds the placeholder id 248056 to them).
 - GPU: the 4-branch mixers and the sigmoid gate as shaders, block scores and top-k, the table lookup stays on the CPU.
 
+## Qwen4-35B-A3B (`general.architecture = qwen4exp`, loads and generates since 2026-12-09)
+
+Files: `models/Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf` (10,948,032 bytes, metadata only),
+`-00002-of-00003.gguf` (27,989,660,224 bytes) and `-00003-of-00003.gguf` (4,897,230,240 bytes); open the first part.
+Same architecture and code as Qwen3.8-Flash-Next above (`src/engine/qwen4exp.c`): 40 layers, dim 2048, 4 residual
+branches with mixer rank 256, 256 experts / 8 active (ffn 512) plus a shared expert, DeltaNet in 30 layers (16 key
+groups, 32 value heads of 128, inner 4096), attention in 10 (3, 7, ..., 39) with the sparse indexer (4 heads of 128,
+budget 2048, ratio 4), n-grams in layer 1 (trigram, 8 hashes per order, table of 160,003,584 rows of 128, IQ4_NL).
+The engine counts 55,518.1M parameters (the n-gram table is 20.5G of them).
+
+### Fused pairs (the only change the loader needed)
+
+The file stores three pairs of projections that read the same input as one tensor each. GGUF dims are
+`[columns, rows]`, so the fusion is by rows: the rows of the first projection, then the rows of the second. Each half is
+loaded as its own matrix pointing at its rows of the fused tensor (`q4_pair`/`q4_rows`, no copy, the same trick as the
+per-expert slices of `ffn_*_exps`); the forward, the Vulkan upload and the tests still see separate matrices. The fused
+form is recognised by the presence of the fused name, pair by pair and layer by layer (no switch); the separate form of
+Flash-Next keeps loading as before.
+
+| fused tensor | dims in the file | first rows | last rows | order confirmed by |
+|---|---|---|---|---|
+| `blk.N.hc_attn_down_inject`, `hc_ffn_down_inject` | [8192, 260] | `down` (rank 256) | `inject` (R = 4) | reference engine source + real generation |
+| `blk.N.attn_qkv_gate` (DeltaNet layers) | [2048, 12288] | `qkv` (8192 channels) | `gate` (z, 4096) | reference engine source + real generation |
+| `blk.N.ssm_beta_alpha` (DeltaNet layers) | [2048, 64] | `beta` (32) | `alpha` (32) | reference engine source + real generation |
+
+The orders were first inferred from row-norm statistics of the real file (strong for `down_inject` and `beta_alpha`,
+weaker for `qkv_gate`); all three were then confirmed by the reference engine's own `qwen4exp` loader (it splits the
+merged result with views in the same order: "the hc_down rows, then the hc_inject rows", "the qkv rows and the z rows",
+"the beta rows and the alpha rows") and by coherent generation below. `output_hc_down` stays a separate tensor.
+
+Tensor types found: 304 Q8_0 (token embedding, output head, all dense projections: `attn_qkv_gate`, `ssm_out`,
+`attn_q/k/v/output`, shared expert, `ple_key/value`, and the attention-side mixers `hc_attn_up`/`hc_attn_down_inject`
+of every layer), 133 BF16 (the FFN-side mixers `hc_ffn_*`, `output_hc`, `ssm_beta_alpha`, indexer, `ple_conv1d`),
+120 Q4_K (the routed experts), 324 F32
+(norms, router `ffn_gate_inp`, conv, `ssm_a`, `dt_bias`), 1 IQ4_NL (n-gram table).
+
+Test without the real model: `qwen4exp_ref.py --fused` writes the tiny model with the three pairs fused (same weights,
+same reference states); `qwen4exp_test.sh` checks it at 72 and 200 tokens and on the GPU path when there is a card,
+and `--fused swap` (each pair in the wrong order) must fail: it does.
+
+### Measured on the real file (2026-12-09, CPU, 16 threads, ctx 4096, `tools/heavy.sh`, single runs, pages mostly warm)
+
+- "The capital of France is Paris. The capital of Germany is" -> " Berlin. The capital of Italy is Rome. The capital of
+  Spain is Madrid. The capital of Portugal is Lisbon. ..." (greedy, 24 and 64 tokens; same text with and without
+  `KATANA_CPU=1`).
+- Portuguese: "O Brasil e o maior pais da America do Sul. A sua capital e" -> " Brasilia. A moeda e o real. O idioma e o
+  portugues. A bandeira e verde com um losango amarelo no meio. ..." (coherent, factual).
+- Arithmetic: few-shot "Q: What is 17 times 23? A:" -> "391"; step by step in English -> "17 times 3 is 51. Adding them
+  together gives us 340 + 51 = 391". Zero-shot greedy "Pergunta: quanto e 17 vezes 23?\nResposta:" -> "425" (wrong;
+  the prompt tokenizes identically to Qwen3.6's tokenizer, so this is the model answering without reasoning, not the
+  loader).
+- Speed (single runs, not an A/B measurement): prompt 8-17 tok/s once pages are warm (2.5 tok/s cold), generation
+  3.4-4.3 tok/s. Per-part profile of 64 generated tokens (`KATANA_Q4_PROF=1`, 273 ms/token): DeltaNet projections
+  86 ms (31%), routed experts 62 ms (23%), mixer read 29 ms (11%), DeltaNet output 28 ms (10%), attention projections
+  22 ms (8%), shared expert 13 ms, output head 13 ms. The dense Q8_0 projections (`attn_qkv_gate` alone is 25M weights
+  per DeltaNet layer, 2x the bytes of Q4_K) cost more than the experts; `q4_mm` has batched BF16 and K-quant kernels but
+  Q8_0 goes through the generic `dot_row` path. Finding, not fixed.
+- GPU: without `KATANA_CPU` the mixers and DeltaNet do not go to the card (`q4g_type` has no Q8_0) and the engine says
+  so and falls back to the CPU cleanly ("mixers e DeltaNet nao foram para a placa (8 de 3604 MB; ): geracao na CPU";
+  the empty reason in parentheses is cosmetic: the refusal is the tensor type, not a Vulkan error).
+
+### Open points found while testing (not fixed)
+
+- Chat template: the Qwen4 template does not compile in the dialect (`katana chat` says "o template de conversa nao
+  renderizou o pedido: dialeto sem template"); the parser stops at `{% generation %}` ... `{% endgeneration %}` (the
+  Hugging Face assistant-mask block), which only needs to render its body. Until then only `katana run` (raw text)
+  works with this model.
+- Pre-tokenizer: `tokenizer.ggml.pre = "qwen4"` is unknown to katana and falls back to the legacy splitter. Tokens and
+  merges are byte-identical to Qwen3.6's (`qwen35`); on six sample texts the legacy splitter matched Qwen3.6's
+  tokenization in five, and differed on code (`def f(x):` splits `(x):` differently). Mapping `qwen4` to the `qwen35`
+  rules is likely right but was not done: a new pre name usually means the converter saw a different tokenization of
+  its check text, and there is no reference tokenizer here to confirm.
+- Images/video: `rope.dimension_sections = [11, 11, 10, 0]` (3-axis RoPE) and `ple.image_token_id = 248056` are read
+  as text-only (all axes share the position, which is the same as plain RoPE for text). No vision projector, no MTP.
+
 ## Gemma 4 26B-A4B in the agent (working model since 2026-11-21)
 
 Chat template (read from the GGUF metadata, `tokenizer.chat_template`) and what the agent renders:

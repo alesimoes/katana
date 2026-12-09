@@ -5,6 +5,27 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-09): Qwen4-35B-A3B loads and generates (fused tensor pairs in `qwen4exp`)
+
+The Qwen4-35B-A3B GGUF (`qwen4exp`, same architecture as Qwen3.8-Flash-Next) failed to load with "Tensor
+blk.0.hc_attn_down.weight nao encontrado": it stores three pairs of projections of the same input as one tensor each
+(`hc_*_down_inject`, `attn_qkv_gate`, `ssm_beta_alpha`), fused by rows. `src/engine/qwen4exp.c` now loads each half
+as a view of its rows (`q4_pair`/`q4_rows`, no copy), detected by the fused name pair by pair; the forward, the Vulkan
+path and the tests are unchanged. Orders: down then inject, qkv then gate, beta then alpha (confirmed by the reference
+engine's loader and by generation). Details, tensor types and profile: `docs/new-models.md`, section "Qwen4-35B-A3B".
+
+Checked: `qwen4exp_test.sh` passes, with new cases for the fused form (CPU at 72 and 200 tokens, GPU path, and the
+swapped order detected as wrong); `samplertest`, `calltest`, `compacttest` pass. Real model, CPU, greedy: "...The
+capital of Germany is" -> " Berlin. The capital of Italy is Rome. ...", coherent Portuguese, 17 x 23 = 391 few-shot;
+generation 3.4-4.3 tok/s, prompt 8-17 tok/s warm (single runs, not an A/B). Without `KATANA_CPU` the GPU refuses the
+Q8_0 mixers and falls back to the CPU cleanly. Flash-Next did not change: same text, byte for byte, between the binary
+before and after the change (24 and 96 greedy tokens).
+
+Open (not fixed): the Qwen4 chat template does not compile in the dialect (`{% generation %}` block), so only
+`katana run` works with it; `tokenizer.ggml.pre = "qwen4"` falls back to the legacy splitter (same vocabulary and
+merges as Qwen3.6); dense Q8_0 projections take more time than the experts on the CPU.
+
+
 ## Update (2026-12-09): embedding rerank of `Grep` (`KATANA_EMBED_GREP`) measured, turned on by default
 
 Resolves the other "measure later" item of the 2026-12-08 cleanup (`docs/optimization-roadmap.md`, "Removed
