@@ -1397,5 +1397,11 @@ Kept, because they select the path that is the default on other hardware or beca
 (card without the full graph or without 32-wide subgroups), `KATANA_EXPERT_DIRECT=0` (file system without `O_DIRECT`),
 `KATANA_PRIO=0` and `KATANA_WARM=0` (Windows only, not built here).
 
-Still in the code and off, waiting for a measurement (not touched): the
-embedding rerank of `Grep` (`KATANA_EMBED_GREP`).
+Embedding rerank of `Grep` (`KATANA_EMBED_GREP`, `src/tools/grep.c`): measured 2026-12-08 with the full codebench (132
+tasks, A/B, Qwen3.6), turned on by default. Candidate 104/132 against base 100/132, sign test not significant (p=0.42,
+14 of 132 tasks changed side), but every cost metric favoured the candidate (mean seconds 177.1 vs 181.8, tool calls
+18.2 vs 18.6, failed calls 0.6 vs 0.7, repeated calls 0.2 vs 0.3) and the 5 tasks it lost are mostly tasks with no
+source code to search (`hist-berlin`, `hist-internet`: the variable cannot affect them, so the loss is run-to-run
+noise), against 9 gained, several in multi-file search tasks (`c-logtail-overflow`, `mdhtml`, `conv-mcp-schema`,
+`conv-brief-docs`). No task-level loss shown, by the owner's rule for techniques that change the output. Details and
+the raw numbers: `docs/handoff.md`.

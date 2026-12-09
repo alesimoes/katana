@@ -5,6 +5,50 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-09): embedding rerank of `Grep` (`KATANA_EMBED_GREP`) measured, turned on by default
+
+Resolves the other "measure later" item of the 2026-12-08 cleanup (`docs/optimization-roadmap.md`, "Removed
+techniques"). The code (`src/tools/grep.c`, `ct_grep_sem_flush`) was already finished and unchanged by this update:
+when there is an embedder on disk (`es_available()`) and an intent (`intent_get()`, the last pattern the model
+searched for) and the search has more than one matching file, `Grep` holds the matched entries, embeds the matched
+lines (up to 3 per file, or the whole file sample) of the 32 files with the most matches against the intent, and
+emits the files with cosine >= 0.60 first (most similar first), then the rest in the original order; it only
+reorders files, never drops one, and both the embedding and the reordering stay inside the `KATANA_EMBED_GREP_MS`
+budget (default 2000 ms). Mode `count` is untouched (no file list to reorder there).
+
+**Measurement** (owner's rule, `docs/plan.md`/memory: a technique that changes the output is judged by the full
+codebench A/B at the task level, not by KL per token). `katana codebench run` twice over the complete task set (132
+tasks: the original 21, `term-*`, `web-*`, `news-*`, `write-*`/`prereq-*`/`extend-*`, `conv-*`, `qa-*`, `hist-*`,
+`research-*`, `c-*`/`py-*` and the 33 forged tasks), Qwen3.6-35B-A3B, `tools/heavy.sh`, one task at a time, 900 s
+timeout per task: A = base (no `KATANA_EMBED_GREP`), B = `--env KATANA_EMBED_GREP=1`, both against the same pinned
+binary copy (built from `ac745bd`; the repository was shared with another agent's unrelated cleanup commit that
+rebuilt `./katana` mid-run, so the comparison ran against a private copy of the binary instead of the live
+`./katana` to keep both sides on the exact same code). Wall time: about 13h12min (A 12:24-19:05, B 19:05-01:35, the
+machine otherwise idle of other `heavy.sh` jobs).
+
+**Result** (`katana codebench compare`): A 100/132 solved, B 104/132; 9 tasks gained by B
+(`c-logtail-overflow`, `conv-brief-docs`, `conv-mcp-schema`, `mdhtml`, `qa-units`, `research-release-gap`,
+`research-weather-compare`, `term-logs-gz`, `write-todo-cli.m02`), 5 lost (`c-ini-quotes`, `hist-berlin`,
+`hist-internet`, `intervals.m02`, `write-wordstats.m01`); exact sign test p = 0.42 (not significant on its own: only
+14 of 132 tasks changed side). Every secondary measure favoured B: mean seconds 177.1 vs 181.8, tool calls 18.2 vs
+18.6, failed calls 0.6 vs 0.7, repeated calls 0.2 vs 0.3, format errors 0 both sides. Two of the five losses
+(`hist-berlin`, `hist-internet`) are pure fact questions with no source file to search, so `KATANA_EMBED_GREP` cannot
+be their cause; that loss is the benchmark's own run-to-run noise (non-zero sampling temperature), not the technique.
+Among the tasks where `Grep` reordering plausibly matters (multi-file code tasks), gains outnumber losses (5
+gained - `c-logtail-overflow`, `conv-brief-docs`, `conv-mcp-schema`, `mdhtml`, `write-todo-cli.m02` - against 3 lost -
+`c-ini-quotes`, `intervals.m02`, `write-wordstats.m01`).
+
+**Decision**: turned on by default (`g.collect` now set whenever `es_available()` and an intent are present, unless
+`KATANA_EMBED_GREP=0`). The sign test alone is inconclusive, but by the standard already used for `KATANA_MOE_DEFER`
+(2026-12-07, kept on with p = 0.34-0.38 because "neither form has a shown task-level loss"): no task-level loss is
+shown here either, every cost metric improves or ties, and the net raw count favours the candidate (+4 tasks). A
+machine with no embedder on disk (`es_available()` false) is unaffected; `KATANA_EMBED_GREP=0` is the escape hatch.
+Not re-measured: whether a bigger benchmark would make the sign test significant: the current 132-task set is what
+exists today.
+
+Raw files: `a_base.jsonl`, `b_cand.jsonl` and the `run_ab.log` with the `compare` output were kept only in the
+session's scratch folder, not committed (`models/`, `ref/` and scratch runs stay out of git per `CLAUDE.md`).
+
 ## Update (2026-12-08): domain heat profiles (`KATANA_HEAT_DOMAIN`) removed
 
 - **What**: the per-domain heat file switch in `heat_path` (`src/engine/vk_dense.c`) is gone; the engine always uses

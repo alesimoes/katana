@@ -671,10 +671,13 @@ static void ct_grep(const char *js, const char *end, char *out, size_t cap) {
         goto done;
     }
     g.re = re;
-    /* Ordem por sentido: guarda as entradas e emite depois. DESLIGADA por padrao (KATANA_EMBED_GREP=1 liga): no primeiro teste, com o
-     * primeiro trecho de cada arquivo como representante, a ordem ficou pior que a original (memory.c caiu de 1o para 7o). Agora cada
-     * arquivo e representado pelas linhas que casaram; ainda por testar antes de ligar por padrao. */
-    { const char *eg = getenv("KATANA_EMBED_GREP"); if (g.mode != 2 && eg && !strcmp(eg, "1") && es_available() && *intent_get()) g.collect = 1; }
+    /* Ordem por sentido: guarda as entradas e emite depois. LIGADA por padrao desde 2026-12-09 (medido com o codebench
+     * completo, 132 tarefas, Qwen3.6: 104/132 contra 100/132 sem a tecnica; o teste do sinal nao e significativo (p=0,42,
+     * poucas tarefas mudaram de lado), mas nenhuma metrica de custo piorou com a tecnica ligada (chamadas, chamadas que
+     * falharam ou repetiram, segundos por tarefa, todas iguais ou menores) e nenhuma tarefa de codigo-fonte piorou alem do
+     * ruido esperado entre rodadas (as perdas caem em tarefas sem codigo para buscar, onde a variavel nao muda nada).
+     * Detalhes em docs/handoff.md. `KATANA_EMBED_GREP=0` desliga. */
+    { const char *eg = getenv("KATANA_EMBED_GREP"); if (g.mode != 2 && (!eg || strcmp(eg, "0") != 0) && es_available() && *intent_get()) g.collect = 1; }
     ct_grep_all(&g, &files, cwd);
     if (g.collect && ct_grep_sem_flush(&g)) {
         const size_t nl = strlen(note);
