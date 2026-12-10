@@ -247,7 +247,7 @@ static void q4_hc_job(void *cx, int t0, int t1) {
     }
 }
 static void *q4_scr(int id, size_t n) {       /* rascunhos que so crescem */
-    static float *p[32]; static size_t cap[32];
+    static float *p[40]; static size_t cap[40];      /* ids 0..39 (o vk_qwen4exp usa ate 33) */
     if (cap[id] < n) { free(p[id]); p[id] = xalloc(n, sizeof(float)); cap[id] = n; }
     return p[id];
 }
@@ -520,21 +520,18 @@ static void q4_attn_job(void *cx, int t0, int t1) {
     const int qd = c->n_heads * c->hd, kvd = c->n_kv * c->hd;
     for (int t = t0; t < t1; t++) qn_qk_prep(j->m, j->L, j->pos0 + t, j->QG + (size_t)t * 2 * qd, j->qq + (size_t)t * qd, j->K + (size_t)t * kvd);
 }
-/* nucleo: QG/K/V ja projetados -> O [B][qd]; prep: se Xb ja esta quantizado em xqs (NULL = nao) */
-static void q4_att_core(Model *m, int l, const float *Xb, const float *QG, float *K, const float *V, float *O, int pos0, int B, XQ *xqs, int *prep_) {
+/* chaves: q/k com norma e RoPE (qq, K), k e v no cache KV, chave do indice (IK somada no bloco; bloco completo vira chave).
+   Separado do nucleo: a atencao de um token na placa (regime em que o indice ve tudo) so precisa disto na CPU */
+static void q4_att_keys(Model *m, int l, const float *Xb, const float *QG, float *K, const float *V, float *qq, int pos0, int B, XQ *xqs, int *prep) {
     const Config *c = &m->cfg;
     Q4 *q = m->q4;
     const Layer *L = &m->layers[l];
     const Q4L *Q = &q->l[l];
-    const int d = c->dim, nh = c->n_heads, hd = c->hd, kvd = c->n_kv * hd, qd = nh * hd, ih = q->ihd;
-    if (hd % 8) die("qwen4exp: largura de cabeca invalida");
-    float *qq = q4_scr(12, (size_t)B * qd), *IQ = q4_scr(13, (size_t)B * q->in * ih), *IK = q4_scr(14, (size_t)B * ih);
-    int prep0 = 0, *prep = prep_ ? prep_ : &prep0;
-    double tk = q4_tick(-1, 0);
-    mm_n(IQ, &Q->iq, Xb, xqs, prep, B, q->in * ih, d);
+    const int d = c->dim, kvd = c->n_kv * c->hd, ih = q->ihd;
+    float *IK = q4_scr(14, (size_t)B * ih);
     mm_n(IK, &Q->ik, Xb, xqs, prep, B, ih, d);
     Q4Nj nj = { m, L, QG, qq, K, pos0 };
-    if (q4_opt & QO_PAR) pool_for(q4_attn_job, &nj, B, 1); else q4_attn_job(&nj, 0, B);
+    if ((q4_opt & QO_PAR) && B > 1) pool_for(q4_attn_job, &nj, B, 1); else q4_attn_job(&nj, 0, B);
     for (int t = 0; t < B; t++) {
         const int pos = pos0 + t;
         qn_kv_put(m, L, pos, K + (size_t)t * kvd, V + (size_t)t * kvd);
@@ -549,6 +546,20 @@ static void q4_att_core(Model *m, int l, const float *Xb, const float *QG, float
             q4_rope(m, key, pos - (q->ratio - 1));
         }
     }
+}
+/* nucleo: QG/K/V ja projetados -> O [B][qd]; prep: se Xb ja esta quantizado em xqs (NULL = nao) */
+static void q4_att_core(Model *m, int l, const float *Xb, const float *QG, float *K, const float *V, float *O, int pos0, int B, XQ *xqs, int *prep_) {
+    const Config *c = &m->cfg;
+    Q4 *q = m->q4;
+    const Layer *L = &m->layers[l];
+    const Q4L *Q = &q->l[l];
+    const int d = c->dim, nh = c->n_heads, hd = c->hd, qd = nh * hd, ih = q->ihd;
+    if (hd % 8) die("qwen4exp: largura de cabeca invalida");
+    float *qq = q4_scr(12, (size_t)B * qd), *IQ = q4_scr(13, (size_t)B * q->in * ih);
+    int prep0 = 0, *prep = prep_ ? prep_ : &prep0;
+    double tk = q4_tick(-1, 0);
+    mm_n(IQ, &Q->iq, Xb, xqs, prep, B, q->in * ih, d);
+    q4_att_keys(m, l, Xb, QG, K, V, qq, pos0, B, xqs, prep);
     tk = q4_tick(QP_ATI, tk);
     int scap = q->ibudget + q->ratio;
     if (pos0 + B < scap) scap = pos0 + B;
@@ -864,7 +875,7 @@ static float *q4_forward(Model *m, const int *toks, int n, int pos0, int want_lo
     if (pos0 + n > c->ctx) die("qwen4exp: contexto cheio");
     if (pos0 == 0) {        /* conversa nova */
         memset(m->ssm, 0, (size_t)m->n_lin * dn_state_floats(c) * sizeof(float));
-        q4g.loc = 0;
+        q4g.loc = 0; q4g.kvn = 0;
         for (int i = 0; i < 8; i++) q->hist[i] = (int)q->eos;
         if (q->n_ple) memset(q->conv, 0, (size_t)(q->pk - 1) * q->ng * q->R * c->dim * sizeof(float));
     }
@@ -884,7 +895,7 @@ static float *q4_forward(Model *m, const int *toks, int n, int pos0, int want_lo
         if (i >= pf) { q4_ngram_prefetch(q, toks + i, n - i < 4096 ? n - i : 4096); pf = i + 4096; }
         const int B = n - i < bm ? n - i : bm;
         if (B == 1 && q4g.on && (q4_opt & QO_GPU) && !gpu.force_cpu && !cpu_exact && !q4_dbg.x && (n == 1 || (q4_opt & QO_ONE))) q4g_token(m, toks[i], pos0 + i, want_logits && i + 1 == n);
-        else { q4g_home(m); q4g.lgok = 0; q4_batch(m, toks + i, B, pos0 + i); }
+        else { q4g_home(m); q4g.lgok = 0; if (q4g.kvn > pos0 + i) q4g.kvn = pos0 + i; q4_batch(m, toks + i, B, pos0 + i); }
         i += B;
     }
     if (!want_logits) return NULL;
@@ -906,7 +917,7 @@ static size_t q4_state_bytes(const Model *m, int n) {
 }
 static int q4_state_io(Model *m, FILE *f, int n, int dir) {
     Q4 *q = m->q4;
-    if (!dir) q4g.loc = 0;       /* o estado lido do arquivo esta na CPU */
+    if (!dir) q4g.loc = q4g.kvn = 0;       /* o estado (e o cache KV) lido do arquivo esta na CPU */
     int na = 0;
     for (int l = 0; l < m->cfg.n_layers; l++) na += q->ratios[l] != 0;
 #define Q4_IO(p, b) ((dir ? fwrite(p, 1, b, f) : fread(p, 1, b, f)) == (size_t)(b))
