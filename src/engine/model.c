@@ -42,6 +42,7 @@ typedef struct {
     int g4;             /* arquitetura gemma4 */
     int go;             /* arquitetura gpt-oss */
     int q4e;            /* arquitetura qwen4exp (estado proprio em Model.q4) */
+    int dn_gate_sig;    /* portao do DeltaNet: 1 = sigmoide(z) com entrada limitada (qwen4exp), 0 = SiLU(z) */
     int glm;            /* arquitetura glm4 (dense): norma sanduiche, rope parcial, qkv com vies */
     int glmoe;          /* arquitetura glm4moe (MoE): pre-norm comum, rope NEOX parcial, qkv com vies, compartilhado */
     int n_nextn;        /* camadas MTP/nextn no fim do modelo (ignoradas) */
@@ -1099,7 +1100,7 @@ static void load_model(Model *m, const char *path) {
     else if (strcmp(c->arch, "deepseek2") == 0) c->rope_neox = 0;
     else if (strcmp(c->arch, "qwen35moe") == 0) { c->rope_neox = 1; c->qk_norm = 2; c->moe_norm = 1; c->attn_gated = 1; }
     else if (strcmp(c->arch, "qwen35") == 0) { c->rope_neox = 1; c->qk_norm = 2; c->attn_gated = 1; }   /* Qwen3.8 denso: DeltaNet + atencao com portao + FFN denso */
-    else if (strcmp(c->arch, "qwen4exp") == 0) { c->q4e = 1; c->rope_neox = 1; c->qk_norm = 2; c->moe_norm = 1; c->attn_gated = 1; }   /* Qwen3.8-Flash-Next */
+    else if (strcmp(c->arch, "qwen4exp") == 0) { c->q4e = 1; c->dn_gate_sig = 1; c->rope_neox = 1; c->qk_norm = 2; c->moe_norm = 1; c->attn_gated = 1; }   /* Qwen3.8-Flash-Next */
     else if (strcmp(c->arch, "gemma4") == 0) {
         c->g4 = 1; c->rope_neox = 1; c->moe_norm = 1; g_gelu = 1;
         c->emb_scale = sqrtf((float)c->dim);

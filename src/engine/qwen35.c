@@ -85,14 +85,21 @@ static void dn_recur(Model *m, const Layer *L, const float *qkv, const float *al
     pool_for(dn_job, &job, c->ssm_rank, 1);
 }
 
-/* norma RMS de cada cabeca (ssm_norm) com portao SiLU(z) */
+/* norma RMS de cada cabeca (ssm_norm) com portao: SiLU(z) ou, com c->dn_gate_sig (qwen4exp), sigmoide(z) com a
+   entrada limitada a +-60 (com -ffast-math o laco vetorizado da NaN quando expf estoura; a saida nao muda) */
 static void dn_gate(const Config *c, const Layer *L, float *o, const float *z) {
     const int dv = c->ssm_inner / c->ssm_rank;
     for (int h = 0; h < c->ssm_rank; h++) {
         float *p = o + (size_t)h * dv;
         const float *zh = z + (size_t)h * dv;
         rmsnorm(p, p, L->ssm_norm, dv, c->eps);
-        for (int i = 0; i < dv; i++) p[i] *= zh[i] / (1.0f + expf(-zh[i]));
+        if (c->dn_gate_sig)
+            for (int i = 0; i < dv; i++) {
+                float x = zh[i] < -60.0f ? -60.0f : zh[i];
+                x = x > 60.0f ? 60.0f : x;
+                p[i] *= 1.0f / (1.0f + expf(-x));
+            }
+        else for (int i = 0; i < dv; i++) p[i] *= zh[i] / (1.0f + expf(-zh[i]));
     }
 }
 

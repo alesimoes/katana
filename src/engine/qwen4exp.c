@@ -759,19 +759,10 @@ static void q4_ple(Model *m, const int *toks, float *X, int B) {
     memcpy(q->conv, W + (size_t)B * D, (size_t)S * D * sizeof(float));
 }
 
-/* ---- DeltaNet: como no qwen35, com portao sigmoide na saida ---- */
-static void q4_dn_gate(const Config *c, const Layer *L, float *o, const float *z) {
-    const int dv = c->ssm_inner / c->ssm_rank;
-    for (int h = 0; h < c->ssm_rank; h++) {
-        float *p = o + (size_t)h * dv;
-        const float *zh = z + (size_t)h * dv;
-        rmsnorm(p, p, L->ssm_norm, dv, c->eps);
-        for (int i = 0; i < dv; i++) p[i] *= q4_sig(zh[i]);
-    }
-}
+/* ---- DeltaNet: como no qwen35, com portao sigmoide na saida (dn_gate com c->dn_gate_sig) ---- */
 
 /* lote: convolucao por faixa de canais, normas e portao por token, recorrencia por cabeca com todos os tokens seguidos (o estado
-   da cabeca, 64 KB, fica na cache do nucleo). Mesmas contas do dn_conv, dn_recur e q4_dn_gate. */
+   da cabeca, 64 KB, fica na cache do nucleo). Mesmas contas do dn_conv, dn_recur e dn_gate. */
 typedef struct { const Config *c; const Layer *L; float *P, *P2, *cv, *S; const float *AL, *BE, *Z; float *O; int B, C, fase; } Q4Dj;
 #if HAVE_LOWBIT
 LB_512 static void q4_dn_step(float *S, const float *q, const float *k, const float *v, float decay, float beta, float *o, float *kv, int dk, int dv) {
@@ -844,7 +835,7 @@ static void q4_dn_job(void *cx, int i0, int i1) {
             }
         return;
     }
-    for (int t = i0; t < i1; t++) q4_dn_gate(c, j->L, j->O + (size_t)t * c->ssm_inner, j->Z + (size_t)t * c->ssm_inner);
+    for (int t = i0; t < i1; t++) dn_gate(c, j->L, j->O + (size_t)t * c->ssm_inner, j->Z + (size_t)t * c->ssm_inner);
 }
 static void q4_dn(Model *m, const Layer *L, float *P, const float *Z, const float *AL, const float *BE, float *O, int B) {
     const Config *c = &m->cfg;
@@ -1364,7 +1355,7 @@ static void q4_batch(Model *m, const int *toks, int B, int pos0) {
             else for (int t = 0; t < B; t++) {
                 dn_conv(c, L, dn_CV(m, L), P + (size_t)t * C);
                 dn_recur(m, L, P + (size_t)t * C, AL + (size_t)t * nv, BE + (size_t)t * nv, O + (size_t)t * inner);
-                q4_dn_gate(c, L, O + (size_t)t * inner, Z + (size_t)t * inner);
+                dn_gate(c, L, O + (size_t)t * inner, Z + (size_t)t * inner);
             }
             tk = q4_tick(QP_DNR, tk);
             prep = 0;
