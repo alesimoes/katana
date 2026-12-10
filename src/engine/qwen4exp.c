@@ -869,57 +869,22 @@ static void q4_moe(Model *m, int l, const float *Xb, float *out, int B, XQ *xqs,
 }
 
 #include "vk_qwen4exp.c"        /* geracao com os mixers e o DeltaNet na placa */
+static void qn_layers_n(Model *m, int l0, int l1, int pos0, int B, float *X, const int *toks, int qd);     /* src/engine/forward.c */
 
 /* ---- B tokens (B <= Q4_BMAX) a partir de pos0: deixa em m->x a entrada da projecao final do ultimo ---- */
 static void q4_batch(Model *m, const int *toks, int B, int pos0) {
     const Config *c = &m->cfg;
     Q4 *q = m->q4;
-    const int d = c->dim, D = q->R * d, C = (int)dn_channels(c), inner = c->ssm_inner, nv = c->ssm_rank;
-    static XQ xqs[Q4_BMAX];
-    float *X = q4_scr(20, (size_t)B * D), *Xb = q4_scr(21, (size_t)B * d), *Y = q4_scr(22, (size_t)B * d);
-    static float inj[Q4_BMAX * Q4_RMAX];
+    const int d = c->dim, D = q->R * d;
+    float *X = q4_scr(20, (size_t)B * D);
     q4_pw = B == 1; q4_ptok[q4_pw] += B;
     double tk = q4_tick(-1, 0);
     for (int t = 0; t < B; t++) {
         embed_row(m, X + (size_t)t * D, toks[t]);
         for (int r = 1; r < q->R; r++) memcpy(X + (size_t)t * D + (size_t)r * d, X + (size_t)t * D, d * sizeof(float));
     }
-    tk = q4_tick(QP_EMB, tk);
-    for (int l = 0; l < c->n_layers; l++) {
-        const Layer *L = &m->layers[l];
-        if (B >= 64 && (q4_opt & QO_AHEAD)) { q4_layer_ahead(m, l); q4_layer_ahead(m, l + 1); q4_layer_ahead(m, l + 2); }
-        tk = q4_tick(-1, 0);
-        if (l == q->ple_l) { q4_ple(m, toks, X, B); q4_tick(QP_PLE, tk); }
-        q4_hc_read(m, &q->l[l].att, X, B, Xb, inj);
-        if (L->lin) {
-            float *P = q4_scr(23, (size_t)B * C), *Z = q4_scr(24, (size_t)B * inner), *O = q4_scr(25, (size_t)B * inner);
-            float *AL = q4_scr(26, (size_t)B * nv), *BE = q4_scr(27, (size_t)B * nv);
-            int prep = 0;
-            tk = q4_tick(-1, 0);
-            mm_n(P, &L->wqkv, Xb, xqs, &prep, B, C, d);
-            mm_n(Z, &L->wz, Xb, xqs, &prep, B, inner, d);
-            mm_n(AL, &L->walpha, Xb, xqs, &prep, B, nv, d);
-            mm_n(BE, &L->wbeta, Xb, xqs, &prep, B, nv, d);
-            tk = q4_tick(QP_DNP, tk);
-            dn_block_n(m, L, P, Z, AL, BE, O, B, (q4_opt & QO_DN) != 0);
-            tk = q4_tick(QP_DNR, tk);
-            prep = 0;
-            mm_n(Y, &L->wssm_out, O, xqs, &prep, B, d, inner);
-            q4_tick(QP_DNO, tk);
-        } else q4_att(m, l, Xb, Y, pos0, B, xqs);
-        tk = q4_tick(-1, 0);
-        q4_hc_write(q, X, Y, inj, B, d);
-        q4_tick(QP_HCW, tk);
-        q4_hc_read(m, &q->l[l].ffn, X, B, Xb, inj);
-        if (layer_tap) for (int t = 0; t < B; t++) layer_tap(l, pos0 + t, Xb + (size_t)t * d);      /* entrada do feed-forward */
-        q4_moe(m, l, Xb, Y, B, xqs, 0);
-        tk = q4_tick(-1, 0);
-        q4_hc_write(q, X, Y, inj, B, d);
-        q4_tick(QP_HCW, tk);
-        if (q4_dbg.x)
-            for (int t = 0; t < B; t++)
-                if (pos0 + t < q4_dbg.n) memcpy(q4_dbg.x + ((size_t)(pos0 + t) * c->n_layers + l) * D, X + (size_t)t * D, D * sizeof(float));
-    }
+    q4_tick(QP_EMB, tk);
+    qn_layers_n(m, 0, c->n_layers, pos0, B, X, toks, 0);
     q4_hc_read(m, &q->out, X + (size_t)(B - 1) * D, 1, m->x, NULL);
     for (int i = 0, cl = q->ng - 1; i < B && q->n_ple; i++) {
         memmove(q->hist, q->hist + 1, (cl - 1) * sizeof(int));

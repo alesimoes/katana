@@ -278,56 +278,109 @@ static void moe_ffn_n(Model *m, const Layer *L, int l, const float *Xb, int B, f
     if (Hs > 0 && !skip_shared) moe_shared_n(m, L, Xb, B, acc, xqs);
     if (qn_prof_on) { pt1 = now_sec(); qn_prof[3] += pt1 - pt0; }     /* [3] soma dos especialistas + compartilhado */
 }
-static void qn_layers_n(Model *m, int l0, int l1, int pos0, int B, float *X) {
+/* produto do laco de camadas: mm_n na CPU ou, com qd (qwen35 denso hibrido), qd_mul com a entrada subida uma vez
+   (qd_in) para todos os produtos dela; prep volta a 0 quando a entrada muda, nos dois casos */
+static void ln_mul(int qd, float *out, const Mat *W, const float *X, XQ *xqs, int *prep, int B, int rows, int cols) {
+    if (qd) { if (!*prep) { qd_in(X, cols); *prep = 1; } qd_mul(out, W, B, rows); }
+    else mm_n(out, W, X, xqs, prep, B, rows, cols);
+}
+/* residuo: entrada normalizada de um ramo (part 0 = mixer, 1 = feed-forward) e soma da saida. qwen4exp: R ramos
+   misturados (q4_hc_read/q4_hc_write, X [B][R*dim], inj = pesos de injecao); demais: norma RMS e X += y */
+static void res_read(Model *m, int l, int part, const float *X, int B, float *Xb, float *inj) {
     const Config *c = &m->cfg;
-    double pt0 = 0, pt1 = 0;
-    const int d = c->dim, nh = c->n_heads, hd = c->hd, qd = nh * hd, kvd = c->n_kv * hd;
+    if (m->q4) { q4_hc_read(m, part ? &m->q4->l[l].ffn : &m->q4->l[l].att, X, B, Xb, inj); return; }
+    const Layer *L = &m->layers[l];
+    const int d = c->dim;
+    for (int t = 0; t < B; t++) rmsnorm(Xb + (size_t)t * d, X + (size_t)t * d, part ? L->ffn_norm : L->attn_norm, d, c->eps);
+}
+static void res_write(Model *m, float *X, const float *Y, const float *inj, int B) {
+    const int d = m->cfg.dim;
+    if (m->q4) { const double tk = q4_tick(-1, 0); q4_hc_write(m->q4, X, Y, inj, B, d); q4_tick(QP_HCW, tk); return; }
+    for (size_t i = 0; i < (size_t)B * d; i++) X[i] += Y[i];
+}
+
+/* camadas l0..l1 de B tokens a partir de pos0, em lote (cada matriz lida uma vez para os B tokens; os pares (token,
+   especialista) da camada saem num despacho so). Serve o qwen35moe na CPU (B <= GPU_BMAX), o qwen4exp (B <= Q4_BMAX,
+   toks para os n-gramas) e, com qd, o qwen35 denso hibrido (produtos na GPU, FFN denso). A atencao fica com o nucleo
+   de cada arquitetura: qn_core_n/qn_core (softmax simples) x q4_att (esparsa, softmax online em blocos). */
+static void qn_layers_n(Model *m, int l0, int l1, int pos0, int B, float *X, const int *toks, int qd) {
+    const Config *c = &m->cfg;
+    Q4 *q = m->q4;
+    double pt0 = 0, pt1 = 0, tk = 0;
+    const int d = c->dim, nh = c->n_heads, hd = c->hd, qd_ = nh * hd, kvd = c->n_kv * hd, H = c->hidden;
     const int C = (int)dn_channels(c), inner = c->ssm_inner, nv = c->ssm_rank;
-    static float *Xb, *X2, *P1, *Z, *O, *KK, *VV, *AL, *BE;
-    static XQ xqs[GPU_BMAX];
-    if (B > GPU_BMAX) die("qn_layers_n: lote grande demais");
-    if (!Xb) {
-        const size_t wide = (size_t)(C > 2 * qd ? C : 2 * qd), o = (size_t)(inner > qd ? inner : qd);
-        Xb = xalloc((size_t)GPU_BMAX * d, 4); X2 = xalloc((size_t)GPU_BMAX * d, 4);
-        P1 = xalloc(GPU_BMAX * wide, 4); Z = xalloc((size_t)GPU_BMAX * inner, 4); O = xalloc(GPU_BMAX * o, 4);
-        KK = xalloc((size_t)GPU_BMAX * kvd, 4); VV = xalloc((size_t)GPU_BMAX * kvd, 4);
-        AL = xalloc((size_t)GPU_BMAX * nv, 4); BE = xalloc((size_t)GPU_BMAX * nv, 4);
+    static float *Xb, *X2, *P1, *Z, *O, *KK, *VV, *AL, *BE, *HB, *HB2, *inj; static XQ *xqs; static int cap;
+    if (!q && !qd && B > GPU_BMAX) die("qn_layers_n: lote grande demais");
+    if (B > cap) {
+        const size_t wide = (size_t)(C > 2 * qd_ ? C : 2 * qd_), o = (size_t)(inner > qd_ ? inner : qd_);
+        free(Xb); free(X2); free(P1); free(Z); free(O); free(KK); free(VV); free(AL); free(BE); free(HB); free(HB2); free(inj); free(xqs);
+        cap = B < GPU_BMAX ? GPU_BMAX : B;
+        Xb = xalloc((size_t)cap * d, 4); X2 = xalloc((size_t)cap * d, 4);
+        P1 = xalloc(cap * wide, 4); Z = xalloc((size_t)cap * inner + 1, 4); O = xalloc(cap * o, 4);
+        KK = xalloc((size_t)cap * kvd, 4); VV = xalloc((size_t)cap * kvd, 4);
+        AL = xalloc((size_t)cap * nv + 1, 4); BE = xalloc((size_t)cap * nv + 1, 4);
+        HB = xalloc((size_t)cap * (qd ? H : 1), 4); HB2 = xalloc((size_t)cap * (qd ? H : 1), 4);
+        inj = xalloc((size_t)cap * (q ? q->R : 1), 4);
+        xqs = xalloc(cap, sizeof(XQ));
     }
     for (int l = l0; l < l1; l++) {
         const Layer *L = &m->layers[l];
         int prep = 0;
-        if (l + 1 < l1) layer_prefetch(m, l + 1);
+        if (q) {
+            if (B >= 64 && (q4_opt & QO_AHEAD)) { q4_layer_ahead(m, l); q4_layer_ahead(m, l + 1); q4_layer_ahead(m, l + 2); }
+            tk = q4_tick(-1, 0);
+            if (l == q->ple_l) { q4_ple(m, toks, X, B); q4_tick(QP_PLE, tk); }
+        } else if (!qd && l + 1 < l1) layer_prefetch(m, l + 1);
         if (qn_prof_on) pt0 = now_sec();
-        for (int t = 0; t < B; t++) rmsnorm(Xb + (size_t)t * d, X + (size_t)t * d, L->attn_norm, d, c->eps);
+        res_read(m, l, 0, X, B, Xb, inj);
         if (L->lin) {
-            if (pos0 == 0) dn_reset(m, L);
-            mm_n(P1, &L->wqkv, Xb, xqs, &prep, B, C, d);
-            mm_n(Z, &L->wz, Xb, xqs, &prep, B, inner, d);
-            mm_n(AL, &L->walpha, Xb, xqs, &prep, B, nv, d);
-            mm_n(BE, &L->wbeta, Xb, xqs, &prep, B, nv, d);
+            if (pos0 == 0 && !q) dn_reset(m, L);
+            tk = q4_tick(-1, 0);
+            ln_mul(qd, P1, &L->wqkv, Xb, xqs, &prep, B, C, d);
+            ln_mul(qd, Z, &L->wz, Xb, xqs, &prep, B, inner, d);
+            ln_mul(qd, AL, &L->walpha, Xb, xqs, &prep, B, nv, d);
+            ln_mul(qd, BE, &L->wbeta, Xb, xqs, &prep, B, nv, d);
+            tk = q4_tick(QP_DNP, tk);
             if (qn_prof_on) pt1 = now_sec();
-            dn_block_n(m, L, P1, Z, AL, BE, O, B, 1);
+            dn_block_n(m, L, P1, Z, AL, BE, O, B, q ? (q4_opt & QO_DN) != 0 : !qd);
+            tk = q4_tick(QP_DNR, tk);
             if (qn_prof_on) qn_prof[5] += now_sec() - pt1;     /* [5] conv + recorrencia + portao */
             if (qn_prof_on) { pt1 = now_sec(); qn_prof[4] += pt1 - pt0; pt0 = pt1; }     /* [4] projecoes de entrada + conv/recorrencia */
             prep = 0;
-            mm_n(X2, &L->wssm_out, O, xqs, &prep, B, d, inner);
-        } else {
-            mm_n(P1, &L->wq, Xb, xqs, &prep, B, 2 * qd, d);
-            mm_n(KK, &L->wk, Xb, xqs, &prep, B, kvd, d);
-            mm_n(VV, &L->wv, Xb, xqs, &prep, B, kvd, d);
-            if (B > 1) qn_core_n(m, L, l, pos0, B, P1, KK, VV, O);
-            else
-                for (int t = 0; t < B; t++)
-                    qn_core(m, L, l, pos0 + t, P1 + (size_t)t * 2 * qd, KK + (size_t)t * kvd, VV + (size_t)t * kvd, O + (size_t)t * qd);
+            ln_mul(qd, X2, &L->wssm_out, O, xqs, &prep, B, d, inner);
+            q4_tick(QP_DNO, tk);
+        } else if (q) q4_att(m, l, Xb, X2, pos0, B, xqs);
+        else {
+            ln_mul(qd, P1, &L->wq, Xb, xqs, &prep, B, 2 * qd_, d);
+            ln_mul(qd, KK, &L->wk, Xb, xqs, &prep, B, kvd, d);
+            ln_mul(qd, VV, &L->wv, Xb, xqs, &prep, B, kvd, d);
+            for (int b = 0; b < B; b += GPU_BMAX) {         /* a atencao em lote da CPU trabalha em blocos de GPU_BMAX */
+                const int nb = B - b < GPU_BMAX ? B - b : GPU_BMAX;
+                if (nb > 1) qn_core_n(m, L, l, pos0 + b, nb, P1 + (size_t)b * 2 * qd_, KK + (size_t)b * kvd, VV + (size_t)b * kvd, O + (size_t)b * qd_);
+                else qn_core(m, L, l, pos0 + b, P1 + (size_t)b * 2 * qd_, KK + (size_t)b * kvd, VV + (size_t)b * kvd, O + (size_t)b * qd_);
+            }
             prep = 0;
-            mm_n(X2, &L->wo, O, xqs, &prep, B, d, qd);
+            ln_mul(qd, X2, &L->wo, O, xqs, &prep, B, d, qd_);
         }
-        for (size_t i = 0; i < (size_t)B * d; i++) X[i] += X2[i];
+        res_write(m, X, X2, inj, B);
         if (qn_prof_on) { pt1 = now_sec(); qn_prof[0] += pt1 - pt0; pt0 = pt1; }     /* [0] camada de atencao/DeltaNet inteira */
-        /* feed-forward: roteamento por token, todos os pares do lote de uma vez, compartilhado em lote */
-        for (int t = 0; t < B; t++) rmsnorm(Xb + (size_t)t * d, X + (size_t)t * d, L->ffn_norm, d, c->eps);
-        if (layer_tap) for (int t = 0; t < B; t++) layer_tap(l, pos0 + t, Xb + (size_t)t * d);
-        moe_ffn_n(m, L, l, Xb, B, X, xqs, 0, NULL, NULL);
+        /* feed-forward */
+        res_read(m, l, 1, X, B, Xb, inj);
+        if (layer_tap) for (int t = 0; t < B; t++) layer_tap(l, pos0 + t, Xb + (size_t)t * d);      /* entrada do feed-forward */
+        if (q) { q4_moe(m, l, Xb, X2, B, xqs, 0); res_write(m, X, X2, inj, B); }
+        else if (L->eg) moe_ffn_n(m, L, l, Xb, B, X, xqs, 0, NULL, NULL);
+        else {      /* FFN denso */
+            prep = 0;
+            ln_mul(qd, HB, &L->w_gate, Xb, xqs, &prep, B, H, d);
+            ln_mul(qd, HB2, &L->w_up, Xb, xqs, &prep, B, H, d);
+            for (size_t i = 0; i < (size_t)B * H; i++) { const float g = HB[i]; HB[i] = g / (1.0f + expf(-g)) * HB2[i]; }
+            prep = 0;
+            ln_mul(qd, X2, &L->w_down, HB, xqs, &prep, B, d, H);
+            res_write(m, X, X2, inj, B);
+        }
+        if (q && q4_dbg.x)
+            for (int t = 0; t < B; t++)
+                if (pos0 + t < q4_dbg.n) memcpy(q4_dbg.x + ((size_t)(pos0 + t) * c->n_layers + l) * q->R * d, X + (size_t)t * q->R * d, (size_t)q->R * d * sizeof(float));
     }
 }
 
@@ -545,7 +598,7 @@ static float *forward_seq_in(Model *m, const int *toks, int n, int pos0, int wan
         while (i < n) {
             const int B = n - i < GPU_BMAX ? n - i : GPU_BMAX;
             for (int t = 0; t < B; t++) embed_row(m, X + (size_t)t * d, toks[i + t]);
-            qn_layers_n(m, 0, m->cfg.n_layers, pos0 + i, B, X);
+            qn_layers_n(m, 0, m->cfg.n_layers, pos0 + i, B, X, NULL, 0);
             i += B;
         }
         memcpy(m->x, X + (size_t)((n - 1) % GPU_BMAX) * d, d * sizeof(float));

@@ -7,7 +7,7 @@
 static struct {
     int ok, P;
     KvkBuf xin, y;
-    float *T, *X, *Xb, *X2, *P1, *Z, *O, *KK, *VV, *AL, *BE, *HB, *HB2;
+    float *T, *X;      /* o resto do rascunho do lote e do qn_layers_n */
     const float *in; int in_cols, in_up;       /* entrada corrente dos produtos e se ja subiu */
     double t_gpu, t_cpu; long passes;
 } vkqd;
@@ -20,8 +20,8 @@ static int vk_qd_build(Model *m) {
     const Config *c = &m->cfg;
     memset(&vkqd, 0, sizeof vkqd);
     if (!c->ssm_inner || c->n_expert || !gpu.vk || !vkg.coop) return 0;
-    const size_t d = c->dim, qd = (size_t)c->n_heads * c->hd, kvd = (size_t)c->n_kv * c->hd, H = c->hidden;
-    const size_t C = dn_channels(c), inner = c->ssm_inner, nv = c->ssm_rank;
+    const size_t d = c->dim, qd = (size_t)c->n_heads * c->hd, H = c->hidden;
+    const size_t C = dn_channels(c), inner = c->ssm_inner;
     size_t P = getenv("KATANA_VK_PASS") ? (size_t)atoi(getenv("KATANA_VK_PASS")) : 64;
     if (P < 2) return 0;
     if (P > 256) P = 256;
@@ -41,13 +41,9 @@ static int vk_qd_build(Model *m) {
         gpu.used = used0;
         return 0;
     }
-    const size_t wide = win > wout ? win : wout, o = inner > qd ? inner : qd;
+    const size_t wide = win > wout ? win : wout;
     vkqd.T = xalloc(wide * P, 4);
-    vkqd.X = xalloc(d * P, 4); vkqd.Xb = xalloc(d * P, 4); vkqd.X2 = xalloc(d * P, 4);
-    vkqd.P1 = xalloc((C > 2 * qd ? C : 2 * qd) * P, 4); vkqd.Z = xalloc(inner * P, 4); vkqd.O = xalloc(o * P, 4);
-    vkqd.KK = xalloc(kvd * P, 4); vkqd.VV = xalloc(kvd * P, 4);
-    vkqd.AL = xalloc(nv * P, 4); vkqd.BE = xalloc(nv * P, 4);
-    vkqd.HB = xalloc(H * P, 4); vkqd.HB2 = xalloc(H * P, 4);
+    vkqd.X = xalloc(d * P, 4);
     vkqd.P = (int)P; vkqd.ok = 1;
     fprintf(stderr, "Vulkan: prompt do qwen35 denso em lote (ate %zu tokens por passada, %.0f MB)\n", P, (gpu.used - used0) / 1048576.0);
     return 1;
@@ -83,54 +79,14 @@ static void qd_mul(float *out, const Mat *W, int B, int rows) {
     vkqd.t_cpu += now_sec() - t0;
 }
 
+static void qn_layers_n(Model *m, int l0, int l1, int pos0, int B, float *X, const int *toks, int qd);     /* src/engine/forward.c */
 static float *vk_qd_n(Model *m, const int *toks, int B, int pos0, int want_logits) {
     const Config *c = &m->cfg;
-    const int d = c->dim, nh = c->n_heads, hd = c->hd, qd = nh * hd, kvd = c->n_kv * hd, H = c->hidden;
-    const int C = (int)dn_channels(c), inner = c->ssm_inner, nv = c->ssm_rank;
+    const int d = c->dim;
     if (B < 1 || B > vkqd.P || pos0 < 0 || pos0 + B > c->ctx) die("lote fora do limite (Vulkan, qwen35 denso)");
-    float *X = vkqd.X, *Xb = vkqd.Xb, *X2 = vkqd.X2, *P1 = vkqd.P1, *Z = vkqd.Z, *O = vkqd.O, *KK = vkqd.KK, *VV = vkqd.VV;
-    float *AL = vkqd.AL, *BE = vkqd.BE, *HB = vkqd.HB, *HB2 = vkqd.HB2;
+    float *X = vkqd.X;
     for (int t = 0; t < B; t++) embed_row(m, X + (size_t)t * d, toks[t]);
-    for (int l = 0; l < c->n_layers; l++) {
-        const Layer *L = &m->layers[l];
-        for (int t = 0; t < B; t++) rmsnorm(Xb + (size_t)t * d, X + (size_t)t * d, L->attn_norm, d, c->eps);
-        qd_in(Xb, d);
-        if (L->lin) {
-            if (pos0 == 0) dn_reset(m, L);
-            qd_mul(P1, &L->wqkv, B, C);
-            qd_mul(Z, &L->wz, B, inner);
-            qd_mul(AL, &L->walpha, B, nv);
-            qd_mul(BE, &L->wbeta, B, nv);
-            for (int t = 0; t < B; t++) {
-                float *qkv = P1 + (size_t)t * C, *o = O + (size_t)t * inner;
-                dn_conv(c, L, dn_CV(m, L), qkv);
-                dn_recur(m, L, qkv, AL + (size_t)t * nv, BE + (size_t)t * nv, o);
-                dn_gate(c, L, o, Z + (size_t)t * inner);
-            }
-            qd_in(O, inner);
-            qd_mul(X2, &L->wssm_out, B, d);
-        } else {
-            qd_mul(P1, &L->wq, B, 2 * qd);
-            qd_mul(KK, &L->wk, B, kvd);
-            qd_mul(VV, &L->wv, B, kvd);
-            for (int b = 0; b < B; b += GPU_BMAX) {         /* a atencao em lote da CPU trabalha em blocos de GPU_BMAX */
-                const int nb = B - b < GPU_BMAX ? B - b : GPU_BMAX;
-                if (nb > 1) qn_core_n(m, L, l, pos0 + b, nb, P1 + (size_t)b * 2 * qd, KK + (size_t)b * kvd, VV + (size_t)b * kvd, O + (size_t)b * qd);
-                else qn_core(m, L, l, pos0 + b, P1 + (size_t)b * 2 * qd, KK + (size_t)b * kvd, VV + (size_t)b * kvd, O + (size_t)b * qd);
-            }
-            qd_in(O, qd);
-            qd_mul(X2, &L->wo, B, d);
-        }
-        for (size_t i = 0; i < (size_t)B * d; i++) X[i] += X2[i];
-        for (int t = 0; t < B; t++) rmsnorm(Xb + (size_t)t * d, X + (size_t)t * d, L->ffn_norm, d, c->eps);
-        qd_in(Xb, d);
-        qd_mul(HB, &L->w_gate, B, H);
-        qd_mul(HB2, &L->w_up, B, H);
-        for (size_t i = 0; i < (size_t)B * H; i++) { const float g = HB[i]; HB[i] = g / (1.0f + expf(-g)) * HB2[i]; }
-        qd_in(HB, H);
-        qd_mul(X2, &L->w_down, B, d);
-        for (size_t i = 0; i < (size_t)B * d; i++) X[i] += X2[i];
-    }
+    qn_layers_n(m, 0, c->n_layers, pos0, B, X, NULL, 1);
     vkqd.passes++;
     memcpy(m->x, X + (size_t)(B - 1) * d, d * sizeof(float));
     return want_logits ? cpu_head(m) : NULL;
