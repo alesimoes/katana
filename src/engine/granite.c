@@ -101,14 +101,13 @@ static void grh_dbg(const char *name, int l, const float *v, int n) {
    qn_layers_n do DeltaNet: produtos em lote, convolucao/recorrencia token a token). */
 static void grh_layers_n(Model *m, int l0, int l1, int pos0, int B, float *X) {
     const Config *c = &m->cfg;
-    const int d = c->dim, nh = c->n_heads, hd = c->hd, qd = nh * hd, kvd = c->n_kv * hd, K = c->n_used;
+    const int d = c->dim, nh = c->n_heads, hd = c->hd, qd = nh * hd, kvd = c->n_kv * hd;
     const int di = c->ssm_inner, nsh = c->ssm_rank, ng = c->ssm_groups, ds = c->ssm_state;
     const size_t d_in_proj = 2 * (size_t)di + 2 * (size_t)ng * ds + nsh, conv_dim = (size_t)di + 2 * (size_t)ng * ds;
-    const int Hs = c->n_shared * c->hidden;
     const float rs = c->residual_scale != 0.0f ? c->residual_scale : 1.0f;
     const float ascale = c->attn_scale != 0.0f ? c->attn_scale : 1.0f / sqrtf((float)hd);
     const int rhalf = hd / 2, step = c->rope_neox ? 1 : 2, gap = c->rope_neox ? rhalf : 1;
-    static float *Xb, *X2, *ZX, *O, *QQ, *KK, *VV, *HB, *HB2, *HB3, *OUTS;
+    static float *Xb, *X2, *ZX, *O, *QQ, *KK, *VV;
     static XQ xqs[GPU_BMAX];
     if (B > GPU_BMAX) die("granitehybrid: lote grande demais");
     if (!Xb) {
@@ -116,9 +115,6 @@ static void grh_layers_n(Model *m, int l0, int l1, int pos0, int B, float *X) {
         Xb = xalloc((size_t)GPU_BMAX * d, 4); X2 = xalloc((size_t)GPU_BMAX * d, 4);
         ZX = xalloc((size_t)GPU_BMAX * d_in_proj, 4); O = xalloc((size_t)GPU_BMAX * o, 4);
         QQ = xalloc((size_t)GPU_BMAX * qd, 4); KK = xalloc((size_t)GPU_BMAX * kvd, 4); VV = xalloc((size_t)GPU_BMAX * kvd, 4);
-        HB = xalloc((size_t)GPU_BMAX * (Hs + 1), 4); HB2 = xalloc((size_t)GPU_BMAX * (Hs + 1), 4);
-        HB3 = xalloc((size_t)GPU_BMAX * d, 4);
-        OUTS = xalloc((size_t)GPU_BMAX * K * d, 4);
     }
     for (int l = l0; l < l1; l++) {
         const Layer *L = &m->layers[l];
@@ -167,32 +163,8 @@ static void grh_layers_n(Model *m, int l0, int l1, int pos0, int B, float *X) {
         /* feed-forward: MoE em toda camada (roteador softmax renormalizado + especialistas compartilhados) */
         for (int t = 0; t < B; t++) rmsnorm(Xb + (size_t)t * d, X + (size_t)t * d, L->ffn_norm, d, c->eps);
         grh_dbg("ffn_norm", l, Xb, d);
-        static int ex[GPU_BMAX * MOE_KMAX], xi[GPU_BMAX * MOE_KMAX]; static float ew[GPU_BMAX * MOE_KMAX];
-        for (int t = 0; t < B; t++) {
-            memcpy(m->xb, Xb + (size_t)t * d, d * sizeof(float));
-            moe_route(m, L, l);
-            for (int j = 0; j < K; j++) { ex[t * K + j] = moe.sel[j]; xi[t * K + j] = t; ew[t * K + j] = moe.w[j]; }
-        }
-        moe_cpu_multi(m, L, ex, xi, B * K, B, Xb, OUTS);
         memset(X2, 0, (size_t)B * d * sizeof(float));
-        for (int t = 0; t < B; t++) {
-            float *x2 = X2 + (size_t)t * d;
-            for (int j = 0; j < K; j++) {
-                const float w = ew[t * K + j], *o = OUTS + (size_t)(t * K + j) * d;
-                for (int i = 0; i < d; i++) x2[i] += w * o[i];
-            }
-        }
-        grh_dbg("ffn_moe_out", l, X2, d);
-        if (Hs > 0) {
-            prep = 0;
-            matmat(HB, &L->sg, Xb, xqs, &prep, B, Hs, d);
-            matmat(HB2, &L->su, Xb, xqs, &prep, B, Hs, d);
-            for (size_t i = 0; i < (size_t)B * Hs; i++) { const float g = HB[i]; HB[i] = g / (1.0f + expf(-g)) * HB2[i]; }
-            prep = 0;
-            matmat(HB3, &L->sd, HB, xqs, &prep, B, d, Hs);
-            grh_dbg("ffn_shexp", l, HB3, d);
-            for (size_t i = 0; i < (size_t)B * d; i++) X2[i] += HB3[i];
-        }
+        moe_ffn_n(m, L, l, Xb, B, X2, xqs, 0, NULL, NULL);
         grh_dbg("ffn_out", l, X2, d);
         for (size_t i = 0; i < (size_t)B * d; i++) X[i] += rs * X2[i];
         grh_dbg("l_out", l, X, d);

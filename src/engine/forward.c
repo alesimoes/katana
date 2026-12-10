@@ -205,12 +205,63 @@ static void cpu_layers_n(Model *m, int l0, int l1, int pos0, int B, float *X) {
    lote (cada matriz lida uma vez para os B tokens; os pares (token, especialista) da camada saem num
    despacho so); convolucao, recorrencia do DeltaNet e atencao seguem token a token. X: B x dim. */
 static double qn_prof[6]; static int qn_prof_on;      /* spectime: projecoes+DeltaNet/atencao, roteador, especialistas, compartilhado */
+
+/* MoE de B tokens (B <= GPU_BMAX) sobre Xb [B][dim] ja normalizado, num despacho so para todos os pares (token,
+   especialista): acc[t] += soma dos especialistas escolhidos com os pesos do roteador, na ordem do roteador; depois,
+   se a camada tem compartilhado e !skip_shared, acc[t] += portao * compartilhado (SiLU(g)*u; portao = sigmoide de
+   shexp_gate . x, ou 1 sem shexp_gate). Roteamento: ex_in/ew_in prontos (K por token, em ordem) ou NULL = moe_route
+   sobre cada linha de Xb. xqs: lugar para Xb quantizado (o conteudo anterior nao vale mais na volta). */
+static void moe_ffn_n(Model *m, const Layer *L, int l, const float *Xb, int B, float *acc, XQ *xqs, int skip_shared,
+                      const int *ex_in, const float *ew_in) {
+    const Config *c = &m->cfg;
+    const int d = c->dim, K = c->n_used, Hs = c->n_shared * c->hidden;
+    static int ex[GPU_BMAX * MOE_KMAX], xi[GPU_BMAX * MOE_KMAX]; static float ew[GPU_BMAX * MOE_KMAX];
+    static float *OUTS, *HB, *HB2, *Y; static size_t cap_o, cap_h, cap_y;
+    double pt0 = 0, pt1 = 0;
+    if (B > GPU_BMAX || K > MOE_KMAX) die("moe_ffn_n: lote grande demais");
+    if ((size_t)GPU_BMAX * K * d > cap_o) { free(OUTS); cap_o = (size_t)GPU_BMAX * K * d; OUTS = xalloc(cap_o, 4); }
+    if ((size_t)GPU_BMAX * (Hs + 1) > cap_h) { free(HB); free(HB2); cap_h = (size_t)GPU_BMAX * (Hs + 1); HB = xalloc(cap_h, 4); HB2 = xalloc(cap_h, 4); }
+    if ((size_t)GPU_BMAX * d > cap_y) { free(Y); cap_y = (size_t)GPU_BMAX * d; Y = xalloc(cap_y, 4); }
+    if (qn_prof_on) pt0 = now_sec();
+    for (int t = 0; t < B; t++) {
+        if (!ex_in) { memcpy(m->xb, Xb + (size_t)t * d, d * sizeof(float)); moe_route(m, L, l); }
+        for (int j = 0; j < K; j++) {
+            ex[t * K + j] = ex_in ? ex_in[t * K + j] : moe.sel[j]; xi[t * K + j] = t;
+            ew[t * K + j] = ex_in ? ew_in[t * K + j] : moe.w[j];
+        }
+    }
+    if (qn_prof_on) { pt1 = now_sec(); qn_prof[1] += pt1 - pt0; pt0 = pt1; }     /* [1] roteador */
+    moe_cpu_multi(m, L, ex, xi, B * K, B, Xb, OUTS);
+    if (qn_prof_on) { pt1 = now_sec(); qn_prof[2] += pt1 - pt0; pt0 = pt1; }     /* [2] especialistas */
+    for (int t = 0; t < B; t++) {
+        float *x = acc + (size_t)t * d;
+        for (int j = 0; j < K; j++) {
+            const float w = ew[t * K + j], *o = OUTS + (size_t)(t * K + j) * d;
+            for (int i = 0; i < d; i++) x[i] += w * o[i];
+        }
+    }
+    if (Hs > 0 && !skip_shared) {
+        int prep = 0;
+        matmat(HB, &L->sg, Xb, xqs, &prep, B, Hs, d);
+        matmat(HB2, &L->su, Xb, xqs, &prep, B, Hs, d);
+        for (size_t i = 0; i < (size_t)B * Hs; i++) { const float g = HB[i]; HB[i] = g / (1.0f + expf(-g)) * HB2[i]; }
+        prep = 0;
+        matmat(Y, &L->sd, HB, xqs, &prep, B, d, Hs);
+        for (int t = 0; t < B; t++) {
+            const float *xb = Xb + (size_t)t * d, *y = Y + (size_t)t * d;
+            const float sw = L->shexp_gate ? 1.0f / (1.0f + expf(-dot(L->shexp_gate, xb, d))) : 1.0f;
+            float *x = acc + (size_t)t * d;
+            for (int i = 0; i < d; i++) x[i] += sw * y[i];
+        }
+    }
+    if (qn_prof_on) { pt1 = now_sec(); qn_prof[3] += pt1 - pt0; }     /* [3] soma dos especialistas + compartilhado */
+}
 static void qn_layers_n(Model *m, int l0, int l1, int pos0, int B, float *X) {
     const Config *c = &m->cfg;
     double pt0 = 0, pt1 = 0;
-    const int d = c->dim, nh = c->n_heads, hd = c->hd, qd = nh * hd, kvd = c->n_kv * hd, K = c->n_used;
-    const int C = (int)dn_channels(c), inner = c->ssm_inner, nv = c->ssm_rank, Hs = c->n_shared * c->hidden;
-    static float *Xb, *X2, *P1, *Z, *O, *KK, *VV, *AL, *BE, *HB, *HB2, *OUTS;
+    const int d = c->dim, nh = c->n_heads, hd = c->hd, qd = nh * hd, kvd = c->n_kv * hd;
+    const int C = (int)dn_channels(c), inner = c->ssm_inner, nv = c->ssm_rank;
+    static float *Xb, *X2, *P1, *Z, *O, *KK, *VV, *AL, *BE;
     static XQ xqs[GPU_BMAX];
     if (B > GPU_BMAX) die("qn_layers_n: lote grande demais");
     if (!Xb) {
@@ -219,8 +270,6 @@ static void qn_layers_n(Model *m, int l0, int l1, int pos0, int B, float *X) {
         P1 = xalloc(GPU_BMAX * wide, 4); Z = xalloc((size_t)GPU_BMAX * inner, 4); O = xalloc(GPU_BMAX * o, 4);
         KK = xalloc((size_t)GPU_BMAX * kvd, 4); VV = xalloc((size_t)GPU_BMAX * kvd, 4);
         AL = xalloc((size_t)GPU_BMAX * nv, 4); BE = xalloc((size_t)GPU_BMAX * nv, 4);
-        HB = xalloc((size_t)GPU_BMAX * (Hs + 1), 4); HB2 = xalloc((size_t)GPU_BMAX * (Hs + 1), 4);
-        OUTS = xalloc((size_t)GPU_BMAX * K * d, 4);
     }
     for (int l = l0; l < l1; l++) {
         const Layer *L = &m->layers[l];
@@ -261,37 +310,7 @@ static void qn_layers_n(Model *m, int l0, int l1, int pos0, int B, float *X) {
         /* feed-forward: roteamento por token, todos os pares do lote de uma vez, compartilhado em lote */
         for (int t = 0; t < B; t++) rmsnorm(Xb + (size_t)t * d, X + (size_t)t * d, L->ffn_norm, d, c->eps);
         if (layer_tap) for (int t = 0; t < B; t++) layer_tap(l, pos0 + t, Xb + (size_t)t * d);
-        static int ex[GPU_BMAX * 64], xi[GPU_BMAX * 64]; static float ew[GPU_BMAX * 64];
-        for (int t = 0; t < B; t++) {
-            memcpy(m->xb, Xb + (size_t)t * d, d * sizeof(float));
-            moe_route(m, L, l);
-            for (int j = 0; j < K; j++) { ex[t * K + j] = moe.sel[j]; xi[t * K + j] = t; ew[t * K + j] = moe.w[j]; }
-        }
-        if (qn_prof_on) { pt1 = now_sec(); qn_prof[1] += pt1 - pt0; pt0 = pt1; }     /* [1] normas + roteador */
-        moe_cpu_multi(m, L, ex, xi, B * K, B, Xb, OUTS);
-        if (qn_prof_on) { pt1 = now_sec(); qn_prof[2] += pt1 - pt0; pt0 = pt1; }     /* [2] especialistas */
-        for (int t = 0; t < B; t++) {
-            float *x = X + (size_t)t * d;
-            for (int j = 0; j < K; j++) {
-                const float w = ew[t * K + j], *o = OUTS + (size_t)(t * K + j) * d;
-                for (int i = 0; i < d; i++) x[i] += w * o[i];
-            }
-        }
-        if (Hs > 0) {
-            prep = 0;
-            matmat(HB, &L->sg, Xb, xqs, &prep, B, Hs, d);
-            matmat(HB2, &L->su, Xb, xqs, &prep, B, Hs, d);
-            for (size_t i = 0; i < (size_t)B * Hs; i++) { const float g = HB[i]; HB[i] = g / (1.0f + expf(-g)) * HB2[i]; }
-            prep = 0;
-            matmat(X2, &L->sd, HB, xqs, &prep, B, d, Hs);
-            for (int t = 0; t < B; t++) {
-                const float *xb = Xb + (size_t)t * d, *y = X2 + (size_t)t * d;
-                const float sw = L->shexp_gate ? 1.0f / (1.0f + expf(-dot(L->shexp_gate, xb, d))) : 1.0f;
-                float *x = X + (size_t)t * d;
-                for (int i = 0; i < d; i++) x[i] += sw * y[i];
-            }
-        }
-        if (qn_prof_on) { pt1 = now_sec(); qn_prof[3] += pt1 - pt0; pt0 = pt1; }     /* [3] soma dos especialistas + compartilhado */
+        moe_ffn_n(m, L, l, Xb, B, X, xqs, 0, NULL, NULL);
     }
 }
 

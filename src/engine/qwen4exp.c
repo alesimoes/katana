@@ -1243,11 +1243,7 @@ static void q4_moe(Model *m, int l, const float *Xb, float *out, int B, XQ *xqs)
     tk = q4_tick(QP_RT, tk);
     memset(out, 0, (size_t)B * d * sizeof(float));
     if (B <= GPU_BMAX && moe_int(&L->eg[0]) && moe_int(&L->eu[0]) && moe_int(&L->ed[0]) && !q4_low(&L->eg[0]) && pool.n > 1) {
-        moe_cpu_multi(m, L, ex, xi, B * K, B, Xb, OU);
-        for (int p = 0; p < B * K; p++) {
-            float *o = out + (size_t)xi[p] * d;
-            for (int i = 0; i < d; i++) o[i] += ew[p] * OU[(size_t)p * d + i];
-        }
+        moe_ffn_n(m, L, l, Xb, B, out, xqs, 1, ex, ew);
     } else {
         static int ee[Q4_BMAX * 64], beg[Q4_BMAX * 64 + 1], pt[Q4_BMAX * 64], src[Q4_BMAX * 64], of[1025];
         int ng = 0, np = 0;

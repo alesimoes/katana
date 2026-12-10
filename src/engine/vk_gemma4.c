@@ -157,7 +157,7 @@ static void vk_g4_getv(const KvkBuf *b, float *const *A, const int *n, int k, in
 static float *vk_g4_n(Model *m, const int *toks, int B, int pos0, int want_logits) {
     const Config *c = &m->cfg;
     const int d = c->dim, nh = c->n_heads, K = c->n_used, E = c->n_expert;
-    static int ex[G4_NB * MOE_KMAX], xi[G4_NB * MOE_KMAX]; static float ew[G4_NB * MOE_KMAX];
+    static int ex[G4_NB * MOE_KMAX]; static float ew[G4_NB * MOE_KMAX];
     if (B < 1 || B > vkg4.P || pos0 < 0 || pos0 + B > c->ctx) die("lote fora do limite (Vulkan, gemma4)");
     float *X = vkg4.X, *Xb = vkg4.Xb, *X2 = vkg4.X2, *Q = vkg4.Q, *KK = vkg4.KK, *VV = vkg4.VV, *O = vkg4.O;
     float *HB = vkg4.HB, *HB2 = vkg4.HB2, *YA = vkg4.YA, *YB = vkg4.YB;
@@ -291,15 +291,11 @@ static float *vk_g4_n(Model *m, const int *toks, int B, int pos0, int want_logit
                     moe_lg_ext = vkg4.LG + (size_t)(b0 + t) * E;
                     moe_route(m, L, l);
                     moe_lg_ext = NULL;
-                    for (int j = 0; j < K; j++) { ex[t * K + j] = moe.sel[j]; xi[t * K + j] = t; ew[t * K + j] = moe.w[j]; }
+                    for (int j = 0; j < K; j++) { ex[t * K + j] = moe.sel[j]; ew[t * K + j] = moe.w[j]; }
                     rmsnorm(Xb + (size_t)t * d, X + (size_t)(b0 + t) * d, L->pre_ffn2, d, c->eps);
                 }
-                moe_cpu_multi(m, L, ex, xi, nb * K, nb, Xb, vkg4.OUTS);
-                for (int t = 0; t < nb; t++) {
-                    float *yb = YB + (size_t)(b0 + t) * d;
-                    memset(yb, 0, d * sizeof(float));
-                    for (int j = 0; j < K; j++) { const float w = ew[t * K + j], *o = vkg4.OUTS + (size_t)(t * K + j) * d; for (int i = 0; i < d; i++) yb[i] += w * o[i]; }
-                }
+                memset(YB + (size_t)b0 * d, 0, (size_t)nb * d * sizeof(float));
+                moe_ffn_n(m, L, l, Xb, nb, YB + (size_t)b0 * d, NULL, 1, ex, ew);
             }
             for (int t = 0; t < B; t++) {
                 float *yb = YB + (size_t)t * d, *ya = YA + (size_t)t * d;

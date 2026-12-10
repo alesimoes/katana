@@ -13,6 +13,9 @@ static size_t dn_state_floats(const Config *c) { return (size_t)c->ssm_state * c
 static float *dn_S(Model *m, const Layer *L) { return m->ssm + (size_t)L->lin_i * dn_state_floats(&m->cfg); }
 static float *dn_CV(Model *m, const Layer *L) { return dn_S(m, L) + (size_t)m->cfg.ssm_state * m->cfg.ssm_inner; }
 static void dn_reset(Model *m, const Layer *L) { memset(dn_S(m, L), 0, dn_state_floats(&m->cfg) * sizeof(float)); }
+/* src/engine/forward.c, mais abaixo no TU: MoE de B tokens (especialistas + compartilhado), unico para todos os MoE na CPU */
+static void moe_ffn_n(Model *m, const Layer *L, int l, const float *Xb, int B, float *acc, XQ *xqs, int skip_shared,
+                      const int *ex_in, const float *ew_in);
 
 /* projecoes de um token (xb ja normalizado) */
 static void dn_proj(Model *m, const Layer *L, const float *xb, float *qkv, float *z, float *al, float *be) {
@@ -1639,16 +1642,15 @@ static void matmat(float *out, const Mat *W, const float *X, XQ *xqs, int *prepa
 static void g4_layers_n(Model *m, int pos0, int B, float *X) {
     const Config *c = &m->cfg;
     const int d = c->dim, nh = c->n_heads, K = c->n_used, Hd_max = c->hidden_dense;
-    static float *Xb, *X2, *Q, *KK, *VV, *O, *HB, *HB2, *YA, *YB, *OUTS, *PT, *PT2;
+    static float *Xb, *X2, *Q, *KK, *VV, *O, *HB, *HB2, *YA, *YB, *PT, *PT2;
     static XQ xqs[G4_NB];
-    static int ex[G4_NB * MOE_KMAX], xi[G4_NB * MOE_KMAX]; static float ew[G4_NB * MOE_KMAX];
+    static int ex[G4_NB * MOE_KMAX]; static float ew[G4_NB * MOE_KMAX];
     if (B > G4_NB) die("g4_layers_n: lote grande demais");
     if (!Xb) {
         const size_t qd = (size_t)nh * c->hd, kvd = (size_t)c->n_kv * c->hd;
         Xb = xalloc((size_t)G4_NB * d, 4); X2 = xalloc((size_t)G4_NB * d, 4); YA = xalloc((size_t)G4_NB * d, 4); YB = xalloc((size_t)G4_NB * d, 4);
         Q = xalloc(G4_NB * qd, 4); O = xalloc(G4_NB * qd, 4); KK = xalloc(G4_NB * kvd, 4); VV = xalloc(G4_NB * kvd, 4);
         HB = xalloc((size_t)G4_NB * Hd_max, 4); HB2 = xalloc((size_t)G4_NB * Hd_max, 4);
-        OUTS = xalloc((size_t)G4_NB * K * d, 4);
         if (c->ple_dim) { PT = xalloc((size_t)G4_NB * c->ple_dim, 4); PT2 = xalloc((size_t)G4_NB * d, 4); }
     }
     for (int l = 0; l < c->n_layers; l++) {
@@ -1712,14 +1714,13 @@ static void g4_layers_n(Model *m, int pos0, int B, float *X) {
                 rms_plain(m->xb, d, c->eps);
                 for (int i = 0; i < d; i++) m->xb[i] *= rs * L->router_scale[i];
                 moe_route(m, L, l);
-                for (int j = 0; j < K; j++) { ex[t * K + j] = moe.sel[j]; xi[t * K + j] = t; ew[t * K + j] = moe.w[j]; }
+                for (int j = 0; j < K; j++) { ex[t * K + j] = moe.sel[j]; ew[t * K + j] = moe.w[j]; }
                 rmsnorm(Xb + (size_t)t * d, X + (size_t)t * d, L->pre_ffn2, d, c->eps);
             }
-            moe_cpu_multi(m, L, ex, xi, B * K, B, Xb, OUTS);
+            memset(YB, 0, (size_t)B * d * sizeof(float));
+            moe_ffn_n(m, L, l, Xb, B, YB, xqs, 1, ex, ew);
             for (int t = 0; t < B; t++) {
                 float *yb = YB + (size_t)t * d, *ya = YA + (size_t)t * d;
-                memset(yb, 0, d * sizeof(float));
-                for (int j = 0; j < K; j++) { const float w = ew[t * K + j], *o = OUTS + (size_t)(t * K + j) * d; for (int i = 0; i < d; i++) yb[i] += w * o[i]; }
                 rmsnorm(yb, yb, L->post_ffn2, d, c->eps);
                 for (int i = 0; i < d; i++) ya[i] += yb[i];
             }
