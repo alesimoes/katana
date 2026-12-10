@@ -14,9 +14,9 @@
 typedef struct { Mat *w[2]; int rows[2], n, cols, ok; KvkBuf b; KvkPipe p; int rw, groups, tot; } Q4Gm;
 typedef struct { Q4Gm dA, uA, dF, uF, qkv, z, ab, out, q, k, v, o, rt, sd, sw; int sh; Mat swm; KvkBuf nA, nF; int att; } Q4Gl;
 static struct {
-    int on, loc, R, rank, d, C, inner, NV, exp, defer;     /* defer: adiamento dos frios (vk_moe_ffn_x) */     /* exp: especialistas roteados nas vagas (vk_moe_init) */
+    int on, loc, R, rank, d, C, inner, NV, exp, defer, head, lgok;      /* head: projecao final na placa; lgok: m->logits ja veio dela */     /* defer: adiamento dos frios (vk_moe_ffn_x) */     /* exp: especialistas roteados nas vagas (vk_moe_init) */
     Q4Gl *l; Q4Gm dO, uO; KvkBuf nO;
-    KvkBuf shh, shs, X, N, DN, iA, iF, U, xn, y, yc, meta, grid, qg, kb, vb, one;      /* yc: frios adiados */
+    KvkBuf shh, shs, X, N, DN, iA, iF, U, xn, y, yc, meta, grid, qg, kb, vb, one, lg;      /* yc: frios adiados */
     VkDn dn;                    /* DeltaNet de um token (qwen35.c): buffers, estado por camada linear, passo com portao sigmoide */
     KvkPipe hc[6];
     struct { uint32_t t; KvkPipe p; } pc[16]; int npc;
@@ -232,10 +232,22 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
         G->sh = !f2 && G->sd.ok && G->sw.ok;
         nsh += G->sh;
     }
+    /* projecao final (mv_*), por ultimo: com o que sobrar depois das vagas e dos opcionais; sem espaco fica na CPU (cpu_head) */
+    const size_t V = c->vocab, hbytes = gpu_mat_bytes(&m->lm_head, V, d);
+    if (q4g_common(q4g_t(&m->lm_head)) && gpu.used + resv + hbytes + V * 4 <= q4g.lim) {
+        int f2 = 0;
+        q4g.lg = q4g_buf(V * 4, &f2);
+        if (!f2) gpu_upload(&m->lm_head, V, d, "q4.head");
+        if (!f2 && m->lm_head.gbuf) {
+            q4g.head = 1;
+            if (q4g_nupl == q4g_cupl) { q4g_cupl = q4g_cupl ? 2 * q4g_cupl : 256; q4g_upl = realloc(q4g_upl, q4g_cupl * sizeof(Mat *)); if (!q4g_upl) die("sem memoria"); }
+            q4g_upl[q4g_nupl++] = &m->lm_head;
+        }
+    }
     kvk_wait();
     q4g.on = 1;
-    fprintf(stderr, "GPU: Vulkan %s - qwen4exp, geracao: mixers e DeltaNet, atencao de %d camadas, roteador de %d, compartilhado de %d%s, %.0f MB, %d produtos nos kernels comuns e %d no q4mv (%.1f s)\n",
-            I->name, natt, nrt, nsh, q4g.exp ? ", especialistas nas vagas" : "", (gpu.used - used0) / 1048576.0, q4g.nmv, q4g.nq4, now_sec() - t0);
+    fprintf(stderr, "GPU: Vulkan %s - qwen4exp, geracao: mixers e DeltaNet, atencao de %d camadas, roteador de %d, compartilhado de %d%s%s, %.0f MB, %d produtos nos kernels comuns e %d no q4mv (%.1f s)\n",
+            I->name, natt, nrt, nsh, q4g.exp ? ", especialistas nas vagas" : "", q4g.head ? ", projecao final" : "", (gpu.used - used0) / 1048576.0, q4g.nmv, q4g.nq4, now_sec() - t0);
     return 1;
 }
 
@@ -288,8 +300,8 @@ static int q4g_defer_emit(Model *m, int l) {
     return q4g_write(q4g.iF) && q4g_read(&G->dA, &G->uA, G->nA, q4g.iA, m->cfg.eps) && vk_dn_1(m, &m->layers[l], &q4g.dn, q4g.xn, q4g.y, 0);
 }
 static int q4g_defer_post(Model *m, int l) { (void)m; (void)l; return q4g_write_from(q4g.yc, q4g.iF); }
-/* um token; deixa em m->x a entrada da projecao final */
-static void q4g_token(Model *m, int tok, int pos) {
+/* um token; deixa em m->x a entrada da projecao final e, com want e a projecao na placa, os logits em m->logits (q4g.lgok) */
+static void q4g_token(Model *m, int tok, int pos, int want) {
     const Config *c = &m->cfg;
     Q4 *q = m->q4;
     const int d = c->dim, D = q->R * d, qd = c->n_heads * c->hd, kvd = c->n_kv * c->hd;
@@ -374,7 +386,16 @@ static void q4g_token(Model *m, int tok, int pos) {
             ok = kvk_buf_write_q(q4g.y, 0, Y, (size_t)d * 4) && q4g_write(q4g.iF);
         }
     }
-    ok = ok && q4g_read(&q4g.dO, &q4g.uO, q4g.nO, q4g.iA, c->eps) && kvk_buf_read(q4g.xn, 0, m->x, (size_t)d * 4);
+    ok = ok && q4g_read(&q4g.dO, &q4g.uO, q4g.nO, q4g.iA, c->eps);
+    q4g.lgok = 0;
+    if (ok && want && q4g.head) {      /* projecao final na placa, depois do mixer final; uma espera traz a entrada e os logits */
+        const Mat *W = &m->lm_head;
+        const KvkBuf rb[2] = { q4g.xn, q4g.lg };
+        void *const rd[2] = { m->x, m->logits };
+        const size_t rn[2] = { (size_t)d * 4, (size_t)c->vocab * 4 };
+        ok = vk_gmv_raw(gpu_kind(W), *(const KvkBuf *)W->gbuf, q4g.xn, q4g.lg, q4g.xn, c->vocab, d, 0, 0, W->gs, W->go, 0, 0) && kvk_buf_readv(rb, rd, rn, 2);
+        q4g.lgok = ok;
+    } else ok = ok && kvk_buf_read(q4g.xn, 0, m->x, (size_t)d * 4);
     if (!ok) die("qwen4exp: falha na execucao em Vulkan");
     q4g_pos = pos + 1;
     for (int cl = q->ng - 1; q->n_ple; ) { memmove(q->hist, q->hist + 1, (cl - 1) * sizeof(int)); q->hist[cl - 1] = tok; break; }

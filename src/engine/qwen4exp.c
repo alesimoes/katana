@@ -855,6 +855,7 @@ static void q4_batch(Model *m, const int *toks, int B, int pos0) {
 }
 
 static float *cpu_head(Model *m);
+static void logit_softcap(const Model *m, float *lg);
 static float *q4_forward(Model *m, const int *toks, int n, int pos0, int want_logits) {
     const Config *c = &m->cfg;
     Q4 *q = m->q4;
@@ -882,13 +883,13 @@ static float *q4_forward(Model *m, const int *toks, int n, int pos0, int want_lo
     for (int i = 0, pf = 0; i < n;) {
         if (i >= pf) { q4_ngram_prefetch(q, toks + i, n - i < 4096 ? n - i : 4096); pf = i + 4096; }
         const int B = n - i < bm ? n - i : bm;
-        if (B == 1 && q4g.on && (q4_opt & QO_GPU) && !gpu.force_cpu && !cpu_exact && !q4_dbg.x && (n == 1 || (q4_opt & QO_ONE))) q4g_token(m, toks[i], pos0 + i);
-        else { q4g_home(m); q4_batch(m, toks + i, B, pos0 + i); }
+        if (B == 1 && q4g.on && (q4_opt & QO_GPU) && !gpu.force_cpu && !cpu_exact && !q4_dbg.x && (n == 1 || (q4_opt & QO_ONE))) q4g_token(m, toks[i], pos0 + i, want_logits && i + 1 == n);
+        else { q4g_home(m); q4g.lgok = 0; q4_batch(m, toks + i, B, pos0 + i); }
         i += B;
     }
     if (!want_logits) return NULL;
     const double tk = q4_tick(-1, 0);
-    float *lg = cpu_head(m);
+    float *lg = q4g.lgok ? (logit_softcap(m, m->logits), m->logits) : cpu_head(m);
     q4_tick(QP_HD, tk);
     return lg;
 }
