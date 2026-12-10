@@ -744,14 +744,15 @@ static float *get_tensor(const Tensors *ts, const char *name, size_t expect, int
 
 /* matriz [rows][cols]: usa os dados quantizados direto do arquivo quando cada linha
    comeca num bloco inteiro; senao converte para float32 */
-static Mat get_mat(const Tensors *ts, const char *name, size_t rows, size_t cols, int required, size_t *count) {
+/* bf16_raw: BF16 fica cru no arquivo (produto em BF16), em vez de virar float32 na carga */
+static Mat get_mat_x(const Tensors *ts, const char *name, size_t rows, size_t cols, int required, size_t *count, int bf16_raw) {
     Mat m = {0};
     int nl = (int)strlen(name);
     for (uint64_t i = 0; i < ts->n; i++) {
         const TInfo *t = &ts->t[i];
         if (t->namelen != nl || memcmp(t->name, name, nl) != 0) continue;
-        /* BF16 vira float32 na carga, salvo KATANA_BF16_RAW=1 (fica em BF16, so CPU: produto em lowbit_bf16_dot) */
-        if (t->type == T_F32 || t->type == T_F16 || (t->type == T_BF16 && !(getenv("KATANA_BF16_RAW") && atoi(getenv("KATANA_BF16_RAW"))))) break;
+        /* BF16 vira float32 na carga, salvo bf16_raw ou KATANA_BF16_RAW=1 (fica em BF16, so CPU: produto em lowbit_bf16_dot) */
+        if (t->type == T_F32 || t->type == T_F16 || (t->type == T_BF16 && !bf16_raw && !(getenv("KATANA_BF16_RAW") && atoi(getenv("KATANA_BF16_RAW"))))) break;
         ((TInfo *)t)->used = 1;
         size_t n = 1, stride = qbytes(t->type, cols);
         if (!stride) break;
@@ -765,6 +766,38 @@ static Mat get_mat(const Tensors *ts, const char *name, size_t rows, size_t cols
     }
     m.f = get_tensor(ts, name, rows * cols, required, count);
     return m;
+}
+static Mat get_mat(const Tensors *ts, const char *name, size_t rows, size_t cols, int required, size_t *count) {
+    return get_mat_x(ts, name, rows, cols, required, count, 0);
+}
+/* matriz obrigatoria com BF16 cru (os produtos em lote e a placa leem BF16 direto) */
+static Mat get_mat_raw(const Tensors *ts, const char *name, size_t rows, size_t cols, size_t *count) {
+    return get_mat_x(ts, name, rows, cols, 1, count, 1);
+}
+/* tensor pelo nome (marca como usado) ou NULL */
+static const TInfo *find_tensor(const Tensors *ts, const char *name) {
+    const int nl = (int)strlen(name);
+    for (uint64_t i = 0; i < ts->n; i++) if (ts->t[i].namelen == nl && memcmp(ts->t[i].name, name, nl) == 0) { ts->t[i].used = 1; return &ts->t[i]; }
+    return NULL;
+}
+/* W a partir da linha r0 (sem copia) */
+static Mat mat_rows(Mat W, size_t r0, size_t cols) {
+    if (W.q) W.q += r0 * W.stride; else W.f += r0 * cols;
+    return W;
+}
+/* par de matrizes que o arquivo pode trazer fundido num tensor so (pre+sab: as linhas de a e depois as de b) ou
+   separado (pre+sa, pre+sb); fundido, cada metade aponta para as suas linhas, sem copia */
+static void get_mat_pair(const Tensors *ts, const char *pre, const char *sab, const char *sa, const char *sb,
+                         Mat *a, size_t ra, Mat *b, size_t rb, size_t cols, size_t *count) {
+    char nm[128];
+    snprintf(nm, sizeof nm, "%s%s", pre, sab);
+    if (find_tensor(ts, nm)) {
+        *a = get_mat_raw(ts, nm, ra + rb, cols, count);
+        *b = mat_rows(*a, ra, cols);
+        return;
+    }
+    snprintf(nm, sizeof nm, "%s%s", pre, sa); *a = get_mat_raw(ts, nm, ra, cols, count);
+    snprintf(nm, sizeof nm, "%s%s", pre, sb); *b = get_mat_raw(ts, nm, rb, cols, count);
 }
 
 static int dl_form_init(const char *tmpl, const Tokenizer *tk, const char *bos, const char *eos);     /* dialect_parts.c */

@@ -16,7 +16,7 @@
    Matrizes BF16 (hc, roteador, projecoes do ple) ficam no arquivo mapeado, sem copia em float32.
    Pares de projecoes da mesma entrada podem vir num tensor so, as linhas de uma depois as da outra: hc_*_down_inject
    (down, inject), attn_qkv_gate (qkv, gate) e ssm_beta_alpha (beta, alpha). A forma fundida e reconhecida pelo nome, par a
-   par e camada a camada, e cada metade vira uma matriz propria apontando para as suas linhas (q4_pair, sem copia); o resto
+   par e camada a camada, e cada metade vira uma matriz propria apontando para as suas linhas (get_mat_pair, sem copia); o resto
    do motor nao ve diferenca. */
 #define Q4_BMAX 1024             /* maior lote por passada */
 static int q4_bsize;
@@ -118,52 +118,14 @@ static void q4_config(Model *m) {
 }
 
 /* ---- carga ---- */
-static const TInfo *q4_find(const Tensors *ts, const char *name) {
-    const int nl = (int)strlen(name);
-    for (uint64_t i = 0; i < ts->n; i++) if (ts->t[i].namelen == nl && memcmp(ts->t[i].name, name, nl) == 0) { ts->t[i].used = 1; return &ts->t[i]; }
-    return NULL;
-}
-/* como get_mat, mas BF16 fica no arquivo (os produtos daqui leem BF16 direto) */
-static Mat q4_mat(Model *m, const Tensors *ts, const char *name, size_t rows, size_t cols) {
-    const TInfo *t = q4_find(ts, name);
-    if (t && t->type == T_BF16) {
-        size_t n = 1;
-        for (uint32_t i = 0; i < t->ndims; i++) n *= (size_t)t->dims[i];
-        if (n != rows * cols) { fprintf(stderr, "Tensor %s: tamanho inesperado\n", name); exit(1); }
-        if (t->base + t->offset + n * 2 > t->lim) die("tensor fora do arquivo");
-        Mat W = {0};
-        W.q = t->base + t->offset; W.type = T_BF16; W.stride = cols * 2;
-        m->n_params += n;
-        return W;
-    }
-    return get_mat(ts, name, rows, cols, 1, &m->n_params);
-}
-/* linhas r0.. de W como matriz propria (mesmo arquivo ou mesmo vetor, sem copia) */
-static Mat q4_rows(Mat W, size_t r0, size_t cols) {
-    if (W.q) W.q += r0 * W.stride; else W.f += r0 * cols;
-    return W;
-}
-/* duas projecoes da mesma entrada: um tensor so (as ra linhas de a, depois as rb de b) ou dois tensores, conforme o arquivo */
-static void q4_pair(Model *m, const Tensors *ts, const char *pre, const char *sab, const char *sa, const char *sb,
-                    Mat *a, size_t ra, Mat *b, size_t rb, size_t cols) {
-    char nm[128];
-    snprintf(nm, sizeof nm, "%s%s", pre, sab);
-    if (q4_find(ts, nm)) {
-        *a = q4_mat(m, ts, nm, ra + rb, cols);
-        *b = q4_rows(*a, ra, cols);
-        return;
-    }
-    snprintf(nm, sizeof nm, "%s%s", pre, sa); *a = q4_mat(m, ts, nm, ra, cols);
-    snprintf(nm, sizeof nm, "%s%s", pre, sb); *b = q4_mat(m, ts, nm, rb, cols);
-}
 static void q4_hc_load(Model *m, const Tensors *ts, Q4Hc *h, const char *pre, int inject) {
     const Q4 *q = m->q4;
     const size_t D = (size_t)q->R * m->cfg.dim;
     char nm[96];
     snprintf(nm, sizeof nm, "%s_norm.weight", pre); h->norm = get_tensor(ts, nm, D, 1, &m->n_params);
-    snprintf(nm, sizeof nm, "%s_up.weight", pre);   h->up = q4_mat(m, ts, nm, D, q->rank);
-    if (inject) q4_pair(m, ts, pre, "_down_inject.weight", "_down.weight", "_inject.weight", &h->down, q->rank, &h->inj, q->R, D);
-    else { snprintf(nm, sizeof nm, "%s_down.weight", pre); h->down = q4_mat(m, ts, nm, q->rank, D); }
+    snprintf(nm, sizeof nm, "%s_up.weight", pre);   h->up = get_mat_raw(ts, nm, D, q->rank, &m->n_params);
+    if (inject) get_mat_pair(ts, pre, "_down_inject.weight", "_down.weight", "_inject.weight", &h->down, q->rank, &h->inj, q->R, D, &m->n_params);
+    else { snprintf(nm, sizeof nm, "%s_down.weight", pre); h->down = get_mat_raw(ts, nm, q->rank, D, &m->n_params); }
 }
 static void q4_load(Model *m, const Tensors *ts) {
     Config *c = &m->cfg;
@@ -186,27 +148,27 @@ static void q4_load(Model *m, const Tensors *ts) {
         if (L->lin) {
             const size_t nv = c->ssm_rank, C = dn_channels(c);
             L->lin_i = m->n_lin++;
-            q4_pair(m, ts, QN(""), "attn_qkv_gate.weight", "attn_qkv.weight", "attn_gate.weight", &L->wqkv, C, &L->wz, c->ssm_inner, d);
-            q4_pair(m, ts, QN(""), "ssm_beta_alpha.weight", "ssm_beta.weight", "ssm_alpha.weight", &L->wbeta, nv, &L->walpha, nv, d);
-            L->wssm_out = q4_mat(m, ts, QN("ssm_out.weight"), d, c->ssm_inner);
+            get_mat_pair(ts, QN(""), "attn_qkv_gate.weight", "attn_qkv.weight", "attn_gate.weight", &L->wqkv, C, &L->wz, c->ssm_inner, d, &m->n_params);
+            get_mat_pair(ts, QN(""), "ssm_beta_alpha.weight", "ssm_beta.weight", "ssm_alpha.weight", &L->wbeta, nv, &L->walpha, nv, d, &m->n_params);
+            L->wssm_out = get_mat_raw(ts, QN("ssm_out.weight"), d, c->ssm_inner, &m->n_params);
             L->conv_w = get_tensor(ts, QN("ssm_conv1d.weight"), C * c->ssm_conv, 1, np);
             L->ssm_a = get_tensor(ts, QN("ssm_a"), nv, 1, np);
             L->dt_bias = get_tensor(ts, QN("ssm_dt.bias"), nv, 1, np);
             L->ssm_norm = get_tensor(ts, QN("ssm_norm.weight"), c->ssm_inner / nv, 1, np);
         } else {
-            L->wq = q4_mat(m, ts, QN("attn_q.weight"), 2 * qd, d);
-            L->wk = q4_mat(m, ts, QN("attn_k.weight"), kvd, d);
-            L->wv = q4_mat(m, ts, QN("attn_v.weight"), kvd, d);
-            L->wo = q4_mat(m, ts, QN("attn_output.weight"), d, qd);
+            L->wq = get_mat_raw(ts, QN("attn_q.weight"), 2 * qd, d, &m->n_params);
+            L->wk = get_mat_raw(ts, QN("attn_k.weight"), kvd, d, &m->n_params);
+            L->wv = get_mat_raw(ts, QN("attn_v.weight"), kvd, d, &m->n_params);
+            L->wo = get_mat_raw(ts, QN("attn_output.weight"), d, qd, &m->n_params);
             L->q_norm = get_tensor(ts, QN("attn_q_norm.weight"), c->hd, 1, np);
             L->k_norm = get_tensor(ts, QN("attn_k_norm.weight"), c->hd, 1, np);
             Q->ia = na++;
-            Q->iq = q4_mat(m, ts, QN("indexer.q_proj.weight"), (size_t)q->in * q->ihd, d);
-            Q->ik = q4_mat(m, ts, QN("indexer.k_proj.weight"), q->ihd, d);
+            Q->iq = get_mat_raw(ts, QN("indexer.q_proj.weight"), (size_t)q->in * q->ihd, d, &m->n_params);
+            Q->ik = get_mat_raw(ts, QN("indexer.k_proj.weight"), q->ihd, d, &m->n_params);
             Q->iqn = get_tensor(ts, QN("indexer.q_norm.weight"), q->ihd, 1, np);
             Q->ikn = get_tensor(ts, QN("indexer.k_norm.weight"), q->ihd, 1, np);
         }
-        L->router = q4_mat(m, ts, QN("ffn_gate_inp.weight"), E, d);
+        L->router = get_mat_raw(ts, QN("ffn_gate_inp.weight"), E, d, &m->n_params);
         const Mat g = get_mat(ts, QN("ffn_gate_exps.weight"), E * H, d, 1, np);
         const Mat u = get_mat(ts, QN("ffn_up_exps.weight"), E * H, d, 1, np);
         const Mat w = get_mat(ts, QN("ffn_down_exps.weight"), E * d, H, 1, np);
@@ -218,14 +180,14 @@ static void q4_load(Model *m, const Tensors *ts) {
             if (w.q) L->ed[e].q += e * d * w.stride; else L->ed[e].f += e * d * H;
         }
         L->w_gate = L->eg[0]; L->w_up = L->eu[0]; L->w_down = L->ed[0];
-        L->sg = q4_mat(m, ts, QN("ffn_gate_shexp.weight"), H, d);
-        L->su = q4_mat(m, ts, QN("ffn_up_shexp.weight"), H, d);
-        L->sd = q4_mat(m, ts, QN("ffn_down_shexp.weight"), d, H);
+        L->sg = get_mat_raw(ts, QN("ffn_gate_shexp.weight"), H, d, &m->n_params);
+        L->su = get_mat_raw(ts, QN("ffn_up_shexp.weight"), H, d, &m->n_params);
+        L->sd = get_mat_raw(ts, QN("ffn_down_shexp.weight"), d, H, &m->n_params);
         L->shexp_gate = get_tensor(ts, QN("ffn_gate_inp_shexp.weight"), d, 1, np);
         if (l == q->ple_l) {
             const size_t pe = (size_t)(q->ng - 1) * q->hpn * q->pd;
-            q->pkey = q4_mat(m, ts, QN("ple_key.weight"), D, pe);
-            q->pval = q4_mat(m, ts, QN("ple_value.weight"), d, pe);
+            q->pkey = get_mat_raw(ts, QN("ple_key.weight"), D, pe, &m->n_params);
+            q->pval = get_mat_raw(ts, QN("ple_value.weight"), d, pe, &m->n_params);
             q->pconv = get_tensor(ts, QN("ple_conv1d.weight"), D * q->pk, 1, np);
             q->pn_key = get_tensor(ts, QN("ple_norm_key.weight"), D, 1, np);
             q->pn_q = get_tensor(ts, QN("ple_norm_query.weight"), D, 1, np);
@@ -234,7 +196,7 @@ static void q4_load(Model *m, const Tensors *ts) {
 #undef QN
     }
     if (q->n_ple) {     /* a tabela nunca e copiada nem convertida: so o endereco no arquivo mapeado */
-        const TInfo *t = q4_find(ts, "per_layer_token_embd.weight");
+        const TInfo *t = find_tensor(ts, "per_layer_token_embd.weight");
         if (!t) die("qwen4exp: tabela de n-gramas (per_layer_token_embd) nao encontrada: falta a outra parte do modelo?");
         if (t->ndims != 2 || t->dims[0] != (uint64_t)q->pd) die("qwen4exp: tabela de n-gramas com dimensoes inesperadas");
         q->tab.type = t->type;
