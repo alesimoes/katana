@@ -5,6 +5,23 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-09): Qwen4-35B-A3B redone with the Vulkan fix - gap shrank, did not close
+
+The "slower, not faster" measurement two updates below was against a bug (Qwen4 falling back entirely to the CPU);
+the fix is the update right below this one. Owner's rule: never compare an unfinished path, so this redoes the
+comparison with the GPU actually in use on both models. Full numbers and method in `docs/comparisons.md`, section
+21 (section 20 is marked superseded, kept for the record). Short version: Qwen4 now really uses the Vulkan card
+(confirmed every round: `GPU: Vulkan ... qwen4exp, geracao: mixers e DeltaNet ...`), and the generation gap against
+Qwen3.6 **shrank from about 6-7x to about 3.4x** (clean rounds only, load 7-9, same range used as "clean" before;
+two contaminated alternations - another process on the machine, not katana, pushed load to 15-37 during this
+session - were dropped from the conclusion and kept only as a note). Qwen4's own generation speed is noisy even
+clean (5.0-12.0 tok/s across its two clean rounds, against Qwen3.6's steady ~28.5). Quality on a larger 19-task
+codebench subset (all `qa-*` and `web-*` tasks that exist, 4 of 9 `news-*`, all 7 no-internet code tasks): same
+total, 16/19 both, different tasks (Qwen4 gains `mdhtml`/`qa-units`, loses `kvstore`; an apparent `news-selic` loss
+was a setup-script network artifact, not the model) - still noise at this sample size (sign test p = 1.00). Open:
+the rest of Qwen4's dense Q8_0 path is still not on the card (only mixers/DeltaNet/attention/router/shared-expert
+are), which is the likely reason the gap did not close; a full 132-task codebench pass once speed allows it.
+
 ## Update (2026-12-09): Qwen4-35B-A3B generation goes to the Vulkan card
 
 Qwen4 fell back entirely to the CPU because the card path (`src/engine/vk_qwen4exp.c`) refused two tensor types:

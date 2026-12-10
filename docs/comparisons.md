@@ -515,3 +515,90 @@ than Qwen3.6, but the sample is too small to be a real measurement either way. P
 reported as is; whether the speed regression blocks using Qwen4 as the default is the owner's call, not made here.
 Open follow-up (not done in this session): Vulkan/CUDA support for Qwen4's Q8_0 mixers and DeltaNet, and a full
 132-task codebench pass on both models once that exists or once the CPU path is faster.
+
+**Superseded by section 21.** The Vulkan fix listed as a follow-up above was done the same day (commit `b52062a`);
+section 21 redoes this comparison with the GPU actually in use on both models. Short version: the speed gap shrank
+(about 6-7x to about 3.4x on generation) but did not close.
+
+## 21. Qwen4-35B-A3B against Qwen3.6-35B-A3B, redone with the Vulkan fix (Linux, RTX 3050 Laptop 4 GB, 2026-12-09)
+
+Section 20 measured Qwen4 falling back entirely to the CPU; that was a bug (`vk_qwen4exp.c` refused the Q8_0/F32
+tensor types Qwen4 needs on the card), fixed the same day (commit `b52062a`). This section redoes the same
+comparison with the fix in place, GPU on by default for both models, per the owner's instruction never to compare
+an unfinished path. Same method as section 20: `katana chat <model> @prompt 200 0` (greedy), the same ~500-token
+Portuguese agent-task prompt (`mdhtml` instruction plus the file stub), `KATANA_CTX=4096`, Qwen3.6's `.heat` restored
+from a snapshot before each of its rounds. Everything under `tools/heavy.sh`.
+
+**Speed.** Every round confirmed the GPU path is real now: Qwen4 prints `GPU: Vulkan ... qwen4exp, geracao: mixers e
+DeltaNet, atencao de 10 camadas, roteador de 40, compartilhado de 40, 2177 MB` (no more CPU-fallback line), and
+Qwen3.6 prints its usual `GPU: Vulkan ... grafo completo do qwen35moe ..., 2850 MB usados`. Qwen4 still has no
+`.heat` file of its own: the expert-heat mechanism (`heat_save`/`heat_load` in `src/engine/vk_dense.c`) belongs to
+the dense/qwen35moe Vulkan path; Qwen4 uses a different one (`vk_qwen4exp.c`/`q4g`) that does not write one, so
+"restore the `.heat` before each round" only applies to Qwen3.6 here - not a bug, an architecture difference.
+
+The machine was shared with two unrelated CPU-heavy builds during this session (first a `cc1plus` job, then a
+`clang++` one; neither is katana - `pgrep -af "katana agent|katana chat|katana serve"` found no real katana process
+before starting). Per the owner's standing instruction for outliers, every round measured while 1-minute load
+average was above ~15 was treated as contaminated and dropped from the conclusion, kept only as a note; the clean
+rounds were re-run once load fell back under 10 (the same range, 5-9, used as "clean" in section 20 and earlier
+sections).
+
+Dropped as contaminated (not used below, kept for the record): first full alternation A1/B1/B2/A2 at load 21.76 to
+37.42 (Qwen3.6 fell to 14.6/5.3 tok/s, Qwen4 to 7.2/4.2 and 8.3/3.6 tok/s prompt/generation - even Qwen3.6, unchanged
+code, was far below its own clean numbers, so the contamination explains it, not the model); then, in the retry, the
+B2/A2 pair at load 14.71/21.43 (Qwen3.6 fell to 5.9 tok/s generation at load 21.43). Raw lines: `speed_results2.txt`
+and the B2/A2 rows of `speed_results3.txt`, scratch only, not committed.
+
+Clean rounds kept (load 1-minute between 7.08 and 9.14, same range as section 20's clean baseline):
+
+| round | model | load (1m) | prompt tok/s | generation tok/s |
+|---|---|---|---|---|
+| A1 | Qwen3.6 | 8.11 | 54.6 | 28.8 |
+| A3 | Qwen3.6 | 9.14 | 40.7 | 28.4 |
+| B1 | Qwen4 | 7.08 | 19.2 | 5.0 |
+| B3 | Qwen4 | 8.96 | 19.9 | 12.0 |
+
+Mean generation: Qwen3.6 28.6 tok/s (28.4-28.8, tight), Qwen4 8.5 tok/s (5.0-12.0, much noisier - 2.4x spread between
+its own two clean rounds, against Qwen3.6's two clean rounds differing by 1.4%). Qwen4 is **about 3.4x slower on
+generation on average** (range 2.4x-5.8x across the two pairings) and **about 2.4x slower on prompt** (mean 47.6 x
+19.6 tok/s). Against section 20's broken measurement (about 6-7x slower under default settings, because Qwen4 never
+touched the GPU there): the fix roughly **halved the gap, but did not close it**. Qwen4's own architecture note
+(`docs/new-models.md`, "Qwen4-35B-A3B") already flagged the likely reason - the dense Q8_0 projections
+(`attn_qkv_gate` alone is 25M weights per DeltaNet layer) cost more than the routed experts, and the Vulkan fix only
+moved the mixers/DeltaNet/attention/router/shared-expert onto the card, not the rest of the dense path.
+
+**Quality (codebench, 19 of 132 tasks).** The full 132-task pass still does not fit a session at these speeds (one
+task, `c-ini-quotes`, used its full 900s budget on both models again). This time the subset is larger than section
+20's 8 tasks and covers every `qa-*` and `web-*` task that exists (4 of 4 each - there is no larger qa or web subset
+to run), 4 of the 9 `news-*` tasks, and all 7 of the original code/terminal tasks that need no internet (`mdhtml`,
+`c-ini-quotes`, `kvstore`, `ledger`, `sh-backup`, `find-port`, `log-top`): 19/132 tasks overall, not a full pass.
+
+| category (n in catalog) | tasks run | Qwen3.6 | Qwen4 |
+|---|---|---|---|
+| code (7 of 7 no-internet tasks) | mdhtml, c-ini-quotes, kvstore, ledger, sh-backup, find-port, log-top | 5/7 | 5/7 |
+| news (4 of 9) | news-kernel, news-python, news-dolar, news-selic | 4/4 | 3/4* |
+| qa (4 of 4, all that exist) | qa-math, qa-units, qa-ptbr, qa-world | 3/4 | 4/4 |
+| web (4 of 4, all that exist) | web-json, web-report, web-follow, web-longdoc | 4/4 | 4/4 |
+| **total** | 19 tasks | **16/19** | **16/19** |
+
+\* `news-selic` failed for Qwen4 only because its setup step hit `HTTP Error 304: Not Modified` (a conditional-GET
+cache artifact from fetching the same URL twice in the same session) - the agent never got a real task, 0 tool
+calls, 0 tokens. It is not a model failure; dropping it from both sides (it passed cleanly for Qwen3.6 the first
+time) gives Qwen3.6 15/18 and Qwen4 16/18 on the 18 tasks that both actually attempted.
+
+`katana codebench compare`: newly solved by Qwen4: `mdhtml`, `qa-units` (both also newly solved in section 20's
+8-task sample). Lost by Qwen4: `kvstore` (new, section 20 did not test it), `news-selic` (the artifact above, not a
+real loss). Exact sign test p = 1.00 (19 tasks, the tool's own line says to treat this as noise either way). Mean
+seconds per task: Qwen3.6 204.4, Qwen4 262.5 (ratio 1.28x, down from section 20's 1.90x - consistent with the speed
+gap shrinking). Mean tool calls: Qwen3.6 14.5, Qwen4 10.4 (fewer, same pattern as section 20). Mean generated
+tokens: Qwen3.6 1412.8, Qwen4 822.1. Wall clock for the whole run: Qwen3.6 ~65 min, Qwen4 ~83 min for 19 tasks each.
+
+**Verdict.** Speed: the Vulkan fix is real and worth keeping (Qwen4 now actually uses the GPU, and the gap went
+from about 6-7x to about 3.4x slower on generation), but it did **not** make Qwen4 competitive with Qwen3.6 on this
+card - it is still clearly slower, with much noisier generation speed round to round (5.0-12.0 tok/s clean, against
+Qwen3.6's steady ~28.5). Quality: same total (16/19 both), different tasks (Qwen4 gains `mdhtml`/`qa-units`, loses
+`kvstore`; the apparent `news-selic` loss is a setup artifact, not the model) - at 19 of 132 tasks and p=1.00 this is
+still noise, not a real quality verdict either way. Whether the remaining 3.4x speed gap blocks using Qwen4 as the
+default is the owner's call; this section only measures and reports, same as section 20. Open follow-up (not done
+here): the rest of the dense Q8_0 path on the card (would likely close more of the gap), and a full 132-task
+codebench pass once speed allows it.
