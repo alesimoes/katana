@@ -272,10 +272,9 @@ static void q4g_token(Model *m, int tok, int pos) {
                  && q4g_hc(5, q4g.shs, q4g.iF, q4g.X, 0, (uint32_t)(((size_t)q4g.R * d + 255) / 256)) && kvk_flush();
             if (!ok) break;
         }
-        q4_nosh = G->sw.ok;
         q4_lg = G->rt.ok ? xb + d : NULL;
-        q4_moe(m, l, xb, Y, 1, xqs);
-        q4_lg = NULL; q4_nosh = 0;
+        q4_moe(m, l, xb, Y, 1, xqs, G->sw.ok);
+        q4_lg = NULL;
         ok = kvk_buf_write_q(q4g.y, 0, Y, (size_t)d * 4) && q4g_write(q4g.iF);
     }
     ok = ok && q4g_read(&q4g.dO, &q4g.uO, q4g.nO, q4g.iA, c->eps) && kvk_buf_read(q4g.xn, 0, m->x, (size_t)d * 4);

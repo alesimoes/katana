@@ -265,11 +265,7 @@ static void q4_load(Model *m, const Tensors *ts) {
 
 /* sigmoide com a entrada limitada: com -ffast-math o laco vetorizado divide pela reciproca aproximada com um passo de
    Newton, que da NaN quando expf estoura (x < -88); a saida nao muda, |x| > 60 ja e 0 ou 1 em float */
-static inline float q4_sig(float x) {
-    x = x < -60.0f ? -60.0f : x;
-    x = x > 60.0f ? 60.0f : x;
-    return 1.0f / (1.0f + expf(-x));
-}
+static inline float q4_sig(float x) { return sig_lim(x); }
 static inline float q4_silu(float x) { return x * q4_sig(x); }
 
 /* ---- produtos em lote: cada linha e aberta uma vez e atende os B tokens ---- */
@@ -1208,18 +1204,9 @@ static void q4_sum_job(void *cx, int t0, int t1) {
         }
     }
 }
-typedef struct { float *G; const float *U, *X, *S; const Layer *L; float *out; int H, d, fase; } Q4Shj;
-static void q4_sh_job(void *cx, int t0, int t1) {
-    const Q4Shj *j = cx;
-    for (int t = t0; t < t1; t++) {
-        if (j->fase == 0) { for (size_t i = (size_t)t * j->H; i < (size_t)(t + 1) * j->H; i++) j->G[i] = q4_silu(j->G[i]) * j->U[i]; continue; }
-        const float w = q4_sig(dot(j->L->shexp_gate, j->X + (size_t)t * j->d, j->d));
-        for (int i = 0; i < j->d; i++) j->out[(size_t)t * j->d + i] += w * j->S[(size_t)t * j->d + i];
-    }
-}
 static const float *q4_lg;
-static int q4_nosh;         /* o compartilhado desta camada roda na placa */
-static void q4_moe(Model *m, int l, const float *Xb, float *out, int B, XQ *xqs) {
+/* skip_shared: o compartilhado desta camada roda na placa */
+static void q4_moe(Model *m, int l, const float *Xb, float *out, int B, XQ *xqs, int skip_shared) {
     const Config *c = &m->cfg;
     const Layer *L = &m->layers[l];
     const int d = c->dim, K = c->n_used, E = c->n_expert, H = c->hidden;
@@ -1242,8 +1229,9 @@ static void q4_moe(Model *m, int l, const float *Xb, float *out, int B, XQ *xqs)
     moe_lg_ext = NULL;
     tk = q4_tick(QP_RT, tk);
     memset(out, 0, (size_t)B * d * sizeof(float));
-    if (B <= GPU_BMAX && moe_int(&L->eg[0]) && moe_int(&L->eu[0]) && moe_int(&L->ed[0]) && !q4_low(&L->eg[0]) && pool.n > 1) {
-        moe_ffn_n(m, L, l, Xb, B, out, xqs, 1, ex, ew);
+    const int small = B <= GPU_BMAX && moe_int(&L->eg[0]) && moe_int(&L->eu[0]) && moe_int(&L->ed[0]) && !q4_low(&L->eg[0]) && pool.n > 1;
+    if (small) {
+        moe_ffn_n(m, L, l, Xb, B, out, xqs, skip_shared, ex, ew);
     } else {
         static int ee[Q4_BMAX * 64], beg[Q4_BMAX * 64 + 1], pt[Q4_BMAX * 64], src[Q4_BMAX * 64], of[1025];
         int ng = 0, np = 0;
@@ -1281,16 +1269,7 @@ static void q4_moe(Model *m, int l, const float *Xb, float *out, int B, XQ *xqs)
         }
     }
     tk = q4_tick(QP_ES, tk);
-    if (q4_nosh) return;
-    float *G = q4_scr(17, (size_t)B * H), *U = q4_scr(18, (size_t)B * H), *S = q4_scr(19, (size_t)B * d);
-    q4_mm(G, &L->sg, Xb, xqs, &prep, B, H, d);
-    q4_mm(U, &L->su, Xb, xqs, &prep, B, H, d);
-    Q4Shj hj = { G, U, Xb, S, L, out, H, d, 0 };
-    if (q4_opt & QO_PAR) pool_for(q4_sh_job, &hj, B, 4); else q4_sh_job(&hj, 0, B);
-    prep = 0;
-    q4_mm(S, &L->sd, G, xqs, &prep, B, d, H);
-    hj.fase = 1;
-    if (q4_opt & QO_PAR) pool_for(q4_sh_job, &hj, B, 4); else q4_sh_job(&hj, 0, B);
+    if (!skip_shared && !small) moe_shared_n(m, L, Xb, B, out, xqs);
     q4_tick(QP_SH, tk);
 }
 
@@ -1343,7 +1322,7 @@ static void q4_batch(Model *m, const int *toks, int B, int pos0) {
         q4_tick(QP_HCW, tk);
         q4_hc_read(m, &q->l[l].ffn, X, B, Xb, inj);
         if (layer_tap) for (int t = 0; t < B; t++) layer_tap(l, pos0 + t, Xb + (size_t)t * d);      /* entrada do feed-forward */
-        q4_moe(m, l, Xb, Y, B, xqs);
+        q4_moe(m, l, Xb, Y, B, xqs, 0);
         tk = q4_tick(-1, 0);
         q4_hc_write(q, X, Y, inj, B, d);
         q4_tick(QP_HCW, tk);

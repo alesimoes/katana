@@ -16,6 +16,7 @@ static void dn_reset(Model *m, const Layer *L) { memset(dn_S(m, L), 0, dn_state_
 /* src/engine/forward.c, mais abaixo no TU: MoE de B tokens (especialistas + compartilhado), unico para todos os MoE na CPU */
 static void moe_ffn_n(Model *m, const Layer *L, int l, const float *Xb, int B, float *acc, XQ *xqs, int skip_shared,
                       const int *ex_in, const float *ew_in);
+static void moe_shared_n(Model *m, const Layer *L, const float *Xb, int B, float *acc, XQ *xqs);
 
 /* projecoes de um token (xb ja normalizado) */
 static void dn_proj(Model *m, const Layer *L, const float *xb, float *qkv, float *z, float *al, float *be) {
@@ -88,20 +89,23 @@ static void dn_recur(Model *m, const Layer *L, const float *qkv, const float *al
     pool_for(dn_job, &job, c->ssm_rank, 1);
 }
 
-/* norma RMS de cada cabeca (ssm_norm) com portao: SiLU(z) ou, com c->dn_gate_sig (qwen4exp), sigmoide(z) com a
-   entrada limitada a +-60 (com -ffast-math o laco vetorizado da NaN quando expf estoura; a saida nao muda) */
+/* sigmoide com a entrada limitada a +-60: com -ffast-math o laco vetorizado divide pela reciproca aproximada com um
+   passo de Newton, que da NaN quando expf estoura (x < -88); a saida nao muda, |x| > 60 ja e 0 ou 1 em float.
+   O qwen4exp (c->dn_gate_sig) usa esta em todos os portoes; o qwen35 usa a expressao sem limite. */
+static inline float sig_lim(float x) {
+    x = x < -60.0f ? -60.0f : x;
+    x = x > 60.0f ? 60.0f : x;
+    return 1.0f / (1.0f + expf(-x));
+}
+
+/* norma RMS de cada cabeca (ssm_norm) com portao: SiLU(z) ou, com c->dn_gate_sig (qwen4exp), sigmoide(z) limitada */
 static void dn_gate(const Config *c, const Layer *L, float *o, const float *z) {
     const int dv = c->ssm_inner / c->ssm_rank;
     for (int h = 0; h < c->ssm_rank; h++) {
         float *p = o + (size_t)h * dv;
         const float *zh = z + (size_t)h * dv;
         rmsnorm(p, p, L->ssm_norm, dv, c->eps);
-        if (c->dn_gate_sig)
-            for (int i = 0; i < dv; i++) {
-                float x = zh[i] < -60.0f ? -60.0f : zh[i];
-                x = x > 60.0f ? 60.0f : x;
-                p[i] *= 1.0f / (1.0f + expf(-x));
-            }
+        if (c->dn_gate_sig) for (int i = 0; i < dv; i++) p[i] *= sig_lim(zh[i]);
         else for (int i = 0; i < dv; i++) p[i] *= zh[i] / (1.0f + expf(-zh[i]));
     }
 }
