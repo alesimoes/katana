@@ -35,8 +35,8 @@ static KvkBuf q4g_vec(const float *v, size_t n, int *fail) {
     if (!*fail && !kvk_buf_write(b, 0, v, n * 4)) *fail = 1;
     return b;
 }
-/* tipos do q4mv (os de poucos bits; os outros vao pelos mv_*) */
-static int q4g_type(uint32_t t) { return t == T_Q4_K || t == T_Q5_K || t == T_Q6_K || t == T_IQ3_S || t == T_IQ4_XS || t == T_BF16 || t == T_IQ4_NL || t == T_Q2_0 || t == T_Q8_0 || t == T_F32; }
+/* tipos do q4mv: os de poucos bits e, para as matrizes de poucas linhas, BF16, Q8_0 e F32 */
+static int q4g_type(uint32_t t) { return t == T_IQ3_S || t == T_IQ4_XS || t == T_BF16 || t == T_IQ4_NL || t == T_Q2_0 || t == T_Q8_0 || t == T_F32; }
 static int q4g_common(uint32_t t) { return t == T_F32 || t == T_BF16 || t == T_Q8_0 || t == T_Q4_K || t == T_Q5_K || t == T_Q6_K; }
 static uint32_t q4g_t(const Mat *W) { return W->q ? W->type : T_F32; }
 static Mat **q4g_upl; static int q4g_nupl, q4g_cupl;      /* matrizes que subiram pelo caminho comum (para desfazer) */
@@ -44,14 +44,14 @@ static Mat **q4g_upl; static int q4g_nupl, q4g_cupl;      /* matrizes que subira
 static Q4Gm q4g_mat(Mat *const *Ws, const size_t *rows, int k, size_t cols, int *fail, int q4mv) {
     Q4Gm g = { 0 };
     const uint32_t t = q4g_t(Ws[0]);
-    for (int i = 0; i < k; i++) if (!(t == T_F32 ? (const void *)Ws[i]->f : (const void *)Ws[i]->q) || q4g_t(Ws[i]) != t || !q4g_type(t)) { *fail = 1; return g; }
+    for (int i = 0; i < k; i++) if (!(t == T_F32 ? (const void *)Ws[i]->f : (const void *)Ws[i]->q) || q4g_t(Ws[i]) != t || !(q4g_type(t) || q4g_common(t))) { *fail = 1; return g; }
     if (*fail) return g;
     g.cols = (int)cols; g.n = k;
     for (int i = 0; i < k; i++) { g.w[i] = Ws[i]; g.rows[i] = (int)rows[i]; g.tot += (int)rows[i]; }
     /* poucas linhas (roteador 256, down dos mixers 256+4, alpha/beta 2x32, portao 1): os mv_* tem uma faixa por linha
        e ficam com a placa ociosa (medido no q4gpu: down dos mixers 4.6 -> 16.1 ms/token, roteador 0.6 -> 6.7); o q4mv,
        com um subgrupo por linha, fica com elas */
-    if (!q4mv && q4g_common(t) && gpu.vk && g.tot >= 512) {
+    if (q4g_common(t) && gpu.vk && ((!q4mv && g.tot >= 512) || !q4g_type(t))) {
         /* fundidas no arquivo, uma logo depois da outra (down+inject): sobe como uma matriz so, um despacho */
         if (k == 2 && Ws[1]->q && Ws[1]->q == Ws[0]->q + rows[0] * Ws[0]->stride) { g.n = 1; g.rows[0] = g.tot; }
         for (int i = 0; i < g.n; i++) {
@@ -66,7 +66,7 @@ static Q4Gm q4g_mat(Mat *const *Ws, const size_t *rows, int k, size_t cols, int 
         return g;
     }
     const int blk = t == T_IQ4_NL || t == T_Q8_0 || t == T_F32 ? 32 : t == T_Q2_0 ? 64 : t != T_BF16 || cols % 256 == 0 ? 256 : cols % 64 == 0 ? 64 : (int)cols;
-    if (cols % blk || (t == T_BF16 && blk % 2)) { *fail = 1; return g; }
+    if (!q4g_type(t) || cols % blk || (t == T_BF16 && blk % 2)) { *fail = 1; return g; }
     const int nb = (int)(cols / blk);
     const size_t src = t == T_BF16 ? (size_t)blk * 2 : t == T_F32 ? (size_t)blk * 4 : qbytes(t, blk), dst = (src + 3) & ~(size_t)3;
     g.rw = (int)(nb * dst / 4);
@@ -350,10 +350,13 @@ static int q4g_test(void) {
         W.type = ty[k]; W.stride = sb;
         int fail = 0;
         Mat *pw0 = &W; const size_t nr = ROWS;
-        Q4Gm g = q4g_mat(&pw0, &nr, 1, C, &fail, 1);      /* o q4mv, para todos os tipos */
+        const int viaq4 = q4g_type(ty[k]);      /* Q4_K/Q5_K/Q6_K: so pelos mv_* (abaixo) */
+        Q4Gm g = { 0 };
+        if (viaq4) g = q4g_mat(&pw0, &nr, 1, C, &fail, 1);      /* o q4mv */
         KvkBuf bx = q4g_vec(x, C, &fail), bo = q4g_buf(ROWS * 4, &fail);
         double worst = 0.0;
-        if (fail || !q4g_mv(&g, bx, bo, 0) || !kvk_buf_read(bo, 0, o, ROWS * 4)) { printf("placa, tipo %u: FALHOU (%s)\n", ty[k], kvk_error()); ok = 0; }
+        if (!viaq4) ;
+        else if (fail || !q4g_mv(&g, bx, bo, 0) || !kvk_buf_read(bo, 0, o, ROWS * 4)) { printf("placa, tipo %u: FALHOU (%s)\n", ty[k], kvk_error()); ok = 0; }
         else for (int r = 0; r < ROWS; r++) {
             double e = 0.0, mag = 0.0;
             dequant(ty[k], q + r * sb, w, C);
@@ -361,7 +364,7 @@ static int q4g_test(void) {
             const double er = fabs(o[r] - e) / mag;
             if (!(er <= worst)) worst = er;
         }
-        printf("produto na placa, tipo %u: erro relativo %.1e: %s\n", ty[k], worst, worst < 2e-6 ? "OK" : "FALHOU");
+        if (viaq4) printf("produto na placa (q4mv), tipo %u: erro relativo %.1e: %s\n", ty[k], worst, worst < 2e-6 ? "OK" : "FALHOU");
         if (!(worst < 2e-6)) ok = 0;
         /* o mesmo produto pelo caminho comum (layout entrelacado de 32 linhas, kernels mv_*, vk_gmv_raw) */
         if (ty[k] == T_BF16 || ty[k] == T_Q8_0 || ty[k] == T_F32 || ty[k] == T_Q4_K || ty[k] == T_Q5_K || ty[k] == T_Q6_K) {
