@@ -10,13 +10,14 @@ static struct { long lay, allhit, tok; double t_rd, t_route, t_cold, t_tot, t_at
 static int m_nused;
 static struct { KvkBuf hb, bt, meta, hs, *rw; KvkPipe sum, sumrms, rpipe; int sh, rt; } vkm;   /* rt: roteador na GPU (rw: pesos float32 em linhas) */   /* sh: compartilhado na GPU (linha K de bt) */
 
+static uint64_t vk_moe_lim;        /* teto da VRAM para as vagas (qwen4exp: o limite dele menos o que os opcionais pedem); 0 = gpu_budget() */
 static int vk_moe_init(Model *m) {
     const Config *c = &m->cfg;
     const size_t d = c->dim, H = c->hidden;
     const int NL = c->n_layers, E = c->n_expert, K = c->n_used;
     if (K > 16) { fprintf(stderr, "Vulkan: MoE com %d especialistas por token nao suportado\n", K); return 0; }
     vkm.sh = 0;
-    if (c->n_shared) {      /* compartilhado: so se ja subiu inteiro (par gate/up + down) */
+    if (c->n_shared && !c->q4e) {      /* compartilhado: so se ja subiu inteiro (par gate/up + down); o qwen4exp soma o dele nos ramos (q4g) */
         for (int l = 0; l < NL; l++) {
             const Layer *L = &m->layers[l];
             if (!L->sg.gbuf || !L->sg.pair || !L->sd.gbuf) { fprintf(stderr, "Vulkan: compartilhado fora da VRAM\n"); return 0; }
@@ -53,7 +54,7 @@ static int vk_moe_init(Model *m) {
         gx.bg[l] = 2 * gpu_mat_bytes(&L->w_gate, H, d); gx.bd[l] = gpu_mat_bytes(&L->w_down, d, H);
         per += gx.bg[l] + gx.bd[l];
     }
-    uint64_t budget = gpu_budget();
+    uint64_t budget = vk_moe_lim ? vk_moe_lim : gpu_budget();
     size_t avail = budget > gpu.used + ((size_t)16 << 20) ? (size_t)(budget - gpu.used - ((size_t)16 << 20)) : 0;
     if (getenv("KATANA_EXPERT_MB")) { const size_t lim = (size_t)atoll(getenv("KATANA_EXPERT_MB")) << 20; if (lim < avail) avail = lim; }
     size_t S = avail / per;

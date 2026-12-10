@@ -13,7 +13,7 @@
 typedef struct { Mat *w[2]; int rows[2], n, cols, ok; KvkBuf b; KvkPipe p; int rw, groups, tot; } Q4Gm;
 typedef struct { Q4Gm dA, uA, dF, uF, qkv, z, ab, out, q, k, v, o, rt, sd, sw; int sh; Mat swm; KvkBuf nA, nF; int att; } Q4Gl;
 static struct {
-    int on, loc, R, rank, d, C, inner, NV;
+    int on, loc, R, rank, d, C, inner, NV, exp;     /* exp: especialistas roteados nas vagas (vk_moe_init) */
     Q4Gl *l; Q4Gm dO, uO; KvkBuf nO;
     KvkBuf shh, shs, X, N, DN, iA, iF, U, xn, y, meta, grid, qg, kb, vb, one;
     VkDn dn;                    /* DeltaNet de um token (qwen35.c): buffers, estado por camada linear, passo com portao sigmoide */
@@ -172,8 +172,24 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
         memset(&q4g, 0, sizeof q4g);
         return 0;
     }
-    int natt = 0, nrt = 0;
+    /* vagas dos especialistas roteados (vk_moe_init, o mesmo cache do qwen35moe): depois dos obrigatorios, antes dos
+       opcionais. Politica: o que os opcionais pedem (atencao, roteador, compartilhado; estimado pelo layout comum) fica
+       reservado e as vagas ficam com o resto. Se o resto nao der as K vagas minimas por camada, os especialistas seguem
+       na CPU, como antes. */
     const size_t resv = (size_t)16 << 20;
+    size_t opt = 2 * resv;
+    for (int l = 0; l < c->n_layers; l++) {
+        Layer *L = &m->layers[l];
+        if (!L->lin) opt += gpu_mat_bytes(&L->wq, 2 * qd, d) + gpu_mat_bytes(&L->wk, kvd, d) + gpu_mat_bytes(&L->wv, kvd, d) + gpu_mat_bytes(&L->wo, d, qd);
+        opt += gpu_mat_bytes(&L->router, c->n_expert, d) + 2 * gpu_mat_bytes(&L->sg, c->hidden, d) + gpu_mat_bytes(&L->sd, d, c->hidden) + (d + 64) * 4;
+    }
+    if (q4g.lim > gpu.used + opt) {
+        vk_moe_lim = q4g.lim - opt;
+        q4g.exp = vk_moe_init(m);
+        vk_moe_lim = 0;
+    }
+    if (!q4g.exp) fprintf(stderr, "qwen4exp: especialistas roteados na CPU (sem VRAM para as vagas minimas)\n");
+    int natt = 0, nrt = 0;
     for (int l = 0; l < c->n_layers; l++) {        /* opcionais, enquanto couber */
         Layer *L = &m->layers[l];
         Q4Gl *G = &q4g.l[l];
@@ -215,8 +231,8 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
     }
     kvk_wait();
     q4g.on = 1;
-    fprintf(stderr, "GPU: Vulkan %s - qwen4exp, geracao: mixers e DeltaNet, atencao de %d camadas, roteador de %d, compartilhado de %d, %.0f MB, %d produtos nos kernels comuns e %d no q4mv (%.1f s)\n",
-            I->name, natt, nrt, nsh, (gpu.used - used0) / 1048576.0, q4g.nmv, q4g.nq4, now_sec() - t0);
+    fprintf(stderr, "GPU: Vulkan %s - qwen4exp, geracao: mixers e DeltaNet, atencao de %d camadas, roteador de %d, compartilhado de %d%s, %.0f MB, %d produtos nos kernels comuns e %d no q4mv (%.1f s)\n",
+            I->name, natt, nrt, nsh, q4g.exp ? ", especialistas nas vagas" : "", (gpu.used - used0) / 1048576.0, q4g.nmv, q4g.nq4, now_sec() - t0);
     return 1;
 }
 
