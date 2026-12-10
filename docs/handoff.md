@@ -5,6 +5,29 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-10, later): Qwen4 on the card - automatic VRAM budget, one-token attention, deferral A/B
+
+**Automatic budget (`q4g_setup`, owner's choice "config by free VRAM").** No fixed priority per card. After the
+mandatory parts (mixers, DeltaNet) the fixed-cost optional parts (attention, router, shared expert, and the KV cache of
+the one-token attention) are reserved; with what is left, `A`:
+- slot cost `P` = sum over layers of `2 * bytes(gate H x d) + bytes(down d x H)` (67.5 MB for Qwen4 Q4_K_M);
+  head cost `Hh` = `bytes(lm_head V x d) + V * 4` (547 MB, Q8_0);
+- `A < K * P` (K = experts per token, 8): routed experts stay on the CPU, the head gets the space;
+- `A >= K * P + Hh`: head goes up and the slots take `A - Hh` (excess beyond the minimum becomes more slots);
+- in between: slots take all of `A`, head on the CPU.
+The decision is printed (`qwen4exp: orcamento: ...`). Tested on the RTX 3050 4 GB: default budget (641 MB free ->
+slots only, 8-9 slots), `KATANA_Q4_VRAM_MB=2300` (74 MB -> experts on the CPU, head on the card) and 3350 (1124 MB ->
+"minimum slots + head" chosen; the head then does not go up because `gpu_upload` also respects the device budget,
+reported as `projecao reservada mas nao subiu`). Larger cards cannot be simulated past the physical budget here.
+`rawlogits` + 64 greedy tokens unchanged on every setting; `qwen4exp_test.sh` passes.
+
+**Step 9, one-token attention on the card (`att1f`), done.** Re-applied the reverted code. The "bug" (logits off by
+0.26 with `KATANA_EXPERT_MB=0`) was not a bug: per-layer dumps showed the residual jumps only at layer 6, position 5,
+where the router's 8th expert is a near tie (experts 231 and 44, 2e-5 apart); the card attention (which matches the
+CPU core to ~1e-6 on the same inputs at every layer and position) moves the logits by ~4e-5 and flips that choice.
+Also fixed a real overflow found on the way: `q4_scr` had 32 entries and the step used ids 32/33. 64 greedy tokens are
+now identical to the CPU with and without slots; `rawlogits` within 4e-4 of the reference.
+
 ## Update (2026-12-10): model code consolidated (qwen35 / qwen4exp / granite / gemma4 share one path)
 
 Owner rule from now on: new model code reuses or generalizes what exists, never duplicates it. Sixteen steps,
