@@ -385,6 +385,16 @@ and `--fused swap` (each pair in the wrong order) must fail: it does.
   `dequant`. On the RTX 3050 4 GB the card now takes mixers, DeltaNet, attention of 10 layers, router and shared expert
   of 40 (2177 MB) and a short generation is coherent. Speed was not formally measured.
 
+### Card path after the 2026-12-10 consolidation
+
+The card path now enters through the common `vk_setup` (device, budget, `gpu.vxb/vob`). Matrices of F32, BF16,
+Q8_0, Q4_K, Q5_K or Q6_K with 512 rows or more go up with `gpu_upload` (32-row interleaved layout) and run in the
+common `mv_*` kernels (`mv_bf16` is new); fused contiguous down+inject go up as one matrix; alpha and beta are two
+dispatches (the card wants [alpha|beta], the file stores beta then alpha). Few-row matrices and the low-bit types
+(IQ3_S, IQ4_XS, IQ4_NL, Q2_0) stay in `q4mv`. The shared expert is a gate/up pair (one dispatch writes SiLU(g)*u).
+Measured with `katana q4gpu`: 32.0 -> 17.8 ms per token on the card; card vs CPU logits max difference 2.0e-3
+(largest logit 26.8), argmax 17/17.
+
 ### Open points found while testing (not fixed)
 
 - Chat template (fixed 2026-12-09): the dialect now renders `{% generation %}` ... `{% endgeneration %}` (body only)

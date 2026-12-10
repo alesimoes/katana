@@ -5,6 +5,29 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-10): model code consolidated (qwen35 / qwen4exp / granite / gemma4 share one path)
+
+Owner rule from now on: new model code reuses or generalizes what exists, never duplicates it. Sixteen steps,
+one commit each, each checked against the binary of `b0776da` (`rawlogits` and 64 greedy tokens, Qwen4 and
+Qwen3.6, CPU and card; exact steps byte for byte, kernel changes by tolerance) plus `tools/tinymodel/qwen4exp_test.sh`.
+What is shared now:
+- `dn_gate` (`c->dn_gate_sig`: sigmoid with clamped input for qwen4exp, SiLU for qwen35), `sig_lim`, `dn_block_n`
+  (DeltaNet of B tokens, per token or batched), `qn_kv_put`, `qn_qk_prep` (q/k norm + RoPE).
+- `moe_ffn_n` / `moe_shared_n` (routed + shared experts in a batch) for qwen35moe, granite, gemma4 and qwen4exp.
+- `mm_n` (batched product, was `q4_mm`) in `src/engine/mm_n.c`; one layer loop `qn_layers_n` for qwen35moe CPU,
+  qwen4exp and the dense qwen35 hybrid prompt (`res_read`/`res_write`, `ln_mul`); attention cores stay separate.
+- Loader helpers in `model.c`: `get_mat_raw`, `mat_rows`, `get_mat_pair`, `find_tensor`.
+- Vulkan: qwen4exp goes through `gpu_setup`/`vk_setup`; matrices with >= 512 rows use `gpu_upload` and the `mv_*`
+  kernels (new `mv_bf16`); `VkDn` / `vk_dn_build` / `vk_dn_1` is the one-token DeltaNet for both models; the
+  qwen4exp shared expert is a gate/up pair like qwen35moe.
+Numeric changes (tolerance, not exact): qwen35moe CPU batch now uses `mm_n` and the batched DeltaNet (logits within
+5e-4, same top-8, same 64 tokens); granite CPU moved 1.1e-3 in the logits from `mm_n` in the shared expert (same top-8).
+Measured (RTX 3050 Laptop, `katana q4gpu`, best of 8): Qwen4 card time per token 32.0 -> 17.8 ms (Q8_0 DeltaNet and
+attention products about 2.5x faster in `mv_*`); one `katana run` of 64 tokens each, 13.8 -> 17.5 tok/s.
+Not as planned: `q4mv` keeps BF16, Q8_0 and F32 because few-row matrices (router 256, mixer down 256+4, alpha/beta
+2x32, shared gate 1) were 3 to 25 times slower in `mv_*` (one lane per row); only Q4_K/Q5_K/Q6_K left it. Untested
+paths (no model here): dense qwen35 hybrid prompt (`vk_qd_n`), gemma4 (only compiled; not a working model).
+
 ## Update (2026-12-09): Qwen4-35B-A3B redone with the Vulkan fix - gap shrank, did not close
 
 The "slower, not faster" measurement two updates below was against a bug (Qwen4 falling back entirely to the CPU);
