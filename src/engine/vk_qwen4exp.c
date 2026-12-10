@@ -14,9 +14,9 @@
 typedef struct { Mat *w[2]; int rows[2], n, cols, ok; KvkBuf b; KvkPipe p; int rw, groups, tot; } Q4Gm;
 typedef struct { Q4Gm dA, uA, dF, uF, qkv, z, ab, out, q, k, v, o, rt, sd, sw; int sh; Mat swm; KvkBuf nA, nF; int att; } Q4Gl;
 static struct {
-    int on, loc, R, rank, d, C, inner, NV, exp;     /* exp: especialistas roteados nas vagas (vk_moe_init) */
+    int on, loc, R, rank, d, C, inner, NV, exp, defer;     /* defer: adiamento dos frios (vk_moe_ffn_x) */     /* exp: especialistas roteados nas vagas (vk_moe_init) */
     Q4Gl *l; Q4Gm dO, uO; KvkBuf nO;
-    KvkBuf shh, shs, X, N, DN, iA, iF, U, xn, y, meta, grid, qg, kb, vb, one;
+    KvkBuf shh, shs, X, N, DN, iA, iF, U, xn, y, yc, meta, grid, qg, kb, vb, one;      /* yc: frios adiados */
     VkDn dn;                    /* DeltaNet de um token (qwen35.c): buffers, estado por camada linear, passo com portao sigmoide */
     KvkPipe hc[6];
     struct { uint32_t t; KvkPipe p; } pc[16]; int npc;
@@ -139,7 +139,7 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
     if (!fail && !kvk_buf_write(q4g.grid, 0, q_iq3s_grid, sizeof q_iq3s_grid)) fail = 1;
     q4g.X = q4g_buf(D * 4, &fail); q4g.N = q4g_buf(D * 4, &fail); q4g.U = q4g_buf(D * 4, &fail);
     q4g.DN = q4g_buf((q->rank + q->R) * 4, &fail); q4g.iA = q4g_buf((q->rank + q->R) * 4, &fail); q4g.iF = q4g_buf((q->rank + q->R) * 4, &fail);
-    q4g.xn = q4g_buf((d + c->n_expert) * 4, &fail); q4g.y = q4g_buf(d * 4, &fail);
+    q4g.xn = q4g_buf((d + c->n_expert) * 4, &fail); q4g.y = q4g_buf(d * 4, &fail); q4g.yc = q4g_buf(d * 4, &fail);
     q4g.meta = q4g_buf(16, &fail);
     q4g.qg = q4g_buf(2 * qd * 4, &fail); q4g.kb = q4g_buf(kvd * 4, &fail); q4g.vb = q4g_buf(kvd * 4, &fail);
     const uint32_t hid[4] = { 0, 1, 2, 3 };
@@ -190,6 +190,8 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
         vk_moe_lim = 0;
     }
     if (!q4g.exp) fprintf(stderr, "qwen4exp: especialistas roteados na CPU (sem VRAM para as vagas minimas)\n");
+    /* adiamento dos frios: no qwen4exp so com KATANA_MOE_DEFER=1 ate o A/B do codebench decidir o padrao (no qwen35moe ja e ligado) */
+    q4g.defer = q4g.exp && getenv("KATANA_MOE_DEFER") && atoi(getenv("KATANA_MOE_DEFER")) == 1;
     int natt = 0, nrt = 0;
     for (int l = 0; l < c->n_layers; l++) {        /* opcionais, enquanto couber */
         Layer *L = &m->layers[l];
@@ -277,7 +279,15 @@ static int q4g_read(const Q4Gm *dn, const Q4Gm *up, KvkBuf norm, KvkBuf inj, flo
         && q4g_hc(2, q4g.N, q4g.U, q4g.xn, eps, gd);
 }
 static void q4_att(Model *m, int l, const float *Xb, float *out, int pos0, int B, XQ *xqs);
-static int q4g_write(KvkBuf inj) { return q4g_hc(3, q4g.y, inj, q4g.X, 0, (uint32_t)(((size_t)q4g.R * q4g.d + 255) / 256)); }
+static int q4g_write_from(KvkBuf y, KvkBuf inj) { return q4g_hc(3, y, inj, q4g.X, 0, (uint32_t)(((size_t)q4g.R * q4g.d + 255) / 256)); }
+static int q4g_write(KvkBuf inj) { return q4g_write_from(q4g.y, inj); }
+/* adiamento dos frios (vk_moe_ffn_x): com a soma dos quentes em q4g.y, escreve o feed-forward da camada l - 1 nos ramos e
+   enfileira o misturador DeltaNet da camada l; os frios chegam depois em q4g.yc e entram nos ramos com os mesmos pesos (iF) */
+static int q4g_defer_emit(Model *m, int l) {
+    const Q4Gl *G = &q4g.l[l];
+    return q4g_write(q4g.iF) && q4g_read(&G->dA, &G->uA, G->nA, q4g.iA, m->cfg.eps) && vk_dn_1(m, &m->layers[l], &q4g.dn, q4g.xn, q4g.y, 0);
+}
+static int q4g_defer_post(Model *m, int l) { (void)m; (void)l; return q4g_write_from(q4g.yc, q4g.iF); }
 /* um token; deixa em m->x a entrada da projecao final */
 static void q4g_token(Model *m, int tok, int pos) {
     const Config *c = &m->cfg;
@@ -293,6 +303,7 @@ static void q4g_token(Model *m, int tok, int pos) {
     const int mt[4] = { pos, 0, 0, 0 };
     int ok = kvk_buf_write_q(q4g.X, 0, X, (size_t)D * 4) && kvk_buf_write_q(q4g.meta, 0, mt, 16);
     q4_tick(QP_EMB, tk);
+    int pre = 0;        /* o misturador desta camada ja foi para a fila (adiamento dos frios da anterior) */
     for (int l = 0; l < c->n_layers && ok; l++) {
         const Layer *L = &m->layers[l];
         Q4Gl *G = &q4g.l[l];
@@ -303,9 +314,9 @@ static void q4g_token(Model *m, int tok, int pos) {
             q4_tick(QP_PLE, tk);
             ok = ok && kvk_buf_write_q(q4g.X, 0, X, (size_t)D * 4);
         }
-        ok = ok && q4g_read(&G->dA, &G->uA, G->nA, q4g.iA, c->eps);
+        if (!pre) ok = ok && q4g_read(&G->dA, &G->uA, G->nA, q4g.iA, c->eps);
         if (L->lin) {
-            ok = ok && vk_dn_1(m, L, &q4g.dn, q4g.xn, q4g.y, 0);
+            if (!pre) ok = ok && vk_dn_1(m, L, &q4g.dn, q4g.xn, q4g.y, 0);
         } else {
             tk = q4_tick(-1, 0);
             if (G->att) {
@@ -345,11 +356,18 @@ static void q4g_token(Model *m, int tok, int pos) {
             tk = q4_tick(-1, 0);
             memcpy(gx.xn, xb, (size_t)d * sizeof(float));
             moe_lg_ext = G->rt.ok ? xb + d : NULL;
+            /* adiamento: so com o misturador seguinte todo na placa (DeltaNet; fora a camada dos n-gramas, que le o residual) */
+            const int nx = l + 1 < c->n_layers && m->layers[l + 1].lin && l + 1 != q->ple_l;
+            vk_defer_emit = q4g.defer && nx ? q4g_defer_emit : NULL;
+            vk_defer_out = q4g.yc; vk_defer_post = q4g_defer_post; vk_defer_done = 0;
             vk_moe_ffn_x(m, L, l, q4g.xn, q4g.y, 0, z);
+            vk_defer_emit = NULL; vk_defer_out = z; vk_defer_post = NULL;
             moe_lg_ext = NULL;
             q4_tick(QP_EG, tk);
-            ok = q4g_write(q4g.iF);
+            pre = vk_defer_done;
+            ok = pre || q4g_write(q4g.iF);
         } else {
+            pre = 0;
             q4_lg = G->rt.ok ? xb + d : NULL;
             q4_moe(m, l, xb, Y, 1, xqs, G->sh);
             q4_lg = NULL;

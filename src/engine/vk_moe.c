@@ -134,6 +134,15 @@ static void vk_moe_ffn_x(Model *m, const Layer *L, int l, KvkBuf in, KvkBuf out,
    camada; em troca, a GPU trabalha enquanto a CPU faz os frios. vk_defer_done avisa que o misturador ja foi. */
 static int (*vk_defer_emit)(Model *m, int l);
 static int vk_defer_done;
+/* qwen4exp: a saida do misturador seguinte ocupa out (q4g.y); os frios adiados vao para vk_defer_out (gravados, nao somados) e
+   vk_defer_post(m, l) os leva ao residual. Sem vk_defer_out, somam em out como no qwen35moe. */
+static KvkBuf vk_defer_out;
+static int (*vk_defer_post)(Model *m, int l);
+static int vk_zero(KvkBuf b, int n) {       /* zera os n primeiros floats de b, na fila */
+    static float *z; static int nz;
+    if (nz < n) { free(z); z = xalloc(n, sizeof(float)); nz = n; }
+    return kvk_buf_write_q(b, 0, z, (size_t)n * sizeof(float));
+}
 /* adiamento parcial (KATANA_MOE_DEFER_MASS=f): so os frios de menor peso, ate a fracao f da massa do roteador da
    camada, ficam para depois do misturador; os outros rodam antes, ainda sobrepostos aos quentes.
    Padrao 1 = todos os frios (decisao de 2026-12-07: o mais rapido; na configuracao do agente, 300 tokens forcados,
@@ -198,11 +207,7 @@ static void vk_moe_ffn_x(Model *m, const Layer *L, int l, KvkBuf in, KvkBuf out,
     }
     const uint32_t kg = gpu_kind(&L->eg[0]), kd = gpu_kind(&L->ed[0]);
     int ok = 1;
-    if (!acc) {         /* grava: zera out (na fila, antes das somas) */
-        static float *z0; static int nz0;
-        if (nz0 < d) { free(z0); z0 = xalloc(d, sizeof(float)); nz0 = d; }
-        ok &= kvk_buf_write_q(out, 0, z0, (size_t)d * sizeof(float));
-    }
+    if (!acc) ok &= vk_zero(out, d);        /* grava: zera out (na fila, antes das somas) */
     gprof.lay++; gprof.allhit += n_cpu == 0; m_nused = K;
     const int sh = vkm.sh && L->sg.gbuf, Kt = K + sh, mo = 6 * nh;     /* tabela das vagas, depois pesos e linhas da soma */
     for (int i = 0; i < nh; i++) {   /* gate/up: (vaga, entrada 0, saida i em hb); down: (vaga, entrada i, linha j em bt) */
@@ -286,10 +291,12 @@ static void vk_moe_ffn_x(Model *m, const Layer *L, int l, KvkBuf in, KvkBuf out,
         gprof.t_hotleft += t1 - t0; gprof.t_sync += now_sec() - t1;
     }
     if (defer) {
-        const KvkBuf sb[3] = { out, vkm.bt, vkm.meta };
+        const KvkBuf o2 = vk_defer_out.b ? vk_defer_out : out;
+        const KvkBuf sb[3] = { o2, vkm.bt, vkm.meta };
         const int pc[4] = { mo + 2 * Kh, n_cpu - n_early, d, 1 };
-        if (!kvk_dispatch(vkm.sum, sb, 3, pc, sizeof pc, (uint32_t)((d + 127) / 128), 1, 1)) die("falha na execucao em Vulkan (MoE, soma dos frios)");
-        if (vk_dstats) vk_defer_stat(m, out, l, cpu_j, n_cpu, n_early, wsum, wcold, wdef);
+        if ((vk_defer_out.b && !vk_zero(o2, d)) || !kvk_dispatch(vkm.sum, sb, 3, pc, sizeof pc, (uint32_t)((d + 127) / 128), 1, 1)
+            || (vk_defer_post && !vk_defer_post(m, l))) die("falha na execucao em Vulkan (MoE, soma dos frios)");
+        if (vk_dstats) vk_defer_stat(m, o2, l, cpu_j, n_cpu, n_early, wsum, wcold, wdef);
         return;
     }
     if (nnorm.b) {
