@@ -173,19 +173,34 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
         memset(&q4g, 0, sizeof q4g);
         return 0;
     }
-    /* vagas dos especialistas roteados (vk_moe_init, o mesmo cache do qwen35moe): depois dos obrigatorios, antes dos
-       opcionais. Politica: o que os opcionais pedem (atencao, roteador, compartilhado; estimado pelo layout comum) fica
-       reservado e as vagas ficam com o resto. Se o resto nao der as K vagas minimas por camada, os especialistas seguem
-       na CPU, como antes. */
+    /* Orcamento automatico pela VRAM livre (nenhuma prioridade fixa por placa). Depois dos obrigatorios (mixers e
+       DeltaNet, ja na placa) ficam reservados os opcionais de custo fixo (atencao, roteador, compartilhado; estimados pelo
+       layout comum). Com o que sobra (A = lim - usado - opcionais - 16 MB de folga do vk_moe_init):
+         custo de uma vaga  P = soma por camada de 2 * bytes(gate H x d) + bytes(down d x H)   (gate/up intercalados + down)
+         custo da projecao  Hh = bytes(lm_head V x d) + V * 4                                   (pesos + logits float)
+       1) A < K * P (K = especialistas por token): sem as vagas minimas; especialistas na CPU, a projecao fica com tudo.
+       2) A >= K * P + Hh: a projecao entra; as vagas ficam com A - Hh (S = (A - Hh) / P, ate E), ou seja o excedente
+          depois do minimo e da projecao vira cache maior de especialistas.
+       3) K * P <= A < K * P + Hh: a projecao nao cabe junto do minimo; as vagas ficam com A inteiro, projecao na CPU.
+       Ex. Qwen4-35B-A3B Q4_K_M: P ~ 40 camadas * ~1.7 MB ~ 68 MB por vaga; Hh ~ 0.66 GB em Q8_0 (o log mostra os valores). */
     const size_t resv = (size_t)16 << 20;
-    size_t opt = 2 * resv;
+    size_t opt = 2 * resv, per = 0;
     for (int l = 0; l < c->n_layers; l++) {
         Layer *L = &m->layers[l];
         if (!L->lin) opt += gpu_mat_bytes(&L->wq, 2 * qd, d) + gpu_mat_bytes(&L->wk, kvd, d) + gpu_mat_bytes(&L->wv, kvd, d) + gpu_mat_bytes(&L->wo, d, qd);
         opt += gpu_mat_bytes(&L->router, c->n_expert, d) + 2 * gpu_mat_bytes(&L->sg, c->hidden, d) + gpu_mat_bytes(&L->sd, d, c->hidden) + (d + 64) * 4;
+        per += 2 * gpu_mat_bytes(&L->w_gate, c->hidden, d) + gpu_mat_bytes(&L->w_down, d, c->hidden);
     }
-    if (q4g.lim > gpu.used + opt) {
-        vk_moe_lim = q4g.lim - opt;
+    const size_t V = c->vocab, hbytes = gpu_mat_bytes(&m->lm_head, V, d), hcost = hbytes + V * 4;
+    const int hok = q4g_common(q4g_t(&m->lm_head));
+    const size_t A = q4g.lim > gpu.used + opt + resv ? q4g.lim - gpu.used - opt - resv : 0, kmin = (size_t)c->n_used * per;
+    size_t hresv = 0;
+    if (hok && A >= kmin + hcost) hresv = hcost;
+    fprintf(stderr, "qwen4exp: orcamento: %.0f MB livres depois dos opcionais, vaga %.1f MB (minimo %d = %.0f MB), projecao %.0f MB: %s\n",
+            A / 1048576.0, per / 1048576.0, c->n_used, kmin / 1048576.0, hcost / 1048576.0,
+            A < kmin ? "especialistas na CPU" : hresv ? "vagas minimas, projecao e o resto em vagas" : "so vagas (projecao nao cabe)");
+    if (A >= kmin) {
+        vk_moe_lim = q4g.lim - opt - hresv;
         q4g.exp = vk_moe_init(m);
         vk_moe_lim = 0;
     }
@@ -232,9 +247,8 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
         G->sh = !f2 && G->sd.ok && G->sw.ok;
         nsh += G->sh;
     }
-    /* projecao final (mv_*), por ultimo: com o que sobrar depois das vagas e dos opcionais; sem espaco fica na CPU (cpu_head) */
-    const size_t V = c->vocab, hbytes = gpu_mat_bytes(&m->lm_head, V, d);
-    if (q4g_common(q4g_t(&m->lm_head)) && gpu.used + resv + hbytes + V * 4 <= q4g.lim) {
+    /* projecao final (mv_*), por ultimo: no espaco reservado pelo orcamento acima (ou no que sobrar); sem espaco fica na CPU (cpu_head) */
+    if (hok && gpu.used + resv + hcost <= q4g.lim) {
         int f2 = 0;
         q4g.lg = q4g_buf(V * 4, &f2);
         if (!f2) gpu_upload(&m->lm_head, V, d, "q4.head");
@@ -244,6 +258,8 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
             q4g_upl[q4g_nupl++] = &m->lm_head;
         }
     }
+    if (hresv && !q4g.head) fprintf(stderr, "qwen4exp: projecao reservada mas nao subiu (usado %.0f + %.0f MB, teto %.0f MB; %s)\n",
+                                     gpu.used / 1048576.0, hcost / 1048576.0, q4g.lim / 1048576.0, kvk_error());
     kvk_wait();
     q4g.on = 1;
     fprintf(stderr, "GPU: Vulkan %s - qwen4exp, geracao: mixers e DeltaNet, atencao de %d camadas, roteador de %d, compartilhado de %d%s%s, %.0f MB, %d produtos nos kernels comuns e %d no q4mv (%.1f s)\n",
