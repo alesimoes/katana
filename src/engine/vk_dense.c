@@ -436,9 +436,9 @@ static int vk_batch_supported(const Model *m) {
             const Layer *L = &m->layers[l];
             if (L->bo || !L->eg) return 0;
             const Mat *ms[4] = { &L->wq, &L->wk, &L->wv, &L->wo };
-            for (int i = 0; i < 4; i++) if (ms[i]->gs != 1 || !ms[i]->gbuf || gpu_kind(ms[i]) == T_Q2_K) return 0;
-            if (gpu_kind(&L->eg[0]) == T_Q2_K || gpu_kind(&L->ed[0]) == T_Q2_K) return 0;
-            if (c->n_shared && (!L->sg.gbuf || !L->sg.pair || !L->sd.gbuf || gpu_kind(&L->sg) == T_Q2_K || gpu_kind(&L->sd) == T_Q2_K
+            for (int i = 0; i < 4; i++) if (ms[i]->gs != 1 || !ms[i]->gbuf || !gpu_mm_kind(ms[i])) return 0;
+            if (!gpu_mm_kind(&L->eg[0]) || !gpu_mm_kind(&L->ed[0])) return 0;
+            if (c->n_shared && (!L->sg.gbuf || !L->sg.pair || !L->sd.gbuf || !gpu_mm_kind(&L->sg) || !gpu_mm_kind(&L->sd)
                                 || L->sd.gs != 1)) return 0;
         }
         return 1;
@@ -449,7 +449,7 @@ static int vk_batch_supported(const Model *m) {
         const Mat *ms[5] = { &L->wq, &L->wk, &L->wv, &L->wo, &L->w_down };
         for (int i = 0; i < 5; i++) if (ms[i]->gs != 1 || !ms[i]->gbuf) return 0;
         const Mat *all[6] = { &L->wq, &L->wk, &L->wv, &L->wo, &L->w_gate, &L->w_down };    /* o mm.comp nao tem Q2_K */
-        for (int i = 0; i < 6; i++) if (gpu_kind(all[i]) == T_Q2_K) return 0;
+        for (int i = 0; i < 6; i++) if (!gpu_mm_kind(all[i])) return 0;
     }
     return 1;
 }

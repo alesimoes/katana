@@ -482,12 +482,12 @@ static void *vk_wbuf(const uint32_t *host, size_t bytes) {
     return p;
 }
 
-static const uint32_t *vk_spv[7]; static size_t vk_spv_n[7];
-static KvkPipe vk_pipe[7][9];      /* [tipo][nseg]: criados sob demanda */
+static const uint32_t *vk_spv[8]; static size_t vk_spv_n[8];
+static KvkPipe vk_pipe[8][9];      /* [tipo][nseg]: criados sob demanda */
 
-static int vk_kind_idx(uint32_t kind) { return kind == T_F32 ? 0 : kind == T_Q8_0 ? 1 : kind == T_Q4_K ? 2 : kind == T_Q5_K ? 3 : kind == T_Q2_K ? 5 : kind == T_Q5_1 ? 6 : 4; }
+static int vk_kind_idx(uint32_t kind) { return kind == T_F32 ? 0 : kind == T_Q8_0 ? 1 : kind == T_Q4_K ? 2 : kind == T_Q5_K ? 3 : kind == T_Q2_K ? 5 : kind == T_Q5_1 ? 6 : kind == T_BF16 ? 7 : 4; }
 
-static KvkPipe vk_pipe2[7][9];     /* mesmos kernels com NR=2 (par gate/up) */
+static KvkPipe vk_pipe2[8][9];     /* mesmos kernels com NR=2 (par gate/up) */
 static int vk_nmat, vk_mx, vk_mo, vk_mcol;     /* modo de varias matrizes (vk_gmv_multi) */
 
 /* ---------- adaptador de baixo posto (especializacao) em tempo de execucao ----------
@@ -569,10 +569,11 @@ static int vk_gmv_raw(uint32_t kind, KvkBuf wb, KvkBuf x, KvkBuf out, KvkBuf bia
         vk_spv[4] = mv_q6k_spv; vk_spv_n[4] = sizeof mv_q6k_spv;
         vk_spv[5] = mv_q2k_spv; vk_spv_n[5] = sizeof mv_q2k_spv;
         vk_spv[6] = mv_q51_spv; vk_spv_n[6] = sizeof mv_q51_spv;
+        vk_spv[7] = mv_bf16_spv; vk_spv_n[7] = sizeof mv_bf16_spv;
     }
     const int ki = vk_kind_idx(kind);
     const size_t rowsP = ((size_t)rows + 127) & ~(size_t)127;
-    const int nb = kind == T_F32 ? 1 : (kind == T_Q8_0 || kind == T_Q5_1) ? cols / 32 : cols / 256;
+    const int nb = kind == T_F32 || kind == T_BF16 ? 1 : (kind == T_Q8_0 || kind == T_Q5_1) ? cols / 32 : cols / 256;
     const int nseg = gpu_nseg(rowsP, nb, pair ? 2 : 1);
     KvkPipe *pp = pair ? &vk_pipe2[ki][nseg] : &vk_pipe[ki][nseg];
     if (!pp->p) {

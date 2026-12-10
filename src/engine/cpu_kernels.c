@@ -2239,8 +2239,10 @@ static uint32_t gpu_kind(const Mat *W) {
 /* a matriz tem layout de GPU? (as demais ficam na CPU: a camada que as usa roda na CPU) */
 static int gpu_has(const Mat *W) {
     const uint32_t k = gpu_kind(W);
-    return k == T_F32 || k == T_Q8_0 || k == T_Q4_K || k == T_Q5_K || k == T_Q6_K || ((k == T_Q2_K || k == T_Q5_1) && gpu.vk);
+    return k == T_F32 || k == T_Q8_0 || k == T_Q4_K || k == T_Q5_K || k == T_Q6_K || ((k == T_Q2_K || k == T_Q5_1 || k == T_BF16) && gpu.vk);
 }
+/* o layout tem produto em lote (matriz cooperativa, mm.comp)? Q2_K e BF16 so tem o produto de um token (mv_*) */
+static int gpu_mm_kind(const Mat *W) { const uint32_t k = gpu_kind(W); return k != T_Q2_K && k != T_BF16; }
 
 static size_t gpu_wpr(const Mat *W, size_t cols) {
     switch (gpu_kind(W)) {
@@ -2250,6 +2252,7 @@ static size_t gpu_wpr(const Mat *W, size_t cols) {
         case T_Q6_K: return cols / 256 * 53;
         case T_Q2_K: return cols / 256 * 21;
         case T_Q5_1: return cols / 32 * 6;
+        case T_BF16: return cols / 2;
         default:     return cols / 32 * 9;
     }
 }
@@ -2279,6 +2282,7 @@ static void gpu_pack_row(const Mat *W, size_t r, size_t cols, uint32_t *o) {
     case T_Q4_K: memcpy(o, src, cols / 256 * 144); return;
     case T_Q5_K: memcpy(o, src, cols / 256 * 176); return;
     case T_Q2_K: memcpy(o, src, cols / 256 * 84); return;
+    case T_BF16: memcpy(o, src, cols * 2); return;      /* cru: 2 pesos por palavra (mv_bf16) */
     case T_Q5_0: case T_MXFP4: case T_IQ4_NL: case T_IQ4_XS: {   /* -> layout de 8 bits, exato */
         const int unit = qunit(W->type);
         const size_t ub = qbytes(W->type, unit);

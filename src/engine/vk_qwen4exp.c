@@ -322,6 +322,28 @@ static int q4g_test(void) {
         }
         printf("produto na placa, tipo %u: erro relativo %.1e: %s\n", ty[k], worst, worst < 2e-6 ? "OK" : "FALHOU");
         if (!(worst < 2e-6)) ok = 0;
+        /* o mesmo produto pelo caminho comum (layout entrelacado de 32 linhas, kernels mv_*, vk_gmv_raw) */
+        if (ty[k] == T_BF16 || ty[k] == T_Q8_0 || ty[k] == T_F32 || ty[k] == T_Q4_K || ty[k] == T_Q5_K || ty[k] == T_Q6_K) {
+            Mat *pw = &W;
+            size_t bytes = 0;
+            uint32_t *hb = gpu_build_buf(&pw, 1, ROWS, C, &bytes);
+            KvkBuf bw = kvk_buf_create(bytes, KVK_USAGE_RW), bo2 = q4g_buf(ROWS * 4, &fail);
+            double w2 = 0.0;
+            if (!hb || !bw.b || fail || !kvk_buf_write(bw, 0, hb, bytes) || !vk_gmv_raw(gpu_kind(&W), bw, bx, bo2, bx, ROWS, C, 0, 0, 1, 0, 0, 0)
+                || !kvk_buf_read(bo2, 0, o, ROWS * 4)) { printf("placa (mv_*), tipo %u: FALHOU (%s)\n", ty[k], kvk_error()); ok = 0; }
+            else {
+                for (int r = 0; r < ROWS; r++) {
+                    double e = 0.0, mag = 0.0;
+                    dequant(ty[k], q + r * sb, w, C);
+                    for (int i = 0; i < C; i++) { e += (double)w[i] * x[i]; mag += fabs((double)w[i] * x[i]); }
+                    const double er = fabs(o[r] - e) / mag;
+                    if (!(er <= w2)) w2 = er;
+                }
+                printf("produto na placa (mv_*), tipo %u: erro relativo %.1e: %s\n", ty[k], w2, w2 < 2e-6 ? "OK" : "FALHOU");
+                if (!(w2 < 2e-6)) ok = 0;
+            }
+            free(hb); kvk_buf_destroy(&bw); kvk_buf_destroy(&bo2);
+        }
         kvk_buf_destroy(&g.b); kvk_buf_destroy(&bx); kvk_buf_destroy(&bo);
         free(q); free(x); free(w); free(o);
     }

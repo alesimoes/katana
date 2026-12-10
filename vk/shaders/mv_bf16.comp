@@ -1,0 +1,19 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "mv_common.glsl"
+// BF16: 2 pesos por palavra, como no arquivo (o de indice par nos 16 bits baixos); BF16 -> float e so deslocar 16 bits.
+// Sem segmentos de colunas (NSEG = 1, como o mv_f32). cols par.
+void main() {
+    ini();
+    int wpr = pc.cols >> 1;
+    uint p[NR];
+    for (int r = 0; r < NR; r++) p[r] = rptr(r, wpr);
+    for (int j = 0; j < wpr; j++) {
+        float x0 = x[xoff_ + 2 * j], x1 = x[xoff_ + 2 * j + 1];
+        for (int r = 0; r < NR; r++) {
+            uint w = W[p[r] + uint(j) * 32u];
+            total[r] += uintBitsToFloat(w << 16) * x0 + uintBitsToFloat(w & 0xffff0000u) * x1;
+        }
+    }
+    finish();
+}

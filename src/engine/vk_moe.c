@@ -1318,16 +1318,16 @@ static int vk_mla_build(Model *m) {
     memset(&vkml, 0, sizeof vkml);
     if (!vkg.coop || c->q_lora || !E || K > 16 || E % 32 || d % 64 || qd % 64 || od % 64 || W % 64 || H % 64) return 0;
     /* formatos: tudo o que o lote multiplica precisa estar na VRAM, sem divisao, num tipo do mm.comp */
-#define MOK(M) ((M).gbuf && gpu_kind(&(M)) != T_Q2_K && gpu_has(&(M)))
+#define MOK(M) ((M).gbuf && gpu_mm_kind(&(M)) && gpu_has(&(M)))
     for (int l = 0; l < NL; l++) {
         const Layer *L = &m->layers[l];
         if (!MOK(L->wq) || L->wq.gs != 1 || !MOK(L->wkv_a) || L->wkv_a.gs != 1 || !MOK(L->wo) || L->wo.gs != 1) return 0;
         if (L->eg) {
             if (!glu_pair(&L->eg[0], &L->eu[0]) || !gpu_has(&L->eg[0]) || !gpu_has(&L->ed[0])) return 0;
-            if (gpu_kind(&L->eg[0]) == T_Q2_K || gpu_kind(&L->ed[0]) == T_Q2_K) return 0;
+            if (!gpu_mm_kind(&L->eg[0]) || !gpu_mm_kind(&L->ed[0])) return 0;
             if ((L->sg.q || L->sg.f) && (!MOK(L->sg) || !L->sg.pair || !MOK(L->sd) || L->sd.gs != 1)) return 0;
         } else {
-            if (!glu_pair(&L->w_gate, &L->w_up) || !gpu_has(&L->w_gate) || gpu_kind(&L->w_gate) == T_Q2_K) return 0;
+            if (!glu_pair(&L->w_gate, &L->w_up) || !gpu_has(&L->w_gate) || !gpu_mm_kind(&L->w_gate)) return 0;
             if (!MOK(L->w_down) || L->w_down.gs != 1 || Hd % 64) return 0;
         }
     }

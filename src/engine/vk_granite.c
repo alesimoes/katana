@@ -19,7 +19,7 @@ static struct {
 } vkgr;
 
 static int gr_gpu_ok(const Mat *W, int rows, int cols) {
-    return W->gbuf && gpu_kind(W) != T_Q2_K && gpu_has(W) && W->gs == 1 && rows % 64 == 0 && cols % 64 == 0;
+    return W->gbuf && gpu_mm_kind(W) && gpu_has(W) && W->gs == 1 && rows % 64 == 0 && cols % 64 == 0;
 }
 
 /* entrada corrente dos produtos (B tokens, 'cols' colunas); gr_mul sobe, multiplica e desce (ou cai na CPU

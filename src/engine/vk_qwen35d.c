@@ -13,7 +13,7 @@ static struct {
 } vkqd;
 
 static int qd_gpu_ok(const Mat *W, int rows, int cols) {
-    return W->gbuf && gpu_kind(W) != T_Q2_K && gpu_has(W) && W->gs == 1 && rows % 64 == 0 && cols % 64 == 0;
+    return W->gbuf && gpu_mm_kind(W) && gpu_has(W) && W->gs == 1 && rows % 64 == 0 && cols % 64 == 0;
 }
 
 static int vk_qd_build(Model *m) {

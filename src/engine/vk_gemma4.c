@@ -29,7 +29,7 @@ static int vk_g4_build(Model *m) {
     if (getenv("KATANA_VK_G4") && atoi(getenv("KATANA_VK_G4")) == 0) return 0;
     if (!vkg.coop || d % 64 || Hd % 64) return 0;
     size_t qdm = 0, kvm = 0;
-#define MOK(M) ((M).gbuf && gpu_kind(&(M)) != T_Q2_K && gpu_has(&(M)) && (M).gs == 1)
+#define MOK(M) ((M).gbuf && gpu_mm_kind(&(M)) && gpu_has(&(M)) && (M).gs == 1)
     for (int l = 0; l < NL; l++) {
         const Layer *L = &m->layers[l];
         const size_t qd = nh * L->hd_l, kvd = (size_t)L->nkv_l * L->hd_l;

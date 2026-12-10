@@ -896,7 +896,7 @@ static int vkq_build(Model *m) {
         const int ok = L->lin ? L->wqkv.gbuf && L->wz.gbuf && L->wssm_out.gbuf : L->wq.gbuf && L->wk.gbuf && L->wv.gbuf && L->wo.gbuf;
         if (!ok || !L->eg) { fprintf(stderr, "Vulkan: camada %d fora da VRAM: modo hibrido\n", (int)l); return 0; }
         const Mat *all[6] = { &L->wqkv, &L->wz, &L->wssm_out, &L->wq, &L->wk, &L->wo };
-        for (int i = L->lin ? 0 : 3; i < (L->lin ? 3 : 6); i++) if (gpu_kind(all[i]) == T_Q2_K || all[i]->gs != 1) { fprintf(stderr, "Vulkan: formato sem produto em lote: modo hibrido\n"); return 0; }
+        for (int i = L->lin ? 0 : 3; i < (L->lin ? 3 : 6); i++) if (!gpu_mm_kind(all[i]) || all[i]->gs != 1) { fprintf(stderr, "Vulkan: formato sem produto em lote: modo hibrido\n"); return 0; }
     }
     if (!m->lm_head.gbuf) { fprintf(stderr, "Vulkan: vocabulario fora da VRAM: modo hibrido\n"); return 0; }
     vkq.NK = NK; vkq.NV = NV; vkq.CH = (int)CH; vkq.dim = (int)d;
