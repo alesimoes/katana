@@ -28,7 +28,7 @@ enum { QO_BATCH = 1, QO_KERN = 2, QO_DN = 4, QO_PAR = 8, QO_EXP = 16, QO_AHEAD =
 static int q4_opt = -1, q4_bsize;
 #define Q4_RMAX 16              /* ramos */
 typedef struct { Mat down, up, inj; float *norm; } Q4Hc;
-typedef struct { Q4Hc att, ffn; Mat router, iq, ik; float *iqn, *ikn; int ia; } Q4L;
+typedef struct { Q4Hc att, ffn; Mat iq, ik; float *iqn, *ikn; int ia; } Q4L;
 typedef struct Q4 {
     int R, rank;                                /* ramos e posto da mistura */
     int in, ihd, ibudget, ratio, n_ratio;       /* indexador: cabecas de q, largura, orcamento em tokens, tokens por bloco */
@@ -212,7 +212,7 @@ static void q4_load(Model *m, const Tensors *ts) {
             Q->iqn = get_tensor(ts, QN("indexer.q_norm.weight"), q->ihd, 1, np);
             Q->ikn = get_tensor(ts, QN("indexer.k_norm.weight"), q->ihd, 1, np);
         }
-        Q->router = q4_mat(m, ts, QN("ffn_gate_inp.weight"), E, d);
+        L->router = q4_mat(m, ts, QN("ffn_gate_inp.weight"), E, d);
         const Mat g = get_mat(ts, QN("ffn_gate_exps.weight"), E * H, d, 1, np);
         const Mat u = get_mat(ts, QN("ffn_up_exps.weight"), E * H, d, 1, np);
         const Mat w = get_mat(ts, QN("ffn_down_exps.weight"), E * d, H, 1, np);
@@ -1228,7 +1228,7 @@ static void q4_moe(Model *m, int l, const float *Xb, float *out, int B, XQ *xqs)
     int prep = 0;
     double tk = q4_tick(-1, 0);
     if (q4_lg && B == 1) memcpy(LG, q4_lg, E * sizeof(float));      /* notas prontas (placa) */
-    else q4_mm(LG, &m->q4->l[l].router, Xb, xqs, &prep, B, E, d);
+    else q4_mm(LG, &L->router, Xb, xqs, &prep, B, E, d);
     if ((q4_opt & QO_PAR) && B > 1 && !moe.cnt && !moe.trace && !dbg_on && !L->exp_w && c->exp_scale == 1.0f && !getenv("KATANA_EXPLOG")) {
         Q4Rj rj = { c, LG, ex, ew };
         pool_for(q4_rt_job, &rj, B, 2);

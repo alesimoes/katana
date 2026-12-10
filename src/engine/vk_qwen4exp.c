@@ -142,7 +142,7 @@ static void q4g_setup(Model *m) {
     }
     for (int l = 0; l < c->n_layers; l++) {
         int f2 = q4g.bytes + resv + (size_t)c->n_expert * d * 2 > q4g.lim;
-        if (!f2) q4g.l[l].rt = q4g_mat1(&q->l[l].router, c->n_expert, d, &f2);
+        if (!f2) q4g.l[l].rt = q4g_mat1(&m->layers[l].router, c->n_expert, d, &f2);
         if (f2) q4g.l[l].rt.ok = 0;
         nrt += q4g.l[l].rt.ok;
     }
