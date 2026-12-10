@@ -11,11 +11,11 @@
    produto pelos kernels mv_* em vk_gmv_raw); os tipos de poucos bits (IQ3_S, IQ4_XS, IQ4_NL, Q2_0) vao para o q4mv, no
    formato do GGUF, empilhados num buffer proprio (b, p). */
 typedef struct { Mat *w[2]; int rows[2], n, cols, ok; KvkBuf b; KvkPipe p; int rw, groups, tot; } Q4Gm;
-typedef struct { Q4Gm dA, uA, dF, uF, qkv, z, ab, out, q, k, v, o, rt, sg, su, sd, sw; Mat swm; KvkBuf nA, nF; int att; } Q4Gl;
+typedef struct { Q4Gm dA, uA, dF, uF, qkv, z, ab, out, q, k, v, o, rt, sd, sw; int sh; Mat swm; KvkBuf nA, nF; int att; } Q4Gl;
 static struct {
     int on, loc, R, rank, d, C, inner, NV;
     Q4Gl *l; Q4Gm dO, uO; KvkBuf nO;
-    KvkBuf shb, shh, shs, X, N, DN, iA, iF, U, xn, y, meta, grid, qg, kb, vb, one;
+    KvkBuf shh, shs, X, N, DN, iA, iF, U, xn, y, meta, grid, qg, kb, vb, one;
     VkDn dn;                    /* DeltaNet de um token (qwen35.c): buffers, estado por camada linear, passo com portao sigmoide */
     KvkPipe hc[6];
     struct { uint32_t t; KvkPipe p; } pc[16]; int npc;
@@ -142,9 +142,10 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
     q4g.meta = q4g_buf(16, &fail);
     q4g.qg = q4g_buf(2 * qd * 4, &fail); q4g.kb = q4g_buf(kvd * 4, &fail); q4g.vb = q4g_buf(kvd * 4, &fail);
     const uint32_t hid[4] = { 0, 1, 2, 3 };
-    q4g.shb = q4g_buf(2 * (size_t)c->hidden * 4, &fail); q4g.shh = q4g_buf((size_t)c->hidden * 4, &fail); q4g.shs = q4g_buf((d + 1) * 4, &fail);
+    q4g.shh = q4g_buf((size_t)c->hidden * 4, &fail); q4g.shs = q4g_buf((d + 1) * 4, &fail);
     for (int k = 0; k < 6; k++) {
-        const uint32_t hv[4] = { (uint32_t)k, (uint32_t)q->R, k == 4 ? (uint32_t)c->hidden : (uint32_t)d, (uint32_t)q->rank };
+        if (k == 4) continue;       /* livre (era o SiLU do compartilhado, hoje no par gate/up) */
+        const uint32_t hv[4] = { (uint32_t)k, (uint32_t)q->R, (uint32_t)d, (uint32_t)q->rank };
         q4g.hc[k] = kvk_pipe_create(q4hc_spv, sizeof q4hc_spv, 3, 4, hid, hv, 4);
         if (!q4g.hc[k].p) fail = 1;
     }
@@ -194,9 +195,23 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
         const size_t H = c->hidden;
         int f2 = gpu.used + resv + H * (L->sg.stride + L->su.stride) + d * L->sd.stride / 9 * 10 > q4g.lim;
         G->swm.f = L->shexp_gate;       /* o portao: uma linha float */
-        if (!f2) { G->sg = q4g_mat1(&L->sg, H, d, &f2); G->su = q4g_mat1(&L->su, H, d, &f2); G->sd = q4g_mat1(&L->sd, d, H, &f2); G->sw = q4g_mat1(&G->swm, 1, d, &f2); }
-        if (f2) G->sw.ok = 0;
-        nsh += G->sw.ok;
+        /* gate e up num buffer so, intercalados (como no qwen35moe): um despacho grava SiLU(gate) * up */
+        if (!f2 && (!glu_pair(&L->sg, &L->su) || !q4g_common(q4g_t(&L->sg)) || gpu.used + 2 * gpu_mat_bytes(&L->sg, H, d) > q4g.lim)) f2 = 1;
+        if (!f2) {
+            Mat *ms[2] = { &L->sg, &L->su };
+            gpu_upload_n(ms, 2, H, d, "q4.sglu");
+            if (!L->sg.gbuf) f2 = 1;
+            else {
+                L->sg.pair = 1;
+                for (int i = 0; i < 2; i++) {
+                    if (q4g_nupl == q4g_cupl) { q4g_cupl = q4g_cupl ? 2 * q4g_cupl : 256; q4g_upl = realloc(q4g_upl, q4g_cupl * sizeof(Mat *)); if (!q4g_upl) die("sem memoria"); }
+                    q4g_upl[q4g_nupl++] = ms[i];
+                }
+            }
+        }
+        if (!f2) { G->sd = q4g_mat1(&L->sd, d, H, &f2); G->sw = q4g_mat1(&G->swm, 1, d, &f2); }
+        G->sh = !f2 && G->sd.ok && G->sw.ok;
+        nsh += G->sh;
     }
     kvk_wait();
     q4g.on = 1;
@@ -302,14 +317,14 @@ static void q4g_token(Model *m, int tok, int pos) {
         q4_tick(QP_HCR, tk);        /* tempo da placa (mixers, DeltaNet, roteador) visto da CPU */
         if (!ok) break;
         if (layer_tap) layer_tap(l, pos, xb);
-        if (G->sw.ok) {     /* compartilhado: despachado agora, roda junto com os especialistas da CPU */
-            ok = q4g_mv(&G->sg, q4g.xn, q4g.shb, 0) && q4g_mv(&G->su, q4g.xn, q4g.shb, c->hidden) && q4g_mv(&G->sw, q4g.xn, q4g.shs, d)
-                 && q4g_hc(4, q4g.shb, q4g.shb, q4g.shh, 0, (uint32_t)((c->hidden + 255) / 256)) && q4g_mv(&G->sd, q4g.shh, q4g.shs, 0)
+        if (G->sh) {     /* compartilhado: despachado agora, roda junto com os especialistas da CPU */
+            ok = vk_gmv_ex(&L->sg, q4g.xn, q4g.shh, q4g.xn, c->hidden, d, 0, 1) && q4g_mv(&G->sw, q4g.xn, q4g.shs, d)
+                 && q4g_mv(&G->sd, q4g.shh, q4g.shs, 0)
                  && q4g_hc(5, q4g.shs, q4g.iF, q4g.X, 0, (uint32_t)(((size_t)q4g.R * d + 255) / 256)) && kvk_flush();
             if (!ok) break;
         }
         q4_lg = G->rt.ok ? xb + d : NULL;
-        q4_moe(m, l, xb, Y, 1, xqs, G->sw.ok);
+        q4_moe(m, l, xb, Y, 1, xqs, G->sh);
         q4_lg = NULL;
         ok = kvk_buf_write_q(q4g.y, 0, Y, (size_t)d * 4) && q4g_write(q4g.iF);
     }
