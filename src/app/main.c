@@ -1332,7 +1332,10 @@ static int run_main(int argc, char **argv) {
         const int N = argc >= 4 ? atoi(argv[3]) : 23, V = m.cfg.vocab;
         int *toks = xalloc(N, sizeof(int));
         for (int i = 0; i < N; i++) toks[i] = (int)((1000003u * (i + 1)) % (unsigned)V);
-        float *lg = forward_seq(&m, toks, N, 0, 1);
+        float *lg = NULL;
+        /* KATANA_RAW1=1: um token por vez (caminho da geracao) em vez do lote */
+        if (getenv("KATANA_RAW1") && atoi(getenv("KATANA_RAW1"))) for (int i = 0; i < N; i++) lg = forward_seq(&m, toks + i, 1, i, i == N - 1);
+        else lg = forward_seq(&m, toks, N, 0, 1);
         int idx[8]; for (int k = 0; k < 8; k++) idx[k] = -1;
         double chk = 0.0;
         for (int i = 0; i < V; i++) {

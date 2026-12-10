@@ -1,6 +1,7 @@
 /* ---------- qwen4exp em Vulkan: geracao (um token) ----------
    Na placa ficam os mixers do residual, as projecoes e a recorrencia do DeltaNet, as projecoes da atencao e o roteador (pesos no
-   formato do GGUF; a tabela de tamanhos esta em docs/new-models.md). Na CPU: especialistas, especialista compartilhado, nucleo da
+   formato do GGUF; a tabela de tamanhos esta em docs/new-models.md), o especialista compartilhado e, com VRAM para as vagas, os
+   especialistas roteados quentes (vk_moe_ffn_x, o cache do qwen35moe; os frios rodam na CPU). Na CPU: frios, nucleo da
    atencao esparsa, n-gramas e a projecao final. Por camada ha uma ida (saida dos especialistas) e uma volta (entrada do
    feed-forward e notas do roteador); a atencao acrescenta outra. O estado do DeltaNet mora na CPU (m->ssm, usado pelo prompt em
    lote e pelo prefixo em disco) ou na placa; q4g.loc diz onde, e q4g_home o traz de volta.
@@ -339,10 +340,21 @@ static void q4g_token(Model *m, int tok, int pos) {
                  && q4g_hc(5, q4g.shs, q4g.iF, q4g.X, 0, (uint32_t)(((size_t)q4g.R * d + 255) / 256)) && kvk_flush();
             if (!ok) break;
         }
-        q4_lg = G->rt.ok ? xb + d : NULL;
-        q4_moe(m, l, xb, Y, 1, xqs, G->sh);
-        q4_lg = NULL;
-        ok = kvk_buf_write_q(q4g.y, 0, Y, (size_t)d * 4) && q4g_write(q4g.iF);
+        if (q4g.exp && G->sh) {     /* especialistas: quentes nas vagas, frios na CPU (vk_moe_ffn_x), soma gravada em q4g.y */
+            const KvkBuf z = { 0 };
+            tk = q4_tick(-1, 0);
+            memcpy(gx.xn, xb, (size_t)d * sizeof(float));
+            moe_lg_ext = G->rt.ok ? xb + d : NULL;
+            vk_moe_ffn_x(m, L, l, q4g.xn, q4g.y, 0, z);
+            moe_lg_ext = NULL;
+            q4_tick(QP_EG, tk);
+            ok = q4g_write(q4g.iF);
+        } else {
+            q4_lg = G->rt.ok ? xb + d : NULL;
+            q4_moe(m, l, xb, Y, 1, xqs, G->sh);
+            q4_lg = NULL;
+            ok = kvk_buf_write_q(q4g.y, 0, Y, (size_t)d * 4) && q4g_write(q4g.iF);
+        }
     }
     ok = ok && q4g_read(&q4g.dO, &q4g.uO, q4g.nO, q4g.iA, c->eps) && kvk_buf_read(q4g.xn, 0, m->x, (size_t)d * 4);
     if (!ok) die("qwen4exp: falha na execucao em Vulkan");
