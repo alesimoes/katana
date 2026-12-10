@@ -742,6 +742,12 @@ static int vk_setup(Model *m) {
     gpu.vob = kvk_buf_create((maxr + 128) * sizeof(float), KVK_USAGE_RW);
     if (!gpu.vxb.b || !gpu.vob.b) { fprintf(stderr, "Vulkan: sem memoria para os buffers (%s)\n", kvk_error()); vk_lr_forget(); kvk_shutdown(); gpu.vk = 0; return 0; }
     gpu.used = (maxc + maxr + 128) * sizeof(float) + vklr.bytes;     /* + adaptadores da especializacao (vk_lr_upload) */
+    if (c->q4e) {       /* qwen4exp: geracao com mixers, DeltaNet, atencao, roteador e compartilhado na placa (vk_qwen4exp.c) */
+        shards.use = 0;     /* modelo em partes: os shards (pesos ja no layout da placa) ainda nao cobrem */
+        if (q4g_setup(m, &I)) return 1;
+        vk_lr_forget(); kvk_shutdown(); gpu.vk = 0; gpu.used = 0;
+        return 0;
+    }
     if (c->mla || c->ssm_inner || c->g4) {
         mla_gpu_upload(m); kvk_wait();
         /* grafo completo do qwen35moe (DeltaNet); granitehybrid (c->gr, tambem com ssm_inner > 0) tem o proprio
@@ -985,6 +991,7 @@ static void gpu_setup(Model *m) {
         }
     }
     if (c->g4) { fprintf(stderr, "GPU: gemma4 so tem caminho em Vulkan; usando CPU\n"); return; }
+    if (c->q4e) return;     /* qwen4exp: so Vulkan (vk_qwen4exp.c) */
     lr_fuse_all(m);     /* o OpenCL tem produtos fundidos (q, k e v num kernel) que nao veem o adaptador */
     if (!gpu_init()) { fprintf(stderr, "GPU: nenhuma disponivel via OpenCL, usando CPU\n"); return; }
     gpu_cfg_load();     /* ajuste desta placa, se `katana tune` ja rodou */

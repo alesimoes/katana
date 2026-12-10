@@ -5,24 +5,29 @@
    feed-forward e notas do roteador); a atencao acrescenta outra. O estado do DeltaNet mora na CPU (m->ssm, usado pelo prompt em
    lote e pelo prefixo em disco) ou na placa; q4g.loc diz onde, e q4g_home o traz de volta.
    KATANA_Q4_GPU=0 desliga. Sem memoria para tudo, o que nao couber de atencao e roteador fica na CPU; sem os mixers e o DeltaNet
-   inteiros, nada vai para a placa. */
-typedef struct { KvkBuf b; KvkPipe p; int rows, rw, cols, groups, ok; } Q4Gm;
-typedef struct { Q4Gm dA, uA, dF, uF, qkv, z, ab, out, q, k, v, o, rt, sg, su, sd, sw; KvkBuf nA, nF, cw, pr, ring, st; int att; } Q4Gl;
+   inteiros, nada vai para a placa. Entra pelo gpu_setup/vk_setup comum (dispositivo, orcamento, gpu.vxb/vob). */
+/* Uma matriz da placa (ou ate duas, com as saidas uma depois da outra: down+inject dos mixers, alpha+beta do DeltaNet).
+   F32, BF16, Q8_0, Q4_K, Q5_K e Q6_K sobem pelo caminho comum (gpu_upload: layout entrelacado de 32 linhas, Mat.gbuf/gs/go,
+   produto pelos kernels mv_* em vk_gmv_raw); os tipos de poucos bits (IQ3_S, IQ4_XS, IQ4_NL, Q2_0) vao para o q4mv, no
+   formato do GGUF, empilhados num buffer proprio (b, p). */
+typedef struct { Mat *w[2]; int rows[2], n, cols, ok; KvkBuf b; KvkPipe p; int rw, groups, tot; } Q4Gm;
+typedef struct { Q4Gm dA, uA, dF, uF, qkv, z, ab, out, q, k, v, o, rt, sg, su, sd, sw; Mat swm; KvkBuf nA, nF, cw, pr, ring, st; int att; } Q4Gl;
 static struct {
     int on, loc, R, rank, d, C, inner, NV;
     Q4Gl *l; Q4Gm dO, uO; KvkBuf nO;
     KvkBuf shb, shh, shs, X, N, DN, iA, iF, U, xn, y, qkvb, zb, abb, o, meta, grid, qg, kb, vb, one;
     KvkPipe hc[6], step;
     struct { uint32_t t; KvkPipe p; } pc[16]; int npc;
-    size_t bytes, lim;
+    size_t lim; int nmv, nq4;
     double t_gpu, t_cpu; long n;
 } q4g;
 
+/* buffer de trabalho, contado em gpu.used contra o limite (orcamento da placa ou KATANA_Q4_VRAM_MB) */
 static KvkBuf q4g_buf(size_t bytes, int *fail) {
     KvkBuf b = { 0 };
-    if (*fail || q4g.bytes + bytes > q4g.lim) { *fail = 1; return b; }
+    if (*fail || gpu.used + bytes > q4g.lim) { *fail = 1; return b; }
     b = kvk_buf_create(bytes < 16 ? 16 : bytes, KVK_USAGE_RW);
-    if (!b.b) *fail = 1; else q4g.bytes += (bytes + 255) & ~(size_t)255;
+    if (!b.b) *fail = 1; else gpu.used += (bytes + 255) & ~(size_t)255;
     return b;
 }
 static KvkBuf q4g_vec(const float *v, size_t n, int *fail) {
@@ -30,20 +35,42 @@ static KvkBuf q4g_vec(const float *v, size_t n, int *fail) {
     if (!*fail && !kvk_buf_write(b, 0, v, n * 4)) *fail = 1;
     return b;
 }
+/* tipos do q4mv (os de poucos bits; os outros vao pelos mv_*) */
 static int q4g_type(uint32_t t) { return t == T_Q4_K || t == T_Q5_K || t == T_Q6_K || t == T_IQ3_S || t == T_IQ4_XS || t == T_BF16 || t == T_IQ4_NL || t == T_Q2_0 || t == T_Q8_0 || t == T_F32; }
-/* sobe k matrizes de mesmo tipo e largura, uma embaixo da outra */
-static Q4Gm q4g_mat(const Mat *const *Ws, const size_t *rows, int k, size_t cols, int *fail) {
+static int q4g_common(uint32_t t) { return t == T_F32 || t == T_BF16 || t == T_Q8_0 || t == T_Q4_K || t == T_Q5_K || t == T_Q6_K; }
+static uint32_t q4g_t(const Mat *W) { return W->q ? W->type : T_F32; }
+static Mat **q4g_upl; static int q4g_nupl, q4g_cupl;      /* matrizes que subiram pelo caminho comum (para desfazer) */
+/* sobe k matrizes de mesmo tipo e largura; q4mv = 1 forca o q4mv (q4check) */
+static Q4Gm q4g_mat(Mat *const *Ws, const size_t *rows, int k, size_t cols, int *fail, int q4mv) {
     Q4Gm g = { 0 };
-    const uint32_t t = Ws[0]->type;
-    for (int i = 0; i < k; i++) if (!(t == T_F32 ? (const void *)Ws[i]->f : (const void *)Ws[i]->q) || Ws[i]->type != t || !q4g_type(t)) { *fail = 1; return g; }
+    const uint32_t t = q4g_t(Ws[0]);
+    for (int i = 0; i < k; i++) if (!(t == T_F32 ? (const void *)Ws[i]->f : (const void *)Ws[i]->q) || q4g_t(Ws[i]) != t || !q4g_type(t)) { *fail = 1; return g; }
+    if (*fail) return g;
+    g.cols = (int)cols; g.n = k;
+    for (int i = 0; i < k; i++) { g.w[i] = Ws[i]; g.rows[i] = (int)rows[i]; g.tot += (int)rows[i]; }
+    /* poucas linhas (roteador 256, down dos mixers 256+4, alpha/beta 2x32, portao 1): os mv_* tem uma faixa por linha
+       e ficam com a placa ociosa (medido no q4gpu: down dos mixers 4.6 -> 16.1 ms/token, roteador 0.6 -> 6.7); o q4mv,
+       com um subgrupo por linha, fica com elas */
+    if (!q4mv && q4g_common(t) && gpu.vk && g.tot >= 512) {
+        /* fundidas no arquivo, uma logo depois da outra (down+inject): sobe como uma matriz so, um despacho */
+        if (k == 2 && Ws[1]->q && Ws[1]->q == Ws[0]->q + rows[0] * Ws[0]->stride) { g.n = 1; g.rows[0] = g.tot; }
+        for (int i = 0; i < g.n; i++) {
+            if (gpu.used + gpu_mat_bytes(Ws[i], g.rows[i], cols) > q4g.lim) { *fail = 1; return g; }
+            gpu_upload(Ws[i], g.rows[i], cols, "q4");
+            if (!Ws[i]->gbuf) { *fail = 1; return g; }
+            if (q4g_nupl == q4g_cupl) { q4g_cupl = q4g_cupl ? 2 * q4g_cupl : 256; q4g_upl = realloc(q4g_upl, q4g_cupl * sizeof(Mat *)); if (!q4g_upl) die("sem memoria"); }
+            q4g_upl[q4g_nupl++] = Ws[i];
+        }
+        q4g.nmv++;
+        g.ok = 1;
+        return g;
+    }
     const int blk = t == T_IQ4_NL || t == T_Q8_0 || t == T_F32 ? 32 : t == T_Q2_0 ? 64 : t != T_BF16 || cols % 256 == 0 ? 256 : cols % 64 == 0 ? 64 : (int)cols;
     if (cols % blk || (t == T_BF16 && blk % 2)) { *fail = 1; return g; }
     const int nb = (int)(cols / blk);
     const size_t src = t == T_BF16 ? (size_t)blk * 2 : t == T_F32 ? (size_t)blk * 4 : qbytes(t, blk), dst = (src + 3) & ~(size_t)3;
-    size_t tot = 0;
-    for (int i = 0; i < k; i++) tot += rows[i];
-    g.rows = (int)tot; g.rw = (int)(nb * dst / 4);
-    g.b = q4g_buf(tot * nb * dst, fail);
+    g.rw = (int)(nb * dst / 4);
+    g.b = q4g_buf((size_t)g.tot * nb * dst, fail);
     if (*fail) return g;
     uint8_t *tmp = xalloc((size_t)1 << 20, 1);
     size_t off = 0, n = 0;
@@ -59,8 +86,8 @@ static Q4Gm q4g_mat(const Mat *const *Ws, const size_t *rows, int k, size_t cols
     if (n && !kvk_buf_write_q(g.b, off, tmp, n)) *fail = 1;
     if (!kvk_wait()) *fail = 1;
     free(tmp);
-    g.cols = (int)cols;
-    g.groups = (g.rows + 7) / 8;        /* 8 subgrupos de 32 por grupo */
+    g.groups = (g.tot + 7) / 8;        /* 8 subgrupos de 32 por grupo */
+    q4g.nq4++;
     for (int i = 0; i < q4g.npc; i++) if (q4g.pc[i].t == t) { g.p = q4g.pc[i].p; g.ok = 1; return g; }
     if (q4g.npc == 16) { *fail = 1; return g; }
     const uint32_t id = 0;
@@ -70,25 +97,33 @@ static Q4Gm q4g_mat(const Mat *const *Ws, const size_t *rows, int k, size_t cols
     g.ok = 1;
     return g;
 }
-static Q4Gm q4g_mat1(const Mat *W, size_t rows, size_t cols, int *fail) { const Mat *a[1] = { W }; return q4g_mat(a, &rows, 1, cols, fail); }
+static Q4Gm q4g_mat1(Mat *W, size_t rows, size_t cols, int *fail) { Mat *a[1] = { W }; return q4g_mat(a, &rows, 1, cols, fail, 0); }
 static int q4g_mv(const Q4Gm *g, KvkBuf x, KvkBuf o, int oofs) {
-    const KvkBuf b[4] = { g->b, x, o, q4g.grid };
-    const int pc[4] = { g->rows, g->rw, oofs, g->cols };
-    return kvk_dispatch(g->p, b, 4, pc, sizeof pc, (uint32_t)g->groups, 1, 1);
+    if (g->b.b) {
+        const KvkBuf b[4] = { g->b, x, o, q4g.grid };
+        const int pc[4] = { g->tot, g->rw, oofs, g->cols };
+        return kvk_dispatch(g->p, b, 4, pc, sizeof pc, (uint32_t)g->groups, 1, 1);
+    }
+    int ok = 1;
+    for (int i = 0; i < g->n && ok; oofs += g->rows[i], i++) {
+        const Mat *W = g->w[i];
+        ok = vk_gmv_raw(gpu_kind(W), *(const KvkBuf *)W->gbuf, x, o, x, g->rows[i], g->cols, 0, 0, W->gs, W->go, 0, oofs);
+    }
+    return ok;
 }
-static void q4g_setup(Model *m) {
+/* chamado pelo vk_setup (dispositivo, orcamento e gpu.vxb/vob prontos); devolve 0 se nada foi para a placa */
+static int q4g_setup(Model *m, const KvkInfo *I) {
     const Config *c = &m->cfg;
     Q4 *q = m->q4;
     const size_t d = c->dim, D = q->R * d, C = dn_channels(c), nv = c->ssm_rank, qd = (size_t)c->n_heads * c->hd, kvd = (size_t)c->n_kv * c->hd;
     int fail = 0;
     memset(&q4g, 0, sizeof q4g);
-    if (getenv("KATANA_CPU") || (getenv("KATANA_Q4_GPU") && atoi(getenv("KATANA_Q4_GPU")) == 0)) return;
-    if (c->ssm_state != 128 || c->ssm_inner != (int)nv * 128 || c->ssm_conv != 4) return;
-    KvkInfo I;
-    if (!kvk_init(&I)) { fprintf(stderr, "qwen4exp: Vulkan indisponivel (%s), geracao na CPU\n", kvk_error()); return; }
-    if (I.subgroup_size != 32 || I.max_wg_invocations < 512) { kvk_shutdown(); return; }
-    gpu.vram = I.vram_bytes; gpu.avail0 = kvk_vram_budget();
+    gpu.mv_host = 0;        /* os produtos da CPU nao vao para a placa: so o caminho do q4g_token usa os pesos que subiram */
+    if (getenv("KATANA_Q4_GPU") && atoi(getenv("KATANA_Q4_GPU")) == 0) return 0;
+    if (c->ssm_state != 128 || c->ssm_inner != (int)nv * 128 || c->ssm_conv != 4) return 0;
+    if (I->subgroup_size != 32 || I->max_wg_invocations < 512) return 0;      /* q4hc, passo do DeltaNet e q4mv */
     q4g.lim = getenv("KATANA_Q4_VRAM_MB") ? (size_t)atol(getenv("KATANA_Q4_VRAM_MB")) << 20 : (size_t)gpu_budget();
+    const size_t used0 = gpu.used;
     q4g.R = q->R; q4g.rank = q->rank; q4g.d = (int)d; q4g.C = (int)C; q4g.inner = c->ssm_inner; q4g.NV = (int)nv;
     q4g.l = xalloc(c->n_layers, sizeof(Q4Gl));
     const double t0 = now_sec();
@@ -114,55 +149,60 @@ static void q4g_setup(Model *m) {
     q4g.dO = q4g_mat1(&q->out.down, q->rank, D, &fail); q4g.uO = q4g_mat1(&q->out.up, D, q->rank, &fail); q4g.nO = q4g_vec(q->out.norm, D, &fail);
     float *prv = xalloc(2 * nv + 128, 4);
     for (int l = 0; l < c->n_layers && !fail; l++) {
-        const Layer *L = &m->layers[l];
+        Layer *L = &m->layers[l];
         Q4Gl *G = &q4g.l[l];
-        const Mat *da[2] = { &q->l[l].att.down, &q->l[l].att.inj }, *df[2] = { &q->l[l].ffn.down, &q->l[l].ffn.inj };
-        G->dA = q4g_mat(da, hr, 2, D, &fail); G->uA = q4g_mat1(&q->l[l].att.up, D, q->rank, &fail); G->nA = q4g_vec(q->l[l].att.norm, D, &fail);
-        G->dF = q4g_mat(df, hr, 2, D, &fail); G->uF = q4g_mat1(&q->l[l].ffn.up, D, q->rank, &fail); G->nF = q4g_vec(q->l[l].ffn.norm, D, &fail);
+        Mat *da[2] = { &q->l[l].att.down, &q->l[l].att.inj }, *df[2] = { &q->l[l].ffn.down, &q->l[l].ffn.inj };
+        G->dA = q4g_mat(da, hr, 2, D, &fail, 0); G->uA = q4g_mat1(&q->l[l].att.up, D, q->rank, &fail); G->nA = q4g_vec(q->l[l].att.norm, D, &fail);
+        G->dF = q4g_mat(df, hr, 2, D, &fail, 0); G->uF = q4g_mat1(&q->l[l].ffn.up, D, q->rank, &fail); G->nF = q4g_vec(q->l[l].ffn.norm, D, &fail);
         if (!L->lin) continue;
-        const Mat *ab[2] = { &L->walpha, &L->wbeta };
+        Mat *ab[2] = { &L->walpha, &L->wbeta };       /* a placa espera [alpha|beta]; o arquivo guarda beta e depois alpha */
         const size_t ar[2] = { nv, nv };
         G->qkv = q4g_mat1(&L->wqkv, C, d, &fail); G->z = q4g_mat1(&L->wz, c->ssm_inner, d, &fail);
-        G->ab = q4g_mat(ab, ar, 2, d, &fail); G->out = q4g_mat1(&L->wssm_out, d, c->ssm_inner, &fail);
+        G->ab = q4g_mat(ab, ar, 2, d, &fail, 0); G->out = q4g_mat1(&L->wssm_out, d, c->ssm_inner, &fail);
         memcpy(prv, L->ssm_a, nv * 4); memcpy(prv + nv, L->dt_bias, nv * 4); memcpy(prv + 2 * nv, L->ssm_norm, 128 * 4);
         G->cw = q4g_vec(L->conv_w, C * 4, &fail); G->pr = q4g_vec(prv, 2 * nv + 128, &fail);
         G->ring = q4g_buf(4 * C * 4, &fail); G->st = q4g_buf(nv * 128 * 128 * 4, &fail);
     }
     free(prv);
-    if (fail) { fprintf(stderr, "qwen4exp: mixers e DeltaNet nao foram para a placa (%.0f de %.0f MB; %s): geracao na CPU\n", q4g.bytes / 1048576.0, q4g.lim / 1048576.0, kvk_error()); kvk_shutdown(); memset(&q4g, 0, sizeof q4g); return; }
+    if (fail) {
+        fprintf(stderr, "qwen4exp: mixers e DeltaNet nao foram para a placa (%.0f de %.0f MB; %s): geracao na CPU\n", (gpu.used - used0) / 1048576.0, q4g.lim / 1048576.0, kvk_error());
+        for (int i = 0; i < q4g_nupl; i++) { q4g_upl[i]->gbuf = NULL; q4g_upl[i]->gs = q4g_upl[i]->go = 0; }
+        q4g_nupl = 0;
+        memset(&q4g, 0, sizeof q4g);
+        return 0;
+    }
     int natt = 0, nrt = 0;
     const size_t resv = (size_t)16 << 20;
     for (int l = 0; l < c->n_layers; l++) {        /* opcionais, enquanto couber */
-        const Layer *L = &m->layers[l];
+        Layer *L = &m->layers[l];
         Q4Gl *G = &q4g.l[l];
         if (L->lin) continue;
-        int f2 = q4g.bytes + resv + qd * 2 * L->wq.stride + d * L->wo.stride > q4g.lim;
+        int f2 = gpu.used + resv + qd * 2 * L->wq.stride + d * L->wo.stride > q4g.lim;
         if (!f2) { G->q = q4g_mat1(&L->wq, 2 * qd, d, &f2); G->k = q4g_mat1(&L->wk, kvd, d, &f2); G->v = q4g_mat1(&L->wv, kvd, d, &f2); G->o = q4g_mat1(&L->wo, d, qd, &f2); }
         G->att = !f2; natt += !f2;
     }
     for (int l = 0; l < c->n_layers; l++) {
-        int f2 = q4g.bytes + resv + (size_t)c->n_expert * d * 2 > q4g.lim;
+        int f2 = gpu.used + resv + (size_t)c->n_expert * d * 2 > q4g.lim;
         if (!f2) q4g.l[l].rt = q4g_mat1(&m->layers[l].router, c->n_expert, d, &f2);
         if (f2) q4g.l[l].rt.ok = 0;
         nrt += q4g.l[l].rt.ok;
     }
     int nsh = 0;
     for (int l = 0; l < c->n_layers; l++) {     /* especialista compartilhado: roda na placa enquanto a CPU faz os roteados */
-        const Layer *L = &m->layers[l];
+        Layer *L = &m->layers[l];
         Q4Gl *G = &q4g.l[l];
         const size_t H = c->hidden;
-        int f2 = q4g.bytes + resv + H * (L->sg.stride + L->su.stride) + d * L->sd.stride / 9 * 10 > q4g.lim;
-        uint16_t *gb = xalloc(d, 2);        /* o portao e uma linha BF16 (veio de BF16: o resto e zero) */
-        for (size_t i = 0; i < d; i++) { uint32_t u; memcpy(&u, L->shexp_gate + i, 4); gb[i] = (uint16_t)(u >> 16); if (u & 0xffff) f2 = 1; }
-        Mat gm = { 0 };
-        gm.q = (const uint8_t *)gb; gm.type = T_BF16; gm.stride = d * 2;
-        if (!f2) { G->sg = q4g_mat1(&L->sg, H, d, &f2); G->su = q4g_mat1(&L->su, H, d, &f2); G->sd = q4g_mat1(&L->sd, d, H, &f2); G->sw = q4g_mat1(&gm, 1, d, &f2); }
+        int f2 = gpu.used + resv + H * (L->sg.stride + L->su.stride) + d * L->sd.stride / 9 * 10 > q4g.lim;
+        G->swm.f = L->shexp_gate;       /* o portao: uma linha float */
+        if (!f2) { G->sg = q4g_mat1(&L->sg, H, d, &f2); G->su = q4g_mat1(&L->su, H, d, &f2); G->sd = q4g_mat1(&L->sd, d, H, &f2); G->sw = q4g_mat1(&G->swm, 1, d, &f2); }
         if (f2) G->sw.ok = 0;
-        free(gb);
         nsh += G->sw.ok;
     }
+    kvk_wait();
     q4g.on = 1;
-    fprintf(stderr, "GPU: Vulkan %s - qwen4exp, geracao: mixers e DeltaNet, atencao de %d camadas, roteador de %d, compartilhado de %d, %.0f MB (%.1f s)\n", I.name, natt, nrt, nsh, q4g.bytes / 1048576.0, now_sec() - t0);
+    fprintf(stderr, "GPU: Vulkan %s - qwen4exp, geracao: mixers e DeltaNet, atencao de %d camadas, roteador de %d, compartilhado de %d, %.0f MB, %d produtos nos kernels comuns e %d no q4mv (%.1f s)\n",
+            I->name, natt, nrt, nsh, (gpu.used - used0) / 1048576.0, q4g.nmv, q4g.nq4, now_sec() - t0);
+    return 1;
 }
 
 /* estado do DeltaNet: CPU -> placa (pos: posicao do proximo token; o anel da convolucao e indexado pela posicao) e volta */
@@ -309,7 +349,8 @@ static int q4g_test(void) {
         if (ty[k] == T_F32) W.f = (float *)q; else W.q = q;
         W.type = ty[k]; W.stride = sb;
         int fail = 0;
-        Q4Gm g = q4g_mat1(&W, ROWS, C, &fail);
+        Mat *pw0 = &W; const size_t nr = ROWS;
+        Q4Gm g = q4g_mat(&pw0, &nr, 1, C, &fail, 1);      /* o q4mv, para todos os tipos */
         KvkBuf bx = q4g_vec(x, C, &fail), bo = q4g_buf(ROWS * 4, &fail);
         double worst = 0.0;
         if (fail || !q4g_mv(&g, bx, bo, 0) || !kvk_buf_read(bo, 0, o, ROWS * 4)) { printf("placa, tipo %u: FALHOU (%s)\n", ty[k], kvk_error()); ok = 0; }
