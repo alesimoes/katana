@@ -70,8 +70,8 @@ static int pfx_ssm_io(Model *m, FILE *f, int n, int backend, int dir) {      /* 
     char *buf = (char *)xalloc((rb > sb ? rb : sb) + 64, 1);
     int ok = 1;
     for (int li = 0; li < m->n_lin && ok; li++) {
-        if (dir) ok = kvk_buf_read(vkq.ring[li], 0, buf, rb) && fwrite(buf, 1, rb, f) == rb && kvk_buf_read(vkq.st[li], 0, buf, sb) && fwrite(buf, 1, sb, f) == sb;
-        else ok = fread(buf, 1, rb, f) == rb && kvk_buf_write(vkq.ring[li], 0, buf, rb) && fread(buf, 1, sb, f) == sb && kvk_buf_write(vkq.st[li], 0, buf, sb);
+        if (dir) ok = kvk_buf_read(vkq.dn.ring[li], 0, buf, rb) && fwrite(buf, 1, rb, f) == rb && kvk_buf_read(vkq.dn.st[li], 0, buf, sb) && fwrite(buf, 1, sb, f) == sb;
+        else ok = fread(buf, 1, rb, f) == rb && kvk_buf_write(vkq.dn.ring[li], 0, buf, rb) && fread(buf, 1, sb, f) == sb && kvk_buf_write(vkq.dn.st[li], 0, buf, sb);
     }
     free(buf);
     return ok;

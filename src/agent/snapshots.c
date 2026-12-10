@@ -29,13 +29,13 @@ static int snap_io(Model *m, char *buf, int vram, int dir) {
     const size_t rb = (size_t)4 * vkq.CH * 4, sb = (size_t)vkq.NV * c->ssm_state * c->ssm_state * 4;
     if (!dir) {
         for (int li = 0; li < m->n_lin; li++, buf += rb + sb)
-            if (!kvk_buf_write_q(vkq.ring[li], 0, buf, rb) || !kvk_buf_write_q(vkq.st[li], 0, buf + rb, sb)) return 0;
+            if (!kvk_buf_write_q(vkq.dn.ring[li], 0, buf, rb) || !kvk_buf_write_q(vkq.dn.st[li], 0, buf + rb, sb)) return 0;
         return kvk_wait();
     }
     KvkBuf b[16]; void *d[16]; size_t nb[16], tot = 0; int k = 0;
     for (int li = 0; li < m->n_lin; li++, buf += rb + sb) {
-        b[k] = vkq.ring[li]; d[k] = buf; nb[k++] = rb;
-        b[k] = vkq.st[li]; d[k] = buf + rb; nb[k++] = sb;
+        b[k] = vkq.dn.ring[li]; d[k] = buf; nb[k++] = rb;
+        b[k] = vkq.dn.st[li]; d[k] = buf + rb; nb[k++] = sb;
         tot += rb + sb;
         if (k + 2 > 16 || tot + rb + sb > ((size_t)8 << 20) || li == m->n_lin - 1) { if (!kvk_buf_readv(b, d, nb, k)) return 0; k = 0; tot = 0; }
     }

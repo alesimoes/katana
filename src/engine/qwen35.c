@@ -779,6 +779,62 @@ static void qn_layer(Model *m, const Layer *L, int l, int pos) {
     if (et_hook_post) et_hook_post(m, l);
 }
 
+/* ---------- DeltaNet de um token na placa (qwen35moe e qwen4exp) ----------
+   Estado por camada linear (indice lin_i): S [NV][128][128] e anel da convolucao [4][CH]; pr = [ssm_a | dt_bias | ssm_norm].
+   Projecoes pelo produto de cada modelo (mv: parte 0 qkv, 1 z, 2 [alpha|beta], 3 saida), passo pelo dn_step (portao
+   SiLU) ou dn_step_sig (portao sigmoide, qwen4exp). */
+typedef struct VkDn VkDn;
+struct VkDn {
+    KvkBuf qkv, z, ab, o, meta;             /* um token; meta: posicao (o anel e indexado por ela) */
+    KvkBuf *cw, *pr, *ring, *st;            /* por camada linear */
+    Mat *wab;                               /* qwen35moe: [alpha | beta] float por camada linear (o qwen4exp usa o proprio) */
+    KvkPipe step;
+    int kmap, NV, CH;
+    size_t lim;                             /* teto de gpu.used (0 = sem teto) */
+    int (*mv)(Model *m, const Layer *L, int part, KvkBuf x, KvkBuf o, int mode);
+};
+static KvkBuf vk_dn_buf(VkDn *dn, const float *src, size_t n, int *fail) {
+    KvkBuf z; memset(&z, 0, sizeof z);
+    if (*fail || (dn->lim && gpu.used + n * 4 > dn->lim)) { *fail = 1; return z; }
+    return src ? vk_vec(src, n, fail) : vk_wk(n * 4, fail);
+}
+/* buffers e pipeline; o = max(inner, saida da atencao), que tambem serve a atencao */
+static int vk_dn_build(Model *m, VkDn *dn, int sig, int *fail) {
+    const Config *c = &m->cfg;
+    const int NV = c->ssm_rank, D = c->ssm_state;
+    const size_t CH = dn_channels(c), inner = c->ssm_inner, qd = (size_t)c->n_heads * c->hd;
+    dn->NV = NV; dn->CH = (int)CH;
+    dn->cw = xalloc(m->n_lin + 1, sizeof(KvkBuf)); dn->pr = xalloc(m->n_lin + 1, sizeof(KvkBuf));
+    dn->ring = xalloc(m->n_lin + 1, sizeof(KvkBuf)); dn->st = xalloc(m->n_lin + 1, sizeof(KvkBuf));
+    float *prv = xalloc(2 * (size_t)NV + D, sizeof(float));
+    for (int l = 0; l < c->n_layers && !*fail; l++) {
+        const Layer *L = &m->layers[l];
+        if (!L->lin) continue;
+        const int li = L->lin_i;
+        memcpy(prv, L->ssm_a, NV * sizeof(float)); memcpy(prv + NV, L->dt_bias, NV * sizeof(float));
+        memcpy(prv + 2 * NV, L->ssm_norm, D * sizeof(float));
+        dn->cw[li] = vk_dn_buf(dn, L->conv_w, CH * 4, fail); dn->pr[li] = vk_dn_buf(dn, prv, 2 * (size_t)NV + D, fail);
+        dn->ring[li] = vk_dn_buf(dn, NULL, 4 * CH, fail); dn->st[li] = vk_dn_buf(dn, NULL, (size_t)NV * D * D, fail);
+    }
+    free(prv);
+    dn->qkv = vk_dn_buf(dn, NULL, CH, fail); dn->z = vk_dn_buf(dn, NULL, inner, fail); dn->ab = vk_dn_buf(dn, NULL, 2 * (size_t)NV + 128, fail);
+    dn->o = vk_dn_buf(dn, NULL, inner > qd ? inner : qd, fail);
+    const uint32_t sid[2] = { 0, 1 }, sv[2] = { (uint32_t)c->ssm_groups, (uint32_t)NV };
+    dn->step = sig ? kvk_pipe_create(dn_step_sig_spv, sizeof dn_step_sig_spv, 9, 16, sid, sv, 2)
+                   : kvk_pipe_create(dn_step_spv, sizeof dn_step_spv, 9, 16, sid, sv, 2);
+    if (!dn->step.p) *fail = 1;
+    return !*fail;
+}
+/* um token: xn (entrada normalizada) -> y (mode 0 grava, 1 soma) */
+static int vk_dn_1(Model *m, const Layer *L, VkDn *dn, KvkBuf xn, KvkBuf y, int mode) {
+    const Config *c = &m->cfg;
+    const int li = L->lin_i;
+    int ok = dn->mv(m, L, 0, xn, dn->qkv, 0) && dn->mv(m, L, 1, xn, dn->z, 0) && dn->mv(m, L, 2, xn, dn->ab, 0);
+    const KvkBuf sb[9] = { dn->qkv, dn->z, dn->ab, dn->cw[li], dn->pr[li], dn->ring[li], dn->st[li], dn->o, dn->meta };
+    const struct { int pos, kmap; float e1, e2; } stp = { 0, dn->kmap, c->eps, c->eps };
+    return ok && kvk_dispatch(dn->step, sb, 9, &stp, sizeof stp, (uint32_t)dn->NV, 1, 1) && dn->mv(m, L, 3, dn->o, y, mode);
+}
+
 /* ---------- qwen35moe em Vulkan: grafo completo (DeltaNet, atencao com portao, MoE) ----------
    Pesos densos sobem pelo mla_gpu_upload (os mesmos do modo hibrido); alpha e beta de cada camada DeltaNet viram
    uma matriz float so [a (NV) | b (NV)]. Estado do DeltaNet na VRAM: S [NV][128][128] e anel da convolucao [4][CH]
@@ -793,15 +849,25 @@ static void qn_layer(Model *m, const Layer *L, int l, int pos) {
 static struct {
     int on, NK, NV, CH, nrot, kmap, dim, P, dnstep, blk, cpuatt, pos1, defer, defer_at;   /* defer: adiamento dos frios */
     float *hq, *hk, *hv, *ho, *hT;          /* atencao na CPU (cpuatt): q/portao, k, v e saida por token */
-    Mat *wab;                               /* por camada linear: [alpha | beta] float */
-    KvkBuf qkv, z, ab, o, qg;               /* um token */
-    KvkBuf *cw, *pr, *ring, *st;            /* por camada linear */
-    KvkPipe step, prep, cst, chunk, state, norm, gate, gath, scat, rms32, seq, gath32, gate32, flash32;
+    VkDn dn;                                /* DeltaNet de um token: buffers, estado por camada linear, [alpha | beta] */
+    KvkBuf qg;                              /* um token */
+    KvkPipe prep, cst, chunk, state, norm, gate, gath, scat, rms32, seq, gath32, gate32, flash32;
     KvkBuf xf, bqkv, bz, bab, qh, kh, vh, bg, ub, wb, qm, qgh, kd, gl, bo, bqg, xg, hg, ys, yc, meta;   /* lote */
     float *xn, *xc, *outs, *col, *sw; uint32_t *mt;
     int *cnt, *ofs, *pv, *pb, *ce, *cb; float *pw, *cw_;
     double t_rd, t_route, t_gpu, t_cpu, t_up; long n_hot, n_cold;    /* perfil do lote (KATANA_QN_PROF=1) */
 } vkq;
+/* produtos do DeltaNet de um token (vk_dn_1): parte 0 qkv, 1 z, 2 [alpha|beta], 3 saida */
+static int vkq_dn_mv(Model *m, const Layer *L, int part, KvkBuf x, KvkBuf o, int mode) {
+    const Config *c = &m->cfg;
+    const int d = c->dim;
+    switch (part) {
+    case 0: return vk_gmv_ex(&L->wqkv, x, o, vkg.dummy, vkq.CH, d, mode, 0);
+    case 1: return vk_gmv_ex(&L->wz, x, o, vkg.dummy, c->ssm_inner, d, mode, 0);
+    case 2: return vk_gmv_ex(&vkq.dn.wab[L->lin_i], x, o, vkg.dummy, 2 * vkq.NV, d, mode, 0);
+    default: return vk_gmv_ex(&L->wssm_out, x, o, vkg.dummy, d, c->ssm_inner, mode, 0);
+    }
+}
 
 /* MoE do lote do qwen35moe pelo vk_moe_n comum (norma e roteador na GPU, frios usados por varios tokens do lote em
    vagas temporarias): aloca o vkbm. Se faltar memoria, fica o vkq_moe_n (residual desce, frios todos na CPU). */
@@ -901,14 +967,14 @@ static int vkq_build(Model *m) {
     if (!m->lm_head.gbuf) { fprintf(stderr, "Vulkan: vocabulario fora da VRAM: modo hibrido\n"); return 0; }
     vkq.NK = NK; vkq.NV = NV; vkq.CH = (int)CH; vkq.dim = (int)d;
     vkq.nrot = c->rope_dim > 0 && c->rope_dim < c->hd ? c->rope_dim : c->hd;
-    vkq.kmap = getenv("KATANA_DN_TILE") ? atoi(getenv("KATANA_DN_TILE")) != 0 : 1;     /* mesmo mapa grupo -> cabeca da CPU */
+    vkq.dn.kmap = getenv("KATANA_DN_TILE") ? atoi(getenv("KATANA_DN_TILE")) != 0 : 1;     /* mesmo mapa grupo -> cabeca da CPU */
     int fail = 0;
     /* alpha|beta de cada camada linear */
-    vkq.wab = xalloc(m->n_lin, sizeof(Mat));
+    vkq.dn.wab = xalloc(m->n_lin, sizeof(Mat));
     for (size_t l = 0; l < NL && !fail; l++) {
         const Layer *L = &m->layers[l];
         if (!L->lin) continue;
-        Mat *W = &vkq.wab[L->lin_i];
+        Mat *W = &vkq.dn.wab[L->lin_i];
         W->f = xalloc((size_t)2 * NV * d, sizeof(float)); W->type = T_F32;
         for (int r = 0; r < NV; r++) { mat_row(W->f + (size_t)r * d, &L->walpha, r, (int)d); mat_row(W->f + (size_t)(NV + r) * d, &L->wbeta, r, (int)d); }
         char nm[32]; snprintf(nm, sizeof nm, "L%03d.ab", (int)l);
@@ -945,25 +1011,14 @@ static int vkq_build(Model *m) {
     vkg.an = xalloc(NL, sizeof(KvkBuf)); vkg.fn = xalloc(NL, sizeof(KvkBuf));
     vkg.qn = xalloc(NL, sizeof(KvkBuf)); vkg.kn = xalloc(NL, sizeof(KvkBuf));
     vkg.kc = xalloc(NL, sizeof(KvkBuf)); vkg.vc = xalloc(NL, sizeof(KvkBuf));
-    vkq.cw = xalloc(m->n_lin, sizeof(KvkBuf)); vkq.pr = xalloc(m->n_lin, sizeof(KvkBuf));
-    vkq.ring = xalloc(m->n_lin, sizeof(KvkBuf)); vkq.st = xalloc(m->n_lin, sizeof(KvkBuf));
-    float *prv = xalloc(2 * (size_t)NV + D, sizeof(float));
     for (size_t l = 0; l < NL && !fail; l++) {
         const Layer *L = &m->layers[l];
         vkg.an[l] = vk_vec(L->attn_norm, d, &fail); vkg.fn[l] = vk_vec(L->ffn_norm, d, &fail);
-        if (L->lin) {
-            const int li = L->lin_i;
-            memcpy(prv, L->ssm_a, NV * sizeof(float)); memcpy(prv + NV, L->dt_bias, NV * sizeof(float));
-            memcpy(prv + 2 * NV, L->ssm_norm, D * sizeof(float));
-            vkq.cw[li] = vk_vec(L->conv_w, CH * 4, &fail); vkq.pr[li] = vk_vec(prv, 2 * (size_t)NV + D, &fail);
-            vkq.ring[li] = vk_wk(4 * CH * 4, &fail); vkq.st[li] = vk_wk((size_t)NV * D * D * 4, &fail);
-        } else {
-            vkg.qn[l] = vk_vec(L->q_norm, c->hd, &fail); vkg.kn[l] = vk_vec(L->k_norm, c->hd, &fail);
-        }
+        if (!L->lin) { vkg.qn[l] = vk_vec(L->q_norm, c->hd, &fail); vkg.kn[l] = vk_vec(L->k_norm, c->hd, &fail); }
     }
-    free(prv);
-    vkq.qkv = vk_wk(CH * 4, &fail); vkq.z = vk_wk(inner * 4, &fail); vkq.ab = vk_wk((2 * (size_t)NV + 128) * 4, &fail);
-    vkq.o = vk_wk((inner > qd ? inner : qd) * 4, &fail); vkq.qg = vk_wk(2 * qd * 4, &fail);
+    vkq.dn.meta = vkg.meta; vkq.dn.mv = vkq_dn_mv;
+    vk_dn_build(m, &vkq.dn, 0, &fail);
+    vkq.qg = vk_wk(2 * qd * 4, &fail);
     /* lote */
     int P = getenv("KATANA_VK_PASS") ? atoi(getenv("KATANA_VK_PASS")) : VK_PASS_DEF;
     if (P > 512) P = 512;
@@ -1029,7 +1084,6 @@ static int vkq_build(Model *m) {
     vkb.gat = kvk_pipe_create(gather_spv, sizeof gather_spv, 2, 12, NULL, NULL, 0);
     vkb.flash_p = vkg.kv16 ? kvk_pipe_create(att_flash_kv16_spv, sizeof att_flash_kv16_spv, 4, 24, sid, fv, 2)
                            : kvk_pipe_create(att_flash_kv32_spv, sizeof att_flash_kv32_spv, 4, 24, sid, fv, 2);
-    vkq.step = kvk_pipe_create(dn_step_spv, sizeof dn_step_spv, 9, 16, sid, sv, 2);
     vkq.prep = kvk_pipe_create(dn_prep_spv, sizeof dn_prep_spv, 9, 16, sid, sv, 2);
     vkq.cst = kvk_pipe_create(dn_cstate_spv, sizeof dn_cstate_spv, 2, 12, NULL, NULL, 0);
     vkq.chunk = kvk_pipe_create(dn_chunk_spv, sizeof dn_chunk_spv, 10, 8, sid, sv, 2);
@@ -1045,7 +1099,7 @@ static int vkq_build(Model *m) {
     vkq.gate = kvk_pipe_create(qn_gate_spv, sizeof qn_gate_spv, 2, 12, NULL, NULL, 0);
     vkq.gath = kvk_pipe_create(moe_gath_spv, sizeof moe_gath_spv, 3, 16, NULL, NULL, 0);
     vkq.scat = kvk_pipe_create(moe_scat_spv, sizeof moe_scat_spv, 3, 16, NULL, NULL, 0);
-    if (!vkg.rms.p || !vkg.att1f.p || !vkg.att1r.p || !vkb.rms16.p || !vkb.qkv.p || !vkb.gat.p || !vkb.flash_p.p || !vkq.step.p
+    if (!vkg.rms.p || !vkg.att1f.p || !vkg.att1r.p || !vkb.rms16.p || !vkb.qkv.p || !vkb.gat.p || !vkb.flash_p.p || !vkq.dn.step.p
         || !vkq.prep.p || !vkq.cst.p || !vkq.chunk.p || !vkq.state.p || !vkq.norm.p || !vkq.rms32.p || !vkq.seq.p || !vkq.gath32.p || !vkq.gate32.p || !vkq.flash32.p || !vkq.gate.p || !vkq.gath.p || !vkq.scat.p) {
         fprintf(stderr, "Vulkan: pipeline do qwen35moe falhou (%s): modo hibrido\n", kvk_error()); return 0;
     }
@@ -1101,19 +1155,12 @@ static int vkq_angles(const Model *m, int pos0, int B) {
 static int vkq_mix_1(Model *m, int l) {
     const Config *c = &m->cfg;
     const Layer *L = &m->layers[l];
-    const int d = c->dim, hd = c->hd, nh = c->n_heads, kvd = c->n_kv * hd, qd = nh * hd, NV = vkq.NV, inner = c->ssm_inner;
+    const int d = c->dim, hd = c->hd, nh = c->n_heads, kvd = c->n_kv * hd, qd = nh * hd;
     const struct { int n; float eps; int B; } rp = { d, c->eps, 1 };
     const KvkBuf rb[3] = { vkg.x, vkg.an[l], vkg.xn };
     int ok = kvk_dispatch(vkg.rms, rb, 3, &rp, sizeof rp, 1, 1, 1);
     if (L->lin) {
-        const int li = L->lin_i;
-        ok &= vk_gmv_ex(&L->wqkv, vkg.xn, vkq.qkv, vkg.dummy, vkq.CH, d, 0, 0);
-        ok &= vk_gmv_ex(&L->wz, vkg.xn, vkq.z, vkg.dummy, inner, d, 0, 0);
-        ok &= vk_gmv_ex(&vkq.wab[li], vkg.xn, vkq.ab, vkg.dummy, 2 * NV, d, 0, 0);
-        const KvkBuf sb[9] = { vkq.qkv, vkq.z, vkq.ab, vkq.cw[li], vkq.pr[li], vkq.ring[li], vkq.st[li], vkq.o, vkg.meta };
-        const struct { int pos, kmap; float e1, e2; } stp = { 0, vkq.kmap, c->eps, c->eps };
-        ok &= kvk_dispatch(vkq.step, sb, 9, &stp, sizeof stp, (uint32_t)NV, 1, 1);
-        ok &= vk_gmv_ex(&L->wssm_out, vkq.o, vkg.x, vkg.dummy, d, inner, 1, 0);
+        ok &= vk_dn_1(m, L, &vkq.dn, vkg.xn, vkg.x, 1);
         return ok;
     }
     ok &= vk_gmv_ex(&L->wq, vkg.xn, vkq.qg, vkg.dummy, 2 * qd, d, 0, 0);
@@ -1129,20 +1176,20 @@ static int vkq_mix_1(Model *m, int l) {
         const double ta1 = now_sec();
         qn_core(m, L, l, vkq_pos1, vkq.hq, vkq.hk, vkq.hv, vkq.ho);
         gprof.t_attrd += ta1 - ta0; gprof.t_att += now_sec() - ta1;
-        ok &= kvk_buf_write_q(vkq.o, 0, vkq.ho, (size_t)qd * 4);
-        return ok & vk_gmv_ex(&L->wo, vkq.o, vkg.x, vkg.dummy, d, qd, 1, 0);
+        ok &= kvk_buf_write_q(vkq.dn.o, 0, vkq.ho, (size_t)qd * 4);
+        return ok & vk_gmv_ex(&L->wo, vkq.dn.o, vkg.x, vkg.dummy, d, qd, 1, 0);
     }
-    const KvkBuf ab[15] = { vkq.qg, vkg.k, vkg.v, vkg.dummy, vkg.dummy, vkg.dummy, vkg.kc[l], vkg.vc[l], vkg.att, vkq.o,
+    const KvkBuf ab[15] = { vkq.qg, vkg.k, vkg.v, vkg.dummy, vkg.dummy, vkg.dummy, vkg.kc[l], vkg.vc[l], vkg.att, vkq.dn.o,
                             vkg.freq, vkg.qn[l], vkg.kn[l], vkg.meta, vkg.part };
     const struct { int base, ctx, hd, kvd, group, neox, has_bias, norm, d; float scale, eps; int chunk, nchunk, nrot, qst, gate; } ap =
         { 0, c->ctx, hd, kvd, nh / c->n_kv, 1, 0, 2, qd, 1.0f / sqrtf((float)hd), c->eps, vkg.chunk, vkg.nchunk, vkq.nrot, 2 * hd, 1 };
     ok &= kvk_dispatch(vkg.att1f, ab, 15, &ap, sizeof ap, (uint32_t)nh, (uint32_t)vkg.nchunk, 1);
     if (vkg.nchunk > 1) {
-        const KvkBuf pb[2] = { vkg.part, vkq.o };
+        const KvkBuf pb[2] = { vkg.part, vkq.dn.o };
         const struct { int hd, nchunk; } rp2 = { hd, vkg.nchunk };
         ok &= kvk_dispatch(vkg.att1r, pb, 2, &rp2, sizeof rp2, (uint32_t)nh, 1, 1);
     }
-    return ok & vk_gmv_ex(&L->wo, vkq.o, vkg.x, vkg.dummy, d, qd, 1, 0);
+    return ok & vk_gmv_ex(&L->wo, vkq.dn.o, vkg.x, vkg.dummy, d, qd, 1, 0);
 }
 
 /* um token (vkg.x e meta ja escritos) */
@@ -1335,7 +1382,7 @@ static float *vk_qn_forward_n(Model *m, int B, int pos0, int want_logits) {
             const int li = L->lin_i;
             ok &= vk_mm_p(&L->wqkv, vkq.xf, vkq.bqkv, vkq.CH, d, B, 0, 1);
             ok &= vk_mm_p(&L->wz, vkq.xf, vkq.bz, inner, d, B, 0, 1);
-            ok &= vk_mm_p(&vkq.wab[li], vkq.xf, vkq.bab, 2 * NV, d, B, 0, 1);
+            ok &= vk_mm_p(&vkq.dn.wab[li], vkq.xf, vkq.bab, 2 * NV, d, B, 0, 1);
             if (vkq.dnstep) {   /* conferencia: recorrencia token a token (dn_step, fp32) dentro do lote */
                 for (int b = 0; b < B && ok; b++) {
                     const int mp[4] = { pos0 + b, 0, 0, 0 };
@@ -1343,15 +1390,15 @@ static float *vk_qn_forward_n(Model *m, int B, int pos0, int want_logits) {
                     const float one = 1.0f; memcpy(&mt[1], &one, 4);
                     ok &= kvk_buf_write_q(vkg.meta, 0, mp, sizeof mp);
                     ok &= kvk_buf_write_q(vkq.meta, (size_t)(2 * vkq.P * (c->n_used + 2) - 2) * 4, mt, sizeof mt);
-                    const KvkBuf g1[2] = { vkq.bqkv, vkq.qkv }, g2[2] = { vkq.bz, vkq.z }, g3[2] = { vkq.bab, vkq.ab };
+                    const KvkBuf g1[2] = { vkq.bqkv, vkq.dn.qkv }, g2[2] = { vkq.bz, vkq.dn.z }, g3[2] = { vkq.bab, vkq.dn.ab };
                     const int p1[3] = { vkq.CH, B, b }, p2[3] = { inner, B, b }, p3[3] = { 2 * NV, B, b };
                     ok &= kvk_dispatch(vkb.gat, g1, 2, p1, sizeof p1, (uint32_t)((vkq.CH + 127) / 128), 1, 1);
                     ok &= kvk_dispatch(vkb.gat, g2, 2, p2, sizeof p2, (uint32_t)((inner + 127) / 128), 1, 1);
                     ok &= kvk_dispatch(vkb.gat, g3, 2, p3, sizeof p3, 1, 1, 1);
-                    const KvkBuf sb[9] = { vkq.qkv, vkq.z, vkq.ab, vkq.cw[li], vkq.pr[li], vkq.ring[li], vkq.st[li], vkq.o, vkg.meta };
-                    const struct { int pos, kmap; float e1, e2; } stp = { 0, vkq.kmap, c->eps, c->eps };
-                    ok &= kvk_dispatch(vkq.step, sb, 9, &stp, sizeof stp, (uint32_t)NV, 1, 1);
-                    ok &= vk_gmv_ex(&L->wssm_out, vkq.o, vkq.ys, vkg.dummy, d, inner, 0, 0);
+                    const KvkBuf sb[9] = { vkq.dn.qkv, vkq.dn.z, vkq.dn.ab, vkq.dn.cw[li], vkq.dn.pr[li], vkq.dn.ring[li], vkq.dn.st[li], vkq.dn.o, vkg.meta };
+                    const struct { int pos, kmap; float e1, e2; } stp = { 0, vkq.dn.kmap, c->eps, c->eps };
+                    ok &= kvk_dispatch(vkq.dn.step, sb, 9, &stp, sizeof stp, (uint32_t)NV, 1, 1);
+                    ok &= vk_gmv_ex(&L->wssm_out, vkq.dn.o, vkq.ys, vkg.dummy, d, inner, 0, 0);
                     ok &= vkq_scat(vkq.ys, B, 1, 2 * vkq.P * (c->n_used + 2) - 2);
                 }
                 if (!ok) die("falha na execucao em Vulkan (lote qwen35moe, conferencia)");
@@ -1359,10 +1406,10 @@ static float *vk_qn_forward_n(Model *m, int B, int pos0, int want_logits) {
                 continue;
             }
             if (!vkq.blk) {   /* recorrencia exata em fp32, um lancamento por camada; depois o anel da convolucao */
-                const KvkBuf io[8] = { vkq.bqkv, vkq.bz, vkq.bab, vkq.cw[li], vkq.pr[li], vkq.ring[li], vkq.st[li], vkq.ub };
-                const struct { int pos0, B, kmap; float e1, e2; } pc = { pos0, B, vkq.kmap, c->eps, c->eps };
+                const KvkBuf io[8] = { vkq.bqkv, vkq.bz, vkq.bab, vkq.dn.cw[li], vkq.dn.pr[li], vkq.dn.ring[li], vkq.dn.st[li], vkq.ub };
+                const struct { int pos0, B, kmap; float e1, e2; } pc = { pos0, B, vkq.dn.kmap, c->eps, c->eps };
                 ok &= kvk_dispatch(vkq.seq, io, 8, &pc, sizeof pc, (uint32_t)NV, 1, 1);
-                const KvkBuf io2[2] = { vkq.bqkv, vkq.ring[li] };
+                const KvkBuf io2[2] = { vkq.bqkv, vkq.dn.ring[li] };
                 const struct { int pos0, B, ch; } pc2 = { pos0, B, vkq.CH };
                 ok &= kvk_dispatch(vkq.cst, io2, 2, &pc2, sizeof pc2, (uint32_t)((vkq.CH + 255) / 256), 1, 1);
                 ok &= vk_mm_p(&L->wssm_out, vkq.ub, vkb.x, d, inner, B, 1, 1);
@@ -1371,19 +1418,19 @@ static float *vk_qn_forward_n(Model *m, int B, int pos0, int want_logits) {
                 else vkq_moe_n(m, L, l, B);
                 continue;
             }
-            {   const KvkBuf io[9] = { vkq.bqkv, vkq.bab, vkq.cw[li], vkq.pr[li], vkq.ring[li], vkq.qh, vkq.kh, vkq.vh, vkq.bg };
+            {   const KvkBuf io[9] = { vkq.bqkv, vkq.bab, vkq.dn.cw[li], vkq.dn.pr[li], vkq.dn.ring[li], vkq.qh, vkq.kh, vkq.vh, vkq.bg };
                 const struct { int pos0, B, Bp; float eps; } pc = { pos0, B, Bp, c->eps };
                 ok &= kvk_dispatch(vkq.prep, io, 9, &pc, sizeof pc, (uint32_t)(2 * NK + NV), (uint32_t)(Bp / 32), 1); }
-            {   const KvkBuf io[2] = { vkq.bqkv, vkq.ring[li] };
+            {   const KvkBuf io[2] = { vkq.bqkv, vkq.dn.ring[li] };
                 const struct { int pos0, B, ch; } pc = { pos0, B, vkq.CH };
                 ok &= kvk_dispatch(vkq.cst, io, 2, &pc, sizeof pc, (uint32_t)((vkq.CH + 255) / 256), 1, 1); }
             {   const KvkBuf io[10] = { vkq.qh, vkq.kh, vkq.vh, vkq.bg, vkq.ub, vkq.wb, vkq.qm, vkq.qgh, vkq.kd, vkq.gl };
-                const struct { int Bp, kmap; } pc = { Bp, vkq.kmap };
+                const struct { int Bp, kmap; } pc = { Bp, vkq.dn.kmap };
                 ok &= kvk_dispatch(vkq.chunk, io, 10, &pc, sizeof pc, (uint32_t)nch, (uint32_t)NV, 1); }
-            {   const KvkBuf io[8] = { vkq.ub, vkq.wb, vkq.qm, vkq.qgh, vkq.kd, vkq.gl, vkq.st[li], vkq.bo };
+            {   const KvkBuf io[8] = { vkq.ub, vkq.wb, vkq.qm, vkq.qgh, vkq.kd, vkq.gl, vkq.dn.st[li], vkq.bo };
                 const struct { int Bp, nch, pos0; } pc = { Bp, nch, pos0 };
                 ok &= kvk_dispatch(vkq.state, io, 8, &pc, sizeof pc, (uint32_t)NV, 128 / 16, 1); }
-            {   const KvkBuf io[4] = { vkq.bo, vkq.bz, vkq.pr[li], vkq.ub };     /* ub (livre aqui) recebe a saida em fp32 */
+            {   const KvkBuf io[4] = { vkq.bo, vkq.bz, vkq.dn.pr[li], vkq.ub };     /* ub (livre aqui) recebe a saida em fp32 */
                 const struct { int B, Bp; float eps; } pc = { B, Bp, c->eps };
                 ok &= kvk_dispatch(vkq.norm, io, 4, &pc, sizeof pc, (uint32_t)NV, (uint32_t)((B + 31) / 32), 1); }
             ok &= vk_mm_p(&L->wssm_out, vkq.ub, vkb.x, d, inner, B, 1, 1);

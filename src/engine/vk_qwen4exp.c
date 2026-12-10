@@ -11,12 +11,13 @@
    produto pelos kernels mv_* em vk_gmv_raw); os tipos de poucos bits (IQ3_S, IQ4_XS, IQ4_NL, Q2_0) vao para o q4mv, no
    formato do GGUF, empilhados num buffer proprio (b, p). */
 typedef struct { Mat *w[2]; int rows[2], n, cols, ok; KvkBuf b; KvkPipe p; int rw, groups, tot; } Q4Gm;
-typedef struct { Q4Gm dA, uA, dF, uF, qkv, z, ab, out, q, k, v, o, rt, sg, su, sd, sw; Mat swm; KvkBuf nA, nF, cw, pr, ring, st; int att; } Q4Gl;
+typedef struct { Q4Gm dA, uA, dF, uF, qkv, z, ab, out, q, k, v, o, rt, sg, su, sd, sw; Mat swm; KvkBuf nA, nF; int att; } Q4Gl;
 static struct {
     int on, loc, R, rank, d, C, inner, NV;
     Q4Gl *l; Q4Gm dO, uO; KvkBuf nO;
-    KvkBuf shb, shh, shs, X, N, DN, iA, iF, U, xn, y, qkvb, zb, abb, o, meta, grid, qg, kb, vb, one;
-    KvkPipe hc[6], step;
+    KvkBuf shb, shh, shs, X, N, DN, iA, iF, U, xn, y, meta, grid, qg, kb, vb, one;
+    VkDn dn;                    /* DeltaNet de um token (qwen35.c): buffers, estado por camada linear, passo com portao sigmoide */
+    KvkPipe hc[6];
     struct { uint32_t t; KvkPipe p; } pc[16]; int npc;
     size_t lim; int nmv, nq4;
     double t_gpu, t_cpu; long n;
@@ -111,6 +112,12 @@ static int q4g_mv(const Q4Gm *g, KvkBuf x, KvkBuf o, int oofs) {
     }
     return ok;
 }
+/* produtos do DeltaNet de um token (vk_dn_1): parte 0 qkv, 1 z, 2 [alpha|beta], 3 saida (so grava) */
+static int q4g_dn_mv(Model *m, const Layer *L, int part, KvkBuf x, KvkBuf o, int mode) {
+    const Q4Gl *G = &q4g.l[L - m->layers];
+    (void)mode;
+    return q4g_mv(part == 0 ? &G->qkv : part == 1 ? &G->z : part == 2 ? &G->ab : &G->out, x, o, 0);
+}
 /* chamado pelo vk_setup (dispositivo, orcamento e gpu.vxb/vob prontos); devolve 0 se nada foi para a placa */
 static int q4g_setup(Model *m, const KvkInfo *I) {
     const Config *c = &m->cfg;
@@ -132,8 +139,7 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
     q4g.X = q4g_buf(D * 4, &fail); q4g.N = q4g_buf(D * 4, &fail); q4g.U = q4g_buf(D * 4, &fail);
     q4g.DN = q4g_buf((q->rank + q->R) * 4, &fail); q4g.iA = q4g_buf((q->rank + q->R) * 4, &fail); q4g.iF = q4g_buf((q->rank + q->R) * 4, &fail);
     q4g.xn = q4g_buf((d + c->n_expert) * 4, &fail); q4g.y = q4g_buf(d * 4, &fail);
-    q4g.qkvb = q4g_buf(C * 4, &fail); q4g.zb = q4g_buf((size_t)c->ssm_inner * 4, &fail); q4g.abb = q4g_buf(2 * nv * 4, &fail);
-    q4g.o = q4g_buf((c->ssm_inner > (int)qd ? (size_t)c->ssm_inner : qd) * 4, &fail); q4g.meta = q4g_buf(16, &fail);
+    q4g.meta = q4g_buf(16, &fail);
     q4g.qg = q4g_buf(2 * qd * 4, &fail); q4g.kb = q4g_buf(kvd * 4, &fail); q4g.vb = q4g_buf(kvd * 4, &fail);
     const uint32_t hid[4] = { 0, 1, 2, 3 };
     q4g.shb = q4g_buf(2 * (size_t)c->hidden * 4, &fail); q4g.shh = q4g_buf((size_t)c->hidden * 4, &fail); q4g.shs = q4g_buf((d + 1) * 4, &fail);
@@ -142,12 +148,8 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
         q4g.hc[k] = kvk_pipe_create(q4hc_spv, sizeof q4hc_spv, 3, 4, hid, hv, 4);
         if (!q4g.hc[k].p) fail = 1;
     }
-    const uint32_t sid[2] = { 0, 1 }, sv[2] = { (uint32_t)c->ssm_groups, (uint32_t)nv };
-    q4g.step = kvk_pipe_create(dn_step_sig_spv, sizeof dn_step_sig_spv, 9, 16, sid, sv, 2);
-    if (!q4g.step.p) fail = 1;
     const size_t hr[2] = { (size_t)q->rank, (size_t)q->R };
     q4g.dO = q4g_mat1(&q->out.down, q->rank, D, &fail); q4g.uO = q4g_mat1(&q->out.up, D, q->rank, &fail); q4g.nO = q4g_vec(q->out.norm, D, &fail);
-    float *prv = xalloc(2 * nv + 128, 4);
     for (int l = 0; l < c->n_layers && !fail; l++) {
         Layer *L = &m->layers[l];
         Q4Gl *G = &q4g.l[l];
@@ -159,11 +161,9 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
         const size_t ar[2] = { nv, nv };
         G->qkv = q4g_mat1(&L->wqkv, C, d, &fail); G->z = q4g_mat1(&L->wz, c->ssm_inner, d, &fail);
         G->ab = q4g_mat(ab, ar, 2, d, &fail, 0); G->out = q4g_mat1(&L->wssm_out, d, c->ssm_inner, &fail);
-        memcpy(prv, L->ssm_a, nv * 4); memcpy(prv + nv, L->dt_bias, nv * 4); memcpy(prv + 2 * nv, L->ssm_norm, 128 * 4);
-        G->cw = q4g_vec(L->conv_w, C * 4, &fail); G->pr = q4g_vec(prv, 2 * nv + 128, &fail);
-        G->ring = q4g_buf(4 * C * 4, &fail); G->st = q4g_buf(nv * 128 * 128 * 4, &fail);
     }
-    free(prv);
+    q4g.dn.lim = q4g.lim; q4g.dn.kmap = 1; q4g.dn.meta = q4g.meta; q4g.dn.mv = q4g_dn_mv;
+    if (!fail) vk_dn_build(m, &q4g.dn, 1, &fail);
     if (fail) {
         fprintf(stderr, "qwen4exp: mixers e DeltaNet nao foram para a placa (%.0f de %.0f MB; %s): geracao na CPU\n", (gpu.used - used0) / 1048576.0, q4g.lim / 1048576.0, kvk_error());
         for (int i = 0; i < q4g_nupl; i++) { q4g_upl[i]->gbuf = NULL; q4g_upl[i]->gs = q4g_upl[i]->go = 0; }
@@ -214,14 +214,13 @@ static void q4g_sync(Model *m, int pos, int up) {
     for (int l = 0; l < c->n_layers && ok; l++) {
         const Layer *L = &m->layers[l];
         if (!L->lin) continue;
-        Q4Gl *G = &q4g.l[l];
         float *cv = dn_CV(m, L);
         if (up) {
             memset(ring, 0, 4 * C * 4);
             for (int k = 0; k < 3; k++) if (pos - 3 + k >= 0) memcpy(ring + (size_t)((pos - 3 + k) & 3) * C, cv + (size_t)k * C, C * 4);
-            ok = kvk_buf_write_q(G->ring, 0, ring, 4 * C * 4) && kvk_buf_write_q(G->st, 0, dn_S(m, L), ns);
+            ok = kvk_buf_write_q(q4g.dn.ring[L->lin_i], 0, ring, 4 * C * 4) && kvk_buf_write_q(q4g.dn.st[L->lin_i], 0, dn_S(m, L), ns);
         } else {
-            ok = kvk_buf_read(G->ring, 0, ring, 4 * C * 4) && kvk_buf_read(G->st, 0, dn_S(m, L), ns);
+            ok = kvk_buf_read(q4g.dn.ring[L->lin_i], 0, ring, 4 * C * 4) && kvk_buf_read(q4g.dn.st[L->lin_i], 0, dn_S(m, L), ns);
             for (int k = 0; k < 3; k++) { if (pos - 3 + k >= 0) memcpy(cv + (size_t)k * C, ring + (size_t)((pos - 3 + k) & 3) * C, C * 4); else memset(cv + (size_t)k * C, 0, C * 4); }
         }
     }
@@ -274,10 +273,7 @@ static void q4g_token(Model *m, int tok, int pos) {
         }
         ok = ok && q4g_read(&G->dA, &G->uA, G->nA, q4g.iA, c->eps);
         if (L->lin) {
-            const KvkBuf sb[9] = { q4g.qkvb, q4g.zb, q4g.abb, G->cw, G->pr, G->ring, G->st, q4g.o, q4g.meta };
-            const struct { int pos, kmap; float e1, e2; } sp = { 0, 1, c->eps, c->eps };
-            ok = ok && q4g_mv(&G->qkv, q4g.xn, q4g.qkvb, 0) && q4g_mv(&G->z, q4g.xn, q4g.zb, 0) && q4g_mv(&G->ab, q4g.xn, q4g.abb, 0)
-                 && kvk_dispatch(q4g.step, sb, 9, &sp, sizeof sp, (uint32_t)q4g.NV, 1, 1) && q4g_mv(&G->out, q4g.o, q4g.y, 0);
+            ok = ok && vk_dn_1(m, L, &q4g.dn, q4g.xn, q4g.y, 0);
         } else {
             tk = q4_tick(-1, 0);
             if (G->att) {
@@ -290,7 +286,7 @@ static void q4g_token(Model *m, int tok, int pos) {
                 float *O = q4_scr(11, qd);
                 if (!ok) break;
                 q4_att_core(m, l, xb, QG, K, V, O, pos, 1, xqs, NULL);
-                ok = kvk_buf_write_q(q4g.o, 0, O, (size_t)qd * 4) && q4g_mv(&G->o, q4g.o, q4g.y, 0);
+                ok = kvk_buf_write_q(q4g.dn.o, 0, O, (size_t)qd * 4) && q4g_mv(&G->o, q4g.dn.o, q4g.y, 0);
             } else {
                 ok = ok && kvk_buf_read(q4g.xn, 0, xb, (size_t)d * 4);
                 q4_tick(QP_ATP, tk);
@@ -410,7 +406,8 @@ static int q4g_bench(Model *m) {
             for (int l = 0; l < c->n_layers; l++) {
                 const Layer *L = &m->layers[l];
                 Q4Gl *G = &q4g.l[l];
-                const KvkBuf sb[9] = { q4g.qkvb, q4g.zb, q4g.abb, G->cw, G->pr, G->ring, G->st, q4g.o, q4g.meta };
+                const int li = L->lin ? L->lin_i : 0;
+                const KvkBuf sb[9] = { q4g.dn.qkv, q4g.dn.z, q4g.dn.ab, q4g.dn.cw[li], q4g.dn.pr[li], q4g.dn.ring[li], q4g.dn.st[li], q4g.dn.o, q4g.meta };
                 const struct { int pos, kmap; float e1, e2; } sp = { 0, 1, c->eps, c->eps };
                 const int all = k < 2;
                 for (int h = 0; h < 2; h++) {
@@ -420,16 +417,16 @@ static int q4g_bench(Model *m) {
                     if (all || k == 5) ok &= q4g_mv(h ? &G->uF : &G->uA, h ? q4g.iF : q4g.iA, q4g.U, 0), nd++;
                     if (all || k == 6) ok &= q4g_hc(2, q4g.N, q4g.U, q4g.xn, c->eps, 10), nd++;
                     if (!h && L->lin) {
-                        if (all || k == 8) ok &= q4g_mv(&G->qkv, q4g.xn, q4g.qkvb, 0);
-                        if (all || k == 9) ok &= q4g_mv(&G->z, q4g.xn, q4g.zb, 0);
-                        if (all || k == 10) ok &= q4g_mv(&G->ab, q4g.xn, q4g.abb, 0);
-                        if (all || k == 11) ok &= kvk_dispatch(q4g.step, sb, 9, &sp, sizeof sp, (uint32_t)q4g.NV, 1, 1);
-                        if (all || k == 12) ok &= q4g_mv(&G->out, q4g.o, q4g.y, 0);
+                        if (all || k == 8) ok &= q4g_mv(&G->qkv, q4g.xn, q4g.dn.qkv, 0);
+                        if (all || k == 9) ok &= q4g_mv(&G->z, q4g.xn, q4g.dn.z, 0);
+                        if (all || k == 10) ok &= q4g_mv(&G->ab, q4g.xn, q4g.dn.ab, 0);
+                        if (all || k == 11) ok &= kvk_dispatch(q4g.dn.step, sb, 9, &sp, sizeof sp, (uint32_t)q4g.NV, 1, 1);
+                        if (all || k == 12) ok &= q4g_mv(&G->out, q4g.dn.o, q4g.y, 0);
                     } else if (!h && G->att) {
                         if (all || k == 13) ok &= q4g_mv(&G->q, q4g.xn, q4g.qg, 0);
                         if (all || k == 14) ok &= q4g_mv(&G->k, q4g.xn, q4g.kb, 0) && q4g_mv(&G->v, q4g.xn, q4g.vb, 0);
                         if (k == 1) ok &= kvk_buf_read(q4g.qg, 0, xb, 4096);
-                        if (all || k == 15) ok &= q4g_mv(&G->o, q4g.o, q4g.y, 0);
+                        if (all || k == 15) ok &= q4g_mv(&G->o, q4g.dn.o, q4g.y, 0);
                     }
                     if (all || k == 7) ok &= q4g_write(h ? q4g.iF : q4g.iA), nd++;
                 }
