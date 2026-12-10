@@ -254,6 +254,24 @@ LB_512 static float q4_bf1(const uint8_t *r, const float *x, int n) {
     return s;
 }
 #undef Q4_CV
+/* Q8_0: nt tokens (1 a 4) contra 2 linhas, em float (o peso d*q e exato em float32; so muda a ordem da soma). n multiplo de 32 */
+LB_512 static void q4_q82x4(const uint8_t *r0, const uint8_t *r1, const float *x, size_t xs, int nt, int n, float *o0, float *o1) {
+    __m512 a[4], b[4];
+    for (int t = 0; t < nt; t++) a[t] = b[t] = _mm512_setzero_ps();
+#define Q4_C8(p) _mm512_cvtepi32_ps(_mm512_cvtepi8_epi32(_mm_loadu_si128((const __m128i *)(p))))
+    for (int j = 0; j < n; j += 32, r0 += 34, r1 += 34) {
+        const __m512 d0 = _mm512_set1_ps(h2f(r0)), d1 = _mm512_set1_ps(h2f(r1));
+        const __m512 w00 = _mm512_mul_ps(Q4_C8(r0 + 2), d0), w01 = _mm512_mul_ps(Q4_C8(r0 + 18), d0);
+        const __m512 w10 = _mm512_mul_ps(Q4_C8(r1 + 2), d1), w11 = _mm512_mul_ps(Q4_C8(r1 + 18), d1);
+        for (int t = 0; t < nt; t++) {
+            const __m512 x0 = _mm512_loadu_ps(x + t * xs + j), x1 = _mm512_loadu_ps(x + t * xs + j + 16);
+            a[t] = _mm512_fmadd_ps(w01, x1, _mm512_fmadd_ps(w00, x0, a[t]));
+            b[t] = _mm512_fmadd_ps(w11, x1, _mm512_fmadd_ps(w10, x0, b[t]));
+        }
+    }
+#undef Q4_C8
+    for (int t = 0; t < nt; t++) { o0[t] = _mm512_reduce_add_ps(a[t]); o1[t] = _mm512_reduce_add_ps(b[t]); }
+}
 typedef struct { float *out; const Mat *W; const float *X; int B, rows, cols; } Q4Bj;
 static void q4_bf_job(void *cx, int i0, int i1) {
     const Q4Bj *j = cx;
@@ -263,7 +281,8 @@ static void q4_bf_job(void *cx, int i0, int i1) {
         const int nt = j->B - t < 4 ? j->B - t : 4;
         for (int i = i0; i < i1; i += 2) {
             const int i2 = i + 1 < i1 ? i + 1 : i;
-            q4_bf2x4(j->W->q + (size_t)i * j->W->stride, j->W->q + (size_t)i2 * j->W->stride, j->X + (size_t)t * j->cols, j->cols, nt, j->cols, o0, o1);
+            if (j->W->type == T_Q8_0) q4_q82x4(j->W->q + (size_t)i * j->W->stride, j->W->q + (size_t)i2 * j->W->stride, j->X + (size_t)t * j->cols, j->cols, nt, j->cols, o0, o1);
+            else q4_bf2x4(j->W->q + (size_t)i * j->W->stride, j->W->q + (size_t)i2 * j->W->stride, j->X + (size_t)t * j->cols, j->cols, nt, j->cols, o0, o1);
             for (int k = 0; k < nt; k++) { j->out[(size_t)(t + k) * j->rows + i] = o0[k]; j->out[(size_t)(t + k) * j->rows + i2] = o1[k]; }
         }
     }
@@ -293,7 +312,7 @@ static void q4_mm_job(void *cx, int i0, int i1) {
     }
 }
 /* out [B][rows] = W X [B][cols]: produto em lote de qualquer modelo. Q4_K/Q5_K/Q6_K e tipos de poucos bits em ladrilhos
-   (AVX-512), BF16 com a linha convertida uma vez, outros tipos inteiros pelo matmat (fallback), float pela linha aberta.
+   (AVX-512), BF16 e Q8_0 com a linha convertida uma vez, outros tipos inteiros pelo matmat (fallback), float pela linha aberta.
    xqs e prep como no matmat */
 static void mm_n(float *out, const Mat *W, const float *X, XQ *xqs, int *prep, int B, int rows, int cols) {
     int chunk = rows / (pool.n * 8 + 1), minc = 32768 / ((long)cols * B) + 1;
@@ -305,9 +324,10 @@ static void mm_n(float *out, const Mat *W, const float *X, XQ *xqs, int *prep, i
         pool_for(q4_k_job, &k, rows, chunk > minc ? chunk : minc);
         return;
     }
-    if ((q4_opt & QO_KERN) && W->q && W->type == T_BF16 && lb_mode() == 3 && !cpu_exact) {
+    /* BF16 (qualquer lote) e Q8_0 (lote; no x86 o produto inteiro nao o liga, a linha seguiria aberta por token) em float */
+    if ((q4_opt & QO_KERN) && W->q && (W->type == T_BF16 || (W->type == T_Q8_0 && B > 1 && cols % 32 == 0)) && lb_mode() == 3 && !cpu_exact) {
         Q4Bj k = { out, W, X, B, rows, cols };
-        const int lim = 524288 / (cols * 2) + 1;        /* linhas por bloco: cabem na L2 enquanto os tokens passam */
+        const int lim = 524288 / (int)(W->type == T_Q8_0 ? (size_t)cols / 32 * 34 : (size_t)cols * 2) + 1;        /* linhas por bloco: cabem na L2 enquanto os tokens passam */
         if (chunk > lim) chunk = lim;
         if (chunk < minc) chunk = minc;
         pool_for(q4_bf_job, &k, rows, (chunk + 1) & ~1);
