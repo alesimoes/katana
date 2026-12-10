@@ -445,99 +445,6 @@ static void q4_ple(Model *m, const int *toks, float *X, int B) {
 
 /* ---- DeltaNet: como no qwen35, com portao sigmoide na saida (dn_gate com c->dn_gate_sig) ---- */
 
-/* lote: convolucao por faixa de canais, normas e portao por token, recorrencia por cabeca com todos os tokens seguidos (o estado
-   da cabeca, 64 KB, fica na cache do nucleo). Mesmas contas do dn_conv, dn_recur e dn_gate. */
-typedef struct { const Config *c; const Layer *L; float *P, *P2, *cv, *S; const float *AL, *BE, *Z; float *O; int B, C, fase; } Q4Dj;
-#if HAVE_LOWBIT
-LB_512 static void q4_dn_step(float *S, const float *q, const float *k, const float *v, float decay, float beta, float *o, float *kv, int dk, int dv) {
-    const __m512 vd = _mm512_set1_ps(decay), vb = _mm512_set1_ps(beta);
-    for (int j = 0; j < dv; j += 16) { _mm512_storeu_ps(kv + j, _mm512_setzero_ps()); _mm512_storeu_ps(o + j, _mm512_setzero_ps()); }
-    for (int i = 0; i < dk; i++) {
-        float *Si = S + (size_t)i * dv;
-        const __m512 ki = _mm512_set1_ps(k[i]);
-        for (int j = 0; j < dv; j += 16) {
-            const __m512 x = _mm512_mul_ps(_mm512_loadu_ps(Si + j), vd);
-            _mm512_storeu_ps(Si + j, x);
-            _mm512_storeu_ps(kv + j, _mm512_fmadd_ps(x, ki, _mm512_loadu_ps(kv + j)));
-        }
-    }
-    for (int j = 0; j < dv; j += 16) _mm512_storeu_ps(kv + j, _mm512_mul_ps(_mm512_sub_ps(_mm512_loadu_ps(v + j), _mm512_loadu_ps(kv + j)), vb));
-    for (int i = 0; i < dk; i++) {
-        float *Si = S + (size_t)i * dv;
-        const __m512 ki = _mm512_set1_ps(k[i]), qi = _mm512_set1_ps(q[i]);
-        for (int j = 0; j < dv; j += 16) {
-            const __m512 x = _mm512_fmadd_ps(ki, _mm512_loadu_ps(kv + j), _mm512_loadu_ps(Si + j));
-            _mm512_storeu_ps(Si + j, x);
-            _mm512_storeu_ps(o + j, _mm512_fmadd_ps(x, qi, _mm512_loadu_ps(o + j)));
-        }
-    }
-}
-#endif
-static void q4_dn_job(void *cx, int i0, int i1) {
-    const Q4Dj *j = cx;
-    const Config *c = j->c;
-    const int K = c->ssm_conv, C = j->C, dk = c->ssm_state, ng = c->ssm_groups, nv = c->ssm_rank, dv = c->ssm_inner / nv, B = j->B;
-    if (j->fase == 0) {         /* canais i0..i1 em blocos de 64: P (cru) -> P2 (convolvido, SiLU) */
-        for (int t = 0; t < B; t++) {
-            float *y = j->P2 + (size_t)t * C;
-            for (int k = 0; k < K; k++) {
-                const int u = t - (K - 1 - k);
-                const float *x = u >= 0 ? j->P + (size_t)u * C : j->cv + (size_t)(K - 1 + u) * C;
-                if (k == 0) for (int ch = i0 * 64; ch < i1 * 64 && ch < C; ch++) y[ch] = j->L->conv_w[(size_t)ch * K] * x[ch];
-                else for (int ch = i0 * 64; ch < i1 * 64 && ch < C; ch++) y[ch] += j->L->conv_w[(size_t)ch * K + k] * x[ch];
-            }
-            for (int ch = i0 * 64; ch < i1 * 64 && ch < C; ch++) y[ch] = q4_silu(y[ch]);
-        }
-        return;
-    }
-    if (j->fase == 1) {         /* normas de q e k, por token */
-        for (int t = i0; t < i1; t++)
-            for (int g = 0; g < 2 * ng; g++) {
-                float *p = j->P2 + (size_t)t * C + (size_t)g * dk;
-                const float inv = 1.0f / sqrtf(dot(p, p, dk) + c->eps) * (g < ng ? 1.0f / sqrtf((float)dk) : 1.0f);
-                for (int i = 0; i < dk; i++) p[i] *= inv;
-            }
-        return;
-    }
-    if (j->fase == 2) {         /* recorrencia, por cabeca */
-        const int kd = ng * dk;
-        for (int h = i0; h < i1; h++)
-            for (int t = 0; t < B; t++) {
-                const float *qk = j->P2 + (size_t)t * C;
-#if HAVE_LOWBIT
-                if (lb_mode() == 3 && dv % 16 == 0 && dn_tile == 1) {
-                    float kv[512] __attribute__((aligned(64)));
-                    const int kg = h % ng;
-                    const float a = j->AL[(size_t)t * nv + h] + j->L->dt_bias[h], sp = a > 20.0f ? a : log1pf(expf(a));
-                    q4_dn_step(j->S + (size_t)h * dk * dv, qk + (size_t)kg * dk, qk + kd + (size_t)kg * dk, qk + 2 * kd + (size_t)h * dv,
-                               expf(j->L->ssm_a[h] * sp), q4_sig(j->BE[(size_t)t * nv + h]), j->O + (size_t)t * c->ssm_inner + (size_t)h * dv, kv, dk, dv);
-                    continue;
-                }
-#endif
-                DnJob jj = { c, j->L, j->S, qk, qk + kd, qk + 2 * kd, j->AL + (size_t)t * nv, j->BE + (size_t)t * nv, j->O + (size_t)t * c->ssm_inner };
-                dn_job(&jj, h, h + 1);
-            }
-        return;
-    }
-    for (int t = i0; t < i1; t++) dn_gate(c, j->L, j->O + (size_t)t * c->ssm_inner, j->Z + (size_t)t * c->ssm_inner);
-}
-static void q4_dn(Model *m, const Layer *L, float *P, const float *Z, const float *AL, const float *BE, float *O, int B) {
-    const Config *c = &m->cfg;
-    const int C = (int)dn_channels(c), K = c->ssm_conv;
-    if (dn_tile < 0) dn_tile = getenv("KATANA_DN_TILE") ? atoi(getenv("KATANA_DN_TILE")) : 1;
-    if (c->ssm_inner / c->ssm_rank > 512) die("DeltaNet: cabeca v larga demais");
-    float *cv = dn_CV(m, L), *P2 = q4_scr(28, (size_t)B * C);
-    Q4Dj j = { c, L, P, P2, cv, dn_S(m, L), AL, BE, Z, O, B, C, 0 };
-    pool_for(q4_dn_job, &j, (C + 63) / 64, 4);
-    for (int k = 0; k < K - 1; k++) {   /* as ultimas K-1 entradas cruas; com B < K-1 as antigas andam (em ordem) */
-        const int u = B - (K - 1 - k);
-        memmove(cv + (size_t)k * C, u >= 0 ? P + (size_t)u * C : cv + (size_t)(K - 1 + u) * C, C * sizeof(float));
-    }
-    j.fase = 1; pool_for(q4_dn_job, &j, B, 4);
-    j.fase = 2; pool_for(q4_dn_job, &j, c->ssm_rank, 1);
-    j.fase = 3; pool_for(q4_dn_job, &j, B, 1);
-}
-
 /* ---- atencao esparsa ---- */
 static void q4_rope(const Model *m, float *p, int pos) {
     const int half = m->cfg.rope_dim / 2;
@@ -994,12 +901,7 @@ static void q4_batch(Model *m, const int *toks, int B, int pos0) {
             mm_n(AL, &L->walpha, Xb, xqs, &prep, B, nv, d);
             mm_n(BE, &L->wbeta, Xb, xqs, &prep, B, nv, d);
             tk = q4_tick(QP_DNP, tk);
-            if (q4_opt & QO_DN) q4_dn(m, L, P, Z, AL, BE, O, B);
-            else for (int t = 0; t < B; t++) {
-                dn_conv(c, L, dn_CV(m, L), P + (size_t)t * C);
-                dn_recur(m, L, P + (size_t)t * C, AL + (size_t)t * nv, BE + (size_t)t * nv, O + (size_t)t * inner);
-                dn_gate(c, L, O + (size_t)t * inner, Z + (size_t)t * inner);
-            }
+            dn_block_n(m, L, P, Z, AL, BE, O, B, (q4_opt & QO_DN) != 0);
             tk = q4_tick(QP_DNR, tk);
             prep = 0;
             mm_n(Y, &L->wssm_out, O, xqs, &prep, B, d, inner);

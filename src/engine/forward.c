@@ -306,12 +306,7 @@ static void qn_layers_n(Model *m, int l0, int l1, int pos0, int B, float *X) {
             mm_n(AL, &L->walpha, Xb, xqs, &prep, B, nv, d);
             mm_n(BE, &L->wbeta, Xb, xqs, &prep, B, nv, d);
             if (qn_prof_on) pt1 = now_sec();
-            for (int t = 0; t < B; t++) {
-                float *qkv = P1 + (size_t)t * C, *o = O + (size_t)t * inner;
-                dn_conv(c, L, dn_CV(m, L), qkv);
-                dn_recur(m, L, qkv, AL + (size_t)t * nv, BE + (size_t)t * nv, o);
-                dn_gate(c, L, o, Z + (size_t)t * inner);
-            }
+            dn_block_n(m, L, P1, Z, AL, BE, O, B, 0);
             if (qn_prof_on) qn_prof[5] += now_sec() - pt1;     /* [5] conv + recorrencia + portao */
             if (qn_prof_on) { pt1 = now_sec(); qn_prof[4] += pt1 - pt0; pt0 = pt1; }     /* [4] projecoes de entrada + conv/recorrencia */
             prep = 0;
