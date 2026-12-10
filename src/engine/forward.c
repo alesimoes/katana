@@ -233,12 +233,12 @@ static void moe_shared_n(Model *m, const Layer *L, const float *Xb, int B, float
     if ((size_t)B * Hs > cap_h) { free(HB); free(HB2); cap_h = (size_t)B * Hs; HB = xalloc(cap_h, 4); HB2 = xalloc(cap_h, 4); }
     if ((size_t)B * d > cap_y) { free(Y); cap_y = (size_t)B * d; Y = xalloc(cap_y, 4); }
     int prep = 0;
-    matmat(HB, &L->sg, Xb, xqs, &prep, B, Hs, d);
-    matmat(HB2, &L->su, Xb, xqs, &prep, B, Hs, d);
+    mm_n(HB, &L->sg, Xb, xqs, &prep, B, Hs, d);
+    mm_n(HB2, &L->su, Xb, xqs, &prep, B, Hs, d);
     MoeShj j = { c, L, HB, HB2, Xb, Y, acc, Hs, d, 0 };
     if (B > 1) pool_for(moe_sh_job, &j, B, 4); else moe_sh_job(&j, 0, B);
     prep = 0;
-    matmat(Y, &L->sd, HB, xqs, &prep, B, d, Hs);
+    mm_n(Y, &L->sd, HB, xqs, &prep, B, d, Hs);
     j.fase = 1;
     if (B > 1) pool_for(moe_sh_job, &j, B, 4); else moe_sh_job(&j, 0, B);
 }
@@ -301,10 +301,10 @@ static void qn_layers_n(Model *m, int l0, int l1, int pos0, int B, float *X) {
         for (int t = 0; t < B; t++) rmsnorm(Xb + (size_t)t * d, X + (size_t)t * d, L->attn_norm, d, c->eps);
         if (L->lin) {
             if (pos0 == 0) dn_reset(m, L);
-            matmat(P1, &L->wqkv, Xb, xqs, &prep, B, C, d);
-            matmat(Z, &L->wz, Xb, xqs, &prep, B, inner, d);
-            matmat(AL, &L->walpha, Xb, xqs, &prep, B, nv, d);
-            matmat(BE, &L->wbeta, Xb, xqs, &prep, B, nv, d);
+            mm_n(P1, &L->wqkv, Xb, xqs, &prep, B, C, d);
+            mm_n(Z, &L->wz, Xb, xqs, &prep, B, inner, d);
+            mm_n(AL, &L->walpha, Xb, xqs, &prep, B, nv, d);
+            mm_n(BE, &L->wbeta, Xb, xqs, &prep, B, nv, d);
             if (qn_prof_on) pt1 = now_sec();
             for (int t = 0; t < B; t++) {
                 float *qkv = P1 + (size_t)t * C, *o = O + (size_t)t * inner;
@@ -315,17 +315,17 @@ static void qn_layers_n(Model *m, int l0, int l1, int pos0, int B, float *X) {
             if (qn_prof_on) qn_prof[5] += now_sec() - pt1;     /* [5] conv + recorrencia + portao */
             if (qn_prof_on) { pt1 = now_sec(); qn_prof[4] += pt1 - pt0; pt0 = pt1; }     /* [4] projecoes de entrada + conv/recorrencia */
             prep = 0;
-            matmat(X2, &L->wssm_out, O, xqs, &prep, B, d, inner);
+            mm_n(X2, &L->wssm_out, O, xqs, &prep, B, d, inner);
         } else {
-            matmat(P1, &L->wq, Xb, xqs, &prep, B, 2 * qd, d);
-            matmat(KK, &L->wk, Xb, xqs, &prep, B, kvd, d);
-            matmat(VV, &L->wv, Xb, xqs, &prep, B, kvd, d);
+            mm_n(P1, &L->wq, Xb, xqs, &prep, B, 2 * qd, d);
+            mm_n(KK, &L->wk, Xb, xqs, &prep, B, kvd, d);
+            mm_n(VV, &L->wv, Xb, xqs, &prep, B, kvd, d);
             if (B > 1) qn_core_n(m, L, l, pos0, B, P1, KK, VV, O);
             else
                 for (int t = 0; t < B; t++)
                     qn_core(m, L, l, pos0 + t, P1 + (size_t)t * 2 * qd, KK + (size_t)t * kvd, VV + (size_t)t * kvd, O + (size_t)t * qd);
             prep = 0;
-            matmat(X2, &L->wo, O, xqs, &prep, B, d, qd);
+            mm_n(X2, &L->wo, O, xqs, &prep, B, d, qd);
         }
         for (size_t i = 0; i < (size_t)B * d; i++) X[i] += X2[i];
         if (qn_prof_on) { pt1 = now_sec(); qn_prof[0] += pt1 - pt0; pt0 = pt1; }     /* [0] camada de atencao/DeltaNet inteira */
