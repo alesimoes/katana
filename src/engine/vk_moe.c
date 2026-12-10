@@ -122,9 +122,10 @@ static int vk_moe_init(Model *m) {
     return 1;
 }
 
-/* feed-forward MoE da camada l para o token atual; a entrada normalizada ja esta em gx.xn.
-   nnorm.b != 0: a soma tambem calcula a norma de entrada da camada seguinte (peso nnorm) em vkg.xn */
-static void vk_moe_ffn_x(Model *m, const Layer *L, int l, KvkBuf nnorm);
+/* feed-forward MoE da camada l para o token atual; a entrada normalizada ja esta em gx.xn (CPU) e em in (placa).
+   A soma pesada vai para out: acc = 1 soma (residual), acc = 0 grava (out zerado antes; qwen4exp: q4g.y, que os ramos
+   escrevem depois). nnorm.b != 0 (so com acc): a soma tambem calcula a norma de entrada da camada seguinte (peso nnorm) em in */
+static void vk_moe_ffn_x(Model *m, const Layer *L, int l, KvkBuf in, KvkBuf out, int acc, KvkBuf nnorm);
 /* adiamento dos frios (ligado por padrao; KATANA_MOE_DEFER=0 da o modo exato; muda a saida): quem chama deixa aqui a funcao que
    enfileira o misturador da camada seguinte. Com frios na camada, a soma dos quentes (e do compartilhado) entra no
    residual, o misturador da camada seguinte vai para a GPU e so entao a CPU faz os frios, que entram no residual
@@ -141,22 +142,22 @@ static float vk_defer_mass = -1.0f;
    adiados, massa dos frios, massa adiada, |soma adiada|, |residual|, cosseno da soma adiada com a do token anterior */
 static FILE *vk_dstats;
 static float *vk_dprev;
-static void vk_defer_stat(Model *m, int l, const int *cpu_j, int n_cpu, int n_early, float wsum, float wcold, float wdef) {
+static void vk_defer_stat(Model *m, KvkBuf out, int l, const int *cpu_j, int n_cpu, int n_early, float wsum, float wcold, float wdef) {
     const int d = m->cfg.dim;
     static float *cd, *xr;
     if (!cd) { cd = xalloc(d, sizeof(float)); xr = xalloc(d, sizeof(float)); vk_dprev = xalloc((size_t)m->cfg.n_layers * d, sizeof(float)); }
     double nc = 0, nx = 0, dp = 0, np = 0;
     for (int i = 0; i < d; i++) cd[i] = 0.0f;
     for (int k = n_early; k < n_cpu; k++) { const float w = moe.w[cpu_j[k]]; const float *o = gx.cpu_out + (size_t)k * d; for (int i = 0; i < d; i++) cd[i] += w * o[i]; }
-    if (!kvk_buf_read(vkg.x, 0, xr, (size_t)d * sizeof(float))) die("falha na execucao em Vulkan (diagnostico)");
+    if (!kvk_buf_read(out, 0, xr, (size_t)d * sizeof(float))) die("falha na execucao em Vulkan (diagnostico)");
     float *pv = vk_dprev + (size_t)l * d;
     for (int i = 0; i < d; i++) { nc += (double)cd[i] * cd[i]; nx += (double)xr[i] * xr[i]; dp += (double)cd[i] * pv[i]; np += (double)pv[i] * pv[i]; }
     fprintf(vk_dstats, "%d %d %d %d %.5f %.5f %.5f %.5f %.4f\n", vkq_pos1, l, n_cpu, n_cpu - n_early, wcold / (wsum + 1e-30f), wdef / (wsum + 1e-30f),
             sqrt(nc), sqrt(nx), np > 0 && nc > 0 ? dp / sqrt(np * nc) : 0.0);
     memcpy(pv, cd, (size_t)d * sizeof(float));
 }
-static void vk_moe_ffn(Model *m, const Layer *L, int l) { const KvkBuf z = { 0 }; vk_moe_ffn_x(m, L, l, z); }
-static void vk_moe_ffn_x(Model *m, const Layer *L, int l, KvkBuf nnorm) {
+static void vk_moe_ffn(Model *m, const Layer *L, int l) { const KvkBuf z = { 0 }; vk_moe_ffn_x(m, L, l, vkg.xn, vkg.x, 1, z); }
+static void vk_moe_ffn_x(Model *m, const Layer *L, int l, KvkBuf in, KvkBuf out, int acc, KvkBuf nnorm) {
     const Config *c = &m->cfg;
     const int d = c->dim, H = c->hidden, K = c->n_used, E = c->n_expert;
     static const int zero[16];
@@ -196,6 +197,11 @@ static void vk_moe_ffn_x(Model *m, const Layer *L, int l, KvkBuf nnorm) {
     }
     const uint32_t kg = gpu_kind(&L->eg[0]), kd = gpu_kind(&L->ed[0]);
     int ok = 1;
+    if (!acc) {         /* grava: zera out (na fila, antes das somas) */
+        static float *z0; static int nz0;
+        if (nz0 < d) { free(z0); z0 = xalloc(d, sizeof(float)); nz0 = d; }
+        ok &= kvk_buf_write_q(out, 0, z0, (size_t)d * sizeof(float));
+    }
     gprof.lay++; gprof.allhit += n_cpu == 0; m_nused = K;
     const int sh = vkm.sh && L->sg.gbuf, Kt = K + sh, mo = 6 * nh;     /* tabela das vagas, depois pesos e linhas da soma */
     for (int i = 0; i < nh; i++) {   /* gate/up: (vaga, entrada 0, saida i em hb); down: (vaga, entrada i, linha j em bt) */
@@ -222,7 +228,7 @@ static void vk_moe_ffn_x(Model *m, const Layer *L, int l, KvkBuf nnorm) {
     if (sh) {               /* compartilhado: linha K de bt, peso = portao sigmoide escalar (ou 1) */
         const int Hs = c->n_shared * H;
         sw = shexp_gate_w(m, L);
-        ok &= vk_gmv_ex(&L->sg, vkg.xn, vkm.hs, vkg.dummy, Hs, d, 0, 1);
+        ok &= vk_gmv_ex(&L->sg, in, vkm.hs, vkg.dummy, Hs, d, 0, 1);
         ok &= vk_gmv_raw(gpu_kind(&L->sd), *(const KvkBuf *)L->sd.gbuf, vkm.hs, vkm.bt, vkg.dummy, d, Hs, 0, 0, L->sd.gs, L->sd.go, 0, K * d);
     }
     /* linhas de bt: quentes em 0..nh-1, frios em nh..K-1 (uma escrita so), compartilhado em K */
@@ -242,7 +248,7 @@ static void vk_moe_ffn_x(Model *m, const Layer *L, int l, KvkBuf nnorm) {
     }
     ok &= kvk_buf_write_q(vkm.meta, 0, meta, (size_t)(mo + 2 * Kt) * 4);
     if (nh > 0) {           /* quentes: gate/up+SiLU num lancamento, down noutro */
-        ok &= vk_gmv_multi(kg, vk_sg[l], vkg.xn, vkm.hb, vkm.meta, H, d, 1, nh, 0, H, 0);
+        ok &= vk_gmv_multi(kg, vk_sg[l], in, vkm.hb, vkm.meta, H, d, 1, nh, 0, H, 0);
         ok &= vk_gmv_multi(kd, vk_sd[l], vkm.hb, vkm.bt, vkm.meta, d, H, 0, nh, H, d, 3);
     }
     if (defer && n_early > 0) {     /* frios grandes antes do misturador, sobrepostos aos quentes */
@@ -255,7 +261,7 @@ static void vk_moe_ffn_x(Model *m, const Layer *L, int l, KvkBuf nnorm) {
         gx.t_cpu += now_sec() - t0; gprof.t_cold += now_sec() - t0;
     }
     if (defer) {        /* quentes no residual e o misturador da camada seguinte na fila antes dos frios */
-        const KvkBuf sb[3] = { vkg.x, vkm.bt, vkm.meta };
+        const KvkBuf sb[3] = { out, vkm.bt, vkm.meta };
         const int pc[4] = { mo, Kh, d, 1 };
         if (Kh > 0) ok &= kvk_dispatch(vkm.sum, sb, 3, pc, sizeof pc, (uint32_t)((d + 127) / 128), 1, 1);
         ok &= vk_defer_emit(m, l + 1);
@@ -279,19 +285,19 @@ static void vk_moe_ffn_x(Model *m, const Layer *L, int l, KvkBuf nnorm) {
         gprof.t_hotleft += t1 - t0; gprof.t_sync += now_sec() - t1;
     }
     if (defer) {
-        const KvkBuf sb[3] = { vkg.x, vkm.bt, vkm.meta };
+        const KvkBuf sb[3] = { out, vkm.bt, vkm.meta };
         const int pc[4] = { mo + 2 * Kh, n_cpu - n_early, d, 1 };
         if (!kvk_dispatch(vkm.sum, sb, 3, pc, sizeof pc, (uint32_t)((d + 127) / 128), 1, 1)) die("falha na execucao em Vulkan (MoE, soma dos frios)");
-        if (vk_dstats) vk_defer_stat(m, l, cpu_j, n_cpu, n_early, wsum, wcold, wdef);
+        if (vk_dstats) vk_defer_stat(m, out, l, cpu_j, n_cpu, n_early, wsum, wcold, wdef);
         return;
     }
     if (nnorm.b) {
-        const KvkBuf sb[5] = { vkg.x, vkm.bt, vkm.meta, nnorm, vkg.xn };
+        const KvkBuf sb[5] = { out, vkm.bt, vkm.meta, nnorm, in };
         const struct { int woff, K, n; float eps; } pc = { mo, Kt, d, c->eps };
         if (!kvk_dispatch(vkm.sumrms, sb, 5, &pc, sizeof pc, 1, 1, 1)) die("falha na execucao em Vulkan (MoE, soma)");
         return;
     }
-    const KvkBuf sb[3] = { vkg.x, vkm.bt, vkm.meta };
+    const KvkBuf sb[3] = { out, vkm.bt, vkm.meta };
     const int pc[4] = { mo, Kt, d, 1 };
     if (!kvk_dispatch(vkm.sum, sb, 3, pc, sizeof pc, (uint32_t)((d + 127) / 128), 1, 1)) die("falha na execucao em Vulkan (MoE, soma)");
 }
@@ -313,7 +319,7 @@ static float *vk_forward_moe(Model *m, int want_logits) {
         if (!kvk_buf_read(vkg.xn, 0, gx.xn, (size_t)(d + (vkm.rt ? E : 0)) * sizeof(float))) die("falha na execucao em Vulkan (leitura)");
         moe_lg_ext = vkm.rt ? gx.xn + d : NULL;
         const KvkBuf z = { 0 };
-        vk_moe_ffn_x(m, L, l, l + 1 < c->n_layers ? vkg.an[l + 1] : z);
+        vk_moe_ffn_x(m, L, l, vkg.xn, vkg.x, 1, l + 1 < c->n_layers ? vkg.an[l + 1] : z);
         moe_lg_ext = NULL;
     }
     if (!want_logits) { if (!kvk_flush()) die("falha na execucao em Vulkan"); return NULL; }
