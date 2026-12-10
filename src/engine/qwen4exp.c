@@ -964,16 +964,8 @@ typedef struct { const Model *m; const Layer *L; const float *QG; float *qq, *K;
 static void q4_attn_job(void *cx, int t0, int t1) {
     const Q4Nj *j = cx;
     const Config *c = &j->m->cfg;
-    const int nh = c->n_heads, hd = c->hd, kvd = c->n_kv * hd;
-    for (int t = t0; t < t1; t++) {
-        const int pos = j->pos0 + t;
-        for (int h = 0; h < nh; h++) {
-            rmsnorm(j->qq + ((size_t)t * nh + h) * hd, j->QG + ((size_t)t * nh + h) * 2 * hd, j->L->q_norm, hd, c->eps);
-            q4_rope(j->m, j->qq + ((size_t)t * nh + h) * hd, pos);
-        }
-        float *k = j->K + (size_t)t * kvd;
-        for (int h = 0; h < c->n_kv; h++) { rmsnorm(k + h * hd, k + h * hd, j->L->k_norm, hd, c->eps); q4_rope(j->m, k + h * hd, pos); }
-    }
+    const int qd = c->n_heads * c->hd, kvd = c->n_kv * c->hd;
+    for (int t = t0; t < t1; t++) qn_qk_prep(j->m, j->L, j->pos0 + t, j->QG + (size_t)t * 2 * qd, j->qq + (size_t)t * qd, j->K + (size_t)t * kvd);
 }
 /* nucleo: QG/K/V ja projetados -> O [B][qd]; prep: se Xb ja esta quantizado em xqs (NULL = nao) */
 static void q4_att_core(Model *m, int l, const float *Xb, const float *QG, float *K, const float *V, float *O, int pos0, int B, XQ *xqs, int *prep_) {
@@ -992,19 +984,7 @@ static void q4_att_core(Model *m, int l, const float *Xb, const float *QG, float
     if (q4_opt & QO_PAR) pool_for(q4_attn_job, &nj, B, 1); else q4_attn_job(&nj, 0, B);
     for (int t = 0; t < B; t++) {
         const int pos = pos0 + t;
-        float *k = K + (size_t)t * kvd;
-        const float *v = V + (size_t)t * kvd;
-        const size_t r = L->kv_off + (size_t)pos * kvd;
-        if (m->kq8) { q8_put(m->kq8 + r / 32 * 34, k, kvd); q8_put(m->vq8 + r / 32 * 34, v, kvd); }
-#ifdef __AVX2__
-        else if (m->kh) for (int i = 0; i < kvd; i += 8) {
-            _mm_storeu_si128((__m128i *)(m->kh + r + i), _mm256_cvtps_ph(_mm256_loadu_ps(k + i), 0));
-            _mm_storeu_si128((__m128i *)(m->vh + r + i), _mm256_cvtps_ph(_mm256_loadu_ps(v + i), 0));
-        }
-#else
-        else if (m->kh) for (int i = 0; i < kvd; i++) { m->kh[r + i] = f32_to_f16(k[i]); m->vh[r + i] = f32_to_f16(v[i]); }      /* porte ARM, 2026-11-27: sem SIMD */
-#endif
-        else { memcpy(m->kcache + r, k, kvd * sizeof(float)); memcpy(m->vcache + r, v, kvd * sizeof(float)); }
+        qn_kv_put(m, L, pos, K + (size_t)t * kvd, V + (size_t)t * kvd);
         /* indice: soma as k cruas do bloco; bloco completo vira chave (media, norma, RoPE da primeira posicao) */
         float *acc = q->iacc + (size_t)Q->ia * ih;
         if (pos % q->ratio == 0) memset(acc, 0, ih * sizeof(float));

@@ -524,25 +524,9 @@ static void qn_attend(Model *m, const Layer *L, int pos0, int B, const float *Q,
     if (B > 1 || nch >= 8) pool_for(qn_join_job, &jj, B * nh, 4); else qn_join_job(&jj, 0, nh);
 }
 
-static void qn_core(Model *m, const Layer *L, int l, int pos, const float *qg, float *k, const float *v, float *out) {
-    const Config *c = &m->cfg;
-    const int nh = c->n_heads, hd = c->hd, kvd = c->n_kv * hd;
-    const int nr = c->rope_dim > 0 && c->rope_dim < hd ? c->rope_dim : hd, half = nr / 2;
-    float *q = m->q;
-    const int32_t *rp = vis_rp ? vis_rp + 3 * (size_t)pos : NULL;      /* houve imagem: tres eixos (frequencia i usa o eixo i mod 3) */
-    for (int h = 0; h < nh; h++) rmsnorm(q + h * hd, qg + (size_t)h * 2 * hd, L->q_norm, hd, c->eps);
-    for (int h = 0; h < c->n_kv; h++) rmsnorm(k + h * hd, k + h * hd, L->k_norm, hd, c->eps);
-    for (int i = 0; i < half; i++) {
-        const float ang = (rp ? rp[i % 3] : pos) * m->rope_freq[i], cs = cosf(ang), sn = sinf(ang);
-        for (int h = 0; h < nh; h++) {
-            float *p = q + h * hd + i, a = p[0], b = p[half];
-            p[0] = a * cs - b * sn; p[half] = a * sn + b * cs;
-        }
-        for (int h = 0; h < c->n_kv; h++) {
-            float *p = k + h * hd + i, a = p[0], b = p[half];
-            p[0] = a * cs - b * sn; p[half] = a * sn + b * cs;
-        }
-    }
+/* grava k e v de um token na posicao pos do cache da camada (fp32, fp16 ou Q8_0) */
+static void qn_kv_put(Model *m, const Layer *L, int pos, const float *k, const float *v) {
+    const int kvd = m->cfg.n_kv * m->cfg.hd;
     const size_t koff = L->kv_off + (size_t)pos * kvd;
     if (m->kq8) { q8_put(m->kq8 + koff / 32 * 34, k, kvd); q8_put(m->vq8 + koff / 32 * 34, v, kvd); }
     else if (m->kh) {
@@ -558,6 +542,34 @@ static void qn_core(Model *m, const Layer *L, int l, int pos, const float *qg, f
         memcpy(m->kcache + koff, k, kvd * sizeof(float));
         memcpy(m->vcache + koff, v, kvd * sizeof(float));
     }
+}
+
+/* norma RMS por cabeca em q (lida de qg, que traz q e portao intercalados por cabeca) e em k, e RoPE parcial
+   (primeiras rope_dim dimensoes, em metades) nos dois, na posicao pos (com imagem: tres eixos de vis_rp) */
+static void qn_qk_prep(const Model *m, const Layer *L, int pos, const float *qg, float *q, float *k) {
+    const Config *c = &m->cfg;
+    const int nh = c->n_heads, hd = c->hd;
+    const int nr = c->rope_dim > 0 && c->rope_dim < hd ? c->rope_dim : hd, half = nr / 2;
+    const int32_t *rp = vis_rp ? vis_rp + 3 * (size_t)pos : NULL;      /* houve imagem: tres eixos (frequencia i usa o eixo i mod 3) */
+    for (int h = 0; h < nh; h++) rmsnorm(q + h * hd, qg + (size_t)h * 2 * hd, L->q_norm, hd, c->eps);
+    for (int h = 0; h < c->n_kv; h++) rmsnorm(k + h * hd, k + h * hd, L->k_norm, hd, c->eps);
+    for (int i = 0; i < half; i++) {
+        const float ang = (rp ? rp[i % 3] : pos) * m->rope_freq[i], cs = cosf(ang), sn = sinf(ang);
+        for (int h = 0; h < nh; h++) {
+            float *p = q + h * hd + i, a = p[0], b = p[half];
+            p[0] = a * cs - b * sn; p[half] = a * sn + b * cs;
+        }
+        for (int h = 0; h < c->n_kv; h++) {
+            float *p = k + h * hd + i, a = p[0], b = p[half];
+            p[0] = a * cs - b * sn; p[half] = a * sn + b * cs;
+        }
+    }
+}
+
+static void qn_core(Model *m, const Layer *L, int l, int pos, const float *qg, float *k, const float *v, float *out) {
+    float *q = m->q;
+    qn_qk_prep(m, L, pos, qg, q, k);
+    qn_kv_put(m, L, pos, k, v);
     qn_attend(m, L, pos, 1, q, qg, out);
 }
 
@@ -565,44 +577,14 @@ static void qn_core(Model *m, const Layer *L, int l, int pos, const float *qg, f
 static void qn_core_n(Model *m, const Layer *L, int l, int pos0, int B, const float *P1, float *KK, const float *VV, float *O) {
     const Config *c = &m->cfg;
     const int nh = c->n_heads, hd = c->hd, kvd = c->n_kv * hd, qd = nh * hd;
-    const int nr = c->rope_dim > 0 && c->rope_dim < hd ? c->rope_dim : hd, half = nr / 2;
     (void)l;
     if (B > QN_BMAX) die("qn_core_n: lote fora do suportado");
     static float *Q;
     if (!Q) Q = xalloc((size_t)QN_BMAX * qd, sizeof(float));
     for (int t = 0; t < B; t++) {       /* norma, RoPE e cache, como no qn_core */
-        const int pos = pos0 + t;
-        const int32_t *rp = vis_rp ? vis_rp + 3 * (size_t)pos : NULL;
         float *q = Q + (size_t)t * qd, *k = KK + (size_t)t * kvd;
-        const float *qg = P1 + (size_t)t * 2 * qd, *v = VV + (size_t)t * kvd;
-        for (int h = 0; h < nh; h++) rmsnorm(q + h * hd, qg + (size_t)h * 2 * hd, L->q_norm, hd, c->eps);
-        for (int h = 0; h < c->n_kv; h++) rmsnorm(k + h * hd, k + h * hd, L->k_norm, hd, c->eps);
-        for (int i = 0; i < half; i++) {
-            const float ang = (rp ? rp[i % 3] : pos) * m->rope_freq[i], cs = cosf(ang), sn = sinf(ang);
-            for (int h = 0; h < nh; h++) {
-                float *p = q + h * hd + i, a = p[0], b = p[half];
-                p[0] = a * cs - b * sn; p[half] = a * sn + b * cs;
-            }
-            for (int h = 0; h < c->n_kv; h++) {
-                float *p = k + h * hd + i, a = p[0], b = p[half];
-                p[0] = a * cs - b * sn; p[half] = a * sn + b * cs;
-            }
-        }
-        const size_t koff = L->kv_off + (size_t)pos * kvd;
-        if (m->kq8) { q8_put(m->kq8 + koff / 32 * 34, k, kvd); q8_put(m->vq8 + koff / 32 * 34, v, kvd); }
-        else if (m->kh) {
-#ifdef __AVX2__
-            for (int i = 0; i < kvd; i += 8) {
-                _mm_storeu_si128((__m128i *)(m->kh + koff + i), _mm256_cvtps_ph(_mm256_loadu_ps(k + i), 0));
-                _mm_storeu_si128((__m128i *)(m->vh + koff + i), _mm256_cvtps_ph(_mm256_loadu_ps(v + i), 0));
-            }
-#else
-            for (int i = 0; i < kvd; i++) { m->kh[koff + i] = f32_to_f16(k[i]); m->vh[koff + i] = f32_to_f16(v[i]); }      /* porte ARM, 2026-11-27 */
-#endif
-        } else {
-            memcpy(m->kcache + koff, k, kvd * sizeof(float));
-            memcpy(m->vcache + koff, v, kvd * sizeof(float));
-        }
+        qn_qk_prep(m, L, pos0 + t, P1 + (size_t)t * 2 * qd, q, k);
+        qn_kv_put(m, L, pos0 + t, k, VV + (size_t)t * kvd);
     }
     qn_attend(m, L, pos0, B, Q, P1, O);
 }
