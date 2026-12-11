@@ -5,6 +5,60 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-11): Qwen4 prompt batches use the card (hybrid) - small gain on the 4 GB card, clean final number pending
+
+Branch `worktree-agent-a3f1e67bde3ca754a`, not merged. Until now every prompt token of `qwen4exp` went through the CPU
+batch. The batch now runs in the hybrid mode the dense qwen35 already had, on by default (`KATANA_Q4_GPU=0` still turns
+the card off; bit `QO_GPUB` = 256 of `KATANA_Q4_OPT` exists for the `q4bench` A/B).
+
+**What was reused.** `ln_mul` (moved to `mm_n.c`) decides per product: a matrix already in VRAM in a batched-product
+format (`qd_gpu_ok`) goes through `qd_mul` (`vk_mm_p`, precise), anything else through `mm_n`. `qd_in/qd_mul` and the
+buffers (`vk_qd_bufs`) are shared with the dense qwen35 hybrid; `ln_mul_send/recv` let the CPU work while the card
+multiplies. The experts of the batch go through `vk_moe_n` (the qwen35moe/gemma4/granite one), which gained three
+hooks: `vk_moe_xin` (input already normalised on the CPU), `vk_moe_cold_fn` (cold pairs by the model's own grouped
+kernel, `q4_exp_pairs`, split out of `q4_moe`) and a per-layer shared-expert test (`vk_moe_sh_n`).
+`vkq_moen_build(m, P, rt, T)` and `vkq_tmps` are the qwen35moe builders with the router upload and the temporary slots
+as parameters. `tr_n` is a blocked parallel transpose for the [token][row] <-> [row][token] copies.
+
+**On the card in a batch:** DeltaNet `qkv` (while the CPU does `z`, alpha, beta), `ssm_out`, attention `q` (while the
+CPU does `k`, `v`) and `output`, routed experts that are in the generation slots or in temporary slots, shared expert.
+**On the CPU:** residual branches, DeltaNet recurrence and state, sparse attention core and KV cache, n-grams, router,
+cold experts, mixer `down/inject` and alpha/beta (kept in the `q4mv` format by generation), FFN-side mixers (BF16, no
+batched kernel), mixer `up` (measured slower on the card), `z`, `k`, `v` (overlap).
+
+**VRAM.** The batch buffers come out of what is left after the generation minimum (8 slots); temporary slots only take
+the remainder after whole slots. If the expert buffers do not fit at the CPU batch size (256) but fit at half, the card
+batch is 128. On the RTX 3050 today: 549 MB free, 8 slots, batch 128, 5 temporary slots.
+
+**Checked.** `qwen4exp_test.sh` passes (26 lines ok), with three new card-batch cases on a new tiny model
+(`qwen4exp_ref.py --mm`: width 64, Q8_0 projections; `KATANA_Q4_MVROWS=64` is a test-only knob because the tiny
+matrices have fewer than 512 rows): all experts resident, part cold on the CPU, part cold in temporary slots; logits
+within 3e-5 of the Python reference. Real Qwen4, new `katana q4bdiff <gguf> <text> 512` (CPU batch against card batch,
+residual after every layer): 3.2e-5 relative before the first router near-tie, 13 of 512 tokens then switch an expert
+(first at layer 13) and stay different, final logits differ by 0.087 (largest 20.0), same argmax. Greedy generation
+after a 2718-token prompt, card batch against CPU batch: 65/65 and 64/65 same argmax in two runs of the final code
+(59/65 and 61/65 in an earlier run with the dense products only). No task-level quality check was run.
+
+**Speed, measured (`q4bench`, alternated, prompt from `docs/handoff.md`).** On mains power, clean machine:
+- old path, CPU batch 256, 2718 tokens: 24.1 and 23.2 tok/s (113-117 s). The 208 s seen in the desktop was contention.
+- dense products on the card, experts on the CPU, 1024 tokens: 27.4 / 27.0 against 27.1 / 25.7 on the CPU (no real gain).
+- batch 128 with experts in the slots, 1024 tokens: 29.4 / 31.1 against 22.6 / 21.9 for the CPU at batch 128
+  (27.1 / 25.7 for the CPU at 256, from the previous run).
+The final default (batch 128, overlap, `up` on the CPU) at 2718 tokens was only measured after the laptop went to
+battery (everything slower, generation 4.6 instead of 13-15 tok/s): 18.8 / 18.8 / 18.1 tok/s against 15.6 / 16.6 / 17.3
+for the old path. **A clean number for the final default is pending** (command below, on mains power).
+Why the gain is small on 4 GB: in the CPU batch the routed experts are 47% of the time and the sparse attention core
+15%; only 8 of 256 experts per layer fit in VRAM. In the 2718-token run 34% of the expert pairs ran on the card, 19% of
+all pairs through just 5 temporary slots, so the distribution is skewed and more temporary slots are the next thing to
+try (`KATANA_VK_COLDT=n` forces the number and takes VRAM from the slots down to the minimum).
+
+    KATANA_CTX=4096 tools/heavy.sh ./katana q4bench models/Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf docs/handoff.md 2718 64 255 511 2
+    KATANA_CTX=4096 tools/heavy.sh ./katana q4bdiff models/Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf docs/handoff.md 512
+
+(`255` = old path, `511` = card batch; lines A and B give prompt tok/s, logits difference and greedy argmax agreement.)
+Not done: DeltaNet recurrence of the batch on the card, router on the card, a batched kernel for the `q4mv` matrices.
+Untested: the dense qwen35 hybrid (no model here) now falls back to `mm_n` instead of `matmat` for matrices off the card.
+
 ## Update (2026-12-10, later): Qwen4 on the card - automatic VRAM budget, one-token attention, deferral A/B
 
 **Automatic budget (`q4g_setup`, owner's choice "config by free VRAM").** No fixed priority per card. After the

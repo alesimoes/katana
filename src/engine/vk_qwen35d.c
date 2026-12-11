@@ -10,7 +10,7 @@ static struct {
     KvkBuf xin, y;
     float *T, *X;      /* o resto do rascunho do lote e do qn_layers_n */
     const float *in; int in_cols, in_up;       /* entrada corrente dos produtos e se ja subiu */
-    double t_gpu; long passes, prods;
+    double t_gpu, t_tr; long passes, prods;      /* t_tr: a parte de t_gpu gasta nas transpostas da CPU */
 } vkqd;
 
 static int qd_gpu_ok(const Mat *W, int rows, int cols) {
@@ -66,22 +66,32 @@ static int vk_qd_build(Model *m) {
 /* define a entrada [B][cols] dos proximos produtos */
 static void qd_in(const float *A, int cols) { vkqd.in = A; vkqd.in_cols = cols; vkqd.in_up = 0; }
 
-/* out [B][rows] = W x entrada corrente, para os B tokens (B <= vkqd.P); so para matriz com qd_gpu_ok */
-static void qd_mul(float *out, const Mat *W, int B, int rows) {
+/* W x entrada corrente para os B tokens (B <= vkqd.P), so para matriz com qd_gpu_ok, em duas partes: qd_mul_send despacha
+   e manda a fila para a placa; qd_mul_recv espera e devolve out [B][rows]. Entre as duas a CPU pode fazer outra conta
+   (nenhum outro produto pela placa: a saida e uma so) */
+static void qd_mul_send(const Mat *W, int B, int rows) {
     const int cols = vkqd.in_cols;
     const double t0 = now_sec();
-    float *T = vkqd.T;
     int ok = 1;
     if (!vkqd.in_up) {         /* sobe a entrada transposta [cols][B] uma vez para todos os produtos dela */
-        for (int t = 0; t < B; t++) for (int i = 0; i < cols; i++) T[(size_t)i * B + t] = vkqd.in[(size_t)t * cols + i];
-        ok &= kvk_buf_write_q(vkqd.xin, 0, T, (size_t)cols * B * 4);
+        tr_n(vkqd.T, vkqd.in, cols, B);
+        vkqd.t_tr += now_sec() - t0;
+        ok &= kvk_buf_write_q(vkqd.xin, 0, vkqd.T, (size_t)cols * B * 4);
         vkqd.in_up = 1;
     }
     ok &= vk_mm_p(W, vkqd.xin, vkqd.y, rows, cols, B, 0, 1);
-    if (!ok || !kvk_buf_read(vkqd.y, 0, T, (size_t)rows * B * 4)) die("falha na execucao em Vulkan (produto do lote hibrido)");
-    for (int t = 0; t < B; t++) for (int i = 0; i < rows; i++) out[(size_t)t * rows + i] = T[(size_t)i * B + t];
+    if (!ok || !kvk_flush()) die("falha na execucao em Vulkan (produto do lote hibrido)");
+    vkqd.t_gpu += now_sec() - t0;
+}
+static void qd_mul_recv(float *out, int B, int rows) {
+    const double t0 = now_sec();
+    if (!kvk_buf_read(vkqd.y, 0, vkqd.T, (size_t)rows * B * 4)) die("falha na execucao em Vulkan (produto do lote hibrido)");
+    const double t1 = now_sec();
+    tr_n(out, vkqd.T, B, rows);
+    vkqd.t_tr += now_sec() - t1;
     vkqd.t_gpu += now_sec() - t0; vkqd.prods++;
 }
+static void qd_mul(float *out, const Mat *W, int B, int rows) { qd_mul_send(W, B, rows); qd_mul_recv(out, B, rows); }
 
 static void qn_layers_n(Model *m, int l0, int l1, int pos0, int B, float *X, const int *toks, int qd);     /* src/engine/forward.c */
 static float *vk_qd_n(Model *m, const int *toks, int B, int pos0, int want_logits) {

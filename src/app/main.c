@@ -1305,6 +1305,11 @@ static int run_main(int argc, char **argv) {
         load_model(&m, argv[2]);
         return q4_bench(&m, argc - 2, argv + 2);
     }
+    if (argc >= 4 && strcmp(argv[1], "q4bdiff") == 0) {      /* qwen4exp: prompt em lote na CPU x com a placa, camada a camada */
+        static Model m;
+        load_model(&m, argv[2]);
+        return q4_bdiff(&m, argc - 2, argv + 2);
+    }
     if (argc == 4 && strcmp(argv[1], "q4check") == 0) {      /* qwen4exp contra estados e logits de referencia (tools/tinymodel/qwen4exp_ref.py) */
         static Model m;
         load_model(&m, argv[2]);

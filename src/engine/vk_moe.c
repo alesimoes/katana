@@ -597,7 +597,7 @@ static void vk_moe_n(Model *m, const Layer *L, int l, int B) {
     int ok = 1;
     const int xin = vk_moe_xin != NULL, sh = vk_moe_sh_n(m, L);
     if (xin) {      /* entrada pronta na CPU: sobe transposta; vkb.xT fica com ela como ficaria com a leitura */
-        for (int b = 0; b < B; b++) for (int i = 0; i < d; i++) vkb.xT[(size_t)i * B + b] = vk_moe_xin[(size_t)b * d + i];
+        tr_n(vkb.xT, vk_moe_xin, d, B);
         ok &= kvk_buf_write_q(vkbm.xf, 0, vkb.xT, (size_t)d * B * sizeof(float));
     } else {
         const KvkBuf rb[3] = { vkb.x, vkg.fn[l], vkbm.xf };

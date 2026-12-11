@@ -353,3 +353,16 @@ static void ln_mul(int qd, float *out, const Mat *W, const float *X, XQ *xqs, in
     mm_n(out, W, X, xqs, &p, B, rows, cols);
     *prep = (*prep & 2) | (p != 0);
 }
+/* ln_mul em duas partes, para a CPU trabalhar enquanto a placa faz o produto: ln_mul_send devolve 1 se o produto foi
+   despachado para a placa (o resultado vem com ln_mul_recv; ate la os outros produtos vao com qd = 0) e 0 se ja saiu
+   pela CPU */
+static int ln_mul_send(int qd, float *out, const Mat *W, const float *X, XQ *xqs, int *prep, int B, int rows, int cols) {
+    if (qd && B <= vkqd.P && qd_gpu_ok(W, rows, cols)) {
+        if (!(*prep & 2)) { qd_in(X, cols); *prep |= 2; }
+        qd_mul_send(W, B, rows);
+        return 1;
+    }
+    ln_mul(0, out, W, X, xqs, prep, B, rows, cols);
+    return 0;
+}
+static void ln_mul_recv(int sent, float *out, int B, int rows) { if (sent) qd_mul_recv(out, B, rows); }

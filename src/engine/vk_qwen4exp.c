@@ -206,24 +206,6 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
        3) K * P <= A < K * P + Hh: a projecao nao cabe junto do minimo; as vagas ficam com A inteiro, projecao na CPU.
        Ex. Qwen4-35B-A3B Q4_K_M: P ~ 40 camadas * ~1.7 MB ~ 68 MB por vaga; Hh ~ 0.66 GB em Q8_0 (o log mostra os valores). */
     const size_t resv = (size_t)16 << 20;
-    /* prompt em lote: buffers de trabalho antes do orcamento (poucos MB). Produtos: entrada e saida de q4_bsize tokens
-       (vk_qd_bufs); especialistas: o vkbm do vk_moe_n, sem roteador na placa (as notas vem do lote da CPU) e, por ora, sem
-       vagas temporarias (entram abaixo, na sobra das vagas) */
-    q4_opts();
-    {   const size_t P = (size_t)q4_bsize, H = c->hidden, E = c->n_expert, K = c->n_used;
-        size_t win = d, wout = D;
-        const size_t ins[4] = { (size_t)c->ssm_inner, qd, (size_t)q->rank, H }, outs[4] = { C, (size_t)c->ssm_inner, 2 * qd, kvd };
-        for (int i = 0; i < 4; i++) { if (ins[i] > win) win = ins[i]; if (outs[i] > wout) wout = outs[i]; }
-        if (vkg.coop && d % 64 == 0 && vk_qd_bufs(win, wout, P, q4g.lim > resv ? q4g.lim - resv : 1)) q4g.nb = (int)P;
-        else fprintf(stderr, "qwen4exp: prompt em lote na CPU (sem o produto em lote na placa ou sem VRAM para os buffers)\n");
-        const size_t mwork = ((H + 5 * d) * P + E * P + 128 + 2 * P * (K + 2)) * 4;
-        if (q4g.nb && K <= 16 && H % 64 == 0 && gpu.used + mwork + resv <= q4g.lim) {
-            int f2 = 0;
-            vkq_moen_build(m, P, 0, 0);
-            if (vkbm.on) q4g.mo = q4g_buf(d * P * 4, &f2);
-            if (vkbm.on && !f2) vkb.xT = xalloc(d * P, sizeof(float)); else vkbm.on = 0;
-        }
-    }
     size_t opt = 2 * resv, per = 0, tsg = 0, tsd = 0;
     for (int l = 0; l < c->n_layers; l++) {
         Layer *L = &m->layers[l];
@@ -239,7 +221,37 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
     if (q->ratio && (m->kcache || m->kh || m->kq8)) opt += (size_t)(c->n_layers - m->n_lin) * 2 * actx * kvd * (kv16 ? 2 : 4) + (size_t)c->n_heads * actx * 8;
     const size_t V = c->vocab, hbytes = gpu_mat_bytes(&m->lm_head, V, d), hcost = hbytes + V * 4;
     const int hok = q4g_common(q4g_t(&m->lm_head));
-    const size_t A = q4g.lim > gpu.used + opt + resv ? q4g.lim - gpu.used - opt - resv : 0, kmin = (size_t)c->n_used * per;
+    const size_t kmin = (size_t)c->n_used * per;
+    size_t A = q4g.lim > gpu.used + opt + resv ? q4g.lim - gpu.used - opt - resv : 0;
+    /* prompt em lote: buffers de trabalho (poucos MB) tirados da sobra, sem levar a geracao abaixo do que ela teria (as
+       vagas minimas ou, sem elas, a projecao). Produtos: entrada e saida de P tokens (vk_qd_bufs); especialistas: o vkbm do
+       vk_moe_n, sem roteador na placa (as notas vem do lote da CPU) e, por ora, sem vagas temporarias (abaixo).
+       P e o lote da CPU (q4_bsize); se com ele os buffers dos especialistas nao cabem e com a metade cabem, a metade: medido
+       no Qwen4 (RTX 3050 4 GB), lote de 128 com os especialistas nas vagas 29-31 tok/s, lote de 256 so com os produtos
+       densos 27 tok/s (o mesmo que o lote de 256 da CPU) */
+    q4_opts();
+    {   const size_t H = c->hidden, E = c->n_expert, K = c->n_used;
+        const size_t keep = A >= kmin ? kmin : hok && A >= hcost ? hcost : 0, u0 = gpu.used;
+        size_t win = d, wout = d, P = (size_t)q4_bsize;
+        const size_t ins[3] = { (size_t)c->ssm_inner, qd, H }, outs[4] = { C, (size_t)c->ssm_inner, 2 * qd, kvd };
+        for (int i = 0; i < 3; i++) if (ins[i] > win) win = ins[i];
+        if (qd_gpu_ok(&q->l[0].att.down, q->rank, (int)D) || qd_gpu_ok(&q->l[0].ffn.down, q->rank, (int)D)) win = win > D ? win : D;     /* down dos mixers no caminho comum */
+        for (int i = 0; i < 4; i++) if (outs[i] > wout) wout = outs[i];
+#define Q4G_MW(P) ((((H + 5 * d) * (P) + E * (P) + 128 + 2 * (P) * (K + 2)) * 4))
+        const int moe_ok = K <= 16 && H % 64 == 0;
+        if (moe_ok && A < kmin + (win + wout) * P * 4 + Q4G_MW(P) && P >= 128 && A >= kmin + (win + wout) * (P / 2) * 4 + Q4G_MW(P / 2)) P /= 2;
+        if (vkg.coop && d % 64 == 0 && A >= keep + (win + wout) * P * 4 && vk_qd_bufs(win, wout, P, 0)) q4g.nb = (int)P;
+        else fprintf(stderr, "qwen4exp: prompt em lote na CPU (sem o produto em lote na placa ou sem VRAM para os buffers)\n");
+        const size_t mwork = Q4G_MW(P);
+#undef Q4G_MW
+        if (q4g.nb && moe_ok && A >= kmin + (gpu.used - u0) + mwork) {
+            int f2 = 0;
+            vkq_moen_build(m, P, 0, 0);
+            if (vkbm.on) q4g.mo = q4g_buf(d * P * 4, &f2);
+            if (vkbm.on && !f2) vkb.xT = xalloc(d * P, sizeof(float)); else vkbm.on = 0;
+        }
+        A = A > gpu.used - u0 ? A - (gpu.used - u0) : 0;
+    }
     size_t hresv = 0;
     if (hok && A >= kmin + hcost) hresv = hcost;
     fprintf(stderr, "qwen4exp: orcamento: %.0f MB livres depois dos opcionais, vaga %.1f MB (minimo %d = %.0f MB), projecao %.0f MB: %s\n",
@@ -353,7 +365,7 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
         for (int l = 0; l < c->n_layers; l++) {
             const Layer *L = &m->layers[l];
             const Q4L *Q = &q->l[l];
-            nmm += qd_gpu_ok(&Q->att.down, q->rank, (int)D) + qd_gpu_ok(&Q->att.up, (int)D, q->rank) + qd_gpu_ok(&Q->ffn.down, q->rank, (int)D) + qd_gpu_ok(&Q->ffn.up, (int)D, q->rank);
+            nmm += qd_gpu_ok(&Q->att.down, q->rank, (int)D) + qd_gpu_ok(&Q->ffn.down, q->rank, (int)D);       /* up: sempre na CPU */
             ntot += 4;
             if (L->lin) { nmm += qd_gpu_ok(&L->wqkv, (int)C, (int)d) + qd_gpu_ok(&L->wz, c->ssm_inner, (int)d) + qd_gpu_ok(&L->wssm_out, (int)d, c->ssm_inner); ntot += 3; }
             else { nmm += qd_gpu_ok(&L->wq, 2 * (int)qd, (int)d) + qd_gpu_ok(&L->wk, (int)kvd, (int)d) + qd_gpu_ok(&L->wv, (int)kvd, (int)d) + qd_gpu_ok(&L->wo, (int)d, (int)qd); ntot += 4; }
@@ -377,7 +389,7 @@ static void q4g_cold_n(Model *m, const Layer *L, int l, int B, const int *ce, co
     float *Y = q4_scr(34, (size_t)B * d);
     memset(Y, 0, (size_t)B * d * sizeof(float));
     q4_exp_pairs(m, L, l, q4g_cx.Xb, B, q4g_cx.xqs, q4g_cx.prep, ce, cb, cw, nc, 0, Y);
-    for (int b = 0; b < B; b++) for (int i = 0; i < d; i++) xc[(size_t)i * B + b] = Y[(size_t)b * d + i];
+    tr_n(xc, Y, d, B);
 }
 static int q4g_moe_n(Model *m, const Layer *L, int l, const float *Xb, const float *LG, int B, float *out, XQ *xqs, int *prep) {
     const int d = m->cfg.dim;
@@ -391,13 +403,14 @@ static int q4g_moe_n(Model *m, const Layer *L, int l, const float *Xb, const flo
     const KvkBuf z = { 0 };
     vk_moe_out = z; vk_moe_lgh = NULL; vk_moe_xin = NULL; vk_moe_cold_fn = NULL;
     if (!kvk_buf_read(q4g.mo, 0, T, (size_t)d * B * 4)) die("qwen4exp: falha na execucao em Vulkan (leitura do lote)");
-    for (int b = 0; b < B; b++) for (int i = 0; i < d; i++) out[(size_t)b * d + i] = T[(size_t)i * B + b];
+    tr_n(out, T, B, d);
     if (sh) q4g.nb_sh++;
     else moe_shared_n(m, L, Xb, B, out, xqs);       /* compartilhado desta camada fora da placa */
     return 1;
 }
 /* o que o prompt em lote fez na placa desde o inicio do processo */
 static void q4g_batch_stats(FILE *f) {
+    fprintf(f, "lote na placa: produtos densos %.2f s (%.2f s nas transpostas da CPU)\n", vkqd.t_gpu, vkqd.t_tr);
     fprintf(f, "lote na placa: %ld tokens em %ld passadas, %ld produtos densos; especialistas: %ld pares na placa (%ld em vagas temporarias), %ld na CPU; compartilhado na placa em %ld camadas-passada\n",
             q4g.nb_tok, q4g.nb_pass, vkqd.prods, q4g.bexp ? vkbm.n_hot : 0L, q4g.bexp ? vkbm.n_tmp : 0L, q4g.bexp ? vkbm.n_cold : 0L, q4g.nb_sh);
 }

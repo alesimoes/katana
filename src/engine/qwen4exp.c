@@ -273,7 +273,9 @@ static void q4_hc_read(Model *m, const Q4Hc *h, const float *X, int B, float *ou
     if ((q4_opt & QO_PAR) && B > 1) { j.fase = 2; pool_for(q4_hc_job, &j, B, 8); }
     else for (int i = 0; i < B * q->rank; i++) DN[i] = q4_silu(DN[i] / R);
     prep = 0;
-    ln_mul(q4_card, U, &h->up, DN, xqs, &prep, B, D, q->rank);
+    /* up fica na CPU tambem no lote com a placa: entrada estreita e saida larga, a ida e volta custa mais que a conta
+       (medido no Qwen4: leitura dos ramos 3.2 -> 4.8 ms/token com ele na placa) */
+    ln_mul(0, U, &h->up, DN, xqs, &prep, B, D, q->rank);
     j.fase = 1;
     pool_for(q4_hc_job, &j, B, 1);
     q4_tick(QP_HCR, tk);
@@ -581,9 +583,11 @@ static void q4_att(Model *m, int l, const float *Xb, float *out, int pos0, int B
     float *QG = q4_scr(8, (size_t)B * 2 * qd), *K = q4_scr(9, (size_t)B * kvd), *V = q4_scr(10, (size_t)B * kvd), *O = q4_scr(11, (size_t)B * qd);
     int prep = 0;
     double tk = q4_tick(-1, 0);
-    ln_mul(q4_card, QG, &L->wq, Xb, xqs, &prep, B, 2 * qd, d);
-    ln_mul(q4_card, K, &L->wk, Xb, xqs, &prep, B, kvd, d);
-    ln_mul(q4_card, V, &L->wv, Xb, xqs, &prep, B, kvd, d);
+    /* com a placa: ela faz o q (o maior) enquanto a CPU faz k e v */
+    const int snt = ln_mul_send(q4_card, QG, &L->wq, Xb, xqs, &prep, B, 2 * qd, d), qk = snt ? 0 : q4_card;
+    ln_mul(qk, K, &L->wk, Xb, xqs, &prep, B, kvd, d);
+    ln_mul(qk, V, &L->wv, Xb, xqs, &prep, B, kvd, d);
+    ln_mul_recv(snt, QG, B, 2 * qd);
     q4_tick(QP_ATP, tk);
     q4_att_core(m, l, Xb, QG, K, V, O, pos0, B, xqs, &prep);
     tk = q4_tick(-1, 0);
@@ -917,7 +921,8 @@ static float *q4_forward(Model *m, const int *toks, int n, int pos0, int want_lo
         if (q->n_ple) memset(q->conv, 0, (size_t)(q->pk - 1) * q->ng * q->R * c->dim * sizeof(float));
     }
     q4_opts();
-    const int bm = q4_opt != -1 && (q4_opt & QO_ONE) ? 1 : q4_opt & QO_BATCH ? q4_bsize : 16;
+    const int gpb = q4g.on && q4g.nb && (q4_opt & QO_GPU) && (q4_opt & QO_GPUB) && !gpu.force_cpu && !cpu_exact;       /* lote com a placa */
+    const int bm = q4_opt != -1 && (q4_opt & QO_ONE) ? 1 : !(q4_opt & QO_BATCH) ? 16 : gpb ? q4g.nb : q4_bsize;
     for (int i = 0, pf = 0; i < n;) {
         if (i >= pf) { q4_ngram_prefetch(q, toks + i, n - i < 4096 ? n - i : 4096); pf = i + 4096; }
         const int B = n - i < bm ? n - i : bm;
@@ -926,7 +931,7 @@ static float *q4_forward(Model *m, const int *toks, int n, int pos0, int want_lo
         else {      /* lote: estado na CPU; com a placa, os produtos e os especialistas do lote saem nela */
             q4g_home(m); q4g.lgok = 0;
             if (q4g.kvn > pos0 + i) q4g.kvn = pos0 + i;
-            q4_batch(m, toks + i, B, pos0 + i, gp && q4g.nb && (q4_opt & QO_GPUB) && B >= vk_batch_min() && B <= q4g.nb);
+            q4_batch(m, toks + i, B, pos0 + i, gpb && B >= vk_batch_min() && B <= q4g.nb);
         }
         i += B;
     }
@@ -1007,6 +1012,7 @@ static int q4_bench(Model *m, int argc, char **argv) {
         fflush(stdout);
     }
     q4_prof = 0;
+    if (q4g.on) q4g_batch_stats(stdout);
     if (getenv("KATANA_CACHE_DIR")) {       /* prefixo em disco: gravar, outra conversa, restaurar e gerar de novo os mesmos tokens */
         int ngl, esz, backend, same = 0;
         const uint64_t key = 0x5134425800000000ULL ^ (uint64_t)getpid();
@@ -1089,6 +1095,69 @@ static int q4_kern_test(void) {
 #else
     return 1;
 #endif
+}
+
+/* katana q4bdiff <gguf> <texto> [n]: o mesmo prompt em lote na CPU e com a placa, lado a lado, num modelo de verdade.
+   Compara o residual depois de cada camada (erro relativo ao maior valor da camada) e os logits finais. Um quase empate do
+   roteador pode trocar um especialista de um token: esse token salta numa camada (acima de 1e-3) e segue diferente, e a
+   atencao leva um pouco disso aos tokens seguintes. Antes do primeiro salto todos os tokens tem que estar no erro do produto
+   (~1e-5). Mostra, por camada, o pior erro dos tokens sem salto e quantos ja saltaram, e os logits finais. Falha se o lote
+   nao passou pela placa, se o erro antes do primeiro salto passa de 1e-4 ou se o argmax final muda. Nao mede tempo (a
+   primeira passada paga as paginas frias). */
+static int q4_bdiff(Model *m, int argc, char **argv) {
+    const Config *c = &m->cfg;
+    if (!c->q4e) die("q4bdiff: nao e um modelo qwen4exp");
+    Ids ids = {0};
+    encode(&m->tk, read_text(argv[1]), &ids);
+    const int N0 = argc > 2 ? atoi(argv[2]) : 256, n = ids.n < N0 ? ids.n : N0, nl = c->n_layers, V = c->vocab;
+    const size_t D = (size_t)m->q4->R * c->dim;
+    if (n < 2 || n > c->ctx) die("q4bdiff: texto curto ou contexto pequeno");
+    float *st[2] = { xalloc((size_t)n * nl * D, 4), xalloc((size_t)n * nl * D, 4) }, *lg0 = xalloc(V, 4);
+    q4_opts();
+    const int opt0 = q4_opt;
+    const long tok0 = q4g.nb_tok;
+    const float *lg = NULL;
+    q4_dbg.n = n;
+    for (int p = 0; p < 2; p++) {
+        q4_opt = p ? opt0 | QO_GPUB : opt0 & ~QO_GPUB;
+        q4_dbg.x = st[p];
+        lg = q4_forward(m, ids.ids, n, 0, 1);
+        if (!p) memcpy(lg0, lg, (size_t)V * 4);
+    }
+    q4_dbg.x = NULL; q4_opt = opt0;
+    int *jump = xalloc(n, sizeof(int)), nj = 0, ok = 1;
+    for (int t = 0; t < n; t++) jump[t] = -1;
+    double worst = 0.0;
+    for (int l = 0; l < nl; l++) {
+        double mx = 0.0, wl = 0.0;
+        int nw = 0;
+        for (int t = 0; t < n; t++) { const float *a = st[0] + ((size_t)t * nl + l) * D; for (size_t i = 0; i < D; i++) if (fabs(a[i]) > mx) mx = fabs(a[i]); }
+        for (int t = 0; t < n; t++) {
+            const float *a = st[0] + ((size_t)t * nl + l) * D, *b = st[1] + ((size_t)t * nl + l) * D;
+            double e = 0.0;
+            for (size_t i = 0; i < D; i++) if (!(fabs(a[i] - b[i]) <= e)) e = fabs(a[i] - b[i]);
+            e /= mx > 0 ? mx : 1;
+            if (jump[t] < 0 && !(e <= 1e-3)) { jump[t] = l; nj++; }
+            if (jump[t] < 0) { if (e > wl) wl = e; } else nw++;
+        }
+        if (!nj && wl > worst) worst = wl;
+        printf("  camada %2d: pior erro relativo dos tokens sem salto %.2e; tokens ja saltados %d\n", l, wl, nw);
+    }
+    double md = 0.0, mr = 0.0;
+    int a0 = 0, a1 = 0;
+    for (int i = 0; i < V; i++) {
+        if (!(fabs(lg[i] - lg0[i]) <= md)) md = fabs(lg[i] - lg0[i]);
+        if (fabs(lg0[i]) > mr) mr = fabs(lg0[i]);
+        if (lg0[i] > lg0[a0]) a0 = i;
+        if (lg[i] > lg[a1]) a1 = i;
+    }
+    const long nt = q4g.nb_tok - tok0;
+    printf("q4bdiff: %d tokens, %ld pela placa; tokens com salto (quase empate do roteador) %d; pior erro relativo antes do primeiro salto %.2e; logits finais: maior diferenca %.3e (maior %.2f), argmax %s\n",
+           n, nt, nj, worst, md, mr, a0 == a1 ? "igual" : "DIFERENTE");
+    q4g_batch_stats(stdout);
+    if (nt <= 0 || !(worst <= 1e-4) || a0 != a1) ok = 0;
+    printf("q4bdiff: %s\n", ok ? "OK" : "FALHOU");
+    return ok ? 0 : 1;
 }
 
 /* katana q4check <gguf> <referencia>: estados por camada e logits contra a definicao de referencia.

@@ -28,6 +28,25 @@ static VkG vkg;
 static int vk_batch_build(Model *m);
 static int vk_emit_head(const Model *m);
 
+/* transposta em blocos e em paralelo: dst [n][m] = src [m][n]. Os lotes hibridos guardam [token][linha] na CPU e a placa
+   quer [linha][token]; o laco simples (um passo de n ou m floats por elemento) perde tempo em faltas de cache */
+typedef struct { float *d; const float *s; int n, m; } TrJob;
+static void tr_job(void *cx, int b0, int b1) {
+    const TrJob *j = cx;
+    const int n = j->n, m = j->m;
+    for (int b = b0; b < b1; b++) {
+        const int r0 = b * 16, r1 = r0 + 16 < n ? r0 + 16 : n;
+        for (int c0 = 0; c0 < m; c0 += 16) {
+            const int c1 = c0 + 16 < m ? c0 + 16 : m;
+            for (int r = r0; r < r1; r++) for (int c = c0; c < c1; c++) j->d[(size_t)r * m + c] = j->s[(size_t)c * n + r];
+        }
+    }
+}
+static void tr_n(float *dst, const float *src, int n, int m) {
+    TrJob j = { dst, src, n, m };
+    if ((size_t)n * m < 16384) tr_job(&j, 0, (n + 15) / 16); else pool_for(tr_job, &j, (n + 15) / 16, 4);
+}
+
 static KvkBuf vk_wk(size_t bytes, int *fail) {
     KvkBuf b = kvk_buf_create(bytes < 16 ? 16 : bytes, KVK_USAGE_RW);
     if (!b.b) { *fail = 1; return b; }
