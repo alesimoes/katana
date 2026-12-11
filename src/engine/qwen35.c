@@ -847,7 +847,7 @@ static int vk_dn_1(Model *m, const Layer *L, VkDn *dn, KvkBuf xn, KvkBuf y, int 
    o compartilhado e cada especialista quente rodam sobre as colunas dos seus tokens (moe_gath, mm glu e down com
    a vaga por deslocamento, moe_scat soma pesada); os frios rodam na CPU enquanto isso e sobem somados. */
 static struct {
-    int on, NK, NV, CH, nrot, kmap, dim, P, dnstep, blk, cpuatt, pos1, defer, defer_at;   /* defer: adiamento dos frios */
+    int on, NK, NV, CH, nrot, kmap, dim, P, dnstep, blk, cpuatt, pos1, defer, defer_at, rt1;   /* defer: adiamento dos frios; rt1: roteador de um token na placa */
     float *hq, *hk, *hv, *ho, *hT;          /* atencao na CPU (cpuatt): q/portao, k, v e saida por token */
     VkDn dn;                                /* DeltaNet de um token: buffers, estado por camada linear, [alpha | beta] */
     KvkBuf qg;                              /* um token */
@@ -993,14 +993,15 @@ static int vkq_build(Model *m) {
     vkg.kv16 = getenv("KATANA_KV16") ? atoi(getenv("KATANA_KV16")) != 0 : kv32 > ((size_t)256 << 20);
     gpu.kv16 = vkg.kv16;
     /* atencao completa na CPU (cache KV na RAM, qn_core/qn_core_n): o grafo deixa de depender do contexto e cabe
-       com contextos longos; padrao quando o cache em 16 bits passaria de 512 MB, ou quando o cache KV na VRAM
-       tiraria as vagas minimas de especialistas (decidido abaixo, depois dos buffers do lote). KATANA_QN_CPUATT=0/1 forca. */
+       com contextos longos. Placa primeiro (decisao do dono, 2026-12-11): a atencao fica na placa sempre que, depois do
+       cache KV, ainda cabem as vagas minimas de especialistas (K por camada) e os buffers do MoE; so o que nao coube vai
+       para a CPU, e as vagas ficam com a sobra (decidido abaixo, depois dos buffers do lote). KATANA_QN_CPUATT=0/1 forca. */
     const int att_forced = getenv("KATANA_QN_CPUATT") != NULL;
     const int cpu_kv = m->kcache || m->kh || m->kq8;
-    vkq.cpuatt = att_forced ? atoi(getenv("KATANA_QN_CPUATT")) != 0 : kv32 / 2 > ((size_t)512 << 20);
+    vkq.cpuatt = att_forced ? atoi(getenv("KATANA_QN_CPUATT")) != 0 : 0;
     if (vkq.cpuatt && !cpu_kv) vkq.cpuatt = 0;
     vkg.nl = c->n_layers;
-    vkg.x = vk_wk(d * 4, &fail); vkg.xn = vk_wk(d * 4, &fail);
+    vkg.x = vk_wk(d * 4, &fail); vkg.xn = vk_wk((d + (size_t)c->n_expert) * 4, &fail);     /* xn: entrada do feed-forward e, depois dela, os logits do roteador */
     vkg.k = vk_wk(kvd * 4, &fail); vkg.v = vk_wk(kvd * 4, &fail);
     vkg.lg = vk_wk((c->vocab + 128) * 4, &fail);
     vkg.meta = vk_wk(16, &fail); vkg.dummy = vk_wk(256, &fail);
@@ -1044,20 +1045,19 @@ static int vkq_build(Model *m) {
     vkq.meta = vk_wk(2 * Pp * (K + 2) * 4, &fail);
     vkq.xf = vk_wk(d * Pp * 4, &fail);
     /* cache KV e buffers da atencao por ultimo: so ficam na VRAM se, depois deles, ainda couberem as vagas minimas
-       de especialistas (K residentes por camada + algumas temporarias do lote) e os buffers do MoE do lote; senao a
-       atencao vai para a CPU, em vez de o MoE inteiro cair no modo hibrido */
+       de especialistas (K residentes por camada) e os buffers do MoE do lote; senao a atencao vai para a CPU, em vez
+       de o MoE inteiro cair no modo hibrido. As vagas temporarias do lote nao entram na conta: sao sobra (o
+       vk_moe_init corta as que nao cabem) */
     if (!fail && !vkq.cpuatt && !att_forced && cpu_kv) {
-        size_t per = 0, ts = 0;
+        size_t per = 0;
         for (size_t l = 0; l < NL; l++) {
             const Layer *L = &m->layers[l];
-            const size_t bg = 2 * gpu_mat_bytes(&L->w_gate, H, d), bd = gpu_mat_bytes(&L->w_down, d, H);
-            per += bg + bd;
-            if (bg + bd > ts) ts = bg + bd;
+            per += 2 * gpu_mat_bytes(&L->w_gate, H, d) + gpu_mat_bytes(&L->w_down, d, H);
         }
         const size_t E = c->n_expert, Hs2 = (size_t)c->n_shared * H, Hm2 = H > Hs2 ? H : Hs2;
         const size_t moen = (Hm2 + 4 * d + E + 2 * (K + 2)) * Pp * 4 + (E % 32 == 0 ? NL * E * d * 4 : 0);
         const size_t moe1 = ((size_t)K * H + 128 + (K + 1) * d + 8 * (K + 1) + (size_t)c->n_shared * H + 128) * 4;
-        const size_t need = (size_t)K * per + 8 * ts + moen + moe1 + ((size_t)32 << 20);
+        const size_t need = (size_t)K * per + moen + moe1 + ((size_t)32 << 20);
         const size_t kvg = (size_t)n_att * 2 * c->ctx * kvd * (vkg.kv16 ? 2 : 4) + (size_t)c->n_heads * c->ctx * 4 * 2;
         const uint64_t budget = gpu_budget();
         const size_t avail = budget > gpu.used ? (size_t)(budget - gpu.used) : 0;
@@ -1132,6 +1132,13 @@ static void vkq_setup(Model *m) {
     if (!vkq_build(m)) return;
     if (!vk_moe_init(m)) { fprintf(stderr, "Vulkan: cache de especialistas indisponivel: modo hibrido\n"); return; }
     if (vkbm.on && vkm.rw) vkm.rt = 1;     /* roteador do lote na GPU */
+    /* roteador de um token na placa tambem (os mesmos pesos float32 do lote): os logits saem depois da entrada do
+       feed-forward em vkg.xn e descem na mesma leitura; a CPU so escolhe os K e cuida das vagas */
+    vkq.rt1 = 0;
+    if (vkm.rt && vkm.rw && vkg.xn.size >= (m->cfg.dim + (size_t)m->cfg.n_expert) * 4 && m->cfg.n_expert % 32 == 0) {
+        if (!vkm.rpipe.p) vkm.rpipe = kvk_pipe_create(moe_router_spv, sizeof moe_router_spv, 3, 8, NULL, NULL, 0);
+        vkq.rt1 = vkm.rpipe.p != NULL;
+    }
     /* adiamento dos frios: ligado por padrao (decisao do dono, 2026-12-05); KATANA_MOE_DEFER=0 da o modo exato */
     vkq.defer = !(getenv("KATANA_MOE_DEFER") && atoi(getenv("KATANA_MOE_DEFER")) == 0);
     /* diagnostico: KATANA_MOE_DEFER_AT=n adia so no n-esimo token gerado (resposta a um passo) */
@@ -1211,16 +1218,23 @@ static float *vk_qn_forward_1(Model *m, int want_logits) {
         if (!pre) ok &= vkq_mix_1(m, l);
         const KvkBuf rb2[3] = { vkg.x, vkg.fn[l], vkg.xn };
         ok &= kvk_dispatch(vkg.rms, rb2, 3, &rp, sizeof rp, 1, 1, 1);
+        if (vkq.rt1) {      /* logits do roteador na placa, depois da entrada em vkg.xn */
+            const KvkBuf rr[3] = { vkm.rw[l], vkg.xn, vkg.xn };
+            const int pr[2] = { d, d };
+            ok &= kvk_dispatch(vkm.rpipe, rr, 3, pr, sizeof pr, (uint32_t)(c->n_expert / 32), 1, 1);
+        }
         if (!ok) die("falha na execucao em Vulkan (qwen35moe)");
         const double tr0 = now_sec();
-        if (!kvk_buf_read(vkg.xn, 0, gx.xn, (size_t)d * sizeof(float))) die("falha na execucao em Vulkan (leitura)");
+        if (!kvk_buf_read(vkg.xn, 0, gx.xn, (size_t)(d + (vkq.rt1 ? c->n_expert : 0)) * sizeof(float))) die("falha na execucao em Vulkan (leitura)");
         gprof.t_rd += now_sec() - tr0;
         if (layer_tap) layer_tap(l, vkq_pos1, gx.xn);
         /* adiamento: so quando o misturador seguinte nao precisa esperar a GPU (DeltaNet, ou atencao na GPU) */
         vk_defer_emit = vkq.defer && l + 1 < c->n_layers && (m->layers[l + 1].lin || !vkq.cpuatt)
                         && (!vkq.defer_at || gprof.tok == vkq.defer_at) ? vkq_mix_1 : NULL;
         vk_defer_done = 0;
+        moe_lg_ext = vkq.rt1 ? gx.xn + d : NULL;
         vk_moe_ffn(m, L, l);
+        moe_lg_ext = NULL;
         vk_defer_emit = NULL; pre = vk_defer_done;
     }
     if (!want_logits) { if (!kvk_flush()) die("falha na execucao em Vulkan"); gprof.t_tot += now_sec() - tt0; return NULL; }
