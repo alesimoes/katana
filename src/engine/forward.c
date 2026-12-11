@@ -278,12 +278,6 @@ static void moe_ffn_n(Model *m, const Layer *L, int l, const float *Xb, int B, f
     if (Hs > 0 && !skip_shared) moe_shared_n(m, L, Xb, B, acc, xqs);
     if (qn_prof_on) { pt1 = now_sec(); qn_prof[3] += pt1 - pt0; }     /* [3] soma dos especialistas + compartilhado */
 }
-/* produto do laco de camadas: mm_n na CPU ou, com qd (qwen35 denso hibrido), qd_mul com a entrada subida uma vez
-   (qd_in) para todos os produtos dela; prep volta a 0 quando a entrada muda, nos dois casos */
-static void ln_mul(int qd, float *out, const Mat *W, const float *X, XQ *xqs, int *prep, int B, int rows, int cols) {
-    if (qd) { if (!*prep) { qd_in(X, cols); *prep = 1; } qd_mul(out, W, B, rows); }
-    else mm_n(out, W, X, xqs, prep, B, rows, cols);
-}
 /* residuo: entrada normalizada de um ramo (part 0 = mixer, 1 = feed-forward) e soma da saida. qwen4exp: R ramos
    misturados (q4_hc_read/q4_hc_write, X [B][R*dim], inj = pesos de injecao); demais: norma RMS e X += y */
 static void res_read(Model *m, int l, int part, const float *X, int B, float *Xb, float *inj) {

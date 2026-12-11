@@ -42,6 +42,10 @@ typedef struct Q4 {
     float *iacc, *ikey;                         /* por camada esparsa: soma das k cruas do bloco aberto [ihd]; chaves prontas [ctx/ratio][ihd] */
 } Q4;
 static struct { float *x; int n0, n; } q4_dbg;  /* q4check: estado depois de cada camada [pos][camada][R*dim] */
+/* lote com os produtos na placa (vk_qwen4exp.c): ligado pelo q4_batch durante o laco de camadas; os produtos do lote
+   passam pelo ln_mul, que manda para a placa as matrizes que estao la num formato do produto em lote */
+static int q4_card;
+static int q4g_moe_n(Model *m, const Layer *L, int l, const float *Xb, const float *LG, int B, float *out, XQ *xqs, int *prep);
 
 /* medida por parte (KATANA_Q4_PROF=1 ou q4bench): [0] lote (prompt), [1] um token (geracao) */
 enum { QP_EMB, QP_PLE, QP_HCR, QP_HCW, QP_DNP, QP_DNR, QP_DNO, QP_ATP, QP_ATI, QP_ATC, QP_ATO, QP_RT, QP_EG, QP_EA, QP_ED, QP_ES, QP_SH, QP_HD, QP_N };
@@ -261,15 +265,15 @@ static void q4_hc_read(Model *m, const Q4Hc *h, const float *X, int B, float *ou
     Q4Hj j = { q, h, X, DN, N, U, out, inj, d, m->cfg.eps, 0 };
     pool_for(q4_hc_job, &j, B, 1);
     int prep = 0;
-    mm_n(DN, &h->down, N, xqs, &prep, B, q->rank, D);
+    ln_mul(q4_card, DN, &h->down, N, xqs, &prep, B, q->rank, D);
     if (inj) {
-        mm_n(inj, &h->inj, N, xqs, &prep, B, R, D);
+        ln_mul(q4_card, inj, &h->inj, N, xqs, &prep, B, R, D);
         for (int i = 0; i < B * R; i++) inj[i] = 2.0f * q4_sig(inj[i] / R);
     }
     if ((q4_opt & QO_PAR) && B > 1) { j.fase = 2; pool_for(q4_hc_job, &j, B, 8); }
     else for (int i = 0; i < B * q->rank; i++) DN[i] = q4_silu(DN[i] / R);
     prep = 0;
-    mm_n(U, &h->up, DN, xqs, &prep, B, D, q->rank);
+    ln_mul(q4_card, U, &h->up, DN, xqs, &prep, B, D, q->rank);
     j.fase = 1;
     pool_for(q4_hc_job, &j, B, 1);
     q4_tick(QP_HCR, tk);
@@ -529,7 +533,7 @@ static void q4_att_keys(Model *m, int l, const float *Xb, const float *QG, float
     const Q4L *Q = &q->l[l];
     const int d = c->dim, kvd = c->n_kv * c->hd, ih = q->ihd;
     float *IK = q4_scr(14, (size_t)B * ih);
-    mm_n(IK, &Q->ik, Xb, xqs, prep, B, ih, d);
+    ln_mul(q4_card, IK, &Q->ik, Xb, xqs, prep, B, ih, d);
     Q4Nj nj = { m, L, QG, qq, K, pos0 };
     if ((q4_opt & QO_PAR) && B > 1) pool_for(q4_attn_job, &nj, B, 1); else q4_attn_job(&nj, 0, B);
     for (int t = 0; t < B; t++) {
@@ -558,7 +562,7 @@ static void q4_att_core(Model *m, int l, const float *Xb, const float *QG, float
     float *qq = q4_scr(12, (size_t)B * qd), *IQ = q4_scr(13, (size_t)B * q->in * ih);
     int prep0 = 0, *prep = prep_ ? prep_ : &prep0;
     double tk = q4_tick(-1, 0);
-    mm_n(IQ, &Q->iq, Xb, xqs, prep, B, q->in * ih, d);
+    ln_mul(q4_card, IQ, &Q->iq, Xb, xqs, prep, B, q->in * ih, d);
     q4_att_keys(m, l, Xb, QG, K, V, qq, pos0, B, xqs, prep);
     tk = q4_tick(QP_ATI, tk);
     int scap = q->ibudget + q->ratio;
@@ -577,14 +581,14 @@ static void q4_att(Model *m, int l, const float *Xb, float *out, int pos0, int B
     float *QG = q4_scr(8, (size_t)B * 2 * qd), *K = q4_scr(9, (size_t)B * kvd), *V = q4_scr(10, (size_t)B * kvd), *O = q4_scr(11, (size_t)B * qd);
     int prep = 0;
     double tk = q4_tick(-1, 0);
-    mm_n(QG, &L->wq, Xb, xqs, &prep, B, 2 * qd, d);
-    mm_n(K, &L->wk, Xb, xqs, &prep, B, kvd, d);
-    mm_n(V, &L->wv, Xb, xqs, &prep, B, kvd, d);
+    ln_mul(q4_card, QG, &L->wq, Xb, xqs, &prep, B, 2 * qd, d);
+    ln_mul(q4_card, K, &L->wk, Xb, xqs, &prep, B, kvd, d);
+    ln_mul(q4_card, V, &L->wv, Xb, xqs, &prep, B, kvd, d);
     q4_tick(QP_ATP, tk);
     q4_att_core(m, l, Xb, QG, K, V, O, pos0, B, xqs, &prep);
     tk = q4_tick(-1, 0);
     prep = 0;
-    mm_n(out, &L->wo, O, xqs, &prep, B, d, qd);
+    ln_mul(q4_card, out, &L->wo, O, xqs, &prep, B, d, qd);
     q4_tick(QP_ATO, tk);
 }
 
@@ -703,6 +707,7 @@ static void *q4_ah_thread(void *arg) {
 }
 static void q4_will(const Mat *W, size_t rows) {
     if (!W->q) return;
+    if (q4_card && W->gbuf && W->gs == 1 && gpu_mm_kind(W)) return;       /* o produto do lote sai na placa: as paginas nao sao lidas */
     if (!q4_ah.on) {
         q4_ah.on = 1;
         for (int i = 0; i < Q4_AHT; i++) { pthread_t t; if (pthread_create(&t, NULL, q4_ah_thread, NULL) == 0) pthread_detach(t); }
@@ -772,18 +777,65 @@ static void q4_sum_job(void *cx, int t0, int t1) {
         }
     }
 }
+/* especialistas de n pares (especialista ex[s], linha xi[s] de Xb, peso ew[s]), agrupados por especialista:
+   out[xi[s]] += ew[s] * saida, na ordem dos pares. reg: os pares sao os K de cada token em ordem (s = t * K + k) e a soma
+   pode ir por token em paralelo. prep como no ln_mul (bit 0: Xb ja quantizado em xqs) */
+static void q4_exp_pairs(Model *m, const Layer *L, int l, const float *Xb, int B, XQ *xqs, int *prep, const int *ex, const int *xi,
+                         const float *ew, int n, int reg, float *out) {
+    const Config *c = &m->cfg;
+    const int d = c->dim, K = c->n_used, E = c->n_expert, H = c->hidden;
+    float *OU = q4_scr(16, (size_t)n * d);
+    static int ee[Q4_BMAX * 64], beg[Q4_BMAX * 64 + 1], pt[Q4_BMAX * 64], src[Q4_BMAX * 64], of[1025];
+    int ng = 0, np = 0;
+    double tk = q4_tick(-1, 0);
+    /* grupos por especialista (contagem), os de mais tokens primeiro: os grandes nao ficam para o fim do trabalho */
+    memset(of, 0, sizeof of);
+    for (int s = 0; s < n; s++) of[ex[s]]++;
+    for (int e = 0; e < E; e++) if (of[e]) ee[ng++] = e;
+    for (int a = 1; a < ng; a++) { const int e = ee[a]; int b = a - 1; for (; b >= 0 && of[ee[b]] < of[e]; b--) ee[b + 1] = ee[b]; ee[b + 1] = e; }
+    for (int g = 0; g < ng; g++) { beg[g] = np; np += of[ee[g]]; of[ee[g]] = beg[g]; }
+    beg[ng] = np;
+    for (int s = 0; s < n; s++) { const int p = of[ex[s]]++; pt[p] = xi[s]; src[p] = s; }
+    if (q4_opt & QO_AHEAD) q4_ahead(L, m->q4->seen + (size_t)l * E, ee, ng, H, d);
+    static XQ xh[Q4_BMAX * 64];
+    static XQ xp[Q4_BMAX * 64];
+    if (q4_low(&L->eg[0]) || q4_low(&L->eu[0])) {
+        if (!(*prep & 1)) { mm_prepare(xqs, Xb, B, d); *prep |= 1; }
+        for (int p = 0; p < np; p++) xp[p] = xqs[pt[p]];
+    }
+    Q4Xj j = { xp, xh, L, Xb, q4_scr(17, (size_t)np * H), q4_scr(18, (size_t)np * H), OU, ee, beg, pt, H, d, ng };
+    pool_for(q4_exp_glu, &j, ng * 2 * H, q4_opt & QO_EXP ? 32 : 16);
+    tk = q4_tick(QP_EG, tk);
+    pool_for(q4_exp_act, &j, np, np / (pool.n * 8 + 1) + 1);
+    if (q4_low(&L->ed[0])) mm_prepare(xh, j.hg, np, H);
+    tk = q4_tick(QP_EA, tk);
+    pool_for(q4_exp_down, &j, ng * d, 64);
+    tk = q4_tick(QP_ED, tk);
+    static int inv[Q4_BMAX * 64];
+    for (int p = 0; p < np; p++) inv[src[p]] = p;
+    Q4Sj sj = { OU, ew, inv, out, K, d };
+    if (reg && (q4_opt & QO_PAR)) pool_for(q4_sum_job, &sj, B, 1);
+    else for (int s = 0; s < n; s++) {       /* soma na ordem dos pares: igual para qualquer lote */
+        float *o = out + (size_t)xi[s] * d;
+        const float *y = OU + (size_t)inv[s] * d;
+        for (int i = 0; i < d; i++) o[i] += ew[s] * y[i];
+    }
+    q4_tick(QP_ES, tk);
+}
 static const float *q4_lg;
 /* skip_shared: o compartilhado desta camada roda na placa */
 static void q4_moe(Model *m, int l, const float *Xb, float *out, int B, XQ *xqs, int skip_shared) {
     const Config *c = &m->cfg;
     const Layer *L = &m->layers[l];
-    const int d = c->dim, K = c->n_used, E = c->n_expert, H = c->hidden;
+    const int d = c->dim, K = c->n_used, E = c->n_expert;
     static int ex[Q4_BMAX * 64], xi[Q4_BMAX * 64]; static float ew[Q4_BMAX * 64];
-    float *LG = q4_scr(15, (size_t)B * E), *OU = q4_scr(16, (size_t)B * K * d);
+    float *LG = q4_scr(15, (size_t)B * E);
     int prep = 0;
     double tk = q4_tick(-1, 0);
     if (q4_lg && B == 1) memcpy(LG, q4_lg, E * sizeof(float));      /* notas prontas (placa) */
-    else mm_n(LG, &L->router, Xb, xqs, &prep, B, E, d);
+    else ln_mul(q4_card, LG, &L->router, Xb, xqs, &prep, B, E, d);
+    /* lote com a placa: quentes nas vagas, frios nas vagas temporarias ou na CPU e o compartilhado junto (roteia la dentro) */
+    if (q4_card && !skip_shared && q4g_moe_n(m, L, l, Xb, LG, B, out, xqs, &prep)) { q4_tick(QP_EG, tk); return; }
     if ((q4_opt & QO_PAR) && B > 1 && !moe.cnt && !moe.trace && !dbg_on && !L->exp_w && c->exp_scale == 1.0f && !getenv("KATANA_EXPLOG")) {
         Q4Rj rj = { c, LG, ex, ew };
         pool_for(q4_rt_job, &rj, B, 2);
@@ -800,52 +852,34 @@ static void q4_moe(Model *m, int l, const float *Xb, float *out, int B, XQ *xqs,
     const int small = B <= GPU_BMAX && moe_int(&L->eg[0]) && moe_int(&L->eu[0]) && moe_int(&L->ed[0]) && !q4_low(&L->eg[0]) && pool.n > 1;
     if (small) {
         moe_ffn_n(m, L, l, Xb, B, out, xqs, skip_shared, ex, ew);
+        tk = q4_tick(QP_ES, tk);
     } else {
-        static int ee[Q4_BMAX * 64], beg[Q4_BMAX * 64 + 1], pt[Q4_BMAX * 64], src[Q4_BMAX * 64], of[1025];
-        int ng = 0, np = 0;
-        /* grupos por especialista (contagem), os de mais tokens primeiro: os grandes nao ficam para o fim do trabalho */
-        memset(of, 0, sizeof of);
-        for (int s = 0; s < B * K; s++) of[ex[s]]++;
-        for (int e = 0; e < E; e++) if (of[e]) ee[ng++] = e;
-        for (int a = 1; a < ng; a++) { const int e = ee[a]; int b = a - 1; for (; b >= 0 && of[ee[b]] < of[e]; b--) ee[b + 1] = ee[b]; ee[b + 1] = e; }
-        for (int g = 0; g < ng; g++) { beg[g] = np; np += of[ee[g]]; of[ee[g]] = beg[g]; }
-        beg[ng] = np;
-        for (int s = 0; s < B * K; s++) { const int p = of[ex[s]]++; pt[p] = xi[s]; src[p] = s; }
-        if (q4_opt & QO_AHEAD) q4_ahead(L, m->q4->seen + (size_t)l * E, ee, ng, H, d);
-        static XQ xh[Q4_BMAX * 64];
-        static XQ xp[Q4_BMAX * 64];
-        if (q4_low(&L->eg[0]) || q4_low(&L->eu[0])) {
-            if (!prep) { mm_prepare(xqs, Xb, B, d); prep = 1; }
-            for (int p = 0; p < np; p++) xp[p] = xqs[pt[p]];
-        }
-        Q4Xj j = { xp, xh, L, Xb, q4_scr(17, (size_t)np * H), q4_scr(18, (size_t)np * H), OU, ee, beg, pt, H, d, ng };
-        pool_for(q4_exp_glu, &j, ng * 2 * H, q4_opt & QO_EXP ? 32 : 16);
-        tk = q4_tick(QP_EG, tk);
-        pool_for(q4_exp_act, &j, np, np / (pool.n * 8 + 1) + 1);
-        if (q4_low(&L->ed[0])) mm_prepare(xh, j.hg, np, H);
-        tk = q4_tick(QP_EA, tk);
-        pool_for(q4_exp_down, &j, ng * d, 64);
-        tk = q4_tick(QP_ED, tk);
-        static int inv[Q4_BMAX * 64];
-        for (int p = 0; p < np; p++) inv[src[p]] = p;
-        Q4Sj sj = { OU, ew, inv, out, K, d };
-        if (q4_opt & QO_PAR) pool_for(q4_sum_job, &sj, B, 1);
-        else for (int s = 0; s < B * K; s++) {       /* soma na ordem do roteador: igual para qualquer lote */
-            float *o = out + (size_t)xi[s] * d;
-            const float *y = OU + (size_t)inv[s] * d;
-            for (int i = 0; i < d; i++) o[i] += ew[s] * y[i];
-        }
+        q4_exp_pairs(m, L, l, Xb, B, xqs, &prep, ex, xi, ew, B * K, 1, out);
+        tk = q4_tick(-1, 0);
     }
-    tk = q4_tick(QP_ES, tk);
     if (!skip_shared && !small) moe_shared_n(m, L, Xb, B, out, xqs);
     q4_tick(QP_SH, tk);
+}
+/* opcoes da linha de ambiente, uma vez: KATANA_Q4_OPT (bits QO_*), KATANA_Q4_TILE e KATANA_Q4_BATCH (lote do prompt) */
+static void q4_opts(void) {
+    if (q4_bsize) return;
+    const char *e = getenv("KATANA_Q4_OPT");
+    if (e) q4_opt = atoi(e);
+#if HAVE_LOWBIT
+    e = getenv("KATANA_Q4_TILE");
+    if (e && atoi(e) >= 4 && atoi(e) <= Q4_TB) q4_tile = atoi(e);
+#endif
+    e = getenv("KATANA_Q4_BATCH");
+    q4_bsize = e && atoi(e) > 0 ? atoi(e) : 256;
+    if (q4_bsize > Q4_BMAX) q4_bsize = Q4_BMAX;
 }
 
 #include "vk_qwen4exp.c"        /* geracao com os mixers e o DeltaNet na placa */
 static void qn_layers_n(Model *m, int l0, int l1, int pos0, int B, float *X, const int *toks, int qd);     /* src/engine/forward.c */
 
-/* ---- B tokens (B <= Q4_BMAX) a partir de pos0: deixa em m->x a entrada da projecao final do ultimo ---- */
-static void q4_batch(Model *m, const int *toks, int B, int pos0) {
+/* ---- B tokens (B <= Q4_BMAX) a partir de pos0: deixa em m->x a entrada da projecao final do ultimo ----
+   card: os produtos das matrizes que estao na placa e os especialistas das vagas saem la (estado e residual na CPU) */
+static void q4_batch(Model *m, const int *toks, int B, int pos0, int card) {
     const Config *c = &m->cfg;
     Q4 *q = m->q4;
     const int d = c->dim, D = q->R * d;
@@ -857,7 +891,10 @@ static void q4_batch(Model *m, const int *toks, int B, int pos0) {
         for (int r = 1; r < q->R; r++) memcpy(X + (size_t)t * D + (size_t)r * d, X + (size_t)t * D, d * sizeof(float));
     }
     q4_tick(QP_EMB, tk);
-    qn_layers_n(m, 0, c->n_layers, pos0, B, X, toks, 0);
+    q4_card = card;
+    qn_layers_n(m, 0, c->n_layers, pos0, B, X, toks, card);
+    q4_card = 0;
+    if (card) { q4g.nb_tok += B; q4g.nb_pass++; }
     q4_hc_read(m, &q->out, X + (size_t)(B - 1) * D, 1, m->x, NULL);
     for (int i = 0, cl = q->ng - 1; i < B && q->n_ple; i++) {
         memmove(q->hist, q->hist + 1, (cl - 1) * sizeof(int));
@@ -879,23 +916,18 @@ static float *q4_forward(Model *m, const int *toks, int n, int pos0, int want_lo
         for (int i = 0; i < 8; i++) q->hist[i] = (int)q->eos;
         if (q->n_ple) memset(q->conv, 0, (size_t)(q->pk - 1) * q->ng * q->R * c->dim * sizeof(float));
     }
-    if (!q4_bsize) {
-        const char *e = getenv("KATANA_Q4_OPT");
-        if (e) q4_opt = atoi(e);
-#if HAVE_LOWBIT
-        e = getenv("KATANA_Q4_TILE");
-        if (e && atoi(e) >= 4 && atoi(e) <= Q4_TB) q4_tile = atoi(e);
-#endif
-        e = getenv("KATANA_Q4_BATCH");
-        q4_bsize = e && atoi(e) > 0 ? atoi(e) : 256;
-        if (q4_bsize > Q4_BMAX) q4_bsize = Q4_BMAX;
-    }
+    q4_opts();
     const int bm = q4_opt != -1 && (q4_opt & QO_ONE) ? 1 : q4_opt & QO_BATCH ? q4_bsize : 16;
     for (int i = 0, pf = 0; i < n;) {
         if (i >= pf) { q4_ngram_prefetch(q, toks + i, n - i < 4096 ? n - i : 4096); pf = i + 4096; }
         const int B = n - i < bm ? n - i : bm;
-        if (B == 1 && q4g.on && (q4_opt & QO_GPU) && !gpu.force_cpu && !cpu_exact && !q4_dbg.x && (n == 1 || (q4_opt & QO_ONE))) q4g_token(m, toks[i], pos0 + i, want_logits && i + 1 == n);
-        else { q4g_home(m); q4g.lgok = 0; if (q4g.kvn > pos0 + i) q4g.kvn = pos0 + i; q4_batch(m, toks + i, B, pos0 + i); }
+        const int gp = q4g.on && (q4_opt & QO_GPU) && !gpu.force_cpu && !cpu_exact;
+        if (B == 1 && gp && !q4_dbg.x && (n == 1 || (q4_opt & QO_ONE))) q4g_token(m, toks[i], pos0 + i, want_logits && i + 1 == n);
+        else {      /* lote: estado na CPU; com a placa, os produtos e os especialistas do lote saem nela */
+            q4g_home(m); q4g.lgok = 0;
+            if (q4g.kvn > pos0 + i) q4g.kvn = pos0 + i;
+            q4_batch(m, toks + i, B, pos0 + i, gp && q4g.nb && (q4_opt & QO_GPUB) && B >= vk_batch_min() && B <= q4g.nb);
+        }
         i += B;
     }
     if (!want_logits) return NULL;
@@ -1126,6 +1158,7 @@ static int q4_check(Model *m, const char *path) {
         free(q4_dbg.x); q4_dbg.x = NULL;
     }
     if (nan) { printf("%ld valores nao finitos\n", nan); ok = 0; }
+    if (q4g.on) q4g_batch_stats(stdout);
     printf("q4check: %s\n", ok ? "OK" : "FALHOU");
     return ok ? 0 : 1;
 }

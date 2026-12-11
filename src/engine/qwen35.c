@@ -869,9 +869,32 @@ static int vkq_dn_mv(Model *m, const Layer *L, int part, KvkBuf x, KvkBuf o, int
     }
 }
 
-/* MoE do lote do qwen35moe pelo vk_moe_n comum (norma e roteador na GPU, frios usados por varios tokens do lote em
-   vagas temporarias): aloca o vkbm. Se faltar memoria, fica o vkq_moe_n (residual desce, frios todos na CPU). */
-static void vkq_moen_build(Model *m, size_t P) {
+/* vagas temporarias do lote (vkbm.tg, td): pede vkbm.T; sem memoria para todas, menos (*fail se nem uma coube) */
+static void vkq_tmps(Model *m, int *fail) {
+    const Config *c = &m->cfg;
+    const size_t d = c->dim, H = c->hidden, NL = c->n_layers;
+    for (size_t l = 0; l < NL; l++) {
+        const Layer *L = &m->layers[l];
+        if (!L->eg) continue;
+        const size_t bg = 2 * gpu_mat_bytes(&L->eg[0], H, d), bd = gpu_mat_bytes(&L->ed[0], d, H);
+        if (bg > vkbm.tgb) vkbm.tgb = bg;
+        if (bd > vkbm.tdb) vkbm.tdb = bd;
+    }
+    for (;;) {      /* sem memoria para todas: menos vagas, sem desligar o MoE do lote */
+        int f = 0;
+        vkbm.tg = vk_wk(vkbm.T * vkbm.tgb, &f); vkbm.td = vk_wk(vkbm.T * vkbm.tdb, &f);
+        if (!f) break;
+        if (vkbm.tg.b) { kvk_buf_destroy(&vkbm.tg); gpu.used -= vkbm.T * vkbm.tgb; }
+        if (vkbm.td.b) { kvk_buf_destroy(&vkbm.td); gpu.used -= vkbm.T * vkbm.tdb; }
+        if (vkbm.T <= 1) { *fail = 1; break; }
+        vkbm.T /= 2;
+    }
+    if (!vkbm.stage) { vkbm.stage = xalloc(vkbm.tgb + vkbm.tdb, 1); vkbm.pf = xalloc(NL, sizeof(FILE *)); }
+}
+/* MoE do lote pelo vk_moe_n comum (frios usados por varios tokens do lote em vagas temporarias): aloca o vkbm.
+   rt: roteador na GPU (qwen35moe, junto com a norma); T: vagas temporarias pedidas (KATANA_VK_COLDT manda). Se faltar
+   memoria no qwen35moe fica o vkq_moe_n (residual desce, frios todos na CPU); no qwen4exp, os especialistas do lote na CPU. */
+static void vkq_moen_build(Model *m, size_t P, int rt, int T) {
     const Config *c = &m->cfg;
     const size_t d = c->dim, E = c->n_expert, K = c->n_used, H = c->hidden, NL = c->n_layers;
     const size_t Hs = (size_t)c->n_shared * H, Hm = H > Hs ? H : Hs;
@@ -888,7 +911,7 @@ static void vkq_moen_build(Model *m, size_t P) {
     if (!vkbm.rms32.p || !vkbm.gath32.p || !vkbm.scat.p) fail = 1;
     /* roteador na GPU (float32, grupos de 32 linhas) */
     /* E % 32: os pesos vao em grupos de 32 linhas (como em vk_moe.c); com outro E o ultimo grupo passaria do buffer de E*d floats (estouro de heap no modelo minusculo de 8 especialistas); o roteador fica na CPU */
-    if (!fail && !vkm.rw && E % 32 == 0) {
+    if (rt && !fail && !vkm.rw && E % 32 == 0) {
         float *wr = xalloc(E * d, sizeof(float)), *row = xalloc(d, sizeof(float));
         vkm.rw = xalloc(NL, sizeof(KvkBuf));
         for (size_t l = 0; l < NL && !fail; l++) {
@@ -904,32 +927,13 @@ static void vkq_moen_build(Model *m, size_t P) {
     }
     /* vagas temporarias: pede o teto; o vk_moe_init corta ate sobrar o minimo de vagas residentes (uma vaga residente
        ocupa uma vaga em cada camada, ~40 temporarias, e no prefill as temporarias rendem mais) */
-    vkbm.T = getenv("KATANA_VK_COLDT") ? atoi(getenv("KATANA_VK_COLDT")) : VK_TMAX;
+    vkbm.T = getenv("KATANA_VK_COLDT") ? atoi(getenv("KATANA_VK_COLDT")) : T;
     vkbm.cmin = getenv("KATANA_VK_COLDMIN") ? atoi(getenv("KATANA_VK_COLDMIN")) : 2;
     if (vkbm.T < 0) vkbm.T = 0;
     if (vkbm.T > VK_TMAX) vkbm.T = VK_TMAX;
-    if (vkbm.T && !fail) {
-        for (size_t l = 0; l < NL; l++) {
-            const Layer *L = &m->layers[l];
-            if (!L->eg) continue;
-            const size_t bg = 2 * gpu_mat_bytes(&L->eg[0], H, d), bd = gpu_mat_bytes(&L->ed[0], d, H);
-            if (bg > vkbm.tgb) vkbm.tgb = bg;
-            if (bd > vkbm.tdb) vkbm.tdb = bd;
-        }
-        for (;;) {      /* sem memoria para todas: menos vagas, sem desligar o MoE do lote */
-            int f = 0;
-            vkbm.tg = vk_wk(vkbm.T * vkbm.tgb, &f); vkbm.td = vk_wk(vkbm.T * vkbm.tdb, &f);
-            if (!f) break;
-            if (vkbm.tg.b) { kvk_buf_destroy(&vkbm.tg); gpu.used -= vkbm.T * vkbm.tgb; }
-            if (vkbm.td.b) { kvk_buf_destroy(&vkbm.td); gpu.used -= vkbm.T * vkbm.tdb; }
-            if (vkbm.T <= 1) { fail = 1; break; }
-            vkbm.T /= 2;
-        }
-        vkbm.stage = xalloc(vkbm.tgb + vkbm.tdb, 1);
-        vkbm.pf = xalloc(NL, sizeof(FILE *));
-    }
+    if (vkbm.T && !fail) vkq_tmps(m, &fail);
     if (fail || !kvk_wait()) {
-        fprintf(stderr, "Vulkan: sem memoria para o MoE do lote do qwen35moe (%s): frios do lote na CPU\n", kvk_error());
+        fprintf(stderr, "Vulkan: sem memoria para o MoE do lote (%s): frios do lote na CPU\n", kvk_error());
         vkm.rt = 0; vkbm.on = 0;
         gpu.used = used0;
         return;
@@ -1108,7 +1112,7 @@ static int vkq_build(Model *m) {
     vkq.dnstep = getenv("KATANA_QN_DNSTEP") && atoi(getenv("KATANA_QN_DNSTEP")) != 0;
     vkq.blk = getenv("KATANA_QN_CHUNK") && atoi(getenv("KATANA_QN_CHUNK")) != 0;
     vkb.xT = xalloc(d * Pp, sizeof(float));
-    if (!(getenv("KATANA_QN_MOEN") && atoi(getenv("KATANA_QN_MOEN")) == 0)) vkq_moen_build(m, Pp);
+    if (!(getenv("KATANA_QN_MOEN") && atoi(getenv("KATANA_QN_MOEN")) == 0)) vkq_moen_build(m, Pp, 1, VK_TMAX);
     vkq.xn = xalloc(d * Pp, sizeof(float)); vkq.xc = xalloc(d * Pp, sizeof(float)); vkq.col = xalloc(d, sizeof(float));
     vkq.outs = xalloc((size_t)GPU_BMAX * K * d, sizeof(float)); vkq.sw = xalloc(Pp, sizeof(float));
     vkq.mt = xalloc(2 * Pp * (K + 2), sizeof(uint32_t));

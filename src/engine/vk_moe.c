@@ -344,6 +344,19 @@ static float *vk_forward_moe(Model *m, int want_logits) {
    roteador vem prontos da CPU (a entrada do roteador nao e a dos especialistas): [B][E] */
 static KvkBuf vk_moe_out;
 static const float *vk_moe_lgh;
+/* qwen4exp (camadas na CPU): a entrada dos especialistas vem pronta da CPU [B][d] (a leitura dos ramos ja normaliza); sobe
+   como esta, sem a norma na GPU nem a leitura de volta. Junto: vk_moe_out, vk_moe_lgh e, se quiser, vk_moe_cold_fn */
+static const float *vk_moe_xin;
+/* frios do lote pela conta do proprio modelo em vez do moe_cpu_multi: nc pares (especialista ce, token cb, peso cw);
+   grava a soma pesada em xc [d][B], ja zerado */
+static void (*vk_moe_cold_fn)(Model *m, const Layer *L, int l, int B, const int *ce, const int *cb, const float *cw, int nc, float *xc);
+/* compartilhado do lote na GPU (par gate/up intercalado + down): o modelo inteiro (vkm.sh) ou, com vk_moe_xin, as
+   camadas em que as duas matrizes subiram num formato do produto em lote */
+static int vk_moe_sh_n(const Model *m, const Layer *L) {
+    if (vkm.sh) return L->sg.gbuf != NULL;
+    return vk_moe_xin && L->sg.gbuf && L->sg.pair && L->sd.gbuf && L->sd.gs == 1 && gpu_mm_kind(&L->sg) && gpu_mm_kind(&L->sd)
+        && (m->cfg.n_shared * m->cfg.hidden) % 64 == 0 && m->cfg.dim % 64 == 0;
+}
 static int vk_moe_scat(KvkBuf y, int d, int B, int n, int moff) {
     const KvkBuf b[3] = { vk_moe_out.b ? vk_moe_out : vkb.x, y, vkbm.meta };
     const int pc[4] = { d, B, n, moff };
@@ -532,6 +545,13 @@ static void vk_moe_cold_cpu(Model *m, const Layer *L, int l, int B, int *pnc) {
     double tc = 0;
     memset(vkbm.xc, 0, (size_t)d * B * sizeof(float));
     int p = 0;
+    if (vk_moe_cold_fn) {       /* a conta do modelo, de uma vez: as temporarias ja lidas sobem antes e rodam enquanto isso */
+        vk_tmp_pump(0);
+        const double t0 = now_sec();
+        vk_moe_cold_fn(m, L, l, B, vkbm.ce, vkbm.cb, vkbm.cw, nc, vkbm.xc);
+        tc = now_sec() - t0;
+        p = nc;
+    }
     while (p < nc) {
         vk_tmp_pump(0);
         const double t0 = now_sec();
@@ -575,13 +595,19 @@ static void vk_moe_n(Model *m, const Layer *L, int l, int B) {
     uint64_t *st = gx.stamp + (size_t)l * gx.S;
     const struct { int n; float eps; int B; } rp = { d, c->eps, B };
     int ok = 1;
-    const KvkBuf rb[3] = { vkb.x, vkg.fn[l], vkbm.xf };
-    ok &= kvk_dispatch(vkbm.rms32, rb, 3, &rp, sizeof rp, (uint32_t)((B + 7) / 8), 1, 1);
-    if (vkm.rt) ok &= vk_mm_pw(T_F32, vkm.rw[l], 0, (size_t)d, vkbm.xf, vkbm.lg, E, d, B, 0, 1);
+    const int xin = vk_moe_xin != NULL, sh = vk_moe_sh_n(m, L);
+    if (xin) {      /* entrada pronta na CPU: sobe transposta; vkb.xT fica com ela como ficaria com a leitura */
+        for (int b = 0; b < B; b++) for (int i = 0; i < d; i++) vkb.xT[(size_t)i * B + b] = vk_moe_xin[(size_t)b * d + i];
+        ok &= kvk_buf_write_q(vkbm.xf, 0, vkb.xT, (size_t)d * B * sizeof(float));
+    } else {
+        const KvkBuf rb[3] = { vkb.x, vkg.fn[l], vkbm.xf };
+        ok &= kvk_dispatch(vkbm.rms32, rb, 3, &rp, sizeof rp, (uint32_t)((B + 7) / 8), 1, 1);
+        if (vkm.rt) ok &= vk_mm_pw(T_F32, vkm.rw[l], 0, (size_t)d, vkbm.xf, vkbm.lg, E, d, B, 0, 1);
+    }
     if (!ok) die("falha na execucao em Vulkan (MoE do lote)");
     const double ta = now_sec();
-    if (!kvk_buf_read(vkbm.xf, 0, vkb.xT, (size_t)d * B * sizeof(float))) die("falha na execucao em Vulkan (leitura do lote)");
-    if (vkm.rt && !kvk_buf_read(vkbm.lg, 0, vkbm.lgT, (size_t)E * B * sizeof(float))) die("falha na execucao em Vulkan (leitura do lote)");
+    if (!xin && !kvk_buf_read(vkbm.xf, 0, vkb.xT, (size_t)d * B * sizeof(float))) die("falha na execucao em Vulkan (leitura do lote)");
+    if (!xin && vkm.rt && !kvk_buf_read(vkbm.lg, 0, vkbm.lgT, (size_t)E * B * sizeof(float))) die("falha na execucao em Vulkan (leitura do lote)");
     const double tb = now_sec();
     vkbm.t_rd += tb - ta;
     if (gx.loader) loader_install(m);       /* fila vazia: as vagas podem ser reescritas */
@@ -594,12 +620,12 @@ static void vk_moe_n(Model *m, const Layer *L, int l, int B) {
         float *xn = vkbm.xn + (size_t)b * d;
         for (int i = 0; i < d; i++) xn[i] = vkb.xT[(size_t)i * B + b];
         memcpy(m->xb, xn, (size_t)d * sizeof(float));
-        if (layer_tap && c->ssm_inner) layer_tap(l, vkq_posn + b, xn);
+        if (layer_tap && c->ssm_inner && !xin) layer_tap(l, vkq_posn + b, xn);      /* com xin o laco de camadas da CPU ja chamou */
         if (vk_moe_lgh) moe_lg_ext = vk_moe_lgh + (size_t)b * E;
         else if (vkm.rt) { for (int e = 0; e < E; e++) lcol[e] = vkbm.lgT[(size_t)e * B + b]; moe_lg_ext = lcol; }
         moe_route(m, L, l);
         moe_lg_ext = NULL;
-        vkbm.sw[b] = vkm.sh ? shexp_gate_w(m, L) : 0.0f;
+        vkbm.sw[b] = sh ? shexp_gate_w(m, L) : 0.0f;
         for (int e = 0; e < E; e++) heat[e] *= gx.decay;
         for (int j = 0; j < K; j++) heat[moe.sel[j]] += 1.0f;
         for (int j = 0; j < K; j++) {
@@ -672,7 +698,7 @@ static void vk_moe_n(Model *m, const Layer *L, int l, int B) {
     const float one = 1.0f;
     for (int b = 0; b < B; b++) { mt[off_c + 2 * b] = (uint32_t)b; memcpy(&mt[off_c + 2 * b + 1], &one, 4); }
     ok &= kvk_buf_write_q(vkbm.meta, 0, mt, (size_t)(off_c + 2 * B) * 4);
-    if (vkm.sh && L->sg.gbuf) {
+    if (sh) {
         ok &= vk_mm_p(&L->sg, vkbm.xf, vkb.hb, Hs, d, B, 0, 2);
         ok &= vk_mm_p(&L->sd, vkb.hb, vkbm.ys, d, Hs, B, 0, 1);
         ok &= vk_moe_scat(vkbm.ys, d, B, B, off_sh);

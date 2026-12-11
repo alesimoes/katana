@@ -8,7 +8,7 @@ conventions (1 + w, -exp(A_log), value heads interleaved across the groups, spli
 So the test covers the tensor mapping as well as the arithmetic, and the incremental decode of katana is compared
 with a reference that has no incremental state.
 
-  python3 tools/tinymodel/qwen4exp_ref.py DIR [--seed 1] [--n 72] [--mutate NAME] [--fused [swap]]
+  python3 tools/tinymodel/qwen4exp_ref.py DIR [--seed 1] [--n 72] [--mutate NAME] [--fused [swap]] [--gpu | --mm]
   ./katana q4check DIR/q4-00001-of-00002.gguf DIR/ref.bin
 
 --mutate changes one rule of the reference (the file stays the same); q4check must then fail:
@@ -19,6 +19,11 @@ with a reference that has no incremental state.
 --fused writes the pairs of projections that read the same input as one tensor each, as the Qwen4 files do: rows of the
 first, then rows of the second (hc_*_down_inject, attn_qkv_gate, ssm_beta_alpha). --fused swap writes each pair in the
 wrong order (second, then first): q4check must then fail.
+
+--mm is --gpu in the shape the batched products of the card accept, with the tensor types of the Qwen4 files: width 64,
+mixer rank 64, heads of 32, dense projections and attention-side mixers in Q8_0, FFN-side mixers in BF16, expert
+down in F32. With KATANA_Q4_MVROWS=64 (the tiny matrices have fewer than 512 rows) q4check then runs the prompt batches
+with the dense products and the experts on the card.
 """
 import argparse, math, os, random, struct
 
@@ -36,15 +41,17 @@ ap.add_argument("--mutate", default="")
 ap.add_argument("--fused", nargs="?", const="ab", default="", choices=["ab", "swap"], help="pairs of projections fused in one tensor (swap: wrong order)")
 ap.add_argument("--big", type=float, default=1.0, help="scale of the weights before every sigmoid/SiLU (saturated activations)")
 ap.add_argument("--gpu", action="store_true", help="DeltaNet heads of 128 and BF16 projections: the shape the Vulkan path accepts (slower to build; use a small --n)")
+ap.add_argument("--mm", action="store_true", help="--gpu with width 64 and Q8_0 projections: the shape the batched products of the card accept (slower still)")
 a = ap.parse_args()
+a.gpu = a.gpu or a.mm
 rnd = random.Random(a.seed)
 
-d, R, RANK, NL, EVERY = 16, 4, 8, 8, 4
+d, R, RANK, NL, EVERY = (64, 4, 64, 8, 4) if a.mm else (16, 4, 8, 8, 4)
 D = d * R
-HEADS, KV, HD, ROPE = 4, 2, 16, 8
+HEADS, KV, HD, ROPE = 4, 2, 32 if a.mm else 16, 8
 IN, IHD, BUDGET, RATIO = 2, 8, 8, 4
 DK, NG, NV, DV, CK = (128, 2, 6, 128, 4) if a.gpu else (8, 2, 6, 8, 4)
-PT = 30 if a.gpu else 0        # projections: BF16 or F32
+PT = 8 if a.mm else 30 if a.gpu else 0        # projections: Q8_0, BF16 or F32
 INNER, C = NV * DV, 2 * NG * DK + NV * DV
 E, USED, H = 8, 3, 64
 NGRAM, HPN, PK, PD, PLE_L = 3, 2, 4, 32, 1
@@ -73,7 +80,23 @@ def bf16(x):
 B = a.big
 
 
-def mat(rows, cols, scale, conv=f32): return [[conv(rnd.gauss(0, scale)) for _ in range(cols)] for _ in range(rows)]
+def q8(x): raise ValueError("q8 is a whole-row type: use mat()")
+
+
+def q8_row(cols, scale):
+    """Q8_0: blocks of 32 values = fp16 scale * int8; one value of each block is +-127, so the scale can be read back"""
+    row = []
+    for _ in range(cols // 32):
+        sc = f16(scale * rnd.uniform(0.5, 1.5) * 3 / 127)
+        q = [max(-127, min(127, round(rnd.gauss(0, 127 / 3)))) for _ in range(32)]
+        q[rnd.randrange(32)] = rnd.choice((-127, 127))
+        row += [sc * x for x in q]
+    return row
+
+
+def mat(rows, cols, scale, conv=f32):
+    if conv is q8: return [q8_row(cols, scale) for _ in range(rows)]
+    return [[conv(rnd.gauss(0, scale)) for _ in range(cols)] for _ in range(rows)]
 def vec(n, scale, mean=0.0, conv=f32): return [conv(mean + rnd.gauss(0, scale)) for _ in range(n)]
 
 
@@ -108,17 +131,17 @@ def rand_q2_0(rows, cols):
     return out, bytes(blob)
 
 
-pf = bf16 if a.gpu else f32
-def hc_weights(inject):
-    h = {"norm": vec(D, 0.3), "down": mat(RANK, D, 0.3 * B, bf16), "up": mat(D, RANK, 0.6 * B, bf16)}
-    if inject: h["inj"] = mat(R, D, 0.3 * B, bf16)
+pf = q8 if a.mm else bf16 if a.gpu else f32
+def hc_weights(inject, conv=bf16):
+    h = {"norm": vec(D, 0.3), "down": mat(RANK, D, 0.3 * B, conv), "up": mat(D, RANK, 0.6 * B, conv), "t": 8 if conv is q8 else 30}
+    if inject: h["inj"] = mat(R, D, 0.3 * B, conv)
     return h
 
 
 # ---------- weights, in the convention of the reference
 W = {"emb": mat(V, d, 0.5), "head": mat(V, d, 0.5), "hc": hc_weights(False), "l": []}
 for l in range(NL):
-    p = {"hc_attn": hc_weights(True), "hc_ffn": hc_weights(True), "lin": (l + 1) % EVERY != 0}
+    p = {"hc_attn": hc_weights(True, q8 if a.mm else bf16), "hc_ffn": hc_weights(True), "lin": (l + 1) % EVERY != 0}
     if p["lin"]:
         p.update(qkv=mat(C, d, 0.4, pf), z=mat(INNER, d, 0.4 * B, pf), al=mat(NV, d, 0.3, bf16), be=mat(NV, d, 0.3 * B, bf16), conv=mat(C, CK, 0.4 * B),
                  a_log=[math.log(rnd.uniform(0.05, 4)) for _ in range(NV)], dt=vec(NV, 1.0, -1.0), norm=vec(DV, 0.2, 1.0), out=mat(d, INNER, 0.4, pf))
@@ -127,7 +150,8 @@ for l in range(NL):
                  qn=vec(HD, 0.3), kn=vec(HD, 0.3), iqk=mat((IN + 1) * IHD, d, 0.5, bf16), iqn=vec(IHD, 0.3), ikn=vec(IHD, 0.3))
     p.update(router=mat(E, d, 0.6, bf16), gate=[mat(H, d, 0.3 * B) for _ in range(E)], up=[mat(H, d, 0.3) for _ in range(E)],
              sg=mat(H, d, 0.3 * B, pf), su=mat(H, d, 0.3, pf), sd=mat(d, H, 0.1, pf), sgate=vec(d, 0.5 * B, 0, bf16))
-    dn, p["down_blob"] = rand_q2_0(E * d, H)
+    if a.mm: dn = mat(E * d, H, 0.1); p["down_blob"] = struct.pack("<%df" % (E * d * H), *[x for r in dn for x in r])
+    else: dn, p["down_blob"] = rand_q2_0(E * d, H)
     p["down"] = [dn[e * d:(e + 1) * d] for e in range(E)]
     if l == PLE_L:
         p.update(pkey=mat(D, PE, 0.3, bf16), pval=mat(d, PE, 0.3, bf16), pconv=mat(D, PK, 0.4 * B, f16), nk=vec(D, 0.2), nq=vec(D, 0.2), nc=vec(D, 0.2))
@@ -154,6 +178,15 @@ def flat(m): return [x for r in m for x in r]
 def pack(t, v):
     if t == 0: return struct.pack("<%df" % len(v), *v)
     if t == 1: return struct.pack("<%de" % len(v), *v)
+    if t == 8:      # Q8_0: the scale is the largest value of the block over 127 (q8_row guarantees a +-127)
+        out = bytearray()
+        for i in range(0, len(v), 32):
+            blk = v[i:i + 32]
+            sc = max(abs(x) for x in blk) / 127
+            q = [round(x / sc) if sc else 0 for x in blk]
+            assert all(sc * y == x for x, y in zip(blk, q)), "Q8_0 block is not scale * int8"
+            out += struct.pack("<e32b", sc, *q)
+        return bytes(out)
     return b"".join(struct.pack("<f", x)[2:] for x in v)
 
 
@@ -169,9 +202,9 @@ def add_pair(pre, fused, na, nb, cols, t, ra, rb):
         add(pre + fused, [cols, (len(ra) + len(rb)) // cols], t, ra + rb if a.fused == "ab" else rb + ra)
 def add_hc(pre, h):
     add(pre + "_norm.weight", [D], 0, [1 + x for x in h["norm"]])
-    add(pre + "_up.weight", [RANK, D], 30, flat(h["up"]))
-    if "inj" in h: add_pair(pre, "_down_inject.weight", "_down.weight", "_inject.weight", D, 30, flat(h["down"]), flat(h["inj"]))
-    else: add(pre + "_down.weight", [D, RANK], 30, flat(h["down"]))
+    add(pre + "_up.weight", [RANK, D], h["t"], flat(h["up"]))
+    if "inj" in h: add_pair(pre, "_down_inject.weight", "_down.weight", "_inject.weight", D, h["t"], flat(h["down"]), flat(h["inj"]))
+    else: add(pre + "_down.weight", [D, RANK], h["t"], flat(h["down"]))
 
 
 add_hc("output_hc", W["hc"])
@@ -201,7 +234,7 @@ for l, p in enumerate(W["l"]):
     add(b + "ffn_gate_inp.weight", [d, E], 30, flat(p["router"]))
     add(b + "ffn_gate_exps.weight", [d, H, E], 0, flat(flat(p["gate"])))
     add(b + "ffn_up_exps.weight", [d, H, E], 0, flat(flat(p["up"])))
-    add(b + "ffn_down_exps.weight", [H, d, E], 42, p["down_blob"])
+    add(b + "ffn_down_exps.weight", [H, d, E], 0 if a.mm else 42, p["down_blob"])
     add(b + "ffn_gate_shexp.weight", [d, H], PT, flat(p["sg"]))
     add(b + "ffn_up_shexp.weight", [d, H], PT, flat(p["su"]))
     add(b + "ffn_down_shexp.weight", [H, d], PT, flat(p["sd"]))

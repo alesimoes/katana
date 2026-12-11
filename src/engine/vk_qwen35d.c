@@ -1,19 +1,38 @@
-/* ---------- qwen35 denso no modo hibrido: prompt em lote ----------
+/* ---------- modo hibrido: prompt em lote com os produtos na GPU (qwen35 denso e qwen4exp) ----------
  * As camadas ficam na CPU (estado do DeltaNet e cache KV na RAM) e os produtos das matrizes que subiram para a
  * VRAM saem em lote na GPU (vk_mm_p), B tokens por passada: cada matriz e percorrida uma vez para o lote todo, em
  * vez de uma vez por token. Convolucao e recorrencia do DeltaNet e a atencao seguem na CPU, como no qn_layers_n.
  * Matriz que nao subiu (VRAM curta) ou de formato fora do kernel (linhas ou colunas nao multiplas de 64) vai pelo
- * matmat da CPU. KATANA_VK_PASS muda o lote. */
+ * mm_n da CPU (ln_mul, em mm_n.c, escolhe). qwen35 denso: KATANA_VK_PASS muda o lote; qwen4exp: o lote e o da CPU
+ * (KATANA_Q4_BATCH) e os buffers sao pedidos pelo q4g_setup. */
 static struct {
     int ok, P;
     KvkBuf xin, y;
     float *T, *X;      /* o resto do rascunho do lote e do qn_layers_n */
     const float *in; int in_cols, in_up;       /* entrada corrente dos produtos e se ja subiu */
-    double t_gpu, t_cpu; long passes;
+    double t_gpu; long passes, prods;
 } vkqd;
 
 static int qd_gpu_ok(const Mat *W, int rows, int cols) {
     return W->gbuf && gpu_mm_kind(W) && gpu_has(W) && W->gs == 1 && rows % 64 == 0 && cols % 64 == 0;
+}
+
+/* buffers do lote: entrada [win][P] e saida [wout][P] na VRAM e o rascunho transposto na CPU; devolve 0 sem memoria
+   (lim: teto de gpu.used, 0 = sem teto proprio) */
+static int vk_qd_bufs(size_t win, size_t wout, size_t P, size_t lim) {
+    int fail = 0;
+    const size_t used0 = gpu.used;
+    if (lim && gpu.used + (win + wout) * P * 4 > lim) return 0;
+    vkqd.xin = vk_wk(win * P * 4, &fail); vkqd.y = vk_wk(wout * P * 4, &fail);
+    if (fail || !kvk_wait()) {
+        if (vkqd.xin.b) kvk_buf_destroy(&vkqd.xin);
+        if (vkqd.y.b) kvk_buf_destroy(&vkqd.y);
+        gpu.used = used0;
+        return 0;
+    }
+    vkqd.T = xalloc((win > wout ? win : wout) * P, 4);
+    vkqd.P = (int)P;
+    return 1;
 }
 
 static int vk_qd_build(Model *m) {
@@ -33,18 +52,13 @@ static int vk_qd_build(Model *m) {
     if (inner > wout) wout = inner;
     if (2 * qd > wout) wout = 2 * qd;
     if (H > wout) wout = H;
-    int fail = 0;
     const size_t used0 = gpu.used;
-    vkqd.xin = vk_wk(win * P * 4, &fail); vkqd.y = vk_wk(wout * P * 4, &fail);
-    if (fail || !kvk_wait()) {
+    if (!vk_qd_bufs(win, wout, P, 0)) {
         fprintf(stderr, "Vulkan: sem memoria para o prompt em lote do qwen35 denso (%s): prompt token a token\n", kvk_error());
-        gpu.used = used0;
         return 0;
     }
-    const size_t wide = win > wout ? win : wout;
-    vkqd.T = xalloc(wide * P, 4);
     vkqd.X = xalloc(d * P, 4);
-    vkqd.P = (int)P; vkqd.ok = 1;
+    vkqd.ok = 1;
     fprintf(stderr, "Vulkan: prompt do qwen35 denso em lote (ate %zu tokens por passada, %.0f MB)\n", P, (gpu.used - used0) / 1048576.0);
     return 1;
 }
@@ -52,31 +66,21 @@ static int vk_qd_build(Model *m) {
 /* define a entrada [B][cols] dos proximos produtos */
 static void qd_in(const float *A, int cols) { vkqd.in = A; vkqd.in_cols = cols; vkqd.in_up = 0; }
 
-/* out [B][rows] = W x entrada corrente, para os B tokens */
+/* out [B][rows] = W x entrada corrente, para os B tokens (B <= vkqd.P); so para matriz com qd_gpu_ok */
 static void qd_mul(float *out, const Mat *W, int B, int rows) {
     const int cols = vkqd.in_cols;
-    if (qd_gpu_ok(W, rows, cols)) {
-        const double t0 = now_sec();
-        float *T = vkqd.T;
-        int ok = 1;
-        if (!vkqd.in_up) {         /* sobe a entrada transposta [cols][B] uma vez para todos os produtos dela */
-            for (int t = 0; t < B; t++) for (int i = 0; i < cols; i++) T[(size_t)i * B + t] = vkqd.in[(size_t)t * cols + i];
-            ok &= kvk_buf_write_q(vkqd.xin, 0, T, (size_t)cols * B * 4);
-            vkqd.in_up = 1;
-        }
-        ok &= vk_mm_p(W, vkqd.xin, vkqd.y, rows, cols, B, 0, 1);
-        if (!ok || !kvk_buf_read(vkqd.y, 0, T, (size_t)rows * B * 4)) die("falha na execucao em Vulkan (lote, qwen35 denso)");
-        for (int t = 0; t < B; t++) for (int i = 0; i < rows; i++) out[(size_t)t * rows + i] = T[(size_t)i * B + t];
-        vkqd.t_gpu += now_sec() - t0;
-        return;
-    }
-    static XQ xqs[GPU_BMAX];
     const double t0 = now_sec();
-    for (int b = 0; b < B; b += GPU_BMAX) {
-        int prep = 0;
-        matmat(out + (size_t)b * rows, W, vkqd.in + (size_t)b * cols, xqs, &prep, B - b < GPU_BMAX ? B - b : GPU_BMAX, rows, cols);
+    float *T = vkqd.T;
+    int ok = 1;
+    if (!vkqd.in_up) {         /* sobe a entrada transposta [cols][B] uma vez para todos os produtos dela */
+        for (int t = 0; t < B; t++) for (int i = 0; i < cols; i++) T[(size_t)i * B + t] = vkqd.in[(size_t)t * cols + i];
+        ok &= kvk_buf_write_q(vkqd.xin, 0, T, (size_t)cols * B * 4);
+        vkqd.in_up = 1;
     }
-    vkqd.t_cpu += now_sec() - t0;
+    ok &= vk_mm_p(W, vkqd.xin, vkqd.y, rows, cols, B, 0, 1);
+    if (!ok || !kvk_buf_read(vkqd.y, 0, T, (size_t)rows * B * 4)) die("falha na execucao em Vulkan (produto do lote hibrido)");
+    for (int t = 0; t < B; t++) for (int i = 0; i < rows; i++) out[(size_t)t * rows + i] = T[(size_t)i * B + t];
+    vkqd.t_gpu += now_sec() - t0; vkqd.prods++;
 }
 
 static void qn_layers_n(Model *m, int l0, int l1, int pos0, int B, float *X, const int *toks, int qd);     /* src/engine/forward.c */

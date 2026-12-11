@@ -36,6 +36,16 @@ python3 tools/tinymodel/qwen4exp_ref.py "$D" --seed 3 --n 20 --gpu --fused >/dev
 env -u KATANA_CPU ./katana q4check "$D/q4-00001-of-00002.gguf" "$D/ref.bin" >"$D/gpu.out" 2>&1
 if ! grep -q "GPU: Vulkan" "$D/gpu.out"; then echo "sem placa: teste da placa com pares fundidos pulado, ok"
 elif grep -q "q4check: OK" "$D/gpu.out"; then echo "geracao na placa, pares fundidos: ok"; else echo "geracao na placa, pares fundidos: FALHOU"; fail=1; fi
+# prompt em lote na placa (se houver): modelo --mm (largura 64, Q8_0), produtos densos e especialistas do lote na placa;
+# todos nas vagas, parte fria na CPU e parte fria em vagas temporarias. O lote tem que ter passado pela placa de verdade.
+python3 tools/tinymodel/qwen4exp_ref.py "$D" --seed 3 --n 40 --mm --fused >/dev/null
+for e in "X=0" "KATANA_EXPERT_MB=4" "KATANA_EXPERT_MB=4 KATANA_VK_COLDT=4"; do
+  env -u KATANA_CPU KATANA_Q4_MVROWS=64 $e ./katana q4check "$D/q4-00001-of-00002.gguf" "$D/ref.bin" >"$D/gpu.out" 2>&1
+  if ! grep -q "GPU: Vulkan" "$D/gpu.out"; then echo "sem placa: teste do lote na placa ($e) pulado, ok"
+  elif grep -q "q4check: OK" "$D/gpu.out" && grep -q "lote na placa: 65 tokens em 4 passadas, 168 produtos densos; especialistas: 1[0-9]* pares na placa" "$D/gpu.out"; then
+    echo "lote na placa ($e): ok, $(grep -o 'especialistas: .* na CPU' "$D/gpu.out")"
+  else echo "lote na placa ($e): FALHOU"; fail=1; fi
+done
 # todas as regras da referencia, uma errada por vez: o teste precisa falhar
 for m in nosparse rowpos noeos silu nodilation meaninject notile norelu; do
   python3 tools/tinymodel/qwen4exp_ref.py "$D" --seed 1 --mutate $m >/dev/null || fail=1
