@@ -165,7 +165,7 @@ int runSelfTest(Backend &be, QQuickWindow *win, const QString &capDir, const QSt
     check(!small.isEmpty() && (small["usable"].toBool() || small["note"].toString().contains("utilizavel")),
           "modelo do teste utilizavel, ou marcado como nao utilizavel com nota");
     if (!q36.isEmpty())
-        check(q36["usable"].toBool(), "Qwen3.6 listado como utilizavel e padrao");
+        check(q36["usable"].toBool(), "modelo padrao (Qwen4) listado como utilizavel");
     if (small.isEmpty())
         return 1;
 

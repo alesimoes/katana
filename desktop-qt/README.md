@@ -8,7 +8,7 @@ Own window in Qt Quick; no browser and no HTTP server. The backend (C++17) launc
   Produces `desktop-qt/build/katana-desktop-qt`. For a shortcut use a link, not a copy (see "Install at the repository root").
 - Run: `desktop-qt/build/katana-desktop-qt`. Options: `--katana PATH`, `--models FOLDER`.
   `katana` and `models/` are searched next to the binary, in `..` and in the current directory.
-- Model: selector below the text box, next to send (the list opens upward). Default Qwen3.6-35B (starts on its own); also usable: Gemma 4.
+- Model: selector below the text box, next to send (the list opens upward). Default Qwen4-35B-A3B (starts on its own; a model split in parts, `-00001-of-0000N.gguf`, shows as one entry and is opened by its first part); also usable: Qwen3.6, Gemma 4.
   The others appear disabled ("ainda nao esta utilizavel no agente", i.e. "not yet usable in the agent").
 - Collapsible left sidebar (on a narrow window it becomes a drawer): "Nova conversa" (New conversation) and the saved conversations
   (title, relative time, model); trash icon on mouse hover, with confirmation in the interface itself.

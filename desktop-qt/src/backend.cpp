@@ -505,7 +505,7 @@ bool Backend::usable(const QString &name, QString *note)
 {
     const QString l = name.toLower();
     // modelos com formato que o agente entende (ChatML, Gemma 4, gpt-oss) e tamanho para usar ferramentas; os pequenos/antigos ficam desabilitados
-    if (l.contains("qwen3") || l.contains("gemma-4") || l.contains("gemma4") || l.contains("gpt-oss") || l.contains("ravenx")
+    if (l.contains("qwen3") || l.contains("qwen4") || l.contains("gemma-4") || l.contains("gemma4") || l.contains("gpt-oss") || l.contains("ravenx")
         || l.contains("qwen-agentworld")) {     // mesma arquitetura e formato (ChatML) do Qwen3.6
         if (note) note->clear();
         return true;
@@ -581,11 +581,28 @@ void Backend::loadModels()
     const QFileInfoList files = QDir(m_modelsDir).entryInfoList({"*.gguf"}, QDir::Files);
     for (const QFileInfo &fi : files) {
         const QString base = fi.fileName();
+        QString name = base.left(base.size() - 5);
+        qint64 bytes = fi.size();
+        // modelo em partes (...-00001-of-0000N.gguf): uma entrada so, pela primeira parte (o motor abre as outras)
+        static const QRegularExpression rxPart("^(.*)-(\\d{5})-of-(\\d{5})$");
+        const QRegularExpressionMatch pm = rxPart.match(name);
+        bool partsOk = true;
+        if (pm.hasMatch()) {
+            if (pm.captured(2).toInt() != 1) continue;
+            const int n = pm.captured(3).toInt();
+            for (int no = 2; no <= n; no++) {
+                const QFileInfo pi(QDir(m_modelsDir).filePath(QString("%1-%2-of-%3.gguf").arg(pm.captured(1))
+                                   .arg(no, 5, 10, QChar('0')).arg(pm.captured(3))));
+                if (!pi.isFile()) { partsOk = false; break; }
+                bytes += pi.size();
+            }
+            name = pm.captured(1);
+        }
         QString note;
         bool ok = usable(base, &note);
-        bool def = base.toLower().contains("qwen3.6");
-        QString name = base.left(base.size() - 5);
-        double gb = fi.size() / 1073741824.0;
+        if (!partsOk) { ok = false; note = QStringLiteral("faltam partes do arquivo"); }
+        bool def = base.toLower().contains("qwen4");
+        double gb = bytes / 1073741824.0;
         v.append({{{"file", base},
                    {"name", name},
                    {"sizeGb", gb},
