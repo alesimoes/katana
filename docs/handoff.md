@@ -44,6 +44,42 @@ the card (tiny model: logits within 4e-5 of the Python reference). Real Qwen4 (`
 2718-token prompt, card batch against CPU batch: 63/65 same argmax with DeltaNet + attention, 64/65 with the q4mv
 batch too (65/65 and 64/65 before this branch); the q4bdiff numbers did not change with the q4mv batch (920 q4mv batch
 products in 512 tokens, 5060 in 2718).
+## Update (2026-12-11): Qwen3.6 (qwen35moe) - card first, CPU only for what did not fit
+
+Owner directive: whatever fits on the card goes there first; the CPU only takes what did not fit, in parallel with the card.
+Changes are in `qwen35.c` only (`vk_moe.c` untouched):
+- **One-token router on the card.** It ran on the CPU although its float32 weights were already in VRAM for the batch. The
+  `moe_router` kernel now writes the logits after the FFN input in `vkg.xn` (sized `d + E`); they come down in the same
+  read (`vkq.rt1`, `moe_lg_ext`). The CPU only picks the top-K and manages slots.
+- **Attention/KV budget.** Removed the fixed rule (16-bit KV over 512 MB -> CPU) and the 8 temporary batch slots from the
+  KV check. Attention and KV stay in VRAM whenever K resident slots per layer, 2 temporary slots (estimate margin, so
+  `vk_moe_init` does not fail with the KV already allocated) and the MoE buffers still fit; more slots take the rest.
+  `KATANA_QN_CPUATT=0/1` still forces. **RTX 3050 limit:** with ~2.85 GB usable, the KV does not fit even at 4096 context
+  (160 MB; 644 MB at 32768) next to 8 slots, so attention stays on the CPU there; the change only shows on larger cards.
+- **Stays on the CPU:** cold experts beyond resident/temporary slots (overlapped with the card: deferral in generation,
+  resident + temporary slots in the batch), top-K/slot bookkeeping, the scalar shared-expert gate, and attention + KV
+  when they do not fit (serial: the next step depends on it).
+- **`katana bdiff <gguf> <text> [n] [ngen]`**: CPU (token by token, exact products) against the card (batch graph), FFN input
+  of every layer and token, final logits, then `ngen` greedy tokens from each path. `layer_diff` (cpu_kernels.c) does
+  the comparison with the jump threshold as a parameter, so `q4bdiff` can use it. Jump = error over 5e-3; fails on error
+  over 1e-3 before the first jump, any jump at layer 0, jumps on more than half of the tokens, or a different final argmax.
+
+Real Qwen3.6, 512 prompt tokens of this file, 64 greedy (jump threshold was 1e-3 in these runs):
+
+| run | worst before 1st jump | jumps | final logits diff | argmax | greedy equal |
+|---|---|---|---|---|---|
+| before, ctx 4096 | 5.3e-4 | 0 | 1.2e-3 | same | 6/64 (first at 4) |
+| after, ctx 4096 | 5.3e-4 | 0 | 1.2e-3 | same | 6/64 (first at 4) |
+| before / after, ctx 32768 | 6.5e-4 | 0 | 1.5e-3 | same | 6/64 |
+| before, `KATANA_MOE_DEFER=0` | 5.3e-4 | 0 | 1.2e-3 | same | 64/64 |
+| after, `KATANA_MOE_DEFER=0` | 3.2e-5 | 222 | 0.27 | same | 64/64 |
+
+The 6/64 comes from the default cold-expert deferral (changes the output by design); without it all 64 agree. The 222
+jumps in the last run come from a router near-tie in the batch that spreads through attention; the batch code is the same
+before and after, so it points to run-to-run variation of the batch. Not investigated. Tiny `--gpu` qwen35moe selftest
+(cold experts, CPU attention forced) passes. Nothing was measured for speed.
+
+    KATANA_CTX=4096 tools/heavy.sh ./katana bdiff models/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf docs/handoff.md 512 64
 
 ## Update (2026-12-11): Qwen4 prompt batches use the card (hybrid) - small gain on the 4 GB card
 

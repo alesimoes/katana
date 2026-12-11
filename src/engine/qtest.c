@@ -428,6 +428,64 @@ static int selftest(Model *m) {
     return !ok ? 1 : untested ? 2 : 0;
 }
 
+/* katana bdiff <gguf> <texto> [n] [ngen]: o mesmo prompt pela CPU (token a token, produtos exatos; KATANA_EXACT=0 usa os
+   inteiros) e pela placa (lote do grafo completo), lado a lado. Compara a entrada normalizada do feed-forward de cada
+   camada e token (layer_tap) e os logits finais (layer_diff), e depois ngen tokens gulosos gerados por cada caminho (a
+   placa pelo caminho de um token). Generico para os modelos cujos dois caminhos chamam layer_tap (qwen35moe). Salto: erro
+   acima de 5e-3. Falha se a placa nao estiver ligada, se o erro antes do primeiro salto passar de 1e-3 (o real mede ~5e-4),
+   se algum token saltar na camada 0 (antes de qualquer roteador), se mais de 1/2 dos tokens saltarem ou se o argmax final
+   mudar. Nao mede tempo. */
+static float *bd_st; static int bd_n, bd_nl; static size_t bd_d;
+static void bd_tap(int l, int pos, const float *x) { if (pos >= 0 && pos < bd_n) memcpy(bd_st + ((size_t)pos * bd_nl + l) * bd_d, x, bd_d * sizeof(float)); }
+static char *read_text(const char *path);
+static int bdiff(Model *m, int argc, char **argv) {
+    const Config *c = &m->cfg;
+    if (c->q4e) die("bdiff: qwen4exp usa o katana q4bdiff");
+    if (!vkg.on || !vkb.ok) { printf("bdiff: grafo completo da placa inativo\n"); return 1; }
+    Ids ids = {0};
+    if (c->add_bos && c->bos >= 0) ids_push(&ids, c->bos);
+    encode(&m->tk, read_text(argv[0]), &ids);
+    const int N0 = argc > 1 ? atoi(argv[1]) : 256, G = argc > 2 ? atoi(argv[2]) : 64, V = c->vocab;
+    const int n = ids.n < N0 ? ids.n : N0;
+    if (n < 2 || n + G >= c->ctx) die("bdiff: texto curto ou contexto pequeno");
+    bd_n = n; bd_nl = c->n_layers; bd_d = (size_t)c->dim;
+    float *st[2] = { xalloc((size_t)n * bd_nl * bd_d, 4), xalloc((size_t)n * bd_nl * bd_d, 4) }, *lg[2] = { xalloc(V, 4), xalloc(V, 4) };
+    int *gen[2] = { xalloc(G + 1, sizeof(int)), xalloc(G + 1, sizeof(int)) };
+    const int ex = getenv("KATANA_EXACT") ? atoi(getenv("KATANA_EXACT")) : 1;
+    const long p0 = vkb.passes;
+    for (int p = 0; p < 2; p++) {       /* 0: CPU; 1: placa */
+        bd_st = st[p]; layer_tap = bd_tap;
+        const float *o = NULL;
+        if (!p) {
+            gpu.force_cpu = 1; cpu_exact = ex;
+            for (int t = 0; t < n; t++) o = forward(m, ids.ids[t], t, t == n - 1);
+        } else o = forward_seq(m, ids.ids, n, 0, 1);
+        layer_tap = NULL;
+        memcpy(lg[p], o, (size_t)V * 4);
+        for (int g = 0; g < G; g++) {
+            int best = 0;
+            for (int i = 1; i < V; i++) if (o[i] > o[best]) best = i;
+            gen[p][g] = best;
+            o = forward(m, best, n + g, 1);
+        }
+        gpu.force_cpu = 0; cpu_exact = 0;
+    }
+    double worst, md, mr;
+    int nj, j0, same;
+    layer_diff(st[0], st[1], lg[0], lg[1], n, bd_nl, bd_d, V, 5e-3, &worst, &nj, &j0, &md, &mr, &same);
+    int first = -1, eq = 0;
+    for (int g = 0; g < G; g++) { eq += gen[0][g] == gen[1][g]; if (first < 0 && gen[0][g] != gen[1][g]) first = g; }
+    const long np = vkb.passes - p0;
+    printf("bdiff: %d tokens (%ld passadas em lote na placa); tokens com salto (quase empate do roteador) %d, na camada 0 %d; pior erro relativo antes do primeiro salto %.2e; "
+           "logits finais: maior diferenca %.3e (maior %.2f), argmax %s\n", n, np, nj, j0, worst, md, mr, same ? "igual" : "DIFERENTE");
+    printf("bdiff: %d tokens gulosos: %d/%d iguais, primeira diferenca %d\n", G, eq, G, first);
+    const int ok = np > 0 && worst <= 1e-3 && j0 == 0 && 2 * nj <= n && same;
+    printf("bdiff: %s\n", ok ? "OK" : "FALHOU");
+    for (int p = 0; p < 2; p++) { free(st[p]); free(lg[p]); free(gen[p]); }
+    bd_st = NULL;
+    return ok ? 0 : 1;
+}
+
 /* comando oculto `vkcheck modelo texto.txt [ngen]`: processa o texto (ate ~600 tokens) em lote e depois token a token em Vulkan
    (a mesma sequencia, caches KV refeitos) e compara os logits finais e os proximos ngen tokens gulosos */
 static char *read_text(const char *path);

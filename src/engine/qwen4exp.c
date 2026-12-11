@@ -1154,37 +1154,15 @@ static int q4_bdiff(Model *m, int argc, char **argv) {
         printf("q4bdiff exata: logits finais, diferenca media CPU %.3e, placa %.3e\n", e0 / V, e1 / V);
         free(ex); free(lgx);
     }
-    int *jump = xalloc(n, sizeof(int)), nj = 0, ok = 1;
-    for (int t = 0; t < n; t++) jump[t] = -1;
-    double worst = 0.0;
-    for (int l = 0; l < nl; l++) {
-        double mx = 0.0, wl = 0.0;
-        int nw = 0;
-        for (int t = 0; t < n; t++) { const float *a = st[0] + ((size_t)t * nl + l) * D; for (size_t i = 0; i < D; i++) if (fabs(a[i]) > mx) mx = fabs(a[i]); }
-        for (int t = 0; t < n; t++) {
-            const float *a = st[0] + ((size_t)t * nl + l) * D, *b = st[1] + ((size_t)t * nl + l) * D;
-            double e = 0.0;
-            for (size_t i = 0; i < D; i++) if (!(fabs(a[i] - b[i]) <= e)) e = fabs(a[i] - b[i]);
-            e /= mx > 0 ? mx : 1;
-            if (jump[t] < 0 && !(e <= 1e-3)) { jump[t] = l; nj++; }
-            if (jump[t] < 0) { if (e > wl) wl = e; } else nw++;
-        }
-        if (!nj && wl > worst) worst = wl;
-        printf("  camada %2d: pior erro relativo dos tokens sem salto %.2e; tokens ja saltados %d\n", l, wl, nw);
-    }
-    double md = 0.0, mr = 0.0;
-    int a0 = 0, a1 = 0;
-    for (int i = 0; i < V; i++) {
-        if (!(fabs(lg[i] - lg0[i]) <= md)) md = fabs(lg[i] - lg0[i]);
-        if (fabs(lg0[i]) > mr) mr = fabs(lg0[i]);
-        if (lg0[i] > lg0[a0]) a0 = i;
-        if (lg[i] > lg[a1]) a1 = i;
-    }
+    /* 1e-3: limite do salto mais rigido que o do bdiff (5e-3); o pior erro antes do primeiro salto tem que ficar em 1e-4 */
+    double worst, md, mr;
+    int nj, j0, same, ok = 1;
+    layer_diff(st[0], st[1], lg0, lg, n, nl, D, V, 1e-3, &worst, &nj, &j0, &md, &mr, &same);
     const long nt = q4g.nb_tok - tok0;
     printf("q4bdiff: %d tokens, %ld pela placa; tokens com salto (quase empate do roteador) %d; pior erro relativo antes do primeiro salto %.2e; logits finais: maior diferenca %.3e (maior %.2f), argmax %s\n",
-           n, nt, nj, worst, md, mr, a0 == a1 ? "igual" : "DIFERENTE");
+           n, nt, nj, worst, md, mr, same ? "igual" : "DIFERENTE");
     q4g_batch_stats(stdout);
-    if (nt <= 0 || !(worst <= 1e-4) || a0 != a1) ok = 0;
+    if (nt <= 0 || !(worst <= 1e-4) || !same || j0) ok = 0;
     printf("q4bdiff: %s\n", ok ? "OK" : "FALHOU");
     return ok ? 0 : 1;
 }
