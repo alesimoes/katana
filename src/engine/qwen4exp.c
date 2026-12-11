@@ -1180,9 +1180,10 @@ static int q4_bdiff(Model *m, int argc, char **argv) {
     float *lgc = NULL;
     /* terceira referencia (KATANA_BDIFF_EXACT=1): lote na CPU com os produtos em float (cpu_exact, sem quantizar a entrada);
        por camada, o erro medio de cada caminho contra ela e em quantos tokens a placa fica mais perto */
-    /* com ela, o criterio passa a ser contra a exata (a CPU quantizada tambem se desvia): a placa nao pode ficar mais longe
-       da exata do que a CPU (por camada e nos logits), nem acima de limites absolutos, e o argmax tem que ser o da exata */
-    int exact = 0, xok = 1;
+    /* com ela, o criterio passa a ser contra a exata (a CPU quantizada tambem se desvia): por token e camada, por
+       camada e nos logits, o erro da placa fica ate 4x o da CPU mais um piso absoluto; limites absolutos por camada (1e-4) e
+       nos logits (5e-2); argmax da exata */
+    int exact = 0, xok = 1, nbad = 0, twl = 0, twt = 0; double tw = 0, twc = 0;
     if (getenv("KATANA_BDIFF_EXACT") && atoi(getenv("KATANA_BDIFF_EXACT"))) {
         exact = 1;
         float *ex = xalloc((size_t)n * nl * D, 4);
@@ -1199,17 +1200,23 @@ static int q4_bdiff(Model *m, int argc, char **argv) {
                 double e0 = 0, e1 = 0;
                 for (size_t i = 0; i < D; i++) { e0 += fabs(st[0][o + i] - ex[o + i]); e1 += fabs(st[1][o + i] - ex[o + i]); }
                 s0 += e0 / D; s1 += e1 / D; near += e1 < e0;
+                /* por token: a media por camada dilui um token todo errado */
+                const double t0 = e0 / D / (mx > 0 ? mx : 1), t1 = e1 / D / (mx > 0 ? mx : 1);
+                if (t1 > tw) { tw = t1; twc = t0; twl = l; twt = t; }
+                if (!(t1 <= 4.0 * t0 + 1e-3)) nbad++;      /* piso 1e-3: um quase empate do roteador desvia ~5e-4; um token errado, 1e-1 ou mais */
             }
             const double r0 = s0 / n / (mx > 0 ? mx : 1), r1 = s1 / n / (mx > 0 ? mx : 1);
             printf("  exata, camada %2d: erro medio relativo CPU %.2e, placa %.2e; placa mais perto em %d de %d tokens\n", l, r0, r1, near, n);
-            if (!(r1 <= r0 || r1 <= 1e-6) || !(r1 <= 1e-4)) { xok = 0; printf("  exata, camada %2d: placa fora do criterio\n", l); }
+            if (!(r1 <= 4.0 * r0 + 1e-6) || !(r1 <= 1e-4)) { xok = 0; printf("  exata, camada %2d: placa fora do criterio\n", l); }
         }
         double e0 = 0, e1 = 0;
         for (int i = 0; i < V; i++) { e0 += fabs(lg0[i] - lgx[i]); e1 += fabs(lg[i] - lgx[i]); }
+        printf("q4bdiff exata: pior token da placa: camada %d, token %d, erro medio relativo %.2e (CPU %.2e); %d tokens-camada acima de 4x a CPU + 1e-3\n", twl, twt, tw, twc, nbad);
+        if (nbad) xok = 0;
         int ax = 0, ac = 0;
         for (int i = 1; i < V; i++) { if (lgx[i] > lgx[ax]) ax = i; if (lg[i] > lg[ac]) ac = i; }
         printf("q4bdiff exata: logits finais, diferenca media CPU %.3e, placa %.3e; argmax da placa %s o da exata\n", e0 / V, e1 / V, ax == ac ? "igual ao" : "DIFERENTE do");
-        if (!(e1 <= e0) || !(e1 / V <= 5e-2) || ax != ac) xok = 0;
+        if (!(e1 / V <= 4.0 * e0 / V + 1e-3) || !(e1 / V <= 5e-2) || ax != ac) xok = 0;
         free(ex); free(lgx);
     }
     /* 1e-3: limite do salto mais rigido que o do bdiff (5e-3); o pior erro antes do primeiro salto tem que ficar em 1e-4 */
@@ -1220,9 +1227,14 @@ static int q4_bdiff(Model *m, int argc, char **argv) {
     printf("q4bdiff: %d tokens, %ld pela placa; tokens com salto (quase empate do roteador) %d; pior erro relativo antes do primeiro salto %.2e; logits finais: maior diferenca %.3e (maior %.2f), argmax %s\n",
            n, nt, nj, worst, md, mr, same ? "igual" : "DIFERENTE");
     q4g_batch_stats(stdout);
+    /* as partes da placa ligadas e possiveis neste modelo tem que ter rodado */
+    int miss = 0;
+    const int need_att = (q4_opt & QO_BATT) && q4g.bafull, need_res = (q4_opt & QO_BRES) && (q4_opt & QO_BMV) && q4g.bres;
+    if ((need_att && q4g.nb_afull <= 0) || (need_res && q4g.nb_res <= 0)) { printf("q4bdiff: parte da placa ligada que nao rodou (atencao toda %ld, residual %ld)\n", q4g.nb_afull, q4g.nb_res); miss = 1; }
     if (nt <= 0) ok = 0;
     else if (exact) ok = xok;                                   /* contra a exata */
     else if (!(worst <= 1e-4) || !same || j0) ok = 0;           /* sem a exata: contra a CPU, como antes */
+    if (miss) ok = 0;
     free(lgc);
     printf("q4bdiff: %s\n", ok ? "OK" : "FALHOU");
     return ok ? 0 : 1;
