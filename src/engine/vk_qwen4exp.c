@@ -380,7 +380,10 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
                 res = q4g_type(q4g_t(&h->down)) && !qd_gpu_ok(&h->down, q->rank, (int)D)
                       && (qd_gpu_ok(&h->up, (int)D, q->rank) || (q4g_type(q4g_t(&h->up)) && (size_t)q->rank <= win));
             }
-#define Q4G_TOT(P) ((win + wout) * (P) * 4 + (moe_ok ? Q4G_MW(P) : 0) + q4g_res_own(m, (P), bwsz, win, wout))
+        /* os outros buffers do lote (DeltaNet, atencao, q4mv em lote) entram por cima, pelo tamanho maximo: o P escolhido
+           nao pode tirar o vkbm dos especialistas */
+        const size_t xtra = bwsz + 2 * nv + (size_t)(q->ibudget + q->ratio) + 3 * kvd + qd + 2 * d + D;
+#define Q4G_TOT(P) ((win + wout) * (P) * 4 + (moe_ok ? Q4G_MW(P) : 0) + xtra * (P) * 4 + q4g_res_own(m, (P), bwsz, win, wout))
         const int res_tipos = res;
         if (res) {
             while (P > 32 && A < kmin + Q4G_TOT(P)) P /= 2;
