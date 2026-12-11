@@ -30,7 +30,7 @@ static struct {
     /* residual do lote na placa (bres): X [B][R*d] fica em bX entre as camadas; misturadores pelo q4hc com um token por grupo
        y; down+inject pelo q4mv em lote; up pelo vk_mm_p (transpostas tr32) ou pelo q4mv; so a entrada do bloco (bXb) desce e
        a saida do bloco (bY) sobe */
-    int bres, rx_up; long nb_res; KvkBuf bX, bN, bDN, bDNc, bU, bXb, bY; KvkPipe tr;
+    int bres; size_t rbytes; long nb_res; KvkBuf bX, bN, bDN, bDNc, bU, bXb, bY; KvkPipe tr;
     long nb_dn, nb_mv; int bx, xcols, xrows; KvkBuf bxn, bxo; int bdn; KvkBuf bqkv, bz, bab, bo, bw; KvkPipe bseq, bcst; float *abT;
     /* atencao de um token na placa enquanto o indice esparso ve todas as posicoes (pos + 1 < (top + 1) * ratio): cache KV das
        primeiras actx posicoes na VRAM (kc/vc), copia do cache da CPU; kvn = posicoes ja copiadas */
@@ -58,6 +58,11 @@ static KvkBuf q4g_buf(size_t bytes, int *fail) {
     b = kvk_buf_create(bytes < 16 ? 16 : bytes, KVK_USAGE_RW);
     if (!b.b) *fail = 1; else gpu.used += (bytes + 255) & ~(size_t)255;
     return b;
+}
+/* desfaz um q4g_buf (buffers do lote quando um dos irmaos falhou) */
+static void q4g_unbuf(KvkBuf *b, size_t bytes) {
+    if (b->b) { kvk_buf_destroy(b); gpu.used -= (bytes + 255) & ~(size_t)255; }
+    *b = (KvkBuf){ 0 };
 }
 static KvkBuf q4g_vec(const float *v, size_t n, int *fail) {
     KvkBuf b = q4g_buf(n * 4, fail);
@@ -377,6 +382,13 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
             if (vkbm.on && !f2) vkb.xT = xalloc(d * P, sizeof(float)); else vkbm.on = 0;
         }
         A = A > gpu.used - u0 ? A - (gpu.used - u0) : 0;
+        /* residual do lote na placa (alocado mais abaixo, depois do registro do q4mv): entra na conta agora, sem tirar as
+           vagas minimas; sem a reserva ele nao e tentado */
+        if (q4g.nb) {
+            const size_t D = (size_t)q->R * d, rk = (size_t)q->rank;
+            const size_t rb = ((3 * D + 2 * rk + q->R + 2 * (size_t)d) * P * 4) + 7 * 256;
+            if (A >= kmin + rb) { q4g.rbytes = rb; A -= rb; opt += rb; }
+        }
     }
     size_t hresv = 0;
     if (hok && A >= kmin + hcost) hresv = hcost;
@@ -521,7 +533,7 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
     }
     if (q4g.bx) {       /* residual do lote na placa (bit QO_BRES) */
         const size_t P = (size_t)q4g.nb, D = (size_t)q->R * d, rk = (size_t)q->rank;
-        int okr = rk <= (size_t)q4g.xrows + 0 && d % 1 == 0;
+        int okr = q4g.rbytes && rk <= (size_t)q4g.xrows;
         for (int l = 0; l < c->n_layers && okr; l++)
             for (int k = 0; k < 2 && okr; k++) {
                 const Q4Hc *h = k ? &q->l[l].ffn : &q->l[l].att;
@@ -536,6 +548,11 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
         q4g.bXb = q4g_buf((size_t)d * P * 4, &f6); q4g.bY = q4g_buf((size_t)d * P * 4, &f6);
         q4g.bU = q4g_buf(D * P * 4, &f6);
         q4g.bres = !f6;
+        if (f6) {       /* um falhou: devolve os outros */
+            q4g_unbuf(&q4g.bX, D * P * 4); q4g_unbuf(&q4g.bN, D * P * 4); q4g_unbuf(&q4g.bDN, (rk + q->R) * P * 4);
+            q4g_unbuf(&q4g.bDNc, rk * P * 4); q4g_unbuf(&q4g.bXb, (size_t)d * P * 4); q4g_unbuf(&q4g.bY, (size_t)d * P * 4);
+            q4g_unbuf(&q4g.bU, D * P * 4);
+        }
         if (!q4g.bres) fprintf(stderr, "qwen4exp: residual do lote na CPU (%s; tipos dos misturadores da camada 0: down %u, up %u, inject %u)\n",
                                okr ? kvk_error() : "misturador fora do q4mv/produto em lote", q4g_t(&q->l[0].att.down), q4g_t(&q->l[0].att.up), q4g_t(&q->l[0].att.inj));
     }
