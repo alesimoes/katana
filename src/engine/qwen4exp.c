@@ -45,6 +45,7 @@ static struct { float *x; int n0, n; } q4_dbg;  /* q4check: estado depois de cad
 /* lote com os produtos na placa (vk_qwen4exp.c): ligado pelo q4_batch durante o laco de camadas; os produtos do lote
    passam pelo ln_mul, que manda para a placa as matrizes que estao la num formato do produto em lote */
 static int q4_card;
+static int q4g_att_full(Model *m, int l, const float *Xb, float *out, int pos0, int B, XQ *xqs);
 static int q4g_att_n(Model *m, int l, const float *qq, const float *QG, const int *sel, const int *nsel, int scap, int pos0, int B, float *O, int card);
 static int q4g_moe_n(Model *m, const Layer *L, int l, const float *Xb, const float *LG, int B, float *out, XQ *xqs, int *prep);
 
@@ -537,7 +538,8 @@ static void q4_attn_job(void *cx, int t0, int t1) {
 }
 /* chaves: q/k com norma e RoPE (qq, K), k e v no cache KV, chave do indice (IK somada no bloco; bloco completo vira chave).
    Separado do nucleo: a atencao de um token na placa (regime em que o indice ve tudo) so precisa disto na CPU */
-static void q4_att_keys(Model *m, int l, const float *Xb, const float *QG, float *K, const float *V, float *qq, int pos0, int B, XQ *xqs, int *prep) {
+/* kv = 0: q/k ja passaram pela norma e RoPE e o cache ja foi gravado (lote com a atencao toda na placa): so o indice */
+static void q4_att_keys_kv(Model *m, int l, const float *Xb, const float *QG, float *K, const float *V, float *qq, int pos0, int B, XQ *xqs, int *prep, int kv) {
     const Config *c = &m->cfg;
     Q4 *q = m->q4;
     const Layer *L = &m->layers[l];
@@ -546,10 +548,10 @@ static void q4_att_keys(Model *m, int l, const float *Xb, const float *QG, float
     float *IK = q4_scr(14, (size_t)B * ih);
     ln_mul(q4_card, IK, &Q->ik, Xb, xqs, prep, B, ih, d);
     Q4Nj nj = { m, L, QG, qq, K, pos0 };
-    if ((q4_opt & QO_PAR) && B > 1) pool_for(q4_attn_job, &nj, B, 1); else q4_attn_job(&nj, 0, B);
+    if (kv) { if ((q4_opt & QO_PAR) && B > 1) pool_for(q4_attn_job, &nj, B, 1); else q4_attn_job(&nj, 0, B); }
     for (int t = 0; t < B; t++) {
         const int pos = pos0 + t;
-        qn_kv_put(m, L, pos, K + (size_t)t * kvd, V + (size_t)t * kvd);
+        if (kv) qn_kv_put(m, L, pos, K + (size_t)t * kvd, V + (size_t)t * kvd);
         /* indice: soma as k cruas do bloco; bloco completo vira chave (media, norma, RoPE da primeira posicao) */
         float *acc = q->iacc + (size_t)Q->ia * ih;
         if (pos % q->ratio == 0) memset(acc, 0, ih * sizeof(float));
@@ -561,6 +563,26 @@ static void q4_att_keys(Model *m, int l, const float *Xb, const float *QG, float
             q4_rope(m, key, pos - (q->ratio - 1));
         }
     }
+}
+static void q4_att_keys(Model *m, int l, const float *Xb, const float *QG, float *K, const float *V, float *qq, int pos0, int B, XQ *xqs, int *prep) {
+    q4_att_keys_kv(m, l, Xb, QG, K, V, qq, pos0, B, xqs, prep, 1);
+}
+/* indexador do lote com a atencao na placa: chaves do indice e posicoes escolhidas (sel [B][*scap], nsel) */
+static int *q4_att_index(Model *m, int l, const float *Xb, int pos0, int B, XQ *xqs, int *prep, int *scap_out, int **nsel_out) {
+    Q4 *q = m->q4;
+    const Q4L *Q = &q->l[l];
+    const int d = m->cfg.dim, ih = q->ihd;
+    float *IQ = q4_scr(13, (size_t)B * q->in * ih);
+    ln_mul(q4_card, IQ, &Q->iq, Xb, xqs, prep, B, q->in * ih, d);
+    q4_att_keys_kv(m, l, Xb, NULL, NULL, NULL, NULL, pos0, B, xqs, prep, 0);
+    int scap = q->ibudget + q->ratio;
+    if (pos0 + B < scap) scap = pos0 + B;
+    static int *sel; static size_t sel_n; static int nsel[Q4_BMAX];
+    if (sel_n < (size_t)B * scap) { free(sel); sel_n = (size_t)B * scap; sel = xalloc(sel_n, sizeof(int)); }
+    Q4Aj j = { m, &m->layers[l], Q, IQ, NULL, NULL, NULL, sel, nsel, pos0, scap };
+    pool_for(q4_sel_job, &j, B, 1);
+    *scap_out = scap; *nsel_out = nsel;
+    return sel;
 }
 /* nucleo: QG/K/V ja projetados -> O [B][qd]; prep: se Xb ja esta quantizado em xqs (NULL = nao) */
 static void q4_att_core(Model *m, int l, const float *Xb, const float *QG, float *K, const float *V, float *O, int pos0, int B, XQ *xqs, int *prep_) {
@@ -592,6 +614,7 @@ static void q4_att(Model *m, int l, const float *Xb, float *out, int pos0, int B
     const Layer *L = &m->layers[l];
     const int d = c->dim, hd = c->hd, kvd = c->n_kv * hd, qd = c->n_heads * hd;
     float *QG = q4_scr(8, (size_t)B * 2 * qd), *K = q4_scr(9, (size_t)B * kvd), *V = q4_scr(10, (size_t)B * kvd), *O = q4_scr(11, (size_t)B * qd);
+    if (q4_card && q4g_att_full(m, l, Xb, out, pos0, B, xqs)) return;      /* atencao toda na placa */
     int prep = 0;
     double tk = q4_tick(-1, 0);
     /* com a placa: q, k e v na placa quando estao na VRAM; o que nao estiver vai pela CPU */
