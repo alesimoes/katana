@@ -84,6 +84,7 @@
 #include "vk/shaders/dn_step.h"
 #include "vk/shaders/dn_step_sig.h"
 #include "vk/shaders/dn_seq_sig.h"
+#include "vk/shaders/tr32.h"
 #include "vk/shaders/att_sel_kv16.h"
 #include "vk/shaders/att_sel_kv32.h"
 #include "vk/shaders/q4mv.h"

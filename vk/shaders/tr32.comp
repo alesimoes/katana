@@ -1,0 +1,14 @@
+#version 450
+/* transposta em fp32: O[c*B + b] = A[b*ld + c] para c < C, b < B (um token por linha de A com passo ld) */
+layout(local_size_x = 16, local_size_y = 16) in;
+layout(std430, binding = 0) readonly buffer Ab { float A[]; };
+layout(std430, binding = 1) writeonly buffer Ob { float O[]; };
+layout(push_constant) uniform P { int C, B, ld; } pc;
+shared float t[16][17];
+void main() {
+    const int c0 = int(gl_WorkGroupID.x) * 16, b0 = int(gl_WorkGroupID.y) * 16;
+    const int lx = int(gl_LocalInvocationID.x), ly = int(gl_LocalInvocationID.y);
+    if (b0 + ly < pc.B && c0 + lx < pc.C) t[ly][lx] = A[(b0 + ly) * pc.ld + c0 + lx];
+    barrier();
+    if (c0 + ly < pc.C && b0 + lx < pc.B) O[(c0 + ly) * pc.B + b0 + lx] = t[lx][ly];
+}

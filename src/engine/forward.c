@@ -323,7 +323,12 @@ static void qn_layers_n(Model *m, int l0, int l1, int pos0, int B, float *X, con
         if (q) {
             if (B >= 64 && (q4_opt & QO_AHEAD)) { q4_layer_ahead(m, l); q4_layer_ahead(m, l + 1); q4_layer_ahead(m, l + 2); }
             tk = q4_tick(-1, 0);
-            if (l == q->ple_l) { q4_ple(m, toks, X, B); q4_tick(QP_PLE, tk); }
+            if (l == q->ple_l) {     /* n-gramas na CPU: com o residual na placa, X desce e sobe de novo */
+                if (q4_res_card()) q4g_res_io(X, B, 0);
+                q4_ple(m, toks, X, B);
+                if (q4_res_card()) q4g_res_io(X, B, 1);
+                q4_tick(QP_PLE, tk);
+            }
         } else if (!qd && l + 1 < l1) layer_prefetch(m, l + 1);
         if (qn_prof_on) pt0 = now_sec();
         res_read(m, l, 0, X, B, Xb, inj);
@@ -379,6 +384,7 @@ static void qn_layers_n(Model *m, int l0, int l1, int pos0, int B, float *X, con
             ln_mul(qd, X2, &L->w_down, HB, xqs, &prep, B, d, H);
             res_write(m, X, X2, inj, B);
         }
+        if (q && q4_dbg.x && q4_res_card()) q4g_res_io(X, B, 0);       /* conferencia: o residual da placa desce */
         if (q && q4_dbg.x)
             for (int t = 0; t < B; t++)
                 if (pos0 + t < q4_dbg.n) memcpy(q4_dbg.x + ((size_t)(pos0 + t) * c->n_layers + l) * q->R * d, X + (size_t)t * q->R * d, (size_t)q->R * d * sizeof(float));

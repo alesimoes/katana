@@ -257,7 +257,14 @@ static void *q4_scr(int id, size_t n) {       /* rascunhos que so crescem */
     return p[id];
 }
 /* out [B][d]: entrada do bloco; inj [B][R]: peso da saida em cada ramo (NULL no mixer final) */
+static int q4_res_card(void);
+static int q4_hcr_card(Model *m, const Q4Hc *h, int B, float *out);
+static void q4_hcw_card(Model *m, const float *y, int B);
 static void q4_hc_read(Model *m, const Q4Hc *h, const float *X, int B, float *out, float *inj) {
+    if (inj && q4_res_card()) {     /* residual na placa: X esta la */
+        if (!q4_hcr_card(m, h, B, out)) die("qwen4exp: misturador fora da placa com o residual nela");
+        return;
+    }
     const Q4 *q = m->q4;
     const int d = m->cfg.dim, R = q->R, D = R * d;
     static XQ xqs[Q4_BMAX];
@@ -291,7 +298,9 @@ static void q4_hcw_job(void *cx, int t0, int t1) {
             for (int i = 0; i < d; i++) x[i] += w * o[i];
         }
 }
+static Model *q4_resm;      /* modelo do lote com o residual na placa (q4_batch) */
 static void q4_hc_write(const Q4 *q, float *X, const float *y, const float *inj, int B, int d) {
+    if (q4_res_card()) { q4_hcw_card(q4_resm, y, B); return; }
     Q4Wj j = { q, X, y, inj, d };
     if (q4_opt & QO_PAR) pool_for(q4_hcw_job, &j, B, 2); else q4_hcw_job(&j, 0, B);
 }
@@ -898,7 +907,10 @@ static void q4_batch(Model *m, const int *toks, int B, int pos0, int card) {
     }
     q4_tick(QP_EMB, tk);
     q4_card = card;
+    q4_resm = m;
+    if (q4_res_card()) q4g_res_io(X, B, 1);         /* o residual sobe uma vez e fica na placa ate o fim do lote */
     qn_layers_n(m, 0, c->n_layers, pos0, B, X, toks, card);
+    if (q4_res_card()) q4g_res_io(X, B, 0);
     q4_card = 0;
     if (card) { q4g.nb_tok += B; q4g.nb_pass++; }
     q4_hc_read(m, &q->out, X + (size_t)(B - 1) * D, 1, m->x, NULL);
