@@ -182,11 +182,13 @@ static int gen_console(Model *m, float *lg, int *pos, int max_tokens, float temp
     int thinking = c->think && strncmp(think_pre(), "<think>", 7) == 0 && !strstr(think_pre(), "</think>"), skipnl = 0, skiplabel = 0;
     if (c->chat_fmt == 8 && g_g4_thought_open) thinking = 1;     /* a restricao de chamada nao liga dentro do pensamento */
     if (thinking) { fprintf(stdout, "%s[raciocinio]\n", CE(C_DIM)); fflush(stdout); }
-    const double hl_t0 = g_hl ? now_sec() : 0.0; double hl_tl = hl_t0;      /* headless: uma linha de andamento a cada ~15 s de geracao */
+    /* headless: uma linha de andamento a cada ~15 s de geracao; interface (KATANA_UI): a cada ~2 s, para a velocidade ao vivo */
+    const int prog_ui = !g_hl && getenv("KATANA_UI") != NULL;
+    const double hl_t0 = (g_hl || prog_ui) ? now_sec() : 0.0; double hl_tl = hl_t0;
     while (gen < max_tokens && *pos < c->ctx - 1 && !g_stop) {
-        if (g_hl && gen && (gen & 7) == 0) {
+        if ((g_hl || prog_ui) && gen && (gen & 7) == 0) {
             const double t = now_sec();
-            if (t - hl_tl >= 15.0) { hl_tl = t; fprintf(stderr, "[generating: %d tokens so far, %.1f tok/s]\n", gen, gen / (t - hl_t0 + 1e-9)); }
+            if (t - hl_tl >= (g_hl ? 15.0 : 2.0)) { hl_tl = t; fprintf(stderr, "[generating: %d tokens so far, %.1f tok/s]\n", gen, gen / (t - hl_t0 + 1e-9)); }
         }
         g_gr.left = max_tokens - gen;
         mcpch_tick(0);

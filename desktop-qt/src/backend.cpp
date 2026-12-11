@@ -2571,8 +2571,13 @@ void Backend::onStderr()
                 emit specsChanged();
             }
         }
+        static const QRegularExpression live(R"re(^\[generating: \d+ tokens so far, ([\d.]+) tok/s\])re");
+        const auto lm = live.match(l);
         const auto m = stats.match(l);
-        if (m.hasMatch()) {
+        if (lm.hasMatch()) {   // velocidade ao vivo durante a geracao (o motor manda a cada ~2 s)
+            m_speed = lm.captured(1) + " tok/s";
+            emit textsChanged();
+        } else if (m.hasMatch()) {
             m_speed = m.captured(4) + " tok/s";
             setCtx(m.captured(5).toInt(), m.captured(6).toInt());
         } else if (l.contains("contexto cheio")) {
