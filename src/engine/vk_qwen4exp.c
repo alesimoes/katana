@@ -65,7 +65,7 @@ static KvkBuf q4g_buf(size_t bytes, int *fail) {
    (vkqd.y) e Y no bN (a escrita do bloco nao usa mais o bN). Devolve os bytes que precisam de buffer proprio para P tokens */
 static size_t q4g_res_own(const Model *m, size_t P) {
     const size_t d = (size_t)m->cfg.dim, D = (size_t)m->q4->R * d, rk = (size_t)m->q4->rank, al = 256;
-    size_t b = 2 * (D * P * 4 + al) + 2 * ((rk + m->q4->R) * P * 4 + al);
+    size_t b = (D * P * 4 + al) + 2 * ((rk + m->q4->R) * P * 4 + al);      /* bX; bDN e bDNc */
     if (q4g.bwsz < D || !q4g.bw.b) b += D * P * 4 + al;
     if (q4g.win < D) b += D * P * 4 + al;
     if (q4g.wout < d) b += d * P * 4 + al;
