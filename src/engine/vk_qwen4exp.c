@@ -63,12 +63,12 @@ static KvkBuf q4g_buf(size_t bytes, int *fail) {
 /* residual do lote: bX (ramos) e bDNc (inject, vive entre a leitura e a escrita do bloco) sao proprios; bDN e pequeno;
    bN vai no bw do lote quando cabe, bU na entrada dos produtos (vkqd.xin) quando cabe, a saida do bloco Xb na saida deles
    (vkqd.y) e Y no bN (a escrita do bloco nao usa mais o bN). Devolve os bytes que precisam de buffer proprio para P tokens */
-static size_t q4g_res_own(const Model *m, size_t P) {
+static size_t q4g_res_own(const Model *m, size_t P, size_t bwsz, size_t win, size_t wout) {
     const size_t d = (size_t)m->cfg.dim, D = (size_t)m->q4->R * d, rk = (size_t)m->q4->rank, al = 256;
     size_t b = (D * P * 4 + al) + 2 * ((rk + m->q4->R) * P * 4 + al);      /* bX; bDN e bDNc */
-    if (q4g.bwsz < D || !q4g.bw.b) b += D * P * 4 + al;
-    if (q4g.win < D) b += D * P * 4 + al;
-    if (q4g.wout < d) b += d * P * 4 + al;
+    if (bwsz < D) b += D * P * 4 + al;
+    if (win < D) b += D * P * 4 + al;
+    if (wout < d) b += d * P * 4 + al;
     return b;
 }
 /* desfaz um q4g_buf (buffers do lote quando um dos irmaos falhou) */
@@ -368,7 +368,35 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
         for (int i = 0; i < 4; i++) if (outs[i] > wout) wout = outs[i];
 #define Q4G_MW(P) ((((H + 5 * d) * (P) + E * (P) + 128 + 2 * (P) * (K + 2)) * 4))
         const int moe_ok = K <= 16 && H % 64 == 0;
-        if (moe_ok && A < kmin + (win + wout) * P * 4 + Q4G_MW(P) && P >= 128 && A >= kmin + (win + wout) * (P / 2) * 4 + Q4G_MW(P / 2)) P /= 2;
+        /* residual do lote na placa: decidido aqui, antes de qualquer buffer do lote, junto com P. Bits ligados e misturadores
+           no formato certo (down no q4mv; up no produto em lote ou no q4mv). Com ele, P e o maior lote (ate 32) em que
+           produtos + especialistas + a parte propria do residual cabem sem tirar as vagas minimas; se nem com 32 cabe,
+           o residual fica na CPU e P volta a regra de antes */
+        const size_t bwsz = (size_t)c->ssm_inner > 2 * qd ? (size_t)c->ssm_inner : 2 * qd;
+        int res = (q4_opt & QO_BRES) && (q4_opt & QO_BMV) && vkg.coop && d % 64 == 0;
+        for (int l = 0; l < c->n_layers && res; l++)
+            for (int k = 0; k < 2 && res; k++) {
+                const Q4Hc *h = k ? &q->l[l].ffn : &q->l[l].att;
+                res = q4g_type(q4g_t(&h->down)) && !qd_gpu_ok(&h->down, q->rank, (int)D)
+                      && (qd_gpu_ok(&h->up, (int)D, q->rank) || (q4g_type(q4g_t(&h->up)) && (size_t)q->rank <= win));
+            }
+#define Q4G_TOT(P) ((win + wout) * (P) * 4 + (moe_ok ? Q4G_MW(P) : 0) + q4g_res_own(m, (P), bwsz, win, wout))
+        const int res_tipos = res;
+        if (res) {
+            while (P > 32 && A < kmin + Q4G_TOT(P)) P /= 2;
+            if (A < kmin + Q4G_TOT(P)) {
+                fprintf(stderr, "qwen4exp: residual do lote na CPU: com lote de %zu precisa de %.1f MB alem das vagas minimas, ha %.1f MB\n",
+                        P, Q4G_TOT(P) / 1048576.0, A > kmin ? (A - kmin) / 1048576.0 : 0.0);
+                res = 0; P = (size_t)q4_bsize;
+            }
+        } else fprintf(stderr, "qwen4exp: residual do lote na CPU (bits do KATANA_Q4_OPT ou formato dos misturadores)\n");
+        (void)res_tipos;
+        if (res) {      /* a parte propria do residual sai da conta ja, antes dos outros buffers do lote */
+            const size_t rb = q4g_res_own(m, P, bwsz, win, wout);
+            q4g.rbytes = rb; A -= rb; opt += rb;
+        }
+#undef Q4G_TOT
+        if (!res && moe_ok && A < kmin + (win + wout) * P * 4 + Q4G_MW(P) && P >= 128 && A >= kmin + (win + wout) * (P / 2) * 4 + Q4G_MW(P / 2)) P /= 2;
         if (vkg.coop && d % 64 == 0 && A >= keep + (win + wout) * P * 4 && vk_qd_bufs(win, wout, P, 0)) { q4g.nb = (int)P; q4g.win = win; q4g.wout = wout; }
         else fprintf(stderr, "qwen4exp: prompt em lote na CPU (sem o produto em lote na placa ou sem VRAM para os buffers)\n");
         if (q4g.nb) {      /* DeltaNet do lote na placa (bit QO_BDN do KATANA_Q4_OPT) */
@@ -397,16 +425,9 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
             if (vkbm.on && !f2) vkb.xT = xalloc(d * P, sizeof(float)); else vkbm.on = 0;
         }
         A = A > gpu.used - u0 ? A - (gpu.used - u0) : 0;
-        /* residual do lote na placa (alocado mais abaixo, depois do registro do q4mv): entra na conta agora, sem tirar as
-           vagas minimas; sem a reserva ele nao e tentado */
-        /* so o que nao divide espaco com os buffers do lote (q4g_res_own); sem espaco, o lote do cartao cai pela metade (os
-           buffers ja criados servem para um lote menor) antes de o residual ir para a CPU */
-        if (q4g.nb) {
-            size_t rb = q4g_res_own(m, (size_t)q4g.nb);
-            while (A < kmin + rb && q4g.nb >= 64) { q4g.nb /= 2; rb = q4g_res_own(m, (size_t)q4g.nb); }
-            if (A >= kmin + rb) { q4g.rbytes = rb; A -= rb; opt += rb; }
-            else q4g.nb = (int)P;
-        }
+        /* residual do lote na placa (decidido com P acima, alocado mais abaixo depois do registro do q4mv): a parte propria
+           entra na conta agora */
+        if (!q4g.nb && q4g.rbytes) { A += q4g.rbytes; opt -= q4g.rbytes; q4g.rbytes = 0; }      /* sem lote na placa: devolve */
     }
     size_t hresv = 0;
     if (hok && A >= kmin + hcost) hresv = hcost;
