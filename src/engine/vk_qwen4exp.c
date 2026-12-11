@@ -30,7 +30,7 @@ static struct {
     /* residual do lote na placa (bres): X [B][R*d] fica em bX entre as camadas; misturadores pelo q4hc com um token por grupo
        y; down+inject pelo q4mv em lote; up pelo vk_mm_p (transpostas tr32) ou pelo q4mv; so a entrada do bloco (bXb) desce e
        a saida do bloco (bY) sobe */
-    int bres; size_t rbytes, win, wout, bwsz; long nb_res; KvkBuf bX, bN, bDN, bDNc, bU, bXb, bY; KvkPipe tr;
+    int bres; size_t rbytes, win, wout, bwsz; long nb_xk; long nb_res; KvkBuf bX, bN, bDN, bDNc, bU, bXb, bY; KvkPipe tr;
     long nb_dn, nb_mv; int bx, xcols, xrows; KvkBuf bxn, bxo; int bdn; KvkBuf bqkv, bz, bab, bo, bw; KvkPipe bseq, bcst; float *abT;
     /* atencao de um token na placa enquanto o indice esparso ve todas as posicoes (pos + 1 < (top + 1) * ratio): cache KV das
        primeiras actx posicoes na VRAM (kc/vc), copia do cache da CPU; kvn = posicoes ja copiadas */
@@ -206,8 +206,12 @@ static int q4g_hcr_n(Model *m, const Q4Hc *h, KvkBuf norm, int B, float *Xb) {
              && q4g_mv_n(eu, D, q4g.bDN, q4g.bU, D, B);
     }
     vkqd.in_up = 0;
-    ok = ok && q4g_hc_n(2, q4g.bN, q4g.bU, q4g.bXb, eps, (uint32_t)((d + 255) / 256), B) && kvk_buf_read(q4g.bXb, 0, Xb, (size_t)B * d * 4);
+    ok = ok && q4g_hc_n(2, q4g.bN, q4g.bU, q4g.bXb, eps, (uint32_t)((d + 255) / 256), B);
+    /* a entrada do bloco ja fica transposta na entrada dos produtos: o primeiro qd_in(Xb) do bloco nao a sobe de novo */
+    const int keep = ok && B <= vkqd.P && q4g.bXb.b != vkqd.xin.b && q4g.tr.p && q4g_tr(q4g.bXb, vkqd.xin, d, B, d);
+    ok = ok && kvk_buf_read(q4g.bXb, 0, Xb, (size_t)B * d * 4);
     if (!ok) die("falha na execucao em Vulkan (residual do lote)");
+    if (keep) { vkqd.pre = Xb; vkqd.pre_cols = d; q4g.nb_xk++; }
     q4g.nb_res++;
     return 1;
 }
@@ -633,7 +637,7 @@ static void q4g_batch_stats(FILE *f) {
     fprintf(f, "lote na placa: %ld tokens em %ld passadas, %ld produtos densos; especialistas: %ld pares na placa (%ld em vagas temporarias), %ld na CPU; compartilhado na placa em %ld camadas-passada; DeltaNet na placa em %ld camadas-passada\n",
             q4g.nb_tok, q4g.nb_pass, vkqd.prods, q4g.bexp ? vkbm.n_hot : 0L, q4g.bexp ? vkbm.n_tmp : 0L, q4g.bexp ? vkbm.n_cold : 0L, q4g.nb_sh, q4g.nb_dn);
     fprintf(f, "lote na placa: nucleo da atencao na placa em %ld camadas-passada (espelho do cache KV de %d posicoes); %ld produtos q4mv em lote; atencao toda na placa em %ld camadas-passada\n", q4g.nb_att, q4g.kcap, q4g.nb_mv, q4g.nb_afull);
-    fprintf(f, "lote na placa: residual na placa em %ld leituras-passada\n", q4g.nb_res);
+    fprintf(f, "lote na placa: residual na placa em %ld leituras-passada (entrada do bloco ja na placa para os produtos em %ld)\n", q4g.nb_res, q4g.nb_xk);
     bf16_report(f);
 }
 static int vk_batch_min(void);      /* src/engine/forward.c */

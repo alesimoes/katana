@@ -10,6 +10,7 @@ static struct {
     KvkBuf xin, y;
     float *T, *X;      /* o resto do rascunho do lote e do qn_layers_n */
     const float *in; int in_cols, in_up;       /* entrada corrente dos produtos e se ja subiu */
+    const float *pre; int pre_cols;            /* entrada que ja esta transposta em xin (montada na placa); vale so para o proximo qd_in */
     double t_gpu, t_tr; long passes, prods;      /* t_tr: a parte de t_gpu gasta nas transpostas da CPU */
 } vkqd;
 
@@ -97,7 +98,10 @@ static int vk_qd_build(Model *m) {
 }
 
 /* define a entrada [B][cols] dos proximos produtos */
-static void qd_in(const float *A, int cols) { vkqd.in = A; vkqd.in_cols = cols; vkqd.in_up = 0; }
+static void qd_in(const float *A, int cols) {
+    vkqd.in = A; vkqd.in_cols = cols; vkqd.in_up = A == vkqd.pre && cols == vkqd.pre_cols;
+    vkqd.pre = NULL;
+}
 
 /* W x entrada corrente para os B tokens (B <= vkqd.P), so para matriz com qd_gpu_ok, em duas partes: qd_mul_send despacha
    e manda a fila para a placa; qd_mul_recv espera e devolve out [B][rows]. Entre as duas a CPU pode fazer outra conta
