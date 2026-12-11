@@ -568,6 +568,7 @@ static void q4_att_keys(Model *m, int l, const float *Xb, const float *QG, float
     q4_att_keys_kv(m, l, Xb, QG, K, V, qq, pos0, B, xqs, prep, 1);
 }
 /* indexador na CPU sobre as chaves ja prontas (conferencia do indexador da placa): sel [B][scap], nsel [B] */
+#define Q4_TOKFLOOR 5e-2      /* piso por token do q4bdiff com a exata (erro relativo ao proprio token) */
 static void q4_sel_cpu(Model *m, int l, const float *Xb, int pos0, int B, XQ *xqs, int *sel, int *nsel, int scap) {
     Q4 *q = m->q4;
     const Q4L *Q = &q->l[l];
@@ -1198,13 +1199,14 @@ static int q4_bdiff(Model *m, int argc, char **argv) {
             for (int t = 0; t < n; t++) { const float *a = ex + ((size_t)t * nl + l) * D; for (size_t i = 0; i < D; i++) if (fabs(a[i]) > mx) mx = fabs(a[i]); }
             for (int t = 0; t < n; t++) {
                 const size_t o = ((size_t)t * nl + l) * D;
-                double e0 = 0, e1 = 0;
-                for (size_t i = 0; i < D; i++) { e0 += fabs(st[0][o + i] - ex[o + i]); e1 += fabs(st[1][o + i] - ex[o + i]); }
+                double e0 = 0, e1 = 0, ea = 0;
+                for (size_t i = 0; i < D; i++) { e0 += fabs(st[0][o + i] - ex[o + i]); e1 += fabs(st[1][o + i] - ex[o + i]); ea += fabs(ex[o + i]); }
                 s0 += e0 / D; s1 += e1 / D; near += e1 < e0;
-                /* por token: a media por camada dilui um token todo errado */
-                const double t0 = e0 / D / (mx > 0 ? mx : 1), t1 = e1 / D / (mx > 0 ? mx : 1);
+                /* por token, relativo ao proprio token (mean|ex| dele): a media por camada e o maior elemento da camada diluem
+                   um token todo errado */
+                const double t0 = ea > 0 ? e0 / ea : 0, t1 = ea > 0 ? e1 / ea : 0;
                 if (t1 > tw) { tw = t1; twc = t0; twl = l; twt = t; }
-                if (!(t1 <= 4.0 * t0 + 1e-3)) nbad++;      /* piso 1e-3: um quase empate do roteador desvia ~5e-4; um token errado, 1e-1 ou mais */
+                if (!(t1 <= 4.0 * t0 + Q4_TOKFLOOR)) nbad++;
             }
             const double r0 = s0 / n / (mx > 0 ? mx : 1), r1 = s1 / n / (mx > 0 ? mx : 1);
             printf("  exata, camada %2d: erro medio relativo CPU %.2e, placa %.2e; placa mais perto em %d de %d tokens\n", l, r0, r1, near, n);
@@ -1212,7 +1214,7 @@ static int q4_bdiff(Model *m, int argc, char **argv) {
         }
         double e0 = 0, e1 = 0;
         for (int i = 0; i < V; i++) { e0 += fabs(lg0[i] - lgx[i]); e1 += fabs(lg[i] - lgx[i]); }
-        printf("q4bdiff exata: pior token da placa: camada %d, token %d, erro medio relativo %.2e (CPU %.2e); %d tokens-camada acima de 4x a CPU + 1e-3\n", twl, twt, tw, twc, nbad);
+        printf("q4bdiff exata: pior token da placa: camada %d, token %d, erro medio relativo %.2e (CPU %.2e); %d tokens-camada acima de 4x a CPU + %.0e\n", twl, twt, tw, twc, nbad, Q4_TOKFLOOR);
         if (nbad) xok = 0;
         int ax = 0, ac = 0;
         for (int i = 1; i < V; i++) { if (lgx[i] > lgx[ax]) ax = i; if (lg[i] > lg[ac]) ac = i; }
@@ -1236,6 +1238,7 @@ static int q4_bdiff(Model *m, int argc, char **argv) {
     else if (exact) ok = xok;                                   /* contra a exata */
     else if (!(worst <= 1e-4) || !same || j0) ok = 0;           /* sem a exata: contra a CPU, como antes */
     if (miss) ok = 0;
+    if (q4g.isel_diff) { printf("q4bdiff: indexador da placa escolheu posicoes diferentes da CPU em %ld tokens-camada\n", q4g.isel_diff); ok = 0; }
     free(lgc);
     printf("q4bdiff: %s\n", ok ? "OK" : "FALHOU");
     return ok ? 0 : 1;
