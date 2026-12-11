@@ -944,7 +944,7 @@ static float *q4_forward(Model *m, const int *toks, int n, int pos0, int want_lo
         if (B == 1 && gp && !q4_dbg.x && (n == 1 || (q4_opt & QO_ONE))) q4g_token(m, toks[i], pos0 + i, want_logits && i + 1 == n);
         else {      /* lote: estado na CPU; com a placa, os produtos e os especialistas do lote saem nela */
             const int cb = gpb && B >= vk_batch_min() && B <= q4g.nb;
-            if (!(cb && q4g.bdn)) q4g_home(m);       /* lote com o DeltaNet na placa: o estado fica (ou vai) para ela */
+            if (!(cb && q4g.bdn && (q4_opt & QO_BDN))) q4g_home(m);       /* lote com o DeltaNet na placa: o estado fica (ou vai) para ela */
             q4g.lgok = 0;
             if (q4g.kvn > pos0 + i) q4g.kvn = pos0 + i;
             q4_batch(m, toks + i, B, pos0 + i, cb);
@@ -1141,11 +1141,12 @@ static int q4_bdiff(Model *m, int argc, char **argv) {
         if (!p) memcpy(lg0, lg, (size_t)V * 4);
     }
     q4_dbg.x = NULL; q4_opt = opt0;
+    float *lgc = NULL;
     /* terceira referencia (KATANA_BDIFF_EXACT=1): lote na CPU com os produtos em float (cpu_exact, sem quantizar a entrada);
        por camada, o erro medio de cada caminho contra ela e em quantos tokens a placa fica mais perto */
     if (getenv("KATANA_BDIFF_EXACT") && atoi(getenv("KATANA_BDIFF_EXACT"))) {
         float *ex = xalloc((size_t)n * nl * D, 4);
-        float *lgc = xalloc(V, 4); memcpy(lgc, lg, (size_t)V * 4); lg = lgc;     /* a passada exata reusa o buffer dos logits */
+        lgc = xalloc(V, 4); memcpy(lgc, lg, (size_t)V * 4); lg = lgc;     /* a passada exata reusa o buffer dos logits */
         q4_opt = opt0 & ~QO_GPUB; cpu_exact = 1; q4_dbg.x = ex;
         float *lgx = xalloc(V, 4);
         memcpy(lgx, q4_forward(m, ids.ids, n, 0, 1), (size_t)V * 4);
@@ -1175,6 +1176,7 @@ static int q4_bdiff(Model *m, int argc, char **argv) {
            n, nt, nj, worst, md, mr, same ? "igual" : "DIFERENTE");
     q4g_batch_stats(stdout);
     if (nt <= 0 || !(worst <= 1e-4) || !same || j0) ok = 0;
+    free(lgc);
     printf("q4bdiff: %s\n", ok ? "OK" : "FALHOU");
     return ok ? 0 : 1;
 }
