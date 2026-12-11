@@ -177,7 +177,7 @@ static int q4g_ln_alt(float *out, const Mat *W, const float *X, int B, int rows,
 }
 /* qual misturador da camada e h (att ou ffn): norma na placa e as matrizes */
 static const Q4Gx *q4g_hcx(const Mat *down) { return q4g.bx ? q4g_xfind(down) : NULL; }     /* o residual exige QO_BMV (q4_res_card) */
-/* le os ramos de B tokens na placa: Xb [B][d] (desce) = entrada do bloco; o inject fica em bDN para o q4g_hcw_n */
+/* le os ramos de B tokens na placa: Xb [B][d] (desce) = entrada do bloco; o inject (saida do modo 1, fora do lugar) fica em bDNc para o q4g_hcw_n */
 static int q4g_hcr_n(Model *m, const Q4Hc *h, KvkBuf norm, int B, float *Xb) {
     const Q4 *q = m->q4;
     const int d = m->cfg.dim, R = q->R, D = R * d, rk = q->rank;
@@ -186,13 +186,13 @@ static int q4g_hcr_n(Model *m, const Q4Hc *h, KvkBuf norm, int B, float *Xb) {
     int ok = e && e->r0 == 0 && e->g->tot == rk + R;
     ok = ok && q4g_hc_n(0, q4g.bX, norm, q4g.bN, eps, (uint32_t)R, B)
          && q4g_mv_n(e, rk + R, q4g.bN, q4g.bDN, rk + R, B)
-         && q4g_hc_n(1, q4g.bDN, q4g.bDN, q4g.bDN, eps, (uint32_t)((rk + R + 255) / 256), B);
+         && q4g_hc_n(1, q4g.bDN, q4g.bDN, q4g.bDNc, eps, (uint32_t)((rk + R + 255) / 256), B);
     if (ok && B <= vkqd.P && qd_gpu_ok(&h->up, D, rk))       /* up pelo produto em lote: entrada [rk][B], saida [D][B] */
-        ok = q4g_tr(q4g.bDN, vkqd.xin, rk, B, rk + R) && vk_mm_p(&h->up, vkqd.xin, vkqd.y, D, rk, B, 0, 1) && q4g_tr(vkqd.y, q4g.bU, B, D, B);
+        ok = q4g_tr(q4g.bDNc, vkqd.xin, rk, B, rk + R) && vk_mm_p(&h->up, vkqd.xin, vkqd.y, D, rk, B, 0, 1) && q4g_tr(vkqd.y, q4g.bU, B, D, B);
     else if (ok) {      /* up no q4mv: entrada compacta [B][rk] */
         const Q4Gx *eu = q4g_xfind(&h->up);
-        ok = eu && eu->g->cols == rk && q4g_tr(q4g.bDN, vkqd.xin, rk, B, rk + R) && q4g_tr(vkqd.xin, q4g.bDNc, B, rk, B)
-             && q4g_mv_n(eu, D, q4g.bDNc, q4g.bU, D, B);
+        ok = eu && eu->g->cols == rk && q4g_tr(q4g.bDNc, vkqd.xin, rk, B, rk + R) && q4g_tr(vkqd.xin, q4g.bDN, B, rk, B)
+             && q4g_mv_n(eu, D, q4g.bDN, q4g.bU, D, B);
     }
     vkqd.in_up = 0;
     ok = ok && q4g_hc_n(2, q4g.bN, q4g.bU, q4g.bXb, eps, (uint32_t)((d + 255) / 256), B) && kvk_buf_read(q4g.bXb, 0, Xb, (size_t)B * d * 4);
@@ -203,7 +203,7 @@ static int q4g_hcr_n(Model *m, const Q4Hc *h, KvkBuf norm, int B, float *Xb) {
 /* escreve a saida do bloco Y [B][d] nos ramos de X (na placa) com o inject que o q4g_hcr_n deixou */
 static void q4g_hcw_n(Model *m, const float *Y, int B) {
     const int d = m->cfg.dim, R = m->q4->R;
-    if (!kvk_buf_write_q(q4g.bY, 0, Y, (size_t)B * d * 4) || !q4g_hc_n(3, q4g.bY, q4g.bDN, q4g.bX, 0, (uint32_t)(((size_t)R * d + 255) / 256), B))
+    if (!kvk_buf_write_q(q4g.bY, 0, Y, (size_t)B * d * 4) || !q4g_hc_n(3, q4g.bY, q4g.bDNc, q4g.bX, 0, (uint32_t)(((size_t)R * d + 255) / 256), B))
         die("falha na execucao em Vulkan (residual do lote)");
 }
 /* X da placa <-> CPU (inicio/fim do lote, n-gramas, conferencia camada a camada) */
@@ -386,7 +386,7 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
            vagas minimas; sem a reserva ele nao e tentado */
         if (q4g.nb) {
             const size_t D = (size_t)q->R * d, rk = (size_t)q->rank;
-            const size_t rb = ((3 * D + 2 * rk + q->R + 2 * (size_t)d) * P * 4) + 7 * 256;
+            const size_t rb = ((3 * D + 2 * (rk + q->R) + 2 * (size_t)d) * P * 4) + 7 * 256;
             if (A >= kmin + rb) { q4g.rbytes = rb; A -= rb; opt += rb; }
         }
     }
@@ -544,13 +544,13 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
         q4g.tr = okr ? kvk_pipe_create(tr32_spv, sizeof tr32_spv, 2, 12, NULL, NULL, 0) : (KvkPipe){ 0 };
         if (!q4g.tr.p) f6 = 1;
         q4g.bX = q4g_buf(D * P * 4, &f6); q4g.bN = q4g_buf(D * P * 4, &f6);
-        q4g.bDN = q4g_buf((rk + q->R) * P * 4, &f6); q4g.bDNc = q4g_buf(rk * P * 4, &f6);
+        q4g.bDN = q4g_buf((rk + q->R) * P * 4, &f6); q4g.bDNc = q4g_buf((rk + q->R) * P * 4, &f6);
         q4g.bXb = q4g_buf((size_t)d * P * 4, &f6); q4g.bY = q4g_buf((size_t)d * P * 4, &f6);
         q4g.bU = q4g_buf(D * P * 4, &f6);
         q4g.bres = !f6;
         if (f6) {       /* um falhou: devolve os outros */
             q4g_unbuf(&q4g.bX, D * P * 4); q4g_unbuf(&q4g.bN, D * P * 4); q4g_unbuf(&q4g.bDN, (rk + q->R) * P * 4);
-            q4g_unbuf(&q4g.bDNc, rk * P * 4); q4g_unbuf(&q4g.bXb, (size_t)d * P * 4); q4g_unbuf(&q4g.bY, (size_t)d * P * 4);
+            q4g_unbuf(&q4g.bDNc, (rk + q->R) * P * 4); q4g_unbuf(&q4g.bXb, (size_t)d * P * 4); q4g_unbuf(&q4g.bY, (size_t)d * P * 4);
             q4g_unbuf(&q4g.bU, D * P * 4);
         }
         if (!q4g.bres) fprintf(stderr, "qwen4exp: residual do lote na CPU (%s; tipos dos misturadores da camada 0: down %u, up %u, inject %u)\n",
