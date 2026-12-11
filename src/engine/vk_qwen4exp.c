@@ -481,7 +481,7 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
             q4g.bqq = vkqd.xin; q4g.bao = vkqd.y; q4g.bqg = q4g.bw.b ? q4g.bw : q4g_buf(2 * qd * P * 4, &f4);
             q4g.bsel = q4g_buf(scap * P * 4, &f4); q4g.bns = q4g_buf(P * 4, &f4);
             q4g.batt = !f4 && scap <= 4096;
-            if (q4g.batt && q4g.bw.b) {      /* atencao toda na placa: k, v e q pronto [linha][B] */
+            if (q4g.batt && q4g.bw.b && q4g.bwsz >= (size_t)d) {      /* atencao toda na placa: k, v e q pronto [linha][B] */
                 int f7 = 0;
                 q4g.bK = q4g_buf(kvd * P * 4, &f7); q4g.bV = q4g_buf(kvd * P * 4, &f7); q4g.bqt = q4g_buf(qd * P * 4, &f7);
                 if (!f7) q4g.bpost = q4g.kv16 ? kvk_pipe_create(qkv_post_kv16_spv, sizeof qkv_post_kv16_spv, 12, 48, NULL, NULL, 0)
@@ -773,7 +773,7 @@ static int q4g_att_full(Model *m, int l, const float *Xb, float *out, int pos0, 
     if (!qd_gpu_ok(&L->wq, 2 * qd, d) || !qd_gpu_ok(&L->wk, kvd, d) || !qd_gpu_ok(&L->wv, kvd, d)) return 0;
     int ok = 1, prep = 0;
     if (q4g.kvn < pos0) { ok &= q4g_kv_up(m, q4g.kvn, pos0); q4g.kvn = pos0; }
-    qd_in(Xb, d);
+    qd_in(Xb, d); prep |= 2;      /* o ln_mul do indexador nao refaz o qd_in */
     ok &= qd_mul_dev(&L->wq, B, 2 * qd, q4g.bw, xqs, &prep) && qd_mul_dev(&L->wk, B, kvd, q4g.bK, xqs, &prep) && qd_mul_dev(&L->wv, B, kvd, q4g.bV, xqs, &prep);
     {   const KvkBuf io[12] = { q4g.bqt, q4g.bK, q4g.bV, q4g.grid, q4g.grid, q4g.grid, G->kc, G->vc, q4g.freq, q4g.bw, G->qn, G->kn };
         const struct { int base, pos0, hd, neox, has_bias, d, kvd, norm, B; float eps; int nrot, qst; } pc =
