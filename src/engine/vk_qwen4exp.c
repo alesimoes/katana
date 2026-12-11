@@ -30,7 +30,7 @@ static struct {
     /* residual do lote na placa (bres): X [B][R*d] fica em bX entre as camadas; misturadores pelo q4hc com um token por grupo
        y; down+inject pelo q4mv em lote; up pelo vk_mm_p (transpostas tr32) ou pelo q4mv; so a entrada do bloco (bXb) desce e
        a saida do bloco (bY) sobe */
-    int bres; size_t rbytes; long nb_res; KvkBuf bX, bN, bDN, bDNc, bU, bXb, bY; KvkPipe tr;
+    int bres; size_t rbytes, win; long nb_res; KvkBuf bX, bN, bDN, bDNc, bU, bXb, bY; KvkPipe tr;
     long nb_dn, nb_mv; int bx, xcols, xrows; KvkBuf bxn, bxo; int bdn; KvkBuf bqkv, bz, bab, bo, bw; KvkPipe bseq, bcst; float *abT;
     /* atencao de um token na placa enquanto o indice esparso ve todas as posicoes (pos + 1 < (top + 1) * ratio): cache KV das
        primeiras actx posicoes na VRAM (kc/vc), copia do cache da CPU; kvn = posicoes ja copiadas */
@@ -191,7 +191,7 @@ static int q4g_hcr_n(Model *m, const Q4Hc *h, KvkBuf norm, int B, float *Xb) {
         ok = q4g_tr(q4g.bDNc, vkqd.xin, rk, B, rk + R) && vk_mm_p(&h->up, vkqd.xin, vkqd.y, D, rk, B, 0, 1) && q4g_tr(vkqd.y, q4g.bU, B, D, B);
     else if (ok) {      /* up no q4mv: entrada compacta [B][rk] */
         const Q4Gx *eu = q4g_xfind(&h->up);
-        ok = eu && eu->g->cols == rk && q4g_tr(q4g.bDNc, vkqd.xin, rk, B, rk + R) && q4g_tr(vkqd.xin, q4g.bDN, B, rk, B)
+        ok = eu && eu->g->cols == rk && (size_t)rk <= q4g.win && q4g_tr(q4g.bDNc, vkqd.xin, rk, B, rk + R) && q4g_tr(vkqd.xin, q4g.bDN, B, rk, B)
              && q4g_mv_n(eu, D, q4g.bDN, q4g.bU, D, B);
     }
     vkqd.in_up = 0;
@@ -354,7 +354,7 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
 #define Q4G_MW(P) ((((H + 5 * d) * (P) + E * (P) + 128 + 2 * (P) * (K + 2)) * 4))
         const int moe_ok = K <= 16 && H % 64 == 0;
         if (moe_ok && A < kmin + (win + wout) * P * 4 + Q4G_MW(P) && P >= 128 && A >= kmin + (win + wout) * (P / 2) * 4 + Q4G_MW(P / 2)) P /= 2;
-        if (vkg.coop && d % 64 == 0 && A >= keep + (win + wout) * P * 4 && vk_qd_bufs(win, wout, P, 0)) q4g.nb = (int)P;
+        if (vkg.coop && d % 64 == 0 && A >= keep + (win + wout) * P * 4 && vk_qd_bufs(win, wout, P, 0)) { q4g.nb = (int)P; q4g.win = win; }
         else fprintf(stderr, "qwen4exp: prompt em lote na CPU (sem o produto em lote na placa ou sem VRAM para os buffers)\n");
         if (q4g.nb) {      /* DeltaNet do lote na placa (bit QO_BDN do KATANA_Q4_OPT) */
             int f3 = 0;
@@ -538,7 +538,7 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
             for (int k = 0; k < 2 && okr; k++) {
                 const Q4Hc *h = k ? &q->l[l].ffn : &q->l[l].att;
                 const Q4Gx *e = q4g_xfind(&h->down), *eu = q4g_xfind(&h->up);
-                okr = e && e->r0 == 0 && e->g->tot == (int)rk + q->R && (qd_gpu_ok(&h->up, (int)D, (int)rk) || (eu && eu->g->cols == (int)rk));
+                okr = e && e->r0 == 0 && e->g->tot == (int)rk + q->R && (qd_gpu_ok(&h->up, (int)D, (int)rk) || (eu && eu->g->cols == (int)rk && rk <= q4g.win));     /* up no q4mv: a entrada transposta passa pelo vkqd.xin */
             }
         int f6 = !okr;
         q4g.tr = okr ? kvk_pipe_create(tr32_spv, sizeof tr32_spv, 2, 12, NULL, NULL, 0) : (KvkPipe){ 0 };
