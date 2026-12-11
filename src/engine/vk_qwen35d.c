@@ -13,9 +13,10 @@ static struct {
     double t_gpu, t_tr; long passes, prods;      /* t_tr: a parte de t_gpu gasta nas transpostas da CPU */
 } vkqd;
 
-/* BF16 no mm.comp: o peso entra como fp16 (a parte alta; o resto e zero, a mantissa do BF16 cabe em 10 bits). Fora da faixa
-   do fp16 (|w| > 65504) o produto sairia errado: a matriz fica na CPU. Abaixo de 6.1e-5 o fp16 e subnormal (erro absoluto
-   ate ~3e-8 por peso) e abaixo de 6e-8 vira zero: contados, nao recusados. Conferido uma vez por matriz */
+/* BF16 no mm.comp: o peso entra so como fp16 (a mantissa do BF16 cabe nos 10 bits; nao ha resto). As duas pontas:
+   acima de 65504 vira infinito, e abaixo de 6.1e-5 o fp16 e subnormal (erro absoluto ate ~3e-8 por peso, abaixo de 6e-8
+   vira zero). Matriz com algum peso acima da faixa ou com mais de 1% dos pesos nao nulos abaixo dela fica na CPU.
+   Vale para todo lote hibrido (qwen4exp e qwen35 denso). Conferido uma vez por matriz */
 static struct { const Mat *w; int ok; } bf16_tab[4096];
 static int bf16_n, bf16_bad; static double bf16_max, bf16_min = 1e30; static long bf16_sub, bf16_tot;
 static int bf16_fits(const Mat *W, int rows, int cols) {
@@ -30,7 +31,9 @@ static int bf16_fits(const Mat *W, int rows, int cols) {
             sub += v > 0.0f && v < 6.1035e-5f;
         }
     }
-    const int ok = mx <= 65504.0;
+    long nz = 0;
+    for (int r = 0; r < rows; r++) { const uint16_t *p = (const uint16_t *)(W->q + (size_t)r * W->stride); for (int k = 0; k < cols; k++) nz += (p[k] & 0x7fff) != 0; }
+    const int ok = mx <= 65504.0 && sub * 100 <= nz;
     if (bf16_n < 4096) { bf16_tab[bf16_n].w = W; bf16_tab[bf16_n++].ok = ok; }
     bf16_bad += !ok; bf16_sub += sub; bf16_tot += (long)rows * cols;
     if (mx > bf16_max) bf16_max = mx;

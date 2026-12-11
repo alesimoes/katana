@@ -44,6 +44,12 @@
 // float16_t(float(x)), ou por packHalf2x16, o compilador do driver dobra para x e o resto virava zero
 float hi16(float x) { return uintBitsToFloat(floatBitsToUint(x) & 0xFFFFE000u); }
 float16_t lo16(float x) { return float16_t((x - hi16(x)) * LS); }
+// BF16 cabe inteiro em fp16 (mantissa de 7 bits): sem resto, a segunda parte e zero (a faixa e conferida na CPU)
+#if WS
+#define PUTB(i, val) { buf_a[i] = float16_t(val); buf_w[i] = float16_t(0.0); }
+#else
+#define PUTB(i, val) buf_a[i] = float16_t(val)
+#endif
 #if WS
 #define PUTA(i, val) { const float wv_ = (val); buf_a[i] = float16_t(hi16(wv_)); buf_w[i] = lo16(wv_); }
 #else
@@ -246,8 +252,8 @@ void fill(uint kk, uint ao, uint bo) {
 #elif WT == 6
             for (uint t = 0; t < 16; t += 2) {      // BF16: palavra (k/2) da linha, peso par nos 16 bits de baixo
                 const uint u = wb.w[wbase + ((k0 + gi * 16 + t) >> 1) * 32];
-                PUTA(o + t, uintBitsToFloat(u << 16));
-                PUTA(o + t + 1, uintBitsToFloat(u & 0xffff0000u));
+                PUTB(o + t, uintBitsToFloat(u << 16));
+                PUTB(o + t + 1, uintBitsToFloat(u & 0xffff0000u));
             }
 #else
             for (uint t = 0; t < 16; t++) {
