@@ -936,6 +936,7 @@ static void q4_batch(Model *m, const int *toks, int B, int pos0, int card) {
     const int d = c->dim, D = q->R * d;
     float *X = q4_scr(20, (size_t)B * D);
     q4_pw = B == 1; q4_ptok[q4_pw] += B;
+    vkqd.pre = NULL;      /* a entrada pronta na placa (q4g_hcr_n) vale so dentro de um bloco deste lote */
     double tk = q4_tick(-1, 0);
     for (int t = 0; t < B; t++) {
         embed_row(m, X + (size_t)t * D, toks[t]);

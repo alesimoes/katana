@@ -61,6 +61,11 @@ env -u KATANA_CPU KATANA_Q4_MVROWS=128 ./katana q4bdiff "$D/q4-00001-of-00002.gg
 if ! grep -q "GPU: Vulkan" "$D/gpu.out"; then echo "sem placa: teste da atencao com o residual na placa pulado, ok"
 elif grep -q "q4bdiff: OK" "$D/gpu.out" && grep -q "atencao toda na placa em [1-9]" "$D/gpu.out" && grep -q "residual na placa em [1-9]" "$D/gpu.out"; then echo "atencao toda e residual na placa juntos: ok"
 else echo "atencao toda e residual na placa juntos: FALHOU"; fail=1; fi
+# lote com a placa seguido de lote com a placa sem o residual (bits 8191 e 4095): a entrada pronta de um lote nao vale no outro
+env -u KATANA_CPU ./katana q4bench "$D/q4-00001-of-00002.gguf" LICENSE 200 4 8191 4095 2 >"$D/gpu.out" 2>&1
+if ! grep -q "GPU: Vulkan" "$D/gpu.out"; then echo "sem placa: teste de lotes seguidos pulado, ok"
+elif grep -o "argmax igual [0-9]*/[0-9]*" "$D/gpu.out" | awk -F'[ /]' '$3 != $4 { bad = 1 } END { exit bad || NR == 0 }'; then echo "lotes seguidos com e sem o residual na placa: ok"
+else echo "lotes seguidos com e sem o residual na placa: FALHOU"; fail=1; fi
 # KATANA_Q4_MVROWS=128: o up dos misturadores sai do q4mv e vai pelo produto em lote (tr32 -> vk_mm_p -> tr32 no q4g_hcr_n)
 env -u KATANA_CPU KATANA_Q4_MVROWS=128 ./katana q4check "$D/q4-00001-of-00002.gguf" "$D/ref.bin" >"$D/gpu.out" 2>&1
 if ! grep -q "GPU: Vulkan" "$D/gpu.out"; then echo "sem placa: teste do residual com up no produto em lote pulado, ok"
