@@ -317,7 +317,7 @@ static void q4_mm_job(void *cx, int i0, int i1) {
 static void mm_n(float *out, const Mat *W, const float *X, XQ *xqs, int *prep, int B, int rows, int cols) {
     int chunk = rows / (pool.n * 8 + 1), minc = 32768 / ((long)cols * B) + 1;
 #if HAVE_LOWBIT
-    if (q4_kern_ok(W) && (B > 1 || !q4_ktype(W->type))) {      /* um token: o produto VNNI dos tipos K e mais rapido */
+    if (q4_kern_ok(W) && (B > 1 || !q4_ktype(W->type)) && !cpu_exact) {      /* um token: o produto VNNI dos tipos K e mais rapido */
         if (!*prep) { mm_prepare(xqs, X, B, cols); *prep = 1; }
         Q4Kj k = { out, W, xqs, B, rows, cols };
         if (chunk > 64) chunk = 64;

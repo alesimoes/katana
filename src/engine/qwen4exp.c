@@ -1126,6 +1126,31 @@ static int q4_bdiff(Model *m, int argc, char **argv) {
         if (!p) memcpy(lg0, lg, (size_t)V * 4);
     }
     q4_dbg.x = NULL; q4_opt = opt0;
+    /* terceira referencia (KATANA_BDIFF_EXACT=1): lote na CPU com os produtos em float (cpu_exact, sem quantizar a entrada);
+       por camada, o erro medio de cada caminho contra ela e em quantos tokens a placa fica mais perto */
+    if (getenv("KATANA_BDIFF_EXACT") && atoi(getenv("KATANA_BDIFF_EXACT"))) {
+        float *ex = xalloc((size_t)n * nl * D, 4);
+        float *lgc = xalloc(V, 4); memcpy(lgc, lg, (size_t)V * 4); lg = lgc;     /* a passada exata reusa o buffer dos logits */
+        q4_opt = opt0 & ~QO_GPUB; cpu_exact = 1; q4_dbg.x = ex;
+        float *lgx = xalloc(V, 4);
+        memcpy(lgx, q4_forward(m, ids.ids, n, 0, 1), (size_t)V * 4);
+        q4_dbg.x = NULL; cpu_exact = 0; q4_opt = opt0;
+        for (int l = 0; l < nl; l++) {
+            double s0 = 0, s1 = 0, mx = 0; int near = 0;
+            for (int t = 0; t < n; t++) { const float *a = ex + ((size_t)t * nl + l) * D; for (size_t i = 0; i < D; i++) if (fabs(a[i]) > mx) mx = fabs(a[i]); }
+            for (int t = 0; t < n; t++) {
+                const size_t o = ((size_t)t * nl + l) * D;
+                double e0 = 0, e1 = 0;
+                for (size_t i = 0; i < D; i++) { e0 += fabs(st[0][o + i] - ex[o + i]); e1 += fabs(st[1][o + i] - ex[o + i]); }
+                s0 += e0 / D; s1 += e1 / D; near += e1 < e0;
+            }
+            printf("  exata, camada %2d: erro medio relativo CPU %.2e, placa %.2e; placa mais perto em %d de %d tokens\n", l, s0 / n / (mx > 0 ? mx : 1), s1 / n / (mx > 0 ? mx : 1), near, n);
+        }
+        double e0 = 0, e1 = 0;
+        for (int i = 0; i < V; i++) { e0 += fabs(lg0[i] - lgx[i]); e1 += fabs(lg[i] - lgx[i]); }
+        printf("q4bdiff exata: logits finais, diferenca media CPU %.3e, placa %.3e\n", e0 / V, e1 / V);
+        free(ex); free(lgx);
+    }
     int *jump = xalloc(n, sizeof(int)), nj = 0, ok = 1;
     for (int t = 0; t < n; t++) jump[t] = -1;
     double worst = 0.0;
