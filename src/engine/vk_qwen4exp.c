@@ -775,7 +775,7 @@ static int q4g_att_full(Model *m, int l, const float *Xb, float *out, int pos0, 
    sel [B][scap] / nsel; saida O [B][qd]. As linhas novas do cache (ja gravadas na CPU) sobem para o espelho; na ultima
    camada de atencao do lote, kvn avanca. Devolve 0 se nao da (fica na CPU) */
 static int q4g_att_n(Model *m, int l, const float *qq, const float *QG, const int *sel, const int *nsel, int scap, int pos0, int B, float *O, int card) {
-    if (!card && !(B == 1 && q4g.on && (q4_opt & QO_GPU) && !gpu.force_cpu && !cpu_exact)) return 0;      /* geracao com a placa: um token */
+    if (!card && !(B == 1 && q4g.on && (q4_opt & QO_GPU) && !gpu.force_cpu && !cpu_exact && !q4_dbg.x)) return 0;      /* geracao com a placa: um token (a passada da CPU do q4bdiff/q4check fica na CPU) */
     const Config *c = &m->cfg;
     const int nh = c->n_heads, hd = c->hd, qd = nh * hd, kvd = c->n_kv * hd;
     if (!q4g.batt || !(q4_opt & QO_BATT) || !q4g.att1 || B > q4g.nb || scap > 4096 || pos0 + B > q4g.kcap) return 0;
