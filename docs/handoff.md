@@ -5,26 +5,45 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
-## Update (2026-12-11, later): Qwen4 batch - card first for every dense product in VRAM
+## Update (2026-12-11, later): Qwen4 batch - card first (DeltaNet, attention core, q4mv products on the card)
 
 Owner directive: whatever fits on the card runs there; the CPU only takes what did not fit, in parallel with the card.
-First step (branch `worktree-agent-a2fe17064f7400b3b`): in the `qwen4exp` card batch, DeltaNet `z`, attention `k`/`v`
-and the mixer `up` products now go through `qd_mul` when their matrix is in VRAM in a batched format (they were kept on
-the CPU for overlap or after one measurement). Alpha/beta (few rows, no batched kernel) still run on the CPU, while the
-card computes `qkv`. Card-batch buffers grow to fit `up` (input rank, output R*d). Real Qwen4 on the RTX 3050: 170 of
-290 dense products of the batch on the card (the other 120 are in the `q4mv` format or not uploaded).
-Cold experts already overlap the card (`vk_moe_n` flushes the slot work, then runs `vk_moe_cold_cpu`).
+Branch `worktree-agent-a2fe17064f7400b3b`, not merged. Nothing was measured for speed.
 
-**Checked.** `qwen4exp_test.sh` passes (card batch: 168 dense products in 4 passes instead of 96, logits within 4e-5 of
-the Python reference). `q4bdiff` 512 tokens: 3.2e-5 relative before the first router near-tie (same as before), final
-argmax equal, final logits differ by 0.42 (largest 19.4); 277 of 512 tokens switch an expert (13 before), first at
-layer 9. Read: the card products are fp32 while the CPU path quantizes activations, so moving more products to the card
-moves the card batch further from the CPU batch; this was not checked against a third reference. Nothing measured for speed.
+**Moved to the card in the `qwen4exp` card batch:**
+- DeltaNet `z`, attention `k`/`v`, mixer `up` products (they were kept on the CPU for overlap).
+- DeltaNet recurrence, conv and state: `dn_seq` gained a `GSIG` variant (sigmoid output gate, `dn_seq_sig`), `dn_cstate`
+  updates the conv ring; it runs on the same state buffers as generation (`q4g.dn.st/ring`), so the state stays on the card
+  after a card batch (`q4g.loc`) and is only brought home before a CPU batch. `qd_mul_dev` (vk_qwen35d.c, shared hybrid
+  code) leaves a batched product in a card buffer without reading it back. `KATANA_Q4_BDN0=1` keeps it on the CPU.
+- Sparse attention core: new `att_sel.comp` (scores, softmax, V mix, sigmoid gate per (token, head)) over the positions
+  the indexer picked, against a card mirror of the KV cache. The mirror covers `actx = top_k + ratio` positions, or the
+  whole context when that fits without taking the minimum expert slots (`kcap`; 2052 on the 4 GB card). `KATANA_Q4_BATT0=1`.
+- Few-row matrices in the `q4mv` formats (router, mixer down/inject, alpha/beta): `q4mv.comp` now takes a row range and a
+  token per workgroup y (natural or transposed output); `ln_mul_alt` (mm_n.c) sends them there; alpha/beta go straight
+  into the DeltaNet batch buffer. `KATANA_Q4_BMV0=1`.
+- Batch scratch buffers borrow the product buffers (`vkqd.xin/y`) so the new parts take little VRAM from temporary slots.
 
-**Still on the CPU in the Qwen4 batch:** residual branches and mixer arithmetic, DeltaNet conv/recurrence/state
-(`dn_block_n`), sparse attention core and KV cache, n-grams, router top-k, alpha/beta and the `q4mv`-format matrices,
-cold experts (overlapped). Next: DeltaNet chunked kernels (`vkq.prep/chunk/state/norm`) parametrized for `qwen4exp`,
-batched sparse attention, a batched kernel for the `q4mv` formats, then the residual on the card.
+**Still on the CPU:** residual branches and mixer arithmetic (`q4_hc_job`), q/k norm + RoPE and KV-cache writes,
+indexer keys and top-k selection, router top-k, n-grams/PLE, BF16 matrices uploaded to the common path (no batched
+BF16 kernel in `mm.comp`), attention for positions past `kcap`, cold experts (they already overlap the card: `vk_moe_n`
+flushes the slot work before `vk_moe_cold_cpu`). Next: residual + mixers on the card (keep X on the card across layers),
+q/k prep and indexer on the card, a batched BF16 path.
+
+**Why q4bdiff showed 277 "jumps" once.** `q4bdiff` counts a token as jumped when its relative error passes 1e-3, not when
+the router really switches. New third reference `KATANA_BDIFF_EXACT=1` (CPU batch with float products, `cpu_exact`, now
+also honoured by the tiled kernels of `mm_n`): on 512 tokens the card batch is closer to the exact pass than the CPU
+batch at every layer (layer 0: CPU 2.2e-7, card 3.7e-8 mean relative error; layer 39: CPU 2.75e-6, card 3.9e-7; card
+closer in 511-512 of 512 tokens at every layer; final logits mean difference CPU 3.6e-3, card 5.5e-4). The CPU path
+quantizes activations; the card products are fp32 (split fp16). Repeated runs gave 1 jumped token; the 277 run was
+not reproduced (cold-expert order is run-dependent). Not a bug.
+
+**Checked.** `qwen4exp_test.sh` passes; the card-batch cases now require DeltaNet, attention core and q4mv batches on
+the card (tiny model: logits within 4e-5 of the Python reference). Real Qwen4 (`q4bdiff` 512 with the exact pass,
+`q4bench` 2718 + 64 greedy): DeltaNet + attention: final argmax equal, card closer to exact as above; greedy after the
+2718-token prompt, card batch against CPU batch: 63/65 same argmax with DeltaNet + attention, 64/65 with the q4mv
+batch too (65/65 and 64/65 before this branch); the q4bdiff numbers did not change with the q4mv batch (920 q4mv batch
+products in 512 tokens, 5060 in 2718).
 
 ## Update (2026-12-11): Qwen4 prompt batches use the card (hybrid) - small gain on the 4 GB card
 
