@@ -5,6 +5,29 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-11): Qwen3.6 (qwen35moe) - card first, CPU only for what did not fit
+
+Owner directive: whatever fits on the card goes there first; the CPU only takes what did not fit, in parallel with the card.
+Audit of `qwen35.c` / `vk_moe.c` for qwen35moe, and what changed (only `qwen35.c`; `vk_moe.c` untouched):
+- **Router of the one-token path was on the CPU** although its float32 weights were already in VRAM for the batch. Now the
+  `moe_router` kernel writes the logits after the FFN input in `vkg.xn` (sized `d + E`) and they come down in the same read
+  (`vkq.rt1`, `moe_lg_ext`); the CPU only picks the top-K and manages slots.
+- **Attention/KV went to the CPU by a fixed rule** (16-bit KV over 512 MB) and the KV check also reserved 8 temporary batch
+  slots. Both removed: attention and KV stay in VRAM whenever the minimum resident slots (K per layer) and the MoE buffers
+  still fit; temporary slots and extra slots are the remainder. `KATANA_QN_CPUATT=0/1` still forces. On the RTX 3050
+  (about 2.85 GB usable) even 4096 context does not fit next to 8 slots, so attention stays on the CPU there.
+- **Stays on the CPU, by design:** cold experts beyond resident/temporary slots (overlapped: one token with hot slots and the
+  next mixer through deferral; batch with resident and temporary slots), top-K/slot bookkeeping, the scalar shared-expert
+  gate, and attention + KV when they do not fit (serial: the next step depends on it).
+- New `katana bdiff <gguf> <text> [n] [ngen]`: CPU (token by token, exact products) against the card (batch graph) on the
+  same prompt, FFN input of every layer and token, final logits, then `ngen` greedy tokens from each path. The comparison is
+  `layer_diff` (cpu_kernels.c), the same rule as `q4bdiff`, which can call it instead of its own copy.
+Checked: tiny `--gpu` qwen35moe selftest (cold experts, CPU attention forced) OK; real Qwen3.6 results in the branch report
+(prompt layers agree within ~5e-4 before and after; greedy divergence at token 4 is the default deferral, `KATANA_MOE_DEFER=0`
+compared separately). Nothing was measured for speed.
+
+    KATANA_CTX=4096 tools/heavy.sh ./katana bdiff models/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf docs/handoff.md 512 64
+
 ## Update (2026-12-11): Qwen4 prompt batches use the card (hybrid) - small gain on the 4 GB card
 
 Branch `worktree-agent-a3f1e67bde3ca754a`, not merged. Until now every prompt token of `qwen4exp` went through the CPU
