@@ -704,7 +704,8 @@ static int q4g_kv_up(Model *m, int p0, int p1) { return q4g_kv_up_l(m, p0, p1, -
 /* nucleo da atencao esparsa de B tokens na placa (camada l): qq [B][qd] pronto, QG [B][2qd] (portao), posicoes escolhidas
    sel [B][scap] / nsel; saida O [B][qd]. As linhas novas do cache (ja gravadas na CPU) sobem para o espelho; na ultima
    camada de atencao do lote, kvn avanca. Devolve 0 se nao da (fica na CPU) */
-static int q4g_att_n(Model *m, int l, const float *qq, const float *QG, const int *sel, const int *nsel, int scap, int pos0, int B, float *O) {
+static int q4g_att_n(Model *m, int l, const float *qq, const float *QG, const int *sel, const int *nsel, int scap, int pos0, int B, float *O, int card) {
+    if (!card && !(B == 1 && q4g.on && (q4_opt & QO_GPU) && !gpu.force_cpu && !cpu_exact)) return 0;      /* geracao com a placa: um token */
     const Config *c = &m->cfg;
     const int nh = c->n_heads, hd = c->hd, qd = nh * hd, kvd = c->n_kv * hd;
     if (!q4g.batt || !(q4_opt & QO_BATT) || !q4g.att1 || B > q4g.nb || scap > 4096 || pos0 + B > q4g.kcap) return 0;

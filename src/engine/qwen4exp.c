@@ -45,7 +45,7 @@ static struct { float *x; int n0, n; } q4_dbg;  /* q4check: estado depois de cad
 /* lote com os produtos na placa (vk_qwen4exp.c): ligado pelo q4_batch durante o laco de camadas; os produtos do lote
    passam pelo ln_mul, que manda para a placa as matrizes que estao la num formato do produto em lote */
 static int q4_card;
-static int q4g_att_n(Model *m, int l, const float *qq, const float *QG, const int *sel, const int *nsel, int scap, int pos0, int B, float *O);
+static int q4g_att_n(Model *m, int l, const float *qq, const float *QG, const int *sel, const int *nsel, int scap, int pos0, int B, float *O, int card);
 static int q4g_moe_n(Model *m, const Layer *L, int l, const float *Xb, const float *LG, int B, float *out, XQ *xqs, int *prep);
 
 /* medida por parte (KATANA_Q4_PROF=1 ou q4bench): [0] lote (prompt), [1] um token (geracao) */
@@ -582,7 +582,9 @@ static void q4_att_core(Model *m, int l, const float *Xb, const float *QG, float
     if (sel_n < (size_t)B * scap) { free(sel); sel_n = (size_t)B * scap; sel = xalloc(sel_n, sizeof(int)); }
     Q4Aj j = { m, L, Q, IQ, qq, QG, O, sel, nsel, pos0, scap };
     pool_for(q4_sel_job, &j, B, 1);
-    if (!(q4_card && q4g_att_n(m, l, qq, QG, sel, nsel, scap, pos0, B, O))) pool_for(q4_att_job, &j, B * nh, 1);
+    /* nucleo na placa: no lote com a placa e na geracao com a placa (regime esparso: as posicoes que o indexador escolheu,
+       com o espelho do cache KV quando ele cobre o contexto) */
+    if (!q4g_att_n(m, l, qq, QG, sel, nsel, scap, pos0, B, O, q4_card)) pool_for(q4_att_job, &j, B * nh, 1);
     q4_tick(QP_ATC, tk);
 }
 static void q4_att(Model *m, int l, const float *Xb, float *out, int pos0, int B, XQ *xqs) {
