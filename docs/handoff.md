@@ -24,11 +24,22 @@ Branch `worktree-agent-a2fe17064f7400b3b`, not merged. Nothing was measured for 
   into the DeltaNet batch buffer. `KATANA_Q4_BMV0=1`.
 - Batch scratch buffers borrow the product buffers (`vkqd.xin/y`) so the new parts take little VRAM from temporary slots.
 
-**Still on the CPU:** residual branches and mixer arithmetic (`q4_hc_job`), q/k norm + RoPE and KV-cache writes,
-indexer keys and top-k selection, router top-k, n-grams/PLE, BF16 matrices uploaded to the common path (no batched
-BF16 kernel in `mm.comp`), attention for positions past `kcap`, cold experts (they already overlap the card: `vk_moe_n`
-flushes the slot work before `vk_moe_cold_cpu`). Next: residual + mixers on the card (keep X on the card across layers),
-q/k prep and indexer on the card, a batched BF16 path.
+**Later on the same branch:** the residual stays on the card for the whole card batch (`QO_BRES`: mixers by `q4hc` with
+one token per workgroup y, down+inject by the batched q4mv, `up` by `vk_mm_p` with the new `tr32` transpose; only the
+block input goes down and the block output goes up; n-grams and the layer-by-layer check move X down and up), `mm.comp`
+gained BF16 (WT 6, precise variants only) so the BF16 mixers go to the card (real Qwen4: 210 of 290 dense products in the
+batch; the rest are the q4mv-format matrices, now batched), and one-token generation uses `att_sel` in the sparse regime
+when the KV mirror covers the position (not on the 4 GB card: mirror = 2052 positions). Parts of the card batch are bits
+of `KATANA_Q4_OPT` (QO_BDN 512, QO_BATT 1024, QO_BMV 2048, QO_BRES 4096; `q4bench ... 255 8191` = CPU batch vs all).
+Real Qwen4, all parts on: `q4bdiff` 512 OK (card 1.2e-8 mean relative error from the exact pass at layer 39, CPU batch
+2.9e-5 in that run; final logits mean difference to exact: card 3.2e-5, CPU 5.0e-2), greedy after 2718 tokens 63/65.
+The number of jumped tokens between CPU and card batch varies run to run (1 to 288): the CPU batch itself flips router
+near-ties between runs; the card stays at the exact reference.
+
+**Still on the CPU:** block-input download per mixer read (q/k/DeltaNet products re-upload it), q/k norm + RoPE and KV
+writes (CPU cache stays the reference; rows are mirrored), indexer keys and top-k selection, router top-k, n-grams/PLE,
+attention past `kcap`, cold experts (overlapped). Next: q/k prep and KV write on the card, indexer and router top-k on
+the card, then keep the block input on the card for the products.
 
 **Why q4bdiff showed 277 "jumps" once.** `q4bdiff` counts a token as jumped when its relative error passes 1e-3, not when
 the router really switches. New third reference `KATANA_BDIFF_EXACT=1` (CPU batch with float products, `cpu_exact`, now
