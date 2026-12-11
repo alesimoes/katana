@@ -22,19 +22,20 @@ static struct { const Mat *w; int ok; } bf16_tab[4096];
 static int bf16_n, bf16_bad; static double bf16_max, bf16_min = 1e30; static long bf16_sub, bf16_tot;
 static int bf16_fits(const Mat *W, int rows, int cols) {
     for (int i = 0; i < bf16_n; i++) if (bf16_tab[i].w == W) return bf16_tab[i].ok;
-    double mx = 0.0, mn = 1e30; long sub = 0;
+    double mx = 0.0, mn = 1e30; long sub = 0; int naninf = 0;
     for (int r = 0; r < rows; r++) {
         const uint16_t *p = (const uint16_t *)(W->q + (size_t)r * W->stride);
         for (int k = 0; k < cols; k++) {
+            if ((p[k] & 0x7f80) == 0x7f80) { naninf = 1; continue; }      /* NaN/Inf pelos bits (o build usa -ffast-math) */
             uint32_t u = (uint32_t)p[k] << 16; float v; memcpy(&v, &u, 4); v = fabsf(v);
-            if (!(v <= mx)) mx = v;
+            if (v > mx) mx = v;
             if (v > 0.0f && v < mn) mn = v;
             sub += v > 0.0f && v < 6.1035e-5f;
         }
     }
     long nz = 0;
     for (int r = 0; r < rows; r++) { const uint16_t *p = (const uint16_t *)(W->q + (size_t)r * W->stride); for (int k = 0; k < cols; k++) nz += (p[k] & 0x7fff) != 0; }
-    const int ok = mx <= 65504.0 && sub * 100 <= nz;
+    const int ok = !naninf && mx <= 65504.0 && sub * 100 <= nz;
     if (bf16_n < 4096) { bf16_tab[bf16_n].w = W; bf16_tab[bf16_n++].ok = ok; }
     bf16_bad += !ok; bf16_sub += sub; bf16_tot += (long)rows * cols;
     if (mx > bf16_max) bf16_max = mx;
