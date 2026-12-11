@@ -56,6 +56,15 @@ for t in 0 1 2 3 4 5; do
   mmgt $t 64x64 64 64 2 2 & mmgt $t 64x32 64 32 2 2 & mmgt $t 64x16 64 16 2 1 &
   wait
 done
+# BF16 (6): so as variantes precisas (vk_mm_p: produto do lote do qwen4exp); o produto fp16 (vk_mm_raw) nao o aceita
+t=6
+mmx $t 64x64 64 64 4 2 xs 1 & mmx $t 64x32w4 64 32 4 1 xs 1 & mmx $t 64x16w4 64 16 4 1 xs 1 &
+mmx $t 64x64 64 64 4 2 ws 0 & mmx $t 64x32w4 64 32 4 1 ws 0 & mmx $t 64x16w4 64 16 4 1 ws 0 &
+mmg $t 64x64 64 64 2 2 & mmg $t 64x32 64 32 2 2 & mmg $t 64x16 64 16 2 1 &
+mmxt $t 64x64 64 64 4 2 xs 1 & mmxt $t 64x32w4 64 32 4 1 xs 1 & mmxt $t 64x16w4 64 16 4 1 xs 1 &
+mmxt $t 64x64 64 64 4 2 ws 0 & mmxt $t 64x32w4 64 32 4 1 ws 0 & mmxt $t 64x16w4 64 16 4 1 ws 0 &
+mmgt $t 64x64 64 64 2 2 & mmgt $t 64x32 64 32 2 2 & mmgt $t 64x16 64 16 2 1 &
+wait
 $G -V --target-env vulkan1.3 --vn cvt_spv -o cvt.h cvt.comp || exit 1
 # treino (katana train): produto em float32 com pesos lidos direto do GGUF; MODE e WT sao constantes de especializacao
 $G -V --target-env vulkan1.2 --vn tmm_spv -o tmm.h tmm.comp || exit 1

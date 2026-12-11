@@ -14,7 +14,7 @@ static struct {
 } vkqd;
 
 static int qd_gpu_ok(const Mat *W, int rows, int cols) {
-    return W->gbuf && gpu_mm_kind(W) && gpu_has(W) && W->gs == 1 && rows % 64 == 0 && cols % 64 == 0;
+    return W->gbuf && (gpu_mm_kind(W) || gpu_kind(W) == T_BF16) && gpu_has(W) && W->gs == 1 && rows % 64 == 0 && cols % 64 == 0;     /* BF16: so pelo vk_mm_p */
 }
 
 /* buffers do lote: entrada [win][P] e saida [wout][P] na VRAM e o rascunho transposto na CPU; devolve 0 sem memoria

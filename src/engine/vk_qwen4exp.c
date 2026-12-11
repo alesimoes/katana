@@ -523,7 +523,8 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
         q4g.bXb = q4g_buf((size_t)d * P * 4, &f6); q4g.bY = q4g_buf((size_t)d * P * 4, &f6);
         q4g.bU = q4g_buf(D * P * 4, &f6);
         q4g.bres = !f6;
-        if (!q4g.bres) fprintf(stderr, "qwen4exp: residual do lote na CPU (%s)\n", okr ? kvk_error() : "misturadores fora do q4mv");
+        if (!q4g.bres) fprintf(stderr, "qwen4exp: residual do lote na CPU (%s; tipos dos misturadores da camada 0: down %u, up %u, inject %u)\n",
+                               okr ? kvk_error() : "misturador fora do q4mv/produto em lote", q4g_t(&q->l[0].att.down), q4g_t(&q->l[0].att.up), q4g_t(&q->l[0].att.inj));
     }
     q4g.on = 1;
     fprintf(stderr, "GPU: Vulkan %s - qwen4exp, geracao: mixers e DeltaNet, atencao de %d camadas, roteador de %d, compartilhado de %d%s%s%s, %.0f MB, %d produtos nos kernels comuns e %d no q4mv (%.1f s)\n",
