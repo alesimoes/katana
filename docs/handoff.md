@@ -15,6 +15,14 @@ Nothing was measured for speed. Branch `worktree-agent-a2fe17064f7400b3b`.
 - BF16 range check in `qd_gpu_ok`: each BF16 matrix is scanned once (max |w|, smallest nonzero, fp16-subnormal count);
   above 65504 the matrix stays on the CPU. Real Qwen4: 40 matrices, max |w| 7.906, none out of range; 53368 of 83.9M
   weights fall in the fp16 subnormal range (absolute error <= ~3e-8 each).
+- Review fixes (one commit each): BF16 range both ends (max |w| and >1% fp16-subnormal fraction -> CPU), no useless
+  low part for BF16 in mm.comp; `KATANA_Q4_MVROWS=128` test case; q4bdiff CPU pass stays off the card; residual buffers
+  counted in the budget A (reserved before the slots, never below the minimum) and freed on failure; q4hc mode 1 out of
+  place; rank <= win check; cleanup. Consequence on the 4 GB card: only 5 MB remain above the 8 minimum slots, so the
+  residual buffers (~15 MB at P=128) no longer fit and the residual of the batch went back to the CPU. q4bdiff then
+  reports FALHOU on the 1e-4 pre-jump threshold (4.74e-4), but the exact pass shows the card closer to exact at every
+  layer (final logits mean diff to exact: card 1.47e-2, CPU 6.13e-2): CPU drift, not a card error. Open decision:
+  shrink/alias the residual buffers or give them priority over one minimum slot.
 - Still on the CPU in the batch: indexer keys and top-k, router top-k, and the block input X still goes down for the
   CPU-side products/router each block.
 
