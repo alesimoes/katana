@@ -273,9 +273,8 @@ static void q4_hc_read(Model *m, const Q4Hc *h, const float *X, int B, float *ou
     if ((q4_opt & QO_PAR) && B > 1) { j.fase = 2; pool_for(q4_hc_job, &j, B, 8); }
     else for (int i = 0; i < B * q->rank; i++) DN[i] = q4_silu(DN[i] / R);
     prep = 0;
-    /* up fica na CPU tambem no lote com a placa: entrada estreita e saida larga, a ida e volta custa mais que a conta
-       (medido no Qwen4: leitura dos ramos 3.2 -> 4.8 ms/token com ele na placa) */
-    ln_mul(0, U, &h->up, DN, xqs, &prep, B, D, q->rank);
+    /* com a placa: up vai para ela quando esta na VRAM (a placa primeiro, a CPU so com o que nao coube) */
+    ln_mul(q4_card, U, &h->up, DN, xqs, &prep, B, D, q->rank);
     j.fase = 1;
     pool_for(q4_hc_job, &j, B, 1);
     q4_tick(QP_HCR, tk);
@@ -583,11 +582,10 @@ static void q4_att(Model *m, int l, const float *Xb, float *out, int pos0, int B
     float *QG = q4_scr(8, (size_t)B * 2 * qd), *K = q4_scr(9, (size_t)B * kvd), *V = q4_scr(10, (size_t)B * kvd), *O = q4_scr(11, (size_t)B * qd);
     int prep = 0;
     double tk = q4_tick(-1, 0);
-    /* com a placa: ela faz o q (o maior) enquanto a CPU faz k e v */
-    const int snt = ln_mul_send(q4_card, QG, &L->wq, Xb, xqs, &prep, B, 2 * qd, d), qk = snt ? 0 : q4_card;
-    ln_mul(qk, K, &L->wk, Xb, xqs, &prep, B, kvd, d);
-    ln_mul(qk, V, &L->wv, Xb, xqs, &prep, B, kvd, d);
-    ln_mul_recv(snt, QG, B, 2 * qd);
+    /* com a placa: q, k e v na placa quando estao na VRAM; o que nao estiver vai pela CPU */
+    ln_mul(q4_card, QG, &L->wq, Xb, xqs, &prep, B, 2 * qd, d);
+    ln_mul(q4_card, K, &L->wk, Xb, xqs, &prep, B, kvd, d);
+    ln_mul(q4_card, V, &L->wv, Xb, xqs, &prep, B, kvd, d);
     q4_tick(QP_ATP, tk);
     q4_att_core(m, l, Xb, QG, K, V, O, pos0, B, xqs, &prep);
     tk = q4_tick(-1, 0);
@@ -747,11 +745,11 @@ static void q4_layer_ahead(Model *m, int l) {
     const size_t d = c->dim, D = q->R * d, E = c->n_expert, H = c->hidden, qd = (size_t)c->n_heads * c->hd;
     const Q4Hc *h[2] = { &q->l[l].att, &q->l[l].ffn };
     /* lote com a placa: as matrizes que o ln_mul manda para ela (o mesmo teste, qd_gpu_ok) nao tem as paginas lidas; as que
-       ficam na CPU mesmo estando na VRAM (up, z enquanto o qkv esta na placa) sao pedidas como antes */
+       ficam na CPU sao pedidas como antes */
 #define Q4_WILL(W, rows, cols) do { if (!(q4_card && qd_gpu_ok(W, (int)(rows), (int)(cols)))) q4_will(W, rows); } while (0)
-    for (int k = 0; k < 2; k++) { Q4_WILL(&h[k]->down, q->rank, D); q4_will(&h[k]->up, D); }
-    if (L->lin) { Q4_WILL(&L->wqkv, dn_channels(c), d); q4_will(&L->wz, c->ssm_inner); Q4_WILL(&L->wssm_out, d, c->ssm_inner); }
-    else { Q4_WILL(&L->wq, 2 * qd, d); Q4_WILL(&L->wo, d, qd); }
+    for (int k = 0; k < 2; k++) { Q4_WILL(&h[k]->down, q->rank, D); Q4_WILL(&h[k]->up, D, q->rank); }
+    if (L->lin) { Q4_WILL(&L->wqkv, dn_channels(c), d); Q4_WILL(&L->wz, c->ssm_inner, d); Q4_WILL(&L->wssm_out, d, c->ssm_inner); }
+    else { Q4_WILL(&L->wq, 2 * qd, d); Q4_WILL(&L->wk, (size_t)c->n_kv * c->hd, d); Q4_WILL(&L->wv, (size_t)c->n_kv * c->hd, d); Q4_WILL(&L->wo, d, qd); }
 #undef Q4_WILL
     q4_will(&L->eg[0], E * H); q4_will(&L->eu[0], E * H); q4_will(&L->ed[0], E * d);
     memset(q->seen + (size_t)l * E, 1, E);

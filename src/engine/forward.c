@@ -330,13 +330,16 @@ static void qn_layers_n(Model *m, int l0, int l1, int pos0, int B, float *X, con
         if (L->lin) {
             if (pos0 == 0 && !q) dn_reset(m, L);
             tk = q4_tick(-1, 0);
-            /* qwen4exp com a placa: ela faz o qkv (o maior) enquanto a CPU faz z, alpha e beta */
+            /* qwen4exp com a placa: tudo o que esta na VRAM num formato do lote vai para ela; a CPU so faz o que nao
+               cabe (alpha e beta: poucas linhas, fora do kernel) e faz isso enquanto a placa calcula o qkv */
             const int snt = q ? ln_mul_send(qd, P1, &L->wqkv, Xb, xqs, &prep, B, C, d) : (ln_mul(qd, P1, &L->wqkv, Xb, xqs, &prep, B, C, d), 0);
-            const int qz = snt ? 0 : qd;
-            ln_mul(qz, Z, &L->wz, Xb, xqs, &prep, B, inner, d);
-            ln_mul(qz, AL, &L->walpha, Xb, xqs, &prep, B, nv, d);
-            ln_mul(qz, BE, &L->wbeta, Xb, xqs, &prep, B, nv, d);
+            const int ga = qd && B <= vkqd.P && qd_gpu_ok(&L->walpha, nv, d), gb = qd && B <= vkqd.P && qd_gpu_ok(&L->wbeta, nv, d);
+            if (snt && !ga) ln_mul(0, AL, &L->walpha, Xb, xqs, &prep, B, nv, d);
+            if (snt && !gb) ln_mul(0, BE, &L->wbeta, Xb, xqs, &prep, B, nv, d);
             ln_mul_recv(snt, P1, B, C);
+            ln_mul(qd, Z, &L->wz, Xb, xqs, &prep, B, inner, d);
+            if (!snt || ga) ln_mul(qd, AL, &L->walpha, Xb, xqs, &prep, B, nv, d);
+            if (!snt || gb) ln_mul(qd, BE, &L->wbeta, Xb, xqs, &prep, B, nv, d);
             tk = q4_tick(QP_DNP, tk);
             if (qn_prof_on) pt1 = now_sec();
             dn_block_n(m, L, P1, Z, AL, BE, O, B, q ? (q4_opt & QO_DN) != 0 : !qd);

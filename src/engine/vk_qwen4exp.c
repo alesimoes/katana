@@ -237,6 +237,8 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
         for (int i = 0; i < 3; i++) if (ins[i] > win) win = ins[i];
         for (int l = 0; l < c->n_layers; l++)      /* down dos mixers no caminho comum, em qualquer camada (os tipos podem variar por camada) */
             if (qd_gpu_ok(&q->l[l].att.down, q->rank, (int)D) || qd_gpu_ok(&q->l[l].ffn.down, q->rank, (int)D)) win = win > D ? win : D;
+        for (int l = 0; l < c->n_layers; l++)      /* up dos mixers: entrada rank, saida D */
+            if (qd_gpu_ok(&q->l[l].att.up, (int)D, q->rank) || qd_gpu_ok(&q->l[l].ffn.up, (int)D, q->rank)) { wout = wout > D ? wout : D; win = win > (size_t)q->rank ? win : (size_t)q->rank; }
         for (int i = 0; i < 4; i++) if (outs[i] > wout) wout = outs[i];
 #define Q4G_MW(P) ((((H + 5 * d) * (P) + E * (P) + 128 + 2 * (P) * (K + 2)) * 4))
         const int moe_ok = K <= 16 && H % 64 == 0;
@@ -366,7 +368,8 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
         for (int l = 0; l < c->n_layers; l++) {
             const Layer *L = &m->layers[l];
             const Q4L *Q = &q->l[l];
-            nmm += qd_gpu_ok(&Q->att.down, q->rank, (int)D) + qd_gpu_ok(&Q->ffn.down, q->rank, (int)D);       /* up: sempre na CPU */
+            nmm += qd_gpu_ok(&Q->att.down, q->rank, (int)D) + qd_gpu_ok(&Q->ffn.down, q->rank, (int)D)
+                 + qd_gpu_ok(&Q->att.up, (int)D, q->rank) + qd_gpu_ok(&Q->ffn.up, (int)D, q->rank);
             ntot += 4;
             if (L->lin) { nmm += qd_gpu_ok(&L->wqkv, (int)C, (int)d) + qd_gpu_ok(&L->wz, c->ssm_inner, (int)d) + qd_gpu_ok(&L->wssm_out, (int)d, c->ssm_inner); ntot += 3; }
             else { nmm += qd_gpu_ok(&L->wq, 2 * (int)qd, (int)d) + qd_gpu_ok(&L->wk, (int)kvd, (int)d) + qd_gpu_ok(&L->wv, (int)kvd, (int)d) + qd_gpu_ok(&L->wo, (int)d, (int)qd); ntot += 4; }
