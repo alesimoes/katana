@@ -4,8 +4,9 @@ cd "$(dirname "$0")"
 G=/c/source/katana/ref/vk/glslang/bin/glslang.exe
 [ -x "$G" ] || G=$(command -v glslang || command -v glslangValidator)
 # qwen4exp: produto de um token nos formatos do GGUF, mixers do residual, passo do DeltaNet com portao sigmoide
-for n in q4mv q4hc; do $G -V --target-env vulkan1.2 --vn ${n}_spv -o ${n}.h ${n}.comp || exit 1; done
+for n in q4mv q4hc tr32; do $G -V --target-env vulkan1.2 --vn ${n}_spv -o ${n}.h ${n}.comp || exit 1; done
 $G -V --target-env vulkan1.2 -DGSIG --vn dn_step_sig_spv -o dn_step_sig.h dn_step.comp || exit 1
+$G -V --target-env vulkan1.2 -DGSIG --vn dn_seq_sig_spv -o dn_seq_sig.h dn_seq.comp || exit 1
 for n in mv_f32 mv_bf16 mv_q8 mv_q4k mv_q5k mv_q6k mv_q2k mv_q51 rms_wg moe_sum moe_sum_rms moe_router lr_a lr_b; do
   $G -V --target-env vulkan1.2 --vn ${n}_spv -o ${n}.h ${n}.comp || exit 1
 done
@@ -14,6 +15,9 @@ $G -V --target-env vulkan1.2 -DX16 --vn lr_a16_spv -o lr_a16.h lr_a.comp || exit
 $G -V --target-env vulkan1.2 -DKV16=0 --vn att1f_kv32_spv -o att1f_kv32.h att1f.comp || exit 1
 $G -V --target-env vulkan1.2 -DKV16=1 --vn att1f_kv16_spv -o att1f_kv16.h att1f.comp || exit 1
 $G -V --target-env vulkan1.2 --vn att1r_spv -o att1r.h att1r.comp || exit 1
+$G -V --target-env vulkan1.2 -DKV16=0 --vn att_sel_kv32_spv -o att_sel_kv32.h att_sel.comp || exit 1
+$G -V --target-env vulkan1.2 -DKV16=1 --vn att_sel_kv16_spv -o att_sel_kv16.h att_sel.comp || exit 1
+$G -V --target-env vulkan1.2 -DKV16=0 --vn att_isel_spv -o att_isel.h att_isel.comp || exit 1
 # ---- prompt em lote (Vulkan): produto em matriz cooperativa (mm.comp), so as variantes que o motor usa
 # tipos WT: 0 Q4_K, 1 Q6_K, 2 Q5_K, 3 Q8_0, 4 F32, 5 Q5_1 exato; ladrilhos: 64x64 (2x2), 64x32w4 e 64x16w4 (4 subgrupos, sem glu),
 # 64x32 e 64x16 (com glu). No 64x64 plano 4x2 subgrupos e no 64x32 glu 2x2: cada subgrupo fica com
@@ -53,6 +57,15 @@ for t in 0 1 2 3 4 5; do
   mmgt $t 64x64 64 64 2 2 & mmgt $t 64x32 64 32 2 2 & mmgt $t 64x16 64 16 2 1 &
   wait
 done
+# BF16 (6): so as variantes precisas (vk_mm_p: produto do lote do qwen4exp); o produto fp16 (vk_mm_raw) nao o aceita
+t=6
+mmx $t 64x64 64 64 4 2 xs 1 & mmx $t 64x32w4 64 32 4 1 xs 1 & mmx $t 64x16w4 64 16 4 1 xs 1 &
+mmx $t 64x64 64 64 4 2 ws 0 & mmx $t 64x32w4 64 32 4 1 ws 0 & mmx $t 64x16w4 64 16 4 1 ws 0 &
+mmg $t 64x64 64 64 2 2 & mmg $t 64x32 64 32 2 2 & mmg $t 64x16 64 16 2 1 &
+mmxt $t 64x64 64 64 4 2 xs 1 & mmxt $t 64x32w4 64 32 4 1 xs 1 & mmxt $t 64x16w4 64 16 4 1 xs 1 &
+mmxt $t 64x64 64 64 4 2 ws 0 & mmxt $t 64x32w4 64 32 4 1 ws 0 & mmxt $t 64x16w4 64 16 4 1 ws 0 &
+mmgt $t 64x64 64 64 2 2 & mmgt $t 64x32 64 32 2 2 & mmgt $t 64x16 64 16 2 1 &
+wait
 $G -V --target-env vulkan1.3 --vn cvt_spv -o cvt.h cvt.comp || exit 1
 # treino (katana train): produto em float32 com pesos lidos direto do GGUF; MODE e WT sao constantes de especializacao
 $G -V --target-env vulkan1.2 --vn tmm_spv -o tmm.h tmm.comp || exit 1

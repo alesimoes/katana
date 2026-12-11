@@ -5,6 +5,105 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-11, latest): Qwen4 batch - whole attention on the card, BF16 range check
+
+Nothing was measured for speed. Branch `worktree-agent-a2fe17064f7400b3b`.
+- Whole attention of the card batch on the card (`q4g_att_full`, bit `QO_BATT`): q/gate, k, v by the batched product,
+  per-head norm + partial RoPE + KV write into the card mirror by the shared `qkv_post` shader (q read with stride 2*hd),
+  core by `att_sel` in transposed mode, output by `vk_mm_p`. The CPU keeps only the indexer (block keys and top-k
+  selection) and copies the new KV rows back to the CPU cache (generation and CPU paths read it).
+- BF16 range check in `qd_gpu_ok`: each BF16 matrix is scanned once (max |w|, smallest nonzero, fp16-subnormal count);
+  above 65504 the matrix stays on the CPU. Real Qwen4: 40 matrices, max |w| 7.906, none out of range; 53368 of 83.9M
+  weights fall in the fp16 subnormal range (absolute error <= ~3e-8 each).
+- Review fixes (one commit each): BF16 range both ends (max |w| and >1% fp16-subnormal fraction -> CPU), no useless
+  low part for BF16 in mm.comp; `KATANA_Q4_MVROWS=128` test case; q4bdiff CPU pass stays off the card; residual buffers
+  counted in the budget A (reserved before the slots, never below the minimum) and freed on failure; q4hc mode 1 out of
+  place; rank <= win check; cleanup. Consequence on the 4 GB card: only 5 MB remain above the 8 minimum slots, so the
+  residual buffers (~15 MB at P=128) no longer fit and the residual of the batch went back to the CPU. q4bdiff then
+  reports FALHOU on the 1e-4 pre-jump threshold (4.74e-4), but the exact pass shows the card closer to exact at every
+  layer (final logits mean diff to exact: card 1.47e-2, CPU 6.13e-2): CPU drift, not a card error. Open decision:
+  shrink/alias the residual buffers or give them priority over one minimum slot.
+- Then: residual buffers borrow batch buffers (bN in bw, bU in vkqd.xin, Xb in vkqd.y, Y in bN when sizes allow); what
+  remains is counted in A and the card batch is halved until it fits. On the 4 GB card the batch first went 128 -> 32 (now 64, see the review fixes below) (3.1 MB
+  own; only 2 MB above the minimum slots); the budget line says where the residual is. q4bdiff with
+  KATANA_BDIFF_EXACT=1 now judges the card against the exact reference (not farther than the CPU per layer and in the
+  logits, card layer error <= 1e-4, logits mean <= 5e-2, argmax of the exact); OK on real Qwen4 (logits mean to exact:
+  card 2.60e-2, CPU 1.03e-1).
+  Cost of the batch of 32 (accepted): 4x the passes for products, DeltaNet, attention and experts, and one temporary
+  expert slot fewer (1 instead of 2). Sub-blocking the residual math (P_res) does not avoid it: bX is the residual
+  state of all B tokens across all layers (D*P*4 = 4 MB at P=128), and that alone exceeds the 2 MB left above the
+  minimum slots.
+- Second Fable review fixed (one commit each): `q4g_res_own` counted bX twice; the residual is decided together with P
+  before any batch buffer (bits, mixer formats, own part and the other batch buffers in the account), so nothing is
+  shrunk after allocation; NaN/Inf in `bf16_fits` by exponent bits; whole attention needs `bw >= d` and keeps the
+  `qd_in` (prep bit 2); q/k/v outside the batched product go up transposed, so whole attention also runs with the
+  residual on the card (new test case); q4bdiff with the exact reference adds a per token-layer bound (card <= 4x CPU
+  + 1e-3), shows the worst token, and requires whole attention and residual to have run when enabled and possible.
+  Real Qwen4 on the 4 GB card now: batch of 64 (not 32), residual on the card (4.1 MB own), experts in slots with 5
+  temporary slots; q4bdiff OK (logits mean to exact: card 1.21e-2, CPU 1.03e-1; 0 token-layers over the bound).
+- Indexer of the card batch on the card (`att_isel.comp`): per token, indexer q with per-head norm and RoPE, block scores
+  (sum over heads of max(0, q.k)), causal top-k with the CPU tie rule (lower index wins), positions written straight into
+  the `att_sel` inputs; the CPU only builds the block keys (few rows) and uploads them. Checked against the CPU selection
+  in q4bdiff: tiny model 400 token-layers with real top-k, 0 differences; real Qwen4 5120 token-layers, 0 differences
+  (at 512 tokens the budget still covers everything, so the real run exercises only the trivial branch). Router top-k
+  stays on the CPU on purpose: it lives in the routing shared with qwen35moe (`vk_moe_n`) and the ids must come down
+  for the cold experts anyway.
+- Block input X: after the residual read, `tr32` writes it transposed into the products input on the card (`vkqd.pre`,
+  one-shot for the next `qd_in`), so the block's first products no longer transpose and upload it from the CPU. X still
+  goes down once per block (CPU consumers: indexer, router scores to the CPU routing, cold experts). No VRAM freed, so
+  the batch size was not changed by it. The indexer top-k moved to the card later (below); router top-k stays on the CPU.
+- Still on the CPU in the batch (current): the indexer block keys (few rows, uploaded), router top-k (shared `vk_moe_n`
+  routing; ids must come down for the cold experts), n-grams/PLE, attention past `kcap`, cold experts (in parallel),
+  and one download of the block input per block for those CPU consumers.
+
+## Update (2026-12-11, later): Qwen4 batch - card first (DeltaNet, attention core, q4mv products on the card)
+
+Owner directive: whatever fits on the card runs there; the CPU only takes what did not fit, in parallel with the card.
+Branch `worktree-agent-a2fe17064f7400b3b`, not merged. Nothing was measured for speed.
+
+**Moved to the card in the `qwen4exp` card batch:**
+- DeltaNet `z`, attention `k`/`v`, mixer `up` products (they were kept on the CPU for overlap).
+- DeltaNet recurrence, conv and state: `dn_seq` gained a `GSIG` variant (sigmoid output gate, `dn_seq_sig`), `dn_cstate`
+  updates the conv ring; it runs on the same state buffers as generation (`q4g.dn.st/ring`), so the state stays on the card
+  after a card batch (`q4g.loc`) and is only brought home before a CPU batch. `qd_mul_dev` (vk_qwen35d.c, shared hybrid
+  code) leaves a batched product in a card buffer without reading it back. Bit `QO_BDN` (512) of `KATANA_Q4_OPT`.
+- Sparse attention core: new `att_sel.comp` (scores, softmax, V mix, sigmoid gate per (token, head)) over the positions
+  the indexer picked, against a card mirror of the KV cache. The mirror covers `actx = top_k + ratio` positions, or the
+  whole context when that fits without taking the minimum expert slots (`kcap`; 2052 on the 4 GB card). Bit `QO_BATT` (1024).
+- Few-row matrices in the `q4mv` formats (router, mixer down/inject, alpha/beta): `q4mv.comp` now takes a row range and a
+  token per workgroup y (natural or transposed output); `ln_mul_alt` (mm_n.c) sends them there; alpha/beta go straight
+  into the DeltaNet batch buffer. Bit `QO_BMV` (2048); the residual on the card is `QO_BRES` (4096).
+- Batch scratch buffers borrow the product buffers (`vkqd.xin/y`) so the new parts take little VRAM from temporary slots.
+
+**Later on the same branch:** the residual stays on the card for the whole card batch (`QO_BRES`: mixers by `q4hc` with
+one token per workgroup y, down+inject by the batched q4mv, `up` by `vk_mm_p` with the new `tr32` transpose; only the
+block input goes down and the block output goes up; n-grams and the layer-by-layer check move X down and up), `mm.comp`
+gained BF16 (WT 6, precise variants only) so the BF16 mixers go to the card (real Qwen4: 210 of 290 dense products in the
+batch; the rest are the q4mv-format matrices, now batched), and one-token generation uses `att_sel` in the sparse regime
+when the KV mirror covers the position (not on the 4 GB card: mirror = 2052 positions). Parts of the card batch are bits
+of `KATANA_Q4_OPT` (QO_BDN 512, QO_BATT 1024, QO_BMV 2048, QO_BRES 4096; `q4bench ... 255 8191` = CPU batch vs all).
+Real Qwen4, all parts on: `q4bdiff` 512 OK (card 1.2e-8 mean relative error from the exact pass at layer 39, CPU batch
+2.9e-5 in that run; final logits mean difference to exact: card 3.2e-5, CPU 5.0e-2), greedy after 2718 tokens 63/65.
+The number of jumped tokens between CPU and card batch varies run to run (1 to 288): the CPU batch itself flips router
+near-ties between runs; the card stays at the exact reference.
+
+**Still on the CPU at that point** (superseded by the sections above: q/k prep, KV write, indexer top-k and the block input
+for the products have since moved to the card).
+
+**Why q4bdiff showed 277 "jumps" once.** `q4bdiff` counts a token as jumped when its relative error passes 1e-3, not when
+the router really switches. New third reference `KATANA_BDIFF_EXACT=1` (CPU batch with float products, `cpu_exact`, now
+also honoured by the tiled kernels of `mm_n`): on 512 tokens the card batch is closer to the exact pass than the CPU
+batch at every layer (layer 0: CPU 2.2e-7, card 3.7e-8 mean relative error; layer 39: CPU 2.75e-6, card 3.9e-7; card
+closer in 511-512 of 512 tokens at every layer; final logits mean difference CPU 3.6e-3, card 5.5e-4). The CPU path
+quantizes activations; the card products are fp32 (split fp16). Repeated runs gave 1 jumped token; the 277 run was
+not reproduced (cold-expert order is run-dependent). Not a bug.
+
+**Checked.** `qwen4exp_test.sh` passes; the card-batch cases now require DeltaNet, attention core and q4mv batches on
+the card (tiny model: logits within 4e-5 of the Python reference). Real Qwen4 (`q4bdiff` 512 with the exact pass,
+`q4bench` 2718 + 64 greedy): DeltaNet + attention: final argmax equal, card closer to exact as above; greedy after the
+2718-token prompt, card batch against CPU batch: 63/65 same argmax with DeltaNet + attention, 64/65 with the q4mv
+batch too (65/65 and 64/65 before this branch); the q4bdiff numbers did not change with the q4mv batch (920 q4mv batch
+products in 512 tokens, 5060 in 2718).
 ## Update (2026-12-11): Qwen3.6 (qwen35moe) - card first, CPU only for what did not fit
 
 Owner directive: whatever fits on the card goes there first; the CPU only takes what did not fit, in parallel with the card.

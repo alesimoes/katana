@@ -42,10 +42,35 @@ python3 tools/tinymodel/qwen4exp_ref.py "$D" --seed 3 --n 40 --mm --fused >/dev/
 for e in "X=0" "KATANA_EXPERT_MB=4" "KATANA_EXPERT_MB=4 KATANA_VK_COLDT=4"; do
   env -u KATANA_CPU KATANA_Q4_MVROWS=64 $e ./katana q4check "$D/q4-00001-of-00002.gguf" "$D/ref.bin" >"$D/gpu.out" 2>&1
   if ! grep -q "GPU: Vulkan" "$D/gpu.out"; then echo "sem placa: teste do lote na placa ($e) pulado, ok"
-  elif grep -q "q4check: OK" "$D/gpu.out" && grep -q "lote na placa: 65 tokens em 4 passadas, 96 produtos densos; especialistas: 1[0-9]* pares na placa" "$D/gpu.out"; then
+  elif grep -q "q4check: OK" "$D/gpu.out" && grep -q "lote na placa: 65 tokens em 4 passadas, 232 produtos densos; especialistas: 1[0-9]* pares na placa" "$D/gpu.out" && grep -q "DeltaNet na placa em [1-9]" "$D/gpu.out" && grep -q "nucleo da atencao na placa em [1-9].* [1-9][0-9]* produtos q4mv em lote; atencao toda na placa em [1-9]" "$D/gpu.out"; then
     echo "lote na placa ($e): ok, $(grep -o 'especialistas: .* na CPU' "$D/gpu.out")"
   else echo "lote na placa ($e): FALHOU"; fail=1; fi
 done
+# residual do lote na placa: sem KATANA_Q4_MVROWS os misturadores ficam no q4mv e o residual (X) fica na placa no lote todo
+env -u KATANA_CPU ./katana q4check "$D/q4-00001-of-00002.gguf" "$D/ref.bin" >"$D/gpu.out" 2>&1
+if ! grep -q "GPU: Vulkan" "$D/gpu.out"; then echo "sem placa: teste do residual do lote na placa pulado, ok"
+elif grep -q "q4check: OK" "$D/gpu.out" && grep -q "residual na placa em [1-9]" "$D/gpu.out"; then echo "residual do lote na placa: ok"
+else echo "residual do lote na placa: FALHOU"; fail=1; fi
+# indexador do lote na placa (notas e top-k causal): as mesmas posicoes que a CPU escolhe, token a token
+env -u KATANA_CPU KATANA_Q4_MVROWS=64 ./katana q4bdiff "$D/q4-00001-of-00002.gguf" LICENSE 200 >"$D/gpu.out" 2>&1
+if ! grep -q "GPU: Vulkan" "$D/gpu.out"; then echo "sem placa: teste do indexador na placa pulado, ok"
+elif grep -q "q4bdiff: OK" "$D/gpu.out" && grep -q "indexador conferido com a CPU em [1-9][0-9]* tokens-camada, 0 com posicoes diferentes" "$D/gpu.out"; then echo "indexador do lote na placa: ok"
+else echo "indexador do lote na placa: FALHOU"; fail=1; fi
+# a combinacao real: atencao toda na placa (k/v fora do produto em lote sobem transpostos) junto com o residual na placa
+env -u KATANA_CPU KATANA_Q4_MVROWS=128 ./katana q4bdiff "$D/q4-00001-of-00002.gguf" LICENSE 200 >"$D/gpu.out" 2>&1
+if ! grep -q "GPU: Vulkan" "$D/gpu.out"; then echo "sem placa: teste da atencao com o residual na placa pulado, ok"
+elif grep -q "q4bdiff: OK" "$D/gpu.out" && grep -q "atencao toda na placa em [1-9]" "$D/gpu.out" && grep -q "residual na placa em [1-9]" "$D/gpu.out"; then echo "atencao toda e residual na placa juntos: ok"
+else echo "atencao toda e residual na placa juntos: FALHOU"; fail=1; fi
+# lote com a placa seguido de lote com a placa sem o residual (bits 8191 e 4095): a entrada pronta de um lote nao vale no outro
+env -u KATANA_CPU ./katana q4bench "$D/q4-00001-of-00002.gguf" LICENSE 200 4 8191 4095 2 >"$D/gpu.out" 2>&1
+if ! grep -q "GPU: Vulkan" "$D/gpu.out"; then echo "sem placa: teste de lotes seguidos pulado, ok"
+elif grep -o "argmax igual [0-9]*/[0-9]*" "$D/gpu.out" | awk -F'[ /]' '$3 != $4 { bad = 1 } END { exit bad || NR == 0 }'; then echo "lotes seguidos com e sem o residual na placa: ok"
+else echo "lotes seguidos com e sem o residual na placa: FALHOU"; fail=1; fi
+# KATANA_Q4_MVROWS=128: o up dos misturadores sai do q4mv e vai pelo produto em lote (tr32 -> vk_mm_p -> tr32 no q4g_hcr_n)
+env -u KATANA_CPU KATANA_Q4_MVROWS=128 ./katana q4check "$D/q4-00001-of-00002.gguf" "$D/ref.bin" >"$D/gpu.out" 2>&1
+if ! grep -q "GPU: Vulkan" "$D/gpu.out"; then echo "sem placa: teste do residual com up no produto em lote pulado, ok"
+elif grep -q "q4check: OK" "$D/gpu.out" && grep -q "residual na placa em [1-9]" "$D/gpu.out"; then echo "residual do lote na placa (up no produto em lote): ok"
+else echo "residual do lote na placa (up no produto em lote): FALHOU"; fail=1; fi
 # todas as regras da referencia, uma errada por vez: o teste precisa falhar
 for m in nosparse rowpos noeos silu nodilation meaninject notile norelu; do
   python3 tools/tinymodel/qwen4exp_ref.py "$D" --seed 1 --mutate $m >/dev/null || fail=1

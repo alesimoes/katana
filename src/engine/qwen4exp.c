@@ -45,6 +45,8 @@ static struct { float *x; int n0, n; } q4_dbg;  /* q4check: estado depois de cad
 /* lote com os produtos na placa (vk_qwen4exp.c): ligado pelo q4_batch durante o laco de camadas; os produtos do lote
    passam pelo ln_mul, que manda para a placa as matrizes que estao la num formato do produto em lote */
 static int q4_card;
+static int q4g_att_full(Model *m, int l, const float *Xb, float *out, int pos0, int B, XQ *xqs);
+static int q4g_att_n(Model *m, int l, const float *qq, const float *QG, const int *sel, const int *nsel, int scap, int pos0, int B, float *O, int card);
 static int q4g_moe_n(Model *m, const Layer *L, int l, const float *Xb, const float *LG, int B, float *out, XQ *xqs, int *prep);
 
 /* medida por parte (KATANA_Q4_PROF=1 ou q4bench): [0] lote (prompt), [1] um token (geracao) */
@@ -251,12 +253,19 @@ static void q4_hc_job(void *cx, int t0, int t1) {
     }
 }
 static void *q4_scr(int id, size_t n) {       /* rascunhos que so crescem */
-    static float *p[40]; static size_t cap[40];      /* ids 0..39 (o vk_qwen4exp usa ate 33) */
+    static float *p[40]; static size_t cap[40];      /* ids 0..39 (o vk_qwen4exp usa ate 35) */
     if (cap[id] < n) { free(p[id]); p[id] = xalloc(n, sizeof(float)); cap[id] = n; }
     return p[id];
 }
 /* out [B][d]: entrada do bloco; inj [B][R]: peso da saida em cada ramo (NULL no mixer final) */
+static int q4_res_card(void);
+static int q4_hcr_card(Model *m, const Q4Hc *h, int B, float *out);
+static void q4_hcw_card(Model *m, const float *y, int B);
 static void q4_hc_read(Model *m, const Q4Hc *h, const float *X, int B, float *out, float *inj) {
+    if (inj && q4_res_card()) {     /* residual na placa: X esta la */
+        if (!q4_hcr_card(m, h, B, out)) die("qwen4exp: misturador fora da placa com o residual nela");
+        return;
+    }
     const Q4 *q = m->q4;
     const int d = m->cfg.dim, R = q->R, D = R * d;
     static XQ xqs[Q4_BMAX];
@@ -273,9 +282,8 @@ static void q4_hc_read(Model *m, const Q4Hc *h, const float *X, int B, float *ou
     if ((q4_opt & QO_PAR) && B > 1) { j.fase = 2; pool_for(q4_hc_job, &j, B, 8); }
     else for (int i = 0; i < B * q->rank; i++) DN[i] = q4_silu(DN[i] / R);
     prep = 0;
-    /* up fica na CPU tambem no lote com a placa: entrada estreita e saida larga, a ida e volta custa mais que a conta
-       (medido no Qwen4: leitura dos ramos 3.2 -> 4.8 ms/token com ele na placa) */
-    ln_mul(0, U, &h->up, DN, xqs, &prep, B, D, q->rank);
+    /* com a placa: up vai para ela quando esta na VRAM (a placa primeiro, a CPU so com o que nao coube) */
+    ln_mul(q4_card, U, &h->up, DN, xqs, &prep, B, D, q->rank);
     j.fase = 1;
     pool_for(q4_hc_job, &j, B, 1);
     q4_tick(QP_HCR, tk);
@@ -291,7 +299,9 @@ static void q4_hcw_job(void *cx, int t0, int t1) {
             for (int i = 0; i < d; i++) x[i] += w * o[i];
         }
 }
+static Model *q4_resm;      /* modelo do lote com o residual na placa (q4_batch) */
 static void q4_hc_write(const Q4 *q, float *X, const float *y, const float *inj, int B, int d) {
+    if (q4_res_card()) { q4_hcw_card(q4_resm, y, B); return; }
     Q4Wj j = { q, X, y, inj, d };
     if (q4_opt & QO_PAR) pool_for(q4_hcw_job, &j, B, 2); else q4_hcw_job(&j, 0, B);
 }
@@ -528,7 +538,8 @@ static void q4_attn_job(void *cx, int t0, int t1) {
 }
 /* chaves: q/k com norma e RoPE (qq, K), k e v no cache KV, chave do indice (IK somada no bloco; bloco completo vira chave).
    Separado do nucleo: a atencao de um token na placa (regime em que o indice ve tudo) so precisa disto na CPU */
-static void q4_att_keys(Model *m, int l, const float *Xb, const float *QG, float *K, const float *V, float *qq, int pos0, int B, XQ *xqs, int *prep) {
+/* kv = 0: q/k ja passaram pela norma e RoPE e o cache ja foi gravado (lote com a atencao toda na placa): so o indice */
+static void q4_att_keys_kv(Model *m, int l, const float *Xb, const float *QG, float *K, const float *V, float *qq, int pos0, int B, XQ *xqs, int *prep, int kv) {
     const Config *c = &m->cfg;
     Q4 *q = m->q4;
     const Layer *L = &m->layers[l];
@@ -537,10 +548,10 @@ static void q4_att_keys(Model *m, int l, const float *Xb, const float *QG, float
     float *IK = q4_scr(14, (size_t)B * ih);
     ln_mul(q4_card, IK, &Q->ik, Xb, xqs, prep, B, ih, d);
     Q4Nj nj = { m, L, QG, qq, K, pos0 };
-    if ((q4_opt & QO_PAR) && B > 1) pool_for(q4_attn_job, &nj, B, 1); else q4_attn_job(&nj, 0, B);
+    if (kv) { if ((q4_opt & QO_PAR) && B > 1) pool_for(q4_attn_job, &nj, B, 1); else q4_attn_job(&nj, 0, B); }
     for (int t = 0; t < B; t++) {
         const int pos = pos0 + t;
-        qn_kv_put(m, L, pos, K + (size_t)t * kvd, V + (size_t)t * kvd);
+        if (kv) qn_kv_put(m, L, pos, K + (size_t)t * kvd, V + (size_t)t * kvd);
         /* indice: soma as k cruas do bloco; bloco completo vira chave (media, norma, RoPE da primeira posicao) */
         float *acc = q->iacc + (size_t)Q->ia * ih;
         if (pos % q->ratio == 0) memset(acc, 0, ih * sizeof(float));
@@ -552,6 +563,38 @@ static void q4_att_keys(Model *m, int l, const float *Xb, const float *QG, float
             q4_rope(m, key, pos - (q->ratio - 1));
         }
     }
+}
+static void q4_att_keys(Model *m, int l, const float *Xb, const float *QG, float *K, const float *V, float *qq, int pos0, int B, XQ *xqs, int *prep) {
+    q4_att_keys_kv(m, l, Xb, QG, K, V, qq, pos0, B, xqs, prep, 1);
+}
+/* indexador na CPU sobre as chaves ja prontas (conferencia do indexador da placa): sel [B][scap], nsel [B] */
+#define Q4_TOKFLOOR 5e-2      /* piso por token do q4bdiff com a exata (erro relativo ao proprio token) */
+static void q4_sel_cpu(Model *m, int l, const float *Xb, int pos0, int B, XQ *xqs, int *sel, int *nsel, int scap) {
+    Q4 *q = m->q4;
+    const Q4L *Q = &q->l[l];
+    float *IQ = xalloc((size_t)B * q->in * q->ihd, 4);
+    int p = 0;
+    mm_n(IQ, &Q->iq, Xb, xqs, &p, B, q->in * q->ihd, m->cfg.dim);
+    Q4Aj j = { m, &m->layers[l], Q, IQ, NULL, NULL, NULL, sel, nsel, pos0, scap };
+    pool_for(q4_sel_job, &j, B, 1);
+    free(IQ);
+}
+/* indexador do lote com a atencao na placa: chaves do indice e posicoes escolhidas (sel [B][*scap], nsel) */
+static int *q4_att_index(Model *m, int l, const float *Xb, int pos0, int B, XQ *xqs, int *prep, int *scap_out, int **nsel_out) {
+    Q4 *q = m->q4;
+    const Q4L *Q = &q->l[l];
+    const int d = m->cfg.dim, ih = q->ihd;
+    float *IQ = q4_scr(13, (size_t)B * q->in * ih);
+    ln_mul(q4_card, IQ, &Q->iq, Xb, xqs, prep, B, q->in * ih, d);
+    q4_att_keys_kv(m, l, Xb, NULL, NULL, NULL, NULL, pos0, B, xqs, prep, 0);
+    int scap = q->ibudget + q->ratio;
+    if (pos0 + B < scap) scap = pos0 + B;
+    static int *sel; static size_t sel_n; static int nsel[Q4_BMAX];
+    if (sel_n < (size_t)B * scap) { free(sel); sel_n = (size_t)B * scap; sel = xalloc(sel_n, sizeof(int)); }
+    Q4Aj j = { m, &m->layers[l], Q, IQ, NULL, NULL, NULL, sel, nsel, pos0, scap };
+    pool_for(q4_sel_job, &j, B, 1);
+    *scap_out = scap; *nsel_out = nsel;
+    return sel;
 }
 /* nucleo: QG/K/V ja projetados -> O [B][qd]; prep: se Xb ja esta quantizado em xqs (NULL = nao) */
 static void q4_att_core(Model *m, int l, const float *Xb, const float *QG, float *K, const float *V, float *O, int pos0, int B, XQ *xqs, int *prep_) {
@@ -573,7 +616,9 @@ static void q4_att_core(Model *m, int l, const float *Xb, const float *QG, float
     if (sel_n < (size_t)B * scap) { free(sel); sel_n = (size_t)B * scap; sel = xalloc(sel_n, sizeof(int)); }
     Q4Aj j = { m, L, Q, IQ, qq, QG, O, sel, nsel, pos0, scap };
     pool_for(q4_sel_job, &j, B, 1);
-    pool_for(q4_att_job, &j, B * nh, 1);
+    /* nucleo na placa: no lote com a placa e na geracao com a placa (regime esparso: as posicoes que o indexador escolheu,
+       com o espelho do cache KV quando ele cobre o contexto) */
+    if (!q4g_att_n(m, l, qq, QG, sel, nsel, scap, pos0, B, O, q4_card)) pool_for(q4_att_job, &j, B * nh, 1);
     q4_tick(QP_ATC, tk);
 }
 static void q4_att(Model *m, int l, const float *Xb, float *out, int pos0, int B, XQ *xqs) {
@@ -581,13 +626,13 @@ static void q4_att(Model *m, int l, const float *Xb, float *out, int pos0, int B
     const Layer *L = &m->layers[l];
     const int d = c->dim, hd = c->hd, kvd = c->n_kv * hd, qd = c->n_heads * hd;
     float *QG = q4_scr(8, (size_t)B * 2 * qd), *K = q4_scr(9, (size_t)B * kvd), *V = q4_scr(10, (size_t)B * kvd), *O = q4_scr(11, (size_t)B * qd);
+    if (q4_card && q4g_att_full(m, l, Xb, out, pos0, B, xqs)) return;      /* atencao toda na placa */
     int prep = 0;
     double tk = q4_tick(-1, 0);
-    /* com a placa: ela faz o q (o maior) enquanto a CPU faz k e v */
-    const int snt = ln_mul_send(q4_card, QG, &L->wq, Xb, xqs, &prep, B, 2 * qd, d), qk = snt ? 0 : q4_card;
-    ln_mul(qk, K, &L->wk, Xb, xqs, &prep, B, kvd, d);
-    ln_mul(qk, V, &L->wv, Xb, xqs, &prep, B, kvd, d);
-    ln_mul_recv(snt, QG, B, 2 * qd);
+    /* com a placa: q, k e v na placa quando estao na VRAM; o que nao estiver vai pela CPU */
+    ln_mul(q4_card, QG, &L->wq, Xb, xqs, &prep, B, 2 * qd, d);
+    ln_mul(q4_card, K, &L->wk, Xb, xqs, &prep, B, kvd, d);
+    ln_mul(q4_card, V, &L->wv, Xb, xqs, &prep, B, kvd, d);
     q4_tick(QP_ATP, tk);
     q4_att_core(m, l, Xb, QG, K, V, O, pos0, B, xqs, &prep);
     tk = q4_tick(-1, 0);
@@ -747,11 +792,11 @@ static void q4_layer_ahead(Model *m, int l) {
     const size_t d = c->dim, D = q->R * d, E = c->n_expert, H = c->hidden, qd = (size_t)c->n_heads * c->hd;
     const Q4Hc *h[2] = { &q->l[l].att, &q->l[l].ffn };
     /* lote com a placa: as matrizes que o ln_mul manda para ela (o mesmo teste, qd_gpu_ok) nao tem as paginas lidas; as que
-       ficam na CPU mesmo estando na VRAM (up, z enquanto o qkv esta na placa) sao pedidas como antes */
+       ficam na CPU sao pedidas como antes */
 #define Q4_WILL(W, rows, cols) do { if (!(q4_card && qd_gpu_ok(W, (int)(rows), (int)(cols)))) q4_will(W, rows); } while (0)
-    for (int k = 0; k < 2; k++) { Q4_WILL(&h[k]->down, q->rank, D); q4_will(&h[k]->up, D); }
-    if (L->lin) { Q4_WILL(&L->wqkv, dn_channels(c), d); q4_will(&L->wz, c->ssm_inner); Q4_WILL(&L->wssm_out, d, c->ssm_inner); }
-    else { Q4_WILL(&L->wq, 2 * qd, d); Q4_WILL(&L->wo, d, qd); }
+    for (int k = 0; k < 2; k++) { Q4_WILL(&h[k]->down, q->rank, D); Q4_WILL(&h[k]->up, D, q->rank); }
+    if (L->lin) { Q4_WILL(&L->wqkv, dn_channels(c), d); Q4_WILL(&L->wz, c->ssm_inner, d); Q4_WILL(&L->wssm_out, d, c->ssm_inner); }
+    else { Q4_WILL(&L->wq, 2 * qd, d); Q4_WILL(&L->wk, (size_t)c->n_kv * c->hd, d); Q4_WILL(&L->wv, (size_t)c->n_kv * c->hd, d); Q4_WILL(&L->wo, d, qd); }
 #undef Q4_WILL
     q4_will(&L->eg[0], E * H); q4_will(&L->eu[0], E * H); q4_will(&L->ed[0], E * d);
     memset(q->seen + (size_t)l * E, 1, E);
@@ -892,6 +937,7 @@ static void q4_batch(Model *m, const int *toks, int B, int pos0, int card) {
     const int d = c->dim, D = q->R * d;
     float *X = q4_scr(20, (size_t)B * D);
     q4_pw = B == 1; q4_ptok[q4_pw] += B;
+    vkqd.pre = NULL;      /* a entrada pronta na placa (q4g_hcr_n) vale so dentro de um bloco deste lote */
     double tk = q4_tick(-1, 0);
     for (int t = 0; t < B; t++) {
         embed_row(m, X + (size_t)t * D, toks[t]);
@@ -899,7 +945,10 @@ static void q4_batch(Model *m, const int *toks, int B, int pos0, int card) {
     }
     q4_tick(QP_EMB, tk);
     q4_card = card;
+    q4_resm = m;
+    if (q4_res_card()) q4g_res_io(X, B, 1);         /* o residual sobe uma vez e fica na placa ate o fim do lote */
     qn_layers_n(m, 0, c->n_layers, pos0, B, X, toks, card);
+    if (q4_res_card()) q4g_res_io(X, B, 0);
     q4_card = 0;
     if (card) { q4g.nb_tok += B; q4g.nb_pass++; }
     q4_hc_read(m, &q->out, X + (size_t)(B - 1) * D, 1, m->x, NULL);
@@ -932,9 +981,11 @@ static float *q4_forward(Model *m, const int *toks, int n, int pos0, int want_lo
         const int gp = q4g.on && (q4_opt & QO_GPU) && !gpu.force_cpu && !cpu_exact;
         if (B == 1 && gp && !q4_dbg.x && (n == 1 || (q4_opt & QO_ONE))) q4g_token(m, toks[i], pos0 + i, want_logits && i + 1 == n);
         else {      /* lote: estado na CPU; com a placa, os produtos e os especialistas do lote saem nela */
-            q4g_home(m); q4g.lgok = 0;
+            const int cb = gpb && B >= vk_batch_min() && B <= q4g.nb;
+            if (!(cb && q4g.bdn && (q4_opt & QO_BDN))) q4g_home(m);       /* lote com o DeltaNet na placa: o estado fica (ou vai) para ela */
+            q4g.lgok = 0;
             if (q4g.kvn > pos0 + i) q4g.kvn = pos0 + i;
-            q4_batch(m, toks + i, B, pos0 + i, gpb && B >= vk_batch_min() && B <= q4g.nb);
+            q4_batch(m, toks + i, B, pos0 + i, cb);
         }
         i += B;
     }
@@ -1128,37 +1179,67 @@ static int q4_bdiff(Model *m, int argc, char **argv) {
         if (!p) memcpy(lg0, lg, (size_t)V * 4);
     }
     q4_dbg.x = NULL; q4_opt = opt0;
-    int *jump = xalloc(n, sizeof(int)), nj = 0, ok = 1;
-    for (int t = 0; t < n; t++) jump[t] = -1;
-    double worst = 0.0;
-    for (int l = 0; l < nl; l++) {
-        double mx = 0.0, wl = 0.0;
-        int nw = 0;
-        for (int t = 0; t < n; t++) { const float *a = st[0] + ((size_t)t * nl + l) * D; for (size_t i = 0; i < D; i++) if (fabs(a[i]) > mx) mx = fabs(a[i]); }
-        for (int t = 0; t < n; t++) {
-            const float *a = st[0] + ((size_t)t * nl + l) * D, *b = st[1] + ((size_t)t * nl + l) * D;
-            double e = 0.0;
-            for (size_t i = 0; i < D; i++) if (!(fabs(a[i] - b[i]) <= e)) e = fabs(a[i] - b[i]);
-            e /= mx > 0 ? mx : 1;
-            if (jump[t] < 0 && !(e <= 1e-3)) { jump[t] = l; nj++; }
-            if (jump[t] < 0) { if (e > wl) wl = e; } else nw++;
+    float *lgc = NULL;
+    /* terceira referencia (KATANA_BDIFF_EXACT=1): lote na CPU com os produtos em float (cpu_exact, sem quantizar a entrada);
+       por camada, o erro medio de cada caminho contra ela e em quantos tokens a placa fica mais perto */
+    /* com ela, o criterio passa a ser contra a exata (a CPU quantizada tambem se desvia): por token e camada, por
+       camada e nos logits, o erro da placa fica ate 4x o da CPU mais um piso absoluto; limites absolutos por camada (1e-4) e
+       nos logits (5e-2); argmax da exata */
+    int exact = 0, xok = 1, nbad = 0, twl = 0, twt = 0; double tw = 0, twc = 0;
+    if (getenv("KATANA_BDIFF_EXACT") && atoi(getenv("KATANA_BDIFF_EXACT"))) {
+        exact = 1;
+        float *ex = xalloc((size_t)n * nl * D, 4);
+        lgc = xalloc(V, 4); memcpy(lgc, lg, (size_t)V * 4); lg = lgc;     /* a passada exata reusa o buffer dos logits */
+        q4_opt = opt0 & ~QO_GPUB; cpu_exact = 1; q4_dbg.x = ex;
+        float *lgx = xalloc(V, 4);
+        memcpy(lgx, q4_forward(m, ids.ids, n, 0, 1), (size_t)V * 4);
+        q4_dbg.x = NULL; cpu_exact = 0; q4_opt = opt0;
+        for (int l = 0; l < nl; l++) {
+            double s0 = 0, s1 = 0, mx = 0; int near = 0;
+            for (int t = 0; t < n; t++) { const float *a = ex + ((size_t)t * nl + l) * D; for (size_t i = 0; i < D; i++) if (fabs(a[i]) > mx) mx = fabs(a[i]); }
+            for (int t = 0; t < n; t++) {
+                const size_t o = ((size_t)t * nl + l) * D;
+                double e0 = 0, e1 = 0, ea = 0;
+                for (size_t i = 0; i < D; i++) { e0 += fabs(st[0][o + i] - ex[o + i]); e1 += fabs(st[1][o + i] - ex[o + i]); ea += fabs(ex[o + i]); }
+                s0 += e0 / D; s1 += e1 / D; near += e1 < e0;
+                /* por token, relativo ao proprio token (mean|ex| dele): a media por camada e o maior elemento da camada diluem
+                   um token todo errado */
+                const double t0 = ea > 0 ? e0 / ea : 0, t1 = ea > 0 ? e1 / ea : 0;
+                if (t1 > tw) { tw = t1; twc = t0; twl = l; twt = t; }
+                if (!(t1 <= 4.0 * t0 + Q4_TOKFLOOR)) nbad++;
+            }
+            const double r0 = s0 / n / (mx > 0 ? mx : 1), r1 = s1 / n / (mx > 0 ? mx : 1);
+            printf("  exata, camada %2d: erro medio relativo CPU %.2e, placa %.2e; placa mais perto em %d de %d tokens\n", l, r0, r1, near, n);
+            if (!(r1 <= 4.0 * r0 + 1e-6) || !(r1 <= 1e-4)) { xok = 0; printf("  exata, camada %2d: placa fora do criterio\n", l); }
         }
-        if (!nj && wl > worst) worst = wl;
-        printf("  camada %2d: pior erro relativo dos tokens sem salto %.2e; tokens ja saltados %d\n", l, wl, nw);
+        double e0 = 0, e1 = 0;
+        for (int i = 0; i < V; i++) { e0 += fabs(lg0[i] - lgx[i]); e1 += fabs(lg[i] - lgx[i]); }
+        printf("q4bdiff exata: pior token da placa: camada %d, token %d, erro medio relativo %.2e (CPU %.2e); %d tokens-camada acima de 4x a CPU + %.0e\n", twl, twt, tw, twc, nbad, Q4_TOKFLOOR);
+        if (nbad) xok = 0;
+        int ax = 0, ac = 0;
+        for (int i = 1; i < V; i++) { if (lgx[i] > lgx[ax]) ax = i; if (lg[i] > lg[ac]) ac = i; }
+        printf("q4bdiff exata: logits finais, diferenca media CPU %.3e, placa %.3e; argmax da placa %s o da exata\n", e0 / V, e1 / V, ax == ac ? "igual ao" : "DIFERENTE do");
+        if (!(e1 / V <= 4.0 * e0 / V + 1e-3) || !(e1 / V <= 5e-2) || ax != ac) xok = 0;
+        free(ex); free(lgx);
     }
-    double md = 0.0, mr = 0.0;
-    int a0 = 0, a1 = 0;
-    for (int i = 0; i < V; i++) {
-        if (!(fabs(lg[i] - lg0[i]) <= md)) md = fabs(lg[i] - lg0[i]);
-        if (fabs(lg0[i]) > mr) mr = fabs(lg0[i]);
-        if (lg0[i] > lg0[a0]) a0 = i;
-        if (lg[i] > lg[a1]) a1 = i;
-    }
+    /* 1e-3: limite do salto mais rigido que o do bdiff (5e-3); o pior erro antes do primeiro salto tem que ficar em 1e-4 */
+    double worst, md, mr;
+    int nj, j0, same, ok = 1;
+    layer_diff(st[0], st[1], lg0, lg, n, nl, D, V, 1e-3, &worst, &nj, &j0, &md, &mr, &same);
     const long nt = q4g.nb_tok - tok0;
     printf("q4bdiff: %d tokens, %ld pela placa; tokens com salto (quase empate do roteador) %d; pior erro relativo antes do primeiro salto %.2e; logits finais: maior diferenca %.3e (maior %.2f), argmax %s\n",
-           n, nt, nj, worst, md, mr, a0 == a1 ? "igual" : "DIFERENTE");
+           n, nt, nj, worst, md, mr, same ? "igual" : "DIFERENTE");
     q4g_batch_stats(stdout);
-    if (nt <= 0 || !(worst <= 1e-4) || a0 != a1) ok = 0;
+    /* as partes da placa ligadas e possiveis neste modelo tem que ter rodado */
+    int miss = 0;
+    const int need_att = (q4_opt & QO_BATT) && q4g.bafull, need_res = (q4_opt & QO_BRES) && (q4_opt & QO_BMV) && q4g.bres;
+    if ((need_att && q4g.nb_afull <= 0) || (need_res && q4g.nb_res <= 0)) { printf("q4bdiff: parte da placa ligada que nao rodou (atencao toda %ld, residual %ld)\n", q4g.nb_afull, q4g.nb_res); miss = 1; }
+    if (nt <= 0) ok = 0;
+    else if (exact) ok = xok;                                   /* contra a exata */
+    else if (!(worst <= 1e-4) || !same || j0) ok = 0;           /* sem a exata: contra a CPU, como antes */
+    if (miss) ok = 0;
+    if (q4g.isel_diff) { printf("q4bdiff: indexador da placa escolheu posicoes diferentes da CPU em %ld tokens-camada\n", q4g.isel_diff); ok = 0; }
+    free(lgc);
     printf("q4bdiff: %s\n", ok ? "OK" : "FALHOU");
     return ok ? 0 : 1;
 }

@@ -18,7 +18,7 @@
 
 // Y[rows][tokens] = W[rows][cols] * X[cols][tokens], pesos quantizados no layout do katana,
 // decodificados ao encher o ladrilho compartilhado; matrizes cooperativas fp16 x fp16 -> fp32.
-// Parametros de compilacao: WT (0 Q4_K, 1 Q6_K, 2 Q5_K, 3 Q8_0, 4 F32, 5 Q5_1 exato), BM, BN, SM x SN subgrupos,
+// Parametros de compilacao: WT (0 Q4_K, 1 Q6_K, 2 Q5_K, 3 Q8_0, 4 F32, 5 Q5_1 exato, 6 BF16 cru: 2 pesos por palavra), BM, BN, SM x SN subgrupos,
 // XF32 (ativacoes fp32 lidas direto), XS (com XF32: ativacao em duas partes fp16, alta + resto, dois produtos
 // sobre o mesmo ladrilho de pesos; precisao de ~22 bits na ativacao), WS (peso decodificado em duas partes fp16, alta +
 // resto: sem WS o peso perde ~2,4e-4 relativo no arredondamento), SCTAB (tabela de escala/minimo em memoria compartilhada), GLU (gate/up).
@@ -44,6 +44,12 @@
 // float16_t(float(x)), ou por packHalf2x16, o compilador do driver dobra para x e o resto virava zero
 float hi16(float x) { return uintBitsToFloat(floatBitsToUint(x) & 0xFFFFE000u); }
 float16_t lo16(float x) { return float16_t((x - hi16(x)) * LS); }
+// BF16 cabe inteiro em fp16 (mantissa de 7 bits): sem resto, a segunda parte e zero (a faixa e conferida na CPU)
+#if WS
+#define PUTB(i, val) { buf_a[i] = float16_t(val); buf_w[i] = float16_t(0.0); }
+#else
+#define PUTB(i, val) buf_a[i] = float16_t(val)
+#endif
 #if WS
 #define PUTA(i, val) { const float wv_ = (val); buf_a[i] = float16_t(hi16(wv_)); buf_w[i] = lo16(wv_); }
 #else
@@ -242,6 +248,12 @@ void fill(uint kk, uint ao, uint bo) {
                         PUTA(o + v * 8 + b, wf);
                     }
                 }
+            }
+#elif WT == 6
+            for (uint t = 0; t < 16; t += 2) {      // BF16: palavra (k/2) da linha, peso par nos 16 bits de baixo
+                const uint u = wb.w[wbase + ((k0 + gi * 16 + t) >> 1) * 32];
+                PUTB(o + t, uintBitsToFloat(u << 16));
+                PUTB(o + t + 1, uintBitsToFloat(u & 0xffff0000u));
             }
 #else
             for (uint t = 0; t < 16; t++) {

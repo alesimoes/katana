@@ -320,7 +320,7 @@ typedef struct {
     KvkBuf x, xh, q, q2, k, v, hb, o3, att3;
     KvkPipe rms16, qkv, flash_p, sc, sm, mix, cvt, gat;
     KvkPipe mm[6][6];               /* [tipo do mm.comp][indice do ladrilho, plano ou glu] */
-    KvkPipe mmx[3][6][3];           /* variantes precisas: [0] pesos em alta + resto (ws), [1] tambem ativacao fp32 (xs), [2] glu xs com saida fp32 */
+    KvkPipe mmx[3][7][3];           /* variantes precisas: [0] pesos em alta + resto (ws), [1] tambem ativacao fp32 (xs), [2] glu xs com saida fp32 */
     float *xT;
     unsigned skip;                  /* KATANA_VK_SKIP: bits de fases a omitir (so para medir o custo de cada uma) */
     double t_emb, t_emit, t_wait; long passes, toks;
@@ -342,9 +342,9 @@ static struct {
     double t_rd, t_route, t_cpu, t_tmp, t_frd; long n_hot, n_cold, n_tmp, n_tmpe;
 } vkbm;
 
-/* tipo do mm.comp: 0 Q4_K, 1 Q6_K, 2 Q5_K, 3 Q8_0, 4 F32, 5 Q5_1; vk_kind_idx: 0 F32, 1 Q8_0, 2 Q4_K, 3 Q5_K, 4 Q6_K,
-   5 Q2_K (sem produto em lote: os chamadores o excluem), 6 Q5_1 */
-static const int vk_mmt[7] = { 4, 3, 0, 2, 1, 4, 5 };
+/* tipo do mm.comp: 0 Q4_K, 1 Q6_K, 2 Q5_K, 3 Q8_0, 4 F32, 5 Q5_1, 6 BF16; vk_kind_idx: 0 F32, 1 Q8_0, 2 Q4_K, 3 Q5_K, 4 Q6_K,
+   5 Q2_K (sem produto em lote: os chamadores o excluem), 6 Q5_1, 7 BF16 (so vk_mm_p) */
+static const int vk_mmt[8] = { 4, 3, 0, 2, 1, 4, 5, 6 };      /* 7 BF16: so as variantes precisas (vk_mm_pw) */
 /* variantes: 0 64x64, 1 64x32w4 (so plano), 2 64x16w4 (so plano), 3 64x32 (glu), 4 64x16 (glu) */
 static const int vk_mm_bn[5] = { 64, 32, 16, 32, 16 };
 /* true: usa os shaders de matriz cooperativa (coopmat de verdade e sem KATANA_VK_FORCE_TILED); false: usa os
@@ -408,9 +408,9 @@ static int vk_mm_pw(uint32_t kind, KvkBuf wb, uint32_t woff, size_t wpr, KvkBuf 
                     { mm_t##T##_64x16w4_##S##_spv, sizeof mm_t##T##_64x16w4_##S##_spv } }
 #define MMG(T) { { mm_t##T##_64x64_gx_spv, sizeof mm_t##T##_64x64_gx_spv }, { mm_t##T##_64x32_gx_spv, sizeof mm_t##T##_64x32_gx_spv }, \
                  { mm_t##T##_64x16_gx_spv, sizeof mm_t##T##_64x16_gx_spv } }
-    static const struct { const uint32_t *p; size_t n; } tab[3][6][3] = { { MMX(0, ws), MMX(1, ws), MMX(2, ws), MMX(3, ws), MMX(4, ws), MMX(5, ws) },
-                                                                          { MMX(0, xs), MMX(1, xs), MMX(2, xs), MMX(3, xs), MMX(4, xs), MMX(5, xs) },
-                                                                          { MMG(0), MMG(1), MMG(2), MMG(3), MMG(4), MMG(5) } };
+    static const struct { const uint32_t *p; size_t n; } tab[3][7][3] = { { MMX(0, ws), MMX(1, ws), MMX(2, ws), MMX(3, ws), MMX(4, ws), MMX(5, ws), MMX(6, ws) },
+                                                                          { MMX(0, xs), MMX(1, xs), MMX(2, xs), MMX(3, xs), MMX(4, xs), MMX(5, xs), MMX(6, xs) },
+                                                                          { MMG(0), MMG(1), MMG(2), MMG(3), MMG(4), MMG(5), MMG(6) } };
 #undef MMX
 #undef MMG
     /* mesmas variantes, sem matriz cooperativa (sufixo _tiled: registro bloqueado, tools/vkgemm_mobile/tiled_vec.comp) */
@@ -418,9 +418,9 @@ static int vk_mm_pw(uint32_t kind, KvkBuf wb, uint32_t woff, size_t wpr, KvkBuf 
                      { mm_t##T##_64x16w4_##S##_tiled_spv, sizeof mm_t##T##_64x16w4_##S##_tiled_spv } }
 #define MMGT(T) { { mm_t##T##_64x64_gx_tiled_spv, sizeof mm_t##T##_64x64_gx_tiled_spv }, { mm_t##T##_64x32_gx_tiled_spv, sizeof mm_t##T##_64x32_gx_tiled_spv }, \
                   { mm_t##T##_64x16_gx_tiled_spv, sizeof mm_t##T##_64x16_gx_tiled_spv } }
-    static const struct { const uint32_t *p; size_t n; } tabt[3][6][3] = { { MMXT(0, ws), MMXT(1, ws), MMXT(2, ws), MMXT(3, ws), MMXT(4, ws), MMXT(5, ws) },
-                                                                           { MMXT(0, xs), MMXT(1, xs), MMXT(2, xs), MMXT(3, xs), MMXT(4, xs), MMXT(5, xs) },
-                                                                           { MMGT(0), MMGT(1), MMGT(2), MMGT(3), MMGT(4), MMGT(5) } };
+    static const struct { const uint32_t *p; size_t n; } tabt[3][7][3] = { { MMXT(0, ws), MMXT(1, ws), MMXT(2, ws), MMXT(3, ws), MMXT(4, ws), MMXT(5, ws), MMXT(6, ws) },
+                                                                           { MMXT(0, xs), MMXT(1, xs), MMXT(2, xs), MMXT(3, xs), MMXT(4, xs), MMXT(5, xs), MMXT(6, xs) },
+                                                                           { MMGT(0), MMGT(1), MMGT(2), MMGT(3), MMGT(4), MMGT(5), MMGT(6) } };
 #undef MMXT
 #undef MMGT
     const int glu = xs == 2, ki = vk_kind_idx(kind), t = vk_mmt[ki], v0 = vk_tile(ki, B, glu);

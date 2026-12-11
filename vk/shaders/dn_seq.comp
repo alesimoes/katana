@@ -9,6 +9,12 @@
    e gravado aqui (canais de q/k sao lidos por 2 cabecas; gravar durante o lote correria com a outra cabeca):
    o dn_cstate atualiza o anel depois.
    Saida fp32 o[(h*128+j)*B + b], entrada do produto de saida em duas partes fp16 (mm.comp XS). */
+/* portao da saida: SiLU (qwen35) ou sigmoide (qwen4exp, -DGSIG), como no dn_step */
+#ifdef GSIG
+#define GATE(v) (1.0 / (1.0 + exp(-clamp(v, -60.0, 60.0))))
+#else
+#define GATE(v) ((v) / (1.0 + exp(-(v))))
+#endif
 layout(local_size_x = 512) in;
 layout(constant_id = 0) const int NK = 16;
 layout(constant_id = 1) const int NV = 32;
@@ -96,7 +102,7 @@ void main() {
         if (t < D) {
             const float ms = (red[12] + red[13] + red[14] + red[15]) / float(D);
             const float zz = z[(h * D + j) * B + b];
-            o[(h * D + j) * B + b] = oj / sqrt(ms + pc.eps_rms) * pr[2 * NV + j] * (zz / (1.0 + exp(-zz)));
+            o[(h * D + j) * B + b] = oj / sqrt(ms + pc.eps_rms) * pr[2 * NV + j] * GATE(zz);
         }
         barrier();     /* qs/ks/vs/red/par do proximo token */
     }

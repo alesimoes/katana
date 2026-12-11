@@ -1,0 +1,54 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+/* Nucleo da atencao esparsa do qwen4exp em lote: um grupo de hd threads (spec constant 0) por (token t, cabeca h).
+   Entradas: q pronto (norma e RoPE) qq[(t*nh + h)*hd], portao no qg intercalado por cabeca (qg[(t*nh + h)*2*hd + hd + k]),
+   cache KV espelhado na placa kc/vc [pos][kvd], posicoes que o token ve (sel[t*scap + i], i < nsel[t]; escolhidas na CPU
+   pelo indexador). Notas q.k * escala na memoria compartilhada (ate MAXS posicoes), softmax, mistura de v, portao
+   sigmoide limitado. Saida o[(t*nh + h)*hd]. Mesma conta do q4_att_job. */
+layout(local_size_x_id = 0) in;
+const int MAXS = 4096;
+layout(std430, binding = 0) readonly buffer QQ { float qq[]; };
+layout(std430, binding = 1) readonly buffer QG { float qg[]; };
+layout(std430, binding = 2) readonly buffer KC { KVT kc[]; };
+layout(std430, binding = 3) readonly buffer VC { KVT vc[]; };
+layout(std430, binding = 4) readonly buffer SL { int sel[]; };
+layout(std430, binding = 5) readonly buffer NS { int nsel[]; };
+layout(std430, binding = 6) writeonly buffer O { float o[]; };
+/* tr = 1: q, portao e saida transpostos [linha][Bn] (lote com a atencao toda na placa: saida do qkv_post e entrada do produto) */
+layout(push_constant) uniform P { int nh, hd, kvd, group, scap; float scale; int tr, Bn; } pc;
+shared float sc[MAXS];
+shared float lq[256];
+shared float red[256];
+void main() {
+    const int it = int(gl_WorkGroupID.x), l = int(gl_LocalInvocationID.x), hd = pc.hd, W = int(gl_WorkGroupSize.x);
+    const int t = it / pc.nh, h = it % pc.nh, ns = nsel[t];
+    const int kb = (h / pc.group) * hd, sb = t * pc.scap;
+    lq[l] = pc.tr != 0 ? qq[(h * hd + l) * pc.Bn + t] : qq[it * hd + l];
+    barrier();
+    float mx = -3.0e38;
+    for (int i = l; i < ns; i += W) {
+        const int r = sel[sb + i] * pc.kvd + kb;
+        float s = 0.0;
+        for (int k = 0; k < hd; k++) s += lq[k] * float(kc[r + k]);
+        s *= pc.scale;
+        sc[i] = s;
+        mx = max(mx, s);
+    }
+    red[l] = mx;
+    barrier();
+    for (int w = W / 2; w > 0; w >>= 1) { if (l < w) red[l] = max(red[l], red[l + w]); barrier(); }
+    const float M = red[0];
+    barrier();
+    float sm = 0.0;
+    for (int i = l; i < ns; i += W) { const float e = exp(sc[i] - M); sc[i] = e; sm += e; }
+    red[l] = sm;
+    barrier();
+    for (int w = W / 2; w > 0; w >>= 1) { if (l < w) red[l] += red[l + w]; barrier(); }
+    const float L = red[0];
+    float acc = 0.0;
+    for (int i = 0; i < ns; i++) acc += sc[i] * float(vc[sel[sb + i] * pc.kvd + kb + l]);
+    const float g = pc.tr != 0 ? qg[(h * 2 * hd + hd + l) * pc.Bn + t] : qg[it * 2 * hd + hd + l];
+    const float r = acc / L * (1.0 / (1.0 + exp(-clamp(g, -60.0, 60.0))));
+    if (pc.tr != 0) o[(h * hd + l) * pc.Bn + t] = r; else o[it * hd + l] = r;
+}

@@ -7,7 +7,9 @@ static void matmat(float *out, const Mat *W, const float *X, XQ *xqs, int *prepa
    e BF16 em AVX-512, 4 DeltaNet por cabeca e por canal (todos os tokens do lote de uma vez), 8 trabalho serial por token repartido
    entre as threads, 16 especialistas em blocos com saida local, 32 leitura antecipada dos especialistas ainda nao tocados,
    64 Q2_0 e IQ4_NL em 8 bits (VBMI), 128 geracao com a placa (vk_qwen4exp.c) */
-enum { QO_BATCH = 1, QO_KERN = 2, QO_DN = 4, QO_PAR = 8, QO_EXP = 16, QO_AHEAD = 32, QO_K8 = 64, QO_GPU = 128, QO_GPUB = 256 /* prompt em lote com a placa */, QO_ONE = 1 << 20 /* q4bench: prompt token a token */ };
+enum { QO_BATCH = 1, QO_KERN = 2, QO_DN = 4, QO_PAR = 8, QO_EXP = 16, QO_AHEAD = 32, QO_K8 = 64, QO_GPU = 128, QO_GPUB = 256 /* prompt em lote com a placa */,
+       /* partes do lote com a placa (q4bench/q4bdiff A/B): DeltaNet, nucleo da atencao, q4mv em lote, residual */
+       QO_BDN = 512, QO_BATT = 1024, QO_BMV = 2048, QO_BRES = 4096, QO_ONE = 1 << 20 /* q4bench: prompt token a token */ };
 static int q4_opt = -1;
 
 /* ---- produtos em lote: cada linha e aberta uma vez e atende os B tokens ---- */
@@ -317,7 +319,7 @@ static void q4_mm_job(void *cx, int i0, int i1) {
 static void mm_n(float *out, const Mat *W, const float *X, XQ *xqs, int *prep, int B, int rows, int cols) {
     int chunk = rows / (pool.n * 8 + 1), minc = 32768 / ((long)cols * B) + 1;
 #if HAVE_LOWBIT
-    if (q4_kern_ok(W) && (B > 1 || !q4_ktype(W->type))) {      /* um token: o produto VNNI dos tipos K e mais rapido */
+    if (q4_kern_ok(W) && (B > 1 || !q4_ktype(W->type)) && !cpu_exact) {      /* um token: o produto VNNI dos tipos K e mais rapido */
         if (!*prep) { mm_prepare(xqs, X, B, cols); *prep = 1; }
         Q4Kj k = { out, W, xqs, B, rows, cols };
         if (chunk > 64) chunk = 64;
@@ -343,12 +345,15 @@ static void mm_n(float *out, const Mat *W, const float *X, XQ *xqs, int *prep, i
    num formato do produto em lote vai pelo qd_mul, com a entrada subida uma vez (qd_in) para todos os produtos dela; as
    outras, e tudo sem qd, pelo mm_n da CPU. prep: bit 0 = entrada ja quantizada em xqs (mm_n), bit 1 = entrada ja na
    placa; quem chama zera prep quando a entrada muda */
+/* produto em lote na placa para as matrizes fora do formato do qd_mul (qwen4exp: as do q4mv, poucas linhas); 1 = feito */
+static int (*ln_mul_alt)(float *out, const Mat *W, const float *X, int B, int rows, int cols);
 static void ln_mul(int qd, float *out, const Mat *W, const float *X, XQ *xqs, int *prep, int B, int rows, int cols) {
     if (qd && B <= vkqd.P && qd_gpu_ok(W, rows, cols)) {
         if (!(*prep & 2)) { qd_in(X, cols); *prep |= 2; }
         qd_mul(out, W, B, rows);
         return;
     }
+    if (qd && ln_mul_alt && ln_mul_alt(out, W, X, B, rows, cols)) return;
     int p = *prep & 1;
     mm_n(out, W, X, xqs, &p, B, rows, cols);
     *prep = (*prep & 2) | (p != 0);
