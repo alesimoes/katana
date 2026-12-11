@@ -87,6 +87,7 @@
 #include "vk/shaders/tr32.h"
 #include "vk/shaders/att_sel_kv16.h"
 #include "vk/shaders/att_sel_kv32.h"
+#include "vk/shaders/att_isel.h"
 #include "vk/shaders/q4mv.h"
 #include "vk/shaders/q4hc.h"
 #include "vk/shaders/dn_prep.h"

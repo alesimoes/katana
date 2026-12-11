@@ -19,7 +19,7 @@
    produto pelos kernels mv_* em vk_gmv_raw); os tipos de poucos bits (IQ3_S, IQ4_XS, IQ4_NL, Q2_0) vao para o q4mv, no
    formato do GGUF, empilhados num buffer proprio (b, p). */
 typedef struct { Mat *w[2]; int rows[2], n, cols, ok; KvkBuf b; KvkPipe p; int rw, groups, tot; } Q4Gm;
-typedef struct { Q4Gm dA, uA, dF, uF, qkv, z, ab, out, q, k, v, o, rt, sd, sw; int sh; Mat swm; KvkBuf nA, nF, kc, vc, qn, kn; int att; } Q4Gl;
+typedef struct { Q4Gm dA, uA, dF, uF, qkv, z, ab, out, q, k, v, o, rt, sd, sw; int sh; Mat swm; KvkBuf nA, nF, kc, vc, qn, kn, iqn; int att; } Q4Gl;
 static struct {
     int on, loc, R, rank, d, C, inner, NV, exp, defer, head, lgok;      /* head: projecao final na placa; lgok: m->logits ja veio dela */
     /* prompt em lote: nb = maior lote com os produtos na placa (0 = lote na CPU); bexp = especialistas do lote pelo vk_moe_n,
@@ -40,6 +40,7 @@ static struct {
     int kcap, batt, alast; long nb_att; KvkPipe asel; KvkBuf bqq, bqg, bsel, bns, bao;
     /* atencao do lote toda na placa (bafull): q/k/v pelo produto em lote, norma/RoPE/cache pelo qkv_post */
     int bafull; long nb_afull; KvkPipe bpost; KvkBuf bK, bV, bqt;
+    KvkPipe isel; long nb_isel, isel_tok, isel_diff;      /* indexador do lote na placa; conferencia contra a CPU (q4bdiff/q4check) */
     KvkBuf freq, att, part, xa;
     KvkPipe a1f, a1r;     /* defer: adiamento dos frios (vk_moe_ffn_x) */     /* exp: especialistas roteados nas vagas (vk_moe_init) */
     Q4Gl *l; Q4Gm dO, uO; KvkBuf nO;
@@ -486,6 +487,11 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
                 if (!f7) q4g.bpost = q4g.kv16 ? kvk_pipe_create(qkv_post_kv16_spv, sizeof qkv_post_kv16_spv, 12, 48, NULL, NULL, 0)
                                               : kvk_pipe_create(qkv_post_kv32_spv, sizeof qkv_post_kv32_spv, 12, 48, NULL, NULL, 0);
                 q4g.bafull = !f7 && q4g.bpost.p;
+                if (q4g.bafull && q->in <= 64 && q->in * q->ihd <= 4096 && c->rope_dim / 2 <= q->ihd / 2) {      /* indexador: norma da q por camada */
+                    int f8 = 0;
+                    for (int l = 0; l < c->n_layers && !f8; l++) if (!m->layers[l].lin) q4g.l[l].iqn = q4g_vec(q->l[l].iqn, q->ihd, &f8);
+                    if (!f8) q4g.isel = kvk_pipe_create(att_isel_spv, sizeof att_isel_spv, 6, 36, NULL, NULL, 0);
+                }
             }
             for (int l = 0; l < c->n_layers; l++) if (!m->layers[l].lin) q4g.alast = l;
             if (!q4g.batt) fprintf(stderr, "qwen4exp: nucleo da atencao do lote na CPU (%s)\n", kvk_error());
@@ -636,7 +642,8 @@ static void q4g_batch_stats(FILE *f) {
     fprintf(f, "lote na placa: produtos densos %.2f s (%.2f s nas transpostas da CPU)\n", vkqd.t_gpu, vkqd.t_tr);
     fprintf(f, "lote na placa: %ld tokens em %ld passadas, %ld produtos densos; especialistas: %ld pares na placa (%ld em vagas temporarias), %ld na CPU; compartilhado na placa em %ld camadas-passada; DeltaNet na placa em %ld camadas-passada\n",
             q4g.nb_tok, q4g.nb_pass, vkqd.prods, q4g.bexp ? vkbm.n_hot : 0L, q4g.bexp ? vkbm.n_tmp : 0L, q4g.bexp ? vkbm.n_cold : 0L, q4g.nb_sh, q4g.nb_dn);
-    fprintf(f, "lote na placa: nucleo da atencao na placa em %ld camadas-passada (espelho do cache KV de %d posicoes); %ld produtos q4mv em lote; atencao toda na placa em %ld camadas-passada\n", q4g.nb_att, q4g.kcap, q4g.nb_mv, q4g.nb_afull);
+    fprintf(f, "lote na placa: nucleo da atencao na placa em %ld camadas-passada (espelho do cache KV de %d posicoes); %ld produtos q4mv em lote; atencao toda na placa em %ld camadas-passada; indexador na placa em %ld\n", q4g.nb_att, q4g.kcap, q4g.nb_mv, q4g.nb_afull, q4g.nb_isel);
+    if (q4g.isel_tok) fprintf(f, "lote na placa: indexador conferido com a CPU em %ld tokens-camada, %ld com posicoes diferentes\n", q4g.isel_tok, q4g.isel_diff);
     fprintf(f, "lote na placa: residual na placa em %ld leituras-passada (entrada do bloco ja na placa para os produtos em %ld)\n", q4g.nb_res, q4g.nb_xk);
     bf16_report(f);
 }
@@ -755,6 +762,8 @@ static int q4g_kv_up(Model *m, int p0, int p1) { return q4g_kv_up_l(m, p0, p1, -
    qkv_post, nucleo pelo att_sel (transposto), saida pelo produto em lote. Na CPU so o indexador (posicoes escolhidas) e a
    copia das linhas novas do cache para o cache da CPU. out [B][d]. Devolve 0 se nao da */
 static int *q4_att_index(Model *m, int l, const float *Xb, int pos0, int B, XQ *xqs, int *prep, int *scap_out, int **nsel_out);
+static void q4_att_keys_kv(Model *m, int l, const float *Xb, const float *QG, float *K, const float *V, float *qq, int pos0, int B, XQ *xqs, int *prep, int kv);
+static void q4_sel_cpu(Model *m, int l, const float *Xb, int pos0, int B, XQ *xqs, int *sel, int *nsel, int scap);
 static int q4g_att_full(Model *m, int l, const float *Xb, float *out, int pos0, int B, XQ *xqs) {
     const Config *c = &m->cfg;
     const Layer *L = &m->layers[l];
@@ -771,11 +780,45 @@ static int q4g_att_full(Model *m, int l, const float *Xb, float *out, int pos0, 
             { 0, pos0, hd, 1, 0, qd, kvd, 2, B, c->eps, c->rope_dim > 0 && c->rope_dim < hd ? c->rope_dim : hd, 2 * hd };
         ok &= kvk_dispatch(q4g.bpost, io, 12, &pc, sizeof pc, (uint32_t)(((size_t)B * (qd / 2 + kvd / 2 + kvd) + 127) / 128), 1, 1); }
     if (!ok || !kvk_flush()) die("falha na execucao em Vulkan (atencao do lote)");
-    /* CPU, enquanto isso: indexador (iq/ik pelo produto da placa, que ja leu a sua saida) */
-    int scap, *nsel, p2 = prep;
-    const int *sel = q4_att_index(m, l, Xb, pos0, B, xqs, &p2, &scap, &nsel);
+    const Q4 *q = m->q4;
+    const int nbk = (pos0 + B) / q->ratio, ni = q->in * q->ihd;
+    int scap = q->ibudget + q->ratio, p2 = prep;
+    if (pos0 + B < scap) scap = pos0 + B;
     if (scap > 4096) die("qwen4exp: posicoes demais para o nucleo da atencao na placa");
-    ok &= kvk_buf_write_q(q4g.bsel, 0, sel, (size_t)B * scap * 4) && kvk_buf_write_q(q4g.bns, 0, nsel, (size_t)B * 4);
+    const int gsel = q4g.isel.p && nbk <= 2048 && (size_t)ni <= q4g.wout && (size_t)(nbk + 1) * q->ihd <= q4g.win * (size_t)vkqd.P
+;
+    if (gsel) {      /* indexador na placa: chaves dos blocos na CPU (poucas linhas), q do indexador, notas e top-k na placa */
+        q4_att_keys_kv(m, l, Xb, NULL, NULL, NULL, NULL, pos0, B, xqs, &p2, 0);
+        if (qd_gpu_ok(&q->l[l].iq, ni, d)) ok &= qd_mul_dev(&q->l[l].iq, B, ni, vkqd.y, xqs, &p2);
+        else {       /* q do indexador fora do produto em lote: sai pelo caminho comum e sobe transposta */
+            float *IQ = q4_scr(13, (size_t)B * ni);
+            ln_mul(q4_card, IQ, &q->l[l].iq, Xb, xqs, &p2, B, ni, d);
+            tr_n(vkqd.T, IQ, ni, B);
+            ok &= kvk_buf_write_q(vkqd.y, 0, vkqd.T, (size_t)ni * B * 4);
+        }
+        const float *keys = q->ikey + (size_t)q->l[l].ia * (c->ctx / q->ratio + 1) * q->ihd;
+        if (nbk) ok &= kvk_buf_write_q(vkqd.xin, 0, keys, (size_t)nbk * q->ihd * 4);      /* a entrada dos produtos ja foi lida */
+        vkqd.in_up = 0;
+        const KvkBuf io[6] = { vkqd.y, nbk ? vkqd.xin : q4g.grid, G->iqn, q4g.freq, q4g.bsel, q4g.bns };
+        const struct { int B, pos0, nh, hd, ratio, top, scap, rhalf; float eps; } pi = { B, pos0, q->in, q->ihd, q->ratio, q->ibudget / q->ratio, scap, c->rope_dim / 2, c->eps };
+        ok &= kvk_dispatch(q4g.isel, io, 6, &pi, sizeof pi, (uint32_t)B, 1, 1);
+        q4g.nb_isel++;
+        if (q4_dbg.x) {      /* conferencia (q4bdiff/q4check): as mesmas posicoes que a CPU escolheria */
+            if (!ok || !kvk_flush()) die("falha na execucao em Vulkan (indexador do lote)");
+            int *gs = xalloc((size_t)B * scap, 4), *gn = xalloc(B, 4), *cs = xalloc((size_t)B * scap, 4), *cn = xalloc(B, 4);
+            ok = kvk_buf_read(q4g.bsel, 0, gs, (size_t)B * scap * 4) && kvk_buf_read(q4g.bns, 0, gn, (size_t)B * 4);
+            q4_sel_cpu(m, l, Xb, pos0, B, xqs, cs, cn, scap);
+            for (int t = 0; t < B; t++) {
+                q4g.isel_tok++;
+                q4g.isel_diff += gn[t] != cn[t] || memcmp(gs + (size_t)t * scap, cs + (size_t)t * scap, (size_t)cn[t] * 4) != 0;
+            }
+            free(gs); free(gn); free(cs); free(cn);
+        }
+    } else {         /* CPU: indexador (iq/ik pelo produto da placa, que ja leu a sua saida) */
+        int sc2, *nsel;
+        const int *sel = q4_att_index(m, l, Xb, pos0, B, xqs, &p2, &sc2, &nsel);
+        ok &= kvk_buf_write_q(q4g.bsel, 0, sel, (size_t)B * scap * 4) && kvk_buf_write_q(q4g.bns, 0, nsel, (size_t)B * 4);
+    }
     {   const KvkBuf io[7] = { q4g.bqt, q4g.bw, G->kc, G->vc, q4g.bsel, q4g.bns, vkqd.y };
         const struct { int nh, hd, kvd, group, scap; float scale; int tr, Bn; } pc = { nh, hd, kvd, nh / c->n_kv, scap, c->kq_mul / sqrtf((float)hd), 1, B };
         ok &= kvk_dispatch(q4g.asel, io, 7, &pc, sizeof pc, (uint32_t)(B * nh), 1, 1); }

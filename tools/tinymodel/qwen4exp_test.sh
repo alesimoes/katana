@@ -51,6 +51,11 @@ env -u KATANA_CPU ./katana q4check "$D/q4-00001-of-00002.gguf" "$D/ref.bin" >"$D
 if ! grep -q "GPU: Vulkan" "$D/gpu.out"; then echo "sem placa: teste do residual do lote na placa pulado, ok"
 elif grep -q "q4check: OK" "$D/gpu.out" && grep -q "residual na placa em [1-9]" "$D/gpu.out"; then echo "residual do lote na placa: ok"
 else echo "residual do lote na placa: FALHOU"; fail=1; fi
+# indexador do lote na placa (notas e top-k causal): as mesmas posicoes que a CPU escolhe, token a token
+env -u KATANA_CPU KATANA_Q4_MVROWS=64 ./katana q4bdiff "$D/q4-00001-of-00002.gguf" docs/handoff.md 200 >"$D/gpu.out" 2>&1
+if ! grep -q "GPU: Vulkan" "$D/gpu.out"; then echo "sem placa: teste do indexador na placa pulado, ok"
+elif grep -q "q4bdiff: OK" "$D/gpu.out" && grep -q "indexador conferido com a CPU em [1-9][0-9]* tokens-camada, 0 com posicoes diferentes" "$D/gpu.out"; then echo "indexador do lote na placa: ok"
+else echo "indexador do lote na placa: FALHOU"; fail=1; fi
 # KATANA_Q4_MVROWS=128: o up dos misturadores sai do q4mv e vai pelo produto em lote (tr32 -> vk_mm_p -> tr32 no q4g_hcr_n)
 env -u KATANA_CPU KATANA_Q4_MVROWS=128 ./katana q4check "$D/q4-00001-of-00002.gguf" "$D/ref.bin" >"$D/gpu.out" 2>&1
 if ! grep -q "GPU: Vulkan" "$D/gpu.out"; then echo "sem placa: teste do residual com up no produto em lote pulado, ok"

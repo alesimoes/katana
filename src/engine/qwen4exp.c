@@ -567,6 +567,17 @@ static void q4_att_keys_kv(Model *m, int l, const float *Xb, const float *QG, fl
 static void q4_att_keys(Model *m, int l, const float *Xb, const float *QG, float *K, const float *V, float *qq, int pos0, int B, XQ *xqs, int *prep) {
     q4_att_keys_kv(m, l, Xb, QG, K, V, qq, pos0, B, xqs, prep, 1);
 }
+/* indexador na CPU sobre as chaves ja prontas (conferencia do indexador da placa): sel [B][scap], nsel [B] */
+static void q4_sel_cpu(Model *m, int l, const float *Xb, int pos0, int B, XQ *xqs, int *sel, int *nsel, int scap) {
+    Q4 *q = m->q4;
+    const Q4L *Q = &q->l[l];
+    float *IQ = xalloc((size_t)B * q->in * q->ihd, 4);
+    int p = 0;
+    mm_n(IQ, &Q->iq, Xb, xqs, &p, B, q->in * q->ihd, m->cfg.dim);
+    Q4Aj j = { m, &m->layers[l], Q, IQ, NULL, NULL, NULL, sel, nsel, pos0, scap };
+    pool_for(q4_sel_job, &j, B, 1);
+    free(IQ);
+}
 /* indexador do lote com a atencao na placa: chaves do indice e posicoes escolhidas (sel [B][*scap], nsel) */
 static int *q4_att_index(Model *m, int l, const float *Xb, int pos0, int B, XQ *xqs, int *prep, int *scap_out, int **nsel_out) {
     Q4 *q = m->q4;

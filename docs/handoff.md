@@ -33,6 +33,13 @@ Nothing was measured for speed. Branch `worktree-agent-a2fe17064f7400b3b`.
   expert slot fewer (1 instead of 2). Sub-blocking the residual math (P_res) does not avoid it: bX is the residual
   state of all B tokens across all layers (D*P*4 = 4 MB at P=128), and that alone exceeds the 2 MB left above the
   minimum slots.
+- Indexer of the card batch on the card (`att_isel.comp`): per token, indexer q with per-head norm and RoPE, block scores
+  (sum over heads of max(0, q.k)), causal top-k with the CPU tie rule (lower index wins), positions written straight into
+  the `att_sel` inputs; the CPU only builds the block keys (few rows) and uploads them. Checked against the CPU selection
+  in q4bdiff: tiny model 400 token-layers with real top-k, 0 differences; real Qwen4 5120 token-layers, 0 differences
+  (at 512 tokens the budget still covers everything, so the real run exercises only the trivial branch). Router top-k
+  stays on the CPU on purpose: it lives in the routing shared with qwen35moe (`vk_moe_n`) and the ids must come down
+  for the cold experts anyway.
 - Block input X: after the residual read, `tr32` writes it transposed into the products input on the card (`vkqd.pre`,
   one-shot for the next `qd_in`), so the block's first products no longer transpose and upload it from the CPU. X still
   goes down once per block (CPU consumers: indexer, router scores to the CPU routing, cold experts). No VRAM freed, so
