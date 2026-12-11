@@ -343,12 +343,15 @@ static void mm_n(float *out, const Mat *W, const float *X, XQ *xqs, int *prep, i
    num formato do produto em lote vai pelo qd_mul, com a entrada subida uma vez (qd_in) para todos os produtos dela; as
    outras, e tudo sem qd, pelo mm_n da CPU. prep: bit 0 = entrada ja quantizada em xqs (mm_n), bit 1 = entrada ja na
    placa; quem chama zera prep quando a entrada muda */
+/* produto em lote na placa para as matrizes fora do formato do qd_mul (qwen4exp: as do q4mv, poucas linhas); 1 = feito */
+static int (*ln_mul_alt)(float *out, const Mat *W, const float *X, int B, int rows, int cols);
 static void ln_mul(int qd, float *out, const Mat *W, const float *X, XQ *xqs, int *prep, int B, int rows, int cols) {
     if (qd && B <= vkqd.P && qd_gpu_ok(W, rows, cols)) {
         if (!(*prep & 2)) { qd_in(X, cols); *prep |= 2; }
         qd_mul(out, W, B, rows);
         return;
     }
+    if (qd && ln_mul_alt && ln_mul_alt(out, W, X, B, rows, cols)) return;
     int p = *prep & 1;
     mm_n(out, W, X, xqs, &p, B, rows, cols);
     *prep = (*prep & 2) | (p != 0);
