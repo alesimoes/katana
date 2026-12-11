@@ -393,11 +393,12 @@ static void (*route_tap)(int l, const int *sel, const float *w, int K, int unit)
 static float *dbg_x; static int *dbg_sel, dbg_pos, dbg_on;   /* medida (KATANA_QN_DBG): residual apos o misturador [pos][camada][d] e escolhidos da CPU exata */
 /* comparacao camada a camada de dois caminhos (CPU x placa) do mesmo prompt: s0/s1 [n][nl][D], lg0/lg1 os logits finais.
    Erro de cada token na camada = maior diferenca / maior valor da camada no caminho 0. Um quase empate do roteador troca um
-   especialista de um token: o token salta (erro acima de 1e-3) e segue diferente. Imprime por camada o pior erro dos tokens
+   especialista de um token: o token salta (erro acima de jthr) e segue diferente. *j0: tokens que saltaram ja na camada 0
+   (antes de qualquer roteador: erro de verdade, nao empate). Quem chama compara *worst com um limite menor que jthr. Imprime por camada o pior erro dos tokens
    sem salto e quantos ja saltaram; devolve o pior erro antes do primeiro salto, os saltos, a maior diferenca dos logits (e o
    maior logit) e se o argmax e o mesmo. Usado pelo katana bdiff (qwen35moe); o q4bdiff faz a mesma conta. */
 static void layer_diff(const float *s0, const float *s1, const float *lg0, const float *lg1, int n, int nl, size_t D, int V,
-                       double *worst, int *njump, double *md, double *mr, int *same) {
+                       double jthr, double *worst, int *njump, int *j0, double *md, double *mr, int *same) {
     int *jump = xalloc(n, sizeof(int)), nj = 0;
     for (int t = 0; t < n; t++) jump[t] = -1;
     *worst = 0.0;
@@ -410,7 +411,7 @@ static void layer_diff(const float *s0, const float *s1, const float *lg0, const
             double e = 0.0;
             for (size_t i = 0; i < D; i++) if (!(fabs(a[i] - b[i]) <= e)) e = fabs(a[i] - b[i]);
             e /= mx > 0 ? mx : 1;
-            if (jump[t] < 0 && !(e <= 1e-3)) { jump[t] = l; nj++; }
+            if (jump[t] < 0 && !(e <= jthr)) { jump[t] = l; nj++; }
             if (jump[t] < 0) { if (e > wl) wl = e; } else nw++;
         }
         if (!nj && wl > *worst) *worst = wl;
@@ -425,6 +426,8 @@ static void layer_diff(const float *s0, const float *s1, const float *lg0, const
         if (lg1[i] > lg1[a1]) a1 = i;
     }
     *njump = nj; *same = a0 == a1;
+    *j0 = 0;
+    for (int t = 0; t < n; t++) *j0 += jump[t] == 0;
     free(jump);
 }
 

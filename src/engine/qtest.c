@@ -431,8 +431,10 @@ static int selftest(Model *m) {
 /* katana bdiff <gguf> <texto> [n] [ngen]: o mesmo prompt pela CPU (token a token, produtos exatos; KATANA_EXACT=0 usa os
    inteiros) e pela placa (lote do grafo completo), lado a lado. Compara a entrada normalizada do feed-forward de cada
    camada e token (layer_tap) e os logits finais (layer_diff), e depois ngen tokens gulosos gerados por cada caminho (a
-   placa pelo caminho de um token). Generico para os modelos cujos dois caminhos chamam layer_tap (qwen35moe). Falha se a
-   placa nao estiver ligada, se o erro antes do primeiro salto passar de 1e-3 ou se o argmax final mudar. Nao mede tempo. */
+   placa pelo caminho de um token). Generico para os modelos cujos dois caminhos chamam layer_tap (qwen35moe). Salto: erro
+   acima de 5e-3. Falha se a placa nao estiver ligada, se o erro antes do primeiro salto passar de 1e-3 (o real mede ~5e-4),
+   se algum token saltar na camada 0 (antes de qualquer roteador), se mais de 1/2 dos tokens saltarem ou se o argmax final
+   mudar. Nao mede tempo. */
 static float *bd_st; static int bd_n, bd_nl; static size_t bd_d;
 static void bd_tap(int l, int pos, const float *x) { if (pos >= 0 && pos < bd_n) memcpy(bd_st + ((size_t)pos * bd_nl + l) * bd_d, x, bd_d * sizeof(float)); }
 static char *read_text(const char *path);
@@ -469,15 +471,15 @@ static int bdiff(Model *m, int argc, char **argv) {
         gpu.force_cpu = 0; cpu_exact = 0;
     }
     double worst, md, mr;
-    int nj, same;
-    layer_diff(st[0], st[1], lg[0], lg[1], n, bd_nl, bd_d, V, &worst, &nj, &md, &mr, &same);
+    int nj, j0, same;
+    layer_diff(st[0], st[1], lg[0], lg[1], n, bd_nl, bd_d, V, 5e-3, &worst, &nj, &j0, &md, &mr, &same);
     int first = -1, eq = 0;
     for (int g = 0; g < G; g++) { eq += gen[0][g] == gen[1][g]; if (first < 0 && gen[0][g] != gen[1][g]) first = g; }
     const long np = vkb.passes - p0;
-    printf("bdiff: %d tokens (%ld passadas em lote na placa); tokens com salto (quase empate do roteador) %d; pior erro relativo antes do primeiro salto %.2e; "
-           "logits finais: maior diferenca %.3e (maior %.2f), argmax %s\n", n, np, nj, worst, md, mr, same ? "igual" : "DIFERENTE");
+    printf("bdiff: %d tokens (%ld passadas em lote na placa); tokens com salto (quase empate do roteador) %d, na camada 0 %d; pior erro relativo antes do primeiro salto %.2e; "
+           "logits finais: maior diferenca %.3e (maior %.2f), argmax %s\n", n, np, nj, j0, worst, md, mr, same ? "igual" : "DIFERENTE");
     printf("bdiff: %d tokens gulosos: %d/%d iguais, primeira diferenca %d\n", G, eq, G, first);
-    const int ok = np > 0 && worst <= 1e-3 && same;
+    const int ok = np > 0 && worst <= 1e-3 && j0 == 0 && 2 * nj <= n && same;
     printf("bdiff: %s\n", ok ? "OK" : "FALHOU");
     for (int p = 0; p < 2; p++) { free(st[p]); free(lg[p]); free(gen[p]); }
     bd_st = NULL;
