@@ -30,7 +30,7 @@ static struct {
     /* residual do lote na placa (bres): X [B][R*d] fica em bX entre as camadas; misturadores pelo q4hc com um token por grupo
        y; down+inject pelo q4mv em lote; up pelo vk_mm_p (transpostas tr32) ou pelo q4mv; so a entrada do bloco (bXb) desce e
        a saida do bloco (bY) sobe */
-    int bres; size_t rbytes, win; long nb_res; KvkBuf bX, bN, bDN, bDNc, bU, bXb, bY; KvkPipe tr;
+    int bres; size_t rbytes, win, wout, bwsz; long nb_res; KvkBuf bX, bN, bDN, bDNc, bU, bXb, bY; KvkPipe tr;
     long nb_dn, nb_mv; int bx, xcols, xrows; KvkBuf bxn, bxo; int bdn; KvkBuf bqkv, bz, bab, bo, bw; KvkPipe bseq, bcst; float *abT;
     /* atencao de um token na placa enquanto o indice esparso ve todas as posicoes (pos + 1 < (top + 1) * ratio): cache KV das
        primeiras actx posicoes na VRAM (kc/vc), copia do cache da CPU; kvn = posicoes ja copiadas */
@@ -57,6 +57,17 @@ static KvkBuf q4g_buf(size_t bytes, int *fail) {
     if (*fail || gpu.used + bytes > q4g.lim) { *fail = 1; return b; }
     b = kvk_buf_create(bytes < 16 ? 16 : bytes, KVK_USAGE_RW);
     if (!b.b) *fail = 1; else gpu.used += (bytes + 255) & ~(size_t)255;
+    return b;
+}
+/* residual do lote: bX (ramos) e bDNc (inject, vive entre a leitura e a escrita do bloco) sao proprios; bDN e pequeno;
+   bN vai no bw do lote quando cabe, bU na entrada dos produtos (vkqd.xin) quando cabe, a saida do bloco Xb na saida deles
+   (vkqd.y) e Y no bN (a escrita do bloco nao usa mais o bN). Devolve os bytes que precisam de buffer proprio para P tokens */
+static size_t q4g_res_own(const Model *m, size_t P) {
+    const size_t d = (size_t)m->cfg.dim, D = (size_t)m->q4->R * d, rk = (size_t)m->q4->rank, al = 256;
+    size_t b = 2 * (D * P * 4 + al) + 2 * ((rk + m->q4->R) * P * 4 + al);
+    if (q4g.bwsz < D || !q4g.bw.b) b += D * P * 4 + al;
+    if (q4g.win < D) b += D * P * 4 + al;
+    if (q4g.wout < d) b += d * P * 4 + al;
     return b;
 }
 /* desfaz um q4g_buf (buffers do lote quando um dos irmaos falhou) */
@@ -353,7 +364,7 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
 #define Q4G_MW(P) ((((H + 5 * d) * (P) + E * (P) + 128 + 2 * (P) * (K + 2)) * 4))
         const int moe_ok = K <= 16 && H % 64 == 0;
         if (moe_ok && A < kmin + (win + wout) * P * 4 + Q4G_MW(P) && P >= 128 && A >= kmin + (win + wout) * (P / 2) * 4 + Q4G_MW(P / 2)) P /= 2;
-        if (vkg.coop && d % 64 == 0 && A >= keep + (win + wout) * P * 4 && vk_qd_bufs(win, wout, P, 0)) { q4g.nb = (int)P; q4g.win = win; }
+        if (vkg.coop && d % 64 == 0 && A >= keep + (win + wout) * P * 4 && vk_qd_bufs(win, wout, P, 0)) { q4g.nb = (int)P; q4g.win = win; q4g.wout = wout; }
         else fprintf(stderr, "qwen4exp: prompt em lote na CPU (sem o produto em lote na placa ou sem VRAM para os buffers)\n");
         if (q4g.nb) {      /* DeltaNet do lote na placa (bit QO_BDN do KATANA_Q4_OPT) */
             int f3 = 0;
@@ -362,7 +373,7 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
                o produto de saida so a reescreve depois do dn_seq e do dn_cstate), z no bw (que a atencao do lote
                usa para o portao), a saida do dn_seq na entrada dos produtos (vkqd.xin), livre depois do qkv e do z */
             const size_t bw = (size_t)c->ssm_inner > 2 * qd ? (size_t)c->ssm_inner : 2 * qd;
-            q4g.bqkv = vkqd.y; q4g.bz = q4g.bw = q4g_buf(bw * P * 4, &f3); q4g.bo = vkqd.xin;      /* win >= inner */
+            q4g.bqkv = vkqd.y; q4g.bz = q4g.bw = q4g_buf(bw * P * 4, &f3); q4g.bwsz = bw; q4g.bo = vkqd.xin;      /* win >= inner */
             q4g.bab = q4g_buf(2 * nv * P * 4, &f3);
             if (!f3) {
                 q4g.bseq = kvk_pipe_create(dn_seq_sig_spv, sizeof dn_seq_sig_spv, 8, 20, sid, sv, 2);
@@ -383,17 +394,21 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
         A = A > gpu.used - u0 ? A - (gpu.used - u0) : 0;
         /* residual do lote na placa (alocado mais abaixo, depois do registro do q4mv): entra na conta agora, sem tirar as
            vagas minimas; sem a reserva ele nao e tentado */
+        /* so o que nao divide espaco com os buffers do lote (q4g_res_own); sem espaco, o lote do cartao cai pela metade (os
+           buffers ja criados servem para um lote menor) antes de o residual ir para a CPU */
         if (q4g.nb) {
-            const size_t D = (size_t)q->R * d, rk = (size_t)q->rank;
-            const size_t rb = ((3 * D + 2 * (rk + q->R) + 2 * (size_t)d) * P * 4) + 7 * 256;
+            size_t rb = q4g_res_own(m, (size_t)q4g.nb);
+            while (A < kmin + rb && q4g.nb >= 64) { q4g.nb /= 2; rb = q4g_res_own(m, (size_t)q4g.nb); }
             if (A >= kmin + rb) { q4g.rbytes = rb; A -= rb; opt += rb; }
+            else q4g.nb = (int)P;
         }
     }
     size_t hresv = 0;
     if (hok && A >= kmin + hcost) hresv = hcost;
-    fprintf(stderr, "qwen4exp: orcamento: %.0f MB livres depois dos opcionais, vaga %.1f MB (minimo %d = %.0f MB), projecao %.0f MB: %s\n",
+    fprintf(stderr, "qwen4exp: orcamento: %.0f MB livres depois dos opcionais, vaga %.1f MB (minimo %d = %.0f MB), projecao %.0f MB: %s; residual do lote %s (%.1f MB proprios, lote de %d)\n",
             A / 1048576.0, per / 1048576.0, c->n_used, kmin / 1048576.0, hcost / 1048576.0,
-            A < kmin ? "especialistas na CPU" : hresv ? "vagas minimas, projecao e o resto em vagas" : "so vagas (projecao nao cabe)");
+            A < kmin ? "especialistas na CPU" : hresv ? "vagas minimas, projecao e o resto em vagas" : "so vagas (projecao nao cabe)",
+            q4g.rbytes ? "reservado na placa" : "na CPU (nao cabe sem tirar as vagas minimas)", q4g.rbytes / 1048576.0, q4g.nb);
     if (A >= kmin) {
         /* vagas temporarias do lote: so a sobra depois das vagas inteiras (a geracao fica com as mesmas vagas de antes);
            KATANA_VK_COLDT fixa o numero, e ai o vk_moe_init tira das vagas ate o minimo */
@@ -542,15 +557,20 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
         int f6 = !okr;
         q4g.tr = okr ? kvk_pipe_create(tr32_spv, sizeof tr32_spv, 2, 12, NULL, NULL, 0) : (KvkPipe){ 0 };
         if (!q4g.tr.p) f6 = 1;
-        q4g.bX = q4g_buf(D * P * 4, &f6); q4g.bN = q4g_buf(D * P * 4, &f6);
+        const int oN = q4g.bwsz < D || !q4g.bw.b, oU = q4g.win < D, oXb = q4g.wout < (size_t)d;     /* buffer proprio ou emprestado */
+        q4g.bX = q4g_buf(D * P * 4, &f6);
+        q4g.bN = oN ? q4g_buf(D * P * 4, &f6) : q4g.bw;
         q4g.bDN = q4g_buf((rk + q->R) * P * 4, &f6); q4g.bDNc = q4g_buf((rk + q->R) * P * 4, &f6);
-        q4g.bXb = q4g_buf((size_t)d * P * 4, &f6); q4g.bY = q4g_buf((size_t)d * P * 4, &f6);
-        q4g.bU = q4g_buf(D * P * 4, &f6);
+        q4g.bXb = oXb ? q4g_buf((size_t)d * P * 4, &f6) : vkqd.y;
+        q4g.bU = oU ? q4g_buf(D * P * 4, &f6) : vkqd.xin;
+        q4g.bY = q4g.bN;
         q4g.bres = !f6;
-        if (f6) {       /* um falhou: devolve os outros */
-            q4g_unbuf(&q4g.bX, D * P * 4); q4g_unbuf(&q4g.bN, D * P * 4); q4g_unbuf(&q4g.bDN, (rk + q->R) * P * 4);
-            q4g_unbuf(&q4g.bDNc, (rk + q->R) * P * 4); q4g_unbuf(&q4g.bXb, (size_t)d * P * 4); q4g_unbuf(&q4g.bY, (size_t)d * P * 4);
-            q4g_unbuf(&q4g.bU, D * P * 4);
+        if (f6) {       /* um falhou: devolve os proprios */
+            q4g_unbuf(&q4g.bX, D * P * 4); q4g_unbuf(&q4g.bDN, (rk + q->R) * P * 4); q4g_unbuf(&q4g.bDNc, (rk + q->R) * P * 4);
+            if (oN) q4g_unbuf(&q4g.bN, D * P * 4); else q4g.bN = (KvkBuf){ 0 };
+            if (oXb) q4g_unbuf(&q4g.bXb, (size_t)d * P * 4); else q4g.bXb = (KvkBuf){ 0 };
+            if (oU) q4g_unbuf(&q4g.bU, D * P * 4); else q4g.bU = (KvkBuf){ 0 };
+            q4g.bY = (KvkBuf){ 0 };
         }
         if (!q4g.bres) fprintf(stderr, "qwen4exp: residual do lote na CPU (%s; tipos dos misturadores da camada 0: down %u, up %u, inject %u)\n",
                                okr ? kvk_error() : "misturador fora do q4mv/produto em lote", q4g_t(&q->l[0].att.down), q4g_t(&q->l[0].att.up), q4g_t(&q->l[0].att.inj));
