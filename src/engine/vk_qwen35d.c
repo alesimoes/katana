@@ -13,8 +13,38 @@ static struct {
     double t_gpu, t_tr; long passes, prods;      /* t_tr: a parte de t_gpu gasta nas transpostas da CPU */
 } vkqd;
 
+/* BF16 no mm.comp: o peso entra como fp16 (a parte alta; o resto e zero, a mantissa do BF16 cabe em 10 bits). Fora da faixa
+   do fp16 (|w| > 65504) o produto sairia errado: a matriz fica na CPU. Abaixo de 6.1e-5 o fp16 e subnormal (erro absoluto
+   ate ~3e-8 por peso) e abaixo de 6e-8 vira zero: contados, nao recusados. Conferido uma vez por matriz */
+static struct { const Mat *w; int ok; } bf16_tab[4096];
+static int bf16_n, bf16_bad; static double bf16_max, bf16_min = 1e30; static long bf16_sub, bf16_tot;
+static int bf16_fits(const Mat *W, int rows, int cols) {
+    for (int i = 0; i < bf16_n; i++) if (bf16_tab[i].w == W) return bf16_tab[i].ok;
+    double mx = 0.0, mn = 1e30; long sub = 0;
+    for (int r = 0; r < rows; r++) {
+        const uint16_t *p = (const uint16_t *)(W->q + (size_t)r * W->stride);
+        for (int k = 0; k < cols; k++) {
+            uint32_t u = (uint32_t)p[k] << 16; float v; memcpy(&v, &u, 4); v = fabsf(v);
+            if (!(v <= mx)) mx = v;
+            if (v > 0.0f && v < mn) mn = v;
+            sub += v > 0.0f && v < 6.1035e-5f;
+        }
+    }
+    const int ok = mx <= 65504.0;
+    if (bf16_n < 4096) { bf16_tab[bf16_n].w = W; bf16_tab[bf16_n++].ok = ok; }
+    bf16_bad += !ok; bf16_sub += sub; bf16_tot += (long)rows * cols;
+    if (mx > bf16_max) bf16_max = mx;
+    if (mn < bf16_min) bf16_min = mn;
+    return ok;
+}
+static void bf16_report(FILE *f) {
+    if (bf16_n) fprintf(f, "BF16 no produto em lote: %d matrizes, |w| maximo %.4g, menor nao nulo %.3g, %ld de %ld pesos subnormais em fp16, %d fora da faixa (na CPU)\n",
+                        bf16_n, bf16_max, bf16_min, bf16_sub, bf16_tot, bf16_bad);
+}
 static int qd_gpu_ok(const Mat *W, int rows, int cols) {
-    return W->gbuf && (gpu_mm_kind(W) || gpu_kind(W) == T_BF16) && gpu_has(W) && W->gs == 1 && rows % 64 == 0 && cols % 64 == 0;     /* BF16: so pelo vk_mm_p */
+    if (!(W->gbuf && gpu_has(W) && W->gs == 1 && rows % 64 == 0 && cols % 64 == 0)) return 0;
+    if (gpu_mm_kind(W)) return 1;
+    return gpu_kind(W) == T_BF16 && W->q && bf16_fits(W, rows, cols);     /* BF16: so pelo vk_mm_p */
 }
 
 /* buffers do lote: entrada [win][P] e saida [wout][P] na VRAM e o rascunho transposto na CPU; devolve 0 sem memoria

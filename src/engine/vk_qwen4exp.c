@@ -589,6 +589,7 @@ static void q4g_batch_stats(FILE *f) {
             q4g.nb_tok, q4g.nb_pass, vkqd.prods, q4g.bexp ? vkbm.n_hot : 0L, q4g.bexp ? vkbm.n_tmp : 0L, q4g.bexp ? vkbm.n_cold : 0L, q4g.nb_sh, q4g.nb_dn);
     fprintf(f, "lote na placa: nucleo da atencao na placa em %ld camadas-passada (espelho do cache KV de %d posicoes); %ld produtos q4mv em lote\n", q4g.nb_att, q4g.kcap, q4g.nb_mv);
     fprintf(f, "lote na placa: residual na placa em %ld leituras-passada\n", q4g.nb_res);
+    bf16_report(f);
 }
 static int vk_batch_min(void);      /* src/engine/forward.c */
 
