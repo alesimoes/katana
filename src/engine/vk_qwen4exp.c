@@ -235,7 +235,8 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
         size_t win = d, wout = d, P = (size_t)q4_bsize;
         const size_t ins[3] = { (size_t)c->ssm_inner, qd, H }, outs[4] = { C, (size_t)c->ssm_inner, 2 * qd, kvd };
         for (int i = 0; i < 3; i++) if (ins[i] > win) win = ins[i];
-        if (qd_gpu_ok(&q->l[0].att.down, q->rank, (int)D) || qd_gpu_ok(&q->l[0].ffn.down, q->rank, (int)D)) win = win > D ? win : D;     /* down dos mixers no caminho comum */
+        for (int l = 0; l < c->n_layers; l++)      /* down dos mixers no caminho comum, em qualquer camada (os tipos podem variar por camada) */
+            if (qd_gpu_ok(&q->l[l].att.down, q->rank, (int)D) || qd_gpu_ok(&q->l[l].ffn.down, q->rank, (int)D)) win = win > D ? win : D;
         for (int i = 0; i < 4; i++) if (outs[i] > wout) wout = outs[i];
 #define Q4G_MW(P) ((((H + 5 * d) * (P) + E * (P) + 128 + 2 * (P) * (K + 2)) * 4))
         const int moe_ok = K <= 16 && H % 64 == 0;

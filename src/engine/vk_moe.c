@@ -610,6 +610,8 @@ static void vk_moe_n(Model *m, const Layer *L, int l, int B) {
     if (!xin && vkm.rt && !kvk_buf_read(vkbm.lg, 0, vkbm.lgT, (size_t)E * B * sizeof(float))) die("falha na execucao em Vulkan (leitura do lote)");
     const double tb = now_sec();
     vkbm.t_rd += tb - ta;
+    /* com xin nao houve leitura: espera a fila (a subida da entrada e o que o modelo enfileirou antes) para a regra abaixo valer */
+    if (xin && gx.loader && !kvk_wait()) die("falha na execucao em Vulkan (MoE do lote)");
     if (gx.loader) loader_install(m);       /* fila vazia: as vagas podem ser reescritas */
     const uint64_t tick = ++gx.clock;
     int np = 0, nc = 0;

@@ -711,7 +711,6 @@ static void *q4_ah_thread(void *arg) {
 }
 static void q4_will(const Mat *W, size_t rows) {
     if (!W->q) return;
-    if (q4_card && W->gbuf && W->gs == 1 && gpu_mm_kind(W)) return;       /* o produto do lote sai na placa: as paginas nao sao lidas */
     if (!q4_ah.on) {
         q4_ah.on = 1;
         for (int i = 0; i < Q4_AHT; i++) { pthread_t t; if (pthread_create(&t, NULL, q4_ah_thread, NULL) == 0) pthread_detach(t); }
@@ -747,9 +746,13 @@ static void q4_layer_ahead(Model *m, int l) {
     const Layer *L = &m->layers[l];
     const size_t d = c->dim, D = q->R * d, E = c->n_expert, H = c->hidden, qd = (size_t)c->n_heads * c->hd;
     const Q4Hc *h[2] = { &q->l[l].att, &q->l[l].ffn };
-    for (int k = 0; k < 2; k++) { q4_will(&h[k]->down, q->rank); q4_will(&h[k]->up, D); }
-    if (L->lin) { q4_will(&L->wqkv, dn_channels(c)); q4_will(&L->wz, c->ssm_inner); q4_will(&L->wssm_out, d); }
-    else { q4_will(&L->wq, 2 * qd); q4_will(&L->wo, d); }
+    /* lote com a placa: as matrizes que o ln_mul manda para ela (o mesmo teste, qd_gpu_ok) nao tem as paginas lidas; as que
+       ficam na CPU mesmo estando na VRAM (up, z enquanto o qkv esta na placa) sao pedidas como antes */
+#define Q4_WILL(W, rows, cols) do { if (!(q4_card && qd_gpu_ok(W, (int)(rows), (int)(cols)))) q4_will(W, rows); } while (0)
+    for (int k = 0; k < 2; k++) { Q4_WILL(&h[k]->down, q->rank, D); q4_will(&h[k]->up, D); }
+    if (L->lin) { Q4_WILL(&L->wqkv, dn_channels(c), d); q4_will(&L->wz, c->ssm_inner); Q4_WILL(&L->wssm_out, d, c->ssm_inner); }
+    else { Q4_WILL(&L->wq, 2 * qd, d); Q4_WILL(&L->wo, d, qd); }
+#undef Q4_WILL
     q4_will(&L->eg[0], E * H); q4_will(&L->eu[0], E * H); q4_will(&L->ed[0], E * d);
     memset(q->seen + (size_t)l * E, 1, E);
 }
