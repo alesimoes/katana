@@ -33,6 +33,11 @@ Nothing was measured for speed. Branch `worktree-agent-a2fe17064f7400b3b`.
   expert slot fewer (1 instead of 2). Sub-blocking the residual math (P_res) does not avoid it: bX is the residual
   state of all B tokens across all layers (D*P*4 = 4 MB at P=128), and that alone exceeds the 2 MB left above the
   minimum slots.
+- Block input X: after the residual read, `tr32` writes it transposed into the products input on the card (`vkqd.pre`,
+  one-shot for the next `qd_in`), so the block's first products no longer transpose and upload it from the CPU. X still
+  goes down once per block (CPU consumers: indexer, router scores to the CPU routing, cold experts). No VRAM freed, so
+  the batch stays at 32. Not done: indexer keys/top-k and router top-k on the card (router top-k lives in the shared
+  `vk_moe_n` routing and the CPU needs the ids for the cold experts anyway; indexer top-k needs a new selection shader).
 - Still on the CPU in the batch: indexer keys and top-k, router top-k, and the block input X still goes down for the
   CPU-side products/router each block.
 
