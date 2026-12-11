@@ -83,6 +83,31 @@ static void qd_mul_send(const Mat *W, int B, int rows) {
     if (!ok || !kvk_flush()) die("falha na execucao em Vulkan (produto do lote hibrido)");
     vkqd.t_gpu += now_sec() - t0;
 }
+/* W x entrada corrente para B tokens com a saida num buffer da placa y [rows][B], sem leitura de volta (a proxima conta
+   e na placa); a matriz fora da VRAM sai pelo mm_n da CPU e sobe transposta. Fica na fila: quem chama da o kvk_flush */
+static void mm_n(float *out, const Mat *W, const float *X, XQ *xqs, int *prep, int B, int rows, int cols);     /* src/engine/mm_n.c */
+static int qd_mul_dev(const Mat *W, int B, int rows, KvkBuf y, XQ *xqs, int *prep) {
+    const int cols = vkqd.in_cols;
+    if (B <= vkqd.P && qd_gpu_ok(W, rows, cols)) {
+        int ok = 1;
+        if (!vkqd.in_up) {
+            const double t0 = now_sec();
+            tr_n(vkqd.T, vkqd.in, cols, B);
+            vkqd.t_tr += now_sec() - t0;
+            ok &= kvk_buf_write_q(vkqd.xin, 0, vkqd.T, (size_t)cols * B * 4);
+            vkqd.in_up = 1;
+        }
+        vkqd.prods++;
+        return ok && vk_mm_p(W, vkqd.xin, y, rows, cols, B, 0, 1);
+    }
+    static float *tmp; static size_t cap;
+    if (cap < (size_t)rows * B) { free(tmp); cap = (size_t)rows * B; tmp = xalloc(cap, 4); }
+    int p = *prep & 1;
+    mm_n(tmp, W, vkqd.in, xqs, &p, B, rows, cols);
+    *prep = (*prep & 2) | (p != 0);
+    tr_n(vkqd.T, tmp, rows, B);
+    return kvk_buf_write_q(y, 0, vkqd.T, (size_t)rows * B * 4);
+}
 static void qd_mul_recv(float *out, int B, int rows) {
     const double t0 = now_sec();
     if (!kvk_buf_read(vkqd.y, 0, vkqd.T, (size_t)rows * B * 4)) die("falha na execucao em Vulkan (produto do lote hibrido)");

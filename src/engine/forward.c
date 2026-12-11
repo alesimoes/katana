@@ -327,7 +327,8 @@ static void qn_layers_n(Model *m, int l0, int l1, int pos0, int B, float *X, con
         } else if (!qd && l + 1 < l1) layer_prefetch(m, l + 1);
         if (qn_prof_on) pt0 = now_sec();
         res_read(m, l, 0, X, B, Xb, inj);
-        if (L->lin) {
+        if (L->lin && q && qd && q4g_dn_n(m, L, Xb, B, pos0, X2, xqs)) {      /* qwen4exp: DeltaNet do lote na placa */
+        }  else if (L->lin) {
             if (pos0 == 0 && !q) dn_reset(m, L);
             tk = q4_tick(-1, 0);
             /* qwen4exp com a placa: tudo o que esta na VRAM num formato do lote vai para ela; a CPU so faz o que nao

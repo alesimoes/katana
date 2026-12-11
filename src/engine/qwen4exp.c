@@ -45,6 +45,7 @@ static struct { float *x; int n0, n; } q4_dbg;  /* q4check: estado depois de cad
 /* lote com os produtos na placa (vk_qwen4exp.c): ligado pelo q4_batch durante o laco de camadas; os produtos do lote
    passam pelo ln_mul, que manda para a placa as matrizes que estao la num formato do produto em lote */
 static int q4_card;
+static int q4g_att_n(Model *m, int l, const float *qq, const float *QG, const int *sel, const int *nsel, int scap, int pos0, int B, float *O);
 static int q4g_moe_n(Model *m, const Layer *L, int l, const float *Xb, const float *LG, int B, float *out, XQ *xqs, int *prep);
 
 /* medida por parte (KATANA_Q4_PROF=1 ou q4bench): [0] lote (prompt), [1] um token (geracao) */
@@ -572,7 +573,7 @@ static void q4_att_core(Model *m, int l, const float *Xb, const float *QG, float
     if (sel_n < (size_t)B * scap) { free(sel); sel_n = (size_t)B * scap; sel = xalloc(sel_n, sizeof(int)); }
     Q4Aj j = { m, L, Q, IQ, qq, QG, O, sel, nsel, pos0, scap };
     pool_for(q4_sel_job, &j, B, 1);
-    pool_for(q4_att_job, &j, B * nh, 1);
+    if (!(q4_card && q4g_att_n(m, l, qq, QG, sel, nsel, scap, pos0, B, O))) pool_for(q4_att_job, &j, B * nh, 1);
     q4_tick(QP_ATC, tk);
 }
 static void q4_att(Model *m, int l, const float *Xb, float *out, int pos0, int B, XQ *xqs) {
@@ -930,9 +931,11 @@ static float *q4_forward(Model *m, const int *toks, int n, int pos0, int want_lo
         const int gp = q4g.on && (q4_opt & QO_GPU) && !gpu.force_cpu && !cpu_exact;
         if (B == 1 && gp && !q4_dbg.x && (n == 1 || (q4_opt & QO_ONE))) q4g_token(m, toks[i], pos0 + i, want_logits && i + 1 == n);
         else {      /* lote: estado na CPU; com a placa, os produtos e os especialistas do lote saem nela */
-            q4g_home(m); q4g.lgok = 0;
+            const int cb = gpb && B >= vk_batch_min() && B <= q4g.nb;
+            if (!(cb && q4g.bdn)) q4g_home(m);       /* lote com o DeltaNet na placa: o estado fica (ou vai) para ela */
+            q4g.lgok = 0;
             if (q4g.kvn > pos0 + i) q4g.kvn = pos0 + i;
-            q4_batch(m, toks + i, B, pos0 + i, gpb && B >= vk_batch_min() && B <= q4g.nb);
+            q4_batch(m, toks + i, B, pos0 + i, cb);
         }
         i += B;
     }
