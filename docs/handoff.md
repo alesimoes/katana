@@ -5,7 +5,7 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
-## Update (2026-12-11): Qwen4 prompt batches use the card (hybrid) - small gain on the 4 GB card, clean final number pending
+## Update (2026-12-11): Qwen4 prompt batches use the card (hybrid) - small gain on the 4 GB card
 
 Branch `worktree-agent-a3f1e67bde3ca754a`, not merged. Until now every prompt token of `qwen4exp` went through the CPU
 batch. The batch now runs in the hybrid mode the dense qwen35 already had, on by default (`KATANA_Q4_GPU=0` still turns
@@ -46,7 +46,7 @@ after a 2718-token prompt, card batch against CPU batch: 65/65 and 64/65 same ar
   (27.1 / 25.7 for the CPU at 256, from the previous run).
 The final default (batch 128, overlap, `up` on the CPU) at 2718 tokens was only measured after the laptop went to
 battery (everything slower, generation 4.6 instead of 13-15 tok/s): 18.8 / 18.8 / 18.1 tok/s against 15.6 / 16.6 / 17.3
-for the old path. **A clean number for the final default is pending** (command below, on mains power).
+for the old path. No further measurement is planned (owner, 2026-12-11); the commands below stay for reference.
 Why the gain is small on 4 GB: in the CPU batch the routed experts are 47% of the time and the sparse attention core
 15%; only 8 of 256 experts per layer fit in VRAM. In the 2718-token run 34% of the expert pairs ran on the card, 19% of
 all pairs through just 5 temporary slots, so the distribution is skewed and more temporary slots are the next thing to
