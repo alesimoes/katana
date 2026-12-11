@@ -13,10 +13,9 @@ layout(std430, binding = 3) readonly buffer FR { float freq[]; };
 layout(std430, binding = 4) writeonly buffer SL { int sel[]; };
 layout(std430, binding = 5) writeonly buffer NS { int nsel[]; };
 layout(push_constant) uniform P { int B, pos0, nh, hd, ratio, top, scap, rhalf; float eps; } pc;
-const int QMAX = 4096, NBMAX = 2048;
+const int QMAX = 4096, NBMAX = 2048;      /* qs guarda a q e, depois das notas, as marcas dos escolhidos (24,8 KB) */
 shared float qs[QMAX];
 shared float sc[NBMAX];
-shared int mk[NBMAX];
 shared float inv[64];
 void main() {
     const int t = int(gl_WorkGroupID.x), tid = int(gl_LocalInvocationID.x), B = pc.B, hd = pc.hd, nh = pc.nh;
@@ -58,13 +57,14 @@ void main() {
         const float s = sc[b];
         int r = 0;
         for (int c = 0; c < nb; c++) r += int(sc[c] > s || (sc[c] == s && c < b));
-        mk[b] = int(r < pc.top);
+        qs[b] = r < pc.top ? 1.0 : 0.0;
     }
     barrier();
     for (int b = tid; b < nb; b += 256) {
-        if (mk[b] == 0) continue;
+        if (qs[b] == 0.0) continue;
         int o = 0;
-        for (int c = 0; c < b; c++) o += mk[c];
+        for (int c = 0; c < b; c++) o += int(qs[c]);
+        if (o >= pc.top) continue;      /* nota NaN: a comparacao falha e mais de top blocos podem sair marcados */
         for (int p = 0; p < pc.ratio; p++) sel[so + o * pc.ratio + p] = b * pc.ratio + p;
     }
     const int base = pc.top * pc.ratio;
