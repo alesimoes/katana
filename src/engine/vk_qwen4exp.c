@@ -341,6 +341,7 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
     const int hok = q4g_common(q4g_t(&m->lm_head));
     const size_t kmin = (size_t)c->n_used * per;
     size_t A = q4g.lim > gpu.used + opt + resv ? q4g.lim - gpu.used - opt - resv : 0;
+    const char *rwhy = "na CPU (sem o lote na placa)";      /* onde o residual do lote fica, para a mensagem do orcamento */
     /* espelho do cache KV do contexto inteiro (nucleo da atencao do lote na placa depois de actx posicoes): entra antes das
        vagas alem do minimo, mas nao tira as vagas minimas (sem elas todos os especialistas iriam para a CPU) */
     int kcap = actx;
@@ -384,16 +385,14 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
            nao pode tirar o vkbm dos especialistas */
         const size_t xtra = bwsz + 2 * nv + (size_t)(q->ibudget + q->ratio) + 3 * kvd + qd + 2 * d + D;
 #define Q4G_TOT(P) ((win + wout) * (P) * 4 + (moe_ok ? Q4G_MW(P) : 0) + xtra * (P) * 4 + q4g_res_own(m, (P), bwsz, win, wout))
-        const int res_tipos = res;
         if (res) {
             while (P > 32 && A < kmin + Q4G_TOT(P)) P /= 2;
             if (A < kmin + Q4G_TOT(P)) {
                 fprintf(stderr, "qwen4exp: residual do lote na CPU: com lote de %zu precisa de %.1f MB alem das vagas minimas, ha %.1f MB\n",
                         P, Q4G_TOT(P) / 1048576.0, A > kmin ? (A - kmin) / 1048576.0 : 0.0);
-                res = 0; P = (size_t)q4_bsize;
+                res = 0; P = (size_t)q4_bsize; rwhy = "na CPU (nao cabe sem tirar as vagas minimas)";
             }
-        } else fprintf(stderr, "qwen4exp: residual do lote na CPU (bits do KATANA_Q4_OPT ou formato dos misturadores)\n");
-        (void)res_tipos;
+        } else rwhy = "na CPU (bits do KATANA_Q4_OPT ou formato dos misturadores)";
         if (res) {      /* a parte propria do residual sai da conta ja, antes dos outros buffers do lote */
             const size_t rb = q4g_res_own(m, P, bwsz, win, wout);
             q4g.rbytes = rb; A -= rb; opt += rb;
@@ -437,7 +436,7 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
     fprintf(stderr, "qwen4exp: orcamento: %.0f MB livres depois dos opcionais, vaga %.1f MB (minimo %d = %.0f MB), projecao %.0f MB: %s; residual do lote %s (%.1f MB proprios, lote de %d)\n",
             A / 1048576.0, per / 1048576.0, c->n_used, kmin / 1048576.0, hcost / 1048576.0,
             A < kmin ? "especialistas na CPU" : hresv ? "vagas minimas, projecao e o resto em vagas" : "so vagas (projecao nao cabe)",
-            q4g.rbytes ? "reservado na placa" : "na CPU (nao cabe sem tirar as vagas minimas)", q4g.rbytes / 1048576.0, q4g.nb);
+            q4g.rbytes ? "reservado na placa" : rwhy, q4g.rbytes / 1048576.0, q4g.nb);
     if (A >= kmin) {
         /* vagas temporarias do lote: so a sobra depois das vagas inteiras (a geracao fica com as mesmas vagas de antes);
            KATANA_VK_COLDT fixa o numero, e ai o vk_moe_init tira das vagas ate o minimo */

@@ -253,7 +253,7 @@ static void q4_hc_job(void *cx, int t0, int t1) {
     }
 }
 static void *q4_scr(int id, size_t n) {       /* rascunhos que so crescem */
-    static float *p[40]; static size_t cap[40];      /* ids 0..39 (o vk_qwen4exp usa ate 33) */
+    static float *p[40]; static size_t cap[40];      /* ids 0..39 (o vk_qwen4exp usa ate 35) */
     if (cap[id] < n) { free(p[id]); p[id] = xalloc(n, sizeof(float)); cap[id] = n; }
     return p[id];
 }

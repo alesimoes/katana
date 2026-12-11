@@ -24,7 +24,7 @@ Nothing was measured for speed. Branch `worktree-agent-a2fe17064f7400b3b`.
   layer (final logits mean diff to exact: card 1.47e-2, CPU 6.13e-2): CPU drift, not a card error. Open decision:
   shrink/alias the residual buffers or give them priority over one minimum slot.
 - Then: residual buffers borrow batch buffers (bN in bw, bU in vkqd.xin, Xb in vkqd.y, Y in bN when sizes allow); what
-  remains is counted in A and the card batch is halved until it fits. On the 4 GB card the batch went 128 -> 32 (3.1 MB
+  remains is counted in A and the card batch is halved until it fits. On the 4 GB card the batch first went 128 -> 32 (now 64, see the review fixes below) (3.1 MB
   own; only 2 MB above the minimum slots); the budget line says where the residual is. q4bdiff with
   KATANA_BDIFF_EXACT=1 now judges the card against the exact reference (not farther than the CPU per layer and in the
   logits, card layer error <= 1e-4, logits mean <= 5e-2, argmax of the exact); OK on real Qwen4 (logits mean to exact:
@@ -51,10 +51,10 @@ Nothing was measured for speed. Branch `worktree-agent-a2fe17064f7400b3b`.
 - Block input X: after the residual read, `tr32` writes it transposed into the products input on the card (`vkqd.pre`,
   one-shot for the next `qd_in`), so the block's first products no longer transpose and upload it from the CPU. X still
   goes down once per block (CPU consumers: indexer, router scores to the CPU routing, cold experts). No VRAM freed, so
-  the batch stays at 32. Not done: indexer keys/top-k and router top-k on the card (router top-k lives in the shared
-  `vk_moe_n` routing and the CPU needs the ids for the cold experts anyway; indexer top-k needs a new selection shader).
-- Still on the CPU in the batch: indexer keys and top-k, router top-k, and the block input X still goes down for the
-  CPU-side products/router each block.
+  the batch size was not changed by it. The indexer top-k moved to the card later (below); router top-k stays on the CPU.
+- Still on the CPU in the batch (current): the indexer block keys (few rows, uploaded), router top-k (shared `vk_moe_n`
+  routing; ids must come down for the cold experts), n-grams/PLE, attention past `kcap`, cold experts (in parallel),
+  and one download of the block input per block for those CPU consumers.
 
 ## Update (2026-12-11, later): Qwen4 batch - card first (DeltaNet, attention core, q4mv products on the card)
 
@@ -87,10 +87,8 @@ Real Qwen4, all parts on: `q4bdiff` 512 OK (card 1.2e-8 mean relative error from
 The number of jumped tokens between CPU and card batch varies run to run (1 to 288): the CPU batch itself flips router
 near-ties between runs; the card stays at the exact reference.
 
-**Still on the CPU:** block-input download per mixer read (q/k/DeltaNet products re-upload it), q/k norm + RoPE and KV
-writes (CPU cache stays the reference; rows are mirrored), indexer keys and top-k selection, router top-k, n-grams/PLE,
-attention past `kcap`, cold experts (overlapped). Next: q/k prep and KV write on the card, indexer and router top-k on
-the card, then keep the block input on the card for the products.
+**Still on the CPU at that point** (superseded by the sections above: q/k prep, KV write, indexer top-k and the block input
+for the products have since moved to the card).
 
 **Why q4bdiff showed 277 "jumps" once.** `q4bdiff` counts a token as jumped when its relative error passes 1e-3, not when
 the router really switches. New third reference `KATANA_BDIFF_EXACT=1` (CPU batch with float products, `cpu_exact`, now
