@@ -23,6 +23,12 @@ Nothing was measured for speed. Branch `worktree-agent-a2fe17064f7400b3b`.
   reports FALHOU on the 1e-4 pre-jump threshold (4.74e-4), but the exact pass shows the card closer to exact at every
   layer (final logits mean diff to exact: card 1.47e-2, CPU 6.13e-2): CPU drift, not a card error. Open decision:
   shrink/alias the residual buffers or give them priority over one minimum slot.
+- Then: residual buffers borrow batch buffers (bN in bw, bU in vkqd.xin, Xb in vkqd.y, Y in bN when sizes allow); what
+  remains is counted in A and the card batch is halved until it fits. On the 4 GB card the batch went 128 -> 32 (3.1 MB
+  own; only 2 MB above the minimum slots); the budget line says where the residual is. q4bdiff with
+  KATANA_BDIFF_EXACT=1 now judges the card against the exact reference (not farther than the CPU per layer and in the
+  logits, card layer error <= 1e-4, logits mean <= 5e-2, argmax of the exact); OK on real Qwen4 (logits mean to exact:
+  card 2.60e-2, CPU 1.03e-1).
 - Still on the CPU in the batch: indexer keys and top-k, router top-k, and the block input X still goes down for the
   CPU-side products/router each block.
 
