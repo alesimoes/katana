@@ -33,6 +33,14 @@ Nothing was measured for speed. Branch `worktree-agent-a2fe17064f7400b3b`.
   expert slot fewer (1 instead of 2). Sub-blocking the residual math (P_res) does not avoid it: bX is the residual
   state of all B tokens across all layers (D*P*4 = 4 MB at P=128), and that alone exceeds the 2 MB left above the
   minimum slots.
+- Second Fable review fixed (one commit each): `q4g_res_own` counted bX twice; the residual is decided together with P
+  before any batch buffer (bits, mixer formats, own part and the other batch buffers in the account), so nothing is
+  shrunk after allocation; NaN/Inf in `bf16_fits` by exponent bits; whole attention needs `bw >= d` and keeps the
+  `qd_in` (prep bit 2); q/k/v outside the batched product go up transposed, so whole attention also runs with the
+  residual on the card (new test case); q4bdiff with the exact reference adds a per token-layer bound (card <= 4x CPU
+  + 1e-3), shows the worst token, and requires whole attention and residual to have run when enabled and possible.
+  Real Qwen4 on the 4 GB card now: batch of 64 (not 32), residual on the card (4.1 MB own), experts in slots with 5
+  temporary slots; q4bdiff OK (logits mean to exact: card 1.21e-2, CPU 1.03e-1; 0 token-layers over the bound).
 - Indexer of the card batch on the card (`att_isel.comp`): per token, indexer q with per-head norm and RoPE, block scores
   (sum over heads of max(0, q.k)), causal top-k with the CPU tie rule (lower index wins), positions written straight into
   the `att_sel` inputs; the CPU only builds the block keys (few rows) and uploads them. Checked against the CPU selection
