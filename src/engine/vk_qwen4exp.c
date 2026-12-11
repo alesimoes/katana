@@ -770,11 +770,21 @@ static int q4g_att_full(Model *m, int l, const float *Xb, float *out, int pos0, 
     const Q4Gl *G = &q4g.l[l];
     const int d = c->dim, nh = c->n_heads, hd = c->hd, qd = nh * hd, kvd = c->n_kv * hd;
     if (!q4g.bafull || !(q4_opt & QO_BATT) || !q4g.att1 || B > q4g.nb || B > vkqd.P || pos0 + B > q4g.kcap) return 0;
-    if (!qd_gpu_ok(&L->wq, 2 * qd, d) || !qd_gpu_ok(&L->wk, kvd, d) || !qd_gpu_ok(&L->wv, kvd, d)) return 0;
     int ok = 1, prep = 0;
     if (q4g.kvn < pos0) { ok &= q4g_kv_up(m, q4g.kvn, pos0); q4g.kvn = pos0; }
     qd_in(Xb, d); prep |= 2;      /* o ln_mul do indexador nao refaz o qd_in */
-    ok &= qd_mul_dev(&L->wq, B, 2 * qd, q4g.bw, xqs, &prep) && qd_mul_dev(&L->wk, B, kvd, q4g.bK, xqs, &prep) && qd_mul_dev(&L->wv, B, kvd, q4g.bV, xqs, &prep);
+    {   /* q/portao, k e v: pelo produto em lote; a matriz que nao esta nele (q4mv, CPU) sai pelo caminho comum e sobe transposta */
+        const Mat *W3[3] = { &L->wq, &L->wk, &L->wv };
+        const int r3[3] = { 2 * qd, kvd, kvd };
+        const KvkBuf o3[3] = { q4g.bw, q4g.bK, q4g.bV };
+        for (int i = 0; i < 3; i++) {
+            if (qd_gpu_ok(W3[i], r3[i], d)) { ok &= qd_mul_dev(W3[i], B, r3[i], o3[i], xqs, &prep); continue; }
+            float *T3 = q4_scr(34, (size_t)B * r3[i]), *TT = q4_scr(35, (size_t)B * r3[i]);
+            ln_mul(q4_card, T3, W3[i], Xb, xqs, &prep, B, r3[i], d);
+            tr_n(TT, T3, r3[i], B);
+            ok &= kvk_buf_write_q(o3[i], 0, TT, (size_t)r3[i] * B * 4);
+        }
+    }
     {   const KvkBuf io[12] = { q4g.bqt, q4g.bK, q4g.bV, q4g.grid, q4g.grid, q4g.grid, G->kc, G->vc, q4g.freq, q4g.bw, G->qn, G->kn };
         const struct { int base, pos0, hd, neox, has_bias, d, kvd, norm, B; float eps; int nrot, qst; } pc =
             { 0, pos0, hd, 1, 0, qd, kvd, 2, B, c->eps, c->rope_dim > 0 && c->rope_dim < hd ? c->rope_dim : hd, 2 * hd };
