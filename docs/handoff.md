@@ -5,6 +5,19 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-11, latest): Qwen4 batch - whole attention on the card, BF16 range check
+
+Nothing was measured for speed. Branch `worktree-agent-a2fe17064f7400b3b`.
+- Whole attention of the card batch on the card (`q4g_att_full`, bit `QO_BATT`): q/gate, k, v by the batched product,
+  per-head norm + partial RoPE + KV write into the card mirror by the shared `qkv_post` shader (q read with stride 2*hd),
+  core by `att_sel` in transposed mode, output by `vk_mm_p`. The CPU keeps only the indexer (block keys and top-k
+  selection) and copies the new KV rows back to the CPU cache (generation and CPU paths read it).
+- BF16 range check in `qd_gpu_ok`: each BF16 matrix is scanned once (max |w|, smallest nonzero, fp16-subnormal count);
+  above 65504 the matrix stays on the CPU. Real Qwen4: 40 matrices, max |w| 7.906, none out of range; 53368 of 83.9M
+  weights fall in the fp16 subnormal range (absolute error <= ~3e-8 each).
+- Still on the CPU in the batch: indexer keys and top-k, router top-k, and the block input X still goes down for the
+  CPU-side products/router each block.
+
 ## Update (2026-12-11, later): Qwen4 batch - card first (DeltaNet, attention core, q4mv products on the card)
 
 Owner directive: whatever fits on the card runs there; the CPU only takes what did not fit, in parallel with the card.
