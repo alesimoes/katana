@@ -7,13 +7,13 @@
    lote e pelo prefixo em disco) ou na placa; q4g.loc diz onde, e q4g_home o traz de volta.
    KATANA_Q4_GPU=0 desliga. Sem memoria para tudo, o que nao couber de atencao e roteador fica na CPU; sem os mixers e o DeltaNet
    inteiros, nada vai para a placa. Entra pelo gpu_setup/vk_setup comum (dispositivo, orcamento, gpu.vxb/vob).
-   Prompt em lote (q4_batch com card): o modo hibrido do qwen35 denso. Residual, estado do DeltaNet, cache KV e indice ficam
-   na CPU, como no lote da CPU; o que muda e onde saem os produtos: toda matriz que ja subiu pelo caminho comum num formato do
-   produto em lote (qd_gpu_ok: F32, Q8_0, Q4_K, Q5_K, Q6_K; linhas e colunas multiplas de 64) vai pelo ln_mul/qd_mul (vk_mm_p
-   preciso, a entrada dos B tokens sobe uma vez por bloco), e os especialistas pelo vk_moe_n do qwen35moe (quentes nas vagas
-   da geracao, frios com varios tokens no lote em vagas temporarias, o resto na CPU pela conta agrupada do q4_exp_pairs; o
-   compartilhado junto). Ficam na CPU: recorrencia do DeltaNet, nucleo da atencao esparsa, n-gramas, roteador, e as matrizes
-   que a geracao guarda no formato do q4mv (down/inject dos mixers, alpha/beta) ou em BF16 (mixers do feed-forward). */
+   Prompt em lote (q4_batch com card), partes pelos bits do KATANA_Q4_OPT: produtos densos que ja subiram num formato do
+   produto em lote (qd_gpu_ok: F32, BF16 dentro da faixa do fp16, Q8_0, Q4_K, Q5_K, Q6_K; multiplos de 64) pelo vk_mm_p;
+   matrizes no formato do q4mv (roteador, down/inject dos mixers, alpha/beta) pelo q4mv em lote (QO_BMV); DeltaNet inteiro
+   com o estado na placa (QO_BDN); atencao: q/k/v, norma, RoPE, escrita no espelho do cache KV, nucleo e saida (QO_BATT,
+   enquanto o espelho cobre a posicao; depois so o nucleo); residual X com os mixers (QO_BRES); especialistas pelo vk_moe_n
+   (quentes nas vagas, frios com varios tokens em vagas temporarias, o resto na CPU, em paralelo). Ficam na CPU: chaves e
+   top-k do indexador, top-k do roteador, n-gramas e a copia das linhas novas do cache KV para o cache da CPU. */
 /* Uma matriz da placa (ou ate duas, com as saidas uma depois da outra: down+inject dos mixers, alpha+beta do DeltaNet).
    F32, BF16, Q8_0, Q4_K, Q5_K e Q6_K sobem pelo caminho comum (gpu_upload: layout entrelacado de 32 linhas, Mat.gbuf/gs/go,
    produto pelos kernels mv_* em vk_gmv_raw); os tipos de poucos bits (IQ3_S, IQ4_XS, IQ4_NL, Q2_0) vao para o q4mv, no
@@ -188,7 +188,7 @@ static int q4g_hcr_n(Model *m, const Q4Hc *h, KvkBuf norm, int B, float *Xb) {
          && q4g_mv_n(e, rk + R, q4g.bN, q4g.bDN, rk + R, B)
          && q4g_hc_n(1, q4g.bDN, q4g.bDN, q4g.bDNc, eps, (uint32_t)((rk + R + 255) / 256), B);
     if (ok && B <= vkqd.P && qd_gpu_ok(&h->up, D, rk))       /* up pelo produto em lote: entrada [rk][B], saida [D][B] */
-        ok = q4g_tr(q4g.bDNc, vkqd.xin, rk, B, rk + R) && vk_mm_p(&h->up, vkqd.xin, vkqd.y, D, rk, B, 0, 1) && q4g_tr(vkqd.y, q4g.bU, B, D, B);
+        { ok = q4g_tr(q4g.bDNc, vkqd.xin, rk, B, rk + R) && vk_mm_p(&h->up, vkqd.xin, vkqd.y, D, rk, B, 0, 1) && q4g_tr(vkqd.y, q4g.bU, B, D, B); vkqd.prods++; }
     else if (ok) {      /* up no q4mv: entrada compacta [B][rk] */
         const Q4Gx *eu = q4g_xfind(&h->up);
         ok = eu && eu->g->cols == rk && (size_t)rk <= q4g.win && q4g_tr(q4g.bDNc, vkqd.xin, rk, B, rk + R) && q4g_tr(vkqd.xin, q4g.bDN, B, rk, B)
@@ -340,7 +340,6 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
        P e o lote da CPU (q4_bsize); se com ele os buffers dos especialistas nao cabem e com a metade cabem, a metade: medido
        no Qwen4 (RTX 3050 4 GB), lote de 128 com os especialistas nas vagas 29-31 tok/s, lote de 256 so com os produtos
        densos 27 tok/s (o mesmo que o lote de 256 da CPU) */
-    q4_opts();
     {   const size_t H = c->hidden, E = c->n_expert, K = c->n_used;
         const size_t keep = A >= kmin ? kmin : hok && A >= hcost ? hcost : 0, u0 = gpu.used;
         size_t win = d, wout = d, P = (size_t)q4_bsize;

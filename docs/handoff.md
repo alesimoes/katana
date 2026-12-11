@@ -28,13 +28,13 @@ Branch `worktree-agent-a2fe17064f7400b3b`, not merged. Nothing was measured for 
 - DeltaNet recurrence, conv and state: `dn_seq` gained a `GSIG` variant (sigmoid output gate, `dn_seq_sig`), `dn_cstate`
   updates the conv ring; it runs on the same state buffers as generation (`q4g.dn.st/ring`), so the state stays on the card
   after a card batch (`q4g.loc`) and is only brought home before a CPU batch. `qd_mul_dev` (vk_qwen35d.c, shared hybrid
-  code) leaves a batched product in a card buffer without reading it back. `KATANA_Q4_BDN0=1` keeps it on the CPU.
+  code) leaves a batched product in a card buffer without reading it back. Bit `QO_BDN` (512) of `KATANA_Q4_OPT`.
 - Sparse attention core: new `att_sel.comp` (scores, softmax, V mix, sigmoid gate per (token, head)) over the positions
   the indexer picked, against a card mirror of the KV cache. The mirror covers `actx = top_k + ratio` positions, or the
-  whole context when that fits without taking the minimum expert slots (`kcap`; 2052 on the 4 GB card). `KATANA_Q4_BATT0=1`.
+  whole context when that fits without taking the minimum expert slots (`kcap`; 2052 on the 4 GB card). Bit `QO_BATT` (1024).
 - Few-row matrices in the `q4mv` formats (router, mixer down/inject, alpha/beta): `q4mv.comp` now takes a row range and a
   token per workgroup y (natural or transposed output); `ln_mul_alt` (mm_n.c) sends them there; alpha/beta go straight
-  into the DeltaNet batch buffer. `KATANA_Q4_BMV0=1`.
+  into the DeltaNet batch buffer. Bit `QO_BMV` (2048); the residual on the card is `QO_BRES` (4096).
 - Batch scratch buffers borrow the product buffers (`vkqd.xin/y`) so the new parts take little VRAM from temporary slots.
 
 **Later on the same branch:** the residual stays on the card for the whole card batch (`QO_BRES`: mixers by `q4hc` with
