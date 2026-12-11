@@ -1046,18 +1046,20 @@ static int vkq_build(Model *m) {
     vkq.xf = vk_wk(d * Pp * 4, &fail);
     /* cache KV e buffers da atencao por ultimo: so ficam na VRAM se, depois deles, ainda couberem as vagas minimas
        de especialistas (K residentes por camada) e os buffers do MoE do lote; senao a atencao vai para a CPU, em vez
-       de o MoE inteiro cair no modo hibrido. As vagas temporarias do lote nao entram na conta: sao sobra (o
-       vk_moe_init corta as que nao cabem) */
+       de o MoE inteiro cair no modo hibrido. Das vagas temporarias do lote so 2 entram na conta (folga da estimativa); o resto e
+       sobra (o vk_moe_init corta as que nao cabem) */
     if (!fail && !vkq.cpuatt && !att_forced && cpu_kv) {
-        size_t per = 0;
+        size_t per = 0, ts = 0;
         for (size_t l = 0; l < NL; l++) {
             const Layer *L = &m->layers[l];
-            per += 2 * gpu_mat_bytes(&L->w_gate, H, d) + gpu_mat_bytes(&L->w_down, d, H);
+            const size_t b = 2 * gpu_mat_bytes(&L->w_gate, H, d) + gpu_mat_bytes(&L->w_down, d, H);
+            per += b;
+            if (b > ts) ts = b;
         }
         const size_t E = c->n_expert, Hs2 = (size_t)c->n_shared * H, Hm2 = H > Hs2 ? H : Hs2;
         const size_t moen = (Hm2 + 4 * d + E + 2 * (K + 2)) * Pp * 4 + (E % 32 == 0 ? NL * E * d * 4 : 0);
         const size_t moe1 = ((size_t)K * H + 128 + (K + 1) * d + 8 * (K + 1) + (size_t)c->n_shared * H + 128) * 4;
-        const size_t need = (size_t)K * per + moen + moe1 + ((size_t)32 << 20);
+        const size_t need = (size_t)K * per + 2 * ts + moen + moe1 + ((size_t)32 << 20);     /* 2 temporarias: folga para o vk_moe_init nao falhar com o KV ja na placa */
         const size_t kvg = (size_t)n_att * 2 * c->ctx * kvd * (vkg.kv16 ? 2 : 4) + (size_t)c->n_heads * c->ctx * 4 * 2;
         const uint64_t budget = gpu_budget();
         const size_t avail = budget > gpu.used ? (size_t)(budget - gpu.used) : 0;
