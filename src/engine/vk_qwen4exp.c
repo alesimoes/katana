@@ -399,7 +399,7 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
             q4g.rbytes = rb; A -= rb; opt += rb;
         }
 #undef Q4G_TOT
-        if (!res && moe_ok && A < kmin + (win + wout) * P * 4 + Q4G_MW(P) && P >= 128 && A >= kmin + (win + wout) * (P / 2) * 4 + Q4G_MW(P / 2)) P /= 2;
+        if (!res) while (P > 32 && A < kmin + (win + wout) * P * 4 + (moe_ok ? Q4G_MW(P) : 0)) P /= 2;      /* sem o residual: o lote desce ate 32 antes de ir para a CPU */
         if (vkg.coop && d % 64 == 0 && A >= keep + (win + wout) * P * 4 && vk_qd_bufs(win, wout, P, 0)) { q4g.nb = (int)P; q4g.win = win; q4g.wout = wout; }
         else fprintf(stderr, "qwen4exp: prompt em lote na CPU (sem o produto em lote na placa ou sem VRAM para os buffers)\n");
         if (q4g.nb) {      /* DeltaNet do lote na placa (bit QO_BDN do KATANA_Q4_OPT) */
