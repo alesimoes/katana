@@ -29,6 +29,10 @@ Nothing was measured for speed. Branch `worktree-agent-a2fe17064f7400b3b`.
   KATANA_BDIFF_EXACT=1 now judges the card against the exact reference (not farther than the CPU per layer and in the
   logits, card layer error <= 1e-4, logits mean <= 5e-2, argmax of the exact); OK on real Qwen4 (logits mean to exact:
   card 2.60e-2, CPU 1.03e-1).
+  Cost of the batch of 32 (accepted): 4x the passes for products, DeltaNet, attention and experts, and one temporary
+  expert slot fewer (1 instead of 2). Sub-blocking the residual math (P_res) does not avoid it: bX is the residual
+  state of all B tokens across all layers (D*P*4 = 4 MB at P=128), and that alone exceeds the 2 MB left above the
+  minimum slots.
 - Still on the CPU in the batch: indexer keys and top-k, router top-k, and the block input X still goes down for the
   CPU-side products/router each block.
 
