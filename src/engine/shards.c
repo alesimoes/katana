@@ -61,7 +61,7 @@ static struct { char dir[1024]; int use, n, cap; Shard *e; size_t nbase; const M
 /* identidade barata do GGUF de origem (sem a data: uma copia sem preservar a data continua valendo): tamanho e SHA-256 do cabecalho (1 MB), do fim (64 KB) e
    de 32 blocos de 64 KB espalhados pelo arquivo. Um GGUF regravado com o mesmo tamanho muda a identidade e os shards
    deixam de valer (katana pack refaz). 0 se nao abriu o arquivo. */
-static int shards_ident(const char *path, char hex[65]) {
+static int shards_ident_one(const char *path, char hex[65]) {
 #ifdef _WIN32
     struct _stat64 st;
     if (_stat64(path, &st) != 0) return 0;
@@ -87,6 +87,21 @@ static int shards_ident(const char *path, char hex[65]) {
     fclose(f);
     sha_hex(b, n, hex);
     free(b);
+    return 1;
+}
+/* identidade do modelo: a do arquivo; num modelo em partes (...-00001-of-0000N.gguf, split_path), o SHA-256 das
+   identidades de todas as partes em ordem (a primeira so tem metadados: sozinha nao veria uma parte de pesos trocada) */
+static int shards_ident(const char *path, char hex[65]) {
+    const size_t pl = strlen(path), SL = sizeof "-00001-of-00000.gguf" - 1;
+    int n = 0;
+    if (pl < SL || strncmp(path + pl - SL, "-00001-of-", 10) != 0 || sscanf(path + pl - SL + 10, "%5d", &n) != 1
+        || n < 2 || n > 999) return shards_ident_one(path, hex);
+    char pp[1100], *all = malloc((size_t)n * 64 + 1);
+    if (!all) return 0;
+    for (int no = 1; no <= n; no++)
+        if (!split_path(pp, sizeof pp, path, no, n) || !shards_ident_one(pp, all + (size_t)(no - 1) * 64)) { free(all); return 0; }
+    sha_hex(all, (size_t)n * 64, hex);
+    free(all);
     return 1;
 }
 

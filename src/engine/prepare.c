@@ -136,7 +136,7 @@ static int prepare(Model *m, const char *path) {
     const uint64_t budget = gpu_budget();
     const int gpu_ok = gpu.on;
     const int have_gpu = gpu.vram > 0;
-    const int packable = !c->g4 && !c->ssm_inner;   /* pack ainda nao cobre gemma4 nem DeltaNet */
+    const int packable = !c->g4 && !c->gr;   /* pack nao cobre gemma4 nem granitehybrid (camadas Mamba sem wq); DeltaNet (qwen35moe, qwen4exp): so os especialistas */
 
     /* RAM real desta maquina, medida agora -- nao um valor fixo de outra maquina (ram_usable_now() acima). */
     uint64_t ram_av, ram_tot;
@@ -210,7 +210,8 @@ static int prepare(Model *m, const char *path) {
     printf("  aplicadas: backend %s, cache KV %d bits, ajuste de ladrilhos (tune), shards no layout da GPU (pack)%s\n",
            backend, kv16 ? 16 : 32, c->n_expert ? ", cache de especialistas por calor (heat)" : "");
     if (c->g4) printf("  faltam: prompt em lote na GPU (hoje token a token no Vulkan), grafo completo gravado, pack dos shards\n");
-    else if (c->ssm_inner) printf("  faltam: prompt do DeltaNet em blocos na GPU, pack dos shards\n");
+    else if (c->q4e) printf("  aplicadas tambem: prompt em lote na GPU, especialistas das vagas temporarias direto dos shards\n");
+    else if (c->ssm_inner) printf("  faltam: prompt do DeltaNet em blocos na GPU\n");
     else if (c->mla) printf("  faltam: prompt MoE em lote no modo hibrido (hoje token a token), atencao MLA na GPU\n");
     else if (c->n_expert) printf("  aplicadas tambem: prompt MoE em lote no Vulkan\n");
     else printf("  aplicadas tambem: prompt em lote com nucleos tensoriais, decodificacao especulativa\n");

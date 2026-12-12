@@ -5,6 +5,25 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-11, W3): shard pack for Qwen4
+
+`katana pack` / `katana prepare` now cover Qwen4 (split GGUF, DeltaNet): only the routed experts become shards
+(`<first part>.ktn/Lnnn.exps.bin`, 40 layers, about 17 GB, packed in 84 s; no `head.bin` for qwen4exp, since `q4g_setup` uploads the head itself and never reads shards), and the loader prints
+`especialistas de 40 camadas direto dos shards`. Temporary slots of the card batch and the slot loader then read the
+card layout straight from the shard (reader thread) instead of converting from the GGUF. No new code path: the
+qwen35moe one (`moe_tables`, `vk_moe_tmp_load`, `vk_trd_start`) was already generic; what blocked Qwen4 was:
+- `shards_ident` saw only the first file; for `-00001-of-0000N.gguf` it now hashes the identities of all parts
+  (the first part has only metadata). Single-file identity is unchanged, so existing qwen35moe shards stay valid.
+- `shards_open` got the first part's size while `pack` wrote the total; both use `m->fsize` now.
+- `vk_dense.c` forced `shards.use = 0` for `q4e`; removed. `prepare` packs DeltaNet models (gemma4 and granitehybrid are skipped).
+- Tiny-model test (`tools/tinymodel/qwen4exp_test.sh`): pack + verify of the split model, `q4check` OK with the
+  temporary slots fed from the shards, and shards refused when only part 2 is replaced (same size, other weights).
+Real Qwen4, 3 alternated rounds with/without the pack (heat restored before each run): `rawlogits` 1024 tokens
+(checksum 5515425.033386) and `katana run` on the L prompt + 64 greedy tokens are byte-identical in all 6 runs.
+Speed was not settled: with today's budget there are only 5 temporary slots, and the machine was loaded (load 6-9 from
+other agents' jobs), so the runs are contaminated (prompt 21.0-21.8 tok/s with the pack against 19.6-22.5 without).
+Measure again on an idle machine after W0/W1, when there are around 48 temporary slots.
+
 ## Update (2026-12-11, plan): Qwen4 better than Qwen3.6 - baseline measured, diagnosis, work packages
 
 Owner goal: Qwen4-35B-A3B better than the Qwen3.6-35B-A3B used until now on the RTX 3050 4 GB, in generation tok/s,

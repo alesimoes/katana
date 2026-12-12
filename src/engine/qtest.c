@@ -823,7 +823,7 @@ static int pack(Model *m, const char *path, int64_t fsz) {
         if (!L->eg) { P1(w_down, d, Hl, "down"); }
 #undef P1
     }
-    if (ok) { Mat *one = &m->lm_head; ok = pack_one(mf, &one, 1, c->vocab, d, "head", &total); count++; }
+    if (ok && !c->q4e) { Mat *one = &m->lm_head;     /* qwen4exp: a projecao sobe pelo q4g_setup, que nao le shards */ ok = pack_one(mf, &one, 1, c->vocab, d, "head", &total); count++; }
     fclose(mf);
     if (!ok) { fprintf(stderr, "Falha ao gravar os shards (disco cheio?)\n"); return 1; }
     printf("%d shards, %.0f MB em %s (%.1f s)\n", count, total / 1048576.0, shards.dir, now_sec() - t0);
