@@ -46,8 +46,9 @@ static struct {
     /* n-gramas de um token na placa (q4ple): a CPU junta as linhas da tabela em pe (q4_ple_emb) enquanto a placa faz a
        camada anterior; pK/pV (pkey, pval) gravam K e V em pkv; o shader faz o portao, a convolucao e soma no residual X.
        pw: normas e pesos da convolucao; pr: janela da convolucao em anel (vaga = posicao mod S), mora na placa quando
-       ploc (o lote e o prefixo em disco usam q->conv: q4g_ple_home a traz de volta); ppos = proxima posicao do anel */
-    int ploc, ppos; float peps; long n_ple, n_pled, n_pmv; Q4 *pq;      /* contadores: tokens, adiados, idas e voltas da janela */
+       ploc (pmv: pkey/pval na placa, so se couberem sem tirar as vagas minimas; senao K e V saem na CPU junto com as
+       linhas e sobem prontos para pkv) (o lote e o prefixo em disco usam q->conv: q4g_ple_home a traz de volta); ppos = proxima posicao do anel */
+    int ploc, ppos, pmv; float peps; long n_ple, n_pled, n_pmv; Q4 *pq;      /* contadores: tokens, adiados, idas e voltas da janela */
     Q4Gm pK, pV; KvkBuf pe, pkv, pw, pr; KvkPipe ple;
     KvkPipe a1f, a1r;     /* defer: adiamento dos frios (vk_moe_ffn_x) */     /* exp: especialistas roteados nas vagas (vk_moe_init) */
     Q4Gl *l; Q4Gm dO, uO; KvkBuf nO;
@@ -304,7 +305,6 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
     if (q->n_ple && !fail) {        /* n-gramas: projecoes, normas, convolucao e janela (q4ple) */
         const size_t pe = (size_t)(q->ng - 1) * q->hpn * q->pd, S = (size_t)(q->pk - 1) * q->ng;
         q4g.pq = q; q4g.peps = c->eps;
-        q4g.pK = q4g_mat1(&q->pkey, D, pe, &fail); q4g.pV = q4g_mat1(&q->pval, d, pe, &fail);
         q4g.pe = q4g_buf(pe * 4, &fail); q4g.pkv = q4g_buf((D + d) * 4, &fail); q4g.pr = q4g_buf((S ? S * D : 1) * 4, &fail);
         float *w = xalloc((3 + (size_t)q->pk) * D, 4);
         memcpy(w, q->pn_key, D * 4); memcpy(w + D, q->pn_q, D * 4); memcpy(w + 2 * D, q->pn_conv, D * 4); memcpy(w + 3 * D, q->pconv, (size_t)q->pk * D * 4);
@@ -451,6 +451,17 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
         /* residual do lote na placa (decidido com P acima, alocado mais abaixo depois do registro do q4mv): a parte propria
            entra na conta agora */
         if (!q4g.nb && q4g.rbytes) { A += q4g.rbytes; opt -= q4g.rbytes; q4g.rbytes = 0; }      /* sem lote na placa: devolve */
+    }
+    if (q->n_ple) {     /* projecoes dos n-gramas (pkey/pval): so se couberem sem tirar as vagas minimas; senao na CPU */
+        const size_t pe = (size_t)(q->ng - 1) * q->hpn * q->pd, u1 = gpu.used;
+        const size_t pb = gpu_mat_bytes(&q->pkey, D, pe) + gpu_mat_bytes(&q->pval, d, pe);
+        int f6 = 0;
+        if (A >= kmin + pb) {
+            q4g.pK = q4g_mat1(&q->pkey, D, pe, &f6); q4g.pV = q4g_mat1(&q->pval, d, pe, &f6);
+            q4g.pmv = !f6;
+            A = A > gpu.used - u1 ? A - (gpu.used - u1) : 0;
+        }
+        fprintf(stderr, "qwen4exp: projecoes dos n-gramas (%.1f MB) %s\n", pb / 1048576.0, q4g.pmv ? "na placa" : "na CPU (nao cabem sem tirar as vagas minimas)");
     }
     size_t hresv = 0;
     if (hok && A >= kmin + hcost) hresv = hcost;
@@ -823,6 +834,13 @@ static int q4g_ple_rows(int tok) {
     const double tk = q4_tick(-1, 0);
     if (!kvk_flush()) return 0;
     q4_ple_emb(q, &tok, 1, e);
+    if (!q4g.pmv) {     /* projecoes na CPU */
+        const size_t D = (size_t)q->R * q4g.d;
+        float *kv = q4_scr(4, D + q4g.d);
+        q4_ple_kv(q, e, kv, kv + D, 1, q4g.d);
+        q4_tick(QP_PLE, tk);
+        return kvk_buf_write_q(q4g.pkv, 0, kv, (D + q4g.d) * 4);
+    }
     q4_tick(QP_PLE, tk);
     return kvk_buf_write_q(q4g.pe, 0, e, (size_t)(q->ng - 1) * q->hpn * q->pd * 4);
 }
@@ -832,7 +850,7 @@ static int q4g_ple_emit(void) {
     const KvkBuf b[5] = { q4g.X, q4g.pkv, q4g.pw, q4g.pr, q4g.meta };
     const float eps = q4g.peps;
     q4g.n_ple++;
-    return q4g_mv(&q4g.pK, q4g.pe, q4g.pkv, 0) && q4g_mv(&q4g.pV, q4g.pe, q4g.pkv, (int)D)
+    return (!q4g.pmv || (q4g_mv(&q4g.pK, q4g.pe, q4g.pkv, 0) && q4g_mv(&q4g.pV, q4g.pe, q4g.pkv, (int)D)))
         && kvk_dispatch(q4g.ple, b, 5, &eps, 4, (uint32_t)q4g.R, 1, 1);
 }
 static void q4g_home(Model *m) {        /* o estado volta para a CPU */

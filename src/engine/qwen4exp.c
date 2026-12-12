@@ -410,19 +410,24 @@ static void q4_ple_emb(const Q4 *q, const int *toks, int B, float *e) {
     Q4Ej ej = { q, ids, e };
     if (B * nh >= 64) pool_for(q4_emb_job, &ej, B * nh, 4); else q4_emb_job(&ej, 0, B * nh);
 }
+/* K = pkey e [B][R*d] e V = pval e [B][d] na CPU (lote; e geracao quando pkey/pval nao couberam na placa) */
+static void q4_ple_kv(const Q4 *q, const float *e, float *K, float *V, int B, int d) {
+    static XQ xqs[Q4_BMAX];
+    const int pe = (q->ng - 1) * q->hpn * q->pd;
+    int prep = 0;
+    mm_n(K, &q->pkey, e, xqs, &prep, B, q->R * d, pe);
+    mm_n(V, &q->pval, e, xqs, &prep, B, d, pe);
+}
 static void q4g_ple_home(void);
 static void q4_ple(Model *m, const int *toks, float *X, int B) {
     const Config *c = &m->cfg;
     Q4 *q = m->q4;
     const int d = c->dim, D = q->R * d, nh = (q->ng - 1) * q->hpn, pe = nh * q->pd, S = (q->pk - 1) * q->ng;
-    static XQ xqs[Q4_BMAX];
     float *e = q4_scr(3, (size_t)B * pe), *K = q4_scr(4, (size_t)B * D), *V = q4_scr(5, (size_t)B * d), *G = q4_scr(6, (size_t)B * D);
     float *W = q4_scr(7, (size_t)(S + B) * D);        /* janela da convolucao: as S entradas anteriores e as B novas */
     q4g_ple_home();         /* a janela pode estar na placa (geracao): volta para q->conv */
     q4_ple_emb(q, toks, B, e);
-    int prep = 0;
-    mm_n(K, &q->pkey, e, xqs, &prep, B, D, pe);
-    mm_n(V, &q->pval, e, xqs, &prep, B, d, pe);
+    q4_ple_kv(q, e, K, V, B, d);
     memcpy(W, q->conv, (size_t)S * D * sizeof(float));
     Q4Pj pj = { q, K, V, X, G, W + (size_t)S * D, d, c->eps };
     pool_for(q4_ple_job, &pj, B, 1);
