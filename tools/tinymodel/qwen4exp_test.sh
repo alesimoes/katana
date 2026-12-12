@@ -4,6 +4,8 @@
 # Uso: sh tools/tinymodel/qwen4exp_test.sh   (da raiz do repositorio, com ./katana compilado)
 D=$(mktemp -d); trap 'rm -rf "$D"' EXIT
 export KATANA_CPU=1
+# modo exato: o adiamento dos frios (padrao) muda a saida e as comparacoes com a referencia sao bit a bit
+export KATANA_MOE_DEFER=0
 fail=0
 chk() { ./katana q4check "$D/q4-00001-of-00002.gguf" "$D/ref.bin" 2>/dev/null | tail -1 | grep -q "q4check: OK"; }
 for c in "1 72" "2 72" "3 72" "4 9" "5 200"; do

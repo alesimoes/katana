@@ -453,8 +453,8 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
     }
     q4g.bexp = q4g.exp && vkbm.on;
     if (!q4g.exp) fprintf(stderr, "qwen4exp: especialistas roteados na CPU (sem VRAM para as vagas minimas)\n");
-    /* adiamento dos frios: no qwen4exp so com KATANA_MOE_DEFER=1 ate o A/B do codebench decidir o padrao (no qwen35moe ja e ligado) */
-    q4g.defer = q4g.exp && getenv("KATANA_MOE_DEFER") && atoi(getenv("KATANA_MOE_DEFER")) == 1;
+    /* adiamento dos frios: ligado por padrao, como no qwen35moe; KATANA_MOE_DEFER=0 e o modo exato (o A/B do codebench confirma) */
+    q4g.defer = q4g.exp && !(getenv("KATANA_MOE_DEFER") && atoi(getenv("KATANA_MOE_DEFER")) == 0);
     int natt = 0, nrt = 0;
     for (int l = 0; l < c->n_layers; l++) {        /* opcionais, enquanto couber */
         Layer *L = &m->layers[l];
