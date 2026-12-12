@@ -45,6 +45,8 @@ static struct { float *x; int n0, n; } q4_dbg;  /* q4check: estado depois de cad
 /* lote com os produtos na placa (vk_qwen4exp.c): ligado pelo q4_batch durante o laco de camadas; os produtos do lote
    passam pelo ln_mul, que manda para a placa as matrizes que estao la num formato do produto em lote */
 static int q4_card;
+/* menor linha de chave do indice (q->ikey) gravada pela CPU desde a ultima subida para a placa (atencao esparsa de um token na placa) */
+static int q4_ikdirty;
 static int q4g_att_full(Model *m, int l, const float *Xb, float *out, int pos0, int B, XQ *xqs);
 static int q4g_att_n(Model *m, int l, const float *qq, const float *QG, const int *sel, const int *nsel, int scap, int pos0, int B, float *O, int card);
 static int q4g_moe_n(Model *m, const Layer *L, int l, const float *Xb, const float *LG, int B, float *out, XQ *xqs, int *prep);
@@ -573,6 +575,7 @@ static void q4_att_keys_kv(Model *m, int l, const float *Xb, const float *QG, fl
         for (int i = 0; i < ih; i++) acc[i] += IK[(size_t)t * ih + i];
         if (pos % q->ratio == q->ratio - 1) {
             float *key = q->ikey + ((size_t)Q->ia * (c->ctx / q->ratio + 1) + pos / q->ratio) * ih;
+            if (pos / q->ratio < q4_ikdirty) q4_ikdirty = pos / q->ratio;
             for (int i = 0; i < ih; i++) key[i] = acc[i] / q->ratio;
             rmsnorm(key, key, Q->ikn, ih, c->eps);
             q4_rope(m, key, pos - (q->ratio - 1));
@@ -593,6 +596,35 @@ static void q4_sel_cpu(Model *m, int l, const float *Xb, int pos0, int B, XQ *xq
     Q4Aj j = { m, &m->layers[l], Q, IQ, NULL, NULL, NULL, sel, nsel, pos0, scap };
     pool_for(q4_sel_job, &j, B, 1);
     free(IQ);
+}
+/* conferencia do indexador da placa: as posicoes da placa (g, ng) e da CPU (cs, cn) do token na posicao pos diferem so em
+   blocos cuja nota (pela CPU) fica a ate Q4_ISEL_TIE (relativo) da nota de corte (o top-esimo bloco): quase empate do top-k
+   por arredondamento da q do indexador (placa x CPU), nao troca real. Devolve 1 se e so empate */
+#define Q4_ISEL_TIE 1e-4
+static int q4_isel_tie(Model *m, int l, const float *x, int pos, const int *g, int ng, const int *cs, int cn) {
+    Q4 *q = m->q4;
+    const Q4L *Q = &q->l[l];
+    const int hd = q->ihd, top = q->ibudget / q->ratio, n = pos + 1, nb = n / q->ratio;
+    if (nb <= top || ng != cn) return 0;
+    const float *keys = q->ikey + (size_t)Q->ia * (m->cfg.ctx / q->ratio + 1) * hd;
+    float *IQ = xalloc((size_t)q->in * hd, 4), *qq = xalloc((size_t)q->in * hd, 4), *s = xalloc(nb, 4), *srt = xalloc(nb, 4);
+    uint8_t *mg = xalloc(nb, 1), *mc = xalloc(nb, 1);
+    int p = 0;
+    static XQ xq1[1];
+    mm_n(IQ, &Q->iq, x, xq1, &p, 1, q->in * hd, m->cfg.dim);
+    for (int h = 0; h < q->in; h++) { rmsnorm(qq + h * hd, IQ + h * hd, Q->iqn, hd, m->cfg.eps); q4_rope(m, qq + h * hd, n - 1); }
+    for (int b = 0; b < nb; b++) {
+        for (int h = 0; h < q->in; h++) { const float v = dot(qq + h * hd, keys + (size_t)b * hd, hd); if (v > 0.0f) s[b] += v; }
+        srt[b] = s[b];
+    }
+    for (int i = 0; i < top; i++) { int k = i; for (int j = i + 1; j < nb; j++) if (srt[j] > srt[k]) k = j; const float t = srt[i]; srt[i] = srt[k]; srt[k] = t; }
+    const float cut = srt[top - 1];
+    for (int i = 0; i < top * q->ratio; i += q->ratio) { mg[g[i] / q->ratio] = 1; mc[cs[i] / q->ratio] = 1; }
+    int tie = 1;
+    for (int b = 0; b < nb && tie; b++) if (mg[b] != mc[b] && !(fabsf(s[b] - cut) <= Q4_ISEL_TIE * fabsf(cut))) tie = 0;
+    for (int i = top * q->ratio; i < cn && tie; i++) tie = g[i] == cs[i];      /* a sobra incompleta tem que ser igual */
+    free(IQ); free(qq); free(s); free(srt); free(mg); free(mc);
+    return tie;
 }
 /* indexador do lote com a atencao na placa: chaves do indice e posicoes escolhidas (sel [B][*scap], nsel) */
 static int *q4_att_index(Model *m, int l, const float *Xb, int pos0, int B, XQ *xqs, int *prep, int *scap_out, int **nsel_out) {
@@ -1052,6 +1084,7 @@ static int q4_state_io(Model *m, FILE *f, int n, int dir) {
     int ok = Q4_IO(q->hist, sizeof q->hist);
     if (ok && q->n_ple) ok = Q4_IO(q->conv, (size_t)(q->pk - 1) * q->ng * q->R * m->cfg.dim * 4);
     if (ok && na) ok = Q4_IO(q->iacc, (size_t)na * q->ihd * 4);
+    if (!dir) q4_ikdirty = 0;
     for (int a = 0; a < na && ok; a++) ok = Q4_IO(q->ikey + (size_t)a * (m->cfg.ctx / q->ratio + 1) * q->ihd, (size_t)(n / q->ratio) * q->ihd * 4);
 #undef Q4_IO
     return ok;
@@ -1275,6 +1308,7 @@ static int q4_bdiff(Model *m, int argc, char **argv) {
     else if (exact) ok = xok;                                   /* contra a exata */
     else if (!(worst <= 1e-4) || !same || j0) ok = 0;           /* sem a exata: contra a CPU, como antes */
     if (miss) ok = 0;
+    if (q4g.isel_tie) printf("q4bdiff: indexador da placa: %ld tokens-camada com quase empate do top-k (nota a ate %.0e da de corte), aceitos\n", q4g.isel_tie, Q4_ISEL_TIE);
     if (q4g.isel_diff) { printf("q4bdiff: indexador da placa escolheu posicoes diferentes da CPU em %ld tokens-camada\n", q4g.isel_diff); ok = 0; }
     free(lgc);
     printf("q4bdiff: %s\n", ok ? "OK" : "FALHOU");

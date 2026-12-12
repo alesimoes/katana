@@ -27,6 +27,61 @@ Steps of `docs/qwen4-prompt-plan.md`.
   `KATANA_Q4_BATCH=512` 47.9/46.0. CPU tail per layer-pass: about 78 distinct experts, 253 pairs; zero major faults.
   Fit of the CPU cost: about 0.20 ms per expert + 0.10 ms per pair.
 
+## Update (2026-12-12, W7 review fixes): budget of the one-token indexer, q4bdiff near-tie tolerance
+
+Review of W7 (approved, no correctness bug) plus follow-ups:
+- `iq`/`ik`/`ikn` of the one-token indexer now count in the optional budget `opt` of `q4g_setup`, and the index keys
+  (one row of `ihd` floats per `ratio` positions and attention layer) count in `kvpos`, so they grow with the KV
+  mirror. Effect on the 4 GB card: the mirror drops from 2887 to 2179 positions (about 27 MB less), slots unchanged.
+- If the indexer allocation fails halfway, what was uploaded goes back (`q4g_unbuf`).
+- `q4ikey` is in the `vk/shaders/gen.sh` loop.
+- `q4bdiff`: a batch-indexer mismatch counts as a real difference only if some swapped block has a CPU score farther
+  than 1e-4 (relative) from the cut score (the top-th block), or the incomplete tail differs; otherwise it is a top-k
+  near tie from the rounding of the indexer q (card vs CPU), counted and printed apart ("quase empates", accepted).
+  Real Qwen4, exact pass, 3350-token prompt: `e29e521` (mirror 2887) 1 mismatch in 28160 token-layers (not classified:
+  older binary); with the full mirror (branch `w7-espelho`) 0 real, 2 near ties in 33300. Both binaries also fail the
+  "4x the CPU + 5e-2" bound at this length with the same 2122 token-layers: the exact pass drifts from card and CPU
+  alike (mean relative error 1.14 CPU vs 1.15 card, 1831 router near-tie jumps); final argmax equal. That bound is
+  not usable past ~3000 tokens; 512 tokens stays the gate.
+- Full-mirror rule (mirror covers the whole requested context before temporary slots above a floor of 16; 4096
+  positions and 18 slots on the 4 GB card) is on the separate branch `w7-espelho`, not for merge until measured at
+  load < 1 (all speed runs of this session were at load 11-25 from other jobs and decide nothing).
+
+## Update (2026-12-12, W7): one-token sparse attention whole on the card, deferral into attention layers
+
+Package W7 of `docs/qwen4-beats-qwen3-plan.md`, on top of W6 (branch not yet in `main`).
+Diagnosis (code + `KATANA_Q4_PROF`): past the dense regime (position >= 2052) each attention layer of `q4g_token`
+made three blocking round trips (read xn/q/k/v, upload KV rows + `kvk_wait`, read the core output); 8.1 ms/token of
+"attention core" plus 2.3 ms of projections on a 2706-token prompt. Now:
+- `q4g_att_tok` (one function for both regimes, from xn to y, no CPU wait): dense regime as before (att1f); sparse
+  regime reuses the batch kernels with B = 1: `qkv_post` (norm, RoPE, k/v into the mirror), indexer q by `q4mv`
+  (new optional `iq`/`ik` matrices per attention layer), `att_isel`, `att_sel` and `wo`.
+- Block keys: the CPU still computes them (exact, `q4_att_keys` after the regular per-layer read) and the rows the
+  card lacks are uploaded at token start (`q4g.ikup`, `q4_ikdirty` = lowest row the CPU rewrote; reset by the disk
+  prefix). The key of the block that closes at this token is made on the card by the new tiny shader
+  `vk/shaders/q4ikey.comp` (open sums from the CPU + this token's raw k, mean, RMS norm, RoPE); the CPU's exact row
+  overwrites it on the next token.
+- `att_sel` got a split mode (`nck`, push constant): for one token the selected positions go in 16 pieces written in
+  the att1f `part` format and reduced by `att1r` (only nh workgroups otherwise left the card idle).
+- Deferral of cold experts now also reaches attention layers (dense and sparse regimes): `q4g_defer_emit` runs
+  `q4g_att_tok` when the next layer is attention (`q4g_tok_card`).
+- Counters (q4check): "atencao esparsa toda na placa em N camadas-token (K chaves de bloco na placa); M camadas de
+  atencao com o adiamento da anterior"; two test cases added to `qwen4exp_test.sh`.
+
+Checks: `qwen4exp_test.sh` green (incl. selftest --deep); real Qwen4 `q4bdiff` 512 with `KATANA_BDIFF_EXACT=1
+KATANA_MOE_DEFER=0` OK (0 token-layers over the bound); 64 greedy tokens with `KATANA_MOE_DEFER=0` byte-identical to
+the W6 binary on the S prompt (426 tokens, dense regime) and on a 2706-token prompt (generation in the sparse regime,
+on the card).
+
+Measured (W6 `fc99b31` vs W7 alternated, 3 rounds, mains power, load < 1, `KATANA_CTX=4096`, default deferral):
+- S (426 tokens, 200 generated): generation 32.1 / 32.7 / 32.9 -> 34.9 / 35.0 / 35.3 tok/s; prompt unchanged (~49).
+- L (3352 tokens, 100 generated): generation 20.5 / 20.9 / 21.4 -> 20.5 / 21.0 / 21.0, **unchanged**: the KV mirror on
+  the 4 GB card is 2887 positions (W2 budget: at most half of the leftover), so L generation (positions 3352+) never
+  enters the new path and stays on the CPU core. To win L the mirror must cover the context (about +22 MB for 3452
+  positions, +60 MB for 4096), taken from the 64 temporary slots: a budget decision (W2 policy), not done here.
+- 2706-token prompt, 64 generated, single profiled runs: 34.5 -> 30.7 ms/token; the card chain still costs about
+  3 ms/token more than the old card part (att_isel runs in one workgroup; split it next).
+
 ## Update (2026-12-12, W6): n-grams on the card in one-token generation
 
 Package W6 of `docs/qwen4-beats-qwen3-plan.md`, rebased on `main` after W0-W3 and W5. `q4_ple` is split into

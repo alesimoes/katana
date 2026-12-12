@@ -1,0 +1,41 @@
+#version 450
+#extension GL_GOOGLE_include_directive : require
+#include "common.glsl"
+/* chave do bloco que fecha na posicao do token (indexador da atencao esparsa de um token na placa): media das k cruas do
+   bloco (soma das anteriores, vinda da CPU, mais a do token, saida do produto), norma RMS com peso e RoPE (metades, rhalf
+   pares) na primeira posicao do bloco; grava a linha blk das chaves. Mesma conta do q4_att_keys_kv. Um grupo. */
+layout(local_size_x = 128) in;
+layout(std430, binding = 0) readonly buffer IK { float ik[]; };
+layout(std430, binding = 1) readonly buffer AC { float acc[]; };
+layout(std430, binding = 2) readonly buffer KN { float knw[]; };
+layout(std430, binding = 3) readonly buffer FR { float freq[]; };
+layout(std430, binding = 4) buffer KY { float key[]; };
+layout(push_constant) uniform P { int hd, ratio, blk, pos, rhalf, useacc, aofs; float eps; } pc;
+const int HMAX = 1024;
+shared float v[HMAX];
+shared float red[128];
+void main() {
+    const int tid = int(gl_LocalInvocationID.x), hd = pc.hd;
+    for (int i = tid; i < hd; i += 128) v[i] = ((pc.useacc != 0 ? acc[pc.aofs + i] : 0.0) + ik[i]) / float(pc.ratio);
+    barrier();
+    float s = 0.0;
+    for (int i = tid; i < hd; i += 128) s += v[i] * v[i];
+    red[tid] = s;
+    barrier();
+    for (int w = 64; w > 0; w >>= 1) { if (tid < w) red[tid] += red[tid + w]; barrier(); }
+    const float inv = 1.0 / sqrt(red[0] / float(hd) + pc.eps);
+    for (int i = tid; i < hd; i += 128) v[i] = v[i] * inv * knw[i];
+    barrier();
+    const int o = pc.blk * hd;
+    for (int i = tid; i < hd; i += 128) {
+        float r = v[i];
+        if (i < 2 * pc.rhalf) {
+            const int j = i < pc.rhalf ? i : i - pc.rhalf;
+            float cs, sn;
+            rope_cs(float(pc.pos) * freq[j], cs, sn);
+            const float a = v[j], b = v[pc.rhalf + j];
+            r = i < pc.rhalf ? a * cs - b * sn : a * sn + b * cs;
+        }
+        key[o + i] = r;
+    }
+}
