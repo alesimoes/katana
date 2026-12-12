@@ -898,7 +898,7 @@ static void q4_exp_pairs(Model *m, const Layer *L, int l, const float *Xb, int B
         pool_for(q4_exp_down, &j, (g1 - g0) * d, 64);
         tk = q4_tick(QP_ED, tk);
         g0 = g1;
-        if (yield && g0 < ng) yield();
+        if (yield && g0 < ng) { yield(); tk = q4_tick(-1, 0); }     /* o gancho nao conta como conta dos especialistas */
     }
     static int inv[Q4_BMAX * 64];
     for (int p = 0; p < np; p++) inv[src[p]] = p;

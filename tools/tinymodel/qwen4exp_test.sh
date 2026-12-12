@@ -65,6 +65,12 @@ env -u KATANA_CPU KATANA_Q4_MVROWS=64 KATANA_EXPERT_MB=4 KATANA_VK_COLDT=4 ./kat
 if ! grep -q "GPU: Vulkan" "$D/gpu.out"; then echo "sem placa: teste das vagas temporarias pelos shards pulado, ok"
 elif grep -q "q4check: OK" "$D/gpu.out" && grep -q "especialistas de [1-9][0-9]* camadas direto dos shards" "$D/gpu.out" && grep -q "([1-9][0-9]* em vagas temporarias)" "$D/gpu.out"; then echo "vagas temporarias pelos shards: ok"
 else echo "vagas temporarias pelos shards: FALHOU"; fail=1; fi
+# o mesmo com os frios da CPU em fatias de um grupo: o gancho entre as fatias tem que rodar (quantas vagas sobem nele depende
+# de quando a thread termina cada leitura; no modelo pequeno a CPU acaba antes, entao o numero so e mostrado)
+env -u KATANA_CPU KATANA_Q4_MVROWS=64 KATANA_EXPERT_MB=4 KATANA_VK_COLDT=1 KATANA_VK_COLDMIN=2 KATANA_Q4_SLG=1 ./katana q4check "$D/q4-00001-of-00002.gguf" "$D/ref.bin" >"$D/gpu.out" 2>&1
+if ! grep -q "GPU: Vulkan" "$D/gpu.out"; then echo "sem placa: teste do gancho entre as fatias pulado, ok"
+elif grep -q "q4check: OK" "$D/gpu.out" && grep -q "direto dos shards" "$D/gpu.out" && grep -q "gancho entre as fatias: [1-9][0-9]* chamadas" "$D/gpu.out"; then echo "temporarias dos shards com o gancho entre as fatias dos frios: ok, $(grep -o 'gancho entre as fatias: [0-9]* chamadas, [0-9]* vagas' "$D/gpu.out")"
+else echo "temporarias dos shards entre as fatias: FALHOU"; fail=1; fi
 mkdir -p "$D/o"; python3 tools/tinymodel/qwen4exp_ref.py "$D/o" --seed 4 --n 40 --mm --fused >/dev/null
 : >"$D/gpu.out"
 if [ "$(wc -c <"$D/o/q4-00002-of-00002.gguf")" = "$(wc -c <"$D/q4-00002-of-00002.gguf")" ]; then

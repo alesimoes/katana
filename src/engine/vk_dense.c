@@ -344,6 +344,7 @@ static struct {
        que sobe, leitura final (no modelo); frios distintos da CPU e histograma de pares por especialista (1, 2, 3-4,
        5-6, 7+); faltas de pagina graves durante os frios da CPU */
     double t_pump, t_csum, t_fin; long n_cexp, n_chist[5], n_majf;
+    double t_yield; long n_yup, n_ycall;     /* gancho entre as fatias dos frios da CPU: tempo (fora do t_cpu), vagas subidas nele, chamadas */
 } vkbm;
 
 /* tipo do mm.comp: 0 Q4_K, 1 Q6_K, 2 Q5_K, 3 Q8_0, 4 F32, 5 Q5_1, 6 BF16; vk_kind_idx: 0 F32, 1 Q8_0, 2 Q4_K, 3 Q5_K, 4 Q6_K,

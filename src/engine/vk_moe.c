@@ -538,10 +538,15 @@ static void vk_tmp_pump(int block) {
     if (sent % 4 && !kvk_flush()) die("falha na execucao em Vulkan (MoE do lote)");
 }
 
-static void vk_tmp_pump0(void) { vk_tmp_pump(0); }
-/* frios do lote na CPU (blocos de ate GPU_BMAX tokens), somados em vkbm.xc; *nc vira 0. Entre os blocos, sobe as
-   temporarias que a thread ja leu */
-/* faltas de pagina graves do processo ate agora (0 onde nao ha getrusage) */
+/* gancho dos frios da CPU: sobe as temporarias ja lidas; conta o tempo e as vagas subidas ali (o tempo sai do dos frios) */
+static void vk_tmp_pump0(void) {
+    const double t0 = now_sec();
+    const int n0 = vtp.nxt;
+    vk_tmp_pump(0);
+    vkbm.n_yup += vtp.nxt - n0; vkbm.n_ycall++;
+    vkbm.t_yield += now_sec() - t0;
+}
+/* faltas de pagina graves do processo inteiro ate agora (0 onde nao ha getrusage) */
 static long majflt_now(void) {
 #ifdef _WIN32
     return 0;
@@ -550,6 +555,8 @@ static long majflt_now(void) {
     return getrusage(RUSAGE_SELF, &ru) == 0 ? (long)ru.ru_majflt : 0;
 #endif
 }
+/* frios do lote na CPU (blocos de ate GPU_BMAX tokens), somados em vkbm.xc; *nc vira 0. Entre os blocos, sobe as
+   temporarias que a thread ja leu */
 static void vk_moe_cold_cpu(Model *m, const Layer *L, int l, int B, int *pnc) {
     const int d = m->cfg.dim, nc = *pnc;
     if (nc <= 0) return;
@@ -559,9 +566,9 @@ static void vk_moe_cold_cpu(Model *m, const Layer *L, int l, int B, int *pnc) {
     int p = 0;
     if (vk_moe_cold_fn) {       /* a conta do modelo: entre as partes dela sobem as temporarias que a thread ja leu */
         vk_tmp_pump(0);
-        const double t0 = now_sec();
+        const double t0 = now_sec(), ty = vkbm.t_yield;
         vk_moe_cold_fn(m, L, l, B, vkbm.ce, vkbm.cb, vkbm.cw, nc, vkbm.xc, vk_tmp_pump0);
-        tc = now_sec() - t0;
+        tc = now_sec() - t0 - (vkbm.t_yield - ty);
         p = nc;
     }
     while (p < nc) {
