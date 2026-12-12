@@ -892,9 +892,10 @@ static void vkq_tmps(Model *m, int *fail) {
     if (!vkbm.stage) { vkbm.stage = xalloc(vkbm.tgb + vkbm.tdb, 1); vkbm.pf = xalloc(NL, sizeof(FILE *)); }
 }
 /* MoE do lote pelo vk_moe_n comum (frios usados por varios tokens do lote em vagas temporarias): aloca o vkbm.
-   rt: roteador na GPU (qwen35moe, junto com a norma); T: vagas temporarias pedidas (KATANA_VK_COLDT manda). Se faltar
+   rt: roteador na GPU (qwen35moe, junto com a norma); T: vagas temporarias pedidas (KATANA_VK_COLDT manda); U: subidas
+   por camada sobre elas (0 = T). Se faltar
    memoria no qwen35moe fica o vkq_moe_n (residual desce, frios todos na CPU); no qwen4exp, os especialistas do lote na CPU. */
-static void vkq_moen_build(Model *m, size_t P, int rt, int T) {
+static void vkq_moen_build(Model *m, size_t P, int rt, int T, int U) {
     const Config *c = &m->cfg;
     const size_t d = c->dim, E = c->n_expert, K = c->n_used, H = c->hidden, NL = c->n_layers;
     const size_t Hs = (size_t)c->n_shared * H, Hm = H > Hs ? H : Hs;
@@ -931,6 +932,10 @@ static void vkq_moen_build(Model *m, size_t P, int rt, int T) {
     vkbm.cmin = getenv("KATANA_VK_COLDMIN") ? atoi(getenv("KATANA_VK_COLDMIN")) : 2;
     if (vkbm.T < 0) vkbm.T = 0;
     if (vkbm.T > VK_TMAX) vkbm.T = VK_TMAX;
+    /* U: subidas por camada sobre as T vagas (KATANA_VK_COLDU manda; 0 = T) */
+    vkbm.U = getenv("KATANA_VK_COLDU") ? atoi(getenv("KATANA_VK_COLDU")) : U;
+    if (vkbm.U < 0) vkbm.U = 0;
+    if (vkbm.U > VK_TMAX) vkbm.U = VK_TMAX;
     if (vkbm.T && !fail) vkq_tmps(m, &fail);
     if (fail || !kvk_wait()) {
         fprintf(stderr, "Vulkan: sem memoria para o MoE do lote (%s): frios do lote na CPU\n", kvk_error());
@@ -1114,7 +1119,7 @@ static int vkq_build(Model *m) {
     vkq.dnstep = getenv("KATANA_QN_DNSTEP") && atoi(getenv("KATANA_QN_DNSTEP")) != 0;
     vkq.blk = getenv("KATANA_QN_CHUNK") && atoi(getenv("KATANA_QN_CHUNK")) != 0;
     vkb.xT = xalloc(d * Pp, sizeof(float));
-    if (!(getenv("KATANA_QN_MOEN") && atoi(getenv("KATANA_QN_MOEN")) == 0)) vkq_moen_build(m, Pp, 1, VK_TMAX);
+    if (!(getenv("KATANA_QN_MOEN") && atoi(getenv("KATANA_QN_MOEN")) == 0)) vkq_moen_build(m, Pp, 1, VK_TMAX, 0);
     vkq.xn = xalloc(d * Pp, sizeof(float)); vkq.xc = xalloc(d * Pp, sizeof(float)); vkq.col = xalloc(d, sizeof(float));
     vkq.outs = xalloc((size_t)GPU_BMAX * K * d, sizeof(float)); vkq.sw = xalloc(Pp, sizeof(float));
     vkq.mt = xalloc(2 * Pp * (K + 2), sizeof(uint32_t));

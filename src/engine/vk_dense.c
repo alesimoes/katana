@@ -337,7 +337,11 @@ static struct {
     int *cnt, *ofs, *pv, *pb, *ce, *cb;
     /* frios do lote levados a GPU: T vagas temporarias (tg, td), para os frios com pelo menos cmin tokens no lote */
     KvkBuf tg, td; int T, cmin, *ccnt, *tmpe; size_t tgb, tdb; uint8_t *stage; FILE **pf;
-    KvkBuf th; uint8_t *thp;        /* T regioes (tgb + tdb) na memoria da CPU visivel pela GPU: a thread de leitura grava do arquivo */
+    KvkBuf th; uint8_t *thp;        /* U regioes (tgb + tdb) na memoria da CPU visivel pela GPU: a thread de leitura grava do arquivo */
+    /* U subidas sobre T vagas: a subida j de uma camada usa a regiao j do th e a vaga j % T na VRAM (copia, despacho,
+       copia seguinte com barreira: a vaga so e regravada depois do despacho que a le). 0 ou U <= T: U = T */
+    int U;
+    long n_reuse;                   /* subidas que reusaram uma vaga ja usada na mesma camada (j >= T) */
     int cdone, off_c;               /* frios da CPU ja somados em xc; deslocamento da tabela deles */
     double t_rd, t_route, t_cpu, t_tmp, t_frd; long n_hot, n_cold, n_tmp, n_tmpe;
     /* quebra do fim da fase dos especialistas: subida das temporarias depois da CPU (vk_tmp_pump(1)), soma dos frios
@@ -346,6 +350,8 @@ static struct {
     double t_pump, t_csum, t_fin; long n_cexp, n_chist[5], n_majf;
     double t_yield; long n_yup, n_ycall;     /* gancho entre as fatias dos frios da CPU: tempo (fora do t_cpu), vagas subidas nele, chamadas */
 } vkbm;
+/* subidas temporarias por camada: U (ate VK_TMAX) sobre as T vagas da VRAM; sem vagas, nenhuma */
+static inline int vk_tmp_u(void) { return vkbm.T <= 0 ? 0 : vkbm.U > vkbm.T ? (vkbm.U < VK_TMAX ? vkbm.U : VK_TMAX) : vkbm.T; }
 
 /* tipo do mm.comp: 0 Q4_K, 1 Q6_K, 2 Q5_K, 3 Q8_0, 4 F32, 5 Q5_1, 6 BF16; vk_kind_idx: 0 F32, 1 Q8_0, 2 Q4_K, 3 Q5_K, 4 Q6_K,
    5 Q2_K (sem produto em lote: os chamadores o excluem), 6 Q5_1, 7 BF16 (so vk_mm_p) */

@@ -450,7 +450,7 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
 #undef Q4G_MW
         if (q4g.nb && moe_ok && A >= kmin + (gpu.used - u0) + mwork) {
             int f2 = 0;
-            vkq_moen_build(m, P, 0, 0);
+            vkq_moen_build(m, P, 0, 0, 0);
             if (vkbm.on) q4g.mo = q4g_buf(d * P * 4, &f2);
             if (vkbm.on && !f2) vkb.xT = xalloc(d * P, sizeof(float)); else vkbm.on = 0;
         }
@@ -724,7 +724,7 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
         }
         fprintf(stderr, "qwen4exp: prompt em lote na placa (ate %d tokens por passada): %d de %d produtos densos; especialistas %s",
                 q4g.nb, nmm, ntot, q4g.bexp ? "nas vagas" : "na CPU");
-        if (q4g.bexp) fprintf(stderr, " (%d por camada, %d temporarias, frios na CPU), compartilhado de %d camadas", gx.S, vkbm.T, nsb);
+        if (q4g.bexp) fprintf(stderr, " (%d por camada, %d temporarias com ate %d subidas por camada, frios na CPU), compartilhado de %d camadas", gx.S, vkbm.T, vk_tmp_u(), nsb);
         fprintf(stderr, "\n");
     }
     return 1;
@@ -770,8 +770,8 @@ static void q4g_batch_stats(FILE *f) {
     fprintf(f, "lote na placa: nucleo da atencao na placa em %ld camadas-passada (espelho do cache KV de %d posicoes); %ld produtos q4mv em lote; atencao toda na placa em %ld camadas-passada; indexador na placa em %ld\n", q4g.nb_att, q4g.kcap, q4g.nb_mv, q4g.nb_afull, q4g.nb_isel);
     if (q4g.bexp)      /* os mesmos contadores do vkbm que o KATANA_QN_PROF mostra no qwen35moe, somados no processo */
         fprintf(f, "lote na placa, especialistas: leitura/espera %.2f s, roteamento %.2f s, frios na CPU %.2f s, espera da leitura das temporarias %.2f s (arquivo %.2f s); "
-                "pares: residentes %ld, temporarios %ld (%ld subidas), CPU %ld; vagas %d + %d temporarias\n",
-                vkbm.t_rd, vkbm.t_route, vkbm.t_cpu, vkbm.t_tmp, vkbm.t_frd, vkbm.n_hot - vkbm.n_tmp, vkbm.n_tmp, vkbm.n_tmpe, vkbm.n_cold, gx.S, vkbm.T);
+                "pares: residentes %ld, temporarios %ld (%ld subidas, %ld em vaga reusada), CPU %ld; vagas %d + %d temporarias (ate %d subidas por camada)\n",
+                vkbm.t_rd, vkbm.t_route, vkbm.t_cpu, vkbm.t_tmp, vkbm.t_frd, vkbm.n_hot - vkbm.n_tmp, vkbm.n_tmp, vkbm.n_tmpe, vkbm.n_reuse, vkbm.n_cold, gx.S, vkbm.T, vk_tmp_u());
     if (q4g.bexp)
         fprintf(f, "lote na placa, fim dos especialistas: temporarias depois da CPU %.2f s, soma dos frios %.2f s, leitura final %.2f s; "
                 "frios da CPU: %ld especialistas distintos (pares por especialista: 1 %ld, 2 %ld, 3-4 %ld, 5-6 %ld, 7+ %ld), %ld faltas de pagina graves do processo durante eles; "
