@@ -136,7 +136,7 @@ static int prepare(Model *m, const char *path) {
     const uint64_t budget = gpu_budget();
     const int gpu_ok = gpu.on;
     const int have_gpu = gpu.vram > 0;
-    const int packable = !c->g4;   /* pack ainda nao cobre gemma4; DeltaNet (qwen35moe, qwen4exp): so os especialistas */
+    const int packable = !c->g4 && !c->gr;   /* pack nao cobre gemma4 nem granitehybrid (camadas Mamba sem wq); DeltaNet (qwen35moe, qwen4exp): so os especialistas */
 
     /* RAM real desta maquina, medida agora -- nao um valor fixo de outra maquina (ram_usable_now() acima). */
     uint64_t ram_av, ram_tot;

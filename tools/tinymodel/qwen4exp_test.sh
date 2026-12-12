@@ -56,9 +56,16 @@ env -u KATANA_CPU KATANA_Q4_MVROWS=64 KATANA_EXPERT_MB=4 KATANA_VK_COLDT=4 ./kat
 if ! grep -q "GPU: Vulkan" "$D/gpu.out"; then echo "sem placa: teste das vagas temporarias pelos shards pulado, ok"
 elif grep -q "q4check: OK" "$D/gpu.out" && grep -q "especialistas de [1-9][0-9]* camadas direto dos shards" "$D/gpu.out" && grep -q "([1-9][0-9]* em vagas temporarias)" "$D/gpu.out"; then echo "vagas temporarias pelos shards: ok"
 else echo "vagas temporarias pelos shards: FALHOU"; fail=1; fi
-python3 tools/tinymodel/qwen4exp_ref.py "$D" --seed 4 --n 40 --mm --fused >/dev/null
-env -u KATANA_CPU ./katana q4check "$D/q4-00001-of-00002.gguf" "$D/ref.bin" >"$D/gpu.out" 2>&1
-if grep -q "direto dos shards" "$D/gpu.out"; then echo "shards de outro modelo: usados (FALHOU)"; fail=1; else echo "shards de outro modelo: ignorados, ok"; fi
+mkdir -p "$D/o"; python3 tools/tinymodel/qwen4exp_ref.py "$D/o" --seed 4 --n 40 --mm --fused >/dev/null
+: >"$D/gpu.out"
+if [ "$(wc -c <"$D/o/q4-00002-of-00002.gguf")" = "$(wc -c <"$D/q4-00002-of-00002.gguf")" ]; then
+  mv "$D/q4-00002-of-00002.gguf" "$D/parte2.keep"; cp "$D/o/q4-00002-of-00002.gguf" "$D/q4-00002-of-00002.gguf"
+  env -u KATANA_CPU ./katana q4check "$D/q4-00001-of-00002.gguf" "$D/ref.bin" >"$D/gpu.out" 2>&1     # falha nas contas (outros pesos): so importa a carga
+  mv "$D/parte2.keep" "$D/q4-00002-of-00002.gguf"
+fi
+if grep -q "shards: .* nao confere com o GGUF" "$D/gpu.out" && ! grep -q "direto dos shards" "$D/gpu.out"
+then echo "so a parte 2 trocada (mesmo tamanho): shards recusados, ok"; else echo "so a parte 2 trocada: shards nao recusados (FALHOU)"; fail=1; fi
+rm -rf "$D/o"
 rm -rf "$D/q4-00001-of-00002.gguf.ktn"
 # residual do lote na placa: sem KATANA_Q4_MVROWS os misturadores ficam no q4mv e o residual (X) fica na placa no lote todo
 env -u KATANA_CPU ./katana q4check "$D/q4-00001-of-00002.gguf" "$D/ref.bin" >"$D/gpu.out" 2>&1

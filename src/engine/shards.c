@@ -92,9 +92,10 @@ static int shards_ident_one(const char *path, char hex[65]) {
 /* identidade do modelo: a do arquivo; num modelo em partes (...-00001-of-0000N.gguf, split_path), o SHA-256 das
    identidades de todas as partes em ordem (a primeira so tem metadados: sozinha nao veria uma parte de pesos trocada) */
 static int shards_ident(const char *path, char hex[65]) {
-    const char *at = strstr(path, "-00001-of-");
+    const size_t pl = strlen(path), SL = sizeof "-00001-of-00000.gguf" - 1;
     int n = 0;
-    if (!at || sscanf(at + 10, "%d", &n) != 1 || n < 2) return shards_ident_one(path, hex);
+    if (pl < SL || strncmp(path + pl - SL, "-00001-of-", 10) != 0 || sscanf(path + pl - SL + 10, "%5d", &n) != 1
+        || n < 2 || n > 999) return shards_ident_one(path, hex);
     char pp[1100], *all = malloc((size_t)n * 64 + 1);
     if (!all) return 0;
     for (int no = 1; no <= n; no++)
