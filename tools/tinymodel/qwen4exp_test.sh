@@ -48,6 +48,12 @@ for e in "X=0" "KATANA_EXPERT_MB=4" "KATANA_EXPERT_MB=4 KATANA_VK_COLDT=4"; do
     echo "lote na placa ($e): ok, $(grep -o 'especialistas: .* na CPU' "$D/gpu.out")"
   else echo "lote na placa ($e): FALHOU"; fail=1; fi
 done
+# adiamento dos frios no padrao (ligado; muda a saida, a regua dele e o codebench): na placa, com frios, tem que rodar ate
+# o fim com numeros finitos
+env -u KATANA_CPU -u KATANA_MOE_DEFER KATANA_EXPERT_MB=4 ./katana q4check "$D/q4-00001-of-00002.gguf" "$D/ref.bin" >"$D/gpu.out" 2>&1
+if ! grep -q "GPU: Vulkan" "$D/gpu.out"; then echo "sem placa: teste do adiamento padrao pulado, ok"
+elif grep -q "q4check: " "$D/gpu.out" && ! grep -q "nao finitos\|falha na execucao" "$D/gpu.out"; then echo "adiamento padrao na placa: ok"
+else echo "adiamento padrao na placa: FALHOU"; fail=1; fi
 # residual do lote na placa: sem KATANA_Q4_MVROWS os misturadores ficam no q4mv e o residual (X) fica na placa no lote todo
 env -u KATANA_CPU ./katana q4check "$D/q4-00001-of-00002.gguf" "$D/ref.bin" >"$D/gpu.out" 2>&1
 if ! grep -q "GPU: Vulkan" "$D/gpu.out"; then echo "sem placa: teste do residual do lote na placa pulado, ok"

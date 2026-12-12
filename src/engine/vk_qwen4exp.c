@@ -446,14 +446,20 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
         size_t As = A - kmin - hresv, T = 0;
         const size_t ts = tsg + tsd;
         if (vkbm.on && ts) {
-            T = getenv("KATANA_VK_COLDT") ? (size_t)atoi(getenv("KATANA_VK_COLDT")) : Q4G_TMPS;
-            if (T > VK_TMAX) T = VK_TMAX;
-            if (!getenv("KATANA_VK_COLDT") && T * ts > As) T = As / ts;
-            if (T && !getenv("KATANA_VK_COLDT")) { int f2 = 0; vkbm.T = (int)T; vkq_tmps(m, &f2); if (f2) vkbm.T = 0, T = 0; }
-            As = As > T * ts ? As - T * ts : 0;
+            if (getenv("KATANA_VK_COLDT")) T = vkbm.T > 0 ? (size_t)vkbm.T : 0;      /* ja fixado (e limitado) no vkq_moen_build */
+            else {
+                T = Q4G_TMPS;
+                if (T > VK_TMAX) T = VK_TMAX;
+                if (T * ts > As) T = As / ts;
+                if (T) { int f2 = 0; vkbm.T = (int)T; vkq_tmps(m, &f2); if (f2) vkbm.T = 0; }
+                T = vkbm.T > 0 ? (size_t)vkbm.T : 0;
+                As = As > T * ts ? As - T * ts : 0;      /* alocadas agora: o A acima ainda as contava como livres */
+            }
         }
         if (batt_ok && q->ratio && (m->kcache || m->kh || m->kq8) && actx < c->ctx) {      /* so serve ao nucleo da atencao do lote */
-            size_t np = As / kvpos;
+            /* metade da sobra no maximo, para o contexto longo nao deixar as residentes no minimo; a sobra menor que uma
+               vaga inteira vai toda (nao vira vaga de qualquer jeito) */
+            size_t np = (As < per ? As : As / 2) / kvpos;
             if (np > (size_t)(c->ctx - actx)) np = (size_t)(c->ctx - actx);
             kcap = actx + (int)np; opt += np * kvpos;
         }
@@ -481,7 +487,8 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
        actx posicoes. So com todas as camadas de atencao na placa */
     if (q->ratio && natt == c->n_layers - m->n_lin && (m->kcache || m->kh || m->kq8) && c->hd <= 256 && c->hd % 32 == 0 && c->attn_gated) {
         int f2 = 0;
-        const size_t hf = (size_t)c->hd / 2, kvb = (size_t)kcap * kvd * (kv16 ? 2 : 4);
+        const size_t hf = (size_t)c->hd / 2;
+        size_t kvb = (size_t)kcap * kvd * (kv16 ? 2 : 4);
         q4g.actx = actx; q4g.kcap = kcap; q4g.kv16 = kv16;
         q4g.chunk = 128 * ((actx + 128 * 32 - 1) / (128 * 32));
         q4g.nchunk = (actx + q4g.chunk - 1) / q4g.chunk;
@@ -494,7 +501,16 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
             Q4Gl *G = &q4g.l[l];
             if (L->lin) continue;
             G->kc = q4g_buf(kvb, &f2); G->vc = q4g_buf(kvb, &f2);
-            G->qn = q4g_vec(L->q_norm, c->hd, &f2); G->kn = q4g_vec(L->k_norm, c->hd, &f2);
+            if (f2 && q4g.kcap > actx) {      /* o espelho maior nao coube: desfaz e fica com actx posicoes */
+                const size_t kv0 = (size_t)actx * kvd * (kv16 ? 2 : 4);
+                for (int j = 0; j <= l; j++) {
+                    Q4Gl *J = &q4g.l[j];
+                    if (J->kc.b) { kvk_buf_destroy(&J->kc); gpu.used -= (kvb + 255) & ~(size_t)255; }
+                    if (J->vc.b) { kvk_buf_destroy(&J->vc); gpu.used -= (kvb + 255) & ~(size_t)255; }
+                }
+                q4g.kcap = kcap = actx; kvb = kv0; f2 = 0; l = -1; continue;
+            }
+            if (!G->qn.b) { G->qn = q4g_vec(L->q_norm, c->hd, &f2); G->kn = q4g_vec(L->k_norm, c->hd, &f2); }      /* ja feitas numa volta anterior */
         }
         const uint32_t id0 = 0, hdv = (uint32_t)c->hd;
         if (!f2) {
