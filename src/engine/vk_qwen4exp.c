@@ -461,7 +461,7 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
             q4g.pmv = !f6;
             A = A > gpu.used - u1 ? A - (gpu.used - u1) : 0;
         }
-        fprintf(stderr, "qwen4exp: projecoes dos n-gramas (%.1f MB) %s\n", pb / 1048576.0, q4g.pmv ? "na placa" : "na CPU (nao cabem sem tirar as vagas minimas)");
+        fprintf(stderr, "qwen4exp: projecoes dos n-gramas (%.1f MB) %s\n", pb / 1048576.0, q4g.pmv ? "na placa" : A < kmin ? "na CPU (sem VRAM nem para as vagas minimas)" : "na CPU (nao cabem alem das vagas minimas)");
     }
     size_t hresv = 0;
     if (hok && A >= kmin + hcost) hresv = hcost;

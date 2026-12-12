@@ -29,15 +29,17 @@ if ! ./katana q4check "$D/q4-00001-of-00002.gguf" "$D/ref.bin" 2>/dev/null | gre
 # prefixo em disco (gravar, estragar, restaurar: bit a bit), volta no cache e lote x token a token com texto
 python3 tools/tinymodel/qwen4exp_ref.py "$D" --seed 2 >/dev/null
 if KATANA_CACHE_DIR="$D/cache" ./katana selftest "$D/q4-00001-of-00002.gguf" --deep --tokens 96 2>&1 | grep -c "bit a bit: OK\|selftest --deep: OK" | grep -q 3; then echo "prefixo em disco e selftest --deep: ok"; else echo "prefixo em disco e selftest --deep: FALHOU"; fail=1; fi
-# geracao na placa (se houver): logits token a token e misto contra a mesma referencia
-python3 tools/tinymodel/qwen4exp_ref.py "$D" --seed 3 --n 20 --gpu >/dev/null
+# geracao na placa (se houver): logits token a token e misto contra a mesma referencia. O misto alterna lote e token: a
+# janela dos n-gramas vai para a placa e volta pelo q4g_ple_home (o mesmo caminho do prefixo em disco) varias vezes
+python3 tools/tinymodel/qwen4exp_ref.py "$D" --seed 3 --n 60 --gpu >/dev/null
 env -u KATANA_CPU ./katana q4check "$D/q4-00001-of-00002.gguf" "$D/ref.bin" >"$D/gpu.out" 2>&1
 if ! grep -q "GPU: Vulkan" "$D/gpu.out"; then echo "sem placa: teste da geracao na placa pulado, ok"
 elif grep -q "q4check: OK" "$D/gpu.out" && grep -q "n-gramas na placa em [1-9][0-9]* tokens (0 com.*janela movida [1-9]" "$D/gpu.out"; then echo "geracao na placa (n-gramas no q4ple, janela entre lote e token): ok"; else echo "geracao na placa: FALHOU"; fail=1; fi
-# prefixo em disco e lote x token a token com a geracao na placa: a janela dos n-gramas volta da placa antes de gravar
-if ! grep -q "GPU: Vulkan" "$D/gpu.out"; then echo "sem placa: prefixo em disco com a placa pulado, ok"
-elif env -u KATANA_CPU KATANA_CACHE_DIR="$D/cachegpu" ./katana selftest "$D/q4-00001-of-00002.gguf" --deep --tokens 64 2>&1 | grep -c "bit a bit: OK\|selftest --deep: OK" | grep -q 3; then echo "prefixo em disco e selftest --deep com a placa: ok"
-else echo "prefixo em disco e selftest --deep com a placa: FALHOU"; fail=1; fi
+# projecoes dos n-gramas sem VRAM (KATANA_Q4_VRAM_MB pequeno): K e V saem na CPU e sobem prontos; o resto na placa
+env -u KATANA_CPU KATANA_Q4_VRAM_MB=6 ./katana q4check "$D/q4-00001-of-00002.gguf" "$D/ref.bin" >"$D/gpu.out" 2>&1
+if ! grep -q "GPU: Vulkan" "$D/gpu.out"; then echo "sem placa: teste das projecoes dos n-gramas na CPU pulado, ok"
+elif grep -q "q4check: OK" "$D/gpu.out" && grep -q "projecoes dos n-gramas .* na CPU" "$D/gpu.out" && grep -q "n-gramas na placa em [1-9]" "$D/gpu.out"; then echo "projecoes dos n-gramas na CPU, resto na placa: ok"
+else echo "projecoes dos n-gramas na CPU: FALHOU"; fail=1; fi
 python3 tools/tinymodel/qwen4exp_ref.py "$D" --seed 3 --n 20 --gpu --fused >/dev/null
 env -u KATANA_CPU ./katana q4check "$D/q4-00001-of-00002.gguf" "$D/ref.bin" >"$D/gpu.out" 2>&1
 if ! grep -q "GPU: Vulkan" "$D/gpu.out"; then echo "sem placa: teste da placa com pares fundidos pulado, ok"

@@ -401,8 +401,8 @@ static void q4_plec_job(void *cx, int t0, int t1) {
 }
 /* n-gramas em duas partes, usadas pelo lote (CPU) e pela geracao na placa (q4g_token):
    q4_ple_emb: so depende dos ultimos tokens (q->hist e toks): ids e linhas da tabela, e [B][(ng-1)*hpn*pd];
-   q4_ple_res: o resto (K = pkey e, V = pval e, portao contra o residual X, convolucao sobre q->conv, X += G + silu).
-   Na geracao a placa faz a segunda parte (q4ple.comp, janela da convolucao na VRAM); a CPU so junta as linhas. */
+   q4_ple_kv: K = pkey e, V = pval e; o resto do q4_ple: portao contra o residual X, convolucao sobre q->conv, X += G + silu.
+   Na geracao a placa faz o resto (e K/V, se pkey/pval couberem) (q4ple.comp, janela da convolucao na VRAM); a CPU so junta as linhas. */
 static void q4_ple_emb(const Q4 *q, const int *toks, int B, float *e) {
     static uint64_t ids[Q4_BMAX * 64];
     const int nh = (q->ng - 1) * q->hpn;

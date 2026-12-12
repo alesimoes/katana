@@ -6,7 +6,7 @@
    S = (PK-1)*NG entradas N anteriores e a nova; X += G + silu(conv).
    Janela em anel (Wr [S][R*DM]): a entrada do token p fica na vaga p mod S; a do token pos-S (o passo k = 0, o mais antigo)
    e lida e depois trocada pela nova pela mesma invocacao, entao nao ha corrida. pos vem do meta (escrito a cada token).
-   Pesos em PW: nk [R*DM], nq [R*DM], nc [R*DM], conv [R*DM][PK]. Mesmas contas do q4_ple_res da CPU (ordem das somas
+   Pesos em PW: nk [R*DM], nq [R*DM], nc [R*DM], conv [R*DM][PK]. Mesmas contas do q4_ple da CPU (ordem das somas
    diferente). */
 layout(local_size_x = 256) in;
 layout(constant_id = 0) const int R = 4;
