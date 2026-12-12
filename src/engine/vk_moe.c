@@ -348,8 +348,9 @@ static const float *vk_moe_lgh;
    como esta, sem a norma na GPU nem a leitura de volta. Junto: vk_moe_out, vk_moe_lgh e, se quiser, vk_moe_cold_fn */
 static const float *vk_moe_xin;
 /* frios do lote pela conta do proprio modelo em vez do moe_cpu_multi: nc pares (especialista ce, token cb, peso cw);
-   grava a soma pesada em xc [d][B], ja zerado */
-static void (*vk_moe_cold_fn)(Model *m, const Layer *L, int l, int B, const int *ce, const int *cb, const float *cw, int nc, float *xc);
+   grava a soma pesada em xc [d][B], ja zerado. yield: chamar entre partes do trabalho (sobe as temporarias ja lidas) */
+static void (*vk_moe_cold_fn)(Model *m, const Layer *L, int l, int B, const int *ce, const int *cb, const float *cw, int nc, float *xc,
+                              void (*yield)(void));
 /* compartilhado do lote na GPU (par gate/up intercalado + down): o modelo inteiro (vkm.sh) ou, com vk_moe_xin, as
    camadas em que as duas matrizes subiram num formato do produto em lote */
 static int vk_moe_sh_n(const Model *m, const Layer *L) {
@@ -537,6 +538,7 @@ static void vk_tmp_pump(int block) {
     if (sent % 4 && !kvk_flush()) die("falha na execucao em Vulkan (MoE do lote)");
 }
 
+static void vk_tmp_pump0(void) { vk_tmp_pump(0); }
 /* frios do lote na CPU (blocos de ate GPU_BMAX tokens), somados em vkbm.xc; *nc vira 0. Entre os blocos, sobe as
    temporarias que a thread ja leu */
 /* faltas de pagina graves do processo ate agora (0 onde nao ha getrusage) */
@@ -555,10 +557,10 @@ static void vk_moe_cold_cpu(Model *m, const Layer *L, int l, int B, int *pnc) {
     const long mf0 = majflt_now();
     memset(vkbm.xc, 0, (size_t)d * B * sizeof(float));
     int p = 0;
-    if (vk_moe_cold_fn) {       /* a conta do modelo, de uma vez: as temporarias ja lidas sobem antes e rodam enquanto isso */
+    if (vk_moe_cold_fn) {       /* a conta do modelo: entre as partes dela sobem as temporarias que a thread ja leu */
         vk_tmp_pump(0);
         const double t0 = now_sec();
-        vk_moe_cold_fn(m, L, l, B, vkbm.ce, vkbm.cb, vkbm.cw, nc, vkbm.xc);
+        vk_moe_cold_fn(m, L, l, B, vkbm.ce, vkbm.cb, vkbm.cw, nc, vkbm.xc, vk_tmp_pump0);
         tc = now_sec() - t0;
         p = nc;
     }

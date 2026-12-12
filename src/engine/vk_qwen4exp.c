@@ -697,11 +697,12 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
    pesada (e o compartilhado, quando a camada o tem na placa) fica em q4g.mo e desce para out [B][d]. Devolve 0 se o lote
    nao usa as vagas (ai o q4_moe faz tudo na CPU). */
 static struct { const float *Xb; XQ *xqs; int *prep; } q4g_cx;
-static void q4g_cold_n(Model *m, const Layer *L, int l, int B, const int *ce, const int *cb, const float *cw, int nc, float *xc) {
+static void q4g_cold_n(Model *m, const Layer *L, int l, int B, const int *ce, const int *cb, const float *cw, int nc, float *xc,
+                       void (*yield)(void)) {
     const int d = m->cfg.dim;
     float *Y = q4_scr(34, (size_t)B * d);
     memset(Y, 0, (size_t)B * d * sizeof(float));
-    q4_exp_pairs(m, L, l, q4g_cx.Xb, B, q4g_cx.xqs, q4g_cx.prep, ce, cb, cw, nc, 0, Y);
+    q4_exp_pairs(m, L, l, q4g_cx.Xb, B, q4g_cx.xqs, q4g_cx.prep, ce, cb, cw, nc, 0, Y, yield);
     tr_n(xc, Y, d, B);
 }
 static int q4g_moe_n(Model *m, const Layer *L, int l, const float *Xb, const float *LG, int B, float *out, XQ *xqs, int *prep) {

@@ -46,12 +46,13 @@ if ! grep -q "GPU: Vulkan" "$D/gpu.out"; then echo "sem placa: teste da placa co
 elif grep -q "q4check: OK" "$D/gpu.out"; then echo "geracao na placa, pares fundidos: ok"; else echo "geracao na placa, pares fundidos: FALHOU"; fail=1; fi
 # prompt em lote na placa (se houver): modelo --mm (largura 64, Q8_0), produtos densos e especialistas do lote na placa;
 # todos nas vagas, parte fria na CPU e parte fria em vagas temporarias. O lote tem que ter passado pela placa de verdade.
+# KATANA_Q4_SLG=1: frios da CPU em fatias de um grupo, com as temporarias subindo entre elas (o gancho do vk_moe_cold_cpu)
 python3 tools/tinymodel/qwen4exp_ref.py "$D" --seed 3 --n 40 --mm --fused >/dev/null
-for e in "X=0" "KATANA_EXPERT_MB=4" "KATANA_EXPERT_MB=4 KATANA_VK_COLDT=4"; do
+for e in "X=0" "KATANA_EXPERT_MB=4" "KATANA_EXPERT_MB=4 KATANA_VK_COLDT=4" "KATANA_EXPERT_MB=4 KATANA_VK_COLDT=2 KATANA_Q4_SLG=1"; do
   env -u KATANA_CPU KATANA_Q4_MVROWS=64 $e ./katana q4check "$D/q4-00001-of-00002.gguf" "$D/ref.bin" >"$D/gpu.out" 2>&1
   if ! grep -q "GPU: Vulkan" "$D/gpu.out"; then echo "sem placa: teste do lote na placa ($e) pulado, ok"
   elif grep -q "q4check: OK" "$D/gpu.out" && grep -q "lote na placa: 65 tokens em 4 passadas, 232 produtos densos; especialistas: 1[0-9]* pares na placa" "$D/gpu.out" && grep -q "DeltaNet na placa em [1-9]" "$D/gpu.out" && grep -q "nucleo da atencao na placa em [1-9].* [1-9][0-9]* produtos q4mv em lote; atencao toda na placa em [1-9]" "$D/gpu.out"; then
-    echo "lote na placa ($e): ok, $(grep -o 'especialistas: .* na CPU' "$D/gpu.out")"
+    echo "lote na placa ($e): ok, $(grep -o 'especialistas: [0-9]* pares na placa ([^)]*), [0-9]* na CPU' "$D/gpu.out")"
   else echo "lote na placa ($e): FALHOU"; fail=1; fi
 done
 # shards do katana pack (modelo em partes): verify, carga direto dos shards e as mesmas contas com as vagas temporarias
