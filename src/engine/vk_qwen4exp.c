@@ -18,7 +18,7 @@
    F32, BF16, Q8_0, Q4_K, Q5_K e Q6_K sobem pelo caminho comum (gpu_upload: layout entrelacado de 32 linhas, Mat.gbuf/gs/go,
    produto pelos kernels mv_* em vk_gmv_raw); os tipos de poucos bits (IQ3_S, IQ4_XS, IQ4_NL, Q2_0) vao para o q4mv, no
    formato do GGUF, empilhados num buffer proprio (b, p). */
-typedef struct { Mat *w[2]; int rows[2], n, cols, ok; KvkBuf b; KvkPipe p; int rw, groups, tot; } Q4Gm;
+typedef struct { Mat *w[2]; int rows[2], n, cols, ok; KvkBuf b; KvkPipe p; int rw, groups, tot, wide; } Q4Gm;
 typedef struct { Q4Gm dA, uA, dF, uF, qkv, z, ab, out, q, k, v, o, rt, sd, sw; int sh; Mat swm; KvkBuf nA, nF, kc, vc, qn, kn, iqn; int att; } Q4Gl;
 static struct {
     int on, loc, R, rank, d, C, inner, NV, exp, defer, head, lgok;      /* head: projecao final na placa; lgok: m->logits ja veio dela */
@@ -47,7 +47,7 @@ static struct {
     KvkBuf shh, shs, X, N, DN, iA, iF, U, xn, y, yc, meta, grid, qg, kb, vb, one, lg;      /* yc: frios adiados */
     VkDn dn;                    /* DeltaNet de um token (qwen35.c): buffers, estado por camada linear, passo com portao sigmoide */
     KvkPipe hc[6];
-    struct { uint32_t t; KvkPipe p; } pc[16]; int npc;
+    struct { uint32_t t, wide; KvkPipe p; } pc[32]; int npc;
     size_t lim; int nmv, nq4;
     double t_gpu, t_cpu; long n;
 } q4g;
@@ -93,7 +93,7 @@ static int q4g_mvrows(void) {
     if (!v) v = getenv("KATANA_Q4_MVROWS") && atoi(getenv("KATANA_Q4_MVROWS")) > 0 ? atoi(getenv("KATANA_Q4_MVROWS")) : 512;
     return v;
 }
-/* sobe k matrizes de mesmo tipo e largura; q4mv = 1 forca o q4mv (q4check) */
+/* sobe k matrizes de mesmo tipo e largura; q4mv = 1 forca o q4mv, 2 o q4mv no modo largo (q4g_test) */
 static Q4Gm q4g_mat(Mat *const *Ws, const size_t *rows, int k, size_t cols, int *fail, int q4mv) {
     Q4Gm g = { 0 };
     const uint32_t t = q4g_t(Ws[0]);
@@ -139,14 +139,17 @@ static Q4Gm q4g_mat(Mat *const *Ws, const size_t *rows, int k, size_t cols, int 
     if (n && !kvk_buf_write_q(g.b, off, tmp, n)) *fail = 1;
     if (!kvk_wait()) *fail = 1;
     free(tmp);
-    g.groups = (g.tot + 7) / 8;        /* 8 subgrupos de 32 por grupo */
+    /* largas de poucas linhas (down dos mixers 260 x 8192, roteador 256 x 2048): uma linha por grupo, as colunas
+       repartidas entre os 8 subgrupos; com um subgrupo por linha so ~33 grupos ocupam a placa */
+    g.wide = q4mv == 2 || (q4mv != 1 && g.tot < 512 && cols >= 2048);
+    g.groups = g.wide ? g.tot : (g.tot + 7) / 8;        /* 8 subgrupos de 32 por grupo */
     q4g.nq4++;
-    for (int i = 0; i < q4g.npc; i++) if (q4g.pc[i].t == t) { g.p = q4g.pc[i].p; g.ok = 1; return g; }
-    if (q4g.npc == 16) { *fail = 1; return g; }
-    const uint32_t id = 0;
-    g.p = kvk_pipe_create(q4mv_spv, sizeof q4mv_spv, 4, 24, &id, &t, 1);
+    for (int i = 0; i < q4g.npc; i++) if (q4g.pc[i].t == t && q4g.pc[i].wide == (uint32_t)g.wide) { g.p = q4g.pc[i].p; g.ok = 1; return g; }
+    if (q4g.npc == 32) { *fail = 1; return g; }
+    const uint32_t id[2] = { 0, 1 }, val[2] = { t, (uint32_t)g.wide };
+    g.p = kvk_pipe_create(q4mv_spv, sizeof q4mv_spv, 4, 24, id, val, 2);
     if (!g.p.p) { *fail = 1; return g; }
-    q4g.pc[q4g.npc].t = t; q4g.pc[q4g.npc++].p = g.p;
+    q4g.pc[q4g.npc].t = t; q4g.pc[q4g.npc].wide = (uint32_t)g.wide; q4g.pc[q4g.npc++].p = g.p;
     g.ok = 1;
     return g;
 }
@@ -168,7 +171,7 @@ static const Q4Gx *q4g_xfind(const Mat *W) { for (int i = 0; i < q4g_nx; i++) if
 static int q4g_mv_n(const Q4Gx *e, int rows, KvkBuf x, KvkBuf o, int ost, int B) {
     const KvkBuf b[4] = { e->g->b, x, o, q4g.grid };
     const int pc[6] = { rows, e->g->rw, 0, e->g->cols, e->r0, ost };
-    return kvk_dispatch(e->g->p, b, 4, pc, sizeof pc, (uint32_t)((rows + 7) / 8), (uint32_t)B, 1);
+    return kvk_dispatch(e->g->p, b, 4, pc, sizeof pc, (uint32_t)(e->g->wide ? rows : (rows + 7) / 8), (uint32_t)B, 1);
 }
 static int q4g_tr(KvkBuf a, KvkBuf o, int C, int B, int ld) {
     const KvkBuf b[2] = { a, o };
@@ -1089,9 +1092,11 @@ static int q4g_test(void) {
         Mat *pw0 = &W; const size_t nr = ROWS;
         const int viaq4 = q4g_type(ty[k]);      /* Q4_K/Q5_K/Q6_K: so pelos mv_* (abaixo) */
         Q4Gm g = { 0 };
-        if (viaq4) g = q4g_mat(&pw0, &nr, 1, C, &fail, 1);      /* o q4mv */
         KvkBuf bx = q4g_vec(x, C, &fail), bo = q4g_buf(ROWS * 4, &fail);
         double worst = 0.0;
+      for (int wide = 0; wide < 2; wide++) {      /* q4mv: uma linha por subgrupo, depois uma por grupo (modo largo) */
+        if (viaq4) { kvk_buf_destroy(&g.b); g = q4g_mat(&pw0, &nr, 1, C, &fail, 1 + wide); }
+        worst = 0.0;
         if (!viaq4) ;
         else if (fail || !q4g_mv(&g, bx, bo, 0) || !kvk_buf_read(bo, 0, o, ROWS * 4)) { printf("placa, tipo %u: FALHOU (%s)\n", ty[k], kvk_error()); ok = 0; }
         else for (int r = 0; r < ROWS; r++) {
@@ -1101,8 +1106,10 @@ static int q4g_test(void) {
             const double er = fabs(o[r] - e) / mag;
             if (!(er <= worst)) worst = er;
         }
-        if (viaq4) printf("produto na placa (q4mv), tipo %u: erro relativo %.1e: %s\n", ty[k], worst, worst < 2e-6 ? "OK" : "FALHOU");
+        if (viaq4) printf("produto na placa (q4mv%s), tipo %u: erro relativo %.1e: %s\n", wide ? ", largo" : "", ty[k], worst, worst < 2e-6 ? "OK" : "FALHOU");
         if (!(worst < 2e-6)) ok = 0;
+        if (!viaq4) break;
+      }
         /* o mesmo produto pelo caminho comum (layout entrelacado de 32 linhas, kernels mv_*, vk_gmv_raw) */
         if (ty[k] == T_BF16 || ty[k] == T_Q8_0 || ty[k] == T_F32 || ty[k] == T_Q4_K || ty[k] == T_Q5_K || ty[k] == T_Q6_K) {
             Mat *pw = &W;
