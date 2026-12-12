@@ -5,6 +5,41 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-11, W0-W2 of the Qwen4 plan): VRAM budget, deferral, Qwen4 VRAM policy
+
+Packages W0, W1 and W2 of `docs/qwen4-beats-qwen3-plan.md`, one commit each.
+
+- **W0** (`vk/kvk.h`): `unified_memory` is set only on non-discrete devices. The NVIDIA driver exposes a
+  `DEVICE_LOCAL|HOST_VISIBLE` type on the VRAM heap, which made the RTX 3050 look like a phone (70% budget). Now
+  `vkcaps` shows `unified_memory 0` and `gpu_budget()` uses 88% again. Affects every model, Qwen3.6 included.
+- **W1** (`vk_qwen4exp.c`): cold-expert deferral on by default for Qwen4, as for Qwen3.6; `KATANA_MOE_DEFER=0` is
+  the exact mode. `qwen4exp_test.sh` exports `KATANA_MOE_DEFER=0` (its comparisons are exact). The codebench A/B
+  (plan W10) still has to confirm it.
+- **W2** (`vk_qwen4exp.c`, `q4g_setup`): after the minimum slots and the head, the budget now goes to (1) up to 64
+  temporary batch slots, (2) the KV mirror beyond `actx` positions, as many as fit (no longer all-or-nothing), (3)
+  extra resident slots. The mirror keeps the CPU cache format: an always-fp16 mirror (as the plan proposed) was built
+  and dropped, because it fails the exact pass of `q4bdiff` (28 layers out of bounds from layer 12 on: the new rows
+  come back rounded into the fp32 CPU cache), while the same binary without it passes. A startup line
+  `depois das vagas minimas e da projecao: ...` shows the split; the batch summary prints the `vkbm` counters
+  (wait, routing, cold time, temporary-slot read wait, pairs by kind, slots).
+
+Checks: build and `qwen4exp_test.sh` green after each package; `q4bdiff <Qwen4> docs/handoff.md 512` with
+`KATANA_BDIFF_EXACT=1 KATANA_MOE_DEFER=0` OK (0 layers out of bounds; 64 + 8 slots, 129,894 of 163,840 pairs in
+temporary slots, 25,694 on the CPU).
+
+Measured (Qwen4, `KATANA_CTX=4096`, `katana chat ... 0`, heat restored before each run, mains power, load < 1 before
+each run, 3 rounds; S = first 1500 bytes of `knowledge.md`, 426 tokens, 200 generated, not the plan's `mdhtml` prompt;
+L = the plan's 3352-token prompt, 100 generated). Shard pack of Qwen4 absent (W3 not merged):
+
+| prompt / generation tok/s | plan baseline (`d8f1f54`) | W0+W1+W2 (3 rounds) |
+|---|---|---|
+| S | 24.9 / 19.2 | 51.6, 51.7, 51.7 / 28.3, 28.0, 27.9 |
+| L | 22.0 / 14.3 | 50.9, 50.0, 51.4 / 22.8, 22.8, 22.8 |
+| L, `KATANA_CTX=131072` (1 run) | 30.8-32.6 / 14.0-14.1 | 46.4 / 21.8 |
+
+Budget at context 4096: 64 temporary slots (108 MB), mirror of 3477 positions (136 MB, fp32 like the CPU cache), 8
+resident slots and the head on the card. Not yet done: Qwen3.6 re-measured on the W0 binary, codebench A/B for W1.
+
 ## Update (2026-12-11, plan): Qwen4 better than Qwen3.6 - baseline measured, diagnosis, work packages
 
 Owner goal: Qwen4-35B-A3B better than the Qwen3.6-35B-A3B used until now on the RTX 3050 4 GB, in generation tok/s,

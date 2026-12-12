@@ -34,9 +34,9 @@ static struct {
     long nb_dn, nb_mv; int bx, xcols, xrows; KvkBuf bxn, bxo; int bdn; KvkBuf bqkv, bz, bab, bo, bw; KvkPipe bseq, bcst; float *abT;
     /* atencao de um token na placa enquanto o indice esparso ve todas as posicoes (pos + 1 < (top + 1) * ratio): cache KV das
        primeiras actx posicoes na VRAM (kc/vc), copia do cache da CPU; kvn = posicoes ja copiadas */
-    int att1, actx, kvn, chunk, nchunk;
-    /* espelho do cache KV em fp16: kcap posicoes (actx mais o que couber depois das vagas minimas, da projecao e das
-       vagas temporarias, ate o contexto inteiro); nucleo da
+    int att1, actx, kvn, kv16, chunk, nchunk;
+    /* espelho do cache KV: kcap posicoes (actx mais o que couber depois das vagas minimas, da projecao e das vagas
+       temporarias, ate o contexto inteiro); nucleo da
        atencao esparsa do lote na placa (batt: att_sel) com as posicoes escolhidas pelo indexador na CPU */
     int kcap, batt, alast; long nb_att; KvkPipe asel; KvkBuf bqq, bqg, bsel, bns, bao;
     /* atencao do lote toda na placa (bafull): q/k/v pelo produto em lote, norma/RoPE/cache pelo qkv_post */
@@ -337,8 +337,10 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
         if (bd > tsd) tsd = bd;
     }
     const int actx = q->ratio && q->ibudget + q->ratio < c->ctx ? q->ibudget + q->ratio : c->ctx;
-    /* espelho do cache KV na placa sempre em fp16, qualquer que seja o formato do cache da CPU (metade da VRAM do fp32) */
-    const size_t kvpos = (size_t)(c->n_layers - m->n_lin) * 2 * kvd * 2;      /* bytes do espelho por posicao */
+    /* espelho do cache KV no formato do cache da CPU quando ele e fp32 (fp16 nele tira o lote do criterio exato do
+       q4bdiff: as linhas novas voltam arredondadas para o cache da CPU); senao fp16 */
+    const int kv16 = !m->kcache;
+    const size_t kvpos = (size_t)(c->n_layers - m->n_lin) * 2 * kvd * (kv16 ? 2 : 4);      /* bytes do espelho por posicao */
     if (q->ratio && (m->kcache || m->kh || m->kq8)) opt += (size_t)actx * kvpos + (size_t)c->n_heads * actx * 8;
     const size_t V = c->vocab, hbytes = gpu_mat_bytes(&m->lm_head, V, d), hcost = hbytes + V * 4;
     const int hok = q4g_common(q4g_t(&m->lm_head));
@@ -455,7 +457,7 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
             if (np > (size_t)(c->ctx - actx)) np = (size_t)(c->ctx - actx);
             kcap = actx + (int)np; opt += np * kvpos;
         }
-        fprintf(stderr, "qwen4exp: depois das vagas minimas e da projecao: %zu vagas temporarias (%.0f MB), espelho do cache KV de %d posicoes (%.0f MB em fp16), %.0f MB para vagas alem do minimo\n",
+        fprintf(stderr, "qwen4exp: depois das vagas minimas e da projecao: %zu vagas temporarias (%.0f MB), espelho do cache KV de %d posicoes (%.0f MB), %.0f MB para vagas alem do minimo\n",
                 T, T * ts / 1048576.0, kcap, (double)kcap * kvpos / 1048576.0, (As - (size_t)(kcap - actx) * kvpos) / 1048576.0);
         vk_moe_lim = q4g.lim - opt - hresv;
         q4g.exp = vk_moe_init(m);
@@ -479,8 +481,8 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
        actx posicoes. So com todas as camadas de atencao na placa */
     if (q->ratio && natt == c->n_layers - m->n_lin && (m->kcache || m->kh || m->kq8) && c->hd <= 256 && c->hd % 32 == 0 && c->attn_gated) {
         int f2 = 0;
-        const size_t hf = (size_t)c->hd / 2, kvb = (size_t)kcap * kvd * 2;
-        q4g.actx = actx; q4g.kcap = kcap;
+        const size_t hf = (size_t)c->hd / 2, kvb = (size_t)kcap * kvd * (kv16 ? 2 : 4);
+        q4g.actx = actx; q4g.kcap = kcap; q4g.kv16 = kv16;
         q4g.chunk = 128 * ((actx + 128 * 32 - 1) / (128 * 32));
         q4g.nchunk = (actx + q4g.chunk - 1) / q4g.chunk;
         q4g.freq = q4g_vec(m->rope_freq, hf, &f2);
@@ -496,10 +498,12 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
         }
         const uint32_t id0 = 0, hdv = (uint32_t)c->hd;
         if (!f2) {
-            q4g.a1f = kvk_pipe_create(att1f_kv16_spv, sizeof att1f_kv16_spv, 15, 64, &id0, &hdv, 1);
+            q4g.a1f = kv16 ? kvk_pipe_create(att1f_kv16_spv, sizeof att1f_kv16_spv, 15, 64, &id0, &hdv, 1)
+                           : kvk_pipe_create(att1f_kv32_spv, sizeof att1f_kv32_spv, 15, 64, &id0, &hdv, 1);
             q4g.a1r = kvk_pipe_create(att1r_spv, sizeof att1r_spv, 2, 8, &id0, &hdv, 1);
             if (c->hd <= 256 && !(c->hd & (c->hd - 1)))
-                q4g.asel = kvk_pipe_create(att_sel_kv16_spv, sizeof att_sel_kv16_spv, 7, 32, &id0, &hdv, 1);
+                q4g.asel = kv16 ? kvk_pipe_create(att_sel_kv16_spv, sizeof att_sel_kv16_spv, 7, 32, &id0, &hdv, 1)
+                                : kvk_pipe_create(att_sel_kv32_spv, sizeof att_sel_kv32_spv, 7, 32, &id0, &hdv, 1);
         }
         q4g.att1 = !f2 && q4g.a1f.p && q4g.a1r.p;
     }
@@ -515,7 +519,8 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
             if (q4g.batt && q4g.bw.b && q4g.bwsz >= (size_t)d) {      /* atencao toda na placa: k, v e q pronto [linha][B] */
                 int f7 = 0;
                 q4g.bK = q4g_buf(kvd * P * 4, &f7); q4g.bV = q4g_buf(kvd * P * 4, &f7); q4g.bqt = q4g_buf(qd * P * 4, &f7);
-                if (!f7) q4g.bpost = kvk_pipe_create(qkv_post_kv16_spv, sizeof qkv_post_kv16_spv, 12, 48, NULL, NULL, 0);
+                if (!f7) q4g.bpost = q4g.kv16 ? kvk_pipe_create(qkv_post_kv16_spv, sizeof qkv_post_kv16_spv, 12, 48, NULL, NULL, 0)
+                                              : kvk_pipe_create(qkv_post_kv32_spv, sizeof qkv_post_kv32_spv, 12, 48, NULL, NULL, 0);
                 q4g.bafull = !f7 && q4g.bpost.p;
                 if (q4g.bafull && q->in <= 64 && q->in * q->ihd <= 4096 && c->rope_dim / 2 <= q->ihd / 2) {      /* indexador: norma da q por camada */
                     int f8 = 0;
@@ -759,28 +764,30 @@ static void q4g_home(Model *m) {        /* o estado volta para a CPU */
     q4g_sync(m, q4g_pos, 0);
     q4g.loc = 0;
 }
-/* cache KV: posicoes [p0, p1) da CPU para a placa (todas as camadas de atencao), em fp16 como o kc/vc */
+/* cache KV: posicoes [p0, p1) da CPU para a placa (todas as camadas de atencao), no formato do kc/vc */
 static int q4g_kv_up_l(Model *m, int p0, int p1, int only) {
     const Config *c = &m->cfg;
     const int kvd = c->n_kv * c->hd;
     if (p1 > q4g.kcap) p1 = q4g.kcap;
     if (p0 >= p1) return 1;
-    const size_t n = (size_t)(p1 - p0) * kvd, es = 2;
-    uint16_t *bk = xalloc(n, es), *bv = xalloc(n, es);
+    const size_t n = (size_t)(p1 - p0) * kvd, es = q4g.kv16 ? 2 : 4;
+    uint8_t *bk = xalloc(n, es), *bv = xalloc(n, es);
     float *row = xalloc(kvd, sizeof(float));
     int ok = 1;
     for (int l = 0; l < c->n_layers && ok; l++) {
         const Layer *L = &m->layers[l];
         if (L->lin || (only >= 0 && l != only)) continue;
         for (int kv = 0; kv < 2; kv++) {
-            uint16_t *dst = kv ? bv : bk;
+            uint8_t *dst = kv ? bv : bk;
             for (int p = p0; p < p1; p++) {
                 const size_t off = L->kv_off + (size_t)p * kvd, o = (size_t)(p - p0) * kvd;
                 const uint16_t *h = kv ? m->vh : m->kh;
-                if (h) { memcpy(dst + o, h + off, (size_t)kvd * 2); continue; }
-                if (m->kq8) q8_get(row, (kv ? m->vq8 : m->kq8) + off / 32 * 34, kvd);
+                if (h && q4g.kv16) { memcpy(dst + o * 2, h + off, (size_t)kvd * 2); continue; }
+                if (h) for (int i = 0; i < kvd; i++) row[i] = f16_to_f32(h[off + i]);
+                else if (m->kq8) q8_get(row, (kv ? m->vq8 : m->kq8) + off / 32 * 34, kvd);
                 else memcpy(row, (kv ? m->vcache : m->kcache) + off, (size_t)kvd * 4);
-                for (int i = 0; i < kvd; i++) dst[o + i] = f32_to_f16(row[i]);
+                if (q4g.kv16) for (int i = 0; i < kvd; i++) ((uint16_t *)dst)[o + i] = f32_to_f16(row[i]);
+                else memcpy(dst + o * 4, row, (size_t)kvd * 4);
             }
             ok = ok && kvk_buf_write_q(kv ? q4g.l[l].vc : q4g.l[l].kc, (size_t)p0 * kvd * es, dst, n * es);
         }
@@ -867,8 +874,8 @@ static int q4g_att_full(Model *m, int l, const float *Xb, float *out, int pos0, 
     const int wo = qd_gpu_ok(&L->wo, d, qd);
     if (wo) { ok &= vk_mm_p(&L->wo, vkqd.y, q4g.bw, d, qd, B, 0, 1); vkqd.prods++; }
     /* linhas novas do cache espelhado para o cache da CPU (a referencia da geracao e do caminho da CPU) */
-    const size_t es = 2, nkv = (size_t)B * kvd;
-    static uint16_t *kb, *vb; static float *row; static size_t cap;
+    const size_t es = q4g.kv16 ? 2 : 4, nkv = (size_t)B * kvd;
+    static uint8_t *kb, *vb; static float *row; static size_t cap;
     if (cap < nkv) { free(kb); free(vb); free(row); cap = nkv; kb = xalloc(cap, 4); vb = xalloc(cap, 4); row = xalloc(2 * (size_t)kvd, 4); }
     const KvkBuf rb[3] = { G->kc, G->vc, wo ? q4g.bw : vkqd.y };
     ok = ok && kvk_buf_read(G->kc, (size_t)pos0 * kvd * es, kb, nkv * es) && kvk_buf_read(G->vc, (size_t)pos0 * kvd * es, vb, nkv * es)
@@ -878,7 +885,8 @@ static int q4g_att_full(Model *m, int l, const float *Xb, float *out, int pos0, 
         float *k = row, *v = row + kvd;
         for (int i = 0; i < kvd; i++) {
             const size_t o = (size_t)t * kvd + i;
-            k[i] = f16_to_f32(kb[o]); v[i] = f16_to_f32(vb[o]);
+            if (q4g.kv16) { k[i] = f16_to_f32(((uint16_t *)kb)[o]); v[i] = f16_to_f32(((uint16_t *)vb)[o]); }
+            else { k[i] = ((float *)kb)[o]; v[i] = ((float *)vb)[o]; }
         }
         qn_kv_put(m, L, pos0 + t, k, v);
     }
