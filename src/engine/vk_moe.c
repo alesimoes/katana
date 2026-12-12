@@ -539,10 +539,20 @@ static void vk_tmp_pump(int block) {
 
 /* frios do lote na CPU (blocos de ate GPU_BMAX tokens), somados em vkbm.xc; *nc vira 0. Entre os blocos, sobe as
    temporarias que a thread ja leu */
+/* faltas de pagina graves do processo ate agora (0 onde nao ha getrusage) */
+static long majflt_now(void) {
+#ifdef _WIN32
+    return 0;
+#else
+    struct rusage ru;
+    return getrusage(RUSAGE_SELF, &ru) == 0 ? (long)ru.ru_majflt : 0;
+#endif
+}
 static void vk_moe_cold_cpu(Model *m, const Layer *L, int l, int B, int *pnc) {
     const int d = m->cfg.dim, nc = *pnc;
     if (nc <= 0) return;
     double tc = 0;
+    const long mf0 = majflt_now();
     memset(vkbm.xc, 0, (size_t)d * B * sizeof(float));
     int p = 0;
     if (vk_moe_cold_fn) {       /* a conta do modelo, de uma vez: as temporarias ja lidas sobem antes e rodam enquanto isso */
@@ -572,6 +582,7 @@ static void vk_moe_cold_cpu(Model *m, const Layer *L, int l, int B, int *pnc) {
     }
     gx.cpu_runs += nc;
     gx.t_cpu += tc; vkbm.t_cpu += tc;
+    vkbm.n_majf += majflt_now() - mf0;
     vkbm.cdone = 1; *pnc = 0;
     (void)l;
 }
@@ -670,6 +681,16 @@ static void vk_moe_n(Model *m, const Layer *L, int l, int B) {
         vkbm.n_tmp += nc - q; vkbm.n_tmpe += ntmp;
         nc = q;
     }
+    if (nc > 0) {       /* frios que ficam na CPU: quantos especialistas distintos e quantos pares cada um */
+        for (int i = 0; i < nc; i++) vkbm.ccnt[vkbm.ce[i]]++;
+        for (int e = 0; e < E; e++) {
+            const int k = vkbm.ccnt[e];
+            if (!k) continue;
+            vkbm.n_cexp++;
+            vkbm.n_chist[k == 1 ? 0 : k == 2 ? 1 : k <= 4 ? 2 : k <= 6 ? 3 : 4]++;
+            vkbm.ccnt[e] = 0;
+        }
+    }
     const int nv = gx.S + ntmp;
     const double tc = now_sec();
     vkbm.t_route += tc - tb; vkbm.n_hot += np; vkbm.n_cold += nc;
@@ -715,12 +736,16 @@ static void vk_moe_n(Model *m, const Layer *L, int l, int B) {
        calcula enquanto a CPU calcula) */
     vk_tmp_pump(0);
     vk_moe_cold_cpu(m, L, l, B, &nc);
+    const double tp = now_sec();
     vk_tmp_pump(1);
+    const double tq = now_sec();
+    vkbm.t_pump += tq - tp;
     if (!vtp.ok) die("falha na execucao em Vulkan (MoE do lote)");
     if (vkbm.cdone) {
         vkbm.cdone = 0;
         if (!kvk_buf_write_q(vkbm.yc, 0, vkbm.xc, (size_t)d * B * sizeof(float)) || !vk_moe_scat(vkbm.yc, d, B, B, vkbm.off_c))
             die("falha na execucao em Vulkan (MoE do lote, CPU)");
+        vkbm.t_csum += now_sec() - tq;
     }
 }
 
