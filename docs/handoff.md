@@ -5,6 +5,21 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-11, W5): mixer `down` on the card, one row per workgroup
+
+Package W5 of `docs/qwen4-beats-qwen3-plan.md`. `vk/shaders/q4mv.comp` has a second mode (specialization constant
+`WIDE`): one workgroup per row, each of the 8 subgroups takes a contiguous eighth of the column units (32 columns, 256
+for IQ4_XS/IQ3_S), `subgroupAdd`, partial sums through shared memory. Q8_0 and BF16 also take two blocks per loop
+iteration with separate sums (more loads in flight). `q4g_mat` picks the mode by shape (fewer than 512 rows and at
+least 2048 columns: mixer `down`, alpha/beta, router); one-token and batched dispatches (`q4g_mv`, `q4g_mv_n`) share
+it. `q4g_test` checks both modes in every format.
+- Measured (`katana q4gpu`, mains power, load < 1, alternating binaries): `down` 4.63-4.68 -> 2.15-2.16 ms/token;
+  card time per token ("tudo, um envio so") 17.09-17.88 -> 14.50-14.52 ms; alpha/beta 0.25 -> 0.14. Router unchanged
+  (0.57). The plan's 1.5 ms target for `down` is not reached.
+- Correctness: `q4g_test` both modes within 1.5e-8 relative in every format; `qwen4exp_test.sh` green (31 lines);
+  `q4bdiff` with `KATANA_BDIFF_EXACT=1` on the real Qwen4 (512 tokens) OK: 0 token-layers over the bound, final logits
+  mean difference to exact 2.5e-4 (CPU 1.4e-1), argmax equal.
+
 ## Update (2026-12-11, plan): Qwen4 better than Qwen3.6 - baseline measured, diagnosis, work packages
 
 Owner goal: Qwen4-35B-A3B better than the Qwen3.6-35B-A3B used until now on the RTX 3050 4 GB, in generation tok/s,
