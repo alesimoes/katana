@@ -5,6 +5,21 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-12, design): Qwen4 prompt, where the batch time goes and the W9 design
+
+Design only, no engine code changed. Full text: `docs/qwen4-prompt-plan.md`. One profile run on `f27cfb4` (long prompt,
+3330 tokens read twice, timers added in a scratch copy): 47.9 tok/s = 20.86 ms/token.
+- Only 13% of the expert pairs run on the CPU now (63% temporary slots, 24% resident), but they are the tail (experts
+  with 1-6 tokens in the pass) and cost 8.2 ms/token (196 us per pair).
+- The card is idle during that CPU work: for Qwen4 the cold experts run in one call (`vk_moe_cold_fn`), so the
+  temporary slots already read are only submitted afterwards (4.6 ms/token of card work after the CPU). Qwen3.6 pumps
+  them between 16-token blocks.
+- Dense chain 7.3 ms/token, of which the 10 attention layers are 3.2 (no breakdown yet).
+- Packages, in order: step 0 counters; P1 pump the temporary slots during the CPU cold experts (exact; estimate 57-60
+  tok/s); P2 split cold experts between CPU and card by estimated time (63-68); P3 = W9 as two full passes in flight,
+  staggered (72-85); P4 dense chain. The long-prompt bar (65.0) may be met by P1 + P2; the short-prompt bar (74.8) is
+  expected to need P3. All gains are estimates from that one profile.
+
 ## Update (2026-12-11, W3): shard pack for Qwen4
 
 `katana pack` / `katana prepare` now cover Qwen4 (split GGUF, DeltaNet): only the routed experts become shards

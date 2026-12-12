@@ -338,6 +338,9 @@ come from the probes of section 2; the others are estimates and say so.
 
 ### W9. Prompt: two half-batches staggered by one phase (exact overlap of card and CPU)
 
+Redesigned on 2026-12-12 from a profile of the batch after W0-W5: see `docs/qwen4-prompt-plan.md` (two cheaper steps
+first, then two full passes in flight instead of two halves). The text below is the original outline.
+
 - **Goal.** In the prompt the card computes the dense part of one half-batch while the CPU computes the cold experts
   of the other half, with the same arithmetic as today.
 - **Approach.** A pass of 2P tokens becomes halves A and B. Per layer: dense(A) -> route A, queue A's hot and
