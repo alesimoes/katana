@@ -5,6 +5,62 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-11, plan): Qwen4 better than Qwen3.6 - baseline measured, diagnosis, work packages
+
+Owner goal: Qwen4-35B-A3B better than the Qwen3.6-35B-A3B used until now on the RTX 3050 4 GB, in generation tok/s,
+prompt tok/s and codebench quality. Full text, tables and criteria: `docs/qwen4-beats-qwen3-plan.md`. Design only, no
+engine code changed. Branch `plan-qwen4`.
+
+**Baseline (idle machine, mains power, load < 1 before each run, heat files restored, `KATANA_CTX=4096`,
+`katana chat ... 0`, 3 alternated rounds; medians of warm runs, prompt / generation tok/s):**
+
+| prompt | Qwen3.6 | Qwen4 |
+|---|---|---|
+| short (360 / 373 tokens, 200 generated) | 74.6 / 36.1 | 24.9 / 19.2 |
+| long (3340 / 3352 tokens, 100 generated) | 64.7 / 29.65 | 22.0 / 14.3 |
+
+**Findings.**
+- **VRAM budget bug, both models:** `vk/kvk.h` marks the discrete RTX 3050 as unified memory (the NVIDIA driver has
+  a memory type that is device-local and host-visible on the 4 GB heap), so `gpu_budget()` has used 70% (2867 MB)
+  instead of 88% (3604 MB) since `1e459cd` (2026-11-28). `nvidia-smi` shows 2.87-2.90 GB used of 4096 MB. For Qwen4
+  the missing 737 MB mean: output head on the CPU (12.9 ms/token), card batch of 64 instead of 256 with 5 temporary
+  slots (59-71% of the expert pairs on the CPU), KV mirror of only 2052 positions.
+- **Cold-expert deferral is off by default for Qwen4** and on for Qwen3.6 (`q4g.defer` needs `KATANA_MOE_DEFER=1`).
+- Probe without code change, `KATANA_VRAM_PCT=88 KATANA_MOE_DEFER=1`: Qwen4 short 40.3 / 28.1 tok/s, long 41.1 / 22.1
+  (from 24.9 / 19.2 and 22.0 / 14.3).
+- Generation, per token (short prompt): Qwen3.6 27.1 ms = card wait 7.9 + cold experts on the CPU 15.3 (overlapped
+  by the deferral) + head 2.5 + rest; Qwen4 50.9 ms = card wait 20.6 + experts 14.9 + head on the CPU 12.9 +
+  n-grams 2.1. On the long prompt Qwen4 adds 17.5 ms of attention (sparse core on the CPU past position 2052).
+  Card time alone (`q4gpu`): 17.5 ms, of which the mixers are 7.2 (the 260-row `down` product alone 4.64: 57 GB/s
+  where the other products run at 170-180 GB/s).
+- The CPU cold experts run at the RAM bandwidth (1.77 MB per expert, about 28 GB/s) and the card products at the
+  card's: neither gets faster with a better kernel, except the mixer `down`.
+- Prompt: the routed experts are almost all of it. Qwen4 has no shard pack (temporary slots are converted on the
+  main thread) and its budget gives temporary slots only the remainder after whole resident slots.
+
+**Work packages, in order** (details, files, checks, risks in the plan file):
+1. W0 budget of a discrete card (`vk/kvk.h`), then W1 deferral on by default for Qwen4 (owner decision; codebench
+   A/B). Measured by the probe above.
+2. In parallel: W2 VRAM policy of Qwen4 (temporary slots before extra resident slots, fp16 KV mirror sized by the
+   budget, batch counters); W3 shard pack for Qwen4; W5 mixer `down` kernel split over the workgroup; W6 n-grams on
+   the card in generation.
+3. W7 one-token attention whole on the card in the sparse regime and deferral into attention layers (after W2, W6).
+4. W9 prompt in two staggered half-batches (exact overlap of card and CPU), only if the prompt criterion is not met.
+5. W10 final alternated measurement and codebench (19-task subset on both models, A/B of every Qwen4 default that
+   changes the output). W8 (lower-precision dense copies on the card, lossy) only by owner decision.
+
+- Second batch of probes (single runs, noisier): Qwen3.6 with the corrected budget reads at 108 (short) / 102 (long)
+  tok/s and generates the same 35.2 / 29.2; at `KATANA_CTX=131072` (the agent's context) Qwen3.6 reads the long prompt
+  at 89-107 tok/s (56 temporary slots) and Qwen4 at 31-33 (14.0 generating). Qwen4 with 48 temporary slots forced
+  (`KATANA_VK_COLDT=48`, on top of the two switches): 48.7 / 27.3 short, 47.5 / 22.3 long.
+
+**Acceptance** (Qwen4 median of three rounds): generation >= 36.2 tok/s short and >= 29.8 long; prompt >= 74.8 short
+and >= 65.0 long (Qwen3.6 as it ran until now, context 4096); codebench subset solved >= Qwen3.6. Estimates say
+generation passes after step 3. The prompt reaches the context-4096 bar only with step 4, and nothing in the plan is
+estimated to reach the 89-108 tok/s of Qwen3.6 with enough temporary slots (agent context, or any context after W0):
+which Qwen3.6 is the prompt bar is an owner decision, and that gap needs a second design round with the counters
+of W2.
+
 ## Update (2026-12-11, latest): Qwen4 batch - whole attention on the card, BF16 range check
 
 Nothing was measured for speed. Branch `worktree-agent-a2fe17064f7400b3b`.
