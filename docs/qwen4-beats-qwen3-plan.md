@@ -44,16 +44,17 @@ idle machine is under 2% for both models (the 5.0-12.0 tok/s spread of section 2
 `katana q4bench <Qwen4> docs/handoff.md 2718 64 255 8191 2` (old CPU batch against the whole card batch, same process):
 prompt 24.1 / 23.0 tok/s (CPU batch) against 26.6 / 26.4 (card batch); generation 14.1-14.3 tok/s; greedy argmax
 63/65 and 65/65. All the card-batch work of 2026-12-11 is worth about +12% on this card as it runs today; the reason
-is in 2.1 and 2.3.
+is in 2.1 and 2.3. With `KATANA_VRAM_PCT=88` the same command gives 24.3 against 46.4 tok/s (+91%), generation 14.4
+against 19.9, argmax 65/65, and 53% of the expert pairs on the CPU (461,852 of 869,760).
 
 Quality, reused from `comparisons.md` section 21 (2026-12-09, 19 of 132 codebench tasks): Qwen3.6 16/19, Qwen4 16/19
 (15/18 against 16/18 without the `news-selic` setup artifact). In that run Qwen3.6 had cold-expert deferral on (its
 default) and Qwen4 had it off (its default). Not rerun today.
 
 One run is excluded as contaminated: `KATANA_MOE_DEFER=1` on the long prompt gave 9.9 / 2.6 tok/s because another
-project's C++ build started on the machine during it (load 16, CPU at 95 C). The measurements that were still queued
-at that point (Qwen3.6 with the corrected VRAM budget, both models at `KATANA_CTX=131072`, the batch profile with the
-corrected budget, the temporary-slot counts) were not taken; they are the first step of the plan.
+project's C++ build started on the machine during it (load 16, CPU at 95 C). Measuring stopped until the load was
+back under 1 (22:01) and the rest was taken then, one run each unless said (tables in 2.1 and 2.3). That other job
+kept compiling single files now and then, so the second batch is noisier than the three rounds above.
 
 ### Per-token profiles (generation)
 
@@ -124,9 +125,24 @@ Probe with no code change, `KATANA_VRAM_PCT=88` (what the fix gives), 2 interlea
 With 88% the loader prints `orcamento: 1170 MB livres ...: vagas minimas, projecao e o resto em vagas`, 9 slots, the
 head on the card, batch of 256, 9 temporary slots, 3570 MB used; no allocation error in 6 runs. The same two switches
 take Qwen4 from 19.2 to 28.1 tok/s generating (+46%) and from 24.9 to 40.3 tok/s reading (+62%) on the short prompt,
-and from 14.3 to 22.1 and 22.0 to 41.1 on the long one. Qwen3.6 with 88% was not measured (machine taken by another
-job); it will gain too (more slots, more temporary slots), which is why the acceptance criteria below are fixed
-numbers taken from today's Qwen3.6.
+and from 14.3 to 22.1 and 22.0 to 41.1 on the long one.
+
+The same probe on Qwen3.6 (15 slots instead of 8, 3579 MB): S 108.0 / 35.2 tok/s, L 102.4 / 29.2 (one more S run gave
+52.1 / 33.7 and is taken as disturbed). **Its generation does not move (36.1 -> 35.2, 29.65 -> 29.2); its prompt goes
+from 74.6 to 108 and from 64.7 to 102.** So W0 alone moves the prompt bar if "Qwen3.6" means Qwen3.6 on the fixed
+binary; see section 5 and owner decision 3.
+
+At the context the agent uses (`KATANA_CTX=131072`, today's binary, L prompt, two alternated rounds):
+
+| `KATANA_CTX=131072`, L prompt | prompt tok/s | generation tok/s | setup |
+|---|---|---|---|
+| Qwen3.6 | 106.5, 88.8 | 29.4, 26.9 | KV cache does not fit on the card: attention on the CPU, 8 slots, **56 temporary slots** |
+| Qwen4 | 30.8, 32.6 | 14.0, 14.1 | 8 slots, head on the CPU, batch of 128, mirror of 2052 positions |
+| Qwen4, `KATANA_VRAM_PCT=88 KATANA_MOE_DEFER=1` | 30.7 | 19.8 | 11 slots, head on the card, batch of 256, **0 temporary slots** |
+
+Qwen3.6 reads the same prompt at 65 tok/s with 16 temporary slots (context 4096, KV on the card) and at 89-107 with
+56 (context 131072, KV on the CPU): the temporary slots, not the attention placement, decide its prompt speed. The
+Qwen4 budget rule ends with 0 temporary slots in the agent configuration even with the corrected budget.
 
 ### 2.2 Generation: Qwen4 is Qwen3.6 plus four things
 
@@ -244,8 +260,12 @@ come from the probes of section 2; the others are estimates and say so.
 - **Check.** Tests above; `q4bdiff` with the exact pass (the fp16 mirror must keep the card inside the existing
   bounds); the budget line shows the split.
 - **Risk.** Low. Fewer resident slots would slow generation: keep the minimum of 8 and the head.
-- **Gain.** Estimate, prompt: cold pairs from 65% to 40-50% of the uses, 41 -> 50-55 tok/s. Not measured (the
-  `KATANA_VK_COLDT=48/96` probe was queued when the machine was taken; it is the first thing to run).
+- **Gain (measured with `KATANA_VK_COLDT`, on top of 88% + deferral, no shard pack).** 9 temporary slots: 40.3 / 28.1
+  (S), 41.1 / 22.1 (L). 48 temporary slots (8 resident, head on the card): 48.7 / 27.3 (S), 47.5 / 22.3 (L). 96
+  temporary slots (the forced count pushed the head back to the CPU and left 14 resident slots): 52.0 / 21.6 (S),
+  52.2 / 18.4 (L). So: +16-20% of prompt for 48 temporary slots at no cost in generation, diminishing after that, and
+  the head on the card is worth more to generation than 6 more resident slots. At `KATANA_CTX=131072` the rule goes
+  from 0 temporary slots to the same policy (not measured).
 
 ### W3. Shard pack for Qwen4
 
@@ -257,8 +277,9 @@ come from the probes of section 2; the others are estimates and say so.
   GGUF needs it (identity and size of a split model). About 18 GB on disk.
 - **Check.** `katana verify`; `qwen4exp_test.sh`; `q4bdiff`; prompt tok/s before and after with W2's counters.
 - **Risk.** Low (the path is the one Qwen3.6 uses every day).
-- **Gain.** Estimate: part of the 7.9 ms/token that is not cold experts; grows with the number of temporary slots.
-  Unknown until W2's counters exist.
+- **Gain.** Unknown; the best evidence is Qwen3.6, which has the pack and goes from 65 to 89-107 tok/s with 56
+  temporary slots, where Qwen4 without the pack goes from 41 to 48 with 48. How much of that difference is the
+  pack and how much is Qwen4's extra dense work is what W2's counters will say.
 
 ### W5. Mixer `down` on the card: a row is split over the whole workgroup
 
@@ -332,8 +353,8 @@ come from the probes of section 2; the others are estimates and say so.
   keys at attention layers, n-grams at layer 1). Build only after W2/W3 are measured and the prompt criterion is
   still not met.
 - **Gain.** Estimate: with the L numbers after W0 (cold 16.4 ms/token, rest 7.9) from 24.3 to about 17-18 ms/token;
-  after W2/W3 (cold about 11, rest about 6.5) to about 12-13 ms/token (77-83 tok/s). Lowest-confidence number in
-  this plan.
+  after W2/W3 (48-55 tok/s, 18-21 ms/token) to about 13-15 ms/token (65-80 tok/s). Lowest-confidence number in this
+  plan.
 
 ### W4. One cold-expert kernel for the batch (reuse; low priority)
 
@@ -354,7 +375,7 @@ on. Not needed by the estimates below; listed so the option is on record.
 ### W10. Final measurement and quality
 
 Same method as section 1 (S and L prompts, 3 alternated warm rounds, heat restored, idle machine, mains power), plus
-the agent configuration (`KATANA_CTX=131072`, not measured today). Qwen3.6 runs with the `d8f1f54` binary (or with
+the agent configuration (`KATANA_CTX=131072`). Qwen3.6 runs with the `d8f1f54` binary (or with
 `KATANA_VRAM_PCT=70`, which reproduces its budget of today), Qwen4 with the final binary and defaults. Then the
 codebench: the 19-task subset of section 21 on both models, and the full A/B that decides the Qwen4 defaults that
 change the output (W1, W7's deferral into attention, W8 if used). Results go to `comparisons.md` section 22.
@@ -363,7 +384,7 @@ change the output (W1, W7's deferral into attention, W8 if used). Results go to 
 
 | step | packages | notes |
 |---|---|---|
-| 1 | W0, then W1 | two small commits; re-measure S and L (new working baseline: about 40 / 28 tok/s S, 41 / 22 L) and take the measurements that were not taken today (Qwen3.6 at 88%, both at ctx 131072, `KATANA_VK_COLDT` 48/96, `q4bench` profile) |
+| 1 | W0, then W1 | two small commits; re-measure S and L (new working baseline: about 40 / 28 tok/s S, 41 / 22 L) and repeat, with three rounds, the single-run measurements of the second batch (Qwen3.6 at 88%, both models at ctx 131072) |
 | 2, in parallel | W2 (budget block of `q4g_setup`, counters), W3 (`qtest.c`, `prepare.c`), W5 (`q4mv.comp`, `q4g_mat`/`q4g_mv`), W6 (`q4ple.comp`, `q4g_token` n-gram block, `q4g_sync`) | four worktrees; W2, W5 and W6 touch different functions of `vk_qwen4exp.c`; merge in the order W2, W5, W6, each rebased on the previous; W3 touches no file of the others |
 | 3 | W7 | after W2 (mirror) and W6 (both rewrite the `q4g_token` loop and the deferral test) |
 | 4 | measure; W9 only if the prompt criterion is not met | W9 after W2/W3 (it rewrites the batch loop they tune) |
@@ -378,13 +399,19 @@ Expected after each step (S / L, tok/s; "est." = estimate, the rest measured by 
 |---|---|---|
 | today | 24.9 / 22.0 | 19.2 / 14.3 |
 | W0 + W1 | 40.3 / 41.1 | 28.1 / 22.1 |
-| + W2, W3 | 50-55 / 50-55 (est.) | 28 / 22 |
-| + W5, W6, W7 | 52-58 (est.) | 35-38 / 31-34 (est.) |
-| + W9 | 70-85 (est., low confidence) | same |
-| Qwen3.6 today (the bar) | 74.6 / 64.7 | 36.1 / 29.65 |
+| + W2 (48 temporary slots; measured by the forced count) | 48.7 / 47.5 | 27.3 / 22.3 |
+| + W3 | above 48, unknown | same |
+| + W5, W6, W7 | a little above (est.) | 35-38 / 31-34 (est.) |
+| + W9 | 65-80 (est., low confidence) | same |
+| Qwen3.6 today, context 4096 (the bar of section 5) | 74.6 / 64.7 | 36.1 / 29.65 |
+| Qwen3.6 today, context 131072 (L only) | 89-107 | 27-29 |
+| Qwen3.6 with W0, context 4096 | 108 / 102 | 35.2 / 29.2 |
 
-Generation is expected to pass the bar with a small margin on S and a clear one on L; the prompt needs W9 (or W8's
-extra slots) to pass, and is the criterion most likely to need a second design round.
+Generation: the estimates pass the bar with a small margin on S and a clear one on L, and W0 does not move that bar.
+Prompt: the estimates reach the context-4096 bar only with W9, and **no package in this plan is estimated to reach
+the 89-108 tok/s that Qwen3.6 reads at with enough temporary slots** (agent context today, or any context once W0 is
+in). Closing that needs the data of W2/W3 (where the 20 ms/token go once the cold experts have slots) and a second
+design round; W8's extra slots are the other lever.
 
 ## 5. Acceptance criteria
 
@@ -395,8 +422,9 @@ Measured as in W10; a criterion is met when the Qwen4 median of the three rounds
 | (a) generation tok/s | >= 36.2 (best Qwen3.6 run today; median 36.1) | >= 29.8 (best; median 29.65) |
 | (b) prompt tok/s | >= 74.8 (best; median 74.6) | >= 65.0 (best; median 64.7) |
 
-- The same two rows at `KATANA_CTX=131072` (the agent configuration), with the Qwen3.6 numbers measured in step 1
-  with the `d8f1f54` binary.
+- At `KATANA_CTX=131072` (the agent configuration), L prompt: Qwen3.6 measured today 106.5 / 29.4 and 88.8 / 26.9
+  (two noisy runs); the thresholds are the best of three clean rounds of the `d8f1f54` binary taken in step 1,
+  provisionally prompt >= 106.5 and generation >= 29.4.
 - (c) codebench, 19-task subset of section 21, run on the same days: Qwen4 solved >= Qwen3.6 solved (16/19 last
   time; setup artifacts such as `news-selic` removed from both sides).
 - Every Qwen4 default that changes the output passes its A/B against the exact mode: exact sign test p >= 0.05 and no
@@ -409,6 +437,8 @@ Measured as in W10; a criterion is met when the Qwen4 median of the three rounds
    with the A/B in W10, or keep it off until the A/B has run (about 10 h per arm for the full 132 tasks at today's
    speed).
 2. W3: 18 GB more on disk for the Qwen4 shard pack.
-3. Which Qwen3.6 is the bar once W0 is in: this plan uses today's numbers (Qwen3.6 as used until now). Qwen3.6 with
-   the corrected budget will be faster than those, by an amount not measured yet.
+3. Which Qwen3.6 is the bar for the prompt. Three candidates, all measured today: Qwen3.6 as it ran until now at
+   context 4096 (74.8 / 65.0 tok/s; the thresholds of section 5), as it runs in the agent at context 131072
+   (89-107), or with the budget fix that W0 gives it too (108 / 102). Generation is 35-36 / 29-30 in all three. The
+   plan is expected to meet the first; it has no estimate that meets the other two.
 4. W8 (lossy dense copies) and reopening speculative decoding: only if the exact packages do not reach the bar.

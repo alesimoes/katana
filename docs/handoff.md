@@ -49,13 +49,17 @@ engine code changed. Branch `plan-qwen4`.
 5. W10 final alternated measurement and codebench (19-task subset on both models, A/B of every Qwen4 default that
    changes the output). W8 (lower-precision dense copies on the card, lossy) only by owner decision.
 
-**Acceptance** (Qwen4 median of three rounds): generation >= 36.2 tok/s short and >= 29.8 long; prompt >= 74.8 short
-and >= 65.0 long; the same at `KATANA_CTX=131072` against Qwen3.6 measured with the `d8f1f54` binary; codebench subset
-solved >= Qwen3.6. Estimates say generation passes after step 3; the prompt needs step 4 and is the uncertain one.
+- Second batch of probes (single runs, noisier): Qwen3.6 with the corrected budget reads at 108 (short) / 102 (long)
+  tok/s and generates the same 35.2 / 29.2; at `KATANA_CTX=131072` (the agent's context) Qwen3.6 reads the long prompt
+  at 89-107 tok/s (56 temporary slots) and Qwen4 at 31-33 (14.0 generating). Qwen4 with 48 temporary slots forced
+  (`KATANA_VK_COLDT=48`, on top of the two switches): 48.7 / 27.3 short, 47.5 / 22.3 long.
 
-**Not measured today** (another job took the machine; one contaminated run was dropped): Qwen3.6 with the corrected
-budget, both models at `KATANA_CTX=131072`, the batch profile and the temporary-slot counts with the corrected budget.
-They are the first thing to run after W0.
+**Acceptance** (Qwen4 median of three rounds): generation >= 36.2 tok/s short and >= 29.8 long; prompt >= 74.8 short
+and >= 65.0 long (Qwen3.6 as it ran until now, context 4096); codebench subset solved >= Qwen3.6. Estimates say
+generation passes after step 3. The prompt reaches the context-4096 bar only with step 4, and nothing in the plan is
+estimated to reach the 89-108 tok/s of Qwen3.6 with enough temporary slots (agent context, or any context after W0):
+which Qwen3.6 is the prompt bar is an owner decision, and that gap needs a second design round with the counters
+of W2.
 
 ## Update (2026-12-11, latest): Qwen4 batch - whole attention on the card, BF16 range check
 
