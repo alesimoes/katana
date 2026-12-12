@@ -67,7 +67,7 @@ static int vk_moe_init(Model *m) {
             const size_t need = (size_t)K * per - avail;
             const int drop = (int)((need + ts - 1) / ts);
             T = drop < T ? T - drop : 0;
-        } else if (!getenv("KATANA_VK_COLDT") && S < (size_t)E) {
+        } else if (!getenv("KATANA_VK_COLDT") && vkbm.U <= vkbm.T && S < (size_t)E) {      /* com U > T as vagas ja sao reusadas */
             T += (int)((avail - S * per) / ts);
             if (T > VK_TMAX) T = VK_TMAX;
         }
@@ -363,7 +363,7 @@ static int vk_moe_scat(KvkBuf y, int d, int B, int n, int moff) {
     const int pc[4] = { d, B, n, moff };
     return kvk_dispatch(vkbm.scat, b, 3, pc, sizeof pc, (uint32_t)(((size_t)d * n + 255) / 256), 1, 1);
 }
-/* sobe o especialista e (frio) da camada l para a vaga temporaria j do lote: do shard empacotado (arquivo proprio,
+/* sobe o especialista e (frio) da camada l para a vaga temporaria j do lote (na VRAM, j < T): do shard empacotado (arquivo proprio,
    a thread carregadora usa o dela), do blob morno se ja existir, ou convertendo na hora (sem guardar) */
 static void vk_moe_tmp_load(Model *m, const Layer *L, int l, int e, int j) {
     const Config *c = &m->cfg;
@@ -396,7 +396,7 @@ static void vk_moe_tmp_load(Model *m, const Layer *L, int l, int e, int j) {
     free(cg); free(cd);
 }
 /* Leitura dos frios temporarios: uma thread so, viva o processo todo (criada no primeiro uso). Le do shard direto para
-   a memoria da CPU visivel pela GPU (vkbm.th, regiao j de tgb + tdb bytes): uma copia so, e a GPU copia dali para as
+   a memoria da CPU visivel pela GPU (vkbm.th, regiao j de tgb + tdb bytes, j < U): uma copia so, e a GPU copia dali para as
    vagas com kvk_buf_copy. A principal espera cada especialista dormindo (sem espera ocupada).
    Vida util: a regiao j so e regravada pela leitura da camada seguinte, que comeca depois da leitura bloqueante do
    vk_moe_n (GPU ociosa: as copias anteriores ja terminaram). Antes de sair, o vk_moe_n espera todas as leituras do
@@ -464,9 +464,9 @@ static int vk_trd_start(int l, int ntmp) {
 #endif
         vk_trd.up = 1;
     }
-    if (!vkbm.thp) {        /* memoria visivel pela GPU para as T regioes (some no gpu_suspend junto com o vkbm) */
+    if (!vkbm.thp) {        /* memoria visivel pela GPU para as U regioes (some no gpu_suspend junto com o vkbm) */
         void *p = NULL;
-        vkbm.th = kvk_buf_create_host((size_t)vkbm.T * (vkbm.tgb + vkbm.tdb), &p);
+        vkbm.th = kvk_buf_create_host((size_t)vk_tmp_u() * (vkbm.tgb + vkbm.tdb), &p);
         if (!vkbm.th.b) return 0;
         vkbm.thp = p;
     }
@@ -506,12 +506,13 @@ static int vk_moe_slot_run(const Layer *L, int l, int B, int v, KvkBuf sg, KvkBu
 }
 
 /* sobe e despacha as temporarias ja lidas, na ordem (a ordem das somas na GPU nao muda); block: espera todas.
-   Submete a cada 4 (ou no fim), para a GPU comecar sem esperar o resto e sem encher o anel de envios */
+   Submete a cada 4 (ou no fim), para a GPU comecar sem esperar o resto e sem encher o anel de envios.
+   A subida j vai para a vaga s = j % T (U subidas sobre T vagas); o grupo da tabela meta continua v = S + j */
 static void vk_tmp_pump(int block) {
     const int l = vtp.l, S = gx.S;
     int sent = 0;
     while (vtp.nxt < vtp.n) {
-        const int j = vtp.nxt, v = S + j;
+        const int j = vtp.nxt, v = S + j, s = j % vkbm.T;
         if (vtp.thr) {
             if (!block && !vk_trd.done[j]) break;
             const double t0 = now_sec();
@@ -519,19 +520,20 @@ static void vk_tmp_pump(int block) {
             vkbm.t_tmp += now_sec() - t0;
             if (r > 0) {
                 const size_t so = (size_t)j * (vkbm.tgb + vkbm.tdb);
-                if (!kvk_buf_copy(vkbm.tg, (size_t)j * vkbm.tgb, vkbm.th, so, gx.bg[l])
-                    || !kvk_buf_copy(vkbm.td, (size_t)j * vkbm.tdb, vkbm.th, so + vkbm.tgb, gx.bd[l])) die("falha ao subir especialista (Vulkan, lote)");
+                if (!kvk_buf_copy(vkbm.tg, (size_t)s * vkbm.tgb, vkbm.th, so, gx.bg[l])
+                    || !kvk_buf_copy(vkbm.td, (size_t)s * vkbm.tdb, vkbm.th, so + vkbm.tgb, gx.bd[l])) die("falha ao subir especialista (Vulkan, lote)");
             } else {            /* falhou a leitura: espera o pedido inteiro e segue pelo caminho comum */
                 for (int t = 0; t < vtp.n; t++) vk_trd_wait(t);
                 vtp.thr = 0;
-                vk_moe_tmp_load(vtp.m, vtp.L, l, vkbm.tmpe[j], j);
+                vk_moe_tmp_load(vtp.m, vtp.L, l, vkbm.tmpe[j], s);
             }
         } else {
             const double t0 = now_sec();
-            vk_moe_tmp_load(vtp.m, vtp.L, l, vkbm.tmpe[j], j);
+            vk_moe_tmp_load(vtp.m, vtp.L, l, vkbm.tmpe[j], s);
             vkbm.t_tmp += now_sec() - t0;
         }
-        vtp.ok &= vk_moe_slot_run(vtp.L, l, vtp.B, v, vkbm.tg, vkbm.td, (uint32_t)((size_t)j * (vkbm.tgb / 4)), (uint32_t)((size_t)j * (vkbm.tdb / 4)));
+        vtp.ok &= vk_moe_slot_run(vtp.L, l, vtp.B, v, vkbm.tg, vkbm.td, (uint32_t)((size_t)s * (vkbm.tgb / 4)), (uint32_t)((size_t)s * (vkbm.tdb / 4)));
+        vkbm.n_reuse += j >= vkbm.T;
         vtp.nxt++;
         if (++sent % 4 == 0 && !kvk_flush()) die("falha na execucao em Vulkan (MoE do lote)");
     }
@@ -596,15 +598,40 @@ static void vk_moe_cold_cpu(Model *m, const Layer *L, int l, int B, int *pnc) {
     (void)l;
 }
 
-/* menor numero de pares no lote que paga a subida de uma vaga temporaria: tempo de subida (bytes / banda) sobre o
-   custo de um par na CPU. Sem medida: banda x custo por par fica em VK_TMP_RB bytes (a medida dava 300-330 KB na
-   maquina de referencia e ia a 480 KB com a CPU ocupada), assim a colocacao nao depende da carga da CPU e o mesmo prompt da a mesma
-   colocacao (e a mesma saida) em toda execucao. KATANA_VK_COLDMIN fixa o valor. */
-#define VK_TMP_RB (256.0 * 1024.0)
-static int vk_tmp_cmin(int l) {
-    if (getenv("KATANA_VK_COLDMIN")) return vkbm.cmin;
-    const int c = (int)ceil((double)(gx.bg[l] + gx.bd[l]) / VK_TMP_RB);
-    return c < 1 ? 1 : c;
+/* divisao dos frios entre a CPU e as vagas temporarias por tempo estimado: a placa sobe um especialista em
+   bytes / VK_UP_BPS; a CPU gasta bytes * (VK_CPU_SE + VK_CPU_SP * pares) com ele (abrir os pesos e pago por especialista,
+   nao por par). Os frios vao para as vagas dos mais usados para os menos usados enquanto isso encurta a fase dos
+   especialistas: a subida n+1 entra se n+1 subidas ainda cabem no tempo da CPU de antes dela (ate U subidas por camada). Constantes fixas (medidas na
+   maquina de referencia, docs/handoff.md, W9 P2), nao medidas na execucao: o mesmo prompt da a mesma colocacao (e a
+   mesma saida) em toda execucao. VK_CPU_SE/SP: a medida do P1 vezes ~1.25 (com as subidas concorrendo pela memoria o tempo
+   dos frios da CPU subiu de 69 para 83-88 s no prompt longo). KATANA_VK_COLDMIN troca a regra por um minimo fixo de pares (testes). */
+#define VK_UP_BPS 3.5e9
+#define VK_CPU_SE 1.41e-10
+#define VK_CPU_SP 7.06e-11
+static int vk_tmp_pick(int l, int nc, int E, int U) {
+    int ntmp = 0;
+    for (int i = 0; i < nc; i++) vkbm.ccnt[vkbm.ce[i]]++;
+    if (getenv("KATANA_VK_COLDMIN")) {
+        while (ntmp < U) {
+            int be = -1;
+            for (int e = 0; e < E; e++) if (vkbm.ccnt[e] >= vkbm.cmin && (be < 0 || vkbm.ccnt[e] > vkbm.ccnt[be])) be = e;
+            if (be < 0) break;
+            vkbm.tmpe[ntmp] = be; vkbm.ccnt[be] = -1 - ntmp; ntmp++;
+        }
+        return ntmp;
+    }
+    const double eb = (double)(gx.bg[l] + gx.bd[l]), up = eb / VK_UP_BPS, se = eb * VK_CPU_SE, sp = eb * VK_CPU_SP;
+    int ne = 0;
+    for (int e = 0; e < E; e++) ne += vkbm.ccnt[e] > 0;
+    double cpu = se * ne + sp * nc;
+    while (ntmp < U && up * (ntmp + 1) < cpu) {
+        int be = -1;
+        for (int e = 0; e < E; e++) if (vkbm.ccnt[e] > 0 && (be < 0 || vkbm.ccnt[e] > vkbm.ccnt[be])) be = e;
+        if (be < 0) break;
+        cpu -= se + sp * vkbm.ccnt[be];
+        vkbm.tmpe[ntmp] = be; vkbm.ccnt[be] = -1 - ntmp; ntmp++;
+    }
+    return ntmp;
 }
 
 static void vk_moe_n(Model *m, const Layer *L, int l, int B) {
@@ -637,7 +664,8 @@ static void vk_moe_n(Model *m, const Layer *L, int l, int B) {
     int np = 0, nc = 0;
     static float *lcol;
     if (!lcol) lcol = xalloc(E, sizeof(float));
-    for (int v = 0; v <= gx.S + vkbm.T; v++) vkbm.cnt[v] = 0;
+    const int U = vk_tmp_u();
+    for (int v = 0; v <= gx.S + U; v++) vkbm.cnt[v] = 0;
     for (int b = 0; b < B; b++) {
         float *xn = vkbm.xn + (size_t)b * d;
         for (int i = 0; i < d; i++) xn[i] = vkb.xT[(size_t)i * B + b];
@@ -669,17 +697,10 @@ static void vk_moe_n(Model *m, const Layer *L, int l, int B) {
             else { vkbm.ce[nc] = e; vkbm.cb[nc] = b; vkbm.cw[nc++] = moe.w[j]; }
         }
     }
-    /* frios com mais pares no lote vao para as vagas temporarias (os mais usados primeiro, ate T), se pagarem a subida */
+    /* frios com mais pares no lote vao para as vagas temporarias (os mais usados primeiro, ate U subidas), pela divisao por tempo */
     int ntmp = 0;
-    if (vkbm.T && nc > 0) {
-        const int cmin = vk_tmp_cmin(l);
-        for (int i = 0; i < nc; i++) vkbm.ccnt[vkbm.ce[i]]++;
-        while (ntmp < vkbm.T) {
-            int be = -1;
-            for (int e = 0; e < E; e++) if (vkbm.ccnt[e] >= cmin && (be < 0 || vkbm.ccnt[e] > vkbm.ccnt[be])) be = e;
-            if (be < 0) break;
-            vkbm.tmpe[ntmp] = be; vkbm.ccnt[be] = -1 - ntmp; ntmp++;
-        }
+    if (U && nc > 0) {
+        ntmp = vk_tmp_pick(l, nc, E, U);
         int q = 0;
         for (int i = 0; i < nc; i++) {
             const int e = vkbm.ce[i], c0 = vkbm.ccnt[e];

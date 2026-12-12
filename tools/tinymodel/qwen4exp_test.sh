@@ -46,9 +46,10 @@ if ! grep -q "GPU: Vulkan" "$D/gpu.out"; then echo "sem placa: teste da placa co
 elif grep -q "q4check: OK" "$D/gpu.out"; then echo "geracao na placa, pares fundidos: ok"; else echo "geracao na placa, pares fundidos: FALHOU"; fail=1; fi
 # prompt em lote na placa (se houver): modelo --mm (largura 64, Q8_0), produtos densos e especialistas do lote na placa;
 # todos nas vagas, parte fria na CPU e parte fria em vagas temporarias. O lote tem que ter passado pela placa de verdade.
+# (o Qwen4 sobe ate VK_TMAX por camada; KATANA_VK_COLDU=2 deixa frios na CPU)
 # KATANA_Q4_SLG=1: frios da CPU em fatias de um grupo, com as temporarias subindo entre elas (o gancho do vk_moe_cold_cpu)
 python3 tools/tinymodel/qwen4exp_ref.py "$D" --seed 3 --n 40 --mm --fused >/dev/null
-for e in "X=0" "KATANA_EXPERT_MB=4" "KATANA_EXPERT_MB=4 KATANA_VK_COLDT=4" "KATANA_EXPERT_MB=4 KATANA_VK_COLDT=2 KATANA_Q4_SLG=1"; do
+for e in "X=0" "KATANA_EXPERT_MB=4" "KATANA_EXPERT_MB=4 KATANA_VK_COLDT=4" "KATANA_EXPERT_MB=4 KATANA_VK_COLDT=2 KATANA_VK_COLDU=2 KATANA_Q4_SLG=1" "KATANA_EXPERT_MB=4 KATANA_VK_COLDT=2 KATANA_VK_COLDU=8 KATANA_VK_COLDMIN=1 KATANA_Q4_SLG=1"; do
   env -u KATANA_CPU KATANA_Q4_MVROWS=64 $e ./katana q4check "$D/q4-00001-of-00002.gguf" "$D/ref.bin" >"$D/gpu.out" 2>&1
   if ! grep -q "GPU: Vulkan" "$D/gpu.out"; then echo "sem placa: teste do lote na placa ($e) pulado, ok"
   elif grep -q "q4check: OK" "$D/gpu.out" && grep -q "lote na placa: 65 tokens em 4 passadas, 232 produtos densos; especialistas: 1[0-9]* pares na placa" "$D/gpu.out" && grep -q "DeltaNet na placa em [1-9]" "$D/gpu.out" && grep -q "nucleo da atencao na placa em [1-9].* [1-9][0-9]* produtos q4mv em lote; atencao toda na placa em [1-9]" "$D/gpu.out"; then
@@ -67,10 +68,16 @@ elif grep -q "q4check: OK" "$D/gpu.out" && grep -q "especialistas de [1-9][0-9]*
 else echo "vagas temporarias pelos shards: FALHOU"; fail=1; fi
 # o mesmo com os frios da CPU em fatias de um grupo: o gancho entre as fatias tem que rodar (quantas vagas sobem nele depende
 # de quando a thread termina cada leitura; no modelo pequeno a CPU acaba antes, entao o numero so e mostrado)
-env -u KATANA_CPU KATANA_Q4_MVROWS=64 KATANA_EXPERT_MB=4 KATANA_VK_COLDT=1 KATANA_VK_COLDMIN=2 KATANA_Q4_SLG=1 ./katana q4check "$D/q4-00001-of-00002.gguf" "$D/ref.bin" >"$D/gpu.out" 2>&1
+env -u KATANA_CPU KATANA_Q4_MVROWS=64 KATANA_EXPERT_MB=4 KATANA_VK_COLDT=1 KATANA_VK_COLDU=1 KATANA_VK_COLDMIN=2 KATANA_Q4_SLG=1 ./katana q4check "$D/q4-00001-of-00002.gguf" "$D/ref.bin" >"$D/gpu.out" 2>&1
 if ! grep -q "GPU: Vulkan" "$D/gpu.out"; then echo "sem placa: teste do gancho entre as fatias pulado, ok"
 elif grep -q "q4check: OK" "$D/gpu.out" && grep -q "direto dos shards" "$D/gpu.out" && grep -q "gancho entre as fatias: [1-9][0-9]* chamadas" "$D/gpu.out"; then echo "temporarias dos shards com o gancho entre as fatias dos frios: ok, $(grep -o 'gancho entre as fatias: [0-9]* chamadas, [0-9]* vagas' "$D/gpu.out")"
 else echo "temporarias dos shards entre as fatias: FALHOU"; fail=1; fi
+# U subidas sobre T vagas: 2 vagas na VRAM e ate 8 subidas por camada (minimo de 1 par), com o gancho entre as fatias; a
+# subida j vai para a vaga j % 2, entao alguma tem que reusar uma vaga ja usada na mesma camada
+env -u KATANA_CPU KATANA_Q4_MVROWS=64 KATANA_EXPERT_MB=4 KATANA_VK_COLDT=2 KATANA_VK_COLDU=8 KATANA_VK_COLDMIN=1 KATANA_Q4_SLG=1 ./katana q4check "$D/q4-00001-of-00002.gguf" "$D/ref.bin" >"$D/gpu.out" 2>&1
+if ! grep -q "GPU: Vulkan" "$D/gpu.out"; then echo "sem placa: teste de U subidas sobre T vagas pulado, ok"
+elif grep -q "q4check: OK" "$D/gpu.out" && grep -q "direto dos shards" "$D/gpu.out" && grep -q "subidas, [1-9][0-9]* em vaga reusada).*vagas [0-9]* + 2 temporarias (ate 8 subidas por camada)" "$D/gpu.out"; then echo "U subidas sobre T vagas (T=2, U=8): ok, $(grep -o '[0-9]* subidas, [0-9]* em vaga reusada' "$D/gpu.out")"
+else echo "U subidas sobre T vagas (T=2, U=8): FALHOU"; fail=1; fi
 mkdir -p "$D/o"; python3 tools/tinymodel/qwen4exp_ref.py "$D/o" --seed 4 --n 40 --mm --fused >/dev/null
 : >"$D/gpu.out"
 if [ "$(wc -c <"$D/o/q4-00002-of-00002.gguf")" = "$(wc -c <"$D/q4-00002-of-00002.gguf")" ]; then
