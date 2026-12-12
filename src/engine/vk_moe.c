@@ -598,15 +598,40 @@ static void vk_moe_cold_cpu(Model *m, const Layer *L, int l, int B, int *pnc) {
     (void)l;
 }
 
-/* menor numero de pares no lote que paga a subida de uma vaga temporaria: tempo de subida (bytes / banda) sobre o
-   custo de um par na CPU. Sem medida: banda x custo por par fica em VK_TMP_RB bytes (a medida dava 300-330 KB na
-   maquina de referencia e ia a 480 KB com a CPU ocupada), assim a colocacao nao depende da carga da CPU e o mesmo prompt da a mesma
-   colocacao (e a mesma saida) em toda execucao. KATANA_VK_COLDMIN fixa o valor. */
-#define VK_TMP_RB (256.0 * 1024.0)
-static int vk_tmp_cmin(int l) {
-    if (getenv("KATANA_VK_COLDMIN")) return vkbm.cmin;
-    const int c = (int)ceil((double)(gx.bg[l] + gx.bd[l]) / VK_TMP_RB);
-    return c < 1 ? 1 : c;
+/* divisao dos frios entre a CPU e as vagas temporarias por tempo estimado: a placa sobe um especialista em
+   bytes / VK_UP_BPS; a CPU gasta bytes * (VK_CPU_SE + VK_CPU_SP * pares) com ele (abrir os pesos e pago por especialista,
+   nao por par). Os frios vao para as vagas dos mais usados para os menos usados enquanto isso encurta a fase dos
+   especialistas: a subida n+1 entra se n+1 subidas ainda cabem no tempo da CPU de antes dela (ate U subidas por camada). Constantes fixas (medidas na
+   maquina de referencia, docs/handoff.md, W9 P2), nao medidas na execucao: o mesmo prompt da a mesma colocacao (e a
+   mesma saida) em toda execucao. VK_CPU_SE/SP: a medida do P1 vezes ~1.25 (com as subidas concorrendo pela memoria o tempo
+   dos frios da CPU subiu de 69 para 83-88 s no prompt longo). KATANA_VK_COLDMIN troca a regra por um minimo fixo de pares (testes). */
+#define VK_UP_BPS 3.5e9
+#define VK_CPU_SE 1.41e-10
+#define VK_CPU_SP 7.06e-11
+static int vk_tmp_pick(int l, int nc, int E, int U) {
+    int ntmp = 0;
+    for (int i = 0; i < nc; i++) vkbm.ccnt[vkbm.ce[i]]++;
+    if (getenv("KATANA_VK_COLDMIN")) {
+        while (ntmp < U) {
+            int be = -1;
+            for (int e = 0; e < E; e++) if (vkbm.ccnt[e] >= vkbm.cmin && (be < 0 || vkbm.ccnt[e] > vkbm.ccnt[be])) be = e;
+            if (be < 0) break;
+            vkbm.tmpe[ntmp] = be; vkbm.ccnt[be] = -1 - ntmp; ntmp++;
+        }
+        return ntmp;
+    }
+    const double eb = (double)(gx.bg[l] + gx.bd[l]), up = eb / VK_UP_BPS, se = eb * VK_CPU_SE, sp = eb * VK_CPU_SP;
+    int ne = 0;
+    for (int e = 0; e < E; e++) ne += vkbm.ccnt[e] > 0;
+    double cpu = se * ne + sp * nc;
+    while (ntmp < U && up * (ntmp + 1) < cpu) {
+        int be = -1;
+        for (int e = 0; e < E; e++) if (vkbm.ccnt[e] > 0 && (be < 0 || vkbm.ccnt[e] > vkbm.ccnt[be])) be = e;
+        if (be < 0) break;
+        cpu -= se + sp * vkbm.ccnt[be];
+        vkbm.tmpe[ntmp] = be; vkbm.ccnt[be] = -1 - ntmp; ntmp++;
+    }
+    return ntmp;
 }
 
 static void vk_moe_n(Model *m, const Layer *L, int l, int B) {
@@ -672,17 +697,10 @@ static void vk_moe_n(Model *m, const Layer *L, int l, int B) {
             else { vkbm.ce[nc] = e; vkbm.cb[nc] = b; vkbm.cw[nc++] = moe.w[j]; }
         }
     }
-    /* frios com mais pares no lote vao para as vagas temporarias (os mais usados primeiro, ate U subidas), se pagarem a subida */
+    /* frios com mais pares no lote vao para as vagas temporarias (os mais usados primeiro, ate U subidas), pela divisao por tempo */
     int ntmp = 0;
     if (U && nc > 0) {
-        const int cmin = vk_tmp_cmin(l);
-        for (int i = 0; i < nc; i++) vkbm.ccnt[vkbm.ce[i]]++;
-        while (ntmp < U) {
-            int be = -1;
-            for (int e = 0; e < E; e++) if (vkbm.ccnt[e] >= cmin && (be < 0 || vkbm.ccnt[e] > vkbm.ccnt[be])) be = e;
-            if (be < 0) break;
-            vkbm.tmpe[ntmp] = be; vkbm.ccnt[be] = -1 - ntmp; ntmp++;
-        }
+        ntmp = vk_tmp_pick(l, nc, E, U);
         int q = 0;
         for (int i = 0; i < nc; i++) {
             const int e = vkbm.ce[i], c0 = vkbm.ccnt[e];
