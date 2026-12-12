@@ -350,7 +350,7 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
           depois do minimo e da projecao vira cache maior de especialistas.
        3) K * P <= A < K * P + Hh: a projecao nao cabe junto do minimo; as vagas ficam com A inteiro, projecao na CPU.
        Ex. Qwen4-35B-A3B Q4_K_M: P ~ 40 camadas * ~1.7 MB ~ 68 MB por vaga; Hh ~ 0.66 GB em Q8_0 (o log mostra os valores). */
-    enum { Q4G_TMPS = 64 };     /* vagas temporarias do lote reservadas antes das vagas residentes alem do minimo */
+    enum { Q4G_TMPS = 16 };     /* vagas temporarias do lote na VRAM (as subidas por camada vao ate VK_TMAX sobre elas) */
     const size_t resv = (size_t)16 << 20;
     size_t opt = 2 * resv, per = 0, tsg = 0, tsd = 0;
     for (int l = 0; l < c->n_layers; l++) {
@@ -477,14 +477,19 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
             A < kmin ? "especialistas na CPU" : hresv ? "vagas minimas, projecao e o resto em vagas" : "so vagas (projecao nao cabe)",
             q4g.rbytes ? "reservado na placa" : rwhy, q4g.rbytes / 1048576.0, q4g.nb);
     if (A >= kmin) {
-        /* ordem do que sobra depois das vagas minimas e da projecao: (1) vagas temporarias do lote, ate Q4G_TMPS: uma vaga
-           residente custa ~68 MB e serve um especialista em cada camada, uma temporaria ~1.7 MB e serve o frio mais usado da
-           passada, entao para o prompt 40 temporarias valem mais que uma residente (medido no Qwen4: 48 temporarias, prompt
-           +16-20% sem perder geracao); (2) o espelho do cache KV alem de actx posicoes, tantas quantas couberem (nucleo da
-           atencao na placa no contexto longo); (3) o resto em vagas residentes alem do minimo (e, pelo vk_moe_init, a sobra
-           de uma vaga inteira em mais temporarias). KATANA_VK_COLDT fixa o numero de temporarias */
-        size_t As = A - kmin - hresv, T = 0;
+        /* ordem do que sobra depois das vagas minimas e da projecao (GPU primeiro): (1) o espelho do cache KV cobrindo o
+           contexto inteiro, se couber junto com as Q4G_TMPS temporarias (nucleo da atencao de um token e do lote na placa em
+           todas as posicoes); (2) Q4G_TMPS vagas temporarias do lote: as subidas de uma camada (ate VK_TMAX) reusam essas
+           vagas (j % T), entao poucas vagas bastam; (3) sem o espelho inteiro, metade do resto em espelho parcial;
+           (4) o resto em vagas residentes alem do minimo. KATANA_VK_COLDT fixa o numero de temporarias (ja alocadas no
+           vkq_moen_build, o A acima ja as desconta), KATANA_VK_COLDU o de subidas */
+        size_t As = A - kmin - hresv, T = 0, kfull = 0;
         const size_t ts = tsg + tsd;
+        const int kmir = batt_ok && q->ratio && (m->kcache || m->kh || m->kq8) && actx < c->ctx;
+        if (kmir) {
+            const size_t kneed = (size_t)(c->ctx - actx) * kvpos, tneed = vkbm.on && ts && !getenv("KATANA_VK_COLDT") ? (size_t)Q4G_TMPS * ts : 0;
+            if (As >= kneed + tneed) { kfull = kneed; As -= kfull; }
+        }
         if (vkbm.on && ts) {
             if (getenv("KATANA_VK_COLDT")) T = vkbm.T > 0 ? (size_t)vkbm.T : 0;      /* ja fixado (e limitado) no vkq_moen_build */
             else {
@@ -495,16 +500,18 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
                 T = vkbm.T > 0 ? (size_t)vkbm.T : 0;
                 As = As > T * ts ? As - T * ts : 0;      /* alocadas agora: o A acima ainda as contava como livres */
             }
+            if (!getenv("KATANA_VK_COLDU")) vkbm.U = VK_TMAX;
         }
-        if (batt_ok && q->ratio && (m->kcache || m->kh || m->kq8) && actx < c->ctx) {      /* so serve ao nucleo da atencao do lote */
+        if (kfull) { kcap = c->ctx; opt += kfull; As += kfull; }      /* As volta a contar o espelho: a linha abaixo o desconta */
+        else if (kmir) {      /* so serve ao nucleo da atencao do lote */
             /* metade da sobra no maximo, para o contexto longo nao deixar as residentes no minimo; a sobra menor que uma
                vaga inteira vai toda (nao vira vaga de qualquer jeito) */
             size_t np = (As < per ? As : As / 2) / kvpos;
             if (np > (size_t)(c->ctx - actx)) np = (size_t)(c->ctx - actx);
             kcap = actx + (int)np; opt += np * kvpos;
         }
-        fprintf(stderr, "qwen4exp: depois das vagas minimas e da projecao: %zu vagas temporarias (%.0f MB), espelho do cache KV de %d posicoes (%.0f MB), %.0f MB para vagas alem do minimo\n",
-                T, T * ts / 1048576.0, kcap, (double)kcap * kvpos / 1048576.0, (As - (size_t)(kcap - actx) * kvpos) / 1048576.0);
+        fprintf(stderr, "qwen4exp: depois das vagas minimas e da projecao: %zu vagas temporarias (%.0f MB, ate %d subidas por camada), espelho do cache KV de %d posicoes (%.0f MB%s), %.0f MB para vagas alem do minimo\n",
+                T, T * ts / 1048576.0, vk_tmp_u(), kcap, (double)kcap * kvpos / 1048576.0, kfull ? ", contexto inteiro" : "", (As - (size_t)(kcap - actx) * kvpos) / 1048576.0);
         vk_moe_lim = q4g.lim - opt - hresv;
         q4g.exp = vk_moe_init(m);
         vk_moe_lim = 0;
