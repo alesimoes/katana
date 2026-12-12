@@ -56,6 +56,7 @@
 #include <netinet/tcp.h>
 #include <arpa/inet.h>
 #include <sys/time.h>
+#include <sys/resource.h>
 #endif
 /* camada Vulkan (backend opcional, KATANA_BACKEND=vulkan); o kvk.h deixa as macros G e F, removidas aqui */
 #define KVK_IMPL

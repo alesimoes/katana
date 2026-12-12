@@ -846,9 +846,19 @@ static void q4_sum_job(void *cx, int t0, int t1) {
 }
 /* especialistas de n pares (especialista ex[s], linha xi[s] de Xb, peso ew[s]), agrupados por especialista:
    out[xi[s]] += ew[s] * saida, na ordem dos pares. reg: os pares sao os K de cada token em ordem (s = t * K + k) e a soma
-   pode ir por token em paralelo. prep como no ln_mul (bit 0: Xb ja quantizado em xqs) */
+   pode ir por token em paralelo. prep como no ln_mul (bit 0: Xb ja quantizado em xqs).
+   yield != NULL: os grupos vao em fatias (ate Q4_SLP pares ou Q4_SLG grupos, os maiores primeiro como sempre) e yield roda
+   na thread principal entre as fatias (o lote com a placa sobe ali as vagas temporarias ja lidas). Cada par sai com a
+   mesma conta em qualquer fatiamento e a soma final e a mesma, entao a saida nao muda. KATANA_Q4_SLG muda o teto de grupos
+   (testes: 1 = uma fatia por grupo) */
+#define Q4_SLP 64
+static int q4_slg(void) {
+    static int g;
+    if (!g) { const char *e = getenv("KATANA_Q4_SLG"); g = e && atoi(e) > 0 ? atoi(e) : 12; }
+    return g;
+}
 static void q4_exp_pairs(Model *m, const Layer *L, int l, const float *Xb, int B, XQ *xqs, int *prep, const int *ex, const int *xi,
-                         const float *ew, int n, int reg, float *out) {
+                         const float *ew, int n, int reg, float *out, void (*yield)(void)) {
     const Config *c = &m->cfg;
     const int d = c->dim, K = c->n_used, E = c->n_expert, H = c->hidden;
     float *OU = q4_scr(16, (size_t)n * d);
@@ -870,14 +880,26 @@ static void q4_exp_pairs(Model *m, const Layer *L, int l, const float *Xb, int B
         if (!(*prep & 1)) { mm_prepare(xqs, Xb, B, d); *prep |= 1; }
         for (int p = 0; p < np; p++) xp[p] = xqs[pt[p]];
     }
-    Q4Xj j = { xp, xh, L, Xb, q4_scr(17, (size_t)np * H), q4_scr(18, (size_t)np * H), OU, ee, beg, pt, H, d, ng };
-    pool_for(q4_exp_glu, &j, ng * 2 * H, q4_opt & QO_EXP ? 32 : 16);
-    tk = q4_tick(QP_EG, tk);
-    pool_for(q4_exp_act, &j, np, np / (pool.n * 8 + 1) + 1);
-    if (q4_low(&L->ed[0])) mm_prepare(xh, j.hg, np, H);
-    tk = q4_tick(QP_EA, tk);
-    pool_for(q4_exp_down, &j, ng * d, 64);
-    tk = q4_tick(QP_ED, tk);
+    float *HG = q4_scr(17, (size_t)np * H), *HU = q4_scr(18, (size_t)np * H);
+    for (int g0 = 0; g0 < ng;) {
+        int g1 = g0 + 1;
+        if (yield) { const int G = q4_slg(); while (g1 < ng && g1 - g0 < G && beg[g1] - beg[g0] < Q4_SLP) g1++; }
+        else g1 = ng;
+        const int p0 = beg[g0], sp = beg[g1] - p0;
+        /* fatia: grupos g0..g1-1; os indices de par continuam absolutos (beg, pt e as saidas por par) */
+        Q4Xj j = { xp, xh, L, Xb, HG, HU, OU, ee + g0, beg + g0, pt, H, d, g1 - g0 };
+        pool_for(q4_exp_glu, &j, (g1 - g0) * 2 * H, q4_opt & QO_EXP ? 32 : 16);
+        tk = q4_tick(QP_EG, tk);
+        Q4Xj ja = j;        /* a ativacao anda de 0 a sp: desloca as linhas */
+        ja.hg = HG + (size_t)p0 * H; ja.hu = HU + (size_t)p0 * H;
+        pool_for(q4_exp_act, &ja, sp, sp / (pool.n * 8 + 1) + 1);
+        if (q4_low(&L->ed[0])) mm_prepare(xh + p0, HG + (size_t)p0 * H, sp, H);
+        tk = q4_tick(QP_EA, tk);
+        pool_for(q4_exp_down, &j, (g1 - g0) * d, 64);
+        tk = q4_tick(QP_ED, tk);
+        g0 = g1;
+        if (yield && g0 < ng) { yield(); tk = q4_tick(-1, 0); }     /* o gancho nao conta como conta dos especialistas */
+    }
     static int inv[Q4_BMAX * 64];
     for (int p = 0; p < np; p++) inv[src[p]] = p;
     Q4Sj sj = { OU, ew, inv, out, K, d };
@@ -921,7 +943,7 @@ static void q4_moe(Model *m, int l, const float *Xb, float *out, int B, XQ *xqs,
         moe_ffn_n(m, L, l, Xb, B, out, xqs, skip_shared, ex, ew);
         tk = q4_tick(QP_ES, tk);
     } else {
-        q4_exp_pairs(m, L, l, Xb, B, xqs, &prep, ex, xi, ew, B * K, 1, out);
+        q4_exp_pairs(m, L, l, Xb, B, xqs, &prep, ex, xi, ew, B * K, 1, out, NULL);
         tk = q4_tick(-1, 0);
     }
     if (!skip_shared && !small) moe_shared_n(m, L, Xb, B, out, xqs);

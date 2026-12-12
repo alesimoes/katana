@@ -94,6 +94,10 @@ Grouped: dense chain 7.30 ms/token (35%), cold experts on the CPU 8.21 (39%), ca
 
 ### 2.3 Why the card waits (read in the code)
 
+> Update 2026-12-12: fixed by P1 (commit after `c3ee049`). `q4_exp_pairs` now runs in slices (up to 64 pairs or
+> `KATANA_Q4_SLG` groups, default 12) and calls `vk_tmp_pump(0)` between them; the paragraph below describes the code
+> before P1.
+
 `vk_moe_cold_cpu` (`src/engine/vk_moe.c`) has two forms. The shared one (Qwen3.6, Gemma 4) walks the cold pairs in
 blocks of `GPU_BMAX` tokens and calls `vk_tmp_pump(0)` between blocks, so slots already read are copied and dispatched
 while the CPU computes. The form with `vk_moe_cold_fn` set (Qwen4: `q4g_cold_n` -> `q4_exp_pairs`) calls

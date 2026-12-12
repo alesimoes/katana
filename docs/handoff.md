@@ -5,6 +5,28 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-12, W9 P0/P1/P2): batch counters, pumping during the cold experts, time-based split
+
+Steps of `docs/qwen4-prompt-plan.md`.
+- P0: new line "fim dos especialistas" in `q4g_batch_stats` (and in `KATANA_QN_PROF` for Qwen3.6): temporary slots
+  submitted after the CPU, cold-sum upload, final read, distinct CPU experts with a pair histogram (1, 2, 3-4, 5-6, 7+),
+  major page faults of the whole process during the CPU cold experts, and slots uploaded inside the slice hook with its
+  time (that time is no longer counted as CPU cold time). Still pending from step 0: the per-phase timers of the
+  DeltaNet/attention blocks under `KATANA_Q4_PROF` and the `q4g_att_full` split under `KATANA_Q4_PROF=2`.
+- P1: `q4_exp_pairs` takes a yield hook and works in slices (up to 64 pairs or `KATANA_Q4_SLG` groups, default 12);
+  `vk_moe_cold_cpu` passes `vk_tmp_pump0`, so temporary slots read by the thread are uploaded while the CPU computes.
+  Byte-identical: `rawlogits 1024` 5471012.892543 before and after; `q4bdiff` exact OK. Tiny test: shard case with
+  `KATANA_Q4_SLG=1 KATANA_VK_COLDT=2` requires slots uploaded inside the hook.
+- P1 measured (q4bench, A/B values of 3 alternated rounds, mains, load < 1): long 50.2/47.4, 49.2/47.1, 46.4/45.4 ->
+  56.7/53.0, 52.9/52.1, 54.1/52.0 tok/s; short (404 tokens) 55.7/56.5, 56.6/55.8, 55.2/54.8 -> 71.7/70.2, 65.4/64.8,
+  71.0/70.4. Card work after the CPU on the long prompt 42 s -> 1.6 s; the CPU cold time grows 69 -> 83-88 s (uploads
+  compete for memory).
+- P0 probes (old binary, long prompt, A/B): `KATANA_VK_COLDMIN=3/4/5` no gain (48.7/45.8, 47.7/46.5, 47.9/46.0);
+  `KATANA_VK_COLDT=96` 53.3/50.8 and 128 52.3/51.0, but with a fixed T the budget gave 14 resident slots and a KV
+  mirror of 4096 against 8 and 2887 by default (check the budget: the default seems to leave VRAM unused);
+  `KATANA_Q4_BATCH=512` 47.9/46.0. CPU tail per layer-pass: about 78 distinct experts, 253 pairs; zero major faults.
+  Fit of the CPU cost: about 0.20 ms per expert + 0.10 ms per pair.
+
 ## Update (2026-12-12, W6): n-grams on the card in one-token generation
 
 Package W6 of `docs/qwen4-beats-qwen3-plan.md`, rebased on `main` after W0-W3 and W5. `q4_ple` is split into
@@ -32,7 +54,7 @@ Design only, no engine code changed. Full text: `docs/qwen4-prompt-plan.md`. One
 3330 tokens read twice, timers added in a scratch copy): 47.9 tok/s = 20.86 ms/token.
 - Only 13% of the expert pairs run on the CPU now (63% temporary slots, 24% resident), but they are the tail (experts
   with 1-6 tokens in the pass) and cost 8.2 ms/token (196 us per pair).
-- The card is idle during that CPU work: for Qwen4 the cold experts run in one call (`vk_moe_cold_fn`), so the
+- (Fixed by W9 P1, see the entry above.) The card was idle during that CPU work: for Qwen4 the cold experts ran in one call (`vk_moe_cold_fn`), so the
   temporary slots already read are only submitted afterwards (4.6 ms/token of card work after the CPU). Qwen3.6 pumps
   them between 16-token blocks.
 - Dense chain 7.3 ms/token, of which the 10 attention layers are 3.2 (no breakdown yet).

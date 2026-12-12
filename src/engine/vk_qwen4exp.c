@@ -697,11 +697,12 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
    pesada (e o compartilhado, quando a camada o tem na placa) fica em q4g.mo e desce para out [B][d]. Devolve 0 se o lote
    nao usa as vagas (ai o q4_moe faz tudo na CPU). */
 static struct { const float *Xb; XQ *xqs; int *prep; } q4g_cx;
-static void q4g_cold_n(Model *m, const Layer *L, int l, int B, const int *ce, const int *cb, const float *cw, int nc, float *xc) {
+static void q4g_cold_n(Model *m, const Layer *L, int l, int B, const int *ce, const int *cb, const float *cw, int nc, float *xc,
+                       void (*yield)(void)) {
     const int d = m->cfg.dim;
     float *Y = q4_scr(34, (size_t)B * d);
     memset(Y, 0, (size_t)B * d * sizeof(float));
-    q4_exp_pairs(m, L, l, q4g_cx.Xb, B, q4g_cx.xqs, q4g_cx.prep, ce, cb, cw, nc, 0, Y);
+    q4_exp_pairs(m, L, l, q4g_cx.Xb, B, q4g_cx.xqs, q4g_cx.prep, ce, cb, cw, nc, 0, Y, yield);
     tr_n(xc, Y, d, B);
 }
 static int q4g_moe_n(Model *m, const Layer *L, int l, const float *Xb, const float *LG, int B, float *out, XQ *xqs, int *prep) {
@@ -715,7 +716,9 @@ static int q4g_moe_n(Model *m, const Layer *L, int l, const float *Xb, const flo
     vk_moe_n(m, L, l, B);
     const KvkBuf z = { 0 };
     vk_moe_out = z; vk_moe_lgh = NULL; vk_moe_xin = NULL; vk_moe_cold_fn = NULL;
+    const double t0 = now_sec();
     if (!kvk_buf_read(q4g.mo, 0, T, (size_t)d * B * 4)) die("qwen4exp: falha na execucao em Vulkan (leitura do lote)");
+    vkbm.t_fin += now_sec() - t0;
     tr_n(out, T, B, d);
     if (sh) q4g.nb_sh++;
     else moe_shared_n(m, L, Xb, B, out, xqs);       /* compartilhado desta camada fora da placa */
@@ -731,6 +734,12 @@ static void q4g_batch_stats(FILE *f) {
         fprintf(f, "lote na placa, especialistas: leitura/espera %.2f s, roteamento %.2f s, frios na CPU %.2f s, espera da leitura das temporarias %.2f s (arquivo %.2f s); "
                 "pares: residentes %ld, temporarios %ld (%ld subidas), CPU %ld; vagas %d + %d temporarias\n",
                 vkbm.t_rd, vkbm.t_route, vkbm.t_cpu, vkbm.t_tmp, vkbm.t_frd, vkbm.n_hot - vkbm.n_tmp, vkbm.n_tmp, vkbm.n_tmpe, vkbm.n_cold, gx.S, vkbm.T);
+    if (q4g.bexp)
+        fprintf(f, "lote na placa, fim dos especialistas: temporarias depois da CPU %.2f s, soma dos frios %.2f s, leitura final %.2f s; "
+                "frios da CPU: %ld especialistas distintos (pares por especialista: 1 %ld, 2 %ld, 3-4 %ld, 5-6 %ld, 7+ %ld), %ld faltas de pagina graves do processo durante eles; "
+                "gancho entre as fatias: %ld chamadas, %ld vagas subidas em %.2f s\n",
+                vkbm.t_pump, vkbm.t_csum, vkbm.t_fin, vkbm.n_cexp, vkbm.n_chist[0], vkbm.n_chist[1], vkbm.n_chist[2], vkbm.n_chist[3], vkbm.n_chist[4], vkbm.n_majf,
+                vkbm.n_ycall, vkbm.n_yup, vkbm.t_yield);
     if (q4g.isel_tok) fprintf(f, "lote na placa: indexador conferido com a CPU em %ld tokens-camada, %ld com posicoes diferentes\n", q4g.isel_tok, q4g.isel_diff);
     fprintf(f, "lote na placa: residual na placa em %ld leituras-passada (entrada do bloco ja na placa para os produtos em %ld)\n", q4g.nb_res, q4g.nb_xk);
     fprintf(f, "geracao na placa: n-gramas na placa em %ld tokens (%ld com o adiamento da camada anterior); janela movida %ld vezes\n", q4g.n_ple, q4g.n_pled, q4g.n_pmv);

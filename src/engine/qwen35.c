@@ -1510,7 +1510,11 @@ static float *vk_qn_forward_n(Model *m, int B, int pos0, int want_logits) {
                     "pares: residentes %ld, temporarios %ld (%ld subidas), CPU %ld; vagas %d + %d temporarias\n",
                     vkbm.t_rd, vkbm.t_route, vkbm.t_cpu, vkbm.t_tmp, vkbm.n_hot - vkbm.n_tmp, vkbm.n_tmp, vkbm.n_tmpe, vkbm.n_cold,
                     gx.S, vkbm.T);
+            fprintf(stderr, "[lote qwen35moe MoE] temporarias depois da CPU %.3f, soma dos frios %.3f; frios da CPU: %ld distintos "
+                    "(pares 1 %ld, 2 %ld, 3-4 %ld, 5-6 %ld, 7+ %ld), %ld faltas de pagina graves do processo\n", vkbm.t_pump, vkbm.t_csum, vkbm.n_cexp,
+                    vkbm.n_chist[0], vkbm.n_chist[1], vkbm.n_chist[2], vkbm.n_chist[3], vkbm.n_chist[4], vkbm.n_majf);
             vkbm.t_rd = vkbm.t_route = vkbm.t_cpu = vkbm.t_tmp = 0; vkbm.n_hot = vkbm.n_cold = vkbm.n_tmp = vkbm.n_tmpe = 0;
+            vkbm.t_pump = vkbm.t_csum = 0; vkbm.n_cexp = vkbm.n_majf = 0; memset(vkbm.n_chist, 0, sizeof vkbm.n_chist);
         }
     }
     if (!want_logits) { if (!kvk_flush()) die("falha na execucao em Vulkan"); return NULL; }
