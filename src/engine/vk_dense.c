@@ -762,7 +762,6 @@ static int vk_setup(Model *m) {
     if (!gpu.vxb.b || !gpu.vob.b) { fprintf(stderr, "Vulkan: sem memoria para os buffers (%s)\n", kvk_error()); vk_lr_forget(); kvk_shutdown(); gpu.vk = 0; return 0; }
     gpu.used = (maxc + maxr + 128) * sizeof(float) + vklr.bytes;     /* + adaptadores da especializacao (vk_lr_upload) */
     if (c->q4e) {       /* qwen4exp: geracao com mixers, DeltaNet, atencao, roteador e compartilhado na placa (vk_qwen4exp.c) */
-        shards.use = 0;     /* modelo em partes: os shards (pesos ja no layout da placa) ainda nao cobrem */
         if (q4g_setup(m, &I)) return 1;
         vk_lr_forget(); kvk_shutdown(); gpu.vk = 0; gpu.used = 0;
         return 0;

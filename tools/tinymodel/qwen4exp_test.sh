@@ -46,6 +46,20 @@ for e in "X=0" "KATANA_EXPERT_MB=4" "KATANA_EXPERT_MB=4 KATANA_VK_COLDT=4"; do
     echo "lote na placa ($e): ok, $(grep -o 'especialistas: .* na CPU' "$D/gpu.out")"
   else echo "lote na placa ($e): FALHOU"; fail=1; fi
 done
+# shards do katana pack (modelo em partes): verify, carga direto dos shards e as mesmas contas com as vagas temporarias
+# lidas do shard; e a identidade: trocar a segunda parte (so pesos) invalida os shards
+python3 tools/tinymodel/qwen4exp_ref.py "$D" --seed 3 --n 40 --mm --fused >/dev/null
+rm -rf "$D/q4-00001-of-00002.gguf.ktn"
+if ./katana pack "$D/q4-00001-of-00002.gguf" >"$D/pack.out" 2>&1 && ./katana verify "$D/q4-00001-of-00002.gguf" | grep -q ": OK"; then echo "pack e verify do modelo em partes: ok"
+else echo "pack e verify do modelo em partes: FALHOU"; fail=1; fi
+env -u KATANA_CPU KATANA_Q4_MVROWS=64 KATANA_EXPERT_MB=4 KATANA_VK_COLDT=4 ./katana q4check "$D/q4-00001-of-00002.gguf" "$D/ref.bin" >"$D/gpu.out" 2>&1
+if ! grep -q "GPU: Vulkan" "$D/gpu.out"; then echo "sem placa: teste das vagas temporarias pelos shards pulado, ok"
+elif grep -q "q4check: OK" "$D/gpu.out" && grep -q "especialistas de [1-9][0-9]* camadas direto dos shards" "$D/gpu.out" && grep -q "([1-9][0-9]* em vagas temporarias)" "$D/gpu.out"; then echo "vagas temporarias pelos shards: ok"
+else echo "vagas temporarias pelos shards: FALHOU"; fail=1; fi
+python3 tools/tinymodel/qwen4exp_ref.py "$D" --seed 4 --n 40 --mm --fused >/dev/null
+env -u KATANA_CPU ./katana q4check "$D/q4-00001-of-00002.gguf" "$D/ref.bin" >"$D/gpu.out" 2>&1
+if grep -q "direto dos shards" "$D/gpu.out"; then echo "shards de outro modelo: usados (FALHOU)"; fail=1; else echo "shards de outro modelo: ignorados, ok"; fi
+rm -rf "$D/q4-00001-of-00002.gguf.ktn"
 # residual do lote na placa: sem KATANA_Q4_MVROWS os misturadores ficam no q4mv e o residual (X) fica na placa no lote todo
 env -u KATANA_CPU ./katana q4check "$D/q4-00001-of-00002.gguf" "$D/ref.bin" >"$D/gpu.out" 2>&1
 if ! grep -q "GPU: Vulkan" "$D/gpu.out"; then echo "sem placa: teste do residual do lote na placa pulado, ok"

@@ -1614,7 +1614,7 @@ static void load_model(Model *m, const char *path) {
     /* por ultimo: a GPU precisa de tudo acima ja preenchido (ex.: rope_freq) */
     m->fsize = fsz + fsz2;
     model_fid(m, path);
-    shards_open(path, fsz);
+    shards_open(path, m->fsize);         /* tamanho de todas as partes: o mesmo que o katana pack grava */
     prefetch_setup(fsz);
     if (c->n_expert) warm_start(m);
     sample_preset(c->arch);
