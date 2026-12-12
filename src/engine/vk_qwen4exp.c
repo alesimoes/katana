@@ -531,7 +531,7 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
         q4g.nchunk = (actx + q4g.chunk - 1) / q4g.chunk;
         q4g.freq = q4g_vec(m->rope_freq, hf, &f2);
         q4g.att = q4g_buf((size_t)c->n_heads * actx * 4, &f2);
-        q4g.part = q4g_buf((size_t)c->n_heads * q4g.nchunk * (c->hd + 2) * 4, &f2);
+        q4g.part = q4g_buf((size_t)c->n_heads * (q4g.nchunk > 16 ? q4g.nchunk : 16) * (c->hd + 2) * 4, &f2);      /* 16: pedacos do att_sel de um token */
         q4g.xa = q4g_buf(d * 4, &f2);
         for (int l = 0; l < c->n_layers && !f2; l++) {
             Layer *L = &m->layers[l];
@@ -555,8 +555,8 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
                            : kvk_pipe_create(att1f_kv32_spv, sizeof att1f_kv32_spv, 15, 64, &id0, &hdv, 1);
             q4g.a1r = kvk_pipe_create(att1r_spv, sizeof att1r_spv, 2, 8, &id0, &hdv, 1);
             if (c->hd <= 256 && !(c->hd & (c->hd - 1)))
-                q4g.asel = kv16 ? kvk_pipe_create(att_sel_kv16_spv, sizeof att_sel_kv16_spv, 7, 32, &id0, &hdv, 1)
-                                : kvk_pipe_create(att_sel_kv32_spv, sizeof att_sel_kv32_spv, 7, 32, &id0, &hdv, 1);
+                q4g.asel = kv16 ? kvk_pipe_create(att_sel_kv16_spv, sizeof att_sel_kv16_spv, 7, 36, &id0, &hdv, 1)
+                                : kvk_pipe_create(att_sel_kv32_spv, sizeof att_sel_kv32_spv, 7, 36, &id0, &hdv, 1);
         }
         q4g.att1 = !f2 && q4g.a1f.p && q4g.a1r.p;
     }
@@ -989,7 +989,7 @@ static int q4g_att_full(Model *m, int l, const float *Xb, float *out, int pos0, 
         ok &= kvk_buf_write_q(q4g.bsel, 0, sel, (size_t)B * scap * 4) && kvk_buf_write_q(q4g.bns, 0, nsel, (size_t)B * 4);
     }
     {   const KvkBuf io[7] = { q4g.bqt, q4g.bw, G->kc, G->vc, q4g.bsel, q4g.bns, vkqd.y };
-        const struct { int nh, hd, kvd, group, scap; float scale; int tr, Bn; } pc = { nh, hd, kvd, nh / c->n_kv, scap, c->kq_mul / sqrtf((float)hd), 1, B };
+        const struct { int nh, hd, kvd, group, scap; float scale; int tr, Bn, nck; } pc = { nh, hd, kvd, nh / c->n_kv, scap, c->kq_mul / sqrtf((float)hd), 1, B, 0 };
         ok &= kvk_dispatch(q4g.asel, io, 7, &pc, sizeof pc, (uint32_t)(B * nh), 1, 1); }
     const int wo = qd_gpu_ok(&L->wo, d, qd);
     if (wo) { ok &= vk_mm_p(&L->wo, vkqd.y, q4g.bw, d, qd, B, 0, 1); vkqd.prods++; }
@@ -1039,7 +1039,7 @@ static int q4g_att_n(Model *m, int l, const float *qq, const float *QG, const in
     ok &= kvk_buf_write_q(q4g.bqq, 0, qq, (size_t)B * qd * 4) && kvk_buf_write_q(q4g.bqg, 0, QG, (size_t)B * 2 * qd * 4);
     ok &= kvk_buf_write_q(q4g.bsel, 0, sel, (size_t)B * scap * 4) && kvk_buf_write_q(q4g.bns, 0, nsel, (size_t)B * 4);
     const KvkBuf io[7] = { q4g.bqq, q4g.bqg, G->kc, G->vc, q4g.bsel, q4g.bns, q4g.bao };
-    const struct { int nh, hd, kvd, group, scap; float scale; int tr, Bn; } pc = { nh, hd, kvd, nh / c->n_kv, scap, c->kq_mul / sqrtf((float)hd), 0, B };
+    const struct { int nh, hd, kvd, group, scap; float scale; int tr, Bn, nck; } pc = { nh, hd, kvd, nh / c->n_kv, scap, c->kq_mul / sqrtf((float)hd), 0, B, 0 };
     ok &= kvk_dispatch(q4g.asel, io, 7, &pc, sizeof pc, (uint32_t)(B * nh), 1, 1);
     if (!ok || !kvk_buf_read(q4g.bao, 0, O, (size_t)B * qd * 4)) die("falha na execucao em Vulkan (atencao do lote)");
     if (l == q4g.alast) q4g.kvn = pos0 + B;
@@ -1108,9 +1108,16 @@ static int q4g_att_tok(Model *m, int l) {
     {   const KvkBuf io[6] = { q4g.iq1, G->ky, G->iqn, q4g.freq, q4g.bsel, q4g.bns };
         const struct { int B, pos0, nh, hd, ratio, top, scap, rhalf; float eps; } pi = { 1, pos, q->in, ih, q->ratio, q->ibudget / q->ratio, scap, rh, c->eps };
         ok = ok && kvk_dispatch(q4g.isel, io, 6, &pi, sizeof pi, 1, 1, 1); }
-    {   const KvkBuf io[7] = { q4g.q1, q4g.qg, G->kc, G->vc, q4g.bsel, q4g.bns, q4g.dn.o };
-        const struct { int nh, hd, kvd, group, scap; float scale; int tr, Bn; } pc = { nh, hd, kvd, nh / c->n_kv, scap, scale, 0, 1 };
-        ok = ok && kvk_dispatch(q4g.asel, io, 7, &pc, sizeof pc, (uint32_t)nh, 1, 1); }
+    {   /* um token: so nh grupos deixariam a placa ociosa; as posicoes vao em nchunk pedacos (o part do att1f) e o att1r junta */
+        const int nck = scap / 4 < 16 ? (scap + 3) / 4 : 16;
+        const KvkBuf io[7] = { q4g.q1, q4g.qg, G->kc, G->vc, q4g.bsel, q4g.bns, nck > 1 ? q4g.part : q4g.dn.o };
+        const struct { int nh, hd, kvd, group, scap; float scale; int tr, Bn, nck; } pc = { nh, hd, kvd, nh / c->n_kv, scap, scale, 0, 1, nck > 1 ? nck : 0 };
+        ok = ok && kvk_dispatch(q4g.asel, io, 7, &pc, sizeof pc, (uint32_t)nh, (uint32_t)(nck > 1 ? nck : 1), 1);
+        if (nck > 1) {
+            const KvkBuf pb[2] = { q4g.part, q4g.dn.o };
+            const struct { int hd, nchunk; } rp2 = { hd, nck };
+            ok = ok && kvk_dispatch(q4g.a1r, pb, 2, &rp2, sizeof rp2, (uint32_t)nh, 1, 1);
+        } }
     q4g.n_tsp++;
     return ok && q4g_mv(&G->o, q4g.dn.o, q4g.y, 0);
 }
