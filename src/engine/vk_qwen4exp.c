@@ -43,6 +43,13 @@ static struct {
     int bafull; long nb_afull; KvkPipe bpost; KvkBuf bK, bV, bqt;
     KvkPipe isel; long nb_isel, isel_tok, isel_diff;      /* indexador do lote na placa; conferencia contra a CPU (q4bdiff/q4check) */
     KvkBuf freq, att, part, xa;
+    /* n-gramas de um token na placa (q4ple): a CPU junta as linhas da tabela em pe (q4_ple_emb) enquanto a placa faz a
+       camada anterior; pK/pV (pkey, pval) gravam K e V em pkv; o shader faz o portao, a convolucao e soma no residual X.
+       pw: normas e pesos da convolucao; pr: janela da convolucao em anel (vaga = posicao mod S), mora na placa quando
+       ploc (pmv: pkey/pval na placa, so se couberem sem tirar as vagas minimas; senao K e V saem na CPU junto com as
+       linhas e sobem prontos para pkv) (o lote e o prefixo em disco usam q->conv: q4g_ple_home a traz de volta); ppos = proxima posicao do anel */
+    int ploc, ppos, pmv; float peps; long n_ple, n_pled, n_pmv; Q4 *pq;      /* contadores: tokens, adiados, idas e voltas da janela */
+    Q4Gm pK, pV; KvkBuf pe, pkv, pw, pr; KvkPipe ple;
     KvkPipe a1f, a1r;     /* defer: adiamento dos frios (vk_moe_ffn_x) */     /* exp: especialistas roteados nas vagas (vk_moe_init) */
     Q4Gl *l; Q4Gm dO, uO; KvkBuf nO;
     KvkBuf shh, shs, X, N, DN, iA, iF, U, xn, y, yc, meta, grid, qg, kb, vb, one, lg;      /* yc: frios adiados */
@@ -295,6 +302,18 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
     }
     const size_t hr[2] = { (size_t)q->rank, (size_t)q->R };
     q4g.dO = q4g_mat1(&q->out.down, q->rank, D, &fail); q4g.uO = q4g_mat1(&q->out.up, D, q->rank, &fail); q4g.nO = q4g_vec(q->out.norm, D, &fail);
+    if (q->n_ple && !fail) {        /* n-gramas: projecoes, normas, convolucao e janela (q4ple) */
+        const size_t pe = (size_t)(q->ng - 1) * q->hpn * q->pd, S = (size_t)(q->pk - 1) * q->ng;
+        q4g.pq = q; q4g.peps = c->eps;
+        q4g.pe = q4g_buf(pe * 4, &fail); q4g.pkv = q4g_buf((D + d) * 4, &fail); q4g.pr = q4g_buf((S ? S * D : 1) * 4, &fail);
+        float *w = xalloc((3 + (size_t)q->pk) * D, 4);
+        memcpy(w, q->pn_key, D * 4); memcpy(w + D, q->pn_q, D * 4); memcpy(w + 2 * D, q->pn_conv, D * 4); memcpy(w + 3 * D, q->pconv, (size_t)q->pk * D * 4);
+        q4g.pw = q4g_vec(w, (3 + (size_t)q->pk) * D, &fail);
+        free(w);
+        const uint32_t pv[4] = { (uint32_t)q->R, (uint32_t)d, (uint32_t)q->pk, (uint32_t)q->ng };
+        q4g.ple = kvk_pipe_create(q4ple_spv, sizeof q4ple_spv, 5, 4, hid, pv, 4);
+        if (!q4g.ple.p) fail = 1;
+    }
     for (int l = 0; l < c->n_layers && !fail; l++) {
         Layer *L = &m->layers[l];
         Q4Gl *G = &q4g.l[l];
@@ -432,6 +451,17 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
         /* residual do lote na placa (decidido com P acima, alocado mais abaixo depois do registro do q4mv): a parte propria
            entra na conta agora */
         if (!q4g.nb && q4g.rbytes) { A += q4g.rbytes; opt -= q4g.rbytes; q4g.rbytes = 0; }      /* sem lote na placa: devolve */
+    }
+    if (q->n_ple) {     /* projecoes dos n-gramas (pkey/pval): so se couberem sem tirar as vagas minimas; senao na CPU */
+        const size_t pe = (size_t)(q->ng - 1) * q->hpn * q->pd, u1 = gpu.used;
+        const size_t pb = gpu_mat_bytes(&q->pkey, D, pe) + gpu_mat_bytes(&q->pval, d, pe);
+        int f6 = 0;
+        if (A >= kmin + pb) {
+            q4g.pK = q4g_mat1(&q->pkey, D, pe, &f6); q4g.pV = q4g_mat1(&q->pval, d, pe, &f6);
+            q4g.pmv = !f6;
+            A = A > gpu.used - u1 ? A - (gpu.used - u1) : 0;
+        }
+        fprintf(stderr, "qwen4exp: projecoes dos n-gramas (%.1f MB) %s\n", pb / 1048576.0, q4g.pmv ? "na placa" : "na CPU (nao cabem sem tirar as vagas minimas)");
     }
     size_t hresv = 0;
     if (hok && A >= kmin + hcost) hresv = hcost;
@@ -703,6 +733,7 @@ static void q4g_batch_stats(FILE *f) {
                 vkbm.t_rd, vkbm.t_route, vkbm.t_cpu, vkbm.t_tmp, vkbm.t_frd, vkbm.n_hot - vkbm.n_tmp, vkbm.n_tmp, vkbm.n_tmpe, vkbm.n_cold, gx.S, vkbm.T);
     if (q4g.isel_tok) fprintf(f, "lote na placa: indexador conferido com a CPU em %ld tokens-camada, %ld com posicoes diferentes\n", q4g.isel_tok, q4g.isel_diff);
     fprintf(f, "lote na placa: residual na placa em %ld leituras-passada (entrada do bloco ja na placa para os produtos em %ld)\n", q4g.nb_res, q4g.nb_xk);
+    fprintf(f, "geracao na placa: n-gramas na placa em %ld tokens (%ld com o adiamento da camada anterior); janela movida %ld vezes\n", q4g.n_ple, q4g.n_pled, q4g.n_pmv);
     bf16_report(f);
 }
 static int vk_batch_min(void);      /* src/engine/forward.c */
@@ -778,7 +809,52 @@ static int q4g_dn_n(Model *m, const Layer *L, const float *Xb, int B, int pos0, 
     q4g_pos = pos0 + B; q4g.nb_dn++;
     return 1;
 }
+/* janela da convolucao dos n-gramas: q->conv [S][R*d] (a entrada j e a do token pos - S + j) <-> anel da placa (vaga
+   (pos + j) mod S); pos = proxima posicao */
+static void q4g_ple_sync(int pos, int up) {
+    const Q4 *q = q4g.pq;
+    const size_t D = (size_t)q->R * q4g.d, S = (size_t)(q->pk - 1) * q->ng;
+    int ok = 1;
+    q4g.n_pmv++;
+    for (size_t j = 0; j < S && ok; j++) {
+        const size_t o = (size_t)(((size_t)pos + j) % S) * D * 4;
+        ok = up ? kvk_buf_write_q(q4g.pr, o, q->conv + j * D, D * 4) : kvk_buf_read(q4g.pr, o, q->conv + j * D, D * 4);
+    }
+    if (!ok) die("qwen4exp: falha ao mover a janela dos n-gramas");
+}
+static void q4g_ple_home(void) {
+    if (!q4g.on || !q4g.ploc) return;
+    q4g_ple_sync(q4g.ppos, 0);
+    q4g.ploc = 0;
+}
+/* uma espera: liga a parte da placa ja enfileirada, junta as linhas da tabela do token (CPU, pode ler o disco) e as sobe */
+static int q4g_ple_rows(int tok) {
+    const Q4 *q = q4g.pq;
+    float *e = q4_scr(3, (size_t)(q->ng - 1) * q->hpn * q->pd);
+    const double tk = q4_tick(-1, 0);
+    if (!kvk_flush()) return 0;
+    q4_ple_emb(q, &tok, 1, e);
+    if (!q4g.pmv) {     /* projecoes na CPU */
+        const size_t D = (size_t)q->R * q4g.d;
+        float *kv = q4_scr(4, D + q4g.d);
+        q4_ple_kv(q, e, kv, kv + D, 1, q4g.d);
+        q4_tick(QP_PLE, tk);
+        return kvk_buf_write_q(q4g.pkv, 0, kv, (D + q4g.d) * 4);
+    }
+    q4_tick(QP_PLE, tk);
+    return kvk_buf_write_q(q4g.pe, 0, e, (size_t)(q->ng - 1) * q->hpn * q->pd * 4);
+}
+/* K, V e a parte do residual dos n-gramas (antes da leitura do misturador da camada q->ple_l) */
+static int q4g_ple_emit(void) {
+    const size_t D = (size_t)q4g.R * q4g.d;
+    const KvkBuf b[5] = { q4g.X, q4g.pkv, q4g.pw, q4g.pr, q4g.meta };
+    const float eps = q4g.peps;
+    q4g.n_ple++;
+    return (!q4g.pmv || (q4g_mv(&q4g.pK, q4g.pe, q4g.pkv, 0) && q4g_mv(&q4g.pV, q4g.pe, q4g.pkv, (int)D)))
+        && kvk_dispatch(q4g.ple, b, 5, &eps, 4, (uint32_t)q4g.R, 1, 1);
+}
 static void q4g_home(Model *m) {        /* o estado volta para a CPU */
+    q4g_ple_home();
     if (!q4g.on || !q4g.loc) return;
     q4g_sync(m, q4g_pos, 0);
     q4g.loc = 0;
@@ -959,11 +1035,12 @@ static int q4g_read(const Q4Gm *dn, const Q4Gm *up, KvkBuf norm, KvkBuf inj, flo
 static void q4_att(Model *m, int l, const float *Xb, float *out, int pos0, int B, XQ *xqs);
 static int q4g_write_from(KvkBuf y, KvkBuf inj) { return q4g_hc(3, y, inj, q4g.X, 0, (uint32_t)(((size_t)q4g.R * q4g.d + 255) / 256)); }
 static int q4g_write(KvkBuf inj) { return q4g_write_from(q4g.y, inj); }
-/* adiamento dos frios (vk_moe_ffn_x): com a soma dos quentes em q4g.y, escreve o feed-forward da camada l - 1 nos ramos e
+/* adiamento dos frios (vk_moe_ffn_x): com a soma dos quentes em q4g.y, escreve o feed-forward da camada l - 1 nos ramos,
+   na camada dos n-gramas a parte deles (q4ple, sobre o residual ainda sem os frios, como a leitura do misturador) e
    enfileira o misturador DeltaNet da camada l; os frios chegam depois em q4g.yc e entram nos ramos com os mesmos pesos (iF) */
 static int q4g_defer_emit(Model *m, int l) {
     const Q4Gl *G = &q4g.l[l];
-    return q4g_write(q4g.iF) && q4g_read(&G->dA, &G->uA, G->nA, q4g.iA, m->cfg.eps) && vk_dn_1(m, &m->layers[l], &q4g.dn, q4g.xn, q4g.y, 0);
+    return q4g_write(q4g.iF) && (l != m->q4->ple_l || (q4g.n_pled++, q4g_ple_emit())) && q4g_read(&G->dA, &G->uA, G->nA, q4g.iA, m->cfg.eps) && vk_dn_1(m, &m->layers[l], &q4g.dn, q4g.xn, q4g.y, 0);
 }
 static int q4g_defer_post(Model *m, int l) { (void)m; (void)l; return q4g_write_from(q4g.yc, q4g.iF); }
 /* um token; deixa em m->x a entrada da projecao final e, com want e a projecao na placa, os logits em m->logits (q4g.lgok) */
@@ -974,6 +1051,7 @@ static void q4g_token(Model *m, int tok, int pos, int want) {
     static XQ xqs[1];
     float *X = q4_scr(20, D), *xb = q4_scr(21, d + c->n_expert), *Y = q4_scr(22, d), *QG = q4_scr(29, 2 * (size_t)qd), *K = q4_scr(30, kvd), *V = q4_scr(31, kvd);
     if (!q4g.loc) { q4g_sync(m, pos, 1); q4g.loc = 1; }
+    if (q->n_ple && !q4g.ploc) { q4g_ple_sync(pos, 1); q4g.ploc = 1; q4g.ppos = pos; }
     /* nucleo da atencao na placa: so enquanto o indice ve todas as posicoes (como no q4_sel_job) */
     const int a1 = q4g.att1 && pos < q4g.actx && (pos + 1) / q->ratio <= q->ibudget / q->ratio;
     if (q4g.kvn > pos) q4g.kvn = pos;
@@ -987,17 +1065,12 @@ static void q4g_token(Model *m, int tok, int pos, int want) {
     const int mt[4] = { pos, 0, 0, 0 };
     int ok = kvk_buf_write_q(q4g.X, 0, X, (size_t)D * 4) && kvk_buf_write_q(q4g.meta, 0, mt, 16);
     q4_tick(QP_EMB, tk);
+    if (q->n_ple && q->ple_l == 0) ok = ok && q4g_ple_rows(tok);
     int pre = 0;        /* o misturador desta camada ja foi para a fila (adiamento dos frios da anterior) */
     for (int l = 0; l < c->n_layers && ok; l++) {
         const Layer *L = &m->layers[l];
         Q4Gl *G = &q4g.l[l];
-        if (l == q->ple_l) {
-            ok = kvk_buf_read(q4g.X, 0, X, (size_t)D * 4);
-            tk = q4_tick(-1, 0);
-            q4_ple(m, &tok, X, 1);
-            q4_tick(QP_PLE, tk);
-            ok = ok && kvk_buf_write_q(q4g.X, 0, X, (size_t)D * 4);
-        }
+        if (l == q->ple_l && q->n_ple && !pre) ok = ok && q4g_ple_emit();      /* com pre, ja foi no q4g_defer_emit */
         if (!pre) ok = ok && q4g_read(&G->dA, &G->uA, G->nA, q4g.iA, c->eps);
         if (L->lin) {
             if (!pre) ok = ok && vk_dn_1(m, L, &q4g.dn, q4g.xn, q4g.y, 0);
@@ -1040,6 +1113,7 @@ static void q4g_token(Model *m, int tok, int pos, int want) {
             }
         }
         ok = ok && q4g_write(q4g.iA) && q4g_read(&G->dF, &G->uF, G->nF, q4g.iF, c->eps);
+        if (l + 1 == q->ple_l && q->n_ple) ok = ok && q4g_ple_rows(tok);       /* a CPU junta as linhas enquanto a placa faz esta camada */
         if (G->rt.ok) ok = ok && q4g_mv(&G->rt, q4g.xn, q4g.xn, d);
         tk = q4_tick(-1, 0);
         const int ka = !L->lin && G->att && a1;
@@ -1062,8 +1136,8 @@ static void q4g_token(Model *m, int tok, int pos, int want) {
             tk = q4_tick(-1, 0);
             memcpy(gx.xn, xb, (size_t)d * sizeof(float));
             moe_lg_ext = G->rt.ok ? xb + d : NULL;
-            /* adiamento: so com o misturador seguinte todo na placa (DeltaNet; fora a camada dos n-gramas, que le o residual) */
-            const int nx = l + 1 < c->n_layers && m->layers[l + 1].lin && l + 1 != q->ple_l;
+            /* adiamento: so com o misturador seguinte todo na placa (DeltaNet; na camada dos n-gramas eles tambem vao, q4g_defer_emit) */
+            const int nx = l + 1 < c->n_layers && m->layers[l + 1].lin;
             vk_defer_emit = q4g.defer && nx ? q4g_defer_emit : NULL;
             vk_defer_out = q4g.yc; vk_defer_post = q4g_defer_post; vk_defer_done = 0;
             vk_moe_ffn_x(m, L, l, q4g.xn, q4g.y, 0, z);
@@ -1091,7 +1165,7 @@ static void q4g_token(Model *m, int tok, int pos, int want) {
         q4g.lgok = ok;
     } else ok = ok && kvk_buf_read(q4g.xn, 0, m->x, (size_t)d * 4);
     if (!ok) die("qwen4exp: falha na execucao em Vulkan");
-    q4g_pos = pos + 1;
+    q4g_pos = pos + 1; q4g.ppos = pos + 1;
     for (int cl = q->ng - 1; q->n_ple; ) { memmove(q->hist, q->hist + 1, (cl - 1) * sizeof(int)); q->hist[cl - 1] = tok; break; }
 }
 

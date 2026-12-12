@@ -5,6 +5,27 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-12, W6): n-grams on the card in one-token generation
+
+Package W6 of `docs/qwen4-beats-qwen3-plan.md`, rebased on `main` after W0-W3 and W5. `q4_ple` is split into
+`q4_ple_emb` (ids and table rows, depends only on the last tokens), `q4_ple_kv` (K = pkey e, V = pval e) and the
+residual part. In `q4g_token` the CPU only gathers the rows (`q4g_ple_rows`, right after the layer before the n-gram
+layer is queued and submitted); the new shader `vk/shaders/q4ple.comp` does gate, conv and `x += G + silu(conv)`.
+`pkey`/`pval` (22.5 MB) go to the card only if they fit without taking the 8 minimum expert slots (budget block of
+`q4g_setup`, log line "projecoes dos n-gramas"); otherwise K and V are computed on the CPU with the rows and uploaded.
+The conv window is a ring in VRAM (slot = position mod S) with its own location flag (`q4g.ploc`; `q4g_ple_home` brings
+it back for the batch path and the disk prefix). Deferral of cold experts (on by default since W1) now also covers
+the layer before the n-gram layer (`q4g_defer_emit` runs `q4g_ple_emit`). For W7: `q4g_ple_rows` / `q4g_ple_emit`
+are the only n-gram pieces in the `q4g_token` loop.
+
+Checks: `qwen4exp_test.sh` all ok (n-grams counted on the card, disk prefix + selftest --deep with the card, default
+deferral reaching the n-gram layer). Real Qwen4: 64 greedy tokens with `KATANA_MOE_DEFER=0` identical to the old main;
+`rawlogits 64` with default deferral: same top token, logits differ (layer 0 now defers: lossy, part of the W1 A/B).
+
+Measured (426-token prompt, 200 generated, old main `f27cfb4` vs new alternated, 3 rounds, mains power, load < 1):
+generation 33.7 / 32.9 / 32.8 -> 31.1 / 31.2 / 31.9 ms/token (median 32.9 -> 31.2, 30.4 -> 32.1 tok/s); prompt
+unchanged (49.3-49.9 vs 49.7-50.1 tok/s); free VRAM after optionals 1250 -> 1227 MB, still above the minimum.
+
 ## Update (2026-12-11, W3): shard pack for Qwen4
 
 `katana pack` / `katana prepare` now cover Qwen4 (split GGUF, DeltaNet): only the routed experts become shards

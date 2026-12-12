@@ -1,0 +1,57 @@
+#version 450
+/* qwen4exp: parte do residual dos n-gramas (ple) num token, um grupo por ramo (R grupos de DM valores).
+   Entrada pronta em KV: K = pkey e [R*DM] seguido de V = pval e [DM] (produtos da placa sobre as linhas da tabela que a CPU
+   juntou). Por ramo: kn = rms(K) * nk, qn = rms(X) * nq, g = kn.qn / sqrt(DM), portao s = sigmoide(sinal(g) sqrt(max(|g|, 1e-6)))
+   (0 com g = 0), G = s V, N = rms(G) * nc; convolucao causal dilatada (PK passos de NG tokens) sobre a janela das
+   S = (PK-1)*NG entradas N anteriores e a nova; X += G + silu(conv).
+   Janela em anel (Wr [S][R*DM]): a entrada do token p fica na vaga p mod S; a do token pos-S (o passo k = 0, o mais antigo)
+   e lida e depois trocada pela nova pela mesma invocacao, entao nao ha corrida. pos vem do meta (escrito a cada token).
+   Pesos em PW: nk [R*DM], nq [R*DM], nc [R*DM], conv [R*DM][PK]. Mesmas contas do q4_ple_res da CPU (ordem das somas
+   diferente). */
+layout(local_size_x = 256) in;
+layout(constant_id = 0) const int R = 4;
+layout(constant_id = 1) const int DM = 2048;
+layout(constant_id = 2) const int PK = 4;
+layout(constant_id = 3) const int NG = 3;
+layout(std430, binding = 0) buffer Xb { float X[]; };
+layout(std430, binding = 1) readonly buffer KVb { float KV[]; };
+layout(std430, binding = 2) readonly buffer PWb { float PW[]; };
+layout(std430, binding = 3) buffer Wb { float Wr[]; };
+layout(std430, binding = 4) readonly buffer Mb { int meta[]; };
+layout(push_constant) uniform P { float eps; } pc;
+shared float pa[256], pb[256];
+float sig(float x) { return 1.0 / (1.0 + exp(-clamp(x, -60.0, 60.0))); }
+void red2(int li) {
+    barrier();
+    for (int n = 128; n > 0; n >>= 1) { if (li < n) { pa[li] += pa[li + n]; pb[li] += pb[li + n]; } barrier(); }
+}
+void main() {
+    const int li = int(gl_LocalInvocationIndex), g = int(gl_WorkGroupID.x), D = R * DM, S = (PK - 1) * NG, b0 = g * DM;
+    float sk = 0.0, sx = 0.0;
+    for (int i = li; i < DM; i += 256) { const float k = KV[b0 + i], x = X[b0 + i]; sk += k * k; sx += x * x; }
+    pa[li] = sk; pb[li] = sx;
+    red2(li);
+    const float ik = 1.0 / sqrt(pa[0] / float(DM) + pc.eps), ix = 1.0 / sqrt(pb[0] / float(DM) + pc.eps);
+    barrier();
+    float dt = 0.0, sv = 0.0;
+    for (int i = li; i < DM; i += 256) {
+        dt += (PW[b0 + i] * (KV[b0 + i] * ik)) * (PW[D + b0 + i] * (X[b0 + i] * ix));
+        const float v = KV[D + i]; sv += v * v;
+    }
+    pa[li] = dt; pb[li] = sv;
+    red2(li);
+    float gv = pa[0] / sqrt(float(DM));
+    gv = gv == 0.0 ? 0.0 : sqrt(max(abs(gv), 1e-6)) * sign(gv);
+    const float s = sig(gv);
+    /* rms de G = s V sem outra reducao: sum (s v)^2 = s^2 sum v^2 */
+    const float ig = 1.0 / sqrt(s * s * pb[0] / float(DM) + pc.eps);
+    const int pos = meta[0];
+    for (int i = li; i < DM; i += 256) {
+        const int e = b0 + i;
+        const float gi = s * KV[D + i], ni = PW[2 * D + e] * (gi * ig);
+        float y = PW[3 * D + e * PK + PK - 1] * ni;
+        for (int k = 0; k < PK - 1; k++) y += PW[3 * D + e * PK + k] * Wr[((pos + k * NG) % S) * D + e];
+        if (S > 0) Wr[(pos % S) * D + e] = ni;
+        X[e] += gi + y * sig(y);
+    }
+}
