@@ -769,6 +769,7 @@ static int q4g_moe_n(Model *m, const Layer *L, int l, const float *Xb, const flo
     else moe_shared_n(m, L, Xb, B, out, xqs);       /* compartilhado desta camada fora da placa */
     return 1;
 }
+static KvkStats q4g_kst(void) { KvkStats s; kvk_stats(&s); return s; }
 /* o que o prompt em lote fez na placa desde o inicio do processo */
 static void q4g_batch_stats(FILE *f) {
     fprintf(f, "lote na placa: produtos densos %.2f s (%.2f s nas transpostas da CPU)\n", vkqd.t_gpu, vkqd.t_tr);
@@ -782,9 +783,10 @@ static void q4g_batch_stats(FILE *f) {
     if (q4g.bexp)
         fprintf(f, "lote na placa, fim dos especialistas: temporarias depois da CPU %.2f s, soma dos frios %.2f s, leitura final %.2f s; "
                 "frios da CPU: %ld especialistas distintos (pares por especialista: 1 %ld, 2 %ld, 3-4 %ld, 5-6 %ld, 7+ %ld), %ld faltas de pagina graves do processo durante eles; "
-                "gancho entre as fatias: %ld chamadas, %ld vagas subidas em %.2f s\n",
+                "gancho entre as fatias: %ld chamadas, %ld vagas subidas em %.2f s, %ld envios, %ld saidas por anel cheio; "
+                "esperas reais de fence (processo): %llu em %.2f s\n",
                 vkbm.t_pump, vkbm.t_csum, vkbm.t_fin, vkbm.n_cexp, vkbm.n_chist[0], vkbm.n_chist[1], vkbm.n_chist[2], vkbm.n_chist[3], vkbm.n_chist[4], vkbm.n_majf,
-                vkbm.n_ycall, vkbm.n_yup, vkbm.t_yield);
+                vkbm.n_ycall, vkbm.n_yup, vkbm.t_yield, vkbm.n_ysub, vkbm.n_yfull, (unsigned long long)q4g_kst().fence_waits, q4g_kst().fence_ns * 1e-9);
     if (q4g.isel_tok) fprintf(f, "lote na placa: indexador conferido com a CPU em %ld tokens-camada, %ld com posicoes diferentes (%ld quase empates do top-k)\n", q4g.isel_tok, q4g.isel_diff, q4g.isel_tie);
     fprintf(f, "lote na placa: residual na placa em %ld leituras-passada (entrada do bloco ja na placa para os produtos em %ld)\n", q4g.nb_res, q4g.nb_xk);
     if (q4g.n_tsp || q4g.n_tdef) fprintf(f, "geracao na placa: atencao esparsa toda na placa em %ld camadas-token (%ld chaves de bloco na placa); %ld camadas de atencao com o adiamento da anterior\n", q4g.n_tsp, q4g.n_tkey, q4g.n_tdef);
