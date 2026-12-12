@@ -33,7 +33,11 @@ if KATANA_CACHE_DIR="$D/cache" ./katana selftest "$D/q4-00001-of-00002.gguf" --d
 python3 tools/tinymodel/qwen4exp_ref.py "$D" --seed 3 --n 20 --gpu >/dev/null
 env -u KATANA_CPU ./katana q4check "$D/q4-00001-of-00002.gguf" "$D/ref.bin" >"$D/gpu.out" 2>&1
 if ! grep -q "GPU: Vulkan" "$D/gpu.out"; then echo "sem placa: teste da geracao na placa pulado, ok"
-elif grep -q "q4check: OK" "$D/gpu.out"; then echo "geracao na placa: ok"; else echo "geracao na placa: FALHOU"; fail=1; fi
+elif grep -q "q4check: OK" "$D/gpu.out" && grep -q "n-gramas na placa em [1-9][0-9]* tokens (0 com.*janela movida [1-9]" "$D/gpu.out"; then echo "geracao na placa (n-gramas no q4ple, janela entre lote e token): ok"; else echo "geracao na placa: FALHOU"; fail=1; fi
+# prefixo em disco e lote x token a token com a geracao na placa: a janela dos n-gramas volta da placa antes de gravar
+if ! grep -q "GPU: Vulkan" "$D/gpu.out"; then echo "sem placa: prefixo em disco com a placa pulado, ok"
+elif env -u KATANA_CPU KATANA_CACHE_DIR="$D/cachegpu" ./katana selftest "$D/q4-00001-of-00002.gguf" --deep --tokens 64 2>&1 | grep -c "bit a bit: OK\|selftest --deep: OK" | grep -q 3; then echo "prefixo em disco e selftest --deep com a placa: ok"
+else echo "prefixo em disco e selftest --deep com a placa: FALHOU"; fail=1; fi
 python3 tools/tinymodel/qwen4exp_ref.py "$D" --seed 3 --n 20 --gpu --fused >/dev/null
 env -u KATANA_CPU ./katana q4check "$D/q4-00001-of-00002.gguf" "$D/ref.bin" >"$D/gpu.out" 2>&1
 if ! grep -q "GPU: Vulkan" "$D/gpu.out"; then echo "sem placa: teste da placa com pares fundidos pulado, ok"
@@ -71,10 +75,10 @@ rm -rf "$D/o"
 rm -rf "$D/q4-00001-of-00002.gguf.ktn"
 
 # adiamento dos frios no padrao (ligado; muda a saida, a regua dele e o codebench): na placa, com frios, tem que rodar ate
-# o fim com numeros finitos
+# o fim com numeros finitos, adiando tambem a camada anterior aos n-gramas (q4ple no q4g_defer_emit)
 env -u KATANA_CPU -u KATANA_MOE_DEFER KATANA_EXPERT_MB=4 ./katana q4check "$D/q4-00001-of-00002.gguf" "$D/ref.bin" >"$D/gpu.out" 2>&1
 if ! grep -q "GPU: Vulkan" "$D/gpu.out"; then echo "sem placa: teste do adiamento padrao pulado, ok"
-elif grep -q "q4check: " "$D/gpu.out" && ! grep -q "nao finitos\|falha na execucao" "$D/gpu.out"; then echo "adiamento padrao na placa: ok"
+elif grep -q "q4check: " "$D/gpu.out" && ! grep -q "nao finitos\|falha na execucao" "$D/gpu.out" && grep -q "n-gramas na placa em [1-9][0-9]* tokens ([1-9]" "$D/gpu.out"; then echo "adiamento padrao na placa (tambem na camada dos n-gramas): ok"
 else echo "adiamento padrao na placa: FALHOU"; fail=1; fi
 # residual do lote na placa: sem KATANA_Q4_MVROWS os misturadores ficam no q4mv e o residual (X) fica na placa no lote todo
 env -u KATANA_CPU ./katana q4check "$D/q4-00001-of-00002.gguf" "$D/ref.bin" >"$D/gpu.out" 2>&1

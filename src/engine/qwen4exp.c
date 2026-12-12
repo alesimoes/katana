@@ -399,17 +399,27 @@ static void q4_plec_job(void *cx, int t0, int t1) {
         }
     }
 }
+/* n-gramas em duas partes, usadas pelo lote (CPU) e pela geracao na placa (q4g_token):
+   q4_ple_emb: so depende dos ultimos tokens (q->hist e toks): ids e linhas da tabela, e [B][(ng-1)*hpn*pd];
+   q4_ple_res: o resto (K = pkey e, V = pval e, portao contra o residual X, convolucao sobre q->conv, X += G + silu).
+   Na geracao a placa faz a segunda parte (q4ple.comp, janela da convolucao na VRAM); a CPU so junta as linhas. */
+static void q4_ple_emb(const Q4 *q, const int *toks, int B, float *e) {
+    static uint64_t ids[Q4_BMAX * 64];
+    const int nh = (q->ng - 1) * q->hpn;
+    q4_ngram_ids(q, toks, B, ids);
+    Q4Ej ej = { q, ids, e };
+    if (B * nh >= 64) pool_for(q4_emb_job, &ej, B * nh, 4); else q4_emb_job(&ej, 0, B * nh);
+}
+static void q4g_ple_home(void);
 static void q4_ple(Model *m, const int *toks, float *X, int B) {
     const Config *c = &m->cfg;
     Q4 *q = m->q4;
     const int d = c->dim, D = q->R * d, nh = (q->ng - 1) * q->hpn, pe = nh * q->pd, S = (q->pk - 1) * q->ng;
     static XQ xqs[Q4_BMAX];
-    static uint64_t ids[Q4_BMAX * 64];
     float *e = q4_scr(3, (size_t)B * pe), *K = q4_scr(4, (size_t)B * D), *V = q4_scr(5, (size_t)B * d), *G = q4_scr(6, (size_t)B * D);
     float *W = q4_scr(7, (size_t)(S + B) * D);        /* janela da convolucao: as S entradas anteriores e as B novas */
-    q4_ngram_ids(q, toks, B, ids);
-    Q4Ej ej = { q, ids, e };
-    pool_for(q4_emb_job, &ej, B * nh, 4);
+    q4g_ple_home();         /* a janela pode estar na placa (geracao): volta para q->conv */
+    q4_ple_emb(q, toks, B, e);
     int prep = 0;
     mm_n(K, &q->pkey, e, xqs, &prep, B, D, pe);
     mm_n(V, &q->pval, e, xqs, &prep, B, d, pe);
@@ -968,7 +978,7 @@ static float *q4_forward(Model *m, const int *toks, int n, int pos0, int want_lo
     if (pos0 + n > c->ctx) die("qwen4exp: contexto cheio");
     if (pos0 == 0) {        /* conversa nova */
         memset(m->ssm, 0, (size_t)m->n_lin * dn_state_floats(c) * sizeof(float));
-        q4g.loc = 0; q4g.kvn = 0;
+        q4g.loc = 0; q4g.ploc = 0; q4g.kvn = 0;
         for (int i = 0; i < 8; i++) q->hist[i] = (int)q->eos;
         if (q->n_ple) memset(q->conv, 0, (size_t)(q->pk - 1) * q->ng * q->R * c->dim * sizeof(float));
     }
@@ -1008,7 +1018,7 @@ static size_t q4_state_bytes(const Model *m, int n) {
 }
 static int q4_state_io(Model *m, FILE *f, int n, int dir) {
     Q4 *q = m->q4;
-    if (!dir) q4g.loc = q4g.kvn = 0;       /* o estado (e o cache KV) lido do arquivo esta na CPU */
+    if (!dir) q4g.loc = q4g.ploc = q4g.kvn = 0;       /* o estado (e o cache KV, e a janela dos n-gramas) lido do arquivo esta na CPU */
     int na = 0;
     for (int l = 0; l < m->cfg.n_layers; l++) na += q->ratios[l] != 0;
 #define Q4_IO(p, b) ((dir ? fwrite(p, 1, b, f) : fread(p, 1, b, f)) == (size_t)(b))

@@ -90,6 +90,7 @@
 #include "vk/shaders/att_isel.h"
 #include "vk/shaders/q4mv.h"
 #include "vk/shaders/q4hc.h"
+#include "vk/shaders/q4ple.h"
 #include "vk/shaders/dn_prep.h"
 #include "vk/shaders/dn_cstate.h"
 #include "vk/shaders/dn_chunk.h"
