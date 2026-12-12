@@ -78,12 +78,12 @@ rm -rf "$D/q4-00001-of-00002.gguf.ktn"
 # o fim com numeros finitos, adiando tambem a camada anterior aos n-gramas (q4ple no q4g_defer_emit)
 env -u KATANA_CPU -u KATANA_MOE_DEFER KATANA_EXPERT_MB=4 ./katana q4check "$D/q4-00001-of-00002.gguf" "$D/ref.bin" >"$D/gpu.out" 2>&1
 if ! grep -q "GPU: Vulkan" "$D/gpu.out"; then echo "sem placa: teste do adiamento padrao pulado, ok"
-elif grep -q "q4check: " "$D/gpu.out" && ! grep -q "nao finitos\|falha na execucao" "$D/gpu.out" && grep -q "n-gramas na placa em [1-9][0-9]* tokens ([1-9]" "$D/gpu.out"; then echo "adiamento padrao na placa (tambem na camada dos n-gramas): ok"
+elif grep -q "q4check: " "$D/gpu.out" && ! grep -q "nao finitos\|falha na execucao" "$D/gpu.out" && grep -q "n-gramas na placa em [1-9][0-9]* tokens ([1-9]" "$D/gpu.out" && grep -q "[1-9][0-9]* camadas de atencao com o adiamento" "$D/gpu.out"; then echo "adiamento padrao na placa (tambem na camada dos n-gramas e nas de atencao): ok"
 else echo "adiamento padrao na placa: FALHOU"; fail=1; fi
 # residual do lote na placa: sem KATANA_Q4_MVROWS os misturadores ficam no q4mv e o residual (X) fica na placa no lote todo
 env -u KATANA_CPU ./katana q4check "$D/q4-00001-of-00002.gguf" "$D/ref.bin" >"$D/gpu.out" 2>&1
 if ! grep -q "GPU: Vulkan" "$D/gpu.out"; then echo "sem placa: teste do residual do lote na placa pulado, ok"
-elif grep -q "q4check: OK" "$D/gpu.out" && grep -q "residual na placa em [1-9]" "$D/gpu.out"; then echo "residual do lote na placa: ok"
+elif grep -q "q4check: OK" "$D/gpu.out" && grep -q "residual na placa em [1-9]" "$D/gpu.out" && grep -q "atencao esparsa toda na placa em [1-9][0-9]* camadas-token ([1-9]" "$D/gpu.out"; then echo "residual do lote na placa e atencao esparsa de um token toda na placa: ok"
 else echo "residual do lote na placa: FALHOU"; fail=1; fi
 # indexador do lote na placa (notas e top-k causal): as mesmas posicoes que a CPU escolhe, token a token
 env -u KATANA_CPU KATANA_Q4_MVROWS=64 ./katana q4bdiff "$D/q4-00001-of-00002.gguf" LICENSE 200 >"$D/gpu.out" 2>&1

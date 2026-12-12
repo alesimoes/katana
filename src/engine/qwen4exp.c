@@ -45,6 +45,8 @@ static struct { float *x; int n0, n; } q4_dbg;  /* q4check: estado depois de cad
 /* lote com os produtos na placa (vk_qwen4exp.c): ligado pelo q4_batch durante o laco de camadas; os produtos do lote
    passam pelo ln_mul, que manda para a placa as matrizes que estao la num formato do produto em lote */
 static int q4_card;
+/* menor linha de chave do indice (q->ikey) gravada pela CPU desde a ultima subida para a placa (atencao esparsa de um token na placa) */
+static int q4_ikdirty;
 static int q4g_att_full(Model *m, int l, const float *Xb, float *out, int pos0, int B, XQ *xqs);
 static int q4g_att_n(Model *m, int l, const float *qq, const float *QG, const int *sel, const int *nsel, int scap, int pos0, int B, float *O, int card);
 static int q4g_moe_n(Model *m, const Layer *L, int l, const float *Xb, const float *LG, int B, float *out, XQ *xqs, int *prep);
@@ -573,6 +575,7 @@ static void q4_att_keys_kv(Model *m, int l, const float *Xb, const float *QG, fl
         for (int i = 0; i < ih; i++) acc[i] += IK[(size_t)t * ih + i];
         if (pos % q->ratio == q->ratio - 1) {
             float *key = q->ikey + ((size_t)Q->ia * (c->ctx / q->ratio + 1) + pos / q->ratio) * ih;
+            if (pos / q->ratio < q4_ikdirty) q4_ikdirty = pos / q->ratio;
             for (int i = 0; i < ih; i++) key[i] = acc[i] / q->ratio;
             rmsnorm(key, key, Q->ikn, ih, c->eps);
             q4_rope(m, key, pos - (q->ratio - 1));
@@ -1030,6 +1033,7 @@ static int q4_state_io(Model *m, FILE *f, int n, int dir) {
     int ok = Q4_IO(q->hist, sizeof q->hist);
     if (ok && q->n_ple) ok = Q4_IO(q->conv, (size_t)(q->pk - 1) * q->ng * q->R * m->cfg.dim * 4);
     if (ok && na) ok = Q4_IO(q->iacc, (size_t)na * q->ihd * 4);
+    if (!dir) q4_ikdirty = 0;
     for (int a = 0; a < na && ok; a++) ok = Q4_IO(q->ikey + (size_t)a * (m->cfg.ctx / q->ratio + 1) * q->ihd, (size_t)(n / q->ratio) * q->ihd * 4);
 #undef Q4_IO
     return ok;
