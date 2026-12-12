@@ -597,6 +597,35 @@ static void q4_sel_cpu(Model *m, int l, const float *Xb, int pos0, int B, XQ *xq
     pool_for(q4_sel_job, &j, B, 1);
     free(IQ);
 }
+/* conferencia do indexador da placa: as posicoes da placa (g, ng) e da CPU (cs, cn) do token na posicao pos diferem so em
+   blocos cuja nota (pela CPU) fica a ate Q4_ISEL_TIE (relativo) da nota de corte (o top-esimo bloco): quase empate do top-k
+   por arredondamento da q do indexador (placa x CPU), nao troca real. Devolve 1 se e so empate */
+#define Q4_ISEL_TIE 1e-4
+static int q4_isel_tie(Model *m, int l, const float *x, int pos, const int *g, int ng, const int *cs, int cn) {
+    Q4 *q = m->q4;
+    const Q4L *Q = &q->l[l];
+    const int hd = q->ihd, top = q->ibudget / q->ratio, n = pos + 1, nb = n / q->ratio;
+    if (nb <= top || ng != cn) return 0;
+    const float *keys = q->ikey + (size_t)Q->ia * (m->cfg.ctx / q->ratio + 1) * hd;
+    float *IQ = xalloc((size_t)q->in * hd, 4), *qq = xalloc((size_t)q->in * hd, 4), *s = xalloc(nb, 4), *srt = xalloc(nb, 4);
+    uint8_t *mg = xalloc(nb, 1), *mc = xalloc(nb, 1);
+    int p = 0;
+    static XQ xq1[1];
+    mm_n(IQ, &Q->iq, x, xq1, &p, 1, q->in * hd, m->cfg.dim);
+    for (int h = 0; h < q->in; h++) { rmsnorm(qq + h * hd, IQ + h * hd, Q->iqn, hd, m->cfg.eps); q4_rope(m, qq + h * hd, n - 1); }
+    for (int b = 0; b < nb; b++) {
+        for (int h = 0; h < q->in; h++) { const float v = dot(qq + h * hd, keys + (size_t)b * hd, hd); if (v > 0.0f) s[b] += v; }
+        srt[b] = s[b];
+    }
+    for (int i = 0; i < top; i++) { int k = i; for (int j = i + 1; j < nb; j++) if (srt[j] > srt[k]) k = j; const float t = srt[i]; srt[i] = srt[k]; srt[k] = t; }
+    const float cut = srt[top - 1];
+    for (int i = 0; i < top * q->ratio; i += q->ratio) { mg[g[i] / q->ratio] = 1; mc[cs[i] / q->ratio] = 1; }
+    int tie = 1;
+    for (int b = 0; b < nb && tie; b++) if (mg[b] != mc[b] && !(fabsf(s[b] - cut) <= Q4_ISEL_TIE * fabsf(cut))) tie = 0;
+    for (int i = top * q->ratio; i < cn && tie; i++) tie = g[i] == cs[i];      /* a sobra incompleta tem que ser igual */
+    free(IQ); free(qq); free(s); free(srt); free(mg); free(mc);
+    return tie;
+}
 /* indexador do lote com a atencao na placa: chaves do indice e posicoes escolhidas (sel [B][*scap], nsel) */
 static int *q4_att_index(Model *m, int l, const float *Xb, int pos0, int B, XQ *xqs, int *prep, int *scap_out, int **nsel_out) {
     Q4 *q = m->q4;
@@ -1257,6 +1286,7 @@ static int q4_bdiff(Model *m, int argc, char **argv) {
     else if (exact) ok = xok;                                   /* contra a exata */
     else if (!(worst <= 1e-4) || !same || j0) ok = 0;           /* sem a exata: contra a CPU, como antes */
     if (miss) ok = 0;
+    if (q4g.isel_tie) printf("q4bdiff: indexador da placa: %ld tokens-camada com quase empate do top-k (nota a ate %.0e da de corte), aceitos\n", q4g.isel_tie, Q4_ISEL_TIE);
     if (q4g.isel_diff) { printf("q4bdiff: indexador da placa escolheu posicoes diferentes da CPU em %ld tokens-camada\n", q4g.isel_diff); ok = 0; }
     free(lgc);
     printf("q4bdiff: %s\n", ok ? "OK" : "FALHOU");

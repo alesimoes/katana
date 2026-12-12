@@ -41,7 +41,7 @@ static struct {
     int kcap, batt, alast; long nb_att; KvkPipe asel; KvkBuf bqq, bqg, bsel, bns, bao;
     /* atencao do lote toda na placa (bafull): q/k/v pelo produto em lote, norma/RoPE/cache pelo qkv_post */
     int bafull; long nb_afull; KvkPipe bpost; KvkBuf bK, bV, bqt;
-    KvkPipe isel; long nb_isel, isel_tok, isel_diff;      /* indexador do lote na placa; conferencia contra a CPU (q4bdiff/q4check) */
+    KvkPipe isel; long nb_isel, isel_tok, isel_diff, isel_tie;      /* indexador do lote na placa; conferencia contra a CPU (q4bdiff/q4check) */
     KvkBuf freq, att, part, xa;
     /* atencao esparsa de um token toda na placa (tsp: posicoes alem do regime denso, dentro do espelho): qkv_post, q e k do
        indexador pelo q4mv (iq/ik), chave do bloco que fecha no q4ikey, att_isel e att_sel com B = 1; as chaves prontas sobem
@@ -356,6 +356,8 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
     for (int l = 0; l < c->n_layers; l++) {
         Layer *L = &m->layers[l];
         if (!L->lin) opt += gpu_mat_bytes(&L->wq, 2 * qd, d) + gpu_mat_bytes(&L->wk, kvd, d) + gpu_mat_bytes(&L->wv, kvd, d) + gpu_mat_bytes(&L->wo, d, qd);
+        if (!L->lin && q->ratio && q->ratios[l])      /* indexador de um token na placa (iq, ik, norma; as chaves vao no kvpos) */
+            opt += gpu_mat_bytes(&q->l[l].iq, q->in * q->ihd, d) + gpu_mat_bytes(&q->l[l].ik, q->ihd, d) + 2 * (size_t)q->ihd * 4;
         opt += gpu_mat_bytes(&L->router, c->n_expert, d) + 2 * gpu_mat_bytes(&L->sg, c->hidden, d) + gpu_mat_bytes(&L->sd, d, c->hidden) + (d + 64) * 4;
         const size_t bg = 2 * gpu_mat_bytes(&L->w_gate, c->hidden, d), bd = gpu_mat_bytes(&L->w_down, d, c->hidden);
         per += bg + bd;
@@ -366,7 +368,8 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
     /* espelho do cache KV no formato do cache da CPU quando ele e fp32 (fp16 nele tira o lote do criterio exato do
        q4bdiff: as linhas novas voltam arredondadas para o cache da CPU); senao fp16 */
     const int kv16 = !m->kcache;
-    const size_t kvpos = (size_t)(c->n_layers - m->n_lin) * 2 * kvd * (kv16 ? 2 : 4);      /* bytes do espelho por posicao */
+    /* bytes do espelho por posicao (mais as chaves do indice de um token na placa, uma linha a cada ratio posicoes) */
+    const size_t kvpos = (size_t)(c->n_layers - m->n_lin) * (2 * kvd * (kv16 ? 2 : 4) + (q->ratio ? ((size_t)q->ihd * 4 + q->ratio - 1) / q->ratio : 0));
     if (q->ratio && (m->kcache || m->kh || m->kq8)) opt += (size_t)actx * kvpos + (size_t)c->n_heads * actx * 8;
     const size_t V = c->vocab, hbytes = gpu_mat_bytes(&m->lm_head, V, d), hcost = hbytes + V * 4;
     const int hok = q4g_common(q4g_t(&m->lm_head));
@@ -598,6 +601,17 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
                     q4g.iac = q4g_buf((size_t)(na ? na : 1) * q->ihd * 4, &f9); q4g.q1 = q4g_buf((size_t)qd * 4, &f9);
                     if (!f9) q4g.ikey = kvk_pipe_create(q4ikey_spv, sizeof q4ikey_spv, 5, 32, NULL, NULL, 0);
                     q4g.tsp = !f9 && q4g.ikey.p;
+                    if (!q4g.tsp) {     /* devolve o que ja subiu (as matrizes dos kernels comuns ficam: sao poucas e raras) */
+                        for (int l = 0; l < c->n_layers; l++) {
+                            Q4Gl *G = &q4g.l[l];
+                            if (G->iq.b.b) q4g_unbuf(&G->iq.b, (size_t)G->iq.tot * G->iq.rw * 4);
+                            if (G->ik.b.b) q4g_unbuf(&G->ik.b, (size_t)G->ik.tot * G->ik.rw * 4);
+                            G->iq.ok = G->ik.ok = 0;
+                            q4g_unbuf(&G->ikn, (size_t)q->ihd * 4); q4g_unbuf(&G->ky, kyb);
+                        }
+                        q4g_unbuf(&q4g.iq1, (size_t)ni * 4); q4g_unbuf(&q4g.ik1, (size_t)q->ihd * 4);
+                        q4g_unbuf(&q4g.iac, (size_t)(na ? na : 1) * q->ihd * 4); q4g_unbuf(&q4g.q1, (size_t)qd * 4);
+                    }
                     if (!q4g.tsp) fprintf(stderr, "qwen4exp: atencao esparsa de um token fica na CPU (sem VRAM para o indexador)\n");
                 }
             }
@@ -755,7 +769,7 @@ static void q4g_batch_stats(FILE *f) {
         fprintf(f, "lote na placa, especialistas: leitura/espera %.2f s, roteamento %.2f s, frios na CPU %.2f s, espera da leitura das temporarias %.2f s (arquivo %.2f s); "
                 "pares: residentes %ld, temporarios %ld (%ld subidas), CPU %ld; vagas %d + %d temporarias\n",
                 vkbm.t_rd, vkbm.t_route, vkbm.t_cpu, vkbm.t_tmp, vkbm.t_frd, vkbm.n_hot - vkbm.n_tmp, vkbm.n_tmp, vkbm.n_tmpe, vkbm.n_cold, gx.S, vkbm.T);
-    if (q4g.isel_tok) fprintf(f, "lote na placa: indexador conferido com a CPU em %ld tokens-camada, %ld com posicoes diferentes\n", q4g.isel_tok, q4g.isel_diff);
+    if (q4g.isel_tok) fprintf(f, "lote na placa: indexador conferido com a CPU em %ld tokens-camada, %ld com posicoes diferentes (%ld quase empates do top-k)\n", q4g.isel_tok, q4g.isel_diff, q4g.isel_tie);
     fprintf(f, "lote na placa: residual na placa em %ld leituras-passada (entrada do bloco ja na placa para os produtos em %ld)\n", q4g.nb_res, q4g.nb_xk);
     if (q4g.n_tsp || q4g.n_tdef) fprintf(f, "geracao na placa: atencao esparsa toda na placa em %ld camadas-token (%ld chaves de bloco na placa); %ld camadas de atencao com o adiamento da anterior\n", q4g.n_tsp, q4g.n_tkey, q4g.n_tdef);
     fprintf(f, "geracao na placa: n-gramas na placa em %ld tokens (%ld com o adiamento da camada anterior); janela movida %ld vezes\n", q4g.n_ple, q4g.n_pled, q4g.n_pmv);
@@ -979,7 +993,9 @@ static int q4g_att_full(Model *m, int l, const float *Xb, float *out, int pos0, 
             q4_sel_cpu(m, l, Xb, pos0, B, xqs, cs, cn, scap);
             for (int t = 0; t < B; t++) {
                 q4g.isel_tok++;
-                q4g.isel_diff += gn[t] != cn[t] || memcmp(gs + (size_t)t * scap, cs + (size_t)t * scap, (size_t)cn[t] * 4) != 0;
+                if (gn[t] == cn[t] && !memcmp(gs + (size_t)t * scap, cs + (size_t)t * scap, (size_t)cn[t] * 4)) continue;
+                if (q4_isel_tie(m, l, Xb + (size_t)t * d, pos0 + t, gs + (size_t)t * scap, gn[t], cs + (size_t)t * scap, cn[t])) q4g.isel_tie++;
+                else q4g.isel_diff++;
             }
             free(gs); free(gn); free(cs); free(cn);
         }

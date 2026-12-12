@@ -5,6 +5,26 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-12, W7 review fixes): budget of the one-token indexer, q4bdiff near-tie tolerance
+
+Review of W7 (approved, no correctness bug) plus follow-ups:
+- `iq`/`ik`/`ikn` of the one-token indexer now count in the optional budget `opt` of `q4g_setup`, and the index keys
+  (one row of `ihd` floats per `ratio` positions and attention layer) count in `kvpos`, so they grow with the KV
+  mirror. Effect on the 4 GB card: the mirror drops from 2887 to 2179 positions (about 27 MB less), slots unchanged.
+- If the indexer allocation fails halfway, what was uploaded goes back (`q4g_unbuf`).
+- `q4ikey` is in the `vk/shaders/gen.sh` loop.
+- `q4bdiff`: a batch-indexer mismatch counts as a real difference only if some swapped block has a CPU score farther
+  than 1e-4 (relative) from the cut score (the top-th block), or the incomplete tail differs; otherwise it is a top-k
+  near tie from the rounding of the indexer q (card vs CPU), counted and printed apart ("quase empates", accepted).
+  Real Qwen4, exact pass, 3350-token prompt: `e29e521` (mirror 2887) 1 mismatch in 28160 token-layers (not classified:
+  older binary); with the full mirror (branch `w7-espelho`) 0 real, 2 near ties in 33300. Both binaries also fail the
+  "4x the CPU + 5e-2" bound at this length with the same 2122 token-layers: the exact pass drifts from card and CPU
+  alike (mean relative error 1.14 CPU vs 1.15 card, 1831 router near-tie jumps); final argmax equal. That bound is
+  not usable past ~3000 tokens; 512 tokens stays the gate.
+- Full-mirror rule (mirror covers the whole requested context before temporary slots above a floor of 16; 4096
+  positions and 18 slots on the 4 GB card) is on the separate branch `w7-espelho`, not for merge until measured at
+  load < 1 (all speed runs of this session were at load 11-25 from other jobs and decide nothing).
+
 ## Update (2026-12-12, W7): one-token sparse attention whole on the card, deferral into attention layers
 
 Package W7 of `docs/qwen4-beats-qwen3-plan.md`, on top of W6 (branch not yet in `main`).
