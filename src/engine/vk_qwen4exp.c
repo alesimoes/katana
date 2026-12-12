@@ -35,7 +35,8 @@ static struct {
     /* atencao de um token na placa enquanto o indice esparso ve todas as posicoes (pos + 1 < (top + 1) * ratio): cache KV das
        primeiras actx posicoes na VRAM (kc/vc), copia do cache da CPU; kvn = posicoes ja copiadas */
     int att1, actx, kvn, kv16, chunk, nchunk;
-    /* espelho do cache KV: kcap posicoes (actx, ou o contexto inteiro quando cabe sem tirar as vagas minimas); nucleo da
+    /* espelho do cache KV: kcap posicoes (actx mais o que couber depois das vagas minimas, da projecao e das vagas
+       temporarias, ate o contexto inteiro); nucleo da
        atencao esparsa do lote na placa (batt: att_sel) com as posicoes escolhidas pelo indexador na CPU */
     int kcap, batt, alast; long nb_att; KvkPipe asel; KvkBuf bqq, bqg, bsel, bns, bao;
     /* atencao do lote toda na placa (bafull): q/k/v pelo produto em lote, norma/RoPE/cache pelo qkv_post */
@@ -326,6 +327,7 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
           depois do minimo e da projecao vira cache maior de especialistas.
        3) K * P <= A < K * P + Hh: a projecao nao cabe junto do minimo; as vagas ficam com A inteiro, projecao na CPU.
        Ex. Qwen4-35B-A3B Q4_K_M: P ~ 40 camadas * ~1.7 MB ~ 68 MB por vaga; Hh ~ 0.66 GB em Q8_0 (o log mostra os valores). */
+    enum { Q4G_TMPS = 64 };     /* vagas temporarias do lote reservadas antes das vagas residentes alem do minimo */
     const size_t resv = (size_t)16 << 20;
     size_t opt = 2 * resv, per = 0, tsg = 0, tsd = 0;
     for (int l = 0; l < c->n_layers; l++) {
@@ -338,22 +340,19 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
         if (bd > tsd) tsd = bd;
     }
     const int actx = q->ratio && q->ibudget + q->ratio < c->ctx ? q->ibudget + q->ratio : c->ctx;
-    const int kv16 = !m->kcache;        /* o mesmo formato do cache da CPU quando ele e fp32; senao fp16 */
-    if (q->ratio && (m->kcache || m->kh || m->kq8)) opt += (size_t)(c->n_layers - m->n_lin) * 2 * actx * kvd * (kv16 ? 2 : 4) + (size_t)c->n_heads * actx * 8;
+    /* espelho do cache KV no formato do cache da CPU quando ele e fp32 (fp16 nele tira o lote do criterio exato do
+       q4bdiff: as linhas novas voltam arredondadas para o cache da CPU); senao fp16 */
+    const int kv16 = !m->kcache;
+    const size_t kvpos = (size_t)(c->n_layers - m->n_lin) * 2 * kvd * (kv16 ? 2 : 4);      /* bytes do espelho por posicao */
+    if (q->ratio && (m->kcache || m->kh || m->kq8)) opt += (size_t)actx * kvpos + (size_t)c->n_heads * actx * 8;
     const size_t V = c->vocab, hbytes = gpu_mat_bytes(&m->lm_head, V, d), hcost = hbytes + V * 4;
     const int hok = q4g_common(q4g_t(&m->lm_head));
     const size_t kmin = (size_t)c->n_used * per;
     size_t A = q4g.lim > gpu.used + opt + resv ? q4g.lim - gpu.used - opt - resv : 0;
     const char *rwhy = "na CPU (sem o lote na placa)";      /* onde o residual do lote fica, para a mensagem do orcamento */
-    /* espelho do cache KV do contexto inteiro (nucleo da atencao do lote na placa depois de actx posicoes): entra antes das
-       vagas alem do minimo, mas nao tira as vagas minimas (sem elas todos os especialistas iriam para a CPU) */
     int kcap = actx;
     q4_opts();
     const int batt_ok = vkg.coop && d % 64 == 0 && c->hd <= 256 && !(c->hd & (c->hd - 1)) && c->attn_gated && (size_t)(q->ibudget + q->ratio) <= 4096;
-    if (batt_ok && q->ratio && (m->kcache || m->kh || m->kq8) && actx < c->ctx) {      /* so serve ao nucleo da atencao do lote */
-        const size_t extra = (size_t)(c->n_layers - m->n_lin) * 2 * (size_t)(c->ctx - actx) * kvd * (kv16 ? 2 : 4);
-        if (A >= kmin + extra + (hok ? hcost : 0)) { kcap = c->ctx; A -= extra; opt += extra; }       /* depois das vagas minimas e da projecao */
-    }
     /* prompt em lote: buffers de trabalho (poucos MB) tirados da sobra, sem levar a geracao abaixo do que ela teria (as
        vagas minimas ou, sem elas, a projecao). Produtos: entrada e saida de P tokens (vk_qd_bufs); especialistas: o vkbm do
        vk_moe_n, sem roteador na placa (as notas vem do lote da CPU) e, por ora, sem vagas temporarias (abaixo).
@@ -441,23 +440,42 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
             A < kmin ? "especialistas na CPU" : hresv ? "vagas minimas, projecao e o resto em vagas" : "so vagas (projecao nao cabe)",
             q4g.rbytes ? "reservado na placa" : rwhy, q4g.rbytes / 1048576.0, q4g.nb);
     if (A >= kmin) {
-        /* vagas temporarias do lote: so a sobra depois das vagas inteiras (a geracao fica com as mesmas vagas de antes);
-           KATANA_VK_COLDT fixa o numero, e ai o vk_moe_init tira das vagas ate o minimo */
-        if (vkbm.on && !getenv("KATANA_VK_COLDT") && tsg + tsd) {
-            const size_t As = A - hresv;
-            size_t S0 = As / per, T = 0;
-            if (S0 < (size_t)c->n_expert) T = (As - S0 * per) / (tsg + tsd);
-            if (T > VK_TMAX) T = VK_TMAX;
-            if (T) { int f2 = 0; vkbm.T = (int)T; vkq_tmps(m, &f2); if (f2) vkbm.T = 0; }
+        /* ordem do que sobra depois das vagas minimas e da projecao: (1) vagas temporarias do lote, ate Q4G_TMPS: uma vaga
+           residente custa ~68 MB e serve um especialista em cada camada, uma temporaria ~1.7 MB e serve o frio mais usado da
+           passada, entao para o prompt 40 temporarias valem mais que uma residente (medido no Qwen4: 48 temporarias, prompt
+           +16-20% sem perder geracao); (2) o espelho do cache KV alem de actx posicoes, tantas quantas couberem (nucleo da
+           atencao na placa no contexto longo); (3) o resto em vagas residentes alem do minimo (e, pelo vk_moe_init, a sobra
+           de uma vaga inteira em mais temporarias). KATANA_VK_COLDT fixa o numero de temporarias */
+        size_t As = A - kmin - hresv, T = 0;
+        const size_t ts = tsg + tsd;
+        if (vkbm.on && ts) {
+            if (getenv("KATANA_VK_COLDT")) T = vkbm.T > 0 ? (size_t)vkbm.T : 0;      /* ja fixado (e limitado) no vkq_moen_build */
+            else {
+                T = Q4G_TMPS;
+                if (T > VK_TMAX) T = VK_TMAX;
+                if (T * ts > As) T = As / ts;
+                if (T) { int f2 = 0; vkbm.T = (int)T; vkq_tmps(m, &f2); if (f2) vkbm.T = 0; }
+                T = vkbm.T > 0 ? (size_t)vkbm.T : 0;
+                As = As > T * ts ? As - T * ts : 0;      /* alocadas agora: o A acima ainda as contava como livres */
+            }
         }
+        if (batt_ok && q->ratio && (m->kcache || m->kh || m->kq8) && actx < c->ctx) {      /* so serve ao nucleo da atencao do lote */
+            /* metade da sobra no maximo, para o contexto longo nao deixar as residentes no minimo; a sobra menor que uma
+               vaga inteira vai toda (nao vira vaga de qualquer jeito) */
+            size_t np = (As < per ? As : As / 2) / kvpos;
+            if (np > (size_t)(c->ctx - actx)) np = (size_t)(c->ctx - actx);
+            kcap = actx + (int)np; opt += np * kvpos;
+        }
+        fprintf(stderr, "qwen4exp: depois das vagas minimas e da projecao: %zu vagas temporarias (%.0f MB), espelho do cache KV de %d posicoes (%.0f MB), %.0f MB para vagas alem do minimo\n",
+                T, T * ts / 1048576.0, kcap, (double)kcap * kvpos / 1048576.0, (As - (size_t)(kcap - actx) * kvpos) / 1048576.0);
         vk_moe_lim = q4g.lim - opt - hresv;
         q4g.exp = vk_moe_init(m);
         vk_moe_lim = 0;
     }
     q4g.bexp = q4g.exp && vkbm.on;
     if (!q4g.exp) fprintf(stderr, "qwen4exp: especialistas roteados na CPU (sem VRAM para as vagas minimas)\n");
-    /* adiamento dos frios: no qwen4exp so com KATANA_MOE_DEFER=1 ate o A/B do codebench decidir o padrao (no qwen35moe ja e ligado) */
-    q4g.defer = q4g.exp && getenv("KATANA_MOE_DEFER") && atoi(getenv("KATANA_MOE_DEFER")) == 1;
+    /* adiamento dos frios: ligado por padrao, como no qwen35moe; KATANA_MOE_DEFER=0 e o modo exato (o A/B do codebench confirma) */
+    q4g.defer = q4g.exp && !(getenv("KATANA_MOE_DEFER") && atoi(getenv("KATANA_MOE_DEFER")) == 0);
     int natt = 0, nrt = 0;
     for (int l = 0; l < c->n_layers; l++) {        /* opcionais, enquanto couber */
         Layer *L = &m->layers[l];
@@ -472,7 +490,8 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
        actx posicoes. So com todas as camadas de atencao na placa */
     if (q->ratio && natt == c->n_layers - m->n_lin && (m->kcache || m->kh || m->kq8) && c->hd <= 256 && c->hd % 32 == 0 && c->attn_gated) {
         int f2 = 0;
-        const size_t hf = (size_t)c->hd / 2, kvb = (size_t)kcap * kvd * (kv16 ? 2 : 4);
+        const size_t hf = (size_t)c->hd / 2;
+        size_t kvb = (size_t)kcap * kvd * (kv16 ? 2 : 4);
         q4g.actx = actx; q4g.kcap = kcap; q4g.kv16 = kv16;
         q4g.chunk = 128 * ((actx + 128 * 32 - 1) / (128 * 32));
         q4g.nchunk = (actx + q4g.chunk - 1) / q4g.chunk;
@@ -485,7 +504,16 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
             Q4Gl *G = &q4g.l[l];
             if (L->lin) continue;
             G->kc = q4g_buf(kvb, &f2); G->vc = q4g_buf(kvb, &f2);
-            G->qn = q4g_vec(L->q_norm, c->hd, &f2); G->kn = q4g_vec(L->k_norm, c->hd, &f2);
+            if (f2 && q4g.kcap > actx) {      /* o espelho maior nao coube: desfaz e fica com actx posicoes */
+                const size_t kv0 = (size_t)actx * kvd * (kv16 ? 2 : 4);
+                for (int j = 0; j <= l; j++) {
+                    Q4Gl *J = &q4g.l[j];
+                    if (J->kc.b) { kvk_buf_destroy(&J->kc); gpu.used -= (kvb + 255) & ~(size_t)255; }
+                    if (J->vc.b) { kvk_buf_destroy(&J->vc); gpu.used -= (kvb + 255) & ~(size_t)255; }
+                }
+                q4g.kcap = kcap = actx; kvb = kv0; f2 = 0; l = -1; continue;
+            }
+            if (!G->qn.b) { G->qn = q4g_vec(L->q_norm, c->hd, &f2); G->kn = q4g_vec(L->k_norm, c->hd, &f2); }      /* ja feitas numa volta anterior */
         }
         const uint32_t id0 = 0, hdv = (uint32_t)c->hd;
         if (!f2) {
@@ -669,6 +697,10 @@ static void q4g_batch_stats(FILE *f) {
     fprintf(f, "lote na placa: %ld tokens em %ld passadas, %ld produtos densos; especialistas: %ld pares na placa (%ld em vagas temporarias), %ld na CPU; compartilhado na placa em %ld camadas-passada; DeltaNet na placa em %ld camadas-passada\n",
             q4g.nb_tok, q4g.nb_pass, vkqd.prods, q4g.bexp ? vkbm.n_hot : 0L, q4g.bexp ? vkbm.n_tmp : 0L, q4g.bexp ? vkbm.n_cold : 0L, q4g.nb_sh, q4g.nb_dn);
     fprintf(f, "lote na placa: nucleo da atencao na placa em %ld camadas-passada (espelho do cache KV de %d posicoes); %ld produtos q4mv em lote; atencao toda na placa em %ld camadas-passada; indexador na placa em %ld\n", q4g.nb_att, q4g.kcap, q4g.nb_mv, q4g.nb_afull, q4g.nb_isel);
+    if (q4g.bexp)      /* os mesmos contadores do vkbm que o KATANA_QN_PROF mostra no qwen35moe, somados no processo */
+        fprintf(f, "lote na placa, especialistas: leitura/espera %.2f s, roteamento %.2f s, frios na CPU %.2f s, espera da leitura das temporarias %.2f s (arquivo %.2f s); "
+                "pares: residentes %ld, temporarios %ld (%ld subidas), CPU %ld; vagas %d + %d temporarias\n",
+                vkbm.t_rd, vkbm.t_route, vkbm.t_cpu, vkbm.t_tmp, vkbm.t_frd, vkbm.n_hot - vkbm.n_tmp, vkbm.n_tmp, vkbm.n_tmpe, vkbm.n_cold, gx.S, vkbm.T);
     if (q4g.isel_tok) fprintf(f, "lote na placa: indexador conferido com a CPU em %ld tokens-camada, %ld com posicoes diferentes\n", q4g.isel_tok, q4g.isel_diff);
     fprintf(f, "lote na placa: residual na placa em %ld leituras-passada (entrada do bloco ja na placa para os produtos em %ld)\n", q4g.nb_res, q4g.nb_xk);
     bf16_report(f);

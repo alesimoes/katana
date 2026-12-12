@@ -795,7 +795,9 @@ int kvk_init(KvkInfo *info) {
     I->max_push = pp.limits.maxPushConstantsSize; I->max_shared = pp.limits.maxComputeSharedMemorySize; I->max_wg_invocations = pp.limits.maxComputeWorkGroupInvocations;
     for (uint32_t i = 0; i < G.mp.memoryHeapCount; i++)
         if ((G.mp.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) && G.mp.memoryHeaps[i].size > I->vram_bytes) I->vram_bytes = G.mp.memoryHeaps[i].size;
-    for (uint32_t i = 0; i < G.mp.memoryTypeCount; i++) {
+    /* memoria unificada so em placa integrada: a NVIDIA discreta tambem expoe um tipo DEVICE_LOCAL|HOST_VISIBLE
+       (BAR redimensionavel) no heap da VRAM, e isso nao torna a VRAM dela parte da RAM do sistema */
+    for (uint32_t i = 0; i < G.mp.memoryTypeCount && !I->is_discrete; i++) {
         VkMemoryPropertyFlags f = G.mp.memoryTypes[i].propertyFlags;
         if ((f & VK_MEMORY_PROPERTY_DEVICE_LOCAL_BIT) && (f & VK_MEMORY_PROPERTY_HOST_VISIBLE_BIT) && G.mp.memoryHeaps[G.mp.memoryTypes[i].heapIndex].size > (uint64_t)1 << 30) I->unified_memory = 1;
     }

@@ -4,6 +4,8 @@
 # Uso: sh tools/tinymodel/qwen4exp_test.sh   (da raiz do repositorio, com ./katana compilado)
 D=$(mktemp -d); trap 'rm -rf "$D"' EXIT
 export KATANA_CPU=1
+# modo exato: o adiamento dos frios (padrao) muda a saida e as comparacoes com a referencia sao bit a bit
+export KATANA_MOE_DEFER=0
 fail=0
 chk() { ./katana q4check "$D/q4-00001-of-00002.gguf" "$D/ref.bin" 2>/dev/null | tail -1 | grep -q "q4check: OK"; }
 for c in "1 72" "2 72" "3 72" "4 9" "5 200"; do
@@ -67,6 +69,13 @@ if grep -q "shards: .* nao confere com o GGUF" "$D/gpu.out" && ! grep -q "direto
 then echo "so a parte 2 trocada (mesmo tamanho): shards recusados, ok"; else echo "so a parte 2 trocada: shards nao recusados (FALHOU)"; fail=1; fi
 rm -rf "$D/o"
 rm -rf "$D/q4-00001-of-00002.gguf.ktn"
+
+# adiamento dos frios no padrao (ligado; muda a saida, a regua dele e o codebench): na placa, com frios, tem que rodar ate
+# o fim com numeros finitos
+env -u KATANA_CPU -u KATANA_MOE_DEFER KATANA_EXPERT_MB=4 ./katana q4check "$D/q4-00001-of-00002.gguf" "$D/ref.bin" >"$D/gpu.out" 2>&1
+if ! grep -q "GPU: Vulkan" "$D/gpu.out"; then echo "sem placa: teste do adiamento padrao pulado, ok"
+elif grep -q "q4check: " "$D/gpu.out" && ! grep -q "nao finitos\|falha na execucao" "$D/gpu.out"; then echo "adiamento padrao na placa: ok"
+else echo "adiamento padrao na placa: FALHOU"; fail=1; fi
 # residual do lote na placa: sem KATANA_Q4_MVROWS os misturadores ficam no q4mv e o residual (X) fica na placa no lote todo
 env -u KATANA_CPU ./katana q4check "$D/q4-00001-of-00002.gguf" "$D/ref.bin" >"$D/gpu.out" 2>&1
 if ! grep -q "GPU: Vulkan" "$D/gpu.out"; then echo "sem placa: teste do residual do lote na placa pulado, ok"
