@@ -1226,6 +1226,7 @@ static int q4g_att_tok(Model *m, int l) {
     int ok = q4g_mv(&G->q, q4g.xn, q4g.qg, 0) && q4g_mv(&G->k, q4g.xn, q4g.kb, 0) && q4g_mv(&G->v, q4g.xn, q4g.vb, 0)
              && kvk_buf_copy(q4g.xa, 0, q4g.xn, 0, (size_t)d * 4);
     if (q4g.tmode == 1) {
+        QGT(QG_AQKV);
         const KvkBuf ab[15] = { q4g.qg, q4g.kb, q4g.vb, q4g.grid, q4g.grid, q4g.grid, G->kc, G->vc, q4g.att, q4g.dn.o,
                                 q4g.freq, G->qn, G->kn, q4g.meta, q4g.part };
         const struct { int base, ctx, hd, kvd, group, neox, has_bias, norm, d; float scale, eps; int chunk, nchunk, nrot, qst, gate; } ap =
@@ -1236,6 +1237,7 @@ static int q4g_att_tok(Model *m, int l) {
             const struct { int hd, nchunk; } rp2 = { hd, q4g.nchunk };
             ok = ok && kvk_dispatch(q4g.a1r, pb, 2, &rp2, sizeof rp2, (uint32_t)nh, 1, 1);
         }
+        QGT(QG_ACORE);
         return ok && q4g_mv(&G->o, q4g.dn.o, q4g.y, 0);
     }
     {   const KvkBuf io[12] = { q4g.q1, q4g.kb, q4g.vb, q4g.grid, q4g.grid, q4g.grid, G->kc, G->vc, q4g.freq, q4g.qg, G->qn, G->kn };
