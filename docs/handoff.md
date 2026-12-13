@@ -5,6 +5,33 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-13, layer order L0): counters say the gain account of the plan does not hold; L1 not done
+
+Step L0 of `docs/qwen4-layer-order-plan.md` (one code commit, not merged, not pushed). `vk_moe_n` keeps, per layer, a bitmap
+of the experts seen since the start of the prompt (`vk_ls_begin` at each `q4_forward` with n > 1) and the number of passes;
+`q4g_batch_stats` prints a line "ordem de camada (contagem)" with the distinct experts per layer after pass 1, 2, 4 and at
+the end (= uploads layer order would make). With `KATANA_Q4_PROF=2` (read from the environment, since `q4bench` overrides
+`q4_prof`) a `kvk_wait` before and after the resident dispatches times the card products. Same output: `rawlogits 1024`
+byte-identical to `aa45b60` (checksum 5471030.805162, same top-8); `qwen4exp_test.sh` green (card cases ran).
+
+Long prompt (q4bench, `L.txt` = first 11,000 bytes of `knowledge.md`, 3330 tokens, 3 prompts, `KATANA_Q4_PROF=2`):
+- distinct experts per layer: 163.1 after pass 1, 181.0 after 2, 204.8 after 4, 227.3 at the end (of 256): 9,092 uploads
+  per prompt (16 GB, 1.38 ms/token at 3.5 GB/s). This part of the account holds (plan: at most 10,240, 1.56 ms/token).
+- resident products on the card: 6.32 s for 601,683 pairs = 10.5 us per pair (about 45 pairs per resident dispatch, the
+  best case). All 8 x 40 pairs of a token on the card: about 3.4 ms/token, against 0.4-0.6 assumed by the plan. Today 92%
+  of the pairs already run on the card (2.94 M of 3.20 M), so this time is already spent today, hidden behind the CPU.
+- New account: today's expert phase about 6.3 ms/token (CPU cold 5.2 + final read 1.1); layer order about 3.4 (products,
+  uploads fully overlapped) to 4.8 (uploads serial on the same queue), plus 0.8 of residual trips and resident reload.
+  Net -0.7 to -2.1 ms/token at best (14.0 -> 13.3-11.9), not -2.2 to -3.8; and the arena experts would get ~10 pairs per
+  dispatch instead of ~45, so their cost per pair is likely above 10.5 us, which can eat the rest.
+- Decision (brief rule): stop before L1. Next lead, before any layer-order work: the expert product kernel itself
+  (10.5 us per pair is ~0.6 TFLOPS); if it gets several times faster, both today's path and layer order gain, and the
+  account can be redone with the L0 line (it stays in the stats).
+Speed in the run (not an A/B, other jobs on the machine): 63.9 / 60.0 / 58.9 tok/s, with the profiling waits.
+Qwen3.6 `bdiff 512 64`: the 512-token part has final argmax equal, but the command prints FAILED on the 64 greedy
+tokens, both on this branch (8/64) and on `aa45b60` built from scratch (23/64), with different router near-ties per run
+(28 vs 6): pre-existing and not caused by L0 (the counters do not touch Qwen3.6 output); worth a look on its own.
+
 ## Update (2026-12-13, W9 hook without waits + KV mirror cap)
 
 Two code commits on top of `8cf4ec9` (not merged, not pushed):
