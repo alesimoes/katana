@@ -377,3 +377,111 @@ Lossy items of 8.2 are not in this sequence; they wait for the owner.
   output with Qwen4 was not sampled.
 - The grammar query of 4.3 and the exact size of the Qwen4 DeltaNet state were not read in the code for this design.
 - The pending mismatch of the tool-result turn format on Qwen4 is unrelated and untouched.
+
+## 11. Step 0 results (measured 2026-12-13)
+
+Machine: RTX 3050 4 GB, mains power, every timing started with load below 1 (`tools/heavy.sh`). Code added for the
+probes: `KATANA_SPEC_PROBE=1` counters in `vk_moe_ffn_x` (one-token path, both models), `katana coldprobe <model>`
+(`src/engine/spectime.c`), an `xK` section at the end of `katana q4gpu` (`mv_q8_x{2,4,8}`, `q4mv_x{2,4,8}`; the K = 1
+SPIR-V of every `mv_*` and `q4mv` is byte-identical to before; the wide BF16 `mv_*` products have no `xK` variant and
+are dispatched K times, so card(K) is slightly pessimistic), and the offline replay `tools/specreplay/replay.py`.
+Texts: the 7 of 7.3 (1 copy of `src/agent/devtools.c` + one function, 2 Edit tool call over `src/agent/jobs.c`,
+3 rewrite of three functions of `src/app/update.c`, 4 new code, 5 prose EN, 6 prose PT, 7 question over 3390 tokens of
+`docs/knowledge.md` with quotes); plain runs, temperature 0, drafts off.
+
+### 11.1 Batch path (`katana spectime`, item 1): much worse than the assumed 0.65 B + 0.35
+
+| model | B=1 | B=2 | B=3 | B=5 | B=9 |
+|---|---|---|---|---|---|
+| Qwen4 (median of 9, two sessions) | 34.8-35.3 ms | 5.7-6.4x | 7.5-7.9x | 10.3-11.2x | 13.5-15.2x |
+| Qwen3.6 (second session; the first was noisy, B=1 median 179 ms) | 43.5 ms | 3.60x | 4.45x | 5.65x | 7.72x |
+
+A 2-position pass through `q4_forward`'s batch costs 6 plain tokens on Qwen4. Verifying through the batch path is
+ruled out at any acceptance (replay: 1.00x on every text, the policy never drafts).
+
+### 11.2 Card cost of K positions (`katana q4gpu`, `xK` probe, Qwen4)
+
+Dense chain without attention, experts or CPU routing; products with weights read once for K inputs, per-position
+parts (mixers, DeltaNet step, writes) dispatched K times; head separate.
+
+| K | products | per-position parts | head | sum | ratio |
+|---|---|---|---|---|---|
+| 1 | 12.90 ms | 1.51 | 3.10 | 17.51 | 1.00 |
+| 2 | 16.34 | 2.92 | 3.13 | 22.39 | 1.28 |
+| 4 | 25.12 | 5.76 | 4.55 | 35.43 | 2.02 |
+| 8 | 50.32 | 11.38 | 8.71 | 70.41 | 4.02 |
+
+The products are not bandwidth-free from K = 2 on: +3.4 ms at K = 2 and almost linear from K = 4 (the Q8_0 kernels
+become compute bound on this card much earlier than the 575 G/s estimate of 3.3). Adding attention per position
+(3.3 ms) and hot experts ((K - 1) x 2.5 x (1 - s)): card(2) about 34 ms, card(4) about 58, card(8) about 111
+(design estimate was 28-32 / 36-45 / 52-70).
+
+### 11.3 Cold experts shared by neighbouring tokens (item 2)
+
+s = share of cold picks that an aligned window of K tokens opens only once (1 - distinct / picks), all layers:
+
+| text | Qwen4 s(2) / s(4) / s(8) | Qwen4 slot hit rate | Qwen3.6 s(2) / s(4) / s(8) | Qwen3.6 hit rate |
+|---|---|---|---|---|
+| 1 copy | 10.6 / 22.4 / 35.2% | 32.5% | 8.0 / 16.9 / 27.6% | 32.6% |
+| 2 edit | 9.1 / 19.2 / 31.6% | 25.4% | 8.6 / 18.8 / 31.0% | 33.7% |
+| 3 rewrite | 13.2 / 25.2 / 37.5% | 30.6% | 10.2 / 19.8 / 30.0% | 39.9% |
+| 4 new code | 13.9 / 27.2 / 40.4% | 34.2% | 10.2 / 20.9 / 33.3% | 40.8% |
+| 5 prose EN | 15.8 / 28.7 / 40.9% | 36.2% | 12.1 / 22.5 / 34.2% | 45.5% |
+| 6 prose PT | 16.8 / 30.2 / 42.2% | 48.9% | 13.8 / 24.1 / 34.0% | 56.2% |
+| 7 long context | 12.4 / 24.2 / 36.6% | 25.0% | 10.0 / 20.0 / 30.7% | 30.3% |
+
+Per-layer hit rate on Qwen4 copy ranges from 23% to 51%. Inside the design range (10-25%) for K = 2-4.
+
+### 11.4 CPU cold kernel (`katana coldprobe`)
+
+Q4_K experts (Qwen3.6: Q5_K down), 8 threads of the pool, page-cache resident, alternating order:
+
+| experts per call | Qwen4 kernel | plain read | kernel / read | Qwen3.6 kernel | plain read | kernel / read |
+|---|---|---|---|---|---|---|
+| 1 | 67.9 us, 26.1 GB/s | 38.4 GB/s | 1.48x | 74.5 us, 25.7 GB/s | 35.0 GB/s | 1.37x |
+| 4 | 61.7 us, 28.7 GB/s | 35.5 GB/s | 1.24x | 86.3 us, 22.1 GB/s | 39.1 GB/s | 1.76x |
+| 8 | 92.2 us, 19.2 GB/s | 33.9 GB/s | 1.77x | 72.3 us, 26.4 GB/s | 38.6 GB/s | 1.46x |
+| 16 | 97.0 us, 18.2 GB/s | 34.6 GB/s | 1.89x | 82.6 us, 23.1 GB/s | 37.6 GB/s | 1.62x |
+
+The kernel runs 25-90% slower than reading the same bytes, so the 8.1 item has room (the plain read is the floor,
+about 50 us per expert). On Qwen4 the cost per expert grows with experts per call (62 -> 97 us from 4 to 16), which
+hurts exactly the wide passes: a K-pass has about 5.4 x K x (1 - s) cold experts per layer.
+
+### 11.5 Cost of a K-wide pass used for the gate
+
+pass(K) = max(card(K), colds(K)) + 4 ms, colds(K) = 217 x K x (1 - s(K)) x cost per expert at that call size (copy
+s, 11.4 kernel): colds 36 / 65 / 109 ms for K = 2 / 4 / 8. Both sides grow about the same, so
+**C(2) = 1.38, C(3) = 1.94, C(4) = 2.21, C(6) = 3.3, C(8) = 4.15** (design central: 1.2 / - / 1.8 / - / 3.4; the
+measured numbers are at or beyond the pessimistic column). Not measured: a real `xK` attention, hot experts and
+routing for K positions; Qwen3.6 replay uses the same C(K) (its card part is smaller, its colds larger).
+
+### 11.6 Offline acceptance (item 3, `tools/specreplay/replay.py`)
+
+Acceptance of the first draft token (K = 2 fixed), by text, Qwen4: copy 98%, edit 98%, rewrite 43%, new code 53%,
+prose EN 0/4 drafts, prose PT 0/1, long context 75%. On copy and edit almost every draft comes from the 16+ bucket at
+99-100%; on rewrite the matches are short (buckets 3 and 4-7 at 40-45%) because the model renames and reorders.
+
+Predicted speedup with the 4.2 policy and the measured C(K) (miss cost 0.1):
+
+| text | Qwen4 | tokens served by drafts | Qwen3.6 | tokens served by drafts |
+|---|---|---|---|---|
+| 1 copy | **1.77x** | 80% | 1.78x | 80% |
+| 2 edit | **1.76x** | 80% | 1.39x | 55% |
+| 3 rewrite | **1.00x** | 2% | 1.01x | 4% |
+| 4 new code | 1.01x | 5% | 1.03x | 7% |
+| 5 / 6 prose | 1.00x / 1.00x | 0% | 1.00x / 1.00x | 0% |
+| 7 long context | 1.17x | 31% | 1.37x | 51% |
+
+With the design's central C(K) instead (1.2 / 1.5 / 1.8 / 2.6 / 3.4) Qwen4 would read 2.13 / 2.17 / 1.02x on texts 1-3;
+the rewrite stays at 1.0x with any of the costs. Learned table of 4.4 (3-token context, leave-one-out over the other 6
+texts): no change on any text (at most +2 drafted tokens); with this little data it says nothing either way.
+
+### 11.7 Gate verdict: not passed as written
+
+The gate asks for at least 1.2x on texts 1, 2 and 3. Measured prediction: **copy 1.77x and edit 1.76x pass with
+margin, rewrite 1.00x fails** (short matches at about 43% acceptance do not pay a C(2) of 1.38; even K = 2 forced on
+every match gives 1.00x). The batch-path route fails on all texts. Expected gain in tok/s for Qwen4 short (36.0):
+copy and agent edit turns about 60-64 tok/s, rewrite, new code and prose unchanged, long-context quoting about +17%.
+Whether to build step 1 for copy/edit only is the owner's call; the numbers say the K-wide pass is worth it only where
+the output repeats the context verbatim, and that the cold kernel (11.4) and the `xK` products (11.2, compute bound)
+are the two costs that decide C(K).

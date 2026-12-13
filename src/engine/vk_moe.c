@@ -174,6 +174,62 @@ static void vk_defer_stat(Model *m, KvkBuf out, int l, const int *cpu_j, int n_c
             sqrt(nc), sqrt(nx), np > 0 && nc > 0 ? dp / sqrt(np * nc) : 0.0);
     memcpy(pv, cd, (size_t)d * sizeof(float));
 }
+/* sonda da etapa 0 do plano de geracao (KATANA_SPEC_PROBE=1): quantos frios de tokens vizinhos coincidem (o que uma
+   passada de K posicoes abriria uma vez so) e acerto das vagas por camada. So o caminho de um token; imprime no fim */
+static int vk_sp_on = -1;
+static int vk_sp_L;
+static long *vk_sp_hit, *vk_sp_use, *vk_sp_tok;      /* por camada */
+static long vk_sp_pick[3], vk_sp_dist[3], vk_sp_prev[3], vk_sp_prevn;      /* K = 2, 4, 8 */
+static uint64_t *vk_sp_win, *vk_sp_ring;           /* uniao da janela alinhada (camada, K) e frios dos ultimos 8 tokens */
+static void vk_sp_print(void) {
+    static const int Ks[3] = { 2, 4, 8 };
+    long h = 0, u = 0;
+    for (int l = 0; l < vk_sp_L; l++) { h += vk_sp_hit[l]; u += vk_sp_use[l]; }
+    fprintf(stderr, "[sonda frios] tokens %ld, usos %ld, acerto nas vagas %.1f%%\n", vk_sp_L ? vk_sp_tok[vk_sp_L - 1] : 0, u, u ? 100.0 * h / u : 0.0);
+    for (int k = 0; k < 3; k++)
+        fprintf(stderr, "[sonda frios] K=%d: frios %ld, distintos %ld, compartilhados s=%.1f%% | frio de t tambem frio em t-1..t-%d: %.1f%%\n", Ks[k],
+                vk_sp_pick[k], vk_sp_dist[k], vk_sp_pick[k] ? 100.0 * (1.0 - (double)vk_sp_dist[k] / vk_sp_pick[k]) : 0.0, Ks[k] - 1,
+                vk_sp_prevn ? 100.0 * vk_sp_prev[k] / vk_sp_prevn : 0.0);
+    fprintf(stderr, "[sonda frios] acerto por camada (%%):");
+    for (int l = 0; l < vk_sp_L; l++) if (vk_sp_use[l]) fprintf(stderr, " %d:%.0f", l, 100.0 * vk_sp_hit[l] / vk_sp_use[l]);
+    fprintf(stderr, "\n");
+}
+static void vk_sp_count(const Model *m, int l, const int *ce, int nc, int nh) {
+    static const int Ks[3] = { 2, 4, 8 };
+    if (vk_sp_on < 0) {
+        vk_sp_on = getenv("KATANA_SPEC_PROBE") && m->cfg.n_expert <= 256;
+        if (!vk_sp_on) return;
+        vk_sp_L = m->cfg.n_layers;
+        vk_sp_hit = xalloc(vk_sp_L, sizeof(long)); vk_sp_use = xalloc(vk_sp_L, sizeof(long)); vk_sp_tok = xalloc(vk_sp_L, sizeof(long));
+        vk_sp_win = xalloc((size_t)vk_sp_L * 3 * 4, sizeof(uint64_t)); vk_sp_ring = xalloc((size_t)vk_sp_L * 32, sizeof(uint64_t));
+        memset(vk_sp_hit, 0, vk_sp_L * sizeof(long)); memset(vk_sp_use, 0, vk_sp_L * sizeof(long)); memset(vk_sp_tok, 0, vk_sp_L * sizeof(long));
+        memset(vk_sp_ring, 0, (size_t)vk_sp_L * 32 * sizeof(uint64_t));
+        atexit(vk_sp_print);
+    }
+    if (!vk_sp_on) return;
+    const long t = vk_sp_tok[l]++;
+    vk_sp_hit[l] += nh; vk_sp_use[l] += nh + nc;
+    uint64_t *rg = vk_sp_ring + (size_t)l * 32, cur[4] = { 0 };
+    for (int i = 0; i < nc; i++) cur[ce[i] >> 6] |= 1ull << (ce[i] & 63);
+    for (int k = 0; k < 3; k++) {
+        uint64_t *w = vk_sp_win + ((size_t)l * 3 + k) * 4;
+        if (t % Ks[k] == 0) memset(w, 0, 4 * sizeof(uint64_t));
+        for (int i = 0; i < nc; i++) {
+            const int e = ce[i];
+            vk_sp_pick[k]++;
+            if (!((w[e >> 6] >> (e & 63)) & 1)) { vk_sp_dist[k]++; w[e >> 6] |= 1ull << (e & 63); }
+        }
+        if (t >= 7)
+            for (int i = 0; i < nc; i++) {
+                const int e = ce[i];
+                int f = 0;
+                for (int j = 1; j < Ks[k] && !f; j++) f = (int)((rg[((t - j) & 7) * 4 + (e >> 6)] >> (e & 63)) & 1);
+                vk_sp_prev[k] += f;
+            }
+    }
+    if (t >= 7) vk_sp_prevn += nc;
+    memcpy(rg + (t & 7) * 4, cur, sizeof cur);
+}
 static void vk_moe_ffn(Model *m, const Layer *L, int l) { const KvkBuf z = { 0 }; vk_moe_ffn_x(m, L, l, vkg.xn, vkg.x, 1, z); }
 static void vk_moe_ffn_x(Model *m, const Layer *L, int l, KvkBuf in, KvkBuf out, int acc, KvkBuf nnorm) {
     const Config *c = &m->cfg;
@@ -214,6 +270,7 @@ static void vk_moe_ffn_x(Model *m, const Layer *L, int l, KvkBuf in, KvkBuf out,
         if (v >= 0) { st[v] = tick; hit_j[nh] = j; hit_v[nh++] = v; }
         else { cpu_e[n_cpu] = e; cpu_j[n_cpu++] = j; }
     }
+    if (vk_sp_on) vk_sp_count(m, l, cpu_e, n_cpu, nh);
     const uint32_t kg = gpu_kind(&L->eg[0]), kd = gpu_kind(&L->ed[0]);
     int ok = 1;
     VK_TP(VT_ROUTE);

@@ -1234,8 +1234,15 @@ static int run_main(int argc, char **argv) {
     gpu.debug = getenv("KATANA_DEBUG") != NULL;
     if (argc >= 4 && strcmp(argv[1], "spectime") == 0) {       /* custo da passada em lote em relacao a um token */
         Model m; memset(&m, 0, sizeof m);
+        perfil_apply(argv[2], 0);      /* mesmo perfil do uso real */
         load_model(&m, argv[2]);
         return spec_time(&m, argv[3], argc > 4 ? atoi(argv[4]) : 7);
+    }
+    if (argc == 3 && strcmp(argv[1], "coldprobe") == 0) {     /* GB/s do kernel dos frios contra leitura simples */
+        Model m; memset(&m, 0, sizeof m);
+        perfil_apply(argv[2], 0);      /* mesmo perfil do uso real */
+        load_model(&m, argv[2]);
+        return cold_probe(&m);
     }
     if (argc >= 3 && strcmp(argv[1], "bench") == 0) {
         Model m; memset(&m, 0, sizeof m);

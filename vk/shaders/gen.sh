@@ -5,6 +5,8 @@ G=/c/source/katana/ref/vk/glslang/bin/glslang.exe
 [ -x "$G" ] || G=$(command -v glslang || command -v glslangValidator)
 # qwen4exp: produto de um token nos formatos do GGUF, mixers do residual, n-gramas (q4ple), chave do bloco do indice (q4ikey), passo do DeltaNet com portao sigmoide
 for n in q4mv q4hc q4fin q4ple q4ikey tr32; do $G -V --target-env vulkan1.2 --vn ${n}_spv -o ${n}.h ${n}.comp || exit 1; done
+# sonda xK (etapa 0 do plano de geracao): mesmos pesos lidos uma vez para 2, 4 ou 8 entradas
+for k in 2 4 8; do for n in q4mv mv_q8; do $G -V --target-env vulkan1.2 -DNX=$k --vn ${n}_x${k}_spv -o ${n}_x${k}.h ${n}.comp || exit 1; done; done
 $G -V --target-env vulkan1.2 -DGSIG --vn dn_step_sig_spv -o dn_step_sig.h dn_step.comp || exit 1
 $G -V --target-env vulkan1.2 -DGSIG --vn dn_seq_sig_spv -o dn_seq_sig.h dn_seq.comp || exit 1
 for n in mv_f32 mv_bf16 mv_q8 mv_q4k mv_q5k mv_q6k mv_q2k mv_q51 rms_wg moe_sum moe_sum_rms moe_router lr_a lr_b; do
