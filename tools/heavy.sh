@@ -5,6 +5,9 @@
 #    disputar RAM, placa e CPU nem sair com medida contaminada. KATANA_HEAVY_SHARE=1 roda junto assim mesmo;
 #  - num cgroup proprio (systemd-run --user --scope) com teto de memoria = RAM total menos uma reserva.
 # Se o processo passar do teto, o kernel mata so ele, nunca o terminal nem quem o chamou.
+# O teto nao cobre o systemd-oomd, que mata por pressao de memoria (50% por 20 s no user@) e pode escolher o terminal.
+# Por isso uma vigia mata o teste antes, quando a pressao passa de KATANA_HEAVY_PSI (padrao 30, "full avg10" em %);
+# sai com 137 e avisa. Se a pressao subir muito rapido, o oomd ainda pode agir primeiro.
 # KATANA_HEAVY_RESERVE_MB: RAM deixada para o resto do sistema (padrao 10240).
 # Dentro de outro heavy.sh (KATANA_HEAVY=1) so executa o comando: a trava e o teto ja valem.
 set -u
@@ -28,7 +31,26 @@ fi
 
 export KATANA_HEAVY=1
 if command -v systemd-run >/dev/null && systemd-run --user --scope --quiet --collect true 2>/dev/null; then
-    exec systemd-run --user --scope --quiet --collect -p MemoryMax=${max}M -p MemorySwapMax=2G -- "$@"
+    unit=katana-heavy-$$
+    # o mesmo arquivo que o oomd olha; sem ele, a pressao da maquina toda
+    psi=/sys/fs/cgroup/user.slice/user-$(id -u).slice/user@$(id -u).service/memory.pressure
+    [ -r "$psi" ] || psi=/proc/pressure/memory
+    if [ -r "$psi" ]; then
+        limit=${KATANA_HEAVY_PSI:-30}
+        # vigia fora do cgroup do teste, sem a trava (9>&-); acaba quando o teste (mesmo PID, pelo exec) acaba
+        (
+            while state=$(awk '{print $3}' /proc/$$/stat 2>/dev/null) && [ -n "$state" ] && [ "$state" != Z ]; do
+                now=$(awk '/^full /{split($2, a, "="); print a[2]}' "$psi")
+                if awk -v n="${now:-0}" -v l="$limit" 'BEGIN{exit !(n+0 > l+0)}' &&
+                    systemctl --user kill --signal=SIGKILL $unit.scope 2>/dev/null; then
+                    echo "heavy: pressao de memoria em ${now}% (limite ${limit}%); teste encerrado para o oomd nao matar o terminal" >&2
+                    break
+                fi
+                sleep 2
+            done
+        ) 9>&- </dev/null >/dev/null &
+    fi
+    exec systemd-run --user --scope --quiet --collect --unit=$unit -p MemoryMax=${max}M -p MemorySwapMax=2G -- "$@"
 fi
 # sem systemd: so a trava (um teto de memoria virtual nao serve, o mmap do modelo passa dele); avisa e segue
 echo "heavy: systemd-run indisponivel, rodando so com a trava" >&2

@@ -83,6 +83,51 @@ static int qtest_known(void) {
         printf("Mamba-2: recorrencia de producao x formula em double (5 passos, 3 cabecas): maior diferenca %.2e: %s\n", d, d < 1e-4 ? "OK" : "FALHOU");
         if (d >= 1e-4) bad |= 256;
     }
+    {   /* KATANA_DENSE6: dense_requant (Q8_0 -> Q6_K e BF16 -> Q8_0) em pesos gaussianos sinteticos; produto
+           float da copia contra o double dos pesos desquantizados da copia, e erro relativo dos pesos */
+        enum { R = 64, C = 512 };
+        float *w = xalloc((size_t)R * C, sizeof(float)), *x = xalloc(C, sizeof(float)), *g = xalloc(C, sizeof(float));
+        uint32_t s = 12345u;
+        for (size_t i = 0; i < (size_t)R * C + C; i++) {   /* Box-Muller */
+            s = s * 1103515245u + 12345u; const double u1 = ((s >> 8) + 1.0) / 16777217.0;
+            s = s * 1103515245u + 12345u; const double u2 = (s >> 8) / 16777216.0;
+            const float v = (float)(sqrt(-2.0 * log(u1)) * cos(6.283185307179586 * u2));
+            if (i < (size_t)R * C) w[i] = v * 0.02f; else x[i - (size_t)R * C] = v;
+        }
+        static const struct { uint32_t from; const char *name; double lim; } K[2] = {
+            { T_Q8_0, "blk.0.ssm_out.weight", 0.03 }, { T_BF16, "blk.0.hc_ffn_up.weight", 0.01 } };
+        const int keep = g_dense6;
+        g_dense6 = 63;
+        for (int k = 0; k < 2; k++) {
+            const size_t ss = qbytes(K[k].from, C);
+            uint8_t *src = xalloc((size_t)R * ss, 1);
+            for (int r = 0; r < R; r++) {
+                if (K[k].from == T_BF16) for (int j = 0; j < C; j++) { uint32_t u; memcpy(&u, &w[(size_t)r * C + j], 4); const uint16_t h = (uint16_t)((u + 0x7FFF + ((u >> 16) & 1)) >> 16); memcpy(src + (size_t)r * ss + 2 * j, &h, 2); }
+                else enc_block(K[k].from, w + (size_t)r * C, src + (size_t)r * ss, C);
+            }
+            Mat W = {0}; W.q = src; W.type = K[k].from; W.stride = ss;
+            dense_requant(&W, K[k].name, R, C);
+            double e2 = 0, w2 = 0, pe = 0;
+            for (int r = 0; r < R && W.type != K[k].from; r++) {
+                dequant(W.type, W.q + (size_t)r * W.stride, g, C);
+                double ref = 0, m = 0;
+                for (int j = 0; j < C; j++) { const double d = (double)g[j] - w[(size_t)r * C + j]; e2 += d * d; w2 += (double)w[(size_t)r * C + j] * w[(size_t)r * C + j]; ref += (double)g[j] * x[j]; m += fabs((double)g[j] * x[j]); }
+                const uint8_t *qr = W.q + (size_t)r * W.stride;     /* produto float do tipo (a via inteira pede x quantizado antes) */
+                const double e = fabs((W.type == T_Q6_K ? dot_q6k(qr, x, C) : dot_q8(qr, x, C)) - ref) / (m > 0 ? m : 1);
+                if (e > pe) pe = e;
+            }
+            const double rel = sqrt(e2 / (w2 > 0 ? w2 : 1));
+            const int ok = W.type != K[k].from && rel < K[k].lim && pe < 1e-4;
+            printf("dense6 %s -> %s: erro rel. dos pesos %.3f%%, produto x double %.2e: %s\n", K[k].from == T_BF16 ? "BF16" : "Q8_0",
+                   W.type == T_Q6_K ? "Q6_K" : W.type == T_Q8_0 ? "Q8_0" : "nao convertido", 100.0 * rel, pe, ok ? "OK" : "FALHOU");
+            if (!ok) bad |= 512;
+            if ((const uint8_t *)W.q != src) free((void *)W.q);
+            free(src);
+        }
+        g_dense6 = keep;
+        memset(d6_st, 0, sizeof d6_st);
+        free(w); free(x); free(g);
+    }
     return bad;
 }
 

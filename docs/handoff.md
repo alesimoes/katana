@@ -177,6 +177,50 @@ Speed (q4bench, A/B values, 3 alternated rounds vs a main binary, mains, load < 
   Checks after the merge: build, `qwen4exp_test.sh` green, `rawlogits 1024` byte-identical to main (5471030.805162);
   `q4bdiff` exact 512 on the current `docs/handoff.md` reports FALHOU (1 token-layer over the bound at layer 23) with
   output identical to the main binary on the same text, so the failure is pre-existing and not from this change.
+## Update (2026-12-13, fused resident expert product: step 0 only, stopped by the brief rule)
+
+One code commit (not merged, not pushed): `KATANA_Q4_PROF=3` adds a `kvk_wait` after each of the 4 resident dispatches of
+`vk_moe_slot_run` (gath32, glu gx, down xs, scat) and prints per-dispatch totals, dispatch count and zero columns of the
+partial tiles on the "ordem de camada" line. Off by default (no output change; `qwen4exp_test.sh` green).
+
+Measured (q4bench long, `L.txt` 3330 tokens, 3 prompts, `KATANA_Q4_PROF=3`, load 4-6 from other jobs, heat restored):
+11,979 resident slot runs (47,916 dispatches), 601,683 pairs (~50 per slot run); isolated per slot run: gath 27.8 us,
+glu 445.9 us, down 98.4 us, scat 34.1 us; glu+down 544 us. Zero columns: glu 156,237, down 223,821 (~13 / ~19 per slot run).
+Total resident time 7.27 s (12.1 us per pair, with the extra waits).
+
+Decision (brief rule: glu+down <= 300 us per slot go on, ~450 us stop): the time is in the products themselves, not in
+dispatch count, barriers or partial tiles, so fusing the slots into one dispatch (step 1) was not implemented. Not
+measured, inference only: glu takes 4.5x the down time for 2x the work, so the precise glu tile (`gx` 64x32, 2x2
+subgroups, weight and activation in high + residual = 3 MMA streams, fp32 activation load and split per tile) is the
+first suspect; a kernel-level look at the glu variant (occupancy, shared memory of `buf_w`/`buf_r`, register pressure of
+`acc`/`acl`) is the next lead before any fusion.
+
+## Update (2026-12-13, layer order L0): counters say the gain account of the plan does not hold; L1 not done
+
+Step L0 of `docs/qwen4-layer-order-plan.md` (one code commit, not merged, not pushed). `vk_moe_n` keeps, per layer, a bitmap
+of the experts seen since the start of the prompt (`vk_ls_begin` at each `q4_forward` with n > 1) and the number of passes;
+`q4g_batch_stats` prints a line "ordem de camada (contagem)" with the distinct experts per layer after pass 1, 2, 4 and at
+the end (= uploads layer order would make). With `KATANA_Q4_PROF=2` (read from the environment, since `q4bench` overrides
+`q4_prof`) a `kvk_wait` before and after the resident dispatches times the card products. Same output: `rawlogits 1024`
+byte-identical to `aa45b60` (checksum 5471030.805162, same top-8); `qwen4exp_test.sh` green (card cases ran).
+
+Long prompt (q4bench, `L.txt` = first 11,000 bytes of `knowledge.md`, 3330 tokens, 3 prompts, `KATANA_Q4_PROF=2`):
+- distinct experts per layer: 163.1 after pass 1, 181.0 after 2, 204.8 after 4, 227.3 at the end (of 256): 9,092 uploads
+  per prompt (16 GB, 1.38 ms/token at 3.5 GB/s). This part of the account holds (plan: at most 10,240, 1.56 ms/token).
+- resident products on the card: 6.32 s for 601,683 pairs = 10.5 us per pair (about 45 pairs per resident dispatch, the
+  best case). All 8 x 40 pairs of a token on the card: about 3.4 ms/token, against 0.4-0.6 assumed by the plan. Today 92%
+  of the pairs already run on the card (2.94 M of 3.20 M), so this time is already spent today, hidden behind the CPU.
+- New account: today's expert phase about 6.3 ms/token (CPU cold 5.2 + final read 1.1); layer order about 3.4 (products,
+  uploads fully overlapped) to 4.8 (uploads serial on the same queue), plus 0.8 of residual trips and resident reload.
+  Net -0.7 to -2.1 ms/token at best (14.0 -> 13.3-11.9), not -2.2 to -3.8; and the arena experts would get ~10 pairs per
+  dispatch instead of ~45, so their cost per pair is likely above 10.5 us, which can eat the rest.
+- Decision (brief rule): stop before L1. Next lead, before any layer-order work: the expert product kernel itself
+  (10.5 us per pair is ~0.6 TFLOPS); if it gets several times faster, both today's path and layer order gain, and the
+  account can be redone with the L0 line (it stays in the stats).
+Speed in the run (not an A/B, other jobs on the machine): 63.9 / 60.0 / 58.9 tok/s, with the profiling waits.
+Qwen3.6 `bdiff 512 64`: the 512-token part has final argmax equal, but the command prints FAILED on the 64 greedy
+tokens, both on this branch (8/64) and on `aa45b60` built from scratch (23/64), with different router near-ties per run
+(28 vs 6): pre-existing and not caused by L0 (the counters do not touch Qwen3.6 output); worth a look on its own.
 
 ## Update (2026-12-13, W9 hook without waits + KV mirror cap)
 
