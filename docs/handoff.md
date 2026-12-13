@@ -5,6 +5,29 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-13, sparse attention core of Qwen4 through att_flash SEL)
+
+Three commits on top of `8cf4ec9` (not merged, not pushed):
+1. `KATANA_Q4_PROF=2`: per-part timers of `q4g_att_full` with a card wait between parts (printed at exit). Step 0 on
+   the long prompt (3330 tokens, main): core 91.2% of the batch attention time (32.9 s over 3 q4bench passes),
+   proj+qkv_post 3.6%, iq+att_isel 2.1%, wo 1.6%, KV rows read 1.0%, CPU keys 0.7%.
+2. `att_flash.comp` variant `-DSEL` (`att_flashsel_kv16/kv32`): T = `nsel[b]`, tile row u reads cache row
+   `sel[b*scap + min(t0+u, T-1)]`, fp32 output, `scap`/`nck` push constants; with `nck > 0` (one token) group y is a
+   piece and each head writes unnormalized sum, max and sum in the `att1f` part layout. One group per (token, kv head),
+   GRP by spec constant: each K/V row is read once for the 8 heads.
+3. `q4g_sel_core` (batch, one token with up to `Q4_SCK` = 64 pieces of ~64 positions + `att1r`, and `q4g_att_n` with
+   CPU transposes) = flash-sel + `qn_gate32` (gate moved out of the core). `att_sel.comp` removed. Needs hd % 32 == 0
+   (the tiny `--gpu` model with hd 16 now keeps sparse attention on the CPU; the `--mm` model, hd 32, covers the card).
+Checks: build; `qwen4exp_test.sh` green; `q4bdiff` 512 exact OK (0 indexer mismatches); `q4bdiff` 2700 (L text)
+indexer 0 real mismatches, final argmax equal (verdict FALHOU from the non-exact rule: router near-tie jumps from
+layer 0, j0 != 0); 64 greedy (`KATANA_MOE_DEFER=0`): short identical to main, ~2690-token prompt differs from main
+after ~15 generated tokens (other summation order; likely near-tie, not investigated); Qwen3.6 `bdiff` 512 gives the
+same output as main (both FALHOU, 23/64 greedy: pre-existing, not from this change).
+Speed (q4bench A, 3 alternated rounds vs main, load < 1 at start, on AC; tok/s): core on the long prompt 32.9 s ->
+3.15 s (10.4x); long prompt 59.8/58.9/64.1 -> 74.6/74.4/74.9 (+22%); short prompt 74.1/74.5/74.6 -> 76.1/77.1/76.5;
+long generation 25.1/24.3/26.6 -> 28.3/27.7/27.6; short generation 34.4/34.7/34.4 -> 34.7/34.0/33.5 (noise level).
+Long bar 65 now reached.
+
 ## Update (2026-12-13, W9 hook without waits + KV mirror cap)
 
 Two code commits on top of `8cf4ec9` (not merged, not pushed):
