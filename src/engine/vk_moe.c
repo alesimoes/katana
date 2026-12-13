@@ -376,6 +376,9 @@ static const float *vk_moe_lgh;
 /* qwen4exp (camadas na CPU): a entrada dos especialistas vem pronta da CPU [B][d] (a leitura dos ramos ja normaliza); sobe
    como esta, sem a norma na GPU nem a leitura de volta. Junto: vk_moe_out, vk_moe_lgh e, se quiser, vk_moe_cold_fn */
 static const float *vk_moe_xin;
+/* com vk_moe_xin: a entrada transposta ja esta em vkbm.xf (o modelo a transpos na placa antes de uma leitura que esvaziou a
+   fila) e mo ja foi zerado; nao sobe nem espera. Vale para uma chamada do vk_moe_n */
+static int vk_moe_xon;
 /* frios do lote pela conta do proprio modelo em vez do moe_cpu_multi: nc pares (especialista ce, token cb, peso cw);
    grava a soma pesada em xc [d][B], ja zerado. yield: chamar entre partes do trabalho (sobe as temporarias ja lidas) */
 static void (*vk_moe_cold_fn)(Model *m, const Layer *L, int l, int B, const int *ce, const int *cb, const float *cw, int nc, float *xc,
@@ -678,10 +681,11 @@ static void vk_moe_n(Model *m, const Layer *L, int l, int B) {
     uint64_t *st = gx.stamp + (size_t)l * gx.S;
     const struct { int n; float eps; int B; } rp = { d, c->eps, B };
     int ok = 1;
-    const int xin = vk_moe_xin != NULL, sh = vk_moe_sh_n(m, L);
-    if (xin) {      /* entrada pronta na CPU: sobe transposta; vkb.xT fica com ela como ficaria com a leitura */
+    const int xin = vk_moe_xin != NULL, sh = vk_moe_sh_n(m, L), xon = xin && vk_moe_xon;
+    vk_moe_xon = 0;
+    if (xin) {      /* entrada pronta na CPU: sobe transposta (se ainda nao esta na placa); vkb.xT fica com ela como ficaria com a leitura */
         tr_n(vkb.xT, vk_moe_xin, d, B);
-        ok &= kvk_buf_write_q(vkbm.xf, 0, vkb.xT, (size_t)d * B * sizeof(float));
+        if (!xon) ok &= kvk_buf_write_q(vkbm.xf, 0, vkb.xT, (size_t)d * B * sizeof(float));
     } else {
         const KvkBuf rb[3] = { vkb.x, vkg.fn[l], vkbm.xf };
         ok &= kvk_dispatch(vkbm.rms32, rb, 3, &rp, sizeof rp, (uint32_t)((B + 7) / 8), 1, 1);
@@ -694,7 +698,7 @@ static void vk_moe_n(Model *m, const Layer *L, int l, int B) {
     const double tb = now_sec();
     vkbm.t_rd += tb - ta;
     /* com xin nao houve leitura: espera a fila (a subida da entrada e o que o modelo enfileirou antes) para a regra abaixo valer */
-    if (xin && gx.loader && !kvk_wait()) die("falha na execucao em Vulkan (MoE do lote)");
+    if (xin && !xon && gx.loader && !kvk_wait()) die("falha na execucao em Vulkan (MoE do lote)");
     if (gx.loader) loader_install(m);       /* fila vazia: as vagas podem ser reescritas */
     const uint64_t tick = ++gx.clock;
     int np = 0, nc = 0;

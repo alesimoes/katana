@@ -29,9 +29,14 @@ static struct {
     /* DeltaNet do lote na placa (bdn): qkv/z/ab/saida transpostos [linha][B], recorrencia exata dn_seq (portao sigmoide) e
        anel da convolucao pelo dn_cstate, sobre o mesmo estado da geracao (q4g.dn.st/ring) */
     /* residual do lote na placa (bres): X [B][R*d] fica em bX entre as camadas; misturadores pelo q4hc com um token por grupo
-       y; down+inject pelo q4mv em lote; up pelo vk_mm_p (transpostas tr32) ou pelo q4mv; so a entrada do bloco (bXb) desce e
-       a saida do bloco (bY) sobe */
+       y; down+inject pelo q4mv em lote; up pelo vk_mm_p (transpostas tr32) ou pelo q4mv; a entrada do bloco (bXb) desce
+       so quando a CPU precisa dela (atencao, feed-forward) e a saida do bloco vai ao misturador pelo q4g_tr quando ja esta na
+       placa (senao sobe em bY) */
     int bres; size_t rbytes, win, wout, bwsz; long nb_xk; long nb_res; KvkBuf bX, bN, bDN, bDNc, bU, bXb, bY; KvkPipe tr;
+    /* cadeia densa sem idas e voltas: xbon = bXb tem a entrada do bloco corrente; yon = a saida do bloco ja esta em bU [B][d]
+       (o q4g_hcw_n nao sobe Y); contadores: blocos DeltaNet sem a entrada descer, saidas que ficaram na placa, roteadores
+       junto da leitura do feed-forward */
+    int xbon, yon; long nb_dnx, nb_yon, nb_rtx;
     long nb_dn, nb_mv; int bx, xcols, xrows; KvkBuf bxn, bxo; int bdn; KvkBuf bqkv, bz, bab, bo, bw; KvkPipe bseq, bcst; float *abT;
     /* atencao de um token na placa enquanto o indice esparso ve todas as posicoes (pos + 1 < (top + 1) * ratio): cache KV das
        primeiras actx posicoes na VRAM (kc/vc), copia do cache da CPU; kvn = posicoes ja copiadas */
@@ -207,8 +212,29 @@ static int q4g_ln_alt(float *out, const Mat *W, const float *X, int B, int rows,
 }
 /* qual misturador da camada e h (att ou ffn): norma na placa e as matrizes */
 static const Q4Gx *q4g_hcx(const Mat *down) { return q4g.bx ? q4g_xfind(down) : NULL; }     /* o residual exige QO_BMV (q4_res_card) */
-/* le os ramos de B tokens na placa: Xb [B][d] (desce) = entrada do bloco; o inject (saida do modo 1, fora do lugar) fica em bDNc para o q4g_hcw_n */
-static int q4g_hcr_n(Model *m, const Q4Hc *h, KvkBuf norm, int B, float *Xb) {
+/* bloco DeltaNet de B tokens todo na placa a partir da entrada que o misturador deixou em bXb (q4g_dn_n): qkv e z pelo
+   produto em lote, [alpha|beta] juntos no q4mv, saida pelo produto em lote; ai a entrada do bloco nao precisa descer */
+static int q4g_dn_card(const Model *m, const Layer *L, int B) {
+    const Config *c = &m->cfg;
+    const int d = c->dim, NV = q4g.NV;
+    if (!L->lin || !q4g.bdn || !(q4_opt & QO_BDN) || B > q4g.nb || B > vkqd.P || !q4g.bx || !(q4_opt & QO_BMV)) return 0;
+    const Q4Gx *ea = q4g_xfind(&L->walpha), *eb = q4g_xfind(&L->wbeta);
+    return ea && eb && ea->g == eb->g && eb->r0 == ea->r0 + NV && d <= q4g.xcols
+        && qd_gpu_ok(&L->wqkv, q4g.C, d) && qd_gpu_ok(&L->wz, c->ssm_inner, d) && qd_gpu_ok(&L->wssm_out, d, c->ssm_inner);
+}
+/* roteador da camada pelo q4mv em lote, como o ln_mul do q4_moe o faria (mesma matriz, mesmo kernel): devolve a entrada
+   do registro ou NULL se o ln_mul iria por outro caminho */
+static const Q4Gx *q4g_rt_x(const Model *m, const Layer *L, int B) {
+    const int d = m->cfg.dim, E = m->cfg.n_expert;
+    if (B <= vkqd.P && qd_gpu_ok(&L->router, E, d)) return NULL;
+    if (ln_mul_alt != q4g_ln_alt || !q4g.bx || !(q4_opt & QO_BMV) || B > q4g.nb) return NULL;
+    const Q4Gx *e = q4g_xfind(&L->router);
+    return e && d == e->g->cols && d <= q4g.xcols && E <= q4g.xrows ? e : NULL;
+}
+/* le os ramos de B tokens na placa: Xb [B][d] (desce) = entrada do bloco; o inject (saida do modo 1, fora do lugar) fica em bDNc para o q4g_hcw_n.
+   part 0 (camada l): se o bloco DeltaNet roda todo na placa, a entrada nao desce. part 1: o roteador (notas em q4_scr(15),
+   q4_lgr) e a entrada transposta dos especialistas (vkbm.xf, mo zerado) vao na mesma fila e descem na mesma leitura */
+static int q4g_hcr_n(Model *m, const Q4Hc *h, KvkBuf norm, int B, float *Xb, int l, int part) {
     const Q4 *q = m->q4;
     const int d = m->cfg.dim, R = q->R, D = R * d, rk = q->rank;
     const float eps = m->cfg.eps;
@@ -228,8 +254,31 @@ static int q4g_hcr_n(Model *m, const Q4Hc *h, KvkBuf norm, int B, float *Xb) {
     ok = ok && q4g_hc_n(2, q4g.bN, q4g.bU, q4g.bXb, eps, (uint32_t)((d + 255) / 256), B);
     /* a entrada do bloco ja fica transposta na entrada dos produtos: o primeiro qd_in(Xb) do bloco nao a sobe de novo */
     const int keep = ok && B <= vkqd.P && q4g.bXb.b != vkqd.xin.b && q4g.tr.p && q4g_tr(q4g.bXb, vkqd.xin, d, B, d);
-    ok = ok && kvk_buf_read(q4g.bXb, 0, Xb, (size_t)B * d * 4);
+    const Layer *L = &m->layers[l];
+    q4g.xbon = ok; q4g.yon = 0; q4_lgr = 0;
+    if (!part && keep && q4g_dn_card(m, L, B)) {        /* a entrada fica na placa (bXb e a copia transposta) */
+        if (!ok) die("falha na execucao em Vulkan (residual do lote)");
+        vkqd.pre = Xb; vkqd.pre_cols = d; q4g.nb_xk++; q4g.nb_dnx++;
+        q4g.nb_res++;
+        return 1;
+    }
+    KvkBuf rb[2] = { q4g.bXb, q4g.bXb }; void *dst[2] = { Xb, NULL }; size_t nn[2] = { (size_t)B * d * 4, 0 };
+    int k = 1;
+    const Q4Gx *er = part ? q4g_rt_x(m, L, B) : NULL;
+    float *LG = NULL;
+    if (er && ok) {
+        const int E = m->cfg.n_expert;
+        LG = q4_scr(15, (size_t)B * E);
+        ok = q4g_mv_n(er, E, q4g.bXb, q4g.bxo, E, B);
+        rb[1] = q4g.bxo; dst[1] = LG; nn[1] = (size_t)B * E * 4; k = 2;
+    }
+    if (part && ok && q4g.bexp && B <= q4g.nb && q4g.tr.p) {      /* especialistas: entrada transposta e soma zerada antes da leitura */
+        ok = vk_zero(q4g.mo, d * B) && q4g_tr(q4g.bXb, vkbm.xf, d, B, d);
+        vk_moe_xon = 1;
+    }
+    ok = ok && kvk_buf_readv(rb, dst, nn, k);
     if (!ok) die("falha na execucao em Vulkan (residual do lote)");
+    if (k == 2) { q4_lgr = 1; q4g.nb_mv++; q4g.nb_rtx++; }
     if (keep) { vkqd.pre = Xb; vkqd.pre_cols = d; q4g.nb_xk++; }
     q4g.nb_res++;
     return 1;
@@ -237,8 +286,17 @@ static int q4g_hcr_n(Model *m, const Q4Hc *h, KvkBuf norm, int B, float *Xb) {
 /* escreve a saida do bloco Y [B][d] nos ramos de X (na placa) com o inject que o q4g_hcr_n deixou */
 static void q4g_hcw_n(Model *m, const float *Y, int B) {
     const int d = m->cfg.dim, R = m->q4->R;
-    if (!kvk_buf_write_q(q4g.bY, 0, Y, (size_t)B * d * 4) || !q4g_hc_n(3, q4g.bY, q4g.bDNc, q4g.bX, 0, (uint32_t)(((size_t)R * d + 255) / 256), B))
+    const int yon = q4g.yon;        /* saida ja transposta na placa (q4g_dn_n, q4g_att_full, q4g_moe_n): Y nao vale */
+    q4g.yon = 0; q4g.xbon = 0;
+    if ((!yon && !kvk_buf_write_q(q4g.bY, 0, Y, (size_t)B * d * 4)) || !q4g_hc_n(3, yon ? q4g.bU : q4g.bY, q4g.bDNc, q4g.bX, 0, (uint32_t)(((size_t)R * d + 255) / 256), B))
         die("falha na execucao em Vulkan (residual do lote)");
+}
+/* saida do bloco y [d][B] (placa) -> bU [B][d] para o q4g_hcw_n; bU pode ser a entrada dos produtos */
+static int q4g_yout(KvkBuf y, int B) {
+    if (!q4_res_card() || !q4g.tr.p || !q4g_tr(y, q4g.bU, B, q4g.d, B)) return 0;
+    vkqd.in_up = 0; vkqd.pre = NULL;
+    q4g.yon = 1; q4g.nb_yon++;
+    return 1;
 }
 /* X da placa <-> CPU (inicio/fim do lote, n-gramas, conferencia camada a camada) */
 static void q4g_res_io(float *X, int B, int up) {
@@ -249,8 +307,8 @@ static int q4_res_card(void) { return q4_card && q4g.bres && (q4_opt & QO_BRES) 
 static int q4_hcr_card(Model *m, const Q4Hc *h, int B, float *out) {
     const Q4 *q = m->q4;
     for (int l = 0; l < m->cfg.n_layers; l++) {
-        if (h == &q->l[l].att) return q4g_hcr_n(m, h, q4g.l[l].nA, B, out);
-        if (h == &q->l[l].ffn) return q4g_hcr_n(m, h, q4g.l[l].nF, B, out);
+        if (h == &q->l[l].att) return q4g_hcr_n(m, h, q4g.l[l].nA, B, out, l, 0);
+        if (h == &q->l[l].ffn) return q4g_hcr_n(m, h, q4g.l[l].nF, B, out, l, 1);
     }
     return 0;
 }
@@ -779,12 +837,13 @@ static int q4g_moe_n(Model *m, const Layer *L, int l, const float *Xb, const flo
     if (!q4g.bexp || B > q4g.nb) return 0;
     float *T = q4_scr(35, (size_t)B * d);
     q4g_cx.Xb = Xb; q4g_cx.xqs = xqs; q4g_cx.prep = prep;
-    if (!vk_zero(q4g.mo, d * B)) die("qwen4exp: falha na execucao em Vulkan (lote)");
+    if (!vk_moe_xon && !vk_zero(q4g.mo, d * B)) die("qwen4exp: falha na execucao em Vulkan (lote)");       /* xon: zerado antes da leitura */
     vk_moe_out = q4g.mo; vk_moe_lgh = LG; vk_moe_xin = Xb; vk_moe_cold_fn = q4g_cold_n;
     const int sh = vk_moe_sh_n(m, L);
     vk_moe_n(m, L, l, B);
     const KvkBuf z = { 0 };
     vk_moe_out = z; vk_moe_lgh = NULL; vk_moe_xin = NULL; vk_moe_cold_fn = NULL;
+    if (sh && q4g_yout(q4g.mo, B)) { q4g.nb_sh++; return 1; }      /* a soma vai ao residual na placa, sem leitura */
     const double t0 = now_sec();
     if (!kvk_buf_read(q4g.mo, 0, T, (size_t)d * B * 4)) die("qwen4exp: falha na execucao em Vulkan (leitura do lote)");
     vkbm.t_fin += now_sec() - t0;
@@ -813,6 +872,7 @@ static void q4g_batch_stats(FILE *f) {
                 vkbm.n_ycall, vkbm.n_yup, vkbm.t_yield, vkbm.n_ysub, vkbm.n_yfull, (unsigned long long)q4g_kst().fence_waits, q4g_kst().fence_ns * 1e-9);
     if (q4g.isel_tok) fprintf(f, "lote na placa: indexador conferido com a CPU em %ld tokens-camada, %ld com posicoes diferentes (%ld quase empates do top-k)\n", q4g.isel_tok, q4g.isel_diff, q4g.isel_tie);
     fprintf(f, "lote na placa: residual na placa em %ld leituras-passada (entrada do bloco ja na placa para os produtos em %ld)\n", q4g.nb_res, q4g.nb_xk);
+    fprintf(f, "lote na placa, cadeia densa: %ld blocos DeltaNet sem a entrada descer, %ld saidas de bloco direto ao misturador, %ld roteadores na leitura do feed-forward\n", q4g.nb_dnx, q4g.nb_yon, q4g.nb_rtx);
     if (q4g.n_tsp || q4g.n_tdef) fprintf(f, "geracao na placa: atencao esparsa toda na placa em %ld camadas-token (%ld chaves de bloco na placa); %ld camadas de atencao com o adiamento da anterior\n", q4g.n_tsp, q4g.n_tkey, q4g.n_tdef);
     fprintf(f, "geracao na placa: n-gramas na placa em %ld tokens (%ld com o adiamento da camada anterior); janela movida %ld vezes\n", q4g.n_ple, q4g.n_pled, q4g.n_pmv);
     fprintf(f, "geracao na placa: indexador em duas partes (notas espalhadas, escolha num grupo) em %ld camadas-token\n", q4g.n_isplit);
@@ -854,13 +914,19 @@ static int q4g_dn_n(Model *m, const Layer *L, const float *Xb, int B, int pos0, 
     static float *AL, *BE, *O; static int cap;
     if (cap < B) { free(AL); free(BE); free(O); cap = q4g.nb; AL = xalloc((size_t)cap * NV, 4); BE = xalloc((size_t)cap * NV, 4); O = xalloc((size_t)cap * inner, 4); }
     int prep = 0, ok = 1;
+    const int mv = q4g.bx && (q4_opt & QO_BMV);
+    const Q4Gx *ea = mv ? q4g_xfind(&L->walpha) : NULL, *eb = mv ? q4g_xfind(&L->wbeta) : NULL;
+    const int abq = ea && eb && ea->g == eb->g && eb->r0 == ea->r0 + NV && d <= q4g.xcols;
+    /* com a entrada do bloco ainda em bXb (q4g_hcr_n), [alpha|beta] leem dela antes do qkv (bXb pode ser a saida dos produtos) */
+    const int xb = abq && q4g.xbon && q4_res_card();
+    if (xb) { ok &= q4g_mv_n(ea, 2 * NV, q4g.bXb, q4g.bab, -1, B); q4g.nb_mv++; }
+    q4g.xbon = 0;
     qd_in(Xb, d);
     ok &= qd_mul_dev(&L->wqkv, B, C, q4g.bqkv, xqs, &prep);
     ok &= qd_mul_dev(&L->wz, B, inner, q4g.bz, xqs, &prep);
     if (!ok || !kvk_flush()) die("falha na execucao em Vulkan (DeltaNet do lote)");
-    const int mv = q4g.bx && (q4_opt & QO_BMV);
-    const Q4Gx *ea = mv ? q4g_xfind(&L->walpha) : NULL, *eb = mv ? q4g_xfind(&L->wbeta) : NULL;
-    if (ea && eb && ea->g == eb->g && eb->r0 == ea->r0 + NV && d <= q4g.xcols) {        /* [alpha|beta] juntos no q4mv */
+    if (xb) {
+    } else if (abq) {        /* [alpha|beta] juntos no q4mv */
         ok &= kvk_buf_write_q(q4g.bxn, 0, Xb, (size_t)B * d * 4) && q4g_mv_n(ea, 2 * NV, q4g.bxn, q4g.bab, -1, B);
         q4g.nb_mv++;
     } else {        /* na CPU, enquanto a placa faz qkv e z */
@@ -881,8 +947,12 @@ static int q4g_dn_n(Model *m, const Layer *L, const float *Xb, int B, int pos0, 
     if (B <= vkqd.P && qd_gpu_ok(&L->wssm_out, d, inner)) {
         ok &= vk_mm_p(&L->wssm_out, q4g.bo, vkqd.y, d, inner, B, 0, 1);
         vkqd.prods++;
-        if (!ok || !kvk_buf_read(vkqd.y, 0, vkqd.T, (size_t)d * B * 4)) die("falha na execucao em Vulkan (DeltaNet do lote)");
-        tr_n(X2, vkqd.T, B, d);
+        if (ok && q4g_yout(vkqd.y, B)) {      /* a saida vai ao misturador na placa, sem leitura */
+            if (!kvk_flush()) die("falha na execucao em Vulkan (DeltaNet do lote)");
+        } else {
+            if (!ok || !kvk_buf_read(vkqd.y, 0, vkqd.T, (size_t)d * B * 4)) die("falha na execucao em Vulkan (DeltaNet do lote)");
+            tr_n(X2, vkqd.T, B, d);
+        }
     } else {
         if (!ok || !kvk_buf_read(q4g.bo, 0, vkqd.T, (size_t)inner * B * 4)) die("falha na execucao em Vulkan (DeltaNet do lote)");
         tr_n(O, vkqd.T, B, inner);
@@ -1106,8 +1176,9 @@ static int q4g_att_full(Model *m, int l, const float *Xb, float *out, int pos0, 
     static uint8_t *kb, *vb; static float *row; static size_t cap;
     if (cap < nkv) { free(kb); free(vb); free(row); cap = nkv; kb = xalloc(cap, 4); vb = xalloc(cap, 4); row = xalloc(2 * (size_t)kvd, 4); }
     const KvkBuf rb[3] = { G->kc, G->vc, wo ? q4g.bw : vkqd.y };
+    const int yo = wo && ok && q4g_yout(q4g.bw, B);      /* a saida vai ao misturador na placa, sem leitura */
     ok = ok && kvk_buf_read(G->kc, (size_t)pos0 * kvd * es, kb, nkv * es) && kvk_buf_read(G->vc, (size_t)pos0 * kvd * es, vb, nkv * es)
-         && kvk_buf_read(rb[2], 0, vkqd.T, (size_t)(wo ? d : qd) * B * 4);
+         && (yo || kvk_buf_read(rb[2], 0, vkqd.T, (size_t)(wo ? d : qd) * B * 4));
     if (!ok) die("falha na execucao em Vulkan (atencao do lote)");
     for (int t = 0; t < B; t++) {
         float *k = row, *v = row + kvd;
@@ -1119,7 +1190,8 @@ static int q4g_att_full(Model *m, int l, const float *Xb, float *out, int pos0, 
         qn_kv_put(m, L, pos0 + t, k, v);
     }
     ta = q4_af(5, ta);
-    if (wo) tr_n(out, vkqd.T, B, d);
+    if (yo) {
+    } else if (wo) tr_n(out, vkqd.T, B, d);
     else {
         static float *O; static size_t oc;
         if (oc < (size_t)B * qd) { free(O); oc = (size_t)B * qd; O = xalloc(oc, 4); }

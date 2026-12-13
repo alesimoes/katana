@@ -93,6 +93,44 @@ Speed (q4bench A, 3 alternated rounds vs main, load < 1 at start, on AC; tok/s):
 long generation 25.1/24.3/26.6 -> 28.3/27.7/27.6; short generation 34.4/34.7/34.4 -> 34.7/34.0/33.5 (noise level).
 Long bar 65 now reached.
 
+## Update (2026-12-13, W9 P3 items 1-4): dense chain of the Qwen4 batch in one queue (no two-pass stagger)
+
+One commit on top of `8cf4ec9` (not merged, not pushed). Steps 1-4 of P3 in `docs/qwen4-prompt-plan.md`, without the
+two-pass schedule:
+- DeltaNet layers: when the whole block runs on the card (`q4g_dn_card`: qkv/z/out in the batched product, [alpha|beta]
+  in the q4mv) the block input is not read back; alpha/beta read `bXb` directly (dispatched before qkv, since `bXb` may
+  alias `vkqd.y`).
+- Block outputs (DeltaNet `ssm_out`, attention `wo`, MoE sum `mo` when the shared expert is on the card) go to the mixer
+  write through `q4g_tr` into `bU` (`q4g_yout`, flag `q4g.yon`); `q4g_hcw_n` no longer uploads `Y` then. The attention
+  edit is limited to the output read in `q4g_att_full` (KV rows still come down).
+- FFN side: router q4mv on `bXb`, `vk_zero(mo)` and `q4g_tr(bXb -> vkbm.xf)` are queued before one `kvk_buf_readv` (FFN
+  input + router scores); `q4_moe` uses the scores (`q4_lgr`); `vk_moe_n` skips the `xf` upload and the `kvk_wait`
+  (`vk_moe_xon`, set only by Qwen4).
+- New counter line "cadeia densa" in `q4g_batch_stats`. Real Qwen4 q4bdiff 512: 60 DeltaNet blocks without the read, 160
+  outputs straight to the mixer, 80 routers in the FFN read.
+Checks: `sh build.sh`; `qwen4exp_test.sh` green (the tiny model only exercises the router part: its mixers/products do
+not allow the other paths); `rawlogits 1024` byte-identical to main (checksum 5471030.805162, same top-8); `q4bdiff`
+exact 512 OK (0 indexer mismatches); Qwen3.6 `bdiff 512 64` output identical to main (both report FALHOU on the 64-token
+greedy part, 23/64, pre-existing).
+Speed (q4bench, A/B values, 3 alternated rounds vs a main binary, mains, load < 1 at start of each run):
+- long (3330): main 55.98/55.86, 56.17/56.01, 56.15/55.54 -> new 58.69/58.46, 58.56/57.77, 58.77/57.64 tok/s (+4.5%).
+- short (404): main 75.57/76.95, 72.31/71.67, 72.10/71.57 -> new 65.39/64.82, 67.75/66.40, 65.66/65.06 tok/s (-9%).
+  Not explained yet. Lead: time of uploads inside the slice hook grows on S (3 runs summed: 2.2-3.3 s -> 4.0 s) while
+  it drops on L (34.0 -> 32.7 s); the final MoE read (0.3-0.5 s on S) is gone. Investigate before merging.
+- **After merging main `aa45b60` (hook without waits)** the short-prompt loss is gone; it came from the old waiting hook.
+  A/B against the current main, 3 alternated rounds, load < 1 at start, mains. Each new path was switched off once with
+  a temporary, uncommitted knob (1 DeltaNet without the read, 2 all outputs through `q4g_tr`, 20 router + `xf` in the FFN
+  read, 8 MoE sum on the card, 31 all off). Short (404), tok/s A/B:
+  main 79.50/79.51, 79.94/79.73, 79.93/79.61; all on 82.98/82.58, 83.36/83.50, 83.82/83.10 (+4.5%);
+  off 1: 72.61/70.24, 82.43/82.86, 83.06/82.88; off 2: 80.84/80.76, 80.72/80.77, 81.97/81.20;
+  off 20: 82.35/82.57, 81.45/81.94, 82.23/82.22; off 8: 82.36/81.72, 81.82/81.68, 82.46/82.12;
+  all off 80.37/80.29, 79.40/79.95, 80.45/80.24. Every path helps on S, so all stay on (no knob kept).
+  Long (3330): main 65.62/60.98, 64.49/61.27, 60.81/59.55 -> new 62.37/60.97, 63.30/61.11, 67.98/63.04 (load rose to
+  3-6 during the runs from other jobs: about equal, within noise). The final MoE read (18.9 s on L in main) is gone.
+  Checks after the merge: build, `qwen4exp_test.sh` green, `rawlogits 1024` byte-identical to main (5471030.805162);
+  `q4bdiff` exact 512 on the current `docs/handoff.md` reports FALHOU (1 token-layer over the bound at layer 23) with
+  output identical to the main binary on the same text, so the failure is pre-existing and not from this change.
+
 ## Update (2026-12-13, W9 hook without waits + KV mirror cap)
 
 Two code commits on top of `8cf4ec9` (not merged, not pushed):
