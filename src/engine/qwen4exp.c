@@ -944,6 +944,7 @@ static void q4_exp_pairs(Model *m, const Layer *L, int l, const float *Xb, int B
     q4_tick(QP_ES, tk);
 }
 static const float *q4_lg;
+static int q4_lgr;      /* lote com a placa: as notas do roteador desta camada ja vieram em q4_scr(15) (q4g_hcr_n) */
 /* skip_shared: o compartilhado desta camada roda na placa */
 static void q4_moe(Model *m, int l, const float *Xb, float *out, int B, XQ *xqs, int skip_shared) {
     const Config *c = &m->cfg;
@@ -954,6 +955,7 @@ static void q4_moe(Model *m, int l, const float *Xb, float *out, int B, XQ *xqs,
     int prep = 0;
     double tk = q4_tick(-1, 0);
     if (q4_lg && B == 1) memcpy(LG, q4_lg, E * sizeof(float));      /* notas prontas (placa) */
+    else if (q4_lgr && q4_card) q4_lgr = 0;
     else ln_mul(q4_card, LG, &L->router, Xb, xqs, &prep, B, E, d);
     /* lote com a placa: quentes nas vagas, frios nas vagas temporarias ou na CPU e o compartilhado junto (roteia la dentro) */
     if (q4_card && !skip_shared && q4g_moe_n(m, L, l, Xb, LG, B, out, xqs, &prep)) { q4_tick(QP_EG, tk); return; }
