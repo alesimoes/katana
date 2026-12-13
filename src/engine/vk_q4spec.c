@@ -90,8 +90,18 @@ static int q4s_build(Model *m) {
         q4s.sst = xalloc(nl + 1, sizeof(KvkBuf)); q4s.sring = xalloc(nl + 1, sizeof(KvkBuf));
         for (int d = 0; d < QD_N; d++) { q4s.dbase[d] = xalloc(nl + 1, sizeof(KvkBuf)); q4s.dal[d] = xalloc(nl + 1, sizeof *q4s.dal[d]); }
     }
-    for (int kmax = Q4S_KMAX; kmax >= 2; kmax /= 2) {
-        SpvAr A = { vkbm.tg, 0 }, B = { vkbm.td, 0 };
+    static KvkBuf own;      /* sem lugar nas vagas temporarias: um buffer proprio para a foto do DeltaNet */
+    for (int kmax = Q4S_KMAX, own_try = 0; kmax >= 2; kmax = kmax > 2 ? kmax / 2 : (own_try ? 1 : 2)) {
+        if (kmax == 2 && own_try == 0 && q4s.tried == 2) {
+            size_t need = (size_t)24 << 20;
+            for (int li = 0; li < nl; li++) need += spv_r256(q4g.dn.st[li].size) + spv_r256(q4g.dn.ring[li].size);
+            own = kvk_buf_create(need, KVK_USAGE_RW);
+            own_try = 1;
+            if (!own.b) break;
+            gpu.used += need; kmax = Q4S_KMAX;
+            fprintf(stderr, "[especulacao: foto do DeltaNet num buffer proprio de %.0f MB]\n", need / 1048576.0);
+        }
+        SpvAr A = { own.b ? own : vkbm.tg, 0 }, B = { vkbm.td, 0 };
         int fail = 0;
         memset(q4s.sst, 0, (nl + 1) * sizeof(KvkBuf)); memset(q4s.sring, 0, (nl + 1) * sizeof(KvkBuf));
         for (int d = 0; d < QD_N; d++) { memset(q4s.dbase[d], 0, (nl + 1) * sizeof(KvkBuf)); memset(q4s.dal[d], 0, (nl + 1) * sizeof *q4s.dal[d]); }
@@ -113,9 +123,9 @@ static int q4s_build(Model *m) {
                     A.off / 1048576.0, B.off / 1048576.0, vkbm.tg.size / 1048576.0, vkbm.td.size / 1048576.0);
             break;
         }
-        q4s_free(m); q4s.tried = 1;
+        q4s_free(m); q4s.tried = kmax == 2 ? 2 : 1;
     }
-    if (!q4s.ok) { fprintf(stderr, "[especulacao: as vagas temporarias nao comportam a passada; desligada]\n"); return 0; }
+    if (!q4s.ok) { fprintf(stderr, "[especulacao: sem memoria para a passada (vagas temporarias %.1f + %.1f MB); desligada]\n", vkbm.tg.size / 1048576.0, vkbm.td.size / 1048576.0); return 0; }
     const size_t d = c->dim, E = c->n_expert, qd = (size_t)c->n_heads * c->hd, kvd = (size_t)c->n_kv * c->hd;
     for (int k = 0; k < Q4S_KMAX; k++) {
         if (!q4s.xb[k]) {

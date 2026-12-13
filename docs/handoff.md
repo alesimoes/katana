@@ -5,6 +5,31 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-13, speculative generation: K-position pass for Qwen4 and Qwen3.6, shared driver)
+
+Branch of the plan `docs/qwen4-generation-speedup-plan.md` (steps 1-5), on top of `4a78662` + the step 0 probes. Not
+merged, not pushed. On by default for both models on the card path; `KATANA_DRAFT=0` is the A/B switch.
+- `src/engine/spec.c` (shared): drafter from the context (trigram index, longest backward match up to 64, copy cursor),
+  policy (per-bucket acceptance against the measured cost of each K, self-measured; guard that turns drafting off for
+  16..1024 tokens when the time per served token is worse than a plain token), and a driver that is transparent at the
+  `forward` level: the model asks `spec_go` on a generation token, later calls with the drafted token are served from
+  the kept logits rows (`spec_take`), any other call first closes the pass (`spec_finish`, also in prefix save/load and
+  snapshots). Every caller (`katana run`, console/agent, servers, summaries) gets it without changes.
+- `src/engine/vk_spec.c` (shared): per-position buffers as aliases inside the idle temporary-slot pool
+  (`kvk_buf_alias`), DeltaNet snapshot/replay (`VkDn`), expert heat snapshot/replay, and `spv_moe`: routing, heat,
+  slots, hot experts and the cold-expert deferral for K positions in order.
+- `src/engine/vk_q4spec.c` (Qwen4) and `src/engine/vk_qnspec.c` (Qwen3.6): the K-position pass on top of those pieces.
+  Qwen4: products through `xK` kernels (`q4mv_x*`, `mv_q8_x*`, `mv_bf16_x*`; same per-position arithmetic and summation
+  order as the one-token kernels; K = 1 SPIR-V headers untouched), mixers / DeltaNet step / attention / n-grams per
+  position; sparse-index block closing inside a pass handled by a read + the same CPU arithmetic as `q4_att_keys`.
+  Qwen3.6: products still one dispatch per position (no xK there yet), so its passes cost about K plain tokens and
+  the policy will mostly refuse them: correctness is in place, speed is not.
+- Test switches: `KATANA_SPEC_FREEZE=1` (no slot installs during the run: byte-identity test), `KATANA_SPEC_TEST=K`
+  (always draft K-1 tokens, no policy), `KATANA_SPEC_XK=0` (one dispatch per position).
+- Report line at the end of `katana run`: `[especulacao: N passadas, ... aceite A de D (P%) ...]`.
+
+Results: see the measurement block below (filled after the runs).
+
 ## Update (2026-12-13, state of the Qwen4 vs Qwen3.6 speed bars at f81aa3c)
 
 `q4bench`, 3 alternated rounds (6 readings per cell) against `c354d30`, load < 1 at the start of each round, on AC power.
