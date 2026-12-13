@@ -69,6 +69,13 @@ What is left, with estimates (none implemented):
 - ~0.9 ms/token between tokens is bench work (argmax, compare), not engine.
 - Hyper-connection reads (~5 ms) and the head (3.1 ms) are bandwidth bound; no lossless gain left there.
 
+Merged with main `c354d30` (dense batch chain, P3 items 1-4) without conflicts: that work is batch-only (`q4g_hcr_n`,
+`vk_moe_n`/`vk_moe_xon`, `q4g_yout`), this work is generation-only (`q4g_token`, `vk_moe_ffn_x`, `vk_defer_fin`); both
+run together, no switch. Rechecked on the merged binary against the `c354d30` binary: `rawlogits 1024` identical
+(checksum and top-k), 64 greedy tokens identical (S, S with `KATANA_MOE_DEFER=0`, L), `q4bdiff` exact 512 OK, Qwen3.6
+`bdiff` 512 same as `c354d30` (61/64 on both), tinymodel green. `q4bench` 3 alternated rounds vs `c354d30`: S 34.96 ->
+36.0 tok/s (one pass of the third round 34.44/35.14), L 28.16 -> 31.04 tok/s (medians).
+
 
 ## Update (2026-12-13, sparse attention core of Qwen4 through att_flash SEL)
 
