@@ -8,7 +8,7 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 ## Update (2026-12-13, speculative generation: K-position pass for Qwen4 and Qwen3.6, shared driver)
 
 Branch of the plan `docs/qwen4-generation-speedup-plan.md` (steps 1-5), on top of `4a78662` + the step 0 probes. Not
-merged, not pushed. On by default for both models on the card path; `KATANA_DRAFT=0` is the A/B switch.
+merged, not pushed. **Off by default** (see results); `KATANA_DRAFT=1` turns it on.
 - `src/engine/spec.c` (shared): drafter from the context (trigram index, longest backward match up to 64, copy cursor),
   policy (per-bucket acceptance against the measured cost of each K, self-measured; guard that turns drafting off for
   16..1024 tokens when the time per served token is worse than a plain token), and a driver that is transparent at the
@@ -28,7 +28,30 @@ merged, not pushed. On by default for both models on the card path; `KATANA_DRAF
   (always draft K-1 tokens, no policy), `KATANA_SPEC_XK=0` (one dispatch per position).
 - Report line at the end of `katana run`: `[especulacao: N passadas, ... aceite A de D (P%) ...]`.
 
-Results: see the measurement block below (filled after the runs).
+Results (measured 2026-12-13, RTX 3050 via Vulkan, `katana run`, greedy, 256 tokens, KATANA_CTX=8192, heat files
+restored around every run). Prompts: copy = "repeat this C code" (2.5 KB of `spec.c`, 788 tokens), edit = "rename `n`
+to `count` in that code", free = short essay request (18 tokens).
+- Bug found and fixed (`4b638ba`): the Qwen4 pass wrote every position's FFN/mixer output into one hyper-connection
+  buffer (`q4g_write_from` writes `q4g.X`, not the position's alias), so the output was wrong from the first pass on.
+  Now `q4s_write` writes into each position's `X`. The DeltaNet own-buffer commit (`5cce694`) compiled and works (Qwen4
+  uses an 88 MB own buffer: the temporary slots are 18 + 9 MB there).
+- Byte identity with `KATANA_SPEC_FREEZE=1` against `KATANA_DRAFT=0`: identical on all 6 cases (Qwen4 and Qwen3.6 x
+  copy/edit/free, 256 tokens), and on Qwen4 copy 64 tokens with `KATANA_SPEC_TEST=2` (also with `KATANA_SPEC_XK=0`), 4
+  and 8; Qwen3.6 with `KATANA_SPEC_TEST=2` identical. Per-layer FFN inputs (`KATANA_TAPDUMP`) of pass position 0 are
+  bit-equal to the one-token path.
+- Without the freeze (live slot installs) the output is not byte-identical: first differing token at 211 (Qwen4 copy),
+  13 (Qwen4 edit), 46 (Qwen3.6 copy), 138 (Qwen3.6 edit); free text identical on both. The pass installs slots once per
+  layer for K positions instead of once per token, so the cold/hot split (CPU vs card arithmetic) changes. The engine is
+  not run-to-run deterministic there either: two `KATANA_DRAFT=0` runs of Qwen3.6 edit differ from token 172.
+- Speed, tok/s, two alternated runs each (DRAFT=0 / on): Qwen4 copy 28.6, 29.2 / 29.5, 28.5 (13 passes, accept 69%);
+  edit 28.8, 29.0 / 30.1, 29.4 (15 passes, 78%); free 31.8, 32.0 / 31.8, 32.4 (2 passes). Qwen3.6 copy 25.3, 20.6 /
+  17.4 (stopped at 47 tokens, different text), 25.8; edit 27.7, 28.1 / 26.7, 27.4; free 29.5, 29.0 / 29.1, 29.7.
+  No gain beyond noise on any kind of text. The self-measured pass cost stays high (Qwen4 K=2 about 1.4-1.5 plain
+  tokens, K=4 about 2.2-2.3), so the policy drafts rarely (11-15 passes in 256 tokens on copy/edit). With
+  `KATANA_SPEC_TEST` forcing passes, Qwen4 copy dropped to 10 tok/s (K=4) and 5.3 (K=8).
+- Decision: off by default (no measured gain, and live output is not byte-identical). Next: make the K-position pass
+  cheap (the plan's step 0 figures: cold experts grow with K) before turning it back on.
+- Not measured: long context, the agent/tool-call output, other K policies, Qwen3.6 xK products (not written).
 
 ## Update (2026-12-13, state of the Qwen4 vs Qwen3.6 speed bars at f81aa3c)
 

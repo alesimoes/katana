@@ -7,7 +7,7 @@
    desliga por 16 tokens (dobrando ate 1024) quando o tempo por token servido fica pior que o de um token sozinho.
    O que o modelo implementa: a passada de K posicoes (a conta de cada posicao igual a de um token) e desfazer as posicoes
    recusadas. Aceite: o token escolhido pelo amostrador igual ao apostado; a distribuicao nao muda.
-   KATANA_DRAFT=0 desliga (comparacao A/B). KATANA_SPEC_TEST=K: aposta sempre K - 1 tokens (sem politica; sem fonte, repete
+   Desligada por padrao; KATANA_DRAFT=1 liga. KATANA_SPEC_TEST=K: aposta sempre K - 1 tokens (sem politica; sem fonte, repete
    o token atual), para os testes de identidade. */
 #define SPEC_KMAX 8
 static struct {
@@ -23,9 +23,10 @@ static struct {
 } spec;
 static void spec_init(void) {
     if (spec.on) return;
+    /* desligada por padrao (2026-12-13: saida igual com as vagas congeladas, mas sem ganho medido; docs/handoff.md) */
     const char *e = getenv("KATANA_DRAFT");
-    spec.on = e && !strcmp(e, "0") ? -1 : 1;
     spec.test = getenv("KATANA_SPEC_TEST") ? atoi(getenv("KATANA_SPEC_TEST")) : 0;
+    spec.on = (e && atoi(e) > 0) || spec.test > 0 ? 1 : -1;
     if (spec.test > SPEC_KMAX) spec.test = SPEC_KMAX;
     spec.hsz = 1 << 16;
     spec.head = xalloc(spec.hsz, sizeof(int));
