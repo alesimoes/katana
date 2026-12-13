@@ -15,8 +15,6 @@ $G -V --target-env vulkan1.2 -DX16 --vn lr_a16_spv -o lr_a16.h lr_a.comp || exit
 $G -V --target-env vulkan1.2 -DKV16=0 --vn att1f_kv32_spv -o att1f_kv32.h att1f.comp || exit 1
 $G -V --target-env vulkan1.2 -DKV16=1 --vn att1f_kv16_spv -o att1f_kv16.h att1f.comp || exit 1
 $G -V --target-env vulkan1.2 --vn att1r_spv -o att1r.h att1r.comp || exit 1
-$G -V --target-env vulkan1.2 -DKV16=0 --vn att_sel_kv32_spv -o att_sel_kv32.h att_sel.comp || exit 1
-$G -V --target-env vulkan1.2 -DKV16=1 --vn att_sel_kv16_spv -o att_sel_kv16.h att_sel.comp || exit 1
 $G -V --target-env vulkan1.2 -DKV16=0 --vn att_isel_spv -o att_isel.h att_isel.comp || exit 1
 # ---- prompt em lote (Vulkan): produto em matriz cooperativa (mm.comp), so as variantes que o motor usa
 # tipos WT: 0 Q4_K, 1 Q6_K, 2 Q5_K, 3 Q8_0, 4 F32, 5 Q5_1 exato; ladrilhos: 64x64 (2x2), 64x32w4 e 64x16w4 (4 subgrupos, sem glu),
@@ -96,6 +94,7 @@ $G -V --target-env vulkan1.2 -DF32 --vn qn_gate32_spv -o qn_gate32.h qn_gate.com
 for kv in 0 1; do
   s=kv32; [ $kv = 1 ] && s=kv16
   $G -V --target-env vulkan1.2 -DKV16=$kv -DOF32 --vn att_flash32_${s}_spv -o att_flash32_$s.h att_flash.comp || exit 1
+  $G -V --target-env vulkan1.2 -DKV16=$kv -DSEL --vn att_flashsel_${s}_spv -o att_flashsel_$s.h att_flash.comp || exit 1
 done
 # render (FLUX.2): transposicao em ladrilhos (fp32 -> fp16 para o mm.comp, fp32 -> fp32 para a saida)
 $G -V --target-env vulkan1.2 -DOUT16 --vn fx_tp16_spv -o fx_tp16.h fx_tp.comp || exit 1

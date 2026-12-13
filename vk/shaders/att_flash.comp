@@ -14,7 +14,11 @@
    memoria compartilhada e cada thread (thread = dimensao j) acumula p*V das GRP cabecas com maximo/soma online.
    Dois barrier por bloco. Precisa de subgrupo de 32 e hd multiplo de 32 (<= 256).
    Ativacoes transpostas: q[(h*hd+j)*B + b]; a saida vai em fp16 (o[(h*hd+j)*B + b], entrada direta do produto de
-   saida). Spec constants: 0 = hd, 1 = GRP (cabecas por grupo kv). */
+   saida). Spec constants: 0 = hd, 1 = GRP (cabecas por grupo kv).
+   Variante SEL (atencao esparsa: as posicoes que cada token ve vem escolhidas pelo indexador): T = nsel[b] e a posicao
+   u do ladrilho le a linha sel[b*scap + min(t0+u, T-1)] do cache; saida em fp32. Com nck > 0 (um token, B = 1) as
+   posicoes escolhidas vao em nck pedacos (grupo y = pedaco) e cada cabeca grava o acumulado nao normalizado, o maximo e
+   a soma em o[((g*GRP + gi)*nck + c)*(hd+2)] (o formato part do att1f; o att1r junta). */
 layout(local_size_x = 128) in;
 layout(constant_id = 0) const int HD = 128;
 layout(constant_id = 1) const int GRP = 6;
@@ -27,6 +31,11 @@ const int NLD = (TT * HD) / 128;        /* floats de K carregados por thread */
 layout(std430, binding = 0) readonly buffer Q { float q[]; };
 layout(std430, binding = 1) readonly buffer KC { KVT kc[]; };
 layout(std430, binding = 2) readonly buffer VC { KVT vc[]; };
+#ifdef SEL
+#define OF32
+layout(std430, binding = 4) readonly buffer SL { int sel[]; };
+layout(std430, binding = 5) readonly buffer NS { int nsel[]; };
+#endif
 #ifdef OF32
 layout(std430, binding = 3) buffer O { float o[]; };          // variante com saida fp32 (produto de saida preciso)
 #define OUT(v) (v)
@@ -34,17 +43,31 @@ layout(std430, binding = 3) buffer O { float o[]; };          // variante com sa
 layout(std430, binding = 3) buffer O { float16_t o[]; };
 #define OUT(v) float16_t(v)
 #endif
+#ifdef SEL
+layout(push_constant) uniform P { int base, pos0, kvd, nkv, B; float scale; int scap, nck; } pc;
+#define ROW(i) sel[sb + (i)]
+#else
 layout(push_constant) uniform P { int base, pos0, kvd, nkv, B; float scale; } pc;
+#define ROW(i) (i)
+#endif
 shared vec4 ksh[TT * RS];
 shared vec4 qsh[GRP * HD4];
 shared vec4 psh[GRP * (TT / 4)];
 shared float csh[GRP];
 shared float lsh[GRP];
+shared float msh[GRP];
 void main() {
     const int wg = int(gl_WorkGroupID.x), b = wg / pc.nkv, g = wg % pc.nkv, B = pc.B;
     const int tid = int(gl_LocalInvocationID.x);
     const int sg = int(gl_SubgroupID), lane = int(gl_SubgroupInvocationID);
-    const int T = pc.pos0 + b + 1;
+#ifdef SEL
+    const int nall = nsel[b], sb = b * pc.scap, ck = int(gl_WorkGroupID.y);
+    const int len = pc.nck > 0 ? (nall + pc.nck - 1) / pc.nck : nall;
+    const int i0 = pc.nck > 0 ? min(ck * len, nall) : 0;
+    const int T = pc.nck > 0 ? min(i0 + len, nall) : nall;
+#else
+    const int i0 = 0, T = pc.pos0 + b + 1;
+#endif
     const int kvb = pc.base + g * HD;
     for (int e = tid; e < GRP * HD; e += 128)
         qsh[e >> 2][e & 3] = q[((g * GRP + e / HD) * HD + e % HD) * B + b] * pc.scale;
@@ -52,16 +75,16 @@ void main() {
     for (int gi = 0; gi < GRP; gi++) for (int i = 0; i < NJ; i++) acc[gi][i] = 0.0;
     float m[NH], l[NH];
     for (int h = 0; h < NH; h++) { m[h] = -1e30; l[h] = 0.0; }
-    for (int t0 = 0; t0 < T; t0 += TT) {
+    for (int t0 = i0; t0 < T; t0 += TT) {
         float kr[NLD], vv[TT][NJ];
         for (int i = 0; i < NLD; i++) {
             const int e = tid + 128 * i;
-            kr[i] = KVL(kc, kvb + min(t0 + e / HD, T - 1) * pc.kvd + e % HD);
+            kr[i] = KVL(kc, kvb + ROW(min(t0 + e / HD, T - 1)) * pc.kvd + e % HD);
         }
         for (int u = 0; u < TT; u++)
             for (int i = 0; i < NJ; i++) {
                 const int j = tid + 128 * i;
-                vv[u][i] = (j < HD) ? KVL(vc, kvb + min(t0 + u, T - 1) * pc.kvd + j) : 0.0;
+                vv[u][i] = (j < HD) ? KVL(vc, kvb + ROW(min(t0 + u, T - 1)) * pc.kvd + j) : 0.0;
             }
         for (int i = 0; i < NLD; i++) {
             const int e = tid + 128 * i;
@@ -99,11 +122,25 @@ void main() {
     }
     for (int h = 0; h < NH; h++) {
         const int gi = sg + 4 * h;
-        if (gi < GRP && lane == 0) lsh[gi] = l[h];
+        if (gi < GRP && lane == 0) { lsh[gi] = l[h]; msh[gi] = m[h]; }
     }
     barrier();
+#ifdef SEL
+    if (pc.nck > 0) {
+        for (int gi = 0; gi < GRP; gi++) {
+            const int pb = ((g * GRP + gi) * pc.nck + ck) * (HD + 2);
+            const bool ne = lsh[gi] > 0.0;
+            for (int i = 0; i < NJ; i++) {
+                const int j = tid + 128 * i;
+                if (j < HD) o[pb + j] = ne ? acc[gi][i] : 0.0;
+            }
+            if (tid == 0) { o[pb + HD] = ne ? msh[gi] : -3.0e38; o[pb + HD + 1] = ne ? lsh[gi] : 0.0; }
+        }
+        return;
+    }
+#endif
     for (int gi = 0; gi < GRP; gi++) {
-        const float inv = 1.0 / lsh[gi];
+        const float inv = lsh[gi] > 0.0 ? 1.0 / lsh[gi] : 0.0;
         for (int i = 0; i < NJ; i++) {
             const int j = tid + 128 * i;
             if (j < HD) o[((g * GRP + gi) * HD + j) * B + b] = OUT(acc[gi][i] * inv);
