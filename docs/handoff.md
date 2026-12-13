@@ -5,6 +5,31 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-13, W9 P3 items 1-4): dense chain of the Qwen4 batch in one queue (no two-pass stagger)
+
+One commit on top of `8cf4ec9` (not merged, not pushed). Steps 1-4 of P3 in `docs/qwen4-prompt-plan.md`, without the
+two-pass schedule:
+- DeltaNet layers: when the whole block runs on the card (`q4g_dn_card`: qkv/z/out in the batched product, [alpha|beta]
+  in the q4mv) the block input is not read back; alpha/beta read `bXb` directly (dispatched before qkv, since `bXb` may
+  alias `vkqd.y`).
+- Block outputs (DeltaNet `ssm_out`, attention `wo`, MoE sum `mo` when the shared expert is on the card) go to the mixer
+  write through `q4g_tr` into `bU` (`q4g_yout`, flag `q4g.yon`); `q4g_hcw_n` no longer uploads `Y` then. The attention
+  edit is limited to the output read in `q4g_att_full` (KV rows still come down).
+- FFN side: router q4mv on `bXb`, `vk_zero(mo)` and `q4g_tr(bXb -> vkbm.xf)` are queued before one `kvk_buf_readv` (FFN
+  input + router scores); `q4_moe` uses the scores (`q4_lgr`); `vk_moe_n` skips the `xf` upload and the `kvk_wait`
+  (`vk_moe_xon`, set only by Qwen4).
+- New counter line "cadeia densa" in `q4g_batch_stats`. Real Qwen4 q4bdiff 512: 60 DeltaNet blocks without the read, 160
+  outputs straight to the mixer, 80 routers in the FFN read.
+Checks: `sh build.sh`; `qwen4exp_test.sh` green (the tiny model only exercises the router part: its mixers/products do
+not allow the other paths); `rawlogits 1024` byte-identical to main (checksum 5471030.805162, same top-8); `q4bdiff`
+exact 512 OK (0 indexer mismatches); Qwen3.6 `bdiff 512 64` output identical to main (both report FALHOU on the 64-token
+greedy part, 23/64, pre-existing).
+Speed (q4bench, A/B values, 3 alternated rounds vs a main binary, mains, load < 1 at start of each run):
+- long (3330): main 55.98/55.86, 56.17/56.01, 56.15/55.54 -> new 58.69/58.46, 58.56/57.77, 58.77/57.64 tok/s (+4.5%).
+- short (404): main 75.57/76.95, 72.31/71.67, 72.10/71.57 -> new 65.39/64.82, 67.75/66.40, 65.66/65.06 tok/s (-9%).
+  Not explained yet. Lead: time of uploads inside the slice hook grows on S (3 runs summed: 2.2-3.3 s -> 4.0 s) while
+  it drops on L (34.0 -> 32.7 s); the final MoE read (0.3-0.5 s on S) is gone. Investigate before merging.
+
 ## Update (2026-12-12, W9 U/T + budget + P2): U uploads over T slots, full KV mirror first, time-based split
 
 Three commits on top of `1290684` (not merged, not pushed):
