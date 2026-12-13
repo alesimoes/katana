@@ -8,6 +8,8 @@
 # O teto nao cobre o systemd-oomd, que mata por pressao de memoria (50% por 20 s no user@) e pode escolher o terminal.
 # Por isso uma vigia mata o teste antes, quando a pressao passa de KATANA_HEAVY_PSI (padrao 30, "full avg10" em %);
 # sai com 137 e avisa. Se a pressao subir muito rapido, o oomd ainda pode agir primeiro.
+# A vigia so mata com 3 leituras seguidas acima do limite (~6 s), e um teste so comeca com a pressao abaixo da metade
+# dele: sem isso, um pico derrubava em cadeia todos os testes seguintes.
 # KATANA_HEAVY_RESERVE_MB: RAM deixada para o resto do sistema (padrao 10240).
 # Dentro de outro heavy.sh (KATANA_HEAVY=1) so executa o comando: a trava e o teto ja valem.
 set -u
@@ -37,11 +39,20 @@ if command -v systemd-run >/dev/null && systemd-run --user --scope --quiet --col
     [ -r "$psi" ] || psi=/proc/pressure/memory
     if [ -r "$psi" ]; then
         limit=${KATANA_HEAVY_PSI:-30}
+        pressure() { awk '/^full /{split($2, a, "="); print a[2]}' "$psi"; }
+        above() { awk -v n="${1:-0}" -v l="$2" 'BEGIN{exit !(n+0 > l+0)}'; }
+        told=0
+        while above "$(pressure)" $(( limit / 2 )); do
+            [ $told = 1 ] || echo "heavy: pressao de memoria alta; esperando baixar" >&2
+            told=1; sleep 5
+        done
         # vigia fora do cgroup do teste, sem a trava (9>&-); acaba quando o teste (mesmo PID, pelo exec) acaba
         (
+            high=0
             while state=$(awk '{print $3}' /proc/$$/stat 2>/dev/null) && [ -n "$state" ] && [ "$state" != Z ]; do
-                now=$(awk '/^full /{split($2, a, "="); print a[2]}' "$psi")
-                if awk -v n="${now:-0}" -v l="$limit" 'BEGIN{exit !(n+0 > l+0)}' &&
+                now=$(pressure)
+                if above "$now" "$limit"; then high=$(( high + 1 )); else high=0; fi
+                if [ $high -ge 3 ] &&
                     systemctl --user kill --signal=SIGKILL $unit.scope 2>/dev/null; then
                     echo "heavy: pressao de memoria em ${now}% (limite ${limit}%); teste encerrado para o oomd nao matar o terminal" >&2
                     break
