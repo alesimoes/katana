@@ -91,6 +91,7 @@
 #include "vk/shaders/att_isel.h"
 #include "vk/shaders/q4mv.h"
 #include "vk/shaders/q4hc.h"
+#include "vk/shaders/q4fin.h"
 #include "vk/shaders/q4ple.h"
 #include "vk/shaders/q4ikey.h"
 #include "vk/shaders/dn_prep.h"

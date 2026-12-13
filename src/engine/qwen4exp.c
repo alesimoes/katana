@@ -62,7 +62,9 @@ static double q4_tick(int part, double t0) {
     if (part >= 0) q4_pt[q4_pw][part] += t - t0;
     return t;
 }
+static void q4t_print(void);
 static void q4_prof_print(void) {
+    q4t_print();
     for (int w = 0; w < 2; w++) {
         double tot = 0.0;
         if (!q4_ptok[w]) continue;
@@ -1062,6 +1064,7 @@ static float *q4_forward(Model *m, const int *toks, int n, int pos0, int want_lo
     const double tk = q4_tick(-1, 0);
     float *lg = q4g.lgok ? (logit_softcap(m, m->logits), m->logits) : cpu_head(m);
     q4_tick(QP_HD, tk);
+    if (q4_prof > 0 && n == 1) q4t_head += now_sec() - tk;
     return lg;
 }
 
@@ -1112,8 +1115,8 @@ static int q4_bench(Model *m, int argc, char **argv) {
     for (int p = 0; p <= nm; p++) {
         const int b = pairs ? p > 0 && p % 2 == 0 : p > 1;      /* 0 aquecimento (A), depois A B A B ... */
         q4_opt = !b ? ma : pairs ? mb : atoi(argv[5 + p]);
-        q4_prof = p > 0;
-        memset(q4_pt, 0, sizeof q4_pt); memset(q4_ptok, 0, sizeof q4_ptok);
+        q4_prof = p > 0 ? (getenv("KATANA_Q4_PROF") && atoi(getenv("KATANA_Q4_PROF")) > 1 ? atoi(getenv("KATANA_Q4_PROF")) : 1) : 0;
+        memset(q4_pt, 0, sizeof q4_pt); memset(q4_ptok, 0, sizeof q4_ptok); q4t_reset();
         double t0 = now_sec(), md = 0.0, mx = 0.0;
         int same = 0;
         float *lg = q4_forward(m, ids.ids, n, 0, 1);
@@ -1126,9 +1129,10 @@ static int q4_bench(Model *m, int argc, char **argv) {
             if (!b) { memcpy(w, lg, (size_t)V * 4); gen[g] = a; }
             else for (int i = 0; i < V; i++) { const double e = fabs(lg[i] - w[i]); if (e > md) md = e; if (fabs(w[i]) > mx) mx = fabs(w[i]); }
             same += a == gen[g];
-            if (g < G) lg = q4_forward(m, &gen[g], 1, n + g, 1);
+            if (g < G) { const double tf = now_sec(); lg = q4_forward(m, &gen[g], 1, n + g, 1); if (q4_prof > 0) q4t_fwd += now_sec() - tf; }
         }
         const double tg = now_sec() - t0;
+        q4t_loop += tg;
         printf("%s opt=%d: prompt %d tokens %.2f tok/s, geracao %d tokens %.2f tok/s", p ? b ? "B" : "A" : "aquecimento", q4_opt, n, n / tp, G, G / tg);
         if (b) printf(", logits: maior diferenca %.3e (maior %.1f), argmax igual %d/%d", md, mx, same, G + 1);
         printf("\n");
