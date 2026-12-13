@@ -5,6 +5,21 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-13, state of the Qwen4 vs Qwen3.6 speed bars at f81aa3c)
+
+`q4bench`, 3 alternated rounds (6 readings per cell) against `c354d30`, load < 1 at the start of each round, on AC power.
+Medians in tok/s; bars are the Qwen3.6 figures, measured earlier and not alternated with these runs.
+
+| | Qwen4 now | bar | |
+|---|---|---|---|
+| prompt, short (404 tokens) | 85.1 | 74.8 | met |
+| prompt, long (3330 tokens) | 80.8 | 65.0 | met |
+| generation, short | 36.0 | 36.2 | 0.2 short |
+| generation, long | 31.0 | 29.8 | met |
+
+Next: submit the hot experts ahead, with the card waiting on a host event (estimated 0.5-0.8 ms/token); then the
+codebench A/B of the deferral and a final run alternating Qwen3.6 and Qwen4.
+
 ## Update (2026-12-13, Qwen4 generation: whole-token counters, lossless CPU/card overlap, one-token indexer split)
 
 Three code commits on top of `7e41363` (not merged, not pushed). Output unchanged everywhere: same GPU command order
