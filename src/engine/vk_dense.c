@@ -349,6 +349,7 @@ static struct {
        5-6, 7+); faltas de pagina graves durante os frios da CPU */
     double t_pump, t_csum, t_fin; long n_cexp, n_chist[5], n_majf;
     double t_yield; long n_yup, n_ycall;     /* gancho entre as fatias dos frios da CPU: tempo (fora do t_cpu), vagas subidas nele, chamadas */
+    long n_yfull, n_ysub;           /* saidas do gancho por anel de envios cheio; envios feitos no gancho */
 } vkbm;
 /* subidas temporarias por camada: U (ate VK_TMAX) sobre as T vagas da VRAM; sem vagas, nenhuma */
 static inline int vk_tmp_u(void) { return vkbm.T <= 0 ? 0 : vkbm.U > vkbm.T ? (vkbm.U < VK_TMAX ? vkbm.U : VK_TMAX) : vkbm.T; }

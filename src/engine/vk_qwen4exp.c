@@ -408,7 +408,7 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
           depois do minimo e da projecao vira cache maior de especialistas.
        3) K * P <= A < K * P + Hh: a projecao nao cabe junto do minimo; as vagas ficam com A inteiro, projecao na CPU.
        Ex. Qwen4-35B-A3B Q4_K_M: P ~ 40 camadas * ~1.7 MB ~ 68 MB por vaga; Hh ~ 0.66 GB em Q8_0 (o log mostra os valores). */
-    enum { Q4G_TMPS = 16 };     /* vagas temporarias do lote na VRAM (as subidas por camada vao ate VK_TMAX sobre elas) */
+    enum { Q4G_TMPS = 16, Q4G_KMIN = 4096 };     /* vagas temporarias do lote na VRAM (as subidas por camada vao ate VK_TMAX sobre elas) */
     const size_t resv = (size_t)16 << 20;
     size_t opt = 2 * resv, per = 0, tsg = 0, tsd = 0;
     for (int l = 0; l < c->n_layers; l++) {
@@ -546,7 +546,14 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
         const int kmir = batt_ok && q->ratio && (m->kcache || m->kh || m->kq8) && actx < c->ctx;
         if (kmir) {
             const size_t kneed = (size_t)(c->ctx - actx) * kvpos, tneed = vkbm.on && ts && !getenv("KATANA_VK_COLDT") ? (size_t)Q4G_TMPS * ts : 0;
-            if (As >= kneed + tneed) { kfull = kneed; As -= kfull; }
+            /* teto do espelho inteiro: metade da sobra depois das temporarias, nunca menos que Q4G_KMIN posicoes; com
+               contexto grande (32k = ~1.3 GB) o espelho inteiro tiraria as vagas residentes da geracao */
+            const size_t kfloor = Q4G_KMIN > actx ? (size_t)(Q4G_KMIN - actx) * kvpos : 0;
+            const size_t khalf = As > tneed ? (As - tneed) / 2 : 0, kcapb = khalf > kfloor ? khalf : kfloor;
+            if (As >= kneed + tneed && kneed <= kcapb) { kfull = kneed; As -= kfull; }
+            fprintf(stderr, "qwen4exp: espelho do KV: contexto inteiro pede %.0f MB, teto %.0f MB (metade da sobra %.0f MB, piso de %d posicoes, %.0f MB alem das %d do regime denso): %s\n",
+                    kneed / 1048576.0, kcapb / 1048576.0, khalf / 1048576.0, Q4G_KMIN, kfloor / 1048576.0, actx,
+                    kfull ? "inteiro" : As < kneed + tneed ? "parcial (nao cabe)" : "parcial (passa do teto)");
         }
         if (vkbm.on && ts) {
             if (getenv("KATANA_VK_COLDT")) T = vkbm.T > 0 ? (size_t)vkbm.T : 0;      /* ja fixado (e limitado) no vkq_moen_build */
@@ -565,6 +572,7 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
             /* metade da sobra no maximo, para o contexto longo nao deixar as residentes no minimo; a sobra menor que uma
                vaga inteira vai toda (nao vira vaga de qualquer jeito) */
             size_t np = (As < per ? As : As / 2) / kvpos;
+            if (actx + (int)np < Q4G_KMIN && As >= (size_t)(Q4G_KMIN - actx) * kvpos) np = (size_t)(Q4G_KMIN - actx);      /* piso */
             if (np > (size_t)(c->ctx - actx)) np = (size_t)(c->ctx - actx);
             kcap = actx + (int)np; opt += np * kvpos;
         }
@@ -828,6 +836,7 @@ static int q4g_moe_n(Model *m, const Layer *L, int l, const float *Xb, const flo
     else moe_shared_n(m, L, Xb, B, out, xqs);       /* compartilhado desta camada fora da placa */
     return 1;
 }
+static KvkStats q4g_kst(void) { KvkStats s; kvk_stats(&s); return s; }
 /* o que o prompt em lote fez na placa desde o inicio do processo */
 static void q4g_batch_stats(FILE *f) {
     fprintf(f, "lote na placa: produtos densos %.2f s (%.2f s nas transpostas da CPU)\n", vkqd.t_gpu, vkqd.t_tr);
@@ -841,9 +850,10 @@ static void q4g_batch_stats(FILE *f) {
     if (q4g.bexp)
         fprintf(f, "lote na placa, fim dos especialistas: temporarias depois da CPU %.2f s, soma dos frios %.2f s, leitura final %.2f s; "
                 "frios da CPU: %ld especialistas distintos (pares por especialista: 1 %ld, 2 %ld, 3-4 %ld, 5-6 %ld, 7+ %ld), %ld faltas de pagina graves do processo durante eles; "
-                "gancho entre as fatias: %ld chamadas, %ld vagas subidas em %.2f s\n",
+                "gancho entre as fatias: %ld chamadas, %ld vagas subidas em %.2f s, %ld envios, %ld saidas por anel cheio; "
+                "esperas reais de fence (processo): %llu em %.2f s\n",
                 vkbm.t_pump, vkbm.t_csum, vkbm.t_fin, vkbm.n_cexp, vkbm.n_chist[0], vkbm.n_chist[1], vkbm.n_chist[2], vkbm.n_chist[3], vkbm.n_chist[4], vkbm.n_majf,
-                vkbm.n_ycall, vkbm.n_yup, vkbm.t_yield);
+                vkbm.n_ycall, vkbm.n_yup, vkbm.t_yield, vkbm.n_ysub, vkbm.n_yfull, (unsigned long long)q4g_kst().fence_waits, q4g_kst().fence_ns * 1e-9);
     if (q4g.isel_tok) fprintf(f, "lote na placa: indexador conferido com a CPU em %ld tokens-camada, %ld com posicoes diferentes (%ld quase empates do top-k)\n", q4g.isel_tok, q4g.isel_diff, q4g.isel_tie);
     fprintf(f, "lote na placa: residual na placa em %ld leituras-passada (entrada do bloco ja na placa para os produtos em %ld)\n", q4g.nb_res, q4g.nb_xk);
     fprintf(f, "lote na placa, cadeia densa: %ld blocos DeltaNet sem a entrada descer, %ld saidas de bloco direto ao misturador, %ld roteadores na leitura do feed-forward\n", q4g.nb_dnx, q4g.nb_yon, q4g.nb_rtx);

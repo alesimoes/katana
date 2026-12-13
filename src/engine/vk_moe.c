@@ -509,13 +509,17 @@ static int vk_moe_slot_run(const Layer *L, int l, int B, int v, KvkBuf sg, KvkBu
 }
 
 /* sobe e despacha as temporarias ja lidas, na ordem (a ordem das somas na GPU nao muda); block: espera todas.
-   Submete a cada 4 (ou no fim), para a GPU comecar sem esperar o resto e sem encher o anel de envios.
+   block: submete a cada 4 (ou no fim), para a GPU comecar sem esperar o resto. Sem block (gancho entre as fatias dos
+   frios da CPU) nunca espera a placa: antes de abrir um buffer de comando, se o anel nao tem buffer livre sem esperar,
+   sai (as subidas prontas ficam para a proxima chamada ou para o vk_tmp_pump(1) final); submete a cada 16 ou no fim.
+   A ordem dos despachos nao muda (so o agrupamento em envios): a saida e a mesma bit a bit.
    A subida j vai para a vaga s = j % T (U subidas sobre T vagas); o grupo da tabela meta continua v = S + j */
 static void vk_tmp_pump(int block) {
-    const int l = vtp.l, S = gx.S;
+    const int l = vtp.l, S = gx.S, every = block ? 4 : 16;
     int sent = 0;
     while (vtp.nxt < vtp.n) {
         const int j = vtp.nxt, v = S + j, s = j % vkbm.T;
+        if (!block && sent % every == 0 && !kvk_open() && kvk_slots_free() == 0) { vkbm.n_yfull++; break; }
         if (vtp.thr) {
             if (!block && !vk_trd.done[j]) break;
             const double t0 = now_sec();
@@ -538,16 +542,19 @@ static void vk_tmp_pump(int block) {
         vtp.ok &= vk_moe_slot_run(vtp.L, l, vtp.B, v, vkbm.tg, vkbm.td, (uint32_t)((size_t)s * (vkbm.tgb / 4)), (uint32_t)((size_t)s * (vkbm.tdb / 4)));
         vkbm.n_reuse += j >= vkbm.T;
         vtp.nxt++;
-        if (++sent % 4 == 0 && !kvk_flush()) die("falha na execucao em Vulkan (MoE do lote)");
+        if (++sent % every == 0 && !kvk_flush()) die("falha na execucao em Vulkan (MoE do lote)");
     }
-    if (sent % 4 && !kvk_flush()) die("falha na execucao em Vulkan (MoE do lote)");
+    if (sent % every && !kvk_flush()) die("falha na execucao em Vulkan (MoE do lote)");
 }
 
 /* gancho dos frios da CPU: sobe as temporarias ja lidas; conta o tempo e as vagas subidas ali (o tempo sai do dos frios) */
 static void vk_tmp_pump0(void) {
     const double t0 = now_sec();
     const int n0 = vtp.nxt;
+    KvkStats a, b; kvk_stats(&a);
     vk_tmp_pump(0);
+    kvk_stats(&b);
+    vkbm.n_ysub += (long)(b.submits - a.submits);
     vkbm.n_yup += vtp.nxt - n0; vkbm.n_ycall++;
     vkbm.t_yield += now_sec() - t0;
 }
