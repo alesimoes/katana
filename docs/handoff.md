@@ -5,9 +5,31 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-13, W9 hook without waits + KV mirror cap)
+
+Two code commits on top of `8cf4ec9` (not merged, not pushed):
+1. **Slice hook never waits for the card.** `vk/kvk.h`: `kvk_slots_free()` (ring buffers ready for a new begin without
+   waiting; finished ones are reset there) and `kvk_open()`; `KvkStats` gets `fence_waits`/`fence_ns` (real fence waits
+   in `kvk__slot_get`). `vk_tmp_pump(0)` leaves when no buffer is open and the ring has none free, and submits every 16
+   (block mode keeps every 4). Same dispatch order: `rawlogits 1024` before/after byte-identical (checksum
+   5471030.805162, same top-8). New counters in `q4g_batch_stats`: hook submits, exits on full ring, real fence waits.
+2. **KV mirror cap** in the Qwen4 budget: the whole-context mirror is taken only if it is at most half of what is left
+   after the temporary slots, with a floor of 4096 positions (`Q4G_KMIN`); otherwise the partial mirror (also with the
+   floor when it fits). Log line with the MB figures. 4 GB card, `KATANA_CTX=4096`: unchanged (full mirror, 4096
+   positions); `KATANA_CTX=32768`: 1237 MB asked, partial 4096 positions.
+Checks: `sh build.sh`; `qwen4exp_test.sh` green; `q4bdiff` exact 512 OK (0 indexer mismatches); Qwen3.6 `bdiff` 512 OK.
+Speed (q4bench A/B, 3 alternated rounds vs `8cf4ec9`, mains, every run started at load < 1 but load rose to 1-8
+during the runs from other jobs on the machine):
+- long (3330): base 54.9/51.6, 62.6/58.0, 53.2/49.6 -> new 60.7/56.1, 64.0/60.4, 67.7/62.0 tok/s (65 reached once).
+- short (404): base 74.5/74.6, 69.0/70.8, 76.6/76.2 -> new 61.3/67.7 (load rose to 5.5), 81.3/79.9, 80.1/80.1.
+- Long, new: hook time 26.6 s -> 1.0 s (115k uploads, 11.6k submits, 0 exits on a full ring, 3 real fence waits);
+  CPU cold 66 -> 52 s; but the final read of the layer grows 1.7 -> 16.2 s: the wait moved to the card finishing the
+  queued temporary-slot work, not to "temporaries after the CPU" (0.78 s). Item 4 of the brief (lower `VK_UP_BPS` to
+  the effective rate, so fewer cold experts go to the card) was not tried; it is the next lead and needs `q4bdiff`.
+
 ## Update (2026-12-12, W9 U/T + budget + P2): U uploads over T slots, full KV mirror first, time-based split
 
-Three commits on top of `1290684` (not merged, not pushed):
+Two code commits plus a handoff commit on top of `1290684` (merged into `main` as `8cf4ec9`):
 1. **U uploads over T slots.** New `vkbm.U` (cap `VK_TMAX` = 128) and `vk_tmp_u()`; upload j of a layer uses region j
    of the host-visible staging `vkbm.th` (now `U * (tgb + tdb)`) and VRAM slot `j % T`; the meta group stays `v = S + j`
    (`cnt`/`ofs`/`tmpe`/`vk_trd.done` are indexed by j). Reuse is safe because each copy is preceded by the automatic
@@ -18,7 +40,8 @@ Three commits on top of `1290684` (not merged, not pushed):
    `Q4G_TMPS` = 16 temporary slots, then the 16 slots, U = `VK_TMAX`. With `KATANA_VK_COLDT` the full mirror is now
    also considered (it was skipped). 4 GB card: 8 resident + 16 temporary slots (27 MB), mirror 4096 positions (165 MB).
 3. **P2** (`p2-final.diff`): cold experts split between CPU and slots by estimated time, up to U uploads;
-   `VK_CPU_SE`/`VK_CPU_SP` recalibrated x1.25 (1.41e-10, 7.06e-11).
+   `VK_CPU_SE`/`VK_CPU_SP` recalibrated x1.25 (1.41e-10, 7.06e-11). `vk_tmp_pick` is shared code: the split also
+   changes the placement (and so the output) of Qwen3.6, Gemma 4 and granite; not measured on them.
 Checks: `sh build.sh`; `qwen4exp_test.sh` green with new cases T=2, U=8, `KATANA_VK_COLDMIN=1 KATANA_Q4_SLG=1` (shards:
 73 uploads, 19 into a reused slot; and without shards); older hook cases now pin `KATANA_VK_COLDU` so cold experts stay
 on the CPU. `rawlogits 1024` with `KATANA_VK_COLDMIN=7`: main (T=64) and new with `KATANA_VK_COLDT=64 KATANA_VK_COLDU=64`
@@ -26,8 +49,8 @@ byte-identical (checksum 5471019.308375, same top-8); new default budget 5471020
 `q4bdiff` exact 512 OK (0 indexer mismatches); Qwen3.6 `bdiff` 512 OK.
 Speed (q4bench, A/B, 3 alternated rounds vs `1290684`, mains; only some runs at load < 1, the rest were at load 7-22 from
 other jobs and decide nothing):
-- load < 1: short (404 tokens) main 70.9/71.9, 74.0/72.2 -> new 76.6/75.1, 77.1/73.9 tok/s (short bar 74.8 reached on
-  average in 3 of 4 runs); long (3330) main 51.1/47.1 -> new 60.0/56.4 (one clean round; long bar 65 not reached).
+- load < 1: short (404 tokens) main 70.9/71.9, 74.0/72.2 -> new 76.6/75.1, 77.1/73.9 tok/s (short bar 74.8 reached in 3 of the
+  4 A/B values of the 2 new rounds at load < 1; 73.9 missed it); long (3330) main 51.1/47.1 -> new 60.0/56.4 (one clean round; long bar 65 not reached).
 - Long, new: CPU cold 50.1 s (main 66.6 s), CPU pairs 254k (main 422k), 116k uploads (91k into reused slots), card work
   after the CPU 0.01 s. Next lead: the slice hook spends 29 s of main-thread time uploading (copies + dispatches + flush
   waits on the ring of 8); moving that cost off the main thread or batching more per flush is the next step.

@@ -35,7 +35,8 @@ typedef struct {
 typedef struct { VkBuffer b; VkDeviceMemory m; size_t size; } KvkBuf;   /* b==0: invalido */
 typedef struct { VkPipeline p; VkPipelineLayout pl; VkDescriptorSetLayout dl; int nbuf, push; uint32_t id; } KvkPipe; /* p==0: invalido */
 typedef struct { VkCommandBuffer cb; int n_disp; } KvkRec;                /* cb==0: invalido */
-typedef struct { uint64_t dispatches, submits, ds_hits, ds_allocs, ds_pools, rec_submits; } KvkStats;
+/* fence_waits/fence_ns: esperas reais de fence ao pegar um buffer do anel (o buffer da vez ainda em voo) e o tempo delas */
+typedef struct { uint64_t dispatches, submits, ds_hits, ds_allocs, ds_pools, rec_submits, fence_waits, fence_ns; } KvkStats;
 
 const char *kvk_error(void);
 int  kvk_init(KvkInfo *info);          /* 1 ok; 0 falha (sem Vulkan, sem recurso, indice invalido). Chamar de novo apos kvk_shutdown e permitido */
@@ -77,6 +78,10 @@ int     kvk_rec_submit(KvkRec r);                  /* faz flush do fluxo pendent
 void    kvk_rec_free(KvkRec *r);
 
 void kvk_stats(KvkStats *s);
+/* buffers do anel prontos para um novo kvk_begin sem esperar a placa: a partir da vez, conta os consecutivos livres ou
+   ja terminados (estes sao liberados aqui); nao espera. kvk_open: ha um buffer de comando aberto (gravando) */
+int  kvk_slots_free(void);
+int  kvk_open(void);
 
 #ifdef __cplusplus
 }
@@ -90,6 +95,7 @@ void kvk_stats(KvkStats *s);
 #include <stdlib.h>
 #include <string.h>
 #include <stdarg.h>
+#include <time.h>
 #ifdef _WIN32
 #include <windows.h>
 #else
@@ -298,14 +304,45 @@ static VkResult kvk__fence_wait(VkFence f) {
     }
     return F(WaitForFences)(G.dev, 1, &f, VK_TRUE, ~0ull);
 }
+static uint64_t kvk__ns(void) {
+#ifdef _WIN32
+    static LARGE_INTEGER fq; LARGE_INTEGER c;
+    if (!fq.QuadPart) QueryPerformanceFrequency(&fq);
+    QueryPerformanceCounter(&c);
+    return (uint64_t)((double)c.QuadPart * 1e9 / (double)fq.QuadPart);
+#else
+    struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts);
+    return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
+#endif
+}
 static int kvk__slot_get(void) {
     int s = G.head; G.head = (G.head + 1) % KVK_NSLOT;
     if (G.state[s] == 2) {
-        VkResult r = kvk__fence_wait(G.fence[s]);
+        VkResult r = F(GetFenceStatus)(G.dev, G.fence[s]);
+        if (r == VK_NOT_READY) {        /* espera de verdade: conta e mede */
+            const uint64_t t0 = kvk__ns();
+            r = kvk__fence_wait(G.fence[s]);
+            G.st.fence_waits++; G.st.fence_ns += kvk__ns() - t0;
+        }
         if (r) { kvk__seterr("vkWaitForFences falhou: %d", (int)r); return -1; }
         F(ResetFences)(G.dev, 1, &G.fence[s]); G.state[s] = 0;
     }
     return s;
+}
+int kvk_open(void) { return G.cur >= 0; }
+int kvk_slots_free(void) {
+    if (!G.dev) return 0;
+    int n = 0;
+    for (int i = 0; i < KVK_NSLOT; i++) {
+        const int s = (G.head + i) % KVK_NSLOT;
+        if (G.state[s] == 1) break;
+        if (G.state[s] == 2) {
+            if (F(GetFenceStatus)(G.dev, G.fence[s]) != VK_SUCCESS) break;
+            F(ResetFences)(G.dev, 1, &G.fence[s]); G.state[s] = 0;
+        }
+        n++;
+    }
+    return n;
 }
 
 int kvk_begin(void) {
