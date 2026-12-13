@@ -795,6 +795,7 @@ static void q4g_batch_stats(FILE *f) {
                 "esperas reais de fence (processo): %llu em %.2f s\n",
                 vkbm.t_pump, vkbm.t_csum, vkbm.t_fin, vkbm.n_cexp, vkbm.n_chist[0], vkbm.n_chist[1], vkbm.n_chist[2], vkbm.n_chist[3], vkbm.n_chist[4], vkbm.n_majf,
                 vkbm.n_ycall, vkbm.n_yup, vkbm.t_yield, vkbm.n_ysub, vkbm.n_yfull, (unsigned long long)q4g_kst().fence_waits, q4g_kst().fence_ns * 1e-9);
+    if (q4g.bexp) vk_ls_print(f);
     if (q4g.isel_tok) fprintf(f, "lote na placa: indexador conferido com a CPU em %ld tokens-camada, %ld com posicoes diferentes (%ld quase empates do top-k)\n", q4g.isel_tok, q4g.isel_diff, q4g.isel_tie);
     fprintf(f, "lote na placa: residual na placa em %ld leituras-passada (entrada do bloco ja na placa para os produtos em %ld)\n", q4g.nb_res, q4g.nb_xk);
     if (q4g.n_tsp || q4g.n_tdef) fprintf(f, "geracao na placa: atencao esparsa toda na placa em %ld camadas-token (%ld chaves de bloco na placa); %ld camadas de atencao com o adiamento da anterior\n", q4g.n_tsp, q4g.n_tkey, q4g.n_tdef);
