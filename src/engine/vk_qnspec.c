@@ -46,8 +46,19 @@ static int qns_build(Model *m) {
         for (int d = 0; d < 3; d++) { qns.dbase[d] = xalloc(nl + 1, sizeof(KvkBuf)); qns.dal[d] = xalloc(nl + 1, sizeof *qns.dal[d]); }
     }
     /* apelidos antigos (as vagas temporarias mudaram) sao esquecidos: a memoria de base ja foi solta */
-    for (int kmax = SPV_KMAX; kmax >= 2 && !qns.ok; kmax /= 2) {
-        SpvAr A = { vkbm.tg, 0 }, B = { vkbm.td, 0 };
+    /* as vagas temporarias do qwen35moe podem ser poucas (16 com contexto 4096): sem lugar nelas, um buffer proprio para a foto */
+    static KvkBuf own;
+    for (int kmax = SPV_KMAX, tries = 0; kmax >= 2 && !qns.ok; tries++) {
+        if (kmax == 2 && tries > 0 && !own.b) {
+            size_t need = 0;
+            for (int li = 0; li < nl; li++) need += spv_r256(vkq.dn.st[li].size) + spv_r256(vkq.dn.ring[li].size);
+            need += (size_t)24 << 20;
+            own = kvk_buf_create(need, KVK_USAGE_RW);
+            if (own.b) { gpu.used += need; fprintf(stderr, "[especulacao: foto do DeltaNet num buffer proprio de %.0f MB]\n", need / 1048576.0); }
+            else break;
+            kmax = SPV_KMAX;
+        }
+        SpvAr A = { own.b ? own : vkbm.tg, 0 }, B = { vkbm.td, 0 };
         int fail = 0;
         for (int li = 0; li < nl; li++) { qns.sst[li] = spv_one(&A, &B, vkq.dn.st[li].size, &fail); qns.sring[li] = spv_one(&A, &B, vkq.dn.ring[li].size, &fail); }
         for (int f = 0; f < NF_N; f++) { const KvkBuf o = *qns_field(f); if (o.b) qns.base[f] = spv_wide(&B, &A, spv_r256(o.size), kmax, qns.al[f], &fail); }
@@ -58,6 +69,8 @@ static int qns_build(Model *m) {
                     A.off / 1048576.0, B.off / 1048576.0, vkbm.tg.size / 1048576.0, vkbm.td.size / 1048576.0);
         }
         /* sem lugar: os apelidos ficam (pequenos) e a tentativa seguinte pede menos */
+        if (!qns.ok && kmax > 2) kmax /= 2;
+        else if (!qns.ok && own.b) break;
     }
     if (!qns.ok) { fprintf(stderr, "[especulacao: as vagas temporarias nao comportam a passada; desligada]\n"); return 0; }
     for (int k = 0; k < SPV_KMAX; k++) if (!qns.xb[k]) qns.xb[k] = xalloc((size_t)c->dim + c->n_expert, 4);
