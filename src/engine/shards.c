@@ -504,6 +504,10 @@ static int vk_kind_idx(uint32_t kind) { return kind == T_F32 ? 0 : kind == T_Q8_
 
 static KvkPipe vk_pipe2[8][9];     /* mesmos kernels com NR=2 (par gate/up) */
 static int vk_nmat, vk_mx, vk_mo, vk_mcol;     /* modo de varias matrizes (vk_gmv_multi) */
+/* sonda xK do katana q4gpu (etapa 0 do plano de geracao): vk_nx = 2, 4 ou 8 entradas seguidas sobre os mesmos pesos,
+   so Q8_0 (mv_q8_x*); 1 = o produto de um token de sempre */
+static int vk_nx = 1;
+static KvkPipe vk_pipex[3][9];
 
 /* ---------- adaptador de baixo posto (especializacao) em tempo de execucao ----------
    y += B (A x), com B ja escalado. Na CPU: ativacoes token a token, X[t*cols + c] e out[t*rows + i] */
@@ -591,6 +595,18 @@ static int vk_gmv_raw(uint32_t kind, KvkBuf wb, KvkBuf x, KvkBuf out, KvkBuf bia
     const int nb = kind == T_F32 || kind == T_BF16 ? 1 : (kind == T_Q8_0 || kind == T_Q5_1) ? cols / 32 : cols / 256;
     const int nseg = gpu_nseg(rowsP, nb, pair ? 2 : 1);
     KvkPipe *pp = pair ? &vk_pipe2[ki][nseg] : &vk_pipe[ki][nseg];
+    if (vk_nx > 1) {
+        const int xi = vk_nx == 2 ? 0 : vk_nx == 4 ? 1 : 2;
+        if (kind != T_Q8_0 || pair || vk_nmat) { fprintf(stderr, "Vulkan: sonda xK so com Q8_0 simples\n"); return 0; }
+        pp = &vk_pipex[xi][nseg];
+        if (!pp->p) {
+            const uint32_t ids[2] = { 0, 1 }, vals[2] = { 1u, (uint32_t)nseg };
+            *pp = xi == 0 ? kvk_pipe_create(mv_q8_x2_spv, sizeof mv_q8_x2_spv, 4, 44, ids, vals, 2)
+                : xi == 1 ? kvk_pipe_create(mv_q8_x4_spv, sizeof mv_q8_x4_spv, 4, 44, ids, vals, 2)
+                : kvk_pipe_create(mv_q8_x8_spv, sizeof mv_q8_x8_spv, 4, 44, ids, vals, 2);
+            if (!pp->p) { fprintf(stderr, "Vulkan: pipeline falhou: %s\n", kvk_error()); return 0; }
+        }
+    }
     if (!pp->p) {
         const uint32_t ids[2] = { 0, 1 }, vals[2] = { pair ? 2u : 1u, (uint32_t)nseg };
         *pp = kvk_pipe_create(vk_spv[ki], vk_spv_n[ki], 4, 44, ids, vals, 2);

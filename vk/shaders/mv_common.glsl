@@ -15,8 +15,18 @@ layout(push_constant) uniform PC { int cols; int mode; int rows; int gs; int go;
 // a faixa k tem 6 entradas em bias (como uint); em mcol, mcol+1, mcol+2: inicio da matriz em W (palavras),
 // indice do vetor de entrada, indice do vetor de saida. Entrada a partir de indice*mxrow, saida de indice*morow.
 
+// NX > 1 (so a sonda xK do katana q4gpu, mv_*_x*.h): NX entradas seguidas (x[k*cols + i]) sobre os mesmos pesos, saida
+// k nas linhas k*rows + row; cada bloco de pesos e lido da memoria uma vez para as NX entradas
+#ifndef NX
+#define NX 1
+#endif
+#if NX == 1
 shared float lp[NR * NSEG * 32];
 float total[NR];
+#else
+shared float lp[NR * NSEG * 32 * NX];
+float total[NR * NX];
+#endif
 
 uint gi;     // indice global da thread (lane = gi & 31)
 int sgi;     // segmento de colunas desta thread
@@ -33,7 +43,11 @@ void ini() {
         uint t = 6u * k + uint(pc.mcol);
         wof_ = floatBitsToUint(bias[t]); xoff_ = int(floatBitsToUint(bias[t + 1u])) * pc.mxrow; oof_ = int(floatBitsToUint(bias[t + 2u])) * pc.morow;
     }
+#if NX == 1
     for (int r = 0; r < NR; r++) total[r] = 0.0;
+#else
+    for (int r = 0; r < NR * NX; r++) total[r] = 0.0;
+#endif
 }
 
 // ponteiro (em palavras) da linha r desta thread
@@ -61,6 +75,22 @@ void fin(float t, int row) {
 // as duas metades (float16) de uma palavra
 vec2 h2(uint w) { return unpackHalf2x16(w); }
 
+#if NX > 1
+void finish() {
+    if (NSEG > 1) {
+        for (int r = 0; r < NR * NX; r++) lp[(r * NSEG + sgi) * 32 + int(lane)] = total[r];
+        barrier();
+        if (sgi != 0) return;
+        for (int r = 0; r < NR * NX; r++) {
+            float t = 0.0;
+            for (int q = 0; q < NSEG; q++) t += lp[(r * NSEG + q) * 32 + int(lane)];
+            total[r] = t;
+        }
+    }
+    for (int k = 0; k < NX; k++)
+        for (int r = 0; r < NR; r++) { int row = rrow(r); if (row < pc.rows) fin(total[k * NR + r], row + k * pc.rows); }
+}
+#else
 void finish() {
     if (NSEG > 1) {
         for (int r = 0; r < NR; r++) lp[(r * NSEG + sgi) * 32 + int(lane)] = total[r];
@@ -82,3 +112,4 @@ void finish() {
     }
     for (int r = 0; r < NR; r++) { int row = rrow(r); if (row < pc.rows) fin(total[r], row); }
 }
+#endif
