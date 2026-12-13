@@ -48,3 +48,74 @@ static int spec_time(Model *m, const char *file, int R) {
     }
     return 0;
 }
+
+/* katana coldprobe <modelo>: GB/s do kernel dos especialistas frios na CPU (moe_cpu_multi, um token, n especialistas
+   distintos da camada) contra uma leitura simples dos mesmos blocos com as mesmas threads. Mostra quanto do tempo dos
+   frios e decodificacao/conta e quanto e leitura da RAM. E medida de velocidade: rodar com a maquina calma. */
+typedef struct { const uint8_t *p[3 * 64]; size_t n[3 * 64]; int k; size_t chunk; volatile uint64_t sink[256]; } ColdRd;
+static void cold_rd_job(void *ctx, int i0, int i1) {
+    ColdRd *r = ctx;
+    uint64_t acc = 0;
+    for (int i = i0; i < i1; i++) {         /* pedaco i do total, na ordem dos blocos */
+        size_t off = (size_t)i * r->chunk, left = r->chunk;
+        int b = 0;
+        while (b < r->k && off >= r->n[b]) off -= r->n[b++];
+        while (b < r->k && left) {
+            const size_t t = r->n[b] - off < left ? r->n[b] - off : left;
+#ifdef __AVX2__
+            const __m256i *q = (const __m256i *)(r->p[b] + off);
+            __m256i a = _mm256_setzero_si256();
+            for (size_t j = 0; j < t / 32; j++) a = _mm256_xor_si256(a, _mm256_loadu_si256(q + j));
+            acc += (uint64_t)_mm256_extract_epi64(a, 0) + (uint64_t)_mm256_extract_epi64(a, 3);
+#else
+            const uint8_t *q = r->p[b] + off;
+            uint64_t a = 0, w;
+            for (size_t j = 0; j + 8 <= t; j += 8) { memcpy(&w, q + j, 8); a ^= w; }
+            acc += a;
+#endif
+            left -= t; off = 0; b++;
+        }
+    }
+    r->sink[(i0 / 7) & 255] += acc;
+}
+static int cold_probe(Model *m) {
+    const Config *c = &m->cfg;
+    const int d = c->dim, E = c->n_expert, NL = c->n_layers;
+    if (E < 16) { fprintf(stderr, "coldprobe: modelo sem MoE\n"); return 1; }
+    static const int zero[64];
+    float *x = xalloc(d, sizeof(float)), *out = xalloc((size_t)64 * d, sizeof(float));
+    uint32_t sd = 12345;
+    for (int i = 0; i < d; i++) { sd = sd * 1664525u + 1013904223u; x[i] = ((float)(sd >> 8) / 16777216.0f - 0.5f) * 0.2f; }
+    int ls[64], nl = 0;
+    for (int l = 0; l < NL && nl < 64; l++) if (m->layers[l].eg && m->layers[l].eg[0].q) ls[nl++] = l;
+    if (!nl) { fprintf(stderr, "coldprobe: especialistas nao quantizados\n"); return 1; }
+    printf("coldprobe: %d threads, %d camadas com MoE, tipos do especialista (gate/up/down): %u/%u/%u\n", pool.n, nl,
+           m->layers[ls[0]].eg[0].type, m->layers[ls[0]].eu[0].type, m->layers[ls[0]].ed[0].type);
+    static const int ns[] = { 1, 4, 6, 8, 16 };
+    for (int a = 0; a < 5; a++) {
+        const int n = ns[a], R = 40;
+        int ex[16];
+        double tk = 0, tr = 0, bytes = 0;
+        for (int pass = 0; pass < 2; pass++)        /* 0: aquece (pagina na memoria), 1: mede */
+            for (int r = 0; r < R; r++) {
+                const Layer *L = &m->layers[ls[r % nl]];
+                for (int j = 0; j < n; j++) ex[j] = (r * 37 + j * 11 + a * 5) % E;
+                ColdRd rd; memset(&rd, 0, sizeof rd);
+                size_t tot = 0;
+                for (int j = 0; j < n; j++) {
+                    const Mat *w[3] = { &L->eg[ex[j]], &L->eu[ex[j]], &L->ed[ex[j]] };
+                    const size_t rows[3] = { (size_t)c->hidden, (size_t)c->hidden, (size_t)d };
+                    for (int k = 0; k < 3; k++) { rd.p[rd.k] = w[k]->q; rd.n[rd.k] = rows[k] * w[k]->stride; tot += rd.n[rd.k]; rd.k++; }
+                }
+                rd.chunk = 65536;
+                const int nch = (int)((tot + rd.chunk - 1) / rd.chunk);
+                double t0 = now_sec();
+                if (r & 1) { moe_cpu_multi(m, L, ex, zero, n, 1, x, out); tk += pass ? now_sec() - t0 : 0; t0 = now_sec(); pool_for(cold_rd_job, &rd, nch, 1); tr += pass ? now_sec() - t0 : 0; }
+                else { pool_for(cold_rd_job, &rd, nch, 1); tr += pass ? now_sec() - t0 : 0; t0 = now_sec(); moe_cpu_multi(m, L, ex, zero, n, 1, x, out); tk += pass ? now_sec() - t0 : 0; }
+                if (pass) bytes += (double)tot;
+            }
+        printf("coldprobe: n=%2d especialistas  kernel %.1f us/especialista %.1f GB/s | leitura simples %.1f us/especialista %.1f GB/s | kernel/leitura %.2fx\n",
+               n, 1e6 * tk / (R * n), bytes / tk / 1e9, 1e6 * tr / (R * n), bytes / tr / 1e9, tk / tr);
+    }
+    return 0;
+}

@@ -8,6 +8,7 @@ void main() {
     int wpr = pc.cols >> 1;
     uint p[NR];
     for (int r = 0; r < NR; r++) p[r] = rptr(r, wpr);
+#if NX == 1
     for (int j = 0; j < wpr; j++) {
         float x0 = x[xoff_ + 2 * j], x1 = x[xoff_ + 2 * j + 1];
         for (int r = 0; r < NR; r++) {
@@ -15,5 +16,15 @@ void main() {
             total[r] += uintBitsToFloat(w << 16) * x0 + uintBitsToFloat(w & 0xffff0000u) * x1;
         }
     }
+#else
+    for (int j = 0; j < wpr; j++) {
+        uint w[NR];
+        for (int r = 0; r < NR; r++) w[r] = W[p[r] + uint(j) * 32u];
+        for (int k = 0; k < NX; k++) {
+            float x0 = x[xoff_ + k * pc.xst + 2 * j], x1 = x[xoff_ + k * pc.xst + 2 * j + 1];
+            for (int r = 0; r < NR; r++) total[k * NR + r] += uintBitsToFloat(w[r] << 16) * x0 + uintBitsToFloat(w[r] & 0xffff0000u) * x1;
+        }
+    }
+#endif
     finish();
 }

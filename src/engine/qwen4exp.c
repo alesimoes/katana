@@ -1000,6 +1000,7 @@ static void q4_opts(void) {
 }
 
 #include "vk_qwen4exp.c"        /* geracao com os mixers e o DeltaNet na placa */
+#include "vk_q4spec.c"          /* passada de K posicoes (geracao especulativa) */
 static void qn_layers_n(Model *m, int l0, int l1, int pos0, int B, float *X, const int *toks, int qd);     /* src/engine/forward.c */
 
 /* ---- B tokens (B <= Q4_BMAX) a partir de pos0: deixa em m->x a entrada da projecao final do ultimo ----
@@ -1039,6 +1040,9 @@ static float *q4_forward(Model *m, const int *toks, int n, int pos0, int want_lo
     if (n < 1) return NULL;
     if (q4_prof < 0) { q4_prof = getenv("KATANA_Q4_PROF") ? atoi(getenv("KATANA_Q4_PROF")) : 0; if (q4_prof > 0) atexit(q4_prof_print); }
     if (pos0 + n > c->ctx) die("qwen4exp: contexto cheio");
+    {   const float *r = spec_take(m, toks, n, pos0, want_logits);       /* posicao ja feita pela passada especulativa */
+        if (r) { memcpy(m->logits, r, (size_t)c->vocab * sizeof(float)); q4g.lgok = 1; spec_note(toks, n, pos0); return m->logits; } }
+    spec_note(toks, n, pos0);
     if (pos0 == 0) {        /* conversa nova */
         memset(m->ssm, 0, (size_t)m->n_lin * dn_state_floats(c) * sizeof(float));
         q4g.loc = 0; q4g.ploc = 0; q4g.kvn = 0;
@@ -1054,7 +1058,13 @@ static float *q4_forward(Model *m, const int *toks, int n, int pos0, int want_lo
         if (i >= pf) { q4_ngram_prefetch(q, toks + i, n - i < 4096 ? n - i : 4096); pf = i + 4096; }
         const int B = n - i < bm ? n - i : bm;
         const int gp = q4g.on && (q4_opt & QO_GPU) && !gpu.force_cpu && !cpu_exact;
-        if (B == 1 && gp && !q4_dbg.x && (n == 1 || (q4_opt & QO_ONE))) q4g_token(m, toks[i], pos0 + i, want_logits && i + 1 == n);
+        if (B == 1 && gp && !q4_dbg.x && n == 1 && want_logits && spec_enabled()) {
+            const float *r = spec_go(m, &q4s_ops, toks[0], pos0);
+            if (r) { memcpy(m->logits, r, (size_t)c->vocab * sizeof(float)); q4g.lgok = 1; return m->logits; }
+            const double ts = now_sec();
+            q4g_token(m, toks[i], pos0 + i, 1);
+            spec_plain(now_sec() - ts);
+        } else if (B == 1 && gp && !q4_dbg.x && (n == 1 || (q4_opt & QO_ONE))) q4g_token(m, toks[i], pos0 + i, want_logits && i + 1 == n);
         else {      /* lote: estado na CPU; com a placa, os produtos e os especialistas do lote saem nela */
             const int cb = gpb && B >= vk_batch_min() && B <= q4g.nb;
             if (!(cb && q4g.bdn && (q4_opt & QO_BDN))) q4g_home(m);       /* lote com o DeltaNet na placa: o estado fica (ou vai) para ela */
@@ -1074,7 +1084,7 @@ static float *q4_forward(Model *m, const int *toks, int n, int pos0, int want_lo
 
 /* estado fora do cache KV e do DeltaNet depois de n tokens, para o prefixo em disco: ultimos tokens, entradas da convolucao
    dos n-gramas, bloco aberto do indice e chaves dos blocos completos */
-static void q4_state_home(Model *m) { q4g_home(m); }
+static void q4_state_home(Model *m) { spec_finish(m); q4g_home(m); }
 static size_t q4_state_bytes(const Model *m, int n) {
     const Q4 *q = m->q4;
     int na = 0;
@@ -1084,6 +1094,7 @@ static size_t q4_state_bytes(const Model *m, int n) {
 }
 static int q4_state_io(Model *m, FILE *f, int n, int dir) {
     Q4 *q = m->q4;
+    spec_finish(m);
     if (!dir) q4g.loc = q4g.ploc = q4g.kvn = 0;       /* o estado (e o cache KV, e a janela dos n-gramas) lido do arquivo esta na CPU */
     int na = 0;
     for (int l = 0; l < m->cfg.n_layers; l++) na += q->ratios[l] != 0;

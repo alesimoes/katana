@@ -5,6 +5,88 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-13, speculative generation: K-position pass for Qwen4 and Qwen3.6, shared driver)
+
+Branch of the plan `docs/qwen4-generation-speedup-plan.md` (steps 1-5), on top of `4a78662` + the step 0 probes. Not
+merged, not pushed. **Off by default** (see results); `KATANA_DRAFT=1` turns it on.
+- `src/engine/spec.c` (shared): drafter from the context (trigram index, longest backward match up to 64, copy cursor),
+  policy (per-bucket acceptance against the measured cost of each K, self-measured; guard that turns drafting off for
+  16..1024 tokens when the time per served token is worse than a plain token), and a driver that is transparent at the
+  `forward` level: the model asks `spec_go` on a generation token, later calls with the drafted token are served from
+  the kept logits rows (`spec_take`), any other call first closes the pass (`spec_finish`, also in prefix save/load and
+  snapshots). Every caller (`katana run`, console/agent, servers, summaries) gets it without changes.
+- `src/engine/vk_spec.c` (shared): per-position buffers as aliases inside the idle temporary-slot pool
+  (`kvk_buf_alias`), DeltaNet snapshot/replay (`VkDn`), expert heat snapshot/replay, and `spv_moe`: routing, heat,
+  slots, hot experts and the cold-expert deferral for K positions in order.
+- `src/engine/vk_q4spec.c` (Qwen4) and `src/engine/vk_qnspec.c` (Qwen3.6): the K-position pass on top of those pieces.
+  Qwen4: products through `xK` kernels (`q4mv_x*`, `mv_q8_x*`, `mv_bf16_x*`; same per-position arithmetic and summation
+  order as the one-token kernels; K = 1 SPIR-V headers untouched), mixers / DeltaNet step / attention / n-grams per
+  position; sparse-index block closing inside a pass handled by a read + the same CPU arithmetic as `q4_att_keys`.
+  Qwen3.6: products still one dispatch per position (no xK there yet), so its passes cost about K plain tokens and
+  the policy will mostly refuse them: correctness is in place, speed is not.
+- Test switches: `KATANA_SPEC_FREEZE=1` (no slot installs during the run: byte-identity test), `KATANA_SPEC_TEST=K`
+  (always draft K-1 tokens, no policy), `KATANA_SPEC_XK=0` (one dispatch per position).
+- Report line at the end of `katana run`: `[especulacao: N passadas, ... aceite A de D (P%) ...]`.
+
+Results (measured 2026-12-13, RTX 3050 via Vulkan, `katana run`, greedy, 256 tokens, KATANA_CTX=8192, heat files
+restored around every run). Prompts: copy = "repeat this C code" (2.5 KB of `spec.c`, 788 tokens), edit = "rename `n`
+to `count` in that code", free = short essay request (18 tokens).
+- Bug found and fixed (`4b638ba`): the Qwen4 pass wrote every position's FFN/mixer output into one hyper-connection
+  buffer (`q4g_write_from` writes `q4g.X`, not the position's alias), so the output was wrong from the first pass on.
+  Now `q4s_write` writes into each position's `X`. The DeltaNet own-buffer commit (`5cce694`) compiled and works (Qwen4
+  uses an 88 MB own buffer: the temporary slots are 18 + 9 MB there).
+- Byte identity with `KATANA_SPEC_FREEZE=1` against `KATANA_DRAFT=0`: identical on all 6 cases (Qwen4 and Qwen3.6 x
+  copy/edit/free, 256 tokens), and on Qwen4 copy 64 tokens with `KATANA_SPEC_TEST=2` (also with `KATANA_SPEC_XK=0`), 4
+  and 8; Qwen3.6 with `KATANA_SPEC_TEST=2` identical. Per-layer FFN inputs (`KATANA_TAPDUMP`) of pass position 0 are
+  bit-equal to the one-token path.
+- Without the freeze (live slot installs) the output is not byte-identical: first differing token at 211 (Qwen4 copy),
+  13 (Qwen4 edit), 46 (Qwen3.6 copy), 138 (Qwen3.6 edit); free text identical on both. The pass installs slots once per
+  layer for K positions instead of once per token, so the cold/hot split (CPU vs card arithmetic) changes. The engine is
+  not run-to-run deterministic there either: two `KATANA_DRAFT=0` runs of Qwen3.6 edit differ from token 172.
+- Speed, tok/s, two alternated runs each (DRAFT=0 / on): Qwen4 copy 28.6, 29.2 / 29.5, 28.5 (13 passes, accept 69%);
+  edit 28.8, 29.0 / 30.1, 29.4 (15 passes, 78%); free 31.8, 32.0 / 31.8, 32.4 (2 passes). Qwen3.6 copy 25.3, 20.6 /
+  17.4 (stopped at 47 tokens, different text), 25.8; edit 27.7, 28.1 / 26.7, 27.4; free 29.5, 29.0 / 29.1, 29.7.
+  No gain beyond noise on any kind of text. The self-measured pass cost stays high (Qwen4 K=2 about 1.4-1.5 plain
+  tokens, K=4 about 2.2-2.3), so the policy drafts rarely (11-15 passes in 256 tokens on copy/edit). With
+  `KATANA_SPEC_TEST` forcing passes, Qwen4 copy dropped to 10 tok/s (K=4) and 5.3 (K=8).
+- Decision: off by default (no measured gain, and live output is not byte-identical). Next: make the K-position pass
+  cheap (the plan's step 0 figures: cold experts grow with K) before turning it back on.
+- Not measured: long context, the agent/tool-call output, other K policies, Qwen3.6 xK products (not written).
+
+Review before the merge (2026-12-13), looking for anything that runs with speculation off:
+- Fixed, affected the default path: `mv_common.glsl` had changed the K = 1 text (`fin` calling `fin_k`), so the next
+  `gen.sh` would have produced different SPIR-V for every `mv_*` kernel; the K = 1 text is now the one of `main` (checked:
+  the 8 `mv_*` kernels compiled from this branch are byte-equal to the ones compiled from `main`, and the 21 `*_x*.h`
+  regenerate byte-equal to the committed ones). `spec_init` allocated its 256 KB trigram table even when off. `coldprobe`
+  used AVX2 intrinsics without a guard (broke the ARM build).
+- Fixed, only with speculation on: positions never seen by `spec_note` (context restored by a prefix load) were read as
+  uninitialised tokens and could be drafted; they are now -1 and never drafted. `m->x` was left stale when a Qwen4 pass was
+  fully accepted. `gpu_suspend` (Qwen3.6) left the aliases, the own snapshot buffer and the xK pipelines pointing at the
+  destroyed device (`spec_gpu_forget`).
+- With it off, what still runs that `main` does not: `spec_take`/`spec_note`/`spec_finish` returning at once (one
+  `getenv` on the first call), `spec_freeze()` and the `vk_sp_on` probe test in `vk_moe_ffn_x`, one `vk_nx > 1` test in
+  `vk_gmv_raw` and `q4g_mv`. No buffer, pipeline or host table is created; the binary grows 0.4 MB (the xK SPIR-V).
+  `katana q4gpu` now also prints the xK probe, and `spectime` applies the model profile.
+- Measured with it off, Qwen4, RTX 3050, `katana run` greedy 160 tokens, this branch against `main` (52d799a): same
+  tokens on copy (3 runs each), edit and free; same VRAM (3568 MB) and same slot counters (914 uploads, 594 swaps);
+  generation tok/s on copy in 5 alternated rounds: main 33.9, 33.9, 30.5, 30.3, 29.8, branch 32.1, 32.7, 32.0, 30.6, 30.0
+  (no difference beyond the drift between rounds). After the fixes, with `KATANA_SPEC_FREEZE=1`: `KATANA_SPEC_TEST=4`
+  (copy, 64 tokens) and `KATANA_DRAFT=1` (edit, 96 tokens) give the same tokens as with it off. Not run: Qwen3.6,
+  prefix save/load, snapshots, the agent, `gpu_suspend`, the ARM build.
+- Open, only with speculation on (not fixed):
+  - Stale aliases: `q4s_build`/`qns_build` notice that the temporary slots were recreated by comparing the `VkBuffer`
+    handles. A driver may hand the same handle value to the new buffer, and then the old aliases (bound to freed memory)
+    would be used. Needs a generation counter bumped wherever `vkbm.tg`/`vkbm.td` are created.
+  - `qns_build` drops the aliases of failed attempts and of a previous build without destroying them (handle leak); if the
+    own-buffer attempt fails in `q4s_build`, the own buffer (88 MB on Qwen4) stays allocated with speculation disabled.
+  - Rollback restores the DeltaNet, the n-gram ring, the heat and the open index sums, but not `gx.clock`, the slot
+    stamps, the hit/miss counters, nor the loader requests made for refused positions (part of the live non-identity).
+  - Callers that touch the model state without going through `forward`/`forward_seq_in`/`q4_forward`, prefix save/load
+    or snapshots do not close a pending pass: `vis_seq` runs before `spec_take` in `forward`, and the heat written by the
+    agent session (`src/agent/loop.c`) or by `heat_save` outside `generate` can include refused positions.
+  - The older draft counter in `generate` (`spec_stat`) and the new report both print a line starting with
+    `[especulacao:`.
+
 ## Update (2026-12-13, state of the Qwen4 vs Qwen3.6 speed bars at f81aa3c)
 
 `q4bench`, 3 alternated rounds (6 readings per cell) against `c354d30`, load < 1 at the start of each round, on AC power.

@@ -314,7 +314,38 @@ static int q4_hcr_card(Model *m, const Q4Hc *h, int B, float *out) {
 }
 static void q4_hcw_card(Model *m, const float *y, int B) { q4g_hcw_n(m, y, B); }
 static Q4Gm q4g_mat1(Mat *W, size_t rows, size_t cols, int *fail) { Mat *a[1] = { W }; return q4g_mat(a, &rows, 1, cols, fail, 0); }
+/* sonda xK (vk_nx > 1): o q4mv com NX entradas, pipeline por (formato, largo, NX) */
+static int q4g_mv_x(const Q4Gm *g, KvkBuf x, KvkBuf o) {
+    static struct { uint32_t t, wide, nx; KvkPipe p; } px[24];
+    static int npx;
+    const uint32_t t = q4g_t(g->w[0]);
+    if (t != T_Q8_0 && t != T_BF16 && t != T_F32) { fprintf(stderr, "q4gpu: sonda xK sem o formato %u no q4mv\n", t); return 0; }
+    KvkPipe *pp = NULL;
+    for (int i = 0; i < npx; i++) if (px[i].t == t && px[i].wide == (uint32_t)g->wide && px[i].nx == (uint32_t)vk_nx) pp = &px[i].p;
+    if (!pp) {
+        if (npx == 24) return 0;
+        const uint32_t id[2] = { 0, 1 }, val[2] = { t, (uint32_t)g->wide };
+        px[npx].p = vk_nx == 2 ? kvk_pipe_create(q4mv_x2_spv, sizeof q4mv_x2_spv, 4, 24, id, val, 2)
+                  : vk_nx == 4 ? kvk_pipe_create(q4mv_x4_spv, sizeof q4mv_x4_spv, 4, 24, id, val, 2)
+                  : kvk_pipe_create(q4mv_x8_spv, sizeof q4mv_x8_spv, 4, 24, id, val, 2);
+        if (!px[npx].p.p) return 0;
+        px[npx].t = t; px[npx].wide = (uint32_t)g->wide; px[npx].nx = (uint32_t)vk_nx;
+        pp = &px[npx++].p;
+    }
+    const KvkBuf b[4] = { g->b, x, o, q4g.grid };
+    const int pc[6] = { g->tot, g->rw, 0, g->cols, g->cols, g->tot };      /* r0 = passo das entradas, ost = das saidas */
+    return kvk_dispatch(*pp, b, 4, pc, sizeof pc, (uint32_t)g->groups, 1, 1);
+}
 static int q4g_mv(const Q4Gm *g, KvkBuf x, KvkBuf o, int oofs) {
+    if (vk_nx > 1 && g->b.b) return q4g_mv_x(g, x, o);
+    if (vk_nx > 1 && q4g_t(g->w[0]) != T_Q8_0) {     /* sonda xK sem variante deste formato (BF16 largo): K lancamentos, limite de cima */
+        const int nx = vk_nx;
+        int ok = 1;
+        vk_nx = 1;
+        for (int k = 0; k < nx && ok; k++) ok = q4g_mv(g, x, o, oofs);
+        vk_nx = nx;
+        return ok;
+    }
     if (g->b.b) {
         const KvkBuf b[4] = { g->b, x, o, q4g.grid };
         const int pc[6] = { g->tot, g->rw, oofs, g->cols, 0, 0 };
@@ -1659,6 +1690,85 @@ static int q4g_test(void) {
 }
 
 /* katana q4gpu <gguf>: tempo das partes da placa por token (48 camadas), sem o trabalho da CPU */
+/* sonda xK (etapa 0 do plano de geracao, docs/qwen4-generation-speedup-plan.md): a cadeia densa de um token com cada
+   produto (q4mv e mv_q8) lancado para K entradas lendo os pesos uma vez, e as partes por posicao (mixers, passo do
+   DeltaNet, escrita) lancadas K vezes; mais a cabeca xK. Da card(K) sem atencao, especialistas nem roteamento na CPU.
+   Os valores das entradas nao importam (so o tempo); as saidas vao para buffers proprios de K vezes o tamanho */
+static int q4g_bench_xk(Model *m) {
+    const Config *c = &m->cfg;
+    int fail = 0;
+    size_t mc = 0, mr = 0;
+    for (int l = 0; l < c->n_layers; l++) {
+        const Q4Gl *G = &q4g.l[l];
+        const Q4Gm *g[] = { &G->dA, &G->dF, &G->uA, &G->uF, &G->qkv, &G->z, &G->ab, &G->out, &G->q, &G->k, &G->v, &G->o, &G->rt };
+        for (int i = 0; i < 13; i++) if (g[i]->ok) { if ((size_t)g[i]->cols > mc) mc = g[i]->cols; if ((size_t)g[i]->tot > mr) mr = g[i]->tot; }
+    }
+    if ((size_t)c->dim > mc) mc = c->dim;
+    const size_t V = (size_t)c->vocab;
+    KvkBuf X = kvk_buf_create(8 * mc * 4, KVK_USAGE_RW), O = kvk_buf_create(8 * (mr > V ? mr : V) * 4 + 4096, KVK_USAGE_RW);
+    if (!X.b || !O.b) { fprintf(stderr, "q4gpu: sem VRAM para a sonda xK (%s)\n", kvk_error()); return 0; }
+    {
+        float *z = xalloc(8 * mc, 4);
+        for (size_t i = 0; i < 8 * mc; i++) z[i] = 0.001f * (float)(i % 97);
+        if (!kvk_buf_write(X, 0, z, 8 * mc * 4)) fail = 1;
+        free(z);
+    }
+    (void)fail;
+    static const int Ks[] = { 1, 2, 4, 8 };
+    double base[3] = { 0 };
+    printf("sonda xK (cadeia densa sem atencao nem especialistas; cabeca a parte):\n");
+    for (int ki = 0; ki < 4; ki++) {
+        const int K = Ks[ki];
+        double best[3] = { 1e9, 1e9, 1e9 };       /* produtos, por posicao (mixers/DeltaNet/escrita), cabeca */
+        for (int part = 0; part < 3; part++)
+            for (int rep = 0; rep < 8; rep++) {
+                kvk_wait();
+                const double t0 = now_sec();
+                int ok = 1;
+                vk_nx = K;
+                if (part == 2) {
+                    const Mat *W = &m->lm_head;
+                    if (q4g.head && W->gbuf) ok &= vk_gmv_raw(gpu_kind(W), *(const KvkBuf *)W->gbuf, X, O, X, c->vocab, c->dim, 0, 0, W->gs, W->go, 0, 0);
+                } else
+                    for (int l = 0; l < c->n_layers; l++) {
+                        const Layer *L = &m->layers[l];
+                        Q4Gl *G = &q4g.l[l];
+                        const int li = L->lin ? L->lin_i : 0;
+                        const KvkBuf sb[9] = { q4g.dn.qkv, q4g.dn.z, q4g.dn.ab, q4g.dn.cw[li], q4g.dn.pr[li], q4g.dn.ring[li], q4g.dn.st[li], q4g.dn.o, q4g.meta };
+                        const struct { int pos, kmap; float e1, e2; } sp = { 0, 1, c->eps, c->eps };
+                        if (part == 0) {
+                            for (int h = 0; h < 2; h++) {
+                                ok &= q4g_mv(h ? &G->dF : &G->dA, X, O, 0);
+                                ok &= q4g_mv(h ? &G->uF : &G->uA, X, O, 0);
+                            }
+                            if (L->lin) { ok &= q4g_mv(&G->qkv, X, O, 0) && q4g_mv(&G->z, X, O, 0) && q4g_mv(&G->ab, X, O, 0) && q4g_mv(&G->out, X, O, 0); }
+                            else if (G->att) { ok &= q4g_mv(&G->q, X, O, 0) && q4g_mv(&G->k, X, O, 0) && q4g_mv(&G->v, X, O, 0) && q4g_mv(&G->o, X, O, 0); }
+                            if (G->rt.ok) ok &= q4g_mv(&G->rt, X, O, 0);
+                        } else {
+                            vk_nx = 1;
+                            for (int k = 0; k < K; k++)
+                                for (int h = 0; h < 2; h++) {
+                                    ok &= q4g_hc(0, q4g.X, h ? G->nF : G->nA, q4g.N, c->eps, (uint32_t)q4g.R);
+                                    ok &= q4g_hc(1, q4g.DN, q4g.DN, h ? q4g.iF : q4g.iA, c->eps, 2);
+                                    ok &= q4g_hc(2, q4g.N, q4g.U, q4g.xn, c->eps, 10);
+                                    if (!h && L->lin) ok &= kvk_dispatch(q4g.dn.step, sb, 9, &sp, sizeof sp, (uint32_t)q4g.NV, 1, 1);
+                                    ok &= q4g_write(h ? q4g.iF : q4g.iA);
+                                }
+                        }
+                    }
+                vk_nx = 1;
+                if (!kvk_wait() || !ok) die("q4gpu: falha na sonda xK");
+                const double t = now_sec() - t0;
+                if (t < best[part]) best[part] = t;
+            }
+        if (K == 1) memcpy(base, best, sizeof base);
+        printf("  K=%d: produtos %6.2f ms (%.2fx de K=1)  por posicao %6.2f ms  cabeca %6.2f ms (%.2fx)  soma %6.2f ms (%.2fx)\n", K,
+               1e3 * best[0], best[0] / base[0], 1e3 * best[1], 1e3 * best[2], best[2] / base[2], 1e3 * (best[0] + best[1] + best[2]),
+               (best[0] + best[1] + best[2]) / (base[0] + base[1] + base[2]));
+    }
+    kvk_buf_destroy(&X); kvk_buf_destroy(&O);
+    return 0;
+}
 static int q4g_bench(Model *m) {
     const Config *c = &m->cfg;
     if (!q4g.on) die("q4gpu: placa inativa");
@@ -1708,5 +1818,5 @@ static int q4g_bench(Model *m) {
         }
         printf("%-28s %7.2f ms/token\n", nm[k], best * 1e3);
     }
-    return 0;
+    return q4g_bench_xk(m);
 }

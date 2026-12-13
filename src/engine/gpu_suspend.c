@@ -53,6 +53,7 @@ static int gpu_suspend(Model *m) {
         gs_heat_nl = c->n_layers; gs_heat_e = c->n_expert;
     }
     vk_lr_forget();      /* somem com o dispositivo */
+    spec_gpu_forget();
     kvk_shutdown();
 #define GS_REST(v) memcpy(&(v), gs_pr_##v, sizeof(v));
     GS_LIST(GS_REST)

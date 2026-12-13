@@ -25,6 +25,67 @@ int nl(uint c) { return bitfieldExtract(int(NL[c >> 2]), int(8u * (c & 3u)), 8);
    subgrupo; as somas parciais passam pela memoria compartilhada. WIDE = 0: um subgrupo por linha (u0 = 0, u1 = todas). */
 layout(constant_id = 1) const int WIDE = 0;
 shared float part[32];
+#ifndef NX
+#define NX 1
+#endif
+#if NX > 1
+/* passada de K posicoes (q4mv_x*.h): NX entradas X[k*xst + i] sobre os mesmos pesos, saida k em O[k*ost + oofs + linha];
+   aqui r0 = xst e ost e o passo das saidas. Por posicao a conta e a ordem da soma sao as do kernel de um token (WT 0, 30, 8) */
+shared float partx[32 * NX];
+void main() {
+    const int e = int(gl_SubgroupInvocationID), sg = int(gl_SubgroupID), ns = int(gl_NumSubgroups);
+    const int row = WIDE != 0 ? int(gl_WorkGroupID.x) : int(gl_WorkGroupID.x) * ns + sg;
+    if (row >= pc.rows) return;
+    const int xst = pc.r0;
+    const int w0 = row * pc.rw, nu = (pc.cols + 31) / 32;
+    const int u0 = WIDE != 0 ? nu * sg / ns : 0, u1 = WIDE != 0 ? nu * (sg + 1) / ns : nu;
+    float s[NX];
+    for (int k = 0; k < NX; k++) s[k] = 0.0;
+    if (WT == 0) {
+        for (int u = u0; u < u1; u++) { const int i = u * 32 + e; if (i < pc.cols) { const float w = uintBitsToFloat(W[w0 + i]); for (int k = 0; k < NX; k++) s[k] += w * X[k * xst + i]; } }
+    } else if (WT == 30) {
+        float s2[NX];
+        for (int k = 0; k < NX; k++) s2[k] = 0.0;
+        int u = u0;
+        for (; u + 1 < u1 && u * 32 + 64 <= pc.cols; u += 2) {
+            const int i = u * 32 + e;
+            const uint v = W[w0 + (i >> 1)], v2 = W[w0 + (i >> 1) + 16];
+            const float a = uintBitsToFloat((i & 1) != 0 ? v & 0xffff0000u : v << 16), b = uintBitsToFloat((i & 1) != 0 ? v2 & 0xffff0000u : v2 << 16);
+            for (int k = 0; k < NX; k++) { s[k] += a * X[k * xst + i]; s2[k] += b * X[k * xst + i + 32]; }
+        }
+        for (; u < u1; u++) {
+            const int i = u * 32 + e;
+            if (i >= pc.cols) break;
+            const uint v = W[w0 + (i >> 1)];
+            const float a = uintBitsToFloat((i & 1) != 0 ? v & 0xffff0000u : v << 16);
+            for (int k = 0; k < NX; k++) s[k] += a * X[k * xst + i];
+        }
+        for (int k = 0; k < NX; k++) s[k] += s2[k];
+    } else {            /* Q8_0 */
+        float s2[NX];
+        for (int k = 0; k < NX; k++) s2[k] = 0.0;
+        int g = u0, w = w0 + u0 * 9;
+        for (; g + 1 < u1; g += 2, w += 18) {
+            const float d0 = unpackHalf2x16(W[w]).x, q0 = float(bitfieldExtract(int(W[w + 1 + (e >> 2)]), 8 * (e & 3), 8));
+            const float d1 = unpackHalf2x16(W[w + 9]).x, q1 = float(bitfieldExtract(int(W[w + 10 + (e >> 2)]), 8 * (e & 3), 8));
+            for (int k = 0; k < NX; k++) { s[k] += d0 * q0 * X[k * xst + g * 32 + e]; s2[k] += d1 * q1 * X[k * xst + g * 32 + 32 + e]; }
+        }
+        if (g < u1) {
+            const float d0 = unpackHalf2x16(W[w]).x, q0 = float(bitfieldExtract(int(W[w + 1 + (e >> 2)]), 8 * (e & 3), 8));
+            for (int k = 0; k < NX; k++) s[k] += d0 * q0 * X[k * xst + g * 32 + e];
+        }
+        for (int k = 0; k < NX; k++) s[k] += s2[k];
+    }
+    for (int k = 0; k < NX; k++) s[k] = subgroupAdd(s[k]);
+    if (WIDE != 0) {
+        if (e == 0) for (int k = 0; k < NX; k++) partx[k * 32 + sg] = s[k];
+        barrier();
+        if (sg != 0) return;
+        for (int k = 0; k < NX; k++) s[k] = subgroupAdd(e < ns ? partx[k * 32 + e] : 0.0);
+    }
+    if (e == 0) for (int k = 0; k < NX; k++) O[k * pc.ost + pc.oofs + row] = s[k];
+}
+#else
 void main() {
     const int e = int(gl_SubgroupInvocationID), sg = int(gl_SubgroupID), ns = int(gl_NumSubgroups);
     const int row = WIDE != 0 ? pc.r0 + int(gl_WorkGroupID.x) : pc.r0 + int(gl_WorkGroupID.x) * ns + sg;
@@ -106,3 +167,4 @@ void main() {
     }
     if (e == 0) O[pc.ost >= 0 ? bt * pc.ost + pc.oofs + row - pc.r0 : (pc.oofs + row - pc.r0) * int(gl_NumWorkGroups.y) + bt] = s;
 }
+#endif

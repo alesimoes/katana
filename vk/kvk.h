@@ -49,6 +49,9 @@ int  kvk_active(void);
 KvkBuf kvk_buf_create(size_t bytes, int usage);
 KvkBuf kvk_buf_create_host(size_t bytes, void **map);   /* memoria da CPU visivel e coerente para a GPU, mapeada em *map; origem de kvk_buf_copy */
 void   kvk_buf_destroy(KvkBuf *b);                 /* espera a GPU, invalida descritores em cache */
+/* outro VkBuffer sobre a memoria de base, a partir de off (multiplo de 256); m = 0: o destroy so solta o buffer, a memoria
+   continua da base (que tem de viver mais que ele) */
+KvkBuf kvk_buf_alias(KvkBuf base, size_t off, size_t bytes);
 size_t kvk_bytes_allocated(void);                  /* VRAM alocada pela camada (buffers do usuario) */
 int    kvk_buf_write(KvkBuf b, size_t off, const void *src, size_t n);   /* completa antes de retornar */
 int    kvk_buf_write_q(KvkBuf b, size_t off, const void *src, size_t n); /* entra na fila do fluxo atual; os dados sao copiados na hora, a copia da GPU ocorre no kvk_flush/kvk_wait. Nao vale dentro de kvk_rec_* */
@@ -484,11 +487,29 @@ void kvk_buf_destroy(KvkBuf *b) {
     if (!G.up || !b || !b->b) { if (b) memset(b, 0, sizeof *b); return; }
     if (!G.rec) kvk_wait();
     kvk__purge((uint64_t)b->b, 0);
+    if (!b->m) { F(DestroyBuffer)(G.dev, b->b, NULL); memset(b, 0, sizeof *b); return; }      /* apelido (kvk_buf_alias) */
     size_t sz = (b->size + 15) & ~(size_t)15; if (sz < 16) sz = 16;
     VkMemoryRequirements mr; F(GetBufferMemoryRequirements)(G.dev, b->b, &mr);
     F(DestroyBuffer)(G.dev, b->b, NULL); F(FreeMemory)(G.dev, b->m, NULL);
     G.bytes_alloc -= (size_t)mr.size; (void)sz;
     memset(b, 0, sizeof *b);
+}
+
+KvkBuf kvk_buf_alias(KvkBuf base, size_t off, size_t bytes) {
+    KvkBuf r; memset(&r, 0, sizeof r);
+    if (!G.up || !base.b || !base.m) { kvk__seterr("apelido sem base"); return r; }
+    size_t sz = (bytes + 15) & ~(size_t)15; if (sz < 16) sz = 16;
+    if (off + sz > ((base.size + 15) & ~(size_t)15)) { kvk__seterr("apelido fora da base (%zu + %zu > %zu)", off, sz, base.size); return r; }
+    VkBufferCreateInfo bci = { VK_STRUCTURE_TYPE_BUFFER_CREATE_INFO };
+    bci.size = sz; bci.usage = VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT;
+    bci.sharingMode = VK_SHARING_MODE_EXCLUSIVE;
+    if (F(CreateBuffer)(G.dev, &bci, NULL, &r.b)) { r.b = 0; kvk__seterr("vkCreateBuffer do apelido falhou"); return r; }
+    VkMemoryRequirements mr; F(GetBufferMemoryRequirements)(G.dev, r.b, &mr);
+    if ((mr.alignment && off % mr.alignment) || F(BindBufferMemory)(G.dev, r.b, base.m, off)) {
+        F(DestroyBuffer)(G.dev, r.b, NULL); memset(&r, 0, sizeof r); kvk__seterr("apelido desalinhado (%zu)", off); return r;
+    }
+    r.size = bytes;
+    return r;
 }
 
 static int kvk__grow_up(size_t need) {   /* GPU ociosa e up_off==0 */

@@ -432,6 +432,19 @@ static float *forward(Model *m, int token, int pos, int want_logits) {
     const Config *c = &m->cfg;
     if (vis_rp || token >= VIS_BASE) vis_seq(m, &token, 1, pos);
     if (c->q4e) return q4_forward(m, &token, 1, pos, want_logits);
+    if (c->ssm_inner && c->n_expert && vkq.on && vkg.on && !gpu.force_cpu) {      /* qwen35moe na placa: geracao especulativa (spec.c) */
+        const float *r = spec_take(m, &token, 1, pos, want_logits);
+        if (r) { memcpy(m->logits, r, (size_t)c->vocab * sizeof(float)); spec_note(&token, 1, pos); return m->logits; }
+        spec_note(&token, 1, pos);
+        if (want_logits && spec_enabled()) {
+            r = spec_go(m, &qns_ops, token, pos);
+            if (r) { memcpy(m->logits, r, (size_t)c->vocab * sizeof(float)); return m->logits; }
+            const double ts = now_sec();
+            float *lg = vk_forward_1(m, token, pos, 1);
+            spec_plain(now_sec() - ts);
+            return lg;
+        }
+    }
     if (c->gr) {
         /* decodificacao (1 token): o lote da GPU (vk_gr_n) aceita B=1, mas o produto cooperativo dele e pensado
            para lotes maiores - mesma medida do gemma4 (ida e volta por camada custa mais que o produto token a
@@ -508,6 +521,7 @@ static float *forward_seq_in(Model *m, const int *toks, int n, int pos0, int wan
     int i = 0;
     vis_seq(m, toks, n, pos0);      /* sem imagem nenhuma, nao faz nada */
     if (m->cfg.q4e) return q4_forward(m, toks, n, pos0, want_logits);
+    if (m->cfg.ssm_inner && m->cfg.n_expert && vkq.on) { spec_take(m, toks, n, pos0, 0); spec_note(toks, n, pos0); }
     if (m->cfg.st) {        /* smallthinker: so CPU, lote de ate GPU_BMAX tokens */
         const int d = m->cfg.dim;
         static float *X;
@@ -1638,6 +1652,8 @@ static int generate(Model *m, const char *text, int max_tokens, float temp, int 
     fprintf(stderr, "[prompt: %d tokens, %.1f tok/s | geracao: %d tokens, %.1f tok/s]\n",
             n_prompt, n_prompt / (t1 - t0 + 1e-9), gen, gen / (t2 - t1 + 1e-9));
     moe_report();
+    spec_finish(m);
+    spec_report();
     heat_save(m);
     if (spec_stat.steps)
         fprintf(stderr, "[especulacao: %ld apostas, %ld de %ld rascunhos aceitos]\n",
