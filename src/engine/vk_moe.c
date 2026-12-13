@@ -486,6 +486,15 @@ static long vk_trd_wait(int j) {
     return vk_trd.done[j];
 }
 
+/* contadores da ordem de camada (descritos em vk_ls_begin, abaixo) */
+static struct {
+    uint8_t *seen; int *np, *nd; int NL, E, on;
+    long prompts, d[4], c[4];       /* soma dos distintos e camadas que chegaram na passada 1, 2, 4 e no fim */
+    long pairs, ptime_pairs; double t_prod; int ptime;
+    /* KATANA_Q4_PROF=3: espera depois de cada um dos 4 despachos residentes (gath, glu, down, scat), despachos e colunas
+       com zeros dos ladrilhos parciais (glu, down) */
+    double tq[4]; long ndisp, zg, zd; int on3;
+} vkls;
 /* estado do lote de uma camada para a subida das temporarias, que avanca entre os blocos dos frios da CPU */
 static struct { Model *m; const Layer *L; int l, B, n, nxt, thr, off_v, ok; } vtp;
 
@@ -498,10 +507,22 @@ static int vk_moe_slot_run(const Layer *L, int l, int B, int v, KvkBuf sg, KvkBu
     int ok = 1;
     (void)l;
     const KvkBuf gb[3] = { vkbm.xf, vkbm.xg, vkbm.meta };
+    const int p3 = vkls.on3;
+    double t0 = p3 ? now_sec() : 0, t1;
+#define VKLS_Q(i) if (p3) { ok &= kvk_wait(); t1 = now_sec(); vkls.tq[i] += t1 - t0; t0 = t1; }
     ok &= kvk_dispatch(vkbm.gath32, gb, 3, gp, sizeof gp, (uint32_t)(((size_t)d * n + 255) / 256), 1, 1);
+    VKLS_Q(0)
     ok &= vk_mm_pw(kg, sg, og, wg, vkbm.xg, vkb.hb, H, d, n, 0, 2);
+    VKLS_Q(1)
     ok &= vk_mm_pw(kd, sd, od, wd, vkb.hb, vkbm.ys, d, H, n, 0, 1);
+    VKLS_Q(2)
     ok &= vk_moe_scat(vkbm.ys, d, B, n, mo);
+    VKLS_Q(3)
+#undef VKLS_Q
+    if (p3) {       /* ladrilhos como o vk_tile escolhe: glu 16 ou 32 colunas; down 16, 32 ou 64 */
+        const int bg = n <= 16 ? 16 : 32, bd = n <= 16 ? 16 : n <= 64 ? 32 : 64;
+        vkls.ndisp += 4; vkls.zg += (n + bg - 1) / bg * bg - n; vkls.zd += (n + bd - 1) / bd * bd - n;
+    }
     return ok;
 }
 
@@ -646,11 +667,6 @@ static int vk_tmp_pick(int l, int nc, int E, int U) {
    Somados no processo: distintos depois da passada 1, 2, 4 e no fim (= subidas que a ordem de camada faria, uma por
    especialista por camada). vk_ls_ptime (KATANA_Q4_PROF=2): espera a placa antes e depois dos produtos dos residentes
    para medir o tempo deles (muda o ritmo, nao a saida) */
-static struct {
-    uint8_t *seen; int *np, *nd; int NL, E, on;
-    long prompts, d[4], c[4];       /* soma dos distintos e camadas que chegaram na passada 1, 2, 4 e no fim */
-    long pairs, ptime_pairs; double t_prod; int ptime;
-} vkls;
 static int vk_ls_ptime;
 static void vk_ls_end(void) {
     if (!vkls.on) return;
@@ -687,6 +703,12 @@ static void vk_ls_print(FILE *f) {
             vkls.c[2] ? (double)vkls.d[2] / vkls.c[2] : 0.0, vkls.c[3] ? (double)vkls.d[3] / vkls.c[3] : 0.0,
             vkls.c[0], vkls.c[1], vkls.c[2], vkls.c[3], vkls.d[3], (double)vkls.d[3] / vkls.prompts);
     if (vkls.ptime_pairs) fprintf(f, "; produtos dos residentes na placa %.2f s em %ld pares (%.1f us por par)", vkls.t_prod, vkls.ptime_pairs, 1e6 * vkls.t_prod / vkls.ptime_pairs);
+    if (vkls.ndisp) {
+        const double nv = vkls.ndisp / 4.0;
+        fprintf(f, "; isolados (%ld despachos, %.0f vagas): gath %.2f s, glu %.2f s, down %.2f s, scat %.2f s (por vaga: %.1f, %.1f, %.1f, %.1f us;"
+                " glu+down %.1f us); colunas com zeros glu %ld, down %ld", vkls.ndisp, nv, vkls.tq[0], vkls.tq[1], vkls.tq[2], vkls.tq[3],
+                1e6 * vkls.tq[0] / nv, 1e6 * vkls.tq[1] / nv, 1e6 * vkls.tq[2] / nv, 1e6 * vkls.tq[3] / nv, 1e6 * (vkls.tq[1] + vkls.tq[2]) / nv, vkls.zg, vkls.zd);
+    }
     fprintf(f, "\n");
 }
 
@@ -817,11 +839,13 @@ static void vk_moe_n(Model *m, const Layer *L, int l, int B) {
     vtp.m = m; vtp.L = L; vtp.l = l; vtp.B = B; vtp.n = ntmp; vtp.nxt = 0; vtp.thr = thr; vtp.off_v = off_v; vtp.ok = 1;
     double tpr = 0;
     if (vk_ls_ptime) { ok &= kvk_wait(); tpr = now_sec(); }
+    vkls.on3 = vk_ls_ptime >= 3;
     for (int v = 0; v < gx.S && ok; v++) {      /* residentes */
         if (!vkbm.cnt[v]) continue;
         if (vk_ls_ptime) vkls.ptime_pairs += vkbm.cnt[v];
         ok &= vk_moe_slot_run(L, l, B, v, vk_sg[l], vk_sd[l], (uint32_t)((size_t)v * (gx.bg[l] / 4)), (uint32_t)((size_t)v * (gx.bd[l] / 4)));
     }
+    vkls.on3 = 0;
     if (vk_ls_ptime) { ok &= kvk_wait(); vkls.t_prod += now_sec() - tpr; }
     if (!ok || !kvk_flush()) die("falha na execucao em Vulkan (MoE do lote)");
     /* temporarias e frios da CPU ao mesmo tempo: entre os blocos da CPU sobem as que ja foram lidas (a GPU copia e

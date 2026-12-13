@@ -1042,7 +1042,7 @@ static float *q4_forward(Model *m, const int *toks, int n, int pos0, int want_lo
         if (q->n_ple) memset(q->conv, 0, (size_t)(q->pk - 1) * q->ng * q->R * c->dim * sizeof(float));
     }
     q4_opts();
-    { static int pt = -1; if (pt < 0) pt = getenv("KATANA_Q4_PROF") && atoi(getenv("KATANA_Q4_PROF")) >= 2; vk_ls_ptime = pt; }     /* o q4bench troca q4_prof */
+    { static int pt = -1; if (pt < 0) { const int v = getenv("KATANA_Q4_PROF") ? atoi(getenv("KATANA_Q4_PROF")) : 0; pt = v >= 2 ? v : 0; } vk_ls_ptime = pt; }     /* o q4bench troca q4_prof */
     if (n > 1) vk_ls_begin(c->n_layers, c->n_expert);      /* contadores da ordem de camada: um prompt por chamada */
     const int gpb = q4g.on && q4g.nb && (q4_opt & QO_GPU) && (q4_opt & QO_GPUB) && !gpu.force_cpu && !cpu_exact;       /* lote com a placa */
     const int bm = q4_opt != -1 && (q4_opt & QO_ONE) ? 1 : !(q4_opt & QO_BATCH) ? 16 : gpb ? q4g.nb : q4_bsize;
