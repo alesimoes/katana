@@ -53,6 +53,40 @@ to `count` in that code", free = short essay request (18 tokens).
   cheap (the plan's step 0 figures: cold experts grow with K) before turning it back on.
 - Not measured: long context, the agent/tool-call output, other K policies, Qwen3.6 xK products (not written).
 
+Review before the merge (2026-12-13), looking for anything that runs with speculation off:
+- Fixed, affected the default path: `mv_common.glsl` had changed the K = 1 text (`fin` calling `fin_k`), so the next
+  `gen.sh` would have produced different SPIR-V for every `mv_*` kernel; the K = 1 text is now the one of `main` (checked:
+  the 8 `mv_*` kernels compiled from this branch are byte-equal to the ones compiled from `main`, and the 21 `*_x*.h`
+  regenerate byte-equal to the committed ones). `spec_init` allocated its 256 KB trigram table even when off. `coldprobe`
+  used AVX2 intrinsics without a guard (broke the ARM build).
+- Fixed, only with speculation on: positions never seen by `spec_note` (context restored by a prefix load) were read as
+  uninitialised tokens and could be drafted; they are now -1 and never drafted. `m->x` was left stale when a Qwen4 pass was
+  fully accepted. `gpu_suspend` (Qwen3.6) left the aliases, the own snapshot buffer and the xK pipelines pointing at the
+  destroyed device (`spec_gpu_forget`).
+- With it off, what still runs that `main` does not: `spec_take`/`spec_note`/`spec_finish` returning at once (one
+  `getenv` on the first call), `spec_freeze()` and the `vk_sp_on` probe test in `vk_moe_ffn_x`, one `vk_nx > 1` test in
+  `vk_gmv_raw` and `q4g_mv`. No buffer, pipeline or host table is created; the binary grows 0.4 MB (the xK SPIR-V).
+  `katana q4gpu` now also prints the xK probe, and `spectime` applies the model profile.
+- Measured with it off, Qwen4, RTX 3050, `katana run` greedy 160 tokens, this branch against `main` (52d799a): same
+  tokens on copy (3 runs each), edit and free; same VRAM (3568 MB) and same slot counters (914 uploads, 594 swaps);
+  generation tok/s on copy in 5 alternated rounds: main 33.9, 33.9, 30.5, 30.3, 29.8, branch 32.1, 32.7, 32.0, 30.6, 30.0
+  (no difference beyond the drift between rounds). After the fixes, with `KATANA_SPEC_FREEZE=1`: `KATANA_SPEC_TEST=4`
+  (copy, 64 tokens) and `KATANA_DRAFT=1` (edit, 96 tokens) give the same tokens as with it off. Not run: Qwen3.6,
+  prefix save/load, snapshots, the agent, `gpu_suspend`, the ARM build.
+- Open, only with speculation on (not fixed):
+  - Stale aliases: `q4s_build`/`qns_build` notice that the temporary slots were recreated by comparing the `VkBuffer`
+    handles. A driver may hand the same handle value to the new buffer, and then the old aliases (bound to freed memory)
+    would be used. Needs a generation counter bumped wherever `vkbm.tg`/`vkbm.td` are created.
+  - `qns_build` drops the aliases of failed attempts and of a previous build without destroying them (handle leak); if the
+    own-buffer attempt fails in `q4s_build`, the own buffer (88 MB on Qwen4) stays allocated with speculation disabled.
+  - Rollback restores the DeltaNet, the n-gram ring, the heat and the open index sums, but not `gx.clock`, the slot
+    stamps, the hit/miss counters, nor the loader requests made for refused positions (part of the live non-identity).
+  - Callers that touch the model state without going through `forward`/`forward_seq_in`/`q4_forward`, prefix save/load
+    or snapshots do not close a pending pass: `vis_seq` runs before `spec_take` in `forward`, and the heat written by the
+    agent session (`src/agent/loop.c`) or by `heat_save` outside `generate` can include refused positions.
+  - The older draft counter in `generate` (`spec_stat`) and the new report both print a line starting with
+    `[especulacao:`.
+
 ## Update (2026-12-13, state of the Qwen4 vs Qwen3.6 speed bars at f81aa3c)
 
 `q4bench`, 3 alternated rounds (6 readings per cell) against `c354d30`, load < 1 at the start of each round, on AC power.

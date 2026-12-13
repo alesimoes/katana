@@ -69,6 +69,16 @@ float act(float g) {
 }
 
 // fecho: bias opcional (bit 4) e modo: 0 grava, 1 soma (residual), 2 SwiGLU com out
+#if NX == 1
+void fin(float t, int row) {
+    if ((pc.mode & 4) != 0) t += bias[row];
+    row += oof_;
+    int mm = pc.mode & 3;
+    if (mm == 1) t += outv[row];
+    else if (mm == 2) { float g = outv[row]; t = act(g) * t; }
+    outv[row] = t;
+}
+#else
 void fin_k(float t, int row, int ko) {
     if ((pc.mode & 4) != 0) t += bias[row];
     row += oof_ + ko;
@@ -79,6 +89,7 @@ void fin_k(float t, int row, int ko) {
 }
 
 void fin(float t, int row) { fin_k(t, row, 0); }
+#endif
 // as duas metades (float16) de uma palavra
 vec2 h2(uint w) { return unpackHalf2x16(w); }
 

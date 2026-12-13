@@ -544,6 +544,7 @@ static void q4s_keep(Model *m, int n) {
     if (n > K) n = K;
     if (n < 1) n = 1;
     q4s.kept[n]++;
+    memcpy(m->x, q4s.xo + (size_t)(n - 1) * c->dim, (size_t)c->dim * sizeof(float));
     if (n == K) return;
     const double t0 = now_sec();
     q4s.rollbacks++;
@@ -563,7 +564,6 @@ static void q4s_keep(Model *m, int n) {
     if (q4s.na && q4s_mode(m, pos) != 0) memcpy(q->iacc, q4s.accs + (size_t)(n - 1) * q4s.na * q->ihd, (size_t)q4s.na * q->ihd * sizeof(float));
     q4s_hist(q, q4s.toks, n);
     q4g.kvn = pos + n; q4g_pos = pos + n; q4g.ppos = pos + n;
-    memcpy(m->x, q4s.xo + (size_t)(n - 1) * c->dim, (size_t)c->dim * sizeof(float));
     q4s.t_roll += now_sec() - t0;
 }
 

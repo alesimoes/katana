@@ -13,7 +13,15 @@ static struct {
     float *xb[SPV_KMAX], *lg;
     int K, pos, toks[SPV_KMAX];
     Model *m;
+    KvkBuf own;                             /* foto do DeltaNet fora das vagas temporarias, quando elas nao comportam */
 } qns;
+/* o dispositivo Vulkan foi destruido (gpu_suspend): apelidos, buffer proprio e pipelines xK sumiram com ele */
+static void spec_gpu_forget(void) {
+    specd.pend = 0;
+    qns.ok = qns.tried = qns.kmax = 0; qns.tgb = 0; qns.tdb = 0;
+    memset(qns.al, 0, sizeof qns.al); memset(qns.base, 0, sizeof qns.base); memset(&qns.own, 0, sizeof qns.own);
+    memset(vk_pipex, 0, sizeof vk_pipex);
+}
 static KvkBuf *qns_field(int f) {
     switch (f) {
     case NF_X: return &vkg.x; case NF_XN: return &vkg.xn; case NF_META: return &vkg.meta; case NF_QG: return &vkq.qg; case NF_K: return &vkg.k;
@@ -47,18 +55,17 @@ static int qns_build(Model *m) {
     }
     /* apelidos antigos (as vagas temporarias mudaram) sao esquecidos: a memoria de base ja foi solta */
     /* as vagas temporarias do qwen35moe podem ser poucas (16 com contexto 4096): sem lugar nelas, um buffer proprio para a foto */
-    static KvkBuf own;
     for (int kmax = SPV_KMAX, tries = 0; kmax >= 2 && !qns.ok; tries++) {
-        if (kmax == 2 && tries > 0 && !own.b) {
+        if (kmax == 2 && tries > 0 && !qns.own.b) {
             size_t need = 0;
             for (int li = 0; li < nl; li++) need += spv_r256(vkq.dn.st[li].size) + spv_r256(vkq.dn.ring[li].size);
             need += (size_t)24 << 20;
-            own = kvk_buf_create(need, KVK_USAGE_RW);
-            if (own.b) { gpu.used += need; fprintf(stderr, "[especulacao: foto do DeltaNet num buffer proprio de %.0f MB]\n", need / 1048576.0); }
+            qns.own = kvk_buf_create(need, KVK_USAGE_RW);
+            if (qns.own.b) { gpu.used += need; fprintf(stderr, "[especulacao: foto do DeltaNet num buffer proprio de %.0f MB]\n", need / 1048576.0); }
             else break;
             kmax = SPV_KMAX;
         }
-        SpvAr A = { own.b ? own : vkbm.tg, 0 }, B = { vkbm.td, 0 };
+        SpvAr A = { qns.own.b ? qns.own : vkbm.tg, 0 }, B = { vkbm.td, 0 };
         int fail = 0;
         for (int li = 0; li < nl; li++) { qns.sst[li] = spv_one(&A, &B, vkq.dn.st[li].size, &fail); qns.sring[li] = spv_one(&A, &B, vkq.dn.ring[li].size, &fail); }
         for (int f = 0; f < NF_N; f++) { const KvkBuf o = *qns_field(f); if (o.b) qns.base[f] = spv_wide(&B, &A, spv_r256(o.size), kmax, qns.al[f], &fail); }
@@ -70,7 +77,7 @@ static int qns_build(Model *m) {
         }
         /* sem lugar: os apelidos ficam (pequenos) e a tentativa seguinte pede menos */
         if (!qns.ok && kmax > 2) kmax /= 2;
-        else if (!qns.ok && own.b) break;
+        else if (!qns.ok && qns.own.b) break;
     }
     if (!qns.ok) { fprintf(stderr, "[especulacao: as vagas temporarias nao comportam a passada; desligada]\n"); return 0; }
     for (int k = 0; k < SPV_KMAX; k++) if (!qns.xb[k]) qns.xb[k] = xalloc((size_t)c->dim + c->n_expert, 4);

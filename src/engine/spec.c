@@ -28,6 +28,7 @@ static void spec_init(void) {
     spec.test = getenv("KATANA_SPEC_TEST") ? atoi(getenv("KATANA_SPEC_TEST")) : 0;
     spec.on = (e && atoi(e) > 0) || spec.test > 0 ? 1 : -1;
     if (spec.test > SPEC_KMAX) spec.test = SPEC_KMAX;
+    if (spec.on < 0) return;        /* desligada: nada alocado */
     spec.hsz = 1 << 16;
     spec.head = xalloc(spec.hsz, sizeof(int));
     for (int i = 0; i < spec.hsz; i++) spec.head[i] = -1;
@@ -54,6 +55,7 @@ static void spec_note(const int *toks, int n, int pos) {
         if (!spec.h || !spec.nxt) die("sem memoria");
         spec.cap = cap;
     }
+    for (int i = spec.n; i < pos; i++) spec.h[i] = -1;      /* posicoes que nao passaram por aqui (prefixo lido do disco) */
     int back = pos < spec.n;
     for (int i = 0; i < n && back; i++) back = spec.h[pos + i] == toks[i];
     memcpy(spec.h + pos, toks, (size_t)n * sizeof(int));
@@ -92,7 +94,7 @@ static int spec_plan(int pos, int kmax, int *draft) {
     const int src = spec_find(pos, &mlen);
     if (spec.test >= 2) {
         const int K = spec.test < kmax ? spec.test : kmax;
-        for (int j = 0; j < K - 1; j++) draft[j] = src >= 0 && src + j <= pos ? spec.h[src + j] : spec.h[pos];
+        for (int j = 0; j < K - 1; j++) draft[j] = src >= 0 && src + j <= pos && spec.h[src + j] >= 0 ? spec.h[src + j] : spec.h[pos];
         spec.lastb = spec_bucket(mlen); spec.cur = src >= 0 ? src : -1;
         return K;
     }
@@ -102,7 +104,7 @@ static int spec_plan(int pos, int kmax, int *draft) {
     const double p = spec.p[b];
     double best = 1.05; int bk = 0;
     for (int K = 2; K <= kmax; K++) {
-        if (src + K - 2 > pos) break;       /* a fonte acaba no token atual */
+        if (src + K - 2 > pos || spec.h[src + K - 2] < 0) break;       /* a fonte acaba no token atual, ou numa posicao nao anotada */
         double served = 0.0, pk = 1.0;
         for (int j = 0; j < K; j++) { served += pk; pk *= p; }
         const double r = served / (spec.ct[K] + 0.1 * (1.0 - pk / p));

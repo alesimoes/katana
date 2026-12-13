@@ -62,10 +62,17 @@ static void cold_rd_job(void *ctx, int i0, int i1) {
         while (b < r->k && off >= r->n[b]) off -= r->n[b++];
         while (b < r->k && left) {
             const size_t t = r->n[b] - off < left ? r->n[b] - off : left;
+#ifdef __AVX2__
             const __m256i *q = (const __m256i *)(r->p[b] + off);
             __m256i a = _mm256_setzero_si256();
             for (size_t j = 0; j < t / 32; j++) a = _mm256_xor_si256(a, _mm256_loadu_si256(q + j));
             acc += (uint64_t)_mm256_extract_epi64(a, 0) + (uint64_t)_mm256_extract_epi64(a, 3);
+#else
+            const uint8_t *q = r->p[b] + off;
+            uint64_t a = 0, w;
+            for (size_t j = 0; j + 8 <= t; j += 8) { memcpy(&w, q + j, 8); a ^= w; }
+            acc += a;
+#endif
             left -= t; off = 0; b++;
         }
     }
