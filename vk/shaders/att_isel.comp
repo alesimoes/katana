@@ -5,13 +5,10 @@
    norma RMS por cabeca e RoPE na posicao do token; nota de cada bloco completo = soma sobre as cabecas de max(0, q.k);
    os top melhores (desempate: menor indice, como o q4_top da CPU) viram as posicoes ratio*b..ratio*b+ratio-1, em ordem,
    seguidas da sobra incompleta. Ate top blocos: todas as posicoes. Saida sel [B][scap], nsel [B].
-   Um token (geracao) em duas partes, com as mesmas contas: ISEL_SCORE (um bloco por thread, grupos de WG = 64 sobre os
-   blocos; cada grupo refaz a q) grava as notas em scg; ISEL_PICK (um grupo) le as notas e escolhe. */
-#if defined(ISEL_SCORE)
-#define WG 64
-#else
+   Um token (geracao) em duas partes, com as mesmas contas: ISEL_SCORE (cada grupo refaz a q e cobre 256 / nh blocos, uma
+   thread por bloco e cabeca faz o produto dela; a soma das cabecas segue na ordem, por bloco) grava as notas em scg;
+   ISEL_PICK (um grupo) le as notas e escolhe. */
 #define WG 256
-#endif
 layout(local_size_x = WG) in;
 layout(std430, binding = 0) readonly buffer IQ { float iq[]; };
 layout(std430, binding = 1) readonly buffer KY { float key[]; };
@@ -63,15 +60,17 @@ void main() {
     }
     barrier();
 #if defined(ISEL_SCORE)
-    {   const int b = int(gl_WorkGroupID.x) * WG + tid;
+    {   const int bb = WG / nh, bl = tid / nh, h = tid % nh, b = int(gl_WorkGroupID.x) * bb + bl;
         if (b < nb) {
+            float v = 0.0;
+            for (int i = 0; i < hd; i++) v += qs[h * hd + i] * key[b * hd + i];
+            sc[tid] = v;
+        }
+        barrier();
+        if (tid < bb && int(gl_WorkGroupID.x) * bb + tid < nb) {
             float s = 0.0;
-            for (int h = 0; h < nh; h++) {
-                float v = 0.0;
-                for (int i = 0; i < hd; i++) v += qs[h * hd + i] * key[b * hd + i];
-                if (v > 0.0) s += v;
-            }
-            scg[b] = s;
+            for (int hh = 0; hh < nh; hh++) { const float v = sc[tid * nh + hh]; if (v > 0.0) s += v; }
+            scg[int(gl_WorkGroupID.x) * bb + tid] = s;
         }
         return;
     }

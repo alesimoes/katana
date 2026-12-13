@@ -1192,10 +1192,11 @@ static int q4g_write(KvkBuf inj) { return q4g_write_from(q4g.y, inj); }
    na camada dos n-gramas a parte deles (q4ple, sobre o residual ainda sem os frios, como a leitura do misturador) e
    enfileira o misturador DeltaNet da camada l; os frios chegam depois em q4g.yc e entram nos ramos com os mesmos pesos (iF) */
 /* KATANA_Q4_PROF=3: marcas de tempo da placa (kvk_ts) por parte, ordenadas pelo tempo; cada diferenca vai para a tag da marca */
-enum { QG_GAP, QG_COPY, QG_EMB, QG_RDA, QG_DN, QG_ATT, QG_RDF, QG_RT, QG_SH, QG_HOT, QG_SUM, QG_CUP, QG_CSUM, QG_RDO, QG_HEAD, QG_AQKV, QG_AIDX, QG_ACORE, QG_N };
+enum { QG_GAP, QG_COPY, QG_EMB, QG_RDA, QG_DN, QG_ATT, QG_RDF, QG_RT, QG_SH, QG_HOT, QG_SUM, QG_CUP, QG_CSUM, QG_RDO, QG_HEAD, QG_AQKV, QG_AIDX, QG_ACORE, QG_AIQ, QG_AISC, QG_N };
 static const char *const q4g_tsname[QG_N] = { "card idle (buffer start)", "copy to CPU", "embedding upload", "write iF + read A (+n-grams)", "DeltaNet", "attention",
     "write iA + read F (q4fin)", "router", "shared expert", "hot experts", "hot sum", "cold upload", "cold sum (no q4fin)", "read out", "output head",
-    "attention q/k/v (+norm, RoPE)", "attention indexer + top-k", "attention core" };
+    "attention q/k/v (+norm, RoPE)", "attention top-k pick", "attention core",
+    "attention indexer q (+block key)", "attention block scores" };
 static double q4g_tst[QG_N], q4g_tsg[QG_N]; static long q4g_tsc[QG_N];      /* tsg: parada da placa antes da parte */
 static void q4g_ts_acc(void) {
     static uint64_t ns[4096]; static int tg[4096], ix[4096];
@@ -1254,13 +1255,16 @@ static int q4g_att_tok(Model *m, int l) {
         ok = ok && q4g_mv(&G->ik, q4g.xn, q4g.ik1, 0) && kvk_dispatch(q4g.ikey, kb, 5, &pk, sizeof pk, 1, 1, 1);
         q4g.n_tkey++;
     }
+    QGT(QG_AIQ);
     {   const KvkBuf io[6] = { q4g.iq1, G->ky, G->iqn, q4g.freq, q4g.bsel, q4g.bns };
         const struct { int B, pos0, nh, hd, ratio, top, scap, rhalf; float eps; } pi = { 1, pos, q->in, ih, q->ratio, q->ibudget / q->ratio, scap, rh, c->eps };
         const int nbk = (pos + 1) / q->ratio;
-        if (q4g.isc.p && q4g.ipk.p && nbk > pi.top && nbk <= 2048) {      /* as mesmas contas, em duas partes */
+        if (q4g.isc.p && q4g.ipk.p && nbk > pi.top && nbk <= 2048 && 256 % q->in == 0) {      /* as mesmas contas, em duas partes */
             const KvkBuf io7[7] = { q4g.iq1, G->ky, G->iqn, q4g.freq, q4g.bsel, q4g.bns, q4g.iscg };
-            ok = ok && kvk_dispatch(q4g.isc, io7, 7, &pi, sizeof pi, (uint32_t)((nbk + 63) / 64), 1, 1)
-                    && kvk_dispatch(q4g.ipk, io7, 7, &pi, sizeof pi, 1, 1, 1);
+            const int bb = 256 / q->in;     /* blocos por grupo: uma thread por bloco e cabeca */
+            ok = ok && kvk_dispatch(q4g.isc, io7, 7, &pi, sizeof pi, (uint32_t)((nbk + bb - 1) / bb), 1, 1);
+            QGT(QG_AISC);
+            ok = ok && kvk_dispatch(q4g.ipk, io7, 7, &pi, sizeof pi, 1, 1, 1);
             q4g.n_isplit++;
         } else ok = ok && kvk_dispatch(q4g.isel, io, 6, &pi, sizeof pi, 1, 1, 1); }
     QGT(QG_AIDX);
