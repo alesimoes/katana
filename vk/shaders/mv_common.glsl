@@ -9,17 +9,23 @@ layout(std430, binding = 0) readonly buffer WB { uint W[]; };
 layout(std430, binding = 1) readonly buffer XB { float x[]; };
 layout(std430, binding = 2) buffer OB { float outv[]; };
 layout(std430, binding = 3) readonly buffer BB { float bias[]; };
+#ifndef NX
+#define NX 1
+#endif
+#if NX == 1
 layout(push_constant) uniform PC { int cols; int mode; int rows; int gs; int go; int woff; int ooff;
     int mtp; int mxrow; int morow; int mcol; } pc;
+#else
+// xst/ost: passo (em floats) entre as entradas e entre as saidas das NX posicoes
+layout(push_constant) uniform PC { int cols; int mode; int rows; int gs; int go; int woff; int ooff;
+    int mtp; int mxrow; int morow; int mcol; int xst; int ost; } pc;
+#endif
 // mtp > 0: varias matrizes num lancamento (especialistas do MoE). Os grupos sao divididos em faixas de mtp;
 // a faixa k tem 6 entradas em bias (como uint); em mcol, mcol+1, mcol+2: inicio da matriz em W (palavras),
 // indice do vetor de entrada, indice do vetor de saida. Entrada a partir de indice*mxrow, saida de indice*morow.
 
-// NX > 1 (so a sonda xK do katana q4gpu, mv_*_x*.h): NX entradas seguidas (x[k*cols + i]) sobre os mesmos pesos, saida
-// k nas linhas k*rows + row; cada bloco de pesos e lido da memoria uma vez para as NX entradas
-#ifndef NX
-#define NX 1
-#endif
+// NX > 1 (passada de K posicoes, mv_*_x*.h): NX entradas (x[k*xst + i]) sobre os mesmos pesos, saida k em k*ost + linha;
+// cada bloco de pesos e lido uma vez para as NX entradas; por posicao a conta e a ordem da soma sao as do kernel de um token
 #if NX == 1
 shared float lp[NR * NSEG * 32];
 float total[NR];
@@ -63,15 +69,16 @@ float act(float g) {
 }
 
 // fecho: bias opcional (bit 4) e modo: 0 grava, 1 soma (residual), 2 SwiGLU com out
-void fin(float t, int row) {
+void fin_k(float t, int row, int ko) {
     if ((pc.mode & 4) != 0) t += bias[row];
-    row += oof_;
+    row += oof_ + ko;
     int mm = pc.mode & 3;
     if (mm == 1) t += outv[row];
     else if (mm == 2) { float g = outv[row]; t = act(g) * t; }
     outv[row] = t;
 }
 
+void fin(float t, int row) { fin_k(t, row, 0); }
 // as duas metades (float16) de uma palavra
 vec2 h2(uint w) { return unpackHalf2x16(w); }
 
@@ -87,8 +94,16 @@ void finish() {
             total[r] = t;
         }
     }
+    if (NR >= 2 && (pc.mode & 8) != 0) {
+        for (int k = 0; k < NX; k++)
+            for (int r = 0; r + 1 < NR; r += 2) {
+                int row = int(((((gi >> 5) * uint(NR) + uint(r)) >> 1) << 5) + lane);
+                if (row < pc.rows) { float g = total[k * NR + r]; outv[row + oof_ + k * pc.ost] = act(g) * total[k * NR + r + 1]; }
+            }
+        return;
+    }
     for (int k = 0; k < NX; k++)
-        for (int r = 0; r < NR; r++) { int row = rrow(r); if (row < pc.rows) fin(total[k * NR + r], row + k * pc.rows); }
+        for (int r = 0; r < NR; r++) { int row = rrow(r); if (row < pc.rows) fin_k(total[k * NR + r], row, k * pc.ost); }
 }
 #else
 void finish() {

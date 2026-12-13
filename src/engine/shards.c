@@ -504,10 +504,32 @@ static int vk_kind_idx(uint32_t kind) { return kind == T_F32 ? 0 : kind == T_Q8_
 
 static KvkPipe vk_pipe2[8][9];     /* mesmos kernels com NR=2 (par gate/up) */
 static int vk_nmat, vk_mx, vk_mo, vk_mcol;     /* modo de varias matrizes (vk_gmv_multi) */
-/* sonda xK do katana q4gpu (etapa 0 do plano de geracao): vk_nx = 2, 4 ou 8 entradas seguidas sobre os mesmos pesos,
-   so Q8_0 (mv_q8_x*); 1 = o produto de um token de sempre */
-static int vk_nx = 1;
-static KvkPipe vk_pipex[3][9];
+/* produto de nx posicoes (2..8) lendo os pesos uma vez (geracao especulativa): Q8_0 e BF16, simples ou par gate/up;
+   entradas x[k*xst], saidas out[ooff + k*ost] (em floats); por posicao a mesma conta do kernel de um token */
+static int vk_nx = 1;       /* sonda do katana q4gpu */
+static KvkPipe vk_pipex[2][9][9][2];
+static const uint32_t *const vk_xspv[2][9] = {
+    { 0, 0, mv_q8_x2_spv, mv_q8_x3_spv, mv_q8_x4_spv, mv_q8_x5_spv, mv_q8_x6_spv, mv_q8_x7_spv, mv_q8_x8_spv },
+    { 0, 0, mv_bf16_x2_spv, mv_bf16_x3_spv, mv_bf16_x4_spv, mv_bf16_x5_spv, mv_bf16_x6_spv, mv_bf16_x7_spv, mv_bf16_x8_spv } };
+static const size_t vk_xspvn[2][9] = {
+    { 0, 0, sizeof mv_q8_x2_spv, sizeof mv_q8_x3_spv, sizeof mv_q8_x4_spv, sizeof mv_q8_x5_spv, sizeof mv_q8_x6_spv, sizeof mv_q8_x7_spv, sizeof mv_q8_x8_spv },
+    { 0, 0, sizeof mv_bf16_x2_spv, sizeof mv_bf16_x3_spv, sizeof mv_bf16_x4_spv, sizeof mv_bf16_x5_spv, sizeof mv_bf16_x6_spv, sizeof mv_bf16_x7_spv, sizeof mv_bf16_x8_spv } };
+static int vk_gmv_xk(uint32_t kind, KvkBuf wb, KvkBuf x, KvkBuf out, int rows, int cols, int pair, int gs, int go, int ooff, int nx, int xst, int ost) {
+    const int ti = kind == T_Q8_0 ? 0 : kind == T_BF16 ? 1 : -1;
+    if (ti < 0 || nx < 2 || nx > 8 || g_gelu) return 0;
+    const size_t rowsP = ((size_t)rows + 127) & ~(size_t)127;
+    const int nb = kind == T_BF16 ? 1 : cols / 32;
+    const int nseg = gpu_nseg(rowsP, nb, pair ? 2 : 1);
+    KvkPipe *pp = &vk_pipex[ti][nx][nseg][pair ? 1 : 0];
+    if (!pp->p) {
+        const uint32_t ids[2] = { 0, 1 }, vals[2] = { pair ? 2u : 1u, (uint32_t)nseg };
+        *pp = kvk_pipe_create(vk_xspv[ti][nx], vk_xspvn[ti][nx], 4, 52, ids, vals, 2);
+        if (!pp->p) return 0;
+    }
+    const KvkBuf bufs[4] = { wb, x, out, x };
+    const int pc[13] = { cols, pair ? 8 : 0, rows, gs, go, 0, ooff, 0, 0, 0, 0, xst, ost };
+    return kvk_dispatch(*pp, bufs, 4, pc, sizeof pc, (uint32_t)(rowsP / 32), 1, 1);
+}
 
 /* ---------- adaptador de baixo posto (especializacao) em tempo de execucao ----------
    y += B (A x), com B ja escalado. Na CPU: ativacoes token a token, X[t*cols + c] e out[t*rows + i] */
@@ -595,17 +617,9 @@ static int vk_gmv_raw(uint32_t kind, KvkBuf wb, KvkBuf x, KvkBuf out, KvkBuf bia
     const int nb = kind == T_F32 || kind == T_BF16 ? 1 : (kind == T_Q8_0 || kind == T_Q5_1) ? cols / 32 : cols / 256;
     const int nseg = gpu_nseg(rowsP, nb, pair ? 2 : 1);
     KvkPipe *pp = pair ? &vk_pipe2[ki][nseg] : &vk_pipe[ki][nseg];
-    if (vk_nx > 1) {
-        const int xi = vk_nx == 2 ? 0 : vk_nx == 4 ? 1 : 2;
-        if (kind != T_Q8_0 || pair || vk_nmat) { fprintf(stderr, "Vulkan: sonda xK so com Q8_0 simples\n"); return 0; }
-        pp = &vk_pipex[xi][nseg];
-        if (!pp->p) {
-            const uint32_t ids[2] = { 0, 1 }, vals[2] = { 1u, (uint32_t)nseg };
-            *pp = xi == 0 ? kvk_pipe_create(mv_q8_x2_spv, sizeof mv_q8_x2_spv, 4, 44, ids, vals, 2)
-                : xi == 1 ? kvk_pipe_create(mv_q8_x4_spv, sizeof mv_q8_x4_spv, 4, 44, ids, vals, 2)
-                : kvk_pipe_create(mv_q8_x8_spv, sizeof mv_q8_x8_spv, 4, 44, ids, vals, 2);
-            if (!pp->p) { fprintf(stderr, "Vulkan: pipeline falhou: %s\n", kvk_error()); return 0; }
-        }
+    if (vk_nx > 1) {     /* sonda do katana q4gpu: entradas seguidas de cols, saidas de rows */
+        if (pair || vk_nmat || woff) return 0;
+        return vk_gmv_xk(kind, wb, x, out, rows, cols, 0, gs, go, ooff, vk_nx, cols, rows);
     }
     if (!pp->p) {
         const uint32_t ids[2] = { 0, 1 }, vals[2] = { pair ? 2u : 1u, (uint32_t)nseg };

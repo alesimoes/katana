@@ -23,13 +23,13 @@ void main() {
         for (int r = 0; r < NR; r++) { total[r] += uintBitsToFloat(W[p[r]]) * a[r]; p[r] += 9u * 32u; }
     }
 #else
-    for (int b = 0; b < bps; b++, xb += 32) {       // sonda xK: o bloco fica nos registradores para as NX entradas
+    for (int b = 0; b < bps; b++, xb += 32) {       // xK: o bloco fica nos registradores para as NX entradas
         int wq[NR * 8]; float sc[NR];
         for (int r = 0; r < NR; r++) { sc[r] = uintBitsToFloat(W[p[r]]); for (int l = 0; l < 8; l++) wq[r * 8 + l] = int(W[p[r] + uint(1 + l) * 32u]); }
         for (int k = 0; k < NX; k++) {
             float a[NR];
             for (int r = 0; r < NR; r++) a[r] = 0.0;
-            const int xk = xoff_ + k * pc.cols + xb;
+            const int xk = xoff_ + k * pc.xst + xb;
             for (int l = 0; l < 8; l++) {
                 float x0 = x[xk + 4 * l], x1 = x[xk + 4 * l + 1], x2 = x[xk + 4 * l + 2], x3 = x[xk + 4 * l + 3];
                 for (int r = 0; r < NR; r++) {

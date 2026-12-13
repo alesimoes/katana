@@ -553,9 +553,47 @@ static void q4s_keep(Model *m, int n) {
     q4s.t_roll += now_sec() - t0;
 }
 
-/* variantes xK dos produtos: ainda nao (um lancamento por posicao, a mesma conta) */
-static int q4s_xk(const Q4Gm *g, int fx, int fo, int oofs, int k0, int k1) { (void)g; (void)fx; (void)fo; (void)oofs; (void)k0; (void)k1; return 0; }
-static int q4s_gmv_xk(const Mat *W, int fx, int fo, int rows, int cols, int pair, int k0, int k1) { (void)W; (void)fx; (void)fo; (void)rows; (void)cols; (void)pair; (void)k0; (void)k1; return 0; }
+/* variantes xK dos produtos (pesos lidos uma vez para as K posicoes); a conta de cada posicao e a do kernel de um token */
+static int q4s_noxk(void) { static int v = -1; if (v < 0) v = getenv("KATANA_SPEC_XK") && atoi(getenv("KATANA_SPEC_XK")) == 0; return v; }
+static const uint32_t *const q4s_qspv[9] = { 0, 0, q4mv_x2_spv, q4mv_x3_spv, q4mv_x4_spv, q4mv_x5_spv, q4mv_x6_spv, q4mv_x7_spv, q4mv_x8_spv };
+static const size_t q4s_qspvn[9] = { 0, 0, sizeof q4mv_x2_spv, sizeof q4mv_x3_spv, sizeof q4mv_x4_spv, sizeof q4mv_x5_spv, sizeof q4mv_x6_spv, sizeof q4mv_x7_spv, sizeof q4mv_x8_spv };
+static int q4s_xk(const Q4Gm *g, int fx, int fo, int oofs, int k0, int k1) {
+    const int nx = k1 - k0;
+    if (k0 || nx < 2 || nx > 8 || q4s_noxk() || !q4s.base[fx].b || !q4s.base[fo].b) return 0;
+    const int xst = (int)(q4s.st[fx] / 4), ost = (int)(q4s.st[fo] / 4);
+    if (g->b.b) {
+        const uint32_t t = q4g_t(g->w[0]);
+        if (t != T_Q8_0 && t != T_BF16 && t != T_F32) return 0;
+        static struct { uint32_t t, wide, nx; KvkPipe p; } px[64];
+        static int npx;
+        KvkPipe *pp = NULL;
+        for (int i = 0; i < npx; i++) if (px[i].t == t && px[i].wide == (uint32_t)g->wide && px[i].nx == (uint32_t)nx) pp = &px[i].p;
+        if (!pp) {
+            if (npx == 64) return 0;
+            const uint32_t id[2] = { 0, 1 }, val[2] = { t, (uint32_t)g->wide };
+            px[npx].p = kvk_pipe_create(q4s_qspv[nx], q4s_qspvn[nx], 4, 24, id, val, 2);
+            if (!px[npx].p.p) return 0;
+            px[npx].t = t; px[npx].wide = (uint32_t)g->wide; px[npx].nx = (uint32_t)nx;
+            pp = &px[npx++].p;
+        }
+        const KvkBuf b[4] = { g->b, q4s.base[fx], q4s.base[fo], q4g.grid };
+        const int pc[6] = { g->tot, g->rw, oofs, g->cols, xst, ost };
+        return kvk_dispatch(*pp, b, 4, pc, sizeof pc, (uint32_t)g->groups, 1, 1);
+    }
+    for (int i = 0; i < g->n; i++) { const uint32_t t = gpu_kind(g->w[i]); if (t != T_Q8_0 && t != T_BF16) return 0; }
+    int ok = 1;
+    for (int i = 0; i < g->n && ok; oofs += g->rows[i], i++) {
+        const Mat *W = g->w[i];
+        ok = vk_gmv_xk(gpu_kind(W), *(const KvkBuf *)W->gbuf, q4s.base[fx], q4s.base[fo], g->rows[i], g->cols, 0, W->gs, W->go, oofs, nx, xst, ost);
+    }
+    return ok;
+}
+static int q4s_gmv_xk(const Mat *W, int fx, int fo, int rows, int cols, int pair, int k0, int k1) {
+    const int nx = k1 - k0;
+    if (k0 || nx < 2 || q4s_noxk() || !q4s.base[fx].b || !q4s.base[fo].b || (pair && W->lr)) return 0;
+    return vk_gmv_xk(gpu_kind(W), *(const KvkBuf *)W->gbuf, q4s.base[fx], q4s.base[fo], rows, cols, pair, pair ? 1 : W->gs, pair ? 0 : W->go, 0, nx,
+                     (int)(q4s.st[fx] / 4), (int)(q4s.st[fo] / 4));
+}
 
 /* operacoes do driver comum (spec.c) */
 static Model *q4s_m;

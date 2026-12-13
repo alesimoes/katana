@@ -333,7 +333,7 @@ static int q4g_mv_x(const Q4Gm *g, KvkBuf x, KvkBuf o) {
         pp = &px[npx++].p;
     }
     const KvkBuf b[4] = { g->b, x, o, q4g.grid };
-    const int pc[6] = { g->tot, g->rw, 0, g->cols, 0, 0 };
+    const int pc[6] = { g->tot, g->rw, 0, g->cols, g->cols, g->tot };      /* r0 = passo das entradas, ost = das saidas */
     return kvk_dispatch(*pp, b, 4, pc, sizeof pc, (uint32_t)g->groups, 1, 1);
 }
 static int q4g_mv(const Q4Gm *g, KvkBuf x, KvkBuf o, int oofs) {
