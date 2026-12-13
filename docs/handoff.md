@@ -5,6 +5,78 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-13, Qwen4 generation: whole-token counters, lossless CPU/card overlap, one-token indexer split)
+
+Three code commits on top of `7e41363` (not merged, not pushed). Output unchanged everywhere: same GPU command order
+and the same float operations in the same order.
+1. **Counters for the whole token** (`KATANA_Q4_PROF=1`; `q4bench` always prints them). The `q4g_token` clock is
+   split into phases with no untimed rest (setup, embedding, mixer recording, FFN read + router recording, layer
+   read wait, attention keys on the CPU, shared expert recording, `vk_moe_ffn_x`, final read + head), `vk_moe_ffn_x`
+   into route, hot recording, sum + next mixer, submit, cold experts on the CPU, cold upload, cold sum; plus the time
+   outside `q4g_token` (head on the CPU, `q4bench` argmax/compare) and `kvk` submits/waits per token (`KvkStats`
+   gets `submit_ns`, `wait_ns`, `waits`). Layer reads are split by "card still busy when the CPU finished the colds"
+   (`kvk_busy`). `KATANA_Q4_PROF=3` adds card timestamps (`kvk_ts_begin`/`kvk_ts`/`kvk_ts_read`, Vulkan timestamp
+   queries; a mark at the start of every command buffer): card time per part and card idle time before each part.
+2. **Lossless overlap** (commit 1, same as the counters):
+   - Layer read by event (`kvk_readv_mark`/`kvk_readv_end`): copy to the CPU, host-read barrier, `vkCmdSetEvent`; the
+     shared expert (needs only the FFN input, already on the card) goes after it in the same command buffer and the
+     CPU spins on the event instead of the fence.
+   - Next mixer recorded during that wait (`kvk_hold`/`kvk_release`): `q4g_emit_rec` (write of the previous FFN,
+     n-grams, read A, DeltaNet/attention of layer l+1) is recorded and held while the CPU waits, then sent after the
+     hot experts in the same `vkQueueSubmit` (two command buffers, one fence; the other slot "rides" on it). Without
+     deferred colds the held buffer goes right after the sum: the same sequence as before.
+   - `q4fin` (new shader): sum of the deferred colds (same loop as `moe_sum`), their write into the branches, the
+     write of the mixer output and the per-branch norm of the FFN read in one dispatch (was zero copy + sum + two
+     writes + norm). Hook `vk_defer_fin` in `vk_moe_ffn_x`, set only by Qwen4.
+   Submits per token 122 -> 82, dispatches 1082 -> 967.
+3. **One-token sparse indexer split** (commits 2 and 3): `att_isel` ran in one workgroup for one token (548 us per
+   attention layer on the long prompt). `att_isel.comp -DISEL_SCORE`: each group redoes the indexer q (same code),
+   one thread per (block, head) computes that head's dot product, then one thread per block sums the heads in order;
+   `-DISEL_PICK`: one group reads the scores and selects exactly as before. The batch `att_isel` SPIR-V is unchanged.
+   Long prompt: block scores 5.48 -> 0.18 ms/token; pick 1.09; indexer q projection 1.24.
+
+Checks: `sh build.sh`; `tools/tinymodel/qwen4exp_test.sh` green (all card cases ran, incl. the default deferral);
+`q4bdiff` exact 512 (`KATANA_BDIFF_EXACT=1 KATANA_MOE_DEFER=0`) OK; Qwen3.6 `bdiff` 512 (S prompt) output identical to
+main (both FALHOU 61/64 greedy, pre-existing); real Qwen4 against the `7e41363` binary after each step, heat restored
+inside the `heavy.sh` lock before every run: `rawlogits 1024` identical (checksum and top-8), `katana run` 64 greedy
+tokens identical on S (default deferral), S with `KATANA_MOE_DEFER=0`, and L (3330 tokens, sparse regime).
+Tried and dropped: host-cached upload staging (`HOST_CACHED`) - the cold upload record got slower (0.38 vs 0.34 ms).
+
+Speed (`q4bench`, 100 tokens, RTX 3050 4 GB, heat restored, load < 1 at each start, on AC, 3 alternated rounds against
+the `7e41363` binary; the two passes of each run):
+- S: main 34.96 35.39 / 34.55 34.92 / 34.85 34.98 (median 34.96); new 35.90 35.96 / 35.99 36.29 / 35.98 35.89
+  (median 35.97, +2.9%). Short bar 36.2 not reached (-0.23 tok/s, ~0.18 ms/token).
+- L (3330-token prompt): main 29.41 28.15 / 29.27 28.04 / 28.95 27.29 (median 28.55); new 32.11 30.32 / 31.04 30.80 /
+  31.06 30.55 (median 30.92, +8.3%). Long bar 29.8 reached.
+
+Measured breakdown (`KATANA_Q4_PROF=3`, ms/token):
+- S, loop 27.8: cold experts on the CPU 14.1, layer read wait 6.4, final read + head 3.3 (547 MB head, bandwidth
+  bound), outside the token (bench argmax/compare) 0.86. Card busy ~23.9: DeltaNet 7.4, attention 3.3, hyper-connection
+  reads/writes ~5.0 (q4fin included), head 3.1, hot experts 2.5, shared 1.3, router 0.6. Card idle 2.8: 1.9 before the
+  cold upload (layers where the CPU colds are the critical path), 0.8 before the hot experts (CPU routing plus submit
+  latency after the event), 0.1 before read A.
+- L, loop 32.2 (was 34.7): card bound (busy at the end of the colds in ~88% of layers). Sparse attention per token:
+  q/k/v 1.45, indexer q + block key 1.24, block scores 0.18 (was 5.48), top-k pick 1.09, core 0.96.
+
+What is left, with estimates (none implemented):
+- Hot experts pre-submitted with a card-side wait on a host-set event (routing metadata in host-visible memory):
+  removes most of the 0.8 ms idle before the hot experts, ~0.5-0.8 ms/token. This alone is about the short bar.
+- `att_isel` pick in one group is now 1.09 ms/token on L: a parallel rank (radix/bitonic over <= 2048 scores, same
+  tie rule) ~0.8 ms/token on L, nothing on S.
+- Indexer q projection (1.24 ms/token on L): fuse with the q/k/v projection read of the same input, ~0.3 ms.
+- Faster cold CPU kernel: the 1.9 ms idle before the cold upload on S is CPU time; every 10% of the 14.1 ms colds on
+  CPU-bound layers is ~0.3-0.5 ms/token.
+- ~0.9 ms/token between tokens is bench work (argmax, compare), not engine.
+- Hyper-connection reads (~5 ms) and the head (3.1 ms) are bandwidth bound; no lossless gain left there.
+
+Merged with main `c354d30` (dense batch chain, P3 items 1-4) without conflicts: that work is batch-only (`q4g_hcr_n`,
+`vk_moe_n`/`vk_moe_xon`, `q4g_yout`), this work is generation-only (`q4g_token`, `vk_moe_ffn_x`, `vk_defer_fin`); both
+run together, no switch. Rechecked on the merged binary against the `c354d30` binary: `rawlogits 1024` identical
+(checksum and top-k), 64 greedy tokens identical (S, S with `KATANA_MOE_DEFER=0`, L), `q4bdiff` exact 512 OK, Qwen3.6
+`bdiff` 512 same as `c354d30` (61/64 on both), tinymodel green. `q4bench` 3 alternated rounds vs `c354d30`: S 34.96 ->
+36.0 tok/s (one pass of the third round 34.44/35.14), L 28.16 -> 31.04 tok/s (medians).
+
+
 ## Update (2026-12-13, sparse attention core of Qwen4 through att_flash SEL)
 
 Three commits on top of `8cf4ec9` (not merged, not pushed):

@@ -1,0 +1,38 @@
+#version 450
+/* qwen4exp, um token, fim da camada com frios adiados: num lancamento so, as mesmas contas (e na mesma ordem) de
+   soma dos frios (moe_sum sobre yc zerado), escrita deles nos ramos (q4hc modo 3 com o inject do feed-forward), escrita
+   da saida do misturador seguinte (modo 3 com o inject da atencao) e a norma por ramo da leitura do feed-forward (modo 0).
+   Um grupo por ramo. T/M: linhas dos frios e tabela (pesos e linhas a partir de woff, K frios), como no moe_sum */
+layout(local_size_x = 256) in;
+layout(constant_id = 0) const int R = 4;
+layout(constant_id = 1) const int DM = 2560;
+layout(constant_id = 2) const int RK = 320;
+layout(std430, binding = 0) buffer Xb { float X[]; };
+layout(std430, binding = 1) readonly buffer Tb { float T[]; };
+layout(std430, binding = 2) readonly buffer Mb { uint M[]; };
+layout(std430, binding = 3) readonly buffer Fb { float IF[]; };
+layout(std430, binding = 4) readonly buffer Yb { float Y[]; };
+layout(std430, binding = 5) readonly buffer Ab { float IA[]; };
+layout(std430, binding = 6) readonly buffer Wb { float W[]; };
+layout(std430, binding = 7) writeonly buffer Nb { float N[]; };
+layout(push_constant) uniform P { float eps; int woff; int K; } pc;
+shared float part[256];
+void main() {
+    const int li = int(gl_LocalInvocationIndex), g = int(gl_WorkGroupID.x);
+    const float wf = IF[RK + g], wa = IA[RK + g];
+    float s2 = 0.0;
+    for (int i = li; i < DM; i += 256) {
+        float s = 0.0;
+        for (int k = 0; k < pc.K; k++) s += uintBitsToFloat(M[pc.woff + k]) * T[int(M[pc.woff + pc.K + k]) * DM + i];
+        float v = X[g * DM + i];
+        v += wf * (0.0 + s);       /* o moe_sum somava s em yc zerado */
+        v += wa * Y[i];
+        X[g * DM + i] = v;
+        s2 += v * v;
+    }
+    part[li] = s2;
+    barrier();
+    for (int n = 128; n > 0; n >>= 1) { if (li < n) part[li] += part[li + n]; barrier(); }
+    const float inv = 1.0 / sqrt(part[0] / float(DM) + pc.eps);
+    for (int i = li; i < DM; i += 256) N[g * DM + i] = W[g * DM + i] * (X[g * DM + i] * inv);
+}

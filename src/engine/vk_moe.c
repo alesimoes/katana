@@ -7,6 +7,11 @@
 /* KATANA_VK_GENPROF: perfil da geracao MoE. Com 2, espera a GPU depois dos frios de cada camada (mede quanto dos
    quentes sobra depois da CPU; muda o ritmo, so para diagnostico) */
 static struct { long lay, allhit, tok; double t_rd, t_route, t_cold, t_tot, t_attrd, t_att, t_flush, t_hotleft, t_sync, t_head; int lvl; } gprof;
+/* geracao do qwen4exp com KATANA_Q4_PROF: tempo de cada fase do vk_moe_ffn_x (so com vk_tp_on) */
+enum { VT_ROUTE, VT_HOT, VT_EARLY, VT_EMIT, VT_FLUSH, VT_COLD, VT_COLDUP, VT_POST, VT_N };
+static int vk_tp_on, vk_tp_busy; static double vk_tp[VT_N];
+enum { VG_HOT = 9, VG_SUM = 10, VG_CUP = 11, VG_CSUM = 12 };      /* tags das marcas de tempo da placa (kvk_ts) */
+#define VK_TP(i) do { if (vk_tp_on) { const double t_ = now_sec(); vk_tp[i] += t_ - vt0; vt0 = t_; } } while (0)
 static int m_nused;
 static struct { KvkBuf hb, bt, meta, hs, *rw; KvkPipe sum, sumrms, rpipe; int sh, rt; } vkm;   /* rt: roteador na GPU (rw: pesos float32 em linhas) */   /* sh: compartilhado na GPU (linha K de bt) */
 
@@ -138,6 +143,9 @@ static int vk_defer_done;
    vk_defer_post(m, l) os leva ao residual. Sem vk_defer_out, somam em out como no qwen35moe. */
 static KvkBuf vk_defer_out;
 static int (*vk_defer_post)(Model *m, int l);
+/* qwen4exp: com vk_defer_fin, a soma dos frios adiados (tabela em vkm.meta a partir de woff, k linhas) e a ida ao residual
+   ficam com quem chama (q4fin), no lugar de zerar vk_defer_out, somar e chamar vk_defer_post */
+static int (*vk_defer_fin)(Model *m, int l, int woff, int k);
 static int vk_zero(KvkBuf b, int n) {       /* zera os n primeiros floats de b, na fila */
     static float *z; static int nz;
     if (nz < n) { free(z); z = xalloc(n, sizeof(float)); nz = n; }
@@ -176,6 +184,7 @@ static void vk_moe_ffn_x(Model *m, const Layer *L, int l, KvkBuf in, KvkBuf out,
     float *heat = gx.heat + (size_t)l * E;
     int *own = gx.owner + (size_t)l * gx.S;
     uint64_t *st = gx.stamp + (size_t)l * gx.S;
+    double vt0 = vk_tp_on ? now_sec() : 0.0;
     if (gx.loader) loader_install(m);
     const uint64_t tick = ++gx.clock;
     memcpy(m->xb, gx.xn, (size_t)d * sizeof(float));
@@ -207,6 +216,7 @@ static void vk_moe_ffn_x(Model *m, const Layer *L, int l, KvkBuf in, KvkBuf out,
     }
     const uint32_t kg = gpu_kind(&L->eg[0]), kd = gpu_kind(&L->ed[0]);
     int ok = 1;
+    VK_TP(VT_ROUTE);
     if (!acc) ok &= vk_zero(out, d);        /* grava: zera out (na fila, antes das somas) */
     gprof.lay++; gprof.allhit += n_cpu == 0; m_nused = K;
     const int sh = vkm.sh && L->sg.gbuf, Kt = K + sh, mo = 6 * nh;     /* tabela das vagas, depois pesos e linhas da soma */
@@ -257,6 +267,8 @@ static void vk_moe_ffn_x(Model *m, const Layer *L, int l, KvkBuf in, KvkBuf out,
         ok &= vk_gmv_multi(kg, vk_sg[l], in, vkm.hb, vkm.meta, H, d, 1, nh, 0, H, 0);
         ok &= vk_gmv_multi(kd, vk_sd[l], vkm.hb, vkm.bt, vkm.meta, d, H, 0, nh, H, d, 3);
     }
+    kvk_ts(VG_HOT);
+    VK_TP(VT_HOT);
     if (defer && n_early > 0) {     /* frios grandes antes do misturador, sobrepostos aos quentes */
         const double t0 = now_sec();
         kvk_flush();
@@ -266,23 +278,31 @@ static void vk_moe_ffn_x(Model *m, const Layer *L, int l, KvkBuf in, KvkBuf out,
         gx.cpu_runs += n_early;
         gx.t_cpu += now_sec() - t0; gprof.t_cold += now_sec() - t0;
     }
+    VK_TP(VT_EARLY);
     if (defer) {        /* quentes no residual e o misturador da camada seguinte na fila antes dos frios */
         const KvkBuf sb[3] = { out, vkm.bt, vkm.meta };
         const int pc[4] = { mo, Kh, d, 1 };
         if (Kh > 0) ok &= kvk_dispatch(vkm.sum, sb, 3, pc, sizeof pc, (uint32_t)((d + 127) / 128), 1, 1);
+        kvk_ts(VG_SUM);
         ok &= vk_defer_emit(m, l + 1);
         vk_defer_done = 1;
     }
+    VK_TP(VT_EMIT);
     if (!ok) die("falha na execucao em Vulkan (MoE)");
     const int c0 = defer ? n_early : 0;
     if (n_cpu > c0) {   /* os frios (ou os adiados), na CPU, enquanto a GPU trabalha */
         const double t0 = now_sec();
         kvk_flush();
         gprof.t_flush += now_sec() - t0;
+        VK_TP(VT_FLUSH);
         moe_cpu_multi(m, L, cpu_e + c0, zero, n_cpu - c0, 1, gx.xn, gx.cpu_out + (size_t)c0 * d);
+        VK_TP(VT_COLD);
+        if (vk_tp_on) vk_tp_busy = kvk_busy() > 0;     /* a placa ainda trabalha no que foi antes dos frios? */
         if (!kvk_buf_write_q(vkm.bt, (size_t)(nh + c0) * d * 4, gx.cpu_out + (size_t)c0 * d, (size_t)(n_cpu - c0) * d * 4)) die("falha na execucao em Vulkan (MoE, CPU)");
+        kvk_ts(VG_CUP);
         gx.cpu_runs += n_cpu - c0;
         gx.t_cpu += now_sec() - t0; gprof.t_cold += now_sec() - t0;
+        VK_TP(VT_COLDUP);
     }
     if (gprof.lvl >= 2) {       /* sobra dos quentes, e o custo de uma ida e volta vazia (envio + espera + copia de 4 bytes) */
         uint32_t nada;
@@ -290,13 +310,20 @@ static void vk_moe_ffn_x(Model *m, const Layer *L, int l, KvkBuf in, KvkBuf out,
         const double t1 = now_sec(); kvk_buf_read(vkm.meta, 0, &nada, 4);
         gprof.t_hotleft += t1 - t0; gprof.t_sync += now_sec() - t1;
     }
+    if (defer && vk_defer_fin && vk_defer_out.b && !vk_dstats) {
+        if (!vk_defer_fin(m, l, mo + 2 * Kh, n_cpu - n_early)) die("falha na execucao em Vulkan (MoE, soma dos frios)");
+        VK_TP(VT_POST);
+        return;
+    }
     if (defer) {
         const KvkBuf o2 = vk_defer_out.b ? vk_defer_out : out;
         const KvkBuf sb[3] = { o2, vkm.bt, vkm.meta };
         const int pc[4] = { mo + 2 * Kh, n_cpu - n_early, d, 1 };
         if ((vk_defer_out.b && !vk_zero(o2, d)) || !kvk_dispatch(vkm.sum, sb, 3, pc, sizeof pc, (uint32_t)((d + 127) / 128), 1, 1)
             || (vk_defer_post && !vk_defer_post(m, l))) die("falha na execucao em Vulkan (MoE, soma dos frios)");
+        kvk_ts(VG_CSUM);
         if (vk_dstats) vk_defer_stat(m, o2, l, cpu_j, n_cpu, n_early, wsum, wcold, wdef);
+        VK_TP(VT_POST);
         return;
     }
     if (nnorm.b) {
@@ -308,6 +335,8 @@ static void vk_moe_ffn_x(Model *m, const Layer *L, int l, KvkBuf in, KvkBuf out,
     const KvkBuf sb[3] = { out, vkm.bt, vkm.meta };
     const int pc[4] = { mo, Kt, d, 1 };
     if (!kvk_dispatch(vkm.sum, sb, 3, pc, sizeof pc, (uint32_t)((d + 127) / 128), 1, 1)) die("falha na execucao em Vulkan (MoE, soma)");
+    kvk_ts(VG_SUM);
+    VK_TP(VT_POST);
 }
 
 /* um token pelas camadas todas: atencao e logits do roteador na GPU, uma leitura por camada (entrada do

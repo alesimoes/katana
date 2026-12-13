@@ -36,7 +36,8 @@ typedef struct { VkBuffer b; VkDeviceMemory m; size_t size; } KvkBuf;   /* b==0:
 typedef struct { VkPipeline p; VkPipelineLayout pl; VkDescriptorSetLayout dl; int nbuf, push; uint32_t id; } KvkPipe; /* p==0: invalido */
 typedef struct { VkCommandBuffer cb; int n_disp; } KvkRec;                /* cb==0: invalido */
 /* fence_waits/fence_ns: esperas reais de fence ao pegar um buffer do anel (o buffer da vez ainda em voo) e o tempo delas */
-typedef struct { uint64_t dispatches, submits, ds_hits, ds_allocs, ds_pools, rec_submits, fence_waits, fence_ns; } KvkStats;
+/* submit_ns: tempo dentro do kvk_flush (fim da gravacao + envio); wait_ns/waits: tempo e chamadas do kvk_wait (espera de tudo) */
+typedef struct { uint64_t dispatches, submits, ds_hits, ds_allocs, ds_pools, rec_submits, fence_waits, fence_ns, submit_ns, wait_ns, waits; } KvkStats;
 
 const char *kvk_error(void);
 int  kvk_init(KvkInfo *info);          /* 1 ok; 0 falha (sem Vulkan, sem recurso, indice invalido). Chamar de novo apos kvk_shutdown e permitido */
@@ -82,6 +83,28 @@ void kvk_stats(KvkStats *s);
    ja terminados (estes sao liberados aqui); nao espera. kvk_open: ha um buffer de comando aberto (gravando) */
 int  kvk_slots_free(void);
 int  kvk_open(void);
+int  kvk_busy(void);                               /* buffers enviados que a placa ainda nao terminou (sem esperar) */
+/* leitura em duas metades: kvk_readv_post grava as copias para a area de descida e envia (sem esperar); quem chama pode
+   gravar e enviar mais trabalho, que fica depois na fila; kvk_readv_end espera so ate o envio da leitura e copia.
+   Entre as duas nao vale outra leitura */
+int  kvk_readv_post(const KvkBuf *b, const size_t *n, int k);
+int  kvk_readv_end(void *const *dst, const size_t *n, int k);
+/* como kvk_readv_post, mas sem enviar: depois das copias a placa sinaliza um evento que a CPU ve sem esperar o fim do
+   buffer; quem chama grava mais no mesmo buffer (fica depois da leitura) e envia (kvk_flush); kvk_readv_end espera o evento */
+int  kvk_readv_mark(const KvkBuf *b, const size_t *n, int k);
+/* buffer guardado: kvk_hold fecha o que esta sendo gravado sem enviar (nao pode ter escrita pela area de subida);
+   kvk_release envia o que esta aberto e depois os guardados, na ordem em que foram guardados */
+int  kvk_hold(void);
+int  kvk_release(void);
+int  kvk_held(void);
+/* marcas de tempo da placa (medida): kvk_ts_begin(cap) zera o conjunto e liga (na gravacao em curso); cada kvk_ts(tag)
+   grava o tempo em que a placa terminou o que veio antes; todo buffer aberto depois comeca com uma marca de tag 0
+   (inicio do buffer: a diferenca para a marca anterior e a placa parada). kvk_ts_end desliga; kvk_ts_read (depois de
+   tudo terminar) devolve os tempos em ns e as tags, na ordem de gravacao */
+int  kvk_ts_begin(int cap);
+void kvk_ts(int tag);
+void kvk_ts_end(void);
+int  kvk_ts_read(uint64_t *ns, int *tags, int cap);
 
 #ifdef __cplusplus
 }
@@ -119,7 +142,9 @@ int  kvk_open(void);
     X(FreeDescriptorSets) X(UpdateDescriptorSets) X(CreateCommandPool) X(DestroyCommandPool) \
     X(AllocateCommandBuffers) X(FreeCommandBuffers) X(BeginCommandBuffer) X(EndCommandBuffer) X(ResetCommandBuffer) \
     X(CmdBindPipeline) X(CmdBindDescriptorSets) X(CmdPushConstants) X(CmdDispatch) X(CmdCopyBuffer) \
-    X(CmdPipelineBarrier) X(QueueSubmit) X(CreateFence) X(DestroyFence) X(WaitForFences) X(ResetFences) X(GetFenceStatus)
+    X(CmdPipelineBarrier) X(QueueSubmit) X(CreateFence) X(DestroyFence) X(WaitForFences) X(ResetFences) X(GetFenceStatus) \
+    X(CreateQueryPool) X(DestroyQueryPool) X(CmdWriteTimestamp) X(CmdResetQueryPool) X(GetQueryPoolResults) \
+    X(CreateEvent) X(DestroyEvent) X(GetEventStatus) X(ResetEvent) X(CmdSetEvent)
 
 typedef struct { uint64_t b[KVK_MAXBUF]; uint32_t pipe, hash; int n, pool, next; VkDescriptorSet set; } KvkDS;
 
@@ -135,7 +160,13 @@ static struct {
     VkPhysicalDeviceMemoryProperties mp;
     KvkInfo info;
     VkCommandPool cpool;
-    VkCommandBuffer cb[KVK_NSLOT]; VkFence fence[KVK_NSLOT]; int state[KVK_NSLOT]; /* 0 livre 1 gravando 2 em voo */
+    VkCommandBuffer cb[KVK_NSLOT]; VkFence fence[KVK_NSLOT]; int state[KVK_NSLOT]; /* 0 livre 1 gravando 2 em voo 3 guardado */
+    int upu[KVK_NSLOT];             /* o buffer gravou copias da area de subida */
+    int held[KVK_NSLOT], nheld;     /* guardados (kvk_hold), em ordem */
+    int rd_s;                       /* kvk_readv_post: buffer da leitura em curso (-1 nenhum) */
+    int ride[KVK_NSLOT];            /* estado 4: enviado junto com o buffer ride[s], cujo fence cobre os dois */
+    VkQueryPool tsq; int ts_on, ts_n, ts_cap, *ts_tag; float ts_period;      /* kvk_ts */
+    VkEvent rdev; int rd_evt, up_late;      /* kvk_readv_mark: evento da leitura; escrita pela area de subida depois da marca */
     int head, cur;
     VkCommandBuffer rec; int rec_n;
     VkPipeline lastp; VkPipelineLayout lastpl; VkDescriptorSet lastds;
@@ -315,8 +346,22 @@ static uint64_t kvk__ns(void) {
     return (uint64_t)ts.tv_sec * 1000000000ull + (uint64_t)ts.tv_nsec;
 #endif
 }
+static void kvk__free(int s) {      /* fence de s visto sinalizado: s e quem foi junto com ele ficam livres */
+    F(ResetFences)(G.dev, 1, &G.fence[s]); G.state[s] = 0;
+    for (int i = 0; i < KVK_NSLOT; i++) if (G.state[i] == 4 && G.ride[i] == s) G.state[i] = 0;
+}
 static int kvk__slot_get(void) {
     int s = G.head; G.head = (G.head + 1) % KVK_NSLOT;
+    for (int i = 0; G.state[s] == 3 && i < KVK_NSLOT; i++) { s = G.head; G.head = (G.head + 1) % KVK_NSLOT; }      /* guardados ficam */
+    if (G.state[s] == 3) { kvk__seterr("anel de buffers todo guardado"); return -1; }
+    if (G.state[s] == 4) {      /* foi junto com outro: espera o fence dele */
+        const int o = G.ride[s];
+        const uint64_t t0 = kvk__ns();
+        VkResult r = kvk__fence_wait(G.fence[o]);
+        G.st.fence_waits++; G.st.fence_ns += kvk__ns() - t0;
+        if (r) { kvk__seterr("vkWaitForFences falhou: %d", (int)r); return -1; }
+        kvk__free(o);
+    }
     if (G.state[s] == 2) {
         VkResult r = F(GetFenceStatus)(G.dev, G.fence[s]);
         if (r == VK_NOT_READY) {        /* espera de verdade: conta e mede */
@@ -325,20 +370,25 @@ static int kvk__slot_get(void) {
             G.st.fence_waits++; G.st.fence_ns += kvk__ns() - t0;
         }
         if (r) { kvk__seterr("vkWaitForFences falhou: %d", (int)r); return -1; }
-        F(ResetFences)(G.dev, 1, &G.fence[s]); G.state[s] = 0;
+        kvk__free(s);
     }
     return s;
 }
 int kvk_open(void) { return G.cur >= 0; }
+int kvk_busy(void) {
+    int n = 0;
+    for (int s = 0; s < KVK_NSLOT && G.dev; s++) if (G.state[s] == 2 && F(GetFenceStatus)(G.dev, G.fence[s]) == VK_NOT_READY) n++;
+    return n;
+}
 int kvk_slots_free(void) {
     if (!G.dev) return 0;
     int n = 0;
     for (int i = 0; i < KVK_NSLOT; i++) {
         const int s = (G.head + i) % KVK_NSLOT;
-        if (G.state[s] == 1) break;
+        if (G.state[s] == 1 || G.state[s] >= 3) break;
         if (G.state[s] == 2) {
             if (F(GetFenceStatus)(G.dev, G.fence[s]) != VK_SUCCESS) break;
-            F(ResetFences)(G.dev, 1, &G.fence[s]); G.state[s] = 0;
+            kvk__free(s);
         }
         n++;
     }
@@ -353,7 +403,8 @@ int kvk_begin(void) {
     F(ResetCommandBuffer)(G.cb[s], 0);
     VkResult r = F(BeginCommandBuffer)(G.cb[s], &bi);
     if (r) { kvk__seterr("vkBeginCommandBuffer falhou: %d", (int)r); return 0; }
-    G.cur = s; G.state[s] = 1; G.lastp = 0; G.lastpl = 0; G.lastds = 0;
+    G.cur = s; G.state[s] = 1; G.upu[s] = 0; G.lastp = 0; G.lastpl = 0; G.lastds = 0;
+    if (G.ts_on && G.ts_n < G.ts_cap) { F(CmdWriteTimestamp)(G.cb[s], VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, G.tsq, (uint32_t)G.ts_n); G.ts_tag[G.ts_n++] = 0; }
     return 1;
 }
 
@@ -382,24 +433,27 @@ int kvk_flush(void) {
     if (G.rec) { kvk__seterr("flush durante gravacao de grafo"); return 0; }
     if (G.cur < 0) return 1;
     int s = G.cur; G.cur = -1;
+    const uint64_t t0 = kvk__ns();
     VkResult r = F(EndCommandBuffer)(G.cb[s]);
     if (r) { G.state[s] = 0; kvk__seterr("vkEndCommandBuffer falhou: %d", (int)r); return 0; }
     VkSubmitInfo si = { VK_STRUCTURE_TYPE_SUBMIT_INFO }; si.commandBufferCount = 1; si.pCommandBuffers = &G.cb[s];
     r = F(QueueSubmit)(G.q, 1, &si, G.fence[s]);
     if (r) { G.state[s] = 0; kvk__seterr("vkQueueSubmit falhou: %d", (int)r); return 0; }
-    G.state[s] = 2; G.st.submits++;
+    G.state[s] = 2; G.st.submits++; G.st.submit_ns += kvk__ns() - t0;
     return 1;
 }
 
 int kvk_wait(void) {
     KVK_NEED();
     if (!kvk_flush()) return 0;
+    const uint64_t t0 = kvk__ns();
     for (int s = 0; s < KVK_NSLOT; s++) if (G.state[s] == 2) {
         VkResult r = kvk__fence_wait(G.fence[s]);
         if (r) { kvk__seterr("vkWaitForFences falhou: %d (dispositivo perdido?)", (int)r); return 0; }
-        F(ResetFences)(G.dev, 1, &G.fence[s]); G.state[s] = 0;
+        kvk__free(s);
     }
     G.up_off = 0;   /* nada em voo: a area de upload pode ser reutilizada */
+    G.st.wait_ns += kvk__ns() - t0; G.st.waits++;
     return 1;
 }
 
@@ -467,6 +521,7 @@ int kvk_buf_write_q(KvkBuf b, size_t off, const void *src, size_t n) {
         kvk__bar(cb);
         VkBufferCopy rg; rg.srcOffset = o; rg.dstOffset = off; rg.size = chunk;
         F(CmdCopyBuffer)(cb, G.up_b, b.b, 1, &rg);
+        G.upu[G.cur] = 1; G.up_late = 1;
         G.up_off = o + chunk; p += chunk; off += chunk; n -= chunk;
     }
     return 1;
@@ -521,6 +576,7 @@ int kvk_buf_readv(const KvkBuf *b, void *const *dst, const size_t *n, int k) {
         F(CmdCopyBuffer)(cb, b[i].b, G.dn_b, 1, &rg);
         o += (n[i] + 15) & ~(size_t)15;
     }
+    kvk_ts(1);
     if (!kvk_wait()) return 0;
     if (!G.dn_coh) {
         VkMappedMemoryRange mr = { VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE }; mr.memory = G.dn_m; mr.offset = 0; mr.size = VK_WHOLE_SIZE;
@@ -616,6 +672,173 @@ int kvk_dispatch(KvkPipe p, const KvkBuf *bufs, int n, const void *push, int pby
     if (pbytes) F(CmdPushConstants)(cb, p.pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, (uint32_t)pbytes, push);
     F(CmdDispatch)(cb, gx, gy, gz);
     G.st.dispatches++; if (G.rec) G.rec_n++;
+    return 1;
+}
+
+int kvk_readv_post(const KvkBuf *b, const size_t *n, int k) {
+    KVK_NEED();
+    size_t tot = 0;
+    if (G.rec || G.rd_s >= 0) { kvk__seterr("kvk_readv_post: gravacao de grafo ou leitura em curso"); return 0; }
+    for (int i = 0; i < k; i++) {
+        if (!b[i].b || n[i] > b[i].size) { kvk__seterr("read fora do buffer"); return 0; }
+        tot += (n[i] + 15) & ~(size_t)15;
+    }
+    if (tot > KVK_STAGE_MAX) { kvk__seterr("kvk_readv_post: leitura grande demais"); return 0; }
+    if (!kvk__grow_dn(tot)) return 0;
+    VkCommandBuffer cb = kvk__ccb(); if (!cb) return 0;
+    kvk__bar(cb);
+    size_t o = 0;
+    for (int i = 0; i < k; i++) {
+        VkBufferCopy rg; rg.srcOffset = 0; rg.dstOffset = o; rg.size = n[i];
+        F(CmdCopyBuffer)(cb, b[i].b, G.dn_b, 1, &rg);
+        o += (n[i] + 15) & ~(size_t)15;
+    }
+    kvk_ts(1);
+    const int s = G.cur;
+    if (!kvk_flush()) return 0;
+    G.rd_s = s;
+    return 1;
+}
+int kvk_readv_mark(const KvkBuf *b, const size_t *n, int k) {
+    KVK_NEED();
+    size_t tot = 0;
+    if (G.rec || G.rd_s >= 0) { kvk__seterr("kvk_readv_mark: gravacao de grafo ou leitura em curso"); return 0; }
+    if (!G.rdev) {
+        VkEventCreateInfo ei = { VK_STRUCTURE_TYPE_EVENT_CREATE_INFO };
+        if (F(CreateEvent)(G.dev, &ei, NULL, &G.rdev)) { G.rdev = 0; kvk__seterr("vkCreateEvent falhou"); return 0; }
+    }
+    for (int i = 0; i < k; i++) {
+        if (!b[i].b || n[i] > b[i].size) { kvk__seterr("read fora do buffer"); return 0; }
+        tot += (n[i] + 15) & ~(size_t)15;
+    }
+    if (tot > KVK_STAGE_MAX) { kvk__seterr("kvk_readv_mark: leitura grande demais"); return 0; }
+    if (!kvk__grow_dn(tot)) return 0;
+    VkCommandBuffer cb = kvk__ccb(); if (!cb) return 0;
+    kvk__bar(cb);
+    size_t o = 0;
+    for (int i = 0; i < k; i++) {
+        VkBufferCopy rg; rg.srcOffset = 0; rg.dstOffset = o; rg.size = n[i];
+        F(CmdCopyBuffer)(cb, b[i].b, G.dn_b, 1, &rg);
+        o += (n[i] + 15) & ~(size_t)15;
+    }
+    VkMemoryBarrier mb = { VK_STRUCTURE_TYPE_MEMORY_BARRIER };     /* copias visiveis para a CPU, depois o evento */
+    mb.srcAccessMask = VK_ACCESS_TRANSFER_WRITE_BIT; mb.dstAccessMask = VK_ACCESS_HOST_READ_BIT;
+    F(CmdPipelineBarrier)(cb, VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_HOST_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
+    F(CmdSetEvent)(cb, G.rdev, VK_PIPELINE_STAGE_TRANSFER_BIT);
+    kvk_ts(1);
+    G.rd_s = G.cur; G.rd_evt = 1; G.up_late = 0;
+    return 1;
+}
+int kvk_readv_end(void *const *dst, const size_t *n, int k) {
+    KVK_NEED();
+    const int s = G.rd_s;
+    if (s < 0) { kvk__seterr("kvk_readv_end sem kvk_readv_post"); return 0; }
+    G.rd_s = -1;
+    const uint64_t t0 = kvk__ns();
+    if (G.rd_evt) {     /* o evento: as copias e tudo o que veio antes delas na fila terminaram */
+        G.rd_evt = 0;
+        if (G.cur == s && !kvk_flush()) return 0;
+        for (long i = 0;; i++) {
+            const VkResult r = F(GetEventStatus)(G.dev, G.rdev);
+            if (r == VK_EVENT_SET) break;
+            if (r != VK_EVENT_RESET) { kvk__seterr("vkGetEventStatus falhou: %d (dispositivo perdido?)", (int)r); return 0; }
+            if (i > 20000000L) {        /* espera longa (placa ocupada com outra coisa): solta a CPU */
+#ifdef _WIN32
+                Sleep(0);
+#else
+                struct timespec ts = { 0, 50000 }; nanosleep(&ts, NULL);
+#endif
+            }
+        }
+        F(ResetEvent)(G.dev, G.rdev);
+        if (!G.up_late) G.up_off = 0;       /* nada subiu pela area depois da marca: o que estava nela ja foi copiado */
+    } else if (G.state[s] == 2) {      /* o sinal cobre tudo o que foi enviado antes dele na fila */
+        VkResult r = kvk__fence_wait(G.fence[s]);
+        if (r) { kvk__seterr("vkWaitForFences falhou: %d (dispositivo perdido?)", (int)r); return 0; }
+        kvk__free(s);
+        int up = G.cur >= 0 && G.upu[G.cur];      /* a area de subida volta ao inicio se ninguem em voo ou aberto a usa */
+        for (int i = 0; i < KVK_NSLOT && !up; i++)
+            if ((G.state[i] == 2 || G.state[i] == 4) && G.upu[i] && F(GetFenceStatus)(G.dev, G.fence[G.state[i] == 4 ? G.ride[i] : i]) == VK_NOT_READY) up = 1;
+        if (!up) G.up_off = 0;
+    }
+    G.st.wait_ns += kvk__ns() - t0; G.st.waits++;
+    if (!G.dn_coh) {
+        VkMappedMemoryRange mr = { VK_STRUCTURE_TYPE_MAPPED_MEMORY_RANGE }; mr.memory = G.dn_m; mr.offset = 0; mr.size = VK_WHOLE_SIZE;
+        F(InvalidateMappedMemoryRanges)(G.dev, 1, &mr);
+    }
+    size_t o = 0;
+    for (int i = 0; i < k; i++) { memcpy(dst[i], G.dn_p + o, n[i]); o += (n[i] + 15) & ~(size_t)15; }
+    return 1;
+}
+int kvk_held(void) { return G.nheld; }
+int kvk_ts_begin(int cap) {
+    KVK_NEED();
+    if (G.rec) return 0;
+    if (cap > G.ts_cap) {
+        if (G.tsq) { kvk_wait(); F(DestroyQueryPool)(G.dev, G.tsq, NULL); G.tsq = 0; }
+        VkQueryPoolCreateInfo qi = { VK_STRUCTURE_TYPE_QUERY_POOL_CREATE_INFO }; qi.queryType = VK_QUERY_TYPE_TIMESTAMP; qi.queryCount = (uint32_t)cap;
+        if (F(CreateQueryPool)(G.dev, &qi, NULL, &G.tsq)) { G.tsq = 0; return 0; }
+        free(G.ts_tag); G.ts_tag = (int *)calloc((size_t)cap, sizeof(int)); G.ts_cap = cap;
+        VkPhysicalDeviceProperties pp; F(GetPhysicalDeviceProperties)(G.pd, &pp); G.ts_period = pp.limits.timestampPeriod;
+    }
+    VkCommandBuffer cb = kvk__ccb(); if (!cb) return 0;
+    F(CmdResetQueryPool)(cb, G.tsq, 0, (uint32_t)G.ts_cap);
+    G.ts_n = 0; G.ts_on = 1;
+    F(CmdWriteTimestamp)(cb, VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, G.tsq, 0); G.ts_tag[G.ts_n++] = 0;
+    return 1;
+}
+void kvk_ts(int tag) {
+    if (!G.ts_on || G.ts_n >= G.ts_cap || G.rec || G.cur < 0) return;
+    F(CmdWriteTimestamp)(G.cb[G.cur], VK_PIPELINE_STAGE_BOTTOM_OF_PIPE_BIT, G.tsq, (uint32_t)G.ts_n); G.ts_tag[G.ts_n++] = tag;
+}
+void kvk_ts_end(void) { G.ts_on = 0; }
+int kvk_ts_read(uint64_t *ns, int *tags, int cap) {
+    const int n = G.ts_n < cap ? G.ts_n : cap;
+    if (!G.tsq || n <= 0) return 0;
+    if (F(GetQueryPoolResults)(G.dev, G.tsq, 0, (uint32_t)n, (size_t)n * 8, ns, 8, VK_QUERY_RESULT_64_BIT | VK_QUERY_RESULT_WAIT_BIT)) return 0;
+    for (int i = 0; i < n; i++) { ns[i] = (uint64_t)((double)ns[i] * G.ts_period); tags[i] = G.ts_tag[i]; }
+    return n;
+}
+int kvk_hold(void) {
+    KVK_NEED();
+    if (G.rec || G.cur < 0) { kvk__seterr("kvk_hold: nada sendo gravado"); return 0; }
+    if (G.upu[G.cur] || G.nheld >= KVK_NSLOT - 2) { kvk__seterr("kvk_hold: buffer com subida ou guardados demais"); return 0; }
+    const int s = G.cur; G.cur = -1;
+    VkResult r = F(EndCommandBuffer)(G.cb[s]);
+    if (r) { G.state[s] = 0; kvk__seterr("vkEndCommandBuffer falhou: %d", (int)r); return 0; }
+    G.state[s] = 3; G.held[G.nheld++] = s;
+    return 1;
+}
+int kvk_release(void) {
+    KVK_NEED();
+    if (G.cur >= 0 && G.nheld > 0) {        /* o aberto e os guardados num envio so, com o fence do ultimo */
+        VkCommandBuffer cbs[KVK_NSLOT];
+        const int s = G.cur, last = G.held[G.nheld - 1];
+        const uint64_t t0 = kvk__ns();
+        G.cur = -1;
+        VkResult r = F(EndCommandBuffer)(G.cb[s]);
+        if (r) { G.state[s] = 0; kvk__seterr("vkEndCommandBuffer falhou: %d", (int)r); return 0; }
+        cbs[0] = G.cb[s];
+        for (int i = 0; i < G.nheld; i++) cbs[i + 1] = G.cb[G.held[i]];
+        VkSubmitInfo si = { VK_STRUCTURE_TYPE_SUBMIT_INFO }; si.commandBufferCount = (uint32_t)G.nheld + 1; si.pCommandBuffers = cbs;
+        r = F(QueueSubmit)(G.q, 1, &si, G.fence[last]);
+        if (r) { G.state[s] = 0; G.nheld = 0; kvk__seterr("vkQueueSubmit falhou: %d", (int)r); return 0; }
+        G.state[last] = 2;
+        G.state[s] = 4; G.ride[s] = last;
+        for (int i = 0; i + 1 < G.nheld; i++) { G.state[G.held[i]] = 4; G.ride[G.held[i]] = last; }
+        G.nheld = 0; G.st.submits++; G.st.submit_ns += kvk__ns() - t0;
+        return 1;
+    }
+    if (!kvk_flush()) return 0;
+    for (int i = 0; i < G.nheld; i++) {
+        const int s = G.held[i];
+        const uint64_t t0 = kvk__ns();
+        VkSubmitInfo si = { VK_STRUCTURE_TYPE_SUBMIT_INFO }; si.commandBufferCount = 1; si.pCommandBuffers = &G.cb[s];
+        VkResult r = F(QueueSubmit)(G.q, 1, &si, G.fence[s]);
+        if (r) { G.state[s] = 0; G.nheld = 0; kvk__seterr("vkQueueSubmit falhou: %d", (int)r); return 0; }
+        G.state[s] = 2; G.st.submits++; G.st.submit_ns += kvk__ns() - t0;
+    }
+    G.nheld = 0;
     return 1;
 }
 
@@ -715,7 +938,7 @@ static int kvk__hasext(const VkExtensionProperties *e, uint32_t n, const char *n
 
 int kvk_init(KvkInfo *info) {
     if (G.up) { if (info) *info = G.info; return 1; }
-    memset(&G, 0, sizeof G); G.cur = -1; G.auto_barrier = 1; G.ds_free = -1; kvk__err[0] = 0;
+    memset(&G, 0, sizeof G); G.cur = -1; G.rd_s = -1; G.auto_barrier = 1; G.ds_free = -1; kvk__err[0] = 0;
     VkResult r;
     if (!kvk__lib) {
 #ifdef _WIN32
