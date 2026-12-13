@@ -4,28 +4,47 @@
 /* indexador da atencao esparsa no lote, um grupo por token: q do indexador (saida do produto, transposta [in*hd][B]) com
    norma RMS por cabeca e RoPE na posicao do token; nota de cada bloco completo = soma sobre as cabecas de max(0, q.k);
    os top melhores (desempate: menor indice, como o q4_top da CPU) viram as posicoes ratio*b..ratio*b+ratio-1, em ordem,
-   seguidas da sobra incompleta. Ate top blocos: todas as posicoes. Saida sel [B][scap], nsel [B]. */
-layout(local_size_x = 256) in;
+   seguidas da sobra incompleta. Ate top blocos: todas as posicoes. Saida sel [B][scap], nsel [B].
+   Um token (geracao) em duas partes, com as mesmas contas: ISEL_SCORE (um bloco por thread, grupos de WG = 64 sobre os
+   blocos; cada grupo refaz a q) grava as notas em scg; ISEL_PICK (um grupo) le as notas e escolhe. */
+#if defined(ISEL_SCORE)
+#define WG 64
+#else
+#define WG 256
+#endif
+layout(local_size_x = WG) in;
 layout(std430, binding = 0) readonly buffer IQ { float iq[]; };
 layout(std430, binding = 1) readonly buffer KY { float key[]; };
 layout(std430, binding = 2) readonly buffer QN { float qnw[]; };
 layout(std430, binding = 3) readonly buffer FR { float freq[]; };
 layout(std430, binding = 4) writeonly buffer SL { int sel[]; };
 layout(std430, binding = 5) writeonly buffer NS { int nsel[]; };
+#if defined(ISEL_SCORE) || defined(ISEL_PICK)
+layout(std430, binding = 6) buffer SG { float scg[]; };
+#endif
 layout(push_constant) uniform P { int B, pos0, nh, hd, ratio, top, scap, rhalf; float eps; } pc;
 const int QMAX = 4096, NBMAX = 2048;      /* qs guarda a q e, depois das notas, as marcas dos escolhidos (24,8 KB) */
 shared float qs[QMAX];
 shared float sc[NBMAX];
 shared float inv[64];
 void main() {
+#if defined(ISEL_SCORE) || defined(ISEL_PICK)
+    const int t = 0, tid = int(gl_LocalInvocationID.x), B = pc.B, hd = pc.hd, nh = pc.nh;
+#else
     const int t = int(gl_WorkGroupID.x), tid = int(gl_LocalInvocationID.x), B = pc.B, hd = pc.hd, nh = pc.nh;
+#endif
     const int n = pc.pos0 + t + 1, nb = n / pc.ratio, so = t * pc.scap;
     if (nb <= pc.top) {
-        for (int p = tid; p < n; p += 256) sel[so + p] = p;
+#if !defined(ISEL_SCORE)
+        for (int p = tid; p < n; p += WG) sel[so + p] = p;
         if (tid == 0) nsel[t] = n;
+#endif
         return;
     }
-    for (int i = tid; i < nh * hd; i += 256) qs[i] = iq[i * B + t];
+#if defined(ISEL_PICK)
+    for (int b = tid; b < nb; b += WG) sc[b] = scg[b];
+#else
+    for (int i = tid; i < nh * hd; i += WG) qs[i] = iq[i * B + t];
     barrier();
     if (tid < nh) {
         float ss = 0.0;
@@ -33,9 +52,9 @@ void main() {
         inv[tid] = 1.0 / sqrt(ss / float(hd) + pc.eps);
     }
     barrier();
-    for (int i = tid; i < nh * hd; i += 256) qs[i] = qs[i] * inv[i / hd] * qnw[i % hd];
+    for (int i = tid; i < nh * hd; i += WG) qs[i] = qs[i] * inv[i / hd] * qnw[i % hd];
     barrier();
-    for (int k = tid; k < nh * pc.rhalf; k += 256) {
+    for (int k = tid; k < nh * pc.rhalf; k += WG) {
         const int h = k / pc.rhalf, i = k % pc.rhalf;
         float cs, sn;
         rope_cs(float(n - 1) * freq[i], cs, sn);
@@ -43,6 +62,20 @@ void main() {
         qs[h * hd + i] = a * cs - b * sn; qs[h * hd + pc.rhalf + i] = a * sn + b * cs;
     }
     barrier();
+#if defined(ISEL_SCORE)
+    {   const int b = int(gl_WorkGroupID.x) * WG + tid;
+        if (b < nb) {
+            float s = 0.0;
+            for (int h = 0; h < nh; h++) {
+                float v = 0.0;
+                for (int i = 0; i < hd; i++) v += qs[h * hd + i] * key[b * hd + i];
+                if (v > 0.0) s += v;
+            }
+            scg[b] = s;
+        }
+        return;
+    }
+#endif
     for (int b = tid; b < nb; b += 256) {
         float s = 0.0;
         for (int h = 0; h < nh; h++) {
@@ -52,6 +85,7 @@ void main() {
         }
         sc[b] = s;
     }
+#endif
     barrier();
     for (int b = tid; b < nb; b += 256) {
         const float s = sc[b];

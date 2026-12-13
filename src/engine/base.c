@@ -89,6 +89,8 @@
 #include "vk/shaders/att_flashsel_kv16.h"
 #include "vk/shaders/att_flashsel_kv32.h"
 #include "vk/shaders/att_isel.h"
+#include "vk/shaders/att_isel_sc.h"
+#include "vk/shaders/att_isel_pk.h"
 #include "vk/shaders/q4mv.h"
 #include "vk/shaders/q4hc.h"
 #include "vk/shaders/q4fin.h"
