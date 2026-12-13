@@ -24,6 +24,7 @@ static size_t snap_bytes(const Model *m, int vram) {
 }
 /* copia o estado: dir 1 do motor para buf, 0 de volta. Na VRAM em grupos de ate 8 MB, um envio por grupo */
 static int snap_io(Model *m, char *buf, int vram, int dir) {
+    spec_finish(m);        /* passada especulativa pendente fecha antes de mexer no estado */
     const Config *c = &m->cfg;
     if (!vram) { const size_t b = snap_bytes(m, 0); if (dir) memcpy(buf, m->ssm, b); else memcpy(m->ssm, buf, b); return 1; }
     const size_t rb = (size_t)4 * vkq.CH * 4, sb = (size_t)vkq.NV * c->ssm_state * c->ssm_state * 4;

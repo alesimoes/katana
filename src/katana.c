@@ -17,6 +17,9 @@
 #include "engine/vk_dense.c"           /* Vulkan: grafo denso e prompt em lote */
 #include "engine/vk_moe.c"             /* Vulkan: MoE, cache de especialistas, MLA */
 #include "engine/qwen35.c"             /* qwen35/qwen35moe: DeltaNet, atencao com portao, grafo Vulkan */
+#include "engine/spec.c"               /* geracao especulativa: rascunhador do contexto, politica e driver comuns aos modelos */
+#include "engine/vk_spec.c"            /* passada de K posicoes: apelidos, foto do DeltaNet, calor e especialistas, comuns aos modelos */
+#include "engine/vk_qnspec.c"          /* qwen35moe: passada de K posicoes */
 #include "engine/vk_gemma4.c"          /* gemma4 em Vulkan (hibrido) */
 #include "engine/vk_qwen35d.c"         /* qwen35 denso no modo hibrido: prompt em lote com os produtos na GPU */
 #include "engine/gpu_suspend.c"         /* gpu_suspend/gpu_resume: solta a VRAM do qwen35moe e a recompoe (Render do agente) */

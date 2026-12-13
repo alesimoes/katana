@@ -185,6 +185,7 @@ static int pfx_layer(Model *m, int l, int vv, int n, int ngl, int esz, int backe
 }
 
 static int pfx_save(Model *m, uint64_t key, int n, int ngl, int esz, int backend) {
+    spec_finish(m);        /* passada especulativa pendente fecha antes de mexer no estado */
     const Config *c = &m->cfg;
     const size_t kvd = (size_t)c->n_kv * c->hd;
     char path[1000], tmp[1040];
@@ -241,6 +242,7 @@ static int pfx_save(Model *m, uint64_t key, int n, int ngl, int esz, int backend
 }
 
 static int pfx_load(Model *m, uint64_t key, int n, int ngl, int esz, int backend) {
+    spec_finish(m);        /* passada especulativa pendente fecha antes de mexer no estado */
     const Config *c = &m->cfg;
     const size_t kvd = (size_t)c->n_kv * c->hd;
     char path[1000];

@@ -230,6 +230,8 @@ static void vk_sp_count(const Model *m, int l, const int *ce, int nc, int nh) {
     if (t >= 7) vk_sp_prevn += nc;
     memcpy(rg + (t & 7) * 4, cur, sizeof cur);
 }
+/* KATANA_SPEC_FREEZE=1 (teste da geracao especulativa): as vagas nao trocam durante a execucao */
+static int spec_freeze(void) { static int v = -1; if (v < 0) v = getenv("KATANA_SPEC_FREEZE") && atoi(getenv("KATANA_SPEC_FREEZE")) > 0; return v; }
 static void vk_moe_ffn(Model *m, const Layer *L, int l) { const KvkBuf z = { 0 }; vk_moe_ffn_x(m, L, l, vkg.xn, vkg.x, 1, z); }
 static void vk_moe_ffn_x(Model *m, const Layer *L, int l, KvkBuf in, KvkBuf out, int acc, KvkBuf nnorm) {
     const Config *c = &m->cfg;
@@ -241,7 +243,7 @@ static void vk_moe_ffn_x(Model *m, const Layer *L, int l, KvkBuf in, KvkBuf out,
     int *own = gx.owner + (size_t)l * gx.S;
     uint64_t *st = gx.stamp + (size_t)l * gx.S;
     double vt0 = vk_tp_on ? now_sec() : 0.0;
-    if (gx.loader) loader_install(m);
+    if (gx.loader && !spec_freeze()) loader_install(m);
     const uint64_t tick = ++gx.clock;
     memcpy(m->xb, gx.xn, (size_t)d * sizeof(float));
     const double trt0 = now_sec();
