@@ -167,6 +167,10 @@ static int q4s_gmv(const Mat *W, int fx, int fo, int rows, int cols, int pair, i
 }
 
 /* ---- partes de uma camada para as K posicoes ---- */
+/* escrita nos ramos da posicao k (o q4g_write_from grava no q4g.X, que na passada nao e o da posicao) */
+static int q4s_write(int k, int fy, int finj) {
+    return q4g_hc(3, q4s.al[fy][k], q4s.al[finj][k], q4s.al[QF_X][k], 0, (uint32_t)(((size_t)q4g.R * q4g.d + 255) / 256));
+}
 /* le os ramos: hc0 por posicao, down xK, hc1 por posicao, up xK, hc2 por posicao (o q4g_read de cada uma) */
 static int q4s_read_rest(const Q4Gm *dn, const Q4Gm *up, int finj, float eps, int K) {
     const uint32_t gd = (uint32_t)((q4g.d + 255) / 256), gi = (uint32_t)((q4g.rank + q4g.R + 255) / 256);
@@ -186,7 +190,7 @@ static int q4s_write_read_f(const Q4Gl *G, float eps, int K) {
     int ok = 1;
     for (int k = 0; k < K && ok; k++) {
         if (!q4s.fon[k]) {
-            ok = q4g_write_from(q4s.al[QF_Y][k], q4s.al[QF_IA][k]) && q4g_hc(0, q4s.al[QF_X][k], G->nF, q4s.al[QF_N][k], eps, (uint32_t)q4g.R);
+            ok = q4s_write(k, QF_Y, QF_IA) && q4g_hc(0, q4s.al[QF_X][k], G->nF, q4s.al[QF_N][k], eps, (uint32_t)q4g.R);
             continue;
         }
         const KvkBuf b[8] = { q4s.al[QF_X][k], q4s.al[QF_BT][k], q4s.al[QF_VMETA][k], q4s.al[QF_IF][k], q4s.al[QF_Y][k], q4s.al[QF_IA][k], G->nF, q4s.al[QF_N][k] };
@@ -367,7 +371,7 @@ static int q4s_mixer(Model *m, int l, int pos, int K) {
 static int q4s_emit(Model *m, int l, int pos, int K) {
     const Q4Gl *G = &q4g.l[l];
     int ok = 1;
-    for (int k = 0; k < K && ok; k++) ok = q4g_write_from(q4s.al[QF_Y][k], q4s.al[QF_IF][k]);
+    for (int k = 0; k < K && ok; k++) ok = q4s_write(k, QF_Y, QF_IF);
     if (ok && l == m->q4->ple_l && m->q4->n_ple) ok = q4s_ple_emit(K);
     return ok && q4s_read(&G->dA, &G->uA, G->nA, QF_IA, m->cfg.eps, K) && q4s_mixer(m, l, pos, K);
 }
@@ -377,7 +381,7 @@ static int q4s_emit_cb(Model *m, int l, void *cx) {
     const int *a = cx;
     if (l < m->cfg.n_layers) return q4s_emit(m, l, a[0], a[1]);
     int ok = 1;
-    for (int k = 0; k < a[1] && ok; k++) ok = q4g_write_from(q4s.al[QF_Y][k], q4s.al[QF_IF][k]);
+    for (int k = 0; k < a[1] && ok; k++) ok = q4s_write(k, QF_Y, QF_IF);
     return ok;
 }
 static int q4s_moe(Model *m, const Layer *L, int l, int pos, int K, int nxt) {
