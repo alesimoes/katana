@@ -742,6 +742,88 @@ static float *get_tensor(const Tensors *ts, const char *name, size_t expect, int
     return NULL;
 }
 
+/* ---- KATANA_DENSE6: pesos densos requantizados na carga (avaliacao; docs/qwen4-dense-6bit-plan.md) ----
+   mascara por familia (bits da tabela abaixo); 0/ausente = o arquivo como esta. So qwen35moe e qwen4exp.
+   A copia troca Mat.q/type/stride, entao CPU e placa leem os mesmos pesos. */
+static void enc_block(uint32_t t, const float *x, uint8_t *dst, size_t n);      /* app/main.c, incluido depois */
+static double now_sec(void);            /* cpu_kernels.c */
+static int g_dense6;                    /* mascara ativa nesta carga (0 = desligado) */
+typedef struct { const char *suf; int bit; uint32_t from, to; } D6Rule;
+static const D6Rule d6_rules[] = {
+    { "output.weight", 1, T_Q8_0, T_Q6_K },           /* cabeca: nome inteiro (ver d6_match) */
+    { ".hc_ffn_up.weight", 2, T_BF16, T_Q8_0 }, { ".hc_ffn_down_inject.weight", 2, T_BF16, T_Q8_0 },
+    { ".hc_ffn_down.weight", 2, T_BF16, T_Q8_0 }, { ".hc_ffn_inject.weight", 2, T_BF16, T_Q8_0 },
+    { ".ffn_gate_shexp.weight", 4, T_Q8_0, T_Q6_K }, { ".ffn_up_shexp.weight", 4, T_Q8_0, T_Q6_K },
+    { ".ffn_down_shexp.weight", 4, T_Q8_0, T_Q6_K },
+    { ".attn_q.weight", 8, T_Q8_0, T_Q6_K }, { ".attn_output.weight", 8, T_Q8_0, T_Q6_K },
+    { ".ssm_out.weight", 16, T_Q8_0, T_Q6_K },
+    { ".attn_qkv_gate.weight", 32, T_Q8_0, T_Q6_K }, { ".attn_qkv.weight", 32, T_Q8_0, T_Q6_K },
+    { ".attn_gate.weight", 32, T_Q8_0, T_Q6_K },
+};
+static const char *const d6_fam[6] = { "head", "ffn mixers", "shared expert", "attention q/o", "deltanet out", "deltanet in" };
+static struct { double e2, w2, worst, secs; size_t n, mb_from, mb_to; int nt; } d6_st[6];
+static const D6Rule *d6_match(const char *name, uint32_t type) {
+    const size_t nl = strlen(name);
+    for (size_t i = 0; i < sizeof d6_rules / sizeof *d6_rules; i++) {
+        const D6Rule *r = &d6_rules[i];
+        if (!(g_dense6 & r->bit) || r->from != type) continue;
+        const size_t sl = strlen(r->suf);
+        if (r->bit == 1 ? !strcmp(name, r->suf) : (nl > sl && !strcmp(name + nl - sl, r->suf))) return r;
+    }
+    return NULL;
+}
+typedef struct { const uint8_t *src; uint8_t *dst; size_t cols, ss, ds; uint32_t ft, tt; double *e2, *w2; } D6Job;
+static void d6_rows(void *ctx, int i0, int i1) {
+    D6Job *J = ctx;
+    float *f = xalloc(2 * J->cols, sizeof(float)), *g = f + J->cols;
+    for (int r = i0; r < i1; r++) {
+        dequant(J->ft, J->src + (size_t)r * J->ss, f, J->cols);
+        enc_block(J->tt, f, J->dst + (size_t)r * J->ds, J->cols);
+        dequant(J->tt, J->dst + (size_t)r * J->ds, g, J->cols);
+        double e = 0, w = 0;
+        for (size_t j = 0; j < J->cols; j++) { const double d = (double)g[j] - f[j]; e += d * d; w += (double)f[j] * f[j]; }
+        J->e2[r] = e; J->w2[r] = w;
+    }
+    free(f);
+}
+/* troca m por uma copia no tipo da tabela; sem regra ou largura que nao fecha bloco: nao mexe */
+static void dense_requant(Mat *m, const char *name, size_t rows, size_t cols) {
+    const D6Rule *r = d6_match(name, m->type);
+    if (!r || cols % (r->to == T_Q6_K ? 256 : 32)) return;
+    const double t0 = now_sec();
+    const size_t ds = qbytes(r->to, cols), tot = rows * ds;
+    uint8_t *dst = NULL;
+#ifndef _WIN32
+    const size_t al = (size_t)2 << 20;
+    if (posix_memalign((void **)&dst, al, (tot + al - 1) / al * al)) die("dense6: sem memoria");
+    madvise(dst, (tot + al - 1) / al * al, 14 /* MADV_HUGEPAGE */);
+#else
+    dst = xalloc(tot, 1);
+#endif
+    double *e2 = xalloc(2 * rows, sizeof(double)), *w2 = e2 + rows;
+    D6Job J = { m->q, dst, cols, m->stride, ds, m->type, r->to, e2, w2 };
+    pool_for(d6_rows, &J, (int)rows, 64);
+    int b = 0; while (!((r->bit >> b) & 1)) b++;
+    double E = 0, W = 0;
+    for (size_t i = 0; i < rows; i++) {
+        E += e2[i]; W += w2[i];
+        const double rr = w2[i] > 0 ? sqrt(e2[i] / w2[i]) : 0;
+        if (rr > d6_st[b].worst) d6_st[b].worst = rr;
+    }
+    free(e2);
+    d6_st[b].e2 += E; d6_st[b].w2 += W; d6_st[b].n += rows * cols; d6_st[b].nt++;
+    d6_st[b].mb_from += rows * m->stride; d6_st[b].mb_to += tot;
+    d6_st[b].secs += now_sec() - t0;
+    m->q = dst; m->type = r->to; m->stride = ds;
+}
+static void dense6_report(void) {
+    if (!g_dense6) return;
+    for (int b = 0; b < 6; b++) if (d6_st[b].nt)
+        fprintf(stderr, "dense6: %-14s %3d tensores, %7.1f M pesos, %7.1f -> %7.1f MB (arquivo), erro rel. RMS %.3f%%, pior linha %.3f%%, %.2f s\n",
+                d6_fam[b], d6_st[b].nt, d6_st[b].n / 1e6, d6_st[b].mb_from / 1e6, d6_st[b].mb_to / 1e6,
+                100.0 * sqrt(d6_st[b].e2 / (d6_st[b].w2 > 0 ? d6_st[b].w2 : 1)), 100.0 * d6_st[b].worst, d6_st[b].secs);
+}
+
 /* matriz [rows][cols]: usa os dados quantizados direto do arquivo quando cada linha
    comeca num bloco inteiro; senao converte para float32 */
 /* bf16_raw: BF16 fica cru no arquivo (produto em BF16), em vez de virar float32 na carga */
@@ -761,6 +843,7 @@ static Mat get_mat_x(const Tensors *ts, const char *name, size_t rows, size_t co
         if (t->base + t->offset + rows * stride > t->lim) die("tensor fora do arquivo");
         m.q = t->base + t->offset;
         m.type = t->type; m.stride = stride;
+        if (g_dense6) dense_requant(&m, name, rows, cols);
         if (count) *count += n;
         return m;
     }
@@ -1218,6 +1301,9 @@ static void load_model(Model *m, const char *path) {
     free(tmpl);
     if (g_vocab_only) return;
     if (c->q4e) q4_config(m);
+    g_dense6 = 0;
+    if (c->q4e || !strcmp(c->arch, "qwen35moe")) { const char *e = getenv("KATANA_DENSE6"); g_dense6 = e ? (int)strtol(e, NULL, 0) & 63 : 0; }
+    memset(d6_st, 0, sizeof d6_st);
 
     Tensors ts;
     ts.n = n_tensors; ts.t = xalloc(n_tensors, sizeof(TInfo));
@@ -1615,6 +1701,7 @@ static void load_model(Model *m, const char *path) {
     m->fsize = fsz + fsz2;
     model_fid(m, path);
     shards_open(path, m->fsize);         /* tamanho de todas as partes: o mesmo que o katana pack grava */
+    dense6_report();
     prefetch_setup(fsz);
     if (c->n_expert) warm_start(m);
     sample_preset(c->arch);
