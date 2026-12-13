@@ -29,6 +29,19 @@ Speed (q4bench, A/B values, 3 alternated rounds vs a main binary, mains, load < 
 - short (404): main 75.57/76.95, 72.31/71.67, 72.10/71.57 -> new 65.39/64.82, 67.75/66.40, 65.66/65.06 tok/s (-9%).
   Not explained yet. Lead: time of uploads inside the slice hook grows on S (3 runs summed: 2.2-3.3 s -> 4.0 s) while
   it drops on L (34.0 -> 32.7 s); the final MoE read (0.3-0.5 s on S) is gone. Investigate before merging.
+- **After merging main `aa45b60` (hook without waits)** the short-prompt loss is gone; it came from the old waiting hook.
+  A/B against the current main, 3 alternated rounds, load < 1 at start, mains. Each new path was switched off once with
+  a temporary, uncommitted knob (1 DeltaNet without the read, 2 all outputs through `q4g_tr`, 20 router + `xf` in the FFN
+  read, 8 MoE sum on the card, 31 all off). Short (404), tok/s A/B:
+  main 79.50/79.51, 79.94/79.73, 79.93/79.61; all on 82.98/82.58, 83.36/83.50, 83.82/83.10 (+4.5%);
+  off 1: 72.61/70.24, 82.43/82.86, 83.06/82.88; off 2: 80.84/80.76, 80.72/80.77, 81.97/81.20;
+  off 20: 82.35/82.57, 81.45/81.94, 82.23/82.22; off 8: 82.36/81.72, 81.82/81.68, 82.46/82.12;
+  all off 80.37/80.29, 79.40/79.95, 80.45/80.24. Every path helps on S, so all stay on (no knob kept).
+  Long (3330): main 65.62/60.98, 64.49/61.27, 60.81/59.55 -> new 62.37/60.97, 63.30/61.11, 67.98/63.04 (load rose to
+  3-6 during the runs from other jobs: about equal, within noise). The final MoE read (18.9 s on L in main) is gone.
+  Checks after the merge: build, `qwen4exp_test.sh` green, `rawlogits 1024` byte-identical to main (5471030.805162);
+  `q4bdiff` exact 512 on the current `docs/handoff.md` reports FALHOU (1 token-layer over the bound at layer 23) with
+  output identical to the main binary on the same text, so the failure is pre-existing and not from this change.
 
 ## Update (2026-12-13, W9 hook without waits + KV mirror cap)
 
