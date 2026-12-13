@@ -5,6 +5,24 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-13, fused resident expert product: step 0 only, stopped by the brief rule)
+
+One code commit (not merged, not pushed): `KATANA_Q4_PROF=3` adds a `kvk_wait` after each of the 4 resident dispatches of
+`vk_moe_slot_run` (gath32, glu gx, down xs, scat) and prints per-dispatch totals, dispatch count and zero columns of the
+partial tiles on the "ordem de camada" line. Off by default (no output change; `qwen4exp_test.sh` green).
+
+Measured (q4bench long, `L.txt` 3330 tokens, 3 prompts, `KATANA_Q4_PROF=3`, load 4-6 from other jobs, heat restored):
+11,979 resident slot runs (47,916 dispatches), 601,683 pairs (~50 per slot run); isolated per slot run: gath 27.8 us,
+glu 445.9 us, down 98.4 us, scat 34.1 us; glu+down 544 us. Zero columns: glu 156,237, down 223,821 (~13 / ~19 per slot run).
+Total resident time 7.27 s (12.1 us per pair, with the extra waits).
+
+Decision (brief rule: glu+down <= 300 us per slot go on, ~450 us stop): the time is in the products themselves, not in
+dispatch count, barriers or partial tiles, so fusing the slots into one dispatch (step 1) was not implemented. Not
+measured, inference only: glu takes 4.5x the down time for 2x the work, so the precise glu tile (`gx` 64x32, 2x2
+subgroups, weight and activation in high + residual = 3 MMA streams, fp32 activation load and split per tile) is the
+first suspect; a kernel-level look at the glu variant (occupancy, shared memory of `buf_w`/`buf_r`, register pressure of
+`acc`/`acl`) is the next lead before any fusion.
+
 ## Update (2026-12-13, layer order L0): counters say the gain account of the plan does not hold; L1 not done
 
 Step L0 of `docs/qwen4-layer-order-plan.md` (one code commit, not merged, not pushed). `vk_moe_n` keeps, per layer, a bitmap
