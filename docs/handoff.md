@@ -5,6 +5,28 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-13, dense6 on Qwen4: drift and speed measured, codebench not started)
+
+Drift (4 prompts, forced tokens, mask 63 against 0): mean KL 2.3e-2, top-1 agreement 96.1% (worst prompt 93.4%) on
+Qwen4; 2.6e-2, 98.5% (mask 60) on Qwen3.6. Above the screening line of the plan (KL <= 2e-2, >= 95% on every prompt).
+
+Speed (`q4bench`, 3 alternated rounds, 6 readings per cell, same binary, RTX 3050, mains, runs discarded when another
+program used the card or the run was killed; median tok/s):
+
+| | mask 0 | mask 63 | |
+|---|---|---|---|
+| prompt, short (404 tokens) | 83.5 | 58.4 | -30% |
+| prompt, long (3330 tokens) | 79.4 | 64.3 | -19% |
+| generation, short | 34.7 | 35.7 | +3% |
+| generation, long | 31.0 | 32.4 | +5% |
+
+Resident experts per layer go from 8 to 18. The plan (7.2) says a speed loss ends the work, so the codebench was not
+run; `KATANA_DENSE6` stays off. The cause of the slower prompt was not investigated.
+
+Memory pressure: 6 runs were killed by `tools/heavy.sh` for pressure, all with mask 63 and none with mask 0; the two
+`systemd-oomd` kills of the terminals earlier that day also happened during dense6 runs. Likely the requantization at
+load; not isolated.
+
 ## Update (2026-12-13, speculative generation: K-position pass for Qwen4 and Qwen3.6, shared driver)
 
 Branch of the plan `docs/qwen4-generation-speedup-plan.md` (steps 1-5), on top of `4a78662` + the step 0 probes. Not
