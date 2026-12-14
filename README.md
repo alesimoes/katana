@@ -491,6 +491,7 @@ Most useful environment variables; the full list is in [`docs/handoff.md`](docs/
 | `KATANA_NOHEAT=1` | MoE: do not save or read heat between sessions |
 | `KATANA_DRAFT=0` | disable repetition speculation (draft tokens; only acts with the whole model on the GPU) |
 | `KATANA_MOE_DEFER=0` | Qwen3.6 and Qwen4 MoE: exact mode, no cold-expert deferral (default: on, changes the output) |
+| `KATANA_DENSE6=63` | optional, off by default, Qwen3.6 and Qwen4 MoE: requantize the dense weights to 6 bits at load, so more experts fit in VRAM (8 -> 18 per layer on Qwen4, 4 GB card). Changes the output (per-token agreement 96% on Qwen4; not tested on tasks). Measured on Qwen4: generation +3 to +5%, prompt 19 to 30% slower. Does not use the shard pack, and needs more memory while loading |
 | `KATANA_MOE_DEFER_MASS=X` | share of a layer's router mass that may be deferred (default 1 = all cold experts; 0.5 = smaller drift, about 5% slower) |
 | `KATANA_EXPERT_RAM=<GB>` | **off by default**: explicit RAM budget for experts, read from disk or from the `.exb` bundle |
 | `KATANA_WRITE_SCOPE=0`, `KATANA_WRITE_ROOTS=<a:b>` | agent: lift the write limit of `Write`/`Edit`, or add folders to it |
