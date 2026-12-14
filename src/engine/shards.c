@@ -138,7 +138,6 @@ static void shards_open(const char *path, int64_t fsz) {
     shards.use = origem == (long long)fsz && shards.n > 0 && shards_ident(path, want) && !strcmp(ident, want);
     if (!shards.use && shards.n) fprintf(stderr, "shards: %s nao confere com o GGUF (tamanho ou identidade); ignorados (rode: katana pack)\n", shards.dir);
     if (!shards.use) shards.n = 0;
-    if (g_dense6) { shards.use = 0; shards.n = 0; }   /* KATANA_DENSE6: pesos requantizados, nenhum shard do original serve */
 }
 
 /* le um shard inteiro; NULL se nao existir ou o tamanho nao bater */

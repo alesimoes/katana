@@ -1,5 +1,8 @@
 # Dense weights of the card in 6 bits (Qwen4 and Qwen3.6): implementation and evaluation plan
 
+**Status (2026-12-14): rejected and removed.** Measured: generation +3 to +5%, prompt 19 to 30% slower, per-token
+agreement 96% on Qwen4 (`handoff.md`). The code described here (`KATANA_DENSE6`) is not in the engine.
+
 Written on 2026-12-13, on `main` at `79fb8f6`. Design only: no code was changed, nothing was compiled, no model was
 run for this file. Tensor types and shapes were read from the two GGUF files; sizes are computed from them. Every
 number marked "measured" is copied from `docs/handoff.md`, `docs/qwen4-generation-speedup-plan.md`,

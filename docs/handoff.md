@@ -21,8 +21,7 @@ program used the card or the run was killed; median tok/s):
 | generation, long | 31.0 | 32.4 | +5% |
 
 Resident experts per layer go from 8 to 18. The plan (7.2) says a speed loss ends the work, so the codebench was not
-run; Owner's decision (2026-12-14): keep it as an optional feature, off by default, documented in the README
-(`KATANA_DENSE6`). The cause of the slower prompt was not investigated.
+run; Owner's decision (2026-12-14): removed. The code is gone from the engine (it was in `91a9bce`). The cause of the slower prompt was not investigated.
 
 Memory pressure: 6 runs were killed by `tools/heavy.sh` for pressure, all with mask 63 and none with mask 0; the two
 `systemd-oomd` kills of the terminals earlier that day also happened during dense6 runs. Likely the requantization at
