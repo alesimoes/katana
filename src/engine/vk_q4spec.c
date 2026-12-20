@@ -320,11 +320,11 @@ static int q4s_att(Model *m, int l, int pos, int K) {
         {   const KvkBuf io[6] = { q4s.al[QF_IQ1][k], G->ky, G->iqn, q4g.freq, q4g.bsel, q4g.bns };
             const struct { int B, pos0, nh, hd, ratio, top, scap, rhalf; float eps; } pi = { 1, p, q->in, ih, q->ratio, q->ibudget / q->ratio, scap, rh, c->eps };
             const int nbk = (p + 1) / q->ratio;
-            if (q4g.isc.p && q4g.ipk.p && nbk > pi.top && nbk <= 2048 && 256 % q->in == 0) {
+            if (q4g.isc.p && q4g.irk.p && q4g.iou.p && nbk > pi.top && nbk <= 2048 && 256 % q->in == 0) {
                 const KvkBuf io7[7] = { q4s.al[QF_IQ1][k], G->ky, G->iqn, q4g.freq, q4g.bsel, q4g.bns, q4g.iscg };
                 const int bb = 256 / q->in;
                 ok = ok && kvk_dispatch(q4g.isc, io7, 7, &pi, sizeof pi, (uint32_t)((nbk + bb - 1) / bb), 1, 1);
-                ok = ok && kvk_dispatch(q4g.ipk, io7, 7, &pi, sizeof pi, 1, 1, 1);
+                ok = ok && q4g_isel_pick(io7, &pi, sizeof pi, nbk);
                 q4g.n_isplit++;
             } else ok = ok && kvk_dispatch(q4g.isel, io, 6, &pi, sizeof pi, 1, 1, 1); }
         {   const int nck = (scap + 63) / 64 < Q4_SCK ? (scap + 63) / 64 : Q4_SCK;

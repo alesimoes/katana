@@ -7,7 +7,10 @@
    seguidas da sobra incompleta. Ate top blocos: todas as posicoes. Saida sel [B][scap], nsel [B].
    Um token (geracao) em duas partes, com as mesmas contas: ISEL_SCORE (cada grupo refaz a q e cobre 256 / nh blocos, uma
    thread por bloco e cabeca faz o produto dela; a soma das cabecas segue na ordem, por bloco) grava as notas em scg;
-   ISEL_PICK (um grupo) le as notas e escolhe. */
+   ISEL_PICK (um grupo) le as notas e escolhe: fica so como referencia do teste (q4g_test). A escolha da geracao e a
+   mesma conta espalhada pela placa, uma thread por bloco, em dois lancamentos: ISEL_RANK (posto do bloco = quantos
+   ganham dele, com o mesmo desempate; marca em scg[NBMAX + b]) e ISEL_OUT (lugar do bloco marcado = marcas antes
+   dele; grava as posicoes; o grupo 0 grava a sobra e o nsel). */
 #define WG 256
 layout(local_size_x = WG) in;
 layout(std430, binding = 0) readonly buffer IQ { float iq[]; };
@@ -16,11 +19,42 @@ layout(std430, binding = 2) readonly buffer QN { float qnw[]; };
 layout(std430, binding = 3) readonly buffer FR { float freq[]; };
 layout(std430, binding = 4) writeonly buffer SL { int sel[]; };
 layout(std430, binding = 5) writeonly buffer NS { int nsel[]; };
-#if defined(ISEL_SCORE) || defined(ISEL_PICK)
+#if defined(ISEL_SCORE) || defined(ISEL_PICK) || defined(ISEL_RANK) || defined(ISEL_OUT)
 layout(std430, binding = 6) buffer SG { float scg[]; };
 #endif
 layout(push_constant) uniform P { int B, pos0, nh, hd, ratio, top, scap, rhalf; float eps; } pc;
 const int QMAX = 4096, NBMAX = 2048;      /* qs guarda a q e, depois das notas, as marcas dos escolhidos (24,8 KB) */
+#if defined(ISEL_RANK) || defined(ISEL_OUT)
+void main() {
+    const int b = int(gl_GlobalInvocationID.x), n = pc.pos0 + 1, nb = n / pc.ratio;
+#if defined(ISEL_RANK)
+    if (nb <= pc.top || b >= nb) return;
+    const float s = scg[b];
+    int r = 0;
+    for (int c = 0; c < nb; c++) { const float x = scg[c]; r += int(x > s || (x == s && c < b)); }
+    scg[NBMAX + b] = r < pc.top ? 1.0 : 0.0;
+#else
+    if (nb <= pc.top) {
+        if (gl_WorkGroupID.x == 0u) {
+            for (int p = b; p < n; p += WG) sel[p] = p;
+            if (b == 0) nsel[0] = n;
+        }
+        return;
+    }
+    if (b < nb && scg[NBMAX + b] != 0.0) {
+        int o = 0;
+        for (int c = 0; c < b; c++) o += int(scg[NBMAX + c]);
+        if (o < pc.top)      /* nota NaN: a comparacao falha e mais de top blocos podem sair marcados */
+            for (int p = 0; p < pc.ratio; p++) sel[o * pc.ratio + p] = b * pc.ratio + p;
+    }
+    if (gl_WorkGroupID.x == 0u) {
+        const int base = pc.top * pc.ratio;
+        for (int p = nb * pc.ratio + b; p < n; p += WG) sel[base + p - nb * pc.ratio] = p;
+        if (b == 0) nsel[0] = base + n - nb * pc.ratio;
+    }
+#endif
+}
+#else
 shared float qs[QMAX];
 shared float sc[NBMAX];
 shared float inv[64];
@@ -104,3 +138,4 @@ void main() {
     for (int p = nb * pc.ratio + tid; p < n; p += 256) sel[so + base + p - nb * pc.ratio] = p;
     if (tid == 0) nsel[t] = base + n - nb * pc.ratio;
 }
+#endif

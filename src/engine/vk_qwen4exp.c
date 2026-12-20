@@ -48,7 +48,7 @@ static struct {
     int kcap, batt, alast; long nb_att; KvkPipe asel, agate; KvkBuf bqq, bqg, bsel, bns, bao;
     /* atencao do lote toda na placa (bafull): q/k/v pelo produto em lote, norma/RoPE/cache pelo qkv_post */
     int bafull; long nb_afull; KvkPipe bpost; KvkBuf bK, bV, bqt;
-    KvkPipe isel, isc, ipk; KvkBuf iscg; long nb_isel, isel_tok, isel_diff, isel_tie, n_isplit;      /* isc/ipk/iscg: indexador de um token em duas partes */      /* indexador do lote na placa; conferencia contra a CPU (q4bdiff/q4check) */
+    KvkPipe isel, isc, irk, iou; KvkBuf iscg; long nb_isel, isel_tok, isel_diff, isel_tie, n_isplit;      /* isc/irk/iou/iscg: indexador de um token em partes (notas, posto, saida) */      /* indexador do lote na placa; conferencia contra a CPU (q4bdiff/q4check) */
     KvkBuf freq, att, part, xa;
     /* atencao esparsa de um token toda na placa (tsp: posicoes alem do regime denso, dentro do espelho): qkv_post, q e k do
        indexador pelo q4mv (iq/ik), chave do bloco que fecha no q4ikey, att_isel e att_flash (variante SEL) com B = 1; as chaves prontas sobem
@@ -696,11 +696,12 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
                     int f8 = 0;
                     for (int l = 0; l < c->n_layers && !f8; l++) if (!m->layers[l].lin) q4g.l[l].iqn = q4g_vec(q->l[l].iqn, q->ihd, &f8);
                     if (!f8) q4g.isel = kvk_pipe_create(att_isel_spv, sizeof att_isel_spv, 6, 36, NULL, NULL, 0);
-                    if (q4g.isel.p) {       /* um token: notas dos blocos espalhadas pela placa (um grupo so deixava ela ociosa), escolha num grupo */
+                    if (q4g.isel.p) {       /* um token: notas dos blocos e escolha espalhadas pela placa (um grupo so deixava ela ociosa); iscg = notas + marcas */
                         int f10 = 0;
-                        q4g.iscg = q4g_buf(2048 * 4, &f10);
+                        q4g.iscg = q4g_buf(2 * 2048 * 4, &f10);
                         if (!f10) { q4g.isc = kvk_pipe_create(att_isel_sc_spv, sizeof att_isel_sc_spv, 7, 36, NULL, NULL, 0);
-                                    q4g.ipk = kvk_pipe_create(att_isel_pk_spv, sizeof att_isel_pk_spv, 7, 36, NULL, NULL, 0); }
+                                    q4g.irk = kvk_pipe_create(att_isel_rk_spv, sizeof att_isel_rk_spv, 7, 36, NULL, NULL, 0);
+                                    q4g.iou = kvk_pipe_create(att_isel_ou_spv, sizeof att_isel_ou_spv, 7, 36, NULL, NULL, 0); }
                     }
                 }
                 if (q4g.isel.p && q->ihd <= 1024) {       /* atencao esparsa de um token toda na placa: iq/ik e chaves por camada */
@@ -907,7 +908,7 @@ static void q4g_batch_stats(FILE *f) {
     fprintf(f, "lote na placa, cadeia densa: %ld blocos DeltaNet sem a entrada descer, %ld saidas de bloco direto ao misturador, %ld roteadores na leitura do feed-forward\n", q4g.nb_dnx, q4g.nb_yon, q4g.nb_rtx);
     if (q4g.n_tsp || q4g.n_tdef) fprintf(f, "geracao na placa: atencao esparsa toda na placa em %ld camadas-token (%ld chaves de bloco na placa); %ld camadas de atencao com o adiamento da anterior\n", q4g.n_tsp, q4g.n_tkey, q4g.n_tdef);
     fprintf(f, "geracao na placa: n-gramas na placa em %ld tokens (%ld com o adiamento da camada anterior); janela movida %ld vezes\n", q4g.n_ple, q4g.n_pled, q4g.n_pmv);
-    fprintf(f, "geracao na placa: indexador em duas partes (notas espalhadas, escolha num grupo) em %ld camadas-token\n", q4g.n_isplit);
+    fprintf(f, "geracao na placa: indexador em partes (notas, posto e saida espalhados) em %ld camadas-token\n", q4g.n_isplit);
     fprintf(f, "geracao na placa: fim da camada pelo q4fin (frios adiados, escrita e norma num lancamento) em %ld camadas-token\n", q4g.n_fin);
     bf16_report(f);
 }
@@ -1315,6 +1316,12 @@ static void q4g_ts_acc(void) {
         if (t == QG_GAP) { int j = i + 1; while (j < n && tg[ix[j]] == QG_GAP) j++; if (j < n && tg[ix[j]] < QG_N) q4g_tsg[tg[ix[j]]] += dt; }
     }
 }
+/* escolha do indexador de um token espalhada pela placa: posto de cada bloco (marca) e depois o lugar de cada marcado; as
+   mesmas comparacoes e a mesma ordem de saida da escolha num grupo so (ISEL_PICK), conferidas no q4g_isel_test */
+static int q4g_isel_pick(const KvkBuf *io7, const void *pi, size_t pib, int nbk) {
+    const uint32_t g = (uint32_t)((nbk + 255) / 256);
+    return kvk_dispatch(q4g.irk, io7, 7, pi, pib, g, 1, 1) && kvk_dispatch(q4g.iou, io7, 7, pi, pib, g, 1, 1);
+}
 #define QGT(t) do { if (q4_prof >= 3) kvk_ts(t); } while (0)
 /* atencao de um token toda na placa (camada l, posicao q4g.tpos), da entrada q4g.xn ate a saida em q4g.y, sem esperar pela CPU.
    Regime denso (tmode 1): att1f sobre as actx posicoes. Esparso (tmode 2): qkv_post (norma, RoPE, k/v no espelho), q do
@@ -1365,12 +1372,12 @@ static int q4g_att_tok(Model *m, int l) {
     {   const KvkBuf io[6] = { q4g.iq1, G->ky, G->iqn, q4g.freq, q4g.bsel, q4g.bns };
         const struct { int B, pos0, nh, hd, ratio, top, scap, rhalf; float eps; } pi = { 1, pos, q->in, ih, q->ratio, q->ibudget / q->ratio, scap, rh, c->eps };
         const int nbk = (pos + 1) / q->ratio;
-        if (q4g.isc.p && q4g.ipk.p && nbk > pi.top && nbk <= 2048 && 256 % q->in == 0) {      /* as mesmas contas, em duas partes */
+        if (q4g.isc.p && q4g.irk.p && q4g.iou.p && nbk > pi.top && nbk <= 2048 && 256 % q->in == 0) {      /* as mesmas contas, em duas partes */
             const KvkBuf io7[7] = { q4g.iq1, G->ky, G->iqn, q4g.freq, q4g.bsel, q4g.bns, q4g.iscg };
             const int bb = 256 / q->in;     /* blocos por grupo: uma thread por bloco e cabeca */
             ok = ok && kvk_dispatch(q4g.isc, io7, 7, &pi, sizeof pi, (uint32_t)((nbk + bb - 1) / bb), 1, 1);
             QGT(QG_AISC);
-            ok = ok && kvk_dispatch(q4g.ipk, io7, 7, &pi, sizeof pi, 1, 1, 1);
+            ok = ok && q4g_isel_pick(io7, &pi, sizeof pi, nbk);
             q4g.n_isplit++;
         } else ok = ok && kvk_dispatch(q4g.isel, io, 6, &pi, sizeof pi, 1, 1, 1); }
     QGT(QG_AIDX);
@@ -1614,13 +1621,74 @@ static void q4g_token(Model *m, int tok, int pos, int want) {
     }
 }
 
+/* escolha do indexador de um token: a conta espalhada (ISEL_RANK + ISEL_OUT) contra a de um grupo (ISEL_PICK) e contra o
+   q4_top da CPU, em notas aleatorias, com muitos empates, todas iguais, quase todas zero, +0/-0 e com inf/NaN (so placa x
+   placa). O sel inteiro e comparado (as entradas nao gravadas ficam com -1 nos dois) e a metade das marcas do scg comeca suja */
+static int q4g_isel_test(void) {
+    if (!q4g.on) return 1;
+    enum { NBM = 2048, SC = NBM * 8 + 8 };
+    static const int cs[][4] = {     /* blocos, top, ratio, sobra */
+        { 2048, 256, 4, 3 }, { 2048, 1, 1, 0 }, { 2047, 2046, 2, 1 }, { 833, 128, 4, 2 }, { 300, 64, 8, 7 }, { 257, 256, 1, 0 },
+        { 256, 255, 4, 0 }, { 17, 4, 4, 1 }, { 2, 1, 4, 3 }, { 1000, 999, 1, 0 }, { 1500, 512, 2, 1 }, { 1025, 512, 4, 0 } };
+    KvkPipe pk = kvk_pipe_create(att_isel_pk_spv, sizeof att_isel_pk_spv, 7, 36, NULL, NULL, 0);
+    KvkPipe rk = kvk_pipe_create(att_isel_rk_spv, sizeof att_isel_rk_spv, 7, 36, NULL, NULL, 0);
+    KvkPipe ou = kvk_pipe_create(att_isel_ou_spv, sizeof att_isel_ou_spv, 7, 36, NULL, NULL, 0);
+    KvkBuf dm = kvk_buf_create(16, KVK_USAGE_RW), sg = kvk_buf_create(2 * NBM * 4, KVK_USAGE_RW);
+    KvkBuf sa = kvk_buf_create(SC * 4, KVK_USAGE_RW), sb = kvk_buf_create(SC * 4, KVK_USAGE_RW);
+    KvkBuf na = kvk_buf_create(16, KVK_USAGE_RW), nb_ = kvk_buf_create(16, KVK_USAGE_RW);
+    float *s = xalloc(2 * NBM, 4);
+    int *ia = xalloc(SC, 4), *ib = xalloc(SC, 4), *ie = xalloc(SC, 4), *neg = xalloc(SC, 4);
+    uint8_t *mk = xalloc(NBM, 1);
+    int ok = pk.p && rk.p && ou.p && dm.b && sg.b && sa.b && sb.b && na.b && nb_.b, bad = 0, runs = 0;
+    for (int i = 0; i < SC; i++) neg[i] = -1;
+    srand(23);
+    for (int k = 0; ok && k < (int)(sizeof cs / sizeof cs[0]); k++) for (int pt = 0; ok && pt < 6; pt++) for (int rp = 0; ok && rp < 3; rp++) {
+        const int nb = cs[k][0], top = cs[k][1], ratio = cs[k][2], n = nb * ratio + cs[k][3];
+        for (int i = 0; i < nb; i++) {
+            const float u = rand() / (float)RAND_MAX;
+            s[i] = pt == 0 ? u * 40.0f : pt == 1 ? (float)(rand() % 4) : pt == 2 ? 1.5f : pt == 3 ? (rand() % 10 ? 0.0f : u)
+                 : pt == 4 ? (float[]){ 0.0f, -0.0f, 1.0f, -1.0f, 0.0f, -0.0f, 2.0f, 1e-30f }[rand() % 8]
+                 : (rand() % 16 == 0 ? NAN : rand() % 16 == 0 ? INFINITY : (float)(rand() % 3));
+        }
+        for (int i = nb; i < NBM; i++) s[i] = 99.0f;
+        for (int i = 0; i < NBM; i++) s[NBM + i] = 1.0f;      /* marcas sujas: a parte espalhada tem que regravar as que le */
+        const struct { int B, pos0, nh, hd, ratio, top, scap, rhalf; float eps; } pi = { 1, n - 1, 1, 1, ratio, top, top * ratio + ratio, 0, 0.0f };
+        const KvkBuf io_a[7] = { dm, dm, dm, dm, sa, na, sg }, io_b[7] = { dm, dm, dm, dm, sb, nb_, sg };
+        const uint32_t g = (uint32_t)((nb + 255) / 256);
+        int ga = -2, gb = -3;
+        ok = kvk_buf_write(sg, 0, s, 2 * NBM * 4) && kvk_buf_write(sa, 0, neg, SC * 4) && kvk_buf_write(sb, 0, neg, SC * 4)
+             && kvk_buf_write(na, 0, neg, 4) && kvk_buf_write(nb_, 0, neg, 4)
+             && kvk_dispatch(pk, io_a, 7, &pi, sizeof pi, 1, 1, 1)
+             && kvk_dispatch(rk, io_b, 7, &pi, sizeof pi, g, 1, 1) && kvk_dispatch(ou, io_b, 7, &pi, sizeof pi, g, 1, 1)
+             && kvk_buf_read(sa, 0, ia, SC * 4) && kvk_buf_read(sb, 0, ib, SC * 4) && kvk_buf_read(na, 0, &ga, 4) && kvk_buf_read(nb_, 0, &gb, 4);
+        if (!ok) break;
+        runs++;
+        int e = ga != gb || memcmp(ia, ib, SC * 4) != 0;
+        if (pt != 5) {      /* sem NaN: tambem a escolha da CPU */
+            int o = 0;
+            q4_top(s, nb, top, mk);
+            memcpy(ie, neg, SC * 4);
+            for (int b = 0; b < nb; b++) if (mk[b]) { for (int p = 0; p < ratio; p++) ie[o * ratio + p] = b * ratio + p; o++; }
+            for (int p = nb * ratio; p < n; p++) ie[top * ratio + p - nb * ratio] = p;
+            if (o != top || gb != top * ratio + n - nb * ratio || memcmp(ie, ib, SC * 4) != 0) e = 1;
+        }
+        if (e) { bad++; printf("escolha do indexador na placa: %d blocos, top %d, ratio %d, notas do tipo %d: DIFERENTE (nsel %d x %d)\n", nb, top, ratio, pt, ga, gb); }
+    }
+    if (!ok) printf("escolha do indexador na placa: FALHOU (%s)\n", kvk_error());
+    else printf("escolha do indexador na placa (posto espalhado x um grupo x CPU): %d casos, %d diferentes: %s\n", runs, bad, bad ? "FALHOU" : "OK");
+    kvk_buf_destroy(&dm); kvk_buf_destroy(&sg); kvk_buf_destroy(&sa); kvk_buf_destroy(&sb); kvk_buf_destroy(&na); kvk_buf_destroy(&nb_);
+    kvk_pipe_destroy(&pk); kvk_pipe_destroy(&rk); kvk_pipe_destroy(&ou);
+    free(s); free(ia); free(ib); free(ie); free(neg); free(mk);
+    return ok && !bad;
+}
+
 /* produtos da placa em pesos aleatorios contra a linha dequantizada (q4check) */
 static int q4g_test(void) {
     if (!q4g.on) return 1;
     enum { ROWS = 40 };
     const uint32_t ty[10] = { T_Q4_K, T_Q5_K, T_Q6_K, T_IQ3_S, T_IQ4_XS, T_BF16, T_IQ4_NL, T_Q2_0, T_Q8_0, T_F32 };
     const int cols[10] = { 2560, 6144, 6144, 2560, 2560, 10240, 640, 640, 640, 640 };
-    int ok = 1;
+    int ok = q4g_isel_test();
     srand(11);
     for (int k = 0; k < 10; k++) {
         const int C = cols[k];

@@ -20,6 +20,8 @@ $G -V --target-env vulkan1.2 --vn att1r_spv -o att1r.h att1r.comp || exit 1
 $G -V --target-env vulkan1.2 -DKV16=0 --vn att_isel_spv -o att_isel.h att_isel.comp || exit 1
 $G -V --target-env vulkan1.2 -DKV16=0 -DISEL_SCORE --vn att_isel_sc_spv -o att_isel_sc.h att_isel.comp || exit 1
 $G -V --target-env vulkan1.2 -DKV16=0 -DISEL_PICK --vn att_isel_pk_spv -o att_isel_pk.h att_isel.comp || exit 1
+$G -V --target-env vulkan1.2 -DKV16=0 -DISEL_RANK --vn att_isel_rk_spv -o att_isel_rk.h att_isel.comp || exit 1
+$G -V --target-env vulkan1.2 -DKV16=0 -DISEL_OUT --vn att_isel_ou_spv -o att_isel_ou.h att_isel.comp || exit 1
 # ---- prompt em lote (Vulkan): produto em matriz cooperativa (mm.comp), so as variantes que o motor usa
 # tipos WT: 0 Q4_K, 1 Q6_K, 2 Q5_K, 3 Q8_0, 4 F32, 5 Q5_1 exato; ladrilhos: 64x64 (2x2), 64x32w4 e 64x16w4 (4 subgrupos, sem glu),
 # 64x32 e 64x16 (com glu). No 64x64 plano 4x2 subgrupos e no 64x32 glu 2x2: cada subgrupo fica com
