@@ -15,6 +15,11 @@ Failures never call `exit()`: functions return 0 / a handle with the `b`/`p`/`cb
 - `kvk_pipe_create(spirv, bytes, n_buffers, push_bytes, spec_ids, spec_vals, n_spec)`: all bindings are storage buffers in set 0, binding 0..n-1; push a multiple of 4; 32-bit spec constants.
 - Flow: `kvk_begin` (optional), `kvk_dispatch(pipe, bufs, n, push, push_bytes, gx, gy, gz)`, `kvk_flush` (submits, does not wait), `kvk_wait`.
   Compute/transfer -> compute/transfer barrier before each dispatch and copy (`kvk_set_auto_barrier(0)` + `kvk_barrier()` to optimize later).
+- Indirect dispatch: `kvk_dispatch_ind(pipe, bufs, n, push, push_bytes, ind, off)` reads the group counts (3 uint) on the card at execution time from a
+  buffer created with `KVK_USAGE_IND`.
+- Host gate: `kvk_gate_rec(kind, ind)` records a point where the card stops until the host calls `kvk_gate_open()`; the 6 uint the host wrote through
+  `kvk_gate_args()` before opening are then in `ind`. Kind 1 waits on a Vulkan event set by the host; kind 2 is a shader polling host memory, which gives up
+  after `kvk_gate_limit` iterations and zeroes `ind`. `kvk_gate_passed()` tells which happened. Never wait on work queued behind a gate that is still closed.
 - Recorded graph: `kvk_rec_begin()`, `kvk_dispatch...`, `KvkRec r = kvk_rec_end()`, `kvk_rec_submit(r)` as many times as you like, `kvk_rec_free(&r)`, `kvk_rec_cancel()`.
 
 ## Recorded graph rules

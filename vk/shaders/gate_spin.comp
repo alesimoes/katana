@@ -1,0 +1,15 @@
+#version 450
+/* portao aberto pela CPU (kvk_gate_rec, tipo 2): uma thread le em laco a palavra v[0] de um buffer de memoria da CPU
+   ate ela valer seq (a CPU grava os 6 argumentos em v[2..7] e so depois seq), ou ate maxit voltas. Viu: copia os
+   argumentos (contagens de despacho indireto) para a[]; desistiu: zera a[] (os despachos seguintes nao rodam nada).
+   v[1] = 2*seq + viu, para a CPU saber o que aconteceu. Nenhuma conta em ponto flutuante */
+layout(local_size_x = 1) in;
+layout(std430, binding = 0) volatile buffer G { uint v[]; };
+layout(std430, binding = 1) writeonly buffer A { uint a[]; };
+layout(push_constant) uniform P { uint seq; uint maxit; } pc;
+void main() {
+    uint ok = 0u;
+    for (uint i = 0u; i < pc.maxit; i++) if (v[0] == pc.seq) { ok = 1u; break; }
+    for (int k = 0; k < 6; k++) a[k] = ok != 0u ? v[2 + k] : 0u;
+    v[1] = pc.seq * 2u + ok;
+}

@@ -5,6 +5,24 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-20, hot experts submitted before the routing result: implemented, compiled, not run)
+
+Branch `speed/presubmit-hot` on top of `12a5ede` (not merged). Design, risks, identity argument and measurement plan:
+`docs/qwen4-presubmit-hot.md`. **Nothing was run or measured** (the owner asked for no model runs); the gain is an
+estimate with an upper bound of 0.8 ms/token on the short prompt.
+
+- In `q4g_token` the two hot-expert dispatches of a layer now go at the end of the buffer that carries the layer read,
+  behind a gate the host opens after routing (`vk_moe_pre`, `kvk_gate_*`); their group counts are read on the card
+  (`kvk_dispatch_ind`) and the slot table is copied from a fixed host buffer. The sum and everything after it stay
+  where they were. **Off by default** until measured: `KATANA_PREHOT=1|2` turns it on; bit `QO_PREHOT = 8192` of
+  `KATANA_Q4_OPT` lets `q4bench` alternate it.
+- Two gates are implemented, to be chosen by the probe `tools/vkgate/gate.c` (no model): a Vulkan event waited on the
+  card and set by the host, and a shader polling host memory that gives up after a limit (the layer is then redone the
+  old way). `KATANA_PREHOT` picks one only until they are measured; the loser and the variable leave the code.
+- Open before any merge: the probe, `tools/tinymodel/qwen4exp_test.sh` (it has two new cases, written without running
+  them), identity against the `12a5ede` binary, `q4bench` in one process (masks 8191 against 16383) and against the base
+  binary. If neither gate resumes the card in under about 20 us there is no gain and the change is dropped.
+
 ## Update (2026-12-13, dense6 on Qwen4: drift and speed measured, codebench not started)
 
 Drift (4 prompts, forced tokens, mask 63 against 0): mean KL 2.3e-2, top-1 agreement 96.1% (worst prompt 93.4%) on

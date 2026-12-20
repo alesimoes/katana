@@ -504,6 +504,7 @@ static int vk_kind_idx(uint32_t kind) { return kind == T_F32 ? 0 : kind == T_Q8_
 
 static KvkPipe vk_pipe2[8][9];     /* mesmos kernels com NR=2 (par gate/up) */
 static int vk_nmat, vk_mx, vk_mo, vk_mcol;     /* modo de varias matrizes (vk_gmv_multi) */
+static KvkBuf vk_mind; static size_t vk_mind_off;      /* vk_gmv_multi_ind: grupos (faixa * matrizes) lidos deste buffer na placa */
 /* produto de nx posicoes (2..8) lendo os pesos uma vez (geracao especulativa): Q8_0 e BF16, simples ou par gate/up;
    entradas x[k*xst], saidas out[ooff + k*ost] (em floats); por posicao a mesma conta do kernel de um token */
 static int vk_nx = 1;       /* sonda do katana q4gpu */
@@ -632,14 +633,26 @@ static int vk_gmv_raw(uint32_t kind, KvkBuf wb, KvkBuf x, KvkBuf out, KvkBuf bia
     const int nm = vk_nmat > 0 ? vk_nmat : 0;
     const int act = g_gelu ? 16 : 0;     /* bit 16: GELU (tanh) em vez de SiLU no par gate/up e no modo 2 */
     const int pc[11] = { cols, (pair ? (mode | 8) : mode) | act, rows, gs, go, woff, ooff, nm ? (int)(rowsP / 32) : 0, vk_mx, vk_mo, vk_mcol };
+    if (vk_mind.b) return kvk_dispatch_ind(*pp, bufs, 4, pc, sizeof pc, vk_mind, vk_mind_off);
     return kvk_dispatch(*pp, bufs, 4, pc, sizeof pc, (uint32_t)(rowsP / 32) * (uint32_t)(nm ? nm : 1), 1, 1);
 }
+/* grupos de uma matriz de `rows` linhas no vk_gmv_multi (a faixa mtp do mv_common.glsl) */
+static uint32_t vk_gmv_band(int rows) { return (uint32_t)((((size_t)rows + 127) & ~(size_t)127) / 32); }
 
 /* varias matrizes (vagas de especialistas) num lancamento: tabela em meta, colunas mcol..mcol+2 */
 static int vk_gmv_multi(uint32_t kind, KvkBuf wb, KvkBuf x, KvkBuf out, KvkBuf meta, int rows, int cols, int pair, int nmat, int mxrow, int morow, int mcol) {
     vk_nmat = nmat; vk_mx = mxrow; vk_mo = morow; vk_mcol = mcol;
     const int ok = vk_gmv_raw(kind, wb, x, out, meta, rows, cols, 0, pair, 1, 0, 0, 0);
     vk_nmat = 0;
+    return ok;
+}
+
+/* o mesmo lancamento, com o numero de matrizes decidido depois de gravado: ind guarda, a partir de off bytes, os grupos
+   (vk_gmv_band(rows) * matrizes, 1, 1), lidos na placa na hora de executar; 0 matrizes = nao roda nada */
+static int vk_gmv_multi_ind(uint32_t kind, KvkBuf wb, KvkBuf x, KvkBuf out, KvkBuf meta, int rows, int cols, int pair, int mxrow, int morow, int mcol, KvkBuf ind, size_t off) {
+    vk_nmat = 1; vk_mx = mxrow; vk_mo = morow; vk_mcol = mcol; vk_mind = ind; vk_mind_off = off;
+    const int ok = vk_gmv_raw(kind, wb, x, out, meta, rows, cols, 0, pair, 1, 0, 0, 0);
+    vk_nmat = 0; vk_mind.b = 0;
     return ok;
 }
 

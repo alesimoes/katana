@@ -17,7 +17,8 @@ extern "C" {
 
 #define KVK_MAXBUF 16      /* maximo de buffers por despacho */
 #define KVK_MAXCOOP 32     /* formas de matriz cooperativa listadas */
-#define KVK_USAGE_RW 0     /* uso do buffer: leitura/escrita pelo shader + copia (unico por enquanto; reservado) */
+#define KVK_USAGE_RW 0     /* uso do buffer: leitura/escrita pelo shader + copia */
+#define KVK_USAGE_IND 1    /* alem disso, argumentos de despacho indireto (kvk_dispatch_ind) */
 
 typedef struct { uint32_t m, n, k; int a_type, b_type, c_type, r_type, scope; } KvkCoop; /* valores VkComponentTypeKHR / VkScopeKHR */
 
@@ -68,6 +69,22 @@ void    kvk_pipe_destroy(KvkPipe *p);
 /* fluxo de comandos */
 int kvk_begin(void);                               /* opcional: kvk_dispatch/write_q abrem sozinhos */
 int kvk_dispatch(KvkPipe p, const KvkBuf *bufs, int n, const void *push, int push_bytes, uint32_t gx, uint32_t gy, uint32_t gz);
+/* despacho com a contagem de grupos lida na placa na hora de executar: 3 uint (x, y, z) em ind (KVK_USAGE_IND) a partir de off bytes */
+int kvk_dispatch_ind(KvkPipe p, const KvkBuf *bufs, int n, const void *push, int push_bytes, KvkBuf ind, size_t off);
+/* portao: trabalho enviado antes de a CPU ter os dados dele. kvk_gate_rec grava no buffer em curso um ponto em que a
+   placa para ate a CPU chamar kvk_gate_open; quando ela passa, os 6 uint de kvk_gate_args (gravados pela CPU antes de
+   abrir) estao em ind[0..5] (KVK_USAGE_IND). kind 1: evento do Vulkan esperado na placa (vkCmdWaitEvents) e sinalizado
+   pela CPU (vkSetEvent). kind 2: um shader le em laco uma palavra da memoria da CPU; se a CPU nao abrir em
+   kvk_gate_limit voltas ele desiste e zera ind (despachos indiretos por ind nao rodam nada). kvk_gate_passed (depois
+   de abrir): 1 a placa passou com os argumentos (kind 1 nao espera e devolve 1), 0 desistiu antes, -1 erro
+   (dispositivo perdido, ou a placa nao chegou ao portao em 60 s).
+   Um portao por vez: o seguinte so e gravado depois de o anterior ter sido aberto. Enquanto um portao gravado e
+   enviado nao for aberto, nada do que vem depois dele na fila termina: nao esperar por isso (kvk_wait, leituras) */
+int kvk_gate_rec(int kind, KvkBuf ind);
+uint32_t *kvk_gate_args(void);
+int kvk_gate_open(void);
+int kvk_gate_passed(void);
+void kvk_gate_limit(uint32_t maxit);
 int kvk_barrier(void);                             /* barreira manual (so util com kvk_set_auto_barrier(0)) */
 void kvk_set_auto_barrier(int on);                 /* padrao 1: barreira antes de cada despacho/copia */
 int kvk_flush(void);                               /* submete o gravado, nao espera */
@@ -128,6 +145,8 @@ int  kvk_ts_read(uint64_t *ns, int *tags, int cap);
 #include <dlfcn.h>
 #endif
 
+#include "shaders/gate_spin.h"      /* kvk_gate_rec, tipo 2 */
+
 #define KVK_NSLOT 8                 /* anel de buffers de comando/fences */
 #define KVK_STAGE_MAX ((size_t)64 << 20)
 #define KVK_STAGE_MIN ((size_t)1 << 20)
@@ -147,7 +166,8 @@ int  kvk_ts_read(uint64_t *ns, int *tags, int cap);
     X(CmdBindPipeline) X(CmdBindDescriptorSets) X(CmdPushConstants) X(CmdDispatch) X(CmdCopyBuffer) \
     X(CmdPipelineBarrier) X(QueueSubmit) X(CreateFence) X(DestroyFence) X(WaitForFences) X(ResetFences) X(GetFenceStatus) \
     X(CreateQueryPool) X(DestroyQueryPool) X(CmdWriteTimestamp) X(CmdResetQueryPool) X(GetQueryPoolResults) \
-    X(CreateEvent) X(DestroyEvent) X(GetEventStatus) X(ResetEvent) X(CmdSetEvent)
+    X(CreateEvent) X(DestroyEvent) X(GetEventStatus) X(ResetEvent) X(CmdSetEvent) \
+    X(CmdDispatchIndirect) X(CmdWaitEvents) X(SetEvent) X(CmdResetEvent)
 
 typedef struct { uint64_t b[KVK_MAXBUF]; uint32_t pipe, hash; int n, pool, next; VkDescriptorSet set; } KvkDS;
 
@@ -169,6 +189,7 @@ static struct {
     int rd_s;                       /* kvk_readv_post: buffer da leitura em curso (-1 nenhum) */
     int ride[KVK_NSLOT];            /* estado 4: enviado junto com o buffer ride[s], cujo fence cobre os dois */
     VkQueryPool tsq; int ts_on, ts_n, ts_cap, *ts_tag; float ts_period;      /* kvk_ts */
+    VkEvent gev; KvkPipe gt_pipe; VkBuffer gt_b; VkDeviceMemory gt_m; uint32_t *gt_p, gt_seq, gt_max; int gt_kind;     /* kvk_gate_* */
     VkEvent rdev; int rd_evt, up_late;      /* kvk_readv_mark: evento da leitura; escrita pela area de subida depois da marca */
     int head, cur;
     VkCommandBuffer rec; int rec_n;
@@ -462,13 +483,14 @@ int kvk_wait(void) {
 
 /* ---------- buffers ---------- */
 KvkBuf kvk_buf_create(size_t bytes, int usage) {
-    KvkBuf r; memset(&r, 0, sizeof r); (void)usage;
+    KvkBuf r; memset(&r, 0, sizeof r);
     if (!G.up) { kvk__seterr("kvk nao inicializado"); return r; }
     size_t sz = (bytes + 15) & ~(size_t)15; if (sz < 16) sz = 16;
     if (sz > G.info.max_alloc) { kvk__seterr("buffer de %zu bytes excede maxMemoryAllocationSize (%llu)", sz, (unsigned long long)G.info.max_alloc); return r; }
     if (sz > G.info.max_storage_range) { kvk__seterr("buffer de %zu bytes excede maxStorageBufferRange (%llu)", sz, (unsigned long long)G.info.max_storage_range); return r; }
     size_t real = 0; void *nomap = NULL;
-    if (!kvk__mkbuf(sz, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT, 0, &r.b, &r.m, &nomap, NULL, &real)) { memset(&r, 0, sizeof r); return r; }
+    if (!kvk__mkbuf(sz, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT | VK_BUFFER_USAGE_TRANSFER_DST_BIT | (usage == KVK_USAGE_IND ? VK_BUFFER_USAGE_INDIRECT_BUFFER_BIT : 0),
+                    0, &r.b, &r.m, &nomap, NULL, &real)) { memset(&r, 0, sizeof r); return r; }
     r.size = bytes; G.bytes_alloc += real;
     return r;
 }
@@ -694,6 +716,116 @@ int kvk_dispatch(KvkPipe p, const KvkBuf *bufs, int n, const void *push, int pby
     F(CmdDispatch)(cb, gx, gy, gz);
     G.st.dispatches++; if (G.rec) G.rec_n++;
     return 1;
+}
+
+int kvk_dispatch_ind(KvkPipe p, const KvkBuf *bufs, int n, const void *push, int pbytes, KvkBuf ind, size_t off) {
+    KVK_NEED();
+    if (!p.p || n != p.nbuf || pbytes < 0 || pbytes > p.push || (pbytes & 3) || !ind.b || (off & 3) || off + 12 > ind.size) { kvk__seterr("kvk_dispatch_ind: pipeline/buffers/push incompativeis"); return 0; }
+    for (int i = 0; i < n; i++) if (!bufs[i].b) { kvk__seterr("kvk_dispatch_ind: buffer %d invalido", i); return 0; }
+    VkCommandBuffer cb = kvk__ccb(); if (!cb) return 0;
+    VkDescriptorSet ds = kvk__getds(p, bufs, n); if (!ds) return 0;
+    kvk__bar(cb);
+    VkMemoryBarrier mb = { VK_STRUCTURE_TYPE_MEMORY_BARRIER };     /* as contagens (copia ou shader) visiveis para o despacho indireto */
+    mb.srcAccessMask = VK_ACCESS_SHADER_WRITE_BIT | VK_ACCESS_TRANSFER_WRITE_BIT; mb.dstAccessMask = VK_ACCESS_INDIRECT_COMMAND_READ_BIT;
+    F(CmdPipelineBarrier)(cb, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, VK_PIPELINE_STAGE_DRAW_INDIRECT_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
+    if (G.lastp != p.p) { F(CmdBindPipeline)(cb, VK_PIPELINE_BIND_POINT_COMPUTE, p.p); G.lastp = p.p; }
+    if (G.lastds != ds || G.lastpl != p.pl) { F(CmdBindDescriptorSets)(cb, VK_PIPELINE_BIND_POINT_COMPUTE, p.pl, 0, 1, &ds, 0, NULL); G.lastds = ds; G.lastpl = p.pl; }
+    if (pbytes) F(CmdPushConstants)(cb, p.pl, VK_SHADER_STAGE_COMPUTE_BIT, 0, (uint32_t)pbytes, push);
+    F(CmdDispatchIndirect)(cb, ind.b, off);
+    G.st.dispatches++; if (G.rec) G.rec_n++;
+    return 1;
+}
+
+/* ---------- portao aberto pela CPU ---------- */
+#ifdef _WIN32
+#define KVK_MEMBAR() MemoryBarrier()
+#else
+#define KVK_MEMBAR() __sync_synchronize()
+#endif
+/* memoria da CPU do portao: [0] sequencia aberta (CPU grava), [1] 2*seq + viu (shader grava), [2..7] argumentos */
+static int kvk__gate_mem(void) {
+    if (G.gt_b) return 1;
+    void *map = NULL; size_t real;
+    if (!kvk__mkbuf(64, VK_BUFFER_USAGE_STORAGE_BUFFER_BIT | VK_BUFFER_USAGE_TRANSFER_SRC_BIT, 1, &G.gt_b, &G.gt_m, &map, NULL, &real)) return 0;
+    G.gt_p = (uint32_t *)map; memset(G.gt_p, 0, 64);
+    return 1;
+}
+uint32_t *kvk_gate_args(void) { return kvk__gate_mem() ? G.gt_p + 2 : NULL; }
+void kvk_gate_limit(uint32_t maxit) { G.gt_max = maxit; }
+int kvk_gate_rec(int kind, KvkBuf ind) {
+    KVK_NEED();
+    if (G.rec || (kind != 1 && kind != 2) || !ind.b || ind.size < 24) { kvk__seterr("kvk_gate_rec: parametros invalidos ou gravacao de grafo"); return 0; }
+    if (!kvk__gate_mem()) return 0;
+    G.gt_kind = kind;
+    if (kind == 1) {
+        if (!G.gev) {
+            VkEventCreateInfo ei = { VK_STRUCTURE_TYPE_EVENT_CREATE_INFO };
+            if (F(CreateEvent)(G.dev, &ei, NULL, &G.gev)) { G.gev = 0; kvk__seterr("vkCreateEvent falhou"); return 0; }
+        }
+        VkCommandBuffer cb = kvk__ccb(); if (!cb) return 0;
+        /* a placa espera o vkSetEvent da CPU e desarma o evento logo depois (o seguinte so e sinalizado depois disso:
+           a CPU so abre o proximo portao depois de ver a leitura do buffer que o contem) */
+        VkMemoryBarrier mb = { VK_STRUCTURE_TYPE_MEMORY_BARRIER };     /* o que a CPU gravou antes de abrir, visivel para as copias: a barreira vai na propria espera */
+        mb.srcAccessMask = VK_ACCESS_HOST_WRITE_BIT; mb.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+        F(CmdWaitEvents)(cb, 1, &G.gev, VK_PIPELINE_STAGE_HOST_BIT, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT, 1, &mb, 0, NULL, 0, NULL);
+        F(CmdResetEvent)(cb, G.gev, VK_PIPELINE_STAGE_COMPUTE_SHADER_BIT | VK_PIPELINE_STAGE_TRANSFER_BIT);
+        kvk__bar(cb);
+        VkBufferCopy rg; rg.srcOffset = 8; rg.dstOffset = 0; rg.size = 24;
+        F(CmdCopyBuffer)(cb, G.gt_b, ind.b, 1, &rg);
+        return 1;
+    }
+    if (!G.gt_pipe.p) {
+        G.gt_pipe = kvk_pipe_create(gate_spin_spv, sizeof gate_spin_spv, 2, 8, NULL, NULL, 0);
+        if (!G.gt_pipe.p) return 0;
+    }
+    KvkBuf hb; hb.b = G.gt_b; hb.m = G.gt_m; hb.size = 64;
+    const KvkBuf bb[2] = { hb, ind };
+    const uint32_t pc[2] = { ++G.gt_seq, G.gt_max ? G.gt_max : 1u << 24 };
+    if (!kvk_dispatch(G.gt_pipe, bb, 2, pc, sizeof pc, 1, 1, 1)) return 0;
+    /* tipo 2 nao tem vkCmdWaitEvents: o que a CPU gravou antes de abrir fica visivel para as copias seguintes por uma barreira comum */
+    VkMemoryBarrier mb = { VK_STRUCTURE_TYPE_MEMORY_BARRIER };
+    mb.srcAccessMask = VK_ACCESS_HOST_WRITE_BIT; mb.dstAccessMask = VK_ACCESS_TRANSFER_READ_BIT;
+    F(CmdPipelineBarrier)(G.cb[G.cur], VK_PIPELINE_STAGE_HOST_BIT, VK_PIPELINE_STAGE_TRANSFER_BIT, 0, 1, &mb, 0, NULL, 0, NULL);
+    return 1;
+}
+int kvk_gate_open(void) {
+    KVK_NEED();
+    if (!G.gt_kind) { kvk__seterr("kvk_gate_open sem kvk_gate_rec"); return 0; }
+    if (G.gt_kind == 1) {
+        if (F(SetEvent)(G.dev, G.gev)) { kvk__seterr("vkSetEvent falhou"); return 0; }
+        return 1;
+    }
+    KVK_MEMBAR();       /* argumentos (e o que mais a CPU gravou para depois do portao) antes da sequencia */
+    ((volatile uint32_t *)G.gt_p)[0] = G.gt_seq;
+    KVK_MEMBAR();
+    return 1;
+}
+int kvk_gate_passed(void) {
+    KVK_NEED();
+    const int kind = G.gt_kind;
+    G.gt_kind = 0;
+    if (kind == 1) return 1;
+    if (kind != 2) { kvk__seterr("kvk_gate_passed sem kvk_gate_rec"); return -1; }
+    const volatile uint32_t *v = G.gt_p;
+    const uint64_t t0 = kvk__ns();
+    for (long i = 0;; i++) {
+        const uint32_t w = v[1];
+        if (w >> 1 == G.gt_seq) return (int)(w & 1);
+        if ((i & 4095) == 4095) {       /* de tempos em tempos: dispositivo perdido? passou do limite? */
+            for (int s = 0; s < KVK_NSLOT; s++) if (G.state[s] == 2) {
+                const VkResult r = F(GetFenceStatus)(G.dev, G.fence[s]);
+                if (r != VK_SUCCESS && r != VK_NOT_READY) { kvk__seterr("portao: vkGetFenceStatus falhou: %d (dispositivo perdido?)", (int)r); return -1; }
+            }
+            if (kvk__ns() - t0 > 60000000000ull) { kvk__seterr("portao: a placa nao passou em 60 s"); return -1; }
+        }
+        if (i > 20000000L) {        /* placa ocupada com outra coisa: solta a CPU */
+#ifdef _WIN32
+            Sleep(0);
+#else
+            struct timespec ts = { 0, 50000 }; nanosleep(&ts, NULL);
+#endif
+        }
+    }
 }
 
 int kvk_readv_post(const KvkBuf *b, const size_t *n, int k) {
@@ -937,6 +1069,9 @@ void kvk_shutdown(void) {
         for (int i = 0; i < KVK_NSLOT; i++) if (G.fence[i]) F(DestroyFence)(G.dev, G.fence[i], NULL);
         if (G.cpool) F(DestroyCommandPool)(G.dev, G.cpool, NULL);
         void *m = G.up_p; kvk__rmbuf(&G.up_b, &G.up_m, &m); m = G.dn_p; kvk__rmbuf(&G.dn_b, &G.dn_m, &m);
+        m = G.gt_p; kvk__rmbuf(&G.gt_b, &G.gt_m, &m);
+        if (G.gev) F(DestroyEvent)(G.dev, G.gev, NULL);
+        if (G.gt_pipe.p) { F(DestroyPipeline)(G.dev, G.gt_pipe.p, NULL); F(DestroyPipelineLayout)(G.dev, G.gt_pipe.pl, NULL); F(DestroyDescriptorSetLayout)(G.dev, G.gt_pipe.dl, NULL); }
         F(DestroyDevice)(G.dev, NULL);
     }
     if (G.inst && G.DestroyInstance) F(DestroyInstance)(G.inst, NULL);

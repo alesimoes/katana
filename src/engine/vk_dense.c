@@ -1948,9 +1948,10 @@ static void preload_feed(const Model *m) {
     }
 }
 
-/* instala na VRAM as cargas que ficaram prontas. So e chamada logo depois de uma leitura
-   bloqueante: a fila da GPU esta vazia, entao nenhuma vaga esta em uso e as copias anteriores
-   (dos buffers dos pedidos) ja terminaram. */
+/* instala na VRAM as cargas que ficaram prontas. As copias entram na fila do fluxo em curso (os dados vao na hora para
+   a area de subida), entao valem para tudo o que for gravado depois e nao mexem no que ja esta na fila. Quem chama: o
+   vk_moe_ffn_x logo depois da leitura da camada (fila vazia), ou o vk_moe_pre antes do portao dos quentes, com o
+   compartilhado da camada ainda na fila (ele nao usa as vagas). */
 static void loader_install(Model *m) {
     const int E = m->cfg.n_expert;
     gx.fin_safe = gx.fin;

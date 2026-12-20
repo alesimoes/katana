@@ -10,7 +10,7 @@ static struct { long lay, allhit, tok; double t_rd, t_route, t_cold, t_tot, t_at
 /* geracao do qwen4exp com KATANA_Q4_PROF: tempo de cada fase do vk_moe_ffn_x (so com vk_tp_on) */
 enum { VT_ROUTE, VT_HOT, VT_EARLY, VT_EMIT, VT_FLUSH, VT_COLD, VT_COLDUP, VT_POST, VT_N };
 static int vk_tp_on, vk_tp_busy; static double vk_tp[VT_N];
-enum { VG_HOT = 9, VG_SUM = 10, VG_CUP = 11, VG_CSUM = 12 };      /* tags das marcas de tempo da placa (kvk_ts) */
+enum { VG_HOT = 9, VG_SUM = 10, VG_CUP = 11, VG_CSUM = 12, VG_GATE = 20 };      /* tags das marcas de tempo da placa (kvk_ts) */
 #define VK_TP(i) do { if (vk_tp_on) { const double t_ = now_sec(); vk_tp[i] += t_ - vt0; vt0 = t_; } } while (0)
 static int m_nused;
 static struct { KvkBuf hb, bt, meta, hs, *rw; KvkPipe sum, sumrms, rpipe; int sh, rt; } vkm;   /* rt: roteador na GPU (rw: pesos float32 em linhas) */   /* sh: compartilhado na GPU (linha K de bt) */
@@ -232,6 +232,67 @@ static void vk_sp_count(const Model *m, int l, const int *ce, int nc, int nh) {
 }
 /* KATANA_SPEC_FREEZE=1 (teste da geracao especulativa): as vagas nao trocam durante a execucao */
 static int spec_freeze(void) { static int v = -1; if (v < 0) v = getenv("KATANA_SPEC_FREEZE") && atoi(getenv("KATANA_SPEC_FREEZE")) > 0; return v; }
+/* quentes enviados antes do roteamento (pre-submissao). Quem chama (so o qwen4exp, um token) grava, no mesmo buffer
+   da leitura por evento da entrada do feed-forward e depois dela, vk_moe_pre: um portao (kvk_gate_rec: a placa para ali
+   ate a CPU abrir), a copia da tabela das vagas de uma area fixa da memoria da CPU (vk_pre.p) para vkm.meta e os dois
+   lancamentos dos quentes (gate/up e down) com o numero de quentes lido na placa (despacho indireto, vk_pre.ind).
+   Quando a leitura chega, o vk_moe_ffn_x roteia, grava a tabela e as contagens na memoria e abre o portao: a placa
+   comeca os quentes sem esperar a gravacao e o envio de outro buffer. As contas e a ordem delas na fila sao as do
+   caminho de sempre (tabela, gate/up, down; a soma e o que vem depois ficam onde estavam); so o zero de out, que os
+   quentes nao leem nem escrevem, passa para depois deles. As cargas da thread carregadora sao instaladas antes do
+   portao (loader_install em vk_moe_pre), porque as vagas tem de estar escritas antes dos quentes que as leem.
+   So com a thread carregadora (sem ela o roteamento carrega vagas na hora, o que teria de vir antes dos quentes).
+   Desligado por padrao ate ser medido: liga com KATANA_PREHOT=1|2 e o bit QO_PREHOT do q4_opt.
+   kind: 1 evento do Vulkan, 2 laco no shader (se a CPU nao abrir a tempo o shader desiste, nada roda e os quentes
+   vao pelo caminho de sempre: vk_pre.redo) */
+static struct { KvkBuf h, ind; uint32_t *p; int on, armed, kind; long n, redo; const char *why; } vk_pre = { .on = -1 };
+/* erro entre armar e abrir: abre com contagens zeradas (os quentes nao rodam nada), para a fila poder terminar */
+static void vk_moe_pre_abort(void) {
+    if (!vk_pre.armed) return;
+    vk_pre.armed = 0;
+    uint32_t *a = kvk_gate_args();
+    if (a) memset(a, 0, 6 * sizeof *a);
+    kvk_flush();        /* o buffer com o portao pode nem ter sido enviado */
+    if (kvk_gate_open()) kvk_gate_passed();
+}
+static int vk_moe_pre(Model *m, const Layer *L, int l, KvkBuf in) {
+    const Config *c = &m->cfg;
+    const int d = c->dim, H = c->hidden, K = c->n_used;
+    const size_t mb = (size_t)8 * (K + 1) * 4;
+    if (vk_pre.on < 0) {
+        /* desligado por padrao: nada foi medido ainda. KATANA_PREHOT=1 liga com o evento, 2 com o laco no shader
+           (a variavel so existe enquanto os dois portoes sao medidos) */
+        const char *e = getenv("KATANA_PREHOT");
+        void *p = NULL;
+        vk_pre.kind = e ? atoi(e) : 0;
+        vk_pre.on = 0;
+        if (e && (vk_pre.kind < 0 || vk_pre.kind > 2 || (vk_pre.kind == 0 && strcmp(e, "0")))) {
+            fprintf(stderr, "KATANA_PREHOT=%s invalido (0 desligado, 1 evento, 2 laco no shader): desligado\n", e);
+            vk_pre.kind = 0;
+        }
+        if (!vk_pre.kind) vk_pre.why = "KATANA_PREHOT nao pediu";
+        else if (!gx.loader) vk_pre.why = "sem a thread carregadora";
+        else if (vkm.sh) vk_pre.why = "compartilhado no mesmo buffer";
+        else {
+            vk_pre.h = kvk_buf_create_host(mb, &p);
+            vk_pre.ind = kvk_buf_create(24, KVK_USAGE_IND);
+            vk_pre.p = p;
+            vk_pre.on = vk_pre.h.b && vk_pre.ind.b;
+            if (!vk_pre.on) { vk_pre.why = "sem memoria para a area fixa"; fprintf(stderr, "Vulkan: quentes antes do roteamento desligados (%s)\n", kvk_error()); }
+        }
+    }
+    if (!vk_pre.on) return 1;
+    if (!spec_freeze()) loader_install(m);
+    const uint32_t kg = gpu_kind(&L->eg[0]), kd = gpu_kind(&L->ed[0]);
+    int ok = kvk_gate_rec(vk_pre.kind, vk_pre.ind);
+    vk_pre.armed = ok;      /* portao gravado: quem chama abre (vk_moe_ffn_x, ou vk_moe_pre_abort em erro) */
+    kvk_ts(VG_GATE);
+    ok = ok && kvk_buf_copy(vkm.meta, 0, vk_pre.h, 0, mb)
+         && vk_gmv_multi_ind(kg, vk_sg[l], in, vkm.hb, vkm.meta, H, d, 1, 0, H, 0, vk_pre.ind, 0)
+         && vk_gmv_multi_ind(kd, vk_sd[l], vkm.hb, vkm.bt, vkm.meta, d, H, 0, H, d, 3, vk_pre.ind, 12);
+    kvk_ts(VG_HOT);
+    return ok;
+}
 static void vk_moe_ffn(Model *m, const Layer *L, int l) { const KvkBuf z = { 0 }; vk_moe_ffn_x(m, L, l, vkg.xn, vkg.x, 1, z); }
 static void vk_moe_ffn_x(Model *m, const Layer *L, int l, KvkBuf in, KvkBuf out, int acc, KvkBuf nnorm) {
     const Config *c = &m->cfg;
@@ -243,7 +304,9 @@ static void vk_moe_ffn_x(Model *m, const Layer *L, int l, KvkBuf in, KvkBuf out,
     int *own = gx.owner + (size_t)l * gx.S;
     uint64_t *st = gx.stamp + (size_t)l * gx.S;
     double vt0 = vk_tp_on ? now_sec() : 0.0;
-    if (gx.loader && !spec_freeze()) loader_install(m);
+    const int pre = vk_pre.armed;       /* os quentes desta camada ja estao na fila, parados no portao (vk_moe_pre) */
+    vk_pre.armed = 0;
+    if (gx.loader && !spec_freeze() && !pre) loader_install(m);
     const uint64_t tick = ++gx.clock;
     memcpy(m->xb, gx.xn, (size_t)d * sizeof(float));
     const double trt0 = now_sec();
@@ -276,7 +339,9 @@ static void vk_moe_ffn_x(Model *m, const Layer *L, int l, KvkBuf in, KvkBuf out,
     const uint32_t kg = gpu_kind(&L->eg[0]), kd = gpu_kind(&L->ed[0]);
     int ok = 1;
     VK_TP(VT_ROUTE);
-    if (!acc) ok &= vk_zero(out, d);        /* grava: zera out (na fila, antes das somas) */
+    /* grava: zera out (na fila, antes das somas). Com os quentes parados no portao, so depois de abrir: uma escrita com
+       a area de subida cheia espera a fila toda, e a fila nao anda enquanto o portao esta fechado */
+    if (!acc && !pre) ok &= vk_zero(out, d);
     gprof.lay++; gprof.allhit += n_cpu == 0; m_nused = K;
     const int sh = vkm.sh && L->sg.gbuf, Kt = K + sh, mo = 6 * nh;     /* tabela das vagas, depois pesos e linhas da soma */
     for (int i = 0; i < nh; i++) {   /* gate/up: (vaga, entrada 0, saida i em hb); down: (vaga, entrada i, linha j em bt) */
@@ -321,12 +386,26 @@ static void vk_moe_ffn_x(Model *m, const Layer *L, int l, KvkBuf in, KvkBuf out,
         for (int i = 0; i < n_cpu; i++) meta[mo + Kt + cpu_j[i]] = (uint32_t)(nh + i);
         if (sh) meta[mo + Kt + K] = (uint32_t)K;
     }
-    ok &= kvk_buf_write_q(vkm.meta, 0, meta, (size_t)(mo + 2 * Kt) * 4);
-    if (nh > 0) {           /* quentes: gate/up+SiLU num lancamento, down noutro */
-        ok &= vk_gmv_multi(kg, vk_sg[l], in, vkm.hb, vkm.meta, H, d, 1, nh, 0, H, 0);
-        ok &= vk_gmv_multi(kd, vk_sd[l], vkm.hb, vkm.bt, vkm.meta, d, H, 0, nh, H, d, 3);
+    int sent = 0;
+    if (pre) {              /* tabela e contagens na memoria que a placa le depois do portao; abre */
+        uint32_t *a = kvk_gate_args();
+        memcpy(vk_pre.p, meta, (size_t)(mo + 2 * Kt) * 4);
+        a[0] = vk_gmv_band(H) * (uint32_t)nh; a[1] = 1; a[2] = 1;
+        a[3] = vk_gmv_band(d) * (uint32_t)nh; a[4] = 1; a[5] = 1;
+        ok &= kvk_gate_open();
+        const int ps = kvk_gate_passed();
+        if (ps < 0) die("falha na execucao em Vulkan (MoE, portao)");
+        sent = ps; vk_pre.n++; vk_pre.redo += !ps;
+        if (!acc) ok &= vk_zero(out, d);
     }
-    kvk_ts(VG_HOT);
+    if (!sent) {
+        ok &= kvk_buf_write_q(vkm.meta, 0, meta, (size_t)(mo + 2 * Kt) * 4);
+        if (nh > 0) {           /* quentes: gate/up+SiLU num lancamento, down noutro */
+            ok &= vk_gmv_multi(kg, vk_sg[l], in, vkm.hb, vkm.meta, H, d, 1, nh, 0, H, 0);
+            ok &= vk_gmv_multi(kd, vk_sd[l], vkm.hb, vkm.bt, vkm.meta, d, H, 0, nh, H, d, 3);
+        }
+        kvk_ts(VG_HOT);
+    }
     VK_TP(VT_HOT);
     if (defer && n_early > 0) {     /* frios grandes antes do misturador, sobrepostos aos quentes */
         const double t0 = now_sec();

@@ -909,6 +909,8 @@ static void q4g_batch_stats(FILE *f) {
     fprintf(f, "geracao na placa: n-gramas na placa em %ld tokens (%ld com o adiamento da camada anterior); janela movida %ld vezes\n", q4g.n_ple, q4g.n_pled, q4g.n_pmv);
     fprintf(f, "geracao na placa: indexador em duas partes (notas espalhadas, escolha num grupo) em %ld camadas-token\n", q4g.n_isplit);
     fprintf(f, "geracao na placa: fim da camada pelo q4fin (frios adiados, escrita e norma num lancamento) em %ld camadas-token\n", q4g.n_fin);
+    if (vk_pre.on > 0) fprintf(f, "geracao na placa: quentes enviados antes do roteamento em %ld camadas-token (portao %d; %ld refeitos pelo caminho de sempre)\n", vk_pre.n, vk_pre.kind, vk_pre.redo);
+    else if (getenv("KATANA_PREHOT")) fprintf(f, "geracao na placa: quentes antes do roteamento desligados (%s)\n", vk_pre.why ? vk_pre.why : "geracao sem especialistas nas vagas");
     bf16_report(f);
 }
 static int vk_batch_min(void);      /* src/engine/forward.c */
@@ -1296,11 +1298,11 @@ static int q4g_write(KvkBuf inj) { return q4g_write_from(q4g.y, inj); }
    na camada dos n-gramas a parte deles (q4ple, sobre o residual ainda sem os frios, como a leitura do misturador) e
    enfileira o misturador DeltaNet da camada l; os frios chegam depois em q4g.yc e entram nos ramos com os mesmos pesos (iF) */
 /* KATANA_Q4_PROF=3: marcas de tempo da placa (kvk_ts) por parte, ordenadas pelo tempo; cada diferenca vai para a tag da marca */
-enum { QG_GAP, QG_COPY, QG_EMB, QG_RDA, QG_DN, QG_ATT, QG_RDF, QG_RT, QG_SH, QG_HOT, QG_SUM, QG_CUP, QG_CSUM, QG_RDO, QG_HEAD, QG_AQKV, QG_AIDX, QG_ACORE, QG_AIQ, QG_AISC, QG_N };
+enum { QG_GAP, QG_COPY, QG_EMB, QG_RDA, QG_DN, QG_ATT, QG_RDF, QG_RT, QG_SH, QG_HOT, QG_SUM, QG_CUP, QG_CSUM, QG_RDO, QG_HEAD, QG_AQKV, QG_AIDX, QG_ACORE, QG_AIQ, QG_AISC, QG_GATE, QG_N };
 static const char *const q4g_tsname[QG_N] = { "card idle (buffer start)", "copy to CPU", "embedding upload", "write iF + read A (+n-grams)", "DeltaNet", "attention",
     "write iA + read F (q4fin)", "router", "shared expert", "hot experts", "hot sum", "cold upload", "cold sum (no q4fin)", "read out", "output head",
     "attention q/k/v (+norm, RoPE)", "attention top-k pick", "attention core",
-    "attention indexer q (+block key)", "attention block scores" };
+    "attention indexer q (+block key)", "attention block scores", "gate (card waits for the CPU)" };
 static double q4g_tst[QG_N], q4g_tsg[QG_N]; static long q4g_tsc[QG_N];      /* tsg: parada da placa antes da parte */
 static void q4g_ts_acc(void) {
     static uint64_t ns[4096]; static int tg[4096], ix[4096];
@@ -1545,6 +1547,8 @@ static void q4g_token(Model *m, int tok, int pos, int want) {
                  && q4g_mv(&G->sd, q4g.shh, q4g.shs, 0)
                  && q4g_hc(5, q4g.shs, q4g.iF, q4g.X, 0, (uint32_t)(((size_t)q4g.R * d + 255) / 256));
             QGT(QG_SH);
+            /* quentes desta camada ja na fila, atras de um portao que o vk_moe_ffn_x abre depois de rotear */
+            if (pip && ok && (q4_opt & QO_PREHOT)) ok = vk_moe_pre(m, L, l, q4g.xn);
             ok = ok && kvk_flush();
             QT(QT_SH);
         }
@@ -1583,6 +1587,7 @@ static void q4g_token(Model *m, int tok, int pos, int want) {
             QT(QT_FALL);
         }
     }
+    vk_moe_pre_abort();     /* saida por erro com o portao da camada ainda fechado: abre, senao nada mais da fila termina */
     ok = ok && q4g_read(&q4g.dO, &q4g.uO, q4g.nO, q4g.iA, c->eps);
     QGT(QG_RDO);
     q4g.lgok = 0;

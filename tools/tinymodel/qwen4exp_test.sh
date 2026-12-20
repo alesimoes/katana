@@ -116,6 +116,20 @@ env -u KATANA_CPU ./katana q4bench "$D/q4-00001-of-00002.gguf" LICENSE 200 4 819
 if ! grep -q "GPU: Vulkan" "$D/gpu.out"; then echo "sem placa: teste de lotes seguidos pulado, ok"
 elif grep -o "argmax igual [0-9]*/[0-9]*" "$D/gpu.out" | awk -F'[ /]' '$3 != $4 { bad = 1 } END { exit bad || NR == 0 }'; then echo "lotes seguidos com e sem o residual na placa: ok"
 else echo "lotes seguidos com e sem o residual na placa: FALHOU"; fail=1; fi
+# quentes enviados antes do roteamento (KATANA_PREHOT=1|2 e o bit 8192; vk_moe_pre), nos dois portoes: com as vagas
+# apertadas (quentes e frios na mesma camada) a geracao tem que passar pelo portao e ir ate o fim com numeros finitos.
+# So vale com a thread carregadora; sem ela o motor diz que desligou e o caso e pulado. Os logits das passadas com e
+# sem o bit nao sao julgados: entre duas passadas do mesmo processo o calor muda (quem e quente e quem e frio), e isso
+# ja muda os ultimos bits; a diferenca e so mostrada. A igualdade bit a bit e conferida no modelo de verdade, entre
+# dois processos com o mesmo calor (docs/qwen4-presubmit-hot.md)
+for pg in 1 2; do
+  env -u KATANA_CPU KATANA_PREHOT=$pg KATANA_EXPERT_MB=4 ./katana q4bench "$D/q4-00001-of-00002.gguf" LICENSE 200 8 8191 16383 2 >"$D/gpu.out" 2>&1
+  if ! grep -q "GPU: Vulkan" "$D/gpu.out"; then echo "sem placa: teste dos quentes antes do roteamento (portao $pg) pulado, ok"
+  elif grep -q "quentes antes do roteamento desligados" "$D/gpu.out"; then echo "quentes antes do roteamento (portao $pg) pulado: $(grep -o 'desligados (.*)' "$D/gpu.out" | head -1), ok"
+  elif grep -q "quentes enviados antes do roteamento em [1-9]" "$D/gpu.out" && ! grep -qiw "nan\|inf\|falha na execucao" "$D/gpu.out" && [ "$(grep -c '^B opt=16383' "$D/gpu.out")" = 2 ]; then
+    echo "quentes enviados antes do roteamento (portao $pg): ok, $(grep '^B opt=16383' "$D/gpu.out" | tail -1 | grep -o 'logits:.*')"
+  else echo "quentes enviados antes do roteamento (portao $pg): FALHOU"; fail=1; fi
+done
 # KATANA_Q4_MVROWS=128: o up dos misturadores sai do q4mv e vai pelo produto em lote (tr32 -> vk_mm_p -> tr32 no q4g_hcr_n)
 env -u KATANA_CPU KATANA_Q4_MVROWS=128 ./katana q4check "$D/q4-00001-of-00002.gguf" "$D/ref.bin" >"$D/gpu.out" 2>&1
 if ! grep -q "GPU: Vulkan" "$D/gpu.out"; then echo "sem placa: teste do residual com up no produto em lote pulado, ok"
