@@ -31,6 +31,21 @@ if [ "${KATANA_HEAVY_SHARE:-}" != 1 ]; then
     done
 fi
 
+# a CPU quente reduz a frequencia sozinha (medido em 14/12: -33% em geracao com o pacote a 96 C): um teste so comeca com
+# o pacote abaixo de KATANA_HEAVY_TEMP (padrao 85 C), esperando no maximo KATANA_HEAVY_TEMP_WAIT s (padrao 600); passado
+# o prazo roda assim mesmo e avisa a temperatura, para a medida nao ser tomada por fria. KATANA_HEAVY_TEMP=0 desliga.
+tlimit=${KATANA_HEAVY_TEMP:-85}
+if [ "$tlimit" -gt 0 ] 2>/dev/null; then
+    pkgtemp() { local z t; for z in /sys/class/thermal/thermal_zone*; do
+        [ "$(cat $z/type 2>/dev/null)" = x86_pkg_temp ] && { t=$(cat $z/temp 2>/dev/null); echo $(( ${t:-0} / 1000 )); return; }; done; echo 0; }
+    waited=0; wmax=${KATANA_HEAVY_TEMP_WAIT:-600}
+    while [ "$(pkgtemp)" -gt "$tlimit" ] && [ $waited -lt "$wmax" ]; do
+        [ $waited = 0 ] && echo "heavy: CPU a $(pkgtemp) C (limite $tlimit); esperando esfriar ate ${wmax} s" >&2
+        sleep 10; waited=$(( waited + 10 ))
+    done
+    [ "$(pkgtemp)" -gt "$tlimit" ] && echo "heavy: AVISO: CPU a $(pkgtemp) C apos ${waited} s; a medida deste teste sofre reducao de frequencia" >&2
+fi
+
 export KATANA_HEAVY=1
 if command -v systemd-run >/dev/null && systemd-run --user --scope --quiet --collect true 2>/dev/null; then
     unit=katana-heavy-$$
