@@ -75,7 +75,8 @@ static struct {
 /* buffer de trabalho, contado em gpu.used contra o limite (orcamento da placa ou KATANA_Q4_VRAM_MB) */
 static KvkBuf q4g_buf(size_t bytes, int *fail) {
     KvkBuf b = { 0 };
-    if (*fail || gpu.used + bytes > q4g.lim) { *fail = 1; return b; }
+    if (*fail) return b;
+    if (gpu.used + bytes > q4g.lim) { gpu.vk_need = gpu.used + bytes; *fail = 1; return b; }
     b = kvk_buf_create(bytes < 16 ? 16 : bytes, KVK_USAGE_RW);
     if (!b.b) *fail = 1; else gpu.used += (bytes + 255) & ~(size_t)255;
     return b;
@@ -128,7 +129,7 @@ static Q4Gm q4g_mat(Mat *const *Ws, const size_t *rows, int k, size_t cols, int 
         /* fundidas no arquivo, uma logo depois da outra (down+inject): sobe como uma matriz so, um despacho */
         if (k == 2 && Ws[1]->q && Ws[1]->q == Ws[0]->q + rows[0] * Ws[0]->stride) { g.n = 1; g.rows[0] = g.tot; }
         for (int i = 0; i < g.n; i++) {
-            if (gpu.used + gpu_mat_bytes(Ws[i], g.rows[i], cols) > q4g.lim) { *fail = 1; return g; }
+            if (gpu.used + gpu_mat_bytes(Ws[i], g.rows[i], cols) > q4g.lim) { gpu.vk_need = gpu.used + gpu_mat_bytes(Ws[i], g.rows[i], cols); *fail = 1; return g; }
             gpu_upload(Ws[i], g.rows[i], cols, "q4");
             if (!Ws[i]->gbuf) { *fail = 1; return g; }
             if (q4g_nupl == q4g_cupl) { q4g_cupl = q4g_cupl ? 2 * q4g_cupl : 256; q4g_upl = realloc(q4g_upl, q4g_cupl * sizeof(Mat *)); if (!q4g_upl) die("sem memoria"); }
@@ -426,8 +427,12 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
         G->ab = q4g_mat(ab, ar, 2, d, &fail, 0); G->out = q4g_mat1(&L->wssm_out, d, c->ssm_inner, &fail);
     }
     q4g.dn.lim = q4g.lim; q4g.dn.kmap = 1; q4g.dn.meta = q4g.meta; q4g.dn.mv = q4g_dn_mv;
-    if (!fail) vk_dn_build(m, &q4g.dn, 1, &fail);
+    if (!fail) { vk_dn_build(m, &q4g.dn, 1, &fail); if (fail && q4g.dn.step.p && !gpu.vk_need) gpu.vk_need = gpu.used + 1; }     /* pipeline criado e mesmo assim falhou: foram os buffers */
     if (fail) {
+        /* falta de VRAM de verdade (teto do orcamento ou alocacao recusada pela placa), sem teto de teste: o agente pode
+           voltar para a placa quando ela liberar (gpu_regrow_mb). Formato, pipeline ou tipo de peso: recarregar nao muda nada */
+        const int oom = strstr(kvk_error(), ": -2") || strstr(kvk_error(), ": -3");
+        if (!getenv("KATANA_Q4_VRAM_MB") && (gpu.vk_need || oom)) { gpu.vk_fell = 1; if (!gpu.vk_need) gpu.vk_need = gpu.used; }
         fprintf(stderr, "qwen4exp: mixers e DeltaNet nao foram para a placa (%.0f de %.0f MB; %s): geracao na CPU\n", (gpu.used - used0) / 1048576.0, q4g.lim / 1048576.0, kvk_error());
         for (int i = 0; i < q4g_nupl; i++) { q4g_upl[i]->gbuf = NULL; q4g_upl[i]->gs = q4g_upl[i]->go = 0; }
         q4g_nupl = 0;

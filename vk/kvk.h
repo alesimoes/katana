@@ -43,6 +43,7 @@ const char *kvk_error(void);
 int  kvk_init(KvkInfo *info);          /* 1 ok; 0 falha (sem Vulkan, sem recurso, indice invalido). Chamar de novo apos kvk_shutdown e permitido */
 void kvk_shutdown(void);
 uint64_t kvk_vram_budget(void);       /* quanto este processo pode usar da VRAM agora (ja contando o que ele usa e descontando os outros programas); 0 = a placa nao informa */
+uint64_t kvk_vram_probe(uint64_t *total);     /* o mesmo orcamento sem criar dispositivo (so instancia; nao mexe no estado do kvk); 0 = nao deu para ler ou ha dispositivo vivo */
 int  kvk_active(void);
 
 /* buffers (VRAM; so o shader enxerga o conteudo, host usa write/read) */
@@ -955,6 +956,70 @@ static void *kvk__sym(const char *n) {
 static int kvk__hasext(const VkExtensionProperties *e, uint32_t n, const char *name) {
     for (uint32_t i = 0; i < n; i++) if (!strcmp(e[i].extensionName, name)) return 1;
     return 0;
+}
+
+/* Orcamento de VRAM sem dispositivo: instancia, escolha da placa igual a do kvk_init e a consulta de memoria do
+   dispositivo fisico (VK_EXT_memory_budget responde por ela, sem vkCreateDevice). Nao aloca nada na placa e nao toca
+   no estado global nem no texto de erro. total (opcional): tamanho do maior heap DEVICE_LOCAL. */
+uint64_t kvk_vram_probe(uint64_t *total) {
+    if (total) *total = 0;
+    if (G.inst) return 0;
+    if (!kvk__lib) {
+#ifdef _WIN32
+        kvk__lib = (void *)LoadLibraryA("vulkan-1.dll");
+#else
+        kvk__lib = dlopen("libvulkan.so.1", RTLD_NOW | RTLD_LOCAL);
+        if (!kvk__lib) kvk__lib = dlopen("libvulkan.so", RTLD_NOW | RTLD_LOCAL);
+#endif
+        if (!kvk__lib) return 0;
+    }
+    PFN_vkGetInstanceProcAddr gipa = (PFN_vkGetInstanceProcAddr)kvk__sym("vkGetInstanceProcAddr");
+    PFN_vkCreateInstance createInst = gipa ? (PFN_vkCreateInstance)gipa(NULL, "vkCreateInstance") : NULL;
+    if (!createInst) return 0;
+    VkApplicationInfo ai = { VK_STRUCTURE_TYPE_APPLICATION_INFO }; ai.pApplicationName = "katana"; ai.apiVersion = VK_API_VERSION_1_2;
+    VkInstanceCreateInfo ici = { VK_STRUCTURE_TYPE_INSTANCE_CREATE_INFO }; ici.pApplicationInfo = &ai;
+    VkInstance inst = 0;
+    if (createInst(&ici, NULL, &inst) || !inst) return 0;
+    PFN_vkDestroyInstance destroy = (PFN_vkDestroyInstance)gipa(inst, "vkDestroyInstance");
+    PFN_vkEnumeratePhysicalDevices enumpd = (PFN_vkEnumeratePhysicalDevices)gipa(inst, "vkEnumeratePhysicalDevices");
+    PFN_vkGetPhysicalDeviceProperties props = (PFN_vkGetPhysicalDeviceProperties)gipa(inst, "vkGetPhysicalDeviceProperties");
+    PFN_vkEnumerateDeviceExtensionProperties enumext = (PFN_vkEnumerateDeviceExtensionProperties)gipa(inst, "vkEnumerateDeviceExtensionProperties");
+    PFN_vkGetPhysicalDeviceMemoryProperties2 mem2 = (PFN_vkGetPhysicalDeviceMemoryProperties2)gipa(inst, "vkGetPhysicalDeviceMemoryProperties2");
+    uint64_t size = 0, bud = 0;
+    VkPhysicalDevice pds[16]; uint32_t npd = 16;
+    VkResult r = enumpd && props && enumext && mem2 ? enumpd(inst, &npd, pds) : VK_ERROR_INITIALIZATION_FAILED;
+    if ((r == VK_SUCCESS || r == VK_INCOMPLETE) && npd) {
+        int want = 0, bs = -1; const char *ev = getenv("KATANA_VK_DEVICE");
+        if (ev && *ev) want = atoi(ev);
+        else for (uint32_t i = 0; i < npd; i++) {
+            VkPhysicalDeviceProperties pp; props(pds[i], &pp);
+            int sc = pp.deviceType == VK_PHYSICAL_DEVICE_TYPE_DISCRETE_GPU ? 3 : pp.deviceType == VK_PHYSICAL_DEVICE_TYPE_INTEGRATED_GPU ? 2 : 1;
+            if (pp.apiVersion < VK_API_VERSION_1_2) sc = 0;
+            if (sc > bs) { bs = sc; want = (int)i; }
+        }
+        uint32_t next = 0; VkExtensionProperties *ext = NULL;
+        if (want >= 0 && want < (int)npd) {
+            enumext(pds[want], NULL, &next, NULL);
+            ext = (VkExtensionProperties *)calloc(next + 1, sizeof *ext);
+        }
+        if (ext) {
+            enumext(pds[want], NULL, &next, ext);
+            if (kvk__hasext(ext, next, "VK_EXT_memory_budget")) {
+                VkPhysicalDeviceMemoryBudgetPropertiesEXT b = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_BUDGET_PROPERTIES_EXT };
+                VkPhysicalDeviceMemoryProperties2 p = { VK_STRUCTURE_TYPE_PHYSICAL_DEVICE_MEMORY_PROPERTIES_2 };
+                p.pNext = &b;
+                mem2(pds[want], &p);
+                for (uint32_t i = 0; i < p.memoryProperties.memoryHeapCount; i++)
+                    if ((p.memoryProperties.memoryHeaps[i].flags & VK_MEMORY_HEAP_DEVICE_LOCAL_BIT) && p.memoryProperties.memoryHeaps[i].size > size) {
+                        size = p.memoryProperties.memoryHeaps[i].size; bud = b.heapBudget[i];
+                    }
+            }
+            free(ext);
+        }
+    }
+    if (destroy) destroy(inst, NULL);
+    if (total) *total = size;
+    return bud;
 }
 
 int kvk_init(KvkInfo *info) {

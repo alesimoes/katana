@@ -734,7 +734,7 @@ static int vk_setup(Model *m) {
         return 0;
     }
     if (!kvk_init_wait(&I)) { fprintf(stderr, "Vulkan: indisponivel (%s)\n", kvk_error()); return 0; }
-    gpu.vk = 1;
+    gpu.vk = 1; gpu.vk_fell = 0; gpu.vk_need = 0;
     vk_lr_upload();
     vkg.sg32 = I.subgroup_size == 32;
     vkg.coopmat = 0;      /* produto 16x16x16 fp16 x fp16 -> fp32 no escopo de subgrupo (VK_COMPONENT_TYPE_FLOAT16 = 0, FLOAT32 = 1, SCOPE_SUBGROUP = 3) */
@@ -775,6 +775,7 @@ static int vk_setup(Model *m) {
     gpu.used = (maxc + maxr + 128) * sizeof(float) + vklr.bytes;     /* + adaptadores da especializacao (vk_lr_upload) */
     if (c->q4e) {       /* qwen4exp: geracao com mixers, DeltaNet, atencao, roteador e compartilhado na placa (vk_qwen4exp.c) */
         if (q4g_setup(m, &I)) return 1;
+        /* se foi por falta de VRAM o q4g_setup deixou gpu.vk_fell: o agente sonda a placa e se recarrega quando ela liberar */
         vk_lr_forget(); kvk_shutdown(); gpu.vk = 0; gpu.used = 0;
         return 0;
     }

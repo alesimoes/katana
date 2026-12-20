@@ -44,10 +44,10 @@ static void agent_regrow(Model *m, const char *sys, const AHist *hist, const AHi
     if (mcpch_pending()) return;                            /* mensagem de canal na fila: atender antes */
     for (int i = 0; i < JOB_N; i++) if (g_jobs[i].id && !g_jobs[i].done) return;      /* tarefa rodando: a recarga fecharia o terminal dela (a ponta mestre nao atravessa o execv) */
     if (hist->n && !g_sess_path[0]) return;                 /* sem sessao gravada nao ha como voltar a conversa */
-    const int mb = getenv("KATANA_REGROW_TEST") ? atoi(getenv("KATANA_REGROW_TEST")) : gpu_regrow_mb();
-    if (mb < 600) return;
     const char *last = getenv("KATANA_REGROWN");
     if (last && time(NULL) - (time_t)atoll(last) < 300) return;
+    const int mb = getenv("KATANA_REGROW_TEST") ? atoi(getenv("KATANA_REGROW_TEST")) : gpu_regrow_mb();
+    if (mb < 600) return;
     char self[4096];
     const ssize_t n = readlink("/proc/self/exe", self, sizeof self - 1);
     if (n <= 0) return;
@@ -64,6 +64,11 @@ static void agent_regrow(Model *m, const char *sys, const AHist *hist, const AHi
     char ts[32];
     snprintf(ts, sizeof ts, "%lld", (long long)time(NULL));
     setenv("KATANA_REGROWN", ts, 1);
+    if (gpu.vk_fell) {      /* recarga a partir de uma queda inteira na CPU: na segunda seguida que cair de novo, gpu_regrow_mb desiste */
+        char nf[16];
+        snprintf(nf, sizeof nf, "%d", (getenv("KATANA_REGROW_FELL") ? atoi(getenv("KATANA_REGROW_FELL")) : 0) + 1);
+        setenv("KATANA_REGROW_FELL", nf, 1);
+    } else unsetenv("KATANA_REGROW_FELL");
     unsetenv("KATANA_REGROW_TEST");
     unsetenv("KATANA_VRAM_AVAIL_MB");
     fprintf(stderr, "\n%s[a placa de video liberou %d MB: recarregando o modelo para usar a memoria; a conversa continua]%s\n", CE(C_DIM), mb, CE(C_RESET));

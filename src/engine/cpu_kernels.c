@@ -1528,6 +1528,8 @@ typedef struct {
     size_t seg_target, local;                           /* ajuste: KATANA_SEG, KATANA_LOCAL */
     clh xbuf, obuf;                                     /* modo hibrido */
     int vk, vk_nbuf;                                    /* backend Vulkan ativo; buffers de pesos criados */
+    int vk_fell;                                        /* qwen4exp: o Vulkan subiu mas foi solto por falta de VRAM (tudo na CPU): gpu_regrow_mb sonda a placa */
+    uint64_t vk_need;                                   /* com vk_fell: orcamento minimo conhecido para o obrigatorio caber (o ponto em que a carga parou) */
     KvkBuf vxb, vob;                                    /* Vulkan: x e saida do modo hibrido */
     clh bx, bxb, bq, bk, bv, bhb, blog, batt, bfreq, bkc, bvc, bon;   /* grafo completo */
     clh *an, *fn, *lbq, *lbk, *lbv, *lbo;               /* normas e bias por camada */
@@ -1600,10 +1602,23 @@ static uint64_t gpu_budget(void) {
 }
 /* MB de VRAM a mais que o motor usaria se fosse carregado agora (outro programa liberou a placa); 0 = nada a ganhar */
 static int gpu_regrow_mb(void) {
-    if (!gpu.vk || !gpu.avail0) return 0;
-    const uint64_t now = kvk_vram_budget();
+    if ((!gpu.vk && !gpu.vk_fell) || !gpu.avail0) return 0;
+    uint64_t now;
+    if (gpu.vk) now = kvk_vram_budget();
+    else {      /* a carga caiu inteira na CPU por falta de VRAM e soltou o dispositivo: le o orcamento so com a instancia
+                   (kvk_vram_probe: sem dispositivo, nada alocado na placa), no maximo uma vez a cada 30 s; gpu.vram e
+                   gpu.avail0 sao os da carga. Duas recargas seguidas que cairam de novo na CPU: desiste (agent_regrow conta) */
+        const char *f = getenv("KATANA_REGROW_FELL");
+        if (f && atoi(f) >= 2) return 0;
+        static time_t last;
+        const time_t t = time(NULL);
+        if (last && t - last < 30) return 0;
+        last = t;
+        now = kvk_vram_probe(NULL);
+    }
     if (!now) return 0;
     const uint64_t full = gpu.vram / 100 * 88, cur = vram_cap(full, gpu.avail0), pot = vram_cap(full, now);
+    if (!gpu.vk && pot < gpu.vk_need) return 0;     /* ainda nao cabe o obrigatorio: recarregar so cairia na CPU de novo */
     return pot > cur ? (int)((pot - cur) >> 20) : 0;
 }
 static int32_t gerr;

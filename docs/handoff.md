@@ -2252,6 +2252,16 @@ models are out (they were downloaded and screened, see below).
   generated at 12.3 tok/s; after the first one exited it reloaded (about 40 s, 2126 tokens recomputed), kept the
   conversation and generated at 23 to 27 tok/s. Not done: shrinking when another program arrives later, and resizing
   without a reload. `KATANA_NO_REGROW=1` turns the reload off.
+  Qwen4 (qwen4exp) falls entirely to the CPU when the mandatory part (mixers and DeltaNet) does not fit, and the
+  Vulkan device is released; until 2026-12-20 the agent then never went back to the card. Now `q4g_setup` marks
+  `gpu.vk_fell` (only for a real lack of VRAM, never with `KATANA_Q4_GPU=0` or `KATANA_Q4_VRAM_MB`) and records
+  the budget at which the load stopped (`gpu.vk_need`, a lower bound); `gpu_regrow_mb` reads the free budget with
+  `kvk_vram_probe` (instance only, no device, nothing allocated; at most every 30 s) and asks for the reload only
+  when the possible budget reaches `vk_need` and is 600 MB above the one of the failed load. After two reloads in
+  a row that fell to the CPU again it gives up (`KATANA_REGROW_FELL`). Compiled and the tiny-model test passes;
+  not yet run with the real model. Known gap: when even the Vulkan device cannot be created because the card is
+  taken (`kvk_init_wait` fails after `KATANA_VK_WAIT`), the VRAM size and budget are never read, so the agent
+  stays on the CPU until restarted.
 - *Desktop* (2026-11-20): time on each message, progress of long inputs (`FEED total done` from the engine, in chunks
   of 256 tokens), stall detection (no output, idle CPU and no running command for 30 s), machine use (CPU, RAM, GPU)
   under the message box, wider and taller message box, undo button removed, work folder moved to the settings
