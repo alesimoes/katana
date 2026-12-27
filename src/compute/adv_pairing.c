@@ -132,10 +132,6 @@ static void advg2_mul(const AdvG2 *P, const AdvN *k, AdvG2 *R) {
     for (int i = advn_bits(k) - 1; i >= 0; i--) { advg2_add(&acc, &acc, &acc); if (advn_bit(k, i)) advg2_add(&acc, &base, &acc); }
     *R = acc;
 }
-static int advg2_eq(const AdvG2 *P, const AdvG2 *Q) {
-    if (P->inf || Q->inf) return P->inf && Q->inf;
-    return advf2_eq(&P->x, &Q->x) && advf2_eq(&P->y, &Q->y);
-}
 static void advg2_encode(const AdvG2 *P, uint8_t out[192]) {
     const AdvN *c[4] = { &P->x.a, &P->x.b, &P->y.a, &P->y.b };
     memset(out, 0, 192);

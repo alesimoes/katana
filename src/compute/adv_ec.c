@@ -111,9 +111,7 @@ static void advsc_add(const AdvCurve *C, const AdvN *a, const AdvN *b, AdvN *r) 
 static void advsc_sub(const AdvCurve *C, const AdvN *a, const AdvN *b, AdvN *r) { AdvN t; advn_zero(&t); advmod_sub(&C->q, a, b, &t); *r = t; }
 static void advsc_mul(const AdvCurve *C, const AdvN *a, const AdvN *b, AdvN *r) { advmod_mul(&C->q, a, b, r); }
 static void advsc_inv(const AdvCurve *C, const AdvN *a, AdvN *r) { advmod_inv(&C->q, a, r); }
-static void advsc_neg(const AdvCurve *C, const AdvN *a, AdvN *r) { AdvN z; advn_zero(&z); advsc_sub(C, &z, a, r); }
 static void advsc_rand(const AdvCurve *C, AdvN *r) { do advn_rand_below(r, &C->q.m); while (advn_iszero(r)); }
-static void advsc_u64(AdvN *r, uint64_t x) { advn_u64(r, x); }
 
 /* ---- transcricao de Fiat-Shamir: tudo o que o provador mostrou entra no hash antes do desafio ---- */
 typedef struct { AdvSha256 h; } AdvTr;
@@ -123,7 +121,6 @@ static void advtr_bytes(AdvTr *t, const void *d, size_t n) {
 }
 static void advtr_init(AdvTr *t, const char *label) { adv_sha256_init(&t->h); advtr_bytes(t, label, strlen(label)); }
 static void advtr_pt(AdvTr *t, const AdvCurve *C, const AdvPt *P) { uint8_t b[64]; advec_encode(C, P, b); advtr_bytes(t, b, (size_t)C->fb + 1); }
-static void advtr_sc(AdvTr *t, const AdvCurve *C, const AdvN *s) { uint8_t b[64]; advn_to_be(s, b, C->sb); advtr_bytes(t, b, (size_t)C->sb); }
 /* desafio: 64 bytes de hash reduzidos mod q; o desafio tambem entra na transcricao (protocolos de varias rodadas) */
 static void advtr_challenge(AdvTr *t, const AdvCurve *C, AdvN *c) {
     uint8_t d[64]; AdvSha256 a = t->h, b = t->h;
