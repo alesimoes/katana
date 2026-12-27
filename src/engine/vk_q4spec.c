@@ -588,6 +588,7 @@ static void q4s_keep(Model *m, int n) {
 static int q4s_noxk(void) { static int v = -1; if (v < 0) v = getenv("KATANA_SPEC_XK") && atoi(getenv("KATANA_SPEC_XK")) == 0; return v; }
 static const uint32_t *const q4s_qspv[9] = { 0, 0, q4mv_x2_spv, q4mv_x3_spv, q4mv_x4_spv, q4mv_x5_spv, q4mv_x6_spv, q4mv_x7_spv, q4mv_x8_spv };
 static const size_t q4s_qspvn[9] = { 0, 0, sizeof q4mv_x2_spv, sizeof q4mv_x3_spv, sizeof q4mv_x4_spv, sizeof q4mv_x5_spv, sizeof q4mv_x6_spv, sizeof q4mv_x7_spv, sizeof q4mv_x8_spv };
+static struct { uint32_t t, wide, nx; KvkPipe p; } q4s_px[64]; static int q4s_npx;      /* pipelines xK do q4mv; fora da funcao para o q4s_gpu_forget */
 static int q4s_xk(const Q4Gm *g, int fx, int fo, int oofs, int k0, int k1) {
     const int nx = k1 - k0;
     if (k0 || nx < 2 || nx > 8 || q4s_noxk() || !q4s.base[fx].b || !q4s.base[fo].b) return 0;
@@ -595,17 +596,15 @@ static int q4s_xk(const Q4Gm *g, int fx, int fo, int oofs, int k0, int k1) {
     if (g->b.b) {
         const uint32_t t = q4g_t(g->w[0]);
         if (t != T_Q8_0 && t != T_BF16 && t != T_F32) return 0;
-        static struct { uint32_t t, wide, nx; KvkPipe p; } px[64];
-        static int npx;
         KvkPipe *pp = NULL;
-        for (int i = 0; i < npx; i++) if (px[i].t == t && px[i].wide == (uint32_t)g->wide && px[i].nx == (uint32_t)nx) pp = &px[i].p;
+        for (int i = 0; i < q4s_npx; i++) if (q4s_px[i].t == t && q4s_px[i].wide == (uint32_t)g->wide && q4s_px[i].nx == (uint32_t)nx) pp = &q4s_px[i].p;
         if (!pp) {
-            if (npx == 64) return 0;
+            if (q4s_npx == 64) return 0;
             const uint32_t id[2] = { 0, 1 }, val[2] = { t, (uint32_t)g->wide };
-            px[npx].p = kvk_pipe_create(q4s_qspv[nx], q4s_qspvn[nx], 4, 24, id, val, 2);
-            if (!px[npx].p.p) return 0;
-            px[npx].t = t; px[npx].wide = (uint32_t)g->wide; px[npx].nx = (uint32_t)nx;
-            pp = &px[npx++].p;
+            q4s_px[q4s_npx].p = kvk_pipe_create(q4s_qspv[nx], q4s_qspvn[nx], 4, 24, id, val, 2);
+            if (!q4s_px[q4s_npx].p.p) return 0;
+            q4s_px[q4s_npx].t = t; q4s_px[q4s_npx].wide = (uint32_t)g->wide; q4s_px[q4s_npx].nx = (uint32_t)nx;
+            pp = &q4s_px[q4s_npx++].p;
         }
         const KvkBuf b[4] = { g->b, q4s.base[fx], q4s.base[fo], q4g.grid };
         const int pc[6] = { g->tot, g->rw, oofs, g->cols, xst, ost };
@@ -618,6 +617,14 @@ static int q4s_xk(const Q4Gm *g, int fx, int fo, int oofs, int k0, int k1) {
         ok = vk_gmv_xk(gpu_kind(W), *(const KvkBuf *)W->gbuf, q4s.base[fx], q4s.base[fo], g->rows[i], g->cols, 0, W->gs, W->go, oofs, nx, xst, ost);
     }
     return ok;
+}
+/* o dispositivo Vulkan vai ser destruido (gpu_suspend, ainda com ele vivo): apelidos, buffer proprio e pipelines xK somem com
+   ele; a proxima passada monta tudo de novo (q4s_build). A passada pendente ja foi fechada (q4_state_home) */
+static void q4s_gpu_forget(Model *m) {
+    if (q4s.tried) q4s_free(m);
+    q4s_drop_own();
+    q4s.tried = q4s.ok = q4s.kmax = 0; q4s.tgb = 0; q4s.tdb = 0; q4s.pend = 0;
+    memset(q4s_px, 0, sizeof q4s_px); q4s_npx = 0;
 }
 static int q4s_gmv_xk(const Mat *W, int fx, int fo, int rows, int cols, int pair, int k0, int k1) {
     const int nx = k1 - k0;

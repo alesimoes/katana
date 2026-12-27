@@ -10,8 +10,7 @@
  * disco (gpu_ctx_in_ram). O espelho do cache KV e guardado byte a byte na RAM e devolvido na volta (as linhas que a placa
  * gravou podem diferir no ultimo bit das que a CPU guardou; sem a copia, a volta seria pela copia do cache da CPU, como
  * numa sessao retomada); o resto (estado do DeltaNet, janela, chaves) sobe de novo sozinho no primeiro token, pelo mesmo
- * caminho de depois de um lote. Com a geracao especulativa ja montada (KATANA_DRAFT=1) o qwen4exp nao solta a placa: o
- * vk_q4spec.c guarda buffer e pipelines em estaticos de funcao que so ele pode esquecer.
+ * caminho de depois de um lote. A geracao especulativa esquece apelidos, buffer proprio e pipelines xK (q4s_gpu_forget).
  * Cobre o qwen35moe no grafo Vulkan e o qwen4exp; o resto devolve 0 e o chamador segue como antes.
  * Sem Windows (a thread carregadora nao tem juncao la). KATANA_GPU_SUSPEND=0 desliga. */
 #define GS_LIST(X) X(gpu) X(vkg) X(vkb) X(vkbm) X(vkq) X(vkm) X(vkml) X(gx) X(vkqd) X(vkg4) X(vk_pipe) X(vk_pipe2) X(vk_sg) X(vk_sd) \
@@ -35,7 +34,7 @@ static int gpu_suspendable(const Model *m) {
     const char *e = getenv("KATANA_GPU_SUSPEND");
     if (e && atoi(e) == 0) return 0;
     if (!gs_pr_ok || gs_down || !gpu.vk) return 0;
-    if (m->cfg.q4e) return q4g.on && !q4s.tried;
+    if (m->cfg.q4e) return q4g.on;
     return vkq.on && vkg.on && m->cfg.ssm_inner && m->cfg.n_expert;
 #endif
 }
@@ -97,7 +96,8 @@ static void gs_q4_home(Model *m) {
     gs_kv_save(m);
 }
 /* o dispositivo vai ser destruido: tudo o que o q4g_setup montou e esquecido (o gpu_setup da volta monta de novo) */
-static void gs_q4_forget(void) {
+static void gs_q4_forget(Model *m) {
+    q4s_gpu_forget(m);
     for (int i = 0; i < q4g_nupl; i++) gs_clear_mat(q4g_upl[i]);     /* antes de soltar q4g.l (o portao do compartilhado mora nele) */
     q4g_nupl = 0;
     free(q4g.l); free(q4g.abT);
@@ -130,7 +130,7 @@ static int gpu_suspend(Model *m) {
     }
     vk_lr_forget();      /* somem com o dispositivo */
     spec_gpu_forget();
-    if (c->q4e) gs_q4_forget();
+    if (c->q4e) gs_q4_forget(m);
     kvk_shutdown();
 #define GS_REST(v) memcpy(&(v), gs_pr_##v, sizeof(v));
     GS_LIST(GS_REST)

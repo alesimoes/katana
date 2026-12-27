@@ -136,7 +136,7 @@ One compilation unit (`src/katana.c`), GGUF in, tokens out, no external service.
 | Graphs per architecture | `qwen35moe` (Gated DeltaNet + gated attention, MoE) is the working path; Gemma 4, GLM-4, gpt-oss, DeepSeek-V2 (MLA), Qwen3 MoE and dense graphs are implemented; SmallThinker runs on the CPU only; Granite 4.0 hybrid (Mamba-2) and Qwen3.8-Flash-Next (`qwen4exp`) are under construction. | `src/engine/qwen35.c`, `vk_gemma4.c`, `vk_moe.c`, `smallthinker.c`, `granite.c`, `qwen4exp.c` | **partial** | Qwen3.6 working; SmallThinker not checked against the reference engine; the last two partial. |
 | Batched prefill | The prompt runs in batches with cooperative-matrix kernels on Vulkan. | `src/engine/vk_dense.c`, `qwen35.c` | **working** | Throughput in `docs/comparisons.md`. |
 | State snapshots | Recurrent state kept in RAM so the agent can step back. | `src/agent/snapshots.c`, `src/app/snaptest.c` | **partial** | `katana snaptest`. |
-| GPU release | When the agent calls `Render`, it frees its VRAM and rebuilds it afterwards, context saved and restored (Qwen3.6) or kept in RAM (Qwen4); Vulkan only. | `src/engine/gpu_suspend.c`, `src/tools/render.c` | **partial** | Compiled; the Qwen4 path was not yet run with the real model, and it keeps the card when speculative generation is on. `KATANA_GPU_SUSPEND=0` turns it off. |
+| GPU release | When the agent calls `Render`, it frees its VRAM and rebuilds it afterwards, context saved and restored (Qwen3.6) or kept in RAM (Qwen4); Vulkan only. | `src/engine/gpu_suspend.c`, `src/tools/render.c` | **partial** | Compiled; the Qwen4 path was not yet run with the real model. `KATANA_GPU_SUSPEND=0` turns it off. |
 
 ### L0. Hardware and backends
 
