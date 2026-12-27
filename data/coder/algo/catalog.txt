@@ -1,0 +1,237 @@
+# Catalogo de algoritmos e estruturas (ferramenta AlgorithmRef). Um bloco por entrada, um campo por linha:
+# "algo <id>", depois name, concept (id de data/coder/kb/concepts), words (frases pt e en separadas por virgula),
+# time, space, use, avoid. O codigo fica em c/<id>.c, py/<id>.py e js/<id>.js.
+
+algo binary_search
+name: Binary search
+concept: SEARCH_ALGO
+words: binary search, busca binaria, pesquisa binaria, lower bound, upper bound, sorted array, lista ordenada, vetor ordenado
+time: O(log n)
+space: O(1)
+use: find a value or the insertion point in data already sorted; also the smallest x satisfying a monotonic condition
+avoid: unsorted data searched once (linear scan); many exact lookups with no order needed (hash table)
+
+algo merge_sort
+name: Merge sort
+concept: SORTING
+words: merge sort, mergesort, stable sort, ordenacao estavel, intercalacao, ordenar, sorting, sort linked list, count inversions
+time: O(n log n) always
+space: O(n)
+use: a stable order is needed, worst case must be guaranteed, or data is merged from sorted pieces
+avoid: the standard library sort is available and enough (use it)
+
+algo quick_sort
+name: Quicksort and quickselect
+concept: SORTING
+words: quicksort, quick sort, quickselect, ordenacao rapida, in place sort, ordenar no lugar, median, mediana, kth element, k-esimo elemento
+time: O(n log n) expected, O(n^2) worst (random pivot makes it unlikely); quickselect O(n) expected
+space: O(log n)
+use: sort in place without extra memory; quickselect for the k-th smallest or the median without sorting everything
+avoid: stability matters (merge sort); adversarial input with a hard time limit (heap sort)
+
+algo counting_sort
+name: Counting sort and radix sort
+concept: SORTING
+words: counting sort, radix sort, ordenacao por contagem, linear sort, small integer keys, inteiros pequenos, bucket
+time: counting O(n + k); radix O(d (n + 256))
+space: O(n + k)
+use: integer keys in a small range (counting) or fixed-width integers in large arrays (radix)
+avoid: large or unbounded key range with few items; general comparison order
+
+algo binary_heap
+name: Binary heap (priority queue)
+concept: PRIORITY_QUEUE
+words: heap, binary heap, priority queue, fila de prioridade, heapsort, heap sort, top k, smallest first, menor primeiro, scheduler
+time: push and pop O(log n), peek O(1), build O(n)
+space: O(n)
+use: repeatedly take the smallest or largest while items keep arriving; top-k of a stream
+avoid: all items known up front and needed in order (sort once)
+
+algo hash_table
+name: Hash table (open addressing)
+concept: HASH_FUNCTION
+words: hash table, hash map, tabela hash, dicionario, dictionary, open addressing, key value, chave valor, fnv
+time: O(1) average get, set, delete; O(n) worst
+space: O(n)
+use: exact lookup by key; counting; deduplication. In Python and JavaScript use dict and Map; this is how it is built in C
+avoid: ordered traversal or range queries (balanced tree or sorted array); keys chosen by an attacker with an unseeded hash
+
+algo union_find
+name: Union-find (disjoint sets)
+concept: GRAPH_STRUCT
+words: union find, union-find, disjoint set, conjuntos disjuntos, dsu, connected components, componentes conexos, merge groups, agrupar
+time: almost O(1) amortised per operation
+space: O(n)
+use: groups that only merge: connectivity while edges arrive, Kruskal, clustering equal items
+avoid: edges are also removed
+
+algo trie
+name: Trie (prefix tree)
+concept: TREE
+words: trie, prefix tree, arvore de prefixos, autocomplete, autocompletar, prefix search, busca por prefixo, dictionary of words
+time: O(length of key) per insert or lookup
+space: O(total characters x branching)
+use: prefix queries, autocomplete, longest-prefix match over many words
+avoid: only exact lookup (hash table); memory is tight and keys share little
+
+algo lru_cache
+name: LRU cache
+concept: ARRAY_LIST
+words: lru, lru cache, cache, least recently used, menos recentemente usado, eviction, descarte, memoization limit
+time: O(1) get and put
+space: O(capacity)
+use: bounded cache that drops the entry unused for the longest time
+avoid: access patterns that scan everything once (LFU or admission filter resists scans)
+
+algo ring_buffer
+name: Ring buffer (bounded queue)
+concept: ARRAY_LIST
+words: ring buffer, circular buffer, buffer circular, fila circular, bounded queue, fila limitada, fifo, queue, fila, deque
+time: O(1) push and pop
+space: O(capacity)
+use: FIFO with a fixed limit and no allocation: logs, streaming, producer and consumer
+avoid: unbounded growth is required
+
+algo balanced_tree
+name: Balanced search tree (treap)
+concept: TREE
+words: balanced tree, binary search tree, bst, treap, avl, red black, arvore balanceada, arvore binaria de busca, ordered set, ordered map, range query, predecessor, successor
+time: O(log n) expected insert, delete, search, floor/ceiling
+space: O(n)
+use: a set or map that must stay ordered under insertions and deletions
+avoid: static data (sorted array and binary search); no order needed (hash table); on disk (B-tree)
+
+algo bfs
+name: Breadth-first search
+concept: GRAPH_STRUCT
+words: bfs, breadth first search, busca em largura, unweighted shortest path, menor numero de passos, grid path, labirinto, maze
+time: O(V + E)
+space: O(V)
+use: fewest edges from a source; level by level exploration; grids and state spaces with unit cost
+avoid: edges with different weights (Dijkstra)
+
+algo dfs_cycle
+name: Depth-first search and cycle detection
+concept: GRAPH_STRUCT
+words: dfs, depth first search, busca em profundidade, cycle detection, deteccao de ciclo, ciclo em grafo, dependencias circulares, circular dependency
+time: O(V + E)
+space: O(V)
+use: detect a cycle in a directed graph (imports, dependencies); explore all reachable nodes. Iterative, so deep graphs do not overflow the stack
+avoid: shortest paths (BFS or Dijkstra)
+
+algo dijkstra
+name: Dijkstra shortest paths
+concept: GRAPH_STRUCT
+words: dijkstra, shortest path, caminho minimo, menor caminho, rota mais curta, weighted graph, grafo ponderado, routing
+time: O((V + E) log V) with a heap
+space: O(V + E)
+use: shortest distances from one source with non-negative weights
+avoid: negative weights (Bellman-Ford); unit weights (BFS)
+
+algo bellman_ford
+name: Bellman-Ford
+concept: GRAPH_STRUCT
+words: bellman ford, negative weights, pesos negativos, negative cycle, ciclo negativo, arbitrage, arbitragem, caminho minimo com peso negativo
+time: O(V E)
+space: O(V)
+use: shortest paths when some weights are negative, or to detect a negative cycle
+avoid: all weights non-negative (Dijkstra is much faster)
+
+algo topological_sort
+name: Topological sort (Kahn)
+concept: GRAPH_STRUCT
+words: topological sort, ordenacao topologica, ordem topologica, dependency order, ordem de dependencias, build order, dag, kahn
+time: O(V + E)
+space: O(V + E)
+use: order tasks so each comes after what it depends on; the leftover nodes reveal a cycle
+avoid: the graph has cycles that must be kept (condense with SCC first)
+
+algo kruskal_mst
+name: Minimum spanning tree (Kruskal)
+concept: GRAPH_STRUCT
+words: kruskal, minimum spanning tree, arvore geradora minima, mst, connect all at minimum cost, conectar com custo minimo
+time: O(E log E)
+space: O(V + E)
+use: cheapest set of links that connects every node of an undirected graph
+avoid: directed graphs; shortest path from a source is a different problem
+
+algo tarjan_scc
+name: Strongly connected components (Tarjan)
+concept: GRAPH_STRUCT
+words: strongly connected components, componentes fortemente conexos, scc, tarjan, condensation, mutual dependency
+time: O(V + E)
+space: O(V)
+use: group nodes that reach each other; condense a cyclic directed graph into a DAG
+avoid: undirected graphs (union-find or BFS)
+
+algo max_flow
+name: Maximum flow (Dinic)
+concept: GRAPH_STRUCT
+words: max flow, maximum flow, fluxo maximo, dinic, min cut, corte minimo, bipartite matching, emparelhamento, capacity
+time: O(V^2 E); O(E sqrt(V)) on unit-capacity bipartite graphs
+space: O(V + E)
+use: throughput through a network with capacities; bipartite matching; minimum cut
+avoid: costs per unit of flow (min-cost flow)
+
+algo kmp
+name: KMP string search
+concept: TEXT_MANIP
+words: kmp, knuth morris pratt, string search, substring search, busca em texto, busca de padrao, pattern matching, find all occurrences
+time: O(n + m)
+space: O(m)
+use: all occurrences of a pattern with a guaranteed linear time, or in a stream
+avoid: the standard library find is enough for ordinary text
+
+algo edit_distance
+name: Edit distance (Levenshtein)
+concept: DIFF_SIMILARITY
+words: edit distance, levenshtein, distancia de edicao, similarity, similaridade, fuzzy match, correcao ortografica, spell check
+time: O(n m)
+space: O(min(n, m))
+use: how different two strings are; suggestions for a mistyped word
+avoid: very long texts (diff by lines); word order or meaning matters
+
+algo lcs
+name: Longest common subsequence
+concept: DIFF_SIMILARITY
+words: lcs, longest common subsequence, subsequencia comum mais longa, diff, compare files, comparar arquivos
+time: O(n m)
+space: O(n m) to recover the sequence
+use: line or token diff; the common order of two sequences
+avoid: huge inputs (Myers diff is faster when the files are similar)
+
+algo lis
+name: Longest increasing subsequence
+concept: OPTIMIZATION_ALGO
+words: lis, longest increasing subsequence, subsequencia crescente, patience sorting, maior sequencia crescente
+time: O(n log n)
+space: O(n)
+use: longest chain that only increases; minimum removals to leave a sequence sorted
+avoid: the elements must be contiguous (a single scan does it)
+
+algo knapsack
+name: 0/1 and unbounded knapsack
+concept: OPTIMIZATION_ALGO
+words: knapsack, mochila, problema da mochila, dynamic programming, programacao dinamica, budget selection, orcamento, subset sum
+time: O(n x capacity)
+space: O(capacity)
+use: choose items to maximise value within an integer capacity
+avoid: huge capacity (meet in the middle or an approximation); fractional items (greedy by ratio)
+
+algo coin_change
+name: Coin change
+concept: OPTIMIZATION_ALGO
+words: coin change, troco, moedas, minimum coins, menor numero de moedas, number of ways, numero de formas
+time: O(coins x amount)
+space: O(amount)
+use: fewest pieces that add up to an amount, or how many ways there are
+avoid: assuming greedy works: it fails for coin sets such as 1, 3, 4
+
+algo sliding_window
+name: Sliding window and two pointers
+concept: ARRAY_LIST
+words: sliding window, janela deslizante, two pointers, dois ponteiros, subarray, subarray sum, substring without repeating, maximum of window, monotonic deque, janela
+time: O(n)
+space: O(window)
+use: best or all contiguous ranges satisfying a condition; maximum of every window of size k
+avoid: the condition is not monotonic when the window grows (prefix sums with a hash map)

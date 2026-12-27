@@ -112,6 +112,10 @@
 #include "tools/messages.c"              /* SendMessage, ListAgents, SubagentHandback */
 #include "tools/workflow.c"              /* Workflow */
 #include "tools/render.c"                /* Render: katana render generate como ferramenta do agente */
+#include "compute/algo_data.c"         /* RunAlgorithm: numeros exatos e leitura da entrada */
+#include "compute/algo_seq.c"          /* ordenacao, busca, programacao dinamica, texto */
+#include "compute/algo_graph.c"        /* grafos */
+#include "compute/algo_run.c"          /* ferramenta RunAlgorithm */
 #include "tools/table.c"               /* tabela, despacho e katana tool */
 #include "agent/brief.c"               /* formato brief do KATANA.md: lint, never/ask impostos, nota de fim de pedido */
 #include "agent/docsel.c"              /* o motor escolhe, nos .md do projeto, os trechos que importam para o pedido */
@@ -130,6 +134,7 @@
 #include "coder/parse2.c"             /* coder: linguagens e formatos acrescentados (C#, Swift, PHP, Dart, Scala, Lisp, SQL, configuracao...) */
 #include "coder/keys.c"              /* coder: chaves de texto (ligacoes por texto igual: eventos, rotas, ambiente, mensagens) */
 #include "coder/kb.c"                /* base de conhecimento de padroes (katana coder kb) */
+#include "compute/algo_ref.c"          /* ferramenta AlgorithmRef: catalogo em data/coder/algo, sobre a base de padroes */
 #include "coder/text.c"              /* coder: tokenizador e normalizador morfologico pt/en */
 #include "agent/memory.c"            /* memoria: remember, katana memory (usa o tokenizador) */
 #include "coder/symindex.c"          /* coder: indice de simbolos e referencias (secoes 0x200) */
