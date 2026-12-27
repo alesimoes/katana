@@ -21,6 +21,14 @@ with its own value and expiry, warning when open to the network without TLS. Wha
 decision), is in `docs/auth.md`. Checked with tiny models: `python3 tools/servertest/test_server.py --security ./katana`. Not run: Windows build, a real proxy.
 
 
+## Update (2026-12-27, game studio: the spine)
+
+`src/studio/` (json, glb, shape, spec, level, build, cycle), `data/studio/` (rules, automatic player, WebGL page), the tool `Studio`
+(`src/studio/module.c`, the single entry point of the module), `katana studio make|status|catalog|glb`, the skill `studio` and the `game` flow. The model describes a game; the
+program builds it, validates each GLB, plays every level, repairs and opens the page. Contracts for the other modules (`src/body`,
+`src/studio/geo|mat|phys|game|audio|view`): `src/studio/api.h` and `docs/studio/architecture.md`, which also says what is missing.
+Checked only without a model. Next: join the modules one at a time, then try ten one-line requests with the local model.
+
 ## Update (2026-12-27, advanced mathematics in the binary: `AdvancedMath`)
 
 `src/math/` (own module, `x*` prefixes, no dependency on the rest of katana) and the tool `src/tools/advancedmath.c`: 72 operations over number

@@ -43,6 +43,7 @@ Every tool has a test script in `tools/tooltest/` that runs it without a model
 | `src/compute/phys_*.c` | `Physics` (2026-12-27: numerical physics by problem name, `docs/physics.md`; `tools/tooltest/physics.sh`; not in the prompt declarations) | 20 |
 | `src/compute/quantum_tool.c` | `Quantum`, `QuantumPhysics`, `PostQuantum` (2026-12-27: quantum simulator and simulated key distribution, quantum physics and mathematics, post-quantum cryptography; `tools/tooltest/quantum.sh`; see `docs/compute/quantum.md`; listed by name, not in the prompt declarations) | 79 |
 | `advancedmath.c` | `AdvancedMath` (2026-12-27: one tool, `op` plus that operation's arguments, over the exact math of `src/math/`, `docs/math.md`; `KATANA_ADVMATH=0` turns it off; `tools/tooltest/advancedmath.sh`, which also runs the 233 cases of `katana mathtest`) | 12 |
+| `../studio/module.c`, over `src/studio/` | `Studio` (2026-12-27: a whole game from a description, built, checked, played and repaired by the program; `docs/studio/architecture.md`; `KATANA_STUDIO=0` turns it off; `tools/tooltest/studio.sh` and `tools/studiotest/run.sh`; listed by name, not in the prompt declarations) | - |
 
 Measured: the 1251 checks pass; `tools/traintest/run.sh` passes, including a whole-loop run with the tiny test model
 and the mock teacher with this set (Write, Edit, Bash with the working-directory reset, Grep).

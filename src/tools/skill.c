@@ -15,6 +15,8 @@ static const char CT_SKILL_REQ[] = "\"skill\"";
 static const char *const SK_BUILTIN[] = { "web", "bash", "linux", "script", "sudo", "files", "code", "packages", "logs" };
 #define SK_NBUILTIN ((int)(sizeof SK_BUILTIN / sizeof SK_BUILTIN[0]))
 
+static char *sd_skill_text(void);        /* studio/module.c: a skill studio, idem; NULL com o modulo desligado */
+static const char *sd_skill_line(void);
 static char *game_skill_text(void);      /* app/game.c: a skill game-new embutida, no formato "ability" */
 
 static int sk_name_ok(const char *n) {
@@ -114,7 +116,7 @@ static void sk_list(char *out, size_t cap, const char *why) {
         if (w < 0 || (size_t)w >= cap - o) return;
         o += (size_t)w;
     }
-    { const int w = snprintf(out + o, cap - o, "- game-new: start a new game (browser, or an engine with a plugin) and build it one checked mechanic at a time\n"); if (w < 0 || (size_t)w >= cap - o) return; o += (size_t)w; }
+    { const int w = snprintf(out + o, cap - o, "- game-new: start a new game (browser, or an engine with a plugin) and build it one checked mechanic at a time\n%s", sd_skill_line()); if (w < 0 || (size_t)w >= cap - o) return; o += (size_t)w; }
     for (int i = 0; i < SK_NBUILTIN; i++) {
         const int w = snprintf(out + o, cap - o, "- %s: built-in recipe (how to use the %s tools)\n", SK_BUILTIN[i], SK_BUILTIN[i]);
         if (w < 0 || (size_t)w >= cap - o) return;
@@ -346,6 +348,7 @@ static void ct_skill(const char *js, const char *end, char *out, size_t cap) {
     int packed = 0;
     if (!txt && sk_pack(name)) { txt = strdup(sk_pack(name)); snprintf(base, sizeof base, "built-in"); packed = 1; }
     if (!txt && !strcmp(name, "game-new") && (txt = game_skill_text()) != NULL) { packed = 1; snprintf(base, sizeof base, "built-in"); }
+    if (!txt && !strcmp(name, "studio") && (txt = sd_skill_text()) != NULL) { packed = 1; snprintf(base, sizeof base, "built-in"); }
     McpB b = {0};
     char hd[1500];
     if (txt) {

@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>@@TITLE@@</title>
+<style>
+  html, body { margin: 0; height: 100%; background: #0b0d14; overflow: hidden; touch-action: none; }
+  canvas { width: 100%; height: 100%; display: block; }
+  #bar, #note { position: fixed; left: 0; right: 0; color: #fff; font: 600 17px system-ui, sans-serif; text-shadow: 0 1px 3px #000; pointer-events: none; white-space: pre-wrap; }
+  #bar { top: 0; padding: 12px 18px; }
+  #note { bottom: 8%; text-align: center; font-size: 21px; padding: 0 20px; }
+</style>
+</head>
+<body>
+<canvas id="game"></canvas>
+<div id="bar"></div>
+<div id="note"></div>
+<script src="runtime/rules.js"></script>
+<script src="data/game.js"></script>
+<script src="data/parts.js"></script>
+<script src="extra.js"></script>
+<script src="runtime/input.js"></script>
+<script src="runtime/sound.js"></script>
+<script src="runtime/view.js"></script>
+<script src="runtime/main.js"></script>
+</body>
+</html>
