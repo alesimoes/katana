@@ -130,7 +130,7 @@ static double gp_joint_angle(const GpWorld *w, const GpJoint *j) {      /* dobra
 }
 static double gp_joint_swing(const GpWorld *w, const GpJoint *j) { const GpV x = gp_v(1, 0, 0); return gp_acos(gp_dot(gp_rot(gp_qmul(w->b[j->a].x.q, j->fa), x), gp_rot(gp_qmul(w->b[j->b].x.q, j->fb), x))); }
 static void gp_joint_solve(GpWorld *w, GpJoint *j, double h, int phase) {
-    GpSolve s = {&w->b[j->a], &w->b[j->b], h, phase, gp_soft(gp_min(60, 0.25 / h), 2, h)}; GpBody *a = s.a, *b = s.b; const GpV ra = gp_rot(a->x.q, j->la), rb = gp_rot(b->x.q, j->lb), d = gp_sub(gp_add(b->x.p, rb), gp_add(a->x.p, ra)), z = {0, 0, 0};
+    GpSolve s = {&w->b[j->a], &w->b[j->b], h, phase, gp_soft(gp_min(120, 0.25 / h), 2, h)}; GpBody *a = s.a, *b = s.b; const GpV ra = gp_rot(a->x.q, j->la), rb = gp_rot(b->x.q, j->lb), d = gp_sub(gp_add(b->x.p, rb), gp_add(a->x.p, ra)), z = {0, 0, 0};
     const GpQ fa = gp_qmul(a->x.q, j->fa), fb = gp_qmul(b->x.q, j->fb); const GpV xa = gp_rot(fa, gp_v(1, 0, 0)), xb = gp_rot(fb, gp_v(1, 0, 0)); const GpSoft hard = {0, 1, 0}, fix = phase == 1 ? s.soft : hard;
     if (j->type == GP_ROPE) {
         const double l = gp_len(d); const GpV n = l > 1e-9 ? gp_mul(d, 1 / l) : gp_v(0, 1, 0), ja = gp_cross(ra, n), jb = gp_cross(rb, n);

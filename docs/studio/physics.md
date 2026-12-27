@@ -95,8 +95,32 @@ The adapter is not written, because no shape of today needs it.
 
 `cd tools/studiophys && ./build.sh` compiles the module alone and runs it; `./build.sh cross` adds the comparison of bits. Every line prints the value, the formula and the tolerance.
 
-RESULTS
+Result on 2026-12-27: 122 of 122 checks pass, and the same bits with both sets of compiler options. Some of the values:
+
+| Check | Got | Expected |
+|---|---|---|
+| free body spinning for 30 s, change of angular momentum | 3e-12 | 0 |
+| friction 0.2 on a 20 degree slope, distance in 1 s | 0.759 m | 0.756 m |
+| pendulum period | 2.3179 s | 2.3175 s |
+| 12 stacked boxes, 10 s, largest shift | 59 mm (1% of the height is allowed) | 0 |
+| rope force under a hanging weight | 19.613 N | 19.613 N |
+| momentum before and after a break | 4e-16 | 0 |
+| car top speed, traction against drag | 1551.7 N | 1551.8 N |
+| box of density 600 in water, depth | 0.2404 m | 0.24 m |
+| wave in shallow water | 3.15 m/s | 3.13 m/s |
+
+The ragdoll of a man, a dog and a horse (480 kg) is dropped: joints open at most 21 mm for a moment and 1.2 mm at rest, and limits are passed by at most 0.08 rad.
 
 ## 6. Limits
 
-LIMITS
+- **Not used by a game yet.** The studio spine calls the maker through `ST_MAKER_PHYS`; that path was not run here. The GLB files were checked by the tests of this module, not by the spine's validator.
+- The simulation of a part is baked: in the game the break always happens the same way. There is no physics in the player's page.
+- Baked parts are rigid nodes. Smoke is a set of balls and water a set of drops, not a volume or a surface.
+- One thread, on the CPU. Good for hundreds of bodies, not for tens of thousands.
+- Hulls, spheres and capsules only for moving bodies; a concave moving object must be made of several shapes. Triangle ground cannot move.
+- Bodies do not bend: no cloth, rope with thickness, or soft bodies.
+- A ragdoll dropped exactly upright may stay standing or kneeling, because nothing pushes it: give it a `push`. Limb inertia is increased a little so that thin limbs hold their limits.
+- The quadruped has approximate proportions with no measured source, and cat uses the same table. Material strengths are orders of magnitude.
+- Determinism was compared with one compiler on one machine.
+- Running out of memory ends the process, as in the rest of katana.
+
