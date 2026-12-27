@@ -160,6 +160,9 @@ fail: stop at the failing step and say which check failed
 Run it with `/release version=1.4`: `git` is checked on PATH, `version` against the arguments, the three steps become the task
 list, and `$version` becomes `1.4`.
 
+Five skills in this format come inside the binary: `build-linux`, `build-windows`, `build-macos`, `build-android` and `build-ios`
+([`targets.md`](targets.md)). A skill of yours with the same name wins.
+
 ## 3. An MCP server: the card (format "card")
 
 What the model sees of a connected server is a compact card generated from the server's own declarations, not its JSON

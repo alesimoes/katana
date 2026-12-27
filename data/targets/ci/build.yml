@@ -1,0 +1,42 @@
+# Builds every target on hosted machines, the Apple ones on a Mac. Written by katana targets ci.
+# It runs only after you push it. On a private repository the minutes are billed, and macOS minutes cost more.
+name: build
+on: [push, workflow_dispatch]
+jobs:
+  linux-windows-android:
+    runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: linux-x86_64, triple: x86_64-unknown-linux-gnu }
+          - { target: linux-arm64, triple: aarch64-unknown-linux-gnu, apt: gcc-aarch64-linux-gnu libc6-dev-arm64-cross }
+          - { target: windows-x86_64, triple: x86_64-pc-windows-gnu, apt: gcc-mingw-w64-x86-64 }
+          - { target: android-arm64, triple: aarch64-linux-android }
+          - { target: android-apk, triple: aarch64-linux-android }
+    steps:
+      - uses: actions/checkout@v4
+      - if: matrix.apt
+        run: sudo apt-get update && sudo apt-get install -y ${{ matrix.apt }}
+      - if: hashFiles('Cargo.toml') != ''
+        run: rustup target add ${{ matrix.triple }}
+      - run: sh build.sh ${{ matrix.target }}
+      - uses: actions/upload-artifact@v4
+        with: { name: "${{ matrix.target }}", path: "dist/${{ matrix.target }}" }
+  apple:
+    runs-on: macos-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { target: macos-arm64, triple: aarch64-apple-darwin }
+          - { target: macos-x86_64, triple: x86_64-apple-darwin }
+          - { target: ios-sim-arm64, triple: aarch64-apple-ios-sim }
+          - { target: ios-arm64, triple: aarch64-apple-ios }     # not signed
+    steps:
+      - uses: actions/checkout@v4
+      - if: hashFiles('Cargo.toml') != ''
+        run: rustup target add ${{ matrix.triple }}
+      - run: sh build.sh ${{ matrix.target }}
+      - uses: actions/upload-artifact@v4
+        with: { name: "${{ matrix.target }}", path: "dist/${{ matrix.target }}" }

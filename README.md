@@ -455,6 +455,7 @@ katana prepare <model>           measures RAM and VRAM and prepares the files th
 katana dialect <model>           the conversation pieces found in the model's chat template
 katana codebench run|verify|compare|list|gate   the task benchmark (below)
 katana specialize <model>        trains a .kspec end to end and runs the task gate (docs/specialization.md)
+katana targets [status|show|new|try|ci|inspect]   what this machine can compile C and Rust for, with project templates (docs/targets.md)
 katana tool <name> '<json>'      run one agent tool without a model (testing)
 ```
 
@@ -463,7 +464,7 @@ files changed by the last request), `/help`, `/exit`. Ctrl+C interrupts the curr
 
 ## Measuring changes
 
-`tools/codebench/` holds 132 tasks: bug fixes and features in Python, shell and C, terminal and web jobs, news and live research
+`tools/codebench/` holds 136 tasks: bug fixes and features in Python, shell, C and Rust, terminal and web jobs, news and live research
 questions, history questions with common traps, and others. Each task is judged by tests the agent never sees. `katana codebench run`
 runs them with a model, `compare` reports solved and lost tasks with an exact sign test ([`tools/codebench/README.md`](tools/codebench/README.md)).
 A technique that changes the output is judged this way, at task level.
@@ -609,6 +610,7 @@ Contributing: [`CONTRIBUTING.md`](CONTRIBUTING.md).
 | [`docs/uioe.md`](docs/uioe.md) | the layer before the model: interpret, classify, route, retrieve, build the context block |
 | [`docs/code-intelligence.md`](docs/code-intelligence.md) | the code intelligence module (`katana coder`): design, parsers, search, structural queries |
 | [`docs/tools.md`](docs/tools.md) | the agent's tools and how `Find` and `Symbols` decide and answer |
+| [`docs/targets.md`](docs/targets.md) | `katana targets`: compiling C and Rust programs for Linux, Windows, macOS, Android and iOS, and what was tested |
 | [`docs/embed.md`](docs/embed.md) | `katana embed`: the EmbeddingGemma 2 encoder, its architecture, the C function `embed_text()` and how it was checked |
 | [`docs/plan.md`](docs/plan.md) | priorities and done-criteria |
 | [`docs/dialect.md`](docs/dialect.md) | how the conversation format is read from the model's chat template |
