@@ -110,6 +110,6 @@ command line: `katana tool Crypto '{"action":"list"}'`. Post-quantum schemes and
 
 ## Files
 
-`cybase.c` (buffers, wiping, randomness), `codec.c`, `deflate.c`, `hash.c`, `kdf.c`, `aead.c`, `modes.c` (other AES modes, HPKE), `cymp.c` (integers,
-used only here), `ecc.c`, `ed25519.c`, `rsa.c`, `keyfile.c`, `h2c.c`, `classic.c`, `ecstudy.c`, `failures.c`, `cytest.c`, `cytables.inc`; the tool is `src/tools/crypto.c`.
+`cybase.c` (buffers, wiping, randomness), `codec.c`, `deflate.c`, `hash.c`, `kdf.c`, `aead.c`, `modes.c` (other AES modes, HPKE), `cymp.c` (64-bit word
+loops and Montgomery, also used by `src/auth/`, `Calc`, `ChainLab` and the advanced lab), `ecc.c`, `ed25519.c`, `rsa.c`, `keyfile.c`, `h2c.c`, `classic.c`, `ecstudy.c`, `failures.c`, `cytest.c`, `cytables.inc`; the tool is `src/tools/crypto.c`.
 The decompressor is the one in `src/vision/png.c`, which can now also grow its output.

@@ -30,7 +30,7 @@ static void ct_subagenthandback(const char *js, const char *end, char *out, size
 static void ct_sub_real(const char *prompt, char *out, size_t cap) {
     const size_t n = strlen(prompt);
     char *a = (char *)malloc(n * 2 + 32); size_t o = 0;
-    o += (size_t)sprintf(a + o, "{\"prompt\": \"");
+    o += (size_t)sprintf(a + o, "{\"task\": \"");      /* a chave que tool_delegate le */
     for (size_t i = 0; i < n; i++) {
         const unsigned char ch = (unsigned char)prompt[i];
         if (ch == '"' || ch == '\\') { a[o++] = '\\'; a[o++] = (char)ch; }
