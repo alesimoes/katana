@@ -5,6 +5,19 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-27, masks for inpaint and outpaint; Krea 2 transformer on the CPU)
+
+Branch `worktree-agent-a9a72553b30434e52` (on top of the image-context branch). Details in `docs/render.md`, sections "Masks" and "Krea 2 Turbo: stage K1".
+
+- `--mask`, `--mask-box`, `--outpaint` in `katana render generate` (Stable and FLUX) and `mask`, `region`, `expand` in `Render`: only the marked
+  region is redrawn (`src/render/sdmask.c`). Checked without a model (`katana render mask selftest`, `tools/tooltest/render.sh`). **No real
+  picture was generated.**
+- `src/render/krdit.c`: forward pass of the Krea 2 transformer on the CPU, checked on a tiny random model against a numpy reference
+  (`tools/tooltest/krea.sh`). **Nothing run with the real weights**; text encoder, VAE, sampler and GPU path are missing, `--engine krea` still
+  exits with code 3.
+- Next: generate one inpaint and one outpaint picture in each engine and look at them; get float32 reference tensors of the Krea pipeline before
+  writing its next stages.
+
 ## Update (2026-12-20, hot experts submitted before the routing result: implemented, compiled, not run)
 
 Branch `speed/presubmit-hot` on top of `12a5ede` (not merged). Design, risks, identity argument and measurement plan:

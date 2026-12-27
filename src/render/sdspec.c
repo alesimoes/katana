@@ -13,7 +13,7 @@
  *   4. Prioridade       assunto primeiro, depois o que o pedido enfatiza; o que nao cabe nos blocos de 75 tokens do CLIP cai do fim.
  *   5. Configuracao     codigo: proporcao -> largura x altura (multiplos de 64), passos, guidance, forca da referencia. O usuario nao pede passos.
  *   6. Adaptador        SdSpec -> prompt do Stable (blocos de 75 tokens, pesos (x:1.2)); o final (FLUX/Krea) recebe prosa e o preview como referencia.
- * "remova/troque o fundo" (inpaint) e reconhecido e avisado; sem mascara, segue como imagem a imagem. */
+ * "remova/troque o fundo" (inpaint) e reconhecido e avisado; com --mask/--mask-box so a regiao e refeita (render/sdmask.c), sem mascara segue como imagem a imagem. */
 
 typedef struct {
     char intent[16];                                    /* text_to_image | image_to_image | inpaint (so reconhecido) */
@@ -535,7 +535,7 @@ static int sds_main(int argc, char **argv) {
         return 0;
     }
     printf("--- Stable Diffusion ---\nprompt (%d bloco(s) de 75): %s\nnegative: %s\nsize: %dx%d  steps: %d  guidance: %.1f%s  strength: %.2f\n", pl.chunks_used, pl.positive, pl.negative, pl.w, pl.h, pl.steps, pl.guidance, pl.lcm ? "  (LCM)" : "", pl.strength);
-    if (!strcmp(s.intent, "inpaint")) printf("aviso: pedido de edicao localizada (inpaint); ainda sem mascara, segue como imagem a imagem\n");
+    if (!strcmp(s.intent, "inpaint")) printf("aviso: pedido de edicao localizada (inpaint); com --mask ou --mask-box so a regiao e refeita, sem mascara segue como imagem a imagem\n");
     if (s.unknown[0]) printf("aviso: palavras sem traducao: %s. O CLIP so entende ingles: palavra fora do lexico segue como veio\n", s.unknown);
     return 0;
 }
@@ -553,7 +553,7 @@ static int sds_fill(SdpParams *P, const char *nl) {
     if (!P->w && !P->h && !P->init) { P->w = pl.w; P->h = pl.h; }
     if (P->strength == 0.75 && P->init) P->strength = pl.strength;
     if (!P->lcm && P->guidance == 7.5) P->guidance = pl.guidance;
-    if (!strcmp(s.intent, "inpaint")) fprintf(stderr, "[spec] pedido de edicao localizada (inpaint): ainda sem mascara, segue como imagem a imagem\n");
+    if (!strcmp(s.intent, "inpaint")) fprintf(stderr, "[spec] pedido de edicao localizada (inpaint): %s\n", P->mask || P->mask_box ? "so a regiao da mascara e refeita" : "sem --mask nem --mask-box, segue como imagem a imagem");
     if (s.unknown[0]) fprintf(stderr, "[spec] palavras sem traducao: %s (o CLIP so entende ingles)\n", s.unknown);
     fprintf(stderr, "[spec] dominio %s/%s; prompt (%d bloco(s)): %s\n[spec] negativo: %s\n", s.domain, s.scene, pl.chunks_used, pl.positive, pl.negative);
     return 1;
@@ -567,6 +567,6 @@ static void sds_nl_prose(const char *nl, int has_image, char *out, size_t cap) {
     s.negative[0] = 0;
     sds_prose(&s, out, cap);
     if (!out[0]) snprintf(out, cap, "%s", nl);                                 /* nada reconhecido: o pedido como veio */
-    if (!strcmp(s.intent, "inpaint")) fprintf(stderr, "[spec] pedido de edicao localizada (inpaint): ainda sem mascara, segue como imagem a imagem\n");
+    if (!strcmp(s.intent, "inpaint")) fprintf(stderr, "[spec] pedido de edicao localizada (inpaint): com --mask ou --mask-box so a regiao e refeita; sem mascara, segue como imagem a imagem\n");
     fprintf(stderr, "[spec] dominio %s/%s; prompt do FLUX: %s\n", s.domain, s.scene, out);
 }
