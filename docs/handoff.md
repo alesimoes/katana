@@ -5,6 +5,71 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-27, speculative generation: open defects of 12-13 fixed, cold experts of the K positions in one grouped call)
+
+Branch `worktree-agent-adc5da1f7748fd736` (not merged, not pushed). **Compiled only (Linux, gcc): nothing was run, nothing
+was measured**, not even the byte-identity tests; the machine was in use. Speculation stays **off by default**
+(`KATANA_DRAFT=1` turns it on). No shader was touched, so the K = 1 SPIR-V is the same; with speculation off the only
+new code that runs is one counter increment in `kvk_buf_destroy` / `kvk_shutdown` and `spec_finish` returning at once
+at three more call sites.
+
+Defects listed as open in the 12-13 entry, all only reachable with speculation on:
+- Stale aliases: `kvk_mem_gen()` (`vk/kvk.h`) counts every buffer memory freed and every device shutdown. `q4s_build`
+  and `qns_build` keep the value seen at the end of their build and rebuild the aliases when it moved (the `VkBuffer`
+  handle comparison stays as a second test). Chosen instead of a counter at each of the five places that create
+  `vkbm.tg`/`vkbm.td`, so `vk_dense.c` is not touched. Buffer memory is only freed at setup and in probes, so the
+  aliases are not rebuilt during generation.
+- Handle leaks: `qns_build` now destroys the aliases of a previous build and of each failed attempt (`qns_free`), as
+  `q4s_build` already did. Both builders were rewritten around one `*_layout(kmax)` attempt.
+- Own buffer with speculation disabled: when no layout fits even with the own DeltaNet snapshot buffer (88 MB on
+  Qwen4), the buffer is destroyed and `gpu.used` given back (`q4s_drop_own`, `qns_drop_own`); also when the temporary
+  slots are gone.
+- Rollback state: `spv_heat_snap` now also keeps the slot stamps, `gx.clock` and the hit / miss / CPU-run counters, and
+  the pass records per position and layer the slot of every pick. `spv_cache_commit(m, K, n)`, called on every close
+  (also a fully accepted pass), leaves the expert cache as after n plain tokens: heat from the kept picks, stamps and
+  clock in token order, counters of the kept positions only. Loader requests of drafted positions (1..K-1) are no
+  longer sent during the pass: they are recorded and sent at the close for the kept positions only (position 0 always
+  stays, so its requests go at once). Effect on timing: a load asked by a drafted position starts up to K - 1 tokens
+  later than before.
+- Callers that did not close the pass: `forward` and `forward_seq_in` call `spec_finish` before `vis_seq` when an image
+  is involved; the agent session (`src/agent/loop.c`) and the console (`src/app/console.c`) call it before `heat_save`.
+- After review (second commit): a deferred loader request is sent at the close only if the expert is still outside the
+  slots (a load installed during the pass may already have brought it; otherwise it would take two slots). More closes:
+  `sess_save` (writes the heat into the session file) and the session resume before `heat_apply` in
+  `src/agent/loop.c`, `prepare.c` before `heat_save`, and `spec_finish` now runs before `moe_report` in `generate`, the
+  agent and the console, so the report counts only kept positions.
+- Two lines starting with `[especulacao:`: the older batch-draft counter of `generate` now prints `[rascunho em lote:`.
+
+Cost of the pass (`spv_moe` in `src/engine/vk_spec.c`, shared by Qwen4 and Qwen3.6): the cold experts were one flush
+and one `moe_cpu_multi` call per position per layer, each with its own experts. Now a layer has three stages: routing,
+shared and hot experts queued position by position; then the cold experts of all K positions in one submit and one
+`moe_cpu_multi` call (the ones that go before the sum, then, after the next mixer was queued, the deferred ones).
+`moe_cpu_multi` already groups pairs by expert (the prompt batch uses it), so a cold expert picked by several positions
+has its weights read once (plan 11.3: 10-17% of the cold picks at K = 2, 19-30% at K = 4, 28-42% at K = 8), and the
+thread pool is woken once per layer instead of once per position. The per-pair arithmetic is the one of the kernel
+(same rows, same quantized input) and the order of each position's card commands is unchanged; `cpu_kernels.c`,
+`vk_dense.c` and the indexer were not touched.
+
+To check before anything is decided (none of it was run):
+- byte identity with `KATANA_SPEC_FREEZE=1` against `KATANA_DRAFT=0` (Qwen4 copy/edit/free, `KATANA_SPEC_TEST=2/4/8`,
+  also `KATANA_SPEC_XK=0`): the grouped cold call must give the same bytes as the per-position calls did (depends on
+  the pool slices staying multiples of 16 rows, as in the batch path);
+- that the expert arena (`et_wrap`, `expert_tier.c`) accepts pairs over several inputs from this caller;
+- the report counters (hits, misses, CPU runs) and the heat file after a run with rollbacks;
+- an image arriving while a pass is pending, the agent session and the console end of turn;
+- Qwen3.6 (`qns_*`): built, never run after this change; `gpu_suspend` with the rebuilt `spec_gpu_forget`;
+- the measured cost of a pass (`[especulacao: ... custo medido K=2 ...]`, was 1.4-1.5 / 2.2-2.3 plain tokens for
+  K = 2 / 4) and the tok/s on copy/edit, on the card, alternated.
+
+Still open:
+- Qwen4 has no `spec_gpu_forget` equivalent (`q4s`): not needed today because `gpu_suspend` excludes Qwen4, but a device
+  shutdown with Qwen4 loaded would leave `q4s` aliases, the own buffer and the `q4s_xk` pipeline cache pointing at the
+  dead device.
+- Other costs of the pass, untouched: the `xK` products are compute bound from K = 2 on this card (plan 11.2), hot
+  experts are still one dispatch pair per position (positions on the same slot could share the weight read), the
+  DeltaNet snapshot is copied on every pass (the K = 2 two-buffer variant of plan 3.4 was not built), Qwen3.6 has no
+  `xK` products.
+
 ## Update (2026-12-27, a picture request starts from the previous picture)
 
 `src/agent/images.c`, `from`/`strength`/`seed` in `Render`, recipe in the PNG, `/image`, desktop follow-up; details in `docs/render.md`. Checked
@@ -140,7 +205,7 @@ Review before the merge (2026-12-13), looking for anything that runs with specul
   (no difference beyond the drift between rounds). After the fixes, with `KATANA_SPEC_FREEZE=1`: `KATANA_SPEC_TEST=4`
   (copy, 64 tokens) and `KATANA_DRAFT=1` (edit, 96 tokens) give the same tokens as with it off. Not run: Qwen3.6,
   prefix save/load, snapshots, the agent, `gpu_suspend`, the ARM build.
-- Open, only with speculation on (not fixed):
+- Open, only with speculation on (not fixed at the time; fixed on 2026-12-27, see that entry; compiled, not run):
   - Stale aliases: `q4s_build`/`qns_build` notice that the temporary slots were recreated by comparing the `VkBuffer`
     handles. A driver may hand the same handle value to the new buffer, and then the old aliases (bound to freed memory)
     would be used. Needs a generation counter bumped wherever `vkbm.tg`/`vkbm.td` are created.
