@@ -225,14 +225,14 @@ static void gp_ground_any(const GpShape *a, GpX xa, const GpShape *b, GpX xb, do
 }
 /* contatos de a com b; normais de a para b */
 static void gp_collide(const GpShape *a, GpX xa, const GpShape *b, GpX xb, double margin, GpMans *out) {
-    const int from = out->n; const GpShape *p = a, *q = b; GpX xp = xa, xq = xb; int flip = 0;
+    const int from = out->n; const GpShape *p = a, *q = b; GpX xj = xa, xk = xb; int flip = 0;
     if (a->type == GP_OUTSIDE || b->type == GP_OUTSIDE) { GpMan m; memset(&m, 0, sizeof m); if (gp_outside && gp_outside(a, xa, b, xb, margin, &m) && m.np > 0 && m.np <= 4) *gp_man(out, 0, m.n) = m; return; }
-    if (b->type > a->type) { p = b; q = a; xp = xb; xq = xa; flip = 1; }      /* p e o tipo de numero maior */
-    if (p->type == GP_ROUND) gp_round_round(p, xp, q, xq, margin, out);
-    else if (p->type == GP_HULL) { if (q->type == GP_ROUND) gp_hull_round(p->hull, xp, q, xq, margin, out); else gp_hull_hull(p->hull, xp, q->hull, xq, margin, out); }
+    if (b->type > a->type) { p = b; q = a; xj = xb; xk = xa; flip = 1; }      /* p e o tipo de numero maior */
+    if (p->type == GP_ROUND) gp_round_round(p, xj, q, xk, margin, out);
+    else if (p->type == GP_HULL) { if (q->type == GP_ROUND) gp_hull_round(p->hull, xj, q, xk, margin, out); else gp_hull_hull(p->hull, xj, q->hull, xk, margin, out); }
     else if (q->type > GP_HULL) return;
-    else if (p->type == GP_PLANE) gp_plane_any(xp, q, xq, margin, out);
-    else gp_ground_any(p, xp, q, xq, margin, out);
+    else if (p->type == GP_PLANE) gp_plane_any(xj, q, xk, margin, out);
+    else gp_ground_any(p, xj, q, xk, margin, out);
     if (flip) for (int i = from; i < out->n; i++) out->m[i].n = gp_neg(out->m[i].n);
 }
 /* raio contra uma forma: origem o, direcao unitaria d, ate t. 1 = acertou, com t e a normal */
