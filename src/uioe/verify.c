@@ -27,10 +27,15 @@ static int uv_load(UioeCtx *cx, const char *rel) {
 #else
     cx->vmtime = (int64_t)st.st_mtim.tv_sec * 1000000000ll + st.st_mtim.tv_nsec;
 #endif
-    if (!S_ISREG(st.st_mode) || st.st_size > (8 << 20)) { cx->vok = -1; return -1; }
-    FILE *f = fopen(full, "rb"); if (!f) { cx->vok = -1; return -1; }
-    cx->vbuf = (char *)malloc((size_t)st.st_size + 1);
-    const size_t got = cx->vbuf ? fread(cx->vbuf, 1, (size_t)st.st_size, f) : 0; fclose(f);
+    const int doc = dt_kind(rel) != DT_NONE;      /* PDF e escritorio: a linha e a do texto extraido (agent/doctext.c), o mesmo da busca e do Read */
+    if (!S_ISREG(st.st_mode) || (!doc && st.st_size > (8 << 20))) { cx->vok = -1; return -1; }
+    size_t got = 0;
+    if (doc) cx->vbuf = dt_load(full, &got, NULL, 0, 0);
+    else {
+        FILE *f = fopen(full, "rb"); if (!f) { cx->vok = -1; return -1; }
+        cx->vbuf = (char *)malloc((size_t)st.st_size + 1);
+        got = cx->vbuf ? fread(cx->vbuf, 1, (size_t)st.st_size, f) : 0; fclose(f);
+    }
     if (!cx->vbuf) { cx->vok = -1; return -1; }
     cx->vn = got; cx->vbuf[got] = 0;
     int nl = 1; for (size_t i = 0; i < got; i++) if (cx->vbuf[i] == '\n') nl++;

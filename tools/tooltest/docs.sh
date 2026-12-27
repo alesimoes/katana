@@ -5,6 +5,7 @@
 # Parte 1, so palavras (KATANA_EMBED=0). Parte 2, palavras e vetores, com sinonimos e parafrase: so roda se houver o modelo de
 # embeddings (embeddinggemma-2, na CPU; KATANA_MODELS aponta a pasta dos modelos); sem ele a parte 2 e pulada e o teste diz isso.
 # Uso: sh tools/tooltest/docs.sh ./katana
+HERE=$(cd "$(dirname "$0")" && pwd)
 K=${1:?usage: docs.sh /path/to/katana}
 case $K in /*) ;; *) K=$(pwd)/$K ;; esac
 export KATANA_LOG=${KATANA_LOG:-$(mktemp)}
@@ -95,9 +96,40 @@ mkdir -p "$T/proj"; printf 'all:\n\tcc main.c\n' > "$T/proj/Makefile"; printf 'i
 o=$( (cd "$T/proj" && "$K" uioe plan "how long is a backup copy kept?" --no-trace 2>/dev/null) )
 no "palavras: projeto de codigo nao vira o tipo docs" "kind docs" "$o"
 
+# ---------------- PDF e arquivos de escritorio: busca, Read e a fachada no Find ----------------
+export KATANA_EMBED=0
+if command -v python3 >/dev/null 2>&1; then
+    D=$T/office; mkdir -p "$D"
+    python3 -I "$HERE/mkdocs.py" "$D"
+    o=$(ask "how long may visitors park in the north garage?")
+    has "docx: trecho e secao" "parking.docx:3 passage under \"Parking policy\"" "$o"
+    has "docx: texto com entidade" "three hours & must register" "$o"
+    o=$(ask "where is the assembly point of the fire safety manual?")
+    has "pdf: trecho e pagina" "safety.pdf:" "$o"
+    has "pdf: palavras separadas por ajuste do TJ" "assembly point is the fountain" "$o"
+    o=$(ask "who approved the forklift purchase?")
+    has "pptx: trecho e slide" "passage under \"Slide 2\"" "$o"
+    o=$(ask "which value is listed for the parking badge and the cafeteria voucher?")
+    has "xlsx: linha da planilha" "Parking badge | 45" "$o"
+    o=$(ask "is photography forbidden inside the laboratory?")
+    has "odt: trecho e titulo" "visitors.odt:" "$o"
+    r=$( (cd "$D" && "$K" tool Read '{"file_path":"parking.docx"}' 2>/dev/null) )
+    has "Read: docx numerado" "# Parking policy" "$r"
+    has "Read: tabela do docx" "B12 | Finance team" "$r"
+    r=$( (cd "$D" && "$K" tool Read '{"file_path":"safety.pdf","pages":"2"}' 2>/dev/null) )
+    has "Read: pagina 2 do PDF" "Extinguishers are inspected" "$r"
+    no "Read: so a pagina pedida" "assembly point" "$r"
+    r=$( (cd "$D" && "$K" tool Find '{"query":"forklift purchase"}' 2>/dev/null) )
+    has "fachada: o Find em pasta de documentos traz o trecho e a fonte" "plan.pptx:" "$r"
+    has "fachada: o texto do trecho" "approved by the board" "$r"
+else
+    echo "skip PDF e escritorio (python3 ausente)"
+fi
+
 # ---------------- parte 2: palavras e vetores ----------------
 if [ -f "$MODELS/embeddinggemma-2/embeddinggemma-2-q8_0.gguf" ] || [ -f "$MODELS/embeddinggemma-2/embeddinggemma-2-f32.gguf" ]; then
     export KATANA_EMBED=1 KATANA_MODELS="$MODELS"
+    D=$T/docs
     o=$(ask "What is the cap on lodging costs per evening?")
     has "vetores: parafrase (lodging = hotel)" "notes/travel.rst:4 passage under \"Travel expenses\"" "$o"
     cites "vetores: linha do hotel" "180 euros per night" "$o"

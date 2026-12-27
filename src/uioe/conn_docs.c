@@ -1,7 +1,9 @@
 /* ---------- uioe/conn_docs.c: docs.search, a busca em documentos (docs/uioe.md 3.8.7, plano N4) ----------
  * Pergunta sobre uma pasta de documentos -> os trechos que respondem, com arquivo, linha e secao. Sem modelo grande e sem biblioteca:
- *   1. arquivos: .md .markdown .txt .rst .adoc .html .htm .xhtml em qualquer subpasta da raiz (a raiz, docs/ e os README primeiro),
- *      ate UD_MAXFILES arquivos e UD_MAXBYTES bytes; segredos (uioe_secret_path) nunca sao lidos
+ *   1. arquivos: .md .markdown .txt .rst .adoc .html .htm .xhtml e .pdf .docx .xlsx .pptx .odt .ods .odp em qualquer subpasta da raiz
+ *      (a raiz, docs/ e os README primeiro), ate UD_MAXFILES arquivos e UD_MAXBYTES bytes de texto; segredos (uioe_secret_path) nunca sao lidos.
+ *      PDF e escritorio passam por agent/doctext.c (a linha citada e a do texto extraido, a mesma que o Read mostra); passado o prazo do
+ *      conector, so entram os que ja estao no cache
  *   2. texto: markdown e texto como estao; HTML sem marcas, sem script/style e com as entidades comuns; as quebras de linha ficam onde
  *      estavam, entao a linha do texto limpo e a linha do arquivo
  *   3. pedacos: paragrafos (linhas entre linhas vazias) dentro de uma secao, no maximo UD_PLINES linhas; cada pedaco guarda o caminho dos
@@ -27,12 +29,12 @@
 typedef struct { int file, l0, l1; char head[160]; char *text; int nw; } UdChunk;
 typedef struct { char *raw, *clean; size_t *rl, *cl; int nl, html; } UdFile;
 
-static int ud_doc_ext(const char *name) {       /* 0 nao e documento, 1 texto/markdown, 2 HTML */
+static int ud_doc_ext(const char *name) {       /* 0 nao e documento, 1 texto/markdown, 2 HTML, 3 PDF ou escritorio */
     const char *dot = strrchr(name, '.'); if (!dot) return 0;
     static const char *const tx[] = {".md", ".markdown", ".txt", ".rst", ".adoc", NULL}, *const ht[] = {".html", ".htm", ".xhtml", NULL};
     for (int i = 0; tx[i]; i++) if (!strcasecmp(dot, tx[i])) return 1;
     for (int i = 0; ht[i]; i++) if (!strcasecmp(dot, ht[i])) return 2;
-    return 0;
+    return dt_kind(name) ? 3 : 0;
 }
 static const char *const g_ud_stop[] = {"the", "and", "for", "are", "was", "were", "what", "when", "where", "which", "who", "whom", "how", "does", "did", "can", "could", "should", "would", "will",
     "this", "that", "these", "those", "with", "from", "about", "into", "there", "their", "they", "them", "have", "has", "had", "you", "your", "our", "any", "all", "not", "but", "its", "his", "her",
@@ -192,7 +194,8 @@ static int cf_docs(UioeCtx *cx, const UioeCall *q, UioeResult *r) {
     const char *qtext = q->arg2[0] ? q->arg2 : q->arg;
     if (!Q.nq) { r->status = UR_EMPTY; snprintf(r->limits, sizeof r->limits, "no informative term to look for"); snprintf(r->notfound, sizeof r->notfound, "no term to search the documents for"); return r->status; }
     if (uf_root_is_home(cx->root)) { r->status = UR_UNAVAILABLE; snprintf(r->note, sizeof r->note, "the scope is the home folder, not a folder of documents"); snprintf(r->limits, sizeof r->limits, "not searched: scope is the home folder"); return r->status; }
-    UfList L = {0}; L.t_end = now_sec() + (q->deadline_ms > 0 ? q->deadline_ms : 400) / 2000.0;
+    UfList L = {0}; L.t_end = now_sec() + (q->deadline_ms > 0 ? q->deadline_ms : 400) / 2000.0; L.docs = 1;
+    int nunread = 0, nlate = 0;      /* documentos sem texto (cifrado, so imagem) e os que ficaram para depois do prazo */
     uf_walk(&L, cx->root, "", 0, ud_keep, NULL);
     qsort(L.p, (size_t)L.n, sizeof *L.p, ud_cmp);
     if (L.n > UD_MAXFILES) { for (int i = UD_MAXFILES; i < L.n; i++) free(L.p[i]); L.n = UD_MAXFILES; L.full = 1; }
@@ -201,7 +204,13 @@ static int cf_docs(UioeCtx *cx, const UioeCall *q, UioeResult *r) {
     for (int i = 0; i < L.n; i++) {
         char full[8600]; snprintf(full, sizeof full, "%s/%s", cx->root, L.p[i]); size_t n = 0;
         if (bytes > UD_MAXBYTES) { L.full = 1; break; }
-        char *b = uf_slurp(full, &n); if (!b) continue;
+        char *b;
+        if (ud_doc_ext(L.p[i]) == 3) {
+            char why[120] = ""; const int late = !cx->det && (now_sec() - T0) * 1000.0 > (q->deadline_ms > 0 ? q->deadline_ms : 400);
+            b = dt_load(full, &n, why, sizeof why, late);
+            if (!b) { if (late && !why[0]) { nlate++; L.full = 1; } else nunread++; continue; }
+        } else b = uf_slurp(full, &n);
+        if (!b) continue;
         bytes += n; nfile++;
         UdFile *f = &F[i]; f->raw = b; f->html = ud_doc_ext(L.p[i]) == 2;
         f->clean = f->html ? ud_html_text(b, n) : b; if (!f->clean) { f->clean = b; f->html = 0; }
@@ -357,8 +366,11 @@ static int cf_docs(UioeCtx *cx, const UioeCall *q, UioeResult *r) {
     char vnote[200];
     if (vecon) snprintf(vnote, sizeof vnote, "vectors: %d of %d passage(s) embedded in time%s", nvec, nc, nvec < nvtry || nc > UD_VECMAX ? " (the cache fills on later questions)" : "");
     else snprintf(vnote, sizeof vnote, "vectors off (%s)", getenv("KATANA_EMBED") && !strcmp(getenv("KATANA_EMBED"), "0") ? "KATANA_EMBED=0" : "no embedding model");
-    snprintf(r->limits, sizeof r->limits, "%d document(s), %d passage(s) (markdown, text, rst, asciidoc and HTML; PDF and office files are not read); words: BM25 with headings and file names; %s%s",
-             nfile, nc, vnote, L.full ? "; the walk stopped at its limit" : "");
+    char dnote[160] = ""; size_t dl = 0;
+    if (nunread) dl += (size_t)snprintf(dnote, sizeof dnote, "; %d PDF/office file(s) with no readable text (encrypted, scanned or damaged)", nunread);
+    if (nlate) snprintf(dnote + dl, sizeof dnote - dl, "; %d PDF/office file(s) not read in time (the next question has more of them)", nlate);
+    snprintf(r->limits, sizeof r->limits, "%d document(s), %d passage(s) (markdown, text, HTML, PDF and office files); words: BM25 with headings and file names; %s%s%s",
+             nfile, nc, vnote, L.full ? "; the walk stopped at its limit" : "", dnote);
     r->total = nf; r->status = r->nnode ? (L.full ? UR_PARTIAL : UR_OK) : UR_EMPTY;
     if (!r->nnode) snprintf(r->notfound, sizeof r->notfound, "no passage matches the question (%d document(s), %d passage(s) read)", nfile, nc);
     for (int i = 0; i < nc; i++) free(C[i].text);
