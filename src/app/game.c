@@ -1,5 +1,6 @@
 /* ---------- katana game: esqueleto, verificacao e arte de jogos (docs/games.md) ----------
  *   game new <pasta> [--title T] [--engine NOME]   grava o esqueleto (navegador: embutido, data/game/web; outro motor: o plugin dele)
+ *   game new <pasta> --mechanics X                X = game.json ou texto livre: jogo com as mecanicas prontas de src/studio/game
  *   game check <pasta>                             roda o jogo sem tela e devolve TEXTO: erros, quadros, tamanho do canvas, pontos desenhados
  *   game sprite / game sheet                       imagem gerada -> sprite transparente de tamanho fixo -> folha de sprites
  *   game engines / game setup                      o que ha na maquina; instala a skill game-new e os plugins na pasta pessoal
@@ -436,14 +437,15 @@ static int gm_new_web(const char *dir, const char *title) {
     return 0;
 }
 static int gm_new(int argc, char **argv) {
-    const char *dir = NULL, *title = NULL, *engine = "web";
+    const char *dir = NULL, *title = NULL, *engine = "web", *mech = NULL;
     for (int i = 0; i < argc; i++) {
         if (!strcmp(argv[i], "--title") && i + 1 < argc) title = argv[++i];
         else if (!strcmp(argv[i], "--engine") && i + 1 < argc) engine = argv[++i];
+        else if (!strcmp(argv[i], "--mechanics") && i + 1 < argc) mech = argv[++i];
         else if (argv[i][0] == '-' || dir) { fprintf(stderr, "error: unexpected argument %s\n", argv[i]); return 2; }
         else dir = argv[i];
     }
-    if (!dir) { fprintf(stderr, "usage: katana game new <folder> [--title TEXT] [--engine NAME]\n"); return 2; }
+    if (!dir) { fprintf(stderr, "usage: katana game new <folder> [--title TEXT] [--engine NAME] [--mechanics WHAT]\n"); return 2; }
     char base[4200], tt[80]; snprintf(base, sizeof base, "%s", dir);
     { size_t l = strlen(base); while (l > 1 && base[l - 1] == '/') base[--l] = 0; }
     if (!title) { char rp[4200]; const char *n = realpath(base, rp) ? rp : base; const char *s = strrchr(n, '/'); title = s && s[1] ? s + 1 : n; }
@@ -451,6 +453,13 @@ static int gm_new(int argc, char **argv) {
     while (k && ((unsigned char)tt[k - 1] & 0xC0) == 0x80 && *title && strlen(title) > sizeof tt - 1) k--;      /* corte no meio de um caractere UTF-8 */
     tt[k] = 0;
     if (!tt[0]) snprintf(tt, sizeof tt, "Game");
+    if (mech) {      /* modulo opcional (studio/game/all.c): o nucleo so conhece o GAME_MECHANICS que ele define */
+#ifdef GAME_MECHANICS
+        return GAME_MECHANICS(base, tt, engine, mech);
+#else
+        fprintf(stderr, "error: the game mechanics module is not in this build\n"); return 2;
+#endif
+    }
     if (!strcmp(engine, "web")) return gm_new_web(base, tt);
     static GamePlug v[16]; const int n = gm_plugins(v, 16);
     for (int i = 0; i < n; i++) if (!strcmp(v[i].name, engine)) { char *av[] = {base, (char *)"--title", tt}; return gm_plug_exec(&v[i], "new", 3, av); }
@@ -646,6 +655,7 @@ static int gm_setup(void) {
 
 static int gm_usage(FILE *f, int rc) {
     fprintf(f, "katana game new <folder> [--title TEXT] [--engine NAME]   a small game that already runs, with its KATANA.md and tests\n"
+               "      --mechanics WHAT   start from ready mechanics (web or godot): a game.json, or words such as \"dungeon with quests and a shop\"\n"
                "katana game check <folder> [--shot FILE] [--timeout S] [--url URL]   run the game without a screen and report as text; exit code 0 = ok\n"
                "katana game run|shot|script <folder> ...   engine projects only: run a scene, take a picture, run an editor script (the plugin's README)\n"
                "katana game sprite <image> --out <sprite.png> [--size 64]   remove the background, crop and fit to a fixed size\n"

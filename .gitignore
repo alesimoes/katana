@@ -28,6 +28,7 @@ src/studio/view/page.inc
 tools/viewtest/viewtest
 tools/viewtest/json.inc
 tools/viewtest/fuzz.*
+src/studio/game/files.inc
 katana-dev
 katana-dev2
 katana-dev3
