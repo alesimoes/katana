@@ -226,7 +226,11 @@ static const char KATANA_CHANGES[] = "";
 #include "app/forge.c"                 /* katana codebench forge: tarefas novas por mutacao e reescrita das existentes */
 #include "app/update.c"                /* katana update: compila, confere e troca o programa instalado */
 #include "app/specialize.c"            /* katana specialize: versoes especialistas (teacher, tools, code) de ponta a ponta */
+#ifndef _WIN32
 #include "app/curriculum.c"            /* katana curriculum: as convencoes (KATANA.md, skills, MCP) viram dados de treino */
+#else                                  /* os geradores de cenario usam fork, bash e links: so Linux */
+static int curriculum_main(int argc, char **argv) { (void)argc; (void)argv; fprintf(stderr, "katana curriculum: ainda nao disponivel no Windows\n"); return 1; }
+#endif
 #include "app/catalog.c"               /* maquina, catalogo de modelos e download (hw, catalog, pull) */
 #include "app/launch.c"                /* katana sem subcomando: console na pasta atual, headless (-p), install, adopt */
 #include "app/deeptest.c"              /* katana selftest --deep: caminhos, estado, contexto longo, precisao */

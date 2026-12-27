@@ -18,7 +18,9 @@ static int g_agent_pos, g_ctx_lost;
 static void sub_say(const char *fmt, ...) {
     char b[400]; va_list ap; va_start(ap, fmt); vsnprintf(b, sizeof b, fmt, ap); va_end(ap);
     fprintf(stderr, "%s[subagente: %s]%s\n", CE(C_DIM), b, CE(C_RESET));
+#ifndef _WIN32
     if (getenv("KATANA_UI")) { const size_t l = strlen(b); b[l] = '\n'; g_ui_live = 1; ui_live(b, l + 1); g_ui_live = 0; }
+#endif
 }
 
 static void tool_delegate(const char *js, const char *end, char *out, size_t cap) {
