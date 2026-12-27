@@ -14,7 +14,7 @@ Open on top of the table:
 |---|---|
 | Cold-expert deferral changes the output and is already on | decided on 2026-12-07 by speed: defer all stays the default (`comparisons.md` section 19). Still open: defer all against exact on the 41 newer tasks, with enough repeats to beat the run-to-run variation |
 | Training a `.kspec` that passes the task gate | a spec trained on the production prompt passes `katana codebench gate` (`specialization.md`) |
-| Hand-written conversation marks left in some agent and API paths | they go through the dialect (`handoff.md`) |
+| Hand-written conversation marks left in some agent and API paths | **done 2026-12-27** (`dialect.md`): results, past answers and calls use the template's marks; not run with a real model |
 
 ## Now (2026-12-03): close the loop
 

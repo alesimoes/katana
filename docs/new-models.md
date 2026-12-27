@@ -405,7 +405,8 @@ Measured with `katana q4gpu`: 32.0 -> 17.8 ms per token on the card; card vs CPU
   `KATANA_THINK=0` answers directly.
 - Pre-tokenizer (fixed 2026-12-09): `PRE_QWEN4` = `qwen35` split regex, no NFC, `ignore_merges` on. Against the
   official tokenizer on 1701 cases: legacy 1200, `qwen35` with NFC 1591, this mapping 1701/1701. `toktest`: APROVADO.
-- Pending: native Qwen4 tool-result layout (`<tool_response>`) vs what the agent sends was not checked in agent use.
+- Tool results use the native layout since 2026-12-27: one `<|im_start|>tool` turn per result, no `<tool_response>`
+  (`dialect.md`); not yet run in agent use with the real model.
 - Images/video: `rope.dimension_sections = [11, 11, 10, 0]` (3-axis RoPE) and `ple.image_token_id = 248056` are read
   as text-only (all axes share the position, which is the same as plain RoPE for text). No vision projector, no MTP.
 

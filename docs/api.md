@@ -104,7 +104,7 @@ A model whose template has no tool call form answers 400 when the request carrie
 
 The result text is marked as external data with the tool name (the same marks katana's agent uses) and special marks
 inside it are broken, so a result cannot close its turn or forge a call. The envelope around it is the template's.
-On Qwen4 this differs from katana's own agent, which still writes `<tool_response>` tags inside its tool turn.
+The agent writes the same envelope (`src/agent/turns.c`, cut from the template).
 
 Request:
 

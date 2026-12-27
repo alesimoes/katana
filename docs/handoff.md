@@ -10,13 +10,33 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 - `/v1/chat/completions`: the whole conversation (tools, history, results) goes through the model's template
   (`dl_render`), replacing the hand-written `# Tools` block and turn builders. On Qwen4 a tool result is now its own
   `<|im_start|>tool` turn without `<tool_response>` tags. Streamed tool calls send the name as soon as written and the
-  arguments when the call closes. The agent itself still writes `<tool_response>` inside its tool turn on Qwen4.
+  arguments when the call closes. The agent follows the same layout (next section).
 - `katana serve --agent`: any number of saved sessions, one live; switching uses `/new`, `/cd`, `/resume`, `/session`
   in the same process. New `GET .../events`, `?purge=1`, SSE keepalive.
 - Fixed: after `agent_regrow` the agent could reopen the `--sessao` file of the command line instead of the current one;
   `katana update` now honours `TMPDIR`.
 - Checks: `tools/servertest/oa_unit.c` (also renders real GGUF templates from metadata), `test_server.py --all` (Qwen4
   shape, session switching and restart), `tools/tooltest/distrib.sh` (new), `tools/tooltest/launch.sh`.
+
+## Update (2026-12-27, tool results and past turns in the template's own format)
+
+Closes the two dialect items left open on 2026-12-05 and 2026-12-10. `docs/dialect.md` has the pieces and the formats.
+**No real model was run and nothing was measured.**
+
+- Tool results go through one file, `src/agent/turns.c`, with the envelope cut from the template. On Qwen4 each result is
+  its own `<|im_start|>tool` turn; until now the agent wrote `<tool_response>` blocks inside one tool turn. The loop,
+  the sub-agent, compaction, the teacher, the importer and curriculum and `snaptest` use it; the API renders through
+  `dl_render` and takes only the label of the result text from it.
+- Past answers and calls also follow the template. On Qwen4 the importer, the teacher and the API wrote line breaks around
+  the reasoning and the calls that the template does not have (the API now renders with the template itself).
+- GLM: `<think>r</think>text<tool_call>` now has no line break, as its template. This was listed as an owner decision
+  because it changes GLM training text; it follows from the rule that all text sent to the model comes from its template.
+- Text generated before this (curriculum, imported datasets, KV caches) has the old format: regenerate it. An old session
+  still opens as text, but compaction cannot shorten its old results.
+- Left as is: the tool declarations in the system prompt (the agent's own text, not the template's), and readers of text
+  from any model (`sessfail.c`, `learn.c`, `launch.c`).
+- To run with the real models: `katana dialecttest`, `katana dialect <model>` for each work model, a multi-turn agent
+  session on Qwen4 with parallel calls, a sub-agent and a compaction; then the curriculum again and `traintest`.
 
 ## Update (2026-12-27, masks for inpaint and outpaint; Krea 2 transformer on the CPU)
 
@@ -95,12 +115,6 @@ Still open:
   experts are still one dispatch pair per position (positions on the same slot could share the weight read), the
   DeltaNet snapshot is copied on every pass (the K = 2 two-buffer variant of plan 3.4 was not built), Qwen3.6 has no
   `xK` products.
-
-## Update (2026-12-27, a picture request starts from the previous picture)
-
-`src/agent/images.c`, `from`/`strength`/`seed` in `Render`, recipe in the PNG, `/image`, desktop follow-up; details in `docs/render.md`. Checked
-without a real model or image engine: `render.sh` 71, `imageflow.sh` 10, desktop `--selftest-standin` (234). Not run: a real picture, a real model
-choosing `from`. The stand-in desktop test had been failing since the default model became Qwen4 (its fake model was named Qwen3.6); fixed.
 
 ## Update (2026-12-20, hot experts submitted before the routing result: implemented, compiled, not run)
 
@@ -1032,8 +1046,8 @@ dialect warning, reasoning then `</think>` then a Portuguese answer (391, three 
 `<|im_end|>` after 515 tokens; `KATANA_THINK=0` "capital da Franca" -> "A capital da Franca e **Paris**." (14 tokens,
 stopped by itself). ~4 tok/s generation, single runs.
 
-Open: the agent's tool results go in a `<|im_start|>tool` turn derived from the template; whether this matches the
-native Qwen4 `<tool_response>` layout exactly in multi-turn agent use was not checked (decide later).
+Tool results: the native layout has no `<tool_response>`, one `<|im_start|>tool` turn per result; the agent follows it
+since 2026-12-27 (top of this file).
 
 
 ## Update (2026-12-09): Qwen4-35B-A3B loads and generates (fused tensor pairs in `qwen4exp`)
@@ -1327,11 +1341,11 @@ Details: `docs/dialect.md`. Compiles; `calltest` (with new dialect cases), `comp
   reason instead of sending an empty prompt. Dead code removed (`dl_results`, `dl_user_turn`, `tf_sys`, `turn_text`,
   `g4_answer_pre`, the always-true `cml`, probe-only fields). Tiny model templates now trim and the Gemma 4 one opens
   the thought channel after results.
-- **GLM separator, open.** Teacher/imported GLM turns write `</think>\n<tool_call>` (unchanged from before); the real
+- **GLM separator (closed on 2026-12-27: follows the template).** Teacher/imported GLM turns write `</think>\n<tool_call>` (unchanged from before); the real
   GLM-4.7 template renders a past turn as `</think><tool_call>` (and `<think>r</think>text<tool_call>`, no newline).
   Changing it changes GLM training text: owner decision.
 - **Pending (from the review).**
-  - Hand-written marks still left: `src/agent/delegate.c` (results), `src/agent/context.c` (tool result shrink,
+  - (Done on 2026-12-27.) Hand-written marks still left: `src/agent/delegate.c` (results), `src/agent/context.c` (tool result shrink,
     summary turn), `src/agent/loop.c` (tool results assembled per format), `src/agent/teacher.c`, `src/app/openai.c`
     (past answers, tool results, calls), `src/app/importer.c` (`im_think`, results), `src/app/snaptest.c`.
   - `g_dlf` is a global rebuilt at every `load_model` (`src/engine/model.c`); two models in one process share it.

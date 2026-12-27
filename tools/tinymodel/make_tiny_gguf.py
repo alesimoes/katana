@@ -335,7 +335,7 @@ TEMPLATES = {
         "{% endfor %}</function>\n</tool_call>{% endfor %}{% endif %}<|im_end|>\n"
         "{% elif m.role == 'tool' %}<|im_start|>tool\n{{ m.content }}\n<|im_end|>\n{% endif %}{% endfor %}"
         "{% if add_generation_prompt %}<|im_start|>assistant\n"
-        "{% if enable_thinking is defined and not enable_thinking %}<think></think>{% else %}<think>\n{% endif %}{% endif %}"),
+        "{% if enable_thinking is defined and not enable_thinking %}<think></think>{% else %}<think>{% endif %}{% endif %}"),
     # Gemma 4: chamadas <|tool_call>call:nome{..}<tool_call|>, resultados dentro do turno do modelo, canal de raciocinio
     "gemma4": (
         "{% if messages[0].role == 'system' or tools or enable_thinking %}<|turn>system\n"
