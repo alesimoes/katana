@@ -14,16 +14,42 @@
  *   - ct_symbols, depois de sym_tool_run: uioe_facade_symbols_trace(action, name, file, out). Symbols mantem o seu formato byte a byte (4.6.6).
  * Casos em que devolve 0 de proposito (o Find de hoje responde, com o seu proprio NOT FOUND e limites): modo diferente de full; `pre` nao vazio (o filtro
  * por subpasta ainda nao existe na recuperacao); dominio diferente de codigo e arquivos; recuperacao que nao rodou; decisao diferente de G4 (pacote);
- * nada verificado para dizer; erro interno. Sem porta de confianca: o modelo pediu, entao um pacote com apoio verificado basta. */
+ * nada verificado para dizer; erro interno. Sem porta de confianca: o modelo pediu, entao um pacote com apoio verificado basta.
+ *
+ * FACHADA DE DOCUMENTOS (N4): quando o Find aponta para uma pasta so de documentos (ui_docs_folder e nenhum arquivo de codigo), ela
+ * responde tambem no modo `pack` (o padrao): o pedido e tratado como pergunta sobre documentos (docs.search, o mesmo motor do bloco) e basta um
+ * trecho relido no arquivo, sem exigir G4. Um `pre` que e pasta de documentos vale como a raiz. KATANA_DOCS_FACADE=0 desliga. */
 static UioeSession *uioe_session_new(void);      /* cli.c, mais adiante */
 
 static UioeSession *uf_session(void) { if (!g_uioe_tool_sess) g_uioe_tool_sess = uioe_session_new(); return g_uioe_tool_sess; }
 
+/* a pasta so tem documentos? Mais estrito que ui_docs_folder: um arquivo de codigo ate 3 niveis (ou mais de 400 entradas, sem como saber)
+   deixa o Find de sempre responder, que sabe de simbolos e referencias */
+static int uf_has_code(const char *dir, int depth, int *seen) {
+    DIR *d = opendir(dir); if (!d) return 0;
+    int code = 0; struct dirent *e;
+    while (!code && (e = readdir(d))) {
+        if (e->d_name[0] == '.') continue;
+        if (++*seen > 400) { code = 1; break; }
+        char p[2400]; snprintf(p, sizeof p, "%.1100s/%.255s", dir, e->d_name);
+        struct stat st; if (stat(p, &st) != 0) continue;
+        if (S_ISDIR(st.st_mode)) { if (depth < 3 && !sf_skip_dir(e->d_name)) code = uf_has_code(p, depth + 1, seen); continue; }
+        const char *dot = strrchr(e->d_name, '.'); if (!dot) continue;
+        static const char *const ext[] = {".c", ".h", ".cpp", ".hpp", ".cc", ".cs", ".js", ".mjs", ".cjs", ".jsx", ".ts", ".tsx", ".py", ".rs", ".go", ".java", ".kt", ".rb", ".php", ".swift", ".scala", ".lua", ".dart", ".sh", ".sql", ".qml", NULL};
+        for (int i = 0; ext[i] && !code; i++) code = !strcasecmp(dot, ext[i]);
+    }
+    closedir(d); return code;
+}
+
 static int uioe_facade_find(const char *query, const char *root, const char *pre, int lim, char *out, size_t cap) {
     (void)lim;
-    if (uioe_mode() != UIOE_FULL || !query || !*query || (pre && *pre) || cap < 400) return 0;
+    if (uioe_mode() == UIOE_OFF || !query || !*query || cap < 400) return 0;
+    char droot[4600]; snprintf(droot, sizeof droot, "%s%s%s", root, pre && *pre ? "/" : "", pre && *pre ? pre : "");
+    const char *off = getenv("KATANA_DOCS_FACADE");
+    const int docs = !(off && !strcmp(off, "0")) && strlen(droot) < 1090 && !uf_root_is_home(droot) && ui_docs_folder(droot) && !uf_has_code(droot, 0, &(int){0});
+    if (!docs && (uioe_mode() != UIOE_FULL || (pre && *pre))) return 0;
     UioeSession *s = uf_session(); if (!s) return 0;
-    UioeCtx cx; uioe_ctx_init(&cx, s, root); cx.record = 0; cx.tool_form = 1;
+    UioeCtx cx; uioe_ctx_init(&cx, s, docs ? droot : root); cx.record = 0; cx.tool_form = 1;
     cx.deadline_ms = uioe_env_int("KATANA_UIOE_TOOL_MS", 1500, 20, 20000);
     const double T0 = now_sec(); int ok = 0; char why[300] = "";
     char *block = (char *)malloc(16384); UioeRequest *r = s->cur; UioePackStats st; memset(&st, 0, sizeof st);
@@ -33,13 +59,20 @@ static int uioe_facade_find(const char *query, const char *root, const char *pre
     r->id = uioe_new_id(s);
     uioe_interpret(&cx, text, &r->ask);
     uioe_classify(&cx, &r->ask, &r->cls);
+    if (docs) {      /* a consulta do Find sobre documentos costuma ser duas palavras: o tipo e o da pasta, nao o da frase */
+        r->cls.kind = UI_DOCS; r->cls.domain[0] = UD_FILES; r->cls.ndomain = 1; r->cls.retrieve = 1;
+        snprintf(r->ask.root, sizeof r->ask.root, "%.1090s", droot);
+    }
     snprintf(cx.root, sizeof cx.root, "%s", r->ask.root);
     uioe_route(&cx, &r->ask, &r->cls, &r->route);
     uioe_orchestrate(&cx, &r->ask, &r->cls, &r->route, &r->rc);
     const UioeRecall *rc = &r->rc;
+    int passage = 0;
+    if (docs && rc->g) for (int i = 0; i < rc->g->nn && !passage; i++) { const UioeNode *n = &rc->g->n[i]; passage = n->kind == UN_DOCLINE && !n->dropped && !strcmp(n->cls, "passage") && (n->ver == UV_OK || n->ver == UV_MOVED) && n->conf >= 66; }
     if (!rc->ran || !rc->g) snprintf(why, sizeof why, "retrieval did not run (%s)", rc->decision_note);
     else if (r->cls.domain[0] != UD_CODE && r->cls.domain[0] != UD_FILES) snprintf(why, sizeof why, "domain %s has no connector in this build", g_uioe_domname[r->cls.domain[0]]);
-    else if (rc->decision != UG_PACKET) snprintf(why, sizeof why, "not G4 (%s): the Find of today answers", rc->decision_note);
+    else if (docs && !passage) snprintf(why, sizeof why, "no document passage matches: the Find of today answers");
+    else if (!docs && rc->decision != UG_PACKET) snprintf(why, sizeof why, "not G4 (%s): the Find of today answers", rc->decision_note);
     else {
         const size_t n = ctxb_build(&cx, r, &g_uioe_target_qwen, 0, block, 16384, &st);
         if (!n) snprintf(why, sizeof why, "the Context Builder made nothing: %s", st.why);

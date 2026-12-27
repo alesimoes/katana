@@ -44,6 +44,7 @@
 #include <ws2tcpip.h>                 /* inet_pton, socklen_t (servidor) */
 #include <windows.h>
 #include <shellapi.h>
+#include "wincompat.h"
 #else
 #include <sys/mman.h>
 #include <sys/stat.h>
@@ -91,6 +92,8 @@
 #include "vk/shaders/att_isel.h"
 #include "vk/shaders/att_isel_sc.h"
 #include "vk/shaders/att_isel_pk.h"
+#include "vk/shaders/att_isel_rk.h"
+#include "vk/shaders/att_isel_ou.h"
 #include "vk/shaders/q4mv.h"
 #include "vk/shaders/q4mv_x2.h"
 #include "vk/shaders/q4mv_x3.h"

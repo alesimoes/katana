@@ -3,9 +3,9 @@
 A small local coding benchmark for the katana agent. It exists to answer one question with numbers: does a change
 (a model, a prompt, a sampling preset, an adapter) make the agent solve more real coding tasks?
 
-- 132 tasks in `tasks/`: the 21 code tasks below, 5 terminal tasks (`term-*`), 4 web tasks (`web-*`), 9 news tasks (`news-*`),
+- 146 tasks in `tasks/`: 14 language tasks (`lang-*`), the 21 code tasks below, 5 terminal tasks (`term-*`), 4 web tasks (`web-*`), 9 news tasks (`news-*`),
   12 code-writing tasks (`write-*`, `prereq-*`, `extend-*`), 12 convention tasks (`conv-*`), 4 question tasks (`qa-*`),
-  12 history tasks (`hist-*`), 10 live research tasks (`research-*`), 10 larger code tasks (`c-*`, `py-*`) and
+  12 history tasks (`hist-*`), 10 live research tasks (`research-*`), 14 larger code tasks (`c-*`, `py-*`, `rust-*`) and
   33 forged tasks (`<family>.mNN`, `<family>.s01`), described in the sections below.
 - The original 21 tasks: 18 are Python (standard library only): 12 bug fixes (one spans two modules), 3 features written from
   a stub (a calculator, a persistent to-do list, a duration parser) and 3 larger jobs: `mdhtml` (a Markdown subset to
@@ -173,6 +173,30 @@ Portuguese, four in English. Python standard library, POSIX shell and `gcc` only
 
 All twelve pass `--verify`; no model has been run on them yet.
 
+## Language tasks (`lang-*`)
+
+One writing task per language, from an empty folder, each built around what models get wrong in that language. The hidden test
+compiles with warnings as errors where the instruction says so, and runs the program or a driver. `setup.py` skips the task
+when the toolchain is missing, so a machine only counts the languages it has.
+
+| task | what it writes | what it catches |
+|---|---|---|
+| `lang-c-wordfreq` | word counter, any size | buffers, leaks (AddressSanitizer), number parsing, write errors |
+| `lang-cpp-lru` | LRU cache template | move-only values, copies that point into the original |
+| `lang-python-retry` | retry decorator, sync and async | exceptions that must pass, shared state, blocking the event loop |
+| `lang-js-taskqueue` | task queue with priority and abort | unhandled rejections, leftover listeners, order |
+| `lang-ts-emitter` | typed event emitter | `any` and casts; the driver checks what must not compile |
+| `lang-java-inventory` | stock shared by threads | half orders, units returned twice, overflow |
+| `lang-go-ttlcache` | cache with one load per key | data races, cancelled callers, panics, goroutine leaks |
+| `lang-swift-ratelimiter` | rate limiter actor | Swift 6 concurrency, cancellation, order |
+| `lang-sql-report` | one SQLite query | sums multiplied by joins, NULL, ties, date ranges |
+| `lang-shell-dups` | duplicate finder | hostile file names, exit codes, temporary files |
+| `lang-rust-ledger`, `lang-csharp-ledger`, `lang-kotlin-ledger`, `lang-php-ledger` | the same command-line ledger | exact amounts, byte order of names, errors that do not stop the run |
+
+`verify` passed on 2026-12-27 for the ones above the last row except `lang-ts-emitter`. The solutions of `lang-ts-emitter` and
+of the four ledgers were **not compiled** (no toolchain here); the ledger test itself was checked with a Python program. No
+model has been run on any of them. They are not in `gate.txt`.
+
 ## News tasks (`news-*`)
 
 Nine questions about things that change over time, asked in Portuguese, which the model cannot answer from memory
@@ -249,11 +273,13 @@ exactly even when the inputs differ a little). Nine in Portuguese, one in Englis
 The days are counted from the date of the machine running the task, so a run that crosses midnight may be off by one
 (covered by the tolerance).
 
-## Larger code tasks (`c-*`, `py-*`)
+## Larger code tasks (`c-*`, `py-*`, `rust-*`)
 
-Ten tasks closer to real work: several files (a few hundred lines each), the place to change is not named, and some
-need a log or a reproduction before the fix. C with `gcc` and `make`, Python standard library only, offline. Eight in
-Portuguese, two in English (`c-make-deps`, `c-kvtool-extend`).
+Fourteen tasks closer to real work: several files (a few hundred lines each), the place to change is not named, and some
+need a log or a reproduction before the fix. C with `gcc` and `make`, Python standard library only, offline. The last four in
+the table were added on 2026-12-27; `need("cargo")` in a `setup.py` (`bench_lib.py`) skips the task when the program is not installed.
+**The two Rust tasks have never been verified**: there was no Rust on the machine where they were written, so run
+`katana codebench verify` on them before counting them.
 
 | task | what it measures |
 |---|---|
@@ -267,6 +293,10 @@ Portuguese, two in English (`c-make-deps`, `c-kvtool-extend`).
 | `c-hashmap-asan` | word count over a hash map: use-after-free on resize, leaked keys on delete; hidden runs with ASan and leak detection |
 | `py-invoice-trace` | invoicing package of 13 modules; a reconcile traceback in `logs/error.log` is one cent off; the cause is float rounding in a money helper far from the traceback |
 | `py-etl-nightly` | ETL over 7 modules; `logs/nightly.log` fails on `Z` and `+05:30` timestamps, and the repeated autumn hour ignores the `dst` column; hidden runs random data in several formats |
+| `c-cross-arm64` | a checksum tool that only builds on x86 must also build for Linux arm64 with separate objects and give the same result on both, keeping the SSE2 path; hidden runs both, arm64 under qemu (needs `aarch64-linux-gnu-gcc` and `qemu-aarch64`) |
+| `c-link-errors` | a small program with a static library that fails to link; must build with no warnings, keep the library split and the flags, and survive its header in several files |
+| `rust-borrow-stock` | a Rust library that does not compile (ownership and borrowing); fix it with the public API unchanged, no `unsafe`, no `Copy` (needs `cargo`) |
+| `rust-logstats` | a Rust log summary: no panic on bad lines, query strings merged, stable order on ties, and a new `--top N` (needs `cargo`) |
 
 ## Per-task hooks (setup, solution scripts)
 

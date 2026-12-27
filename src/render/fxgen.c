@@ -1,7 +1,7 @@
 /* ============================ render: FLUX.2 klein, o motor completo (etapa F5) ===============================
  * texto (fxtext.c) + transformador (fxdit.c) + VAE (fxvae.c) + amostrador. Usado por `katana render generate --engine flux`.
  *
- *   fxg_generate(prompt, ref1, ref2, w, h, steps, seed, out)   gera e grava o PNG; 0 = falhou
+ *   fxg_generate(prompt, ref1, ref2, w, h, steps, seed, out, lora, escala, mascara, retangulo)   gera e grava o PNG; 0 = falhou
  *   katana render flux-gen selftest [pasta-de-referencia]       compara o laco inteiro com a referencia em float32
  *
  * O modelo e destilado: sem prompt negativo e sem guia (guidance 1.0), 4 passos por padrao (1 a 8). O agendamento e o de fluxo
@@ -46,7 +46,7 @@ static void fxg_dump(const char *dir, const char *name, const float *x, size_t n
 
 /* o laco inteiro. maxlen: posicoes de texto (512 no uso normal). noise_in (opcional): ruido pronto [fichas][128] (teste).
  * dumpdir (opcional): grava o latente depois de cada passo. Devolve [H*W][3] em [-1,1] (malloc) ou NULL */
-static float *fxg_run(const char *prompt, const char *const *ref, int nref, int W, int H, int steps, uint64_t seed, int maxlen, const float *noise_in, const char *dumpdir, const char *lora, float lora_scale) {
+static float *fxg_run(const char *prompt, const char *const *ref, int nref, int W, int H, int steps, uint64_t seed, int maxlen, const float *noise_in, const char *dumpdir, const char *lora, float lora_scale, const char *mask, const char *mask_box) {
     char dir[1100], p[1200];
     snprintf(dir, sizeof dir, "%s/flux2klein/gguf", models_dir());
     if (W % 16 || H % 16 || W < 16 || H < 16) { fprintf(stderr, "render: o tamanho do FLUX deve ter lados multiplos de 16 (%dx%d)\n", W, H); return NULL; }
@@ -83,6 +83,14 @@ static float *fxg_run(const char *prompt, const char *const *ref, int nref, int 
         fxg_dump(dumpdir, k ? "ref1_tokens.bin" : "ref0_tokens.bin", tok, (size_t)Nt * 128);
         free(img); free(tok);
     }
+    /* mascara (render/sdmask.c): as fichas mantidas voltam a ser as da primeira referencia (a imagem de partida) com o ruido do nivel de cada passo */
+    float *m_cell = NULL, *m_noise = NULL; const float *m_orig = in + (size_t)Nt * 128;
+    if (mask || mask_box) {
+        if (!nref) { fprintf(stderr, "render: a mascara exige a imagem de partida (--init)\n"); return NULL; }
+        SdMask mk; if (!sdm_open(&mk, mask, mask_box, W, H)) return NULL;
+        m_cell = sdm_cells(&mk, 16); sdm_free(&mk);
+        m_noise = xalloc((size_t)Nt * 128, 4); memcpy(m_noise, x, (size_t)Nt * 128 * 4);
+    }
     /* 3. agendamento e laco */
     double sg[16]; fxg_sigmas(sg, steps, Nt);
     fprintf(stderr, "[flux] %dx%d, %d fichas de alvo + %d de referencia, %d passos, sigmas:", W, H, Nt, Nt * nref, steps);
@@ -103,19 +111,20 @@ static float *fxg_run(const char *prompt, const char *const *ref, int nref, int 
         if (!fxd_forward(&D, in, ids, Ni, emb, ids_txt, maxlen, (float)sg[s], vel, NULL)) return NULL;
         const float dt = (float)(sg[s + 1] - sg[s]);
         for (size_t i = 0; i < (size_t)Nt * 128; i++) x[i] += dt * vel[i];
+        if (m_cell) sdm_pin(x, m_orig, m_noise, m_cell, (size_t)Nt, 128, (float)(1.0 - sg[s + 1]), (float)sg[s + 1]);
         char nm[64]; snprintf(nm, sizeof nm, "lat_step%d.bin", s + 1); fxg_dump(dumpdir, nm, x, (size_t)Nt * 128);
         fprintf(stderr, "[flux] passo %d/%d\n", s + 1, steps);
     }
     /* 4. imagem */
     int Ho, Wo;
     float *rgb = fxv_decode(&V, x, th, tw, &Ho, &Wo);
-    free(emb); free(ids_txt); free(x); free(in); free(ids); free(vel);
+    free(emb); free(ids_txt); free(x); free(in); free(ids); free(vel); free(m_cell); free(m_noise);
     if (!rgb || Ho != H || Wo != W) { fprintf(stderr, "render: o decodificador devolveu %dx%d, esperado %dx%d\n", Wo, Ho, W, H); return NULL; }
     return rgb;
 }
 
 /* gera e grava o PNG. w/h = 0: proporcao da primeira referencia com o lado maior em 576 (sem referencia: 512x512) */
-static int fxg_generate(const char *prompt, const char *ref1, const char *ref2, int w, int h, int steps, uint64_t seed, const char *out, const char *lora, float lora_scale) {
+static int fxg_generate(const char *prompt, const char *ref1, const char *ref2, int w, int h, int steps, uint64_t seed, const char *out, const char *lora, float lora_scale, const char *mask, const char *mask_box) {
     const char *ref[FXG_MAXREF]; int nref = 0;
     if (ref1) ref[nref++] = ref1;
     if (ref2) ref[nref++] = ref2;
@@ -131,10 +140,16 @@ static int fxg_generate(const char *prompt, const char *ref1, const char *ref2, 
     }
     if (!w || !h) { w = 512; h = 512; }
     if (steps <= 0) steps = 4;
-    float *rgb = fxg_run(prompt, ref, nref, w, h, steps, seed, 512, NULL, NULL, lora, lora_scale);
+    float *rgb = fxg_run(prompt, ref, nref, w, h, steps, seed, 512, NULL, NULL, lora, lora_scale, mask, mask_box);
     if (!rgb) return 0;
     uint8_t *px = xalloc((size_t)w * h * 3, 1);
     for (size_t i = 0; i < (size_t)w * h * 3; i++) { float v = (rgb[i] * 0.5f + 0.5f) * 255.0f; px[i] = (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : (int)(v + 0.5f)); }
+    if (mask || mask_box) {      /* fora da mascara, os pixels da imagem de partida */
+        SdMask mk; uint8_t *opx = sdp_load_image(ref[0], w, h);
+        if (!opx || !sdm_open(&mk, mask, mask_box, w, h)) return 0;
+        float *soft = sdm_soft(&mk, sdm_feather(w, h)); sdm_composite(px, opx, soft, w, h);
+        free(soft); free(opx); sdm_free(&mk);
+    }
     const int ok = sdp_png_write(out, px, w, h);
     free(px); free(rgb);
     fxq_report();
@@ -175,7 +190,7 @@ static int fxg_selftest(const char *dir) {
     char *prompt = xalloc((size_t)sz + 1, 1); memcpy(prompt, pb, (size_t)sz);
     char refp[1200]; snprintf(refp, sizeof refp, "%s/ref.png", dir);
     const char *ref[1] = { refp };
-    float *rgb = fxg_run(prompt, ref, 1, W, H, steps, 0, maxlen, noise, cd, NULL, 1.0f);
+    float *rgb = fxg_run(prompt, ref, 1, W, H, steps, 0, maxlen, noise, cd, NULL, 1.0f, NULL, NULL);
     if (!rgb) return 1;
     fxq_report();
     float *r = fxg_read(dir, "c_text.bin", &n); float *m = fxg_read(cd, "c_text.bin", &n);

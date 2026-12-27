@@ -6,12 +6,12 @@
  * A PORTA (decisao do dono, 2026-11-23: o modelo ainda nao foi treinado para o bloco, entao um bloco ruim e pior que nenhum). Todas as condicoes
  * valem ao mesmo tempo, e a PRIMEIRA que falha e o motivo gravado:
  *   1. a recuperacao rodou (nada de conversa, "bom dia", pedido curto sem investigacao herdada, pedido ambiguo: a classificacao ja manda `retrieve 0`);
- *   2. dominio codigo ou arquivos, ou o tipo history (U8: servido pela memoria do dono, memory.recall); os outros dominios ainda nao tem conector;
+ *   2. dominio codigo ou arquivos, ou os tipos history (memoria, notas e caderno da sessao), web (U9), findings (cartao de conector, U10) ou uma skill instalada que casa;
  *   3. a decisao de U3 foi G4 (confianca depois de recuperar >= KATANA_UIOE_GATE, padrao 70) E a confianca e >= UIOE_PACK_MIN_CONF;
  *   4. ha apoio verificado: um caminho de dois passos relidos, ou um item de faixa 1 ou 2 relido com confianca >= 75;
  *   5. o pedido nao traz so o caminho exato de um arquivo (nada a procurar);
  *   6. nenhum conector estourou o prazo nem falhou e o prazo do pedido nao cortou a recuperacao;
- *   7. o tempo total (interpretar a construir) coube em KATANA_UIOE_TOTAL_MS (padrao 1500; o alvo e 400);
+ *   7. o tempo total (interpretar a construir, sem a rede e os servidores externos) coube em KATANA_UIOE_TOTAL_MS (padrao 1500; o alvo e 400);
  *   8. o Construtor montou um bloco que cabe no teto de tokens, com um primeiro passo verificado.
  * O formulario de limites (G5: so `Question understood as`, `Not found / limits`, `Next`) existe no Construtor e e mostrado por `katana uioe ask --pack`,
  * mas o laco so o injeta com KATANA_UIOE_LIMITS=1: a nota de pasta citada ja cobre o caso mais comum e um aviso de "indice parcial" ensina pouco.
@@ -94,17 +94,20 @@ static int up_gate(const UioeCtx *cx, const UioeRequest *r, char *why, size_t ca
     if (!rc->ran || !g) NO("door 1: no retrieval ran (%s)", rc->decision_note[0] ? rc->decision_note : r->route.decision_note);
     const int memreq = k->domain[0] == UD_MEMORY && k->kind == UI_HISTORY;      /* U8: o pedido de historico e servido pela memoria do dono (memory.recall) */
     const int webreq = k->domain[0] == UD_RESEARCH && k->kind == UI_WEB;      /* U9: o pedido da web e servido por web.fetch / web.search (3.8.6) */
-    if (k->domain[0] != UD_CODE && k->domain[0] != UD_FILES && !memreq && !webreq) NO("door 2: domain %s has no connector in this build; only code and files are served", g_uioe_domname[k->domain[0]]);
+    const int extreq = k->kind == UI_FINDINGS;      /* U10: um cartao de conector cobre a pergunta */
+    int skillreq = 0; if (k->kind == UI_HOWTO) for (int i = 0; i < rc->nitems; i++) { const UioeNode *n = &g->n[rc->items[i]]; if (n->kind == UN_FACT && !n->dropped && !strcmp(n->cls, "skill")) skillreq = 1; }
+    if (k->domain[0] != UD_CODE && k->domain[0] != UD_FILES && !memreq && !webreq && !extreq && !skillreq) NO("door 2: domain %s has no connector in this build; no source for it", g_uioe_domname[k->domain[0]]);
     if (a->ambiguous) NO("door 1: the request is ambiguous (%s)", a->amb);
     if (k->retrieve != 1) NO("door 1: retrieve = %d (a cited place only: the place note says it)", k->retrieve);
-    if (rc->decision == UG_LIMITS) { const char *e = getenv("KATANA_UIOE_LIMITS"); snprintf(why, cap, "door 3: G5, the limits form (%s)%s", rc->decision_note, e && atoi(e) ? "" : "; not injected by default (KATANA_UIOE_LIMITS=1 injects it)"); const int inj = (e && atoi(e)) || k->fresh_web; return inj ? 2 : 0; }
+    if (rc->decision == UG_LIMITS) { const char *e = getenv("KATANA_UIOE_LIMITS"); snprintf(why, cap, "door 3: G5, the limits form (%s)%s", rc->decision_note, e && atoi(e) ? "" : "; not injected by default (KATANA_UIOE_LIMITS=1 injects it)"); const int inj = (e && atoi(e)) || k->fresh_web || extreq; return inj ? 2 : 0; }
     if (rc->decision != UG_PACKET) NO("door 3: not G4 (%s)", rc->decision_note);
-    if (rc->conf_after < UIOE_PACK_MIN_CONF && !memreq && !webreq) NO("door 3: confidence %d after retrieval is below the pack threshold %d (UIOE_PACK_MIN_CONF)", rc->conf_after, UIOE_PACK_MIN_CONF);
+    if (rc->conf_after < UIOE_PACK_MIN_CONF && !memreq && !webreq && !extreq && !skillreq) NO("door 3: confidence %d after retrieval is below the pack threshold %d (UIOE_PACK_MIN_CONF)", rc->conf_after, UIOE_PACK_MIN_CONF);
     int sup = 0;
     if (rc->npath >= 2) { const UioeNode *A = &g->n[rc->path[0]], *B = &g->n[rc->path[1]]; if (cxb_ok(A) && cxb_ok(B)) sup = 1; }
     for (int i = 0; i < rc->nitems && !sup; i++) { const UioeNode *n = &g->n[rc->items[i]]; if (cxb_ok(n) && n->tier <= 2 && n->conf >= 75 && n->kind != UN_FILE && n->kind != UN_FOLDER) sup = 1; }
     if (memreq) for (int i = 0; i < rc->nitems && !sup; i++) if (g->n[rc->items[i]].kind == UN_FACT) sup = 1;      /* U8: a memoria nunca e "verificada": basta uma nota salva que casou (rotulada (guess) no bloco) */
     if (webreq) for (int i = 0; i < rc->nitems && !sup; i++) if (g->n[rc->items[i]].kind == UN_FACT && !g->n[rc->items[i]].dropped) sup = 1;      /* U9: uma pagina ou resultado lido, rotulado (guess) e com URL e data no bloco */
+    if (extreq || skillreq) sup = 1;      /* a decisao G4 destes ja exige a linha da fonte externa ou a skill */
     if (!sup) NO("door 4: no verified support (a reread path of two steps, or a reread tier-1/2 item with confidence >= 75)");
     int named = 0, other = 0; for (int i = 0; i < a->nent; i++) { const int e = a->ent[i].kind; if (e == UK_PATH && a->ent[i].resolved[0]) named++; else if (e == UK_SYMBOL || e == UK_KEY || e == UK_ENV || e == UK_LITERAL || e == UK_ERRTEXT) other++; }
     if (named && !other && (k->kind == UI_LOCATE || k->kind == UI_HOWTO || k->kind == UI_OVERVIEW || k->kind == UI_CONFIG || k->kind == UI_DOCS)) NO("door 5: the request already names the exact file; there is nothing to look for");
@@ -115,7 +118,7 @@ static int up_gate(const UioeCtx *cx, const UioeRequest *r, char *why, size_t ca
         if (!fresh) NO("door 4: inherited the open investigation (trace: continues the previous request), but everything the path holds was already shown: nothing new to inject");
     }
     if (rc->cut) NO("door 6: the request deadline cut the retrieval (%s)", rc->cut_note);
-    for (int i = 0; i < rc->nex; i++) if (rc->ex[i].status == UR_TIMEOUT || rc->ex[i].status == UR_ERROR) NO("door 6: connector %s %s (%s): a degraded retrieval is not injected", rc->ex[i].conn, rc->ex[i].status == UR_TIMEOUT ? "timed out" : "failed", rc->ex[i].label);
+    for (int i = 0; i < rc->nex; i++) if (rc->ex[i].status == UR_TIMEOUT || rc->ex[i].status == UR_ERROR) if (strncmp(rc->ex[i].conn, "mcp:", 4)) NO("door 6: connector %s %s (%s): a degraded retrieval is not injected", rc->ex[i].conn, rc->ex[i].status == UR_TIMEOUT ? "timed out" : "failed", rc->ex[i].label);
     (void)cx;
 #undef NO
     return 1;
@@ -131,7 +134,9 @@ static void up_trace(UioeCtx *cx, const UioeRequest *r, const UioePrep *pp, cons
         const UioePackStats *st = &pp->st;
         uioe_bprintf(&t, "pack    %d bytes, about %d tokens (4 bytes per token; ceiling %d): head %d, path %d, evidence %d, links %d, limits %d, next %d token(s)\n", st->bytes, st->tokens, r->route.token_ceiling, st->tok_head, st->tok_path, st->tok_evid, st->tok_links, st->tok_lim, st->tok_next);
         uioe_bprintf(&t, "pack    %s\n", st->log);
-        for (const char *p = block; p && *p; ) { const char *e = strchr(p, '\n'); const size_t l = e ? (size_t)(e - p) : strlen(p); uioe_bprintf(&t, "block   | %.*s\n", (int)l, p); p = e ? e + 1 : NULL; }
+        int sens = 0; for (int i = 0; r->rc.g && i < r->rc.g->nn; i++) if (r->rc.g->n[i].sens) sens = 1;
+        if (sens) uioe_bprintf(&t, "block   | (withheld: it carries rows of a sensitive source)\n");
+        else for (const char *p = block; p && *p; ) { const char *e = strchr(p, '\n'); const size_t l = e ? (size_t)(e - p) : strlen(p); uioe_bprintf(&t, "block   | %.*s\n", (int)l, p); p = e ? e + 1 : NULL; }
     }
     uioe_bprintf(&t, "\n"); if (t.p) uioe_trace_write(t.p); uioe_bfree(&t);
 }
@@ -164,7 +169,8 @@ static int uioe_pack_core(UioeCtx *cx, const char *text, char *block, size_t cap
     }
     pp->ms = (now_sec() - T0) * 1000.0;
     const int totalms = uioe_env_int("KATANA_UIOE_TOTAL_MS", UIOE_TOTAL_MS_DEFAULT, 100, 20000);
-    if (gate && !cx->det && pp->ms > totalms) { snprintf(pp->why, sizeof pp->why, "door 7: the total time %.0f ms passed the limit of %d ms (KATANA_UIOE_TOTAL_MS): nothing injected", pp->ms, totalms); pp->overtime = 1; gate = 0; block[0] = 0; bytes = 0; }
+    if (gate && !cx->det && pp->ms - cx->net_ms > totalms) {      /* a rede e os servidores externos tem o prazo proprio do conector */
+        snprintf(pp->why, sizeof pp->why, "door 7: the total time %.0f ms (without the network) passed the limit of %d ms (KATANA_UIOE_TOTAL_MS): nothing injected", pp->ms - cx->net_ms, totalms); pp->overtime = 1; gate = 0; block[0] = 0; bytes = 0; }
     if (gate) { pp->injected = 1; snprintf(pp->why, sizeof pp->why, "all doors passed: %s (confidence %d after retrieval, threshold %d)", rc->decision_note, rc->conf_after, UIOE_PACK_MIN_CONF); up_note_shown(s, cx, rc->g, &pp->st); }
     /* a investigacao aberta: um bloco abre ou continua; um pedido sem bloco e que muda de assunto fecha; o resto so envelhece */
     if (pp->injected) { s->inv.open = 1; s->inv.turns = 0; s->inv.id = r->id; if (!pp->inherited) { snprintf(s->inv.text, sizeof s->inv.text, "%s", text); snprintf(s->inv.root, sizeof s->inv.root, "%s", r->ask.root); } }

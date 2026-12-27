@@ -382,6 +382,7 @@ private:
     void endRequest();
     void updateProgress();
     void syncPlanSess();
+    void selfStart();
     void markReady();
     void saveSession();
     void setTexts(const QString &status, const QString &error);
@@ -449,6 +450,7 @@ private:
     QString m_pendingCtx;  // resumo da conversa antiga, vai junto da proxima mensagem
     // retomada pelo motor: o agente grava a sessao em <sessoes>/<id>.ksess (/sessao) e a retoma (/retomar)
     QString m_bound;        // arquivo .ksess em que o agente grava agora
+    QStringList m_toldImgs; // imagens desta conversa que o processo atual do agente ja conhece (/image)
     QString m_resumeWant;   // retomada a pedir quando o agente ficar pronto
     QString m_resumeCtx;    // resumo textual de reserva, se a retomada falhar
     bool m_resuming = false, m_resumed = false;
@@ -470,6 +472,8 @@ private:
     void drainQueue();
     QStringList m_specsActive, m_specsSkipped;
     QString m_engineVersion, m_engineChanges;
+    int m_wakeAhead = 0;       // turnos que o proprio agente comecou antes da mensagem pendente
+    QString m_endReason;       // EndConversation (marcador END)
     bool m_stopRequested = false;     // o usuario apertou Parar neste pedido: terminar sem texto e esperado
     bool m_testMode = false;
     QString m_lastOpened;

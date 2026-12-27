@@ -79,10 +79,10 @@ static int cg_typeclass(const char *schema) {
 #define CG_CAP_SHORT 1024
 static const char *const g_cg_cap_long[] = { "Write.content", "Edit.new_string", "Edit.old_string", "Edit.edits",
     "Edit.insert_after", "NotebookEdit.new_source", "Workflow.script", "ExitPlanMode.plan", "Agent.prompt",
-    "SubagentHandback.message", NULL };
+    "SubagentHandback.message", "CodeGen.spec", "ChainLab.input", NULL };
 static const char *const g_cg_cap_mid[] = { "Bash.command", "PowerShell.command", "Monitor.command", "SendInput.text",
     "SendMessage.message", "CronCreate.prompt", "ScheduleWakeup.prompt", "WebFetch.prompt", "Render.request",
-    "Render.brief", "ReportFindings.findings", "AskUserQuestion.questions", NULL };
+    "Render.brief", "Calc.expression", "RunAlgorithm.input", "ReportFindings.findings", "AskUserQuestion.questions", "AuthCheck.input", "Physics.input", NULL };
 static int cg_cap_in(const char *const *l, const char *tool, const char *prop) {
     const size_t tl = strlen(tool);
     for (int i = 0; l[i]; i++) if (!strncmp(l[i], tool, tl) && l[i][tl] == '.' && !strcmp(l[i] + tl + 1, prop)) return 1;
@@ -958,6 +958,8 @@ static int cg_loop_run(int fmt, int reps) {
     }
     return got;
 }
+static void im_call(const Config *c, Buf *out, const char *name, const char *args);      /* app/importer.c */
+static void im_think(const Config *c, Buf *out, const char *reason);
 static int calltest(void) {
     int fail = 0, n = 0;
 #define CT_EXPECT(cond, what) do { n++; if (!(cond)) { fail++; printf("FAILED: %s\n", what); } } while (0)
@@ -1222,13 +1224,7 @@ static int calltest(void) {
         *ms = ms0; g_nmcp = nm0;
     }
     {   /* dialeto (dialect_parts.c) com templates pequenos na forma dos modelos de trabalho, sem modelo */
-        static const char *const QW =      /* ChatML com |trim no usuario e <think> na resposta, como o Qwen3.6 */
-            "{% for m in messages %}{% if m.role == 'system' %}<|im_start|>system\n{{ m.content | trim }}<|im_end|>\n"
-            "{% elif m.role == 'user' %}<|im_start|>user\n{{ m.content | trim }}<|im_end|>\n"
-            "{% elif m.role == 'assistant' %}<|im_start|>assistant\n{{ m.content }}"
-            "{% for tc in m.tool_calls %}\n<tool_call>\n<function={{ tc.function.name }}>\n{% for k, v in tc.function.arguments | items %}<parameter={{ k }}>\n{{ v }}\n</parameter>\n{% endfor %}</function>\n</tool_call>{% endfor %}<|im_end|>\n"
-            "{% elif m.role == 'tool' %}<|im_start|>user\n<tool_response>\n{{ m.content }}\n</tool_response><|im_end|>\n{% endif %}{% endfor %}"
-            "{% if add_generation_prompt %}<|im_start|>assistant\n{% if enable_thinking is defined and not enable_thinking %}<think>\n\n</think>\n\n{% else %}<think>\n{% endif %}{% endif %}";
+        const char *const QW = DL_TEST_QW, *const Q4 = DL_TEST_Q4;      /* context.c */
         static const char *const NT =      /* o mesmo sem |trim: o texto do usuario vai como veio */
             "{% for m in messages %}{% if m.role == 'system' %}<|im_start|>system\n{{ m.content }}<|im_end|>\n"
             "{% elif m.role == 'user' %}<|im_start|>user\n{{ m.content }}<|im_end|>\n"
@@ -1274,6 +1270,57 @@ static int calltest(void) {
         CT_EXPECT(!strcmp(g_dlf.answer_pre, "</think>") && !strcmp(g_dlf.answer_off, "</think>"), "dialect: glm think off: the answer starts with the think close");
         setenv("KATANA_THINK", "1", 1);
         CT_EXPECT(dl_form_init(GL, NULL, "[gMASK]", "") && !strcmp(g_dlf.tf_asst, "<|assistant|>") && !strcmp(g_dlf.answer_pre, "<think>") && !strcmp(g_dlf.answer_off, "</think>"), "dialect: glm think on: marks");
+        unsetenv("KATANA_THINK");
+        static const char *const G4 =      /* Gemma 4: resultados dentro do turno do modelo, com o nome na marca */
+            "{% for m in messages %}{% if m.role == 'assistant' %}<|turn>model\n{% if m.reasoning_content %}<|channel>thought\n{{ m.reasoning_content }}<channel|>{% endif %}{{ m.content }}"
+            "{% for tc in m.tool_calls %}<|tool_call>call:{{ tc.function.name }}{{ '{' }}{% for k, v in tc.function.arguments | items %}{% if not loop.first %},{% endif %}{{ k }}:<|\"|>{{ v }}<|\"|>{% endfor %}{{ '}' }}<tool_call|>{% endfor %}"
+            "{% if not m.tool_calls %}<turn|>\n{% endif %}"
+            "{% elif m.role == 'tool' %}<|tool_response>response:{{ m.name }}{value:<|\"|>{{ m.content }}<|\"|>}<tool_response|>"
+            "{% else %}<|turn>{{ m.role }}\n{{ m.content }}<turn|>\n{% endif %}{% endfor %}"
+            "{% if add_generation_prompt and messages[-1].role != 'tool' %}<|turn>model\n{% if not (enable_thinking is defined and enable_thinking) %}<|channel>thought\n<channel|>{% endif %}{% endif %}";
+        {   /* a mesma conversa (raciocinio, texto, duas chamadas, dois resultados) pelo template e pelos escritores do agente: byte a byte */
+            const char *const T[4] = {QW, Q4, GL, G4}, *const N[4] = {"results in a user turn", "one tool turn per result", "glm", "results in the model turn"};
+            for (int k = 0; k < 4; k++) {
+                char msg[160]; Config c; memset(&c, 0, sizeof c);
+                snprintf(msg, sizeof msg, "dialect: %s: template forms", N[k]); CT_EXPECT(dl_form_init(T[k], NULL, "", "<|im_end|>"), msg);
+                int fok, kind, think; dl_form_kind(&fok, &kind, &think);
+                c.chat_fmt = kind == DLC_G4 ? 8 : kind == DLC_GLM ? 10 : 0; c.glm_args = kind == DLC_GLM; c.tool_xml = kind == DLC_XML; c.think = think;
+                Buf ra = {0}, rb = {0}, js = {0};
+                trn_result(&ra, "Read", "um\ndois", NULL, 1); trn_result(&rb, "Bash", "tres", NULL, 1);
+                TrRes a1, b1; const char *p = ra.p; trn_next(&p, &a1); p = rb.p; trn_next(&p, &b1);
+                buf_str(&js, "[{\"role\": \"system\", \"content\": \"sis\"}, {\"role\": \"user\", \"content\": \"oi\"}, {\"role\": \"assistant\", \"content\": \"vou ler\", \"reasoning_content\": \"penso\", \"tool_calls\": ["
+                    "{\"id\": \"c1\", \"type\": \"function\", \"function\": {\"name\": \"Read\", \"arguments\": {\"file_path\": \"a.c\"}}}, {\"id\": \"c2\", \"type\": \"function\", \"function\": {\"name\": \"Bash\", \"arguments\": {\"command\": \"ls\"}}}]}, "
+                    "{\"role\": \"tool\", \"name\": \"Read\", \"tool_call_id\": \"c1\", \"content\": \"");
+                js_escape(&js, a1.b, (size_t)(a1.be - a1.b)); buf_str(&js, "\"}, {\"role\": \"tool\", \"name\": \"Bash\", \"tool_call_id\": \"c2\", \"content\": \"");
+                js_escape(&js, b1.b, (size_t)(b1.be - b1.b)); buf_str(&js, "\"}]");
+                char *want = dl_render(&g_dlf.d, js.p, NULL, 1, NULL);
+                Buf tm = {0}, as = {0}, got = {0};
+                trn_result(&tm, "Read", "um\ndois", NULL, 1); trn_result(&tm, "Bash", "tres", NULL, 0);
+                if (think) im_think(&c, &as, "penso");
+                buf_str(&as, "vou ler");
+                buf_str(&as, tc_sep(0, 'r')); im_call(&c, &as, "Read", "{\"file_path\": \"a.c\"}");
+                buf_str(&as, tc_sep(1, '>')); im_call(&c, &as, "Bash", "{\"command\": \"ls\"}");
+                snprintf(msg, sizeof msg, "dialect: %s: calls and results as the template writes them", N[k]);
+                CT_EXPECT(want && strstr(want, as.p) && strstr(want, tm.p), msg);
+                if (kind != DLC_G4) {      /* a conversa inteira, ate o inicio da resposta */
+                    AHist h = {0}; const int g0 = g_ah_g4; g_ah_g4 = 0;
+                    ah_push(&h, 'u', "oi", 2); ah_push(&h, 'a', as.p, as.n); ah_push(&h, 't', tm.p, tm.n);
+                    ah_render(&h, "sis", &got); buf_str(&got, tf_end()); buf_str(&got, tf_asst()); buf_str(&got, think_pre());
+                    g_ah_g4 = g0; ah_clear(&h); free(h.v);
+                    snprintf(msg, sizeof msg, "dialect: %s: whole conversation equals the template", N[k]);
+                    CT_EXPECT(want && !strcmp(want, got.p), msg);
+                    if (want && strcmp(want, got.p)) printf("--- template\n%s\n--- agent\n%s\n---\n", want, got.p);
+                } else CT_EXPECT(trn_inturn() && !trn_own_role(), "dialect: gemma-like: results inside the model turn");
+                TrRes r; int nr = 0; p = tm.p;
+                while (trn_next(&p, &r)) { nr++; if (!r.named || strcmp(r.name, nr == 1 ? "Read" : "Bash")) nr = 99; }
+                snprintf(msg, sizeof msg, "dialect: %s: results split back", N[k]); CT_EXPECT(nr == 2, msg);
+                const char *co, *cc; snprintf(msg, sizeof msg, "dialect: %s: call found after the reasoning", N[k]);
+                const char *at = dl_after_think(as.p); CT_EXPECT(tc_first(at ? at : as.p, &co, &cc) && !strcmp(co, g_dlf.call_open), msg);
+                free(want); free(ra.p); free(rb.p); free(js.p); free(tm.p); free(as.p); free(got.p);
+            }
+            CT_EXPECT(dl_form_init(Q4, NULL, "", "<|im_end|>") && trn_own_role() && !strcmp(trn_open(), "") && !strcmp(trn_close(), "\n") && !strcmp(trn_join(), "<|im_end|>\n<|im_start|>tool\n"), "dialect: tool turns: envelope");
+            CT_EXPECT(dl_form_init(QW, NULL, "", "<|im_end|>") && !trn_own_role() && !strcmp(trn_open(), "<tool_response>\n") && !strcmp(trn_close(), "\n</tool_response>") && !strcmp(trn_join(), "\n"), "dialect: user turn: envelope");
+        }
         if (te_s[0]) setenv("KATANA_THINK", te_s, 1); else unsetenv("KATANA_THINK");
         dl_form_free(); memset(&g_dlf, 0, sizeof g_dlf);
     }

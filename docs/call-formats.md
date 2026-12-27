@@ -28,7 +28,8 @@ of the template (the AgentWorld template only adds audio input).
 - Typed values: the template writes a mapping or a list as JSON (`tojson`), anything else as text (`| string`). So a
   number is `320`, a boolean `True`/`true` as text, an array is a JSON array, and a string is the raw text, with no
   escaping at all: multi-line code goes in as it is.
-- Result: a `user` turn with `<tool_response>\n...\n</tool_response>` (several results in the same turn).
+- Result: a `user` turn with `<tool_response>\n...\n</tool_response>` (several results in the same turn). Qwen4 calls the
+  same way, with no line break around the calls, and takes each result in its own `<|im_start|>tool` turn (`dialect.md`).
 - Reader in katana: `tool_xml_parse` (`src/agent/dispatch.c`); every value arrives as a JSON string and
   `ct_unwrap` (`src/tools/table.c`) unwraps the ones the schema declares array or object.
 

@@ -81,7 +81,8 @@ static int update_main(int argc, char **argv) {
     printf("compilando %s ...\n", rp); fflush(stdout);
     char *b1[] = { "sh", "build.sh", NULL };
     if (!up_exec(b1, rp, NULL, 900, "a compilacao", 0)) return 1;
-    char tmp[] = "/tmp/katana-update-XXXXXX";
+    char tmp[1200]; const char *td = getenv("TMPDIR");
+    snprintf(tmp, sizeof tmp, "%s/katana-update-XXXXXX", td && *td ? td : "/tmp");
     if (!mkdtemp(tmp)) return 1;
     int ok = 1;
     char *c1[] = { bin, "calltest", NULL }, *c2[] = { bin, "compacttest", NULL };

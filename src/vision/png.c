@@ -72,9 +72,21 @@ static int im_orient(Img *im, int o) {
 static uint8_t im_white(int c, int a) { return (uint8_t)((c * a + 255 * (255 - a) + 127) / 255); }
 
 /* ---- inflate: codigo de Huffman canonico por contagem (sem tabela grande), saida com tamanho exato conhecido ---- */
-typedef struct { const uint8_t *p, *end; uint64_t bits; int n, over; uint8_t *out; size_t pos, cap; } Infl;
+typedef struct { const uint8_t *p, *end; uint64_t bits; int n, over; uint8_t *out; size_t pos, cap, max; } Infl;      /* max: 0 = saida fixa; >0 = a saida cresce ate max bytes (agent/doctext.c) */
 typedef struct { uint16_t count[16], sym[288]; uint16_t fast[512]; } InfHuff;      /* fast: 9 bits -> (simbolo << 4 | tamanho), 0 = longo */
 
+/* ha lugar para mais k bytes? na saida que cresce, realoca ate o teto */
+static int inf_room(Infl *z, size_t k) {
+    if (k <= z->cap - z->pos) return 1;
+    if (!z->max || z->pos > z->max || k > z->max - z->pos) return 0;
+    size_t c = z->cap ? z->cap : 4096;
+    while (c - z->pos < k) c *= 2;
+    if (c > z->max) c = z->max;
+    uint8_t *o = (uint8_t *)realloc(z->out, c + 1);
+    if (!o) return 0;
+    z->out = o; z->cap = c;
+    return 1;
+}
 static void inf_fill(Infl *z) {
     while (z->n <= 48) {
         if (z->p < z->end) z->bits |= (uint64_t)*z->p++ << z->n;
@@ -132,7 +144,7 @@ static int inf_codes(Infl *z, const InfHuff *L, const InfHuff *D) {
     for (;;) {
         int s = inf_sym(z, L);
         if (s < 0 || z->over > 16) return 0;
-        if (s < 256) { if (z->pos >= z->cap) return 0; z->out[z->pos++] = (uint8_t)s; continue; }
+        if (s < 256) { if (!inf_room(z, 1)) return 0; z->out[z->pos++] = (uint8_t)s; continue; }
         if (s == 256) return 1;
         s -= 257;
         if (s >= 29) return 0;
@@ -140,30 +152,28 @@ static int inf_codes(Infl *z, const InfHuff *L, const InfHuff *D) {
         const int d = inf_sym(z, D);
         if (d < 0 || d >= 30) return 0;
         const size_t dist = db[d] + inf_bits(z, de[d]);
-        if (dist > z->pos || len > z->cap - z->pos) return 0;
+        if (dist > z->pos || !inf_room(z, len)) return 0;
         uint8_t *o = z->out + z->pos;
         for (size_t i = 0; i < len; i++) o[i] = o[i - dist];
         z->pos += len;
     }
 }
 static int im_lax;      /* so o teste de arquivos estragados: ignora as somas, para os estragos chegarem mais fundo */
-/* descomprime um fluxo zlib em exatamente cap bytes */
-static int zlib_inflate(const uint8_t *in, size_t n, uint8_t *out, size_t cap) {
-    if (n < 6 || (in[0] & 15) != 8 || (in[0] >> 4) > 7 || ((in[0] << 8 | in[1]) % 31) || (in[1] & 32)) return 0;
-    Infl z = { in + 2, in + n, 0, 0, 0, out, 0, cap };
+/* os blocos de um fluxo deflate ate o ultimo; 1 = chegou ao fim sem erro */
+static int inf_blocks(Infl *z) {
     InfHuff *L = xalloc(2, sizeof(InfHuff)), *D = L + 1;
     int last = 0, ok = 1;
     while (ok && !last) {
-        last = (int)inf_bits(&z, 1);
-        const int t = (int)inf_bits(&z, 2);
+        last = (int)inf_bits(z, 1);
+        const int t = (int)inf_bits(z, 2);
         uint8_t len[320];
-        if (z.over > 16) { ok = 0; break; }
+        if (z->over > 16) { ok = 0; break; }
         if (t == 0) {
-            inf_bits(&z, z.n & 7);
-            const unsigned a = inf_bits(&z, 16), b = inf_bits(&z, 16);
-            if ((a ^ b) != 0xFFFF || a > cap - z.pos) { ok = 0; break; }
-            for (unsigned i = 0; i < a && z.over <= 16; i++) z.out[z.pos++] = (uint8_t)inf_bits(&z, 8);
-            ok = z.over <= 16;
+            inf_bits(z, z->n & 7);
+            const unsigned a = inf_bits(z, 16), b = inf_bits(z, 16);
+            if ((a ^ b) != 0xFFFF || !inf_room(z, a)) { ok = 0; break; }
+            for (unsigned i = 0; i < a && z->over <= 16; i++) z->out[z->pos++] = (uint8_t)inf_bits(z, 8);
+            ok = z->over <= 16;
         } else if (t == 1) {
             int i = 0;
             while (i < 144) len[i++] = 8;
@@ -174,32 +184,39 @@ static int zlib_inflate(const uint8_t *in, size_t n, uint8_t *out, size_t cap) {
             for (i = 0; i < 30; i++) len[i] = 5;
             for (; i < 32; i++) len[i] = 5;
             inf_build(D, len, 32);
-            ok = inf_codes(&z, L, D);
+            ok = inf_codes(z, L, D);
         } else if (t == 2) {
             static const uint8_t ord[19] = {16,17,18,0,8,7,9,6,10,5,11,4,12,3,13,2,14,1,15};
-            const int nl = (int)inf_bits(&z, 5) + 257, nd = (int)inf_bits(&z, 5) + 1, nc = (int)inf_bits(&z, 4) + 4;
+            const int nl = (int)inf_bits(z, 5) + 257, nd = (int)inf_bits(z, 5) + 1, nc = (int)inf_bits(z, 4) + 4;
             if (nl > 286 || nd > 30) { ok = 0; break; }
             memset(len, 0, sizeof len);
-            for (int i = 0; i < nc; i++) len[ord[i]] = (uint8_t)inf_bits(&z, 3);
+            for (int i = 0; i < nc; i++) len[ord[i]] = (uint8_t)inf_bits(z, 3);
             if (!inf_build(L, len, 19)) { ok = 0; break; }
             uint8_t l2[320]; int i = 0;
             memset(l2, 0, sizeof l2);
             while (i < nl + nd) {
-                const int s = inf_sym(&z, L);
+                const int s = inf_sym(z, L);
                 int rep, v = 0;
-                if (s < 0 || z.over > 16) { ok = 0; break; }
+                if (s < 0 || z->over > 16) { ok = 0; break; }
                 if (s < 16) { l2[i++] = (uint8_t)s; continue; }
-                if (s == 16) { if (!i) { ok = 0; break; } v = l2[i - 1]; rep = 3 + (int)inf_bits(&z, 2); }
-                else if (s == 17) rep = 3 + (int)inf_bits(&z, 3);
-                else rep = 11 + (int)inf_bits(&z, 7);
+                if (s == 16) { if (!i) { ok = 0; break; } v = l2[i - 1]; rep = 3 + (int)inf_bits(z, 2); }
+                else if (s == 17) rep = 3 + (int)inf_bits(z, 3);
+                else rep = 11 + (int)inf_bits(z, 7);
                 if (i + rep > nl + nd) { ok = 0; break; }
                 while (rep--) l2[i++] = (uint8_t)v;
             }
             if (!ok || !l2[256] || !inf_build(L, l2, nl) || !inf_build(D, l2 + nl, nd)) { ok = 0; break; }
-            ok = inf_codes(&z, L, D);
+            ok = inf_codes(z, L, D);
         } else ok = 0;
     }
     free(L);
+    return ok;
+}
+/* descomprime um fluxo zlib em exatamente cap bytes */
+static int zlib_inflate(const uint8_t *in, size_t n, uint8_t *out, size_t cap) {
+    if (n < 6 || (in[0] & 15) != 8 || (in[0] >> 4) > 7 || ((in[0] << 8 | in[1]) % 31) || (in[1] & 32)) return 0;
+    Infl z = { in + 2, in + n, 0, 0, 0, out, 0, cap, 0 };
+    const int ok = inf_blocks(&z);
     if (!ok || z.pos != cap) return 0;
     /* Adler-32: os 4 bytes depois do fluxo (sobram bits inteiros no acumulador) */
     inf_bits(&z, z.n & 7);
@@ -211,6 +228,18 @@ static int zlib_inflate(const uint8_t *in, size_t n, uint8_t *out, size_t cap) {
         a %= 65521; b %= 65521;
     }
     return im_lax || (z.over <= 16 && want == (b << 16 | a));
+}
+/* fluxo deflate (zhdr: com o cabecalho zlib) de tamanho desconhecido, para os documentos (agent/doctext.c): a saida cresce ate max
+   bytes. Devolve o buffer (com um 0 depois do fim) e o tamanho; NULL se nada saiu. partial: aceita um fluxo cortado ou estragado no fim */
+static uint8_t *inflate_dyn(const uint8_t *in, size_t n, int zhdr, size_t max, int partial, size_t *outn) {
+    *outn = 0;
+    if (zhdr) { if (n < 2 || (in[0] & 15) != 8 || ((in[0] << 8 | in[1]) % 31) || (in[1] & 32)) return NULL; in += 2; n -= 2; }
+    Infl z = { in, in + n, 0, 0, 0, NULL, 0, 0, max };
+    const int ok = inf_blocks(&z);
+    if (!(ok && z.over <= 16) && !partial) { free(z.out); return NULL; }
+    if (!z.out) { if (!ok) return NULL; z.out = (uint8_t *)malloc(1); if (!z.out) return NULL; }
+    z.out[z.pos] = 0; *outn = z.pos;
+    return z.out;
 }
 
 static uint32_t im_crc32(const uint8_t *p, size_t n) {

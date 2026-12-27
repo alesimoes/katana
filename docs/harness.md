@@ -111,6 +111,14 @@ The engine-side limits stay as they were (they end a request; they do not tell t
 identical calls, eight failures around the same thing, too many slices of one file. When a limit ends the request the
 model reads `[katana: this request has no tool rounds left: a tool call now will not run.]`.
 
+A web search or fetch that comes back empty, blocked or with an error is a failure like any other now
+(`rp_failed` in `src/agent/loop.c`): a `[search: ...` result that is not `[search: ok` and a `[web: ...` result that is
+not `ok`/`partial` both count. Failing web calls feed the same "eight failures around the same thing" obstacle counter:
+every `WebSearch` in a request shares one key (`the web search`), and `WebFetch` groups by host (`the web page <host>`),
+so a run of near-identical searches that keep turning up nothing ends the request instead of grinding on. This closes a
+real loop (a session that fired ten-plus query variations, none identical, with no cut) without adding any model-facing
+note: only the existing round-limit line fires.
+
 Turns of their own (not inside a result) may still ask for something, once: the final answer that was missing, the
 open todo list, the verification that did not run (section 6), the compaction summary request.
 
@@ -160,6 +168,8 @@ disk, the loop's read tables untouched), so the training-data import can apply i
   notes, loop detector fires once.
 - `sh tools/tooltest/loopnotes.sh $PWD/katana`, `reuse.sh`, `planrun.sh`, `docs.sh`, `extend.sh` (verification with
   and without KATANA.md).
+- `sh tools/tooltest/webloop.sh ./katana`: a web search/fetch that returns empty or blocked is a failure and feeds the
+  obstacle counter; eight failing searches around the same subject end the request; a new request resets the count.
 - `sh tools/tooltest/prefix.sh ./katana`: append-only prompt and KV prefix reuse across turns.
 
 ## 10. Not done / open

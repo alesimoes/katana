@@ -7,6 +7,8 @@ G=/c/source/katana/ref/vk/glslang/bin/glslang.exe
 for n in q4mv q4hc q4fin q4ple q4ikey tr32; do $G -V --target-env vulkan1.2 --vn ${n}_spv -o ${n}.h ${n}.comp || exit 1; done
 # passada de K posicoes (geracao especulativa): mesmos pesos lidos uma vez para 2..8 entradas
 for k in 2 3 4 5 6 7 8; do for n in q4mv mv_q8 mv_bf16; do $G -V --target-env vulkan1.2 -DNX=$k --vn ${n}_x${k}_spv -o ${n}_x${k}.h ${n}.comp || exit 1; done; done
+# portao aberto pela CPU (kvk_gate_rec, tipo 2; incluido pelo kvk.h)
+$G -V --target-env vulkan1.2 --vn gate_spin_spv -o gate_spin.h gate_spin.comp || exit 1
 $G -V --target-env vulkan1.2 -DGSIG --vn dn_step_sig_spv -o dn_step_sig.h dn_step.comp || exit 1
 $G -V --target-env vulkan1.2 -DGSIG --vn dn_seq_sig_spv -o dn_seq_sig.h dn_seq.comp || exit 1
 for n in mv_f32 mv_bf16 mv_q8 mv_q4k mv_q5k mv_q6k mv_q2k mv_q51 rms_wg moe_sum moe_sum_rms moe_router lr_a lr_b; do
@@ -20,6 +22,8 @@ $G -V --target-env vulkan1.2 --vn att1r_spv -o att1r.h att1r.comp || exit 1
 $G -V --target-env vulkan1.2 -DKV16=0 --vn att_isel_spv -o att_isel.h att_isel.comp || exit 1
 $G -V --target-env vulkan1.2 -DKV16=0 -DISEL_SCORE --vn att_isel_sc_spv -o att_isel_sc.h att_isel.comp || exit 1
 $G -V --target-env vulkan1.2 -DKV16=0 -DISEL_PICK --vn att_isel_pk_spv -o att_isel_pk.h att_isel.comp || exit 1
+$G -V --target-env vulkan1.2 -DKV16=0 -DISEL_RANK --vn att_isel_rk_spv -o att_isel_rk.h att_isel.comp || exit 1
+$G -V --target-env vulkan1.2 -DKV16=0 -DISEL_OUT --vn att_isel_ou_spv -o att_isel_ou.h att_isel.comp || exit 1
 # ---- prompt em lote (Vulkan): produto em matriz cooperativa (mm.comp), so as variantes que o motor usa
 # tipos WT: 0 Q4_K, 1 Q6_K, 2 Q5_K, 3 Q8_0, 4 F32, 5 Q5_1 exato; ladrilhos: 64x64 (2x2), 64x32w4 e 64x16w4 (4 subgrupos, sem glu),
 # 64x32 e 64x16 (com glu). No 64x64 plano 4x2 subgrupos e no 64x32 glu 2x2: cada subgrupo fica com

@@ -24,8 +24,10 @@ static void uioe_req_sync(UioeRequest *r) {
 #else
     r->nplace = 0;
 #endif
+#ifndef _WIN32
     snprintf(r->last_query, sizeof r->last_query, "%s", g_fd_lastq);
     r->nlast = g_fd_lqn;
+#endif
     uioe_loop_state(&r->loop);
 }
 

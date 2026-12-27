@@ -586,6 +586,7 @@ static uint32_t tensor_target(const TInfo *t, uint32_t base, size_t n) {
 static int convert_main(int argc, char **argv);   /* app/convert.c */
 static int embed_main(int argc, char **argv);     /* app/embed.c */
 static int render_main(int argc, char **argv);    /* render/sdconvert.c */
+static int game_main(int argc, char **argv);        /* app/game.c */
 static int quantize_cmd(const char *in, const char *out_arg, const char *type_arg) {
     int64_t fsz = 0;
     const uint8_t *buf = map_file(in, &fsz);
@@ -1039,11 +1040,14 @@ static int run_main(int argc, char **argv) {
     }
     if (argc >= 2 && strcmp(argv[1], "mcp") == 0) return mcp_cli(argc - 2, argv + 2);
     if (argc >= 2 && strcmp(argv[1], "skill") == 0) return skill_cli(argc - 2, argv + 2);
+    if (argc >= 2 && strcmp(argv[1], "targets") == 0) return targets_cli(argc - 2, argv + 2);      /* o que da para compilar aqui, por sistema (docs/targets.md) */
     if (argc >= 2 && strcmp(argv[1], "init") == 0) return init_cli(argc - 2, argv + 2);
     if (argc >= 2 && strcmp(argv[1], "brief") == 0) return brief_cli(argc - 2, argv + 2);
     if (argc >= 2 && strcmp(argv[1], "memory") == 0) return memory_cli(argc - 2, argv + 2);
     if (argc == 2 && strcmp(argv[1], "jsontest") == 0) return jsontest();
+#ifndef _WIN32
     if (argc == 3 && strcmp(argv[1], "placenote") == 0) { static char pn[2400]; printf("%s\n", place_note(argv[2], pn, sizeof pn) ? pn : "(nenhuma pasta citada fora do lugar)"); for (int i = 0; i < g_place_nd; i++) printf("indexaria: %s\n", g_place_dirs[i]); return 0; }
+#endif
     if (argc >= 2 && strcmp(argv[1], "update") == 0) return update_main(argc - 2, argv + 2);
     if (argc == 3 && strcmp(argv[1], "version") == 0 && strcmp(argv[2], "--changes") == 0) { fputs(KATANA_CHANGES, stdout); return 0; }
     if (argc == 2 && (strcmp(argv[1], "version") == 0 || strcmp(argv[1], "--version") == 0)) { printf("katana %s\n", KATANA_BUILD); return 0; }
@@ -1052,6 +1056,10 @@ static int run_main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "calltest") == 0) return calltest();
     if (argc >= 2 && argc <= 3 && strcmp(argv[1], "dialecttest") == 0) return dialect_test(argc == 3 ? argv[2] : "models");
     if (argc == 2 && strcmp(argv[1], "samplertest") == 0) return samplertest();
+    if (argc >= 2 && strcmp(argv[1], "advcrypto") == 0) return adv_main(argc - 2, argv + 2);
+    if (argc >= 2 && strcmp(argv[1], "chaintest") == 0) return chaintest(argc - 2, argv + 2);      /* src/compute/chain_test.c, sem modelo */
+    if (argc >= 2 && strcmp(argv[1], "physics") == 0) return physics_main(argc - 2, argv + 2);      /* contas de fisica, sem modelo */
+    if (argc >= 2 && strcmp(argv[1], "mathtest") == 0) return xm_cli(argc - 2, argv + 2);      /* matematica avancada: autoteste (-v) ou katana mathtest <op> '<json>' */
     if (argc == 3 && strcmp(argv[1], "toolrun") == 0 && strcmp(argv[2], "notes") == 0) {
         /* teste: como toolrun, mas com as notas que o laco anexa e a decisao do fim do pedido. Linha "USER": pedido novo;
            linhas "FORGET <caminho>" e "COMPACT": resultado de Read saiu do contexto / conversa compactada; linha "END": o modelo respondeu sem chamar ferramenta (imprime se o motor fecha o ultimo passo e se manda o lembrete) */
@@ -1065,10 +1073,10 @@ static int run_main(int argc, char **argv) {
                 RqCtx rq = {0}; int td = 0; const int tn = todo_count(&td); rq.todo_open = tn > td ? tn - td : 0; rq.plan_mode = g_plan_mode;
                 snprintf(nt, sizeof nt, "%s", ln + 4); rq_append(nt, sizeof nt, &rq);
                 printf("%s\n----\n", nt);
-                rr_reset(); rp_n = 0; g_todo_touched = 0; continue;
+                rr_reset(); rp_n = 0; bk_n = 0; rp_stuck = 0; rp_refused = 0; rp_fail = 0; g_todo_touched = 0; continue;
             }
             if (!strcmp(ln, "CARD")) { static char ck[400]; rcard_all(ck, 300); printf("[card: %s]\n----\n", ck); continue; }      /* teste: a ficha inteira (capsula do resumo) */
-            if (!strcmp(ln, "USER")) { td_nc = 0; rr_reset(); rp_n = 0; g_todo_touched = 0; continue; }
+            if (!strcmp(ln, "USER")) { td_nc = 0; rr_reset(); rp_n = 0; bk_n = 0; rp_stuck = 0; rp_refused = 0; rp_fail = 0; g_todo_touched = 0; continue; }
             if (!strncmp(ln, "FORGET ", 7)) { rd_forget_key(ln + 7); continue; }      /* o resultado de um Read desse arquivo saiu do contexto (context.c) */
             if (!strcmp(ln, "COMPACT")) { rd_forget_all(); continue; }      /* a conversa foi compactada */
             if (!strncmp(ln, "REPLY ", 6)) {      /* N11: a resposta do modelo (\\n vira quebra) tem texto para o usuario? 0 = o motor roda o turno final so de texto */
@@ -1082,6 +1090,18 @@ static int run_main(int argc, char **argv) {
                 int td = 0; const int tn = todo_count(&td);
                 const int fin = tn - td == 1 && ct_todo_autofinish();
                 printf("[end: open=%d autofinish=%d nudge=%d]\n----\n", tn - td, fin, !fin && tn > td && loop_todo_should_nudge());
+                continue;
+            }
+            if (!strncmp(ln, "RESULT ", 7)) {      /* teste: resultado sintetico de <ferramenta>, confere rp_failed, a chave do obstaculo (bk_key_of) e o corte (bk_limit), sem rodar a ferramenta nem rede */
+                char *sp2 = strchr(ln + 7, ' ');
+                if (!sp2) continue;
+                *sp2 = 0;
+                const char *nm = ln + 7;
+                snprintf(res, sizeof res, "%s", sp2 + 1);
+                const int failed = rp_failed(res);
+                char bkey[96] = ""; int bk = 0;
+                if (failed) { bk_key_of(nm, "", "", res, bkey, sizeof bkey); bk = bk_count(bkey); }
+                printf("[result: failed=%d bk=%d key=%s cut=%d]\n----\n", failed, bk, bkey, bk && bk >= bk_limit(bkey));
                 continue;
             }
             char *sp = strchr(ln, ' ');
@@ -1115,6 +1135,7 @@ static int run_main(int argc, char **argv) {
         return 0;
     }
     if (argc == 2 && strcmp(argv[1], "toolrun") == 0) {      /* teste: le linhas "<ferramenta> <json>" da entrada e executa em sequencia, no mesmo processo (sessoes de terminal persistem) */
+        g_grd_say = 1;
         static char res[TOOL_WEB + 512], ln[20000];
         g_web = !(getenv("KATANA_WEB") && strcmp(getenv("KATANA_WEB"), "0") == 0);
         while (fgets(ln, sizeof ln, stdin)) {
@@ -1122,6 +1143,10 @@ static int run_main(int argc, char **argv) {
             if (strncmp(ln, "!cd ", 4) == 0) { if (chdir(ln + 4) == 0) mcpx_cwd_sync(); else printf("cd failed\n----\n"); continue; }      /* teste: troca a pasta como o /cd do agente */
             if (strncmp(ln, "!streamfd ", 10) == 0) { mcp_init(0); const int i = mcp_find(ln + 10); printf("streamfd=%d\n----\n", i >= 0 ? mcpx_stream_fd(&g_mcp[i]) : -2); continue; }      /* teste: descritor do fluxo SSE de um servidor */
             if (strncmp(ln, "!plan ", 6) == 0) { g_plan_mode = strcmp(ln + 6, "off") != 0; continue; }       /* teste: liga/desliga o modo plano */
+            if (strncmp(ln, "!trust ", 7) == 0) {      /* teste (agent/trust.c): o que o laco faz com a marca de contaminacao: new, save ARQ, load ARQ, user TEXTO */
+                const char *a = ln + 7; if (!strncmp(a, "new", 3)) grd_reset(); else if (!strncmp(a, "save ", 5)) grd_save(a + 5); else if (!strncmp(a, "load ", 5)) grd_load(a + 5); else if (!strncmp(a, "user ", 5)) grd_user(a + 5);
+                continue;
+            }
             char *sp = strchr(ln, ' ');
             if (!sp) continue;
             *sp = 0;
@@ -1133,8 +1158,14 @@ static int run_main(int argc, char **argv) {
     if (argc == 4 && strcmp(argv[1], "tool") == 0) {         /* teste: executa uma ferramenta do agente sem modelo */
         static char res[TOOL_WEB + 512];
         g_web = !(getenv("KATANA_WEB") && strcmp(getenv("KATANA_WEB"), "0") == 0);
+        if (getenv("KATANA_RESUME_FILE")) rz_open("", 0);      /* o estado do trabalho vem do arquivo e volta para ele: cada comando e uma sessao reaberta */
         agent_tool(argv[2], argv[3], argv[3] + strlen(argv[3]), res, sizeof res);
         printf("%s\n", res);
+        return 0;
+    }
+    if (argc >= 3 && strcmp(argv[1], "langcard") == 0) {      /* teste: as notas de linguagem que cada pedido receberia, na mesma conversa */
+        static char lc[1400];
+        for (int i = 2; i < argc; i++) printf("%s\n", lg_request(argv[i], lc, sizeof lc) ? lc : "(none)");
         return 0;
     }
     if (argc >= 2 && strcmp(argv[1], "agentsys") == 0) {      /* teste: imprime o prompt de sistema do agente; formato: qwen (XML, padrao), json, glm ou gemma4 */
@@ -1388,9 +1419,11 @@ static int run_main(int argc, char **argv) {
         load_model(&m, argv[2]);
         return toktest(&m, argv[3], argc > 4 && strcmp(argv[4], "--chat") == 0);
     }
+    if (argc >= 2 && strcmp(argv[1], "game") == 0) return game_main(argc - 2, argv + 2);      /* jogos: new, check, sprite, sheet, engines, setup (docs/games.md) */
     if (argc >= 2 && strcmp(argv[1], "sources") == 0) return ws_cli(argc - 2, argv + 2);      /* registro de fontes da web e a rota de uma pergunta (docs/web-sources.md) */
     if (argc >= 2 && strcmp(argv[1], "flow") == 0) return flow_main(argc - 2, argv + 2);      /* fluxos declarados: list, tools, classify, learn, lessons (docs/flows.md) */
     if (argc >= 2 && strcmp(argv[1], "uioe") == 0) return uioe_main(argc - 2, argv + 2);      /* UIOE: porta de entrada antes do modelo (docs/uioe.md) */
+    if (argc >= 2 && strcmp(argv[1], "auth") == 0) return auth_main(argc - 2, argv + 2);      /* autenticacao e autorizacao (docs/auth.md) */
     if (argc >= 2 && strcmp(argv[1], "coder") == 0) return coder_main(argc - 2, argv + 2);      /* modulo coder (inteligencia de codigo) */
     if (argc >= 4 && strcmp(argv[1], "docsel") == 0) {      /* katana docsel <modelo.gguf> "pedido" [pasta]: o que o motor entregaria como contexto */
         g_vocab_only = 1;
@@ -1419,6 +1452,7 @@ static int run_main(int argc, char **argv) {
         return tokenize_cmd(&m, src, ids);
     }
     if (strcmp(argv[1], "hw") == 0) return hw_cmd(argc >= 3 ? argv[2] : models_dir());
+    if (strcmp(argv[1], "hardware") == 0) return hardware_cmd(argc - 2, argv + 2);   /* a maquina, as notas por arquitetura e os kernels de exemplo (ferramenta Hardware) */
     if (strcmp(argv[1], "vkcaps") == 0) return vkcaps_cmd();   /* diagnostico: extensoes/recursos Vulkan do aparelho, sem carregar modelo (P8) */
     if (strcmp(argv[1], "setup") == 0) return setup_cmd(argc - 2, argv + 2);
     if (strcmp(argv[1], "catalog") == 0) return catalog_cmd(argc >= 3 ? argv[2] : models_dir());

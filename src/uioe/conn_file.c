@@ -12,7 +12,7 @@
  * diz quantos arquivos foram vistos. cf_prefix_match: prefixo comum de pelo menos 4 letras ("instalo" casa "install" e "instalar"). */
 #define UF_MAXFILES 3000
 #define UF_MAXSIZE (1 << 20)
-typedef struct { char **p; int n, cap, visited, full; double t_end; } UfList;
+typedef struct { char **p; int n, cap, visited, full; double t_end; int docs; } UfList;      /* docs: a caminhada tambem entrega PDF e arquivos de escritorio (docs.search) */
 static void uf_free(UfList *L) { for (int i = 0; i < L->n; i++) free(L->p[i]); free(L->p); memset(L, 0, sizeof *L); }
 /* caminho que parece segredo: o texto nunca entra na saida */
 static int uioe_secret_path(const char *rel) {
@@ -64,7 +64,7 @@ static void uf_walk(UfList *L, const char *base, const char *rel, int depth, int
         char r2[4200], full[8500]; snprintf(r2, sizeof r2, "%s%s%s", rel, *rel ? "/" : "", e->d_name); snprintf(full, sizeof full, "%s/%s", base, r2);
         struct stat st; if (lstat(full, &st) != 0 || S_ISLNK(st.st_mode)) continue;
         if (S_ISDIR(st.st_mode)) { if (!sf_skip_dir(e->d_name) && depth < 12) uf_walk(L, base, r2, depth + 1, keep, ctx); }
-        else if (S_ISREG(st.st_mode) && st.st_size <= UF_MAXSIZE && uf_text_ext(e->d_name) && (!keep || keep(ctx, r2, e->d_name))) {
+        else if (S_ISREG(st.st_mode) && ((st.st_size <= UF_MAXSIZE && uf_text_ext(e->d_name)) || (L->docs && st.st_size <= DT_MAXFILE && dt_kind(e->d_name))) && (!keep || keep(ctx, r2, e->d_name))) {
             if (L->n == L->cap) { L->cap = L->cap ? L->cap * 2 : 256; L->p = (char **)realloc(L->p, sizeof(char *) * (size_t)L->cap); }
             L->p[L->n++] = strdup(r2);
         }

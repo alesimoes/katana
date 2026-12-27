@@ -132,6 +132,7 @@ static void agent_build_sys(char *out, size_t cap, const char *extra) {
             "- Bash runs any shell command; the working directory stays where the last command left it. For root put sudo in the command (a password dialog opens for the user; do not retry if refused). For repeated or bulk work write a short script and run it in ONE Bash call.\n"
             "- Code: exact name (function, type, file)? Symbols. Only words about what it does, or an error message? Find. An exact text or pattern? Grep. Files by name: Find or Bash ls. "
             "Read a file before changing it (for a large file pass offset and limit; never read whole files to look around). Change code with Edit (a small exact snippet, without the line numbers); Write is for new files or a full rewrite. Never paste long code in the answer.\n"
+            "- Numbers: never work out a calculation yourself. Any arithmetic, percentage, money, date, unit conversion, statistic or equation goes to Calc(expression=\"...\"), and the answer uses its result.\n"
             "- After writing code, verify: Write and Edit report a syntax check; then run the code or its tests with Bash and fix the FIRST error.\n"
             "%s"
             "- Something you cannot do at first: try another way (Bash, the web, another tool). Still not possible: say what you could not do and why, or ask the user. Something external missing (an SDK, a login): say what they must provide and go on with the rest.\n"
@@ -148,7 +149,7 @@ static void agent_build_sys(char *out, size_t cap, const char *extra) {
         /* nota de capacidade: so com os modelos de imagem na maquina; fica mesmo sem o bloco de declaracoes (o modelo treinado nao conhece a Render) */
         {   const int st = render_have(0), fx = render_have(1);
             if (st || fx) o += (size_t)snprintf(out + o, cap - o,
-                "- This machine can generate images (Render tool). Engines: %s%s%s.\n",
+                "- This machine can generate images (Render tool). Engines: %s%s%s. A follow-up about a picture already made (darker, same character, the final version): Render with from=\"last\" and the whole new prompt.\n",
                 st ? "stable = fast preview (about 25 s for 768x448 on the CPU)" : "", st && fx ? "; " : "", fx ? "flux = final quality (GPU if free)" : ""); }
         /* as declaracoes ficam sempre, com ou sem especializacao: o prompt com uma especializacao e byte a byte o de
            producao sem ela (treinar com outro formato de prompt nao transfere; o bloco fica no prefixo em cache) */

@@ -6,9 +6,9 @@ through that API shape can point at katana instead. It has two modes:
 | Mode | Command | What it offers |
 |---|---|---|
 | Model | `katana serve <model.gguf> [port]` | `GET /v1/models`, `POST /v1/chat/completions` (text, streaming, JSON mode, client-side tools), the legacy `POST /api/chat` and the built-in page at `/` |
-| Agent | `katana serve <model.gguf> [port] --agent` | `GET /v1/models` and `/v1/agent/sessions`: a remote client holds a conversation with katana's own agent, which runs its tools **on the machine where the server runs** |
+| Agent | `katana serve <model.gguf> [port] --agent` | `GET /v1/models` and `/v1/agent/sessions`: a remote client holds conversations with katana's own agent, which runs its tools **on the machine where the server runs** |
 
-Default port 8080. Code: `src/app/server.c` (HTTP, queue, network rules), `src/app/openai.c` (chat completions),
+Default port 8080. Code: `src/app/server.c` (HTTP, queue, network rules), `src/app/netguard.c` (limits), `src/app/openai.c` (chat completions),
 `src/app/agentapi.c` (agent sessions). Tests: `tools/servertest/oa_unit.c` and `tools/servertest/test_server.py --all ./katana`.
 
 ## Network and keys
@@ -17,11 +17,16 @@ Default port 8080. Code: `src/app/server.c` (HTTP, queue, network rules), `src/a
 - Reachable from the network, it refuses to start without `KATANA_API_KEY` (16 characters or more). Remote clients
   send `Authorization: Bearer <key>` on every path except `/health`.
 - When `KATANA_API_KEY` is set, `/v1/...` asks for the key even from the same machine.
-- Local requests without a key are refused when their `Host` or `Origin` is not local (a web page from another site
+- Local requests without a key are refused when their `Host` is missing or not local, or when their `Origin` is not this same address and port (a web page from another site
   cannot drive the server).
+- A request forwarded by a proxy or tunnel on the same machine (`X-Forwarded-*`, `Forwarded`, `Via`, `X-Real-IP`, `CF-*`...) counts as remote: it needs
+  the key, and gets 403 when the server has none.
+- After 10 wrong keys from one address the server answers 429 with `Retry-After` (seconds) to any key from it, right or wrong; wrong keys are logged on stderr.
+- The headers must arrive within 10 s and the body within 30 s plus its size at 32 KB/s.
+- There is no TLS: open to the network, the key travels in clear (the server warns at start). Use a tunnel or a proxy with TLS.
 - Errors on `/v1` come as `{"error": {"message": "...", "type": "invalid_request_error", "code": null}}` with the HTTP
-  status: 400 bad request (the message says why), 401 key, 404 unknown path or session, 405 method, 409 conflict
-  (agent busy or already active), 413 body too large (8 MB), 503 busy server or wrong mode.
+  status: 400 bad request (the message says why), 401 key, 404 unknown path or session, 405 method, 408 too slow, 409 conflict
+  (agent busy or already active), 413 body too large (8 MB), 429 too many wrong keys, 503 busy server or wrong mode.
 
 ## Model mode
 
@@ -89,21 +94,23 @@ data: [DONE]
 
 ### Client-side tools
 
-The client declares functions, the model asks for calls, the client runs them and sends the results back. katana
-writes the declarations and the whole history in the model's **native** format, with the same writers the agent and
-`katana import` use, and reads the calls with the agent's readers:
+The client declares functions, the model asks for calls, the client runs them and sends the results back. The whole
+conversation (declarations, earlier calls and results) is written by the model's **own** chat template
+(`dialect.md`), so the format is the native one of each model; the calls are read with the agent's readers:
 
-| Model chat format | Declarations | Call the model writes |
+| Model chat format | Call the model writes | Result in the next prompt |
 |---|---|---|
-| ChatML with XML calls (Qwen3.6) | `# Tools` block with `<tools>` JSON lines in the system turn | `<tool_call><function=name><parameter=k>v</parameter></function></tool_call>` |
-| ChatML with JSON calls | same block | `<tool_call>{"name": ..., "arguments": {...}}</tool_call>` |
-| Gemma 4 | `<|tool>declaration:name{...}<tool|>` at the end of the system turn | `<|tool_call>call:name{k:<|"|>v<|"|>}<tool_call|>` |
-| GLM 4.5+ | `# Tools` block | `<tool_call>name<arg_key>k</arg_key><arg_value>v</arg_value></tool_call>` |
+| Qwen4 | `<tool_call><function=name><parameter=k>v</parameter></function></tool_call>` | one `<|im_start|>tool` turn per result |
+| Qwen3.6 (ChatML with XML calls) | the same | `<tool_response>` blocks in a user turn |
+| ChatML with JSON calls | `<tool_call>{"name": ..., "arguments": {...}}</tool_call>` | the same |
+| Gemma 4 | `<|tool_call>call:name{k:<|"|>v<|"|>}<tool_call|>` | `<|tool_response>` inside the model turn |
+| GLM 4.5+ | `<tool_call>name<arg_key>k</arg_key><arg_value>v</arg_value></tool_call>` | `<|observation|>` turn |
 
-Other chat formats answer 400 when the request carries tools or tool history.
+A model whose template has no tool call form answers 400 when the request carries tools or tool history.
 
-Tool results go back to the model wrapped the way katana's agent wraps them (marked as external data, with the tool
-name), so a model specialized on katana's sessions sees the same text.
+The result text is marked as external data with the tool name (the same marks katana's agent uses) and special marks
+inside it are broken, so a result cannot close its turn or forge a call. The envelope around it is the template's.
+The agent writes the same envelope (`src/agent/turns.c`, cut from the template).
 
 Request:
 
@@ -136,8 +143,9 @@ Response:
   type its schema declares (`integer`, `number`, `boolean`, `null`, `array`, `object`) when the text parses as that
   type, and leaves it a string otherwise (also when the schema allows `string`).
 - Streaming: content deltas first; then, for each call, one delta with `index`, `id`, `type` and `function.name`
-  (with `arguments: ""`) and one delta with the `function.arguments` text; then `finish_reason: "tool_calls"`. The
-  calls are sent after the model has finished writing them (they are parsed whole, to type the arguments).
+  (with `arguments: ""`) as soon as the model has written the name, and one delta with the whole
+  `function.arguments` text as soon as the call is closed (arguments are parsed whole, to type them); then
+  `finish_reason: "tool_calls"`.
 - `tool_choice`: `auto` (default); `none` (the tools are not declared to the model and no `tool_calls` come back);
   `required` and `{"type": "function", "function": {"name": "..."}}` are enforced as far as possible without a
   grammar: the assistant turn already starts with the call opener (and the function name), with reasoning closed.
@@ -165,15 +173,22 @@ has a stand-in server to look at it without a model.
 Server-side tools: the client sends messages; katana's own agent (the loop the desktop app drives) works on the
 server machine with its tools and streams what it does.
 
-**How it runs.** Each session is a child process of the server: the same binary, `katana agent <model> --sessao
-<file>` with `KATANA_UI=1`, started in the requested folder. The server translates the line protocol the desktop
-reads on its pipe into server-sent events. In agent mode the server process does **not** load the model (only the
-child does), so `/v1/chat/completions` and `/api/chat` answer 503 "agent mode". One model in memory means **one
-session at a time**: creating a second one, or sending a message while the session is working, answers 409.
-Linux only (501 on Windows).
+**How it runs.** The agent is a child process of the server: the same binary, `katana agent <model>` with
+`KATANA_UI=1`. The server translates the line protocol the desktop reads on its pipe into server-sent events. In agent
+mode the server process does **not** load the model (only the child does), so `/v1/chat/completions` and `/api/chat`
+answer 503 "agent mode". Linux only (501 on Windows).
 
-Sessions are saved in `~/.katana/api-sessions/<id>.ksess` (the agent's own resumable session file) with the agent's
-stderr in `<id>.log` next to it. Creating a session with an existing `session_id` resumes it.
+**Several sessions.** One model in memory means one agent process, so **one session is live** at a time and any number
+are saved. Asking for another session (creating it, or sending it a message) switches the live process to it without
+loading the model again (the agent saves the current one, changes folder and resumes the other). While the live session
+is working, anything that would need a switch answers 409.
+
+**Surviving restarts and changing device.** Sessions live on the server, in `~/.katana/api-sessions/`:
+`<id>.ksess` (the agent's own resumable session file), `<id>.json` (folder and creation date), `<id>.events` (what
+happened, one JSON per line) and `<id>.log` (stderr of the agent process that was started for it). After a server
+restart they are listed as `saved` and a message to one of them resumes it. Another device with the key lists the
+sessions, reads the history with `GET .../events` and continues the same conversation. Saved folders are reused; a
+folder that no longer exists answers 400. The session list and files are not shared between servers.
 
 ### `POST /v1/agent/sessions`
 
@@ -181,13 +196,15 @@ stderr in `<id>.log` next to it. Creating a session with an existing `session_id
 {"cwd": "/home/me/project", "session_id": "work-1"}
 ```
 
-Both optional: `cwd` defaults to the server's folder, `session_id` (letters, digits, `_`, `-`, up to 64) to a new
-random id. The call returns when the agent is ready (model loaded; minutes for a large model the first time):
+Both optional: `cwd` defaults to the folder saved for the session, else the server's folder; `session_id` (letters,
+digits, `_`, `-`, up to 64) to a new random id. The id of the live session returns it as it is (a second device joining
+it); the id of a saved one resumes it. The call returns when the agent is ready (model loaded; minutes for a large
+model the first time):
 
 ```json
 {"id": "work-1", "object": "agent.session", "state": "ready", "cwd": "/home/me/project",
  "session_file": "/home/me/.katana/api-sessions/work-1.ksess", "resumed": false, "created": 1795299985,
- "tokens": {"used": 0, "context": 0}, "question": null, "todo": []}
+ "tokens": {"used": 0, "context": 0}, "question": null, "todo": [], "last_seq": 0}
 ```
 
 ### `POST /v1/agent/sessions/<id>/messages`
@@ -229,7 +246,11 @@ event: done
 data: {}
 ```
 
-If the client disconnects, the request still runs to its end (use `/interrupt` to stop it).
+If the client disconnects, the request still runs to its end (use `/interrupt` to stop it); read what happened with
+`GET .../events`. While nothing happens the stream carries a `: ping` comment every 15 seconds.
+
+A message to a saved session opens it first, so the response headers arrive only after the switch (or after the model
+load when no agent was running).
 
 ### `POST /v1/agent/sessions/<id>/answer`
 
@@ -246,29 +267,46 @@ Stops the current request, like Ctrl+C in the terminal or Stop in the desktop. 4
 
 ### `GET /v1/agent/sessions/<id>` and `GET /v1/agent/sessions`
 
-The session object above, with `state` one of `ready`, `busy`, `waiting_answer`, `exited`; the list has zero or one
-session.
+The session object above, with `state` one of `ready`, `busy`, `waiting_answer`, `exited` (the live session) or `saved`.
+The list has the live session first and then the saved ones, most recently used first, up to 200. `last_seq` is the
+number of the last recorded event.
+
+### `GET /v1/agent/sessions/<id>/events?after=N`
+
+The recorded history of the session after event `N` (0 or absent: from the start):
+
+```json
+{"object": "list", "data": [{"seq": 1, "time": 1795299985, "event": "user", "data": {"content": "..."}},
+  {"seq": 2, "time": 1795299990, "event": "tool_call", "data": {"name": "Write", "arguments": "..."}}],
+ "last_seq": 2, "has_more": false}
+```
+
+The events are the ones of the stream, plus `user` (each message sent). Differences from the live stream: the answer
+text is recorded in whole pieces (one event when something else happens or the request ends, so text still being written
+is not there yet) and `tool_output` is not recorded (`tool_result` has the outcome). A response stops near 4 MB with
+`has_more: true`; ask again with the returned `last_seq`. A device that is watching can poll with it.
 
 ### `DELETE /v1/agent/sessions/<id>`
 
-Ends the agent (`/exit`, then a kill after 5 s). The session file stays on disk and can be resumed with the same
-`session_id`. 409 while busy.
+Ends the agent process if this session is live (`/exit`, then a kill after 30 s); the files stay and the session can be
+resumed. `?purge=1` also deletes its files. 409 while busy.
 
 ## Not supported
 
 - `n` > 1, audio, images by http URL, logprobs, penalties, `logit_bias`; the Responses and Assistants style endpoints;
   embeddings; several models in one server.
-- True parallel generation: one request generates at a time.
+- True parallel generation: one request generates at a time, and one agent session works at a time.
 - Tool arguments constrained by the schema (no grammar for calls yet).
-- Several agent sessions at once; passwords over the API; the agent endpoint on Windows.
+- Passwords over the API; the agent endpoint on Windows.
 
-## Status (2026-11-21)
+## Status (2026-12-27)
 
-Checked with tiny random-weight models only (`tools/tinymodel/make_tiny_gguf.py`), unit tests and an
-AddressSanitizer build; the tool tests use `KATANA_TEST_RAW_OUTPUT` (a fixed raw model output, since a random model
-cannot call a tool) and the agent test uses the scripted stand-in teacher. Not yet run with Qwen3.6 or Gemma 4: a
-real client library against each model, a tool round trip with the model choosing the call, the reasoning split with
-thinking on, and the agent endpoint driving a real session.
+Checked with tiny random-weight models only (`tools/tinymodel/make_tiny_gguf.py`), unit tests
+(`tools/servertest/oa_unit.c`) and `tools/servertest/test_server.py --all`; the tool tests use
+`KATANA_TEST_RAW_OUTPUT` (a fixed raw model output, since a random model cannot call a tool) and the agent test uses
+the scripted stand-in teacher. The Qwen4 cases use a tiny template of the same shape, not the model's own. Not yet run
+with a real model: a client library against it, a tool round trip with the model choosing the call, the reasoning split
+with thinking on, and the agent endpoint driving and switching real sessions.
 
 
 ## Sampling parameters

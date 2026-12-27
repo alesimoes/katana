@@ -3,11 +3,11 @@
  * Conversa em texto, com ou sem streaming (SSE), stop, max_tokens/max_completion_tokens, temperature, top_p, seed
  * e response_format (a mesma gramatica JSON do /api/chat). Modelos que raciocinam (<think>, ou o canal de
  * pensamento do Gemma 4) devolvem o raciocinio em reasoning_content, separado da resposta.
- * Ferramentas do cliente (tools): as declaracoes e o historico (tool_calls do assistente, mensagens "tool") vao no
- * formato nativo do modelo, com os mesmos escritores do agente e do import (ChatML com chamada em XML ou JSON,
- * Gemma 4, GLM); a chamada que o modelo escreve e lida pelos mesmos leitores do agente e volta em
- * message.tool_calls, com os argumentos convertidos para o tipo declarado no schema. tool_choice required ou uma
- * funcao: o turno do assistente ja comeca com a abertura da chamada (sem gramatica). Imagens: partes image_url com data: URI, quando ha projetor; n = 1.
+ * A conversa inteira, com as declaracoes das ferramentas (tools) e o historico (tool_calls do assistente, mensagens
+ * "tool"), e escrita pelo template do proprio modelo (engine/dialect.c): o formato e o nativo de cada modelo. A
+ * chamada que o modelo escreve e lida pelos leitores do agente e volta em message.tool_calls, com os argumentos
+ * convertidos para o tipo declarado no schema (no streaming, cada chamada sai assim que e fechada). tool_choice
+ * required ou uma funcao: o turno do assistente ja comeca com a abertura da chamada (sem gramatica). Imagens: partes image_url com data: URI, quando ha projetor; n = 1.
  * Uma geracao por vez (srv_lock); as outras esperam na fila. */
 
 #define OA_MAX_STOP 4
@@ -39,9 +39,7 @@ static void oa_free(OaReq *r) {
     free(r->rf_schema);
 }
 
-/* escritores e leitores do agente e do import usados aqui (definidos depois, em importer.c) */
-static void im_result(const Config *c, Buf *out, const char *name, const char *res, int first);
-static void im_think(const Config *c, Buf *out, const char *reason);
+/* leitor dos argumentos do import (definido depois, em importer.c) */
 static char *im_args(const char *v);
 
 static void oa_error(sock_t s, int code, const char *msg, const char *type) {
@@ -292,54 +290,7 @@ static const char *oa_parse(const char *js, OaReq *r) {
     return NULL;
 }
 
-/* abre um bloco de raciocinio no inicio da resposta? (o texto gerado comeca dentro dele) */
-static int oa_think_open(const Config *c) {
-    const char *tp = think_pre();
-    return !strcmp(tp, "<think>\n") || !strcmp(tp, "<think>");
-}
-
-/* texto da conversa no formato do modelo, terminando no inicio da resposta do assistente (conversa sem ferramentas) */
-static const char *oa_prompt(const Config *c, const OaReq *r, Buf *text) {
-    Buf sys = {0}, user = {0};
-    int i = 0, first = 1;
-    for (; i < r->n && r->msg[i].role == 's'; i++) { if (sys.n) buf_str(&sys, "\n\n"); buf_str(&sys, r->msg[i].content); }
-    if (r->msg[r->n - 1].role != 'u') { free(sys.p); return "the last message must be from the user (or a tool result)"; }
-    while (i < r->n) {
-        buf_clear(&user);
-        for (; i < r->n && r->msg[i].role != 'a'; i++) {       /* usuario seguidos (e sistema no meio) viram um turno so */
-            if (user.n) buf_str(&user, "\n\n");
-            buf_str(&user, r->msg[i].content);
-        }
-        const size_t cap = user.n + sys.n + 4096;
-        char *piece = xalloc(cap, 1);
-        if (!dl_turn(piece, cap, sys.p ? sys.p : "", user.p ? user.p : "", first)) { free(piece); free(sys.p); free(user.p); return "the model chat template could not render the conversation"; }
-        buf_str(text, piece);
-        free(piece);
-        first = 0;
-        if (i < r->n && r->msg[i].role == 'a') {                /* resposta anterior: raciocinio vazio, como o modelo preve */
-            if (oa_think_open(c)) buf_str(text, c->glm_args ? "</think>" : "\n</think>\n\n");
-            for (; i < r->n && r->msg[i].role == 'a'; i++) buf_str(text, r->msg[i].content);
-        }
-    }
-    free(sys.p); free(user.p);
-    return NULL;
-}
-
-/* ---- ferramentas do cliente no formato nativo do modelo ---- */
-
-/* formatos com chamada de ferramenta: ChatML (XML ou JSON), Gemma 4, GLM 4.5+ */
-static int oa_fmt_tools(const Config *c) { return c->chat_fmt == 0 || c->chat_fmt == 8 || (c->chat_fmt == 10 && c->glm_args); }
-/* os escritores do agente leem o formato destas globais (as mesmas para o modelo inteiro) */
-static void oa_fmt_globals(const Config *c) {
-    const int g4 = c->chat_fmt == 8, glm = c->chat_fmt == 10 && c->glm_args;
-    g_ah_g4 = g4; g_glm = glm; g_tool_glm = glm; g_tool_xml = c->tool_xml;
-}
-/* a requisicao precisa do caminho com ferramentas: declara ferramentas ou traz chamadas/resultados no historico */
-static int oa_uses_tools(const OaReq *r) {
-    if (r->ntools) return 1;
-    for (int i = 0; i < r->n; i++) if (r->msg[i].role == 't' || r->msg[i].calls) return 1;
-    return 0;
-}
+/* ---- a conversa no formato do modelo ---- */
 
 /* JSON numa linha, com ": " e ", " entre os itens (como o tojson do template) */
 static void oa_min(Buf *o, const char *v) {
@@ -353,113 +304,131 @@ static void oa_min(Buf *o, const char *v) {
     }
 }
 
-/* bloco "# Tools" do sistema, como o agente escreve (agent_build_sys): declaracoes em JSON e a instrucao do formato */
-static void oa_tools_block(const OaReq *r, Buf *o) {
-    buf_str(o, "# Tools\n\nYou may call one or more functions to assist with the user query.\n\n"
-               "You are provided with function signatures within <tools></tools> XML tags:\n<tools>\n");
-    for (int i = 0; i < r->ntools; i++) { buf_str(o, "{\"type\": \"function\", \"function\": "); oa_min(o, r->tools[i]); buf_str(o, "}\n"); }
-    if (g_tool_glm) buf_str(o,
-        "</tools>\n\nFor each function call, output the function name and arguments within the following XML format:\n"
-        "<tool_call>{function-name}<arg_key>{arg-key-1}</arg_key><arg_value>{arg-value-1}</arg_value><arg_key>{arg-key-2}</arg_key><arg_value>{arg-value-2}</arg_value>...</tool_call>");
-    else if (g_tool_xml) buf_str(o,
-        "</tools>\n\nIf you choose to call a function ONLY reply in the following format with NO suffix:\n\n"
-        "<tool_call>\n<function=example_function_name>\n<parameter=example_parameter_1>\nvalue_1\n</parameter>\n</function>\n</tool_call>\n\n"
-        "<IMPORTANT>\nReminder:\n- Function calls MUST follow the specified format: an inner <function=...></function> block must be nested within <tool_call></tool_call> XML tags\n"
-        "- Required parameters MUST be specified\n</IMPORTANT>");
-    else buf_str(o,
-        "</tools>\n\nFor each function call, return a json object with function name and arguments within <tool_call></tool_call> XML tags:\n"
-        "<tool_call>\n{\"name\": <function-name>, \"arguments\": <args-json-object>}\n</tool_call>");
+/* a requisicao declara ferramentas ou traz chamadas/resultados no historico */
+static int oa_uses_tools(const OaReq *r) {
+    if (r->ntools) return 1;
+    for (int i = 0; i < r->n; i++) if (r->msg[i].role == 't' || r->msg[i].calls) return 1;
+    return 0;
 }
 
-/* conversa com ferramentas no formato do modelo (o mesmo historico do agente: ah_render, im_call, im_result).
-   forced: abertura da chamada ja escrita no prompt (tool_choice required ou funcao). think: 0 a resposta comeca
-   fora do raciocinio, 1 dentro de <think>, 2 dentro do canal de pensamento do Gemma 4 */
-static const char *oa_prompt_tools(const Config *c, const OaReq *r, Buf *text, Buf *forced, int *think) {
-    *think = 0;
-    if (!oa_fmt_tools(c)) return "tools are not supported for this model's chat format (ChatML, Gemma 4 and GLM are)";
-    const char last = r->msg[r->n - 1].role;
-    if (last != 'u' && last != 't') return "the last message must be from the user or a tool result";
-    oa_fmt_globals(c);
-    const int g4 = c->chat_fmt == 8, glm = g_glm;
-    Buf sys = {0}, cur = {0};
-    int i = 0;
+static void oa_jstr(Buf *o, const char *s) { buf_str(o, "\""); js_escape(o, s, strlen(s)); buf_str(o, "\""); }
+
+/* resultado de ferramenta marcado como dado externo, com o rotulo do agente (agent/turns.c); o envelope do resultado
+   (<tool_response>, turno proprio, canal...) quem poe e o template do modelo */
+static void oa_result_text(Buf *o, const char *name, const char *res) {
+    const size_t cap = 2 * strlen(res) + 64;
+    char *safe = xalloc(cap, 1);
+    defang(res, safe, cap);
+    trn_label(o, name, safe);
+    free(safe);
+}
+
+/* mensagens da requisicao como a lista JSON que o template recebe (argumentos das chamadas como objeto) */
+static void oa_msgs_json(const OaReq *r, Buf *o) {
+    Buf sys = {0}, cur = {0}, calls = {0};
+    int i = 0, n = 0;
+    buf_str(o, "[");
     for (; i < r->n && r->msg[i].role == 's'; i++) { if (sys.n) buf_str(&sys, "\n\n"); buf_str(&sys, r->msg[i].content); }
-    if (r->ntools && r->choice != 1) {                 /* tool_choice none: as ferramentas nao sao declaradas */
-        Buf tb = {0};
-        oa_tools_block(r, &tb);
-        if (g4) {                                      /* Gemma 4: declaracoes nativas no fim do sistema */
-            const size_t cap = sys.n + 2 * tb.n + 65536;
-            char *s = xalloc(cap, 1);
-            snprintf(s, cap, "%s%s%s", sys.p ? sys.p : "", sys.n ? "\n\n" : "", tb.p);
-            g4_agent_sys(s, cap);
-            buf_clear(&sys); buf_str(&sys, s);
-            free(s);
-        } else { if (sys.n) buf_str(&sys, "\n\n"); buf_str(&sys, tb.p); }
-        free(tb.p);
-    }
-    AHist h = {0};
-    char prev = 0;
+    if (sys.n) { buf_str(o, "{\"role\": \"system\", \"content\": "); oa_jstr(o, sys.p); buf_str(o, "}"); n++; }
     while (i < r->n) {
         const char ro = r->msg[i].role;
         buf_clear(&cur);
         if (ro == 'u' || ro == 's') {                  /* usuario seguidos (e sistema no meio) viram um turno so */
             for (; i < r->n && (r->msg[i].role == 'u' || r->msg[i].role == 's'); i++) { if (cur.n) buf_str(&cur, "\n\n"); buf_str(&cur, r->msg[i].content); }
-            ah_push(&h, 'u', cur.p ? cur.p : "", cur.n);
+            if (n++) buf_str(o, ", ");
+            buf_str(o, "{\"role\": \"user\", \"content\": "); oa_jstr(o, cur.p ? cur.p : ""); buf_str(o, "}");
         } else if (ro == 'a') {
-            if (g4 && prev == 't') { if (g4_think()) buf_str(&cur, "<channel|>"); }   /* o canal ja foi aberto depois do resultado */
-            else im_think(c, &cur, NULL);              /* raciocinio vazio nas falas anteriores */
             int ncall = 0;
+            buf_clear(&calls);
             for (; i < r->n && r->msg[i].role == 'a'; i++) {
                 buf_str(&cur, r->msg[i].content);
                 if (!r->msg[i].calls) continue;
                 const char *q = r->msg[i].calls + 1, *el, *e;
                 while ((e = gs_elem(q, &el))) {
-                    char nm[128]; const char *av = NULL;
-                    if (oa_call_item(el, nm, sizeof nm, NULL, 0, &av)) {
+                    char nm[128], id[128] = ""; const char *av = NULL;
+                    if (oa_call_item(el, nm, sizeof nm, id, sizeof id, &av)) {
                         char *args = av ? im_args(av) : NULL;
-                        if (!g4) {                     /* separador antes da chamada, como o template escreve */
-                            const char tail = cur.n ? cur.p[cur.n - 1] : '\n';
-                            if (ncall > 0) buf_str(&cur, "\n");
-                            else if (tail != '\n') buf_str(&cur, glm ? "\n" : "\n\n");
-                        }
-                        im_call(c, &cur, nm, args ? args : "{}");
+                        const char *a = args ? js_ws(args) : "", *chk = a;
+                        if (ncall++) buf_str(&calls, ", ");
+                        buf_str(&calls, "{\"id\": "); oa_jstr(&calls, id);
+                        buf_str(&calls, ", \"type\": \"function\", \"function\": {\"name\": "); oa_jstr(&calls, nm);
+                        buf_str(&calls, ", \"arguments\": ");
+                        if (*a == '{' && js_skip(&chk, 0)) oa_min(&calls, a); else buf_str(&calls, "{}");
+                        buf_str(&calls, "}}");
                         free(args);
-                        ncall++;
                     }
                     q = e;
                 }
             }
-            ah_push(&h, 'a', cur.p ? cur.p : "", cur.n);
-        } else {                                       /* resultados seguidos: uma mensagem, como o agente embrulha */
-            for (int k = 0; i < r->n && r->msg[i].role == 't'; i++, k++) {
-                char nm[128];
-                oa_tool_msg_name(r, i, nm, sizeof nm);
-                im_result(c, &cur, nm, r->msg[i].content, k == 0);
-            }
-            ah_push(&h, 't', cur.p ? cur.p : "", cur.n);
+            if (n++) buf_str(o, ", ");
+            buf_str(o, "{\"role\": \"assistant\", \"content\": "); oa_jstr(o, cur.p ? cur.p : "");
+            if (ncall) { buf_str(o, ", \"tool_calls\": ["); buf_add(o, calls.p, calls.n); buf_str(o, "]"); }
+            buf_str(o, "}");
+        } else {                                       /* resultado de ferramenta */
+            char nm[128];
+            oa_tool_msg_name(r, i, nm, sizeof nm);
+            oa_result_text(&cur, nm, r->msg[i].content);
+            if (n++) buf_str(o, ", ");
+            buf_str(o, "{\"role\": \"tool\", \"name\": "); oa_jstr(o, nm);
+            buf_str(o, ", \"tool_call_id\": "); oa_jstr(o, r->msg[i].tool_id ? r->msg[i].tool_id : "");
+            buf_str(o, ", \"content\": "); oa_jstr(o, cur.p); buf_str(o, "}");
+            i++;
         }
-        prev = ro == 's' ? 'u' : ro;
     }
-    ah_render(&h, sys.p ? sys.p : "", text);
-    int topen = 0;
-    if (!g4) {
-        buf_str(text, tf_end()); buf_str(text, tf_asst()); buf_str(text, think_pre());
-        topen = oa_think_open(c);
-    } else if (last == 't' && g4_think()) topen = 2;   /* ah_render ja abriu o canal de pensamento */
+    buf_str(o, "]");
+    free(sys.p); free(cur.p); free(calls.p);
+}
+
+/* o prompt termina dentro de um bloco de raciocinio aberto pelo template? */
+static int oa_think_tail(const char *t) {
+    const char *open = g_dlf.think_open;
+    if (!open || !*open) return 0;
+    const size_t n = strlen(t);
+    const char *p = NULL;
+    for (const char *q = strstr(t + (n > 64 ? n - 64 : 0), open); q; q = strstr(q + 1, open)) p = q;
+    if (!p) return 0;
+    p += strlen(open);
+    if (!strncmp(p, "thought", 7)) p += 7;          /* Gemma 4: nome do canal */
+    while (*p == '\n' || *p == ' ' || *p == '\r') p++;
+    return !*p;
+}
+
+/* texto da conversa como o template do modelo escreve, ate o inicio da resposta. forced: abertura da chamada ja
+   escrita no prompt (tool_choice required ou funcao). think: a resposta comeca dentro do raciocinio */
+static const char *oa_render(const Config *c, const OaReq *r, Buf *text, Buf *forced, int *think) {
+    *think = 0;
+    if (!g_dlf.ok) return "this model has no usable chat template";
+    const int tools = oa_uses_tools(r);
+    if (tools && g_dlf.call_kind == DLC_NONE) return "tools are not supported by this model's chat template";
+    const char last = r->msg[r->n - 1].role;
+    if (last != 'u' && last != 't') return "the last message must be from the user (or a tool result)";
+    Buf msgs = {0}, tl = {0};
+    oa_msgs_json(r, &msgs);
+    if (r->ntools && r->choice != 1) {                 /* tool_choice none: as ferramentas nao sao declaradas */
+        buf_str(&tl, "[");
+        for (int i = 0; i < r->ntools; i++) { buf_str(&tl, i ? ", " : ""); buf_str(&tl, "{\"type\": \"function\", \"function\": "); oa_min(&tl, r->tools[i]); buf_str(&tl, "}"); }
+        buf_str(&tl, "]");
+    }
+    char *out = dl_render(&g_dlf.d, msgs.p, tl.n ? tl.p : NULL, 1, g_dlf.vars[0] ? g_dlf.vars : NULL);
+    free(msgs.p); free(tl.p);
+    if (!out) return "the model chat template could not render the conversation";
+    buf_str(text, out);
+    free(out);
+    int topen = oa_think_tail(text->p ? text->p : "");
     if (r->choice >= 2) {                              /* chamada obrigatoria: o turno ja comeca pela abertura dela */
-        if (topen == 1) buf_str(text, glm ? "</think>" : "\n</think>\n\n");
-        else if (topen == 2) buf_str(text, "<channel|>");
-        else if (g4 && g4_think()) buf_str(text, "<|channel>thought\n<channel|>");
+        const int g4 = g_dlf.call_kind == DLC_G4, glm = g_dlf.call_kind == DLC_GLM;
+        if (topen) buf_str(text, th_tail());
+        else if (g4 && g4_think() && last == 'u') { buf_str(text, th_head()); buf_str(text, th_tail()); }
         topen = 0;
         const char *nm = r->choice == 3 ? r->choice_name : NULL;
-        if (g4) { buf_str(forced, "<|tool_call>call:"); if (nm) { buf_str(forced, nm); buf_str(forced, "{"); } }
-        else if (glm) { buf_str(forced, "<tool_call>"); if (nm) buf_str(forced, nm); }
-        else if (c->tool_xml) { buf_str(forced, "<tool_call>\n<function="); if (nm) { buf_str(forced, nm); buf_str(forced, ">\n"); } }
-        else { buf_str(forced, "<tool_call>\n{\"name\": \""); if (nm) { js_escape(forced, nm, strlen(nm)); buf_str(forced, "\", \"arguments\": "); } }
+        buf_str(forced, tc_open());
+        if (g4) { buf_str(forced, "call:"); if (nm) { buf_str(forced, nm); buf_str(forced, "{"); } }
+        else if (glm) { if (nm) buf_str(forced, nm); }
+        else if (c->tool_xml) { buf_str(forced, "\n<function="); if (nm) { buf_str(forced, nm); buf_str(forced, ">\n"); } }
+        else { buf_str(forced, "\n{\"name\": \""); if (nm) { js_escape(forced, nm, strlen(nm)); buf_str(forced, "\", \"arguments\": "); } }
         buf_add(text, forced->p, forced->n);
     }
     *think = topen;
-    ah_clear(&h); free(h.v); free(sys.p); free(cur.p);
     return NULL;
 }
 
@@ -537,11 +506,11 @@ typedef struct { char name[128]; char *args; } OaCall;
 /* chamadas no texto do modelo (a partir da abertura), com os leitores do agente; devolve quantas */
 static int oa_calls_parse(const Config *c, const OaReq *r, const char *raw, OaCall *out, int max) {
     const int glm = c->chat_fmt == 10 && c->glm_args;
-    const int g4n = strstr(raw, "<|tool_call>") != NULL;      /* Gemma 4 nativo; senao <tool_call> (tambem o reserva do Gemma) */
-    const char *open_t = g4n ? "<|tool_call>" : "<tool_call>", *close_t = g4n ? "<tool_call|>" : "</tool_call>";
+    const char *open_t, *close_t, *tc0 = tc_first(raw, &open_t, &close_t);      /* nativa ou, sem ela, a generica */
+    const int g4n = c->chat_fmt == 8 && !strcmp(open_t, dl_call_open());
     char *js = xalloc(OA_JCAP, 1);
     int n = 0;
-    for (const char *tc = strstr(raw, open_t); tc && n < max; tc = strstr(tc + 1, open_t)) {
+    for (const char *tc = tc0; tc && n < max; tc = strstr(tc + 1, open_t)) {
         const char *end = strstr(tc, close_t);
         if (!end) end = raw + strlen(raw);
         char name[128] = ""; const char *obj = NULL; char *own = NULL;
@@ -577,11 +546,13 @@ static int oa_calls_parse(const Config *c, const OaReq *r, const char *raw, OaCa
 typedef struct {
     sock_t s; int stream, alive, think, stopped, lstrip;   /* lstrip: tira os espacos e quebras do comeco da resposta */
     int g4start, g4strip;                    /* Gemma 4: a resposta pode abrir o canal de pensamento; tira o "thought\n" */
-    const char *tclose;                      /* fecho do raciocinio: "</think>" (padrao) ou "<channel|>" */
     int calls_on, in_calls;                  /* procura a abertura de chamada; depois dela tudo vai para calls */
     char **stop; int nstop; size_t maxstop;
     Buf hold, content, reason, ev, calls;
     const char *id, *model; long created;
+    int ncall, named;                        /* streaming: chamadas ja mandadas e se o nome da atual ja saiu */
+    size_t call_at;                          /* onde a chamada atual comeca em calls */
+    char cid[OA_MAX_CALLS][48];
 } OaOut;
 
 /* um pedaco do stream: delta e o miolo do objeto "delta" (JSON sem as chaves) */
@@ -625,7 +596,7 @@ static void oa_feed(OaOut *o, const char *txt, size_t n, int final) {
             static const char ch[] = "<|channel>";
             if (!final && o->hold.n < 10 && !strncmp(ch, h, o->hold.n)) return;
             o->g4start = 0;
-            if (!strncmp(h, ch, 10)) { oa_take(o, 10); o->think = 1; o->tclose = "<channel|>"; o->g4strip = 1; continue; }
+            if (!strncmp(h, ch, 10)) { oa_take(o, 10); o->think = 1; o->g4strip = 1; continue; }
         }
         if (o->think) {
             if (o->g4strip) {                          /* nome do canal: "thought\n" */
@@ -634,7 +605,7 @@ static void oa_feed(OaOut *o, const char *txt, size_t n, int final) {
                 oa_take(o, !strncmp(h, "thought\n", 8) ? 8 : !strncmp(h, "thought", 7) ? 7 : 0);
                 continue;
             }
-            const char *tc = o->tclose ? o->tclose : "</think>";
+            const char *tc = th_mark();
             const size_t tl = strlen(tc);
             const char *e = strstr(h, tc);
             if (e) {
@@ -664,8 +635,7 @@ static void oa_feed(OaOut *o, const char *txt, size_t n, int final) {
             if (f && (size_t)(f - h) < cut) { cut = (size_t)(f - h); hit = 1; }
         }
         if (o->calls_on) {                             /* abertura de chamada antes de qualquer stop */
-            const char *a = strstr(h, "<|tool_call>"), *b = strstr(h, "<tool_call>");
-            const char *op = a && (!b || a < b) ? a : b;
+            const char *co, *cc, *op = tc_first(h, &co, &cc);
             if (op && (size_t)(op - h) <= cut) {
                 const size_t at = (size_t)(op - h);
                 oa_chunk(o, "content", h, at, NULL);
@@ -677,7 +647,7 @@ static void oa_feed(OaOut *o, const char *txt, size_t n, int final) {
         }
         if (hit) { oa_chunk(o, "content", h, cut, NULL); o->stopped = 1; o->hold.n = 0; return; }
         keep = final || !o->maxstop ? 0 : o->maxstop - 1;
-        if (!final && o->calls_on && keep < 11) keep = 11;   /* "<|tool_call>" tem 12 bytes */
+        if (!final && o->calls_on && keep < strlen(tc_open()) - 1) keep = strlen(tc_open()) - 1;
         if (keep > o->hold.n) keep = o->hold.n;
         size_t send = utf8_complete(h, o->hold.n - keep);
         oa_chunk(o, "content", h, send, NULL);
@@ -690,6 +660,79 @@ static void oa_call_id(char *id, size_t cap) {
     snprintf(id, cap, "call_%08x%08x%08x", (unsigned)rand(), (unsigned)rand(), (unsigned)rand());
 }
 
+
+/* nome da chamada que comeca em tc (abertura), se ele ja foi escrito por inteiro; end = fecho ou fim do texto */
+static int oa_call_name(const Config *c, const char *tc, const char *open_t, const char *end, char *name, size_t cap) {
+    const char *a = NULL; size_t l = 0;
+    if (c->chat_fmt == 8 && !strcmp(open_t, dl_call_open())) {
+        const char *p = strstr(tc, "call:");
+        if (!p || p >= end) return 0;
+        a = p + 5; l = strcspn(a, "{");
+        if (a[l] != '{') return 0;
+    } else {
+        const char *p = tc + strlen(open_t);
+        while (p < end && (*p == '\n' || *p == ' ' || *p == '\r')) p++;
+        const char *f = strstr(tc, "<function=");
+        if (f && f < end) { a = f + 10; l = strcspn(a, ">\n"); if (a[l] != '>') return 0; }
+        else if (p < end && *p == '{') {
+            const char *n = strstr(p, "\"name\"");
+            if (!n || n >= end) return 0;
+            n += 6;
+            while (*n == ' ' || *n == ':' || *n == '\n') n++;
+            if (*n != '"') return 0;
+            a = n + 1; l = strcspn(a, "\"\\");
+            if (a[l] != '"') return 0;
+        } else if (c->chat_fmt == 10 && c->glm_args && p < end && *p != '<') {
+            a = p; l = strcspn(a, "<\n");
+            if (!a[l]) return 0;
+        } else return 0;
+    }
+    if (!l || l >= cap || a + l > end) return 0;
+    memcpy(name, a, l); name[l] = 0;
+    return 1;
+}
+
+/* streaming das chamadas: o nome sai assim que o modelo termina de escreve-lo e os argumentos (inteiros, para terem o
+   tipo do schema) assim que a chamada fecha. final: a geracao acabou, o que ficou aberto sai como esta */
+static void oa_calls_stream(const Config *c, const OaReq *r, OaOut *o, int final) {
+    while (o->alive && o->calls.p && o->ncall < (r->parallel ? OA_MAX_CALLS : 1)) {
+        const char *tc = o->calls.p + o->call_at;
+        const char *open_t, *close;
+        tc = tc_first(tc, &open_t, &close);
+        if (!tc) return;
+        const char *cl = strstr(tc, close);
+        const char *end = cl ? cl : o->calls.p + o->calls.n;
+        if (!o->named) {
+            char name[128], hd[200];
+            if (oa_call_name(c, tc, open_t, end, name, sizeof name)) {
+                Buf d = {0};
+                oa_call_id(o->cid[o->ncall], sizeof o->cid[0]);
+                snprintf(hd, sizeof hd, "\"tool_calls\":[{\"index\":%d,\"id\":\"%s\",\"type\":\"function\",\"function\":{\"name\":\"", o->ncall, o->cid[o->ncall]);
+                buf_str(&d, hd); js_escape(&d, name, strlen(name)); buf_str(&d, "\",\"arguments\":\"\"}}]");
+                oa_delta(o, d.p, NULL);
+                free(d.p);
+                o->named = 1;
+            } else if (cl) { o->call_at = (size_t)(cl - o->calls.p) + strlen(close); continue; }   /* sem nome: nao e chamada */
+            else return;
+        }
+        if (!cl && !final) return;
+        const size_t len = (size_t)(end - tc) + (cl ? strlen(close) : 0);
+        char *seg = xalloc(len + 1, 1);
+        memcpy(seg, tc, len);
+        OaCall one;
+        const int n = oa_calls_parse(c, r, seg, &one, 1);
+        free(seg);
+        Buf d = {0}; char hd[100];
+        snprintf(hd, sizeof hd, "\"tool_calls\":[{\"index\":%d,\"function\":{\"arguments\":\"", o->ncall);
+        buf_str(&d, hd); js_escape(&d, n ? one.args : "{}", n ? strlen(one.args) : 2); buf_str(&d, "\"}}]");
+        oa_delta(o, d.p, NULL);
+        free(d.p);
+        if (n) free(one.args);
+        o->ncall++; o->named = 0;
+        o->call_at = (size_t)(tc - o->calls.p) + len;
+    }
+}
+
 static void oa_chat(Model *m, sock_t s, const char *body) {
     const Config *c = &m->cfg;
     const Tokenizer *tk = &m->tk;
@@ -700,7 +743,7 @@ static void oa_chat(Model *m, sock_t s, const char *body) {
     int tpath = 0, tthink = 0;
     if (!err) {
         tpath = oa_uses_tools(rq);
-        err = tpath ? oa_prompt_tools(c, rq, &text, &forced, &tthink) : oa_prompt(c, rq, &text);
+        err = oa_render(c, rq, &text, &forced, &tthink);
     }
     if (err) { oa_error(s, 400, err, "invalid_request_error"); oa_free(rq); free(rq); free(text.p); free(forced.p); return; }
     Ids ids = {0};
@@ -745,8 +788,7 @@ static void oa_chat(Model *m, sock_t s, const char *body) {
     snprintf(id, sizeof id, "chatcmpl-%08x%08x", (unsigned)rand(), (unsigned)time(NULL));
     OaOut o = {0};
     o.s = s; o.stream = rq->stream; o.alive = 1;
-    if (tpath) { o.think = tthink && !rq->rf; o.tclose = tthink == 2 ? "<channel|>" : "</think>"; }
-    else o.think = oa_think_open(c) && !rq->rf;
+    o.think = tthink && !rq->rf;
     o.g4start = c->chat_fmt == 8 && !rq->rf && !forced.n;
     o.calls_on = tpath && rq->ntools && rq->choice != 1 && !rq->rf;
     o.stop = rq->stop; o.nstop = rq->nstop; o.id = id; o.created = (long)time(NULL);
@@ -759,6 +801,7 @@ static void oa_chat(Model *m, sock_t s, const char *body) {
         if (o.alive) oa_chunk(&o, "role", "assistant", 9, NULL);
     }
     if (forced.n) oa_feed(&o, forced.p, forced.n, 0);     /* a abertura da chamada ja esta no prompt */
+    if (o.stream && forced.n) oa_calls_stream(c, rq, &o, 0);
 
     const double t0 = now_sec();
     double t1 = t0;
@@ -766,7 +809,7 @@ static void oa_chat(Model *m, sock_t s, const char *body) {
     Buf pend = {0};
     if (fake) {
         const size_t L = strlen(fake);
-        for (size_t i = 0; i < L && o.alive && !o.stopped; i += 3) { oa_feed(&o, fake + i, L - i < 3 ? L - i : 3, 0); gen++; }
+        for (size_t i = 0; i < L && o.alive && !o.stopped; i += 3) { oa_feed(&o, fake + i, L - i < 3 ? L - i : 3, 0); gen++; if (o.stream) oa_calls_stream(c, rq, &o, 0); }
         natural = 1;
     } else {
         float *lg = snap_feed(m, ids.ids, ids.n, common);
@@ -786,6 +829,7 @@ static void oa_chat(Model *m, sock_t s, const char *body) {
             const size_t ok = utf8_complete(pend.p, pend.n);
             if (ok > 0) {
                 oa_feed(&o, pend.p, ok, 0);
+                if (o.stream) oa_calls_stream(c, rq, &o, 0);
                 memmove(pend.p, pend.p + ok, pend.n - ok); pend.n -= ok; pend.p[pend.n] = 0;
             }
             gen++;
@@ -803,26 +847,17 @@ static void oa_chat(Model *m, sock_t s, const char *body) {
 
     OaCall calls[OA_MAX_CALLS];
     int ncalls = 0;
-    if (o.in_calls) {
+    if (o.in_calls && o.stream) {
+        oa_calls_stream(c, rq, &o, 1);
+        if (!o.ncall && o.calls.n) oa_chunk(&o, "content", o.calls.p, o.calls.n, NULL);   /* nao virou chamada: e texto */
+    } else if (o.in_calls) {
         ncalls = oa_calls_parse(c, rq, o.calls.p ? o.calls.p : "", calls, OA_MAX_CALLS);
         if (!rq->parallel && ncalls > 1) { for (int i = 1; i < ncalls; i++) free(calls[i].args); ncalls = 1; }
-        if (!ncalls && o.calls.n) oa_chunk(&o, "content", o.calls.p, o.calls.n, NULL);   /* nao virou chamada: e texto */
+        if (!ncalls && o.calls.n) oa_chunk(&o, "content", o.calls.p, o.calls.n, NULL);
     }
-    const char *finish = ncalls ? "tool_calls" : natural || o.stopped ? "stop" : "length";
-    char cid[OA_MAX_CALLS][48];
-    for (int i = 0; i < ncalls; i++) oa_call_id(cid[i], sizeof cid[i]);
+    const int ndone = o.stream ? o.ncall : ncalls;
+    const char *finish = ndone ? "tool_calls" : natural || o.stopped ? "stop" : "length";
     if (o.stream) {
-        for (int i = 0; i < ncalls && o.alive; i++) {  /* uma chamada: id e nome, depois os argumentos */
-            Buf d = {0}; char hd[200];
-            snprintf(hd, sizeof hd, "\"tool_calls\":[{\"index\":%d,\"id\":\"%s\",\"type\":\"function\",\"function\":{\"name\":\"", i, cid[i]);
-            buf_str(&d, hd); js_escape(&d, calls[i].name, strlen(calls[i].name)); buf_str(&d, "\",\"arguments\":\"\"}}]");
-            oa_delta(&o, d.p, NULL);
-            buf_clear(&d);
-            snprintf(hd, sizeof hd, "\"tool_calls\":[{\"index\":%d,\"function\":{\"arguments\":\"", i);
-            buf_str(&d, hd); js_escape(&d, calls[i].args, strlen(calls[i].args)); buf_str(&d, "\"}}]");
-            oa_delta(&o, d.p, NULL);
-            free(d.p);
-        }
         oa_chunk(&o, NULL, "", 0, finish);
         if (rq->usage && o.alive) {
             char u[512];
@@ -847,7 +882,8 @@ static void oa_chat(Model *m, sock_t s, const char *body) {
         if (ncalls) {
             buf_str(&b, ",\"tool_calls\":[");
             for (int i = 0; i < ncalls; i++) {
-                snprintf(hd, sizeof hd, "%s{\"id\":\"%s\",\"type\":\"function\",\"function\":{\"name\":\"", i ? "," : "", cid[i]);
+                oa_call_id(o.cid[i], sizeof o.cid[0]);
+                snprintf(hd, sizeof hd, "%s{\"id\":\"%s\",\"type\":\"function\",\"function\":{\"name\":\"", i ? "," : "", o.cid[i]);
                 buf_str(&b, hd); js_escape(&b, calls[i].name, strlen(calls[i].name));
                 buf_str(&b, "\",\"arguments\":\""); js_escape(&b, calls[i].args, strlen(calls[i].args)); buf_str(&b, "\"}}");
             }
@@ -860,7 +896,7 @@ static void oa_chat(Model *m, sock_t s, const char *body) {
         free(b.p);
     }
     fprintf(stderr, "[serve] /v1 prompt %d tokens (%d reaproveitados, %.1f tok/s), resposta %d tokens, %.1f tok/s, %d chamada(s), fim %s%s\n",
-            ids.n, common, (ids.n - common) / (t1 - t0 + 1e-9), gen, gen / (t2 - t1 + 1e-9), ncalls, finish, o.alive ? "" : " (cliente saiu)");
+            ids.n, common, (ids.n - common) / (t1 - t0 + 1e-9), gen, gen / (t2 - t1 + 1e-9), ndone, finish, o.alive ? "" : " (cliente saiu)");
     for (int i = 0; i < ncalls; i++) free(calls[i].args);
     free(ids.ids); free(pend.p); free(forced.p); free(o.hold.p); free(o.content.p); free(o.reason.p); free(o.ev.p); free(o.calls.p);
     oa_free(rq); free(rq);

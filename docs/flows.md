@@ -40,7 +40,7 @@ A playbook is data: states (name, the next step in one imperative sentence, the 
 keyed by **event**, and a short list of tools that have no place in it. `katana flow list` prints all of it.
 
 The event comes from what a tool **returned**, never from what the model says it did. `fl_event` maps
-(tool, arguments, result) to one of 38 events through the tool contract table (section 2.2).
+(tool, arguments, result) to one of 43 events through the tool contract table (section 2.2).
 
 | Playbook | States | Entered by | Off the flow |
 |---|---|---|---|
@@ -57,6 +57,7 @@ The event comes from what a tool **returned**, never from what the model says it
 | `mcp` | list, read, use | `ListMcpResourcesTool` | none |
 | `review` | scope, check, report, done | request words | Write, Edit, NotebookEdit |
 | `deliver` | hand, tell | request words | none |
+| `game` | design, skeleton, mechanic, check, fix, art, polish, deliver | the `game-new` skill; a `katana game new` or `check` command. It lasts across requests, and `Render` inside it is the `art` step (`docs/games.md`) | none |
 
 Error handling is part of each table, not a separate layer: `image` has `failed` (stop, do not try another route),
 `debug` has `stuck` after three verify failures, `code` has `repair`, `web` has the cap, `delegate` has `redo`.

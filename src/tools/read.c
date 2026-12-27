@@ -264,8 +264,7 @@ static void ct_outline(const char *ext, const char *b, size_t n, char *out, size
 /* ---- caderno .ipynb como texto (a funcao esta em notebookedit.c) ---- */
 static int ct_nb_render(const char *b, size_t n, CtBuf *o, char *err, size_t ecap);
 
-/* ---- PDF ---- */
-#ifndef _WIN32
+/* ---- PDF e escritorio ---- */
 static int ct_pdf_pages(const char *pages, int *a, int *z) {
     int x = 0, y = 0;
     if (sscanf(pages, "%d-%d", &x, &y) == 2) { }
@@ -275,47 +274,73 @@ static int ct_pdf_pages(const char *pages, int *a, int *z) {
     *a = x; *z = y;
     return 1;
 }
-static void ct_read_pdf(const char *abs, const char *pages, long long offset, long long limit, char *out, size_t cap) {
-    char q[4400], cmd[4800], er[300]; int rc; size_t n;
-    (void)er;
+#ifndef _WIN32
+/* so quando o extrator proprio nao tira texto de um PDF (cifrado, por exemplo) e o pdftotext existe na maquina: 0 se nao respondeu */
+static int ct_pdf_external(const char *abs, int a, int z, long long offset, long long limit, char *out, size_t cap) {
+    char q[4400], cmd[4800]; int rc; size_t n;
     free(run_capture("command -v pdftotext >/dev/null 2>&1", 10, &rc, &n));
-    if (rc != 0) { snprintf(out, cap, "error: reading PDFs needs pdftotext, which is not installed (apt install poppler-utils). Tell the user, or try Bash with another tool."); return; }
-    if (!shq(abs, q, sizeof q)) { snprintf(out, cap, "error: path too long"); return; }
+    if (rc != 0 || !shq(abs, q, sizeof q)) return 0;
+    if (a) snprintf(cmd, sizeof cmd, "pdftotext -layout -q -f %d -l %d %s - 2>/dev/null </dev/null", a, z, q);
+    else snprintf(cmd, sizeof cmd, "pdftotext -layout -q %s - 2>/dev/null </dev/null", q);
+    char *t = run_capture(cmd, 4000000, &rc, &n);
+    if (!t) return 0;
+    const int ok = rc == 0 && n;
+    if (ok) { int part; ct_rd_lines(t, n, offset, limit, 0, out, cap, &part); }
+    free(t);
+    return ok;
+}
+
+#endif
+
+/* a linha (1-based) da marca "## Page N" / "## Slide N" de numero >= n, ou total + 1 */
+static long long ct_doc_page_line(const char *t, int page, int *seen_max) {
+    long long ln = 1; if (seen_max) *seen_max = 0;
+    for (const char *p = t; *p; ln++) {
+        int k = 0;
+        if (sscanf(p, "## Page %d", &k) == 1 || sscanf(p, "## Slide %d", &k) == 1) { if (seen_max && k > *seen_max) *seen_max = k; if (page && k >= page) return ln; }
+        const char *e = strchr(p, '\n'); if (!e) break; p = e + 1;
+    }
+    return ln + 1;
+}
+static void ct_read_doc(const char *abs, const char *pages, long long offset, long long limit, int has_off, char *out, size_t cap) {
     int a = 0, z = 0;
     if (pages && *pages) {
         if (!ct_pdf_pages(pages, &a, &z)) { snprintf(out, cap, "error: pages must look like \"3\" or \"1-5\" (first page is 1)"); return; }
         if (z - a + 1 > 20) { snprintf(out, cap, "error: at most 20 pages per request; ask for a smaller range such as \"%d-%d\"", a, a + 19); return; }
-        snprintf(cmd, sizeof cmd, "pdftotext -layout -q -f %d -l %d %s - 2>&1 </dev/null", a, z, q);
-    } else {
-        snprintf(cmd, sizeof cmd, "pdfinfo %s 2>/dev/null </dev/null", q);
-        char *info = run_capture(cmd, 20000, &rc, &n);
-        int np = 0;
-        if (info && rc == 0) { const char *p = strstr(info, "Pages:"); if (p) np = atoi(p + 6); }
-        free(info);
-        if (np > 10) { snprintf(out, cap, "error: this PDF has %d pages; pass the pages argument with a range of at most 20 pages, for example pages=\"1-10\"", np); return; }
-        snprintf(cmd, sizeof cmd, "pdftotext -layout -q %s - 2>&1 </dev/null", q);
     }
-    char *t = run_capture(cmd, 4000000, &rc, &n);
-    if (!t) { snprintf(out, cap, "error: cannot run pdftotext"); return; }
-    if (rc != 0) snprintf(out, cap, "error: pdftotext failed (exit code %d): %.200s", rc, t);
-    else if (!n) snprintf(out, cap, "(the PDF has no extractable text; it may be a scanned document: convert the pages to PNG with pdftoppm -r 100 -png and Read the images)");
-    else { int part; ct_rd_lines(t, n, offset, limit, 0, out, cap, &part); }
+    size_t n = 0; char why[120] = "";
+    char *t = dt_load(abs, &n, why, sizeof why, 0);
+    if (!t) {
+#ifndef _WIN32
+        if (dt_kind(abs) == DT_PDF && ct_pdf_external(abs, a, z, offset, limit, out, cap)) return;
+#endif
+        snprintf(out, cap, "error: cannot get text from %s: %s. %s", abs, why[0] ? why : "out of memory",
+                 g_vis.on ? "To look at the pages, convert them to PNG with Bash (pdftoppm -r 100 -png) and Read the images." : "This model cannot look at the pages as images.");
+        return;
+    }
+    if (a) {      /* as paginas pedidas viram uma faixa de linhas: a numeracao continua a do arquivo inteiro, a mesma que a busca cita */
+        int max = 0; ct_doc_page_line(t, 0, &max);
+        if (max && a > max) { snprintf(out, cap, "error: the file has %d page(s); page %d does not exist", max, a); free(t); return; }
+        if (max) {
+            const long long first = ct_doc_page_line(t, a, NULL), end = ct_doc_page_line(t, z + 1, NULL);
+            if (!has_off) { offset = first; if (!limit || first + limit > end) limit = end - first; }
+        }
+    }
+    int part; ct_rd_lines(t, n, offset, limit, 1, out, cap, &part);
     free(t);
 }
-#endif
-
 static const char CT_READ_DESC[] =
     "Reads a file from the local filesystem. file_path should be an absolute path. By default it returns the start of the file: up to 2000 lines, but one result holds about 10 KB of text, so a longer file comes back with a PARTIAL notice; "
     "use offset (first line, 1-based) and limit (number of lines) to read a part of a long file. Each line comes back as its line number, a tab, "
     "then the text. A large source file read without offset and limit comes back as a map of its symbols with line numbers plus its first 40 lines: read the part you need with offset and limit, or search with Grep. If the range does not fit in one result, a PARTIAL view notice tells which lines were returned and how to continue. "
-    "Also reads PDFs as text (pass pages like \"1-5\", at most 20 pages at a time) and Jupyter notebooks (all cells with their text outputs). "
+    "Also reads PDF and office files (docx, xlsx, pptx, odt) as numbered text (for PDFs and slides you may pass pages like \"1-5\", at most 20 at a time) and Jupyter notebooks (all cells with their text outputs). "
     "It cannot list directories: use Bash with ls. "
     "Read a file before you Edit it or overwrite it with Write.";
 static const char CT_READ_PROPS[] =
     "\"file_path\": {\"type\": \"string\", \"description\": \"The absolute path of the file to read\"}, "
     "\"offset\": {\"type\": \"integer\", \"description\": \"The line number to start reading from (1-based). Only for files too long to read at once\"}, "
     "\"limit\": {\"type\": \"integer\", \"description\": \"The number of lines to read. Only for files too long to read at once\"}, "
-    "\"pages\": {\"type\": \"string\", \"description\": \"Page range for PDF files, for example \\\"1-5\\\" (at most 20 pages per request)\"}";
+    "\"pages\": {\"type\": \"string\", \"description\": \"Page range for PDF files and slides, for example \\\"1-5\\\" (at most 20 pages per request)\"}";
 static const char CT_READ_REQ[] = "\"file_path\"";
 
 static void ct_read(const char *js, const char *end, char *out, size_t cap) {
@@ -339,7 +364,7 @@ static void ct_read(const char *js, const char *end, char *out, size_t cap) {
         if (S_ISDIR(st.st_mode)) { snprintf(out, cap, "error: %s is a directory, not a file. List it with Bash (ls -la %s).", abs, abs); break; }
         if (!agent_read_access(abs, 0, res, sizeof res, err, sizeof err)) { snprintf(out, cap, "%s", err); break; }
         static const char *img[] = { ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff", ".ico", ".heic", ".heif", ".avif", ".jfif", ".svgz", NULL };
-        static const char *bin[] = { ".zip", ".gz", ".tgz", ".bz2", ".xz", ".7z", ".rar", ".tar", ".jar", ".xlsx", ".xls", ".docx", ".doc", ".pptx", ".ppt", ".odt", ".ods",
+        static const char *bin[] = { ".zip", ".gz", ".tgz", ".bz2", ".xz", ".7z", ".rar", ".tar", ".jar", ".xls", ".doc", ".ppt",
                                      ".exe", ".dll", ".so", ".o", ".a", ".bin", ".dylib", ".class", ".pyc", ".wasm", ".mp3", ".mp4", ".mkv", ".avi", ".mov", ".wav", ".flac", ".ogg",
                                      ".gguf", ".safetensors", ".pt", ".onnx", ".sqlite", ".db", ".iso", ".woff", ".woff2", ".ttf", ".otf", NULL };
         int hit = 0;
@@ -354,12 +379,8 @@ static void ct_read(const char *js, const char *end, char *out, size_t cap) {
         if (hit) { snprintf(out, cap, "error: %s is an image and it cannot be looked at: %s. If the text inside matters, try Bash with an OCR tool (tesseract) if installed; otherwise tell the user.", res, vis_why()); break; }
         for (int i = 0; bin[i]; i++) if (ct_ext_is(res, bin[i])) hit = 1;
         if (hit) { snprintf(out, cap, "error: %s is a binary format and cannot be read as text. Use Bash to inspect it (for example unzip -l, file, or a converter to text).", res); break; }
-        if (ct_ext_is(res, ".pdf")) {
-#ifdef _WIN32
-            snprintf(out, cap, "error: not available on Windows yet (PDF reading)");
-#else
-            ct_read_pdf(res, pages, has_off ? offset : 1, has_lim ? limit : 0, out, cap);
-#endif
+        if (dt_kind(res)) {      /* PDF e escritorio: o texto extraido em C (agent/doctext.c) */
+            ct_read_doc(res, pages, has_off ? offset : 1, has_lim ? limit : 0, has_off, out, cap);
             break;
         }
         if (st.st_size == 0) { snprintf(out, cap, "(the file %s exists but is empty)", res); ct_seen_mark(res, 0); break; }

@@ -15,7 +15,7 @@ Heavy runs (anything that loads a real model: train, specialize, bench, curricul
 with a memory cap of total RAM minus 10 GB (`KATANA_HEAVY_RESERVE_MB`). A run that exceeds it is killed alone, not the
 terminal that started it.
 
-The desktop app (`desktop-qt/`) needs Qt 6.5+ and CMake 3.21+ (`sh desktop-qt/build.sh`). Windows (`build.bat`) is not compiled or tested here.
+The desktop app (`desktop-qt/`) needs Qt 6.5+ and CMake 3.21+ (`sh desktop-qt/build.sh`). Windows (`build.bat`, needs the clang-cl component of the Visual Studio Build Tools) is not compiled or tested here.
 
 ## Where things are
 
@@ -25,9 +25,13 @@ The desktop app (`desktop-qt/`) needs Qt 6.5+ and CMake 3.21+ (`sh desktop-qt/bu
 |---|---|
 | `src/engine/` | inference: GGUF, tokenizer, CPU kernels, Vulkan and CUDA graphs, sampler, expert cache |
 | `src/agent/` | the layers above the model: tools, prompt, context, sessions, flows |
+| `src/auth/` | authentication and authorization: tokens, passkeys, OAuth, certificates, threshold keys, policy (`docs/auth.md`) |
+| `src/compute/` | encodings and cryptography behind the `Crypto` tool (`docs/compute/crypto-classic.md`) |
 | `src/uioe/` | the layer before the model: interpret, classify, route, retrieve, build context |
 | `src/app/` | console, server, `main`, catalog and setup |
 | `src/render/`, `src/vision/` | image generation and image input |
+| `src/compute/` | advanced cryptography lab, study code (`katana advcrypto`, `docs/compute/crypto-advanced.md`) |
+| `src/compute/` | calculations offered as tools: `Physics` (`docs/physics.md`) |
 | `desktop-qt/` | the native desktop app |
 | `tools/` | test and bench scripts, release helpers |
 | `docs/` | documentation; start with `docs/handoff.md` (current state) and `docs/architecture.md` |
@@ -43,7 +47,7 @@ The desktop app (`desktop-qt/`) needs Qt 6.5+ and CMake 3.21+ (`sh desktop-qt/bu
 
 ## Checks
 
-Compiling must pass with no new errors. After changing the engine, run `./katana selftest <model.gguf>` (GPU and CPU products against exact float math). Smaller checks that need no model: `./katana samplertest`, `./katana toktest <gguf> --spm-synth`, and the shell tests in `tools/tooltest/`. Say in your change what you ran and what you did not; do not present an estimate as a measurement.
+Compiling must pass with no new errors. After changing the engine, run `./katana selftest <model.gguf>` (GPU and CPU products against exact float math). Smaller checks that need no model: `./katana samplertest`, `./katana advcrypto test`, `./katana toktest <gguf> --spm-synth`, and the shell tests in `tools/tooltest/`. Say in your change what you ran and what you did not; do not present an estimate as a measurement.
 
 ## What never goes into git
 

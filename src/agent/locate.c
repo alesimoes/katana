@@ -159,7 +159,7 @@ static int place_note_raw(const char *msg, char *out, size_t cap) {
             char lw[700]; for (int i = 0; i <= wl; i++) lw[i] = (char)tolower((unsigned char)w[i]);
             const int pathlike = slashes >= 2 || (slashes >= 1 && (w[0] == '/' || w[0] == '~' || w[0] == '.')) ;
             const char *lastc = strrchr(w, '/'); const int filelike = lastc && strchr(lastc + 1, '.');      /* arquivo citado, nao um lugar */
-            if (pathlike && !filelike && wl >= 6 && !strstr(w, "://") && strncmp(w, "http", 4) != 0 && nc < 4) {
+            if (pathlike && !filelike && wl >= 6 && strncmp(w, "//", 2) != 0 /* o resto de "https:" (o dois-pontos separa palavras): um endereco nao e pasta, e procura-lo no disco custava segundos */ && !strstr(w, "://") && strncmp(w, "http", 4) != 0 && nc < 4) {
                 char t[1500];
                 if (w[0] == '/') snprintf(t, sizeof t, "%s", w);
                 else if (w[0] == '~') { char h[1100]; agent_home(h, sizeof h); snprintf(t, sizeof t, "%s%s", h, w + 1); }
@@ -215,4 +215,8 @@ static int place_note(const char *msg, char *out, size_t cap) {
     }
     return r;
 }
+#else
+/* a busca de lugares percorre o disco com nomes POSIX: sem ela no Windows */
+static int ff_resolve_missing(const char *abs, char *out, size_t cap) { (void)abs; (void)out; (void)cap; return 0; }
+static int place_note(const char *msg, char *out, size_t cap) { (void)msg; (void)cap; out[0] = 0; return 0; }
 #endif

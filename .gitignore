@@ -21,6 +21,8 @@ site/.firebase/
 __pycache__/
 src/app/changes.inc
 src/app/web.inc
+src/hw/hwdata.inc
+src/app/game_files.inc
 katana-dev
 katana-dev2
 katana-dev3
@@ -30,3 +32,5 @@ dist/
 # binarios gerados e ferramentas de terceiros baixadas por script
 katana-cuda
 desktop-qt/packaging/tools/*.AppImage
+tmp-pqc/
+tools/mathtest/mathtest

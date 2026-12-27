@@ -508,6 +508,19 @@ static int agent_write_path(const char *in, char *res, size_t cap, char *err, si
 }
 static void mkdir_parents(const char *file) { (void)file; }
 static void trust_init(void) {}
+/* mesma regra de escopo, mais simples: so escreve dentro da pasta atual (KATANA_WRITE_SCOPE=0 tira o limite) */
+static int agent_write_access(const char *res, char *err, size_t ecap) {
+    const char *e = getenv("KATANA_WRITE_SCOPE");
+    if (e && !strcmp(e, "0")) return 1;
+    char full[4200], cwd[4200];
+    if (_fullpath(full, res, sizeof full) && _fullpath(cwd, ".", sizeof cwd)) {
+        size_t l = strlen(cwd);
+        while (l && (cwd[l - 1] == '\\' || cwd[l - 1] == '/')) l--;
+        if (!_strnicmp(full, cwd, l) && (!full[l] || full[l] == '\\' || full[l] == '/')) return 1;
+    }
+    snprintf(err, ecap, "error: %.300s is outside the working folder; writing and deleting there is refused by default.", res);
+    return 0;
+}
 #endif
 
 /* ---- busca de texto sem diferenciar maiusculas e nomes de pastas pulados ---- */

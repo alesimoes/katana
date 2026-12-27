@@ -2,7 +2,9 @@
  * Le data/coder/kb (.kb e .rules, recursivo) e .katana/coder/ do projeto (prioridade maior) para tabelas compactas.
  * Formato documentado em data/coder/kb/README.md. Sem biblioteca de terceiros: busca binaria em indices ordenados.
  * Texto sempre normalizado: minusculas ASCII, acentos latinos dobrados (a com til vira a), '-' e ' ' mantidos. */
+#ifndef _WIN32
 #include <dirent.h>
+#endif                      /* no Windows: engine/wincompat.h */
 #include <sys/stat.h>
 
 #define KB_PT 0

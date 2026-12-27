@@ -36,6 +36,8 @@ Image generation: the composer is a plain text box like other chat apps. The "+"
 
 Render by the agent: when the agent calls the `Render` tool (the model writes the briefing and engine), the tool result carries `rendered with <engine>: <path> (<n> bytes)` and a `[flux|stable] usado: ...` line; the backend turns it into the same image card ("Abrir" / "Abrir pasta", label with the engine and processor) right under the tool action, and the session keeps it as a role `image` entry. Covered by `--selftest-standin` (request "renderize pelo agente", capture `22`).
 
+Follow-ups on a picture: a picture made in the image mode does not go through the agent, so before the next message the app sends `/image -q <path>` for every picture of the conversation that this agent process was not told about (the last 12). The agent reads the prompt, seed and size from the PNG and can change it (`docs/render.md`). Covered by `--selftest-standin`.
+
 Image processing (CUDA/Vulkan/CPU) is in the settings menu (gear), section "Processamento da imagem": Auto / CUDA / Vulkan / CPU, kept in `ui.ini` (`imagemBackend`) and sent to the engine as `KATANA_BACKEND` for FLUX and Stable (the card says who processed: `[flux|stable] usado:` line; Auto sends nothing and lets the engine choose). Covered by `--selftest-standin` (the stand-in engine answers `render generate` and writes the arguments to `$HOME/.standin-render-args` and the `--brief` file content to `$HOME/.standin-render-brief` for the test to read; captures `60` to `66`, including a 715 px wide window).
 
 Second tool set markers: `NOTIFY <title>\t<message>` (PushNotification) becomes a highlighted line and, if the window is not active, a taskbar alert (the engine itself already calls `notify-send`; the app adds no second desktop notification); `FILE <mode>\t<path>\t<caption>` (SendUserFile) becomes a card with the file name and the buttons "Abrir" (default program, `QDesktopServices`) and "Abrir pasta"; `FINDING <file>\t<line>\t<category>\t<summary>` (ReportFindings) become one compact card, and each item opens its file (a relative path is resolved against the working folder). These items are screen-only: they are not saved in the session file.
@@ -94,7 +96,10 @@ Remembered model: the last model started is kept in ui.ini (`ultimoModelo`) and 
 Environment: the desktop discards performance KATANA_* variables inherited from the terminal (KATANA_CPU, KATANA_CTX, KATANA_KV16, KATANA_VK_*...) so the engine uses the fastest defaults; `KATANA_DESKTOP_ENV=1` preserves the inherited environment.
 
 Protocol: the agent runs with `KATANA_UI=1 NO_COLOR=1 KATANA_THINK=0`. Stdout lines that start with
-the byte 0x01 are markers (`READY`, `TOOL nome<TAB>args`, `TOKENS pos ctx`, `COMPACT antes depois`, `STEERED<TAB>text`); the
+the byte 0x01 are markers (`READY`, `TOOL nome<TAB>args`, `TOKENS pos ctx`, `COMPACT antes depois`, `STEERED<TAB>text`,
+`WAKE origin<TAB>text` when the agent starts a request by itself (scheduled prompt, message from another session: the app
+goes to the answering state until its `READY`), `END reason` before the agent exits after `EndConversation`: shown as a
+notice, not as an error); the
 rest is response text, filtered of tool blocks. Stop = SIGINT to the agent's group (on
 Windows, kill and restart). New conversation = `/new`; switching models = `/exit` and, if it does not exit within 3 s, kill.
 

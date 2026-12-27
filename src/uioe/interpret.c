@@ -149,6 +149,106 @@ static int ui_find_errtext(const char *f, const char *lf, int *kwpos) {
 }
 static int ui_chunk_is_ident(const char *c) { if (!*c) return 0; for (; *c; c++) if (!(isalnum((unsigned char)*c) || *c == '_')) return 0; return 1; }
 static int ui_has_lower_then_upper(const char *c) { for (; c[0] && c[1]; c++) if (islower((unsigned char)c[0]) && isupper((unsigned char)c[1])) return 1; return 0; }
+/* camelCase que e marca ou produto, nao identificador: "manda para o meu iPhone" nao cita um simbolo do codigo */
+static int ui_is_brand(const char *w) {
+    static const char *const b[] = {"iphone", "ipad", "ipados", "ios", "imac", "macos", "macbook", "airpods", "icloud", "itunes", "ebay", "github", "gitlab", "youtube", "whatsapp", "linkedin", "javascript", "typescript", "playstation",
+        "tiktok", "paypal", "powerpoint", "onedrive", "wordpress", "facebook", "soundcloud", "duckduckgo", "chatbot", "openai", "chatgpt", "deepseek", "smartthings", "virtualbox", "postgresql", "mysql", "mongodb", "graphql", "nodejs", "vscode", "mcdonalds", NULL};
+    for (int i = 0; b[i]; i++) if (!strcasecmp(w, b[i])) return 1;
+    return 0;
+}
+/* ---- periodo citado -> intervalo de datas (AAAA-MM-DD). Portugues e ingles, relativo a `now`; mes com ou sem ano; ano sozinho depois de em/de/in/desde ---- */
+static void ui_ymd(char *o, int y, int m, int d) {      /* normaliza mes e dia fora da faixa (dia 0 = ultimo dia do mes anterior) */
+    struct tm t; memset(&t, 0, sizeof t); t.tm_year = y - 1900; t.tm_mon = m - 1; t.tm_mday = d; t.tm_hour = 12; t.tm_isdst = -1; mktime(&t); strftime(o, 12, "%Y-%m-%d", &t);
+}
+static int ui_month(const char *w) {
+    static const char *const pt[] = {"janeiro", "fevereiro", "marco", "abril", "maio", "junho", "julho", "agosto", "setembro", "outubro", "novembro", "dezembro"};
+    static const char *const en[] = {"january", "february", "march", "april", "may", "june", "july", "august", "september", "october", "november", "december"};
+    for (int i = 0; i < 12; i++) if (!strcmp(w, pt[i]) || (i != 4 && i != 2 && !strcmp(w, en[i]))) return i + 1;      /* "may" e "march" sao palavras comuns do ingles: so com ano (abaixo) */
+    return 0;
+}
+static int ui_year(const char *w) { return strlen(w) == 4 && strspn(w, "0123456789") == 4 && atoi(w) >= 1990 && atoi(w) <= 2100 ? atoi(w) : 0; }
+static void ui_period(UioeAsk *a, const UioeWords *W, time_t now) {
+    struct tm t; localtime_r(&now, &t); const int y = t.tm_year + 1900, m = t.tm_mon + 1, d = t.tm_mday, wd = (t.tm_wday + 6) % 7, q0 = (m - 1) / 3 * 3 + 1;
+    static const struct { const char *ph; int k; } T[] = {{"hoje", 1}, {"today", 1}, {"ontem", 2}, {"yesterday", 2}, {"semana passada", 4}, {"ultima semana", 4}, {"last week", 4}, {"esta semana", 3}, {"essa semana", 3}, {"this week", 3},
+        {"mes passado", 6}, {"ultimo mes", 6}, {"last month", 6}, {"este mes", 5}, {"esse mes", 5}, {"neste mes", 5}, {"nesse mes", 5}, {"this month", 5}, {"trimestre passado", 8}, {"ultimo trimestre", 8}, {"last quarter", 8},
+        {"este trimestre", 7}, {"neste trimestre", 7}, {"esse trimestre", 7}, {"this quarter", 7}, {"ano passado", 10}, {"ultimo ano", 10}, {"last year", 10}, {"este ano", 9}, {"esse ano", 9}, {"neste ano", 9}, {"nesse ano", 9}, {"this year", 9}};
+#define PER(t0, ...) do { snprintf(a->pertext, sizeof a->pertext, "%.39s", t0); __VA_ARGS__; return; } while (0)
+    /* datas escritas: uma ou duas AAAA-MM-DD */
+    { const UioeEntity *e[2] = {0}; int n = 0; for (int i = 0; i < a->nent && n < 2; i++) if (a->ent[i].kind == UK_DATE) e[n++] = &a->ent[i];
+      if (n) { const char *x = e[0]->text, *z = n > 1 ? e[1]->text : x; if (strcmp(x, z) > 0) { const char *s = x; x = z; z = s; } PER(n > 1 ? "two dates" : "a date", snprintf(a->per0, sizeof a->per0, "%.10s", x); snprintf(a->per1, sizeof a->per1, "%.10s", z)); } }
+    /* "ultimos 30 dias", "last 3 months" */
+    for (int i = 0; i + 2 < W->n; i++) if (!strncmp(W->w[i], "ultim", 5) || !strcmp(W->w[i], "last") || !strcmp(W->w[i], "past")) {
+        const int n = atoi(W->w[i + 1]); const char *u = W->w[i + 2]; if (n < 1 || n > 1000) continue;
+        char ph[40]; snprintf(ph, sizeof ph, "last %d %.20s", n, u); const int day = !strncmp(u, "dia", 3) || !strncmp(u, "day", 3), wk = !strncmp(u, "semana", 6) || !strncmp(u, "week", 4), mo = !strcmp(u, "meses") || !strncmp(u, "month", 5), yr = !strncmp(u, "ano", 3) || !strncmp(u, "year", 4);
+        if (day || wk) PER(ph, ui_ymd(a->per0, y, m, d - n * (wk ? 7 : 1)); ui_ymd(a->per1, y, m, d));
+        if (mo) PER(ph, ui_ymd(a->per0, y, m - n, d); ui_ymd(a->per1, y, m, d));
+        if (yr) PER(ph, ui_ymd(a->per0, y - n, m, d); ui_ymd(a->per1, y, m, d)); }
+    for (size_t i = 0; i < sizeof T / sizeof *T; i++) if (uw_find(W, 0, W->n, T[i].ph, NULL) >= 0) switch (T[i].k) {
+        case 1: PER(T[i].ph, ui_ymd(a->per0, y, m, d); ui_ymd(a->per1, y, m, d));
+        case 2: PER(T[i].ph, ui_ymd(a->per0, y, m, d - 1); ui_ymd(a->per1, y, m, d - 1));
+        case 3: PER(T[i].ph, ui_ymd(a->per0, y, m, d - wd); ui_ymd(a->per1, y, m, d - wd + 6));
+        case 4: PER(T[i].ph, ui_ymd(a->per0, y, m, d - wd - 7); ui_ymd(a->per1, y, m, d - wd - 1));
+        case 5: PER(T[i].ph, ui_ymd(a->per0, y, m, 1); ui_ymd(a->per1, y, m + 1, 0));
+        case 6: PER(T[i].ph, ui_ymd(a->per0, y, m - 1, 1); ui_ymd(a->per1, y, m, 0));
+        case 7: PER(T[i].ph, ui_ymd(a->per0, y, q0, 1); ui_ymd(a->per1, y, q0 + 3, 0));
+        case 8: PER(T[i].ph, ui_ymd(a->per0, y, q0 - 3, 1); ui_ymd(a->per1, y, q0, 0));
+        case 9: PER(T[i].ph, ui_ymd(a->per0, y, 1, 1); ui_ymd(a->per1, y, 12, 31));
+        default: PER(T[i].ph, ui_ymd(a->per0, y - 1, 1, 1); ui_ymd(a->per1, y - 1, 12, 31)); }
+    for (int i = 0; i < W->n; i++) {      /* "marco de 2026", "march 2026", "em outubro" (o mais recente que ja comecou) */
+        int mm = ui_month(W->w[i]), yy = i + 1 < W->n ? ui_year(W->w[i + 1]) : 0; if (!yy && i + 2 < W->n && !strcmp(W->w[i + 1], "de")) yy = ui_year(W->w[i + 2]);
+        if (!mm && yy) mm = !strcmp(W->w[i], "may") ? 5 : !strcmp(W->w[i], "march") ? 3 : 0;
+        if (!mm) continue;
+        if (!yy) yy = mm <= m ? y : y - 1;
+        PER(W->w[i], ui_ymd(a->per0, yy, mm, 1); ui_ymd(a->per1, yy, mm + 1, 0)); }
+    for (int i = 0; i + 1 < W->n; i++) { const int yy = ui_year(W->w[i + 1]); const char *p = W->w[i];      /* "em 2025", "in 2025" */
+        if (yy && (!strcmp(p, "em") || !strcmp(p, "in") || !strcmp(p, "during") || !strcmp(p, "ano"))) PER(W->w[i + 1], ui_ymd(a->per0, yy, 1, 1); ui_ymd(a->per1, yy, 12, 31)); }
+#undef PER
+}
+/* ---- o pedido dentro do envelope ----
+ * Quando uma conversa antiga e retomada sem o arquivo de sessao, o cliente manda "Contexto da conversa anterior: ... Nova mensagem: PEDIDO" (ate 4000 caracteres antes
+ * do pedido). So o que vem depois de "Nova mensagem:" e o pedido: sem isto o UIOE classificava a conversa velha, e o corte em 2000 bytes jogava fora o pedido. */
+static const char *uioe_request_tail(const char *t) {
+    if (!t || strncmp(t, "Contexto da conversa anterior:", 30)) return t;
+    const char *last = NULL; for (const char *p = t; (p = strstr(p, "Nova mensagem: ")) != NULL; p += 15) last = p;
+    return last && last[15] ? last + 15 : t;
+}
+/* tira as imagens anexadas, "@image(CAMINHO)" ou "[image NOME]" (vis_strip_refs), porque o arquivo nao e assunto do pedido, e conta quantas eram */
+static const char *vis_ref(const char *p, const char **a, const char **e);      /* src/vision/image.c */
+static int ui_strip_images(char *t) {
+    int n = 0;
+    for (char *p = t; *p; ) {
+        const char *a, *z, *e = NULL;
+        if (!strncmp(p, "@image(", 7)) e = vis_ref(p, &a, &z);
+        else if (!strncmp(p, "[image ", 7) && (e = strchr(p, ']')) != NULL) e++;
+        if (!e) { p++; continue; }
+        while (*e == ' ' || *e == '\n') e++;
+        memmove(p, e, strlen(e) + 1); n++;
+    }
+    return n;
+}
+/* segredo digitado no pedido (senha depois de "senha", o que vem logo depois de um e-mail, formas de chave): vira asteriscos ANTES de interpretar, entao nunca chega a
+ * termo de busca, entidade, argumento de conector nem ao traco. O modelo continua recebendo o pedido como o usuario o escreveu. */
+static void uioe_mask_line(char *s);      /* conn_file.c */
+static void ui_mask_request(char *t, size_t cap) {
+    char *b = (char *)malloc(cap + 16); if (!b) return;
+    snprintf(b, cap + 16, "%s", t); uioe_mask_line(b);
+    for (char *p = b; (p = strstr(p, "[masked]")) != NULL; p += 8) memset(p, '*', 8);
+    snprintf(t, cap, "%s", b); free(b);
+    int arm = 0;
+    for (char *p = t; *p; ) {
+        while (*p && isspace((unsigned char)*p)) p++;
+        char *s = p; int dig = 0, let = 0, at = 0, other = 0; while (*p && !isspace((unsigned char)*p)) { if (isdigit((unsigned char)*p)) dig = 1; else if (isalpha((unsigned char)*p)) let = 1; else if (*p == '@') at = 1; else if (!strchr(".,:;!?", *p)) other = 1; p++; }
+        const size_t l = (size_t)(p - s); if (!l) break;
+        const int url = l > 7 && !strncmp(s, "http", 4); const char *av = at ? (const char *)memchr(s, '@', l) : NULL;
+        const int mail = at && av > s && memchr(av, '.', (size_t)(p - av)) != NULL;
+        const int code = memchr(s, '/', l) || memchr(s, '_', l) || memchr(s, '(', l) || (memchr(s, '.', l - 1) && !at);      /* caminho, simbolo ou chamada: nao e senha solta */
+        if (arm == 9 && !mail && !url) { memset(s, '*', l); arm = 0; continue; }      /* "senha: xyz" */
+        if (arm && !mail && !url && !code && l >= 4 && ((dig && (let || other || arm > 1)) || (at && l >= 6))) { memset(s, '*', l); arm = 0; continue; }
+        char w[16]; size_t k = 0; for (size_t i = 0; i < l && k < 15; i++) if (isalnum((unsigned char)s[i])) w[k++] = (char)tolower((unsigned char)s[i]); w[k] = 0;
+        { const size_t kw = !strncasecmp(s, "senha", 5) ? 5 : !strncasecmp(s, "password", 8) ? 8 : 0; if (kw && l > kw + 1 && (s[kw] == ':' || s[kw] == '=')) { memset(s + kw + 1, '*', l - kw - 1); arm = 0; continue; } }
+        if (mail) arm = 1; else if (!strcmp(w, "senha") || !strcmp(w, "password") || !strcmp(w, "passwd") || !strcmp(w, "pin")) arm = s[l - 1] == ':' || s[l - 1] == '=' ? 9 : 5; else if (arm) arm--;
+    }
+}
 
 /* classifica um pedaco (ja sem pontuacao nas pontas); devolve 1 se virou entidade */
 static int ui_chunk(const UioeCtx *cx, UioeAsk *a, const char *c, int sentence_initial) {
@@ -183,7 +283,7 @@ static int ui_chunk(const UioeCtx *cx, UioeAsk *a, const char *c, int sentence_i
       if (up && us && has && strlen(buf) >= 4 && buf[0] != '_') { ui_ent_add(a, UK_ENV, buf, "ALL_CAPS_WITH_UNDERSCORE", !strncmp(buf, "KATANA_", 7) ? 85 : 70, 0); return 1; } }
     if (ui_chunk_is_ident(buf) && strlen(buf) >= 3) {
         int us = 0, lo = 0; for (const char *p = buf; *p; p++) { if (*p == '_') us++; if (islower((unsigned char)*p)) lo = 1; }
-        if ((us && lo && buf[0] != '_') || ui_has_lower_then_upper(buf) || call) { ui_ent_add(a, UK_SYMBOL, buf, call ? "call parentheses" : us ? "snake_case identifier shape" : "camelCase identifier shape", call ? 75 : 70, 1); return 1; }
+        if ((us && lo && buf[0] != '_') || (ui_has_lower_then_upper(buf) && strlen(buf) >= 5 && !ui_is_brand(buf)) || call) { ui_ent_add(a, UK_SYMBOL, buf, call ? "call parentheses" : us ? "snake_case identifier shape" : "camelCase identifier shape", call ? 75 : 70, 1); return 1; }
     }
     if (strstr(buf, "::") || strstr(buf, "->")) { ui_ent_add(a, UK_SYMBOL, buf, "scope operator shape", 70, 1); return 1; }
     if (call && strlen(buf) >= 2) { ui_ent_add(a, UK_SYMBOL, buf, "call parentheses", 70, 1); return 1; }
@@ -199,7 +299,7 @@ static int ui_chunk(const UioeCtx *cx, UioeAsk *a, const char *c, int sentence_i
 /* constantes de pistas usadas por interpret e classify */
 static const char *const g_ui_c_sendcue[] = {"envi*", "mand*", "emit*", "publica*", "transmit*", "send*", "sent", "post*", "push*", "dispatch*", "notifica*", NULL};
 static const char *const g_ui_c_recvcue[] = {"receb*", "recebe*", "chega*", "chegam", "trata*", "escuta*", "ouve", "handl*", "receiv*", "arriv*", "listen*", "reach*", "consome*", "consum*", NULL};
-static const char *const g_ui_c_change[] = {"mud*", "alter*", "troc*", "remov*", "remova*", "apag*", "renome*", "corrij*", "corrig*", "implement*", "adicion*", "cri*", "refator*", "reescrev*", "atualiz*", "edit*",
+static const char *const g_ui_c_change[] = {"mud*", "alter*", "troc*", "remov*", "remova*", "apag*", "renome*", "corrij*", "corrig*", "implement*", "adicion*", "crie", "criar", "cria", "criem", "criando", "refator*", "reescrev*", "atualiz*", "edit*",
     "change", "modify", "rename", "remove", "delete", "fix", "implement", "add", "create", "refactor", "rewrite", "update", "write", "make", NULL};
 static const char *const g_ui_c_hypo[] = {"se eu", "caso eu", "se a gente", "if i", "if we", "what if", "quando eu", "se for", NULL};
 static const char *const g_ui_c_firstp[] = {"como eu", "como faco", "como posso", "como se", "como instal*", "como us*", "como rod*", "como execut*", "como configur*", "como compil*",
@@ -267,7 +367,10 @@ static void uioe_interpret(UioeCtx *cx, const char *text_in, UioeAsk *a) {
     memset(a, 0, sizeof *a);
     a->origin = UO_CLI; snprintf(a->lang, sizeof a->lang, "?");
     while (text_in[0] == '[' && strncmp(text_in, "[katana:", 8) == 0) { const char *nl = strchr(text_in, '\n'); if (!nl) break; text_in = nl + 1; }
+    text_in = uioe_request_tail(text_in);
     snprintf(a->text, sizeof a->text, "%s", text_in);
+    for (char *p = a->text; (p = strstr(p, "](http")) != NULL; ) { *p = *(p + 1) = ' '; char *e = p + 2 + strcspn(p + 2, ") \n"); if (*e == ')') *e = ' '; char *o = p; while (o > a->text && *o != '[' && *o != '\n') o--; if (*o == '[') *o = ' '; p = e; }      /* [texto](endereco): o endereco e uma URL, nao uma pasta */
+    a->nimg = ui_strip_images(a->text); ui_mask_request(a->text, sizeof a->text);
     char *f = (char *)malloc(sizeof a->text + 8), *lf = (char *)malloc(sizeof a->text + 8), *work = (char *)malloc(sizeof a->text + 8);
     if (!f || !lf || !work) { free(f); free(lf); free(work); return; }
     const size_t n = ui_prep(a->text, f, sizeof a->text);
@@ -388,6 +491,7 @@ static void uioe_interpret(UioeCtx *cx, const char *text_in, UioeAsk *a) {
           static const char *const per[] = {"hoje", "ontem", "amanha", "today", "yesterday", "tomorrow", "semana passada", "esta semana", "last week", "this week", "mes passado", "ultimo mes", "last month", "ultimo trimestre",
               "last quarter", "ano passado", "este ano", "last year", "this year", NULL};
           const char *which = NULL;
+          ui_period(a, W, cx->now ? cx->now : time(NULL));
           if (uw_any(W, per, &which) >= 0 && a->ncon < 8) { snprintf(a->con[a->ncon].what, sizeof a->con[0].what, "period"); snprintf(a->con[a->ncon].text, sizeof a->con[0].text, "%s", which); a->ncon++; }
           static const char *const ro[] = {"sem alterar", "sem modificar", "nao altere", "nao mude", "nao modifique", "read only", "readonly", "apenas leitura", "somente leitura", "without changing", "do not change", "dont change", NULL};
           if (uw_any(W, ro, &which) >= 0 && a->ncon < 8) { snprintf(a->con[a->ncon].what, sizeof a->con[0].what, "read-only"); snprintf(a->con[a->ncon].text, sizeof a->con[0].text, "%s", which); a->ncon++; }

@@ -2100,7 +2100,7 @@ static const struct { const char *name; char tier; } g_cu_cov[] = {
     {"Bash", 'A'}, {"Read", 'A'}, {"Edit", 'A'}, {"Write", 'A'}, {"Grep", 'A'}, {"Find", 'A'}, {"Symbols", 'A'}, {"TodoWrite", 'A'}, {"AskUserQuestion", 'A'},
     {"WebSearch", 'A'}, {"WebFetch", 'A'}, {"Skill", 'A'}, {"ToolSearch", 'C'},
     {"Agent", 'B'}, {"LSP", 'B'}, {"Monitor", 'B'}, {"TaskStop", 'B'}, {"EnterPlanMode", 'B'}, {"ExitPlanMode", 'B'}, {"NotebookEdit", 'B'},
-    {"SendUserFile", 'B'}, {"ListMcpResourcesTool", 'B'}, {"ReadMcpResourceTool", 'B'},
+    {"SendUserFile", 'B'}, {"Calc", 'B'}, {"ListMcpResourcesTool", 'B'}, {"ReadMcpResourceTool", 'B'},
     {"EnterWorktree", 'B'}, {"ExitWorktree", 'B'},
     {"CronCreate", 'C'}, {"CronDelete", 'C'}, {"CronList", 'C'}, {"ScheduleWakeup", 'C'}, {"PushNotification", 'C'}, {"EndConversation", 'C'}, {"ReportFindings", 'C'},
     {"SendMessage", 'C'}, {"ListAgents", 'C'}, {"SubagentHandback", 'C'}, {"Workflow", 'C'}, {"WaitForMcpServers", 'C'}};

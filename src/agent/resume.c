@@ -46,6 +46,7 @@ typedef struct {
     RzJob job[RZ_NJOB]; RzFile file[RZ_FILE]; int nfile;
     RzAttempt att[RZ_ATT]; int natt; RzEvid ev[RZ_EVID]; int nev, ev_w; RzDecision dec[RZ_DEC]; int ndec, dec_w;
     RzWork work[RZ_WORK]; int nwork;
+    ImgRec img[IMG_N]; int nimg;                                              /* imagens da conversa (images.c) */
     uint64_t seen[RZ_SEEN]; int nseen;                                        /* g_fl.seen (so no ponto de salvamento) */
     struct { uint64_t sig, res; int n, req; } ring[RZ_RING]; int nring;       /* g_fl.ring (so no ponto de salvamento) */
     int epoch;                                                                /* sobe a cada reentrada */
@@ -268,6 +269,20 @@ static void rz_apply(char kind, char **f, int n, long long ts) {
         rz_cpy(w->goal, sizeof w->goal, FLD(1)); w->depth = rz_fl_stack(w->stk, f + 3, n > 3 ? n - 3 : 0, d); w->t = atoll(FLD(3 + d));
         if (slot >= s->nwork) s->nwork = slot + 1;
         break; }
+    case 'I': {
+        ImgRec r; memset(&r, 0, sizeof r);
+        r.id = atoi(FLD(0)); r.from = atoi(FLD(1)); rz_cpy(r.engine, sizeof r.engine, FLD(2)); r.w = atoi(FLD(3)); r.h = atoi(FLD(4)); r.seed = atoll(FLD(5));
+        r.steps = atoi(FLD(6)); r.strength = atof(FLD(7)); r.seen = atoi(FLD(8)) != 0; r.t = atoll(FLD(9));
+        rz_cpy(r.path, sizeof r.path, FLD(10)); rz_cpy(r.ref, sizeof r.ref, FLD(11)); rz_cpy(r.prompt, sizeof r.prompt, FLD(12));
+        if (r.id <= 0 || !r.path[0]) break;
+        int at = -1;
+        for (int i = 0; i < s->nimg; i++) if (s->img[i].id == r.id) at = i;
+        if (at < 0) {
+            if (s->nimg < IMG_N) at = s->nimg++;
+            else { at = 0; for (int i = 1; i < s->nimg; i++) if (s->img[i].id < s->img[at].id) at = i; }
+        }
+        s->img[at] = r;
+        break; }
     case 'C': s->t_clean = ts; break;
     case 'N': s->epoch++; break;
     default: break;      /* tipo desconhecido dentro da versao 1: ignorado */
@@ -305,6 +320,21 @@ static void rz_ev(char kind, ...) {
     for (const char *s; n < RZ_MAXF && (s = va_arg(ap, const char *)); ) f[n++] = s;
     va_end(ap);
     rz_emit(kind, n, f);
+}
+
+/* a lista de imagens (images.c): vale tambem com KATANA_RESUME=0 e num subagente; sem arquivo de estado fica so na memoria */
+static ImgRec *img_tab(int *n) { *n = g_rz.s.nimg; return g_rz.s.img; }
+static const char *const *rz_img_fields(const ImgRec *r) {
+    static char st[24]; static const char *f[13];
+    snprintf(st, sizeof st, "%.3f", r->strength);
+    f[0] = rz_i(r->id); f[1] = rz_i(r->from); f[2] = r->engine; f[3] = rz_i(r->w); f[4] = rz_i(r->h); f[5] = rz_i(r->seed); f[6] = rz_i(r->steps);
+    f[7] = st; f[8] = rz_i(r->seen); f[9] = rz_i(r->t); f[10] = r->path; f[11] = r->ref; f[12] = r->prompt;
+    return f;
+}
+static void img_put(const ImgRec *in) {
+    ImgRec r = *in;
+    rz_clean(r.prompt, sizeof r.prompt, in->prompt, 1);
+    rz_emit('I', 13, rz_img_fields(&r));
 }
 
 /* g_fl guarda o que a conversa ja viu (seen) e as chamadas recentes (ring): vao ao estado so no ponto de salvamento, os mais novos */
@@ -367,6 +397,7 @@ static long rz_dump(FILE *fp) {
         f[k++] = rz_i(i); f[k++] = w->goal; f[k++] = rz_i(w->depth); k = rz_stack_fields(w->stk, w->depth, b, f, k); f[k++] = rz_i(w->t);
         rz_wla(fp, &seq, ts, 'O', k, f);
     }
+    for (int i = 0; i < s->nimg; i++) rz_wla(fp, &seq, ts, 'I', 13, rz_img_fields(&s->img[i]));
     if (s->nseen) { const char *f[RZ_SEEN]; for (int i = 0; i < s->nseen; i++) f[i] = rz_x(s->seen[i]); rz_wla(fp, &seq, ts, 'S', s->nseen, f); }
     if (s->nring) {
         const char *f[RZ_RING]; static char rb[RZ_RING][80];
@@ -502,6 +533,7 @@ static int rz_open(const char *sess_path, int adopt) {
 }
 /* a sessao foi apagada (sess_purge): o estado dela vai junto */
 static void rz_remove_files(const char *sess_path) {
+    grd_remove(sess_path);
     char p[1100], q[1130]; rz_path(sess_path, p, sizeof p);
     if (!p[0]) return;
     remove(p); snprintf(q, sizeof q, "%s.lock", p); remove(q); snprintf(q, sizeof q, "%s.bad", p); remove(q); snprintf(q, sizeof q, "%s.tmp", p); remove(q);
@@ -723,6 +755,7 @@ static void rz_after_body(const char *name, const char *js, const char *end, con
         rz_jget(js, end, "pattern", v, sizeof v); if (!v[0]) rz_jget(js, end, "query", v, sizeof v);
         snprintf(t, sizeof t, v[0] ? "searched %s" : "looked up with %s", v[0] ? v : name); rz_evidence(RZE_READ, t, NULL);
         break;
+    case FE_GAME_OK: case FE_GAME_NEW:
     case FE_CMD_OK: rz_jget(js, end, "command", v, sizeof v); snprintf(t, sizeof t, "`%.120s` passed", v); rz_evidence(RZE_CMD, t, NULL); break;
     case FE_FETCH_OK: rz_jget(js, end, "url", v, sizeof v); snprintf(t, sizeof t, "read %s", v); rz_evidence(RZE_WEB, t, NULL); break;
     case FE_SEARCH_OK: rz_jget(js, end, "query", v, sizeof v); snprintf(t, sizeof t, "searched %s", v); rz_evidence(RZE_WEB, t, NULL); break;
