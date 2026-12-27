@@ -7,6 +7,7 @@ req = json.loads(sys.stdin.readline())
 ms = req["messages"]
 last = max(i for i, m in enumerate(ms) if m["role"] == "user" and any(x["type"] == "text" for x in m["content"]))
 text = " ".join(x.get("text", "") for x in ms[last]["content"] if x["type"] == "text")
+text = text.split("\n\n[katana:")[0]      # o bloco de contexto que o motor anexa cita pedidos anteriores
 step = sum(1 for m in ms[last + 1:] if m["role"] == "assistant")
 res = []
 for m in ms[last + 1:]:

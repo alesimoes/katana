@@ -34,7 +34,7 @@ exec 8> "$T/in"
 echo "CENARIO subagente" >&8
 waitlog '"step": 2' 60
 R=$(cat "$MOCK_LOG")
-has "Agent: o subagente entregou pelo SubagentHandback" "$R" "[sub-agent answer; 1 tool calls]\nREPORT-XYZ"
+has "Agent: o subagente entregou pelo SubagentHandback" "$R" "[sub-agent answer; 0 tool calls]\nREPORT-XYZ"
 has "SendMessage continua o subagente real" "$R" "[agent-1 continued from its previous report"
 hasnt "SendMessage: sem erro de tarefa faltando" "$R" "missing task"
 
