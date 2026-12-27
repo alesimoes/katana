@@ -1448,7 +1448,7 @@ static void shexp_cpu(Model *m, const Layer *L) {
 static inline float gelu_t(float x) { return 0.5f * x * (1.0f + tanhf(0.7978845608f * (x + 0.044715f * x * x * x))); }
 static inline float act_glu(float g) { return g_gelu ? gelu_t(g) : g / (1.0f + expf(-g)); }
 typedef struct { const Mat *eg, *eu, *ed; const int *ex, *xi; int H, d; float *hg, *hu, *outs; XQ *xin, *xh;
-                 const int *ord, *gs, *gn; int ng; } MoeJob;    /* ord: pares ordenados por especialista; gs/gn: inicio e tamanho de cada grupo */
+                 const int *ord, *gs, *gn; int ng, np; } MoeJob;    /* ord: pares ordenados por especialista; gs/gn: inicio e tamanho de cada grupo; np: pares */
 /* produto de uma linha de especialista com a entrada quantizada em xq: tipos K pelo dot_row, e
    Q8_0/Q5_1 (down do gemma4) pelos produtos inteiros de blocos de 32 */
 static int moe_int(const Mat *W) {
@@ -1508,29 +1508,38 @@ static inline float moe_dot(const Mat *W, size_t r, int cols) {
    pf     prefetch por software das proximas linhas de pesos
    rows   4 linhas por passo (VNNI) compartilhando a carga da ativacao
    act    SiLU vetorizado (exp polinomial)
-   align  fatias do pool multiplas de 16 linhas (sem falso compartilhamento nas saidas) */
-static int moe_opt_pf = 1, moe_opt_rows = 1, moe_opt_act = 1, moe_opt_align = 1;
-/* prefetch das linhas r0..r0+n-1 de W (contiguas na memoria), uma linha de cache por vez */
-static inline void moe_prefetch(const Mat *W, size_t r0, int n, size_t rows_total) {
-    if (!W->q || r0 >= rows_total) return;
+   align  fatias do pool multiplas de 16 linhas (sem falso compartilhamento nas saidas)
+   span   uma faixa contigua de linhas por thread (moe_span_job) e prefetch que atravessa o fim da matriz */
+static int moe_opt_pf = 1, moe_opt_rows = 1, moe_opt_act = 1, moe_opt_align = 1, moe_opt_span = 1;
+/* prefetch das linhas r0..r0+n-1 de W (contiguas na memoria), uma linha de cache por vez. As linhas que passam do fim
+   de W sao as primeiras de Wn, a matriz que a mesma thread le em seguida (gate -> up do mesmo especialista -> gate do
+   proximo da lista; down -> down do proximo): cada matriz e um pedaco de outro tensor do arquivo, entao o prefetcher do
+   hardware nao adivinha o salto e recomecava do zero a cada matriz. So muda quais linhas de cache sao pedidas antes. */
+static inline void moe_prefetch(const Mat *W, const Mat *Wn, size_t r0, int n, size_t rows_total) {
+    if (r0 >= rows_total) {
+        if (!moe_opt_span || !Wn) return;
+        W = Wn; r0 -= rows_total;
+        if (r0 >= rows_total) return;
+    }
+    if (!W->q) return;
     if (r0 + (size_t)n > rows_total) n = (int)(rows_total - r0);
     const char *p = (const char *)(W->q + r0 * W->stride), *e = p + (size_t)n * W->stride;
     for (; p < e; p += 64) __builtin_prefetch(p, 0, 0);
 }
-/* n linhas consecutivas r0.. de W contra a entrada quantizada atual (xq_tls); dst[0..n-1] */
-static void moe_rows(const Mat *W, size_t r0, int n, int cols, size_t rows_total, float *dst) {
+/* n linhas consecutivas r0.. de W contra a entrada quantizada atual (xq_tls); dst[0..n-1]; Wn: matriz seguinte ou NULL */
+static void moe_rows(const Mat *W, const Mat *Wn, size_t r0, int n, int cols, size_t rows_total, float *dst) {
     int i = 0;
 #if HAVE_VNNI
     if (moe_opt_rows && cpu_vnni && W->q && !W->f && !cpu_exact && (W->type == T_Q4_K || W->type == T_Q6_K)) {
         for (; i + 4 <= n; i += 4) {
-            if (moe_opt_pf) moe_prefetch(W, r0 + i + 4, 4, rows_total);
+            if (moe_opt_pf) moe_prefetch(W, Wn, r0 + i + 4, 4, rows_total);
             if (W->type == T_Q4_K) dot_q4k_v4(W->q + (r0 + i) * W->stride, W->stride, cols, dst + i);
             else dot_q6k_v4(W->q + (r0 + i) * W->stride, W->stride, cols, dst + i);
         }
     }
 #endif
     for (; i < n; i++) {
-        if (moe_opt_pf) moe_prefetch(W, r0 + i + 1, 1, rows_total);
+        if (moe_opt_pf) moe_prefetch(W, Wn, r0 + i + 1, 1, rows_total);
         dst[i] = moe_dot(W, r0 + i, cols);
     }
 }
@@ -1542,7 +1551,8 @@ static void moe_job(void *c, int i0, int i1) {
         int n = q->H - rr; if (n > i1 - i) n = i1 - i;
         xq_tls = &q->xin[q->xi[j]];
         const Mat *W = side ? &q->eu[q->ex[j]] : &q->eg[q->ex[j]];
-        moe_rows(W, (size_t)rr, n, q->d, (size_t)q->H, (side ? q->hu : q->hg) + (size_t)j * q->H + rr);
+        const Mat *Wn = !side ? &q->eu[q->ex[j]] : j + 1 < q->np ? &q->eg[q->ex[j + 1]] : NULL;
+        moe_rows(W, Wn, (size_t)rr, n, q->d, (size_t)q->H, (side ? q->hu : q->hg) + (size_t)j * q->H + rr);
         i += n;
     }
     xq_tls = NULL;
@@ -1560,9 +1570,10 @@ static void moe_gjob(void *c, int i0, int i1) {
         const int side = r >= q->H, rr = r - side * q->H;
         int n = q->H - rr; if (n > i1 - i) n = i1 - i;
         const Mat *W = side ? &q->eu[e] : &q->eg[e];
+        const Mat *Wn = !side ? &q->eu[e] : g + 1 < q->ng ? &q->eg[q->ex[q->ord[q->gs[g + 1]]]] : NULL;
         for (int u = 0; u < q->gn[g]; u++) {
             xq_tls = &q->xin[q->xi[pj[u]]];
-            moe_rows(W, (size_t)rr, n, q->d, (size_t)q->H, (side ? q->hu : q->hg) + (size_t)pj[u] * q->H + rr);
+            moe_rows(W, Wn, (size_t)rr, n, q->d, (size_t)q->H, (side ? q->hu : q->hg) + (size_t)pj[u] * q->H + rr);
         }
         i += n;
     }
@@ -1575,9 +1586,10 @@ static void moe_gdown_job(void *c, int i0, int i1) {
         const int *pj = q->ord + q->gs[g];
         const int e = q->ex[pj[0]];
         int n = q->d - r; if (n > i1 - i) n = i1 - i;
+        const Mat *Wn = g + 1 < q->ng ? &q->ed[q->ex[q->ord[q->gs[g + 1]]]] : NULL;
         for (int u = 0; u < q->gn[g]; u++) {
             xq_tls = &q->xh[pj[u]];
-            moe_rows(&q->ed[e], (size_t)r, n, q->H, (size_t)q->d, q->outs + (size_t)pj[u] * q->d + r);
+            moe_rows(&q->ed[e], Wn, (size_t)r, n, q->H, (size_t)q->d, q->outs + (size_t)pj[u] * q->d + r);
         }
         i += n;
     }
@@ -1602,7 +1614,7 @@ static void moe_down_job(void *c, int i0, int i1) {
         const int j = i / q->d, r = i % q->d;
         int n = q->d - r; if (n > i1 - i) n = i1 - i;
         xq_tls = &q->xh[j];
-        moe_rows(&q->ed[q->ex[j]], (size_t)r, n, q->H, (size_t)q->d, q->outs + i);
+        moe_rows(&q->ed[q->ex[j]], j + 1 < q->np ? &q->ed[q->ex[j + 1]] : NULL, (size_t)r, n, q->H, (size_t)q->d, q->outs + i);
         i += n;
     }
     xq_tls = NULL;
@@ -1611,29 +1623,71 @@ static void moe_down_job(void *c, int i0, int i1) {
    despacho separado, entao as mesmas contas); quem termina as linhas de uma unidade (par ou grupo de pares do mesmo
    especialista) faz a ativacao dela; um bloco de down espera so a ativacao da sua unidade. Todos os blocos de gate/up
    ja foram pegos quando o primeiro de down e pego, entao a espera sempre termina. */
-typedef struct { const MoeJob *q; int n1, c1, tot1, c2, tot2, U; atom_t *cnt; volatile int *rdy; } MoeFuseJob;
+typedef struct { const MoeJob *q; int n1, c1, tot1, c2, tot2, U; atom_t *cnt; volatile int *rdy;
+                 int W; atom_t *cur; const int *lim; } MoeFuseJob;      /* W, cur, lim: faixas do moe_span_job */
 static void moe_unit_act(const MoeJob *q, int u) {
     if (q->ng) { const int *pj = q->ord + q->gs[u]; for (int k = 0; k < q->gn[u]; k++) moe_act_job((void *)q, pj[k], pj[k] + 1); }
     else moe_act_job((void *)q, u, u + 1);
 }
+/* linhas [a, b) de gate/up e a ativacao das unidades que elas completam */
+static void moe_fuse_gu(const MoeFuseJob *f, int a, int b) {
+    const MoeJob *q = f->q;
+    const int H2 = 2 * q->H;
+    (q->ng ? moe_gjob : moe_job)((void *)q, a, b);
+    for (int u = a / H2; u * H2 < b; u++) {
+        const int lo = u * H2 > a ? u * H2 : a, hi = (u + 1) * H2 < b ? (u + 1) * H2 : b;
+        if ((int)ATOM_XADD(&f->cnt[u], hi - lo) + (hi - lo) == H2) { moe_unit_act(q, u); __atomic_store_n(&f->rdy[u], 1, __ATOMIC_RELEASE); }
+    }
+}
+/* linhas [a, b) de down, depois da ativacao das unidades delas */
+static void moe_fuse_dn(const MoeFuseJob *f, int a, int b) {
+    const MoeJob *q = f->q;
+    const int d = q->d;
+    for (int u = a / d; u * d < b; u++) while (!__atomic_load_n(&f->rdy[u], __ATOMIC_ACQUIRE)) CPU_RELAX();
+    (q->ng ? moe_gdown_job : moe_down_job)((void *)q, a, b);
+}
 static void moe_fuse_job(void *c, int t0, int t1) {
     const MoeFuseJob *f = c;
-    const MoeJob *q = f->q;
-    const int H2 = 2 * q->H, d = q->d;
     for (int t = t0; t < t1; t++) {
-        if (t < f->n1) {
-            const int a = t * f->c1, b = a + f->c1 < f->tot1 ? a + f->c1 : f->tot1;
-            (q->ng ? moe_gjob : moe_job)((void *)q, a, b);
-            for (int u = a / H2; u * H2 < b; u++) {
-                const int lo = u * H2 > a ? u * H2 : a, hi = (u + 1) * H2 < b ? (u + 1) * H2 : b;
-                if ((int)ATOM_XADD(&f->cnt[u], hi - lo) + (hi - lo) == H2) { moe_unit_act(q, u); __atomic_store_n(&f->rdy[u], 1, __ATOMIC_RELEASE); }
-            }
-        } else {
-            const int a = (t - f->n1) * f->c2, b = a + f->c2 < f->tot2 ? a + f->c2 : f->tot2;
-            for (int u = a / d; u * d < b; u++) while (!__atomic_load_n(&f->rdy[u], __ATOMIC_ACQUIRE)) CPU_RELAX();
-            (q->ng ? moe_gdown_job : moe_down_job)((void *)q, a, b);
-        }
+        if (t < f->n1) { const int a = t * f->c1; moe_fuse_gu(f, a, a + f->c1 < f->tot1 ? a + f->c1 : f->tot1); }
+        else { const int a = (t - f->n1) * f->c2; moe_fuse_dn(f, a, a + f->c2 < f->tot2 ? a + f->c2 : f->tot2); }
     }
+}
+/* Uma faixa contigua por thread em vez de blocos pequenos tirados de um contador so. Com o contador, cada thread recebia
+   blocos de ~32 linhas (37 KB) salteados entre as outras: a cada bloco o prefetcher do hardware perdia o fluxo e o
+   prefetch por software parava no fim do bloco anterior. Aqui as linhas de gate/up (fase 0) e as de down (fase 1) sao
+   repartidas em W faixas, uma por thread, e a thread t anda a faixa t do inicio ao fim em fatias de c linhas (c1/c2,
+   por um cursor da faixa); quando a sua acaba, ajuda nas outras pelo mesmo cursor (uma thread atrasada ou que nem
+   acordou nao segura a camada). f->lim: W + 1 limites por fase; f->cur: W cursores por fase.
+   As contas nao mudam: limites e fatias sao multiplos de 16 linhas e cada matriz tem um multiplo de 16 linhas (condicao
+   de quem liga este caminho), entao toda linha cai no mesmo grupo de 4 do kernel que caia antes, com a mesma entrada.
+   A espera do down termina pelo mesmo motivo de antes: uma thread so chega na fase 1 com todas as fatias de gate/up
+   ja pegas, por threads que as terminam sem esperar por ninguem. */
+static void moe_span_job(void *c, int t0, int t1) {
+    const MoeFuseJob *f = c;
+    const MoeJob *q = f->q;
+    const int W = f->W;
+    for (int t = t0; t < t1; t++)
+        for (int ph = 0; ph < 2; ph++) {
+            const int cs = ph ? f->c2 : f->c1;
+            const int *lim = f->lim + ph * (W + 1);
+            atom_t *cur = f->cur + ph * W;
+            if (ph && moe_opt_pf && lim[t] < lim[t + 1]) {     /* enquanto a ativacao nao sai: o comeco da propria faixa de down */
+                const int u = lim[t] / q->d, r = lim[t] % q->d;
+                const Mat *D = &q->ed[q->ex[q->ng ? q->ord[q->gs[u]] : u]];
+                moe_prefetch(D, NULL, (size_t)r, cs < q->d - r ? cs : q->d - r, (size_t)q->d);
+            }
+            for (int k = 0; k < W; k++) {
+                const int w = t + k < W ? t + k : t + k - W;
+                for (;;) {
+                    if ((long)__atomic_load_n(&cur[w], __ATOMIC_RELAXED) >= lim[w + 1]) break;      /* faixa esgotada: nao soma mais no cursor */
+                    const long a = (long)ATOM_XADD(&cur[w], cs);
+                    if (a >= lim[w + 1]) break;
+                    const int b = a + cs < lim[w + 1] ? (int)a + cs : lim[w + 1];
+                    if (ph) moe_fuse_dn(f, (int)a, b); else moe_fuse_gu(f, (int)a, b);
+                }
+            }
+        }
 }
 static int moe_grouped = 1;       /* agrupar os pares por especialista (o katana spectime desliga para comparar) */
 static void moe_cpu_multi(Model *m, const Layer *L, const int *ex, const int *xi, int n, int n_x, const float *xs, float *outs) {
@@ -1660,7 +1714,7 @@ static void moe_cpu_multi(Model *m, const Layer *L, const int *ex, const int *xi
     }
     for (int b = 0; b < n_x; b++) { xq_tls = &xin[b]; xq_prepare(xs + (size_t)b * d, d); }
     xq_tls = NULL;
-    MoeJob job = { L->eg, L->eu, L->ed, ex, xi, H, d, hg, hu, outs, xin, xh, NULL, NULL, NULL, 0 };
+    MoeJob job = { L->eg, L->eu, L->ed, ex, xi, H, d, hg, hu, outs, xin, xh, NULL, NULL, NULL, 0, n };
     /* agrupa os pares por especialista (ordenacao por contagem) quando algum especialista se repete */
     static int ord[MOE_NMAX], gs[MOE_NMAX], gn[MOE_NMAX], ecnt[1024];
     if (moe_grouped && n > 1 && c->n_expert <= 1024) {
@@ -1684,8 +1738,22 @@ static void moe_cpu_multi(Model *m, const Layer *L, const int *ex, const int *xi
         if (chunk < 1) chunk = 1;
         if (c2 < 1) c2 = 1;
         for (int u = 0; u < U; u++) { cnt[u] = 0; rdy[u] = 0; }
-        MoeFuseJob fj = { &job, (total + chunk - 1) / chunk, chunk, total, c2, tot2, U, cnt, rdy };
-        pool_for(moe_fuse_job, &fj, fj.n1 + (tot2 + c2 - 1) / c2, 1);
+        MoeFuseJob fj = { &job, (total + chunk - 1) / chunk, chunk, total, c2, tot2, U, cnt, rdy, 0, NULL, NULL };
+        if (moe_opt_span && moe_opt_align && H % 16 == 0 && d % 16 == 0 && pool.n <= 64) {
+            /* faixa por thread (moe_span_job); fatia = 1/8 da faixa, a mesma granularidade de antes para quem ajuda */
+            static atom_t cur[2 * 64]; static int lim[2 * 65];
+            const int W = pool.n;
+            for (int ph = 0; ph < 2; ph++) {
+                const int tot = ph ? tot2 : total;
+                for (int w = 0; w <= W; w++) lim[ph * (W + 1) + w] = w == W ? tot : (int)((long long)tot * w / W) & ~15;
+                for (int w = 0; w < W; w++) cur[ph * W + w] = lim[ph * (W + 1) + w];
+                int cs = (tot / W / 8 + 15) & ~15;
+                if (cs < 16) cs = 16;
+                if (ph) fj.c2 = cs; else fj.c1 = cs;
+            }
+            fj.W = W; fj.cur = cur; fj.lim = lim;
+            pool_for(moe_span_job, &fj, W, 1);
+        } else pool_for(moe_fuse_job, &fj, fj.n1 + (tot2 + c2 - 1) / c2, 1);
     }
 }
 /* n especialistas sobre a mesma entrada m->xb */
