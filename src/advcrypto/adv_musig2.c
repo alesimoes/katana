@@ -30,8 +30,6 @@ static void adm_th_init(AdvSha256 *s, const char *tag) {
 static int adm_even(const AdvPt *P) { AdvN x, y; advec_get_affine(ADM_C, P, &x, &y); return !(y.v[0] & 1); }
 static void adm_xbytes(const AdvPt *P, uint8_t out[32]) { AdvN x; advec_get_affine(ADM_C, P, &x, NULL); advn_to_be(&x, out, 32); }
 static void adm_be32(const AdvN *a, uint8_t out[32]) { advn_to_be(a, out, 32); }
-/* lift_x: o ponto de y par com esse x; 0 se x >= p ou se nao ha ponto */
-static int adm_lift_x(const uint8_t x[32], AdvPt *P) { uint8_t c[33]; c[0] = 2; memcpy(c + 1, x, 32); return advec_decode(ADM_C, c, P); }
 /* ponto comprimido de 33 bytes; com ext, 33 zeros e o infinito */
 static int adm_cpoint(const uint8_t *b, int ext, AdvPt *P) {
     if (ext) { int z = 1; for (int i = 0; i < 33; i++) if (b[i]) z = 0; if (z) { advec_inf(P); return 1; } }
