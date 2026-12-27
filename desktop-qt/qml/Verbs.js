@@ -11,7 +11,7 @@ var verbos = ({
     "CronCreate": "Agendando tarefa", "CronDelete": "Cancelando agendamento", "CronList": "Listando agendamentos", "ScheduleWakeup": "Marcando retomada",
     "PushNotification": "Enviando notificação", "SendUserFile": "Entregando arquivo", "EndConversation": "Encerrando a conversa",
     "ListMcpResourcesTool": "Listando recursos MCP", "ReadMcpResourceTool": "Lendo recurso MCP", "WaitForMcpServers": "Aguardando servidores MCP",
-    "ToolSearch": "Carregando ferramenta", "Skill": "Carregando instruções", "ReportFindings": "Relatando achados",
+    "ToolSearch": "Carregando ferramenta", "Calc": "Calculando", "Skill": "Carregando instruções", "ReportFindings": "Relatando achados",
     // ferramentas do indice do codigo
     "Find": "Procurando no projeto", "Symbols": "Consultando os símbolos",
     "SendMessage": "Falando com outro agente", "ListAgents": "Listando agentes", "SubagentHandback": "Entregando relatório", "Workflow": "Rodando fluxo de agentes",

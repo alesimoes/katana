@@ -143,6 +143,21 @@
 #include "compute/algo_seq.c"          /* ordenacao, busca, programacao dinamica, texto */
 #include "compute/algo_graph.c"        /* grafos */
 #include "compute/algo_run.c"          /* ferramenta RunAlgorithm */
+#include "compute/base.c"              /* Calc: erros, prazo e arena do motor de calculo (docs/compute.md) */
+#include "compute/bigint.c"            /* inteiros grandes */
+#include "compute/bigfloat.c"          /* decimais com a precisao pedida */
+#include "compute/value.c"             /* valores: inteiro, racional, decimal, complexo, lista, quantidade, data */
+#include "compute/parse.c"             /* texto -> arvore */
+#include "compute/symbolic.c"          /* simplificacao, derivada, primitiva, polinomios */
+#include "compute/numtheory.c"         /* primos, modular, corpos finitos, combinatoria */
+#include "compute/linalg.c"            /* matrizes */
+#include "compute/units.c"             /* unidades, constantes fisicas, datas */
+#include "compute/stats.c"             /* estatistica e distribuicoes */
+#include "compute/numeric.c"           /* integral, raizes, otimizacao, EDO, FFT, esparsas */
+#include "compute/calculus.c"          /* formas que recebem a expressao (solve, integral, ode, ...) */
+#include "compute/funcs.c"             /* tabela das funcoes */
+#include "compute/eval.c"              /* avaliador e kc_run */
+#include "tools/calc.c"                /* ferramenta Calc */
 #include "hw/hwdetect.c"               /* hardware desta maquina: CPUID/hwcaps, nucleos, caches, NUMA, GPUs e limites pelo Vulkan */
 #include "tools/hardware.c"            /* Hardware: a maquina, notas por arquitetura e kernels de exemplo (docs/hardware.md) */
 #include "tools/targets.c"               /* Targets e katana targets: C e Rust para Linux, Windows, macOS, Android e iOS */

@@ -35,6 +35,7 @@ Every tool has a test script in `tools/tooltest/` that runs it without a model
 | `lsp.c` | `LSP` | 39 |
 | `schedule.c` | `CronCreate`, `CronDelete`, `CronList`, `ScheduleWakeup` | 156 |
 | `render.c` | `Render` (2026-11-24: `katana render generate` for an image and a request; `from` starts from an earlier picture, `region`/`mask`/`expand` redraw only part of it, `docs/render.md`; `tools/tooltest/render.sh` and `imageflow.sh`, fake engine via `KATANA_RENDER_BIN`; not in the prompt declarations) | 21 |
+| `calc.c`, over `src/compute/` | `Calc` (2026-12-27: exact and numeric calculation, `docs/compute.md`; `calc.py` compares it with python3 on random cases) | random |
 | `hardware.c` (over `src/hw/`) | `Hardware` (2026-12-27: the machine's CPU, SIMD extensions, cores, caches, NUMA and GPUs with what they mean for code; notes per architecture and example kernels with vendor sources, `docs/hardware.md`; `tools/tooltest/hardware.sh`; not in the prompt declarations) | 81 |
 | `targets.c`, `skillpack.c` | `Targets` (what this machine can compile C and Rust for, project templates, `docs/targets.md`) and the built-in skills `build-*`; `targets.sh` | 116 |
 | `codegen.c` | `CodeGen` (a code spec in, checked and tested code out, in Python, JavaScript, TypeScript, C or Go; new file or change by symbol; `KATANA_CODEGEN=0` turns it off; work in `src/coder/codegentool.c`, see `docs/codegen.md` 9; `tools/tooltest/codegen.sh`) | - |
@@ -55,6 +56,12 @@ prompt, so it follows the switch.
 The declarations in the prompt are a short form kept in `src/tools/table.c` (`g_ct_short`): the system prompt is
 8.8k characters (19k with the full descriptions).
 `ToolSearch` returns the full description and schema of any tool.
+
+## Calc (2026-12-27)
+
+`Calc(expression, digits?, timeout_ms?)` computes what the model would otherwise work out by itself: arithmetic, percentages, dates, units,
+statistics, algebra, calculus, numeric methods. It is listed by name, and one line of "How to work" tells the model to use it for every
+calculation. Language, functions and limits: `docs/compute.md`. Not measured: no run with a model, so how often the models call it is unknown.
 
 ## Algorithms: RunAlgorithm and AlgorithmRef (2026-12-27)
 
