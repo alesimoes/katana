@@ -1,9 +1,11 @@
 # Geometry core
 
-`src/studio/geo/` is the geometry module of the game studio (`docs/studio/architecture.md`). It serves two callers:
+`src/studio/geo/` is the geometry module of the game studio (`docs/studio/architecture.md`). It has two users:
 
 - **the model**, through the kinds of its maker (`ST_MAKER_GEO`): it names an object and the program builds the mesh;
-- **the other modules**, through the C API in `src/studio/geo/geo.h`, which is the reference for every signature.
+- **the code inside this folder**, through the C API in `src/studio/geo/geo.h`, which is the reference for every signature.
+
+**It is a katana module: it can be on or off.** `ST_MAKER_GEO` (the function `geo_make`) is its only entry point. The core and the other modules never call a `geo_` function directly: they ask for a part by `kind` and receive a GLB, so everything else keeps working without this folder. Nothing runs and no memory is used until a part is asked for.
 
 It depends only on libc, so a module's isolated test can include `src/studio/geo/all.c` alone.
 

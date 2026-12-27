@@ -128,7 +128,7 @@ static GeoMesh *mk_vase(Kd *k) {
 static GeoMesh *mk_chest(Kd *k) {
     int a = kd_color(k, k->j, "color", "#7d4f24", 0, .8), b = kd_color(k, k->j, "trim", "#c9a13b", 1, .35); if (k->bad) return NULL;
     k->dens = 300; k->coll = "box"; k->crease = 30; GV2 p[24]; int n = 0; p[n].x = .3; p[n++].y = .39; for (int i = 0; i <= 12; i++) { double q = GEO_PI * i / 12; p[n].x = .3 * cos(q); p[n++].y = .42 + .22 * sin(q); } p[n].x = -.3; p[n++].y = .39;
-#define LID(x) kd_at(kd_rot(kd_ext(p, n, x, 0), gv(0, 1, 0), 90), -(x) / 2, 0, 0)
+#define LID(x) kd_at(kd_rot(kd_ext(p, n, x, 0), gv(0, 1, 0), 90), -(x) / 2.0, 0, 0)
     GeoMesh *m = kd_mat(kd_op(geo_box(1, .4, .6, 1), LID(1), GEO_UNION), a); GeoXf g = geo_xf_trs(gv(0, -.01, 0), NULL, gv(1, 1.04, 1.06));
     for (int i = 0; i < 3; i++) { GeoMesh *q = kd_op(geo_box(.08, .4, .6, 1), LID(.08), GEO_UNION); if (q) { geo_transform(q, g); GeoMesh *fl = geo_box(9, 1, 9, 1); q = kd_op(q, kd_at(fl, 0, -1, 0), GEO_DIFF); } m = kd_op(m, kd_mat(kd_at(q, -.4 + .4 * i, 0, 0), b), GEO_UNION); }
 #undef LID
