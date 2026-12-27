@@ -2,9 +2,10 @@
    - apelidos: os buffers por posicao da passada moram na memoria das vagas temporarias do lote (vkbm.tg/td), ociosa na geracao;
    - foto e volta do DeltaNet (VkDn): estado e anel copiados antes da passada; ao desfazer, voltam e o passo das posicoes
      mantidas roda de novo com as entradas guardadas (mesmo shader, mesmas entradas, mesmos bytes);
-   - calor dos especialistas: foto antes, e as escolhas das posicoes mantidas reaplicadas;
+   - calor e cache dos especialistas: foto antes; ao fechar, o estado de n tokens sozinhos (spv_cache_commit);
    - especialistas de K posicoes (spv_moe): o vk_moe_ffn_x de cada posicao, em ordem (roteamento, calor, vagas, tabela,
-     quentes, soma), com o adiamento dos frios: o misturador seguinte de todas as posicoes entra na fila antes dos frios. */
+     quentes, soma), com o adiamento dos frios: o misturador seguinte de todas as posicoes entra na fila antes dos frios;
+     os frios das K posicoes vao numa chamada da CPU por camada, agrupados por especialista. */
 #define SPV_KMAX 8
 typedef struct { KvkBuf mem; size_t off; } SpvAr;
 static size_t spv_r256(size_t n) { return (n + 255) & ~(size_t)255; }
@@ -55,12 +56,35 @@ static int spv_dn_back(const Model *m, const VkDn *dn, const KvkBuf *sst, const 
     return ok;
 }
 
-/* ---- calor dos especialistas ---- */
-static struct { float *heat0; int *sel; } spvh;
+/* ---- calor e cache dos especialistas ----
+   Antes da passada: foto do calor, dos carimbos das vagas, do relogio e dos contadores. A passada anota, por posicao e
+   camada, as escolhas, a vaga de cada uma (ou a falta) e os pedidos a carregadora. Ao fechar (spv_cache_commit) o estado
+   fica o de n tokens sozinhos: calor refeito com as escolhas das n primeiras, carimbos e relogio na ordem token a token,
+   contadores so das posicoes mantidas, e os pedidos a carregadora das posicoes 1..n-1 feitos so entao (os da posicao 0,
+   que sempre fica, saem na hora): uma posicao recusada nao deixa carga pedida. */
+static struct {
+    float *heat0; int *sel;
+    uint64_t *stamp0, clock0, hits0, miss0, runs0;
+    int *hv;                                /* [posicao][camada][n_used]: vaga (>= 0), frio (-1) ou camada nao visitada (-2) */
+    uint8_t *rq;                            /* [posicao][camada][n_used]: pedido a carregadora adiado para o fecho */
+    float *xs, *co;                         /* entradas das K posicoes em sequencia e saidas dos frios da CPU (moe_cpu_multi) */
+    int open, S;                            /* passada com foto ainda nao fechada; vagas por camada da foto dos carimbos */
+} spvh;
 static void spv_heat_snap(const Model *m) {
     const Config *c = &m->cfg;
-    if (!spvh.heat0) { spvh.heat0 = xalloc((size_t)c->n_layers * c->n_expert, 4); spvh.sel = xalloc((size_t)SPV_KMAX * c->n_layers * c->n_used, sizeof(int)); }
+    const size_t nk = (size_t)SPV_KMAX * c->n_layers * c->n_used;
+    if (!spvh.heat0) {
+        spvh.heat0 = xalloc((size_t)c->n_layers * c->n_expert, 4); spvh.sel = xalloc(nk, sizeof(int));
+        spvh.hv = xalloc(nk, sizeof(int)); spvh.rq = xalloc(nk, 1);
+        spvh.xs = xalloc((size_t)SPV_KMAX * c->dim, 4); spvh.co = xalloc((size_t)SPV_KMAX * c->n_used * c->dim, 4);
+    }
+    if (spvh.S < gx.S || !spvh.stamp0) { free(spvh.stamp0); spvh.stamp0 = xalloc((size_t)c->n_layers * gx.S + 1, sizeof(uint64_t)); spvh.S = gx.S; }
+    spvh.open = 1;
     memcpy(spvh.heat0, gx.heat, (size_t)c->n_layers * c->n_expert * sizeof(float));
+    memcpy(spvh.stamp0, gx.stamp, (size_t)c->n_layers * gx.S * sizeof(uint64_t));
+    spvh.clock0 = gx.clock; spvh.hits0 = gx.hits; spvh.miss0 = gx.miss; spvh.runs0 = gx.cpu_runs;
+    for (size_t i = 0; i < nk; i++) spvh.hv[i] = -2;
+    memset(spvh.rq, 0, nk);
 }
 static void spv_heat_back(const Model *m, int n) {
     const Config *c = &m->cfg;
@@ -70,12 +94,43 @@ static void spv_heat_back(const Model *m, int n) {
         for (int l = 0; l < c->n_layers; l++) {
             float *h = gx.heat + (size_t)l * E;
             const int *s = spvh.sel + ((size_t)k * c->n_layers + l) * NU;
+            if (spvh.hv[((size_t)k * c->n_layers + l) * NU] == -2) continue;
             for (int e = 0; e < E; e++) h[e] *= gx.decay;
             for (int j = 0; j < NU; j++) h[s[j]] += 1.0f;
         }
 }
+/* fecha a passada de K posicoes ficando com as n primeiras: cache dos especialistas como depois de n tokens sozinhos */
+static void spv_cache_commit(const Model *m, int K, int n) {
+    const Config *c = &m->cfg;
+    const int E = c->n_expert, NU = c->n_used, NL = c->n_layers;
+    if (!spvh.open) return;
+    spvh.open = 0;
+    if (n < K) spv_heat_back(m, n);
+    memcpy(gx.stamp, spvh.stamp0, (size_t)NL * gx.S * sizeof(uint64_t));
+    gx.clock = spvh.clock0; gx.hits = spvh.hits0; gx.miss = spvh.miss0; gx.cpu_runs = spvh.runs0;
+    for (int k = 0; k < n; k++)
+        for (int l = 0; l < NL; l++) {
+            const size_t o = ((size_t)k * NL + l) * NU;
+            if (spvh.hv[o] == -2) continue;
+            const uint64_t tick = ++gx.clock;
+            uint64_t *stp = gx.stamp + (size_t)l * gx.S;
+            for (int j = 0; j < NU; j++) {
+                const int v = spvh.hv[o + j];
+                if (v >= 0) { gx.hits++; if (v < gx.S) stp[v] = tick; }
+                else { gx.miss++; gx.cpu_runs++; }
+                if (spvh.rq[o + j] && gx.loader) loader_request(l, spvh.sel[o + j], E);
+            }
+        }
+}
 
-/* ---- especialistas de K posicoes ---- */
+/* ---- especialistas de K posicoes ----
+   Tres tempos por camada. (1) Por posicao, em ordem: roteamento, calor, vagas, tabela, compartilhado e quentes na fila da
+   placa. (2) Os frios que entram antes da soma (sem adiamento: todos; com KATANA_MOE_DEFER_MASS < 1: os de maior peso) de
+   todas as posicoes num envio e numa chamada da CPU; somas. (3) Depois do misturador seguinte, os frios adiados de todas
+   as posicoes num envio e numa chamada da CPU. Numa chamada so, o moe_cpu_multi agrupa os pares por especialista: cada
+   especialista frio distinto tem os pesos lidos uma vez para as posicoes que o escolheram (o custo dos frios deixa de
+   crescer com K nas escolhas repetidas) e o pool e acordado uma vez por camada em vez de uma por posicao. A conta de cada
+   par e a mesma (mesmas linhas, mesma entrada quantizada); a ordem dos comandos de cada posicao na placa nao muda. */
 typedef struct {
     int K;
     KvkBuf in[SPV_KMAX], out[SPV_KMAX], hb[SPV_KMAX], bt[SPV_KMAX], meta[SPV_KMAX], hs[SPV_KMAX];
@@ -89,11 +144,28 @@ typedef struct {
     int fin;                                /* 1: frios adiados pelo q4fin (fon/fwoff/fk); 0: soma em out depois do misturador */
     int fon[SPV_KMAX], fwoff[SPV_KMAX], fk[SPV_KMAX];
 } SpvMoe;
+/* frios cpu_e[k][c0[k] .. c1[k]) de todas as posicoes numa chamada; saida de cada posicao na linha (nh + c0) do bt dela */
+static int spv_cold(Model *m, const Layer *L, SpvMoe *a, int (*cpu_e)[16], const int *c0, const int *c1, const int *nh) {
+    const int d = m->cfg.dim, K = a->K;
+    int ex[SPV_KMAX * 16], xi[SPV_KMAX * 16], n = 0, ok = 1;
+    for (int k = 0; k < K; k++)
+        for (int i = c0[k]; i < c1[k]; i++) { ex[n] = cpu_e[k][i]; xi[n++] = k; }
+    if (!n) return 1;
+    ok = kvk_flush();
+    moe_cpu_multi(m, L, ex, xi, n, K, spvh.xs, spvh.co);
+    n = 0;
+    for (int k = 0; k < K && ok; k++) {
+        const int nk = c1[k] - c0[k];
+        if (nk <= 0) continue;
+        ok = kvk_buf_write_q(a->bt[k], (size_t)(nh[k] + c0[k]) * d * 4, spvh.co + (size_t)n * d, (size_t)nk * d * 4);
+        n += nk;
+    }
+    return ok;
+}
 static int spv_moe(Model *m, const Layer *L, int l, SpvMoe *a) {
     const Config *c = &m->cfg;
     const int d = c->dim, H = c->hidden, NU = c->n_used, E = c->n_expert, K = a->K;
-    static const int zero[16];
-    int cpu_e[SPV_KMAX][16], cpu_j[SPV_KMAX][16], n_cpu[SPV_KMAX], nh_[SPV_KMAX], c0_[SPV_KMAX], mo_[SPV_KMAX], Kh_[SPV_KMAX], dfr[SPV_KMAX];
+    int cpu_e[SPV_KMAX][16], cpu_j[SPV_KMAX][16], n_cpu[SPV_KMAX], nh_[SPV_KMAX], c0_[SPV_KMAX], mo_[SPV_KMAX], Kh_[SPV_KMAX], dfr[SPV_KMAX], zr[SPV_KMAX];
     float *heat = gx.heat + (size_t)l * E;
     int *own = gx.owner + (size_t)l * gx.S;
     uint64_t *stp = gx.stamp + (size_t)l * gx.S;
@@ -101,21 +173,25 @@ static int spv_moe(Model *m, const Layer *L, int l, SpvMoe *a) {
     if (gx.loader && !spec_freeze()) loader_install(m);
     if (vk_defer_mass < 0.0f) { const char *s = getenv("KATANA_MOE_DEFER_MASS"); vk_defer_mass = s ? (float)atof(s) : 1.0f; }
     const int sh = vkm.sh && L->sg.gbuf, Kt = NU + sh;
+    /* (1) roteamento e quentes, posicao a posicao */
     for (int k = 0; k < K && ok; k++) {
         int hit_j[16], hit_v[16], nh = 0, nc = 0;
         uint32_t meta[8 * (16 + 1)];
         const uint64_t tick = ++gx.clock;
+        const size_t ro = ((size_t)k * c->n_layers + l) * NU;
         memcpy(gx.xn, a->xb[k], (size_t)d * sizeof(float));
         memcpy(m->xb, gx.xn, (size_t)d * sizeof(float));
+        memcpy(spvh.xs + (size_t)k * d, a->xb[k], (size_t)d * sizeof(float));
         moe_lg_ext = a->lgx ? a->xb[k] + d : NULL;
         moe_route(m, L, l);
         moe_lg_ext = NULL;
-        memcpy(spvh.sel + ((size_t)k * c->n_layers + l) * NU, moe.sel, NU * sizeof(int));
+        memcpy(spvh.sel + ro, moe.sel, NU * sizeof(int));
         for (int e = 0; e < E; e++) heat[e] *= gx.decay;
         for (int j = 0; j < NU; j++) heat[moe.sel[j]] += 1.0f;
         for (int j = 0; j < NU; j++) {
             const int e = moe.sel[j];
             int v = gx.slot[(size_t)l * E + e].slot;
+            spvh.hv[ro + j] = v >= 0 ? v : -1;
             if (v >= 0) gx.hits++;
             else {
                 gx.miss++;
@@ -125,7 +201,10 @@ static int spv_moe(Model *m, const Layer *L, int l, SpvMoe *a) {
                     if (stp[i] == tick) continue;
                     if (cand < 0 || heat[own[i]] < heat[own[cand]]) cand = i;
                 }
-                if (gx.loader && cand >= 0 && (own[cand] < 0 || heat[e] > heat[own[cand]] + gx.swap_margin)) loader_request(l, e, E);
+                if (gx.loader && cand >= 0 && (own[cand] < 0 || heat[e] > heat[own[cand]] + gx.swap_margin)) {
+                    if (k == 0) loader_request(l, e, E);        /* a posicao 0 sempre fica */
+                    else spvh.rq[ro + j] = 1;                   /* as apostadas so pedem a carga se forem mantidas */
+                }
             }
             if (v >= 0) { stp[v] = tick; hit_j[nh] = j; hit_v[nh++] = v; }
             else { cpu_e[k][nc] = e; cpu_j[k][nc++] = j; }
@@ -177,35 +256,28 @@ static int spv_moe(Model *m, const Layer *L, int l, SpvMoe *a) {
             ok = ok && vk_gmv_multi(kg, vk_sg[l], a->in[k], a->hb[k], a->meta[k], H, d, 1, nh, 0, H, 0);
             ok = ok && vk_gmv_multi(kd, vk_sd[l], a->hb[k], a->bt[k], a->meta[k], d, H, 0, nh, H, d, 3);
         }
-        const int c0 = defer ? n_early : 0;
-        if ((defer && n_early > 0) || (!defer && nc > 0)) {     /* frios antes da soma: os grandes (adiamento) ou todos */
-            const int n = defer ? n_early : nc;
-            ok = ok && kvk_flush();
-            moe_cpu_multi(m, L, cpu_e[k], zero, n, 1, a->xb[k], gx.cpu_out);
-            ok = ok && kvk_buf_write_q(a->bt[k], (size_t)nh * d * 4, gx.cpu_out, (size_t)n * d * 4);
-            gx.cpu_runs += n;
-        }
-        {   const KvkBuf sb[3] = { a->out[k], a->bt[k], a->meta[k] };
-            const int pc[4] = { mo, defer ? Kh : Kt, d, 1 };
-            if (!defer || Kh > 0) ok = ok && kvk_dispatch(vkm.sum, sb, 3, pc, sizeof pc, (uint32_t)((d + 127) / 128), 1, 1); }
-        n_cpu[k] = nc; nh_[k] = nh; c0_[k] = c0; mo_[k] = mo; Kh_[k] = Kh; dfr[k] = defer;
+        n_cpu[k] = nc; nh_[k] = nh; c0_[k] = defer ? n_early : nc; mo_[k] = mo; Kh_[k] = Kh; dfr[k] = defer; zr[k] = 0;
+    }
+    for (int k = ok ? K : 0; k < K; k++) { n_cpu[k] = nh_[k] = c0_[k] = mo_[k] = Kh_[k] = dfr[k] = zr[k] = 0; }
+    /* (2) frios antes da soma (os grandes do adiamento, ou todos), de todas as posicoes de uma vez; somas */
+    ok = ok && spv_cold(m, L, a, cpu_e, zr, c0_, nh_);
+    for (int k = 0; k < K && ok; k++) {
+        const KvkBuf sb[3] = { a->out[k], a->bt[k], a->meta[k] };
+        const int pc[4] = { mo_[k], dfr[k] ? Kh_[k] : Kt, d, 1 };
+        if (!dfr[k] || Kh_[k] > 0) ok = kvk_dispatch(vkm.sum, sb, 3, pc, sizeof pc, (uint32_t)((d + 127) / 128), 1, 1);
     }
     if (ok && a->post) ok = a->post(m, l, a->cx);
     if (ok && a->emit) ok = a->emit(m, l + 1, a->cx);
-    int any = 0;
-    for (int k = 0; k < K; k++) any |= dfr[k] && n_cpu[k] > c0_[k];
-    if (ok && any) ok = kvk_flush();
+    /* (3) frios adiados de todas as posicoes, com a placa no misturador seguinte */
+    ok = ok && spv_cold(m, L, a, cpu_e, c0_, n_cpu, nh_);
     for (int k = 0; k < K && ok; k++) {
         a->fon[k] = 0;
-        if (!dfr[k] || n_cpu[k] <= c0_[k]) continue;
-        const int c0 = c0_[k], n = n_cpu[k] - c0;
-        moe_cpu_multi(m, L, cpu_e[k] + c0, zero, n, 1, a->xb[k], gx.cpu_out + (size_t)c0 * d);
-        ok = kvk_buf_write_q(a->bt[k], (size_t)(nh_[k] + c0) * d * 4, gx.cpu_out + (size_t)c0 * d, (size_t)n * d * 4);
-        gx.cpu_runs += n;
+        const int n = n_cpu[k] - c0_[k];
+        if (n <= 0) continue;
         if (a->fin) { a->fon[k] = 1; a->fwoff[k] = mo_[k] + 2 * Kh_[k]; a->fk[k] = n; continue; }
         const KvkBuf sb[3] = { a->out[k], a->bt[k], a->meta[k] };
         const int pc[4] = { mo_[k] + 2 * Kh_[k], n, d, 1 };
-        ok = ok && kvk_dispatch(vkm.sum, sb, 3, pc, sizeof pc, (uint32_t)((d + 127) / 128), 1, 1);
+        ok = kvk_dispatch(vkm.sum, sb, 3, pc, sizeof pc, (uint32_t)((d + 127) / 128), 1, 1);
     }
     return ok;
 }
