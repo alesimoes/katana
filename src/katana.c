@@ -72,6 +72,7 @@
 #include "agent/dispatch.c"            /* despacho das ferramentas e leitura das chamadas em XML */
 #include "agent/fmt_glm.c"             /* chamada de ferramenta no formato do GLM */
 #include "agent/fmt_gemma4.c"          /* ferramentas no formato nativo do Gemma 4 */
+#include "agent/turns.c"               /* mensagens de resultado e marcas de chamada, com as pecas do template do modelo */
 #include "agent/prefix_cache.c"        /* cache de prefixo persistente e aquecimento */
 #include "agent/snapshots.c"            /* fotos do estado recorrente na RAM, para voltar atras */
 #include "agent/reuse.c"               /* chamada de leitura repetida na conversa: resultado ainda no contexto, nao roda de novo (KATANA_REUSE) */

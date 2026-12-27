@@ -162,7 +162,8 @@ static int console_cmd(const char *line, Buf *tr, char *sys, size_t syscap, int 
 
 /* gera a resposta em streaming a partir dos logits lg; para no fim de turno (eos, token de controle
  * ou stop2), no limite de tokens, no contexto cheio ou em Ctrl+C. Acumula o texto em cap (se nao NULL) */
-static const char *think_pre(void);
+static const char *dl_or0(const char *s) { return s ? s : ""; }
+static const char *tc_open(void);      /* agent/turns.c */
 static int cg_turn_begin(const Config *c, const Tokenizer *tk, int V);         /* src/agent/callgrammar.c */
 static void mcpch_tick(int announce);                                           /* src/agent/mcp_channel.c */
 static int cg_check(const float *lg, int V, float temp, int t0);
@@ -178,8 +179,8 @@ static int gen_console(Model *m, float *lg, int *pos, int max_tokens, float temp
     if (!g_agent_sys) gr_env_begin(tk, c->vocab, stop2);       /* KATANA_JSON: so fora do agente */
     const int cg = cg_turn_begin(c, tk, c->vocab);              /* agente: chamadas validas por construcao */
     smp_gen_begin();                                            /* guarda de laco: so os tokens desta geracao */
-    /* raciocinio (<think> aberto no prompt): aparece apagado e separado da resposta */
-    int thinking = c->think && strncmp(think_pre(), "<think>", 7) == 0 && !strstr(think_pre(), "</think>"), skipnl = 0, skiplabel = 0;
+    /* raciocinio (aberto no prompt pelo template): aparece apagado e separado da resposta */
+    int thinking = c->think, skipnl = 0, skiplabel = 0;
     if (c->chat_fmt == 8 && g_g4_thought_open) thinking = 1;     /* a restricao de chamada nao liga dentro do pensamento */
     if (thinking) { fprintf(stdout, "%s[raciocinio]\n", CE(C_DIM)); fflush(stdout); }
     /* headless: uma linha de andamento a cada ~15 s de geracao; interface (KATANA_UI): a cada ~2 s, para a velocidade ao vivo */
@@ -206,7 +207,7 @@ static int gen_console(Model *m, float *lg, int *pos, int max_tokens, float temp
             fprintf(stdout, "%s[raciocinio]\n", CE(C_DIM));
         } else if (skiplabel) {         /* nome do canal ("thought") ate a quebra de linha */
             if (strchr(tmp, '\n')) skiplabel = 0;
-        } else if (thinking && (strstr(tmp, "</think>") || (c->chat_fmt == 8 && strcmp(tmp, "<channel|>") == 0))) {
+        } else if (thinking && *dl_or0(g_dlf.think_mark) && strstr(tmp, g_dlf.think_mark)) {
             thinking = 0;
             fprintf(stdout, "%s\n", CE(C_RESET));
             skipnl = 1;
@@ -220,7 +221,7 @@ static int gen_console(Model *m, float *lg, int *pos, int max_tokens, float temp
         else if (g_agent_sys && cap && cap->n >= 10 && !c->glm_args) {      /* GLM: a chamada nao e JSON nem <function=> */
             /* o modelo abriu uma chamada de ferramenta: JSON valido com ferramenta e argumentos do schema (XML: nome da funcao) */
             const int xml = cap->n >= 10 && strcmp(cap->p + cap->n - 10, "<function=") == 0;
-            if (xml || (cap->n >= 11 && strcmp(cap->p + cap->n - 11, "<tool_call>") == 0)) {
+            if (xml || (cap->n >= strlen(tc_open()) && strcmp(cap->p + cap->n - strlen(tc_open()), tc_open()) == 0)) {
                 gr_prepare(tk, c->vocab);
                 g_gr.stop2 = stop2;
                 if (gr_tools(g_agent_sys, xml)) gr_start();
@@ -374,7 +375,6 @@ static const char *think_off(void) { return g_dlf.answer_off ? g_dlf.answer_off 
 static const char *think_pre(void) { return g_dlf.answer_pre ? g_dlf.answer_pre : ""; }
 static int g_glm;     /* GLM: chamadas com <arg_key>/<arg_value> */
 /* marcas de turno do agente: recortadas do template do modelo (src/engine/dialect_parts.c) */
-static const char *dl_or0(const char *s) { return s ? s : ""; }
 static const char *tf_user(void) { return dl_or0(g_dlf.tf_user); }
 static const char *tf_asst(void) { return dl_or0(g_dlf.tf_asst); }
 static const char *tf_tool(void) { return dl_or0(g_dlf.tf_tool); }     /* resultados de ferramenta */

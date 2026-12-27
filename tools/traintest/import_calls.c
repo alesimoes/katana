@@ -9,6 +9,7 @@ int main(void) {
     for (int f = 0; f < 4; f++) {
         Config c; memset(&c, 0, sizeof c);
         c.chat_fmt = f == 2 ? 8 : f == 3 ? 10 : 0; c.tool_xml = f == 1; c.glm_args = f == 3;
+        g_dlf.call_open = f == 2 ? "<|tool_call>" : "<tool_call>"; g_dlf.call_close = f == 2 ? "<tool_call|>" : "</tool_call>";      /* o que o dialeto acha no template de cada formato */
         Buf b = {0}; im_call(&c, &b, "Write", args);
         char name[128] = ""; static char js[8192]; int ok;
         const char *tc = b.p, *end = b.p + b.n;

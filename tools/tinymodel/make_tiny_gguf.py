@@ -66,7 +66,7 @@ def make_parser():
     ap.add_argument("--used", type=int, default=2, help="MoE: experts per token")
     ap.add_argument("--shared", action="store_true", help="MoE: add a shared expert with a sigmoid gate")
     ap.add_argument("--dense", type=int, default=0, help="MoE: leading dense layers")
-    ap.add_argument("--template", default="chatml", choices=["chatml", "chatml-xml", "gemma4", "glm"],
+    ap.add_argument("--template", default="chatml", choices=["chatml", "chatml-xml", "chatml-tool", "gemma4", "glm"],
                     help="chat template written to the file (decides the chat and tool-call format katana uses)")
     ap.add_argument("--kv", type=int, default=4, help="key/value heads (fewer than 4 = grouped-query attention)")
     ap.add_argument("--vision", action="store_true", help="adds the image start and end tokens at the end of the vocabulary")
@@ -319,6 +319,15 @@ TEMPLATES = {
         + _CHATML_TOOL + "{% endif %}{% endfor %}"
         "{% if add_generation_prompt %}<|im_start|>assistant\n"
         + _THINK_GEN + "{% endif %}"),
+    # um turno <|im_start|>tool por resultado e nenhuma quebra de linha em volta do raciocinio e das chamadas, como o Qwen4
+    "chatml-tool": (
+        "{% if tools %}<|im_start|>system\n# Tools\n\n<tools>{% for t in tools %}\n{{ t | tojson }}{% endfor %}\n</tools><|im_end|>\n{% endif %}"
+        "{% for m in messages %}{% if m.role == 'assistant' %}<|im_start|>assistant\n<think>{{ m.reasoning_content }}</think>{{ m.content }}"
+        "{% for tc in m.tool_calls %}<tool_call>\n<function={{ tc.function.name }}>\n"
+        "{% for k, v in tc.function.arguments | items %}<parameter={{ k }}>\n{{ v }}\n</parameter>\n{% endfor %}</function>\n</tool_call>{% endfor %}<|im_end|>\n"
+        "{% elif m.role == 'tool' %}<|im_start|>tool\n{{ m.content }}{{ '\\n' }}<|im_end|>\n"
+        "{% else %}<|im_start|>{{ m.role }}\n{{ m.content }}<|im_end|>\n{% endif %}{% endfor %}"
+        "{% if add_generation_prompt %}<|im_start|>assistant\n<think>{% if enable_thinking is defined and not enable_thinking %}</think>{% endif %}{% endif %}"),
     # Gemma 4: chamadas <|tool_call>call:nome{..}<tool_call|>, resultados dentro do turno do modelo, canal de raciocinio
     "gemma4": (
         "{% if messages[0].role == 'system' or tools or enable_thinking %}<|turn>system\n"

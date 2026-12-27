@@ -5,6 +5,25 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-27, tool results and past turns in the template's own format)
+
+Closes the two dialect items left open on 2026-12-05 and 2026-12-10. `docs/dialect.md` has the pieces and the formats.
+**No real model was run and nothing was measured.**
+
+- Tool results go through one file, `src/agent/turns.c`, with the envelope cut from the template. On Qwen4 each result is
+  its own `<|im_start|>tool` turn; until now the agent wrote `<tool_response>` blocks inside one tool turn. The loop,
+  the sub-agent, compaction, the teacher, the importer and curriculum, the API and `snaptest` use it.
+- Past answers and calls also follow the template. On Qwen4 the importer, the teacher and the API wrote line breaks around
+  the reasoning and the calls that the template does not have.
+- GLM: `<think>r</think>text<tool_call>` now has no line break, as its template. This was listed as an owner decision
+  because it changes GLM training text; it follows from the rule that all text sent to the model comes from its template.
+- Text generated before this (curriculum, imported datasets, KV caches) has the old format: regenerate it. An old session
+  still opens as text, but compaction cannot shorten its old results.
+- Left as is: the tool declarations in the system prompt (the agent's own text, not the template's), and readers of text
+  from any model (`sessfail.c`, `learn.c`, `launch.c`).
+- To run with the real models: `katana dialecttest`, `katana dialect <model>` for each work model, a multi-turn agent
+  session on Qwen4 with parallel calls, a sub-agent and a compaction; then the curriculum again and `traintest`.
+
 ## Update (2026-12-20, hot experts submitted before the routing result: implemented, compiled, not run)
 
 Branch `speed/presubmit-hot` on top of `12a5ede` (not merged). Design, risks, identity argument and measurement plan:
@@ -928,8 +947,8 @@ dialect warning, reasoning then `</think>` then a Portuguese answer (391, three 
 `<|im_end|>` after 515 tokens; `KATANA_THINK=0` "capital da Franca" -> "A capital da Franca e **Paris**." (14 tokens,
 stopped by itself). ~4 tok/s generation, single runs.
 
-Open: the agent's tool results go in a `<|im_start|>tool` turn derived from the template; whether this matches the
-native Qwen4 `<tool_response>` layout exactly in multi-turn agent use was not checked (decide later).
+Tool results: the native layout has no `<tool_response>`, one `<|im_start|>tool` turn per result; the agent follows it
+since 2026-12-27 (top of this file).
 
 
 ## Update (2026-12-09): Qwen4-35B-A3B loads and generates (fused tensor pairs in `qwen4exp`)
@@ -1223,11 +1242,11 @@ Details: `docs/dialect.md`. Compiles; `calltest` (with new dialect cases), `comp
   reason instead of sending an empty prompt. Dead code removed (`dl_results`, `dl_user_turn`, `tf_sys`, `turn_text`,
   `g4_answer_pre`, the always-true `cml`, probe-only fields). Tiny model templates now trim and the Gemma 4 one opens
   the thought channel after results.
-- **GLM separator, open.** Teacher/imported GLM turns write `</think>\n<tool_call>` (unchanged from before); the real
+- **GLM separator (closed on 2026-12-27: follows the template).** Teacher/imported GLM turns write `</think>\n<tool_call>` (unchanged from before); the real
   GLM-4.7 template renders a past turn as `</think><tool_call>` (and `<think>r</think>text<tool_call>`, no newline).
   Changing it changes GLM training text: owner decision.
 - **Pending (from the review).**
-  - Hand-written marks still left: `src/agent/delegate.c` (results), `src/agent/context.c` (tool result shrink,
+  - (Done on 2026-12-27.) Hand-written marks still left: `src/agent/delegate.c` (results), `src/agent/context.c` (tool result shrink,
     summary turn), `src/agent/loop.c` (tool results assembled per format), `src/agent/teacher.c`, `src/app/openai.c`
     (past answers, tool results, calls), `src/app/importer.c` (`im_think`, results), `src/app/snaptest.c`.
   - `g_dlf` is a global rebuilt at every `load_model` (`src/engine/model.c`); two models in one process share it.

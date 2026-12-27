@@ -143,32 +143,35 @@ static int ksx_messages(const char *path, TrOpt *o, int only_teacher, Buf *l, co
             if (nc) buf_str(l, "]");
             if (only_teacher && !(s.tch && s.tch[i])) buf_str(l, ", \"train\": false");
             buf_str(l, "}");
-        } else if (!strncmp(p, "<tool_response>", 15)) {
+        } else if (s.role[i] == 't') {
+            /* sessao de qualquer modelo ChatML, sem modelo carregado: o texto do resultado passou por defang, entao um fecho
+               (</tool_response> ou <|im_end|>) so aparece como marca, e o rotulo diz a ferramenta */
             const char *rest = p;
-            for (const char *q = p; q && !strncmp(js_ws(q), "<tool_response>", 15); ) {
-                q = js_ws(q) + 15;
-                const char *close = strstr(q, "</tool_response>");
-                const char *end = close ? close : q + strlen(q);
+            while (*p) {
+                if (!strncmp(p, "<|im_start|>tool", 16)) p = js_ws(p + 16);
+                if (!strncmp(p, "<tool_response>", 15)) p = js_ws(p + 15);
+                if (*p != '[') break;                       /* nem rotulo nem nota do motor: texto solto */
+                const char *c1 = strstr(p, "</tool_response>"), *c2 = strstr(p, "<|im_end|>");
+                const char *close = c1 && (!c2 || c1 < c2) ? c1 : c2, *end = close ? close : p + strlen(p);
                 char name[128] = "tool";
-                const char *body = q, *bend = end;
-                if (*body == '\n') body++;
-                static const char H[] = "[resultado da ferramenta ", F[] = "\n[fim do resultado da ferramenta ";
-                if (!strncmp(body, H, sizeof H - 1)) {
-                    const char *nm = body + sizeof H - 1, *ne = nm;
+                const char *body = p, *bend = end;
+                static const char F[] = TR_FOOT;
+                if (!strncmp(body, TR_HEAD, sizeof TR_HEAD - 1)) {
+                    const char *nm = body + sizeof TR_HEAD - 1, *ne = nm;
                     while (*ne && *ne != ',' && *ne != ']' && *ne != '\n') ne++;
                     snprintf(name, sizeof name, "%.*s", (int)(ne - nm < 120 ? ne - nm : 120), nm);
                     const char *nl = strchr(body, '\n');
                     body = nl && nl < end ? nl + 1 : end;
-                    for (const char *f = end - (sizeof F - 1); f >= body - 1 && f >= q; f--) if (!strncmp(f, F, sizeof F - 1)) { bend = f; break; }
+                    for (const char *f = end - (sizeof F - 1); f >= body - 1 && f >= p; f--) if (!strncmp(f, F, sizeof F - 1)) { bend = f; break; }
                     if (bend < body) bend = body;
                 }
+                while (bend > body && bend == end && bend[-1] == '\n') bend = --end;
                 buf_str(l, nmsg++ ? ", {\"role\": \"tool\", \"name\": \"" : "{\"role\": \"tool\", \"name\": \"");
                 js_escape(l, name, strlen(name));
                 buf_str(l, "\", \"content\": \"");
                 ksx_jtext(o, l, body, (size_t)(bend - body), 0);
                 buf_str(l, "\"}");
-                rest = q = close ? close + 16 : NULL;
-                if (!q) rest = end;
+                rest = p = js_ws(close ? close + (close == c1 ? 16 : 10) : p + strlen(p));
             }
             const char *r2 = js_ws(rest);
             if (*r2) { buf_str(l, ", {\"role\": \"user\", \"content\": \""); ksx_jtext(o, l, r2, strlen(r2), 1); buf_str(l, "\"}"); nmsg++; }

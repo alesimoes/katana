@@ -40,7 +40,7 @@ static void oa_free(OaReq *r) {
 }
 
 /* escritores e leitores do agente e do import usados aqui (definidos depois, em importer.c) */
-static void im_result(const Config *c, Buf *out, const char *name, const char *res, int first);
+static void im_result(Buf *out, const char *name, const char *res, int first);
 static void im_think(const Config *c, Buf *out, const char *reason);
 static char *im_args(const char *v);
 
@@ -293,10 +293,7 @@ static const char *oa_parse(const char *js, OaReq *r) {
 }
 
 /* abre um bloco de raciocinio no inicio da resposta? (o texto gerado comeca dentro dele) */
-static int oa_think_open(const Config *c) {
-    const char *tp = think_pre();
-    return !strcmp(tp, "<think>\n") || !strcmp(tp, "<think>");
-}
+static int oa_think_open(const Config *c) { return c->think; }
 
 /* texto da conversa no formato do modelo, terminando no inicio da resposta do assistente (conversa sem ferramentas) */
 static const char *oa_prompt(const Config *c, const OaReq *r, Buf *text) {
@@ -317,7 +314,7 @@ static const char *oa_prompt(const Config *c, const OaReq *r, Buf *text) {
         free(piece);
         first = 0;
         if (i < r->n && r->msg[i].role == 'a') {                /* resposta anterior: raciocinio vazio, como o modelo preve */
-            if (oa_think_open(c)) buf_str(text, c->glm_args ? "</think>" : "\n</think>\n\n");
+            if (oa_think_open(c)) buf_str(text, th_tail());
             for (; i < r->n && r->msg[i].role == 'a'; i++) buf_str(text, r->msg[i].content);
         }
     }
@@ -406,9 +403,9 @@ static const char *oa_prompt_tools(const Config *c, const OaReq *r, Buf *text, B
             for (; i < r->n && (r->msg[i].role == 'u' || r->msg[i].role == 's'); i++) { if (cur.n) buf_str(&cur, "\n\n"); buf_str(&cur, r->msg[i].content); }
             ah_push(&h, 'u', cur.p ? cur.p : "", cur.n);
         } else if (ro == 'a') {
-            if (g4 && prev == 't') { if (g4_think()) buf_str(&cur, "<channel|>"); }   /* o canal ja foi aberto depois do resultado */
+            if (g4 && prev == 't') { if (g4_think()) buf_str(&cur, th_tail()); }   /* o canal ja foi aberto depois do resultado */
             else im_think(c, &cur, NULL);              /* raciocinio vazio nas falas anteriores */
-            int ncall = 0;
+            int ncall = 0; const size_t n0 = cur.n;      /* n0: fim do bloco de raciocinio */
             for (; i < r->n && r->msg[i].role == 'a'; i++) {
                 buf_str(&cur, r->msg[i].content);
                 if (!r->msg[i].calls) continue;
@@ -417,11 +414,7 @@ static const char *oa_prompt_tools(const Config *c, const OaReq *r, Buf *text, B
                     char nm[128]; const char *av = NULL;
                     if (oa_call_item(el, nm, sizeof nm, NULL, 0, &av)) {
                         char *args = av ? im_args(av) : NULL;
-                        if (!g4) {                     /* separador antes da chamada, como o template escreve */
-                            const char tail = cur.n ? cur.p[cur.n - 1] : '\n';
-                            if (ncall > 0) buf_str(&cur, "\n");
-                            else if (tail != '\n') buf_str(&cur, glm ? "\n" : "\n\n");
-                        }
+                        buf_str(&cur, tc_sep(ncall, cur.n > n0 ? cur.p[cur.n - 1] : '\n'));      /* separador antes da chamada, como o template escreve */
                         im_call(c, &cur, nm, args ? args : "{}");
                         free(args);
                         ncall++;
@@ -434,7 +427,7 @@ static const char *oa_prompt_tools(const Config *c, const OaReq *r, Buf *text, B
             for (int k = 0; i < r->n && r->msg[i].role == 't'; i++, k++) {
                 char nm[128];
                 oa_tool_msg_name(r, i, nm, sizeof nm);
-                im_result(c, &cur, nm, r->msg[i].content, k == 0);
+                im_result(&cur, nm, r->msg[i].content, k == 0);
             }
             ah_push(&h, 't', cur.p ? cur.p : "", cur.n);
         }
@@ -447,15 +440,15 @@ static const char *oa_prompt_tools(const Config *c, const OaReq *r, Buf *text, B
         topen = oa_think_open(c);
     } else if (last == 't' && g4_think()) topen = 2;   /* ah_render ja abriu o canal de pensamento */
     if (r->choice >= 2) {                              /* chamada obrigatoria: o turno ja comeca pela abertura dela */
-        if (topen == 1) buf_str(text, glm ? "</think>" : "\n</think>\n\n");
-        else if (topen == 2) buf_str(text, "<channel|>");
-        else if (g4 && g4_think()) buf_str(text, "<|channel>thought\n<channel|>");
+        if (topen) buf_str(text, th_tail());
+        else if (g4 && g4_think()) { buf_str(text, th_head()); buf_str(text, th_tail()); }
         topen = 0;
         const char *nm = r->choice == 3 ? r->choice_name : NULL;
-        if (g4) { buf_str(forced, "<|tool_call>call:"); if (nm) { buf_str(forced, nm); buf_str(forced, "{"); } }
-        else if (glm) { buf_str(forced, "<tool_call>"); if (nm) buf_str(forced, nm); }
-        else if (c->tool_xml) { buf_str(forced, "<tool_call>\n<function="); if (nm) { buf_str(forced, nm); buf_str(forced, ">\n"); } }
-        else { buf_str(forced, "<tool_call>\n{\"name\": \""); if (nm) { js_escape(forced, nm, strlen(nm)); buf_str(forced, "\", \"arguments\": "); } }
+        buf_str(forced, tc_open());
+        if (g4) { buf_str(forced, "call:"); if (nm) { buf_str(forced, nm); buf_str(forced, "{"); } }
+        else if (glm) { if (nm) buf_str(forced, nm); }
+        else if (c->tool_xml) { buf_str(forced, "\n<function="); if (nm) { buf_str(forced, nm); buf_str(forced, ">\n"); } }
+        else { buf_str(forced, "\n{\"name\": \""); if (nm) { js_escape(forced, nm, strlen(nm)); buf_str(forced, "\", \"arguments\": "); } }
         buf_add(text, forced->p, forced->n);
     }
     *think = topen;
@@ -537,11 +530,11 @@ typedef struct { char name[128]; char *args; } OaCall;
 /* chamadas no texto do modelo (a partir da abertura), com os leitores do agente; devolve quantas */
 static int oa_calls_parse(const Config *c, const OaReq *r, const char *raw, OaCall *out, int max) {
     const int glm = c->chat_fmt == 10 && c->glm_args;
-    const int g4n = strstr(raw, "<|tool_call>") != NULL;      /* Gemma 4 nativo; senao <tool_call> (tambem o reserva do Gemma) */
-    const char *open_t = g4n ? "<|tool_call>" : "<tool_call>", *close_t = g4n ? "<tool_call|>" : "</tool_call>";
+    const char *open_t, *close_t, *tc0 = tc_first(raw, &open_t, &close_t);      /* nativa ou, sem ela, a generica */
+    const int g4n = c->chat_fmt == 8 && !strcmp(open_t, dl_call_open());
     char *js = xalloc(OA_JCAP, 1);
     int n = 0;
-    for (const char *tc = strstr(raw, open_t); tc && n < max; tc = strstr(tc + 1, open_t)) {
+    for (const char *tc = tc0; tc && n < max; tc = strstr(tc + 1, open_t)) {
         const char *end = strstr(tc, close_t);
         if (!end) end = raw + strlen(raw);
         char name[128] = ""; const char *obj = NULL; char *own = NULL;
@@ -577,7 +570,6 @@ static int oa_calls_parse(const Config *c, const OaReq *r, const char *raw, OaCa
 typedef struct {
     sock_t s; int stream, alive, think, stopped, lstrip;   /* lstrip: tira os espacos e quebras do comeco da resposta */
     int g4start, g4strip;                    /* Gemma 4: a resposta pode abrir o canal de pensamento; tira o "thought\n" */
-    const char *tclose;                      /* fecho do raciocinio: "</think>" (padrao) ou "<channel|>" */
     int calls_on, in_calls;                  /* procura a abertura de chamada; depois dela tudo vai para calls */
     char **stop; int nstop; size_t maxstop;
     Buf hold, content, reason, ev, calls;
@@ -625,7 +617,7 @@ static void oa_feed(OaOut *o, const char *txt, size_t n, int final) {
             static const char ch[] = "<|channel>";
             if (!final && o->hold.n < 10 && !strncmp(ch, h, o->hold.n)) return;
             o->g4start = 0;
-            if (!strncmp(h, ch, 10)) { oa_take(o, 10); o->think = 1; o->tclose = "<channel|>"; o->g4strip = 1; continue; }
+            if (!strncmp(h, ch, 10)) { oa_take(o, 10); o->think = 1; o->g4strip = 1; continue; }
         }
         if (o->think) {
             if (o->g4strip) {                          /* nome do canal: "thought\n" */
@@ -634,7 +626,7 @@ static void oa_feed(OaOut *o, const char *txt, size_t n, int final) {
                 oa_take(o, !strncmp(h, "thought\n", 8) ? 8 : !strncmp(h, "thought", 7) ? 7 : 0);
                 continue;
             }
-            const char *tc = o->tclose ? o->tclose : "</think>";
+            const char *tc = th_mark();
             const size_t tl = strlen(tc);
             const char *e = strstr(h, tc);
             if (e) {
@@ -664,8 +656,7 @@ static void oa_feed(OaOut *o, const char *txt, size_t n, int final) {
             if (f && (size_t)(f - h) < cut) { cut = (size_t)(f - h); hit = 1; }
         }
         if (o->calls_on) {                             /* abertura de chamada antes de qualquer stop */
-            const char *a = strstr(h, "<|tool_call>"), *b = strstr(h, "<tool_call>");
-            const char *op = a && (!b || a < b) ? a : b;
+            const char *co, *cc, *op = tc_first(h, &co, &cc);
             if (op && (size_t)(op - h) <= cut) {
                 const size_t at = (size_t)(op - h);
                 oa_chunk(o, "content", h, at, NULL);
@@ -677,7 +668,7 @@ static void oa_feed(OaOut *o, const char *txt, size_t n, int final) {
         }
         if (hit) { oa_chunk(o, "content", h, cut, NULL); o->stopped = 1; o->hold.n = 0; return; }
         keep = final || !o->maxstop ? 0 : o->maxstop - 1;
-        if (!final && o->calls_on && keep < 11) keep = 11;   /* "<|tool_call>" tem 12 bytes */
+        if (!final && o->calls_on && keep < strlen(tc_open()) - 1) keep = strlen(tc_open()) - 1;
         if (keep > o->hold.n) keep = o->hold.n;
         size_t send = utf8_complete(h, o->hold.n - keep);
         oa_chunk(o, "content", h, send, NULL);
@@ -745,7 +736,7 @@ static void oa_chat(Model *m, sock_t s, const char *body) {
     snprintf(id, sizeof id, "chatcmpl-%08x%08x", (unsigned)rand(), (unsigned)time(NULL));
     OaOut o = {0};
     o.s = s; o.stream = rq->stream; o.alive = 1;
-    if (tpath) { o.think = tthink && !rq->rf; o.tclose = tthink == 2 ? "<channel|>" : "</think>"; }
+    if (tpath) o.think = tthink && !rq->rf;
     else o.think = oa_think_open(c) && !rq->rf;
     o.g4start = c->chat_fmt == 8 && !rq->rf && !forced.n;
     o.calls_on = tpath && rq->ntools && rq->choice != 1 && !rq->rf;
