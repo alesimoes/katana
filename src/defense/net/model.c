@@ -1,4 +1,4 @@
-/* ---------- defense/net_model.c: modelagem de ameacas (STRIDE) e catalogo de ataques ----------
+/* ---------- defense/net/model.c: modelagem de ameacas (STRIDE) e catalogo de ataques ----------
  * Entrada: pecas e fluxos em JSON. Cada regra olha tipo, zona, dado e protecao declarada e gera a ameaca com nota (chance x dano), conserto e como conferir.
  * O que nao foi declarado vira pergunta, nao suposicao. O catalogo (data/defense/net/attacks.txt) explica por sinais e defesa, sem passo de ataque. */
 typedef struct { char name[60], type[24], zone[24], data[200], ctl[400]; int seen; } NdPart;

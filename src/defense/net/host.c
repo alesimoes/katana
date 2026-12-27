@@ -1,4 +1,4 @@
-/* ---------- defense/net_host.c: auditoria desta maquina ----------
+/* ---------- defense/net/host.c: auditoria desta maquina ----------
  * So leitura: /proc, /sys, /etc e os arquivos do proprio usuario; nada e mudado e nada sai da maquina. Sem root parte fica fechada, e o relatorio
  * diz o que faltou (nunca "esta bom" sobre o que nao foi lido). O argumento root aponta uma copia do sistema (imagem montada, teste). */
 typedef struct { NdRep rep; char root[1024]; int live; AuB uids; } NdHostA;

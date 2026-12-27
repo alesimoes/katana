@@ -23,7 +23,7 @@ decision), is in `docs/auth.md`. Checked with tiny models: `python3 tools/server
 
 ## Update (2026-12-27, network and web defense in the binary: `NetDefense`)
 
-`src/defense/net_*.c` and the tool `src/tools/netdefense.c`: read-only audit of this machine, log and pcap analysis, a small intrusion rule
+Module `src/defense/net/` (one entry point, `module.c`; tool `NetDefense`): read-only audit of this machine, log and pcap analysis, a small intrusion rule
 language, web code review, check of the user's own site (confirmation outside localhost), threat model and attack catalog; details and limits in
 `docs/network-defense.md`. Checked without a model by `tools/tooltest/netdefense.sh`. Not run: a real model calling the tool; nothing measured.
 

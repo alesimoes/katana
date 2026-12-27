@@ -1,4 +1,4 @@
-/* ---------- defense/net_rules.c: regras de intrusao proprias (docs/network-defense.md, "Rules") ----------
+/* ---------- defense/net/rules.c: regras de intrusao proprias (docs/network-defense.md, "Rules") ----------
  * Um arquivo de texto com regras "rule nome" e linhas "chave: valor". As mesmas regras valem para captura e para log: o leitor de cada um
  * monta um NdEv e chama nd_rules_run. Cada linha when: e obrigatoria; dentro dela " or " separa alternativas; unless: descarta.
  * count: N in T by campo [distinct campo] conta numa janela que desliza. */

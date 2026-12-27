@@ -1,4 +1,4 @@
-/* ---------- defense/net_log.c: leitura de logs com deteccao de ataque ----------
+/* ---------- defense/net/log.c: leitura de logs com deteccao de ataque ----------
  * Formatos reconhecidos linha a linha: syslog (data ISO ou "Dec 27 10:00:00"), acesso web comum/combinado, acesso web em JSON, e o firewall do
  * kernel (SRC= DST= DPT=). Cada linha vira um NdEv para as regras; por cima ficam as analises com estado (forca bruta seguida de entrada,
  * uma senha em muitas contas, rajada de 404, buraco e volta no tempo). O texto do log e do atacante: so sai limpo e cortado. */

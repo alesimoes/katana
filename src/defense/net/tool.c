@@ -1,4 +1,4 @@
-/* ---------- tools/netdefense.c: NetDefense, a defesa de rede de src/defense/net_*.c como ferramenta do agente (docs/network-defense.md) ----------
+/* ---------- defense/net/tool.c: NetDefense, as operacoes do modulo como ferramenta do agente (docs/network-defense.md) ----------
  * Uma ferramenta chamada pelo nome, com op: o prompt so leva a assinatura, e a lista de operacoes vem numa chamada sem op. Le arquivos e o proprio
  * sistema; a unica operacao que abre conexao e op=site (localhost, ou um site que o usuario declara e confirma como seu). KATANA_NETDEF=0 desliga. */
 static int nd_off(const char *tool) { const char *e = getenv("KATANA_NETDEF"); return e && !strcmp(e, "0") && !strcmp(tool, "NetDefense"); }

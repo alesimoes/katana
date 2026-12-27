@@ -1,4 +1,4 @@
-/* ---------- defense/net_code.c: revisao de codigo contra falhas web e de rede ----------
+/* ---------- defense/net/code.c: revisao de codigo contra falhas web e de rede ----------
  * As conferencias ficam em data/defense/net/code.txt (linguagens, padrao, o que descarta, conserto). Login, sessao, token e permissao NAO estao
  * aqui: sao as listas de data/coder/auth (ferramenta AuthRef com path). Alem do padrao, uma passada simples segue no mesmo arquivo as variaveis que
  * receberam dado do pedido: um achado que usa uma delas sobe para "input reaches it". Acha lugares para ler; nao prova falha nem ausencia. */

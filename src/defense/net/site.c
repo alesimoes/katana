@@ -1,4 +1,4 @@
-/* ---------- defense/net_site.c: certificado, versoes do TLS e cabecalhos de seguranca de um site do proprio usuario ----------
+/* ---------- defense/net/site.c: certificado, versoes do TLS e cabecalhos de seguranca de um site do proprio usuario ----------
  * Conferencia ativa minima: um GET e quatro cumprimentos TLS (um por versao), sem seguir redirecionamento, no endereco que foi mostrado na confirmacao. Fora de
  * localhost so roda com own=true E com o sim do usuario na hora (nd_ask; sem teclado nem interface a resposta e nao). Nao percorre portas nem enderecos. */
 static int nd_ask(const char *what, const char *detail);      /* tool.c (agent_confirm) ou o teste */

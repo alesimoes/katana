@@ -45,7 +45,7 @@ static void tsr_add(TsrCand **v, int *n, char *name, char *desc, char *schema) {
     (*n)++;
 }
 static int ph_off(const char *tool);      /* compute/phys_run.c */
-static int nd_off(const char *tool);      /* tools/netdefense.c */
+static int nd_off(const char *tool);      /* defense/net/tool.c */
 /* todas as ferramentas conhecidas (copias em memoria nova) */
 static int tsr_collect(TsrCand **v) {
     int n = 0;

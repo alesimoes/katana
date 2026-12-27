@@ -1,4 +1,4 @@
-# Network and web defense (`src/defense/net_*.c`, tool `NetDefense`)
+# Network and web defense (`src/defense/net/`, tool `NetDefense`)
 
 Defensive only: it looks at this machine, at files (logs, captures, code) and at the user's own site. There is no exploitation, no scan of
 other hosts, no password guessing and no load generation. Linux only; on Windows the tool answers that it is not available. `KATANA_NETDEF=0`
@@ -8,18 +8,29 @@ The tool is called by name with `op`; the prompt carries only the short signatur
 
 | `op` | What it does | Code |
 | --- | --- | --- |
-| `host` | Read-only audit of this machine: listening ports and the program behind each, firewall, SSH server, pending updates, permissions, kernel settings, neighbour table. `check` picks some of them, `ruleset` reads a saved `nft list ruleset` or `iptables-save`, `root` audits a mounted system image | `net_host.c` |
-| `log` | Login (syslog, ISO dates), web access (common, combined, JSON lines) and kernel firewall logs: guessing, a login that worked after failures, spread campaigns, injection attempts, search for hidden pages | `net_log.c` |
-| `pcap` | pcap (both byte orders) and pcapng, IPv4 and IPv6: port scans, SYN flood, ARP and DHCP fraud, forged name answers, data inside DNS, generated domains, beacons, amplification, clear-text logins (the password is never shown), old TLS | `net_pcap.c` |
-| `rules` | Checks a file of the user's own intrusion rules; without a file, explains the language | `net_rules.c` |
-| `code` | Line checks for common web flaws (injection, XSS, SSRF, path traversal, deserialization, secrets, TLS turned off, C copies, containers, pipelines) and whether request data reaches the line. Login, sessions and tokens stay in `AuthRef` | `net_code.c` |
-| `site` | Certificate, TLS versions, security headers and cookie flags of one address | `net_site.c` |
-| `headers` | The same header review over a saved answer (`curl -sI address > headers.txt`) | `net_site.c` |
-| `model` | Threat model (STRIDE) from declared parts and flows, scored by fixed rules, each threat with a defence and a check | `net_model.c` |
-| `attack` | Catalog of attacks: signs, where to see them, prevention, first response | `net_model.c` |
+| `host` | Read-only audit of this machine: listening ports and the program behind each, firewall, SSH server, pending updates, permissions, kernel settings, neighbour table. `check` picks some of them, `ruleset` reads a saved `nft list ruleset` or `iptables-save`, `root` audits a mounted system image | `host.c` |
+| `log` | Login (syslog, ISO dates), web access (common, combined, JSON lines) and kernel firewall logs: guessing, a login that worked after failures, spread campaigns, injection attempts, search for hidden pages | `log.c` |
+| `pcap` | pcap (both byte orders) and pcapng, IPv4 and IPv6: port scans, SYN flood, ARP and DHCP fraud, forged name answers, data inside DNS, generated domains, beacons, amplification, clear-text logins (the password is never shown), old TLS | `pcap.c` |
+| `rules` | Checks a file of the user's own intrusion rules; without a file, explains the language | `rules.c` |
+| `code` | Line checks for common web flaws (injection, XSS, SSRF, path traversal, deserialization, secrets, TLS turned off, C copies, containers, pipelines) and whether request data reaches the line. Login, sessions and tokens stay in `AuthRef` | `code.c` |
+| `site` | Certificate, TLS versions, security headers and cookie flags of one address | `site.c` |
+| `headers` | The same header review over a saved answer (`curl -sI address > headers.txt`) | `site.c` |
+| `model` | Threat model (STRIDE) from declared parts and flows, scored by fixed rules, each threat with a defence and a check | `model.c` |
+| `attack` | Catalog of attacks: signs, where to see them, prevention, first response | `model.c` |
 
-`net_base.c` holds what they share: the findings report (severity, evidence, what to do, and always a "Not checked" list), the cleaning of
+`base.c` holds what they share: the findings report (severity, evidence, what to do, and always a "Not checked" list), the cleaning of
 outside text, the hiding of secrets, address ranges, and running system commands without a shell and with a time limit.
+
+## Module
+
+The whole capability is in `src/defense/net/` (data in `data/defense/net/`). `katana.c` includes one file, `module.c`, which includes the rest and
+`tool.c` (the tool declaration, the dispatch and the switch `KATANA_NETDEF=0`). katana has no module registry yet, so the core still names the
+tool in these places, which the registry has to take over:
+
+- `src/tools/table.c` (entry in `g_ct`, argument aliases, `nd_off`) and `src/tools/toolsearch.c` (`nd_off`);
+- `src/agent/`: `flow.c` (flow class), `loop.c` (read-only in plan mode), `trust.c` (address gate and origin class), `knote.c` (external output),
+  `callgrammar.c` (length limit of `input`);
+- `desktop-qt/qml/Verbs.js` (label) and `tools/release/package-linux.sh` (data folder).
 
 ## The only operation that opens a connection
 

@@ -1,4 +1,4 @@
-/* ---------- defense/net_base.c: base da defesa de rede (ferramenta NetDefense, docs/network-defense.md) ----------
+/* ---------- defense/net/base.c: base da defesa de rede (ferramenta NetDefense, docs/network-defense.md) ----------
  * Achados com gravidade, prova e conserto; texto de fora limpo antes de aparecer; enderecos e faixas; tabela por chave; leitura de arquivo;
  * execucao de programa sem shell e com prazo. So defesa: nada aqui explora, varre rede de terceiros nem tenta senha.
  * Usa AuB (texto que cresce) de auth/prim.c. Prefixo nd_/Nd. */
@@ -162,7 +162,8 @@ static const char *nd_span(double s) { static char ring[6][32]; static int at; c
 
 /* roda um programa sem shell, com prazo; saida (e o erro, se werr) em o. Devolve o codigo de saida, -1 se nao rodou, -2 se passou do prazo */
 static int nd_exec(char *const *argv, AuB *o, int werr, size_t max, int ms) {
-    int p[2]; if (pipe2(p, O_CLOEXEC)) return -1;
+    int p[2]; if (pipe(p)) return -1;
+    fcntl(p[0], F_SETFD, FD_CLOEXEC); fcntl(p[1], F_SETFD, FD_CLOEXEC);      /* o dup2 para 1 e 2 tira a marca no filho */
     posix_spawn_file_actions_t fa; posix_spawn_file_actions_init(&fa); posix_spawn_file_actions_addopen(&fa, 0, "/dev/null", O_RDONLY, 0); posix_spawn_file_actions_adddup2(&fa, p[1], 1);
     if (werr) posix_spawn_file_actions_adddup2(&fa, p[1], 2); else posix_spawn_file_actions_addopen(&fa, 2, "/dev/null", O_WRONLY, 0);
     pid_t pid; const int e = posix_spawnp(&pid, argv[0], &fa, NULL, argv, environ); posix_spawn_file_actions_destroy(&fa); close(p[1]);

@@ -42,7 +42,7 @@ Every tool has a test script in `tools/tooltest/` that runs it without a model
 | `crypto.c` | `Crypto` (2026-12-27: encodings, compression, hashes, ciphers, signatures, RSA and curves of `src/compute/`; `docs/compute/crypto-classic.md`; `crypto.sh`; listed by name, not declared) | 147 |
 | `src/compute/phys_*.c` | `Physics` (2026-12-27: numerical physics by problem name, `docs/physics.md`; `tools/tooltest/physics.sh`; not in the prompt declarations) | 20 |
 | `src/compute/quantum_tool.c` | `Quantum`, `QuantumPhysics`, `PostQuantum` (2026-12-27: quantum simulator and simulated key distribution, quantum physics and mathematics, post-quantum cryptography; `tools/tooltest/quantum.sh`; see `docs/compute/quantum.md`; listed by name, not in the prompt declarations) | 79 |
-| `netdefense.c` | `NetDefense` (2026-12-27: one tool with `op`: audit of this machine, logs, captures, own intrusion rules, web code review, own site, threat model, attack catalog; `docs/network-defense.md`; `KATANA_NETDEF=0` turns it off; `tools/tooltest/netdefense.sh`) | @N@ |
+| `src/defense/net/tool.c` | `NetDefense` (2026-12-27: one tool with `op`: audit of this machine, logs, captures, own intrusion rules, web code review, own site, threat model, attack catalog; `docs/network-defense.md`; `KATANA_NETDEF=0` turns it off; `tools/tooltest/netdefense.sh`) | @N@ |
 | `advancedmath.c` | `AdvancedMath` (2026-12-27: one tool, `op` plus that operation's arguments, over the exact math of `src/math/`, `docs/math.md`; `KATANA_ADVMATH=0` turns it off; `tools/tooltest/advancedmath.sh`, which also runs the 233 cases of `katana mathtest`) | 12 |
 
 Measured: the 1251 checks pass; `tools/traintest/run.sh` passes, including a whole-loop run with the tiny test model

@@ -1,5 +1,5 @@
 #!/bin/sh
-# NetDefense (src/defense/net_*.c, docs/network-defense.md) sem modelo: capturas, logs, sistema e codigo gerados por tools/nettest/gen.py; HTTPS so em 127.0.0.1.
+# NetDefense (src/defense/net/, docs/network-defense.md) sem modelo: capturas, logs, sistema e codigo gerados por tools/nettest/gen.py; HTTPS so em 127.0.0.1.
 # Uso: sh tools/tooltest/netdefense.sh [/caminho/do/katana]   (sem o binario: so o teste isolado, sob ASan e UBSan)
 R=$(cd "$(dirname "$0")/../.." && pwd); T=$(mktemp -d "${KATANA_TESTTMP:-$R}/nettest.XXXXXX"); PIDS=; trap 'kill $PIDS 2>/dev/null; rm -rf "$T"' EXIT INT TERM
 export KATANA_NETDEF_DIR="$R/data/defense/net"; N=0; F=0

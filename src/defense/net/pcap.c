@@ -1,4 +1,4 @@
-/* ---------- defense/net_pcap.c: leitura de capturas (pcap e pcapng) com deteccao de ataque ----------
+/* ---------- defense/net/pcap.c: leitura de capturas (pcap e pcapng) com deteccao de ataque ----------
  * So le arquivo; nao captura. Enlaces: Ethernet (com VLAN), Linux cooked v1/v2, IP cru, loopback. IPv4 e IPv6 (com extensoes), TCP, UDP, ICMP, ARP.
  * Os primeiros ND_HEAD bytes de cada sentido de uma conexao sao remontados pela sequencia, e e neles que se leem HTTP, TLS e senhas em claro.
  * Fragmentos IP nao sao remontados (so o primeiro e lido) e nada e decifrado. Todo tamanho do pacote e conferido: a captura pode ser hostil. */
