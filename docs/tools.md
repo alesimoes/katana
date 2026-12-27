@@ -39,6 +39,7 @@ Every tool has a test script in `tools/tooltest/` that runs it without a model
 | `targets.c`, `skillpack.c` | `Targets` (what this machine can compile C and Rust for, project templates, `docs/targets.md`) and the built-in skills `build-*`; `targets.sh` | 116 |
 | `codegen.c` | `CodeGen` (a code spec in, checked and tested code out, in Python, JavaScript, TypeScript, C or Go; new file or change by symbol; `KATANA_CODEGEN=0` turns it off; work in `src/coder/codegentool.c`, see `docs/codegen.md` 9; `tools/tooltest/codegen.sh`) | - |
 | `crypto.c` | `Crypto` (2026-12-27: encodings, compression, hashes, ciphers, signatures, RSA and curves of `src/compute/`; `docs/compute/crypto-classic.md`; `crypto.sh`; listed by name, not declared) | 147 |
+| `src/compute/phys_*.c` | `Physics` (2026-12-27: numerical physics by problem name, `docs/physics.md`; `tools/tooltest/physics.sh`; not in the prompt declarations) | 20 |
 
 Measured: the 1251 checks pass; `tools/traintest/run.sh` passes, including a whole-loop run with the tiny test model
 and the mock teacher with this set (Write, Edit, Bash with the working-directory reset, Grep).
@@ -133,7 +134,7 @@ grammar (`src/agent/callgrammar.c`, `cg_field_cap`): 16384 for file contents and
 `Edit.old_string/new_string/edits/insert_after`, `NotebookEdit.new_source`, `Workflow.script`, `ExitPlanMode.plan`,
 `Agent.prompt`, `SubagentHandback.message`), 4096 for commands and prompts (`Bash/PowerShell/Monitor.command`,
 `SendInput.text`, `SendMessage.message`, `CronCreate/ScheduleWakeup.prompt`, `WebFetch.prompt`,
-`Render.request/brief`, `ReportFindings.findings`, `AskUserQuestion.questions`, and any argument of a tool outside the
+`Render.request/brief`, `Physics.input`, `ReportFindings.findings`, `AskUserQuestion.questions`, and any argument of a tool outside the
 table, such as MCP tools), 1024 for everything else (paths, patterns, queries, `TodoWrite.todos`, ...). Past the limit
 only the closer of the argument, of the call and of the turn can be generated (no new argument, no new call), and the
 loop does not run the cut call; the model gets:

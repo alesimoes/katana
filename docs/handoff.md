@@ -5,6 +5,13 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-27, Physics tool)
+
+`src/compute/phys_*.c`: one tool, `Physics`, called by name (`problem` + `input`), and `katana physics`. Variational algorithms, amplitude
+amplification, HHL, walks, stabilizer and surface codes with a matching decoder, tensor networks and DMRG, Lindblad, angular momentum,
+perturbation theory, spin and Hubbard models, and classical mechanics, electromagnetism, thermodynamics and relativity. Methods, limits and what
+is not covered: `docs/physics.md`. Checked with `katana physics selftest` and `tools/tooltest/physics.sh`. Not run: a real model choosing the tool.
+
 ## Update (2026-12-27, UIOE: classification of real requests, session, history and skill connectors, result cache, external connectors)
 
 Compiled and tested without a model; **nothing measured, no model run**. Details: `uioe.md` 3.4.1 and 6.2e.
