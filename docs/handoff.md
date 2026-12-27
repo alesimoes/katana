@@ -18,6 +18,13 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 - New checks: `katana catalogtest`, `tools/tooltest/modelfiles.sh`, `tools/tooltest/sampler.sh`. Nothing run with a real
   model, nothing measured.
 
+## Update (2026-12-27, protections of `katana serve` and `katana web`)
+
+`src/app/netguard.c`: wrong keys limited and logged, deadlines and slot recovery against slow clients, proxied requests treated as remote, page cookie
+with its own value and expiry, warning when open to the network without TLS. What is left, including the proposal for a key in local mode (owner's
+decision), is in `docs/auth.md`. Checked with tiny models: `python3 tools/servertest/test_server.py --security ./katana`. Not run: Windows build, a real proxy.
+
+
 ## Update (2026-12-27, advanced mathematics in the binary: `AdvancedMath`)
 
 `src/math/` (own module, `x*` prefixes, no dependency on the rest of katana) and the tool `src/tools/advancedmath.c`: 72 operations over number
@@ -110,16 +117,26 @@ Closes the two dialect items left open on 2026-12-05 and 2026-12-10. `docs/diale
 - To run with the real models: `katana dialecttest`, `katana dialect <model>` for each work model, a multi-turn agent
   session on Qwen4 with parallel calls, a sub-agent and a compaction; then the curriculum again and `traintest`.
 
+## Update (2026-12-27, Krea 2 from text to picture on the CPU)
+
+Branch `worktree-agent-ad6e265e91a854228`. Details in `docs/render.md`, section "Krea 2 Turbo".
+
+- `--engine krea` is connected: text encoder (`krea-convert-text`, `fxtext.c`), VAE decoder (`krea-vae convert`, `krvae.c`), sampler (`krgen.c`). Text to
+  image only. Every stage agrees with an independent numpy reference on tiny random models (`tools/tooltest/krea.sh`).
+- Fixed: the transformer read only Q4_K and Q5_K, and the real file is Q2_K, Q3_K and IQ4_XS, which would have become zeros without stopping.
+- **No picture was generated with the real weights.** Next, in order: confirm the chat template and the other points listed in `docs/render.md` against the
+  original pipeline; `katana render krea-convert-text models/krea2/Krea-2-Turbo models/krea2/gguf/krea2-text.gguf` (about 7.8 GB) and
+  `katana render krea-vae convert models/krea2/Krea-2-Turbo/vae models/krea2/gguf/krea2-vae.gguf`; one small picture; then the GPU path.
+
 ## Update (2026-12-27, masks for inpaint and outpaint; Krea 2 transformer on the CPU)
 
-Branch `worktree-agent-a9a72553b30434e52` (on top of the image-context branch). Details in `docs/render.md`, sections "Masks" and "Krea 2 Turbo: stage K1".
+Branch `worktree-agent-a9a72553b30434e52` (on top of the image-context branch). Details in `docs/render.md`, sections "Masks" and "Krea 2 Turbo".
 
 - `--mask`, `--mask-box`, `--outpaint` in `katana render generate` (Stable and FLUX) and `mask`, `region`, `expand` in `Render`: only the marked
   region is redrawn (`src/render/sdmask.c`). Checked without a model (`katana render mask selftest`, `tools/tooltest/render.sh`). **No real
   picture was generated.**
 - `src/render/krdit.c`: forward pass of the Krea 2 transformer on the CPU, checked on a tiny random model against a numpy reference
-  (`tools/tooltest/krea.sh`). **Nothing run with the real weights**; text encoder, VAE, sampler and GPU path are missing, `--engine krea` still
-  exits with code 3.
+  (`tools/tooltest/krea.sh`). **Nothing run with the real weights.** The rest of the engine: see the update above.
 - Next: generate one inpaint and one outpaint picture in each engine and look at them; get float32 reference tensors of the Krea pipeline before
   writing its next stages.
 
@@ -206,11 +223,22 @@ estimate with an upper bound of 0.8 ms/token on the short prompt.
   them), identity against the `12a5ede` binary, `q4bench` in one process (masks 8191 against 16383) and against the base
   binary. If neither gate resumes the card in under about 20 us there is no gain and the change is dropped.
 
+
+## Update (2026-12-27, agent tools run end to end without a model; WAKE and END markers)
+
+`tools/tooltest/e2e.sh` drives the real agent loop (tiny model, scripted teacher program). Fixed on the way:
+`SendMessage`/`Workflow` could never run a real sub-agent (`prompt` sent where `task` is read); a `SubagentHandback`
+report leaked into the next sub-agent; `EndConversation` kept generating and ran the rest of the turn; turns the agent
+starts by itself and the end of a conversation were invisible to desktop and web (markers `WAKE`, `END`). Not run with
+a real model.
+
+
 ## Update (2026-12-27, a picture request starts from the previous picture)
 
 `src/agent/images.c`, `from`/`strength`/`seed` in `Render`, recipe in the PNG, `/image`, desktop follow-up; details in `docs/render.md`. Checked
 without a real model or image engine: `render.sh` 71, `imageflow.sh` 10, desktop `--selftest-standin` (234). Not run: a real picture, a real model
 choosing `from`. The stand-in desktop test had been failing since the default model became Qwen4 (its fake model was named Qwen3.6); fixed.
+
 
 
 ## Update (2026-12-27, the 22% Qwen4 generation regression of 12-14 does not reproduce)

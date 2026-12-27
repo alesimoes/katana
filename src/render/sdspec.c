@@ -568,5 +568,5 @@ static void sds_nl_prose(const char *nl, int has_image, char *out, size_t cap) {
     sds_prose(&s, out, cap);
     if (!out[0]) snprintf(out, cap, "%s", nl);                                 /* nada reconhecido: o pedido como veio */
     if (!strcmp(s.intent, "inpaint")) fprintf(stderr, "[spec] pedido de edicao localizada (inpaint): com --mask ou --mask-box so a regiao e refeita; sem mascara, segue como imagem a imagem\n");
-    fprintf(stderr, "[spec] dominio %s/%s; prompt do FLUX: %s\n", s.domain, s.scene, out);
+    fprintf(stderr, "[spec] dominio %s/%s; prompt em prosa: %s\n", s.domain, s.scene, out);
 }

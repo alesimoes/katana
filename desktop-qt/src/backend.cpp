@@ -1261,6 +1261,8 @@ void Backend::launch(const QString &modelFile)
     m_errTail.clear();
     m_utf8Tail.clear();
     m_filter.reset();
+    m_wakeAhead = 0;
+    m_endReason.clear();
     m_atLineStart = true;
     connect(p, &QProcess::readyReadStandardOutput, this, &Backend::onStdout);
     connect(p, &QProcess::readyReadStandardError, this, &Backend::onStderr);
@@ -1292,6 +1294,9 @@ void Backend::onFinished(QProcess *p, int code, QProcess::ExitStatus st)
         m_errTail << QString::fromUtf8(m_errBuf).trimmed();
     m_errBuf.clear();
     const bool wasLoading = m_loading, wasAnswering = m_answering;
+    const QString ended = m_endReason;
+    m_endReason.clear();
+    m_wakeAhead = 0;
     m_queue.clear(); m_paused = false; m_steerIdx.clear();
     emit queueChanged();
     m_msgs.finishRunning(QDateTime::currentMSecsSinceEpoch(), true);
@@ -1303,7 +1308,10 @@ void Backend::onFinished(QProcess *p, int code, QProcess::ExitStatus st)
     msg += ".";
     if (!m_errTail.isEmpty())
         msg += "\nUltimas mensagens do motor:\n" + m_errTail.join("\n");
-    m_msgs.append("error", msg);
+    if (!ended.isEmpty() && st == QProcess::NormalExit && code == 0)      // EndConversation: nao e um erro
+        m_msgs.append("notice", "O agente encerrou a conversa: " + ended);
+    else
+        m_msgs.append("error", msg);
     if (m_dirty)
         saveSession();
     setTexts({}, "O agente terminou. Escolha um modelo para iniciar de novo.");
@@ -2063,6 +2071,8 @@ void Backend::flushText()
 {
     emitText(m_filter.flush());
     m_filter.reset();
+    m_wakeAhead = 0;
+    m_endReason.clear();
 }
 
 // ponto de extensao: novos marcadores entram aqui; os desconhecidos sao ignorados
@@ -2158,7 +2168,16 @@ void Backend::handleMarker(const QByteArray &line)
         emit askClosed();
     } else if (name == "CHANNEL") {  // CHANNEL <servidor>\t<texto>: mensagem que chegou por um canal MCP e virou pedido
         const QStringList a = args.split('\t');
+        selfStart();
         m_msgs.append("notice", a.value(0) + ": " + a.mid(1).join(' '));
+    } else if (name == "WAKE") {  // WAKE <origem>[\t<texto>]: o proprio agente comeca um pedido (tarefa agendada, mensagem de outra sessao)
+        const QStringList a = args.split('\t');
+        selfStart();
+        const QString label = a.value(0), text = a.mid(1).join(' ');
+        m_msgs.append("notice", (label.startsWith("cron ") || label == "wakeup" ? "Tarefa agendada (" + label + ")" : "Mensagem para o agente (" + label + ")")
+                                    + (text.isEmpty() ? QString() : ": " + text));
+    } else if (name == "END") {  // END <motivo>: o agente chamou EndConversation; o processo sai a seguir
+        m_endReason = args.trimmed().isEmpty() ? QStringLiteral("sem motivo informado") : args.trimmed();
     } else if (name == "PREP") {  // PREP <tokens>: o motor esta calculando o prompt de sistema (so quando muda; depois vem do cache)
         const QStringList a = args.trimmed().split(' ');
         const int total = a.value(0).toInt(), done = a.value(1).toInt();
@@ -2254,9 +2273,19 @@ void Backend::setCtx(int used, int total)
     emit textsChanged();
 }
 
+// um pedido que nao saiu da caixa de texto: a interface fica "respondendo" (parar, plano, atividades) ate o READY dele
+void Backend::selfStart()
+{
+    if (m_answering) { m_wakeAhead++; return; }      // o usuario mandou uma mensagem no mesmo instante: o READY deste turno vem antes do dela
+    m_stopRequested = false;
+    beginRequest();
+    setState(m_ready, m_loading, true);
+}
+
 void Backend::markReady()
 {
     if (m_status.startsWith("Lendo ")) setTexts({}, m_error);
+    if (m_wakeAhead > 0) { m_wakeAhead--; return; }
     if (m_resuming) {  // end of /resume: sem RESUME o motor nao conseguiu; volta ao resumo textual
         m_resuming = false;
         if (!m_resumed) {

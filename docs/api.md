@@ -8,7 +8,7 @@ through that API shape can point at katana instead. It has two modes:
 | Model | `katana serve <model.gguf> [port]` | `GET /v1/models`, `POST /v1/chat/completions` (text, streaming, JSON mode, client-side tools), the legacy `POST /api/chat` and the built-in page at `/` |
 | Agent | `katana serve <model.gguf> [port] --agent` | `GET /v1/models` and `/v1/agent/sessions`: a remote client holds conversations with katana's own agent, which runs its tools **on the machine where the server runs** |
 
-Default port 8080. Code: `src/app/server.c` (HTTP, queue, network rules), `src/app/openai.c` (chat completions),
+Default port 8080. Code: `src/app/server.c` (HTTP, queue, network rules), `src/app/netguard.c` (limits), `src/app/openai.c` (chat completions),
 `src/app/agentapi.c` (agent sessions). Tests: `tools/servertest/oa_unit.c` and `tools/servertest/test_server.py --all ./katana`.
 
 ## Network and keys
@@ -19,9 +19,14 @@ Default port 8080. Code: `src/app/server.c` (HTTP, queue, network rules), `src/a
 - When `KATANA_API_KEY` is set, `/v1/...` asks for the key even from the same machine.
 - Local requests without a key are refused when their `Host` is missing or not local, or when their `Origin` is not this same address and port (a web page from another site
   cannot drive the server).
+- A request forwarded by a proxy or tunnel on the same machine (`X-Forwarded-*`, `Forwarded`, `Via`, `X-Real-IP`, `CF-*`...) counts as remote: it needs
+  the key, and gets 403 when the server has none.
+- After 10 wrong keys from one address the server answers 429 with `Retry-After` (seconds) to any key from it, right or wrong; wrong keys are logged on stderr.
+- The headers must arrive within 10 s and the body within 30 s plus its size at 32 KB/s.
+- There is no TLS: open to the network, the key travels in clear (the server warns at start). Use a tunnel or a proxy with TLS.
 - Errors on `/v1` come as `{"error": {"message": "...", "type": "invalid_request_error", "code": null}}` with the HTTP
-  status: 400 bad request (the message says why), 401 key, 404 unknown path or session, 405 method, 409 conflict
-  (agent busy or already active), 413 body too large (8 MB), 503 busy server or wrong mode.
+  status: 400 bad request (the message says why), 401 key, 404 unknown path or session, 405 method, 408 too slow, 409 conflict
+  (agent busy or already active), 413 body too large (8 MB), 429 too many wrong keys, 503 busy server or wrong mode.
 
 ## Model mode
 
