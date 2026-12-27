@@ -5,6 +5,12 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-27, a picture request starts from the previous picture)
+
+`src/agent/images.c`, `from`/`strength`/`seed` in `Render`, recipe in the PNG, `/image`, desktop follow-up; details in `docs/render.md`. Checked
+without a real model or image engine: `render.sh` 71, `imageflow.sh` 10, desktop `--selftest-standin` (234). Not run: a real picture, a real model
+choosing `from`. The stand-in desktop test had been failing since the default model became Qwen4 (its fake model was named Qwen3.6); fixed.
+
 ## Update (2026-12-20, hot experts submitted before the routing result: implemented, compiled, not run)
 
 Branch `speed/presubmit-hot` on top of `12a5ede` (not merged). Design, risks, identity argument and measurement plan:

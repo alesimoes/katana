@@ -171,6 +171,7 @@ state, and a name that no longer exists drops that stack entry.
 | `W` | kind (`read`, `cmd`, `web`, `plan`, `sub`, `user`), key, text, path, file hash | evidence appended (ring) |
 | `J` | id, pid, start, agent pid, t0, status name, rc, log size, told, command, log path, question | job inserted or updated by (agent pid, id) |
 | `P` | path, op, hash, size, mtime, shown, request | file inserted or updated by path |
+| `I` | id, from, engine, width, height, seed, steps, strength, seen, time, path, reference, prompt | picture of the conversation inserted or updated by id; the 12 newest stay (`src/agent/images.c`) |
 | `D` | question, answer | decision appended (ring) |
 | `Q` | task id, question text (empty clears) | pending question |
 | `T` | todo text | plan |
@@ -190,11 +191,11 @@ kill never loses a flushed line; a power cut can lose only read-only bookkeeping
 
 Checkpoint (`rz_checkpoint`): write `<file>.tmp` with the header line and the shortest event list for the current
 state (`H`, `G`, `U`, `F`, `X` x3, `T`, `M`, `Q`, one `J` per job, `P` per file, `A` per attempt, `W` per evidence,
-`D` per decision, `O` per suspended job, `S`, `R`, `B` if a call is open, `C`), `fsync`, `rename`, reopen for
+`D` per decision, `I` per picture, `O` per suspended job, `S`, `R`, `B` if a call is open, `C`), `fsync`, `rename`, reopen for
 append. Done on a `C` event when 50 events passed since the last checkpoint, at 200 events in any case, and on
 close.
 
-Size: the caps of 4.1 bound a checkpoint to about 30 KB. `sess_purge` (`loop.c:109-141`) removes `<base>.kstate`,
+Size: the caps of 4.1 bound a checkpoint to about 30 KB, plus up to 5 KB per picture. `sess_purge` (`loop.c:109-141`) removes `<base>.kstate`,
 `.kstate.lock`, `.kstate.bad` with the session, and task output files older than the session age limit.
 
 ### 4.4 Secrets and privacy

@@ -98,6 +98,8 @@ enum { KN_BUDGET = 1 };                                    /* flag: conta no orc
 #define KNF_CTX_UNDO "Undone by the user: these files are back as they were before your changes of an earlier request: %s.\n"
 #define KNF_CTX_PLAN "Plan mode: on. Tools that change files or the system are refused; the user approves a plan with /go.\n"
 #define KNF_CTX_TODO "Todo list from an earlier request: %d step(s) still open.\n"
+#define KNF_CTX_IMAGES "Images of this conversation you have not seen yet (made outside your calls, newest first; Render with from=\"N\" starts from one):\n%s"
+#define KNF_IMAGES_CAPSULE "\n\n[katana: images made in this conversation, newest first; Render with from=\"N\" (or \"last\") starts from one]\n"
 #define KNF_RESUME_CAPSULE "\n\n[katana: state of the work, kept by the engine; where it differs from the summary above, this is right]\n"
 /* R22: plano e execucao (tools/tasks.c, pr_after): uma linha so, no fim do resultado do ultimo passo rodado */
 #define KNF_PLAN_RUN "\n[katana: ran plan %s without a turn and marked done; results above. Now step %d of %d: %.200s (%s).]"

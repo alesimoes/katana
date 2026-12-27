@@ -126,6 +126,20 @@ static int sdb_selftest(void) {
         char *r = sdb_make("flux", longp, NULL, SDB_FLUX_BUDGET, -1, sdb_count_flux, NULL, NULL, NULL);
         bad += sdb_tck("FLUX (tokenizador real): briefing longo e recusado", n > SDB_FLUX_BUDGET && r == NULL); free(r);
     } else printf("  (sem o tokenizador do FLUX nesta maquina: verificacoes do contador real puladas)\n");
+    {   /* a receita gravada no PNG volta igual pelo leitor do agente, e a imagem continua legivel */
+        char p[600]; const char *td = getenv("TMPDIR"); snprintf(p, sizeof p, "%s/katana-recipe-%ld.png", td && *td ? td : "/tmp", (long)getpid());
+        uint8_t px[64 * 64 * 3]; for (size_t i = 0; i < sizeof px; i++) px[i] = (uint8_t)(i * 7);
+        const char *txt = "a fox in the snow, manh\xc3\xa3 clara\nseed: not a field";
+        sdp_recipe("stable", 1234567890123ULL, 8, 0.6, txt);
+        ImgRec r; memset(&r, 0, sizeof r);
+        const int w = sdp_png_write(p, px, 64, 64), g = img_recipe(p, &r);
+        bad += sdb_tck("receita no PNG: motor, semente, passos, forca, tamanho e texto voltam", w && g && r.w == 64 && r.h == 64 && r.seed == 1234567890123LL && r.steps == 8 && r.strength > 0.59 && r.strength < 0.61 && !strcmp(r.engine, "stable") && !strcmp(r.prompt, txt));
+        uint8_t *im = sdp_load_image(p, 64, 64);
+        bad += sdb_tck("receita no PNG: os pixels continuam iguais", im && !memcmp(im, px, sizeof px)); free(im);
+        free(g_sdp_recipe); g_sdp_recipe = NULL; memset(&r, 0, sizeof r);
+        bad += sdb_tck("sem receita: o PNG so tem o tamanho", sdp_png_write(p, px, 64, 64) && img_recipe(p, &r) && r.w == 64 && !r.prompt[0]);
+        remove(p);
+    }
     printf("RESULTADO: %s\n", bad ? "FALHOU" : "todos passaram");
     return bad ? 1 : 0;
 }

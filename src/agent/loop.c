@@ -752,6 +752,15 @@ static int agent(Model *m, int max_tokens, float temp) {
             g_busy = 0;
             continue;
         }
+        if (strncmp(line, "/image ", 7) == 0) {      /* imagem feita fora do agente (o aplicativo): entra na lista da conversa; o proximo pedido diz ao modelo */
+            const char *pa = line + 7; while (*pa == ' ') pa++;
+            const int quiet = !strncmp(pa, "-q ", 3); if (quiet) { pa += 3; while (*pa == ' ') pa++; }
+            const int id = img_add_file(pa);
+            if (quiet) g_no_ready = 1;     /* a interface manda a mensagem logo em seguida */
+            else if (id) fprintf(stderr, "[image #%d: %s; the next request can change it]\n", id, pa);
+            else fprintf(stderr, "[image: %s is not readable or is already in the list]\n", pa);
+            continue;
+        }
         if (strcmp(line, "/compact") == 0) {
             if (pos == 0 || !hist.n) fprintf(stderr, "[nothing to compact]\n");
             else {
@@ -803,7 +812,7 @@ static int agent(Model *m, int max_tokens, float temp) {
         /* bloco unico de contexto (agent/reqctx.c, docs/harness.md): o que o motor sabe sobre o pedido vai depois do texto do usuario, rotulado
            como informacao; cada item so entra quando muda algo para este pedido */
         RqCtx rq = {0};
-        static char rq_cw[4200], rq_pi[3200], rq_pp[4400], rq_docs[8000], rq_place[2400], rq_rz[4000];
+        static char rq_cw[4200], rq_pi[3200], rq_pp[4400], rq_docs[8000], rq_place[2400], rq_rz[4000], rq_img[6000];
         if (cd_note) {      /* o usuario trocou de pasta: onde esta agora e as instrucoes do projeto de la */
             cd_note = 0;
             uioe_inv_reset(usess);       /* outra pasta, outra investigacao */
@@ -841,10 +850,13 @@ static int agent(Model *m, int max_tokens, float temp) {
             rz_request_begin(ureq); static char rks[2400]; rcard_save(rks, sizeof rks); rz_ev('K', rks, NULL);
             flow_request(ureq);
             if (rz_block(rq_rz, sizeof rq_rz)) rq.resume = rq_rz;
+            if (img_unseen(rq_img, sizeof rq_img)) rq.images = rq_img;
         }
         if (ublk) uioe_commit(usess);      /* o que o bloco mostrou conta como mostrado para o Find e o Read (o rr_reset acima apagou o estado anterior) */
         {   int td = 0; const int tn = todo_count(&td); if (tn > td && !first) rq.todo_open = tn - td; }      /* a lista de um pedido anterior ainda tem passos em aberto */
-        if (!rq_append(line, sizeof line, &rq) && rq.docs) { rq.docs = NULL; rq_append(line, sizeof line, &rq); }      /* nao coube: os trechos de documentos saem primeiro */
+        int rq_ok = rq_append(line, sizeof line, &rq);
+        if (!rq_ok && rq.docs) { rq.docs = NULL; rq_ok = rq_append(line, sizeof line, &rq); }      /* nao coube: os trechos de documentos saem primeiro */
+        if (rq_ok && rq.images) img_mark_seen();
         {   const char *du = getenv("KATANA_UIOE_DUMP");      /* teste: a mensagem do usuario como ela chega ao modelo (depois de todas as notas), uma por pedido */
             if (du && *du) { FILE *df = fopen(du, "ab"); if (df) { fputs(line, df); fputs("\n<<END OF USER MESSAGE>>\n", df); fclose(df); } } }
         int lim = rl_block(), rl_forced = 0, rl_files = 0, rl_done0 = 0, rl_close = 0;

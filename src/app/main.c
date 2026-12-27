@@ -1145,6 +1145,7 @@ static int run_main(int argc, char **argv) {
     if (argc == 4 && strcmp(argv[1], "tool") == 0) {         /* teste: executa uma ferramenta do agente sem modelo */
         static char res[TOOL_WEB + 512];
         g_web = !(getenv("KATANA_WEB") && strcmp(getenv("KATANA_WEB"), "0") == 0);
+        if (getenv("KATANA_RESUME_FILE")) rz_open("", 0);      /* o estado do trabalho vem do arquivo e volta para ele: cada comando e uma sessao reaberta */
         agent_tool(argv[2], argv[3], argv[3] + strlen(argv[3]), res, sizeof res);
         printf("%s\n", res);
         return 0;

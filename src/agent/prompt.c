@@ -148,7 +148,7 @@ static void agent_build_sys(char *out, size_t cap, const char *extra) {
         /* nota de capacidade: so com os modelos de imagem na maquina; fica mesmo sem o bloco de declaracoes (o modelo treinado nao conhece a Render) */
         {   const int st = render_have(0), fx = render_have(1);
             if (st || fx) o += (size_t)snprintf(out + o, cap - o,
-                "- This machine can generate images (Render tool). Engines: %s%s%s.\n",
+                "- This machine can generate images (Render tool). Engines: %s%s%s. A follow-up about a picture already made (darker, same character, the final version): Render with from=\"last\" and the whole new prompt.\n",
                 st ? "stable = fast preview (about 25 s for 768x448 on the CPU)" : "", st && fx ? "; " : "", fx ? "flux = final quality (GPU if free)" : ""); }
         /* as declaracoes ficam sempre, com ou sem especializacao: o prompt com uma especializacao e byte a byte o de
            producao sem ela (treinar com outro formato de prompt nao transfere; o bloco fica no prefixo em cache) */
