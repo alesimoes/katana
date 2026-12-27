@@ -221,6 +221,7 @@
 #include "compute/quantum_tool.c"      /* ferramentas Quantum, QuantumPhysics e PostQuantum */
 #include "compute/qselftest.c"         /* autotestes das tres, contra resultados analiticos e respostas conhecidas */
 #include "math/all.c"                    /* matematica avancada (docs/math.md): modulo isolado, prefixos x* */
+#include "studio/audio/all.c"            /* som do estudio de jogos (docs/studio/audio.md): modulo isolado, prefixo snd_ */
 #include "tools/advancedmath.c"          /* AdvancedMath: a matematica avancada como ferramenta */
 #include "tools/table.c"               /* tabela, despacho e katana tool */
 #include "agent/brief.c"               /* formato brief do KATANA.md: lint, never/ask impostos, nota de fim de pedido */
