@@ -15,7 +15,7 @@
 
 typedef enum { UIOE_OFF = 0, UIOE_PACK = 1, UIOE_FULL = 2 } UioeMode;
 typedef enum { UD_CODE, UD_FILES, UD_DATA, UD_LEGAL, UD_FINANCE, UD_RESEARCH, UD_MEMORY, UD_SYSTEM, UD_CHAT } UioeDomain;
-typedef enum { UI_NONE, UI_WEB, UI_HISTORY, UI_ERROR, UI_IMPACT, UI_CONFIG, UI_FLOW, UI_USAGE, UI_HOWTO, UI_OVERVIEW, UI_LOCATE, UI_FINDINGS, UI_DOCS } UioeKind;
+typedef enum { UI_NONE, UI_WEB, UI_HISTORY, UI_ERROR, UI_IMPACT, UI_CONFIG, UI_FLOW, UI_USAGE, UI_HOWTO, UI_OVERVIEW, UI_LOCATE, UI_FINDINGS, UI_DOCS } UioeKind;     /* UI_FINDINGS: um conector externo com cartao responde (U10) */
 typedef enum { UX_LOOKUP, UX_MULTIHOP, UX_MULTISOURCE } UioeComplex;
 /* atualidade do que o pedido quer saber (eixo novo, docs/uioe.md "Freshness"): o modelo responde sozinho (STABLE), responde e avisa que pode ter mudado (SLOW),
  * ou so uma fonte viva responde (LIVE). Cada detector devolve um veredito (has=1) ou nenhum (has=0); a cascata esta em classify.c */
@@ -31,7 +31,8 @@ enum { UREL_CALLERS = 1, UREL_DEFINED = 2, UREL_USES = 4, UREL_SEND = 8, UREL_RE
 enum { UR_CHANGES_FILES = 1, UR_RUNS_COMMANDS = 2, UR_LEAVES_MACHINE = 4, UR_SENSITIVE = 8, UR_DESTRUCTIVE = 16 };
 /* capacidades (3.8.3) */
 enum { UQ_WHERE = 1, UQ_DEF = 2, UQ_USES = 4, UQ_CALLERS = 8, UQ_CALLEES = 16, UQ_LINKS = 32, UQ_IMPORTS = 64, UQ_IMPACT = 128, UQ_CONFIG = 256,
-       UQ_LITERAL = 512, UQ_STRUCTURE = 1024, UQ_DOC = 2048, UQ_FACT = 4096, UQ_HISTORY = 8192, UQ_EXTERNAL = 16384, UQ_PLACE = 32768, UQ_VERIFY = 65536, UQ_RECIPE = 131072, UQ_PAGE = 262144 };
+       UQ_LITERAL = 512, UQ_STRUCTURE = 1024, UQ_DOC = 2048, UQ_FACT = 4096, UQ_HISTORY = 8192, UQ_EXTERNAL = 16384, UQ_PLACE = 32768, UQ_VERIFY = 65536, UQ_RECIPE = 131072, UQ_PAGE = 262144,
+       UQ_FACT_OF_RECORD = 524288, UQ_AGGREGATE = 1048576, UQ_SCHEMA = 2097152, UQ_CLAUSE = 4194304, UQ_QUOTE = 8388608 };     /* as ultimas: o que um cartao de conector externo declara (3.8.5) */
 /* custo (3.8.2) e flags do conector */
 typedef enum { UC_INSTANT, UC_INDEX, UC_FILES, UC_PROCESS, UC_NETWORK, UC_MODEL } UioeCost;
 enum { UCF_READONLY = 1, UCF_LEAVES_MACHINE = 2, UCF_SIDE_EFFECTS = 4, UCF_NEEDS_MODEL = 8, UCF_UNTRUSTED = 16 };
@@ -63,6 +64,8 @@ typedef struct {
     char place_cited[4][200]; int nplace_cited; /* o que o usuario escreveu para elas */
     uint8_t place_note;                 /* a pasta citada precisou ser localizada (regra C5) */
     uint8_t change;                     /* o pedido quer alterar algo */
+    int nimg;                           /* imagens anexadas ao pedido (@image(CAMINHO)); as marcas saem do texto interpretado */
+    char per0[12], per1[12], pertext[40];   /* periodo citado, normalizado para AAAA-MM-DD inicio e fim ("ultimo trimestre"); vazio = nenhum */
     uint8_t ambiguous; char amb[200];
     uint8_t origin;
     uint8_t inherits;
@@ -79,6 +82,8 @@ typedef struct {
     char why_kind[160], why_retrieve[160], why_domain[160];
     uint8_t memcue;                     /* U8: o pedido pede historico, preferencia ou decisao anterior: a memoria entra como evidencia datada */
     char why_memory[160];
+    short ext[2][2]; int next_card;     /* UI_FINDINGS: ate 2 cartoes de conector (indice em g_ux) e a consulta de cada um (-1 = so o esquema) */
+    uint8_t sesscue;                    /* 1 andamento, 2 retomar o trabalho de antes (tambem as notas de sessao); o pedido pergunta o que foi feito, o que falta ou que comando rodou nesta conversa: session.facts */
     UioeFresh fresh;                    /* atualidade: has=0 quando KATANA_UIOE_FRESH=off */
     uint8_t fresh_web;                  /* a busca na web veio da atualidade (UF_LIVE de assunto do mundo), nao de uma pista de web */
 } UioeClass;
@@ -87,7 +92,7 @@ typedef struct {
     int n;                              /* numero do passo */
     char label[16];                     /* where, links, callers... */
     uint32_t cap;                       /* capacidade (UQ_*) */
-    char conn[24];                      /* conector escolhido ("" = nenhum disponivel) */
+    char conn[56];                      /* conector escolhido ("" = nenhum disponivel) */
     char input[220];                    /* consulta */
     int dep;                            /* depende do passo N (0 = nao) */
     uint8_t status;                     /* 0 pronto, 1 indisponivel, 2 nao roteado (politica) */
@@ -128,7 +133,7 @@ typedef struct {
     int8_t cver;                                 /* o proprio conector ja reconferiu a linha: 1 sim, -1 falhou, 0 nao */
     int nsrc, conn; double rrf;                  /* conectores independentes que trouxeram o no, o primeiro, soma RRF */
     char how[170];                               /* proveniencia */
-    uint8_t shown, read, dropped, onpath, anchor, secret;
+    uint8_t shown, read, dropped, onpath, anchor, secret, sens;     /* sens: veio de um conector `sensitive`: o texto nunca vai para o disco (traco) */
 } UioeNode;
 typedef struct { int32_t from, to; uint8_t kind; int line, conf; uint8_t ver; int conn; char how[170]; char key[70]; } UioeEdge;
 typedef struct { UioeNode n[UG_MAXNODE]; int nn; UioeEdge e[UG_MAXEDGE]; int ne; int lost_n, lost_e; } UioeGraph;
@@ -140,7 +145,7 @@ typedef struct {
     char source[64]; char limits[400]; char notfound[300]; char sent[200]; char note[200];
     double ms; int total, step, from_cache;
 } UioeResult;
-typedef struct { int n; char state[4]; char label[16]; char conn[24]; char input[170]; int status; double ms; int nnode, nedge, retried; char note[200]; char sent[240]; } UioeExec;      /* sent: exatamente o que saiu da maquina nesta chamada (so conectores UCF_LEAVES_MACHINE) */
+typedef struct { int n; char state[4]; char label[16]; char conn[56]; char input[170]; int status; double ms; int nnode, nedge, retried; char note[200]; char sent[240]; } UioeExec;      /* sent: exatamente o que saiu da maquina nesta chamada (so conectores UCF_LEAVES_MACHINE) */
 typedef struct {
     UioeGraph *g;
     UioeExec ex[80]; int nex;
@@ -202,6 +207,7 @@ typedef struct {
     /* U4: a investigacao aberta (3.6.2): o ultimo pedido que recebeu bloco. Um pedido curto que so se refere a ele ("e onde isso chega?") herda o assunto.
        Zera com /new, /clear e ao trocar de assunto; some depois de UIOE_INHERIT_TURNS pedidos sem bloco novo. */
     struct { uint8_t open; char text[2000]; char root[1100]; uint64_t id; int turns; int nsh; struct { char path[400]; int a, b; } sh[48]; } inv;
+    struct UioeCache *cache;            /* memoria de resultados (cache.c) */
     int npend; struct { char path[1100]; int a, b; } pend[64];     /* faixas do bloco, a registrar no estado do pedido DEPOIS do rr_reset do laco */
 } UioeSession;
 struct UioeCtx {
@@ -211,9 +217,11 @@ struct UioeCtx {
     UioeMode mode;
     time_t now;
     /* U3 */
+    double net_ms;                      /* tempo gasto fora da maquina ou num servidor externo: nao conta no prazo total da porta 7 */
     double t0;                          /* inicio da recuperacao (depois do indice) */
     int det, verify, record, explain, build_index, run, refresh;      /* KATANA_UIOE_DET; --no-verify; marcar o que mostrou; --explain; --index; 0 = so planejar */
     SyView view; int view_state; char view_note[240];        /* UMA visao do indice por pedido: 0 fechada, 1 aberta, -1 falhou */
+    int home_index;                     /* o indice que cobre a raiz e o da pasta pessoal inteira: a busca por palavras nele leva segundos e nao roda antes do modelo */
     int has_store, have_sym, have_keys, idx_mode;
     const Tokenizer *tk;                /* so o agente passa (docs.select precisa dele); a CLI nao tem modelo */
     int tool_form;                      /* U5: o bloco sai como resultado de ferramenta (facade.c): sem a linha de abertura, sem o fecho, sem a pergunta quando a consulta e um identificador */
