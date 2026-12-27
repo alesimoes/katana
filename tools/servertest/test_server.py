@@ -8,6 +8,8 @@ Um servidor ja de pe (testes basicos: texto, stop, stream, JSON, fila):
 
 Tudo (sobe e derruba os servidores sozinho: basicos, ferramentas em cada formato, raciocinio do Gemma 4, agente):
   python3 tools/servertest/test_server.py --all ./katana
+So as protecoes do servidor (chave errada, conexoes lentas, proxy, cookie da pagina, aviso de rede):
+  python3 tools/servertest/test_server.py --security ./katana
 
 O formato qwen4 (turno <|im_start|>tool por resultado, o do modelo de referencia) usa o modelo minusculo com o arch
 qwen35moe, o pre-tokenizador qwen4 e o template de mesma forma.
@@ -15,7 +17,7 @@ qwen35moe, o pre-tokenizador qwen4 e o template de mesma forma.
 Um modelo aleatorio nao chama ferramentas: os testes de ferramentas usam KATANA_TEST_RAW_OUTPUT (o texto cru que o
 "modelo" escreve; o prompt e montado igual). O agente pela rede usa o professor de mentira (tools/traintest/mock_teacher_prog.py).
 """
-import json, os, urllib.request, threading, time, socket, subprocess, sys, tempfile, shutil
+import json, os, secrets, http.client, urllib.request, threading, time, socket, subprocess, sys, tempfile, shutil
 
 ok = 0; bad = 0
 def check(c, msg):
@@ -295,6 +297,121 @@ def agent(K, D, port):
     finally:
         stop(p)
 
+def raw(port, path, headers=None, method="GET", body=None, host="127.0.0.1"):
+    """um pedido sem seguir redirecionamento: (status, cabecalhos, corpo)"""
+    c = http.client.HTTPConnection(host, port, timeout=30)
+    try:
+        c.request(method, path, body=body, headers=headers or {})
+        r = c.getresponse()
+        return r.status, dict(r.getheaders()), r.read().decode(errors="replace")
+    finally: c.close()
+
+def lan_ip():
+    s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
+    try: s.connect(("192.0.2.1", 9)); return s.getsockname()[0]      # UDP: nada e enviado
+    except OSError: return None
+    finally: s.close()
+
+def security(K, D, port):
+    root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    model = os.path.join(D, "sec.gguf"); home = os.path.join(D, "sechome"); os.makedirs(home, exist_ok=True)
+    subprocess.check_call([sys.executable, os.path.join(root, "tools/tinymodel/make_tiny_gguf.py"), model, "--no-eos"], stdout=subprocess.DEVNULL)
+    env = {k: v for k, v in os.environ.items() if not k.startswith("KATANA_")}
+    env.update(KATANA_CPU="1", KATANA_CTX="512", HOME=home)
+    key = secrets.token_hex(16); good = {"Authorization": "Bearer " + key}; wrong = {"Authorization": "Bearer wrong-" + "x" * 27}
+    XF = {"X-Forwarded-For": "203.0.113.9"}
+    # sem chave, na propria maquina: continua entrando; repassado por proxy: recusado, com o motivo
+    log = os.path.join(D, "sec1.log")
+    p = start([K, "serve", model, str(port), "--agent"], dict(env, KATANA_WEB_IDLE="4", KATANA_WEB_MAX="14"), port, log)
+    try:
+        check(raw(port, "/v1/models")[0] == 200, "local without a key still works")
+        for h in (XF, {"Forwarded": "for=203.0.113.9"}, {"cf-connecting-ip": "203.0.113.9"}, {"Via": "1.1 x"}):
+            for path in ("/v1/agent/sessions", "/", "/web/state"):
+                st, _, b = raw(port, path, h)
+                check(st == 403 and "KATANA_API_KEY" in b, "forwarded %s %s without a key: %s %s" % (h, path, st, b[:200]))
+        check(raw(port, "/health", XF)[0] == 200, "health through a proxy")
+        check("AVISO" not in open(log).read(), "no network warning on loopback")
+        # cookie da pagina: valor proprio, vence parado, vive em uso, vence pela idade
+        tok = open(log).read().split("/?token=")[1].split()[0]
+        def login():
+            st, h, _ = raw(port, "/?token=" + tok)
+            c = h.get("Set-Cookie", "")
+            check(st == 302 and c.startswith("katana_web_%d=" % port) and tok not in c and "HttpOnly" in c and "SameSite=Strict" in c, "login: %s %s" % (st, c))
+            return {"Cookie": "other=1; " + c.split(";")[0]}
+        a = login(); b = login()
+        check(a != b, "each opening has its own cookie")
+        check(raw(port, "/web/state", {"Cookie": "katana_web_%d=%s" % (port, tok)})[0] == 401, "the key is not a cookie")
+        t0 = time.time(); alive = []
+        while time.time() - t0 < 9: alive.append(raw(port, "/web/state", a)[0]); time.sleep(1)
+        check(alive == [200] * len(alive), "cookie in use past the idle limit: %s" % alive)
+        check(raw(port, "/web/state", b)[0] == 401, "idle cookie expires")
+        # um fluxo aberto nao e derrubado quando as vagas enchem de conexoes paradas, e um pedido normal entra
+        c = login()
+        ev = socket.create_connection(("127.0.0.1", port)); ev.settimeout(5)
+        ev.sendall(("GET /web/events?from=0 HTTP/1.1\r\nHost: 127.0.0.1:%d\r\nCookie: %s\r\n\r\n" % (port, c["Cookie"])).encode())
+        check(b"200 OK" in ev.recv(100), "event stream")
+        idle = [socket.create_connection(("127.0.0.1", port)) for _ in range(63)]
+        for s in idle: s.sendall(b"GET / HTTP/1.1\r\n")
+        time.sleep(1.5); t0 = time.time()
+        got = [raw(port, "/v1/models")[0] for _ in range(5)]
+        check(got == [200] * 5 and time.time() - t0 < 3, "requests while slow clients hold every slot: %s in %.1fs" % (got, time.time() - t0))
+        ev.setblocking(False)
+        try: open_ = ev.recv(4096) != b""
+        except BlockingIOError: open_ = True
+        check(open_, "the open stream was dropped to make room")
+        check("derrubando" in open(log).read(), "eviction logged")
+        for s in idle: s.close()
+        ev.close()
+        # um byte por segundo: o prazo e do pedido inteiro
+        s = socket.create_connection(("127.0.0.1", port)); s.settimeout(0.5); t0 = time.time(); r = b""
+        while time.time() - t0 < 25 and not r:
+            try: s.sendall(b"G")
+            except OSError: break
+            try: r = s.recv(200)
+            except socket.timeout: pass
+        check(b" 408 " in r and 9 < time.time() - t0 < 16, "slow headers: %r after %.1fs" % (r[:60], time.time() - t0)); s.close()
+        check(raw(port, "/web/state", a)[0] == 401, "cookie past the age limit")
+        # chave da pagina: limite curto
+        sts = [raw(port, "/?token=" + "0" * 32)[0] for _ in range(11)]
+        check(sts == [403] * 10 + [429], "wrong page keys: %s" % sts)
+        time.sleep(5.5); login()
+    finally: stop(p)
+    # com chave: limite por origem, registro sem a chave, proxy com a chave
+    log = os.path.join(D, "sec2.log"); port += 1
+    p = start([K, "serve", model, str(port)], dict(env, KATANA_API_KEY=key), port, log)
+    try:
+        sts = [raw(port, "/v1/models")[0] for _ in range(15)]
+        check(sts == [401] * 15 and raw(port, "/v1/models", good)[0] == 200, "a missing key is not an attempt: %s" % sts)
+        check(raw(port, "/", dict(XF, **good))[0] == 200 and raw(port, "/", XF)[0] == 401, "forwarded request needs the key")
+        sts = [raw(port, "/v1/models", wrong)[0] for _ in range(12)]
+        check(sts == [401] * 10 + [429] * 2, "wrong keys: %s" % sts)
+        st, h, _ = raw(port, "/v1/models", good)
+        check(st == 429 and 1 <= int(h.get("Retry-After", 0)) <= 6, "the right key waits too: %s %s" % (st, h))
+        check(raw(port, "/v1/models", dict(XF, **good))[0] == 200, "another origin is not blocked")
+        time.sleep(5.5)
+        check(raw(port, "/v1/models", good)[0] == 200, "back after the wait")
+        t = open(log).read()
+        check(t.count("chave errada de 127.0.0.1") == 10 and "recusando" in t and "wrong-" not in t and key not in t, "log: %s" % t[-800:])
+    finally: stop(p)
+    # aberto para a rede: aviso, e a chave
+    log = os.path.join(D, "sec3.log"); port += 1
+    p = start([K, "serve", model, str(port)], dict(env, KATANA_API_KEY=key, KATANA_HOST="0.0.0.0"), port, log)
+    try:
+        t = open(log).read()
+        check("AVISO" in t and "sem TLS" in t and key not in t, "network warning: %s" % t[-600:])
+        ip = lan_ip()
+        if ip and not ip.startswith("127."):
+            check(raw(port, "/v1/models", host=ip)[0] == 401 and raw(port, "/v1/models", good, host=ip)[0] == 200, "remote address with and without the key")
+            sts = [raw(port, "/v1/models", wrong, host=ip)[0] for _ in range(11)]
+            check(sts == [401] * 10 + [429] and raw(port, "/v1/models", good)[0] == 200, "remote limit does not touch the machine itself: %s" % sts)
+        else: print("security: no network address, remote part skipped")
+    finally: stop(p)
+
+def run_security(K):
+    D = tempfile.mkdtemp(prefix="katana-servertest-")
+    try: security(os.path.abspath(K), D, 18391)
+    finally: shutil.rmtree(D, ignore_errors=True)
+
 def run_all(K):
     K = os.path.abspath(K)
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
@@ -328,6 +445,8 @@ def run_all(K):
                 try: many_calls("http://127.0.0.1:%d" % port)
                 finally: stop(p)
             print("tools %s: ok=%d fail=%d" % (fmt, ok, bad))
+        security(K, D, port + 10)
+        print("security: ok=%d fail=%d" % (ok, bad))
         agent(K, D, port + 1)
         print("agent: ok=%d fail=%d" % (ok, bad))
     finally:
@@ -336,6 +455,8 @@ def run_all(K):
 if __name__ == "__main__":
     if len(sys.argv) > 2 and sys.argv[1] == "--all":
         run_all(sys.argv[2])
+    elif len(sys.argv) > 2 and sys.argv[1] == "--security":
+        run_security(sys.argv[2])
     else:
         basic(sys.argv[1] if len(sys.argv) > 1 else "http://127.0.0.1:8091", sys.argv[2] if len(sys.argv) > 2 else None)
     print("ok=%d fail=%d" % (ok, bad))

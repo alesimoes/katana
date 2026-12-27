@@ -102,23 +102,34 @@ answers carry `nosniff`; 401 says `WWW-Authenticate`; `Origin` must be this same
 send requests to the agent); a missing `Host` is refused; `Content-Length` must be digits and `Transfer-Encoding` is refused; a key over 255
 characters stops the start instead of being cut in silence.
 
+Closed later the same day (`src/app/netguard.c`, `src/app/webui.c`), without changing how clients connect:
+
+| Item | Now |
+|---|---|
+| Wrong keys | 10 free per origin, then 429 with `Retry-After`: 5 s, doubling up to 5 min (always 5 s for this machine and for proxied requests, which share one address). The right key waits too. A request without a key is not an attempt. The count resets after 15 min without errors. Each one is logged on stderr with time and address, never with the key |
+| Slow clients | 10 s for all the headers (408), 30 s plus the size at 32 KB/s for the body, 60 s plus the same for each write. With the 64 slots full, a connection that has not finished its headers for over 1 s is dropped for the new one; one already accepted never is |
+| Proxy or tunnel on the machine | a loopback request with `X-Forwarded-*`, `Forwarded`, `Via`, `X-Real-IP`, `CF-*` and the like counts as remote: key required, 403 when the server has none, page refused |
+| Page cookie | own random value per opening, not the key; expires after 12 h with no page open or 7 days in any case (`KATANA_WEB_IDLE`, `KATANA_WEB_MAX`, in seconds); the name carries the port |
+| Network without TLS | a warning at start says the key and the content travel in clear and what to use instead |
+
 Open, by weight:
 
-1. `/v1/agent/...` asks for nothing from the same machine when `KATANA_API_KEY` is not set, also under `katana web`: the page needs its key,
-   but any local process of any user can call the API next to it and run commands as the owner. Suggested: require the page's key or a key
-   file readable only by the owner.
-2. A tunnel or reverse proxy on the same machine makes remote requests look local, with the same effect. Set `KATANA_API_KEY` in that case;
-   the pages under `/web/` check `Host`, which many proxies rewrite.
-3. No TLS: with `KATANA_HOST` open, the key and the content cross the network in clear. Use a tunnel or a proxy with TLS, plus the key.
-4. Wrong keys are not limited or logged.
-5. The page's key is also its cookie, lives as long as the process, can be used again from the terminal scrollback, and browsers send
-   localhost cookies to every port. Suggested: single-use opening key, separate cookie value, idle limit.
-6. The 5 second read limit is per read, so slow clients can hold all connection slots.
+1. `/v1/agent/...` asks for nothing from the same machine when `KATANA_API_KEY` is not set, also under `katana web`: any local process of any
+   user can run commands as the owner. Waiting for the owner's decision. Proposal: at start without `KATANA_API_KEY`, create
+   `~/.katana/serve.key` (random, mode 0600) and require it on `/v1` and `/api/chat`; same-user clients read the file, the web page keeps its cookie,
+   the plain page gets a `/?token=` address like `katana web`, and 401 names the file. Other clients would have to send the key.
+2. A tunnel that only copies bytes (`ssh -L`, `ssh -R`, `socat`, TCP mode of tunnel services) adds no header and still looks local. `Host` stops ordinary
+   clients, not someone who forges it. With `KATANA_API_KEY` set `/v1` is covered; `/api/chat` is not. Item 1 closes this too.
+3. No TLS in the server itself.
+4. The opening key of the page is valid as long as the process, so the terminal scrollback opens it again. Kept on purpose: it is how the owner
+   comes back after the cookie expires.
+5. A flood of new connections (64 per second) can still get 503 for others; behind a tunnel, wrong keys from one client delay all of them.
 
 ## Tests
 
 ```
 sh tools/tooltest/auth.sh [/path/to/katana]
+python3 tools/servertest/test_server.py --security ./katana     # server protections, tiny model
 ```
 
 Builds `tools/authtest/` with address and undefined behaviour sanitizers, creates certificates with openssl in a temporary folder, runs the
