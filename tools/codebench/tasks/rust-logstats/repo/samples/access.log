@@ -1,0 +1,7 @@
+GET / 200 12
+GET /login 200 30
+POST /login?next=/a 500 90
+GET /items 200 8
+GET / 304 3
+GET /items?page=2 503 41
+GET / 200 9

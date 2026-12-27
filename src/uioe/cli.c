@@ -8,6 +8,7 @@
  *   katana uioe explain [last|N|ID]                                  reproduz um pedido do traco na arvore de agora e marca o que mudou
  *   katana uioe session [--cwd DIR] [--json]                         um pedido por linha de stdin, na MESMA sessao (disjuntores e estado do pedido)
  *   katana uioe connectors [--cwd DIR]                               o registro: capacidades, custo, disponibilidade nesta pasta, disjuntor
+ *   katana uioe connector check|list|show|trust [NOME]               os cartoes de conector externo (card.c)
  *   katana uioe state                                                 o estado do pedido (num processo novo nao ha pedido: use /uioe no agente)
  * Cada `ask` grava um registro no traco (~/.katana/uioe.log; --no-trace ou KATANA_UIOE_LOG=0 desligam). O laco do agente nao chama o UIOE. */
 static void ui_flags_str(unsigned v, const char *const *names, int n, char *out, size_t cap) {
@@ -104,7 +105,7 @@ static UioeSession *uioe_session_new(void) {
     uioe_registry_init(s); uioe_bind_runs(s);
     return s;
 }
-static void uioe_session_free(UioeSession *s) { if (!s) return; free(s->cur->rc.g); free(s->cur); free(s); }
+static void uioe_session_free(UioeSession *s) { if (!s) return; uca_free(s->cache); free(s->cur->rc.g); free(s->cur); free(s); }
 
 /* o pipeline inteiro sobre um texto: U1 (interpretar, classificar, roteirizar) e U3 (recuperar e orquestrar) */
 static void uioe_run_ask(UioeCtx *cx, const char *text) {
@@ -184,6 +185,10 @@ static int uioe_cmd_session(int argc, char **argv) {
     char line[2200]; int n = 0;
     while (fgets(line, sizeof line, stdin)) {
         line[strcspn(line, "\r\n")] = 0; if (!line[0]) continue;
+        /* teste: um passo do agente entra no caderno da sessao, como o laco faria: ":edit ARQ", ":read ARQ", ":run CODIGO COMANDO" */
+        if (!strncmp(line, ":edit ", 6)) { facts_note("Edit", line + 6, NULL, "ok"); index_touch(line + 6); continue; }
+        if (!strncmp(line, ":read ", 6)) { facts_note("Read", line + 6, NULL, "ok"); continue; }
+        if (!strncmp(line, ":run ", 5)) { char res[60]; char *cm = strchr(line + 5, ' '); if (cm) { snprintf(res, sizeof res, "Exit code %d", atoi(line + 5)); facts_note("Bash", NULL, cm + 1, res); index_tree_changed(); } continue; }
         UioeCtx cx; uioe_ctx_init(&cx, s, cwd); cx.json = json; cx.record = 1; cx.run = 1;
         printf("--- request %d: %.100s\n", ++n, line);
         if (pack) { cx.trace = trace; cx.record = 0; uioe_pack_cli(&cx, line, 1); continue; }
@@ -253,6 +258,27 @@ static int uioe_cmd_connectors(int argc, char **argv) {
     uioe_session_free(s);
     return 0;
 }
+/* `katana uioe connector check|list|show|trust [NOME]`: os cartoes de conector externo (card.c). check le e aponta erros sem ligar servidor nenhum */
+static int uioe_cmd_connector(int argc, char **argv) {
+    const char *op = argc > 0 ? argv[0] : "list", *nm = argc > 1 ? argv[1] : NULL; char cwd[4200]; if (!getcwd(cwd, sizeof cwd)) cwd[0] = 0;
+    const int check = !strcmp(op, "check"), show = !strcmp(op, "show"), trust = !strcmp(op, "trust");
+    if ((!check && !show && !trust && strcmp(op, "list")) || ((show || trust) && !nm)) { fprintf(stderr, "usage: katana uioe connector check [NAME] | list | show NAME | trust NAME\n"); return 2; }
+    ux_load(cwd); int bad = 0, seen = 0;
+    if (!g_nux) { printf("no connector card (~/.katana/connectors/NAME.conn, or .katana/connectors/ of the project; format in docs/uioe.md 3.8.5)\n"); return nm ? 1 : 0; }
+    for (int i = 0; i < g_nux; i++) {
+        const UxCard *c = &g_ux[i]; if (nm && strcmp(c->name, nm)) continue;
+        seen++; int a, b; ux_count(c, 0, &a, &b);
+        if (trust) { char hex[72]; if (!c->project) { printf("%s is a card of the user: it needs no trust\n", c->name); continue; } if (!ux_hash(c->file, hex)) return 1; mcp_trust_add(c->file, hex); printf("trusted: %s (asked again if the file changes)\n", c->file); continue; }
+        printf("%-16s server %-14s domain %-8s auto %s%s%s  sends %s  rate %d/%d this minute, %d/%d today%s%s\n", c->name, c->server[0] ? c->server : "?", g_uioe_domname[c->domain], !c->autob ? "none" : c->autob & UXA_SCHEMA ? "schema" : "", c->autob == 3 ? "," : "", c->autob & UXA_NAMED ? "named" : "",
+               c->sends == 2 ? "question" : c->sends ? "terms" : "none", a, c->rate_min, b, c->rate_day, c->sensitive ? "  sensitive" : "", c->untrusted ? "  [project card, not trusted yet: katana uioe connector trust]" : "");
+        if (check || show) printf("  file %s   timeout %d s   cache %d s   date field %s\n", c->file, c->timeout_ms / 1000, c->cache_s, c->date[0] ? c->date : "(none)");
+        if (show) for (int j = 0; j < c->nq; j++) { const UxQuery *q = &c->q[j]; printf("  query %s(", q->name); for (int k = 0; k < q->narg; k++) printf("%s%s", k ? ", " : "", q->arg[k]); printf(")  tool %s  args %s\n", q->tool, q->args[0] ? q->args : "{}"); if (q->about[0]) printf("    about %s\n", q->about); }
+        for (int j = 0; j < c->nerr; j++) printf("  error: %s\n", c->err[j]);
+        if (c->nerr) bad++; else if (check) printf("  ok: %d quer%s\n", c->nq, c->nq == 1 ? "y" : "ies");
+    }
+    if (!seen) { fprintf(stderr, "uioe connector: no card named %s\n", nm); return 1; }
+    return check && bad ? 1 : 0;
+}
 static int uioe_cmd_state(void) {
     UioeSession *s = uioe_session_new(); if (!s) return 1;
     uioe_req_sync(s->cur);
@@ -263,7 +289,7 @@ static int uioe_cmd_state(void) {
 }
 static int uioe_main(int argc, char **argv) {
     if (argc < 1 || !strcmp(argv[0], "help") || !strcmp(argv[0], "--help")) {
-        printf("katana uioe: the front door before the model (docs/uioe.md). U0, U1, U3 and U4 are built; nothing here runs a model.\n"
+        printf("katana uioe: the front door before the model (docs/uioe.md). Nothing here runs a model.\n"
                "  ask \"<request>\" [--cwd DIR] [--json] [--no-trace] [--explain] [--no-verify] [--index] [--no-refresh] [--record] [--pack]\n"
                "                                                       --pack: print ONLY what the agent would inject before the model (the context block, or \"[no block]\" and the rule of the door)\n"
                "                                                       interpret, classify, route AND run the route: prints the understood request, the plan and the\n"
@@ -272,6 +298,7 @@ static int uioe_main(int argc, char **argv) {
                "  explain [last|N|ID]                                  replay a request of the trace on the tree as it is now and mark what changed\n"
                "  session [--cwd DIR] [--json]                         one request per stdin line, in the same session (breakers, request state)\n"
                "  connectors [--cwd DIR]                               the registry: what each source answers and whether it is available here\n"
+               "  connector check|list|show|trust [NAME]               the cards of external sources (an MCP server behind each): syntax, policy, rate counters\n"
                "  state                                                the per-request state (inside the agent: /uioe)\n"
                "  fresh-train [args]                                   train the freshness classifier (linear n-gram weights) from the labelled set\n"
                "KATANA_UIOE_FRESH=off (debug only): no freshness axis (stable / slow / live), the behaviour as before it existed\n"
@@ -284,8 +311,9 @@ static int uioe_main(int argc, char **argv) {
     if (!strcmp(argv[0], "explain")) return uioe_cmd_explain(argc - 1, argv + 1);
     if (!strcmp(argv[0], "session")) return uioe_cmd_session(argc - 1, argv + 1);
     if (!strcmp(argv[0], "connectors")) return uioe_cmd_connectors(argc - 1, argv + 1);
+    if (!strcmp(argv[0], "connector")) return uioe_cmd_connector(argc - 1, argv + 1);
     if (!strcmp(argv[0], "state")) return uioe_cmd_state();
     if (!strcmp(argv[0], "fresh-train")) return uf_train_main(argc - 1, argv + 1);
-    fprintf(stderr, "uioe: unknown subcommand \"%s\" (ask, plan, explain, session, connectors, state, fresh-train)\n", argv[0]);
+    fprintf(stderr, "uioe: unknown subcommand \"%s\" (ask, plan, explain, session, connectors, connector, state, fresh-train)\n", argv[0]);
     return 2;
 }

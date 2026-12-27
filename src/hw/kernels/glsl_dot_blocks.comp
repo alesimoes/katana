@@ -1,0 +1,30 @@
+#version 450
+/* GLSL compute (Vulkan): produto interno com reducao por grupo em memoria compartilhada.
+ * Para: qualquer GPU com Vulkan 1.0 e CPU (lavapipe). Compilar: glslang -V glsl_dot_blocks.comp -o dot.spv.
+ * Disparo: vkCmdDispatch(cmd, (n + 63) / 64, 1, 1); a saida tem uma soma parcial por grupo, somadas depois na CPU
+ * (ou por outra passada do mesmo shader sobre as parciais).
+ * Ideias: `shared` e a memoria do grupo de trabalho (minimo garantido: 16384 bytes; aqui 64 floats = 256 bytes);
+ * barrier() sincroniza as invocacoes do grupo entre os niveis da arvore; so a invocacao 0 escreve no buffer.
+ * Armadilhas: barrier() so em fluxo de controle uniforme (fora de if que dependa da invocacao); GLSL nao tem atomico de
+ * float, por isso uma parcial por grupo em vez de acumular num unico endereco.
+ * Fonte: Vulkan Specification (Compute Shaders, Limits), https://docs.vulkan.org/spec/latest/ ; GLSL 4.60 specification,
+ * https://registry.khronos.org/OpenGL/specs/gl/GLSLangSpec.4.60.html
+ * Conferido: compilado para SPIR-V (glslang) e executado SO na CPU (lavapipe) por tools/hwtest/vkrun.c; nao executado em GPU. */
+layout(local_size_x = 64) in;
+layout(std430, set = 0, binding = 0) readonly buffer X { float x[]; };
+layout(std430, set = 0, binding = 1) readonly buffer Y { float y[]; };
+layout(std430, set = 0, binding = 2) writeonly buffer O { float part_out[]; };
+layout(push_constant) uniform P { uint n; float a; } p;
+
+shared float part[64];
+
+void main() {
+    const uint t = gl_LocalInvocationID.x, i = gl_GlobalInvocationID.x;
+    part[t] = i < p.n ? x[i] * y[i] : 0.0;
+    barrier();
+    for (uint s = 32u; s > 0u; s >>= 1) {
+        if (t < s) part[t] += part[t + s];
+        barrier();
+    }
+    if (t == 0u) part_out[gl_WorkGroupID.x] = part[0];
+}

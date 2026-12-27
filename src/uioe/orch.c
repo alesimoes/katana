@@ -25,6 +25,9 @@ static void orch_scope(UioeCtx *cx, UioeRecall *rc, const UioeAsk *a) {
     char why[240] = ""; const double t0 = now_sec();
     cx->has_store = uioe_index_present(cx->root, why, sizeof why);
     if (!cx->has_store && cx->build_index) { IndexRes ir; if (index_ensure(cx->root, 2, "", 0, &ir) == 0) { cx->has_store = uioe_index_present(cx->root, why, sizeof why); rc_degrade(rc, "the index was built for this request (--index), %.0f ms", ir.ms); } }
+#ifndef _WIN32
+    if (cx->has_store && !cx->tool_form) { IndexLoc L; index_resolve(cx->root, 0, &L); if (ui_is_home(L.root)) { cx->refresh = 0; cx->home_index = 1; rc_degrade(rc, "the index covers the whole home folder: symbols are looked up as they are, words are searched by scanning this folder"); } }
+#endif
     if (cx->has_store && cx->refresh) { IndexRes ir; index_ensure(cx->root, 2, "", 0, &ir); if (ir.walked && !ir.created) rc_degrade(rc, "the index was refreshed before the search (%.0f ms): files had changed since it was built", ir.ms); }
     rc->ms_index = (now_sec() - t0) * 1000.0;
     cx->idx_mode = 0;
@@ -122,17 +125,22 @@ static void orch_gate(UioeOrch *o) {
     if ((k->kind == UI_HOWTO || k->kind == UI_OVERVIEW || k->kind == UI_DOCS) && o->cx->verify) for (int i = 0; i < g->nn; i++) { const UioeNode *n = &g->n[i]; if (n->kind == UN_DOCLINE && !n->dropped && (n->ver == UV_OK || n->ver == UV_MOVED) && n->conf >= 55 && n->tier <= 3) docfinding = 1; }
     const int memfinding = k->kind == UI_HISTORY && nfact > 0;      /* U8: o achado de um pedido de historico e uma nota salva, datada e de baixa confianca */
     const int webfinding = k->kind == UI_WEB && nfact > 0;      /* U9: uma pagina ou um resultado da web: datado, de baixa confianca, nunca verificado contra o codigo */
+    int recfinding = 0, schfinding = 0, skillfinding = 0;
+    for (int i = 0; i < g->nn; i++) { const UioeNode *n = &g->n[i]; if (n->kind != UN_FACT || n->dropped) continue; if (!strcmp(n->cls, "schema")) schfinding = 1; else if (k->kind == UI_FINDINGS) recfinding = 1; else if (!strcmp(n->cls, "skill") && k->kind == UI_HOWTO) skillfinding = 1; }
+    if (recfinding) { conf += 20; GS("+20 an external source answered a named query"); }
+    else if (schfinding) { conf += 10; GS("+10 the external source returned the lines of its schema that match"); }
+    if (skillfinding) { conf += 10; GS("+10 an installed skill matches the request"); }
     if (webfinding) { conf += 10; GS("+10 a web page or result was retrieved (outside content, dated, not verified)"); }
-    if (memfinding) { conf += 10; GS("+10 a saved note matched the request (the owner's memory: dated, low confidence, not verified against the code)"); }
+    if (memfinding) { conf += 10; GS("%s", k->sesscue == 1 ? "+10 the record of this session answers the request" : "+10 a saved note matched the request (the owner's memory: dated, low confidence, not verified against the code)"); }
     if (!o->cx->verify) strong = 0;
     if (k->kind == UI_DOCS && docfinding) { int pass = 0; for (int i = 0; i < g->nn; i++) { const UioeNode *n = &g->n[i]; if (n->kind == UN_DOCLINE && !n->dropped && !strcmp(n->cls, "passage") && (n->ver == UV_OK || n->ver == UV_MOVED) && n->tier <= 2 && n->conf >= 75) pass = 1; }
         if (pass) { conf += 20; GS("+20 the first document passage (words and, when on, vectors) was reread in its file: the cited text is there, at that line"); } }
     if (strong && o->structural) { conf += 20; GS("+20 a verified structural finding with confidence >= 75 (reread in the files)"); }
     else if (docfinding) GS("+0 a document line matching two or more terms was reread in the file: the finding of a how-to request is a document, not a code structure");
     if (agree) { conf += 10; GS("+10 independent sources agree (a document names the files of the chain, or two connectors returned the same item)"); }
-    if ((!any45 || onlyword) && !docfinding && !memfinding && !webfinding) { conf -= 25; GS("-25 %s", !any45 ? "nothing above confidence 45 was found" : "only candidates ranked by words were found, none reached by structure"); }
+    if ((!any45 || onlyword) && !docfinding && !memfinding && !webfinding && !recfinding && !schfinding && !skillfinding && k->kind != UI_FINDINGS) { conf -= 25; GS("-25 %s", !any45 ? "nothing above confidence 45 was found" : "only candidates ranked by words were found, none reached by structure"); }
     const int gate = uioe_env_int("KATANA_UIOE_GATE", 70, 1, 100);
-    if (conf >= gate && !(strong && o->structural) && !o->entity_hit && !docfinding && !memfinding && !webfinding) { conf = gate - 1; GS("cap at %d: no verified structural finding with confidence >= 75 and no entity resolved by the index, so a packet would rest on word ranking alone (it never passes G4)", conf); }
+    if (conf >= gate && !(strong && o->structural) && !o->entity_hit && !docfinding && !memfinding && !webfinding && !recfinding && !schfinding && !skillfinding) { conf = gate - 1; GS("cap at %d: no verified structural finding with confidence >= 75 and no entity resolved by the index, so a packet would rest on word ranking alone (it never passes G4)", conf); }
     if (conf < 0) conf = 0;
     if (conf > 100) conf = 100;
 #undef GS
@@ -143,6 +151,7 @@ static void orch_gate(UioeOrch *o) {
     else if (o->entity_miss && rc->idx_mode == 2) { authoritative = 1; why = "a named thing does not exist in a complete scope"; }
     else if (rc->idx_mode < 2 && (k->domain[0] == UD_CODE || k->domain[0] == UD_FILES)) { authoritative = 1; why = "the index is partial or absent, and the model should know what to use meanwhile"; }
     else if (o->a->place_note) { authoritative = 1; why = "a cited place was located"; }
+    else if (k->kind == UI_FINDINGS) { authoritative = 1; why = "a connector card covers the question, and the model should know which tool to call"; }
     else if (k->kind == UI_HISTORY) { authoritative = 1; why = "nothing saved in memory matches the request"; }
     else if (k->kind == UI_WEB) { authoritative = 1; why = nres ? "a web page or result was retrieved" : "the web is the source this request needs and it was not consulted before the model (policy KATANA_UIOE_WEB), so the block proposes the search"; }
     if (k->retrieve == 2) { rt->decision = UG_LIMITS; rt->rule = 5; snprintf(rt->decision_note, sizeof rt->decision_note, "G5: confidence %d; %s: only Question understood as, limits and Next would be told", conf, why); }
@@ -165,6 +174,14 @@ static void orch_next(UioeOrch *o) {
         if (w && !strcmp(w, "0")) snprintf(rc->next, sizeof rc->next, "The internet tools are off (KATANA_WEB=0): answer without them and say the answer may be out of date.");
         else snprintf(rc->next, sizeof rc->next, "Search the web for \"%.200s\", then WebFetch the best result and cite its address.", o->terms[0] ? o->terms : o->a->text);
         return; }
+    if (o->k->kind == UI_FINDINGS) {      /* U10: responder com a linha e a data; sem linha, a ferramenta do servidor */
+        const UxCard *c = &g_ux[o->k->ext[0][0]]; char tn[160]; ux_toolname(c, o->k->ext[0][1], tn, sizeof tn); int rec = 0, sch = 0;
+        for (int i = 0; i < rc->nitems; i++) { const UioeNode *n = &g->n[rc->items[i]]; if (n->kind == UN_FACT && !n->dropped) { if (!strcmp(n->cls, "schema")) sch = 1; else rec = 1; } }
+        if (rec) snprintf(rc->next, sizeof rc->next, "Answer from the findings above, naming the source and its date. Call %.150s only for what they do not cover.", tn);
+        else snprintf(rc->next, sizeof rc->next, "This is a question for %.40s: call %.150s%s, then answer with the source and its date.", c->server, tn, sch ? " using the schema lines above" : "");
+        return; }
+    if (o->k->kind == UI_HISTORY && o->k->sesscue) { snprintf(rc->next, sizeof rc->next, "Answer from the record above; read a file only if a detail is missing."); return; }
+    if (o->k->kind == UI_HOWTO) for (int i = 0; i < rc->nitems; i++) { const UioeNode *n = &g->n[rc->items[i]]; if (n->kind == UN_FACT && !n->dropped && !strcmp(n->cls, "skill")) { snprintf(rc->next, sizeof rc->next, "Call Skill with skill=%.80s and follow its steps.", n->name); return; } }
     if (rc->npath >= 2) { const UioeNode *n = &g->n[rc->path[rc->npath - 1]]; int a = n->line0, b = n->line1 > n->line0 ? n->line1 : n->line0 + 12; if (b - a > 60) b = a + 60;
         snprintf(rc->next, sizeof rc->next, "Read %.100s lines %d-%d, then answer. Do not search again for what is listed above.", n->path, a, b); return; }
     for (int i = 0; i < rc->nitems; i++) { const UioeNode *n = &g->n[rc->items[i]]; if (n->kind == UN_SYMBOL || n->kind == UN_RANGE || n->kind == UN_KEY || n->kind == UN_DOCLINE) {
@@ -200,10 +217,11 @@ static void uioe_orchestrate(UioeCtx *cx, const UioeAsk *a, const UioeClass *k, 
     rc_state(rc, "P0 UNDERSTAND  kind %s (R%d), %s, retrieve %d (C%d), route confidence %d, gate before: %s", g_uioe_kindname[k->kind], k->rule_kind, g_uioe_domname[k->domain[0]], k->retrieve, k->rule_retrieve, rt->confidence, rt->rule ? rt->decision_note : "passes G1 to G3");
     if (rt->rule && rt->rule <= 3) { rc->decision = rt->decision; rc->rule = rt->rule; snprintf(rc->decision_note, sizeof rc->decision_note, "%s", rt->decision_note); rc->ran = 0; rc_state(rc, "P8 EMIT        no retrieval: %s", rt->decision_note); return; }
     UioeOrch *o = (UioeOrch *)calloc(1, sizeof *o); if (!o) return;
-    o->cx = cx; o->rc = rc; o->g = keepg; o->a = a; o->k = k; o->rt = rt; o->st = "P1"; o->qflags = fd_qflags(a->text);
+    o->cx = cx; o->rc = rc; o->g = keepg; o->a = a; o->k = k; o->rt = rt; o->st = "P1"; o->qflags = fd_qflags(a->text); uioe_pin(rc, rt);
     uioe_breaker_begin(cx->s);
     /* P1 SCOPE */
-    if (k->kind == UI_HISTORY) { cx->has_store = 0; cx->idx_mode = rc->idx_mode = 0; rc->ms_index = 0; snprintf(rc->scope, sizeof rc->scope, "the owner's saved memory only: no code index and no files were consulted"); }      /* U8: pergunta de historico nao toca o indice */
+    if (k->kind == UI_FINDINGS) { cx->has_store = 0; cx->idx_mode = rc->idx_mode = 0; rc->ms_index = 0; snprintf(rc->scope, sizeof rc->scope, "the external source of the connector card only: no code index and no files were consulted"); }
+    else if (k->kind == UI_HISTORY) { cx->has_store = 0; cx->idx_mode = rc->idx_mode = 0; rc->ms_index = 0; snprintf(rc->scope, sizeof rc->scope, k->sesscue == 1 ? "the record of this session only: no code index and no files were consulted" : "the owner's saved memory and the notes of earlier sessions only: no code index and no files were consulted"); }      /* U8: pergunta de historico nao toca o indice */
     else orch_scope(cx, rc, a);
     cx->t0 = now_sec();
     rc_state(rc, "P1 SCOPE        %s; index step %.1f ms (outside the request clock)", rc->scope, rc->ms_index);

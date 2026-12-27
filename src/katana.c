@@ -65,11 +65,13 @@
 #include "agent/sudo.c"                /* sudo: pedido de senha (terminal ou modal), arquivos como root */
 #include "agent/jobs.c"                /* comandos em segundo plano (Bash em segundo plano) */
 #include "agent/diagnose.c"            /* dica de proximo passo quando um comando falha */
+#include "agent/diagcc.c"              /* dicas para erros de compilacao e de ligacao de C e Rust */
 #include "agent/howto.c"               /* receitas de uso das ferramentas (Skill) */
 #include "agent/terminal.c"            /* execucao do Bash e shell root persistente (pty) */
 #include "agent/locate.c"              /* navegacao no computador: caminho citado que nao existe, nota de lugar */
 #include "agent/ask.c"                 /* interacao com o usuario: pergunta com opcoes (AskUserQuestion) */
 #include "agent/planmode.c"            /* modo plano: so leitura ate o usuario aprovar (/plan, /go) */
+#include "agent/trust.c"               /* classes de confianca, sessao contaminada, saida de dados locais recusada (docs/security.md) */
 #include "agent/dispatch.c"            /* despacho das ferramentas e leitura das chamadas em XML */
 #include "agent/fmt_glm.c"             /* chamada de ferramenta no formato do GLM */
 #include "agent/fmt_gemma4.c"          /* ferramentas no formato nativo do Gemma 4 */
@@ -106,13 +108,42 @@
 #include "tools/lsp.c"                   /* LSP */
 #include "tools/schedule.c"              /* CronCreate, CronDelete, CronList, ScheduleWakeup */
 #include "tools/notify.c"                /* PushNotification, SendUserFile, EndConversation */
+/* autenticacao e autorizacao (docs/auth.md); o binario usa parte destas funcoes, as outras tem teste em tools/authtest */
+#ifndef _WIN32
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+#include "auth/prim.c"                 /* auth: primitivas (interface isolada ate src/compute/) */
+#include "auth/text.c"                 /* auth: base64url, base32, base58, JSON estrito */
+#include "auth/otp.c"                  /* auth: HOTP, TOTP */
+#include "auth/password.c"             /* auth: guarda e regra de senha */
+#include "auth/jwt.c"                  /* auth: JWS, JWT, JWK */
+#include "auth/session.c"              /* auth: sessoes, CSRF, revogacao, anel de chaves */
+#include "auth/oauth.c"                /* auth: OAuth 2.1, OIDC, DPoP */
+#include "auth/x509.c"                 /* auth: certificados, cadeia, TLS mutuo */
+#include "auth/webauthn.c"             /* auth: passkeys */
+#include "auth/token.c"                /* auth: macaroon, DID, credenciais verificaveis, SD-JWT */
+#include "auth/threshold.c"            /* auth: derivacao hierarquica, Shamir, DKG, FROST, OPRF */
+#include "auth/opaque.c"               /* auth: OPAQUE */
+#include "auth/policy.c"               /* auth: papeis, atributos, relacoes, confianca zero */
+#pragma GCC diagnostic pop
+#endif
+#include "tools/auth.c"                /* AuthRef, AuthCheck, katana auth */
 #include "tools/mcpres.c"                /* ListMcpResourcesTool, ReadMcpResourceTool, WaitForMcpServers */
 #include "tools/toolsearch.c"            /* ToolSearch */
+#include "tools/skillpack.c"             /* skills embutidas: compilar para cada sistema */
 #include "tools/skill.c"                 /* Skill */
 #include "tools/reportfindings.c"        /* ReportFindings */
 #include "tools/messages.c"              /* SendMessage, ListAgents, SubagentHandback */
 #include "tools/workflow.c"              /* Workflow */
 #include "tools/render.c"                /* Render: katana render generate como ferramenta do agente */
+#include "compute/algo_data.c"         /* RunAlgorithm: numeros exatos e leitura da entrada */
+#include "compute/algo_seq.c"          /* ordenacao, busca, programacao dinamica, texto */
+#include "compute/algo_graph.c"        /* grafos */
+#include "compute/algo_run.c"          /* ferramenta RunAlgorithm */
+#include "hw/hwdetect.c"               /* hardware desta maquina: CPUID/hwcaps, nucleos, caches, NUMA, GPUs e limites pelo Vulkan */
+#include "tools/hardware.c"            /* Hardware: a maquina, notas por arquitetura e kernels de exemplo (docs/hardware.md) */
+#include "tools/targets.c"               /* Targets e katana targets: C e Rust para Linux, Windows, macOS, Android e iOS */
+#include "tools/codegen.c"               /* CodeGen: codigo a partir de uma especificacao, via coder/codegentool.c */
 #include "tools/table.c"               /* tabela, despacho e katana tool */
 #include "agent/brief.c"               /* formato brief do KATANA.md: lint, never/ask impostos, nota de fim de pedido */
 #include "agent/docsel.c"              /* o motor escolhe, nos .md do projeto, os trechos que importam para o pedido */
@@ -131,6 +162,7 @@
 #include "coder/parse2.c"             /* coder: linguagens e formatos acrescentados (C#, Swift, PHP, Dart, Scala, Lisp, SQL, configuracao...) */
 #include "coder/keys.c"              /* coder: chaves de texto (ligacoes por texto igual: eventos, rotas, ambiente, mensagens) */
 #include "coder/kb.c"                /* base de conhecimento de padroes (katana coder kb) */
+#include "compute/algo_ref.c"          /* ferramenta AlgorithmRef: catalogo em data/coder/algo, sobre a base de padroes */
 #include "coder/text.c"              /* coder: tokenizador e normalizador morfologico pt/en */
 #include "agent/memory.c"            /* memoria: remember, katana memory (usa o tokenizador) */
 #include "coder/symindex.c"          /* coder: indice de simbolos e referencias (secoes 0x200) */
@@ -138,8 +170,8 @@
 #include "coder/flow.c"              /* coder: ligacoes por chave de texto (katana coder flow) */
 #include "coder/symtool.c"           /* coder: ferramenta Symbols e Find mode=refs em cima do indice de simbolos */
 #include "coder/symedit.c"           /* coder: Edit por simbolo com validacao (scanner da familia, chamadores, LSP opcional) */
-/* codegen (docs/codegen.md): gerador de codigo a partir da especificacao (code spec). Ainda sem chamador no katana (a ferramenta de agente vem depois); o
- * pragma abaixo cobre so este bloco e evita o aviso de funcao static sem uso ate la. A ordem e a de tools/codegen/codegencli.c. */
+/* codegen (docs/codegen.md): gerador de codigo a partir da especificacao (code spec); quem chama e a ferramenta CodeGen (codegentool.c). O pragma cobre so
+ * este bloco: parte da API so e usada por tools/codegen (otimizador, cache, dumps). A ordem e a de tools/codegen/codegencli.c. */
 #define CGX_INC_KATANA 1             /* o escritor do AST incremental passa por ct_edit_symbol (symedit.c) */
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"
@@ -158,6 +190,8 @@
 #include "coder/codegenopt.c"               /* codegen: otimizador */
 #include "coder/codegendep.c"               /* codegen: grafo de dependencia e cache de codigo */
 #include "coder/codegeninc.c"               /* codegen: AST incremental */
+#include "coder/codegenrun.c"               /* codegen: executor isolado (Landlock, seccomp, limites) */
+#include "coder/codegentool.c"              /* codegen: a ferramenta CodeGen */
 #pragma GCC diagnostic pop
 #include "coder/search.c"            /* coder: busca por nome e texto (indice em secoes 0x100, canais, fusao, evidencia) */
 #include "coder/findstore.c"        /* coder: o Find unificado: candidatos do indice, indice de trechos por consulta, grafo derivado de N2/N3 (fase 7) */
@@ -168,6 +202,7 @@
 #include "uioe/state.c"
 #include "uioe/registry.c"
 #include "uioe/interpret.c"
+#include "uioe/card.c"                 /* UIOE U10: cartoes de conector externo (consultas nomeadas de um servidor MCP) */
 #include "uioe/fresh_rules.c"           /* UIOE: atualidade, detector por regras */
 #include "uioe/fresh_linear.c"          /* UIOE: atualidade, classificador linear */
 #include "uioe/fresh_embed.c"           /* UIOE: atualidade, protipos de embedding */
@@ -179,7 +214,11 @@
 #include "uioe/conn_docs.c"            /* UIOE N4: docs.search, busca hibrida em documentos (palavras, vetores, RRF) */
 #include "uioe/conn_web.c"             /* UIOE: o conector web.search sobre o roteador de fontes (agent/websrc.c) */
 #include "uioe/conn_memory.c"          /* UIOE U8: o conector memory.recall (a memoria do dono como evidencia datada) */
+#include "uioe/conn_local.c"           /* UIOE U8: session.facts, history.search, skill.match, howto.recipes */
+#include "uioe/conn_ext.c"             /* UIOE U10: a chamada de um conector externo com cartao */
 #include "uioe/conn_code.c"           /* UIOE U3: conectores de codigo (API estruturada do coder) */
+#include "uioe/pin.c"                  /* UIOE: a rota fixada antes de ler conteudo (docs/security.md) */
+#include "uioe/cache.c"                /* UIOE: memoria de resultados de conector (sessao) */
 #include "uioe/budget.c"               /* UIOE U3: prazos, disjuntor, uma chamada de conector */
 #include "uioe/pipes.c"                /* UIOE U3: pipelines por tipo de tarefa */
 #include "uioe/orch.c"                 /* UIOE U3: maquina de estados, porta G4 a G6 */
@@ -241,6 +280,21 @@ static int curriculum_main(int argc, char **argv) { (void)argc; (void)argv; fpri
 #include "app/visiontest.c"            /* katana vision: cabecalho, custo, etapas para o oraculo, fuzz dos decodificadores */
 #include "app/snaptest.c"              /* katana snaptest e snapreplay: fotos do estado recorrente */
 #include "app/toktest.c"              /* katana toktest <gguf>: auditoria do tokenizador (dourados, ida e volta, conferencias) */
+/* compute: laboratorio de criptografia avancada (katana advcrypto; docs/compute/crypto-advanced.md). Codigo de estudo, nao auditado. */
+#include "compute/adv_base.c"          /* SHA-256, HMAC, HKDF, Keccak, ChaCha20, gerador aleatorio, arnes de teste */
+#include "compute/adv_bn.c"            /* inteiros grandes, Montgomery, primos */
+#include "compute/adv_ec.c"            /* curvas de Weierstrass (P-256, BLS12-381 G1), hash para a curva, ECDSA com RFC 6979 */
+#include "compute/adv_ct.c"            /* tecnicas de tempo constante: comparacao, selecao, troca, escada de Montgomery */
+#include "compute/adv_share.c"         /* compartilhamento de segredo: Shamir, Feldman */
+#include "compute/adv_zk.c"            /* conhecimento zero: Schnorr, Chaum-Pedersen, Pedersen, intervalo, produto interno */
+#include "compute/adv_sig.c"           /* Schnorr, multiassinatura, FROST, assinaturas cegas, ECVRF */
+#include "compute/adv_pairing.c"       /* emparelhamento BLS12-381, assinaturas BLS, KZG */
+#include "compute/adv_he.c"            /* homomorfica: Paillier e um esquema de reticulado */
+#include "compute/adv_mpc.c"           /* multipartidaria: triplas de Beaver, transferencia cega, porta embaralhada, OPRF */
+#include "compute/adv_proto.c"         /* arvore de Merkle, acordo de chaves de tres DH, catraca dupla */
+#include "compute/adv_pq.c"            /* pos-quanticos de estudo: KEM de LWE, Goppa, SIDH de brinquedo */
+#include "compute/adv_attack.c"        /* criptoanalise de livro-texto sobre exemplos proprios */
+#include "compute/adv_cli.c"           /* katana advcrypto: testes, matriz, shamir, merkle */
 #include "app/main.c"                  /* toktest, subcomandos e main */
 #include "app/convert.c"               /* katana convert: checkpoint do Hugging Face (safetensors) -> GGUF */
 #include "render/sdconvert.c"           /* katana render convert: pesos do Stable Diffusion 1.5 -> GGUF (docs/render.md) */

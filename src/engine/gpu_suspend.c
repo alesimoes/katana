@@ -18,6 +18,7 @@
 #define GS_DECL(v) static unsigned char gs_pr_##v[sizeof(v)];
 GS_LIST(GS_DECL)
 static int gs_pr_ok, gs_down;
+static uint64_t gs_vram, gs_avail0, gs_used;     /* a placa e o que o motor ocupava nela antes de soltar (gpu_resume que nao volta) */
 static float *gs_heat; static int gs_heat_nl, gs_heat_e;
 
 static void gpu_pristine_save(void) {
@@ -100,11 +101,38 @@ static void gs_q4_forget(Model *m) {
     q4s_gpu_forget(m);
     for (int i = 0; i < q4g_nupl; i++) gs_clear_mat(q4g_upl[i]);     /* antes de soltar q4g.l (o portao do compartilhado mora nele) */
     q4g_nupl = 0;
+    free(q4g.dn.cw); free(q4g.dn.pr); free(q4g.dn.ring); free(q4g.dn.st);
     free(q4g.l); free(q4g.abT);
     memset(&q4g, 0, sizeof q4g);
     free(q4g_x); q4g_x = NULL; q4g_nx = 0; ln_mul_alt = NULL;
     memset(q4g_px, 0, sizeof q4g_px); q4g_npx = 0;
     vk_defer_out = (KvkBuf){ 0 };
+}
+/* memoria da CPU e arquivos que a carga pendurou nos estaticos de GPU: os estaticos voltam ao instantaneo de antes da carga
+   (GS_REST) e o gpu_setup da volta aloca tudo de novo, entao o que ficasse aqui vazaria a cada Render (so os 64 buffers da
+   carregadora sao ~108 MB no Qwen4). Chamado com a carregadora ja encerrada e a placa parada; so solta o ponteiro que
+   difere do instantaneo (o que ja existia antes da carga nao e deste modelo) */
+#define GS_OLD(v) ((__typeof__(v) *)(void *)gs_pr_##v)
+#define GS_FREE(v, f) do { if ((v).f != GS_OLD(v)->f) free((v).f); } while (0)
+static void gs_pf_close(FILE **pf, FILE **old, int nl) {
+    if (!pf || pf == old) return;
+    for (int l = 0; l < nl; l++) if (pf[l]) fclose(pf[l]);
+    free(pf);
+}
+static void gs_host_free(const Model *m) {
+    const Config *c = &m->cfg;
+    for (int i = 0; i < LQ; i++) GS_FREE(gx, rq[i].buf);
+    if (gx.slot && gx.slot != GS_OLD(gx)->slot)        /* blobs mornos (especialistas convertidos para o layout da placa) */
+        for (size_t i = 0; i < (size_t)c->n_layers * c->n_expert; i++) { free(gx.slot[i].glu); free(gx.slot[i].down); }
+    gs_pf_close(gx.pf, GS_OLD(gx)->pf, c->n_layers);
+    GS_FREE(gx, slot); GS_FREE(gx, owner); GS_FREE(gx, stamp); GS_FREE(gx, heat); GS_FREE(gx, cpu_out); GS_FREE(gx, pre); GS_FREE(gx, stage);
+    GS_FREE(gx, bg); GS_FREE(gx, bd); GS_FREE(gx, meta); GS_FREE(gx, w); GS_FREE(gx, rowi); GS_FREE(gx, xn); GS_FREE(gx, hout);
+    gs_pf_close(vkbm.pf, GS_OLD(vkbm)->pf, c->n_layers);
+    GS_FREE(vkbm, xn); GS_FREE(vkbm, lgT); GS_FREE(vkbm, xc); GS_FREE(vkbm, outs); GS_FREE(vkbm, sw); GS_FREE(vkbm, pw); GS_FREE(vkbm, cw); GS_FREE(vkbm, mt);
+    GS_FREE(vkbm, cnt); GS_FREE(vkbm, ofs); GS_FREE(vkbm, pv); GS_FREE(vkbm, pb); GS_FREE(vkbm, ce); GS_FREE(vkbm, cb);
+    GS_FREE(vkbm, ccnt); GS_FREE(vkbm, tmpe); GS_FREE(vkbm, stage);
+    GS_FREE(vkqd, T); GS_FREE(vkqd, X);
+    GS_FREE(vkb, xT);
 }
 #endif
 
@@ -132,6 +160,8 @@ static int gpu_suspend(Model *m) {
     spec_gpu_forget();
     if (c->q4e) gs_q4_forget(m);
     kvk_shutdown();
+    gs_vram = gpu.vram; gs_avail0 = gpu.avail0; gs_used = gpu.used;
+    gs_host_free(m);
 #define GS_REST(v) memcpy(&(v), gs_pr_##v, sizeof(v));
     GS_LIST(GS_REST)
     for (int l = 0; l < c->n_layers; l++) {
@@ -155,6 +185,17 @@ static int gpu_resume(Model *m) {
     gs_down = 0;
     gpu_setup(m);
     if (gs_heat) { if (gx.on) heat_apply(m, gs_heat, gs_heat_nl, gs_heat_e); free(gs_heat); gs_heat = NULL; }
-    if (m->cfg.q4e) { gs_kv_back(m); return q4g.on; }
+    if (m->cfg.q4e) {
+        gs_kv_back(m);
+        /* a placa nao voltou e nao foi o q4g_setup que desistiu (ele ja marca): o dispositivo nao abriu (kvk_init) ou os
+           buffers basicos nao couberam. Sem isto o gpu_regrow_mb nao sondaria a placa (vk_fell, gpu.vram e gpu.avail0
+           zerados pelo instantaneo) e o agente ficaria na CPU ate o fim da sessao. avail0 pequeno = nada estava livre;
+           vk_need = o que o motor ocupava antes de soltar (recarrega quando isso couber de novo) */
+        if (!gpu.vk && !gpu.vk_fell && gs_vram) {
+            gpu.vk_fell = 1; gpu.vram = gs_vram; gpu.avail0 = (uint64_t)1 << 20; gpu.vk_need = gs_used;
+            fprintf(stderr, "[gpu: a placa nao voltou (%s): geracao na CPU; o agente se recarrega quando ela liberar]\n", kvk_error());
+        }
+        return q4g.on;
+    }
     return vkq.on && vkg.on;
 }

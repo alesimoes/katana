@@ -23,7 +23,11 @@ static const char *ur_ver_label(int v) { return v == UV_OK ? "ok" : v == UV_MOVE
 static const char *g_ur_kindname[] = {"file", "range", "symbol", "key", "docline", "fact", "folder"};
 static const char *g_ue_kindname[] = {"calls", "defines", "uses", "imports", "sends", "handles", "links", "contains", "mentions", "via"};
 static void er_loc(UioeBuf *b, const UioeNode *n) {
-    if (n->kind == UN_FACT) { uioe_bprintf(b, "memory %s id %s", n->sig, n->name); return; }
+    if (n->kind == UN_FACT) {
+        if (!strcmp(n->cls, "memory")) uioe_bprintf(b, "memory %s id %s", n->sig, n->name);
+        else if (!strcmp(n->cls, "page")) uioe_bprintf(b, "web page %s read %s", n->sig, n->name);
+        else uioe_bprintf(b, "%s %s%s%s", !strcmp(n->cls, "history") ? "earlier session" : !strcmp(n->cls, "session") ? "this session" : n->cls, n->sig, n->vkey[0] ? " dated " : "", n->vkey);
+        return; }
     if (n->kind == UN_FOLDER) { uioe_bprintf(b, "%s", n->path); return; }
     if (n->kind == UN_FILE) { uioe_bprintf(b, "%s", n->path); return; }
     if (n->line1 > n->line0) uioe_bprintf(b, "%s:%d-%d", n->path, n->line0, n->line1); else uioe_bprintf(b, "%s:%d", n->path, n->line0);
@@ -54,7 +58,7 @@ static void uioe_render_recall_text(UioeBuf *b, const UioeCtx *cx, const UioeReq
         const UioeStep *s = &rt->step[i];
         if (s->ran == 1) uioe_bprintf(b, "  %-2d %-9s %-14s ran via %s: %d call(s), %.1f ms, %d node(s), last status %s%s%.100s%s\n", s->n, s->label, s->conn, s->rconn, s->rcalls, s->rms, s->rnodes, g_ur_name[s->rstatus < 6 ? s->rstatus : 5], s->rnote[0] ? "  (" : "", s->rnote, s->rnote[0] ? ")" : "");
         else { const int ix = s->conn[0] ? uioe_find_conn(cx->s, s->conn) : -1; char dw[100] = ""; if (s->dep > 0 && s->dep <= rt->nstep) { const UioeStep *d = &rt->step[s->dep - 1]; if (d->ran != 1) snprintf(dw, sizeof dw, "nothing to start from: step %d did not run", s->dep); else if (!d->rnodes) snprintf(dw, sizeof dw, "nothing to start from: step %d returned nothing", s->dep); }
-            const char *why = s->status == 1 ? "no connector available" : s->status == 2 ? "not routed (policy)" : (ix >= 0 && !cx->s->reg[ix].run) ? "connector not built in this phase (U9)" : dw[0] ? dw : s->cap == 0 ? "done inside the pipeline (local, no connector)" : "the pipeline did not need it";
+            const char *why = s->status == 1 ? "no connector available" : s->status == 2 ? "not routed (policy)" : (ix >= 0 && !cx->s->reg[ix].run) ? "connector not built" : dw[0] ? dw : s->cap == 0 ? "done inside the pipeline (local, no connector)" : "the pipeline did not need it";
             uioe_bprintf(b, "  %-2d %-9s %-14s NOT RUN: %s%s%.100s%s\n", s->n, s->label, s->conn[0] ? s->conn : "(none)", why, s->note[0] ? " (" : "", s->note, s->note[0] ? ")" : ""); }
     }
     uioe_bprintf(b, "calls (%d)\n", rc->nex);
@@ -111,7 +115,7 @@ static void uioe_render_recall_json(UioeBuf *b, const UioeCtx *cx, const UioeReq
     uioe_bprintf(b, "],\"calls\":[");
     for (int i = 0; i < rc->nex; i++) { const UioeExec *e = &rc->ex[i];
         uioe_bprintf(b, "%s{\"state\":\"%s\",\"label\":\"%s\",\"connector\":\"%s\",\"input\":", i ? "," : "", e->state, e->label, e->conn); ui_json_str(b, e->input);
-        uioe_bprintf(b, ",\"status\":\"%s\",\"ms\":%.1f,\"nodes\":%d,\"retried\":%s,\"note\":", g_ur_name[e->status < 6 ? e->status : 5], e->ms, e->nnode, e->retried ? "true" : "false"); ui_json_str(b, e->note); uioe_bprintf(b, ",\"sent\":"); ui_json_str(b, e->sent); uioe_bprintf(b, "}"); }
+        uioe_bprintf(b, ",\"trust\":\"%s\"", g_grd_name[grd_conn_class(e->conn)]); uioe_bprintf(b, ",\"status\":\"%s\",\"ms\":%.1f,\"nodes\":%d,\"retried\":%s,\"note\":", g_ur_name[e->status < 6 ? e->status : 5], e->ms, e->nnode, e->retried ? "true" : "false"); ui_json_str(b, e->note); uioe_bprintf(b, ",\"sent\":"); ui_json_str(b, e->sent); uioe_bprintf(b, "}"); }
 #define NODE_JSON(id, extra) do { const UioeNode *n = &g->n[id]; \
         uioe_bprintf(b, "{\"kind\":\"%s\",\"file\":", g_ur_kindname[n->kind]); ui_json_str(b, n->path); \
         uioe_bprintf(b, ",\"line0\":%d,\"line1\":%d,\"name\":", n->line0, n->line1); ui_json_str(b, n->name); \
@@ -141,12 +145,12 @@ static void uioe_fmt_recall_trace(UioeBuf *b, const UioeCtx *cx, const UioeReque
     for (int i = 0; i < rc->ndeg; i++) uioe_bprintf(b, "degrade %s\n", rc->degrade[i]);
     for (int i = 0; i < rc->nstates; i++) { const char *s = rc->states[i]; const char *ms = strstr(s, "; index step"); uioe_bprintf(b, "state   %.*s\n", ms ? (int)(ms - s) : (int)strlen(s), s); }
     for (int i = 0; i < rc->nex; i++) { const UioeExec *e = &rc->ex[i];
-        uioe_bprintf(b, "call    %s %s %s %.70s -> %s, %d node(s)%s%s%.80s | %.1f ms\n", e->state, e->label, e->conn, e->input, g_ur_name[e->status < 6 ? e->status : 5], e->nnode, e->retried ? ", retried once" : "", e->note[0] ? "; " : "", e->note, e->ms);
+        uioe_bprintf(b, "call    %s %s %s trust=%s %.70s -> %s, %d node(s)%s%s%.80s | %.1f ms\n", e->state, e->label, e->conn, g_grd_name[grd_conn_class(e->conn)], e->input, g_ur_name[e->status < 6 ? e->status : 5], e->nnode, e->retried ? ", retried once" : "", e->note[0] ? "; " : "", e->note, e->ms);
         if (e->sent[0]) uioe_bprintf(b, "sent:   %s | %s (what actually left the machine in this call)\n", e->conn, e->sent); }
     for (int i = 0; i < rc->nscore; i++) uioe_bprintf(b, "score   %s\n", rc->score[i]);
     for (int i = 0; i < rc->npath; i++) { const UioeNode *n = &g->n[rc->path[i]]; uioe_bprintf(b, "path    %d. [%d %s T%d] %s:%d-%d %s %s\n", i + 1, n->conf, ur_ver_label(n->ver), n->tier, n->path, n->line0, n->line1, g_ur_kindname[n->kind], n->name);
         if (i + 1 < rc->npath && rc->pathedge[i] >= 0) { const UioeEdge *e = &g->e[rc->pathedge[i]]; uioe_bprintf(b, "link    %s \"%s\" conf %d %s\n", g_ue_kindname[e->kind], e->key, e->conf, ur_ver_label(e->ver)); } }
-    for (int i = 0; i < rc->nitems && i < 12; i++) { const UioeNode *n = &g->n[rc->items[i]]; uioe_bprintf(b, "item    [%d %s T%d] %s:%d-%d %s %s\n", n->conf, ur_ver_label(n->ver), n->tier, n->path, n->line0, n->line1, g_ur_kindname[n->kind], n->name); }
+    for (int i = 0; i < rc->nitems && i < 12; i++) { const UioeNode *n = &g->n[rc->items[i]]; uioe_bprintf(b, "item    [%d %s T%d] %s:%d-%d %s %s\n", n->conf, ur_ver_label(n->ver), n->tier, n->kind == UN_FACT ? n->cls : n->path, n->line0, n->line1, g_ur_kindname[n->kind], n->name); }
     for (int i = 0; i < rc->nlim; i++) uioe_bprintf(b, "limit   %s\n", rc->limits[i]);
     for (int i = 0; i < rc->nhyp; i++) uioe_bprintf(b, "hyp     %s\n", rc->hyp[i]);
     for (int i = 0; i < rc->nsig; i++) uioe_bprintf(b, "signal  %s\n", rc->sig[i]);

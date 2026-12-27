@@ -75,6 +75,13 @@ static int index_due(const char *root) {
     pthread_mutex_unlock(&g_idx_mx);
     return due;
 }
+/* a "epoca" da arvore: muda quando uma ferramenta ou o vigia avisa mudanca em algum arquivo dela; ttl = por quantos segundos ela vale sem aviso */
+static uint64_t index_epoch(const char *root, double *ttl) {
+    watch_drain_quiet(); char rp[4200]; if (!realpath(root, rp)) snprintf(rp, sizeof rp, "%s", root);
+    *ttl = watch_full(rp) ? watch_reserve() : idx_ttl();
+    pthread_mutex_lock(&g_idx_mx); IdxRoot *s = idx_state(root, 1); const uint64_t e = (uint64_t)s->epoch + (uint64_t)g_idx_all_epoch; pthread_mutex_unlock(&g_idx_mx);
+    return e;
+}
 static void index_validated(const char *root) {
     pthread_mutex_lock(&g_idx_mx);
     IdxRoot *s = idx_state(root, 1); s->c.ok = 1; s->c.seen = s->epoch + g_idx_all_epoch; s->c.t = now_sec();
@@ -205,6 +212,7 @@ static void index_touch(const char *path) { (void)path; }
 static void index_tree_changed(void) {}
 static int index_bash_may_change(const char *cmd) { (void)cmd; return 1; }
 static int index_due(const char *root) { (void)root; return 1; }
+static uint64_t index_epoch(const char *root, double *ttl) { (void)root; *ttl = 0; return 0; }
 static void index_validated(const char *root) { (void)root; }
 static void index_stats_line(char *o, size_t cap) { snprintf(o, cap, "index: not available on this platform"); }
 /* o resto do modulo (chamado por search.c, symquery.c e uioe/orch.c): sem indice mantido nem visoes guardadas */

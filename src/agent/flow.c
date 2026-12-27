@@ -65,7 +65,7 @@ static const FlowTr FL_TR_DEBUG[] = {
 /* mudanca de codigo: ler o que vai mudar, mudar, verificar, relatar */
 static const FlowSt FL_ST_CODE[] = {
     {"read",   "before editing, find and read the exact code you will change (Find or Symbols for the place, Read for that part)", "Find|Symbols|Grep|Read|LSP"},
-    {"edit",   "make the change with Edit (Write only for a new file); keep it to what the request asks", "Edit|Write|NotebookEdit|Read"},
+    {"edit",   "make the change with Edit (Write only for a new file); keep it to what the request asks", "Edit|Write|NotebookEdit|CodeGen|Read"},
     {"verify", "files changed: build or run the tests once with Bash and read the exit code$V", "Bash"},
     {"repair", "the check failed: $E$F. Fix that first error with the smallest Edit, then run the same check again", "Edit|Read|Grep"},
     {"report", "the check passed. Tell the user what changed (files and behaviour). Call no tool", ""},
@@ -147,10 +147,10 @@ static const Playbook FL_BOOK[FL_COUNT] = {
     [FL_PLAN]     = FL_PB("plan",     "long job: plan once, progress by number", FL_ST_PLAN, FL_TR_PLAN, NULL),
     [FL_DELEGATE] = FL_PB("delegate", "hand a closed task to a sub-agent", FL_ST_DELEGATE, FL_TR_DELEGATE, NULL),
     [FL_WORKTREE] = FL_PB("worktree", "work in an isolated copy of the repository", FL_ST_WORKTREE, FL_TR_WORKTREE, NULL),
-    [FL_PLANMODE] = FL_PB("planmode", "read only until the user approves the plan", FL_ST_PLANMODE, FL_TR_PLANMODE, "Write|Edit|NotebookEdit"),
+    [FL_PLANMODE] = FL_PB("planmode", "read only until the user approves the plan", FL_ST_PLANMODE, FL_TR_PLANMODE, "Write|Edit|NotebookEdit|CodeGen"),
     [FL_SCHEDULE] = FL_PB("schedule", "schedule a job or a wake-up", FL_ST_SCHEDULE, FL_TR_SCHEDULE, NULL),
     [FL_MCP]      = FL_PB("mcp",      "use a resource of an MCP server", FL_ST_MCP, FL_TR_MCP, NULL),
-    [FL_REVIEW]   = FL_PB("review",   "review a change and report confirmed findings", FL_ST_REVIEW, FL_TR_REVIEW, "Write|Edit|NotebookEdit"),
+    [FL_REVIEW]   = FL_PB("review",   "review a change and report confirmed findings", FL_ST_REVIEW, FL_TR_REVIEW, "Write|Edit|NotebookEdit|CodeGen"),
     [FL_DELIVER]  = FL_PB("deliver",  "hand a finished file to the user", FL_ST_DELIVER, FL_TR_DELIVER, NULL),
 };
 
@@ -171,6 +171,7 @@ static const FlowTool FL_TOOL[] = {
     {"LSP",                  FE_READ,       FE_FAIL,         0,           "evidence: exact facts from the language server"},
     {"Write",                FE_WRITE,      FE_FAIL,         0,           "change: opens the verify step"},
     {"Edit",                 FE_WRITE,      FE_FAIL,         0,           "change: opens the verify step"},
+    {"CodeGen",              FE_WRITE,      FE_FAIL,         0,           "change: code from a spec, tested before the write"},
     {"NotebookEdit",         FE_WRITE,      FE_FAIL,         0,           "change (code flow): a notebook cell"},
     {"WebSearch",            FE_SEARCH_OK,  FE_SEARCH_EMPTY, 0,           "web flow: search"},
     {"WebFetch",             FE_FETCH_OK,   FE_FETCH_BAD,    0,           "web flow: read one page"},
@@ -195,10 +196,16 @@ static const FlowTool FL_TOOL[] = {
     {"ListMcpResourcesTool", FE_MCP_LIST,   FE_FAIL,         FL_MCP,      "mcp flow: list"},
     {"ReadMcpResourceTool",  FE_MCP_READ,   FE_FAIL,         FL_MCP,      "mcp flow: read"},
     {"WaitForMcpServers",    FE_OK,         FE_FAIL,         0,           "mcp flow: wait for a server that is starting"},
+    {"AuthRef",              FE_NONE,       FE_NONE,         0,           "neutral: reference and review of authentication and authorization"},
+    {"AuthCheck",            FE_NONE,       FE_NONE,         0,           "neutral: checks a token, certificate or policy"},
     {"ToolSearch",           FE_NONE,       FE_NONE,         0,           "neutral: loads a declaration; never a step of a flow"},
     {"Skill",                FE_PLAN,       FE_FAIL,         FL_PLAN,     "plan flow: the skill's steps become the plan"},
     {"ReportFindings",       FE_FINDINGS,   FE_FAIL,         0,           "review flow: the confirmed findings"},
     {"Render",               FE_RENDER_OK,  FE_RENDER_ERR,   FL_IMAGE,    "image flow: the picture"},
+    {"RunAlgorithm",         FE_NONE,       FE_FAIL,         0,           "neutral: an exact result over data; fits any flow"},
+    {"AlgorithmRef",         FE_NONE,       FE_NONE,         0,           "neutral: reference before writing code; fits any flow"},
+    {"Hardware",             FE_NONE,       FE_NONE,         0,           "neutral: reads the machine and the architecture notes; never a step of a flow"},
+    {"Targets",              FE_OK,         FE_FAIL,         0,           "code flow: what this machine can compile, for which system"},
 };
 #define FL_NTOOL ((int)(sizeof FL_TOOL / sizeof FL_TOOL[0]))
 

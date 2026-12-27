@@ -51,6 +51,23 @@ typedef struct {
     int nnodes;
 } Cgx;
 
+/* nomes de FORA da especificacao que ela pode usar: as definicoes do arquivo de destino (mudanca incremental). lo..hi = argumentos aceitos
+ * (hi < 0: qualquer numero); lo = CGX_EXT_VAR: e uma variavel. O valor e `any`. Um nome da especificacao ou embutido vem antes. used conta os usos */
+#define CGX_EXT_VAR (-1)
+typedef struct { char name[64]; int lo, hi; } CgxExt;
+static CgxExt *g_cgx_ext; static int g_cgx_next, g_cgx_cext, g_cgx_ext_used;
+static void cgx_ext_clear(void) { g_cgx_next = 0; }
+static void cgx_ext_add(const char *name, int lo, int hi) {
+    if (!name || !*name || strlen(name) >= sizeof g_cgx_ext->name) return;
+    for (int i = 0; i < g_cgx_next; i++) if (!strcmp(g_cgx_ext[i].name, name)) { g_cgx_ext[i].lo = lo; g_cgx_ext[i].hi = hi; return; }
+    if (g_cgx_next == g_cgx_cext) { g_cgx_cext = g_cgx_cext ? g_cgx_cext * 2 : 64; g_cgx_ext = (CgxExt *)realloc(g_cgx_ext, sizeof(CgxExt) * (size_t)g_cgx_cext); }
+    CgxExt *x = &g_cgx_ext[g_cgx_next++]; snprintf(x->name, sizeof x->name, "%s", name); x->lo = lo; x->hi = hi;
+}
+static const CgxExt *cgx_ext_find(const char *name, int var) {
+    for (int i = 0; i < g_cgx_next; i++) if (!strcmp(g_cgx_ext[i].name, name) && (g_cgx_ext[i].lo == CGX_EXT_VAR) == var) { g_cgx_ext_used++; return &g_cgx_ext[i]; }
+    return NULL;
+}
+
 /* ---- memoria: tudo que o motor aloca num Cgx e solto de uma vez ---- */
 static void *cgx_alloc(Cgx *g, size_t n) {
     void *p = calloc(1, n ? n : 1);

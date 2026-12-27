@@ -380,7 +380,7 @@ static int cp_recent_files(const AHist *h, Buf *o) {
         if (h->v[i].role != 'a') continue;
         char nm[48], key[200];
         for (int k = 0; ah_call_key(h->v[i].s, k, nm, sizeof nm, key, sizeof key) && ns < 8; k++) {
-            if (!key[0] || (strcmp(nm, "Read") && strcmp(nm, "Edit") && strcmp(nm, "Write") && strcmp(nm, "NotebookEdit"))) continue;
+            if (!key[0] || (strcmp(nm, "Read") && strcmp(nm, "Edit") && strcmp(nm, "Write") && strcmp(nm, "NotebookEdit") && strcmp(nm, "CodeGen"))) continue;
             int dup = 0; for (int j = 0; j < ns; j++) if (!strcmp(seen[j], key)) dup = 1;
             if (!dup) snprintf(seen[ns++], sizeof seen[0], "%s", key);
         }

@@ -17,7 +17,7 @@ Default port 8080. Code: `src/app/server.c` (HTTP, queue, network rules), `src/a
 - Reachable from the network, it refuses to start without `KATANA_API_KEY` (16 characters or more). Remote clients
   send `Authorization: Bearer <key>` on every path except `/health`.
 - When `KATANA_API_KEY` is set, `/v1/...` asks for the key even from the same machine.
-- Local requests without a key are refused when their `Host` or `Origin` is not local (a web page from another site
+- Local requests without a key are refused when their `Host` is missing or not local, or when their `Origin` is not this same address and port (a web page from another site
   cannot drive the server).
 - Errors on `/v1` come as `{"error": {"message": "...", "type": "invalid_request_error", "code": null}}` with the HTTP
   status: 400 bad request (the message says why), 401 key, 404 unknown path or session, 405 method, 409 conflict

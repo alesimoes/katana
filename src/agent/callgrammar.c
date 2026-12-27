@@ -79,10 +79,10 @@ static int cg_typeclass(const char *schema) {
 #define CG_CAP_SHORT 1024
 static const char *const g_cg_cap_long[] = { "Write.content", "Edit.new_string", "Edit.old_string", "Edit.edits",
     "Edit.insert_after", "NotebookEdit.new_source", "Workflow.script", "ExitPlanMode.plan", "Agent.prompt",
-    "SubagentHandback.message", NULL };
+    "SubagentHandback.message", "CodeGen.spec", NULL };
 static const char *const g_cg_cap_mid[] = { "Bash.command", "PowerShell.command", "Monitor.command", "SendInput.text",
     "SendMessage.message", "CronCreate.prompt", "ScheduleWakeup.prompt", "WebFetch.prompt", "Render.request",
-    "Render.brief", "ReportFindings.findings", "AskUserQuestion.questions", NULL };
+    "Render.brief", "RunAlgorithm.input", "ReportFindings.findings", "AskUserQuestion.questions", "AuthCheck.input", NULL };
 static int cg_cap_in(const char *const *l, const char *tool, const char *prop) {
     const size_t tl = strlen(tool);
     for (int i = 0; l[i]; i++) if (!strncmp(l[i], tool, tl) && l[i][tl] == '.' && !strcmp(l[i] + tl + 1, prop)) return 1;

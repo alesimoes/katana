@@ -1039,6 +1039,7 @@ static int run_main(int argc, char **argv) {
     }
     if (argc >= 2 && strcmp(argv[1], "mcp") == 0) return mcp_cli(argc - 2, argv + 2);
     if (argc >= 2 && strcmp(argv[1], "skill") == 0) return skill_cli(argc - 2, argv + 2);
+    if (argc >= 2 && strcmp(argv[1], "targets") == 0) return targets_cli(argc - 2, argv + 2);      /* o que da para compilar aqui, por sistema (docs/targets.md) */
     if (argc >= 2 && strcmp(argv[1], "init") == 0) return init_cli(argc - 2, argv + 2);
     if (argc >= 2 && strcmp(argv[1], "brief") == 0) return brief_cli(argc - 2, argv + 2);
     if (argc >= 2 && strcmp(argv[1], "memory") == 0) return memory_cli(argc - 2, argv + 2);
@@ -1054,6 +1055,7 @@ static int run_main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "calltest") == 0) return calltest();
     if (argc >= 2 && argc <= 3 && strcmp(argv[1], "dialecttest") == 0) return dialect_test(argc == 3 ? argv[2] : "models");
     if (argc == 2 && strcmp(argv[1], "samplertest") == 0) return samplertest();
+    if (argc >= 2 && strcmp(argv[1], "advcrypto") == 0) return adv_main(argc - 2, argv + 2);
     if (argc == 3 && strcmp(argv[1], "toolrun") == 0 && strcmp(argv[2], "notes") == 0) {
         /* teste: como toolrun, mas com as notas que o laco anexa e a decisao do fim do pedido. Linha "USER": pedido novo;
            linhas "FORGET <caminho>" e "COMPACT": resultado de Read saiu do contexto / conversa compactada; linha "END": o modelo respondeu sem chamar ferramenta (imprime se o motor fecha o ultimo passo e se manda o lembrete) */
@@ -1129,6 +1131,7 @@ static int run_main(int argc, char **argv) {
         return 0;
     }
     if (argc == 2 && strcmp(argv[1], "toolrun") == 0) {      /* teste: le linhas "<ferramenta> <json>" da entrada e executa em sequencia, no mesmo processo (sessoes de terminal persistem) */
+        g_grd_say = 1;
         static char res[TOOL_WEB + 512], ln[20000];
         g_web = !(getenv("KATANA_WEB") && strcmp(getenv("KATANA_WEB"), "0") == 0);
         while (fgets(ln, sizeof ln, stdin)) {
@@ -1136,6 +1139,10 @@ static int run_main(int argc, char **argv) {
             if (strncmp(ln, "!cd ", 4) == 0) { if (chdir(ln + 4) == 0) mcpx_cwd_sync(); else printf("cd failed\n----\n"); continue; }      /* teste: troca a pasta como o /cd do agente */
             if (strncmp(ln, "!streamfd ", 10) == 0) { mcp_init(0); const int i = mcp_find(ln + 10); printf("streamfd=%d\n----\n", i >= 0 ? mcpx_stream_fd(&g_mcp[i]) : -2); continue; }      /* teste: descritor do fluxo SSE de um servidor */
             if (strncmp(ln, "!plan ", 6) == 0) { g_plan_mode = strcmp(ln + 6, "off") != 0; continue; }       /* teste: liga/desliga o modo plano */
+            if (strncmp(ln, "!trust ", 7) == 0) {      /* teste (agent/trust.c): o que o laco faz com a marca de contaminacao: new, save ARQ, load ARQ, user TEXTO */
+                const char *a = ln + 7; if (!strncmp(a, "new", 3)) grd_reset(); else if (!strncmp(a, "save ", 5)) grd_save(a + 5); else if (!strncmp(a, "load ", 5)) grd_load(a + 5); else if (!strncmp(a, "user ", 5)) grd_user(a + 5);
+                continue;
+            }
             char *sp = strchr(ln, ' ');
             if (!sp) continue;
             *sp = 0;
@@ -1406,6 +1413,7 @@ static int run_main(int argc, char **argv) {
     if (argc >= 2 && strcmp(argv[1], "sources") == 0) return ws_cli(argc - 2, argv + 2);      /* registro de fontes da web e a rota de uma pergunta (docs/web-sources.md) */
     if (argc >= 2 && strcmp(argv[1], "flow") == 0) return flow_main(argc - 2, argv + 2);      /* fluxos declarados: list, tools, classify, learn, lessons (docs/flows.md) */
     if (argc >= 2 && strcmp(argv[1], "uioe") == 0) return uioe_main(argc - 2, argv + 2);      /* UIOE: porta de entrada antes do modelo (docs/uioe.md) */
+    if (argc >= 2 && strcmp(argv[1], "auth") == 0) return auth_main(argc - 2, argv + 2);      /* autenticacao e autorizacao (docs/auth.md) */
     if (argc >= 2 && strcmp(argv[1], "coder") == 0) return coder_main(argc - 2, argv + 2);      /* modulo coder (inteligencia de codigo) */
     if (argc >= 4 && strcmp(argv[1], "docsel") == 0) {      /* katana docsel <modelo.gguf> "pedido" [pasta]: o que o motor entregaria como contexto */
         g_vocab_only = 1;
@@ -1434,6 +1442,7 @@ static int run_main(int argc, char **argv) {
         return tokenize_cmd(&m, src, ids);
     }
     if (strcmp(argv[1], "hw") == 0) return hw_cmd(argc >= 3 ? argv[2] : models_dir());
+    if (strcmp(argv[1], "hardware") == 0) return hardware_cmd(argc - 2, argv + 2);   /* a maquina, as notas por arquitetura e os kernels de exemplo (ferramenta Hardware) */
     if (strcmp(argv[1], "vkcaps") == 0) return vkcaps_cmd();   /* diagnostico: extensoes/recursos Vulkan do aparelho, sem carregar modelo (P8) */
     if (strcmp(argv[1], "setup") == 0) return setup_cmd(argc - 2, argv + 2);
     if (strcmp(argv[1], "catalog") == 0) return catalog_cmd(argc >= 3 ? argv[2] : models_dir());

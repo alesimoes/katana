@@ -14,6 +14,11 @@
 static int uioe_find_conn(const UioeSession *s, const char *id);
 static double uioe_elapsed_ms(const UioeCtx *cx) { return (now_sec() - cx->t0) * 1000.0; }
 static int uioe_over(const UioeCtx *cx) { return !cx->det && uioe_elapsed_ms(cx) > cx->deadline_ms; }
+/* roda o conector com o teto dos embeddings: antes do modelo, reordenar por semelhanca nao pode passar do prazo da chamada (sem teto eram segundos) */
+static void uioe_run(UioeCtx *cx, const UioeConnector *c, const UioeCall *q, UioeResult *r) {
+    const double old = g_es_cap_ms; if (!cx->det && !cx->tool_form) g_es_cap_ms = q->deadline_ms > 1 ? q->deadline_ms : 1;
+    c->run(cx, q, r); g_es_cap_ms = old;
+}
 static int uioe_left_ms(const UioeCtx *cx) { const int l = cx->deadline_ms - (int)uioe_elapsed_ms(cx); return l < 0 ? 0 : l; }
 
 static void rc_vadd(char (*arr)[230], int *n, int max, const char *fmt, va_list ap) {
@@ -57,11 +62,12 @@ static const char *uioe_fault_of(const UioeCtx *cx, const char *id) {
 /* o conector pode rodar neste escopo? 1 sim; 0 nao, com o motivo */
 static int uioe_runnable(UioeCtx *cx, int ix, char *why, size_t cap) {
     const UioeConnector *c = &cx->s->reg[ix];
-    if (!c->run) { snprintf(why, cap, "%s exists in the registry but is not built (external connectors: U10 to U12)", c->id); return 0; }
+    if (!c->run) { snprintf(why, cap, "%s exists in the registry but is not built", c->id); return 0; }
     if (cx->s->brk[ix].open) { snprintf(why, cap, "circuit breaker open: failed twice, skipped for %d more request(s)", cx->s->brk[ix].skip_left); return 0; }
     char w[200]; const int av = c->available(c, cx->root, w, sizeof w);
     if (!av && strcmp(c->id, "docs.select") != 0) { snprintf(why, cap, "%s", w); return 0; }
     if (!strcmp(c->id, "docs.select") && !cx->tk) { snprintf(why, cap, "needs the model's tokenizer: only inside an agent session"); return 0; }
+    if (cx->home_index && !strcmp(c->id, "code.search")) { snprintf(why, cap, "the index covers the whole home folder: a word search in it takes seconds"); return 0; }
     if (!strncmp(c->id, "code.", 5)) {
         if (!cx->has_store) { snprintf(why, cap, "no index store for this folder"); return 0; }
         if (c->need_level >= 2 && cx->view_state == 1 && !cx->have_sym) { snprintf(why, cap, "the index has no symbol sections (partial index)"); return 0; }
@@ -83,6 +89,7 @@ static int uioe_call(UioeCtx *cx, UioeRecall *rc, const char *state, const char 
     char why[220];
     if (ix < 0) { res->status = UR_UNAVAILABLE; snprintf(res->note, sizeof res->note, "unknown connector"); goto done; }
     if (!uioe_runnable(cx, ix, why, sizeof why)) { res->status = UR_UNAVAILABLE; snprintf(res->note, sizeof res->note, "%s", why); goto done; }
+    if (!uioe_pin_ok(cx, rc, id, &q, why, sizeof why)) { res->status = UR_UNAVAILABLE; snprintf(res->note, sizeof res->note, "%s", why); goto done; }      /* so a rota decidida antes de ler (pin.c) */
     if (uioe_over(cx)) { res->status = UR_TIMEOUT; snprintf(res->note, sizeof res->note, "the request deadline (%d ms) passed before this call", cx->deadline_ms); goto done; }
     const UioeConnector *c = &cx->s->reg[ix];
     q.deadline_ms = c->default_ms; if (!cx->det && uioe_left_ms(cx) < q.deadline_ms) q.deadline_ms = uioe_left_ms(cx);
@@ -90,8 +97,9 @@ static int uioe_call(UioeCtx *cx, UioeRecall *rc, const char *state, const char 
     const char *fault = uioe_fault_of(cx, id);
     const double t0 = now_sec(); int attempt = 0, soft = 0;
     if (fault && !attempt && (!strcmp(fault, "timeout") || !strcmp(fault, "error"))) { res->status = !strcmp(fault, "error") ? UR_ERROR : UR_TIMEOUT; snprintf(res->note, sizeof res->note, "injected fault (KATANA_UIOE_FAULT): %s", fault); }
+    else if (uca_get(cx, id, &q, res)) { snprintf(res->note, sizeof res->note, "from the memory of this session (same call, nothing changed since)"); }
     else {
-        c->run(cx, &q, res);
+        uioe_run(cx, c, &q, res); if (!fault) uca_put(cx, id, &q, res);
         if (fault && !attempt && !strcmp(fault, "partial")) { res->status = UR_TIMEOUT; snprintf(res->note, sizeof res->note, "injected fault (KATANA_UIOE_FAULT): partial data then timeout"); }
         const double softms = (c->cost == UC_INDEX || c->cost == UC_INSTANT ? 4.0 : 1.0) * c->default_ms;
         if (!cx->det && !fault && res->status != UR_UNAVAILABLE && (now_sec() - t0) * 1000.0 > softms) { res->status = UR_TIMEOUT; soft = 1; snprintf(res->note, sizeof res->note, "took %.0f ms, over its %.0f ms deadline (the result is complete)", (now_sec() - t0) * 1000.0, softms); }
@@ -100,14 +108,16 @@ static int uioe_call(UioeCtx *cx, UioeRecall *rc, const char *state, const char 
         attempt = 1; if (ex) ex->retried = 1;
         UioeResult r2; memset(&r2, 0, sizeof r2); q.deadline_ms = uioe_left_ms(cx) / 2;
         const int st1 = res->status; (void)st1;
-        c->run(cx, &q, &r2);
+        uioe_run(cx, c, &q, &r2);
         if (r2.nnode >= res->nnode) { ur_free(res); *res = r2; snprintf(res->note, sizeof res->note, "retried once after a timeout with partial data; the second run %s", g_ur_name[r2.status < 6 ? r2.status : 5]); }
         else ur_free(&r2);
     }
     res->ms = (now_sec() - t0) * 1000.0;
-    if (c->cost == UC_NETWORK) cx->t0 += now_sec() - t0;      /* o tempo de rede nao conta no prazo do pedido (o prazo e do que roda na maquina; a rede tem o prazo proprio do conector) */
+    if (c->cost == UC_NETWORK || !strncmp(id, "mcp:", 4)) { cx->t0 += now_sec() - t0; cx->net_ms += res->ms; }      /* o tempo de rede nao conta no prazo do pedido (o prazo e do que roda na maquina; a rede tem o prazo proprio do conector) */
     uioe_breaker_note(cx->s, ix, res->status);
+    if (res->status == UR_UNAVAILABLE && strstr(res->note, " limit reached")) { cx->s->brk[ix].open = 1; cx->s->brk[ix].skip_left = 5; }      /* limite do cartao esgotado: nao insiste nos proximos pedidos */
 done:
+    if (ix >= 0) uioe_pin_read(cx, rc, id, res);
     for (int i = 0; i < res->nnode; i++) { UioeNode *x = &res->node[i]; if (uioe_secret_path(x->path)) { x->secret = 1; x->text[0] = 0; x->sig[0] = 0; } else uioe_mask_line(x->text); }       /* um arquivo de segredo mostra o lugar, nunca o texto */
     if (res->status == UR_OK || res->status == UR_PARTIAL || res->status == UR_TIMEOUT || res->status == UR_EMPTY) {
         if (ix >= 0 && res->nnode) { const int e0 = rc->g->ne; (void)e0; ug_merge(rc->g, res, ix, id, q.anchor, map, mapcap); }
