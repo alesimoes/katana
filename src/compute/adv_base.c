@@ -222,11 +222,16 @@ static void adv_rng_system(void) { adv_rng_det = 0; }
 static void adv_random(void *out, size_t n) {
     uint8_t *p = (uint8_t *)out;
     if (!adv_rng_det) {
+#ifdef _WIN32
+        extern unsigned char __stdcall SystemFunction036(void *, unsigned long);      /* RtlGenRandom */
+        if (n <= 0x7fffffff && SystemFunction036(p, (unsigned long)n)) return;
+#else
         FILE *f = fopen("/dev/urandom", "rb");
         size_t got = f ? fread(p, 1, n, f) : 0;
         if (f) fclose(f);
         if (got == n) return;
-        /* sem fonte do sistema (ex.: Windows sem /dev/urandom): recusa em vez de gerar chave previsivel */
+#endif
+        /* sem fonte do sistema: recusa em vez de gerar chave previsivel */
         fprintf(stderr, "advcrypto: no system random source available\n");
         exit(1);
     }

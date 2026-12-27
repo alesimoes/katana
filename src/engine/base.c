@@ -18,6 +18,11 @@
  */
 
 #define _CRT_SECURE_NO_WARNINGS
+#ifdef _WIN32
+#define _USE_MATH_DEFINES            /* M_PI e as outras constantes */
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -391,6 +396,10 @@ static int exe_dir(char *out, size_t cap) {
     *s = 0;
     return 1;
 }
+
+#ifdef _WIN32
+#include "winproc.c"                  /* filhos no Windows: sh do Git, jobs, popen */
+#endif
 
 static void *xalloc(size_t n, size_t sz) {
     void *p = calloc(n ? n : 1, sz);

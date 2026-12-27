@@ -13,7 +13,7 @@
 #include <ctype.h>
 #include <time.h>
 #ifdef _WIN32
-int __stdcall SystemFunction036(void *, unsigned long);      /* RtlGenRandom, advapi32 */
+unsigned char __stdcall SystemFunction036(void *, unsigned long);      /* RtlGenRandom, advapi32; devolve BOOLEAN, de 1 byte */
 #elif defined(__APPLE__)
 #include <sys/random.h>
 #include <unistd.h>
