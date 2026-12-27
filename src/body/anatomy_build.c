@@ -31,16 +31,17 @@ static const float AN_RECT[11][4] = {{0, .5f, .46f, .46f}, {.5f, .5f, .42f, .46f
 typedef struct { AnV o, w, f, s; double lo, hi; } AnCyl;
 static int an_finish(AnBody *b, AnPlan *pl, AnWork *w, char *err, size_t cap) {
     /* espelha a metade: vertices do plano sao unicos */
-    const int nh = w->nv; int *mir = malloc(sizeof(int) * (size_t)nh), n = nh, ok = 0; AnV *v = malloc(sizeof *v * (size_t)nh * 2); int (*t)[3] = malloc(sizeof *t * (size_t)w->nt * 2), *mv = malloc(sizeof(int) * (size_t)nh * 2); float *W = NULL; AnGraph g = {0}; int *vm = NULL; uint8_t *tc = NULL; uint16_t *J = NULL; float *O = NULL;
+    const int nh = w->nv; int *mir = malloc(sizeof(int) * (size_t)nh), n = nh, ok = 0; AnV *v = malloc(sizeof *v * (size_t)nh * 2); int (*t)[3] = malloc(sizeof *t * (size_t)w->nt * 2), *mv = malloc(sizeof(int) * (size_t)nh * 2); float *W = NULL; AnGraph g = {0}; int *vm = NULL; uint8_t *tc = NULL; uint16_t *J = NULL; float *O = NULL; AnV *fn = NULL;
     if (!mir || !v || !t || !mv) goto end;
     memcpy(v, w->v, sizeof *v * (size_t)nh);
     for (int i = 0; i < nh; i++) { if (w->sym[i]) { mir[i] = i; mv[i] = i; } else { mir[i] = n; v[n] = an_side(v[i], -1); mv[i] = n; mv[n] = i; n++; } }
     for (int i = 0; i < w->nt; i++) { for (int k = 0; k < 3; k++) t[i][k] = w->t[i][k]; t[w->nt + i][0] = mir[w->t[i][0]]; t[w->nt + i][1] = mir[w->t[i][2]]; t[w->nt + i][2] = mir[w->t[i][1]]; }
     const int nt = w->nt * 2, nb = b->nb;
     uint8_t use[AN_MAXBONE]; for (int i = 0; i < nb; i++) use[i] = strcmp(b->bone[i].role, "root") && strcmp(b->bone[i].role, "eye");
-    W = calloc((size_t)n * (size_t)nb, sizeof(float)); J = malloc(sizeof(uint16_t) * 4 * (size_t)n); O = malloc(sizeof(float) * 4 * (size_t)n); vm = malloc(sizeof(int) * (size_t)n * 24); tc = malloc((size_t)nt);
-    if (!W || !J || !O || !vm || !tc || !an_graph(v, n, (const int (*)[3])t, nt, &g) || !an_heat(&pl->f, b, &g, v, use, mv, W)) goto end;
+    W = calloc((size_t)n * (size_t)nb, sizeof(float)); J = malloc(sizeof(uint16_t) * 4 * (size_t)n); O = malloc(sizeof(float) * 4 * (size_t)n); vm = malloc(sizeof(int) * (size_t)n * 24); tc = malloc((size_t)nt); fn = calloc((size_t)n, sizeof *fn);
+    if (!W || !J || !O || !vm || !tc || !fn || !an_graph(v, n, (const int (*)[3])t, nt, &g) || !an_heat(&pl->f, b, &g, v, use, mv, W)) goto end;
     for (int i = 0; i < n; i++) an_top4(W + (size_t)i * nb, nb, J + 4 * i, O + 4 * i);
+    for (int i = 0; i < nt; i++) { const AnV a = an_cross(an_sub(v[t[i][1]], v[t[i][0]]), an_sub(v[t[i][2]], v[t[i][0]])); for (int k = 0; k < 3; k++) fn[t[i][k]] = an_add(fn[t[i][k]], a); }
     /* cartas de textura */
     AnCyl cy[11]; for (int c = 0; c < 11; c++) { cy[c].w = an_v(0, 0, 0); cy[c].o = an_v(0, 0, 0); cy[c].lo = 1e9; cy[c].hi = -1e9; }
     { double k[11] = {0}; for (int i = 0; i < nb; i++) { if (!use[i]) continue; const int c = an_chart(b, i); const AnBone *q = &b->bone[i]; if (c == 0 && strcmp(q->role, "head")) continue; cy[c].w = an_add(cy[c].w, an_sub(an_f3(q->tail), an_f3(q->head))); const double l = an_blen(q); cy[c].o = an_mad(cy[c].o, an_mix(an_f3(q->head), an_f3(q->tail), .5), l); k[c] += l; }
@@ -56,7 +57,7 @@ static int an_finish(AnBody *b, AnPlan *pl, AnWork *w, char *err, size_t cap) {
             if (vm[key] < 0) {
                 if (nv >= n * 3) { if (!an_mgrow(m, nv + 4096, nt)) goto end; }
                 const float *r = AN_RECT[tc[i]]; vm[key] = nv; an_to3(m->pos + 3 * nv, v[a]); m->uv[2 * nv] = (float)(r[0] + r[2] * (u[k] + wrap) / 1.5); m->uv[2 * nv + 1] = (float)(1 - (r[1] + r[3] * h[k]));
-                uint16_t idx[AN_MAXPRIM]; AnV q = v[a]; q.x = fabs(q.x); const int np = an_pick(&pl->f, q, .012, idx); AnV gr = an_unit(an_grad(&pl->f, q, idx, np, .0012)); if (v[a].x < 0) gr.x = -gr.x; an_to3(m->nrm + 3 * nv, gr);
+                uint16_t idx[AN_MAXPRIM]; AnV q = v[a]; q.x = fabs(q.x); const int np = an_pick(&pl->f, q, .012, idx); AnV gr = an_unit(an_grad(&pl->f, q, idx, np, .0012)); if (v[a].x < 0) gr.x = -gr.x; { const AnV mn = an_unit(fn[a]); if (an_dot(mn, gr) < .4) gr = mn; /* fundo de fresta: a normal do campo troca de lado */ } an_to3(m->nrm + 3 * nv, gr);
                 memcpy(m->joint + 4 * nv, J + 4 * a, 8); memcpy(m->weight + 4 * nv, O + 4 * a, 16); const int own = J[4 * a]; m->fat[nv] = (float)pl->fatat(pl->ctx, q, own); m->col[4 * nv + 3] = 255; pl->color(pl->ctx, q, gr, own, m->col + 4 * nv); for (int c1 = 0; c1 < 3; c1++) m->col[4 * nv + c1] = an_linear(m->col[4 * nv + c1]); nv++;
             }
             m->idx[3 * i + k] = (uint32_t)vm[key];
@@ -67,7 +68,7 @@ static int an_finish(AnBody *b, AnPlan *pl, AnWork *w, char *err, size_t cap) {
     for (int i = 0; i < pl->neye && ok; i++) ok = an_addeye(b, pl->eye[i].c, pl->eye[i].r, pl->eye[i].front, pl->eye[i].bone, pl->eye[i].iris, pl->eye[i].ir, pl->eye[i].slit);
 end:
     if (!ok) snprintf(err, cap, "out of memory while skinning");
-    free(mir); free(v); free(t); free(mv); free(W); free(J); free(O); free(vm); free(tc); an_gfree(&g); return ok;
+    free(mir); free(v); free(t); free(mv); free(W); free(J); free(O); free(vm); free(tc); free(fn); an_gfree(&g); return ok;
 }
 static int an_meshit(AnBody *b, AnPlan *pl, long tris, char *err, size_t cap) {
     AnWork w = {0}; an_bounds(&pl->f);

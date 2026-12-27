@@ -215,7 +215,21 @@ static void an_relax(const AnField *f, AnWork *w, int rounds) {
         for (int i = 0; i < w->nt; i++) { const int *t = w->t[i]; const AnV a = an_tnorm(w->v, t), b = an_tnorm(s, t); if (an_dot(a, b) < .5 * an_len(a) * an_len(b)) for (int k = 0; k < 3; k++) s[t[k]] = w->v[t[k]]; }
         memcpy(w->v, s, sizeof *s * (size_t)w->nv);
     }
-    free(s); free(n);
+    /* dobras que sobraram em frestas (entre os dedos): quem toca uma face virada contra o campo vai para a media dos vizinhos */
+    AnV *g = malloc(sizeof *g * (size_t)w->nv); uint8_t *bad = malloc((size_t)w->nv);
+    if (g && bad) {
+        memset(bad, 1, (size_t)w->nv);
+        for (int r = 0; r < 24; r++) {
+            for (int i = 0; i < w->nv; i++) if (bad[i]) { const int m = an_pick(f, w->v[i], .012, idx); g[i] = an_unit(an_grad(f, w->v[i], idx, m, .0012)); }
+            memset(bad, 0, (size_t)w->nv); int left = 0;
+            for (int i = 0; i < w->nt; i++) { const int *t = w->t[i]; if (an_dot(an_tnorm(w->v, t), an_add(g[t[0]], an_add(g[t[1]], g[t[2]]))) < 0) { bad[t[0]] = bad[t[1]] = bad[t[2]] = 1; left++; } }
+            if (!left) break;
+            for (int i = 0; i < w->nv; i++) { s[i] = an_v(0, 0, 0); n[i] = 0; }
+            for (int i = 0; i < w->nt; i++) for (int k = 0; k < 3; k++) { const int a = w->t[i][k]; if (!bad[a]) continue; s[a] = an_add(s[a], an_add(w->v[w->t[i][(k + 1) % 3]], w->v[w->t[i][(k + 2) % 3]])); n[a] += 2; }
+            for (int i = 0; i < w->nv; i++) if (bad[i] && n[i]) { w->v[i] = an_mix(w->v[i], an_mul(s[i], 1. / n[i]), .6); if (w->sym[i]) w->v[i].x = 0; else if (w->v[i].x < 2e-4) w->v[i].x = 2e-4; }
+        }
+    }
+    free(g); free(bad); free(s); free(n);
 }
 /* volume, centro de massa e volume por osso, contando a ocupacao suave da grade; o lado direito vem por simetria de quem chama */
 static double an_volume(const AnField *f, AnV lo, AnV hi, double h, double *bv, AnV *bc, int nb) {
