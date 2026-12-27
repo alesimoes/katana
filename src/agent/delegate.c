@@ -74,6 +74,7 @@ static void tool_delegate(const char *js, const char *end, char *out, size_t cap
             lg = forward(m, t, pos++, 1);
         }
         rounds++;
+        if (reply.p) key_scrub(reply.p, reply.n);
         const char *rp = reply.p ? reply.p : "";
         const char *scan = dl_after_think(rp);      /* depois do fecho do raciocinio que o template usa */
         scan = scan ? scan : rp;

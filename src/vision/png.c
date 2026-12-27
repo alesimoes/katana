@@ -20,7 +20,8 @@ static int im_dims_ok(uint64_t w, uint64_t h, char *err, size_t cap) {
 static uint8_t im_white(int c, int a) { return (uint8_t)((c * a + 255 * (255 - a) + 127) / 255); }
 
 /* ---- inflate: codigo de Huffman canonico por contagem (sem tabela grande), saida com tamanho exato conhecido ---- */
-typedef struct { const uint8_t *p, *end; uint64_t bits; int n, over; uint8_t *out; size_t pos, cap; } Infl;
+/* grow: 0 = saida de tamanho fixo (imagens); senao, ate quanto a saida pode crescer com realloc (compute/deflate.c) */
+typedef struct { const uint8_t *p, *end; uint64_t bits; int n, over; uint8_t *out; size_t pos, cap, grow; } Infl;
 typedef struct { uint16_t count[16], sym[288]; uint16_t fast[512]; } InfHuff;      /* fast: 9 bits -> (simbolo << 4 | tamanho), 0 = longo */
 
 static void inf_fill(Infl *z) {
@@ -72,6 +73,14 @@ static int inf_sym(Infl *z, const InfHuff *h) {
     }
     return -1;
 }
+static int inf_room(Infl *z, size_t k) {      /* cabem mais k bytes na saida? */
+    if (k <= z->cap - z->pos) return 1;
+    if (z->pos + k > z->grow) return 0;
+    size_t c = z->cap * 2 + 65536; if (c > z->grow) c = z->grow;
+    uint8_t *q = realloc(z->out, c); if (!q) return 0;
+    z->out = q; z->cap = c;
+    return 1;
+}
 static int inf_codes(Infl *z, const InfHuff *L, const InfHuff *D) {
     static const uint16_t lb[29] = {3,4,5,6,7,8,9,10,11,13,15,17,19,23,27,31,35,43,51,59,67,83,99,115,131,163,195,227,258};
     static const uint8_t le[29] = {0,0,0,0,0,0,0,0,1,1,1,1,2,2,2,2,3,3,3,3,4,4,4,4,5,5,5,5,0};
@@ -80,7 +89,7 @@ static int inf_codes(Infl *z, const InfHuff *L, const InfHuff *D) {
     for (;;) {
         int s = inf_sym(z, L);
         if (s < 0 || z->over > 16) return 0;
-        if (s < 256) { if (z->pos >= z->cap) return 0; z->out[z->pos++] = (uint8_t)s; continue; }
+        if (s < 256) { if (z->pos >= z->cap && !inf_room(z, 1)) return 0; z->out[z->pos++] = (uint8_t)s; continue; }
         if (s == 256) return 1;
         s -= 257;
         if (s >= 29) return 0;
@@ -88,17 +97,16 @@ static int inf_codes(Infl *z, const InfHuff *L, const InfHuff *D) {
         const int d = inf_sym(z, D);
         if (d < 0 || d >= 30) return 0;
         const size_t dist = db[d] + inf_bits(z, de[d]);
-        if (dist > z->pos || len > z->cap - z->pos) return 0;
+        if (dist > z->pos || !inf_room(z, len)) return 0;
         uint8_t *o = z->out + z->pos;
         for (size_t i = 0; i < len; i++) o[i] = o[i - dist];
         z->pos += len;
     }
 }
 static int im_lax;      /* so o teste de arquivos estragados: ignora as somas, para os estragos chegarem mais fundo */
-/* descomprime um fluxo zlib em exatamente cap bytes */
-static int zlib_inflate(const uint8_t *in, size_t n, uint8_t *out, size_t cap) {
-    if (n < 6 || (in[0] & 15) != 8 || (in[0] >> 4) > 7 || ((in[0] << 8 | in[1]) % 31) || (in[1] & 32)) return 0;
-    Infl z = { in + 2, in + n, 0, 0, 0, out, 0, cap };
+/* o fluxo deflate (RFC 1951) ate o bloco final; 1 = certo */
+static int inf_stream(Infl *zp) {
+    Infl z = *zp;
     InfHuff *L = xalloc(2, sizeof(InfHuff)), *D = L + 1;
     int last = 0, ok = 1;
     while (ok && !last) {
@@ -109,7 +117,7 @@ static int zlib_inflate(const uint8_t *in, size_t n, uint8_t *out, size_t cap) {
         if (t == 0) {
             inf_bits(&z, z.n & 7);
             const unsigned a = inf_bits(&z, 16), b = inf_bits(&z, 16);
-            if ((a ^ b) != 0xFFFF || a > cap - z.pos) { ok = 0; break; }
+            if ((a ^ b) != 0xFFFF || !inf_room(&z, a)) { ok = 0; break; }
             for (unsigned i = 0; i < a && z.over <= 16; i++) z.out[z.pos++] = (uint8_t)inf_bits(&z, 8);
             ok = z.over <= 16;
         } else if (t == 1) {
@@ -148,7 +156,14 @@ static int zlib_inflate(const uint8_t *in, size_t n, uint8_t *out, size_t cap) {
         } else ok = 0;
     }
     free(L);
-    if (!ok || z.pos != cap) return 0;
+    *zp = z;
+    return ok;
+}
+/* descomprime um fluxo zlib em exatamente cap bytes */
+static int zlib_inflate(const uint8_t *in, size_t n, uint8_t *out, size_t cap) {
+    if (n < 6 || (in[0] & 15) != 8 || (in[0] >> 4) > 7 || ((in[0] << 8 | in[1]) % 31) || (in[1] & 32)) return 0;
+    Infl z = { in + 2, in + n, 0, 0, 0, out, 0, cap, 0 };
+    if (!inf_stream(&z) || z.pos != cap) return 0;
     /* Adler-32: os 4 bytes depois do fluxo (sobram bits inteiros no acumulador) */
     inf_bits(&z, z.n & 7);
     uint32_t a = 1, b = 0, want = 0;

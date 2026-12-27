@@ -198,6 +198,7 @@ static const FlowTool FL_TOOL[] = {
     {"ToolSearch",           FE_NONE,       FE_NONE,         0,           "neutral: loads a declaration; never a step of a flow"},
     {"Skill",                FE_PLAN,       FE_FAIL,         FL_PLAN,     "plan flow: the skill's steps become the plan"},
     {"ReportFindings",       FE_FINDINGS,   FE_FAIL,         0,           "review flow: the confirmed findings"},
+    {"Crypto",               FE_OK,         FE_FAIL,         0,           "neutral: one computed answer or one new file"},
     {"Render",               FE_RENDER_OK,  FE_RENDER_ERR,   FL_IMAGE,    "image flow: the picture"},
 };
 #define FL_NTOOL ((int)(sizeof FL_TOOL / sizeof FL_TOOL[0]))

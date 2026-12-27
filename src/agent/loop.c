@@ -927,6 +927,7 @@ static int agent(Model *m, int max_tokens, float temp) {
             if (getenv("KATANA_UI")) { printf("\x01" "TOKENS %d %d\n", pos, c->ctx); fflush(stdout); }
             {
                 Buf ab = {0};
+                if (reply.p) key_scrub(reply.p, reply.n);      /* chave escrita numa chamada de Crypto nao chega ao historico nem a sessao */
                 if (!g4) buf_str(&ab, think_pre());
                 if (reply.p) buf_add(&ab, reply.p, reply.n);
                 ah_push(&hist, 'a', ab.p ? ab.p : "", ab.n);
