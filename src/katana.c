@@ -22,9 +22,9 @@
 #include "engine/vk_qnspec.c"          /* qwen35moe: passada de K posicoes */
 #include "engine/vk_gemma4.c"          /* gemma4 em Vulkan (hibrido) */
 #include "engine/vk_qwen35d.c"         /* qwen35 denso no modo hibrido: prompt em lote com os produtos na GPU */
-#include "engine/gpu_suspend.c"         /* gpu_suspend/gpu_resume: solta a VRAM do qwen35moe e a recompoe (Render do agente) */
 #include "engine/mm_n.c"               /* produtos em lote na CPU (mm_n) e seus nucleos: Q4_K/Q5_K/Q6_K, poucos bits, BF16 */
 #include "engine/qwen4exp.c"           /* qwen4exp na CPU: 4 ramos residuais, atencao esparsa, n-gramas no disco */
+#include "engine/gpu_suspend.c"        /* gpu_suspend/gpu_resume: solta a VRAM do qwen35moe ou do qwen4exp e a recompoe (Render do agente) */
 #include "engine/sampler.c"            /* amostrador: min-p, penalidades, typical-p, mirostat v2, DRY, logit_bias, seed (katana samplertest) */
 #include "engine/forward.c"            /* camadas na CPU em lote, forward, amostragem, decodificacao especulativa, generate */
 #include "engine/granite.c"            /* granitehybrid: Mamba-2 (SSD) intercalado com atencao, MoE em toda camada */
