@@ -1393,6 +1393,7 @@ static void main_usage(FILE *f) {
         "Uso:\n"
         "  katana [opcoes] [\"mensagem\"]   console do agente na pasta atual (katana --help; docs/console.md); katana -p \"pedido\" e o modo headless\n"
         "  katana install | uninstall     coloca o comando katana no PATH; katana adopt traz a configuracao de outro projeto\n"
+        "  katana targets [show ALVO | new c|rust PASTA | try [ALVO] | ci | inspect ARQ]   compilar C e Rust para Linux, Windows, macOS, Android e iOS\n"
         "  katana info <modelo.gguf>\n"
         "  katana selftest <modelo.gguf>\n"
         "  katana toktest <modelo.gguf> <casos.hex> [--chat]   ids do tokenizador (ou do formato de conversa) de cada caso\n"

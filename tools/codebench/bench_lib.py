@@ -2,6 +2,13 @@
 import os, shutil, socket, subprocess, sys, tempfile, time, urllib.request
 
 
+def need(*programs):
+    """a tarefa so roda onde estes programas existem (compiladores): sem um deles o setup falha e a tarefa sai como skipped"""
+    miss = [p for p in programs if not shutil.which(p)]
+    if miss:
+        raise RuntimeError("not installed: " + ", ".join(miss))
+
+
 def free_port():
     s = socket.socket()
     s.bind(("127.0.0.1", 0))

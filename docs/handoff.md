@@ -5,6 +5,13 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-27, C and Rust programs for other systems)
+
+`katana targets`, the `Targets` tool, five `build-*` skills, compile and link hints, Rust fixes in the code index and four
+codebench tasks: `docs/targets.md`, which also lists what was never run. Open, all for lack of the tools on this machine:
+the Rust template and the reference solutions of `rust-borrow-stock` and `rust-logstats` were never compiled; Windows, macOS
+and iOS builds were never made; the APK was not run on a device; `katana targets` is not available in katana for Windows.
+
 ## Update (2026-12-27, API and agent sessions; distribution checks; compiled, no real model run)
 
 - `/v1/chat/completions`: the whole conversation (tools, history, results) goes through the model's template

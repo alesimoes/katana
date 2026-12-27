@@ -1039,6 +1039,7 @@ static int run_main(int argc, char **argv) {
     }
     if (argc >= 2 && strcmp(argv[1], "mcp") == 0) return mcp_cli(argc - 2, argv + 2);
     if (argc >= 2 && strcmp(argv[1], "skill") == 0) return skill_cli(argc - 2, argv + 2);
+    if (argc >= 2 && strcmp(argv[1], "targets") == 0) return targets_cli(argc - 2, argv + 2);      /* o que da para compilar aqui, por sistema (docs/targets.md) */
     if (argc >= 2 && strcmp(argv[1], "init") == 0) return init_cli(argc - 2, argv + 2);
     if (argc >= 2 && strcmp(argv[1], "brief") == 0) return brief_cli(argc - 2, argv + 2);
     if (argc >= 2 && strcmp(argv[1], "memory") == 0) return memory_cli(argc - 2, argv + 2);

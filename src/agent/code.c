@@ -1,6 +1,8 @@
 /* ---------- camada de codigo: verificacao de sintaxe depois de gravar ----------
  * Depois de Write e Edit o motor confere a sintaxe do arquivo (python, shell, json, javascript, php, ruby) e junta o
  * resultado ao retorno da ferramenta: o modelo ve o erro na hora, sem gastar uma rodada para descobrir. */
+static int diag_which(const char *name, char *full, size_t cap);              /* agent/diagnose.c */
+static void rs_struct_check(const char *path, char *out, size_t cap);         /* coder/symedit.c */
 static int g_in_sub;            /* 1 dentro de um subagente (delegate.c) */
 
 /* confere a sintaxe do arquivo gravado e junta o resultado em out. partial: gravacao com append (podem faltar partes).
@@ -22,6 +24,11 @@ static void code_check(const char *path, int partial, char *out, size_t cap) {
     else if (strcmp(ext, ".js") == 0 || strcmp(ext, ".mjs") == 0 || strcmp(ext, ".cjs") == 0) snprintf(cmd, sizeof cmd, "timeout 10 node --check %s 2>&1", q);
     else if (strcmp(ext, ".php") == 0) snprintf(cmd, sizeof cmd, "timeout 10 php -l %s 2>&1", q);
     else if (strcmp(ext, ".rb") == 0) snprintf(cmd, sizeof cmd, "timeout 10 ruby -c %s 2>&1", q);
+    else if (strcmp(ext, ".rs") == 0) {      /* o rustfmt le um arquivo pela entrada padrao sem seguir os mod; sem ele, so o balanceamento */
+        char rf[1300], qr[1400];
+        if (!diag_which("rustfmt", rf, sizeof rf) || !shq(rf, qr, sizeof qr)) { rs_struct_check(path, out, cap); return; }
+        snprintf(cmd, sizeof cmd, "timeout 10 %s --edition 2021 < %s 2>&1 >/dev/null", qr, q);
+    }
     else return;
     int rc = 0;
     size_t n = 0;

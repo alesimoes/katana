@@ -1,0 +1,15 @@
+[package]
+name = "@NAME@"
+version = "0.1.0"
+edition = "2021"
+
+[lib]
+name = "platform"
+# rlib: used by main.rs and the tests; staticlib: linked by the Android and iOS shells
+crate-type = ["rlib", "staticlib"]
+
+[[bin]]
+name = "@NAME@"
+path = "src/main.rs"
+
+[dependencies]

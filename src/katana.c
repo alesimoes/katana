@@ -65,6 +65,7 @@
 #include "agent/sudo.c"                /* sudo: pedido de senha (terminal ou modal), arquivos como root */
 #include "agent/jobs.c"                /* comandos em segundo plano (Bash em segundo plano) */
 #include "agent/diagnose.c"            /* dica de proximo passo quando um comando falha */
+#include "agent/diagcc.c"              /* dicas para erros de compilacao e de ligacao de C e Rust */
 #include "agent/howto.c"               /* receitas de uso das ferramentas (Skill) */
 #include "agent/terminal.c"            /* execucao do Bash e shell root persistente (pty) */
 #include "agent/locate.c"              /* navegacao no computador: caminho citado que nao existe, nota de lugar */
@@ -108,6 +109,7 @@
 #include "tools/notify.c"                /* PushNotification, SendUserFile, EndConversation */
 #include "tools/mcpres.c"                /* ListMcpResourcesTool, ReadMcpResourceTool, WaitForMcpServers */
 #include "tools/toolsearch.c"            /* ToolSearch */
+#include "tools/skillpack.c"             /* skills embutidas: compilar para cada sistema */
 #include "tools/skill.c"                 /* Skill */
 #include "tools/reportfindings.c"        /* ReportFindings */
 #include "tools/messages.c"              /* SendMessage, ListAgents, SubagentHandback */
@@ -119,6 +121,7 @@
 #include "compute/algo_run.c"          /* ferramenta RunAlgorithm */
 #include "hw/hwdetect.c"               /* hardware desta maquina: CPUID/hwcaps, nucleos, caches, NUMA, GPUs e limites pelo Vulkan */
 #include "tools/hardware.c"            /* Hardware: a maquina, notas por arquitetura e kernels de exemplo (docs/hardware.md) */
+#include "tools/targets.c"               /* Targets e katana targets: C e Rust para Linux, Windows, macOS, Android e iOS */
 #include "tools/table.c"               /* tabela, despacho e katana tool */
 #include "agent/brief.c"               /* formato brief do KATANA.md: lint, never/ask impostos, nota de fim de pedido */
 #include "agent/docsel.c"              /* o motor escolhe, nos .md do projeto, os trechos que importam para o pedido */

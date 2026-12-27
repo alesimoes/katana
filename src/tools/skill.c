@@ -1,7 +1,7 @@
 /* ---------- ferramenta Skill ----------
  * Uma skill e uma pasta com SKILL.md (cabecalho opcional entre linhas "---" com name e description, depois as instrucoes).
  * Busca, em ordem: <pasta de trabalho>/.katana/skills, <pasta>/.config/katana/skills, ~/.katana/skills, ~/.config/katana/skills;
- * depois as receitas embutidas (tool_howto), com o nome do assunto. */
+ * depois as embutidas: as do skillpack.c (com passos) e as receitas (tool_howto), com o nome do assunto. */
 
 static const char CT_SKILL_DESC[] =
     "Load a named set of instructions (a skill) and follow it. Skills live in .katana/skills/<name>/SKILL.md or "
@@ -102,6 +102,15 @@ static void sk_list(char *out, size_t cap, const char *why) {
             o += (size_t)w;
         }
         closedir(d);
+    }
+    for (int i = 0; i < SK_NBUILD; i++) {
+        char nm[100], ds[300]; int dup = 0;
+        for (int k = 0; k < ns; k++) if (strcmp(seen[k], SK_BUILD[i].name) == 0) dup = 1;
+        if (dup) continue;
+        sk_front(SK_BUILD[i].md, nm, sizeof nm, ds, sizeof ds);
+        const int w = snprintf(out + o, cap - o, "- %s: %s (built-in)\n", SK_BUILD[i].name, ds);
+        if (w < 0 || (size_t)w >= cap - o) return;
+        o += (size_t)w;
     }
     for (int i = 0; i < SK_NBUILTIN; i++) {
         const int w = snprintf(out + o, cap - o, "- %s: built-in recipe (how to use the %s tools)\n", SK_BUILTIN[i], SK_BUILTIN[i]);
@@ -331,6 +340,8 @@ static void ct_skill(const char *js, const char *end, char *out, size_t cap) {
         snprintf(path, sizeof path, "%s/SKILL.md", base);
         txt = sk_slurp(path);
     }
+    int packed = 0;
+    if (!txt && sk_pack(name)) { txt = strdup(sk_pack(name)); snprintf(base, sizeof base, "built-in"); packed = 1; }
     McpB b = {0};
     char hd[1500];
     if (txt) {
@@ -360,7 +371,7 @@ static void ct_skill(const char *js, const char *end, char *out, size_t cap) {
         } else { mcp_bputs(&b, "\n"); mcp_bputs(&b, body); }
         free(ab);
         free(txt);
-        { int nf = 0; sk_extra_files(base, "", 0, &b, &nf); }
+        if (!packed) { int nf = 0; sk_extra_files(base, "", 0, &b, &nf); }
     } else {
         int bi = -1;
         for (int i = 0; i < SK_NBUILTIN; i++) if (strcmp(SK_BUILTIN[i], name) == 0) bi = i;
