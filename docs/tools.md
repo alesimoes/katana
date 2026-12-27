@@ -85,7 +85,8 @@ Not measured, not done:
 - Run end to end in the agent loop without a model (`tools/tooltest/e2e.sh`: tiny model plus a scripted teacher
   program): delivery of scheduled prompts and session mail, `SubagentHandback` inside a sub-agent (its text comes from
   the `KATANA_TEST_SUB_OUTPUT` hook), `SendMessage` continuing a sub-agent, `LSP` against a fake server,
-  `EndConversation`. `LSP` against a real clangd: `tools/tooltest/lsp.sh`. Not exercised: `PowerShell` with a real `pwsh`.
+  `EndConversation`. `tools/tooltest/lsp.sh` also tries a real clangd: symbols and diagnostics pass, `goToDefinition` returned
+  nothing on 2026-12-27 (not investigated). Not exercised: `PowerShell` with a real `pwsh`.
 - `EndConversation` stops the turn: later calls of the same turn do not run, nothing more is generated, and it is
   refused inside a sub-agent. The interface gets `END <reason>`; a turn the agent starts by itself (scheduled prompt,
   session mail) is announced with `WAKE <origin><TAB><text>`.
