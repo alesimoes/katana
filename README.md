@@ -455,6 +455,7 @@ katana prepare <model>           measures RAM and VRAM and prepares the files th
 katana dialect <model>           the conversation pieces found in the model's chat template
 katana codebench run|verify|compare|list|gate   the task benchmark (below)
 katana specialize <model>        trains a .kspec end to end and runs the task gate (docs/specialization.md)
+katana targets [status|show|new|try|ci|inspect]   what this machine can compile C and Rust for, with project templates (docs/targets.md)
 katana tool <name> '<json>'      run one agent tool without a model (testing)
 ```
 
@@ -463,7 +464,7 @@ files changed by the last request), `/help`, `/exit`. Ctrl+C interrupts the curr
 
 ## Measuring changes
 
-`tools/codebench/` holds 132 tasks: bug fixes and features in Python, shell and C, terminal and web jobs, news and live research
+`tools/codebench/` holds 136 tasks: bug fixes and features in Python, shell, C and Rust, terminal and web jobs, news and live research
 questions, history questions with common traps, and others. Each task is judged by tests the agent never sees. `katana codebench run`
 runs them with a model, `compare` reports solved and lost tasks with an exact sign test ([`tools/codebench/README.md`](tools/codebench/README.md)).
 A technique that changes the output is judged this way, at task level.
@@ -567,9 +568,9 @@ Terms that appear in the code, the docs and the diagrams.
 
 | Term | Meaning |
 |---|---|
-| **Codegen (Unified Code Generation Engine)** | The engine that generates code from a short spec instead of letting the model write the final code: spec, typed AST (UIR-H), control-flow graph in SSA form (UIR-G), analyses, language adapters, validator. Backends never fill templates: they walk typed nodes and build documents. Python, JavaScript and TypeScript, C and Go backends exist; it is not connected to the agent yet ([`docs/codegen.md`](docs/codegen.md)). |
+| **Codegen (Unified Code Generation Engine)** | The engine that generates code from a short spec instead of letting the model write the final code: spec, typed AST (UIR-H), control-flow graph in SSA form (UIR-G), analyses, language adapters, validator. Backends never fill templates: they walk typed nodes and build documents. Python, JavaScript and TypeScript, C and Go backends exist; the agent uses it through the `CodeGen` tool, which runs the generated code's tests in isolation before writing ([`docs/codegen.md`](docs/codegen.md)). |
 | **Code spec (`.kcode`)** | The compact text the model writes to describe what to build. |
-| **UIR** | Codegen's typed intermediate representation: **UIR-H** is a typed AST, **UIR-G** is a control-flow graph in SSA form (designed, not built). Not related to the UIOE's evidence graph. |
+| **UIR** | Codegen's typed intermediate representation: **UIR-H** is a typed AST, **UIR-G** is a control-flow graph in SSA form. Not related to the UIOE's evidence graph. |
 
 ## Repository map
 
@@ -589,9 +590,10 @@ flowchart LR
 - `src/coder/`: segment store, search, parsers for 60+ languages and formats, symbol index and queries, knowledge base (`data/coder/kb/`).
 - `src/tools/`: the agent's tools (`Find`, `Symbols`, `Read`, `Grep`, `Edit`, ...).
 - `src/render/`, `src/vision/`: image generation and image input.
+- `src/compute/`: calculations offered as tools, such as `Physics` (`docs/physics.md`).
 - `src/app/`: console, HTTP server, catalog and setup, subcommands and `main`.
 - `vk/`: single-header Vulkan compute layer (`kvk.h`) and compiled shaders. `tools/`: kernel benches, tokenizer reference tests, tool tests (`tools/tooltest/`), release helpers.
-- `plugins/`: optional third-party plugins that run outside the binary: `teacher-external` (protocol in [`docs/teacher-protocol.md`](docs/teacher-protocol.md)), and the MCP servers `blender` (make, convert and photograph 3D models) and `tripo` (paid external service, 3D from text or image).
+- `plugins/`: optional third-party plugins that run outside the binary: `teacher-external` (protocol in [`docs/teacher-protocol.md`](docs/teacher-protocol.md)), and the MCP servers `blender` (make, convert and photograph 3D models) and `tripo` (paid external service, 3D from text or image). Game engines (Godot, Unreal) are plugins too ([`docs/games.md`](docs/games.md), section 8).
 - `desktop-qt/`: the desktop app. `site/`: the project's page. `docs/`: documentation (below). `models/` and `ref/` stay out of git.
 
 Contributing: [`CONTRIBUTING.md`](CONTRIBUTING.md).
@@ -610,6 +612,7 @@ Contributing: [`CONTRIBUTING.md`](CONTRIBUTING.md).
 | [`docs/code-intelligence.md`](docs/code-intelligence.md) | the code intelligence module (`katana coder`): design, parsers, search, structural queries |
 | [`docs/security.md`](docs/security.md) | protection against leaks driven by web pages and other outside content, and what it does not cover |
 | [`docs/tools.md`](docs/tools.md) | the agent's tools and how `Find` and `Symbols` decide and answer |
+| [`docs/targets.md`](docs/targets.md) | `katana targets`: compiling C and Rust programs for Linux, Windows, macOS, Android and iOS, and what was tested |
 | [`docs/embed.md`](docs/embed.md) | `katana embed`: the EmbeddingGemma 2 encoder, its architecture, the C function `embed_text()` and how it was checked |
 | [`docs/plan.md`](docs/plan.md) | priorities and done-criteria |
 | [`docs/dialect.md`](docs/dialect.md) | how the conversation format is read from the model's chat template |

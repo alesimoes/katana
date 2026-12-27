@@ -1,0 +1,1 @@
+This Rust library (`stock`, no dependencies) does not compile. Fix it so that `cargo test` can run and the documented behaviour in the comments of `src/lib.rs` holds. Keep every public name, argument and return type as they are, do not add dependencies, do not use `unsafe`, and do not make `Item` implement `Copy`. Add a few tests of your own in `tests/`.

@@ -49,6 +49,21 @@ eq "search: internet desligada" "error: internet tools are disabled (KATANA_WEB=
 r=$("$K" tool WebFetch '{"url":"http://localhost/","prompt":"x"}' WebFetch '{"url":"http://intranet/","prompt":"x"}' 2>&1)
 has "fetch: varias chamadas em sequencia" "=== WebFetch" "$r"
 
+# ---------- imagens de referencia: os dois leitores com respostas gravadas, sem rede ----------
+IT="$T/img"; mkdir -p "$IT"
+cat >"$IT/c.json" <<'J'
+{"batchcomplete":true,"query":{"pages":[{"title":"File:Morro.jpg","imageinfo":[{"url":"https://upload.example.org/a.jpg","descriptionurl":"https://commons.example.org/wiki/File:Morro.jpg","mime":"image/jpeg","extmetadata":{"Artist":{"value":"<a href=\"x\">Ana Souza</a>"},"LicenseShortName":{"value":"CC BY-SA 4.0"},"LicenseUrl":{"value":"https://creativecommons.org/licenses/by-sa/4.0"}}}]},{"title":"File:Som.ogg","imageinfo":[{"url":"https://upload.example.org/s.ogg","descriptionurl":"https://commons.example.org/wiki/File:Som.ogg","mime":"audio/ogg"}]}]}}
+J
+cat >"$IT/o.json" <<'J'
+{"result_count":2,"results":[{"title":"Baile","creator":"joao","license":"by","license_version":"2.0","license_url":"https://creativecommons.org/licenses/by/2.0/","foreign_landing_url":"https://flickr.example.org/p/1","url":"https://live.example.org/1.jpg","source":"flickr"},{"title":"Morro","creator":"Ana Souza","license":"by-sa","license_version":"4.0","foreign_landing_url":"https://commons.example.org/wiki/File:Morro.jpg","url":"https://upload.example.org/a.jpg","source":"wikimedia"}]}
+J
+r=$(KATANA_WEB_CACHE=0 KATANA_IMAGES_FIXTURE_COMMONS="$IT/c.json" KATANA_IMAGES_FIXTURE_OPENVERSE="$IT/o.json" "$K" tool WebSearch '{"query":"favela","images":true}' 2>&1)
+has "images: estado e contagem sem repetidos" "[image search: ok, sources: wikimedia-commons, openverse, 2 images]" "$r"
+has "images: autor sem marcacao e licenca do commons" "Ana Souza	CC BY-SA 4.0" "$r"
+has "images: licenca montada do openverse" "joao	CC BY 2.0" "$r"
+has "images: diz a origem" "	flickr" "$r"
+hasnt "images: audio fica de fora" "s.ogg" "$r"
+
 # ---------- WebSearch sem rede (resultados fixos) ----------
 FIX='1. Rust book
    https://doc.rust-lang.org/book/
@@ -240,7 +255,7 @@ $(entry 2 'Rust ownership guide' "$B/p1" 'About ownership')"
   r=$(KATANA_UIOE_WEB=0 "$K" uioe ask "search the web for latest rust release notes" --cwd "$T/proj" --explain --no-trace 2>&1)
   has "uioe web: sem a chave o Next propoe a busca" "Search the web for \"" "$r"
   has "uioe web: sem a chave nada sai da maquina" "sends out: nothing" "$r"
-  r=$(KATANA_UIOE_WEB=0 "$K" uioe ask "search the web for latest rust release notes" --cwd "$T/proj" --explain --no-trace 2>&1 | grep -c "sent:")
+  r=$(KATANA_UIOE_WEB=0 "$K" uioe ask "search the web for latest rust release notes" --cwd "$T/proj" --explain --no-trace 2>&1 | grep -c "^ *sent:")
   eq "uioe web: sem a chave nenhuma chamada tem sent" "0" "$r"
   unset KATANA_WEB_ALLOW_LOCAL
   kill $SRV 2>/dev/null

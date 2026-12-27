@@ -65,6 +65,7 @@
 #include "agent/sudo.c"                /* sudo: pedido de senha (terminal ou modal), arquivos como root */
 #include "agent/jobs.c"                /* comandos em segundo plano (Bash em segundo plano) */
 #include "agent/diagnose.c"            /* dica de proximo passo quando um comando falha */
+#include "agent/diagcc.c"              /* dicas para erros de compilacao e de ligacao de C e Rust */
 #include "agent/howto.c"               /* receitas de uso das ferramentas (Skill) */
 #include "agent/terminal.c"            /* execucao do Bash e shell root persistente (pty) */
 #include "agent/locate.c"              /* navegacao no computador: caminho citado que nao existe, nota de lugar */
@@ -106,8 +107,29 @@
 #include "tools/lsp.c"                   /* LSP */
 #include "tools/schedule.c"              /* CronCreate, CronDelete, CronList, ScheduleWakeup */
 #include "tools/notify.c"                /* PushNotification, SendUserFile, EndConversation */
+/* autenticacao e autorizacao (docs/auth.md); o binario usa parte destas funcoes, as outras tem teste em tools/authtest */
+#ifndef _WIN32
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+#include "auth/prim.c"                 /* auth: primitivas (interface isolada ate src/compute/) */
+#include "auth/text.c"                 /* auth: base64url, base32, base58, JSON estrito */
+#include "auth/otp.c"                  /* auth: HOTP, TOTP */
+#include "auth/password.c"             /* auth: guarda e regra de senha */
+#include "auth/jwt.c"                  /* auth: JWS, JWT, JWK */
+#include "auth/session.c"              /* auth: sessoes, CSRF, revogacao, anel de chaves */
+#include "auth/oauth.c"                /* auth: OAuth 2.1, OIDC, DPoP */
+#include "auth/x509.c"                 /* auth: certificados, cadeia, TLS mutuo */
+#include "auth/webauthn.c"             /* auth: passkeys */
+#include "auth/token.c"                /* auth: macaroon, DID, credenciais verificaveis, SD-JWT */
+#include "auth/threshold.c"            /* auth: derivacao hierarquica, Shamir, DKG, FROST, OPRF */
+#include "auth/opaque.c"               /* auth: OPAQUE */
+#include "auth/policy.c"               /* auth: papeis, atributos, relacoes, confianca zero */
+#pragma GCC diagnostic pop
+#endif
+#include "tools/auth.c"                /* AuthRef, AuthCheck, katana auth */
 #include "tools/mcpres.c"                /* ListMcpResourcesTool, ReadMcpResourceTool, WaitForMcpServers */
 #include "tools/toolsearch.c"            /* ToolSearch */
+#include "tools/skillpack.c"             /* skills embutidas: compilar para cada sistema */
 #include "tools/skill.c"                 /* Skill */
 #include "tools/reportfindings.c"        /* ReportFindings */
 #include "tools/messages.c"              /* SendMessage, ListAgents, SubagentHandback */
@@ -132,6 +154,56 @@
 #include "compute/funcs.c"             /* tabela das funcoes */
 #include "compute/eval.c"              /* avaliador e kc_run */
 #include "tools/calc.c"                /* ferramenta Calc */
+#include "hw/hwdetect.c"               /* hardware desta maquina: CPUID/hwcaps, nucleos, caches, NUMA, GPUs e limites pelo Vulkan */
+#include "tools/hardware.c"            /* Hardware: a maquina, notas por arquitetura e kernels de exemplo (docs/hardware.md) */
+#include "tools/targets.c"               /* Targets e katana targets: C e Rust para Linux, Windows, macOS, Android e iOS */
+#include "tools/codegen.c"               /* CodeGen: codigo a partir de uma especificacao, via coder/codegentool.c */
+#include "compute/cybase.c"            /* codificacoes e criptografia (docs/compute/crypto-classic.md): base, aleatoriedade do sistema */
+#include "compute/codec.c"             /* hex, base32/58/64/85, URL, UTF-16, punycode */
+#include "compute/deflate.c"           /* deflate, zlib, gzip, CRC, Adler */
+#include "compute/hash.c"              /* MD5, SHA-1, SHA-2, SHA-3, BLAKE2 */
+#include "compute/kdf.c"               /* HMAC, HKDF, PBKDF2, scrypt, Argon2 */
+#include "compute/aead.c"              /* AES, GCM, ChaCha20-Poly1305 */
+#include "compute/cymp.c"              /* inteiros grandes e Montgomery, so da criptografia */
+#include "compute/ecc.c"               /* P-256, P-384, P-521, secp256k1: pontos, ECDH, ECDSA, Schnorr */
+#include "compute/ed25519.c"           /* X25519 e Ed25519 */
+#include "compute/rsa.c"               /* RSA: chaves, CRT, OAEP, PSS, PKCS#1 */
+#include "compute/keyfile.c"           /* chaves em PEM */
+#include "compute/modes.c"             /* outros modos do AES, CMAC, HPKE */
+#include "compute/h2c.c"               /* hash-to-curve */
+#include "compute/classic.c"           /* cifras classicas, so para estudo */
+#include "compute/ecstudy.c"           /* corpo, pontos e coordenadas para estudo */
+#include "compute/failures.c"          /* falhas classicas demonstradas */
+#include "compute/cytest.c"            /* conferencia com os vetores oficiais */
+#include "tools/crypto.c"              /* Crypto */
+#include "compute/chain_base.c"        /* ChainLab (docs/compute/blockchain.md): bytes, hashes, 256 bits, RLP, Base58, Bech32 */
+#include "compute/chain_data.c"        /* Merkle, Patricia, cabecalho, codigos de apagamento, disponibilidade de dados */
+#include "compute/chain_verkle.c"      /* arvore Verkle didatica */
+#include "compute/chain_tx.c"          /* enderecos, transacoes UTXO e de conta, EIP-712, abstracao de conta, carteiras */
+#include "compute/chain_net.c"         /* Kademlia, boato, mempool, relogios, CRDTs */
+#include "compute/chain_cons.c"        /* prova de trabalho e de participacao, PBFT, Tendermint, HotStuff, DAG, sharding */
+#include "compute/chain_vm.c"          /* maquina virtual de contrato e demonstracoes de falhas */
+#include "compute/chain_scale.c"       /* canais, HTLC, rollups */
+#include "compute/chain_econ.c"        /* pontes, MEV, oraculo, revisao de Solidity */
+#include "compute/chain_ref.c"         /* catalogo por nivel */
+#include "compute/chain_run.c"         /* ferramenta ChainLab */
+#include "compute/chain_test.c"        /* katana chaintest */
+#include "compute/phys_core.c"         /* Physics: entrada, expressoes, algebra linear, integrador, minimizador */
+#include "compute/phys_pauli.c"        /* somas de Pauli, vetor de estado, leitura de circuitos */
+#include "compute/phys_var.c"          /* VQE e QAOA */
+#include "compute/phys_qalgo.c"        /* amplificacao e estimativa de amplitude, HHL, passeios quanticos */
+#include "compute/phys_stab.c"         /* simulacao por estabilizadores, codigos estabilizadores */
+#include "compute/phys_surface.c"      /* codigo de superficie, emparelhamento de peso minimo */
+#include "compute/phys_tn.c"           /* redes tensoriais: circuitos em MPS, DMRG */
+#include "compute/phys_many.c"         /* cadeias de spin, Hubbard, quench, Ising classico */
+#include "compute/phys_open.c"         /* equacao de Lindblad */
+#include "compute/phys_spin.c"         /* momento angular, hidrogenio */
+#include "compute/phys_pert.c"         /* perturbacao, Schrodinger 1D, tunelamento */
+#include "compute/phys_mech.c"         /* mecanica classica, EDOs */
+#include "compute/phys_em.c"           /* eletromagnetismo, optica */
+#include "compute/phys_thermo.c"       /* termodinamica, estatistica */
+#include "compute/phys_rel.c"          /* relatividade */
+#include "compute/phys_run.c"          /* ferramenta Physics e katana physics */
 #include "tools/table.c"               /* tabela, despacho e katana tool */
 #include "agent/brief.c"               /* formato brief do KATANA.md: lint, never/ask impostos, nota de fim de pedido */
 #include "agent/docsel.c"              /* o motor escolhe, nos .md do projeto, os trechos que importam para o pedido */
@@ -158,8 +230,8 @@
 #include "coder/flow.c"              /* coder: ligacoes por chave de texto (katana coder flow) */
 #include "coder/symtool.c"           /* coder: ferramenta Symbols e Find mode=refs em cima do indice de simbolos */
 #include "coder/symedit.c"           /* coder: Edit por simbolo com validacao (scanner da familia, chamadores, LSP opcional) */
-/* codegen (docs/codegen.md): gerador de codigo a partir da especificacao (code spec). Ainda sem chamador no katana (a ferramenta de agente vem depois); o
- * pragma abaixo cobre so este bloco e evita o aviso de funcao static sem uso ate la. A ordem e a de tools/codegen/codegencli.c. */
+/* codegen (docs/codegen.md): gerador de codigo a partir da especificacao (code spec); quem chama e a ferramenta CodeGen (codegentool.c). O pragma cobre so
+ * este bloco: parte da API so e usada por tools/codegen (otimizador, cache, dumps). A ordem e a de tools/codegen/codegencli.c. */
 #define CGX_INC_KATANA 1             /* o escritor do AST incremental passa por ct_edit_symbol (symedit.c) */
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"
@@ -178,6 +250,8 @@
 #include "coder/codegenopt.c"               /* codegen: otimizador */
 #include "coder/codegendep.c"               /* codegen: grafo de dependencia e cache de codigo */
 #include "coder/codegeninc.c"               /* codegen: AST incremental */
+#include "coder/codegenrun.c"               /* codegen: executor isolado (Landlock, seccomp, limites) */
+#include "coder/codegentool.c"              /* codegen: a ferramenta CodeGen */
 #pragma GCC diagnostic pop
 #include "coder/search.c"            /* coder: busca por nome e texto (indice em secoes 0x100, canais, fusao, evidencia) */
 #include "coder/findstore.c"        /* coder: o Find unificado: candidatos do indice, indice de trechos por consulta, grafo derivado de N2/N3 (fase 7) */
@@ -188,6 +262,7 @@
 #include "uioe/state.c"
 #include "uioe/registry.c"
 #include "uioe/interpret.c"
+#include "uioe/card.c"                 /* UIOE U10: cartoes de conector externo (consultas nomeadas de um servidor MCP) */
 #include "uioe/fresh_rules.c"           /* UIOE: atualidade, detector por regras */
 #include "uioe/fresh_linear.c"          /* UIOE: atualidade, classificador linear */
 #include "uioe/fresh_embed.c"           /* UIOE: atualidade, protipos de embedding */
@@ -199,8 +274,11 @@
 #include "uioe/conn_docs.c"            /* UIOE N4: docs.search, busca hibrida em documentos (palavras, vetores, RRF) */
 #include "uioe/conn_web.c"             /* UIOE: o conector web.search sobre o roteador de fontes (agent/websrc.c) */
 #include "uioe/conn_memory.c"          /* UIOE U8: o conector memory.recall (a memoria do dono como evidencia datada) */
+#include "uioe/conn_local.c"           /* UIOE U8: session.facts, history.search, skill.match, howto.recipes */
+#include "uioe/conn_ext.c"             /* UIOE U10: a chamada de um conector externo com cartao */
 #include "uioe/conn_code.c"           /* UIOE U3: conectores de codigo (API estruturada do coder) */
 #include "uioe/pin.c"                  /* UIOE: a rota fixada antes de ler conteudo (docs/security.md) */
+#include "uioe/cache.c"                /* UIOE: memoria de resultados de conector (sessao) */
 #include "uioe/budget.c"               /* UIOE U3: prazos, disjuntor, uma chamada de conector */
 #include "uioe/pipes.c"                /* UIOE U3: pipelines por tipo de tarefa */
 #include "uioe/orch.c"                 /* UIOE U3: maquina de estados, porta G4 a G6 */
@@ -262,6 +340,21 @@ static int curriculum_main(int argc, char **argv) { (void)argc; (void)argv; fpri
 #include "app/visiontest.c"            /* katana vision: cabecalho, custo, etapas para o oraculo, fuzz dos decodificadores */
 #include "app/snaptest.c"              /* katana snaptest e snapreplay: fotos do estado recorrente */
 #include "app/toktest.c"              /* katana toktest <gguf>: auditoria do tokenizador (dourados, ida e volta, conferencias) */
+/* compute: laboratorio de criptografia avancada (katana advcrypto; docs/compute/crypto-advanced.md). Codigo de estudo, nao auditado. */
+#include "compute/adv_base.c"          /* SHA-256, HMAC, HKDF, Keccak, ChaCha20, gerador aleatorio, arnes de teste */
+#include "compute/adv_bn.c"            /* inteiros grandes, Montgomery, primos */
+#include "compute/adv_ec.c"            /* curvas de Weierstrass (P-256, BLS12-381 G1), hash para a curva, ECDSA com RFC 6979 */
+#include "compute/adv_ct.c"            /* tecnicas de tempo constante: comparacao, selecao, troca, escada de Montgomery */
+#include "compute/adv_share.c"         /* compartilhamento de segredo: Shamir, Feldman */
+#include "compute/adv_zk.c"            /* conhecimento zero: Schnorr, Chaum-Pedersen, Pedersen, intervalo, produto interno */
+#include "compute/adv_sig.c"           /* Schnorr, multiassinatura, FROST, assinaturas cegas, ECVRF */
+#include "compute/adv_pairing.c"       /* emparelhamento BLS12-381, assinaturas BLS, KZG */
+#include "compute/adv_he.c"            /* homomorfica: Paillier e um esquema de reticulado */
+#include "compute/adv_mpc.c"           /* multipartidaria: triplas de Beaver, transferencia cega, porta embaralhada, OPRF */
+#include "compute/adv_proto.c"         /* arvore de Merkle, acordo de chaves de tres DH, catraca dupla */
+#include "compute/adv_pq.c"            /* pos-quanticos de estudo: KEM de LWE, Goppa, SIDH de brinquedo */
+#include "compute/adv_attack.c"        /* criptoanalise de livro-texto sobre exemplos proprios */
+#include "compute/adv_cli.c"           /* katana advcrypto: testes, matriz, shamir, merkle */
 #include "app/main.c"                  /* toktest, subcomandos e main */
 #include "app/convert.c"               /* katana convert: checkpoint do Hugging Face (safetensors) -> GGUF */
 #include "render/sdconvert.c"           /* katana render convert: pesos do Stable Diffusion 1.5 -> GGUF (docs/render.md) */
@@ -292,4 +385,5 @@ static int curriculum_main(int argc, char **argv) { (void)argc; (void)argv; fpri
 #include "render/fxblocks.c"           /* render: ida guardada e volta dos blocos do FLUX.2 klein, passo de treino */
 #include "render/fxgen.c"              /* render: FLUX.2 klein completo, amostrador e referencias (katana render generate --engine flux) */
 #include "render/fxgrad.c"             /* render: testes de gradiente do treino (katana render flux-train selftest-grad) */
+#include "app/game.c"                  /* katana game: esqueleto, verificacao sem tela e sprites de jogos; plugins de motor de jogo (docs/games.md) */
 #include "render/fxtrain.c"            /* render: treino de LoRA do FLUX.2 klein (katana flux-train) */

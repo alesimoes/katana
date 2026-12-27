@@ -483,7 +483,7 @@ static int bk_count(const char *key) {
 static int bk_limit(const char *key) { return !strncmp(key, "the failing command ", 20) ? 12 : 8; }
 /* ferramenta que so le ou pergunta: nao muda arquivos nem o estado do projeto */
 static int loop_plan_readonly(const char *name) {
-    static const char *const ro[] = {"Read", "Grep", "Find", "Symbols", "LSP", "ToolSearch", "WebSearch", "WebFetch", "CronList", "ListAgents",
+    static const char *const ro[] = {"Read", "Grep", "Find", "Symbols", "LSP", "ToolSearch", "WebSearch", "WebFetch", "CronList", "ListAgents", "Hardware",
         "ListMcpResourcesTool", "ReadMcpResourceTool", "WaitForMcpServers", "AskUserQuestion", "Calc", NULL};
     for (int i = 0; ro[i]; i++) if (!strcmp(name, ro[i])) return 1;
     return 0;
@@ -611,7 +611,7 @@ static void ui_tool_mark(const char *name, const char *ap, const char *end) {
 #define RL_CAP 200
 static int rl_block(void) { if (g_max_turns > 0) return g_max_turns; const char *e = getenv("KATANA_ROUNDS"); const int v = e ? atoi(e) : 0; return v >= 3 ? (v > RL_CAP ? RL_CAP : v) : 40; }
 static int rl_writes(const char *name) {
-    return !strcmp(name, "Write") || !strcmp(name, "Edit") || !strcmp(name, "NotebookEdit");
+    return !strcmp(name, "Write") || !strcmp(name, "Edit") || !strcmp(name, "NotebookEdit") || !strcmp(name, "CodeGen");
 }
 
 static int ct_todo_autofinish(void);       /* src/tools/tasks.c */
@@ -812,7 +812,7 @@ static int agent(Model *m, int max_tokens, float temp) {
         if (cmd == 3) snprintf(line, sizeof line, "%s", g_ext_msg);      /* /init, /skill, /nome, /servidor:prompt: a mensagem vai ao modelo */
         else if (cmd) continue;
         if (first) ah_clear(&hist);
-        static char ureq[2000]; snprintf(ureq, sizeof ureq, "%.1999s", line);      /* o pedido como o usuario o escreveu, antes de qualquer nota: o que o UIOE interpreta */
+        static char ureq[2000]; snprintf(ureq, sizeof ureq, "%.1999s", uioe_request_tail(line));      /* o pedido como o usuario o escreveu, antes de qualquer nota: o que o UIOE interpreta */
         grd_user(line);
         vis_user_images(line, sizeof line);      /* @image(CAMINHO): as imagens da mensagem (uma ou mais) viram marcas */
         /* bloco unico de contexto (agent/reqctx.c, docs/harness.md): o que o motor sabe sobre o pedido vai depois do texto do usuario, rotulado
@@ -958,6 +958,7 @@ static int agent(Model *m, int max_tokens, float temp) {
             if (getenv("KATANA_UI")) { printf("\x01" "TOKENS %d %d\n", pos, c->ctx); fflush(stdout); }
             {
                 Buf ab = {0};
+                if (reply.p) key_scrub(reply.p, reply.n);      /* chave escrita numa chamada de Crypto nao chega ao historico nem a sessao */
                 if (!g4) buf_str(&ab, think_pre());
                 if (reply.p) buf_add(&ab, reply.p, reply.n);
                 ah_push(&hist, 'a', ab.p ? ab.p : "", ab.n);

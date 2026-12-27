@@ -257,7 +257,7 @@ static const char SRV_PAGE[] =
 "if(er.name==\"AbortError\")fim(\"interrompido\");else{bx.textContent=\"[erro: \"+er.message+\"]\";fim(\"erro\")}})}\n"
 "\n"
 "/* ---- modo agente ---- */\n"
-"var V={Bash:\"Executando comando\",Read:\"Lendo arquivo\",Write:\"Gravando arquivo\",Edit:\"Editando arquivo\",NotebookEdit:\"Editando notebook\",Glob:\"Buscando arquivos\",Grep:\"Procurando nos arquivos\",WebSearch:\"Pesquisando na web\",WebFetch:\"Abrindo página\",Agent:\"Subagente trabalhando\",TodoWrite:\"Atualizando as tarefas\",TaskCreate:\"Criando tarefa\",TaskUpdate:\"Atualizando tarefa\",TaskList:\"Listando tarefas\",Monitor:\"Acompanhando comando\",AskUserQuestion:\"Perguntando\",EnterPlanMode:\"Entrando no modo plano\",ExitPlanMode:\"Apresentando o plano\",LSP:\"Consultando o código\",PushNotification:\"Enviando notificação\",SendUserFile:\"Entregando arquivo\",ToolSearch:\"Carregando ferramenta\",Skill:\"Carregando instruções\"};\n"
+"var V={Bash:\"Executando comando\",Read:\"Lendo arquivo\",Write:\"Gravando arquivo\",Edit:\"Editando arquivo\",NotebookEdit:\"Editando notebook\",CodeGen:\"Gerando codigo\",Glob:\"Buscando arquivos\",Grep:\"Procurando nos arquivos\",WebSearch:\"Pesquisando na web\",WebFetch:\"Abrindo página\",Agent:\"Subagente trabalhando\",TodoWrite:\"Atualizando as tarefas\",TaskCreate:\"Criando tarefa\",TaskUpdate:\"Atualizando tarefa\",TaskList:\"Listando tarefas\",Monitor:\"Acompanhando comando\",AskUserQuestion:\"Perguntando\",EnterPlanMode:\"Entrando no modo plano\",ExitPlanMode:\"Apresentando o plano\",LSP:\"Consultando o código\",PushNotification:\"Enviando notificação\",SendUserFile:\"Entregando arquivo\",ToolSearch:\"Carregando ferramenta\",Skill:\"Carregando instruções\"};\n"
 "function alvo(a){var s=(a||\"\").split(\" | \")[0],i=s.indexOf(\": \");if(i>0&&i<20)s=s.slice(i+2);return s.length>90?s.slice(0,90)+\"…\":s}\n"
 "function titulo(a){return a.desc||((V[a.name]||a.name||\"Usando ferramenta\")+(alvo(a.args)?\": \"+alvo(a.args):\"\"))}\n"
 "function dur(ms){if(ms<1000)return \"<1 s\";var s=Math.round(ms/1000);if(s<60)return s+\" s\";if(s>=120)return Math.round(s/60)+\" min\";return s%60?\"1 min \"+(s-60)+\" s\":\"1 min\"}\n"
@@ -361,13 +361,13 @@ static int sock_send(sock_t s, const char *p, size_t n) {
 }
 
 static void http_reply(sock_t s, int code, const char *ctype, const char *body, size_t n) {
-    char h[256];
+    char h[512];
     const char *st = code == 200 ? "OK" : code == 400 ? "Bad Request" : code == 403 ? "Forbidden" : code == 404 ? "Not Found" :
                      code == 405 ? "Method Not Allowed" : code == 413 ? "Payload Too Large" : code == 401 ? "Unauthorized" :
                      code == 503 ? "Service Unavailable" : code == 409 ? "Conflict" : code == 500 ? "Internal Server Error" :
                      code == 501 ? "Not Implemented" : "Error";
-    const int k = snprintf(h, sizeof h, "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\nCache-Control: no-store\r\nConnection: close\r\n\r\n",
-                           code, st, ctype, n);
+    const int k = snprintf(h, sizeof h, "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n"
+                           "X-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\n%sConnection: close\r\n\r\n", code, st, ctype, n, code == 401 ? "WWW-Authenticate: Bearer\r\n" : "");
     sock_send(s, h, (size_t)k);
     sock_send(s, body, n);
 }
@@ -818,7 +818,12 @@ static int srv_auth(const char *head) {
 static char *srv_body(sock_t s, const char *head, size_t hn, size_t hend) {
     char val[64];
     size_t clen = 0;
-    if (hdr_get(head, "Content-Length", val, sizeof val)) clen = (size_t)strtoull(val, NULL, 10);
+    if (hdr_get(head, "Transfer-Encoding", val, sizeof val)) { http_error(s, 501, "Transfer-Encoding nao suportado: mande Content-Length"); return NULL; }
+    if (hdr_get(head, "Content-Length", val, sizeof val)) {
+        const size_t vl = strspn(val, "0123456789");      /* so digitos: "-1", "+5" e "5, 5" passavam pelo strtoull */
+        if (!vl || vl > 18 || val[vl + strspn(val + vl, " \t")]) { http_error(s, 400, "Content-Length invalido"); return NULL; }
+        clen = (size_t)strtoull(val, NULL, 10);
+    }
     else { http_error(s, 400, "falta Content-Length"); return NULL; }
     if (clen > (g_vis.on ? (size_t)32 << 20 : (size_t)SRV_MAX_BODY)) { http_error(s, 413, "corpo grande demais"); return NULL; }
     if (hdr_get(head, "Expect", val, sizeof val)) sock_send(s, "HTTP/1.1 100 Continue\r\n\r\n", 25);
@@ -864,10 +869,11 @@ static void srv_conn(Model *m, sock_t s, int peer_local) {
             free(head); return;
         }
     } else {                                             /* local sem chave: protege contra paginas de outros sites */
-        if (hdr_get(head, "Host", val, sizeof val) && !host_local(val)) { http_error(s, 403, "host nao permitido"); free(head); return; }
-        if (hdr_get(head, "Origin", val, sizeof val)) {
+        char host[512];
+        if (!hdr_get(head, "Host", host, sizeof host) || !host_local(host)) { http_error(s, 403, "host nao permitido"); free(head); return; }
+        if (hdr_get(head, "Origin", val, sizeof val)) {      /* a mesma origem, com a porta: outra pagina em localhost mandaria pedidos ao agente */
             const char *o = strstr(val, "://");
-            if (!o || !host_local(o + 3)) { http_error(s, 403, "origem nao permitida"); free(head); return; }
+            if (!o || strcasecmp(o + 3, host) != 0) { http_error(s, 403, "origem nao permitida"); free(head); return; }
         }
     }
     if (g_srv_agent && web_handle(s, method, path, query, head, hn, hend, peer_local)) { free(head); return; }   /* a pagina do agente (webui.c) */
@@ -930,6 +936,7 @@ static int serve(Model *m, int port) {
 #endif
     g_srv_started = time(NULL);
     const char *host = getenv("KATANA_HOST") && *getenv("KATANA_HOST") ? getenv("KATANA_HOST") : "127.0.0.1";
+    if (getenv("KATANA_API_KEY") && strlen(getenv("KATANA_API_KEY")) >= sizeof g_srv_key) die("KATANA_API_KEY: no maximo 255 caracteres");      /* cortada em silencio, a chave certa seria recusada */
     if (getenv("KATANA_API_KEY")) snprintf(g_srv_key, sizeof g_srv_key, "%s", getenv("KATANA_API_KEY"));
     struct sockaddr_in a;
     memset(&a, 0, sizeof a);

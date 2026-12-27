@@ -3,7 +3,7 @@
 // Verbos das ferramentas e formatacao de tempo, comuns ao grupo de acoes e ao plano
 var verbos = ({
     "Bash": "Executando comando", "Read": "Lendo arquivo", "Write": "Gravando arquivo", "Edit": "Editando arquivo",
-    "NotebookEdit": "Editando notebook", "Grep": "Procurando nos arquivos",
+    "NotebookEdit": "Editando notebook", "CodeGen": "Gerando código", "Grep": "Procurando nos arquivos",
     "WebSearch": "Pesquisando na web", "WebFetch": "Abrindo página", "Agent": "Subagente trabalhando",
     "TodoWrite": "Atualizando as tarefas",
     "TaskStop": "Parando tarefa", "Monitor": "Acompanhando comando", "SendInput": "Respondendo ao comando", "AskUserQuestion": "Perguntando", "EnterPlanMode": "Entrando no modo plano", "ExitPlanMode": "Apresentando o plano",
@@ -14,7 +14,8 @@ var verbos = ({
     "ToolSearch": "Carregando ferramenta", "Calc": "Calculando", "Skill": "Carregando instruções", "ReportFindings": "Relatando achados",
     // ferramentas do indice do codigo
     "Find": "Procurando no projeto", "Symbols": "Consultando os símbolos",
-    "SendMessage": "Falando com outro agente", "ListAgents": "Listando agentes", "SubagentHandback": "Entregando relatório", "Workflow": "Rodando fluxo de agentes"
+    "SendMessage": "Falando com outro agente", "ListAgents": "Listando agentes", "SubagentHandback": "Entregando relatório", "Workflow": "Rodando fluxo de agentes",
+    "Physics": "Calculando física"
 });
 
 function verbo(n) { return verbos[n] || n || "Usando ferramenta"; }

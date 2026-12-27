@@ -22,7 +22,9 @@ Every tool has a test script in `tools/tooltest/` that runs it without a model
 | `read.c`, `write.c`, `edit.c`, `notebookedit.c` | `Read`, `Write`, `Edit`, `NotebookEdit` | 125 |
 | `filewalk.c`, `grep.c` | `Grep` (`filewalk.c` keeps only the pattern matcher, the file list and the growing text buffer that `Grep` and the UIOE file connector use) | - |
 | `regex.c` | the regular-expression engine used by `Grep` | 415 |
+| `src/compute/chain_*.c` | `ChainLab` (blockchain and distributed systems, computed locally; `docs/compute/blockchain.md`; `chain.sh`, `katana chaintest`) | 10 + chaintest |
 | `symbols.c` | `Symbols` (def, refs, callers, callees, uses, outline, at, deps, impact, flow, tree over the symbol index; work in `src/coder/symtool.c`) | - |
+| `auth.c` | `AuthRef`, `AuthCheck` (`docs/auth.md`; work in `src/auth/`, catalog in `data/coder/auth/`, `auth.sh`) | see `auth.sh` |
 | `find.c`, `findgraph.c` | `Find` (navigation: index, search, references; added 2026-11-22) and its file graph, sparse activation and neighbour note | 59 |
 | `webfetch.c`, `websearch.c` | `WebFetch`, `WebSearch` | 45 |
 | `tasks.c`, `askuserquestion.c`, `planmode.c` | `TodoWrite`, `AskUserQuestion`, `EnterPlanMode`, `ExitPlanMode` | 80 |
@@ -34,6 +36,11 @@ Every tool has a test script in `tools/tooltest/` that runs it without a model
 | `schedule.c` | `CronCreate`, `CronDelete`, `CronList`, `ScheduleWakeup` | 156 |
 | `render.c` | `Render` (2026-11-24: `katana render generate` for an image and a request; `from` starts from an earlier picture, `region`/`mask`/`expand` redraw only part of it, `docs/render.md`; `tools/tooltest/render.sh` and `imageflow.sh`, fake engine via `KATANA_RENDER_BIN`; not in the prompt declarations) | 21 |
 | `calc.c`, over `src/compute/` | `Calc` (2026-12-27: exact and numeric calculation, `docs/compute.md`; `calc.py` compares it with python3 on random cases) | random |
+| `hardware.c` (over `src/hw/`) | `Hardware` (2026-12-27: the machine's CPU, SIMD extensions, cores, caches, NUMA and GPUs with what they mean for code; notes per architecture and example kernels with vendor sources, `docs/hardware.md`; `tools/tooltest/hardware.sh`; not in the prompt declarations) | 81 |
+| `targets.c`, `skillpack.c` | `Targets` (what this machine can compile C and Rust for, project templates, `docs/targets.md`) and the built-in skills `build-*`; `targets.sh` | 116 |
+| `codegen.c` | `CodeGen` (a code spec in, checked and tested code out, in Python, JavaScript, TypeScript, C or Go; new file or change by symbol; `KATANA_CODEGEN=0` turns it off; work in `src/coder/codegentool.c`, see `docs/codegen.md` 9; `tools/tooltest/codegen.sh`) | - |
+| `crypto.c` | `Crypto` (2026-12-27: encodings, compression, hashes, ciphers, signatures, RSA and curves of `src/compute/`; `docs/compute/crypto-classic.md`; `crypto.sh`; listed by name, not declared) | 147 |
+| `src/compute/phys_*.c` | `Physics` (2026-12-27: numerical physics by problem name, `docs/physics.md`; `tools/tooltest/physics.sh`; not in the prompt declarations) | 20 |
 
 Measured: the 1251 checks pass; `tools/traintest/run.sh` passes, including a whole-loop run with the tiny test model
 and the mock teacher with this set (Write, Edit, Bash with the working-directory reset, Grep).
@@ -42,8 +49,8 @@ The prompt declares 11 tools (the lean list of `docs/tools-review.md`): `Bash`, 
 `Grep`, `TodoWrite`, `AskUserQuestion`, `WebSearch` and `WebFetch`, and lists the rest with their required arguments, to be
 called directly by name (see "Direct calls" below; `Skill`, `ToolSearch` and `SubagentHandback` are not listed: skills are named in
 the environment block, `ToolSearch` is only a keyword search, the hand-back exists only inside a sub-agent). File names are found with `Find` or `Bash ls`, changes in many places are `Grep` plus
-`Edit` (`replace_all`) or a `Bash` script, and the plan is `TodoWrite`. The table has 41 tools (`Remember` added
-2026-11-29, listed by name like the other less common ones). The teacher takes its tool list from the
+`Edit` (`replace_all`) or a `Bash` script, and the plan is `TodoWrite`. Tools added later (`Remember`, `Render`, `CodeGen`, `Targets`,
+`Crypto` and others) are listed by name like the other less common ones. The teacher takes its tool list from the
 prompt, so it follows the switch.
 
 The declarations in the prompt are a short form kept in `src/tools/table.c` (`g_ct_short`): the system prompt is
@@ -134,7 +141,7 @@ grammar (`src/agent/callgrammar.c`, `cg_field_cap`): 16384 for file contents and
 `Edit.old_string/new_string/edits/insert_after`, `NotebookEdit.new_source`, `Workflow.script`, `ExitPlanMode.plan`,
 `Agent.prompt`, `SubagentHandback.message`), 4096 for commands and prompts (`Bash/PowerShell/Monitor.command`,
 `SendInput.text`, `SendMessage.message`, `CronCreate/ScheduleWakeup.prompt`, `WebFetch.prompt`,
-`Render.request/brief`, `ReportFindings.findings`, `AskUserQuestion.questions`, and any argument of a tool outside the
+`Render.request/brief`, `Physics.input`, `ReportFindings.findings`, `AskUserQuestion.questions`, and any argument of a tool outside the
 table, such as MCP tools), 1024 for everything else (paths, patterns, queries, `TodoWrite.todos`, ...). Past the limit
 only the closer of the argument, of the call and of the turn can be generated (no new argument, no new call), and the
 loop does not run the cut call; the model gets:
@@ -736,6 +743,10 @@ search query; when still nothing, the start of the page. A header line says how 
 With `offset`, `find` or `links` the content is exact, as before. An HTTP status of 400 or more is an error (2026-11-22):
 the result carries no page text, the browser fallback is not tried and nothing is cached. `WebSearch` reading several
 pages in parallel does not see the status yet.
+
+**Page text, errors and reuse (2026-12-27).** `footer`, `aside`, dialogs and blocks whose class, id or role name a menu, sidebar, cookie notice, breadcrumb or similar are removed before the text is extracted (only when the block is mostly links or has little text, never one holding `main`, `article` or `h1`). Passages are chosen by the words of the prompt without accents, in Portuguese and English, rare words weighing more; `find` ignores accents and falls back to the longest word of the phrase. A redirect to another address is named (`[redirected to ...]`), an HTML `meta refresh` is followed once, binary files are refused with what to do instead, and network failures say which one (DNS, TLS, timeout, redirect loop, size) and the next action. An address that answered 401/403/404/410, failed DNS or TLS, or was binary is not requested again for 10 minutes. A page from the cache says how old it is.
+
+`WebSearch` with `images=true` searches reference pictures instead (see `docs/web-sources.md` 5c): link, author and license of each image, tab separated, for a credits file.
 
 **State line (2026-11-25, `docs/web-design.md` phase 1).** Every `WebFetch` result starts with one line,
 `[web: ok|partial|shell|empty|blocked|login|error, via <route>, <n> of <m> bytes of text, quality <q>]`: `n` is what this

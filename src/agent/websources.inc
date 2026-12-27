@@ -13,6 +13,10 @@ static const char g_ws_builtin[] =
 "# modelos de IA e papers\n"
 "models-hub | ai | * | * | json | https://huggingface.co/api/models?search=%s&limit=6&sort=downloads | days | 4 | 20 | items=. title=id url=https://huggingface.co/{id} snip=pipeline_tag+downloads+likes date=createdAt page=https://huggingface.co/{1}/{2} fetch=https://huggingface.co/{1}/{2}/raw/main/README.md\n"
 "papers | papers,ai | * | en | feed | https://export.arxiv.org/api/query?search_query=all:%s&max_results=6&sortBy=relevance | days | 4 | 15 | page=https://arxiv.org/abs/{1} fetch=https://export.arxiv.org/api/query?id_list={1}\n"
+"code-hosting-2 | code | * | * | json | https://gitlab.com/api/v4/projects?search=%s&per_page=5&order_by=star_count | days | 2 | 10 | items=. title=path_with_namespace url=web_url snip=description date=last_activity_at\n"
+"# documentacao e artigos\n"
+"docs-web | docs | * | en | json | https://developer.mozilla.org/api/v1/search?q=%s&locale=en-US&size=5 | days | 4 | 15 | items=documents title=title url=https://developer.mozilla.org{mdn_url} snip=summary\n"
+"papers-2 | papers | * | en | json | https://api.crossref.org/works?query=%s&rows=5&select=title,URL,container-title | years | 3 | 15 | items=message.items title=title.0 url=URL snip=container-title.0\n"
 "# enciclopedia\n"
 "encyclopedia-pt | encyclopedia,general | br | pt | json | https://pt.wikipedia.org/w/api.php?action=query&list=search&format=json&srlimit=5&srsearch=%s | years | 4 | 30 | items=query.search title=title url=https://pt.wikipedia.org/wiki/{title} snip=snippet date=timestamp page=https://pt.wikipedia.org/wiki/{1} fetch=https://pt.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&format=json&titles={1} fetchpath=query.pages.*.extract\n"
 "encyclopedia-en | encyclopedia,general | * | en | json | https://en.wikipedia.org/w/api.php?action=query&list=search&format=json&srlimit=5&srsearch=%s | years | 4 | 30 | items=query.search title=title url=https://en.wikipedia.org/wiki/{title} snip=snippet date=timestamp page=https://en.wikipedia.org/wiki/{1} fetch=https://en.wikipedia.org/w/api.php?action=query&prop=extracts&explaintext=1&format=json&titles={1} fetchpath=query.pages.*.extract\n"
@@ -27,6 +31,8 @@ static const char g_ws_builtin[] =
 "news-world-3 | world-news | * | en | feed | https://www.aljazeera.com/xml/rss/all.xml | hours | 3 | 6\n"
 "news-world-pt | world-news | * | pt | feed | https://feeds.bbci.co.uk/portuguese/rss.xml | hours | 4 | 6\n"
 "news-search-en | news,world-news | us | en | feed | https://news.google.com/rss/search?q=%s&hl=en-US&gl=US&ceid=US:en | hours | 3 | 10\n"
-"# busca geral: so o ultimo passo (menos de 2 fontes especificas, ou todas voltaram vazias)\n"
-"general-1 | general | * | * | html | https://html.duckduckgo.com/html/?q=%s | days | 2 | 20 | parser=result-a\n"
-"general-2 | general | * | * | html | https://www.bing.com/search?q=%s | days | 2 | 20 | parser=b-algo\n";
+"# busca geral: os dois primeiros motores entram sempre; os seguintes sao reserva quando um falha ou bloqueia\n"
+"general-1 | general | * | * | html | https://html.duckduckgo.com/html/?q=%s | days | 3 | 20 | parser=result-a\n"
+"general-2 | general | * | * | html | https://www.bing.com/search?q=%s | days | 3 | 20 | parser=b-algo\n"
+"general-3 | general | * | * | json | https://api2.marginalia-search.com/search?query=%s&count=8 | days | 2 | 6 | items=results title=title url=url snip=description header=API-Key:public\n"
+"general-4 | general | * | en | json | https://wiby.me/json/?q=%s | years | 1 | 10 | items=. title=Title url=URL snip=Snippet,Description\n";

@@ -12,7 +12,7 @@ deferral is on by default on its Vulkan graph (`KATANA_MOE_DEFER=0` is exact): a
 in the agent configuration, and a tie with exact mode on 100 codebench tasks (`comparisons.md` section 19). The conversation format comes
 from each model's chat template (`dialect.md`). The agent declares 11 tools and calls the others by name; its search and symbol tools read one
 code index (`coder.md`); a pre-LLM layer (UIOE, `uioe.md`) prepares a context block; the program's own additions follow `harness.md`.
-`tools/codebench/` (132 tasks) is the task-level judge, and anything that loads a real model runs under `tools/heavy.sh`. Training a `.kspec`
+`tools/codebench/` (136 tasks) is the task-level judge, and anything that loads a real model runs under `tools/heavy.sh`. Training a `.kspec`
 has been tried and the proof run did not pass the task gate (`specialization.md`). **Most of the agent, index and UIOE work was compiled and
 not measured on the model**; every measured number in this file carries its date and belongs to the engine as it was then (sections 3 to 10
 describe the engine of 2026-11-15 to 2026-11-22, when it was a single `katana.c`; it is now split into `src/engine/`, `src/agent/`,

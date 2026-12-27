@@ -132,6 +132,8 @@ fail: <what to do when a step's check fails>
   (at most 10 skills and 600 characters, `when` cut at 60, project skills first, then global; with more, the number of the
   others and the hint that `Skill` lists them). No skills, no line.
 
+- One ability is built into the binary, `game-new` (`docs/games.md`, section 8). A skill folder with the same name wins. It is not in the one-line list of the prompt until `katana game setup` copies it to `~/.katana/skills`.
+
 Commands: `katana skill new <name> [--global] [--description TEXT]`, `list`, `show <name>`, `remove <name>`, `path`,
 `check [name]`. `check` reports a missing `when` (or the template text left in it), a missing or empty `steps`, a step
 that is not imperative or has over 120 characters, more than 9 steps, `needs` naming something that does not exist, and no
@@ -159,6 +161,9 @@ fail: stop at the failing step and say which check failed
 
 Run it with `/release version=1.4`: `git` is checked on PATH, `version` against the arguments, the three steps become the task
 list, and `$version` becomes `1.4`.
+
+Five skills in this format come inside the binary: `build-linux`, `build-windows`, `build-macos`, `build-android` and `build-ios`
+([`targets.md`](targets.md)). A skill of yours with the same name wins.
 
 ## 3. An MCP server: the card (format "card")
 

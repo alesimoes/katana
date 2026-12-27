@@ -35,15 +35,16 @@ Reached through the `Render` tool or the desktop image mode. Cascade: view PNG, 
 
 ### L6. Codegen
 
-Unified Code Generation Engine (codegen): a short code spec (`.kcode`, text or JSON) becomes code in several languages through the typed AST (UIR-H) and the CFG in SSA form (UIR-G), with no text templates; Python, JS/TS, C and Go backends are built. The model writes the spec, the engine generates the code. The sources are now `#include`d by `src/katana.c` (warnings silenced), but nothing in the agent calls them.
+Unified Code Generation Engine (codegen): a short code spec (`.kcode`, text or JSON) becomes code in several languages through the typed AST (UIR-H) and the CFG in SSA form (UIR-G), with no text templates; Python, JS/TS, C and Go backends are built. The model writes the spec, the engine generates the code. The agent uses it through the `CodeGen` tool.
 
 | Component | What it does and how it connects | Where | Status | Note |
 |---|---|---|---|---|
-| Spec parser, checker, types, inference | Parses the spec into UIR-H (typed AST), checks names, arity, scopes, returns, types, infers types. `raw` blocks (model-written, untrusted) pass through the structural validators and are marked in the report. | `src/coder/codegen.c`, `codegencheck.c`, `codegentype.c`, `codegeninfer.c` | **working** | `tools/codegen/test.sh` standalone checks recorded in `docs/codegen.md`; not re-run for this page. |
-| CFG/SSA, flow analyses, optimizer | UIR-G (control-flow graph in SSA form), data-flow analyses, optimizer, operation registry. | `codegencfg.c`, `codegenflow.c`, `codegenopt.c`, `codegenreg.c` | **partial** | Built; checks exist under `tools/codegen/`, not re-run here. |
-| Backends | Python (`codegenpy.c`) is the one with recorded task tests; JavaScript/TypeScript, C and Go are built. | `codegenpy.c`, `codegenjs.c`, `codegenc.c`, `codegengo.c` | **partial** | Python: working in the standalone tests; the others not exercised for this page. |
-| Incremental AST, dependency graph, code cache | Edits go through `ct_edit_symbol` (`CGX_INC_KATANA`). | `codegeninc.c`, `codegendep.c` | **partial** | Built; no caller. |
-| `CodeGen` tool, sandboxed runner, protocol text | The agent-side entry point and the validator that runs generated code. | `docs/codegen.md` phase 2 | **planned** | Not started. How often the model writes a valid spec is unknown: no model was run. |
+| Spec parser, checker, types, inference | Parses the spec into UIR-H (typed AST), checks names, arity, scopes, returns, types, infers types. `raw` blocks (model-written, untrusted) are marked in the report. | `src/coder/codegen.c`, `codegencheck.c`, `codegentype.c`, `codegeninfer.c` | **working** | `tools/codegen/test.sh`, `infer_test.sh`. |
+| CFG/SSA, flow analyses, optimizer | UIR-G (control-flow graph in SSA form), data-flow analyses, optimizer, operation registry. | `codegencfg.c`, `codegenflow.c`, `codegenopt.c`, `codegenreg.c` | **partial** | `CodeGen` reports the flow findings; the optimizer passes have no caller in the agent. `tools/codegen/graphtest.sh`, `test_reg.sh`. |
+| Backends | Python, JavaScript/TypeScript, C and Go. | `codegenpy.c`, `codegenjs.c`, `codegenc.c`, `codegengo.c` | **working** | Task tests per backend: `test.sh`, `jstest.sh`, `testc.sh`, `testgo.sh`. TypeScript was not compiled: no `tsc` on this machine. |
+| Incremental AST, dependency graph | Changes an existing `.py` file by symbol through `ct_edit_symbol`; finds cycles of constants. | `codegeninc.c`, `codegendep.c` | **working** | Python only; `.js`/`.ts` files are changed by whole definitions. |
+| Code cache | Generated code by hash of the normalized UIR. | `codegendep.c` | **partial** | Built and tested, no caller: generation is too cheap for it to pay (`docs/codegen.md` 15.3). |
+| `CodeGen` tool, isolated runner, protocol text | Spec in, checked and tested code out; writes only when the tests pass. The runner uses Landlock, seccomp and resource limits, and refuses to run without them. | `codegentool.c`, `codegenrun.c`, `src/tools/codegen.c` | **working** | Linux only. `tools/tooltest/codegen.sh`, `tools/codegen/runtest.sh`. How often a model writes a valid spec is unknown: no model was run. |
 
 ### L5. Code intelligence
 
@@ -66,8 +67,9 @@ The layer before the model, in C, no model call: Interpret, Classify, Route, Ret
 | Component | What it does and how it connects | Where | Status | Note |
 |---|---|---|---|---|
 | U0 to U4 | Context/session/request objects, trace, request state; interpret (entities, language, task kind), classify, route plan with confidence gates; orchestrator state machine, per-task pipelines, evidence graph, fusion, re-reading of cited lines, deadlines and circuit breaker; Context Builder and the `uioe_prepare` hook in `loop.c`. | `src/uioe/types.c`, `registry.c`, `interpret.c`, `classify.c`, `route.c`, `orch.c`, `pipes.c`, `evgraph.c`, `verify.c`, `budget.c`, `ctxb.c`, `api.c` | **partial** | Compiled and checked by hand (`katana uioe ask --pack`, the loop on a tiny random model). The model was not trained for the block and its effect on answers was not measured. |
-| Connectors | `code.*`, `file.*`, `docs.*`, `place.resolve` over the code index; U5 facades answering `Find` and `Symbols` on the same engine; U8 `memory.recall` (memory as dated, low-confidence evidence); U9 `web.fetch` (a page as an evidence node with URL and time). | `src/uioe/conn_code.c`, `conn_file.c`, `conn_memory.c`, `conn_web.c`, `facade.c` | **partial** | URLs typed by the user are read before the model even with `KATANA_UIOE_WEB=0`; web search and the best result page only with `KATANA_UIOE_WEB=1`. The live web path was not run. |
-| Not built | Result cache, `session.facts`, history and skill connectors, external connectors through MCP (financial, legal, databases). | `docs/uioe.md` | **planned** | Designed only. |
+| Connectors | `code.*`, `file.*`, `docs.*`, `place.resolve` over the code index; U5 facades answering `Find` and `Symbols` on the same engine; U8 `memory.recall` (memory as dated, low-confidence evidence), `session.facts` (files, commands and failures of this session), `history.search` (notes of earlier sessions), `skill.match` and `howto.recipes`; U9 `web.fetch` (a page as an evidence node with URL and time). | `src/uioe/conn_code.c`, `conn_file.c`, `conn_memory.c`, `conn_local.c`, `conn_web.c`, `facade.c` | **partial** | URLs typed by the user are read before the model even with `KATANA_UIOE_WEB=0`; web search and the best result page only with `KATANA_UIOE_WEB=1`. The live web path was not run. |
+| External connectors (U10) | An MCP server plus a connector card: named queries with typed arguments, only read-only tools, what may leave and how often set by the card; rows enter as findings with source and date. | `src/uioe/card.c`, `conn_ext.c` | **partial** | Tested with a fake server (`tools/tooltest/uioe_ext.sh`). No real database, legal or financial server was connected. |
+| Result cache | Per session, in memory: a repeated connector call is answered without running it while the index or the tree has not changed. | `src/uioe/cache.c` | **partial** | Built and tested without a model; the gain was not measured. |
 | Evidence graph, verify | Fusion and ordering of what the connectors return; the cited lines are re-read before they enter the block. | `src/uioe/evgraph.c`, `verify.c` | **partial** | Built; no model run. |
 | Freshness axis | Decides whether a request needs current information: rule detector, linear classifier, embedding prototypes. | `src/uioe/fresh_rules.c`, `fresh_linear.c`, `fresh_embed.c` | **partial** | Compiled; not measured. |
 | Deadlines, circuit breaker | One call per connector with a deadline; a breaker stops a connector that keeps failing. | `src/uioe/budget.c` | **partial** | Built. |
@@ -111,7 +113,7 @@ Never in the request path.
 | `gradcheck`, `kerneltest` | Training forward against the engine and gradients against finite differences; CPU training kernels against plain loops. | `src/app/train*.c`, `main.c` | **working** | `tools/traintest/run.sh` with a tiny model. |
 | `import`, `export`, `learn`, `distill` | Sessions, transcripts and a teacher model working with katana's tools become training data in the model's own format. | `src/app/importer.c`, `transcript.c`, `learn.c`, `distill.c` | **partial** | Used to build curricula; quality not measured. |
 | `knowledge` | Text notes from earlier sessions (build, search, stats). | `src/app/knowledge.c` | **partial** | Built. |
-| Checks | `selftest`, `qtest`, `toktest`, `calltest`, `dialecttest`, `samplertest`, `compacttest`, `snaptest`; script suites in `tools/traintest` and `tools/tooltest`. Real-model jobs only through `tools/heavy.sh`. | `src/app/main.c`, `tools/` | **working** | Results recorded in `docs/`. |
+| Checks | `selftest`, `qtest`, `toktest`, `calltest`, `dialecttest`, `samplertest`, `chaintest`, `compacttest`, `snaptest`; script suites in `tools/traintest` and `tools/tooltest`. Real-model jobs only through `tools/heavy.sh`. | `src/app/main.c`, `tools/` | **working** | Results recorded in `docs/`. |
 
 ### L1. Inference engine
 
@@ -157,7 +159,7 @@ One compilation unit (`src/katana.c`), GGUF in, tokens out, no external service.
 - **Text request.** User input (console, desktop, `-p`, server) to UIOE (interpret, classify, route, retrieve over the code index) to the context block or nothing to the model on Vulkan or CPU, which answers or emits a tool call (grammar-constrained, sampled) to the tool, whose result returns as data, repeated until a text answer; the answer streams back to the app.
 - **Image request.** A view PNG attached, the agent or the desktop writes a brief, `Render` with `stable` produces the preview, the user approves, `Render` with `flux` produces the final image.
 - **Code request, today.** The model reads with `Find` and `Symbols`, changes code with `Edit` by symbol, validated before the write.
-- **Code request, planned.** The model writes a spec; codegen parses it to UIR, checks it, builds the AST, renders the language, validates it; the result goes in through `Edit` by symbol. The codegen half does not exist in the agent yet.
+- **Code request.** The model may call `CodeGen` with a spec; codegen parses it to UIR, checks it, builds the AST, renders the language, runs the `test` lines isolated; the result goes in as a new file or through `Edit` by symbol.
 
 ## Glossary
 
@@ -171,7 +173,7 @@ One compilation unit (`src/katana.c`), GGUF in, tokens out, no external service.
 - **decision (`UG_NONE`, `UG_LIMITS`, `UG_PACKET`)**: what the UIOE does with the result: `UG_NONE` injects nothing (greeting, vague request, low confidence, deadline overrun); `UG_LIMITS` injects only "not found / limits" plus the next step; `UG_PACKET` injects the full block.
 - **context block (packet)**: the `[katana: context for this request ...]` text appended to the user message, at most 1500 tokens; the system prompt does not change, so the prefix cache stays valid.
 - **facades**: `Find` and `Symbols` answered by the same UIOE state, so what the block already showed is not repeated by a tool call.
-- **Unified Code Generation Engine (codegen)**: turns a short code spec (`.kcode`, text or JSON) into code in several languages through a typed AST (UIR-H) and a control-flow graph in SSA form (UIR-G), with no text templates. Python, JS/TS, C and Go backends are built; not yet connected to the agent.
+- **Unified Code Generation Engine (codegen)**: turns a short code spec (`.kcode`, text or JSON) into code in several languages through a typed AST (UIR-H) and a control-flow graph in SSA form (UIR-G), with no text templates. Python, JS/TS, C and Go backends; the agent uses it through the `CodeGen` tool.
 - **UIR-H / UIR-G**: codegen's typed AST (H) and its CFG in SSA form (G).
 - **`.kspec`**: LoRA-style specialization adapter; `.kcode` is a code spec, a different file.
 - **brief**: the one-line text prompt the `Render` tool sends to the image engine.
@@ -193,5 +195,5 @@ One compilation unit (`src/katana.c`), GGUF in, tokens out, no external service.
 - Nothing here was measured again. Figures cited in `docs/` were taken on one machine (RTX 3050 Laptop 4 GB, Linux) on earlier dates, and many recent changes were never measured on the model.
 - The engine was not rebuilt and no test was run for this page; status comes from the code present and the checks the documents record. Component names and file lists were checked against `src/` and `docs/` on 2026-11-27; on 2026-12-07 only what changed since then was checked again.
 - Whether the UIOE, the tool set, the grammar, the sampler or the index improve the real model's answers is unknown: no Qwen3.6 measurement of them is recorded.
-- Windows was not built after the recent work. Specialization and codegen were judged from code and notes; the codegen tests were not re-run.
+- Windows was not built after the recent work. Specialization was judged from code and notes.
 - Some older notes still carry stale status lines (for example the code-index design note and the embedding notes).

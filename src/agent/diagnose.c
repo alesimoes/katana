@@ -144,6 +144,7 @@ static void diag_quoted(const char *p, char *w, size_t cap) {
     while (*p && *p != q && *p != '\n' && n + 1 < cap) w[n++] = *p++;
     w[n] = 0;
 }
+static int cc_hint(int rc, const char *body, const char *cmd, char *out, size_t cap);      /* diagcc.c: erros de compilacao e de ligacao */
 static void cmd_hint(int rc, int timedout, const char *body, const char *cmd, char *out, size_t cap) {
     if (strstr(body, "no devices/emulators found") || strstr(body, "error: device unauthorized") || strstr(body, "error: device offline")) {
         snprintf(out, cap, "\n[hint: no Android device is usable (none connected, not authorized or offline). Ask the user to connect it by USB with USB debugging on and to accept the prompt on the phone; check with adb devices -l. Do not retry, reboot or wait in a loop]");
@@ -183,6 +184,7 @@ static void cmd_hint(int rc, int timedout, const char *body, const char *cmd, ch
         snprintf(out, cap, "\n[hint: the system Python refuses pip install (externally managed, PEP 668). %s Do not add --break-system-packages unless the user asks for it]", way);
         return;
     }
+    if (cc_hint(rc, body, cmd, out, cap)) return;
     if ((p = strstr(body, ": command not found")) || (rc == 127 && (p = strstr(body, ": not found")))) {
         diag_word_before(body, p, w, sizeof w);
         if (!strcmp(w, "python") && diag_which("python3", NULL, 0)) { snprintf(out, cap, "\n[hint: this machine has no `python`, only python3: run the same command with python3]"); return; }

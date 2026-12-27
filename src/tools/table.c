@@ -32,6 +32,8 @@ static const CtTool g_ct[] = {
     {"Grep", ct_grep, 1, CT_GREP_DESC, CT_GREP_PROPS, CT_GREP_REQ},
     {"Find", ct_findtool, 1, CT_FIND_DESC, CT_FIND_PROPS, CT_FIND_REQ},
     {"Symbols", ct_symbols, 1, CT_SYMBOLS_DESC, CT_SYMBOLS_PROPS, CT_SYMBOLS_REQ},
+    {"AuthRef", ct_authref, 1, CT_AUTHREF_DESC, CT_AUTHREF_PROPS, CT_AUTHREF_REQ},
+    {"AuthCheck", ct_authcheck, 1, CT_AUTHCHECK_DESC, CT_AUTHCHECK_PROPS, CT_AUTHCHECK_REQ},
     {"WebFetch", ct_webfetch, 1, CT_WEBFETCH_DESC, CT_WEBFETCH_PROPS, CT_WEBFETCH_REQ},
     {"WebSearch", ct_websearch, 1, CT_WEBSEARCH_DESC, CT_WEBSEARCH_PROPS, CT_WEBSEARCH_REQ},
     {"TodoWrite", ct_todowrite, 1, CT_TODOWRITE_DESC, CT_TODOWRITE_PROPS, CT_TODOWRITE_REQ},
@@ -61,10 +63,16 @@ static const CtTool g_ct[] = {
     {"ListAgents", ct_listagents, 1, CT_LISTAGENTS_DESC, CT_LISTAGENTS_PROPS, CT_LISTAGENTS_REQ},
     {"SubagentHandback", ct_subagenthandback, 1, CT_SUBAGENTHANDBACK_DESC, CT_SUBAGENTHANDBACK_PROPS, CT_SUBAGENTHANDBACK_REQ},
     {"Workflow", ct_workflow, 0, CT_WORKFLOW_DESC, CT_WORKFLOW_PROPS, CT_WORKFLOW_REQ},
+    {"Crypto", ct_crypto, 0, CT_CRYPTO_DESC, CT_CRYPTO_PROPS, CT_CRYPTO_REQ},
     {"Render", ct_render, 0, CT_RENDER_DESC, CT_RENDER_PROPS, CT_RENDER_REQ},
     {"Calc", ct_calc, 1, CT_CALC_DESC, CT_CALC_PROPS, CT_CALC_REQ},
     {"RunAlgorithm", ct_runalgorithm, 1, CT_RUNALGO_DESC, CT_RUNALGO_PROPS, CT_RUNALGO_REQ},
     {"AlgorithmRef", ct_algorithmref, 1, CT_ALGOREF_DESC, CT_ALGOREF_PROPS, CT_ALGOREF_REQ},
+    {"Hardware", ct_hardware, 1, CT_HARDWARE_DESC, CT_HARDWARE_PROPS, CT_HARDWARE_REQ},
+    {"Targets", ct_targets, 0, CT_TARGETS_DESC, CT_TARGETS_PROPS, CT_TARGETS_REQ},
+    {"CodeGen", ct_codegen, 0, CT_CODEGEN_DESC, CT_CODEGEN_PROPS, CT_CODEGEN_REQ},
+    {"ChainLab", ct_chainlab, 1, CT_CHAINLAB_DESC, CT_CHAINLAB_PROPS, CT_CHAINLAB_REQ},
+    {"Physics", ct_physics, 1, CT_PHYSICS_DESC, CT_PHYSICS_PROPS, CT_PHYSICS_REQ},
 };
 #define CT_N ((int)(sizeof g_ct / sizeof g_ct[0]))
 
@@ -155,6 +163,7 @@ static const char *const g_ct_alias[][2] = {
     { "RunAlgorithm", "|values|records|by|desc|unique|target|k|largest|edges|nodes|directed|from|to|source|sink|items|capacity|unbounded|coins|amount|intervals|allow_equal|a|b|text|pattern|words|" },
 };
 static int ct_alias_ok(const char *tool, const char *k, size_t kl) {
+    if (!strcmp(tool, "Physics")) return 1;      /* os dados do problema podem vir soltos, fora de input */
     char q[64]; if (kl + 3 > sizeof q) return 0;
     snprintf(q, sizeof q, "|%.*s|", (int)kl, k);
     for (size_t i = 0; i < sizeof g_ct_alias / sizeof g_ct_alias[0]; i++) if (!strcmp(g_ct_alias[i][0], tool) && strstr(g_ct_alias[i][1], q)) return 1;
@@ -240,11 +249,11 @@ static const char *const g_ct_short[][4] = {
 #undef S
 #undef I
 #undef B
-static int ct_ready(const CtTool *t) { return t && !strstr(t->desc, "(not implemented yet)"); }
+static int ct_ready(const CtTool *t) { return t && !strstr(t->desc, "(not implemented yet)") && (t->fn != ct_crypto || cy_tool_on()); }
 /* declaracao de uma ferramenta, numa linha, no formato do bloco <tools> do prompt; 0 se nao existe ou nao esta pronta */
 static size_t ct_decl(char *out, size_t cap, const char *name) {
     const CtTool *t = ct_lookup(name);
-    if (!ct_ready(t) || cap < 64 || !launch_tool_allowed(name) || mr_hidden(name) || al_off(name)) return 0;
+    if (!ct_ready(t) || cap < 64 || !launch_tool_allowed(name) || mr_hidden(name) || al_off(name) || ph_off(name) || bc_off(name)) return 0;
     for (size_t i = 0; i < sizeof g_ct_short / sizeof g_ct_short[0]; i++) if (strcmp(g_ct_short[i][0], name) == 0) {
         Buf sd = {0};      /* a descricao curta tem aspas (Read: pages ("1-5"); Edit: insert_after ""): sem escape o JSON saia invalido */
         js_escape(&sd, g_ct_short[i][1], strlen(g_ct_short[i][1]));
@@ -269,7 +278,7 @@ static size_t ct_names(char *out, size_t cap, const char *const *skip) {
         if (!ct_ready(&g_ct[i])) continue;
         int s = 0;
         for (int k = 0; skip && skip[k]; k++) if (strcmp(skip[k], g_ct[i].name) == 0) s = 1;
-        if (s || !launch_tool_allowed(g_ct[i].name) || mr_hidden(g_ct[i].name) || al_off(g_ct[i].name) || o + strlen(g_ct[i].name) + 3 >= cap) continue;
+        if (s || !launch_tool_allowed(g_ct[i].name) || mr_hidden(g_ct[i].name) || al_off(g_ct[i].name) || ph_off(g_ct[i].name) || bc_off(g_ct[i].name) || o + strlen(g_ct[i].name) + 3 >= cap) continue;
         o += (size_t)snprintf(out + o, cap - o, "%s%s", o ? ", " : "", g_ct[i].name);
     }
     return o;
@@ -281,7 +290,7 @@ static size_t ct_sigs(char *out, size_t cap, const char *const *skip) {
         if (!ct_ready(&g_ct[i])) continue;
         int s = 0;
         for (int k = 0; skip && skip[k]; k++) if (strcmp(skip[k], g_ct[i].name) == 0) s = 1;
-        if (s || !launch_tool_allowed(g_ct[i].name) || mr_hidden(g_ct[i].name) || al_off(g_ct[i].name)) continue;
+        if (s || !launch_tool_allowed(g_ct[i].name) || mr_hidden(g_ct[i].name) || al_off(g_ct[i].name) || ph_off(g_ct[i].name) || bc_off(g_ct[i].name)) continue;
         char sg[300]; const size_t l = ct_sig(sg, sizeof sg, &g_ct[i], 0);
         if (o + l + 3 >= cap) break;
         o += (size_t)snprintf(out + o, cap - o, "%s%s", o ? ", " : "", sg);
@@ -362,7 +371,7 @@ static int ct_dispatch(const char *name, const char *js, const char *end, char *
             snprintf(out + ol, cap - ol, "\n[katana: %s %s not an argument of %s and was ignored; its arguments: %s]", unk, strchr(unk, ',') ? "are" : "is", name, sg);
         }
     }
-    if (strcmp(name, "Read") == 0 || strcmp(name, "Edit") == 0 || strcmp(name, "Write") == 0) {      /* KATANA.md da subpasta do arquivo: entregue uma vez */
+    if (strcmp(name, "Read") == 0 || strcmp(name, "Edit") == 0 || strcmp(name, "Write") == 0 || strcmp(name, "CodeGen") == 0) {      /* KATANA.md da subpasta do arquivo: entregue uma vez */
         char *fp = ct_str(js, end, "file_path");
         if (fp && *fp && strncmp(out, "error:", 6) != 0) proj_sub_note(fp, out, cap);
         free(fp);

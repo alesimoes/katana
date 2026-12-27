@@ -1,0 +1,23 @@
+#!/bin/sh
+# Gera src/app/game_files.inc: o esqueleto de jogo de navegador (data/game/web) e a skill game-new, em base64, para o
+# `katana game new` (src/app/game.c) gravar sem ler nada do disco. Chamado por build.sh. Uso: tools/gengame.sh [saida]
+cd "$(dirname "$0")/.." || exit 1
+OUT=${1:-src/app/game_files.inc}
+T="$OUT.$$"
+trap 'rm -f "$T"' EXIT
+add() {  # nome na pasta do jogo, caminho de origem
+  [ -f "$2" ] || { echo "gengame: falta $2" >&2; exit 1; }
+  printf '{"%s",\n' "$1"
+  base64 -w 120 "$2" | sed 's/.*/"&"/'
+  echo '},'
+}
+{
+  echo "/* gerado por tools/gengame.sh (nao editar): esqueleto de jogo e skill, em base64 */"
+  echo "static const GameFile GAME_FILES[] = {"
+  for f in KATANA.md index.html src/logic.js src/input.js src/draw.js src/sound.js src/main.js tests.js; do add "$f" "data/game/web/$f"; done
+  echo "{0,0}};"
+  echo "static const char GAME_SKILL_B64[] ="
+  base64 -w 120 data/game/skill/SKILL.md | sed 's/.*/"&"/'
+  echo ";"
+} > "$T" || exit 1
+mv "$T" "$OUT"

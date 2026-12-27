@@ -669,7 +669,9 @@ static int ext_slash(const char *line) {
     if (!ex_builtin(w)) {       /* /nome argumentos: uma skill com esse nome */
         static SkInfo v[200];
         const int n = sk_collect(v, 200);
-        for (int i = 0; i < n; i++) if (!strcmp(v[i].name, w)) {
+        int have = !strcmp(w, "game-new");      /* embutida (app/game.c); uma da pasta de skills com o mesmo nome vale no lugar dela */
+        for (int i = 0; i < n; i++) if (!strcmp(v[i].name, w)) have = 1;
+        if (have) {
             McpB js = {0};
             mcp_bputs(&js, "{\"skill\": "); mcp_besc(&js, w); mcp_bputs(&js, ", \"args\": "); mcp_besc(&js, rest); mcp_bputs(&js, "}");
             static char res[14000];

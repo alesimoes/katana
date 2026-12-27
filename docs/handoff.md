@@ -12,6 +12,38 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
   situations in `x-rare`. See `docs/compute.md`.
 - Checked with `tools/tooltest/calc.py` against python3. **Not checked**: whether the models call it (needs a run with a model); the training file was not generated again.
 
+## Update (2026-12-27, Physics tool)
+
+`src/compute/phys_*.c`: one tool, `Physics`, called by name (`problem` + `input`), and `katana physics`. Variational algorithms, amplitude
+amplification, HHL, walks, stabilizer and surface codes with a matching decoder, tensor networks and DMRG, Lindblad, angular momentum,
+perturbation theory, spin and Hubbard models, and classical mechanics, electromagnetism, thermodynamics and relativity. Methods, limits and what
+is not covered: `docs/physics.md`. Checked with `katana physics selftest` and `tools/tooltest/physics.sh`. Not run: a real model choosing the tool.
+
+## Update (2026-12-27, UIOE: classification of real requests, session, history and skill connectors, result cache, external connectors)
+
+Compiled and tested without a model; **nothing measured, no model run**. Details: `uioe.md` 3.4.1 and 6.2e.
+
+- Classification fixed for requests that went to code search or the web by mistake (images and music to make, talk about the assistant itself, media
+  to download, product names, general how-to questions). The home folder is no longer searched or re-indexed before the model.
+- New sources: `session.facts`, `history.search`, `skill.match`, `howto.recipes`, and any read-only MCP server with a connector card
+  (`~/.katana/connectors/NAME.conn`, `mcp.md`). Result cache per session.
+- Passwords typed in a request are masked before they reach a search or `~/.katana/uioe.log`. Older records of that log are not rewritten.
+- Next: connect a first real server with a card; curriculum families (U13); the trust classes stay postponed.
+
+## Update (2026-12-27, authentication and authorization)
+
+`src/auth/`, tools `AuthRef` and `AuthCheck`, `katana auth`, catalog `data/coder/auth/`; details, limits and the review of the server in
+`docs/auth.md`. Checked with `tools/tooltest/auth.sh` (42 checks on an `-O0` binary, and the vectors again with
+the release flags; the release binary compiles, but its run of the tool checks was still waiting for `tools/heavy.sh`). Not run: a real model choosing these tools. Next: point `prim.c` to `src/compute/` when
+it is merged, add Argon2id, and close item 1 of the server review.
+
+## Update (2026-12-27, C and Rust programs for other systems)
+
+`katana targets`, the `Targets` tool, five `build-*` skills, compile and link hints, Rust fixes in the code index and four
+codebench tasks: `docs/targets.md`, which also lists what was never run. Open, all for lack of the tools on this machine:
+the Rust template and the reference solutions of `rust-borrow-stock` and `rust-logstats` were never compiled; Windows, macOS
+and iOS builds were never made; the APK was not run on a device; `katana targets` is not available in katana for Windows.
+
 ## Update (2026-12-27, API and agent sessions; distribution checks; compiled, no real model run)
 
 - `/v1/chat/completions`: the whole conversation (tools, history, results) goes through the model's template
@@ -1832,7 +1864,7 @@ further down are measurements from the dates in their titles; do not read them a
    Open: measurement on real trees.
 5. **UIOE (`docs/uioe.md`): U0 to U5, U8 and U9 built.** The pre-LLM layer interprets, classifies, routes, retrieves and appends one `[katana: context ...]`
    block to the user message (`KATANA_UIOE=pack` is the default; `off` is the escape; `katana uioe ask --pack` prints the block with no model). U8 brings
-   memory as dated, low-confidence evidence. U9 (2026-11-26) adds `web.fetch` and the pre-LLM web route (`uioe.md` 6.2c; compiled, not measured; the live `KATANA_UIOE_WEB=1` path was not run). Not started: U10 and later (external connectors, curriculum families). Not measured.
+   memory as dated, low-confidence evidence. U9 (2026-11-26) adds `web.fetch` and the pre-LLM web route (`uioe.md` 6.2c; compiled, not measured; the live `KATANA_UIOE_WEB=1` path was not run). U10 to U12 on katana's side (connector cards) were built on 2026-12-27. Not started: U13 (curriculum families). Not measured.
 6. **Curriculum and training.** The curriculum generator (`tools/curriculum`, `docs/curriculum.md`) was regenerated for the lean list and the context block;
    training runs only at night (`katana specialize`, `docs/specialization.md`). No training result and no codebench pass on the new data exist yet.
 7. **Recent fixes:** the file watch read fd 0 (stdin) before init and stalled the agent at the prompt, swallowing the desktop's first message (fixed in `966ba85`);
@@ -1901,7 +1933,7 @@ Done, not measured: prefix cache for the small-context Vulkan graph of Qwen3.6 (
 (4) Curriculum: the composed generator already held the MCP, skill and make families; added worktree situations and held-out situations for every rare tool. `Agent`/`SubagentHandback` situations need a model and are not done.
 `tools/tooltest/web.sh` had 5 failures before U9 (same on the base build); being fixed.
 
-To resume: `plan.md` (backlog T1 to T7 and the current goal), then `uioe.md` section 6 for U10, then `curriculum.md` for the data.
+To resume: `plan.md` (backlog T1 to T7 and the current goal), then `uioe.md` section 6 (U13), then `curriculum.md` for the data.
 
 **2026-11-23, the teacher is an external plugin.** The vendor part of teacher mode left the binary: `src/agent/teacher.c` now runs a configured program (`KATANA_TEACHER_CMD`, `~/.katana/teacher.cmd` or `~/.katana/plugins/teacher/run`) with a JSON-lines protocol (`docs/teacher-protocol.md`) and keeps everything vendor-free (rewrite in the student's syntax, history and KV cache, `<session>.teacher`, `export --teacher`, on/off in the middle of a conversation). The Messages API and CLI connections, key reading, default model/URL/effort and the fallback are in `plugins/teacher-external/` (Python, standard library). Install it once (`ln -s plugins/teacher-external ~/.katana/plugins/teacher`) or the teacher refuses to turn on. `/teacher api|cli` are gone (use `KATANA_TEACHER_VIA`). Checked: build; a shell stand-in teacher (text + tool call) on a tiny model through `/teacher on`, tool ran, `export --teacher` ok; the plugin against its mock API server (6 requests accepted, signed reasoning round trip, 6 teacher spans); `tools/tooltest/channel.sh` 76/0; the plugin's cli connection with a fake program. **Not checked**: the plugin against the real API and the real `claude` program (no key), the rest of `tools/traintest/run.sh`, `tools/tooltest/launch.sh`/`extend.sh`/`console_pty.py`, `tools/servertest` (scripts updated, not re-run), the desktop build (QML/C++ text and defaults only changed).
 

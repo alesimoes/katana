@@ -1,7 +1,7 @@
 /* ---------- uioe/registry.c: o registro de conectores (docs/uioe.md 3.8.2, fase U1) ----------
- * Em U1 o registro so DESCREVE o que existe e responde "esta disponivel nesta pasta e por que" (nada roda: run e nulo, entra em U3).
- * Os conectores do documento estao todos aqui, os de dentro do processo e os que ainda nao existem (mcp:<servidor>, model.expand,
- * lsp.confirm), para o plano de rota poder dizer "nao roteado" com o motivo. Nao escreve em disco e nao abre o indice: so olha se os
+ * O registro DESCREVE o que existe e responde "esta disponivel nesta pasta e por que"; `run` e ligado por uioe_bind_runs (conn_code.c).
+ * Os conectores do documento estao todos aqui, os de dentro do processo e os sem execucao (model.expand,
+ * lsp.confirm; mcp:<servidor> so existe com um cartao, card.c), para o plano de rota poder dizer "nao roteado" com o motivo. Nao escreve em disco e nao abre o indice: so olha se os
  * arquivos existem. A disponibilidade da politica (web) segue 3.8.6: desligada ate KATANA_UIOE_WEB=1. */
 static int uioe_exists(const char *p) { struct stat st; return stat(p, &st) == 0; }
 /* ha um armazenamento de indice do coder para a raiz? (so existencia do MANIFEST; nao diz o nivel nem se esta fresco) */
@@ -35,7 +35,9 @@ static int uioe_av_history(const UioeConnector *s, const char *root, char *why, 
     if (uioe_exists(p)) { snprintf(why, cap, "session notes exist"); return 1; }
     snprintf(why, cap, "no session notes (katana knowledge build)"); return 0;
 }
-static int uioe_av_session(const UioeConnector *s, const char *root, char *why, size_t cap) { (void)s; (void)root; snprintf(why, cap, "only inside an agent session"); return 0; }
+static int uioe_av_session(const UioeConnector *s, const char *root, char *why, size_t cap) { (void)s; (void)root;
+    if (!g_fc_nf && !g_fc_nc) { snprintf(why, cap, "no tool ran in this session yet"); return 0; }
+    snprintf(why, cap, "the agent's record of this session"); return 1; }
 static int uioe_av_skill(const UioeConnector *s, const char *root, char *why, size_t cap) {
     (void)s; char h[1024], p[1300]; agent_home(h, sizeof h);
     snprintf(p, sizeof p, "%s/.katana/skills", root); if (uioe_exists(p)) { snprintf(why, cap, "project skills folder exists"); return 1; }
@@ -64,7 +66,7 @@ static int uioe_av_webfetch(const UioeConnector *s, const char *root, char *why,
 }
 static int uioe_av_none(const UioeConnector *s, const char *root, char *why, size_t cap) {
     (void)root;
-    if (!strncmp(s->id, "mcp:", 4)) snprintf(why, cap, "no connector card installed (stage 4)");
+    if (!strncmp(s->id, "mcp:", 4)) snprintf(why, cap, "no connector card installed (~/.katana/connectors/NAME.conn)");
     else if (!strcmp(s->id, "model.expand")) snprintf(why, cap, "off by default (KATANA_UIOE_EXPAND=0)");
     else snprintf(why, cap, "off by default");
     return 0;
@@ -75,6 +77,7 @@ static int uioe_register(UioeSession *s, const UioeConnector *c) {
     if (s->nreg >= UIOE_MAXCONN || !c->id || !c->available) return -1;
     s->reg[s->nreg] = *c; return s->nreg++;
 }
+static void ux_register(UioeSession *s);      /* card.c */
 static void uioe_registry_init(UioeSession *s) {
     s->nreg = 0;
 #define C(id, ans, cost, conf, lvl, fl, ms, dom, av) { id, ans, cost, conf, lvl, fl, ms, "1", dom, av, NULL }
@@ -108,6 +111,7 @@ static void uioe_registry_init(UioeSession *s) {
     };
 #undef C
     for (size_t i = 0; i < sizeof tab / sizeof *tab; i++) uioe_register(s, &tab[i]);
+    ux_register(s);
     memset(s->brk, 0, sizeof s->brk);
 }
 /* o conector mais barato e disponivel que responde a capacidade; -1 se nenhum; *any = existe algum que a declara (mesmo indisponivel) */

@@ -31,7 +31,8 @@
  *    "get()/set()" de propriedade entram no intervalo da propriedade; records, sealed e annotation classes sao tratados como class.
  *  - Go: tipos genericos complexos, campos agrupados (a, b int) viram um VAR so com o primeiro nome; metodo e ligado ao pai pelo
  *    nome do receptor (pai pode estar fora do intervalo do tipo).
- *  - Rust: macros (foo!) viram CALL "foo!"; macro_rules e simbolo mas sem corpo analisado; impl vira CLASS com o nome do tipo.
+ *  - Rust: macros da biblioteca padrao (println!) viram CALL "println!", as outras CALL sem o "!", que casa com a macro_rules do projeto; tipo
+ *    importado com use e usado no arquivo (Tipo::novo, x: Tipo) vira USE; macro_rules e simbolo mas sem corpo analisado; impl vira CLASS com o nome do tipo.
  *  - Shell: so funcoes (name() {} e function name), variaveis de topo (NAME=...) e source/.; chamadas so a funcoes do mesmo arquivo;
  *    ${...}, aritmetica e case com ')' podem desbalancear; here-doc detectado pelo padrao <<[-]['"]PALAVRA.
  *  - QML: so componentes com id (e a raiz), propriedades, signals, funcoes e handlers onX; Behavior/State aninhados sem id nao viram simbolo.
@@ -1650,6 +1651,26 @@ static int cp_sh_script(CP *c, int i, int cur) {
 }
 /* comandos que nunca sao funcoes do projeto: palavras reservadas, builtins e utilitarios comuns */
 static const char *const CP_SH_SYS[] = {"echo", "printf", "cd", "pwd", "ls", "cat", "grep", "egrep", "fgrep", "sed", "awk", "cut", "tr", "sort", "uniq", "head", "tail", "wc", "find", "xargs", "tee", "rm", "mv", "cp", "mkdir", "rmdir", "touch", "ln", "chmod", "chown", "date", "sleep", "kill", "ps", "env", "export", "unset", "set", "shift", "local", "readonly", "declare", "typeset", "return", "exit", "break", "continue", "eval", "exec", "trap", "wait", "true", "false", "test", "read", "getopts", "type", "command", "builtin", "alias", "unalias", "hash", "umask", "ulimit", "source", "if", "then", "else", "elif", "fi", "for", "while", "until", "do", "done", "case", "esac", "in", "function", "select", "time", "git", "make", "cmake", "gcc", "cc", "g++", "clang", "ld", "ar", "strip", "python", "python3", "pip", "pip3", "node", "npm", "npx", "yarn", "pnpm", "go", "cargo", "rustc", "java", "javac", "mvn", "gradle", "adb", "curl", "wget", "ssh", "scp", "rsync", "tar", "gzip", "gunzip", "zip", "unzip", "xz", "bzip2", "diff", "patch", "sudo", "su", "apt", "apt-get", "dpkg", "yum", "dnf", "brew", "pacman", "docker", "kubectl", "systemctl", "journalctl", "mount", "umount", "df", "du", "free", "uname", "whoami", "id", "hostname", "which", "whereis", "basename", "dirname", "realpath", "readlink", "mktemp", "stat", "file", "md5sum", "sha1sum", "sha256sum", "base64", "od", "xxd", "hexdump", "jq", "perl", "ruby", "php", "lua", "bash", "sh", "zsh", "dash", "ksh", "nohup", "timeout", "nice", "ionice", "stdbuf", "seq", "yes", "tput", "clear", "reset", "stty", "less", "more", "vi", "vim", "nano", "man", "info", "open", "xdg-open", "notify-send", "ip", "ifconfig", "ping", "nc", "netstat", "ss", "lsof", "pgrep", "pkill", "killall", "mknod", "dd", "sync", "install", "ldconfig", "ldd", "nm", "objdump", "strace", "gdb", "valgrind", "pushd", "popd", "dirs", "let", "expr", "bc", "dc", "paste", "join", "comm", "split", "csplit", "fold", "fmt", "nl", "rev", "tac", "column", "expand", "unexpand", "iconv", "locale", "gettext", "logger", "mail", "sendmail", "crontab", "at", "batch", "screen", "tmux", "script", "ssh-keygen", "gpg", "openssl", "sqlite3", "psql", "mysql", "redis-cli", "firebase", "gh", "glslang", "glslangValidator", "qmake", "ninja", "meson", "pkg-config", "windeployqt", "cmd", "powershell", "pwsh", NULL};
+/* Rust: macros da biblioteca padrao; ficam com o "!" no nome (nao tem definicao no projeto) */
+static const char *const CP_RS_STDMAC[] = {"println", "print", "eprintln", "eprint", "format", "format_args", "vec", "panic", "assert", "assert_eq", "assert_ne", "debug_assert", "debug_assert_eq", "debug_assert_ne", "write", "writeln",
+    "matches", "todo", "unimplemented", "unreachable", "dbg", "include", "include_str", "include_bytes", "env", "option_env", "concat", "stringify", "cfg", "line", "file", "column", "module_path", "thread_local", "compile_error", NULL};
+/* Rust: os tipos (inicial maiuscula) que as linhas `use` do arquivo trazem de fora da biblioteca padrao; tokens em v, devolve quantos.
+ * Marca em in[] os tokens que estao dentro de uma linha use, para o proprio import nao contar como uso. */
+static int cp_rs_imports(const CP *c, int *v, int max, unsigned char *in) {
+    int n = 0;
+    for (int i = 0; i < c->nt; i++) {
+        if (!cp_is(c, i, "use") || c->tk[i].t != CT_ID || (i > 0 && !cp_p(c, i - 1, ';') && !cp_p(c, i - 1, '}') && !cp_p(c, i - 1, '{') && !cp_p(c, i - 1, ']') && !cp_p(c, i - 1, ')') && !cp_is(c, i - 1, "pub"))) continue;
+        const int std = cp_is(c, i + 1, "std") || cp_is(c, i + 1, "core") || cp_is(c, i + 1, "alloc");
+        int e = i + 1;
+        for (; e < c->nt && !cp_p(c, e, ';'); e++) {
+            in[e] = 1;
+            if (std || n >= max || c->tk[e].t != CT_ID || !isupper((unsigned char)c->c[c->tk[e].a]) || cp_is(c, e + 1, "::") || cp_is(c, e + 1, "as")) continue;
+            v[n++] = e;
+        }
+        i = e;
+    }
+    return n;
+}
 static void cp_sweep(CP *c) {
     CoderFile *f = c->f; int L = c->lang, nsym = f->nsym;
     int hn = 64; while (hn < nsym * 3) hn *= 2;
@@ -1663,6 +1684,8 @@ static void cp_sweep(CP *c) {
     const int shps = L == CL_SH || L == CL_PS1, gen = L == CL_TS || L == CL_KT || L == CL_JAVA || L == CL_RS || L == CL_CPP || L == CL_GO || L == CL_JS || L == CL_CS || L == CL_DART || L == CL_SWIFT || L == CL_SCALA;
     int shsrc = 0;       /* shell: o arquivo da source/. em outro? entao comando desconhecido em posicao de comando pode ser funcao de la */
     if (L == CL_SH) for (int i = 0; i < c->nt && !shsrc; i++) if (c->tk[i].t == CT_ID || cp_p(c, i, '.')) { if ((cp_is(c, i, "source") || cp_p(c, i, '.')) && cp_sh_cmdpos(c, i) && i + 1 < c->nt && c->tk[i + 1].a > c->tk[i].b) shsrc = 1; }
+    int rsi[128], nrsi = 0; unsigned char *rsin = NULL;
+    if (L == CL_RS && c->nt > 0) { rsin = (unsigned char *)calloc((size_t)c->nt, 1); nrsi = cp_rs_imports(c, rsi, 128, rsin); }
     const int nlfresh = !(L == CL_C || L == CL_CPP || L == CL_JAVA || L == CL_RS || L == CL_CS || L == CL_DART || L == CL_PHP);
     for (int i = 0; i < c->nt; i++) {
         const CpTok *t = &c->tk[i]; size_t off = t->a;
@@ -1693,6 +1716,7 @@ static void cp_sweep(CP *c) {
             if ((cp_is(c, i, "require") || cp_is(c, i, "import")) && cp_p(c, j, '(') && cp_strpair(c, j + 1)) { cp_import_str(c, cur, j + 1); continue; }
         }
         if (L == CL_RS && cp_p(c, j, '!') && c->tk[j].a == t->b && (cp_p(c, j + 1, '(') || cp_p(c, j + 1, '[') || cp_p(c, j + 1, '{'))) {
+            if (!cp_inl(nm, nl, CP_RS_STDMAC)) { if (!cp_is(c, i, "macro_rules")) cp_reft(c, cur, CR_CALL, i); continue; }
             char buf[80]; if (nl < 78) { memcpy(buf, nm, nl); buf[nl] = '!'; cp_ref(c, cur, CR_CALL, buf, nl + 1, off); }
             continue;
         }
@@ -1714,8 +1738,10 @@ static void cp_sweep(CP *c) {
         if (nl < 2 || (i > 0 && (cp_p(c, i - 1, '.') || cp_is(c, i - 1, "->") || cp_is(c, i - 1, "?.")))) continue;
         uint32_t h = cp_hash(nm, nl, 2166136261u); size_t p = h & (size_t)(hn - 1);
         while (ht[p]) { int s = ht[p] - 1; if (strlen(f->sym[s].name) == nl && !memcmp(f->sym[s].name, c->t + off, nl)) { cp_reft(c, cur, CR_USE, i); break; } p = (p + 1) & (size_t)(hn - 1); }
+        if (nrsi && !ht[p] && !rsin[i] && isupper((unsigned char)nm[0]))      /* tipo de outro arquivo do projeto, trazido por use */
+            for (int k = 0; k < nrsi; k++) if (c->tk[rsi[k]].b - c->tk[rsi[k]].a == nl && !memcmp(c->c + c->tk[rsi[k]].a, nm, nl)) { cp_reft(c, cur, CR_USE, i); break; }
     }
-    free(ht); free(isf); free(stk);
+    free(rsin); free(ht); free(isf); free(stk);
 }
 
 /* ---------- pos-processamento: prototipos repetidos, receptor Go, ordenacao ---------- */
