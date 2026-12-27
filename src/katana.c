@@ -46,7 +46,8 @@
 #include "coder/roots.c"               /* coder: raiz do indice por init (marcador ROOT), indice da home, absorcao */
 /* visao: imagens na conversa (docs/vision.md) */
 #include "vision/tensor.c"             /* algebra float32 na CPU: produto em blocos, norma, GELU, atencao (sem nada de imagem) */
-#include "vision/png.c"                /* limites, inflate, PNG e BMP */
+#include "vision/png.c"                /* limites, orientacao do EXIF, inflate, PNG e BMP */
+#include "vision/webp.c"               /* WebP com e sem perda, com transparencia */
 #include "agent/doctext.c"             /* texto de PDF e de arquivos de escritorio (docx, xlsx, pptx, odt), sem biblioteca */
 #include "vision/jpeg.c"               /* JPEG sequencial e progressivo; escolha do formato */
 #include "vision/resize.c"             /* tamanho pela regra de referencia, bicubico, recortes */

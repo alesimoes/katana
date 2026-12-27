@@ -35,6 +35,7 @@ typedef struct Q4 {
     Mat tab, pkey, pval; size_t tab_rows;       /* tabela de n-gramas (no arquivo) e projecoes */
     float *pconv, *pn_key, *pn_q, *pn_conv;
     /* estado */
+    int img;                                    /* id que os n-gramas veem no lugar de cada vetor de imagem (ple.image_token_id) */
     int hist[8];                                /* ultimos ng-1 tokens */
     float *conv;                                /* [(pk-1)*ng][R*dim] entradas da convolucao do ple */
     uint8_t *lseen;                             /* [camada] pedida inteira (prompt em lote) */
@@ -103,6 +104,7 @@ static int q4_kv(Model *m, const char *k, int kl, uint32_t t, Rd *r) {
              : key_ends(k, kl, ".embedding_length_per_layer_input") ? &q->pd : NULL;
     if (dst) { *dst = (int)rd_num(r, t); return 1; }
     if (key_ends(k, kl, ".ple.eos_token_id")) { q->eos = (uint64_t)rd_num(r, t); return 1; }
+    if (key_ends(k, kl, ".ple.image_token_id")) { q->img = (int)rd_num(r, t); return 1; }
     return 0;
 }
 
@@ -313,6 +315,15 @@ static void q4_hc_write(const Q4 *q, float *X, const float *y, const float *inj,
 /* ---- n-gramas ----
    h guarda os ng-1 tokens anteriores seguidos dos n do lote; ids [n][(ng-1)*hpn] = linhas da tabela. O token a `s` posicoes
    so vale se nenhum fim de texto (eos) fica entre ele e o atual; senao entra o proprio eos. */
+/* o que os n-gramas veem: os ids internos de imagem (VIS_BASE...) viram todos o token de imagem do modelo. O historico guarda
+   ja trocado, porque vai para o disco e o id interno so vale neste processo */
+static int q4_ng_tok(const Q4 *q, int tok) { return tok >= VIS_BASE ? q->img : tok; }
+static void q4_hist_push(Q4 *q, int tok) {
+    const int cl = q->ng - 1;
+    if (!q->n_ple) return;
+    memmove(q->hist, q->hist + 1, (size_t)(cl - 1) * sizeof(int));
+    q->hist[cl - 1] = q4_ng_tok(q, tok);
+}
 static void q4_ngram_ids(const Q4 *q, const int *toks, int n, uint64_t *ids) {
     const int cl = q->ng - 1, nh = cl * q->hpn;
     for (int t = 0; t < n; t++) {
@@ -320,7 +331,7 @@ static void q4_ngram_ids(const Q4 *q, const int *toks, int n, uint64_t *ids) {
         int cut = 0;
         for (int s = 0; s < q->ng; s++) {
             const int p = t - s;
-            const uint64_t tok = (uint64_t)(p >= 0 ? toks[p] : q->hist[cl + p]);
+            const uint64_t tok = (uint64_t)(p >= 0 ? q4_ng_tok(q, toks[p]) : q->hist[cl + p]);
             sh[s] = cut ? q->eos : tok;
             if (s > 0 && tok == q->eos) cut = 1;
         }
@@ -443,10 +454,12 @@ static void q4_ple(Model *m, const int *toks, float *X, int B) {
 /* ---- DeltaNet: como no qwen35, com portao sigmoide na saida (dn_gate com c->dn_gate_sig) ---- */
 
 /* ---- atencao esparsa ---- */
+/* angulo da frequencia i na posicao pos do cache: com imagem na conversa sao tres eixos (vis_rp; a frequencia i usa i mod 3) */
+static inline float q4_ang(const Model *m, int pos, int i) { return (vis_rp ? vis_rp[3 * (size_t)pos + i % 3] : pos) * m->rope_freq[i]; }
 static void q4_rope(const Model *m, float *p, int pos) {
     const int half = m->cfg.rope_dim / 2;
     for (int i = 0; i < half; i++) {
-        const float ang = pos * m->rope_freq[i], cs = cosf(ang), sn = sinf(ang), a = p[i], b = p[half + i];
+        const float ang = q4_ang(m, pos, i), cs = cosf(ang), sn = sinf(ang), a = p[i], b = p[half + i];
         p[i] = a * cs - b * sn; p[half + i] = a * sn + b * cs;
     }
 }
@@ -1026,13 +1039,11 @@ static void q4_batch(Model *m, const int *toks, int B, int pos0, int card) {
     q4_card = 0;
     if (card) { q4g.nb_tok += B; q4g.nb_pass++; }
     q4_hc_read(m, &q->out, X + (size_t)(B - 1) * D, 1, m->x, NULL);
-    for (int i = 0, cl = q->ng - 1; i < B && q->n_ple; i++) {
-        memmove(q->hist, q->hist + 1, (cl - 1) * sizeof(int));
-        q->hist[cl - 1] = toks[i];
-    }
+    for (int i = 0; i < B; i++) q4_hist_push(q, toks[i]);
 }
 
 static float *cpu_head(Model *m);
+static float *forward_seq(Model *m, const int *toks, int n, int pos0, int want_logits);
 static void logit_softcap(const Model *m, float *lg);
 static float *q4_forward(Model *m, const int *toks, int n, int pos0, int want_logits) {
     const Config *c = &m->cfg;
@@ -1336,6 +1347,8 @@ static int q4_bdiff(Model *m, int argc, char **argv) {
 
 /* katana q4check <gguf> <referencia>: estados por camada e logits contra a definicao de referencia.
    Arquivo: "Q4RF", int32 n, camadas, R*dim, vocab; int32 tokens[n]; float32 estados[n][camadas][R*dim]; float32 logits[n][vocab].
+   Depois, opcional, imagens: "Q4IM", int32 quantas; cada uma int32 linhas, colunas e float32 vetores[linhas*colunas][dim]. No lugar
+   delas os tokens trazem os ids internos (VIS_BASE | imagem << 16 | vetor).
    Com produtos exatos e depois inteiros, tres formas: token a token, prompt inteiro em lotes e pedacos de tamanho variado seguidos de token a token. */
 static int q4_check(Model *m, const char *path) {
     const Config *c = &m->cfg;
@@ -1349,6 +1362,18 @@ static int q4_check(Model *m, const char *path) {
     int *tk = xalloc(n, 4);
     float *ref = xalloc((size_t)n * nl * D, 4), *lg = xalloc((size_t)n * V, 4);
     if (fread(tk, 4, n, f) != (size_t)n || fread(ref, 4, (size_t)n * nl * D, f) != (size_t)n * nl * D || fread(lg, 4, (size_t)n * V, f) != (size_t)n * V) die("q4check: referencia truncada");
+    for (int im[2]; fread(im, 4, 2, f) == 2; ) {
+        if (im[0] != 0x4D493451) die("q4check: referencia invalida (imagens)");
+        for (int k = 0; k < im[1]; k++) {
+            int g[2];
+            if (fread(g, 4, 2, f) != 2 || g[0] < 1 || g[1] < 1 || (long)g[0] * g[1] > n) die("q4check: referencia invalida (imagens)");
+            const size_t nv = (size_t)g[0] * g[1] * c->dim;
+            float *e = xalloc(nv, 4);
+            if (fread(e, 4, nv, f) != nv) die("q4check: referencia truncada");
+            vis_test_put(m, g[0], g[1], e);
+            free(e);
+        }
+    }
     fclose(f);
         if (!q4_kern_test()) ok = 0;
     if (!q4g_test()) ok = 0;
@@ -1364,7 +1389,7 @@ static int q4_check(Model *m, const char *path) {
         for (int i = 0, p = 0; i < n;) {
             int B = mode == 0 ? 1 : mode == 1 ? n : i < n * 2 / 3 ? pieces[p++ % 8] : 1;
             if (B > n - i) B = n - i;
-            const float *o = q4_forward(m, tk + i, B, i, 1), *w = lg + (size_t)(i + B - 1) * V;
+            const float *o = forward_seq(m, tk + i, B, i, 1), *w = lg + (size_t)(i + B - 1) * V;
             int a = 0, b = 0;
             for (int k = 0; k < V; k++) {
                 uint32_t u; memcpy(&u, o + k, 4); nan += (u & 0x7f800000u) == 0x7f800000u;     /* pelos bits: -ffast-math apaga o isnan */
