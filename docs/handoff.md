@@ -5,6 +5,14 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-27, advanced mathematics in the binary: `AdvancedMath`)
+
+`src/math/` (own module, `x*` prefixes, no dependency on the rest of katana) and the tool `src/tools/advancedmath.c`: 72 operations over number
+theory, abstract algebra, polynomials and Groebner bases, symbolic calculus, elliptic curves, lattices, SAT, codes, exact LP/ILP and curvature;
+details in `docs/math.md`, depth matrix (base, upper, research) in `docs/compute/math-levels.md`. Checked without a model: `katana mathtest`
+233 known-answer cases and `tools/tooltest/advancedmath.sh` 12. Not run: a real model calling the tool; nothing measured. Follow-up: merge its
+big-integer and GF(p^k) code with the numeric layer of `src/compute/` (another branch) when both are on main.
+
 ## Update (2026-12-27, a picture request starts from the previous picture)
 
 `src/agent/images.c`, `from`/`strength`/`seed` in `Render`, recipe in the PNG, `/image`, desktop follow-up; details in `docs/render.md`. Checked

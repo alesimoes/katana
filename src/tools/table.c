@@ -62,6 +62,7 @@ static const CtTool g_ct[] = {
     {"SubagentHandback", ct_subagenthandback, 1, CT_SUBAGENTHANDBACK_DESC, CT_SUBAGENTHANDBACK_PROPS, CT_SUBAGENTHANDBACK_REQ},
     {"Workflow", ct_workflow, 0, CT_WORKFLOW_DESC, CT_WORKFLOW_PROPS, CT_WORKFLOW_REQ},
     {"Render", ct_render, 0, CT_RENDER_DESC, CT_RENDER_PROPS, CT_RENDER_REQ},
+    {"AdvancedMath", ct_advancedmath, 1, CT_ADVANCEDMATH_DESC, CT_ADVANCEDMATH_PROPS, CT_ADVANCEDMATH_REQ},
 };
 #define CT_N ((int)(sizeof g_ct / sizeof g_ct[0]))
 
@@ -149,11 +150,12 @@ static size_t ct_args_error(char *out, size_t cap, const CtTool *t, const char *
 /* nomes alternativos que a propria ferramenta le alem do esquema (o modelo os escreve; ela os traduz): nao sao "desconhecidos" */
 static const char *const g_ct_alias[][2] = {
     { "Grep", "|include|case_insensitive|ignore_case|regex|fixed_strings|" },
+    { "AdvancedMath", "|*|" },      /* cada operacao le os proprios argumentos (n, expr, basis, ...) e o erro dela diz o que falta */
 };
 static int ct_alias_ok(const char *tool, const char *k, size_t kl) {
     char q[64]; if (kl + 3 > sizeof q) return 0;
     snprintf(q, sizeof q, "|%.*s|", (int)kl, k);
-    for (size_t i = 0; i < sizeof g_ct_alias / sizeof g_ct_alias[0]; i++) if (!strcmp(g_ct_alias[i][0], tool) && strstr(g_ct_alias[i][1], q)) return 1;
+    for (size_t i = 0; i < sizeof g_ct_alias / sizeof g_ct_alias[0]; i++) if (!strcmp(g_ct_alias[i][0], tool) && (strstr(g_ct_alias[i][1], q) || !strcmp(g_ct_alias[i][1], "|*|"))) return 1;
     return 0;
 }
 static int ct_check_args(const CtTool *t, const char *js, const char *end, char *out, size_t cap, char *unk, size_t ucap, char *miss, size_t mcap) {
@@ -236,7 +238,7 @@ static const char *const g_ct_short[][4] = {
 #undef S
 #undef I
 #undef B
-static int ct_ready(const CtTool *t) { return t && !strstr(t->desc, "(not implemented yet)"); }
+static int ct_ready(const CtTool *t) { return t && !strstr(t->desc, "(not implemented yet)") && !(!strcmp(t->name, "AdvancedMath") && am_off()); }
 /* declaracao de uma ferramenta, numa linha, no formato do bloco <tools> do prompt; 0 se nao existe ou nao esta pronta */
 static size_t ct_decl(char *out, size_t cap, const char *name) {
     const CtTool *t = ct_lookup(name);

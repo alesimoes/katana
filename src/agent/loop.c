@@ -482,7 +482,7 @@ static int bk_limit(const char *key) { return !strncmp(key, "the failing command
 /* ferramenta que so le ou pergunta: nao muda arquivos nem o estado do projeto */
 static int loop_plan_readonly(const char *name) {
     static const char *const ro[] = {"Read", "Grep", "Find", "Symbols", "LSP", "ToolSearch", "WebSearch", "WebFetch", "CronList", "ListAgents",
-        "ListMcpResourcesTool", "ReadMcpResourceTool", "WaitForMcpServers", "AskUserQuestion", NULL};
+        "ListMcpResourcesTool", "ReadMcpResourceTool", "WaitForMcpServers", "AskUserQuestion", "AdvancedMath", NULL};
     for (int i = 0; ro[i]; i++) if (!strcmp(name, ro[i])) return 1;
     return 0;
 }
@@ -523,7 +523,7 @@ static void rr_reset(void) { rr_n = 0; rr_total = 0; fg_reset(); rc_reset(); kn_
 static void uioe_loop_state(UioeLoopState *o) { o->rr_n = rr_n; o->rr_total = rr_total; o->rp_n = rp_n; o->rp_fail = rp_fail; o->rp_refused = rp_refused; o->rp_stuck = rp_stuck; o->bk_n = bk_n; }      /* uioe/state.c: so leitura */
 static int rr_covered(const char *name) {
     if (!strcmp(name, "Read") || !strcmp(name, "Grep") || !strcmp(name, "Find") || !strcmp(name, "Symbols") ||
-        !strcmp(name, "WebSearch") || !strcmp(name, "WebFetch") || !strcmp(name, "Agent")) return 1;      /* a mesma busca na web foi repetida 12 vezes numa sessao: agora tambem recebe a nota e o corte */
+        !strcmp(name, "WebSearch") || !strcmp(name, "WebFetch") || !strcmp(name, "Agent") || !strcmp(name, "AdvancedMath")) return 1;      /* a mesma busca na web foi repetida 12 vezes numa sessao: agora tambem recebe a nota e o corte */
     return strstr(name, "__") ? mcpx_plan_ok(name) : 0;
 }
 /* antes de executar: 1 = a chamada e repeticao e out ja tem a nota (nao executar) */
