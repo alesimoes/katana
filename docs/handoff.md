@@ -5,6 +5,19 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-27, L1 partial items without Vulkan)
+
+- Tool-call grammar now covers the GLM format (`docs/call-formats.md`); Harmony is still unconstrained.
+- Internal greedy generations (sub-agent, result note, both compaction summaries) run the loop guard with a history of
+  their own (`smp_side_begin`/`smp_side_end`).
+- Embedding uses go through `es_rank_use()` (table in `src/app/embsvc.c`, `docs/embedding-usage.md`); web search results
+  and page blocks gained budget variables.
+- `pull` no longer gets stuck on a `.part` larger than the expected file, and on Windows replaces an existing file.
+- `prepare` on a MoE whose experts are not quantized, with an expert arena asked for, no longer exits before writing the
+  profile: the bundle is skipped.
+- New checks: `katana catalogtest`, `tools/tooltest/modelfiles.sh`, `tools/tooltest/sampler.sh`. Nothing run with a real
+  model, nothing measured.
+
 ## Update (2026-12-27, advanced mathematics in the binary: `AdvancedMath`)
 
 `src/math/` (own module, `x*` prefixes, no dependency on the rest of katana) and the tool `src/tools/advancedmath.c`: 72 operations over number
@@ -12,8 +25,6 @@ theory, abstract algebra, polynomials and Groebner bases, symbolic calculus, ell
 details in `docs/math.md`, depth matrix (base, upper, research) in `docs/compute/math-levels.md`. Checked without a model: `katana mathtest`
 233 known-answer cases and `tools/tooltest/advancedmath.sh` 12. Not run: a real model calling the tool; nothing measured. Follow-up: merge its
 big-integer and GF(p^k) code with the numeric layer of `src/compute/` (another branch) when both are on main.
-
-## Update (2026-12-27, a picture request starts from the previous picture)
 
 ## Update (2026-12-27, `Calc`: calculation engine inside the binary; no real model run)
 
