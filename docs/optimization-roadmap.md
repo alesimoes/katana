@@ -144,15 +144,43 @@ check on synthetic Q4_K/Q6_K experts); the expected gain is unknown until measur
 
 The jobs (`moe_job`, `moe_gjob`, `moe_down_job`, `moe_gdown_job`) now walk segments of consecutive rows of one
 matrix and call `moe_rows`. Not done: a gate+up fused pass (the two matrices are different weights, so the only
-shared work is the already-quantized activation, which the 4-row kernel now amortizes), NUMA-aware placement (the
-test machine is single-socket), and cross-job prefetch of the next expert pair (the pool gives no ordering
-guarantee between jobs).
+shared work is the already-quantized activation, which the 4-row kernel now amortizes) and NUMA-aware placement (the
+test machine is single-socket). The prefetch of the next expert pair, left out here because the pool gave no ordering
+between jobs, was done on 2026-12-27 together with a span per thread (below).
 
 Check: `MOEB_SYNTH=1 tools/moebench/moebench x` (no model, no GPU) builds random Q4_K/Q6_K experts and compares
 the new path against all switches off through `moe_cpu_multi` (1 token and a grouped batch), `moe_rows` with row
 counts 1..9 at unaligned starts, and `silu_mul_v`. Result: relative difference of the outputs 6e-7 to 8e-6 (the
 SiLU polynomial plus summation order), `silu_mul_v` 3e-7. `MOEB_CHECK=1 moebench <model.gguf>` does the same on
 real expert tensors (written, not run). `katana lbtest` still passes.
+
+#### Contiguous span per thread and prefetch across matrices (2026-12-27, implemented, NOT measured)
+
+Two of the items listed above as not done, plus the pool slicing, in `src/engine/vk_dense.c`. Output is bit-identical
+to the previous path; no speed figure was taken.
+
+- **One contiguous span per thread** (`moe_span_job`). The pool handed out blocks of about 32 rows (37 KB on Qwen4) from
+  one shared counter, so each thread read blocks scattered among the others' and the hardware prefetcher lost the
+  stream at every block. Now the gate/up rows and the down rows are each split into one span per thread; a thread
+  walks its own span from start to end (slices of 1/8 of the span, taken from a per-span cursor) and, when it is
+  done, helps on the other spans through the same cursors, so a late thread does not hold the layer. Limits and
+  slices are multiples of 16 rows, and the path is taken only when the expert matrices have a multiple of 16 rows
+  (otherwise the old blocks are used), so every row falls in the same group of 4 of the kernel as before.
+- **Prefetch across the end of a matrix** (`moe_prefetch`, `Wn`). The software prefetch stopped at the last row of a
+  matrix. It now continues into the matrix the same thread reads next: gate -> up of the same expert -> gate of the
+  next expert of the list, and down -> down of the next expert. Each of those is a slice of a different tensor of
+  the file, so the hardware prefetcher cannot follow the jump. A thread also prefetches the start of its own down
+  span while it waits for the activation.
+- **RAM arena in huge pages** (`expert_tier.c`): it exists (2 MB pages through `madvise`, P7(a)) and `moe_cpu_multi`
+  goes through it when it is on, but it is off by default (`KATANA_EXPERT_RAM`) and is not started for Qwen4 at all
+  (`et_init` is skipped for models in parts). On Qwen4 the cold experts are read from the mapped GGUF in 4 KB pages.
+  File-backed huge pages are not available on this machine (ntfs3, kernel without `CONFIG_READ_ONLY_THP_FOR_FS`), so
+  huge pages for Qwen4 would need a copy of the experts in anonymous memory (about 20 GB next to the page cache). Not
+  done.
+
+Check: `MOEB_NOBW=1 MOEB_SYNTH=1 tools/moebench/moebench x` now also compares the span path against the counter blocks
+with `memcmp` (1 to 8 pairs of one token, grouped batch, ungrouped batch; Q4_K and Q6_K down): identical with 2, 3, 8
+and 13 threads. `tools/moebench` builds again (include path and a removed profile hook).
 
 ### 3.3 [removed 2026-12-08] 8-bit activations, AVX-512 VNNI (512-bit) and 8 rows per step (`src/engine/cpu_kernels.c`, implemented 2026-11-28, measured on the real model 2026-11-28: not safe, stays off)
 
