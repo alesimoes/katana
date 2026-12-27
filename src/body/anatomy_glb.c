@@ -33,7 +33,7 @@ static int an_accessor(AnOut *o, const void *d, size_t bytes, int count, int com
     an_fmt(&o->acc, "}"); an_put(o->b, d, bytes); o->nview++; return o->nacc++;
 }
 /* um primitivo por material, cada um so com os vertices que usa */
-static int an_prim(AnOut *o, const AnMesh *m, int part, int mat, int first) {
+static int an_glbprim(AnOut *o, const AnMesh *m, int part, int mat, int first) {
     int nt = 0, nv = 0; for (int i = 0; i < m->nt; i++) nt += m->part[i] == part;
     if (!nt) return 0;
     int *map = malloc(sizeof(int) * (size_t)m->nv), *src = malloc(sizeof(int) * (size_t)m->nv); uint32_t *ix = malloc(12 * (size_t)nt); char *t = malloc((size_t)m->nv * 16);
@@ -81,7 +81,7 @@ static int an_glb_write(const AnBody *b, const char *path, char *err, size_t cap
         an_fmt(&j, "}}");
     }
     an_fmt(&j, ",{\"name\":\"body\",\"mesh\":0,\"skin\":0}],\"meshes\":[{\"name\":\"body\",\"primitives\":[");
-    { int first = 1; for (int p = 0; p < 4; p++) if (np[p] && an_prim(&o, m, p, mat[p], first)) first = 0; }
+    { int first = 1; for (int p = 0; p < 4; p++) if (np[p] && an_glbprim(&o, m, p, mat[p], first)) first = 0; }
     an_fmt(&j, "]}],\"materials\":["); for (int p = 0, n = 0; p < 4; p++) if (np[p]) an_fmt(&j, "%s{\"name\":\"%s\",\"pbrMetallicRoughness\":{\"baseColorFactor\":[1,1,1,1],\"metallicFactor\":0,\"roughnessFactor\":%.3g}}", n++ ? "," : "", AN_PARTS[p], AN_ROUGH[p]);
     float ibm[AN_MAXBONE][16];      /* inversa de [R | cabeca], por colunas */
     for (int i = 0; i < b->nb; i++) { const AnBone *q = &b->bone[i]; for (int c = 0; c < 3; c++) { const AnV a = an_axis(q, c); ibm[i][c] = (float)a.x; ibm[i][4 + c] = (float)a.y; ibm[i][8 + c] = (float)a.z; ibm[i][12 + c] = (float)-an_dot(a, an_f3(q->head)); ibm[i][4 * c + 3] = 0; } ibm[i][15] = 1; }
