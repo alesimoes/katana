@@ -328,6 +328,8 @@ static void ct_read_doc(const char *abs, const char *pages, long long offset, lo
     int part; ct_rd_lines(t, n, offset, limit, 1, out, cap, &part);
     free(t);
 }
+static int vd_is(const char *path);                             /* video/decode.c */
+static void vd_read(const char *path, char *out, size_t cap);     /* tools/video.c */
 static const char CT_READ_DESC[] =
     "Reads a file from the local filesystem. file_path should be an absolute path. By default it returns the start of the file: up to 2000 lines, but one result holds about 10 KB of text, so a longer file comes back with a PARTIAL notice; "
     "use offset (first line, 1-based) and limit (number of lines) to read a part of a long file. Each line comes back as its line number, a tab, "
@@ -376,6 +378,9 @@ static void ct_read(const char *js, const char *end, char *out, size_t cap) {
             break;
         }
         if (hit) { snprintf(out, cap, "error: %s is an image and this model has no vision input, so it cannot be looked at. If the text inside matters, try Bash with an OCR tool (tesseract) if installed; otherwise tell the user.", res); break; }
+#ifndef _WIN32
+        if (vd_is(res)) { vd_read(res, out, cap); if (strncmp(out, "error:", 6)) ct_seen_mark(res, 0); break; }
+#endif
         for (int i = 0; bin[i]; i++) if (ct_ext_is(res, bin[i])) hit = 1;
         if (hit) { snprintf(out, cap, "error: %s is a binary format and cannot be read as text. Use Bash to inspect it (for example unzip -l, file, or a converter to text).", res); break; }
         if (dt_kind(res)) {      /* PDF e escritorio: o texto extraido em C (agent/doctext.c) */

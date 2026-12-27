@@ -89,6 +89,11 @@
 #include "tools/common.c"              /* argumentos em JSON, arquivos vistos na conversa */
 #include "tools/bash.c"                /* Bash, TaskStop, Monitor, SendInput */
 #include "tools/read.c"
+#include "video/meta.c"                /* video gravado: cabecalhos de MP4/MOV, Matroska/WebM e AVI (docs/video.md) */
+#include "video/decode.c"              /* video: plugin decodificador (quadros em PPM), arquivo em gravacao recusado */
+#include "video/scan.c"                /* video: cortes, movimento, quadros-chave, linha do tempo */
+#include "video/ask.c"                 /* video: perguntas em lotes de quadros, fora do contexto da conversa */
+#include "tools/video.c"               /* Video e katana video */
 #include "tools/write.c"
 #include "tools/edit.c"
 #include "tools/notebookedit.c"

@@ -5,6 +5,12 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-27, recorded video files: `Video`)
+
+`src/video/` (headers, plugin decoder, scene cuts, key frames, timeline, batched questions), the tool `Video`, `Read` of a video and `katana video info|timeline|ask`.
+Decoding is the optional plugin `plugins/ffmpeg`. Finished recordings only; poker recordings only 30 minutes after the session, players by seat. Details, limits and
+what is missing to transcribe sound: `docs/video.md`. Checked with generated clips and a tiny random model (`tools/tooltest/video.sh`). Not run: a real model, the GPU path, Windows.
+
 ## Update (2026-12-27, protections of `katana serve` and `katana web`)
 
 `src/app/netguard.c`: wrong keys limited and logged, deadlines and slot recovery against slow clients, proxied requests treated as remote, page cookie

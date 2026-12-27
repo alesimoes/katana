@@ -1419,6 +1419,7 @@ static int run_main(int argc, char **argv) {
         load_model(&m, argv[2]);
         return toktest(&m, argv[3], argc > 4 && strcmp(argv[4], "--chat") == 0);
     }
+    if (argc >= 2 && strcmp(argv[1], "video") == 0) return video_main(argc - 2, argv + 2);    /* video ja gravado: info, timeline, ask (docs/video.md) */
     if (argc >= 2 && strcmp(argv[1], "game") == 0) return game_main(argc - 2, argv + 2);      /* jogos: new, check, sprite, sheet, engines, setup (docs/games.md) */
     if (argc >= 2 && strcmp(argv[1], "sources") == 0) return ws_cli(argc - 2, argv + 2);      /* registro de fontes da web e a rota de uma pergunta (docs/web-sources.md) */
     if (argc >= 2 && strcmp(argv[1], "flow") == 0) return flow_main(argc - 2, argv + 2);      /* fluxos declarados: list, tools, classify, learn, lessons (docs/flows.md) */

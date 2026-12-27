@@ -65,6 +65,7 @@ static const CtTool g_ct[] = {
     {"Workflow", ct_workflow, 0, CT_WORKFLOW_DESC, CT_WORKFLOW_PROPS, CT_WORKFLOW_REQ},
     {"Crypto", ct_crypto, 0, CT_CRYPTO_DESC, CT_CRYPTO_PROPS, CT_CRYPTO_REQ},
     {"Render", ct_render, 0, CT_RENDER_DESC, CT_RENDER_PROPS, CT_RENDER_REQ},
+    {"Video", ct_video, 1, CT_VIDEO_DESC, CT_VIDEO_PROPS, CT_VIDEO_REQ},
     {"Calc", ct_calc, 1, CT_CALC_DESC, CT_CALC_PROPS, CT_CALC_REQ},
     {"RunAlgorithm", ct_runalgorithm, 1, CT_RUNALGO_DESC, CT_RUNALGO_PROPS, CT_RUNALGO_REQ},
     {"AlgorithmRef", ct_algorithmref, 1, CT_ALGOREF_DESC, CT_ALGOREF_PROPS, CT_ALGOREF_REQ},
@@ -166,6 +167,7 @@ static size_t ct_args_error(char *out, size_t cap, const CtTool *t, const char *
 static const char *const g_ct_alias[][2] = {
     { "Grep", "|include|case_insensitive|ignore_case|regex|fixed_strings|" },
     { "RunAlgorithm", "|values|records|by|desc|unique|target|k|largest|edges|nodes|directed|from|to|source|sink|items|capacity|unbounded|coins|amount|intervals|allow_equal|a|b|text|pattern|words|" },
+    { "Video", "|path|" },
     { "AdvancedMath", "|*|" },      /* cada operacao le os proprios argumentos (n, expr, basis, ...) e o erro dela diz o que falta */
 };
 static int ct_alias_ok(const char *tool, const char *k, size_t kl) {
