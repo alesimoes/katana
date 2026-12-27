@@ -89,6 +89,8 @@ static void pk_top_range(double pct, float *w) {
     for (int i = 0; i < 169; i++) { const int c = pk_ord[i], n = pk_clsn(c); const double t = left >= n ? 1 : left > 0 ? left / n : 0; cw[c] = t; left -= n; }
     for (int i = 0; i < PK_NC; i++) w[i] = (float)cw[pk_cls[i]];
 }
+/* raiz por Newton: sem depender da biblioteca matematica */
+static double pk_root(double x) { if (x <= 0) return 0; double r = x > 1 ? x : 1; for (int i = 0; i < 60; i++) { const double n = 0.5 * (r + x / r); if (n >= r) break; r = n; } return r; }
 /* equidade do heroi por Monte Carlo. hero: 2 cartas; board: nb (0, 3, 4 ou 5) cartas; nv adversarios (1 a 8); ranges: nv vetores
  * peso[1326] seguidos (nv * 1326 floats), ou NULL = maos aleatorias. out[0] = vitoria sozinho, out[1] = empate, out[2] = equidade
  * (fracao do pote), out[3] = erro padrao da equidade. Devolve as amostras feitas; 0 = as faixas nao cabem nas cartas que restam.
@@ -125,7 +127,7 @@ static int pk_equity_mc(const uint8_t *hero, const uint8_t *board, int nb, int n
     }
     if (!done) return 0;
     out[0] = win / done; out[1] = tie / done; out[2] = eq / done;
-    const double var = eq2 / done - out[2] * out[2]; out[3] = var > 0 ? __builtin_sqrt(var / done) : 0;
+    const double var = eq2 / done - out[2] * out[2]; out[3] = pk_root(var / done);
     return done;
 }
 
