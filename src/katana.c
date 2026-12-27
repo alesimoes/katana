@@ -407,4 +407,6 @@ static int curriculum_main(int argc, char **argv) { (void)argc; (void)argv; fpri
 #include "render/krgen.c"              /* render: Krea 2 completo, texto, amostrador e testes (katana render generate --engine krea) */
 #include "render/fxgrad.c"             /* render: testes de gradiente do treino (katana render flux-train selftest-grad) */
 #include "app/game.c"                  /* katana game: esqueleto, verificacao sem tela e sprites de jogos; plugins de motor de jogo (docs/games.md) */
+#include "studio/import/all.c"        /* katana studio import: modelos de fora (Tripo, Blender) viram gente que anda e veiculo que se dirige; modulo removivel (docs/studio-import.md) */
+#define KATANA_HAS_STUDIO_IMPORT 1
 #include "render/fxtrain.c"            /* render: treino de LoRA do FLUX.2 klein (katana flux-train) */

@@ -5,6 +5,15 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-27, `katana studio import`: outside models become game parts)
+
+`src/studio/import/` (removable module, `si_`/`sy_` prefixes): GLB, OBJ and FBX in; a person gets a skeleton, weights, idle, walk and run; a vehicle
+gets wheels that turn; both go to Godot 4 or Unreal 5 with scene and code, and the written file is checked. A photo of a person is only a
+reference of style, and the Tripo plugin refuses to send one. Details, limits and the survey of local image-to-3D models: `docs/studio-import.md`.
+Checked: `katana studio import selftest` and a drive in Godot 4.7.2. Not run: Unreal, a real Tripo file, Windows (the module is off there).
+Follow-up: `ST_MAKER_IMPORT` must be added to the list of makers in `src/studio/build.c` when the Studio's builder is merged.
+
+
 ## Update (2026-12-27, protections of `katana serve` and `katana web`)
 
 `src/app/netguard.c`: wrong keys limited and logged, deadlines and slot recovery against slow clients, proxied requests treated as remote, page cookie
