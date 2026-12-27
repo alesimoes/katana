@@ -5,6 +5,13 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-27, `Calc`: calculation engine inside the binary; no real model run)
+
+- `src/compute/` (own code, no library): exact integers and fractions, decimals of any precision, symbolic algebra and calculus, matrices, statistics, number
+  theory, finite fields, optimization, differential equations, FFT, units, dates. Tool `Calc` (`src/tools/calc.c`), one new line in "How to work", 11
+  situations in `x-rare`. See `docs/compute.md`.
+- Checked with `tools/tooltest/calc.py` against python3. **Not checked**: whether the models call it (needs a run with a model); the training file was not generated again.
+
 ## Update (2026-12-27, API and agent sessions; distribution checks; compiled, no real model run)
 
 - `/v1/chat/completions`: the whole conversation (tools, history, results) goes through the model's template

@@ -132,6 +132,7 @@ static void agent_build_sys(char *out, size_t cap, const char *extra) {
             "- Bash runs any shell command; the working directory stays where the last command left it. For root put sudo in the command (a password dialog opens for the user; do not retry if refused). For repeated or bulk work write a short script and run it in ONE Bash call.\n"
             "- Code: exact name (function, type, file)? Symbols. Only words about what it does, or an error message? Find. An exact text or pattern? Grep. Files by name: Find or Bash ls. "
             "Read a file before changing it (for a large file pass offset and limit; never read whole files to look around). Change code with Edit (a small exact snippet, without the line numbers); Write is for new files or a full rewrite. Never paste long code in the answer.\n"
+            "- Numbers: never work out a calculation yourself. Any arithmetic, percentage, money, date, unit conversion, statistic or equation goes to Calc(expression=\"...\"), and the answer uses its result.\n"
             "- After writing code, verify: Write and Edit report a syntax check; then run the code or its tests with Bash and fix the FIRST error.\n"
             "%s"
             "- Something you cannot do at first: try another way (Bash, the web, another tool). Still not possible: say what you could not do and why, or ask the user. Something external missing (an SDK, a login): say what they must provide and go on with the rest.\n"

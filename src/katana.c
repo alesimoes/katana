@@ -117,6 +117,21 @@
 #include "compute/algo_seq.c"          /* ordenacao, busca, programacao dinamica, texto */
 #include "compute/algo_graph.c"        /* grafos */
 #include "compute/algo_run.c"          /* ferramenta RunAlgorithm */
+#include "compute/base.c"              /* Calc: erros, prazo e arena do motor de calculo (docs/compute.md) */
+#include "compute/bigint.c"            /* inteiros grandes */
+#include "compute/bigfloat.c"          /* decimais com a precisao pedida */
+#include "compute/value.c"             /* valores: inteiro, racional, decimal, complexo, lista, quantidade, data */
+#include "compute/parse.c"             /* texto -> arvore */
+#include "compute/symbolic.c"          /* simplificacao, derivada, primitiva, polinomios */
+#include "compute/numtheory.c"         /* primos, modular, corpos finitos, combinatoria */
+#include "compute/linalg.c"            /* matrizes */
+#include "compute/units.c"             /* unidades, constantes fisicas, datas */
+#include "compute/stats.c"             /* estatistica e distribuicoes */
+#include "compute/numeric.c"           /* integral, raizes, otimizacao, EDO, FFT, esparsas */
+#include "compute/calculus.c"          /* formas que recebem a expressao (solve, integral, ode, ...) */
+#include "compute/funcs.c"             /* tabela das funcoes */
+#include "compute/eval.c"              /* avaliador e kc_run */
+#include "tools/calc.c"                /* ferramenta Calc */
 #include "tools/table.c"               /* tabela, despacho e katana tool */
 #include "agent/brief.c"               /* formato brief do KATANA.md: lint, never/ask impostos, nota de fim de pedido */
 #include "agent/docsel.c"              /* o motor escolhe, nos .md do projeto, os trechos que importam para o pedido */
