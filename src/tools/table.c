@@ -62,6 +62,9 @@ static const CtTool g_ct[] = {
     {"SubagentHandback", ct_subagenthandback, 1, CT_SUBAGENTHANDBACK_DESC, CT_SUBAGENTHANDBACK_PROPS, CT_SUBAGENTHANDBACK_REQ},
     {"Workflow", ct_workflow, 0, CT_WORKFLOW_DESC, CT_WORKFLOW_PROPS, CT_WORKFLOW_REQ},
     {"Render", ct_render, 0, CT_RENDER_DESC, CT_RENDER_PROPS, CT_RENDER_REQ},
+    {"Quantum", ct_quantum, 1, CT_QUANTUM_DESC, CT_QUANTUM_PROPS, CT_QUANTUM_REQ},
+    {"QuantumPhysics", ct_quantumphysics, 1, CT_QUANTUMPHYSICS_DESC, CT_QUANTUMPHYSICS_PROPS, CT_QUANTUMPHYSICS_REQ},
+    {"PostQuantum", ct_postquantum, 0, CT_POSTQUANTUM_DESC, CT_POSTQUANTUM_PROPS, CT_POSTQUANTUM_REQ},
 };
 #define CT_N ((int)(sizeof g_ct / sizeof g_ct[0]))
 

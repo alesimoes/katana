@@ -110,6 +110,18 @@
 #include "tools/messages.c"              /* SendMessage, ListAgents, SubagentHandback */
 #include "tools/workflow.c"              /* Workflow */
 #include "tools/render.c"                /* Render: katana render generate como ferramenta do agente */
+/* compute/ quantico: simulador, fisica e matematica quantica, distribuicao de chaves simulada, criptografia pos-quantica (docs/compute/quantum.md) */
+#include "compute/pq_hash.c"           /* pos-quantica: Keccak (SHA-3, SHAKE) e SHA-2 com prefixo pq_ */
+#include "compute/pq_mlkem.c"          /* ML-KEM (FIPS 203) */
+#include "compute/pq_mldsa.c"          /* ML-DSA (FIPS 204) */
+#include "compute/pq_slhdsa.c"         /* SLH-DSA (FIPS 205) */
+#include "compute/qmath.c"             /* complexos, matrizes, autovalores hermitianos, avaliador de expressoes de operadores */
+#include "compute/qsim.c"              /* simulador de circuitos: vetor de estado, matriz densidade, ruido, emaranhamento, linguagem de circuitos, codigos */
+#include "compute/qalgo.c"             /* Deutsch-Jozsa, Bernstein-Vazirani, Simon, Grover, QFT, estimacao de fase, Shor, teleporte, correcao de erros */
+#include "compute/qphys.c"             /* constantes, Schrodinger 1D (estacionaria e no tempo), evolucao, sistemas padrao */
+#include "compute/qkd.c"               /* distribuicao quantica de chaves simulada: BB84, seis estados, B92, E91, BBM92 e pos-processamento */
+#include "compute/quantum_tool.c"      /* ferramentas Quantum, QuantumPhysics e PostQuantum */
+#include "compute/qselftest.c"         /* autotestes das tres, contra resultados analiticos e respostas conhecidas */
 #include "tools/table.c"               /* tabela, despacho e katana tool */
 #include "agent/brief.c"               /* formato brief do KATANA.md: lint, never/ask impostos, nota de fim de pedido */
 #include "agent/docsel.c"              /* o motor escolhe, nos .md do projeto, os trechos que importam para o pedido */

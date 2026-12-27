@@ -30,3 +30,4 @@ dist/
 # binarios gerados e ferramentas de terceiros baixadas por script
 katana-cuda
 desktop-qt/packaging/tools/*.AppImage
+tmp-pqc/

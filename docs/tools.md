@@ -33,6 +33,7 @@ Every tool has a test script in `tools/tooltest/` that runs it without a model
 | `lsp.c` | `LSP` | 39 |
 | `schedule.c` | `CronCreate`, `CronDelete`, `CronList`, `ScheduleWakeup` | 156 |
 | `render.c` | `Render` (2026-11-24: `katana render generate` for an image and a request; `tools/tooltest/render.sh`, fake engine via `KATANA_RENDER_BIN`; not in the prompt declarations) | 21 |
+| `src/compute/quantum_tool.c` | `Quantum`, `QuantumPhysics`, `PostQuantum` (2026-12-27: quantum simulator and simulated key distribution, quantum physics and mathematics, post-quantum cryptography; `tools/tooltest/quantum.sh`; see `docs/compute/quantum.md`; listed by name, not in the prompt declarations) | 79 |
 
 Measured: the 1251 checks pass; `tools/traintest/run.sh` passes, including a whole-loop run with the tiny test model
 and the mock teacher with this set (Write, Edit, Bash with the working-directory reset, Grep).
@@ -41,8 +42,8 @@ The prompt declares 11 tools (the lean list of `docs/tools-review.md`): `Bash`, 
 `Grep`, `TodoWrite`, `AskUserQuestion`, `WebSearch` and `WebFetch`, and lists the rest with their required arguments, to be
 called directly by name (see "Direct calls" below; `Skill`, `ToolSearch` and `SubagentHandback` are not listed: skills are named in
 the environment block, `ToolSearch` is only a keyword search, the hand-back exists only inside a sub-agent). File names are found with `Find` or `Bash ls`, changes in many places are `Grep` plus
-`Edit` (`replace_all`) or a `Bash` script, and the plan is `TodoWrite`. The table has 41 tools (`Remember` added
-2026-11-29, listed by name like the other less common ones). The teacher takes its tool list from the
+`Edit` (`replace_all`) or a `Bash` script, and the plan is `TodoWrite`. The table has 44 tools (`Remember` added
+2026-11-29, `Quantum`, `QuantumPhysics` and `PostQuantum` on 2026-12-27, listed by name like the other less common ones). The teacher takes its tool list from the
 prompt, so it follows the switch.
 
 The declarations in the prompt are a short form kept in `src/tools/table.c` (`g_ct_short`): the system prompt is
@@ -813,6 +814,16 @@ and `ask:` patterns of `KATANA.md`; the first `Read`, `Edit` or `Write` in a fol
 with the result. MCP calls accept `server__tool` and `mcp__server__tool`; results carry `structuredContent`, errors and a
 one-line description of images. A result is shown up to 2700 bytes, cut on a UTF-8 boundary, and the cut says how many bytes were shown of how many and to call again with a range, filter or page argument; an empty result says `(no output)`. The usage notes of a project (`.katana/mcp/<server>.md`) are part of what the user approves for a project `.mcp.json` (a changed note asks again), and the cards in the prompt are introduced as written by the servers and the project, not by the user. Formats, commands and examples: `docs/extending.md`.
 
+
+### Quantum, QuantumPhysics, PostQuantum (2026-12-27)
+
+Three tools whose code lives in `src/compute/` (not in `src/tools/`), each with an `op` argument and an `op=selftest`:
+`Quantum` (circuit simulator, algorithms, error correction, simulated key distribution), `QuantumPhysics` (operator
+algebra, eigenvalues, time evolution, the Schrodinger equation, standard systems, constants) and `PostQuantum` (ML-KEM,
+ML-DSA, SLH-DSA). The quantum results are simulations and say so in their first line; the post-quantum code matches the
+official NIST vectors but is not audited, and says so too. `Quantum` and `QuantumPhysics` only compute (allowed in plan
+mode); `PostQuantum` can write key and signature files (`out`). `KATANA_QUANTUM=0` turns the three off. Levels, what is
+implemented and what is only listed: `docs/compute/quantum.md`.
 
 ## Changes of 2026-11-22 that affect what the model sees
 
