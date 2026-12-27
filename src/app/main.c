@@ -587,6 +587,7 @@ static int convert_main(int argc, char **argv);   /* app/convert.c */
 static int embed_main(int argc, char **argv);     /* app/embed.c */
 static int render_main(int argc, char **argv);    /* render/sdconvert.c */
 static int game_main(int argc, char **argv);        /* app/game.c */
+static int studio_main(int argc, char **argv);      /* studio/cycle.c */
 static int quantize_cmd(const char *in, const char *out_arg, const char *type_arg) {
     int64_t fsz = 0;
     const uint8_t *buf = map_file(in, &fsz);
@@ -1420,6 +1421,7 @@ static int run_main(int argc, char **argv) {
         return toktest(&m, argv[3], argc > 4 && strcmp(argv[4], "--chat") == 0);
     }
     if (argc >= 2 && strcmp(argv[1], "game") == 0) return game_main(argc - 2, argv + 2);      /* jogos: new, check, sprite, sheet, engines, setup (docs/games.md) */
+    if (argc >= 2 && strcmp(argv[1], "studio") == 0) return studio_main(argc - 2, argv + 2);      /* estudio: make, status, catalog, glb (docs/studio/architecture.md) */
     if (argc >= 2 && strcmp(argv[1], "sources") == 0) return ws_cli(argc - 2, argv + 2);      /* registro de fontes da web e a rota de uma pergunta (docs/web-sources.md) */
     if (argc >= 2 && strcmp(argv[1], "flow") == 0) return flow_main(argc - 2, argv + 2);      /* fluxos declarados: list, tools, classify, learn, lessons (docs/flows.md) */
     if (argc >= 2 && strcmp(argv[1], "uioe") == 0) return uioe_main(argc - 2, argv + 2);      /* UIOE: porta de entrada antes do modelo (docs/uioe.md) */
