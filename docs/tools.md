@@ -33,6 +33,7 @@ Every tool has a test script in `tools/tooltest/` that runs it without a model
 | `lsp.c` | `LSP` | 39 |
 | `schedule.c` | `CronCreate`, `CronDelete`, `CronList`, `ScheduleWakeup` | 156 |
 | `render.c` | `Render` (2026-11-24: `katana render generate` for an image and a request; `from` starts from an earlier picture, `region`/`mask`/`expand` redraw only part of it, `docs/render.md`; `tools/tooltest/render.sh` and `imageflow.sh`, fake engine via `KATANA_RENDER_BIN`; not in the prompt declarations) | 21 |
+| `hardware.c` (over `src/hw/`) | `Hardware` (2026-12-27: the machine's CPU, SIMD extensions, cores, caches, NUMA and GPUs with what they mean for code; notes per architecture and example kernels with vendor sources, `docs/hardware.md`; `tools/tooltest/hardware.sh`; not in the prompt declarations) | 81 |
 
 Measured: the 1251 checks pass; `tools/traintest/run.sh` passes, including a whole-loop run with the tiny test model
 and the mock teacher with this set (Write, Edit, Bash with the working-directory reset, Grep).

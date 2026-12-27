@@ -201,6 +201,7 @@ static const FlowTool FL_TOOL[] = {
     {"Render",               FE_RENDER_OK,  FE_RENDER_ERR,   FL_IMAGE,    "image flow: the picture"},
     {"RunAlgorithm",         FE_NONE,       FE_FAIL,         0,           "neutral: an exact result over data; fits any flow"},
     {"AlgorithmRef",         FE_NONE,       FE_NONE,         0,           "neutral: reference before writing code; fits any flow"},
+    {"Hardware",             FE_NONE,       FE_NONE,         0,           "neutral: reads the machine and the architecture notes; never a step of a flow"},
 };
 #define FL_NTOOL ((int)(sizeof FL_TOOL / sizeof FL_TOOL[0]))
 

@@ -117,6 +117,8 @@
 #include "compute/algo_seq.c"          /* ordenacao, busca, programacao dinamica, texto */
 #include "compute/algo_graph.c"        /* grafos */
 #include "compute/algo_run.c"          /* ferramenta RunAlgorithm */
+#include "hw/hwdetect.c"               /* hardware desta maquina: CPUID/hwcaps, nucleos, caches, NUMA, GPUs e limites pelo Vulkan */
+#include "tools/hardware.c"            /* Hardware: a maquina, notas por arquitetura e kernels de exemplo (docs/hardware.md) */
 #include "tools/table.c"               /* tabela, despacho e katana tool */
 #include "agent/brief.c"               /* formato brief do KATANA.md: lint, never/ask impostos, nota de fim de pedido */
 #include "agent/docsel.c"              /* o motor escolhe, nos .md do projeto, os trechos que importam para o pedido */

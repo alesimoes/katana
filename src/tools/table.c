@@ -64,6 +64,7 @@ static const CtTool g_ct[] = {
     {"Render", ct_render, 0, CT_RENDER_DESC, CT_RENDER_PROPS, CT_RENDER_REQ},
     {"RunAlgorithm", ct_runalgorithm, 1, CT_RUNALGO_DESC, CT_RUNALGO_PROPS, CT_RUNALGO_REQ},
     {"AlgorithmRef", ct_algorithmref, 1, CT_ALGOREF_DESC, CT_ALGOREF_PROPS, CT_ALGOREF_REQ},
+    {"Hardware", ct_hardware, 1, CT_HARDWARE_DESC, CT_HARDWARE_PROPS, CT_HARDWARE_REQ},
 };
 #define CT_N ((int)(sizeof g_ct / sizeof g_ct[0]))
 

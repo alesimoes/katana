@@ -483,7 +483,7 @@ static int bk_count(const char *key) {
 static int bk_limit(const char *key) { return !strncmp(key, "the failing command ", 20) ? 12 : 8; }
 /* ferramenta que so le ou pergunta: nao muda arquivos nem o estado do projeto */
 static int loop_plan_readonly(const char *name) {
-    static const char *const ro[] = {"Read", "Grep", "Find", "Symbols", "LSP", "ToolSearch", "WebSearch", "WebFetch", "CronList", "ListAgents",
+    static const char *const ro[] = {"Read", "Grep", "Find", "Symbols", "LSP", "ToolSearch", "WebSearch", "WebFetch", "CronList", "ListAgents", "Hardware",
         "ListMcpResourcesTool", "ReadMcpResourceTool", "WaitForMcpServers", "AskUserQuestion", NULL};
     for (int i = 0; ro[i]; i++) if (!strcmp(name, ro[i])) return 1;
     return 0;
