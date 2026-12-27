@@ -33,6 +33,7 @@ Every tool has a test script in `tools/tooltest/` that runs it without a model
 | `lsp.c` | `LSP` | 39 |
 | `schedule.c` | `CronCreate`, `CronDelete`, `CronList`, `ScheduleWakeup` | 156 |
 | `render.c` | `Render` (2026-11-24: `katana render generate` for an image and a request; `from` starts from an earlier picture, `docs/render.md`; `tools/tooltest/render.sh` and `imageflow.sh`, fake engine via `KATANA_RENDER_BIN`; not in the prompt declarations) | 21 |
+| `src/compute/phys_*.c` | `Physics` (2026-12-27: numerical physics by problem name, `docs/physics.md`; `tools/tooltest/physics.sh`; not in the prompt declarations) | 20 |
 
 Measured: the 1251 checks pass; `tools/traintest/run.sh` passes, including a whole-loop run with the tiny test model
 and the mock teacher with this set (Write, Edit, Bash with the working-directory reset, Grep).
@@ -41,8 +42,8 @@ The prompt declares 11 tools (the lean list of `docs/tools-review.md`): `Bash`, 
 `Grep`, `TodoWrite`, `AskUserQuestion`, `WebSearch` and `WebFetch`, and lists the rest with their required arguments, to be
 called directly by name (see "Direct calls" below; `Skill`, `ToolSearch` and `SubagentHandback` are not listed: skills are named in
 the environment block, `ToolSearch` is only a keyword search, the hand-back exists only inside a sub-agent). File names are found with `Find` or `Bash ls`, changes in many places are `Grep` plus
-`Edit` (`replace_all`) or a `Bash` script, and the plan is `TodoWrite`. The table has 41 tools (`Remember` added
-2026-11-29, listed by name like the other less common ones). The teacher takes its tool list from the
+`Edit` (`replace_all`) or a `Bash` script, and the plan is `TodoWrite`. The table has 42 tools (`Remember` added
+2026-11-29, `Physics` 2026-12-27, listed by name like the other less common ones). The teacher takes its tool list from the
 prompt, so it follows the switch.
 
 The declarations in the prompt are a short form kept in `src/tools/table.c` (`g_ct_short`): the system prompt is
@@ -104,7 +105,7 @@ grammar (`src/agent/callgrammar.c`, `cg_field_cap`): 16384 for file contents and
 `Edit.old_string/new_string/edits/insert_after`, `NotebookEdit.new_source`, `Workflow.script`, `ExitPlanMode.plan`,
 `Agent.prompt`, `SubagentHandback.message`), 4096 for commands and prompts (`Bash/PowerShell/Monitor.command`,
 `SendInput.text`, `SendMessage.message`, `CronCreate/ScheduleWakeup.prompt`, `WebFetch.prompt`,
-`Render.request/brief`, `ReportFindings.findings`, `AskUserQuestion.questions`, and any argument of a tool outside the
+`Render.request/brief`, `Physics.input`, `ReportFindings.findings`, `AskUserQuestion.questions`, and any argument of a tool outside the
 table, such as MCP tools), 1024 for everything else (paths, patterns, queries, `TodoWrite.todos`, ...). Past the limit
 only the closer of the argument, of the call and of the turn can be generated (no new argument, no new call), and the
 loop does not run the cut call; the model gets:

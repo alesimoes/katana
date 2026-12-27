@@ -589,6 +589,7 @@ flowchart LR
 - `src/coder/`: segment store, search, parsers for 60+ languages and formats, symbol index and queries, knowledge base (`data/coder/kb/`).
 - `src/tools/`: the agent's tools (`Find`, `Symbols`, `Read`, `Grep`, `Edit`, ...).
 - `src/render/`, `src/vision/`: image generation and image input.
+- `src/compute/`: calculations offered as tools, such as `Physics` (`docs/physics.md`).
 - `src/app/`: console, HTTP server, catalog and setup, subcommands and `main`.
 - `vk/`: single-header Vulkan compute layer (`kvk.h`) and compiled shaders. `tools/`: kernel benches, tokenizer reference tests, tool tests (`tools/tooltest/`), release helpers.
 - `plugins/`: optional third-party plugins that run outside the binary (protocol in [`docs/teacher-protocol.md`](docs/teacher-protocol.md)).
