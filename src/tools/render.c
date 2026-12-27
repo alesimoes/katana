@@ -94,6 +94,7 @@ static void render_gpu_restore(RenderGpu *r) {
     fprintf(stderr, "[render: GPU do agente %s em %.1f s; contexto %s]\n", gok ? "recomposta" : "NAO voltou ao grafo completo (modo hibrido)", now_sec() - t0, back ? "carregado de volta" : "sera recalculado");
 }
 
+#ifndef _WIN32
 static void ct_render(const char *js, const char *end, char *out, size_t cap) {
     char *req = ct_str(js, end, "request"), *img = ct_str(js, end, "image"), *eng = ct_str(js, end, "engine"), *dst = ct_str(js, end, "out"), *brf = ct_str(js, end, "brief"), *siz = ct_str(js, end, "size");
     char *frm = ct_str(js, end, "from"), *str = ct_str(js, end, "strength"), *text = NULL; long long seed = ct_int(js, end, "seed", -1);
@@ -233,3 +234,7 @@ done:
     if (tmpb[0]) unlink(tmpb);
     free(req); free(img); free(eng); free(dst); free(brf); free(siz); free(res); free(frm); free(str); free(text);
 }
+#else
+/* a chamada do subprocesso usa /proc/self/exe, sh e /tmp: ainda nao portada */
+static void ct_render(const char *js, const char *end, char *out, size_t cap) { (void)js; (void)end; snprintf(out, cap, "error: not available on Windows yet"); }
+#endif

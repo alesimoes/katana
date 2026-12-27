@@ -376,7 +376,7 @@ static int tg_bucket(double macs) { int b = macs < 1.0 ? 0 : ilogb(macs); return
 static int tg_worth(int mode, double macs, int cls) {
     if (mode == 2 || tg.fixed) return macs >= tg.min_mac;
     const int b = tg_bucket(macs);
-    typeof(tg.gcal[0][0][0]) *g = &tg.gcal[mode][cls][b], *c = &tg.ccal[mode][b];
+    __typeof__(tg.gcal[0][0][0]) *g = &tg.gcal[mode][cls][b], *c = &tg.ccal[mode][b];
     g->seen++;
     if (g->n < 3) return 1;                                      /* ainda sem medida da GPU nesta faixa */
     if (c->n < 3) return 0;                                      /* ainda sem medida da CPU */
@@ -385,13 +385,13 @@ static int tg_worth(int mode, double macs, int cls) {
 }
 static void tg_note_gpu(int mode, int cls, double macs, double sec) {
     if (mode > 1 || macs < 1.0) return;
-    typeof(tg.gcal[0][0][0]) *g = &tg.gcal[mode][cls][tg_bucket(macs)];
+    __typeof__(tg.gcal[0][0][0]) *g = &tg.gcal[mode][cls][tg_bucket(macs)];
     g->ema = g->n++ ? 0.8 * g->ema + 0.2 * sec / macs : sec / macs;
 }
 static void tg_note_cpu(int mode, double macs, double sec) {      /* chamado quando o produto ficou na CPU */
     tg_ts[mode][1] += sec; tg_ns[mode][1]++;
     if (!tg.on || macs < 1.0) return;
-    typeof(tg.gcal[0][0][0]) *c = &tg.ccal[mode][tg_bucket(macs)];
+    __typeof__(tg.gcal[0][0][0]) *c = &tg.ccal[mode][tg_bucket(macs)];
     c->ema = c->n++ ? 0.8 * c->ema + 0.2 * sec / macs : sec / macs;
 }
 
@@ -564,7 +564,7 @@ static void tpc_add(const TPar *cp, int mode, int cpu, int B, double sec) {
         if (i == ntpc) { if (ntpc == 64) i = 63; else { memcpy(tpc[i].nm, nm, sizeof tpc[i].nm); ntpc++; } }
         p->pcls = i + 1;
     }
-    typeof(tpc[0]) *c = &tpc[p->pcls - 1];
+    __typeof__(tpc[0]) *c = &tpc[p->pcls - 1];
     c->t[mode][cpu] += sec; c->n[mode][cpu]++; c->macs[mode][cpu] += (double)p->rows * p->cols * B;
     pthread_mutex_unlock(&tpc_mu);
 }
@@ -630,7 +630,7 @@ static int tp_split(int mode, const TPar *cp, const float *in, float *out, int B
     const double macs = (double)p->rows * p->cols * B;
     if (macs < 4194304.0) return 0;
     const int b = tg_bucket(macs), cls = p->gstat == 1 ? 0 : 1;
-    typeof(tg.gcal[0][0][0]) *g = &tg.gcal[mode][cls][b], *c = &tg.ccal[mode][b];
+    __typeof__(tg.gcal[0][0][0]) *g = &tg.gcal[mode][cls][b], *c = &tg.ccal[mode][b];
     if (g->n < 3 || c->n < 3) return 0;                          /* sem medida dos dois lados: o caminho comum mede */
     double *sh = &tg.share[mode][b];
     if (*sh <= 0) *sh = c->ema / (g->ema + c->ema);

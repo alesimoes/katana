@@ -44,6 +44,7 @@
 #include <ws2tcpip.h>                 /* inet_pton, socklen_t (servidor) */
 #include <windows.h>
 #include <shellapi.h>
+#include "wincompat.h"
 #else
 #include <sys/mman.h>
 #include <sys/stat.h>

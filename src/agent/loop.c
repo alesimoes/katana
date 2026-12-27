@@ -682,7 +682,9 @@ static int agent(Model *m, int max_tokens, float temp) {
     if (!g_dlf.ok || g_dlf.call_kind == DLC_NONE || im_end < 0) { fprintf(stderr, "%s\n", g_dlf.err); die("o agente precisa de um modelo cujo template de conversa saiba chamar ferramentas (katana dialect <modelo> mostra o que foi achado)"); }
     g_tool_xml = c->tool_xml;
     g_agent_sys = sys;
+#ifndef _WIN32
     g_sudo_agent = 1;
+#endif
     srand((unsigned)time(NULL));
     console_init();
     setvbuf(stdin, NULL, _IONBF, 0);       /* sem buffer: nenhuma linha fica presa no processo se ele se recarregar (agent_regrow) */
@@ -838,7 +840,9 @@ static int agent(Model *m, int max_tokens, float temp) {
         }
         {   /* o usuario cita uma pasta que nao existe daqui: o motor acha onde ela esta (so o pedido do usuario conta) */
             const int pnn = place_note(ureq, rq_place, sizeof rq_place);
+#ifndef _WIN32
             for (int pi = 0; pi < g_place_nd; pi++) autoindex_dir(g_place_dirs[pi]);      /* a pasta que o usuario citou tambem e indexada, se ainda nao for */
+#endif
             if (pnn && !ublk) rq.place = rq_place;
         }
         vis_take(line, sizeof line);        /* imagens pedidas com --image */

@@ -148,7 +148,7 @@ One compilation unit (`src/katana.c`), GGUF in, tokens out, no external service.
 | Vulkan | Main GPU path for the language models; SPIR-V compiled at development time. | `src/engine/vk_*.c`, `vk/` | **working** | Measured earlier on an RTX 3050 4 GB (`docs/comparisons.md`). |
 | OpenCL | Older GPU path, kept. | `src/engine/cpu_kernels.c` | **working** | Not the main path. |
 | CUDA | Driver API through `dlopen`, kernels as PTX text, no SDK; used by the image engines only (owner exception to "nothing proprietary"). | `src/engine/cu_*.c`, `src/render/sdcu.c`, `fxdit_cu.c`, `tools/cuda/` | **working** | Measured against the CPU in `docs/render.md`; the language model does not run on CUDA. |
-| Windows | `build.bat`, Visual Studio 2022 Build Tools. | `build.bat` | **partial** | Not compiled or tested after the recent work. |
+| Windows | `build.bat`, clang-cl from the Visual Studio 2022 Build Tools; POSIX names through a small layer. Curriculum, Render tool, LSP, Find, worktree and the maintained code index are not ported. | `build.bat`, `src/engine/wincompat.h` | **partial** | Not compiled or linked on Windows. Checked on Linux only, with gcc against stub Windows headers (no errors). |
 
 ## Request paths
 
