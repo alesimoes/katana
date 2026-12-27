@@ -19,8 +19,15 @@ module lands, these copies are the first thing to fold into it.
 - **Toy parameters where noted.** Paillier and blind RSA are tested with 512-bit moduli; the lattice scheme uses
   n = 256; the Goppa code has n = 127; SIDH uses p = 431. They show the structure, not a security level.
 - **Didactic only** (do not treat as an implementation of the named standard):
-  - BLS signatures hash to the curve by try-and-increment, not with the RFC 9380 suite: not interoperable.
-  - KZG uses a one-party setup: whoever ran it knows the trapdoor.
+  - The BLS signatures of `adv_pairing.c` hash to the curve by try-and-increment (kept as an example). The RFC 9380
+    G1 suite is in `adv_h2c_bls.c` and checked against the RFC vectors; the G2 suite (used by Ethereum) is not done.
+  - KZG and the Groth16 SNARK use a one-party setup: whoever ran it knows the trapdoor (the SNARK test shows the
+    forgery).
+  - The STARK uses a 32-bit field and 8 queries: the structure of a real STARK, a few bits of soundness per query.
+  - Bulletproofs run over P-256 with generators derived by hash; there is no public vector for that choice and the
+    proofs do not interoperate with any library.
+  - The DKG runs every participant in one process; a wrong share is detected and blamed, without the complaint round.
+  - MuSig2 has no NonceGen: the tests use the nonces of the vectors. Reusing a secret nonce gives away the key.
   - The LWE KEM follows the parameters and structure of FrodoKEM-640-SHAKE but was not checked against the official
     vectors and does not pack bytes as the specification does.
   - The key agreement and the double ratchet follow the structure of the published protocols with other primitives
@@ -38,14 +45,15 @@ module lands, these copies are the first thing to fold into it.
 
 ```
 katana advcrypto test [-v] [group]            self-tests; groups: base bignum curves ct sharing zk signatures
-                                              pairings homomorphic mpc protocols postquantum attacks
+                                              pairings homomorphic mpc protocols postquantum attacks musig2
+                                              h2c-bls dkg bulletproofs snark stark schoof qsieve uf-decoder
 katana advcrypto list [--md]                  the matrix below, from the table compiled into the binary
 katana advcrypto shamir-split <hex> <n> <k>   split a secret (1..256 bytes) into n shares over GF(2^8)
 katana advcrypto shamir-join <x:hex> ...      recover it from k shares
 katana advcrypto merkle-root <file> ...       Merkle root (RFC 6962 hashing) of the files, in order
 ```
 
-`test` runs 150 checks in about 2 s of CPU and needs no model.
+`test` runs 224 checks in about 16 s of CPU (most of it in the Bulletproofs group) and needs no model.
 
 ## Public test vectors used
 
@@ -62,8 +70,16 @@ katana advcrypto merkle-root <file> ...       Merkle root (RFC 6962 hashing) of 
 | Merkle tree | RFC 6962 hashing; roots of the public 8-leaf test tree |
 | GF(2^8) product | FIPS 197 example |
 | BLS12-381 constants | derived from the curve parameter and checked (r, p, cofactor, subgroup orders) |
+| Hash to curve BLS12-381 G1 (SSWU + 11-isogeny) | RFC 9380 J.9.1: u, Q0 and P for all 5 messages |
+| BIP-340 Schnorr (secp256k1) | all 19 rows of the official `test-vectors.csv` (sign and verify) |
+| MuSig2 | BIP-327 vectors: KeyAgg, NonceAgg, Sign, PartialSigVerify (accept and reject), tweaks, SigAgg |
+| Groth16 QAP | the published example x^3 + x + 5 = 35 ("Quadratic Arithmetic Programs: from Zero to Hero"): A polynomials and h(x) |
+| STARK | STARK 101 published value a(1022) = 2338775057 |
+| Quadratic sieve | published factorizations of 2^64 + 1, 2^101 - 1, 2^103 - 1 |
+| Schoof | direct Legendre counts on 54 random curves; N P = O on 40- and 61-bit primes |
+| Union-find decoder | the (d-1)/2 guarantee, exhaustive for L = 5 and L = 7; failure curves crossing between 8% and 12% (published threshold about 9.9%) |
 
-Everything else (pairing, BLS, KZG, proofs, homomorphic schemes, MPC, key agreement, ratchet, the post-quantum
+Everything else (pairing, BLS, KZG, Bulletproofs, DKG, the Groth16 prover and verifier, homomorphic schemes, MPC, key agreement, ratchet, the post-quantum
 studies, attacks) is tested by properties: round trips, algebraic identities, rejection of tampered inputs. That is
 weaker evidence than a public vector and is marked in the notes column.
 
@@ -88,6 +104,8 @@ Status is one of **implemented and tested** (code in `src/compute/`, checks in `
 | Supersingular curves over Fp2, Velu isogenies, j-invariant (p = 431) | implemented and tested | adv_pq.c | toy size |
 | Number-theoretic transform for ring products | catalog only | - | belongs with the FIPS 203/204 module |
 | Lattice reduction (LLL, BKZ) | out | - | - |
+| Schoof point counting on elliptic curves over F_p (p < 2^62) | implemented and tested | adv_schoof.c | against direct Legendre counts; no SEA |
+| Quadratic sieve with multiple polynomials (MPQS), up to ~37 digits | implemented and tested | adv_qsieve.c | F6, M101, M103 published factorizations |
 | Index calculus, number field sieve | out | - | - |
 
 ### Level 2 Primitives
@@ -99,7 +117,8 @@ Status is one of **implemented and tested** (code in `src/compute/`, checks in `
 | ChaCha20 stream cipher | implemented and tested | adv_base.c | RFC 8439 vector |
 | expand_message_xmd, hash_to_field, simplified SWU hash-to-curve for P-256 | implemented and tested | adv_ec.c | RFC 9380 J.1.1 vector |
 | Hash to BLS12-381 G1 by try-and-increment | implemented and tested | adv_pairing.c | didactic; not the RFC 9380 suite |
-| RFC 9380 hash-to-curve for BLS12-381 (SSWU + isogeny) | catalog only | - | needed for interoperable BLS |
+| RFC 9380 hash-to-curve for BLS12-381 G1 (SSWU + 11-isogeny) | implemented and tested | adv_h2c_bls.c | RFC 9380 J.9.1 vectors |
+| RFC 9380 hash-to-curve for BLS12-381 G2 (3-isogeny over Fp2) | catalog only | - | needed for min-pubkey BLS (Ethereum) |
 | Fiat-Shamir transcript | implemented and tested | adv_ec.c | used by every proof |
 | Pedersen commitment | implemented and tested | adv_zk.c | - |
 | Merkle tree with domain-separated leaves and nodes, inclusion proofs | implemented and tested | adv_proto.c | RFC 6962 test-tree roots |
@@ -115,13 +134,15 @@ Status is one of **implemented and tested** (code in `src/compute/`, checks in `
 |---|---|---|---|
 | Shamir secret sharing over GF(2^8) and over a prime field | implemented and tested | adv_share.c | - |
 | Feldman verifiable secret sharing | implemented and tested | adv_share.c | - |
-| Pedersen verifiable secret sharing, proactive resharing | catalog only | - | - |
+| Proactive share refresh (every participant deals a sharing of zero) | implemented and tested | adv_dkg.c | - |
+| Pedersen verifiable secret sharing (hiding commitments) | catalog only | - | - |
 | ECDSA with deterministic nonce (RFC 6979) | implemented and tested | adv_ec.c | RFC 6979 A.2.5 vector |
 | Schnorr signature | implemented and tested | adv_sig.c | own challenge format |
 | n-of-n multisignature with key aggregation (three rounds) | implemented and tested | adv_sig.c | - |
-| Two-round multisignature (MuSig2) | catalog only | - | - |
+| BIP-340 Schnorr signatures on secp256k1 | implemented and tested | adv_musig2.c | all 19 official vectors |
+| Two-round multisignature MuSig2 (BIP-327): KeyAgg, tweaks, NonceAgg, Sign, PartialSigVerify, SigAgg | implemented and tested | adv_musig2.c | BIP-327 vectors; NonceGen not implemented |
 | FROST threshold Schnorr signature (P-256, SHA-256) | implemented and tested | adv_sig.c | RFC 9591 E.4 vector; dealer key generation |
-| Distributed key generation (Pedersen DKG) for FROST | catalog only | - | - |
+| Distributed key generation (Pedersen DKG) for FROST | implemented and tested | adv_dkg.c | property tests; no public vector |
 | Threshold ECDSA | out | - | - |
 | BLS signatures: single, same-message multisignature, proof of possession, distinct-message aggregate, threshold | implemented and tested | adv_pairing.c | not interoperable with the standard suites |
 | Blind Schnorr signature | implemented and tested | adv_sig.c | insecure under parallel sessions (ROS) |
@@ -144,8 +165,11 @@ Status is one of **implemented and tested** (code in `src/compute/`, checks in `
 | Schnorr proof of knowledge, Chaum-Pedersen equality proof, opening proof | implemented and tested | adv_zk.c | - |
 | Bit proof (OR composition) and bit-decomposition range proof | implemented and tested | adv_zk.c | linear size |
 | Bulletproofs inner-product argument | implemented and tested | adv_zk.c | n = 8; vectors not hidden |
-| Bulletproofs range proof (full, aggregated) | catalog only | - | - |
-| Pairing-based SNARKs, transparent proofs | out | - | the KZG and inner-product pieces are present |
+| Bulletproofs range proof (full, aggregated) | implemented and tested | adv_bulletproofs.c | properties and the paper's proof size; no public vector |
+| Groth16 SNARK over BLS12-381 with R1CS and QAP (didactic) | implemented and tested | adv_snark.c | QAP equals the published example; single-party setup |
+| STARK with FRI and Merkle commitments (didactic, STARK 101) | implemented and tested | adv_stark.c | published a(1022); 32-bit field, 8 queries |
+| Production proof systems (PLONK, circuit compilers, recursion) | out | - | - |
+| Union-find decoder for the toric code (quantum error correction) | implemented and tested | adv_ufdecoder.c | (d-1)/2 guarantee exhaustive; threshold crossing |
 | Additive sharing with Beaver-triple multiplication, three parties | implemented and tested | adv_mpc.c | semi-honest; dealer triples |
 | Authenticated shares (MACs), malicious security, triple generation | catalog only | - | - |
 | 1-of-2 oblivious transfer (Chou-Orlandi) | implemented and tested | adv_mpc.c | semi-honest |
@@ -185,7 +209,7 @@ Status is one of **implemented and tested** (code in `src/compute/`, checks in `
 | Constant-time big-integer and field arithmetic across the lab | out | - | the lab is variable-time by design |
 | Statistical timing verification, cache/power/fault side channels | out | - | - |
 
-59 implemented and tested, 17 catalog only, 7 out. Study code: not audited, not constant-time.
+70 implemented and tested, 14 catalog only, 7 out. Study code: not audited, not constant-time.
 
 ## Files
 
@@ -204,6 +228,15 @@ Status is one of **implemented and tested** (code in `src/compute/`, checks in `
 | `src/compute/adv_proto.c` | Merkle tree, key agreement, double ratchet |
 | `src/compute/adv_pq.c` | LWE KEM, Goppa code, SIDH toy |
 | `src/compute/adv_attack.c` | textbook cryptanalysis |
+| `src/compute/adv_musig2.c` | BIP-340 and MuSig2 (BIP-327) on secp256k1; vectors in `adv_musig2_vectors.inc` |
+| `src/compute/adv_h2c_bls.c` | RFC 9380 hash to BLS12-381 G1, BLS with it; constants in `adv_h2c_bls_consts.inc` |
+| `src/compute/adv_dkg.c` | Pedersen DKG for FROST, proactive refresh |
+| `src/compute/adv_bulletproofs.c` | full aggregated Bulletproofs range proof |
+| `src/compute/adv_snark.c` | R1CS, QAP, Groth16 |
+| `src/compute/adv_stark.c` | STARK 101: trace, low-degree extension, constraints, FRI, Merkle |
+| `src/compute/adv_schoof.c` | Schoof point counting |
+| `src/compute/adv_qsieve.c` | multiple-polynomial quadratic sieve |
+| `src/compute/adv_ufdecoder.c` | union-find decoder for the toric code |
 | `src/compute/adv_cli.c` | the `advcrypto` command and the matrix table |
 
 All names carry the `adv_` / `Adv` prefix so the lab cannot collide with the rest of the compilation unit.

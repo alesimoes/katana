@@ -77,8 +77,9 @@ numeric; a curvature component that only vanishes numerically is reported as suc
 
 ## Known gaps
 
-The research-level items in the matrix are not implemented: Schoof/SEA point counting, the quadratic and number field
-sieves, ECPP, index calculus, the Risch algorithm, van Hoeij factoring, F4/F5, multivariate polynomial gcd and
+The research-level items in the matrix are not implemented in AdvancedMath: SEA point counting, the number field sieve
+(Schoof and the quadratic sieve exist as study code in the advanced cryptography lab, `src/compute/adv_schoof.c` and
+`adv_qsieve.c`, not as AdvancedMath operations), ECPP, index calculus, the Risch algorithm, van Hoeij factoring, F4/F5, multivariate polynomial gcd and
 factorization, BKZ, multi-precision PSLQ, SMT, interior-point and semidefinite programming, differential forms.
 Visible consequences today: integrals whose denominator has an irreducible factor of degree 3 or more over Q are not
 done (no RootSum); limits that need Puiseux series fail with a message; multivariate rational expressions (curvature of

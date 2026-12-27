@@ -35,7 +35,8 @@ The numeric layer (floating-point linear algebra, FFT, numeric ODE/PDE, statisti
 | upper | Pell equation | tested | `pell` (d = 2, 61) |
 | upper | exact prime counting to 10^12 (Lucy) | tested | `prime_pi` |
 | research | ECPP / APR-CL primality certificates for large n | catalog | today: BPSW (no known counterexample, not a proof) |
-| research | quadratic sieve, number field sieve | catalog | factoring stops at what ECM reaches |
+| research | quadratic sieve (MPQS, up to ~37 digits) | tested in `katana advcrypto test qsieve` | `src/compute/adv_qsieve.c`, not yet an AdvancedMath op; published factorizations of 2^64+1, 2^101-1, 2^103-1 |
+| research | number field sieve | catalog | factoring stops at what ECM reaches |
 | research | index calculus for discrete log in GF(p) | catalog | today: generic, fine for smooth p-1 |
 | research | Meissel-Lehmer / Deleglise-Rivat prime counting | catalog | |
 | out | analytic number theory (zeta zeros, L-functions) | out | numeric, belongs in `src/compute/` |
@@ -97,7 +98,8 @@ The numeric layer (floating-point linear algebra, FFT, numeric ODE/PDE, statisti
 | upper | point counting: Legendre table, Shanks-Mestre to ~2^80 | tested | `ec_order` (brute force p = 1000003; p = 10^9+7, 10^15+37, 2^61-1) |
 | upper | ECDLP (generic Pohlig-Hellman) | tested | `ec_dlog` |
 | upper | torsion over Q (Nagell-Lutz, Mazur) | tested | `ec_torsion` |
-| research | Schoof / SEA point counting for cryptographic sizes | catalog | |
+| research | Schoof point counting (p < 2^62) | tested in `katana advcrypto test schoof` | `src/compute/adv_schoof.c`, not yet an AdvancedMath op; against direct counts |
+| research | SEA point counting for cryptographic sizes | catalog | |
 | research | rank, 2-descent, Mordell-Weil generators | catalog | |
 | research | pairings (Weil, Tate), isogenies | catalog | |
 
