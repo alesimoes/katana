@@ -83,6 +83,7 @@ static int uioe_call(UioeCtx *cx, UioeRecall *rc, const char *state, const char 
     char why[220];
     if (ix < 0) { res->status = UR_UNAVAILABLE; snprintf(res->note, sizeof res->note, "unknown connector"); goto done; }
     if (!uioe_runnable(cx, ix, why, sizeof why)) { res->status = UR_UNAVAILABLE; snprintf(res->note, sizeof res->note, "%s", why); goto done; }
+    if (!uioe_pin_ok(cx, rc, id, &q, why, sizeof why)) { res->status = UR_UNAVAILABLE; snprintf(res->note, sizeof res->note, "%s", why); goto done; }      /* so a rota decidida antes de ler (pin.c) */
     if (uioe_over(cx)) { res->status = UR_TIMEOUT; snprintf(res->note, sizeof res->note, "the request deadline (%d ms) passed before this call", cx->deadline_ms); goto done; }
     const UioeConnector *c = &cx->s->reg[ix];
     q.deadline_ms = c->default_ms; if (!cx->det && uioe_left_ms(cx) < q.deadline_ms) q.deadline_ms = uioe_left_ms(cx);
@@ -108,6 +109,7 @@ static int uioe_call(UioeCtx *cx, UioeRecall *rc, const char *state, const char 
     if (c->cost == UC_NETWORK) cx->t0 += now_sec() - t0;      /* o tempo de rede nao conta no prazo do pedido (o prazo e do que roda na maquina; a rede tem o prazo proprio do conector) */
     uioe_breaker_note(cx->s, ix, res->status);
 done:
+    if (ix >= 0) uioe_pin_read(cx, rc, id, res);
     for (int i = 0; i < res->nnode; i++) { UioeNode *x = &res->node[i]; if (uioe_secret_path(x->path)) { x->secret = 1; x->text[0] = 0; x->sig[0] = 0; } else uioe_mask_line(x->text); }       /* um arquivo de segredo mostra o lugar, nunca o texto */
     if (res->status == UR_OK || res->status == UR_PARTIAL || res->status == UR_TIMEOUT || res->status == UR_EMPTY) {
         if (ix >= 0 && res->nnode) { const int e0 = rc->g->ne; (void)e0; ug_merge(rc->g, res, ix, id, q.anchor, map, mapcap); }

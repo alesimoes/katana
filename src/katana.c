@@ -70,6 +70,7 @@
 #include "agent/locate.c"              /* navegacao no computador: caminho citado que nao existe, nota de lugar */
 #include "agent/ask.c"                 /* interacao com o usuario: pergunta com opcoes (AskUserQuestion) */
 #include "agent/planmode.c"            /* modo plano: so leitura ate o usuario aprovar (/plan, /go) */
+#include "agent/trust.c"               /* classes de confianca, sessao contaminada, saida de dados locais recusada (docs/security.md) */
 #include "agent/dispatch.c"            /* despacho das ferramentas e leitura das chamadas em XML */
 #include "agent/fmt_glm.c"             /* chamada de ferramenta no formato do GLM */
 #include "agent/fmt_gemma4.c"          /* ferramentas no formato nativo do Gemma 4 */
@@ -184,6 +185,7 @@
 #include "uioe/conn_web.c"             /* UIOE: o conector web.search sobre o roteador de fontes (agent/websrc.c) */
 #include "uioe/conn_memory.c"          /* UIOE U8: o conector memory.recall (a memoria do dono como evidencia datada) */
 #include "uioe/conn_code.c"           /* UIOE U3: conectores de codigo (API estruturada do coder) */
+#include "uioe/pin.c"                  /* UIOE: a rota fixada antes de ler conteudo (docs/security.md) */
 #include "uioe/budget.c"               /* UIOE U3: prazos, disjuntor, uma chamada de conector */
 #include "uioe/pipes.c"                /* UIOE U3: pipelines por tipo de tarefa */
 #include "uioe/orch.c"                 /* UIOE U3: maquina de estados, porta G4 a G6 */

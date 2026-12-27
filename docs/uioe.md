@@ -1261,6 +1261,8 @@ Between processes nothing new is needed: the store has one writer and lock-free 
 
 #### 3.11.3 Security
 
+- **The route is pinned before reading** (`src/uioe/pin.c`): the connectors chosen from the user's text are copied before the first call, and content
+  that was read cannot add one. Every call in the trace has its trust class (`trust=`). See `docs/security.md`.
 - **Content is data, and the bracket is reserved.** The system prompt tells the model that a line in
   `[katana: ...]` comes from the program and must be followed. Therefore: retrieved text appears only inside a
   labelled line of the block, as a short quote, never as a line of its own; any quoted file, document, memory, web or
