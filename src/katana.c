@@ -16,6 +16,7 @@
 #include "compute/cybase.c"            /* codificacoes e criptografia (docs/compute/crypto-classic.md): base, aleatoriedade do sistema */
 #include "compute/hash.c"              /* MD5, SHA-1, SHA-2, SHA-3, BLAKE2 */
 #include "compute/kdf.c"               /* HMAC, HKDF, PBKDF2, scrypt, Argon2 */
+#include "compute/cymp.c"              /* palavras de 64 bits e Montgomery: criptografia, auth/, Calc, ChainLab */
 #include "engine/shards.c"             /* shards (pesos ja no layout da GPU) */
 #include "engine/vk_dense.c"           /* Vulkan: grafo denso e prompt em lote */
 #include "engine/vk_moe.c"             /* Vulkan: MoE, cache de especialistas, MLA */
@@ -168,7 +169,6 @@
 #include "compute/codec.c"             /* hex, base32/58/64/85, URL, UTF-16, punycode */
 #include "compute/deflate.c"           /* deflate, zlib, gzip, CRC, Adler */
 #include "compute/aead.c"              /* AES, GCM, ChaCha20-Poly1305 */
-#include "compute/cymp.c"              /* inteiros grandes e Montgomery, so da criptografia */
 #include "compute/ecc.c"               /* P-256, P-384, P-521, secp256k1: pontos, ECDH, ECDSA, Schnorr */
 #include "compute/ed25519.c"           /* X25519 e Ed25519 */
 #include "compute/rsa.c"               /* RSA: chaves, CRT, OAEP, PSS, PKCS#1 */

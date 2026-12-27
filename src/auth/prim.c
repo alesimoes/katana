@@ -1,6 +1,6 @@
 /* ---------- auth/prim.c: as primitivas de criptografia que a autenticacao usa (docs/auth.md) ----------
  * UNICO lugar de src/auth/ que faz conta criptografica: os outros arquivos so chamam o que esta aqui. Os resumos, HMAC, HKDF, PBKDF2,
- * scrypt e o sorteio sao os de src/compute/ (cybase.c, hash.c, kdf.c, incluidos antes). Escrito do zero, so com a libc. AVISO: nao foi auditado.
+ * scrypt, o sorteio e as contas de Montgomery sao os de src/compute/ (cybase.c, hash.c, kdf.c, cymp.c, incluidos antes). Escrito do zero, so com a libc. AVISO: nao foi auditado.
  * Escalares e chaves privadas passam por contas sem desvio nem indice que dependa do segredo (soma completa, cmov); o compilador pode
  * desfazer isso. A exponenciacao modular (au_pow) tem expoente PUBLICO: nao serve para chave privada RSA, e por isso so ha verificacao RSA.
  * Convencao: 1 = certo, 0 = erro. Prefixo au_/Au. */
@@ -12,7 +12,6 @@
 #include <string.h>
 #include <ctype.h>
 #include <time.h>
-typedef unsigned __int128 AuU128;
 typedef char AuErr[240];                     /* motivo da recusa, em ingles; e para o log do servidor, nunca para o cliente */
 __attribute__((format(printf, 2, 3))) static int au_fail(char *err, const char *f, ...) {
     if (err) { va_list a; va_start(a, f); vsnprintf(err, sizeof(AuErr), f, a); va_end(a); }
@@ -81,71 +80,36 @@ static int au_scrypt(const void *pw, size_t pn, const void *salt, size_t sn, uin
     return cy_scrypt(pw, pn, salt, sn, N, (int)r, (int)p, out, n);
 }
 
-/* ---- inteiros modulares (Montgomery, ate 4096 bits), palavra menos significativa primeiro ---- */
-#define AU_LIMBS 64
-typedef struct { int n; uint64_t m[AU_LIMBS], one[AU_LIMBS], rr[AU_LIMBS], k0; } AuMod;
-static uint64_t au_subn(uint64_t *r, const uint64_t *a, const uint64_t *b, int n) {
-    uint64_t c = 0; for (int i = 0; i < n; i++) { const AuU128 t = (AuU128)a[i] - b[i] - c; r[i] = (uint64_t)t; c = (uint64_t)(t >> 64) & 1; } return c;
-}
-static uint64_t au_addn(uint64_t *r, const uint64_t *a, const uint64_t *b, int n) {
-    uint64_t c = 0; for (int i = 0; i < n; i++) { const AuU128 t = (AuU128)a[i] + b[i] + c; r[i] = (uint64_t)t; c = (uint64_t)(t >> 64); } return c;
-}
-static void au_sel(uint64_t *r, const uint64_t *a, uint64_t bit, int n) { const uint64_t k = (uint64_t)0 - bit; for (int i = 0; i < n; i++) r[i] ^= k & (r[i] ^ a[i]); }      /* bit=1: r = a */
-static void au_modadd(const AuMod *M, uint64_t *r, const uint64_t *a, const uint64_t *b) {
-    uint64_t t[AU_LIMBS], u[AU_LIMBS]; const uint64_t c = au_addn(t, a, b, M->n), d = au_subn(u, t, M->m, M->n);
-    au_sel(t, u, c | (d ^ 1), M->n); memcpy(r, t, (size_t)M->n * 8);
-}
-static void au_modsub(const AuMod *M, uint64_t *r, const uint64_t *a, const uint64_t *b) {
-    uint64_t t[AU_LIMBS], u[AU_LIMBS]; const uint64_t c = au_subn(t, a, b, M->n);
-    au_addn(u, t, M->m, M->n); au_sel(t, u, c, M->n); memcpy(r, t, (size_t)M->n * 8);
-}
-static void au_mul(const AuMod *M, uint64_t *r, const uint64_t *a, const uint64_t *b) {      /* a*b/R mod m */
-    const int n = M->n; uint64_t t[AU_LIMBS + 2] = {0}, u[AU_LIMBS];
-    for (int i = 0; i < n; i++) {
-        uint64_t c = 0;
-        for (int j = 0; j < n; j++) { const AuU128 x = (AuU128)a[j] * b[i] + t[j] + c; t[j] = (uint64_t)x; c = (uint64_t)(x >> 64); }
-        AuU128 x = (AuU128)t[n] + c; t[n] = (uint64_t)x; t[n + 1] = (uint64_t)(x >> 64);
-        const uint64_t q = t[0] * M->k0;
-        x = (AuU128)q * M->m[0] + t[0]; c = (uint64_t)(x >> 64);
-        for (int j = 1; j < n; j++) { x = (AuU128)q * M->m[j] + t[j] + c; t[j - 1] = (uint64_t)x; c = (uint64_t)(x >> 64); }
-        x = (AuU128)t[n] + c; t[n - 1] = (uint64_t)x; t[n] = t[n + 1] + (uint64_t)(x >> 64);
-    }
-    const uint64_t d = au_subn(u, t, M->m, n);
-    au_sel(t, u, t[n] | (d ^ 1), n); memcpy(r, t, (size_t)n * 8);
-}
+/* ---- inteiros modulares (Montgomery, ate 4096 bits), palavra menos significativa primeiro: as contas sao as de compute/cymp.c ---- */
+#define AU_LIMBS CY_MPMAX
+typedef CyMont AuMod;
+static uint64_t au_subn(uint64_t *r, const uint64_t *a, const uint64_t *b, int n) { return cy_mp_sub(r, a, b, n); }
+static uint64_t au_addn(uint64_t *r, const uint64_t *a, const uint64_t *b, int n) { return cy_mp_add(r, a, b, n); }
+static void au_sel(uint64_t *r, const uint64_t *a, uint64_t bit, int n) { cy_mp_sel(r, a, (uint64_t)0 - bit, n); }      /* bit=1: r = a */
+static void au_modadd(const AuMod *M, uint64_t *r, const uint64_t *a, const uint64_t *b) { cy_mt_add(r, a, b, M); }
+static void au_modsub(const AuMod *M, uint64_t *r, const uint64_t *a, const uint64_t *b) { cy_mt_sub(r, a, b, M); }
+static void au_mul(const AuMod *M, uint64_t *r, const uint64_t *a, const uint64_t *b) { cy_mt_mul(r, a, b, M); }      /* a*b/R mod m */
 static int au_limbs(uint64_t *r, int n, const uint8_t *p, size_t len) {      /* big-endian -> palavras; 0 se nao cabe */
     while (len && !*p) { p++; len--; }
     if (len > (size_t)n * 8) return 0;
-    memset(r, 0, (size_t)n * 8);
-    for (size_t i = 0; i < len; i++) r[i / 8] |= (uint64_t)p[len - 1 - i] << (8 * (i % 8));
-    return 1;
+    cy_mp_rd(r, n, p, len); return 1;
 }
-static void au_bytes(uint8_t *p, size_t len, const uint64_t *a) { for (size_t i = 0; i < len; i++) p[len - 1 - i] = (uint8_t)(a[i / 8] >> (8 * (i % 8))); }
+static void au_bytes(uint8_t *p, size_t len, const uint64_t *a) { cy_mp_wr(a, p, len); }
 static int au_modset(AuMod *M, const uint8_t *p, size_t len) {
     while (len && !*p) { p++; len--; }
-    if (!len || len > AU_LIMBS * 8 || !(p[len - 1] & 1)) return 0;
-    memset(M, 0, sizeof *M); M->n = (int)((len + 7) / 8); au_limbs(M->m, M->n, p, len);
-    uint64_t k = 1; for (int i = 0; i < 6; i++) k *= 2 - M->m[0] * k;
-    M->k0 = (uint64_t)0 - k;
-    uint64_t x[AU_LIMBS] = {1};
-    if (M->n == 1 && M->m[0] == 1) return 0;
-    for (int i = 0; i < 128 * M->n; i++) { if (i == 64 * M->n) memcpy(M->one, x, sizeof x); au_modadd(M, x, x, x); }
-    memcpy(M->rr, x, sizeof x);
-    return 1;
+    if (!len || len > AU_LIMBS * 8 || !(p[len - 1] & 1) || (len == 1 && p[0] == 1)) return 0;
+    uint64_t m[AU_LIMBS]; const int n = (int)((len + 7) / 8); cy_mp_rd(m, n, p, len); cy_mt_init(M, m, n); return 1;
 }
-static void au_enter(const AuMod *M, uint64_t *r, const uint64_t *a) { au_mul(M, r, a, M->rr); }
-static void au_leave(const AuMod *M, uint64_t *r, const uint64_t *a) { uint64_t o[AU_LIMBS] = {1}; au_mul(M, r, a, o); }
+static void au_enter(const AuMod *M, uint64_t *r, const uint64_t *a) { cy_mt_to(r, a, M); }
+static void au_leave(const AuMod *M, uint64_t *r, const uint64_t *a) { cy_mt_from(r, a, M); }
 static void au_pow(const AuMod *M, uint64_t *r, const uint64_t *a, const uint8_t *e, size_t en) {      /* expoente publico */
     uint64_t t[AU_LIMBS], b[AU_LIMBS]; memcpy(t, M->one, (size_t)M->n * 8); memcpy(b, a, (size_t)M->n * 8);
     for (size_t i = 0; i < en * 8; i++) { au_mul(M, t, t, t); if (e[i / 8] >> (7 - i % 8) & 1) au_mul(M, t, t, b); }
     memcpy(r, t, (size_t)M->n * 8);
 }
-static void au_inv(const AuMod *M, uint64_t *r, const uint64_t *a) {      /* m primo: a^(m-2); inverso de 0 da 0 */
-    uint8_t e[AU_LIMBS * 8]; uint64_t two[AU_LIMBS] = {2}, t[AU_LIMBS]; au_subn(t, M->m, two, M->n);
-    au_bytes(e, (size_t)M->n * 8, t); au_pow(M, r, a, e, (size_t)M->n * 8);
-}
+static void au_inv(const AuMod *M, uint64_t *r, const uint64_t *a) { cy_mt_inv(r, a, M); }      /* m primo: a^(m-2); inverso de 0 da 0 */
 static uint64_t au_nz(const uint64_t *a, int n) { uint64_t d = 0; for (int i = 0; i < n; i++) d |= a[i]; return (d | ((uint64_t)0 - d)) >> 63; }      /* 1 se nao e zero */
-static int au_less(const uint64_t *a, const uint64_t *b, int n) { uint64_t t[AU_LIMBS]; return (int)au_subn(t, a, b, n); }
+static int au_less(const uint64_t *a, const uint64_t *b, int n) { return cy_mp_lt(a, b, n); }
 
 /* ---- curvas P-256 e P-384 (a = -3), coordenadas projetivas, soma completa (Renes, Costello e Batina 2016, algoritmo 4) ---- */
 enum { AU_P256 = 1, AU_P384 };

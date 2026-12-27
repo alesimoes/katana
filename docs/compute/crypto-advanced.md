@@ -192,7 +192,7 @@ Status is one of **implemented and tested** (code in `src/compute/`, checks in `
 | File | Content |
 |---|---|
 | `src/compute/adv_base.c` | `adv_` names for the hashes, HMAC, HKDF, Keccak and ChaCha20 of `hash.c`, `kdf.c` and `aead.c`; random source, test harness |
-| `src/compute/adv_bn.c` | big integers, Montgomery arithmetic, primes |
+| `src/compute/adv_bn.c` | big integers and modular arithmetic over the word loops of `cymp.c`, primes |
 | `src/compute/adv_ec.c` | Weierstrass curves, scalars, Fiat-Shamir transcript, hash to curve, ECDSA |
 | `src/compute/adv_ct.c` | constant-time techniques |
 | `src/compute/adv_share.c` | Shamir, Feldman |

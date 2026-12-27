@@ -173,12 +173,9 @@ static void bc_hmac512(const uint8_t *key, size_t nk, const uint8_t *msg, size_t
 static BcU bc_u(uint64_t v) { return (BcU){{v, 0, 0, 0}}; }
 static int bc_uz(BcU a) { return !(a.w[0] | a.w[1] | a.w[2] | a.w[3]); }
 static int bc_ucmp(BcU a, BcU b) { for (int i = 3; i >= 0; i--) if (a.w[i] != b.w[i]) return a.w[i] < b.w[i] ? -1 : 1; return 0; }
-static BcU bc_uadd(BcU a, BcU b, int *carry) { BcU128 c = 0; for (int i = 0; i < 4; i++) { c += (BcU128)a.w[i] + b.w[i]; a.w[i] = (uint64_t)c; c >>= 64; } if (carry) *carry = (int)c; return a; }
-static BcU bc_usub(BcU a, BcU b) { uint64_t br = 0; for (int i = 0; i < 4; i++) { const BcU128 t = (BcU128)a.w[i] - b.w[i] - br; a.w[i] = (uint64_t)t; br = (uint64_t)(t >> 64) & 1; } return a; }
-static void bc_umulw(BcU a, BcU b, uint64_t r[8]) {
-    memset(r, 0, 64);
-    for (int i = 0; i < 4; i++) { uint64_t c = 0; for (int j = 0; j < 4; j++) { const BcU128 t = (BcU128)a.w[i] * b.w[j] + r[i + j] + c; r[i + j] = (uint64_t)t; c = (uint64_t)(t >> 64); } r[i + 4] = c; }
-}
+static BcU bc_uadd(BcU a, BcU b, int *carry) { const uint64_t c = cy_mp_add(a.w, a.w, b.w, 4); if (carry) *carry = (int)c; return a; }
+static BcU bc_usub(BcU a, BcU b) { cy_mp_sub(a.w, a.w, b.w, 4); return a; }
+static void bc_umulw(BcU a, BcU b, uint64_t r[8]) { cy_mp_mul(r, a.w, 4, b.w, 4); }
 static BcU bc_umul(BcU a, BcU b, int *over) { uint64_t r[8]; bc_umulw(a, b, r); if (over) *over = (r[4] | r[5] | r[6] | r[7]) != 0; BcU o; memcpy(o.w, r, 32); return o; }
 static BcU bc_ushl(BcU a, unsigned n) { BcU r = {{0}}; if (n < 256) for (int i = 3; i >= 0; i--) { const int k = i - (int)(n / 64); if (k >= 0) r.w[i] = a.w[k] << (n % 64); if (n % 64 && k >= 1) r.w[i] |= a.w[k - 1] >> (64 - n % 64); } return r; }
 static BcU bc_ushr(BcU a, unsigned n) { BcU r = {{0}}; if (n < 256) for (int i = 0; i < 4; i++) { const int k = i + (int)(n / 64); if (k < 4) r.w[i] = a.w[k] >> (n % 64); if (n % 64 && k < 3) r.w[i] |= a.w[k + 1] << (64 - n % 64); } return r; }
