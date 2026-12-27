@@ -1214,6 +1214,10 @@ static int calltest(void) {
             char nm[64], js[512];
             CT_EXPECT(cg_text(g, 1) == 2 && glm_call_parse(g, strstr(g, "</tool_call>") + 12, nm, sizeof nm, js, sizeof js) && !strcmp(nm, "Read")
                       && !strcmp(js, "\"arguments\": {\"file_path\": \"a b.c\", \"limit\": \"5\"}"), "glm: the reader understands an accepted call");
+            static const char ws[] = "<tool_call>\t\rRead\n\r\t<arg_key>file_path</arg_key>\r\n<arg_value>a</arg_value>\r\r</tool_call>";
+            CT_EXPECT(cg_text("\t\rRead\n\r\t<arg_key>file_path</arg_key>\r\n<arg_value>a</arg_value>\r\r</tool_call>", 0) == 2
+                      && glm_call_parse(ws, strstr(ws, "</tool_call>") + 12, nm, sizeof nm, js, sizeof js) && !strcmp(nm, "Read")
+                      && !strcmp(js, "\"arguments\": {\"file_path\": \"a\"}"), "glm: tabs and carriage returns between tags");
             const int f0 = g_cg.fmax; g_cg.fmax = 0;
             const int on = cg_loop_run(CGF_GLM, 2000);
             CT_EXPECT(on >= 1020 && on <= 1030 && g_cg.st.close && g_cg.capped.on, "field cap glm: TodoWrite.todos closes near 1024 tokens");
