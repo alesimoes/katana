@@ -412,5 +412,6 @@ static int curriculum_main(int argc, char **argv) { (void)argc; (void)argv; fpri
 #include "studio/game/all.c"            /* estudio: mecanicas, fases provadas e balanceamento (docs/studio/gameplay.md) */
 #include "app/game.c"                  /* katana game: esqueleto, verificacao sem tela e sprites de jogos; plugins de motor de jogo (docs/games.md) */
 #include "studio/view/all.c"            /* estudio de jogos, ver o que foi criado: renderizador na CPU e pagina 3D (docs/studio/view.md) */
+#include "studio/play/all.c"            /* estudio: play.h e o pacote .kpak, comuns a simulacao, desenho e conferencia (docs/studio/pack.md) */
 #include "studio/all.c"                /* katana studio: jogos a partir de uma descricao, conferidos por um jogador automatico (docs/studio/architecture.md) */
 #include "render/fxtrain.c"            /* render: treino de LoRA do FLUX.2 klein (katana flux-train) */

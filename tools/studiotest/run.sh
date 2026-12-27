@@ -83,5 +83,6 @@ for q in "nan:NaN or infinity" "index:past the last vertex" "turned:against thei
 done
 cp nan.glb g_maze/; o=$(mk g_maze '{"things":{"orb":{"look":{"kind":"file","path":"nan.glb"}}}}'); has "a bad file does not enter the game" "$o" "is not valid"; has "the shape stands in" "$(st glb g_maze/parts/orb.glb)" "studio glb: ok"
 o=$(st catalog); has "catalog" "$o" "platformer"; o=$(KATANA_STUDIO=0 st catalog 2>&1); has "switch" "$o" "turned off"
+if [ -z "$1" ]; then hasnt "one part off: not listed" "$(KATANA_STUDIO_AUDIO=0 st catalog)" "fakesound"; has "one part off: others stay" "$(KATANA_STUDIO_AUDIO=0 st catalog)" "fakelevel"; fi
 echo "studio: $N checks, $F failures"
 [ "$F" -eq 0 ]

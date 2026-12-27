@@ -42,4 +42,5 @@ tmp-pqc/
 tools/mathtest/mathtest
 /geotest
 tools/mattest/mattest
+tools/standin/standin
 tools/mattest/out/

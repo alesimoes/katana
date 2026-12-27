@@ -62,7 +62,7 @@ So the bet is on the loop, not on the graphics:
 
 No code of `src/engine` or `src/agent` may call a studio function except through the tool table and the flow. The renderer does not extend `vk/kvk.h`: that file serves inference, is compute only, and stays untouched.
 
-**Interfaces to freeze first** (task T0; names are proposals):
+**Interfaces frozen by task T0** (2026-12-27). The header `src/studio/play/play.h` and `docs/studio/pack.md` are the reference; this is the outline:
 
 ```c
 /* src/studio/play/play.h: the only header shared by sim, draw, see and pack */
@@ -219,7 +219,7 @@ Superiority may be stated only as: "on this scene and machine, X was N against M
 
 ## 7. Parallel work
 
-**T0 is done first, by one agent, and is short:** join the spine, geometry and view on one branch, write `src/studio/play/play.h` and the pack format, and generate a stand-in block (about 80 pieces, repeated textures, 12 skinned figures) for the tests. After that, each task owns its folder, touches no other, and needs no language model:
+**T0 is done** (2026-12-27: spine, geometry, view, materials and mechanics joined; results in `docs/studio/architecture.md`, section 8). It was: join the spine, geometry and view on one branch, write `src/studio/play/play.h` and the pack format, and generate a stand-in block (about 80 pieces, repeated textures, 12 skinned figures) for the tests. After that, each task owns its folder, touches no other, and needs no language model:
 
 | Task | Owns | Delivers | Checked alone by |
 |---|---|---|---|

@@ -11,46 +11,47 @@ static const StFile ST_FILES[] = {{0, 0}};
 static const char ST_SKILL_B64[] = "";
 #endif
 
-typedef struct { StMake fn; const char *kinds, *help, *example; } StMaker;
+typedef struct { StMake fn; const char *kinds, *help, *example, *part; } StMaker;
 static const StMaker ST_MAKERS[] = {      /* os modulos presentes; o primeiro que anuncia o tipo fica com ele, a espinha por ultimo */
 #ifdef ST_MAKER_BODY
-    {ST_MAKER_BODY},
+    {ST_MAKER_BODY, "BODY"},
 #endif
 #ifdef ST_MAKER_ANATOMY
-    {ST_MAKER_ANATOMY},
+    {ST_MAKER_ANATOMY, "ANATOMY"},
 #endif
 #ifdef ST_MAKER_DEFORM
-    {ST_MAKER_DEFORM},
+    {ST_MAKER_DEFORM, "DEFORM"},
 #endif
 #ifdef ST_MAKER_MOTION
-    {ST_MAKER_MOTION},
+    {ST_MAKER_MOTION, "MOTION"},
 #endif
 #ifdef ST_MAKER_WORLD
-    {ST_MAKER_WORLD},
+    {ST_MAKER_WORLD, "WORLD"},
 #endif
 #ifdef ST_MAKER_GEO
-    {ST_MAKER_GEO},
+    {ST_MAKER_GEO, "GEO"},
 #endif
 #ifdef ST_MAKER_MAT
-    {ST_MAKER_MAT},
+    {ST_MAKER_MAT, "MAT"},
 #endif
 #ifdef ST_MAKER_PHYS
-    {ST_MAKER_PHYS},
+    {ST_MAKER_PHYS, "PHYS"},
 #endif
 #ifdef ST_MAKER_GAME
-    {ST_MAKER_GAME},
+    {ST_MAKER_GAME, "GAME"},
 #endif
 #ifdef ST_MAKER_AUDIO
-    {ST_MAKER_AUDIO},
+    {ST_MAKER_AUDIO, "AUDIO"},
 #endif
 #ifdef ST_MAKER_VIEW
-    {ST_MAKER_VIEW},
+    {ST_MAKER_VIEW, "VIEW"},
 #endif
-    {shape_make, SM_KINDS, "simple solids", "{\"kind\":\"gem\",\"color\":\"#66ccff\"}"}};
+    {shape_make, SM_KINDS, "simple solids", "{\"kind\":\"gem\",\"color\":\"#66ccff\"}", ""}};
 #define ST_NMAKER ((int)(sizeof ST_MAKERS / sizeof ST_MAKERS[0]))
+static int stu_on(const StMaker *m) { char v[40]; snprintf(v, sizeof v, "KATANA_STUDIO_%s", m->part); const char *e = getenv(v); return !m->part[0] || !e || strcmp(e, "0"); }      /* KATANA_STUDIO_<PARTE>=0 desliga uma parte; a espinha fica */
 static const StMaker *stu_maker(const char *kind) {
     char q[70]; snprintf(q, sizeof q, "|%.60s|", kind);
-    for (int i = 0; i < ST_NMAKER; i++) { char all[2000]; snprintf(all, sizeof all, "|%s|", ST_MAKERS[i].kinds); if (kind[0] && strstr(all, q)) return &ST_MAKERS[i]; }
+    for (int i = 0; i < ST_NMAKER; i++) { char all[2000]; snprintf(all, sizeof all, "|%s|", ST_MAKERS[i].kinds); if (kind[0] && strstr(all, q) && stu_on(&ST_MAKERS[i])) return &ST_MAKERS[i]; }
     return NULL;
 }
 static void sb_b64(StB *o, const void *p, size_t n) {

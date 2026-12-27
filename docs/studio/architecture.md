@@ -1,6 +1,6 @@
 # Game studio: architecture and contracts
 
-**State on 2026-12-27.** The spine is built (sections 5 to 7); the other modules are being written on their own branches against the contract of section 4, whose header is `src/studio/api.h`. Section 8 says what was checked and what was not.
+**State on 2026-12-27.** The spine is built (sections 5 to 7); geometry (`geometry.md`), materials (`materials.md`), mechanics (`gameplay.md`) and view (`view.md`) are joined with it; the others are on their own branches, written against the contract of section 4, whose header is `src/studio/api.h`. Section 8 says what was checked and what was not.
 
 The studio is a module of katana with which **katana makes its own games**. The only operator is the local model running inside katana (today Qwen4-35B-A3B). No other AI is used, no service is called, and nothing is copied from an existing game or engine. A person can run the same commands, but nothing is designed around that.
 
@@ -143,7 +143,7 @@ If the rules did not change since the last call (only looks, colours or sounds d
 | `Studio(op="catalog")` | `katana studio catalog` | the vocabulary, with the kinds of every module present |
 | | `katana studio glb <file>` | validates one model file |
 
-The tool drives the existing `game` flow (`src/agent/flow.c`): `make` that passes gives the event `game_ok`, one that fails gives `game_bad` with the first error. `KATANA_STUDIO=0` turns the module off.
+The tool drives the existing `game` flow (`src/agent/flow.c`): `make` that passes gives the event `game_ok`, one that fails gives `game_bad` with the first error. `KATANA_STUDIO=0` turns the module off; `KATANA_STUDIO_<PART>=0` (`GEO`, `MAT`, `GAME`, `VIEW`...) takes one maker away from the catalog and the build.
 
 ## 8. State (2026-12-27)
 

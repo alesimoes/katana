@@ -204,7 +204,7 @@ static int studio_main(int argc, char **argv) {
     const char *e = getenv("KATANA_STUDIO"), *v = argc ? argv[0] : "help"; if (e && !strcmp(e, "0")) { fprintf(stderr, "error: the studio is turned off (KATANA_STUDIO=0)\n"); return 3; }
     if (!strcmp(v, "help") || !strcmp(v, "--help")) return stu_usage(stdout, 0);
     if (!strcmp(v, "catalog")) {
-        stu_catalog(stdout); for (int i = 0; i + 1 < ST_NMAKER; i++) printf("  %s: %s, for example %s\n", ST_MAKERS[i].help, ST_MAKERS[i].kinds, ST_MAKERS[i].example);
+        stu_catalog(stdout); for (int i = 0; i + 1 < ST_NMAKER; i++) if (stu_on(&ST_MAKERS[i])) printf("  %s: %s, for example %s\n", ST_MAKERS[i].help, ST_MAKERS[i].kinds, ST_MAKERS[i].example);
         printf("  file: a .glb of your own, {\"kind\":\"file\",\"path\":\"art/hero.glb\"}\nextra.js: rules of your own, when no role fits (read the comments in the file)\n"); return 0;
     }
     if (argc < 2 || argv[1][0] == '-') return stu_usage(stderr, 2);

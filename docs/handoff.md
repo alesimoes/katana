@@ -21,6 +21,12 @@ with its own value and expiry, warning when open to the network without TLS. Wha
 decision), is in `docs/auth.md`. Checked with tiny models: `python3 tools/servertest/test_server.py --security ./katana`. Not run: Windows build, a real proxy.
 
 
+## Update (2026-12-27, game studio: parts joined, T0 of `docs/studio.md`)
+
+Spine, geometry, view, materials and mechanics are on one branch. `src/studio/play/` holds the frozen shared header `play.h` and the reader and
+writer of the `.kpak` container; the format is in `docs/studio/pack.md`, with the choice of one GLB reader (`src/studio/view/gltf.c`).
+`tools/standin` generates the test block. `KATANA_STUDIO_<PART>=0` turns one maker off. Next: T1 to T12, each in its own folder.
+
 ## Update (2026-12-27, game studio: the spine)
 
 `src/studio/` (json, glb, shape, spec, level, build, cycle), `data/studio/` (rules, automatic player, WebGL page), the tool `Studio`
