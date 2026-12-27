@@ -72,9 +72,9 @@ checkpoint layout, and later Vulkan kernels for convolution and attention.
 - Open questions: speed on the laptop GPU (not measured), quality against the final service (not measured), licence reading for client
   work, and what SketchUp can export (clay view, edges, a depth pass) to feed the control image.
 
-## Engines FLUX and Krea in C (WIP, planned 2026-11-24)
+## Engines FLUX and Krea in C (planned 2026-11-24)
 
-The desktop has three engine selectors (stable, flux, krea); `katana render generate --engine flux|krea` exits with code 3 ("WIP, not available") until each engine exists in C. Same discipline as Stable: every stage is compared with float32 reference tensors from the diffusers pipeline (`/mnt/dados/render-ref/`) before the next one starts.
+The desktop has three engine selectors (stable, flux, krea); exit code 3 means "not available here" (for krea: the converted files are missing, or an option it does not have yet) and the desktop shows it as a notice. Same discipline as Stable: every stage is compared with float32 reference tensors from the diffusers pipeline (`/mnt/dados/render-ref/`) before the next one starts.
 
 FLUX.2 klein 4B (distilled, 4 steps, guidance 1.0, Apache-2.0):
 
@@ -86,7 +86,7 @@ FLUX.2 klein 4B (distilled, 4 steps, guidance 1.0, Apache-2.0):
 | F4 | VAE (32 latent channels, 2x2 patchify, batch-norm statistics) | done, verified (`flux-vae selftest`, 8e-7 to 2.5e-6) |
 | F5 | flow-match Euler sampler, reference images as extra tokens, `--engine flux` | done, verified end to end against the pipeline (`flux-gen selftest`: 1.8e-4 on the final image, 0 of 255 mean pixel difference); `--init` and `--init2` are the references, the request goes in as prose (`sds_nl_prose`, no negative prompt: the model is distilled); two references written, not yet exercised |
 
-Krea 2 Turbo (12.8B DiT, Qwen3-VL text encoder, Q4_K_S 6.84 GB, community licence): the transformer forward is written for the CPU and checked on a tiny random model only; the text encoder, the VAE, the sampler and the GPU path are open, so `--engine krea` still exits with code 3. See "Krea 2 Turbo: stage K1" below.
+Krea 2 Turbo (12.8B DiT, Qwen3-VL text encoder, Q4_K_S 6.84 GB, community licence): text to image is written end to end for the CPU and every stage is checked on tiny random models only; no picture was generated with the real weights. See "Krea 2 Turbo" below.
 
 ## LoRA training of the FLUX.2 klein DiT, in C on the CPU (2026-11-24, branch feat-lora)
 
@@ -180,13 +180,13 @@ refused formats) and `tools/tooltest/render.sh` (the three parameters reach the 
 engines fill a region with the ordinary weights (the distilled 4-step FLUX in particular), and how the outpaint fill behaves as a FLUX reference,
 were not looked at. There is no segmentation: the region comes from the user or the model as a rectangle or a mask file, not from "the sofa".
 
-## Krea 2 Turbo: stage K1 (2026-12-27)
+## Krea 2 Turbo (2026-12-27)
 
 What is on disk (`models/krea2`): the transformer as GGUF Q4_K_S (6.4 GB), the Qwen3-VL text encoder as bf16 safetensors (8.9 GB, vision tower
 included), the VAE (`AutoencoderKLQwenImage`, 508 MB safetensors), the tokenizer and the scheduler config. No float weights of the transformer.
 
-Done: `src/render/krdit.c`, the forward pass of the transformer on the CPU, reusing the FLUX weight products (`fxd_lin`, `fxd_mv`: Q4_K, Q5_K,
-BF16, F16, F32; CPU or Vulkan). Single stream (text tokens first, then image tokens), 28 blocks; attention with fewer key/value heads than query
+**Transformer (stage K1).** `src/render/krdit.c`, the forward pass of the transformer on the CPU, reusing the FLUX weight products (`fxd_lin`, `fxd_mv`: any weight
+type of the engine on the CPU; Vulkan only for Q4_K and Q5_K). Single stream (text tokens first, then image tokens), 28 blocks; attention with fewer key/value heads than query
 heads (48 and 12) and a sigmoid gate on its output; RMS norms with gain `1 + scale`; SwiGLU; timestep modulation shared by all blocks plus a
 per-block offset; the text arrives as 12 encoder layers per token and is fused first (2 blocks over the layers of each token, a weighted sum of the
 layers, 2 blocks over the tokens); RoPE on 3 axes (32 + 48 + 48, theta 1000). Sizes are read from the weight shapes.
@@ -197,24 +197,56 @@ layers, 2 blocks over the tokens); RoPE on 3 axes (32 + 48 + 48, theta 1000). Si
 - `katana render krea-dit check <gguf>`: reads only the header and reports whether every tensor the forward pass uses is there with the expected
   shape and a supported type.
 
-What this does not prove: the tiny reference and the C code come from the same reading of the architecture, so it catches coding errors, not a
-wrong reading. Two points need a reference tensor of the real model: the GELU form (tanh approximation assumed) and the mapping of grouped heads
-(query head `h` uses key/value head `h / 4` assumed). **Nothing was run with the real weights.**
+The file named Q4_K_S is a mix: the 28 blocks are Q2_K, Q3_K and IQ4_XS (one tensor is Q5_K), the text fusion is BF16, the rest F32. Before this date
+the forward pass read only Q4_K and Q5_K and would have replaced the others by zeros; now any type the engine decodes is accepted.
 
-Still missing for `--engine krea`:
+**Text encoder.** `katana render krea-convert-text <Krea-2-Turbo dir> <out.gguf>` (`fxconvert_text.c`) keeps the embedding and layers 0 to 34 of
+`language_model.*` as F16 (about 7.8 GB) and drops the vision tower; the output layers come from `text_encoder_select_layers` in `model_index.json`.
+With `-` as output it only checks names and shapes in the header. `fxtext.c` runs it with the same code as the FLUX encoder: same network, other RoPE
+theta (5,000,000) and 12 output layers instead of 3 (index `i` = state after `i` layers, 0 being the embedding). With text only, the three RoPE axes of
+Qwen3-VL have equal positions and reduce to the ordinary RoPE; the numpy reference computes the three-axis form.
 
-1. Text encoder: a converter for the Qwen3-VL text tower (36 layers, hidden 2560, RoPE theta 5,000,000; the vision tower is dropped) and the
-   hidden states of the 12 selected layers (2, 5, ..., 35) with the model's prompt template. `fxconvert_text.c` and `fxtext.c` do this for the
-   Qwen3-4B of FLUX with 3 layers and are the starting point.
-2. VAE: a converter and decoder (encoder for image to image) for `AutoencoderKLQwenImage`: 16 latent channels, causal 3D convolutions used on one
-   frame, per-channel latent mean and standard deviation. The FLUX VAE code (32 channels, 2D) does not read it.
-3. Sampler: flow-matching Euler with the exponential resolution shift of the scheduler config (0.5 to 1.15 between 256 and 6400 tokens), 2x2
-   packing of the 16-channel latent into 64-value tokens, then `generate --engine krea` and image to image.
-4. Reference tensors of the real pipeline in float32. There is none on this machine (no PyTorch, and `/mnt/dados/render-ref` is gone), so no stage
-   can be checked against the real model yet.
-5. Memory and speed: the float32 weight panels of the CPU path would take about 51 GB for 12.8B parameters, so a real run needs the half-float
-   panels (`KATANA_FLUX_WEIGHTS=f16`, about 25 GB) or the GPU path streaming the Q4_K weights as FLUX does; the attention in `krdit.c` is the plain
-   reference version, not the blocked one.
+**VAE.** `katana render krea-vae convert <vae dir> <out.gguf>` and `src/render/krvae.c`: decoder only. The 3D convolutions are causal with zero padding in
+time, so for one frame only the last time slice of each kernel meets data: the converter stores that slice and the decoder is 2D. The `time_conv`
+layers act from the second frame on and are left out.
+
+**Sampler and command.** `src/render/krgen.c`: flow-matching Euler, 8 steps by default, no guidance and no negative prompt, shift `mu` fixed at 1.15 at every
+size (the model card runs Turbo with `--steps 8 --cfg 0.0 --mu 1.15`; the 0.5 to 1.15 range in the scheduler config is the resolution-dependent form, not
+used here). `katana render generate --engine krea (--prompt | --brief | --nl) --out x.png [--size WxH] [--steps 8] [--seed 0]`: sides multiple of 16, default
+512x512, at most 512 prompt tokens. The three files are read from `models/krea2/gguf/`: `krea2-text.gguf`, `krea2-vae.gguf` and the transformer. Weights are
+decoded at each product instead of cached (`KATANA_FLUX_WEIGHTS=f16` caches about 25 GB, `f32` about 51 GB).
+
+**Checks.** `sh tools/tooltest/krea.sh ./katana`, no real weight: `tools/krea/tiny_pipe_ref.py` writes a tiny model in the real directory layout and the
+expected results of an independent numpy implementation (with real causal 3D convolutions). Largest error relative to the largest reference value:
+
+| Stage | Error |
+|---|---|
+| Transformer, 8 states | 2.8e-6 |
+| Token ids of the chat template | identical |
+| Text states (3 output layers) | 7.8e-7 |
+| VAE decoder, 4x6 latent | 2.0e-6 |
+| Latent after each of 3 steps | 9.0e-7 |
+| Final image through both converters | 3.3e-6 |
+
+Real files: only the headers were read. The 386 text tensors the converter needs and the 412 block tensors of the transformer are there with the expected
+names and shapes. The converters, the encoder and the decoder were not run on the real weights.
+
+**What this does not prove.** The references and the C code come from the same reading of the architecture: they catch coding errors, not a wrong
+reading. Nothing in the model folder confirms these points, which need the original pipeline or its float32 tensors:
+
+- the system instruction of the chat template and dropping its 34 tokens (taken from the Qwen-Image family, which shares the VAE);
+- the 5 closing tokens of the template: here they follow the prompt directly; if the original pads the prompt first, their positions differ;
+- the output-layer index (state after `i` layers assumed, not `i + 1`);
+- the order of the 64 values of an image token (channel, row, column assumed, as in FLUX);
+- the GELU form (tanh approximation) and the mapping of grouped heads (query head `h` uses key/value head `h / 4`).
+
+Still missing:
+
+1. Converting the real text encoder and generating a first picture; time and memory were not measured.
+2. The GPU path: the Vulkan and CUDA kernels of FLUX take Q4_K and Q5_K, and this file is Q2_K, Q3_K and IQ4_XS. The attention in `krdit.c` is
+   also the plain version, not the blocked one.
+3. Image to image, references and masks: they need the VAE encoder. `--init`, `--control`, `--lora` exit with code 3. The desktop image mode always sends a
+   picture (`--init`), so there krea still shows the "not available" notice. The `Render` tool of the agent offers only stable and flux.
 
 ## The next picture starts from the last one (2026-12-27)
 

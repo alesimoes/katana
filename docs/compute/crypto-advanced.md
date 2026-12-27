@@ -112,9 +112,9 @@ Status is one of **implemented and tested** (code in `src/compute/`, checks in `
 
 | Item | Status | File | Notes |
 |---|---|---|---|
-| SHA-256, HMAC-SHA256, HKDF | implemented and tested | adv_base.c | FIPS 180-4, RFC 4231, RFC 5869 vectors |
-| Keccak: SHA3-256, SHAKE128, SHAKE256 | implemented and tested | adv_base.c | FIPS 202 vectors |
-| ChaCha20 stream cipher | implemented and tested | adv_base.c | RFC 8439 vector |
+| SHA-256, HMAC-SHA256, HKDF | implemented and tested | hash.c, kdf.c | FIPS 180-4, RFC 4231, RFC 5869 vectors |
+| Keccak: SHA3-256, SHAKE128, SHAKE256 | implemented and tested | hash.c | FIPS 202 vectors |
+| ChaCha20 stream cipher | implemented and tested | aead.c | RFC 8439 vector |
 | expand_message_xmd, hash_to_field, simplified SWU hash-to-curve for P-256 | implemented and tested | adv_ec.c | RFC 9380 J.1.1 vector |
 | Hash to BLS12-381 G1 by try-and-increment | implemented and tested | adv_pairing.c | didactic; not the RFC 9380 suite |
 | RFC 9380 hash-to-curve for BLS12-381 G1 (SSWU + 11-isogeny) | implemented and tested | adv_h2c_bls.c | RFC 9380 J.9.1 vectors |
@@ -125,7 +125,7 @@ Status is one of **implemented and tested** (code in `src/compute/`, checks in `
 | Merkle consistency proofs, sparse Merkle trees, Verkle trees | catalog only | - | - |
 | Ate pairing on BLS12-381 (affine Miller loop, plain final exponentiation) | implemented and tested | adv_pairing.c | bilinearity and order; no public vector |
 | KZG polynomial commitment | implemented and tested | adv_pairing.c | single-party setup |
-| Deterministic test generator and system random source | implemented and tested | adv_base.c | system source reads /dev/urandom only |
+| Deterministic test generator and system random source | implemented and tested | adv_base.c | system source only (cybase.c), never a substitute |
 | Toy Feistel block cipher with CBC (attack target only) | implemented and tested | adv_attack.c | not a real cipher |
 
 ### Level 3 Schemes
@@ -215,8 +215,8 @@ Status is one of **implemented and tested** (code in `src/compute/`, checks in `
 
 | File | Content |
 |---|---|
-| `src/compute/adv_base.c` | hashes, HMAC, HKDF, Keccak, ChaCha20, random source, test harness |
-| `src/compute/adv_bn.c` | big integers, Montgomery arithmetic, primes |
+| `src/compute/adv_base.c` | `adv_` names for the hashes, HMAC, HKDF, Keccak and ChaCha20 of `hash.c`, `kdf.c` and `aead.c`; random source, test harness |
+| `src/compute/adv_bn.c` | big integers and modular arithmetic over the word loops of `cymp.c`, primes |
 | `src/compute/adv_ec.c` | Weierstrass curves, scalars, Fiat-Shamir transcript, hash to curve, ECDSA |
 | `src/compute/adv_ct.c` | constant-time techniques |
 | `src/compute/adv_share.c` | Shamir, Feldman |

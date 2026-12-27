@@ -1127,7 +1127,13 @@ static int agent(Model *m, int max_tokens, float temp) {
                 { Buf rb = {0}; trn_result(&rb, name, safe, sas, calls == 0); tl += (size_t)snprintf(text + tl, sizeof text - tl, "%s", rb.p); free(rb.p); }
                 buf_str(&tr, "[ferramenta "); buf_str(&tr, name); buf_str(&tr, "]\n");
                 calls++;
+                if (g_ct_end_conversation) break;      /* EndConversation: nenhuma chamada depois dela roda */
                 if (tl + 2 * TOOL_WEB + 2048 >= sizeof text) break;
+            }
+            if (g_ct_end_conversation) {      /* nao gera mais nada: os resultados entram no historico (a sessao gravada fica completa) e o pedido acaba */
+                const size_t h0 = g4 ? 0 : strlen(tf_end()) + strlen(tf_tool());
+                if (tl > h0) { ah_push(&hist, 't', text + h0, tl - h0); ah_push(&slog, 't', text + h0, tl - h0); }
+                break;
             }
             if (!calls) {
                 if (loop_reply_has_text(rp, g4, 0)) loop_reply_file(rp);

@@ -94,7 +94,10 @@ Remembered model: the last model started is kept in ui.ini (`ultimoModelo`) and 
 Environment: the desktop discards performance KATANA_* variables inherited from the terminal (KATANA_CPU, KATANA_CTX, KATANA_KV16, KATANA_VK_*...) so the engine uses the fastest defaults; `KATANA_DESKTOP_ENV=1` preserves the inherited environment.
 
 Protocol: the agent runs with `KATANA_UI=1 NO_COLOR=1 KATANA_THINK=0`. Stdout lines that start with
-the byte 0x01 are markers (`READY`, `TOOL nome<TAB>args`, `TOKENS pos ctx`, `COMPACT antes depois`, `STEERED<TAB>text`); the
+the byte 0x01 are markers (`READY`, `TOOL nome<TAB>args`, `TOKENS pos ctx`, `COMPACT antes depois`, `STEERED<TAB>text`,
+`WAKE origin<TAB>text` when the agent starts a request by itself (scheduled prompt, message from another session: the app
+goes to the answering state until its `READY`), `END reason` before the agent exits after `EndConversation`: shown as a
+notice, not as an error); the
 rest is response text, filtered of tool blocks. Stop = SIGINT to the agent's group (on
 Windows, kill and restart). New conversation = `/new`; switching models = `/exit` and, if it does not exit within 3 s, kill.
 

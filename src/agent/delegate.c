@@ -46,6 +46,7 @@ static void tool_delegate(const char *js, const char *end, char *out, size_t cap
     snap_hold();
     sub_say("contexto principal guardado (%d tokens, %.1f s); tarefa: %.200s", mpos, now_sec() - t0, task);
     g_in_sub = 1;
+    g_ct_handback_set = 0; g_ct_handback[0] = 0;        /* o relatorio de um subagente anterior nao vale para este */
     const int save_plan = g_plan_mode;
     g_plan_mode = 1;                                    /* o subagente so le */
     const size_t save_budget = g_budget;
@@ -67,7 +68,9 @@ static void tool_delegate(const char *js, const char *end, char *out, size_t cap
         buf_clear(&reply);
         char tmp[256];
         int gen = 0;
-        for (; gen < SUB_GEN && pos < lim && !g_stop; gen++) {
+        const char *scripted = getenv("KATANA_TEST_SUB_OUTPUT");      /* gancho de teste: o texto cru que o "modelo" do subagente escreve */
+        if (scripted) buf_add(&reply, scripted, strlen(scripted));
+        for (; !scripted && gen < SUB_GEN && pos < lim && !g_stop; gen++) {
             const int t = sample(lg, c->vocab, 0.0f);
             if (t == c->eos || t == im_end || (tk->toktype && tk->toktype[t] == 3)) break;
             const size_t tl = tok_append(tk, t, tmp, 0, sizeof tmp - 1);
