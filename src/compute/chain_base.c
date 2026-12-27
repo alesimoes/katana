@@ -129,46 +129,11 @@ static double bc_rnd01(uint64_t *s) { return (double)(bc_rand(s) >> 11) / 900719
 static int bc_rndn(uint64_t *s, int n) { return (int)(bc_rand(s) % (uint64_t)n); }
 
 /* ---- hashes ---- */
-static void bc_keccak(const void *data, size_t n, uint8_t pad, uint8_t out[32]) {
-    static const uint64_t RC[24] = {
-        0x0000000000000001ull, 0x0000000000008082ull, 0x800000000000808aull, 0x8000000080008000ull, 0x000000000000808bull, 0x0000000080000001ull,
-        0x8000000080008081ull, 0x8000000000008009ull, 0x000000000000008aull, 0x0000000000000088ull, 0x0000000080008009ull, 0x000000008000000aull,
-        0x000000008000808bull, 0x800000000000008bull, 0x8000000000008089ull, 0x8000000000008003ull, 0x8000000000008002ull, 0x8000000000000080ull,
-        0x000000000000800aull, 0x800000008000000aull, 0x8000000080008081ull, 0x8000000000008080ull, 0x0000000080000001ull, 0x8000000080008008ull };
-    static const uint8_t rot[24] = {1, 3, 6, 10, 15, 21, 28, 36, 45, 55, 2, 14, 27, 41, 56, 8, 25, 43, 62, 18, 39, 61, 20, 44};
-    static const uint8_t pil[24] = {10, 7, 11, 17, 18, 3, 5, 16, 8, 21, 24, 4, 15, 23, 19, 13, 12, 2, 20, 14, 22, 9, 6, 1};
-    uint64_t s[25] = {0}; const uint8_t *p = data; const size_t rate = 136;
-    for (int last = 0; !last;) {
-        uint8_t blk[136];
-        if (n >= rate) { memcpy(blk, p, rate); p += rate; n -= rate; }
-        else { memset(blk, 0, rate); if (n) memcpy(blk, p, n); blk[n] = pad; blk[rate - 1] |= 0x80; last = 1; }
-        for (size_t i = 0; i < rate; i++) s[i / 8] ^= (uint64_t)blk[i] << (8 * (i % 8));
-        for (int r = 0; r < 24; r++) {
-            uint64_t c[5], t;
-            for (int i = 0; i < 5; i++) c[i] = s[i] ^ s[i + 5] ^ s[i + 10] ^ s[i + 15] ^ s[i + 20];
-            for (int i = 0; i < 5; i++) { t = c[(i + 4) % 5] ^ (c[(i + 1) % 5] << 1 | c[(i + 1) % 5] >> 63); for (int j = 0; j < 25; j += 5) s[j + i] ^= t; }
-            t = s[1];
-            for (int i = 0; i < 24; i++) { const int j = pil[i]; const uint64_t u = s[j]; s[j] = t << rot[i] | t >> (64 - rot[i]); t = u; }
-            for (int j = 0; j < 25; j += 5) { for (int i = 0; i < 5; i++) c[i] = s[j + i]; for (int i = 0; i < 5; i++) s[j + i] ^= ~c[(i + 1) % 5] & c[(i + 2) % 5]; }
-            s[0] ^= RC[r];
-        }
-    }
-    for (int i = 0; i < 32; i++) out[i] = (uint8_t)(s[i / 8] >> (8 * (i % 8)));
-}
+static void bc_keccak(const void *d, size_t n, uint8_t pad, uint8_t o[32]) { CySponge x; cy_sponge_init(&x, 136, pad); cy_sponge_absorb(&x, d, n); cy_sponge_squeeze(&x, o, 32); }
 /* Keccak-256 das redes de conta usa o preenchimento original (0x01); o SHA3-256 do padrao usa 0x06: os resultados sao diferentes */
 static void bc_keccak256(const void *d, size_t n, uint8_t o[32]) { bc_keccak(d, n, 0x01, o); }
 static void bc_sha3_256(const void *d, size_t n, uint8_t o[32]) { bc_keccak(d, n, 0x06, o); }
-static void bc_sha256(const void *data, size_t n, uint8_t out[32]) {       /* sobre sha_block de engine/shards.c */
-    Sha s = { { 0x6a09e667, 0xbb67ae85, 0x3c6ef372, 0xa54ff53a, 0x510e527f, 0x9b05688c, 0x1f83d9ab, 0x5be0cd19 }, 0, { 0 }, 0 };
-    const uint8_t *p = data; uint8_t t[128] = {0}; size_t i = 0;
-    for (; i + 64 <= n; i += 64) sha_block(&s, p + i);
-    const size_t r = n - i, tot = r + 9 <= 64 ? 64 : 128;
-    if (r) memcpy(t, p + i, r);
-    t[r] = 0x80;
-    for (int k = 0; k < 8; k++) t[tot - 1 - (size_t)k] = (uint8_t)((uint64_t)n * 8 >> (8 * k));
-    sha_block(&s, t); if (tot == 128) sha_block(&s, t + 64);
-    for (int k = 0; k < 32; k++) out[k] = (uint8_t)(s.h[k / 4] >> (24 - 8 * (k % 4)));
-}
+static void bc_sha256(const void *d, size_t n, uint8_t o[32]) { cy_hash(CYH_SHA256, d, n, o); }
 static void bc_sha256d(const void *d, size_t n, uint8_t o[32]) { uint8_t t[32]; bc_sha256(d, n, t); bc_sha256(t, 32, o); }
 static void bc_ripemd160(const void *data, size_t n, uint8_t out[20]) {
     static const uint8_t R1[80] = {0,1,2,3,4,5,6,7,8,9,10,11,12,13,14,15, 7,4,13,1,10,6,15,3,12,0,9,5,2,14,11,8, 3,10,14,4,9,15,8,1,2,7,0,6,13,11,5,12, 1,9,11,10,0,8,12,4,13,3,7,15,14,5,6,2, 4,0,5,9,7,12,2,10,14,1,3,8,11,6,15,13};
@@ -202,61 +167,7 @@ static void bc_ripemd160(const void *data, size_t n, uint8_t out[20]) {
     for (int i = 0; i < 20; i++) out[i] = (uint8_t)(h[i / 4] >> (8 * (i % 4)));
 }
 static void bc_hash160(const void *d, size_t n, uint8_t o[20]) { uint8_t t[32]; bc_sha256(d, n, t); bc_ripemd160(t, 32, o); }
-/* constantes do SHA-512: parte fracionaria das raizes cubicas (e quadradas) dos primeiros primos, calculadas com inteiros na primeira chamada */
-static uint64_t g_bc_k512[80], g_bc_h512[8];
-static uint64_t bc_root_frac(unsigned p, int cube) {      /* floor(p^(1/k) * 2^64) mod 2^64, por busca binaria com 256 bits */
-    BcU128 lo = 0, hi = (BcU128)32 << 64;
-    while (hi - lo > 1) {
-        const BcU128 m = lo + (hi - lo) / 2;
-        /* m^k comparado com p * 2^(64k), em limbs de 32 bits */
-        uint32_t a[3] = {(uint32_t)m, (uint32_t)(m >> 32), (uint32_t)(m >> 64)}, r[10] = {1};
-        for (int k = 0; k < (cube ? 3 : 2); k++) {
-            uint32_t t[10] = {0};
-            for (int i = 0; i < 7; i++) { uint64_t c = 0; for (int j = 0; j < 3; j++) { c += (uint64_t)r[i] * a[j] + t[i + j]; t[i + j] = (uint32_t)c; c >>= 32; } t[i + 3] += (uint32_t)c; }
-            memcpy(r, t, sizeof r);
-        }
-        const int top = cube ? 6 : 4; uint64_t head = (uint64_t)r[top + 1] << 32 | r[top];
-        if (head >= p) hi = m; else lo = m;      /* m^k >= p*2^(64k); p nao e potencia exata, entao nao ha empate */
-    }
-    return (uint64_t)lo;
-}
-static void bc_sha512_init(void) {
-    if (g_bc_k512[0]) return;
-    int n = 0;
-    for (unsigned p = 2; n < 80; p++) {
-        int prime = 1; for (unsigned q = 2; q * q <= p; q++) if (p % q == 0) prime = 0;
-        if (!prime) continue;
-        if (n < 8) g_bc_h512[n] = bc_root_frac(p, 0);
-        g_bc_k512[n++] = bc_root_frac(p, 1);
-    }
-}
-static void bc_sha512(const void *data, size_t n, uint8_t out[64]) {
-#define BC_R(x, k) ((x) >> (k) | (x) << (64 - (k)))
-    bc_sha512_init();
-    uint64_t h[8]; memcpy(h, g_bc_h512, 64);
-    const uint8_t *d = data; const size_t tot = (n + 17 + 127) / 128 * 128;
-    for (size_t o = 0; o < tot; o += 128) {
-        uint64_t w[80] = {0}, a[8];
-        for (size_t i = 0; i < 128; i++) { const size_t q = o + i; const uint8_t c = q < n ? d[q] : q == n ? 0x80 : q >= tot - 8 ? (uint8_t)((uint64_t)n * 8 >> (8 * (tot - 1 - q))) : 0; w[i / 8] = w[i / 8] << 8 | c; }
-        for (int i = 16; i < 80; i++) w[i] = w[i - 16] + (BC_R(w[i - 15], 1) ^ BC_R(w[i - 15], 8) ^ w[i - 15] >> 7) + w[i - 7] + (BC_R(w[i - 2], 19) ^ BC_R(w[i - 2], 61) ^ w[i - 2] >> 6);
-        memcpy(a, h, 64);
-        for (int i = 0; i < 80; i++) {
-            const uint64_t t1 = a[7] + (BC_R(a[4], 14) ^ BC_R(a[4], 18) ^ BC_R(a[4], 41)) + ((a[4] & a[5]) ^ (~a[4] & a[6])) + g_bc_k512[i] + w[i];
-            const uint64_t t2 = (BC_R(a[0], 28) ^ BC_R(a[0], 34) ^ BC_R(a[0], 39)) + ((a[0] & a[1]) ^ (a[0] & a[2]) ^ (a[1] & a[2]));
-            memmove(a + 1, a, 56); a[4] += t1; a[0] = t1 + t2;
-        }
-        for (int i = 0; i < 8; i++) h[i] += a[i];
-    }
-#undef BC_R
-    for (int i = 0; i < 64; i++) out[i] = (uint8_t)(h[i / 8] >> (56 - 8 * (i % 8)));
-}
-static void bc_hmac512(const uint8_t *key, size_t nk, const uint8_t *msg, size_t n, uint8_t out[64]) {
-    uint8_t k[128] = {0}, h[64]; if (nk > 128) bc_sha512(key, nk, k); else if (nk) memcpy(k, key, nk);
-    BcBytes t = {0}; for (int i = 0; i < 128; i++) bc_put(&t, k[i] ^ 0x36u);
-    bc_add(&t, msg, n); bc_sha512(t.p, t.n, h); t.n = 0;
-    for (int i = 0; i < 128; i++) bc_put(&t, k[i] ^ 0x5cu);
-    bc_add(&t, h, 64); bc_sha512(t.p, t.n, out); bc_bfree(&t);
-}
+static void bc_hmac512(const uint8_t *key, size_t nk, const uint8_t *msg, size_t n, uint8_t o[64]) { cy_hmac(CYH_SHA512, key, nk, msg, n, o); }
 
 /* ---- 256 bits ---- */
 static BcU bc_u(uint64_t v) { return (BcU){{v, 0, 0, 0}}; }

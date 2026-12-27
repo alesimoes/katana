@@ -1,6 +1,6 @@
 /* ---------- auth/prim.c: as primitivas de criptografia que a autenticacao usa (docs/auth.md) ----------
- * UNICO lugar de src/auth/ que faz conta criptografica: os outros arquivos so chamam o que esta aqui. Quando src/compute/ tiver as
- * mesmas primitivas, troca-se o corpo destas funcoes e nada mais. Escrito do zero, so com a libc. AVISO: nao foi auditado.
+ * UNICO lugar de src/auth/ que faz conta criptografica: os outros arquivos so chamam o que esta aqui. Os resumos, HMAC, HKDF, PBKDF2,
+ * scrypt e o sorteio sao os de src/compute/ (cybase.c, hash.c, kdf.c, incluidos antes). Escrito do zero, so com a libc. AVISO: nao foi auditado.
  * Escalares e chaves privadas passam por contas sem desvio nem indice que dependa do segredo (soma completa, cmov); o compilador pode
  * desfazer isso. A exponenciacao modular (au_pow) tem expoente PUBLICO: nao serve para chave privada RSA, e por isso so ha verificacao RSA.
  * Convencao: 1 = certo, 0 = erro. Prefixo au_/Au. */
@@ -12,15 +12,6 @@
 #include <string.h>
 #include <ctype.h>
 #include <time.h>
-#ifdef _WIN32
-int __stdcall SystemFunction036(void *, unsigned long);      /* RtlGenRandom, advapi32 */
-#elif defined(__APPLE__)
-#include <sys/random.h>
-#include <unistd.h>
-#else
-#include <sys/random.h>
-#include <unistd.h>
-#endif
 typedef unsigned __int128 AuU128;
 typedef char AuErr[240];                     /* motivo da recusa, em ingles; e para o log do servidor, nunca para o cliente */
 __attribute__((format(printf, 2, 3))) static int au_fail(char *err, const char *f, ...) {
@@ -28,12 +19,8 @@ __attribute__((format(printf, 2, 3))) static int au_fail(char *err, const char *
     return 0;
 }
 /* ---- memoria, comparacao, sorteio ---- */
-static void au_wipe(void *p, size_t n) { if (p && n) { memset(p, 0, n); __asm__ __volatile__("" : : "r"(p) : "memory"); } }
-static int au_eq(const void *a, const void *b, size_t n) {      /* nao para na primeira diferenca */
-    const volatile uint8_t *x = a, *y = b; unsigned d = 0;
-    for (size_t i = 0; i < n; i++) d |= (unsigned)(x[i] ^ y[i]);
-    return d == 0;
-}
+static void au_wipe(void *p, size_t n) { cy_wipe(p, n); }
+static int au_eq(const void *a, const void *b, size_t n) { return cy_eq(a, b, n); }      /* nao para na primeira diferenca */
 static int au_eqs(const char *a, const char *b) { const size_t n = strlen(a); return n == strlen(b) && au_eq(a, b, n); }
 #ifdef AU_TEST
 static const uint8_t *g_au_fake; static size_t g_au_fake_n;      /* so nos testes: a sequencia "sorteada" dos vetores das RFC */
@@ -43,19 +30,7 @@ static void au_random(void *buf, size_t n) {                     /* so a fonte d
 #ifdef AU_TEST
     if (g_au_fake_n) { if (n > g_au_fake_n) die("vetor de sorteio curto"); memcpy(p, g_au_fake, n); g_au_fake += n; g_au_fake_n -= n; return; }
 #endif
-    while (n) {
-        const size_t k = n > 256 ? 256 : n;
-#ifdef _WIN32
-        if (!SystemFunction036(p, (unsigned long)k)) die("sem fonte de numeros aleatorios");
-#elif defined(__APPLE__)
-        if (getentropy(p, k) != 0) die("sem fonte de numeros aleatorios");
-#else
-        const ssize_t g = getrandom(p, k, 0);
-        if (g < 0 && errno == EINTR) continue;
-        if (g != (ssize_t)k) die("sem fonte de numeros aleatorios");
-#endif
-        p += k; n -= k;
-    }
+    if (!cy_random(p, n)) die("sem fonte de numeros aleatorios");
 }
 /* bytes que crescem; sempre com um zero depois do fim; a memoria largada e apagada */
 typedef struct { uint8_t *p; size_t n, cap; } AuB;
@@ -82,181 +57,28 @@ __attribute__((format(printf, 2, 3))) static void au_fmt(AuB *b, const char *f, 
     uint8_t *d = au_room(b, (size_t)n); va_start(a, f); vsnprintf((char *)d, (size_t)n + 1, f, a); va_end(a);
 }
 
-/* ---- SHA-1 (so para HOTP e para ler dado antigo), SHA-256, SHA-384, SHA-512 ---- */
-enum { AU_SHA1 = 1, AU_SHA256, AU_SHA384, AU_SHA512 };
-/* raizes cubicas dos 80 primeiros primos (SHA-512); os 32 bits altos dos 64 primeiros sao a tabela do SHA-256 */
-static const uint64_t AU_K[80] = {
-    0x428a2f98d728ae22ull, 0x7137449123ef65cdull, 0xb5c0fbcfec4d3b2full, 0xe9b5dba58189dbbcull,
-    0x3956c25bf348b538ull, 0x59f111f1b605d019ull, 0x923f82a4af194f9bull, 0xab1c5ed5da6d8118ull,
-    0xd807aa98a3030242ull, 0x12835b0145706fbeull, 0x243185be4ee4b28cull, 0x550c7dc3d5ffb4e2ull,
-    0x72be5d74f27b896full, 0x80deb1fe3b1696b1ull, 0x9bdc06a725c71235ull, 0xc19bf174cf692694ull,
-    0xe49b69c19ef14ad2ull, 0xefbe4786384f25e3ull, 0x0fc19dc68b8cd5b5ull, 0x240ca1cc77ac9c65ull,
-    0x2de92c6f592b0275ull, 0x4a7484aa6ea6e483ull, 0x5cb0a9dcbd41fbd4ull, 0x76f988da831153b5ull,
-    0x983e5152ee66dfabull, 0xa831c66d2db43210ull, 0xb00327c898fb213full, 0xbf597fc7beef0ee4ull,
-    0xc6e00bf33da88fc2ull, 0xd5a79147930aa725ull, 0x06ca6351e003826full, 0x142929670a0e6e70ull,
-    0x27b70a8546d22ffcull, 0x2e1b21385c26c926ull, 0x4d2c6dfc5ac42aedull, 0x53380d139d95b3dfull,
-    0x650a73548baf63deull, 0x766a0abb3c77b2a8ull, 0x81c2c92e47edaee6ull, 0x92722c851482353bull,
-    0xa2bfe8a14cf10364ull, 0xa81a664bbc423001ull, 0xc24b8b70d0f89791ull, 0xc76c51a30654be30ull,
-    0xd192e819d6ef5218ull, 0xd69906245565a910ull, 0xf40e35855771202aull, 0x106aa07032bbd1b8ull,
-    0x19a4c116b8d2d0c8ull, 0x1e376c085141ab53ull, 0x2748774cdf8eeb99ull, 0x34b0bcb5e19b48a8ull,
-    0x391c0cb3c5c95a63ull, 0x4ed8aa4ae3418acbull, 0x5b9cca4f7763e373ull, 0x682e6ff3d6b2b8a3ull,
-    0x748f82ee5defb2fcull, 0x78a5636f43172f60ull, 0x84c87814a1f0ab72ull, 0x8cc702081a6439ecull,
-    0x90befffa23631e28ull, 0xa4506cebde82bde9ull, 0xbef9a3f7b2c67915ull, 0xc67178f2e372532bull,
-    0xca273eceea26619cull, 0xd186b8c721c0c207ull, 0xeada7dd6cde0eb1eull, 0xf57d4f7fee6ed178ull,
-    0x06f067aa72176fbaull, 0x0a637dc5a2c898a6ull, 0x113f9804bef90daeull, 0x1b710b35131c471bull,
-    0x28db77f523047d84ull, 0x32caab7b40c72493ull, 0x3c9ebe0a15c9bebcull, 0x431d67c49c100d4cull,
-    0x4cc5d4becb3e42b6ull, 0x597f299cfc657e2aull, 0x5fcb6fab3ad6faecull, 0x6c44198c4a475817ull,
-};
-static const uint64_t AU_I512[8] = {
-    0x6a09e667f3bcc908ull, 0xbb67ae8584caa73bull, 0x3c6ef372fe94f82bull, 0xa54ff53a5f1d36f1ull,
-    0x510e527fade682d1ull, 0x9b05688c2b3e6c1full, 0x1f83d9abfb41bd6bull, 0x5be0cd19137e2179ull,
-};
-static const uint64_t AU_I384[8] = {
-    0xcbbb9d5dc1059ed8ull, 0x629a292a367cd507ull, 0x9159015a3070dd17ull, 0x152fecd8f70e5939ull,
-    0x67332667ffc00b31ull, 0x8eb44a8768581511ull, 0xdb0c2e0d64f98fa7ull, 0x47b5481dbefa4fa4ull,
-};
-typedef struct { int alg; uint64_t s[8], len; uint8_t b[128]; size_t bl; } AuHash;
-static int au_hlen(int alg) { return alg == AU_SHA1 ? 20 : alg == AU_SHA256 ? 32 : alg == AU_SHA384 ? 48 : 64; }
-static int au_hblock(int alg) { return alg <= AU_SHA256 ? 64 : 128; }
-static uint32_t au_ror32(uint32_t v, int n) { return v >> n | v << (32 - n); }
-static uint64_t au_ror64(uint64_t v, int n) { return v >> n | v << (64 - n); }
+/* ---- resumos, HMAC, HKDF, PBKDF2 e scrypt: os de compute/hash.c e compute/kdf.c. SHA-1 so para HOTP e para ler dado antigo ---- */
+enum { AU_SHA1 = CYH_SHA1, AU_SHA256 = CYH_SHA256, AU_SHA384 = CYH_SHA384, AU_SHA512 = CYH_SHA512 };      /* SHA-256, 384 e 512 seguidos: jwt.c e x509.c contam com isso */
+_Static_assert(CYH_SHA384 == CYH_SHA256 + 1 && CYH_SHA512 == CYH_SHA256 + 2, "ordem dos resumos");
+typedef CyHash AuHash;
+static int au_hlen(int alg) { return CY_HASH[alg].out; }
 static uint64_t au_rbe(const uint8_t *p, int n) { uint64_t v = 0; for (int i = 0; i < n; i++) v = v << 8 | p[i]; return v; }
 static void au_wbe(uint8_t *p, uint64_t v, int n) { for (int i = n - 1; i >= 0; i--) { p[i] = (uint8_t)v; v >>= 8; } }
-static void au_hblk(AuHash *h, const uint8_t *p) {
-    if (h->alg == AU_SHA1) {
-        uint32_t w[80], a = (uint32_t)h->s[0], b = (uint32_t)h->s[1], c = (uint32_t)h->s[2], d = (uint32_t)h->s[3], e = (uint32_t)h->s[4];
-        for (int i = 0; i < 16; i++) w[i] = (uint32_t)au_rbe(p + 4 * i, 4);
-        for (int i = 16; i < 80; i++) w[i] = au_ror32(w[i - 3] ^ w[i - 8] ^ w[i - 14] ^ w[i - 16], 31);
-        for (int i = 0; i < 80; i++) {
-            const uint32_t f = i < 20 ? ((b & c) | (~b & d)) : i >= 40 && i < 60 ? ((b & c) | (b & d) | (c & d)) : (b ^ c ^ d);
-            const uint32_t k = i < 20 ? 0x5A827999u : i < 40 ? 0x6ED9EBA1u : i < 60 ? 0x8F1BBCDCu : 0xCA62C1D6u;
-            const uint32_t t = au_ror32(a, 27) + f + e + k + w[i];
-            e = d; d = c; c = au_ror32(b, 2); b = a; a = t;
-        }
-        const uint32_t v[5] = { a, b, c, d, e };
-        for (int i = 0; i < 5; i++) h->s[i] = (uint32_t)(h->s[i] + v[i]);
-    } else if (h->alg == AU_SHA256) {
-        uint32_t w[64], v[8];
-        for (int i = 0; i < 16; i++) w[i] = (uint32_t)au_rbe(p + 4 * i, 4);
-        for (int i = 16; i < 64; i++) w[i] = w[i - 16] + w[i - 7] + (au_ror32(w[i - 15], 7) ^ au_ror32(w[i - 15], 18) ^ w[i - 15] >> 3) + (au_ror32(w[i - 2], 17) ^ au_ror32(w[i - 2], 19) ^ w[i - 2] >> 10);
-        for (int i = 0; i < 8; i++) v[i] = (uint32_t)h->s[i];
-        for (int i = 0; i < 64; i++) {
-            const uint32_t t1 = v[7] + (au_ror32(v[4], 6) ^ au_ror32(v[4], 11) ^ au_ror32(v[4], 25)) + ((v[4] & v[5]) ^ (~v[4] & v[6])) + (uint32_t)(AU_K[i] >> 32) + w[i];
-            const uint32_t t2 = (au_ror32(v[0], 2) ^ au_ror32(v[0], 13) ^ au_ror32(v[0], 22)) + ((v[0] & v[1]) ^ (v[0] & v[2]) ^ (v[1] & v[2]));
-            memmove(v + 1, v, 7 * sizeof v[0]); v[4] += t1; v[0] = t1 + t2;
-        }
-        for (int i = 0; i < 8; i++) h->s[i] = (uint32_t)(h->s[i] + v[i]);
-    } else {
-        uint64_t w[80], v[8];
-        for (int i = 0; i < 16; i++) w[i] = au_rbe(p + 8 * i, 8);
-        for (int i = 16; i < 80; i++) w[i] = w[i - 16] + w[i - 7] + (au_ror64(w[i - 15], 1) ^ au_ror64(w[i - 15], 8) ^ w[i - 15] >> 7) + (au_ror64(w[i - 2], 19) ^ au_ror64(w[i - 2], 61) ^ w[i - 2] >> 6);
-        memcpy(v, h->s, sizeof v);
-        for (int i = 0; i < 80; i++) {
-            const uint64_t t1 = v[7] + (au_ror64(v[4], 14) ^ au_ror64(v[4], 18) ^ au_ror64(v[4], 41)) + ((v[4] & v[5]) ^ (~v[4] & v[6])) + AU_K[i] + w[i];
-            const uint64_t t2 = (au_ror64(v[0], 28) ^ au_ror64(v[0], 34) ^ au_ror64(v[0], 39)) + ((v[0] & v[1]) ^ (v[0] & v[2]) ^ (v[1] & v[2]));
-            memmove(v + 1, v, 7 * sizeof v[0]); v[4] += t1; v[0] = t1 + t2;
-        }
-        for (int i = 0; i < 8; i++) h->s[i] += v[i];
-    }
-}
-static void au_hinit(AuHash *h, int alg) {
-    static const uint32_t s1[5] = { 0x67452301u, 0xEFCDAB89u, 0x98BADCFEu, 0x10325476u, 0xC3D2E1F0u };
-    memset(h, 0, sizeof *h); h->alg = alg;
-    for (int i = 0; i < 8; i++) h->s[i] = alg == AU_SHA1 ? (i < 5 ? s1[i] : 0) : alg == AU_SHA256 ? AU_I512[i] >> 32 : alg == AU_SHA384 ? AU_I384[i] : AU_I512[i];
-}
-static void au_hadd(AuHash *h, const void *d, size_t n) {
-    const uint8_t *p = d; const size_t B = (size_t)au_hblock(h->alg);
-    h->len += n;
-    while (n) {
-        if (!h->bl && n >= B) { au_hblk(h, p); p += B; n -= B; continue; }
-        const size_t k = n < B - h->bl ? n : B - h->bl;
-        memcpy(h->b + h->bl, p, k); h->bl += k; p += k; n -= k;
-        if (h->bl == B) { au_hblk(h, h->b); h->bl = 0; }
-    }
-}
-static int au_hend(AuHash *h, uint8_t *out) {
-    const size_t B = (size_t)au_hblock(h->alg), L = B == 64 ? 8 : 16; const uint64_t bits = h->len * 8; const int hl = au_hlen(h->alg), w = B == 64 ? 4 : 8;
-    h->b[h->bl++] = 0x80;
-    if (h->bl > B - L) { memset(h->b + h->bl, 0, B - h->bl); au_hblk(h, h->b); h->bl = 0; }
-    memset(h->b + h->bl, 0, B - h->bl); au_wbe(h->b + B - 8, bits, 8); au_hblk(h, h->b);
-    for (int i = 0; i < hl / w; i++) au_wbe(out + i * w, h->s[i], w);
-    au_wipe(h, sizeof *h);
-    return hl;
-}
-static int au_hash(int alg, const void *d, size_t n, uint8_t *out) { AuHash h; au_hinit(&h, alg); au_hadd(&h, d, n); return au_hend(&h, out); }
-static void au_sha256(const void *d, size_t n, uint8_t out[32]) { au_hash(AU_SHA256, d, n, out); }
-
-/* ---- HMAC, HKDF, PBKDF2, scrypt ---- */
-typedef struct { AuHash in, out; } AuHmac;
-static void au_minit(AuHmac *m, int alg, const void *key, size_t kn) {
-    uint8_t k[128] = {0}, x[128]; const int B = au_hblock(alg);
-    if (kn > (size_t)B) au_hash(alg, key, kn, k); else if (kn) memcpy(k, key, kn);
-    for (int i = 0; i < B; i++) x[i] = k[i] ^ 0x36;
-    au_hinit(&m->in, alg); au_hadd(&m->in, x, (size_t)B);
-    for (int i = 0; i < B; i++) x[i] = k[i] ^ 0x5c;
-    au_hinit(&m->out, alg); au_hadd(&m->out, x, (size_t)B);
-    au_wipe(k, sizeof k); au_wipe(x, sizeof x);
-}
-static void au_madd(AuHmac *m, const void *d, size_t n) { au_hadd(&m->in, d, n); }
-static int au_mend(AuHmac *m, uint8_t *out) { uint8_t t[64]; const int n = au_hend(&m->in, t); au_hadd(&m->out, t, (size_t)n); return au_hend(&m->out, out); }
-static int au_hmac(int alg, const void *key, size_t kn, const void *d, size_t n, uint8_t *out) { AuHmac m; au_minit(&m, alg, key, kn); au_madd(&m, d, n); return au_mend(&m, out); }
-static void au_hkdf_expand(const uint8_t prk[32], const void *info, size_t in, uint8_t *out, size_t n) {      /* SHA-256 */
-    uint8_t t[32]; size_t tn = 0;
-    if (n > 255 * 32) die("hkdf: tamanho");
-    for (uint8_t c = 1; n; c++) {
-        AuHmac m; au_minit(&m, AU_SHA256, prk, 32); au_madd(&m, t, tn); au_madd(&m, info, in); au_madd(&m, &c, 1); au_mend(&m, t); tn = 32;
-        const size_t k = n < 32 ? n : 32; memcpy(out, t, k); out += k; n -= k;
-    }
-    au_wipe(t, sizeof t);
-}
-static void au_pbkdf2(int alg, const void *pw, size_t pn, const void *salt, size_t sn, uint32_t it, uint8_t *out, size_t n) {
-    AuHmac base; au_minit(&base, alg, pw, pn); const size_t hl = (size_t)au_hlen(alg);
-    for (uint32_t c = 1; n; c++) {
-        uint8_t u[64], t[64], cb[4]; au_wbe(cb, c, 4);
-        AuHmac m = base; au_madd(&m, salt, sn); au_madd(&m, cb, 4); au_mend(&m, u); memcpy(t, u, hl);
-        for (uint32_t i = 1; i < it; i++) { m = base; au_madd(&m, u, hl); au_mend(&m, u); for (size_t j = 0; j < hl; j++) t[j] ^= u[j]; }
-        const size_t k = n < hl ? n : hl; memcpy(out, t, k); out += k; n -= k;
-        au_wipe(u, sizeof u); au_wipe(t, sizeof t);
-    }
-    au_wipe(&base, sizeof base);
-}
-static void au_salsa8(uint32_t b[16]) {
-    uint32_t x[16]; memcpy(x, b, 64);
-#define AU_QR(a, b, c, d) x[b] ^= au_ror32(x[a] + x[d], 25); x[c] ^= au_ror32(x[b] + x[a], 23); x[d] ^= au_ror32(x[c] + x[b], 19); x[a] ^= au_ror32(x[d] + x[c], 14);
-    for (int i = 0; i < 4; i++) {
-        AU_QR(0, 4, 8, 12) AU_QR(5, 9, 13, 1) AU_QR(10, 14, 2, 6) AU_QR(15, 3, 7, 11)
-        AU_QR(0, 1, 2, 3) AU_QR(5, 6, 7, 4) AU_QR(10, 11, 8, 9) AU_QR(15, 12, 13, 14)
-    }
-#undef AU_QR
-    for (int i = 0; i < 16; i++) b[i] += x[i];
-}
-static void au_scmix(uint32_t *b, uint32_t *y, size_t r) {
-    uint32_t x[16]; memcpy(x, b + (2 * r - 1) * 16, 64);
-    for (size_t i = 0; i < 2 * r; i++) { for (int j = 0; j < 16; j++) x[j] ^= b[i * 16 + (size_t)j]; au_salsa8(x); memcpy(y + (i / 2 + (i & 1) * r) * 16, x, 64); }
-    memcpy(b, y, r * 128);
-}
+static void au_hinit(AuHash *h, int alg) { cy_hash_init(h, alg); }
+static void au_hadd(AuHash *h, const void *d, size_t n) { cy_hash_add(h, d, n); }
+static int au_hend(AuHash *h, uint8_t *out) { return cy_hash_end(h, out); }
+static int au_hash(int alg, const void *d, size_t n, uint8_t *out) { return cy_hash(alg, d, n, out); }
+static void au_sha256(const void *d, size_t n, uint8_t out[32]) { cy_hash(CYH_SHA256, d, n, out); }
+typedef CyHmac AuHmac;
+static void au_minit(AuHmac *m, int alg, const void *key, size_t kn) { cy_hmac_init(m, alg, key, kn); }
+static void au_madd(AuHmac *m, const void *d, size_t n) { cy_hash_add(&m->in, d, n); }
+static int au_mend(AuHmac *m, uint8_t *out) { return cy_hmac_end(m, out); }
+static int au_hmac(int alg, const void *key, size_t kn, const void *d, size_t n, uint8_t *out) { return cy_hmac(alg, key, kn, d, n, out); }
+static void au_hkdf_expand(const uint8_t prk[32], const void *info, size_t in, uint8_t *out, size_t n) { if (!cy_hkdf_expand(CYH_SHA256, prk, info, in, out, n)) die("hkdf: tamanho"); }
+static void au_pbkdf2(int alg, const void *pw, size_t pn, const void *salt, size_t sn, uint32_t it, uint8_t *out, size_t n) { cy_pbkdf2(alg, pw, pn, salt, sn, it, out, n); }
 static int au_scrypt(const void *pw, size_t pn, const void *salt, size_t sn, uint32_t N, uint32_t r, uint32_t p, uint8_t *out, size_t n) {
     if (N < 2 || (N & (N - 1)) || !r || !p || r > 32 || p > 16 || (uint64_t)N * r > (uint64_t)1 << 23) return 0;      /* teto de 1 GB: parametros vem de texto guardado */
-    const size_t bl = (size_t)r * 128; uint8_t *B = malloc(bl * p); uint32_t *V = malloc(bl * N), *X = malloc(bl), *Y = malloc(bl);
-    const int ok = B && V && X && Y;
-    if (ok) {
-        au_pbkdf2(AU_SHA256, pw, pn, salt, sn, 1, B, bl * p);
-        for (uint32_t k = 0; k < p; k++) {
-            uint8_t *b = B + bl * k;
-            for (size_t i = 0; i < bl / 4; i++) X[i] = (uint32_t)b[4 * i] | (uint32_t)b[4 * i + 1] << 8 | (uint32_t)b[4 * i + 2] << 16 | (uint32_t)b[4 * i + 3] << 24;
-            for (uint32_t i = 0; i < N; i++) { memcpy(V + i * (bl / 4), X, bl); au_scmix(X, Y, r); }
-            for (uint32_t i = 0; i < N; i++) {
-                const uint32_t *v = V + (size_t)(X[(2 * r - 1) * 16] & (N - 1)) * (bl / 4);
-                for (size_t j = 0; j < bl / 4; j++) X[j] ^= v[j];
-                au_scmix(X, Y, r);
-            }
-            for (size_t i = 0; i < bl / 4; i++) for (int j = 0; j < 4; j++) b[4 * i + (size_t)j] = (uint8_t)(X[i] >> (8 * j));
-        }
-        au_pbkdf2(AU_SHA256, pw, pn, B, bl * p, 1, out, n);
-        au_wipe(B, bl * p); au_wipe(V, bl * N); au_wipe(X, bl); au_wipe(Y, bl);
-    }
-    free(B); free(V); free(X); free(Y);
-    return ok;
+    return cy_scrypt(pw, pn, salt, sn, N, (int)r, (int)p, out, n);
 }
 
 /* ---- inteiros modulares (Montgomery, ate 4096 bits), palavra menos significativa primeiro ---- */

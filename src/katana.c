@@ -13,7 +13,10 @@
 #include "engine/dialect_parts.c"      /* dialeto: marcas de turno, chamada e resultados recortadas do template do modelo */
 #include "engine/cpu_kernels.c"        /* matematica e produtos na CPU (float, inteiros, VNNI), backends de GPU base */
 #include "engine/cpu_lowbit.c"         /* produtos inteiros dos tipos de poucos bits (IQ2/IQ3/IQ4, Q2_0): AVX2 e AVX-512 */
-#include "engine/shards.c"             /* SHA-256 e shards (pesos ja no layout da GPU) */
+#include "compute/cybase.c"            /* codificacoes e criptografia (docs/compute/crypto-classic.md): base, aleatoriedade do sistema */
+#include "compute/hash.c"              /* MD5, SHA-1, SHA-2, SHA-3, BLAKE2 */
+#include "compute/kdf.c"               /* HMAC, HKDF, PBKDF2, scrypt, Argon2 */
+#include "engine/shards.c"             /* shards (pesos ja no layout da GPU) */
 #include "engine/vk_dense.c"           /* Vulkan: grafo denso e prompt em lote */
 #include "engine/vk_moe.c"             /* Vulkan: MoE, cache de especialistas, MLA */
 #include "engine/qwen35.c"             /* qwen35/qwen35moe: DeltaNet, atencao com portao, grafo Vulkan */
@@ -58,7 +61,7 @@
 #include "agent/mcp.c"                 /* cliente MCP */
 #include "agent/mcp_channel.c"         /* canal MCP: mensagens e confirmacoes empurradas por um servidor */
 #include "agent/mcp_extra.c"           /* MCP alem do basico: variaveis na configuracao, roots, anotacoes, elicitation */
-#include "agent/devtools.c"            /* utilitarios de execucao: aspas de shell, captura de saida, hash */
+#include "agent/devtools.c"            /* utilitarios de execucao: aspas de shell, captura de saida */
 #include "agent/code.c"               /* leitura por trechos e verificacao de sintaxe depois de gravar */
 #include "agent/reaper.c"              /* vigia: encerra os comandos do agente quando ele morre (SIGKILL incluido) */
 #include "agent/exec.c"                /* execucao de comandos: stdin fechado, timeout, inicio+fim da saida, anel dos ultimos comandos */
@@ -113,7 +116,7 @@
 #ifndef _WIN32
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"
-#include "auth/prim.c"                 /* auth: primitivas (interface isolada ate src/compute/) */
+#include "auth/prim.c"                 /* auth: primitivas (hashes, HMAC e KDFs sao os de src/compute/) */
 #include "auth/text.c"                 /* auth: base64url, base32, base58, JSON estrito */
 #include "auth/otp.c"                  /* auth: HOTP, TOTP */
 #include "auth/password.c"             /* auth: guarda e regra de senha */
@@ -162,11 +165,8 @@
 #include "tools/hardware.c"            /* Hardware: a maquina, notas por arquitetura e kernels de exemplo (docs/hardware.md) */
 #include "tools/targets.c"               /* Targets e katana targets: C e Rust para Linux, Windows, macOS, Android e iOS */
 #include "tools/codegen.c"               /* CodeGen: codigo a partir de uma especificacao, via coder/codegentool.c */
-#include "compute/cybase.c"            /* codificacoes e criptografia (docs/compute/crypto-classic.md): base, aleatoriedade do sistema */
 #include "compute/codec.c"             /* hex, base32/58/64/85, URL, UTF-16, punycode */
 #include "compute/deflate.c"           /* deflate, zlib, gzip, CRC, Adler */
-#include "compute/hash.c"              /* MD5, SHA-1, SHA-2, SHA-3, BLAKE2 */
-#include "compute/kdf.c"               /* HMAC, HKDF, PBKDF2, scrypt, Argon2 */
 #include "compute/aead.c"              /* AES, GCM, ChaCha20-Poly1305 */
 #include "compute/cymp.c"              /* inteiros grandes e Montgomery, so da criptografia */
 #include "compute/ecc.c"               /* P-256, P-384, P-521, secp256k1: pontos, ECDH, ECDSA, Schnorr */
@@ -209,7 +209,7 @@
 #include "compute/phys_rel.c"          /* relatividade */
 #include "compute/phys_run.c"          /* ferramenta Physics e katana physics */
 /* compute/ quantico: simulador, fisica e matematica quantica, distribuicao de chaves simulada, criptografia pos-quantica (docs/compute/quantum.md) */
-#include "compute/pq_hash.c"           /* pos-quantica: Keccak (SHA-3, SHAKE) e SHA-2 com prefixo pq_ */
+#include "compute/pq_hash.c"           /* pos-quantica: nomes pq_ dos hashes de compute/hash.c */
 #include "compute/pq_mlkem.c"          /* ML-KEM (FIPS 203) */
 #include "compute/pq_mldsa.c"          /* ML-DSA (FIPS 204) */
 #include "compute/pq_slhdsa.c"         /* SLH-DSA (FIPS 205) */
@@ -359,7 +359,7 @@ static int curriculum_main(int argc, char **argv) { (void)argc; (void)argv; fpri
 #include "app/snaptest.c"              /* katana snaptest e snapreplay: fotos do estado recorrente */
 #include "app/toktest.c"              /* katana toktest <gguf>: auditoria do tokenizador (dourados, ida e volta, conferencias) */
 /* compute: laboratorio de criptografia avancada (katana advcrypto; docs/compute/crypto-advanced.md). Codigo de estudo, nao auditado. */
-#include "compute/adv_base.c"          /* SHA-256, HMAC, HKDF, Keccak, ChaCha20, gerador aleatorio, arnes de teste */
+#include "compute/adv_base.c"          /* nomes adv_ dos hashes, HMAC, HKDF e ChaCha20 de compute/; gerador aleatorio, arnes de teste */
 #include "compute/adv_bn.c"            /* inteiros grandes, Montgomery, primos */
 #include "compute/adv_ec.c"            /* curvas de Weierstrass (P-256, BLS12-381 G1), hash para a curva, ECDSA com RFC 6979 */
 #include "compute/adv_ct.c"            /* tecnicas de tempo constante: comparacao, selecao, troca, escada de Montgomery */
