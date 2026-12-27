@@ -15,10 +15,8 @@ Status of an item:
 |---|---|---|
 | C | `data/coder/algo/c/<id>.c` | compiled with warnings as errors; tests pass under the address and undefined-behaviour sanitizers, or the thread sanitizer for code with atomics |
 | Python | `data/coder/algo/py/<id>.py` | tests pass |
-| Rust | `data/coder/algo/rs/<id>.rs` | written, **never compiled** (no Rust compiler on the machine); it does not count as implemented, and the first line of each file says so |
 
-Run the tests with `sh tools/tooltest/algo_adv.sh [--c|--py] [id ...]`. With `rustc` installed, the full run also compiles and tests the Rust
-files; until that happens, expect some of them to need fixes.
+Run the tests with `sh tools/tooltest/algo_adv.sh [--c|--py] [id ...]`.
 
 The code is for reference: it favours clarity and correctness over speed, and nothing here was benchmarked. In Python the concurrency
 entries show the logic only; the interpreter does not expose memory ordering.

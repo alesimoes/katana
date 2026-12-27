@@ -1,5 +1,5 @@
 # Nivel avancado do catalogo (ferramenta AlgorithmRef); mesmo formato de catalog.txt, lido depois dele. Campos a mais:
-# level (nivel da computacao) e status: tested = codigo em c/ e py/ com testes (rs/ escrito, nunca compilado);
+# level (nivel da computacao) e status: tested = codigo em c/ e py/ com testes;
 # card = so a ficha, sem codigo. Matriz por nivel: docs/compute/algorithms-levels.md. Testes: tools/tooltest/algo_adv.sh
 
 algo set_assoc_cache

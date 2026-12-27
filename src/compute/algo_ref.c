@@ -91,9 +91,9 @@ static int ar_lang(const char *s, const char **dir, const char **ext, const char
 }
 /* linguagens em que a entrada tem arquivo, para dizer quando falta a pedida */
 static void ar_langs(const char *id, char *out, size_t cap) {
-    static const char *const l[][3] = {{"c", "c", "c"}, {"py", "py", "python"}, {"js", "js", "javascript"}, {"rs", "rs", "rust"}};
+    static const char *const l[][3] = {{"c", "c", "c"}, {"py", "py", "python"}, {"js", "js", "javascript"}};
     size_t o = 0; out[0] = 0;
-    for (int i = 0; i < 4; i++) {
+    for (int i = 0; i < 3; i++) {
         char p[4500]; struct stat st; snprintf(p, sizeof p, "%s/%s/%s.%s", ar_dir(), l[i][0], id, l[i][1]);
         if (!stat(p, &st) && o + 16 < cap) o += (size_t)snprintf(out + o, cap - o, "%s%s", o ? ", " : "", l[i][2]);
     }
@@ -107,7 +107,7 @@ static void ct_algorithmref(const char *js, const char *end, char *out, size_t c
     char *query = ct_str(js, end, "query"), *lang = ct_str(js, end, "language");
     if (!query || !*query) { snprintf(out, cap, "error: missing query (an algorithm or data structure, or the problem in a few words; \"list\" for all)"); free(query); free(lang); return; }
     const char *dir = NULL, *ext = NULL, *mark = NULL;
-    if (lang && *lang && !ar_lang(lang, &dir, &ext, &mark)) { snprintf(out, cap, "error: language must be c, python, javascript or rust"); free(query); free(lang); return; }
+    if (lang && *lang && !ar_lang(lang, &dir, &ext, &mark)) { snprintf(out, cap, "error: language must be c, python or javascript"); free(query); free(lang); return; }
     static ArEntry e[AR_MAX];
     const int n = ar_load(e, AR_MAX);
     if (n <= 0) { snprintf(out, cap, "error: the algorithm catalog was not found in %s (set KATANA_ALGO_DIR)", ar_dir()); free(query); free(lang); return; }
@@ -132,7 +132,8 @@ static void ct_algorithmref(const char *js, const char *end, char *out, size_t c
         const ArEntry *x = &e[top[0]];
         o = ar_card(out, cap, x);
         char have[64]; ar_langs(x->id, have, sizeof have);
-        if (!dir) o += (size_t)snprintf(out + o, cap - o, "code: call AlgorithmRef again with language = one of %s.", have);
+        if (!have[0]) snprintf(out + o, cap - o, "code: none in the catalog for this entry; write it from the card.");
+        else if (!dir) o += (size_t)snprintf(out + o, cap - o, "code: call AlgorithmRef again with language = one of %s.", have);
         else {
             char p[4500]; snprintf(p, sizeof p, "%s/%s/%s.%s", ar_dir(), dir, x->id, ext);
             FILE *f = fopen(p, "rb");
