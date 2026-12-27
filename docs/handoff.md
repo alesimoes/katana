@@ -14,6 +14,19 @@ the free-size integers of `Calc` (`compute/bigint.c`, arena) and `src/math/bigin
 (`ecc.c`, `auth/prim.c`, `adv_ec.c`) with ECDSA, RFC 6979 and hash to curve on top, RSA verification (`rsa.c`, `auth/prim.c`), the 256-bit division of
 `chain_base.c`, and the small GF(2^k) tables (each uses another polynomial).
 
+## Update (2026-12-27, L1 partial items without Vulkan)
+
+- Tool-call grammar now covers the GLM format (`docs/call-formats.md`); Harmony is still unconstrained.
+- Internal greedy generations (sub-agent, result note, both compaction summaries) run the loop guard with a history of
+  their own (`smp_side_begin`/`smp_side_end`).
+- Embedding uses go through `es_rank_use()` (table in `src/app/embsvc.c`, `docs/embedding-usage.md`); web search results
+  and page blocks gained budget variables.
+- `pull` no longer gets stuck on a `.part` larger than the expected file, and on Windows replaces an existing file.
+- `prepare` on a MoE whose experts are not quantized, with an expert arena asked for, no longer exits before writing the
+  profile: the bundle is skipped.
+- New checks: `katana catalogtest`, `tools/tooltest/modelfiles.sh`, `tools/tooltest/sampler.sh`. Nothing run with a real
+  model, nothing measured.
+
 ## Update (2026-12-27, protections of `katana serve` and `katana web`)
 
 `src/app/netguard.c`: wrong keys limited and logged, deadlines and slot recovery against slow clients, proxied requests treated as remote, page cookie
@@ -28,8 +41,6 @@ theory, abstract algebra, polynomials and Groebner bases, symbolic calculus, ell
 details in `docs/math.md`, depth matrix (base, upper, research) in `docs/compute/math-levels.md`. Checked without a model: `katana mathtest`
 233 known-answer cases and `tools/tooltest/advancedmath.sh` 12. Not run: a real model calling the tool; nothing measured. Follow-up: merge its
 big-integer and GF(p^k) code with the numeric layer of `src/compute/` (another branch) when both are on main.
-
-## Update (2026-12-27, a picture request starts from the previous picture)
 
 ## Update (2026-12-27, `Calc`: calculation engine inside the binary; no real model run)
 

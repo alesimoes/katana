@@ -266,6 +266,8 @@ static int pull_file(const CatItem *c, const CatFile *f, const char *dir) {
     snprintf(part, sizeof part, "%s.part", dst);
     if (file_bytes(dst) == f->bytes) { { if (g_pull_human) printf("\r  ok: %s%30s\n", f->dest, ""); else printf("DONE\t%s\n", dst); } return 0; }
     HwInfo h; hw_probe(&h, dir);
+    /* parcial maior que o arquivo (sobra de outra revisao): retomar falharia para sempre; recomeca do zero */
+    if (file_bytes(part) > f->bytes) remove(part);
     const long long have0 = file_bytes(part) > 0 ? file_bytes(part) : 0;
     if (h.disk_gb > 0 && (f->bytes - have0) / 1073741824.0 + 0.5 > h.disk_gb) {
         printf("ERROR\tespaco em disco insuficiente: faltam %.1f GB e a pasta tem %.1f GB livres\n", (f->bytes - have0) / 1073741824.0, h.disk_gb);
@@ -326,6 +328,9 @@ static int pull_file(const CatItem *c, const CatFile *f, const char *dir) {
         printf("ERROR\to arquivo baixado nao confere com o esperado (tamanho ou sha256); foi apagado, baixe de novo\n");
         return 1;
     }
+#ifdef _WIN32
+    remove(dst);        /* no Windows o rename nao troca um arquivo que ja existe (um antigo, de outro tamanho) */
+#endif
     if (rename(part, dst) != 0) { printf("ERROR\tnao foi possivel gravar %s\n", dst); return 1; }
     { if (g_pull_human) printf("\r  ok: %s%30s\n", f->dest, ""); else printf("DONE\t%s\n", dst); }
     return 0;
@@ -463,3 +468,88 @@ static int setup_cmd(int argc, char **argv) {
     printf("\nReady. To start:\n  katana            terminal agent in the current folder\n  katana web        the agent in your browser\n  katana-desktop    native desktop app (if installed)\n");
     return 0;
 }
+
+/* ---------- teste sem rede e sem modelo: katana catalogtest ----------
+ * Itens minusculos e um "servidor" file:// (KATANA_PULL_URL) numa pasta temporaria (TMPDIR ou /tmp). */
+#ifndef _WIN32
+static int cat_put(const char *path, const void *p, size_t n) {
+    FILE *f = fopen(path, "wb");
+    if (!f) return 0;
+    const int ok = fwrite(p, 1, n, f) == n;
+    return fclose(f) == 0 && ok;
+}
+static int catalogtest(void) {
+    int n = 0, fail = 0;
+#define CAT_EXPECT(cond, what) do { n++; if (!(cond)) { fail++; printf("FAILED: %s\n", what); } } while (0)
+    /* o catalogo que vai no binario: ids e destinos unicos, sha256 e tamanho em todo arquivo */
+    for (int i = 0; i < N_CAT; i++) {
+        const CatItem *c = &g_cat[i];
+        char w[160];
+        snprintf(w, sizeof w, "catalog item %s", c->id);
+        int ok = c->nfiles > 0 && (!strcmp(c->kind, "llm") || !strcmp(c->kind, "vision") || !strcmp(c->kind, "embedder") || !strcmp(c->kind, "image"));
+        for (int k = 0; k < c->nfiles; k++) {
+            const CatFile *f = &c->files[k];
+            ok = ok && f->bytes > 0 && strlen(f->sha) == 64 && strspn(f->sha, "0123456789abcdef") == 64 && f->dest[0] != '/' && !strstr(f->dest, "..");
+            for (int j = 0; j < N_CAT; j++) for (int q = 0; q < g_cat[j].nfiles; q++)
+                if ((j != i || q != k) && !strcmp(g_cat[j].files[q].dest, f->dest)) ok = 0;
+        }
+        CAT_EXPECT(ok && cat_find(c->id) == c, w);
+    }
+    CAT_EXPECT(!cat_find("no-such-model"), "unknown id");
+    /* o que cabe e o recomendado, com maquinas inventadas */
+    { HwInfo h; memset(&h, 0, sizeof h); h.ram_gb = 8;
+      CAT_EXPECT(!cat_best(&h), "8 GB: no language model");
+      h.ram_gb = 128; const CatItem *b = cat_best(&h);
+      CAT_EXPECT(b && !strcmp(b->kind, "llm") && cat_fit(b, &h) == 2, "128 GB: recommends a language model that runs well"); }
+
+    char base[2000], url[3200], dir[2100], src[2100], dst[3400], part[3500], hex[65];
+    const char *tmp = getenv("TMPDIR");
+    snprintf(base, sizeof base, "%s/katana-catalogtest-XXXXXX", tmp && *tmp ? tmp : "/tmp");
+    if (!mkdtemp(base)) { printf("catalogtest: cannot create a temporary folder\n"); return 1; }
+    snprintf(dir, sizeof dir, "%s/models", base);
+    snprintf(src, sizeof src, "%s/remote.bin", base);
+    snprintf(url, sizeof url, "file://%s", src);
+    snprintf(dst, sizeof dst, "%s/sub/tiny.bin", dir);
+    snprintf(part, sizeof part, "%s.part", dst);
+    static unsigned char data[5000];
+    for (int i = 0; i < (int)sizeof data; i++) data[i] = (unsigned char)(i * 31 + 7);
+    CAT_EXPECT(cat_put(src, data, sizeof data) && sha_file(src, hex, 0) && strlen(hex) == 64, "tiny remote file");
+    const CatFile f = { "tiny.bin", "sub/tiny.bin", hex, (long long)sizeof data };
+    const CatItem it = { "tiny", "tiny", "llm", "x/y", "main", &f, 1, 1, 0, "" };
+    const char *old = getenv("KATANA_PULL_URL"); char *keep = old ? strdup(old) : NULL;
+    setenv("KATANA_PULL_URL", url, 1);
+    int inst = 0;
+    CAT_EXPECT(cat_have(&it, dir, &inst) == 0 && !inst, "absent");
+    CAT_EXPECT(pull_file(&it, &f, dir) == 0 && file_bytes(dst) == f.bytes && file_bytes(part) < 0, "download into a subfolder, checked and renamed");
+    CAT_EXPECT(cat_have(&it, dir, &inst) == f.bytes && inst, "installed");
+    CAT_EXPECT(pull_file(&it, &f, dir) == 0, "already there");
+    remove(dst);
+    CAT_EXPECT(cat_put(part, data, 1234), "partial file");
+    CAT_EXPECT(cat_have(&it, dir, &inst) == 1234 && !inst, "partial is counted");
+    CAT_EXPECT(pull_file(&it, &f, dir) == 0 && sha_file(dst, url, 0) && !strcmp(url, hex), "resumes the partial file");
+    snprintf(url, sizeof url, "file://%s", src);
+    remove(dst);
+    CAT_EXPECT(cat_put(part, data, sizeof data), "complete partial file");
+    setenv("KATANA_PULL_URL", "file:///nonexistent", 1);
+    CAT_EXPECT(pull_file(&it, &f, dir) == 0 && file_bytes(dst) == f.bytes, "complete partial: only checked, nothing downloaded");
+    remove(dst);
+    CAT_EXPECT(pull_file(&it, &f, dir) == 1 && file_bytes(dst) < 0, "unreachable source fails");
+    setenv("KATANA_PULL_URL", url, 1);
+    { static unsigned char big[6000]; CAT_EXPECT(cat_put(part, big, sizeof big), "oversized partial file"); }
+    CAT_EXPECT(pull_file(&it, &f, dir) == 0 && file_bytes(dst) == f.bytes, "oversized partial: starts over");
+    remove(dst);
+    data[10] ^= 1;
+    CAT_EXPECT(cat_put(src, data, sizeof data), "tampered remote file");
+    CAT_EXPECT(pull_file(&it, &f, dir) == 1 && file_bytes(dst) < 0 && file_bytes(part) < 0, "wrong sha256: refused and deleted");
+    const CatFile nosha = { "tiny.bin", "sub/tiny.bin", "", (long long)sizeof data };
+    CAT_EXPECT(pull_file(&it, &nosha, dir) == 1 && file_bytes(dst) < 0, "no sha256 in the catalog: refused");
+    if (keep) { setenv("KATANA_PULL_URL", keep, 1); free(keep); } else unsetenv("KATANA_PULL_URL");
+    remove(src); remove(part); remove(dst);
+    { char d[3300]; snprintf(d, sizeof d, "%s/sub", dir); rmdir(d); } rmdir(dir); rmdir(base);
+    printf("catalogtest: %d tests, %d failures\n", n, fail);
+    return fail != 0;
+#undef CAT_EXPECT
+}
+#else
+static int catalogtest(void) { printf("catalogtest: not available on Windows\n"); return 0; }
+#endif
