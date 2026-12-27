@@ -226,6 +226,7 @@ static void *web_agent_reader(void *vp) {
                     size_t ll = (size_t)(nl - in.p) - 1;
                     while (ll && in.p[ll] == '\r') ll--;
                     ws_push_str(&g_wev, "m", "l", in.p + 1, ll);
+                    if (ll >= 5 && !strncmp(in.p + 1, "WAKE ", 5)) { pthread_mutex_lock(&g_wag_mu2); if (g_wag.gen == r.gen) g_wag.busy = 1; pthread_mutex_unlock(&g_wag_mu2); }      /* o agente comecou um pedido sozinho */
                     if (ll >= 5 && !strncmp(in.p + 1, "READY", 5)) { pthread_mutex_lock(&g_wag_mu2); if (g_wag.gen == r.gen) g_wag.busy = 0; pthread_mutex_unlock(&g_wag_mu2); }
                     const size_t used = (size_t)(nl - in.p) + 1;
                     memmove(in.p, in.p + used, in.n - used); in.n -= used;

@@ -377,6 +377,7 @@ private:
     void endRequest();
     void updateProgress();
     void syncPlanSess();
+    void selfStart();
     void markReady();
     void saveSession();
     void setTexts(const QString &status, const QString &error);
@@ -465,6 +466,8 @@ private:
     void drainQueue();
     QStringList m_specsActive, m_specsSkipped;
     QString m_engineVersion, m_engineChanges;
+    int m_wakeAhead = 0;       // turnos que o proprio agente comecou antes da mensagem pendente
+    QString m_endReason;       // EndConversation (marcador END)
     bool m_stopRequested = false;     // o usuario apertou Parar neste pedido: terminar sem texto e esperado
     bool m_testMode = false;
     QString m_lastOpened;

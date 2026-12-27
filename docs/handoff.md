@@ -5,6 +5,7 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+
 ## Update (2026-12-27, advanced mathematics in the binary: `AdvancedMath`)
 
 `src/math/` (own module, `x*` prefixes, no dependency on the rest of katana) and the tool `src/tools/advancedmath.c`: 72 operations over number
@@ -195,11 +196,22 @@ estimate with an upper bound of 0.8 ms/token on the short prompt.
   them), identity against the `12a5ede` binary, `q4bench` in one process (masks 8191 against 16383) and against the base
   binary. If neither gate resumes the card in under about 20 us there is no gain and the change is dropped.
 
+
+## Update (2026-12-27, agent tools run end to end without a model; WAKE and END markers)
+
+`tools/tooltest/e2e.sh` drives the real agent loop (tiny model, scripted teacher program). Fixed on the way:
+`SendMessage`/`Workflow` could never run a real sub-agent (`prompt` sent where `task` is read); a `SubagentHandback`
+report leaked into the next sub-agent; `EndConversation` kept generating and ran the rest of the turn; turns the agent
+starts by itself and the end of a conversation were invisible to desktop and web (markers `WAKE`, `END`). Not run with
+a real model.
+
+
 ## Update (2026-12-27, a picture request starts from the previous picture)
 
 `src/agent/images.c`, `from`/`strength`/`seed` in `Render`, recipe in the PNG, `/image`, desktop follow-up; details in `docs/render.md`. Checked
 without a real model or image engine: `render.sh` 71, `imageflow.sh` 10, desktop `--selftest-standin` (234). Not run: a real picture, a real model
 choosing `from`. The stand-in desktop test had been failing since the default model became Qwen4 (its fake model was named Qwen3.6); fixed.
+
 
 
 ## Update (2026-12-27, the 22% Qwen4 generation regression of 12-14 does not reproduce)
