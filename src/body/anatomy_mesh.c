@@ -127,6 +127,42 @@ static int an_stitch(AnWork *w, int split) {             /* vertices < split sao
 end:
     free(e); free(from); free(into); free(ch); free(st); free(used); return ok;
 }
+/* duas superficies que se tocam na mesma celula (entre os dedos) dividem uma aresta com quatro faces ou mais. Cada par de faces, uma em cada
+ * sentido, ganha o proprio ponto medio, puxado para o lado do par; a aresta comum some e a pele volta a ter duas faces por aresta */
+static AnV an_tnorm(const AnV *v, const int *t) { return an_cross(an_sub(v[t[1]], v[t[0]]), an_sub(v[t[2]], v[t[0]])); }
+typedef struct { int a, b, t; } AnEdgeT;
+static int an_etcmp(const void *x, const void *y) { const AnEdgeT *p = x, *q = y; const int c = an_ecmp(&(AnEdge){p->a, p->b}, &(AnEdge){q->a, q->b}); return c ? c : (p->t > q->t) - (p->t < q->t); }
+static int an_unpinch(AnWork *w) {                       /* devolve quantas arestas abriu */
+    int total = 0;
+    for (int pass = 0; pass < 8 && !w->bad; pass++) {
+        const int nt = w->nt; int n = 0, done = 0; AnEdgeT *e = malloc(sizeof *e * (size_t)(nt * 3 + 1)); uint8_t *hit = calloc((size_t)nt + 1, 1); if (!e || !hit) { free(e); free(hit); w->bad = 1; break; }
+        for (int i = 0; i < nt; i++) for (int k = 0; k < 3; k++) e[n++] = (AnEdgeT){w->t[i][k], w->t[i][(k + 1) % 3], i};
+        qsort(e, (size_t)n, sizeof *e, an_etcmp);
+        for (int i = 0; i < n;) {
+            int j = i + 1; while (j < n && !an_ecmp(&(AnEdge){e[i].a, e[i].b}, &(AnEdge){e[j].a, e[j].b})) j++;
+            int busy = j - i < 4 || (j - i) % 2; for (int k = i; k < j && !busy; k++) busy = hit[e[k].t];      /* uma aresta por triangulo em cada passada */
+            int fw = 0; for (int k = i; k < j; k++) fw += e[k].a == e[i].a; if (fw * 2 != j - i) busy = 1;
+            if (!busy) {
+                const int a = e[i].a, b = e[i].b; int p = i; done++; const AnV ed = an_unit(an_sub(w->v[b], w->v[a]));
+                for (int r = 0; r < fw; r++) {
+                    while (e[p].a != a) p++;
+                    /* a outra face da mesma cunha de carne: a primeira que aparece girando para dentro do corpo */
+                    const int *tp = w->t[e[p].t]; const AnV nn = an_unit(an_tnorm(w->v, tp)), dd = an_cross(nn, ed); int q = -1; double best = 1e9;
+                    for (int k = i; k < j; k++) if (e[k].a == b && e[k].t >= 0) {
+                        const int *tq = w->t[e[k].t]; const int z = tq[0] != a && tq[0] != b ? tq[0] : tq[1] != a && tq[1] != b ? tq[1] : tq[2]; const AnV o = an_sub(w->v[z], w->v[a]); double g = atan2(-an_dot(o, nn), an_dot(o, dd)); if (g < 0) g += 2 * M_PI;
+                        if (g < best) { best = g; q = k; }
+                    }
+                    const int pr[2] = {e[p++].t, e[q].t}; e[q].t = -1; AnV c = {0, 0, 0}; for (int s = 0; s < 2; s++) for (int k = 0; k < 3; k++) c = an_add(c, an_mul(w->v[w->t[pr[s]][k]], 1. / 6));
+                    const AnV mid = an_mix(w->v[a], w->v[b], .5); const int m = an_wv(w, an_mix(mid, c, .15), fmaxf(w->imp[a], w->imp[b]), 0);
+                    for (int s = 0; s < 2; s++) { int *t = w->t[pr[s]], k = 0; hit[pr[s]] = 1; while (!((t[k] == a && t[(k + 1) % 3] == b) || (t[k] == b && t[(k + 1) % 3] == a))) k++; const int x = t[k], y = t[(k + 1) % 3], z = t[(k + 2) % 3]; t[0] = x; t[1] = m; t[2] = z; an_wt(w, m, y, z); }
+                }
+            }
+            i = j;
+        }
+        free(e); free(hit); total += done; if (!done) break;
+    }
+    return total;
+}
 /* ---- reducao ---- */
 typedef struct { double a[10]; } AnQ;       /* xx xy xz xw yy yz yw zz zw ww */
 typedef struct { float c; int u, v, su, sv; } AnHe;
@@ -157,7 +193,6 @@ static AnV an_qbest(const AnWork *w, const AnQ *Q, int u, int v, double *err) {
     int b = 0; double be = 1e30; for (int i = 0; i < n; i++) { const double e = an_qerr(&q, c[i]); if (e < be) { be = e; b = i; } }
     *err = be; return c[b];
 }
-static AnV an_tnorm(const AnV *v, const int *t) { return an_cross(an_sub(v[t[1]], v[t[0]]), an_sub(v[t[2]], v[t[0]])); }
 static int an_has(const int *t, int v) { return t[0] == v || t[1] == v || t[2] == v; }
 static void an_decimate(AnWork *w, int target) {
     AnQ *Q = calloc((size_t)w->nv, sizeof *Q); AnList *L = calloc((size_t)w->nv, sizeof *L); int *stamp = calloc((size_t)w->nv, sizeof(int)), *mark = calloc((size_t)w->nv, sizeof(int)); uint8_t *dead = calloc((size_t)w->nt, 1); AnHeap H = {0}; int tick = 0, live = w->nt;
@@ -216,9 +251,12 @@ static void an_relax(const AnField *f, AnWork *w, int rounds) {
         memcpy(w->v, s, sizeof *s * (size_t)w->nv);
     }
     /* dobras que sobraram em frestas (entre os dedos): quem toca uma face virada contra o campo vai para a media dos vizinhos */
-    AnV *g = malloc(sizeof *g * (size_t)w->nv); uint8_t *bad = malloc((size_t)w->nv);
-    if (g && bad) {
-        memset(bad, 1, (size_t)w->nv);
+    AnV *g = malloc(sizeof *g * (size_t)w->nv), *v0 = malloc(sizeof *v0 * (size_t)w->nv); uint8_t *bad = malloc((size_t)w->nv); double *far = calloc((size_t)w->nv, sizeof *far);
+    if (g && bad && v0 && far) {      /* anda no maximo metade da aresta media em volta (2,5 mm no minimo): sem isso uma lamina fina, como a orelha, some */
+        for (int i = 0; i < w->nv; i++) n[i] = 0;
+        for (int i = 0; i < w->nt; i++) for (int k = 0; k < 3; k++) { const int a = w->t[i][k]; far[a] += an_len(an_sub(w->v[w->t[i][(k + 1) % 3]], w->v[a])); n[a]++; }
+        for (int i = 0; i < w->nv; i++) far[i] = fmax(.0025, n[i] ? .5 * far[i] / n[i] : 0);
+        memset(bad, 1, (size_t)w->nv); memcpy(v0, w->v, sizeof *v0 * (size_t)w->nv);
         for (int r = 0; r < 24; r++) {
             for (int i = 0; i < w->nv; i++) if (bad[i]) { const int m = an_pick(f, w->v[i], .012, idx); g[i] = an_unit(an_grad(f, w->v[i], idx, m, .0012)); }
             memset(bad, 0, (size_t)w->nv); int left = 0;
@@ -226,10 +264,10 @@ static void an_relax(const AnField *f, AnWork *w, int rounds) {
             if (!left) break;
             for (int i = 0; i < w->nv; i++) { s[i] = an_v(0, 0, 0); n[i] = 0; }
             for (int i = 0; i < w->nt; i++) for (int k = 0; k < 3; k++) { const int a = w->t[i][k]; if (!bad[a]) continue; s[a] = an_add(s[a], an_add(w->v[w->t[i][(k + 1) % 3]], w->v[w->t[i][(k + 2) % 3]])); n[a] += 2; }
-            for (int i = 0; i < w->nv; i++) if (bad[i] && n[i]) { w->v[i] = an_mix(w->v[i], an_mul(s[i], 1. / n[i]), .6); if (w->sym[i]) w->v[i].x = 0; else if (w->v[i].x < 2e-4) w->v[i].x = 2e-4; }
+            for (int i = 0; i < w->nv; i++) if (bad[i] && n[i]) { w->v[i] = an_mix(w->v[i], an_mul(s[i], 1. / n[i]), .6); { const AnV d = an_sub(w->v[i], v0[i]); const double l = an_len(d); if (l > far[i]) w->v[i] = an_mad(v0[i], d, far[i] / l); } if (w->sym[i]) w->v[i].x = 0; else if (w->v[i].x < 2e-4) w->v[i].x = 2e-4; }
         }
     }
-    free(g); free(bad); free(s); free(n);
+    free(far); free(g); free(v0); free(bad); free(s); free(n);
 }
 /* volume, centro de massa e volume por osso, contando a ocupacao suave da grade; o lado direito vem por simetria de quem chama */
 static double an_volume(const AnField *f, AnV lo, AnV hi, double h, double *bv, AnV *bc, int nb) {

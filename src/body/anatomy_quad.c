@@ -22,7 +22,7 @@ static const AnQuad AN_QUAD[] = {
     {"greyhound", AN_DOG, .735, .695, 33, 28, 1.02, .50, .25, 1.0, .37, 1.12, .78, .42, 48, .80, .86, 1.15, AE_DROP, .30, .66, -66, 0, {120, 112, 108}, {120, 112, 108}, AN_SRC_CHOSEN},
     {"dachshund", AN_DOG, .23, .215, 9, 8, 1.90, .68, .56, .20, .86, 1.08, .74, .56, 42, 1.75, 1.75, 1.35, AE_DROP, .50, .95, -12, 0, {116, 58, 30}, {116, 58, 30}, AN_SRC_CHOSEN},
     {"chihuahua", AN_DOG, .20, .19, 2.4, 2.1, 1.06, .48, .37, .50, .56, .62, 1.25, .40, 52, .95, .95, .95, AE_ERECT, .60, .70, 35, 4, {198, 146, 88}, {236, 220, 196}, AN_SRC_CHOSEN},
-    {"mastiff", AN_DOG, .76, .70, 80, 66, 1.12, .53, .42, .10, .42, .66, 1.38, .32, 36, 1.45, 1.35, 1.10, AE_DROP, .34, .62, -58, 4, {186, 146, 98}, {40, 32, 30}, AN_SRC_CHOSEN},
+    {"mastiff", AN_DOG, .76, .70, 80, 66, 1.12, .53, .42, .10, .42, .66, 1.38, .32, 36, 1.45, 1.35, 1.10, AE_DROP, .34, .62, -58, 4, {186, 146, 98}, {212, 184, 146}, AN_SRC_CHOSEN},
     {"terrier", AN_DOG, .35, .33, 7.5, 6.6, 1.02, .50, .34, .30, .50, .92, .88, .38, 50, 1.08, 1.05, 1.05, AE_DROP, .30, .40, 60, 4, {232, 226, 214}, {150, 96, 52}, AN_SRC_CHOSEN},
     /* gato */
     {"cat", AN_CAT, .271, .247, 5.6, 4.5, 1.34, .50, .46, .30, .36, 1.0, 1.0, .30, 34, .50, 1.02, 1.0, AE_ERECT, .38, 1.05, -30, 2, {150, 132, 108}, {58, 48, 40}, AN_SRC_PUBLISHED},
@@ -83,7 +83,7 @@ static void an_quad_bones(AnBody *b, AnQz *z) {
     const int hd = an_newbone(b, "head", "head", p, z->n1, AN_HP(an_muz(z, .98), 0, 0), X); an_lim(b, hd, -45, 45, -45, 45, -25, 25, AN_SRC_CHOSEN);
     const int jw = an_newbone(b, "jaw", "jaw", hd, AN_HP(.24, 0, -.08), AN_HP(an_muz(z, .90), 0, -.13), X); an_lim(b, jw, 0, horse ? 20 : 45, -4, 4, -4, 4, AN_SRC_CHOSEN);
     an_pair(b, "eye", "eye", hd, hd, z->eye, an_mad(z->eye, an_unit(an_v(horse ? 1 : .55, .1, 1)), z->er), X, &L, &R); an_lim2(b, L, R, -20, 20, 0, 0, -20, 20, AN_SRC_CHOSEN);
-    const double el = z->q->earlen * z->HL; const AnV e0 = AN_HP(horse ? .06 : .14, horse ? .085 : z->sp == AN_CAT ? .23 : .17, horse ? .10 : z->sp == AN_CAT ? .25 : .15); const AnV ed = z->q->ear == AE_ERECT ? an_unit(an_v(.28, 1, horse ? .15 : -.05)) : an_unit(an_v(.20, -.95, .16));
+    const double el = z->q->earlen * z->HL; const AnV e0 = AN_HP(horse ? .06 : .14, horse ? .085 : z->sp == AN_CAT ? .23 : z->q->ear == AE_DROP ? .195 * z->q->hwide : .17, horse ? .10 : z->sp == AN_CAT ? .25 : .15); const AnV ed = z->q->ear == AE_ERECT ? an_unit(an_v(.28, 1, horse ? .15 : -.05)) : an_unit(an_v((.10 * z->q->hwide + .035) / z->q->earlen, -.95, .16));      /* a orelha caida desvia da largura da cabeca */
     an_pair(b, "ear", "ear", hd, hd, e0, an_mad(e0, ed, el), X, &L, &R); an_lim2(b, L, R, -60, 60, -60, 60, -35, 35, AN_SRC_CHOSEN);
     { const int nt = horse ? 5 : z->sp == AN_CAT ? 7 : 6; p = pel; const double tl = z->q->tail * an_lerp(.8, 1, z->grow), up = z->q->tailup; AnV h = an_v(0, horse ? .875 : z->sp == AN_CAT ? .915 : .875, z->zb + .045); for (int i = 0; i < nt; i++) { char n[16]; snprintf(n, sizeof n, "tail_%d", i + 1);
         const double f = (double)i / (nt - 1), a = (up > 0 ? an_lerp(up * .6, up * 1.6, f) : z->sp == AN_CAT ? an_lerp(-10, up * 1.9, sin(f * 2.4)) : an_lerp(up * .45, up, fmin(1, f * 2.2))) * M_PI / 180; const AnV t = an_mad(h, an_v(0, sin(a), -cos(a)), tl / nt); p = an_newbone(b, n, "tail", p, h, t, X); an_lim(b, p, -35, 35, -10, 10, -35, 35, AN_SRC_CHOSEN); h = t; } }
@@ -108,10 +108,10 @@ static void an_paw(AnField *f, int grp, int bone, AnV a, AnV t, double r, double
 }
 static void an_quad_field(AnBody *b, AnField *f, AnQz *z) {
     memset(f, 0, sizeof *f); b->nm = 0; const AnQuad *q = z->q; const int horse = z->sp == AN_HORSE, cat = z->sp == AN_CAT; const AnV X = {1, 0, 0}, Y = {0, 1, 0}, Z = {0, 0, 1};
-    const double g = z->g, CB = q->breadth / 2 * g, CD = q->depth * (.55 + .45 * g) * an_lerp(.92, 1, z->grow), lk = q->limb * z->limbk * sqrt(g);
+    const double g = z->g, CB = q->breadth / 2 * g, CDp = q->depth * (.55 + .45 * g) * an_lerp(.92, 1, z->grow), lk = q->limb * z->limbk * sqrt(g);
     #define AN_B(n) an_bone(b, n)
     int bone = AN_B("chest"), grp = z->gt = an_group(f, 0, 0); const double y = .72, T = z->zf - z->zb; AnKey k[9];
-    for (int i = 0; i < 9; i++) { const AnSt *s = &AN_TRUNK[z->sp - AN_DOG][i]; const double tk = q->tuck * .30 * exp(-pow((s->t - .34) / .20, 2)), fatb = .25 * fmax(0, z->fat - .22) * exp(-pow((s->t - .45) / .25, 2)), bot = 1 - CD * (s->bot * (1 - tk) + fatb); k[i] = (AnKey){s->t, CB * s->w, s->top - y, fmax(y - bot, .03), s->n, 0, 0}; }
+    for (int i = 0; i < 9; i++) { const AnSt *s = &AN_TRUNK[z->sp - AN_DOG][i]; const double tk = q->tuck * .30 * exp(-pow((s->t - .34) / .20, 2)), fatb = .25 * fmax(0, z->fat - .22) * exp(-pow((s->t - .45) / .25, 2)), bot = 1 - CDp * (s->bot * (1 - tk) + fatb); k[i] = (AnKey){s->t, CB * s->w, s->top - y, fmax(y - bot, .03), s->n, 0, 0}; }
     an_tube(f, grp, bone, an_v(0, y, z->zb + .035), an_v(0, y, z->zf - .055), Y, k, 9, .04, .065, 0);
     const double Mv = z->musk / 1060;      /* m3 de musculo em escala de 1 m, repartido pelas fracoes abaixo (escolhidas) */
     AnMus mu = {b, f, 1, cat ? .045 : .026, AN_SRC_CHOSEN, cat ? .22 : horse ? .75 : .65};
@@ -119,15 +119,18 @@ static void an_quad_field(AnBody *b, AnField *f, AnQz *z) {
     AN_MU("longissimus", grp, "pelvis", "chest", an_v(CB * .28, .925, z->zb + .22 * T), an_v(CB * .26, .925, z->zb + .74 * T), Y, .11, 1.3, .5);
     AN_MU("trapezius", -1, "chest", "scapula_L", an_v(.01, .95, z->wi.z - .05), an_mix(z->wi, z->sj, .4), X, .03, 4, .5);
     AN_MU("latissimus_dorsi", grp, "spine_2", "humerus_L", an_v(CB * .62, .86, z->zb + .48 * T), an_v(CB * .82, z->sj.y + .02, z->sj.z - .10), X, .05, 3.6, .65);
-    AN_MU("pectorals", grp, "chest", "humerus_L", an_v(CB * .14, 1 - CD * .86, z->zf - .16), an_v(CB * .72, z->sj.y - .03, z->sj.z - .02), Z, .07, 1.7, .4);
-    AN_MU("abdominals", -1, "chest", "pelvis", an_v(CB * .3, 1 - CD, z->zb + .62 * T), an_v(CB * .2, .70, z->zb + .08), an_v(0, -1, 0), .07, 5, .5);
-    AN_MU("supraspinatus", grp, "scapula_L", "humerus_L", an_mad(z->wi, Z, .02), an_mad(z->sj, Z, .015), X, .025, 1.6, .55);
-    AN_MU("infraspinatus", grp, "scapula_L", "humerus_L", an_mad(an_v(CB * .62, z->wi.y - .02, z->wi.z), Z, -.035), an_mad(z->sj, Z, -.02), X, .03, 1.9, .55);
-    an_ell(f, AN_ELL, grp, bone, an_v(0, 1 - CD * .80, z->zf - .15), X, Y, CB * .62, CD * .24, .085, .07);      /* peito entre os bracos */
+    AN_MU("pectorals", grp, "chest", "humerus_L", an_v(CB * .14, 1 - CDp * .86, z->zf - .16), an_v(CB * .72, z->sj.y - .03, z->sj.z - .02), Z, .07, 1.7, .4);
+    AN_MU("abdominals", -1, "chest", "pelvis", an_v(CB * .3, 1 - CDp, z->zb + .62 * T), an_v(CB * .2, .70, z->zb + .08), an_v(0, -1, 0), .07, 5, .5);
+    const int sg = horse ? grp : -1;      /* no cachorro e no gato a escapula some na massa do ombro */
+    AN_MU("supraspinatus", sg, "scapula_L", "humerus_L", an_mad(z->wi, Z, .02), an_mad(z->sj, Z, .015), X, .025, 1.6, .55);
+    AN_MU("infraspinatus", sg, "scapula_L", "humerus_L", an_mad(an_v(CB * .62, z->wi.y - .02, z->wi.z), Z, -.035), an_mad(z->sj, Z, -.02), X, .03, 1.9, .55);
+    an_ell(f, AN_ELL, grp, bone, an_v(0, 1 - CDp * .80, z->zf - .15), X, Y, CB * .62, CDp * .24, .085, .07);      /* peito entre os bracos */
     /* ombro e braco colados ao tronco */
     const double ar = (horse ? .075 : cat ? .058 : .062) * lk; { const AnV m = an_mix(z->sj, z->ej, .42); an_ell(f, AN_ELL, grp, AN_B("scapula_L"), an_v(CB * .80, z->sj.y + .035, z->sj.z - .012), X, Y, ar * .62, ar * 1.35, ar * 1.15, .035); an_ell(f, AN_ELL, grp, AN_B("humerus_L"), an_v(z->sj.x, m.y, m.z - ar * .3), X, an_sub(z->ej, z->sj), ar * .80, an_len(an_sub(z->ej, z->sj)) * .55, ar * 1.35, .030); }
+    if (cat) { an_ell(f, AN_ELL, grp, bone, an_v(0, z->sj.y + .075, z->sj.z - .055), X, Y, CB * .86, .175, .150, .07); an_ell(f, AN_ELL, grp, bone, an_v(0, z->sj.y + .02, z->sj.z + .015), X, Y, CB * .70, .150, .085, .07); }
+    else if (!horse) { an_ell(f, AN_ELL, grp, bone, an_v(0, z->sj.y + .055, z->sj.z - .055), X, Y, CB * .84, .150, .130, .06); an_ell(f, AN_ELL, grp, bone, an_v(0, z->sj.y, z->sj.z + .005), X, Y, CB * .74, .120, .075, .06); }      /* cintura do ombro: liga o tronco, a escapula e o pescoco */
     /* pescoco */
-    grp = an_group(f, z->gt, horse ? .055 : .045); const double NL = an_len(an_sub(z->n1, z->n0)), HK = AN_HEADS[z->sp - AN_DOG][1].w * q->hwide * z->HL, nb = q->neckr * sqrt(g) * (horse ? .152 : cat ? .100 : .118), nt = horse ? .088 * q->neckr : HK * (cat ? .70 : .88) * (.8 + .2 * q->neckr); const AnV nw = an_unit(an_sub(z->n1, z->n0)), nv = an_unit(an_v(0, nw.z, -nw.y)); (void)NL; bone = AN_B("neck_1");
+    grp = an_group(f, z->gt, horse ? .055 : cat ? .080 : .045); const double NL = an_len(an_sub(z->n1, z->n0)), HK = AN_HEADS[z->sp - AN_DOG][1].w * q->hwide * z->HL, nb = q->neckr * sqrt(g) * (horse ? .152 : cat ? .128 : .118), nt = horse ? .088 * q->neckr : HK * (cat ? .70 : .88) * (.8 + .2 * q->neckr); const AnV nw = an_unit(an_sub(z->n1, z->n0)), nv = an_unit(an_v(0, nw.z, -nw.y)); (void)NL; bone = AN_B("neck_1");
     { const double wn = horse ? .55 : .92; const AnKey n[4] = {{0, nb * wn * 1.05, nb * 1.15, nb * 1.35, 2.1, 0, 0}, {.35, nb * wn * .82, nb * .98, nb * 1.08, 2.1, 0, 0}, {.72, an_lerp(nb * wn, nt * (horse ? .72 : 1), .75) * .92, an_lerp(nb, nt, .7), an_lerp(nb, nt, .75), 2.1, 0, 0}, {1, nt * (horse ? .72 : 1) * .94, nt * .74, nt * 1.0, 2.1, 0, 0}}; an_tube(f, grp, bone, an_mad(z->n0, nw, -.06), an_mad(z->n1, nw, -.01), nv, n, 4, .05, .06, 0); const int ng = grp;
       AN_MU("splenius", -1, "chest", "head", an_mad(z->n0, nv, nb * .6), an_mad(z->n1, nv, nt * .6), nv, .05, 1.5, .4); AN_MU("brachiocephalicus", -1, "head", "humerus_L", an_add(an_mad(z->n1, nv, -nt * .3), an_v(nt * .6, 0, 0)), an_v(CB * .66, z->sj.y + .02, z->sj.z + .015), an_v(1, 0, .4), .035, 1.6, .6);
       grp = an_group(f, ng, .10 * z->HL); }
@@ -220,7 +223,8 @@ static int an_quadruped(AnBody *b, const AnParams *p, const uint8_t *coat, char 
       an_mark(b, "point_of_shoulder", an_bone(b, "chest"), an_v(0, z->sj.y, z->zf), 0); an_mark(b, "point_of_buttock", an_bone(b, "pelvis"), an_v(0, z->hj.y, z->zb), 0); an_mark(b, "nose", an_bone(b, "head"), z->nose, 0); an_mark(b, "poll", an_bone(b, "head"), AN_HP(.05, 0, .14), 0); an_mark(b, "saddle", an_bone(b, "spine_2"), an_v(0, .95, z->zb + .56 * T), 0); }
     if (p->no_mesh) { ok = 1; goto end; }
     pl->all = (AnPatch){.x = {1, 0, 0}, .y = {0, 1, 0}, .z = {0, 0, 1}, .lo = {0, -.02, pl->lo.z}, .hi = {pl->hi.x, pl->hi.y, pl->hi.z}, .h = .0068, .imp = 1};
-    { const double H = z->HL; pl->cut[0] = (AnPatch){.o = z->n1, .x = {1, 0, 0}, .y = z->hv, .z = z->hw, .lo = {-.01, -.42 * H - (q->ear == AE_DROP ? .12 * H : 0), (foal ? .06 : z->sp == AN_CAT ? .02 : .04) * H}, .hi = {.75 * H, .95 * H, (an_muz(z, 1) + .12) * H}, .h = .0115 * H, .imp = 12}; }
+    { const double H = z->HL; double back = (foal ? .06 : z->sp == AN_CAT ? .02 : .04) * H; if (q->ear == AE_ERECT) { const AnBone *e = &b->bone[an_bone(b, "ear_L")]; const AnV e0 = an_f3(e->head), e1 = an_f3(e->tail); back = fmin(back, fmin(an_dot(an_sub(e0, z->n1), z->hw), an_dot(an_sub(e1, z->n1), z->hw)) - .30 * an_len(an_sub(e1, e0))); }      /* a costura passa atras das orelhas */
+      pl->cut[0] = (AnPatch){.o = z->n1, .x = {1, 0, 0}, .y = z->hv, .z = z->hw, .lo = {-.01, -.42 * H - (q->ear == AE_DROP ? .12 * H : 0), back}, .hi = {.75 * H, .95 * H, (an_muz(z, 1) + .12) * H}, .h = .0115 * H, .imp = 12}; }
     pl->ncut = 1; for (int s = 0; s < 2; s++) { const AnV m = s ? z->pj : z->mj; const double r = .042 * q->limb * z->limbk * sqrt(z->g); pl->cut[pl->ncut++] = (AnPatch){.x = {1, 0, 0}, .y = {0, 1, 0}, .z = {0, 0, 1}, .lo = {m.x - 2.2 * r, -.01, m.z - 2.6 * r}, .hi = {m.x + 2.2 * r, foal ? .10 : fmin(m.y + .010, .10), m.z + 5.2 * r}, .h = .0036 * sqrt(q->limb), .imp = 10}; if (pl->cut[pl->ncut - 1].lo[0] < .001) pl->cut[pl->ncut - 1].lo[0] = .001; }
     pl->fatat = an_quad_fat; pl->color = an_quad_color; pl->partat = an_quad_part_; pl->ctx = z;
     for (int i = 0; i < 2; i++) { static const uint8_t IR[3][3] = {{52, 28, 12}, {146, 134, 44}, {34, 20, 12}}; pl->eye[i].c = an_side(z->eye, i ? -1 : 1); pl->eye[i].front = an_side(an_unit(an_v(foal ? 1 : z->sp == AN_CAT ? .55 : .80, foal ? .05 : .05, foal ? .45 : 1)), i ? -1 : 1); pl->eye[i].r = z->er; pl->eye[i].bone = an_bone(b, i ? "eye_R" : "eye_L"); memcpy(pl->eye[i].iris, IR[z->sp - AN_DOG], 3); pl->eye[i].ir = z->sp == AN_CAT ? 1.15 : 1.35; pl->eye[i].slit = z->sp == AN_CAT ? .45 : 0; }

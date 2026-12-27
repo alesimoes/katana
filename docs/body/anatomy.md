@@ -34,7 +34,8 @@ finished body, masses included, so a "0.9 m hero" is an adult made smaller and n
 3. **Flesh as an implicit field.** Limbs and trunk are tubes with measured cross-sections, muscles are spindles with a given
    volume, the face and extremities are ellipsoids and capsules, all blended smoothly. The sections are adjusted until the volume gives
    the requested mass at the body density.
-4. **Mesh.** Surface nets on the field, finer in the head, hands and feet; the regions are sewn together, simplified to the triangle
+4. **Mesh.** Surface nets on the field, finer in the head, hands and feet; the regions are sewn together, edges shared by two touching
+   surfaces (between toes) are opened, and the result is simplified to the triangle
    budget by edge collapse, and projected back on the field. One half is made and mirrored.
 5. **Skin weights** by heat balance (Baran and Popovic, 2007): a bone warms only the vertices it reaches through the flesh.
 6. **Masses.** Each bone gets the volume of the flesh it owns; the sum is the mass of the body.
@@ -85,6 +86,9 @@ the adult against the regression, and that the same request writes the same byte
 - A neutral mannequin: no hair, clothes, nipples, genitals, teeth, tongue or nails as separate parts. Fur and body feathers are only colour; wings
   and tail have real feather blades.
 - No animation and no corrective shapes: elbows and knees bent far lose volume. That is the work of `deform_*` and `motion_*`.
+- Visible roughness: a crease around the human hips and a ring at the knees; child and woman faces look gaunt; the horse has no
+  mane and its tail is a plain tube; cat and dog eyes bulge.
+- Segment masses follow our own cuts: the human trunk comes out heavier and the thigh lighter than the published fractions.
 - Birds are only made standing with open wings; folding them is a pose.
 - Old age changes composition and joint limits, not the skin or posture. Faces are one neutral type, without ethnic or individual variation beyond skin
   tone.

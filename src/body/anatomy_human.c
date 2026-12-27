@@ -130,6 +130,8 @@ static void an_human_head(AnBody *b, AnField *f, const AnDims *d, int gneck, dou
     /* mandibula: do angulo ao queixo */
     an_cap(f, grp, jaw, an_v(.0445 * ws * jw, AN_Y(47), zt + .020 * ds), an_v(.016 * ws * jw, AN_Y(11), zt + .070 * ds), .0120 * fs, .0110 * fs, .024 * fs);
     an_ell(f, AN_ELL, grp, jaw, an_v(0, AN_Y(11.5), za + F * .79), an_v(1, 0, 0), Z, .0165 * ws * (1 + .15 * ma), .0100 * ds, .0110 * fs, .010 * fs);
+    /* parotida: enche o vao entre a mandibula, a orelha e o pescoco */
+    an_cap(f, grp, bone, an_v(bz - .0195 * fs, AN_Y(100), zt + .010 * ds), an_v(.0375 * ws * jw, AN_Y(48), zt + .004 * ds), .0190 * fs, .0165 * fs, .020 * fs);
     /* malares, bochechas */
     an_ell(f, AN_ELL, grp, bone, an_v(.0410 * ws, AN_Y(90), za + F * .50), an_v(.8, 0, -.6), an_v(.6, 0, .8), .020 * ws, .0105 * ds, .0110 * fs, .018 * fs);
     an_ell(f, AN_ELL, grp, bone, an_v(.036 * ws, AN_Y(60), za + F * .56), an_v(1, 0, 0), Z, .0150 * ws * fat, .0145 * ds * fat, .019 * fs, .018 * fs);
@@ -308,7 +310,7 @@ static double an_human_field(AnBody *b, AnField *f, const AnDims *d, AnHum *h, A
     /* ---- pescoco ---- */
     grp = h->gn = an_group(f, h->gt, .024 * s); const double rn = a[AD_NECKCIRCUMFERENCE] / (2 * M_PI); const AnV n0 = an_v(0, h->yC7 - .050 * s, -.024 * s), n1 = an_v(0, h->ysk + .022 * s, h->zt - .002 * s);
     const int w0 = f->np; bone = nk1; AN_KEYS(n0, n1, Z, .02 * s, .02 * s, 0, {0, rn * 1.02, rn * .92, rn * .86, 2, 0, 0}, {.45, rn * .97, rn * .98, rn * .98, 2, 0, 0}, {1, rn * .95, rn * .98, rn * 1.0, 2, 0, 0});
-    own.blend = .5 * soft; an_musc(&own, "sternocleidomastoid", grp, ct, hd, an_v(.018 * s, a[AD_SUPRASTERNALEHEIGHT], .034 * s), an_v(a[AD_HEADBREADTH] * .44, h->ysk + .004 * s, h->zt - .018 * s), an_v(.7, 0, .7), 45, 1.4, .5);
+    own.blend = .5 * soft; an_musc(&own, "sternocleidomastoid", grp, ct, hd, an_v(.018 * s, a[AD_SUPRASTERNALEHEIGHT], .034 * s), an_v(a[AD_HEADBREADTH] * .395, h->ysk + .004 * s, h->zt - .018 * s), an_v(.7, 0, .7), 45, 1.4, .5);
     if (d->fem < .5 && d->age > 14) an_ell(f, AN_ELL, grp, nk1, an_v(0, an_lerp(n0.y, n1.y, .52), n0.z + rn * 1.10), X, Z, .011 * s, .009 * s, .014 * s, .012 * s);      /* laringe */
     h->wn = an_warp(f, n0, n1, X); an_want(f, h->wn, 0); an_want(f, h->wn, .45); an_want(f, h->wn, 1); for (int i = w0; i < f->np; i++) f->p[i].warp = h->wn;
     an_human_head(b, f, d, h->gn, h->zt, eyer, eye);

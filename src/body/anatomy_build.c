@@ -76,7 +76,7 @@ static int an_meshit(AnBody *b, AnPlan *pl, long tris, char *err, size_t cap) {
     for (int i = 0; i < pl->ncut; i++) an_nets(&pl->f, &pl->cut[i], NULL, 0, pl->cut[i].lo[0] <= -1e6 ? 0 : fabs(pl->cut[i].x.x) > .999 && pl->cut[i].lo[0] <= 0 && fabs(pl->cut[i].o.x) < 1e-9, &w);
     if (!w.bad && !an_stitch(&w, split)) { snprintf(err, cap, "could not join the head or the hands to the body: proportions too extreme"); ok = 0; }
     long half = (tris - 1000 * (pl->neye > 0)) / 2; if (half < 400) half = 400;
-    if (ok && !w.bad) { an_decimate(&w, (int)half); an_relax(&pl->f, &w, 3); }
+    if (ok && !w.bad) { an_decimate(&w, (int)half); an_unpinch(&w); an_relax(&pl->f, &w, 3); }
     if (w.bad) { snprintf(err, cap, "out of memory while meshing"); ok = 0; }
     if (ok) ok = an_finish(b, pl, &w, err, cap);
     an_wfree(&w); return ok;

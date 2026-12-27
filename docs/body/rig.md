@@ -23,12 +23,13 @@ at the ground, with no geometry.
 | horse | the same | `scapula`, `humerus`, `radius`, `metacarpus`, `fore_pastern`, `fore_hoof` | `femur`, `tibia`, `metatarsus`, `hind_pastern`, `hind_hoof` |
 | bird | `pelvis` (rigid trunk), `neck_1..4`, `head`, `jaw`, `eye_*`, `tail_1` | `humerus`, `ulna`, `manus` | `femur`, `tibiotarsus`, `tarsometatarsus`, `toes`, `hallux` |
 
-The spine bones group vertebrae; `extras.vertebrae` on the root gives the real count of the species.
+The spine bones group vertebrae; `extras.body.vertebrae` on the root gives the real count of the species (absent for birds).
 
 **`role`** names the function, equal in all species, so one gait or ragdoll works on any body: `root`, `pelvis`, `spine`,
 `chest`, `neck`, `head`, `jaw`, `eye`, `ear`, `tail`, `girdle` (clavicle, scapula), `fore_1` (humerus), `fore_2` (forearm),
 `fore_3` (hand, metacarpus, manus), `fore_4`, `fore_5`, `finger`, `hind_1` (femur), `hind_2` (tibia), `hind_3` (foot,
-metatarsus, tarsometatarsus), `hind_4`, `hind_5`.
+metatarsus, tarsometatarsus), `hind_4`, `hind_5`. A bird has no `spine`, `chest` or `girdle` (its trunk is `pelvis`), and
+its `hallux` has the role `finger`.
 
 ### Local axes and limits
 
@@ -46,10 +47,11 @@ metatarsus, tarsometatarsus), `hind_4`, `hind_5`.
   `feather`, `horn`). Joint node rotations hold the rest axes, so inverse bind matrices are rotations plus translations.
 - Attributes: `POSITION`, `NORMAL`, `TEXCOORD_0`, `COLOR_0`, `JOINTS_0` (unsigned short), `WEIGHTS_0` (float, 4, sum 1),
   and **`_FAT`** (float, metres of subcutaneous fat under the vertex: how much the surface may jiggle or compress).
-- `extras` of each joint: `role`, `limits_deg` `[[xmin,xmax],[ymin,ymax],[zmin,zmax]]`, `limits_source`, `mass_kg`, `com`
+- `extras` of each joint: `role`, `length_m`, `limits_deg` `[[xmin,xmax],[ymin,ymax],[zmin,zmax]]`, `limits_source`, `mass_kg`, `com`
   (bone frame), `radius_m` (capsule along the bone).
-- `extras.body` of the root: species, age, height, mass, fat, muscle, density, vertebrae, `muscles`
-  (`name, from, to, p0, p1, volume_cm3, belly_m`, points in the frames of their bones) and `landmarks`
+- `extras.collision` of the root: `shape` (`capsule` for humans, `box` for animals), `size` in metres, `mass` in kg.
+- `extras.body` of the root: species, breed, age, female, height, mass, fat, muscle, other (the last four in kg), density,
+  vertebrae, `muscles` (`name, from, to, p0, p1, volume_cm3, belly_m, source`, points in the frames of their bones) and `landmarks`
   (`name, bone, p, girth_m`, world, rest pose) for clothes and armour.
 
 ## Mesh
