@@ -520,13 +520,15 @@ static char *ah_summary(Model *m, const AHist *h, int upto) {
     free(ids.ids);
     Buf out = {0};
     char tmp[256];
+    SmpSide sd; smp_side_begin(&sd);                 /* guarda de laco, sem tocar no historico da conversa */
     for (int g = 0; g < 500 && pos < c->ctx - 1 && !g_stop; g++) {
-        const int t = sample(lg, c->vocab, 0.0f);
+        const int t = smp_side_greedy(lg, c->vocab);
         if (t == c->eos || t == im_end || (tk->toktype && tk->toktype[t] == 3)) break;
         const size_t tl = tok_append(tk, t, tmp, 0, sizeof tmp - 1);
         buf_add(&out, tmp, tl);
         lg = forward(m, t, pos++, 1);
     }
+    smp_side_end(&sd);
     if (!out.p) return NULL;
     char *s = out.p; while (*s == '\n' || *s == ' ') s++;
     size_t l = strlen(s); while (l && (s[l - 1] == '\n' || s[l - 1] == ' ')) l--;
@@ -587,14 +589,16 @@ static char *ah_summary_live(Model *m, int pos, const char *pending) {
     Buf out = {0};
     char tmp[256];
     int called = 0;
+    SmpSide sd; smp_side_begin(&sd);                 /* guarda de laco, sem tocar no historico da conversa */
     for (int g = 0; g < 600 && pos < c->ctx - 1 && !g_stop; g++) {
-        const int t = sample(lg, c->vocab, 0.0f);
+        const int t = smp_side_greedy(lg, c->vocab);
         if (t == tcall) { called = 1; break; }      /* gemma4: <|tool_call> nao e token de controle; o resumo nao pode chamar */
         if (t == c->eos || t == im_end || (tk->toktype && tk->toktype[t] == 3)) break;
         const size_t tl = tok_append(tk, t, tmp, 0, sizeof tmp - 1);
         buf_add(&out, tmp, tl);
         lg = forward(m, t, pos++, 1);
     }
+    smp_side_end(&sd);
     if (!out.p) return NULL;
     char *sp = out.p; while (*sp == '\n' || *sp == ' ') sp++;
     size_t l = strlen(sp); while (l && (sp[l - 1] == '\n' || sp[l - 1] == ' ')) l--;

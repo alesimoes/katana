@@ -66,13 +66,15 @@ static void tool_delegate(const char *js, const char *end, char *out, size_t cap
         buf_clear(&reply);
         char tmp[256];
         int gen = 0;
+        SmpSide sd; smp_side_begin(&sd);                    /* guarda de laco, sem tocar no historico da conversa */
         for (; gen < SUB_GEN && pos < lim && !g_stop; gen++) {
-            const int t = sample(lg, c->vocab, 0.0f);
+            const int t = smp_side_greedy(lg, c->vocab);
             if (t == c->eos || t == im_end || (tk->toktype && tk->toktype[t] == 3)) break;
             const size_t tl = tok_append(tk, t, tmp, 0, sizeof tmp - 1);
             buf_add(&reply, tmp, tl);
             lg = forward(m, t, pos++, 1);
         }
+        smp_side_end(&sd);
         rounds++;
         const char *rp = reply.p ? reply.p : "";
         const char *scan = dl_after_think(rp);      /* depois do fecho do raciocinio que o template usa */
@@ -208,13 +210,15 @@ static void tool_digest_in(Model *m, int mpos, const char *name, const char *arg
         float *lg = forward_seq(m, ids.ids, ids.n, 0, 1);
         int pos = ids.n;
         char tmp[256];
+        SmpSide sd; smp_side_begin(&sd);
         for (; gen < DG_GEN && !g_stop; gen++) {
-            const int t = sample(lg, c->vocab, 0.0f);
+            const int t = smp_side_greedy(lg, c->vocab);
             if (t == c->eos || t == im_end || t == tcall || (tk->toktype && tk->toktype[t] == 3)) break;
             const size_t tl = tok_append(tk, t, tmp, 0, sizeof tmp - 1);
             buf_add(&note, tmp, tl);
             lg = forward(m, t, pos++, 1);
         }
+        smp_side_end(&sd);
     }
     free(ids.ids);
     const int back = pfx_load(m, ck, mpos, ngl, esz, backend);

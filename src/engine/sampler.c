@@ -328,6 +328,34 @@ static void smp_replace(int from, int to) {
     g_smps.h[g_smps.n - 1] = to; smp_mu_step(to, 1);
 }
 
+/* ---- geracoes internas do agente (sub-agente, nota de resultado, compactacao) ----
+ * Sao gulosas e acontecem no meio de uma conversa que tem o proprio historico de amostragem. smp_side_begin guarda esse
+ * estado e deixa so a guarda de laco (a mesma do laco principal), com historico proprio; smp_side_greedy escolhe o token
+ * (identico a sample(lg, V, 0) enquanto nao ha laco); smp_side_end devolve tudo como estava. */
+typedef struct { SmpCfg cfg; int *h, n, nprompt, gen0, lp_thr, lp_ep, lp_on, lp_fires, lp_pen; } SmpSide;
+static void smp_side_begin(SmpSide *s) {
+    s->cfg = g_smp; s->n = g_smps.n; s->nprompt = g_smps.nprompt; s->gen0 = g_smps.gen0;
+    s->lp_thr = g_smps.lp_thr; s->lp_ep = g_smps.lp_ep; s->lp_on = g_smps.lp_on; s->lp_fires = g_smps.lp_fires; s->lp_pen = g_smps.lp_pen;
+    s->h = NULL;
+    if (s->n > 0) { s->h = xalloc((size_t)s->n, sizeof(int)); memcpy(s->h, g_smps.h, (size_t)s->n * sizeof(int)); }
+    const int loop_min = g_smp.loop_min;
+    smp_defaults(&g_smp); g_smp.loop_min = loop_min;
+    smp_begin(NULL, 0);
+}
+static int smp_side_greedy(const float *lg, int V) {
+    const int t = sample(smp_apply(lg, V, 0.0f), V, 0.0f);
+    smp_accept(t);
+    return t;
+}
+static void smp_side_end(SmpSide *s) {
+    smp_loop_report();
+    g_smp = s->cfg;
+    if (s->n > 0) memcpy(g_smps.h, s->h, (size_t)s->n * sizeof(int));
+    g_smps.n = s->n; g_smps.nprompt = s->nprompt; g_smps.gen0 = s->gen0;
+    g_smps.lp_thr = s->lp_thr; g_smps.lp_ep = s->lp_ep; g_smps.lp_on = s->lp_on; g_smps.lp_fires = s->lp_fires; g_smps.lp_pen = s->lp_pen;
+    free(s->h); s->h = NULL;
+}
+
 /* ---- campos do corpo JSON (servidor e API): devolve 1 se k e um parametro de amostragem (v e o valor) ---- */
 static int smp_jstr(const char *v, char *out, size_t cap) {
     if (*v != '"') return 0;
@@ -544,6 +572,55 @@ static int samplertest(void) {
       ST_EXPECT(smp_json_field(&c2, "dry_sequence_breakers", "[\"\\n\", \":\"]") && c2.nbrk == 2 && c2.brk[0][0] == '\n' && c2.brk[1][0] == ':', "json: dry_sequence_breakers");
       ST_EXPECT(!smp_json_field(&c2, "temperature", "0.5"), "json: campo alheio nao e consumido");
       ST_EXPECT(smp_active_cfg(&c2), "json: configuracao ativa"); }
+    /* ---- alem dos logits sinteticos ---- */
+    /* variaveis de ambiente -> configuracao (o que smp_bind le ao carregar o modelo) */
+    {   static const char *const E[][2] = { {"KATANA_MIN_P", "0.1"}, {"KATANA_TYPICAL_P", "0.9"}, {"KATANA_REPEAT_PENALTY", "1.2"},
+            {"KATANA_REPEAT_LAST_N", "32"}, {"KATANA_PRESENCE_PENALTY", "0.5"}, {"KATANA_FREQUENCY_PENALTY", "0.25"}, {"KATANA_MIROSTAT", "7"},
+            {"KATANA_DRY_MULTIPLIER", "0.8"}, {"KATANA_DRY_BREAKERS", "\\n|##"}, {"KATANA_LOGIT_BIAS", "3:-100,9:500,x"},
+            {"KATANA_LOOP_GUARD", "48"}, {"KATANA_SEED", "11"} };
+        const int ne = (int)(sizeof E / sizeof E[0]);
+        char *old[16];
+        for (int i = 0; i < ne; i++) { const char *o = getenv(E[i][0]); old[i] = o ? strdup(o) : NULL; setenv(E[i][0], E[i][1], 1); }
+        smp_env_load();
+        ST_EXPECT(g_smp.min_p == 0.1f && g_smp.typ_p == 0.9f && g_smp.rep_pen == 1.2f && g_smp.rep_win == 32, "ambiente: min-p, typical, repeticao");
+        ST_EXPECT(g_smp.pres == 0.5f && g_smp.freq == 0.25f && g_smp.mir == 0 && g_smp.dry_mult == 0.8f, "ambiente: penalidades, mirostat invalido desligado, DRY");
+        ST_EXPECT(g_smp.nbrk == 2 && g_smp.brk[0][0] == '\n' && !strcmp(g_smp.brk[1], "##"), "ambiente: separadores do DRY");
+        ST_EXPECT(g_smp.nbias == 2 && g_smp.bias_tok[1] == 9 && g_smp.bias_val[1] == 100.0f, "ambiente: logit_bias limitado, lixo ignorado");
+        ST_EXPECT(g_smp.loop_min == 48 && g_smp.has_seed && g_smp.seed == 11 && g_smps.rng_on, "ambiente: guarda de laco e seed");
+        const float a = smp_rand01(); smp_env_load(); ST_EXPECT(smp_rand01() == a, "ambiente: a seed reinicia a mesma sequencia");
+        for (int i = 0; i < ne; i++) { if (old[i]) { setenv(E[i][0], old[i], 1); free(old[i]); } else unsetenv(E[i][0]); }
+    }
+    /* historico cheio: descarta o comeco sem passar do limite, e as penalidades continuam */
+    smp_defaults(&g_smp); g_smp.rep_pen = 2.0f; g_smp.rep_win = -1; smp_begin(NULL, 0);
+    for (int i = 0; i < 3 * SMP_HIST; i++) smp_accept(i % 7);
+    ST_EXPECT(g_smps.n <= SMP_HIST && g_smps.n > SMP_HIST / 2 && g_smps.gen0 >= 0 && g_smps.nprompt == 0, "historico: nunca passa de SMP_HIST");
+    { int pm[SMP_HIST]; for (int i = 0; i < SMP_HIST; i++) pm[i] = i == SMP_HIST - 1 ? 5 : 1;
+      smp_begin(pm, SMP_HIST); ST_EXPECT(g_smps.n == SMP_HIST / 2 && g_smps.h[g_smps.n - 1] == 5, "historico: prompt longo fica so o fim"); }
+    /* escopo de requisicao (API e /api/chat): parametros dela valem so dentro, o resto volta */
+    smp_defaults(&g_smp); smp_begin(NULL, 0);
+    { SmpCfg rq; smp_defaults(&rq); rq.pres = 1.0f; rq.top_k = 3; const int tk0 = g_top_k, rn0 = g_smps.rng_on; SmpScope sv; const int pm[2] = { 1, 2 };
+      smp_scope_begin(&sv, &rq, 1, 5, pm, 2);
+      ST_EXPECT(g_smp.pres == 1.0f && g_top_k == 3 && g_smps.n == 2 && g_smps.nprompt == 2 && g_smps.rng_on, "escopo: parametros, top_k, seed e prompt");
+      smp_scope_end(&sv);
+      ST_EXPECT(g_smp.pres == 0 && g_top_k == tk0 && g_smps.n == 0 && g_smps.rng_on == rn0, "escopo: tudo volta"); }
+    /* geracao interna: so a guarda de laco, historico proprio, e o da conversa volta igual */
+    smp_defaults(&g_smp); g_smp.rep_pen = 1.5f; g_smp.loop_min = 16; smp_begin(NULL, 0);
+    { for (int i = 0; i < 50; i++) smp_accept(2);
+      float l9[10] = { 0 }; l9[3] = 1.0f; l9[4] = 0.5f; SmpSide sd; smp_side_begin(&sd);
+      ST_EXPECT(g_smp.rep_pen == 1.0f && g_smp.loop_min == 16 && g_smps.n == 0, "interna: so a guarda de laco, historico vazio");
+      int first_other = -1;
+      for (int i = 0; i < 40; i++) { const int t = smp_side_greedy(l9, 10); if (first_other < 0 && t != 3) first_other = i; }
+      ST_EXPECT(first_other >= 16, "interna: identica ao guloso ate haver laco, depois sai dele");
+      smp_side_end(&sd);
+      int same = g_smps.n == 50 && g_smp.rep_pen == 1.5f;
+      for (int i = 0; same && i < 50; i++) if (g_smps.h[i] != 2) same = 0;
+      ST_EXPECT(same, "interna: a conversa volta como estava"); }
+    /* cadeia inteira: apply -> sample com top-k e top-p -> accept, com vocabulario grande e sem token cortado */
+    smp_defaults(&g_smp); g_smp.min_p = 0.05f; g_smp.rep_pen = 1.3f; g_smp.nbias = 1; g_smp.bias_tok[0] = 4999; g_smp.bias_val[0] = -100;
+    { enum { BV = 5000 }; static float big[BV]; for (int i = 0; i < BV; i++) big[i] = (float)((i * 7919) % 101) / 25.0f; big[4999] = 9.0f;
+      smp_seed(3); smp_begin(NULL, 0); int bad = 0;
+      for (int i = 0; i < 300; i++) { p = smp_apply(big, BV, 0.8f); const int t = sample(p, BV, 0.8f); if (t < 0 || t >= BV || t == 4999 || p[t] <= SMP_OFF * 0.5f) bad = 1; smp_accept(t); }
+      ST_EXPECT(!bad, "cadeia: 300 tokens sem sair do conjunto filtrado"); }
     g_smp = keep; g_smps.n = keep_n; g_smps.nprompt = keep_np; g_smps.rng_on = 0;
     printf("samplertest: %d tests, %d failures\n", st_n, st_fail);
     return st_fail != 0;

@@ -5,6 +5,17 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-27, L1 partial items without Vulkan)
+
+- Tool-call grammar now covers the GLM format (`docs/call-formats.md`); Harmony is still unconstrained.
+- Internal greedy generations (sub-agent, result note, both compaction summaries) run the loop guard with a history of
+  their own (`smp_side_begin`/`smp_side_end`).
+- Embedding uses go through `es_rank_use()` (table in `src/app/embsvc.c`, `docs/embedding-usage.md`); web search results
+  and page blocks gained budget variables.
+- `pull` no longer gets stuck on a `.part` larger than the expected file, and on Windows replaces an existing file.
+- New checks: `katana catalogtest`, `tools/tooltest/modelfiles.sh`, `tools/tooltest/sampler.sh`. Nothing run with a real
+  model, nothing measured.
+
 ## Update (2026-12-20, hot experts submitted before the routing result: implemented, compiled, not run)
 
 Branch `speed/presubmit-hot` on top of `12a5ede` (not merged). Design, risks, identity argument and measurement plan:

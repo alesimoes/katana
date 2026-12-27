@@ -303,8 +303,11 @@ Order of the pipeline: logit_bias, repeat penalty, presence/frequency, DRY, loop
 temperature, top-k and top-p. It works on a copy of the logits and only lowers logits or sets them to a very
 negative value; cut tokens are never restored. The call grammar and the flow bias run on those same processed
 logits: when the sampled token is not valid for the tool-call grammar, the re-draw happens over the already
-filtered logits, so a token the sampler cut or the grammar forbids is never rescued. Internal greedy steps
-(context compaction, sub-agents) do not use the sampler.
+filtered logits, so a token the sampler cut or the grammar forbids is never rescued. Internal greedy steps (context
+compaction, sub-agents, result notes) use only the loop guard, with a history of their own; the history of the
+conversation is saved and restored around them.
 
 Check without a model: `katana samplertest` (synthetic distributions: each filter keeps the expected set, the
-probabilities sum to 1, same seed gives the same sequence, penalties lower the right mass, no logit ever rises).
+probabilities sum to 1, same seed gives the same sequence, penalties lower the right mass, no logit ever rises), plus the
+environment variables, history overflow, request scope and internal generations. `tools/tooltest/sampler.sh` checks on the
+tiny random model that the parameters reach `run` and both chat endpoints.

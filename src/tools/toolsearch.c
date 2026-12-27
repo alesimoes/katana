@@ -132,8 +132,7 @@ static void ct_toolsearch(const char *js, const char *end, char *out, size_t cap
             const char **tp = (const char **)malloc(sizeof *tp * (size_t)n), **tt = (const char **)malloc(sizeof *tt * (size_t)n);
             for (int i = 0; i < n; i++) { tp[i] = v[i].desc; tt[i] = v[i].name; }
             cs = (float *)malloc(sizeof *cs * (size_t)n);
-            const char *bm = getenv("KATANA_EMBED_TOOLS_MS");
-            if (es_rank(qq, EMB_SEARCH, tp, tt, n, bm && atoi(bm) > 0 ? atof(bm) : 1500.0, cs) <= 0) { free(cs); cs = NULL; }
+            if (es_rank_use(ES_TOOLS, qq, tp, tt, n, 0, cs) <= 0) { free(cs); cs = NULL; }
             free(tp); free(tt);
         }
         for (int i = 0; i < n; i++) {
