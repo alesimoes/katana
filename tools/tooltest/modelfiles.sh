@@ -20,7 +20,10 @@ r=$("$K" catalog "$D/empty")
 [ -n "$r" ] && ! printf %s "$r" | grep -q "	installed	\|	partial	" && ok "catalog: an empty folder has nothing" || bad "catalog: an empty folder has nothing" "$r"
 r=$("$K" pull no-such-model "$D/empty" 2>&1) && bad "pull: unknown id fails" "$r" || has "pull: unknown id fails" "ERROR" "$r"
 
-(cd "$S" && sh tools/convert/convert_test.sh) >"$D/convert" 2>&1 && ok "convert_test" || bad "convert_test" "$(cat "$D/convert")"
+# CONVERT=0 pula a conversao (tem script proprio)
+if [ "${CONVERT:-1}" != 0 ]; then
+  (cd "$S" && sh tools/convert/convert_test.sh) >"$D/convert" 2>&1 && ok "convert_test" || bad "convert_test" "$(cat "$D/convert")"
+fi
 
 # quantize: 256 de largura para os tipos K valerem
 gen "$D/q.gguf" --dim 256

@@ -13,6 +13,8 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 - Embedding uses go through `es_rank_use()` (table in `src/app/embsvc.c`, `docs/embedding-usage.md`); web search results
   and page blocks gained budget variables.
 - `pull` no longer gets stuck on a `.part` larger than the expected file, and on Windows replaces an existing file.
+- `prepare` on a MoE whose experts are not quantized, with an expert arena asked for, no longer exits before writing the
+  profile: the bundle is skipped.
 - New checks: `katana catalogtest`, `tools/tooltest/modelfiles.sh`, `tools/tooltest/sampler.sh`. Nothing run with a real
   model, nothing measured.
 
