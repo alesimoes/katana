@@ -439,8 +439,8 @@ static int session(Model *m, const char *sys0, int max_tokens, float temp) {
         buf_str(&tr, "\n\n");
         free(ids.ids);
     }
+    spec_finish(m);        /* o relatorio e o calor gravado nao levam posicoes recusadas de uma passada pendente */
     moe_report();
-    spec_finish(m);        /* o calor gravado nao leva posicoes recusadas de uma passada pendente */
     heat_save(m);
     return 0;
 }

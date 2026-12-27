@@ -118,7 +118,8 @@ static void spv_cache_commit(const Model *m, int K, int n) {
                 const int v = spvh.hv[o + j];
                 if (v >= 0) { gx.hits++; if (v < gx.S) stp[v] = tick; }
                 else { gx.miss++; gx.cpu_runs++; }
-                if (spvh.rq[o + j] && gx.loader) loader_request(l, spvh.sel[o + j], E);
+                /* pedido adiado: so se o especialista continua fora das vagas (uma carga instalada no meio da passada ja o trouxe) */
+                if (spvh.rq[o + j] && gx.loader && gx.slot[(size_t)l * E + spvh.sel[o + j]].slot < 0) loader_request(l, spvh.sel[o + j], E);
             }
         }
 }
@@ -165,7 +166,9 @@ static int spv_cold(Model *m, const Layer *L, SpvMoe *a, int (*cpu_e)[16], const
 static int spv_moe(Model *m, const Layer *L, int l, SpvMoe *a) {
     const Config *c = &m->cfg;
     const int d = c->dim, H = c->hidden, NU = c->n_used, E = c->n_expert, K = a->K;
-    int cpu_e[SPV_KMAX][16], cpu_j[SPV_KMAX][16], n_cpu[SPV_KMAX], nh_[SPV_KMAX], c0_[SPV_KMAX], mo_[SPV_KMAX], Kh_[SPV_KMAX], dfr[SPV_KMAX], zr[SPV_KMAX];
+    int cpu_e[SPV_KMAX][16], cpu_j[SPV_KMAX][16];
+    int n_cpu[SPV_KMAX] = { 0 }, nh_[SPV_KMAX] = { 0 }, c0_[SPV_KMAX] = { 0 }, mo_[SPV_KMAX] = { 0 }, Kh_[SPV_KMAX] = { 0 }, dfr[SPV_KMAX] = { 0 };
+    static const int zr[SPV_KMAX];
     float *heat = gx.heat + (size_t)l * E;
     int *own = gx.owner + (size_t)l * gx.S;
     uint64_t *stp = gx.stamp + (size_t)l * gx.S;
@@ -256,9 +259,8 @@ static int spv_moe(Model *m, const Layer *L, int l, SpvMoe *a) {
             ok = ok && vk_gmv_multi(kg, vk_sg[l], a->in[k], a->hb[k], a->meta[k], H, d, 1, nh, 0, H, 0);
             ok = ok && vk_gmv_multi(kd, vk_sd[l], a->hb[k], a->bt[k], a->meta[k], d, H, 0, nh, H, d, 3);
         }
-        n_cpu[k] = nc; nh_[k] = nh; c0_[k] = defer ? n_early : nc; mo_[k] = mo; Kh_[k] = Kh; dfr[k] = defer; zr[k] = 0;
+        n_cpu[k] = nc; nh_[k] = nh; c0_[k] = defer ? n_early : nc; mo_[k] = mo; Kh_[k] = Kh; dfr[k] = defer;
     }
-    for (int k = ok ? K : 0; k < K; k++) { n_cpu[k] = nh_[k] = c0_[k] = mo_[k] = Kh_[k] = dfr[k] = zr[k] = 0; }
     /* (2) frios antes da soma (os grandes do adiamento, ou todos), de todas as posicoes de uma vez; somas */
     ok = ok && spv_cold(m, L, a, cpu_e, zr, c0_, nh_);
     for (int k = 0; k < K && ok; k++) {

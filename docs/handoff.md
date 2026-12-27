@@ -33,6 +33,11 @@ Defects listed as open in the 12-13 entry, all only reachable with speculation o
   later than before.
 - Callers that did not close the pass: `forward` and `forward_seq_in` call `spec_finish` before `vis_seq` when an image
   is involved; the agent session (`src/agent/loop.c`) and the console (`src/app/console.c`) call it before `heat_save`.
+- After review (second commit): a deferred loader request is sent at the close only if the expert is still outside the
+  slots (a load installed during the pass may already have brought it; otherwise it would take two slots). More closes:
+  `sess_save` (writes the heat into the session file) and the session resume before `heat_apply` in
+  `src/agent/loop.c`, `prepare.c` before `heat_save`, and `spec_finish` now runs before `moe_report` in `generate`, the
+  agent and the console, so the report counts only kept positions.
 - Two lines starting with `[especulacao:`: the older batch-draft counter of `generate` now prints `[rascunho em lote:`.
 
 Cost of the pass (`spv_moe` in `src/engine/vk_spec.c`, shared by Qwen4 and Qwen3.6): the cold experts were one flush

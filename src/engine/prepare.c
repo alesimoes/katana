@@ -253,6 +253,7 @@ static int prepare(Model *m, const char *path) {
                 float *lg = forward_seq(m, ids.ids, ids.n, 0, 1);
                 int pos = ids.n;
                 for (int g = 0; g < 48 && pos < c->ctx; g++) lg = forward(m, sample(lg, V, 0.0f), pos++, 1);
+                spec_finish(m);        /* o calor gravado nao leva posicoes recusadas de uma passada pendente */
                 heat_save(m);
                 did_heat = 1;
             }

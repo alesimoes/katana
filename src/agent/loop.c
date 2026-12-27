@@ -246,6 +246,7 @@ static void sess_save(Model *m, const char *sys, const AHist *hist, const AHist 
     FILE *f = fopen(tmp, "wb");
     if (f) {
         const uint64_t mg = SESS_MAGIC, fp = sess_fp(m);
+        spec_finish(m);        /* o calor gravado na sessao nao leva posicoes recusadas de uma passada pendente */
         const int32_t NL = gx.on && gx.heat ? c->n_layers : 0, E = NL ? c->n_expert : 0;
         fwrite(&mg, 8, 1, f); fwrite(&fp, 8, 1, f);
         const int64_t t = (int64_t)time(NULL); fwrite(&t, 8, 1, f);
@@ -288,6 +289,7 @@ static int sess_resume(Model *m, const char *path, const char *sys, AHist *hist,
         free(heat); free(sid); ah_clear(&cp); ah_clear(&fl); free(cp.v); free(fl.v); return -1;
     }
     int warm = 0;
+    spec_finish(m);        /* passada pendente fecha antes do calor da sessao entrar (o fecho regrava o calor) */
     if (same && heat) warm = heat_apply(m, heat, NL, E);
     free(heat);
     ah_clear(hist); ah_clear(full);
@@ -1160,8 +1162,8 @@ static int agent(Model *m, int max_tokens, float temp) {
     if (!first && hist.n) { g_stop = 0; sess_save(m, sys, &hist, &slog, 1); }    /* ao sair: com o cache KV em disco */
     rz_close();
 #undef AGENT_SYS
+    spec_finish(m);        /* o relatorio e o calor gravado nao levam posicoes recusadas de uma passada pendente */
     moe_report();
-    spec_finish(m);        /* o calor gravado nao leva posicoes recusadas de uma passada pendente */
     heat_save(m);
     return 0;
 }

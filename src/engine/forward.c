@@ -1652,8 +1652,8 @@ static int generate(Model *m, const char *text, int max_tokens, float temp, int 
     gen = ids.n - n_prompt;
     fprintf(stderr, "[prompt: %d tokens, %.1f tok/s | geracao: %d tokens, %.1f tok/s]\n",
             n_prompt, n_prompt / (t1 - t0 + 1e-9), gen, gen / (t2 - t1 + 1e-9));
+    spec_finish(m);        /* antes do relatorio: os contadores so das posicoes mantidas */
     moe_report();
-    spec_finish(m);
     spec_report();
     heat_save(m);
     if (spec_stat.steps)
