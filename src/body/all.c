@@ -11,4 +11,6 @@
 #include "body/anatomy_skin.c"        /* pesos de pele, olhos */
 #include "body/anatomy_human.c"       /* humano: medidas, ossos, musculos, rosto, maos, pes */
 #include "body/anatomy_build.c"       /* junta as etapas */
+#include "body/anatomy_quad.c"        /* cachorro, gato, cavalo */
+#include "body/anatomy_bird.c"        /* aves, com penas de voo */
 #pragma GCC pop_options

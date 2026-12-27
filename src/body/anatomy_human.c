@@ -76,7 +76,7 @@ static void an_dims(const AnParams *p, AnDims *d) {
     #undef AN_RG
 }
 /* musculo: fuso com o volume dado; sai no campo e na lista. out = para onde fica a espessura; flat = largura/espessura; push = quanto o eixo sai do osso */
-typedef struct { AnBody *b; AnField *f; double vs, blend; int src; } AnMus;
+typedef struct { AnBody *b; AnField *f; double vs, blend; int src; double vis; } AnMus;      /* vis: fracao do volume que aparece como relevo proprio (0 = toda) */
 static void an_musc(AnMus *m, const char *name, int grp, int b0, int b1, AnV p0, AnV p1, AnV out, double cm3, double flat, double mid) {
     const double L = an_len(an_sub(p1, p0)), V = cm3 * 1e-6 * m->vs, rt = sqrt(V / (M_PI * L * .4076 * flat)), rw = rt * flat;
     if (m->b->nm + 2 <= AN_MAXMUSC) for (int s = 0; s < 2; s++) {
@@ -86,7 +86,8 @@ static void an_musc(AnMus *m, const char *name, int grp, int b0, int b1, AnV p0,
         an_to3(u->p0, an_tolocal(&m->b->bone[bb[0]], an_side(p0, s ? -1 : 1))); an_to3(u->p1, an_tolocal(&m->b->bone[bb[1]], an_side(p1, s ? -1 : 1)));
         u->vol = (float)V; u->len = (float)L; u->belly = (float)sqrt(rt * rw); u->src = m->src;
     }
-    if (grp >= 0) an_spin(m->f, grp, b0, p0, p1, out, rw, rt, mid, m->blend);
+    if (grp >= 0 && m->vis > 0) { const double q = sqrt(m->vis); an_spin(m->f, grp, b0, p0, p1, out, rw * q, rt * q, mid, m->blend); }
+    else if (grp >= 0) an_spin(m->f, grp, b0, p0, p1, out, rw, rt, mid, m->blend);
 }
 /* expoente da secao que da o perimetro pedido com meias medidas dadas */
 static double an_expo(double w, double f, double b, double girth) {
@@ -262,7 +263,7 @@ static double an_human_field(AnBody *b, AnField *f, const AnDims *d, AnHum *h, A
     const double cd = a[AD_CHESTDEPTH], cb = a[AD_CHESTBREADTH] / 2, wb = a[AD_WAISTBREADTH] / 2, wd = a[AD_WAISTDEPTH], hb = a[AD_HIPBREADTH] / 2, bd = a[AD_BUTTOCKDEPTH], ba = a[AD_BIACROMIALBREADTH] / 2;
     const double soft = .006 * s + .55 * an_satmm(d, AF_CHEST, d->fat);        /* fusao: gordura apaga o relevo */
     /* volumes: [HOLZ] media de 5 homens e 5 mulheres (musculo de referencia 27 kg, media de Janssen 2000); [HAND] 8 mulheres (21 kg) */
-    AnMus up = {b, f, d->muscle_kg / 27 * an_lerp(1.06, .93, d->fem), soft, AN_SRC_DERIVED}, lo = {b, f, d->muscle_kg / 21 * an_lerp(.90, 1, d->fem), soft, AN_SRC_DERIVED}, own = {b, f, d->muscle_kg / 27, soft, AN_SRC_CHOSEN};
+    AnMus up = {b, f, d->muscle_kg / 27 * an_lerp(1.06, .93, d->fem), soft, AN_SRC_DERIVED, 0}, lo = {b, f, d->muscle_kg / 21 * an_lerp(.90, 1, d->fem), soft, AN_SRC_DERIVED, 0}, own = {b, f, d->muscle_kg / 27, soft, AN_SRC_CHOSEN, 0};
     #define AN_B(n) an_bone(b, n)
     const int pel = AN_B("pelvis"), sp1 = AN_B("spine_1"), sp2 = AN_B("spine_2"), ct = AN_B("chest"), nk1 = AN_B("neck_1"), hd = AN_B("head"), clav = AN_B("clavicle_L"), ua = AN_B("upper_arm_L"), fa = AN_B("forearm_L"), hn = AN_B("hand_L"), th = AN_B("thigh_L"), sh = AN_B("shin_L"), ft = AN_B("foot_L"), to = AN_B("toes_L");
     /* ---- tronco: um tubo vertical com as larguras e profundidades medidas; o expoente fecha o perimetro ---- */

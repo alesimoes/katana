@@ -21,7 +21,7 @@ static void view_sheet(const AnBody *b, const View *vw, int nv, int W, int H, in
                 const double nx = n[0] * ca - n[2] * sa, ny = n[1], nz = n[0] * sa + n[2] * ca, l = sqrt(nx * nx + ny * ny + nz * nz) + 1e-9;
                 double L = .16 + .75 * fmax(0, (-.45 * nx + .55 * ny + .70 * nz) / l) + .25 * fmax(0, (.8 * nx + .1 * ny + .3 * nz) / l);
                 if (mode == 2) { const double e = fmin(w0, fmin(w1, w2)); if (e < .06) L *= .35; }
-                uint8_t *q = im + 3 * ((size_t)y * W * nv + v * W + x); for (int e = 0; e < 3; e++) q[e] = (uint8_t)(255 * pow(fmin(1, c[e] * L * 1.5), 1 / 2.2));
+                uint8_t *q = im + 3 * ((size_t)y * W * nv + v * W + x); for (int e = 0; e < 3; e++) q[e] = (uint8_t)(255 * pow(fmin(1, c[e] * L * 1.25), 1 / 2.2));
             }
         }
     }

@@ -223,6 +223,8 @@ static double an_volume(const AnField *f, AnV lo, AnV hi, double h, double *bv, 
     if (bv) for (int i = 0; i < nb; i++) { bv[i] = 0; bc[i] = an_v(0, 0, 0); }
     for (double z = lo.z; z < hi.z; z += B * h) for (double y = lo.y; y < hi.y; y += B * h) for (double x = 0; x < hi.x; x += B * h) {
         const double r = B * h * .87; const AnV c = an_v(x + B * h / 2, y + B * h / 2, z + B * h / 2); const int n = an_pick(f, c, r, idx); if (!n) continue;
+        int cown; const double cd = an_eval_set(f, c, idx, n, -1, &cown); if (cd > r * 1.7) continue;
+        if (cd < -r * 1.7) { const double v = B * B * B * h * h * h * 2; V += v; if (bv && cown >= 0 && cown < nb) { bv[cown] += v; bc[cown] = an_mad(bc[cown], c, v); } continue; }      /* bloco todo dentro */
         for (int k = 0; k < B * B * B; k++) {
             const AnV p = an_v(x + (k % B + .5) * h, y + (k / B % B + .5) * h, z + (k / (B * B) + .5) * h); int own; const double d = an_eval_set(f, p, idx, n, -1, &own), o = an_clamp(.5 - d / h, 0, 1); if (o <= 0) continue;
             const double v = o * h * h * h * 2; V += v; if (bv && own >= 0 && own < nb) { bv[own] += v; bc[own] = an_mad(bc[own], p, v); }

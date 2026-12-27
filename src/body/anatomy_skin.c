@@ -75,6 +75,8 @@ static int an_mgrow(AnMesh *m, int nv, int nt) {
     return 1;
 }
 static void an_free(AnBody *b) { AnMesh *m = &b->mesh; free(m->pos); free(m->nrm); free(m->uv); free(m->col); free(m->joint); free(m->weight); free(m->fat); free(m->idx); free(m->part); memset(m, 0, sizeof *m); }
+/* as cores sao escritas em sRGB; o vertice do glTF leva a cor linear */
+static uint8_t an_linear(uint8_t s) { const double c = s / 255.; return (uint8_t)(255 * (c <= .04045 ? c / 12.92 : pow((c + .055) / 1.055, 2.4)) + .5); }
 /* esfera presa a um osso: olhos. front = direcao da iris */
 static int an_addeye(AnBody *b, AnV c, double r, AnV front, int bone, const uint8_t iris[3], double irisr, double slit) {
     AnMesh *m = &b->mesh; enum { U = 16, V = 10 }; const int v0 = m->nv, n = V * U + 2, t = (V - 1) * U * 2 + 2 * U; if (!an_mgrow(m, m->nv + n, m->nt + t)) return 0;
@@ -83,8 +85,8 @@ static int an_addeye(AnBody *b, AnV c, double r, AnV front, int bone, const uint
     for (int i = 0; i < n; i++) {
         AnV d; double ph = 0, th = 0; if (i == 0) d = w; else if (i == n - 1) { d = an_mul(w, -1); ph = M_PI; } else { ph = PHI[(i - 1) / U]; th = 2 * M_PI * ((i - 1) % U) / U; d = an_add(an_mul(w, cos(ph)), an_mul(an_add(an_mul(s, cos(th)), an_mul(u, sin(th))), sin(ph))); }
         const int k = v0 + i; an_to3(m->pos + 3 * k, an_mad(c, d, r)); an_to3(m->nrm + 3 * k, d); m->uv[2 * k] = (float)(.96 + .035 * sin(ph) * cos(th) * .5); m->uv[2 * k + 1] = (float)(.96 + .035 * sin(ph) * sin(th) * .5);
-        const double pr = irisr * (slit > 0 ? an_lerp(slit, .85, fabs(sin(th))) : .42); const uint8_t W[3] = {206, 200, 194}, P[3] = {3, 3, 4}; const uint8_t *q = ph <= pr ? P : ph <= irisr ? iris : W;
-        for (int j = 0; j < 3; j++) m->col[4 * k + j] = q[j];
+        const double pr = irisr * (slit > 0 ? an_lerp(slit, .85, fabs(sin(th))) : .42); const uint8_t W[3] = {232, 229, 226}, P[3] = {14, 14, 16}; const uint8_t *q = ph <= pr ? P : ph <= irisr ? iris : W;
+        for (int j = 0; j < 3; j++) m->col[4 * k + j] = an_linear(q[j]);
         m->col[4 * k + 3] = 255; for (int j = 0; j < 4; j++) { m->joint[4 * k + j] = j ? 0 : (uint16_t)bone; m->weight[4 * k + j] = j ? 0 : 1; } m->fat[k] = 0;
     }
     uint32_t *q = m->idx + 3 * m->nt; int c0 = 0;

@@ -1,6 +1,6 @@
 /* ---------- body/anatomy_build.c: junta as etapas: pedido, esqueleto, campo, massa, malha, pesos ---------- */
 typedef struct { AnField f; AnPatch cut[4]; int ncut; AnPatch all; AnV lo, hi; double vh;      /* vh: passo do volume */
-    double (*fatat)(const void *ctx, AnV p, int bone); void (*color)(const void *ctx, AnV p, AnV n, int bone, uint8_t *rgb); const void *ctx;
+    double (*fatat)(const void *ctx, AnV p, int bone); void (*color)(const void *ctx, AnV p, AnV n, int bone, uint8_t *rgb); const void *ctx; int (*partat)(const void *ctx, AnV p, int bone);
     struct { AnV c, front; double r; int bone; uint8_t iris[3]; double ir, slit; } eye[2]; int neye; double density; double keep; } AnPlan;
 
 /* massa e centro de massa por osso, pela carne que cada peca do campo ocupa; a densidade media fecha a massa pedida */
@@ -57,11 +57,11 @@ static int an_finish(AnBody *b, AnPlan *pl, AnWork *w, char *err, size_t cap) {
                 if (nv >= n * 3) { if (!an_mgrow(m, nv + 4096, nt)) goto end; }
                 const float *r = AN_RECT[tc[i]]; vm[key] = nv; an_to3(m->pos + 3 * nv, v[a]); m->uv[2 * nv] = (float)(r[0] + r[2] * (u[k] + wrap) / 1.5); m->uv[2 * nv + 1] = (float)(1 - (r[1] + r[3] * h[k]));
                 uint16_t idx[AN_MAXPRIM]; AnV q = v[a]; q.x = fabs(q.x); const int np = an_pick(&pl->f, q, .012, idx); AnV gr = an_unit(an_grad(&pl->f, q, idx, np, .0012)); if (v[a].x < 0) gr.x = -gr.x; an_to3(m->nrm + 3 * nv, gr);
-                memcpy(m->joint + 4 * nv, J + 4 * a, 8); memcpy(m->weight + 4 * nv, O + 4 * a, 16); const int own = J[4 * a]; m->fat[nv] = (float)pl->fatat(pl->ctx, q, own); m->col[4 * nv + 3] = 255; pl->color(pl->ctx, q, gr, own, m->col + 4 * nv); nv++;
+                memcpy(m->joint + 4 * nv, J + 4 * a, 8); memcpy(m->weight + 4 * nv, O + 4 * a, 16); const int own = J[4 * a]; m->fat[nv] = (float)pl->fatat(pl->ctx, q, own); m->col[4 * nv + 3] = 255; pl->color(pl->ctx, q, gr, own, m->col + 4 * nv); for (int c1 = 0; c1 < 3; c1++) m->col[4 * nv + c1] = an_linear(m->col[4 * nv + c1]); nv++;
             }
             m->idx[3 * i + k] = (uint32_t)vm[key];
         }
-        m->part[i] = 0;
+        { const AnV q = an_mul(an_add(an_add(v[t[i][0]], v[t[i][1]]), v[t[i][2]]), 1 / 3.); m->part[i] = pl->partat ? (uint8_t)pl->partat(pl->ctx, an_v(fabs(q.x), q.y, q.z), J[4 * t[i][0]]) : 0; }
     }
     m->nv = nv; m->nt = nt; ok = 1;
     for (int i = 0; i < pl->neye && ok; i++) ok = an_addeye(b, pl->eye[i].c, pl->eye[i].r, pl->eye[i].front, pl->eye[i].bone, pl->eye[i].iris, pl->eye[i].ir, pl->eye[i].slit);
@@ -79,6 +79,15 @@ static int an_meshit(AnBody *b, AnPlan *pl, long tris, char *err, size_t cap) {
     if (w.bad) { snprintf(err, cap, "out of memory while meshing"); ok = 0; }
     if (ok) ok = an_finish(b, pl, &w, err, cap);
     an_wfree(&w); return ok;
+}
+
+/* leva o corpo montado em escala de 1 para o tamanho real; massas ja estao na escala pedida pelo volume */
+static void an_rescale(AnBody *b, double k) {
+    const float s = (float)k, s3 = (float)(k * k * k); AnMesh *m = &b->mesh;
+    for (int i = 0; i < b->nb; i++) { AnBone *o = &b->bone[i]; for (int a = 0; a < 3; a++) { o->head[a] *= s; o->tail[a] *= s; o->com[a] *= s; } o->radius *= s; o->mass *= s3; }
+    for (int i = 0; i < b->nm; i++) { AnMuscle *u = &b->musc[i]; for (int a = 0; a < 3; a++) { u->p0[a] *= s; u->p1[a] *= s; } u->vol *= s3; u->len *= s; u->belly *= s; }
+    for (int i = 0; i < b->nk; i++) { for (int a = 0; a < 3; a++) b->mark[i].p[a] *= s; b->mark[i].girth *= s; }
+    for (int i = 0; i < m->nv; i++) { for (int a = 0; a < 3; a++) m->pos[3 * i + a] *= s; m->fat[i] *= s; }
 }
 
 /* ---- humano ---- */
@@ -124,7 +133,7 @@ static int an_human(AnBody *b, const AnParams *p, const uint8_t *skin, char *err
     { const double hs = d->headh / .228; pl->cut[0] = (AnPatch){.o = {0, 0, 0}, .x = {1, 0, 0}, .y = {0, 1, 0}, .z = {0, 0, 1}, .lo = {-.01, h->ysk - .055 * s, h->zt - .20 * hs}, .hi = {.14 * hs, d->H + .012, h->zt + .19 * hs}, .h = .0021 * hs, .imp = 14}; }
     { const AnV w = an_unit(an_sub(h->wj, h->ej)); const AnV fr = an_perp(an_v(0, 0, 1), w), u = an_cross(w, fr); const double hl = d->a[AD_HANDLENGTH]; pl->cut[1] = (AnPatch){.o = h->wj, .x = fr, .y = u, .z = w, .lo = {-hl * .55, -hl * .40, -.035 * s}, .hi = {hl * .85, hl * .40, hl * 1.12}, .h = .0023 * hl / .193, .imp = 30}; }
     pl->ncut = 2; pl->fatat = an_human_fat; pl->color = an_human_color; pl->ctx = x;
-    for (int i = 0; i < 2; i++) { pl->eye[i].c = an_side(eye, i ? -1 : 1); pl->eye[i].front = an_v(0, 0, 1); pl->eye[i].r = er; pl->eye[i].bone = an_bone(b, i ? "eye_R" : "eye_L"); pl->eye[i].iris[0] = 40; pl->eye[i].iris[1] = 20; pl->eye[i].iris[2] = 9; pl->eye[i].ir = .50; }
+    for (int i = 0; i < 2; i++) { pl->eye[i].c = an_side(eye, i ? -1 : 1); pl->eye[i].front = an_v(0, 0, 1); pl->eye[i].r = er; pl->eye[i].bone = an_bone(b, i ? "eye_R" : "eye_L"); pl->eye[i].iris[0] = 110; pl->eye[i].iris[1] = 80; pl->eye[i].iris[2] = 54; pl->eye[i].ir = .50; }
     pl->neye = 2; ok = an_meshit(b, pl, p->max_tris, err, cap);
 end:
     free(x); free(pl); return ok;
