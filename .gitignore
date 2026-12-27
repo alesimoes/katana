@@ -23,6 +23,10 @@ src/app/changes.inc
 src/app/web.inc
 src/hw/hwdata.inc
 src/app/game_files.inc
+src/studio/view/page.inc
+tools/viewtest/viewtest
+tools/viewtest/json.inc
+tools/viewtest/fuzz.*
 katana-dev
 katana-dev2
 katana-dev3

@@ -14,6 +14,8 @@ sh tools/genweb.sh || exit 1
 sh tools/genhw.sh || exit 1
 # o esqueleto de jogo e a skill game-new embutidos no binario: src/app/game_files.inc (docs/games.md)
 sh tools/gengame.sh || exit 1
+# a pagina de ver modelos 3D do estudio embutida no binario: src/studio/view/page.inc (docs/studio/view.md)
+sh tools/genview.sh || exit 1
 # ultimas mudancas (assuntos dos commits) embutidas no binario: katana version --changes; a tela de abertura do desktop mostra
 { git log -6 --format=%s 2>/dev/null | cut -c1-120 | sed 's/\\/\\\\/g; s/"/\\"/g; s/^/"- /; s/$/\\n"/'; echo '""'; } > src/app/changes.inc
 exec "$CC" -DKATANA_BUILD="\"${V:-?} $(date +%Y-%m-%d)\"" -O2 -mavx2 -mfma -mf16c -ffast-math -Wall -I . -I src -I vk/include $EXTRA src/katana.c -o katana -lm -lpthread -ldl "$@"
