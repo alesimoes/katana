@@ -87,6 +87,24 @@ o=$(run Render '{"request":"x","engine":"flux","steps":20}'); has "flux steps li
 o=$(unset KATANA_RENDER_BIN; KATANA_MODELS="$T/empty" run Render '{"request":"x","engine":"flux"}'); has "no models: clear error" "$o" "models are not installed"
 
 BS=$("$K" render brief selftest 2>&1); has "brief selftest: count, limit, refusal, short text intact" "$BS" "todos passaram"
+MS=$("$K" render mask selftest "$T" 2>&1); has "mask selftest: cells, soft edge, composite, pin, outpaint canvas (no model)" "$MS" "todos passaram"
+hasnt "mask selftest: no failed line" "$MS" "FALHOU"
+
+# ---- so uma regiao e refeita (render/sdmask.c): region, mask, expand
+o=$(run Render '{"brief":"a red sofa","region":"50,0,50,100"}'); has "region needs a picture" "$o" "error: region, mask and expand change a picture that exists"
+o=$(run Render '{"brief":"a red sofa","image":"view.png","region":"50,0,50,100","expand":"10,0,10,0"}'); has "only one of region, mask, expand" "$o" "error: give only one of region, mask and expand"
+o=$(run Render '{"brief":"a red sofa","image":"view.png","region":"right half"}'); has "region must be four numbers" "$o" "error: region must be four numbers"
+o=$(run Render '{"brief":"a red sofa","image":"view.png","mask":"nomask.png"}'); has "mask file must exist" "$o" "error: cannot read the mask nomask.png"
+o=$(run Render '{"brief":"a red sofa","image":"view.png","region":"50,0,50,100"}'); a=$(cat args.txt | tr '\n' ' ')
+has "region reaches the engine as --mask-box" "$a" "--init view.png --mask-box 50,0,50,100"
+hasnt "region: no strength forced (inside the mask the engine default is to redraw)" "$a" "--strength"
+has "region: the result says the rest is kept" "$o" "only the marked area drawn again; the rest is kept as it was"
+printf 'm' > m.png
+o=$(run Render '{"brief":"a red sofa","image":"view.png","mask":"m.png","engine":"flux","strength":0.8}'); a=$(cat args.txt | tr '\n' ' ')
+has "mask file reaches the engine (flux)" "$a" "--engine flux --init view.png --mask m.png"
+o=$(run Render '{"brief":"a wide beach","image":"view.png","expand":"25,0,25,0"}'); a=$(cat args.txt | tr '\n' ' ')
+has "expand reaches the engine as --outpaint" "$a" "--outpaint 25,0,25,0"
+has "expand: the result says the canvas was widened" "$o" "the canvas widened; the original part is kept as it was"
 
 # ---- a imagem seguinte parte da anterior (agent/images.c). Cada chamada abaixo e um processo novo que le o estado da sessao do arquivo:
 # o mesmo caminho da sessao reaberta e do agente que se recarrega
@@ -125,6 +143,12 @@ has "capsule has the prompt and the seed" "$o" "seed 77, 4 steps, from #3): pixe
 for i in 1 2 3 4 5 6 7 8; do rs '{"brief":"a red apple on a table"}' >/dev/null; done
 o=$(rs '{"from":"last"}'); has "the list is bounded and still works" "$o" "changed from image #"
 NI=$(grep -c "$(printf '\tI\t')" "$S"); N=$((N+1)); if [ "$NI" -le 13 ]; then echo "ok   the state keeps only the newest images"; else echo "FAIL state has $NI images"; F=$((F+1)); fi
+# so uma regiao de uma imagem da conversa: os pixels dela entram, mesmo no stable, e sem a forca padrao de 0.6
+o=$(rs '{"from":"last","brief":"a blue door","region":"10,10,30,60"}'); a=$(al)
+has "region with from: the picture is the start image" "$a" "--init $T/im/"
+has "region with from: mask box passed" "$a" "--mask-box 10,10,30,60"
+hasnt "region with from: no default strength 0.6" "$a" "--strength 0.60"
+has "region with from: the result names the image and what was kept" "$o" "with only the marked area drawn again"
 cd ..
 echo "$N checks, $F failed"
 [ "$F" = 0 ]

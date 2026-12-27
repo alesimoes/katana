@@ -247,6 +247,7 @@ static int curriculum_main(int argc, char **argv) { (void)argc; (void)argv; fpri
 #include "render/sdclip.c"              /* render: tokenizador e codificador de texto CLIP */
 #include "render/sdunet.c"              /* render: UNet e ControlNet (CPU) */
 #include "render/sdvae.c"               /* render: VAE, codificador e decodificador (CPU) */
+#include "render/sdmask.c"              /* render: mascara de inpaint e tela de outpaint (katana render mask) */
 #include "render/sdgen.c"               /* render: amostrador, PNG, bordas e o comando katana render generate */
 #include "render/sdbrief.c"             /* render: o briefing e o prompt, sem reescrita nem corte; conta tokens e recusa o que passa do limite (katana render brief) */
 #include "render/sdlogo.c"               /* render: logo (PNG com alfa) composto no render gerado (katana render logo) */
@@ -262,6 +263,7 @@ static int curriculum_main(int argc, char **argv) { (void)argc; (void)argv; fpri
 #include "render/fxvaegpu.c"        /* render: VAE do FLUX.2 na GPU (Vulkan): convolucao, GroupNorm */
 #include "render/fxvae.c"                /* render: VAE do FLUX.2 klein na CPU (katana render flux-vae selftest) */
 #include "render/fxdit.c"              /* render: transformador do FLUX.2 klein (katana render flux-dit) */
+#include "render/krdit.c"              /* render: transformador do Krea 2 Turbo, ida na CPU (katana render krea-dit) */
 #include "render/fxlora.c"             /* render: adaptadores LoRA do transformador do FLUX.2 klein (.fxlora) */
 #include "render/fxback.c"             /* render: volta (gradientes) das pecas do transformador, para o treino de LoRA */
 #include "render/fxblocks.c"           /* render: ida guardada e volta dos blocos do FLUX.2 klein, passo de treino */
