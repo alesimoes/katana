@@ -592,7 +592,7 @@ flowchart LR
 - `src/render/`, `src/vision/`: image generation and image input.
 - `src/app/`: console, HTTP server, catalog and setup, subcommands and `main`.
 - `vk/`: single-header Vulkan compute layer (`kvk.h`) and compiled shaders. `tools/`: kernel benches, tokenizer reference tests, tool tests (`tools/tooltest/`), release helpers.
-- `plugins/`: optional third-party plugins that run outside the binary: `teacher-external` (protocol in [`docs/teacher-protocol.md`](docs/teacher-protocol.md)), and the MCP servers `blender` (make, convert and photograph 3D models) and `tripo` (paid external service, 3D from text or image).
+- `plugins/`: optional third-party plugins that run outside the binary: `teacher-external` (protocol in [`docs/teacher-protocol.md`](docs/teacher-protocol.md)), and the MCP servers `blender` (make, convert and photograph 3D models) and `tripo` (paid external service, 3D from text or image). Game engines (Godot, Unreal) are plugins too ([`docs/games.md`](docs/games.md), section 8).
 - `desktop-qt/`: the desktop app. `site/`: the project's page. `docs/`: documentation (below). `models/` and `ref/` stay out of git.
 
 Contributing: [`CONTRIBUTING.md`](CONTRIBUTING.md).

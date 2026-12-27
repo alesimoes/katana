@@ -755,6 +755,7 @@ static void rz_after_body(const char *name, const char *js, const char *end, con
         rz_jget(js, end, "pattern", v, sizeof v); if (!v[0]) rz_jget(js, end, "query", v, sizeof v);
         snprintf(t, sizeof t, v[0] ? "searched %s" : "looked up with %s", v[0] ? v : name); rz_evidence(RZE_READ, t, NULL);
         break;
+    case FE_GAME_OK: case FE_GAME_NEW:
     case FE_CMD_OK: rz_jget(js, end, "command", v, sizeof v); snprintf(t, sizeof t, "`%.120s` passed", v); rz_evidence(RZE_CMD, t, NULL); break;
     case FE_FETCH_OK: rz_jget(js, end, "url", v, sizeof v); snprintf(t, sizeof t, "read %s", v); rz_evidence(RZE_WEB, t, NULL); break;
     case FE_SEARCH_OK: rz_jget(js, end, "query", v, sizeof v); snprintf(t, sizeof t, "searched %s", v); rz_evidence(RZE_WEB, t, NULL); break;

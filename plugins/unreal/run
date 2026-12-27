@@ -1,0 +1,3 @@
+#!/bin/sh
+# Entry point called by `katana game` (contract: docs/games.md, section 8).
+exec python3 "$(dirname "$(readlink -f "$0")")/unreal.py" "$@"
