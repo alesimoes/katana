@@ -574,6 +574,7 @@ static const size_t q4s_qspvn[9] = { 0, 0, sizeof q4mv_x2_spv, sizeof q4mv_x3_sp
 static int q4s_xk(const Q4Gm *g, int fx, int fo, int oofs, int k0, int k1) {
     const int nx = k1 - k0;
     if (k0 || nx < 2 || nx > 8 || q4s_noxk() || !q4s.base[fx].b || !q4s.base[fo].b) return 0;
+    for (int i = 0; i < g->n; i++) if (g->w[i]->lr) return 0;      /* adaptador: um q4g_mv por posicao, que o soma */
     const int xst = (int)(q4s.st[fx] / 4), ost = (int)(q4s.st[fo] / 4);
     if (g->b.b) {
         const uint32_t t = q4g_t(g->w[0]);

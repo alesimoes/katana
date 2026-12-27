@@ -45,6 +45,16 @@ python3 tools/tinymodel/make_tiny_gguf.py "$D/g4.gguf" --arch gemma4 >/dev/null
 python3 tools/tinymodel/make_tiny_gguf.py "$D/g4d.gguf" --arch gemma4 --dense 2 >/dev/null
 $K quantize "$D/g4.gguf" "$D/g4q8.gguf" Q8_0 >/dev/null 2>&1
 fail=0
+# qwen4exp (layout do Qwen4: ramos do residuo com misturadores, DeltaNet, atencao esparsa com indexador, n-gramas por camada, MoE),
+# em duas partes; com 12 tokens a atencao ve tudo, com 37 ela escolhe blocos; q4f = pares de projecoes fundidos, como nos arquivos do modelo
+mkdir -p "$D/q4s" "$D/q4f"
+python3 tools/tinymodel/qwen4exp_ref.py "$D/q4s" --seed 1 --n 9 --chat >/dev/null
+python3 tools/tinymodel/qwen4exp_ref.py "$D/q4f" --seed 2 --n 9 --chat --fused >/dev/null
+Q4S="$D/q4s/q4-00001-of-00002.gguf"; Q4F="$D/q4f/q4-00001-of-00002.gguf"
+for c in "$Q4S 12" "$Q4S 37" "$Q4F 37"; do
+  if KATANA_TRAIN_GPU=0 KATANA_CPU=1 $K gradcheck $c 2>/dev/null | grep -q "gradcheck: ok"; then echo "gradcheck qwen4exp ${c##* } tokens: ok"; else echo "gradcheck qwen4exp ($c): FALHOU"; fail=1; fi
+done
+if KATANA_TRAIN_GPU=0 KATANA_CPU=1 KATANA_GC_SAMPLE=1 $K gradcheck "$Q4F" 37 2>/dev/null | grep -q "gradcheck: ok (amostrado"; then echo "gradcheck amostrado qwen4exp: ok"; else echo "gradcheck amostrado qwen4exp: FALHOU"; fail=1; fi
 for m in llama qwen2 q8 qwen3 moe olmoe q35 q35d g4 g4d g4q8; do
   if KATANA_TRAIN_GPU=0 $K gradcheck "$D/$m.gguf" 12 2>/dev/null | grep -q "gradcheck: ok"; then echo "gradcheck $m: ok"; else echo "gradcheck $m: FALHOU"; fail=1; fi
 done
@@ -118,6 +128,19 @@ check_spec "$D/moe.gguf" "$D/moe.kspec" 8193
 $K train "$D/q35.gguf" "$D/sft_think.jsonl" --rank 8 --train "blk.*,output_norm.weight" --steps 400 --lr 5e-3 --seq 128 \
    --out "$D/q35.kspec" 2>/dev/null | grep "perda media final"
 check_spec "$D/q35.gguf" "$D/q35.kspec" 8194
+# Qwen4: tensores inteiros e adaptadores sobre os pares fundidos; o servidor aplica os dois na CPU e, se houver, na placa
+python3 - "$D/sft.jsonl" "$D/sft_q4.jsonl" <<'EOF'
+import json, sys
+with open(sys.argv[2], "w") as f:
+    for l in open(sys.argv[1]):
+        d = json.loads(l); a = d["train_spans"][0][0]
+        pre = d["text"][:a] + "<think>"; text = pre + "</think>" + d["text"][a:]
+        f.write(json.dumps({"text": text, "train_spans": [[len(pre), len(text)]]}) + "\n")
+EOF
+$K train "$Q4F" "$D/sft_q4.jsonl" --rank 8 --train "blk.*,output_hc*,output_norm.weight" --steps 400 --lr 5e-3 --seq 160 \
+   --out "$D/q4.kspec" 2>"$D/q4_train.err" | grep "perda media final" || { echo "treino do qwen4exp: FALHOU"; tail -3 "$D/q4_train.err"; fail=1; }
+export KATANA_CPU=1; check_spec "$Q4F" "$D/q4.kspec" 8204; unset KATANA_CPU
+check_spec "$Q4F" "$D/q4.kspec" 8205
 $K train "$D/g4.gguf" "$D/sft.jsonl" --experts 2 --train "blk.*.attn_*,blk.*.ffn_gate_inp.*,blk.*norm*,output_norm.weight" --rank 8 \
    --steps 500 --lr 5e-3 --seq 128 --out "$D/g4.kspec" 2>/dev/null | grep "perda media final"
 check_spec "$D/g4.gguf" "$D/g4.kspec" 8199
@@ -424,6 +447,7 @@ if grep -q "projetos: 2\|beta: .* pares" "$D/kc_st.out" && grep -q "total: .* pa
 $K merge "$D/q8.gguf" "$D/adapt.kspec" "$D/q8_merged.gguf" >/dev/null 2>&1 && check_spec "$D/q8_merged.gguf" "" 8195 || { echo "merge q8: FALHOU"; fail=1; }
 $K merge "$D/moe.gguf" "$D/moe.kspec" "$D/moe_merged.gguf" >/dev/null 2>&1 && check_spec "$D/moe_merged.gguf" "" 8196 || { echo "merge moe: FALHOU"; fail=1; }
 $K merge "$D/q35.gguf" "$D/q35.kspec" "$D/q35_merged.gguf" >/dev/null 2>&1 && check_spec "$D/q35_merged.gguf" "" 8197 || { echo "merge q35: FALHOU"; fail=1; }
+$K merge "$Q4F" "$D/q4.kspec" "$D/q4_merged.gguf" >/dev/null 2>&1 && check_spec "$D/q4_merged.gguf" "" 8206 || { echo "merge qwen4exp (duas partes, pares fundidos): FALHOU"; fail=1; }
 $K merge "$D/g4.gguf" "$D/g4.kspec" "$D/g4_merged.gguf" >/dev/null 2>&1 && check_spec "$D/g4_merged.gguf" "" 8200 || { echo "merge gemma4: FALHOU"; fail=1; }
 # katana distill: professor de mentira resolve a tarefa bank com as ferramentas do katana; testes escondidos decidem
 python3 tools/traintest/mock_teacher.py 8198 tools/codebench/tasks/bank/solution/bank.py & MOCK=$!
@@ -456,7 +480,7 @@ $K curriculum "$D/cur.jsonl" --n 200 --seed 3 --holdout "$D/cur_hold.jsonl" >/de
 $K curriculum check "$D/cur.jsonl" > "$D/curchk.txt" 2>&1; $K curriculum check "$D/cur_hold.jsonl" > "$D/curchk_hold.txt" 2>&1
 if grep -q "^check: 200 conversas, .* 0 com problema" "$D/curchk.txt" && grep -q " 0 com problema" "$D/curchk_hold.txt"; then echo "curriculum check: ok"
 else echo "curriculum check: FALHOU"; grep -av "ABAIXO\|^  [C-]" "$D/curchk.txt" "$D/curchk_hold.txt" | tail -25; fail=1; fi
-for t in chatml chatml-xml gemma4; do
+for t in chatml chatml-xml qwen4 gemma4; do
   python3 tools/tinymodel/make_tiny_gguf.py "$D/cur_$t.gguf" --template $t >/dev/null
   if $K import "$D/cur_$t.gguf" "$D/cur.jsonl" "$D/cur_$t.out.jsonl" --system keep 2>/dev/null | grep -q "^import: 200 de 200"; then echo "curriculum import $t: ok"; else echo "curriculum import $t: FALHOU"; fail=1; fi
 done

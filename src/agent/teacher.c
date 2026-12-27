@@ -428,7 +428,7 @@ static int teacher_turn(const Config *c, const char *sys, const AHist *slog, con
     for (int i = 0; i < ntu; i++) {
         if (!g4) {
             const char tail = a.n ? a.p[a.n - 1] : '\n';
-            if (i > 0) buf_str(&a, "\n"); else if (tail != '\n') buf_str(&a, c->chat_fmt == 10 ? "\n" : "\n\n");
+            if (i > 0 || tail != '\n') buf_str(&a, dl_call_sep(i));
         }
         char *args = NULL;
         if (tu[i].in && tu[i].ine) { const size_t l = (size_t)(tu[i].ine - tu[i].in); args = xalloc(l + 1, 1); memcpy(args, tu[i].in, l); }

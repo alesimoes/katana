@@ -13,6 +13,7 @@ typedef struct {
     char *asst_close;            /* fecho de uma resposta sem chamada (o token de parada nao entra no cache) */
     char *think_open, *think_close;   /* marcas do bloco de raciocinio que o modelo escreve (vazias sem raciocinio) */
     char *call_open, *call_close;     /* marcas de uma chamada na resposta */
+    char *call_sep0, *call_sep;       /* o que o template poe entre o texto da resposta e a primeira chamada, e entre duas chamadas */
     int call_kind;
     char *res_close, *res_after;    /* fecho de um resultado; o que o template poe depois do ultimo antes da resposta */
     char *answer_pre, *answer_off;  /* inicio da resposta que o template escreve (com e sem raciocinio) */
@@ -92,7 +93,7 @@ static int dl_first_tok(const Tokenizer *tk, const char *s) {
 }
 static void dl_form_free(void) {
     char **f[] = {&g_dlf.user_open, &g_dlf.user_gen, &g_dlf.asst_close, &g_dlf.think_open, &g_dlf.think_close, &g_dlf.call_open, &g_dlf.call_close,
-                  &g_dlf.res_close, &g_dlf.res_after, &g_dlf.answer_pre, &g_dlf.answer_off, &g_dlf.tf_end, &g_dlf.tf_user, &g_dlf.tf_asst, &g_dlf.tf_tool};
+                  &g_dlf.call_sep0, &g_dlf.call_sep, &g_dlf.res_close, &g_dlf.res_after, &g_dlf.answer_pre, &g_dlf.answer_off, &g_dlf.tf_end, &g_dlf.tf_user, &g_dlf.tf_asst, &g_dlf.tf_tool};
     for (size_t i = 0; i < sizeof f / sizeof f[0]; i++) { free(*f[i]); *f[i] = NULL; }
     dl_free(&g_dlf.d);
 }
@@ -212,6 +213,17 @@ static int dl_form_init(const char *tmpl, const Tokenizer *tk, const char *bos, 
             char *c = g_dlf.call_close; size_t l = strlen(c);
             while (l && (c[l - 1] == '\n' || c[l - 1] == ' ')) c[--l] = 0;
         }
+        if (*g_dlf.call_open && *g_dlf.call_close) {      /* separadores: uma resposta com texto e duas chamadas */
+            DlMsg ts[] = {{"system", DL_SS}, {"user", DL_SU}, {"assistant", DL_SA, NULL, {{DL_SN1, call1}, {DL_SN2, call2}}, 2}};
+            char *rs = dl_rend(ts, 3, tools, 0);
+            const char *t0 = rs ? strstr(rs, DL_SA) : NULL; if (t0) t0 += strlen(DL_SA);
+            const char *c1 = t0 ? strstr(t0, g_dlf.call_open) : NULL, *e1 = c1 ? strstr(c1, g_dlf.call_close) : NULL; if (e1) e1 += strlen(g_dlf.call_close);
+            const char *c2 = e1 ? strstr(e1, g_dlf.call_open) : NULL;
+            /* so espaco conta como separador: outra coisa no meio e marca do template, nao texto do modelo */
+            if (c2 && strspn(t0, " \n") == (size_t)(c1 - t0) && strspn(e1, " \n") == (size_t)(c2 - e1))
+                { g_dlf.call_sep0 = dl_sdup(t0, (size_t)(c1 - t0)); g_dlf.call_sep = dl_sdup(e1, (size_t)(c2 - e1)); }
+            free(rs);
+        }
     }
     {   /* marcas soltas: fecho do sistema na sonda; usuario e resposta sem o fecho do turno anterior e sem o raciocinio */
         const char *ss = strstr(r0, DL_SS);
@@ -330,6 +342,8 @@ static const char *dl_after_think(const char *reply) {
     return e ? e + strlen(g_dlf.think_close) : NULL;
 }
 static const char *dl_call_open(void) { return g_dlf.call_open ? g_dlf.call_open : ""; }
+/* separador antes da chamada i de uma resposta, como o template escreve (o texto antes dela ja pode terminar em quebra de linha) */
+static const char *dl_call_sep(int i) { return i > 0 ? (g_dlf.call_sep ? g_dlf.call_sep : "\n") : g_dlf.call_sep0 ? g_dlf.call_sep0 : "\n\n"; }
 static const char *dl_call_close(void) { return g_dlf.call_close ? g_dlf.call_close : ""; }
 
 /* katana dialect <gguf>: as pecas achadas no template (diagnostico) */
@@ -343,6 +357,7 @@ static void dl_form_print(const Tokenizer *tk) {
     static const char *const kinds[] = {"nenhuma", "xml", "json", "gemma4", "glm"};
     dl_show("user_open", g_dlf.user_open); dl_show("user_gen", g_dlf.user_gen); dl_show("asst_close", g_dlf.asst_close);
     dl_show("call_open", g_dlf.call_open); dl_show("call_close", g_dlf.call_close);
+    dl_show("call_sep0", g_dlf.call_sep0); dl_show("call_sep", g_dlf.call_sep);
     dl_show("tf_end", g_dlf.tf_end); dl_show("tf_user", g_dlf.tf_user); dl_show("tf_asst", g_dlf.tf_asst); dl_show("tf_tool", g_dlf.tf_tool);
     dl_show("res_close", g_dlf.res_close); dl_show("res_after", g_dlf.res_after);
     dl_show("answer_pre", g_dlf.answer_pre); dl_show("answer_off", g_dlf.answer_off);

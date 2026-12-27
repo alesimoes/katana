@@ -778,6 +778,32 @@ static int quantize_cmd(const char *in, const char *out_arg, const char *type_ar
    Q2_K); senao vai em Q8_0 (ou F16 se as colunas nao fecham blocos de 32). O resto e copiado byte a byte. */
 typedef struct { char name[128]; uint32_t kind; uint64_t rows, cols; int32_t rank; float s; float *w, *a, *b; } MSpec;
 
+/* a parte p da especializacao entra neste tensor? row0 = primeira linha. Especialistas ficam no tensor empilhado; nos modelos
+   que gravam duas projecoes da mesma entrada num tensor so (qwen4exp), cada metade tem as suas linhas: a primeira, depois a segunda */
+static int mg_match(const MSpec *p, const TInfo *t, size_t rows, size_t *row0) {
+    const size_t ln = (size_t)t->namelen, pl = strlen(p->name);
+    *row0 = 0;
+    if (pl == ln && !memcmp(p->name, t->name, ln)) return 1;
+    if (pl > ln + 2 && !memcmp(p->name, t->name, ln) && !strncmp(p->name + ln, ".e", 2)) {
+        char *end = NULL;
+        const size_t e = (size_t)strtoul(p->name + ln + 2, &end, 10);
+        /* gemma4: gate e up de cada especialista no mesmo tensor, gate nas linhas 2eH e up nas (2e+1)H */
+        *row0 = (end && !strcmp(end, ".gate") ? 2 * e : end && !strcmp(end, ".up") ? 2 * e + 1 : e) * (size_t)p->rows;
+        return 1;
+    }
+    static const char *const F[][3] = { {".hc_attn_down_inject.weight", ".hc_attn_down.weight", ".hc_attn_inject.weight"}, {".hc_ffn_down_inject.weight", ".hc_ffn_down.weight", ".hc_ffn_inject.weight"},
+        {".attn_qkv_gate.weight", ".attn_qkv.weight", ".attn_gate.weight"}, {".ssm_beta_alpha.weight", ".ssm_beta.weight", ".ssm_alpha.weight"} };
+    for (size_t i = 0; i < sizeof F / sizeof *F; i++) {
+        const size_t fl = strlen(F[i][0]);
+        if (ln <= fl || memcmp(t->name + ln - fl, F[i][0], fl)) continue;
+        for (int h = 1; h <= 2; h++) if (pl == ln - fl + strlen(F[i][h]) && !memcmp(p->name, t->name, ln - fl) && !strcmp(p->name + ln - fl, F[i][h])) {
+            if (h == 2) *row0 = rows > p->rows ? rows - (size_t)p->rows : 0;
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static int merge_cmd(const char *in, const char *spec, const char *out) {
     FILE *ex = fopen(out, "rb");
     if (ex) { fclose(ex); fprintf(stderr, "merge: %s ja existe; escolha outro nome.\n", out); return 1; }
@@ -809,16 +835,16 @@ static int merge_cmd(const char *in, const char *spec, const char *out) {
     int64_t fsz = 0;
     const uint8_t *buf = map_file(in, &fsz);
     if (!buf) { fprintf(stderr, "merge: nao abriu %s\n", in); return 1; }
-    if (fsz != sfs) { fprintf(stderr, "merge: a especializacao foi treinada sobre outro modelo base (tamanho do arquivo nao confere)\n"); return 1; }
     Rd r = { buf, buf + fsz };
     if (rd_u32(&r) != 0x46554747u || rd_u32(&r) < 2) { fprintf(stderr, "merge: %s nao e GGUF\n", in); return 1; }
-    const uint64_t n_tensors = rd_u64(&r), n_kv = rd_u64(&r);
-    uint64_t align = 32;
+    uint64_t n_tensors = rd_u64(&r); const uint64_t n_kv = rd_u64(&r);
+    uint64_t align = 32; int parts = 1;
     const uint8_t *kv_start = r.p;
     for (uint64_t i = 0; i < n_kv; i++) {
         int kl; const char *k = rd_str(&r, &kl);
         const uint32_t t = rd_u32(&r);
         if (t != 8 && t != 9 && key_is(k, kl, "general.alignment")) align = (uint64_t)rd_num(&r, t);
+        else if (t != 8 && t != 9 && key_is(k, kl, "split.count")) parts = (int)rd_num(&r, t);
         else rd_skip(&r, t);
     }
     if (!align) align = 32;
@@ -832,7 +858,13 @@ static int merge_cmd(const char *in, const char *spec, const char *out) {
         t->type = rd_u32(&r); t->offset = rd_u64(&r);
     }
     const uint64_t info_end = (uint64_t)(r.p - buf);
-    const uint8_t *in_data = buf + (info_end + align - 1) / align * align;
+    for (uint64_t i = 0; i < n_tensors; i++) ts[i].base = buf + (info_end + align - 1) / align * align;
+    if (parts > 1) {      /* modelo em varias partes: os tensores das outras entram na mesma lista; a saida e um arquivo so */
+        Tensors all = { ts, n_tensors };
+        fsz += split_load(&all, in, parts);
+        ts = all.t; n_tensors = all.n;
+    }
+    if (fsz != sfs) { fprintf(stderr, "merge: a especializacao foi treinada sobre outro modelo base (tamanho do arquivo nao confere)\n"); return 1; }
     /* tipo de saida e tamanho de cada tensor */
     int *touch = xalloc(n_tensors, sizeof(int));
     uint32_t *otype = xalloc(n_tensors, 4);
@@ -841,11 +873,7 @@ static int merge_cmd(const char *in, const char *spec, const char *out) {
     for (uint64_t i = 0; i < n_tensors; i++) {
         TInfo *t = &ts[i];
         size_t n = 1; for (uint32_t d = 0; d < t->ndims; d++) n *= (size_t)t->dims[d];
-        for (int j = 0; j < ns; j++) {
-            const size_t ln = (size_t)t->namelen;
-            if ((strlen(sp[j].name) == ln && !memcmp(sp[j].name, t->name, ln)) ||
-                (strlen(sp[j].name) > ln + 2 && !memcmp(sp[j].name, t->name, ln) && !strncmp(sp[j].name + ln, ".e", 2))) { touch[i] = 1; break; }
-        }
+        for (int j = 0; j < ns && !touch[i]; j++) { size_t r0; touch[i] = mg_match(&sp[j], t, n / (size_t)t->dims[0], &r0); }
         uint32_t ot = t->type;
         if (touch[i]) {
             const int enc = ot == T_F32 || ot == T_F16 || ot == T_Q8_0 || ot == T_Q6_K || ot == T_Q5_K || ot == T_Q4_K || ot == T_Q2_K;
@@ -864,7 +892,7 @@ static int merge_cmd(const char *in, const char *spec, const char *out) {
         int kl; const char *k = rd_str(&r2, &kl);
         const uint32_t t = rd_u32(&r2);
         const uint8_t *vs = r2.p; rd_skip(&r2, t);
-        if (key_is(k, kl, "katana.specialization")) continue;
+        if (key_is(k, kl, "katana.specialization") || (kl > 6 && !memcmp(k, "split.", 6))) continue;
         gbuf_gstr(&kv, k, (uint64_t)kl); gbuf_u32(&kv, t); gbuf_bytes(&kv, vs, (size_t)(r2.p - vs)); nkv++;
     }
     {
@@ -891,24 +919,16 @@ static int merge_cmd(const char *in, const char *spec, const char *out) {
         while (cur < off[i]) { fputc(0, f); cur++; }
         TInfo *t = &ts[i];
         size_t n = 1; for (uint32_t d = 0; d < t->ndims; d++) n *= (size_t)t->dims[d];
-        const uint8_t *src = in_data + t->offset;
+        const uint8_t *src = t->base + t->offset;
         const size_t ob = qbytes(otype[i], n);
         if (!touch[i]) { fwrite(src, 1, ob, f); cur = off[i] + ob; continue; }
         float *x = xalloc(n, 4);
         dequant(t->type, src, x, n);
-        const size_t cols = (size_t)t->dims[0], ln = (size_t)t->namelen;
+        const size_t cols = (size_t)t->dims[0];
         for (int j = 0; j < ns; j++) {
             MSpec *p = &sp[j];
-            size_t row0 = 0;
-            if (strlen(p->name) == ln && !memcmp(p->name, t->name, ln)) row0 = 0;
-            else if (strlen(p->name) > ln + 2 && !memcmp(p->name, t->name, ln) && !strncmp(p->name + ln, ".e", 2)) {
-                char *end = NULL;
-                const size_t e = (size_t)strtoul(p->name + ln + 2, &end, 10);
-                /* gemma4: gate e up de cada especialista no mesmo tensor, gate nas linhas 2eH e up nas (2e+1)H */
-                if (end && !strcmp(end, ".gate")) row0 = 2 * e * (size_t)p->rows;
-                else if (end && !strcmp(end, ".up")) row0 = (2 * e + 1) * (size_t)p->rows;
-                else row0 = e * (size_t)p->rows;
-            } else continue;
+            size_t row0;
+            if (!mg_match(p, t, n / cols, &row0)) continue;
             if (p->rows == 1 && p->kind == 0 && p->cols == n && row0 == 0) { memcpy(x, p->w, n * 4); used++; continue; }   /* vetor (normas, convolucao...) */
             if (p->cols != cols || row0 + p->rows > n / cols) { fprintf(stderr, "merge: %s nao confere com o tensor do modelo\n", p->name); return 1; }
             float *w = x + row0 * cols;

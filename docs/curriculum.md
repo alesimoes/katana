@@ -710,6 +710,30 @@ Without `--families` only the composed families are generated, in the proportion
 `x-script` 20 (`x-docs` 30 from v5). The mould families
 (`brief-*`, `skill-*`, `mcp-*`, `mixed`) stay in the binary and come out when named in `--families`.
 
+### Weights from the failures of real sessions
+
+`--failures SOURCE` (repeatable) raises weights from what the failure detector of `katana agentlog` finds
+(`src/agent/sessfail.c`, `src/app/curriculum_fail.c`). The source is `auto` (katana's own session folders), a folder, one
+`.ksess`, or the output of `katana agentlog --json`. `--failures-days N` limits it to sessions changed in the last N days
+(default 30, 0 = all; it does not apply to the JSON lines).
+
+| pattern | families raised |
+|---|---|
+| `read-repeat` | `x-replan`, `x-stuck`, `x-multi` |
+| `asked-known-fact` | `x-replan`, `x-ctx` |
+| `plan-restart` | `x-replan`, `x-planrun` |
+| `no-text-answer` | `x-katananotes`, `x-explain`, `x-investigate` |
+| `write-repeat` | `x-stuck`, `x-fix` |
+
+The count is of sessions that show the pattern, not of findings, so one looping session does not dominate. A weight grows
+linearly up to 3 times at 8 sessions; a family with two patterns takes the more frequent one; a family with weight 0 stays
+out. Only weights change: no text of a session enters the curriculum. The 3 times and the 8 sessions are a choice, not
+a measured optimum.
+
+`katana curriculum failures [SOURCE...] [--days N]` prints the counts and the new weights without generating anything.
+`katana specialize` passes `--failures auto` when it generates the curriculum itself (`--failures no` turns it off), and
+`tools/curriculum/generate.sh` takes the source as an optional fifth argument.
+
 ## Measured on a file generated before the 2026-11-22 change (seed 7, 2,000 conversations)
 
 The numbers of this section are from the older generator and equal weights. Newer numbers are in the audit report of

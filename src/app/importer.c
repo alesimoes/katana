@@ -365,8 +365,7 @@ static int im_line0(const Config *c, const char *line, const char *sys_fixed, in
                 if (c->chat_fmt != 8) {                    /* separador antes da chamada, como o template escreve */
                     const char *prevs = cont ? h.v[h.n - 1].s : "";
                     const char tail = a.n ? a.p[a.n - 1] : (*prevs ? prevs[strlen(prevs) - 1] : '\n');
-                    if (ncall > 0) buf_str(&a, "\n");
-                    else if (tail != '\n') buf_str(&a, c->chat_fmt == 10 ? "\n" : "\n\n");
+                    if (ncall > 0 || tail != '\n') buf_str(&a, dl_call_sep(ncall));
                 }
                 const size_t a0 = a.n;
                 im_call(c, &a, nm, args ? args : "{}");
