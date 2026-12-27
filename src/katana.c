@@ -317,6 +317,7 @@
 #include "agent/loop.c"                /* sessoes (gravar, retomar) e o laco do agente */
 #include "agent/sessfail.c"            /* katana agentlog: falhas de conversa nas sessoes gravadas (chamada repetida, fato pedido de novo, plano refeito) */
 #include "agent/agentlog.c"            /* katana agentlog: chamadas, falhas e repeticoes por ferramenta no registro de acoes */
+#include "app/netguard.c"              /* servidor: limite de chave errada, conexoes lentas, pedidos repassados por proxy */
 #include "app/server.c"                /* servidor HTTP (pagina, /api/chat, rede, fila do modelo) */
 #include "app/openai.c"                /* API no formato da OpenAI (/v1/chat/completions, /v1/models) */
 #include "app/agentapi.c"              /* o agente pela rede: /v1/agent/sessions (katana serve --agent) */
