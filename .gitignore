@@ -23,6 +23,7 @@ src/app/changes.inc
 src/app/web.inc
 src/hw/hwdata.inc
 src/app/game_files.inc
+src/studio/game/files.inc
 katana-dev
 katana-dev2
 katana-dev3
