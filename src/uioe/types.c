@@ -159,6 +159,7 @@ typedef struct {
     char next[400];
     char score[24][230]; int nscore;               /* as ligacoes mais bem pontuadas para a pergunta, com a conta (traco: `score`) */
     int ran;                                     /* a recuperacao rodou */
+    char pin[24][24]; int npin; uint8_t pinned, outside;      /* a rota fixada antes de ler (pin.c); outside: ja leu conteudo de fora */
 } UioeRecall;
 
 /* ---- estado por pedido (3.6.2): instantaneo das globais do laco e das ferramentas ---- */

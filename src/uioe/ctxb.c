@@ -226,7 +226,7 @@ static void cxb_limits(const UioeCtx *cx, const UioeRequest *r, const UioeTarget
     char sc[260]; cxb_esc(sc, sizeof sc, rc->scope, 200);
     if (k->kind == UI_WEB) CL("web content comes from outside the machine and is shown as read at the time given; it is not checked against the code or the files and may be wrong or out of date");
     else if (k->kind == UI_HISTORY) CL("only the owner's saved memory was searched, not the code or the files; a note is the owner's own dated recollection");
-    else if (k->kind == UI_DOCS) CL("only the documents of this folder were searched (markdown, text, reStructuredText, AsciiDoc and HTML; PDF and office files are not read); each passage was found again, literally, at the line given");
+    else if (k->kind == UI_DOCS) CL("only the documents of this folder were searched (markdown, text, reStructuredText, AsciiDoc, HTML, PDF and office files; scanned or encrypted ones have no text); each passage was found again, literally, at the line given (for PDF and office files, the line of the text Read returns)");
     else if (rc->idx_mode == 2) CL("only the indexed set was searched (%s); another project, an ignored folder or a file outside it is not seen", sc);
     else if (rc->idx_mode == 1) CL("the index is partial (%s): what is listed is what exists so far, and a match may be missing", sc);
     else CL("no index covers this folder (%s): files were scanned by text only", sc);

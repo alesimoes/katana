@@ -1,13 +1,24 @@
-/* testes de unidade da API OpenAI (openai.c), sem modelo:
-     gcc -O1 -mavx2 -mfma -mf16c -w -I . -I src -I vk/include tools/servertest/oa_unit.c -o /tmp/oa_unit -lm -lpthread -ldl && /tmp/oa_unit */
+/* testes de unidade da API OpenAI (openai.c), sem modelo. Os templates vem de modelos minusculos:
+     D=$(mktemp -d); for f in qwen4 chatml-xml chatml gemma4 glm; do python3 tools/tinymodel/make_tiny_gguf.py $D/$f.gguf --template $f; done
+     gcc -O1 -mavx2 -mfma -mf16c -w -I . -I src -I vk/include tools/servertest/oa_unit.c -o $D/oa_unit -lm -lpthread -ldl && $D/oa_unit $D [modelo.gguf...]
+   Com GGUFs de verdade na linha, confere tambem o template deles (le so os metadados, nao carrega o modelo). */
 #define main katana_main
 #include "src/katana.c"
 #include <sys/un.h>
 #undef main
 static int fails;
 #define CHECK(c, ...) do { if (!(c)) { fails++; printf("FAIL: " __VA_ARGS__); printf("\n"); } } while (0)
+static const char *g_dir;
+static int form(const char *fmt) {
+    char p[4200], bos[256] = "", eos[256] = "", *tmpl = NULL;
+    snprintf(p, sizeof p, "%s/%s.gguf", g_dir, fmt);
+    if (!dl_gguf_template(p, &tmpl, bos, eos, sizeof bos) || !dl_form_init(tmpl, NULL, "", eos)) { printf("template %s: %s\n", p, g_dlf.err); exit(2); }
+    free(tmpl);
+    return 1;
+}
 static void feed_all(OaOut *o, const char **parts) { for (int i = 0; parts[i]; i++) oa_feed(o, parts[i], strlen(parts[i]), 0); oa_feed(o, "", 0, 1); }
-int main(void) {
+int main(int argc, char **argv) {
+    g_dir = argc > 1 ? argv[1] : ".";
     { /* raciocinio separado, </think> partido entre pedacos */
         OaOut o = {0}; o.alive = 1; o.think = 1;
         const char *p[] = {"let me ", "think</th", "ink>\n\nThe ans", "wer is 4.", NULL};
@@ -54,18 +65,19 @@ int main(void) {
         CHECK(oa_parse("{\"messages\":[{\"role\":\"user\",\"content\":\"a\"}],\"n\":2}", r) != NULL, "n=2 accepted");
         oa_free(r); free(r);
     }
-    { /* prompt ChatML com raciocinio: historico ganha bloco vazio, ultimo turno abre <think> */
-        Config c; memset(&c, 0, sizeof c); c.chat_fmt = 0; c.think = 1;
+    { /* conversa sem ferramentas pelo template: historico com bloco vazio, ultimo turno abre <think> */
+        form("qwen4");
+        Config c; memset(&c, 0, sizeof c); c.tool_xml = 1;
         OaReq *r = xalloc(1, sizeof *r);
         oa_parse("{\"messages\":[{\"role\":\"system\",\"content\":\"S\"},{\"role\":\"user\",\"content\":\"u1\"},{\"role\":\"assistant\",\"content\":\"a1\"},{\"role\":\"user\",\"content\":\"u2\"}]}", r);
-        Buf t = {0};
-        const char *e = oa_prompt(&c, r, &t);
-        const char *want = "<|im_start|>system\nS<|im_end|>\n<|im_start|>user\nu1<|im_end|>\n<|im_start|>assistant\n<think>\n\n</think>\n\na1<|im_end|>\n<|im_start|>user\nu2<|im_end|>\n<|im_start|>assistant\n<think>\n";
-        CHECK(!e && t.p && !strcmp(t.p, want), "prompt:\n%s", t.p);
+        Buf t = {0}, fo = {0}; int th = -1;
+        const char *e = oa_render(&c, r, &t, &fo, &th);
+        const char *want = "<|im_start|>system\nReasoning effort is set to high.<|im_end|>\n<|im_start|>system\nS<|im_end|>\n<|im_start|>user\nu1<|im_end|>\n<|im_start|>assistant\n<think></think>a1<|im_end|>\n<|im_start|>user\nu2<|im_end|>\n<|im_start|>assistant\n<think>\n";
+        CHECK(!e && t.p && !strcmp(t.p, want) && th == 1, "prompt (%s):\n%s", e, t.p);
         free(t.p); oa_free(r); memset(r, 0, sizeof *r);
         oa_parse("{\"messages\":[{\"role\":\"user\",\"content\":\"u\"},{\"role\":\"assistant\",\"content\":\"a\"}]}", r);
         t.p = NULL; t.n = 0;
-        CHECK(oa_prompt(&c, r, &t) != NULL, "assistant-last accepted");
+        CHECK(oa_render(&c, r, &t, &fo, &th) != NULL, "assistant-last accepted");
         free(t.p); oa_free(r); free(r);
     }
     { /* escape: UTF-8 invalido vira U+FFFD, valido passa */
@@ -121,39 +133,43 @@ int main(void) {
         OaReq *r = xalloc(1, sizeof *r);
         const char *e = oa_parse(req, r);
         CHECK(!e && r->ntools == 1 && r->n == 4 && r->msg[3].role == 't' && r->msg[2].calls, "tools parse %s", e);
-        struct { int fmt, xml, glm; const char *must[6]; } F[] = {
-            {0, 1, 0, {"<|im_start|>system\nS\n\n# Tools\n", "{\"type\": \"function\", \"function\": {\"name\": \"get_weather\", \"description\": \"Weather now\"",
+        struct { const char *name; int fmt, xml, glm, think; const char *must[6]; } F[] = {
+            {"chatml-xml", 0, 1, 0, 0, {"# Tools\n", "{\"type\": \"function\", \"function\": {\"name\": \"get_weather\"",
                        "<|im_start|>assistant\n<tool_call>\n<function=get_weather>\n<parameter=city>\nRio\n</parameter>\n<parameter=days>\n2\n</parameter>\n</function>\n</tool_call><|im_end|>\n",
-                       "<|im_start|>user\n<tool_response>\n[resultado da ferramenta get_weather", "</tool_response><|im_end|>\n<|im_start|>assistant\n", "<function=example_function_name>"}},
-            {0, 0, 0, {"<tool_call>\n{\"name\": <function-name>, \"arguments\": <args-json-object>}\n</tool_call>",
-                       "<|im_start|>assistant\n<tool_call>\n{\"name\": \"get_weather\", \"arguments\": {\"city\": \"Rio\", \"days\": 2}}\n</tool_call><|im_end|>", "<|im_start|>user\n<tool_response>\n", NULL}},
-            {8, 0, 0, {"<|turn>system\nS<|tool>declaration:get_weather{description:<|\"|>Weather now<|\"|>", "<|turn>user\nu1<turn|>\n<|turn>model\n<|channel>thought\n<channel|><|tool_call>call:get_weather{city:<|\"|>Rio<|\"|>,days:2}<tool_call|>",
+                       "<|im_start|>user\n<tool_response>\n[resultado da ferramenta get_weather", "</tool_response><|im_end|>\n<|im_start|>assistant\n", NULL}},
+            {"chatml", 0, 0, 0, 0, {"<|im_start|>assistant\n<tool_call>\n{\"name\": \"get_weather\", \"arguments\": {\"city\": \"Rio\", \"days\": 2}}\n</tool_call><|im_end|>", "<|im_start|>user\n<tool_response>\n", NULL}},
+            {"gemma4", 8, 0, 0, 0, {"<|tool>declaration:get_weather", "<|tool_call>call:get_weather{city:<|\"|>Rio<|\"|>",
                        "<|tool_response>response:get_weather{value:<|\"|>[resultado da ferramenta get_weather", "sunny\n[fim do resultado da ferramenta get_weather]<|\"|>}<tool_response|>", NULL}},
-            {10, 0, 1, {"[gMASK]<sop><|system|>S\n\n# Tools", "<arg_key>{arg-key-1}</arg_key>", "<|assistant|><think></think>\n<tool_call>get_weather<arg_key>city</arg_key><arg_value>Rio</arg_value><arg_key>days</arg_key><arg_value>2</arg_value></tool_call>",
-                        "<|observation|><tool_response>\n[resultado", "</tool_response><|assistant|><think>", NULL}},
+            {"glm", 10, 0, 1, 1, {"[gMASK]<sop><|system|>\n# Tools", "<tool_call>get_weather<arg_key>city</arg_key><arg_value>Rio</arg_value><arg_key>days</arg_key><arg_value>2</arg_value></tool_call>",
+                       "<|observation|><tool_response>[resultado", "</tool_response><|assistant|><think>", NULL}},
+            {"qwen4", 0, 1, 0, 1, {"# Tools\n", "<think></think><tool_call>\n<function=get_weather>\n", "<|im_end|>\n<|im_start|>tool\n[resultado da ferramenta get_weather",
+                       "[fim do resultado da ferramenta get_weather]\n<|im_end|>\n<|im_start|>assistant\n<think>\n", NULL}},
         };
-        for (int f = 0; f < 4; f++) {
-            Config c; memset(&c, 0, sizeof c); c.chat_fmt = F[f].fmt; c.tool_xml = F[f].xml; c.glm_args = F[f].glm; c.think = F[f].glm;
+        for (int f = 0; f < 5; f++) {
+            form(F[f].name);
+            Config c; memset(&c, 0, sizeof c); c.chat_fmt = F[f].fmt; c.tool_xml = F[f].xml; c.glm_args = F[f].glm;
             Buf t = {0}, fo = {0}; int th = -1;
-            const char *e2 = oa_prompt_tools(&c, r, &t, &fo, &th);
+            const char *e2 = oa_render(&c, r, &t, &fo, &th);
             int ok = !e2 && t.p && !fo.n;
             for (int k = 0; k < 6 && F[f].must[k]; k++) if (!t.p || !strstr(t.p, F[f].must[k])) { ok = 0; printf("  missing [%s]\n", F[f].must[k]); }
-            CHECK(ok, "render fmt %d (err %s):\n%s", f, e2, t.p);
-            CHECK(th == (F[f].glm ? 1 : 0), "think start fmt %d = %d", f, th);
+            CHECK(ok, "render %s (err %s):\n%s", F[f].name, e2, t.p);
+            CHECK(th == F[f].think, "think start %s = %d", F[f].name, th);
             free(t.p); free(fo.p);
         }
         r->choice = 3; snprintf(r->choice_name, sizeof r->choice_name, "get_weather");
-        const char *want[4] = {"<tool_call>\n<function=get_weather>\n", "<tool_call>\n{\"name\": \"get_weather\", \"arguments\": ", "<|tool_call>call:get_weather{", "</think><tool_call>get_weather"};
-        for (int f = 0; f < 4; f++) {
-            Config c; memset(&c, 0, sizeof c); c.chat_fmt = F[f].fmt; c.tool_xml = F[f].xml; c.glm_args = F[f].glm; c.think = F[f].glm;
+        const char *want[5] = {"<tool_call>\n<function=get_weather>\n", "<tool_call>\n{\"name\": \"get_weather\", \"arguments\": ", "<|tool_call>call:get_weather{", "</think><tool_call>get_weather",
+                               "</think>\n\n<tool_call>\n<function=get_weather>\n"};
+        for (int f = 0; f < 5; f++) {
+            form(F[f].name);
+            Config c; memset(&c, 0, sizeof c); c.chat_fmt = F[f].fmt; c.tool_xml = F[f].xml; c.glm_args = F[f].glm;
             Buf t = {0}, fo = {0}; int th = -1;
-            oa_prompt_tools(&c, r, &t, &fo, &th);
+            oa_render(&c, r, &t, &fo, &th);
             const size_t wl = strlen(want[f]);
-            CHECK(t.p && t.n >= wl && !strcmp(t.p + t.n - wl, want[f]) && th == 0 && fo.n, "forced fmt %d:\n[%s]", f, t.p ? t.p + (t.n > 200 ? t.n - 200 : 0) : "");
+            CHECK(t.p && t.n >= wl && !strcmp(t.p + t.n - wl, want[f]) && th == 0 && fo.n, "forced %s:\n[%s]", F[f].name, t.p ? t.p + (t.n > 200 ? t.n - 200 : 0) : "");
             free(t.p); free(fo.p);
         }
         r->choice = 1;                                 /* none: sem declaracoes */
-        { Config c; memset(&c, 0, sizeof c); c.tool_xml = 1; Buf t = {0}, fo = {0}; int th; oa_prompt_tools(&c, r, &t, &fo, &th);
+        { form("qwen4"); Config c; memset(&c, 0, sizeof c); c.tool_xml = 1; Buf t = {0}, fo = {0}; int th; oa_render(&c, r, &t, &fo, &th);
           CHECK(t.p && !strstr(t.p, "# Tools") && strstr(t.p, "<function=get_weather>"), "none declares:\n%s", t.p); free(t.p); free(fo.p); }
         r->choice = 0;
         /* leitura das chamadas e argumentos tipados, em cada formato */
@@ -173,6 +189,19 @@ int main(void) {
             for (int i = 0; i < n; i++) free(cl[i].args);
         }
         oa_free(r); memset(r, 0, sizeof *r);
+        for (int k = 2; k < argc; k++) {      /* templates de modelos de verdade (GGUF dado na linha): so os metadados sao lidos */
+            char bos[256] = "", eos[256] = "", *tmpl = NULL;
+            if (!dl_gguf_template(argv[k], &tmpl, bos, eos, sizeof bos) || !dl_form_init(tmpl, NULL, "", eos)) { CHECK(0, "%s: %s", argv[k], g_dlf.err); free(tmpl); continue; }
+            free(tmpl);
+            OaReq *h = xalloc(1, sizeof *h);
+            oa_parse(req, h);
+            Config c; memset(&c, 0, sizeof c);
+            Buf t = {0}, fo = {0}; int th = -1;
+            const char *e3 = oa_render(&c, h, &t, &fo, &th);
+            CHECK(!e3 && t.p && strstr(t.p, "[fim do resultado da ferramenta get_weather]") && strstr(t.p, "get_weather"), "%s: %s", argv[k], e3);
+            printf("== %s (think %d)\n%s\n== fim\n", argv[k], th, t.p ? t.p : "");
+            free(t.p); free(fo.p); oa_free(h); free(h);
+        }
         /* erros de validacao */
         CHECK(oa_parse("{\"messages\":[{\"role\":\"robot\",\"content\":\"a\"}]}", r) != NULL, "unknown role accepted"); oa_free(r); memset(r, 0, sizeof *r);
         e = oa_parse("{\"messages\":[{\"role\":\"user\",\"content\":\"a\"},{\"role\":\"tool\",\"tool_call_id\":\"zz\",\"content\":\"r\"}]}", r);

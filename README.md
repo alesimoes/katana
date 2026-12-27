@@ -316,7 +316,7 @@ the rest with their required arguments; they are called directly by name, and a 
 | Tool | What it does |
 |---|---|
 | `Bash` | shell command that keeps its working directory, stdin closed, stderr included, timeout, exit code, head and tail of long output, live output in the desktop app, one next-step hint when it fails; `sudo` opens a password dialog; `TaskStop` and `Monitor` stop and follow background commands |
-| `Read`, `Write`, `Edit`, `NotebookEdit` | `Read` shows a file with line numbers (PDF and HTML as text; a large file comes back as a map plus the parts that match what the model is looking for, and continues from where it stopped); `Write` and `Edit` need the file read first, `Edit` is an exact snippet that fails if it is missing or ambiguous; the syntax of the file is checked after each write |
+| `Read`, `Write`, `Edit`, `NotebookEdit` | `Read` shows a file with line numbers (PDF, office files and HTML as text; a large file comes back as a map plus the parts that match what the model is looking for, and continues from where it stopped); `Write` and `Edit` need the file read first, `Edit` is an exact snippet that fails if it is missing or ambiguous; the syntax of the file is checked after each write |
 | `Find` | one entry point for search: it looks at the question and picks the way (a name, a quoted text, or a description in words), checks what it reports by re-reading the files, and says what it did not find |
 | `Symbols` | precise questions from the code index: `def`, `refs`, `callers`, `callees`, `uses`, `outline`, `at`, `deps`, `impact`, each answer with a confidence level (60+ languages and formats) |
 | `Grep` | exact patterns inside files (its own regex engine; output modes); file names are found with `Find` or `Bash ls` |
@@ -591,7 +591,7 @@ flowchart LR
 - `src/render/`, `src/vision/`: image generation and image input.
 - `src/app/`: console, HTTP server, catalog and setup, subcommands and `main`.
 - `vk/`: single-header Vulkan compute layer (`kvk.h`) and compiled shaders. `tools/`: kernel benches, tokenizer reference tests, tool tests (`tools/tooltest/`), release helpers.
-- `plugins/`: optional third-party plugins that run outside the binary (protocol in [`docs/teacher-protocol.md`](docs/teacher-protocol.md)).
+- `plugins/`: optional third-party plugins that run outside the binary: `teacher-external` (protocol in [`docs/teacher-protocol.md`](docs/teacher-protocol.md)), and the MCP servers `blender` (make, convert and photograph 3D models) and `tripo` (paid external service, 3D from text or image).
 - `desktop-qt/`: the desktop app. `site/`: the project's page. `docs/`: documentation (below). `models/` and `ref/` stay out of git.
 
 Contributing: [`CONTRIBUTING.md`](CONTRIBUTING.md).
@@ -608,6 +608,7 @@ Contributing: [`CONTRIBUTING.md`](CONTRIBUTING.md).
 | [`docs/code-index-lifecycle.md`](docs/code-index-lifecycle.md) | how the index is placed, built, kept fresh, bounded and shown to the model; storage format |
 | [`docs/uioe.md`](docs/uioe.md) | the layer before the model: interpret, classify, route, retrieve, build the context block |
 | [`docs/code-intelligence.md`](docs/code-intelligence.md) | the code intelligence module (`katana coder`): design, parsers, search, structural queries |
+| [`docs/security.md`](docs/security.md) | protection against leaks driven by web pages and other outside content, and what it does not cover |
 | [`docs/tools.md`](docs/tools.md) | the agent's tools and how `Find` and `Symbols` decide and answer |
 | [`docs/embed.md`](docs/embed.md) | `katana embed`: the EmbeddingGemma 2 encoder, its architecture, the C function `embed_text()` and how it was checked |
 | [`docs/plan.md`](docs/plan.md) | priorities and done-criteria |

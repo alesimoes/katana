@@ -56,10 +56,10 @@ static void agent_regrow(Model *m, const char *sys, const AHist *hist, const AHi
     char **av = xalloc((size_t)g_orig_argc + 3, sizeof(char *));
     int k = 0;
     for (int i = 0; i < g_orig_argc; i++) {
-        if (i >= 2 && i + 1 < g_orig_argc && strcmp(g_orig_argv[i], "--retomar") == 0) { i++; continue; }
+        if (i >= 2 && i + 1 < g_orig_argc && (strcmp(g_orig_argv[i], "--retomar") == 0 || strcmp(g_orig_argv[i], "--sessao") == 0)) { i++; continue; }
         av[k++] = g_orig_argv[i];
     }
-    if (hist->n) { av[k++] = "--retomar"; av[k++] = g_sess_path; }
+    if (g_sess_path[0]) { av[k++] = hist->n ? "--retomar" : "--sessao"; av[k++] = g_sess_path; }      /* a sessao de agora (pode ter trocado) */
     av[k] = NULL;
     char ts[32];
     snprintf(ts, sizeof ts, "%lld", (long long)time(NULL));
@@ -246,6 +246,7 @@ static void sess_save(Model *m, const char *sys, const AHist *hist, const AHist 
     FILE *f = fopen(tmp, "wb");
     if (f) {
         const uint64_t mg = SESS_MAGIC, fp = sess_fp(m);
+        spec_finish(m);        /* o calor gravado na sessao nao leva posicoes recusadas de uma passada pendente */
         const int32_t NL = gx.on && gx.heat ? c->n_layers : 0, E = NL ? c->n_expert : 0;
         fwrite(&mg, 8, 1, f); fwrite(&fp, 8, 1, f);
         const int64_t t = (int64_t)time(NULL); fwrite(&t, 8, 1, f);
@@ -256,7 +257,7 @@ static void sess_save(Model *m, const char *sys, const AHist *hist, const AHist 
         sess_wmsgs(f, full);
         sess_wext(f, m, sys, hist, full);
         const int ok = !ferror(f);
-        if (fclose(f) == 0 && ok) { remove(g_sess_path); if (rename(tmp, g_sess_path) != 0) remove(tmp); }
+        if (fclose(f) == 0 && ok) { grd_save(g_sess_path); remove(g_sess_path); if (rename(tmp, g_sess_path) != 0) remove(tmp); }
         else remove(tmp);
         fprintf(stderr, "%s[sessao gravada: %d mensagens (%d tokens)%s, %d no total, calor de %d camadas]%s\n",
                 CE(C_DIM), cp.n, ids.n, kvs ? ", cache KV em disco" : "", full->n, NL, CE(C_RESET));
@@ -288,6 +289,7 @@ static int sess_resume(Model *m, const char *path, const char *sys, AHist *hist,
         free(heat); free(sid); ah_clear(&cp); ah_clear(&fl); free(cp.v); free(fl.v); return -1;
     }
     int warm = 0;
+    spec_finish(m);        /* passada pendente fecha antes do calor da sessao entrar (o fecho regrava o calor) */
     if (same && heat) warm = heat_apply(m, heat, NL, E);
     free(heat);
     ah_clear(hist); ah_clear(full);
@@ -682,7 +684,9 @@ static int agent(Model *m, int max_tokens, float temp) {
     if (!g_dlf.ok || g_dlf.call_kind == DLC_NONE || im_end < 0) { fprintf(stderr, "%s\n", g_dlf.err); die("o agente precisa de um modelo cujo template de conversa saiba chamar ferramentas (katana dialect <modelo> mostra o que foi achado)"); }
     g_tool_xml = c->tool_xml;
     g_agent_sys = sys;
+#ifndef _WIN32
     g_sudo_agent = 1;
+#endif
     srand((unsigned)time(NULL));
     console_init();
     setvbuf(stdin, NULL, _IONBF, 0);       /* sem buffer: nenhuma linha fica presa no processo se ele se recarregar (agent_regrow) */
@@ -741,6 +745,7 @@ static int agent(Model *m, int max_tokens, float temp) {
                 AGENT_SYS();
                 const int rzl = rz_open(pa, 0);
                 const int np2 = sess_resume(m, pa, sys, &hist, &slog);
+                if (np2 > 0) { grd_load(pa); for (int i = 0; i < slog.n; i++) grd_resume_text(slog.v[i].s); } else grd_reset();
                 if (np2 > 0) { pos = np2; first = 0; snprintf(g_sess_path, sizeof g_sess_path, "%s", pa); if (rzl) g_rz.reason = RZR_SESSION; }
                 else { pos = 0; first = 1; ah_clear(&hist); ah_clear(&slog); rz_close(); }
             } else {
@@ -802,12 +807,13 @@ static int agent(Model *m, int max_tokens, float temp) {
         if (reset) {
             if (!first && hist.n) { g_busy = 1; sess_save(m, sys, &hist, &slog, 1); g_busy = 0; }   /* fecha a sessao */
             g_sess_path[0] = 0;
-            pos = 0; first = 1; ah_clear(&hist); ah_clear(&slog); todo_clear(); ct_session_reset(); rcard_reset(); ru_clear(); undo_pend = 0; uioe_inv_reset(usess); flow_reset(); rz_close();
+            pos = 0; first = 1; ah_clear(&hist); ah_clear(&slog); todo_clear(); ct_session_reset(); rcard_reset(); ru_clear(); undo_pend = 0; uioe_inv_reset(usess); flow_reset(); rz_close(); grd_reset();
         }
         if (cmd == 3) snprintf(line, sizeof line, "%s", g_ext_msg);      /* /init, /skill, /nome, /servidor:prompt: a mensagem vai ao modelo */
         else if (cmd) continue;
         if (first) ah_clear(&hist);
         static char ureq[2000]; snprintf(ureq, sizeof ureq, "%.1999s", line);      /* o pedido como o usuario o escreveu, antes de qualquer nota: o que o UIOE interpreta */
+        grd_user(line);
         vis_user_images(line, sizeof line);      /* @image(CAMINHO): as imagens da mensagem (uma ou mais) viram marcas */
         /* bloco unico de contexto (agent/reqctx.c, docs/harness.md): o que o motor sabe sobre o pedido vai depois do texto do usuario, rotulado
            como informacao; cada item so entra quando muda algo para este pedido */
@@ -838,7 +844,9 @@ static int agent(Model *m, int max_tokens, float temp) {
         }
         {   /* o usuario cita uma pasta que nao existe daqui: o motor acha onde ela esta (so o pedido do usuario conta) */
             const int pnn = place_note(ureq, rq_place, sizeof rq_place);
+#ifndef _WIN32
             for (int pi = 0; pi < g_place_nd; pi++) autoindex_dir(g_place_dirs[pi]);      /* a pasta que o usuario citou tambem e indexada, se ainda nao for */
+#endif
             if (pnn && !ublk) rq.place = rq_place;
         }
         vis_take(line, sizeof line);        /* imagens pedidas com --image */
@@ -1183,6 +1191,7 @@ static int agent(Model *m, int max_tokens, float temp) {
     if (!first && hist.n) { g_stop = 0; sess_save(m, sys, &hist, &slog, 1); }    /* ao sair: com o cache KV em disco */
     rz_close();
 #undef AGENT_SYS
+    spec_finish(m);        /* o relatorio e o calor gravado nao levam posicoes recusadas de uma passada pendente */
     moe_report();
     heat_save(m);
     return 0;

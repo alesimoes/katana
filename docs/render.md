@@ -86,7 +86,7 @@ FLUX.2 klein 4B (distilled, 4 steps, guidance 1.0, Apache-2.0):
 | F4 | VAE (32 latent channels, 2x2 patchify, batch-norm statistics) | done, verified (`flux-vae selftest`, 8e-7 to 2.5e-6) |
 | F5 | flow-match Euler sampler, reference images as extra tokens, `--engine flux` | done, verified end to end against the pipeline (`flux-gen selftest`: 1.8e-4 on the final image, 0 of 255 mean pixel difference); `--init` and `--init2` are the references, the request goes in as prose (`sds_nl_prose`, no negative prompt: the model is distilled); two references written, not yet exercised |
 
-Krea 2 Turbo (12.8B DiT, Qwen3-VL text encoder, Q4_K_S 6.84 GB, community licence): starts after FLUX, reusing the DiT pieces; image-to-image by SDEdit (latents + sigmas). Not started.
+Krea 2 Turbo (12.8B DiT, Qwen3-VL text encoder, Q4_K_S 6.84 GB, community licence): the transformer forward is written for the CPU and checked on a tiny random model only; the text encoder, the VAE, the sampler and the GPU path are open, so `--engine krea` still exits with code 3. See "Krea 2 Turbo: stage K1" below.
 
 ## LoRA training of the FLUX.2 klein DiT, in C on the CPU (2026-11-24, branch feat-lora)
 
@@ -131,7 +131,7 @@ Layers, each replaceable on its own:
 3. **Configuration engine** (code): aspect -> width x height (multiples of 64), steps, guidance, strength; the user never asks for "30 steps".
 4. **Engine adapters**: Stable gets weighted CLIP chunks (subject `(x:1.2)`, no automatic "8k" keywords); the final engine gets prose, and the approved preview as reference (`--ref`, strength 0.40) so the architecture does not change between preview and final.
 
-Two modes with the same spec: **preview** (Stable + LCM, composition first) and **final**. The final engine is FLUX klein or Krea 2 Turbo, still to be tested against each other (both WIP, see above); `--final-engine` picks one. Inpaint/outpaint requests ("remove", "change the background") are recognised and reported; there is no mask yet, so they run as image-to-image. Geometry control stays with the existing ControlNet canny / line drawing and image-to-image; when dimensional fidelity matters the geometry source is the 3D model.
+Two modes with the same spec: **preview** (Stable + LCM, composition first) and **final**. The final engine is FLUX klein or Krea 2 Turbo, still to be tested against each other (both WIP, see above); `--final-engine` picks one. Inpaint/outpaint requests ("remove", "change the background") are recognised and reported; with `--mask`, `--mask-box` or `--outpaint` only the marked region is redrawn (see "Masks" below), without one they run as image-to-image. Geometry control stays with the existing ControlNet canny / line drawing and image-to-image; when dimensional fidelity matters the geometry source is the 3D model.
 
 FLUX.2 klein GGUF (`flux-2-klein-4b-Q4_K_M.gguf`, architecture `flux`, 149 tensors): only the transformer is in it, in the BFL native names, not the diffusers ones: `double_blocks.N.{img,txt}_attn.{qkv,proj}.weight`, `{img,txt}_attn.norm.{query,key}_norm.scale`, `{img,txt}_mlp.{0,2}.weight` (5 blocks); `single_blocks.N.{linear1,linear2}.weight` + `norm.{query,key}_norm.scale` (20 blocks); `double_stream_modulation_{img,txt}.lin`, `single_stream_modulation.lin`, `time_in.{in,out}_layer`, `img_in`, `txt_in`, `final_layer.{adaLN_modulation.1,linear}`. Types: F32 (60: the norm scales), Q4_K (50), Q5_K (30), BF16 (9). The engine already has Q4_K/Q5_K dot kernels (`engine/cpu_kernels.c`); BF16 and the 3072-wide shapes need the image path. The text encoder (Qwen3-4B) and the VAE are not in the GGUF: they come from the safetensors in `models/flux2klein/FLUX.2-klein-4B/` (text_encoder bf16, vae) through a converter like `render convert`.
 
@@ -140,11 +140,81 @@ FLUX.2 klein GGUF (`flux-2-klein-4b-Q4_K_M.gguf`, architecture `flux`, 149 tenso
 - **Update 2026-11-24 (branch feat-brief): the `Render` tool exists.** It is in the tool table (`src/tools/render.c`), found by `ToolSearch select:Render`, not in the short prompt declarations and not in any training data, so `katana.no_tool_decl` models are unaffected (a model never trained on it will only use it if told). It runs `katana render generate` with `image`, `request`, `engine` (`stable` default, or `flux`), `out` (default: next to the image, `-render-<engine>.png`) and `brief`, and returns the path written. It blocks for the minutes the render takes. `tools/tooltest/render.sh` (21 checks, fake engine through `KATANA_RENDER_BIN`) covers it; no real render was run. The final curriculum must include Render conversations (`docs/curriculum.md`). The paragraph below is the earlier plan.
 - **Update 2026-11-24 (branch feat-agent-render): the model is told, and writes the brief.** (1) The agent system prompt gets a capability note (about 135 tokens, `src/agent/prompt.c`) only when the render models exist under the models folder (`render/sd15-realistic-vision.gguf` for stable, `flux2klein/gguf/flux-2-klein-4b-Q4_K_M.gguf` for flux); it is outside the `katana.no_tool_decl` / `KATANA_TOOL_DECL=0` switch, so specialised models see it too. It says: load Render with `ToolSearch select:Render`, stable = fast preview, flux = final, write the brief yourself, pass the user's image, tell the user the output path. (2) `brief` is now the briefing TEXT written by the model (several lines, the format `sdbrief.c` parses; the tool description carries an example); a short single-line value is still taken as the path of a briefing file. The text goes to a temporary file that is deleted afterwards. New optional `size` (WxH, multiples of 64) and `steps`. Stable runs with `--lcm` when `sd15-realistic-vision-lcm.gguf` exists. (3) The result is `rendered with <engine>: <path> (<n> bytes)` plus the backend line (`[flux] usado: dit=... vae=...`, or `[stable] usado: unet=<cpu|cuda|vulkan> vae=<...>`, printed by the engine itself); errors start with `error:` and say what to fix. (4) The desktop turns that result into the normal image card under the tool action.
 - **GPU conflict (solved by suspend/resume, branch feat-flux-vram, 2026-11-24).** The agent process holds about 3.5 GB of the 4 GB card, so the image child used to find no free memory and fall to the CPU. Now the Render tool frees the card around the child (`render_gpu_release` / `render_gpu_restore` in `src/tools/render.c`, engine side in `src/engine/gpu_suspend.c`): (1) `pfx_save` writes the conversation context (KV cache and DeltaNet state, the same call the delegate tool uses) to the prefix cache folder; (2) `gpu_suspend` stops the expert loader thread, keeps the expert heat in RAM, runs `kvk_shutdown` (device and instance destroyed, so every buffer and the driver context leave the VRAM), restores every GPU static to its pre-load snapshot (`gpu_pristine_save`, taken right before `gpu_setup`) and clears `Mat.gbuf`; the weights stay in the mmap of the GGUF; (3) the child runs with the whole card; (4) `gpu_resume` runs the same `gpu_setup` as the load and `heat_apply` repopulates the expert slots; `pfx_load` brings the context back (if it cannot, `g_ctx_lost` makes the loop recompute the conversation from the history, as after a delegate). Same process, same conversation. Scope: qwen35moe in the full Vulkan graph (the working model) on Linux; any other mode, no GPU, a failed save or `KATANA_GPU_SUSPEND=0` / `KATANA_RENDER_KEEP_GPU=1` leave everything as before (the child falls to the CPU, with a warning on stderr). The agent runs the tool on its own thread and nothing else touches the card meanwhile. Limits: expert slot contents are rebuilt from the heat (hot experts run on the GPU with slightly different rounding than the CPU, so the very first tokens after a resume can differ in the last bits from before); if the card has no room at resume (another program took it), the engine comes back in hybrid/CPU mode and recomputes the context.
+- **Qwen4 (qwen4exp) is covered by the same suspend/resume (2026-12-27, compiled, not yet run with the real model).** Same `gpu_suspend` / `gpu_resume` code, with three differences. (1) Nothing goes to disk: in this architecture the whole context has a home in RAM (CPU KV cache, DeltaNet state in `m->ssm`, n-gram convolution window, open sums and block keys of the sparse-attention index) and the card only holds copies, so `gpu_ctx_in_ram` tells `render.c` to skip `pfx_save` / `pfx_load` and the snapshot hold; `gpu_suspend` calls `q4_state_home` (closes a pending speculative pass, reads the DeltaNet state and the n-gram ring back). (2) The KV mirror on the card is read into RAM byte for byte before the device is destroyed and written back after `gpu_setup` when the card returns with the same mirror format and enough positions; the rows the card wrote can differ in the last bit from the ones the CPU cache kept, so without this copy the next tokens would not be the same as without the interruption. If the copy would take more than a quarter of the free RAM it is skipped (message on stderr) and the mirror is refilled from the CPU cache, as after a resumed session. The DeltaNet state, the n-gram ring and the index keys go up again by themselves on the first token (`q4g.loc`, `q4g.ploc`, `q4g.ikup` start at zero), the path a batch already uses. (3) `q4g_setup` budgets the card again from what is free at that moment, so if the image child or another program left less memory the layout can change (fewer expert slots, shorter mirror, head on the CPU); if the mandatory part does not fit, generation continues on the CPU with the context intact and the existing regrow probe reloads the agent when the card frees up. With speculative generation on (`KATANA_DRAFT=1`), the pending pass is closed first and `q4s_gpu_forget` (`vk_q4spec.c`) drops the per-position aliases, the own snapshot buffer and the cached xK pipelines, which would otherwise point at the destroyed device; the next pass builds them again.
 - **(earlier plan) Render is not a tool of the lean list yet.** The desktop calls `katana render generate` directly from its image mode (attach an image, pick Stable/FLUX/Krea); the agent (Qwen) is not in that path and does not rewrite the prompt. The engine itself treats the request: lexical analysis, embedding for what the words do not recognise and for priority (`sdspec.c`), then the engine adapter.
 - **A `Render` tool for the agent comes after FLUX is ready.** The specialized agent leaves the tools section out of its prompt because it knows the 12 tools from training (`docs/specialization.md`, "Tools known by training"); a tool created later is unknown to it. Order: (1) now: no tool, desktop direct; (2) when FLUX is stable: a one-line declaration of Render only, found through ToolSearch so the base prompt does not change; (3) at the final curriculum: Render conversations in the training data, then the declaration is dropped like the others.
 - **Update 2026-11-24 (branch feat-brief-verbatim): flow and limits.** The `Render` description and the capability note now say: `brief` is the final prompt in the engine's style and limit (stable: English tags, about 200 words; flux: English prose, about 350 words), any kind of image, `image` optional, over-limit text is REFUSED with `error: the brief has N tokens, the limit for <engine> is L ...` (never cut) and the result reports `brief: N/limit tokens`. Flow: preview with stable, show it, ASK the user if it is approved, call flux (high definition) only after approval; never chain stable and flux in one answer; a direct request for the final or high definition goes straight to flux. The capability note grew from about 135 to about 175 tokens.
 - **Update 2026-11-24 (branch feat-brief-limit-only): over the limit is refused, not cut.** The relevance selector was removed (`src/render/sdsel.c` deleted, 287 lines, with the `--explain-brief` option and the cut report). The engine counts tokens (FLUX: real tokenizer, 504; Stable: CLIP, `chunks*75-4`) and refuses a longer brief with an actionable error. The tool description and the capability note say the limit and that going over is refused, not cut.
 - **The curriculum is not touched by this work.** It is still being built and tested; the final version is generated from zero at the END of the UIOE construction (`docs/plan.md` T5; `tools/curriculum/generate.sh`, trained once, at night). Version names stopped at v7 (2026-11-23); v6 and v7 data were deleted, and the curriculum is now updated in place with no version name. Nothing of render or embedding is in any training data yet.
+
+## Masks: inpaint and outpaint (2026-12-27)
+
+Before, a request to change one part of a picture ran as image to image and changed the whole picture. Now the region is a real mask, in Stable
+Diffusion 1.5 and in FLUX.2 klein, with the ordinary weights (no inpainting checkpoint). Code: `src/render/sdmask.c`, used by `sdgen.c` and `fxgen.c`.
+
+| Option of `katana render generate` (needs `--init`) | `Render` parameter | Meaning |
+|---|---|---|
+| `--mask file` | `mask` | mask image of any size: light is redrawn, dark is kept (a transparent area counts as light) |
+| `--mask-box x,y,w,h` | `region` | rectangle to redraw, in percent of the picture |
+| `--outpaint l,t,r,b` | `expand` | widen the canvas by these percentages of the picture side (0 to 200); the new area is the mask |
+
+How it works, the same in both engines:
+
+1. The pixel mask becomes a mask per latent cell (8x8 pixels in Stable, 16x16 in FLUX): a cell is redrawn if any of its pixels is marked.
+2. After every sampler step the kept cells are set back to the latent of the start image with the noise of that step's level (`sdm_pin`), so the
+   model always sees the true surroundings and only invents inside the mask. Stable Euler: `orig + sigma * noise`; LCM:
+   `sqrt(a) orig + sqrt(1 - a) noise`; FLUX: `(1 - sigma) orig + sigma noise`, where `orig` is the first reference's tokens. The noise is the
+   one drawn for the start latent.
+3. At the end the pixels outside the mask are the pixels of the start image, bit for bit; a soft band (1/64 of the short side, 4 to 24 pixels)
+   outside the mask hides the seam.
+
+Details: inside the mask the default `--strength` of Stable is 1 (redraw from noise); a lower value keeps part of what was there. In FLUX the start
+image is also the reference, as in any `--init` run. For outpaint the start image is placed on a larger canvas whose new area is filled with the
+blurred edge colours (only so the reference has plausible colours nearby), and the mask also covers a band of 1/32 of the short side inside the
+original so the seam is redrawn. The original picture is resampled to the engine size like any start image, so "bit for bit" is against the resized
+start image. `--control` cannot be combined with a mask. `Render` with `region`, `mask` or `expand` always uses the pixels of the picture (`from` or
+`image`) and does not apply the 0.6 default strength.
+
+Checked without any model: `katana render mask selftest` (cells, soft edge, composite, pinning with a fake sampler, outpaint canvas and mask,
+refused formats) and `tools/tooltest/render.sh` (the three parameters reach the engine; errors). **Not run: a real picture.** How well the two
+engines fill a region with the ordinary weights (the distilled 4-step FLUX in particular), and how the outpaint fill behaves as a FLUX reference,
+were not looked at. There is no segmentation: the region comes from the user or the model as a rectangle or a mask file, not from "the sofa".
+
+## Krea 2 Turbo: stage K1 (2026-12-27)
+
+What is on disk (`models/krea2`): the transformer as GGUF Q4_K_S (6.4 GB), the Qwen3-VL text encoder as bf16 safetensors (8.9 GB, vision tower
+included), the VAE (`AutoencoderKLQwenImage`, 508 MB safetensors), the tokenizer and the scheduler config. No float weights of the transformer.
+
+Done: `src/render/krdit.c`, the forward pass of the transformer on the CPU, reusing the FLUX weight products (`fxd_lin`, `fxd_mv`: Q4_K, Q5_K,
+BF16, F16, F32; CPU or Vulkan). Single stream (text tokens first, then image tokens), 28 blocks; attention with fewer key/value heads than query
+heads (48 and 12) and a sigmoid gate on its output; RMS norms with gain `1 + scale`; SwiGLU; timestep modulation shared by all blocks plus a
+per-block offset; the text arrives as 12 encoder layers per token and is fused first (2 blocks over the layers of each token, a weighted sum of the
+layers, 2 blocks over the tokens); RoPE on 3 axes (32 + 48 + 48, theta 1000). Sizes are read from the weight shapes.
+
+- `katana render krea-dit selftest <dir>`: runs a tiny random-weight model and compares 8 states (timestep embedding, modulations, fused text,
+  both input projections, after the first and the last block, output) with a float32 reference written independently in numpy
+  (`tools/krea/tiny_ref.py`); `tools/tooltest/krea.sh` runs both.
+- `katana render krea-dit check <gguf>`: reads only the header and reports whether every tensor the forward pass uses is there with the expected
+  shape and a supported type.
+
+What this does not prove: the tiny reference and the C code come from the same reading of the architecture, so it catches coding errors, not a
+wrong reading. Two points need a reference tensor of the real model: the GELU form (tanh approximation assumed) and the mapping of grouped heads
+(query head `h` uses key/value head `h / 4` assumed). **Nothing was run with the real weights.**
+
+Still missing for `--engine krea`:
+
+1. Text encoder: a converter for the Qwen3-VL text tower (36 layers, hidden 2560, RoPE theta 5,000,000; the vision tower is dropped) and the
+   hidden states of the 12 selected layers (2, 5, ..., 35) with the model's prompt template. `fxconvert_text.c` and `fxtext.c` do this for the
+   Qwen3-4B of FLUX with 3 layers and are the starting point.
+2. VAE: a converter and decoder (encoder for image to image) for `AutoencoderKLQwenImage`: 16 latent channels, causal 3D convolutions used on one
+   frame, per-channel latent mean and standard deviation. The FLUX VAE code (32 channels, 2D) does not read it.
+3. Sampler: flow-matching Euler with the exponential resolution shift of the scheduler config (0.5 to 1.15 between 256 and 6400 tokens), 2x2
+   packing of the 16-channel latent into 64-value tokens, then `generate --engine krea` and image to image.
+4. Reference tensors of the real pipeline in float32. There is none on this machine (no PyTorch, and `/mnt/dados/render-ref` is gone), so no stage
+   can be checked against the real model yet.
+5. Memory and speed: the float32 weight panels of the CPU path would take about 51 GB for 12.8B parameters, so a real run needs the half-float
+   panels (`KATANA_FLUX_WEIGHTS=f16`, about 25 GB) or the GPU path streaming the Q4_K weights as FLUX does; the attention in `krdit.c` is the plain
+   reference version, not the blocked one.
 
 ## The next picture starts from the last one (2026-12-27)
 

@@ -192,4 +192,7 @@ static void index_resolve(const char *path, int mk, IndexLoc *L) { (void)mk; mem
 static int index_retire_below(const char *root) { (void)root; return 0; }
 static int index_init_root(const char *dir, int *info, char *err, size_t ecap) { (void)dir; if (info) *info = 0; (void)err; (void)ecap; return 0; }
 static int index_remove_root(const char *dir) { (void)dir; return 0; }
+static int rt_has_marker(const char *dir) { (void)dir; return 0; }
+static void rt_home_store(const char *root, char *out, size_t cap) { snprintf(out, cap, "%s/.katana/coder/store", root); }
+static void rt_real(const char *path, char *out, size_t cap) { if (!_fullpath(out, path, cap)) snprintf(out, cap, "%s", path); }
 #endif

@@ -43,7 +43,9 @@
  *    o que cada um nao resolve esta no cabecalho de parse2.c (incluido logo depois deste arquivo, usa a mesma CP e as mesmas funcoes cp_*).
  */
 #include <stdint.h>
+#ifndef _WIN32
 #include <dirent.h>
+#endif                      /* no Windows: engine/wincompat.h */
 #include <sys/stat.h>
 
 typedef struct { uint32_t a, b; uint8_t t, fl; } CpTok;

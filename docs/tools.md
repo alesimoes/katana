@@ -32,7 +32,7 @@ Every tool has a test script in `tools/tooltest/` that runs it without a model
 | `worktree.c`, `powershell.c`, `notify.c` | `EnterWorktree`, `ExitWorktree`, `PowerShell`, `PushNotification`, `SendUserFile`, `EndConversation` | 61 |
 | `lsp.c` | `LSP` | 39 |
 | `schedule.c` | `CronCreate`, `CronDelete`, `CronList`, `ScheduleWakeup` | 156 |
-| `render.c` | `Render` (2026-11-24: `katana render generate` for an image and a request; `from` starts from an earlier picture, `docs/render.md`; `tools/tooltest/render.sh` and `imageflow.sh`, fake engine via `KATANA_RENDER_BIN`; not in the prompt declarations) | 21 |
+| `render.c` | `Render` (2026-11-24: `katana render generate` for an image and a request; `from` starts from an earlier picture, `region`/`mask`/`expand` redraw only part of it, `docs/render.md`; `tools/tooltest/render.sh` and `imageflow.sh`, fake engine via `KATANA_RENDER_BIN`; not in the prompt declarations) | 21 |
 
 Measured: the 1251 checks pass; `tools/traintest/run.sh` passes, including a whole-loop run with the tiny test model
 and the mock teacher with this set (Write, Edit, Bash with the working-directory reset, Grep).
@@ -48,6 +48,29 @@ prompt, so it follows the switch.
 The declarations in the prompt are a short form kept in `src/tools/table.c` (`g_ct_short`): the system prompt is
 8.8k characters (19k with the full descriptions).
 `ToolSearch` returns the full description and schema of any tool.
+
+## Algorithms: RunAlgorithm and AlgorithmRef (2026-12-27)
+
+Two tools that are not declared in the prompt; they appear only by name in the "more tools" line. Both are on by default;
+`KATANA_ALGO=0` removes them from the prompt. Test: `tools/tooltest/algo.sh ./katana` (no model).
+
+**`RunAlgorithm(algorithm, input?, file_path?, offset?, limit?)`** (`src/compute/algo_*.c`) runs an algorithm over data
+given by the user, so the model does not have to simulate it: `sort`, `search`, `kth`, `count`, `shortest_path`,
+`topological_sort`, `max_flow`, `mst`, `components`, `knapsack`, `coin_change`, `longest_increasing_subsequence`,
+`interval_scheduling`, `lcs`, `edit_distance`, `find`, `common_substring`, `palindrome`, `word_frequency`, `anagrams`.
+Calling it with only `algorithm` returns the input shape of that algorithm; an unknown name returns the list. Numbers are
+fixed-point decimals (9 places, magnitude up to 1e18): sums of weights and values do not round, and a number that cannot
+be kept exactly is refused. Text positions are in characters. `file_path` takes a JSON object with the same fields, or a
+plain text file (one value per line). Limits: 200000 items, about 3e7 dynamic-programming cells, 5000 nodes for max flow.
+
+**`AlgorithmRef(query, language?)`** (`src/compute/algo_ref.c`) is a catalog of structures and algorithms to consult before
+writing one: complexity, when to use it, when not to, and a reference implementation in C, Python or JavaScript. The data is
+in `data/coder/algo` (`catalog.txt` plus one file per entry in `c/`, `py/`, `js/`; `advanced.txt` is read too when present,
+and `rs/` for Rust). The part of each file after the `--- tests ---` line holds its tests and is not shown. The query is a
+name or a problem, in English or Portuguese; the search also uses the concepts of the pattern base
+(`data/coder/kb/concepts`). `KATANA_ALGO_DIR` overrides the folder.
+
+Not measured: no run with a model, so it is unknown whether the models call these tools from the name alone.
 
 ## Direct calls (N7, 2026-12-03)
 
@@ -274,7 +297,8 @@ an answer (`Operation unsupported`, `not a tty`, `no tty present`, ...) gets the
 ### Read, Write, Edit, NotebookEdit
 `Read(file_path, offset, limit, pages)`: lines prefixed with their number; 2000 lines by default; a `PARTIAL view`
 notice when the range does not fit; notices for an empty file and an offset past the end; a directory and binary
-files are errors with a hint; PDF as text (by `pages` above 10 pages); notebooks as cells. Marks the file as seen.
+files are errors with a hint; PDF, docx, xlsx, pptx and OpenDocument files as numbered text extracted in C (`pages` picks PDF pages or slides);
+notebooks as cells. Marks the file as seen (not for PDF and office files, so they are not overwritten with text).
 `Edit(file_path, edits)`: several changes to one file in one call, applied in order in memory, all or none, written once. `edits` is an
 array of `{old_string, new_string, replace_all}` or plain text blocks (`<<<<<<<`, old, `=======`, new, `>>>>>>>`, each marker
 on its own line, nothing escaped; an empty new part deletes the lines). Up to 64 changes.

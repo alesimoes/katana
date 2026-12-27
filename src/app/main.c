@@ -1043,7 +1043,9 @@ static int run_main(int argc, char **argv) {
     if (argc >= 2 && strcmp(argv[1], "brief") == 0) return brief_cli(argc - 2, argv + 2);
     if (argc >= 2 && strcmp(argv[1], "memory") == 0) return memory_cli(argc - 2, argv + 2);
     if (argc == 2 && strcmp(argv[1], "jsontest") == 0) return jsontest();
+#ifndef _WIN32
     if (argc == 3 && strcmp(argv[1], "placenote") == 0) { static char pn[2400]; printf("%s\n", place_note(argv[2], pn, sizeof pn) ? pn : "(nenhuma pasta citada fora do lugar)"); for (int i = 0; i < g_place_nd; i++) printf("indexaria: %s\n", g_place_dirs[i]); return 0; }
+#endif
     if (argc >= 2 && strcmp(argv[1], "update") == 0) return update_main(argc - 2, argv + 2);
     if (argc == 3 && strcmp(argv[1], "version") == 0 && strcmp(argv[2], "--changes") == 0) { fputs(KATANA_CHANGES, stdout); return 0; }
     if (argc == 2 && (strcmp(argv[1], "version") == 0 || strcmp(argv[1], "--version") == 0)) { printf("katana %s\n", KATANA_BUILD); return 0; }
@@ -1127,6 +1129,7 @@ static int run_main(int argc, char **argv) {
         return 0;
     }
     if (argc == 2 && strcmp(argv[1], "toolrun") == 0) {      /* teste: le linhas "<ferramenta> <json>" da entrada e executa em sequencia, no mesmo processo (sessoes de terminal persistem) */
+        g_grd_say = 1;
         static char res[TOOL_WEB + 512], ln[20000];
         g_web = !(getenv("KATANA_WEB") && strcmp(getenv("KATANA_WEB"), "0") == 0);
         while (fgets(ln, sizeof ln, stdin)) {
@@ -1134,6 +1137,10 @@ static int run_main(int argc, char **argv) {
             if (strncmp(ln, "!cd ", 4) == 0) { if (chdir(ln + 4) == 0) mcpx_cwd_sync(); else printf("cd failed\n----\n"); continue; }      /* teste: troca a pasta como o /cd do agente */
             if (strncmp(ln, "!streamfd ", 10) == 0) { mcp_init(0); const int i = mcp_find(ln + 10); printf("streamfd=%d\n----\n", i >= 0 ? mcpx_stream_fd(&g_mcp[i]) : -2); continue; }      /* teste: descritor do fluxo SSE de um servidor */
             if (strncmp(ln, "!plan ", 6) == 0) { g_plan_mode = strcmp(ln + 6, "off") != 0; continue; }       /* teste: liga/desliga o modo plano */
+            if (strncmp(ln, "!trust ", 7) == 0) {      /* teste (agent/trust.c): o que o laco faz com a marca de contaminacao: new, save ARQ, load ARQ, user TEXTO */
+                const char *a = ln + 7; if (!strncmp(a, "new", 3)) grd_reset(); else if (!strncmp(a, "save ", 5)) grd_save(a + 5); else if (!strncmp(a, "load ", 5)) grd_load(a + 5); else if (!strncmp(a, "user ", 5)) grd_user(a + 5);
+                continue;
+            }
             char *sp = strchr(ln, ' ');
             if (!sp) continue;
             *sp = 0;

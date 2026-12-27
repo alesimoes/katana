@@ -1532,4 +1532,6 @@ done:
 }
 #else
 static void ct_findtool(const char *js, const char *end, char *out, size_t cap) { (void)js; (void)end; snprintf(out, cap, "error: not available on Windows yet"); }
+static int fd_is_test(const char *rel) { (void)rel; return 0; }
+static int fd_qflags(const char *query) { (void)query; return 0; }
 #endif

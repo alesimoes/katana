@@ -10,6 +10,10 @@
 #if defined(__GNUC__) && !defined(_WIN32)
 int ct_tool_info(int i, const char **name, const char **desc, const char **props, const char **req) __attribute__((weak));
 #define TSR_HAVE_TABLE (ct_tool_info != NULL)
+#elif defined(_WIN32)
+/* sem simbolo fraco no Windows: a unidade unica (katana.c) sempre traz table.c */
+int ct_tool_info(int i, const char **name, const char **desc, const char **props, const char **req);
+#define TSR_HAVE_TABLE 1
 #else
 #define ct_tool_info(i, n, d, p, r) 0
 #define TSR_HAVE_TABLE 0

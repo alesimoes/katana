@@ -10,7 +10,9 @@
  * Sem o primeiro argumento de arquivo de casos; com `katana toktest <gguf> <casos.hex> [--chat]` continua o teste dourado
  * contra a referencia externa (tools/tokref). */
 #include <time.h>
+#ifndef _WIN32
 #include <dirent.h>
+#endif                      /* no Windows: engine/wincompat.h */
 
 #define TT_S "\x01"                       /* separador de pedacos nos dourados */
 #define TT_SP "\xc4\xa0"                  /* U+0120: o espaco do mapeamento de bytes do GPT-2 */

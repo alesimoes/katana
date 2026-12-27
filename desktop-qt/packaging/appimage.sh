@@ -13,7 +13,8 @@ mkdir -p "$tools" "$out"
 for u in linuxdeploy/linuxdeploy/releases/download/continuous/linuxdeploy-x86_64.AppImage \
          linuxdeploy/linuxdeploy-plugin-qt/releases/download/continuous/linuxdeploy-plugin-qt-x86_64.AppImage; do
     f="$tools/$(basename "$u")"
-    [ -s "$f" ] || curl -sSL -o "$f" "https://github.com/$u"
+    # -f: pagina de erro nao vira "ferramenta"; .part: download interrompido nao fica valendo
+    [ -s "$f" ] || { curl -fsSL -o "$f.part" "https://github.com/$u" && mv "$f.part" "$f"; }
     chmod +x "$f"
 done
 

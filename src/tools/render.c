@@ -13,6 +13,8 @@ static const char CT_RENDER_DESC[] =
     "`image` (PNG or JPEG) is optional: a view, sketch or photo the picture should follow; leave it out to draw from the text alone. `brief` may also be the path of an existing text file with the prompt. "
     "Follow-up about a picture already made (darker, another style, the same character from the side, the final version): pass `from`=\"last\" or its number and write in `brief` the WHOLE new prompt, "
     "the scene of the previous one with the change in it; engine, size and pictures carry over. Every image keeps its number, prompt, seed, size and file, and no earlier file is overwritten. "
+    "To change only one part of a picture (remove or replace an object, redo an area) pass the picture (`from` or `image`) with `region` or `mask`; to widen the picture pass `expand`: "
+    "only that area is drawn again, following `brief` (describe what should be there), and the rest stays pixel for pixel. "
     "Flow: preview with stable first, show the result and ASK the user whether it is approved; call flux only after the user approves (`from`=\"last\", more steps and a larger size for the final), "
     "never stable then flux in the same answer. If the user asks directly for the final or high definition, go straight to flux. "
     "It takes minutes (stable about 25 s to a few minutes, flux longer): tell the user before calling. Returns the path of the image written and which backend ran; tell the user the path.";
@@ -22,6 +24,9 @@ static const char CT_RENDER_PROPS[] =
     "\"from\": {\"type\": \"string\", \"description\": \"Start from an earlier image: \\\"last\\\", its number, or the path of an image file. Its prompt, size and engine are used for whatever you leave out.\"}, "
     "\"strength\": {\"type\": \"number\", \"description\": \"Only stable with from or image: how much may change, 0.1 (almost the same picture) to 1 (only the prompt and seed of the earlier image, not its pixels: use it for another pose or angle). Default with from: 0.6.\"}, "
     "\"seed\": {\"type\": \"integer\", \"description\": \"Optional. The same seed, prompt and size give the same picture. Default: a new one each time, so repeating a call gives another variation.\"}, "
+    "\"region\": {\"type\": \"string\", \"description\": \"Redraw only this rectangle of the picture: x,y,width,height in percent of the picture (0 to 100), for example 50,0,50,100 for the right half. Needs from or image.\"}, "
+    "\"mask\": {\"type\": \"string\", \"description\": \"Path of a mask image for the picture: white is redrawn, black is kept. Use it instead of region when the user gives a mask file.\"}, "
+    "\"expand\": {\"type\": \"string\", \"description\": \"Widen the picture and draw the new area: left,top,right,bottom in percent of the picture side (0 to 200), for example 25,0,25,0 for a wider picture. Needs from or image.\"}, "
     "\"engine\": {\"type\": \"string\", \"description\": \"stable (fast preview, default) or flux (final quality).\"}, "
     "\"out\": {\"type\": \"string\", \"description\": \"Path of the PNG to write (default: next to the image, with -render-<engine> in the name; numbered if it exists).\"}, "
     "\"brief\": {\"type\": \"string\", \"description\": \"The final prompt you wrote, in the engine's style and within its limit (see the tool description), or the path of a file with it.\"}, "
@@ -59,8 +64,10 @@ static int render_have(int flux) {
 
 /* A VRAM do agente para o subprocesso de imagem: o agente grava o contexto (KV + estado do DeltaNet, pfx_save como o delegate),
  * solta a placa (gpu_suspend), e depois do subprocesso a recompoe e le o contexto de volta. Qualquer falha antes de soltar: segue
- * como antes (a imagem na CPU, com aviso). Se o contexto nao voltar, g_ctx_lost manda o laco recalcular a conversa. */
-typedef struct { int on, saved, pos, ngl, esz, backend; uint64_t key; double t_susp; } RenderGpu;
+ * como antes (a imagem na CPU, com aviso). Se o contexto nao voltar, g_ctx_lost manda o laco recalcular a conversa.
+ * Modelo cujo contexto tem casa na RAM (gpu_ctx_in_ram: qwen4exp): nada vai ao disco, o gpu_suspend traz o estado da placa
+ * para a RAM e o contexto vale na volta, com a placa recomposta ou nao. */
+typedef struct { int on, saved, ram, pos, ngl, esz, backend; uint64_t key; double t_susp; } RenderGpu;
 static void render_gpu_release(RenderGpu *r) {
     memset(r, 0, sizeof *r);
     Model *m = g_agent_m;
@@ -69,20 +76,25 @@ static void render_gpu_release(RenderGpu *r) {
     if (!gpu_suspendable(m)) { if (gpu.vk) fprintf(stderr, "[render: a GPU do agente nao pode ser solta neste modo; a imagem pode cair na CPU]\n"); return; }
     const double t0 = now_sec();
     r->pos = g_agent_pos;
-    if (r->pos > 0 && pfx_geom(m, &r->ngl, &r->esz, &r->backend)) {
+    r->ram = gpu_ctx_in_ram(m);
+    if (!r->ram && r->pos > 0 && pfx_geom(m, &r->ngl, &r->esz, &r->backend)) {
         r->key = 0x5245444552000000ULL ^ ((uint64_t)getpid() << 20) ^ (uint64_t)r->pos;
         r->saved = pfx_save(m, r->key, r->pos, r->ngl, r->esz, r->backend);
     }
-    snap_hold();
-    if (!gpu_suspend(m)) { snap_release(1, r->pos); if (r->saved) { char p[1000]; pfx_path(p, sizeof p, r->key, 0); remove(p); } r->saved = 0; fprintf(stderr, "[render: nao consegui soltar a GPU do agente; a imagem pode cair na CPU]\n"); return; }
+    if (!r->ram) snap_hold();
+    if (!gpu_suspend(m)) { if (!r->ram) snap_release(1, r->pos); if (r->saved) { char p[1000]; pfx_path(p, sizeof p, r->key, 0); remove(p); } r->saved = 0; fprintf(stderr, "[render: nao consegui soltar a GPU do agente; a imagem pode cair na CPU]\n"); return; }
     r->on = 1; r->t_susp = now_sec() - t0;
-    fprintf(stderr, "[render: GPU do agente liberada em %.1f s (contexto de %d tokens %s)]\n", r->t_susp, r->pos, r->saved ? "guardado" : "sera recalculado");
+    fprintf(stderr, "[render: GPU do agente liberada em %.1f s (contexto de %d tokens %s)]\n", r->t_susp, r->pos, r->ram ? "mantido na RAM" : r->saved ? "guardado" : "sera recalculado");
 }
 static void render_gpu_restore(RenderGpu *r) {
     if (!r->on) return;
     Model *m = g_agent_m;
     const double t0 = now_sec();
     const int gok = gpu_resume(m);
+    if (r->ram) {       /* o contexto nunca saiu da RAM: nada a ler de volta, nada a recalcular */
+        fprintf(stderr, "[render: GPU do agente %s em %.1f s; contexto mantido na RAM]\n", gok ? "recomposta" : "NAO voltou (geracao na CPU ate a placa liberar)", now_sec() - t0);
+        return;
+    }
     int back = 0;
     if (r->saved) {
         int ngl, esz, backend;
@@ -94,9 +106,12 @@ static void render_gpu_restore(RenderGpu *r) {
     fprintf(stderr, "[render: GPU do agente %s em %.1f s; contexto %s]\n", gok ? "recomposta" : "NAO voltou ao grafo completo (modo hibrido)", now_sec() - t0, back ? "carregado de volta" : "sera recalculado");
 }
 
+#ifndef _WIN32
 static void ct_render(const char *js, const char *end, char *out, size_t cap) {
     char *req = ct_str(js, end, "request"), *img = ct_str(js, end, "image"), *eng = ct_str(js, end, "engine"), *dst = ct_str(js, end, "out"), *brf = ct_str(js, end, "brief"), *siz = ct_str(js, end, "size");
     char *frm = ct_str(js, end, "from"), *str = ct_str(js, end, "strength"), *text = NULL; long long seed = ct_int(js, end, "seed", -1);
+    char *msk = ct_str(js, end, "mask"), *reg = ct_str(js, end, "region"), *exp = ct_str(js, end, "expand");      /* edicao localizada: so a regiao e refeita (render/sdmask.c) */
+    const int edit = (msk && msk[0]) || (reg && reg[0]) || (exp && exp[0]);
     ImgRec base; memset(&base, 0, sizeof base); int kin = 0, pixels = 0;      /* base: a imagem de que esta parte; pixels: ela entra como referencia; kin: deduzida, sem `from` */
     double strength = str ? atof(str) : 0;
     char *res = NULL, tmpb[64] = ""; long long stp = ct_int(js, end, "steps", 0);
@@ -112,6 +127,12 @@ static void ct_render(const char *js, const char *end, char *out, size_t cap) {
     if (stp && (stp < 1 || stp > (!strcmp(eng, "flux") ? 8 : 200))) { snprintf(out, cap, "error: steps must be 1 to %d for %s", !strcmp(eng, "flux") ? 8 : 200, eng); goto done; }
     if (str && str[0] && (strength <= 0 || strength > 1)) { snprintf(out, cap, "error: strength must be above 0 and at most 1"); goto done; }
     if (img && img[0] && access(img, R_OK) != 0) { snprintf(out, cap, "error: cannot read the image %.300s", img); goto done; }
+    if (((msk && msk[0]) != 0) + ((reg && reg[0]) != 0) + ((exp && exp[0]) != 0) > 1) { snprintf(out, cap, "error: give only one of region, mask and expand"); goto done; }
+    if (msk && msk[0] && access(msk, R_OK) != 0) { snprintf(out, cap, "error: cannot read the mask %.300s", msk); goto done; }
+    if ((reg && reg[0]) || (exp && exp[0])) {      /* quatro numeros separados por virgula; o motor confere os limites */
+        const char *v = reg && reg[0] ? reg : exp; double a, b, c, d; char x;
+        if (sscanf(v, "%lf , %lf , %lf , %lf %c", &a, &b, &c, &d, &x) != 4) { snprintf(out, cap, "error: %s must be four numbers in percent separated by commas, for example %s", reg && reg[0] ? "region" : "expand", reg && reg[0] ? "50,0,50,100 (x,y,width,height)" : "25,0,25,0 (left,top,right,bottom)"); goto done; }
+    }
     /* brief: texto de varias linhas (ou longo) vai para um arquivo temporario; senao e o caminho de um arquivo existente */
     const int is_file = brf && brf[0] && !strchr(brf, '\n') && strlen(brf) <= 240 && access(brf, R_OK) == 0;
     if (brf && brf[0]) text = is_file ? render_read(brf) : strdup(brf);
@@ -132,11 +153,12 @@ static void ct_render(const char *js, const char *end, char *out, size_t cap) {
         }
         const int same = text && !strcmp(text, base.prompt) && !(req && req[0]), have = access(base.path, R_OK) == 0;
         /* deduzida: so o flux depois de uma previa (a versao final) usa os pixels; pedido explicito: usa, menos com strength 1 (outra pose, so a receita) */
-        pixels = have && !(img && img[0]) && (kin ? !strcmp(eng, "flux") && strcmp(base.engine, "flux") : !strcmp(eng, "flux") || strength < 1);
-        if (pixels) { free(img); img = strdup(base.path); if (!strcmp(eng, "stable") && strength <= 0) strength = 0.6; }
+        pixels = have && !(img && img[0]) && (edit ? 1 : kin ? !strcmp(eng, "flux") && strcmp(base.engine, "flux") : !strcmp(eng, "flux") || strength < 1);
+        if (pixels) { free(img); img = strdup(base.path); if (!strcmp(eng, "stable") && strength <= 0 && !edit) strength = 0.6; }
         else if (seed < 0 && !same && base.seed > 0) seed = base.seed;      /* so o que o texto muda deve mudar; texto igual: outra variacao */
         if ((!siz || !siz[0]) && base.w > 0 && base.h > 0) { free(siz); siz = xalloc(40, 1); snprintf(siz, 40, "%dx%d", render_r64(base.w), render_r64(base.h)); }
     }
+    if (edit && !(img && img[0])) { snprintf(out, cap, "error: region, mask and expand change a picture that exists: pass it with from (\"last\" or its number) or image"); goto done; }
     if (seed < 0) seed = img_new_seed();
     if (brf && brf[0]) {
         if (strchr(brf, '\n') || strlen(brf) > 240 || access(brf, R_OK) != 0) {      /* texto (uma linha ou varias) ou caminho de arquivo que existe */
@@ -163,10 +185,15 @@ static void ct_render(const char *js, const char *end, char *out, size_t cap) {
     {
         const char *bin = getenv("KATANA_RENDER_BIN"); char self[1100];
         if (!bin || !bin[0]) { const ssize_t n = readlink("/proc/self/exe", self, sizeof self - 1); if (n <= 0) { snprintf(out, cap, "error: cannot find the katana executable"); goto done; } self[n] = 0; bin = self; }
-        char qb[1200], qi[1200], qo[1200], qf[1200], qr[6200], cmd[10600];
+        char qb[1200], qi[1200], qo[1200], qf[1200], qr[6200], qm[1200], cmd[12000];
         if (!shq(bin, qb, sizeof qb) || !shq(target, qo, sizeof qo)) { snprintf(out, cap, "error: path too long"); goto done; }
         int n = snprintf(cmd, sizeof cmd, "%s render generate --seed %lld --engine %s", qb, seed, eng);
         if (img && img[0]) { if (!shq(img, qi, sizeof qi)) { snprintf(out, cap, "error: path too long"); goto done; } n += snprintf(cmd + n, sizeof cmd - (size_t)n, " --init %s", qi); }
+        if (edit) {
+            const char *v = msk && msk[0] ? msk : reg && reg[0] ? reg : exp;
+            if (strlen(v) > 300 || !shq(v, qm, sizeof qm)) { snprintf(out, cap, "error: path too long"); goto done; }
+            n += snprintf(cmd + n, sizeof cmd - (size_t)n, " %s %s", msk && msk[0] ? "--mask" : reg && reg[0] ? "--mask-box" : "--outpaint", qm);
+        }
         if (brf && brf[0]) { if (!shq(tmpb[0] ? tmpb : brf, qf, sizeof qf)) { snprintf(out, cap, "error: path too long"); goto done; } n += snprintf(cmd + n, sizeof cmd - (size_t)n, " --brief %s", qf); }
         if (req && req[0]) { if (!shq(req, qr, sizeof qr)) { snprintf(out, cap, "error: request too long"); goto done; } n += snprintf(cmd + n, sizeof cmd - (size_t)n, " --nl %s", qr); }
         if (siz && siz[0]) { char sz[40]; snprintf(sz, sizeof sz, "%s", siz); for (char *c = sz; *c; c++) if (*c == 'X') *c = 'x'; n += snprintf(cmd + n, sizeof cmd - (size_t)n, " --size %s", sz); }
@@ -220,7 +247,9 @@ static void ct_render(const char *js, const char *end, char *out, size_t cap) {
             img_put(&nr);
             char how[200] = "", pt[720], sz[40] = "";
             if (nr.w > 0 && nr.h > 0) snprintf(sz, sizeof sz, "%dx%d, ", nr.w, nr.h);
-            if (base.id && pixels) snprintf(how, sizeof how, ", changed from image #%d", base.id);
+            if (edit && base.id) snprintf(how, sizeof how, ", image #%d with %s", base.id, exp && exp[0] ? "the canvas widened; the original part is kept as it was" : "only the marked area drawn again; the rest is kept as it was");
+            else if (edit) snprintf(how, sizeof how, ", %s", exp && exp[0] ? "the canvas widened; the original part is kept as it was" : "only the marked area drawn again; the rest is kept as it was");
+            else if (base.id && pixels) snprintf(how, sizeof how, ", changed from image #%d", base.id);
             else if (base.id) snprintf(how, sizeof how, ", another version of image #%d (its prompt and size; its pixels were not used)", base.id);
             fc_cut(pt, sizeof pt, nr.prompt);
             snprintf(out, cap, "rendered with %s: %s (%lld bytes)%s\n%s\nimage #%d%s: %sseed %lld, %d steps\nprompt used: %s%s\n"
@@ -231,5 +260,9 @@ static void ct_render(const char *js, const char *end, char *out, size_t cap) {
     }
 done:
     if (tmpb[0]) unlink(tmpb);
-    free(req); free(img); free(eng); free(dst); free(brf); free(siz); free(res); free(frm); free(str); free(text);
+    free(req); free(img); free(eng); free(dst); free(brf); free(siz); free(res); free(frm); free(str); free(text); free(msk); free(reg); free(exp);
 }
+#else
+/* a chamada do subprocesso usa /proc/self/exe, sh e /tmp: ainda nao portada */
+static void ct_render(const char *js, const char *end, char *out, size_t cap) { (void)js; (void)end; snprintf(out, cap, "error: not available on Windows yet"); }
+#endif

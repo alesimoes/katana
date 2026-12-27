@@ -440,6 +440,8 @@ static int fxv_main(int argc, char **argv);                      /* render/fxvae
 static int fxd_main(int argc, char **argv);                      /* render/fxdit.c */
 static int fxg_main(int argc, char **argv);                      /* render/fxgen.c */
 static int sdl_main(int argc, char **argv);                      /* render/sdlogo.c */
+static int sdm_main(int argc, char **argv);                      /* render/sdmask.c */
+static int krd_main(int argc, char **argv);                      /* render/krdit.c */
 static int fxr_main(int argc, char **argv);                      /* render/fxtrain.c */
 static int render_main(int argc, char **argv) {
     g_cv_skip_int = 1;      /* position_ids do CLIP e outros tensores de inteiros: nao entram */
@@ -455,6 +457,8 @@ static int render_main(int argc, char **argv) {
     if (argc >= 1 && !strcmp(argv[0], "flux-train")) return fxr_main(argc - 1, argv + 1);
     if (argc >= 1 && !strcmp(argv[0], "spec")) return sds_main(argc - 1, argv + 1);
     if (argc >= 1 && !strcmp(argv[0], "logo")) return sdl_main(argc - 1, argv + 1);
+    if (argc >= 1 && !strcmp(argv[0], "mask")) return sdm_main(argc - 1, argv + 1);
+    if (argc >= 1 && !strcmp(argv[0], "krea-dit")) return krd_main(argc - 1, argv + 1);
     if (argc >= 1 && !strcmp(argv[0], "flux-vae")) return fxv_main(argc - 1, argv + 1);
     if (argc >= 4 && !strcmp(argv[0], "convert")) {
         for (int i = 4; i < argc; i++) {

@@ -200,7 +200,7 @@ static void uioe_orchestrate(UioeCtx *cx, const UioeAsk *a, const UioeClass *k, 
     rc_state(rc, "P0 UNDERSTAND  kind %s (R%d), %s, retrieve %d (C%d), route confidence %d, gate before: %s", g_uioe_kindname[k->kind], k->rule_kind, g_uioe_domname[k->domain[0]], k->retrieve, k->rule_retrieve, rt->confidence, rt->rule ? rt->decision_note : "passes G1 to G3");
     if (rt->rule && rt->rule <= 3) { rc->decision = rt->decision; rc->rule = rt->rule; snprintf(rc->decision_note, sizeof rc->decision_note, "%s", rt->decision_note); rc->ran = 0; rc_state(rc, "P8 EMIT        no retrieval: %s", rt->decision_note); return; }
     UioeOrch *o = (UioeOrch *)calloc(1, sizeof *o); if (!o) return;
-    o->cx = cx; o->rc = rc; o->g = keepg; o->a = a; o->k = k; o->rt = rt; o->st = "P1"; o->qflags = fd_qflags(a->text);
+    o->cx = cx; o->rc = rc; o->g = keepg; o->a = a; o->k = k; o->rt = rt; o->st = "P1"; o->qflags = fd_qflags(a->text); uioe_pin(rc, rt);
     uioe_breaker_begin(cx->s);
     /* P1 SCOPE */
     if (k->kind == UI_HISTORY) { cx->has_store = 0; cx->idx_mode = rc->idx_mode = 0; rc->ms_index = 0; snprintf(rc->scope, sizeof rc->scope, "the owner's saved memory only: no code index and no files were consulted"); }      /* U8: pergunta de historico nao toca o indice */

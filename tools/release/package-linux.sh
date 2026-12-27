@@ -1,6 +1,6 @@
 #!/bin/sh
 # Compila o katana no Linux e gera dist/katana-linux-x86_64.tar.gz (nada e enviado a lugar nenhum).
-# Conteudo: katana, README.md, LICENSE (se existir) e data/coder/kb (o binario procura em data/coder/kb ao lado do executavel).
+# Conteudo: katana, README.md, LICENSE (se existir), data/coder/kb e data/coder/algo (o binario procura em data/coder/kb ao lado do executavel).
 # Os shaders Vulkan, a pagina web e os kernels CUDA (PTX) ja vao dentro do binario; as bibliotecas de GPU
 # (Vulkan, CUDA, OpenCL) sao carregadas em tempo de execucao com dlopen, so se existirem na maquina.
 # O aplicativo desktop (desktop-qt) fica de fora.
@@ -22,6 +22,7 @@ cp README.md "dist/$NOME/README.md"
 [ -f LICENSE ] && cp LICENSE "dist/$NOME/LICENSE"
 [ -f LICENSE.md ] && cp LICENSE.md "dist/$NOME/LICENSE.md"
 cp -R data/coder/kb "dist/$NOME/data/coder/kb"
+cp -R data/coder/algo "dist/$NOME/data/coder/algo"
 
 tar -C dist -czf "dist/$NOME.tar.gz" "$NOME"
 rm -rf "dist/$NOME"

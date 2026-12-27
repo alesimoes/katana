@@ -207,4 +207,19 @@ static int index_bash_may_change(const char *cmd) { (void)cmd; return 1; }
 static int index_due(const char *root) { (void)root; return 1; }
 static void index_validated(const char *root) { (void)root; }
 static void index_stats_line(char *o, size_t cap) { snprintf(o, cap, "index: not available on this platform"); }
+/* o resto do modulo (chamado por search.c, symquery.c e uioe/orch.c): sem indice mantido nem visoes guardadas */
+typedef struct { int created, walked, busy, partial; double ms, waited_ms; } IndexRes;
+typedef struct { void (*destroy)(void *view); } IdxCache;
+static struct { int walks, skips, touches, view_open, view_hit, kb_load, kb_hit; } g_idx_n;
+static int index_ensure(const char *root, int level, const char *prefix, int budget_ms, IndexRes *res) {
+    (void)root; (void)level; (void)prefix; (void)budget_ms;
+    if (res) memset(res, 0, sizeof *res);
+    return -1;
+}
+static int index_force_update(const char *root) { (void)root; return -1; }
+static void index_note_changed(const char *root) { (void)root; }
+static void idx_view_key(const char *proj, char *key, size_t cap) { snprintf(key, cap, "%s", proj); }
+static void *idx_cache_get(IdxCache *c, const char *dir) { (void)c; (void)dir; return NULL; }
+static int idx_cache_put(IdxCache *c, const char *dir, void *view, StoreReader *rd) { (void)c; (void)dir; (void)view; (void)rd; return 0; }
+static void idx_cache_release(IdxCache *c, void *view) { (void)c; (void)view; }
 #endif

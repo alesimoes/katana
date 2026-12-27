@@ -22,9 +22,9 @@
 #include "engine/vk_qnspec.c"          /* qwen35moe: passada de K posicoes */
 #include "engine/vk_gemma4.c"          /* gemma4 em Vulkan (hibrido) */
 #include "engine/vk_qwen35d.c"         /* qwen35 denso no modo hibrido: prompt em lote com os produtos na GPU */
-#include "engine/gpu_suspend.c"         /* gpu_suspend/gpu_resume: solta a VRAM do qwen35moe e a recompoe (Render do agente) */
 #include "engine/mm_n.c"               /* produtos em lote na CPU (mm_n) e seus nucleos: Q4_K/Q5_K/Q6_K, poucos bits, BF16 */
 #include "engine/qwen4exp.c"           /* qwen4exp na CPU: 4 ramos residuais, atencao esparsa, n-gramas no disco */
+#include "engine/gpu_suspend.c"        /* gpu_suspend/gpu_resume: solta a VRAM do qwen35moe ou do qwen4exp e a recompoe (Render do agente) */
 #include "engine/sampler.c"            /* amostrador: min-p, penalidades, typical-p, mirostat v2, DRY, logit_bias, seed (katana samplertest) */
 #include "engine/forward.c"            /* camadas na CPU em lote, forward, amostragem, decodificacao especulativa, generate */
 #include "engine/granite.c"            /* granitehybrid: Mamba-2 (SSD) intercalado com atencao, MoE em toda camada */
@@ -43,6 +43,7 @@
 /* visao: imagens na conversa (docs/vision.md) */
 #include "vision/tensor.c"             /* algebra float32 na CPU: produto em blocos, norma, GELU, atencao (sem nada de imagem) */
 #include "vision/png.c"                /* limites, inflate, PNG e BMP */
+#include "agent/doctext.c"             /* texto de PDF e de arquivos de escritorio (docx, xlsx, pptx, odt), sem biblioteca */
 #include "vision/jpeg.c"               /* JPEG sequencial e progressivo; escolha do formato */
 #include "vision/resize.c"             /* tamanho pela regra de referencia, bicubico, recortes */
 #include "vision/vit.c"                /* projetor (GGUF) e codificador de imagem */
@@ -69,6 +70,7 @@
 #include "agent/locate.c"              /* navegacao no computador: caminho citado que nao existe, nota de lugar */
 #include "agent/ask.c"                 /* interacao com o usuario: pergunta com opcoes (AskUserQuestion) */
 #include "agent/planmode.c"            /* modo plano: so leitura ate o usuario aprovar (/plan, /go) */
+#include "agent/trust.c"               /* classes de confianca, sessao contaminada, saida de dados locais recusada (docs/security.md) */
 #include "agent/dispatch.c"            /* despacho das ferramentas e leitura das chamadas em XML */
 #include "agent/fmt_glm.c"             /* chamada de ferramenta no formato do GLM */
 #include "agent/fmt_gemma4.c"          /* ferramentas no formato nativo do Gemma 4 */
@@ -111,6 +113,10 @@
 #include "tools/messages.c"              /* SendMessage, ListAgents, SubagentHandback */
 #include "tools/workflow.c"              /* Workflow */
 #include "tools/render.c"                /* Render: katana render generate como ferramenta do agente */
+#include "compute/algo_data.c"         /* RunAlgorithm: numeros exatos e leitura da entrada */
+#include "compute/algo_seq.c"          /* ordenacao, busca, programacao dinamica, texto */
+#include "compute/algo_graph.c"        /* grafos */
+#include "compute/algo_run.c"          /* ferramenta RunAlgorithm */
 #include "tools/table.c"               /* tabela, despacho e katana tool */
 #include "agent/brief.c"               /* formato brief do KATANA.md: lint, never/ask impostos, nota de fim de pedido */
 #include "agent/docsel.c"              /* o motor escolhe, nos .md do projeto, os trechos que importam para o pedido */
@@ -129,6 +135,7 @@
 #include "coder/parse2.c"             /* coder: linguagens e formatos acrescentados (C#, Swift, PHP, Dart, Scala, Lisp, SQL, configuracao...) */
 #include "coder/keys.c"              /* coder: chaves de texto (ligacoes por texto igual: eventos, rotas, ambiente, mensagens) */
 #include "coder/kb.c"                /* base de conhecimento de padroes (katana coder kb) */
+#include "compute/algo_ref.c"          /* ferramenta AlgorithmRef: catalogo em data/coder/algo, sobre a base de padroes */
 #include "coder/text.c"              /* coder: tokenizador e normalizador morfologico pt/en */
 #include "agent/memory.c"            /* memoria: remember, katana memory (usa o tokenizador) */
 #include "coder/symindex.c"          /* coder: indice de simbolos e referencias (secoes 0x200) */
@@ -178,6 +185,7 @@
 #include "uioe/conn_web.c"             /* UIOE: o conector web.search sobre o roteador de fontes (agent/websrc.c) */
 #include "uioe/conn_memory.c"          /* UIOE U8: o conector memory.recall (a memoria do dono como evidencia datada) */
 #include "uioe/conn_code.c"           /* UIOE U3: conectores de codigo (API estruturada do coder) */
+#include "uioe/pin.c"                  /* UIOE: a rota fixada antes de ler conteudo (docs/security.md) */
 #include "uioe/budget.c"               /* UIOE U3: prazos, disjuntor, uma chamada de conector */
 #include "uioe/pipes.c"                /* UIOE U3: pipelines por tipo de tarefa */
 #include "uioe/orch.c"                 /* UIOE U3: maquina de estados, porta G4 a G6 */
@@ -227,7 +235,11 @@ static const char KATANA_CHANGES[] = "";
 #include "app/forge.c"                 /* katana codebench forge: tarefas novas por mutacao e reescrita das existentes */
 #include "app/update.c"                /* katana update: compila, confere e troca o programa instalado */
 #include "app/specialize.c"            /* katana specialize: versoes especialistas (teacher, tools, code) de ponta a ponta */
+#ifndef _WIN32
 #include "app/curriculum.c"            /* katana curriculum: as convencoes (KATANA.md, skills, MCP) viram dados de treino */
+#else                                  /* os geradores de cenario usam fork, bash e links: so Linux */
+static int curriculum_main(int argc, char **argv) { (void)argc; (void)argv; fprintf(stderr, "katana curriculum: ainda nao disponivel no Windows\n"); return 1; }
+#endif
 #include "app/catalog.c"               /* maquina, catalogo de modelos e download (hw, catalog, pull) */
 #include "app/launch.c"                /* katana sem subcomando: console na pasta atual, headless (-p), install, adopt */
 #include "app/deeptest.c"              /* katana selftest --deep: caminhos, estado, contexto longo, precisao */
@@ -243,6 +255,7 @@ static const char KATANA_CHANGES[] = "";
 #include "render/sdclip.c"              /* render: tokenizador e codificador de texto CLIP */
 #include "render/sdunet.c"              /* render: UNet e ControlNet (CPU) */
 #include "render/sdvae.c"               /* render: VAE, codificador e decodificador (CPU) */
+#include "render/sdmask.c"              /* render: mascara de inpaint e tela de outpaint (katana render mask) */
 #include "render/sdgen.c"               /* render: amostrador, PNG, bordas e o comando katana render generate */
 #include "render/sdbrief.c"             /* render: o briefing e o prompt, sem reescrita nem corte; conta tokens e recusa o que passa do limite (katana render brief) */
 #include "render/sdlogo.c"               /* render: logo (PNG com alfa) composto no render gerado (katana render logo) */
@@ -258,6 +271,7 @@ static const char KATANA_CHANGES[] = "";
 #include "render/fxvaegpu.c"        /* render: VAE do FLUX.2 na GPU (Vulkan): convolucao, GroupNorm */
 #include "render/fxvae.c"                /* render: VAE do FLUX.2 klein na CPU (katana render flux-vae selftest) */
 #include "render/fxdit.c"              /* render: transformador do FLUX.2 klein (katana render flux-dit) */
+#include "render/krdit.c"              /* render: transformador do Krea 2 Turbo, ida na CPU (katana render krea-dit) */
 #include "render/fxlora.c"             /* render: adaptadores LoRA do transformador do FLUX.2 klein (.fxlora) */
 #include "render/fxback.c"             /* render: volta (gradientes) das pecas do transformador, para o treino de LoRA */
 #include "render/fxblocks.c"           /* render: ida guardada e volta dos blocos do FLUX.2 klein, passo de treino */

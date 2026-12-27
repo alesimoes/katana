@@ -62,6 +62,8 @@ static const CtTool g_ct[] = {
     {"SubagentHandback", ct_subagenthandback, 1, CT_SUBAGENTHANDBACK_DESC, CT_SUBAGENTHANDBACK_PROPS, CT_SUBAGENTHANDBACK_REQ},
     {"Workflow", ct_workflow, 0, CT_WORKFLOW_DESC, CT_WORKFLOW_PROPS, CT_WORKFLOW_REQ},
     {"Render", ct_render, 0, CT_RENDER_DESC, CT_RENDER_PROPS, CT_RENDER_REQ},
+    {"RunAlgorithm", ct_runalgorithm, 1, CT_RUNALGO_DESC, CT_RUNALGO_PROPS, CT_RUNALGO_REQ},
+    {"AlgorithmRef", ct_algorithmref, 1, CT_ALGOREF_DESC, CT_ALGOREF_PROPS, CT_ALGOREF_REQ},
 };
 #define CT_N ((int)(sizeof g_ct / sizeof g_ct[0]))
 
@@ -149,6 +151,7 @@ static size_t ct_args_error(char *out, size_t cap, const CtTool *t, const char *
 /* nomes alternativos que a propria ferramenta le alem do esquema (o modelo os escreve; ela os traduz): nao sao "desconhecidos" */
 static const char *const g_ct_alias[][2] = {
     { "Grep", "|include|case_insensitive|ignore_case|regex|fixed_strings|" },
+    { "RunAlgorithm", "|values|records|by|desc|unique|target|k|largest|edges|nodes|directed|from|to|source|sink|items|capacity|unbounded|coins|amount|intervals|allow_equal|a|b|text|pattern|words|" },
 };
 static int ct_alias_ok(const char *tool, const char *k, size_t kl) {
     char q[64]; if (kl + 3 > sizeof q) return 0;
@@ -240,7 +243,7 @@ static int ct_ready(const CtTool *t) { return t && !strstr(t->desc, "(not implem
 /* declaracao de uma ferramenta, numa linha, no formato do bloco <tools> do prompt; 0 se nao existe ou nao esta pronta */
 static size_t ct_decl(char *out, size_t cap, const char *name) {
     const CtTool *t = ct_lookup(name);
-    if (!ct_ready(t) || cap < 64 || !launch_tool_allowed(name) || mr_hidden(name)) return 0;
+    if (!ct_ready(t) || cap < 64 || !launch_tool_allowed(name) || mr_hidden(name) || al_off(name)) return 0;
     for (size_t i = 0; i < sizeof g_ct_short / sizeof g_ct_short[0]; i++) if (strcmp(g_ct_short[i][0], name) == 0) {
         Buf sd = {0};      /* a descricao curta tem aspas (Read: pages ("1-5"); Edit: insert_after ""): sem escape o JSON saia invalido */
         js_escape(&sd, g_ct_short[i][1], strlen(g_ct_short[i][1]));
@@ -265,7 +268,7 @@ static size_t ct_names(char *out, size_t cap, const char *const *skip) {
         if (!ct_ready(&g_ct[i])) continue;
         int s = 0;
         for (int k = 0; skip && skip[k]; k++) if (strcmp(skip[k], g_ct[i].name) == 0) s = 1;
-        if (s || !launch_tool_allowed(g_ct[i].name) || mr_hidden(g_ct[i].name) || o + strlen(g_ct[i].name) + 3 >= cap) continue;
+        if (s || !launch_tool_allowed(g_ct[i].name) || mr_hidden(g_ct[i].name) || al_off(g_ct[i].name) || o + strlen(g_ct[i].name) + 3 >= cap) continue;
         o += (size_t)snprintf(out + o, cap - o, "%s%s", o ? ", " : "", g_ct[i].name);
     }
     return o;
@@ -277,7 +280,7 @@ static size_t ct_sigs(char *out, size_t cap, const char *const *skip) {
         if (!ct_ready(&g_ct[i])) continue;
         int s = 0;
         for (int k = 0; skip && skip[k]; k++) if (strcmp(skip[k], g_ct[i].name) == 0) s = 1;
-        if (s || !launch_tool_allowed(g_ct[i].name) || mr_hidden(g_ct[i].name)) continue;
+        if (s || !launch_tool_allowed(g_ct[i].name) || mr_hidden(g_ct[i].name) || al_off(g_ct[i].name)) continue;
         char sg[300]; const size_t l = ct_sig(sg, sizeof sg, &g_ct[i], 0);
         if (o + l + 3 >= cap) break;
         o += (size_t)snprintf(out + o, cap - o, "%s%s", o ? ", " : "", sg);

@@ -533,6 +533,7 @@ static int rz_open(const char *sess_path, int adopt) {
 }
 /* a sessao foi apagada (sess_purge): o estado dela vai junto */
 static void rz_remove_files(const char *sess_path) {
+    grd_remove(sess_path);
     char p[1100], q[1130]; rz_path(sess_path, p, sizeof p);
     if (!p[0]) return;
     remove(p); snprintf(q, sizeof q, "%s.lock", p); remove(q); snprintf(q, sizeof q, "%s.bad", p); remove(q); snprintf(q, sizeof q, "%s.tmp", p); remove(q);
