@@ -5,6 +5,16 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-27, reload after a full-CPU fall, run with the real Qwen4)
+
+`fix/regrow-cpu-fallback` merged. Agent with the UI protocol, a session file, `KATANA_VRAM_AVAIL_MB=134` (card
+reported full at load) and two short turns, RTX 3050, one run each:
+- before (`12a5ede`): both turns on the CPU (4.1 and 4.2 tok/s), never reloads;
+- fix: turn 1 on the CPU (4.0 tok/s), then `3604 MB` seen free, reload in about 14 s (2952 tokens recomputed),
+  turn 2 on the card at 34.5 tok/s, conversation kept.
+The reload needs a session file (`/session`, which the desktop sends). Not run: a card where the model really never
+fits (the give-up after two reloads).
+
 ## Update (2026-12-13, dense6 on Qwen4: drift and speed measured, codebench not started)
 
 Drift (4 prompts, forced tokens, mask 63 against 0): mean KL 2.3e-2, top-1 agreement 96.1% (worst prompt 93.4%) on
@@ -2259,7 +2269,7 @@ models are out (they were downloaded and screened, see below).
   `kvk_vram_probe` (instance only, no device, nothing allocated; at most every 30 s) and asks for the reload only
   when the possible budget reaches `vk_need` and is 600 MB above the one of the failed load. After two reloads in
   a row that fell to the CPU again it gives up (`KATANA_REGROW_FELL`). Compiled and the tiny-model test passes;
-  not yet run with the real model. Known gap: when even the Vulkan device cannot be created because the card is
+  run with the real Qwen4 on 2026-12-27 (next entry at the top). Known gap: when even the Vulkan device cannot be created because the card is
   taken (`kvk_init_wait` fails after `KATANA_VK_WAIT`), the VRAM size and budget are never read, so the agent
   stays on the CPU until restarted.
 - *Desktop* (2026-11-20): time on each message, progress of long inputs (`FEED total done` from the engine, in chunks
