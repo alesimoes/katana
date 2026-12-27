@@ -398,10 +398,12 @@ static int curriculum_main(int argc, char **argv) { (void)argc; (void)argv; fpri
 #include "render/fxvae.c"                /* render: VAE do FLUX.2 klein na CPU (katana render flux-vae selftest) */
 #include "render/fxdit.c"              /* render: transformador do FLUX.2 klein (katana render flux-dit) */
 #include "render/krdit.c"              /* render: transformador do Krea 2 Turbo, ida na CPU (katana render krea-dit) */
+#include "render/krvae.c"              /* render: VAE do Krea 2, conversor e decodificador na CPU (katana render krea-vae) */
 #include "render/fxlora.c"             /* render: adaptadores LoRA do transformador do FLUX.2 klein (.fxlora) */
 #include "render/fxback.c"             /* render: volta (gradientes) das pecas do transformador, para o treino de LoRA */
 #include "render/fxblocks.c"           /* render: ida guardada e volta dos blocos do FLUX.2 klein, passo de treino */
 #include "render/fxgen.c"              /* render: FLUX.2 klein completo, amostrador e referencias (katana render generate --engine flux) */
+#include "render/krgen.c"              /* render: Krea 2 completo, texto, amostrador e testes (katana render generate --engine krea) */
 #include "render/fxgrad.c"             /* render: testes de gradiente do treino (katana render flux-train selftest-grad) */
 #include "app/game.c"                  /* katana game: esqueleto, verificacao sem tela e sprites de jogos; plugins de motor de jogo (docs/games.md) */
 #include "render/fxtrain.c"            /* render: treino de LoRA do FLUX.2 klein (katana flux-train) */

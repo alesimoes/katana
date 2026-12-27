@@ -5,8 +5,16 @@
  * camadas 9, 18 e 27. Camadas acima da 27 nao entram na conta, entao o GGUF leva so o embedding e as camadas 0 a 26 (sem a norma final,
  * que so atua na ultima saida). Matrizes viram F16, normas F32 (a mesma politica do conversor do Stable). Os nomes dos tensores sao os
  * do checkpoint com o prefixo "txt." ("txt.model.layers.3.self_attn.q_proj.weight"). O tokenizador (BPE de bytes, pre-tokenizador
- * qwen2) vem do tokenizer.json, no formato tokenizer.ggml.* que o tokenizador do motor ja le. */
+ * qwen2) vem do tokenizer.json, no formato tokenizer.ggml.* que o tokenizador do motor ja le.
+ *
+ * katana render krea-convert-text <pasta Krea-2-Turbo> <saida.gguf | ->      ("-" so confere nomes e formas pelo cabecalho, nao grava)
+ *
+ * O mesmo para o Krea 2: a torre de texto do Qwen3-VL ("language_model.*" no checkpoint; a torre de visao fica de fora). As camadas de saida
+ * vem de text_encoder_select_layers do model_index.json (2, 5, ..., 35: indices de hidden_states, em que o 0 e o embedding), entao so as
+ * camadas ate a ultima delas entram. Os tensores ganham os mesmos nomes do FLUX ("txt.model.layers.N...") e fxtext.c le os dois. */
 
+#define FXT_MAXL 48                                /* o maximo de camadas e de saidas que fxtext.c le */
+#define FXT_MAXTAP 16
 #define FXT_KEEP 27                                /* camadas guardadas: hidden_states[27] e a saida da camada de indice 26 */
 
 static void fxt_kv_tokenizer(const char *dir, GBuf *kv, uint64_t *nkv) {
@@ -101,6 +109,68 @@ static int fxt_convert(const char *dir, const char *out_path) {
     gkv_u32(&kv, "fluxtext.num_layers", FXT_KEEP); nkv++;
     cv_kv_f32(&kv, "fluxtext.rms_eps", (float)jnum(&cj, "rms_norm_eps", 1e-6)); nkv++;
     cv_kv_f32(&kv, "fluxtext.rope_theta", (float)jnum(&cj, "rope_theta", 1000000.0)); nkv++;
+    fxt_kv_tokenizer(dir, &kv, &nkv);
+    return sd_write(out_path, &S, &kv, nkv);
+}
+
+/* confere no cabecalho um tensor da torre de texto: existe e tem a forma [a] ou [a, b] (b = 0: vetor) */
+static int krt_want(CvSrcSet *src, const char *name, uint64_t a, uint64_t b, int *bad) {
+    const CvSt *t = cv_find(src, name);
+    if (t && t->nd == (b ? 2 : 1) && t->shape[0] == a && (!b || t->shape[1] == b)) return 1;
+    if ((*bad)++ < 8) fprintf(stderr, "render: tensor %s %s\n", name, t ? "com forma inesperada" : "ausente");
+    return 0;
+}
+
+static int krt_convert(const char *dir, const char *out_path) {
+    char p[1200]; JV cj, mj;
+    snprintf(p, sizeof p, "%s/text_encoder/config.json", dir);
+    if (!cv_json_file(p, &cj)) { fprintf(stderr, "render: nao consegui ler %s\n", p); return 1; }
+    snprintf(p, sizeof p, "%s/model_index.json", dir);
+    if (!cv_json_file(p, &mj)) { fprintf(stderr, "render: nao consegui ler %s\n", p); return 1; }
+    const JV *tc = jget(&cj, "text_config"), *rp = tc ? jget(tc, "rope_parameters") : NULL;
+    if (!tc || !rp) { fprintf(stderr, "render: text_encoder/config.json sem text_config.rope_parameters\n"); return 1; }
+    int32_t taps[FXT_MAXTAP]; const int nt = sd_ints(&mj, "text_encoder_select_layers", taps, FXT_MAXTAP);
+    if (nt < 1) { fprintf(stderr, "render: model_index.json sem text_encoder_select_layers\n"); return 1; }
+    const int D = (int)jnum(tc, "hidden_size", 0), F = (int)jnum(tc, "intermediate_size", 0), H = (int)jnum(tc, "num_attention_heads", 0), KV = (int)jnum(tc, "num_key_value_heads", 0);
+    const int hd = (int)jnum(tc, "head_dim", 0), V = (int)jnum(tc, "vocab_size", 0), NL = (int)jnum(tc, "num_hidden_layers", 0), keep = taps[nt - 1];
+    if (!D || !F || !H || !KV || !hd || !V || keep < 1 || keep > NL || keep > FXT_MAXL) { fprintf(stderr, "render: config do codificador de texto incompleto ou fora dos limites (camadas %d de %d)\n", keep, NL); return 1; }
+    CvSrcSet src; memset(&src, 0, sizeof src);
+    snprintf(p, sizeof p, "%s/text_encoder/model.safetensors", dir);
+    cv_open_shard(&src, p);
+    qsort(src.st, src.nst, sizeof(CvSt), cv_st_cmp);
+    /* 1. o cabecalho tem tudo com as formas do config? (antes de gravar gigabytes) */
+    int bad = 0; char nm[200];
+    krt_want(&src, "language_model.embed_tokens.weight", (uint64_t)V, (uint64_t)D, &bad);
+    for (int l = 0; l < keep; l++) {
+        const struct { const char *n; int a, b; } w[] = { { "self_attn.q_proj", H * hd, D }, { "self_attn.k_proj", KV * hd, D }, { "self_attn.v_proj", KV * hd, D }, { "self_attn.o_proj", D, H * hd },
+            { "mlp.gate_proj", F, D }, { "mlp.up_proj", F, D }, { "mlp.down_proj", D, F }, { "self_attn.q_norm", hd, 0 }, { "self_attn.k_norm", hd, 0 }, { "input_layernorm", D, 0 }, { "post_attention_layernorm", D, 0 } };
+        for (size_t i = 0; i < sizeof w / sizeof w[0]; i++) { snprintf(nm, sizeof nm, "language_model.layers.%d.%s.weight", l, w[i].n); krt_want(&src, nm, (uint64_t)w[i].a, (uint64_t)w[i].b, &bad); }
+    }
+    if (bad) { fprintf(stderr, "render: %d tensores com problema em %s\n", bad, p); return 1; }
+    /* 2. o que entra, com os nomes que fxtext.c le */
+    SdSet S; memset(&S, 0, sizeof S); int dropped = 0;
+    for (size_t i = 0; i < src.nst; i++) {
+        const CvSt *t = &src.st[i]; const char *r;
+        const int layer = sd_pfx(t->name, "language_model.layers.", &r) ? atoi(r) : -1;
+        if (strcmp(t->name, "language_model.embed_tokens.weight") && (layer < 0 || layer >= keep)) { dropped++; continue; }
+        snprintf(nm, sizeof nm, "model.%s", t->name + strlen("language_model."));
+        sd_add(&S, "txt.", nm, &src, t, 0);
+    }
+    qsort(S.t, (size_t)S.n, sizeof(SdT), sd_t_cmp);
+    printf("katana render krea-convert-text: %s\n  %d tensores guardados (embedding + camadas 0 a %d), %d descartados (visao, camadas acima e norma final)\n  saidas depois das camadas:", dir, S.n, keep - 1, dropped);
+    for (int i = 0; i < nt; i++) printf(" %d", taps[i]);
+    printf("\n");
+    if (!strcmp(out_path, "-")) { printf("  cabecalho conferido, nada gravado\n"); return 0; }
+    GBuf kv = {0}; uint64_t nkv = 0;
+    gkv_str(&kv, "general.architecture", "kreatext"); nkv++;
+    gkv_str(&kv, "general.type", "model"); nkv++;
+    gkv_str(&kv, "general.name", "Krea 2 text encoder (Qwen3-VL, torre de texto)"); nkv++;
+    gkv_str(&kv, "general.quantized_by", "katana"); nkv++;
+    gkv_u32(&kv, "kreatext.hidden_size", (uint32_t)D); gkv_u32(&kv, "kreatext.intermediate_size", (uint32_t)F); gkv_u32(&kv, "kreatext.num_attention_heads", (uint32_t)H);
+    gkv_u32(&kv, "kreatext.num_key_value_heads", (uint32_t)KV); gkv_u32(&kv, "kreatext.head_dim", (uint32_t)hd); gkv_u32(&kv, "kreatext.vocab_size", (uint32_t)V);
+    gkv_u32(&kv, "kreatext.num_layers", (uint32_t)keep); nkv += 7;
+    cv_kv_f32(&kv, "kreatext.rms_eps", (float)jnum(tc, "rms_norm_eps", 1e-6)); cv_kv_f32(&kv, "kreatext.rope_theta", (float)jnum(rp, "rope_theta", 5000000.0)); nkv += 2;
+    cv_kv_arr_i32(&kv, "kreatext.taps", taps, nt); nkv++;
     fxt_kv_tokenizer(dir, &kv, &nkv);
     return sd_write(out_path, &S, &kv, nkv);
 }

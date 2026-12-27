@@ -370,6 +370,9 @@ static int sds_fill(SdpParams *P, const char *nl);
 static void sds_nl_prose(const char *nl, int has_image, char *out, size_t cap);   /* render/sdspec.c */
 static int fxg_generate(const char *prompt, const char *ref1, const char *ref2, int w, int h, int steps, uint64_t seed, const char *out, const char *lora, float lora_scale, const char *mask, const char *mask_box);   /* render/fxgen.c */
 static char *sdb_flux_prompt(const char *text, const char *extra, FILE *rep);                 /* render/sdbrief.c */
+static int krg_generate(const char *prompt, int w, int h, int steps, uint64_t seed, const char *out);     /* render/krgen.c */
+static int krg_ready(void);
+static char *krg_brief_prompt(const char *text, const char *extra, FILE *rep);
 static char *sdb_read_text(const char *path);
 static int sdb_fill(SdpParams *P, const char *path, const char *extra);
 static int sdl_run(const char *image, const char *logo_path, const char *box, const char *persp, int blend, const char *out);   /* render/sdlogo.c */
@@ -462,14 +465,26 @@ static int sdp_main(int argc, char **argv) {
           if (!fok) return 2; }
         return logo ? sdp_post_logo(P.out, logo, logo_box, logo_persp, logo_blend) : 0;
     }
+    if (engine && !strcmp(engine, "krea")) {                                 /* Krea 2 Turbo: so texto para imagem, na CPU; prosa, sem negativo (krgen.c) */
+        char prose[6000]; const char *pr = P.prompt;
+        if (P.init || init2 || P.control || lora) { fprintf(stderr, "render: o motor krea ainda so gera a partir do texto (sem --init, --init2, --control, --lora nem mascara)\n"); return 3; }      /* 3 = nao disponivel: o desktop mostra um aviso, nao um erro */
+        if (brief) {
+            char *bt = sdb_read_text(brief); if (!bt) return 1;
+            pr = krg_brief_prompt(bt, nl, stderr); free(bt);
+            if (!pr) return 1;
+        } else if (nl) { sds_nl_prose(nl, 0, prose, sizeof prose); pr = prose; }
+        if (!pr || !P.out) { fprintf(stderr, "uso: katana render generate --engine krea (--brief briefing.md [--nl \"pedido adicional\"] | --nl \"pedido\" | --prompt \"...\" | --prompt-file arq) --out saida.png [--size WxH (multiplos de 16; padrao 512x512)] [--steps 8] [--seed 0]\n"); return 1; }
+        if (!krg_ready()) return 3;
+        const int st = steps_set ? P.steps : 8;
+        sdp_recipe("krea", P.seed, st, 0, pr);
+        if (!krg_generate(pr, P.w, P.h, st, P.seed, P.out)) return 2;
+        return logo ? sdp_post_logo(P.out, logo, logo_box, logo_persp, logo_blend) : 0;
+    }
     if (brief && P.out) { if (!sdb_fill(&P, brief, nl)) return 1; }
     else if (nl && P.out && !sds_fill(&P, nl)) return 1;
     if (!P.prompt || !P.out) { fprintf(stderr, "uso: katana render generate --prompt \"...\" (ou --prompt-file arq) --out saida.png [--chunks 4] [--lcm: LCM, 4 passos, 1 passe] [--sd-model nome (ou KATANA_SD_MODEL): realistic-vision (padrao), interior] [--negative \"...\"] [--steps 20] [--guidance 7.5] [--seed 0]\n"
                                               "       [--size WxH (multiplos de 64)] [--control img [--control-lines] [--control-scale 1.0] [--canny BAIXO ALTO]] [--init img [--strength 0.75] [--mask mascara.png | --mask-box x,y,l,a (%%) | --outpaint esq,cima,dir,baixo (%%)]] [--models pasta]\n"); return 1; }
-    if (engine && strcmp(engine, "stable")) {                                /* motores em preparacao (WIP): contrato ja fixado para o desktop */
-        if (!strcmp(engine, "flux") || !strcmp(engine, "krea")) { fprintf(stderr, "render: o motor %s esta em desenvolvimento (WIP), ainda nao disponivel\n", engine); return 3; }
-        fprintf(stderr, "render: motor desconhecido: %s (stable, flux ou krea)\n", engine); return 1;
-    }
+    if (engine && strcmp(engine, "stable")) { fprintf(stderr, "render: motor desconhecido: %s (stable, flux ou krea)\n", engine); return 1; }
     if (P.lcm && !steps_set) P.steps = 4;
     if (P.steps < 1 || P.steps > 200) { fprintf(stderr, "render: --steps entre 1 e 200\n"); return 1; }
     if (P.strength <= 0 || P.strength > 1) { fprintf(stderr, "render: --strength entre 0 (exclusive) e 1\n"); return 1; }
