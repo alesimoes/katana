@@ -328,8 +328,7 @@ static const char SRV_PAGE[] =
 "function ensure(sid){return af(\"/v1/agent/sessions\").then(function(r){\n"
 "if(!r.ok)return errmsg(r).then(function(m){throw new Error(m)});return r.json()}).then(function(l){var s=l.data&&l.data[0];\n"
 "if(s&&s.id==sid&&s.state!=\"exited\"){SID=sid;return}\n"
-"var d=s?af(\"/v1/agent/sessions/\"+s.id,{method:\"DELETE\"}).then(function(r){if(r.status==409)throw new Error(\"O agente está ocupado com outra tarefa (talvez em outra aba). Tente de novo quando terminar.\")}):Promise.resolve();\n"
-"return d.then(function(){$(\"st\").textContent=\"Preparando o modelo...\";var o={session_id:sid},w=cwd();if(w)o.cwd=w;return jpost(\"/v1/agent/sessions\",o)}).then(function(r){\n"
+"$(\"st\").textContent=\"Preparando o modelo...\";var o={session_id:sid},w=cwd();if(w)o.cwd=w;return jpost(\"/v1/agent/sessions\",o).then(function(r){\n"
 "if(r.status==409)throw new Error(\"Já existe uma sessão em uso neste servidor. Feche a outra aba ou espere ela terminar.\");\n"
 "if(!r.ok)return errmsg(r).then(function(m){throw new Error(m)});return r.json()}).then(function(j){SID=j.id;if(j.cwd)$(\"mdl\").textContent=\"pasta: \"+j.cwd;\n"
 "if(j.tokens&&j.tokens.context)onEv(\"tokens\",j.tokens);if(j.todo&&j.todo.length)plan(j.todo)})})}\n"
@@ -800,7 +799,7 @@ static void oa_chat(Model *m, sock_t s, const char *body);
 static void oa_models(sock_t s);
 static void oa_error(sock_t s, int code, const char *msg, const char *type);
 static char *srv_body(sock_t s, const char *head, size_t hn, size_t hend);
-static void ag_route(sock_t s, const char *method, const char *path, const char *head, size_t hn, size_t hend);
+static void ag_route(sock_t s, const char *method, const char *path, const char *query, const char *head, size_t hn, size_t hend);
 static int web_handle(sock_t s, const char *method, const char *path, const char *query, const char *head, size_t hn, size_t hend, int peer_local);
 static void web_init(void);
 
@@ -872,7 +871,7 @@ static void srv_conn(Model *m, sock_t s, int peer_local) {
         }
     }
     if (g_srv_agent && web_handle(s, method, path, query, head, hn, hend, peer_local)) { free(head); return; }   /* a pagina do agente (webui.c) */
-    if (strncmp(path, "/v1/agent/", 10) == 0 || strcmp(path, "/v1/agent") == 0) { ag_route(s, method, path, head, hn, hend); free(head); return; }
+    if (strncmp(path, "/v1/agent/", 10) == 0 || strcmp(path, "/v1/agent") == 0) { ag_route(s, method, path, query, head, hn, hend); free(head); return; }
     if (g_srv_agent && (strcmp(path, "/v1/chat/completions") == 0 || strcmp(path, "/api/chat") == 0)) {   /* o modelo esta so no agente */
         oa_error(s, 503, "agent mode: this server runs katana's agent (/v1/agent/sessions) and does not hold the model for chat completions", "server_error");
         free(head); return;

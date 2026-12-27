@@ -129,8 +129,12 @@ another device is kept. E's server items are prerequisites of the second path. *
 HTTP. Client-side tools through `/v1/chat/completions`; katana's own agent through `katana serve --agent` and
 `/v1/agent/sessions` (the agent runs on the server machine as a child process; one session at a time; see
 `docs/api.md` and its security warning). Done when a client application drives each model through both paths in
-real use; still open: which machine runs the model for a remote device, sessions kept across devices, several
-sessions at once.
+real use; still open: which machine runs the model for a remote device.
+
+*2026-12-27:* several agent sessions (saved, one live at a time, switched without reloading the model), sessions kept
+across server restarts and readable from another device (`/events`), API conversations written by the model's template,
+tool calls streamed one by one (`docs/api.md`). Checked with tiny models only; still open: a real client with a real
+model. Two sessions working at the same time would need two models in memory and is not planned.
 
 | # | What | Done when |
 |---|---|---|

@@ -56,10 +56,10 @@ static void agent_regrow(Model *m, const char *sys, const AHist *hist, const AHi
     char **av = xalloc((size_t)g_orig_argc + 3, sizeof(char *));
     int k = 0;
     for (int i = 0; i < g_orig_argc; i++) {
-        if (i >= 2 && i + 1 < g_orig_argc && strcmp(g_orig_argv[i], "--retomar") == 0) { i++; continue; }
+        if (i >= 2 && i + 1 < g_orig_argc && (strcmp(g_orig_argv[i], "--retomar") == 0 || strcmp(g_orig_argv[i], "--sessao") == 0)) { i++; continue; }
         av[k++] = g_orig_argv[i];
     }
-    if (hist->n) { av[k++] = "--retomar"; av[k++] = g_sess_path; }
+    if (g_sess_path[0]) { av[k++] = hist->n ? "--retomar" : "--sessao"; av[k++] = g_sess_path; }      /* a sessao de agora (pode ter trocado) */
     av[k] = NULL;
     char ts[32];
     snprintf(ts, sizeof ts, "%lld", (long long)time(NULL));
