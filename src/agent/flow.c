@@ -230,6 +230,7 @@ static const FlowTool FL_TOOL[] = {
     {"Hardware",             FE_NONE,       FE_NONE,         0,           "neutral: reads the machine and the architecture notes; never a step of a flow"},
     {"Targets",              FE_OK,         FE_FAIL,         0,           "code flow: what this machine can compile, for which system"},
     {"ChainLab",             FE_NONE,       FE_FAIL,         0,           "neutral: an exact result about blockchain or distributed systems; fits any flow"},
+    {"AdvancedMath",         FE_OK,         FE_FAIL,         0,           "neutral: an exact computation; its result is evidence"},
 };
 #define FL_NTOOL ((int)(sizeof FL_TOOL / sizeof FL_TOOL[0]))
 

@@ -33,3 +33,4 @@ dist/
 katana-cuda
 desktop-qt/packaging/tools/*.AppImage
 tmp-pqc/
+tools/mathtest/mathtest
