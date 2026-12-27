@@ -122,7 +122,7 @@ static const char CT_ALGOREF_DESC[] =
     "algorithms, dynamic programming, string matching). query = name or problem in a few words, English or Portuguese; \"list\" shows all.";
 static const char CT_ALGOREF_PROPS[] =
     "\"query\": {\"type\": \"string\", \"description\": \"Algorithm, structure or problem; or list\"}, "
-    "\"language\": {\"type\": \"string\", \"description\": \"c, python, javascript or rust (where it exists): include the code\"}";
+    "\"language\": {\"type\": \"string\", \"description\": \"c, python or javascript (where it exists): include the code\"}";
 static const char CT_ALGOREF_REQ[] = "\"query\"";
 static void ct_algorithmref(const char *js, const char *end, char *out, size_t cap);
 /* KATANA_ALGO=0 */
