@@ -15,6 +15,8 @@ static const char CT_SKILL_REQ[] = "\"skill\"";
 static const char *const SK_BUILTIN[] = { "web", "bash", "linux", "script", "sudo", "files", "code", "packages", "logs" };
 #define SK_NBUILTIN ((int)(sizeof SK_BUILTIN / sizeof SK_BUILTIN[0]))
 
+static char *game_skill_text(void);      /* app/game.c: a skill game-new embutida, no formato "ability" */
+
 static int sk_name_ok(const char *n) {
     if (!*n || strlen(n) > 80) return 0;
     for (; *n; n++) if (!(isalnum((unsigned char)*n) || *n == '-' || *n == '_' || *n == ':')) return 0;
@@ -103,6 +105,7 @@ static void sk_list(char *out, size_t cap, const char *why) {
         }
         closedir(d);
     }
+    { const int w = snprintf(out + o, cap - o, "- game-new: start a new game (browser, or an engine with a plugin) and build it one checked mechanic at a time\n"); if (w < 0 || (size_t)w >= cap - o) return; o += (size_t)w; }
     for (int i = 0; i < SK_NBUILTIN; i++) {
         const int w = snprintf(out + o, cap - o, "- %s: built-in recipe (how to use the %s tools)\n", SK_BUILTIN[i], SK_BUILTIN[i]);
         if (w < 0 || (size_t)w >= cap - o) return;
@@ -331,6 +334,8 @@ static void ct_skill(const char *js, const char *end, char *out, size_t cap) {
         snprintf(path, sizeof path, "%s/SKILL.md", base);
         txt = sk_slurp(path);
     }
+    int embedded = 0;
+    if (!txt && !strcmp(name, "game-new") && (txt = game_skill_text()) != NULL) { embedded = 1; snprintf(base, sizeof base, "built-in"); }
     McpB b = {0};
     char hd[1500];
     if (txt) {
@@ -360,7 +365,7 @@ static void ct_skill(const char *js, const char *end, char *out, size_t cap) {
         } else { mcp_bputs(&b, "\n"); mcp_bputs(&b, body); }
         free(ab);
         free(txt);
-        { int nf = 0; sk_extra_files(base, "", 0, &b, &nf); }
+        if (!embedded) { int nf = 0; sk_extra_files(base, "", 0, &b, &nf); }
     } else {
         int bi = -1;
         for (int i = 0; i < SK_NBUILTIN; i++) if (strcmp(SK_BUILTIN[i], name) == 0) bi = i;

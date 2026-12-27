@@ -132,6 +132,8 @@ fail: <what to do when a step's check fails>
   (at most 10 skills and 600 characters, `when` cut at 60, project skills first, then global; with more, the number of the
   others and the hint that `Skill` lists them). No skills, no line.
 
+- One ability is built into the binary, `game-new` (`docs/games.md`, section 8). A skill folder with the same name wins. It is not in the one-line list of the prompt until `katana game setup` copies it to `~/.katana/skills`.
+
 Commands: `katana skill new <name> [--global] [--description TEXT]`, `list`, `show <name>`, `remove <name>`, `path`,
 `check [name]`. `check` reports a missing `when` (or the template text left in it), a missing or empty `steps`, a step
 that is not imperative or has over 120 characters, more than 9 steps, `needs` naming something that does not exist, and no

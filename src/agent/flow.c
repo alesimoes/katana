@@ -5,18 +5,20 @@
  * resume_note.c: reentrada, capsula do resumo, katana flow state). Nada daqui entra no texto que o modelo le a cada chamada: o pedido
  * do usuario decide o que fazer (docs/harness.md). O estado e da CONVERSA. */
 
-enum { FL_NONE, FL_IMAGE, FL_TERMINAL, FL_DEBUG, FL_CODE, FL_WEB, FL_PLAN, FL_DELEGATE, FL_WORKTREE, FL_PLANMODE, FL_SCHEDULE, FL_MCP, FL_REVIEW, FL_DELIVER, FL_COUNT };
+enum { FL_NONE, FL_IMAGE, FL_TERMINAL, FL_DEBUG, FL_CODE, FL_WEB, FL_PLAN, FL_DELEGATE, FL_WORKTREE, FL_PLANMODE, FL_SCHEDULE, FL_MCP, FL_REVIEW, FL_DELIVER, FL_GAME, FL_COUNT };
 typedef enum {
     FE_NONE, FE_OK, FE_FAIL, FE_READ, FE_WRITE, FE_CMD_OK, FE_CMD_FAIL, FE_SEARCH_OK, FE_SEARCH_EMPTY, FE_FETCH_OK, FE_FETCH_BAD,
     FE_RENDER_OK, FE_RENDER_LONG, FE_RENDER_ERR, FE_IMG_CMD, FE_IMG_BG, FE_SENT_FILE, FE_WAIT_INPUT, FE_BG, FE_TYPED, FE_STOPPED,
     FE_PLAN, FE_PLAN_DONE, FE_ASKED, FE_SUB_OK, FE_SUB_FAIL, FE_WT_IN, FE_WT_OUT, FE_PM_IN, FE_PM_OUT, FE_SCHED, FE_SCHED_LIST,
-    FE_MCP_LIST, FE_MCP_READ, FE_FINDINGS, FE_NOTIFY, FE_USER_YES, FE_USER_CHANGE, FE_TASK_ENDED, FE_COUNT
+    FE_MCP_LIST, FE_MCP_READ, FE_FINDINGS, FE_NOTIFY, FE_USER_YES, FE_USER_CHANGE, FE_TASK_ENDED,
+    FE_GAME_DESIGN, FE_GAME_NEW, FE_GAME_OK, FE_GAME_BAD, FE_GAME_ART, FE_COUNT
 } FlowEv;
 static const char *const FE_NAME[FE_COUNT] = {
     "none", "ok", "fail", "read", "write", "cmd_ok", "cmd_fail", "search_ok", "search_empty", "fetch_ok", "fetch_bad",
     "render_ok", "render_long", "render_err", "img_cmd", "img_bg", "sent_file", "wait_input", "bg", "typed", "stopped",
     "plan", "plan_done", "asked", "sub_ok", "sub_fail", "wt_in", "wt_out", "pm_in", "pm_out", "sched", "sched_list",
-    "mcp_list", "mcp_read", "findings", "notify", "user_yes", "user_change", "task_ended" };
+    "mcp_list", "mcp_read", "findings", "notify", "user_yes", "user_change", "task_ended",
+    "game_design", "game_new", "game_ok", "game_bad", "game_art" };
 
 #define FS_ANY 255
 #define FS_END 254
@@ -135,6 +137,23 @@ static const FlowSt FL_ST_DELIVER[] = {
     {"tell", "the file was handed over. Say in one sentence what it is. Call no tool", ""},
 };
 static const FlowTr FL_TR_DELIVER[] = { {FS_ANY, FE_SENT_FILE, 1} };
+/* jogo: desenho no papel, esqueleto que ja roda, uma mecanica por vez com a verificacao, arte so depois, acabamento, entrega. Quem diz se
+ * passou e o `katana game check` (app/game.c), nunca o modelo. Dura varios pedidos; o Render tem lugar aqui (arte) e nao abre o fluxo image */
+static const FlowSt FL_ST_GAME[] = {
+    {"design",   "write the design: one paragraph and 3 to 6 mechanics, the smallest first; then create the skeleton with `katana game new`", "Write|Bash|TodoWrite|AskUserQuestion"},
+    {"skeleton", "the skeleton is on disk: run `katana game check` on it before any change", "Bash|Read"},
+    {"mechanic", "the game passes its check. Write the next mechanic, the rule and its test first, then the drawing; when none is left, make the art or give the finish", "Write|Edit|Read|TodoWrite|Render|Bash"},
+    {"check",    "files changed: run `katana game check` and read its last line", "Bash|Write|Edit"},
+    {"fix",      "the check failed: $E$F. Fix that first error with the smallest Edit, then check again", "Edit|Read|Grep|Write"},
+    {"art",      "an image is ready: cut it with `katana game sprite`, pack several with `katana game sheet`, and use it in the drawing code", "Bash|Render|Edit|Write|Read"},
+    {"polish",   "all mechanics or the art are in: sounds, messages, start and end screens; then the last `katana game check`", "Edit|Write|Bash|Read"},
+    {"deliver",  "the finished game passes: send the picture of the last check with SendUserFile, say how to open and play it, and ask what to change", "SendUserFile|ToolSearch"},
+};
+static const FlowTr FL_TR_GAME[] = {
+    {FS_ANY, FE_GAME_DESIGN, 0}, {FS_ANY, FE_GAME_NEW, 1}, {FS_ANY, FE_GAME_BAD, 4}, {5, FE_GAME_OK, 6}, {6, FE_GAME_OK, 7}, {7, FE_GAME_OK, 7}, {FS_ANY, FE_GAME_OK, 2},
+    {FS_ANY, FE_GAME_ART, 5}, {FS_ANY, FE_RENDER_OK, 5}, {FS_ANY, FE_IMG_CMD, 5}, {FS_ANY, FE_PLAN_DONE, 6}, {FS_ANY, FE_SENT_FILE, 7},
+    {1, FE_WRITE, 3}, {2, FE_WRITE, 3}, {4, FE_WRITE, 3}, {5, FE_WRITE, 6}, {7, FE_WRITE, 3}, {3, FE_CMD_FAIL, 4},
+};
 
 #define FL_PB(n, g, S, T, off) {n, g, S, (int)(sizeof S / sizeof S[0]), T, (int)(sizeof T / sizeof T[0]), off}
 static const Playbook FL_BOOK[FL_COUNT] = {
@@ -152,6 +171,7 @@ static const Playbook FL_BOOK[FL_COUNT] = {
     [FL_MCP]      = FL_PB("mcp",      "use a resource of an MCP server", FL_ST_MCP, FL_TR_MCP, NULL),
     [FL_REVIEW]   = FL_PB("review",   "review a change and report confirmed findings", FL_ST_REVIEW, FL_TR_REVIEW, "Write|Edit|NotebookEdit"),
     [FL_DELIVER]  = FL_PB("deliver",  "hand a finished file to the user", FL_ST_DELIVER, FL_TR_DELIVER, NULL),
+    [FL_GAME]     = FL_PB("game",     "make a game, one checked mechanic at a time", FL_ST_GAME, FL_TR_GAME, NULL),
 };
 
 /* contrato de cada ferramenta: o evento que ela gera quando da certo e quando falha, o fluxo em que ela ENTRA sozinha (a
@@ -325,9 +345,17 @@ static FlowEv fl_event(const char *name, const char *js, const char *end, const 
         if (img && cmd) {      /* o arquivo que o comando grava: --out <caminho> */
             const char *o = strstr(cmd, "--out "); if (o) { o += 6; while (*o == ' ' || *o == '"' || *o == '\'') o++; size_t n = 0; while (o[n] && o[n] != ' ' && o[n] != '"' && o[n] != '\'' && n < sizeof g_fl.path - 1) n++; snprintf(g_fl.path, sizeof g_fl.path, "%.*s", (int)n, o); }
         }
+        if (cmd && strstr(cmd, "game ")) {      /* katana game: a linha final diz o que aconteceu, com qualquer programa na frente */
+            if (strstr(r, "game check: FAILED")) { ev = FE_GAME_BAD; fl_first_error(r); }
+            else if (strstr(r, ": NOT RUN")) ev = FE_FAIL;      /* falta o motor ou o navegador: o jogo nao tem culpa */
+            else if (!failed && strstr(r, "game check: ok")) ev = FE_GAME_OK;
+            else if (!failed && strstr(r, "game new: created ")) ev = FE_GAME_NEW;
+            else if (!failed && (strstr(r, "game sprite: wrote ") || strstr(r, "game sheet: wrote "))) ev = FE_GAME_ART;
+        }
         if (ev == FE_CMD_FAIL) fl_first_error(r);
         free(cmd);
     } else if (!strcmp(name, "TodoWrite") || !strcmp(name, "Skill")) {
+        if (!strcmp(name, "Skill") && !strncmp(r, "Loaded skill: game-new", 22)) return FE_GAME_DESIGN;
         if (!failed && (strstr(r, "All steps are completed") || !strncmp(r, "All ", 4))) ev = FE_PLAN_DONE;
     } else if (!strcmp(name, "WebFetch")) {
         if (!failed && (strstr(r, "returned all 13 bytes") || strstr(r, " 0 of 0 bytes"))) ev = FE_FETCH_BAD;
@@ -399,8 +427,9 @@ static void flow_request(const char *ureq) {
     char t[2048]; fl_fold(ureq, t, sizeof t);
     g_fl.req++; g_fl.dev[0] = 0; g_fl.plan_calls = 0;
     if (fl_in(FL_TERMINAL) && !fl_job_alive(g_fl.task)) { g_fl.depth = fl_in(FL_TERMINAL); fl_pop("task gone"); }      /* a tarefa acabou entre os pedidos */
+    if (fl_in(FL_GAME)) g_fl.depth = fl_in(FL_GAME);      /* um jogo dura varios pedidos: so o que esta por cima dele acaba */
     const FlowPos *top = fl_top();
-    if (top && top->id != FL_TERMINAL && top->id != FL_PLAN && top->id != FL_WORKTREE && top->id != FL_PLANMODE && !rz_grace()) {
+    if (top && top->id != FL_GAME && top->id != FL_TERMINAL && top->id != FL_PLAN && top->id != FL_WORKTREE && top->id != FL_PLANMODE && !rz_grace()) {
         rz_suspend(); fl_log("end\t%s\t-\tnew request", FL_BOOK[top->id].name); g_fl.depth = 0;
     }
     if (!g_fl.depth) rz_try_recall(t, 0);      /* o usuario volta a um trabalho suspenso (desligado) */
@@ -429,7 +458,8 @@ static void flow_after_body(const char *name, const char *js, const char *end, c
     if (ev == FE_NONE) return;                                           /* ToolSearch: neutro */
     /* entrada por evento: a chamada abre o fluxo dela */
     if (ev == FE_WAIT_INPUT || ev == FE_BG) { if (fl_id() != FL_TERMINAL) { fl_enter(FL_TERMINAL, ev == FE_WAIT_INPUT ? 0 : 1, 1, FE_NAME[ev]); changed = 1; } }
-    else if (ev == FE_RENDER_OK || ev == FE_RENDER_LONG || ev == FE_RENDER_ERR || ev == FE_IMG_CMD || ev == FE_IMG_BG) { if (!fl_in(FL_IMAGE)) { fl_enter(FL_IMAGE, 0, 0, FE_NAME[ev]); changed = 1; } }
+    else if (ev == FE_RENDER_OK || ev == FE_RENDER_LONG || ev == FE_RENDER_ERR || ev == FE_IMG_CMD || ev == FE_IMG_BG) { if (!fl_in(FL_IMAGE) && !fl_in(FL_GAME)) { fl_enter(FL_IMAGE, 0, 0, FE_NAME[ev]); changed = 1; } }
+    else if (ev == FE_GAME_DESIGN || ev == FE_GAME_NEW || ev == FE_GAME_OK || ev == FE_GAME_BAD) { if (!fl_in(FL_GAME)) { fl_enter(FL_GAME, 0, 0, FE_NAME[ev]); changed = 1; } }
     else if (ft && ft->enter && ft->enter != FL_TERMINAL && ft->enter != FL_IMAGE && !failed && !fl_in(ft->enter)) {
         if (ft->enter != FL_PLAN || fl_id() == FL_NONE) { fl_enter(ft->enter, 0, fl_id() != FL_NONE, name); changed = 1; }
     }

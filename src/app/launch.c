@@ -1361,7 +1361,7 @@ static int lc_known_cmd(const char *a) {
         "verify", "pack", "prepare", "micro", "vkmicro", "bench", "vkcheck", "qtest", "quantize", "convert", "knowledge", "import", "merge", "distill", "agentlog", "export",
         "learn", "specialize", "gradcheck", "train", "selftest", "snaptest", "snapreplay", "attbench", "rawlogits", "bdiff", "q4check", "q4bench", "q4gpu", "toktest", "tokenize", "hw", "catalog", "setup", "pull", "sha256", "models", "info", "chat", "run",
         "install", "uninstall", "adopt", "init", "skill", "brief", "memory", "calltest", "samplertest", "curriculum", "lbtest", "compare", "compacttest", "codebench", "coder", "docsel", "uioe",
-        "kerneltest", "spectime", "coldprobe", "placenote", "version", "update", "vision", NULL};      /* a mesma lista do main.c: acrescente aqui os subcomandos novos */
+        "kerneltest", "spectime", "coldprobe", "placenote", "version", "update", "vision", "game", NULL};      /* a mesma lista do main.c: acrescente aqui os subcomandos novos */
     for (int i = 0; K[i]; i++) if (!strcmp(a, K[i])) return 1;
     return 0;
 }
@@ -1382,6 +1382,7 @@ static void lc_usage(FILE *f) {
         "      --system-prompt-file F  troca as regras do prompt de sistema; --append-system-prompt TEXTO acrescenta\n"
         "      --session-id ID         grava (ou retoma) a sessao com este id; --no-session nao grava\n"
         "      --quiet                 sem o progresso no erro padrao\n"
+        "katana game new|check|sprite|sheet|engines|setup   jogos: esqueleto que ja roda, verificacao sem tela, sprites (katana game help)\n"
         "katana install [--dir DIR] [--force]   coloca o comando katana no PATH (link simbolico)   katana uninstall\n"
         "katana adopt [dir] --instructions ARQ --mcp ARQ --skills PASTA [--dry-run] [--force]   traz a configuracao de um projeto\n"
         "katana help PALAVRA           so as linhas das ajudas (opcoes, subcomandos, comandos do console) que tem a palavra\n"
