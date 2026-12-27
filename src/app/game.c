@@ -453,7 +453,13 @@ static int gm_new(int argc, char **argv) {
     while (k && ((unsigned char)tt[k - 1] & 0xC0) == 0x80 && *title && strlen(title) > sizeof tt - 1) k--;      /* corte no meio de um caractere UTF-8 */
     tt[k] = 0;
     if (!tt[0]) snprintf(tt, sizeof tt, "Game");
-    if (mech) return game_mechanics(base, tt, engine, mech);      /* studio/game/all.c */
+    if (mech) {      /* modulo opcional (studio/game/all.c): o nucleo so conhece o GAME_MECHANICS que ele define */
+#ifdef GAME_MECHANICS
+        return GAME_MECHANICS(base, tt, engine, mech);
+#else
+        fprintf(stderr, "error: the game mechanics module is not in this build\n"); return 2;
+#endif
+    }
     if (!strcmp(engine, "web")) return gm_new_web(base, tt);
     static GamePlug v[16]; const int n = gm_plugins(v, 16);
     for (int i = 0; i < n; i++) if (!strcmp(v[i].name, engine)) { char *av[] = {base, (char *)"--title", tt}; return gm_plug_exec(&v[i], "new", 3, av); }

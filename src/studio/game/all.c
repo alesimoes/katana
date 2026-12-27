@@ -2,7 +2,8 @@
  *   json.c     arvore JSON        spec.c    game.json -> regras prontas em inteiros, com os erros explicados
  *   sim.c      movimento e dano   level.c   fases geradas e provadas       balance.c  campanhas simuladas
  *   export.c   grava o jogo para o navegador ou para o Godot; as mecanicas em si moram em data/studio/game/js e .../gd
- * Para o estudio: ST_MAKER_GAME. Para `katana game new --mechanics`: game_mechanics. Prefixos gk_, gkj_, gks_. So precisa da libc. */
+ * Para o estudio: ST_MAKER_GAME. Para `katana game new --mechanics`: GAME_MECHANICS. Prefixos gk_, gkj_, gks_. So precisa da libc.
+ * Modulo plugavel: este arquivo e a unica entrada; sem o include dele em katana.c o resto compila e roda sem as mecanicas. */
 #include "studio/api.h"
 #include "studio/game/json.c"
 #include "studio/game/sim.c"
@@ -37,6 +38,7 @@ end:
 #define ST_MAKER_GAME game_make, "level|mechanics|balance", "proved levels (.json), ready mechanics (.js) and simulated balance (.json)", "{\"kind\":\"level\",\"game\":{\"kind\":\"caves\",\"seed\":7}}"
 
 /* katana game new <pasta> --mechanics <arquivo.json | texto livre> [--engine web|godot]; devolve o codigo de saida */
+#define GAME_MECHANICS game_mechanics
 static int game_mechanics(const char *dir, const char *title, const char *engine, const char *what) {
     GkCtx x; memset(&x, 0, sizeof x); GkMade m; memset(&m, 0, sizeof m); GkS rep = {0}, said = {0}; GkJ *in = NULL; int rc = 1; char *t = NULL;
     if (*what == '@') what++;

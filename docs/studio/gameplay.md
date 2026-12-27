@@ -2,7 +2,9 @@
 
 The mechanics module of the studio (`docs/studio/architecture.md`). It turns one small JSON description into a game that already runs: rules, enemies that decide, levels proved to be finishable, and difficulty measured by simulated players. Code: `src/studio/game/` (C), `data/studio/game/` (the mechanics themselves, in JavaScript and in GDScript), embedded in the binary by `tools/gengameplay.sh`.
 
-It adds no tool and no command. It is reached in two ways:
+It adds no tool and no command. It is one pluggable module: `src/studio/game/all.c` is its only entry point, and the core refers to it only through the macros it defines (`ST_MAKER_GAME`, `GAME_MECHANICS`), so a build without that include still works. It is not yet in the module registry (`docs/modules.md`), so it cannot be turned off at run time.
+
+It is reached in two ways:
 
 | Way | Use |
 |---|---|

@@ -72,7 +72,8 @@ static func text(v: Variant) -> String:
 	if v is Array:
 		return "[" + ",".join(v.map(text)) + "]"
 	if v is Dictionary:
-		var names: Array = v.keys()
+		# chaves criadas com ponto podem ser StringName, que ordena a parte: ordena sempre como String, como no navegador
+		var names: Array = v.keys().map(func(k: Variant) -> String: return str(k))
 		names.sort()
 		return "{" + ",".join(names.map(func(k: String) -> String: return k + ":" + text(v[k]))) + "}"
 	return str(v)
