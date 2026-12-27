@@ -31,7 +31,8 @@ static GeoMesh *kd_ext(const GV2 *p, int n, double depth, double bevel) { GeoLoo
 static double kd_hash(int64_t x, int64_t y, int64_t z, uint64_t s) { return (double)(geo_mix((uint64_t)x * 73856093u ^ geo_mix((uint64_t)y * 19349663u ^ geo_mix((uint64_t)z * 83492791u ^ s))) >> 12) / 4503599627370496.0 * 2 - 1; }
 static double kd_noise(GV3 p, uint64_t s) {         /* ruido de valor, de -1 a 1 */
     int64_t i[3] = {(int64_t)floor(p.x), (int64_t)floor(p.y), (int64_t)floor(p.z)}; double f[3] = {p.x - (double)i[0], p.y - (double)i[1], p.z - (double)i[2]}, r = 0; for (int k = 0; k < 3; k++) f[k] = f[k] * f[k] * f[k] * (f[k] * (f[k] * 6 - 15) + 10);
-    for (int c = 0; c < 8; c++) r += (c & 1 ? f[0] : 1 - f[0]) * (c & 2 ? f[1] : 1 - f[1]) * (c & 4 ? f[2] : 1 - f[2]) * kd_hash(i[0] + (c & 1), i[1] + (c >> 1 & 1), i[2] + (c >> 2), s); return r;
+    for (int c = 0; c < 8; c++) r += (c & 1 ? f[0] : 1 - f[0]) * (c & 2 ? f[1] : 1 - f[1]) * (c & 4 ? f[2] : 1 - f[2]) * kd_hash(i[0] + (c & 1), i[1] + (c >> 1 & 1), i[2] + (c >> 2), s);
+    return r;
 }
 static double kd_fbm(GV3 p, int oct, uint64_t s) { double r = 0, a = .5; for (int i = 0; i < oct; i++) { r += a * kd_noise(p, s + (uint64_t)i); p = gv_mul(p, 2.03); a *= .5; } return r; }
 
@@ -113,7 +114,7 @@ static GeoMesh *mk_key(Kd *k) {
 }
 static GeoMesh *mk_gear(Kd *k) {
     int n = kd_int(k, "teeth", 16, 4, 120); double hole = kd_num(k, "hole", .25, 0, .7); int mt = kd_color(k, k->j, "color", "#8a8f98", 1, .35); if (k->bad) return NULL;
-    k->dens = 7800; k->coll = "box"; k->crease = 25; GV2 *p = GEO_NEW(GV2, 4 * n), c[32]; static const double A[4] = {.02, .23, .32, .68}; double add = fmin(.25, 2.2 / n); for (int i = 0; i < 4 * n; i++) { double a = 2 * GEO_PI * (i / 4 + A[i % 4] - (i % 4 > 1 ? -.0 : 0)) / n, r = .5 * (i % 4 == 1 || i % 4 == 2 ? 1 : 1 - add); if (i % 4 == 3) a = 2 * GEO_PI * (i / 4 + .55) / n; p[i].x = r * cos(a); p[i].y = r * sin(a); }
+    k->dens = 7800; k->coll = "box"; k->crease = 25; GV2 *p = GEO_NEW(GV2, 4 * n), c[32]; static const double A[4] = {0, .14, .38, .52}; double add = fmin(.25, 2.2 / n); for (int i = 0; i < 4 * n; i++) { double a = 2 * GEO_PI * (i / 4 + A[i % 4]) / n, r = .5 * (i % 4 == 1 || i % 4 == 2 ? 1 : 1 - add); p[i].x = r * cos(a); p[i].y = r * sin(a); }
     for (int i = 0; i < 32; i++) { c[i].x = .5 * hole * cos(GEO_PI * i / 16); c[i].y = .5 * hole * sin(GEO_PI * i / 16); } GeoLoop l[2] = {{4 * n, p}, {32, c}}; GeoExtrude o; memset(&o, 0, sizeof o); o.depth = .16; GeoMesh *m = geo_extrude(l, hole > .01 ? 2 : 1, &o); free(p); return kd_mat(kd_at(m, 0, 0, -.08), mt);
 }
 static GeoMesh *mk_vase(Kd *k) {
@@ -126,7 +127,7 @@ static GeoMesh *mk_vase(Kd *k) {
 }
 static GeoMesh *mk_chest(Kd *k) {
     int a = kd_color(k, k->j, "color", "#7d4f24", 0, .8), b = kd_color(k, k->j, "trim", "#c9a13b", 1, .35); if (k->bad) return NULL;
-    k->dens = 300; k->coll = "box"; k->crease = 30; GV2 p[24]; int n = 0; p[n].x = -.3; p[n++].y = .4; for (int i = 0; i <= 12; i++) { double q = GEO_PI * i / 12; p[n].x = .3 * cos(q); p[n++].y = .42 + .22 * sin(q); } p[n].x = .3; p[n++].y = .4;
+    k->dens = 300; k->coll = "box"; k->crease = 30; GV2 p[24]; int n = 0; p[n].x = .3; p[n++].y = .39; for (int i = 0; i <= 12; i++) { double q = GEO_PI * i / 12; p[n].x = .3 * cos(q); p[n++].y = .42 + .22 * sin(q); } p[n].x = -.3; p[n++].y = .39;
 #define LID(x) kd_at(kd_rot(kd_ext(p, n, x, 0), gv(0, 1, 0), 90), -(x) / 2, 0, 0)
     GeoMesh *m = kd_mat(kd_op(geo_box(1, .4, .6, 1), LID(1), GEO_UNION), a); GeoXf g = geo_xf_trs(gv(0, -.01, 0), NULL, gv(1, 1.04, 1.06));
     for (int i = 0; i < 3; i++) { GeoMesh *q = kd_op(geo_box(.08, .4, .6, 1), LID(.08), GEO_UNION); if (q) { geo_transform(q, g); GeoMesh *fl = geo_box(9, 1, 9, 1); q = kd_op(q, kd_at(fl, 0, -1, 0), GEO_DIFF); } m = kd_op(m, kd_mat(kd_at(q, -.4 + .4 * i, 0, 0), b), GEO_UNION); }
@@ -171,7 +172,14 @@ static __attribute__((unused)) int geo_make(const StAsk *ask, StGot *got) {
         for (int i = 0; i < 3; i++) if (ask->size[i] > 0) { s[i] = ask->size[i] / e[i]; prod *= s[i]; n++; }
         for (int i = 0; i < 3; i++) if (s[i] == 0) s[i] = n ? pow(prod, 1.0 / n) : 1;      /* eixo livre acompanha os pedidos */
         GeoXf x = {{s[0], 0, 0, -(lo.x + hi.x) / 2 * s[0], 0, s[1], 0, -lo.y * s[1], 0, 0, s[2], -(lo.z + hi.z) / 2 * s[2]}}; geo_transform(m, x);
-        if (m->nt > cap) { GeoSimplify o = {(int)cap, 0, 0}; geo_drop(m, GEO_UV); if (!geo_simplify(m, &o, NULL)) { snprintf(got->error, sizeof got->error, "the %s needs at least %d triangles and the limit is %ld", d->kind, m->nt, cap); snprintf(got->next, sizeof got->next, "allow %d triangles, or ask for fewer sides, parts or openings", m->nt); goto out; } }
+        if (m->nt > cap) {
+            GeoMesh *full = m; int fit = 0; geo_drop(full, GEO_UV); m = NULL;
+            for (double f = 1; f > .5 && !fit; f -= .1) {      /* se a simplificacao se cruzar, a uniao exata resolve; o que ela acrescenta sai do alvo seguinte */
+                geo_free(m); m = geo_copy(full); GeoSimplify o = {(int)(cap * f), 0, 0}; if (!geo_simplify(m, &o, NULL) && m->nt > cap) break;
+                if (geo_self_hits(m, NULL, 0)) { GeoMesh *u = geo_union_self(m); if (!u) continue; geo_free(m); m = u; }
+                fit = m->nt <= cap;
+            }
+            geo_free(full); if (!fit) { snprintf(got->error, sizeof got->error, "the %s needs at least %d triangles and the limit is %ld", d->kind, m->nt, cap); snprintf(got->next, sizeof got->next, "allow %d triangles, or ask for fewer sides, parts or openings", m->nt); goto out; } }
         geo_drop(m, GEO_UV); geo_uv_box(m, 1); geo_normals(m, k.crease); GeoCheck c = geo_check(m, 0); double mass = fabs(c.volume) * k.dens; char ex[240], nm[16]; geo_bounds(m, &lo, &hi);
         int nd = geo_scene_node(k.s, ask->id && *ask->id ? ask->id : d->kind, -1, geo_scene_mesh(k.s, m, ask->id && *ask->id ? ask->id : d->kind)); snprintf(ex, sizeof ex, "{\"collision\":{\"shape\":\"%s\",\"size\":[%.6g,%.6g,%.6g],\"mass\":%.6g}}", k.coll, hi.x - lo.x, hi.y - lo.y, hi.z - lo.z, mass); k.s->node[nd].extras = geo_dup(ex);
         int nt = m->nt; ok = geo_glb_save(k.s, ask->out); m = NULL; if (!ok) { snprintf(got->error, sizeof got->error, "%.250s", geo_err()); snprintf(got->next, sizeof got->next, "check that the folder of the part exists and can be written"); goto out; }
