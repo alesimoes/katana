@@ -5,6 +5,17 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-27, the 22% Qwen4 generation regression of 12-14 does not reproduce)
+
+`katana run` on Qwen4, context 131072, 5319-token prompt, 256 greedy tokens, `4a78662` against `12a5ede`, alternated
+with the order flipped on every pair, one `tools/heavy.sh` per run. Generation in tok/s:
+- `4a78662`: 20.5, 19.9, 19.2, 19.8, 19.7 (median 19.8);
+- `12a5ede`: 19.8, 20.4, 19.6, 19.1 (median 19.7).
+No regression. Three runs were left out, all with the same card work but 52 to 79 s of CPU expert time against 31 to
+33 s (`12a5ede` 16.6 and 9.3, `4a78662` 18.8): Blender was running during the last one; for the first two the other
+load was not logged. The CPU started every run at 76 to 91 C. The 12-14 figures (17.6 against 13.7) are taken as
+contaminated by heat or other programs.
+
 ## Update (2026-12-27, reload after a full-CPU fall, run with the real Qwen4)
 
 `fix/regrow-cpu-fallback` merged. Agent with the UI protocol, a session file, `KATANA_VRAM_AVAIL_MB=134` (card
