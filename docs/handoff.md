@@ -5,6 +5,15 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-27, one implementation per cryptographic primitive)
+
+SHA-1/2/3, Keccak, HMAC, HKDF, PBKDF2 and scrypt live only in `src/compute/hash.c` and `kdf.c`, ChaCha20 in `aead.c`, the system random source in
+`cybase.c`, the 64-bit word loops and the Montgomery step in `cymp.c`. `cybase.c`, `hash.c`, `kdf.c` and `cymp.c` are included before `engine/shards.c`;
+`auth/prim.c`, `pq_hash.c`, `chain_base.c`, `adv_base.c`, `adv_bn.c` and the modular power of `Calc` only give them other names. Still duplicated:
+the free-size integers of `Calc` (`compute/bigint.c`, arena) and `src/math/bigint.c` (own memory, standalone build), three sets of Weierstrass curves
+(`ecc.c`, `auth/prim.c`, `adv_ec.c`) with ECDSA, RFC 6979 and hash to curve on top, RSA verification (`rsa.c`, `auth/prim.c`), the 256-bit division of
+`chain_base.c`, and the small GF(2^k) tables (each uses another polynomial).
+
 ## Update (2026-12-27, L1 partial items without Vulkan)
 
 - Tool-call grammar now covers the GLM format (`docs/call-formats.md`); Harmony is still unconstrained.
@@ -74,8 +83,8 @@ Compiled and tested without a model; **nothing measured, no model run**. Details
 
 `src/auth/`, tools `AuthRef` and `AuthCheck`, `katana auth`, catalog `data/coder/auth/`; details, limits and the review of the server in
 `docs/auth.md`. Checked with `tools/tooltest/auth.sh` (42 checks on an `-O0` binary, and the vectors again with
-the release flags; the release binary compiles, but its run of the tool checks was still waiting for `tools/heavy.sh`). Not run: a real model choosing these tools. Next: point `prim.c` to `src/compute/` when
-it is merged, add Argon2id, and close item 1 of the server review.
+the release flags; the release binary compiles, but its run of the tool checks was still waiting for `tools/heavy.sh`). Not run: a real model choosing these tools. Next: add Argon2id (now in
+`src/compute/kdf.c`), and close item 1 of the server review.
 
 ## Update (2026-12-27, C and Rust programs for other systems)
 

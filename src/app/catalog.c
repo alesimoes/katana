@@ -59,20 +59,20 @@ static const CatItem g_cat[] = {
 };
 #define N_CAT ((int)(sizeof g_cat / sizeof g_cat[0]))
 
-/* sha256 de um arquivo (funcoes de devtools.c), com linhas de progresso (VERIFY <feito>) a cada 512 MB; 0 = nao abriu */
+/* sha256 de um arquivo (compute/hash.c), com linhas de progresso (VERIFY <feito>) a cada 512 MB; 0 = nao abriu */
 static int g_pull_human;     /* 1: o setup mostra progresso para pessoa em vez das linhas PROGRESS/VERIFY */
 static int sha_file(const char *path, char out[65], int progress) {
     FILE *f = fopen(path, "rb");
     if (!f) return 0;
-    Sha2 s; sha2_init(&s);
+    CyHash s; cy_hash_init(&s, CYH_SHA256);
     static unsigned char b[1 << 20];
     size_t n; long long done = 0, mark = 0;
     while ((n = fread(b, 1, sizeof b, f)) > 0) {
-        sha2_add(&s, b, n); done += (long long)n;
+        cy_hash_add(&s, b, n); done += (long long)n;
         if (progress && done - mark >= (1LL << 29)) { mark = done; if (g_pull_human) printf("\r  verificando... %.1f GB   ", done / 1073741824.0); else printf("VERIFY\t%lld\n", done); fflush(stdout); }
     }
     fclose(f);
-    sha2_hex(&s, out);
+    uint8_t d[32]; cy_hash_end(&s, d); sha_hexd(d, out);
     return 1;
 }
 
