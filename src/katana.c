@@ -104,6 +104,26 @@
 #include "tools/lsp.c"                   /* LSP */
 #include "tools/schedule.c"              /* CronCreate, CronDelete, CronList, ScheduleWakeup */
 #include "tools/notify.c"                /* PushNotification, SendUserFile, EndConversation */
+/* autenticacao e autorizacao (docs/auth.md); o binario usa parte destas funcoes, as outras tem teste em tools/authtest */
+#ifndef _WIN32
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wunused-function"
+#include "auth/prim.c"                 /* auth: primitivas (interface isolada ate src/compute/) */
+#include "auth/text.c"                 /* auth: base64url, base32, base58, JSON estrito */
+#include "auth/otp.c"                  /* auth: HOTP, TOTP */
+#include "auth/password.c"             /* auth: guarda e regra de senha */
+#include "auth/jwt.c"                  /* auth: JWS, JWT, JWK */
+#include "auth/session.c"              /* auth: sessoes, CSRF, revogacao, anel de chaves */
+#include "auth/oauth.c"                /* auth: OAuth 2.1, OIDC, DPoP */
+#include "auth/x509.c"                 /* auth: certificados, cadeia, TLS mutuo */
+#include "auth/webauthn.c"             /* auth: passkeys */
+#include "auth/token.c"                /* auth: macaroon, DID, credenciais verificaveis, SD-JWT */
+#include "auth/threshold.c"            /* auth: derivacao hierarquica, Shamir, DKG, FROST, OPRF */
+#include "auth/opaque.c"               /* auth: OPAQUE */
+#include "auth/policy.c"               /* auth: papeis, atributos, relacoes, confianca zero */
+#pragma GCC diagnostic pop
+#endif
+#include "tools/auth.c"                /* AuthRef, AuthCheck, katana auth */
 #include "tools/mcpres.c"                /* ListMcpResourcesTool, ReadMcpResourceTool, WaitForMcpServers */
 #include "tools/toolsearch.c"            /* ToolSearch */
 #include "tools/skill.c"                 /* Skill */

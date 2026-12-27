@@ -5,6 +5,13 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-27, authentication and authorization)
+
+`src/auth/`, tools `AuthRef` and `AuthCheck`, `katana auth`, catalog `data/coder/auth/`; details, limits and the review of the server in
+`docs/auth.md`. Checked with `tools/tooltest/auth.sh` (42 checks on an `-O0` binary, and the vectors again with
+the release flags; the release binary compiles, but its run of the tool checks was still waiting for `tools/heavy.sh`). Not run: a real model choosing these tools. Next: point `prim.c` to `src/compute/` when
+it is merged, add Argon2id, and close item 1 of the server review.
+
 ## Update (2026-12-27, a picture request starts from the previous picture)
 
 `src/agent/images.c`, `from`/`strength`/`seed` in `Render`, recipe in the PNG, `/image`, desktop follow-up; details in `docs/render.md`. Checked

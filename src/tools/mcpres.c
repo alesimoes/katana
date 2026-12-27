@@ -55,6 +55,7 @@ static void mr_names(MrOut *b) {
 /* sem nenhum servidor MCP configurado estas tres ferramentas nao existem para o modelo (nem na lista de nomes, nem no ToolSearch):
  * o modelo que as ve inventa servidor e uri (sessao de 2026-12-01). A chamada direta (katana tool, curriculo) continua respondendo mr_none. */
 static int mr_hidden(const char *name) {
+    if (au_hidden(name)) return 1;      /* KATANA_AUTH=0 (tools/auth.c) */
     if (strcmp(name, "ListMcpResourcesTool") && strcmp(name, "ReadMcpResourceTool") && strcmp(name, "WaitForMcpServers")) return 0;
     mcp_init(0);
     return g_nmcp == 0;

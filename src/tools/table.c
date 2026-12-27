@@ -32,6 +32,8 @@ static const CtTool g_ct[] = {
     {"Grep", ct_grep, 1, CT_GREP_DESC, CT_GREP_PROPS, CT_GREP_REQ},
     {"Find", ct_findtool, 1, CT_FIND_DESC, CT_FIND_PROPS, CT_FIND_REQ},
     {"Symbols", ct_symbols, 1, CT_SYMBOLS_DESC, CT_SYMBOLS_PROPS, CT_SYMBOLS_REQ},
+    {"AuthRef", ct_authref, 1, CT_AUTHREF_DESC, CT_AUTHREF_PROPS, CT_AUTHREF_REQ},
+    {"AuthCheck", ct_authcheck, 1, CT_AUTHCHECK_DESC, CT_AUTHCHECK_PROPS, CT_AUTHCHECK_REQ},
     {"WebFetch", ct_webfetch, 1, CT_WEBFETCH_DESC, CT_WEBFETCH_PROPS, CT_WEBFETCH_REQ},
     {"WebSearch", ct_websearch, 1, CT_WEBSEARCH_DESC, CT_WEBSEARCH_PROPS, CT_WEBSEARCH_REQ},
     {"TodoWrite", ct_todowrite, 1, CT_TODOWRITE_DESC, CT_TODOWRITE_PROPS, CT_TODOWRITE_REQ},
