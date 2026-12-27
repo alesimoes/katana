@@ -187,3 +187,11 @@ Next, in order:
 5. Export of the same description to the engine plugins.
 
 What may be different from the usual tools is one thing: a change is not finished until a player inside the program has won every level again, and the operator is a model on the user's own machine. Whether that produces better games is not known yet.
+
+## The studio as a katana module
+
+The studio turns on and off: `KATANA_STUDIO=0` removes the `Studio` tool, the `katana studio` command and the `studio` skill. Its code lives in
+`src/studio/`, and `src/studio/module.c` is the single entry point the core uses. Still wired by hand in the core, until the module
+registry (`docs/modules.md`, built separately) takes it over: one row in `src/tools/table.c`, the dispatch in `src/app/main.c`, the skill
+listing, and the `game` flow text, which names `Studio` even when the module is off. External generators are meant to join as optional
+plugins; none is connected yet.

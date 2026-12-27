@@ -9,7 +9,7 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 ## Update (2026-12-27, game studio: the spine)
 
 `src/studio/` (json, glb, shape, spec, level, build, cycle), `data/studio/` (rules, automatic player, WebGL page), the tool `Studio`
-(`src/tools/studio.c`), `katana studio make|status|catalog|glb`, the skill `studio` and the `game` flow. The model describes a game; the
+(`src/studio/module.c`, the single entry point of the module), `katana studio make|status|catalog|glb`, the skill `studio` and the `game` flow. The model describes a game; the
 program builds it, validates each GLB, plays every level, repairs and opens the page. Contracts for the other modules (`src/body`,
 `src/studio/geo|mat|phys|game|audio|view`): `src/studio/api.h` and `docs/studio/architecture.md`, which also says what is missing.
 Checked only without a model. Next: join the modules one at a time, then try ten one-line requests with the local model.

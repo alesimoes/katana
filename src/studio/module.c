@@ -1,7 +1,17 @@
-/* ---------- tools/studio.c: Studio, o estudio de jogos como ferramenta do agente (docs/studio/architecture.md) ----------
- * Uma ferramenta so, declarativa: o modelo descreve o jogo e o motor monta, confere, joga e corrige. O trabalho roda noutro processo
- * (o proprio binario, `katana studio`), entao um defeito numa peca nunca derruba a conversa. KATANA_STUDIO=0 desliga. */
+/* ---------- studio/module.c: o ponto de entrada unico do estudio de jogos no resto do katana (docs/studio/architecture.md) ----------
+ * O estudio e um modulo que liga e desliga: KATANA_STUDIO=0 tira a ferramenta, o comando e a skill. Tudo o que o nucleo usa dele
+ * esta aqui (ferramenta Studio, `katana studio`, a skill studio); o motor do estudio (studio/all.c) nao e chamado direto de fora.
+ * A ferramenta e uma so, declarativa: o modelo descreve o jogo e o motor monta, confere, joga e corrige. O trabalho roda noutro
+ * processo (o proprio binario, `katana studio`), entao um defeito numa peca nunca derruba a conversa. */
+static int studio_main(int argc, char **argv);      /* studio/cycle.c (ou o aviso de studio/all.c fora do Linux) */
+static char *studio_skill_text(void);               /* studio/build.c */
 static int sd_off(void) { const char *e = getenv("KATANA_STUDIO"); return e && !strcmp(e, "0"); }
+static const char *sd_skill_line(void) { return sd_off() ? "" : "- studio: make a whole game with levels and 3D parts from a description, with the Studio tool\n"; }
+static char *sd_skill_text(void) { return sd_off() ? NULL : studio_skill_text(); }
+static int studio_cmd(int argc, char **argv) {
+    if (sd_off()) { fprintf(stderr, "katana studio: turned off (KATANA_STUDIO=0)\n"); return 2; }
+    return studio_main(argc, argv);
+}
 static const char CT_STUDIO_DESC[] =
     "Make a complete original game (levels, rules, 3D parts, sound, page) from a short description, and check it by playing it automatically. "
     "op=make: folder plus game, an object with only what differs from the defaults or from the last call, like "
