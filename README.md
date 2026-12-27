@@ -608,6 +608,7 @@ Contributing: [`CONTRIBUTING.md`](CONTRIBUTING.md).
 | [`docs/code-index-lifecycle.md`](docs/code-index-lifecycle.md) | how the index is placed, built, kept fresh, bounded and shown to the model; storage format |
 | [`docs/uioe.md`](docs/uioe.md) | the layer before the model: interpret, classify, route, retrieve, build the context block |
 | [`docs/code-intelligence.md`](docs/code-intelligence.md) | the code intelligence module (`katana coder`): design, parsers, search, structural queries |
+| [`docs/security.md`](docs/security.md) | protection against leaks driven by web pages and other outside content, and what it does not cover |
 | [`docs/tools.md`](docs/tools.md) | the agent's tools and how `Find` and `Symbols` decide and answer |
 | [`docs/embed.md`](docs/embed.md) | `katana embed`: the EmbeddingGemma 2 encoder, its architecture, the C function `embed_text()` and how it was checked |
 | [`docs/plan.md`](docs/plan.md) | priorities and done-criteria |

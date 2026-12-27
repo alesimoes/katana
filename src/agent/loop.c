@@ -256,7 +256,7 @@ static void sess_save(Model *m, const char *sys, const AHist *hist, const AHist 
         sess_wmsgs(f, full);
         sess_wext(f, m, sys, hist, full);
         const int ok = !ferror(f);
-        if (fclose(f) == 0 && ok) { remove(g_sess_path); if (rename(tmp, g_sess_path) != 0) remove(tmp); }
+        if (fclose(f) == 0 && ok) { grd_save(g_sess_path); remove(g_sess_path); if (rename(tmp, g_sess_path) != 0) remove(tmp); }
         else remove(tmp);
         fprintf(stderr, "%s[sessao gravada: %d mensagens (%d tokens)%s, %d no total, calor de %d camadas]%s\n",
                 CE(C_DIM), cp.n, ids.n, kvs ? ", cache KV em disco" : "", full->n, NL, CE(C_RESET));
@@ -730,6 +730,7 @@ static int agent(Model *m, int max_tokens, float temp) {
                 AGENT_SYS();
                 const int rzl = rz_open(pa, 0);
                 const int np2 = sess_resume(m, pa, sys, &hist, &slog);
+                if (np2 > 0) { grd_load(pa); for (int i = 0; i < slog.n; i++) grd_resume_text(slog.v[i].s); } else grd_reset();
                 if (np2 > 0) { pos = np2; first = 0; snprintf(g_sess_path, sizeof g_sess_path, "%s", pa); if (rzl) g_rz.reason = RZR_SESSION; }
                 else { pos = 0; first = 1; ah_clear(&hist); ah_clear(&slog); rz_close(); }
             } else {
@@ -782,12 +783,13 @@ static int agent(Model *m, int max_tokens, float temp) {
         if (reset) {
             if (!first && hist.n) { g_busy = 1; sess_save(m, sys, &hist, &slog, 1); g_busy = 0; }   /* fecha a sessao */
             g_sess_path[0] = 0;
-            pos = 0; first = 1; ah_clear(&hist); ah_clear(&slog); todo_clear(); ct_session_reset(); rcard_reset(); ru_clear(); undo_pend = 0; uioe_inv_reset(usess); flow_reset(); rz_close();
+            pos = 0; first = 1; ah_clear(&hist); ah_clear(&slog); todo_clear(); ct_session_reset(); rcard_reset(); ru_clear(); undo_pend = 0; uioe_inv_reset(usess); flow_reset(); rz_close(); grd_reset();
         }
         if (cmd == 3) snprintf(line, sizeof line, "%s", g_ext_msg);      /* /init, /skill, /nome, /servidor:prompt: a mensagem vai ao modelo */
         else if (cmd) continue;
         if (first) ah_clear(&hist);
         static char ureq[2000]; snprintf(ureq, sizeof ureq, "%.1999s", line);      /* o pedido como o usuario o escreveu, antes de qualquer nota: o que o UIOE interpreta */
+        grd_user(line);
         vis_user_images(line, sizeof line);      /* @image(CAMINHO): as imagens da mensagem (uma ou mais) viram marcas */
         /* bloco unico de contexto (agent/reqctx.c, docs/harness.md): o que o motor sabe sobre o pedido vai depois do texto do usuario, rotulado
            como informacao; cada item so entra quando muda algo para este pedido */
