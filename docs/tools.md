@@ -274,7 +274,8 @@ an answer (`Operation unsupported`, `not a tty`, `no tty present`, ...) gets the
 ### Read, Write, Edit, NotebookEdit
 `Read(file_path, offset, limit, pages)`: lines prefixed with their number; 2000 lines by default; a `PARTIAL view`
 notice when the range does not fit; notices for an empty file and an offset past the end; a directory and binary
-files are errors with a hint; PDF as text (by `pages` above 10 pages); notebooks as cells. Marks the file as seen.
+files are errors with a hint; PDF, docx, xlsx, pptx and OpenDocument files as numbered text extracted in C (`pages` picks PDF pages or slides);
+notebooks as cells. Marks the file as seen (not for PDF and office files, so they are not overwritten with text).
 `Edit(file_path, edits)`: several changes to one file in one call, applied in order in memory, all or none, written once. `edits` is an
 array of `{old_string, new_string, replace_all}` or plain text blocks (`<<<<<<<`, old, `=======`, new, `>>>>>>>`, each marker
 on its own line, nothing escaped; an empty new part deletes the lines). Up to 64 changes.

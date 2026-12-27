@@ -43,6 +43,7 @@
 /* visao: imagens na conversa (docs/vision.md) */
 #include "vision/tensor.c"             /* algebra float32 na CPU: produto em blocos, norma, GELU, atencao (sem nada de imagem) */
 #include "vision/png.c"                /* limites, inflate, PNG e BMP */
+#include "agent/doctext.c"             /* texto de PDF e de arquivos de escritorio (docx, xlsx, pptx, odt), sem biblioteca */
 #include "vision/jpeg.c"               /* JPEG sequencial e progressivo; escolha do formato */
 #include "vision/resize.c"             /* tamanho pela regra de referencia, bicubico, recortes */
 #include "vision/vit.c"                /* projetor (GGUF) e codificador de imagem */

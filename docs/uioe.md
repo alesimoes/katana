@@ -1009,7 +1009,8 @@ touched. What goes in, and why:
 
 | Piece | What | Why |
 |---|---|---|
-| Files | `.md .markdown .txt .rst .adoc .html .htm .xhtml` anywhere under the root (root, `docs/` and READMEs first), at most 400 files / 24 MB; secret-looking files are never read | the formats katana can read without a third-party library. PDF and office files are **not** read: the engine has no text extractor for them (a `.docx` would need zip+deflate, and a cited line could not be found literally in the file) |
+| Files | `.md .markdown .txt .rst .adoc .html .htm .xhtml .pdf .docx .xlsx .pptx .odt .ods .odp` anywhere under the root (root, `docs/` and READMEs first), at most 400 files / 24 MB of text; secret-looking files are never read | plain formats as they are; PDF and office files through `src/agent/doctext.c` (next row). Once the connector deadline has passed, only files already in the extraction cache are read, and the block says how many were left |
+| PDF and office text | written in C, no library (`src/agent/doctext.c`, inflate shared with `vision/png.c`). docx: paragraphs, headings by style, tables as `a \| b`. xlsx: one line per row under `## <sheet>`. pptx: `## Slide N` with notes, in presentation order. OpenDocument: `content.xml`. PDF: object scan plus object streams, page tree, Flate/ASCII85/ASCIIHex, `ToUnicode` maps and simple encodings, glyph widths to find spaces, form XObjects, `## Page N`. In-memory cache by path, size and time | a passage needs a line that can be read again: the line of a binary file is the line of its extracted text, and search, verification and `Read` all use the same text. Limits: encrypted and image-only PDFs have no text (no OCR), composite fonts without `ToUnicode` are skipped, spreadsheet dates appear as the stored number, no ZIP64 |
 | Text | markdown and text as they are; HTML without tags, `script`/`style` and the common entities, **newlines kept** | the line of the clean text is the line of the file, so a citation needs no offset table |
 | Passages | paragraphs inside a section, at most 6 lines; each keeps its heading path (`Billing policy > Refunds`, markdown `#`, setext/rst underlines, AsciiDoc `=`, HTML `<title>`/`<hN>`) and the file name | a passage with its context: the heading and the file name join the word score and the vector title |
 | Words | BM25 over passages (text + headings with weight 2 + file name); a term matches a word by a common prefix only when both are 5+ letters; English/Portuguese function words are dropped | the lexical index of the coder is built for code (identifiers, keys); prose needs term frequency per passage. Same tokenizer rules as the old line scan |
@@ -1023,8 +1024,11 @@ document files within three levels), or when the request names documents outside
 the confidence gets +20 when the first passage was reread in its file with tier 2 and confidence 75 or more (it is first by words with two
 terms or more, first by both lists, or first by vectors clearly above the median). The block line reads
 `1. [78] guides/backup.txt:4 passage under "Backup guide" (lines 3-4): <the passage>`; the `Not found / limits` clause says which formats
-were read. No new tool for the model (D1): inside the loop the model keeps `Grep` and `Read`; a facade for documents only pays off after a
-model is trained on the block. `docs.search` also serves the old callers (how-to, config, flow corroboration, web), now by passage.
+were read. No new tool for the model (D1). **Document facade in the loop**: when the model calls `Find` on a folder that holds
+documents and no source code (the working folder or the `path` it passes), the query goes through `docs.search` and the Context Builder and the answer is the same
+passages with their sources; it needs one passage reread in its file, not G4, and works in the default `pack` mode
+(`KATANA_DOCS_FACADE=0` turns it off; with no passage the normal `Find` answers). `Read` shows PDF and office files as numbered text,
+with the same line numbers. `docs.search` also serves the old callers (how-to, config, flow corroboration, web), now by passage.
 Test: `tools/tooltest/docs.sh` (words only, and words with vectors when the embedding model is present). Switches: `KATANA_EMBED=0`,
 `KATANA_DOCS_COS` (floor of the cosine cut), `KATANA_DOCS_EMBED_MS`, `KATANA_DOCS_PASSAGE_MS`, `KATANA_DOCS_WARM`, `KATANA_DOCS_DEBUG`.
 
@@ -1770,7 +1774,9 @@ section and the passage range; the limits clause; `Next` of the limits form), `v
 literal `vkey` is what is checked), `registry.c` (`docs.search` no longer needs the code index). `tools/tooltest/docs.sh`: 16 checks with
 words only, 24 with vectors (paraphrase with no shared word, synonyms, a Portuguese question over English text, HTML, rst, nested
 markdown sections, secret file never read, a code project not routed to `docs`). Nothing measured with a model: no model was trained on the
-block, so what a model does with the passage is not known. Open: PDF and office text, a document facade inside the loop, a persistent
+block, so what a model does with the passage is not known. Added on 2026-12-27: PDF and office text (`src/agent/doctext.c`) in search,
+verification and `Read`, and the document facade of `Find` in the loop (3.8.7), covered by `tools/tooltest/docs.sh` (29 checks without
+vectors) with small generated files; not tried on a large real-world set of documents. Open: a persistent
 passage index (today each question rereads the files: about 40 ms for the 62 files of `docs/`), and vectors for a cold folder (the first
 questions run on words while the cache fills).
 
