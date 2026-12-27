@@ -78,6 +78,7 @@ static const CtTool g_ct[] = {
     {"QuantumPhysics", ct_quantumphysics, 1, CT_QUANTUMPHYSICS_DESC, CT_QUANTUMPHYSICS_PROPS, CT_QUANTUMPHYSICS_REQ},
     {"PostQuantum", ct_postquantum, 0, CT_POSTQUANTUM_DESC, CT_POSTQUANTUM_PROPS, CT_POSTQUANTUM_REQ},
     {"AdvancedMath", ct_advancedmath, 1, CT_ADVANCEDMATH_DESC, CT_ADVANCEDMATH_PROPS, CT_ADVANCEDMATH_REQ},
+    {"Poker", ct_poker, 0, CT_POKER_DESC, CT_POKER_PROPS, CT_POKER_REQ},
 };
 #define CT_N ((int)(sizeof g_ct / sizeof g_ct[0]))
 
@@ -167,6 +168,7 @@ static const char *const g_ct_alias[][2] = {
     { "Grep", "|include|case_insensitive|ignore_case|regex|fixed_strings|" },
     { "RunAlgorithm", "|values|records|by|desc|unique|target|k|largest|edges|nodes|directed|from|to|source|sink|items|capacity|unbounded|coins|amount|intervals|allow_equal|a|b|text|pattern|words|" },
     { "AdvancedMath", "|*|" },      /* cada operacao le os proprios argumentos (n, expr, basis, ...) e o erro dela diz o que falta */
+    { "Poker", "|*|" },             /* idem (hands, board, pot, stack, ...) */
 };
 static int ct_alias_ok(const char *tool, const char *k, size_t kl) {
     if (!strcmp(tool, "Physics")) return 1;      /* os dados do problema podem vir soltos, fora de input */
@@ -255,7 +257,7 @@ static const char *const g_ct_short[][4] = {
 #undef S
 #undef I
 #undef B
-static int ct_ready(const CtTool *t) { return t && !strstr(t->desc, "(not implemented yet)") && (t->fn != ct_crypto || cy_tool_on()) && !(!strcmp(t->name, "AdvancedMath") && am_off()); }
+static int ct_ready(const CtTool *t) { return t && !strstr(t->desc, "(not implemented yet)") && (t->fn != ct_crypto || cy_tool_on()) && !(!strcmp(t->name, "AdvancedMath") && am_off()) && !(t->fn == ct_poker && pk_off()); }
 /* declaracao de uma ferramenta, numa linha, no formato do bloco <tools> do prompt; 0 se nao existe ou nao esta pronta */
 static size_t ct_decl(char *out, size_t cap, const char *name) {
     const CtTool *t = ct_lookup(name);

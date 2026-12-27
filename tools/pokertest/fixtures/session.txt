@@ -1,0 +1,135 @@
+Sample Hand #1001: Hold'em No Limit ($0.50/$1.00 USD) - 2026/11/02 20:00:01 ET
+Table 'Alfa' 6-max Seat #1 is the button
+Seat 1: Ana Lima ($100 in chips)
+Seat 2: Me ($100 in chips)
+Seat 3: rock (7) ($100 in chips)
+Seat 4: fishy: one ($100 in chips)
+Me: posts small blind $0.50
+rock (7): posts big blind $1
+*** HOLE CARDS ***
+Dealt to Me [9h 8h]
+fishy: one: folds
+Ana Lima: raises $2 to $3
+Me: calls $2.50
+rock (7): folds
+*** FLOP *** [Kh 7h 2c]
+Me: checks
+Ana Lima: bets $4
+Me: calls $4
+*** TURN *** [Kh 7h 2c] [3d]
+Me: checks
+Ana Lima: bets $10
+Me: calls $10
+*** RIVER *** [Kh 7h 2c 3d] [Ks]
+Me: checks
+Ana Lima: bets $30
+Me: calls $30
+*** SHOW DOWN ***
+Ana Lima: shows [Kc Qc] (three of a kind, Kings)
+Me: mucks hand
+Ana Lima collected $94 from pot
+*** SUMMARY ***
+Total pot $95 | Rake $1
+Board [Kh 7h 2c 3d Ks]
+Seat 1: Ana Lima (button) showed [Kc Qc] and won ($94)
+Seat 2: Me (small blind) mucked [9h 8h]
+
+
+Sample Hand #1002: Hold'em No Limit ($0.50/$1.00 USD) - 2026/11/02 20:02:00 ET
+Table 'Alfa' 6-max Seat #1 is the button
+Seat 1: Ana Lima ($100 in chips)
+Seat 2: Me ($100 in chips)
+Seat 3: rock (7) ($100 in chips)
+Seat 4: fishy: one ($100 in chips)
+Me: posts small blind $0.50
+rock (7): posts big blind $1
+*** HOLE CARDS ***
+Dealt to Me [As Ad]
+fishy: one: raises $2 to $3
+Ana Lima: folds
+Me: raises $7 to $10
+rock (7): folds
+fishy: one: raises $90 to $100 and is all-in
+Me: calls $90 and is all-in
+*** FLOP *** [2h 7d Jc]
+*** TURN *** [2h 7d Jc] [3s]
+*** RIVER *** [2h 7d Jc 3s] [Kd]
+*** SHOW DOWN ***
+Me: shows [As Ad] (a pair of Aces)
+fishy: one: shows [Kh Kc] (three of a kind, Kings)
+fishy: one collected $200 from pot
+*** SUMMARY ***
+Total pot $201 | Rake $1
+Board [2h 7d Jc 3s Kd]
+
+
+Sample Hand #1003: Hold'em No Limit ($0.50/$1.00 USD) - 2026/11/02 20:04:00 ET
+Table 'Alfa' 6-max Seat #9 is the button
+Seat 2: Ana Lima ($100 in chips)
+Seat 3: rock (7) ($100 in chips)
+Seat 4: fishy: one ($100 in chips)
+Seat 9: Me ($100 in chips)
+Ana Lima: posts small blind $0.50
+rock (7): posts big blind $1
+*** HOLE CARDS ***
+Dealt to Me [Ks As]
+fishy: one: folds
+Me: folds
+Ana Lima: raises $2 to $3
+rock (7): folds
+Uncalled bet ($2) returned to Ana Lima
+Ana Lima collected $2 from pot
+Ana Lima: doesn't show hand
+*** SUMMARY ***
+Total pot $2 | Rake $0
+
+
+Sample Hand #1004: Hold'em No Limit ($0.50/$1.00 USD) - 2026/11/02 20:05:00 ET
+Table 'Beta 2' 6-max Seat #1 is the button
+Seat 1: Ana Lima ($100 in chips)
+Seat 2: Me ($100 in chips)
+Seat 3: rock (7) ($100 in chips)
+Seat 4: fishy: one ($100 in chips)
+Me: posts small blind $0.50
+rock (7): posts big blind $1
+*** HOLE CARDS ***
+Dealt to Me [7c 2d]
+fishy: one: folds
+Ana Lima: folds
+Me: folds
+rock (7) collected $1 from pot
+*** SUMMARY ***
+Total pot $1 | Rake $0
+
+
+Sample Hand #1005: Hold'em No Limit ($0.50/$1.00 USD) - 2026/11/02 20:06:00 ET
+Table 'Gama' 6-max Seat #1 is the button
+Seat 1: Ana Lima ($100 in chips)
+Seat 3: rock (7) ($100 in chips)
+Ana Lima: posts small blind $0.50
+rock (7): posts big blind $1
+*** HOLE CARDS ***
+Ana Lima: folds
+rock (7) collected $1 from pot
+*** SUMMARY ***
+Total pot $1
+
+
+Sample Hand #1006: Hold'em No Limit ($0.50/$1.00 USD) - 2026/11/02 20:07:00 ET
+Table 'Alfa' 6-max Seat #1 is the button
+Seat 1: Ana Lima ($100 in chips)
+Seat 2: Me ($8 in chips)
+Seat 3: rock (7) ($100 in chips)
+Seat 4: fishy: one ($100 in chips)
+Me: posts small blind $0.50
+rock (7): posts big blind $1
+*** HOLE CARDS ***
+Dealt to Me [Ac 9c]
+fishy: one: folds
+Ana Lima: folds
+Me: folds
+rock (7) collected $1 from pot
+*** SUMMARY ***
+Total pot $1 | Rake $0
+
+

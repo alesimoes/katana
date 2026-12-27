@@ -6,6 +6,14 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 
 
 
+## Update (2026-12-27, poker study: `Poker`)
+
+`src/games/poker_*.c` and the tool `src/tools/poker.c`: 13 operations for No Limit Hold'em study (evaluator, exact and Monte Carlo equity, odds,
+outs, pot odds, EV, ICM, push/fold equilibrium, turn and river solver, bet sizes, review of a finished session, training table against bots).
+`docs/poker.md` has the operations, the firm limits (no screen or image, no game in progress, no player tracking) and what is approximate.
+`src/games/poker_core.c` is pure C without libc so the browser game can compile it to WebAssembly. Checked without a model: `katana poker
+selftest` and `tools/tooltest/poker.sh`. Not run: a real model calling the tool. The review was only tried on an invented history file.
+
 ## Update (2026-12-27, advanced mathematics in the binary: `AdvancedMath`)
 
 `src/math/` (own module, `x*` prefixes, no dependency on the rest of katana) and the tool `src/tools/advancedmath.c`: 72 operations over number

@@ -14,17 +14,20 @@ static const XmOp g_xm_ops[] = {
     XM_OPS_TENSOR
     XM_OPS_GB
 };
-#define XM_NOPS ((int)(sizeof g_xm_ops / sizeof g_xm_ops[0]))
+/* uma ferramenta deste formato: nome, operacoes e o rodape da lista. AdvancedMath e a primeira; Poker (src/games) usa a mesma entrada */
+typedef struct { const char *name; const XmOp *ops; int n; const char *foot; } XmTool;
+static const XmTool g_xm_math = {"AdvancedMath", g_xm_ops, (int)(sizeof g_xm_ops / sizeof g_xm_ops[0]),
+    "Exact integers and rationals of any size; numbers may be written as expressions (2^127-1, 10!+1, fib(300)). time_ms sets the time limit (default 20000, max 120000)."};
 static const XmOp *g_xm_cur;
 
-static void xm_list_ops(void) {
+static void xm_list_ops(const XmTool *T) {
     const char *area = "";
-    xm_ps("AdvancedMath operations (call AdvancedMath(op=..., <arguments>); arguments may also go inside input={...}):");
-    for (int i = 0; i < XM_NOPS; i++) {
-        if (strcmp(area, g_xm_ops[i].area)) { area = g_xm_ops[i].area; xm_p("\n[%s]", area); }
-        xm_p("\n  %s(%s): %s", g_xm_ops[i].name, g_xm_ops[i].args, g_xm_ops[i].what);
+    xm_p("%s operations (call %s(op=..., <arguments>); arguments may also go inside input={...}):", T->name, T->name);
+    for (int i = 0; i < T->n; i++) {
+        if (strcmp(area, T->ops[i].area)) { area = T->ops[i].area; xm_p("\n[%s]", area); }
+        xm_p("\n  %s(%s): %s", T->ops[i].name, T->ops[i].args, T->ops[i].what);
     }
-    xm_ps("\nExact integers and rationals of any size; numbers may be written as expressions (2^127-1, 10!+1, fib(300)). time_ms sets the time limit (default 20000, max 120000).\n");
+    xm_p("\n%s\n", T->foot);
 }
 /* nome mais parecido (distancia de edicao) para sugerir */
 static int xm_edit(const char *a, const char *b) {
@@ -41,7 +44,7 @@ static int xm_edit(const char *a, const char *b) {
     return d[la][lb];
 }
 /* executa um pedido; devolve 0 se deu certo, 1 se e erro (o texto em out ja comeca com "error: ") */
-static int xm_run(const char *js, const char *end, char *out, size_t cap) {
+static int xm_run_tool(const XmTool *T, const char *js, const char *end, char *out, size_t cap) {
     g_xo.p = out; g_xo.cap = cap; g_xo.n = 0; g_xo.cut = 0; out[0] = 0;
     xm_list_init();
     g_xm.err[0] = 0; g_xm.stage = NULL; g_xm.hint = NULL; g_xm_soft = 0; g_xm.live = 0; g_xm.peak = 0;
@@ -68,12 +71,12 @@ static int xm_run(const char *js, const char *end, char *out, size_t cap) {
         if (ms > 120000) ms = 120000;
         g_xm.deadline = g_xm.t0 + ms / 1000.0; g_xm.wall_deadline = xm_wall() + 4 * ms / 1000.0;
         const char *op = xa_str("op", NULL);
-        if (!op || !*op) { xm_list_ops(); goto done; }
-        for (int i = 0; i < XM_NOPS; i++) if (!strcasecmp(g_xm_ops[i].name, op)) { g_xm_cur = &g_xm_ops[i]; break; }
+        if (!op || !*op) { xm_list_ops(T); goto done; }
+        for (int i = 0; i < T->n; i++) if (!strcasecmp(T->ops[i].name, op)) { g_xm_cur = &T->ops[i]; break; }
         if (!g_xm_cur) {
             int best = 99, bi = -1;
-            for (int i = 0; i < XM_NOPS; i++) { int d = xm_edit(op, g_xm_ops[i].name); if (strstr(g_xm_ops[i].name, op) || strstr(op, g_xm_ops[i].name)) d = 1; if (d < best) { best = d; bi = i; } }
-            if (bi >= 0 && best <= 3) snprintf(g_xm.err, sizeof g_xm.err, "unknown op \"%s\"; did you mean %s(%s)? Call again with that op.", op, g_xm_ops[bi].name, g_xm_ops[bi].args);
+            for (int i = 0; i < T->n; i++) { int d = xm_edit(op, T->ops[i].name); if (strstr(T->ops[i].name, op) || strstr(op, T->ops[i].name)) d = 1; if (d < best) { best = d; bi = i; } }
+            if (bi >= 0 && best <= 3) snprintf(g_xm.err, sizeof g_xm.err, "unknown op \"%s\"; did you mean %s(%s)? Call again with that op.", op, T->ops[bi].name, T->ops[bi].args);
             else snprintf(g_xm.err, sizeof g_xm.err, "unknown op \"%s\". Pick one from the list below.", op);
             failed = 1; goto done;
         }
@@ -87,8 +90,8 @@ done:
         char *partial = g_xo.n ? xm_strndup(g_xo.p, g_xo.n) : NULL;
         g_xo.n = 0; g_xo.cut = 0;
         xm_p("error: %s", g_xm.err);
-        if (g_xm_cur) xm_p("\nUsage: AdvancedMath(op=\"%s\", %s): %s", g_xm_cur->name, g_xm_cur->args, g_xm_cur->what);
-        else if (strstr(g_xm.err, "unknown op")) { xm_ps("\n"); xm_list_ops(); }
+        if (g_xm_cur) xm_p("\nUsage: %s(op=\"%s\", %s): %s", T->name, g_xm_cur->name, g_xm_cur->args, g_xm_cur->what);
+        else if (strstr(g_xm.err, "unknown op")) { xm_ps("\n"); xm_list_ops(T); }
         if (partial) { xm_ps("\npartial output before the error:\n"); xm_ps(partial); }
     }
     while (g_xo.n && g_xo.p[g_xo.n - 1] == '\n') g_xo.p[--g_xo.n] = 0;
@@ -96,6 +99,7 @@ done:
     g_xargs = g_xin = NULL;
     return failed;
 }
+static int xm_run(const char *js, const char *end, char *out, size_t cap) { return xm_run_tool(&g_xm_math, js, end, out, cap); }
 
 /* ---- autoteste: resultados conhecidos (katana mathtest; tools/mathtest) ---- */
 static const XmTest g_xm_tests[] = {
@@ -110,27 +114,26 @@ static const XmTest g_xm_tests[] = {
     XM_TESTS_TENSOR
     XM_TESTS_GB
 };
-static int xm_selftest(int verbose) {
+static int xm_selftest_tool(const XmTool *T, const XmTest *ts, int n, const char *label, int verbose) {
     static char out[1 << 18];
-    int fail = 0, n = (int)(sizeof g_xm_tests / sizeof g_xm_tests[0]);
+    int fail = 0;
     for (int i = 0; i < n; i++) {
-        const char *js = g_xm_tests[i].json;
+        const char *js = ts[i].json;
         const double t0 = xm_now();
-        xm_run(js, js + strlen(js), out, sizeof out);
+        xm_run_tool(T, js, js + strlen(js), out, sizeof out);
         const double ms = (xm_now() - t0) * 1000;
-        const int ok = strstr(out, g_xm_tests[i].expect) != NULL && (strncmp(out, "error:", 6) || !strncmp(g_xm_tests[i].expect, "error:", 6));
+        const int ok = strstr(out, ts[i].expect) != NULL && (strncmp(out, "error:", 6) || !strncmp(ts[i].expect, "error:", 6));
         if (!ok) fail++;
         if (!ok || verbose) printf("%s %6.0f ms  %s\n", ok ? "ok  " : "FAIL", ms, js);
-        if (!ok) printf("     expected: %s\n     got:      %.600s\n", g_xm_tests[i].expect, out);
+        if (!ok) printf("     expected: %s\n     got:      %.600s\n", ts[i].expect, out);
     }
-    printf("mathtest: %d tests, %d failures\n", n, fail);
+    printf("%s: %d tests, %d failures\n", label, n, fail);
     return fail != 0;
 }
+static int xm_selftest(int verbose) { return xm_selftest_tool(&g_xm_math, g_xm_tests, (int)(sizeof g_xm_tests / sizeof g_xm_tests[0]), "mathtest", verbose); }
 /* linha de comando do teste isolado e de `katana mathtest`: sem argumento roda o autoteste; "-v" mostra cada um;
  * "<op> '<json>'" roda uma operacao */
-static int xm_cli(int argc, char **argv) {
-    if (argc == 0 || !strcmp(argv[0], "selftest")) return xm_selftest(0);
-    if (!strcmp(argv[0], "-v")) return xm_selftest(1);
+static int xm_cli_tool(const XmTool *T, int argc, char **argv) {
     static char out[1 << 20];
     char js[65536];
     if (argc >= 2) {
@@ -140,7 +143,12 @@ static int xm_cli(int argc, char **argv) {
         else snprintf(js, sizeof js, "{\"op\":\"%s\"}", argv[0]);
         if (strstr(js, ",}")) { char *q = strstr(js, ",}"); memmove(q, q + 1, strlen(q)); }
     } else snprintf(js, sizeof js, "%s", argv[0][0] == '{' ? argv[0] : "{}");
-    const int r = xm_run(js, js + strlen(js), out, sizeof out);
+    const int r = xm_run_tool(T, js, js + strlen(js), out, sizeof out);
     printf("%s\n", out);
     return r;
+}
+static int xm_cli(int argc, char **argv) {
+    if (argc == 0 || !strcmp(argv[0], "selftest")) return xm_selftest(0);
+    if (!strcmp(argv[0], "-v")) return xm_selftest(1);
+    return xm_cli_tool(&g_xm_math, argc, argv);
 }
