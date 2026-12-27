@@ -1,4 +1,4 @@
-/* ---------- defense/av_run.c: as operacoes, para a ferramenta (tools/malware.c), a linha de comando e o teste ---------- */
+/* ---------- defense/av_run.c: as operacoes, para a ferramenta (av_tool.c), a linha de comando e o teste ---------- */
 typedef struct { const char *op, *path, *id, *to, *reason, *action, *root, *name, *topic; int all, seconds; long max_files, max_mb; } AvArgs;
 static const char AV_OPS[] =
     "scan(path): files and folders; hashes, rules, structure of programs, scripts, macros, PDF, zip/gzip/tar\nfile(path): one file in detail\npersistence(root?, all?): what starts by itself on this machine, or on a disk mounted at root (read only)\n"

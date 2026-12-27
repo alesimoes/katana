@@ -222,10 +222,7 @@
 #include "compute/qselftest.c"         /* autotestes das tres, contra resultados analiticos e respostas conhecidas */
 #include "math/all.c"                    /* matematica avancada (docs/math.md): modulo isolado, prefixos x* */
 #include "tools/advancedmath.c"          /* AdvancedMath: a matematica avancada como ferramenta */
-#ifndef _WIN32
-#include "defense/av_all.c"              /* defesa contra pragas (docs/malware.md): varredura, persistencia, ransomware, quarentena, catalogo */
-#endif
-#include "tools/malware.c"               /* MalwareDefense e katana malware */
+#include "defense/module.c"            /* modulo MalwareDefense e katana malware (docs/malware.md) */
 #include "tools/table.c"               /* tabela, despacho e katana tool */
 #include "agent/brief.c"               /* formato brief do KATANA.md: lint, never/ask impostos, nota de fim de pedido */
 #include "agent/docsel.c"              /* o motor escolhe, nos .md do projeto, os trechos que importam para o pedido */

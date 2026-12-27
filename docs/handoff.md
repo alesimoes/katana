@@ -23,11 +23,13 @@ decision), is in `docs/auth.md`. Checked with tiny models: `python3 tools/server
 
 ## Update (2026-12-27, malware defence: `MalwareDefense`)
 
-`src/defense/av_*.c`, the tool `src/tools/malware.c` and `katana malware`: file and folder scan (hashes, own rule language, ELF/PE/Mach-O, scripts,
+`src/defense/` (single entry point `module.c`), the tool `MalwareDefense` and `katana malware`: file and folder scan (hashes, own rule language, ELF/PE/Mach-O, scripts,
 macros, PDF, zip/gzip/tar), startup items read only, ransomware signs (decoys, baseline, live watch), quarantine that can be undone, catalog by
 family and guides. Details and limits in `docs/malware.md`. Changes to files always ask the user. Checked without a model: `katana malware
 selftest` and `tools/tooltest/malware.sh`; never tried on real malware (by decision), so the detection rate is unknown. Not done: Windows,
-7z/rar/xz, signature verification, comparison of system files with the package database.
+7z/rar/xz, signature verification, comparison of system files with the package database. The module registry
+(`docs/modules.md`, built separately) does not exist yet: the tool row in `table.c` (and `ct_ready`), the command in `main.c` and `launch.c`, the
+flow row in `flow.c` and the desktop verb still name the module directly and must move to the registry.
 
 ## Update (2026-12-27, advanced mathematics in the binary: `AdvancedMath`)
 

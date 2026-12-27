@@ -16,7 +16,7 @@
 #define AV_TAIL 900                 /* bytes da saida reservados para o aviso final */
 #define AV_NOTE "This does not replace an antivirus with an updated database. No alert does not prove the machine is clean: katana has no feed of new threats, reads only what its rules describe, and a rootkit can hide from any program running on the infected system."
 
-/* a confirmacao vem de quem inclui o modulo (tools/malware.c, tools/malwaretest): 1 = o usuario disse sim; 0 = nao, com o motivo em why */
+/* a confirmacao vem de quem inclui o modulo (av_tool.c, tools/malwaretest): 1 = o usuario disse sim; 0 = nao, com o motivo em why */
 static int av_ask(const char *question, char *why, size_t cap);
 static void av_home(char *out, size_t cap);
 static int g_av_answer = -1;      /* so o autoteste muda: resposta fixa, para nao perguntar a ninguem */

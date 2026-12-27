@@ -1,4 +1,4 @@
-/* ---------- tools/malware.c: MalwareDefense, a defesa contra pragas de src/defense/ como ferramenta do agente (docs/malware.md) ----------
+/* ---------- defense/av_tool.c: MalwareDefense, a defesa contra pragas de src/defense/ como ferramenta do agente (docs/malware.md) ----------
  * Uma ferramenta so, com op: o prompt leva a assinatura curta e a lista de operacoes vem numa chamada sem op. Mexer num arquivo do usuario
  * (quarentena, devolver, apagar, criar isca) pergunta SEMPRE, mesmo com o agente autonomo: sem ninguem para responder, nao faz.
  * KATANA_MALWARE=0 desliga e tira a ferramenta da lista. */
