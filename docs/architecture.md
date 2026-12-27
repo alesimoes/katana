@@ -113,7 +113,7 @@ Never in the request path.
 | `gradcheck`, `kerneltest` | Training forward against the engine and gradients against finite differences; CPU training kernels against plain loops. | `src/app/train*.c`, `main.c` | **working** | `tools/traintest/run.sh` with a tiny model. |
 | `import`, `export`, `learn`, `distill` | Sessions, transcripts and a teacher model working with katana's tools become training data in the model's own format. | `src/app/importer.c`, `transcript.c`, `learn.c`, `distill.c` | **partial** | Used to build curricula; quality not measured. |
 | `knowledge` | Text notes from earlier sessions (build, search, stats). | `src/app/knowledge.c` | **partial** | Built. |
-| Checks | `selftest`, `qtest`, `toktest`, `calltest`, `dialecttest`, `samplertest`, `compacttest`, `snaptest`; script suites in `tools/traintest` and `tools/tooltest`. Real-model jobs only through `tools/heavy.sh`. | `src/app/main.c`, `tools/` | **working** | Results recorded in `docs/`. |
+| Checks | `selftest`, `qtest`, `toktest`, `calltest`, `dialecttest`, `samplertest`, `chaintest`, `compacttest`, `snaptest`; script suites in `tools/traintest` and `tools/tooltest`. Real-model jobs only through `tools/heavy.sh`. | `src/app/main.c`, `tools/` | **working** | Results recorded in `docs/`. |
 
 ### L1. Inference engine
 

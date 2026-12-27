@@ -1057,6 +1057,7 @@ static int run_main(int argc, char **argv) {
     if (argc >= 2 && argc <= 3 && strcmp(argv[1], "dialecttest") == 0) return dialect_test(argc == 3 ? argv[2] : "models");
     if (argc == 2 && strcmp(argv[1], "samplertest") == 0) return samplertest();
     if (argc >= 2 && strcmp(argv[1], "advcrypto") == 0) return adv_main(argc - 2, argv + 2);
+    if (argc >= 2 && strcmp(argv[1], "chaintest") == 0) return chaintest(argc - 2, argv + 2);      /* src/compute/chain_test.c, sem modelo */
     if (argc == 3 && strcmp(argv[1], "toolrun") == 0 && strcmp(argv[2], "notes") == 0) {
         /* teste: como toolrun, mas com as notas que o laco anexa e a decisao do fim do pedido. Linha "USER": pedido novo;
            linhas "FORGET <caminho>" e "COMPACT": resultado de Read saiu do contexto / conversa compactada; linha "END": o modelo respondeu sem chamar ferramenta (imprime se o motor fecha o ultimo passo e se manda o lembrete) */

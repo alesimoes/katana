@@ -22,6 +22,7 @@ Every tool has a test script in `tools/tooltest/` that runs it without a model
 | `read.c`, `write.c`, `edit.c`, `notebookedit.c` | `Read`, `Write`, `Edit`, `NotebookEdit` | 125 |
 | `filewalk.c`, `grep.c` | `Grep` (`filewalk.c` keeps only the pattern matcher, the file list and the growing text buffer that `Grep` and the UIOE file connector use) | - |
 | `regex.c` | the regular-expression engine used by `Grep` | 415 |
+| `src/compute/chain_*.c` | `ChainLab` (blockchain and distributed systems, computed locally; `docs/compute/blockchain.md`; `chain.sh`, `katana chaintest`) | 10 + chaintest |
 | `symbols.c` | `Symbols` (def, refs, callers, callees, uses, outline, at, deps, impact, flow, tree over the symbol index; work in `src/coder/symtool.c`) | - |
 | `auth.c` | `AuthRef`, `AuthCheck` (`docs/auth.md`; work in `src/auth/`, catalog in `data/coder/auth/`, `auth.sh`) | see `auth.sh` |
 | `find.c`, `findgraph.c` | `Find` (navigation: index, search, references; added 2026-11-22) and its file graph, sparse activation and neighbour note | 59 |
