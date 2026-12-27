@@ -23,6 +23,13 @@ o=$(g new lantern); has "new never overwrites" "$o" "already exists"; has "new r
 o=$(g new x --engine nope); has "unknown engine lists the known" "$o" "godot"; has "unknown engine is a wrong call" "$o" "rc=2"
 mkdir empty; o=$(g check empty); has "folder that is no game" "$o" "has no index.html"
 
+# mesa de poker: gravada, regras testadas e a pagina aberta
+o=$(g poker cards --no-open); has "poker is written" "$o" "cards/index.html"; has "poker: 0" "$o" "rc=0"
+o=$(g poker cards --no-open); has "poker never overwrites a given folder" "$o" "already exists"
+has "poker brief is clean" "$("$K" brief check cards/KATANA.md 2>&1)" "0 error(s)"
+if command -v node >/dev/null; then has "poker rules" "$(node cards/tests.js)" ", 0 failed"; fi
+if command -v google-chrome >/dev/null || command -v chromium >/dev/null; then o=$(g check cards); has "poker passes the check" "$o" "game check: ok"; fi
+
 # navegador
 o=$(KATANA_CHROME=/nope g check lantern); has "no browser: not run" "$o" "game check: NOT RUN"; has "no browser: 3" "$o" "rc=3"
 printf '#!/bin/sh\necho "cannot open the thing" >&2\nexit 1\n' > dead.sh; chmod +x dead.sh

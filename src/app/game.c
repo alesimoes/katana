@@ -1,6 +1,7 @@
 /* ---------- katana game: esqueleto, verificacao e arte de jogos (docs/games.md) ----------
  *   game new <pasta> [--title T] [--engine NOME]   grava o esqueleto (navegador: embutido, data/game/web; outro motor: o plugin dele)
  *   game check <pasta>                             roda o jogo sem tela e devolve TEXTO: erros, quadros, tamanho do canvas, pontos desenhados
+ *   game poker [<pasta>]                           a mesa de poker contra bots (embutida, data/game/poker): grava e abre no navegador
  *   game sprite / game sheet                       imagem gerada -> sprite transparente de tamanho fixo -> folha de sprites
  *   game engines / game setup                      o que ha na maquina; instala a skill game-new e os plugins na pasta pessoal
  * O modelo nao ve a tela: o que ele le e a ultima linha ("game check: ok" ou "game check: FAILED") e as linhas "error:" antes dela.
@@ -15,7 +16,7 @@ typedef struct { const char *path, *b64; } GameFile;
 #endif
 #endif
 #ifndef GAME_HAVE_FILES
-static const GameFile GAME_FILES[] = { {0, 0} };
+static const GameFile GAME_FILES[] = { {0, 0} }, GAME_POKER[] = { {0, 0} };
 static const char GAME_SKILL_B64[] = "";
 #endif
 
@@ -435,6 +436,34 @@ static int gm_new_web(const char *dir, const char *title) {
     printf("game new: created %s (browser game, no dependencies). Next: katana game check %s\n", dir, dir);
     return 0;
 }
+/* a mesa de poker: jogo pronto, so contra os bots dela. Na pasta padrao os arquivos sao regravados a cada vez; numa pasta dada, nunca */
+static int gm_poker(int argc, char **argv) {
+    const char *dir = NULL; int show = 1; char h[1000], base[4200], p[4500], abs[4200], url[6100];
+    for (int i = 0; i < argc; i++) {
+        if (!strcmp(argv[i], "--no-open")) show = 0;
+        else if (argv[i][0] == '-' || dir) { fprintf(stderr, "usage: katana game poker [<folder>] [--no-open]\n"); return 2; }
+        else dir = argv[i];
+    }
+    if (!GAME_POKER[0].path) { fprintf(stderr, "error: this build has no game files (build with build.sh)\n"); return 3; }
+    if (dir) snprintf(base, sizeof base, "%s", dir); else { agent_home(h, sizeof h); snprintf(base, sizeof base, "%s/.katana/games/poker", h); }
+    if (dir) for (int i = 0; GAME_POKER[i].path; i++) { snprintf(p, sizeof p, "%s/%s", base, GAME_POKER[i].path); if (access(p, F_OK) == 0) { fprintf(stderr, "error: %s already exists; give an empty folder\n", p); return 1; } }
+    for (int i = 0; GAME_POKER[i].path; i++) {
+        char *t = (char *)gm_b64(GAME_POKER[i].b64, NULL); snprintf(p, sizeof p, "%s/%s", base, GAME_POKER[i].path);
+        const int ok = ex_write(p, t, 0); free(t);
+        if (!ok) { fprintf(stderr, "error: cannot write %s\n", p); return 1; }
+    }
+    if (!realpath(base, abs)) { fprintf(stderr, "error: cannot open %s\n", base); return 1; }
+    snprintf(p, sizeof p, "%s/index.html", abs); gm_url(p, url, sizeof url);
+    printf("game poker: %s\n", url); fflush(stdout);
+    if (show) {
+        const char *opener = mcp_which("xdg-open");
+        if (!opener) { printf("open this address in a browser (no xdg-open here)\n"); return 0; }
+        const pid_t c = fork();
+        if (c == 0) { const int n = open("/dev/null", O_RDWR); setsid(); if (n >= 0) { dup2(n, 0); dup2(n, 1); dup2(n, 2); } execlp("xdg-open", "xdg-open", url, (char *)NULL); _exit(127); }
+        if (c < 0) printf("open this address in a browser\n");
+    }
+    return 0;
+}
 static int gm_new(int argc, char **argv) {
     const char *dir = NULL, *title = NULL, *engine = "web";
     for (int i = 0; i < argc; i++) {
@@ -648,6 +677,7 @@ static int gm_usage(FILE *f, int rc) {
     fprintf(f, "katana game new <folder> [--title TEXT] [--engine NAME]   a small game that already runs, with its KATANA.md and tests\n"
                "katana game check <folder> [--shot FILE] [--timeout S] [--url URL]   run the game without a screen and report as text; exit code 0 = ok\n"
                "katana game run|shot|script <folder> ...   engine projects only: run a scene, take a picture, run an editor script (the plugin's README)\n"
+               "katana game poker [<folder>] [--no-open]   play poker against bots in the browser, with play money\n"
                "katana game sprite <image> --out <sprite.png> [--size 64]   remove the background, crop and fit to a fixed size\n"
                "katana game sheet --out <sheet.png> <sprite.png>... [--js NAME]   pack sprites and write the index of the cells\n"
                "katana game picture <screen.png> [<earlier.png>]   what a screenshot shows, as text: drawn and changed pixels\n"
@@ -658,6 +688,7 @@ static int game_main(int argc, char **argv) {
     const char *v = argc ? argv[0] : "help";
     if (!strcmp(v, "help") || !strcmp(v, "--help")) return gm_usage(stdout, 0);
     if (!strcmp(v, "new")) return gm_new(argc - 1, argv + 1);
+    if (!strcmp(v, "poker")) return gm_poker(argc - 1, argv + 1);
     if (!strcmp(v, "sprite")) return gm_sprite(argc - 1, argv + 1);
     if (!strcmp(v, "sheet")) return gm_sheet(argc - 1, argv + 1);
     if (!strcmp(v, "picture")) return gm_picture(argc - 1, argv + 1);

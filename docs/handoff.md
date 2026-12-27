@@ -5,6 +5,12 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-27, poker table against bots)
+
+`katana game poker` opens a finished browser game, `data/game/poker/`: Hold'em with 2 to 9 seats, cash or tournament, eight bot styles, advice,
+profiles, forecasts checked against what the bot did, and hand review. Bots and play money only. The math is `src/games/poker_core.c` compiled to
+WebAssembly by `tools/genpoker.sh`, and the generated file is in git. What was and was not checked: `docs/games.md`, section 9.
+
 ## Update (2026-12-27, protections of `katana serve` and `katana web`)
 
 `src/app/netguard.c`: wrong keys limited and logged, deadlines and slot recovery against slow clients, proxied requests treated as remote, page cookie
