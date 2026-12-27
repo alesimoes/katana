@@ -73,7 +73,7 @@ enum { KN_BUDGET = 1 };                                    /* flag: conta no orc
 #define KNF_CONDENSED_OUT "[katana: condensed note of this %s output (%zu bytes read; the raw text was left out of the context). " \
     "For exact lines call Read with offset and limit, or Find.]\n%s%s%s"
 #define KNF_STORED_PRE "[katana: notes kept from the lines you read before in this file]\n%s[now the next lines]\n%s"
-#define KNF_REMOVED "<tool_response>\n[katana: the result of %s%s%s was removed to save context (%zu bytes); %s%s%s]"
+#define KNF_REMOVED "[katana: the result of %s%s%s was removed to save context (%zu bytes); %s%s%s]"
 #define KNF_COMPACT "[katana: context compaction] Pause the task for this one message and do NOT call any tool. Write a faithful summary of " \
     "the conversation so far, in the language of the conversation, in at most 25 lines: 1) what the user asked, keeping exact requirements, " \
     "names and numbers; 2) the decisions made with the user (what was chosen, what was ruled out, and why); 3) what is already done: every file created " \

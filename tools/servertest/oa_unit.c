@@ -19,6 +19,8 @@ static int form(const char *fmt) {
 static void feed_all(OaOut *o, const char **parts) { for (int i = 0; parts[i]; i++) oa_feed(o, parts[i], strlen(parts[i]), 0); oa_feed(o, "", 0, 1); }
 int main(int argc, char **argv) {
     g_dir = argc > 1 ? argv[1] : ".";
+    unsetenv("KATANA_THINK");
+    form("qwen4");
     { /* raciocinio separado, </think> partido entre pedacos */
         OaOut o = {0}; o.alive = 1; o.think = 1;
         const char *p[] = {"let me ", "think</th", "ink>\n\nThe ans", "wer is 4.", NULL};
@@ -72,7 +74,7 @@ int main(int argc, char **argv) {
         oa_parse("{\"messages\":[{\"role\":\"system\",\"content\":\"S\"},{\"role\":\"user\",\"content\":\"u1\"},{\"role\":\"assistant\",\"content\":\"a1\"},{\"role\":\"user\",\"content\":\"u2\"}]}", r);
         Buf t = {0}, fo = {0}; int th = -1;
         const char *e = oa_render(&c, r, &t, &fo, &th);
-        const char *want = "<|im_start|>system\nReasoning effort is set to high.<|im_end|>\n<|im_start|>system\nS<|im_end|>\n<|im_start|>user\nu1<|im_end|>\n<|im_start|>assistant\n<think></think>a1<|im_end|>\n<|im_start|>user\nu2<|im_end|>\n<|im_start|>assistant\n<think>\n";
+        const char *want = "<|im_start|>system\nReasoning effort is set to high.<|im_end|>\n<|im_start|>system\nS<|im_end|>\n<|im_start|>user\nu1<|im_end|>\n<|im_start|>assistant\n<think></think>a1<|im_end|>\n<|im_start|>user\nu2<|im_end|>\n<|im_start|>assistant\n<think>";
         CHECK(!e && t.p && !strcmp(t.p, want) && th == 1, "prompt (%s):\n%s", e, t.p);
         free(t.p); oa_free(r); memset(r, 0, sizeof *r);
         oa_parse("{\"messages\":[{\"role\":\"user\",\"content\":\"u\"},{\"role\":\"assistant\",\"content\":\"a\"}]}", r);
@@ -85,6 +87,7 @@ int main(int argc, char **argv) {
         CHECK(b.p && !strcmp(b.p, "a\\ufffdb\xc3\xa9\\ufffd\\ufffd"), "escape [%s]", b.p);
         free(b.p);
     }
+    form("gemma4");
     { /* Gemma 4: canal de pensamento aberto pela resposta, marcas partidas entre pedacos */
         OaOut o = {0}; o.alive = 1; o.g4start = 1;
         const char *p[] = {"<|chan", "nel>thou", "ght\nplan", "ning<chan", "nel|>Answer", " here", NULL};
@@ -97,11 +100,12 @@ int main(int argc, char **argv) {
         const char *p[] = {"<", "b>hi", NULL};
         feed_all(&o, p);
         CHECK(o.content.p && !strcmp(o.content.p, "<b>hi") && !o.reason.n, "g4 plain=[%s]", o.content.p);
-        OaOut q = {0}; q.alive = 1; q.think = 1; q.tclose = "<channel|>";
+        OaOut q = {0}; q.alive = 1; q.think = 1;
         const char *p2[] = {"why", "<channel", "|>\n\nok", NULL};
         feed_all(&q, p2);
         CHECK(q.reason.p && !strcmp(q.reason.p, "why") && q.content.p && !strcmp(q.content.p, "ok"), "g4 inside=[%s][%s]", q.reason.p, q.content.p);
     }
+    form("qwen4");
     { /* abertura de chamada partida: o texto antes fica em content, o resto vai para calls */
         OaOut o = {0}; o.alive = 1; o.calls_on = 1;
         const char *p[] = {"Sure.\n\n<tool_ca", "ll>\n<function=f>\n</function>\n</tool_call>", NULL};
@@ -117,7 +121,7 @@ int main(int argc, char **argv) {
         int sv[2]; socketpair(AF_UNIX, SOCK_STREAM, 0, sv);
         OaOut o = {0}; o.alive = 1; o.calls_on = 1; o.stream = 1; o.s = sv[0]; o.id = "x"; o.model = "m";
         const char *p[] = {"Hi", " <|tool_call>call:f{}<tool_call|>", NULL};
-        feed_all(&o, p);
+        form("gemma4"); feed_all(&o, p); form("qwen4");
         close(sv[0]);
         char rb[4096]; ssize_t k = read(sv[1], rb, sizeof rb - 1); rb[k > 0 ? k : 0] = 0; close(sv[1]);
         CHECK(strstr(rb, "\"delta\":{\"content\":\"Hi \"}") && !strstr(rb, "call:f"), "stream=[%s]", rb);
@@ -143,7 +147,7 @@ int main(int argc, char **argv) {
             {"glm", 10, 0, 1, 1, {"[gMASK]<sop><|system|>\n# Tools", "<tool_call>get_weather<arg_key>city</arg_key><arg_value>Rio</arg_value><arg_key>days</arg_key><arg_value>2</arg_value></tool_call>",
                        "<|observation|><tool_response>[resultado", "</tool_response><|assistant|><think>", NULL}},
             {"qwen4", 0, 1, 0, 1, {"# Tools\n", "<think></think><tool_call>\n<function=get_weather>\n", "<|im_end|>\n<|im_start|>tool\n[resultado da ferramenta get_weather",
-                       "[fim do resultado da ferramenta get_weather]\n<|im_end|>\n<|im_start|>assistant\n<think>\n", NULL}},
+                       "[fim do resultado da ferramenta get_weather]\n<|im_end|>\n<|im_start|>assistant\n<think>", NULL}},
         };
         for (int f = 0; f < 5; f++) {
             form(F[f].name);
@@ -158,7 +162,7 @@ int main(int argc, char **argv) {
         }
         r->choice = 3; snprintf(r->choice_name, sizeof r->choice_name, "get_weather");
         const char *want[5] = {"<tool_call>\n<function=get_weather>\n", "<tool_call>\n{\"name\": \"get_weather\", \"arguments\": ", "<|tool_call>call:get_weather{", "</think><tool_call>get_weather",
-                               "</think>\n\n<tool_call>\n<function=get_weather>\n"};
+                               "<|im_start|>assistant\n<think></think><tool_call>\n<function=get_weather>\n"};
         for (int f = 0; f < 5; f++) {
             form(F[f].name);
             Config c; memset(&c, 0, sizeof c); c.chat_fmt = F[f].fmt; c.tool_xml = F[f].xml; c.glm_args = F[f].glm;
@@ -168,20 +172,23 @@ int main(int argc, char **argv) {
             CHECK(t.p && t.n >= wl && !strcmp(t.p + t.n - wl, want[f]) && th == 0 && fo.n, "forced %s:\n[%s]", F[f].name, t.p ? t.p + (t.n > 200 ? t.n - 200 : 0) : "");
             free(t.p); free(fo.p);
         }
+        form("qwen4");
         r->choice = 1;                                 /* none: sem declaracoes */
-        { form("qwen4"); Config c; memset(&c, 0, sizeof c); c.tool_xml = 1; Buf t = {0}, fo = {0}; int th; oa_render(&c, r, &t, &fo, &th);
+        { Config c; memset(&c, 0, sizeof c); c.tool_xml = 1; Buf t = {0}, fo = {0}; int th; oa_render(&c, r, &t, &fo, &th);
           CHECK(t.p && !strstr(t.p, "# Tools") && strstr(t.p, "<function=get_weather>"), "none declares:\n%s", t.p); free(t.p); free(fo.p); }
         r->choice = 0;
         /* leitura das chamadas e argumentos tipados, em cada formato */
-        const char *raw[4] = {
+        const char *raw[5] = {
             "<tool_call>\n<function=get_weather>\n<parameter=city>\nSao \"Paulo\"\n</parameter>\n<parameter=days>\n 3 \n</parameter>\n<parameter=metric>\ntrue\n</parameter>\n<parameter=ratio>\n-1.5e2\n</parameter>\n"
             "<parameter=tags>\n[\"a\", \"b\"]\n</parameter>\n<parameter=opt>\n{\"k\": 1}\n</parameter>\n<parameter=maybe>\nnull\n</parameter>\n</function>\n</tool_call>\n<tool_call>\n<function=get_weather>\n<parameter=days>\nmany\n</parameter>\n</function>\n</tool_call>",
             "<tool_call>\n{\"name\": \"get_weather\", \"arguments\": {\"city\": \"Rio\", \"days\": \"4\"}}\n</tool_call>",
             "<|tool_call>call:get_weather{city:<|\"|>Rio<|\"|>,days:5,tags:[<|\"|>x<|\"|>]}<tool_call|>",
-            "<tool_call>get_weather<arg_key>city</arg_key><arg_value>Rio</arg_value><arg_key>days</arg_key><arg_value>6</arg_value><arg_key>metric</arg_key><arg_value>False</arg_value></tool_call>"};
-        const char *wargs[4] = {"{\"city\": \"Sao \\\"Paulo\\\"\", \"days\": 3, \"metric\": true, \"ratio\": -1.5e2, \"tags\": [\"a\", \"b\"], \"opt\": {\"k\": 1}, \"maybe\": null}",
-                                "{\"city\": \"Rio\", \"days\": 4}", "{\"city\": \"Rio\", \"days\": 5, \"tags\": [\"x\"]}", "{\"city\": \"Rio\", \"days\": 6, \"metric\": false}"};
-        for (int f = 0; f < 4; f++) {
+            "<tool_call>get_weather<arg_key>city</arg_key><arg_value>Rio</arg_value><arg_key>days</arg_key><arg_value>6</arg_value><arg_key>metric</arg_key><arg_value>False</arg_value></tool_call>",
+            "<tool_call>\n<function=get_weather>\n<parameter=city>\nRio\n</parameter>\n</function>\n</tool_call><tool_call>\n<function=get_weather>\n<parameter=days>\n7\n</parameter>\n</function>\n</tool_call>"};
+        const char *wargs[5] = {"{\"city\": \"Sao \\\"Paulo\\\"\", \"days\": 3, \"metric\": true, \"ratio\": -1.5e2, \"tags\": [\"a\", \"b\"], \"opt\": {\"k\": 1}, \"maybe\": null}",
+                                "{\"city\": \"Rio\", \"days\": 4}", "{\"city\": \"Rio\", \"days\": 5, \"tags\": [\"x\"]}", "{\"city\": \"Rio\", \"days\": 6, \"metric\": false}", "{\"city\": \"Rio\"}"};
+        for (int f = 0; f < 5; f++) {
+            form(F[f].name);
             Config c; memset(&c, 0, sizeof c); c.chat_fmt = F[f].fmt; c.tool_xml = F[f].xml; c.glm_args = F[f].glm;
             OaCall cl[4]; const int n = oa_calls_parse(&c, r, raw[f], cl, 4);
             CHECK(n >= 1 && !strcmp(cl[0].name, "get_weather") && !strcmp(cl[0].args, wargs[f]), "calls fmt %d n=%d args=[%s]", f, n, n ? cl[0].args : "");
