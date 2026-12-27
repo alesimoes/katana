@@ -41,6 +41,7 @@ Every tool has a test script in `tools/tooltest/` that runs it without a model
 | `codegen.c` | `CodeGen` (a code spec in, checked and tested code out, in Python, JavaScript, TypeScript, C or Go; new file or change by symbol; `KATANA_CODEGEN=0` turns it off; work in `src/coder/codegentool.c`, see `docs/codegen.md` 9; `tools/tooltest/codegen.sh`) | - |
 | `crypto.c` | `Crypto` (2026-12-27: encodings, compression, hashes, ciphers, signatures, RSA and curves of `src/compute/`; `docs/compute/crypto-classic.md`; `crypto.sh`; listed by name, not declared) | 147 |
 | `src/compute/phys_*.c` | `Physics` (2026-12-27: numerical physics by problem name, `docs/physics.md`; `tools/tooltest/physics.sh`; not in the prompt declarations) | 20 |
+| `src/compute/quantum_tool.c` | `Quantum`, `QuantumPhysics`, `PostQuantum` (2026-12-27: quantum simulator and simulated key distribution, quantum physics and mathematics, post-quantum cryptography; `tools/tooltest/quantum.sh`; see `docs/compute/quantum.md`; listed by name, not in the prompt declarations) | 79 |
 
 Measured: the 1251 checks pass; `tools/traintest/run.sh` passes, including a whole-loop run with the tiny test model
 and the mock teacher with this set (Write, Edit, Bash with the working-directory reset, Grep).
@@ -861,6 +862,16 @@ and `ask:` patterns of `KATANA.md`; the first `Read`, `Edit` or `Write` in a fol
 with the result. MCP calls accept `server__tool` and `mcp__server__tool`; results carry `structuredContent`, errors and a
 one-line description of images. A result is shown up to 2700 bytes, cut on a UTF-8 boundary, and the cut says how many bytes were shown of how many and to call again with a range, filter or page argument; an empty result says `(no output)`. The usage notes of a project (`.katana/mcp/<server>.md`) are part of what the user approves for a project `.mcp.json` (a changed note asks again), and the cards in the prompt are introduced as written by the servers and the project, not by the user. Formats, commands and examples: `docs/extending.md`.
 
+
+### Quantum, QuantumPhysics, PostQuantum (2026-12-27)
+
+Three tools whose code lives in `src/compute/` (not in `src/tools/`), each with an `op` argument and an `op=selftest`:
+`Quantum` (circuit simulator, algorithms, error correction, simulated key distribution), `QuantumPhysics` (operator
+algebra, eigenvalues, time evolution, the Schrodinger equation, standard systems, constants) and `PostQuantum` (ML-KEM,
+ML-DSA, SLH-DSA). The quantum results are simulations and say so in their first line; the post-quantum code matches the
+official NIST vectors but is not audited, and says so too. `Quantum` and `QuantumPhysics` only compute (allowed in plan
+mode); `PostQuantum` can write key and signature files (`out`). `KATANA_QUANTUM=0` turns the three off. Levels, what is
+implemented and what is only listed: `docs/compute/quantum.md`.
 
 ## Changes of 2026-11-22 that affect what the model sees
 

@@ -74,6 +74,9 @@ static const CtTool g_ct[] = {
     {"ChainLab", ct_chainlab, 1, CT_CHAINLAB_DESC, CT_CHAINLAB_PROPS, CT_CHAINLAB_REQ},
     {"Physics", ct_physics, 1, CT_PHYSICS_DESC, CT_PHYSICS_PROPS, CT_PHYSICS_REQ},
     {"LanguageGuide", ct_languageguide, 1, CT_LANGGUIDE_DESC, CT_LANGGUIDE_PROPS, CT_LANGGUIDE_REQ},
+    {"Quantum", ct_quantum, 1, CT_QUANTUM_DESC, CT_QUANTUM_PROPS, CT_QUANTUM_REQ},
+    {"QuantumPhysics", ct_quantumphysics, 1, CT_QUANTUMPHYSICS_DESC, CT_QUANTUMPHYSICS_PROPS, CT_QUANTUMPHYSICS_REQ},
+    {"PostQuantum", ct_postquantum, 0, CT_POSTQUANTUM_DESC, CT_POSTQUANTUM_PROPS, CT_POSTQUANTUM_REQ},
 };
 #define CT_N ((int)(sizeof g_ct / sizeof g_ct[0]))
 
