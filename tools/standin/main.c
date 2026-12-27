@@ -101,7 +101,7 @@ static void part(int k, int i, const char *id, const char *path) {
 /* pessoa: um esqueleto de 15 juntas, um membro por osso, com mistura de pesos perto da junta de cima */
 #define NJ 15
 static const struct { const char *name; int up; double p[3], len, r; } J[NJ] = {      /* p: a partir da junta de cima; len: para baixo (negativo: para cima) */
-    {"hips", -1, {0, .95, 0}, .12, .15}, {"spine", 0, {0, .08, 0}, -.26, .15}, {"chest", 1, {0, .24, 0}, -.26, .17}, {"neck", 2, {0, .28, 0}, -.1, .06}, {"head", 3, {0, .1, 0}, -.24, .11},
+    {"hips", -1, {0, 1, 0}, .12, .15}, {"spine", 0, {0, .08, 0}, -.26, .15}, {"chest", 1, {0, .24, 0}, -.26, .17}, {"neck", 2, {0, .28, 0}, -.1, .06}, {"head", 3, {0, .1, 0}, -.24, .11},
     {"arm_l", 2, {.22, .22, 0}, .28, .055}, {"forearm_l", 5, {0, -.28, 0}, .25, .045}, {"hand_l", 6, {0, -.25, 0}, .16, .045}, {"arm_r", 2, {-.22, .22, 0}, .28, .055}, {"forearm_r", 8, {0, -.28, 0}, .25, .045}, {"hand_r", 9, {0, -.25, 0}, .16, .045},
     {"thigh_l", 0, {.1, -.05, 0}, .42, .08}, {"shin_l", 11, {0, -.42, 0}, .47, .06}, {"thigh_r", 0, {-.1, -.05, 0}, .42, .08}, {"shin_r", 13, {0, -.42, 0}, .47, .06}};
 static void person(const char *id, const char *path) {
