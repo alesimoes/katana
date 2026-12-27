@@ -1,8 +1,7 @@
 /* ---------- uioe/trace.c: o traco (~/.katana/uioe.log) e o buffer de texto do UIOE ----------
  * Um registro legivel por pedido (formato de docs/uioe.md 3.11.1). KATANA_UIOE_LOG muda o caminho; KATANA_UIOE_LOG=0 desliga.
  * Rotacao: passando de 8 MB o arquivo vira uioe.log.1 (o anterior e sobrescrito). Arquivo criado com modo 0600.
- * Nao feito em U0: mascarar formatos de segredo no texto do pedido (a funcao de mascara das sessoes esta em app/knowledge.c, depois
- * desta parte no arquivo unico). O arquivo e 0600, e o texto do pedido ja esta no registro de sessoes com o mesmo modo. */
+ * O texto do pedido chega aqui ja mascarado (ui_mask_request em interpret.c): senha, chave e token viram asteriscos antes de interpretar. */
 typedef struct { char *p; size_t n, cap; } UioeBuf;
 static void uioe_bfree(UioeBuf *b) { free(b->p); b->p = NULL; b->n = b->cap = 0; }
 static void uioe_bvprintf(UioeBuf *b, const char *fmt, va_list ap) {

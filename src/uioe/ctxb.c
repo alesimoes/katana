@@ -104,7 +104,7 @@ static void cxb_node_text(char *out, size_t cap, const UioeNode *n, int role, in
 /* ---- as linhas ---- */
 #define CB_MAXLINE 14
 typedef struct { char mark[12]; char loc[430]; char txt[900]; char qless[420]; int id; int hasq; } CbLine;       /* qless: o texto sem a citacao (corte de 4.6.3) */
-typedef struct { CbLine step[8]; int nstep; CbLine ev[CB_MAXLINE]; int nev; char link[8][400]; int nlink; char lim[14][320]; int nlim; char leftout[400]; char already[420]; char tests[420]; CbLine mem[4]; int nmem; } CbDoc;      /* mem: lembrancas do dono (U8), sempre depois do resto de Evidence */
+typedef struct { CbLine step[8]; int nstep; CbLine ev[CB_MAXLINE]; int nev; char link[8][400]; int nlink; char lim[14][320]; int nlim; char leftout[400]; char already[420]; char tests[420]; CbLine mem[8]; int nmem; } CbDoc;      /* mem: lembrancas do dono (U8), sempre depois do resto de Evidence */
 
 static void cxb_line_from(CbLine *L, const UioeGraph *g, int id, int role, int quote, int cols) {
     const UioeNode *n = &g->n[id]; L->id = id;
@@ -197,8 +197,14 @@ static void cxb_select(const UioeCtx *cx, const UioeRequest *r, const UioeTarget
     /* U8 (decisao do dono, 2026-11-23): a memoria entra como evidencia DATADA e de BAIXA confianca, rotulada como lembranca do dono: `(guess) memory DATA (id X): "texto" (...)`.
        Fica depois de todo o resto de Evidence, e e a primeira coisa cortada por espaco. Nunca ha valor de segredo: memory_query omite o fato, uioe_call e cxb_esc mascaram. */
     { const long today = (long)(time(NULL) / 86400);
-      for (int i = 0; i < rc->nitems && D->nmem < 3; i++) {
+      for (int i = 0; i < rc->nitems && D->nmem < (k->sesscue ? 8 : 3); i++) {
         const UioeNode *n = &g->n[rc->items[i]]; if (n->kind != UN_FACT || n->dropped || n->secret) continue;
+        if (k->kind == UI_FINDINGS) {      /* U10: linha de uma consulta nomeada = achado com fonte e data; sem data, so evidencia (guess) */
+            const int sch = !strcmp(n->cls, "schema"), step = n->conf > 40 && D->nstep < t->steps_max; if (!step && D->nmem >= 3) continue;
+            CbLine *L = step ? &D->step[D->nstep++] : &D->mem[D->nmem++]; char lb[220], sv[60], dt2[60], q2[470]; cxb_esc(lb, sizeof lb, n->sig, 150); cxb_esc(sv, sizeof sv, n->name, 48); cxb_esc(dt2, sizeof dt2, n->vkey, 45); cxb_esc(q2, sizeof q2, n->text, 190);
+            L->id = rc->items[i]; L->hasq = 0; if (step) snprintf(L->mark, sizeof L->mark, "[%d]", n->conf); else snprintf(L->mark, sizeof L->mark, "(guess)");
+            const char *kd = sch ? "schema line, not an answer" : !strcmp(n->cls, "clause") ? "document clause" : !strcmp(n->cls, "quote") ? "external value" : "database row"; const int rd = !strncmp(n->vkey, "read ", 5);
+            snprintf(L->loc, sizeof L->loc, "%s %s:", sv, lb); snprintf(L->txt, sizeof L->txt, "%s (%s%s%s)", q2, kd, !dt2[0] ? ", undated: do not present it as current" : sch ? "" : rd ? ", " : ", updated ", sch ? "" : dt2); snprintf(L->qless, sizeof L->qless, "%s", L->txt); st->findings = 1; continue; }
         CbLine *L = &D->mem[D->nmem++]; char dt[48], idn[24], q[470], note[96] = "";
         L->id = rc->items[i]; L->hasq = 0; snprintf(L->mark, sizeof L->mark, "(guess)");
         if (!strcmp(n->cls, "page") || !strcmp(n->cls, "web")) {      /* U9: pagina ou resultado da web: a URL e a hora da busca (pagina) ou a data do resultado, nunca verificado */
@@ -208,6 +214,11 @@ static void cxb_select(const UioeCtx *cx, const UioeRequest *r, const UioeTarget
             else { const char *w = strstr(n->how, "web result "); cxb_escp(src, sizeof src, n->name); cxb_escp(dt, sizeof dt, n->sig[0] ? n->sig : "undated"); cxb_escp(u, sizeof u, w ? w + 11 : "");
                 cxb_esc(q, sizeof q, n->text, t->quote_cols * 2); snprintf(L->loc, sizeof L->loc, "web result %s (%s, %s):", u, src, dt); snprintf(L->txt, sizeof L->txt, "\"%s\" (outside content; not checked)", q); }
             snprintf(L->qless, sizeof L->qless, "%s", L->txt); continue; }
+        if (!strcmp(n->cls, "session")) { char nm[110]; cxb_esc(nm, sizeof nm, n->name, 90); cxb_esc(q, sizeof q, n->text, 190); snprintf(L->mark, sizeof L->mark, "[%d]", n->conf); snprintf(L->loc, sizeof L->loc, "this session, %s:", nm); snprintf(L->txt, sizeof L->txt, "%s", q); snprintf(L->qless, sizeof L->qless, "%s", L->txt); continue; }
+        if (!strcmp(n->cls, "history")) { char rq[220], pj[90], nt[180]; cxb_esc(rq, sizeof rq, n->sig, 110); cxb_esc(pj, sizeof pj, n->name, 60); cxb_esc(q, sizeof q, n->text, 170); cxb_escp(nt, sizeof nt, !strncmp(n->how, "session note ", 13) ? n->how + 13 : "");
+            snprintf(L->loc, sizeof L->loc, "earlier session %.10s (project %s):", n->vkey, pj); snprintf(L->txt, sizeof L->txt, "asked \"%s\"; outcome \"%s\" (an old note, ~/.katana/knowledge/%s; things may have changed since)", rq, q, nt); snprintf(L->qless, sizeof L->qless, "%s", L->txt); continue; }
+        if (!strcmp(n->cls, "skill") || !strcmp(n->cls, "recipe")) { char nm[110]; cxb_esc(nm, sizeof nm, n->name, 80); cxb_esc(q, sizeof q, n->text, 150); snprintf(L->mark, sizeof L->mark, "[%d]", n->conf); snprintf(L->loc, sizeof L->loc, "%s %s:", !strcmp(n->cls, "skill") ? "installed skill" : "built-in recipe", nm);
+            snprintf(L->txt, sizeof L->txt, "%s (call Skill with skill=%s for its steps)", q, nm); snprintf(L->qless, sizeof L->qless, "%s", L->txt); continue; }
         cxb_escp(dt, sizeof dt, n->sig); cxb_escp(idn, sizeof idn, n->name); cxb_esc(q, sizeof q, n->text, t->quote_cols);
         snprintf(L->loc, sizeof L->loc, "memory %s (id %s):", dt, idn);
         const long dd = mem_days(n->sig); const long age = dd >= 0 && today > dd ? today - dd : 0;
@@ -225,7 +236,9 @@ static void cxb_limits(const UioeCtx *cx, const UioeRequest *r, const UioeTarget
 #define CL(...) do { if (D->nlim < 14) { snprintf(c, sizeof c, __VA_ARGS__); cxb_esc(D->lim[D->nlim], sizeof D->lim[0], c, 300); D->nlim++; } } while (0)
     char sc[260]; cxb_esc(sc, sizeof sc, rc->scope, 200);
     if (k->kind == UI_WEB) CL("web content comes from outside the machine and is shown as read at the time given; it is not checked against the code or the files and may be wrong or out of date");
-    else if (k->kind == UI_HISTORY) CL("only the owner's saved memory was searched, not the code or the files; a note is the owner's own dated recollection");
+    else if (k->kind == UI_FINDINGS) CL("only the external source of the connector card was asked; its values are as of the date shown and were not checked against another source");
+    else if (k->kind == UI_HISTORY && k->sesscue == 1) CL("only the record of this session was used (files, commands and exit codes); what was only said in the conversation is not in it");
+    else if (k->kind == UI_HISTORY) CL("only the owner's saved memory and the notes of earlier sessions were searched, not the code or the files; a note is a dated recollection");
     else if (k->kind == UI_DOCS) CL("only the documents of this folder were searched (markdown, text, reStructuredText, AsciiDoc, HTML, PDF and office files; scanned or encrypted ones have no text); each passage was found again, literally, at the line given (for PDF and office files, the line of the text Read returns)");
     else if (rc->idx_mode == 2) CL("only the indexed set was searched (%s); another project, an ignored folder or a file outside it is not seen", sc);
     else if (rc->idx_mode == 1) CL("the index is partial (%s): what is listed is what exists so far, and a match may be missing", sc);
@@ -268,6 +281,7 @@ static void cxb_question(const UioeCtx *cx, const UioeRequest *r, char *out, siz
         for (int i = 0; i < a->nterms && nt < 5; i++) { char lw[48]; snprintf(lw, sizeof lw, "%s", a->terms[i]); for (char *p = lw; *p; p++) *p = (char)tolower((unsigned char)*p);
             if (strlen(lw) < 3 || ud_stop(lw)) continue; size_t l = strlen(terms); char e[80]; cxb_esc(e, sizeof e, a->terms[i], 40); snprintf(terms + l, sizeof terms - l, "%s%s", nt ? ", " : "", e); nt++; }
     }
+    if (k->kind == UI_HISTORY) { terms[0] = 0; nt = 0; for (int i = 0; i < a->nterms && nt < 5; i++) { char lw[60]; fl_fold(a->terms[i], lw, sizeof lw); if (strlen(lw) < 3 || cl_generic(lw)) continue; size_t l = strlen(terms); char e[80]; cxb_esc(e, sizeof e, a->terms[i], 40); snprintf(terms + l, sizeof terms - l, "%s%s", nt ? ", " : "", e); nt++; } }
     char sym[130] = ""; for (int i = 0; i < a->nent; i++) if (a->ent[i].kind == UK_SYMBOL || a->ent[i].kind == UK_ENV || a->ent[i].kind == UK_KEY) { cxb_esc(sym, sizeof sym, a->ent[i].text, 100); break; }
     char what[520];
     switch (k->kind) {
@@ -280,7 +294,9 @@ static void cxb_question(const UioeCtx *cx, const UioeRequest *r, char *out, siz
     case UI_OVERVIEW: snprintf(what, sizeof what, "describe the structure and purpose of the project"); break;
     case UI_DOCS: snprintf(what, sizeof what, "find what the documents say about %s", nt ? terms : "this"); break;
     case UI_WEB: snprintf(what, sizeof what, "find out from the web%s%s%s", nt ? " (" : "", nt ? terms : "", nt ? ")" : ""); break;
-    case UI_HISTORY: snprintf(what, sizeof what, "recall what the owner saved in memory about %s (earlier agreements, preferences or decisions)", nt ? terms : "this"); break;
+    case UI_FINDINGS: snprintf(what, sizeof what, "answer from an external source (%s)", g_uioe_domname[k->domain[0]]); break;
+    case UI_HISTORY: if (k->sesscue) { snprintf(what, sizeof what, k->sesscue == 1 ? "say what was done in this session, from its record" : "say where the earlier work stopped"); break; }
+        snprintf(what, sizeof what, "recall what the owner saved in memory about %s (earlier agreements, preferences or decisions)", nt ? terms : "this"); break;
     default: snprintf(what, sizeof what, "locate %s", sym[0] ? sym : nt ? terms : "what was asked"); break;
     }
     char root[300] = ""; if (a->root[0]) { char e[300]; cxb_escp(e, sizeof e, a->root); snprintf(root, sizeof root, " (project %s%s)", e, a->place_note ? "; the folder you named does not exist from the working folder" : ""); }
@@ -292,7 +308,7 @@ static void cxb_next(const UioeCtx *cx, const UioeRequest *r, const CbDoc *D, in
     const UioeRecall *rc = &r->rc; const UioeAsk *a = &r->ask; const UioeGraph *g = rc->g; char act[420] = "";
     char root[300]; cxb_escp(root, sizeof root, a->root);
     const int foreign = a->root[0] && strcmp(a->root, cx->cwd) != 0;
-    if (r->cls.kind == UI_WEB) { char e[420]; cxb_esc(e, sizeof e, rc->next, 400); snprintf(out, cap, "%s", e); return; }      /* U9: o Next da web e decidido na recuperacao (orch_next) */
+    if (r->cls.kind == UI_WEB || r->cls.kind == UI_FINDINGS || r->cls.sesscue || !strncmp(rc->next, "Call Skill ", 11)) { char e[420]; cxb_esc(e, sizeof e, rc->next, 400); snprintf(out, cap, "%s", e); return; }      /* U9: o Next da web e decidido na recuperacao (orch_next) */
     if (limits_form) {
         if (a->place_note || strstr(rc->decision_note, "cited place")) snprintf(act, sizeof act, "Pass path=%s to Find, Symbols and Grep, then answer.", root);
         else if (strstr(rc->decision_note, "does not exist")) snprintf(act, sizeof act, "Tell the user the name does not exist in this project, or ask for the exact name.");

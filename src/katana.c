@@ -201,6 +201,7 @@
 #include "uioe/state.c"
 #include "uioe/registry.c"
 #include "uioe/interpret.c"
+#include "uioe/card.c"                 /* UIOE U10: cartoes de conector externo (consultas nomeadas de um servidor MCP) */
 #include "uioe/fresh_rules.c"           /* UIOE: atualidade, detector por regras */
 #include "uioe/fresh_linear.c"          /* UIOE: atualidade, classificador linear */
 #include "uioe/fresh_embed.c"           /* UIOE: atualidade, protipos de embedding */
@@ -212,8 +213,11 @@
 #include "uioe/conn_docs.c"            /* UIOE N4: docs.search, busca hibrida em documentos (palavras, vetores, RRF) */
 #include "uioe/conn_web.c"             /* UIOE: o conector web.search sobre o roteador de fontes (agent/websrc.c) */
 #include "uioe/conn_memory.c"          /* UIOE U8: o conector memory.recall (a memoria do dono como evidencia datada) */
+#include "uioe/conn_local.c"           /* UIOE U8: session.facts, history.search, skill.match, howto.recipes */
+#include "uioe/conn_ext.c"             /* UIOE U10: a chamada de um conector externo com cartao */
 #include "uioe/conn_code.c"           /* UIOE U3: conectores de codigo (API estruturada do coder) */
 #include "uioe/pin.c"                  /* UIOE: a rota fixada antes de ler conteudo (docs/security.md) */
+#include "uioe/cache.c"                /* UIOE: memoria de resultados de conector (sessao) */
 #include "uioe/budget.c"               /* UIOE U3: prazos, disjuntor, uma chamada de conector */
 #include "uioe/pipes.c"                /* UIOE U3: pipelines por tipo de tarefa */
 #include "uioe/orch.c"                 /* UIOE U3: maquina de estados, porta G4 a G6 */

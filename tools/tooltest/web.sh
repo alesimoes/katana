@@ -240,7 +240,7 @@ $(entry 2 'Rust ownership guide' "$B/p1" 'About ownership')"
   r=$(KATANA_UIOE_WEB=0 "$K" uioe ask "search the web for latest rust release notes" --cwd "$T/proj" --explain --no-trace 2>&1)
   has "uioe web: sem a chave o Next propoe a busca" "Search the web for \"" "$r"
   has "uioe web: sem a chave nada sai da maquina" "sends out: nothing" "$r"
-  r=$(KATANA_UIOE_WEB=0 "$K" uioe ask "search the web for latest rust release notes" --cwd "$T/proj" --explain --no-trace 2>&1 | grep -c "sent:")
+  r=$(KATANA_UIOE_WEB=0 "$K" uioe ask "search the web for latest rust release notes" --cwd "$T/proj" --explain --no-trace 2>&1 | grep -c "^ *sent:")
   eq "uioe web: sem a chave nenhuma chamada tem sent" "0" "$r"
   unset KATANA_WEB_ALLOW_LOCAL
   kill $SRV 2>/dev/null

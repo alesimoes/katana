@@ -510,6 +510,42 @@ static int po_guards(UioeOrch *o, int node) {
     }
     return count;
 }
+/* o caderno desta sessao e as notas das sessoes anteriores: so quando o roteador pos o passo */
+static void pipe_facts(UioeOrch *o) {
+    const int i = po_step_find(o->rt, "facts"); if (i < 0 || o->rt->step[i].status) { if (i >= 0 && o->k->sesscue) rc_limit(o->rc, "session.facts: no tool ran in this session yet, so there is no record of files or commands"); return; }
+    UioeCall q = {0}; UioeResult r; int map[256]; q.tier = 1; po_run(o, "facts", "session.facts", &q, &r, map, 0); ur_free(&r);
+}
+static void pipe_history(UioeOrch *o) {
+    const int i = po_step_find(o->rt, "history"); if (i < 0 || o->rt->step[i].status) return;
+    UioeCall q = {0}; UioeResult r; int map[256]; snprintf(q.arg, sizeof q.arg, "%.419s", o->terms); q.limit = 2; q.tier = 4;
+    if (po_run(o, "history", "history.search", &q, &r, map, 0) == UR_EMPTY && o->k->kind == UI_HISTORY) rc_limit(o->rc, "earlier sessions: no note matches the request"); ur_free(&r);
+}
+/* U10: perguntas de um conector com cartao. Consulta nomeada quando o cartao deixa e os argumentos estao no pedido; senao as linhas do esquema; senao so o Next com o nome
+   da ferramenta. Dois cartoes que respondem a mesma coisa sao comparados: valores diferentes viram uma linha de limites, nunca uma media (U12). */
+static void pipe_findings(UioeOrch *o) {
+    o->st = "P3"; po_terms(o); char v[2][200] = {"", ""}, dt[2][48] = {"", ""};
+    for (int i = 0; i < o->k->next_card; i++) {
+        UxCard *c = &g_ux[o->k->ext[i][0]]; const int qi = o->k->ext[i][1]; const char *lb = i ? "query2" : "query"; UioeResult r; int map[256], got = 0;
+        if (c->untrusted) { rc_limit(o->rc, "%s: the project's connector card is not trusted yet (katana uioe connector trust %s)", c->id, c->name); continue; }
+        if (qi >= 0 && (c->autob & UXA_NAMED)) {
+            const double t0 = now_sec(); ux_values(c); const double dtm = now_sec() - t0; o->cx->t0 += dtm; o->cx->net_ms += dtm * 1000;
+            McpB js = {0}; char disp[220], miss[200]; UioeCall q = {0};
+            if (ux_fill(c, &c->q[qi], o->a, NULL, &js, disp, sizeof disp, miss, sizeof miss)) {
+                snprintf(q.arg, sizeof q.arg, "%s", disp); snprintf(q.arg2, sizeof q.arg2, "%s %s", c->id, c->q[qi].name); q.tier = 1; const int st = po_run(o, lb, c->id, &q, &r, map, 0);
+                if (po_usable(st) && r.nnode) { got = 1; snprintf(v[i], sizeof v[0], "%s", r.node[0].text); snprintf(dt[i], sizeof dt[0], "%.47s", r.node[0].vkey); } else if (st == UR_EMPTY) rc_limit(o->rc, "%s: %s", c->id, r.notfound);
+                ur_free(&r);
+            } else rc_limit(o->rc, "%s: the query %s was not run: %s", c->id, c->q[qi].name, miss);
+            free(js.p);
+        } else rc_limit(o->rc, c->autob ? "%s: its card allows only the schema before the model" : "%s: its card allows no call before the model (auto: none)", c->id);
+        if (!got && !i && (c->autob & UXA_SCHEMA) && ux_query(c, "schema")) { UioeCall q = {0}; snprintf(q.arg, sizeof q.arg, "schema(%.400s)", o->terms); snprintf(q.arg2, sizeof q.arg2, "%s schema", c->id); q.tier = 3;
+            if (po_run(o, "schema", c->id, &q, &r, map, 0) == UR_EMPTY) rc_limit(o->rc, "%s: no schema line matches the request", c->id);
+            ur_free(&r); }
+    }
+    if (v[0][0] && v[1][0] && strcmp(v[0], v[1])) {      /* a primeira coluna numerica de cada um */
+        const char *n0 = v[0], *n1 = v[1]; while (*n0 && !isdigit((unsigned char)*n0)) n0++; while (*n1 && !isdigit((unsigned char)*n1)) n1++;
+        if (*n0 && *n1 && fabs(atof(n0) - atof(n1)) > 1e-9) { const int newer = dt[0][0] && dt[1][0] ? strcmp(dt[1], dt[0]) : 0;
+            rc_limit(o->rc, "the two sources disagree: %.40s says %.30s (%.20s), %.40s says %.30s (%.20s)%s; give both, never an average", g_ux[o->k->ext[0][0]].server, n0, dt[0][0] ? dt[0] : "undated", g_ux[o->k->ext[1][0]].server, n1, dt[1][0] ? dt[1] : "undated", newer > 0 ? "; the second is newer" : newer < 0 ? "; the first is newer" : ""); } }
+}
 static void pipe_error(UioeOrch *o) {
     const UioeAsk *a = o->a; const UioeEntity *lit = NULL;
     for (int i = 0; i < a->nent; i++) if (a->ent[i].kind == UK_ERRTEXT || a->ent[i].kind == UK_LITERAL) { lit = &a->ent[i]; break; }
@@ -556,7 +592,7 @@ static void pipe_error(UioeOrch *o) {
                     UioeCall q2 = {0}; snprintf(q2.arg, sizeof q2.arg, "%s", en); q2.limit = 3; q2.tier = 2; UioeResult r2; int m2[256]; po_run(o, "at", "code.callers", &q2, &r2, m2, 0); ur_free(&r2); } }
             ur_free(&r); }
     }
-    rc_limit(o->rc, "the last failing call and the files changed in this session need an agent session (session.facts); memory and earlier sessions are not built in this phase (U8)");
+    pipe_facts(o); pipe_history(o);
 }
 static void pipe_howto(UioeOrch *o) {
     o->st = "P3"; po_terms(o);
@@ -570,6 +606,7 @@ static void pipe_howto(UioeOrch *o) {
     po_run(o, "docsearch", "docs.search", &q2, &r2, map, 0);
     if (!r2.nnode) rc_limit(o->rc, "the project's documents (README, docs/, KATANA.md) have no line that matches: \"%.100s\"", dq);
     ur_free(&r2);
+    { UioeCall s = {0}; s.tier = 3; po_run(o, "skill", "skill.match", &s, &r, map, 0); const int none = !r.nnode; ur_free(&r); if (none) { po_run(o, "recipes", "howto.recipes", &s, &r, map, 0); ur_free(&r); } }
 }
 /* N4: pergunta sobre documentos. A consulta por palavras e a pergunta inteira (o conector tira as palavras vazias: os termos normalizados e as
    expansoes da base de conhecimento sao de codigo e atrapalham em texto corrido); os vetores usam a pergunta como foi escrita. */
@@ -623,7 +660,7 @@ static void pipe_memory(UioeOrch *o) {
 static void pipe_web(UioeOrch *o) {
     o->st = "P3"; po_terms(o);
     UioeResult r; int map[256]; UioeCall q = {0};
-    if (o->cx->has_store) { snprintf(q.arg, sizeof q.arg, "%.419s", o->terms); q.limit = 4; q.tier = 3; po_run(o, "docs", "docs.search", &q, &r, map, 0); ur_free(&r); }
+    if (o->cx->has_store && !ui_is_home(o->cx->root)) { snprintf(q.arg, sizeof q.arg, "%.419s", o->terms); q.limit = 4; q.tier = 3; po_run(o, "docs", "docs.search", &q, &r, map, 0); ur_free(&r); }
     int got = 0, ntyped = 0;
     for (int i = 0; i < o->a->nent && ntyped < 2; i++) {
         if (o->a->ent[i].kind != UK_URL) continue;
@@ -673,9 +710,10 @@ static void po_pipeline(UioeOrch *o) {
     case UI_HOWTO: pipe_howto(o); break;
     case UI_OVERVIEW: pipe_overview(o); break;
     case UI_DOCS: pipe_docs(o); break;
-    case UI_HISTORY: pipe_memory(o); break;
+    case UI_HISTORY: po_terms(o); pipe_facts(o); if (o->k->sesscue != 1) { pipe_memory(o); pipe_history(o); } break;
+    case UI_FINDINGS: pipe_findings(o); break;
     case UI_WEB: pipe_web(o); break;
-    default: rc_limit(o->rc, "this kind of request (%s) needs sources that are not built (external connectors: U10 to U12)", g_uioe_kindname[o->k->kind]); break;
+    default: rc_limit(o->rc, "this kind of request (%s) has no source here", g_uioe_kindname[o->k->kind]); break;
     }
     if (o->k->kind != UI_HISTORY && o->k->kind != UI_NONE) pipe_memory(o);      /* so roda se o roteador pos o passo (pista de memoria) */
 }

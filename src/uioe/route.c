@@ -11,7 +11,7 @@
  *   - o teto de tokens do bloco e o do tipo (3.7.2) limitado por KATANA_UIOE_TOKENS (padrao 1500, maximo 3000). */
 static int ui_ceiling(UioeKind k, int change) {
     int c = k == UI_LOCATE ? 500 : k == UI_USAGE ? 600 : k == UI_IMPACT ? 1200 : k == UI_FLOW ? 1500 : k == UI_CONFIG ? 600 : k == UI_ERROR ? 1500 :
-            k == UI_HOWTO ? 700 : k == UI_HISTORY ? 400 : k == UI_WEB ? 300 : k == UI_OVERVIEW ? 400 : k == UI_FINDINGS ? 1000 : k == UI_DOCS ? 700 : 0;
+            k == UI_HOWTO ? 700 : k == UI_HISTORY ? 400 : k == UI_WEB ? 400 /* 300 nao cabia com a pasta do projeto ou o endereco compridos: a pagina lida era jogada fora */ : k == UI_OVERVIEW ? 400 : k == UI_FINDINGS ? 1000 : k == UI_DOCS ? 700 : 0;
     if (change && c) c = 1500;
     return c;
 }
@@ -94,7 +94,7 @@ static void uioe_route(UioeCtx *cx, const UioeAsk *a, const UioeClass *k, UioeRo
         const UioeEntity *lit = NULL; for (int i = 0; i < a->nent; i++) if (a->ent[i].kind == UK_ERRTEXT || a->ent[i].kind == UK_LITERAL) { lit = &a->ent[i]; break; }
         ui_step(cx, rt, "literal", UQ_LITERAL, "code.search", lit ? lit->text : ts, 0);
         ui_step(cx, rt, "at", UQ_CALLERS, "code.callers", "enclosing symbol, its guard lines, callers depth 2", 1);
-        ui_step(cx, rt, "facts", UQ_FACT, "session.facts", "last failing call and files changed in this session", 0);
+        { UioeStep *fs = ui_step(cx, rt, "facts", UQ_FACT, "session.facts", "last failing call and files changed in this session", 0); if (fs && strcmp(fs->conn, "session.facts")) { snprintf(fs->conn, sizeof fs->conn, "session.facts"); fs->status = 1; } }
         ui_step(cx, rt, "history", UQ_HISTORY, "history.search", "what solved it in earlier sessions", 0);
         break; }
     case UI_HOWTO:
@@ -107,9 +107,12 @@ static void uioe_route(UioeCtx *cx, const UioeAsk *a, const UioeClass *k, UioeRo
         ui_step(cx, rt, "docs", UQ_DOC, "docs.search", "passages by words and vectors, fused by reciprocal rank", 0);
         break;
     case UI_HISTORY:
-        ui_step(cx, rt, "facts", UQ_FACT, "session.facts", ts, 0);
-        ui_step(cx, rt, "memory", UQ_FACT, "memory.recall", ts, 0);
-        ui_step(cx, rt, "history", UQ_HISTORY, "history.search", ts, 0);
+        if (k->sesscue) { UioeStep *fs = ui_step(cx, rt, "facts", UQ_FACT, "session.facts", "files changed, commands and the last failure of this session", 0); if (fs && strcmp(fs->conn, "session.facts")) { snprintf(fs->conn, sizeof fs->conn, "session.facts"); fs->status = 1; snprintf(fs->note, sizeof fs->note, "no tool ran in this session yet"); } }
+        if (k->sesscue != 1) { ui_step(cx, rt, "memory", UQ_FACT, "memory.recall", ts, 0); ui_step(cx, rt, "history", UQ_HISTORY, "history.search", ts, 0); }
+        break;
+    case UI_FINDINGS:
+        for (int i = 0; i < k->next_card; i++) { const UxCard *c = &g_ux[k->ext[i][0]]; const int qi = k->ext[i][1]; const int named = qi >= 0 && (c->autob & UXA_NAMED);
+            ui_step(cx, rt, i ? "query2" : "query", named ? c->answers ? c->answers : UQ_FACT_OF_RECORD : UQ_SCHEMA, c->id, qi >= 0 ? c->q[qi].name : "schema lines for the words of the request", 0); }
         break;
     case UI_WEB: {
         /* U9 (3.8.6): o endereco que o usuario digitou e lido antes do modelo mesmo com KATANA_UIOE_WEB=0; a busca e a pagina do melhor resultado so com KATANA_UIOE_WEB=1 */
@@ -155,7 +158,8 @@ gate:
       int web = 0, wsearch = 0, mem = 0, mcp = 1; for (int i = 0; i < rt->nstep; i++) { if (!strncmp(rt->step[i].conn, "web.", 4) && !rt->step[i].status) web = 1; if (!strcmp(rt->step[i].conn, "web.search") && !rt->step[i].status) wsearch = 1; if (!strncmp(rt->step[i].conn, "memory.", 7) || !strncmp(rt->step[i].conn, "history.", 8)) mem = 1; }
       if (!web || (k->domain[0] == UD_RESEARCH && !wsearch)) o += (size_t)snprintf(rt->notrouted + o, sizeof rt->notrouted - o, "%s (%s); ", web ? "web search" : "web", k->domain[0] == UD_RESEARCH ? (getenv("KATANA_WEB") && !strcmp(getenv("KATANA_WEB"), "0") ? "KATANA_WEB=0" : "policy: KATANA_UIOE_WEB=0") : "not needed for this kind of request");
       if (!mem) o += (size_t)snprintf(rt->notrouted + o, sizeof rt->notrouted - o, "memory and earlier sessions (no memory cue); ");
-      if (mcp) o += (size_t)snprintf(rt->notrouted + o, sizeof rt->notrouted - o, "mcp (no connector card installed)"); }
+      if (k->kind == UI_FINDINGS) mcp = 0;
+      if (mcp) o += (size_t)snprintf(rt->notrouted + o, sizeof rt->notrouted - o, g_nux ? "external connectors (no card covers this question)" : "mcp (no connector card installed)"); }
     /* ---- confianca antes da recuperacao (3.5.3) ---- */
     int conf = 50; rt->nsig = 0;
 #define SIG(...) do { if (rt->nsig < 8) snprintf(rt->signals[rt->nsig++], sizeof rt->signals[0], __VA_ARGS__); } while (0)
@@ -187,5 +191,5 @@ gate:
     rt->sends_out[0] = 0;
     for (int i = 0; i < rt->nstep; i++) if (rt->step[i].conn[0] && !rt->step[i].status) { const int ix = uioe_find_conn(cx->s, rt->step[i].conn); if (ix >= 0 && (cx->s->reg[ix].flags & UCF_LEAVES_MACHINE)) {
         const size_t l = strlen(rt->sends_out); const int pg = !strcmp(rt->step[i].conn, "web.fetch");
-        snprintf(rt->sends_out + l, sizeof rt->sends_out - l, "%s%s to %s: %.120s", l ? "; " : "", pg ? (strcmp(rt->step[i].label, "page") ? "the best result's address" : "the address typed in the request") : "terms", rt->step[i].conn, rt->step[i].input); } }
+        snprintf(rt->sends_out + l, sizeof rt->sends_out - l, "%s%s to %s: %.120s", l ? "; " : "", !strncmp(rt->step[i].conn, "mcp:", 4) ? "a typed query" : pg ? (strcmp(rt->step[i].label, "page") ? "the best result's address" : "the address typed in the request") : "terms", rt->step[i].conn, rt->step[i].input); } }
 }
