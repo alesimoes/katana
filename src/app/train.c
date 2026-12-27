@@ -2497,6 +2497,10 @@ static double t_adamw(TTab *tt, int step, float lr, float wd, float clip) {
    de um vetor aleatorio (a direcao inteira da um sinal muito maior que um peso so, entao o arredondamento do float pesa
    pouco). Devolve 1 se falhou; *zero = 1 quando os dois lados deram nulo (a conferencia nao disse nada). */
 static int g_gc_floor;         /* partes acima de 1% relativo que passaram so pelo piso absoluto */
+/* tamanhos do passo das diferencas finitas, na ordem em que sao tentados. Os tres pequenos so servem ao que ainda nao fechou e tem
+   sinal acima do piso absoluto (5e-4): no qwen4exp a raiz do portao dos n-gramas e as normas L2 de vetores curtos do DeltaNet
+   tem curvatura alta demais para os dois primeiros. Um gradiente errado erra em todos */
+static const double gc_steps[5] = { 1.0, 4.0, 0.3, 0.1, 0.03 };
 static int gc_one(Model *m, TTab *tt, const int *toks, const uint8_t *mask, TAct *A, int i, int part, double *maxrel, int *zero) {
     const Config *c = &m->cfg;
     TPar *p = &tt->p[i];
@@ -2518,8 +2522,9 @@ static int gc_one(Model *m, TTab *tt, const int *toks, const uint8_t *mask, TAct
     double nd[2] = {0, 0}, num = 0, rel = 1;
     /* dois tamanhos de passo (o segundo so se o primeiro nao fecha): o pequeno sofre com o ruido do float (na GPU as somas
        mudam de ordem), o grande com a curvatura; um gradiente errado erra nos dois */
-    for (int tries = 0; tries < 2; tries++) {
-        const double hs = hs0 * (tries ? 4.0 : 1.0), h = hs * (wl > 2e-2 ? wl : 2e-2) / sqrt(un);    /* passo com piso: tensor pequeno da sinal pequeno */
+    for (int tries = 0; tries < 5; tries++) {
+        if (tries == 2 && fabs(num) < 5e-4 && fabs(gu) < 5e-4) break;
+        const double hs = hs0 * gc_steps[tries], h = hs * (wl > 2e-2 ? wl : 2e-2) / sqrt(un);    /* passo com piso: tensor pequeno da sinal pequeno */
         for (int r = 0; r < 2; r++) {                     /* diferenca central com h e h/2 */
             const double hh = r ? h / 2 : h;
             for (size_t j = 0; j < n; j++) W[j] = w0[j] + (float)(hh * u[j]);

@@ -66,6 +66,7 @@ MULT = [2 * rnd.randrange(1 << 43) + 1 for _ in range(NGRAM)]
 b2u = bytes_to_unicode()
 tokens = [b2u[b] for b in range(256)] + ["<|endoftext|>", "<|im_start|>", "<|im_end|>"]
 types = [1] * 256 + [3] * 3
+if a.chat: tokens.append("he"); types.append(1)      # the result of the only merge: without it a text with "he" does not round-trip
 V, EOS = len(tokens), 256
 
 

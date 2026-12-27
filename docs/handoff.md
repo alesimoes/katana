@@ -5,6 +5,23 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-27, specialization covers Qwen4; session failures reach the curriculum)
+
+Checked with tiny random models only; no real-model run, no training, no curriculum generated. Details in
+`specialization.md` ("How correctness is checked", "Limits today") and `curriculum.md` ("Weights from the failures of real
+sessions").
+
+- **Trainer**: the Qwen4 graph (`src/app/train_q4.c`). Frozen: the n-gram table and the indexer.
+- **Adapters at run time**: the Qwen4 products on the CPU and on the card ignored low-rank adapters, so a `.kspec` had no
+  effect on those matrices. They are now added (`mm_n.c`, `vk_qwen4exp.c`, `vk_q4spec.c`). Speed not measured.
+- **`katana merge`** reads a model split in parts and finds the halves of fused projections.
+- **Training text**: the separators around tool calls come from the model's template (`dl_call_sep`); Qwen4 writes calls
+  with nothing between them. Tool results keep the agent's `<tool_response>` wrapper inside the `tool` turn, the same text
+  the agent sends; the difference from the native format is still open.
+- **N2**: `katana curriculum --failures`, on by default inside `katana specialize`. `katana curriculum --help` now exits 0:
+  `specialize` uses that exit code to decide whether the subcommand exists.
+- **Open**: gradcheck of the real Qwen4 (sampled), then the curriculum, a real training run and the task gate (N1).
+
 ## Update (2026-12-20, hot experts submitted before the routing result: implemented, compiled, not run)
 
 Branch `speed/presubmit-hot` on top of `12a5ede` (not merged). Design, risks, identity argument and measurement plan:

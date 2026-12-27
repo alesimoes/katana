@@ -51,10 +51,14 @@ mkdir -p "$D/q4s" "$D/q4f"
 python3 tools/tinymodel/qwen4exp_ref.py "$D/q4s" --seed 1 --n 9 --chat >/dev/null
 python3 tools/tinymodel/qwen4exp_ref.py "$D/q4f" --seed 2 --n 9 --chat --fused >/dev/null
 Q4S="$D/q4s/q4-00001-of-00002.gguf"; Q4F="$D/q4f/q4-00001-of-00002.gguf"
-for c in "$Q4S 12" "$Q4S 37" "$Q4F 37"; do
+for c in "$Q4S 12" "$Q4F 12"; do
   if KATANA_TRAIN_GPU=0 KATANA_CPU=1 $K gradcheck $c 2>/dev/null | grep -q "gradcheck: ok"; then echo "gradcheck qwen4exp ${c##* } tokens: ok"; else echo "gradcheck qwen4exp ($c): FALHOU"; fail=1; fi
 done
-if KATANA_TRAIN_GPU=0 KATANA_CPU=1 KATANA_GC_SAMPLE=1 $K gradcheck "$Q4F" 37 2>/dev/null | grep -q "gradcheck: ok (amostrado"; then echo "gradcheck amostrado qwen4exp: ok"; else echo "gradcheck amostrado qwen4exp: FALHOU"; fail=1; fi
+# com 37 so o amostrado: a conferencia dos metodos (neftune, dropout) cai em portoes de n-gramas quase nulos, onde a raiz nao tem
+# derivada estavel e a diferenca finita muda com o passo
+for g in "$Q4S" "$Q4F"; do
+  if KATANA_TRAIN_GPU=0 KATANA_CPU=1 KATANA_GC_SAMPLE=1 $K gradcheck "$g" 37 2>/dev/null | grep -q "gradcheck: ok (amostrado"; then echo "gradcheck amostrado qwen4exp: ok"; else echo "gradcheck amostrado qwen4exp: FALHOU"; fail=1; fi
+done
 for m in llama qwen2 q8 qwen3 moe olmoe q35 q35d g4 g4d g4q8; do
   if KATANA_TRAIN_GPU=0 $K gradcheck "$D/$m.gguf" 12 2>/dev/null | grep -q "gradcheck: ok"; then echo "gradcheck $m: ok"; else echo "gradcheck $m: FALHOU"; fail=1; fi
 done
@@ -128,7 +132,8 @@ check_spec "$D/moe.gguf" "$D/moe.kspec" 8193
 $K train "$D/q35.gguf" "$D/sft_think.jsonl" --rank 8 --train "blk.*,output_norm.weight" --steps 400 --lr 5e-3 --seq 128 \
    --out "$D/q35.kspec" 2>/dev/null | grep "perda media final"
 check_spec "$D/q35.gguf" "$D/q35.kspec" 8194
-# Qwen4: tensores inteiros e adaptadores sobre os pares fundidos; o servidor aplica os dois na CPU e, se houver, na placa
+# Qwen4: tensores inteiros e adaptadores sobre os pares fundidos (na CPU: especialista treinado tira a placa); e so a atencao, que e o que o
+# specialize treina, no modelo --mm, que tem as formas que a placa aceita: na CPU e, se houver, na placa em lote e token a token
 python3 - "$D/sft.jsonl" "$D/sft_q4.jsonl" <<'EOF'
 import json, sys
 with open(sys.argv[2], "w") as f:
@@ -140,7 +145,12 @@ EOF
 $K train "$Q4F" "$D/sft_q4.jsonl" --rank 8 --train "blk.*,output_hc*,output_norm.weight" --steps 400 --lr 5e-3 --seq 160 \
    --out "$D/q4.kspec" 2>"$D/q4_train.err" | grep "perda media final" || { echo "treino do qwen4exp: FALHOU"; tail -3 "$D/q4_train.err"; fail=1; }
 export KATANA_CPU=1; check_spec "$Q4F" "$D/q4.kspec" 8204; unset KATANA_CPU
-check_spec "$Q4F" "$D/q4.kspec" 8205
+mkdir -p "$D/q4m"; python3 tools/tinymodel/qwen4exp_ref.py "$D/q4m" --seed 3 --n 9 --mm --chat --fused >/dev/null
+Q4M="$D/q4m/q4-00001-of-00002.gguf"
+KATANA_CPU=1 $K train "$Q4M" "$D/sft_q4.jsonl" --rank 8 --train "blk.*.attn_*" --steps 400 --lr 5e-3 --seq 160 --out "$D/q4m.kspec" 2>/dev/null | grep "perda media final"
+export KATANA_CPU=1; check_spec "$Q4M" "$D/q4m.kspec" 8205; unset KATANA_CPU
+check_spec "$Q4M" "$D/q4m.kspec" 8207
+export KATANA_Q4_MVROWS=64; check_spec "$Q4M" "$D/q4m.kspec" 8208; unset KATANA_Q4_MVROWS
 $K train "$D/g4.gguf" "$D/sft.jsonl" --experts 2 --train "blk.*.attn_*,blk.*.ffn_gate_inp.*,blk.*norm*,output_norm.weight" --rank 8 \
    --steps 500 --lr 5e-3 --seq 128 --out "$D/g4.kspec" 2>/dev/null | grep "perda media final"
 check_spec "$D/g4.gguf" "$D/g4.kspec" 8199

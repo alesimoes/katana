@@ -812,6 +812,23 @@ by the time budget. Parts whose gradient is zero on both sides are counted separ
 with whole tensors and with adapters on a Q8_0 base, and checks that the server with `KATANA_SPEC` answers exactly the
 trained replies at temperature 0.
 
+**Qwen4 (2026-12-27, tiny random models of `tools/tinymodel/qwen4exp_ref.py`, no real model).** The training forward equals
+the engine within 1.5e-4 in the logits, at 12 tokens (the sparse attention sees everything) and at 37 (it chooses blocks).
+The complete gradcheck passes at 12 tokens and the sampled one passes at 19 and 37. The first run failed, for two reasons:
+
+- A real bug: the base forward of the KL anchor overwrote the blocks chosen by the indexer. Fixed in `tm_base_lg`.
+- The finite-difference step was too large for this graph. The gate of the n-gram input goes through a square root and the
+  DeltaNet normalizes short vectors, so the curvature is high; the estimates moved to the analytic value as the step
+  shrank. Both checks now also try steps of 0.3, 0.1 and 0.03 when the first two do not agree.
+
+Still open: the complete gradcheck at 37 tokens passes for the plain gradients, but not for all of the fine-tuning
+methods (neftune and adapter dropout: 11 of 4,758 parts with one seed; 1 part of size 1e-4 with another). There the numeric
+estimate itself changes with the step (0.68, then 1.21, for an analytic 0.86), so it neither confirms nor refutes those parts.
+
+Short trainings on three replies: the server gives the three replies word for word with whole tensors plus adapters on the
+CPU, with that `.kspec` merged from a two-part GGUF with fused pairs, and with attention adapters alone on the CPU and on
+the card, one token at a time and in batches. The same model without the `.kspec` gives none of them.
+
 ## Measured (2026-11-20, cloud machine with 2 cores, no GPU, tiny random models only)
 
 | check | result |
@@ -1107,7 +1124,8 @@ would gain after training.
 - Adapters outside attention are merged at load, so such an adapted matrix costs float memory at serving time. The ones on
   attention and on the DeltaNet input and output stay low rank. On Qwen4, a matrix with an adapter leaves the fused
   single-token and batched kernels of the card and uses the general product plus the adapter, so serving with a `.kspec`
-  is expected to be slower than the merged GGUF (not measured).
+  is expected to be slower than the merged GGUF (not measured). A `.kspec` with trained experts still runs the whole model
+  on the CPU; merge it to use the card.
 
 ## Next steps, in order
 
