@@ -143,6 +143,19 @@ static int win_spawn_sh(WinProc *w, const char *cmd, const char *cwd, const char
     return win_spawn(w, cl, cwd, ev, fl);
 }
 
+/* outro processo do proprio katana, solto (continua depois deste sair) e sem console */
+static int win_self_detached(const char *const *args, int n) {
+    char ex[1100], *cl = (char *)malloc(32768); size_t k = 0; WinProc w;
+    if (!cl) return 0;
+    if (!GetModuleFileNameA(NULL, ex, sizeof ex)) { free(cl); return 0; }
+    k = win_arg(cl, 0, 32768, ex);
+    for (int i = 0; i < n && k < 32768; i++) k = win_arg(cl, k, 32768, args[i]);
+    const int ok = k < 32768 && win_spawn(&w, cl, NULL, NULL, WP_BREAK);
+    if (ok) win_close(&w, 0);
+    free(cl);
+    return ok;
+}
+
 /* popen e pclose com o sh; o da CRT usa o cmd.exe, que nao entende aspas simples nem /dev/null. O codigo de pclose e o do comando */
 static struct { FILE *f; WinProc w; } g_wp_open[16];
 static FILE *wc_popen(const char *cmd, const char *mode) {

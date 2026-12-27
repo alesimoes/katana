@@ -637,7 +637,7 @@ static void rz_subject(const char *name, const char *js, const char *end, char *
 }
 static void rz_abs(const char *p, char *o, size_t cap) {      /* o pode ser o mesmo buffer de p */
     char tmp[1600], cwd[1024];
-    if (p[0] == '/' || !p[0] || !getcwd(cwd, sizeof cwd)) snprintf(tmp, sizeof tmp, "%s", p);
+    if (fs_is_abs(p) || !p[0] || !getcwd(cwd, sizeof cwd)) snprintf(tmp, sizeof tmp, "%s", p);
     else snprintf(tmp, sizeof tmp, "%s/%s", cwd, p);
     rz_cpy(o, cap, tmp);
 }
@@ -887,7 +887,7 @@ static void rz_reconcile(void) {
     if (s->open_tool[0]) {
         if (g_rz.new_proc) {
             rz_dpush(d, &nd, 0, "the call %.24s %.100s was started and never returned: katana stopped during it. Its effect is unknown; check before you repeat it", s->open_tool, s->open_subj);
-            if (ct_readonly(s->open_tool) == 0 && s->open_subj[0] && !foreign && (s->open_subj[0] == '/' || access(s->open_subj, F_OK) == 0)) {
+            if (ct_readonly(s->open_tool) == 0 && s->open_subj[0] && !foreign && (fs_is_abs(s->open_subj) || access(s->open_subj, F_OK) == 0)) {
                 int known = 0; char ap[400]; rz_abs(s->open_subj, ap, sizeof ap);
                 for (int i = 0; i < s->nfile; i++) if (!strcmp(s->file[i].path, ap)) known = 1;
                 if (!known) rz_file_note(s->open_subj, RZF_WRITE, 0);      /* o arquivo passa a ser conferido como os outros */

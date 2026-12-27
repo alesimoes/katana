@@ -217,7 +217,7 @@ static int coder_cmd_index(int argc, char **argv);      /* src/coder/storedocs.c
 static int ex_init_run(const char *rd, int force, int verbose, char **gen) {
     if (gen) *gen = NULL;
     char h[1100]; agent_home(h, sizeof h);
-    if ((!strcmp(rd, h) || !strcmp(rd, "/")) && !force) { fprintf(stderr, "init: %s is the home folder (or /); an index root there would cover everything (use --force to do it anyway)\n", rd); return 1; }
+    if ((!strcmp(rd, h) || fs_is_root(rd)) && !force) { fprintf(stderr, "init: %s is the home folder (or /); an index root there would cover everything (use --force to do it anyway)\n", rd); return 1; }
     char f[4500]; snprintf(f, sizeof f, "%s/KATANA.md", rd);
     char err[300] = ""; int info = 0;
     if (index_init_root(rd, &info, err, sizeof err) != 0) { fprintf(stderr, "init: %s\n", err); return 1; }
@@ -244,7 +244,7 @@ static int ex_init_run(const char *rd, int force, int verbose, char **gen) {
         char par[4400]; snprintf(par, sizeof par, "%s", rd); char *sl = strrchr(par, '/');
         if (sl && sl != par) { *sl = 0; IndexLoc pl; index_resolve(par, 0, &pl); char man[4500]; struct stat sv;
             snprintf(man, sizeof man, "%s/MANIFEST", pl.store);
-            if (strcmp(pl.root, h) != 0 && strcmp(pl.root, "/") != 0 && stat(man, &sv) == 0) index_ensure(pl.root, 2, "", 0, NULL); }
+            if (strcmp(pl.root, h) != 0 && !fs_is_root(pl.root) && stat(man, &sv) == 0) index_ensure(pl.root, 2, "", 0, NULL); }
     }
     return 0;
 }

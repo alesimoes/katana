@@ -499,11 +499,12 @@ static uint64_t rr_sig[128]; static int rr_step[128], rr_reps[128], rr_n, rr_tot
 #ifndef _WIN32
 #include <spawn.h>
 extern char **environ;
+#endif
 static void autoindex_dir(const char *cwd) {
     const char *e = getenv("KATANA_AUTOINDEX"); if (e && atoi(e) == 0) return;
     char h[1100], exe[1100];
     agent_home(h, sizeof h);
-    if (!strcmp(cwd, "/") || !strcmp(cwd, h)) return;
+    if (fs_is_root(cwd) || !strcmp(cwd, h)) return;
     /* uma vez por pasta e por processo: antes cada pedido que citava a pasta (e cada /cd de volta) disparava outro `coder index`; depois da primeira
        vez quem mantem o indice fresco sao as consultas (index_ensure revalida quando o agente grava, quando o Bash roda ou passado o prazo) */
     static char done[16][1100]; static int nd;
@@ -511,16 +512,16 @@ static void autoindex_dir(const char *cwd) {
     for (int i = 0; i < nd; i++) if (!strcmp(done[i], rp)) return;
     if (nd < 16) snprintf(done[nd++], sizeof done[0], "%s", rp);
     const ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1); if (n <= 0) return; exe[n] = 0;
+#ifdef _WIN32
+    { const char *av[] = {"coder", "crawl", cwd, "--quiet"}; if (win_self_detached(av, 4)) fprintf(stderr, "[indexando %s em segundo plano para o Find e a Symbols]\n", cwd); }
+#else
     char *argv[] = {"sh", "-c", "\"$0\" coder crawl \"$1\" --quiet >/dev/null 2>&1 &", exe, (char *)cwd, NULL};      /* o sh sai logo; o indexador fica solto em segundo plano */
     pid_t pid;
     if (posix_spawn(&pid, "/bin/sh", NULL, NULL, argv, environ) == 0) { int st; waitpid(pid, &st, 0); fprintf(stderr, "[indexando %s em segundo plano para o Find e a Symbols]\n", cwd); }
+#endif
 }
 static void watch_enable(void);                           /* src/coder/watch.c */
 static void autoindex_start(void) { watch_enable(); char cwd[1500]; if (getcwd(cwd, sizeof cwd)) autoindex_dir(cwd); }
-#else
-static void autoindex_dir(const char *d) { (void)d; }
-static void autoindex_start(void) {}
-#endif
 static void rr_reset(void) { rr_n = 0; rr_total = 0; fg_reset(); rc_reset(); kn_request_begin(); }
 static void uioe_loop_state(UioeLoopState *o) { o->rr_n = rr_n; o->rr_total = rr_total; o->rp_n = rp_n; o->rp_fail = rp_fail; o->rp_refused = rp_refused; o->rp_stuck = rp_stuck; o->bk_n = bk_n; }      /* uioe/state.c: so leitura */
 static int rr_covered(const char *name) {

@@ -43,7 +43,6 @@ static const char *const g_ud_stop[] = {"the", "and", "for", "are", "was", "were
     "que", "qual", "quais", "quando", "onde", "como", "para", "por", "com", "uma", "uns", "umas", "dos", "das", "nos", "nas", "ser", "esta", "este", "isso", "isto", "sobre", "pela", "pelo",
     "documento", "documentos", "pasta", "arquivo", "arquivos", "diz", "dizem", NULL};
 static int ud_stop(const char *w) { for (int i = 0; g_ud_stop[i]; i++) if (!strcmp(w, g_ud_stop[i])) return 1; return 0; }
-#ifndef _WIN32
 static int ud_keep(void *ctx, const char *rel, const char *name) { (void)ctx; return ud_doc_ext(name) && !uioe_secret_path(rel); }
 static int ud_prio(const char *rel) {          /* 0 = raiz, docs/ e README; 1 = o resto */
     const char *b = strrchr(rel, '/'); b = b ? b + 1 : rel;
@@ -378,6 +377,3 @@ static int cf_docs(UioeCtx *cx, const UioeCall *q, UioeResult *r) {
     free(C); free(F); free(tf); free(len); free(lex); free(cov); free(lord); free(cs); free(vord); free(lr); free(vr); free(fu); free(ford); uf_free(&L);
     return r->status;
 }
-#else
-static int cf_docs(UioeCtx *cx, const UioeCall *q, UioeResult *r) { (void)cx; (void)q; return cf_unavail(r, "docs.search"); }
-#endif

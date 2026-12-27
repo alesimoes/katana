@@ -157,11 +157,11 @@ static int place_note_raw(const char *msg, char *out, size_t cap) {
             w[wl] = 0; while (wl && (w[wl - 1] == '.')) w[--wl] = 0;
             int slashes = 0; for (int i = 0; i < wl; i++) if (w[i] == '/') slashes++;
             char lw[700]; for (int i = 0; i <= wl; i++) lw[i] = (char)tolower((unsigned char)w[i]);
-            const int pathlike = slashes >= 2 || (slashes >= 1 && (w[0] == '/' || w[0] == '~' || w[0] == '.')) ;
+            const int pathlike = slashes >= 2 || (slashes >= 1 && (fs_is_abs(w) || w[0] == '~' || w[0] == '.')) ;
             const char *lastc = strrchr(w, '/'); const int filelike = lastc && strchr(lastc + 1, '.');      /* arquivo citado, nao um lugar */
             if (pathlike && !filelike && wl >= 6 && strncmp(w, "//", 2) != 0 /* o resto de "https:" (o dois-pontos separa palavras): um endereco nao e pasta, e procura-lo no disco custava segundos */ && !strstr(w, "://") && strncmp(w, "http", 4) != 0 && nc < 4) {
                 char t[1500];
-                if (w[0] == '/') snprintf(t, sizeof t, "%s", w);
+                if (fs_is_abs(w)) snprintf(t, sizeof t, "%s", w);
                 else if (w[0] == '~') { char h[1100]; agent_home(h, sizeof h); snprintf(t, sizeof t, "%s%s", h, w + 1); }
                 else snprintf(t, sizeof t, "%s/%s", cwd, w);
                 if (access(t, F_OK) != 0) snprintf(cands[nc++], sizeof cands[0], "%s", t); else place_add(t);

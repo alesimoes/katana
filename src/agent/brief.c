@@ -196,7 +196,7 @@ static int br_match_path(const char *pat, const char *file) {
     if (getcwd(cwd, sizeof cwd)) {
         const size_t cl = strlen(cwd);
         if (strncmp(file, cwd, cl) == 0 && file[cl] == '/') { snprintf(rel, sizeof rel, "%s", file + cl + 1); if (br_glob(pat, rel)) return 1; }
-        else if (file[0] != '/') { snprintf(rel, sizeof rel, "%s/%s", cwd, file); if (br_glob(pat, rel)) return 1; }
+        else if (!fs_is_abs(file)) { snprintf(rel, sizeof rel, "%s/%s", cwd, file); if (br_glob(pat, rel)) return 1; }
     }
     const char *base = strrchr(file, '/');
     return base && pat[0] == '*' && pat[1] == '.' && br_glob(pat, base + 1);

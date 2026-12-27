@@ -401,6 +401,21 @@ static int exe_dir(char *out, size_t cap) {
 #include "winproc.c"                  /* filhos no Windows: sh do Git, jobs, popen */
 #endif
 
+/* caminho absoluto, e raiz do sistema de arquivos ou de um disco (C:, C:/) */
+static inline int fs_is_abs(const char *p) {
+#ifdef _WIN32
+    return wc_abs(p);
+#else
+    return p[0] == '/';
+#endif
+}
+static inline int fs_is_root(const char *p) {
+#ifdef _WIN32
+    if (isalpha((unsigned char)p[0]) && p[1] == ':' && (!p[2] || ((p[2] == '/' || p[2] == '\\') && !p[3]))) return 1;
+#endif
+    return p[0] == '/' && !p[1];
+}
+
 static void *xalloc(size_t n, size_t sz) {
     void *p = calloc(n ? n : 1, sz);
     if (!p) die("sem memoria");

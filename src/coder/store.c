@@ -150,17 +150,9 @@ static void store_strs_build(StoreBuf *b, const char **s, const uint32_t *len, u
 }
 
 /* ---------- arquivos e pastas ---------- */
-#ifdef _WIN32
-#define STORE_PATHSEP "\\"
-#else
 #define STORE_PATHSEP "/"
-#endif
 /* pastas e arquivos do indice so para o dono (0700/0600): o lexico e as assinaturas de simbolos carregam texto dos arquivos do usuario */
-#ifdef _WIN32
-#define ST_MKDIR(p) MKDIR(p)
-#else
 #define ST_MKDIR(p) mkdir((p), 0700)
-#endif
 static int st_mkdirs(const char *path) {
     char d[2048]; snprintf(d, sizeof d, "%s", path);
     for (char *q = d + 1; *q; q++) if (*q == '/') { *q = 0; ST_MKDIR(d); *q = '/'; }
@@ -189,19 +181,12 @@ static void st_fsync_dir(const char *dir) {
 }
 /* grava um arquivo inteiro com fsync */
 static int st_write_file(const char *path, const void *data, size_t n) {
-#ifndef _WIN32
     int fd = open(path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
     if (fd < 0) return -1;
     const uint8_t *p = (const uint8_t *)data; size_t left = n;
     while (left) { ssize_t w = write(fd, p, left); if (w <= 0) { close(fd); return -1; } p += w; left -= (size_t)w; }
     int ok = fsync(fd) == 0; close(fd);
     return ok ? 0 : -1;
-#else
-    FILE *f = fopen(path, "wb");
-    if (!f) return -1;
-    int ok = fwrite(data, 1, n, f) == n; fclose(f);
-    return ok ? 0 : -1;
-#endif
 }
 
 /* ---------- onde fica o armazenamento ----------
@@ -258,9 +243,7 @@ static int store_man_parse(const uint8_t *p, size_t n, StoreManifest *m, char *e
 }
 static void store_seg_unmap(StoreSeg *s) {
     if (!s->base) return;
-#ifndef _WIN32
     if (s->mapped) munmap((void *)s->base, (size_t)s->size); else
-#endif
     free((void *)s->base);
     s->base = NULL; free(s->sec); s->sec = NULL;
 }
@@ -269,7 +252,6 @@ static int store_seg_map(const char *dir, const StoreManEnt *e, StoreSeg *s, cha
     char path[4600]; store_seg_path(dir, e->id, path, sizeof path);
     memset(s, 0, sizeof *s);
     size_t len = 0; const uint8_t *base = NULL;
-#ifndef _WIN32
     int fd = open(path, O_RDONLY);
     if (fd < 0) { snprintf(err, ecap, "segmento %llu: %s", (unsigned long long)e->id, strerror(errno)); return errno == ENOENT ? 1 : -1; }
     struct stat st;
@@ -279,7 +261,6 @@ static int store_seg_map(const char *dir, const StoreManEnt *e, StoreSeg *s, cha
         if (m != MAP_FAILED) { base = (const uint8_t *)m; s->mapped = 1; }
     }
     close(fd);
-#endif
     if (!base) {
         uint8_t *b; if (st_read_file(path, &b, &len) != 0) { snprintf(err, ecap, "segmento %llu: nao foi possivel ler", (unsigned long long)e->id); return -1; }
         base = b; s->mapped = 0;
@@ -323,11 +304,7 @@ static void store_man_stat(const char *dir, uint64_t *ino, uint64_t *mt, uint64_
     char p[4600]; struct stat st; snprintf(p, sizeof p, "%s/MANIFEST", dir);
     if (stat(p, &st) != 0) { *ino = *mt = *sz = 0; return; }
     *ino = (uint64_t)st.st_ino; *sz = (uint64_t)st.st_size;
-#ifdef _WIN32
-    *mt = (uint64_t)st.st_mtime;
-#else
     *mt = (uint64_t)st.st_mtim.tv_sec * 1000000000ull + (uint64_t)st.st_mtim.tv_nsec;
-#endif
 }
 static void store_close(StoreReader *r) {
     if (!r) return;
@@ -358,9 +335,7 @@ static int store_open(const char *dir, StoreReader **out, char *err, size_t ecap
         }
         if (!again) { *out = r; return 0; }
         r->nseg = mapped; store_close(r);
-#ifndef _WIN32
         usleep(20000);
-#endif
     }
     snprintf(err, ecap, "segmentos mudando sem parar (compactacao concorrente?)");
     return -1;
@@ -425,9 +400,6 @@ static void st_harden(const char *dir) {
 /* devolve 0 (ok), 1 (outro escritor ativo: use so leitura) ou -1 (erro, em err) */
 static int store_writer_begin(const char *dir, StoreWriter **out, char *err, size_t ecap) {
     *out = NULL;
-#ifdef _WIN32
-    (void)dir; snprintf(err, ecap, "escrita no Windows: ainda nao"); return -1;
-#else
     char p[4600];
     if (st_mkdirs(dir) != 0) { snprintf(err, ecap, "nao foi possivel criar %s", dir); return -1; }
     snprintf(p, sizeof p, "%s/seg", dir); st_mkdirs(p);
@@ -462,16 +434,11 @@ static int store_writer_begin(const char *dir, StoreWriter **out, char *err, siz
         closedir(d);
     }
     *out = w; return 0;
-#endif
 }
 /* como store_writer_begin, mas espera ate timeout_ms enquanto outro processo escreve (o rastreador segura o lock so durante um lote) */
 static int store_writer_begin_wait(const char *dir, StoreWriter **out, char *err, size_t ecap, int timeout_ms) {
     int rc = store_writer_begin(dir, out, err, ecap);
-#ifndef _WIN32
     for (int waited = 0; rc == 1 && waited < timeout_ms; waited += 20) { usleep(20000); rc = store_writer_begin(dir, out, err, ecap); }
-#else
-    (void)timeout_ms;
-#endif
     return rc;
 }
 static void store_writer_add_section_buf(StoreWriter *w, uint32_t type, uint32_t version, uint32_t nrec, StoreBuf *b) {   /* toma posse de b->p */
@@ -525,9 +492,7 @@ static int64_t store_writer_commit(StoreWriter *w, uint32_t count, char *err, si
     /* gancho de teste de queda: KATANA_STORE_STALL=<segundos> espera aqui, com o segmento gravado e o manifesto ainda nao trocado */
     const char *stall = getenv("KATANA_STORE_STALL");
     if (stall && *stall) { fprintf(stderr, "[store] segmento gravado, manifesto ainda nao publicado (espera %ss)\n", stall); fflush(stderr);
-#ifndef _WIN32
         sleep((unsigned)atoi(stall));
-#endif
     }
     StoreBuf mb = {0}; store_man_encode(&mb, &m);
     snprintf(tmp, sizeof tmp, "%s/tmp/MANIFEST.%ld.tmp", w->dir, (long)getpid());
@@ -585,8 +550,6 @@ static int64_t store_writer_compact(StoreWriter *w, int from, char *err, size_t 
 static void store_writer_end(StoreWriter *w) {
     if (!w) return;
     for (int i = 0; i < w->nsec; i++) sb_free(&w->sec[i].buf);
-#ifndef _WIN32
     flock(w->lockfd, LOCK_UN); close(w->lockfd);
-#endif
     store_close(w->base); free(w);
 }

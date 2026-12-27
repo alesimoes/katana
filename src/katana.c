@@ -110,7 +110,6 @@
 #include "tools/schedule.c"              /* CronCreate, CronDelete, CronList, ScheduleWakeup */
 #include "tools/notify.c"                /* PushNotification, SendUserFile, EndConversation */
 /* autenticacao e autorizacao (docs/auth.md); o binario usa parte destas funcoes, as outras tem teste em tools/authtest */
-#ifndef _WIN32
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"
 #include "auth/prim.c"                 /* auth: primitivas (interface isolada ate src/compute/) */
@@ -127,7 +126,6 @@
 #include "auth/opaque.c"               /* auth: OPAQUE */
 #include "auth/policy.c"               /* auth: papeis, atributos, relacoes, confianca zero */
 #pragma GCC diagnostic pop
-#endif
 #include "tools/auth.c"                /* AuthRef, AuthCheck, katana auth */
 #include "tools/mcpres.c"                /* ListMcpResourcesTool, ReadMcpResourceTool, WaitForMcpServers */
 #include "tools/toolsearch.c"            /* ToolSearch */

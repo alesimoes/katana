@@ -274,7 +274,6 @@ static int ct_pdf_pages(const char *pages, int *a, int *z) {
     *a = x; *z = y;
     return 1;
 }
-#ifndef _WIN32
 /* so quando o extrator proprio nao tira texto de um PDF (cifrado, por exemplo) e o pdftotext existe na maquina: 0 se nao respondeu */
 static int ct_pdf_external(const char *abs, int a, int z, long long offset, long long limit, char *out, size_t cap) {
     char q[4400], cmd[4800]; int rc; size_t n;
@@ -290,7 +289,6 @@ static int ct_pdf_external(const char *abs, int a, int z, long long offset, long
     return ok;
 }
 
-#endif
 
 /* a linha (1-based) da marca "## Page N" / "## Slide N" de numero >= n, ou total + 1 */
 static long long ct_doc_page_line(const char *t, int page, int *seen_max) {
@@ -311,9 +309,7 @@ static void ct_read_doc(const char *abs, const char *pages, long long offset, lo
     size_t n = 0; char why[120] = "";
     char *t = dt_load(abs, &n, why, sizeof why, 0);
     if (!t) {
-#ifndef _WIN32
         if (dt_kind(abs) == DT_PDF && ct_pdf_external(abs, a, z, offset, limit, out, cap)) return;
-#endif
         snprintf(out, cap, "error: cannot get text from %s: %s. This model cannot look at the pages as images.", abs, why[0] ? why : "out of memory");
         return;
     }

@@ -419,10 +419,8 @@ static void ct_session_reset(void) {
     ct_seen_reset(); facts_reset(); rd_delta_reset(); cp_reset();
     g_ct_taught[0] = 0;
     ct_sched_reset();
-#ifndef _WIN32
     if (g_wt_active && g_wt_orig[0] && chdir(g_wt_orig) != 0) {}      /* conversa nova: a pasta de trabalho volta para a original, nao fica dentro do worktree */
     g_wt_active = 0;
-#endif
 }
 /* marcador para a interface (desktop, web): "NOME a[\tb]" numa linha so */
 static void ct_ui_line(const char *name, const char *a, const char *b) {

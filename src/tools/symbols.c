@@ -30,7 +30,6 @@ static const char CT_SYMBOLS_PROPS[] =
     "\"path\": {\"type\": \"string\", \"description\": \"Project folder (default: the working folder)\"}";
 static const char CT_SYMBOLS_REQ[] = "\"action\"";
 
-#ifndef _WIN32
 static void uioe_facade_symbols_trace(const char *action, const char *name, const char *file, const char *result);   /* src/uioe/facade.c */
 static int sym_tool_run(const char *action, const char *name, const char *file, long long line, long long limit, long long depth, const char *root, char *out, size_t cap);   /* coder/symtool.c */
 static void ct_symbols(const char *js, const char *end, char *out, size_t cap) {
@@ -54,6 +53,3 @@ static void ct_symbols(const char *js, const char *end, char *out, size_t cap) {
 done:
     free(action); free(name); free(file); free(path);
 }
-#else
-static void ct_symbols(const char *js, const char *end, char *out, size_t cap) { (void)js; (void)end; snprintf(out, cap, "error: not available on Windows yet"); }
-#endif

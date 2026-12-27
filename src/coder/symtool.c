@@ -3,7 +3,6 @@
  * `katana coder def|refs|callers|callees|uses|outline|at|deps|impact|flow`) e as renderiza em texto num buffer (sym_query_text): nao captura stdout nem
  * stderr, entao pode rodar com a interface usando stdout como protocolo, e usa o indice do coder da pasta (o mesmo que o Find atualiza).
  * Chamado de src/tools/symbols.c (ferramenta) e de src/tools/find.c (mode=refs), que so declaram as duas funcoes abaixo. */
-#ifndef _WIN32
 /* atualiza (cria na primeira vez) o indice do coder da pasta, com busca e simbolos encadeados, como `katana coder index`, mas so quando
    index_ensure acha que precisa (primeira consulta da raiz, ferramenta que gravou, Bash, prazo KATANA_INDEX_SWEEP_S).
    Devolve 0 se o indice pode ser lido; *ms = tempo gasto; *created = 1 se nao existia */
@@ -89,7 +88,7 @@ static int sym_tool_run2(const char *action, const char *name, const char *file,
     if (isflow && (!t || !*t)) t = "--links";          /* flow sem alvo: o resumo das ligacoes por chave do projeto */
     if (!t || !*t) { snprintf(out, cap, "error: action=%s needs `%s`. Example: %s", action, isfile ? "file" : "name",
         isfile ? (!strcmp(action, "at") ? "{\"action\": \"at\", \"file\": \"src/main.c\", \"line\": 120}" : "{\"action\": \"outline\", \"file\": \"src/main.c\"}") : "{\"action\": \"def\", \"name\": \"parseConfig\"}"); return -1; }
-    if ((isfile || (isflow && file && *file && t == file)) && t[0] == '/' && !strncmp(t, root, strlen(root)) && t[strlen(root)] == '/') t += strlen(root) + 1;
+    if ((isfile || (isflow && file && *file && t == file)) && fs_is_abs(t) && !strncmp(t, root, strlen(root)) && t[strlen(root)] == '/') t += strlen(root) + 1;
     if (isflow && file && *file && t == file && line >= 1 && !strrchr(t, ':')) { snprintf(target, sizeof target, "%s:%lld", t, line); t = target; }
     if (!strcmp(action, "at")) {
         if (line < 1 && !strrchr(t, ':')) { snprintf(out, cap, "error: action=at needs `line`. Example: {\"action\": \"at\", \"file\": \"src/main.c\", \"line\": 120}"); return -1; }
@@ -395,4 +394,3 @@ static int sym_similar(const char *root, const char *name, char out[][100], int 
     sy_view_close(&v);
     return n;
 }
-#endif

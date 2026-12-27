@@ -380,6 +380,22 @@ static inline char *mkdtemp(char *t) {
 }
 
 /* ---- diversos ---- */
+struct statvfs { unsigned long long f_bavail, f_bfree, f_blocks, f_files, f_ffree, f_favail; unsigned long f_frsize, f_bsize; };
+static inline int statvfs(const char *p, struct statvfs *v) {
+    ULARGE_INTEGER av, tot, fr; memset(v, 0, sizeof *v);
+    if (!GetDiskFreeSpaceExA(p, &av, &tot, &fr)) return wc_err();
+    v->f_frsize = v->f_bsize = 4096; v->f_bavail = av.QuadPart / 4096; v->f_bfree = fr.QuadPart / 4096; v->f_blocks = tot.QuadPart / 4096;
+    v->f_files = v->f_ffree = v->f_favail = 1ULL << 40;      /* o NTFS nao tem teto fixo de arquivos */
+    return 0;
+}
+struct statfs { unsigned long f_type; };
+static inline int statfs(const char *p, struct statfs *s) {      /* so distingue pasta de rede (numero do SMB no Linux) */
+    char r[4] = "A:/"; if (isalpha((unsigned char)p[0]) && p[1] == ':') r[0] = p[0]; else r[0] = 0;
+    s->f_type = (p[0] == '/' || p[0] == '\\') && p[1] == p[0] ? 0xFF534D42ul : r[0] && GetDriveTypeA(r) == 4 /* DRIVE_REMOTE */ ? 0xFF534D42ul : 0;
+    return 0;
+}
+struct sockaddr_un { unsigned short sun_family; char sun_path[108]; };      /* afunix.h */
+typedef unsigned useconds_t;
 static inline ssize_t getline(char **b, size_t *cap, FILE *f) {
     size_t n = 0; int c;
     while ((c = fgetc(f)) != EOF) {

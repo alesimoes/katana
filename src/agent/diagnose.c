@@ -5,7 +5,6 @@
  * N9 (2026-12-03): a dica conhece a maquina (diag_which, diag_py): no agente.log de 7 dias, 30 de 221 Bash falharam e quase
  * todas por ambiente (python sem python3, pip recusado pelo PEP 668, modulo do Node que e um caminho, adb sem aparelho,
  * codigo 143). A dica diz a alternativa que funciona AQUI (venv disponivel ou nao, .venv ja existente, pipx, pacote do apt). */
-#ifndef _WIN32
 static const char *g_diag_dir;     /* pasta onde o comando terminou (o Bash informa); NULL = getcwd */
 
 /* 1 se name e um executavel no PATH do Bash (PATH do katana mais as pastas usuais do usuario); caminho em full */
@@ -168,7 +167,7 @@ static void cmd_hint(int rc, int timedout, const char *body, const char *cmd, ch
     }
     if ((p = strstr(body, "Cannot find module"))) {
         diag_quoted(p, w, sizeof w);
-        if (w[0] == '/' || w[0] == '.') {
+        if (fs_is_abs(w) || w[0] == '.') {
             const char *ext = strrchr(w, '.');
             const char *run = ext && !strcmp(ext, ".sh") ? " It is a shell script: run it with bash, not node." : ext && !strcmp(ext, ".py") ? " It is a Python script: run it with python3, not node." : "";
             snprintf(out, cap, "\n[hint: %s is a file path and Node did not find it: the file does not exist there. List the folder with Bash ls (or use Find) before trying another name.%s]", w, run);
@@ -244,4 +243,3 @@ static void cmd_hint(int rc, int timedout, const char *body, const char *cmd, ch
     }
     if (rc == 124 && !timedout) { snprintf(out, cap, "\n[hint: exit 124 = the `timeout` inside this command stopped it at its limit. Give it a longer limit, or start a long job with run_in_background=true and read its output file later]"); return; }
 }
-#endif

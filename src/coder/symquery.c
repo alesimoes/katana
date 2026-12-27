@@ -162,11 +162,7 @@ static int sy_file_load(SyView *v, const char *path, uint32_t plen) {
     v->fn = (size_t)got; v->fbuf[got] = 0;
     StoreLiveDoc *e = store_live_find(&v->L, path, plen);
     int64_t mt;
-#ifdef _WIN32
-    mt = (int64_t)st.st_mtime * 1000000000ll;
-#else
     mt = (int64_t)st.st_mtim.tv_sec * 1000000000ll + st.st_mtim.tv_nsec;
-#endif
     if (!e || e->d.size != (uint64_t)got || e->d.mtime != mt) { v->fstale = 1; fresh_check(sy_root(v), key, e ? e->d.size : 0, e ? e->d.mtime : 0); }      /* conta, avisa o vigia e mostra a linha como "NOT verified" (fresh.c) */
     int nl = 1; for (size_t i = 0; i < v->fn; i++) if (v->fbuf[i] == '\n') nl++;
     v->fln = (size_t *)malloc(sizeof(size_t) * (size_t)nl); int q = 0; v->fln[q++] = 0;
@@ -1062,7 +1058,6 @@ static int coder_at_main(int argc, char **argv) { return sy_cli(SYK_AT, "at", "a
 static int coder_deps_main(int argc, char **argv) { return sy_cli(SYK_DEPS, "deps", "deps <arquivo> [pasta] [--json]", 0, 200, argc, argv); }
 static int coder_impact_main(int argc, char **argv) { return sy_cli(SYK_IMPACT, "impact", "impact <name> [pasta] [--depth N] [--nodes N] [--json]", 0, 1000, argc, argv); }
 
-#ifndef _WIN32
 /* ---- estado do indice para o modelo (fase 6, J.2): o escopo consultado esta completo? ----
  * Uma pasta so pode ser dita "pronta" se todos os arquivos dela que esperam nivel chegaram ao N2/N3. O mapa de estado vem dos documentos vigentes da visao
  * (statemap.c) e so e consultado quando o rastreador diz que o indice ainda nao esta completo (STS_CRAWL): num indice completo, ou feito pelo caminho sincrono
@@ -1126,7 +1121,7 @@ static int sy_tree_cmp_str(const void *a, const void *b) { return strcmp(*(char 
 /* a pasta pedida (`file`) em relacao a raiz da visao: sem "./", sem barras sobrando; -1 se sai da raiz da visao */
 static int sy_tree_base(const SyView *v, const char *folder, char *base, size_t cap) {
     char t[4400]; snprintf(t, sizeof t, "%s", folder ? folder : ""); const char *p = t;
-    if (p[0] == '/') { const char *rt = sy_root(v); const size_t rl = strlen(rt); if (strncmp(p, rt, rl) != 0 || (p[rl] != '/' && p[rl])) return -1; p += rl; }
+    if (fs_is_abs(p)) { const char *rt = sy_root(v); const size_t rl = strlen(rt); if (strncmp(p, rt, rl) != 0 || (p[rl] != '/' && p[rl])) return -1; p += rl; }
     size_t o = 0; base[0] = 0;
     while (*p) {
         while (*p == '/') p++;
@@ -1352,10 +1347,3 @@ static int coder_tree_main(int argc, char **argv) {
     CtSb sb = {0}; const int rc = sy_tree(rp, "", depth, limit, json, &sb); sy_put(&sb); ign_scope_leave();
     return rc < 0 ? 2 : rc;
 }
-#else
-static int idx_status_line(const char *root, const char *pre, char *out, size_t cap) { (void)root; (void)pre; if (cap) out[0] = 0; return 0; }
-static int idx_scope_partial(const char *root, const char *pre) { (void)root; (void)pre; return 0; }
-static void sy_nf_notes(const char *root, SyQ *q) { (void)root; (void)q; }
-static int sy_tree(const char *proj, const char *folder, int depth, int limit, int json, CtSb *sb) { (void)proj; (void)folder; (void)depth; (void)limit; (void)json; sy_sbf(sb, "tree: not available on this platform\n"); return 1; }
-static int coder_tree_main(int argc, char **argv) { (void)argc; (void)argv; fprintf(stderr, "tree: not available on this platform\n"); return 2; }
-#endif

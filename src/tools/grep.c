@@ -39,7 +39,6 @@ static const char CT_GREP_PROPS[] =
     "\"offset\": {\"type\": \"integer\", \"description\": \"Skip this many entries before returning (for paging)\"}";
 static const char CT_GREP_REQ[] = "\"pattern\"";
 
-#ifndef _WIN32
 /* tipos de arquivo: nome -> extensoes separadas por virgula */
 static const char *const g_ct_types[][2] = {
     {"c", "c,h"}, {"cpp", "cpp,cc,cxx,hpp,hh,hxx,h"}, {"h", "h,hpp,hh,hxx"}, {"py", "py,pyi"}, {"js", "js,jsx,mjs,cjs"},
@@ -571,12 +570,8 @@ static void ct_grep_format(CtGrep *g, const char *note, char *out, size_t cap) {
     if (tail[0]) n += (size_t)snprintf(out + n, cap - n, "%s\n", tail);
     while (n > 0 && out[n - 1] == '\n') out[--n] = 0;
 }
-#endif
 
 static void ct_grep(const char *js, const char *end, char *out, size_t cap) {
-#ifdef _WIN32
-    (void)js; (void)end; snprintf(out, cap, "error: not available on Windows yet");
-#else
     if (cap < 600) { if (cap) out[0] = 0; return; }
     char *pat = ct_str(js, end, "pattern"), *path = ct_str(js, end, "path"), *glob = ct_str(js, end, "glob");
     if (pat && *pat) snprintf(g_intent_grep, sizeof g_intent_grep, "%.199s", pat);      /* o Read seguinte mostra o trecho que casa com isto */
@@ -732,5 +727,4 @@ done:
     free(g.sb.p); free(g.spans);
     ct_files_free(&files);
     free(pat); free(path); free(glob); free(type); free(mode); free(rxs);
-#endif
 }

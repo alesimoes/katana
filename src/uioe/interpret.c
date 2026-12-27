@@ -132,7 +132,7 @@ static int ui_is_project(const char *dir) {
 /* resolve o texto de um caminho no disco: absoluto, ~/, relativo a raiz ou a pasta de trabalho */
 static int ui_resolve_path(const UioeCtx *c, const char *t, char *out, size_t cap) {
     char tmp[2400];
-    if (t[0] == '/') snprintf(tmp, sizeof tmp, "%s", t);
+    if (fs_is_abs(t)) snprintf(tmp, sizeof tmp, "%s", t);
     else if (t[0] == '~') { char h[1100]; agent_home(h, sizeof h); snprintf(tmp, sizeof tmp, "%s%s", h, t + 1); }
     else { snprintf(tmp, sizeof tmp, "%.1090s/%.1000s", c->root, t); if (!uioe_exists(tmp)) snprintf(tmp, sizeof tmp, "%.1090s/%.1000s", c->cwd, t); }
     if (!uioe_exists(tmp)) return 0;
@@ -257,7 +257,7 @@ static int ui_chunk(const UioeCtx *cx, UioeAsk *a, const char *c, int sentence_i
     if (strchr(buf, '/')) {
         const int slashes = (int)(strchr(buf, '/') ? 1 : 0) + (int)(strchr(strchr(buf, '/') + 1, '/') ? 1 : 0);
         const int xc = ui_path_ext(buf, ext, sizeof ext);
-        const int lead = buf[0] == '/' || buf[0] == '~' || (buf[0] == '.' && (buf[1] == '/' || (buf[1] == '.' && buf[2] == '/')));
+        const int lead = fs_is_abs(buf) || buf[0] == '~' || (buf[0] == '.' && (buf[1] == '/' || (buf[1] == '.' && buf[2] == '/')));
         if (!(xc || slashes >= 2 || lead)) return 0;      /* "pt/en", "and/or" nao sao caminhos */
         UioeEntity *e = ui_ent_add(a, xc ? UK_PATH : UK_FOLDER, buf, xc ? "path shape with a known extension" : "path shape", 50, 0);
         if (e && ui_resolve_path(cx, buf, rs, sizeof rs)) { snprintf(e->resolved, sizeof e->resolved, "%s", rs); e->conf = 90; snprintf(e->how, sizeof e->how, "exists on disk"); }
@@ -413,7 +413,6 @@ static void uioe_interpret(UioeCtx *cx, const char *text_in, UioeAsk *a) {
         sent_start = endsent; i = j;
     }
     /* 4. lugares citados (place_note de agent/locate.c, um dos extratores); a nota e so lida, nunca anexada */
-#ifndef _WIN32
     { char note[4096]; note[0] = 0; const int had = place_note(a->text, note, sizeof note);
       a->nplace_cited = 0;
       for (const char *p = note; had && (p = strstr(p, "you mention \"")) != NULL && a->nplace_cited < 4; ) {
@@ -435,7 +434,6 @@ static void uioe_interpret(UioeCtx *cx, const char *text_in, UioeAsk *a) {
           if (!e) e = ui_ent_add(a, UK_FOLDER, shown, "located", 80, 0);
           if (e) { snprintf(e->resolved, sizeof e->resolved, "%s", pd); e->conf = cited ? 80 : 90; snprintf(e->how, sizeof e->how, "%s (place_note, src/agent/locate.c)", cited ? "cited folder located on this machine" : "cited folder exists"); }
       } }
-#endif
     /* pastas de forma de caminho que nada resolveu */
     for (int i = 0; i < a->nent; i++) if (a->ent[i].kind == UK_FOLDER && !a->ent[i].resolved[0]) {
         const char *sl = strrchr(a->ent[i].text, '/'); const char *bn = sl ? sl + 1 : a->ent[i].text; int dup = 0;
