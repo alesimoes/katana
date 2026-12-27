@@ -5,6 +5,21 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-27, one implementation per cryptographic primitive)
+
+SHA-1/2/3, Keccak, HMAC, HKDF, PBKDF2 and scrypt live only in `src/compute/hash.c` and `kdf.c`, ChaCha20 in `aead.c`, the system random source in
+`cybase.c`, the 64-bit word loops and the Montgomery step in `cymp.c`. `cybase.c`, `hash.c`, `kdf.c` and `cymp.c` are included before `engine/shards.c`;
+`auth/prim.c`, `pq_hash.c`, `chain_base.c`, `adv_base.c`, `adv_bn.c` and the modular power of `Calc` only give them other names. Still duplicated:
+the free-size integers of `Calc` (`compute/bigint.c`, arena) and `src/math/bigint.c` (own memory, standalone build), three sets of Weierstrass curves
+(`ecc.c`, `auth/prim.c`, `adv_ec.c`) with ECDSA, RFC 6979 and hash to curve on top, RSA verification (`rsa.c`, `auth/prim.c`), the 256-bit division of
+`chain_base.c`, and the small GF(2^k) tables (each uses another polynomial).
+
+## Update (2026-12-27, protections of `katana serve` and `katana web`)
+
+`src/app/netguard.c`: wrong keys limited and logged, deadlines and slot recovery against slow clients, proxied requests treated as remote, page cookie
+with its own value and expiry, warning when open to the network without TLS. What is left, including the proposal for a key in local mode (owner's
+decision), is in `docs/auth.md`. Checked with tiny models: `python3 tools/servertest/test_server.py --security ./katana`. Not run: Windows build, a real proxy.
+
 
 ## Update (2026-12-27, advanced mathematics in the binary: `AdvancedMath`)
 
@@ -57,8 +72,8 @@ Compiled and tested without a model; **nothing measured, no model run**. Details
 
 `src/auth/`, tools `AuthRef` and `AuthCheck`, `katana auth`, catalog `data/coder/auth/`; details, limits and the review of the server in
 `docs/auth.md`. Checked with `tools/tooltest/auth.sh` (42 checks on an `-O0` binary, and the vectors again with
-the release flags; the release binary compiles, but its run of the tool checks was still waiting for `tools/heavy.sh`). Not run: a real model choosing these tools. Next: point `prim.c` to `src/compute/` when
-it is merged, add Argon2id, and close item 1 of the server review.
+the release flags; the release binary compiles, but its run of the tool checks was still waiting for `tools/heavy.sh`). Not run: a real model choosing these tools. Next: add Argon2id (now in
+`src/compute/kdf.c`), and close item 1 of the server review.
 
 ## Update (2026-12-27, C and Rust programs for other systems)
 
@@ -100,16 +115,26 @@ Closes the two dialect items left open on 2026-12-05 and 2026-12-10. `docs/diale
 - To run with the real models: `katana dialecttest`, `katana dialect <model>` for each work model, a multi-turn agent
   session on Qwen4 with parallel calls, a sub-agent and a compaction; then the curriculum again and `traintest`.
 
+## Update (2026-12-27, Krea 2 from text to picture on the CPU)
+
+Branch `worktree-agent-ad6e265e91a854228`. Details in `docs/render.md`, section "Krea 2 Turbo".
+
+- `--engine krea` is connected: text encoder (`krea-convert-text`, `fxtext.c`), VAE decoder (`krea-vae convert`, `krvae.c`), sampler (`krgen.c`). Text to
+  image only. Every stage agrees with an independent numpy reference on tiny random models (`tools/tooltest/krea.sh`).
+- Fixed: the transformer read only Q4_K and Q5_K, and the real file is Q2_K, Q3_K and IQ4_XS, which would have become zeros without stopping.
+- **No picture was generated with the real weights.** Next, in order: confirm the chat template and the other points listed in `docs/render.md` against the
+  original pipeline; `katana render krea-convert-text models/krea2/Krea-2-Turbo models/krea2/gguf/krea2-text.gguf` (about 7.8 GB) and
+  `katana render krea-vae convert models/krea2/Krea-2-Turbo/vae models/krea2/gguf/krea2-vae.gguf`; one small picture; then the GPU path.
+
 ## Update (2026-12-27, masks for inpaint and outpaint; Krea 2 transformer on the CPU)
 
-Branch `worktree-agent-a9a72553b30434e52` (on top of the image-context branch). Details in `docs/render.md`, sections "Masks" and "Krea 2 Turbo: stage K1".
+Branch `worktree-agent-a9a72553b30434e52` (on top of the image-context branch). Details in `docs/render.md`, sections "Masks" and "Krea 2 Turbo".
 
 - `--mask`, `--mask-box`, `--outpaint` in `katana render generate` (Stable and FLUX) and `mask`, `region`, `expand` in `Render`: only the marked
   region is redrawn (`src/render/sdmask.c`). Checked without a model (`katana render mask selftest`, `tools/tooltest/render.sh`). **No real
   picture was generated.**
 - `src/render/krdit.c`: forward pass of the Krea 2 transformer on the CPU, checked on a tiny random model against a numpy reference
-  (`tools/tooltest/krea.sh`). **Nothing run with the real weights**; text encoder, VAE, sampler and GPU path are missing, `--engine krea` still
-  exits with code 3.
+  (`tools/tooltest/krea.sh`). **Nothing run with the real weights.** The rest of the engine: see the update above.
 - Next: generate one inpaint and one outpaint picture in each engine and look at them; get float32 reference tensors of the Krea pipeline before
   writing its next stages.
 

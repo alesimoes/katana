@@ -23,9 +23,9 @@ static const AdvCatalog adv_catalog[] = {
     { 1, "Lattice reduction (LLL, BKZ)", "out", "", "" },
     { 1, "Index calculus, number field sieve", "out", "", "" },
 
-    { 2, "SHA-256, HMAC-SHA256, HKDF", "tested", "adv_base.c", "FIPS 180-4, RFC 4231, RFC 5869 vectors" },
-    { 2, "Keccak: SHA3-256, SHAKE128, SHAKE256", "tested", "adv_base.c", "FIPS 202 vectors" },
-    { 2, "ChaCha20 stream cipher", "tested", "adv_base.c", "RFC 8439 vector" },
+    { 2, "SHA-256, HMAC-SHA256, HKDF", "tested", "hash.c, kdf.c", "FIPS 180-4, RFC 4231, RFC 5869 vectors" },
+    { 2, "Keccak: SHA3-256, SHAKE128, SHAKE256", "tested", "hash.c", "FIPS 202 vectors" },
+    { 2, "ChaCha20 stream cipher", "tested", "aead.c", "RFC 8439 vector" },
     { 2, "expand_message_xmd, hash_to_field, simplified SWU hash-to-curve for P-256", "tested", "adv_ec.c", "RFC 9380 J.1.1 vector" },
     { 2, "Hash to BLS12-381 G1 by try-and-increment", "tested", "adv_pairing.c", "didactic; not the RFC 9380 suite" },
     { 2, "RFC 9380 hash-to-curve for BLS12-381 (SSWU + isogeny)", "catalog", "", "needed for interoperable BLS" },
@@ -35,7 +35,7 @@ static const AdvCatalog adv_catalog[] = {
     { 2, "Merkle consistency proofs, sparse Merkle trees, Verkle trees", "catalog", "", "" },
     { 2, "Ate pairing on BLS12-381 (affine Miller loop, plain final exponentiation)", "tested", "adv_pairing.c", "bilinearity and order; no public vector" },
     { 2, "KZG polynomial commitment", "tested", "adv_pairing.c", "single-party setup" },
-    { 2, "Deterministic test generator and system random source", "tested", "adv_base.c", "system source reads /dev/urandom only" },
+    { 2, "Deterministic test generator and system random source", "tested", "adv_base.c", "system source only (cybase.c), never a substitute" },
     { 2, "Toy Feistel block cipher with CBC (attack target only)", "tested", "adv_attack.c", "not a real cipher" },
 
     { 3, "Shamir secret sharing over GF(2^8) and over a prime field", "tested", "adv_share.c", "" },
