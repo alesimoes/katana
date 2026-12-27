@@ -224,6 +224,7 @@ static const FlowTool FL_TOOL[] = {
     {"Crypto",               FE_OK,         FE_FAIL,         0,           "neutral: one computed answer or one new file"},
     {"Render",               FE_RENDER_OK,  FE_RENDER_ERR,   FL_IMAGE,    "image flow: the picture"},
     {"RunAlgorithm",         FE_NONE,       FE_FAIL,         0,           "neutral: an exact result over data; fits any flow"},
+    {"LanguageGuide",        FE_NONE,       FE_NONE,         0,           "neutral: reference before writing code; fits any flow"},
     {"AlgorithmRef",         FE_NONE,       FE_NONE,         0,           "neutral: reference before writing code; fits any flow"},
     {"Hardware",             FE_NONE,       FE_NONE,         0,           "neutral: reads the machine and the architecture notes; never a step of a flow"},
     {"Targets",              FE_OK,         FE_FAIL,         0,           "code flow: what this machine can compile, for which system"},

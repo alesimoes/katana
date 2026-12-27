@@ -64,6 +64,7 @@
 #include "agent/exec.c"                /* execucao de comandos: stdin fechado, timeout, inicio+fim da saida, anel dos ultimos comandos */
 #include "agent/sudo.c"                /* sudo: pedido de senha (terminal ou modal), arquivos como root */
 #include "agent/jobs.c"                /* comandos em segundo plano (Bash em segundo plano) */
+#include "agent/langhint.c"            /* causa provavel de um erro de compilador, para a dica do Bash */
 #include "agent/diagnose.c"            /* dica de proximo passo quando um comando falha */
 #include "agent/diagcc.c"              /* dicas para erros de compilacao e de ligacao de C e Rust */
 #include "agent/howto.c"               /* receitas de uso das ferramentas (Skill) */
@@ -136,6 +137,8 @@
 #include "tools/messages.c"              /* SendMessage, ListAgents, SubagentHandback */
 #include "tools/workflow.c"              /* Workflow */
 #include "tools/render.c"                /* Render: katana render generate como ferramenta do agente */
+#include "tools/langguide.c"             /* LanguageGuide: guias por linguagem, cartao no pedido e no primeiro Write/Edit */
+#include "tools/langcheck.c"             /* compila ou analisa o arquivo depois de Write e Edit */
 #include "compute/algo_data.c"         /* RunAlgorithm: numeros exatos e leitura da entrada */
 #include "compute/algo_seq.c"          /* ordenacao, busca, programacao dinamica, texto */
 #include "compute/algo_graph.c"        /* grafos */

@@ -217,6 +217,12 @@ static int br_project_check(char *out, size_t cap) {
     if (nt) { snprintf(out, cap, "npm test"); return 1; }
     if (access("Cargo.toml", R_OK) == 0) { snprintf(out, cap, "cargo test"); return 1; }
     if (access("go.mod", R_OK) == 0) { snprintf(out, cap, "go test ./..."); return 1; }
+    if (access("Package.swift", R_OK) == 0 && access("Tests", R_OK) == 0) { snprintf(out, cap, "swift test"); return 1; }
+    if (access("pom.xml", R_OK) == 0 && access("src/test", R_OK) == 0) { snprintf(out, cap, "%s test", access("mvnw", X_OK) == 0 ? "./mvnw -q" : "mvn -q"); return 1; }
+    if ((access("build.gradle", R_OK) == 0 || access("build.gradle.kts", R_OK) == 0) && (access("src/test", R_OK) == 0 || access("app/src/test", R_OK) == 0)) { snprintf(out, cap, "%s test", access("gradlew", X_OK) == 0 ? "./gradlew" : "gradle"); return 1; }
+    char *cj = mcp_slurp("composer.json", NULL);
+    const int ct = cj && strstr(cj, "\"scripts\"") && strstr(cj, "\"test\""); free(cj);
+    if (ct) { snprintf(out, cap, "composer test"); return 1; }
     if (access("pytest.ini", R_OK) == 0 || access("tests", R_OK) == 0 || access("test", R_OK) == 0) {
         char *pp = mcp_slurp("pyproject.toml", NULL); const int py = pp != NULL || access("pytest.ini", R_OK) == 0 || access("setup.py", R_OK) == 0; free(pp);
         if (py) { snprintf(out, cap, "python3 -m pytest -q"); return 1; }

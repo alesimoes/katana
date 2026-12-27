@@ -125,8 +125,9 @@ static const char CT_ALGOREF_PROPS[] =
     "\"language\": {\"type\": \"string\", \"description\": \"c, python or javascript (where it exists): include the code\"}";
 static const char CT_ALGOREF_REQ[] = "\"query\"";
 static void ct_algorithmref(const char *js, const char *end, char *out, size_t cap);
-/* KATANA_ALGO=0 */
+/* KATANA_ALGO=0; KATANA_LANG=0 tira a LanguageGuide */
 static int al_off(const char *tool) {
+    if (!strcmp(tool, "LanguageGuide")) return lg_off();
     const char *e = getenv("KATANA_ALGO");
     return e && !strcmp(e, "0") && (!strcmp(tool, "RunAlgorithm") || !strcmp(tool, "AlgorithmRef"));
 }

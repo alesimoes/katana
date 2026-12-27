@@ -72,6 +72,7 @@ static const CtTool g_ct[] = {
     {"CodeGen", ct_codegen, 0, CT_CODEGEN_DESC, CT_CODEGEN_PROPS, CT_CODEGEN_REQ},
     {"ChainLab", ct_chainlab, 1, CT_CHAINLAB_DESC, CT_CHAINLAB_PROPS, CT_CHAINLAB_REQ},
     {"Physics", ct_physics, 1, CT_PHYSICS_DESC, CT_PHYSICS_PROPS, CT_PHYSICS_REQ},
+    {"LanguageGuide", ct_languageguide, 1, CT_LANGGUIDE_DESC, CT_LANGGUIDE_PROPS, CT_LANGGUIDE_REQ},
 };
 #define CT_N ((int)(sizeof g_ct / sizeof g_ct[0]))
 
@@ -372,7 +373,7 @@ static int ct_dispatch(const char *name, const char *js, const char *end, char *
     }
     if (strcmp(name, "Read") == 0 || strcmp(name, "Edit") == 0 || strcmp(name, "Write") == 0 || strcmp(name, "CodeGen") == 0) {      /* KATANA.md da subpasta do arquivo: entregue uma vez */
         char *fp = ct_str(js, end, "file_path");
-        if (fp && *fp && strncmp(out, "error:", 6) != 0) proj_sub_note(fp, out, cap);
+        if (fp && *fp && strncmp(out, "error:", 6) != 0) { if (*name != 'R') lg_after_write(fp, out, cap); proj_sub_note(fp, out, cap); }
         free(fp);
     }
     brief_track(name, js, end, out);
@@ -408,7 +409,7 @@ static int ct_main(int argc, char **argv) {
 /* ---- ganchos para o laco do agente (src/agent/loop.c) ---- */
 /* conversa nova: nada do que foi lido, agendado ou aberto vale para ela */
 static void ct_session_reset(void) {
-    proj_sub_reset();
+    proj_sub_reset(); lg_reset(); lc_reset();
     ct_seen_reset(); facts_reset(); rd_delta_reset(); cp_reset();
     g_ct_taught[0] = 0;
     ct_sched_reset();

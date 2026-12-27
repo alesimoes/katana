@@ -1162,6 +1162,11 @@ static int run_main(int argc, char **argv) {
         printf("%s\n", res);
         return 0;
     }
+    if (argc >= 3 && strcmp(argv[1], "langcard") == 0) {      /* teste: as notas de linguagem que cada pedido receberia, na mesma conversa */
+        static char lc[1400];
+        for (int i = 2; i < argc; i++) printf("%s\n", lg_request(argv[i], lc, sizeof lc) ? lc : "(none)");
+        return 0;
+    }
     if (argc >= 2 && strcmp(argv[1], "agentsys") == 0) {      /* teste: imprime o prompt de sistema do agente; formato: qwen (XML, padrao), json, glm ou gemma4 */
         static char sys[32000];
         const char *fmt = argc >= 3 ? argv[2] : "qwen";
