@@ -251,6 +251,13 @@ avoid: closing tickets without the user's yes
 [N characters: the real count is printed]
 ```
 
+### Servers in this repository
+
+`plugins/blender` and `plugins/tripo` are complete examples: a server in Python without dependencies
+(`plugins/common/mcp_stdio.py`), a usage file (`card.md`), a skill and tests. They show how a server can keep a long job
+running past the call limit, return a picture to a model with vision, resolve paths with `roots/list`, and ask the user
+before spending money with elicitation.
+
 ## Measured sizes (system prompt, `katana agentsys`, empty folder, 2026-11-21)
 
 | case | bytes |

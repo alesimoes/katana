@@ -11,6 +11,7 @@ Written from reading the code and the docs. Nothing here was run with a model an
 | Project conventions the model must follow | `KATANA.md` "brief" (`test:`, `done:`, `never:` rules), skills, MCP cards | `docs/extending.md` |
 | Finding code in a growing project | code index (`Find`, `Symbols`) | `docs/coder.md` |
 | Images (sprites, backgrounds, concept art) | FLUX.2 klein, Stable Diffusion, ControlNet; `Render` tool; flow `image` (brief, show, deliver, wait, final) | `docs/architecture.md` L7, `src/render/` |
+| 3D models (GLB) | optional plugins: Blender without a window (`run`, `convert`, `info`, and `photo`, which a model with vision sees) and the paid Tripo service, each with a skill | `plugins/blender/README.md`, `plugins/tripo/README.md` |
 | Show a file to the owner | `SendUserFile`, desktop file card | `docs/tools.md` |
 | Long jobs | background tasks, `jobs.c`, durable work state (`.kstate`) so a restart resumes the job | `docs/flow-resume.md` |
 | Judging whether the agent solved a coding task | `katana codebench` (hidden tests per task) | `docs/handoff.md` section 0t |
