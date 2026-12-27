@@ -366,6 +366,7 @@ static uint64_t rp_call_sig(const char *name, const char *ap, const char *end) {
 static int rp_failed(const char *r) {
     if (!strncmp(r, "error:", 6)) return 1;
     if (!strncmp(r, "[web: ", 6) && strncmp(r + 6, "ok,", 3) != 0 && strncmp(r + 6, "partial,", 8) != 0) return 1;      /* WebFetch: shell, empty, blocked, login ou error (docs/web-design.md 3.1) */
+    if (!strncmp(r, "[search:", 8)) { const char *s = r + 8; while (*s == ' ') s++; if (strncmp(s, "ok", 2) != 0) return 1; }      /* WebSearch vazia/bloqueada (`[search: empty/...`) e falha: so `[search: ok` deu certo. Sem isso a sessao do mexico fez 10+ buscas vazias sem corte */
     const char *e = strstr(r, "Exit code ");
     if (e && e[10] >= '1' && e[10] <= '9') return 1;
     e = strstr(r, "[exit code ");
@@ -424,6 +425,16 @@ static void bk_key_of(const char *name, const char *ap, const char *end, const c
     key[0] = 0;
     if (!strcmp(name, "ReadMcpResourceTool") || !strcmp(name, "ListMcpResourcesTool") || !strcmp(name, "WaitForMcpServers")) {
         snprintf(key, cap, "the MCP servers");      /* servidor inexistente, fora do ar ou sem recurso: qualquer variacao de nome ou uri bate no mesmo obstaculo */
+        return;
+    }
+    if (!strcmp(name, "WebSearch")) { snprintf(key, cap, "the web search"); return; }      /* buscas que voltam vazias/bloqueadas em volta do mesmo assunto contam no mesmo obstaculo: a sessao do mexico fez 10+ variacoes de query sem resposta e nenhuma era identica (rr nao pegava) */
+    if (!strcmp(name, "WebFetch")) {      /* paginas bloqueadas do mesmo site: a chave e o host, entao varias paths do mesmo dominio que recusam o cliente somam */
+        char host[80] = "";
+        const char *u = NULL; for (const char *q = ap; q && q + 4 < end; q++) if (!strncmp(q, "http", 4)) { u = q; break; }
+        if (u) { const char *h = strstr(u, "://"); h = h ? h + 3 : u; const char *he = h;
+            while (he < end && *he != '/' && *he != '"' && *he != '\'' && *he != '<' && *he != ' ' && *he != '\n') he++;
+            snprintf(host, sizeof host, "%.*s", (int)(he - h), h); }
+        snprintf(key, cap, "the web page%s%s", host[0] ? " " : "", host);
         return;
     }
     if (!bk_blocked_text(r)) {      /* falha sem palavra de ausencia (compilacao, teste, erro do programa): conta a parte, por programa e alvo */

@@ -1065,10 +1065,10 @@ static int run_main(int argc, char **argv) {
                 RqCtx rq = {0}; int td = 0; const int tn = todo_count(&td); rq.todo_open = tn > td ? tn - td : 0; rq.plan_mode = g_plan_mode;
                 snprintf(nt, sizeof nt, "%s", ln + 4); rq_append(nt, sizeof nt, &rq);
                 printf("%s\n----\n", nt);
-                rr_reset(); rp_n = 0; g_todo_touched = 0; continue;
+                rr_reset(); rp_n = 0; bk_n = 0; rp_stuck = 0; rp_refused = 0; rp_fail = 0; g_todo_touched = 0; continue;
             }
             if (!strcmp(ln, "CARD")) { static char ck[400]; rcard_all(ck, 300); printf("[card: %s]\n----\n", ck); continue; }      /* teste: a ficha inteira (capsula do resumo) */
-            if (!strcmp(ln, "USER")) { td_nc = 0; rr_reset(); rp_n = 0; g_todo_touched = 0; continue; }
+            if (!strcmp(ln, "USER")) { td_nc = 0; rr_reset(); rp_n = 0; bk_n = 0; rp_stuck = 0; rp_refused = 0; rp_fail = 0; g_todo_touched = 0; continue; }
             if (!strncmp(ln, "FORGET ", 7)) { rd_forget_key(ln + 7); continue; }      /* o resultado de um Read desse arquivo saiu do contexto (context.c) */
             if (!strcmp(ln, "COMPACT")) { rd_forget_all(); continue; }      /* a conversa foi compactada */
             if (!strncmp(ln, "REPLY ", 6)) {      /* N11: a resposta do modelo (\\n vira quebra) tem texto para o usuario? 0 = o motor roda o turno final so de texto */
@@ -1082,6 +1082,18 @@ static int run_main(int argc, char **argv) {
                 int td = 0; const int tn = todo_count(&td);
                 const int fin = tn - td == 1 && ct_todo_autofinish();
                 printf("[end: open=%d autofinish=%d nudge=%d]\n----\n", tn - td, fin, !fin && tn > td && loop_todo_should_nudge());
+                continue;
+            }
+            if (!strncmp(ln, "RESULT ", 7)) {      /* teste: resultado sintetico de <ferramenta>, confere rp_failed, a chave do obstaculo (bk_key_of) e o corte (bk_limit), sem rodar a ferramenta nem rede */
+                char *sp2 = strchr(ln + 7, ' ');
+                if (!sp2) continue;
+                *sp2 = 0;
+                const char *nm = ln + 7;
+                snprintf(res, sizeof res, "%s", sp2 + 1);
+                const int failed = rp_failed(res);
+                char bkey[96] = ""; int bk = 0;
+                if (failed) { bk_key_of(nm, "", "", res, bkey, sizeof bkey); bk = bk_count(bkey); }
+                printf("[result: failed=%d bk=%d key=%s cut=%d]\n----\n", failed, bk, bkey, bk && bk >= bk_limit(bkey));
                 continue;
             }
             char *sp = strchr(ln, ' ');
