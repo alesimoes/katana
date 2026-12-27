@@ -56,13 +56,13 @@ static uint32_t ss_mask(StSay *s, const StGame *g, const StJ *v, const char *key
     return m;
 }
 static int ss_drawn(const StJ *j) { const StJ *m = sj_get(j, "maps"); if (m) for (const StJ *c = m->kid; c; c = c->next) if (c->t == SJ_ARR) return 1; return 0; }      /* ha fase desenhada a mao? */
-static const char *st_default_things(int kind) {
+static const char *stu_default_things(int kind) {
     return kind == SK_ARENA ? "{\"spark\":{\"role\":\"collect\",\"count\":6},\"hunter\":{\"role\":\"enemy\",\"move\":\"chase\",\"count\":2}}"
          : kind == SK_PLAT ? "{\"spark\":{\"role\":\"collect\",\"count\":4},\"crawler\":{\"role\":\"enemy\",\"count\":2},\"thorns\":{\"role\":\"hazard\",\"count\":2},\"beacon\":{\"role\":\"goal\"}}"
          : "{\"spark\":{\"role\":\"collect\",\"count\":4},\"warden\":{\"role\":\"enemy\",\"count\":2},\"beacon\":{\"role\":\"goal\"}}";
 }
 /* preenche g; `def` guarda as coisas padrao quando a descricao nao traz nenhuma (vive junto com g) */
-static int st_spec(const StJ *j, StGame *g, StJ **def, StSay *s) {
+static int stu_spec(const StJ *j, StGame *g, StJ **def, StSay *s) {
     memset(g, 0, sizeof *g); *def = NULL;
     if (sj_d(j, "format", ST_FORMAT) != ST_FORMAT) ss_bad(s, "remove the key format", "format %g is not known here; this katana writes format %d", sj_d(j, "format", 0), ST_FORMAT);
     ss_known(s, j, "", "|format|title|kind|seed|levels|size|difficulty|player|things|win|time|maps|colors|sounds|about|");
@@ -80,9 +80,9 @@ static int st_spec(const StJ *j, StGame *g, StJ **def, StSay *s) {
     const int side = g->kind == SK_PLAT;
     g->speed = ss_num(s, p, "player.", "speed", 1, 15, side ? 5 : 4); g->jump = ss_num(s, p, "player.", "jump", 1, 8, 2.6); g->health = ss_num(s, p, "player.", "health", 1, 20, 3);
     g->attack = ss_enum(s, p, "player.", "attack", ST_ATT, SA_NONE); g->look = sj_get(p, "look"); g->colors = sj_get(j, "colors");
-    ss_known(s, g->colors, "colors.", "|wall|floor|sky|"); if (g->colors) for (const StJ *c = g->colors->kid; c; c = c->next) { uint32_t q; if (!st_color(c->t == SJ_STR ? c->s : NULL, &q)) ss_bad(s, "use six hex digits, for example \"#334455\"", "colors.%.20s must be a color such as \"#334455\"", c->k); }
+    ss_known(s, g->colors, "colors.", "|wall|floor|sky|"); if (g->colors) for (const StJ *c = g->colors->kid; c; c = c->next) { uint32_t q; if (!stu_color(c->t == SJ_STR ? c->s : NULL, &q)) ss_bad(s, "use six hex digits, for example \"#334455\"", "colors.%.20s must be a color such as \"#334455\"", c->k); }
     const StJ *t = sj_get(j, "things");
-    if (!t || (t->t == SJ_OBJ && !t->kid)) { const char *d = st_default_things(g->kind); t = *def = sj_parse(d, strlen(d), NULL, 0); }
+    if (!t || (t->t == SJ_OBJ && !t->kid)) { const char *d = stu_default_things(g->kind); t = *def = sj_parse(d, strlen(d), NULL, 0); }
     if (t->t != SJ_OBJ) { ss_bad(s, "write things as an object keyed by name: \"things\":{\"coin\":{\"role\":\"collect\",\"count\":5}}", "things must be an object keyed by name, not a list"); return 0; }
     char used[ST_THINGS + 1] = ""; int nu = 0;
     for (const StJ *c = t->kid; c; c = c->next) {
@@ -134,7 +134,7 @@ static int st_spec(const StJ *j, StGame *g, StJ **def, StSay *s) {
     else if (g->maps) for (const StJ *c = g->maps->kid; c; c = c->next) if (atoi(c->k) < 1 || atoi(c->k) > g->levels) { char n[100]; snprintf(n, sizeof n, "set levels to at least %d, or use keys from \"1\" to \"%d\" in maps", atoi(c->k), g->levels); ss_bad(s, n, "maps has a level \"%.20s\" and the game has %d", c->k, g->levels); }
     return s->bad == 0;
 }
-static void st_catalog(FILE *f) {
+static void stu_catalog(FILE *f) {
     fprintf(f, "Studio describes a game in one object; send only what differs from the defaults. A change is a merge: null removes a key.\n"
         "kind: maze, rooms, arena (from above) | platformer (from the side)\n"
         "title, seed, levels 1-20, size [w,h] in metres, time (seconds, 0 = none), difficulty: easy, normal, hard, fixed (fixed = never rebalance)\n"

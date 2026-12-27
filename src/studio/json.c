@@ -153,14 +153,14 @@ static void sj_write(StB *b, const StJ *j, int ind) {
 }
 
 /* ---- arquivos ---- */
-static char *st_slurp(const char *path, size_t *n) {
+static char *stu_slurp(const char *path, size_t *n) {
     FILE *f = fopen(path, "rb"); if (!f) return NULL;
     StB b = {0}; char t[65536]; size_t k; sb_add(&b, "", 0);
     while ((k = fread(t, 1, sizeof t, f)) > 0) { sb_add(&b, t, k); if (b.n > (size_t)256 << 20) break; }
     fclose(f); if (n) *n = b.n;
     return b.p;
 }
-static int st_save(const char *path, const void *p, size_t n) {      /* cria as pastas; troca por rename, para uma interrupcao nao deixar meio arquivo */
+static int stu_save(const char *path, const void *p, size_t n) {      /* cria as pastas; troca por rename, para uma interrupcao nao deixar meio arquivo */
     char t[4600]; if (strlen(path) > 4500) return 0;
     snprintf(t, sizeof t, "%s", path);
     for (char *q = t + 1; *q; q++) if (*q == '/') { *q = 0; mkdir(t, 0777); *q = '/'; }
@@ -171,6 +171,6 @@ static int st_save(const char *path, const void *p, size_t n) {      /* cria as 
     return 1;
 }
 /* gerador com semente (splitmix64), o mesmo em toda maquina */
-static uint64_t st_rand(uint64_t *s) { uint64_t z = (*s += 0x9e3779b97f4a7c15ull); z = (z ^ z >> 30) * 0xbf58476d1ce4e5b9ull; z = (z ^ z >> 27) * 0x94d049bb133111ebull; return z ^ z >> 31; }
-static int st_ri(uint64_t *s, int n) { return n > 0 ? (int)(st_rand(s) % (uint64_t)n) : 0; }
-static uint64_t st_hash(const void *p, size_t n) { const uint8_t *b = p; uint64_t h = 1469598103934665603ull; while (n--) h = (h ^ *b++) * 1099511628211ull; return h; }
+static uint64_t stu_rand(uint64_t *s) { uint64_t z = (*s += 0x9e3779b97f4a7c15ull); z = (z ^ z >> 30) * 0xbf58476d1ce4e5b9ull; z = (z ^ z >> 27) * 0x94d049bb133111ebull; return z ^ z >> 31; }
+static int stu_ri(uint64_t *s, int n) { return n > 0 ? (int)(stu_rand(s) % (uint64_t)n) : 0; }
+static uint64_t stu_hash(const void *p, size_t n) { const uint8_t *b = p; uint64_t h = 1469598103934665603ull; while (n--) h = (h ^ *b++) * 1099511628211ull; return h; }

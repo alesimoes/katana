@@ -22,10 +22,10 @@ static void lv_maze(StLevel *L, uint64_t *r) {
         const int i = st[n - 1], x = i % W, y = i / W; int op[4], k = 0;
         for (int d = 0; d < 4; d++) { const int X = x + 2 * LD[d][0], Y = y + 2 * LD[d][1]; if (X > 0 && Y > 0 && X < W - 1 && Y < H - 1 && LC(L, X, Y) == '#') op[k++] = d; }
         if (!k) { n--; continue; }
-        const int d = op[st_ri(r, k)]; LC(L, x + LD[d][0], y + LD[d][1]) = '.'; LC(L, x + 2 * LD[d][0], y + 2 * LD[d][1]) = '.'; st[n++] = (y + 2 * LD[d][1]) * W + x + 2 * LD[d][0];
+        const int d = op[stu_ri(r, k)]; LC(L, x + LD[d][0], y + LD[d][1]) = '.'; LC(L, x + 2 * LD[d][0], y + 2 * LD[d][1]) = '.'; st[n++] = (y + 2 * LD[d][1]) * W + x + 2 * LD[d][0];
     }
     /* mais voltas: num labirinto sem voltas um inimigo no corredor nao tem como ser contornado */
-    for (int y = 1; y < H - 1; y++) for (int x = 1; x < W - 1; x++) if (LC(L, x, y) == '#' && ((x ^ y) & 1) && st_ri(r, 100) < 28) LC(L, x, y) = '.';
+    for (int y = 1; y < H - 1; y++) for (int x = 1; x < W - 1; x++) if (LC(L, x, y) == '#' && ((x ^ y) & 1) && stu_ri(r, 100) < 28) LC(L, x, y) = '.';
     free(st);
 }
 static void lv_rooms(StLevel *L, uint64_t *r) {
@@ -36,21 +36,21 @@ static void lv_rooms(StLevel *L, uint64_t *r) {
     for (int j = 0; j < ny; j++) for (int i = 0; i < nx; i++) for (int y = Y[j] + 1; y < Y[j + 1]; y++) for (int x = X[i] + 1; x < X[i + 1]; x++) LC(L, x, y) = '.';
     char seen[400] = {0}; int st[400], n = 0; seen[0] = 1; st[n++] = 0;
     #define LV_OPEN(a, d) do { const int i_ = (a) % nx, j_ = (a) / nx; \
-        if (LD[d][0]) { const int wx = X[i_ + (LD[d][0] > 0)], p = Y[j_] + 1 + st_ri(r, Y[j_ + 1] - Y[j_] - 2); LC(L, wx, p) = LC(L, wx, p + 1) = '.'; } \
-        else { const int wy = Y[j_ + (LD[d][1] > 0)], p = X[i_] + 1 + st_ri(r, X[i_ + 1] - X[i_] - 2); LC(L, p, wy) = LC(L, p + 1, wy) = '.'; } } while (0)
+        if (LD[d][0]) { const int wx = X[i_ + (LD[d][0] > 0)], p = Y[j_] + 1 + stu_ri(r, Y[j_ + 1] - Y[j_] - 2); LC(L, wx, p) = LC(L, wx, p + 1) = '.'; } \
+        else { const int wy = Y[j_ + (LD[d][1] > 0)], p = X[i_] + 1 + stu_ri(r, X[i_ + 1] - X[i_] - 2); LC(L, p, wy) = LC(L, p + 1, wy) = '.'; } } while (0)
     while (n) {
         const int a = st[n - 1]; int op[4], k = 0;
         for (int d = 0; d < 4; d++) { const int i = a % nx + LD[d][0], j = a / nx + LD[d][1]; if (i >= 0 && j >= 0 && i < nx && j < ny && !seen[j * nx + i]) op[k++] = d; }
         if (!k) { n--; continue; }
-        const int d = op[st_ri(r, k)], b = a + LD[d][0] + LD[d][1] * nx; LV_OPEN(a, d); seen[b] = 1; st[n++] = b;
+        const int d = op[stu_ri(r, k)], b = a + LD[d][0] + LD[d][1] * nx; LV_OPEN(a, d); seen[b] = 1; st[n++] = b;
     }
-    for (int a = 0; a < nx * ny; a++) for (int d = 0; d < 2; d++) if (a % nx + LD[d][0] < nx && a / nx + LD[d][1] < ny && st_ri(r, 100) < 35) LV_OPEN(a, d);
+    for (int a = 0; a < nx * ny; a++) for (int d = 0; d < 2; d++) if (a % nx + LD[d][0] < nx && a / nx + LD[d][1] < ny && stu_ri(r, 100) < 35) LV_OPEN(a, d);
     #undef LV_OPEN
-    for (int j = 0; j < ny; j++) for (int i = 0; i < nx; i++) if (X[i + 1] - X[i] > 6 && Y[j + 1] - Y[j] > 6 && st_ri(r, 2)) LC(L, (X[i] + X[i + 1]) / 2, (Y[j] + Y[j + 1]) / 2) = '#';
+    for (int j = 0; j < ny; j++) for (int i = 0; i < nx; i++) if (X[i + 1] - X[i] > 6 && Y[j + 1] - Y[j] > 6 && stu_ri(r, 2)) LC(L, (X[i] + X[i + 1]) / 2, (Y[j] + Y[j + 1]) / 2) = '#';
 }
 static void lv_arena(StLevel *L, uint64_t *r) {
     for (int y = 0; y < L->h; y++) for (int x = 0; x < L->w; x++) LC(L, x, y) = x && y && x < L->w - 1 && y < L->h - 1 ? '.' : '#';
-    for (int k = L->w * L->h / 28; k--;) { const int x = 2 + st_ri(r, L->w - 4), y = 2 + st_ri(r, L->h - 4), v = st_ri(r, 2), n = 1 + st_ri(r, 3);
+    for (int k = L->w * L->h / 28; k--;) { const int x = 2 + stu_ri(r, L->w - 4), y = 2 + stu_ri(r, L->h - 4), v = stu_ri(r, 2), n = 1 + stu_ri(r, 3);
         int ok = 1; for (int b = -1; b <= n * v + 1; b++) for (int a = -1; a <= n * !v + 1; a++) if (!lv_free(L, x + a, y + b)) ok = 0;
         if (ok) for (int i = 0; i < n; i++) { const int X = x + i * !v, Y = y + i * v; if (X < L->w - 2 && Y < L->h - 2) LC(L, X, Y) = '#'; } }
 }
@@ -60,15 +60,15 @@ static void lv_plat(StLevel *L, const StGame *g, uint64_t *r, int *top) {
     const double G = 25, vy = sqrt(2 * G * g->jump), air = 2 * vy / G; int gap = (int)(0.55 * g->speed * air), step = (int)(g->jump * 0.8); if (gap > 5) gap = 5; if (gap < 1) gap = 1; if (step < 1) step = 1;
     int y = H - 3, x = 0;
     while (x < W) {
-        int n = x < 5 ? 6 : 3 + st_ri(r, 5); if (W - x < 9) n = W - x;
+        int n = x < 5 ? 6 : 3 + stu_ri(r, 5); if (W - x < 9) n = W - x;
         for (int i = 0; i < n && x < W; i++, x++) top[x] = y;
         if (x >= W) break;
-        if (st_ri(r, 100) < 40) { int v = 1 + st_ri(r, gap); if (v > W - x - 8) v = 0; while (v-- > 0) top[x++] = H; }
-        const int lo = H - 2, hi = H / 2 + 1; y += st_ri(r, 2 * step + 1) - step; if (y > lo) y = lo; if (y < hi) y = hi;
+        if (stu_ri(r, 100) < 40) { int v = 1 + stu_ri(r, gap); if (v > W - x - 8) v = 0; while (v-- > 0) top[x++] = H; }
+        const int lo = H - 2, hi = H / 2 + 1; y += stu_ri(r, 2 * step + 1) - step; if (y > lo) y = lo; if (y < hi) y = hi;
     }
     for (x = 0; x < W; x++) for (int q = top[x]; q < H; q++) LC(L, x, q) = '#';
     for (int k = W / 7; k--;) {      /* plataformas soltas, ao alcance de um pulo do chao */
-        const int a = 5 + st_ri(r, W - 12), n = 2 + st_ri(r, 3), base = top[a] < H ? top[a] : H - 3, q = base - 1 - step - (step > 1 ? st_ri(r, 2) : 0); int ok = q > 2;
+        const int a = 5 + stu_ri(r, W - 12), n = 2 + stu_ri(r, 3), base = top[a] < H ? top[a] : H - 3, q = base - 1 - step - (step > 1 ? stu_ri(r, 2) : 0); int ok = q > 2;
         for (int i = -1; i <= n && ok; i++) for (int b = -2; b <= 2; b++) if (a + i >= W || !lv_free(L, a + i, q + b)) ok = 0;
         for (int i = 0; i < n && ok; i++) LC(L, a + i, q) = '#';
     }
@@ -77,7 +77,7 @@ static int lv_stand(const StLevel *L, int x, int y) { return lv_free(L, x, y) &&
 /* casa livre sorteada: ok[] marca as permitidas; longe o bastante do comeco e das outras coisas */
 static int lv_spot(const StLevel *L, const char *ok, const int *d, int far, int apart, uint64_t *r, int *x, int *y) {
     for (; apart >= 0; apart--) for (int t = 0, N = L->w * L->h; t < 4 * N; t++) {
-        const int i = st_ri(r, N), X = i % L->w, Y = i / L->w; if (!ok[i] || d[i] < far || lv_used(L, X, Y)) continue;
+        const int i = stu_ri(r, N), X = i % L->w, Y = i / L->w; if (!ok[i] || d[i] < far || lv_used(L, X, Y)) continue;
         int close_ = 0; for (int k = 0; k < L->nt && !close_; k++) close_ = abs(L->t[k].x - X) + abs(L->t[k].y - Y) < apart;
         if (!close_) { *x = X; *y = Y; return 1; }
     }

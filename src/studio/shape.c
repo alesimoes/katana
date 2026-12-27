@@ -52,8 +52,8 @@ static int sm_solid(StMesh *m, const char *kind, const double *at, const double 
     m->run[m->nr].rgb = rgb; m->run[m->nr].glow = glow; m->run[m->nr].i0 = i0; m->run[m->nr++].n = m->ni - i0;
     return 1;
 }
-static int st_color(const char *s, uint32_t *c) { char *e; if (!s || *s != '#' || strlen(s) != 7) return 0; const long v = strtol(s + 1, &e, 16); if (*e) return 0; *c = (uint32_t)v; return 1; }
-static double st_lin(int c) { const double v = c / 255.0; return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4); }
+static int stu_color(const char *s, uint32_t *c) { char *e; if (!s || *s != '#' || strlen(s) != 7) return 0; const long v = strtol(s + 1, &e, 16); if (*e) return 0; *c = (uint32_t)v; return 1; }
+static double stu_lin(int c) { const double v = c / 255.0; return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4); }
 static void sm_put32(StB *b, uint32_t v) { const uint8_t t[4] = {(uint8_t)v, (uint8_t)(v >> 8), (uint8_t)(v >> 16), (uint8_t)(v >> 24)}; sb_add(b, t, 4); }
 static int sm_glb(const StMesh *m, const char *out) {
     float lo[3] = {1e30f, 1e30f, 1e30f}, hi[3] = {-1e30f, -1e30f, -1e30f}; const size_t nv = (size_t)m->nv * 24, nb = nv + (size_t)m->ni * 4;
@@ -63,7 +63,7 @@ static int sm_glb(const StMesh *m, const char *out) {
     for (int r = 0; r < m->nr; r++) sb_f(&j, "%s{\"attributes\":{\"POSITION\":0,\"NORMAL\":1},\"indices\":%d,\"material\":%d}", r ? "," : "", r + 2, r);
     sb_s(&j, "]}],\"materials\":[");
     for (int r = 0; r < m->nr; r++) {
-        const uint32_t c = m->run[r].rgb; const double k[3] = {st_lin(c >> 16 & 255), st_lin(c >> 8 & 255), st_lin(c & 255)};
+        const uint32_t c = m->run[r].rgb; const double k[3] = {stu_lin(c >> 16 & 255), stu_lin(c >> 8 & 255), stu_lin(c & 255)};
         sb_f(&j, "%s{\"pbrMetallicRoughness\":{\"baseColorFactor\":[%.5f,%.5f,%.5f,1],\"metallicFactor\":0,\"roughnessFactor\":0.6}", r ? "," : "", k[0], k[1], k[2]);
         if (m->run[r].glow) sb_f(&j, ",\"emissiveFactor\":[%.5f,%.5f,%.5f]", k[0] * 0.7, k[1] * 0.7, k[2] * 0.7);
         sb_s(&j, "}");
@@ -74,7 +74,7 @@ static int sm_glb(const StMesh *m, const char *out) {
     sb_s(&j, "]}"); while (j.n % 4) sb_s(&j, " ");
     sm_put32(&f, 0x46546c67); sm_put32(&f, 2); sm_put32(&f, (uint32_t)(28 + j.n + nb)); sm_put32(&f, (uint32_t)j.n); sm_put32(&f, 0x4e4f534a); sb_add(&f, j.p, j.n);
     sm_put32(&f, (uint32_t)nb); sm_put32(&f, 0x004e4942); sb_add(&f, m->v, nv); sb_add(&f, m->ix, nb - nv);
-    const int ok = st_save(out, f.p, f.n); free(j.p); free(f.p);
+    const int ok = stu_save(out, f.p, f.n); free(j.p); free(f.p);
     return ok;
 }
 /* tipos prontos: solidos dentro da caixa 1 x 1 x 1 (base no chao), cor 0 = a pedida, 1 = clara, 2 = escura, 3 = quase preta */
@@ -97,19 +97,19 @@ static uint32_t sm_tone(uint32_t c, int t) {
     int o[3]; for (int k = 0; k < 3; k++) { const int v = c >> (16 - 8 * k) & 255; o[k] = t == 1 ? v + (255 - v) * 6 / 10 : t == 2 ? v * 55 / 100 : v; }
     return (uint32_t)(o[0] << 16 | o[1] << 8 | o[2]);
 }
-static int st_vec3(const StJ *a, double *o) { if (!a || a->t != SJ_ARR || sj_len(a) != 3) return 0; int i = 0; for (const StJ *c = a->kid; c; c = c->next) { if (c->t != SJ_NUM) return 0; o[i++] = c->n; } return 1; }
+static int stu_vec3(const StJ *a, double *o) { if (!a || a->t != SJ_ARR || sj_len(a) != 3) return 0; int i = 0; for (const StJ *c = a->kid; c; c = c->next) { if (c->t != SJ_NUM) return 0; o[i++] = c->n; } return 1; }
 static int shape_make(const StAsk *a, StGot *g) {
     StJ *j = sj_parse(a->spec, strlen(a->spec), NULL, 0); StMesh m = {0}; uint32_t rgb = 0xc0c8d8; int ok = 0;
     const double u[3] = {a->size[0] > 0 ? a->size[0] : 1, a->size[1] > 0 ? a->size[1] : 1, a->size[2] > 0 ? a->size[2] : 1};
     const StJ *c = sj_get(j, "color");
-    if (c && !(c->t == SJ_STR && st_color(c->s, &rgb))) { snprintf(g->error, sizeof g->error, "look.color must be six hex digits"); snprintf(g->next, sizeof g->next, "use \"color\":\"#66ccff\""); goto end; }
+    if (c && !(c->t == SJ_STR && stu_color(c->s, &rgb))) { snprintf(g->error, sizeof g->error, "look.color must be six hex digits"); snprintf(g->next, sizeof g->next, "use \"color\":\"#66ccff\""); goto end; }
     if (!strcmp(a->kind, "shape")) {
         const StJ *ps = sj_get(j, "parts"); int i = 0;
         if (!ps || ps->t != SJ_ARR || !ps->kid || sj_len(ps) > 64) { snprintf(g->error, sizeof g->error, "look.kind shape needs \"parts\", a list of 1 to 64 solids"); snprintf(g->next, sizeof g->next, "use \"parts\":[{\"kind\":\"ball\",\"at\":[0,0,0],\"size\":[1,1,1],\"color\":\"#ff8800\"}]"); goto end; }
         for (const StJ *p = ps->kid; p; p = p->next, i++) {
             double at[3] = {0, 0, 0}, sz[3] = {1, 1, 1}; uint32_t cc = rgb; const char *k = sj_s(p, "kind", "");
-            if ((sj_get(p, "at") && !st_vec3(sj_get(p, "at"), at)) || (sj_get(p, "size") && !st_vec3(sj_get(p, "size"), sz)) || !(sz[0] > 0 && sz[1] > 0 && sz[2] > 0)) { snprintf(g->error, sizeof g->error, "look.parts[%d]: at and size are lists of 3 numbers in metres, size above 0", i); snprintf(g->next, sizeof g->next, "use \"at\":[0,0,0],\"size\":[1,1,1]"); goto end; }
-            if (sj_get(p, "color") && !st_color(sj_s(p, "color", NULL), &cc)) { snprintf(g->error, sizeof g->error, "look.parts[%d].color must be six hex digits", i); snprintf(g->next, sizeof g->next, "use \"color\":\"#ff8800\""); goto end; }
+            if ((sj_get(p, "at") && !stu_vec3(sj_get(p, "at"), at)) || (sj_get(p, "size") && !stu_vec3(sj_get(p, "size"), sz)) || !(sz[0] > 0 && sz[1] > 0 && sz[2] > 0)) { snprintf(g->error, sizeof g->error, "look.parts[%d]: at and size are lists of 3 numbers in metres, size above 0", i); snprintf(g->next, sizeof g->next, "use \"at\":[0,0,0],\"size\":[1,1,1]"); goto end; }
+            if (sj_get(p, "color") && !stu_color(sj_s(p, "color", NULL), &cc)) { snprintf(g->error, sizeof g->error, "look.parts[%d].color must be six hex digits", i); snprintf(g->next, sizeof g->next, "use \"color\":\"#ff8800\""); goto end; }
             if (!sm_solid(&m, k, at, sz, cc, sj_d(p, "glow", 0) != 0)) { snprintf(g->error, sizeof g->error, "look.parts[%d].kind \"%.30s\" is not a solid", i, k); snprintf(g->next, sizeof g->next, "use box, ball, cylinder, cone, gem or ring"); goto end; }
         }
     } else {

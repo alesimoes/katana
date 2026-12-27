@@ -133,7 +133,7 @@ static void sg_node(StGlb *g, const StJ *root, const uint8_t *bin, size_t nbin, 
     const StJ *ch = sj_get(n, "children"); if (ch) for (const StJ *c = ch->kid; c; c = c->next) sg_node(g, root, bin, nbin, (long)c->n, M, depth + 1, left);
 }
 /* 1 = pode entrar no jogo. max_tris 0 = sem teto */
-static int st_glb_check(const uint8_t *b, size_t n, long max_tris, StGlb *g) {
+static int stu_glb_check(const uint8_t *b, size_t n, long max_tris, StGlb *g) {
     memset(g, 0, sizeof *g); for (int k = 0; k < 3; k++) { g->lo[k] = 1e30; g->hi[k] = -1e30; }
     if (n < 20 || sg_u32(b) != 0x46546c67) { sg_say(g, 1, "not a GLB file"); return 0; }
     if (sg_u32(b + 4) != 2) { sg_say(g, 1, "glTF version %u; 2 is expected", sg_u32(b + 4)); return 0; }
