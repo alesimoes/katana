@@ -50,7 +50,7 @@ static int bc_op_hash(Bc *b, BcSpan in) {
     bc_keccak256(d.p, d.n, h); bc_p(b, "keccak256: "); bc_phex(b, h, 32); bc_p(b, " (selector 0x"); bc_phex(b, h, 4); bc_p(b, ")");
     bc_sha3_256(d.p, d.n, h); bc_p(b, "\nsha3-256: "); bc_phex(b, h, 32); bc_sha256(d.p, d.n, h); bc_p(b, "\nsha256: "); bc_phex(b, h, 32);
     bc_sha256d(d.p, d.n, h); bc_p(b, "\nsha256d: "); bc_phex(b, h, 32); bc_ripemd160(d.p, d.n, h); bc_p(b, "\nripemd160: "); bc_phex(b, h, 20);
-    bc_hash160(d.p, d.n, h); bc_p(b, "\nhash160: "); bc_phex(b, h, 20); bc_sha512(d.p, d.n, h); bc_p(b, "\nsha512: "); bc_phex(b, h, 64); return 1;
+    bc_hash160(d.p, d.n, h); bc_p(b, "\nhash160: "); bc_phex(b, h, 20); cy_hash(CYH_SHA512, d.p, d.n, h); bc_p(b, "\nsha512: "); bc_phex(b, h, 64); return 1;
 }
 
 /* ---- transacao UTXO: leitura, txid e resumos de assinatura ---- */
@@ -320,8 +320,7 @@ static int bc_mnemonic_ok(const char *m) {      /* 1 certo, 0 palavra ou tamanho
     const int ent = n * 32 / 3 / 8, cs = n / 3; bc_sha256(t, (size_t)ent, h); return (t[ent] ^ h[0]) >> (8 - cs) ? -1 : 1;
 }
 static void bc_bip39_seed(const char *m, const char *pass, uint8_t out[64]) {      /* PBKDF2-HMAC-SHA512, 2048 voltas, sal "mnemonic" + senha */
-    BcBytes s = {0}; uint8_t u[64]; bc_add(&s, "mnemonic", 8); bc_add(&s, pass, strlen(pass)); bc_add(&s, "\0\0\0\1", 4); bc_hmac512((const uint8_t *)m, strlen(m), s.p, s.n, u); bc_bfree(&s); memcpy(out, u, 64);
-    for (int i = 1; i < 2048; i++) { bc_hmac512((const uint8_t *)m, strlen(m), u, 64, u); for (int k = 0; k < 64; k++) out[k] ^= u[k]; }
+    BcBytes s = {0}; bc_add(&s, "mnemonic", 8); bc_add(&s, pass, strlen(pass)); cy_pbkdf2(CYH_SHA512, (const uint8_t *)m, strlen(m), s.p, s.n, 2048, out, 64); bc_bfree(&s);
 }
 static BcU bc_secp_n(void) { return (BcU){{0xBFD25E8CD0364141ull, 0xBAAEDCE6AF48A03Bull, 0xFFFFFFFFFFFFFFFEull, 0xFFFFFFFFFFFFFFFFull}}; }
 typedef struct { uint8_t k[32], c[32], fp[4]; int depth; uint32_t idx; } BcXkey;
