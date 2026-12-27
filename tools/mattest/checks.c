@@ -9,8 +9,8 @@ static int same(const char *a, const char *b) { size_t n, m; uint8_t *x = slurp(
 static int checks(const char *dir) {
     char a[1200], b[1200], js[3000]; StGot g; const int N = 256;
     /* PNG: ida e volta */
-    { uint8_t px[33 * 17 * 4]; for (size_t i = 0; i < sizeof px; i++) px[i] = (uint8_t)(mtl_h((uint32_t)i, 0, 1) & (i % 3 ? 255 : 15)); CyBuf o = {0}; mtl_png(&o, px, 33, 17, 3, 8); Img im; char e[200] = ""; const int ok = img_decode(o.p, o.n, &im, 0, e, sizeof e); ck(ok && im.w == 33 && im.h == 17 && !memcmp(im.rgb, px, 33 * 17 * 3), "png: 8-bit colour survives a round trip %s", e); cy_free(&o);
-      mtl_png(&o, px, 33, 17, 1, 16); const int ok2 = img_decode(o.p, o.n, &im, 0, e, sizeof e); int d = 0; for (int i = 0; ok2 && i < 33 * 17; i++) d |= abs(im.rgb[i * 3] - px[i * 2]) > 1; ck(ok2 && !d, "png: 16-bit gray survives a round trip %s", e); cy_free(&o); }
+    { uint8_t px[33 * 17 * 4]; for (size_t i = 0; i < sizeof px; i++) px[i] = (uint8_t)(mtl_h((uint32_t)i, 0, 1) & (i % 3 ? 255 : 15)); CyBuf o = {0}; mtl_png(&o, px, 33, 17, 3, 8); Img im = {0}; char e[200] = ""; const int ok = img_decode(o.p, o.n, &im, 0, e, sizeof e); ck(ok && im.w == 33 && im.h == 17 && !memcmp(im.rgb, px, 33 * 17 * 3), "png: 8-bit colour survives a round trip %s", e); cy_free(&o); free(im.rgb); im.rgb = NULL;
+      mtl_png(&o, px, 33, 17, 1, 16); const int ok2 = img_decode(o.p, o.n, &im, 0, e, sizeof e); int d = 0; for (int i = 0; ok2 && i < 33 * 17; i++) d |= abs(im.rgb[i * 3] - px[i * 2]) > 1; ck(ok2 && !d, "png: 16-bit gray survives a round trip %s", e); cy_free(&o); free(im.rgb); im.rgb = NULL; }
     /* ruido periodico */
     { double w = 0; for (int i = 0; i < 2000; i++) { const double u = mtl_r((uint32_t)i, 1, 1), v = mtl_r((uint32_t)i, 2, 1); const double d = fabs(mtl_fbm(u, v, 7, 5, 4, .5, 0, 3) - mtl_fbm(u + 1, v - 2, 7, 5, 4, .5, 0, 3)); if (d > w) w = d; } ck(w < 1e-5, "noise: f(u+1, v-2) = f(u, v), largest difference %.1e", w); }
     /* borrado: media e variancia */

@@ -81,6 +81,9 @@ static int mtl_pack_rects(MtlRect *r, int n, int W, int H) {      /* 1 = coube; 
     }
     mtl_free(top); return ok;
 }
+/* o que nao sai de mtl_alloc (bytes do GLB, PNGs) fica aqui, para mtl_make soltar tambem quando o pedido falha no meio */
+static MtlGlb g_mtl_glb; static MtlTex g_mtl_tex;
+static void mtl_drop(void) { cy_free(&g_mtl_glb.bin); for (int k = 0; k < MT_N; k++) cy_free(&g_mtl_tex.png[k]); memset(&g_mtl_glb, 0, sizeof g_mtl_glb); memset(&g_mtl_tex, 0, sizeof g_mtl_tex); }
 static int mtl_atlas(const MtlJ *spec, const StAsk *ask, StGot *got, int px, uint32_t seed, int rays) {
     const MtlJ *l = mtl_jget(spec, "atlas"); const int n = l && l->t == 'a' ? mtl_jlen(l) : 0;
     if (n < 1 || n > MTL_ITEMS) { mtl_next("write \"atlas\":[\"wood\",\"steel\",\"brick\"]"); return mtl_fail("atlas needs a list of 1 to %d materials", MTL_ITEMS); }
@@ -97,9 +100,9 @@ static int mtl_atlas(const MtlJ *spec, const StAsk *ask, StGot *got, int px, uin
     for (int w = 128; !W && w <= MTL_MAX_SIDE; w *= 2) for (int h = w / 2; h <= w; h *= 2) if (w * h >= area && mtl_pack_rects(sr, n, w, h)) { W = w; H = h; break; }
     if (!W) { mtl_next("write \"px\":%d", px / 2 < 64 ? 64 : px / 2); return mtl_fail("%d textures of this size do not fit in %d x %d pixels", n, MTL_MAX_SIDE, MTL_MAX_SIDE); }
     for (int a = 0; a < n; a++) r[ord[a]] = sr[a];
-    MtlTex A; memset(&A, 0, sizeof A); A.w = W; A.h = H; MtlGlb g; mtl_glb_new(&g); MtlJ *items = mtl_jnew('o', NULL, 0), *kids = mtl_jnew('a', NULL, 0), *ns = mtl_jget(g.j, "nodes"), *root; MtlProps P = MTL_PROPS0; int lost = 0;
-    A.ch[MT_COLOR] = 4; A.ch[MT_NORMAL] = A.ch[MT_ORM] = A.ch[MT_EMIT] = 3; for (int m = 0; m < MT_N; m++) A.px[m] = mtl_alloc((size_t)W * (size_t)H * (size_t)A.ch[m]);
-    for (size_t i = 0; i < (size_t)W * (size_t)H; i++) { A.px[MT_NORMAL][i * 3] = A.px[MT_NORMAL][i * 3 + 1] = 128; A.px[MT_NORMAL][i * 3 + 2] = A.px[MT_ORM][i * 3] = A.px[MT_ORM][i * 3 + 1] = 255; }      /* sobra: normal plana, sem sombra */
+    g_mtl_tex.w = W; g_mtl_tex.h = H; mtl_glb_new(&g_mtl_glb); MtlJ *items = mtl_jnew('o', NULL, 0), *kids = mtl_jnew('a', NULL, 0), *ns = mtl_jget(g_mtl_glb.j, "nodes"), *root; MtlProps P = MTL_PROPS0; int lost = 0;
+    g_mtl_tex.ch[MT_COLOR] = 4; g_mtl_tex.ch[MT_NORMAL] = g_mtl_tex.ch[MT_ORM] = g_mtl_tex.ch[MT_EMIT] = 3; for (int m = 0; m < MT_N; m++) g_mtl_tex.px[m] = mtl_alloc((size_t)W * (size_t)H * (size_t)g_mtl_tex.ch[m]);
+    for (size_t i = 0; i < (size_t)W * (size_t)H; i++) { g_mtl_tex.px[MT_NORMAL][i * 3] = g_mtl_tex.px[MT_NORMAL][i * 3 + 1] = 128; g_mtl_tex.px[MT_NORMAL][i * 3 + 2] = g_mtl_tex.px[MT_ORM][i * 3] = g_mtl_tex.px[MT_ORM][i * 3 + 1] = 255; }      /* sobra: normal plana, sem sombra */
     int emit = 0; float strength = 1; mtl_jadd(ns, NULL, root = mtl_jnew('o', NULL, 0));
     for (k = 0; k < n; k++) {
         MtlMat t; const int p = r[k].s - 2 * MTL_PAD; if (!mtl_material(it[k], "plaster", p, seed + (uint32_t)k, rays, &t)) return 0;
@@ -108,22 +111,22 @@ static int mtl_atlas(const MtlJ *spec, const StAsk *ask, StGot *got, int px, uin
         lost += t.p.clearcoat > 0 || t.p.transmission > 0 || t.p.sheen[0] + t.p.sheen[1] + t.p.sheen[2] > 0; if (t.p.twosided) P.twosided = 1;
         for (int m = 0; m < MT_N; m++) if (x.ch[m]) for (int y = 0; y < r[k].s; y++) for (int q = 0; q < r[k].s; q++) {
             const int sx = mtl_mod(q - MTL_PAD, p); int sy = y - MTL_PAD; sy = t.p.alpha ? (sy < 0 ? 0 : sy >= p ? p - 1 : sy) : mtl_mod(sy, p);
-            const uint8_t *s = x.px[m] + ((size_t)sy * (size_t)p + (size_t)sx) * (size_t)x.ch[m]; uint8_t *d = A.px[m] + ((size_t)(r[k].y + y) * (size_t)W + (size_t)(r[k].x + q)) * (size_t)A.ch[m];
-            for (int c = 0; c < A.ch[m]; c++) d[c] = c < x.ch[m] ? s[c] : 255;
+            const uint8_t *s = x.px[m] + ((size_t)sy * (size_t)p + (size_t)sx) * (size_t)x.ch[m]; uint8_t *d = g_mtl_tex.px[m] + ((size_t)(r[k].y + y) * (size_t)W + (size_t)(r[k].x + q)) * (size_t)g_mtl_tex.ch[m];
+            for (int c = 0; c < g_mtl_tex.ch[m]; c++) d[c] = c < x.ch[m] ? s[c] : 255;
         }
         const double uv[4] = { (double)(r[k].x + MTL_PAD) / W, (double)(r[k].y + MTL_PAD) / H, (double)(r[k].x + MTL_PAD + p) / W, (double)(r[k].y + MTL_PAD + p) / H };
         char nm[48]; snprintf(nm, sizeof nm, "%s", t.name); for (int e = 2; mtl_jget(items, nm); e++) snprintf(nm, sizeof nm, "%.30s_%d", t.name, e);
         MtlMesh M; mtl_mnew(&M, 4, 6); mtl_quad(&M, (double[]){k * 1.1 - (n - 1) * 0.55, 0.5, 0}, (double[]){0.5, 0, 0}, (double[]){0, 0.5, 0}, uv);
-        mtl_jadd(kids, NULL, mtl_jn(mtl_jlen(ns))); mtl_jadd(ns, NULL, mtl_jfmt("{\"name\":\"%s\",\"mesh\":%d}", nm, mtl_mesh_json(&g, &M, nm, 0)));
+        mtl_jadd(kids, NULL, mtl_jn(mtl_jlen(ns))); mtl_jadd(ns, NULL, mtl_jfmt("{\"name\":\"%s\",\"mesh\":%d}", nm, mtl_mesh_json(&g_mtl_glb, &M, nm, 0)));
         mtl_jadd(items, nm, mtl_jfmt("{\"uv\":[%.8g,%.8g,%.8g,%.8g],\"size_m\":%.6g}", uv[0], uv[1], uv[2], uv[3], t.p.size_m)); mtl_mfree(&t); for (int m = 0; m < MT_N; m++) mtl_free(x.px[m]);
     }
-    if (!P.alpha) { for (size_t i = 0; i < (size_t)W * (size_t)H; i++) memmove(A.px[0] + i * 3, A.px[0] + i * 4, 3); A.ch[MT_COLOR] = 3; }
-    if (!emit) A.ch[MT_EMIT] = 0;
-    P.emissive = strength; mtl_encode(&A); mtl_embed(&g, &A, &P, "atlas", "atlas", seed);
+    if (!P.alpha) { for (size_t i = 0; i < (size_t)W * (size_t)H; i++) memmove(g_mtl_tex.px[0] + i * 3, g_mtl_tex.px[0] + i * 4, 3); g_mtl_tex.ch[MT_COLOR] = 3; }
+    if (!emit) g_mtl_tex.ch[MT_EMIT] = 0;
+    P.emissive = strength; mtl_encode(&g_mtl_tex); mtl_embed(&g_mtl_glb, &g_mtl_tex, &P, "atlas", "atlas", seed);
     mtl_jadd(root, "name", mtl_js(ask->id && ask->id[0] ? ask->id : "atlas")); mtl_jadd(root, "children", kids); MtlJ *ex = mtl_jnew('o', NULL, 0), *at = mtl_jfmt("{\"size\":[%d,%d],\"padding\":%d}", W, H, MTL_PAD); mtl_jadd(at, "items", items); mtl_jadd(ex, "atlas", at); mtl_jadd(root, "extras", ex);
-    if (!mtl_glb_write(ask->out, &g)) return 0;
+    if (!mtl_glb_write(ask->out, &g_mtl_glb)) return 0;
     snprintf(got->note, sizeof got->note, "atlas %dx%d with %d materials, %.0f%% used%s", W, H, n, 100.0 * area / ((double)W * H), lost ? "; sheen, clear coat and glass do not fit in one shared material and were left out" : "");
-    cy_free(&g.bin); return 1;
+    return 1;
 }
 
 static int mtl_make1(const StAsk *ask, StGot *got) {
@@ -138,17 +141,16 @@ static int mtl_make1(const StAsk *ask, StGot *got) {
     static const double DEF[5][3] = { {1, 1, 1}, {1, 1, 1}, {0.5, 1, 0.5}, {4, 0.1, 4}, {0.5, 0.5, 0.5} };
     for (int c = 0; c < 3; c++) if (z[c] <= 0) z[c] = DEF[sh][c];
     MtlMat t; if (!mtl_material(spec, sh == 4 ? "grass_card" : sh == 3 ? "grass" : "concrete", px, seed, rays, &t)) return 0;
-    MtlTex x; mtl_pack(&t, &x); mtl_encode(&x); size_t bytes = 0; for (int k = 0; k < MT_N; k++) bytes += x.png[k].n;
-    MtlGlb g;
+    mtl_pack(&t, &g_mtl_tex); mtl_encode(&g_mtl_tex); size_t bytes = 0; for (int k = 0; k < MT_N; k++) bytes += g_mtl_tex.png[k].n;
     if (on && on[0]) {
         char *tg = mtl_jstr(spec, "target"), *uv = mtl_jstr(spec, "uv"); const double tl = mtl_jnum(spec, "tiles", 1); long tris;
         if (!(tl > 0 && tl <= 1000)) { mtl_next("write \"tiles\":1"); return mtl_fail("tiles must be above 0 and at most 1000"); }
-        if (!mtl_glb_read(on, &g)) return 0;
-        const int m = mtl_embed(&g, &x, &t.p, t.name, t.how, seed), hit = mtl_apply(&g, tg && tg[0] ? tg : "*", m, t.p.size_m, tl, uv && !strcmp(uv, "box"), &tris); if (!hit) return 0;
+        if (!mtl_glb_read(on, &g_mtl_glb)) return 0;
+        const int m = mtl_embed(&g_mtl_glb, &g_mtl_tex, &t.p, t.name, t.how, seed), hit = mtl_apply(&g_mtl_glb, tg && tg[0] ? tg : "*", m, t.p.size_m, tl, uv && !strcmp(uv, "box"), &tris); if (!hit) return 0;
         if (ask->max_tris && tris > ask->max_tris) { mtl_next("allow %ld triangles, or simplify the model first", tris); return mtl_fail("the model already has %ld triangles, the limit is %ld", tris, ask->max_tris); }
-        mtl_prune(&g);
-        if (!mtl_glb_write(ask->out, &g)) return 0;
-        snprintf(got->note, sizeof got->note, "%.24s %dpx on %d part%s of the model, %zu KB (%.119s)", t.name, px, hit, hit > 1 ? "s" : "", bytes >> 10, t.how); cy_free(&g.bin); return 1;
+        mtl_prune(&g_mtl_glb);
+        if (!mtl_glb_write(ask->out, &g_mtl_glb)) return 0;
+        snprintf(got->note, sizeof got->note, "%.24s %dpx on %d part%s of the model, %zu KB (%.119s)", t.name, px, hit, hit > 1 ? "s" : "", bytes >> 10, t.how); return 1;
     }
     MtlMesh M; double vol; const long lim = ask->max_tris > 0 ? ask->max_tris : ST_TRIS_PART; long need = sh == 0 || sh == 3 ? 12 : sh == 4 ? 2 : sh == 1 ? 48 : 32;
     if (lim < need) { mtl_next("allow %ld triangles", need); return mtl_fail("a %s needs %ld triangles, the limit is %ld", SH[sh], need, lim); }
@@ -160,13 +162,13 @@ static int mtl_make1(const StAsk *ask, StGot *got) {
         if (2 * q > lim) { mtl_next("write \"sheets\":%ld", lim / 2); return mtl_fail("%g sheets need %g triangles, the limit is %ld", q, 2 * q, lim); }
         mtl_mcard(&M, z[0], z[1], z[2], (int)q); vol = 0;
     }
-    mtl_glb_new(&g); mtl_embed(&g, &x, &t.p, t.name, t.how, seed); const char *id = ask->id && ask->id[0] ? ask->id : t.name; const int me = mtl_mesh_json(&g, &M, t.name, 0);
+    mtl_glb_new(&g_mtl_glb); mtl_embed(&g_mtl_glb, &g_mtl_tex, &t.p, t.name, t.how, seed); const char *id = ask->id && ask->id[0] ? ask->id : t.name; const int me = mtl_mesh_json(&g_mtl_glb, &M, t.name, 0);
     MtlJ *nd = mtl_jnew('o', NULL, 0); mtl_jadd(nd, "name", mtl_js(id)); mtl_jadd(nd, "mesh", mtl_jn(me));
     const int ball = sh == 1 && z[0] == z[1] && z[1] == z[2]; double mass = vol * t.p.density; if (mass < 0.01) mass = 0.01;
-    mtl_jadd(nd, "extras", mtl_jfmt("{\"collision\":{\"shape\":\"%s\",\"size\":[%.6g,%.6g,%.6g],\"mass\":%.6g}}", ball ? "sphere" : "box", z[0], z[1], z[2], mass)); mtl_jadd(mtl_jget(g.j, "nodes"), NULL, nd);
-    if (!mtl_glb_write(ask->out, &g)) return 0;
+    mtl_jadd(nd, "extras", mtl_jfmt("{\"collision\":{\"shape\":\"%s\",\"size\":[%.6g,%.6g,%.6g],\"mass\":%.6g}}", ball ? "sphere" : "box", z[0], z[1], z[2], mass)); mtl_jadd(mtl_jget(g_mtl_glb.j, "nodes"), NULL, nd);
+    if (!mtl_glb_write(ask->out, &g_mtl_glb)) return 0;
     snprintf(got->note, sizeof got->note, "%.24s %dpx on a %s of %.4gx%.4gx%.4g m, %d triangles, %zu KB (%.119s)", t.name, px, SH[sh], z[0], z[1], z[2], M.ni / 3, bytes >> 10, t.how);
-    cy_free(&g.bin); return 1;
+    return 1;
 }
 #ifndef _WIN32
 static pthread_mutex_t g_mtl_mx = PTHREAD_MUTEX_INITIALIZER;
@@ -177,7 +179,7 @@ __attribute__((unused)) static int mtl_make(const StAsk *ask, StGot *got) {
 #endif
     volatile int ok = 0; memset(got, 0, sizeof *got); g_mtl_err[0] = g_mtl_next[0] = 0; memset(&g_mtl_photo, 0, sizeof g_mtl_photo); g_mtl_jmp_on = 1;
     if (!setjmp(g_mtl_jmp)) ok = mtl_make1(ask, got);
-    g_mtl_jmp_on = 0; mtl_free_all(); memset(&g_mtl_photo, 0, sizeof g_mtl_photo);
+    g_mtl_jmp_on = 0; mtl_drop(); mtl_free_all(); memset(&g_mtl_photo, 0, sizeof g_mtl_photo);
     if (!ok) { got->note[0] = 0; snprintf(got->error, sizeof got->error, "%s", g_mtl_err[0] ? g_mtl_err : "the material could not be made"); snprintf(got->next, sizeof got->next, "%s", g_mtl_next[0] ? g_mtl_next : "try {\"kind\":\"material\",\"material\":\"wood\"}"); }
 #ifndef _WIN32
     pthread_mutex_unlock(&g_mtl_mx);

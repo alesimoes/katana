@@ -87,7 +87,7 @@ A model without `TEXCOORD_0` gets box projection in metres. This separates the v
 ## Checks
 
 `sh tools/mattest/build.sh && tools/mattest/mattest selftest <folder>`, then `python3 tools/mattest/glbcheck.py <folder>/*.glb` (an independent reader: numpy and PIL).
-Result on 2026-12-27: 111 checks, no failure, and the ten GLB files accepted by the reader. The checks cover the seam, mean colour and metal/not-metal split of every
+Result on 2026-12-27: 111 checks, no failure, and the ten GLB files accepted by the reader. The same run under the address, leak and undefined-behaviour checkers is clean. The checks cover the seam, mean colour and metal/not-metal split of every
 ready material, the same bytes for the same request, the shapes, the atlas, a material put on an existing model, 150 damaged models and the error messages.
 What is no longer used in a model that receives a material (old material, images, vertices) is removed from the file, unless it has an extension this code does not know.
 `mattest sheet out.png wood steel ...` draws ball, floor with repeats, colour, height, normal and packed map. All ready materials were looked at in these sheets.
