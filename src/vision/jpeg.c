@@ -368,19 +368,22 @@ static int jpeg_decode(const uint8_t *f, size_t n, Img *im, int dims_only, char 
         for (int i = 0; ok && i < j->nc; i++) {
             JComp *c = &j->c[i];
             if (!j->qok[c->tq]) { ok = j_err(j, "JPEG without a quantization table"); break; }
-            const int bs = 8 / sc;      /* lado do bloco na saida */
-            c->w = (c->w + sc - 1) / sc; c->h = (c->h + sc - 1) / sc; c->stride = (size_t)c->bw * bs;
-            c->px = malloc(c->stride * c->bh * bs);
+            int sx = sc, sy = sc;      /* o croma ja guardado com metade do lado reduz menos (4:2:0 na metade: nada), senao perderia nitidez duas vezes */
+            while (sx > 1 && j->hmax % (c->hs * 2) == 0) { sx /= 2; c->hs *= 2; }
+            while (sy > 1 && j->vmax % (c->vs * 2) == 0) { sy /= 2; c->vs *= 2; }
+            const int bw = 8 / sx, bh = 8 / sy;      /* lados do bloco na saida */
+            c->w = (c->w + sx - 1) / sx; c->h = (c->h + sy - 1) / sy; c->stride = (size_t)c->bw * bw;
+            c->px = malloc(c->stride * c->bh * bh);
             if (!c->px) { ok = j_err(j, "out of memory for the image"); break; }
             for (int by = 0; by < c->bh; by++) for (int bx = 0; bx < c->bw; bx++) {
                 const int16_t *co = c->co + ((size_t)by * c->bw + bx) * 64;
-                uint8_t *o = c->px + (size_t)by * bs * c->stride + (size_t)bx * bs, t[64];
-                if (sc == 1) { j_idct(co, j->q[c->tq], o, c->stride); continue; }
+                uint8_t *o = c->px + (size_t)by * bh * c->stride + (size_t)bx * bw, t[64];
+                if (sx == 1 && sy == 1) { j_idct(co, j->q[c->tq], o, c->stride); continue; }
                 j_idct(co, j->q[c->tq], t, 8);
-                for (int y = 0; y < bs; y++) for (int x = 0; x < bs; x++) {
-                    int s = sc * sc / 2;
-                    for (int v = 0; v < sc; v++) for (int u = 0; u < sc; u++) s += t[(y * sc + v) * 8 + x * sc + u];
-                    o[(size_t)y * c->stride + x] = (uint8_t)(s / (sc * sc));
+                for (int y = 0; y < bh; y++) for (int x = 0; x < bw; x++) {
+                    int s = sx * sy / 2;
+                    for (int v = 0; v < sy; v++) for (int u = 0; u < sx; u++) s += t[(y * sy + v) * 8 + x * sx + u];
+                    o[(size_t)y * c->stride + x] = (uint8_t)(s / (sx * sy));
                 }
             }
             free(c->co); c->co = NULL;

@@ -162,7 +162,7 @@ int main(int argc, char **argv) {
       /* sem projetor */
       const int on = g_vis.on; g_vis.on = 0;
       snprintf(ln, sizeof ln, "@image(%s)", argv[3]);
-      CHECK(vis_user_images(ln, sizeof ln) == 0 && strstr(ln, "no vision loaded"), "no projector says so: %s", ln);
+      CHECK(vis_user_images(ln, sizeof ln) == 0 && strstr(ln, "not attached: this model has no vision input"), "no projector says so: %s", ln);
       g_vis.on = on; (void)err2; }
     CHECK(g_vis.nemb > 0, "images encoded");
     printf("vision unit: %d checks, %d failures\n", checks, fails);

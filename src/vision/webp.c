@@ -261,8 +261,9 @@ static int wv_coef(WBool *b, const uint8_t *pt, int ctx, int i, const uint16_t *
     }
     return 16;
 }
-#define WM1(a) ((((a) * 20091) >> 16) + (a))
-#define WM2(a) (((a) * 35468) >> 16)
+/* em 64 bits: um arquivo estragado passa dos 32 na segunda passada */
+#define WM1(a) ((int)(((int64_t)(a) * 20091) >> 16) + (a))
+#define WM2(a) ((int)(((int64_t)(a) * 35468) >> 16))
 static void wv_idct(const int16_t *in, uint8_t *dst, int st) {
     int t[16];
     for (int i = 0; i < 4; i++) {

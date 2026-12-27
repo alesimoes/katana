@@ -159,11 +159,12 @@ def photos():
         ok(got is not None and got.shape == want.shape and (got == want).all(), "png orientation %d %s" % (o, e))
     y, x = np.mgrid[0:9000, 0:12000]
     big = Image.fromarray(np.stack([x * 255 // 11999, y * 255 // 8999, (x // 40 + y // 40) % 2 * 200], -1).astype(np.uint8))
-    for ss, prog, o in ((2, False, 6), (0, True, 1)):
+    for ss, prog, o in ((2, False, 6), (1, False, 3), (0, True, 1)):
         ex = Image.Exif(); ex[0x0112] = o
         b = io.BytesIO(); big.save(b, "JPEG", quality=92, subsampling=ss, progressive=prog, exif=ex); got, e = dec(b.getvalue(), "jpg")
-        full = ImageOps.exif_transpose(Image.open(io.BytesIO(b.getvalue()))).convert("RGB")
-        want = np.asarray(full.reduce(2)).astype(int)
+        # against the picture before JPEG: 4:2:0 chroma is already half size and must not be reduced again
+        half = big.reduce(2)
+        want = np.asarray(half.transpose({6: Image.Transpose.ROTATE_270, 3: Image.Transpose.ROTATE_180}[o]) if o > 1 else half).astype(int)
         d = 99 if got is None or got.shape != want.shape else np.abs(got - want).mean()
         ok(d < 1.0, "jpeg of 108 MP (4:%s, orientation %d) comes out at half size: mean difference %.2f %s" % (("44", "22", "20")[ss], o, d, e))
     for brand, name in ((b"heic", "HEIC"), (b"mif1", "HEIC"), (b"avif", "AVIF")):

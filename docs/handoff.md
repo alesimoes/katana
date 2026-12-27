@@ -5,6 +5,19 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-27, image input with Qwen4)
+
+Vision never turned on with Qwen4 (the architecture was not on the list, with no message). Now it does, with image positions
+in the sparse attention, the indexer and the n-grams, on the CPU and the card; checked on a tiny Qwen4 against the Python
+reference (`tools/tinymodel/qwen4exp_test.sh`, wrong-position mutations are caught). Also: WebP decoder, EXIF orientation in
+PNG and WebP, JPEG up to 220 MP, images kept across summaries and session resume, up to 8 images per message in the desktop.
+Details in `docs/vision.md`. The desktop stand-in selftest did not start since the default model became Qwen4 (its fake model
+file had the old name); fixed.
+Open, not caused by this work: `tools/visiontest/gpu.py` fails its three "attention on the GPU, one by one" cases on the tiny
+qwen35moe model (relative difference up to 7.6e-03, limit 1e-04, same best token), also without any image and also with the
+main checkout's build that does not have these changes.
+Not run: the real Qwen4 with its real projector (`katana pull qwen4-vision`, 899 MB, not downloaded).
+
 ## Update (2026-12-27, the 22% Qwen4 generation regression of 12-14 does not reproduce)
 
 `katana run` on Qwen4, context 131072, 5319-token prompt, 256 greedy tokens, `4a78662` against `12a5ede`, alternated
