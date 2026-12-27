@@ -49,6 +49,29 @@ The declarations in the prompt are a short form kept in `src/tools/table.c` (`g_
 8.8k characters (19k with the full descriptions).
 `ToolSearch` returns the full description and schema of any tool.
 
+## Algorithms: RunAlgorithm and AlgorithmRef (2026-12-27)
+
+Two tools that are not declared in the prompt; they appear only by name in the "more tools" line. Both are on by default;
+`KATANA_ALGO=0` removes them from the prompt. Test: `tools/tooltest/algo.sh ./katana` (no model).
+
+**`RunAlgorithm(algorithm, input?, file_path?, offset?, limit?)`** (`src/compute/algo_*.c`) runs an algorithm over data
+given by the user, so the model does not have to simulate it: `sort`, `search`, `kth`, `count`, `shortest_path`,
+`topological_sort`, `max_flow`, `mst`, `components`, `knapsack`, `coin_change`, `longest_increasing_subsequence`,
+`interval_scheduling`, `lcs`, `edit_distance`, `find`, `common_substring`, `palindrome`, `word_frequency`, `anagrams`.
+Calling it with only `algorithm` returns the input shape of that algorithm; an unknown name returns the list. Numbers are
+fixed-point decimals (9 places, magnitude up to 1e18): sums of weights and values do not round, and a number that cannot
+be kept exactly is refused. Text positions are in characters. `file_path` takes a JSON object with the same fields, or a
+plain text file (one value per line). Limits: 200000 items, about 3e7 dynamic-programming cells, 5000 nodes for max flow.
+
+**`AlgorithmRef(query, language?)`** (`src/compute/algo_ref.c`) is a catalog of structures and algorithms to consult before
+writing one: complexity, when to use it, when not to, and a reference implementation in C, Python or JavaScript. The data is
+in `data/coder/algo` (`catalog.txt` plus one file per entry in `c/`, `py/`, `js/`; `advanced.txt` is read too when present,
+and `rs/` for Rust). The part of each file after the `--- tests ---` line holds its tests and is not shown. The query is a
+name or a problem, in English or Portuguese; the search also uses the concepts of the pattern base
+(`data/coder/kb/concepts`). `KATANA_ALGO_DIR` overrides the folder.
+
+Not measured: no run with a model, so it is unknown whether the models call these tools from the name alone.
+
 ## Direct calls (N7, 2026-12-03)
 
 Real log (`~/.katana/agente.log`, last 7 days, 821 calls): 118 calls (14%) were `ToolSearch`, each a full model turn (about 70 s on
