@@ -373,6 +373,7 @@ static int curriculum_main(int argc, char **argv) { (void)argc; (void)argv; fpri
 #include "compute/adv_pq.c"            /* pos-quanticos de estudo: KEM de LWE, Goppa, SIDH de brinquedo */
 #include "compute/adv_attack.c"        /* criptoanalise de livro-texto sobre exemplos proprios */
 #include "compute/adv_cli.c"           /* katana advcrypto: testes, matriz, shamir, merkle */
+#include "body/all.c"                  /* corpos de pessoas e animais: modulo do estudio, so se anuncia por ST_MAKER_* (docs/body/anatomy.md) */
 #include "app/main.c"                  /* toktest, subcomandos e main */
 #include "app/convert.c"               /* katana convert: checkpoint do Hugging Face (safetensors) -> GGUF */
 #include "render/sdconvert.c"           /* katana render convert: pesos do Stable Diffusion 1.5 -> GGUF (docs/render.md) */

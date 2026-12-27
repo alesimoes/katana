@@ -16,7 +16,7 @@ static const AnAve AN_AVE[] = {
     {"eagle", 3.7, 5.1, 300, 208, 232, 205, 104, 188, 114, 78, 72, 56, 52, 32, 1, 130, 560, 330, 330, 12, 34, .95, 0, {78, 56, 38}, {86, 62, 42}, {156, 112, 62}, {84, 62, 44}, {42, 34, 30}, {54, 54, 60}, {218, 176, 56}, {198, 148, 52}, AN_SRC_DERIVED},
     {"chicken", 2.9, 2.2, 215, 78, 74, 64, 88, 125, 85, 58, 42, 28, 24, 12, .25, 120, 165, 120, 150, 14, 24, .02, 26, {172, 92, 40}, {150, 74, 34}, {204, 128, 56}, {158, 84, 38}, {52, 40, 36}, {214, 176, 112}, {222, 186, 92}, {206, 120, 40}, AN_SRC_CHOSEN},
 };
-typedef struct { const AnAve *a; AnBody *b; double u, g, fat, grow; AnV ax, up, tb, hj, kj, tj, oj, toe, hal, nk[5], hw, hv, hc, sj, ej, wj, wt, eye; double T, er, sk, skw, bl, bd; } AnAz;
+typedef struct { const AnAve *a; AnAve own; AnBody *b; double u, g, fat, grow; AnV ax, up, tb, hj, kj, tj, oj, toe, hal, nk[5], hw, hv, hc, sj, ej, wj, wt, eye; double T, er, sk, skw, bl, bd; } AnAz;
 
 static void an_bird_pose(AnAz *z) {
     const AnAve *a = z->a; const double u = z->u, T = z->T = a->T * u, p = a->pitch * M_PI / 180; z->ax = an_v(0, sin(p), cos(p)); z->up = an_v(0, cos(p), -sin(p));
@@ -66,9 +66,9 @@ static void an_bird_field(AnBody *b, AnField *f, AnAz *z) {
 static double an_bird_fat(const void *c, AnV p, int bone) { const AnAz *z = c; const char *r = z->b->bone[bone].role; (void)p; return z->fat * .02 * (!strcmp(r, "pelvis") ? 1 : !strncmp(r, "hind_1", 6) ? .5 : .1); }
 /* 3 no bico, nas unhas */
 static int an_bird_part(const void *c, AnV p, int bone) {
-    const AnAz *z = c; const char *r = z->b->bone[bone].role; const double rs = .02;
-    if (!strcmp(r, "head") || !strcmp(r, "jaw") || !strcmp(r, "eye")) { const AnV d = an_sub(p, z->hc); return an_dot(d, z->hw) > z->sk * .555 && an_dot(d, z->hv) < z->sk * .22 && an_dot(d, z->hv) > -z->sk * .30 - z->bd ? 3 : 0; }
-    (void)rs; if (!strcmp(r, "hind_4")) { const AnV d = an_v(p.x - z->oj.x, 0, p.z - z->oj.z); const double an = fabs(atan2(d.x, d.z)) * 180 / M_PI; return an_len(d) > z->a->toe * z->u * an_lerp(1, .80, an_smooth(8, 22, an)) + .004 ? 3 : 0; }
+    const AnAz *z = c; const char *r = z->b->bone[bone].role;
+    if (!strcmp(r, "head") || !strcmp(r, "jaw") || !strcmp(r, "eye")) { const AnV d = an_sub(p, z->hc); return an_dot(d, z->hw) > z->sk * .555 && an_dot(d, z->hv) < z->sk * .22 && an_dot(d, z->hv) > (z->a->comb > 0 ? -z->sk * .235 : -z->sk * .30 - z->bd) ? 3 : 0; }
+    if (!strcmp(r, "hind_4")) { const AnV d = an_v(p.x - z->oj.x, 0, p.z - z->oj.z); const double an = fabs(atan2(d.x, d.z)) * 180 / M_PI; return an_len(d) > z->a->toe * z->u * an_lerp(1, .80, an_smooth(8, 22, an)) + .004 ? 3 : 0; }
     if (!strcmp(r, "finger")) return z->oj.z - p.z > z->a->toe * z->u * .45 + .004 ? 3 : 0;
     return 0;
 }
@@ -77,7 +77,7 @@ static void an_bird_color(const void *c, AnV p, AnV n, int bone, uint8_t *rgb) {
     const AnV d = an_sub(p, z->hc); const double hz = an_dot(d, z->hw), hy = an_dot(d, z->hv); const double hd = an_smooth(z->sk * 1.6, z->sk * .7, an_len(d)); const int chick = a->comb > 0;
     const double bel = an_smooth(.1, -.75, an_dot(n, z->up)); for (int i = 0; i < 3; i++) { v[i] = an_lerp(a->body[i], a->belly[i], bel); if (!strncmp(r, "fore_", 5)) v[i] = a->wing[i]; else v[i] = an_lerp(v[i], a->head[i], hd); v[i] *= .92 + .16 * ns; }
     const int foot = !strcmp(r, "hind_3") || !strcmp(r, "hind_4") || !strcmp(r, "finger") || (!strcmp(r, "hind_2") && p.y < z->tj.y + .10 * z->T * (a->hook > .5 ? .2 : 1)); if (foot) for (int i = 0; i < 3; i++) v[i] = a->leg[i] * (.9 + .2 * ns);
-    if (chick && hd > .5 && (hy > z->sk * .36 || (hy < -z->sk * .36 && hz > z->sk * .22) || (an_len(an_sub(p, z->eye)) < z->sk * .24))) { v[0] = 186; v[1] = 34; v[2] = 34; }
+    if (chick && hd > .5 && (hy > z->sk * .36 || (hy < -z->sk * .235 && hz > z->sk * .50) || (an_len(an_sub(p, z->eye)) < z->sk * .24))) { v[0] = 186; v[1] = 34; v[2] = 34; }
     if (!strcmp(a->name, "pigeon") && !strcmp(r, "neck")) { const double q = .5 + .5 * sin(p.y * 60 + p.z * 40); v[0] = an_lerp(v[0], an_lerp(70, 104, q), .6); v[1] = an_lerp(v[1], an_lerp(112, 74, q), .6); v[2] = an_lerp(v[2], an_lerp(92, 122, q), .6); }
     if (an_bird_part(z, p, bone)) for (int i = 0; i < 3; i++) v[i] = foot ? 38 : a->bilc[i];
     for (int i = 0; i < 3; i++) rgb[i] = (uint8_t)an_clamp(v[i] + .5, 0, 255);
@@ -121,9 +121,10 @@ static int an_bird_feathers(AnBody *b, const AnAz *z, int dense) {
     return ok;
 }
 static const AnAve *an_ave_find(const char *n) { if (!*n) return AN_AVE; for (size_t i = 0; i < sizeof AN_AVE / sizeof *AN_AVE; i++) if (!strcmp(n, AN_AVE[i].name)) return &AN_AVE[i]; return NULL; }
-static int an_avian(AnBody *b, const AnParams *p, char *err, size_t cap) {
+static int an_avian(AnBody *b, const AnParams *p, const uint8_t *coat, char *err, size_t cap) {
     AnAz *z = calloc(1, sizeof *z); AnPlan *pl = calloc(1, sizeof *pl); int ok = 0; double S = 1, M = 0; if (!z || !pl) { snprintf(err, cap, "out of memory"); goto end; }
     const AnAve *a = z->a = an_ave_find(p->breed); if (!a) { snprintf(err, cap, "breed: unknown bird '%s'", p->breed); goto end; }
+    if (coat) { z->own = *a; for (int i = 0; i < 3; i++) { z->own.body[i] = z->own.belly[i] = z->own.head[i] = z->own.wing[i] = coat[i]; z->own.tip[i] = (uint8_t)(coat[i] * .45); } a = z->a = &z->own; }
     /* tamanho: os ossos seguem a raiz cubica da massa dentro da especie; o que passar disso e gordura */
     const double M0 = an_lerp(a->M, a->Mf, p->female); double k = cbrt(M0 / ((a->M + a->Mf) / 2)); if (p->height > 0) k = p->height; M = p->mass > 0 ? p->mass : M0; z->b = b; z->grow = 1; S = a->T / 1000 / .5; z->u = 1 / 1000. / S; z->g = 1;
     an_bird_pose(z); { const double top = z->hc.y + z->sk * .37; if (p->height > 0) { k = p->height / (top * S); if (p->mass <= 0) M = (a->M + a->Mf) / 2 * k * k * k; } } S *= k; const double Mn = (a->M + a->Mf) / 2 * k * k * k, ra = M / Mn; if (ra < .6 || ra > 1.8) { snprintf(err, cap, "mass: %.4g kg does not fit this %s (%.3g to %.3g)", M, a->name, Mn * .62, Mn * 1.75); goto end; }

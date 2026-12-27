@@ -48,7 +48,7 @@ static const AnSt AN_TRUNK[3][9] = {
     {{0, .85, .30, .26, 2}, {.10, .955, .46, .74, 2.1}, {.24, .985, .60, .80, 2.1}, {.38, .960, .70, .78, 2.1}, {.54, .950, .88, .93, 2.1}, {.68, .960, .985, 1.0, 2.15}, {.80, .985, 1.0, .96, 2.2}, {.91, .930, .90, .80, 2.1}, {1, .80, .66, .44, 2}},
     {{0, .88, .30, .28, 2}, {.10, 1.0, .52, .78, 2.1}, {.24, 1.045, .78, .88, 2.1}, {.38, 1.035, .92, .94, 2.1}, {.54, 1.0, .97, 1.0, 2.1}, {.68, .970, 1.0, .98, 2.1}, {.80, .970, .98, .90, 2.1}, {.91, .900, .90, .74, 2.1}, {1, .79, .70, .44, 2}},
     {{0, .85, .34, .30, 2}, {.10, .955, .62, .84, 2.15}, {.22, .995, .86, .98, 2.15}, {.36, .965, .99, 1.0, 2.15}, {.52, .940, 1.03, 1.05, 2.15}, {.66, .950, 1.02, 1.0, 2.15}, {.79, .990, 1.0, .88, 2.15}, {.90, .930, .88, .78, 2.1}, {1, .80, .52, .42, 2}} };
-typedef struct { const AnQuad *q; int sp; double W, M, g, grow, headk, limbk, fat, musk; AnBody *b;
+typedef struct { const AnQuad *q; AnQuad own; int sp; double W, M, g, grow, headk, limbk, fat, musk; AnBody *b;
     AnV wi, sj, ej, cj, mj, fj, ft, il, hj, kj, tj, oj, pj, ht, n0, n1, hw, hv, eye, nose; double HL, zb, zf, er; int wt, gt; } AnQz;
 static AnV an_dirz(double deg) { const double r = deg * M_PI / 180; return an_v(0, -cos(r), sin(r)); }      /* 0 = para baixo, + = para a frente */
 
@@ -198,9 +198,10 @@ static void an_quad_color(const void *c, AnV p, AnV n, int bone, uint8_t *rgb) {
 static const AnQuad *an_quad_find(int sp, const char *breed) { const AnQuad *first = NULL; for (size_t i = 0; i < sizeof AN_QUAD / sizeof *AN_QUAD; i++) { if (AN_QUAD[i].sp != sp) continue; if (!first) first = &AN_QUAD[i]; if (*breed && !strcmp(breed, AN_QUAD[i].name)) return &AN_QUAD[i]; } return *breed ? NULL : first; }
 /* crescimento: fracao da altura adulta por idade; curvas escolhidas (nascimento e meia-vida por especie) */
 static double an_grown(int sp, double age) { if (age <= 0) return 1; const double h0 = sp == AN_HORSE ? .62 : sp == AN_CAT ? .33 : .28, tau = sp == AN_HORSE ? .85 : .30; return 1 - (1 - h0) * exp(-age / tau); }
-static int an_quadruped(AnBody *b, const AnParams *p, char *err, size_t cap) {
+static int an_quadruped(AnBody *b, const AnParams *p, const uint8_t *coat, char *err, size_t cap) {
     AnQz *z = calloc(1, sizeof *z); AnPlan *pl = calloc(1, sizeof *pl); int ok = 0; if (!z || !pl) { snprintf(err, cap, "out of memory"); goto end; }
     const AnQuad *q = z->q = an_quad_find(p->species, p->breed); if (!q) { snprintf(err, cap, "breed: unknown '%s'", p->breed); goto end; }
+    if (coat) { z->own = *q; for (int i = 0; i < 3; i++) { z->own.c0[i] = coat[i]; z->own.c1[i] = q->coat ? (uint8_t)(coat[i] * (q->coat == 4 ? 1 : .35)) : coat[i]; } q = z->q = &z->own; }
     z->b = b; z->sp = p->species; const double fem = p->female, W0 = an_lerp(q->Wm, q->Wf, fem), hg = an_grown(z->sp, p->age); const int foal = z->sp == AN_HORSE;
     z->grow = an_clamp((hg - .3) / .7, 0, 1); z->W = p->height > 0 ? p->height : W0 * hg; const double M0 = an_lerp(q->Mm, q->Mf, fem) * pow(z->W / (W0 * hg), 3) * pow(hg, foal ? 4.6 : 3) * (foal ? 1 : 1);
     z->M = p->mass > 0 ? p->mass : M0; const double ratio = z->M / M0; if (ratio < .6 || ratio > 1.9) { snprintf(err, cap, "mass: %.4g kg does not fit a %s %.4g m at the withers (%.3g to %.3g)", z->M, q->name, z->W, M0 * .62, M0 * 1.85); goto end; }

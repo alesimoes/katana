@@ -101,9 +101,6 @@ static double an_cdc(int what, double female, double age) {
     for (int s = 0; s < 2; s++) { double y[18]; for (int i = 0; i < 18; i++) y[i] = AN_CDC[s][what][i]; r[s] = an_tab(x, y, 18, age); }
     return an_lerp(r[0], r[1], female) * (what ? 1 : .01);
 }
-/* [LEVA] fracao da massa e posicao do centro de massa (fracao do comprimento a partir da ponta proximal), mulher e homem */
-enum { AL_HEAD, AL_TRUNK, AL_UPPERARM, AL_FOREARM, AL_HAND, AL_THIGH, AL_SHANK, AL_FOOT, AL_N };
-static const float AN_LEVA[AL_N][4] = {{.0668f, .0694f, .5894f, .5976f}, {.4257f, .4346f, .4151f, .4486f}, {.0255f, .0271f, .5754f, .5772f}, {.0138f, .0162f, .4559f, .4574f}, {.0056f, .0061f, .7474f, .7900f}, {.1478f, .1416f, .3612f, .4095f}, {.0481f, .0433f, .4416f, .4459f}, {.0129f, .0137f, .4014f, .4415f}};
 /* [ROM] graus, [idade 2-8, 9-19, 20-44, 45-69][mulher, homem] */
 enum { AR_HIPEXT, AR_HIPFLEX, AR_KNEEFLEX, AR_KNEEEXT, AR_DORSI, AR_PLANTAR, AR_SHFLEX, AR_ELFLEX, AR_ELEXT, AR_PRON, AR_SUP, AR_N };
 static const float AN_ROM[AR_N][4][2] = {
