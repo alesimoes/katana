@@ -12,6 +12,7 @@ typedef struct {
     int plan_mode;               /* modo plano ligado */
     int todo_open;               /* passos em aberto da lista de um pedido anterior */
     const char *resume;          /* estado do trabalho de antes (reentrada; resume_note.c) */
+    const char *images;          /* imagens feitas fora das chamadas do modelo, que ele ainda nao viu (images.c) */
     const char *place;           /* pasta citada que existe em outro lugar (locate.c; uma linha por pasta) */
     const char *docs;            /* trechos dos documentos do projeto escolhidos para o pedido (docsel.c) */
     const char *uioe;            /* bloco inteiro do UIOE (cabecalho ... [end of context]) */
@@ -27,6 +28,7 @@ static size_t rq_items(const RqCtx *x, char *out, size_t cap) {
     if (x->plan_mode) RQ("%s", KNF_CTX_PLAN);
     if (x->todo_open > 0) RQ(KNF_CTX_TODO, x->todo_open);
     if (x->resume && x->resume[0]) RQ("%s\n", x->resume);
+    if (x->images && x->images[0]) RQ(KNF_CTX_IMAGES, x->images);
     if (!x->uioe) {
         if (x->place && x->place[0]) RQ("%s\n", x->place);
         if (x->docs && x->docs[0]) RQ("%s\n", x->docs);

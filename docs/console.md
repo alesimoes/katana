@@ -108,6 +108,7 @@ about katana itself without putting the whole help in the context (the console c
 | `/undo` | put back the files changed by the last request that changed any |
 | `/cd <folder>` | change the working folder |
 | `/session <file>`, `/resume <file>` | save to / load a session file |
+| `/image <file>` | adds a picture made elsewhere to this conversation, so the next request can change it (`docs/render.md`) |
 | `/teacher [on\|off\|status\|<model>]` | let a larger model answer in place of the local one, through the teacher plugin (`docs/teacher-protocol.md`) |
 | `/model [name]` | list the installed models; with a name, save the session and reload the engine with that model (same process, same terminal; on Windows it asks for a restart) |
 | `/status` | model, context use, session file, MCP servers, skills, instruction files |

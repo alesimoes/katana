@@ -77,6 +77,7 @@
 #include "agent/reuse.c"               /* chamada de leitura repetida na conversa: resultado ainda no contexto, nao roda de novo (KATANA_REUSE) */
 #include "agent/reqcard.c"             /* ficha do pedido: fatos que o usuario ja deu, lembrados nas mensagens seguintes */
 #include "agent/facts.c"               /* caderno de fatos e leitura por diferenca */
+#include "agent/images.c"              /* as imagens da conversa: receita de cada uma, para o pedido seguinte partir dela */
 #include "agent/context.c"             /* compactacao do contexto */
 #include "agent/delegate.c"            /* subagente com contexto limpo (delegate) */
 /* segundo conjunto de ferramentas do agente, uma por arquivo (docs/tools.md) */

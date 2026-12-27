@@ -146,6 +146,34 @@ FLUX.2 klein GGUF (`flux-2-klein-4b-Q4_K_M.gguf`, architecture `flux`, 149 tenso
 - **Update 2026-11-24 (branch feat-brief-limit-only): over the limit is refused, not cut.** The relevance selector was removed (`src/render/sdsel.c` deleted, 287 lines, with the `--explain-brief` option and the cut report). The engine counts tokens (FLUX: real tokenizer, 504; Stable: CLIP, `chunks*75-4`) and refuses a longer brief with an actionable error. The tool description and the capability note say the limit and that going over is refused, not cut.
 - **The curriculum is not touched by this work.** It is still being built and tested; the final version is generated from zero at the END of the UIOE construction (`docs/plan.md` T5; `tools/curriculum/generate.sh`, trained once, at night). Version names stopped at v7 (2026-11-23); v6 and v7 data were deleted, and the curriculum is now updated in place with no version name. Nothing of render or embedding is in any training data yet.
 
+## The next picture starts from the last one (2026-12-27)
+
+Before, a follow-up ("darker", "the same character from the side") had nothing to start from: the result of `Render` gave only the path, the seed
+was always 0 and not reported, there was no way to name an earlier picture, every picture without `out` was written over the previous
+`render-stable.png`, compaction and a cold session resume dropped the result, and a picture made in the desktop's image mode never reached the agent.
+
+- **List of the conversation** (`src/agent/images.c`): the 12 newest pictures, each with number, file, prompt, seed, size, steps, strength, engine, the
+  picture it came from and the reference image. It is part of the durable work state (`I` events in the `.kstate`, `docs/flow-resume.md`), so it
+  survives the release of the GPU, the reload of the agent, compaction and a reopened session. A session with no file keeps it in memory.
+- **`from`** (`"last"`, a number, or the path of an image file): engine, size and, when `brief` is missing, the prompt carry over. FLUX gets the
+  picture as its reference; stable runs image to image with `strength` 0.6 and 8 LCM steps (only `strength` of the steps run). `strength` 1 on stable
+  uses the prompt and seed but not the pixels, for another pose. A deleted file is drawn again from its prompt and seed. A `brief` that only states the
+  change (shorter than the previous prompt and with under a third of its words) is put in front of the previous prompt.
+- **Without `from`**: a `brief` that shares at least half of its words with the last picture's prompt, both ways, keeps its seed and size (and, going
+  from stable to flux, uses it as the reference). The result says so.
+- **Seed**: a parameter; otherwise new for each picture, so the same call twice gives two pictures.
+- **Files**: default names are numbered (`render-stable-2.png`), and an `out` that is already a picture of the conversation is numbered too.
+- **What the model sees**: the result carries number, size, seed, steps and prompt; `Render` results are not removed by compaction; the capsule of a
+  summary and of a cold resume lists the pictures; a picture made outside the agent appears once in the context block of the next request.
+- **Recipe in the PNG**: `katana render generate` writes engine, seed, steps, strength and prompt in an `iTXt` chunk (`katana`), with no file paths.
+  Anyone who receives the file can read the prompt; `KATANA_RENDER_META=0` leaves it out. `/image <file>` adds a file to the list; the desktop sends it
+  (`/image -q`) for each picture of the conversation before the next message.
+
+Limits: identity of a character is only as good as the engine (FLUX follows its reference; Stable has no identity control). The strength, the step
+count and the word thresholds were chosen by reasoning, not measured. The release of the card still covers only the Vulkan graph of qwen35moe: with
+Qwen4 the agent keeps the card (`gpu_suspendable`) and the picture may fall to the CPU; the context is untouched in that case.
+Tests with no model: `tools/tooltest/render.sh`, `tools/tooltest/imageflow.sh` (whole agent loop, compaction, cold resume).
+
 ## The brief is the prompt, and the logo (2026-11-24, branch feat-brief-verbatim)
 
 **The engine does not write the brief.** Whoever sends it writes the final prompt: the chat model through the `Render` tool (`brief`), or the user in the
