@@ -187,7 +187,8 @@ static void q4g_xreg(const Q4Gm *g) {
         if (g->rows[i] > q4g.xrows) q4g.xrows = g->rows[i];
     }
 }
-static const Q4Gx *q4g_xfind(const Mat *W) { for (int i = 0; i < q4g_nx; i++) if (q4g_x[i].w == W) return &q4g_x[i]; return NULL; }
+/* com adaptador de baixo posto a matriz sai deste caminho (o q4mv em lote nao o soma): vai pelo vk_mm_p ou pela CPU */
+static const Q4Gx *q4g_xfind(const Mat *W) { if (W->lr) return NULL; for (int i = 0; i < q4g_nx; i++) if (q4g_x[i].w == W) return &q4g_x[i]; return NULL; }
 /* q4mv de B tokens: entrada natural x [B][cols]; saida o [B][rows] (ost = rows) ou transposta [rows][B] (ost = -1) */
 static int q4g_mv_n(const Q4Gx *e, int rows, KvkBuf x, KvkBuf o, int ost, int B) {
     const KvkBuf b[4] = { e->g->b, x, o, q4g.grid };
@@ -336,6 +337,16 @@ static int q4g_mv_x(const Q4Gm *g, KvkBuf x, KvkBuf o) {
     const int pc[6] = { g->tot, g->rw, 0, g->cols, g->cols, g->tot };      /* r0 = passo das entradas, ost = das saidas */
     return kvk_dispatch(*pp, b, 4, pc, sizeof pc, (uint32_t)g->groups, 1, 1);
 }
+/* adaptadores da especializacao (KATANA_SPEC) das matrizes de g, somados depois do produto: o q4mv e o vk_gmv_raw so leem o
+   peso base. So existem em matrizes sozinhas no buffer com a saida na posicao 0 (spec_lr_ok) */
+static int q4g_mv_lr(const Q4Gm *g, KvkBuf x, KvkBuf o, int oofs) {
+    for (int i = 0; i < g->n; oofs += g->rows[i], i++) {
+        if (!g->w[i]->lr) continue;
+        if (oofs) { fprintf(stderr, "qwen4exp: adaptador fora da posicao 0 da saida\n"); return 0; }
+        if (!vk_lr(g->w[i]->lr, x, o, g->rows[i], g->cols, 1, 0)) return 0;
+    }
+    return 1;
+}
 static int q4g_mv(const Q4Gm *g, KvkBuf x, KvkBuf o, int oofs) {
     if (vk_nx > 1 && g->b.b) return q4g_mv_x(g, x, o);
     if (vk_nx > 1 && q4g_t(g->w[0]) != T_Q8_0) {     /* sonda xK sem variante deste formato (BF16 largo): K lancamentos, limite de cima */
@@ -349,14 +360,15 @@ static int q4g_mv(const Q4Gm *g, KvkBuf x, KvkBuf o, int oofs) {
     if (g->b.b) {
         const KvkBuf b[4] = { g->b, x, o, q4g.grid };
         const int pc[6] = { g->tot, g->rw, oofs, g->cols, 0, 0 };
-        return kvk_dispatch(g->p, b, 4, pc, sizeof pc, (uint32_t)g->groups, 1, 1);
+        return kvk_dispatch(g->p, b, 4, pc, sizeof pc, (uint32_t)g->groups, 1, 1) && q4g_mv_lr(g, x, o, oofs);
     }
     int ok = 1;
+    const int o0 = oofs;
     for (int i = 0; i < g->n && ok; oofs += g->rows[i], i++) {
         const Mat *W = g->w[i];
         ok = vk_gmv_raw(gpu_kind(W), *(const KvkBuf *)W->gbuf, x, o, x, g->rows[i], g->cols, 0, 0, W->gs, W->go, 0, oofs);
     }
-    return ok;
+    return ok && q4g_mv_lr(g, x, o, o0);
 }
 /* produtos do DeltaNet de um token (vk_dn_1): parte 0 qkv, 1 z, 2 [alpha|beta], 3 saida (so grava) */
 static int q4g_dn_mv(Model *m, const Layer *L, int part, KvkBuf x, KvkBuf o, int mode) {

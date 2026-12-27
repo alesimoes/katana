@@ -27,7 +27,7 @@ with the dense products and the experts on the card.
 """
 import argparse, math, os, random, struct
 
-from make_tiny_gguf import bytes_to_unicode, s, kv_str, kv_u32, kv_f32, kv_bool, kv_arr_str, kv_arr_i32
+from make_tiny_gguf import TEMPLATES, bytes_to_unicode, s, kv_str, kv_u32, kv_f32, kv_bool, kv_arr_str, kv_arr_i32
 
 
 def kv_arr_u64(k, v): return s(k) + struct.pack("<I", 9) + struct.pack("<IQ", 10, len(v)) + struct.pack("<%dQ" % len(v), *v)
@@ -41,6 +41,7 @@ ap.add_argument("--mutate", default="")
 ap.add_argument("--fused", nargs="?", const="ab", default="", choices=["ab", "swap"], help="pairs of projections fused in one tensor (swap: wrong order)")
 ap.add_argument("--big", type=float, default=1.0, help="scale of the weights before every sigmoid/SiLU (saturated activations)")
 ap.add_argument("--gpu", action="store_true", help="DeltaNet heads of 128 and BF16 projections: the shape the Vulkan path accepts (slower to build; use a small --n)")
+ap.add_argument("--chat", action="store_true", help="chat template in the shape of the Qwen4 one (tools, reasoning), for the training tests")
 ap.add_argument("--mm", action="store_true", help="--gpu with width 64 and Q8_0 projections: the shape the batched products of the card accept (slower still)")
 a = ap.parse_args()
 a.gpu = a.gpu or a.mm
@@ -65,6 +66,7 @@ MULT = [2 * rnd.randrange(1 << 43) + 1 for _ in range(NGRAM)]
 b2u = bytes_to_unicode()
 tokens = [b2u[b] for b in range(256)] + ["<|endoftext|>", "<|im_start|>", "<|im_end|>"]
 types = [1] * 256 + [3] * 3
+if a.chat: tokens.append("he"); types.append(1)      # the result of the only merge: without it a text with "he" does not round-trip
 V, EOS = len(tokens), 256
 
 
@@ -248,6 +250,7 @@ for l, p in enumerate(W["l"]):
 A = "qwen4exp"
 tmpl = ("{% for message in messages %}{{'<|im_start|>' + message['role'] + '\\n' + message['content'] + '<|im_end|>' + '\\n'}}"
         "{% endfor %}{% if add_generation_prompt %}{{ '<|im_start|>assistant\\n<think>\\n' }}{% endif %}")
+if a.chat: tmpl = TEMPLATES["qwen4"]
 kvs = [kv_str("general.architecture", A), kv_u32(A + ".block_count", NL), kv_u32(A + ".context_length", 512), kv_u32(A + ".embedding_length", d),
        kv_u32(A + ".attention.head_count", HEADS), kv_u32(A + ".attention.head_count_kv", KV), kv_f32(A + ".rope.freq_base", BASE),
        kv_f32(A + ".attention.layer_norm_rms_epsilon", EPS), kv_u32(A + ".expert_count", E), kv_u32(A + ".expert_used_count", USED),

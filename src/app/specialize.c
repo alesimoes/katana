@@ -566,7 +566,7 @@ static int sp_knowledge(SpCtx *x, const char *from, const char *kdir, const char
 static int specialize_main(const char *argv0, int argc, char **argv) {
     if (argc < 1) {
         fprintf(stderr, "uso: katana specialize <modelo.gguf> [all|tools|code|teacher|knowledge|conventions] [--from PASTA] [--sessions PASTA] [--corpus ARQ]\n"
-                        "         [--curriculum ARQ] [--knowledge PASTA] [--no-refresh] [--training-dir PASTA] [--wait-idle [HORAS]]\n"
+                        "         [--curriculum ARQ] [--failures auto|no|FONTE] [--knowledge PASTA] [--no-refresh] [--training-dir PASTA] [--wait-idle [HORAS]]\n"
                         "         [--mix tools=30,code=30,conventions=40,teacher=15,knowledge=15] [--out PASTA] [--fresh] [--hours H] [--steps N] [--rank R]\n"
                         "         [--seq T] [--lr X] [--margin-mb MB] [--replace REGEX=TEXTO]... [--cut-matching REGEX] [--verified]\n"
                         "         [--plan-updates] [--dry-run] [--no-check]\n"
@@ -595,7 +595,7 @@ static int specialize_main(const char *argv0, int argc, char **argv) {
     const char *from = NULL, *sessions = NULL, *corpus = NULL, *outdir = NULL, *rank = "8", *seq = NULL, *lr = "1e-4", *kdir = NULL, *trdir = NULL;
     const char *approved = NULL, *valcur = NULL, *batch = "4", *anchor = "0.3"; int ckpt = 200;
     const char *mix = "tools=30,code=30,conventions=40,teacher=15,knowledge=15";
-    const char *curriculum = NULL;
+    const char *curriculum = NULL, *failures = "auto";      /* falhas das sessoes reais pesam as familias do curriculo gerado aqui */
     double hours = 5, wait_h = 0, valf = 0.1; int steps = 0, dry = 0, check = 1, fresh = 0, refresh = 1, valmax = 0, allow_worse = 0; long margin = 6000;
     /* trocas e cortes persistentes do katana.cfg; as da linha de comando vem depois (o corte da linha vence) */
     for (int i = 0; i < cfg.n; i++) {
@@ -609,6 +609,7 @@ static int specialize_main(const char *argv0, int argc, char **argv) {
         else if (!strcmp(o, "--corpus") && more) corpus = argv[++i];
         else if (!strcmp(o, "--knowledge") && more) kdir = argv[++i];
         else if (!strcmp(o, "--curriculum") && more) curriculum = argv[++i];
+        else if (!strcmp(o, "--failures") && more) failures = argv[++i];
         else if (!strcmp(o, "--val-curriculum") && more) valcur = argv[++i];
         else if (!strcmp(o, "--approved") && more) approved = argv[++i];
         else if (!strcmp(o, "--batch") && more) batch = argv[++i];
@@ -743,10 +744,12 @@ static int specialize_main(const char *argv0, int argc, char **argv) {
                 snprintf(nn, sizeof nn, "%ld", nconv); snprintf(sd, sizeof sd, "%ld", (long)(time(NULL) / 60) & 0x7fffffff);
                 snprintf(cur_auto, sizeof cur_auto, "%s/curriculum.jsonl", outdir);
                 SpArgs ca = {0}; sp_a(&ca, self); sp_a(&ca, "curriculum"); sp_a(&ca, cur_auto); sp_a(&ca, "--n"); sp_a(&ca, nn); sp_a(&ca, "--seed"); sp_a(&ca, sd);
+                if (strcmp(failures, "no")) { sp_a(&ca, "--failures"); sp_a(&ca, failures); }
                 char cl[2400], why[1024]; snprintf(cl, sizeof cl, "%s/curriculum.log", outdir);
                 const int rc = sp_run(ca.v, cl);
                 if (rc != 0) { sp_why(cl, why, sizeof why); sp_say("PAROU: katana curriculum falhou com codigo %d%s%s; veja %s", rc, why[0] ? ": " : "", why, cl); return 3; }
                 sp_say("conventions: %ld conversas sinteticas novas (semente %s) em %s", nconv, sd, cur_auto);
+                if (sp_grep(cl, "curriculum: falhas em ", why, sizeof why, 1)) sp_say("%s", why);
                 curriculum = cur_auto;
             }
         }
