@@ -82,9 +82,13 @@ this machine), even `select:Write`, `select:Read` and `select:Bash`. Now no tool
 
 Not measured, not done:
 - No run with Qwen3.6 or Gemma 4 yet: the effect of this set on the local models is unknown.
-- Written but not exercised: delivery of scheduled prompts and session mail by the loop, `EndConversation`,
-  `SubagentHandback` inside a real sub-agent, `LSP` against a real language server, `PowerShell` with a real `pwsh`.
-- The desktop does not show the `NOTIFY`, `FILE` and `FINDING` markers yet.
+- Run end to end in the agent loop without a model (`tools/tooltest/e2e.sh`: tiny model plus a scripted teacher
+  program): delivery of scheduled prompts and session mail, `SubagentHandback` inside a sub-agent (its text comes from
+  the `KATANA_TEST_SUB_OUTPUT` hook), `SendMessage` continuing a sub-agent, `LSP` against a fake server,
+  `EndConversation`. `LSP` against a real clangd: `tools/tooltest/lsp.sh`. Not exercised: `PowerShell` with a real `pwsh`.
+- `EndConversation` stops the turn: later calls of the same turn do not run, nothing more is generated, and it is
+  refused inside a sub-agent. The interface gets `END <reason>`; a turn the agent starts by itself (scheduled prompt,
+  session mail) is announced with `WAKE <origin><TAB><text>`.
 
 ## Contract
 

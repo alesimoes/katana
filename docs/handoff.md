@@ -24,6 +24,14 @@ estimate with an upper bound of 0.8 ms/token on the short prompt.
   binary. If neither gate resumes the card in under about 20 us there is no gain and the change is dropped.
 
 
+## Update (2026-12-27, agent tools run end to end without a model; WAKE and END markers)
+
+`tools/tooltest/e2e.sh` drives the real agent loop (tiny model, scripted teacher program). Fixed on the way:
+`SendMessage`/`Workflow` could never run a real sub-agent (`prompt` sent where `task` is read); a `SubagentHandback`
+report leaked into the next sub-agent; `EndConversation` kept generating and ran the rest of the turn; turns the agent
+starts by itself and the end of a conversation were invisible to desktop and web (markers `WAKE`, `END`). Not run with
+a real model.
+
 ## Update (2026-12-27, a picture request starts from the previous picture)
 
 `src/agent/images.c`, `from`/`strength`/`seed` in `Render`, recipe in the PNG, `/image`, desktop follow-up; details in `docs/render.md`. Checked

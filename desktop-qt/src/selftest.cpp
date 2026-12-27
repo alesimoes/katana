@@ -965,6 +965,31 @@ int runStandinTest(Backend &be, QQuickWindow *win, const QString &capDir)
         c.grab("50-agente-morreu.png");
     }
 
+    // EndConversation: o processo sai com codigo 0 e a conversa mostra o motivo, nao um erro
+    fprintf(stderr, "-- agente encerra a conversa\n");
+    be.start(be.currentModel());
+    check(waitFor([&] { return be.ready(); }, 60000), "agente iniciado de novo");
+    fprintf(stderr, "-- pedido que o proprio agente comeca (WAKE)\n");
+    {
+        c.typeAndEnter("agende um lembrete");
+        check(waitFor([&] { return be.answering() && be.messages()->get(be.messages()->count() - 1)["kind"] == "tool"; }, 30000), "tarefa agendada: a interface volta a ficar respondendo");
+        check(waitFor([&] { return be.ready() && !be.answering(); }, 30000), "tarefa agendada: o pedido termina no READY");
+        bool aviso = false, parou = false;
+        for (int i = 0; i < be.messages()->count(); i++) {
+            const QVariantMap m = be.messages()->get(i);
+            aviso |= m["kind"] == "notice" && m["text"].toString().contains("Tarefa agendada (cron 1a2b3c4d): beber agua");
+            parou |= i == be.messages()->count() - 1 && m["kind"] == "stopped";
+        }
+        check(aviso && !parou, "tarefa agendada: aviso com a origem e o texto, sem linha de parada");
+    }
+
+    c.typeAndEnter("encerre a conversa");
+    check(waitFor([&] { return !be.ready() && !be.answering(); }, 30000), "o agente saiu");
+    {
+        const QVariantMap m = be.messages()->get(be.messages()->count() - 1);
+        check(m["kind"] == "notice" && m["text"].toString() == "O agente encerrou a conversa: o usuario pediu", "encerramento aparece como aviso: " + m["kind"].toString() + " " + m["text"].toString());
+    }
+
     // ---- geracao de imagem: anexar (+), motor (2 opcoes), gerar (stable), FLUX indisponivel, briefing colado e falha ----
     fprintf(stderr, "-- imagem: anexar, motor, gerar\n");
     {
