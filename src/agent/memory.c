@@ -280,8 +280,7 @@ static int mem_rank(const MemDb *db, const char *query, int incold, MemHit *hits
         const int nc = nd < 200 ? nd : 200;
         const char **tp = (const char **)malloc(sizeof *tp * (size_t)nc); int *map = (int *)malloc(sizeof *map * (size_t)nc); float *cs = (float *)malloc(sizeof *cs * (size_t)nc);
         for (int k = 0; k < nc; k++) { map[k] = nd - 1 - k; tp[k] = db->e[docs[nd - 1 - k]].fact; }
-        const char *bm = getenv("KATANA_EMBED_MEM_MS");
-        if (es_rank(query, EMB_SEARCH, tp, NULL, nc, bm && atoi(bm) > 0 ? atof(bm) : 1500.0, cs) > 0)
+        if (es_rank_use(ES_MEM, query, tp, NULL, nc, 0, cs) > 0)
             for (int k = 0; k < nc; k++) {
                 if (cs[k] < -1.5f) continue;
                 const int d = map[k];
