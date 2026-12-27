@@ -1,0 +1,380 @@
+# Authentication and authorization catalog (docs/auth.md). Read by the AuthRef tool and `katana auth ref`.
+# topic ID / name / words (pt and en, comma separated) / use / avoid / do (steps) / check (review item; after " ~ " a regular expression that finds candidates).
+# A regular expression finds places to read, not bugs: confirm by reading the code.
+
+topic password
+name: Password storage and login
+words: password, senha, hash de senha, password hash, login, bcrypt, argon2, scrypt, pbkdf2, guardar senha, store password, credential stuffing
+code: py/password.py
+use: accounts that still need a password. Prefer passkeys (webauthn) as the main factor and OPAQUE when the server must never see the password
+avoid: writing your own hash, encrypting passwords, fast hashes (MD5, SHA-1, SHA-256 alone)
+do: hash with Argon2id (19 MiB or more, t=2, p=1), or scrypt N=2^17 r=8 p=1, or PBKDF2-HMAC-SHA256 with 600000 rounds; random 16-byte salt; store algorithm and parameters in the record
+do: on login compute the hash even when the user does not exist, give one message for every failure, compare in constant time
+do: rehash after a good login when the stored parameters are below today's
+do: at creation: at least 15 characters (8 when there is a second factor), accept 64 or more and any Unicode, refuse leaked passwords; no symbol rules, no periodic change (NIST SP 800-63B rev. 4)
+do: limit attempts per account and per source address, with growing delay; do not lock an account for ever
+check: a fast or unsalted hash protects a password ~ (md5|sha1|sha256|sha512)\s*\(.*(pass|senha|pwd)
+check: password compared as text ~ (password|senha|passwd)\s*(==|===|!=|!==)
+check: password written to a log or an error ~ (log|print|console)[^;\n]*(password|senha|passwd)
+check: bcrypt receives more than 72 bytes and silently ignores the rest ~ bcrypt
+check: login, reset or signup answers tell whether an account exists ~ (user not found|usuario nao encontrado|email already)
+check: no attempt limit on login, code or reset endpoints ~ (login|signin|verify|reset)
+
+topic totp
+name: One-time codes (HOTP, TOTP)
+words: totp, hotp, otp, 2fa, mfa, segundo fator, second factor, authenticator, autenticador, codigo de seis digitos, one-time code
+code: py/totp.py
+use: second factor where passkeys are not possible. It does not resist phishing
+avoid: SMS codes for anything valuable; TOTP as the only factor
+do: secret of 20 random bytes, SHA-1, 6 digits, 30 seconds (what authenticator apps support); accept one step to each side
+do: store the last accepted step and refuse it again; limit to about 5 tries per code window and account
+do: encrypt the secret at rest with a key kept elsewhere; ask for one valid code before turning the factor on; give single-use recovery codes, stored hashed
+check: same code accepted twice (last accepted step not stored) ~ (totp|otp).*verif
+check: no attempt limit: 6 digits fall in hours ~ (totp|otp)
+check: code compared as a number (loses leading zeros) or with == ~ (parseInt|int)\s*\([^)]*(otp|code|token)
+check: the second step can be skipped by calling the next endpoint directly ~ (mfa|2fa|totp)
+check: otpauth address or QR code sent to a third-party image service ~ (chart\.googleapis|qrserver)
+
+topic webauthn
+name: Passkeys (WebAuthn)
+words: webauthn, passkey, passkeys, fido, fido2, chave de acesso, biometria, biometric, security key, chave de seguranca, passwordless, sem senha
+code: js/webauthn.js
+use: main login factor: resists phishing, nothing secret on the server
+avoid: asking for attestation unless a rule requires certified devices
+do: challenge of 32 random bytes per ceremony, kept in the server session, used once, valid for 5 minutes
+do: at registration check type webauthn.create, challenge, exact origin, rpIdHash, UP flag, UV when required, algorithm in your list, credential id not registered to anyone
+do: at login look the credential up by id, check it belongs to the user, then type webauthn.get, challenge, origin, rpIdHash, flags, signature over authenticatorData || SHA-256(clientDataJSON), and the counter
+do: let people register several passkeys; recovery must not be weaker than the login
+check: challenge comes from the client or is not deleted after use ~ challenge
+check: origin checked with endsWith, includes or a loose pattern ~ origin.*(endsWith|includes|indexOf|match)
+check: userHandle or credential owner not compared with the account being entered ~ (userHandle|credentialId|credential_id)
+check: UV required by the options and not checked in the flags ~ userVerification
+check: rp.id set to a parent domain that hosts other people's content ~ (rpId|rp_id)
+
+topic session
+name: Server sessions and cookies
+words: session, sessao, cookie, cookies, sid, logout, sair, fixation, fixacao de sessao, remember me, lembrar
+code: py/session.py js/session.js
+use: browsers talking to your own server. Simpler and safer than a JWT in the browser
+avoid: tokens in localStorage; JWT as a session (cannot be revoked)
+do: 256 random bits as id; store only its SHA-256; cookie __Host-sid with Secure, HttpOnly, SameSite=Lax (or Strict), Path=/
+do: new id at login, at second factor and at any privilege change; the old one dies
+do: idle limit (15 to 30 minutes for sensitive systems) and absolute limit (12 hours or less); logout deletes on the server; offer "log out everywhere"; end all sessions on password change
+check: id not changed at login (session fixation) ~ (session|sessao)
+check: cookie without HttpOnly, Secure or SameSite ~ (set-cookie|set_cookie|setCookie|cookie\()
+check: logout only clears the cookie ~ (logout|signout)
+check: id made with a non-cryptographic generator ~ (Math\.random|random\.(random|randint|choice)|mt_rand|[^_a-z]rand\()
+check: token readable by scripts ~ localStorage|sessionStorage
+
+topic csrf
+name: Cross-site request forgery
+words: csrf, xsrf, cross-site request forgery, falsificacao de requisicao, samesite
+code: js/session.js py/session.py
+use: every state change authenticated by a cookie, by TLS client certificate or by network position
+avoid: relying on SameSite alone (subdomains are same-site), or on a secret path
+do: require a token bound to the session (HMAC of the session id) in a header or a hidden field, and refuse requests whose Sec-Fetch-Site is cross-site or whose Origin is not yours
+do: GET and HEAD never change state
+check: state changed by GET ~ (app\.get|@app\.get|GET).*(delete|remove|update|transfer|apagar)
+check: protection turned off for a route ~ (csrf_exempt|csrf:\s*false|disable.*csrf)
+check: token not bound to the session (any valid token works) ~ csrf
+check: CORS reflects the Origin with credentials ~ (Access-Control-Allow-Origin|allow_origins|cors\()
+
+topic jwt
+name: Signed tokens (JWS, JWT)
+words: jwt, jws, jwks, jwk, bearer token, token assinado, signed token, access token, claims, alg none, kid, json web token
+code: js/jwt.js
+use: short access tokens between services, verified without a call to the issuer
+avoid: browser sessions; secrets in the payload (it is only encoded); long lives
+do: list the accepted algorithms on the server (ES256 or PS256; HS256 only when issuer and verifier are the same party) and bind each key to one algorithm
+do: verify the signature first, then exp, nbf, iss (exact), aud (contains this service) and typ (at+jwt for access tokens)
+do: find the key by kid only inside the key set configured for that issuer; ignore jwk, jku, x5u and x5c in the header; refuse crit you do not know
+do: 5 to 15 minutes of life; jti plus a deny list, or a per-user "not before", to revoke
+check: verification without an algorithm list ~ (jwt\.(decode|verify)|parseClaimsJws|Jwts\.parser)\(
+check: signature check turned off, or only decoded ~ (verify_signature.{0,5}False|verify=False|jwt\.decode\([^,)]*\)|decode_complete|ParseUnverified)
+check: algorithm taken from the token header ~ header.*alg
+check: one key object used for HS* and RS*/ES* (public key becomes the HMAC secret) ~ algorithms?.*HS256.*(RS|ES|PS)|algorithms?.*(RS|ES|PS)\d+.*HS256
+check: aud or iss not checked: a token of another service or tenant is accepted ~ (verify_aud|audience|issuer)
+check: kid used in a file path or in SQL ~ kid
+check: weak or built-in HMAC secret ~ (secret|JWT_SECRET)\s*[=:]\s*["'][^"']{1,31}["']
+
+topic oauth-client
+name: OAuth 2.1 client and OpenID Connect login
+words: oauth, oauth2, oauth 2.1, oidc, openid, openid connect, pkce, login com google, social login, sso, id token, authorization code, nonce, state
+code: py/oauth_client.py
+use: login through an identity provider; access to another service on behalf of the user
+avoid: implicit flow, password grant, using an access token as proof of login
+do: authorization code with PKCE S256 for every client; verifier of 32 random bytes; state and nonce random, kept in the browser session, used once
+do: on return check state, then iss (RFC 9207) when you talk to more than one provider, then exchange the code at the token endpoint of that same provider
+do: ID token: signature with the provider's keys, iss exact, aud = client_id, azp, exp, iat, nonce; identify the account by (iss, sub), never by e-mail
+do: browser apps keep tokens in a backend (backend for frontend); native apps use the system browser and a loopback or claimed https address
+check: state missing, constant or not compared ~ [?&]state=|state
+check: nonce not checked in the ID token ~ nonce
+check: account linked by e-mail without email_verified, or at all ~ (email_verified|find.*email)
+check: PKCE missing or method plain ~ (code_challenge|code_verifier)
+check: client secret inside a mobile, desktop or browser app ~ client_secret
+check: open redirect after login through next or returnTo ~ (next|returnTo|redirect_to|return_url)
+
+topic oauth-server
+name: OAuth 2.1 authorization server
+words: authorization server, servidor de autorizacao, refresh token, token de renovacao, redirect_uri, consent, consentimento, dynamic registration, device flow
+code: js/oauth_server.js
+use: only when no existing server fits. It is a product, not a feature
+avoid: writing one for a single application (use sessions)
+do: compare redirect_uri by exact string (loopback IP may vary the port); an error about client_id or redirect_uri is shown to the user, never sent to the address
+do: code: random, 60 seconds, single use, bound to client, redirect_uri and PKCE challenge; second use revokes every token that came from it
+do: refresh tokens rotate at each use and reuse of an old one revokes the family; or bind them to a key (DPoP, mutual TLS)
+do: send iss in the authorization response; consent page with frame-ancestors 'none'; confidential clients authenticate with private_key_jwt or mutual TLS
+check: redirect_uri compared by prefix, domain or pattern ~ redirect_uri.*(startsWith|startswith|match|includes|indexOf|in )
+check: code can be used twice, or two requests at once both win (needs an atomic update) ~ authorization_code
+check: PKCE verified only when the client sends it (downgrade) ~ code_challenge
+check: scope can grow on refresh ~ refresh_token
+check: device flow without a warning and a short code life (phishing) ~ device_code
+
+topic dpop
+name: Key-bound tokens (DPoP, mutual TLS)
+words: dpop, sender constrained, token preso a chave, key bound token, proof of possession, prova de posse, cnf, rfc 9449, rfc 8705
+code: js/dpop.js
+use: access and refresh tokens that must be useless when stolen
+avoid: accepting the same bound token as a plain Bearer
+do: proof is a JWT with typ dpop+jwt, public jwk in the header, asymmetric alg, htm, htu, iat, jti, ath (hash of the access token) and the server nonce
+do: check the signature with the embedded key, method, address without query, iat within a minute, jti never seen, ath, and that the thumbprint equals cnf.jkt of the token
+do: browser keys are non-extractable (WebCrypto) and kept in IndexedDB
+check: jkt of the proof not compared with cnf.jkt ~ (jkt|thumbprint)
+check: bound token accepted under the Bearer scheme ~ Bearer
+check: jti not stored, or the store forgets when full ~ jti
+check: htu built from headers a client controls (Host, X-Forwarded-*) ~ (X-Forwarded|req\.headers\.host)
+
+topic mtls
+name: Mutual TLS and workload identity
+words: mtls, mutual tls, tls mutuo, client certificate, certificado de cliente, spiffe, spire, workload identity, service mesh, servico para servico
+use: service to service, devices you enrol
+avoid: public certificate authorities as client roots
+do: own certificate authority only for clients; certificates of hours or days, renewed automatically; identity in a URI name (spiffe://domain/service), not in the common name
+do: check chain, clientAuth usage, dates and the exact identity against the policy; the private key never leaves the workload
+do: when a proxy ends the TLS, it must delete any incoming identity header before adding its own, and the service accepts only the proxy
+check: verification turned off ~ (InsecureSkipVerify|verify\s*=\s*False|rejectUnauthorized:\s*false|CERT_NONE|SSL_VERIFY_NONE|curl.* -k)
+check: any certificate of the authority is accepted, identity not compared ~ (RequireAnyClientCert|requestCert|verify_client)
+check: identity header trusted from any caller ~ (X-Client-Cert|X-SSL-Client|X-Forwarded-Client-Cert)
+
+topic x509
+name: Certificate reading and validation
+words: x509, x.509, certificate, certificado, tls, pki, cadeia de certificados, certificate chain, asn1, der, pem, crl, ocsp, hostname verification
+use: reading certificates; validation belongs to the TLS library of the platform
+avoid: your own validation in production when the platform has one
+do: build a path to a root you chose; at each step: signature, dates, CA flag, keyCertSign, path length, critical extensions all understood; at the leaf: usage and name
+do: names come from subjectAltName only; a wildcard covers one whole left label; IP addresses match only IP entries
+do: revocation: prefer short lives; otherwise CRL sets or stapled OCSP
+check: name not verified ~ (check_hostname\s*=\s*False|checkServerIdentity|HostnameVerifier|ALLOW_ALL)
+check: custom callback that returns true ~ (X509TrustManager|ServerCertificateCustomValidationCallback|verify_callback)
+check: common name used as identity ~ (commonName|getSubjectDN|CN=)
+check: MD5 or SHA-1 signatures, RSA below 2048 bits accepted ~ (sha1WithRSA|md5WithRSA|1024)
+
+topic saml
+name: SAML 2.0 service provider
+words: saml, saml2, sso corporativo, enterprise sso, assertion, idp, adfs, xml signature, assinatura xml, federation, federacao
+use: customers whose identity provider only speaks SAML. Offer OpenID Connect first
+avoid: writing XML signature code; use a maintained library and keep it updated
+do: XML parser with DTD and external entities off; validate against the schema; verify the signature with the certificate configured for that provider, never the one inside the message
+do: read data only from the exact element the signature covers (Reference URI equals the ID of the assertion you use, one match in the document): this stops signature wrapping
+do: check Issuer, Audience, Recipient (your ACS address), Destination, NotBefore, NotOnOrAfter, InResponseTo against a request you made, and refuse an assertion ID already used
+do: accept only SHA-256 or better; require signed assertions; one ACS address per tenant; sessions and logout as in the session topic
+check: signature wrapping: the verified node and the node read are found separately ~ (getElementsByTagName|xpath|SelectSingleNode).*Assertion
+check: unsigned assertion or response accepted ~ (wantAssertionsSigned|want_assertions_signed|WantAssertionsSigned).{0,6}(false|False)
+check: comment or canonicalization splits the NameID text (user@a.com<!---->.evil) ~ (NameID|firstChild|\.text\b)
+check: external entities allowed ~ (resolve_entities|DocumentBuilderFactory|XmlResolver|LIBXML_NOENT)
+check: IdP-initiated login accepted without need (no InResponseTo) ~ InResponseTo
+check: RelayState used as an open redirect ~ RelayState
+
+topic kerberos
+name: Kerberos and SPNEGO
+words: kerberos, spnego, negotiate, active directory, ad, keytab, spn, gssapi, sspi, kdc, tgt, ldap, dominio windows, windows domain
+use: single sign-on inside a Windows or MIT realm
+avoid: direct password binds from each application; NTLM fallback
+do: use the platform library (GSSAPI, SSPI); the service holds a keytab readable only by its account; one service principal per service, AES keys only, RC4 and DES off
+do: HTTP: Negotiate only over TLS, with channel binding; pin the realm; map the principal to a local account with an explicit table, including the realm
+do: clocks within 5 minutes; service accounts are group managed (long random password, rotated); pre-authentication on for every account
+do: constrained delegation only (resource based), never unconstrained; sensitive accounts marked as not delegable
+check: service account with a human password: any domain user can request its ticket and crack it (Kerberoasting) ~ (setspn|servicePrincipalName)
+check: pre-authentication off (AS-REP roasting) ~ (DONT_REQ_PREAUTH|requires_preauth)
+check: ticket accepted without checking the service principal or without the PAC signature (silver ticket) ~ (accept_sec_context|AcceptSecurityContext)
+check: RC4 still allowed ~ (rc4-hmac|arcfour|RC4_HMAC)
+check: realm dropped when mapping users (user@OTHER becomes user) ~ (split\(['"]@|auth_to_local)
+check: LDAP bind with an empty password counts as success, or without TLS ~ (simple_bind|ldap://)
+
+topic api-key
+name: API keys and machine secrets
+words: api key, chave de api, api token, personal access token, service account, conta de servico, webhook, hmac signature, assinatura de webhook, segredo, secret
+code: py/api_key.py
+use: programs that cannot do OAuth; webhooks (signed)
+avoid: one key for everything; keys in URLs
+do: prefix + 256 random bits (the prefix lets scanners find leaks); store SHA-256 of the key; show it once; scopes, owner, expiry and last use per key; two active keys to allow rotation
+do: webhook: HMAC-SHA256 over timestamp and raw body, refuse over 5 minutes old, compare in constant time, store the event id
+do: prefer workload identity (short tokens from the platform) to stored keys
+check: secret in the source code ~ (api[_-]?key|secret|token)\s*[=:]\s*["'][A-Za-z0-9_\-]{16,}["']
+check: key in the query string (ends in logs) ~ [?&](api_?key|token|access_token)=
+check: compared with == ~ (api_?key|signature|token|hmac|digest)\s*(==|===|!=|!==)
+check: webhook verified over the parsed body instead of the raw bytes, or without a timestamp ~ (webhook|x-hub-signature|stripe-signature)
+
+topic policy
+name: Authorization models: roles, attributes, relations
+words: authorization, autorizacao, rbac, abac, rebac, permission, permissao, role, papel, acl, zanzibar, policy, politica, access control, controle de acesso, idor, multi-tenant, inquilino
+code: py/policy.py
+use: roles for what a job can do; attributes for conditions (department, amount, hour); relations for sharing and hierarchy (owner, parent folder, team)
+avoid: role explosion (editor_of_project_7): that is a relation; checks spread over handlers
+do: one function decide(user, action, object) called by every entry point; deny by default; deny wins; the check runs next to the data (filter the query by tenant and owner)
+do: attributes come from the server (session, database), never from the request; a missing attribute in a deny rule denies
+do: write expected decisions, positive and negative, as tests of the policy file; log each denial with the rule that caused it
+do: separation of duties: roles that exclude each other
+check: object fetched by id without checking the owner (IDOR, broken object level authorization) ~ (findById|find_by_id|get_object_or_404|\.get\((id|pk)=|WHERE id\s*=)
+check: function hidden in the interface but open in the API ~ (isAdmin|is_admin|hasRole)
+check: role or user id read from the request body, header or an unverified token ~ (req\.body|request\.json|params).*(role|user_?id|is_admin|tenant)
+check: mass assignment lets a user set role or owner ~ (Object\.assign|\*\*request|update_attributes|\.create\(req\.body)
+check: list, search, export and websocket paths skip the check that the detail page has ~ (export|search|list|subscribe)
+
+topic distributed-authz
+name: Distributed relational authorization
+words: distributed authorization, autorizacao distribuida, politica distribuida, zookie, zanzibar, new enemy, consistency token, replica, quorum, threshold decision, decisao por limiar
+use: many services or regions evaluating the same relations; decisions that no single machine may make alone
+avoid: caches with no version ("eventually" someone removed still reads)
+do: relation changes go to one ordered log; each has a version and a digest chained to the previous one; replicas evaluate at a stated version
+do: a write returns a consistency token (version and digest), stored with the protected content; a check carries it and a replica behind it refuses or waits; a different digest at the same version means a forked history
+do: the evaluation is a pure function of rules, version and request, so any node gives the same answer; high-value decisions are signed t-of-n over the canonical bytes, each node signing only what it computed itself
+do: decisions carry an expiry; caches are keyed by version
+check: revocation and content change race: content written before the replica sees the removal ("new enemy") ~ (cache|replica|ttl)
+check: failure of the policy service means allow ~ (catch|except)[^}]*(return true|allow|next\(\))
+check: time, random values or map order change the result between nodes ~ (now\(\)|Date\.now|random)
+
+topic zero-trust
+name: Zero trust access
+words: zero trust, confianca zero, beyondcorp, step-up, continuous access evaluation, device posture, aal, nist 800-207, vpn, microsegmentation
+use: any system reached from more than one place
+avoid: treating a network, VPN or header as identity
+do: every request: verified identity, token bound to a key, session not revoked, device state, then the policy; least privilege with short grants
+do: resources state what they need (assurance level, age of the login, bound token, managed device); a gap that login can close returns a step-up challenge (RFC 9470: insufficient_user_authentication)
+do: push revocation events (Shared Signals, CAEP) and keep lives short so a missed event costs minutes
+check: trust by address or by an internal header ~ (X-Forwarded-For|X-Real-IP|remote_addr|10\.0\.|192\.168)
+check: internal services without authentication between them ~ (internal|localhost|cluster\.local)
+check: standing administrator access without expiry ~ (admin|root|superuser)
+
+topic revocation
+name: Revocation and key rotation
+words: revocation, revogacao, revogar, rotation, rotacao, rotate keys, trocar chave, key ring, jwks, crl, deny list, compromised, comprometida, blocklist
+use: every system with tokens or keys; design it before the first leak
+avoid: relying only on expiry when lives pass an hour
+do: signing keys: publish the new key, wait for caches, sign with it, keep verifying the old one until the last token signed by it expires, then remove; rehearse the emergency path (revoke now)
+do: tokens: deny list by jti until exp, plus "not before" per user for log out everywhere; publish a list version so a stale copy is noticed and refuses to decide
+do: data keys: envelope encryption, so rotation rewraps keys instead of data
+do: threshold keys: refresh the shares periodically; the public key does not change and old shares become useless
+check: a key without id or creation date, or one key for signing and encryption ~ (kid|SECRET_KEY)
+check: JWKS cached for ever, or fetched for any unknown kid (denial of service) ~ jwks
+check: password change or account removal leaves tokens alive ~ (change_password|resetPassword|delete_user)
+
+topic macaroon
+name: Tokens with attenuation (macaroon, biscuit)
+words: macaroon, macaroons, biscuit, attenuation, atenuacao, caveat, capability, delegacao, delegation, token restrito
+code: py/macaroon.py
+use: hand a narrower token to another program or agent without asking the server
+avoid: when verifiers must not hold the root secret: use a public-key design (biscuit: Ed25519 or P-256 block chain with Datalog checks)
+do: macaroon: HMAC chain; each caveat is a restriction (time < date, path prefix, action in list); the verifier holds the root key and denies any caveat it does not understand
+do: always add an expiry; put the token identifier in the deny list to revoke; bind to a key when it leaves your machines
+do: biscuit: append a block, never edit; seal the token when nobody else should attenuate; verify with the root public key and run authorizer policies after the checks
+check: unknown caveat ignored instead of denied ~ caveat
+check: caveat that grants instead of restricting ~ (caveat|attenuat)
+check: verifier trusts caveats before checking the chain ~ (macaroon|biscuit)
+
+topic did-vc
+name: Decentralized identifiers and verifiable credentials
+words: did, decentralized identifier, identidade descentralizada, verifiable credential, credencial verificavel, vc, sd-jwt, selective disclosure, divulgacao seletiva, wallet, carteira de identidade, eudi, openid4vp, openid4vci, bbs
+use: credentials issued by one party, held by a person, shown to others who do not call the issuer
+avoid: personal data on a blockchain; a DID as proof of a real-world identity by itself
+do: trust list of issuers per credential type; resolve the issuer key (did:key and did:jwk are the key itself; did:web is a document over HTTPS); check signature, dates, type and status
+do: holder binding always: SD-JWT with a key binding JWT over your nonce, audience and the exact disclosures; without it anyone with a copy can present it
+do: selective disclosure: hash of each salted disclosure must be in the signed payload, each used once, no claim overwritten; ask only for what you need
+do: status by bit list, fetched from the issuer with caching, never one address per credential (it tracks the holder)
+check: issuer key taken from the credential without a trust list ~ (issuer|iss)
+check: presentation accepted without nonce and audience (replay) ~ (nonce|aud|sd_hash)
+check: did:web fetch reaches internal addresses (SSRF) or plain HTTP ~ did:web
+check: status not checked, or failure to fetch it ignored ~ (credentialStatus|status_list)
+
+topic opaque
+name: PAKE: password login without showing the password (OPAQUE)
+words: opaque, pake, srp, spake2, oprf, password authenticated key exchange, senha sem enviar, zero knowledge password, augmented pake
+use: end-to-end encrypted products, password managers, servers that must not see passwords
+avoid: SRP in new designs; inventing a challenge-response over a hash
+do: RFC 9807 with P256-SHA256 or ristretto255-SHA512 and a memory-hard stretching step on the client; the export key encrypts user data
+do: server keeps oprf_seed and its key apart from the records; unknown users get one fixed fake record so answers look alike
+do: the client login must finish (KE3) before the server trusts the session key; rate limit KE1 by account: guessing online is still possible
+do: distributed: split the OPRF key t-of-n; a stolen record then needs t servers to even start guessing
+check: registration runs outside TLS or without authenticating the server ~ (opaque|registration)
+check: session key used before the client confirmation is checked ~ (session_key|sessionKey)
+check: error tells a wrong password from an unknown user ~ (opaque|login)
+
+topic threshold
+name: Threshold keys and distributed key generation
+words: threshold, limiar, frost, t-of-n, t de n, multisig, shamir, secret sharing, partilha de segredo, dkg, distributed key generation, geracao distribuida de chave, mpc, custody, custodia, fator distribuido, deterministic distributed factor
+use: a signing key or a login factor that must not exist whole in any place
+avoid: rebuilding the secret in one machine to sign (plain Shamir): the moment of use is the moment of theft
+do: generate with a distributed protocol: commitments to every coefficient, proof of possession of the constant term, share checked against the commitments; name the ceremony uniquely
+do: sign with FROST (RFC 9591): two rounds, nonces used once and erased, participant list and commitments bound into the challenge; the result is an ordinary Schnorr signature
+do: each signer sees what it signs and applies its own policy; the coordinator is not trusted; a bad share identifies its sender
+do: refresh shares on a schedule and after any suspicion; keep t below the number an attacker can reach, n - t above expected failures; machines of different owners and systems
+do: deterministic factor: t servers each evaluate an OPRF with their share; the client combines the parts and always gets the same key, that no server knows
+check: nonce reused, or restored from a backup or a snapshot (leaks the share) ~ nonce
+check: shares sent over a channel that is not encrypted and authenticated ~ (share|parte)
+check: all shares on one host, one cloud account or one administrator ~ (share|shard)
+check: signer signs a hash it was given without seeing the content (blind signing) ~ sign
+
+topic hd-derivation
+name: Hierarchical deterministic keys
+words: hd wallet, hierarchical deterministic, derivacao hierarquica, bip32, bip39, slip-0010, slip10, slip-0013, key derivation, derivacao de chave, seed, semente, hkdf, deterministic key
+use: many keys from one backup; a different login key per service, always the same for that service
+avoid: deriving from a password directly (use a memory-hard function or OPAQUE first)
+do: SLIP-0010 for P-256 and Ed25519, BIP-32 for secp256k1; hardened steps (') for accounts and services
+do: per service: path from the hash of its address (SLIP-0013), so a phishing address gets another key
+do: symmetric keys: HKDF with a label that names purpose, tenant and version
+check: non-hardened child key exposed together with the parent public key and chain code (gives the parent private key) ~ (derive|xpub|chain_?code)
+check: one derived key used for two purposes (missing label) ~ (hkdf|derive_key|deriveKey)
+check: seed shorter than 128 bits or made from words a person chose ~ (mnemonic|seed)
+
+topic recovery
+name: Account recovery
+words: recovery, recuperacao de conta, reset password, redefinir senha, esqueci a senha, forgot password, recovery codes, codigos de recuperacao, magic link, link magico
+use: every login system; attackers go for the weakest way in
+avoid: security questions; recovery weaker than the login it replaces
+do: token of 256 bits, stored hashed, 15 to 30 minutes, single use, bound to the account; same answer and same time whether the account exists or not
+do: after reset: end sessions, tell the user on other channels, do not turn the second factor off
+do: accounts of value: two registered passkeys, single-use recovery codes, a waiting period with notice, or social recovery by threshold shares
+check: reset link built from the Host header ~ (req\.headers\.host|request\.host|HTTP_HOST)
+check: token guessable, reusable or without expiry ~ (reset_token|resetToken)
+check: reset logs the user in without the second factor ~ reset
+check: e-mail changed without confirming on the old address and logging in again ~ (change_email|updateEmail)
+
+topic local-server
+name: Servers on localhost and agents
+words: localhost, servidor local, local server, loopback, dns rebinding, 127.0.0.1, desktop app, mcp, agent, agente, unix socket
+use: programs that open a port on the user's machine
+avoid: "only listens on localhost" as the whole defence: any web page and any local user can reach it
+do: random key per run, sent as a header or an HttpOnly cookie; check Host against the exact list (stops DNS rebinding) and refuse a foreign Origin; state changes need a header a form cannot send
+do: a key in the opening address is used once and exchanged for a cookie; Referrer-Policy: no-referrer; the terminal prints it, logs do not
+do: Unix socket or named pipe with owner-only permission when no browser is involved; on the network: TLS and a key
+check: Host header missing or not checked ~ (Host|host_local)
+check: no key: other users of the machine can call it ~ (127\.0\.0\.1|localhost)
+check: Access-Control-Allow-Origin: * on a local service ~ Access-Control-Allow-Origin
+check: key passed on a command line (visible in the process list) ~ (--token|--key|--api-key)
+
+topic review
+name: General review list
+words: review, revisar, revisao, checklist, lista de verificacao, audit, auditoria, security review, falhas comuns, owasp, asvs, vulnerabilities, vulnerabilidades
+use: any change that touches login, tokens, permissions or secrets. Then open the topic of each mechanism found
+do: list entry points (HTTP, sockets, queues, jobs, command line) and mark for each: who can call, how it is proven, what decides permission
+do: follow each identity value from the wire to its use and find where it is verified; what is read before that point is attacker data
+do: for each check ask: what happens on error, on absence, on repetition, at the same time from two requests, and through another route to the same data
+do: report with file, line, what an attacker does step by step and the smallest fix
+check: secrets compared with == or strcmp instead of a constant-time function ~ (strcmp|memcmp|==)[^;\n]*(token|secret|key|mac|signature|digest)
+check: error handling that allows ~ (catch|except)[^}]*(return true|pass|continue)
+check: check and use separated in time (balance, code, invitation used twice) ~ (if .*(exists|count|used))
+check: random values for security from a general generator ~ (Math\.random|random\.|rand\(|srand)
+check: debug, test or default account and key left in ~ (debug|admin:admin|changeme|test123|TODO.*auth)
+check: secrets in logs, addresses, error pages or crash reports ~ (log|print|console)[^;\n]*(token|secret|key|authorization|cookie)
+check: middleware order or path normalization leaves a route outside the check ~ (app\.use|middleware|before_request)
+check: verification of one token kind accepts another (ID token as access token, reset token as session) ~ (typ|token_type|purpose)

@@ -196,6 +196,8 @@ static const FlowTool FL_TOOL[] = {
     {"ListMcpResourcesTool", FE_MCP_LIST,   FE_FAIL,         FL_MCP,      "mcp flow: list"},
     {"ReadMcpResourceTool",  FE_MCP_READ,   FE_FAIL,         FL_MCP,      "mcp flow: read"},
     {"WaitForMcpServers",    FE_OK,         FE_FAIL,         0,           "mcp flow: wait for a server that is starting"},
+    {"AuthRef",              FE_NONE,       FE_NONE,         0,           "neutral: reference and review of authentication and authorization"},
+    {"AuthCheck",            FE_NONE,       FE_NONE,         0,           "neutral: checks a token, certificate or policy"},
     {"ToolSearch",           FE_NONE,       FE_NONE,         0,           "neutral: loads a declaration; never a step of a flow"},
     {"Skill",                FE_PLAN,       FE_FAIL,         FL_PLAN,     "plan flow: the skill's steps become the plan"},
     {"ReportFindings",       FE_FINDINGS,   FE_FAIL,         0,           "review flow: the confirmed findings"},

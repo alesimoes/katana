@@ -23,6 +23,7 @@ cp README.md "dist/$NOME/README.md"
 [ -f LICENSE.md ] && cp LICENSE.md "dist/$NOME/LICENSE.md"
 cp -R data/coder/kb "dist/$NOME/data/coder/kb"
 cp -R data/coder/algo "dist/$NOME/data/coder/algo"
+cp -R data/coder/auth "dist/$NOME/data/coder/auth"
 
 tar -C dist -czf "dist/$NOME.tar.gz" "$NOME"
 rm -rf "dist/$NOME"

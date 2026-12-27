@@ -57,6 +57,7 @@ static void mr_names(MrOut *b) {
 static int cgt_off(void);                               /* src/coder/codegentool.c */
 static int mr_hidden(const char *name) {
     if (!strcmp(name, "CodeGen")) return cgt_off();     /* KATANA_CODEGEN=0 */
+    if (au_hidden(name)) return 1;      /* KATANA_AUTH=0 (tools/auth.c) */
     if (strcmp(name, "ListMcpResourcesTool") && strcmp(name, "ReadMcpResourceTool") && strcmp(name, "WaitForMcpServers")) return 0;
     mcp_init(0);
     return g_nmcp == 0;
