@@ -15,7 +15,9 @@
  *   add-param FUNCAO TEXTO-DO-PARAMETRO [call=EXPR]     `limite: int = 10`; com call=, cada chamada ganha `limite=EXPR`
  *   insert FUNCAO start|end|before N|after N [vars a b] carga: instrucoes code spec (N conta as instrucoes do corpo, de 1)
  *   insert-py FUNCAO start|end|before N|after N         carga: Python como esta
- *   delete-function NOME */
+ *   delete-function NOME
+ *   merge                                               carga: um programa code spec inteiro; troca o que ja existe e acrescenta o que falta
+ * A carga pode chamar as funcoes e ler as variaveis de topo que o arquivo ja tem (cgx_inc_ext). */
 
 /* ---- tokens e linhas logicas ---- */
 enum { PT_END, PT_NAME, PT_NUM, PT_STR, PT_OP };
@@ -270,9 +272,9 @@ static size_t cgx_inc_hdr_colon(const char *t, size_t b0, size_t b1) {
 }
 static const char *cgx_inc_ty(const char *a, char *o, size_t cap) {         /* anotacao Python -> tipo code spec, ou NULL */
     char s[120]; size_t k = 0; for (const char *p = a; *p && k + 1 < sizeof s; p++) if (*p != ' ') s[k++] = *p; s[k] = 0;
-    if (!strcmp(s, "int") || !strcmp(s, "float") || !strcmp(s, "str") || !strcmp(s, "bool")) { snprintf(o, cap, "%s", s); return o; }
-    if (!strncmp(s, "list[", 5) || !strncmp(s, "List[", 5)) { char in[120]; snprintf(in, sizeof in, "%s", s + 5); char *e = strrchr(in, ']'); if (e) *e = 0; char b[100]; if (cgx_inc_ty(in, b, sizeof b)) { snprintf(o, cap, "list[%s]", b); return o; } return "list"; }
-    if (!strncmp(s, "dict[str,", 9) || !strncmp(s, "Dict[str,", 9)) { char in[120]; snprintf(in, sizeof in, "%s", s + 9); char *e = strrchr(in, ']'); if (e) *e = 0; char b[100]; if (cgx_inc_ty(in, b, sizeof b)) { snprintf(o, cap, "map[str,%s]", b); return o; } return "map"; }
+    if (!strcmp(s, "int") || !strcmp(s, "float") || !strcmp(s, "str") || !strcmp(s, "bool")) { snprintf(o, cap, "%.8s", s); return o; }
+    if (!strncmp(s, "list[", 5) || !strncmp(s, "List[", 5)) { char in[120]; snprintf(in, sizeof in, "%s", s + 5); char *e = strrchr(in, ']'); if (e) *e = 0; char b[100]; if (cgx_inc_ty(in, b, sizeof b)) { snprintf(o, cap, "list[%.90s]", b); return o; } return "list"; }
+    if (!strncmp(s, "dict[str,", 9) || !strncmp(s, "Dict[str,", 9)) { char in[120]; snprintf(in, sizeof in, "%s", s + 9); char *e = strrchr(in, ']'); if (e) *e = 0; char b[100]; if (cgx_inc_ty(in, b, sizeof b)) { snprintf(o, cap, "map[str,%.90s]", b); return o; } return "map"; }
     return NULL;
 }
 typedef struct { char name[64]; char ann[80]; char *def; int star; } CgxIncParam;
@@ -540,14 +542,14 @@ static int cgx_inc_range(const CgxInc *c, const CgxIncUir *u, const CgxNode *n, 
 }
 
 /* ---- edicoes: [a,b) -> texto, aplicadas de uma vez; o que esta fora das edicoes sai byte a byte igual ---- */
-typedef struct { size_t a, b; char *text; } CgxEdit;
+typedef struct { size_t a, b; char *text; int seq; } CgxEdit;            /* seq: insercoes no mesmo ponto saem na ordem em que entraram */
 typedef struct { CgxEdit *e; int n, cap; } CgxEdits;
 static void cgx_ed_add(CgxEdits *E, size_t a, size_t b, const char *text) {
     if (E->n == E->cap) { E->cap = E->cap ? E->cap * 2 : 16; E->e = (CgxEdit *)realloc(E->e, sizeof(CgxEdit) * (size_t)E->cap); }
-    E->e[E->n].a = a; E->e[E->n].b = b; E->e[E->n].text = strdup(text); E->n++;
+    E->e[E->n].a = a; E->e[E->n].b = b; E->e[E->n].text = strdup(text); E->e[E->n].seq = E->n; E->n++;
 }
 static void cgx_ed_free(CgxEdits *E) { for (int i = 0; i < E->n; i++) free(E->e[i].text); free(E->e); memset(E, 0, sizeof *E); }
-static int cgx_ed_cmp(const void *x, const void *y) { const CgxEdit *a = (const CgxEdit *)x, *b = (const CgxEdit *)y; if (a->a != b->a) return a->a < b->a ? -1 : 1; return a->b < b->b ? -1 : a->b > b->b; }
+static int cgx_ed_cmp(const void *x, const void *y) { const CgxEdit *a = (const CgxEdit *)x, *b = (const CgxEdit *)y; if (a->a != b->a) return a->a < b->a ? -1 : 1; return a->b != b->b ? (a->b < b->b ? -1 : 1) : a->seq - b->seq; }
 static int cgx_ed_apply(const char *t, size_t n, CgxEdits *E, CgxB *out, char *err, size_t ecap) {
     qsort(E->e, (size_t)E->n, sizeof(CgxEdit), cgx_ed_cmp);
     for (int i = 1; i < E->n; i++) if (E->e[i].a < E->e[i - 1].b || (E->e[i].a == E->e[i - 1].a && E->e[i].b == E->e[i - 1].b && E->e[i].a != E->e[i].b)) { snprintf(err, ecap, "two edits overlap at byte %zu", E->e[i].a); return 0; }
@@ -650,11 +652,23 @@ static int cgx_inc_eq_slice(const char *t, size_t a, size_t b, const char *txt, 
 }
 static void cgx_inc_crlf(CgxB *b) { /* \n -> \r\n */ CgxB o = {0}; for (size_t i = 0; i < b->n; i++) { if (b->p[i] == '\n') cgx_bs(&o, "\r\n"); else cgx_bn(&o, &b->p[i], 1); } free(b->p); *b = o; }
 
+/* definicoes novas no fim do modulo (antes de `if __name__ ...`, se for a ultima instrucao): o ponto de insercao, com o texto em ins */
+static size_t cgx_inc_place_end(const CgxInc *c, const char *code, CgxB *ins) {
+    const CgxPyNode *r = &c->nd[0]; const char *nl = c->crlf ? "\r\n" : "\n"; const int last = r->nch ? r->ch[r->nch - 1] : -1;
+    if (last < 0) { if (c->n && c->t[c->n - 1] != '\n') cgx_bs(ins, nl); cgx_bs(ins, code); cgx_bs(ins, nl); return c->n; }
+    const CgxPyNode *x = &c->nd[last];
+    if (!strcmp(x->kw, "if")) { const char *q = strstr(c->t + x->c0, "__name__"); if (q && q < c->t + x->hb1) {
+        const size_t at = cgx_inc_attach_start(c, last); int bl = 0; size_t p = at;      /* duas linhas vazias antes do texto novo, contando as que ja existem */
+        while (p > 0 && bl < 2) { const size_t ls = cgx_inc_ls(c->t, p - 1); size_t k = ls; while (k < p && isspace((unsigned char)c->t[k])) k++; if (k < p) break; bl++; p = ls; }
+        while (at && bl++ < 2) cgx_bs(ins, nl);
+        cgx_bs(ins, code); cgx_bs(ins, nl); cgx_bs(ins, nl); cgx_bs(ins, nl); return at; } }
+    cgx_bs(ins, nl); cgx_bs(ins, nl); cgx_bs(ins, nl); cgx_bs(ins, code); return cgx_inc_chain_end(c, last);
+}
 static int cgx_inc_op_add_function(const CgxInc *c, const CgxIncOp *op, CgxEdits *E, CgxIncRep *rp, char *err, size_t ecap) {
     CgxB code = {0}; int im; char ge[600];
     if (!cgx_inc_gen(op->payload, 88, 0, &code, &im, ge, sizeof ge)) { snprintf(err, ecap, "add-function: %s", ge); free(code.p); return 0; }
     cgx_inc_trim_nl(&code);
-    const CgxPyNode *r = &c->nd[0]; int anchor = -1, mode = 0;                                          /* 0 end, 1 after, 2 before */
+    int anchor = -1, mode = 0;                                          /* 0 end, 1 after, 2 before */
     char a1[40] = "", a2[300] = ""; sscanf(op->args, "%39s %299s", a1, a2);
     if (!strcmp(a1, "after") || !strcmp(a1, "before")) { anchor = cgx_inc_find(c, a2, ge, sizeof ge); if (anchor < 0) { snprintf(err, ecap, "add-function: %s", ge); free(code.p); return 0; } mode = a1[0] == 'a' ? 1 : 2; if (c->nd[anchor].parent != 0) { snprintf(err, ecap, "add-function: `%s` is not at the top level of the file (use add-method for class members)", a2); free(code.p); return 0; } }
     else if (a1[0] && strcmp(a1, "end")) { snprintf(err, ecap, "add-function: expected `after NAME`, `before NAME` or `end`, found `%s`", a1); free(code.p); return 0; }
@@ -662,16 +676,8 @@ static int cgx_inc_op_add_function(const CgxInc *c, const CgxIncOp *op, CgxEdits
     if (c->crlf) cgx_inc_crlf(&code);
     size_t at;
     if (mode == 2) { at = cgx_inc_attach_start(c, anchor); cgx_bs(&ins, code.p); cgx_bs(&ins, nl); cgx_bs(&ins, nl); cgx_bs(&ins, nl); }
-    else {
-        if (mode == 0) {
-            int last = r->nch ? r->ch[r->nch - 1] : -1;
-            if (last >= 0 && !strcmp(c->nd[last].kw, "if") && strstr(c->t + c->nd[last].c0, "__name__") && strstr(c->t + c->nd[last].c0, "__name__") < c->t + c->nd[last].hb1) { at = cgx_inc_attach_start(c, last); cgx_bs(&ins, code.p); cgx_bs(&ins, nl); cgx_bs(&ins, nl); cgx_bs(&ins, nl); goto done; }
-            anchor = last;
-        }
-        if (anchor < 0) { at = c->n; if (c->n && c->t[c->n - 1] != '\n') cgx_bs(&ins, nl); cgx_bs(&ins, code.p); cgx_bs(&ins, nl); }
-        else { at = cgx_inc_chain_end(c, anchor); cgx_bs(&ins, nl); cgx_bs(&ins, nl); cgx_bs(&ins, nl); cgx_bs(&ins, code.p); }
-    }
-done:
+    else if (mode == 0) at = cgx_inc_place_end(c, code.p, &ins);
+    else { at = cgx_inc_chain_end(c, anchor); cgx_bs(&ins, nl); cgx_bs(&ins, nl); cgx_bs(&ins, nl); cgx_bs(&ins, code.p); }
     cgx_ed_add(E, at, at, ins.p); cgx_inc_need_imports(c, im, E); rp->nedits++;
     snprintf(rp->msg + strlen(rp->msg), sizeof rp->msg - strlen(rp->msg), "added %d line(s)", 1 + (int)(code.n ? 0 : 0));
     free(code.p); free(ins.p); return 1;
@@ -1024,18 +1030,101 @@ static int cgx_inc_op_add_param(const CgxInc *c, const CgxIncOp *op, CgxEdits *E
     return 1;
 }
 
+/* o primeiro nome de uma instrucao `NOME = ...` ou `NOME: T = ...`; 0 se a instrucao nao e uma atribuicao simples */
+static int cgx_inc_assigned(const CgxInc *c, int idx, char *o, size_t cap) {
+    const CgxPyNode *x = &c->nd[idx]; size_t p = x->c0; CgxPyTok a, b;
+    if (x->kind != PK_STMT || x->hdr || !cgx_pt_next(c->t, x->hb1, &p, &a) || a.k != PT_NAME || !cgx_pt_next(c->t, x->hb1, &p, &b) || b.k != PT_OP) return 0;
+    if ((!cgx_pt_is(c->t, &b, "=") && !cgx_pt_is(c->t, &b, ":")) || a.b1 - a.b0 >= cap) return 0;
+    memcpy(o, c->t + a.b0, a.b1 - a.b0); o[a.b1 - a.b0] = 0; return 1;
+}
+/* os nomes do modulo viram nomes que a carga pode usar (cgx_ext_*): funcoes com o numero de argumentos, classes, variaveis de topo */
+static void cgx_inc_ext(const CgxInc *c) {
+    const CgxPyNode *r = &c->nd[0];
+    for (int i = 0; i < r->nch; i++) {
+        const int x = r->ch[i]; char nm[64];
+        if (c->nd[x].kind == PK_CLASS) cgx_ext_add(c->nd[x].name, 0, -1);
+        else if (c->nd[x].kind == PK_DEF) {
+            CgxIncParam ps[24]; int np = 0, lo = 0; size_t ob, cb; char *ret = NULL;
+            if (cgx_inc_params(c, x, ps, 24, &np, &ob, &cb, &ret)) { for (int k = 0; k < np; k++) if (!ps[k].def) lo++; cgx_ext_add(c->nd[x].name, lo, np); cgx_inc_params_free(ps, np); }
+            else cgx_ext_add(c->nd[x].name, 0, -1);
+            free(ret);
+        } else if (cgx_inc_assigned(c, x, nm, sizeof nm)) cgx_ext_add(nm, CGX_EXT_VAR, 0);
+    }
+}
+/* merge: a especificacao inteira dentro do arquivo. Definicao que ja existe com o mesmo texto nao muda; com outro texto, so ela e trocada; as novas vao
+ * para o fim do modulo; constantes novas, para antes da primeira definicao. Uma classe que perderia metodos e recusada (a carga descreve a classe toda) */
+static int cgx_inc_op_merge(const CgxInc *c, const CgxIncOp *op, CgxEdits *E, CgxIncRep *rp, char *err, size_t ecap) {
+    CgxB code = {0}, defs = {0}, top = {0}, tail = {0};      /* tail: instrucoes que chamam uma definicao da carga */
+    int im, ok = 0, same = 0; char ge[600]; CgxInc g; const char *nl = c->crlf ? "\r\n" : "\n"; const CgxPyNode *fr = &c->nd[0];
+    if (!cgx_inc_gen(op->payload, 88, 0, &code, &im, ge, sizeof ge)) { snprintf(err, ecap, "%s", ge); free(code.p); return 0; }
+    if (!cgx_inc_parse(&g, code.p ? code.p : "", code.n)) { snprintf(err, ecap, "internal: the generated code cannot be read back (line %d: %s)", g.errline, g.err); goto out; }
+    cgx_inc_need_imports(c, im, E);
+    for (int i = 0; i < g.nd[0].nch; i++) {
+        const int y = g.nd[0].ch[i]; const CgxPyNode *n = &g.nd[y]; if (n->clause) continue;
+        const size_t e = cgx_inc_chain_end(&g, y); CgxB t = {0}; cgx_bn(&t, g.t + n->b0, e - n->b0); cgx_inc_trim_nl(&t);
+        int at = -1, cnt = 0; char nm[64] = "", fnm[64]; const int assign = cgx_inc_assigned(&g, y, nm, sizeof nm);
+        for (int k = 0; k < fr->nch; k++) {
+            const int x = fr->ch[k]; const CgxPyNode *f = &c->nd[x];
+            const int hit = n->kind != PK_STMT ? f->kind != PK_STMT && !strcmp(f->name, n->name) : assign ? cgx_inc_assigned(c, x, fnm, sizeof fnm) && !strcmp(fnm, nm)
+                          : f->kind == PK_STMT && cgx_inc_eq_slice(c->t, f->b0, cgx_inc_chain_end(c, x), t.p, c->crlf);
+            if (hit) { if (at < 0) at = x; cnt++; }
+        }
+        const char *what = n->kind != PK_STMT ? n->name : nm;
+        if (cnt > 1 && what[0]) { snprintf(err, ecap, "`%s` is defined %d times in the file; change it with Edit", what, cnt); free(t.p); goto out2; }
+        if (at >= 0) {
+            const CgxPyNode *f = &c->nd[at]; const size_t fe = cgx_inc_chain_end(c, at);
+            if (f->kind != n->kind) { snprintf(err, ecap, "`%s` is a %s in the file and a %s in the spec", what, f->kind == PK_CLASS ? "class" : "function", n->kind == PK_CLASS ? "class" : "function"); free(t.p); goto out2; }
+            if (cgx_inc_eq_slice(c->t, f->b0, fe, t.p, c->crlf)) { same++; free(t.p); continue; }
+            if (f->kind == PK_CLASS) for (int m = 0; m < f->nch; m++) {
+                const CgxPyNode *mm = &c->nd[f->ch[m]]; int kept = mm->kind == PK_STMT;
+                for (int q = 0; q < n->nch && !kept; q++) { const CgxPyNode *z = &g.nd[n->ch[q]]; kept = z->kind != PK_STMT && !strcmp(z->name, mm->name); }
+                if (!kept) { snprintf(err, ecap, "class `%s` of the file has the method `%s`, which the spec does not have, and it would be lost. Change one method (symbol `%s.%s`), or say symbol `%s` to replace the whole class", f->name, mm->name, f->name, mm->name, f->name); free(t.p); goto out2; }
+            }
+            if (c->crlf) cgx_inc_crlf(&t);
+            cgx_ed_add(E, f->b0, fe, t.p); rp->nedits++;
+            snprintf(rp->msg + strlen(rp->msg), sizeof rp->msg - strlen(rp->msg), "%sreplaced %.60s (lines %d-%d)", rp->msg[0] ? "; " : "", what, f->line0, cgx_inc_lineno(c, fe ? fe - 1 : 0));
+        } else {
+            int late = 0;
+            if (n->kind == PK_STMT) { size_t p = n->c0; CgxPyTok k; while (cgx_pt_next(g.t, e, &p, &k)) if (k.k == PT_NAME) for (int q = 0; q < g.nd[0].nch; q++) { const CgxPyNode *z = &g.nd[g.nd[0].ch[q]]; if (z->kind != PK_STMT && cgx_pt_is(g.t, &k, z->name)) late = 1; } }
+            const size_t a0 = cgx_inc_attach_start(&g, y); CgxB full = {0}; cgx_bn(&full, g.t + a0, e - a0); cgx_inc_trim_nl(&full);
+            CgxB *dst = n->kind != PK_STMT ? &defs : late ? &tail : &top; if (dst->n) cgx_bs(dst, dst == &defs ? "\n\n\n" : "\n"); cgx_bs(dst, full.p); free(full.p); rp->nedits++;
+            snprintf(rp->msg + strlen(rp->msg), sizeof rp->msg - strlen(rp->msg), "%sadded %.60s", rp->msg[0] ? "; " : "", what[0] ? what : "a statement");
+        }
+        free(t.p);
+    }
+    if (top.n) {
+        int first = -1; for (int k = 0; k < fr->nch && first < 0; k++) if (c->nd[fr->ch[k]].kind != PK_STMT) first = fr->ch[k];
+        if (c->crlf) cgx_inc_crlf(&top);
+        CgxB ins = {0}; size_t at;
+        if (first >= 0) { at = cgx_inc_attach_start(c, first); cgx_bs(&ins, top.p); cgx_bs(&ins, nl); cgx_bs(&ins, nl); cgx_bs(&ins, nl); }
+        else if (fr->nch) { at = cgx_inc_chain_end(c, fr->ch[fr->nch - 1]); cgx_bs(&ins, nl); cgx_bs(&ins, top.p); }
+        else at = cgx_inc_place_end(c, top.p, &ins);
+        cgx_ed_add(E, at, at, ins.p); free(ins.p);
+    }
+    if (tail.n) { if (defs.n) cgx_bs(&defs, "\n\n\n"); cgx_bs(&defs, tail.p); }
+    if (defs.n) { if (c->crlf) cgx_inc_crlf(&defs); CgxB ins = {0}; const size_t at = cgx_inc_place_end(c, defs.p, &ins); cgx_ed_add(E, at, at, ins.p); free(ins.p); }
+    if (same) snprintf(rp->msg + strlen(rp->msg), sizeof rp->msg - strlen(rp->msg), "%s%d already as in the spec", rp->msg[0] ? "; " : "", same);
+    ok = 1;
+out2:
+    cgx_inc_free(&g);
+out:
+    free(code.p); free(defs.p); free(top.p); free(tail.p); return ok;
+}
+
 /* ---- aplicar a especificacao: cada operacao sobre o texto que a anterior deixou ---- */
 typedef struct { char *text; size_t n; CgxIncRep rep[64]; int nrep; int changed; char err[1000]; int failed_op; } CgxIncResult;
 static void cgx_inc_result_free(CgxIncResult *r) { free(r->text); memset(r, 0, sizeof *r); }
-static int cgx_inc_apply_spec(const char *src, size_t n, const char *spec, CgxIncResult *R) {
+static int cgx_inc_apply_ops(const char *src, size_t n, const char *spec, CgxIncResult *R) {
     memset(R, 0, sizeof *R); CgxIncSpec S; char e[900] = "";
     if (!cgx_inc_spec_parse(spec, &S, e, sizeof e)) { snprintf(R->err, sizeof R->err, "%s", e); return 0; }
     char *cur = (char *)malloc(n + 1); memcpy(cur, src, n); cur[n] = 0; size_t cn = n;
     for (int i = 0; i < S.n && i < 64; i++) {
         CgxInc c; const CgxIncOp *op = &S.op[i]; CgxEdits E = {0}; CgxIncRep *rp = &R->rep[R->nrep++]; memset(rp, 0, sizeof *rp);
         if (!cgx_inc_parse(&c, cur, cn)) { snprintf(R->err, sizeof R->err, "op %d (%s): the file is outside the supported subset (line %d: %s); nothing was changed", i + 1, op->cmd, c.errline, c.err); cgx_inc_free(&c); cgx_inc_spec_free(&S); free(cur); R->failed_op = i + 1; return 0; }
+        cgx_inc_ext(&c);
         int ok;
-        if (!strcmp(op->cmd, "add-function")) ok = cgx_inc_op_add_function(&c, op, &E, rp, e, sizeof e);
+        if (!strcmp(op->cmd, "merge")) ok = cgx_inc_op_merge(&c, op, &E, rp, e, sizeof e);
+        else if (!strcmp(op->cmd, "add-function")) ok = cgx_inc_op_add_function(&c, op, &E, rp, e, sizeof e);
         else if (!strcmp(op->cmd, "add-method")) ok = cgx_inc_op_add_method(&c, op, &E, rp, e, sizeof e);
         else if (!strcmp(op->cmd, "replace-function")) ok = cgx_inc_op_replace_function(&c, op, &E, rp, e, sizeof e);
         else if (!strcmp(op->cmd, "replace-body")) ok = cgx_inc_op_replace_body(&c, op, &E, rp, e, sizeof e);
@@ -1044,7 +1133,7 @@ static int cgx_inc_apply_spec(const char *src, size_t n, const char *spec, CgxIn
         else if (!strcmp(op->cmd, "insert")) ok = cgx_inc_op_insert(&c, op, 0, &E, rp, e, sizeof e);
         else if (!strcmp(op->cmd, "insert-py")) ok = cgx_inc_op_insert(&c, op, 1, &E, rp, e, sizeof e);
         else if (!strcmp(op->cmd, "delete-function")) ok = cgx_inc_op_delete(&c, op, &E, rp, e, sizeof e);
-        else { snprintf(e, sizeof e, "unknown command `%s` (expected add-function, add-method, replace-function, replace-body, rename, add-param, insert, insert-py, delete-function)", op->cmd); ok = 0; }
+        else { snprintf(e, sizeof e, "unknown command `%s` (expected merge, add-function, add-method, replace-function, replace-body, rename, add-param, insert, insert-py, delete-function)", op->cmd); ok = 0; }
         if (!ok) { snprintf(R->err, sizeof R->err, "spec line %d: %s; nothing was changed", op->line, e); cgx_ed_free(&E); cgx_inc_free(&c); cgx_inc_spec_free(&S); free(cur); R->failed_op = i + 1; return 0; }
         CgxB out = {0};
         if (E.n) {
@@ -1057,6 +1146,10 @@ static int cgx_inc_apply_spec(const char *src, size_t n, const char *spec, CgxIn
     }
     cgx_inc_spec_free(&S); R->text = cur; R->n = cn; R->changed = !(cn == n && !memcmp(cur, src, n));
     return 1;
+}
+
+static int cgx_inc_apply_spec(const char *src, size_t n, const char *spec, CgxIncResult *R) {
+    cgx_ext_clear(); const int ok = cgx_inc_apply_ops(src, n, spec, R); cgx_ext_clear(); return ok;
 }
 
 /* ---- da mudanca para acoes por simbolo (o que a gravacao pelo Edit por simbolo recebe) ---- */
@@ -1134,34 +1227,44 @@ static int cgx_inc_write_atomic(void *ctx, const char *path, const CgxIncActs *a
 }
 #ifdef CGX_INC_KATANA
 /* No katana: cada simbolo alterado passa por ct_edit_symbol (validacao estrutural, chamadores, LSP, desfazer). O que mudou fora dos simbolos
- * (imports, texto solto) e conferido depois: se o arquivo nao ficou igual ao esperado, grava o texto final pelo caminho atomico. */
+ * (imports, texto solto) e conferido depois: se o arquivo nao ficou igual ao esperado, grava o texto final (ct_f_save: atomico, com /undo). */
 static void cgx_inc_json_str(const char *s, CgxB *o) {
     cgx_bs(o, "\"");
     for (; *s; s++) { const unsigned char ch = (unsigned char)*s; if (ch == '"' || ch == '\\') { cgx_bn(o, "\\", 1); cgx_bn(o, s, 1); } else if (ch == '\n') cgx_bs(o, "\\n"); else if (ch == '\r') cgx_bs(o, "\\r"); else if (ch == '\t') cgx_bs(o, "\\t"); else if (ch < 32) cgx_bf(o, "\\u%04x", ch); else cgx_bn(o, s, 1); }
     cgx_bs(o, "\"");
 }
+/* ctx: CgxB que recebe os relatorios do Edit por simbolo (ou NULL). Falha no meio: o arquivo volta ao que era */
 static int cgx_inc_write_symedit(void *ctx, const char *path, const CgxIncActs *acts, const char *final_text, size_t fn, char *msg, size_t cap) {
-    (void)ctx; static char out[8192]; static const char *const W[] = {"replace", "after", "before", "delete"};
+    static char out[8192]; static const char *const W[] = {"replace", "after", "before", "delete"}; CgxB *rep = (CgxB *)ctx;
+    size_t on = 0, cn = 0; char em[600] = "", sm[900]; char *orig = ct_f_slurp(path, &on, em, sizeof em);
+    if (!orig) { snprintf(msg, cap, "%s", em); return 0; }
+    if (se_ext_syntax(path, final_text, fn, sm, sizeof sm) == 0 && se_ext_syntax(path, orig, on, em, sizeof em) != 0) { snprintf(msg, cap, "the file would no longer pass its syntax check: %s; nothing was changed", sm); free(orig); return 0; }
+    if (!acts->n) { char what[4400]; snprintf(what, sizeof what, "editar o arquivo %.4300s", path); if (!agent_act(what, "")) { snprintf(msg, cap, "the user denied this action"); free(orig); return 0; } }
     for (int i = 0; i < acts->n; i++) {
         CgxB js = {0}; cgx_bs(&js, "{\"file_path\":"); cgx_inc_json_str(path, &js); cgx_bs(&js, ",\"symbol\":"); cgx_inc_json_str(acts->a[i].symbol, &js);
         cgx_bf(&js, ",\"where\":\"%s\"", W[acts->a[i].kind]);
         if (acts->a[i].kind != CIA_DELETE) { cgx_bs(&js, ",\"new_string\":"); cgx_inc_json_str(acts->a[i].text, &js); }
         cgx_bs(&js, "}");
         out[0] = 0; ct_edit_symbol(js.p, js.p + js.n, out, sizeof out); free(js.p);
-        if (!strncmp(out, "error:", 6)) { snprintf(msg, cap, "%s (symbol %s)", out, acts->a[i].symbol); return 0; }
+        if (!strncmp(out, "error:", 6)) {
+            snprintf(msg, cap, "%.700s (symbol %.200s)", out + 6 + (out[6] == ' '), acts->a[i].symbol);
+            if (i) { char e2[600]; if (!ct_f_save(path, orig, on, e2, sizeof e2)) snprintf(msg + strlen(msg), cap - strlen(msg), "; the first %d change(s) stayed in the file, /undo restores it", i); }
+            free(orig); return 0;
+        }
+        if (rep) { if (rep->n) cgx_bs(rep, "\n"); cgx_bs(rep, out); }
     }
-    size_t cn = 0; char *cur = NULL; FILE *f = fopen(path, "rb");
-    if (f) { fseek(f, 0, SEEK_END); long l = ftell(f); fseek(f, 0, SEEK_SET); cur = (char *)malloc((size_t)l + 1); cn = fread(cur, 1, (size_t)l, f); fclose(f); }
-    const int same = cur && cn == fn && !memcmp(cur, final_text, fn); free(cur);
+    char *cur = ct_f_slurp(path, &cn, em, sizeof em);
+    const int same = cur && cn == fn && !memcmp(cur, final_text, fn); free(cur); free(orig);
     if (same) return 1;
-    return cgx_inc_write_atomic(ctx, path, acts, final_text, fn, msg, cap);
+    if (!ct_f_save(path, final_text, fn, em, sizeof em)) { snprintf(msg, cap, "%s", em); return 0; }      /* imports, constantes e espacos fora dos simbolos */
+    return 1;
 }
 #endif
 /* o ciclo todo: le o arquivo, aplica a especificacao, grava pelo escritor. dry != 0: so calcula. Devolve 1 se ok (inclusive "nada mudou"). */
 static int cgx_inc_apply_file(const char *path, const char *spec, CgxIncWriter w, void *wctx, int dry, CgxIncResult *R, CgxIncActs *A, char *msg, size_t cap) {
-    FILE *f = fopen(path, "rb"); if (!f) { snprintf(msg, cap, "cannot open %s", path); return 0; }
+    FILE *f = fopen(path, "rb"); if (!f) { snprintf(msg, cap, "cannot open %.2300s", path); return 0; }
     fseek(f, 0, SEEK_END); const long l = ftell(f); fseek(f, 0, SEEK_SET); char *src = (char *)malloc((size_t)l + 1); const size_t n = fread(src, 1, (size_t)l, f); fclose(f); src[n] = 0;
-    if (memchr(src, 0, n)) { free(src); snprintf(msg, cap, "%s is not a text file", path); return 0; }
+    if (memchr(src, 0, n)) { free(src); snprintf(msg, cap, "%.2300s is not a text file", path); return 0; }
     const int ok = cgx_inc_apply_spec(src, n, spec, R);
     if (!ok) { snprintf(msg, cap, "%s", R->err); free(src); return 0; }
     if (R->changed) {

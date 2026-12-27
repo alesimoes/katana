@@ -273,6 +273,24 @@ else: fail("UIR-H leitura", p.stdout[:400])
 u = subprocess.run([U, "inc", "uir", os.path.join(INC, INV)], capture_output=True, text=True).stdout
 if "fn price_with_tax(price, rate = 0.2)" in u and "raw python defines decorated" in u and "class Stock" in u: ok("UIR-H: o que se entende vira fn/class/const, o resto raw")
 else: fail("UIR-H kcode", u[:300])
+# ---------------- merge: um programa inteiro dentro do arquivo, e os nomes do arquivo na carga ----------------
+mk("mg.py", '"""doc"""\nimport os\n\nRATE = 3\n\n# keep me\ndef old(a, b=2):   # odd  spacing\n    return a+b\n\n\nclass Keep:\n    def a(self): return 1\n\n\nif __name__ == "__main__":\n    print(old(1))\n')
+MG = "merge\n  const LIMIT = 10\n  const START = twice(4)\n  fn old(a: int, b: int = 5) -> int\n    return a + b * RATE\n  fn twice(x: float) -> float\n    let k = Keep()\n    return sqrt(x) * 2 + old(1) + LIMIT\n"
+rc, out, err, src = run("mg.py", MG)
+t = out.decode()
+order = [t.find(x) for x in ("import math", "RATE = 3", "LIMIT = 10", "# keep me\ndef old(a: int, b: int = 5)", "class Keep:\n    def a(self): return 1", "def twice", "START = twice(4)", 'if __name__')]
+if rc == 0 and -1 not in order and order == sorted(order): ok("merge: troca a que existe, acrescenta as novas na ordem que roda")
+else: fail("merge", str(order) + err + t)
+mk("mg2.py", t)
+rc, out2, err, src = run("mg2.py", MG)
+if rc == 0 and out2.decode() in ("", t) and "no change" in err: ok("merge: a segunda vez nao muda nada")
+else: fail("merge idempotente", err + out2.decode())
+for name, spec, want in (("merge: classe que perderia metodo", "merge\n  class Keep\n    fn b() -> int\n      return 2\n", "would be lost"),
+                         ("carga: numero de argumentos de uma funcao do arquivo", "merge\n  fn z() -> int\n    return old(1, 2, 3)\n", "old"),
+                         ("carga: nome que nem o arquivo tem", "merge\n  fn z() -> int\n    return nope(1)\n", "nope")):
+    rc, o3, err, src = run("mg.py", spec)
+    if rc != 0 and want in err: ok(name + " e recusado")
+    else: fail(name, "rc=%d %s" % (rc, err))
 # ---------------- arquivo grande: so a funcao tocada muda e o tempo e baixo ----------------
 big = "".join("def f%d(a, b):\n    # work %d\n    t = a * %d + b\n    return t\n\n\n" % (i, i, i) for i in range(3000))
 mk("big.py", big)

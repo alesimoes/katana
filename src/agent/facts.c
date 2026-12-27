@@ -35,7 +35,7 @@ static void fc_file(const char *path, int edit) {
 static void facts_note(const char *name, const char *file, const char *cmd, const char *res) {
     const int err = strncmp(res, "error:", 6) == 0;
     if (file && *file && !err) {
-        if (!strcmp(name, "Write") || !strcmp(name, "Edit") || !strcmp(name, "NotebookEdit")) fc_file(file, 1);
+        if (!strcmp(name, "Write") || !strcmp(name, "Edit") || !strcmp(name, "NotebookEdit") || !strcmp(name, "CodeGen")) fc_file(file, 1);
         else if (!strcmp(name, "Read")) fc_file(file, 0);
     }
     if (strcmp(name, "Bash") != 0 || !cmd) return;

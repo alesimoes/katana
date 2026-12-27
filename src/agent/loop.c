@@ -611,7 +611,7 @@ static void ui_tool_mark(const char *name, const char *ap, const char *end) {
 #define RL_CAP 200
 static int rl_block(void) { if (g_max_turns > 0) return g_max_turns; const char *e = getenv("KATANA_ROUNDS"); const int v = e ? atoi(e) : 0; return v >= 3 ? (v > RL_CAP ? RL_CAP : v) : 40; }
 static int rl_writes(const char *name) {
-    return !strcmp(name, "Write") || !strcmp(name, "Edit") || !strcmp(name, "NotebookEdit");
+    return !strcmp(name, "Write") || !strcmp(name, "Edit") || !strcmp(name, "NotebookEdit") || !strcmp(name, "CodeGen");
 }
 
 static int ct_todo_autofinish(void);       /* src/tools/tasks.c */
