@@ -17,7 +17,7 @@
 #include "compute/phys_run.c"          /* ferramenta Physics e katana physics */
 
 static const CtTool MOD_PHYSICS_TOOLS[] = {
-    {"Physics", ct_physics, 1, CT_PHYSICS_DESC, CT_PHYSICS_PROPS, CT_PHYSICS_REQ, CTF_ANYARG, "input"},      /* ANYARG: os dados podem vir soltos, fora de input */
+    {"Physics", ct_physics, 1, CT_PHYSICS_DESC, CT_PHYSICS_PROPS, CT_PHYSICS_REQ, 0, "input", "*"},      /* os dados podem vir soltos, fora de input */
 };
 static const ModCmd MOD_PHYSICS_CMDS[] = {
     {"physics", physics_main, "  katana physics [list | selftest | <problema> ['<entrada em JSON>']]   contas de fisica, sem modelo\n"},

@@ -21,7 +21,7 @@ vectors of the standards.
 | `katana auth catalog` | validates the catalog (patterns compile, code files exist) |
 
 Secrets are passed by file path, never as an argument, and are not printed; the review scan covers long literals in the lines it shows.
-`KATANA_AUTH=0` turns both tools off. `KATANA_AUTH_DIR` points to another catalog. Linux only (the tools answer that on Windows).
+`KATANA_MODULES=-auth` turns both tools off. `KATANA_AUTH_DIR` points to another catalog. Linux only (the tools answer that on Windows).
 
 A place found by the scan is a place to read, not a bug, and no places does not mean safe.
 

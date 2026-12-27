@@ -41,7 +41,8 @@ and writes the list. The name has lower-case letters, digits and `_` only. The c
 #include "poker/equity.c"
 
 static const CtTool MOD_POKER_TOOLS[] = {
-    /* nome, funcao, so le (1 = roda no modo plano), descricao, propriedades, obrigatorios, marcas, textos longos */
+    /* nome, funcao, so le (1 = roda no modo plano), descricao, propriedades, obrigatorios, marcas, textos longos,
+       argumentos aceitos fora do esquema; os tres ultimos podem faltar */
     {"Poker", ct_poker, 1, CT_POKER_DESC, CT_POKER_PROPS, CT_POKER_REQ, CTF_PURE, "history"},
 };
 static const ModCmd MOD_POKER_CMDS[] = {
@@ -66,7 +67,7 @@ static const Module MOD_poker = {
 | `tools` | tools for the model, same type as the core table: `void fn(const char *js, const char *end, char *out, size_t cap)`, arguments read with `ct_str`, `ct_int`, ...; an error starts with `error:` |
 | `cmds` | `katana <cmd>`: `int fn(int argc, char **argv)`; `help` goes into the general help, `NULL` hides it |
 | `routes` | server paths (`/v1/<name>` and everything under it): fill `r->out` with JSON; set `r->status` when it is not 200 |
-| `skills` | built-in skills: a function that returns a fresh copy of the `SKILL.md` text |
+| `skills` | built-in skills: the `SKILL.md` text, or a function that returns a fresh copy of it |
 | `data` | folders and files it reads or writes, as text for `module show` |
 | `prompt` | adds `- ...` lines to the rules of the system prompt; every byte costs context in every conversation |
 | `request` | a new user request: adds facts to its context block |
@@ -75,13 +76,16 @@ static const Module MOD_poker = {
 | `close` | the module was turned off: free all memory, stop its processes and threads |
 
 Tool flags: `CTF_PURE` (same arguments, same answer: a repeated call is not run again), `CTF_STEP` (the result is a step of the
-work, not just a fact), `CTF_WRITE` (writes code, so a check is expected next), `CTF_ANYARG` (accepts arguments that are not in
-the schema). The last field names the arguments that hold long text; add `!` for very long ones (`"code!"`).
+work, not just a fact), `CTF_WRITE` (writes code, so a check is expected next). The next field names the arguments that hold long
+text (`"history"`; add `!` for very long ones, `"code!"`), and the last one the arguments accepted besides the schema (`"a,b"`, or
+`"*"` when the tool checks them itself).
 
 Rules:
 
 1. The core never calls a module function. If the core needs to tell modules something new, add a field to `Module` and a
    `mod_*` function to the registry. A module calls another one only if it is in `needs`.
+   One exception: image input (`vision`) has its decoders and encoder in the core, because documents, `render` and `game` use them, and
+   the core asks `mod_on("vision")` before it accepts an image.
 2. Allocate on first use, never at program start. Large tables that are filled at run time are `malloc`ed, not `static`
    arrays, so that `close` can give them back. `close` runs when no call of the module is in progress, may run when nothing was
    allocated, and must leave the module ready to be used again. It must not call `mod_*` functions.

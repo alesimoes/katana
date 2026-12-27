@@ -2,6 +2,7 @@
 
 Models with a vision projector (Qwen3.6 with `mmproj-*.gguf` next to the model file) can look at images. Without a projector
 every image request gets a plain message saying the model has no vision loaded; nothing crashes.
+Image input is the module `vision` (`docs/modules.md`): while it is off, images are refused and nothing of them stays in memory.
 
 ## Showing an image in any message
 

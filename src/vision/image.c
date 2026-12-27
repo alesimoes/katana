@@ -25,6 +25,9 @@ static struct {
     int32_t *nxt, *st; int ctx;              /* por posicao do cache: proxima posicao de texto e inicio da imagem */
     double t_enc; long n_enc, tok_enc;
 } g_vis;
+/* ha projetor para este modelo e o modulo vision esta ligado (sem o modulo, imagem nenhuma entra) */
+static int vis_ready(void) { return g_vis.on && mod_on("vision"); }
+#define VIS_OFF (g_vis.on ? "image input is turned off (the user turns it on with /module on vision)" : "this model has no vision loaded (no projector file next to it)")
 static void vis_lock(void) { while (__sync_lock_test_and_set(&g_vis.lock, 1)) CPU_RELAX(); }
 static void vis_unlock(void) { __sync_lock_release(&g_vis.lock); }
 
@@ -97,7 +100,7 @@ static void vis_store_put(const char *hex, const uint8_t *f, size_t n) {
 
 /* registra a imagem (decodifica, reduz ao orcamento); devolve o lugar ou -1 com a mensagem em err */
 static int vis_add(const uint8_t *f, size_t n, char *err, size_t cap) {
-    if (!g_vis.on) { im_fail(err, cap, "this model has no vision loaded"); return -1; }
+    if (!vis_ready()) { im_fail(err, cap, VIS_OFF); return -1; }
     char hx[65];
     if (n < 16 || n > IM_MAX_FILE) { im_fail(err, cap, n < 16 ? "the image is empty" : "image file is too large (limit 64 MB)"); return -1; }
     sha_hex(f, n, hx);
@@ -205,7 +208,7 @@ static int vis_by_mark(const char *s) {
 }
 static int vis_encode_mark(const char *s, int n, Ids *out) {
     if (!vis_parse(s, (size_t)n)) return 0;
-    const int k = vis_by_mark(s);
+    const int k = vis_ready() ? vis_by_mark(s) : -1;
     if (k < 0) return VIS_MARK_N;            /* imagem que nao existe mais (sessao retomada): a marca some, a linha "[image CAMINHO ...]" antes dela fica como aviso */
     ids_push(out, g_vis.start);
     for (int i = 0; i < g_vis.v[k].nt; i++) ids_push(out, VIS_BASE | k << 16 | i);
@@ -221,7 +224,7 @@ static int vis_tok(int id, int *idx) {
 /* peso em bytes das imagens de um trecho, na moeda da compactacao (4 bytes por token) */
 static size_t vis_weight(const char *a, const char *e) {
     size_t w = 0;
-    if (!g_vis.on) return 0;
+    if (!vis_ready()) return 0;
     for (const char *p = a; p && p < e && (p = strstr(p, VIS_TAG)) && p < e; p++)
         if (vis_parse(p, strlen(p))) { const int k = vis_by_mark(p); if (k >= 0) w += (size_t)g_vis.v[k].nt * 4; }
     return w;
@@ -393,8 +396,8 @@ static int vis_cli_images(void) {
         q = strchr(p, '\n');
         if (q) *q++ = 0;
         char err[700] = "";
-        const int k = g_vis.on ? vis_add_file(p, err, sizeof err) : -1;
-        if (k < 0) { fprintf(stderr, "katana: --image %s: %s\n", p, g_vis.on ? err : "this model has no vision (no projector file next to it)"); ok = 0; continue; }
+        const int k = vis_ready() ? vis_add_file(p, err, sizeof err) : -1;
+        if (k < 0) { fprintf(stderr, "katana: --image %s: %s\n", p, vis_ready() ? err : VIS_OFF); ok = 0; continue; }
         char mk[80]; vis_mark(k, mk, sizeof mk);
         buf_str(&g_vis.next, mk);
         fprintf(stderr, "[image %s: %dx%d, %d tokens]\n", p, g_vis.v[k].ow, g_vis.v[k].oh, g_vis.v[k].nt);
@@ -426,7 +429,7 @@ static int vis_user_images(char *line, size_t cap) {
         if (*a == '~' && (a + 1 == e || a[1] == '/') && hm) snprintf(path, sizeof path, "%s%.*s", hm, (int)(e - a - 1), a + 1);
         else snprintf(path, sizeof path, "%.*s", (int)(e - a), a);
         int k = -1;
-        if (!g_vis.on) snprintf(err, sizeof err, "this model has no vision loaded (no projector file next to it)");
+        if (!vis_ready()) snprintf(err, sizeof err, "%s", VIS_OFF);
         else k = vis_add_file(path, err, sizeof err);
         if (k < 0) {
             snprintf(note, sizeof note, "[image %.600s not attached: %.300s]", path, err);
@@ -456,4 +459,14 @@ static void vis_take(char *line, size_t cap) {
     const size_t l = strlen(line);
     if (g_vis.next.n + 1 + l + 1 < cap) { memmove(line + g_vis.next.n, line, l + 1); memcpy(line, g_vis.next.p, g_vis.next.n); }
     buf_clear(&g_vis.next);
+}
+/* modulo desligado: pixels, vetores e projetor saem da memoria. A tabela esvazia; um id antigo que ainda esteja no cache vira vetor nulo
+   (vis_row) ate a conversa ser recalculada, e uma imagem de uma sessao gravada volta do armazenamento quando o modulo for ligado */
+static void vis_close(void) {
+    vis_lock();
+    for (int i = 0; i < g_vis.n; i++) { free(g_vis.v[i].px.rgb); vt_free(g_vis.v[i].emb); }
+    free(g_vis.v); g_vis.v = NULL; g_vis.n = g_vis.npend = 0;
+    if (g_vis.vit) { vit_free(g_vis.vit); g_vis.vit = NULL; }
+    if (g_vis.next.p) buf_clear(&g_vis.next);
+    vis_unlock();
 }

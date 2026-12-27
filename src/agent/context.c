@@ -722,7 +722,7 @@ static int agent_compact(Model *m, AHist *h, const char *sys, const char *pendin
         }
         ah_clear(&keep); free(keep.v);
     }
-    rd_forget_all(); lg_reset();
+    rd_forget_all(); mod_reset(MODR_CONTEXT);
     g_rd_epoch++;       /* o que o modelo tinha lido pode ter saido: a proxima leitura do arquivo vai inteira */
     if (n + 64 >= c->ctx) { free(r.p); return -1; }
     Ids ids = {0};

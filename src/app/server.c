@@ -939,7 +939,9 @@ static void srv_conn(Model *m, sock_t s, uint32_t ip) {
     if (strcmp(path, "/v1/chat/completions") == 0) {
         if (strcmp(method, "POST") != 0) { oa_error(s, 405, "use POST", "invalid_request_error"); free(head); return; }
         char *body = srv_body(s, head, hn, hend);
+        const int vi = mod_index("vision"), vh = mod_enter(vi);      /* desligar a visao no meio de uma resposta espera ela acabar */
         if (body) oa_chat(m, s, body);
+        if (vh) mod_leave(vi);
         free(body); free(head);
         return;
     }
@@ -954,7 +956,9 @@ static void srv_conn(Model *m, sock_t s, uint32_t ip) {
     if (strcmp(path, "/api/chat") == 0) {
         if (strcmp(method, "POST") != 0) { http_error(s, 405, "use POST"); free(head); return; }
         char *body = srv_body(s, head, hn, hend);
+        const int vi = mod_index("vision"), vh = mod_enter(vi);
         if (body) { srv_lock(); srv_chat(m, s, body); srv_unlock(); }
+        if (vh) mod_leave(vi);
         free(body); free(head);
         return;
     }

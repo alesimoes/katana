@@ -10,13 +10,13 @@
 /* uma ferramenta do agente; a tabela do nucleo (src/tools/table.c) e a dos modulos usam o mesmo tipo */
 enum { CTF_STEP = 1,      /* o resultado e um passo do trabalho (padrao: neutra, cabe em qualquer fluxo) */
        CTF_WRITE = 2,     /* grava codigo: abre o passo de verificar */
-       CTF_PURE = 4,      /* mesmos argumentos, mesma resposta: a chamada repetida nao roda de novo */
-       CTF_ANYARG = 8 };  /* aceita argumentos fora do esquema (a propria ferramenta confere) */
+       CTF_PURE = 4 };    /* mesmos argumentos, mesma resposta: a chamada repetida nao roda de novo */
 typedef struct {
     const char *name; void (*fn)(const char *js, const char *end, char *out, size_t cap); int readonly;      /* readonly: pode rodar no modo plano */
     const char *desc, *props, *req;
     int flags;              /* CTF_* */
     const char *text;       /* argumentos de texto longo, "nome,nome"; "nome!" = muito longo (codigo, dados) */
+    const char *also;       /* argumentos que ela aceita alem do esquema: "a,b", ou "*" (qualquer um: ela mesma confere) */
 } CtTool;
 
 /* comando de linha: `katana <name> ...`; argv[0] e o primeiro argumento depois do nome. help: linhas para o uso geral (NULL = nao aparece) */
@@ -27,8 +27,8 @@ typedef struct { const char *name; int (*fn)(int argc, char **argv); const char 
 typedef struct { const char *method, *path, *query, *body; size_t nbody; int status; const char *type; Buf out; } ModReq;
 typedef struct { const char *path; void (*fn)(ModReq *r); } ModRoute;
 
-/* skill embutida: text devolve o SKILL.md numa copia nova (free de quem chama) */
-typedef struct { const char *name; char *(*text)(void); } ModSkill;
+/* skill embutida: o SKILL.md em md, ou text devolve uma copia nova dele (free de quem chama) */
+typedef struct { const char *name, *md; char *(*text)(void); } ModSkill;
 
 typedef struct {
     const char *name;                 /* igual ao do arquivo: letras minusculas, numeros e _ */
@@ -201,11 +201,21 @@ static int mod_tool_text(const char *tool, const char *arg) {
     return 0;
 }
 
+/* 1 = a ferramenta aceita o argumento k (kl letras) mesmo fora do esquema */
+static int mod_tool_also(const CtTool *t, const char *k, size_t kl) {
+    char w[64];
+    for (const char *p = t->also; (p = mod_word(p, w, sizeof w)); ) if (!strcmp(w, "*") || (strlen(w) == kl && !strncmp(w, k, kl))) return 1;
+    return 0;
+}
+
 /* ---- skills embutidas: k-esima dos modulos ligados ---- */
 static const ModSkill *mod_skill_at(int k) {
     for (int i = mod_next(0); i >= 0; i = mod_next(i + 1)) { if (k < mod_at(i)->nskills) return &mod_at(i)->skills[k]; k -= mod_at(i)->nskills; }
     return NULL;
 }
+
+static const ModSkill *mod_skill(const char *name) { const ModSkill *s; for (int k = 0; (s = mod_skill_at(k)); k++) if (!strcmp(s->name, name)) return s; return NULL; }
+static char *mod_skill_text(const ModSkill *s) { return s->md ? strdup(s->md) : s->text(); }      /* copia nova; NULL se esta compilacao nao tem o texto */
 
 /* ---- comandos de linha ---- */
 static int mod_cmd_owner(const char *name, const ModCmd **c) {

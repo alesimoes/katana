@@ -483,8 +483,8 @@ static int bk_count(const char *key) {
 static int bk_limit(const char *key) { return !strncmp(key, "the failing command ", 20) ? 12 : 8; }
 /* ferramenta que so le ou pergunta: nao muda arquivos nem o estado do projeto */
 static int loop_plan_readonly(const char *name) {
-    static const char *const ro[] = {"Read", "Grep", "Find", "Symbols", "LSP", "ToolSearch", "WebSearch", "WebFetch", "CronList", "ListAgents", "Hardware",
-        "ListMcpResourcesTool", "ReadMcpResourceTool", "WaitForMcpServers", "AskUserQuestion", "Calc", "AdvancedMath", NULL};
+    static const char *const ro[] = {"Read", "Grep", "Find", "Symbols", "LSP", "ToolSearch", "WebSearch", "WebFetch", "CronList", "ListAgents",
+        "ListMcpResourcesTool", "ReadMcpResourceTool", "WaitForMcpServers", "AskUserQuestion", NULL};
     for (int i = 0; ro[i]; i++) if (!strcmp(name, ro[i])) return 1;
     int ow; const CtTool *t = mod_tool(name, &ow);
     return t && t->readonly;
@@ -526,7 +526,7 @@ static void rr_reset(void) { rr_n = 0; rr_total = 0; fg_reset(); rc_reset(); kn_
 static void uioe_loop_state(UioeLoopState *o) { o->rr_n = rr_n; o->rr_total = rr_total; o->rp_n = rp_n; o->rp_fail = rp_fail; o->rp_refused = rp_refused; o->rp_stuck = rp_stuck; o->bk_n = bk_n; }      /* uioe/state.c: so leitura */
 static int rr_covered(const char *name) {
     if (!strcmp(name, "Read") || !strcmp(name, "Grep") || !strcmp(name, "Find") || !strcmp(name, "Symbols") ||
-        !strcmp(name, "WebSearch") || !strcmp(name, "WebFetch") || !strcmp(name, "Agent") || !strcmp(name, "AdvancedMath")) return 1;      /* a mesma busca na web foi repetida 12 vezes numa sessao: agora tambem recebe a nota e o corte */
+        !strcmp(name, "WebSearch") || !strcmp(name, "WebFetch") || !strcmp(name, "Agent")) return 1;      /* a mesma busca na web foi repetida 12 vezes numa sessao: agora tambem recebe a nota e o corte */
     { int ow; const CtTool *t = mod_tool(name, &ow); if (t) return (t->flags & CTF_PURE) != 0; }
     return strstr(name, "__") ? mcpx_plan_ok(name) : 0;
 }
@@ -613,7 +613,9 @@ static void ui_tool_mark(const char *name, const char *ap, const char *end) {
 #define RL_CAP 200
 static int rl_block(void) { if (g_max_turns > 0) return g_max_turns; const char *e = getenv("KATANA_ROUNDS"); const int v = e ? atoi(e) : 0; return v >= 3 ? (v > RL_CAP ? RL_CAP : v) : 40; }
 static int rl_writes(const char *name) {
-    return !strcmp(name, "Write") || !strcmp(name, "Edit") || !strcmp(name, "NotebookEdit") || !strcmp(name, "CodeGen");
+    if (!strcmp(name, "Write") || !strcmp(name, "Edit") || !strcmp(name, "NotebookEdit")) return 1;
+    int ow; const CtTool *t = mod_tool(name, &ow);
+    return t && t->flags & CTF_WRITE;
 }
 
 static int ct_todo_autofinish(void);       /* src/tools/tasks.c */
@@ -872,7 +874,7 @@ static int agent(Model *m, int max_tokens, float temp) {
             flow_request(ureq);
             if (rz_block(rq_rz, sizeof rq_rz)) rq.resume = rq_rz;
             if (img_unseen(rq_img, sizeof rq_img)) rq.images = rq_img;
-            static char rq_lang[1400]; if (lg_request(ureq, rq_lang, sizeof rq_lang)) rq.lang = rq_lang;      /* pedido de codigo: notas da linguagem, uma vez por conversa */
+            static char rq_mods[4000]; if (mod_request(ureq, rq_mods, sizeof rq_mods)) rq.facts = rq_mods;      /* o que os modulos sabem sobre o pedido (languages: notas da linguagem, uma vez por conversa) */
         }
         if (ublk) uioe_commit(usess);      /* o que o bloco mostrou conta como mostrado para o Find e o Read (o rr_reset acima apagou o estado anterior) */
         {   int td = 0; const int tn = todo_count(&td); if (tn > td && !first) rq.todo_open = tn - td; }      /* a lista de um pedido anterior ainda tem passos em aberto */
