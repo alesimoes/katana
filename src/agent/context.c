@@ -51,12 +51,14 @@ static int ah_count(const Model *m, const char *t) {
 static int ah_shrink_tool_g4(AMsg *mg) {
     const char *K = "<|tool_response>response:", *E = "<tool_response|>";
     if (mg->role != 't' || !strstr(mg->s, K) || strstr(mg->s, "[resultado de ")) return 0;
+    { int ch = 0; for (const char *q = strstr(mg->s, K); q; q = strstr(q + 1, K)) ch += strncmp(q + strlen(K), "Render{", 7) != 0; if (!ch) return 0; }
     Buf o = {0};
     for (const char *q = strstr(mg->s, K); q; q = strstr(q, K)) {
         const char *nm = q + strlen(K);
         size_t nl = strcspn(nm, "{\n");
         const char *e = strstr(nm, E);
         const size_t nb = e ? (size_t)(e - q) : strlen(q);
+        if (!strncmp(nm, "Render{", 7)) { buf_add(&o, q, nb + (e ? strlen(E) : 0)); q = e ? e + strlen(E) : q + strlen(q); continue; }
         char t[320];
         snprintf(t, sizeof t, "<|tool_response>response:%.*s{value:" G4Q "[resultado de %.*s omitido para economizar contexto: %zu bytes]" G4Q "}<tool_response|>",
                  (int)(nl < 100 ? nl : 100), nm, (int)(nl < 100 ? nl : 100), nm, nb);
@@ -127,7 +129,10 @@ static int ah_shrink_tool(AMsg *mg) {
     if (mg->role == 't') ru_clear();      /* resultados encolhidos: nenhuma chamada repetida reaproveita o que saiu (reuse.c) */
     if (g_ah_g4) return ah_shrink_tool_g4(mg);
     const char *K = "<tool_response>\n[resultado da ferramenta ";
-    if (mg->role != 't' || !strstr(mg->s, K)) return 0;
+    if (mg->role != 't') return 0;
+    int ch = 0;
+    for (const char *q = strstr(mg->s, K); q; q = strstr(q + 1, K)) ch += strncmp(q + strlen(K), "Render,", 7) != 0;
+    if (!ch) return 0;      /* nada a tirar (o resultado da Render fica: diz qual imagem o pedido seguinte muda) */
     rd_forget_all();      /* resultados omitidos: nada do que o Read entregou vale mais */
     Buf o = {0};
     for (const char *q = strstr(mg->s, K); q; q = strstr(q, K)) {
@@ -135,6 +140,7 @@ static int ah_shrink_tool(AMsg *mg) {
         size_t nl = strcspn(nm, ",\n");
         const char *e = strstr(nm, "</tool_response>");
         const size_t nb = e ? (size_t)(e - q) : strlen(q);
+        if (!strncmp(nm, "Render,", 7)) { if (o.n) buf_str(&o, "\n"); buf_add(&o, q, nb + (e ? 16 : 0)); q = e ? e + 16 : q + strlen(q); continue; }
         char t[256];
         snprintf(t, sizeof t, "%s<tool_response>\n[resultado de %.*s omitido para economizar contexto: %zu bytes]\n</tool_response>", o.n ? "\n" : "", (int)(nl < 100 ? nl : 100), nm, nb);
         buf_str(&o, t);
@@ -330,6 +336,7 @@ static int ah_mask_at(AHist *h, int from, size_t budget, int keep_from, int firs
     for (int pass = 0; pass < passes && total > budget; pass++)
         for (int i = 0; i < nr && total > budget; i++) {
             const size_t n = R[i].e - R[i].a + R[i].img;
+            if (!strcmp(R[i].name, "Render")) continue;      /* pequeno, e e o que diz qual imagem o pedido seguinte muda */
             if (R[i].drop || n < AH_SMALL || R[i].msg < first || R[i].round > rounds - AH_KEEP_ROUNDS) continue;
             const int old = R[i].whole && R[i].key[0] && !R[i].newest;
             if (pass < 3 && keep_from > 0 && R[i].msg >= keep_from) continue;

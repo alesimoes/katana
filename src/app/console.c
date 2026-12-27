@@ -111,6 +111,7 @@ static void con_help_text(FILE *f) {
         "  /init             (agent) writes a first KATANA.md for this project, then the model improves it\n"
         "  /skill new <name> (agent) creates a skill; also /skill list|show|remove|check and /<skill> <arguments>\n"
         "  /mcp              (agent) MCP servers: status, /mcp reconnect <name>, /mcp card <name>, /<server>:<prompt>\n"
+        "  /image <file>     (agent) adds a picture made elsewhere to this conversation, so the next request can change it\n"
         "  /session <file>   (agent) saves this conversation to a session file from now on\n"
         "  /resume <file>    (agent) loads a saved session file (katana -c / -r pick one by folder)\n"
         "  /teacher [on|off|status|cli|api|<model>]   (agent) a larger model answers in place of the local one\n"

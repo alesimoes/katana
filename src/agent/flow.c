@@ -32,7 +32,7 @@ static const FlowSt FL_ST_IMAGE[] = {
     {"show",    "the image is on screen from the Render result. Answer now: give the path and ask if it is approved. Call no tool", ""},
     {"deliver", "the image file $P was made outside Render, so the user has not seen it: hand it over with SendUserFile(files=[\"$P\"]), then ask if it is approved", "SendUserFile|ToolSearch"},
     {"wait",    "the image command still runs as background task $T: Read its output file until it ends. Start nothing else", "Read|Monitor"},
-    {"final",   "approved: call Render with engine flux and the same subject written as English prose", "Render"},
+    {"final",   "approved: call Render with from=\"last\", engine flux and the same subject written as English prose", "Render"},
     {"failed",  "Render failed. Tell the user the error in one sentence and stop. Do not try Bash, the katana command line or the web for images", ""},
 };
 static const FlowTr FL_TR_IMAGE[] = {

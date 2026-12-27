@@ -159,6 +159,8 @@ QString montarContexto(const QList<Msg> &ms)
             b += "Voce: " + umaLinha(m.texto) + "\n";
         else if (m.papel == "assistant")
             b += "Assistente: " + umaLinha(m.texto) + "\n";
+        else if (m.papel == "image" && !m.texto.isEmpty())
+            b += "Imagem gerada: " + m.texto + "\n";
     }
     if (b.isEmpty())
         return {};

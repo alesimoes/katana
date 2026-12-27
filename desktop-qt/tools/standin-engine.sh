@@ -122,6 +122,7 @@ while IFS= read -r line; do
         *) printf 'other' > "${HOME:-/tmp}/.standin-input";;
         esac
         printf '\001READY\n';;
+    "/image -q "*) echo "${line#/image -q }" >> "${HOME:-/tmp}/.standin-image-cmds";;      # imagem feita pelo aplicativo: sem READY
     /session*|/cd*) ;;                                   # comandos silenciosos: sem READY
     /*) printf '\001READY\n';;
     *"@image("*)

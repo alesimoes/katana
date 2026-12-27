@@ -443,6 +443,7 @@ private:
     QString m_pendingCtx;  // resumo da conversa antiga, vai junto da proxima mensagem
     // retomada pelo motor: o agente grava a sessao em <sessoes>/<id>.ksess (/sessao) e a retoma (/retomar)
     QString m_bound;        // arquivo .ksess em que o agente grava agora
+    QStringList m_toldImgs; // imagens desta conversa que o processo atual do agente ja conhece (/image)
     QString m_resumeWant;   // retomada a pedir quando o agente ficar pronto
     QString m_resumeCtx;    // resumo textual de reserva, se a retomada falhar
     bool m_resuming = false, m_resumed = false;
