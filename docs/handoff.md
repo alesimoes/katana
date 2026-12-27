@@ -6,6 +6,12 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 
 
 
+## Update (2026-12-27, collision, movement and gaits in `src/body/motion_*.c`)
+
+- Broad and narrow phase, continuous sweep, capsule controller, surface materials, foot IK, and gaits for human, dog, cat, horse and bird. It enters the studio as the kinds `human_rig`, `dog_rig`, `cat_rig`, `horse_rig`, `bird_rig` (`ST_MAKER_BODY`): one GLB with skeleton, plain body and clips. `docs/body/engines.md` compares Unreal, Godot and ours, and lists the limits.
+- Checked: `sh tools/motiontest/build.sh` (147,607 comparisons, 0 failures) and `tools/motiontest/godot_check.gd` in Godot 4.7.2. Not checked: Unreal, the studio spine (not merged here), a real body from the anatomy module.
+- Open: the game player is JavaScript and does not use the C collision, controller or foot code.
+
 ## Update (2026-12-27, advanced mathematics in the binary: `AdvancedMath`)
 
 `src/math/` (own module, `x*` prefixes, no dependency on the rest of katana) and the tool `src/tools/advancedmath.c`: 72 operations over number
