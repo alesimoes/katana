@@ -271,7 +271,8 @@ static void x_plan(const char *const *items, int n) {
     {   /* plano so em trabalho longo: um plano de ate 3 passos e dispensado na maior parte das vezes. Se o pedido passar de 2 chamadas
            de trabalho sem plano o motor cobraria (nota plan first) e a conversa e descartada: sobra sem plano so o que e curto de fato.
            As familias que ensinam o proprio plano ficam sempre com ele */
-        static const char *const keep[] = {"x-plan", "x-planrun", "x-replan", "x-katananotes", "x-stuck"};
+        static const char *const keep[] = {"x-plan", "x-planrun", "x-replan", "x-katananotes", "x-stuck",
+                                          "x-math", "x-crypto", "x-algo"};      /* x-math/crypto/algo: so planejam com 3 chamadas ou mais */
         int k = 0; for (size_t i = 0; i < sizeof keep / sizeof keep[0]; i++) k |= !strcmp(g_x.fam, keep[i]);
         for (int i = 0; i < n; i++) k |= strstr(items[i], "=>") != NULL;
         g_x.keepdone = k;
