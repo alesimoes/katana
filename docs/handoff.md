@@ -6,6 +6,12 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 
 
 
+## Update (2026-12-27, game studio: materials and textures)
+
+`src/studio/mat/` (prefix `mtl_`, entry `ST_MAKER_MAT`): 37 procedural PBR materials written as texture graphs, a graph language the model can write, normal,
+traced occlusion and roughness from the relief, pictures made seamless, atlas, and materials put into a GLB (its own shapes or an existing model). Details and
+limits: `docs/studio/materials.md`. Checked with `tools/mattest` only. Not run: the studio spine calling it, a language model writing a graph, a real picture from the image model.
+
 ## Update (2026-12-27, advanced mathematics in the binary: `AdvancedMath`)
 
 `src/math/` (own module, `x*` prefixes, no dependency on the rest of katana) and the tool `src/tools/advancedmath.c`: 72 operations over number

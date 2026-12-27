@@ -34,3 +34,5 @@ katana-cuda
 desktop-qt/packaging/tools/*.AppImage
 tmp-pqc/
 tools/mathtest/mathtest
+tools/mattest/mattest
+tools/mattest/out/
