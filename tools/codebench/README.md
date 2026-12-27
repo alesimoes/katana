@@ -3,7 +3,7 @@
 A small local coding benchmark for the katana agent. It exists to answer one question with numbers: does a change
 (a model, a prompt, a sampling preset, an adapter) make the agent solve more real coding tasks?
 
-- 132 tasks in `tasks/`: the 21 code tasks below, 5 terminal tasks (`term-*`), 4 web tasks (`web-*`), 9 news tasks (`news-*`),
+- 146 tasks in `tasks/`: 14 language tasks (`lang-*`), the 21 code tasks below, 5 terminal tasks (`term-*`), 4 web tasks (`web-*`), 9 news tasks (`news-*`),
   12 code-writing tasks (`write-*`, `prereq-*`, `extend-*`), 12 convention tasks (`conv-*`), 4 question tasks (`qa-*`),
   12 history tasks (`hist-*`), 10 live research tasks (`research-*`), 10 larger code tasks (`c-*`, `py-*`) and
   33 forged tasks (`<family>.mNN`, `<family>.s01`), described in the sections below.
@@ -172,6 +172,30 @@ Portuguese, four in English. Python standard library, POSIX shell and `gcc` only
   project's own tests, so breaking existing behaviour fails the task.
 
 All twelve pass `--verify`; no model has been run on them yet.
+
+## Language tasks (`lang-*`)
+
+One writing task per language, from an empty folder, each built around what models get wrong in that language. The hidden test
+compiles with warnings as errors where the instruction says so, and runs the program or a driver. `setup.py` skips the task
+when the toolchain is missing, so a machine only counts the languages it has.
+
+| task | what it writes | what it catches |
+|---|---|---|
+| `lang-c-wordfreq` | word counter, any size | buffers, leaks (AddressSanitizer), number parsing, write errors |
+| `lang-cpp-lru` | LRU cache template | move-only values, copies that point into the original |
+| `lang-python-retry` | retry decorator, sync and async | exceptions that must pass, shared state, blocking the event loop |
+| `lang-js-taskqueue` | task queue with priority and abort | unhandled rejections, leftover listeners, order |
+| `lang-ts-emitter` | typed event emitter | `any` and casts; the driver checks what must not compile |
+| `lang-java-inventory` | stock shared by threads | half orders, units returned twice, overflow |
+| `lang-go-ttlcache` | cache with one load per key | data races, cancelled callers, panics, goroutine leaks |
+| `lang-swift-ratelimiter` | rate limiter actor | Swift 6 concurrency, cancellation, order |
+| `lang-sql-report` | one SQLite query | sums multiplied by joins, NULL, ties, date ranges |
+| `lang-shell-dups` | duplicate finder | hostile file names, exit codes, temporary files |
+| `lang-rust-ledger`, `lang-csharp-ledger`, `lang-kotlin-ledger`, `lang-php-ledger` | the same command-line ledger | exact amounts, byte order of names, errors that do not stop the run |
+
+`verify` passed on 2026-12-27 for the ones above the last row except `lang-ts-emitter`. The solutions of `lang-ts-emitter` and
+of the four ledgers were **not compiled** (no toolchain here); the ledger test itself was checked with a Python program. No
+model has been run on any of them. They are not in `gate.txt`.
 
 ## News tasks (`news-*`)
 

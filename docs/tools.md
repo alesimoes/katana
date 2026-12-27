@@ -109,6 +109,12 @@ Not measured, not done:
   `SubagentHandback` inside a real sub-agent, `LSP` against a real language server, `PowerShell` with a real `pwsh`.
 - The desktop does not show the `NOTIFY`, `FILE` and `FINDING` markers yet.
 
+## LanguageGuide and the check after an edit (2026-12-27)
+
+`LanguageGuide(language, topic?)` returns a short guide to write one of 14 languages well. `Write` and `Edit` also compile or lint
+the file when the tool of the language is installed, and say what to install when it is not. Everything about it, including what
+was not tested, is in `docs/languages.md`. Off: `KATANA_LANG=0` (all), `KATANA_LANGCHECK=0` (only the check).
+
 ## Contract
 
 ```c

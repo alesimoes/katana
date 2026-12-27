@@ -5,6 +5,18 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-27, writing code in many languages; no model run)
+
+Branch `worktree-agent-ac0c81bfd758e757f`. Details in `docs/languages.md`.
+
+- `data/coder/lang/`: a guide for each of 14 languages, the tool `LanguageGuide`, a card of under 700 bytes that goes with a request
+  for code or with the first edit of a language, and one-line causes for common compiler errors in failed `Bash` calls.
+- `Write` and `Edit` compile or lint the file when the tool exists (`src/tools/langcheck.c`) and say what to install when not.
+- 14 codebench tasks `lang-*`. **Nothing was measured with a model.** Rust, TypeScript, C#, Kotlin and PHP examples and
+  solutions were not compiled: the toolchains are not on this machine.
+- Next: run `tools/tooltest/langguide_examples.py` and `codebench verify --tasks 'lang-*'` where those toolchains exist; then
+  `codebench run --tasks 'lang-*'` with and without `KATANA_LANG=0`.
+
 ## Update (2026-12-27, API and agent sessions; distribution checks; compiled, no real model run)
 
 - `/v1/chat/completions`: the whole conversation (tools, history, results) goes through the model's template

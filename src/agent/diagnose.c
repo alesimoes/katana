@@ -203,6 +203,7 @@ static void cmd_hint(int rc, int timedout, const char *body, const char *cmd, ch
         snprintf(out, cap, "\n[hint: the program %s is not installed or not in PATH. Check with: command -v %s. Install it with Bash (apt, pip, npm or cargo) or use another tool that exists; do not repeat the same command]", w[0] ? w : "you called", w[0] ? w : "<name>");
         return;
     }
+    if (lang_err_hint(body, out, cap)) return;      /* erro de compilador reconhecido (langhint.c) */
     if (strstr(body, "Address already in use") || strstr(body, "EADDRINUSE")) {
         snprintf(out, cap, "\n[hint: the port is taken by another process. Find it with: ss -ltnp | grep :<port> ; stop that process or choose another port]");
         return;

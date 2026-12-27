@@ -859,6 +859,7 @@ static int agent(Model *m, int max_tokens, float temp) {
             flow_request(ureq);
             if (rz_block(rq_rz, sizeof rq_rz)) rq.resume = rq_rz;
             if (img_unseen(rq_img, sizeof rq_img)) rq.images = rq_img;
+            static char rq_lang[1400]; if (lg_request(ureq, rq_lang, sizeof rq_lang)) rq.lang = rq_lang;      /* pedido de codigo: notas da linguagem, uma vez por conversa */
         }
         if (ublk) uioe_commit(usess);      /* o que o bloco mostrou conta como mostrado para o Find e o Read (o rr_reset acima apagou o estado anterior) */
         {   int td = 0; const int tn = todo_count(&td); if (tn > td && !first) rq.todo_open = tn - td; }      /* a lista de um pedido anterior ainda tem passos em aberto */
