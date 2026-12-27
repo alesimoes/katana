@@ -298,7 +298,7 @@ static void ct_read_pdf(const char *abs, const char *pages, long long offset, lo
     char *t = run_capture(cmd, 4000000, &rc, &n);
     if (!t) { snprintf(out, cap, "error: cannot run pdftotext"); return; }
     if (rc != 0) snprintf(out, cap, "error: pdftotext failed (exit code %d): %.200s", rc, t);
-    else if (!n) snprintf(out, cap, "(the PDF has no extractable text; it may be a scanned image, and this model cannot look at images)");
+    else if (!n) snprintf(out, cap, "(the PDF has no extractable text; it may be a scanned document: convert the pages to PNG with pdftoppm -r 100 -png and Read the images)");
     else { int part; ct_rd_lines(t, n, offset, limit, 0, out, cap, &part); }
     free(t);
 }
@@ -309,7 +309,7 @@ static const char CT_READ_DESC[] =
     "use offset (first line, 1-based) and limit (number of lines) to read a part of a long file. Each line comes back as its line number, a tab, "
     "then the text. A large source file read without offset and limit comes back as a map of its symbols with line numbers plus its first 40 lines: read the part you need with offset and limit, or search with Grep. If the range does not fit in one result, a PARTIAL view notice tells which lines were returned and how to continue. "
     "Also reads PDFs as text (pass pages like \"1-5\", at most 20 pages at a time) and Jupyter notebooks (all cells with their text outputs). "
-    "It cannot show images (this model has no vision). It cannot list directories: use Bash with ls. "
+    "It cannot list directories: use Bash with ls. "
     "Read a file before you Edit it or overwrite it with Write.";
 static const char CT_READ_PROPS[] =
     "\"file_path\": {\"type\": \"string\", \"description\": \"The absolute path of the file to read\"}, "
@@ -338,7 +338,7 @@ static void ct_read(const char *js, const char *end, char *out, size_t cap) {
         }
         if (S_ISDIR(st.st_mode)) { snprintf(out, cap, "error: %s is a directory, not a file. List it with Bash (ls -la %s).", abs, abs); break; }
         if (!agent_read_access(abs, 0, res, sizeof res, err, sizeof err)) { snprintf(out, cap, "%s", err); break; }
-        static const char *img[] = { ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff", ".ico", ".heic", ".svgz", NULL };
+        static const char *img[] = { ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff", ".ico", ".heic", ".heif", ".avif", ".jfif", ".svgz", NULL };
         static const char *bin[] = { ".zip", ".gz", ".tgz", ".bz2", ".xz", ".7z", ".rar", ".tar", ".jar", ".xlsx", ".xls", ".docx", ".doc", ".pptx", ".ppt", ".odt", ".ods",
                                      ".exe", ".dll", ".so", ".o", ".a", ".bin", ".dylib", ".class", ".pyc", ".wasm", ".mp3", ".mp4", ".mkv", ".avi", ".mov", ".wav", ".flac", ".ogg",
                                      ".gguf", ".safetensors", ".pt", ".onnx", ".sqlite", ".db", ".iso", ".woff", ".woff2", ".ttf", ".otf", NULL };
@@ -348,10 +348,10 @@ static void ct_read(const char *js, const char *end, char *out, size_t cap) {
             char e2[300] = "";
             const int k = vis_add_file(res, e2, sizeof e2);
             if (k < 0) snprintf(out, cap, "error: cannot show %s: %s", res, e2);
-            else { char nt[500]; const char *b0 = strrchr(res, '/'); vis_note(k, b0 ? b0 + 1 : res, nt, sizeof nt); snprintf(out, cap, "%s", nt); vis_pend(k); ct_seen_mark(res, 0); }
+            else { char nt[1500]; vis_note(k, res, nt, sizeof nt); snprintf(out, cap, "%s", nt); vis_pend(k); ct_seen_mark(res, 0); }
             break;
         }
-        if (hit) { snprintf(out, cap, "error: %s is an image and this model has no vision input, so it cannot be looked at. If the text inside matters, try Bash with an OCR tool (tesseract) if installed; otherwise tell the user.", res); break; }
+        if (hit) { snprintf(out, cap, "error: %s is an image and it cannot be looked at: %s. If the text inside matters, try Bash with an OCR tool (tesseract) if installed; otherwise tell the user.", res, vis_why()); break; }
         for (int i = 0; bin[i]; i++) if (ct_ext_is(res, bin[i])) hit = 1;
         if (hit) { snprintf(out, cap, "error: %s is a binary format and cannot be read as text. Use Bash to inspect it (for example unzip -l, file, or a converter to text).", res); break; }
         if (ct_ext_is(res, ".pdf")) {

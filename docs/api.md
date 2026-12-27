@@ -52,7 +52,8 @@ Request fields:
 | `response_format` | `{"type": "json_object"}` and `{"type": "json_schema", "json_schema": {"schema": {...}}}`, enforced by a grammar |
 | `tools`, `tool_choice`, `parallel_tool_calls` | yes, see below |
 | `n` | only 1 (anything else is 400) |
-| images, audio, files in `content` | no (400) |
+| images in `content` | yes, as `image_url` with a `data:` URL, when a vision projector is loaded (`docs/vision.md`) |
+| audio, files in `content` | no (400) |
 | `presence_penalty`, `frequency_penalty`, `logit_bias`, `top_k`, `min_p`, `typical_p`, `repeat_penalty`, `repeat_last_n`, `mirostat*`, `dry_*` | yes, see "Sampling parameters" below |
 | `logprobs`, `top_logprobs`, `user`, `metadata` | ignored |
 
@@ -255,7 +256,7 @@ Ends the agent (`/exit`, then a kill after 5 s). The session file stays on disk 
 
 ## Not supported
 
-- `n` > 1, images and audio, logprobs, penalties, `logit_bias`; the Responses and Assistants style endpoints;
+- `n` > 1, audio, images by http URL, logprobs, penalties, `logit_bias`; the Responses and Assistants style endpoints;
   embeddings; several models in one server.
 - True parallel generation: one request generates at a time.
 - Tool arguments constrained by the schema (no grammar for calls yet).

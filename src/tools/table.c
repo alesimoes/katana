@@ -236,6 +236,12 @@ static const char *const g_ct_short[][4] = {
 #undef S
 #undef I
 #undef B
+/* o Read mostra imagens so com o projetor carregado; a declaracao diz qual dos dois vale (sem visao o texto curto nao muda) */
+static const char *ct_vis_note(const char *name, int full) {
+    if (strcmp(name, "Read")) return "";
+    if (g_vis.on) return full ? " It also shows image files (PNG, JPEG, WebP, BMP): the picture itself is attached to the result, so use it to look at photos, screenshots and drawings." : ". An image file (photo, screenshot): you see the picture";
+    return full ? " It cannot show images (this model has no vision)." : "";
+}
 static int ct_ready(const CtTool *t) { return t && !strstr(t->desc, "(not implemented yet)"); }
 /* declaracao de uma ferramenta, numa linha, no formato do bloco <tools> do prompt; 0 se nao existe ou nao esta pronta */
 static size_t ct_decl(char *out, size_t cap, const char *name) {
@@ -244,6 +250,7 @@ static size_t ct_decl(char *out, size_t cap, const char *name) {
     for (size_t i = 0; i < sizeof g_ct_short / sizeof g_ct_short[0]; i++) if (strcmp(g_ct_short[i][0], name) == 0) {
         Buf sd = {0};      /* a descricao curta tem aspas (Read: pages ("1-5"); Edit: insert_after ""): sem escape o JSON saia invalido */
         js_escape(&sd, g_ct_short[i][1], strlen(g_ct_short[i][1]));
+        buf_str(&sd, ct_vis_note(name, 0));
         const int n = snprintf(out, cap, "{\"type\": \"function\", \"function\": {\"name\": \"%s\", \"description\": \"%s\", \"parameters\": {\"type\": \"object\", \"properties\": {%s}, \"required\": [%s]}}}\n",
                                name, sd.p ? sd.p : "", g_ct_short[i][2], g_ct_short[i][3]);
         free(sd.p);
@@ -252,6 +259,7 @@ static size_t ct_decl(char *out, size_t cap, const char *name) {
     }
     Buf d = {0};
     js_escape(&d, t->desc, strlen(t->desc));
+    buf_str(&d, ct_vis_note(name, 1));
     const int n = snprintf(out, cap, "{\"type\": \"function\", \"function\": {\"name\": \"%s\", \"description\": \"%s\", \"parameters\": {\"type\": \"object\", \"properties\": {%s}, \"required\": [%s]}}}\n",
                            t->name, d.p ? d.p : "", t->props, t->req);
     free(d.p);

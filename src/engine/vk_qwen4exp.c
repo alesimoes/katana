@@ -647,7 +647,11 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
         q4g.actx = actx; q4g.kcap = kcap; q4g.kv16 = kv16;
         q4g.chunk = 128 * ((actx + 128 * 32 - 1) / (128 * 32));
         q4g.nchunk = (actx + q4g.chunk - 1) / q4g.chunk;
-        q4g.freq = q4g_vec(m->rope_freq, hf, &f2);
+        {   /* depois das frequencias, os angulos prontos de quando ha imagem na conversa (q4g_angles) */
+            const size_t na = hf + (size_t)((q4g.nb > 1 ? q4g.nb : 1) + 1) * (hf > (size_t)c->rope_dim / 2 ? hf : (size_t)c->rope_dim / 2);
+            q4g.freq = q4g_buf(na * 4, &f2);
+            if (!f2 && !kvk_buf_write(q4g.freq, 0, m->rope_freq, hf * 4)) f2 = 1;
+        }
         q4g.att = q4g_buf((size_t)c->n_heads * actx * 4, &f2);
         q4g.part = q4g_buf((size_t)c->n_heads * (q4g.nchunk > Q4_SCK ? q4g.nchunk : Q4_SCK) * (c->hd + 2) * 4, &f2);      /* pedacos da atencao esparsa de um token */
         q4g.xa = q4g_buf(d * 4, &f2);
@@ -700,12 +704,12 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
                 if (q4g.bafull && q->in <= 64 && q->in * q->ihd <= 4096 && c->rope_dim / 2 <= q->ihd / 2) {      /* indexador: norma da q por camada */
                     int f8 = 0;
                     for (int l = 0; l < c->n_layers && !f8; l++) if (!m->layers[l].lin) q4g.l[l].iqn = q4g_vec(q->l[l].iqn, q->ihd, &f8);
-                    if (!f8) q4g.isel = kvk_pipe_create(att_isel_spv, sizeof att_isel_spv, 6, 36, NULL, NULL, 0);
+                    if (!f8) q4g.isel = kvk_pipe_create(att_isel_spv, sizeof att_isel_spv, 6, 40, NULL, NULL, 0);
                     if (q4g.isel.p) {       /* um token: notas dos blocos espalhadas pela placa (um grupo so deixava ela ociosa), escolha num grupo */
                         int f10 = 0;
                         q4g.iscg = q4g_buf(2048 * 4, &f10);
-                        if (!f10) { q4g.isc = kvk_pipe_create(att_isel_sc_spv, sizeof att_isel_sc_spv, 7, 36, NULL, NULL, 0);
-                                    q4g.ipk = kvk_pipe_create(att_isel_pk_spv, sizeof att_isel_pk_spv, 7, 36, NULL, NULL, 0); }
+                        if (!f10) { q4g.isc = kvk_pipe_create(att_isel_sc_spv, sizeof att_isel_sc_spv, 7, 40, NULL, NULL, 0);
+                                    q4g.ipk = kvk_pipe_create(att_isel_pk_spv, sizeof att_isel_pk_spv, 7, 40, NULL, NULL, 0); }
                     }
                 }
                 if (q4g.isel.p && q->ihd <= 1024) {       /* atencao esparsa de um token toda na placa: iq/ik e chaves por camada */
@@ -724,7 +728,7 @@ static int q4g_setup(Model *m, const KvkInfo *I) {
                     }
                     q4g.iq1 = q4g_buf((size_t)ni * 4, &f9); q4g.ik1 = q4g_buf((size_t)q->ihd * 4, &f9);
                     q4g.iac = q4g_buf((size_t)(na ? na : 1) * q->ihd * 4, &f9); q4g.q1 = q4g_buf((size_t)qd * 4, &f9);
-                    if (!f9) q4g.ikey = kvk_pipe_create(q4ikey_spv, sizeof q4ikey_spv, 5, 32, NULL, NULL, 0);
+                    if (!f9) q4g.ikey = kvk_pipe_create(q4ikey_spv, sizeof q4ikey_spv, 5, 36, NULL, NULL, 0);
                     q4g.tsp = !f9 && q4g.ikey.p;
                     if (!q4g.tsp) {     /* devolve o que ja subiu (as matrizes dos kernels comuns ficam: sao poucas e raras) */
                         for (int l = 0; l < c->n_layers; l++) {
@@ -1127,6 +1131,18 @@ static double q4_af(int i, double t0) {
     if (i >= 0) q4_afp[i] += t - t0;
     return t;
 }
+/* houve imagem na conversa: grava depois das hd/2 frequencias uma linha de angulos prontos por posicao pos0..pos0+B-1 e, se
+   blk >= 0, mais uma (a de indice B) com a posicao blk (primeira do bloco do indice que fecha). Sem imagem nao faz nada.
+   Devolve onde a linha 0 comeca (em floats), 0 = os kernels usam posicao x frequencia */
+static int q4g_angles(const Model *m, int pos0, int B, int blk, int *ok) {
+    if (!vis_rp) return 0;
+    const Config *c = &m->cfg;
+    const int hf = c->hd / 2, half = (c->rope_dim > 0 && c->rope_dim < c->hd ? c->rope_dim : c->hd) / 2, n = B + (blk >= 0);
+    float *a = q4_scr(36, (size_t)n * half);
+    for (int b = 0; b < n; b++) for (int i = 0; i < half; i++) a[b * half + i] = q4_ang(m, b < B ? pos0 + b : blk, i);
+    *ok = *ok && kvk_buf_write_q(q4g.freq, (size_t)hf * 4, a, (size_t)n * half * 4);
+    return hf;
+}
 static int q4g_att_full(Model *m, int l, const float *Xb, float *out, int pos0, int B, XQ *xqs) {
     const Config *c = &m->cfg;
     const Layer *L = &m->layers[l];
@@ -1152,9 +1168,10 @@ static int q4g_att_full(Model *m, int l, const float *Xb, float *out, int pos0, 
             ok &= kvk_buf_write_q(o3[i], 0, TT, (size_t)r3[i] * B * 4);
         }
     }
+    const int ang = q4g_angles(m, pos0, B, -1, &ok);
     {   const KvkBuf io[12] = { q4g.bqt, q4g.bK, q4g.bV, q4g.grid, q4g.grid, q4g.grid, G->kc, G->vc, q4g.freq, q4g.bw, G->qn, G->kn };
         const struct { int base, pos0, hd, neox, has_bias, d, kvd, norm, B; float eps; int nrot, qst; } pc =
-            { 0, pos0, hd, 1, 0, qd, kvd, 2, B, c->eps, c->rope_dim > 0 && c->rope_dim < hd ? c->rope_dim : hd, 2 * hd };
+            { 0, pos0, hd, ang ? 2 : 1, 0, qd, kvd, 2, B, c->eps, c->rope_dim > 0 && c->rope_dim < hd ? c->rope_dim : hd, 2 * hd };
         ok &= kvk_dispatch(q4g.bpost, io, 12, &pc, sizeof pc, (uint32_t)(((size_t)B * (qd / 2 + kvd / 2 + kvd) + 127) / 128), 1, 1); }
     if (!ok || !kvk_flush()) die("falha na execucao em Vulkan (atencao do lote)");
     ta = q4_af(0, ta);
@@ -1179,7 +1196,7 @@ static int q4g_att_full(Model *m, int l, const float *Xb, float *out, int pos0, 
         if (nbk) ok &= kvk_buf_write_q(vkqd.xin, 0, keys, (size_t)nbk * q->ihd * 4);      /* a entrada dos produtos ja foi lida */
         vkqd.in_up = 0;
         const KvkBuf io[6] = { vkqd.y, nbk ? vkqd.xin : q4g.grid, G->iqn, q4g.freq, q4g.bsel, q4g.bns };
-        const struct { int B, pos0, nh, hd, ratio, top, scap, rhalf; float eps; } pi = { B, pos0, q->in, q->ihd, q->ratio, q->ibudget / q->ratio, scap, c->rope_dim / 2, c->eps };
+        const struct { int B, pos0, nh, hd, ratio, top, scap, rhalf; float eps; int ang; } pi = { B, pos0, q->in, q->ihd, q->ratio, q->ibudget / q->ratio, scap, c->rope_dim / 2, c->eps, ang };
         ok &= kvk_dispatch(q4g.isel, io, 6, &pi, sizeof pi, (uint32_t)B, 1, 1);
         ta = q4_af(2, ta);
         q4g.nb_isel++;
@@ -1351,7 +1368,7 @@ static int q4g_att_tok(Model *m, int l) {
     }
     {   const KvkBuf io[12] = { q4g.q1, q4g.kb, q4g.vb, q4g.grid, q4g.grid, q4g.grid, G->kc, G->vc, q4g.freq, q4g.qg, G->qn, G->kn };
         const struct { int base, pos0, hd, neox, has_bias, d, kvd, norm, B; float eps; int nrot, qst; } pc =
-            { 0, pos, hd, 1, 0, qd, kvd, 2, 1, c->eps, nrot, 2 * hd };
+            { 0, pos, hd, vis_rp ? 2 : 1, 0, qd, kvd, 2, 1, c->eps, nrot, 2 * hd };
         ok = ok && kvk_dispatch(q4g.bpost, io, 12, &pc, sizeof pc, (uint32_t)((qd / 2 + kvd / 2 + kvd + 127) / 128), 1, 1); }
     QGT(QG_AQKV);
     const Q4L *Ql = &q->l[l];
@@ -1360,15 +1377,15 @@ static int q4g_att_tok(Model *m, int l) {
     if (pos + 1 < scap) scap = pos + 1;
     ok = ok && q4g_mv(&G->iq, q4g.xn, q4g.iq1, 0);
     if (pos % q->ratio == q->ratio - 1) {      /* o bloco fecha neste token: a chave dele sai na placa (a da CPU sobe no proximo) */
-        const struct { int hd, ratio, blk, pos, rhalf, useacc, aofs; float eps; } pk =
-            { ih, q->ratio, pos / q->ratio, pos - (q->ratio - 1), rh, q->ratio > 1, Ql->ia * ih, c->eps };
+        const struct { int hd, ratio, blk, pos, rhalf, useacc, aofs; float eps; int ang; } pk =
+            { ih, q->ratio, pos / q->ratio, pos - (q->ratio - 1), rh, q->ratio > 1, Ql->ia * ih, c->eps, vis_rp ? hd / 2 + nrot / 2 : 0 };
         const KvkBuf kb[5] = { q4g.ik1, q4g.iac, G->ikn, q4g.freq, G->ky };
         ok = ok && q4g_mv(&G->ik, q4g.xn, q4g.ik1, 0) && kvk_dispatch(q4g.ikey, kb, 5, &pk, sizeof pk, 1, 1, 1);
         q4g.n_tkey++;
     }
     QGT(QG_AIQ);
     {   const KvkBuf io[6] = { q4g.iq1, G->ky, G->iqn, q4g.freq, q4g.bsel, q4g.bns };
-        const struct { int B, pos0, nh, hd, ratio, top, scap, rhalf; float eps; } pi = { 1, pos, q->in, ih, q->ratio, q->ibudget / q->ratio, scap, rh, c->eps };
+        const struct { int B, pos0, nh, hd, ratio, top, scap, rhalf; float eps; int ang; } pi = { 1, pos, q->in, ih, q->ratio, q->ibudget / q->ratio, scap, rh, c->eps, vis_rp ? hd / 2 : 0 };
         const int nbk = (pos + 1) / q->ratio;
         if (q4g.isc.p && q4g.ipk.p && nbk > pi.top && nbk <= 2048 && 256 % q->in == 0) {      /* as mesmas contas, em duas partes */
             const KvkBuf io7[7] = { q4g.iq1, G->ky, G->iqn, q4g.freq, q4g.bsel, q4g.bns, q4g.iscg };
@@ -1484,8 +1501,10 @@ static void q4g_token(Model *m, int tok, int pos, int want) {
     double tk = q4_tick(-1, 0);
     embed_row(m, X, tok);
     for (int r = 1; r < q->R; r++) memcpy(X + (size_t)r * d, X, d * sizeof(float));
-    const int mt[4] = { pos, 0, 0, 0 };
-    int ok = kvk_buf_write_q(q4g.X, 0, X, (size_t)D * 4) && kvk_buf_write_q(q4g.meta, 0, mt, 16);
+    const int mt[4] = { pos, vis_rp != NULL, 0, 0 };      /* houve imagem: angulos prontos (q4g_angles) no lugar de pos * freq */
+    int ok = 1;
+    if (q4g.freq.b) q4g_angles(m, pos, 1, q->ratio && pos % q->ratio == q->ratio - 1 ? pos - (q->ratio - 1) : -1, &ok);
+    ok = ok && kvk_buf_write_q(q4g.X, 0, X, (size_t)D * 4) && kvk_buf_write_q(q4g.meta, 0, mt, 16);
     QGT(QG_EMB);
     q4_tick(QP_EMB, tk);
     if (q->n_ple && q->ple_l == 0) ok = ok && q4g_ple_rows(tok);
@@ -1606,7 +1625,7 @@ static void q4g_token(Model *m, int tok, int pos, int want) {
     if (q4_prof >= 3) { kvk_ts_end(); q4g_ts_acc(); qt0 = now_sec(); }
     if (!ok) die("qwen4exp: falha na execucao em Vulkan");
     q4g_pos = pos + 1; q4g.ppos = pos + 1; q4g.tmode = 0;
-    for (int cl = q->ng - 1; q->n_ple; ) { memmove(q->hist, q->hist + 1, (cl - 1) * sizeof(int)); q->hist[cl - 1] = tok; break; }
+    q4_hist_push(q, tok);
     QT(QT_END);
     if (vk_tp_on) {
         KvkStats k1; kvk_stats(&k1);

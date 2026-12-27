@@ -19,7 +19,7 @@ layout(std430, binding = 5) writeonly buffer NS { int nsel[]; };
 #if defined(ISEL_SCORE) || defined(ISEL_PICK)
 layout(std430, binding = 6) buffer SG { float scg[]; };
 #endif
-layout(push_constant) uniform P { int B, pos0, nh, hd, ratio, top, scap, rhalf; float eps; } pc;
+layout(push_constant) uniform P { int B, pos0, nh, hd, ratio, top, scap, rhalf; float eps; int ang; } pc;      /* ang > 0: angulos prontos em freq[ang + t*rhalf + i] (conversa com imagem) */
 const int QMAX = 4096, NBMAX = 2048;      /* qs guarda a q e, depois das notas, as marcas dos escolhidos (24,8 KB) */
 shared float qs[QMAX];
 shared float sc[NBMAX];
@@ -54,7 +54,7 @@ void main() {
     for (int k = tid; k < nh * pc.rhalf; k += WG) {
         const int h = k / pc.rhalf, i = k % pc.rhalf;
         float cs, sn;
-        rope_cs(float(n - 1) * freq[i], cs, sn);
+        rope_cs(pc.ang > 0 ? freq[pc.ang + t * pc.rhalf + i] : float(n - 1) * freq[i], cs, sn);
         const float a = qs[h * hd + i], b = qs[h * hd + pc.rhalf + i];
         qs[h * hd + i] = a * cs - b * sn; qs[h * hd + pc.rhalf + i] = a * sn + b * cs;
     }

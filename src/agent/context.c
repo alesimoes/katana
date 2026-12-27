@@ -412,6 +412,40 @@ static int cp_recent_files(const AHist *h, Buf *o) {
     for (int j = 0; j < ns; j++) { buf_str(o, "\n- "); buf_str(o, seen[j]); }
     return 1;
 }
+/* imagens das mensagens [0, upto) que o resumo vai tirar: as duas ultimas que o usuario mandou seguem inteiras (ele costuma
+   voltar a elas: "e a cor do carro?"), as outras deixam o caminho, para o modelo reabrir com o Read. As que continuam na
+   conversa (no pedido req ou nas mensagens a partir de upto) nao se repetem. */
+#define CP_IMG_KEEP 2
+static int cp_images(const AHist *h, int upto, const char *req, Buf *o) {
+    struct { const char *mark, *line; int ll, user; } v[10];
+    int n = 0, kept = 0;
+    if (!g_vis.on) return 0;
+    for (int i = upto - 1; i >= 0 && n < 10; i--) {
+        if (h->v[i].role != 'u' && h->v[i].role != 't') continue;
+        const char *s = h->v[i].s, *at[32]; int na = 0;
+        for (const char *p = s; (p = strstr(p, VIS_TAG)) && na < 32; p++) if (vis_parse(p, strlen(p))) at[na++] = p;
+        while (na-- > 0 && n < 10) {
+            char mk[VIS_MARK_N + 1]; memcpy(mk, at[na], VIS_MARK_N); mk[VIS_MARK_N] = 0;
+            int dup = req && strstr(req, mk);
+            for (int j = 0; j < n && !dup; j++) dup = !memcmp(v[j].mark, mk, VIS_MARK_N);
+            for (int j = upto; j < h->n && !dup; j++) dup = strstr(h->v[j].s, mk) != NULL;
+            if (dup) continue;
+            const char *l = at[na]; int ll = 0;      /* a linha "[image CAMINHO: ...]" logo antes da marca */
+            if (l > s && l[-1] == '\n') { l--; while (l > s && l[-1] != '\n') l--; const char *q = strstr(l, "[image "); if (q && q < at[na]) { l = q; ll = (int)(at[na] - 1 - l); } }
+            v[n].mark = at[na]; v[n].line = l; v[n].ll = ll; v[n++].user = h->v[i].role == 'u';
+        }
+    }
+    int any = 0;
+    for (int j = 0; j < n; j++) {
+        const int keep = v[j].user && kept < CP_IMG_KEEP && vis_by_mark(v[j].mark) >= 0;
+        if (!keep && !v[j].ll) continue;      /* sem caminho nao ha como reabrir */
+        if (!any++) buf_str(o, "\n\n[Images from earlier in this conversation, newest first. One listed without its picture can be opened again with Read]");
+        char t[1400];
+        if (v[j].ll) { snprintf(t, sizeof t, "\n%.*s", v[j].ll < 1300 ? v[j].ll : 1300, v[j].line); buf_str(o, t); }
+        if (keep) { snprintf(t, sizeof t, "\n%.*s", VIS_MARK_N, v[j].mark); buf_str(o, t); kept++; }
+    }
+    return any;
+}
 /* custo do sufixo: tudo depois do primeiro byte mudado e lido de novo, entao quem mexe so no que vem depois de uma foto do
    estado rele menos, mas tambem libera menos. Compara a ordem de sempre (0) com cada foto, entre resultados igualmente
    dispensaveis (superados ou velhos, fora da etapa atual: as duas primeiras voltas), pelo custo por rodada do ciclo:
@@ -671,7 +705,7 @@ static int agent_compact(Model *m, AHist *h, const char *sys, const char *pendin
             if (rq) req = rq + strlen(CP_REQ_HEAD);                 /* pedido original dentro de um resumo anterior */
             AHist nh = {0};
             Buf u = {0};
-            buf_str(&u, CP_SUM_HEAD); buf_str(&u, sm); { Buf fx = {0}; if (facts_text(&fx)) { buf_str(&u, "\n\n"); buf_str(&u, fx.p); } free(fx.p); } if (g_todo[0]) { buf_str(&u, "\n\n[Your todo list]\n"); buf_str(&u, g_todo); } cp_recent_files(h, &u); rz_capsule(&u); buf_str(&u, CP_REQ_HEAD); buf_str(&u, req);
+            buf_str(&u, CP_SUM_HEAD); buf_str(&u, sm); { Buf fx = {0}; if (facts_text(&fx)) { buf_str(&u, "\n\n"); buf_str(&u, fx.p); } free(fx.p); } if (g_todo[0]) { buf_str(&u, "\n\n[Your todo list]\n"); buf_str(&u, g_todo); } cp_recent_files(h, &u); cp_images(h, ah_tail(h, last_u), req, &u); rz_capsule(&u); buf_str(&u, CP_REQ_HEAD); buf_str(&u, req);
             fprintf(stderr, "%s[resumo]\n%s%s\n", CE(C_DIM), sm, CE(C_RESET));
             ah_push(&nh, 'u', u.p, u.n);
             /* as ultimas rodadas ficam inteiras: o resumo perde nomes e detalhes, e o modelo relia tudo */
@@ -703,7 +737,7 @@ static int agent_compact(Model *m, AHist *h, const char *sys, const char *pendin
         if (sm) {
             AHist nh = {0};
             Buf u = {0};
-            buf_str(&u, "[Resumo da conversa anterior, feito para economizar contexto]\n"); buf_str(&u, sm); { Buf fx = {0}; if (facts_text(&fx)) { buf_str(&u, "\n\n"); buf_str(&u, fx.p); } free(fx.p); } if (g_todo[0]) { buf_str(&u, "\n\n[Your todo list]\n"); buf_str(&u, g_todo); } cp_recent_files(h, &u);
+            buf_str(&u, "[Resumo da conversa anterior, feito para economizar contexto]\n"); buf_str(&u, sm); { Buf fx = {0}; if (facts_text(&fx)) { buf_str(&u, "\n\n"); buf_str(&u, fx.p); } free(fx.p); } if (g_todo[0]) { buf_str(&u, "\n\n[Your todo list]\n"); buf_str(&u, g_todo); } cp_recent_files(h, &u); cp_images(h, upto, NULL, &u);
             rz_capsule(&u);
             fprintf(stderr, "%s[resumo]\n%s%s\n", CE(C_DIM), sm, CE(C_RESET));
             ah_push(&nh, 'u', u.p, u.n);
@@ -884,6 +918,26 @@ static int compact_test(void) {
     for (int i = 0; i < 100; i++) { char fn[40]; snprintf(fn, sizeof fn, "/q/%d", i); facts_note(i < 5 ? "Write" : "Read", fn, NULL, "x"); }
     { Buf f = {0}; facts_text(&f); CK(strstr(f.p, "/p/a.c (1)") && strstr(f.p, "/q/4 (1)") && strstr(f.p, "/q/99"), "caderno cheio: mudados ficam, entram os lidos novos"); free(f.p); }
     facts_reset();
+    {   /* imagens no resumo: as duas ultimas do usuario seguem, as outras deixam o caminho, as que continuam na conversa nao se repetem */
+        static VisImg im[4]; AHist q = {0}; Buf o = {0}; char t[4][400];
+        const int on0 = g_vis.on, n0 = g_vis.n; VisImg *v0 = g_vis.v;
+        g_vis.on = 1; g_vis.v = im; g_vis.n = 4;
+        for (int i = 0; i < 4; i++) {
+            memset(im[i].hex, 'a' + i, 32); im[i].nt = 100;
+            char mk[80]; vis_mark(i, mk, sizeof mk);
+            snprintf(t[i], sizeof t[i], "[image /f/%c.png: 9x9 pixels, 100 tokens]\n%s o que e?", 'a' + i, mk);
+        }
+        ah_push(&q, 'u', t[0], strlen(t[0])); ah_push(&q, 't', t[1], strlen(t[1])); ah_push(&q, 'u', t[2], strlen(t[2])); ah_push(&q, 'u', t[3], strlen(t[3]));
+        CK(cp_images(&q, 3, NULL, &o) && strstr(o.p, "/f/c.png: 9x9 pixels, 100 tokens]\n" VIS_TAG "cccc") && strstr(o.p, "/f/a.png: 9x9 pixels, 100 tokens]\n" VIS_TAG "aaaa"), "resumo: as imagens do usuario seguem");
+        CK(strstr(o.p, "/f/b.png") && !strstr(o.p, VIS_TAG "bbbb") && !strstr(o.p, "/f/d.png"), "resumo: a imagem de ferramenta deixa o caminho; a que fica na conversa nao se repete");
+        buf_clear(&o);
+        CK(cp_images(&q, 4, t[2], &o) && !strstr(o.p, "/f/c.png") && strstr(o.p, VIS_TAG "dddd"), "resumo: a imagem do pedido em andamento nao se repete");
+        ah_clear(&q); free(q.v); free(o.p);
+        g_vis.on = on0; g_vis.v = v0; g_vis.n = n0;
+        char l[300] = "veja @image(/f/sol e mar.png) e @image(\"/f/foto (1).jpg\") agora";
+        vis_strip_refs(l);
+        CK(!strcmp(l, "veja [image sol e mar.png] e [image foto (1).jpg] agora"), "pedido sem os caminhos das imagens");
+    }
     ah_clear(&h); free(h.v); ah_clear(&g); free(g.v); free(b.p);
     printf("compacttest: %d checks, %d failures\n", n, bad);
     return bad != 0;

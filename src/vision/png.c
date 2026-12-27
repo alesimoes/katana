@@ -3,9 +3,11 @@
  * passa por uma funcao com limite e nada indexa memoria com valor do arquivo sem checagem. Um erro devolve 0 com a
  * mensagem; nunca encerra o programa. Saida sempre RGB de 8 bits; transparencia e composta sobre branco. */
 #define IM_MAX_FILE ((size_t)64 << 20)      /* arquivo */
-#define IM_MAX_DIM  16384                   /* lado */
-#define IM_MAX_PIX  ((size_t)40000000)      /* pixels */
-typedef struct { int w, h; uint8_t *rgb; uint8_t *alpha; } Img;      /* alpha: so se im_want_alpha estava ligado ao decodificar um PNG (cor sem misturar com branco + canal alfa); senao NULL */
+#define IM_MAX_DIM  32768                   /* lado */
+#define IM_MAX_PIX  ((size_t)64000000)      /* pixels de uma imagem decodificada inteira */
+#define IM_MAX_JPEG ((size_t)220000000)     /* pixels de um JPEG (cameras de 108 e 200 MP): acima de IM_JPEG_FULL ele sai reduzido */
+#define IM_JPEG_FULL ((size_t)50500000)
+typedef struct { int w, h; uint8_t *rgb; uint8_t *alpha; int ow, oh; } Img;      /* ow x oh: tamanho no arquivo, ja na orientacao certa (difere de w x h so no JPEG reduzido). alpha: so se im_want_alpha estava ligado ao decodificar um PNG (cor sem misturar com branco + canal alfa); senao NULL */
 static int im_want_alpha;
 
 static int im_fail(char *err, size_t cap, const char *msg) { if (err && cap) snprintf(err, cap, "%s", msg); return 0; }
@@ -14,8 +16,58 @@ static uint32_t im_le32(const uint8_t *p) { return (uint32_t)p[3] << 24 | (uint3
 static uint32_t im_le16(const uint8_t *p) { return (uint32_t)p[1] << 8 | p[0]; }
 static int im_dims_ok(uint64_t w, uint64_t h, char *err, size_t cap) {
     if (!w || !h) return im_fail(err, cap, "image has zero width or height");
-    if (w > IM_MAX_DIM || h > IM_MAX_DIM || w * h > IM_MAX_PIX) return im_fail(err, cap, "image is too large (limit: 16384 pixels per side, 40 million pixels)");
+    if (w > IM_MAX_DIM || h > IM_MAX_DIM || w * h > IM_MAX_PIX) return im_fail(err, cap, "image is too large (limit: 32768 pixels per side, 64 million pixels; 220 million for a JPEG)");
     return 1;
+}
+/* orientacao (marca 0x0112 do primeiro diretorio) de um bloco EXIF, sem o prefixo "Exif": 1 a 8, 1 = como esta */
+static int im_exif_orient(const uint8_t *d, size_t n) {
+    if (n < 10) return 1;
+    const int le = d[0] == 'I' && d[1] == 'I';
+    if (!le && !(d[0] == 'M' && d[1] == 'M')) return 1;
+#define E16(p) (le ? im_le16(p) : (uint32_t)(p)[0] << 8 | (p)[1])
+#define E32(p) (le ? im_le32(p) : im_be32(p))
+    const size_t o = E32(d + 4);
+    if (o < 8 || o > n - 2) return 1;
+    const size_t k = E16(d + o);
+    for (size_t i = 0; i < k && o + 2 + (i + 1) * 12 <= n; i++) {
+        const uint8_t *e = d + o + 2 + i * 12;
+        if (E16(e) == 0x0112 && E16(e + 2) == 3) { const int v = (int)E16(e + 8); return v >= 1 && v <= 8 ? v : 1; }
+    }
+#undef E16
+#undef E32
+    return 1;
+}
+/* lugar do pixel (x, y) de uma imagem w x h depois da orientacao o */
+static inline void im_orient_xy(int o, int w, int h, int x, int y, int *ox, int *oy) {
+    *ox = x; *oy = y;
+    switch (o) {
+    case 2: *ox = w - 1 - x; break;
+    case 3: *ox = w - 1 - x; *oy = h - 1 - y; break;
+    case 4: *oy = h - 1 - y; break;
+    case 5: *ox = y; *oy = x; break;
+    case 6: *ox = h - 1 - y; *oy = x; break;
+    case 7: *ox = h - 1 - y; *oy = w - 1 - x; break;
+    case 8: *ox = y; *oy = w - 1 - x; break;
+    }
+}
+/* gira ou espelha a imagem pronta (PNG, WebP); 0 = sem memoria, com a imagem solta */
+static int im_orient(Img *im, int o) {
+    if (o <= 1) return 1;
+    const int w = im->w, h = im->h, W = o >= 5 ? h : w;
+    const size_t N = (size_t)w * h;
+    uint8_t *r = malloc(N * 3), *a = im->alpha ? malloc(N) : NULL;
+    const int ok = r && (a || !im->alpha);
+    for (int y = 0; ok && y < h; y++) for (int x = 0; x < w; x++) {
+        int ox, oy; im_orient_xy(o, w, h, x, y, &ox, &oy);
+        const size_t s = (size_t)y * w + x, d = (size_t)oy * W + ox;
+        memcpy(r + 3 * d, im->rgb + 3 * s, 3);
+        if (a) a[d] = im->alpha[s];
+    }
+    free(im->rgb); free(im->alpha);
+    if (!ok) { free(r); free(a); r = a = NULL; }
+    im->rgb = r; im->alpha = a;
+    if (o >= 5) { im->w = h; im->h = w; }
+    return ok;
 }
 static uint8_t im_white(int c, int a) { return (uint8_t)((c * a + 255 * (255 - a) + 127) / 255); }
 
@@ -181,7 +233,14 @@ static int png_decode(const uint8_t *f, size_t n, Img *im, int dims_only, char *
     const int bdok = bd == 8 || (bd == 16 && ct != 3) || ((bd == 1 || bd == 2 || bd == 4) && (ct == 0 || ct == 3));
     if (!nch || !bdok || f[26] || f[27] || lace > 1) return im_fail(err, cap, "unsupported PNG format");
     im->w = (int)w; im->h = (int)h; im->rgb = NULL; im->alpha = NULL;
-    if (dims_only) return 1;
+    int orient = 1;      /* bloco eXIf, antes ou depois dos dados */
+    for (size_t p = 33; p + 12 <= n; ) {
+        const uint32_t len = im_be32(f + p);
+        if (len > n - p - 12) break;
+        if (!memcmp(f + p + 4, "eXIf", 4)) orient = im_exif_orient(f + p + 8, len);
+        p += (size_t)len + 12;
+    }
+    if (dims_only) { if (orient >= 5) { im->w = (int)h; im->h = (int)w; } return 1; }
     const int bpp = nch * bd;
     size_t raw = 0;      /* bytes descomprimidos, com o byte de filtro de cada linha */
     static const uint8_t x0[7] = {0,4,0,2,0,1,0}, y0[7] = {0,0,4,0,2,0,1}, dx[7] = {8,8,4,4,2,2,1}, dy[7] = {8,8,8,4,4,2,2};
@@ -279,8 +338,8 @@ static int png_decode(const uint8_t *f, size_t n, Img *im, int dims_only, char *
         }
     }
     free(o);
-    if (!ok) { free(im->rgb); im->rgb = NULL; free(im->alpha); im->alpha = NULL; }
-    return ok;
+    if (!ok) { free(im->rgb); im->rgb = NULL; free(im->alpha); im->alpha = NULL; return 0; }
+    return im_orient(im, orient) || im_fail(err, cap, "out of memory for the image");
 }
 
 /* ---- BMP sem compressao: 1, 4, 8, 16, 24 e 32 bits ---- */

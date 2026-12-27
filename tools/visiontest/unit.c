@@ -143,6 +143,16 @@ int main(int argc, char **argv) {
       char junk[600]; snprintf(junk, sizeof junk, "%s/junk.txt", argv[5]); FILE *jf = fopen(junk, "wb"); fputs("this is not an image at all, just text", jf); fclose(jf);
       snprintf(ln, sizeof ln, "@image(%s)", junk);
       CHECK(vis_user_images(ln, sizeof ln) == 0 && strstr(ln, "not attached") && !strstr(ln, VIS_TAG), "unsupported file: note, no crash: %s", ln);
+      { char par[600]; snprintf(par, sizeof par, "%s/foto (2) x.png", argv[5]);      /* parenteses no nome: entre aspas */
+        FILE *a = fopen(argv[3], "rb"), *b = fopen(par, "wb"); int ch;
+        CHECK(a && b, "copy with parentheses");
+        if (a && b) while ((ch = fgetc(a)) != EOF) fputc(ch, b);
+        if (a) fclose(a);
+        if (b) fclose(b);
+        snprintf(ln, sizeof ln, "@image(\"%s\") and more", par);
+        const int zp = vis_user_images(ln, sizeof ln);
+        CHECK(zp == 1 && strstr(ln, "foto (2) x.png: ") && strstr(ln, " and more"), "quoted path with parentheses: %s", ln);
+        remove(par); }
       snprintf(ln, sizeof ln, "@image() and @image(unclosed"); const int z = vis_user_images(ln, sizeof ln);
       CHECK(z == 0 && !strcmp(ln, "@image() and @image(unclosed"), "empty and unclosed stay text: %s", ln);
       snprintf(ln, sizeof ln, "no image here"); CHECK(vis_user_images(ln, sizeof ln) == 0 && !strcmp(ln, "no image here"), "plain text untouched");

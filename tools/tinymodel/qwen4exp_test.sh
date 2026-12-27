@@ -126,6 +126,22 @@ for m in nosparse rowpos noeos silu nodilation meaninject notile norelu; do
   python3 tools/tinymodel/qwen4exp_ref.py "$D" --seed 1 --mutate $m >/dev/null || fail=1
   if chk; then echo "mutacao $m: passou (FALHOU)"; fail=1; else echo "mutacao $m: acusada, ok"; fi
 done
+# imagem no meio do prompt (posicoes de 3 eixos na atencao e no indexador, id da imagem nos n-gramas): CPU e placa; com a
+# referencia errada (posicoes de texto, ou ids internos nos n-gramas) o teste tem que falhar
+for s in 7 8; do
+  python3 tools/tinymodel/qwen4exp_ref.py "$D" --seed $s --n 60 --image >/dev/null || fail=1
+  if chk; then echo "imagem, semente $s: ok"; else echo "imagem, semente $s: FALHOU"; fail=1; fi
+done
+for m in noimgpos imgid; do
+  python3 tools/tinymodel/qwen4exp_ref.py "$D" --seed 7 --n 60 --image --mutate $m >/dev/null || fail=1
+  if chk; then echo "imagem, mutacao $m: passou (FALHOU)"; fail=1; else echo "imagem, mutacao $m: acusada, ok"; fi
+done
+for c in "--gpu|X=0" "--mm --fused|KATANA_Q4_MVROWS=64" "--mm --fused|X=0"; do
+  python3 tools/tinymodel/qwen4exp_ref.py "$D" --seed 3 --n 60 --image ${c%|*} >/dev/null || fail=1
+  env -u KATANA_CPU ${c#*|} ./katana q4check "$D/q4-00001-of-00002.gguf" "$D/ref.bin" >"$D/gpu.out" 2>&1
+  if ! grep -q "GPU: Vulkan" "$D/gpu.out"; then echo "sem placa: teste da imagem na placa ($c) pulado, ok"
+  elif grep -q "q4check: OK" "$D/gpu.out"; then echo "imagem na placa ($c): ok"; else echo "imagem na placa ($c): FALHOU"; fail=1; fi
+done
 # partes: a segunda sozinha e a primeira sem a segunda tem que dar erro claro
 ./katana info "$D/q4-00002-of-00002.gguf" 2>&1 | grep -q "abra a primeira" && echo "parte 2 sozinha: erro claro, ok" || { echo "parte 2 sozinha: FALHOU"; fail=1; }
 rm "$D/q4-00002-of-00002.gguf"

@@ -20,6 +20,8 @@
 #include <QJsonObject>
 #include <QImage>
 #include <QImageReader>
+#include <QMimeData>
+#include <QMimeDatabase>
 #include <QTemporaryFile>
 #include <cmath>
 #include <QHash>
@@ -1352,17 +1354,17 @@ bool Backend::enqueue(const QString &text)
 
 // mensagem no meio do ciclo: o motor a le na proxima fronteira de ferramenta e a junta ao resultado; se o pedido
 // acabar antes, ele a le como pedido novo. Nos dois casos responde STEERED (em ordem), e a marca da bolha some.
-bool Backend::steer(const QString &text)
+bool Backend::steer(const QString &text, const QString &image)
 {
     const QString t = Sessoes::umaLinha(text.trimmed()).trimmed();
     if (!m_proc || !m_answering || t.isEmpty())
         return false;
-    m_msgs.append("user", t);
+    m_msgs.append("user", t, image);
     m_msgs.setSteer(m_msgs.count() - 1, true);
     m_steerIdx.append(m_msgs.count() - 1);
-    m_sess.mensagens.append({"user", t, QString(), QDateTime::currentDateTime().toString(Qt::ISODate)});
+    m_sess.mensagens.append({"user", t, image, QDateTime::currentDateTime().toString(Qt::ISODate)});
     saveSession();
-    writeLine(QStringLiteral("\x01STEER ") + t);
+    writeLine(QStringLiteral("\x01STEER ") + Sessoes::marcasDeImagem(image) + t);
     return true;
 }
 
@@ -1583,7 +1585,7 @@ bool Backend::sendMsg(const QString &text, const QString &image)
     }
     QString line = Sessoes::umaLinha(msg);  // o agente le uma linha por turno
     if (!image.isEmpty())
-        line = "@image(" + image + ") " + line;   // o agente resolve a marca (docs/vision.md): a imagem entra nesta mensagem
+        line = Sessoes::marcasDeImagem(image) + line;   // o agente resolve a marca (docs/vision.md): a imagem entra nesta mensagem
     if (!m_sess.valida())
         m_sess = Sessoes::nova(m_model);
     const QString kp = ksessPath(m_sess.id);
@@ -1594,7 +1596,7 @@ bool Backend::sendMsg(const QString &text, const QString &image)
     setTexts({}, {});
     m_speed.clear();
     m_stopRequested = false;
-    m_msgs.append("user", text, image);      // nome = caminho da imagem (a sessao guarda so o caminho)
+    m_msgs.append("user", text, image);      // nome = caminhos das imagens, um por linha (a sessao guarda so o caminho)
     m_sess.mensagens.append({"user", text, image, QDateTime::currentDateTime().toString(Qt::ISODate)});
     if (m_sess.titulo.isEmpty())
         m_sess.titulo = Sessoes::truncar(Sessoes::umaLinha(text), 80);
@@ -1612,12 +1614,34 @@ QString Backend::imageDir() const { return QDir(m_home).filePath("imagens"); }
 bool Backend::attachImage(const QString &pathOrUrl)
 {
     QString p = pathOrUrl.startsWith("file:") ? QUrl(pathOrUrl).toLocalFile() : pathOrUrl;
-    QImageReader r(p);
-    if (!QFileInfo(p).isFile() || !r.canRead())
-        return false;
-    m_attach = QFileInfo(p).absoluteFilePath();
+    const QFileInfo fi(p);
+    const QString nome = fi.fileName();
+    if (m_attach.size() >= 8) { setTexts({}, QStringLiteral("São no máximo 8 imagens por mensagem.")); return false; }
+    QByteArray head;
+    { QFile f(p); if (fi.isFile() && f.open(QIODevice::ReadOnly)) head = f.read(12); }
+    // o motor le estes; os outros formatos que o Qt souber abrir (GIF, TIFF, HEIC com o plugin) viram PNG na pasta de imagens
+    const bool direto = head.startsWith("\x89PNG") || head.startsWith("\xFF\xD8\xFF") || head.startsWith("BM") || (head.startsWith("RIFF") && head.mid(8, 4) == "WEBP");
+    p = fi.absoluteFilePath();
+    if (!direto) {
+        QImageReader r(p);
+        r.setAutoTransform(true);
+        const QImage im = head.isEmpty() || !r.canRead() ? QImage() : r.read();
+        if (im.isNull()) { setTexts({}, QStringLiteral("Não consegui abrir \"%1\" como imagem (use JPEG, PNG, WebP ou BMP).").arg(nome)); return false; }
+        QDir().mkpath(imageDir());
+        p = QDir(imageDir()).filePath("convertida-" + QDateTime::currentDateTime().toString("yyyyMMdd-HHmmss-zzz") + ".png");
+        if (!im.save(p, "PNG")) { setTexts({}, QStringLiteral("Não consegui converter \"%1\".").arg(nome)); return false; }
+    }
+    if (p.contains('\n')) { setTexts({}, QStringLiteral("O nome do arquivo tem uma quebra de linha: renomeie a imagem.")); return false; }
+    if (!m_attach.contains(p)) m_attach.append(p);
     emit imageChanged();
     return true;
+}
+
+void Backend::removeImage(int i)
+{
+    if (i < 0 || i >= m_attach.size()) return;
+    m_attach.removeAt(i);
+    emit imageChanged();
 }
 
 void Backend::clearImage()
@@ -1629,6 +1653,13 @@ void Backend::clearImage()
 
 bool Backend::pasteClipboardImage()
 {
+    const QMimeData *md = QGuiApplication::clipboard()->mimeData();
+    bool any = false;
+    if (md && md->hasUrls()) {      // arquivos copiados no gerenciador: so os que sao imagem; o resto cola como texto
+        for (const QUrl &u : md->urls())
+            if (u.isLocalFile() && QMimeDatabase().mimeTypeForFile(u.toLocalFile()).name().startsWith("image/")) any = attachImage(u.toLocalFile()) || any;
+        if (any) return true;
+    }
     const QImage im = QGuiApplication::clipboard()->image();
     if (im.isNull()) return false;
     QDir().mkpath(imageDir());
@@ -1650,11 +1681,10 @@ bool Backend::sendImage(const QString &text)
     if (m_imgEngine == "look") {                       // so olhar: a imagem vai ao agente junto com a mensagem
         if (m_attach.isEmpty()) return false;
         if (!m_proc) { setTexts({}, QStringLiteral("Escolha um modelo para iniciar o agente.")); return false; }
-        if (!m_ready) { setTexts({}, QStringLiteral("Aguarde o agente terminar.")); return false; }
-        if (m_attach.contains(')') || m_attach.contains('\n')) { setTexts({}, QStringLiteral("O nome do arquivo tem um parenteses: renomeie a imagem.")); return false; }
-        const QString t = text.trimmed().isEmpty() ? QStringLiteral("Descreva a imagem.") : text.trimmed();
-        const QString img = m_attach;
-        if (!sendMsg(t, img)) return false;
+        if (!m_ready && !m_answering) { setTexts({}, QStringLiteral("Aguarde o agente terminar.")); return false; }
+        const QString t = !text.trimmed().isEmpty() ? text.trimmed() : m_attach.size() > 1 ? QStringLiteral("Descreva as imagens.") : QStringLiteral("Descreva a imagem.");
+        const QString img = m_attach.join('\n');
+        if (!(m_ready ? sendMsg(t, img) : steer(t, img))) return false;      // no meio do trabalho a imagem vai junto com a mensagem ao vivo
         m_attach.clear();
         emit imageChanged();
         return true;
@@ -1663,7 +1693,8 @@ bool Backend::sendImage(const QString &text)
         return false;
     const QString engine = m_imgEngine;
     const QString nome = engine == "flux" ? "FLUX" : "Stable";
-    const QString img = m_attach;
+    if (m_attach.size() > 1) { setTexts({}, QStringLiteral("A geração usa uma imagem só: remova as outras.")); return false; }
+    const QString img = m_attach.first();
     QString prompt = text.trimmed();
     if (prompt.isEmpty()) {                                           // o motor nao escreve prompt: sem texto nao ha o que gerar
         m_msgs.append("error", QStringLiteral("Escreva na caixa o que a imagem deve mostrar."));

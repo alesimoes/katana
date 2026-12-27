@@ -119,6 +119,57 @@ def decoders():
         got, e = dec(data, "png"); ok(got is None and e.startswith("error:"), "refused: %s (%s)" % (name, e[-90:]))
 
 
+def webp():
+    """WebP against Pillow pixel by pixel: lossy (every filter strength, segments, partitions), lossless, alpha, animation, EXIF"""
+    from PIL import ImageOps
+    def check(b, what):
+        im = Image.open(io.BytesIO(b)); im = ImageOps.exif_transpose(im)
+        want = white(im) if im.mode == "RGBA" else np.asarray(im.convert("RGB")).astype(int)
+        got, e = dec(b, "webp")
+        d = -1 if got is None or got.shape != want.shape else np.abs(got - want).max()
+        ok(d == 0, "webp %s: largest difference %d %s" % (what, d, e))
+    def save(im, **kw):
+        b = io.BytesIO(); im.save(b, "WEBP", **kw); return b.getvalue()
+    noise = lambda w, h, s: Image.fromarray(np.random.RandomState(s).randint(0, 256, (h, w, 3)).astype(np.uint8))
+    for w, h in ((1, 1), (2, 3), (17, 5), (16, 16), (97, 64), (260, 131), (401, 303)):
+        base = picture(w, h); tag = "%dx%d" % (w, h)
+        al = Image.fromarray((np.mgrid[0:h, 0:w][1] * 255 // max(w - 1, 1)).astype(np.uint8)); rgba = base.convert("RGBA"); rgba.putalpha(al)
+        for q in (0, 10, 50, 80, 100):
+            for m in (0, 4, 6): check(save(base, quality=q, method=m), "lossy q%d m%d %s" % (q, m, tag))
+        check(save(noise(w, h, 5), quality=60), "lossy noise %s" % tag)
+        for m in (0, 3, 6):
+            check(save(base, lossless=True, method=m), "lossless m%d %s" % (m, tag))
+            for c in (2, 4, 13, 200): check(save(base.quantize(c).convert("RGB"), lossless=True, method=m), "lossless %d colors m%d %s" % (c, m, tag))
+        check(save(noise(w, h, 6), lossless=True), "lossless noise %s" % tag)
+        check(save(rgba, lossless=True, exact=True), "lossless alpha %s" % tag)
+        for aq in (100, 40): check(save(rgba, quality=70, alpha_quality=aq), "lossy alpha q%d %s" % (aq, tag))
+        for o in range(1, 9):
+            ex = Image.Exif(); ex[0x0112] = o; check(save(base, quality=85, exif=ex), "orientation %d %s" % (o, tag))
+        check(save(base, quality=80, save_all=True, append_images=[picture(w, h, 4)], duration=100), "animation, first frame %s" % tag)
+
+
+def photos():
+    """camera files: orientation in a PNG, large photos, formats with a helpful refusal"""
+    from PIL import ImageOps
+    base = picture(97, 64)
+    for o in range(1, 9):
+        ex = Image.Exif(); ex[0x0112] = o
+        b = io.BytesIO(); base.save(b, "PNG", exif=ex); got, e = dec(b.getvalue(), "png")
+        want = np.asarray(ImageOps.exif_transpose(Image.open(io.BytesIO(b.getvalue()))).convert("RGB")).astype(int)
+        ok(got is not None and got.shape == want.shape and (got == want).all(), "png orientation %d %s" % (o, e))
+    y, x = np.mgrid[0:9000, 0:12000]
+    big = Image.fromarray(np.stack([x * 255 // 11999, y * 255 // 8999, (x // 40 + y // 40) % 2 * 200], -1).astype(np.uint8))
+    for ss, prog, o in ((2, False, 6), (0, True, 1)):
+        ex = Image.Exif(); ex[0x0112] = o
+        b = io.BytesIO(); big.save(b, "JPEG", quality=92, subsampling=ss, progressive=prog, exif=ex); got, e = dec(b.getvalue(), "jpg")
+        full = ImageOps.exif_transpose(Image.open(io.BytesIO(b.getvalue()))).convert("RGB")
+        want = np.asarray(full.reduce(2)).astype(int)
+        d = 99 if got is None or got.shape != want.shape else np.abs(got - want).mean()
+        ok(d < 1.0, "jpeg of 108 MP (4:%s, orientation %d) comes out at half size: mean difference %.2f %s" % (("44", "22", "20")[ss], o, d, e))
+    for brand, name in ((b"heic", "HEIC"), (b"mif1", "HEIC"), (b"avif", "AVIF")):
+        got, e = dec(b"\0\0\0\x18ftyp" + brand + b"\0" * 64, "heic"); ok(got is None and name + " images are not supported" in e, "refused with a hint: %s" % name)
+
+
 # ---- size rule and bicubic resize ----
 def smart(height, width, factor, mn, mx):
     if max(height, width) / min(height, width) > 200: return None
@@ -297,7 +348,7 @@ def language():
 
 
 only = sys.argv[2:]
-for n, f in (("decoders", decoders), ("resizing", resizing), ("vit", vit), ("language", language)):
+for n, f in (("decoders", decoders), ("webp", webp), ("photos", photos), ("resizing", resizing), ("vit", vit), ("language", language)):
     if not only or n in only: f()
 print("FAILED %d" % bad if bad else "OK")
 sys.exit(1 if bad else 0)
