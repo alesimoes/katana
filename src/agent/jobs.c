@@ -69,11 +69,47 @@ static size_t job_tail(const Job *j, char *out, size_t max) {
 
 #endif
 
+/* ---- Crypto: chave escrita na chamada. A ferramenta recusa, mas o texto ja esta na resposta do modelo: vira asteriscos (mesmo tamanho) antes de
+ * ir para o historico, a sessao e o registro. Referencia (file:, env: ...) fica como esta. ---- */
+static const char *ks_find(const char *p, const char *e, const char *w) { const size_t n = strlen(w); for (; (size_t)(e - p) >= n && p < e; p++) if (!memcmp(p, w, n)) return p; return NULL; }
+static void ks_mask(char *p, char *e, const char *name, int refs) {
+    static const char *const R[] = {"file:", "text-file:", "hex-file:", "base64-file:", "env:", "hex-env:", "base64-env:"};
+    static const struct { const char *open, *close; } F[] = { {"\"%s\"", "\""}, {"<parameter=%s>", "</parameter>"}, {"<arg_key>%s</arg_key>", "</arg_value>"}, {"{%s:<|\"|>", "<|\"|>"}, {",%s:<|\"|>", "<|\"|>"} };
+    for (int f = 0; f < 5; f++) {
+        char o[80]; snprintf(o, sizeof o, F[f].open, name);
+        for (const char *h = p; (h = ks_find(h, e, o)); ) {
+            char *v = (char *)h + strlen(o), *q; h = v;
+            if (f == 0) { while (v < e && (isspace((unsigned char)*v) || *v == ':')) v++; if (v >= e || *v != '"') continue; v++; for (q = v; q < e && *q != '"'; q++) if (*q == '\\' && q + 1 < e) q++; }
+            else { if (f == 2) { const char *a = ks_find(v, e, "<arg_value>"); if (!a) continue; v = (char *)a + 11; } const char *c = ks_find(v, e, F[f].close); q = c ? (char *)c : e; }
+            if (q > e) q = e;
+            char *b = v; while (b < q && isspace((unsigned char)*b)) b++;
+            int ref = 0; if (refs) for (int i = 0; i < 7; i++) if ((size_t)(q - b) > strlen(R[i]) && !strncmp(b, R[i], strlen(R[i]))) ref = 1;
+            if (!ref) for (; b < q; b++) if (!isspace((unsigned char)*b)) *b = '*';
+            h = q;
+        }
+    }
+}
+static void ks_secrets(char *p, char *e) { static const char *const N[] = {"key", "password", "passphrase", "secret", "private_key"}; for (int i = 0; i < 5; i++) ks_mask(p, e, N[i], 1); }      /* os outros nomes nao existem na ferramenta, mas o modelo pode tentar */
+static void key_scrub(char *p, size_t n) {
+    static const char *const N[] = {"<function=Crypto>", "\"Crypto\"", "call:Crypto{", "<tool_call>Crypto"};
+    char *e = p + n; if (!p || !ks_find(p, e, "Crypto")) return;
+    for (int i = 0; i < 4; i++) for (const char *h = p; (h = ks_find(h, e, N[i])); h++) {
+        const char *s = h, *z = ks_find(h, e, "</tool_call>"), *y = ks_find(h, e, "<tool_call|>"); if (!z || (y && y < z)) z = y;
+        while (s > p && !(e - s >= 9 && !memcmp(s, "tool_call", 9))) s--;      /* no JSON os argumentos podem vir antes do nome */
+        ks_secrets((char *)s, z ? (char *)z : e);
+    }
+}
+
 /* argumentos de uma chamada para mostrar ou gravar (marcador TOOL, log de acoes, fluxo do modo sem cabeca): o texto que o
  * SendInput escreve no stdin de uma tarefa pode ser senha ou codigo, entao vira "***". Outras ferramentas: devolve ap como
  * esta. Em JSON ("text": "...") e em XML (<parameter=text>...</parameter>). *pend recebe o fim do texto devolvido. */
 static const char *job_redact(const char *name, const char *ap, const char *end, char *buf, size_t cap, const char **pend) {
     *pend = end;
+    if (name && ap && end > ap && cap > 1 && strcmp(name, "Crypto") == 0) {      /* chave direta, e o texto que vai ser cifrado ou autenticado */
+        const size_t n = (size_t)(end - ap) < cap - 1 ? (size_t)(end - ap) : cap - 1; memcpy(buf, ap, n); buf[n] = 0; *pend = buf + n; ks_secrets(buf, buf + n);
+        if (ks_find(buf, buf + n, "encrypt") || ks_find(buf, buf + n, "mac")) ks_mask(buf, buf + n, "input", 0);
+        return buf;
+    }
     if (!name || strcmp(name, "SendInput") != 0 || !ap || end <= ap || cap < 32) return ap;
     size_t o = 0;
     const char *p = ap;

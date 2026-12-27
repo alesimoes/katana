@@ -63,6 +63,7 @@ static const CtTool g_ct[] = {
     {"ListAgents", ct_listagents, 1, CT_LISTAGENTS_DESC, CT_LISTAGENTS_PROPS, CT_LISTAGENTS_REQ},
     {"SubagentHandback", ct_subagenthandback, 1, CT_SUBAGENTHANDBACK_DESC, CT_SUBAGENTHANDBACK_PROPS, CT_SUBAGENTHANDBACK_REQ},
     {"Workflow", ct_workflow, 0, CT_WORKFLOW_DESC, CT_WORKFLOW_PROPS, CT_WORKFLOW_REQ},
+    {"Crypto", ct_crypto, 0, CT_CRYPTO_DESC, CT_CRYPTO_PROPS, CT_CRYPTO_REQ},
     {"Render", ct_render, 0, CT_RENDER_DESC, CT_RENDER_PROPS, CT_RENDER_REQ},
     {"RunAlgorithm", ct_runalgorithm, 1, CT_RUNALGO_DESC, CT_RUNALGO_PROPS, CT_RUNALGO_REQ},
     {"AlgorithmRef", ct_algorithmref, 1, CT_ALGOREF_DESC, CT_ALGOREF_PROPS, CT_ALGOREF_REQ},
@@ -244,7 +245,7 @@ static const char *const g_ct_short[][4] = {
 #undef S
 #undef I
 #undef B
-static int ct_ready(const CtTool *t) { return t && !strstr(t->desc, "(not implemented yet)"); }
+static int ct_ready(const CtTool *t) { return t && !strstr(t->desc, "(not implemented yet)") && (t->fn != ct_crypto || cy_tool_on()); }
 /* declaracao de uma ferramenta, numa linha, no formato do bloco <tools> do prompt; 0 se nao existe ou nao esta pronta */
 static size_t ct_decl(char *out, size_t cap, const char *name) {
     const CtTool *t = ct_lookup(name);
