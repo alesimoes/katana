@@ -442,6 +442,10 @@ static int fxg_main(int argc, char **argv);                      /* render/fxgen
 static int sdl_main(int argc, char **argv);                      /* render/sdlogo.c */
 static int sdm_main(int argc, char **argv);                      /* render/sdmask.c */
 static int krd_main(int argc, char **argv);                      /* render/krdit.c */
+static int krt_convert(const char *dir, const char *out_path);   /* render/fxconvert_text.c */
+static int krv_main(int argc, char **argv);                      /* render/krvae.c */
+static int krg_main(int argc, char **argv);                      /* render/krgen.c */
+static int krg_text_main(int argc, char **argv);
 static int fxr_main(int argc, char **argv);                      /* render/fxtrain.c */
 static int render_main(int argc, char **argv) {
     g_cv_skip_int = 1;      /* position_ids do CLIP e outros tensores de inteiros: nao entram */
@@ -459,6 +463,10 @@ static int render_main(int argc, char **argv) {
     if (argc >= 1 && !strcmp(argv[0], "logo")) return sdl_main(argc - 1, argv + 1);
     if (argc >= 1 && !strcmp(argv[0], "mask")) return sdm_main(argc - 1, argv + 1);
     if (argc >= 1 && !strcmp(argv[0], "krea-dit")) return krd_main(argc - 1, argv + 1);
+    if (argc >= 3 && !strcmp(argv[0], "krea-convert-text")) return krt_convert(argv[1], argv[2]);
+    if (argc >= 1 && !strcmp(argv[0], "krea-text")) return krg_text_main(argc - 1, argv + 1);
+    if (argc >= 1 && !strcmp(argv[0], "krea-vae")) return krv_main(argc - 1, argv + 1);
+    if (argc >= 1 && !strcmp(argv[0], "krea-gen")) return krg_main(argc - 1, argv + 1);
     if (argc >= 1 && !strcmp(argv[0], "flux-vae")) return fxv_main(argc - 1, argv + 1);
     if (argc >= 4 && !strcmp(argv[0], "convert")) {
         for (int i = 4; i < argc; i++) {

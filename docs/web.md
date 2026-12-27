@@ -47,9 +47,9 @@ Test hook: `KATANA_AGENT_EXE=path` makes the server run another executable in pl
 
 The page commands an agent that runs commands and writes files on this machine, so:
 
-* only loopback connections are served (`/web/*` and the page answer 403 to any other peer, even with `KATANA_HOST` opened);
+* only loopback connections are served, and not those forwarded by a proxy (`/web/*` and the page answer 403 to any other peer, even with `KATANA_HOST` opened);
 * `Host` must be exactly `127.0.0.1:PORT` or `localhost:PORT` (anti DNS rebinding) and `Origin`, when present, must be the same host;
-* a random 128-bit key is printed in the opening URL; the first request (`/?token=...`) is answered with a `HttpOnly; SameSite=Strict` cookie and a redirect to `/`, so the key leaves the address bar and the history; every page file and every endpoint needs the cookie (constant-time comparison);
+* a random 128-bit key is printed in the opening URL; the first request (`/?token=...`) is answered with a `HttpOnly; SameSite=Strict` cookie and a redirect to `/`, so the key leaves the address bar and the history; the cookie has its own random value and expires after 12 hours with no page open or 7 days in any case (`KATANA_WEB_IDLE`, `KATANA_WEB_MAX`, in seconds): open the printed address again; every page file and every endpoint needs the cookie (constant-time comparison);
 * every non-GET request must carry `X-Katana: web`, which a page on another site cannot send without a CORS preflight, and the server never answers preflights;
 * the page has a Content-Security-Policy (`script-src 'self'`; no inline script, no external host), and the page builds user and tool text with `textContent`; the only HTML comes from `Markdown.js`, `Highlight.js` and `Verbs.js`, which escape `& < >` first;
 * the agent child does not receive `KATANA_API_KEY` or `KATANA_HOST`;
