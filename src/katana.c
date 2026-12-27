@@ -224,6 +224,7 @@
 #include "studio/geo/all.c"              /* estudio de jogos: nucleo de geometria e pecas (docs/studio/geometry.md); prefixos geo_/Geo */
 #include "tools/advancedmath.c"          /* AdvancedMath: a matematica avancada como ferramenta */
 #include "studio/module.c"             /* modulo do estudio de jogos: o unico ponto que o nucleo usa (liga e desliga) */
+#include "studio/mat/all.c"              /* estudio de jogos: materiais e texturas (docs/studio/materials.md); a espinha do estudio o acha por ST_MAKER_MAT */
 #include "tools/table.c"               /* tabela, despacho e katana tool */
 #include "agent/brief.c"               /* formato brief do KATANA.md: lint, never/ask impostos, nota de fim de pedido */
 #include "agent/docsel.c"              /* o motor escolhe, nos .md do projeto, os trechos que importam para o pedido */

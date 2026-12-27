@@ -40,3 +40,5 @@ desktop-qt/packaging/tools/*.AppImage
 tmp-pqc/
 tools/mathtest/mathtest
 /geotest
+tools/mattest/mattest
+tools/mattest/out/
