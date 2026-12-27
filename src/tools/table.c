@@ -78,6 +78,7 @@ static const CtTool g_ct[] = {
     {"QuantumPhysics", ct_quantumphysics, 1, CT_QUANTUMPHYSICS_DESC, CT_QUANTUMPHYSICS_PROPS, CT_QUANTUMPHYSICS_REQ},
     {"PostQuantum", ct_postquantum, 0, CT_POSTQUANTUM_DESC, CT_POSTQUANTUM_PROPS, CT_POSTQUANTUM_REQ},
     {"AdvancedMath", ct_advancedmath, 1, CT_ADVANCEDMATH_DESC, CT_ADVANCEDMATH_PROPS, CT_ADVANCEDMATH_REQ},
+    {"NetDefense", ct_netdefense, 1, CT_NETDEFENSE_DESC, CT_NETDEFENSE_PROPS, CT_NETDEFENSE_REQ},
 };
 #define CT_N ((int)(sizeof g_ct / sizeof g_ct[0]))
 
@@ -166,6 +167,7 @@ static size_t ct_args_error(char *out, size_t cap, const CtTool *t, const char *
 static const char *const g_ct_alias[][2] = {
     { "Grep", "|include|case_insensitive|ignore_case|regex|fixed_strings|" },
     { "RunAlgorithm", "|values|records|by|desc|unique|target|k|largest|edges|nodes|directed|from|to|source|sink|items|capacity|unbounded|coins|amount|intervals|allow_equal|a|b|text|pattern|words|" },
+    { "NetDefense", "|parts|flows|name|" },
     { "AdvancedMath", "|*|" },      /* cada operacao le os proprios argumentos (n, expr, basis, ...) e o erro dela diz o que falta */
 };
 static int ct_alias_ok(const char *tool, const char *k, size_t kl) {
@@ -259,7 +261,7 @@ static int ct_ready(const CtTool *t) { return t && !strstr(t->desc, "(not implem
 /* declaracao de uma ferramenta, numa linha, no formato do bloco <tools> do prompt; 0 se nao existe ou nao esta pronta */
 static size_t ct_decl(char *out, size_t cap, const char *name) {
     const CtTool *t = ct_lookup(name);
-    if (!ct_ready(t) || cap < 64 || !launch_tool_allowed(name) || mr_hidden(name) || al_off(name) || ph_off(name) || bc_off(name)) return 0;
+    if (!ct_ready(t) || cap < 64 || !launch_tool_allowed(name) || mr_hidden(name) || al_off(name) || ph_off(name) || bc_off(name) || nd_off(name)) return 0;
     for (size_t i = 0; i < sizeof g_ct_short / sizeof g_ct_short[0]; i++) if (strcmp(g_ct_short[i][0], name) == 0) {
         Buf sd = {0};      /* a descricao curta tem aspas (Read: pages ("1-5"); Edit: insert_after ""): sem escape o JSON saia invalido */
         js_escape(&sd, g_ct_short[i][1], strlen(g_ct_short[i][1]));
@@ -284,7 +286,7 @@ static size_t ct_names(char *out, size_t cap, const char *const *skip) {
         if (!ct_ready(&g_ct[i])) continue;
         int s = 0;
         for (int k = 0; skip && skip[k]; k++) if (strcmp(skip[k], g_ct[i].name) == 0) s = 1;
-        if (s || !launch_tool_allowed(g_ct[i].name) || mr_hidden(g_ct[i].name) || al_off(g_ct[i].name) || ph_off(g_ct[i].name) || bc_off(g_ct[i].name) || o + strlen(g_ct[i].name) + 3 >= cap) continue;
+        if (s || !launch_tool_allowed(g_ct[i].name) || mr_hidden(g_ct[i].name) || al_off(g_ct[i].name) || ph_off(g_ct[i].name) || bc_off(g_ct[i].name) || nd_off(g_ct[i].name) || o + strlen(g_ct[i].name) + 3 >= cap) continue;
         o += (size_t)snprintf(out + o, cap - o, "%s%s", o ? ", " : "", g_ct[i].name);
     }
     return o;
@@ -296,7 +298,7 @@ static size_t ct_sigs(char *out, size_t cap, const char *const *skip) {
         if (!ct_ready(&g_ct[i])) continue;
         int s = 0;
         for (int k = 0; skip && skip[k]; k++) if (strcmp(skip[k], g_ct[i].name) == 0) s = 1;
-        if (s || !launch_tool_allowed(g_ct[i].name) || mr_hidden(g_ct[i].name) || al_off(g_ct[i].name) || ph_off(g_ct[i].name) || bc_off(g_ct[i].name)) continue;
+        if (s || !launch_tool_allowed(g_ct[i].name) || mr_hidden(g_ct[i].name) || al_off(g_ct[i].name) || ph_off(g_ct[i].name) || bc_off(g_ct[i].name) || nd_off(g_ct[i].name)) continue;
         char sg[300]; const size_t l = ct_sig(sg, sizeof sg, &g_ct[i], 0);
         if (o + l + 3 >= cap) break;
         o += (size_t)snprintf(out + o, cap - o, "%s%s", o ? ", " : "", sg);

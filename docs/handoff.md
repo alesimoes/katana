@@ -21,6 +21,12 @@ with its own value and expiry, warning when open to the network without TLS. Wha
 decision), is in `docs/auth.md`. Checked with tiny models: `python3 tools/servertest/test_server.py --security ./katana`. Not run: Windows build, a real proxy.
 
 
+## Update (2026-12-27, network and web defense in the binary: `NetDefense`)
+
+`src/defense/net_*.c` and the tool `src/tools/netdefense.c`: read-only audit of this machine, log and pcap analysis, a small intrusion rule
+language, web code review, check of the user's own site (confirmation outside localhost), threat model and attack catalog; details and limits in
+`docs/network-defense.md`. Checked without a model by `tools/tooltest/netdefense.sh`. Not run: a real model calling the tool; nothing measured.
+
 ## Update (2026-12-27, advanced mathematics in the binary: `AdvancedMath`)
 
 `src/math/` (own module, `x*` prefixes, no dependency on the rest of katana) and the tool `src/tools/advancedmath.c`: 72 operations over number

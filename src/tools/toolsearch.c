@@ -45,6 +45,7 @@ static void tsr_add(TsrCand **v, int *n, char *name, char *desc, char *schema) {
     (*n)++;
 }
 static int ph_off(const char *tool);      /* compute/phys_run.c */
+static int nd_off(const char *tool);      /* tools/netdefense.c */
 /* todas as ferramentas conhecidas (copias em memoria nova) */
 static int tsr_collect(TsrCand **v) {
     int n = 0;
@@ -53,7 +54,7 @@ static int tsr_collect(TsrCand **v) {
         for (int i = 0; ct_tool_info(i, &nm, &ds, &pr, &rq); i++) {
             /* so o que o agente pode chamar de fato: fora o que --allowed-tools/--disallowed-tools recusa, o que ainda nao esta pronto e o relatorio do
              * subagente fora de um subagente (a definicao levaria a uma chamada que o despacho recusa) */
-            if (!launch_tool_allowed(nm) || mr_hidden(nm) || ph_off(nm) || strstr(ds, "(not implemented yet)") || (!strcmp(nm, "SubagentHandback") && !g_in_sub)) continue;
+            if (!launch_tool_allowed(nm) || mr_hidden(nm) || ph_off(nm) || nd_off(nm) || strstr(ds, "(not implemented yet)") || (!strcmp(nm, "SubagentHandback") && !g_in_sub)) continue;
             McpB sc = {0};
             mcp_bputs(&sc, "{\"type\": \"object\", \"properties\": {"); mcp_bputs(&sc, pr);
             mcp_bputs(&sc, "}, \"required\": ["); mcp_bputs(&sc, rq); mcp_bputs(&sc, "]}");
