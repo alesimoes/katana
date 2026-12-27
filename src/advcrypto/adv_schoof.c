@@ -1,4 +1,4 @@
-/* compute/adv_schoof.c: algoritmo de Schoof (1985) para contar os pontos de uma curva eliptica y^2 = x^3 + ax + b sobre F_p.
+/* advcrypto/adv_schoof.c: algoritmo de Schoof (1985) para contar os pontos de uma curva eliptica y^2 = x^3 + ax + b sobre F_p.
  *   #E = p + 1 - t com |t| <= 2 sqrt(p) (Hasse). Para cada primo pequeno l, o traco t mod l sai da equacao caracteristica do
  *   Frobenius pi(x, y) = (x^p, y^p) restrita aos pontos de l-torsao: pi^2 - t pi + p = 0. Os pontos de l-torsao sao as
  *   raizes do polinomio de divisao psi_l, entao a conta e feita no anel F_p[x, y] / (psi_l(x), y^2 - x^3 - ax - b):
@@ -15,10 +15,10 @@
 typedef struct { int d; uint64_t c[ADSCH_MAXD + 1]; } AdSchPoly;       /* d = -1 e o zero */
 typedef struct { uint64_t p, a, b; } AdSchCurve;
 static uint64_t adsch_p;
-static uint64_t adsch_mul(uint64_t a, uint64_t b) { return (uint64_t)((unsigned __int128)a * b % adsch_p); }
+static uint64_t adsch_mul(uint64_t a, uint64_t b) { return adv_mulmod64(a, b, adsch_p); }
 static uint64_t adsch_add(uint64_t a, uint64_t b) { uint64_t s = a + b; return s >= adsch_p ? s - adsch_p : s; }
 static uint64_t adsch_sub(uint64_t a, uint64_t b) { return a >= b ? a - b : a + adsch_p - b; }
-static uint64_t adsch_powm(uint64_t a, uint64_t e) { uint64_t r = 1; while (e) { if (e & 1) r = adsch_mul(r, a); a = adsch_mul(a, a); e >>= 1; } return r; }
+static uint64_t adsch_powm(uint64_t a, uint64_t e) { return adv_powmod64(a, e, adsch_p); }
 static uint64_t adsch_invm(uint64_t a) { return adsch_powm(a, adsch_p - 2); }
 
 /* polinomios grandes (temporarios) */
@@ -211,20 +211,6 @@ static int adsch_trace_mod(const AdSchCurve *E, int l) {
     return -1;
 }
 static uint64_t adsch_isqrt(uint64_t n) { uint64_t r = (uint64_t)sqrtl((long double)n); while (r * r > n) r--; while ((r + 1) * (r + 1) <= n) r++; return r; }
-static int adsch_isprime(uint64_t n) {
-    if (n < 2) return 0;
-    for (uint64_t q = 2; q < 64 && q < n; q++) if (n % q == 0) return 0;
-    if (n < 4096) return 1;
-    uint64_t d = n - 1, s = 0, save = adsch_p; while (!(d & 1)) { d >>= 1; s++; }
-    adsch_p = n; int pr = 1;
-    static const uint64_t bases[] = { 2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37 };
-    for (int i = 0; i < 12 && pr; i++) {
-        uint64_t x = adsch_powm(bases[i] % n, d); if (x == 1 || x == n - 1) continue;
-        int c = 0; for (uint64_t r = 1; r < s; r++) { x = adsch_mul(x, x); if (x == n - 1) { c = 1; break; } }
-        if (!c) pr = 0;
-    }
-    adsch_p = save; return pr;
-}
 /* #E(F_p) pelo Schoof; 0 se falhar. p primo > 3, curva nao singular. */
 static uint64_t adsch_count(uint64_t p, uint64_t a, uint64_t b) {
     AdSchCurve E = { p, a % p, b % p };
@@ -238,7 +224,7 @@ static uint64_t adsch_count(uint64_t p, uint64_t a, uint64_t b) {
         t = g.d >= 1 ? 0 : 1; M = 2;
     }
     for (int l = 3; M <= bound; l += 2) {
-        if (!adsch_isprime((uint64_t)l) || (uint64_t)l == p) continue;
+        if (!adv_isprime64((uint64_t)l) || (uint64_t)l == p) continue;
         int r = adsch_trace_mod(&E, l);
         if (r < 0) return 0;
         /* teorema chines: t = t (mod M), t = r (mod l) */
@@ -305,7 +291,7 @@ static void adv_schoof_test(void) {
     adv_check(ok, nm);
     /* p de 40 e de 61 bits: N dentro de Hasse e N P = O para pontos aleatorios (a contagem direta seria longa demais) */
     uint64_t big[2] = { (1ull << 40) + 1, 2305843009213693951ull };                       /* primeiro primo acima de 2^40; 2^61 - 1 */
-    while (!adsch_isprime(big[0])) big[0] += 2;
+    while (!adv_isprime64(big[0])) big[0] += 2;
     for (int i = 0; i < 2; i++) {
         uint64_t p = big[i], a = adv_rand64() % p, b = adv_rand64() % p, N = adsch_count(p, a, b), sq = adsch_isqrt(p);
         int good = N != 0 && N + 2 * sq + 2 >= p + 1 && N <= p + 1 + 2 * sq + 2;

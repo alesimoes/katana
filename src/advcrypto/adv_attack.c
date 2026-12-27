@@ -1,4 +1,4 @@
-/* compute/adv_attack.c: criptoanalise de livro-texto, como material de aprendizado.
+/* advcrypto/adv_attack.c: criptoanalise de livro-texto, como material de aprendizado.
  * Cada ataque roda contra um exemplo montado aqui mesmo, com o defeito colocado de proposito (cifra classica,
  * nonce repetido, RSA sem padding, primos proximos, oraculo de padding numa cifra de bloco de brinquedo, MAC
  * mal construido, comparacao com saida antecipada, grupo pequeno). Nada aqui mira sistema ou formato real: o
@@ -169,8 +169,6 @@ static void adv_timing_attack(uint8_t out[16]) {
 }
 
 /* ---- 7. logaritmo discreto em grupo pequeno: passo de bebe, passo de gigante ---- */
-static uint64_t adv_mulmod64(uint64_t a, uint64_t b, uint64_t m) { return (uint64_t)((adv_u128)a * b % m); }
-static uint64_t adv_powmod64(uint64_t b, uint64_t e, uint64_t m) { uint64_t r = 1; for (b %= m; e; e >>= 1) { if (e & 1) r = adv_mulmod64(r, b, m); b = adv_mulmod64(b, b, m); } return r; }
 typedef struct { uint64_t v; uint32_t j; } AdvBsgs;
 static int adv_bsgs_cmp(const void *a, const void *b) { uint64_t x = ((const AdvBsgs *)a)->v, y = ((const AdvBsgs *)b)->v; return x < y ? -1 : x > y; }
 /* acha x com g^x = y mod p (p primo < 2^32) em ~2*sqrt(p) operacoes; -1 se nao existe */

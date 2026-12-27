@@ -1,4 +1,4 @@
-/* compute/adv_sig.c: assinaturas alem do basico, sobre a P-256.
+/* advcrypto/adv_sig.c: assinaturas alem do basico, sobre a P-256.
  *   Schnorr, multiassinatura n-de-n com agregacao de chaves, assinatura em limiar FROST (RFC 9591, com o vetor
  *   publico), assinatura cega de Schnorr e de RSA (Chaum), e funcao aleatoria verificavel ECVRF (RFC 9381,
  *   suite P256-SHA256-TAI, com o vetor publico).

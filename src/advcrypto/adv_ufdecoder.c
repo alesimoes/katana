@@ -1,4 +1,4 @@
-/* compute/adv_ufdecoder.c: decodificador union-find (Delfosse e Nickerson, 2017/2021) para o codigo torico.
+/* advcrypto/adv_ufdecoder.c: decodificador union-find (Delfosse e Nickerson, 2017/2021) para o codigo torico.
  *   Codigo torico L x L: 2 L^2 qubits nas arestas de uma grade periodica; os estabilizadores de vertice detectam erros Z
  *   (um defeito em cada ponta de uma cadeia de erros). O decodificador:
  *   1. crescimento: cada aglomerado com numero impar de defeitos cresce meia aresta em todas as direcoes, ao mesmo tempo

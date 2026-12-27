@@ -1,4 +1,4 @@
-/* compute/adv_h2c_bls_consts.inc: constantes do mapa de isogenia de grau 11 da BLS12-381 G1 (RFC 9380, apendice E.2) e os vetores
+/* advcrypto/adv_h2c_bls_consts.inc: constantes do mapa de isogenia de grau 11 da BLS12-381 G1 (RFC 9380, apendice E.2) e os vetores
  * da suite BLS12381G1_XMD:SHA-256_SSWU_RO_ (RFC 9380, J.9.1), extraidos do texto da RFC por script (nao editar a mao). */
 static const char *const adh2b_k1[12] = {
     "11a05f2b1e833340b809101dd99815856b303e88a2d7005ff2627b56cdb4e2c85610c2d5f2e62d6eaeac1662734649b7",

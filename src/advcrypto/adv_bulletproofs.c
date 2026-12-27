@@ -1,4 +1,4 @@
-/* compute/adv_bulletproofs.c: prova de intervalo Bulletproofs completa (Bunz et al. 2018, secoes 4.1 a 4.3), agregada.
+/* advcrypto/adv_bulletproofs.c: prova de intervalo Bulletproofs completa (Bunz et al. 2018, secoes 4.1 a 4.3), agregada.
  *   Prova que m compromissos de Pedersen V_j = v_j G + g_j H guardam valores em [0, 2^n), sem revelar nada, com
  *   2 log2(n m) + 4 pontos e 5 escalares: os bits de todos os valores viram vetores a_L, a_R = a_L - 1, o provador se
  *   compromete com eles (A) e com mascaras (S), os desafios y, z juntam as n m restricoes de bit num unico produto interno

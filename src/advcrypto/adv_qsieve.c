@@ -1,4 +1,4 @@
-/* compute/adv_qsieve.c: peneira quadratica com varios polinomios (MPQS, Silverman 1987) para fatorar inteiros de 20 a ~37 digitos.
+/* advcrypto/adv_qsieve.c: peneira quadratica com varios polinomios (MPQS, Silverman 1987) para fatorar inteiros de 20 a ~37 digitos.
  *   Ideia: achar X, Y com X^2 = Y^2 (mod N) e X != +-Y; entao mdc(X - Y, N) e um fator proprio.
  *   1. base de fatores: -1, 2 e os primos p com N residuo quadratico mod p (Legendre), cada um com a raiz de N mod p;
  *   2. polinomios Q(x) = a x^2 + 2 b x + c com a = q^2, b^2 = N (mod a) e c = (b^2 - N)/a, de modo que
@@ -18,15 +18,13 @@ typedef unsigned __int128 adqs_u128;
 typedef struct { uint32_t p, t, lg, r1, r2; } AdQsPrime;             /* primo, raiz de N mod p, log2(p), posicoes do polinomio atual */
 typedef struct { adqs_i128 X; uint32_t q; uint16_t nf; uint16_t f[48]; } AdQsRel;     /* fatores: indices na base (com repeticao) */
 
-static uint64_t adqs_powm(uint64_t a, uint64_t e, uint64_t m) { uint64_t r = 1 % m; a %= m; while (e) { if (e & 1) r = (uint64_t)((adqs_u128)r * a % m); a = (uint64_t)((adqs_u128)a * a % m); e >>= 1; } return r; }
 static uint32_t adqs_mod(adqs_u128 n, uint32_t p) { return (uint32_t)(n % p); }
-static int adqs_isprime32(uint32_t n) { if (n < 2) return 0; for (uint32_t d = 2; (uint64_t)d * d <= n; d++) if (n % d == 0) return 0; return 1; }
 /* raiz quadrada de n mod p (p primo impar, n residuo) por Tonelli-Shanks */
 static uint32_t adqs_sqrtm(uint32_t n, uint32_t p) {
     uint64_t q = p - 1, s = 0, z = 2; while (!(q & 1)) { q >>= 1; s++; }
-    if (s == 1) return (uint32_t)adqs_powm(n, (p + 1) / 4, p);
-    while (adqs_powm(z, (p - 1) / 2, p) != p - 1) z++;
-    uint64_t m = s, c = adqs_powm(z, q, p), t = adqs_powm(n, q, p), r = adqs_powm(n, (q + 1) / 2, p);
+    if (s == 1) return (uint32_t)adv_powmod64(n, (p + 1) / 4, p);
+    while (adv_powmod64(z, (p - 1) / 2, p) != p - 1) z++;
+    uint64_t m = s, c = adv_powmod64(z, q, p), t = adv_powmod64(n, q, p), r = adv_powmod64(n, (q + 1) / 2, p);
     while (t != 1) {
         uint64_t i = 0, tt = t; while (tt != 1) { tt = tt * tt % p; i++; }
         uint64_t b = c; for (uint64_t j = 0; j + 1 < m - i; j++) b = b * b % p;
@@ -106,10 +104,10 @@ static adqs_u128 adqs_factor(adqs_u128 N, int *rels_out, int *polys_out) {
     /* base: indice 0 e -1; depois 2 e os primos com (N/p) = 1 */
     s.fb[0].p = 2; s.fb[0].t = 1; s.fb[0].lg = 1; s.nfb = 1;
     for (uint32_t p = 3; s.nfb < fbsize && s.nfb < ADQS_FBMAX; p += 2) {
-        if (!adqs_isprime32(p)) continue;
+        if (!adv_isprime64(p)) continue;
         uint32_t np = adqs_mod(N, p);
         if (np == 0) return p;
-        if (adqs_powm(np, (p - 1) / 2, p) != 1) continue;
+        if (adv_powmod64(np, (p - 1) / 2, p) != 1) continue;
         s.fb[s.nfb].p = p; s.fb[s.nfb].t = adqs_sqrtm(np, p); s.fb[s.nfb].lg = (uint32_t)(log2((double)p) + 0.5); s.nfb++;
     }
     s.want = s.nfb + 24; s.rel = calloc((size_t)s.want, sizeof(AdQsRel));
@@ -124,12 +122,12 @@ static adqs_u128 adqs_factor(adqs_u128 N, int *rels_out, int *polys_out) {
         /* proximo q */
         for (q += 4;; q += 4) {
             int pr = 1; for (uint64_t d = 3; d * d <= q; d += 2) if (q % d == 0) { pr = 0; break; }
-            if (pr && adqs_powm((uint64_t)(N % q), (q - 1) / 2, q) == 1) break;
+            if (pr && adv_powmod64((uint64_t)(N % q), (q - 1) / 2, q) == 1) break;
         }
         s.polys++;
         adqs_i128 a = (adqs_i128)q * q;
         /* b0^2 = N mod q (q = 3 mod 4), levantado por Hensel ate mod q^2 */
-        uint64_t Nq = (uint64_t)(N % q), b0 = adqs_powm(Nq, (q + 1) / 4, q);
+        uint64_t Nq = (uint64_t)(N % q), b0 = adv_powmod64(Nq, (q + 1) / 4, q);
         adqs_i128 diff = ((adqs_i128)N - (adqs_i128)b0 * b0) / (adqs_i128)q;            /* exato */
         int64_t dm = (int64_t)(diff % (adqs_i128)q); if (dm < 0) dm += (int64_t)q;
         int64_t k = (int64_t)((adqs_u128)(uint64_t)dm * (uint64_t)adqs_inv((int64_t)(2 * b0 % q), (int64_t)q) % q);

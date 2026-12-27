@@ -1,4 +1,4 @@
-/* compute/adv_dkg.c: geracao distribuida de chave (DKG de Pedersen, como no artigo do FROST) e renovacao proativa das partes.
+/* advcrypto/adv_dkg.c: geracao distribuida de chave (DKG de Pedersen, como no artigo do FROST) e renovacao proativa das partes.
  *   Ninguem conhece a chave privada do grupo em momento algum: cada participante sorteia o proprio polinomio de grau t-1,
  *   publica os compromissos de Feldman dos coeficientes com uma prova de Schnorr de que conhece o termo livre (isso impede o
  *   ataque de chave forjada, em que o ultimo a falar escolhe a chave do grupo), e manda a cada outro a avaliacao do polinomio

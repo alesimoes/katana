@@ -1,4 +1,4 @@
-/* compute/adv_musig2_vectors.inc: vetores oficiais de BIP-340 (test-vectors.csv) e BIP-327 (os .json de bip-0327/vectors),
+/* advcrypto/adv_musig2_vectors.inc: vetores oficiais de BIP-340 (test-vectors.csv) e BIP-327 (os .json de bip-0327/vectors),
  * copiados sem mudanca do repositorio bitcoin/bips (gerado por script; nao editar a mao). */
 typedef struct { const char *sk, *pk, *aux, *msg, *sig; int ok; } AdmBip340;
 static const AdmBip340 adm_bip340[] = {

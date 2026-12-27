@@ -1,4 +1,4 @@
-/* compute/adv_h2c_bls.c: hash para a curva BLS12-381 G1 pela suite padronizada BLS12381G1_XMD:SHA-256_SSWU_RO_ (RFC 9380).
+/* advcrypto/adv_h2c_bls.c: hash para a curva BLS12-381 G1 pela suite padronizada BLS12381G1_XMD:SHA-256_SSWU_RO_ (RFC 9380).
  *   expand_message_xmd -> dois elementos do corpo -> SSWU simplificado na curva isogena E' (A'B' != 0) -> mapa de isogenia de
  *   grau 11 de volta para E: y^2 = x^3 + 4 -> soma dos dois pontos -> limpeza do cofator por h_eff = 1 - z.
  *   Com isso, as assinaturas BLS com assinatura em G1 (variante "min-sig") passam a usar o hash interoperavel; o hash por

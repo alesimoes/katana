@@ -1,4 +1,4 @@
-/* compute/adv_cli.c: katana advcrypto - o laboratorio de criptografia avancada no binario.
+/* advcrypto/adv_cli.c: katana advcrypto - o laboratorio de criptografia avancada no binario.
  *   katana advcrypto test [-v] [grupo]   roda os testes (vetores publicos onde existem); semente fixa
  *   katana advcrypto list [--md]         a matriz nivel x item x estado (a mesma de docs/compute/crypto-advanced.md)
  *   katana advcrypto shamir-split <hex> <n> <k>     divide um segredo em n partes, k recompoem
@@ -48,7 +48,7 @@ static const AdvCatalog adv_catalog[] = {
     { 3, "ECDSA with deterministic nonce (RFC 6979)", "tested", "adv_ec.c", "RFC 6979 A.2.5 vector" },
     { 3, "Schnorr signature", "tested", "adv_sig.c", "own challenge format" },
     { 3, "n-of-n multisignature with key aggregation (three rounds)", "tested", "adv_sig.c", "" },
-    { 3, "BIP-340 Schnorr signatures on secp256k1", "tested", "adv_musig2.c", "all 19 official vectors" },
+    { 3, "BIP-340 Schnorr signatures on secp256k1", "tested", "ecc.c", "all 19 official vectors" },
     { 3, "Two-round multisignature MuSig2 (BIP-327): KeyAgg, tweaks, NonceAgg, Sign, PartialSigVerify, SigAgg", "tested", "adv_musig2.c", "BIP-327 vectors; NonceGen not implemented" },
     { 3, "FROST threshold Schnorr signature (P-256, SHA-256)", "tested", "adv_sig.c", "RFC 9591 E.4 vector; dealer key generation" },
     { 3, "Distributed key generation (Pedersen DKG) for FROST", "tested", "adv_dkg.c", "property tests; no public vector" },

@@ -1,4 +1,4 @@
-/* compute/adv_ec.c: curvas elipticas de Weierstrass curta sobre corpo primo (y^2 = x^3 + ax + b), genericas.
+/* advcrypto/adv_ec.c: curvas elipticas de Weierstrass curta sobre corpo primo (y^2 = x^3 + ax + b), genericas.
  * Duas instancias: P-256 (grupo de todos os protocolos de logaritmo discreto daqui) e o G1 da BLS12-381.
  * Inclui: escalares, transcricao de Fiat-Shamir, hash para o corpo e para a curva (RFC 9380, SSWU na P-256),
  * e ECDSA com nonce deterministico (RFC 6979), que o VRF e a criptoanalise usam.

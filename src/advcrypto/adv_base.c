@@ -1,4 +1,4 @@
-/* compute/adv_base.c: base do laboratorio de criptografia avancada (katana advcrypto).
+/* advcrypto/adv_base.c: base do laboratorio de criptografia avancada (katana advcrypto).
  * Nomes adv_ do SHA-256, HMAC, HKDF, Keccak e ChaCha20 (as contas estao em hash.c, kdf.c e aead.c), gerador aleatorio e o arnes de teste.
  * AVISO: codigo de estudo. Nao foi auditado, nao e de tempo constante e nao deve proteger dado real.
  * Tudo aqui tem o prefixo adv_ / Adv para nao colidir com as outras partes da unidade de compilacao. */

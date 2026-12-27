@@ -1,4 +1,4 @@
-/* compute/adv_bn.c: inteiros grandes de tamanho fixo (ate 2176 bits) e aritmetica modular de Montgomery.
+/* advcrypto/adv_bn.c: inteiros grandes de tamanho fixo (ate 2176 bits) e aritmetica modular de Montgomery.
  * Base de tudo o que vem depois (curvas, emparelhamentos, Paillier, RSA cego).
  * AVISO: codigo de estudo; os tempos dependem dos dados (nao e de tempo constante). */
 
@@ -222,6 +222,23 @@ static void advn_gen_prime(AdvN *p, int bits) {
         p->v[0] |= 1;
         if (advn_is_prime(p, 24)) return;
     }
+}
+
+/* ---- modulos de 64 bits (tentativas, contagem de pontos, peneira) ---- */
+static uint64_t adv_mulmod64(uint64_t a, uint64_t b, uint64_t m) { return (uint64_t)((adv_u128)a * b % m); }
+static uint64_t adv_powmod64(uint64_t b, uint64_t e, uint64_t m) { uint64_t r = 1 % m; for (b %= m; e; e >>= 1) { if (e & 1) r = adv_mulmod64(r, b, m); b = adv_mulmod64(b, b, m); } return r; }
+/* Miller-Rabin com as 12 primeiras bases primas: sem erro abaixo de 2^64 */
+static int adv_isprime64(uint64_t n) {
+    static const uint64_t bases[] = { 2, 3, 5, 7, 11, 13, 17, 19, 23, 29, 31, 37 };
+    if (n < 2) return 0;
+    for (int i = 0; i < 12; i++) if (n % bases[i] == 0) return n == bases[i];
+    uint64_t d = n - 1; int s = 0; while (!(d & 1)) { d >>= 1; s++; }
+    for (int i = 0; i < 12; i++) {
+        uint64_t x = adv_powmod64(bases[i], d, n); int c = x == 1 || x == n - 1;
+        for (int r = 1; r < s && !c; r++) { x = adv_mulmod64(x, x, n); c = x == n - 1; }
+        if (!c) return 0;
+    }
+    return 1;
 }
 
 static void adv_bn_test(void) {

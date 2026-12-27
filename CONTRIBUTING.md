@@ -30,7 +30,7 @@ The desktop app (`desktop-qt/`) needs Qt 6.5+ and CMake 3.21+ (`sh desktop-qt/bu
 | `src/uioe/` | the layer before the model: interpret, classify, route, retrieve, build context |
 | `src/app/` | console, server, `main`, catalog and setup |
 | `src/render/`, `src/vision/` | image generation and image input |
-| `src/compute/` | advanced cryptography lab, study code (`katana advcrypto`, `docs/compute/crypto-advanced.md`) |
+| `src/advcrypto/` | module: advanced cryptography lab, study code (`katana advcrypto`, `docs/compute/crypto-advanced.md`) |
 | `src/compute/` | calculations offered as tools: `Physics` (`docs/physics.md`) |
 | `desktop-qt/` | the native desktop app |
 | `tools/` | test and bench scripts, release helpers |

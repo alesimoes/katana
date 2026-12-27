@@ -1,4 +1,4 @@
-/* compute/adv_ct.c: tecnicas de implementacao em tempo constante (o nivel "implementacao segura").
+/* advcrypto/adv_ct.c: tecnicas de implementacao em tempo constante (o nivel "implementacao segura").
  *   Comparacao sem saida antecipada, selecao e troca sem desvio, busca em tabela que le todas as entradas, e a
  *   escada de Montgomery (mesma sequencia de operacoes para qualquer bit do escalar).
  * AVISO: isto mostra as TECNICAS. O resto do laboratorio nao e de tempo constante: a aritmetica de inteiros

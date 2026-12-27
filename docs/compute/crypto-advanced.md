@@ -6,9 +6,10 @@ multi-party computation, OPRF, blind signatures, VRF, Merkle trees, authenticate
 other post-quantum families, textbook cryptanalysis, and the constant-time techniques.
 
 It does not cover the classic layer (hashes, AES, RSA, curves, signatures as products) nor the standardized
-post-quantum schemes (FIPS 203/204/205); those live in their own modules. The lab carries its own small copies of
-SHA-256, HMAC, HKDF, Keccak, ChaCha20, big integers and P-256 so that it builds and tests alone; when the classic
-module lands, these copies are the first thing to fold into it.
+post-quantum schemes (FIPS 203/204/205); those live in their own modules. The lab is a
+katana module: it lives in `src/advcrypto/` (`all.c` includes the parts), its only entry point is `adv_main`, and
+nothing outside the folder uses it. Hashes, HMAC, HKDF, ChaCha20, the 64-bit word loops and BIP-340 Schnorr come from
+`src/compute/`.
 
 ## Read this first
 
@@ -139,7 +140,7 @@ Status is one of **implemented and tested** (code in `src/compute/`, checks in `
 | ECDSA with deterministic nonce (RFC 6979) | implemented and tested | adv_ec.c | RFC 6979 A.2.5 vector |
 | Schnorr signature | implemented and tested | adv_sig.c | own challenge format |
 | n-of-n multisignature with key aggregation (three rounds) | implemented and tested | adv_sig.c | - |
-| BIP-340 Schnorr signatures on secp256k1 | implemented and tested | adv_musig2.c | all 19 official vectors |
+| BIP-340 Schnorr signatures on secp256k1 | implemented and tested | ecc.c | all 19 official vectors |
 | Two-round multisignature MuSig2 (BIP-327): KeyAgg, tweaks, NonceAgg, Sign, PartialSigVerify, SigAgg | implemented and tested | adv_musig2.c | BIP-327 vectors; NonceGen not implemented |
 | FROST threshold Schnorr signature (P-256, SHA-256) | implemented and tested | adv_sig.c | RFC 9591 E.4 vector; dealer key generation |
 | Distributed key generation (Pedersen DKG) for FROST | implemented and tested | adv_dkg.c | property tests; no public vector |
@@ -215,28 +216,28 @@ Status is one of **implemented and tested** (code in `src/compute/`, checks in `
 
 | File | Content |
 |---|---|
-| `src/compute/adv_base.c` | `adv_` names for the hashes, HMAC, HKDF, Keccak and ChaCha20 of `hash.c`, `kdf.c` and `aead.c`; random source, test harness |
-| `src/compute/adv_bn.c` | big integers and modular arithmetic over the word loops of `cymp.c`, primes |
-| `src/compute/adv_ec.c` | Weierstrass curves, scalars, Fiat-Shamir transcript, hash to curve, ECDSA |
-| `src/compute/adv_ct.c` | constant-time techniques |
-| `src/compute/adv_share.c` | Shamir, Feldman |
-| `src/compute/adv_zk.c` | zero-knowledge proofs, Pedersen, inner-product argument |
-| `src/compute/adv_sig.c` | Schnorr, multisignature, FROST, blind signatures, VRF |
-| `src/compute/adv_pairing.c` | BLS12-381 pairing, BLS signatures, KZG |
-| `src/compute/adv_he.c` | Paillier, lattice scheme |
-| `src/compute/adv_mpc.c` | Beaver triples, oblivious transfer, garbled gate, OPRF |
-| `src/compute/adv_proto.c` | Merkle tree, key agreement, double ratchet |
-| `src/compute/adv_pq.c` | LWE KEM, Goppa code, SIDH toy |
-| `src/compute/adv_attack.c` | textbook cryptanalysis |
-| `src/compute/adv_musig2.c` | BIP-340 and MuSig2 (BIP-327) on secp256k1; vectors in `adv_musig2_vectors.inc` |
-| `src/compute/adv_h2c_bls.c` | RFC 9380 hash to BLS12-381 G1, BLS with it; constants in `adv_h2c_bls_consts.inc` |
-| `src/compute/adv_dkg.c` | Pedersen DKG for FROST, proactive refresh |
-| `src/compute/adv_bulletproofs.c` | full aggregated Bulletproofs range proof |
-| `src/compute/adv_snark.c` | R1CS, QAP, Groth16 |
-| `src/compute/adv_stark.c` | STARK 101: trace, low-degree extension, constraints, FRI, Merkle |
-| `src/compute/adv_schoof.c` | Schoof point counting |
-| `src/compute/adv_qsieve.c` | multiple-polynomial quadratic sieve |
-| `src/compute/adv_ufdecoder.c` | union-find decoder for the toric code |
-| `src/compute/adv_cli.c` | the `advcrypto` command and the matrix table |
+| `src/advcrypto/adv_base.c` | `adv_` names for the hashes, HMAC, HKDF, Keccak and ChaCha20 of `hash.c`, `kdf.c` and `aead.c`; random source, test harness |
+| `src/advcrypto/adv_bn.c` | big integers and modular arithmetic over the word loops of `cymp.c`, primes |
+| `src/advcrypto/adv_ec.c` | Weierstrass curves, scalars, Fiat-Shamir transcript, hash to curve, ECDSA |
+| `src/advcrypto/adv_ct.c` | constant-time techniques |
+| `src/advcrypto/adv_share.c` | Shamir, Feldman |
+| `src/advcrypto/adv_zk.c` | zero-knowledge proofs, Pedersen, inner-product argument |
+| `src/advcrypto/adv_sig.c` | Schnorr, multisignature, FROST, blind signatures, VRF |
+| `src/advcrypto/adv_pairing.c` | BLS12-381 pairing, BLS signatures, KZG |
+| `src/advcrypto/adv_he.c` | Paillier, lattice scheme |
+| `src/advcrypto/adv_mpc.c` | Beaver triples, oblivious transfer, garbled gate, OPRF |
+| `src/advcrypto/adv_proto.c` | Merkle tree, key agreement, double ratchet |
+| `src/advcrypto/adv_pq.c` | LWE KEM, Goppa code, SIDH toy |
+| `src/advcrypto/adv_attack.c` | textbook cryptanalysis |
+| `src/advcrypto/adv_musig2.c` | MuSig2 (BIP-327) and the BIP-340 vectors on secp256k1; vectors in `adv_musig2_vectors.inc` |
+| `src/advcrypto/adv_h2c_bls.c` | RFC 9380 hash to BLS12-381 G1, BLS with it; constants in `adv_h2c_bls_consts.inc` |
+| `src/advcrypto/adv_dkg.c` | Pedersen DKG for FROST, proactive refresh |
+| `src/advcrypto/adv_bulletproofs.c` | full aggregated Bulletproofs range proof |
+| `src/advcrypto/adv_snark.c` | R1CS, QAP, Groth16 |
+| `src/advcrypto/adv_stark.c` | STARK 101: trace, low-degree extension, constraints, FRI, Merkle |
+| `src/advcrypto/adv_schoof.c` | Schoof point counting |
+| `src/advcrypto/adv_qsieve.c` | multiple-polynomial quadratic sieve |
+| `src/advcrypto/adv_ufdecoder.c` | union-find decoder for the toric code |
+| `src/advcrypto/adv_cli.c` | the `advcrypto` command and the matrix table |
 
 All names carry the `adv_` / `Adv` prefix so the lab cannot collide with the rest of the compilation unit.

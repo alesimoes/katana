@@ -359,30 +359,7 @@ static int curriculum_main(int argc, char **argv) { (void)argc; (void)argv; fpri
 #include "app/visiontest.c"            /* katana vision: cabecalho, custo, etapas para o oraculo, fuzz dos decodificadores */
 #include "app/snaptest.c"              /* katana snaptest e snapreplay: fotos do estado recorrente */
 #include "app/toktest.c"              /* katana toktest <gguf>: auditoria do tokenizador (dourados, ida e volta, conferencias) */
-/* compute: laboratorio de criptografia avancada (katana advcrypto; docs/compute/crypto-advanced.md). Codigo de estudo, nao auditado. */
-#include "compute/adv_base.c"          /* nomes adv_ dos hashes, HMAC, HKDF e ChaCha20 de compute/; gerador aleatorio, arnes de teste */
-#include "compute/adv_bn.c"            /* inteiros grandes, Montgomery, primos */
-#include "compute/adv_ec.c"            /* curvas de Weierstrass (P-256, BLS12-381 G1), hash para a curva, ECDSA com RFC 6979 */
-#include "compute/adv_ct.c"            /* tecnicas de tempo constante: comparacao, selecao, troca, escada de Montgomery */
-#include "compute/adv_share.c"         /* compartilhamento de segredo: Shamir, Feldman */
-#include "compute/adv_zk.c"            /* conhecimento zero: Schnorr, Chaum-Pedersen, Pedersen, intervalo, produto interno */
-#include "compute/adv_sig.c"           /* Schnorr, multiassinatura, FROST, assinaturas cegas, ECVRF */
-#include "compute/adv_pairing.c"       /* emparelhamento BLS12-381, assinaturas BLS, KZG */
-#include "compute/adv_he.c"            /* homomorfica: Paillier e um esquema de reticulado */
-#include "compute/adv_mpc.c"           /* multipartidaria: triplas de Beaver, transferencia cega, porta embaralhada, OPRF */
-#include "compute/adv_proto.c"         /* arvore de Merkle, acordo de chaves de tres DH, catraca dupla */
-#include "compute/adv_pq.c"            /* pos-quanticos de estudo: KEM de LWE, Goppa, SIDH de brinquedo */
-#include "compute/adv_attack.c"        /* criptoanalise de livro-texto sobre exemplos proprios */
-#include "compute/adv_musig2.c"        /* BIP-340 e MuSig2 (BIP-327) na secp256k1, com os vetores oficiais */
-#include "compute/adv_h2c_bls.c"       /* hash para a BLS12-381 G1 da RFC 9380 (SSWU + isogenia de grau 11) */
-#include "compute/adv_dkg.c"           /* DKG de Pedersen para o FROST e renovacao proativa das partes */
-#include "compute/adv_bulletproofs.c"  /* prova de intervalo Bulletproofs completa e agregada */
-#include "compute/adv_snark.c"         /* SNARK didatico: R1CS, QAP e Groth16 na BLS12-381 */
-#include "compute/adv_stark.c"         /* STARK didatico (STARK 101): traco, extensao, quocientes, FRI e Merkle */
-#include "compute/adv_schoof.c"        /* algoritmo de Schoof: contagem de pontos de curva eliptica */
-#include "compute/adv_qsieve.c"        /* peneira quadratica com varios polinomios (MPQS) */
-#include "compute/adv_ufdecoder.c"     /* decodificador union-find do codigo torico (correcao de erros quanticos) */
-#include "compute/adv_cli.c"           /* katana advcrypto: testes, matriz, shamir, merkle */
+#include "advcrypto/all.c"             /* modulo: laboratorio de criptografia avancada (katana advcrypto); entrada unica adv_main */
 #include "app/main.c"                  /* toktest, subcomandos e main */
 #include "app/convert.c"               /* katana convert: checkpoint do Hugging Face (safetensors) -> GGUF */
 #include "render/sdconvert.c"           /* katana render convert: pesos do Stable Diffusion 1.5 -> GGUF (docs/render.md) */

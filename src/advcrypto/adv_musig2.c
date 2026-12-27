@@ -1,5 +1,5 @@
-/* compute/adv_musig2.c: assinatura de Schnorr da BIP-340 e multiassinatura de duas rodadas MuSig2 (BIP-327), sobre a secp256k1.
- *   BIP-340: chaves so com x, nonce derivado com hash marcado (tagged hash), verificacao com R de y par.
+/* advcrypto/adv_musig2.c: assinatura de Schnorr da BIP-340 e multiassinatura de duas rodadas MuSig2 (BIP-327), sobre a secp256k1.
+ *   BIP-340: a assinatura e a verificacao sao as de ecc.c (cy_schnorr_*); aqui ficam os vetores oficiais que as conferem.
  *   MuSig2: agregacao de chaves (KeyAgg, com a otimizacao da segunda chave), ajustes (tweaks) simples e so-x, agregacao de
  *   nonces (dois nonces por signatario: e isso que permite duas rodadas em vez das tres da multiassinatura antiga de
  *   adv_sig.c), assinatura parcial, verificacao parcial e agregacao. Conferido contra os vetores oficiais das duas BIPs
@@ -39,42 +39,6 @@ static int adm_cpoint(const uint8_t *b, int ext, AdvPt *P) {
 }
 static void adm_neg_sc(const AdvN *a, AdvN *r) { AdvN z; advn_zero(&z); advsc_sub(ADM_C, &z, a, r); }
 
-/* ---- BIP-340 ---- */
-static int adm_bip340_sign(const uint8_t sk[32], const uint8_t *msg, size_t mn, const uint8_t aux[32], uint8_t sig[64]) {
-    const AdvCurve *C = ADM_C; AdvN d0, d, k0, k, e, s, t; AdvPt P, R; uint8_t px[32], rx[32], h[32], tb[32]; AdvSha256 st;
-    advn_from_be(&d0, sk, 32);
-    if (advn_iszero(&d0) || advn_cmp(&d0, &C->q.m) >= 0) return 0;
-    advec_gmul(C, &d0, &P);
-    if (adm_even(&P)) d = d0; else adm_neg_sc(&d0, &d);
-    adm_xbytes(&P, px);
-    adm_th_init(&st, "BIP0340/aux"); adv_sha256_update(&st, aux, 32); adv_sha256_final(&st, h);
-    adm_be32(&d, tb); for (int i = 0; i < 32; i++) tb[i] ^= h[i];
-    adm_th_init(&st, "BIP0340/nonce"); adv_sha256_update(&st, tb, 32); adv_sha256_update(&st, px, 32); adv_sha256_update(&st, msg, mn); adv_sha256_final(&st, h);
-    advn_bytes_mod(&k0, h, 32, &C->q.m);
-    if (advn_iszero(&k0)) return 0;
-    advec_gmul(C, &k0, &R);
-    if (adm_even(&R)) k = k0; else adm_neg_sc(&k0, &k);
-    adm_xbytes(&R, rx);
-    adm_th_init(&st, "BIP0340/challenge"); adv_sha256_update(&st, rx, 32); adv_sha256_update(&st, px, 32); adv_sha256_update(&st, msg, mn); adv_sha256_final(&st, h);
-    advn_bytes_mod(&e, h, 32, &C->q.m);
-    advsc_mul(C, &e, &d, &t); advsc_add(C, &k, &t, &s);
-    memcpy(sig, rx, 32); adm_be32(&s, sig + 32);
-    return 1;
-}
-static int adm_bip340_verify(const uint8_t pk[32], const uint8_t *msg, size_t mn, const uint8_t sig[64]) {
-    const AdvCurve *C = ADM_C; AdvPt P, R, t; AdvN r, s, e, rx; uint8_t h[32]; AdvSha256 st;
-    if (!adm_lift_x(pk, &P)) return 0;
-    advn_from_be(&r, sig, 32); advn_from_be(&s, sig + 32, 32);
-    if (advn_cmp(&r, &C->p.m) >= 0 || advn_cmp(&s, &C->q.m) >= 0) return 0;
-    adm_th_init(&st, "BIP0340/challenge"); adv_sha256_update(&st, sig, 32); adv_sha256_update(&st, pk, 32); adv_sha256_update(&st, msg, mn); adv_sha256_final(&st, h);
-    advn_bytes_mod(&e, h, 32, &C->q.m);
-    advec_gmul(C, &s, &R); advec_mul(C, &P, &e, &t); advec_sub(C, &R, &t, &R);
-    if (advec_isinf(&R) || !adm_even(&R)) return 0;
-    advec_get_affine(C, &R, &rx, NULL);
-    return advn_eq(&rx, &r);
-}
-
-/* ---- MuSig2 (BIP-327) ---- */
 #define ADM_MAX 8
 typedef struct { AdvPt Q; AdvN gacc, tacc; } AdmKeyCtx;
 /* coeficiente a_i da chave pk dentro da lista pks (n chaves de 33 bytes) */
@@ -194,9 +158,9 @@ static void adv_musig2_test(void) {
         int mn = adm_hexn(v->msg, msg, 256); adm_hexn(v->pk, pkx, 32); adm_hexn(v->sig, es, 64);
         if (*v->sk) {
             adm_hexn(v->sk, sk, 32); adm_hexn(v->aux, aux, 32);
-            if (!adm_bip340_sign(sk, msg, (size_t)mn, aux, sig) || memcmp(sig, es, 64)) { sign_ok = 0; printf("  BIP-340 sign row %d differs\n", i); }
+            if (!cy_schnorr_sign(sk, msg, (size_t)mn, aux, sig) || memcmp(sig, es, 64)) { sign_ok = 0; printf("  BIP-340 sign row %d differs\n", i); }
         }
-        if (adm_bip340_verify(pkx, msg, (size_t)mn, es) != v->ok) { ver_ok = 0; printf("  BIP-340 verify row %d differs\n", i); }
+        if (cy_schnorr_verify(pkx, msg, (size_t)mn, es) != v->ok) { ver_ok = 0; printf("  BIP-340 verify row %d differs\n", i); }
     }
     adv_check(sign_ok, "BIP-340 signatures equal the official vectors");
     snprintf(nm, sizeof nm, "BIP-340 verification gives the official result on all %d rows", nb);
@@ -286,7 +250,7 @@ static void adv_musig2_test(void) {
             if (!adm_session(an, pks, v->n, (const uint8_t (*)[32])twl, v->xo, v->nt, msg, (size_t)mn, &s) ||
                 !adm_partial_agg((const uint8_t (*)[32])psl, v->n, &s, sig) || !adv_eqhex(sig, 64, v->exp)) { ok = 0; printf("  sig agg case %d differs\n", (int)c); continue; }
             adm_xbytes(&s.k.Q, qx);
-            if (!adm_bip340_verify(qx, msg, (size_t)mn, sig)) bok = 0;
+            if (!cy_schnorr_verify(qx, msg, (size_t)mn, sig)) bok = 0;
         }
         adv_check(ok, "MuSig2 aggregate signatures equal the BIP-327 sig_agg vectors (6 cases)");
         adv_check(bok, "every aggregate signature verifies as a plain BIP-340 signature under the aggregate key");
@@ -305,7 +269,7 @@ static void adv_musig2_test(void) {
         for (int i = 0; i < 3 && ok; i++) ok = adm_sign(secn[i], sks[i], &s, ps[i]) && adm_partial_verify(ps[i], pn[i], pks[i], &s);   /* rodada 2 */
         ok = ok && adm_partial_agg((const uint8_t (*)[32])ps, 3, &s, sig);
         adm_xbytes(&s.k.Q, qx);
-        adv_check(ok && adm_bip340_verify(qx, (const uint8_t *)"block 812", 9, sig), "MuSig2 round trip: 3 signers, 2 rounds, one BIP-340 signature");
-        adv_check(!adm_bip340_verify(qx, (const uint8_t *)"block 813", 9, sig), "the aggregate signature rejects another message");
+        adv_check(ok && cy_schnorr_verify(qx, (const uint8_t *)"block 812", 9, sig), "MuSig2 round trip: 3 signers, 2 rounds, one BIP-340 signature");
+        adv_check(!cy_schnorr_verify(qx, (const uint8_t *)"block 813", 9, sig), "the aggregate signature rejects another message");
     }
 }

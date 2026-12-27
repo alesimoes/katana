@@ -1,4 +1,4 @@
-/* compute/adv_he.c: criptografia homomorfica.
+/* advcrypto/adv_he.c: criptografia homomorfica.
  *   Paillier (aditiva: soma de textos cifrados e produto por constante) e um esquema de reticulado no estilo
  *   BGV sobre o anel Z_q[x]/(x^n + 1) (soma e UMA multiplicacao de textos cifrados, sem relinearizacao).
  * AVISO: codigo de estudo, nao auditado. Os testes usam Paillier de 512 bits (inseguro; uso real pede 2048+).

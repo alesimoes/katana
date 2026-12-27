@@ -1,4 +1,4 @@
-/* compute/adv_stark.c: um STARK didatico completo (o exemplo publico "STARK 101" da StarkWare), sem confianca na cerimonia.
+/* advcrypto/adv_stark.c: um STARK didatico completo (o exemplo publico "STARK 101" da StarkWare), sem confianca na cerimonia.
  *   Afirmacao: a sequencia a0 = 1, a1 = 3141592, a(n+2) = a(n+1)^2 + a(n)^2 no corpo de p = 3 * 2^30 + 1 chega em
  *   a(1022) = 2338775057. Passos:
  *   1. traco: os 1023 valores; interpolados num polinomio f de grau <= 1022 sobre o subgrupo G de ordem 1024 (g = 5^(3*2^20));

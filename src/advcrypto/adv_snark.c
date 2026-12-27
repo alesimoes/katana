@@ -1,4 +1,4 @@
-/* compute/adv_snark.c: um SNARK didatico de ponta a ponta, Groth16 sobre a BLS12-381.
+/* advcrypto/adv_snark.c: um SNARK didatico de ponta a ponta, Groth16 sobre a BLS12-381.
  *   Circuito -> R1CS -> QAP -> cerimonia (CRS) -> prova de 3 elementos de grupo -> verificacao com emparelhamentos.
  *   O circuito e o exemplo classico "conheco x com x^3 + x + 5 = 35" (o artigo "Quadratic Arithmetic Programs: from Zero to
  *   Hero", 2016): variaveis [1, x, out, sym1, y, sym2], 4 restricoes. O teste confere os polinomios do QAP e o quociente h(x)
