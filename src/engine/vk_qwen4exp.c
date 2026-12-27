@@ -316,22 +316,21 @@ static int q4_hcr_card(Model *m, const Q4Hc *h, int B, float *out) {
 static void q4_hcw_card(Model *m, const float *y, int B) { q4g_hcw_n(m, y, B); }
 static Q4Gm q4g_mat1(Mat *W, size_t rows, size_t cols, int *fail) { Mat *a[1] = { W }; return q4g_mat(a, &rows, 1, cols, fail, 0); }
 /* sonda xK (vk_nx > 1): o q4mv com NX entradas, pipeline por (formato, largo, NX) */
+static struct { uint32_t t, wide, nx; KvkPipe p; } q4g_px[24]; static int q4g_npx;      /* pipelines da sonda xK; fora da funcao para o gpu_suspend os esquecer */
 static int q4g_mv_x(const Q4Gm *g, KvkBuf x, KvkBuf o) {
-    static struct { uint32_t t, wide, nx; KvkPipe p; } px[24];
-    static int npx;
     const uint32_t t = q4g_t(g->w[0]);
     if (t != T_Q8_0 && t != T_BF16 && t != T_F32) { fprintf(stderr, "q4gpu: sonda xK sem o formato %u no q4mv\n", t); return 0; }
     KvkPipe *pp = NULL;
-    for (int i = 0; i < npx; i++) if (px[i].t == t && px[i].wide == (uint32_t)g->wide && px[i].nx == (uint32_t)vk_nx) pp = &px[i].p;
+    for (int i = 0; i < q4g_npx; i++) if (q4g_px[i].t == t && q4g_px[i].wide == (uint32_t)g->wide && q4g_px[i].nx == (uint32_t)vk_nx) pp = &q4g_px[i].p;
     if (!pp) {
-        if (npx == 24) return 0;
+        if (q4g_npx == 24) return 0;
         const uint32_t id[2] = { 0, 1 }, val[2] = { t, (uint32_t)g->wide };
-        px[npx].p = vk_nx == 2 ? kvk_pipe_create(q4mv_x2_spv, sizeof q4mv_x2_spv, 4, 24, id, val, 2)
+        q4g_px[q4g_npx].p = vk_nx == 2 ? kvk_pipe_create(q4mv_x2_spv, sizeof q4mv_x2_spv, 4, 24, id, val, 2)
                   : vk_nx == 4 ? kvk_pipe_create(q4mv_x4_spv, sizeof q4mv_x4_spv, 4, 24, id, val, 2)
                   : kvk_pipe_create(q4mv_x8_spv, sizeof q4mv_x8_spv, 4, 24, id, val, 2);
-        if (!px[npx].p.p) return 0;
-        px[npx].t = t; px[npx].wide = (uint32_t)g->wide; px[npx].nx = (uint32_t)vk_nx;
-        pp = &px[npx++].p;
+        if (!q4g_px[q4g_npx].p.p) return 0;
+        q4g_px[q4g_npx].t = t; q4g_px[q4g_npx].wide = (uint32_t)g->wide; q4g_px[q4g_npx].nx = (uint32_t)vk_nx;
+        pp = &q4g_px[q4g_npx++].p;
     }
     const KvkBuf b[4] = { g->b, x, o, q4g.grid };
     const int pc[6] = { g->tot, g->rw, 0, g->cols, g->cols, g->tot };      /* r0 = passo das entradas, ost = das saidas */

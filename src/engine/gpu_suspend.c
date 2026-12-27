@@ -4,8 +4,15 @@
  * motor tinha na VRAM some, inclusive o contexto do driver) e devolve os estaticos de GPU ao estado de antes da carga
  * (copiado em gpu_pristine_save, logo antes de gpu_setup); os pesos continuam no mmap do GGUF. gpu_resume roda gpu_setup de
  * novo (o mesmo caminho da carga) e devolve o calor dos especialistas (heat_apply), que repovoa as vagas. O contexto
- * (cache KV e estado do DeltaNet) quem guarda e quem chama: pfx_save/pfx_load (tools/render.c), como o delegate.
- * Cobre so o qwen35moe no grafo Vulkan (o modelo de trabalho); o resto devolve 0 e o chamador segue como antes.
+ * (cache KV e estado do DeltaNet) do qwen35moe quem guarda e quem chama: pfx_save/pfx_load (tools/render.c), como o delegate.
+ * qwen4exp (Qwen4): o contexto inteiro tem casa na RAM (cache KV da CPU, m->ssm, janela dos n-gramas, somas e chaves do
+ * indice da atencao esparsa), a placa so guarda copias; gpu_suspend traz o estado para casa (q4_state_home) e nada vai ao
+ * disco (gpu_ctx_in_ram). O espelho do cache KV e guardado byte a byte na RAM e devolvido na volta (as linhas que a placa
+ * gravou podem diferir no ultimo bit das que a CPU guardou; sem a copia, a volta seria pela copia do cache da CPU, como
+ * numa sessao retomada); o resto (estado do DeltaNet, janela, chaves) sobe de novo sozinho no primeiro token, pelo mesmo
+ * caminho de depois de um lote. Com a geracao especulativa ja montada (KATANA_DRAFT=1) o qwen4exp nao solta a placa: o
+ * vk_q4spec.c guarda buffer e pipelines em estaticos de funcao que so ele pode esquecer.
+ * Cobre o qwen35moe no grafo Vulkan e o qwen4exp; o resto devolve 0 e o chamador segue como antes.
  * Sem Windows (a thread carregadora nao tem juncao la). KATANA_GPU_SUSPEND=0 desliga. */
 #define GS_LIST(X) X(gpu) X(vkg) X(vkb) X(vkbm) X(vkq) X(vkm) X(vkml) X(gx) X(vkqd) X(vkg4) X(vk_pipe) X(vk_pipe2) X(vk_sg) X(vk_sd) \
     X(vk_moe_out) X(vkq_posn) X(vkq_pos1) X(vk_pos_live) X(m_nused) X(gprof) X(vklr) X(vk_pre)
@@ -27,11 +34,79 @@ static int gpu_suspendable(const Model *m) {
 #else
     const char *e = getenv("KATANA_GPU_SUSPEND");
     if (e && atoi(e) == 0) return 0;
-    return gs_pr_ok && !gs_down && gpu.vk && vkq.on && vkg.on && m->cfg.ssm_inner && m->cfg.n_expert && !m->cfg.q4e;
+    if (!gs_pr_ok || gs_down || !gpu.vk) return 0;
+    if (m->cfg.q4e) return q4g.on && !q4s.tried;
+    return vkq.on && vkg.on && m->cfg.ssm_inner && m->cfg.n_expert;
 #endif
 }
+/* 1 = o contexto (cache KV e estado recorrente) continua valido na RAM enquanto a placa esta solta: quem chama nao
+   precisa grava-lo em disco nem le-lo de volta */
+static int gpu_ctx_in_ram(const Model *m) { return m->cfg.q4e != 0; }
 
 static void gs_clear_mat(Mat *w) { w->gbuf = NULL; w->gs = 0; w->go = 0; w->pair = 0; }
+
+/* ---- qwen4exp ---- */
+/* espelho do cache KV (kc/vc das camadas de atencao, posicoes [0, n)) guardado na RAM enquanto a placa esta solta */
+enum { GS_KV_STEP = 8 << 20 };
+static struct { uint8_t *b; int n, kv16; size_t lb; } gs_kv;
+static int gs_kv_io(const Model *m, int up) {
+    int ok = 1;
+    size_t o = 0;
+    for (int l = 0; l < m->cfg.n_layers && ok; l++) {
+        if (m->layers[l].lin) continue;
+        for (int kv = 0; kv < 2 && ok; kv++, o += gs_kv.lb) {
+            const KvkBuf b = kv ? q4g.l[l].vc : q4g.l[l].kc;
+            for (size_t p = 0; p < gs_kv.lb && ok; p += GS_KV_STEP) {
+                const size_t n = gs_kv.lb - p < GS_KV_STEP ? gs_kv.lb - p : GS_KV_STEP;
+                ok = up ? kvk_buf_write(b, p, gs_kv.b + o + p, n) : kvk_buf_read(b, p, gs_kv.b + o + p, n);
+            }
+        }
+    }
+    return ok;
+}
+static void gs_kv_drop(void) { free(gs_kv.b); memset(&gs_kv, 0, sizeof gs_kv); }
+#ifndef _WIN32
+static void gs_kv_save(const Model *m) {
+    const Config *c = &m->cfg;
+    gs_kv_drop();
+    if (!q4g.att1 || q4g.kvn <= 0) return;
+    gs_kv.n = q4g.kvn; gs_kv.kv16 = q4g.kv16;
+    gs_kv.lb = (size_t)q4g.kvn * c->n_kv * c->hd * (q4g.kv16 ? 2 : 4);
+    const size_t tot = 2 * gs_kv.lb * (size_t)(c->n_layers - m->n_lin);
+    const uint64_t av = ram_avail();
+    if (av && tot > av / 4) {
+        fprintf(stderr, "[gpu: espelho do cache KV (%.0f MB) grande demais para a RAM livre: na volta ele sobe do cache da CPU]\n", tot / 1048576.0);
+        gs_kv_drop(); return;
+    }
+    gs_kv.b = malloc(tot ? tot : 1);
+    if (!gs_kv.b || !gs_kv_io(m, 0)) gs_kv_drop();
+}
+#endif
+/* depois do gpu_setup: devolve o espelho se a placa voltou com o mesmo formato e com lugar para as mesmas posicoes */
+static void gs_kv_back(const Model *m) {
+    if (gs_kv.b && q4g.on && q4g.att1 && q4g.kv16 == gs_kv.kv16 && q4g.kcap >= gs_kv.n) {
+        if (gs_kv_io(m, 1)) q4g.kvn = gs_kv.n;
+        else fprintf(stderr, "[gpu: espelho do cache KV nao voltou (%s): sobe do cache da CPU]\n", kvk_error());
+    }
+    gs_kv_drop();
+}
+#ifndef _WIN32
+/* o estado volta para a RAM e o espelho e guardado, com o dispositivo ainda vivo */
+static void gs_q4_home(Model *m) {
+    q4_state_home(m);       /* fecha a passada especulativa pendente; DeltaNet e janela dos n-gramas na CPU */
+    gs_kv_save(m);
+}
+/* o dispositivo vai ser destruido: tudo o que o q4g_setup montou e esquecido (o gpu_setup da volta monta de novo) */
+static void gs_q4_forget(void) {
+    for (int i = 0; i < q4g_nupl; i++) gs_clear_mat(q4g_upl[i]);     /* antes de soltar q4g.l (o portao do compartilhado mora nele) */
+    q4g_nupl = 0;
+    free(q4g.l); free(q4g.abT);
+    memset(&q4g, 0, sizeof q4g);
+    free(q4g_x); q4g_x = NULL; q4g_nx = 0; ln_mul_alt = NULL;
+    memset(q4g_px, 0, sizeof q4g_px); q4g_npx = 0;
+    vk_defer_out = (KvkBuf){ 0 };
+}
+#endif
 
 /* 1 = a VRAM foi toda devolvida ao sistema (o modelo fica sem GPU ate gpu_resume); 0 = nada mudou */
 static int gpu_suspend(Model *m) {
@@ -41,9 +116,10 @@ static int gpu_suspend(Model *m) {
     if (!gpu_suspendable(m)) return 0;
     const Config *c = &m->cfg;
     if (!kvk_wait()) return 0;
+    if (c->q4e) gs_q4_home(m);
     if (gx.loader) {        /* a carregadora termina o que tem na fila e sai */
         const double t0 = now_sec();
-        while (gx.head > 0 && !__atomic_load_n(&gx.rq[(gx.head - 1) % LQ].done, __ATOMIC_ACQUIRE)) { if (now_sec() - t0 > 20) return 0; usleep(500); }
+        while (gx.head > 0 && !__atomic_load_n(&gx.rq[(gx.head - 1) % LQ].done, __ATOMIC_ACQUIRE)) { if (now_sec() - t0 > 20) { gs_kv_drop(); return 0; } usleep(500); }
         loader_quit = 1; pthread_join(loader_tid, NULL); loader_quit = 0;
     }
     free(gs_heat); gs_heat = NULL;
@@ -54,6 +130,7 @@ static int gpu_suspend(Model *m) {
     }
     vk_lr_forget();      /* somem com o dispositivo */
     spec_gpu_forget();
+    if (c->q4e) gs_q4_forget();
     kvk_shutdown();
 #define GS_REST(v) memcpy(&(v), gs_pr_##v, sizeof(v));
     GS_LIST(GS_REST)
@@ -71,11 +148,13 @@ static int gpu_suspend(Model *m) {
 }
 
 /* recompoe a GPU (o mesmo gpu_setup da carga). Devolve 1 se o grafo Vulkan voltou; 0 = o motor ficou em modo hibrido/CPU
-   (a placa nao tinha memoria): funciona, so mais lento, e o contexto precisa ser recalculado */
+   (a placa nao tinha memoria): funciona, so mais lento, e o contexto precisa ser recalculado (menos no qwen4exp, em que
+   ele ficou na RAM: gpu_ctx_in_ram) */
 static int gpu_resume(Model *m) {
     if (!gs_down) return 1;
     gs_down = 0;
     gpu_setup(m);
     if (gs_heat) { if (gx.on) heat_apply(m, gs_heat, gs_heat_nl, gs_heat_e); free(gs_heat); gs_heat = NULL; }
+    if (m->cfg.q4e) { gs_kv_back(m); return q4g.on; }
     return vkq.on && vkg.on;
 }

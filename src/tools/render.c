@@ -33,8 +33,10 @@ static int render_have(int flux) {
 
 /* A VRAM do agente para o subprocesso de imagem: o agente grava o contexto (KV + estado do DeltaNet, pfx_save como o delegate),
  * solta a placa (gpu_suspend), e depois do subprocesso a recompoe e le o contexto de volta. Qualquer falha antes de soltar: segue
- * como antes (a imagem na CPU, com aviso). Se o contexto nao voltar, g_ctx_lost manda o laco recalcular a conversa. */
-typedef struct { int on, saved, pos, ngl, esz, backend; uint64_t key; double t_susp; } RenderGpu;
+ * como antes (a imagem na CPU, com aviso). Se o contexto nao voltar, g_ctx_lost manda o laco recalcular a conversa.
+ * Modelo cujo contexto tem casa na RAM (gpu_ctx_in_ram: qwen4exp): nada vai ao disco, o gpu_suspend traz o estado da placa
+ * para a RAM e o contexto vale na volta, com a placa recomposta ou nao. */
+typedef struct { int on, saved, ram, pos, ngl, esz, backend; uint64_t key; double t_susp; } RenderGpu;
 static void render_gpu_release(RenderGpu *r) {
     memset(r, 0, sizeof *r);
     Model *m = g_agent_m;
@@ -43,20 +45,25 @@ static void render_gpu_release(RenderGpu *r) {
     if (!gpu_suspendable(m)) { if (gpu.vk) fprintf(stderr, "[render: a GPU do agente nao pode ser solta neste modo; a imagem pode cair na CPU]\n"); return; }
     const double t0 = now_sec();
     r->pos = g_agent_pos;
-    if (r->pos > 0 && pfx_geom(m, &r->ngl, &r->esz, &r->backend)) {
+    r->ram = gpu_ctx_in_ram(m);
+    if (!r->ram && r->pos > 0 && pfx_geom(m, &r->ngl, &r->esz, &r->backend)) {
         r->key = 0x5245444552000000ULL ^ ((uint64_t)getpid() << 20) ^ (uint64_t)r->pos;
         r->saved = pfx_save(m, r->key, r->pos, r->ngl, r->esz, r->backend);
     }
-    snap_hold();
-    if (!gpu_suspend(m)) { snap_release(1, r->pos); if (r->saved) { char p[1000]; pfx_path(p, sizeof p, r->key, 0); remove(p); } r->saved = 0; fprintf(stderr, "[render: nao consegui soltar a GPU do agente; a imagem pode cair na CPU]\n"); return; }
+    if (!r->ram) snap_hold();
+    if (!gpu_suspend(m)) { if (!r->ram) snap_release(1, r->pos); if (r->saved) { char p[1000]; pfx_path(p, sizeof p, r->key, 0); remove(p); } r->saved = 0; fprintf(stderr, "[render: nao consegui soltar a GPU do agente; a imagem pode cair na CPU]\n"); return; }
     r->on = 1; r->t_susp = now_sec() - t0;
-    fprintf(stderr, "[render: GPU do agente liberada em %.1f s (contexto de %d tokens %s)]\n", r->t_susp, r->pos, r->saved ? "guardado" : "sera recalculado");
+    fprintf(stderr, "[render: GPU do agente liberada em %.1f s (contexto de %d tokens %s)]\n", r->t_susp, r->pos, r->ram ? "mantido na RAM" : r->saved ? "guardado" : "sera recalculado");
 }
 static void render_gpu_restore(RenderGpu *r) {
     if (!r->on) return;
     Model *m = g_agent_m;
     const double t0 = now_sec();
     const int gok = gpu_resume(m);
+    if (r->ram) {       /* o contexto nunca saiu da RAM: nada a ler de volta, nada a recalcular */
+        fprintf(stderr, "[render: GPU do agente %s em %.1f s; contexto mantido na RAM]\n", gok ? "recomposta" : "NAO voltou (geracao na CPU ate a placa liberar)", now_sec() - t0);
+        return;
+    }
     int back = 0;
     if (r->saved) {
         int ngl, esz, backend;

@@ -30,7 +30,7 @@ Reached through the `Render` tool or the desktop image mode. Cascade: view PNG, 
 | Stable preview | SD 1.5 UNet + ControlNet canny + LCM, CLIP, VAE, Euler sampler, image-to-image from the view. CPU, CUDA, Vulkan. | `src/render/sd*.c`, `tools/cuda/`, `vk/shaders/sd_*.comp` | **working** | Checked stage by stage against float32 reference tensors; timings in `docs/render.md`. The SD 1.5 weights are not in the catalog until their license is reviewed. |
 | FLUX final | FLUX.2 klein 4B: Qwen3-4B text encoder, 5 double + 20 single transformer blocks, VAE, flow-match sampler, up to two reference images. CPU, Vulkan, CUDA (exact and fast precision). | `src/render/fx*.c` | **working** | Timings in `docs/render.md`; the text encoder and the reference VAE encoder still run on the CPU. LoRA training (`flux-train`) is partial: one optimizer step measured, no real run. |
 | Krea 2 Turbo, inpaint, outpaint | A second final engine; masks. Inpaint and outpaint are recognised in the request and run as image-to-image. | `src/render/sdspec.c` | **planned** | Not started. |
-| GPU sharing | When the agent calls Render it releases the card for the image process and rebuilds it afterwards (Qwen3.6 on Vulkan, not on Windows); the desktop also frees the card by closing the agent during FLUX. | `src/engine/gpu_suspend.c`, `src/tools/render.c`, `desktop-qt/` | **partial** | Other graphs keep the card. |
+| GPU sharing | When the agent calls Render it releases the card for the image process and rebuilds it afterwards (Qwen4 and Qwen3.6 on Vulkan, not on Windows); the desktop also frees the card by closing the agent during FLUX. | `src/engine/gpu_suspend.c`, `src/tools/render.c`, `desktop-qt/` | **partial** | Other graphs keep the card. |
 
 ### L6. Codegen
 
@@ -136,7 +136,7 @@ One compilation unit (`src/katana.c`), GGUF in, tokens out, no external service.
 | Graphs per architecture | `qwen35moe` (Gated DeltaNet + gated attention, MoE) is the working path; Gemma 4, GLM-4, gpt-oss, DeepSeek-V2 (MLA), Qwen3 MoE and dense graphs are implemented; SmallThinker runs on the CPU only; Granite 4.0 hybrid (Mamba-2) and Qwen3.8-Flash-Next (`qwen4exp`) are under construction. | `src/engine/qwen35.c`, `vk_gemma4.c`, `vk_moe.c`, `smallthinker.c`, `granite.c`, `qwen4exp.c` | **partial** | Qwen3.6 working; SmallThinker not checked against the reference engine; the last two partial. |
 | Batched prefill | The prompt runs in batches with cooperative-matrix kernels on Vulkan. | `src/engine/vk_dense.c`, `qwen35.c` | **working** | Throughput in `docs/comparisons.md`. |
 | State snapshots | Recurrent state kept in RAM so the agent can step back. | `src/agent/snapshots.c`, `src/app/snaptest.c` | **partial** | `katana snaptest`. |
-| GPU release | When the agent calls `Render`, it frees its VRAM and rebuilds it afterwards, context saved and restored (Qwen3.6 on Vulkan only). | `src/engine/gpu_suspend.c`, `src/tools/render.c` | **partial** | Compiled; `KATANA_GPU_SUSPEND=0` turns it off. |
+| GPU release | When the agent calls `Render`, it frees its VRAM and rebuilds it afterwards, context saved and restored (Qwen3.6) or kept in RAM (Qwen4); Vulkan only. | `src/engine/gpu_suspend.c`, `src/tools/render.c` | **partial** | Compiled; the Qwen4 path was not yet run with the real model, and it keeps the card when speculative generation is on. `KATANA_GPU_SUSPEND=0` turns it off. |
 
 ### L0. Hardware and backends
 
