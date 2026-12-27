@@ -77,6 +77,7 @@ static const CtTool g_ct[] = {
     {"Quantum", ct_quantum, 1, CT_QUANTUM_DESC, CT_QUANTUM_PROPS, CT_QUANTUM_REQ},
     {"QuantumPhysics", ct_quantumphysics, 1, CT_QUANTUMPHYSICS_DESC, CT_QUANTUMPHYSICS_PROPS, CT_QUANTUMPHYSICS_REQ},
     {"PostQuantum", ct_postquantum, 0, CT_POSTQUANTUM_DESC, CT_POSTQUANTUM_PROPS, CT_POSTQUANTUM_REQ},
+    {"MalwareDefense", ct_malware, 1, CT_MALWARE_DESC, CT_MALWARE_PROPS, CT_MALWARE_REQ},      /* o que grava pergunta ao usuario e recusa no modo plano (av_ask) */
     {"AdvancedMath", ct_advancedmath, 1, CT_ADVANCEDMATH_DESC, CT_ADVANCEDMATH_PROPS, CT_ADVANCEDMATH_REQ},
 };
 #define CT_N ((int)(sizeof g_ct / sizeof g_ct[0]))
@@ -255,7 +256,7 @@ static const char *const g_ct_short[][4] = {
 #undef S
 #undef I
 #undef B
-static int ct_ready(const CtTool *t) { return t && !strstr(t->desc, "(not implemented yet)") && (t->fn != ct_crypto || cy_tool_on()) && !(!strcmp(t->name, "AdvancedMath") && am_off()); }
+static int ct_ready(const CtTool *t) { return t && !strstr(t->desc, "(not implemented yet)") && (t->fn != ct_crypto || cy_tool_on()) && !(!strcmp(t->name, "AdvancedMath") && am_off()) && !(t->fn == ct_malware && md_off()); }
 /* declaracao de uma ferramenta, numa linha, no formato do bloco <tools> do prompt; 0 se nao existe ou nao esta pronta */
 static size_t ct_decl(char *out, size_t cap, const char *name) {
     const CtTool *t = ct_lookup(name);
