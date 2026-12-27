@@ -430,7 +430,7 @@ static void kvt_load(const int *ids, int n) {
 static float *forward(Model *m, int token, int pos, int want_logits) {
     if (kvt.on) { kvt_note(&token, 1, pos); if (kvt.dry) { m->logits[m->cfg.eos] = kvt.dry++ % 390 ? -5.0f : 5.0f; return m->logits; } }
     const Config *c = &m->cfg;
-    if (vis_rp || token >= VIS_BASE) vis_seq(m, &token, 1, pos);
+    if (vis_rp || token >= VIS_BASE) { spec_finish(m); vis_seq(m, &token, 1, pos); }      /* a passada pendente fecha antes da imagem mexer no estado */
     if (c->q4e) return q4_forward(m, &token, 1, pos, want_logits);
     if (c->ssm_inner && c->n_expert && vkq.on && vkg.on && !gpu.force_cpu) {      /* qwen35moe na placa: geracao especulativa (spec.c) */
         const float *r = spec_take(m, &token, 1, pos, want_logits);
@@ -519,6 +519,7 @@ static float *forward_seq(Model *m, const int *toks, int n, int pos0, int want_l
 static float *forward_seq_in(Model *m, const int *toks, int n, int pos0, int want_logits) {
     float *lg = NULL;
     int i = 0;
+    if (vis_rp || n != 1 || toks[0] >= VIS_BASE) spec_finish(m);      /* a passada pendente fecha antes da imagem mexer no estado (um token so: o spec_take decide) */
     vis_seq(m, toks, n, pos0);      /* sem imagem nenhuma, nao faz nada */
     if (m->cfg.q4e) return q4_forward(m, toks, n, pos0, want_logits);
     if (m->cfg.ssm_inner && m->cfg.n_expert && vkq.on) { spec_take(m, toks, n, pos0, 0); spec_note(toks, n, pos0); }
@@ -1656,7 +1657,7 @@ static int generate(Model *m, const char *text, int max_tokens, float temp, int 
     spec_report();
     heat_save(m);
     if (spec_stat.steps)
-        fprintf(stderr, "[especulacao: %ld apostas, %ld de %ld rascunhos aceitos]\n",
+        fprintf(stderr, "[rascunho em lote: %ld apostas, %ld de %ld rascunhos aceitos]\n",
                 spec_stat.steps, spec_stat.accepted, spec_stat.drafted);
     free(ids.ids); free(col);
     return 0;

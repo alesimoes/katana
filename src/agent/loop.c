@@ -1161,6 +1161,7 @@ static int agent(Model *m, int max_tokens, float temp) {
     rz_close();
 #undef AGENT_SYS
     moe_report();
+    spec_finish(m);        /* o calor gravado nao leva posicoes recusadas de uma passada pendente */
     heat_save(m);
     return 0;
 }

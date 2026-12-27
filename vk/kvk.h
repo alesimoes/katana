@@ -54,6 +54,7 @@ void   kvk_buf_destroy(KvkBuf *b);                 /* espera a GPU, invalida des
 /* outro VkBuffer sobre a memoria de base, a partir de off (multiplo de 256); m = 0: o destroy so solta o buffer, a memoria
    continua da base (que tem de viver mais que ele) */
 KvkBuf kvk_buf_alias(KvkBuf base, size_t off, size_t bytes);
+unsigned long long kvk_mem_gen(void);              /* sobe a cada memoria de buffer solta (kvk_buf_destroy de um buffer com memoria propria) e a cada kvk_shutdown: quem guarda apelidos confere se a base ainda pode ser a mesma */
 size_t kvk_bytes_allocated(void);                  /* VRAM alocada pela camada (buffers do usuario) */
 int    kvk_buf_write(KvkBuf b, size_t off, const void *src, size_t n);   /* completa antes de retornar */
 int    kvk_buf_write_q(KvkBuf b, size_t off, const void *src, size_t n); /* entra na fila do fluxo atual; os dados sao copiados na hora, a copia da GPU ocorre no kvk_flush/kvk_wait. Nao vale dentro de kvk_rec_* */
@@ -483,6 +484,8 @@ int kvk_wait(void) {
 }
 
 /* ---------- buffers ---------- */
+static unsigned long long kvk__mem_gen;
+unsigned long long kvk_mem_gen(void) { return kvk__mem_gen; }
 KvkBuf kvk_buf_create(size_t bytes, int usage) {
     KvkBuf r; memset(&r, 0, sizeof r);
     if (!G.up) { kvk__seterr("kvk nao inicializado"); return r; }
@@ -515,6 +518,7 @@ void kvk_buf_destroy(KvkBuf *b) {
     VkMemoryRequirements mr; F(GetBufferMemoryRequirements)(G.dev, b->b, &mr);
     F(DestroyBuffer)(G.dev, b->b, NULL); F(FreeMemory)(G.dev, b->m, NULL);
     G.bytes_alloc -= (size_t)mr.size; (void)sz;
+    kvk__mem_gen++;
     memset(b, 0, sizeof *b);
 }
 
@@ -1062,6 +1066,7 @@ uint64_t kvk_vram_budget(void) {
 }
 
 void kvk_shutdown(void) {
+    kvk__mem_gen++;
     if (G.dev) {
         if (G.rec) kvk_rec_cancel();
         F(DeviceWaitIdle)(G.dev);
