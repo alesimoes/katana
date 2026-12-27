@@ -50,7 +50,8 @@ restricted to the folder's prefix inside it):
 | `compact [folder]` | Merges all segments into one |
 
 Query commands over the same index: `search`, `find-name`, `def`, `refs`, `callers`, `callees`, `uses`, `outline`, `at`,
-`deps`, `impact`, `flow`, `symbols`, `tokens`, `kb` (see `docs/code-intelligence.md`).
+`deps`, `impact`, `flow`, `symbols`, `tokens`, `kb` (see `docs/code-intelligence.md`). `refs`, `callers`, `callees` and
+`impact` take `--in <file>` to restrict the query to the definition in that file.
 
 ## Where the data lives
 
