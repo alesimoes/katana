@@ -256,10 +256,16 @@ static const char *const g_ct_short[][4] = {
 #undef I
 #undef B
 static int ct_ready(const CtTool *t) { return t && !strstr(t->desc, "(not implemented yet)") && (t->fn != ct_crypto || cy_tool_on()) && !(!strcmp(t->name, "AdvancedMath") && am_off()); }
+/* a unica regra de "o modelo ve esta ferramenta" (declaracoes, lista do prompt e ToolSearch): pronta, permitida pela linha de comando e nao
+ * desligada por chave de ambiente. Uma ferramenta nova com chave propria entra aqui */
+static int ct_offered(const char *name) {
+    const CtTool *t = ct_lookup(name);
+    return ct_ready(t) && launch_tool_allowed(name) && !mr_hidden(name) && !al_off(name) && !ph_off(name) && !bc_off(name) && !qt_off(name);
+}
 /* declaracao de uma ferramenta, numa linha, no formato do bloco <tools> do prompt; 0 se nao existe ou nao esta pronta */
 static size_t ct_decl(char *out, size_t cap, const char *name) {
     const CtTool *t = ct_lookup(name);
-    if (!ct_ready(t) || cap < 64 || !launch_tool_allowed(name) || mr_hidden(name) || al_off(name) || ph_off(name) || bc_off(name)) return 0;
+    if (cap < 64 || !ct_offered(name)) return 0;
     for (size_t i = 0; i < sizeof g_ct_short / sizeof g_ct_short[0]; i++) if (strcmp(g_ct_short[i][0], name) == 0) {
         Buf sd = {0};      /* a descricao curta tem aspas (Read: pages ("1-5"); Edit: insert_after ""): sem escape o JSON saia invalido */
         js_escape(&sd, g_ct_short[i][1], strlen(g_ct_short[i][1]));
@@ -277,26 +283,13 @@ static size_t ct_decl(char *out, size_t cap, const char *name) {
     if (n < 0 || (size_t)n >= cap) { out[0] = 0; return 0; }
     return (size_t)n;
 }
-/* nomes das ferramentas prontas, separados por virgula, menos as de skip (lista terminada em NULL) */
-static size_t ct_names(char *out, size_t cap, const char *const *skip) {
-    size_t o = 0; out[0] = 0;
-    for (int i = 0; i < CT_N; i++) {
-        if (!ct_ready(&g_ct[i])) continue;
-        int s = 0;
-        for (int k = 0; skip && skip[k]; k++) if (strcmp(skip[k], g_ct[i].name) == 0) s = 1;
-        if (s || !launch_tool_allowed(g_ct[i].name) || mr_hidden(g_ct[i].name) || al_off(g_ct[i].name) || ph_off(g_ct[i].name) || bc_off(g_ct[i].name) || o + strlen(g_ct[i].name) + 3 >= cap) continue;
-        o += (size_t)snprintf(out + o, cap - o, "%s%s", o ? ", " : "", g_ct[i].name);
-    }
-    return o;
-}
-/* as mesmas ferramentas de ct_names, cada uma com a assinatura curta (ct_sig): a lista "chame direto pelo nome" do prompt */
+/* as ferramentas que o modelo ve, menos as de skip (lista terminada em NULL), cada uma com a assinatura curta (ct_sig): a lista "chame direto pelo nome" do prompt */
 static size_t ct_sigs(char *out, size_t cap, const char *const *skip) {
     size_t o = 0; out[0] = 0;
     for (int i = 0; i < CT_N; i++) {
-        if (!ct_ready(&g_ct[i])) continue;
         int s = 0;
         for (int k = 0; skip && skip[k]; k++) if (strcmp(skip[k], g_ct[i].name) == 0) s = 1;
-        if (s || !launch_tool_allowed(g_ct[i].name) || mr_hidden(g_ct[i].name) || al_off(g_ct[i].name) || ph_off(g_ct[i].name) || bc_off(g_ct[i].name)) continue;
+        if (s || !ct_offered(g_ct[i].name)) continue;
         char sg[300]; const size_t l = ct_sig(sg, sizeof sg, &g_ct[i], 0);
         if (o + l + 3 >= cap) break;
         o += (size_t)snprintf(out + o, cap - o, "%s%s", o ? ", " : "", sg);

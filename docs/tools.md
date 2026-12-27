@@ -38,6 +38,8 @@ Every tool has a test script in `tools/tooltest/` that runs it without a model
 | `calc.c`, over `src/compute/` | `Calc` (2026-12-27: exact and numeric calculation, `docs/compute.md`; `calc.py` compares it with python3 on random cases) | random |
 | `hardware.c` (over `src/hw/`) | `Hardware` (2026-12-27: the machine's CPU, SIMD extensions, cores, caches, NUMA and GPUs with what they mean for code; notes per architecture and example kernels with vendor sources, `docs/hardware.md`; `tools/tooltest/hardware.sh`; not in the prompt declarations) | 81 |
 | `targets.c`, `skillpack.c` | `Targets` (what this machine can compile C and Rust for, project templates, `docs/targets.md`) and the built-in skills `build-*`; `targets.sh` | 116 |
+| `langguide.c`, `langcheck.c` | `LanguageGuide` and the check after `Write` and `Edit` (`docs/languages.md`; `langguide.sh`, which also compiles the examples of the guides) | 202 |
+| `src/compute/algo_*.c` | `RunAlgorithm`, `AlgorithmRef` (section "Algorithms" below; `algo.sh`) | 168 |
 | `codegen.c` | `CodeGen` (a code spec in, checked and tested code out, in Python, JavaScript, TypeScript, C or Go; new file or change by symbol; `KATANA_CODEGEN=0` turns it off; work in `src/coder/codegentool.c`, see `docs/codegen.md` 9; `tools/tooltest/codegen.sh`) | - |
 | `crypto.c` | `Crypto` (2026-12-27: encodings, compression, hashes, ciphers, signatures, RSA and curves of `src/compute/`; `docs/compute/crypto-classic.md`; `crypto.sh`; listed by name, not declared) | 147 |
 | `src/compute/phys_*.c` | `Physics` (2026-12-27: numerical physics by problem name, `docs/physics.md`; `tools/tooltest/physics.sh`; not in the prompt declarations) | 20 |
@@ -81,8 +83,7 @@ plain text file (one value per line). Limits: 200000 items, about 3e7 dynamic-pr
 
 **`AlgorithmRef(query, language?)`** (`src/compute/algo_ref.c`) is a catalog of structures and algorithms to consult before
 writing one: complexity, when to use it, when not to, and a reference implementation in C, Python or JavaScript. The data is
-in `data/coder/algo` (`catalog.txt` plus one file per entry in `c/`, `py/`, `js/`; `advanced.txt` is read too when present,
-and `rs/` for Rust). The part of each file after the `--- tests ---` line holds its tests and is not shown. The query is a
+in `data/coder/algo` (`catalog.txt` and `advanced.txt`, plus one file per entry in `c/`, `py/` and `js/`). The part of each file after the `--- tests ---` line holds its tests and is not shown. The query is a
 name or a problem, in English or Portuguese; the search also uses the concepts of the pattern base
 (`data/coder/kb/concepts`). `KATANA_ALGO_DIR` overrides the folder.
 

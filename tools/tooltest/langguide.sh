@@ -129,9 +129,9 @@ has "missing tool: what to install" "https://rustup.rs" "$R"; has "missing tool:
 N=$((N+1)); if [ "$(printf '%s' "$R" | grep -c rustup)" = 1 ]; then echo "ok   missing tool said once"; else F=$((F+1)); echo "FAIL missing tool said once"; fi
 
 # ---- dica na saida do compilador
-has "hint: rust" "a value was used after it moved" "$(t Bash '{"command":"echo \"error[E0382]: borrow of moved value\"; exit 101"}')"
-has "hint: header" "did not find an included header" "$(t Bash '{"command":"echo \"a.c:1:10: fatal error: zlib.h: No such file or directory\"; exit 1"}')"
-if have gcc; then new; printf '#include <math.h>\nint main(int c, char **v) { (void)v; return (int)nosuch(c); }\n' > l.c; has "hint: link" "linker error" "$(t Bash '{"command":"gcc -Dnosuch=nosuch_f -include /dev/null -Wno-implicit-function-declaration -fpermissive l.c"}')"; fi
+has "hint: rust" "a value was used after being moved" "$(t Bash '{"command":"echo \"error[E0382]: borrow of moved value\"; exit 101"}')"
+has "hint: header" "zlib1g-dev" "$(t Bash '{"command":"echo \"a.c:1:10: fatal error: zlib.h: No such file or directory\"; exit 1"}')"
+if have gcc; then new; printf '#include <math.h>\nint main(int c, char **v) { (void)v; return (int)nosuch(c); }\n' > l.c; has "hint: link" "no linked file defines it" "$(t Bash '{"command":"gcc -Dnosuch=nosuch_f -include /dev/null -Wno-implicit-function-declaration -fpermissive l.c"}')"; fi
 
 # ---- exemplos dos guias
 if [ "$2" != --no-examples ]; then

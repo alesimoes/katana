@@ -102,7 +102,6 @@ static void agent_env(char *out, size_t cap) {
  * no despacho, mas nao ocupam contexto). Ordem: regras e ferramentas (parte estavel, fica no cache de prefixo), depois
  * o ambiente, a memoria e as instrucoes extras do usuario (/sistema) */
 static size_t ct_decl(char *out, size_t cap, const char *name);                 /* src/tools/table.c */
-static size_t ct_names(char *out, size_t cap, const char *const *skip);
 static size_t ct_sigs(char *out, size_t cap, const char *const *skip);
 static int render_have(int flux);                                               /* src/tools/render.c */
 /* ferramentas declaradas inteiras no prompt de sistema */

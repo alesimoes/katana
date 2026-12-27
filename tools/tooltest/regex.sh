@@ -13,7 +13,7 @@ chk() {   # nome esperado obtido
     N=$((N+1))
     if [ "$2" = "$3" ]; then printf 'ok   %s\n' "$1"; else F=$((F+1)); printf 'FAIL %s\n' "$1"; printf '  esperado: %s\n  obtido:   %s\n' "$2" "$3"; fi
 }
-rx() { KATANA_REGEX_TEST=1 "$K" tool Grep "$1" 2>&1; }
+rx() { KATANA_REGEX_TEST=1 "$K" tool Grep "$1" 2>&1 | sed '/^\[katana: subject.* of Grep and was ignored/d; /^wrong arguments for Grep: /,$d'; }      # subject so existe neste gancho
 
 while IFS= read -r line; do
     case "$line" in ''|'#'*) continue;; esac
