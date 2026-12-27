@@ -13,7 +13,11 @@
 #include "engine/dialect_parts.c"      /* dialeto: marcas de turno, chamada e resultados recortadas do template do modelo */
 #include "engine/cpu_kernels.c"        /* matematica e produtos na CPU (float, inteiros, VNNI), backends de GPU base */
 #include "engine/cpu_lowbit.c"         /* produtos inteiros dos tipos de poucos bits (IQ2/IQ3/IQ4, Q2_0): AVX2 e AVX-512 */
-#include "engine/shards.c"             /* SHA-256 e shards (pesos ja no layout da GPU) */
+#include "compute/cybase.c"            /* codificacoes e criptografia (docs/compute/crypto-classic.md): base, aleatoriedade do sistema */
+#include "compute/hash.c"              /* MD5, SHA-1, SHA-2, SHA-3, BLAKE2 */
+#include "compute/kdf.c"               /* HMAC, HKDF, PBKDF2, scrypt, Argon2 */
+#include "compute/cymp.c"              /* palavras de 64 bits e Montgomery: criptografia, auth/, Calc, ChainLab */
+#include "engine/shards.c"             /* shards (pesos ja no layout da GPU) */
 #include "engine/vk_dense.c"           /* Vulkan: grafo denso e prompt em lote */
 #include "engine/vk_moe.c"             /* Vulkan: MoE, cache de especialistas, MLA */
 #include "engine/qwen35.c"             /* qwen35/qwen35moe: DeltaNet, atencao com portao, grafo Vulkan */
@@ -60,7 +64,7 @@
 #include "agent/mcp.c"                 /* cliente MCP */
 #include "agent/mcp_channel.c"         /* canal MCP: mensagens e confirmacoes empurradas por um servidor */
 #include "agent/mcp_extra.c"           /* MCP alem do basico: variaveis na configuracao, roots, anotacoes, elicitation */
-#include "agent/devtools.c"            /* utilitarios de execucao: aspas de shell, captura de saida, hash */
+#include "agent/devtools.c"            /* utilitarios de execucao: aspas de shell, captura de saida */
 #include "agent/code.c"               /* leitura por trechos e verificacao de sintaxe depois de gravar */
 #include "agent/reaper.c"              /* vigia: encerra os comandos do agente quando ele morre (SIGKILL incluido) */
 #include "agent/exec.c"                /* execucao de comandos: stdin fechado, timeout, inicio+fim da saida, anel dos ultimos comandos */
@@ -117,7 +121,6 @@
 #include "tools/reportfindings.c"        /* ReportFindings */
 #include "tools/messages.c"              /* SendMessage, ListAgents, SubagentHandback */
 #include "tools/workflow.c"              /* Workflow */
-/* compute/ quantico: simulador, fisica e matematica quantica, distribuicao de chaves simulada, criptografia pos-quantica (docs/compute/quantum.md) */
 #include "tools/table.c"               /* tabela, despacho e katana tool */
 #include "agent/brief.c"               /* formato brief do KATANA.md: lint, never/ask impostos, nota de fim de pedido */
 #include "agent/docsel.c"              /* o motor escolhe, nos .md do projeto, os trechos que importam para o pedido */

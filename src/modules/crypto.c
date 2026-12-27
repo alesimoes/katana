@@ -1,11 +1,7 @@
 /* ---------- modulo crypto: codificacoes e criptografia (docs/compute/crypto-classic.md) e o laboratorio avancado ---------- */
-#include "compute/cybase.c"            /* codificacoes e criptografia (docs/compute/crypto-classic.md): base, aleatoriedade do sistema */
 #include "compute/codec.c"             /* hex, base32/58/64/85, URL, UTF-16, punycode */
 #include "compute/deflate.c"           /* deflate, zlib, gzip, CRC, Adler */
-#include "compute/hash.c"              /* MD5, SHA-1, SHA-2, SHA-3, BLAKE2 */
-#include "compute/kdf.c"               /* HMAC, HKDF, PBKDF2, scrypt, Argon2 */
 #include "compute/aead.c"              /* AES, GCM, ChaCha20-Poly1305 */
-#include "compute/cymp.c"              /* inteiros grandes e Montgomery, so da criptografia */
 #include "compute/ecc.c"               /* P-256, P-384, P-521, secp256k1: pontos, ECDH, ECDSA, Schnorr */
 #include "compute/ed25519.c"           /* X25519 e Ed25519 */
 #include "compute/rsa.c"               /* RSA: chaves, CRT, OAEP, PSS, PKCS#1 */
@@ -18,7 +14,7 @@
 #include "compute/cytest.c"            /* conferencia com os vetores oficiais */
 #include "tools/crypto.c"              /* Crypto */
 /* laboratorio de criptografia avancada (katana advcrypto; docs/compute/crypto-advanced.md). Codigo de estudo, nao auditado. */
-#include "compute/adv_base.c"          /* SHA-256, HMAC, HKDF, Keccak, ChaCha20, gerador aleatorio, arnes de teste */
+#include "compute/adv_base.c"          /* nomes adv_ dos hashes, HMAC, HKDF e ChaCha20 de compute/; gerador aleatorio, arnes de teste */
 #include "compute/adv_bn.c"            /* inteiros grandes, Montgomery, primos */
 #include "compute/adv_ec.c"            /* curvas de Weierstrass (P-256, BLS12-381 G1), hash para a curva, ECDSA com RFC 6979 */
 #include "compute/adv_ct.c"            /* tecnicas de tempo constante: comparacao, selecao, troca, escada de Montgomery */

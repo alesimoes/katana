@@ -7,7 +7,7 @@ static const ModCmd MOD_VISION_CMDS[] = {
 };
 static const Module MOD_vision = {
     .name = "vision",
-    .desc = "images in the conversation: the model sees pictures (needs a projector file next to the model)",
+    .desc = "images in the conversation: the model sees pictures, when there is a projector file next to it",
     MOD_LIST(cmds, MOD_VISION_CMDS),
     .data = "models/*mmproj*.gguf, ~/.katana/cache/img-*.bin",
     .close = vis_close,

@@ -1,5 +1,6 @@
 #!/bin/sh
 # Teste do registro de modulos (docs/modules.md): lista, ligar e desligar, dependencia, prompt, ToolSearch, ajuda, comandos, skills. Sem modelo.
+# Dependencia entre modulos, fecho e troca com chamada em andamento: tools/tooltest/modreg.sh
 # Uso: sh tools/tooltest/modules.sh ./katana
 K=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
 [ -x "$K" ] || { echo "usage: $0 <katana binary>"; exit 2; }
@@ -58,12 +59,6 @@ for m in $("$K" module list | awk '$2 == "on" { print $1 }'); do
   "$K" module on "$m" >/dev/null
 done
 "$K" module off all >/dev/null
-# ligar um modulo liga o que ele precisa; desligar a base desliga quem depende
-D=$("$K" module list | sed -n 's/^ *\([a-z]*\) .*(needs \([a-z]*\).*/\1 \2/p' | head -1)
-if [ -n "$D" ]; then A=${D% *}; B=${D#* }
-  "$K" module on "$A" >/dev/null; has "on $A brings $B" "$(st "$B")" "on"
-  "$K" module off "$B" >/dev/null; has "off $B takes $A" "$(st "$A")" "off"
-fi
 "$K" module on all >/dev/null; [ "$P1" = "$("$K" agentsys qwen 2>/dev/null)" ] && ok "on all: the first prompt" || bad "on all: prompt differs" ""
 
 echo; [ $F -eq 0 ] && { echo "OK $N checks"; exit 0; }

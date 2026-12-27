@@ -339,7 +339,7 @@ static char *ct_unwrap(const CtTool *t, const char *js, const char *end) {
 static int brief_guard(const char *name, const char *js, const char *end, char *out, size_t cap);      /* agent/brief.c: never e ask do KATANA.md */
 static int brief_end_note(char *out, size_t cap);
 static void brief_track(const char *name, const char *js, const char *end, const char *res);
-static void ct_run(const CtTool *t, const char *name, const char *js, const char *end, char *out, size_t cap);
+static void ct_exec(const CtTool *t, const char *name, const char *js, const char *end, char *out, size_t cap);
 static int ct_dispatch(const char *name, const char *js, const char *end, char *out, size_t cap) {
     const CtTool *t = ct_core(name); int ow = -1;
     if (!t && !(t = mod_tool(name, &ow))) return 0;
@@ -348,11 +348,11 @@ static int ct_dispatch(const char *name, const char *js, const char *end, char *
         snprintf(out, cap, "error: %s is not available: the user turned off the module %s (only the user turns it on: /module on %s). Do the job another way, or say what you could not do.", name, mod_at(ow)->name, mod_at(ow)->name);
         return 1;
     }
-    ct_run(t, name, js, end, out, cap);
+    ct_exec(t, name, js, end, out, cap);
     if (ow >= 0) mod_leave(ow);
     return 1;
 }
-static void ct_run(const CtTool *t, const char *name, const char *js, const char *end, char *out, size_t cap) {
+static void ct_exec(const CtTool *t, const char *name, const char *js, const char *end, char *out, size_t cap) {
     if (brief_guard(name, js, end, out, cap)) return;
     g_ct_depth++;
     char *fix = ct_unwrap(t, js, end), unk[200], miss[300];

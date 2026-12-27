@@ -93,7 +93,7 @@ Rules:
 4. The tool, command and route names must be unique. All parts share one compilation unit, so `static` names need a prefix.
 5. A module that runs an external program keeps that program outside katana and says in the tool's error what is missing.
 
-Check it: `sh build.sh`, then `tools/tooltest/modules.sh ./katana` (no model), which tries every module on and off.
+Check it: `sh build.sh`, then `tools/tooltest/modules.sh ./katana` (no model), which tries every module on and off. The registry itself has `tools/tooltest/modreg.sh`.
 
 ## Leaving a module out of the build
 

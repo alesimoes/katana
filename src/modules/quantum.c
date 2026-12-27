@@ -1,5 +1,5 @@
 /* ---------- modulo quantum: simulador de circuitos, fisica quantica e criptografia pos-quantica ---------- */
-#include "compute/pq_hash.c"           /* pos-quantica: Keccak (SHA-3, SHAKE) e SHA-2 com prefixo pq_ */
+#include "compute/pq_hash.c"           /* pos-quantica: nomes pq_ dos hashes de compute/hash.c */
 #include "compute/pq_mlkem.c"          /* ML-KEM (FIPS 203) */
 #include "compute/pq_mldsa.c"          /* ML-DSA (FIPS 204) */
 #include "compute/pq_slhdsa.c"         /* SLH-DSA (FIPS 205) */

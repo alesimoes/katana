@@ -3,7 +3,7 @@
 #ifndef _WIN32
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"
-#include "auth/prim.c"                 /* auth: primitivas (interface isolada ate src/compute/) */
+#include "auth/prim.c"                 /* auth: primitivas (hashes, HMAC e KDFs sao os de src/compute/) */
 #include "auth/text.c"                 /* auth: base64url, base32, base58, JSON estrito */
 #include "auth/otp.c"                  /* auth: HOTP, TOTP */
 #include "auth/password.c"             /* auth: guarda e regra de senha */

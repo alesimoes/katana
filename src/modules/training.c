@@ -1,4 +1,5 @@
 /* ---------- modulo training: especializar o modelo e gerar os dados de treino (docs/specialization.md, docs/curriculum.md) ---------- */
+#include "app/importcmd.c"             /* katana import: conversas de fora -> dados de treino */
 #include "app/distill.c"               /* katana distill: um modelo professor trabalha com as ferramentas do katana */
 #include "app/learn.c"                 /* katana export (sessoes -> dados) e katana learn (aprende com o proprio uso) */
 #include "app/specialize.c"            /* katana specialize: versoes especialistas (teacher, tools, code) de ponta a ponta */

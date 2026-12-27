@@ -169,7 +169,7 @@ static int cyt_stream(CtCy *c, CyRun *r) {
     } else { CyBuf in = {0}; ok = cyt_input(c, &in, 0); if (ok) cyt_run(r, in.p, in.n); cy_free(&in); }
     free(f); free(e); return ok;
 }
-static const char CYT_HASHES[] = "sha256, sha224, sha384, sha512, sha512-256, sha3-224, sha3-256, sha3-384, sha3-512, shake128, shake256, blake2b, blake2s, md5 or sha1";
+static const char CYT_HASHES[] = "sha256, sha224, sha384, sha512, sha512-224, sha512-256, sha3-224, sha3-256, sha3-384, sha3-512, shake128, shake256, blake2b, blake2s, md5 or sha1";
 static int cyt_hash(CtCy *c) {
     if (!cyt_need(c, CYT_HASHES)) return 0;
     CyRun r = {0}; uint8_t *d; const int a = cy_hash_find(c->alg); if (a < 0) return cyt_err(c, "unknown hash %s: use %s", c->alg, CYT_HASHES);
@@ -350,7 +350,7 @@ static int cyt_failure(CtCy *c) {
 static const char CYT_LIST[] =
     "encode, decode: hex, base32, base32hex, base58, base58check, base64, base64url, base85, ascii85, url, url-form, punycode, idna, utf-8, utf-16le, utf-16be\n"
     "compress, decompress: gzip, zlib, deflate\nchecksum: crc32, crc32c, adler32, crc16\n"
-    "hash: sha224, sha256, sha384, sha512, sha512-256, sha3-224, sha3-256, sha3-384, sha3-512, shake128, shake256, blake2b, blake2s; insecure: md5, sha1\n"
+    "hash: sha224, sha256, sha384, sha512, sha512-224, sha512-256, sha3-224, sha3-256, sha3-384, sha3-512, shake128, shake256, blake2b, blake2s; insecure: md5, sha1\n"
     "mac: hmac-<hash>, blake2b, blake2s, aes-cmac\nderive: argon2id, argon2i, argon2d, scrypt, pbkdf2-<hash>, hkdf-<hash>\n"
     "keygen: ed25519, x25519, p256, p384, p521, secp256k1, rsa-2048, rsa-3072, rsa-4096\n"
     "encrypt, decrypt: aes-gcm, aes-gcm-siv, aes-ccm, chacha20-poly1305, xchacha20-poly1305, aes-kw (wraps keys), hpke (to an x25519 public key), rsa-oaep-sha256 (also sha384, sha512)\n"
@@ -383,5 +383,5 @@ static void ct_crypto(const char *js, const char *end, char *out, size_t cap) {
     else if (!strcmp(a, "selftest")) { CyBuf o = {0}; const int bad = cy_selftest(&o); cyt_say(&c, "%s%s", bad ? "error: " : "", (char *)o.p); cy_free(&o); }
     else cyt_err(&c, "action must be list, encode, decode, compress, decompress, checksum, hash, mac, random, derive, keygen, encrypt, decrypt, sign, verify, exchange, hash-to-curve, field, point, failure or selftest");
     if (ok && c.warn) cyt_say(&c, "\n[insecure: %s]", c.warn);
-end: free(c.action); free(c.alg); free(c.oenc);
+    free(c.action); free(c.alg); free(c.oenc);
 }
