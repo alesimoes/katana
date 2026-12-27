@@ -85,6 +85,20 @@ static void sdp_chunk(FILE *f, const char *type, const uint8_t *d, size_t n) {
     uint32_t c = sdp_crc(0, (const uint8_t *)type, 4); if (n) c = sdp_crc(c, d, n);      /* a CRC e do tipo mais os dados */
     uint8_t cb[4]; sdp_be32(cb, c); fwrite(cb, 1, 4, f);
 }
+/* a receita da imagem (motor, semente, passos, texto) vai num bloco iTXt "katana" antes dos pixels: um pedido seguinte ("mais escuro") acha
+ * ali de onde partir, mesmo que a imagem tenha sido feita fora da conversa (agent/images.c le). Sem caminhos de arquivo: a imagem pode ser
+ * mandada a outras pessoas. KATANA_RENDER_META=0 nao grava. */
+static char *g_sdp_recipe;
+static void sdp_recipe(const char *engine, uint64_t seed, int steps, double strength, const char *prompt) {
+    const char *e = getenv("KATANA_RENDER_META");
+    free(g_sdp_recipe); g_sdp_recipe = NULL;
+    if (e && *e && atoi(e) == 0) return;
+    const size_t n = strlen(prompt) + 200;
+    g_sdp_recipe = xalloc(n, 1);
+    int k = snprintf(g_sdp_recipe, n, "engine: %s\nseed: %llu\nsteps: %d\n", engine, (unsigned long long)seed, steps);
+    if (strength > 0) k += snprintf(g_sdp_recipe + k, n - (size_t)k, "strength: %.3f\n", strength);
+    snprintf(g_sdp_recipe + k, n - (size_t)k, "prompt: %s", prompt);
+}
 static int sdp_png_write(const char *path, const uint8_t *rgb, int w, int h) {
     const size_t rowb = (size_t)w * 3 + 1, rawn = rowb * (size_t)h;
     uint8_t *raw = xalloc(rawn, 1);
@@ -105,7 +119,13 @@ static int sdp_png_write(const char *path, const uint8_t *rgb, int w, int h) {
     static const uint8_t sig[8] = { 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A };
     fwrite(sig, 1, 8, f);
     uint8_t ihdr[13]; sdp_be32(ihdr, (uint32_t)w); sdp_be32(ihdr + 4, (uint32_t)h); ihdr[8] = 8; ihdr[9] = 2; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
-    sdp_chunk(f, "IHDR", ihdr, 13); sdp_chunk(f, "IDAT", z, o); sdp_chunk(f, "IEND", NULL, 0);
+    sdp_chunk(f, "IHDR", ihdr, 13);
+    if (g_sdp_recipe) {
+        const size_t l = strlen(g_sdp_recipe); uint8_t *t = xalloc(l + 11, 1);      /* palavra-chave, 0; sem compressao (0, 0); idioma vazio, 0; palavra traduzida vazia, 0 */
+        memcpy(t, "katana\0\0\0\0\0", 11); memcpy(t + 11, g_sdp_recipe, l);
+        sdp_chunk(f, "iTXt", t, l + 11); free(t);
+    }
+    sdp_chunk(f, "IDAT", z, o); sdp_chunk(f, "IEND", NULL, 0);
     const int ok = fclose(f) == 0;
     free(raw); free(z);
     return ok;
@@ -407,6 +427,7 @@ static int sdp_main(int argc, char **argv) {
         if (!pr || !P.out) { fprintf(stderr, "uso: katana render generate --engine flux (--brief briefing.md [--nl \"pedido adicional\"] | --nl \"pedido\" | --prompt \"...\" | --prompt-file arq) --out saida.png [--init ref.png [--init2 ref2.png]] [--size WxH (multiplos de 16)] [--steps 4] [--seed 0] [--lora arq.fxlora [--lora-scale 1.0]]\n       [--logo logo.png --logo-box x,y,w,h [--logo-perspective x1,y1,..,x4,y4] [--logo-blend]]\n"); return 1; }
         if (init2 && !P.init) { fprintf(stderr, "render: --init2 exige --init\n"); return 1; }
         if (lora && !fxr_exists(lora)) { fprintf(stderr, "render: --lora: nao achei %s\n", lora); return 1; }
+        sdp_recipe("flux", P.seed, steps_set ? P.steps : 4, 0, pr);
         if (!fxg_generate(pr, P.init, init2, P.w, P.h, steps_set ? P.steps : 4, P.seed, P.out, lora, (float)lora_scale)) return 2;
         return logo ? sdp_post_logo(P.out, logo, logo_box, logo_persp, logo_blend) : 0;
     }
@@ -421,6 +442,7 @@ static int sdp_main(int argc, char **argv) {
     if (P.lcm && !steps_set) P.steps = 4;
     if (P.steps < 1 || P.steps > 200) { fprintf(stderr, "render: --steps entre 1 e 200\n"); return 1; }
     if (P.strength <= 0 || P.strength > 1) { fprintf(stderr, "render: --strength entre 0 (exclusive) e 1\n"); return 1; }
+    sdp_recipe("stable", P.seed, P.steps, P.init ? P.strength : 0, P.prompt);
     { const int rc = sdp_generate(&P); if (rc || !logo) return rc; }
     return sdp_post_logo(P.out, logo, logo_box, logo_persp, logo_blend);
 }

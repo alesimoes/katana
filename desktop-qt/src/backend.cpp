@@ -1167,6 +1167,7 @@ void Backend::start(const QString &modelFile)
     m_ui->sync();
     // sessao antiga com resumo pendente (ou retomavel pelo motor) sobrevive a troca de modelo; senao recomeca limpo
     m_bound.clear();
+    m_toldImgs.clear();
     m_resuming = false;
     m_resumeWant.clear();
     if (m_pendingCtx.isEmpty() && m_sess.valida() && QFileInfo::exists(ksessPath(m_sess.id))) {
@@ -1591,6 +1592,17 @@ bool Backend::sendMsg(const QString &text, const QString &image)
         writeLine("/session " + kp);
         m_bound = kp;
     }
+    // imagens da conversa que nao passaram pelo agente (geradas aqui): ele le a receita no PNG e o pedido seguinte ("mais escuro")
+    // parte delas. As que ele ja tem no estado da sessao sao ignoradas la.
+    QStringList imgs;
+    for (const Msg &m : m_sess.mensagens)
+        if (m.papel == "image" && !m.texto.isEmpty() && !imgs.contains(m.texto) && QFileInfo::exists(m.texto))
+            imgs << m.texto;
+    for (const QString &p : imgs.mid(qMax(0, int(imgs.size()) - 12))) {
+        if (m_toldImgs.contains(p) || p.contains('\n')) continue;
+        writeLine("/image -q " + p);
+        m_toldImgs << p;
+    }
     setTexts({}, {});
     m_speed.clear();
     m_stopRequested = false;
@@ -1811,6 +1823,7 @@ bool Backend::newChat()
     m_sess = Session();
     m_pendingCtx.clear();
     m_bound.clear();
+    m_toldImgs.clear();
     m_resumeWant.clear();
     m_resumeInfo.clear();
     m_dirty = false;
@@ -1837,6 +1850,7 @@ bool Backend::openSession(const QString &id)
     }
     m_sess = s;
     m_dirty = false;
+    m_toldImgs.clear();
     m_pendingCtx = Sessoes::montarContexto(s.mensagens);
     m_resumeInfo.clear();
     const QString kp = ksessPath(s.id);
