@@ -142,7 +142,7 @@ and at most four multiples of it, it does not search for the period classically.
 | SHA-3 and SHAKE (FIPS 202), SHA-2 family, HMAC, MGF1 (private copies with the `pq_` prefix) | done | published digests; exercised by every vector below |
 | ML-KEM-512/768/1024 (FIPS 203): key generation, encapsulation, decapsulation with implicit rejection, input checks | done | NIST ACVP: 240 of 240 |
 | ML-DSA-44/65/87 (FIPS 204): key generation, hedged and deterministic signing, verification, context, pre-hash (HashML-DSA, 12 hash functions), external mu | done | NIST ACVP: 615 of 615 |
-| SLH-DSA, all 12 parameter sets (FIPS 205): key generation, hedged and deterministic signing, verification, context, pre-hash | done | NIST ACVP: see "Checks" for the counts |
+| SLH-DSA, all 12 parameter sets (FIPS 205): key generation, hedged and deterministic signing, verification, context, pre-hash | done | NIST ACVP: 1248 of 1248 |
 | FN-DSA (Falcon, FIPS 206 draft), HQC, Classic McEliece, BIKE, FrodoKEM | catalogue | |
 | Stateful hash signatures (LMS, XMSS, SP 800-208) | catalogue | |
 | Hybrid key exchange (a classical curve plus ML-KEM), TLS and certificate encodings (ASN.1, PEM) | catalogue | depends on the classical cryptography module |
@@ -198,8 +198,9 @@ Result of the official vectors (2026-12-27, files as downloaded that day):
 | ML-DSA sigGen: internal, external, pre-hash, external mu, hedged and deterministic | 360 | 360 |
 | ML-DSA sigVer | 180 | 180 |
 | SLH-DSA sigVer (FIPS 205), all 12 sets | 504 | 504 |
-| SLH-DSA keyGen | 120 | 66 run (the 60 of the f sets and one of each s set), 66 passed; the other 54 not run yet |
-| SLH-DSA sigGen | 624 | not finished when this was written |
+| SLH-DSA keyGen, all 12 sets | 120 | 120 |
+| SLH-DSA sigGen, all 12 sets: internal, external, pre-hash, hedged and deterministic | 624 | 624 |
+| Total | 2103 | 2103 |
 
 The `PostQuantum` self-test also keeps regression digests (SHA3-256 of the outputs for a fixed seed) taken from the build that
 passed these vectors, so a later change that breaks an algorithm is caught without the download.
