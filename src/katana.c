@@ -110,6 +110,7 @@
 #include "tools/messages.c"              /* SendMessage, ListAgents, SubagentHandback */
 #include "tools/workflow.c"              /* Workflow */
 #include "tools/render.c"                /* Render: katana render generate como ferramenta do agente */
+#include "tools/codegen.c"               /* CodeGen: codigo a partir de uma especificacao, via coder/codegentool.c */
 #include "tools/table.c"               /* tabela, despacho e katana tool */
 #include "agent/brief.c"               /* formato brief do KATANA.md: lint, never/ask impostos, nota de fim de pedido */
 #include "agent/docsel.c"              /* o motor escolhe, nos .md do projeto, os trechos que importam para o pedido */
@@ -135,8 +136,8 @@
 #include "coder/flow.c"              /* coder: ligacoes por chave de texto (katana coder flow) */
 #include "coder/symtool.c"           /* coder: ferramenta Symbols e Find mode=refs em cima do indice de simbolos */
 #include "coder/symedit.c"           /* coder: Edit por simbolo com validacao (scanner da familia, chamadores, LSP opcional) */
-/* codegen (docs/codegen.md): gerador de codigo a partir da especificacao (code spec). Ainda sem chamador no katana (a ferramenta de agente vem depois); o
- * pragma abaixo cobre so este bloco e evita o aviso de funcao static sem uso ate la. A ordem e a de tools/codegen/codegencli.c. */
+/* codegen (docs/codegen.md): gerador de codigo a partir da especificacao (code spec); quem chama e a ferramenta CodeGen (codegentool.c). O pragma cobre so
+ * este bloco: parte da API so e usada por tools/codegen (otimizador, cache, dumps). A ordem e a de tools/codegen/codegencli.c. */
 #define CGX_INC_KATANA 1             /* o escritor do AST incremental passa por ct_edit_symbol (symedit.c) */
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"
@@ -155,6 +156,8 @@
 #include "coder/codegenopt.c"               /* codegen: otimizador */
 #include "coder/codegendep.c"               /* codegen: grafo de dependencia e cache de codigo */
 #include "coder/codegeninc.c"               /* codegen: AST incremental */
+#include "coder/codegenrun.c"               /* codegen: executor isolado (Landlock, seccomp, limites) */
+#include "coder/codegentool.c"              /* codegen: a ferramenta CodeGen */
 #pragma GCC diagnostic pop
 #include "coder/search.c"            /* coder: busca por nome e texto (indice em secoes 0x100, canais, fusao, evidencia) */
 #include "coder/findstore.c"        /* coder: o Find unificado: candidatos do indice, indice de trechos por consulta, grafo derivado de N2/N3 (fase 7) */

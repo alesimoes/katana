@@ -2,11 +2,12 @@
  *   gcc -O1 -Wall -I. tools/codegen/codegencli.c -o /tmp/codegencli -lm
  *   codegencli check <spec>              le, valida e escreve os erros (linha: mensagem) ou "ok"
  *   codegencli gen <alvo> <spec> [--no-comments] [--width N] [--tests]    gera o codigo (alvo: python, js, ts)
- *   codegencli run <alvo> <spec>         gera com o harness de testes, roda em subprocesso com limites e conta passou/falhou
+ *   codegencli run <alvo> <spec>         gera com o harness de testes, roda isolado (codegenrun.c) e conta passou/falhou
  *   codegencli stats <spec>              resumo da UIR usada
  *   codegencli selftest                  testes internos da tabela de tipos, unificacao e do pretty-printer
  *   codegencli infer <spec> [--lets] [--uses] [--check]   inferencia de tipos (codegeninfer.c): erros e o relatorio de tipos e certeza
  *   --infer em check/gen/run/stats liga a inferencia depois do validador */
+#define _GNU_SOURCE
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -28,6 +29,7 @@
 #include "src/coder/codegenjs.c"
 #include "src/coder/codegenc.c"
 #include "src/coder/codegengo.c"
+#include "src/coder/codegenrun.c"
 
 static char *slurp(const char *path) {
     FILE *f = strcmp(path, "-") ? fopen(path, "rb") : stdin; if (!f) { perror(path); exit(2); }
@@ -87,19 +89,15 @@ static int selftest(void) {
     printf(bad ? "selftest: %d FAILED\n" : "selftest: ok\n", bad);
     return bad != 0;
 }
-static int run_python(const char *code, const char *tests, int *pass, int *fail, char *detail, size_t dcap) {
-    char path[] = "/tmp/codegenXXXXXX.py"; int fd = mkstemps(path, 3); if (fd < 0) return -1;
-    if (write(fd, code, strlen(code)) < 0 || write(fd, "\n\n", 2) < 0 || write(fd, tests, strlen(tests)) < 0) { close(fd); return -1; }
-    close(fd);
-    char cmd[400]; snprintf(cmd, sizeof cmd, "(ulimit -t 10; ulimit -v 4000000; timeout 10 python3 -I %s) 2>&1", path);
-    FILE *p = popen(cmd, "r"); char line[512]; *pass = *fail = 0; detail[0] = 0;
-    while (p && fgets(line, sizeof line, p)) {
-        if (!strncmp(line, "test ", 5)) { if (strstr(line, ": ok")) (*pass)++; else { (*fail)++; if (strlen(detail) + strlen(line) + 1 < dcap) strcat(detail, line); } }
-        else if (strstr(line, "Traceback") || strstr(line, "Error:") || strstr(line, "ulimit")) { (*fail)++; if (strlen(detail) + strlen(line) + 1 < dcap) strcat(detail, line); }
-    }
-    if (p) pclose(p);
-    unlink(path);
-    return 0;
+/* roda o codigo gerado e os testes no executor isolado do katana (src/coder/codegenrun.c), em modo estrito: aviso do gcc, gofmt ou go vet conta como
+ * falha. SAN=1 liga ASan e UBSan no alvo c. O TypeScript precisa do tsc (no PATH ou em KATANA_CODEGEN_TSC). Devolve 0 se tudo passou */
+static int run_target(const char *target, const char *code, const char *tests, int ntest) {
+    CgxRun r; const int ok = cgx_run(target, code, tests, ntest, CGR_STRICT | (getenv("SAN") ? CGR_SAN : 0), &r);
+    if (r.status == CGR_NOTOOL) { snprintf(r.detail, sizeof r.detail, "%s: `%s` not found%s\n", target, r.tool, strcmp(r.tool, "tsc") ? "" : " (set KATANA_CODEGEN_TSC)"); r.missing = 1; }
+    else if (r.status != CGR_RAN && !r.missing) r.missing = 1;
+    if (r.odd) strcat(r.detail, "test lines out of order\n");
+    printf("tests: %d passed, %d failed\n%s", r.pass, r.fail + r.missing + r.odd, r.detail);
+    return !ok;
 }
 /* cachebench N DIR: mede a geracao de N funcoes encadeadas (f_i chama f_{i-1}) sem cache, com cache frio, quente e depois de mudar uma funcao */
 static char *bench_spec(int n, int changed) {
@@ -129,59 +127,6 @@ static int cachebench(int n, const char *dir) {
     const double t_root = bench_run(n, 0, be, &c, &rp); const int rm = rp.misses;
     printf("cachebench %d functions\n  no cache          %9.2f ms\n  cold cache        %9.2f ms  (%d misses)\n  warm cache        %9.2f ms  (%d hits)\n  change last fn    %9.2f ms  (%d misses: it has no dependents)\n  change first fn   %9.2f ms  (%d misses: every function depends on it)\n",
            n, t_nc, t_cold, cm, t_warm, wh, t_leaf, lm, t_root, rm);
-    return 0;
-}
-/* JavaScript e TypeScript: node (v20+); o TypeScript passa antes pelo tsc que a variavel KATANA_CODEGEN_TSC aponta (um tsc executavel), sem ele so gera */
-static int run_node(const char *code, const char *tests, int ts, int *pass, int *fail, char *detail, size_t dcap) {
-    char dir[] = "/tmp/codegennodeXXXXXX"; if (!mkdtemp(dir)) return -1;
-    char path[300]; snprintf(path, sizeof path, "%s/prog.%s", dir, ts ? "ts" : "js");
-    FILE *f = fopen(path, "wb"); if (!f) return -1;
-    fputs(code, f); fputs("\n\n", f); fputs(tests, f); fclose(f);
-    char cmd[1200];
-    if (ts) {
-        const char *tsc = getenv("KATANA_CODEGEN_TSC"); if (!tsc) { snprintf(detail, dcap, "typescript: set KATANA_CODEGEN_TSC to an executable tsc to run\n"); *fail = 1; snprintf(cmd, sizeof cmd, "rm -rf %s", dir); if (system(cmd)) {} return 0; }
-        snprintf(cmd, sizeof cmd, "(cd %s && '%s' --strict --target es2022 --module commonjs --lib es2022,dom --skipLibCheck --outDir out prog.ts 2>&1 && ulimit -t 10 && timeout 10 node out/prog.js) 2>&1", dir, tsc);
-    } else snprintf(cmd, sizeof cmd, "(cd %s && ulimit -t 10 && timeout 10 node prog.js) 2>&1", dir);
-    FILE *p = popen(cmd, "r"); char line[512]; *pass = *fail = 0; detail[0] = 0;
-    while (p && fgets(line, sizeof line, p)) {
-        if (!strncmp(line, "test ", 5)) { if (strstr(line, ": ok")) (*pass)++; else { (*fail)++; if (strlen(detail) + strlen(line) + 1 < dcap) strcat(detail, line); } }
-        else if (strstr(line, "Error") || strstr(line, "error TS") || strstr(line, "ulimit")) { (*fail)++; if (strlen(detail) + strlen(line) + 1 < dcap) strcat(detail, line); }
-    }
-    if (p) pclose(p);
-    snprintf(cmd, sizeof cmd, "rm -rf %s", dir); if (system(cmd)) {}
-    return 0;
-}
-/* alvo c: compila com gcc (SAN=1 liga ASan e UBSan; os avisos contam como falha) e roda; o harness imprime `test N: ok` */
-static int run_c(const char *code, const char *tests, int *pass, int *fail, char *detail, size_t dcap) {
-    char dir[] = "/tmp/codegencXXXXXX"; if (!mkdtemp(dir)) return -1;
-    char path[300], cmd[1200]; snprintf(path, sizeof path, "%s/t.c", dir);
-    FILE *f = fopen(path, "wb"); if (!f) return -1;
-    fprintf(f, "%s\n\n%s", code, tests); fclose(f);
-    snprintf(cmd, sizeof cmd, "cd %s && gcc -std=c99 -Wall -Wextra -Wpedantic -O1 -g %s t.c -o t -lm 2>cc.log && (ulimit -t 10; ./t) 2>&1; if [ -s cc.log ]; then echo 'Error: gcc:'; head -c 600 cc.log; fi", dir,
-             getenv("SAN") ? "-fsanitize=address,undefined -fno-sanitize-recover=undefined" : "");
-    FILE *p = popen(cmd, "r"); char line[512]; *pass = *fail = 0; detail[0] = 0;
-    while (p && fgets(line, sizeof line, p)) {
-        if (!strncmp(line, "test ", 5)) { if (strstr(line, ": ok")) (*pass)++; else { (*fail)++; if (strlen(detail) + strlen(line) + 1 < dcap) strcat(detail, line); } }
-        else if (!strncmp(line, "Error: gcc", 10) || !strncmp(line, "t.c:", 4) || strstr(line, "runtime error") || strstr(line, "Sanitizer") || !strncmp(line, "uncaught error", 14) || !strncmp(line, "init FAIL", 9)) { (*fail)++; if (strlen(detail) + strlen(line) + 1 < dcap) strcat(detail, line); }
-    }
-    if (p) pclose(p);
-    snprintf(cmd, sizeof cmd, "rm -rf %s", dir); if (system(cmd)) return -1;
-    return 0;
-}
-/* alvo go: gofmt precisa aceitar sem mudar, go vet sem aviso, e go run executa o harness (sem go no PATH, o alvo e so gerado) */
-static int run_go(const char *code, const char *tests, int *pass, int *fail, char *detail, size_t dcap) {
-    char dir[] = "/tmp/codegengXXXXXX"; if (!mkdtemp(dir)) return -1;
-    char path[300], cmd[1200]; snprintf(path, sizeof path, "%s/t.go", dir);
-    FILE *f = fopen(path, "wb"); if (!f) return -1;
-    fprintf(f, "%s\n%s", code, tests); fclose(f);
-    snprintf(cmd, sizeof cmd, "cd %s && export GOFLAGS=-mod=mod GOCACHE=${GOCACHE:-/tmp/codegen-gocache} GO111MODULE=off; { out=$(gofmt -l t.go); [ -n \"$out\" ] && echo 'Error: gofmt changes t.go'; go vet t.go 2>&1 | sed 's/^/Error: vet /'; timeout 20 go run t.go 2>&1; } | head -c 20000", dir);
-    FILE *p = popen(cmd, "r"); char line[512]; *pass = *fail = 0; detail[0] = 0;
-    while (p && fgets(line, sizeof line, p)) {
-        if (!strncmp(line, "test ", 5)) { if (strstr(line, ": ok")) (*pass)++; else { (*fail)++; if (strlen(detail) + strlen(line) + 1 < dcap) strcat(detail, line); } }
-        else if (!strncmp(line, "Error:", 6) || !strncmp(line, "panic:", 6) || !strncmp(line, "# command", 9) || strstr(line, "t.go:")) { (*fail)++; if (strlen(detail) + strlen(line) + 1 < dcap) strcat(detail, line); }
-    }
-    if (p) pclose(p);
-    snprintf(cmd, sizeof cmd, "rm -rf %s", dir); if (system(cmd)) return -1;
     return 0;
 }
 int main(int argc, char **argv) {
@@ -281,27 +226,11 @@ int main(int argc, char **argv) {
         if (!ok) { printf("errors\n"); free(code.p); free(tb.p); cgx_free(&g); return 1; }
         if (!strcmp(argv[1], "gen")) { fputs(code.p ? code.p : "", stdout); if (tb.p) { printf("\n"); fputs(tb.p, stdout); } }
         else {
-            int pass = 0, fail = 0; char det[2000];
-            if (!tb.p) { printf("no tests\n"); }
-            else if (!strcmp(be->name, "javascript") || !strcmp(be->name, "typescript")) {
-                run_node(code.p ? code.p : "", tb.p, !strcmp(be->name, "typescript"), &pass, &fail, det, sizeof det);
-                printf("tests: %d passed, %d failed\n%s", pass, fail, det);
-                free(code.p); free(tb.p); cgx_free(&g); return fail != 0;
-            }
-            else if (!strcmp(be->name, "go")) {
-                run_go(code.p ? code.p : "", tb.p, &pass, &fail, det, sizeof det);
-                printf("tests: %d passed, %d failed\n%s", pass, fail, det);
-                free(code.p); free(tb.p); cgx_free(&g); return fail != 0;
-            }
-            else if (!strcmp(be->name, "c")) {
-                run_c(code.p ? code.p : "", tb.p, &pass, &fail, det, sizeof det);
-                printf("tests: %d passed, %d failed\n%s", pass, fail, det);
-                free(code.p); free(tb.p); cgx_free(&g); return fail != 0;
-            }
-            else if (!strcmp(be->name, "python")) {
-                run_python(code.p ? code.p : "", tb.p, &pass, &fail, det, sizeof det);
-                printf("tests: %d passed, %d failed\n%s", pass, fail, det);
-                free(code.p); free(tb.p); cgx_free(&g); return fail != 0;
+            if (!tb.p) printf("no tests\n");
+            else {
+                CgxStats st; cgx_stats(&g, &st);
+                const int rc = run_target(be->name, code.p ? code.p : "", tb.p, st.ntest);
+                free(code.p); free(tb.p); cgx_free(&g); return rc;
             }
         }
         free(code.p); free(tb.p); cgx_free(&g); return 0;

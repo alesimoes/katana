@@ -62,6 +62,7 @@ static const CtTool g_ct[] = {
     {"SubagentHandback", ct_subagenthandback, 1, CT_SUBAGENTHANDBACK_DESC, CT_SUBAGENTHANDBACK_PROPS, CT_SUBAGENTHANDBACK_REQ},
     {"Workflow", ct_workflow, 0, CT_WORKFLOW_DESC, CT_WORKFLOW_PROPS, CT_WORKFLOW_REQ},
     {"Render", ct_render, 0, CT_RENDER_DESC, CT_RENDER_PROPS, CT_RENDER_REQ},
+    {"CodeGen", ct_codegen, 0, CT_CODEGEN_DESC, CT_CODEGEN_PROPS, CT_CODEGEN_REQ},
 };
 #define CT_N ((int)(sizeof g_ct / sizeof g_ct[0]))
 
@@ -358,7 +359,7 @@ static int ct_dispatch(const char *name, const char *js, const char *end, char *
             snprintf(out + ol, cap - ol, "\n[katana: %s %s not an argument of %s and was ignored; its arguments: %s]", unk, strchr(unk, ',') ? "are" : "is", name, sg);
         }
     }
-    if (strcmp(name, "Read") == 0 || strcmp(name, "Edit") == 0 || strcmp(name, "Write") == 0) {      /* KATANA.md da subpasta do arquivo: entregue uma vez */
+    if (strcmp(name, "Read") == 0 || strcmp(name, "Edit") == 0 || strcmp(name, "Write") == 0 || strcmp(name, "CodeGen") == 0) {      /* KATANA.md da subpasta do arquivo: entregue uma vez */
         char *fp = ct_str(js, end, "file_path");
         if (fp && *fp && strncmp(out, "error:", 6) != 0) proj_sub_note(fp, out, cap);
         free(fp);

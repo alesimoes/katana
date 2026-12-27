@@ -32,6 +32,7 @@ Every tool has a test script in `tools/tooltest/` that runs it without a model
 | `worktree.c`, `powershell.c`, `notify.c` | `EnterWorktree`, `ExitWorktree`, `PowerShell`, `PushNotification`, `SendUserFile`, `EndConversation` | 61 |
 | `lsp.c` | `LSP` | 39 |
 | `schedule.c` | `CronCreate`, `CronDelete`, `CronList`, `ScheduleWakeup` | 156 |
+| `codegen.c` | `CodeGen` (a code spec in, checked and tested code out, in Python, JavaScript, TypeScript, C or Go; new file or change by symbol; `KATANA_CODEGEN=0` turns it off; work in `src/coder/codegentool.c`, see `docs/codegen.md` 9; `tools/tooltest/codegen.sh`) | - |
 | `render.c` | `Render` (2026-11-24: `katana render generate` for an image and a request; `tools/tooltest/render.sh`, fake engine via `KATANA_RENDER_BIN`; not in the prompt declarations) | 21 |
 
 Measured: the 1251 checks pass; `tools/traintest/run.sh` passes, including a whole-loop run with the tiny test model
@@ -42,7 +43,7 @@ The prompt declares 11 tools (the lean list of `docs/tools-review.md`): `Bash`, 
 called directly by name (see "Direct calls" below; `Skill`, `ToolSearch` and `SubagentHandback` are not listed: skills are named in
 the environment block, `ToolSearch` is only a keyword search, the hand-back exists only inside a sub-agent). File names are found with `Find` or `Bash ls`, changes in many places are `Grep` plus
 `Edit` (`replace_all`) or a `Bash` script, and the plan is `TodoWrite`. The table has 41 tools (`Remember` added
-2026-11-29, listed by name like the other less common ones). The teacher takes its tool list from the
+2026-11-29, listed by name like the other less common ones), plus `Render` and `CodeGen` added later. The teacher takes its tool list from the
 prompt, so it follows the switch.
 
 The declarations in the prompt are a short form kept in `src/tools/table.c` (`g_ct_short`): the system prompt is

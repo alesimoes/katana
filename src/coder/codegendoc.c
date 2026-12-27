@@ -101,3 +101,5 @@ typedef struct {
     /* gera o codigo das declaracoes em code e, se tests != NULL, o corpo do harness de testes (executavel sozinho depois de code); erros em g->err; 1 se gerou */
     int (*gen)(Cgx *g, const CgxGenOpts *o, CgxB *code, CgxB *tests);
 } CgxBackend;
+/* onde ficou o runtime embutido (C e Go) no ultimo codigo gerado: [rt0, rt1); quem mostra o codigo pode omitir o trecho */
+static size_t g_cgx_rt0, g_cgx_rt1;
