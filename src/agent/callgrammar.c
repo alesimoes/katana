@@ -82,7 +82,7 @@ static const char *const g_cg_cap_long[] = { "Write.content", "Edit.new_string",
     "SubagentHandback.message", "CodeGen.spec", "ChainLab.input", NULL };
 static const char *const g_cg_cap_mid[] = { "Bash.command", "PowerShell.command", "Monitor.command", "SendInput.text",
     "SendMessage.message", "CronCreate.prompt", "ScheduleWakeup.prompt", "WebFetch.prompt", "Render.request",
-    "Render.brief", "Calc.expression", "RunAlgorithm.input", "ReportFindings.findings", "AskUserQuestion.questions", "AuthCheck.input", "Physics.input", NULL };
+    "Render.brief", "Calc.expression", "RunAlgorithm.input", "ReportFindings.findings", "AskUserQuestion.questions", "AuthCheck.input", NULL };
 static int cg_cap_in(const char *const *l, const char *tool, const char *prop) {
     const size_t tl = strlen(tool);
     for (int i = 0; l[i]; i++) if (!strncmp(l[i], tool, tl) && l[i][tl] == '.' && !strcmp(l[i] + tl + 1, prop)) return 1;
@@ -93,6 +93,7 @@ static int cg_field_cap(const char *tool, const char *prop) {
     if (g_cg.fmax > 0) return g_cg.fmax;
     if (cg_cap_in(g_cg_cap_long, tool, prop)) return CG_CAP_LONG;
     if (cg_cap_in(g_cg_cap_mid, tool, prop)) return CG_CAP_MID;
+    { const int k = mod_tool_text(tool, prop); if (k >= 0) return k == 2 ? CG_CAP_LONG : k ? CG_CAP_MID : CG_CAP_SHORT; }      /* ferramenta de modulo: ela declara os textos longos */
     const char *nm, *ds, *pr, *rq;
     for (int i = 0; ct_tool_info(i, &nm, &ds, &pr, &rq); i++) if (!strcmp(nm, tool)) return CG_CAP_SHORT;
     return CG_CAP_MID;

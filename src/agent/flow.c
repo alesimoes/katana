@@ -262,7 +262,13 @@ static int fl_list_has(const char *list, const char *name) {
     for (const char *p = list; *p; ) { const char *e = strchr(p, '|'); const size_t l = e ? (size_t)(e - p) : strlen(p); if (l == nl && !strncmp(p, name, nl)) return 1; if (!e) break; p = e + 1; }
     return 0;
 }
-static const FlowTool *fl_tool(const char *name) { for (int i = 0; i < FL_NTOOL; i++) if (!strcmp(FL_TOOL[i].tool, name)) return &FL_TOOL[i]; return NULL; }
+static const FlowTool *fl_tool(const char *name) {
+    for (int i = 0; i < FL_NTOOL; i++) if (!strcmp(FL_TOOL[i].tool, name)) return &FL_TOOL[i];
+    /* ferramenta de modulo sem linha propria acima: o contrato sai das marcas que ela declara (CTF_*, module/registry.c) */
+    static const FlowTool neutral = {"", FE_NONE, FE_FAIL, 0, "neutral: a result that fits any flow"}, step = {"", FE_OK, FE_FAIL, 0, "one step of the work"}, wr = {"", FE_WRITE, FE_FAIL, 0, "change: opens the verify step"};
+    int ow; const CtTool *t = mod_tool(name, &ow);
+    return !t ? NULL : t->flags & CTF_WRITE ? &wr : t->flags & CTF_STEP ? &step : &neutral;
+}
 
 /* registro das transicoes (~/.katana/flow.log): o material do aprendizado de fluxos e da conferencia de uma sessao */
 static void fl_log(const char *fmt, ...) {

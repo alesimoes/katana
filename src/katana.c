@@ -39,6 +39,7 @@
 #include "app/embsvc.c"                /* servico de embeddings para as ferramentas: carga unica, cache em disco, es_rank() */
 #include "agent/knote.c"               /* notas [katana: ...] do motor: tabela de tipos, orcamento e escape unico */
 #include "agent/tools.c"               /* agente: ferramentas basicas (arquivos, web, memoria, sudo, caminhos) */
+#include "module/registry.c"         /* modulos: cada capacidade liga e desliga em execucao (docs/modules.md) */
 #include "coder/roots.c"               /* coder: raiz do indice por init (marcador ROOT), indice da home, absorcao */
 /* visao: imagens na conversa (docs/vision.md) */
 #include "vision/tensor.c"             /* algebra float32 na CPU: produto em blocos, norma, GELU, atencao (sem nada de imagem) */
@@ -192,22 +193,6 @@
 #include "compute/chain_ref.c"         /* catalogo por nivel */
 #include "compute/chain_run.c"         /* ferramenta ChainLab */
 #include "compute/chain_test.c"        /* katana chaintest */
-#include "compute/phys_core.c"         /* Physics: entrada, expressoes, algebra linear, integrador, minimizador */
-#include "compute/phys_pauli.c"        /* somas de Pauli, vetor de estado, leitura de circuitos */
-#include "compute/phys_var.c"          /* VQE e QAOA */
-#include "compute/phys_qalgo.c"        /* amplificacao e estimativa de amplitude, HHL, passeios quanticos */
-#include "compute/phys_stab.c"         /* simulacao por estabilizadores, codigos estabilizadores */
-#include "compute/phys_surface.c"      /* codigo de superficie, emparelhamento de peso minimo */
-#include "compute/phys_tn.c"           /* redes tensoriais: circuitos em MPS, DMRG */
-#include "compute/phys_many.c"         /* cadeias de spin, Hubbard, quench, Ising classico */
-#include "compute/phys_open.c"         /* equacao de Lindblad */
-#include "compute/phys_spin.c"         /* momento angular, hidrogenio */
-#include "compute/phys_pert.c"         /* perturbacao, Schrodinger 1D, tunelamento */
-#include "compute/phys_mech.c"         /* mecanica classica, EDOs */
-#include "compute/phys_em.c"           /* eletromagnetismo, optica */
-#include "compute/phys_thermo.c"       /* termodinamica, estatistica */
-#include "compute/phys_rel.c"          /* relatividade */
-#include "compute/phys_run.c"          /* ferramenta Physics e katana physics */
 /* compute/ quantico: simulador, fisica e matematica quantica, distribuicao de chaves simulada, criptografia pos-quantica (docs/compute/quantum.md) */
 #include "compute/pq_hash.c"           /* pos-quantica: Keccak (SHA-3, SHAKE) e SHA-2 com prefixo pq_ */
 #include "compute/pq_mlkem.c"          /* ML-KEM (FIPS 203) */
@@ -408,3 +393,8 @@ static int curriculum_main(int argc, char **argv) { (void)argc; (void)argv; fpri
 #include "render/fxgrad.c"             /* render: testes de gradiente do treino (katana render flux-train selftest-grad) */
 #include "app/game.c"                  /* katana game: esqueleto, verificacao sem tela e sprites de jogos; plugins de motor de jogo (docs/games.md) */
 #include "render/fxtrain.c"            /* render: treino de LoRA do FLUX.2 klein (katana flux-train) */
+
+/* ---- os modulos (src/modules/<nome>.c), por ultimo: o nucleo acima so os alcanca pelo registro (module/registry.c) ---- */
+#include "modules/all.inc"             /* gerado por tools/genmodules.sh; KATANA_WITHOUT="a b" deixa modulos de fora */
+static const Module *mod_at(int i) { return MOD_ALL[i]; }
+static const char *mod_left_out(int i) { return MOD_OUT[i]; }

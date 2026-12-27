@@ -10,6 +10,7 @@ typedef struct {
     const char *proj_path, *proj_text;      /* instrucoes do projeto da pasta nova */
     const char *undo;            /* arquivos que o /undo devolveu */
     int plan_mode;               /* modo plano ligado */
+    const char *modules;         /* modulos ligados ou desligados no meio da conversa (module/registry.c) */
     int todo_open;               /* passos em aberto da lista de um pedido anterior */
     const char *resume;          /* estado do trabalho de antes (reentrada; resume_note.c) */
     const char *lang;            /* cartao da linguagem em que o pedido manda escrever (tools/langguide.c) */
@@ -27,6 +28,7 @@ static size_t rq_items(const RqCtx *x, char *out, size_t cap) {
     if (x->proj_text && x->proj_text[0]) RQ(KNF_CTX_PROJ, x->proj_path ? x->proj_path : "KATANA.md", x->proj_text);
     if (x->undo && x->undo[0]) RQ(KNF_CTX_UNDO, x->undo);
     if (x->plan_mode) RQ("%s", KNF_CTX_PLAN);
+    if (x->modules && x->modules[0]) RQ(KNF_CTX_MODULES, x->modules);
     if (x->todo_open > 0) RQ(KNF_CTX_TODO, x->todo_open);
     if (x->resume && x->resume[0]) RQ("%s\n", x->resume);
     if (x->lang && x->lang[0]) RQ(KNF_CTX_LANG, x->lang);

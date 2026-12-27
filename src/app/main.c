@@ -1038,6 +1038,8 @@ static int run_main(int argc, char **argv) {
         }
         return serve(g_srv_agent ? NULL : &m, argc == 4 ? atoi(argv[3]) : 8080);
     }
+    if (argc >= 2 && strcmp(argv[1], "module") == 0) return mod_cli(argc - 2, argv + 2);      /* modulos: list, show, on, off (docs/modules.md) */
+    { const int mr = mod_run_cmd(argc, argv); if (mr >= 0) return mr; }                       /* o comando de um modulo */
     if (argc >= 2 && strcmp(argv[1], "mcp") == 0) return mcp_cli(argc - 2, argv + 2);
     if (argc >= 2 && strcmp(argv[1], "skill") == 0) return skill_cli(argc - 2, argv + 2);
     if (argc >= 2 && strcmp(argv[1], "targets") == 0) return targets_cli(argc - 2, argv + 2);      /* o que da para compilar aqui, por sistema (docs/targets.md) */
@@ -1058,7 +1060,6 @@ static int run_main(int argc, char **argv) {
     if (argc == 2 && strcmp(argv[1], "samplertest") == 0) return samplertest();
     if (argc >= 2 && strcmp(argv[1], "advcrypto") == 0) return adv_main(argc - 2, argv + 2);
     if (argc >= 2 && strcmp(argv[1], "chaintest") == 0) return chaintest(argc - 2, argv + 2);      /* src/compute/chain_test.c, sem modelo */
-    if (argc >= 2 && strcmp(argv[1], "physics") == 0) return physics_main(argc - 2, argv + 2);      /* contas de fisica, sem modelo */
     if (argc >= 2 && strcmp(argv[1], "mathtest") == 0) return xm_cli(argc - 2, argv + 2);      /* matematica avancada: autoteste (-v) ou katana mathtest <op> '<json>' */
     if (argc == 3 && strcmp(argv[1], "toolrun") == 0 && strcmp(argv[2], "notes") == 0) {
         /* teste: como toolrun, mas com as notas que o laco anexa e a decisao do fim do pedido. Linha "USER": pedido novo;

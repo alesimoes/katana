@@ -809,6 +809,39 @@ static int srv_auth(const char *head, uint32_t ip, int proxied) {
 }
 
 /* corpo da requisicao (Content-Length); NULL se ja respondeu com erro ou a conexao caiu */
+static int oa_str(const char *v, char *out, size_t cap);      /* app/openai.c */
+/* GET: a lista; POST {"name": "render", "on": false}: liga ou desliga. body NULL = GET. O agente filho e os outros processos veem a mudanca pelo arquivo */
+static int srv_mod_switch(const char *body, Buf *b) {
+    if (body) {
+        char nm[1000], msg[2000]; const char *p = js_ws(body), *v = *p == '{' ? g4_js_get(p, "on") : NULL;
+        oa_str(*p == '{' ? g4_js_get(p, "name") : NULL, nm, sizeof nm);
+        if (!nm[0] || !v || (strncmp(v, "true", 4) && strncmp(v, "false", 5))) { buf_str(b, "{\"error\":\"send {\\\"name\\\": \\\"MODULE\\\", \\\"on\\\": true|false}\"}"); return 400; }
+        const int ok = mod_set(nm, *v == 't', msg, sizeof msg);
+        buf_str(b, ok ? "{\"changed\":\"" : "{\"error\":\""); js_escape(b, msg, strlen(msg)); buf_str(b, "\"}");
+        return ok ? 200 : 404;
+    }
+    mod_json(b);
+    return 200;
+}
+/* /v1/modules e as rotas dos modulos ligados; 0 = o caminho nao e daqui. A chave e a origem ja foram conferidas por srv_conn */
+static int srv_modules(sock_t s, const char *method, const char *path, const char *query, const char *head, size_t hn, size_t hend) {
+    const int post = !strcmp(method, "POST") || !strcmp(method, "PUT"), own = !strcmp(path, "/v1/modules");
+    int mi = -1; const ModRoute *rt = NULL;
+    mod_poll();
+    if (!own && (!mod_find_route(path, &mi, &rt) || !mod_enter(mi))) return 0;
+    char *body = post ? srv_body(s, head, hn, hend) : NULL;
+    if (!post || body) {
+        ModReq r = {method, path, query, body, body ? strlen(body) : 0, 200, "application/json; charset=utf-8", {0}};
+        if (!own) rt->fn(&r);
+        else if (post || !strcmp(method, "GET")) r.status = srv_mod_switch(body, &r.out);
+        else { r.status = 405; buf_str(&r.out, "{\"error\":\"use GET or POST\"}"); }
+        http_reply(s, r.status, r.type, r.out.p ? r.out.p : "", r.out.n);
+        free(r.out.p);
+    }
+    free(body);
+    if (!own) mod_leave(mi);
+    return 1;
+}
 static char *srv_body(sock_t s, const char *head, size_t hn, size_t hend) {
     char val[64];
     size_t clen = 0;
@@ -910,6 +943,7 @@ static void srv_conn(Model *m, sock_t s, uint32_t ip) {
         free(body); free(head);
         return;
     }
+    if (srv_modules(s, method, path, query, head, hn, hend)) { free(head); return; }
     if (v1) { oa_error(s, 404, "unknown endpoint", "invalid_request_error"); free(head); return; }
 
     if (strcmp(path, "/") == 0 || strcmp(path, "/index.html") == 0) {

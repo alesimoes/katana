@@ -486,7 +486,8 @@ static int loop_plan_readonly(const char *name) {
     static const char *const ro[] = {"Read", "Grep", "Find", "Symbols", "LSP", "ToolSearch", "WebSearch", "WebFetch", "CronList", "ListAgents", "Hardware",
         "ListMcpResourcesTool", "ReadMcpResourceTool", "WaitForMcpServers", "AskUserQuestion", "Calc", "AdvancedMath", NULL};
     for (int i = 0; ro[i]; i++) if (!strcmp(name, ro[i])) return 1;
-    return 0;
+    int ow; const CtTool *t = mod_tool(name, &ow);
+    return t && t->readonly;
 }
 /* ---- chamada identica que ja deu certo neste pedido: o conteudo nao volta de novo, so uma nota. Cobre so o que le (Read, Grep, Glob,
  * ferramenta MCP marcada readOnlyHint de servidor do usuario); Bash, Write e Edit podem repetir de proposito. Uma ferramenta que
@@ -526,6 +527,7 @@ static void uioe_loop_state(UioeLoopState *o) { o->rr_n = rr_n; o->rr_total = rr
 static int rr_covered(const char *name) {
     if (!strcmp(name, "Read") || !strcmp(name, "Grep") || !strcmp(name, "Find") || !strcmp(name, "Symbols") ||
         !strcmp(name, "WebSearch") || !strcmp(name, "WebFetch") || !strcmp(name, "Agent") || !strcmp(name, "AdvancedMath")) return 1;      /* a mesma busca na web foi repetida 12 vezes numa sessao: agora tambem recebe a nota e o corte */
+    { int ow; const CtTool *t = mod_tool(name, &ow); if (t) return (t->flags & CTF_PURE) != 0; }
     return strstr(name, "__") ? mcpx_plan_ok(name) : 0;
 }
 /* antes de executar: 1 = a chamada e repeticao e out ja tem a nota (nao executar) */
@@ -704,7 +706,8 @@ static int agent(Model *m, int max_tokens, float temp) {
     mcpch_open();          /* daqui em diante os canais MCP podem entregar pedidos e responder confirmacoes */
     tch_init();
     ct_mail_register(); atexit(ct_mail_unregister);     /* outras sessoes do katana nesta maquina podem mandar mensagem (SendMessage) */
-#define AGENT_SYS() do { agent_build_sys(sys, sizeof sys, extra); mcp_sys(sys, sizeof sys); if (g4) g4_agent_sys(sys, sizeof sys); } while (0)
+    unsigned mod_seen = 0;                                  /* geracao dos modulos com que o prompt de sistema foi montado */
+#define AGENT_SYS() do { mod_poll(); mod_seen = g_mod.gen; agent_build_sys(sys, sizeof sys, extra); mcp_sys(sys, sizeof sys); if (g4) g4_agent_sys(sys, sizeof sys); } while (0)
     if (g_resume_path[0] && !g_sess_path[0]) snprintf(g_sess_path, sizeof g_sess_path, "%s", g_resume_path);
     if (g_sess_path[0] && !g_resume_path[0]) rz_open(g_sess_path, 1);      /* estado do trabalho da sessao (resume.c); o --retomar abre pelo /resume abaixo */
     autoindex_start();
@@ -799,6 +802,7 @@ static int agent(Model *m, int max_tokens, float temp) {
             if (getenv("KATANA_UI")) { printf("\x01" "UNDO %d\t%s\n", k, undo_txt); fflush(stdout); }
             continue;
         }
+        if (mod_slash(line)) continue;       /* /module: liga e desliga modulos (module/registry.c); o prompt e refeito no proximo pedido */
         if (!strncmp(line, "/uioe", 5) && (!line[5] || line[5] == ' ')) { uioe_slash(line + 5); continue; }      /* estado do pedido (uioe/state.c) */
         if (launch_cmd(line, m, pos, sys, &hist, &slog)) continue;      /* /status, /model */
         int reset = 0;
@@ -812,6 +816,14 @@ static int agent(Model *m, int max_tokens, float temp) {
         if (cmd == 3) snprintf(line, sizeof line, "%s", g_ext_msg);      /* /init, /skill, /nome, /servidor:prompt: a mensagem vai ao modelo */
         else if (cmd) continue;
         if (first) ah_clear(&hist);
+        static char mod_nt[700]; mod_nt[0] = 0;
+        mod_poll();
+        if (mod_seen != g_mod.gen) {      /* um modulo foi ligado ou desligado (aqui, noutro terminal ou pelo servidor): o prompt de sistema muda e a conversa e recalculada com ele */
+            mod_take_note(mod_nt, sizeof mod_nt);
+            AGENT_SYS();
+            if (!first && hist.n) { g_ctx_lost = 1; fprintf(stderr, "%s[modules: %s; reading the conversation again with the new tool list]%s\n", CE(C_DIM), mod_nt, CE(C_RESET)); }
+            else mod_nt[0] = 0;           /* conversa nova: o prompt ja nasce certo, nao ha o que contar */
+        }
         static char ureq[2000]; snprintf(ureq, sizeof ureq, "%.1999s", uioe_request_tail(line));      /* o pedido como o usuario o escreveu, antes de qualquer nota: o que o UIOE interpreta */
         grd_user(line);
         vis_user_images(line, sizeof line);      /* @image(CAMINHO): as imagens da mensagem (uma ou mais) viram marcas */
@@ -851,6 +863,7 @@ static int agent(Model *m, int max_tokens, float temp) {
         }
         vis_take(line, sizeof line);        /* imagens pedidas com --image */
         rq.plan_mode = g_plan_mode;
+        if (mod_nt[0]) rq.modules = mod_nt;
         (void)plan_go;
         g_undo_req++; g_todo_touched = 0; nudged = 0;
         rp_n = 0; rp_fail = 0; rp_refused = 0; rp_stuck = 0; bk_n = 0; rr_reset();        /* estado deste pedido */

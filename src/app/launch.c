@@ -1361,8 +1361,9 @@ static int lc_known_cmd(const char *a) {
         "verify", "pack", "prepare", "micro", "vkmicro", "bench", "vkcheck", "qtest", "quantize", "convert", "knowledge", "import", "merge", "distill", "agentlog", "export",
         "learn", "specialize", "gradcheck", "train", "selftest", "snaptest", "snapreplay", "attbench", "rawlogits", "bdiff", "q4check", "q4bench", "q4gpu", "toktest", "tokenize", "hw", "catalog", "setup", "pull", "sha256", "models", "info", "chat", "run",
         "install", "uninstall", "adopt", "init", "skill", "brief", "memory", "calltest", "samplertest", "curriculum", "lbtest", "compare", "compacttest", "codebench", "coder", "docsel", "uioe", "auth",
-        "kerneltest", "spectime", "coldprobe", "placenote", "version", "update", "vision", "advcrypto", "game", "chaintest", "physics", "mathtest", NULL};      /* a mesma lista do main.c: acrescente aqui os subcomandos novos */
+        "kerneltest", "spectime", "coldprobe", "placenote", "version", "update", "vision", "advcrypto", "game", "chaintest", "mathtest", "module", NULL};      /* a mesma lista do main.c: acrescente aqui os subcomandos novos */
     for (int i = 0; K[i]; i++) if (!strcmp(a, K[i])) return 1;
+    { const ModCmd *c; if (mod_cmd_owner(a, &c) >= 0) return 1; }      /* comando de modulo, mesmo desligado: o main diz como ligar, nao vira mensagem para o modelo */
     return 0;
 }
 static void lc_usage(FILE *f) {
@@ -1395,6 +1396,7 @@ static void main_usage(FILE *f) {
         "  katana [opcoes] [\"mensagem\"]   console do agente na pasta atual (katana --help; docs/console.md); katana -p \"pedido\" e o modo headless\n"
         "  katana install | uninstall     coloca o comando katana no PATH; katana adopt traz a configuracao de outro projeto\n"
         "  katana targets [show ALVO | new c|rust PASTA | try [ALVO] | ci | inspect ARQ]   compilar C e Rust para Linux, Windows, macOS, Android e iOS\n"
+        "  katana module [list | show NOME | on NOME... | off NOME...]   liga e desliga capacidades (docs/modules.md); vale na hora, tambem no que ja esta aberto\n"
         "  katana info <modelo.gguf>\n"
         "  katana selftest <modelo.gguf>\n"
         "  katana toktest <modelo.gguf> <casos.hex> [--chat]   ids do tokenizador (ou do formato de conversa) de cada caso\n"
@@ -1447,6 +1449,7 @@ static void main_usage(FILE *f) {
         "                                       executa comandos nesta maquina\n"
         "  katana agent <modelo.gguf>     conversa com ferramentas (ler, listar, gravar e executar; KATANA_CONFIRM=1 pede confirmacao)\n"
         "  katana chat <modelo.gguf>      conversa interativa de varios turnos (KATANA_SYSTEM = prompt de sistema)\n");
+    mod_usage(f);
 }
 /* katana help <palavra...>: so as linhas das ajudas que tem alguma das palavras (sem diferenciar maiusculas), por secao.
    Serve para perguntar por um assunto sem despejar a ajuda inteira; uma linha de continuacao acompanha a linha de cima */

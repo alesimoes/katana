@@ -1,7 +1,7 @@
 /* ---------- tabela das ferramentas de src/tools/ (ver docs/tools.md) ----------
  * Uma linha por ferramenta: nome, funcao, se roda no modo plano, e o esquema (descricao, propriedades, obrigatorios)
- * que vai para o prompt do modelo local e para o professor. Gerada uma vez; edite a mao daqui em diante. */
-typedef struct { const char *name; void (*fn)(const char *, const char *, char *, size_t); int readonly; const char *desc, *props, *req; } CtTool;
+ * que vai para o prompt do modelo local e para o professor. So as do nucleo: as de uma capacidade (calculo, imagem, ...) ficam no
+ * arquivo do modulo dela (src/modules/, docs/modules.md) e entram aqui depois destas, enquanto o modulo esta ligado. */
 /* Remember (F7 do stress test): a unica forma de o modelo gravar memoria persistente dentro de uma sessao normal;
  * antes so existia por linha de comando (katana memory add), sem ferramenta nenhuma no laco do agente. Reusa
  * tool_remember (src/agent/memory.c, ja forward-declarada em agent/tools.c): mesmo arquivo, mesmas regras (segredo
@@ -72,7 +72,6 @@ static const CtTool g_ct[] = {
     {"Targets", ct_targets, 0, CT_TARGETS_DESC, CT_TARGETS_PROPS, CT_TARGETS_REQ},
     {"CodeGen", ct_codegen, 0, CT_CODEGEN_DESC, CT_CODEGEN_PROPS, CT_CODEGEN_REQ},
     {"ChainLab", ct_chainlab, 1, CT_CHAINLAB_DESC, CT_CHAINLAB_PROPS, CT_CHAINLAB_REQ},
-    {"Physics", ct_physics, 1, CT_PHYSICS_DESC, CT_PHYSICS_PROPS, CT_PHYSICS_REQ},
     {"LanguageGuide", ct_languageguide, 1, CT_LANGGUIDE_DESC, CT_LANGGUIDE_PROPS, CT_LANGGUIDE_REQ},
     {"Quantum", ct_quantum, 1, CT_QUANTUM_DESC, CT_QUANTUM_PROPS, CT_QUANTUM_REQ},
     {"QuantumPhysics", ct_quantumphysics, 1, CT_QUANTUMPHYSICS_DESC, CT_QUANTUMPHYSICS_PROPS, CT_QUANTUMPHYSICS_REQ},
@@ -81,15 +80,21 @@ static const CtTool g_ct[] = {
 };
 #define CT_N ((int)(sizeof g_ct / sizeof g_ct[0]))
 
+/* i-esima ferramenta: as do nucleo, depois as dos modulos ligados; NULL no fim */
+static const CtTool *ct_at(int i) { return i < 0 ? NULL : i < CT_N ? &g_ct[i] : mod_tool_at(i - CT_N); }
 /* uma linha da tabela para quem e incluido antes dela (ToolSearch declara como simbolo fraco, por isso nao e static) */
 int ct_tool_info(int i, const char **name, const char **desc, const char **props, const char **req) {
-    if (i < 0 || i >= CT_N) return 0;
-    *name = g_ct[i].name; *desc = g_ct[i].desc; *props = g_ct[i].props; *req = g_ct[i].req;
+    const CtTool *t = ct_at(i);
+    if (!t) return 0;
+    *name = t->name; *desc = t->desc; *props = t->props; *req = t->req;
     return 1;
 }
-static const CtTool *ct_lookup(const char *name) {
-    for (int i = 0; i < CT_N; i++) if (strcmp(g_ct[i].name, name) == 0) return &g_ct[i];
-    return NULL;
+static const CtTool *ct_core(const char *name) { for (int i = 0; i < CT_N; i++) if (strcmp(g_ct[i].name, name) == 0) return &g_ct[i]; return NULL; }
+static const CtTool *ct_lookup(const char *name) {      /* ferramenta de modulo desligado: NULL */
+    const CtTool *t = ct_core(name); int ow;
+    if (t) return t;
+    t = mod_tool(name, &ow);
+    return t && mod_is_on(ow) ? t : NULL;
 }
 static void js_escape(Buf *b, const char *s, size_t n);      /* src/app/server.c */
 /* ---- uso compacto e conferencia dos argumentos (chamada direta pelo nome, sem ToolSearch) ----
@@ -169,7 +174,7 @@ static const char *const g_ct_alias[][2] = {
     { "AdvancedMath", "|*|" },      /* cada operacao le os proprios argumentos (n, expr, basis, ...) e o erro dela diz o que falta */
 };
 static int ct_alias_ok(const char *tool, const char *k, size_t kl) {
-    if (!strcmp(tool, "Physics")) return 1;      /* os dados do problema podem vir soltos, fora de input */
+    { const CtTool *t = ct_lookup(tool); if (t && t->flags & CTF_ANYARG) return 1; }      /* a propria ferramenta confere os argumentos */
     char q[64]; if (kl + 3 > sizeof q) return 0;
     snprintf(q, sizeof q, "|%.*s|", (int)kl, k);
     for (size_t i = 0; i < sizeof g_ct_alias / sizeof g_ct_alias[0]; i++) if (!strcmp(g_ct_alias[i][0], tool) && (strstr(g_ct_alias[i][1], q) || !strcmp(g_ct_alias[i][1], "|*|"))) return 1;
@@ -259,7 +264,7 @@ static int ct_ready(const CtTool *t) { return t && !strstr(t->desc, "(not implem
 /* declaracao de uma ferramenta, numa linha, no formato do bloco <tools> do prompt; 0 se nao existe ou nao esta pronta */
 static size_t ct_decl(char *out, size_t cap, const char *name) {
     const CtTool *t = ct_lookup(name);
-    if (!ct_ready(t) || cap < 64 || !launch_tool_allowed(name) || mr_hidden(name) || al_off(name) || ph_off(name) || bc_off(name)) return 0;
+    if (!ct_ready(t) || cap < 64 || !launch_tool_allowed(name) || mr_hidden(name) || al_off(name) || bc_off(name)) return 0;
     for (size_t i = 0; i < sizeof g_ct_short / sizeof g_ct_short[0]; i++) if (strcmp(g_ct_short[i][0], name) == 0) {
         Buf sd = {0};      /* a descricao curta tem aspas (Read: pages ("1-5"); Edit: insert_after ""): sem escape o JSON saia invalido */
         js_escape(&sd, g_ct_short[i][1], strlen(g_ct_short[i][1]));
@@ -280,24 +285,26 @@ static size_t ct_decl(char *out, size_t cap, const char *name) {
 /* nomes das ferramentas prontas, separados por virgula, menos as de skip (lista terminada em NULL) */
 static size_t ct_names(char *out, size_t cap, const char *const *skip) {
     size_t o = 0; out[0] = 0;
-    for (int i = 0; i < CT_N; i++) {
-        if (!ct_ready(&g_ct[i])) continue;
+    const CtTool *t;
+    for (int i = 0; (t = ct_at(i)); i++) {
+        if (!ct_ready(t)) continue;
         int s = 0;
-        for (int k = 0; skip && skip[k]; k++) if (strcmp(skip[k], g_ct[i].name) == 0) s = 1;
-        if (s || !launch_tool_allowed(g_ct[i].name) || mr_hidden(g_ct[i].name) || al_off(g_ct[i].name) || ph_off(g_ct[i].name) || bc_off(g_ct[i].name) || o + strlen(g_ct[i].name) + 3 >= cap) continue;
-        o += (size_t)snprintf(out + o, cap - o, "%s%s", o ? ", " : "", g_ct[i].name);
+        for (int k = 0; skip && skip[k]; k++) if (strcmp(skip[k], t->name) == 0) s = 1;
+        if (s || !launch_tool_allowed(t->name) || mr_hidden(t->name) || al_off(t->name) || bc_off(t->name) || o + strlen(t->name) + 3 >= cap) continue;
+        o += (size_t)snprintf(out + o, cap - o, "%s%s", o ? ", " : "", t->name);
     }
     return o;
 }
 /* as mesmas ferramentas de ct_names, cada uma com a assinatura curta (ct_sig): a lista "chame direto pelo nome" do prompt */
 static size_t ct_sigs(char *out, size_t cap, const char *const *skip) {
     size_t o = 0; out[0] = 0;
-    for (int i = 0; i < CT_N; i++) {
-        if (!ct_ready(&g_ct[i])) continue;
+    const CtTool *t;
+    for (int i = 0; (t = ct_at(i)); i++) {
+        if (!ct_ready(t)) continue;
         int s = 0;
-        for (int k = 0; skip && skip[k]; k++) if (strcmp(skip[k], g_ct[i].name) == 0) s = 1;
-        if (s || !launch_tool_allowed(g_ct[i].name) || mr_hidden(g_ct[i].name) || al_off(g_ct[i].name) || ph_off(g_ct[i].name) || bc_off(g_ct[i].name)) continue;
-        char sg[300]; const size_t l = ct_sig(sg, sizeof sg, &g_ct[i], 0);
+        for (int k = 0; skip && skip[k]; k++) if (strcmp(skip[k], t->name) == 0) s = 1;
+        if (s || !launch_tool_allowed(t->name) || mr_hidden(t->name) || al_off(t->name) || bc_off(t->name)) continue;
+        char sg[300]; const size_t l = ct_sig(sg, sizeof sg, t, 0);
         if (o + l + 3 >= cap) break;
         o += (size_t)snprintf(out + o, cap - o, "%s%s", o ? ", " : "", sg);
     }
@@ -350,15 +357,25 @@ static char *ct_unwrap(const CtTool *t, const char *js, const char *end) {
 static int brief_guard(const char *name, const char *js, const char *end, char *out, size_t cap);      /* agent/brief.c: never e ask do KATANA.md */
 static int brief_end_note(char *out, size_t cap);
 static void brief_track(const char *name, const char *js, const char *end, const char *res);
+static void ct_run(const CtTool *t, const char *name, const char *js, const char *end, char *out, size_t cap);
 static int ct_dispatch(const char *name, const char *js, const char *end, char *out, size_t cap) {
-    const CtTool *t = ct_lookup(name);
-    if (!t) return 0;
+    const CtTool *t = ct_core(name); int ow = -1;
+    if (!t && !(t = mod_tool(name, &ow))) return 0;
     out[0] = 0;
-    if (brief_guard(name, js, end, out, cap)) return 1;
+    if (ow >= 0 && !mod_enter(ow)) {
+        snprintf(out, cap, "error: %s is not available: the user turned off the module %s (only the user turns it on: /module on %s). Do the job another way, or say what you could not do.", name, mod_at(ow)->name, mod_at(ow)->name);
+        return 1;
+    }
+    ct_run(t, name, js, end, out, cap);
+    if (ow >= 0) mod_leave(ow);
+    return 1;
+}
+static void ct_run(const CtTool *t, const char *name, const char *js, const char *end, char *out, size_t cap) {
+    if (brief_guard(name, js, end, out, cap)) return;
     g_ct_depth++;
     char *fix = ct_unwrap(t, js, end), unk[200], miss[300];
     const char *aj = fix ? fix : js, *ae = fix ? fix + strlen(fix) : end;
-    if (ct_check_args(t, aj, ae, out, cap, unk, sizeof unk, miss, sizeof miss)) { free(fix); ct_taught(name); g_ct_depth--; return 1; }
+    if (ct_check_args(t, aj, ae, out, cap, unk, sizeof unk, miss, sizeof miss)) { free(fix); ct_taught(name); g_ct_depth--; return; }
     t->fn(aj, ae, out, cap);
     free(fix);
     if (!strncmp(out, "error:", 6) && (miss[0] || unk[0]) && !strstr(out, "Usage of ")) {      /* falhou com argumento faltando ou chutado: o erro dela, o diagnostico pelo esquema e o uso */
@@ -390,10 +407,13 @@ static int ct_dispatch(const char *name, const char *js, const char *end, char *
         free(fp); free(cm);
         ctb_bg_note(out, cap);                                /* tarefa em segundo plano parada numa pergunta (tools/bash.c) */
     }
-    return 1;
 }
-/* -1 nao e desta tabela; 0 altera coisas; 1 so le (pode rodar no modo plano) */
-static int ct_readonly(const char *name) { const CtTool *t = ct_lookup(name); return t ? t->readonly : -1; }
+/* -1 nao e desta tabela; 0 altera coisas; 1 so le (pode rodar no modo plano). De modulo desligado: 1, e ct_dispatch diz que esta desligada */
+static int ct_readonly(const char *name) {
+    const CtTool *t = ct_core(name); int ow = -1;
+    if (!t) t = mod_tool(name, &ow);
+    return !t ? -1 : ow >= 0 && !mod_is_on(ow) ? 1 : t->readonly;
+}
 
 /* katana tool <Nome> '<argumentos em JSON>' [<Nome> '<json>' ...]: roda ferramentas em sequencia no mesmo processo,
    sem modelo (para testar: a segunda ve o que a primeira deixou, por exemplo Read antes de Edit) */
