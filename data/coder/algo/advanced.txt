@@ -1,0 +1,1202 @@
+# Nivel avancado do catalogo (ferramenta AlgorithmRef); mesmo formato de catalog.txt, lido depois dele. Campos a mais:
+# level (nivel da computacao) e status: tested = codigo em c/ e py/ com testes (rs/ escrito, nunca compilado);
+# card = so a ficha, sem codigo. Matriz por nivel: docs/compute/algorithms-levels.md. Testes: tools/tooltest/algo_adv.sh
+
+algo set_assoc_cache
+level: Hardware and memory
+status: tested
+name: Set-associative cache simulator (LRU, write-back)
+concept: CPU_MEMORY_HIERARCHY
+words: cache simulator, set associative cache, cache associativa, simulador de cache, cache miss, cache line, linha de cache, write back, conflict miss, l1 cache
+time: O(ways) per access
+space: O(lines)
+use: see why an access pattern misses: capacity, conflicts, power-of-two strides
+avoid: timing predictions of a real processor (prefetch and out-of-order execution are not modelled); use hardware counters
+
+algo mesi_protocol
+level: Hardware and memory
+status: tested
+name: MESI cache coherence
+concept: CPU_MEMORY_HIERARCHY
+words: mesi, cache coherence, coerencia de cache, false sharing, falso compartilhamento, invalidation, invalidacao, multicore cache
+time: O(cores) per bus event
+space: O(cores) per line
+use: explain or measure invalidation traffic and false sharing between cores
+avoid: as a memory-ordering model: coherence says nothing about reordering between different addresses
+
+algo page_table_walk
+level: Hardware and memory
+status: tested
+name: Page table walk with TLB (4 levels, 4 KiB and 2 MiB pages)
+concept: CPU_MEMORY_HIERARCHY
+words: page table, tabela de paginas, tlb, virtual memory, memoria virtual, address translation, traducao de endereco, huge pages, paging, paginacao
+time: O(levels) on a TLB miss, O(1) on a hit
+space: O(mapped pages)
+use: understand address translation, page faults and why large pages reduce TLB misses
+avoid: flat fixed mappings, where a single table is enough
+
+algo cache_blocked_matmul
+level: Hardware and memory
+status: tested
+name: Cache-blocked matrix multiplication
+concept: CPU_MEMORY_HIERARCHY
+words: matrix multiplication, multiplicacao de matrizes, matmul, gemm, loop tiling, cache blocking, blocos de cache, produto de matrizes
+time: O(n^3)
+space: O(1) extra
+use: dense products larger than the cache when no tuned library is at hand
+avoid: a tuned linear algebra library is available; sparse matrices
+
+algo eytzinger_search
+level: Hardware and memory
+status: tested
+name: Eytzinger layout search
+concept: CPU_MEMORY_HIERARCHY
+words: eytzinger, branchless search, busca sem desvio, cache friendly binary search, busca binaria rapida, implicit tree, bfs layout
+time: O(log n), O(n) to build
+space: O(n)
+use: many lower-bound queries on a large array that does not change
+avoid: the array changes often, or is small enough for plain binary search
+
+algo branch_predictor
+level: Hardware and memory
+status: tested
+name: Branch predictors (2-bit counter and gshare)
+concept: CPU_MEMORY_HIERARCHY
+words: branch predictor, branch prediction, previsao de desvio, previsor de desvios, gshare, misprediction, two bit counter, pipeline stall
+time: O(1) per branch
+space: O(table)
+use: understand why unpredictable branches are slow and when to write branch-free code
+avoid: modelling a recent processor, whose predictors are far more elaborate
+
+algo btree
+level: Data structures
+status: tested
+name: B-tree
+concept: ORDERED_INDEX_STRUCT
+words: b-tree, btree, arvore b, database index, indice de banco, page split, disk index, indice em disco, ordered map
+time: O(log n) search and insert
+space: O(n)
+use: ordered data in pages (disk, SSD, cache lines); range scans together with point lookups
+avoid: write-heavy ingestion (LSM tree); only exact lookups in memory (hash table)
+
+algo lsm_tree
+level: Data structures
+status: tested
+name: LSM tree (log-structured merge)
+concept: ORDERED_INDEX_STRUCT
+words: lsm, lsm tree, arvore lsm, log structured merge, memtable, sstable, compaction, compactacao, write heavy storage, tombstone
+time: write O(log n) amortised; read O(runs x log n)
+space: O(n) plus obsolete versions until compaction
+use: high write rates with sequential disk writes
+avoid: read-dominated workloads with strict latency (B-tree)
+
+algo segment_tree
+level: Data structures
+status: tested
+name: Segment tree with lazy propagation
+concept: RANGE_QUERY_STRUCT
+words: segment tree, arvore de segmentos, range update, range query, consulta em intervalo, atualizacao em intervalo, lazy propagation, range minimum, minimo em intervalo
+time: O(log n) per query and update
+space: O(n)
+use: range updates and range queries mixed, any associative operation
+avoid: only point updates and prefix sums (Fenwick tree); data that never changes (prefix sums or sparse table)
+
+algo fenwick_tree
+level: Data structures
+status: tested
+name: Fenwick tree (binary indexed tree)
+concept: RANGE_QUERY_STRUCT
+words: fenwick, binary indexed tree, bit tree, arvore binaria indexada, prefix sum, soma de prefixo, cumulative frequency, frequencia acumulada
+time: O(log n) per update and prefix query
+space: O(n)
+use: sums of ranges with point updates; order statistics over small integer keys
+avoid: minimum or maximum over arbitrary ranges, or range assignment (segment tree)
+
+algo skip_list
+level: Data structures
+status: tested
+name: Skip list
+concept: ORDERED_INDEX_STRUCT
+words: skip list, skiplist, lista com saltos, lista de saltos, probabilistic balanced, ordered set, conjunto ordenado
+time: O(log n) expected
+space: O(n)
+use: an ordered map that is simple to write, or the base of a concurrent ordered map
+avoid: worst-case guarantees are needed; cache locality matters (B-tree)
+
+algo bloom_filter
+level: Data structures
+status: tested
+name: Bloom filter
+concept: PROBABILISTIC_STRUCT
+words: bloom, bloom filter, filtro de bloom, membership test, teste de pertinencia, probabilistic set, falso positivo, false positive
+time: O(k) per operation
+space: about 9.6 bits per item at 1% false positives
+use: skip expensive lookups for absent keys (disk, network)
+avoid: false positives are not acceptable, or items must be removed (counting or cuckoo filter)
+
+algo hyperloglog
+level: Data structures
+status: tested
+name: HyperLogLog
+concept: PROBABILISTIC_STRUCT
+words: hyperloglog, hll, count distinct, contar distintos, cardinality, cardinalidade, unique visitors, visitantes unicos, distinct count
+time: O(1) per item, O(m) to estimate
+space: m small registers; error about 1.04/sqrt(m)
+use: approximate distinct counts of huge streams, mergeable between machines
+avoid: exact counts, or sets small enough for a hash set
+
+algo huffman
+level: Algorithms
+status: tested
+name: Canonical Huffman coding
+concept: DATA_COMPRESSION_ALGO
+words: huffman, codigo de huffman, prefix code, codigo de prefixo, entropy coding, codificacao de entropia, compressao
+time: O(n + s log s), s = symbols
+space: O(s)
+use: simple entropy coding with a fast table decoder
+avoid: very skewed data, where a symbol costs under one bit (rANS)
+
+algo lz77
+level: Algorithms
+status: tested
+name: LZ77 dictionary compression
+concept: DATA_COMPRESSION_ALGO
+words: lz77, lz, dictionary compression, compressao por dicionario, sliding window compression, back reference, repeated strings, compactar, descompactar, compressao, compressor
+time: O(n) typical; a long match is compared once
+space: O(n) here; O(window) when streaming
+use: repeated byte sequences, very fast decompression; combine with entropy coding for ratio
+avoid: a standard format is needed (use its library); data already compressed or encrypted
+
+algo rans
+level: Algorithms
+status: tested
+name: rANS entropy coding (range asymmetric numeral systems)
+concept: DATA_COMPRESSION_ALGO
+words: rans, ans, asymmetric numeral systems, sistemas numerais assimetricos, entropy coder, codificador de entropia, arithmetic coding, codificacao aritmetica, compressao
+time: O(n)
+space: O(4096) decode table
+use: compression close to the entropy at high decode speed
+avoid: adaptive models updated at every symbol (arithmetic coding fits better: rANS encodes backwards)
+
+algo convex_hull
+level: Algorithms
+status: tested
+name: Convex hull (monotone chain)
+concept: COMPUTATIONAL_GEOMETRY
+words: convex hull, fecho convexo, envoltoria convexa, monotone chain, graham scan, andrew
+time: O(n log n)
+space: O(n)
+use: outline of a point set, first step of diameter or smallest rectangle
+avoid: a concave outline is wanted; three dimensions
+
+algo closest_pair
+level: Algorithms
+status: tested
+name: Closest pair of points
+concept: COMPUTATIONAL_GEOMETRY
+words: closest pair, par mais proximo, pontos mais proximos, nearest points, divide and conquer geometry
+time: O(n log n)
+space: O(n)
+use: the smallest distance in a point set, exact
+avoid: many nearest-neighbour queries (grid or k-d tree)
+
+algo segment_intersection
+level: Algorithms
+status: tested
+name: Segment intersection and point in polygon
+concept: COMPUTATIONAL_GEOMETRY
+words: segment intersection, intersecao de segmentos, cruzamento de retas, point in polygon, ponto dentro do poligono, orientation test, ray casting
+time: O(1) per pair; O(n) per point
+space: O(1)
+use: exact tests with integer coordinates
+avoid: all crossings among many segments (sweep line)
+
+algo delaunay
+level: Algorithms
+status: tested
+name: Delaunay triangulation (Bowyer-Watson)
+concept: COMPUTATIONAL_GEOMETRY
+words: delaunay, triangulation, triangulacao, bowyer watson, voronoi, mesh generation, gerar malha, terrain mesh
+time: O(n^2)
+space: O(n)
+use: meshes and interpolation over up to some thousands of points
+avoid: large sets (divide and conquer, or insertion with point location); fixed edges must be kept (constrained variant)
+
+algo bresenham_line
+level: Algorithms
+status: tested
+name: Bresenham line
+concept: RASTER_RAYTRACE
+words: bresenham, draw line, desenhar linha, line rasterization, rasterizar reta, pixel line, grid line, linha em grade
+time: O(length)
+space: O(1)
+use: lines on a pixel or tile grid using integers only
+avoid: smooth lines are needed (anti-aliased line)
+
+algo triangle_raster
+level: Algorithms
+status: tested
+name: Triangle rasterization with z-buffer
+concept: RASTER_RAYTRACE
+words: triangle rasterization, rasterizacao de triangulo, z-buffer, depth buffer, edge function, software renderer, renderizador por software, top left rule
+time: O(pixels of the bounding box)
+space: O(screen)
+use: software rendering; learning what the GPU does
+avoid: a GPU is available for the real workload; perspective-correct attributes need 1/w interpolation added
+
+algo bvh
+level: Algorithms
+status: tested
+name: Bounding volume hierarchy for ray casting
+concept: RASTER_RAYTRACE
+words: bvh, bounding volume hierarchy, ray tracing, tracado de raios, ray triangle, raio triangulo, moller trumbore, raycast, collision broad phase
+time: build O(n log n); ray O(log n) typical
+space: O(n)
+use: nearest hit of rays against many triangles; collision broad phase
+avoid: a handful of objects (test all of them)
+
+algo fft
+level: Algorithms
+status: tested
+name: Fast Fourier transform (radix 2) and convolution
+concept: SIGNAL_PROCESSING
+words: fft, fast fourier transform, transformada rapida de fourier, fourier, spectrum, espectro, convolution, convolucao, frequency analysis, polynomial multiplication
+time: O(n log n)
+space: O(n)
+use: spectra, long convolutions, large polynomial products
+avoid: short filters (direct FIR); one single frequency (Goertzel)
+
+algo fir_filter
+level: Algorithms
+status: tested
+name: FIR filter (windowed sinc)
+concept: SIGNAL_PROCESSING
+words: fir, fir filter, filtro fir, low pass, passa baixa, high pass, passa alta, windowed sinc, hamming window, linear phase, fase linear
+time: O(n x taps)
+space: O(taps)
+use: linear phase, guaranteed stability
+avoid: sharp filters under a tight CPU budget (biquad); very long filters (FFT convolution)
+
+algo biquad
+level: Algorithms
+status: tested
+name: Biquad IIR filter
+concept: SIGNAL_PROCESSING
+words: biquad, iir, iir filter, filtro iir, equalizer, equalizador, butterworth, audio filter, filtro de audio, resonance
+time: O(n)
+space: O(1)
+use: audio equalisers and crossovers, filters running per sample
+avoid: linear phase is required (FIR); steep filters in one stage (cascade several)
+
+algo kalman_filter
+level: Algorithms
+status: tested
+name: Kalman filter (constant velocity)
+concept: SIGNAL_PROCESSING
+words: kalman, kalman filter, filtro de kalman, sensor fusion, fusao de sensores, tracking, rastreamento, noisy measurements, medidas ruidosas, state estimation
+time: O(1) per step here; O(d^3) for d states
+space: O(1) here; O(d^2)
+use: estimate position and speed from noisy measurements in real time
+avoid: strongly non-linear or multi-modal problems (unscented or particle filter)
+
+algo spsc_ring
+level: Concurrency
+status: tested
+name: Single-producer single-consumer ring
+concept: LOCK_FREE_ALGO
+words: spsc, lock free queue, fila sem trava, fila sem bloqueio, ring buffer lock free, single producer single consumer, audio thread queue, um produtor um consumidor
+time: O(1), wait-free
+space: O(capacity)
+use: exactly one producer and one consumer thread, e.g. the audio callback
+avoid: more than one thread on either side (bounded MPMC queue)
+
+algo mpmc_queue
+level: Concurrency
+status: tested
+name: Bounded MPMC queue
+concept: LOCK_FREE_ALGO
+words: mpmc, bounded queue, multi producer multi consumer, varios produtores, varios consumidores, concurrent queue, fila concorrente, sequence numbers
+time: O(1) without contention
+space: O(capacity)
+use: several producers and consumers with a fixed limit
+avoid: threads should sleep while waiting (add a semaphore, or use a mutex and condition variable)
+
+algo treiber_stack
+level: Concurrency
+status: tested
+name: Treiber stack with ABA tag
+concept: LOCK_FREE_ALGO
+words: treiber, treiber stack, lock free stack, pilha sem trava, pilha sem bloqueio, aba problem, problema aba, compare and swap, cas loop, free list
+time: O(1) without contention
+space: O(nodes)
+use: free lists and object pools shared between threads
+avoid: high contention on one stack (per-thread caches)
+
+algo chase_lev_deque
+level: Concurrency
+status: tested
+name: Chase-Lev work-stealing deque
+concept: LOCK_FREE_ALGO
+words: work stealing, roubo de trabalho, chase lev, deque, task scheduler, thread pool deque, escalonador de tarefas, fork join
+time: O(1)
+space: O(capacity)
+use: thread pools with recursive tasks: the owner pushes and pops, idle threads steal
+avoid: strict FIFO order is needed; one shared queue is not a bottleneck
+
+algo seqlock
+level: Concurrency
+status: tested
+name: Seqlock
+concept: LOCK_FREE_ALGO
+words: seqlock, sequence lock, trava de sequencia, reader writer, leitores e escritor, read mostly, optimistic read, leitura otimista
+time: O(size) per read, repeated if a write overlaps
+space: O(size)
+use: small plain data, read very often and written rarely by one writer
+avoid: data containing pointers that are freed; long or frequent writes starve the readers
+
+algo mcs_lock
+level: Concurrency
+status: tested
+name: MCS queue lock
+concept: LOCK_FREE_ALGO
+words: mcs, mcs lock, queue lock, spinlock, trava giratoria, fair lock, trava justa, numa lock, lock contention, contencao de trava
+time: O(1) remote accesses per acquisition
+space: O(1) per waiting thread
+use: very short critical sections under heavy contention on dedicated cores
+avoid: more threads than cores: spinning wastes time slices (use the system mutex)
+
+algo buddy_allocator
+level: Operating systems and databases
+status: tested
+name: Buddy allocator
+concept: OS_KERNEL_ALGO
+words: buddy allocator, alocador buddy, memory allocator, alocador de memoria, coalescing, fusao de blocos, power of two blocks, fragmentation, fragmentacao, page allocator
+time: O(log(max/min))
+space: up to 2x from rounding
+use: page-level allocation with fast merging of free blocks
+avoid: many small objects of equal size (slab or pool allocator)
+
+algo clock_replacement
+level: Operating systems and databases
+status: tested
+name: CLOCK page replacement
+concept: OS_KERNEL_ALGO
+words: clock, clock algorithm, page replacement, troca de paginas, substituicao de paginas, second chance, segunda chance, buffer pool, eviction, cache eviction
+time: O(1) amortised; one full turn worst case
+space: 1 bit per frame
+use: buffer pools and page caches: near LRU without reordering a list on each hit
+avoid: large sequential scans that flush the cache (scan-resistant policy, such as LRU-K or 2Q)
+
+algo fair_scheduler
+level: Operating systems and databases
+status: tested
+name: Fair scheduler by virtual time
+concept: OS_KERNEL_ALGO
+words: fair scheduler, escalonador justo, virtual runtime, tempo virtual, weighted fair, cpu scheduler, escalonador de processos, proportional share
+time: O(log n) per decision
+space: O(n)
+use: share CPU, bandwidth or workers by weight
+avoid: hard deadlines (earliest deadline first)
+
+algo hash_join
+level: Operating systems and databases
+status: tested
+name: Hash join
+concept: DB_ENGINE_ALGO
+words: hash join, juncao por hash, join algorithm, algoritmo de juncao, equi join, build probe, sql join, juntar tabelas
+time: O(n + m + output)
+space: O(smaller side)
+use: equality joins without a useful index
+avoid: range conditions; both sides already sorted (merge join); few outer rows with an index (nested loop)
+
+algo mvcc
+level: Operating systems and databases
+status: tested
+name: MVCC with snapshot isolation
+concept: DB_ENGINE_ALGO
+words: mvcc, snapshot isolation, isolamento de snapshot, multiversion, multiversao, concurrency control, controle de concorrencia, optimistic transaction, write skew, vacuum
+time: read O(versions of the key); commit O(writes)
+space: O(live versions)
+use: readers never block writers; long reads together with short writes
+avoid: invariants across rows need full serialisability: snapshot isolation allows write skew
+
+algo wal_recovery
+level: Operating systems and databases
+status: tested
+name: Write-ahead log recovery (ARIES style)
+concept: DB_ENGINE_ALGO
+words: wal, write ahead log, aries, crash recovery, recuperacao de falha, redo undo, registro previo, durability, durabilidade, lsn, journal
+time: O(log since the last checkpoint)
+space: O(log)
+use: a store that must survive crashes and roll back open transactions
+avoid: data that can be rebuilt; a tested embedded database already solves it
+
+algo external_merge_sort
+level: Operating systems and databases
+status: tested
+name: External merge sort
+concept: DB_ENGINE_ALGO
+words: external sort, ordenacao externa, sort large file, ordenar arquivo grande, merge runs, larger than memory, maior que a memoria, k-way merge
+time: O(n log n) comparisons; 2 passes when runs fit in one merge
+space: O(memory limit) plus disk O(n)
+use: files larger than memory
+avoid: data that fits in memory (in-memory sort)
+
+algo join_order
+level: Operating systems and databases
+status: tested
+name: Join order by dynamic programming (Selinger)
+concept: DB_ENGINE_ALGO
+words: join order, ordem de juncao, query optimizer, otimizador de consultas, selinger, query plan, plano de consulta, bushy tree, cardinality estimate
+time: O(3^n)
+space: O(2^n)
+use: choose a join plan for up to about 12 tables
+avoid: many tables (greedy or genetic search); poor cardinality estimates dominate the result
+
+algo pratt_parser
+level: Compilers
+status: tested
+name: Pratt parser (precedence climbing)
+concept: COMPILER_ALGO
+words: pratt, pratt parser, precedence climbing, operator precedence, precedencia de operadores, expression parser, analisador de expressoes, calculator, calculadora
+time: O(n)
+space: O(depth)
+use: expressions with many operators and precedence levels inside a hand-written parser
+avoid: whole grammars with statements (recursive descent around it)
+
+algo thompson_nfa
+level: Compilers
+status: tested
+name: Thompson NFA regular expression
+concept: COMPILER_ALGO
+words: thompson, nfa, automato finito, regular expression engine, motor de expressao regular, regex engine, catastrophic backtracking, retrocesso exponencial, redos, finite automaton
+time: O(text x pattern)
+space: O(pattern)
+use: patterns from untrusted users: no exponential backtracking
+avoid: back-references are needed; a safe regex library is available
+
+algo liveness
+level: Compilers
+status: tested
+name: Live variable analysis
+concept: COMPILER_ALGO
+words: liveness, live variables, variaveis vivas, analise de vida, dataflow analysis, analise de fluxo de dados, dead code, codigo morto
+time: O(blocks x passes); few passes in practice
+space: O(blocks x variables / 64)
+use: before register allocation, or to find dead stores
+avoid: code already in SSA form, where walking uses backwards is simpler
+
+algo dominators
+level: Compilers
+status: tested
+name: Dominators and dominance frontier
+concept: COMPILER_ALGO
+words: dominator, dominators, dominadores, dominance frontier, fronteira de dominancia, control flow graph, grafo de fluxo de controle, immediate dominator
+time: O(n^2) worst, near linear in practice
+space: O(n + frontier)
+use: phi placement, loop detection, code motion
+avoid: very large and irregular graphs (Lengauer-Tarjan)
+
+algo ssa
+level: Compilers
+status: tested
+name: SSA construction
+concept: COMPILER_ALGO
+words: ssa, static single assignment, atribuicao unica, phi, phi node, no phi, cytron, renaming, renomeacao, intermediate representation, representacao intermediaria
+time: near linear in practice
+space: O(n + phis)
+use: optimising compilers: each value has one definition
+avoid: one-pass code generators that do not optimise
+
+algo linear_scan
+level: Compilers
+status: tested
+name: Linear scan register allocation
+concept: COMPILER_ALGO
+words: linear scan, register allocation, alocacao de registradores, live interval, intervalo de vida, jit, spill, derramamento
+time: O(n log n + n x registers)
+space: O(n)
+use: JIT compilers: fast allocation with acceptable code
+avoid: the best code matters more than compile time (graph coloring)
+
+algo graph_coloring
+level: Compilers
+status: tested
+name: Graph coloring register allocation (Chaitin-Briggs)
+concept: COMPILER_ALGO
+words: graph coloring, coloracao de grafos, chaitin, briggs, interference graph, grafo de interferencia, register allocation, alocacao de registradores, optimistic coloring
+time: O(n^2) to O(n^3) here
+space: O(n + interferences)
+use: ahead-of-time compilers; any assignment of scarce resources with conflicts
+avoid: JIT compile-time budgets (linear scan)
+
+algo value_numbering
+level: Compilers
+status: tested
+name: Local value numbering
+concept: COMPILER_ALGO
+words: value numbering, numeracao de valores, common subexpression, subexpressao comum, cse, constant folding, dobra de constantes, algebraic simplification
+time: O(n) expected
+space: O(n)
+use: remove repeated computations and fold constants inside a basic block
+avoid: redundancy across blocks (global value numbering over SSA)
+
+algo list_scheduling
+level: Compilers
+status: tested
+name: List instruction scheduling
+concept: COMPILER_ALGO
+words: list scheduling, instruction scheduling, escalonamento de instrucoes, critical path, caminho critico, latency hiding, vliw, pipeline
+time: O(n^2) here
+space: O(n + dependencies)
+use: order instructions or tasks with latencies on limited units
+avoid: out-of-order processors hide most of the gain; optimal schedules (NP-hard in general)
+
+algo raft
+level: Distributed systems
+status: tested
+name: Raft consensus
+concept: DISTRIBUTED_CONSENSUS
+words: raft, consensus, consenso, leader election, eleicao de lider, replicated log, log replicado, quorum, state machine replication
+time: one round trip to a majority per entry
+space: O(log)
+use: a replicated state machine across 3, 5 or 7 nodes that may crash
+avoid: malicious nodes (Byzantine consensus); production without persistence, snapshots and membership changes, which this reference leaves out
+
+algo paxos
+level: Distributed systems
+status: tested
+name: Single-decree Paxos
+concept: DISTRIBUTED_CONSENSUS
+words: paxos, consensus, consenso, proposer acceptor, proponente aceitador, ballot, quorum, agreement, acordo distribuido
+time: two round trips to a majority without contention
+space: O(1) per acceptor
+use: agree on one value; learn why majorities make consensus safe
+avoid: a full replicated log (Raft or Multi-Paxos)
+
+algo consistent_hashing
+level: Distributed systems
+status: tested
+name: Consistent hashing with virtual nodes
+concept: DISTRIBUTED_STATE_ALGO
+words: consistent hashing, hash consistente, hash ring, anel de hash, sharding, particionamento, virtual nodes, nos virtuais, load balancing, distributed cache
+time: lookup O(log(n x v)) or O(log) plus replicas
+space: O(n x v)
+use: spread keys over servers that come and go, moving about 1/n of them
+avoid: a fixed set of servers (modulo); a central shard map already exists
+
+algo vector_clock
+level: Distributed systems
+status: tested
+name: Vector clocks
+concept: DISTRIBUTED_STATE_ALGO
+words: vector clock, relogio vetorial, causality, causalidade, happens before, aconteceu antes, concurrent events, eventos concorrentes, logical clock, relogio logico, version vector
+time: O(processes) per comparison
+space: O(processes)
+use: detect concurrent updates between replicas
+avoid: only a total order is needed (Lamport clock); a large number of short-lived writers
+
+algo or_set
+level: Distributed systems
+status: tested
+name: OR-Set CRDT
+concept: DISTRIBUTED_STATE_ALGO
+words: crdt, or-set, observed remove set, conflict free replicated, tipo replicado sem conflito, eventual consistency, consistencia eventual, offline sync, sincronizacao offline
+time: O(items x replicas) per merge
+space: O(items + replicas)
+use: sets edited offline on several devices and merged without a coordinator
+avoid: global invariants such as uniqueness or a balance that cannot be negative (consensus)
+
+algo backprop
+level: Machine learning
+status: tested
+name: Backpropagation
+concept: NEURAL_NET_ALGO
+words: backpropagation, backprop, retropropagacao, neural network, rede neural, gradient, gradiente, chain rule, regra da cadeia, multilayer perceptron, gradient check
+time: O(weights) per example
+space: O(activations)
+use: train differentiable models; check your own gradients against finite differences
+avoid: tabular problems that a linear model or boosted trees solve
+
+algo attention
+level: Machine learning
+status: tested
+name: Causal multi-head attention with KV cache
+concept: NEURAL_NET_ALGO
+words: attention, atencao, self attention, multi head attention, transformer, softmax, causal mask, mascara causal, kv cache, query key value
+time: O(n^2 d); O(n d) per new token with the cache
+space: O(n d) for the cache
+use: sequence models; incremental generation
+avoid: very long sequences without a window, sparse or linear variant
+
+algo quantize_int8
+level: Machine learning
+status: tested
+name: Block int8 quantization
+concept: NEURAL_NET_ALGO
+words: quantization, quantizacao, int8, block scale, escala por bloco, model compression, reduzir modelo, fixed point, integer dot product
+time: O(n)
+space: about 1.125 bytes per weight
+use: shrink weights and compute with integers at small error
+avoid: training; strong outliers inside a block (smaller blocks or a separate path)
+
+algo adam_optimizer
+level: Machine learning
+status: tested
+name: AdamW optimiser with gradient clipping
+concept: NEURAL_NET_ALGO
+words: adam, adamw, optimizer, otimizador, gradient descent, descida de gradiente, weight decay, gradient clipping, learning rate, taxa de aprendizado
+time: O(weights) per step
+space: 2 extra values per weight
+use: default choice to train neural networks
+avoid: convex problems with cheap second derivatives; memory is too tight for two moments
+
+algo bpe_tokenizer
+level: Machine learning
+status: tested
+name: Byte pair encoding tokenizer
+concept: NEURAL_NET_ALGO
+words: bpe, byte pair encoding, tokenizer, tokenizador, tokenizacao, subword, vocabulary, vocabulario, merge rules
+time: train O(n x merges) here; encode O(n x merges applied)
+space: O(vocabulary)
+use: split text into subwords learned from a corpus
+avoid: a trained model is used: load the tokenizer that came with it
+
+algo store_buffer_tso
+level: Hardware and memory
+status: card
+name: Store buffer and TSO memory model
+concept: CPU_MEMORY_HIERARCHY
+words: store buffer, tso, memory model, modelo de memoria, memory ordering, ordem de memoria, memory barrier, barreira de memoria, fence, reordering, weak memory
+time: n/a
+space: n/a
+use: (card only, no reference code) reason about why a store followed by a load of another address needs a fence on x86, and why ARM needs more
+avoid: ordinary code protected by locks
+
+algo hardware_prefetch
+level: Hardware and memory
+status: card
+name: Hardware and software prefetching
+concept: CPU_MEMORY_HIERARCHY
+words: prefetch, prefetching, pre-busca, stride prefetcher, stream prefetcher, pointer chasing, memory latency, latencia de memoria
+time: n/a
+space: n/a
+use: (card only, no reference code) linear or fixed-stride walks need no help; add software prefetch for known indirect accesses, then measure
+avoid: small data in cache; adding prefetches without measuring
+
+algo numa_placement
+level: Hardware and memory
+status: card
+name: NUMA first-touch placement
+concept: CPU_MEMORY_HIERARCHY
+words: numa, first touch, primeiro toque, memory placement, node local memory, memoria local, thread pinning, fixar threads
+time: n/a
+space: n/a
+use: (card only, no reference code) large arrays on multi-socket machines: initialise the data with the threads that will use it
+avoid: single-socket machines with one memory node
+
+algo tomasulo
+level: Hardware and memory
+status: card
+name: Tomasulo out-of-order execution
+concept: CPU_MEMORY_HIERARCHY
+words: tomasulo, out of order, fora de ordem, register renaming, renomeacao de registradores, reservation station, reorder buffer, instruction level parallelism
+time: n/a
+space: n/a
+use: (card only, no reference code) understand dependency chains, latency against throughput and port limits
+avoid: predicting exact cycles by hand
+
+algo bplus_tree
+level: Data structures
+status: card
+name: B+ tree
+concept: ORDERED_INDEX_STRUCT
+words: b+ tree, b+tree, bplus, arvore b mais, linked leaves, folhas ligadas, range scan, varredura de intervalo
+time: O(log n + results) for a range
+space: O(n)
+use: (card only, no reference code) database indexes dominated by range scans: values only in linked leaves
+avoid: small in-memory maps
+
+algo red_black_tree
+level: Data structures
+status: card
+name: Red-black tree
+concept: ORDERED_INDEX_STRUCT
+words: red black, red-black tree, arvore rubro negra, arvore vermelho preta, self balancing tree
+time: O(log n)
+space: O(n)
+use: (card only, no reference code) ordered map with worst-case bounds and few rotations
+avoid: cache locality matters (B-tree); the standard library already has one
+
+algo radix_tree_art
+level: Data structures
+status: card
+name: Adaptive radix tree
+concept: ORDERED_INDEX_STRUCT
+words: adaptive radix tree, art, radix tree, arvore radix, patricia trie, path compression, longest prefix match, prefixo mais longo
+time: O(key length)
+space: O(keys)
+use: (card only, no reference code) in-memory index over strings or integers; longest-prefix match
+avoid: very long keys with little sharing
+
+algo sparse_table
+level: Data structures
+status: card
+name: Sparse table
+concept: RANGE_QUERY_STRUCT
+words: sparse table, tabela esparsa, rmq, static range minimum, range minimum query
+time: O(1) query, O(n log n) build
+space: O(n log n)
+use: (card only, no reference code) minimum or maximum over ranges of data that never changes
+avoid: updates (segment tree); sums (prefix sums)
+
+algo cuckoo_filter
+level: Data structures
+status: card
+name: Cuckoo filter
+concept: PROBABILISTIC_STRUCT
+words: cuckoo filter, filtro cuckoo, fingerprint filter, approximate membership with delete
+time: O(1) lookup, insert amortised O(1)
+space: about 12 bits per item at 0.2%
+use: (card only, no reference code) approximate membership with removal
+avoid: the filter can fill up and refuse inserts; no removal is needed (Bloom filter)
+
+algo count_min_sketch
+level: Data structures
+status: card
+name: Count-min sketch
+concept: PROBABILISTIC_STRUCT
+words: count min, count-min sketch, frequency estimate, estimar frequencia, heavy hitters, mais frequentes, top k stream
+time: O(rows) per operation
+space: O(rows x width)
+use: (card only, no reference code) approximate frequencies in a stream; estimates never go below the truth
+avoid: exact counts; rare items, whose relative error is large
+
+algo persistent_structures
+level: Data structures
+status: card
+name: Persistent (immutable) trees by path copying
+concept: ORDERED_INDEX_STRUCT
+words: persistent data structure, estrutura persistente, immutable tree, arvore imutavel, path copying, copy on write, structural sharing, hamt
+time: O(log n) per update
+space: O(log n) new nodes per version
+use: (card only, no reference code) cheap snapshots, undo, readers without locks
+avoid: only the latest version matters
+
+algo suffix_array
+level: Algorithms
+status: card
+name: Suffix array and LCP
+concept: DATA_COMPRESSION_ALGO
+words: suffix array, vetor de sufixos, lcp, substring search, repeated substring, substring repetida, full text index
+time: O(n log n) or O(n)
+space: O(n)
+use: (card only, no reference code) many substring searches in one fixed text
+avoid: one pattern, one search (KMP)
+
+algo bwt
+level: Algorithms
+status: card
+name: Burrows-Wheeler transform
+concept: DATA_COMPRESSION_ALGO
+words: bwt, burrows wheeler, move to front, block sorting compression, fm index
+time: O(n log n)
+space: O(n)
+use: (card only, no reference code) high ratio on text; base of the FM index
+avoid: fast or streaming compression (LZ77)
+
+algo kd_tree
+level: Algorithms
+status: card
+name: K-d tree
+concept: COMPUTATIONAL_GEOMETRY
+words: kd tree, k-d tree, arvore kd, nearest neighbor, vizinho mais proximo, spatial index, indice espacial
+time: O(log n) typical in low dimension
+space: O(n)
+use: (card only, no reference code) nearest neighbours in 2 to about 10 dimensions
+avoid: high dimensions (graph index); points that move all the time (grid)
+
+algo sweep_line
+level: Algorithms
+status: card
+name: Sweep line segment intersections (Bentley-Ottmann)
+concept: COMPUTATIONAL_GEOMETRY
+words: sweep line, linha de varredura, bentley ottmann, all intersections, todas as intersecoes, polygon overlay
+time: O((n + k) log n)
+space: O(n)
+use: (card only, no reference code) all crossings among many segments
+avoid: few segments (test all pairs); it is fragile with floating point
+
+algo gjk
+level: Algorithms
+status: card
+name: GJK convex distance and collision
+concept: COMPUTATIONAL_GEOMETRY
+words: gjk, convex collision, colisao convexa, minkowski, epa, penetration depth, support function
+time: few iterations in practice
+space: O(1)
+use: (card only, no reference code) distance and overlap between convex shapes in physics engines
+avoid: concave shapes (split them); boxes and spheres have direct tests
+
+algo path_tracing
+level: Algorithms
+status: card
+name: Path tracing
+concept: RASTER_RAYTRACE
+words: path tracing, global illumination, iluminacao global, monte carlo rendering, importance sampling, brdf
+time: O(samples x bounces x log triangles)
+space: O(scene)
+use: (card only, no reference code) physically based images; the error falls with the square root of the samples
+avoid: tight real-time budgets without denoising
+
+algo signed_distance_field
+level: Algorithms
+status: card
+name: Signed distance fields and sphere tracing
+concept: RASTER_RAYTRACE
+words: sdf, signed distance field, campo de distancia, ray marching, sphere tracing, font rendering, smooth union
+time: O(steps) per ray
+space: O(1) for formulas, O(grid) sampled
+use: (card only, no reference code) procedural shapes, soft blends, scalable glyphs
+avoid: detailed triangle meshes
+
+algo wavelet_transform
+level: Algorithms
+status: card
+name: Discrete wavelet transform
+concept: SIGNAL_PROCESSING
+words: wavelet, transformada wavelet, haar, multiresolution, time frequency, denoising, image compression
+time: O(n)
+space: O(n)
+use: (card only, no reference code) signals with transients: resolution in time and frequency
+avoid: stationary tones (FFT)
+
+algo goertzel
+level: Algorithms
+status: card
+name: Goertzel single-frequency detector
+concept: SIGNAL_PROCESSING
+words: goertzel, tone detection, detectar tom, dtmf, single frequency, uma frequencia
+time: O(n) per frequency
+space: O(1)
+use: (card only, no reference code) detect a few known frequencies
+avoid: the full spectrum (FFT)
+
+algo simplex
+level: Algorithms
+status: card
+name: Simplex method
+concept: OPTIMIZATION_ALGO
+words: simplex, linear programming, programacao linear, linear constraints, restricoes lineares, resource allocation
+time: exponential worst case, fast in practice
+space: O(rows x columns)
+use: (card only, no reference code) linear objective with linear constraints
+avoid: integer variables (branch and bound); a tested solver is available
+
+algo michael_scott_queue
+level: Concurrency
+status: card
+name: Michael-Scott queue
+concept: LOCK_FREE_ALGO
+words: michael scott, unbounded lock free queue, fila sem limite, linked queue, lock free linked list
+time: O(1) without contention
+space: O(items)
+use: (card only, no reference code) unbounded lock-free FIFO, with safe memory reclamation
+avoid: a bound is acceptable (bounded MPMC queue is simpler and faster)
+
+algo hazard_pointers
+level: Concurrency
+status: card
+name: Hazard pointers
+concept: LOCK_FREE_ALGO
+words: hazard pointer, ponteiro de risco, safe memory reclamation, liberar memoria sem trava, use after free lock free
+time: O(threads x pointers) per scan, amortised
+space: bounded garbage per thread
+use: (card only, no reference code) free nodes in lock-free structures with bounded memory
+avoid: short read sides where epoch reclamation is simpler
+
+algo epoch_reclamation
+level: Concurrency
+status: card
+name: Epoch-based reclamation
+concept: LOCK_FREE_ALGO
+words: epoch, epoch based reclamation, ebr, recuperacao por epocas, deferred free, grace period
+time: O(1) amortised
+space: unbounded if a reader stalls
+use: (card only, no reference code) cheap reads in lock-free maps and lists
+avoid: threads that may stop inside a read section (hazard pointers)
+
+algo rcu
+level: Concurrency
+status: card
+name: Read-copy-update
+concept: LOCK_FREE_ALGO
+words: rcu, read copy update, ler copiar atualizar, wait free readers, grace period, kernel synchronization
+time: reads O(1), no atomic writes
+space: old versions until the grace period ends
+use: (card only, no reference code) read-mostly structures where readers may see the old version
+avoid: frequent writes, or readers that must see the newest value
+
+algo deadlock_detection
+level: Concurrency
+status: card
+name: Deadlock detection and lock ordering
+concept: LOCK_FREE_ALGO
+words: deadlock, impasse, wait for graph, grafo de espera, lock ordering, ordem de travas, lock hierarchy
+time: O(threads + edges)
+space: O(threads + edges)
+use: (card only, no reference code) find cycles in the wait-for graph; prevent them with one global lock order
+avoid: designs that never hold two locks
+
+algo slab_allocator
+level: Operating systems and databases
+status: card
+name: Slab allocator
+concept: OS_KERNEL_ALGO
+words: slab, slab allocator, alocador slab, object pool, pool de objetos, size classes, small object allocation
+time: O(1)
+space: O(objects) plus partly filled slabs
+use: (card only, no reference code) many objects of the same size
+avoid: sizes that vary widely (size classes over a buddy allocator)
+
+algo tlsf_allocator
+level: Operating systems and databases
+status: card
+name: TLSF real-time allocator
+concept: OS_KERNEL_ALGO
+words: tlsf, real time allocator, alocador de tempo real, constant time malloc, two level segregated fit
+time: O(1) worst case
+space: O(memory)
+use: (card only, no reference code) malloc with a bounded time in real-time code
+avoid: general programs (the system allocator)
+
+algo multilevel_feedback_queue
+level: Operating systems and databases
+status: card
+name: Multilevel feedback queue scheduler
+concept: OS_KERNEL_ALGO
+words: mlfq, multilevel feedback queue, fila multinivel, interactive scheduling, priority boost, time slice
+time: O(1) per decision
+space: O(n)
+use: (card only, no reference code) favour interactive tasks without knowing their length
+avoid: guaranteed shares by weight (fair scheduler)
+
+algo edf_scheduler
+level: Operating systems and databases
+status: card
+name: Earliest deadline first
+concept: OS_KERNEL_ALGO
+words: edf, earliest deadline first, prazo mais proximo, real time scheduling, tempo real, deadline
+time: O(log n)
+space: O(n)
+use: (card only, no reference code) periodic real-time tasks up to 100% of one processor
+avoid: overload: many deadlines are missed at once
+
+algo two_phase_locking
+level: Operating systems and databases
+status: card
+name: Strict two-phase locking
+concept: DB_ENGINE_ALGO
+words: two phase locking, 2pl, bloqueio em duas fases, serializable, serializavel, lock manager, shared exclusive lock
+time: O(1) per lock
+space: O(locks)
+use: (card only, no reference code) serialisable transactions when conflicts are common
+avoid: read-heavy workloads (MVCC); it needs deadlock handling
+
+algo serializable_snapshot
+level: Operating systems and databases
+status: card
+name: Serializable snapshot isolation
+concept: DB_ENGINE_ALGO
+words: ssi, serializable snapshot, write skew prevention, rw antidependency, dangerous structure
+time: O(reads + writes) tracking
+space: O(read set)
+use: (card only, no reference code) full serialisability on top of MVCC with few blocked readers
+avoid: very high conflict rates cause many aborts
+
+algo vectorized_execution
+level: Operating systems and databases
+status: card
+name: Vectorised query execution
+concept: DB_ENGINE_ALGO
+words: vectorized execution, execucao vetorizada, columnar, colunar, batch processing, selection vector, volcano model
+time: O(rows)
+space: O(batch)
+use: (card only, no reference code) analytical scans over columns in batches of about a thousand values
+avoid: transactions touching a few rows
+
+algo lr_parser
+level: Compilers
+status: card
+name: LR and LALR parsing
+concept: COMPILER_ALGO
+words: lr parser, lalr, shift reduce, parser generator, gerador de analisador, bottom up parsing, analise ascendente
+time: O(n)
+space: O(tables + depth)
+use: (card only, no reference code) grammars maintained as data by a generator
+avoid: good error messages matter most (recursive descent)
+
+algo sccp
+level: Compilers
+status: card
+name: Sparse conditional constant propagation
+concept: COMPILER_ALGO
+words: sccp, constant propagation, propagacao de constantes, lattice, unreachable code, codigo inalcancavel
+time: O(SSA edges + flow edges)
+space: O(values)
+use: (card only, no reference code) fold constants and remove dead branches together
+avoid: code not in SSA form
+
+algo instruction_selection
+level: Compilers
+status: card
+name: Instruction selection by tree tiling
+concept: COMPILER_ALGO
+words: instruction selection, selecao de instrucoes, tree tiling, burs, maximal munch, code generation, geracao de codigo
+time: O(nodes x patterns)
+space: O(nodes)
+use: (card only, no reference code) choose machine instructions covering an expression tree at least cost
+avoid: a simple one-to-one translation is enough
+
+algo hindley_milner
+level: Compilers
+status: card
+name: Hindley-Milner type inference
+concept: COMPILER_ALGO
+words: hindley milner, type inference, inferencia de tipos, unification, unificacao, algorithm w, polymorphism, let polymorphism
+time: near linear in practice
+space: O(types)
+use: (card only, no reference code) full inference in functional languages
+avoid: subtyping and overloading (bidirectional checking)
+
+algo garbage_collection
+level: Compilers
+status: card
+name: Tracing garbage collection
+concept: COMPILER_ALGO
+words: garbage collection, coletor de lixo, mark sweep, copying collector, generational, geracional, tri color marking, write barrier
+time: mark O(live), sweep O(heap); copying O(live)
+space: copying needs 2x the live data
+use: (card only, no reference code) language runtimes with cycles and shared objects
+avoid: clear ownership (manual, region or reference counting)
+
+algo pbft
+level: Distributed systems
+status: card
+name: Practical Byzantine fault tolerance
+concept: DISTRIBUTED_CONSENSUS
+words: pbft, byzantine, bizantino, byzantine fault tolerance, malicious nodes, nos maliciosos, 3f+1
+time: O(n^2) messages per decision
+space: O(log)
+use: (card only, no reference code) agreement when up to f of 3f+1 nodes lie
+avoid: all nodes are trusted and only crash (Raft)
+
+algo two_phase_commit
+level: Distributed systems
+status: card
+name: Two-phase commit
+concept: DISTRIBUTED_CONSENSUS
+words: two phase commit, 2pc, commit em duas fases, distributed transaction, transacao distribuida, coordinator, prepare commit
+time: two round trips
+space: O(participants)
+use: (card only, no reference code) one atomic transaction over several databases
+avoid: it blocks if the coordinator fails after prepare; long business processes (saga)
+
+algo gossip
+level: Distributed systems
+status: card
+name: Gossip dissemination and failure detection
+concept: DISTRIBUTED_STATE_ALGO
+words: gossip, epidemic protocol, protocolo epidemico, swim, membership, failure detector, detector de falhas
+time: O(log n) rounds
+space: O(n) per node
+use: (card only, no reference code) spread membership and state in large clusters
+avoid: small clusters that need immediate consistency
+
+algo merkle_sync
+level: Distributed systems
+status: card
+name: Merkle tree anti-entropy
+concept: DISTRIBUTED_STATE_ALGO
+words: merkle, merkle tree, arvore de merkle, anti entropy, replica repair, reparo de replicas, compare replicas
+time: O(differences x log n)
+space: O(n)
+use: (card only, no reference code) find which key ranges differ between replicas with little traffic
+avoid: small data sets (compare directly)
+
+algo saga
+level: Distributed systems
+status: card
+name: Saga with compensating actions
+concept: DISTRIBUTED_STATE_ALGO
+words: saga, compensating transaction, transacao compensatoria, long running transaction, outbox, idempotency, idempotencia
+time: O(steps)
+space: O(steps) log
+use: (card only, no reference code) business processes across services without a global lock
+avoid: isolation is required between the steps
+
+algo lora
+level: Machine learning
+status: card
+name: LoRA low-rank adaptation
+concept: NEURAL_NET_ALGO
+words: lora, low rank adaptation, adaptador de baixo posto, fine tuning, ajuste fino, adapter
+time: O(r (d_in + d_out)) extra per layer
+space: O(r (d_in + d_out)) weights
+use: (card only, no reference code) adapt a large model with little memory
+avoid: the change needed is large (full training)
+
+algo convolution_layer
+level: Machine learning
+status: card
+name: Convolutional layer
+concept: NEURAL_NET_ALGO
+words: convolutional network, rede convolucional, cnn, conv2d, kernel, pooling, image classification, receptive field
+time: O(h w k^2 c_in c_out)
+space: O(k^2 c_in c_out)
+use: (card only, no reference code) images and signals with local patterns
+avoid: relations between distant positions (attention)
+
+algo gradient_boosting
+level: Machine learning
+status: card
+name: Gradient boosted trees
+concept: NEURAL_NET_ALGO
+words: gradient boosting, boosted trees, arvores com boosting, decision tree, arvore de decisao, tabular data, dados tabulares
+time: O(trees x n x features)
+space: O(trees x leaves)
+use: (card only, no reference code) tabular data, small to medium sets
+avoid: images, audio and text; extrapolation outside the training range
+
+algo kmeans
+level: Machine learning
+status: card
+name: K-means clustering
+concept: NEURAL_NET_ALGO
+words: k-means, kmeans, clustering, agrupamento, centroid, centroide, lloyd, vector quantization
+time: O(n k d) per iteration
+space: O(k d)
+use: (card only, no reference code) compact round clusters, codebooks
+avoid: clusters of odd shapes or unknown number (density clustering)
+
+algo hnsw
+level: Machine learning
+status: card
+name: HNSW nearest-neighbour graph
+concept: NEURAL_NET_ALGO
+words: hnsw, approximate nearest neighbor, vizinho aproximado, vector search, busca vetorial, embedding index, navigable small world
+time: about O(log n) per query in practice
+space: O(n x links)
+use: (card only, no reference code) approximate search over many embedding vectors
+avoid: small sets (exact scan); frequent deletions
+
+algo beam_search
+level: Machine learning
+status: card
+name: Beam search and sampling
+concept: NEURAL_NET_ALGO
+words: beam search, busca em feixe, top-p, nucleus sampling, temperature, decoding, decodificacao
+time: O(steps x beams x vocabulary)
+space: O(beams x length)
+use: (card only, no reference code) most likely sequence in translation or speech
+avoid: open-ended text, where sampling reads better

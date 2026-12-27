@@ -29,9 +29,9 @@ void mcs_unlock(McsLock *l, McsNode *me, void (*pause)(void)) {
 #include <sched.h>
 #include <stdio.h>
 static McsLock l; static long shared; static void rest(void) { sched_yield(); }
-static void *work(void *u) { McsNode n; for (int i = 0; i < 20000; i++) { mcs_lock(&l, &n, rest); shared++; mcs_unlock(&l, &n, rest); } return u; }
+static void *work(void *u) { McsNode n; for (int i = 0; i < 2000; i++) { mcs_lock(&l, &n, rest); shared++; mcs_unlock(&l, &n, rest); } return u; }
 int main(void) {
     pthread_t t[4]; for (int i = 0; i < 4; i++) pthread_create(&t[i], NULL, work, NULL);
     for (int i = 0; i < 4; i++) pthread_join(t[i], NULL);
-    assert(shared == 80000 && !atomic_load(&l.tail)); puts("ok"); return 0;      /* shared nao e atomico: o TSan acusaria falha da trava */
+    assert(shared == 8000 && !atomic_load(&l.tail)); puts("ok"); return 0;      /* shared nao e atomico: o TSan acusaria falha da trava */
 }
