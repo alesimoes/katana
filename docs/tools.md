@@ -735,6 +735,10 @@ With `offset`, `find` or `links` the content is exact, as before. An HTTP status
 the result carries no page text, the browser fallback is not tried and nothing is cached. `WebSearch` reading several
 pages in parallel does not see the status yet.
 
+**Page text, errors and reuse (2026-12-27).** `footer`, `aside`, dialogs and blocks whose class, id or role name a menu, sidebar, cookie notice, breadcrumb or similar are removed before the text is extracted (only when the block is mostly links or has little text, never one holding `main`, `article` or `h1`). Passages are chosen by the words of the prompt without accents, in Portuguese and English, rare words weighing more; `find` ignores accents and falls back to the longest word of the phrase. A redirect to another address is named (`[redirected to ...]`), an HTML `meta refresh` is followed once, binary files are refused with what to do instead, and network failures say which one (DNS, TLS, timeout, redirect loop, size) and the next action. An address that answered 401/403/404/410, failed DNS or TLS, or was binary is not requested again for 10 minutes. A page from the cache says how old it is.
+
+`WebSearch` with `images=true` searches reference pictures instead (see `docs/web-sources.md` 5c): link, author and license of each image, tab separated, for a credits file.
+
 **State line (2026-11-25, `docs/web-design.md` phase 1).** Every `WebFetch` result starts with one line,
 `[web: ok|partial|shell|empty|blocked|login|error, via <route>, <n> of <m> bytes of text, quality <q>]`: `n` is what this
 result carries, `m` the whole page text, `q` a 0-100 score from the verifier. `partial` is a good page of which only a
