@@ -5,6 +5,19 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-27, API and agent sessions; distribution checks; compiled, no real model run)
+
+- `/v1/chat/completions`: the whole conversation (tools, history, results) goes through the model's template
+  (`dl_render`), replacing the hand-written `# Tools` block and turn builders. On Qwen4 a tool result is now its own
+  `<|im_start|>tool` turn without `<tool_response>` tags. Streamed tool calls send the name as soon as written and the
+  arguments when the call closes. The agent itself still writes `<tool_response>` inside its tool turn on Qwen4.
+- `katana serve --agent`: any number of saved sessions, one live; switching uses `/new`, `/cd`, `/resume`, `/session`
+  in the same process. New `GET .../events`, `?purge=1`, SSE keepalive.
+- Fixed: after `agent_regrow` the agent could reopen the `--sessao` file of the command line instead of the current one;
+  `katana update` now honours `TMPDIR`.
+- Checks: `tools/servertest/oa_unit.c` (also renders real GGUF templates from metadata), `test_server.py --all` (Qwen4
+  shape, session switching and restart), `tools/tooltest/distrib.sh` (new), `tools/tooltest/launch.sh`.
+
 ## Update (2026-12-20, hot experts submitted before the routing result: implemented, compiled, not run)
 
 Branch `speed/presubmit-hot` on top of `12a5ede` (not merged). Design, risks, identity argument and measurement plan:

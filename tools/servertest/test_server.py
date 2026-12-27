@@ -9,6 +9,9 @@ Um servidor ja de pe (testes basicos: texto, stop, stream, JSON, fila):
 Tudo (sobe e derruba os servidores sozinho: basicos, ferramentas em cada formato, raciocinio do Gemma 4, agente):
   python3 tools/servertest/test_server.py --all ./katana
 
+O formato qwen4 (turno <|im_start|>tool por resultado, o do modelo de referencia) usa o modelo minusculo com o arch
+qwen35moe, o pre-tokenizador qwen4 e o template de mesma forma.
+
 Um modelo aleatorio nao chama ferramentas: os testes de ferramentas usam KATANA_TEST_RAW_OUTPUT (o texto cru que o
 "modelo" escreve; o prompt e montado igual). O agente pela rede usa o professor de mentira (tools/traintest/mock_teacher_prog.py).
 """
@@ -98,6 +101,7 @@ RAW = {   # texto cru do "modelo" em cada formato: texto antes, uma chamada com 
     "chatml-xml": "I'll check.\n\n<tool_call>\n<function=get_weather>\n<parameter=city>\nRio\n</parameter>\n<parameter=days>\n3\n</parameter>\n</function>\n</tool_call>",
     "chatml": "I'll check.\n\n<tool_call>\n{\"name\": \"get_weather\", \"arguments\": {\"city\": \"Rio\", \"days\": \"3\"}}\n</tool_call>",
     "gemma4": "<|channel>thought\nneed the weather<channel|>I'll check.<|tool_call>call:get_weather{city:<|\"|>Rio<|\"|>,days:3}<tool_call|>",
+    "qwen4": "need the weather</think>I'll check.<tool_call>\n<function=get_weather>\n<parameter=city>\nRio\n</parameter>\n<parameter=days>\n3\n</parameter>\n</function>\n</tool_call>",
     "glm": "need the weather</think>I'll check.\n<tool_call>get_weather<arg_key>city</arg_key><arg_value>Rio</arg_value><arg_key>days</arg_key><arg_value>3</arg_value></tool_call>",
 }
 
@@ -109,7 +113,7 @@ def tools_fmt(B, fmt):
         good = (ch["finish_reason"] == "tool_calls" and msg["content"] == "I'll check." and len(tc) == 1 and tc[0]["type"] == "function"
                 and tc[0]["id"].startswith("call_") and tc[0]["function"]["name"] == "get_weather"
                 and json.loads(tc[0]["function"]["arguments"]) == {"city": "Rio", "days": 3})
-        if fmt in ("gemma4", "glm"): good = good and msg.get("reasoning_content") == "need the weather"
+        if fmt in ("qwen4", "gemma4", "glm"): good = good and msg.get("reasoning_content") == "need the weather"
     except Exception as e: good = False; b += " (%r)" % e
     check(st == 200 and good, "%s non-stream tool call: %s %s" % (fmt, st, b[:600]))
     # streaming: content deltas, then tool_calls deltas (index, id, name, argument fragments), finish tool_calls
@@ -129,7 +133,7 @@ def tools_fmt(B, fmt):
             if c.get("finish_reason"): finish = c["finish_reason"]
     good = (ev[-1][1] == "[DONE]" and finish == "tool_calls" and content.strip() == "I'll check." and not leaked and list(calls) == [0]
             and calls[0]["id"] and calls[0]["name"] == "get_weather" and json.loads(calls[0]["args"]) == {"city": "Rio", "days": 3})
-    if fmt in ("gemma4", "glm"): good = good and reason == "need the weather"
+    if fmt in ("qwen4", "gemma4", "glm"): good = good and reason == "need the weather"
     check(good, "%s stream tool call: content=%r reason=%r calls=%r finish=%r" % (fmt, content, reason, calls, finish))
     # tool_choice required and a named function are accepted; none: no tool_calls come back
     for tc_ in ("required", {"type": "function", "function": {"name": "get_weather"}}):
@@ -152,13 +156,39 @@ def tools_fmt(B, fmt):
         t = "".join(c["delta"].get("content") or "" for e, d in ev if d != "[DONE]" for c in d["choices"])
         check(r == "need the weather" and t.startswith("I'll check."), "gemma4 stream reasoning split: %r %r" % (r, t))
 
-def start(cmd, env, port):
-    p = subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, stderr=subprocess.PIPE)
+def many_calls(B):
+    """duas chamadas no streaming: cada uma sai com nome e argumentos, na ordem, antes do finish_reason"""
+    ev = sse(B, "/v1/chat/completions", {"messages": HIST, "tools": [TOOL], "temperature": 0, "max_tokens": 200, "stream": True})
+    seq = []
+    for e, d in ev:
+        if d == "[DONE]": continue
+        for c in d["choices"]:
+            for t in c["delta"].get("tool_calls", []):
+                f = t["function"]
+                seq.append((t["index"], "name" if f.get("name") else "args", f.get("name") or json.loads(f["arguments"])))
+    check(seq == [(0, "name", "get_weather"), (0, "args", {"city": "Rio"}), (1, "name", "get_weather"), (1, "args", {"city": "Lima", "days": 2})],
+          "two streamed calls: %r" % seq)
+    st, b = post(B, "/v1/chat/completions", {"messages": HIST, "tools": [TOOL], "temperature": 0, "max_tokens": 200, "parallel_tool_calls": False, "stream": True})
+    check(st == 200 and '"index":1' not in b, "parallel_tool_calls false (stream): %s" % b[-400:])
+
+TWO = ("need it</think><tool_call>\n<function=get_weather>\n<parameter=city>\nRio\n</parameter>\n</function>\n</tool_call>"
+       "<tool_call>\n<function=get_weather>\n<parameter=city>\nLima\n</parameter>\n<parameter=days>\n2\n</parameter>\n</function>\n</tool_call>")
+
+def native_prompt(log):
+    """o historico com ferramentas vai como o template do qwen4 escreve"""
+    t = open(log, errors="replace").read()
+    check("<|im_start|>tool\n[resultado da ferramenta get_weather" in t and "<tool_response>" not in t
+          and "<|im_start|>assistant\n<think></think><tool_call>\n<function=get_weather>\n<parameter=city>\nRio\n" in t,
+          "qwen4 native history: %s" % t[-1500:])
+
+def start(cmd, env, port, log=None):
+    err = open(log, "ab") if log else subprocess.PIPE
+    p = subprocess.Popen(cmd, env=env, stdout=subprocess.DEVNULL, stderr=err)
     for _ in range(600):
         try: socket.create_connection(("127.0.0.1", port), timeout=1).close(); return p
         except OSError: time.sleep(0.1)
         if p.poll() is not None: break
-    raise SystemExit("server did not start: %s" % p.stderr.read().decode()[-2000:])
+    raise SystemExit("server did not start: %s" % (open(log, errors="replace").read() if log else p.stderr.read().decode())[-2000:])
 
 def stop(p):
     p.terminate()
@@ -168,15 +198,16 @@ def stop(p):
 def agent(K, D, port):
     root = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
     model = os.path.join(D, "agent.gguf")
-    subprocess.check_call([sys.executable, os.path.join(root, "tools/tinymodel/make_tiny_gguf.py"), model, "--template", "chatml-xml"], stdout=subprocess.DEVNULL)
+    subprocess.check_call([sys.executable, os.path.join(root, "tools/tinymodel/make_tiny_gguf.py"), model, "--arch", "qwen35moe", "--pre", "qwen4", "--template", "qwen4"], stdout=subprocess.DEVNULL)
     home = os.path.join(D, "home"); work = os.path.join(D, "work"); os.makedirs(home, exist_ok=True); os.makedirs(work, exist_ok=True)
     env = {k: v for k, v in os.environ.items() if not k.startswith("KATANA_") and not k.endswith("_API_KEY")}   # professor so pelo programa de mentira
-    env.update(HOME=home, KATANA_CPU="1", KATANA_TEACHER="1", 
+    env.update(HOME=home, KATANA_CPU="1", KATANA_TEACHER="1", MOCK_TOOLS="2", MOCK_TEACHER_LOG=os.path.join(D, "teacher.log"),
                KATANA_TEACHER_CMD="python3 " + os.path.join(root, "tools/traintest/mock_teacher_prog.py"))
     # fora do loopback sem chave: recusa subir
     r = subprocess.run([K, "serve", model, str(port), "--agent"], env=dict(env, KATANA_HOST="0.0.0.0"), capture_output=True, timeout=30)
     check(r.returncode != 0 and b"KATANA_API_KEY" in r.stderr, "agent mode on the network without a key must refuse: %r" % r.stderr[-300:])
-    p = start([K, "serve", model, str(port), "--agent"], env, port)
+    slog = os.path.join(D, "agent-server.log")
+    p = start([K, "serve", model, str(port), "--agent"], env, port, slog)
     B = "http://127.0.0.1:%d" % port
     try:
         st, b = post(B, "/v1/chat/completions", {"messages": [{"role": "user", "content": "x"}]})
@@ -184,8 +215,8 @@ def agent(K, D, port):
         st, b = post(B, "/v1/agent/sessions", {"cwd": work, "session_id": "t1"}, timeout=600)
         s = json.loads(b) if st == 200 else {}
         check(st == 200 and s.get("id") == "t1" and s.get("state") == "ready" and s.get("cwd") == os.path.realpath(work), "create: %s %s" % (st, b[:300]))
-        st, b = post(B, "/v1/agent/sessions", {"cwd": work})
-        check(st == 409, "second session must be 409: %s" % st)
+        st, b = post(B, "/v1/agent/sessions", {"session_id": "t1"})
+        check(st == 200 and json.loads(b)["state"] == "ready", "attach to the live session: %s %s" % (st, b[:300]))
         st, b = post(B, "/v1/agent/sessions/t1/interrupt", None)
         check(st == 409, "interrupt while idle: %s" % st)
         st, b = post(B, "/v1/agent/sessions/t1/answer", {"answer": "x"})
@@ -207,10 +238,60 @@ def agent(K, D, port):
         check(st == 200 and json.loads(b)["state"] == "ready" and json.loads(b)["session_file"].endswith("t1.ksess"), "state: %s %s" % (st, b[:300]))
         st, b = post(B, "/v1/agent/sessions/zz", None, method="GET")
         check(st == 404, "unknown session: %s" % st)
+        def seen():    # tamanhos da conversa que o professor de mentira recebeu, na ordem: mostra de que sessao e o historico
+            return [x["messages"] for x in (json.loads(l) for l in open(env["MOCK_TEACHER_LOG"])) if x.get("ok")]
+        t1_first = max(seen())
+        def events(sid, after=0):
+            st, b = post(B, "/v1/agent/sessions/%s/events?after=%d" % (sid, after), None, method="GET")
+            return json.loads(b) if st == 200 else {"data": [], "last_seq": -1, "status": st}
+        def listing():
+            st, b = post(B, "/v1/agent/sessions", None, method="GET")
+            return {x["id"]: x["state"] for x in json.loads(b)["data"]}
+        # o registro da sessao, para quem chega depois
+        ev1 = events("t1")
+        kinds = [x["event"] for x in ev1["data"]]
+        check(kinds[:1] == ["user"] and kinds[-1:] == ["done"] and "tool_call" in kinds and "text" in kinds
+              and [x["seq"] for x in ev1["data"]] == list(range(1, len(kinds) + 1)) and ev1["last_seq"] == len(kinds), "event log: %s" % kinds)
+        check(events("t1", ev1["last_seq"])["data"] == [], "events after the last one")
+        # outra sessao: a viva troca no mesmo processo e a primeira fica gravada
+        work2 = os.path.join(D, "work2"); os.makedirs(work2, exist_ok=True)
+        st, b = post(B, "/v1/agent/sessions", {"cwd": work2, "session_id": "t2"}, timeout=600)
+        check(st == 200 and json.loads(b)["state"] == "ready" and json.loads(b)["cwd"] == os.path.realpath(work2), "second session: %s %s" % (st, b[:300]))
+        ev = sse(B, "/v1/agent/sessions/t2/messages", {"content": "grave e confira outra.txt"}, timeout=600)
+        check(ev and ev[-1][0] == "done", "message in the second session: %s" % [e for e, d in ev])
+        check(listing() == {"t2": "ready", "t1": "saved"}, "list: %s" % listing())
+        check(min(seen()[-4:]) < t1_first and seen().count(1) == 2, "the second session starts with an empty history: %s" % seen())
+        n_before = len(seen())
+        # mensagem para a gravada: volta a ela sozinho
+        ev = sse(B, "/v1/agent/sessions/t1/messages", {"content": "e agora confira de novo"}, timeout=600)
+        check(ev and ev[-1][0] == "done", "switch back by message: %s" % [e for e, d in ev])
+        st, b = post(B, "/v1/agent/sessions/t1", None, method="GET")
+        s1 = json.loads(b)
+        check(s1["state"] == "ready" and s1["resumed"] and s1["cwd"] == os.path.realpath(work), "resumed: %s" % b[:300])
+        check(listing() == {"t1": "ready", "t2": "saved"}, "list after switching back: %s" % listing())
+        check(seen()[n_before] > t1_first, "the first session comes back with its history: %s" % seen())
+        n_before = len(seen())
+        ksess = s1["session_file"]
+        check(os.path.getsize(ksess) > 0, "session file")
+        n1 = events("t1")["last_seq"]
+        check(n1 > ev1["last_seq"], "events kept across the switch: %s" % n1)
+        # reinicio do servidor: as sessoes continuam
+        stop(p); time.sleep(1.0)
+        p = start([K, "serve", model, str(port), "--agent"], env, port, slog)
+        check(listing() == {"t1": "saved", "t2": "saved"}, "list after restart: %s" % listing())
+        check(events("t1")["last_seq"] == n1, "events after restart")
+        st, b = post(B, "/v1/agent/sessions/t1/interrupt", None)
+        check(st == 409, "interrupt on a saved session: %s" % st)
+        ev = sse(B, "/v1/agent/sessions/t1/messages", {"content": "continue de onde parou"}, timeout=600)
+        check(ev and ev[-1][0] == "done", "message after restart: %s" % [e for e, d in ev])
+        check(seen()[n_before] > t1_first, "history after restart: %s" % seen())
+        st, b = post(B, "/v1/agent/sessions/t1", None, method="GET")
+        check(json.loads(b)["resumed"] and events("t1")["last_seq"] > n1, "resumed after restart: %s" % b[:300])
         st, b = post(B, "/v1/agent/sessions/t1", None, method="DELETE")
         check(st == 200, "delete: %s %s" % (st, b))
-        st, b = post(B, "/v1/agent/sessions", None, method="GET")
-        check(st == 200 and json.loads(b)["data"] == [], "list after delete: %s" % b)
+        check(listing() == {"t1": "saved", "t2": "saved"}, "delete keeps the files: %s" % listing())
+        for sid in ("t1", "t2"): post(B, "/v1/agent/sessions/%s?purge=1" % sid, None, method="DELETE")
+        check(listing() == {} and not os.path.exists(ksess), "purge: %s" % listing())
     finally:
         stop(p)
 
@@ -228,15 +309,24 @@ def run_all(K):
         try: basic("http://127.0.0.1:%d" % port, None)
         finally: stop(p)
         print("basic: ok=%d fail=%d" % (ok, bad))
-        for fmt in ("chatml-xml", "chatml", "gemma4", "glm"):
+        for fmt in ("qwen4", "chatml-xml", "chatml", "gemma4", "glm"):
             port += 1
             mp = os.path.join(D, fmt + ".gguf")
-            subprocess.check_call([sys.executable, os.path.join(root, "tools/tinymodel/make_tiny_gguf.py"), mp, "--template", fmt], stdout=subprocess.DEVNULL)
+            extra = ["--arch", "qwen35moe", "--pre", "qwen4"] if fmt == "qwen4" else []
+            subprocess.check_call([sys.executable, os.path.join(root, "tools/tinymodel/make_tiny_gguf.py"), mp, "--template", fmt] + extra, stdout=subprocess.DEVNULL)
             e = dict(env, KATANA_TEST_RAW_OUTPUT=RAW[fmt])
             if fmt == "gemma4": e["KATANA_THINK"] = "1"
-            p = start([K, "serve", mp, str(port)], e, port)
+            log = None
+            if fmt == "qwen4": e["KATANA_TEST_PROMPT_LOG"] = "1"; log = os.path.join(D, "qwen4-server.log")
+            p = start([K, "serve", mp, str(port)], e, port, log)
             try: tools_fmt("http://127.0.0.1:%d" % port, fmt)
             finally: stop(p)
+            if log:
+                native_prompt(log)
+                port += 1
+                p = start([K, "serve", mp, str(port)], dict(e, KATANA_TEST_RAW_OUTPUT=TWO), port, log)
+                try: many_calls("http://127.0.0.1:%d" % port)
+                finally: stop(p)
             print("tools %s: ok=%d fail=%d" % (fmt, ok, bad))
         agent(K, D, port + 1)
         print("agent: ok=%d fail=%d" % (ok, bad))
