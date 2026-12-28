@@ -53,3 +53,4 @@ static void fv_variations(StB *b, const FvCar *c) {
     for (int i = 0; i < 8; i++) sb_f(b, "            <Item value=\"%s\" />\n", i < c->livery ? "true" : "false");
     sb_s(b, "          </liveries>\n        </Item>\n      </colors>\n      <kits>\n        <Item>0_default_modkit</Item>\n      </kits>\n      <windowsWithExposedEdges />\n      <plateProbabilities>\n        <Probabilities>\n          <Item>\n            <Name>Standard White</Name>\n            <Value value=\"100\" />\n          </Item>\n        </Probabilities>\n      </plateProbabilities>\n      <lightSettings value=\"1\" />\n      <sirenSettings value=\"0\" />\n    </Item>\n  </variationData>\n</CVehicleModelInfoVariation>\n");
 }
+static int fv_put(const char *dir, const char *f, StB *b, FvSay *s) { const int ok = stu_save(stu_path(dir, f), b->p, b->n); free(b->p); memset(b, 0, sizeof *b); if (!ok) fv_say(s, 2, "%s/%s cannot be written", dir, f); return ok; }

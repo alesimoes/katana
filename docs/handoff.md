@@ -234,7 +234,7 @@ decision), is in `docs/auth.md`. Checked with tiny models: `python3 tools/server
 `plugins/blender/bl_truck.py` (kit in `bl_vehicle.py`, flames in `bl_flames.py`, pictures in `bl_studio.py`) models an angular electric pickup with the bones of the game, five levels and collision.
 `katana studio fivem make` / `StudioFivem` (module `studio_fivem`, `src/studio/fivem/`) turns a `.glb` into the finished resource, vehicle or prop: `.yft`, `_hi.yft`, `.ydr`, `.ytd`, collision, manifest,
 metas. All in C, no external program. It reads back what it wrote; `check` opens game files, `open` turns them into `.glb`. Nothing was loaded in the game: there is no GTA V here (`docs/studio/fivem.md`
-lists what only the game can confirm). Next: load a vehicle and a prop on a server, fix what the game shows, then clothes and ped.
+lists what only the game can confirm). `--kind interior` does the same with a building of `StudioWorld`: rooms, portals, doors, collision, lights (`docs/studio/fivem-interior.md`). Next: load a vehicle and a prop on a server, fix what the game shows, then clothes and ped.
 
 ## Update (2026-12-27, game studio: finished assets from one request)
 

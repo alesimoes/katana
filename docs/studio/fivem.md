@@ -1,14 +1,14 @@
 # Studio: a model becomes a FiveM resource
 
-**State on 2026-12-28: `katana studio fivem make` writes the whole resource for vehicles and props, game files included, in C and with no external program
+**State on 2026-12-28: `katana studio fivem make` writes the whole resource for vehicles, props and interiors ([fivem-interior.md](fivem-interior.md)), game files included, in C and with no external program
 (`src/studio/fivem/`, module `studio_fivem`). No file made here has been loaded in the game: there is no GTA V on this machine. No language model has used the tool.
 The layout was compared field by field with one public vehicle made by others (two `.yft`, one `.ytd`), read locally and not kept here.**
 
 ```
 StudioFivem(file="truck.glb", name="wedge", out="resources/wedge")
-katana studio fivem make <model.glb> -o <folder> --name N [--kind vehicle|prop] [--label "..."] [--mass kg] [--class VC_OFF_ROAD] [--audio raiden] [--petrol] [--color N] [--liveries N]
+katana studio fivem make <model.glb> -o <folder> --name N [--kind vehicle|prop|interior] [--at x,y,z,heading] [--label "..."] [--mass kg] [--class VC_OFF_ROAD] [--audio raiden] [--petrol] [--color N] [--liveries N]
 katana studio fivem check <model.glb | resource folder | .yft .ydr .ytd .ybn>
-katana studio fivem open <.yft | .ydr> -o <file.glb>
+katana studio fivem open <.yft | .ydr | interior folder> -o <file.glb>
 ```
 
 ## What goes in
@@ -43,6 +43,7 @@ Without them the shader comes from the name and the kind of the material. A mate
 | `src.c`, `shade.c` | geometry, bones and materials of the `.glb`; table of shaders and their parameters |
 | `drw.c`, `bnd.c`, `frag.c` | drawable and skeleton; collision; the whole `.yft` and `.ydr` |
 | `read.c` | reader and checker, and the way back to `.glb` |
+| `map.c`, `mlo.c` | `.ytyp`, `.ymap` and `.ymf`, written and read; a building cut into rooms, portals, doors and collision |
 | `check.c`, `meta.c`, `cmd.c`, `tool.c` | model limits; texts; command; tool |
 
 The layout of the files was learned from public documentation and open projects; the code is our own and nothing of the game is in the repository.
@@ -72,4 +73,4 @@ The layout of the files was learned from public documentation and open projects;
 ## Other kinds
 
 `--kind clothes` and `ped` answer `not available`. Missing: fitting to the skeleton and body of the game's person (names of bones, weights, slot such as `jbib` or `task`), the `.ydd` writer (a
-dictionary of the drawables that already exist here), the `.ymt` of the component and, for a ped, `peds.meta`. Loose `.ybn` files are read, not written.
+dictionary of the drawables that already exist here), the `.ymt` of the component and, for a ped, `peds.meta`. Loose `.ybn` files are read; one is written only for an interior.
