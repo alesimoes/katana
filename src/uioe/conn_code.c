@@ -78,9 +78,6 @@ static int cc_match(const char *arg2, const char *name, const char *sig) {
 /* ---- code.search ---- */
 static int cc_search(UioeCtx *cx, const UioeCall *q, UioeResult *r) {
     snprintf(r->source, sizeof r->source, "code.search");
-#ifdef _WIN32
-    (void)cx; (void)q; r->status = UR_UNAVAILABLE; snprintf(r->note, sizeof r->note, "the code search is not built on this platform"); return r->status;
-#else
     if (!cx->has_store) { r->status = UR_UNAVAILABLE; snprintf(r->note, sizeof r->note, "no index store for this folder"); return r->status; }
     if (!cx->refresh && cx->idx_mode == 1) { r->status = UR_UNAVAILABLE; snprintf(r->note, sizeof r->note, "the index is partial and --no-refresh is set: the search would have to finish building it (coder_lookup updates the index)"); return r->status; }
     CoderHits *ch = (CoderHits *)calloc(1, sizeof *ch); if (!ch) { r->status = UR_ERROR; return r->status; }
@@ -108,7 +105,6 @@ static int cc_search(UioeCtx *cx, const UioeCall *q, UioeResult *r) {
     snprintf(r->limits, sizeof r->limits, "search over %u indexed files; at most %d files returned; ranked by words, so a file that does not use the request's words is not found", ch->files, CODER_HITS_MAX);
     snprintf(r->notfound, sizeof r->notfound, "%.299s", ch->notfound[0] ? ch->notfound : "no file matches the terms");
     free(ch); return r->status;
-#endif
 }
 
 /* ---- code.def ---- */

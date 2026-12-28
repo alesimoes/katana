@@ -1,7 +1,6 @@
 /* ---------- dicas para erros de compilacao e de ligacao (C e Rust) ----------
  * Chamada por cmd_hint (diagnose.c) quando um comando falhou. Olha so o PRIMEIRO erro reconhecido na saida: os seguintes costumam ser
  * consequencia. As mensagens dos compiladores que as dicas conhecem: gcc, clang, ld, lld, o ligador da Apple, rustc e cargo, em ingles. */
-#ifndef _WIN32
 /* o nome citado depois de p, entre as aspas que os compiladores usam: ' ` " ou as tipograficas do gcc em UTF-8 */
 static void dcc_name(const char *p, char *w, size_t cap) {
     w[0] = 0;
@@ -222,4 +221,3 @@ static int cc_hint(int rc, const char *body, const char *cmd, char *out, size_t 
     return 0;
 }
 #undef DCC
-#endif

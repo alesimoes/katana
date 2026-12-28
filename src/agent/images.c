@@ -23,7 +23,7 @@ static ImgRec *img_last(void) {
 }
 static void img_abs(const char *p, char *o, size_t cap) {
     char cwd[1024];
-    if (p[0] == '/' || !getcwd(cwd, sizeof cwd)) snprintf(o, cap, "%s", p);
+    if (fs_is_abs(p) || !getcwd(cwd, sizeof cwd)) snprintf(o, cap, "%s", p);
     else { while (p[0] == '.' && p[1] == '/') p += 2; snprintf(o, cap, "%s/%s", cwd, p); }
 }
 static ImgRec *img_by_path(const char *path) {

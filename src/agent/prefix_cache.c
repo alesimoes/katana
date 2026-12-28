@@ -137,7 +137,7 @@ static int pfx_path(char *out, size_t cap, uint64_t key, int mk) {
     snprintf(hd1, sizeof hd1, "%s/.katana", home);
     snprintf(hd2, sizeof hd2, "%s/.katana/cache", home);
     char mr[1100];
-    if (getcwd(cw, sizeof cw) && strcmp(cw, home) != 0 && strcmp(cw, "/") != 0 && index_marker_root(cw, mr, sizeof mr)) {      /* so dentro de uma raiz com init (roots.c) */
+    if (getcwd(cw, sizeof cw) && strcmp(cw, home) != 0 && !fs_is_root(cw) && index_marker_root(cw, mr, sizeof mr)) {      /* so dentro de uma raiz com init (roots.c) */
         snprintf(d1, sizeof d1, "%s/.katana", mr);
         snprintf(d2, sizeof d2, "%s/.katana/cache", mr);
         if (mk) {

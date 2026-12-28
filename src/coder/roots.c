@@ -19,7 +19,6 @@
  *   - o marcador fica fora do git (.katana/coder/.gitignore com ROOT): quem clona nao ganha indice sem rodar init.
  *   - init na home ou em / e recusado sem --force; consultas na home e em / continuam sem criar indice (ja era a regra das ferramentas).
  *   - "mover o projeto" so e tratado para raizes com init (o store viaja com a pasta); a deteccao por (dispositivo, inode) das raizes da home e fase 8. */
-#ifndef _WIN32
 typedef struct { char root[4096]; char prefix[2048]; char store[4400]; int kind; int init; int registered; } IndexLoc;
 enum { IL_LOCAL = 0, IL_ANCESTOR = 1, IL_HOME = 2 };
 
@@ -52,7 +51,7 @@ static void rt_real(const char *path, char *out, size_t cap) {      /* caminho r
     snprintf(out, cap, "%s", t);
 }
 static int rt_parent(char *p) {                                     /* sobe um nivel; 0 se ja e a raiz do disco */
-    if (!strcmp(p, "/")) return 0;
+    if (fs_is_root(p)) return 0;
     char *sl = strrchr(p, '/'); if (!sl) return 0;
     if (sl == p) p[1] = 0; else *sl = 0;
     return 1;
@@ -183,16 +182,3 @@ static int index_remove_root(const char *dir) {
     char cd[4500]; snprintf(cd, sizeof cd, "%s/.katana/coder", dir); rmdir(cd); snprintf(cd, sizeof cd, "%s/.katana", dir); rmdir(cd);
     return had;
 }
-#else
-typedef struct { char root[4096]; char prefix[2048]; char store[4400]; int kind; int init; int registered; } IndexLoc;
-enum { IL_LOCAL = 0, IL_ANCESTOR = 1, IL_HOME = 2 };
-static int rt_skip_subdir(const char *dir) { (void)dir; return 0; }
-static int index_marker_root(const char *path, char *root, size_t cap) { (void)path; (void)root; (void)cap; return 0; }
-static void index_resolve(const char *path, int mk, IndexLoc *L) { (void)mk; memset(L, 0, sizeof *L); snprintf(L->root, sizeof L->root, "%s", path); L->kind = IL_LOCAL; L->init = 1; snprintf(L->store, sizeof L->store, "%s/.katana/coder/store", path); }
-static int index_retire_below(const char *root) { (void)root; return 0; }
-static int index_init_root(const char *dir, int *info, char *err, size_t ecap) { (void)dir; if (info) *info = 0; (void)err; (void)ecap; return 0; }
-static int index_remove_root(const char *dir) { (void)dir; return 0; }
-static int rt_has_marker(const char *dir) { (void)dir; return 0; }
-static void rt_home_store(const char *root, char *out, size_t cap) { snprintf(out, cap, "%s/.katana/coder/store", root); }
-static void rt_real(const char *path, char *out, size_t cap) { if (!_fullpath(out, path, cap)) snprintf(out, cap, "%s", path); }
-#endif

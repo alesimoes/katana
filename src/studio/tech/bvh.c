@@ -3,6 +3,13 @@ typedef float TqF4 __attribute__((vector_size(16)));
 typedef int32_t TqI4 __attribute__((vector_size(16)));
 typedef struct { TqF4 lo[3], hi[3]; int32_t c[4]; } TqNode;      /* c: >= 0 no; -1 vazio; senao folha ~(inicio << 3 | n) */
 typedef struct { const TqMesh *m; TqNode *nd; int n, cap; int *id; TqV (*tr)[3]; } TqBvh;      /* tr: canto e duas arestas, na ordem das folhas */
+#ifdef _WIN32                          /* a CRT nao tem aligned_alloc, e o que ela alinha so sai com _aligned_free */
+#define tq_node_alloc(n) _aligned_malloc((n), 32)
+#define tq_node_free(p) _aligned_free(p)
+#else
+#define tq_node_alloc(n) aligned_alloc(32, (n))
+#define tq_node_free(p) free(p)
+#endif
 typedef struct { TqV o, d; float t0, t1; } TqRay;
 typedef struct { float t, u, v; int id; } TqHit;
 typedef struct { TqBvh *b; TqV *lo, *hi, *ce; } TqBuild;
@@ -23,7 +30,7 @@ static int tq_split(const TqBuild *B, int s, int e) {
     return i <= s || i >= e ? (s + e) / 2 : i;
 }
 static int tq_build(TqBuild *B, int s, int e) {
-    TqBvh *b = B->b; if (b->n == b->cap) { b->cap = b->cap * 2 + 64; TqNode *q = aligned_alloc(32, (size_t)b->cap * sizeof(TqNode)); if (!q) die("studio: out of memory"); if (b->nd) memcpy(q, b->nd, (size_t)b->n * sizeof(TqNode)); free(b->nd); b->nd = q; }
+    TqBvh *b = B->b; if (b->n == b->cap) { b->cap = b->cap * 2 + 64; TqNode *q = tq_node_alloc((size_t)b->cap * sizeof(TqNode)); if (!q) die("studio: out of memory"); if (b->nd) memcpy(q, b->nd, (size_t)b->n * sizeof(TqNode)); tq_node_free(b->nd); b->nd = q; }
     const int me = b->n++; int rs[4] = {s}, re[4] = {e}, n = 1; TqV lo[4], hi[4]; tq_bounds(B, s, e, &lo[0], &hi[0]);
     while (n < 4) { int k = -1; float w = 0; for (int i = 0; i < n; i++) if (re[i] - rs[i] > TQ_LEAF && (tq_area(lo[i], hi[i]) + 1e-20f) * (re[i] - rs[i]) > w) { w = (tq_area(lo[i], hi[i]) + 1e-20f) * (re[i] - rs[i]); k = i; } if (k < 0) break; const int m = tq_split(B, rs[k], re[k]); rs[n] = m; re[n] = re[k]; re[k] = m; tq_bounds(B, rs[k], re[k], &lo[k], &hi[k]); tq_bounds(B, rs[n], re[n], &lo[n], &hi[n]); n++; }
     int c[4]; for (int i = 0; i < 4; i++) c[i] = i >= n ? -1 : re[i] - rs[i] <= TQ_LEAF ? ~(rs[i] << 3 | (re[i] - rs[i])) : tq_build(B, rs[i], re[i]);
@@ -37,7 +44,7 @@ static void tq_bvh_make(TqBvh *b, const TqMesh *m) {
     if (n) tq_build(&B, 0, m->nt);
     tq_bvh_tris(b); free(B.lo); free(B.hi); free(B.ce);
 }
-static void tq_bvh_free(TqBvh *b) { free(b->nd); free(b->id); free(b->tr); memset(b, 0, sizeof *b); }
+static void tq_bvh_free(TqBvh *b) { tq_node_free(b->nd); free(b->id); free(b->tr); memset(b, 0, sizeof *b); }
 /* os pontos da malha mudaram de lugar, os triangulos sao os mesmos: refaz so as caixas */
 static void tq_bvh_refit(TqBvh *b) {
     tq_bvh_tris(b);

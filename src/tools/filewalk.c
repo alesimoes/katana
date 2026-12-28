@@ -91,7 +91,6 @@ static int ct_cmp_mt(const void *a, const void *b) {
 }
 static int ct_cmp_path(const void *a, const void *b) { return strcmp(((const CtFile *)a)->path, ((const CtFile *)b)->path); }
 
-#ifndef _WIN32
 #define CT_SCAN_MAX 1000000     /* entradas visitadas, no maximo, numa busca */
 #define CT_KEEP_MAX 200000      /* arquivos guardados, no maximo */
 /* anda pela pasta base (absoluta). keep(ctx, rel, name) decide se o arquivo entra; skip_noise=1 pula tambem node_modules etc.
@@ -119,4 +118,3 @@ static int ct_dir_arg(const char *path, int want_dir_only, char *res, size_t rca
     return 1;
 }
 
-#endif

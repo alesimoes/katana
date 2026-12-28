@@ -44,7 +44,6 @@ static void uioe_mask_line(char *s) {
         if (l >= 16) { memcpy(p, "[masked]", 8); memmove(p + 8, p + pl + l, strlen(p + pl + l) + 1); }
     }
 }
-#ifndef _WIN32
 static int uf_text_ext(const char *name) {
     const char *dot = strrchr(name, '.'); if (!dot || !dot[1]) return 1;
     static const char *const bin[] = {"png", "jpg", "jpeg", "gif", "ico", "webp", "pdf", "zip", "gz", "tar", "xz", "bz2", "7z", "rar", "exe", "dll", "so", "dylib", "o", "a", "class", "jar", "gguf", "bin", "pyc", "woff", "woff2", "ttf", "otf", "mp3", "mp4", "wav", "ogg", "mov", "avi", "svg", "lock", "apk", "obj", "pdb", "ilk", "lib", "exp", "res", "db", "sqlite", NULL};
@@ -81,7 +80,7 @@ static char *uf_slurp(const char *full, size_t *n) {
     for (size_t i = 0; i < *n && i < 512; i++) if (!b[i]) { free(b); return NULL; }       /* binario */
     return b;
 }
-static int uf_root_is_home(const char *root) { char h[1100]; agent_home(h, sizeof h); return !strcmp(root, "/") || !strcmp(root, h); }
+static int uf_root_is_home(const char *root) { char h[1100]; agent_home(h, sizeof h); return fs_is_root(root) || !strcmp(root, h); }
 static int uf_limit_ms(const UioeCall *q, int dflt) { return q->deadline_ms > 0 && q->deadline_ms < dflt ? q->deadline_ms : dflt; }
 
 /* ---- file.grep ---- */
@@ -173,11 +172,3 @@ static int cf_docsel(UioeCtx *cx, const UioeCall *q, UioeResult *r) {
     snprintf(r->limits, sizeof r->limits, "only the documents KATANA.md or AGENTS.md point to");
     return r->status;
 }
-#else
-/* Windows: sem varredura de pastas nem busca em documentos ainda (a ferramenta Grep tambem nao existe la); o resultado diz isso e o pipeline cai na escada */
-static int cf_unavail(UioeResult *r, const char *id) { snprintf(r->source, sizeof r->source, "%s", id); r->status = UR_UNAVAILABLE; snprintf(r->note, sizeof r->note, "not available on this platform yet"); snprintf(r->limits, sizeof r->limits, "%s: not available on this platform", id); return r->status; }
-static int cf_grep(UioeCtx *cx, const UioeCall *q, UioeResult *r) { (void)cx; (void)q; return cf_unavail(r, "file.grep"); }
-static int cf_glob(UioeCtx *cx, const UioeCall *q, UioeResult *r) { (void)cx; (void)q; return cf_unavail(r, "file.glob"); }
-static int cf_place(UioeCtx *cx, const UioeCall *q, UioeResult *r) { (void)cx; (void)q; return cf_unavail(r, "place.resolve"); }
-static int cf_docsel(UioeCtx *cx, const UioeCall *q, UioeResult *r) { (void)cx; (void)q; return cf_unavail(r, "docs.select"); }
-#endif

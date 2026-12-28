@@ -30,7 +30,6 @@ static const char CT_FIND_REQ[] = "\"query\"";
 typedef struct { char path[512]; int exact, tier, literal, anchor, nev, line[CODER_EV_MAX]; char text[CODER_EV_MAX][150]; char channels[200]; } CoderHit;
 typedef struct { int n, total, concept, created; uint32_t files; double ms, index_ms; char notfound[600]; CoderHit r[CODER_HITS_MAX]; } CoderHits;
 
-#ifndef _WIN32
 static int coder_lookup(const char *root, const char *query, int concept, int limit, CoderHits *ho);   /* search.c */
 static void ign_scope_enter(const char *dir, int allow_add);            /* src/coder/maint.c: pasta consultada; `path` dentro de pasta ignorada vira inclusao restrita */
 static void ign_scope_leave(void);
@@ -1417,7 +1416,7 @@ static void ct_findtool(const char *js, const char *end, char *out, size_t cap) 
         /* raiz do indice: a pasta de trabalho; path dentro dela so filtra */
         const size_t cl = strlen(cwd);
         if (strcmp(res, cwd) == 0) { snprintf(root, sizeof root, "%s", cwd); pre[0] = 0; }
-        else if (strncmp(res, cwd, cl) == 0 && res[cl] == '/' && strcmp(cwd, "/") != 0) { snprintf(root, sizeof root, "%s", cwd); snprintf(pre, sizeof pre, "%s", res + cl + 1); }
+        else if (strncmp(res, cwd, cl) == 0 && res[cl] == '/' && !fs_is_root(cwd)) { snprintf(root, sizeof root, "%s", cwd); snprintf(pre, sizeof pre, "%s", res + cl + 1); }
         else if (S_ISDIR(st.st_mode)) { snprintf(root, sizeof root, "%s", res); pre[0] = 0; }
         else {                                  /* um arquivo fora da pasta de trabalho: indice da pasta dele */
             snprintf(root, sizeof root, "%s", res);
@@ -1530,8 +1529,3 @@ done:
     ign_scope_leave();
     free(q); free(path); free(mode);
 }
-#else
-static void ct_findtool(const char *js, const char *end, char *out, size_t cap) { (void)js; (void)end; snprintf(out, cap, "error: not available on Windows yet"); }
-static int fd_is_test(const char *rel) { (void)rel; return 0; }
-static int fd_qflags(const char *query) { (void)query; return 0; }
-#endif

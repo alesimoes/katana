@@ -89,7 +89,7 @@ static const char *ui_you_verb(const UioeWords *W) {
 static int cl_skill_score(const UioeAsk *a, const SkInfo *s);      /* conn_local.c */
 /* a raiz e a pasta pessoal ou o disco inteiro? la um "projeto" e tudo ao mesmo tempo: a busca custa segundos (centenas de milhares de arquivos) e nunca cabe no prazo */
 static int ui_is_home(const char *root) {
-    if (!root[0] || !strcmp(root, "/") || !strcmp(root, "/home")) return 1;
+    if (!root[0] || fs_is_root(root) || !strcmp(root, "/home")) return 1;
     char h[1100], rp[4200]; agent_home(h, sizeof h); if (!strcmp(h, root)) return 1;
     return realpath(h, rp) && !strcmp(rp, root);
 }

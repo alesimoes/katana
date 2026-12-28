@@ -6,9 +6,6 @@
  * Secao STS_TOMBS (versao 1): tabela de strings ordenada com os caminhos removidos.
  * Regra de vigencia: o segmento mais novo que cita um caminho (documento ou tombstone) decide; um documento novo substitui o antigo sem
  * precisar de tombstone. Subcomandos: katana coder index | status | verify | compact [pasta]. */
-#ifdef _WIN32
-#define lstat stat
-#endif
 #define SDF_SKIP_BINARY 1u      /* flags do documento: catalogado mas nao lido (binario) */
 #define SDF_SKIP_BIG 2u         /* maior que o limite configuravel */
 #define SDF_SKIP_UNREADABLE 4u
@@ -407,11 +404,7 @@ static void st_scan_walk(StoreScan *S, char *path, size_t plen, size_t rel0) {
                 StoreScanEnt *e = &S->e[S->n++];
                 e->plen = (uint32_t)(at + nl - rel0); e->path = (char *)malloc(e->plen + 1); memcpy(e->path, path + rel0, e->plen + 1);
                 e->size = (uint64_t)st.st_size;
-#ifdef _WIN32
-                e->mtime = (int64_t)st.st_mtime * 1000000000ll;
-#else
                 e->mtime = (int64_t)st.st_mtim.tv_sec * 1000000000ll + st.st_mtim.tv_nsec;
-#endif
             }
         }
         path[plen] = 0;
@@ -423,16 +416,11 @@ static int st_cmp_scan(const void *a, const void *b) { return strcmp(((const Sto
 
 /* le o arquivo inteiro para buf (capacidade >= size+1); devolve bytes lidos ou -1 */
 static int64_t st_slurp(const char *path, uint8_t *buf, size_t cap) {
-#ifndef _WIN32
     int fd = open(path, O_RDONLY);
     if (fd < 0) return -1;
     size_t got = 0;
     for (;;) { ssize_t r = read(fd, buf + got, cap - got); if (r < 0) { close(fd); return -1; } if (r == 0) break; got += (size_t)r; if (got == cap) break; }
     close(fd); return (int64_t)got;
-#else
-    FILE *f = fopen(path, "rb"); if (!f) return -1;
-    size_t got = fread(buf, 1, cap, f); fclose(f); return (int64_t)got;
-#endif
 }
 
 static int maint_store_prepare(const char *dir, char *err, size_t ecap);       /* maint.c */
