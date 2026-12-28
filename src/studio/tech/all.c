@@ -6,4 +6,5 @@
 #include "studio/tech/layer.c"      /* A: sombreamento em camadas e o catalogo de materiais */
 #include "studio/tech/trace.c"      /* imagem de referencia */
 #include "studio/tech/displace.c"   /* D: microrrelevo por deslocamento */
+#include "studio/tech/cloth.c"      /* T simulado: tecido */
 #include "studio/tech/cmd.c"        /* katana studio-tech */

@@ -10,7 +10,13 @@ typedef struct { long tris; float edge, lo, hi; int full; } TqDispGot;      /* m
 typedef struct { uint64_t *k; int *v; size_t cap, n; } TqEdges;
 static void tq_edges_init(TqEdges *e, size_t n) { e->cap = 64; while (e->cap < n * 2) e->cap *= 2; e->k = xalloc(e->cap, 8); e->v = xalloc(e->cap, 4); e->n = 0; }
 static int *tq_edge(TqEdges *e, int a, int b, int *isnew) { const uint64_t k = (uint64_t)(uint32_t)(a < b ? a : b) << 32 | (uint32_t)((a < b ? b : a) + 1); size_t h = (size_t)(k * 0x9E3779B97F4A7C15ull >> 20) & (e->cap - 1); while (e->k[h] && e->k[h] != k) h = (h + 1) & (e->cap - 1); *isnew = !e->k[h]; e->k[h] = k; return &e->v[h]; }
-static int tq_long(const TqDispOpt *o, TqV a, TqV b) { float t = o->edge; if (o->cam) { const TqV m = tq_mul(tq_add(a, b), .5f); t = fmaxf(t, o->px * fmaxf(tq_len(tq_sub(m, o->cam->eye)), .001f) / o->cam->k); } const TqV d = tq_sub(a, b); return tq_dot(d, d) > t * t; }
+static int tq_long(const TqDispOpt *o, TqV a, TqV b, TqV na, TqV nb) {
+    float t = o->edge; const TqV d = tq_sub(a, b); const float l = tq_len(d);
+    if (o->cam) { const TqCam *c = o->cam; const TqV m = tq_sub(tq_mul(tq_add(a, b), .5f), c->eye); const float z = tq_dot(m, c->F), D = fmaxf(tq_len(m), .001f);
+        /* quanto a aresta (com folga para o relevo e a sombra ao lado) fica fora do quadro, em unidades de meio quadro: la fora basta malha grossa */
+        const float hx = c->w * .5f / c->k, hy = c->h * .5f / c->k, zz = fmaxf(z, .001f), out = fmaxf((fabsf(tq_dot(m, c->R)) - l) / (hx * zz), (fabsf(tq_dot(m, c->U)) - l) / (hy * zz)); t = fmaxf(t, o->px * D / c->k * (z + l < 0 ? 24 : 1 + 23 * tq_step(1.04f, 1.35f, out)) * (fminf(tq_dot(na, m), tq_dot(nb, m)) > .25f * D ? 8 : 1));      /* o avesso tambem fica grosso */ }
+    return l > t;
+}
 typedef struct { TqHeight h; void *c; const TqMesh *m; const TqV *dir; float *out; } TqDispJob;
 static void tq_disp_job(void *v, int b) { TqDispJob *J = v; for (int i = b * 1024; i < (b + 1) * 1024 && i < J->m->nv; i++) { const TqAt a = {J->m->p[i], J->dir[i], {J->m->uv[i][0], J->m->uv[i][1]}}; const float h = J->h(J->c, &a); J->out[i] = h > -1e3f && h < 1e3f ? h : 0; } }
 static int tq_displace(const TqMesh *in, TqHeight h, void *ctx, const TqDispOpt *o, TqMesh *out, TqDispGot *got) {
@@ -23,7 +29,7 @@ static int tq_displace(const TqMesh *in, TqHeight h, void *ctx, const TqDispOpt 
     free(id);
     for (int pass = 0; pass < 24; pass++) {
         TqEdges E; tq_edges_init(&E, (size_t)m.nt * 3 / 2 + 16); int nv = m.nv, vcap = m.nv; long nt = 0; int (*mid)[3] = xalloc((size_t)m.nt, sizeof *mid);
-        for (int f = 0; f < m.nt; f++) { int c = 1; for (int k = 0; k < 3; k++) { const int a = m.t[f][k], b = m.t[f][(k + 1) % 3]; int nw; int *v = tq_edge(&E, a, b, &nw); if (nw) *v = tq_long(o, m.p[a], m.p[b]) ? nv++ : -1; mid[f][k] = *v; c += *v >= 0; } nt += c; }
+        for (int f = 0; f < m.nt; f++) { int c = 1; for (int k = 0; k < 3; k++) { const int a = m.t[f][k], b = m.t[f][(k + 1) % 3]; int nw; int *v = tq_edge(&E, a, b, &nw); if (nw) *v = tq_long(o, m.p[a], m.p[b], dir[a], dir[b]) ? nv++ : -1; mid[f][k] = *v; c += *v >= 0; } nt += c; }
         free(E.k); if (nv == m.nv || nt > cap) { free(mid); free(E.v); g.full = nv != m.nv; break; }
         (void)vcap; m.p = tq_grow(m.p, (size_t)nv, sizeof(TqV)); m.n = tq_grow(m.n, (size_t)nv, sizeof(TqV)); m.uv = tq_grow(m.uv, (size_t)nv, sizeof *m.uv); m.k = tq_grow(m.k, (size_t)nv, 4); dir = tq_grow(dir, (size_t)nv, sizeof(TqV)); soft = tq_grow(soft, (size_t)nv, 1); int (*t)[3] = xalloc((size_t)nt, sizeof *t); uint16_t *mt = xalloc((size_t)nt, 2); long n = 0;
         for (int f = 0; f < m.nt; f++) {
@@ -55,6 +61,7 @@ static float tq_flat(void *c, const TqAt *a) { (void)c; (void)a; return 0; }
 static void tq_mesh_refine(TqMesh *m, float edge, long max_tris) {
     TqDispOpt o = {.edge = edge, .max_tris = max_tris, .round = 1}; TqMesh d; const TqMesh src = *m; if (!tq_displace(&src, tq_flat, NULL, &o, &d, NULL)) return; tq_mesh_free(m); *m = d;
 }
+
 /* ---- superficie lisa (Loop 1987) e espessura com borda redonda ---- */
 static void tq_loop(TqMesh *m) {
     int *id = tq_weld(m); TqEdges E; tq_edges_init(&E, (size_t)m->nt * 3 / 2 + 16); typedef struct { int a, b, o0, o1, n; } Ed; Ed *ed = xalloc((size_t)m->nt * 3, sizeof *ed); int ne = 0; int (*te)[3] = xalloc((size_t)m->nt, sizeof *te);
@@ -62,10 +69,14 @@ static void tq_loop(TqMesh *m) {
     TqV *ep = xalloc((size_t)ne, sizeof(TqV)), *np = xalloc((size_t)m->nv, sizeof(TqV)), *sum = xalloc((size_t)m->nv, sizeof(TqV)), *bs = xalloc((size_t)m->nv, sizeof(TqV)); int *val = xalloc((size_t)m->nv, 4), *bv = xalloc((size_t)m->nv, 4);
     for (int e = 0; e < ne; e++) { const Ed *q = &ed[e]; const TqV a = m->p[q->a], b = m->p[q->b]; ep[e] = q->n == 2 ? tq_add(tq_mul(tq_add(a, b), .375f), tq_mul(tq_add(m->p[q->o0], m->p[q->o1]), .125f)) : tq_mul(tq_add(a, b), .5f); sum[q->a] = tq_add(sum[q->a], b); val[q->a]++; sum[q->b] = tq_add(sum[q->b], a); val[q->b]++; if (q->n != 2) { bs[q->a] = tq_add(bs[q->a], b); bv[q->a]++; bs[q->b] = tq_add(bs[q->b], a); bv[q->b]++; } }
     for (int i = 0; i < m->nv; i++) { const int n = val[i]; if (id[i] != i) np[i] = np[id[i]]; else if (bv[i] == 2) np[i] = tq_add(tq_mul(m->p[i], .75f), tq_mul(bs[i], .125f)); else if (bv[i] || !n) np[i] = m->p[i]; else { const float c = .375f + .25f * cosf(2 * TQ_PI / n), be = (.625f - c * c) / n; np[i] = tq_add(tq_mul(m->p[i], 1 - n * be), tq_mul(sum[i], be)); } }
+    /* a uv segue a mesma regra dos pontos, senao o desenho entorta onde a malha e irregular; com emenda ela fica linear */
+    int seam = 0; for (int i = 0; i < m->nv; i++) seam |= id[i] != i; float (*eu)[2] = xalloc((size_t)ne, sizeof *eu), (*nu)[2] = xalloc((size_t)m->nv, sizeof *nu); memcpy(nu, m->uv, (size_t)m->nv * sizeof *nu);
+    if (!seam) for (int j = 0; j < 2; j++) { float *su = xalloc((size_t)m->nv, 4), *bu = xalloc((size_t)m->nv, 4); for (int e = 0; e < ne; e++) { const Ed *q = &ed[e]; const float a = m->uv[q->a][j], b = m->uv[q->b][j]; eu[e][j] = q->n == 2 ? .375f * (a + b) + .125f * (m->uv[q->o0][j] + m->uv[q->o1][j]) : .5f * (a + b); su[q->a] += b; su[q->b] += a; if (q->n != 2) bu[q->a] += b, bu[q->b] += a; }
+        for (int i = 0; i < m->nv; i++) { const int n = val[i]; const float u = m->uv[i][j]; if (bv[i] == 2) nu[i][j] = .75f * u + .125f * bu[i]; else if (!bv[i] && n) { const float c = .375f + .25f * cosf(2 * TQ_PI / n), be = (.625f - c * c) / n; nu[i][j] = u * (1 - n * be) + be * su[i]; } } free(su); free(bu); }
     /* pontos novos: um por aresta e por par de uvs (emenda continua emenda) */
-    TqEdges U; tq_edges_init(&U, (size_t)m->nt * 3 / 2 + 16); TqMesh o; tq_mesh_alloc(&o, m->nv + m->nt * 3, m->nt * 4); int nv = m->nv; memcpy(o.p, np, (size_t)m->nv * sizeof(TqV)); memcpy(o.uv, m->uv, (size_t)m->nv * sizeof *m->uv); if (m->m) o.m = xalloc((size_t)o.nt, 2);
-    for (int f = 0; f < m->nt; f++) { int e[3]; for (int k = 0; k < 3; k++) { const int a = m->t[f][k], b = m->t[f][(k + 1) % 3]; int nw; int *v = tq_edge(&U, a, b, &nw); if (nw) { *v = nv; o.p[nv] = ep[te[f][k]]; for (int j = 0; j < 2; j++) o.uv[nv][j] = .5f * (m->uv[a][j] + m->uv[b][j]); nv++; } e[k] = *v; } const int *t = m->t[f], q[4][3] = {{t[0], e[0], e[2]}, {e[0], t[1], e[1]}, {e[2], e[1], t[2]}, {e[0], e[1], e[2]}}; memcpy(o.t[4 * f], q, sizeof q); if (m->m) for (int k = 0; k < 4; k++) o.m[4 * f + k] = m->m[f]; }
-    o.nv = nv; free(id); free(E.k); free(E.v); free(U.k); free(U.v); free(ed); free(te); free(ep); free(np); free(sum); free(bs); free(val); free(bv); tq_mesh_free(m); *m = o; tq_mesh_normals(m, 180);
+    TqEdges U; tq_edges_init(&U, (size_t)m->nt * 3 / 2 + 16); TqMesh o; tq_mesh_alloc(&o, m->nv + m->nt * 3, m->nt * 4); int nv = m->nv; memcpy(o.p, np, (size_t)m->nv * sizeof(TqV)); memcpy(o.uv, nu, (size_t)m->nv * sizeof *m->uv); if (m->m) o.m = xalloc((size_t)o.nt, 2);
+    for (int f = 0; f < m->nt; f++) { int e[3]; for (int k = 0; k < 3; k++) { const int a = m->t[f][k], b = m->t[f][(k + 1) % 3]; int nw; int *v = tq_edge(&U, a, b, &nw); if (nw) { *v = nv; o.p[nv] = ep[te[f][k]]; for (int j = 0; j < 2; j++) o.uv[nv][j] = seam ? .5f * (m->uv[a][j] + m->uv[b][j]) : eu[te[f][k]][j]; nv++; } e[k] = *v; } const int *t = m->t[f], q[4][3] = {{t[0], e[0], e[2]}, {e[0], t[1], e[1]}, {e[2], e[1], t[2]}, {e[0], e[1], e[2]}}; memcpy(o.t[4 * f], q, sizeof q); if (m->m) for (int k = 0; k < 4; k++) o.m[4 * f + k] = m->m[f]; }
+    o.nv = nv; free(id); free(E.k); free(E.v); free(U.k); free(U.v); free(ed); free(te); free(ep); free(np); free(sum); free(bs); free(val); free(bv); free(eu); free(nu); tq_mesh_free(m); *m = o; tq_mesh_normals(m, 180);
 }
 /* folha -> solido: duas faces a thick uma da outra e meia volta na borda */
 static void tq_shell(const TqMesh *in, float thick, TqMesh *o) {
@@ -127,3 +138,5 @@ static const TqRelief TQ_RELIEFS[] = {
     {"stone", "weathered stone with cracks", 6e-3f, 3.2e-2f, tq_r_stone}, {"scratch", "fine scratches", 6e-5f, 3e-3f, tq_r_scratch}, {"image", "a gray picture as height (--image); scale is its width", 2e-3f, 5e-2f, NULL, tq_r_image},
 };
 static const TqRelief *tq_relief_find(const char *n) { for (size_t i = 0; i < sizeof TQ_RELIEFS / sizeof *TQ_RELIEFS; i++) if (!strcmp(TQ_RELIEFS[i].name, n)) return &TQ_RELIEFS[i]; return NULL; }
+/* desenho menor que a malha vira pontos soltos: some aos poucos quando um periodo tem menos de 7 arestas; edge em metros */
+static float tq_relief_fit(TqRelief *r, float edge) { const float k = tq_step(2.5f, 7, r->scale / edge); r->amp *= k; return k; }

@@ -46,6 +46,28 @@ katana studio-tech displace --relief weave,knit,scales,stone,leather,hammer
 katana studio-tech displace --glb rock.glb --relief stone --edge 0.002 --save rock_detail.glb
 ```
 
+## C: simulated cloth (`cloth.c`)
+
+| Call | What it does |
+|---|---|
+| `tq_cloth_init(c, mesh, opt)` | turns any sheet of triangles into cloth; `tq_cloth_cotton()` gives the starting values (weight, bending, friction, gap between layers) |
+| `tq_cloth_pin`, `tq_cloth_drag` | holds a point, moves a held point |
+| `tq_cloth_floor`, `c.cap[]`, `tq_cloth_body`, `tq_cloth_body_move` | floor, capsules and a triangle mesh as obstacles; the body may move between steps |
+| `tq_cloth_step(c, dt)` | one picture of motion |
+| `tq_cloth_check(c)` | edges that pass through the cloth, points inside the body, stretch along and across the thread, speed |
+| `tq_cloth_mesh(c, smooth, thick, out)` | the finished model: smoothed, with thickness and rounded borders |
+
+Method: extended position based dynamics with 20 small steps per picture. Each step solves the links once forwards and once backwards; forwards
+only, a triangle mesh gains energy by itself and never settles. Threads lock at 4% stretch and the diagonal at 18%, up to what ten
+rounds can correct: next to a pin or a tight neckline a few links still pass that. A relief smaller than the triangles can carry is faded out, and
+the command says so.
+
+```
+katana studio-tech cloth --scene drape
+katana studio-tech cloth --body person.glb --relief weave --save poncho.glb
+katana studio-tech cloth --body person.glb --part shirt
+```
+
 ## The reference picture (`trace.c`)
 
 `tq_scene_init`, `tq_scene_mat`, `tq_scene_mesh`, `tq_scene_ball`, `tq_scene_light`, `tq_env_sky` or `tq_env_studio`, `tq_camera`, `tq_draw`,
