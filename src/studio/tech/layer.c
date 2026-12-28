@@ -9,7 +9,7 @@ typedef struct {
     float coat, coat_rough, coat_ior; TqV coat_n, coat_tint;      /* verniz; tint: transmissao de uma passada de frente */
     float trans, ior; TqV absorb;                   /* vidro e agua: absorcao por metro */
     float sheen, sheen_rough; TqV sheen_col;
-    TqV emit; int eye; TqV eye_n;                   /* eye: o difuso esta dentro da cornea, com esta normal */
+    TqV emit; int thin; int eye; TqV eye_n;                   /* eye: o difuso esta dentro da cornea, com esta normal */
 } TqSurf;
 typedef struct { TqV p, d; float t, u, v; int id, mat, inside; float k, uv[2]; TqV c; float r; TqV up; TqV dpdu; } TqPoint;      /* c, r, up: centro, raio e eixo do objeto (esfera); k: relevo */
 typedef struct TqMat { void (*fn)(const struct TqMat *, const TqPoint *, TqSurf *); TqV base, c2, absorb; float metal, rough, amount, scale, ior; const TqTex *tex; float a[4]; uint32_t seed; } TqMat;
@@ -85,6 +85,10 @@ static TqV tq_eval(const TqBsdf *f, TqV wi, float *pdf) {
 /* sorteia a direcao; devolve o peso (f cos / pdf). delta: direcao unica (vidro liso) */
 static TqV tq_sample(const TqBsdf *f, TqSmp *S, TqV *wi, float *pdf, int *delta) {
     const TqSurf *q = &f->s; float a, b; tq_2d(S, &a, &b); float c = tq_1d(S); *delta = 0;
+    if (q->thin && c < q->trans) {      /* chapa fina de vidro: reflete dos dois lados ou passa reto, tingida */
+        const float F = tq_fresnel(fmaxf(f->o.z, 1e-3f), q->ior), R = 2 * F / (1 + F), P = f->even ? .5f : tq_clamp(R, .1f, .9f), u = c / q->trans; *pdf = 1; *delta = 1; if (u < P) { *wi = tq_norm(tq_wld(tq_v(-f->o.x, -f->o.y, f->o.z), q->t, f->b, q->n)); return tq_dot(*wi, q->ng) > 0 ? tq_g(R / P) : tq_g(0); }
+        *wi = tq_mul(tq_wld(f->o, q->t, f->b, q->n), -1); const float l = .5f + .5f / fmaxf(f->o.z, .35f); return tq_mul(tq_v(powf(q->base.x, l), powf(q->base.y, l), powf(q->base.z, l)), (1 - R) / (1 - P));
+    }
     if (q->trans > 0 && c < q->trans) {      /* vidro: reflete ou refrata com a probabilidade de Fresnel; a rugosidade entra pela microfaceta */
         c /= q->trans; const float al = q->rough <= .021f ? 0 : q->rough * q->rough, eta = f->in ? 1 / q->ior : q->ior; const TqV h = al > 0 ? tq_ggx_h(f->o, al, al, a, b) : tq_v(0, 0, 1); const float oh = tq_dot(f->o, h), F = tq_fresnel(fmaxf(oh, 1e-4f), eta); const float P = F >= 1 || !f->even ? F : tq_clamp(F, .3f, .7f); const int up = c < P; TqV w; *delta = 1; *pdf = 1;
         float G = 1; if (up) w = tq_sub(tq_mul(h, 2 * oh), f->o); else { const float k = 1 / eta, ct = sqrtf(fmaxf(0, 1 - k * k * (1 - oh * oh))); w = tq_sub(tq_mul(h, k * oh - ct), tq_mul(f->o, k)); }

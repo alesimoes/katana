@@ -1,0 +1,103 @@
+# Studio: vehicles modelled by the engine
+
+**State on 2026-12-28: built (`src/studio/hard/`, `src/studio/vehicle/`, module `studio_vehicle`). Five body types were generated, their files read back and checked, and their pictures looked at.
+The FiveM exporter (still on its own branch) turned the wedge and the sedan into resources and read its game files back. No language model has used the tool, and nothing from here has been loaded in a game.**
+
+```
+StudioVehicle(body="wedge", color="black", decal="flames", out="parts/truck")
+katana studio vehicle <folder> ['{"body": "sedan", "color": "dark blue"}' | @request.json]
+```
+
+No model file, no external program: the body is computed from measures. The designs are generic, with no brand, badge or lettering; the plate is blank. This is the exception to the rule that assets are made
+elsewhere ([studio.md](../studio.md)), asked for by the owner on 2026-12-28.
+
+## Request
+
+Everything has a default. A value the generator cannot do is an error that says what can be used; an unknown key is ignored and named in the answer.
+
+| Key | Values |
+|---|---|
+| `body` | `sedan`, `hatch`, `sport`, `pickup`, `wedge` (angular pickup of flat planes) |
+| `color`, `color2`, `wheel_color`, `caliper_color`, `trim_color`, `interior_color` | a name (black, white, silver, gray, graphite, red, orange, yellow, green, blue, purple, pink, brown, beige, gold, bronze; dark red, dark green, dark blue) or `#rrggbb`. `color2` is the second color of `stripes` and `two_tone` |
+| `finish`, `metallic` | `metallic`, `gloss`, `pearl`, `satin`, `matte`; `metallic` 0 to 1 overrides |
+| `decal`, `decal_colors`, `decal_length` | `none`, `flames`, `stripes`, `two_tone`; 1 to 3 colors, root to tips; 0.3 to 0.95 of the length |
+| `doors`, `spokes`, `tint`, `lights` | 2 or 4 (`sport` has 2, `wedge` has 4); 4 to 14; glass 0 clear to 1 dark; lamps lit in the materials |
+| `length`, `width`, `height` | metres, up to 12% from the body's own. The body stretches; wheels grow with the height and stay round |
+| `mass`, `seed`, `name` | kg, written in the file; shape of the flames; file name |
+| `quality` | `game` (default, under 200 thousand triangles) or `show` (about 400 thousand) |
+| `texture`, `lods` | 512 to 8192 (default 4096); 0 to 4 copies (default 4) |
+| `pictures`, `picture_size`, `samples` | `front34`, `rear34`, `side`, `front`, `rear`, `top`, `lamp`, `cabin` (default the first two, `[]` for none); `[1280, 720]`; 96 paths per pixel |
+
+## Files
+
+| File | Contents |
+|---|---|
+| `<name>.glb` | the near model |
+| `<name>_lod1.glb` to `_lod4.glb` | about 60, 22, 8 and 3 thousand triangles. From `_lod2` on, no steering wheel and brakes; from `_lod3` on, no cabin and the glass is opaque and dark |
+| `<name>_col.glb` | convex solids on the same bones |
+| `<name>_<view>.png` | pictures of the near model, by the path tracer of [techniques.md](techniques.md) |
+
+These are the names and the layout that `katana studio fivem make` reads.
+
+## Axes and bones
+
+In the files: metres, +Y up, **front at -Z, right side at +X**, origin on the ground at mid-length. Inside the generator the front is +Z and the left side +X; the half turn happens when writing. For a Z-up game with
+the front at +Y: `(x, y, z)` becomes `(x, -z, y)`.
+
+A **bone is a node without a mesh**; its geometry is a child node named `<bone>_mesh`. All files of a vehicle have the same bones in the same places. Rotations are identity.
+
+| Bone | Pivot |
+|---|---|
+| `chassis` | root, at the origin. `extras.katana`: `kind`, `level`, `mass`, `body`, `wheel_radius`, `wheel_width`, `rim_radius`, `seats`, `doors`, `decal` |
+| `bodyshell`, `bumper_f`, `bumper_r` | fixed body; bumpers. The cabin hangs on `chassis` as the mesh node `interior_mesh`, with no bone |
+| `bonnet`, `boot` | hinge line. `boot` is the trunk lid, the hatch or the tailgate |
+| `door_dside_f`, `door_pside_f`, `door_dside_r`, `door_pside_r` | front edge of the door. `dside` is the left |
+| `window_lf`, `window_rf`, `window_lr`, `window_rr`, `windscreen`, `windscreen_r` | middle of the pane. Side windows hang on their doors; the rear one of a hatch hangs on `boot` |
+| `wheel_lf`, `wheel_rf`, `wheel_lr`, `wheel_rr`, `hub_*` | wheel centre. `hub_*` is disc and caliper, which do not spin. The rear nodes use the mesh of the front ones |
+| `steeringwheel` | centre of the ring |
+| `suspension_*`, `handle_*`, `seat_*`, `engine`, `overheat`, `petroltank`, `petrolcap`, `exhaust`, `platelight`, `interiorlight`, `headlight_*`, `taillight_*`, `brakelight_*`, `indicator_*`, `reversinglight_*` | points only |
+
+## Materials
+
+Metallic-roughness, with `KHR_materials_clearcoat` on paint and `KHR_materials_emissive_strength` on lamps. Each has `extras.katana` with `class` ([representation.md](representation.md)) and `gta`, the shader of the game.
+
+- `paint`: with a decal, one color map and one metal-roughness map (PNG in the file) and **no `layer`**, so the game does not tint what is already painted. Without a decal, plain numbers and `layer: PRIMARY`.
+- `paint_inner`: door edges and the folds inside the gaps, always plain.
+- `rim`: `layer: WHEEL`.
+- `light_*`: one material per lamp the game switches, with `light_id` 1 to 13.
+- `glass`, `lens`, `lens_red`: `BLEND`, two-sided.
+
+There is no normal map and there are no tangents: gaps, rolled edges, seams and tyre blocks are geometry.
+
+At `texture: 4096` a decal takes 32 MB of video memory in the game file, and the exporter warns that a server complains above 16 MB; ask for `texture: 2048` for an online server.
+
+## UV
+
+- **Paint**: one map for the whole vehicle, five flat views (left, right, top, front, rear) at the same scale, none mirrored. Loose painted pieces (mirrors, handles) sit in the free square on the right.
+- **Everything else**: its own map per part, in 0 to 1, for a texture added later.
+- Nothing overlaps in the near model; the command checks the paint on every run and says so. In `_lod3` and `_lod4` the simplification lets paint triangles cross, over up to 1.4% of the painted area (`wedge_lod4`).
+
+## How the shape is made
+
+1. **Mother surface** (`vehicle/hull.c`): one smooth body with no gaps, from a plan, a roof line and side profiles. Its normals are kept to the end, so a cut never dents the reflection.
+2. **Cuts** (`hard/surf.c`): curves drawn in side, top or front view cut the mesh exactly, keeping the normals.
+3. **Panels** (`hard/panel.c`): each region gets half the gap, a rolled edge, an inward fold and, if it opens, a back.
+4. **Trim, lamps, wheels, cabin**: profiles, ribs, lathes and wires from `hard/part.c`.
+5. **Paint** (`vehicle/paint.c`): the drawing is evaluated at the 3D point of each texel, so a flame crosses a door gap without a seam. Flames have three layers, each with its shadow, dark airbrushed edge and pin line.
+
+`src/studio/hard/` knows nothing about cars: it is meant for armour, weapons and props too, but only vehicles use it today. There is no boolean of solids in it; `geo_bool` ([geometry.md](geometry.md)) does that.
+
+## Checks
+
+```
+sh tools/vehicletest/build.sh && tools/vehicletest/vehicletest out/car '{"body": "sport"}'      the generator alone, built in seconds
+python3 tools/vehicletest/check.py out/car/*.glb      reads the files back (needs numpy): UV, normals, winding, closed convex solids, gap between the doors
+```
+
+## Limits
+
+- Five body types. No van, truck, motorcycle, convertible, badge or lettering.
+- Doors, hood and trunk open as separate parts, but the engine bay and the trunk behind them are only a dark shell.
+- The doors were never pictured open.
+- No wear, dirt, damage model or scratches.
+- The cabin is plain: seats, dash, screen, wheel, console. It is meant to be seen through the glass.

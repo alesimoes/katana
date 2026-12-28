@@ -4,6 +4,8 @@
 
 Rule (owner): the quality lives in the code and is the default. The model only asks; it never picks numbers.
 
+This finishes a vehicle that already exists as a file. To make one from words, use `StudioVehicle` ([vehicle.md](vehicle.md)).
+
 ```
 StudioCharacter(description="a strong 45-year-old man with short black hair, in a suit", out="parts/joao")
 StudioGenerate(kind="object", model="chest.glb", out="parts/chest")

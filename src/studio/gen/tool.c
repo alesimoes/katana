@@ -10,7 +10,7 @@ static const char CT_STCHAR_PROPS[] =
     "\"op\": {\"type\": \"string\", \"enum\": [\"make\", \"style\"], \"description\": \"Default make\"}, \"photo\": {\"type\": \"string\", \"description\": \"For style; out is then a .json\"}";
 static const char CT_STGEN_DESC[] =
     "Finish an object, a vehicle or a scene from a realistic model file: materials by part, subdivision of soft parts, fine relief, copies for distance, check and pictures. "
-    "The program chooses the quality. It needs model: nothing here makes these from words alone.";
+    "The program chooses the quality. It needs model. A car or pickup from words alone: StudioVehicle.";
 static const char CT_STGEN_PROPS[] =
     "\"kind\": {\"type\": \"string\", \"enum\": [\"object\", \"vehicle\", \"scene\"]}, \"model\": {\"type\": \"string\", \"description\": \".glb .gltf .obj .fbx\"}, " STG_ROLE STG_OUT;
 static void stg_go(const char *js, const char *end, char *out, size_t cap, const char *kind, const char *dst) {      /* os argumentos inteiros sao o pedido */

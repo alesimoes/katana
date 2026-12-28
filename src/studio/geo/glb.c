@@ -154,7 +154,8 @@ GEO_API uint8_t *geo_glb_mem(const GeoScene *s, size_t *len) {
         if (n->extras) { gs_f(&j, ",\"extras\":"); gs_add(&j, n->extras, strlen(n->extras)); }
         gs_f(&j, "}");
     }
-    free(hd); free(nx); gs_f(&j, "]"); if (s->nmesh) { gs_f(&j, ",\"meshes\":["); gs_add(&j, me.p, me.n); gs_f(&j, "]"); } free(me.p);
+    free(hd); free(nx); gs_f(&j, "]"); { int coat = 0, glow = 0; for (int i = 0; i < s->nmat; i++) { coat |= s->mat[i].coat > 0; glow |= s->mat[i].glow > 0; } if (coat || glow) gs_f(&j, ",\"extensionsUsed\":[%s%s%s]", coat ? "\"KHR_materials_clearcoat\"" : "", coat && glow ? "," : "", glow ? "\"KHR_materials_emissive_strength\"" : ""); }
+    if (s->nmesh) { gs_f(&j, ",\"meshes\":["); gs_add(&j, me.p, me.n); gs_f(&j, "]"); } free(me.p);
     if (s->nmat) {
         gs_f(&j, ",\"materials\":["); for (int i = 0; i < s->nmat; i++) {
             const GeoMat *m = &s->mat[i]; gs_f(&j, "%s{\"name\":", i ? "," : ""); gs_str(&j, m->name); gs_f(&j, ",\"pbrMetallicRoughness\":{\"baseColorFactor\":[%.6g,%.6g,%.6g,%.6g],\"metallicFactor\":%.6g,\"roughnessFactor\":%.6g", m->base[0], m->base[1], m->base[2], m->base[3], m->metallic, m->roughness);
@@ -162,6 +163,8 @@ GEO_API uint8_t *geo_glb_mem(const GeoScene *s, size_t *len) {
             if (m->emissive[0] > 0 || m->emissive[1] > 0 || m->emissive[2] > 0) gs_f(&j, ",\"emissiveFactor\":[%.6g,%.6g,%.6g]", fmin(1, m->emissive[0]), fmin(1, m->emissive[1]), fmin(1, m->emissive[2]));
             if (m->alpha == 1) gs_f(&j, ",\"alphaMode\":\"MASK\",\"alphaCutoff\":%.6g", m->cutoff); else if (m->alpha == 2) gs_f(&j, ",\"alphaMode\":\"BLEND\"");
             if (m->double_sided) gs_f(&j, ",\"doubleSided\":true");
+            if (m->coat > 0 || m->glow > 0) { gs_f(&j, ",\"extensions\":{"); if (m->coat > 0) gs_f(&j, "\"KHR_materials_clearcoat\":{\"clearcoatFactor\":%.6g,\"clearcoatRoughnessFactor\":%.6g}", m->coat, m->coat_rough); if (m->glow > 0) gs_f(&j, "%s\"KHR_materials_emissive_strength\":{\"emissiveStrength\":%.6g}", m->coat > 0 ? "," : "", m->glow); gs_f(&j, "}"); }
+            if (m->extras[0]) { gs_f(&j, ",\"extras\":"); gs_add(&j, m->extras, strlen(m->extras)); }
             gs_f(&j, "}"); }
         gs_f(&j, "]");
     }
@@ -266,6 +269,7 @@ GEO_API GeoScene *geo_glb_parse(const uint8_t *d, size_t n) {
         int id = geo_scene_mat(s, gr_name(x), f, (float)gj_num(p, "metallicFactor", 1), (float)gj_num(p, "roughnessFactor", 1)); GeoMat *m = &s->mat[id]; for (int i = 0; i < 3; i++) m->emissive[i] = (float)e[i];
         m->tex_base = gr_tex(r, p, "baseColorTexture", s->nimg); m->tex_mr = gr_tex(r, p, "metallicRoughnessTexture", s->nimg); m->tex_normal = gr_tex(r, x, "normalTexture", s->nimg); m->tex_occ = gr_tex(r, x, "occlusionTexture", s->nimg); m->tex_emis = gr_tex(r, x, "emissiveTexture", s->nimg); m->normal_scale = (float)gj_num(gj_get(x, "normalTexture"), "scale", 1);
         const GJ *am = gj_get(x, "alphaMode"); m->alpha = am && am->s ? (!strcmp(am->s, "MASK") ? 1 : !strcmp(am->s, "BLEND") ? 2 : 0) : 0; m->cutoff = (float)gj_num(x, "alphaCutoff", .5); m->double_sided = gj_num(x, "doubleSided", 0) != 0;
+        { const GJ *xt = gj_get(x, "extensions"), *cc = gj_get(xt, "KHR_materials_clearcoat"); m->coat = (float)gj_num(cc, "clearcoatFactor", 0); m->coat_rough = (float)gj_num(cc, "clearcoatRoughnessFactor", 0); m->glow = (float)gj_num(gj_get(xt, "KHR_materials_emissive_strength"), "emissiveStrength", 0); if (gj_get(x, "extras")) { char *q = gj_text(gj_get(x, "extras")); if (q && strlen(q) < sizeof m->extras) snprintf(m->extras, sizeof m->extras, "%s", q); free(q); } }
     }
     int nmat = s->nmat, defmat = -1;
     if (ok && (a = gj_get(r, "meshes"))) for (const GJ *x = a->c; x && ok; x = x->next) {

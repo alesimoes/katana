@@ -144,7 +144,7 @@ GEO_API int geo_split_nonmanifold(GeoMesh *m);                                  
 /* ---- cena e GLB (glb.c) ---- */
 typedef struct { char *name; double t[3], q[4], s[3]; int parent, mesh, skin; char *extras; } GeoNode;          /* parent/mesh/skin -1 = nenhum; extras = texto JSON */
 typedef struct { char name[64]; float base[4], metallic, roughness, emissive[3], normal_scale; int double_sided, alpha; float cutoff;
-                 int tex_base, tex_mr, tex_normal, tex_occ, tex_emis; } GeoMat;      /* alpha 0 opaco 1 recorte 2 mistura; tex_* = imagem ou -1 */
+                 int tex_base, tex_mr, tex_normal, tex_occ, tex_emis; float coat, coat_rough, glow; char extras[160]; } GeoMat;      /* alpha 0 opaco 1 recorte 2 mistura; tex_* = imagem ou -1; coat: verniz; glow: forca da emissao, 0 = 1; extras: texto JSON curto */
 typedef struct { uint8_t *data; size_t len; char mime[24]; } GeoImage;               /* PNG ou JPEG como no arquivo */
 typedef struct { char *name; int nj; int *joint; float (*ibm)[16]; } GeoSkin;        /* joint = indice de no; ibm por colunas */
 typedef struct { int node, path, step, nk; float *time, *val; } GeoChan;             /* path 0 posicao 1 rotacao 2 escala; val: 3 ou 4 por chave */
