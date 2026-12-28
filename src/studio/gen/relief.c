@@ -39,7 +39,7 @@ static SrZone sr_zone(const SrFace *f, const float *p) {
 /* cor (vezes a do arquivo), brilho e fresta de um ponto da pele. pit: 0 a 1, dentro de um poro */
 static void sr_tone(const SrFace *f, const SrZone *z, const float *p, float pit, float *o) {
     const float q = f->seed, a = sr_noise(p[0] * 34 + q, p[1] * 34, p[2] * 34), b = sr_noise(p[0] * 120, p[1] * 120 + q, p[2] * 120), c = sr_noise(p[0] * 420, p[1] * 420, p[2] * 420 + q), v = sr_noise(p[0] * 210 + 9, p[1] * 210, p[2] * 210 + q); float d1, d2;
-    const float mel = .035f * a + .030f * b + .035f * c, blood = z->red * (.75f + .35f * a) * (.55f + .45f * f->fair) + .35f * v * (.3f + z->red) + .5f * sr_step(.25f, .8f, b) * (.2f + z->red);
+    const float mel = .022f * a + .016f * b + .028f * c, blood = z->red * (.75f + .35f * a) * (.55f + .45f * f->fair) + .20f * v * (.3f + z->red) + .25f * sr_step(.25f, .8f, b) * (.2f + z->red);
     float r = 1 - mel, g = 1 - mel * 1.25f - .075f * blood, bl = 1 - mel * 1.5f - .070f * blood; r -= .012f * blood;
     if (f->freckle > 0 && z->lip < .5f) { sr_cell(p[0] * 260 + q, p[1] * 260, p[2] * 260, &d1, &d2); const float w = f->freckle * (z->red > 0 ? .35f + z->red : .25f) * (.5f + .5f * b), k = (1 - sr_step(.14f, .34f, d1)) * (w > .9f ? .9f : w < 0 ? 0 : w); r *= 1 - .16f * k; g *= 1 - .30f * k; bl *= 1 - .40f * k; }
     { const float s = 26, x = p[0] * s + q, y = p[1] * s, w = p[2] * s; sr_cell(x, y, w, &d1, &d2); const uint32_t h = sr_h3((int)floorf(x), (int)floorf(y), (int)floorf(w)); const float R = .022f + .020f * (float)(h >> 4 & 15) / 15, k = (h & 7) < 2 && z->lip < .2f && z->lid < .3f ? 1 - sr_step(R, R * 1.7f, d1) : 0; r *= 1 - .45f * k; g *= 1 - .58f * k; bl *= 1 - .62f * k; }      /* pintas: raras, de 1 a 2 mm */

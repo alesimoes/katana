@@ -57,7 +57,7 @@ def fake(d):
     e, t, _ = c.call("photo", file="sub/x.glb", views=["inside"])
     ok("an unknown view lists the views", e and "threequarter" in t, t)
     e, t, _ = c.call("human", out="who/man.glb", sex="male", age=30)
-    ok("human writes the person and names the next step", not e and "relaxed face, wearing " in t and "katana body check" in t and os.listdir(d + "/who") == ["man.glb"], t)
+    ok("human writes the person and names the next step", not e and "wearing casual" in t and "katana body check" in t and os.listdir(d + "/who") == ["man.glb"], t)
     e, t, _ = c.call("human", list=True)
     ok("human lists the installed pieces", not e and "shoes01" in t, t)
     e, t, _ = c.call("human", out="who/b.glb", clothes=["toga"])

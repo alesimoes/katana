@@ -51,7 +51,7 @@ def choose(op, outfit, woman, adult, rng):
         if not g:
             continue
         cloth = GARMENTS[g][2]
-        dyes = [c for c in DYES[cloth] if c != used]
+        dyes = [c for c in (("black", "navy", "gray", "navy", "brown") if g == "suit" else DYES[cloth]) if c != used]
         dye = op.get(side + "_color") or dyes[int(rng.integers(len(dyes)))]
         pats = PATTERNS.get(cloth, ("plain",))
         pat = (op.get("pattern") if side == "top" else None) or pats[int(rng.integers(len(pats)))]
@@ -164,11 +164,11 @@ def paint(X, Y, base, pat, luck, grain):      # luck: dois numeros de 0 a 1, os 
         t = np.maximum(band(X + P * .5, P, .0028), band(Y + P * .5, P, .0028))
         c = c + (accent - c) * (t * .55)[:, None]
     elif pat == "herringbone":
-        z = np.abs(((X / .022) % 1) - .5) * .022
-        c = c * (1 + .16 * (band(Y + z, .0052, .0026) - .5))[:, None]
+        z = np.abs(((X / .012) % 1) - .5) * .012
+        c = c * (1 + .09 * (band(Y + z, .0036, .0018) - .5))[:, None]
     elif pat == "oxford":
         c = c * .82 + .18
-    k = .10 if pat == "melange" else .05
+    k = .10 if pat == "melange" else .03
     return c * (1 + k * grain)[:, None]
 
 
@@ -267,7 +267,7 @@ def redo(o, im, parts, rng, folder=""):
                 out[yy, xx] = c0 * (1 - tie) + tie * np.clip(want * (.55 + .9 * lum[:, None] / .45), 0, 1)
                 cloth = "poplin"
             else:
-                det = np.clip(lum / ml, .25, 1.5) ** .8
+                det = .85 * np.clip(lum / ml, .25, 1.5) ** .8
                 keep = np.clip((.45 - lum / ml) / .2, 0, 1)[:, None]                                # botoes e forro
                 out[yy, xx] = paint(X, Y, rgb(COLORS[dye]), pat, luck, grain[yy, xx]) * det[:, None] * (1 - keep) + c0 * keep
         elif garment == "overalls":
@@ -283,6 +283,8 @@ def redo(o, im, parts, rng, folder=""):
             box[yy, xx] = np.clip((lum - .45) / .15, 0, 1) * (hue < .25)
             b = np.clip((blur(blur(box, 4), 2)[yy, xx] - .62) / .15, 0, 1)[:, None]
             out[yy, xx] = paint(X, Y, rgb(COLORS[dye]), pat, luck, grain[yy, xx]) * (1 - b) + np.array([.80, .78, .73], np.float32) * b
+        elif garment == "shorts" and med[2] < med[0] * 1.1:                                         # molde do botao, rosa no pacote: metal escuro
+            out[yy, xx] = np.array([.40, .37, .32], np.float32) * np.clip(lum / .55, .2, 1.3)[:, None]
         elif cloth in ("denim", "twill"):
             if dye != "wash":
                 odd = np.clip((hue - .22) / .12, 0, 1)[:, None]
