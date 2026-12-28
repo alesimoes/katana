@@ -1,4 +1,5 @@
 /* ---------- modulo game: esqueleto, verificacao sem tela e sprites de jogos; plugins de motor (docs/games.md) ---------- */
+#include "studio/game/all.c"            /* mecanicas, fases provadas e balanceamento (docs/studio/gameplay.md); antes de game.c, que usa GAME_MECHANICS */
 #include "app/game.c"                  /* katana game: esqueleto, verificacao sem tela e sprites de jogos; plugins de motor de jogo (docs/games.md) */
 
 static const ModSkill MOD_GAME_SKILLS[] = { {"game-new", NULL, game_skill_text} };

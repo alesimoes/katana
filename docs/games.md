@@ -1,6 +1,6 @@
 # katana: making games
 
-**State on 2026-12-27.** G1 to G4 and G7 are built, plus optional plugins for Godot and Unreal: section 8 says how to use them and what was checked. No language model has made a game with them yet, and G5 and G6 are open. Sections 1 to 7 are the survey of 2026-11-26 that led to this work.
+**State on 2026-12-27.** G1 to G4 and G7 are built, plus optional plugins for Godot and Unreal: section 8 says how to use them and what was checked. No language model has made a game with them yet, and G5 and G6 are open. A whole game from one description, with levels, 3D parts and an automatic player, is the studio: `docs/studio/architecture.md`. Sections 1 to 7 are the survey of 2026-11-26 that led to this work.
 
 # Survey (2026-11-26)
 

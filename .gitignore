@@ -24,6 +24,12 @@ src/app/web.inc
 src/hw/hwdata.inc
 src/modules/all.inc
 src/app/game_files.inc
+src/studio/files.inc
+src/studio/view/page.inc
+tools/viewtest/viewtest
+tools/viewtest/json.inc
+tools/viewtest/fuzz.*
+src/studio/game/files.inc
 katana-dev
 katana-dev2
 katana-dev3
@@ -35,3 +41,8 @@ katana-cuda
 desktop-qt/packaging/tools/*.AppImage
 tmp-pqc/
 tools/mathtest/mathtest
+/geotest
+tools/mattest/mattest
+tools/standin/standin
+tools/mattest/out/
+tools/studio/audiotest/audiotest

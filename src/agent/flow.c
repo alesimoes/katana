@@ -140,11 +140,11 @@ static const FlowTr FL_TR_DELIVER[] = { {FS_ANY, FE_SENT_FILE, 1} };
 /* jogo: desenho no papel, esqueleto que ja roda, uma mecanica por vez com a verificacao, arte so depois, acabamento, entrega. Quem diz se
  * passou e o `katana game check` (app/game.c), nunca o modelo. Dura varios pedidos; o Render tem lugar aqui (arte) e nao abre o fluxo image */
 static const FlowSt FL_ST_GAME[] = {
-    {"design",   "write the design: one paragraph and 3 to 6 mechanics, the smallest first; then create the skeleton with `katana game new`", "Write|Bash|TodoWrite|AskUserQuestion"},
+    {"design",   "write the design: one paragraph and 3 to 6 mechanics, the smallest first; then make it: a whole game with levels and 3D parts with Studio (catalog first, then make), a game of another kind with `katana game new`", "Write|Bash|TodoWrite|AskUserQuestion|Studio"},
     {"skeleton", "the skeleton is on disk: run `katana game check` on it before any change", "Bash|Read"},
-    {"mechanic", "the game passes its check. Write the next mechanic, the rule and its test first, then the drawing; when none is left, make the art or give the finish", "Write|Edit|Read|TodoWrite|Render|Bash"},
-    {"check",    "files changed: run `katana game check` and read its last line", "Bash|Write|Edit"},
-    {"fix",      "the check failed: $E$F. Fix that first error with the smallest Edit, then check again", "Edit|Read|Grep|Write"},
+    {"mechanic", "the game passes its check. Write the next mechanic, the rule and its test first, then the drawing (in a Studio project: Studio make with only the keys that change); when none is left, make the art or give the finish", "Write|Edit|Read|TodoWrite|Render|Bash|Studio"},
+    {"check",    "files changed: run `katana game check` (in a Studio project: Studio make) and read its last line", "Bash|Write|Edit|Studio"},
+    {"fix",      "the check failed: $E$F. Fix that first error with the smallest Edit, then check again (in a Studio project: do what the line `next:` says)", "Edit|Read|Grep|Write|Studio"},
     {"art",      "an image is ready: cut it with `katana game sprite`, pack several with `katana game sheet`, and use it in the drawing code", "Bash|Render|Edit|Write|Read"},
     {"polish",   "all mechanics or the art are in: sounds, messages, start and end screens; then the last `katana game check`", "Edit|Write|Bash|Read"},
     {"deliver",  "the finished game passes: send the picture of the last check with SendUserFile, say how to open and play it, and ask what to change", "SendUserFile|ToolSearch"},
@@ -360,8 +360,12 @@ static FlowEv fl_event(const char *name, const char *js, const char *end, const 
         }
         if (ev == FE_CMD_FAIL) fl_first_error(r);
         free(cmd);
+    } else if (!strcmp(name, "Studio")) {      /* a ultima linha do make e o veredito; NOT RUN: falta node ou navegador, o jogo nao tem culpa */
+        if (strstr(r, "studio make: FAILED")) { ev = FE_GAME_BAD; fl_first_error(r); }
+        else if (strstr(r, "studio make: NOT RUN")) ev = FE_FAIL;
+        else if (strstr(r, "studio make: ok")) ev = FE_GAME_OK;
     } else if (!strcmp(name, "TodoWrite") || !strcmp(name, "Skill")) {
-        if (!strcmp(name, "Skill") && !strncmp(r, "Loaded skill: game-new", 22)) return FE_GAME_DESIGN;
+        if (!strcmp(name, "Skill") && (!strncmp(r, "Loaded skill: game-new", 22) || !strncmp(r, "Loaded skill: studio", 20))) return FE_GAME_DESIGN;
         if (!failed && (strstr(r, "All steps are completed") || !strncmp(r, "All ", 4))) ev = FE_PLAN_DONE;
     } else if (!strcmp(name, "WebFetch")) {
         if (!failed && (strstr(r, "returned all 13 bytes") || strstr(r, " 0 of 0 bytes"))) ev = FE_FETCH_BAD;
