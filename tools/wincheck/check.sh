@@ -6,7 +6,7 @@
 cd "$(dirname "$0")/../.." || exit 1
 CLANG=${CLANG:-clang}
 command -v "$CLANG" >/dev/null 2>&1 || { echo "wincheck: clang nao encontrado (CLANG=caminho)" >&2; exit 2; }
-sh tools/genweb.sh && sh tools/genhw.sh && sh tools/gengame.sh || exit 1
+for g in genweb genhw gengame genstudio genview gengameplay genmodules; do sh tools/$g.sh || exit 1; done
 # mesmas opcoes do build.bat que mudam a analise
 exec "$CLANG" --target=x86_64-pc-windows-msvc -fms-extensions -fms-compatibility -fms-compatibility-version=19.40 -nostdlibinc \
   -isystem tools/wincheck/include -mavx2 -mfma -mf16c -ffast-math -D_CRT_NONSTDC_NO_WARNINGS \

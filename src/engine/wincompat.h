@@ -373,6 +373,17 @@ static inline int mkstemp(char *t) {
     for (int i = 0; i < 50 && wc_tmpname(t); i++) { const int fd = _open(t, _O_RDWR | _O_CREAT | _O_EXCL | _O_BINARY | _O_NOINHERIT, _S_IREAD | _S_IWRITE); if (fd >= 0 || errno != EEXIST) return fd; }
     return -1;
 }
+/* como mkstemp, com um sufixo fixo de n bytes depois dos XXXXXX */
+static inline int mkstemps(char *t, int n) {
+    const size_t l = strlen(t); if (n < 0 || l < 6 + (size_t)n || strncmp(t + l - n - 6, "XXXXXX", 6)) { errno = EINVAL; return -1; }
+    char *s = t + l - n; char tail[64]; if ((size_t)n >= sizeof tail) { errno = EINVAL; return -1; }
+    memcpy(tail, s, (size_t)n + 1);
+    for (int i = 0; i < 50; i++) {
+        *s = 0; const int ok = wc_tmpname(t); memcpy(s, tail, (size_t)n + 1); if (!ok) break;
+        const int fd = _open(t, _O_RDWR | _O_CREAT | _O_EXCL | _O_BINARY | _O_NOINHERIT, _S_IREAD | _S_IWRITE); if (fd >= 0 || errno != EEXIST) return fd;
+    }
+    return -1;
+}
 static inline char *mkdtemp(char *t) {
     const size_t l = strlen(t); if (l < 6 || strcmp(t + l - 6, "XXXXXX")) { errno = EINVAL; return NULL; }
     for (int i = 0; i < 50 && wc_tmpname(t); i++) { if (!_mkdir(t)) return t; if (errno != EEXIST) return NULL; }
@@ -470,6 +481,23 @@ static inline int closedir(DIR *d) {
     if (!d) return -1;
     FindClose(d->h); free(d);
     return 0;
+}
+static int alphasort(const struct dirent **a, const struct dirent **b) { return strcoll((*a)->d_name, (*b)->d_name); }
+/* scandir: a lista (e cada entrada) sai de malloc, quem chama solta; -1 sem a pasta ou sem memoria */
+static inline int scandir(const char *path, struct dirent ***out, int (*sel)(const struct dirent *), int (*cmp)(const struct dirent **, const struct dirent **)) {
+    DIR *d = opendir(path); if (!d) return -1;
+    struct dirent **v = NULL, *e; int n = 0, cap = 0, ok = 1;
+    while (ok && (e = readdir(d))) {
+        if (sel && !sel(e)) continue;
+        if (n == cap) { cap = cap * 2 + 32; struct dirent **q = (struct dirent **)realloc(v, (size_t)cap * sizeof *q); if (!q) { ok = 0; break; } v = q; }
+        if (!(v[n] = (struct dirent *)malloc(sizeof **v))) { ok = 0; break; }
+        *v[n++] = *e;
+    }
+    closedir(d);
+    if (!ok) { while (n) free(v[--n]); free(v); errno = ENOMEM; return -1; }
+    if (cmp && n > 1) qsort(v, (size_t)n, sizeof *v, (int (*)(const void *, const void *))cmp);
+    *out = v;
+    return n;
 }
 
 #include "wincompat_thread.h"

@@ -217,6 +217,7 @@ static int place_note(const char *msg, char *out, size_t cap) {
 }
 #else
 /* a busca de lugares percorre o disco com nomes POSIX: sem ela no Windows */
+static char g_place_dirs[4][1100]; static int g_place_nd;
 static int ff_resolve_missing(const char *abs, char *out, size_t cap) { (void)abs; (void)out; (void)cap; return 0; }
 static int place_note(const char *msg, char *out, size_t cap) { (void)msg; (void)cap; out[0] = 0; return 0; }
 #endif
