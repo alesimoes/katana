@@ -6,7 +6,7 @@ writes to the file, runs it, mounts it or unpacks it to disk, and it does not br
 
 ## Reader interface for other modules
 
-`src/katana.c` includes `forensic/all.c`; anything included after it can call the functions below (prefix `bx_`, all `static`).
+The module `forensic` includes `forensic/all.c`; a module that declares `.needs = "forensic"` can call the functions below (prefix `bx_`, all `static`).
 They do not print, do not depend on the tool, and return empty or shortened tables for damaged input instead of failing.
 
 ```c
@@ -42,8 +42,8 @@ call of the tool itself (`bx_run` frees every block of the module when it starts
 
 ## The tool
 
-`Dissect(path, action, ...)` (`src/tools/dissect.c`). It is listed by name and not declared in the prompt. `KATANA_FORENSIC=0`
-turns it off.
+`Dissect(path, action, ...)` (`src/tools/dissect.c`), in the module `forensic` (`src/modules/forensic.c`, `docs/modules.md`):
+`katana module off forensic` turns it off. It is listed by name and not declared in the prompt.
 
 | Action | Arguments | Result |
 |---|---|---|

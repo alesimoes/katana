@@ -1,6 +1,5 @@
 /* ---------- tools/dissect.c: Dissect, a analise de arquivos bit a bit de src/forensic/ como ferramenta do agente (docs/forensic.md) ----------
- * Uma ferramenta so, com action. So le o arquivo. KATANA_FORENSIC=0 desliga e tira a ferramenta da lista. */
-static int bx_off(void) { const char *e = getenv("KATANA_FORENSIC"); return e && atoi(e) == 0; }
+ * Uma ferramenta so, com action. So le o arquivo. Liga e desliga pelo modulo (katana module off forensic). */
 static const char CT_DISSECT_DESC[] =
     "Analyses any file bit by bit, read-only: executables (ELF, PE, Mach-O), objects, archives, images and their metadata, audio and video containers, "
     "documents, partition tables and file systems of disk images, memory dumps. Actions: identify (default: format by content, sha256, entropy), "
@@ -27,7 +26,6 @@ static const char CT_DISSECT_PROPS[] =
     "\"min\": {\"type\": \"integer\", \"description\": \"Minimum length for strings; window for entropy\"}";
 static const char CT_DISSECT_REQ[] = "\"path\"";
 static void ct_dissect(const char *js, const char *end, char *out, size_t cap) {
-    if (bx_off()) { snprintf(out, cap, "error: Dissect is turned off (KATANA_FORENSIC=0). Unset KATANA_FORENSIC to use it."); return; }
     static const char *const keys[] = {"path", "action", "part", "member", "other", "pattern", "spec", "format", "arch", "symbol", "offset", "size", "addr"};
     char *v[13]; for (int i = 0; i < 13; i++) v[i] = ct_str(js, end, keys[i]);
     BxReq r; memset(&r, 0, sizeof r);
