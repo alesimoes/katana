@@ -46,6 +46,7 @@ static void wo_emit(const WoPart *p, WoPrim *pr) {
             const double a = 1.5707963267948966 * i / p->seg, b = 1.5707963267948966 * (i + 1) / p->seg, ax = -x + 2 * x * cos(a), az = -z + 2 * z * sin(a), bx = -x + 2 * x * cos(b), bz = -z + 2 * z * sin(b);
             const double t[3][3] = {{-x, y, -z}, {bx, y, bz}, {ax, y, az}}, s[4][3] = {{ax, -y, az}, {ax, y, az}, {bx, y, bz}, {bx, -y, bz}}; wo_poly(q, p, t, 3); wo_poly(&pr[WM_CURB], p, s, 4);
         } break;
+        case WP_MESH: { const WoShape *m = &g_sc.x[p->mesh]; const int v = q->nv; for (int i = 0; i < m->nv; i++) { double w[3], nw[3]; wo_loc(p, m->v + (size_t)i * 6, 0, w); wo_loc(p, m->v + (size_t)i * 6 + 3, 1, nw); wo_pv(q, w, nw); } for (int i = 0; i + 2 < m->ni; i += 3) wo_pt(q, v + (int)m->ix[i], v + (int)m->ix[i + 1], v + (int)m->ix[i + 2]); } break;
         default: { const double a[4][3] = {{x * 0.35, -y, -z}, {-x * 0.35, -y, -z}, {-x, y, 0}, {x, y, 0}}, b[4][3] = {{x, y, 0}, {-x, y, 0}, {-x * 0.12, -y, z}, {x * 0.12, -y, z}}; wo_poly(q, p, a, 4); wo_poly(q, p, b, 4); }
     }
 }
@@ -87,6 +88,7 @@ static void wo_write_glb(const char *path, const char *kind, double dy, double b
     for (int k = 0; k < 3; k++) { box[k] = 1e9; box[3 + k] = -1e9; }
     for (int i = 0; i < g_sc.np; i++) g_sc.p[i].c[1] += dy;
     for (int i = 0; i < g_wo_nspot; i++) g_wo_spot[i].y += dy;
+    for (int i = 0; i < g_sc.nl; i++) g_sc.l[i].p.y += dy;
     free(g_wo_mix); g_wo_mix = NULL; g_wo_nmix = 0;
     for (int i = 0; i < g_sc.nm; i++) if (g_sc.m[i].mat == WM_TERRAIN && (g_wo_mix = malloc((size_t)g_sc.m[i].nv * 20 + 1))) { g_wo_nmix = g_sc.m[i].nv; for (int k = 0; k < g_wo_nmix; k++) memcpy(g_wo_mix + k * 5, g_sc.m[i].v[k].w, 20); break; }
     for (int i = 0; i < g_sc.nm; i++) for (int k = 0; k < g_sc.m[i].nv; k++) g_sc.m[i].v[k].p[1] += (float)dy;
@@ -110,6 +112,7 @@ static void wo_write_glb(const char *path, const char *kind, double dy, double b
         wo_sf(&o.mesh, "%s{\"name\":\"door\",\"primitives\":[", o.nmesh ? "," : ""); wo_prim(&o, &one[p->mat], id[p->mat], 1); if (one[WM_METAL].ni && p->mat != WM_METAL) wo_prim(&o, &one[WM_METAL], id[WM_METAL], 0); wo_sf(&o.mesh, "]}"); GROWBOX(&one[p->mat], 6, hx, hy, hz);
         wo_sf(&node, ",{\"name\":\"door_%d\",\"mesh\":%d,\"translation\":[%.6g,%.6g,%.6g],\"extras\":{\"hinge\":[0,1,0],\"open\":%.4f,\"collision\":{\"shape\":\"box\",\"size\":[%.4g,%.4g,%.4g],\"mass\":25}}}", d++, o.nmesh++, hx, hy, hz, 1.5708 * p->k, ax ? 2 * p->h[0] : 2 * w, 2 * p->h[1], ax ? 2 * w : 2 * p->h[2]); nn++;
     }
+    for (int i = 0; i < g_sc.nl; i++) { const WoLight *l = &g_sc.l[i]; wo_sf(&node, ",{\"name\":\"light_%d\",\"translation\":[%.5g,%.5g,%.5g],\"extensions\":{\"KHR_lights_punctual\":{\"light\":%d}}}", i, l->p.x, l->p.y, l->p.z, i); nn++; }      /* lampadas dos comodos */
     /* extras da raiz */
     wo_sf(&ex, "{\"collision\":{\"shape\":\"box\",\"size\":[%.4g,%.4g,%.4g],\"mass\":0},\"world\":{\"kind\":\"%s\",\"spawn\":[%.4g,%.4g,%.4g],\"surfaces\":{", box[3] - box[0], box[4] - box[1], box[5] - box[2], kind, g_sc.spawn.x, g_sc.spawn.y + dy, g_sc.spawn.z);
     { int f = 1; for (int i = 0; i < WM_N; i++) if (used[i]) { int dup = 0; for (int k = 0; k < i; k++) dup |= used[k] && !strcmp(g_wm[k].surface, g_wm[i].surface); if (dup) continue; wo_sf(&ex, "%s\"%s\":%.2f", f ? "" : ",", g_wm[i].surface, g_wm[i].friction); f = 0; } }
@@ -126,8 +129,12 @@ static void wo_write_glb(const char *path, const char *kind, double dy, double b
     wo_sf(&j, "{\"asset\":{\"version\":\"2.0\",\"generator\":\"katana world\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"name\":\"%s\",\"children\":[", kind); for (int i = 1; i < nn; i++) wo_sf(&j, "%s%d", i > 1 ? "," : "", i);
     wo_sf(&j, "],\"extras\":"); 
 #define WO_CAT(s) (j.p = wo_grow(j.p, j.n + 1, j.n + (s).n + 1), memcpy(j.p + j.n, (s).p, (s).n + 1), j.n += (s).n)
-    WO_CAT(ex); wo_sf(&j, "}"); WO_CAT(node); wo_sf(&j, "],\"meshes\":["); WO_CAT(o.mesh); wo_sf(&j, "],\"materials\":["); f = 1;
-    for (int i = 0; i < WM_N; i++) if (used[i]) { const WoMat *m = &g_wm[i]; const int leaf = !strcmp(m->surface, "foliage") || i == WM_GLASS || i == WM_WATER; wo_sf(&j, "%s{\"name\":\"%s\",\"pbrMetallicRoughness\":{\"baseColorFactor\":[%.4g,%.4g,%.4g,%.4g],\"metallicFactor\":%.3g,\"roughnessFactor\":%.3g}%s%s,\"extras\":{\"surface\":\"%s\",\"friction\":%.3g}}", f ? "" : ",", m->name, m->c[0], m->c[1], m->c[2], m->c[3], m->metal, m->rough, m->c[3] < 1 ? ",\"alphaMode\":\"BLEND\"" : "", leaf ? ",\"doubleSided\":true" : "", m->surface, m->friction); f = 0; }
+    WO_CAT(ex); wo_sf(&j, "}"); WO_CAT(node); wo_sf(&j, "]");
+    { int glow = 0; for (int i = 0; i < WM_N; i++) glow |= used[i] && g_wm[i].glow[3] > 1; if (glow || g_sc.nl) wo_sf(&j, ",\"extensionsUsed\":[%s%s%s]", g_sc.nl ? "\"KHR_lights_punctual\"" : "", glow && g_sc.nl ? "," : "", glow ? "\"KHR_materials_emissive_strength\"" : ""); }
+    if (g_sc.nl) { wo_sf(&j, ",\"extensions\":{\"KHR_lights_punctual\":{\"lights\":["); for (int i = 0; i < g_sc.nl; i++) wo_sf(&j, "%s{\"type\":\"point\",\"color\":[1,0.83,0.64],\"intensity\":%.4g,\"range\":%.3g}", i ? "," : "", g_sc.l[i].cd, g_sc.l[i].range); wo_sf(&j, "]}}"); }
+    wo_sf(&j, ",\"meshes\":["); WO_CAT(o.mesh); wo_sf(&j, "],\"materials\":["); f = 1;
+    for (int i = 0; i < WM_N; i++) if (used[i]) { const WoMat *m = &g_wm[i]; const int leaf = !strcmp(m->surface, "foliage") || i == WM_GLASS || i == WM_WATER; wo_sf(&j, "%s{\"name\":\"%s\",\"pbrMetallicRoughness\":{\"baseColorFactor\":[%.4g,%.4g,%.4g,%.4g],\"metallicFactor\":%.3g,\"roughnessFactor\":%.3g}%s%s,\"extras\":{\"surface\":\"%s\",\"friction\":%.3g}}", f ? "" : ",", m->name, m->c[0], m->c[1], m->c[2], m->c[3], m->metal, m->rough, m->c[3] < 1 ? ",\"alphaMode\":\"BLEND\"" : "", leaf ? ",\"doubleSided\":true" : "", m->surface, m->friction); f = 0;
+        if (m->glow[3] > 0) { j.n--; while (j.p[j.n] != '}') j.n--; wo_sf(&j, ",\"emissiveFactor\":[%.3g,%.3g,%.3g]", m->glow[0], m->glow[1], m->glow[2]); if (m->glow[3] > 1) wo_sf(&j, ",\"extensions\":{\"KHR_materials_emissive_strength\":{\"emissiveStrength\":%.3g}}", m->glow[3]); wo_sf(&j, "}"); } }
     wo_sf(&j, "],\"accessors\":["); WO_CAT(o.acc); wo_sf(&j, "],\"bufferViews\":["); WO_CAT(o.view); wo_sf(&j, "],\"buffers\":[{\"byteLength\":%zu}]}", o.nb); while (j.n & 3) wo_sf(&j, " ");
     FILE *fp = fopen(path, "wb"); if (!fp) { wo_next_step("check that the folder of the output file exists and can be written"); wo_fail("cannot write %.200s", path); }
     const uint32_t hd[5] = {0x46546C67u, 2, (uint32_t)(28 + j.n + o.nb), (uint32_t)j.n, 0x4E4F534Au}, bh[2] = {(uint32_t)o.nb, 0x004E4942u}; int ok = fwrite(hd, 4, 5, fp) == 5 && fwrite(j.p, 1, j.n, fp) == j.n && fwrite(bh, 4, 2, fp) == 2 && fwrite(o.bin, 1, o.nb, fp) == o.nb; ok &= fclose(fp) == 0;

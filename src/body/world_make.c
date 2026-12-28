@@ -45,7 +45,7 @@ static void wo_read_rooms(const char *js, int kind, WoRooms *R) {
     memset(R, 0, sizeof *R); const char *v = wo_key(js, "rooms"); if (!v || !strncmp(v, "null", 4)) return;
     const char *ex = kind == WK_SHOP ? "use \"rooms\":[\"shop\",\"storage\",\"office\",\"bathroom\"]" : "use \"rooms\":[\"living\",\"kitchen\",\"bedroom\",\"bathroom\"]";
     if (kind != WK_HOUSE && kind != WK_SHOP) { wo_next_step("remove \"rooms\", or use \"kind\":\"house\""); wo_fail("rooms: only a house or a shop takes a list of rooms"); }
-    static const struct { const char *n; int t, shop; } N[] = {{"living", WR_LIVING, 0}, {"kitchen", WR_KITCHEN, 0}, {"bedroom", WR_BED, 0}, {"bathroom", WR_BATH, 2}, {"office", WR_OFFICE, 2}, {"storage", WR_STORE, 2}, {"shop", WR_SHOP, 1}};
+    static const struct { const char *n; int t, shop; } N[] = {{"living", WR_LIVING, 0}, {"kitchen", WR_KITCHEN, 0}, {"bedroom", WR_BED, 0}, {"bathroom", WR_BATH, 2}, {"office", WR_OFFICE, 2}, {"storage", WR_STORE, 2}, {"dining", WR_DINING, 0}, {"laundry", WR_LAUNDRY, 0}, {"closet", WR_CLOSET, 0}, {"shop", WR_SHOP, 1}}; enum { NN = sizeof N / sizeof N[0] };
     if (*v != '[') { wo_next_step("%s", ex); wo_fail("rooms: must be a list"); }
     const char *p = v + 1; while (isspace((unsigned char)*p)) p++; const int nested = *p == '[';
     for (int depth = 1; *p && depth; p++) {
@@ -54,7 +54,7 @@ static void wo_read_rooms(const char *js, int kind, WoRooms *R) {
         else if (*p == '"') {
             const char *s = ++p; while (*p && *p != '"') p++; if (!*p) break;
             if (!nested) R->storeys = 1;
-            int k = -1; for (int i = 0; i < 7; i++) if (strlen(N[i].n) == (size_t)(p - s) && !memcmp(N[i].n, s, (size_t)(p - s)) && (kind == WK_SHOP ? N[i].shop : N[i].shop != 1)) k = i;
+            int k = -1; for (int i = 0; i < NN; i++) if (strlen(N[i].n) == (size_t)(p - s) && !memcmp(N[i].n, s, (size_t)(p - s)) && (kind == WK_SHOP ? N[i].shop : N[i].shop != 1)) k = i;
             if (k < 0 || !R->storeys || R->n[R->storeys - 1] == 8) { wo_next_step("%s", ex); wo_fail("rooms: \"%.*s\" is not a room of a %s, or more than 8 on a storey", (int)(p - s > 30 ? 30 : p - s), s, g_wk[kind].name); }
             R->type[R->storeys - 1][R->n[R->storeys - 1]++] = N[k].t;
         }
@@ -63,7 +63,7 @@ static void wo_read_rooms(const char *js, int kind, WoRooms *R) {
 }
 typedef struct { int kind, storeys, river, furnished, inside, style, roof, paint; WoRooms rooms; double X, Z, H, relief, veg; } WoAsk;
 static void wo_scene(const WoAsk *a, uint64_t seed) {
-    wo_scene_begin(seed); g_rd = NULL; g_nrd = 0; WoRng r = wo_rng(seed, 3); g_wo_style = a->style; g_wo_roofask = a->roof; g_wo_paintask = a->paint; g_wo_rooms = a->rooms; g_wo_fy = 0;
+    wo_scene_begin(seed); g_rd = NULL; g_nrd = 0; WoRng r = wo_rng(seed, 3); g_wo_style = a->style; g_wo_roofask = a->roof; g_wo_paintask = a->paint; g_wo_rooms = a->rooms; g_wo_fy = 0; g_wo_fine = a->kind == WK_HOUSE || a->kind == WK_SHOP ? g_cfg.lod : a->kind == WK_APT || a->kind == WK_FARM ? g_cfg.lod > 0 : 0;
     switch (a->kind) {
         case WK_CITY: wo_city(a->X, a->Z, a->storeys, seed); break;
         case WK_HILL: wo_hillside(a->X, a->Z, a->storeys, seed); break;
@@ -71,7 +71,7 @@ static void wo_scene(const WoAsk *a, uint64_t seed) {
         case WK_LAND: wo_rural(a->X, a->Z, a->relief, a->river, 0, seed); break;
         case WK_HOUSE: case WK_APT: case WK_SHOP: {
             WoPlan P; const int k = a->kind - WK_HOUSE, st = a->storeys ? a->storeys : k == 1 ? 4 : 1;
-            if (!wo_plan(&P, k, a->X, a->Z, st, &r)) { if (a->rooms.storeys) { wo_next_step("use \"size\":[%g,0,%g], or fewer rooms", wo_min(a->X + 2, 14), wo_min(a->Z + 3, k ? 16 : 14)); wo_fail("rooms: they do not fit in %.1f x %.1f m (each storey needs the same number of rooms; bathroom 1.6 m, living 3 m, others 2.3 m of depth, two columns)", a->X, a->Z); } wo_next_step(k == 1 ? "use \"size\":[16,0,16]" : st > 1 ? "use \"size\":[10,0,11]" : "use \"size\":[9,0,10]"); wo_fail("size: a %s of %d storeys does not fit in %.1f x %.1f m with rooms, corridor and stairs to human scale", g_wk[a->kind].name, st, a->X, a->Z); }
+            if (!wo_plan(&P, k, a->X, a->Z, st, &r)) { if (a->rooms.storeys) { wo_next_step("use \"size\":[%g,0,%g], or fewer rooms", wo_min(a->X + 2, 14), wo_min(a->Z + 3, k ? 16 : 14)); wo_fail("rooms: they do not fit in %.1f x %.1f m (depth of each: bathroom 1.6 m, kitchen 2.2 m, bedroom 2.6 m, living 3 m; two columns, the stairs take part of one)", a->X, a->Z); } wo_next_step(k == 1 ? "use \"size\":[16,0,16]" : st > 1 ? "use \"size\":[10,0,11]" : "use \"size\":[9,0,10]"); wo_fail("size: a %s of %d storeys does not fit in %.1f x %.1f m with rooms, corridor and stairs to human scale", g_wk[a->kind].name, st, a->X, a->Z); }
             const int t0 = g_sc.nt, in = wo_inside(k == 1); const WoF o = wo_enter(0, WO_SLAB, 0, 0); wo_build(&P, in, &r); wo_leave(o); const double gx = (P.cx0 + P.cx1) / 2;
             if (in) wo_nav(-a->X / 2 - 0.5, a->X / 2 + 0.5, -a->Z / 2 - 0.5, a->Z / 2 + 2.4, wo_v(gx, 0, a->Z / 2 + 1.4), t0, g_wk[a->kind].name);
             g_sc.spawn = wo_v(gx, 0, a->Z / 2 + 1.4);
@@ -117,18 +117,19 @@ static int world_make(const StAsk *ask, StGot *got) {
     /* do mais rico ao mais leve; fica com o primeiro que cabe no teto */
     static const struct { int inside, tower, furnish, lod; } lv[] = {{999, 1, 1, 2}, {999, 1, 1, 1}, {999, 0, 1, 1}, {24, 0, 1, 1}, {16, 0, 1, 1}, {12, 0, 1, 1}, {8, 0, 1, 1}, {6, 0, 1, 1}, {4, 0, 1, 1}, {4, 0, 1, 0}, {3, 0, 1, 0}, {2, 0, 1, 0}, {1, 0, 1, 0}, {1, 0, 0, 0}, {0, 0, 0, 1}, {0, 0, 0, 0}};
     const int nl = (int)(sizeof lv / sizeof lv[0]); long tris = 0, least = 0; int fit = -1; uint64_t seed = ask->seed;
-    for (int i = 0; i < nl && fit < 0; i++) {
-        wo_mem_end(); g_cfg = (WoCfg){a.inside ? lv[i].inside : 0, lv[i].tower || k == WK_APT, a.furnished && lv[i].furnish, lv[i].lod, a.veg, cap}; wo_scene(&a, seed); tris = wo_count_tris(); if (!least || tris < least) least = tris;
-        if (tris <= cap) fit = i;
-    }
+#define WO_FIT(first) do { fit = -1; for (int i = (first); i < nl && fit < 0; i++) { \
+        wo_mem_end(); g_cfg = (WoCfg){a.inside ? lv[i].inside : 0, lv[i].tower || k == WK_APT, a.furnished && lv[i].furnish, lv[i].lod, a.veg, cap}; wo_scene(&a, seed); tris = wo_count_tris(); if (!least || tris < least) least = tris; \
+        if (tris <= cap) fit = i; } } while (0)
+    WO_FIT(0);
     if (fit < 0) { if (k <= WK_LAND) wo_next_step("ask for a smaller \"size\", or raise max_tris to %ld", least + least / 50 + 1); else wo_next_step("raise max_tris to %ld", least + least / 50 + 1); wo_fail("max_tris: this %s needs at least %ld triangles and the limit is %ld", g_wk[k].name, least, cap); }
     const int scene = k <= WK_BARN;
     while (scene) {
         wo_check(); if (!g_rep.fails) break;
         if (++attempt >= 12) { char why[240]; snprintf(why, sizeof why, "%s", g_rep.first); wo_next_step("use another \"seed\", like %llu", (unsigned long long)(ask->seed + 1)); wo_fail("seed: no sound %s came out of this seed (%.200s)", g_wk[k].name, why); }
-        do { wo_mem_end(); seed = wo_mix(wo_mix(ask->seed) + 1000 + (uint64_t)attempt); wo_scene(&a, seed); tris = wo_count_tris(); } while (tris > cap && ++attempt < 12);
-        if (tris > cap) { wo_next_step("raise max_tris to %ld", tris + tris / 50); wo_fail("max_tris: this %s needs %ld triangles and the limit is %ld", g_wk[k].name, tris, cap); }
+        do { seed = wo_mix(wo_mix(ask->seed) + 1000 + (uint64_t)attempt); WO_FIT(0); } while (fit < 0 && ++attempt < 12);      /* outro sorteio pode pedir outro nivel de detalhe */
+        if (fit < 0) { wo_next_step("raise max_tris to %ld", tris + tris / 50); wo_fail("max_tris: this %s needs %ld triangles and the limit is %ld", g_wk[k].name, tris, cap); }
     }
+#undef WO_FIT
     double lo = 1e9; for (int i = 0; i < g_sc.np; i++) { const WoPart *p = &g_sc.p[i]; lo = wo_min(lo, p->c[1] - p->h[0] * fabs(p->r[1]) - p->h[1] * fabs(p->r[4]) - p->h[2] * fabs(p->r[7])); } if (g_sc.ter.h) for (int i = 0; i < g_sc.ter.nx * g_sc.ter.nz; i++) lo = wo_min(lo, g_sc.ter.h[i]);
     double box[6]; wo_write_glb(ask->out, g_wk[k].name, k <= WK_LAND ? -lo : 0, box);
     if (scene) snprintf(got->note, sizeof got->note, "%s %.0f x %.0f x %.0f m, %ld triangles, %d buildings (%d with rooms), %d doors, %d plants; checked: nothing floats or overlaps, %d rooms reachable", g_wk[k].name, box[3] - box[0], box[5] - box[2], box[4] - box[1], tris, g_sc.buildings, g_sc.enterable, g_sc.nd, g_sc.plants, g_rep.rooms);
