@@ -16,6 +16,10 @@ with a reference that has no incremental state.
   not stop at end of text), silu (SiLU gate after the linear attention), nodilation (n-gram convolution without
   dilation), meaninject (no write gate), notile (value heads taken in file order), norelu (block scores without ReLU).
 
+--image puts two images in the sequence: random vectors in place of the embeddings, three-axis rotary positions (start,
+row, column; the text goes on from start + the larger side), one image token id for every vector in the n-grams. The rule
+of the mutation noimgpos (images take the plain positions) and imgid (n-grams see the internal ids) must then fail.
+
 --fused writes the pairs of projections that read the same input as one tensor each, as the Qwen4 files do: rows of the
 first, then rows of the second (hc_*_down_inject, attn_qkv_gate, ssm_beta_alpha). --fused swap writes each pair in the
 wrong order (second, then first): q4check must then fail.
@@ -31,7 +35,7 @@ be derived). On the card these experts go up in the exact 8-bit layout. Slow to 
 """
 import argparse, math, os, random, struct
 
-from make_tiny_gguf import bytes_to_unicode, s, kv_str, kv_u32, kv_f32, kv_bool, kv_arr_str, kv_arr_i32
+from make_tiny_gguf import TEMPLATES, bytes_to_unicode, s, kv_str, kv_u32, kv_f32, kv_bool, kv_arr_str, kv_arr_i32
 
 
 def kv_arr_u64(k, v): return s(k) + struct.pack("<I", 9) + struct.pack("<IQ", 10, len(v)) + struct.pack("<%dQ" % len(v), *v)
@@ -45,6 +49,10 @@ ap.add_argument("--mutate", default="")
 ap.add_argument("--fused", nargs="?", const="ab", default="", choices=["ab", "swap"], help="pairs of projections fused in one tensor (swap: wrong order)")
 ap.add_argument("--big", type=float, default=1.0, help="scale of the weights before every sigmoid/SiLU (saturated activations)")
 ap.add_argument("--gpu", action="store_true", help="DeltaNet heads of 128 and BF16 projections: the shape the Vulkan path accepts (slower to build; use a small --n)")
+ap.add_argument("--chat", action="store_true", help="chat template in the shape of the Qwen4 one (tools, reasoning), for the training tests")
+ap.add_argument("--image", action="store_true", help="two images in the sequence (three-axis positions)")
+ap.add_argument("--dim", type=int, default=0, help="width of the model (default 64 with --mm, else 16); 128 with --mm and KATANA_Q4_MVROWS=128 sends the attention output to the batched product with the mixers still in the small-matrix one")
+ap.add_argument("--ihd", type=int, default=0, help="width of an indexer head (default 8); with --dim 128 and KATANA_Q4_MVROWS=128, 64 sends only the indexer q to the batched product (as on Qwen4) and 128 the q and the k")
 ap.add_argument("--mm", action="store_true", help="--gpu with width 64 and Q8_0 projections: the shape the batched products of the card accept (slower still)")
 ap.add_argument("--lowexp", action="store_true", help="--mm with width 256 and the expert types of Qwen3.8-Flash-Next: gate/up IQ3_XXS, down Q2_0 (slowest; use a small --n)")
 a = ap.parse_args()
@@ -53,9 +61,10 @@ a.gpu = a.gpu or a.mm
 rnd = random.Random(a.seed)
 
 d, R, RANK, NL, EVERY = (256, 4, 64, 8, 4) if a.lowexp else (64, 4, 64, 8, 4) if a.mm else (16, 4, 8, 8, 4)
+if a.dim > 0: d = a.dim
 D = d * R
 HEADS, KV, HD, ROPE = 4, 2, 32 if a.mm else 16, 8
-IN, IHD, BUDGET, RATIO = 2, 8, 8, 4
+IN, IHD, BUDGET, RATIO = 2, a.ihd or 8, 8, 4
 DK, NG, NV, DV, CK = (128, 2, 6, 128, 4) if a.gpu else (8, 2, 6, 8, 4)
 PT = 8 if a.mm else 30 if a.gpu else 0        # projections: Q8_0, BF16 or F32
 INNER, C = NV * DV, 2 * NG * DK + NV * DV
@@ -71,7 +80,9 @@ MULT = [2 * rnd.randrange(1 << 43) + 1 for _ in range(NGRAM)]
 b2u = bytes_to_unicode()
 tokens = [b2u[b] for b in range(256)] + ["<|endoftext|>", "<|im_start|>", "<|im_end|>"]
 types = [1] * 256 + [3] * 3
+if a.chat: tokens.append("he"); types.append(1)      # the result of the only merge: without it a text with "he" does not round-trip
 V, EOS = len(tokens), 256
+IMG_ID, VIS_BASE = 251, 1 << 30     # id the n-grams see for every image vector; internal ids of katana
 
 
 # ---------- values exactly as each type stores them
@@ -204,6 +215,22 @@ IDS = [rnd.randrange(256) for _ in range(a.n)]
 for i in range(0, a.n, 5): IDS[i] = IDS[max(0, i - 3)]
 for i in (4, 5, 11, 30, 61):
     if i < a.n: IDS[i] = EOS
+FILE_IDS, POS, IMGS = list(IDS), [(t, t, t) for t in range(a.n)], []
+if a.image:
+    at, sizes = (6, a.n // 2 + 1), ((3, 5), (4, 2))      # start, (rows, columns)
+    for k, (st, (gh, gw)) in enumerate(zip(at, sizes)):
+        assert st + gh * gw < a.n and (k == 0 or st > at[0] + sizes[0][0] * sizes[0][1]), "--n too small for --image"
+        IMGS.append((gh, gw, mat(gh * gw, d, 0.5)))
+        for i in range(gh * gw): FILE_IDS[st + i], IDS[st + i] = VIS_BASE | k << 16 | i, IMG_ID
+    nxt, t = 0, 0
+    while t < a.n:
+        k = at.index(t) if t in at else -1
+        if k < 0: POS[t] = (nxt,) * 3; nxt += 1; t += 1; continue
+        gh, gw = sizes[k]
+        for i in range(gh * gw): POS[t + i] = (nxt, nxt + i // gw, nxt + i % gw)
+        nxt += max(gh, gw); t += gh * gw
+    if a.mutate == "noimgpos": POS = [(t, t, t) for t in range(a.n)]
+    if a.mutate == "imgid": IDS = list(FILE_IDS)
 
 
 # ---------- GGUF
@@ -295,6 +322,7 @@ for l, p in enumerate(W["l"]):
 A = "qwen4exp"
 tmpl = ("{% for message in messages %}{{'<|im_start|>' + message['role'] + '\\n' + message['content'] + '<|im_end|>' + '\\n'}}"
         "{% endfor %}{% if add_generation_prompt %}{{ '<|im_start|>assistant\\n<think>\\n' }}{% endif %}")
+if a.chat: tmpl = TEMPLATES["qwen4"]
 kvs = [kv_str("general.architecture", A), kv_u32(A + ".block_count", NL), kv_u32(A + ".context_length", 512), kv_u32(A + ".embedding_length", d),
        kv_u32(A + ".attention.head_count", HEADS), kv_u32(A + ".attention.head_count_kv", KV), kv_f32(A + ".rope.freq_base", BASE),
        kv_f32(A + ".attention.layer_norm_rms_epsilon", EPS), kv_u32(A + ".expert_count", E), kv_u32(A + ".expert_used_count", USED),
@@ -305,7 +333,7 @@ kvs = [kv_str("general.architecture", A), kv_u32(A + ".block_count", NL), kv_u32
        kv_u32(A + ".hyper_connection.low_rank", RANK), kv_u32(A + ".attention.indexer.head_count", IN), kv_u32(A + ".attention.indexer.key_length", IHD),
        kv_u32(A + ".attention.indexer.top_k", BUDGET), kv_arr_i32(A + ".attention.compress_ratios", [0 if p["lin"] else RATIO for p in W["l"]]),
        kv_arr_i32(A + ".ple.layers", [PLE_L]), kv_u32(A + ".ple.ngram_size", NGRAM), kv_u32(A + ".ple.heads_per_ngram", HPN),
-       kv_u32(A + ".ple.conv_kernel", PK), kv_u32(A + ".ple.eos_token_id", EOS), kv_u32(A + ".embedding_length_per_layer_input", PD),
+       kv_u32(A + ".ple.conv_kernel", PK), kv_u32(A + ".ple.eos_token_id", EOS), kv_u32(A + ".ple.image_token_id", IMG_ID), kv_u32(A + ".embedding_length_per_layer_input", PD),
        kv_arr_u64(A + ".ple.layer_multipliers", MULT), kv_arr_u64(A + ".ple.head_offsets", OFF), kv_arr_u64(A + ".ple.head_vocab_sizes", VOC),
        kv_str("tokenizer.ggml.model", "gpt2"), kv_str("tokenizer.ggml.pre", "qwen35"), kv_arr_str("tokenizer.ggml.tokens", tokens),
        kv_arr_i32("tokenizer.ggml.token_type", types), kv_arr_str("tokenizer.ggml.merges", ["h e"]), kv_u32("tokenizer.ggml.bos_token_id", EOS),
@@ -346,7 +374,7 @@ def rms_g(x, w):
 def rope(v, pos):
     o, h = list(v), ROPE // 2
     for i in range(h):
-        ang = pos * BASE ** (-2 * i / ROPE)
+        ang = POS[pos][i % 3] * BASE ** (-2 * i / ROPE)
         c, sn = math.cos(ang), math.sin(ang)
         o[i], o[h + i] = v[i] * c - v[h + i] * sn, v[h + i] * c + v[i] * sn
     return o
@@ -490,7 +518,10 @@ def ple(p, X):
     return out
 
 
-X = [W["emb"][i] * R for i in IDS]
+EMB = [W["emb"][i] if i < V else None for i in IDS]
+for t, i in enumerate(FILE_IDS):
+    if i >= VIS_BASE: EMB[t] = IMGS[i - VIS_BASE >> 16][2][i & 0xFFFF]
+X = [e * R for e in EMB]
 states = []
 for l, p in enumerate(W["l"]):
     if l == PLE_L: X = ple(p, X)
@@ -505,9 +536,12 @@ for l, p in enumerate(W["l"]):
     states.append(X)
 logits = [mv(W["head"], hc_read(W["hc"], x)[0]) for x in X]
 with open(os.path.join(a.dir, "ref.bin"), "wb") as f:
-    f.write(b"Q4RF" + struct.pack("<4i", a.n, NL, D, V) + struct.pack("<%di" % a.n, *IDS))
+    f.write(b"Q4RF" + struct.pack("<4i", a.n, NL, D, V) + struct.pack("<%di" % a.n, *FILE_IDS))
     for t in range(a.n):
         for l in range(NL): f.write(struct.pack("<%df" % D, *states[l][t]))
     for t in range(a.n): f.write(struct.pack("<%df" % V, *logits[t]))
+    if IMGS:
+        f.write(b"Q4IM" + struct.pack("<i", len(IMGS)))
+        for gh, gw, e in IMGS: f.write(struct.pack("<2i", gh, gw) + struct.pack("<%df" % (gh * gw * d), *flat(e)))
 print("%s: %d tokens, %d layers, sparse attention sees %d of %d positions, largest logit %.2f"
       % (a.dir, a.n, NL, SEEN[0], SEEN[1], max(abs(v) for r in logits for v in r)))

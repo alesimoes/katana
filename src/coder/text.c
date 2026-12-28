@@ -541,8 +541,7 @@ static int rd_best_windows(const char *b, size_t n, const char *intent, long ski
                 }
                 wt[k][tl] = 0; tp[k] = wt[k];
             }
-            const char *bm = getenv("KATANA_EMBED_READ_MS");
-            const int got = es_rank(intent, EMB_CODE, tp, NULL, ncs, bm && atoi(bm) > 0 ? atof(bm) : 2500.0, cs);
+            const int got = es_rank_use(ES_READ, intent, tp, NULL, ncs, 0, cs);
             if (got > 0) {
                 double fin[16]; int ord[16], no = 0;
                 for (int k = 0; k < ncs; k++) {

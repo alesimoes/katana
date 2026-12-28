@@ -707,8 +707,32 @@ teaches those three behaviours.
 Without `--families` only the composed families are generated, in the proportion of the v4 file: `x-rare` 95, `x-mcp` 60,
 `x-concept` 58, `x-make` 40, `x-tools` 36, `x-ability` 30, `x-web` 26, `x-fix` 24, `x-config` 24, `x-ps1` 22, `x-clean` 18,
 `x-add` 16, `x-rename` 14, `x-investigate` 12, `x-find` 10, `x-explain` 10, `x-skill` 10, `x-run` 8, and since v6 `x-find6` 30, `x-batch` 20,
-`x-script` 20 (`x-docs` 30 from v5). The mould families
+`x-script` 20 (`x-docs` 30 from v5). Later families give their weight in their own sections. The mould families
 (`brief-*`, `skill-*`, `mcp-*`, `mixed`) stay in the binary and come out when named in `--families`.
+
+### Weights from the failures of real sessions
+
+`--failures SOURCE` (repeatable) raises weights from what the failure detector of `katana agentlog` finds
+(`src/agent/sessfail.c`, `src/app/curriculum_fail.c`). The source is `auto` (katana's own session folders), a folder, one
+`.ksess`, or the output of `katana agentlog --json`. `--failures-days N` limits it to sessions changed in the last N days
+(default 30, 0 = all; it does not apply to the JSON lines).
+
+| pattern | families raised |
+|---|---|
+| `read-repeat` | `x-replan`, `x-stuck`, `x-multi` |
+| `asked-known-fact` | `x-replan`, `x-ctx` |
+| `plan-restart` | `x-replan`, `x-planrun` |
+| `no-text-answer` | `x-katananotes`, `x-explain`, `x-investigate` |
+| `write-repeat` | `x-stuck`, `x-fix` |
+
+The count is of sessions that show the pattern, not of findings, so one looping session does not dominate. A weight grows
+linearly up to 3 times at 8 sessions; a family with two patterns takes the more frequent one; a family with weight 0 stays
+out. Only weights change: no text of a session enters the curriculum. The 3 times and the 8 sessions are a choice, not
+a measured optimum.
+
+`katana curriculum failures [SOURCE...] [--days N]` prints the counts and the new weights without generating anything.
+`katana specialize` passes `--failures auto` when it generates the curriculum itself (`--failures no` turns it off), and
+`tools/curriculum/generate.sh` takes the source as an optional fifth argument.
 
 ## Measured on a file generated before the 2026-11-22 change (seed 7, 2,000 conversations)
 
@@ -835,6 +859,31 @@ without the context block (the policy reads what the engine returned):
 
 `Glob`, `Rename`, `Replace`, `Patch` and `Task*` are not taught (they are not in the table); a file by name is `Find`, a folder listing is
 `Symbols tree` or `Bash`.
+
+## Tools of calculation, security and code; games; the rest of the context block (2026-12-27)
+
+Seven families, all registered in `g_cu_fams`, `g_x_fams` and the default weights. They teach when a tool applies and what to do with its answer,
+never the subject behind it: every fact in a final message is a line of the tool's result, checked by the generator.
+
+| family | file | teaches | weight |
+|---|---|---|---|
+| `x-math` | `scenario_tools.c` | `Calc` against `AdvancedMath`, `Physics`, `Quantum`, `QuantumPhysics`: which one a request asks for, listing the inputs before guessing them, a wrong operation name corrected from the error, a simulation called a simulation | 45 |
+| `x-crypto` | `scenario_tools.c` | `Crypto`, `PostQuantum`, `ChainLab`, `AuthRef`, `AuthCheck`: keys only by file, secrets never repeated, a refusal reported with its reason, a checksum error as an answer | 45 |
+| `x-algo` | `scenario_tools.c` | `RunAlgorithm` (the answer) against `AlgorithmRef` (the code), `LanguageGuide`, `Hardware`, `Targets`, `CodeGen` | 50 |
+| `x-game` | `scenario_game.c` | a browser game with `katana game`: new, one mechanic with its test, a failed check read and fixed, `NOT RUN` never reported as working, a folder that already has a game, an engine that is not installed, sprites, sounds | 14 |
+| `x-ctxfollow` | `scenario_follow.c` | the second request after a block: one more link of the call chain, a text the block did not show (`Find`), a listed absence not searched again | 20 |
+| `x-ctxnone` | `scenario_follow.c` | requests that get no block: run a command, a greeting, "ok, continue", "which command was it?", create a folder | 15 |
+| `x-findings` | `scenario_follow.c` | findings that are not code: a value with its source and date, an undated value, no period (ask), no row, two sources that disagree (both, never an average), a card that leaves the call to the model, an old note as a dated note, the facts of the session, a skill | 25 |
+
+`scenario_tools.c` is a table like the one of `x-rare`: 125 situations, 94 for the training file and 31 reserved for the validation file, in rotation by
+tool; `KATANA_CU_TOOLS_TABLE=1 katana curriculum x.jsonl --families x-math=1` prints them per tool. The 15 new tools are in the coverage table (tier B,
+at least 5 conversations each), and `pick` treats these three families like `x-rare`. Holdout cells: 500 to 507 (game), 510 to 512, 520 to 524, 530 to 538.
+
+`x-game` runs the real `katana game check`, with the machine's headless browser, about 5 seconds each time; its counts of frames, pixels and seconds
+change at every run and are fixed by `x_norm_game`. Without Chrome or Chromium the family drops its conversations. `x-findings` starts a small
+MCP server (Python, read-only) and writes a real connector card, so the block is the engine's own.
+
+@@STATE@@
 
 ## Render in the final curriculum (note, 2026-11-24)
 

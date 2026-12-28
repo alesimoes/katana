@@ -1,0 +1,74 @@
+# Studio: finished assets from one request
+
+**State on 2026-12-27: built (`src/studio/gen/`, module `studio_gen`). People were generated from a description only, drawn on the RTX 3050, and the pictures were looked at. No language model has used it.**
+
+Rule (owner): the quality lives in the code and is the default. The model only asks; it never picks numbers.
+
+```
+StudioCharacter(description="a strong 45-year-old man with short black hair, in a suit", out="parts/joao")
+StudioGenerate(kind="object", model="chest.glb", out="parts/chest")
+katana studio generate <person|object|vehicle|scene> <folder> ["description" | JSON | @file]
+```
+
+## The chain
+
+| Step | Person | Object, vehicle, scene |
+|---|---|---|
+| 1. source | the module `body` (Blender with MPFB), or `model` | `model`, a realistic file. **Without one: `not available`**, nothing here makes them from words |
+| 2. classes | every material gets its class, from the file or its name; the class brings the technique ([representation.md](representation.md)) | same |
+| 3. subdivision | parts with the largest triangles first, skin well before the rest, until the range of the role | only skin, cloth, leather, scales and stone. Metal, glass and wood have corners and are never rounded |
+| 4. fine relief | pores and lines (deeper with age), weave, denim, leather grain | same, and stone, whose vertices move too |
+| 5. skeleton and movement | idle, walk, run | the animations of the file |
+| 6. hair | hair, eyebrows and lashes in curves, module `studio_gpu` ([hair.md](hair.md)) | |
+| 7. files | the whole model and copies for distance, with smaller textures | same |
+| 8. check | the written file is opened again; the body check for people | same |
+| 9. pictures | portrait with hair, and a sheet of six views (head and body, with the hair), drawn by the renderer ([renderer.md](renderer.md)) on the card, or on the CPU without one | a sheet of triangles only |
+
+A step that a module off or missing code cannot do is printed as `pending: <step>: <why>`. Today always pending: face expressions (no shape keys are made), hair that moves with
+the animation, wheels that turn, and the techniques of the table that no module offers.
+
+## Defaults by role
+
+| Kind | Role | Triangles | Textures | Relief map | Copies | Strands |
+|---|---|---|---|---|---|---|
+| person | main | 100,000 to 200,000 | 4096 | 4096 | 3 | 120,000 |
+| person | medium | 40,000 to 80,000 | 2048 | 2048 | 3 | 60,000 |
+| person | distant | 5,000 to 20,000 | 1024 | none | 2 | 12,000 |
+| object | main / medium / distant | 50 to 150 / 15 to 50 / 1 to 8 thousand | 4096 / 2048 / 1024 | 4096 / 2048 / none | 3 / 3 / 2 | |
+| vehicle | main / medium / distant | 100 to 300 / 40 to 100 / 5 to 20 thousand | 4096 / 2048 / 1024 | none | 3 / 3 / 2 | |
+| scene | main / medium / distant | 0.5 to 3 million / 150 to 500 / 20 to 100 thousand | 4096 / 2048 / 1024 | 4096 / 2048 / none | 4 / 3 / 2 | |
+
+The table is `src/studio/gen/profile.c`. The person ranges are the owner's; the others are first values. Texture sizes are ceilings: a smaller source is not enlarged. In the role `main` a
+model above the range keeps every triangle; the other roles are reduced to theirs.
+
+The description is read for sex, age, height, build, ancestry, outfit, hair, hair colour, eyes and role, in English and Portuguese, by a word list. A key given in the JSON
+wins. Other keys, for who wants them: `model`, `name`, `skin`, `clothes`, `wear`, `armor`, `triangles` `[low, high]`, `texture`, `relief`, `lods`, `strands`.
+
+## Subdivision
+
+`subdiv.c`: one level turns each triangle into four. Loop for triangle meshes; Catmull-Clark when at least 85% of the triangles pair into quads, which gives back the quad mesh a
+model had before export. The rule is applied to welded points, so UV seams stay closed; UV, colour and bone weights (at most 4) are interpolated; shape keys go through the same rule as the
+position. Open borders and hard edges (split normals) are treated as curves and stay sharp.
+
+## Fine relief
+
+`relief.c`: a height in metres, from the 3D position (no break at UV seams) or, for weave, from the UV. It is added to the normal map the material already has. Detail smaller than
+about two texels fades out instead of becoming noise. It is refused, and said, when the texture repeats over the surface or is too coarse. Only stone moves
+vertices: pores are far smaller than the triangles of a face, and moving them would deform it.
+
+## Files
+
+`<name>.glb`, `<name>_lod1.glb`..., `<name>.kgroom` with `.1` (eyebrows) and `.2` (lashes), `<name>_portrait.png`, `<name>_sheet.png`. The `.glb` says its kind, role, speeds and hair file in the
+scene's `extras`. No mesh of hair, eyebrow or lash is in it; the ones MPFB has only mark where the strands start.
+
+## Limits
+
+- Other engines do not read `.kgroom`. The pores are in the normal map but hardly show at the distance of the portrait.
+- Without a word about length, "short" is the style `crop` (long on top, short at the sides), or `fade` for African ancestry. There are no other cuts, no beard and no braids.
+- Each style has one parting and one crown; at the crown of `crop` the strands point at the camera and look greyer.
+- Main textures are PNG: a main character is near 50 MB.
+
+## Tests
+
+`sh tools/gentest/build.sh <out>` compiles the chain without the rest of katana; `<out> selftest` checks subdivision, relief and the word list. `tools/gentest/person.sh` makes one whole person
+(needs Blender with MPFB). `tools/tooltest/studio_tools.sh` checks the two tools, an object, and the answers when a module is off.
