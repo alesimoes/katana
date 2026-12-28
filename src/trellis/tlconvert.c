@@ -9,7 +9,8 @@
  *   model_type dinov3_vit                            codificador de imagem: o peso dos patches [dim][3][p][p] vira [dim][3*p*p]; a ficha de
  *                                                    classe vira [dim] e os registros [n][dim]
  * Em todos, o vizinho k = (a*3 + b)*3 + c do [27] e o deslocamento (a-1, b-1, c-1) nos eixos na ordem em que o modelo os guarda.
- * Tensores de 2 ou mais dimensoes com 65536 valores ou mais vao em F16 (a origem e F16 ou BF16); o resto em F32.
+ * Tensores de 2 ou mais dimensoes com 65536 valores ou mais vao em F16; o resto em F32. Uma convolucao que ja vem em F32 fica em F32
+ * (input_layer e out_layer do decodificador da estrutura, que o codigo publico calcula fora do trecho em meia precisao).
  * Chaves: general.architecture = trellis2.<tipo>; trellis.resolution; para o codificador de imagem, trellis2.dino.* (as mesmas do GGUF de terceiros em models/dinov3). */
 
 static int tlc_ends(const char *s, const char *suf) { const size_t a = strlen(s), b = strlen(suf); return a >= b && !strcmp(s + a - b, suf); }
@@ -41,7 +42,7 @@ static int tlc_convert(const char *st, const char *out) {
     for (size_t i = 0; i < src.nst; i++) {
         const CvSt *t = &src.st[i];
         uint64_t cnt = 1; for (int d = 0; d < t->nd; d++) cnt *= t->shape[d];
-        SdT *d = sd_add(&S, "", t->name, &src, t, t->nd < 2 || cnt < 65536);
+        SdT *d = sd_add(&S, "", t->name, &src, t, t->nd < 2 || cnt < 65536 || (t->nd == 5 && t->dt == ST_F32));
         if (t->nd == 5) {
             if (t->shape[2] != 3 || (kind == K_DENSE ? t->shape[3] != 3 || t->shape[4] != 3 : kind != K_SPARSE || t->shape[1] != 3 || t->shape[3] != 3)) { fprintf(stderr, "trellis: %s: convolucao com forma inesperada\n", t->name); return 1; }
             if (kind == K_DENSE) {                                            /* [saida][entrada][27] -> [saida][27][entrada] */
