@@ -30,7 +30,7 @@ has "guide c++" "C++ guide" "$(t LanguageGuide '{"language":"C++"}')"
 has "guide unknown" "error: no guide for \"cobol\"; languages: c cpp rust" "$(t LanguageGuide '{"language":"cobol"}')"
 has "guide bad topic" "error: topic must be" "$(t LanguageGuide '{"language":"c","topic":"x"}')"
 has "tool named in the prompt" "LanguageGuide(language, ...)" "$("$K" agentsys qwen 2>/dev/null)"
-hasnt "switch off" "LanguageGuide" "$(KATANA_LANG=0 "$K" agentsys qwen 2>/dev/null)"
+hasnt "switch off" "LanguageGuide" "$(KATANA_MODULES=-languages "$K" agentsys qwen 2>/dev/null)"
 
 # ---- cartao no pedido (katana tool nao tem pedido: comando de teste langcard)
 card() { "$K" langcard "$@" 2>/dev/null; }
@@ -48,7 +48,7 @@ has "card: once per conversation" "(none)" "$(card 'write it in Rust' 'now write
 touch Cargo.toml
 has "card: from the project" "Rust notes" "$(card 'adiciona uma funcao que soma')"
 hasnt "card: project, not code" "notes" "$(card 'faz um resumo do README')"
-hasnt "card: switch off" "notes" "$(KATANA_LANG=0 card 'write a Rust function')"
+hasnt "card: switch off" "notes" "$(KATANA_MODULES=-languages card 'write a Rust function')"
 
 # ---- verificacao depois de gravar
 if have gcc; then

@@ -1,0 +1,353 @@
+# Network and web attacks: how to recognise, prevent and answer (docs/network-defense.md). Read by NetDefense op=attack.
+# Signs and defence only. Malware families, ransomware and viruses are not here. Login and token subjects are in data/coder/auth (AuthRef).
+
+attack port-scan
+name: Port scan and network sweep
+words: port scan, varredura de portas, scan, nmap, reconnaissance, reconhecimento, sondagem
+class: T1046, T1595
+what: Someone tries many ports or machines to learn which services answer. It is the step before others, not damage by itself.
+signs: one source, many ports or addresses, few completed connections; bursts of blocked lines in the firewall log; odd flag combinations
+detect: op=pcap on a capture; op=log on the kernel or ufw log
+defend: close what is not used (op=host check=ports), drop by default, keep administration behind a VPN
+respond: from the internet, note it and go on; from inside the network, isolate and examine the source machine
+
+attack syn-flood
+name: SYN flood
+words: syn flood, inundacao syn, half-open, conexoes meio abertas, dos, negacao de servico
+class: T1499.001
+what: Many connection requests that are never completed fill the server's queue.
+signs: thousands of SYN to one port and few completions; many sockets in SYN-RECV; forged sources
+detect: op=pcap; ss -s on the server
+defend: net.ipv4.tcp_syncookies=1, larger queue, a proxy or provider with filtering
+respond: turn SYN cookies on, limit new connections per source, ask the provider to filter when the link is full
+
+attack amplification
+name: Reflection and amplification (DNS, NTP, memcached, SSDP, CLDAP)
+words: amplification, amplificacao, reflection, reflexao, ddos, dns amplification, ntp, memcached
+class: T1498.002
+what: Small questions with your forged address make public servers send you large answers.
+signs: large UDP packets nobody asked for, with source port 53, 123, 389, 1900 or 11211
+detect: op=pcap
+defend: do not be a reflector: no open resolver, no UDP memcached, NTP without monlist; the network must not let forged sources out (BCP 38)
+respond: only the provider can filter before your link; send them the source ports, times and volume
+
+attack http-flood
+name: Request flood and exhaustion of the application
+words: http flood, ddos camada 7, layer 7, request flood, bot, scraping, rate limit
+class: T1499.002
+what: Valid but excessive requests, or a few very expensive ones, stop the application.
+signs: peak of requests per minute, always the same addresses or paths, slow answers with little traffic
+detect: op=log on the access log
+defend: limits per account and address, cache, limits of size, time and depth of queries, slow work in a queue
+respond: limit the path under attack, serve cached pages, block by pattern at the proxy, tell the provider
+
+attack slowloris
+name: Slow connections
+words: slowloris, slow http, slow post, conexao lenta, conexoes presas
+class: T1499.002
+what: Connections that send a few bytes at a time hold every worker of the server.
+signs: many open connections with almost no data; workers all busy; processor idle
+detect: ss -tn on the server; op=pcap
+defend: time limits for header and body, limit of connections per address, an event-based proxy in front
+respond: shorten the time limits and close the oldest idle connections
+
+attack arp-spoofing
+name: ARP spoofing
+words: arp spoofing, arp poisoning, envenenamento arp, mitm local, homem no meio
+class: T1557.002
+what: A machine in the local network says it is the router and receives the traffic of the others.
+signs: one address with two network cards; the router's card changes; duplicate-address warnings
+detect: op=pcap; op=host check=kernel compares the neighbour table
+defend: dynamic ARP inspection on the switch, separate networks for guests, only encrypted protocols
+respond: compare the router's card with the label, disconnect the machine that owns the other card, change passwords used in clear text
+
+attack rogue-dhcp
+name: Rogue DHCP server
+words: dhcp, rogue dhcp, servidor dhcp falso, gateway falso
+class: T1557.003
+what: A second server hands out addresses with its own router or DNS.
+signs: offers from two servers; machines with an unknown router or DNS
+detect: op=pcap
+defend: DHCP snooping on the switch; port control
+respond: find the switch port by the card address and turn it off; renew the addresses of the machines
+
+attack llmnr-poisoning
+name: LLMNR, NBT-NS and mDNS poisoning
+words: llmnr, nbt-ns, netbios, mdns, wpad, responder, ntlm relay
+class: T1557.001
+what: When a name is not found in DNS, Windows asks everyone; an attacker answers and receives the login attempt.
+signs: one machine answers for many different names; logins to a machine that is not a server
+detect: op=pcap
+defend: turn off LLMNR and NetBIOS names, require SMB signing, turn off NTLM where possible
+respond: disconnect the machine that answers; change the passwords of the accounts that spoke with it
+
+attack dns-spoofing
+name: False DNS answers and cache poisoning
+words: dns spoofing, cache poisoning, envenenamento de cache, dns falso, pharming, sequestro de dns
+class: T1584.002, T1557
+what: The name leads to an address chosen by the attacker, on the way, at the resolver or at the registrar.
+signs: different answers in different networks; certificate warnings; NS records changed; two answers to one question
+detect: compare two resolvers; op=pcap; certificate transparency for your domains
+defend: DNSSEC on your zone and validation at the resolver, encrypted DNS, second factor and lock at the registrar
+respond: correct the records, revoke certificates issued meanwhile, lower the TTL, warn users
+
+attack dns-tunnel
+name: Data inside DNS
+words: dns tunnel, tunel dns, exfiltration, exfiltracao dns, txt, subdominios longos
+class: T1071.004, T1048
+what: Names of invented subdomains carry data out, and answers bring commands in.
+signs: many different long names under one domain; many TXT or NULL questions; large volume to one name server
+detect: op=pcap
+defend: DNS only through your own resolver, with a log; block direct port 53 and unknown encrypted DNS
+respond: find the program on the source machine before cutting; block the domain; treat the data as leaked
+
+attack beaconing
+name: Command and control calls
+words: c2, c&c, comando e controle, beacon, beaconing, botnet, callback
+class: T1071, T1573
+what: A compromised machine calls its controller from time to time to receive orders.
+signs: connections at a regular interval to the same place, day and night; new domain; small constant sizes
+detect: op=pcap with hours of traffic
+defend: outgoing traffic only to what is needed, a proxy with names in the log, updated machines
+respond: isolate the machine without turning it off (memory is evidence), search the others for the same destination
+
+attack exfiltration
+name: Data leaving the network
+words: exfiltration, exfiltracao, vazamento de dados, data leak, upload, roubo de dados
+class: TA0010
+what: Files or database content are sent out, often through common services.
+signs: a machine that sends much more than it receives; large transfers at night; archives in temporary folders
+detect: op=pcap (sent and received per address); proxy and database logs
+defend: outgoing rules, separate networks, rights by need, alerts for large queries
+respond: cut the destination, keep the logs, find out exactly what left, call whoever handles data protection law
+
+attack mitm
+name: Someone in the middle of the connection
+words: mitm, man in the middle, homem no meio, interceptacao, tls strip, downgrade, certificado falso
+class: T1557
+what: The attacker relays the conversation, reading or changing what is not protected.
+signs: certificate warnings; https pages opening as http; the server key of SSH changed
+detect: op=site on your site; op=pcap for clear text and old TLS
+defend: TLS 1.2 or newer everywhere, HSTS with preload, certificate check never turned off, SSH keys verified
+respond: stop using that network, end sessions, change what was typed in it
+
+attack bgp-hijack
+name: Route hijack (BGP)
+words: bgp, route hijack, sequestro de rota, rpki, prefixo
+class: T1583
+what: Another network announces your addresses and receives your traffic.
+signs: unreachable from some regions; new origin network for your prefix; certificates issued without request
+detect: public route monitors for your prefixes
+defend: RPKI records for your prefixes, providers that filter, CAA with accounturi
+respond: announce more specific prefixes, call the providers of the wrong origin, watch certificate transparency
+
+attack wifi
+name: Wireless attacks: false access point, forced disconnection, weak password
+words: wifi, wi-fi, evil twin, ponto de acesso falso, deauth, wpa, wpa2, wps, rede sem fio
+class: T1557.004, T1465
+what: A false network with a known name, disconnections to force a new login, or guessing of the network's password outside the site.
+signs: two networks with the same name; repeated disconnections; login page that asks for the Wi-Fi password again
+detect: list of access points with their card addresses; controller alerts
+defend: WPA3 or WPA2 with a long password, protected management frames, WPS off, guests apart, company networks with certificates
+respond: change the network password, forget the network on the devices, look for the false point
+
+attack brute-force
+name: Password guessing
+words: brute force, forca bruta, ssh, password spraying, tentativa de senha, dicionario, fail2ban
+class: T1110
+what: Many passwords for one account, or one common password for many accounts.
+signs: failures in a row; many account names from one address; one account tried from many addresses; success after failures
+detect: op=log on auth.log or on the access log
+defend: keys in SSH and no password, passkeys or second factor, limits per account and address
+respond: if one attempt worked, end the sessions, change the password and review what the account did
+
+attack credential-stuffing
+name: Use of leaked passwords
+words: credential stuffing, senha vazada, vazamento, reutilizacao de senha, combo list
+class: T1110.004
+what: Pairs of e-mail and password leaked from other sites are tried on yours.
+signs: many different accounts, one attempt each, higher success than guessing; many source addresses
+detect: op=log; rate of success and failure at login
+defend: refuse passwords from known leaks, passkeys or second factor, warn about new devices
+respond: force a new password for accounts that were entered, warn the owners
+
+attack phishing
+name: Phishing
+words: phishing, email falso, engenharia social, spear phishing, pagina falsa, golpe
+class: T1566
+what: A message takes the person to a false page or file.
+signs: similar domain, urgency, a login page outside the usual address, new forwarding rules in the mailbox
+detect: headers of the message (SPF, DKIM, DMARC results); proxy log for the address
+defend: passkeys (a false page cannot use them), DMARC with reject, a simple way to report, no macros
+respond: remove the message from every mailbox, end the sessions of who typed, look for forwarding rules and authorised applications
+
+attack email-spoofing
+name: E-mail sent in your name
+words: spf, dkim, dmarc, spoofing, email falsificado, business email compromise, bec, fraude de fatura
+class: T1566, T1656
+what: Without DNS records that say who may send, anyone writes with your domain.
+signs: DMARC reports with unknown senders; customers receive invoices with another account
+detect: dig TXT for your domain, _dmarc and the DKIM selector
+defend: SPF that lists only your senders and ends in -all, DKIM, DMARC from p=none to p=reject after reading the reports; bank account changes confirmed by phone
+respond: warn customers, contact the bank at once if there was a payment, keep the full message
+
+attack sql-injection
+name: SQL injection
+words: sql injection, sqli, injecao de sql, banco de dados, union select
+class: CWE-89, T1190
+what: Text from the request becomes part of the database command.
+signs: quotes, union, sleep or comments in addresses; database errors in the answer; slow requests of exact duration
+detect: op=log; op=code check sql-injection
+defend: parameterised queries, database account with minimum rights, errors only in the log
+respond: take the function off, fix it, read the database log for what was taken, change the credentials stored there
+
+attack xss
+name: Script injected in the page (XSS)
+words: xss, cross-site scripting, script, injecao de javascript, csp
+class: CWE-79
+what: Content from one person runs as code in another person's browser.
+signs: tags or on...= in parameters and in saved fields; reports of the content policy
+detect: op=code check xss; op=site for the policy; op=log
+defend: escaping by the template, a sanitizer for rich text, Content-Security-Policy with nonces, HttpOnly cookies
+respond: remove the saved content, fix the output, end the sessions
+
+attack command-injection
+name: Command execution on the server
+words: rce, command injection, execucao remota, injecao de comando, remote code execution, log4shell, jndi
+class: CWE-78, CWE-917, T1190, T1059
+what: Input becomes a system command, or a library evaluates it.
+signs: the web server's user starts sh, curl or wget; ; | $( ) or ${jndi in requests; new files in temporary folders
+detect: op=log; op=code check command-injection; op=host check=ports for programs in /tmp
+defend: no shell, list of arguments, updated libraries, service without rights and without free outgoing traffic
+respond: isolate the server, keep memory and disk, rebuild from a clean image, change every secret the process could read
+
+attack path-traversal
+name: Reading files outside the folder
+words: path traversal, directory traversal, lfi, rfi, inclusao de arquivo, ../
+class: CWE-22
+what: ../ or an absolute path makes the program open another file.
+signs: ../ and its encoded forms, /etc/passwd, php:// in addresses
+detect: op=log; op=code check path-traversal
+defend: resolve and compare the final path, look files up by id, service with access only to its folder
+respond: assume that files readable by the service were read; change the keys in them
+
+attack ssrf
+name: Server used to reach internal addresses (SSRF)
+words: ssrf, server-side request forgery, metadata, 169.254.169.254, webhook, requisicao forjada
+class: CWE-918
+what: A function that fetches an address given by the user is pointed at the internal network or at the cloud metadata service.
+signs: internal addresses in parameters; requests from the server to 169.254.169.254
+detect: op=log; op=code check ssrf
+defend: allowed destinations, refusal of private addresses after resolving, no redirects, metadata service in the mode that needs a token
+respond: change the cloud credentials of the machine, review their use in the audit log
+
+attack deserialization
+name: Unsafe object loading
+words: deserialization, desserializacao, pickle, unserialize, ysoserial, readobject
+class: CWE-502
+what: Rebuilding an object from outside data runs code chosen by the sender.
+signs: serialized blobs in cookies or fields; the service starts other programs
+detect: op=code check deserialization
+defend: JSON with a schema; signed data when the format cannot change
+respond: same as command execution
+
+attack file-upload
+name: Dangerous upload and web shell
+words: upload, webshell, web shell, arquivo malicioso, php shell, envio de arquivo
+class: CWE-434, T1505.003
+what: A file sent as a picture or document is executed by the server and becomes a remote control.
+signs: program files in upload folders; POST always to the same strange page; new files owned by the web server
+detect: op=log; list the newest files under the site
+defend: random name, type by content, folder without execution or a separate store, size limit
+respond: keep a copy of the file and the log, isolate, rebuild; find how it entered before going back online
+
+attack xxe
+name: XML external entities
+words: xxe, xml, entidade externa, billion laughs
+class: CWE-611, CWE-776
+what: An XML document makes the reader open local files or internal addresses, or expands without end.
+signs: DOCTYPE and ENTITY in received documents; requests from the server to unknown places
+detect: op=code check xxe
+defend: DTD and external entities off
+respond: treat files readable by the service as read
+
+attack supply-chain
+name: Compromised dependency or pipeline
+words: supply chain, cadeia de suprimentos, dependencia, npm, pypi, typosquatting, ci, pacote malicioso, github actions
+class: T1195
+what: Malicious code arrives inside a package, an image, an action or an update.
+signs: new install script; package with a name close to another; build that talks to unknown addresses
+detect: op=code check ci and docker; advisories of the package index
+defend: lock files with hashes, actions fixed by commit, short-lived pipeline credentials, waiting days before a new version, few dependencies
+respond: remove the version, rebuild from clean, change every secret the build could read, publish a warning if you distributed it
+
+attack subdomain-takeover
+name: Subdomain takeover
+words: subdomain takeover, dangling dns, cname, subdominio abandonado
+class: T1584.001
+what: A DNS record still points to a cloud service you removed; someone registers it and answers in your name.
+signs: "no such app" pages on your subdomains; certificates you did not request
+detect: list your CNAME records and open each one; certificate transparency
+defend: remove the DNS record before the service; cookies without the parent domain
+respond: delete the record, revoke certificates, end sessions if cookies covered the domain
+
+attack exposed-service
+name: Database, console or API open to the internet
+words: redis, mongodb, elasticsearch, docker api, kubernetes, rdp, vnc, porta aberta, exposed, servico exposto, banco aberto
+class: T1133, T1190
+what: A service made for the internal network answers to everyone, often without a password.
+signs: listening on 0.0.0.0; logins or commands from unknown addresses; ransom notes in the database; miners
+detect: op=host check=ports; op=host check=firewall; cloud rules
+defend: listen on 127.0.0.1 or the private interface, password and TLS even inside, VPN for people
+respond: close the port, assume the data was copied, look for new accounts, keys and scheduled tasks
+
+attack lateral-movement
+name: Movement between internal machines
+words: lateral movement, movimento lateral, smb, psexec, wmi, rdp interno, worm, pass the hash
+class: TA0008, T1021
+what: From one compromised machine the intruder uses shares, remote desktop or SSH keys to reach the others.
+signs: a workstation connecting to many others on 445, 3389, 22 or 5985; administrative logins at odd hours
+detect: op=pcap in the internal network; op=log of several machines
+defend: networks separated, workstations that do not talk to each other, a different local administrator password per machine, administration from one protected machine
+respond: isolate the segment, change administrative credentials, follow each login backwards
+
+attack prompt-injection
+name: Instructions hidden in content for an AI agent
+words: prompt injection, injecao de prompt, llm, agente, ia, jailbreak indireto
+class: CWE-1427
+what: A page, e-mail or log contains text that tells the assistant to act against its user.
+signs: text addressed to the assistant, hidden characters, requests to send data to an address
+detect: read the source of the content; review the agent's action log
+defend: content is data; minimum rights; no outgoing data after reading outside content (docs/security.md); confirmation for actions with effect
+respond: stop the session, review what was sent, change keys that were in the context
+
+attack cloud-credentials
+name: Stolen cloud keys
+words: aws, azure, gcp, cloud, nuvem, access key, chave vazada, iam, s3, bucket
+class: T1078.004, T1552
+what: A key found in a repository, a log or a machine gives access to the cloud account.
+signs: calls from a new country or client, new users or keys, machines created in unused regions, high cost
+detect: audit log of the provider; op=code check hardcoded-secret; op=host check=permissions
+defend: roles with short-lived credentials, second factor, rights by need, cost alert, storage private by default
+respond: turn the key off (do not only delete it), list what it did, remove what it created, look for other keys
+
+attack session-hijacking
+name: Session theft
+words: session hijacking, roubo de sessao, cookie roubado, token theft, infostealer
+class: T1539, T1550.004
+what: Whoever has the session cookie enters without a password and without the second factor.
+signs: same session from two countries or browsers; sensitive actions without a recent login
+detect: op=log; sessions per account
+defend: HttpOnly, Secure and SameSite cookies, short sessions, new login for sensitive actions, tokens bound to a key (AuthRef session, dpop)
+respond: end every session of the account, clean the person's machine before the new login
+
+attack insider
+name: Misuse by someone with access
+words: insider, ameaca interna, funcionario, ex-funcionario, abuso de acesso
+class: T1078
+what: A person with a valid account takes or destroys data.
+signs: access outside the function, large downloads before leaving, accounts still active after departure
+detect: audit log by person; list of accounts against the list of people
+defend: rights by need with an end date, two people for critical actions, copies the administrator cannot delete, access removed on the day of departure
+respond: involve legal and human resources before talking to the person; keep evidence; remove access
+limits: a sign is not guilt; compare with the work the person had to do

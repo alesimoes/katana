@@ -22,6 +22,7 @@ __pycache__/
 src/app/changes.inc
 src/app/web.inc
 src/hw/hwdata.inc
+src/modules/all.inc
 src/app/game_files.inc
 katana-dev
 katana-dev2
@@ -34,3 +35,5 @@ katana-cuda
 desktop-qt/packaging/tools/*.AppImage
 tmp-pqc/
 tools/mathtest/mathtest
+tools/deformtest/deformtest
+nettest.*/

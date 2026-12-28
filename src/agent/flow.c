@@ -191,7 +191,6 @@ static const FlowTool FL_TOOL[] = {
     {"LSP",                  FE_READ,       FE_FAIL,         0,           "evidence: exact facts from the language server"},
     {"Write",                FE_WRITE,      FE_FAIL,         0,           "change: opens the verify step"},
     {"Edit",                 FE_WRITE,      FE_FAIL,         0,           "change: opens the verify step"},
-    {"CodeGen",              FE_WRITE,      FE_FAIL,         0,           "change: code from a spec, tested before the write"},
     {"NotebookEdit",         FE_WRITE,      FE_FAIL,         0,           "change (code flow): a notebook cell"},
     {"WebSearch",            FE_SEARCH_OK,  FE_SEARCH_EMPTY, 0,           "web flow: search"},
     {"WebFetch",             FE_FETCH_OK,   FE_FETCH_BAD,    0,           "web flow: read one page"},
@@ -216,26 +215,10 @@ static const FlowTool FL_TOOL[] = {
     {"ListMcpResourcesTool", FE_MCP_LIST,   FE_FAIL,         FL_MCP,      "mcp flow: list"},
     {"ReadMcpResourceTool",  FE_MCP_READ,   FE_FAIL,         FL_MCP,      "mcp flow: read"},
     {"WaitForMcpServers",    FE_OK,         FE_FAIL,         0,           "mcp flow: wait for a server that is starting"},
-    {"AuthRef",              FE_NONE,       FE_NONE,         0,           "neutral: reference and review of authentication and authorization"},
-    {"AuthCheck",            FE_NONE,       FE_NONE,         0,           "neutral: checks a token, certificate or policy"},
     {"ToolSearch",           FE_NONE,       FE_NONE,         0,           "neutral: loads a declaration; never a step of a flow"},
     {"Skill",                FE_PLAN,       FE_FAIL,         FL_PLAN,     "plan flow: the skill's steps become the plan"},
     {"ReportFindings",       FE_FINDINGS,   FE_FAIL,         0,           "review flow: the confirmed findings"},
-    {"Crypto",               FE_OK,         FE_FAIL,         0,           "neutral: one computed answer or one new file"},
     {"Render",               FE_RENDER_OK,  FE_RENDER_ERR,   FL_IMAGE,    "image flow: the picture"},
-    {"Calc",                 FE_NONE,       FE_FAIL,         0,           "neutral: a computed value; fits any flow"},
-    {"RunAlgorithm",         FE_NONE,       FE_FAIL,         0,           "neutral: an exact result over data; fits any flow"},
-    {"LanguageGuide",        FE_NONE,       FE_NONE,         0,           "neutral: reference before writing code; fits any flow"},
-    {"AlgorithmRef",         FE_NONE,       FE_NONE,         0,           "neutral: reference before writing code; fits any flow"},
-    {"Hardware",             FE_NONE,       FE_NONE,         0,           "neutral: reads the machine and the architecture notes; never a step of a flow"},
-    {"Targets",              FE_OK,         FE_FAIL,         0,           "code flow: what this machine can compile, for which system"},
-    {"ChainLab",             FE_NONE,       FE_FAIL,         0,           "neutral: an exact result about blockchain or distributed systems; fits any flow"},
-    {"Physics",              FE_NONE,       FE_FAIL,         0,           "neutral: a computed physics result; fits any flow"},
-    {"Quantum",              FE_NONE,       FE_FAIL,         0,           "neutral: a simulated quantum result; fits any flow"},
-    {"QuantumPhysics",       FE_NONE,       FE_FAIL,         0,           "neutral: a computed quantum physics result; fits any flow"},
-    {"PostQuantum",          FE_OK,         FE_FAIL,         0,           "neutral: one computed answer or new key and signature files"},
-    {"Remember",             FE_NONE,       FE_FAIL,         0,           "neutral: saves one fact to the persistent memory; never a step of a flow"},
-    {"AdvancedMath",         FE_OK,         FE_FAIL,         0,           "neutral: an exact computation; its result is evidence"},
 };
 #define FL_NTOOL ((int)(sizeof FL_TOOL / sizeof FL_TOOL[0]))
 
@@ -267,7 +250,13 @@ static int fl_list_has(const char *list, const char *name) {
     for (const char *p = list; *p; ) { const char *e = strchr(p, '|'); const size_t l = e ? (size_t)(e - p) : strlen(p); if (l == nl && !strncmp(p, name, nl)) return 1; if (!e) break; p = e + 1; }
     return 0;
 }
-static const FlowTool *fl_tool(const char *name) { for (int i = 0; i < FL_NTOOL; i++) if (!strcmp(FL_TOOL[i].tool, name)) return &FL_TOOL[i]; return NULL; }
+static const FlowTool *fl_tool(const char *name) {
+    for (int i = 0; i < FL_NTOOL; i++) if (!strcmp(FL_TOOL[i].tool, name)) return &FL_TOOL[i];
+    /* ferramenta de modulo sem linha propria acima: o contrato sai das marcas que ela declara (CTF_*, module/registry.c) */
+    static const FlowTool neutral = {"", FE_NONE, FE_FAIL, 0, "neutral: a result that fits any flow"}, step = {"", FE_OK, FE_FAIL, 0, "one step of the work"}, wr = {"", FE_WRITE, FE_FAIL, 0, "change: opens the verify step"};
+    int ow; const CtTool *t = mod_tool(name, &ow);
+    return !t ? NULL : t->flags & CTF_WRITE ? &wr : t->flags & CTF_STEP ? &step : &neutral;
+}
 
 /* registro das transicoes (~/.katana/flow.log): o material do aprendizado de fluxos e da conferencia de uma sessao */
 static void fl_log(const char *fmt, ...) {

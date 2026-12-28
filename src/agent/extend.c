@@ -680,7 +680,7 @@ static int ext_slash(const char *line) {
     if (!ex_builtin(w)) {       /* /nome argumentos: uma skill com esse nome */
         static SkInfo v[200];
         const int n = sk_collect(v, 200);
-        int have = !strcmp(w, "game-new");      /* embutida (app/game.c); uma da pasta de skills com o mesmo nome vale no lugar dela */
+        int have = mod_skill(w) != NULL;      /* embutida de um modulo ligado; uma da pasta de skills com o mesmo nome vale no lugar dela */
         for (int i = 0; i < n; i++) if (!strcmp(v[i].name, w)) have = 1;
         if (have) {
             McpB js = {0};
