@@ -59,8 +59,12 @@ Checks (identity only, nothing timed; the machine was shared with other builds a
     enough to change the hot/cold split, but that is a guess);
   - long prompt (sparse regime per token): not run (the script left the context at the `katana run` default and the
     prompt did not fit). The sparse one-token path was only checked on the tiny model.
-- To finish: `tools/heavy.sh bash .q4m/ctl.sh` in the worktree (base binary `katana.base`, model links and heat copy
-  in `.q4m/`), on a quiet machine with the card free.
+- After the merge with main (12-28, 4 threads, tiny models only): `qwen4exp_test.sh` all green, `moebench` span check equal
+  with 2, 3 and 4 threads, and the default-deferral comparison above, main against this branch, equal in 8 of 8 settings.
+- **To finish, on a quiet machine with the card free**: with the real Qwen4, build main without this branch as the base,
+  restore the same heat file before every run, and compare `rawlogits <model> 200` with `KATANA_RAW1=1`: base against base
+  first (does the engine repeat itself?), then base against new, with and without `KATANA_SPEC_FREEZE=1`. Then
+  `katana run` with a prompt of about 12 KB and `KATANA_CTX=8192`, for the sparse regime.
 
 
 ## Update (2026-12-27, curriculum and codebench for the new tools, games and the context block; nothing trained)
