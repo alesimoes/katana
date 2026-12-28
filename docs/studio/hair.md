@@ -5,9 +5,10 @@ sources before they are coded. Numbers marked *target* are goals.
 
 ## Rule 1 (owner)
 
-**Hair is never triangles.** No cards, no shells, no tubes, no triangle strips, at any distance or quality level. A strand is a
-curve from the asset to the pixel. The same applies to eyebrows, lashes, beards and animal fur. An imported character that
-carries hair as a mesh has that mesh replaced, not drawn.
+**Hair is a mix of triangles and curves** (owner, 2026-12-27, replaces the earlier "never triangles"). Triangles give the
+inner mass: a filling layer near the scalp and inside the volume, shaded with the fiber model along the strand direction.
+Curves make everything that is seen: outer layer, silhouette, fringe, loose strands, eyebrows, lashes. The mass never
+reaches the silhouette and never reads as a card or a helmet, at any level.
 
 ## Representation
 
@@ -43,7 +44,7 @@ head and shoulders, wind, and a density grid for hair to hair friction and volum
 
 ## Levels
 
-Every level draws curves. Going down changes how many and how they are lit, never the primitive.
+Every level keeps curves on what is seen. Going down changes how many and how they are lit; the inner mass may take more of the filling.
 
 | Level | Render strands (*target*) | Guides simulated | Shadows and scattering |
 |---|---|---|---|
