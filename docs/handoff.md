@@ -100,7 +100,7 @@ decision), is in `docs/auth.md`. Checked with tiny models: `python3 tools/server
 
 `StudioCharacter(description, out)` and `StudioGenerate(kind, model, out)` run the whole chain with the quality kept in the code (module `studio_gen`, `src/studio/gen/`,
 `docs/studio/generate.md`): body, subdivision (Loop, Catmull-Clark), fine relief, movement, hair in curves (module `studio_gpu`), copies for distance, check, pictures. Missing steps are printed as
-`pending`. Next: shape keys for the face, hair that moves, hair kept off the face, a source for objects, vehicles and scenes, and the techniques of `docs/studio/representation.md`.
+`pending`. The portrait and the six views with hair are drawn by the renderer on the card (`docs/studio/renderer.md`), or on the CPU without one. Next: shape keys for the face, hair that moves, more cuts, a source for objects, vehicles and scenes, and the techniques of `docs/studio/representation.md`.
 
 ## Update (2026-12-27, game studio: modules, whole models, tools)
 

@@ -122,7 +122,8 @@ static void sg_vol_dir(const SgVol *v, VwV3 p, float o[6], float body) {
 static const float SG_AX[6][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
 static VwV3 sg_env(const SgFrame *f, VwV3 d) { const float k = .5f + .5f * d.y; return sg_mix(vw_v3(f->gnd[0], f->gnd[1], f->gnd[2]), vw_v3(f->sky[0], f->sky[1], f->sky[2]), k); }
 static VwV3 sg_fiber_amb(const SgFrame *f, const SgVol *v, VwV3 p, VwV3 T) {
-    float n[6]; sg_vol_dir(v, p, n, 1); VwV3 s = vw_v3(0, 0, 0);
+    float n[6]; sg_vol_dir(v, p, n, 1); for (int d = 0; d < 6; d++) n[d] = 7 * (1 - expf(-n[d] / 7));      /* sempre ha frestas e luz devolvida: seis eixos exageram o escuro */
+    VwV3 s = vw_v3(0, 0, 0);
     for (int d = 0; d < 6; d++) { const VwV3 w = vw_v3(SG_AX[d][0], SG_AX[d][1], SG_AX[d][2]); const float si = vw3_dot(w, T); const VwV3 af = sg_tabat(f->tab, si), ab = sg_tabat(f->tabb, si); s = vw3_add(s, vw3_mul(vw3_had(sg_env(f, w), vw3_had(sg_pow3(af, n[d]), vw3_add(af, ab))), .25f * (1 - si * si))); }
     return s;
 }

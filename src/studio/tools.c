@@ -6,7 +6,7 @@
 #define STT_TOOL(fn, ...) static void fn(const char *js, const char *end, char *out, size_t cap) { (void)js; (void)end; snprintf(out, cap, "error: the studio only works on Linux"); }
 #else
 #define STT_TOOL(fn, ...) static void fn(const char *js, const char *end, char *out, size_t cap) __VA_ARGS__
-typedef struct { StB cmd; char tmp[40]; int bad; } StRun;      /* linha de comando em construcao e o arquivo temporario do pedido */
+typedef struct { StB cmd; char tmp[40]; int bad, card; } StRun;      /* linha de comando em construcao e o arquivo temporario do pedido; card: o comando desenha na placa */
 static void stt_word(StRun *r, const char *w) { const size_t n = strlen(w) * 4 + 8; char *q = malloc(n); if (!q || !shq(w, q, n)) r->bad = 1; else sb_f(&r->cmd, "%s%s", r->cmd.n ? " " : "", q); free(q); }
 static StRun stt_new(const char *sub) {      /* katana <sub> ... */
     StRun r = {{0}, "", 0}; char self[1100]; const ssize_t n = readlink("/proc/self/exe", self, sizeof self - 1); if (n <= 0) { r.bad = 1; return r; }
@@ -22,7 +22,7 @@ static void stt_file(StRun *r, const char *s, size_t n) {      /* o pedido vai p
 static void stt_go(StRun *r, char *out, size_t cap) {
     if (r->bad) snprintf(out, cap, "error: the studio command could not be prepared (no temporary file, or an argument is too long)");
     else {
-        sb_f(&r->cmd, " 2>&1 </dev/null"); int rc; size_t rn; char *res = run_capture(r->cmd.p, 60000, &rc, &rn);
+        sb_f(&r->cmd, " 2>&1 </dev/null"); int rc; size_t rn; const int freed = r->card && stu_card_free(); char *res = run_capture(r->cmd.p, 60000, &rc, &rn); stu_card_back(freed);
         if (!res || !rn) snprintf(out, cap, "error: the studio gave no answer (exit code %d)", res ? rc : -1);
         else if (rn < cap) snprintf(out, cap, "%s", res);
         else { const size_t h = cap / 3; const char *t = res + rn - (cap - h - 40); while (*t && *t != '\n') t++; snprintf(out, cap, "%.*s\n...%s", (int)h, res, t); }      /* o fim traz a proxima acao */
@@ -63,7 +63,7 @@ static void stt_tech(const char *js, const char *end, char *out, size_t cap, con
     char *d = stt_need(js, end, "out", t->example, out, cap); if (!d) return;
     const char *p = ct_obj(js, end), *e = p ? ct_skip(p, end) : NULL; StRun r = stt_new("studio"); stt_word(&r, "part"); stt_word(&r, name); stt_word(&r, d); free(d);
     if (e) stt_file(&r, p, (size_t)(e - p)); else r.bad = 1;
-    char at[60]; snprintf(at, sizeof at, "@%s", r.tmp); stt_word(&r, at); stt_go(&r, out, cap);
+    char at[60]; snprintf(at, sizeof at, "@%s", r.tmp); stt_word(&r, at); r.card = !strcmp(name, "hair"); stt_go(&r, out, cap);
 }
 #endif
 #define STT_TECH(fn, name, now) STT_TOOL(fn, { stt_tech(js, end, out, cap, name, now); })

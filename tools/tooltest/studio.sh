@@ -12,7 +12,7 @@ has() { N=$((N+1)); case $2 in *"$3"*) echo "ok   $1" ;; *) F=$((F+1)); echo "FA
 t() { "$K" tool Studio "$1" 2>/dev/null </dev/null; }
 
 has "catalog" "$(t '{"op":"catalog"}')" "platformer"
-has "op unknown" "$(t '{"op":"build"}')" "error: op must be make, status or catalog"
+has "op unknown" "$(t '{"op":"build"}')" "error: op must be make, status, catalog or draw"
 has "folder missing" "$(t '{"op":"make"}')" "error: folder is missing"
 o=$(t "{\"op\":\"make\",\"folder\":\"it's here\",\"game\":{\"title\":\"Ember \\\"Vault\\\"\",\"kind\":\"arena\",\"levels\":1,\"things\":{\"ember\":{\"role\":\"collect\",\"count\":3}}}}")
 has "game as object" "$o" "level 1: can be won"; has "title in the page" "$(grep '<title>' "it's here/index.html")" 'Ember "Vault"'

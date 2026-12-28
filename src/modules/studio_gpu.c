@@ -1,5 +1,5 @@
-/* ---------- modulo studio_gpu: cabelo do estudio em curvas com massa interna (docs/studio/hair.md) ----------
- * O desenho de katana studio draw e a referencia na CPU; a camada da placa (vk.c, hair.c) esta em src/studio/gpu e ainda nao e usada por este comando. */
+/* ---------- modulo studio_gpu: o renderizador na placa e o cabelo do estudio (docs/studio/renderer.md, hair.md) ----------
+ * katana studio draw desenha na placa por Vulkan; sem placa, a referencia na CPU. Os clusters usam a simplificacao de studio_geo. */
 #ifndef _WIN32
 #include "studio/gpu/all.c"
 #include "studio/gpu/tech.c"
@@ -10,7 +10,7 @@ static const ModPlug MOD_STUDIO_GPU_PLUGS[] = { {"studio.part", &MOD_STUDIO_GPU_
 static const Module MOD_studio_gpu = {
     .name = "studio_gpu",
     .desc = "game studio: hair, eyebrows and lashes in curves, and the portrait of a character",
-    .needs = "studio,studio_view",
+    .needs = "studio,studio_view,studio_geo",
 #ifndef _WIN32
     MOD_LIST(plugs, MOD_STUDIO_GPU_PLUGS),
 #endif

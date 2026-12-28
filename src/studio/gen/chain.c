@@ -86,10 +86,11 @@ static void sn_melanin(const char *c, const char *anc, double age, char *eu, cha
 static int sn_hair(const StJ *q, const SnProfile *P, const char *glb, const char *base, char *groom, char *pic, size_t cap, SnRep *r) {
     const char *sex = sj_s(q, "sex", "female"), *anc = sj_s(q, "ancestry", ""); const double age = sj_d(q, "age", 30); const char *st = sj_s(q, "hair", ""); char eu[8], ph[8], ns[16], *o = NULL, line[400]; groom[0] = pic[0] = 0;
     if (!st[0]) st = !strcmp(sex, "male") ? "crop" : !strcmp(anc, "african") ? "coily" : "wavy";
+    if (!strcmp(st, "crop") && !strcmp(anc, "african")) st = "fade";      /* curto em fio crespo: baixo e fechado, nao penteado */
     if (!strcmp(st, "none")) { sn_say(r, "hair", "none, as asked"); return 0; }
     if (!sn_verb("draw")) { sn_pend(r, "hair, eyebrows and lashes", "the hair module (studio_gpu) is off or not in this katana"); return 0; }
     sn_melanin(sj_s(q, "hair_color", ""), anc, age, eu, ph); snprintf(ns, sizeof ns, "%d", (int)sj_d(q, "strands", P->strands)); snprintf(groom, cap, "%s.kgroom", base); snprintf(pic, cap, "%s_portrait.png", base);
-    const char *const a[] = {"studio", "draw", "--glb", glb, "--style", st, "--strands", ns, "--eu", eu, "--ph", ph, "--save-groom", groom, "--out", pic, "--size", "1000x1200", "--az", "24", NULL};
+    const char *const a[] = {"studio", "draw", "--glb", glb, "--style", st, "--strands", ns, "--eu", eu, "--ph", ph, "--save-groom", groom, "--out", pic, "--size", "1000x1200", "--az", "24", "--card", "2", NULL};
     if (sn_run(a, &o) && sn_size(groom) && sn_size(pic)) { sn_line(o, "solid ", line, sizeof line); sn_say(r, "hair", "%s, curves over an inner mass: %s", st, line); free(o); return 1; }
     sn_line(o, "error", line, sizeof line); sn_say(r, "DEFECT", "hair was not made: %s", line); r->bad++; free(o); groom[0] = pic[0] = 0; return 0;
 }
@@ -112,7 +113,7 @@ static const char SN_HELP[] =
 "  description  in words, English or Portuguese: \"a strong 45-year-old man with short black hair, in a suit\"\n"
 "  model        your own realistic model (.glb .gltf .obj .fbx); needed for object, vehicle and scene\n"
 "  role         main (default), medium, distant        name  a-z 0-9 _\n"
-"  person: sex age height build ancestry skin eyes outfit clothes wear armor hair (straight wavy curly coily back crop buzz none) hair_color (black brown blonde red gray)\n"
+"  person: sex age height build ancestry skin eyes outfit clothes wear armor hair (straight wavy curly coily back crop fade buzz none) hair_color (black brown blonde red gray)\n"
 "  expert: triangles [low, high], texture, relief (pixels, 0 = off), lods, strands\n";
 static int sn_main(int argc, char **argv) {
     if (argc < 2 || !strcmp(argv[0], "help")) { fputs(SN_HELP, argc ? stdout : stderr); return argc ? 0 : 2; }
@@ -168,7 +169,9 @@ static int sn_main(int argc, char **argv) {
     { size_t n = 0; char *b = stu_slurp(glb, &n); StGlb g; if (!b || !stu_glb_check((const uint8_t *)b, n, 0, &g)) { sb_f(&R.log, "DEFECT: the file is not valid: %s\n", b ? g.err[0] : "cannot read it"); R.bad++; } free(b); }
 
     /* 7. imagens */
-    if (sn_has("sheet")) { StJ *j = sj_new(SJ_OBJ); sj_set(j, "glb", sj_str(glb)); StB s = {0}; sj_write(&s, j, -1); sj_free(j); snprintf(sheet, sizeof sheet, "%s_sheet.png", base); const char *const a[] = {"studio", "part", "sheet", sheet, s.p, NULL}; char *o = NULL, line[300]; if (!sn_run(a, &o)) { sn_line(o, "error", line, sizeof line); sn_say(&R, "DEFECT", "no picture: %s", line); R.bad++; sheet[0] = 0; } free(o); free(s.p); } else sn_pend(&R, "pictures", "the module studio_view is off or not in this katana");
+    if (hair) {      /* com cabelo: a folha sai do mesmo desenho do retrato */
+        snprintf(sheet, sizeof sheet, "%s_sheet.png", base); const char *const a[] = {"studio", "draw", "--sheet", "1", "--card", "2", "--glb", glb, "--groom", groom, "--size", "1500x1500", "--frames", "8", "--out", sheet, NULL}; char *o = NULL, line[300]; if (!sn_run(a, &o) || !sn_size(sheet)) { sn_line(o, "error", line, sizeof line); sn_say(&R, "DEFECT", "no picture of the views: %s", line); R.bad++; sheet[0] = 0; } free(o);
+    } else if (sn_has("sheet")) { StJ *j = sj_new(SJ_OBJ); sj_set(j, "glb", sj_str(glb)); StB s = {0}; sj_write(&s, j, -1); sj_free(j); snprintf(sheet, sizeof sheet, "%s_sheet.png", base); const char *const a[] = {"studio", "part", "sheet", sheet, s.p, NULL}; char *o = NULL, line[300]; if (!sn_run(a, &o)) { sn_line(o, "error", line, sizeof line); sn_say(&R, "DEFECT", "no picture: %s", line); R.bad++; sheet[0] = 0; } free(o); free(s.p); } else sn_pend(&R, "pictures", "the module studio_view is off or not in this katana");
 
     /* 8. o que a tabela de tecnicas pede e ninguem faz ainda */
     { char need[300] = "", all[300]; for (int k = 0; k < m.nm; k++) { int used = 0; for (int t = 0; t < m.nt && !used; t++) used = m.T[t].mat == k; if (!used) continue; snprintf(all, sizeof all, "%s,%s", cls[k]->main, cls[k]->also); char *sv = NULL; for (char *w = strtok_r(all, ",", &sv); w; w = strtok_r(NULL, ",", &sv)) if (!stu_tech(w) && !strstr(need, w)) { if (need[0]) strcat(need, ", "); strcat(need, w); } }

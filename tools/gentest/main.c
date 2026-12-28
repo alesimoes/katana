@@ -18,6 +18,7 @@ static int hex_val(int ch) { return ch >= '0' && ch <= '9' ? ch - '0' : ch >= 'a
 static const StMaker *stu_part_at(int k);
 static const StTech *stu_tech_at(int k) { (void)k; return NULL; }
 #include "studio/all.c"
+#include "studio/geo/all.c"
 #include "studio/import/all.c"
 #include "studio/view/all.c"
 #include "studio/gpu/all.c"

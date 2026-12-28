@@ -1,6 +1,6 @@
 # Studio: finished assets from one request
 
-**State on 2026-12-27: built (`src/studio/gen/`, module `studio_gen`). People were generated from a description only, on the CPU, and the pictures were looked at. No language model has used it.**
+**State on 2026-12-27: built (`src/studio/gen/`, module `studio_gen`). People were generated from a description only, drawn on the RTX 3050, and the pictures were looked at. No language model has used it.**
 
 Rule (owner): the quality lives in the code and is the default. The model only asks; it never picks numbers.
 
@@ -22,7 +22,7 @@ katana studio generate <person|object|vehicle|scene> <folder> ["description" | J
 | 6. hair | hair, eyebrows and lashes in curves, module `studio_gpu` ([hair.md](hair.md)) | |
 | 7. files | the whole model and copies for distance, with smaller textures | same |
 | 8. check | the written file is opened again; the body check for people | same |
-| 9. pictures | portrait with hair, and a sheet of six views | the sheet |
+| 9. pictures | portrait with hair, and a sheet of six views (head and body, with the hair), drawn by the renderer ([renderer.md](renderer.md)) on the card, or on the CPU without one | a sheet of triangles only |
 
 A step that a module off or missing code cannot do is printed as `pending: <step>: <why>`. Today always pending: face expressions (no shape keys are made), hair that moves with
 the animation, wheels that turn, and the techniques of the table that no module offers.
@@ -63,8 +63,9 @@ scene's `extras`. No mesh of hair, eyebrow or lash is in it; the ones MPFB has o
 
 ## Limits
 
-- Other engines do not read `.kgroom`. The sheet shows the person without hair; the portrait does not draw the fine relief.
-- Long hair leaves loose strands over the face and neck in the portrait.
+- Other engines do not read `.kgroom`. The pores are in the normal map but hardly show at the distance of the portrait.
+- Without a word about length, "short" is the style `crop` (long on top, short at the sides), or `fade` for African ancestry. There are no other cuts, no beard and no braids.
+- Each style has one parting and one crown; at the crown of `crop` the strands point at the camera and look greyer.
 - Main textures are PNG: a main character is near 50 MB.
 
 ## Tests
