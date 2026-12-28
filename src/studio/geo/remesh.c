@@ -1,14 +1,14 @@
 /* ---------- studio/geo/remesh.c: triangulos quase iguais, superficie de um campo, solido por voxels ---------- */
-static void rm_corners(Sx *s, double deg) {          /* linha que dobra demais: o canto fica preso */
+static void rm_corners(GSx *s, double deg) {          /* linha que dobra demais: o canto fica preso */
     const GeoMesh *m = s->m; double c = cos(deg * GEO_PI / 180);
     for (int v = 0; v < m->nv; v++) if (s->kind[v] == 1) {
         int st = ++s->stamp, n = 0, f, e[4]; GV3 d[2] = {{0, 0, 0}, {0, 0, 0}};
-        for (int h = s->head[v]; h >= 0; h = s->next[h]) for (int k = 1; k < 3; k++) { int w = m->t[h / 3][(h % 3 + k) % 3]; if (s->mark[w] == st) continue; s->mark[w] = st; sx_edge(s, v, w, &f, e); if (f && n < 2) d[n++] = gv_norm(gv_sub(m->p[w], m->p[v])); }
+        for (int h = s->head[v]; h >= 0; h = s->next[h]) for (int k = 1; k < 3; k++) { int w = m->t[h / 3][(h % 3 + k) % 3]; if (s->mark[w] == st) continue; s->mark[w] = st; gsx_edge(s, v, w, &f, e); if (f && n < 2) d[n++] = gv_norm(gv_sub(m->p[w], m->p[v])); }
         if (n == 2 && gv_dot(d[0], d[1]) > -c) s->kind[v] = 2;
     }
 }
-static void rm_offer(Sx *s, int v, double lo) {
-    int st = ++s->stamp; for (int h = s->head[v]; h >= 0; h = s->next[h]) for (int k = 1; k < 3; k++) { int w = s->m->t[h / 3][(h % 3 + k) % 3]; if (s->mark[w] == st) continue; s->mark[w] = st; double d = gv_dist(s->m->p[v], s->m->p[w]); if (d < lo) { SxItem x = {d, v < w ? v : w, v < w ? w : v, 0, 0}; x.eu = s->ver[x.u]; x.ev = s->ver[x.v]; sx_push(s, x); } }
+static void rm_offer(GSx *s, int v, double lo) {
+    int st = ++s->stamp; for (int h = s->head[v]; h >= 0; h = s->next[h]) for (int k = 1; k < 3; k++) { int w = s->m->t[h / 3][(h % 3 + k) % 3]; if (s->mark[w] == st) continue; s->mark[w] = st; double d = gv_dist(s->m->p[v], s->m->p[w]); if (d < lo) { SxItem x = {d, v < w ? v : w, v < w ? w : v, 0, 0}; x.eu = s->ver[x.u]; x.ev = s->ver[x.v]; gsx_push(s, x); } }
 }
 static void rm_flips(GeoMesh *m) {
     int n = 3 * m->nt, *opp = geo_opposites(m), *val = GEO_NEW(int, m->nv), nw; uint8_t *bd = GEO_NEW(uint8_t, m->nv); GeoMap g; gm_init(&g, (size_t)n / 2 + 1);
@@ -16,7 +16,7 @@ static void rm_flips(GeoMesh *m) {
     for (int pass = 0; pass < 3; pass++) { int did = 0; for (int h = 0; h < n; h++) {
         int o = opp[h]; if (o < h) continue;
         int t = h / 3, k = h % 3, s = o / 3, j = o % 3, a = m->t[t][k], b = m->t[t][(k + 1) % 3], c = m->t[t][(k + 2) % 3], d = m->t[s][(j + 2) % 3]; if (c == d || m->mat[t] != m->mat[s]) continue;
-        int ca = 3 * t + k, cb = 3 * t + (k + 1) % 3, oa = 3 * s + (j + 1) % 3, ob = 3 * s + j; if (!sx_same(m, ca, oa) || !sx_same(m, cb, ob)) continue;
+        int ca = 3 * t + k, cb = 3 * t + (k + 1) % 3, oa = 3 * s + (j + 1) % 3, ob = 3 * s + j; if (!gsx_same(m, ca, oa) || !gsx_same(m, cb, ob)) continue;
 #define DV(v, x) abs(val[v] + (x) - (bd[v] ? 4 : 6))
         int now = DV(a, 0) + DV(b, 0) + DV(c, 0) + DV(d, 0), then = DV(a, -1) + DV(b, -1) + DV(c, 1) + DV(d, 1);
 #undef DV
@@ -40,32 +40,32 @@ GEO_API GeoMesh *geo_remesh(const GeoMesh *in, double L, int iters, double deg) 
     GeoMesh *m = geo_copy(in); geo_drop(m, GEO_UV | GEO_NR | GEO_TG); GeoBvh *ref = geo_bvh(in); if (!ref) { geo_free(m); return NULL; }
     geo_normals(m, deg); GeoBvh *line = NULL;
     {   /* linhas vivas da original, como triangulos sem area */
-        Sx *s = sx_new(m); GeoMesh q; memset(&q, 0, sizeof q); q.p = m->p; q.nv = m->nv; q.t = (int (*)[3])geo_zalloc(36 * (size_t)m->nt);
-        for (int h = 0; h < 3 * m->nt; h++) { int a = m->t[h / 3][h % 3], b = m->t[h / 3][(h + 1) % 3], f, c[4]; if (!s->kind[a] || !s->kind[b]) continue; int k = sx_edge(s, a, b, &f, c); if (f && (a < b || k == 1)) { q.t[q.nt][0] = a; q.t[q.nt][1] = q.t[q.nt][2] = b; q.nt++; } }
+        GSx *s = gsx_new(m); GeoMesh q; memset(&q, 0, sizeof q); q.p = m->p; q.nv = m->nv; q.t = (int (*)[3])geo_zalloc(36 * (size_t)m->nt);
+        for (int h = 0; h < 3 * m->nt; h++) { int a = m->t[h / 3][h % 3], b = m->t[h / 3][(h + 1) % 3], f, c[4]; if (!s->kind[a] || !s->kind[b]) continue; int k = gsx_edge(s, a, b, &f, c); if (f && (a < b || k == 1)) { q.t[q.nt][0] = a; q.t[q.nt][1] = q.t[q.nt][2] = b; q.nt++; } }
         if (q.nt) line = geo_bvh(&q);
-        free(q.t); sx_free(s);
+        free(q.t); gsx_free(s);
     }
     for (int it = 0; it < iters; it++) {
         int *opp = geo_opposites(m);
         for (int p = 0; p < 24; p++) { int did = 0; double lim = fmax(L * 4 / 3, geo_diag(m) / (1 << (p > 20 ? 20 : p))); if (lim < L * 1.4) lim = L * 4 / 3;      /* as mais longas primeiro */
             for (int h = 0; h < 3 * m->nt && m->nt < GEO_MAXT; h++) { int a = m->t[h / 3][h % 3], b = m->t[h / 3][(h + 1) % 3]; if (opp[h] > h || opp[h] == -2 || gv_dist(m->p[a], m->p[b]) <= lim) continue; geo_split_he(m, &opp, h, gv_lerp(m->p[a], m->p[b], .5), .5); did++; }
             if (!did && lim == L * 4 / 3) break; }
-        free(opp); geo_normals(m, deg); Sx *s = sx_new(m); rm_corners(s, deg);
+        free(opp); geo_normals(m, deg); GSx *s = gsx_new(m); rm_corners(s, deg);
         for (int v = 0; v < m->nv; v++) rm_offer(s, v, L * .8);
-        while (s->hn) { SxItem x = sx_pop(s); double d; if (x.eu != s->ver[x.u] || x.ev != s->ver[x.v]) continue;
+        while (s->hn) { SxItem x = gsx_pop(s); double d; if (x.eu != s->ver[x.u] || x.ev != s->ver[x.v]) continue;
             int u = x.u, v = x.v; if (s->kind[u] > s->kind[v]) { u = x.v; v = x.u; }
-            if (!sx_ok(s, u, v, .7, -1, L * 4 / 3, &d)) { if (s->kind[u] != s->kind[v]) continue; int w = u; u = v; v = w; if (!sx_ok(s, u, v, .7, -1, L * 4 / 3, &d)) continue; }
-            sx_do(s, u, v, 0); rm_offer(s, v, L * .8); }
-        sx_free(s); rm_flips(m); geo_normals(m, deg); s = sx_new(m); rm_corners(s, deg);
+            if (!gsx_ok(s, u, v, .7, -1, L * 4 / 3, &d)) { if (s->kind[u] != s->kind[v]) continue; int w = u; u = v; v = w; if (!gsx_ok(s, u, v, .7, -1, L * 4 / 3, &d)) continue; }
+            gsx_do(s, u, v, 0); rm_offer(s, v, L * .8); }
+        gsx_free(s); rm_flips(m); geo_normals(m, deg); s = gsx_new(m); rm_corners(s, deg);
         for (int rep = 0; rep < 2; rep++) for (int v = 0; v < m->nv; v++) if (s->kind[v] < 2 && s->head[v] >= 0) {
             GV3 c = gv(0, 0, 0), nn = gv(0, 0, 0), p = m->p[v]; double w = 0; int st = ++s->stamp;
-            for (int h = s->head[v]; h >= 0; h = s->next[h]) { nn = gv_add(nn, geo_tn(m, h / 3)); for (int k = 1; k < 3; k++) { int x = m->t[h / 3][(h % 3 + k) % 3], f = 1, e[4]; if (s->mark[x] == st) continue; s->mark[x] = st; if (s->kind[v] == 1) sx_edge(s, v, x, &f, e); if (f) { c = gv_add(c, m->p[x]); w++; } } }
+            for (int h = s->head[v]; h >= 0; h = s->next[h]) { nn = gv_add(nn, geo_tn(m, h / 3)); for (int k = 1; k < 3; k++) { int x = m->t[h / 3][(h % 3 + k) % 3], f = 1, e[4]; if (s->mark[x] == st) continue; s->mark[x] = st; if (s->kind[v] == 1) gsx_edge(s, v, x, &f, e); if (f) { c = gv_add(c, m->p[x]); w++; } } }
             if (w < 2) continue;
             c = gv_mul(c, 1 / w); GeoHit hit; if (s->kind[v] == 0) { nn = gv_norm(nn); GV3 d = gv_sub(c, p); c = gv_mad(gv_add(p, d), nn, -gv_dot(d, nn)); geo_nearest(ref, c, 0, &hit); } else { if (!line) continue; geo_nearest(line, c, 0, &hit); }
             int ok = 1; for (int h = s->head[v]; h >= 0 && ok; h = s->next[h]) { GV3 a = m->p[m->t[h / 3][(h % 3 + 1) % 3]], b = m->p[m->t[h / 3][(h % 3 + 2) % 3]], o = gv_norm(geo_tn(m, h / 3)), q = gv_cross(gv_sub(a, hit.p), gv_sub(b, hit.p)); if (gv_dot(q, o) < .5 * gv_len(q) || gv_len(q) < 1e-3 * L * L) ok = 0; }
             if (ok) m->p[v] = hit.p;
         }
-        sx_free(s);
+        gsx_free(s);
     }
     geo_bvh_free(ref); geo_bvh_free(line); geo_drop(m, GEO_NR); return m;
 }

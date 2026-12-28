@@ -1,6 +1,6 @@
 /* ---------- studio/spec.c: game.json -> descricao completa, com um padrao para tudo e erros que dizem o que por no lugar ---------- */
 enum { SK_MAZE, SK_ROOMS, SK_ARENA, SK_PLAT, SK_N };
-enum { SR_COLLECT, SR_KEY, SR_DOOR, SR_ENEMY, SR_HAZARD, SR_HEAL, SR_BOOST, SR_GOAL, SR_N };
+enum { SR_COLLECT, SR_KEY, SR_DOOR, SR_ENEMY, SR_HAZARD, SR_HEAL, SR_BOOST, SR_GOAL, SPEC_SR_N };
 enum { SM_STILL, SM_PATROL, SM_CHASE, SM_FLY, SM_N };
 enum { SA_NONE, SA_SHOOT, SA_SWING, SA_N };
 enum { SD_EASY, SD_NORMAL, SD_HARD, SD_FIXED, SD_N };
