@@ -2,6 +2,7 @@
  *   game new <pasta> [--title T] [--engine NOME]   grava o esqueleto (navegador: embutido, data/game/web; outro motor: o plugin dele)
  *   game new <pasta> --mechanics X                X = game.json ou texto livre: jogo com as mecanicas prontas de src/studio/game
  *   game check <pasta>                             roda o jogo sem tela e devolve TEXTO: erros, quadros, tamanho do canvas, pontos desenhados
+ *   game <jogo pronto>                             jogos prontos que outros modulos oferecem no encaixe "game.ready" (game poker)
  *   game sprite / game sheet                       imagem gerada -> sprite transparente de tamanho fixo -> folha de sprites
  *   game engines / game setup                      o que ha na maquina; instala a skill game-new e os plugins na pasta pessoal
  * O modelo nao ve a tela: o que ele le e a ultima linha ("game check: ok" ou "game check: FAILED") e as linhas "error:" antes dela.
@@ -9,6 +10,8 @@
  * nenhuma porta de rede e aberta. Outro motor de jogo e programa de fora: um plugin (pasta com os arquivos `game` e `run`), nunca codigo daqui. */
 
 typedef struct { const char *path, *b64; } GameFile;
+/* jogo pronto oferecido por outro modulo no encaixe "game.ready": katana game <name>; help e a linha da ajuda */
+typedef struct { const char *name, *help; int (*run)(int argc, char **argv); } GameReady;
 #if defined(__has_include)
 #if __has_include("app/game_files.inc")
 #include "app/game_files.inc"
@@ -665,12 +668,14 @@ static int gm_usage(FILE *f, int rc) {
                "katana game sheet --out <sheet.png> <sprite.png>... [--js NAME]   pack sprites and write the index of the cells\n"
                "katana game picture <screen.png> [<earlier.png>]   what a screenshot shows, as text: drawn and changed pixels\n"
                "katana game engines   what is installed      katana game setup   install the game-new skill and the plugins for this user\n");
+    { const GameReady *g; for (int k = 0; (g = mod_plug("game.ready", k)); k++) fputs(g->help, f); }
     return rc;
 }
 static int game_main(int argc, char **argv) {
     const char *v = argc ? argv[0] : "help";
     if (!strcmp(v, "help") || !strcmp(v, "--help")) return gm_usage(stdout, 0);
     if (!strcmp(v, "new")) return gm_new(argc - 1, argv + 1);
+    { const GameReady *g; for (int k = 0; (g = mod_plug("game.ready", k)); k++) if (!strcmp(v, g->name)) return g->run(argc - 1, argv + 1); }
     if (!strcmp(v, "sprite")) return gm_sprite(argc - 1, argv + 1);
     if (!strcmp(v, "sheet")) return gm_sheet(argc - 1, argv + 1);
     if (!strcmp(v, "picture")) return gm_picture(argc - 1, argv + 1);

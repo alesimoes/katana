@@ -24,6 +24,7 @@ src/app/web.inc
 src/hw/hwdata.inc
 src/modules/all.inc
 src/app/game_files.inc
+src/games/table_files.inc
 src/studio/files.inc
 src/studio/view/page.inc
 tools/viewtest/viewtest
