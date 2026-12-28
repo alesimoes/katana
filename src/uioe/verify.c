@@ -18,15 +18,11 @@ static void uv_free(UioeCtx *cx) { free(cx->vbuf); free(cx->vln); cx->vbuf = NUL
 static int uv_load(UioeCtx *cx, const char *rel) {
     if (cx->vpath[0] && !strcmp(cx->vpath, rel)) return cx->vok;
     uv_free(cx); snprintf(cx->vpath, sizeof cx->vpath, "%s", rel);
-    char full[2600]; if (rel[0] == '/') snprintf(full, sizeof full, "%s", rel); else snprintf(full, sizeof full, "%s/%s", cx->root, rel);
+    char full[2600]; if (fs_is_abs(rel)) snprintf(full, sizeof full, "%s", rel); else snprintf(full, sizeof full, "%s/%s", cx->root, rel);
     struct stat st;
     if (stat(full, &st) != 0) { cx->vok = 0; return 0; }
     cx->vsize = (uint64_t)st.st_size;
-#ifdef _WIN32
-    cx->vmtime = (int64_t)st.st_mtime * 1000000000ll;
-#else
     cx->vmtime = (int64_t)st.st_mtim.tv_sec * 1000000000ll + st.st_mtim.tv_nsec;
-#endif
     const int doc = dt_kind(rel) != DT_NONE;      /* PDF e escritorio: a linha e a do texto extraido (agent/doctext.c), o mesmo da busca e do Read */
     if (!S_ISREG(st.st_mode) || (!doc && st.st_size > (8 << 20))) { cx->vok = -1; return -1; }
     size_t got = 0;
@@ -83,7 +79,7 @@ static int uioe_verify_node(UioeCtx *cx, UioeNode *n) {
     if (n->kind == UN_FACT || !n->path[0]) { n->ver = UV_SKIPPED; return n->ver; }
     n->vnote[0] = 0;
     if (n->kind == UN_FOLDER) {          /* pasta: so existe ou nao */
-        char full[2600]; struct stat st; if (n->path[0] == '/') snprintf(full, sizeof full, "%s", n->path); else snprintf(full, sizeof full, "%s/%s", cx->root, n->path);
+        char full[2600]; struct stat st; if (fs_is_abs(n->path)) snprintf(full, sizeof full, "%s", n->path); else snprintf(full, sizeof full, "%s/%s", cx->root, n->path);
         if (stat(full, &st) != 0 || !S_ISDIR(st.st_mode)) { n->ver = UV_GONE; snprintf(n->vnote, sizeof n->vnote, "the folder no longer exists"); n->dropped = 1; } else n->ver = UV_OK;
         return n->ver;
     }

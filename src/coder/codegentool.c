@@ -9,7 +9,6 @@
  *   .c e .go que ja existem    so um arquivo que o proprio codegen gerou (o runtime e do arquivo inteiro).
  * O relatorio diz o grau de cada afirmacao: [structural], [tested], [derived], [untrusted]; nunca "exato".
  * KATANA_CODEGEN_RUN=0 desliga so a execucao dos testes. */
-#ifndef _WIN32
 static const char *const CGT_OPS[] = {"merge", "add-function", "add-method", "replace-function", "replace-body", "rename", "add-param", "insert", "insert-py", "delete-function", NULL};
 /* a especificacao e uma lista de mudancas (primeira linha com uma operacao da AST incremental)? */
 static int cgt_is_change(const char *s) {
@@ -322,6 +321,3 @@ done:
     if (have_g) cgx_free(&g);
     cgx_ext_clear(); cgx_ty_free(&T); free(o.p); free(fail.p); free(code.p); free(old); free(spec); free(target); free(fp); free(sym); free(where);
 }
-#else
-static void codegen_tool(const char *js, const char *end, char *out, size_t cap) { (void)js; (void)end; snprintf(out, cap, "error: not available on Windows yet"); }
-#endif

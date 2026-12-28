@@ -6,7 +6,6 @@
  * como "line NOT verified" (sy_file_load ja marcava; ver symquery.c). O catalogo consultado fica em cache e e reaberto quando o MANIFEST muda.
  * fresh_check(root, rel, size, mtime): size == 0 e mtime == 0 significam "procure no catalogo"; a raiz pode ser uma subpasta da raiz do indice.
  * Devolve 1 = o arquivo mudou (ou sumiu), 0 = como o catalogo diz ou sem como saber. Nao toca em sessao sem vigia (so conta). */
-#ifndef _WIN32
 static void index_touch(const char *path);                     /* indexctl.c: dica ao vigia e a revalidacao */
 typedef struct { char root[4096], iroot[4096], dir[4400], prefix[2048]; StoreReader *rd; StoreLive L; int live; } FrCache;
 static FrCache g_fr;
@@ -66,7 +65,3 @@ static int fresh_note_take(char *out, size_t cap) {
     snprintf(out, cap, "[index: %d file%s changed since indexed; shown from the files]\n", g_fr_st.n, g_fr_st.n == 1 ? "" : "s");
     g_fr_st.n = 0; return 1;
 }
-#else
-static int fresh_check(const char *root, const char *rel, uint64_t size, int64_t mtime) { (void)root; (void)rel; (void)size; (void)mtime; return 0; }
-static int fresh_note_take(char *out, size_t cap) { if (cap) out[0] = 0; return 0; }
-#endif

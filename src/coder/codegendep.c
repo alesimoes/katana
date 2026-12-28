@@ -414,17 +414,12 @@ static int cgx_cache_open(CgxCache *c, const char *dir) {
     if (!dir || !*dir) dir = getenv("KATANA_KATANA_CODEGEN_CACHE");
     if (dir && *dir) snprintf(c->dir, sizeof c->dir, "%s", dir);
     else { const char *h = getenv("HOME"); if (!h || !*h) return 0; snprintf(c->dir, sizeof c->dir, "%s/.katana/codegen-cache", h); }
-#ifdef _WIN32
-    return 0;
-#else
     char t[1100]; snprintf(t, sizeof t, "%s", c->dir);
     for (char *p = t + 1; *p; p++) if (*p == '/') { *p = 0; mkdir(t, 0755); *p = '/'; }
     mkdir(t, 0755);
     struct stat st; c->enabled = stat(c->dir, &st) == 0 && S_ISDIR(st.st_mode);
     return c->enabled;
-#endif
 }
-#ifndef _WIN32
 static void cgx_cache_path(const CgxCache *c, uint64_t key, char *p, size_t cap) { snprintf(p, cap, "%s/%016llx.uc", c->dir, (unsigned long long)key); }
 /* valor: texto + meta (inteiro livre do chamador). 1 = acerto. Entrada corrompida e apagada e conta como erro. */
 static int cgx_cache_get(CgxCache *c, uint64_t key, char **out, size_t *len, int *meta) {
@@ -483,12 +478,6 @@ static int cgx_cache_clear(CgxCache *c) {
     while ((de = readdir(d))) { const size_t l = strlen(de->d_name); if (l > 3 && (!strcmp(de->d_name + l - 3, ".uc") || !strncmp(de->d_name, ".tmp.", 5))) { char p[1400]; snprintf(p, sizeof p, "%s/%s", c->dir, de->d_name); if (unlink(p) == 0) n++; } }
     closedir(d); return n;
 }
-#else
-static int cgx_cache_get(CgxCache *c, uint64_t key, char **out, size_t *len, int *meta) { (void)key; (void)out; (void)len; (void)meta; c->misses++; return 0; }
-static long long cgx_cache_trim(CgxCache *c) { (void)c; return 0; }
-static int cgx_cache_put(CgxCache *c, uint64_t key, const char *val, size_t len, int meta) { (void)c; (void)key; (void)val; (void)len; (void)meta; return 0; }
-static int cgx_cache_clear(CgxCache *c) { (void)c; return 0; }
-#endif
 
 /* ---- geracao com cache ---- */
 typedef struct { int units, hits, misses, corrupt, whole; double ms_dep, ms_gen, ms_total; } CgxCacheRep;

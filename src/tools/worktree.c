@@ -1,7 +1,6 @@
 /* ---------- ferramentas EnterWorktree e ExitWorktree (docs/tools.md) ----------
  * EnterWorktree cria (ou entra em) um worktree do git e muda a pasta de trabalho do agente para ele; ExitWorktree volta
  * para a pasta original e deixa o worktree (keep) ou o apaga (remove). Estado numa sessao de worktree so. */
-#ifndef _WIN32
 static const char CT_ENTERWORKTREE_DESC[] =
     "Creates an isolated git worktree of the current repository under .katana/worktrees/<name> on a new branch "
     "worktree-<name>, and switches the working folder into it, so changes do not touch the original checkout. "
@@ -57,7 +56,7 @@ static void ct_wt_exclude(const char *root) {
     char *p = ct_wt_git(a, &rc);
     if (rc == 0 && p[0]) {
         char fp[4300];
-        if (p[0] == '/') snprintf(fp, sizeof fp, "%s", p); else snprintf(fp, sizeof fp, "%s/%s", root, p);
+        if (fs_is_abs(p)) snprintf(fp, sizeof fp, "%s", p); else snprintf(fp, sizeof fp, "%s/%s", root, p);
         char *cur = NULL;
         FILE *f = fopen(fp, "rb");
         if (f) { char t[4096]; size_t n; Buf b = {0}; while ((n = fread(t, 1, sizeof t, f)) > 0) buf_add(&b, t, n); fclose(f); buf_add(&b, "", 1); cur = b.p; }
@@ -224,14 +223,3 @@ static void ct_exitworktree(const char *js, const char *end, char *out, size_t c
 done:
     free(act);
 }
-#else
-static int g_wt_active;                 /* sempre 0: lido por agent/resume.c */
-static const char CT_ENTERWORKTREE_DESC[] = "EnterWorktree (not available on Windows yet)";
-static const char CT_ENTERWORKTREE_PROPS[] = "";
-static const char CT_ENTERWORKTREE_REQ[] = "";
-static void ct_enterworktree(const char *js, const char *end, char *out, size_t cap) { (void)js; (void)end; snprintf(out, cap, "error: not available on Windows yet"); }
-static const char CT_EXITWORKTREE_DESC[] = "ExitWorktree (not available on Windows yet)";
-static const char CT_EXITWORKTREE_PROPS[] = "";
-static const char CT_EXITWORKTREE_REQ[] = "";
-static void ct_exitworktree(const char *js, const char *end, char *out, size_t cap) { (void)js; (void)end; snprintf(out, cap, "error: not available on Windows yet"); }
-#endif

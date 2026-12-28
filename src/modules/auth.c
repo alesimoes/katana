@@ -1,6 +1,5 @@
 /* ---------- modulo auth: autenticacao e autorizacao (docs/auth.md) ---------- */
 /* autenticacao e autorizacao (docs/auth.md); o binario usa parte destas funcoes, as outras tem teste em tools/authtest */
-#ifndef _WIN32
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"
 #include "auth/prim.c"                 /* auth: primitivas (hashes, HMAC e KDFs sao os de src/compute/) */
@@ -17,7 +16,6 @@
 #include "auth/opaque.c"               /* auth: OPAQUE */
 #include "auth/policy.c"               /* auth: papeis, atributos, relacoes, confianca zero */
 #pragma GCC diagnostic pop
-#endif
 #include "tools/auth.c"                /* AuthRef, AuthCheck, katana auth */
 
 static const CtTool MOD_AUTH_TOOLS[] = {

@@ -26,7 +26,7 @@ static void ib_put(IBuf *b, const char *s, size_t n) {
 static void instr_resolve(const char *from, const char *inc, char *out, size_t cap) {
     char home[1024];
     if (inc[0] == '~' && inc[1] == '/') { agent_home(home, sizeof home); snprintf(out, cap, "%s%s", home, inc + 1); return; }
-    if (inc[0] == '/') { snprintf(out, cap, "%s", inc); return; }
+    if (fs_is_abs(inc)) { snprintf(out, cap, "%s", inc); return; }
     char d[2200]; snprintf(d, sizeof d, "%s", from);
     char *sl = strrchr(d, '/');
     if (sl) *sl = 0; else snprintf(d, sizeof d, ".");
@@ -160,7 +160,7 @@ static void proj_sub_note(const char *file, char *out, size_t cap) {
     char cwd[4200], rc[4200], d[4200], home[1024], real[4200];
     if (!file || !*file || !getcwd(cwd, sizeof cwd) || !realpath(cwd, rc)) return;
     agent_home(home, sizeof home);
-    if (file[0] == '/') snprintf(d, sizeof d, "%s", file); else snprintf(d, sizeof d, "%s/%s", rc, file);
+    if (fs_is_abs(file)) snprintf(d, sizeof d, "%s", file); else snprintf(d, sizeof d, "%s/%s", rc, file);
     for (int k = 0; k < 40; k++) {      /* a pasta do arquivo, ou a mais proxima que existe */
         char *sl = strrchr(d, '/');
         if (!sl) return;
@@ -175,7 +175,7 @@ static void proj_sub_note(const char *file, char *out, size_t cap) {
         char g[4400]; struct stat st;
         if (!proj_under(rc, d)) snprintf(dirs[nd++], sizeof dirs[0], "%s", d);
         snprintf(g, sizeof g, "%s/.git", d);
-        if (stat(g, &st) == 0 || strcmp(d, home) == 0 || strcmp(d, "/") == 0) break;
+        if (stat(g, &st) == 0 || strcmp(d, home) == 0 || fs_is_root(d)) break;
         char *sl = strrchr(d, '/');
         if (!sl || sl == d) break;
         *sl = 0;

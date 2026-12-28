@@ -6,10 +6,11 @@
 #include <setjmp.h>
 #include <stdarg.h>
 #include <limits.h>
-#include <sys/time.h>
 #include <time.h>
 #ifdef _WIN32
 #include <windows.h>
+#else
+#include <sys/time.h>
 #endif
 
 typedef struct XmBlk { struct XmBlk *prev, *next; size_t n; size_t pad; } XmBlk;
@@ -24,7 +25,11 @@ static struct {
 } g_xm;
 
 /* o prazo conta tempo de CPU da thread (maquina carregada nao corta a conta no meio); o relogio de parede vale 4x como teto */
+#ifdef _WIN32
+static double xm_wall(void) { return (double)GetTickCount64() * 1e-3; }
+#else
 static double xm_wall(void) { struct timeval tv; gettimeofday(&tv, NULL); return (double)tv.tv_sec + tv.tv_usec * 1e-6; }
+#endif
 #ifdef _WIN32
 static double xm_now(void) {
     FILETIME c, e, k, u;

@@ -178,7 +178,7 @@ static void kd_jacobi(double *a, int n, double *v) {      /* simetrica: a vira d
     }
 }
 /* autovalores de uma matriz geral: Hessenberg por reflexoes e QR complexo com deslocamento */
-#include <complex.h>
+#include "engine/wincomplex.h"   /* <complex.h>, e no Windows a ponte para o double _Complex */
 #undef I
 #undef complex
 typedef double _Complex KcC;

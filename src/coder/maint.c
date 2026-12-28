@@ -17,8 +17,11 @@
  *   - gc nunca toca em raiz com init: nem o store, nem as copias store.bad-*. */
 #ifndef _WIN32
 #include <sys/statvfs.h>
+#endif
 #ifdef __linux__
+#ifndef _WIN32
 #include <sys/vfs.h>
+#endif
 #endif
 /* g_maint_rebuilt (0, 1 = formato diferente apagado, 3 = dano: quarentena; a fase 6 mostra "[index was damaged and is being rebuilt]") e g_maint_quarantine: declarados em storedocs.c */
 static int cw_is_running(const char *dir, long *pid);          /* crawl.c */
@@ -265,7 +268,7 @@ static int coder_cmd_ignored(int argc, char **argv) {
     for (int i = 0; i < argc; i++) { if (!strcmp(argv[i], "--files")) files = 1; else if (!strcmp(argv[i], "--json")) json = 1; else if (argv[i][0] != '-') snprintf(proj, sizeof proj, "%s", argv[i]); }
     struct stat s0; if (stat(proj, &s0) != 0 || !S_ISDIR(s0.st_mode)) { fprintf(stderr, "ignored: %s is not a folder\n", proj); return 2; }
     IndexLoc loc; index_resolve(proj, 0, &loc);
-    { char h[1000]; agent_home(h, sizeof h); if (!loc.init && (!strcmp(loc.root, "/") || !strcmp(loc.root, h))) { fprintf(stderr, "ignored: %s is not an index root (home or /); run it inside a project folder\n", loc.root); return 2; } }
+    { char h[1000]; agent_home(h, sizeof h); if (!loc.init && (fs_is_root(loc.root) || !strcmp(loc.root, h))) { fprintf(stderr, "ignored: %s is not an index root (home or /); run it inside a project folder\n", loc.root); return 2; } }
     char par[4500]; mt_dirname(loc.store, par, sizeof par);
     IgnReg R; memset(&R, 0, sizeof R); ign_scan(loc.root, loc.store, &R, rt_isdir(par)); if (!R.has) { fprintf(stderr, "ignored: cannot scan %s\n", loc.root); return 1; }
     /* o que o indice ja catalogou: arquivos lidos e binarios que so se reconhecem pelo conteudo (NUL) */
@@ -349,7 +352,7 @@ static int ign_cmd_set(int argc, char **argv, const char *kind) {
     char arg[4096] = ""; for (int i = 0; i < argc; i++) if (argv[i][0] != '-') snprintf(arg, sizeof arg, "%s", argv[i]);
     if (!arg[0]) { fprintf(stderr, "usage: katana coder %s <path>   (a file or folder under an index root; run it from the project folder)\n", kind); return 2; }
     char cwd[4096], ab[4200]; if (!getcwd(cwd, sizeof cwd)) snprintf(cwd, sizeof cwd, ".");
-    if (arg[0] == '/') snprintf(ab, sizeof ab, "%s", arg); else snprintf(ab, sizeof ab, "%s/%s", cwd, arg);
+    if (fs_is_abs(arg)) snprintf(ab, sizeof ab, "%s", arg); else snprintf(ab, sizeof ab, "%s/%s", cwd, arg);
     { char rp[4200]; if (realpath(ab, rp)) snprintf(ab, sizeof ab, "%s", rp);
       else { fprintf(stderr, "%s: %s does not exist\n", kind, arg); return 2; } }
     IndexLoc L; index_resolve(cwd, 0, &L);
@@ -500,9 +503,14 @@ static void maint_after_index(const char *root, const char *dir) { char par[4500
 
 /* ---------- ganchos do rastreador (crawl.c) ---------- */
 static int mt_crawl_target(char *root, size_t rc, char *dir, size_t dc) {         /* raiz e store que este processo `katana coder crawl` indexa, lidos da linha de comando */
+    const char *av[96]; int ac = 0;
+#ifdef _WIN32
+    for (; ac < __argc && ac < 96; ac++) av[ac] = __argv[ac];
+#else
     char buf[16384]; FILE *f = fopen("/proc/self/cmdline", "rb"); if (!f) return 0;
     size_t n = fread(buf, 1, sizeof buf - 1, f); fclose(f); buf[n] = 0;
-    const char *av[96]; int ac = 0; for (size_t i = 0; i < n && ac < 96; ) { av[ac++] = buf + i; i += strlen(buf + i) + 1; }
+    for (size_t i = 0; i < n && ac < 96; ) { av[ac++] = buf + i; i += strlen(buf + i) + 1; }
+#endif
     int k = -1; for (int i = 0; i + 1 < ac; i++) if (!strcmp(av[i], "coder") && !strcmp(av[i + 1], "crawl")) { k = i + 2; break; }
     if (k < 0) return 0;
     const char *folder = "."; for (int i = k; i < ac; i++) { if (!strcmp(av[i], "--prio")) { i++; continue; } if (!strcmp(av[i], "--changed")) break; if (av[i][0] != '-') { folder = av[i]; break; } }
@@ -644,23 +652,3 @@ static int ign_notfound_note(const char *proj, const char *pre, char *out, size_
     snprintf(out, cap, "%d ignored folder%s could hold it: %s%s. To search one, set `path` to it.", total, total == 1 ? "" : "s", names, total > got ? " and others" : "");
     ign_reg_free(&R); return 1;
 }
-#else
-static int maint_store_prepare(const char *dir, char *err, size_t ecap) { (void)dir; (void)err; (void)ecap; return 0; }
-static int maint_disk_ok(const char *dir, uint64_t need, char *err, size_t ecap) { (void)dir; (void)need; (void)err; (void)ecap; return 1; }
-static void maint_on_crawl_start(void) {}
-static void maint_on_crawl_end(void) {}
-static void ign_status_print(const char *storedir) { (void)storedir; }
-static void maint_after_index(const char *root, const char *dir) { (void)root; (void)dir; }
-static int coder_cmd_list(int argc, char **argv) { (void)argc; (void)argv; fprintf(stderr, "list: not available on this platform\n"); return 2; }
-static int coder_cmd_forget(int argc, char **argv) { (void)argc; (void)argv; fprintf(stderr, "forget: not available on this platform\n"); return 2; }
-static int coder_cmd_gc(int argc, char **argv) { (void)argc; (void)argv; fprintf(stderr, "gc: not available on this platform\n"); return 2; }
-static int coder_cmd_ignored(int argc, char **argv) { (void)argc; (void)argv; fprintf(stderr, "ignored: not available on this platform\n"); return 2; }
-static int coder_cmd_include(int argc, char **argv) { (void)argc; (void)argv; fprintf(stderr, "include: not available on this platform\n"); return 2; }
-static int coder_cmd_exclude(int argc, char **argv) { (void)argc; (void)argv; fprintf(stderr, "exclude: not available on this platform\n"); return 2; }
-static char g_q_dir[4200];
-static void ign_scope_enter(const char *dir, int allow_add) { (void)dir; (void)allow_add; }
-static int ign_hide_for_view(const IndexLoc *loc, StoreLive *L) { (void)loc; (void)L; return 0; }
-static void ign_scope_leave(void) {}
-static int ign_scope_note_take(char *out, size_t cap) { if (cap) out[0] = 0; return 0; }
-static int ign_notfound_note(const char *proj, const char *pre, char *out, size_t cap) { (void)proj; (void)pre; if (cap) out[0] = 0; return 0; }
-#endif

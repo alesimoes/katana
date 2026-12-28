@@ -1,4 +1,4 @@
-/* ---------- modulo crypto: codificacoes e criptografia (docs/compute/crypto-classic.md) e o laboratorio avancado ---------- */
+/* ---------- modulo crypto: codificacoes e criptografia (docs/compute/crypto-classic.md) ---------- */
 #include "compute/codec.c"             /* hex, base32/58/64/85, URL, UTF-16, punycode */
 #include "compute/aead.c"              /* AES, GCM, ChaCha20-Poly1305 */
 #include "compute/ecc.c"               /* P-256, P-384, P-521, secp256k1: pontos, ECDH, ECDSA, Schnorr */
@@ -12,31 +12,12 @@
 #include "compute/failures.c"          /* falhas classicas demonstradas */
 #include "compute/cytest.c"            /* conferencia com os vetores oficiais */
 #include "tools/crypto.c"              /* Crypto */
-/* laboratorio de criptografia avancada (katana advcrypto; docs/compute/crypto-advanced.md). Codigo de estudo, nao auditado. */
-#include "compute/adv_base.c"          /* nomes adv_ dos hashes, HMAC, HKDF e ChaCha20 de compute/; gerador aleatorio, arnes de teste */
-#include "compute/adv_bn.c"            /* inteiros grandes, Montgomery, primos */
-#include "compute/adv_ec.c"            /* curvas de Weierstrass (P-256, BLS12-381 G1), hash para a curva, ECDSA com RFC 6979 */
-#include "compute/adv_ct.c"            /* tecnicas de tempo constante: comparacao, selecao, troca, escada de Montgomery */
-#include "compute/adv_share.c"         /* compartilhamento de segredo: Shamir, Feldman */
-#include "compute/adv_zk.c"            /* conhecimento zero: Schnorr, Chaum-Pedersen, Pedersen, intervalo, produto interno */
-#include "compute/adv_sig.c"           /* Schnorr, multiassinatura, FROST, assinaturas cegas, ECVRF */
-#include "compute/adv_pairing.c"       /* emparelhamento BLS12-381, assinaturas BLS, KZG */
-#include "compute/adv_he.c"            /* homomorfica: Paillier e um esquema de reticulado */
-#include "compute/adv_mpc.c"           /* multipartidaria: triplas de Beaver, transferencia cega, porta embaralhada, OPRF */
-#include "compute/adv_proto.c"         /* arvore de Merkle, acordo de chaves de tres DH, catraca dupla */
-#include "compute/adv_pq.c"            /* pos-quanticos de estudo: KEM de LWE, Goppa, SIDH de brinquedo */
-#include "compute/adv_attack.c"        /* criptoanalise de livro-texto sobre exemplos proprios */
-#include "compute/adv_cli.c"           /* katana advcrypto: testes, matriz, shamir, merkle */
 
 static const CtTool MOD_CRYPTO_TOOLS[] = {
     {"Crypto", ct_crypto, 0, CT_CRYPTO_DESC, CT_CRYPTO_PROPS, CT_CRYPTO_REQ, CTF_STEP, "input"},
 };
-static const ModCmd MOD_CRYPTO_CMDS[] = {
-    {"advcrypto", adv_main, NULL},
-};
 static const Module MOD_crypto = {
     .name = "crypto",
-    .desc = "encodings, hashes, encryption, signatures and keys, and a lab of advanced schemes",
+    .desc = "encodings, hashes, encryption, signatures and keys",
     MOD_LIST(tools, MOD_CRYPTO_TOOLS),
-    MOD_LIST(cmds, MOD_CRYPTO_CMDS),
 };

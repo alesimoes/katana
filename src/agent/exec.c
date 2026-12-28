@@ -293,4 +293,17 @@ static char *run_collect(const char *cmd, int tmo, size_t maxb, int *rc) {
     return o;
 }
 
+#else
+/* no Windows: pelo popen (sh do Git) com o prazo do timeout; fica com o inicio da saida */
+static char *run_collect(const char *cmd, int tmo, size_t maxb, int *rc) {
+    const size_t cap = strlen(cmd) * 4 + 80; char *c = (char *)malloc(cap), *q = (char *)malloc(cap); size_t n; char *o = NULL;
+    *rc = -1;
+    if (c && q && shq(cmd, q, cap - 40)) {
+        if (tmo > 0) snprintf(c, cap, "timeout -k 1 %d sh -c %s", tmo, q);
+        else snprintf(c, cap, "sh -c %s", q);
+        o = run_capture(c, maxb, rc, &n);
+    }
+    free(c); free(q);
+    return o;
+}
 #endif

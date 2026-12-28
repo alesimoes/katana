@@ -74,6 +74,11 @@ static void kn_mask(const char *s, Buf *out) {
 
 #ifdef _WIN32
 static int kn_main(int argc, char **argv) { fprintf(stderr, "knowledge: so no Linux por enquanto\n"); return 1; }
+static void kn_base(char *out, size_t cap) {                /* uioe/conn_local.c le a pasta das notas tambem no Windows */
+    const char *e = getenv("KATANA_KNOWLEDGE"), *h = getenv("HOME");
+    if (e && *e) snprintf(out, cap, "%s", e);
+    else snprintf(out, cap, "%s/.katana/knowledge", h ? h : ".");
+}
 #else
 
 #define KN_REQ_MAX 800

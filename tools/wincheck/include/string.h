@@ -1,0 +1,10 @@
+#pragma once
+#include <corecrt.h>
+void *memcpy(void *, const void *, size_t); void *memmove(void *, const void *, size_t); void *memset(void *, int, size_t); int memcmp(const void *, const void *, size_t); void *memchr(const void *, int, size_t);
+size_t strlen(const char *); size_t strnlen(const char *, size_t); char *strcpy(char *, const char *); char *strncpy(char *, const char *, size_t); char *strcat(char *, const char *); char *strncat(char *, const char *, size_t);
+int strcmp(const char *, const char *); int strncmp(const char *, const char *, size_t); int strcoll(const char *, const char *); char *strchr(const char *, int); char *strrchr(const char *, int); char *strstr(const char *, const char *);
+size_t strspn(const char *, const char *); size_t strcspn(const char *, const char *); char *strpbrk(const char *, const char *); char *strtok(char *, const char *); char *strtok_s(char *, const char *, char **);
+char *strerror(int); errno_t strerror_s(char *, size_t, int); char *_strdup(const char *); char *strdup(const char *); int _stricmp(const char *, const char *); int stricmp(const char *, const char *); int strcmpi(const char *, const char *); int _strnicmp(const char *, const char *, size_t); int strnicmp(const char *, const char *, size_t); int _memicmp(const void *, const void *, size_t); int memicmp(const void *, const void *, size_t);
+char *strlwr(char *); char *strupr(char *); char *strrev(char *); char *strset(char *, int); char *strnset(char *, int, size_t); void *memccpy(void *, const void *, int, size_t); void *_memccpy(void *, const void *, int, size_t);
+errno_t strcpy_s(char *, rsize_t, const char *); errno_t strcat_s(char *, rsize_t, const char *); errno_t strncpy_s(char *, rsize_t, const char *, rsize_t); errno_t memcpy_s(void *, rsize_t, const void *, rsize_t); size_t strxfrm(char *, const char *, size_t);
+size_t wcslen(const wchar_t *); wchar_t *wcscpy(wchar_t *, const wchar_t *); wchar_t *wcscat(wchar_t *, const wchar_t *); int wcscmp(const wchar_t *, const wchar_t *); int _wcsicmp(const wchar_t *, const wchar_t *); wchar_t *wcschr(const wchar_t *, wchar_t); wchar_t *wcsrchr(const wchar_t *, wchar_t);

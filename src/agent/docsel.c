@@ -51,7 +51,7 @@ static int ds_find_ptr(const DsGraph *g, int doc, const char *root, const char *
         if (!(p[0] == '.' && p[1] == 'm' && p[2] == 'd' && !isalnum((unsigned char)p[3]) && p[3] != '_')) continue;
         const char *s = p; while (s > line && !strchr(" \t()[]`\"'<>,;", s[-1])) s--;
         char cand[500]; snprintf(cand, sizeof cand, "%.*s", (int)(p + 3 - s), s);
-        if (cand[0] == '/' || strstr(cand, "://") || strstr(cand, "..")) continue;
+        if (fs_is_abs(cand) || strstr(cand, "://") || strstr(cand, "..")) continue;
         char t[1200], rp[PATH_MAX], rr[PATH_MAX];
         const char *tries[2]; char near[700] = "";
         if (g->d[doc].rel[0]) { snprintf(near, sizeof near, "%s", g->d[doc].rel); char *sl = strrchr(near, '/'); if (sl) { sl[1] = 0; strncat(near, cand, sizeof near - strlen(near) - 1); } else near[0] = 0; }
@@ -98,7 +98,7 @@ static void ds_load(DsGraph *g, const Tokenizer *tk, const Brief *b, const char 
         char rel[PATH_MAX], t[1200];
         snprintf(t, sizeof t, "%s/%s", root, path);
         char rp[PATH_MAX], rr[PATH_MAX];
-        if (path[0] == '/' || strstr(path, "..") || !realpath(t, rp) || !realpath(root, rr) || strncmp(rp, rr, strlen(rr)) || rp[strlen(rr)] != '/') continue;
+        if (fs_is_abs(path) || strstr(path, "..") || !realpath(t, rp) || !realpath(root, rr) || strncmp(rp, rr, strlen(rr)) || rp[strlen(rr)] != '/') continue;
         snprintf(rel, sizeof rel, "%s", rp + strlen(rr) + 1);
         const int d = ds_doc_index(g, rel, 1);
         if (d >= 0) ds_add(g, tk, -1, i + 1, b->it[i].text, d, NULL);

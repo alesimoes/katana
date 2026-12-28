@@ -13,7 +13,6 @@ static int json_bool(const char *js, const char *end, const char *key) {
     return q < end && (strncmp(q, "true", 4) == 0 || *q == '1');
 }
 
-#ifndef _WIN32
 /* argumento entre aspas simples para o shell; 0 se nao couber */
 static int shq(const char *s, char *o, size_t cap) {
     size_t n = 0;
@@ -52,7 +51,6 @@ static const char *tail_lines(const char *s, size_t n, int nl, size_t maxb) {
     while (p > s && (size_t)(e - p) < maxb) { p--; if (*p == '\n' && ++k >= nl) { p++; break; } }
     return p;
 }
-#endif
 
 
 static void code_check(const char *path, int partial, char *out, size_t cap);

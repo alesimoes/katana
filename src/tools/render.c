@@ -106,7 +106,6 @@ static void render_gpu_restore(RenderGpu *r) {
     fprintf(stderr, "[render: GPU do agente %s em %.1f s; contexto %s]\n", gok ? "recomposta" : "NAO voltou ao grafo completo (modo hibrido)", now_sec() - t0, back ? "carregado de volta" : "sera recalculado");
 }
 
-#ifndef _WIN32
 static void ct_render(const char *js, const char *end, char *out, size_t cap) {
     char *req = ct_str(js, end, "request"), *img = ct_str(js, end, "image"), *eng = ct_str(js, end, "engine"), *dst = ct_str(js, end, "out"), *brf = ct_str(js, end, "brief"), *siz = ct_str(js, end, "size");
     char *frm = ct_str(js, end, "from"), *str = ct_str(js, end, "strength"), *text = NULL; long long seed = ct_int(js, end, "seed", -1);
@@ -219,7 +218,7 @@ static void ct_render(const char *js, const char *end, char *out, size_t cap) {
         else if (rc != 0) snprintf(out, cap, "error: render failed (exit code %d): %.900s", rc, tail);
         else if (stat(target, &st) != 0 || st.st_size <= 0) snprintf(out, cap, "error: the render finished but %.300s was not written: %.600s", target, tail);
         else {
-            char ap[1300]; if (target[0] != '/' && getcwd(ap, 900)) snprintf(ap + strlen(ap), sizeof ap - strlen(ap), "/%s", target); else snprintf(ap, sizeof ap, "%s", target);
+            char ap[1300]; if (!fs_is_abs(target) && getcwd(ap, 900)) snprintf(ap + strlen(ap), sizeof ap - strlen(ap), "/%s", target); else snprintf(ap, sizeof ap, "%s", target);
             char used[240]; const char *tag = !strcmp(eng, "flux") ? "[flux] usado:" : "[stable] usado:";
             used[0] = 0; const char *u = strstr(res, tag);           /* o motor diz quem processou de fato (cpu, cuda ou vulkan) */
             if (u) { size_t k = 0; while (u[k] && u[k] != '\n' && k < sizeof used - 1) { used[k] = u[k]; k++; } used[k] = 0; }
@@ -262,7 +261,3 @@ done:
     if (tmpb[0]) unlink(tmpb);
     free(req); free(img); free(eng); free(dst); free(brf); free(siz); free(res); free(frm); free(str); free(text); free(msk); free(reg); free(exp);
 }
-#else
-/* a chamada do subprocesso usa /proc/self/exe, sh e /tmp: ainda nao portada */
-static void ct_render(const char *js, const char *end, char *out, size_t cap) { (void)js; (void)end; snprintf(out, cap, "error: not available on Windows yet"); }
-#endif

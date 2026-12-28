@@ -1502,6 +1502,7 @@ int main(int argc, char **argv) {
         }
         argc = wargc; argv = u8;
     }
+    win_start();
     SetConsoleOutputCP(CP_UTF8);
 #endif
     /* interface: stdin sem buffer, para que poll no descritor veja toda linha que chegou (STEER, console.c) */
