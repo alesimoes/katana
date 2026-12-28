@@ -55,3 +55,4 @@ tools/mattest/out/
 tools/studio/audiotest/audiotest
 tools/deformtest/deformtest
 nettest.*/
+tools/pokertest/pokertest
