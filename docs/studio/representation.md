@@ -1,6 +1,8 @@
 # Studio: which technique draws what
 
-**Design, 2026-12-27 (owner's request). Built: the choice per part and the comparison (section "Tools"). The techniques themselves are not joined yet, and nothing is measured.** There is
+**Design, 2026-12-27 (owner's request). Built: the choice per part and the comparison (section "Tools"); D, G, V, P, A and
+simulated cloth exist as reference pictures on the processor (`techniques.md`, `katana studio-tech`); hair is in `hair.md`.
+The techniques are not joined to the tools yet, and no speed is measured.** There is
 no single technique: each model, and each part of a model, uses what looks best on it. Most objects mix two or three.
 
 ## The techniques
