@@ -118,7 +118,7 @@ static int ct_bool(const char *js, const char *end, const char *key) {
 static int ct_cwd_is_home(void) {
     char cwd[1100], h[1100]; if (!getcwd(cwd, sizeof cwd)) return 0;
     agent_home(h, sizeof h);
-    return !strcmp(cwd, "/") || !strcmp(cwd, h);
+    return fs_is_root(cwd) || !strcmp(cwd, h);
 }
 /* o que o modelo procura neste pedido: a ultima consulta do Find (ou o texto do usuario) serve para o Read mostrar a parte do arquivo que importa */
 static char g_intent_user[800], g_intent_find[400], g_intent_grep[200];

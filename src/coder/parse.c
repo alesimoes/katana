@@ -1978,11 +1978,7 @@ static void cp_walk(const char *dir, CpOut *o) {
     for (int i = 0; i < nn; i++) {
         char *p = (char *)malloc(strlen(dir) + strlen(names[i]) + 2); sprintf(p, "%s/%s", dir, names[i]);
         struct stat st;
-#ifdef _WIN32
-        int ok = stat(p, &st) == 0;
-#else
         int ok = lstat(p, &st) == 0;
-#endif
         int skip = 0; for (int k = 0; SKIP[k]; k++) if (!strcmp(names[i], SKIP[k])) skip = 1;
         if (ok && !skip) {
 #ifdef S_ISLNK

@@ -136,6 +136,9 @@ static void agent_home(char *out, size_t cap) {
     const char *h = getenv("HOME");
 #endif
     snprintf(out, cap, "%s", h && *h ? h : ".");
+#ifdef _WIN32
+    if (cap) wc_slashes(out);
+#endif
 }
 
 /* registro de acoes: ~/.katana/agente.log (KATANA_LOG muda o caminho); uma linha: data, ferramenta, argumentos, resultado.
@@ -167,11 +170,7 @@ static const char *alog_origin_cut(char *res, char *org, size_t cap) {
     return o;
 }
 static double alog_now(void) {
-#ifdef _WIN32
-    return (double)GetTickCount64() / 1000.0;
-#else
     struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
-#endif
 }
 /* copia ate cap-1 bytes de src trocando quebras e tabulacoes por espaco; devolve quantos bytes de src ficaram de fora */
 static size_t alog_flat(const char *src, size_t srclen, char *dst, size_t cap) {
@@ -211,14 +210,10 @@ static void alog_json(const char *dir, const char *name, const char *args, const
     if (!on) return;
     char jp[1300];
     { const char *e = getenv("KATANA_LOG"); if (e && *e && dir[0]) snprintf(jp, sizeof jp, "%s/agente.jsonl", dir); else { char h[1024]; agent_home(h, sizeof h); snprintf(jp, sizeof jp, "%s/.katana/agente.jsonl", h); } }
-#ifndef _WIN32
     { struct stat st; if (stat(jp, &st) == 0 && (long long)st.st_size >= ALOG_JROT) { char o[1320]; snprintf(o, sizeof o, "%s.1", jp); if (rename(jp, o) != 0) remove(jp); } }
     const int fd = open(jp, O_WRONLY | O_CREAT | O_APPEND, 0600);
     if (fd < 0) return;
     FILE *f = fdopen(fd, "ab");
-#else
-    FILE *f = fopen(jp, "ab");
-#endif
     if (!f) return;
     int fail = 0, code = -1;
     { const char *r = res; while (*r == ' ') r++; fail = !strncasecmp(r, "error", 5);
@@ -279,22 +274,14 @@ static void agent_log_raw(const char *name, const char *args, const char *res) {
     else {
         char h[1024];
         agent_home(h, sizeof h);
-#ifdef _WIN32
-        snprintf(p, sizeof p, "%s\\.katana\\agente.log", h);
-#else
         snprintf(p, sizeof p, "%s/.katana/agente.log", h);
-#endif
     }
     snprintf(dir, sizeof dir, "%s", p);
     char *sl = strrchr(dir, '/'); char *bs = strrchr(dir, '\\');
     if (bs && (!sl || bs > sl)) sl = bs;
     if (sl) {
         *sl = 0;
-#ifdef _WIN32
-        CreateDirectoryA(dir, NULL);
-#else
         mkdir(dir, 0700);
-#endif
     } else dir[0] = 0;
     alog_json(dir, name, args, res, ms);
     size_t cut = alog_flat(args, strlen(args), a, ALOG_ARGS + 1);
@@ -333,18 +320,10 @@ static int agent_resolve(const char *p, char *out, size_t cap) {
         char h[1024]; agent_home(h, sizeof h);
         snprintf(tmp, sizeof tmp, "%s%s", h, p + 1);
     } else snprintf(tmp, sizeof tmp, "%s", p);
-#ifdef _WIN32
-    char full[4200];
-    if (!_fullpath(full, tmp, sizeof full)) return 0;
-    if (GetFileAttributesA(full) == INVALID_FILE_ATTRIBUTES) return 0;
-    snprintf(out, cap, "%s", full);
-    return 1;
-#else
     char rp[4200];
     if (!realpath(tmp, rp)) return 0;
     snprintf(out, cap, "%s", rp);
     return 1;
-#endif
 }
 
 static int path_under(const char *base, const char *p) {
@@ -384,7 +363,6 @@ static int agent_read_access(const char *p, int is_dir, char *res, size_t cap, c
 }
 
 /* ---- escrita: caminho relativo ou absoluto, dentro da pasta de trabalho (ou de uma pasta que o usuario liberou) ---- */
-#ifndef _WIN32
 static char g_wroots[32][1024];            /* pastas fora da pasta de trabalho liberadas para escrita nesta sessao */
 static int g_nwroots;
 
@@ -393,6 +371,15 @@ static void path_norm(char *p) {
     char out[4300]; size_t n = 0;
     out[0] = 0;
     const char *q = p;
+#ifdef _WIN32
+    /* o prefixo do disco (C:) ou do compartilhamento (//servidor) fica fora da conta dos .. */
+    char pre[3] = "";
+    wc_slashes(p);
+    if (isalpha((unsigned char)p[0]) && p[1] == ':') { pre[0] = p[0]; pre[1] = ':'; q = p + 2; }
+    else if (p[0] == '/' && p[1] == '/') { pre[0] = '/'; q = p + 1; }
+#else
+    const char *pre = "";
+#endif
     while (*q) {
         while (*q == '/') q++;
         if (!*q) break;
@@ -403,7 +390,7 @@ static void path_norm(char *p) {
         out[n++] = '/'; memcpy(out + n, q, l); n += l; out[n] = 0;
         q += l;
     }
-    snprintf(p, 4300, "%s", n ? out : "/");
+    snprintf(p, 4300, "%s%s", pre, n ? out : "/");
 }
 
 /* caminho final (absoluto, com symlinks resolvidos nas partes que existem). 0 = recusado, com a mensagem em err */
@@ -413,7 +400,7 @@ static int agent_write_path(const char *in, char *res, size_t cap, char *err, si
     if (!getcwd(cwd, sizeof cwd)) { snprintf(err, ecap, "error: cannot read the working folder"); return 0; }
     if (!realpath(cwd, rc)) snprintf(rc, sizeof rc, "%s", cwd);
     if (in[0] == '~' && (in[1] == 0 || in[1] == '/')) { char h[1024]; agent_home(h, sizeof h); snprintf(abs, sizeof abs, "%s%s", h, in + 1); }
-    else if (in[0] == '/') snprintf(abs, sizeof abs, "%s", in);
+    else if (fs_is_abs(in)) snprintf(abs, sizeof abs, "%s", in);
     else snprintf(abs, sizeof abs, "%s/%s", rc, in);
     path_norm(abs);
     snprintf(head, sizeof head, "%s", abs);
@@ -493,35 +480,6 @@ static void trust_init(void) {
     if (getenv("KATANA_UI")) { printf("\x01" "CWD %s\t%d\n", rc, g_trust); fflush(stdout); }
     else fprintf(stderr, "[working folder: %s]\n", rc);
 }
-#else
-/* so caminhos relativos dentro da pasta atual */
-static int path_ok(const char *p) {
-    if (!*p || p[0] == '/' || p[0] == '\\' || strchr(p, ':') || strstr(p, "..")) return 0;
-    return 1;
-}
-static int agent_write_path(const char *in, char *res, size_t cap, char *err, size_t ecap) {
-    if (!*in || in[0] == '/' || in[0] == '\\' || strchr(in, ':') || strstr(in, "..")) {      /* so caminhos relativos dentro da pasta atual */
-        snprintf(err, ecap, "error: invalid path (only relative paths inside the current directory)"); return 0;
-    }
-    snprintf(res, cap, "%s", in);
-    return 1;
-}
-static void mkdir_parents(const char *file) { (void)file; }
-static void trust_init(void) {}
-/* mesma regra de escopo, mais simples: so escreve dentro da pasta atual (KATANA_WRITE_SCOPE=0 tira o limite) */
-static int agent_write_access(const char *res, char *err, size_t ecap) {
-    const char *e = getenv("KATANA_WRITE_SCOPE");
-    if (e && !strcmp(e, "0")) return 1;
-    char full[4200], cwd[4200];
-    if (_fullpath(full, res, sizeof full) && _fullpath(cwd, ".", sizeof cwd)) {
-        size_t l = strlen(cwd);
-        while (l && (cwd[l - 1] == '\\' || cwd[l - 1] == '/')) l--;
-        if (!_strnicmp(full, cwd, l) && (!full[l] || full[l] == '\\' || full[l] == '/')) return 1;
-    }
-    snprintf(err, ecap, "error: %.300s is outside the working folder; writing and deleting there is refused by default.", res);
-    return 0;
-}
-#endif
 
 /* ---- busca de texto sem diferenciar maiusculas e nomes de pastas pulados ---- */
 static int ci_find(const char *h, size_t hl, const char *needle_lc, size_t nl);

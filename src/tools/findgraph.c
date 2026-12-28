@@ -7,7 +7,6 @@
  *   co    mudaram juntos no git (ultimos FG_GITLOG commits, sem os de mais de FG_GITMAX arquivos); peso 1/(n-1), teto 3; beta 0.5
  * Consulta: palavras de pedido saem da pergunta; BM25 por campos (find.c); ativacao esparsa em 2 rodadas
  * (decaimento 0.5, k vencedores); cada candidato que veio por aresta leva a evidencia. Nota de vizinhos no laco: fg_neighbor_note. */
-#ifndef _WIN32
 /* O grafo nao e construido aqui. Vem da secao STS_GRAPH do armazenamento do coder (coder/graph.c e coder/findstore.c),
  * derivada dos niveis N2 e N3, com nos chaveados pelo hash do caminho; este arquivo so o consulta (ativacao esparsa, evidencia, nota de vizinhos). */
 typedef struct { uint32_t nn, nnz, nfiles; uint64_t sig; const uint64_t *hash; const uint32_t *rp, *dst, *poff; const float *w; const uint8_t *ty; const char *pool; uint64_t poolsz; void *mem; } FgsGraph;
@@ -363,7 +362,7 @@ static void fgs_neighbor_note(const char *name, const char *js, const char *end,
         char *fp = ct_str(js, end, "file_path");
         const long long lim = ct_int(js, end, "limit", 0);
         const char *r = fp ? fp : "";
-        if (r[0] == '/') { if (strncmp(r, cwd, cl) != 0 || r[cl] != '/') { free(fp); return; } r += cl + 1; }
+        if (fs_is_abs(r)) { if (strncmp(r, cwd, cl) != 0 || r[cl] != '/') { free(fp); return; } r += cl + 1; }
         while (r[0] == '.' && r[1] == '/') r += 2;
         const uint64_t h = *r ? fs_hash_rel(F, r) : 0; const int nd = *r ? fgs_find(G, h) : -1;
         const int vazio = !*r;           /* r aponta para dentro de fp: ler antes de liberar */
@@ -384,7 +383,7 @@ static void fgs_neighbor_note(const char *name, const char *js, const char *end,
             if (t > s0 && (size_t)(t - s0) < 4000) {
                 char b[4100]; memcpy(b, s0, (size_t)(t - s0)); b[t - s0] = 0;
                 const char *r = b;
-                if (r[0] == '/') { if (strncmp(r, cwd, cl) == 0 && r[cl] == '/') r += cl + 1; else r = NULL; }
+                if (fs_is_abs(r)) { if (strncmp(r, cwd, cl) == 0 && r[cl] == '/') r += cl + 1; else r = NULL; }
                 if (r) {
                     while (r[0] == '.' && r[1] == '/') r += 2;
                     const uint64_t h = fs_hash_rel(F, r); const int nd = fgs_find(G, h);
@@ -436,7 +435,3 @@ static void fg_neighbor_note(const char *name, const char *js, const char *end, 
     if (g_fg_notes >= FG_NOTES_MAX) return;
     fgs_neighbor_note(name, js, end, result, cap);
 }
-#else
-static void fg_reset(void) {}
-static void fg_neighbor_note(const char *name, const char *js, const char *end, char *result, size_t cap) { (void)name; (void)js; (void)end; (void)result; (void)cap; }
-#endif

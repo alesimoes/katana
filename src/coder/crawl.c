@@ -42,9 +42,12 @@
  *   - socket: PING, PRIO, TOUCH, SWEEP, SYNC, STATUS, STOP (uma linha, uma resposta). O arquivo de estado e ~/.katana/run/coder-<chave>.state. */
 #ifndef _WIN32
 #include <poll.h>
+#endif
 #include <signal.h>
+#ifndef _WIN32
 #include <sys/un.h>
 #include <sys/syscall.h>
+#endif
 
 enum { CW_DISC = 0, CW_LISTED, CW_IGNORED, CW_NESTED, CW_LINK, CW_TOODEEP, CW_TOOMANY, CW_UNREAD, CW_GONE, CW_CHECKOUT, CW_NSTATE };
 static const char *const g_cw_state[CW_NSTATE] = {"discovered", "listed", "ignored", "nested-root", "link", "too-deep", "too-many-entries", "unreadable", "gone", "separate-checkout"};
@@ -133,7 +136,7 @@ static void cw_chg_add(const char *rel) {
 }
 /* caminho dado pelo usuario (absoluto ou relativo ao diretorio atual) para relativo a raiz; 0 se fica fora */
 static int cw_rel(const char *arg, char *out, size_t cap) {
-    char a[4400]; if (arg[0] == '/') snprintf(a, sizeof a, "%s", arg); else { char c[4000]; if (!getcwd(c, sizeof c)) return 0; snprintf(a, sizeof a, "%s/%s", c, arg); }
+    char a[4400]; if (fs_is_abs(arg)) snprintf(a, sizeof a, "%s", arg); else { char c[4000]; if (!getcwd(c, sizeof c)) return 0; snprintf(a, sizeof a, "%s/%s", c, arg); }
     char r[4400]; if (!realpath(a, r)) { char d[4400]; snprintf(d, sizeof d, "%s", a); char *sl = strrchr(d, '/'); if (!sl || sl == d) return 0; *sl = 0; if (!realpath(d, r)) return 0; size_t n = strlen(r); snprintf(r + n, sizeof r - n, "%s", strrchr(a, '/')); }
     const size_t rl = strlen(g_cw.root);
     if (strncmp(r, g_cw.root, rl) != 0 || (r[rl] != '/' && r[rl] != 0)) return 0;
@@ -741,11 +744,44 @@ static void cw_revalidate(void) {
 
 /* ---------- socket ---------- */
 static int cw_run_dir(char *out, size_t cap) { char h[1000]; agent_home(h, sizeof h); snprintf(out, cap, "%s/.katana/run", h); return st_mkdirs(out); }
+#ifndef _WIN32
 static int cw_sock_addr(const char *key, int dirfd, struct sockaddr_un *a) {
     memset(a, 0, sizeof *a); a->sun_family = AF_UNIX;
     return snprintf(a->sun_path, sizeof a->sun_path, "/proc/self/fd/%d/coder-%s.sock", dirfd, key) < (int)sizeof a->sun_path ? 0 : -1;
 }
+#endif
 /* cliente: uma linha, uma resposta; 0 se falou com um rastreador vivo */
+#ifdef _WIN32
+/* AF_UNIX do Winsock (Windows 10 1803 ou mais novo): o descritor nao e um fd da CRT, entao le, escreve e fecha com as chamadas de socket.
+ * O caminho vai inteiro no endereco (107 bytes); quem nao couber fica sem socket, e os pedidos valem quando o rastreador seguinte comeca */
+#define cw_sread(s, b, n) recv((SOCKET)(s), (b), (int)(n), 0)
+#define cw_swrite(s, b, n) send((SOCKET)(s), (b), (int)(n), 0)
+#define cw_sclose(s) closesocket((SOCKET)(s))
+static int cw_swait(int s, int ms) { fd_set f; FD_ZERO(&f); FD_SET((SOCKET)s, &f); struct timeval t = { ms / 1000, (ms % 1000) * 1000 }; return select(0, &f, NULL, NULL, &t); }
+static int cw_client(const char *key, const char *line, char *reply, size_t cap, int timeout_ms) {
+    char rd[1100]; if (cw_run_dir(rd, sizeof rd) != 0) return -1;
+    struct sockaddr_un a; int rc = -1; memset(&a, 0, sizeof a); a.sun_family = AF_UNIX;
+    if (snprintf(a.sun_path, sizeof a.sun_path, "%s/coder-%s.sock", rd, key) >= (int)sizeof a.sun_path) return -1;
+    const int s = (int)socket(AF_UNIX, SOCK_STREAM, 0); if (s < 0) return -1;
+    if (connect((SOCKET)s, (struct sockaddr *)&a, sizeof a) == 0) {
+        char l[700]; snprintf(l, sizeof l, "%s\n", line);
+        if (cw_swrite(s, l, strlen(l)) > 0 && cw_swait(s, timeout_ms) > 0) { const int k = cw_sread(s, reply, cap - 1); if (k > 0) { reply[k] = 0; reply[strcspn(reply, "\r\n")] = 0; rc = 0; } } }
+    cw_sclose(s); return rc;
+}
+static int cw_listen(void) {
+    char rd[1100]; if (cw_run_dir(rd, sizeof rd) != 0) return -1;
+    struct sockaddr_un a; memset(&a, 0, sizeof a); a.sun_family = AF_UNIX;
+    if (snprintf(a.sun_path, sizeof a.sun_path, "%s/coder-%s.sock", rd, g_cw.key) >= (int)sizeof a.sun_path) return -1;
+    snprintf(g_cw.sockpath, sizeof g_cw.sockpath, "%s", a.sun_path); unlink(g_cw.sockpath);
+    const int s = (int)socket(AF_UNIX, SOCK_STREAM, 0); u_long nb = 1;
+    if (s < 0 || bind((SOCKET)s, (struct sockaddr *)&a, sizeof a) != 0 || listen((SOCKET)s, 8) != 0) { if (s >= 0) cw_sclose(s); g_cw.sockpath[0] = 0; return -1; }
+    ioctlsocket((SOCKET)s, FIONBIO, &nb); return s;
+}
+#else
+#define cw_sread read
+#define cw_swrite write
+#define cw_sclose close
+static int cw_swait(int s, int ms) { struct pollfd p = {s, POLLIN, 0}; return poll(&p, 1, ms); }
 static int cw_client(const char *key, const char *line, char *reply, size_t cap, int timeout_ms) {
     char rd[1100]; if (cw_run_dir(rd, sizeof rd) != 0) return -1;
     int dfd = open(rd, O_RDONLY | O_DIRECTORY); if (dfd < 0) return -1;
@@ -765,6 +801,7 @@ static int cw_listen(void) {
     if (s < 0 || cw_sock_addr(g_cw.key, dfd, &a) != 0 || bind(s, (struct sockaddr *)&a, sizeof a) != 0 || listen(s, 8) != 0) { if (s >= 0) close(s); close(dfd); g_cw.sockpath[0] = 0; return -1; }
     chmod(g_cw.sockpath, 0600); fcntl(s, F_SETFL, fcntl(s, F_GETFL) | O_NONBLOCK); close(dfd); return s;
 }
+#endif
 /* quantos arquivos sob o prefixo ja chegaram a `level` (0 N0, 1 N1, 2 e 3 N2/N3): para SYNC */
 static int cw_prefix_done(int level, const char *prefix) {
     for (int i = 0; i < g_cw.nd; i++) if (g_cw.d[i].state == CW_DISC && (!*prefix || cw_under(g_cw.d[i].path, g_cw.d[i].plen, prefix, strlen(prefix)))) return 0;
@@ -777,15 +814,14 @@ static int cw_prefix_done(int level, const char *prefix) {
         const uint32_t lv = sdf_lv(e->d.flags); if (lv != 0 && lv < need) ok = 0; }
     store_live_free(&L); store_close(r); return ok;
 }
-static void cw_reply(int fd, const char *s) { size_t n = strlen(s); if (write(fd, s, n) < 0 || write(fd, "\n", 1) < 0) { } }
+static void cw_reply(int fd, const char *s) { size_t n = strlen(s); if (cw_swrite(fd, s, n) < 0 || cw_swrite(fd, "\n", 1) < 0) { } }
 static void cw_serve(int wait_ms) {
     if (g_cw.sockfd < 0) { if (wait_ms > 0) usleep((useconds_t)wait_ms * 1000); return; }
-    struct pollfd p = {g_cw.sockfd, POLLIN, 0};
     int budget = wait_ms;
     for (;;) {
-        if (poll(&p, 1, budget) <= 0) break;
-        int c = accept(g_cw.sockfd, NULL, NULL); if (c < 0) break;
-        struct pollfd q = {c, POLLIN, 0}; char ln[700] = ""; if (poll(&q, 1, 300) > 0) { ssize_t k = read(c, ln, sizeof ln - 1); if (k > 0) ln[k] = 0; }
+        if (cw_swait(g_cw.sockfd, budget) <= 0) break;
+        int c = (int)accept(g_cw.sockfd, NULL, NULL); if (c < 0) break;
+        char ln[700] = ""; if (cw_swait(c, 300) > 0) { ssize_t k = cw_sread(c, ln, sizeof ln - 1); if (k > 0) ln[k] = 0; }
         ln[strcspn(ln, "\r\n")] = 0; char rep[300];
         if (!strncmp(ln, "PING", 4)) { snprintf(rep, sizeof rep, "OK %ld %llu %s", (long)getpid(), (unsigned long long)g_cw.gen, g_cw.activity); cw_reply(c, rep); }
         else if (!strncmp(ln, "PRIO ", 5)) { cw_hot_add(ln + 5); g_cw.work = 1; cw_reply(c, "OK"); }
@@ -800,7 +836,7 @@ static void cw_serve(int wait_ms) {
             g_cw.sync[g_cw.nsync].fd = c; g_cw.sync[g_cw.nsync].level = lv; snprintf(g_cw.sync[g_cw.nsync].prefix, sizeof g_cw.sync[0].prefix, "%s", pre); g_cw.sync[g_cw.nsync].deadline = now_sec() + ms / 1000.0; g_cw.nsync++; continue;
         }
         else cw_reply(c, "ERR");
-        close(c); budget = 0;
+        cw_sclose(c); budget = 0;
     }
     for (int i = 0; i < g_cw.nsync; ) {
         const int ok = !g_cw.nchg && !g_cw.sweep && cw_prefix_done(g_cw.sync[i].level, g_cw.sync[i].prefix); const int late = now_sec() >= g_cw.sync[i].deadline;
@@ -826,7 +862,11 @@ static void cw_load(StoreReader *r) {
 
 /* ---------- processo ---------- */
 static void cw_lower_priority(void) {
+#ifdef _WIN32
+    SetPriorityClass(GetCurrentProcess(), 0x00100000 /* PROCESS_MODE_BACKGROUND_BEGIN: CPU e disco em baixa prioridade */);
+#else
     if (nice(10) < 0) { }
+#endif
 #ifdef SYS_ioprio_set
     syscall(SYS_ioprio_set, 1, 0, (3 << 13) | 0);       /* IOPRIO_WHO_PROCESS, este processo, classe ociosa */
 #endif
@@ -847,7 +887,7 @@ static int coder_crawl_main(int argc, char **argv) {
     }
     struct stat st0; if (stat(proj, &st0) != 0 || !S_ISDIR(st0.st_mode)) { fprintf(stderr, "crawl: %s nao e uma pasta\n", proj); return 2; }
     IndexLoc loc; index_resolve(proj, 1, &loc);
-    { char h[1000]; agent_home(h, sizeof h); if (!strcmp(loc.root, "/") || !strcmp(loc.root, h)) { fprintf(stderr, "crawl: a raiz %s nao e indexada (home ou /)\n", loc.root); return 2; } }
+    { char h[1000]; agent_home(h, sizeof h); if (fs_is_root(loc.root) || !strcmp(loc.root, h)) { fprintf(stderr, "crawl: a raiz %s nao e indexada (home ou /)\n", loc.root); return 2; } }
     char key[40]; snprintf(g_cw.root, sizeof g_cw.root, "%s", loc.root); g_cw.rlen = strlen(g_cw.root);
     snprintf(key, sizeof key, "%016llx", (unsigned long long)store_hash64(g_cw.root, g_cw.rlen, 0)); snprintf(g_cw.key, sizeof g_cw.key, "%s", key);
     store_locate(g_cw.root, "coder", g_cw.dir, sizeof g_cw.dir, 1);
@@ -875,9 +915,18 @@ static int coder_crawl_main(int argc, char **argv) {
         if (!got) { if (!sent) fprintf(stderr, "crawl: another crawler holds the lock for %s and did not answer\n", g_cw.root); else cw_say("crawl: a crawler is already running for %s; request handed over\n", g_cw.root); close(fd); return 0; }
     }
     g_cw.lockfd = fd;
+    #ifdef _WIN32
+    (void)foreground;                            /* quem inicia ja solta o processo do console (win_self_detached) */
+#else
     if (!foreground) { signal(SIGHUP, SIG_IGN); signal(SIGPIPE, SIG_IGN); setsid(); }
+#endif
     cw_lower_priority();
-    g_cw.t0 = now_sec(); g_cw.sockfd = cw_listen(); { struct sigaction sa; memset(&sa, 0, sizeof sa); sa.sa_handler = cw_on_term; sigaction(SIGTERM, &sa, NULL); sigaction(SIGINT, &sa, NULL); }
+    g_cw.t0 = now_sec(); g_cw.sockfd = cw_listen(); 
+#ifdef _WIN32
+    signal(SIGTERM, cw_on_term); signal(SIGINT, cw_on_term);
+#else
+    { struct sigaction sa; memset(&sa, 0, sizeof sa); sa.sa_handler = cw_on_term; sigaction(SIGTERM, &sa, NULL); sigaction(SIGINT, &sa, NULL); }
+#endif
     { char rd[1100]; if (cw_run_dir(rd, sizeof rd) == 0) snprintf(g_cw.statepath, sizeof g_cw.statepath, "%s/coder-%s.state", rd, g_cw.key); }
     { const char *e;
       g_cw.maxsz = 2u << 20; g_cw.maxdepth = (uint32_t)cw_env_int("KATANA_INDEX_MAX_DEPTH", 32);
@@ -940,10 +989,10 @@ static int coder_crawl_main(int argc, char **argv) {
         compacted_n0 = 1;
     }
     maint_on_crawl_end();
-    for (int i = 0; i < g_cw.nsync; i++) { cw_reply(g_cw.sync[i].fd, "OK 0 partial 0 0"); close(g_cw.sync[i].fd); }
+    for (int i = 0; i < g_cw.nsync; i++) { cw_reply(g_cw.sync[i].fd, "OK 0 partial 0 0"); cw_sclose(g_cw.sync[i].fd); }
     snprintf(g_cw.activity, sizeof g_cw.activity, "finished");
     cw_write_state(1);
-    if (g_cw.sockfd >= 0) close(g_cw.sockfd);
+    if (g_cw.sockfd >= 0) cw_sclose(g_cw.sockfd);
     if (g_cw.sockpath[0]) unlink(g_cw.sockpath);                 /* o socket sai antes do lock (G) */
     cw_say("[index %s: done in %.1f s: %llu files, %llu with text, %llu with symbols]\n", g_cw.root, now_sec() - g_cw.t0, (unsigned long long)g_cw.total, (unsigned long long)g_cw.n1, (unsigned long long)g_cw.n2);
     flock(g_cw.lockfd, LOCK_UN); close(g_cw.lockfd);
@@ -1010,9 +1059,3 @@ static void crawl_status_print(StoreReader *r, const IndexLoc *loc, const char *
       FILE *f = fopen(sp, "r"); if (f) { char ln[300]; while (fgets(ln, sizeof ln, f)) if (!strncmp(ln, "activity ", 9) || !strncmp(ln, "pid ", 4) || !strncmp(ln, "finished ", 9)) printf("  estado: %s", ln); fclose(f); } }
     free(parts); store_live_free(&L);
 }
-#else
-static void coder_crawl_register(void) {}
-static int coder_crawl_verify_seg(const StoreSeg *s, char *err, size_t ecap) { (void)s; (void)err; (void)ecap; return 0; }
-static void crawl_status_print(StoreReader *r, const IndexLoc *loc, const char *dir) { (void)r; (void)loc; (void)dir; }
-static int coder_crawl_main(int argc, char **argv) { (void)argc; (void)argv; fprintf(stderr, "crawl: not available on this platform\n"); return 2; }
-#endif

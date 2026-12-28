@@ -745,6 +745,10 @@ fim:
     free(op); free(fp); free(query); free(resp);
 }
 #else
+static int lsp_diag_get(const char *abs, double secs, int resync, char **diag, char *srv, size_t scap, char *why, size_t wcap) {
+    (void)abs; (void)secs; (void)resync; *diag = NULL; if (scap) srv[0] = 0;
+    snprintf(why, wcap, "no LSP on Windows"); return 0;
+}
 static void ct_lsp(const char *js, const char *end, char *out, size_t cap) {
     (void)js; (void)end;
     snprintf(out, cap, "error: LSP is not available on Windows yet");

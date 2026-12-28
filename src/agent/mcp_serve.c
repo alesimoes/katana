@@ -45,7 +45,7 @@ static void mcps_result(const char *idraw, size_t il, const char *result) {
 /* caminho normalizado sem "." e ".."; links resolvidos no que ja existe. 0 se nao deu */
 static int mcps_resolve(const char *path, char *out, size_t cap) {
     char abs[4600], norm[4600];
-    if (path[0] == '/') snprintf(abs, sizeof abs, "%s", path);
+    if (fs_is_abs(path)) snprintf(abs, sizeof abs, "%s", path);
     else { char cwd[4200]; if (!getcwd(cwd, sizeof cwd)) return 0; snprintf(abs, sizeof abs, "%s/%s", cwd, path); }
     size_t n = 0;
     norm[0] = 0;
@@ -117,7 +117,7 @@ static int mcps_args_ok(const char *js, const char *end, char *out, size_t cap) 
         if (!v) continue;
         const int pat = !strcmp(keys[i], "pattern") || !strcmp(keys[i], "glob");
         int ok = 1;
-        if (pat) { if (v[0] == '/' || strstr(v, "../") || !strcmp(v, "..")) ok = v[0] == '/' ? mcps_inside(v) && !strstr(v, "..") : 0; }
+        if (pat) { if (fs_is_abs(v) || strstr(v, "../") || !strcmp(v, "..")) ok = fs_is_abs(v) ? mcps_inside(v) && !strstr(v, "..") : 0; }
         else if (v[0]) ok = mcps_inside(v);
         if (!ok) { snprintf(out, cap, "error: %.200s is outside the folders this katana server may use (%s); use a path inside the working folder", v, g_mcps_root[0]); free(v); return 0; }
         free(v);

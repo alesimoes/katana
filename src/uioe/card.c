@@ -99,7 +99,6 @@ static int ux_load_file(UxCard *c, const char *path, int project) {
 }
 static int ux_hash(const char *path, char *hex) { size_t n = 0; char *t = mcp_slurp(path, &n); if (!t) return 0; sha_hex(t, n, hex); free(t); return 1; }
 static void ux_load_dir(const char *dir, int project) {
-#ifndef _WIN32
     struct dirent **v = NULL; const int n = scandir(dir, &v, NULL, alphasort);
     for (int i = 0; i < n; i++) {
         const size_t l = strlen(v[i]->d_name);
@@ -112,9 +111,6 @@ static void ux_load_dir(const char *dir, int project) {
                 g_nux++; } }
         free(v[i]); }
     free(v);
-#else
-    (void)dir; (void)project;
-#endif
 }
 static void ux_load(const char *root) {
     if (!g_ux) g_ux = (UxCard *)calloc(UX_MAXCARD, sizeof *g_ux);
