@@ -10,4 +10,6 @@
 #include "studio/gpu/ref.c"        /* desenho de referencia na CPU */
 #include "studio/gpu/vk.c"         /* camada Vulkan */
 #include "studio/gpu/hair.c"       /* cabelo na placa */
+#include "studio/gpu/tex.c"        /* texturas comprimidas, sob demanda */
+#include "studio/gpu/mesh.c"       /* clusters e niveis de detalhe */
 #include "studio/gpu/cmd.c"        /* katana studio draw */

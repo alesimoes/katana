@@ -1,7 +1,7 @@
 /* ---------- studio/gpu/hair.c: o cabelo na placa (docs/studio/hair.md) ----------
  * guias -> fios -> densidade -> mapas de opacidade -> cor por ponto -> ladrilhos -> imagem. Cada passo em pedacos com envio proprio. */
 #include "studio/gpu/spv.inc"
-#define SG_PIPES(X) X(expand) X(voldep) X(volsweep) X(dom) X(hairshade) X(hairbin) X(scan) X(hairtiles) X(hairraster) X(tilez)
+#define SG_PIPES(X) X(expand) X(voldep) X(volsweep) X(dom) X(hairshade) X(hairbin) X(scan) X(hairtiles) X(hairraster) X(tilez) X(cull) X(hzb) X(suncopy) X(surface) X(sss) X(clear) X(accum)
 static struct {
 #define X(n) SvPipe n;
     SG_PIPES(X)
@@ -34,16 +34,16 @@ static int sg_hairg_make(SgHairG *h, const SgGroom *g, const SgSdf *sdf, const S
     return !SV.fail;
 }
 static void sg_hairg_expand(SgHairG *h) {
-    const SgStyle *s = &h->g->st; struct { float v[9]; int np, ns, first; } pc = {{s->len, s->len_rnd, s->wave_r, s->wave_l, s->flat, s->frizz, s->clump, s->rad, s->tip}, s->np, h->g->ns, 0}; const SvBuf b[] = {h->fb, h->strand, h->guide, h->pt, h->sdf}; const int step = 65536;
-    for (int i = 0; i < h->g->ns; i += step) { pc.first = i; sv_run(SGP.expand, b, 5, NULL, 0, &pc, sizeof pc, sg_grp(h->g->ns - i < step ? h->g->ns - i : step, 64), 1, 1); sv_cut(); }
+    const SgStyle *s = &h->g->st; struct { float v[9]; int np, ns, first; } pc = {{s->len, s->len_rnd, s->wave_r, s->wave_l, s->flat, s->frizz, s->clump, s->rad, s->tip}, s->np, h->f.ns, 0}; const SvBuf b[] = {h->fb, h->strand, h->guide, h->pt, h->sdf}; const int step = 65536;
+    for (int i = 0; i < h->f.ns; i += step) { pc.first = i; sv_run(SGP.expand, b, 5, NULL, 0, &pc, sizeof pc, sg_grp(h->f.ns - i < step ? h->f.ns - i : step, 64), 1, 1); sv_cut(); }
 }
 static void sg_hairg_light(SgHairG *h) {      /* densidade e mapas de opacidade */
-    const size_t nt = (size_t)h->f.dom * h->f.dom * SG_NLIGHT; const int ns = h->g->ns, step = 32768; sv_fill(h->rho, 0, h->rho.n, 0); sv_fill(h->z, 0, nt * 4, 0xffffffffu); sv_fill(h->l, 0, nt * 32, 0); if (SV.rec) sv_sync();
+    const size_t nt = (size_t)h->f.dom * h->f.dom * SG_NLIGHT; const int ns = h->f.ns, step = 32768; sv_fill(h->rho, 0, h->rho.n, 0); sv_fill(h->z, 0, nt * 4, 0xffffffffu); sv_fill(h->l, 0, nt * 32, 0); if (SV.rec) sv_sync();
     for (int i = 0; i < ns; i += step) { const SvBuf b[] = {h->fb, h->pt, h->rho}; sv_run(SGP.voldep, b, 3, NULL, 0, &i, 4, sg_grp(ns - i < step ? ns - i : step, 64), 1, 1); sv_cut(); }
     for (int d = 0; d < 6; d++) { const int32_t *n = h->f.gdim; const int pc[2] = {d, 0}; const SvBuf b[] = {h->fb, h->rho, h->dir}; sv_run(SGP.volsweep, b, 3, NULL, 0, pc, 8, sg_grp((int64_t)n[(d / 2 + 1) % 3] * n[(d / 2 + 2) % 3], 64), 1, 1); }
     for (int l = 0; l < h->f.nlight; l++) for (int p = 0; p < 2; p++) for (int i = 0; i < ns; i += step) { const int pc[3] = {i, l, p}; const SvBuf b[] = {h->fb, h->pt, h->z, h->l}; sv_run(SGP.dom, b, 4, NULL, 0, pc, 12, sg_grp(ns - i < step ? ns - i : step, 64), 1, 1); sv_cut(); }
 }
-static void sg_hairg_shade(SgHairG *h) { const int64_t n = (int64_t)h->g->ns * h->g->st.np, step = 1 << 20; for (int64_t i = 0; i < n; i += step) { const int f = (int)i; const SvBuf b[] = {h->fb, h->pt, h->z, h->l, h->dir, h->body, h->col, h->strand, h->sun}; sv_run(SGP.hairshade, b, 9, NULL, 0, &f, 4, sg_grp(n - i < step ? n - i : step, 64), 1, 1); sv_cut(); } }
+static void sg_hairg_shade(SgHairG *h) { const int64_t n = (int64_t)h->f.ns * h->g->st.np, step = 1 << 20; for (int64_t i = 0; i < n; i += step) { const int f = (int)i; const SvBuf b[] = {h->fb, h->pt, h->z, h->l, h->dir, h->body, h->col, h->strand, h->sun}; sv_run(SGP.hairshade, b, 9, NULL, 0, &f, 4, sg_grp(n - i < step ? n - i : step, 64), 1, 1); sv_cut(); } }
 
 /* memoria de trabalho do rasterizador, dividida por todos os penteados do quadro */
 typedef struct { SvBuf cnt, blk, ids, tiles, nt, hz; uint32_t cap; int tw, th, retry; uint32_t segs; } SgBin;

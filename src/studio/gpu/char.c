@@ -105,15 +105,26 @@ static int sg_brows(SgGroom *g, const SgChar *c, const SgStyle *hair) {
     }
     SgStyle st = *hair; st.np = 8; st.len = .009f; st.len_rnd = .1f; st.wave_r = 0; st.clump = 0; st.frizz = .02f; st.rad = 42e-6f; st.tip = .22f; st.eu = fmaxf(st.eu * 1.2f, 2.2f); st.ph *= .5f; st.bm = .40f; if (n) sg_hairlets(g, h, n, &st); free(h); free(cum); return n;
 }
-static int sg_lashes(SgGroom *g, const SgChar *c, const SgStyle *hair) {      /* a tira do arquivo diz onde estao as palpebras: raiz perto da pele, ponta longe */
+#define SG_LID 20
+static int sg_lashes(SgGroom *g, const SgChar *c, const SgStyle *hair) {      /* a tira do arquivo diz onde estao as palpebras; delas sai uma linha de raizes por palpebra, e os fios nascem por igual ao longo dela */
     const SgSurf *b = &c->lash; if (!b->nt) return 0; float *d = xalloc((size_t)b->nv, 4); VwV3 *q = xalloc((size_t)b->nv, sizeof *q), nn; for (int i = 0; i < b->nv; i++) { q[i] = b->p[i]; d[i] = sg_near(&c->scalp, b->p[i], &q[i], &nn); }
-    SgHairlet *h = xalloc(900, sizeof *h); int n = 0; double tot = 0, *cum = xalloc((size_t)b->nt, sizeof *cum);
-    for (int t = 0; t < b->nt; t++) { const uint32_t *x = b->ix + t * 3L; int k = 0; for (int e = 0; e < 3; e++) k += d[x[e]] < .0012f; if (k == 2) { VwV3 a[2]; int m = 0; for (int e = 0; e < 3; e++) if (d[x[e]] < .0012f) a[m++] = b->p[x[e]]; tot += vw3_len(vw3_sub(a[0], a[1])); } cum[t] = tot; }
-    float my = 0; for (int i = 0; i < b->nv; i++) my += b->p[i].y / (float)b->nv;
-    for (uint32_t i = 0; tot > 0 && n < 620 && i < 6000u; i++) {
-        const double r = tot * sg_rnd(i, 1); int t = 0; while (t < b->nt - 1 && cum[t] <= r) t++; const uint32_t *x = b->ix + t * 3L; int a[2] = {0, 0}, m = 0, f = 0; for (int e = 0; e < 3; e++) if (d[x[e]] < .0012f) { if (m < 2) a[m++] = (int)x[e]; } else f = (int)x[e]; if (m != 2) continue; { const float ex = b->p[a[0]].x, s2 = ex > c->head.c.x ? 1.f : -1.f; const SgEye *E = &c->eye[ex > c->head.c.x]; if (vw3_len(vw3_sub(b->p[f], b->p[a[0]])) < .0025f || (E->r > 0 && (ex - E->c.x) * s2 < -.45f * E->r)) continue; }      /* no canto do nariz nao ha cilio */
-        const float u = sg_rnd(i, 2); const VwV3 p = sg_mix(q[a[0]], q[a[1]], u), dir = vw3_norm(vw3_sub(b->p[f], sg_mix(b->p[a[0]], b->p[a[1]], .5f))); const int up = p.y > my; if (!up && sg_rnd(i, 6) > .4f) continue; const float side = p.x > c->head.c.x ? 1.f : -1.f;
-        h[n].p = p; h[n].d = vw3_add(dir, vw_v3((sg_rnd(i, 3) - .5f) * .4f + side * .15f, (sg_rnd(i, 4) - .5f) * .15f, 0)); h[n].bend = vw_v3(0, up ? 1.1f : -.45f, .1f); h[n++].len = (up ? .0098f : .0055f) * (.65f + .45f * sg_rnd(i, 5));
+    SgHairlet *h = xalloc(1000, sizeof *h); int n = 0;
+    for (int s = 0; s < 2; s++) {
+        float x0 = 1e9f, x1 = -1e9f; for (int i = 0; i < b->nv; i++) if ((b->p[i].x > c->head.c.x) == s && d[i] < .0015f) { x0 = fminf(x0, b->p[i].x); x1 = fmaxf(x1, b->p[i].x); } if (x1 - x0 < .01f) continue;
+        VwV3 L[2][SG_LID]; int on[2][SG_LID] = {{0}}; for (int k = 0; k < SG_LID; k++) {
+            const float xa = x0 + (x1 - x0) * ((float)k - .25f) / SG_LID, xb = x0 + (x1 - x0) * ((float)k + 1.25f) / SG_LID; float ya = 1e9f, yb = -1e9f; for (int i = 0; i < b->nv; i++) if (d[i] < .0015f && b->p[i].x >= xa && b->p[i].x <= xb && (b->p[i].x > c->head.c.x) == s) { ya = fminf(ya, b->p[i].y); yb = fmaxf(yb, b->p[i].y); }
+            for (int u = 0; u < 2; u++) { float best = 1e9f; for (int i = 0; i < b->nv; i++) if (b->p[i].x >= xa && b->p[i].x <= xb && (b->p[i].x > c->head.c.x) == s && d[i] < .0015f && (yb - ya < .002f || (b->p[i].y > (ya + yb) * .5f) == u) && d[i] < best) { best = d[i]; L[u][k] = q[i]; on[u][k] = 1; } }
+        }
+        for (int u = 0; u < 2; u++) {
+            VwV3 P[SG_LID]; int m = 0; for (int k = 0; k < SG_LID; k++) if (on[u][k] && (!m || L[u][k].x - P[m - 1].x > (x1 - x0) * .02f)) P[m++] = L[u][k]; if (m < 4) continue;
+            for (int it = 0; it < 2; it++) { VwV3 o = P[0]; for (int k = 1; k + 1 < m; k++) { const VwV3 t = P[k]; P[k] = vw3_add(vw3_mul(t, .5f), vw3_mul(vw3_add(o, P[k + 1]), .25f)); o = t; } }
+            const float mid = (x0 + x1) * .5f, hw = (x1 - x0) * .5f, out = s ? 1.f : -1.f; const int want = u ? 170 : 70;
+            for (int i = 0; i < want && n < 1000; i++) {      /* do canto do nariz (0) ao de fora (1); perto do nariz nao ha cilio */
+                const uint32_t id = (uint32_t)(i + u * 1000 + s * 5000); const float t0 = .16f + .80f * ((float)i + sg_rnd(id, 1)) / (float)want, t = (s ? t0 : 1 - t0) * (float)(m - 1); int k = (int)t; if (k > m - 2) k = m - 2; const VwV3 p = sg_mix(P[k], P[k + 1], t - (float)k); const float fan = (p.x - mid) / hw, sz = sg_smooth(.10f, .45f, t0);
+                /* fios vizinhos se juntam aos poucos em pontas */
+                const float tuft = (sg_rnd((uint32_t)(i / 4) + u * 77u + s * 991u, 2) - .5f) * .30f; h[n].p = p; h[n].d = vw_v3(fan * .75f + out * .12f + tuft + (sg_rnd(id, 3) - .5f) * .12f, (u ? .12f : -.45f) + (sg_rnd(id, 4) - .5f) * .14f, .85f); h[n].bend = vw_v3(fan * .15f, u ? 1.25f : .15f, .05f); h[n++].len = (u ? .0060f + .0040f * sz : .0032f + .0020f * sz) * (.70f + .40f * sg_rnd(id, 5));
+            }
+        }
     }
-    SgStyle st = *hair; st.np = 12; st.len = .010f; st.len_rnd = .1f; st.wave_r = 0; st.clump = 0; st.frizz = 0; st.rad = 62e-6f; st.tip = .12f; st.eu = 8; if (n) sg_hairlets(g, h, n, &st); free(h); free(cum); free(d); free(q); return n;
+    SgStyle st = *hair; st.np = 12; st.len = .010f; st.len_rnd = .1f; st.wave_r = 0; st.clump = 0; st.frizz = 0; st.rad = 48e-6f; st.tip = .12f; st.eu = 8; if (n) sg_hairlets(g, h, n, &st); free(h); free(d); free(q); return n;
 }

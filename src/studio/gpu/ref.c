@@ -37,17 +37,17 @@ static void sg_frame_hair(SgFrame *f, const SgGroom *g) {      /* partes por tre
     f->ns = g->ns; f->np = g->st.np; f->sub = (int)vw_clampf(ceilf(px / 5), 1, 6); f->wscale = 1;
 }
 /* fios -> densidade -> massa -> mapas de luz -> cor. As lampadas ja estao em f (dir e col) */
-static void sg_hair_build(SgHair *h, const SgGroom *g, const SgSdf *sdf, const SgFrame *f, VwV3 blo, VwV3 bhi, float deep, const SgSurf *solid, const SgHair *share) {
+static void sg_hair_build(SgHair *h, const SgGroom *g, const SgSdf *sdf, const SgFrame *f, VwV3 blo, VwV3 bhi, float deep, const SgSurf *solid, const SgHair *share, int cpu) {      /* cpu 0: so o que a placa nao faz (grade, corpo, massa, eixos das lampadas) */
     memset(h, 0, sizeof *h); h->g = g; h->sdf = sdf; h->f = *f; const size_t n = (size_t)g->ns * g->st.np; h->pt = xalloc(n, sizeof *h->pt); h->col = xalloc(n, sizeof *h->col);
-    sg_par(g->ns / 256 + 1, sg_exp_job, h);
-    if (share) { h->f = share->f; h->vol = share->vol; memcpy(h->dom, share->dom, sizeof h->dom); memcpy(h->sun, share->sun, sizeof h->sun); h->shared = 1; sg_fiber_setup(&h->f, &g->st); sg_frame_hair(&h->f, g); sg_par(g->ns / 256 + 1, sg_shade_job, h); return; }
+    if (!share || cpu) sg_par(g->ns / 256 + 1, sg_exp_job, h);
+    if (share) { h->f = share->f; h->vol = share->vol; memcpy(h->dom, share->dom, sizeof h->dom); memcpy(h->sun, share->sun, sizeof h->sun); h->shared = 1; sg_fiber_setup(&h->f, &g->st); sg_frame_hair(&h->f, g); if (cpu) sg_par(g->ns / 256 + 1, sg_shade_job, h); return; }
     sg_vol_make(&h->vol, (const float (*)[4])h->pt, g->ns, g->st.np, sdf, .004f); if (deep > 0) sg_mass_make(&h->mass, &h->vol, sdf, deep);
     sg_fiber_setup(&h->f, &g->st); const SgVol *v = &h->vol; VwV3 lo = vw3_min(v->o, blo), hi = vw3_max(vw_v3(v->o.x + v->h * v->n[0], v->o.y + v->h * v->n[1], v->o.z + v->h * v->n[2]), bhi);
     h->f.alpha[2] = .20f; h->f.alpha[3] = v->h; h->f.grid[0] = v->o.x; h->f.grid[1] = v->o.y; h->f.grid[2] = v->o.z; for (int k = 0; k < 3; k++) h->f.gdim[k] = v->n[k];
     if (!h->f.dom) h->f.dom = 1024;
     sg_frame_hair(&h->f, g);
-    for (int l = 0; l < f->nlight; l++) { SgLight *L = &h->f.light[l]; sg_light_make(L, vw_v3(L->dir[0], L->dir[1], L->dir[2]), vw_v3(L->col[0], L->col[1], L->col[2]), lo, hi); sg_dom_make(&h->f, L, &h->dom[l], (const float (*)[4])h->pt, g->ns, g->st.np, h->f.wscale); if (solid) sg_sun_make(&h->sun[l], L, solid, SG_SUN_N); }
-    sg_par(g->ns / 256 + 1, sg_shade_job, h);
+    for (int l = 0; l < f->nlight; l++) { SgLight *L = &h->f.light[l]; sg_light_make(L, vw_v3(L->dir[0], L->dir[1], L->dir[2]), vw_v3(L->col[0], L->col[1], L->col[2]), lo, hi); if (!cpu) continue; sg_dom_make(&h->f, L, &h->dom[l], (const float (*)[4])h->pt, g->ns, g->st.np, h->f.wscale); if (solid) sg_sun_make(&h->sun[l], L, solid, SG_SUN_N); }
+    if (cpu) sg_par(g->ns / 256 + 1, sg_shade_job, h);
 }
 
 /* ---- o rasterizador ---- */
