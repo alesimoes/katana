@@ -1,8 +1,7 @@
 /* ---------- tools/advancedmath.c: AdvancedMath, a matematica avancada de src/math/ como ferramenta do agente (docs/math.md) ----------
  * Uma ferramenta so, chamada pelo nome com op e os argumentos da operacao: o prompt leva a assinatura curta, e a lista de operacoes
  * vem na resposta de uma chamada sem op (nada de inchar o prompt). Cada pedido tem prazo (time_ms, KATANA_MATH_MS) e teto de
- * memoria (KATANA_MATH_MB); o erro diz o que mudar. KATANA_ADVMATH=0 desliga e tira a ferramenta da lista. */
-static int am_off(void) { const char *e = getenv("KATANA_ADVMATH"); return e && atoi(e) == 0; }
+ * memoria (KATANA_MATH_MB); o erro diz o que mudar. */
 static const char CT_ADVANCEDMATH_DESC[] =
     "Exact and symbolic advanced mathematics, computed instead of guessed. Pass op plus that operation's own arguments (top level or inside input). "
     "Call with no op to get every operation with its arguments. Areas and ops: number theory (isprime, factor, dlog, sqrtmod, crt, order, primitive_root, "
@@ -18,7 +17,6 @@ static const char CT_ADVANCEDMATH_PROPS[] =
     "\"time_ms\": {\"type\": \"integer\", \"description\": \"Time limit for this call in milliseconds (default 20000, max 120000)\"}";
 static const char CT_ADVANCEDMATH_REQ[] = "";
 static void ct_advancedmath(const char *js, const char *end, char *out, size_t cap) {
-    if (am_off()) { snprintf(out, cap, "error: AdvancedMath is turned off (KATANA_ADVMATH=0). Unset KATANA_ADVMATH to use it."); return; }
     const char *p = ct_obj(js, end);
     xm_run(p ? p : js, end, out, cap);
 }

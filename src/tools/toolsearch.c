@@ -44,7 +44,6 @@ static void tsr_add(TsrCand **v, int *n, char *name, char *desc, char *schema) {
     (*v)[*n] = (TsrCand){ name, desc, schema, 0, *n };
     (*n)++;
 }
-static int ph_off(const char *tool);      /* compute/phys_run.c */
 /* todas as ferramentas conhecidas (copias em memoria nova) */
 static int tsr_collect(TsrCand **v) {
     int n = 0;
@@ -53,7 +52,7 @@ static int tsr_collect(TsrCand **v) {
         for (int i = 0; ct_tool_info(i, &nm, &ds, &pr, &rq); i++) {
             /* so o que o agente pode chamar de fato: fora o que --allowed-tools/--disallowed-tools recusa, o que ainda nao esta pronto e o relatorio do
              * subagente fora de um subagente (a definicao levaria a uma chamada que o despacho recusa) */
-            if (!launch_tool_allowed(nm) || mr_hidden(nm) || ph_off(nm) || strstr(ds, "(not implemented yet)") || (!strcmp(nm, "SubagentHandback") && !g_in_sub)) continue;
+            if (!launch_tool_allowed(nm) || mr_hidden(nm) || strstr(ds, "(not implemented yet)") || (!strcmp(nm, "SubagentHandback") && !g_in_sub)) continue;
             McpB sc = {0};
             mcp_bputs(&sc, "{\"type\": \"object\", \"properties\": {"); mcp_bputs(&sc, pr);
             mcp_bputs(&sc, "}, \"required\": ["); mcp_bputs(&sc, rq); mcp_bputs(&sc, "]}");
@@ -137,8 +136,7 @@ static void ct_toolsearch(const char *js, const char *end, char *out, size_t cap
             const char **tp = (const char **)malloc(sizeof *tp * (size_t)n), **tt = (const char **)malloc(sizeof *tt * (size_t)n);
             for (int i = 0; i < n; i++) { tp[i] = v[i].desc; tt[i] = v[i].name; }
             cs = (float *)malloc(sizeof *cs * (size_t)n);
-            const char *bm = getenv("KATANA_EMBED_TOOLS_MS");
-            if (es_rank(qq, EMB_SEARCH, tp, tt, n, bm && atoi(bm) > 0 ? atof(bm) : 1500.0, cs) <= 0) { free(cs); cs = NULL; }
+            if (es_rank_use(ES_TOOLS, qq, tp, tt, n, 0, cs) <= 0) { free(cs); cs = NULL; }
             free(tp); free(tt);
         }
         for (int i = 0; i < n; i++) {
