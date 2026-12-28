@@ -206,6 +206,31 @@ static int es_rank(const char *query, int qtask, const char *const *chunk, const
     return ok ? got : -1;
 }
 
+/* ---- usos nas ferramentas ----
+ * Toda ferramenta que reordena por sentido passa por aqui: a tarefa do prefixo, o orcamento e a variavel que o muda ficam numa
+ * tabela so (docs/embedding-usage.md). Os limiares de cosseno e a mistura com a nota por palavras continuam em cada ferramenta,
+ * porque dependem da escala dela. */
+typedef enum { ES_MEM, ES_BASH, ES_FIND, ES_GREP, ES_READ, ES_TOOLS, ES_SOURCES, ES_PAGE, ES_N_USE } EsUse;
+static const struct { int task; const char *env; int ms; } g_es_use[ES_N_USE] = {
+    [ES_MEM]     = { EMB_SEARCH, "KATANA_EMBED_MEM_MS",     1500 },   /* agent/memory.c: fatos guardados */
+    [ES_BASH]    = { EMB_SEARCH, "KATANA_EMBED_BASH_MS",    1500 },   /* agent/exec.c: saida longa de comando */
+    [ES_FIND]    = { EMB_CODE,   "KATANA_EMBED_FIND_MS",    2000 },   /* coder/search.c: Find */
+    [ES_GREP]    = { EMB_CODE,   "KATANA_EMBED_GREP_MS",    2000 },   /* tools/grep.c */
+    [ES_READ]    = { EMB_CODE,   "KATANA_EMBED_READ_MS",    2500 },   /* coder/text.c: janelas de um arquivo grande */
+    [ES_TOOLS]   = { EMB_SEARCH, "KATANA_EMBED_TOOLS_MS",   1500 },   /* tools/toolsearch.c */
+    [ES_SOURCES] = { EMB_SEARCH, "KATANA_EMBED_SOURCES_MS", 1500 },   /* agent/websrc.c: resultados de busca */
+    [ES_PAGE]    = { EMB_SEARCH, "KATANA_EMBED_PAGE_MS",    2500 },   /* tools/webfetch.c: blocos de uma pagina */
+};
+/* orcamento de um uso em ms; dflt > 0 troca o padrao da tabela (a variavel do usuario sempre vence) */
+static double es_budget_ms(EsUse u, double dflt) {
+    const char *e = getenv(g_es_use[u].env);
+    if (e && atoi(e) > 0) return atof(e);
+    return dflt > 0 ? dflt : g_es_use[u].ms;
+}
+static int es_rank_use(EsUse u, const char *query, const char *const *chunk, const char *const *title, int n, double dflt_ms, float *score) {
+    return es_rank(query, g_es_use[u].task, chunk, title, n, es_budget_ms(u, dflt_ms), score);
+}
+
 /* Carrega o modelo e o cache numa linha propria, para o agente nao esperar na primeira pergunta. Sem modelo, nao faz nada. */
 static void tsr_warm(void);                                 /* tools/toolsearch.c */
 static void *es_preload_thread(void *arg) {

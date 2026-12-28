@@ -3,11 +3,24 @@
 Status (2026-11-25): the embedding model is wired into the engine through the embedding service (`src/app/embsvc.c`:
 `es_available()`, `es_vec()`, `es_rank()`; 256-dimension Matryoshka vectors; content-keyed append-only cache in
 `~/.katana/cache/embed-<model fingerprint>.vec`; loaded on its own thread while the agent prompt loads,
-`agent/prefix_cache.c`). It is used in three places, always as a reorder-and-suggest filter with a time budget, and the
-tools fall back to the old path without error when there is no model, no time left or `KATANA_EMBED=0`:
-`Find` (semantic channel in `coder/search.c`, budget `KATANA_EMBED_FIND_MS`, default 2000 ms), memory recall
-(`agent/memory.c`, the 200 most recent facts, `KATANA_EMBED_MEM_MS`) and `Bash` output trimming (`agent/exec.c`, failure
-windows, `KATANA_EMBED_BASH_MS`, default 1500 ms). Nothing about its quality was measured after wiring it in. The sections
+`agent/prefix_cache.c`). It is always a reorder-and-suggest filter with a time budget, and the tools fall back to the
+old path without error when there is no model, no time left or `KATANA_EMBED=0`. Since 2026-12-27 the tools reach it
+through one entry point, `es_rank_use()`: the task prefix, the default budget and the variable that changes it live in a
+single table in `embsvc.c`, while cosine thresholds and the mix with the word score stay in each tool.
+
+| Use | Caller | Budget variable (ms) | Default |
+|---|---|---|---:|
+| memory recall (200 most recent facts) | `agent/memory.c` | `KATANA_EMBED_MEM_MS` | 1500 |
+| long command output, failure windows | `agent/exec.c` | `KATANA_EMBED_BASH_MS` | 1500 |
+| `Find`, semantic channel | `coder/search.c` | `KATANA_EMBED_FIND_MS` | 2000 |
+| `Grep`, file order | `tools/grep.c` | `KATANA_EMBED_GREP_MS` | 2000 |
+| `Read` of a large file, windows | `coder/text.c` | `KATANA_EMBED_READ_MS` | 2500 |
+| `ToolSearch`, tool descriptions | `tools/toolsearch.c` | `KATANA_EMBED_TOOLS_MS` | 1500 |
+| web search results | `agent/websrc.c` | `KATANA_EMBED_SOURCES_MS` | 1500 |
+| page blocks | `tools/webfetch.c` | `KATANA_EMBED_PAGE_MS` | 2500 (1000 inside `WebSearch`) |
+
+Two callers keep their own call because their contract differs: document search (`uioe/conn_docs.c`, deadline per
+passage) and the render request reader (`render/sdspec.c`). Nothing about its quality was measured after wiring it in. The sections
 below are the original design and are kept for the reasoning; where they say the design is not implemented, read this
 paragraph. Before that, on 2026-11-23, what existed was: **`katana embed` and the C
 function `embed_text()` (`src/app/embed.c`) run google/embeddinggemma-2 (text tower, 0.27 G parameters, 768 dimensions

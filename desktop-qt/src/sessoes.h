@@ -7,7 +7,7 @@
 struct Msg {
     QString papel;  // user, assistant, tool
     QString texto;
-    QString nome;   // so para tool
+    QString nome;   // tool: nome da ferramenta; user: caminhos das imagens, um por linha
     QString hora;   // quando a mensagem foi enviada ou comecou (ISO); vazio nas sessoes antigas
     // so para tool e plan (sessoes antigas nao os tem; o texto de uma "plan" e o JSON do plano)
     QString desc;   // descricao curta da acao, dada pelo modelo
@@ -38,4 +38,6 @@ bool apagar(const QString &dir, const QString &id);
 QVariantList listar(const QString &dir, const QString &atual);
 // resumo textual da conversa anterior (so usuario e assistente), limitado mantendo o fim
 QString montarContexto(const QList<Msg> &ms);
+// marcas @image(...) que o motor resolve, uma por imagem; nome: caminhos separados por \n (o campo nome da mensagem do usuario)
+QString marcasDeImagem(const QString &nome);
 }  // namespace Sessoes
