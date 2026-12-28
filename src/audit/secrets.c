@@ -13,6 +13,7 @@ static void se_rep(int fi, int line, int conf, const char *name, size_t nl, cons
     SxFind *r = sx_report(SR_SECRET, fi, line, -1, conf, w); if (r) sx_steps(r, sx_trace(0, fi, line, r->what));
 }
 static size_t se_run(const char *s, const char *e, const char *extra) { size_t n = 0; while (s + n < e && (isalnum((unsigned char)s[n]) || (s[n] && strchr(extra, s[n])))) n++; return n; }
+static int sx_ln(const char **p, const char *e, const char **l, size_t *n) { if (*p >= e) return 0; *l = *p; const char *q = memchr(*p, '\n', (size_t)(e - *p)); if (!q) q = e; *n = (size_t)(q - *p); *p = q + 1; return 1; }
 static void sec_file(int fi) {
     SxFile *f = &X->f[fi]; const char *p = f->text, *e = p + f->n, *l; size_t n; int ln = 0; const char *base = strrchr(f->rel, '/'); base = base ? base + 1 : f->rel;
     if (sx_ends(base, "package-lock.json") || sx_ends(base, ".lock") || sx_ends(base, "go.sum") || sx_ends(base, "pnpm-lock.yaml") || sx_ends(base, ".map") || sx_ends(base, ".min.js") || sx_ends(base, ".ipynb") || sx_ends(base, ".svg")) return;

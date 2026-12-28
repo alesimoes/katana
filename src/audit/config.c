@@ -64,7 +64,6 @@ static void misuse_file(int fi) {
 }
 
 /* ---- arquivos de configuracao, shell, pipelines: linha a linha ---- */
-static int sx_ln(const char **p, const char *e, const char **l, size_t *n) { if (*p >= e) return 0; *l = *p; const char *q = memchr(*p, '\n', (size_t)(e - *p)); if (!q) q = e; *n = (size_t)(q - *p); *p = q + 1; return 1; }
 static void conf_rep(int fi, int rule, int line, int sev, int conf, const char *what) { SxFind *r = sx_report(rule, fi, line, sev, conf, what); if (r) sx_steps(r, sx_trace(0, fi, line, r->what)); }
 static int sh_code(const char *l, size_t n) { while (n && isspace((unsigned char)*l)) l++, n--; return n && *l != '#'; }
 static void conf_file(int fi) {

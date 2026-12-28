@@ -97,7 +97,7 @@ enum { XF_ARR = 1, XF_PTR = 2, XF_STATIC = 4, XF_ESC = 8, XF_ATOMIC = 16, XF_MAP
 typedef struct { const char *k; SxVal v; int ps, fl, id, aline, fline, depth; long buf, el, ub; const char *lenof; } SxVar;
 typedef struct { SxVar *v; int n, cap, dead, nlk, ndefer; const char *lk[8]; int lkl[8]; const char *defer[8]; } SxState;
 typedef struct { int k, rule, fn, tok, file, line, ptr; uint16_t bit; uint8_t fl; } SxSink;
-typedef struct { const char *name, *cls; int file, sym, t0, t1, b0, b1, np, line, isctor; const char *pn[SX_NP]; int pt[SX_NP]; const char *deco; size_t ndeco;
+typedef struct { const char *name, *cls; int file, sym, t0, t1, p0, p1, expr, b0, b1, np, line, isctor; const char *pn[SX_NP]; int pt[SX_NP]; const char *deco; size_t ndeco;
                  SxSink *sink; int nsink, csink; SxVal ret; uint16_t outc[SX_NP], cleans[SX_NP]; int outtr[SX_NP]; uint8_t frees[SX_NP], esc[SX_NP], deref[SX_NP], retalloc, retfile, noret, exits, reach;
                  const char *acq[6]; int nacq; const char *clk[6]; int nclk, called; int hret; } SxFn;
 typedef struct { char *path, *rel, *text; size_t n; int lang, scope, test, big; SxTok *tk; int nt, ct; CoderFile cf; int *fnat; SxState gs; int *sup; const char **supr; int nsup, csup; int hasreq, hascp, hasmongo, hasthread; } SxFile;

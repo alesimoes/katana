@@ -395,8 +395,8 @@ static SxPx w_one(SxW *w, int i, int b) {
                 p.v = w_call(w, k, pk ? pk : "()", rv, i, c, i - 1); p.call = 1; have = 1; if (n + 3 < sizeof nm) { nm[n++] = '('; nm[n++] = ')'; nm[n] = 0; } k = sx_in(nm, n); p.chain = NULL; i = c + 1; if (L == CL_KT && t_op(w, i, O1('{')) && i < b) { const int e = t_close(w, i, b); SxVal cv = w->cbv; w->cbv = rv; w_closure(w, i, i, i + 1, e, 1); w->cbv = cv; i = e + 1; } if (w->s.dead) break;
                 continue;
             }
-            if (have) { p.v.fl &= (uint8_t)~VF_OBJ; const SxNm *N = sx_nm(k, L); if (N->src && !v_dirty(&p.v, TC_ALL)) p.v = v_src(w, N->src, k, m->line, 1); else if (N->scalar) p.v = v_none(); p.chain = NULL; }
-            else { p.chain = k; const SxNm *N = sx_nm(k, L); if (N->scalar && !s_find(&w->s, k)) { p.v = v_none(); have = 1; p.chain = NULL; } }
+            if (have) { p.v.fl &= (uint8_t)~VF_OBJ; const SxNm *N = sx_nm(k, L); if (N->src && !v_dirty(&p.v, TC_ALL)) p.v = v_src(w, N->src, k, m->line, 1); else if (N->scalar && !N->src) p.v = v_none(); p.chain = NULL; }
+            else { p.chain = k; const SxNm *N = sx_nm(k, L); if (N->scalar && !N->src && !s_find(&w->s, k)) { p.v = v_none(); have = 1; p.chain = NULL; } }
             continue;
         }
         if (q->op == O1('[') && !(q->nl && L == CL_KT)) {
@@ -539,7 +539,9 @@ static void w_assign(SxW *w, int a, int b, SxVal v, int ra, int rb, uint32_t op)
     /* x[i] = v e a.b[i].c = v: escrita parcial no objeto */
     int idx = 0; for (int i = s; i < b; i++) if (t_op(w, i, O1('[')) && !(L == CL_PY && 0)) { idx = i; break; }
     int call = 0; for (int i = s; i < (idx ? idx : b); i++) if (t_op(w, i, O1('('))) call = 1;
-    if (call) { (void)w_one(w, s, b); return; }
+    if (call) {      /* document.getElementById('x').innerHTML = v: o destino e o nome no fim, depois de uma chamada */
+        if (sx_js(L) && b - s >= 3 && t_op(w, b - 2, O1('.')) && t_in(w, b - 1, "innerHTML outerHTML srcdoc")) w_hit(w, SR_XSS, TC_XSS, v, b - 1, sx_note("it is written to `%.*s`", (int)TT(b - 1)->n, TT(b - 1)->s), -1, 2);
+        (void)w_one(w, s, b); return; }
     const char *k = w_chainof(w, s, idx ? idx : b); if (!k) { (void)w_one(w, s, b); return; }
     if (idx) { const int c = t_close(w, idx, b); if (sx_c(L)) { mem_touch(w, k, line, "written"); mem_index(w, k, idx + 1, c, line); } else (void)w_expr(w, idx + 1, c); if (c == idx + 2 && TT(idx + 1)->t == T_STR && !sx_c(L) && c + 1 == b) { k = sx_note("%s.%.*s", k, (int)TT(idx + 1)->n, TT(idx + 1)->s); idx = 0; } }
     else if (sx_c(L)) for (int i = s; i < b; i++) if (t_op(w, i, O2('-', '>'))) { const char *bk = w_chainof(w, s, i); if (bk) mem_touch(w, bk, line, "written"); }
