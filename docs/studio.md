@@ -83,6 +83,8 @@ int      pl_draw(const PlPack *, const PlState *a, const PlState *b, float t, co
 
 ## 3. Real-time renderer
 
+The first version is written: `docs/studio/renderer.md` says what it draws and what is missing. The rest of this section is the plan.
+
 ### 3.1 What katana has and lacks
 
 | Piece | State |
@@ -115,7 +117,7 @@ L1 comes first and must stay complete: an effect of L2 replaces one of L1, never
 | Indirect light | L1: probe volume computed by our own path tracer, refreshed in the background; L2: world radiance cache in a spatial hash, with few rays per pixel, as in GI-1.0 [10] and SHaRC [11] | reservoir resampling, ReSTIR PT Enhanced (2026: 2 to 3 times faster than its predecessor, by its authors) [12]; ORCA, a cache without temporal history (2026) [13] |
 | Ray budget | fixed total per frame | variable rate per pixel with a constant total (2026) [13] |
 | Sky and air | precomputed tables of the atmosphere, Hillaire 2020 [14] | volumetric clouds and smoke |
-| Characters | skinning in compute, 4 weights; hair as cards with alpha test | strands |
+| Characters | skinning in compute, 4 weights; hair as curves over a hidden inner mass (`docs/studio/hair.md`) | friction between hairs |
 | Textures | BC7 for colour, BC5 for normals, streaming by mip | neural compression, decoded in the shader: fits the cooperative-matrix experience of the engine, but costs frame time [15] |
 | Antialiasing and scaling | own temporal upscaler in compute, from 720p or 900p | learned upscaler, if our own passes the quality test. Vendor libraries are out: they are not ours |
 | Reference | path tracer over the BVH of `src/studio/geo/bvh.c`, then on L2 with ray query | - |

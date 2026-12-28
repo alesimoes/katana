@@ -4,6 +4,7 @@
 #include "studio/mat/all.c"              /* materiais e texturas (docs/studio/materials.md) */
 #include "studio/phys/all.c"             /* fisica de jogo (docs/studio/physics.md), prefixo gp_ */
 #include "studio/view/all.c"             /* renderizador na CPU e pagina 3D (docs/studio/view.md) */
+#include "studio/gpu/all.c"              /* renderizador na placa, em processo proprio (docs/studio/renderer.md) */
 #include "studio/play/all.c"             /* play.h e o pacote .kpak (docs/studio/pack.md) */
 #include "studio/import/all.c"           /* modelos de fora (docs/studio-import.md) */
 #include "studio/module.c"               /* a ferramenta Studio */
@@ -13,7 +14,7 @@ static const CtTool MOD_STUDIO_TOOLS[] = {
     {"Studio", ct_studio, 0, CT_STUDIO_DESC, CT_STUDIO_PROPS, CT_STUDIO_REQ, CTF_WRITE, "game"},
 };
 static const ModCmd MOD_STUDIO_CMDS[] = {
-    {"studio", studio_main, "  katana studio make|status|catalog|glb|import   jogos inteiros a partir de uma descricao, jogados e corrigidos sozinhos (katana studio help)\n"},
+    {"studio", studio_main, "  katana studio make|status|catalog|glb|import|draw   jogos inteiros a partir de uma descricao, jogados e corrigidos sozinhos (katana studio help)\n"},
 };
 static const ModSkill MOD_STUDIO_SKILLS[] = { {"studio", NULL, studio_skill_text} };
 static const Module MOD_studio = {

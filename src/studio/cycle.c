@@ -198,6 +198,7 @@ static int stu_usage(FILE *f, int rc) {
                "katana studio status <folder>   where the work stopped and the next action\n"
                "katana studio catalog   what a description can say\n"
                "katana studio glb <file.glb>   validate a 3D model\n"
+               "katana studio draw --card 1 --glb <person.glb> --style wavy --out <picture.png>   a person with hair in curves, drawn on the card (docs/studio/renderer.md)\n"
 #ifdef ST_MAKER_IMPORT
                "katana studio import ...   turn a model made elsewhere into a game part; alone, it lists its commands\n"
 #endif
@@ -214,6 +215,7 @@ static int studio_main(int argc, char **argv) {
 #ifdef ST_MAKER_IMPORT
     if (!strcmp(v, "import")) return si_main(argc - 1, argv + 1);      /* studio/import/cmd.c (docs/studio-import.md) */
 #endif
+    if (!strcmp(v, "draw")) return argc > 1 ? sg_main(argc - 1, argv + 1) : stu_usage(stderr, 2);
     if (argc < 2 || argv[1][0] == '-') return stu_usage(stderr, 2);
     if (!strcmp(v, "glb")) return stu_glb_cmd(argv[1]);
     char dir[4001]; snprintf(dir, sizeof dir, "%s", argv[1]); { size_t l = strlen(dir); while (l > 1 && dir[l - 1] == '/') dir[--l] = 0; }

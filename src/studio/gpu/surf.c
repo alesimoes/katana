@@ -37,6 +37,8 @@ static float sg_box(const SgLight *L, VwV3 r, float soft) {
 static VwV3 sg_col(const SgLight *L) { return vw_v3(L->col[0], L->col[1], L->col[2]); }
 static void sg_uv_at(const VwPrim *p, const VwSlot *l, const uint32_t v[3], const float *b, float *uv) { const float *U = p->uv[l->uv]; for (int k = 0; k < 2; k++) uv[k] = uv[k + 2] = uv[k + 4] = U[v[0] * 2 + k] * (1 - b[0] - b[1]) + U[v[1] * 2 + k] * b[0] + U[v[2] * 2 + k] * b[1]; }
 typedef struct { const SgFrame *f; const SgVol *vol; const SgDom *dom; const SgSun *sun; const SgChar *c; } SgSurfCtx;
+/* luz que chega a pele por entre n fios: a que passa direto mais a que os fios espalham para a frente, na cor deles (Zinke et al. 2008) */
+static VwV3 sg_through(const SgFrame *f, float n) { const float d = expf(-n); return vw3_add(vw_v3(d, d, d), vw3_mul(sg_pow3(sg_tabat(f->tab, .3f), n), .7f * (1 - d))); }
 static VwV3 sg_surf_shade(const SgSurfCtx *S, int t, const float *b, VwV3 p, VwV3 V, float jit) {
     const SgFrame *f = S->f; const SgChar *c = S->c; const uint32_t *x = c->all.ix + t * 3L; const VwV3 P0 = c->all.p[x[0]], e1 = vw3_sub(c->all.p[x[1]], P0), e2 = vw3_sub(c->all.p[x[2]], P0); const float w0 = 1 - b[0] - b[1];
     VwV3 n = vw3_norm(sg_lerp3(c->all.n, x, b)), alb = vw_v3(.42f, .30f, .24f), o = vw_v3(0, 0, 0); if (vw3_dot(n, V) < 0) n = vw3_mul(n, -1); const VwV3 ng = n; float rough = .5f, metal = 0, occ = 1; int cls = SG_C_SKIN; const float ao = c->fx[x[0]][0] * w0 + c->fx[x[1]][0] * b[0] + c->fx[x[2]][0] * b[1]; float wet = c->fx[x[0]][1] * w0 + c->fx[x[1]][1] * b[0] + c->fx[x[2]][1] * b[1];
@@ -69,16 +71,16 @@ static VwV3 sg_surf_shade(const SgSurfCtx *S, int t, const float *b, VwV3 p, VwV
         alb = sg_mix(alb, hc, r);      /* a raiz dos fios escurece a pele */ alb = sg_mix(alb, vw3_had(alb, vw_v3(1.0f, .72f, .70f)), fmaxf(lip * .55f, wet * .3f)); rough = vw_clampf(rough, .32f, .9f);
     }
     float nn[6]; sg_vol_dir(S->vol, vw3_add(p, vw3_mul(ng, 2.2f * S->vol->h)), nn, 0); const float cav = occ * (E ? ao : 1);
-    const VwV3 wn = E ? en : n; VwV3 amb = vw_v3(0, 0, 0); for (int d = 0; d < 6; d++) { const VwV3 a = vw_v3(SG_AX[d][0], SG_AX[d][1], SG_AX[d][2]); const float w = fmaxf(0, vw3_dot(n, a)); amb = vw3_add(amb, vw3_mul(sg_env(f, a), w * w * expf(-nn[d]))); }
+    const VwV3 wn = E ? en : n; VwV3 amb = vw_v3(0, 0, 0); for (int d = 0; d < 6; d++) { const VwV3 a = vw_v3(SG_AX[d][0], SG_AX[d][1], SG_AX[d][2]); const float w = fmaxf(0, vw3_dot(n, a)); amb = vw3_add(amb, vw3_mul(vw3_had(sg_env(f, a), sg_through(f, 7 * (1 - expf(-nn[d] / 7)))), w * w)); }
     o = vw3_mul(vw3_had(alb, amb), (1 - metal) * cav);
     { const float nv = fmaxf(0, vw3_dot(wn, V)), F = (E ? .025f : .04f) + .96f * powf(1 - nv, 5) * (E ? 1 : 1 - rough * .8f); const VwV3 R = vw3_sub(vw3_mul(wn, 2 * vw3_dot(wn, V)), V); float open = 0; for (int d = 0; d < 6; d++) { const float w = fmaxf(0, vw3_dot(R, vw_v3(SG_AX[d][0], SG_AX[d][1], SG_AX[d][2]))); open += w * w * expf(-nn[d]); } o = vw3_add(o, vw3_mul(vw3_had(sg_env(f, R), sg_mix(vw_v3(F, F, F), alb, metal)), open * cav * (E || metal > .5f ? 1 : .55f))); }
     /* agua nao e lisa: o labio tem gomos, a lagrima treme */
     const VwV3 wv = vw_v3(sinf(p.x * 5200 + 3 * sinf(p.y * 2300)), sinf(p.y * 4100 + 2 * sinf(p.x * 3100)), 0), ln = vw3_norm(vw3_add(n, vw3_mul(wv, lip > wet ? .10f : .16f))); const float film = fmaxf(lip * .75f, wet);
     for (int l = 0; l < f->nlight; l++) {
         const SgLight *L = &f->light[l]; const VwV3 d = vw_v3(L->dir[0], L->dir[1], L->dir[2]); const float nl = vw3_dot(n, d); if (vw3_dot(ng, d) < -.35f) continue;
-        const float hs = sg_dom_soft(f, L, &S->dom[l], p), sh = sg_sun_soft(L, &S->sun[l], p, ng, jit); VwV3 k; const VwV3 C = sg_col(L); float sp = 0;
-        if (skin || E) { static const float W[3] = {.30f, .12f, .06f}; float a[3]; for (int i = 0; i < 3; i++) { const float w = E ? W[i] * .8f : W[i], g = fmaxf(0, (nl + w) / ((1 + w) * (1 + w))), s = powf(sh * hs, i == 0 ? .72f : i == 1 ? .95f : 1.05f); a[i] = g * s; } k = vw_v3(a[0], a[1], a[2]); }      /* a luz que entra na pele sai ao lado, mais vermelha */
-        else { const float g = fmaxf(0, nl) * sh * hs; k = vw_v3(g, g, g); }
+        const float hs = sg_dom_soft(f, L, &S->dom[l], p), sh = sg_sun_soft(L, &S->sun[l], p, ng, jit); const VwV3 hv = sg_through(f, -logf(fmaxf(hs, 1e-9f))); VwV3 k; const VwV3 C = sg_col(L); float sp = 0;
+        if (skin || E) { static const float W[3] = {.30f, .12f, .06f}; float a[3]; for (int i = 0; i < 3; i++) { const float w = E ? W[i] * .8f : W[i], g = fmaxf(0, (nl + w) / ((1 + w) * (1 + w))), s = powf(sh * (i == 0 ? hv.x : i == 1 ? hv.y : hv.z), i == 0 ? .72f : i == 1 ? .95f : 1.05f); a[i] = g * s; } k = vw_v3(a[0], a[1], a[2]); }      /* a luz que entra na pele sai ao lado, mais vermelha */
+        else { k = vw3_mul(hv, fmaxf(0, nl) * sh); }
         if (E) {
             const VwV3 la = vw3_sub(d, vw3_mul(E->ax, vw3_dot(d, E->ax))); const float ir = fmaxf(0, .35f + .65f * vw3_dot(d, E->ax)) * (1.5f + 1.7f * vw_clampf(-vw3_dot(la, ro), 0, 1)) * sh * hs;      /* a cornea junta a luz do lado oposto ao da lampada */
             k = vw3_add(vw3_mul(k, 1 - ck), vw_v3(ir * ck, ir * ck, ir * ck)); const VwV3 R = vw3_sub(vw3_mul(en, 2 * vw3_dot(en, V)), V); const float F = .025f + .975f * powf(1 - fmaxf(0, vw3_dot(en, V)), 5);
