@@ -1,12 +1,13 @@
 /* ---------- studio/fivem/cmd.c: katana studio fivem ---------- */
 static const char FV_HELP[] =
 "katana studio fivem: a model becomes a FiveM resource (docs/studio/fivem.md)\n"
-"  make <model.glb> -o <folder> --name N [--kind vehicle|prop]   the whole resource: game files, manifest, metas, checks\n"
+"  make <model.glb> -o <folder> --name N [--kind vehicle|prop|interior]   the whole resource: game files, manifest, metas, checks\n"
 "      --label \"Name in the game\"\n"
 "      vehicle: --mass kg  --class VC_OFF_ROAD  --audio raiden  --petrol  --color N  --liveries N\n"
+"      interior: a building of StudioWorld (house, shop, apartments, barn) with rooms, portals and doors; --at x,y,z,heading  where it stands\n"
 "      beside the model: <model>_lod1.glb to _lod4.glb (distance), <model>_col.glb (collision), <model>_sign_1.png (livery over the paint)\n"
 "  check <model.glb | resource folder | .yft .ydr .ytd .ybn>   limits, bones, direction; the game files are opened and followed to the end\n"
-"  open <.yft | .ydr> -o <file.glb>   a game file back to a model, to look at it\n"
+"  open <.yft | .ydr | interior folder> -o <file.glb>   game files back to a model, to look at it\n"
 "  kinds clothes and ped: not available yet (what is missing is in the document)\n";
 static int fv_isname(const char *s) { if (!s || !(*s >= 'a' && *s <= 'z') || strlen(s) > 20) return 0; for (; *s; s++) if (!(*s >= 'a' && *s <= 'z') && !(*s >= '0' && *s <= '9') && *s != '_') return 0; return 1; }
 static int fv_word(const char *s) { for (; *s; s++) if (!isalnum((unsigned char)*s) && *s != '_') return 0; return 1; }
@@ -23,7 +24,9 @@ static int fv_models(const char *glb, int vehicle, FvModel *top, FvSay *s) {
     else if (fv_load(p, &m, s)) { fv_say(s, 0, "collision: %ld triangles", m.tris); if (m.tris > 4000) fv_say(s, 1, "collision with %ld triangles: use a few simple solids", m.tris); for (size_t i = 0; vehicle && i < sizeof FV_NEED / sizeof *FV_NEED; i++) { int has = 0; const FvNode *b = fv_node(&m, FV_NEED[i]); for (int j = 0; b && j < m.nn; j++) has |= m.n[j].mesh >= 0 && m.n[j].parent == (int)(b - m.n); if (!has) fv_say(s, 2, "collision: nothing hangs on %s", FV_NEED[i]); } fv_free(&m); }
     return 1;
 }
-static int fv_put(const char *dir, const char *f, StB *b, FvSay *s) { const int ok = stu_save(stu_path(dir, f), b->p, b->n); free(b->p); memset(b, 0, sizeof *b); if (!ok) fv_say(s, 2, "%s/%s cannot be written", dir, f); return ok; }
+static int fv_inside(const char *dir, char *types, size_t cap) {      /* o .ytyp que o manifesto registra: a pasta e um interior */
+    size_t n; char *m = stu_slurp(stu_path(dir, "fxmanifest.lua"), &n), f[200] = ""; const char *a = m ? strstr(m, "'DLC_ITYP_REQUEST'") : NULL; if (a) sscanf(a + 18, " '%199[^']", f); free(m); snprintf(types, cap, "%s", f); return f[0] != 0 && !strstr(f, "..") && !strchr(f, '*');
+}
 /* le de volta os arquivos do jogo de um recurso. want: triangulos gravados em cada um (0 = nao se sabe); devolve quantos dos obrigatorios ha */
 static int fv_stream(const char *dir, const char *name, int prop, const long *want, const FvTexs *src, FvSay *s) {
     char q[90], (*nm)[64] = calloc(512, 64); if (!nm) abort(); snprintf(q, sizeof q, "stream/%s.ytd", name); FvTexs back = {0}; const int nt = fi_ytd(stu_path(dir, q), q, src ? &back : NULL, nm, 512, s); int have = nt > 0;
@@ -39,7 +42,12 @@ static int fv_stream(const char *dir, const char *name, int prop, const long *wa
     }
     free(nm); return have;
 }
-static int fv_folder(const char *dir) {      /* check de um recurso pronto: o nome do modelo sai do vehicles.meta, ou do manifesto quando e objeto */
+static int fv_folder(const char *dir, const char *out) {      /* check de um recurso pronto: o nome do modelo sai do vehicles.meta, ou do manifesto quando e objeto. out: o interior remontado num .glb */
+    char ty[200]; if (fv_inside(dir, ty, sizeof ty)) {
+        FvSay z = {{0}, 0, 0}; FiGot all; FvTexs t = {0}; memset(&all, 0, sizeof all); fvi_check(dir, ty, NULL, out ? &all : NULL, out ? &t : NULL, &z); if (out) { if (all.nm && fi_glb(out, &all, &t)) fv_say(&z, 0, "written: %s", out); else fv_say(&z, 2, "%s cannot be written", out); }
+        ft_free(&t); fi_drop(&all); return fv_end(&z, out ? NULL : z.bad ? "make the resource again with katana studio fivem make" : "copy the folder to the server's resources and add `ensure <folder>` to server.cfg");
+    }
+    if (out) { fprintf(stderr, "error: open takes a .yft, a .ydr or the folder of an interior\n"); return 2; }
     FvSay s = {{0}, 0, 0}; size_t n; char name[64] = "", *m = stu_slurp(stu_path(dir, "fxmanifest.lua"), &n); if (!m) fv_say(&s, 2, "no fxmanifest.lua: the server does not see this folder as a resource"); const int prop = m && strstr(m, "props.lua") != NULL; if (prop) { const char *a = strstr(m, "\nname '"); if (a) sscanf(a + 7, "%63[^']", name); } free(m);
     static const char *const F[] = {"data/vehicles.meta", "data/handling.meta", "data/carvariations.meta"}; char id[3][64] = {"", "", ""}; static const char *const K[] = {"<modelName>", "<handlingName>", "<modelName>"};
     if (!prop) { for (int i = 0; i < 3; i++) { char *t = stu_slurp(stu_path(dir, F[i]), &n); if (!t) { fv_say(&s, 2, "%s is missing", F[i]); continue; } const char *a = strstr(t, K[i]); if (a) sscanf(a + strlen(K[i]), "%63[^< \n]", id[i]); else fv_say(&s, 2, "%s has no %s", F[i], K[i]); free(t); }
@@ -79,30 +87,38 @@ static int fv_build(const char *glb, const char *dir, const char *name, int prop
         free(skip); free(none);
     } else if (!s->bad) {
         FvLod l[4]; memset(l, 0, sizeof l); int *none = calloc((size_t)g.nm + 1, sizeof *none); if (!none) abort(); const int nl = lods > 3 ? 4 : lods + 1; for (int L = 0; L < nl; L++) fdl_make(&g, NULL, L, -1, NULL, none, &l[L]); float a[3] = {1e9f, 1e9f, 1e9f}, b[3] = {-1e9f, -1e9f, -1e9f}, r2 = 0; for (int L = 0; L < 4; L++) fdl_box(&l[L], a, b); for (int i = 0; i < 3; i++) r2 += (b[i] - a[i]) * (b[i] - a[i]) / 4; const float R = sqrtf(r2); *far = fmaxf(60, fminf(500, 40 * R)); float dist[4]; for (int L = 0; L < 4; L++) dist[L] = L >= nl - 1 ? (float)*far : fminf((float)*far, (10 + 6 * R) * (float)(1 << L));
-        FgDone d; snprintf(q, sizeof q, "stream/%s.ydr", name); if (fg_ydr(stu_path(dir, q), name, &g, u, l, &c, dist, lo, hi, &d, er, sizeof er)) { ok = 1; want[0] = d.tris; fv_say(s, 0, "%s: %.1f MB, %d geometries, %d levels, collision of %d solids", q, d.bytes / 1048576.0, d.geos, nl, d.childs); } else fv_say(s, 2, "%s: %s", q, er); for (int L = 0; L < 4; L++) fdl_free(&l[L]); free(none);
+        FgDone d; snprintf(q, sizeof q, "stream/%s.ydr", name); if (fg_ydr(stu_path(dir, q), name, &g, u, l, &c, dist, NULL, lo, hi, &d, er, sizeof er)) { ok = 1; want[0] = d.tris; fv_say(s, 0, "%s: %.1f MB, %d geometries, %d levels, collision of %d solids", q, d.bytes / 1048576.0, d.geos, nl, d.childs); } else fv_say(s, 2, "%s: %s", q, er); for (int L = 0; L < 4; L++) fdl_free(&l[L]); free(none);
     }
     free(u); fb_free(&c); fs_free(&g); free(k.b); return ok;
 }
+static int fv_interior(const char *glb, const char *out, const char *name, const char *where) {
+    FviAt at = {0, 0, 0, 0}; double deg = 0; int used = 0; if (sscanf(where, "%lf , %lf , %lf , %lf%n", &at.x, &at.y, &at.z, &deg, &used) != 4 || where[used] || !(fabs(at.x) <= 16000 && fabs(at.y) <= 16000 && fabs(at.z) <= 3000 && fabs(deg) <= 360)) { fprintf(stderr, "error: --at takes the place in the map as x,y,z,heading, in metres and degrees: --at 1520.5,3100.0,40.2,90\n"); return 2; } at.yaw = deg * .017453292519943;
+    FvSay s = {{0}, 0, 0}; FviPlan *p = calloc(1, sizeof *p); FvTexs tx = {0}; if (!p) abort();
+    if (!fvi_load(glb, p, &s)) fv_say(&s, 0, "nothing was written");
+    else if (fvi_write(p, out, name, &at, &tx, &s)) { char ty[60]; fvi_scripts(p, out, name, &at, &s); snprintf(ty, sizeof ty, "stream/%s.ytyp", name); fvi_check(out, ty, p, NULL, NULL, &s); fv_say(&s, 0, "written: %s (fxmanifest.lua, interior.lua, stream/)", out); }
+    fvi_free(p); free(p); ft_free(&tx); return fv_end(&s, s.bad ? "fix the defects above" : "copy the folder to the server's resources, add `ensure <folder>` to server.cfg and type /<name> in the chat; /<name>_room says the room the game sees");
+}
 static int fv_main(int argc, char **argv) {
     if (argc < 1 || !strcmp(argv[0], "help") || !strcmp(argv[0], "--help")) { fputs(FV_HELP, stdout); return argc < 1 ? 2 : 0; }
-    const char *verb = argv[0], *glb = NULL, *out = NULL, *kind = "vehicle", *label = NULL; FvCar c = {.cls = "VC_OFF_ROAD", .audio = NULL, .mass = 2200, .electric = 1, .livery = -1, .color = 0};
+    const char *verb = argv[0], *glb = NULL, *out = NULL, *kind = "vehicle", *label = NULL, *where = NULL; FvCar c = {.cls = "VC_OFF_ROAD", .audio = NULL, .mass = 2200, .electric = 1, .livery = -1, .color = 0};
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i]; if (!strcmp(a, "--petrol")) { c.electric = 0; continue; } if (a[0] != '-') { if (glb) { fprintf(stderr, "error: too many arguments: %s\n", a); return 2; } glb = a; continue; }
         if (i + 1 >= argc) { fprintf(stderr, "error: %s needs a value, or is not an option\n", a); return 2; } const char *v = argv[++i];
-        if (!strcmp(a, "-o")) out = v; else if (!strcmp(a, "--name")) c.name = v; else if (!strcmp(a, "--kind")) kind = v; else if (!strcmp(a, "--label")) label = v; else if (!strcmp(a, "--class")) c.cls = v; else if (!strcmp(a, "--audio")) c.audio = v; else if (!strcmp(a, "--mass")) c.mass = atof(v); else if (!strcmp(a, "--color")) c.color = atoi(v); else if (!strcmp(a, "--liveries")) c.livery = atoi(v); else { fprintf(stderr, "error: %s is not an option\n", a); return 2; }
+        if (!strcmp(a, "-o")) out = v; else if (!strcmp(a, "--name")) c.name = v; else if (!strcmp(a, "--kind")) kind = v; else if (!strcmp(a, "--label")) label = v; else if (!strcmp(a, "--at")) where = v; else if (!strcmp(a, "--class")) c.cls = v; else if (!strcmp(a, "--audio")) c.audio = v; else if (!strcmp(a, "--mass")) c.mass = atof(v); else if (!strcmp(a, "--color")) c.color = atoi(v); else if (!strcmp(a, "--liveries")) c.livery = atoi(v); else { fprintf(stderr, "error: %s is not an option\n", a); return 2; }
     }
     if (!glb) { fputs(FV_HELP, stderr); return 2; }
-    const char *ext = strrchr(glb, '.'); const int game = ext && (!strcmp(ext, ".yft") || !strcmp(ext, ".ydr") || !strcmp(ext, ".ytd") || !strcmp(ext, ".ybn")), prop = !strcmp(kind, "prop");
-    if (!strcmp(verb, "open")) { if (!game || !out || !strcmp(ext, ".ytd") || !strcmp(ext, ".ybn")) { fprintf(stderr, "error: open takes a .yft or .ydr and -o <file.glb>\n"); return 2; } return fv_file(glb, out); }
-    if (!strcmp(verb, "check")) { struct stat st; if (!stat(glb, &st) && S_ISDIR(st.st_mode)) return fv_folder(glb); if (game) return fv_file(glb, NULL); FvSay s = {{0}, 0, 0}; FvModel m; if (fv_models(glb, !prop, &m, &s)) fv_free(&m); return fv_end(&s, NULL); }
+    const char *ext = strrchr(glb, '.'); const int game = ext && (!strcmp(ext, ".yft") || !strcmp(ext, ".ydr") || !strcmp(ext, ".ytd") || !strcmp(ext, ".ybn")), prop = !strcmp(kind, "prop"), inside = !strcmp(kind, "interior"); struct stat st; const int dir = !stat(glb, &st) && S_ISDIR(st.st_mode);
+    if (!strcmp(verb, "open")) { if (dir && out) return fv_folder(glb, out); if (!game || !out || !strcmp(ext, ".ytd") || !strcmp(ext, ".ybn")) { fprintf(stderr, "error: open takes a .yft, a .ydr or the folder of an interior, and -o <file.glb>\n"); return 2; } return fv_file(glb, out); }
+    if (!strcmp(verb, "check")) { if (dir) return fv_folder(glb, NULL); if (game) return fv_file(glb, NULL); FvSay s = {{0}, 0, 0}; FvModel m; if (inside) { FviPlan *p = calloc(1, sizeof *p); if (!p) abort(); fvi_load(glb, p, &s); fvi_free(p); free(p); return fv_end(&s, NULL); } if (fv_models(glb, !prop, &m, &s)) fv_free(&m); return fv_end(&s, NULL); }
     if (strcmp(verb, "make")) { fprintf(stderr, "error: %s is not a command\n%s", verb, FV_HELP); return 2; }
-    if (strcmp(kind, "vehicle") && !prop) {
+    if (strcmp(kind, "vehicle") && !prop && !inside) {
         static const struct { const char *k, *miss; } K[] = {{"clothes", "the fit to the skeleton and body of the game's person, the .ydd writer and the .ymt of the component"}, {"ped", "the skeleton of the game's person, peds.meta, the .ymt of variations and the .ydd writer"}};
         for (int i = 0; i < 2; i++) if (!strcmp(kind, K[i].k)) { printf("not available: fivem kind %s. Missing: %s. Nothing was written.\nnext: docs/studio/fivem.md, section \"Other kinds\"\n", kind, K[i].miss); return 3; }
-        fprintf(stderr, "error: --kind takes vehicle or prop (clothes and ped are not available yet)\n"); return 2;
+        fprintf(stderr, "error: --kind takes vehicle, prop or interior (clothes and ped are not available yet)\n"); return 2;
     }
     if (!out) { fprintf(stderr, "error: say where to write: -o <folder>\n"); return 2; }
     if (!fv_isname(c.name)) { fprintf(stderr, "error: --name takes small letters, digits and _, at most 20, starting with a letter: it is the spawn name\n"); return 2; }
+    if (inside) { if (!where) { fprintf(stderr, "error: an interior needs its place in the map: --at x,y,z,heading, like --at 1520.5,3100.0,40.2,90 (stand there in the game and read the coordinates)\n"); return 2; } return fv_interior(glb, out, c.name, where); }
     if (!c.audio) c.audio = c.electric ? "raiden" : "sandking";
     if (!fv_word(c.cls) || !fv_word(c.audio)) { fprintf(stderr, "error: --class and --audio take a name of the game, like VC_OFF_ROAD and raiden\n"); return 2; }
     if (!(c.mass >= 100 && c.mass <= 60000)) { fprintf(stderr, "error: --mass is in kg, 100 to 60000\n"); return 2; }

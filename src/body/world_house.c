@@ -45,6 +45,7 @@ static void wo_wall(int axis, double c, double a0, double a1, double t, double H
         }
         return;
     }
+    for (int i = 0; i < n; i++) { const double u0 = op[i].p - op[i].w / 2, u1 = op[i].p + op[i].w / 2; WoOpen *o = WO_PUSH(g_sc.op, g_sc.nop); o->type = op[i].type; o->a = wo_at(g_sc.f, axis ? c : u0, op[i].sill, axis ? u0 : c); o->b = wo_at(g_sc.f, axis ? c : u1, op[i].head, axis ? u1 : c); }
     double u = a0;
     for (int i = 0; i <= n; i++) {
         const double e = i < n ? op[i].p - op[i].w / 2 : a1; WoPart *p;
@@ -164,6 +165,10 @@ static void wo_target(const WoRoom *m) {      /* registra o comodo para a confer
     t->x0 = wo_min(wo_min(a.x, b.x), wo_min(c.x, d.x)); t->x1 = wo_max(wo_max(a.x, b.x), wo_max(c.x, d.x)); t->z0 = wo_min(wo_min(a.z, b.z), wo_min(c.z, d.z)); t->z1 = wo_max(wo_max(a.z, b.z), wo_max(c.z, d.z)); t->y = a.y;
     t->f = f; t->lx0 = m->x0; t->lx1 = m->x1; t->lz0 = m->z0; t->lz1 = m->z1; t->type = m->type; t->ent = g_sc.ent;
 }
+static void wo_space(const WoRoom *m, double top) {      /* anota o volume do comodo, no mundo */
+    WoSpace *s = WO_PUSH(g_sc.sp, g_sc.nsp); s->x0 = s->z0 = 1e9; s->x1 = s->z1 = -1e9; s->type = m->type; s->y0 = g_sc.f.y; s->y1 = g_sc.f.y + top;
+    for (int i = 0; i < 4; i++) { const WoV v = wo_at(g_sc.f, i & 1 ? m->x1 : m->x0, 0, i & 2 ? m->z1 : m->z0); s->x0 = wo_min(s->x0, v.x); s->x1 = wo_max(s->x1, v.x); s->z0 = wo_min(s->z0, v.z); s->z1 = wo_max(s->z1, v.z); }
+}
 static WoOp wo_op_door(double p, double w, int type) { WoOp o = {p, w + 0.08, 0, WS(WS_DOOR_H) + 0.04, type}; return o; }
 /* janelas do comodo em cada parede externa que ele toca. wall: 0 fundo, 1 frente, 2 esquerda, 3 direita */
 static void wo_windows(const WoPlan *P, WoRoom *m, WoOp op[4][16], int *n) {
@@ -231,7 +236,7 @@ static void wo_storey(const WoPlan *P, int f, int furnish, WoRng *r) {
     if (g_wo_shell) return;
     for (int sd = 0; sd < 2; sd++) if (P->n[sd]) wo_wall(1, sd ? P->cx1 + WO_TI / 2 : P->cx0 - WO_TI / 2, -hz, hz, WO_TI, H, 0, 0, cor[sd], ncor[sd]);
     wo_slab(-P->W / 2, P->W / 2, -P->D / 2, P->D / 2, 0, f ? WO_SLAB : P->base, hole, nh, P->shared || P->shop ? WM_TILE : WM_WOODFLOOR, WM_PLASTER, -1, WF_FLOOR | (f ? 0 : WF_FOUND));
-    for (int i = 0; i < nr; i++) { if (R[i].type == WR_ELEV || R[i].type == WR_STAIR) continue;      /* a escada fica provada pelos comodos de cima */
+    for (int i = 0; i < nr; i++) { wo_space(&R[i], H - WO_SLAB); if (R[i].type == WR_ELEV || R[i].type == WR_STAIR) continue;      /* a escada fica provada pelos comodos de cima */
         wo_target(&R[i]); if (furnish) wo_furnish(&R[i], r, P->shared && R[i].type == WR_LIVING); }
 #undef ROOM
 }

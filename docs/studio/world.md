@@ -43,7 +43,9 @@ these fails with the key and a value that works.
 
 The facade is added by `src/body/world_facade.c`: plinth, bands, window surrounds, mullions, entry steps and cover, downpipes, roof tiles one by one, gutters, chimney. Thin parts are
 seen but do not collide. Inside: baseboards, door casings; each door is its own node, with raised panels and a handle. In the preview, `views` also takes a free camera
-`{"eye":[x,y,z],"at":[x,y,z],"fov":70}` and `"cut": height` removes what is above, to see the rooms. What an MLO of FiveM needs: [`fivem-interior.md`](fivem-interior.md).
+`{"eye":[x,y,z],"at":[x,y,z],"fov":70}` and `"cut": height` removes what is above, to see the rooms. The root of the `.glb` says, in `extras.world` (metres, Y up): `rooms` (type and floor of
+each room, stairs left out), `spaces` (every space, stairs and elevator included: type, x0, x1, floor, ceiling, z0, z1) and `openings` (`door window void shopwindow entry lift`, and two opposite corners in the middle
+of the wall). From them `katana studio fivem --kind interior` makes a FiveM interior: [`fivem-interior.md`](fivem-interior.md).
 
 **Triangles.** There is no limit unless the request gives one (`max_tris`), and it counts only the shapes made here, never your models. With a limit, the generator takes detail away
 until it fits: round shapes first, then how many buildings have rooms, then furniture. The answer says how many buildings can be entered.

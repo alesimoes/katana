@@ -7,7 +7,7 @@ static const CtTool MOD_STUDIO_FIVEM_TOOLS[] = {
 };
 static const Module MOD_studio_fivem = {
     .name = "studio_fivem",
-    .desc = "game studio: a 3D model becomes a finished FiveM (GTA V) resource: game files, collision, manifest and metas; vehicles and props",
+    .desc = "game studio: a 3D model becomes a finished FiveM (GTA V) resource: game files, collision, manifest and metas; vehicles, props and interiors",
     .needs = "studio",
     MOD_LIST(tools, MOD_STUDIO_FIVEM_TOOLS),
     MOD_LIST(plugs, MOD_STUDIO_FIVEM_PLUGS),

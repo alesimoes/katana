@@ -2,7 +2,7 @@
  * Nao confia no que o gravador sabe: parte so do arquivo, segue cada ponteiro com limite e refaz as contas. Serve para arquivos daqui e de fora.
  * Tambem devolve a malha com texturas num .glb, para olhar o que o jogo vai ler. */
 typedef struct { float (*p)[3], (*n)[3], (*uv)[2]; uint32_t *ix; uint32_t nv, ni; int wheel; char tex[64], over[64], sh[40]; } FiMesh;
-typedef struct { FiMesh *m; int nm, cm; float wh[10][3]; int nwh; long tris[4], verts; int geos, shaders, bones, childs, polys; double mass; char need[256][64]; int nneed; float lo[3], hi[3]; } FiGot;
+typedef struct { FiMesh *m; int nm, cm; float wh[10][3]; int nwh; long tris[4], verts; int geos, shaders, bones, childs, polys; double mass; char need[256][64]; int nneed; float lo[3], hi[3]; int inside, skel, lights; float rl[32][3], rh[32][3]; } FiGot;      /* inside: peca de interior, a colisao fica fora dela; rl, rh: caixa do piso de cada sala */
 static void fi_drop(FiGot *g) { for (int i = 0; i < g->nm; i++) { free(g->m[i].p); free(g->m[i].n); free(g->m[i].uv); free(g->m[i].ix); } free(g->m); memset(g, 0, sizeof *g); }
 static float fi_f(const uint8_t *p) { return sg_f(p); }
 static int fi_shader(FrIn *r, const uint8_t *s, char *tex, char *over, char *name, FiGot *g, const char *what, FvSay *say) {
@@ -73,6 +73,9 @@ static void fi_bound(FrIn *r, uint64_t a, int depth, FiGot *g, const char *what,
     if (ty != 4 && ty != 8) return;
     const uint8_t *q = fi_at(r, a, ty == 8 ? 0x150 : 0x130); if (!q) return; const uint32_t nv = sg_u32(q + 0xD0), np = sg_u32(q + 0xD4); if (nv > 32767 || np > 65535) { fv_say(s, 2, "%s: a solid with %u points and %u faces does not fit the format", what, nv, np); return; } const uint8_t *v = fi_at(r, fi_u64(q + 0xB0), 6 * (size_t)nv), *p = fi_at(r, fi_u64(q + 0x88), 16 * (size_t)np); if (!v || !p) return; long bad = 0;
     for (uint32_t i = 0; i < np; i++) if (!(p[16 * i] & 7)) for (int k = 0; k < 3; k++) { bad += (fi_u16(p + 16 * i + 4 + 2 * k) & 0x7FFF) >= nv; const unsigned nb = fi_u16(p + 16 * i + 10 + 2 * k); bad += nb != 0xFFFF && nb >= np; } if (bad) fv_say(s, 2, "%s: %ld faces of the collision point outside it", what, bad); g->polys += (int)np;
+    const int nmt = q[0x120]; const uint8_t *mt = fi_at(r, fi_u64(q + 0xF0), 8 * (size_t)nmt), *mi = fi_at(r, fi_u64(q + 0x118), np); long lost = 0; if (!mt || !mi) return;
+    for (uint32_t i = 0; i < np; i++) { if (mi[i] >= nmt) { lost++; continue; } const int rm = (int)(sg_u32(mt + 8 * mi[i]) >> 16 & 31); for (int k = 0; rm && k < 3 && !bad; k++) { const uint8_t *e = v + 6 * (fi_u16(p + 16 * i + 4 + 2 * k) & 0x7FFF); for (int a2 = 0; a2 < 3; a2++) { const float x = (float)(int16_t)fi_u16(e + 2 * a2) * fi_f(q + 0x90 + 4 * a2) + fi_f(q + 0xA0 + 4 * a2); g->rl[rm][a2] = fminf(g->rl[rm][a2], x); g->rh[rm][a2] = fmaxf(g->rh[rm][a2], x); } } }
+    if (lost) fv_say(s, 2, "%s: %ld faces of the collision have no material", what, lost);
     if (ty == 8) { const uint8_t *t = fi_at(r, fi_u64(q + 0x130), 0x80); if (!t) return; const uint32_t nn = sg_u32(t + 8); const uint8_t *no = fi_at(r, fi_u64(t), 16 * (size_t)nn); uint32_t seen = 0; for (uint32_t i = 0; no && i < nn; i++) { const unsigned c = fi_u16(no + 16 * i + 14); seen += c; if (c && fi_u16(no + 16 * i + 12) + c > np) { fv_say(s, 2, "%s: the collision tree points outside the faces", what); break; } } if (seen != np) fv_say(s, 2, "%s: the collision tree reaches %u of %u faces", what, seen, np); }
 }
 /* confere um arquivo inteiro; g acumula. Devolve 1 se deu para abrir */
@@ -80,7 +83,9 @@ static int fi_check(const char *path, const char *what, int keep, FiGot *g, FvSa
     FrIn r; char er[200]; const char *e = strrchr(path, '.'); if (!fv_binary(path, what, s)) return 0; if (!fi_open(path, &r, er, sizeof er)) { fv_say(s, 2, "%s %s", what, er); return 0; }
     for (int k = 0; k < 3; k++) { g->lo[k] = 1e9f; g->hi[k] = -1e9f; } int tags[512];
     if (!strcmp(e, ".ybn")) { fi_bound(&r, FR_SYS, 0, g, what, s); fv_say(s, 0, "%s: %d solids, %d faces", what, g->childs, g->polys); }
-    else if (!strcmp(e, ".ydr")) { fi_draw(&r, FR_SYS, 0, 0, 0, keep, g, what, s); const uint8_t *d = fi_at(&r, FR_SYS, 0xD0); if (d && fi_u64(d + 0xC8)) fi_bound(&r, fi_u64(d + 0xC8), 0, g, what, s); else fv_say(s, 1, "%s has no collision inside: the player walks through it", what); fv_say(s, 0, "%s read back: %ld triangles, %d geometries, %d materials, collision of %d solids and %d faces", what, g->tris[0], g->geos, g->shaders, g->childs, g->polys); }
+    else if (!strcmp(e, ".ydr")) { fi_draw(&r, FR_SYS, 0, 0, 0, keep, g, what, s); const uint8_t *d = fi_at(&r, FR_SYS, 0xD0); if (d && fi_u64(d + 0xC8)) fi_bound(&r, fi_u64(d + 0xC8), 0, g, what, s); else if (!g->inside) fv_say(s, 1, "%s has no collision inside: the player walks through it", what);
+        if (d) { g->skel = fi_u64(d + 0x18) && fi_at(&r, fi_u64(d + 0x18), 0x70); g->lights = (int)fi_u16(d + 0xB8); const uint8_t *li = g->lights ? fi_at(&r, fi_u64(d + 0xB0), 0xA8 * (size_t)g->lights) : NULL; for (int i = 0; li && i < g->lights; i++) if (sg_fbad(li + 0xA8 * i + 8) || !(fi_f(li + 0xA8 * i + 0x2C) > 0)) fv_say(s, 2, "%s: the light %d has no place or no reach", what, i); }
+        fv_say(s, 0, "%s read back: %ld triangles, %d geometries, %d materials, collision of %d solids and %d faces", what, g->tris[0], g->geos, g->shaders, g->childs, g->polys); }
     else if (!strcmp(e, ".yft")) {
         const uint8_t *f = fi_at(&r, FR_SYS, 0x130); const uint64_t da = f ? fi_u64(f + 0x30) : 0; const uint8_t *d = da ? fi_at(&r, da, 0x150) : NULL; if (!d) fv_say(s, 2, "%s has no model", what);
         else {

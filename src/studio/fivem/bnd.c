@@ -1,11 +1,11 @@
 /* ---------- studio/fivem/bnd.c: solidos de colisao ----------
  * Peca de veiculo: um solido convexo por malha do _col.glb (geometria com margem), ou um disco para as rodas. Cenario: qualquer malha, com
  * arvore de caixas. A raiz e sempre um conjunto (composite) com uma matriz por filho. */
-typedef struct { int bone, mat, disc, bvh; float (*v)[3]; int nv; int (*t)[3]; int nt; float lo[3], hi[3], c[3], cg[3], inert[3], vol, margin, mass; const char *name; } FvSol;      /* pontos em relacao ao osso */
+typedef struct { int bone, mat, disc, bvh; float (*v)[3]; int nv; int (*t)[3]; int nt; uint64_t *tm; float lo[3], hi[3], c[3], cg[3], inert[3], vol, margin, mass; const char *name; } FvSol;      /* pontos em relacao ao osso; tm: material (e sala) de cada face, ou NULL para um so */
 typedef struct { FvSol *s; int n, cap; } FvSols;
 static const struct { const char *n; int i; } FB_MAT[] = {{"DEFAULT", 0}, {"CONCRETE", 1}, {"METAL_SOLID_SMALL", 55}, {"WOOD_SOLID_MEDIUM", 70}, {"PLASTIC", 86}, {"RUBBER", 93}, {"LEATHER", 109}, {"CAR_METAL", 116}, {"CAR_PLASTIC", 117}, {"CAR_SOFTTOP", 118}, {"CAR_GLASS_WEAK", 120}, {"CAR_GLASS_MEDIUM", 121}, {"CAR_GLASS_STRONG", 122}, {"CAR_GLASS_BULLETPROOF", 123}, {"CAR_GLASS_OPAQUE", 124}};
 static int fb_mat(const char *n, int def) { for (size_t i = 0; i < sizeof FB_MAT / sizeof *FB_MAT; i++) if (!strcmp(FB_MAT[i].n, n)) return FB_MAT[i].i; return def; }
-static void fb_free(FvSols *s) { for (int i = 0; i < s->n; i++) { free(s->s[i].v); free(s->s[i].t); } free(s->s); memset(s, 0, sizeof *s); }
+static void fb_free(FvSols *s) { for (int i = 0; i < s->n; i++) { free(s->s[i].v); free(s->s[i].t); free(s->s[i].tm); } free(s->s); memset(s, 0, sizeof *s); }
 typedef struct { int k[3], i; } FbKey;
 static int fb_cmp(const void *a, const void *b) { const FbKey *x = a, *y = b; for (int i = 0; i < 3; i++) if (x->k[i] != y->k[i]) return x->k[i] < y->k[i] ? -1 : 1; return x->i - y->i; }
 /* volume, centro e inercia por unidade de massa (em volta do centro), por tetraedros; malha aberta ou fina demais usa a caixa */
@@ -83,7 +83,8 @@ static int fb_one(FrOut *r, FvSol *s, int refs) {
     for (int k = 0; k < 3; k++) { lo[k] = s->lo[k] - s->margin; hi[k] = s->hi[k] + s->margin; } int *ord = malloc((size_t)s->nt * sizeof *ord), tree = -1; if (!ord) abort(); for (int i = 0; i < s->nt; i++) ord[i] = i;
     if (s->bvh) { FbItem *it = malloc((size_t)s->nt * sizeof *it); if (!it) abort(); for (int i = 0; i < s->nt; i++) { it[i].id = i; for (int k = 0; k < 3; k++) { const float a = s->v[s->t[i][0]][k], b = s->v[s->t[i][1]][k], c = s->v[s->t[i][2]][k]; it[i].lo[k] = fminf(a, fminf(b, c)) - s->margin; it[i].hi[k] = fmaxf(a, fmaxf(b, c)) + s->margin; } } tree = fb_bvh(r, it, s->nt, 4, lo, hi); for (int i = 0; i < s->nt; i++) ord[i] = it[i].id; free(it); }
     const int b = fr_new(r, s->bvh ? 0x150 : 0x130, 0); fb_base(r, b, s->bvh ? 1080228536 : 1080226408, s->bvh ? 8 : 4, lo, hi, s->c, s->cg, s->inert, s->vol, s->margin, sqrtf(d) + s->margin, s->mat, refs);
-    float q[3]; for (int k = 0; k < 3; k++) q[k] = fmaxf(1e-7f, (s->hi[k] - s->lo[k]) / 2 / 32767); const int vb = fr_new(r, 6 * (size_t)s->nv, 0), pb = fr_new(r, 16 * (size_t)s->nt, 0), mb = fr_new(r, 32, 0), ib = fr_new(r, (size_t)s->nt, 0); fb_pack(s, (const float (*)[3])s->v, q, r, vb); fr_u32(r, mb, 0, (uint32_t)s->mat);
+    float q[3]; for (int k = 0; k < 3; k++) q[k] = fmaxf(1e-7f, (s->hi[k] - s->lo[k]) / 2 / 32767); const int vb = fr_new(r, 6 * (size_t)s->nv, 0), pb = fr_new(r, 16 * (size_t)s->nt, 0), mb = fr_new(r, 32, 0), ib = fr_new(r, (size_t)s->nt, 0); fb_pack(s, (const float (*)[3])s->v, q, r, vb); int nm = 1; if (!s->tm) fr_u32(r, mb, 0, (uint32_t)s->mat);
+    else { uint64_t M[255]; nm = 0; for (int i = 0; i < s->nt; i++) { const uint64_t m = s->tm[ord[i]]; int k = 0; while (k < nm && M[k] != m) k++; if (k == nm) { if (nm == 255) k = 0; else { M[nm++] = m; fr_u32(r, mb, 8 * (size_t)k, (uint32_t)m); fr_u32(r, mb, 8 * (size_t)k + 4, (uint32_t)(m >> 32)); } } fr_u8(r, ib, (size_t)i, (unsigned)k); } }
     FbEdge *e = malloc((size_t)s->nt * 3 * sizeof *e); if (!e) abort();
     for (int i = 0; i < s->nt; i++) {
         const int *t = s->t[ord[i]]; float u[3], w[3], n[3]; for (int k = 0; k < 3; k++) { u[k] = s->v[t[1]][k] - s->v[t[0]][k]; w[k] = s->v[t[2]][k] - s->v[t[0]][k]; } f3_cross(u, w, n); const float ar = sqrtf(f3_dot(n, n)) / 2; uint32_t a; memcpy(&a, &ar, 4); fr_u32(r, pb, 16 * (size_t)i, a & ~7u);
@@ -91,7 +92,7 @@ static int fb_one(FrOut *r, FvSol *s, int refs) {
     }
     qsort(e, (size_t)s->nt * 3, sizeof *e, fb_ecmp); for (int i = 0; i + 1 < s->nt * 3; i++) if (e[i].a == e[i + 1].a && e[i].b == e[i + 1].b) { fr_u16(r, pb, 16 * (size_t)e[i].f + 10 + 2 * (size_t)e[i].e, (unsigned)e[i + 1].f); fr_u16(r, pb, 16 * (size_t)e[i + 1].f + 10 + 2 * (size_t)e[i + 1].e, (unsigned)e[i].f); i++; }
     free(e); free(ord);
-    fr_u32(r, b, 0x84, (uint32_t)s->nv); fr_ptr(r, b, 0x88, pb, 0); fr_v3(r, b, 0x90, q); fr_v3(r, b, 0xA0, s->c); fr_ptr(r, b, 0xB0, vb, 0); fr_u32(r, b, 0xD0, (uint32_t)s->nv); fr_u32(r, b, 0xD4, (uint32_t)s->nt); fr_ptr(r, b, 0xF0, mb, 0); fr_ptr(r, b, 0x118, ib, 0); fr_u8(r, b, 0x120, 1);
+    fr_u32(r, b, 0x84, (uint32_t)s->nv); fr_ptr(r, b, 0x88, pb, 0); fr_v3(r, b, 0x90, q); fr_v3(r, b, 0xA0, s->c); fr_ptr(r, b, 0xB0, vb, 0); fr_u32(r, b, 0xD0, (uint32_t)s->nv); fr_u32(r, b, 0xD4, (uint32_t)s->nt); fr_ptr(r, b, 0xF0, mb, 0); fr_ptr(r, b, 0x118, ib, 0); fr_u8(r, b, 0x120, (unsigned)nm);
     if (tree >= 0) fr_ptr(r, b, 0x130, tree, 0);
     if (sh) {      /* pontos encolhidos, e quais deles sao extremos em cada um dos 8 cantos: a busca do ponto mais longe do jogo */
         const int sb = fr_new(r, 6 * (size_t)s->nv, 0), oc = fr_new(r, 96, 0); fb_pack(s, (const float (*)[3])sh, q, r, sb); fr_ptr(r, b, 0x78, sb, 0); size_t at = 96;
