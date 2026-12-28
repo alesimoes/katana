@@ -65,4 +65,4 @@ reconstruction), not by a lower design target.
 2. Curves imported from other programs, and the block in the game pack.
 3. Hair to hair friction, head motion, and an inner mass built on the card (today the CPU builds it for each pose).
 4. Fewer guides, points per strand and shadow layers at a distance.
-5. Looks: short styles have too even a length and a hard edge; the parting is too wide in some styles.
+5. Looks: `crop` and `fade` have a length by place (full on top, short at the sides), but there is one cut of each and a hard edge at the nape; `straight` still has a wide parting.
