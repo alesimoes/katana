@@ -90,6 +90,17 @@ Checks (identity only, nothing timed; the machine was shared with other builds a
   branch are bit-identical: loader waited for, and `KATANA_SPEC_FREEZE=1`, one run each, deferral on; loader waited for in exact mode.
   So the engine has a mechanism that can produce the difference seen on the real model without this branch being wrong. It is
   **not** proof that this is what happened there; the real-model control below still decides the merge.
+- `KATANA_LOADER_SYNC=1` (12-28, branch `engine-old`; test switch, off by default): every `loader_install` first waits for
+  the loader thread to finish all requested loads, so each load lands at a fixed point of the run and the hot/cold split no
+  longer follows the loader's timing. Heat and swap policy unchanged; the cost is waiting for the disk. The run report (and
+  now `rawlogits`) ends with `[vagas: N ocupadas, assinatura ...]`, a hash of who holds each slot, to compare two runs.
+  Tiny model (seed 3 `--mm --fused`, `KATANA_EXPERT_MB=4`, 5 of 8 experts in slots, `KATANA_RAW1=1 rawlogits 200`, default
+  deferral, temporary uncommitted delay of 0 / 0.3 / 3 / 30 ms per load): without the switch four different checksums and
+  slot signatures (-2453.08 / -2040.07 / -2275.99 / -2118.21); with it the same checksum (-2453.081872), signature and
+  load/swap counters in all four; exact mode with the switch equal at 0 and 3 ms. One run each, nothing timed. It covers the
+  slot loader only, not the temporary-slot uploads of the batch. The older idea of freezing the residents for the whole
+  process (heat only between sessions, branch `worktree-agent-aba544b8d4827874f`) was not ported: it narrows the timing
+  dependence to the fill window without removing it, and gives up in-session adaptation.
 - **To finish, on a quiet machine with the card free**: with the real Qwen4, build main without this branch as the base,
   restore the same heat file before every run, and compare `rawlogits <model> 200` with `KATANA_RAW1=1`: base against base
   first (does the engine repeat itself?), then base against new, with and without `KATANA_SPEC_FREEZE=1`. Then

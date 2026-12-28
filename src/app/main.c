@@ -1375,6 +1375,7 @@ static int run_main(int argc, char **argv) {
         }
         printf("rawlogits: N=%d vocab=%d checksum=%.6f\n", N, V, chk);
         for (int k = 0; k < 8; k++) if (idx[k] >= 0) printf("  top%d: token=%d logit=%.6f\n", k, idx[k], lg[idx[k]]);
+        moe_report();       /* uso e assinatura das vagas, para comparar duas execucoes */
         free(toks);
         return 0;
     }
