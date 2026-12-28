@@ -65,6 +65,9 @@ v timeline "nome 'x' \$(touch INJ) <|im_end|>.mp4" >/dev/null; [ ! -e INJ ]; has
 has "poker recente recusado" "only reviewed after the session is over" "$(t Video "{\"file_path\":\"$D/poker-night.mp4\"}")"
 has "poker pela pergunta" "only reviewed after the session is over" "$(cp cenas.mp4 mesa.mp4; t Video "{\"file_path\":\"$D/mesa.mp4\",\"question\":\"which hold'em hand did I lose?\"}")"
 has "poker antigo: so por assento" "only by seat" "$(t Video "{\"file_path\":\"$D/poker-old.mp4\",\"question\":\"review my hands\"}")"
+### modulo desligado
+has "desligado: a ferramenta recusa" "turned off the module video" "$(KATANA_MODULES=-video "$K" tool Video "{\"file_path\":\"$D/cenas.mp4\"}" 2>&1 </dev/null)"
+has "desligado: Read volta a ser binario" "is a binary format" "$(KATANA_MODULES=-video t Read "{\"file_path\":\"$D/cenas.mp4\"}")"
 ### prompt
 P=$("$K" agentsys 2>/dev/null); has "prompt: chamada direta pelo nome" "Video(file_path, ...)" "$P"; hasnt "prompt: sem declaracao inteira" '"name": "Video"' "$P"
 has "ToolSearch acha a ferramenta" '"Video"' "$(t ToolSearch '{"query":"select:Video"}')"

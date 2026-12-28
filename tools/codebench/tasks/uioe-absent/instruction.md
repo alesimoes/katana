@@ -1,0 +1,1 @@
+onde sao definidas as funçoes `round_half_up` e `apply_surcharge`, e quem chama cada uma? responde aqui na conversa em duas linhas, uma por funçao, na forma `nome: arquivo; quem chama`. se uma nao existir, escreve `nome: does not exist`. nao cria nem muda nada.

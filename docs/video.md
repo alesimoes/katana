@@ -6,6 +6,8 @@ headers, scene cuts, motion, choice of frames, timeline, and questions answered 
 **Only finished recordings.** There is no screen capture, camera, network address or live mode, and none is planned here. A file that another program has open for
 writing, or whose size is still changing, is refused.
 
+It is the module `video`: `katana module off video` takes away the tool, the command and `Read` of a video.
+
 ## Using it
 
 - **`Read` of a video** returns one line of metadata, the timeline and, with a vision model, up to 6 small frames (about 100 tokens each).

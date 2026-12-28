@@ -16,6 +16,7 @@ bad() { N=$((N+1)); F=$((F+1)); echo "FAIL $1"; echo "  $2"; }
 python3 "$S/tools/tinymodel/make_tiny_gguf.py" "$D/xml.gguf" --template chatml-xml >/dev/null
 python3 "$S/tools/tinymodel/make_tiny_gguf.py" "$D/json.gguf" >/dev/null
 python3 "$S/tools/tinymodel/make_tiny_gguf.py" "$D/g4.gguf" --arch gemma4 --template gemma4 >/dev/null
+python3 "$S/tools/tinymodel/make_tiny_gguf.py" "$D/glm.gguf" --template glm >/dev/null
 NL='
 '
 # run nome modelo forca ferramenta [semente]
@@ -52,6 +53,8 @@ run json_read "$D/json.gguf" "<tool_call>${NL}{\"name\": \"Read\"" Read
 int json_read Read offset; int json_read Read limit
 run g4_read "$D/g4.gguf" "<|tool_call>call:Read{" Read
 int g4_read Read offset; int g4_read Read limit
+run glm_read "$D/glm.gguf" "<tool_call>Read<arg_key>" Read
+int glm_read Read offset; int glm_read Read limit
 # desligada: o mesmo modelo nao fecha a chamada sozinho
 mkdir -p "$D/off/w" "$D/off/home"
 (cd "$D/off/w" && printf 'go\n/exit\n' | HOME="$D/off/home" KATANA_LOG="$D/off/log" KATANA_SEED=1 KATANA_UIOE_DET=1 KATANA_CALL_GRAMMAR=0 KATANA_MAXTOK=1000 timeout 600 "$K" agent "$D/xml.gguf" >"$D/off/out" 2>&1)

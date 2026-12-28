@@ -1,0 +1,68 @@
+# Studio: hair
+
+**Built, 2026-12-27**, in `src/studio/gpu/` (module `studio_gpu`; [renderer.md](renderer.md) describes the whole frame and how to run it), used by `StudioHair` and [generate.md](generate.md). Methods are cited
+from memory. Numbers marked *target* are goals.
+
+One run on the RTX 3050 Laptop (one sample, 800 x 1000, 120,000 straight strands, an earlier version of the style): 686 ms of card
+time for a whole pose, of which 381 ms shading and 246 ms opacity maps, done once per pose, and 27 ms drawing; 501 MB; longest
+submission 70 ms. Against the CPU reference: 40.1 dB, mean point difference 0.00003 mm, largest 9.6 mm (a few strands). **A moving
+groom is therefore far from real time.** What is still missing is at the end.
+
+## Rule 1 (owner)
+
+**Every visible hair is a curve, and triangles are only a hidden filling.** The contour, fringe, loose hairs, eyebrows and lashes
+are curves from the asset to the pixel, at every distance and quality level: no cards, shells, tubes or strips. Under them there
+may be an inner mass of triangles, close to the scalp and in the core of the style, shaded with the same fiber model and the
+direction of the strands. The mass must never be seen as a surface: `--show 1` paints it magenta, and no magenta pixel may appear.
+An imported character that carries hair as a mesh has that mesh replaced, not drawn.
+
+## Representation
+
+- A groom is a set of strands; each strand is a chain of control points (cubic, Catmull-Rom) with a radius per point.
+- Two sets: *guides* (hundreds, simulated) and *render strands* (*target* 100,000 to 150,000 on a main character), each one
+  placed on the scalp and interpolated from nearby guides. Clumping, curl and frizz are applied in the interpolation, so
+  straight, wavy, curly and coily hair are parameters of one system.
+- Compact storage: quantized points relative to the strand root; render strands are rebuilt on the card each frame.
+- Own file (`--save-groom`); the block in the game pack is not written yet. Sources: our generator. Planned: curves imported from Blender (Alembic or glTF line data).
+
+## Drawing
+
+The card has no useful hardware path for lines thinner than a pixel, so strands are rasterized by our compute shaders, which
+fits the compute-only Vulkan layer the project already has.
+
+1. Cull strands and segments against the view and the depth of the opaque scene.
+2. Split the screen into tiles and bin the segments.
+3. Per tile, compute analytic coverage of each segment and blend front to back, stopping when the pixel is opaque.
+4. Shade per control point, not per pixel, and interpolate along the strand.
+
+## Light
+
+- Fiber scattering model with the three lobes (reflection, transmission, internal reflection) of Marschner and the later
+  energy-conserving form by Chiang et al.; colour from melanin concentration.
+- Self shadowing by deep opacity maps (depth layers of accumulated density seen from each light).
+- Multiple scattering approximated from the density map; without it light hair looks dark.
+- The groom casts shadows on the face and receives them from the body.
+
+## Motion
+
+Position based dynamics on the guides (`sim.c`, `shaders/sim.comp`): segments that do not stretch, return to the styled shape, wind
+with gusts, and collision with the distance field of the body. Fixed step of 1/120 s. The strands are interpolated again from the
+moved guides. Hair to hair friction and head motion as an input are not built.
+
+## Levels
+
+Every level keeps curves on what is seen. Going down changes how many and how they are lit; the inner mass may take more of the filling.
+
+The count falls continuously with the projected width of a strand, and the width grows by the same factor, so the coverage is kept.
+Fewer simulated guides and fewer shadow layers at a distance are not built.
+
+The 4 GB card is served by optimization (culling, compact storage, shading per point, smaller shadow maps, temporal
+reconstruction), not by a lower design target.
+
+## Missing
+
+1. Speed: shading and opacity maps for a moving groom, today redone in full for each pose (figures of the whole frame in `renderer.md`).
+2. Curves imported from other programs, and the block in the game pack.
+3. Hair to hair friction, head motion, and an inner mass built on the card (today the CPU builds it for each pose).
+4. Fewer guides, points per strand and shadow layers at a distance.
+5. Looks: `crop` and `fade` have a length by place (full on top, short at the sides), but there is one cut of each and a hard edge at the nape; `straight` still has a wide parting.

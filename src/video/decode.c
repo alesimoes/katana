@@ -74,8 +74,9 @@ static int vd_run(char *const *argv, int tmo, VdFrameFn fn, void *u, char *out, 
         for (int i = 3; i < 256; i++) close(i);
         execv(argv[0], argv); _exit(127);
     }
+    close(po[1]); close(pe[1]);      /* antes do reap_add: o vigia nasce ali e herdaria as pontas de escrita, e o fim da saida nunca chegaria */
+    fcntl(po[0], F_SETFD, FD_CLOEXEC); fcntl(pe[0], F_SETFD, FD_CLOEXEC);
     setpgid(pid, pid); reap_add(pid);
-    close(po[1]); close(pe[1]);
     VdPpm s; memset(&s, 0, sizeof s); s.fn = fn; s.u = u;
     char eb[1200]; size_t en = 0, on = 0; const double t0 = now_sec(); int oo = 1, eo = 1, why = 0;
     s.cap = 1 << 20; s.b = malloc(s.cap);

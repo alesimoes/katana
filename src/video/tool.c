@@ -1,4 +1,4 @@
-/* ---------- ferramenta Video e katana video (docs/video.md) ----------
+/* ---------- video/tool.c: ferramenta Video e katana video (docs/video.md) ----------
  * Sem pergunta: metadados, linha do tempo e, com visao, uns poucos quadros pequenos. Com pergunta: os quadros sao vistos fora do contexto
  * da conversa (src/video/ask.c) e so a resposta entra. O Read de um arquivo de video cai no primeiro caso (vd_read). */
 static const char CT_VIDEO_DESC[] =
@@ -52,7 +52,7 @@ static void vd_run_tool(const char *path, const VdReq *r, char *out, size_t cap)
     VdScan *S = vd_prepare(path, r, &m, err, sizeof err);
     if (!S) { if (r->q && *r->q) { memmove(out + 7, out, o + 1); memcpy(out, "error: ", 7); o += 7; } snprintf(out + o, cap - o, "The pictures were not read: %s", err); return; }
     if (r->q && *r->q) {
-        Model *am = g_agent_m; const int side = r->allow_side && g_vis.on && am && !g_in_sub && !g_teacher && am->cfg.chat_fmt == 0;
+        Model *am = g_agent_m; const int side = r->allow_side && vis_ready() && am && !g_in_sub && !g_teacher && am->cfg.chat_fmt == 0;
         if (side) {
             Buf a = {0}; err[0] = 0;
             if (vd_ask(am, g_agent_pos, path, &m, S, r->q, r->frames, r->box, poker, &a, err, sizeof err)) { snprintf(out + o, cap - o, "%.*s", (int)(a.n > 5000 ? 5000 : a.n), a.p); free(a.p); return; }
@@ -61,7 +61,7 @@ static void vd_run_tool(const char *path, const VdReq *r, char *out, size_t cap)
         if (poker) o += (size_t)snprintf(out + o, cap - o, "%s\n", VD_POKER_RULE);
     }
     o += vd_timeline(S, r->q && *r->q ? 16 : 30, out + o, cap - o);
-    if (g_vis.on && !g_teacher && (!r->q || !*r->q || !g_in_sub || r->allow_side)) {
+    if (vis_ready() && !g_teacher && (!r->q || !*r->q || !g_in_sub || r->allow_side)) {
         const int want = r->q && *r->q ? 8 : 6, k = vd_attach(path, &m, S, want < r->frames ? want : r->frames, r->q && *r->q ? r->box : 384, out, cap); o = strlen(out);
         if (k && !(r->q && *r->q)) snprintf(out + o, cap - o, "To know more, call Video with file_path and a question (from and to for a part).");
     } else snprintf(out + o, cap - o, "The frames themselves cannot be seen here (no vision model loaded): tell the user what the timeline shows and what it does not.");
@@ -81,7 +81,6 @@ static void ct_video(const char *js, const char *end, char *out, size_t cap) {
 /* Read de um video (tools/read.c): metadados, linha do tempo e poucos quadros */
 static void vd_read(const char *path, char *out, size_t cap) { const VdReq r = { NULL, NULL, NULL, 6, 384, 0 }; vd_run_tool(path, &r, out, cap); }
 
-static int sdp_png_write(const char *path, const uint8_t *rgb, int w, int h);      /* render/sdgen.c */
 static int video_usage(void) {
     fprintf(stderr, "usage: katana video info FILE\n       katana video timeline FILE [--from T] [--to T] [--frames N] [--box PIXELS] [--out FOLDER]\n"
                     "       katana video ask MODEL.gguf FILE \"question\" [--from T] [--to T] [--frames N] [--box PIXELS]\n"); return 2;
@@ -120,7 +119,8 @@ static int video_main(int argc, char **argv) {
         putchar('\n'); if (dir) MKDIR(dir);
         for (int i = 0; dir && i < n; i++) {
             VdPic f; char p[4600]; if (!vd_frame(path, &m, S->s[idx[i]].t, r.box, &f, err, sizeof err)) { fprintf(stderr, "error: %s\n", err); return 1; }
-            snprintf(p, sizeof p, "%s/frame-%03d-%.1fs.png", dir, i + 1, f.t); const int ok = sdp_png_write(p, f.px, f.w, f.h); free(f.px);
+            snprintf(p, sizeof p, "%s/frame-%03d-%.1fs.png", dir, i + 1, f.t); const size_t np2 = (size_t)f.w * f.h; uint8_t *q = xalloc(np2, 4); for (size_t j = 0; j < np2; j++) { memcpy(q + 4 * j, f.px + 3 * j, 3); q[4 * j + 3] = 255; }
+            const int ok = rgba_png_write(p, q, f.w, f.h); free(q); free(f.px);
             if (!ok) { fprintf(stderr, "error: cannot write %s\n", p); return 1; }
             printf("%s\n", p);
         }
@@ -129,7 +129,7 @@ static int video_main(int argc, char **argv) {
     static Model md; memset(&md, 0, sizeof md);
     if (!vd_open(path, &m, err, sizeof err)) { fprintf(stderr, "error: %s\n", err); return 1; }      /* antes de carregar o modelo */
     perfil_apply(pos[1], 0); load_model(&md, pos[1]); print_info(&md); vis_init(&md, pos[1]);
-    if (!g_vis.on) { fprintf(stderr, "error: this model has no vision (no projector file next to it)\n"); return 1; }
+    if (!vis_ready()) { fprintf(stderr, "error: no image input: %s\n", vis_why()); return 1; }
     if (!dl_turn(out, sizeof out, "", "x", 1)) return 1;               /* prepara as pecas do template */
     r.q = pos[3]; if (!r.frames) r.frames = r.box > 512 ? 16 : 36; g_agent_m = &md; g_agent_pos = 0;
     if (hold) return vd_holdtest(&md, path, &m, &r, out, sizeof out);
