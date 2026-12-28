@@ -375,7 +375,6 @@ static int curriculum_main(int argc, char **argv) { (void)argc; (void)argv; fpri
 #include "compute/adv_pq.c"            /* pos-quanticos de estudo: KEM de LWE, Goppa, SIDH de brinquedo */
 #include "compute/adv_attack.c"        /* criptoanalise de livro-texto sobre exemplos proprios */
 #include "compute/adv_cli.c"           /* katana advcrypto: testes, matriz, shamir, merkle */
-#include "body/all.c"                  /* corpos de pessoas e animais: modulo do estudio, so se anuncia por ST_MAKER_* (docs/body/anatomy.md) */
 #include "app/main.c"                  /* toktest, subcomandos e main */
 #include "app/convert.c"               /* katana convert: checkpoint do Hugging Face (safetensors) -> GGUF */
 #include "render/sdconvert.c"           /* katana render convert: pesos do Stable Diffusion 1.5 -> GGUF (docs/render.md) */
@@ -409,5 +408,5 @@ static int curriculum_main(int argc, char **argv) { (void)argc; (void)argv; fpri
 #include "render/krgen.c"              /* render: Krea 2 completo, texto, amostrador e testes (katana render generate --engine krea) */
 #include "render/fxgrad.c"             /* render: testes de gradiente do treino (katana render flux-train selftest-grad) */
 #include "app/game.c"                  /* katana game: esqueleto, verificacao sem tela e sprites de jogos; plugins de motor de jogo (docs/games.md) */
-#include "body/check_all.c"            /* katana body check: confere personagens 3D em GLB (docs/body/check.md) */
+#include "body/all.c"                  /* corpos: anatomia, roupa e cabelo, conferidor (katana body); modulo do estudio (docs/body/) */
 #include "render/fxtrain.c"            /* render: treino de LoRA do FLUX.2 klein (katana flux-train) */

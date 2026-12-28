@@ -35,3 +35,4 @@ desktop-qt/packaging/tools/*.AppImage
 tmp-pqc/
 tools/mathtest/mathtest
 tools/bodytest/bodytest
+tools/deformtest/deformtest

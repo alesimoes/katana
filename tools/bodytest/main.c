@@ -10,6 +10,7 @@
 #include <math.h>
 #include <stdint.h>
 #include <time.h>
+#define BODY_ALONE
 #include "body/all.c"
 #include "view.h"
 static int g_n, g_bad;

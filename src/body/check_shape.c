@@ -55,10 +55,10 @@ static void bck_legs(Bck *C) {
     else if (g > want) bck_add(C, BF_NOTE, "body.legs", NULL, "ignore this if it carries something that touches the ground", "%d separate parts near the ground; a %s has %d legs", g, bck_species[C->R.sp], want);
 }
 static void bck_symmetry(Bck *C, const BckPt *pt, int np) {
-    const double H = C->H; double cx = 0; const double *hip = bck_P(C, BR_HIPS, 0); char wh[64]; if (!np) return;
+    const double H = C->H; double cx = 0; const double *hip = bck_P(C, BCR_HIPS, 0); char wh[64]; if (!np) return;
     if (hip) cx = hip[0]; else { for (int i = 0; i < np; i++) cx += pt[i].p[0]; cx /= np; if (fabs(cx) < 0.02 * H) cx = 0; }
     if (fabs(cx) > 0.02 * H) bck_add(C, BF_WARN, "orient.centre", NULL, "move the armature so that x = 0 is the middle of the body, then apply the location", "the character is %.1f cm off the centre (x = 0)", cx * 100);
-    for (int r = BR_UARM; r <= BR_FOOT; r++) { const double *l = bck_P(C, r, 0), *q = bck_P(C, r, 1); if (!l || !q) continue; const double m[3] = { 2 * cx - q[0], q[1], q[2] }; if (bck_dist(l, m) > 0.035 * H) { bck_add(C, BF_NOTE, "sym.posed", NULL, "to check the symmetry of the body, export it in a T or A pose", "the pose is not symmetric: the shape of the two sides was not compared"); return; } }
+    for (int r = BCR_UARM; r <= BCR_FOOT; r++) { const double *l = bck_P(C, r, 0), *q = bck_P(C, r, 1); if (!l || !q) continue; const double m[3] = { 2 * cx - q[0], q[1], q[2] }; if (bck_dist(l, m) > 0.035 * H) { bck_add(C, BF_NOTE, "sym.posed", NULL, "to check the symmetry of the body, export it in a T or A pose", "the pose is not symmetric: the shape of the two sides was not compared"); return; } }
     double worst = 0, at[3] = { 0 }, g[3] = { 0 }; long off = 0, gone = 0;
     np = np / 3 * 3; if (!np) return;
     for (int i = 0; i < np; i += 3) { const double p[3] = { 2 * cx - pt[i].p[0], pt[i].p[1], pt[i].p[2] }, d = bck_near(&C->T, p, 0.12 * H, C->body, NULL); off += d > 0.015 * H; if (d > worst) { worst = d; memcpy(at, p, 24); } if (d > 0.06 * H) { gone++; for (int c = 0; c < 3; c++) g[c] += p[c]; } }
@@ -68,7 +68,7 @@ static void bck_symmetry(Bck *C, const BckPt *pt, int np) {
 }
 /* braco ou perna dentro de outra parte: do ponto para fora, a primeira face do corpo e vista por tras.
  * 0 tronco, 1 e 2 antebraco e mao, 3 e 4 perna, 10 e 11 braco (o ombro toca o tronco: nao conta) */
-static int bck_limb(const Bck *C, int b) { if (b < 0) return 0; const int r = C->S.nd[b].role, s = C->S.nd[b].side < 0; return r == BR_UARM ? 10 + s : r == BR_FARM || r == BR_HAND || r == BR_FINGER ? 1 + s : r == BR_THIGH || r == BR_SHIN || r == BR_FOOT || r == BR_TOE ? 3 + s : 0; }
+static int bck_limb(const Bck *C, int b) { if (b < 0) return 0; const int r = C->S.nd[b].role, s = C->S.nd[b].side < 0; return r == BCR_UARM ? 10 + s : r == BCR_FARM || r == BCR_HAND || r == BCR_FINGER ? 1 + s : r == BCR_THIGH || r == BCR_SHIN || r == BCR_FOOT || r == BCR_TOE ? 3 + s : 0; }
 static void bck_crossing(Bck *C, const BckPt *pt, int np) {
     if (!C->S.njoint || C->inverted > 0.2) return;
     char a[64], b[64]; double area[5] = { 0 }, deep[5] = { 0 }, at[5][3]; int oth[5] = { 0 }, own[5] = { 0 }; const double min = 4e-4 * C->H * C->H;
@@ -124,7 +124,7 @@ static void bck_clothes(Bck *C, const BckPt *pt, int np) {
     /* borda aberta do corpo longe de qualquer outra peca: um buraco que se ve */
     for (int i = 0; i < S->nm; i++) if (C->body[i]) {
         long n = 0; double p[3], w[3] = { 0 }; const BckMesh *m = &S->m[i]; for (int x = 0; x < S->nm; x++) one[x] = x != i;
-        for (int v = 0; v < m->nv; v++) if (C->topo[i].border[v]) { for (int c = 0; c < 3; c++) p[c] = m->p[v * 3 + c]; if (S->nm > 1 && bck_near(&C->T, p, 0.02 * H, one, NULL) < 0.0199 * H) continue; const int b = bck_vbone(C, m, v); if (b >= 0 && S->nd[b].role == BR_FACE) continue;
+        for (int v = 0; v < m->nv; v++) if (C->topo[i].border[v]) { for (int c = 0; c < 3; c++) p[c] = m->p[v * 3 + c]; if (S->nm > 1 && bck_near(&C->T, p, 0.02 * H, one, NULL) < 0.0199 * H) continue; const int b = bck_vbone(C, m, v); if (b >= 0 && S->nd[b].role == BCR_FACE) continue;
             BckHit h; int sky = 0; for (int q = 0; q < 6; q++) sky += !bck_ray(&C->T, p, bck_six[q], 0.002 * H, 10 * H, NULL, &h); if (sky < 2) continue;      /* debaixo da roupa: nao se ve */
             if (!n++) memcpy(w, p, 24); }
         if (n > 8) bck_add(C, n > 24 && n > m->nv / 400 ? BF_WARN : BF_NOTE, "body.hole", w, "close it (mesh.fill_holes, or grid fill), or cover the border with clothing", "\"%s\" has an open border that nothing covers (%ld vertices), first at the %s", m->name, n, bck_where(C, w, wh, sizeof wh)); }

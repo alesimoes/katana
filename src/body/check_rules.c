@@ -16,11 +16,11 @@ static void bck_add(Bck *C, int sev, const char *code, const double *p, const ch
 #define BFIX(...) (snprintf(fx, sizeof fx, __VA_ARGS__), fx)
 static const char *bck_side(const BckNode *b) { return b->side > 0 ? "left " : b->side < 0 ? "right " : ""; }
 static const char *bck_bone_txt(const Bck *C, int b, char *o, size_t cap) {
-    if (b < 0) snprintf(o, cap, "?"); else if (C->S.nd[b].role > BR_SKIP) snprintf(o, cap, "%s%s", bck_side(&C->S.nd[b]), bck_role_name(C->R.sp, C->S.nd[b].role)); else snprintf(o, cap, "%.*s", (int)cap - 1, C->S.nd[b].name);
+    if (b < 0) snprintf(o, cap, "?"); else if (C->S.nd[b].role > BCR_SKIP) snprintf(o, cap, "%s%s", bck_side(&C->S.nd[b]), bck_role_name(C->R.sp, C->S.nd[b].role)); else snprintf(o, cap, "%.*s", (int)cap - 1, C->S.nd[b].name);
     return o;
 }
 static int bck_nearbone(const Bck *C, const double *p, double *dist) {       /* osso reconhecido mais perto */
-    int b = -1; double d = 1e30; for (int i = 0; i < C->S.nn; i++) if (C->S.nd[i].joint && C->S.nd[i].role > BR_SKIP && C->S.nd[i].role != BR_ROOT) { const double x = bck_segdist(p, C->S.nd[i].pos, C->S.nd[i].tail); if (x < d) { d = x; b = i; } }
+    int b = -1; double d = 1e30; for (int i = 0; i < C->S.nn; i++) if (C->S.nd[i].joint && C->S.nd[i].role > BCR_SKIP && C->S.nd[i].role != BCR_ROOT) { const double x = bck_segdist(p, C->S.nd[i].pos, C->S.nd[i].tail); if (x < d) { d = x; b = i; } }
     if (dist) *dist = d;
     return b;
 }
@@ -30,7 +30,7 @@ static const char *bck_where(const Bck *C, const double *p, char *o, size_t cap)
 }
 static int bck_dom(const BckMesh *m, int v) { int b = -1; float w = 0; for (int k = 0; k < BCK_K; k++) if (m->w[v * BCK_K + k] > w) { w = m->w[v * BCK_K + k]; b = m->j[v * BCK_K + k]; } return b; }
 static int bck_vbone(const Bck *C, const BckMesh *m, int v) {     /* osso que manda no vertice; malha presa a um osso: esse osso; sem pele: o mais perto */
-    if (m->skinned) { int b = bck_dom(m, v); while (b >= 0 && C->S.nd[b].role <= BR_SKIP && C->S.nd[b].parent >= 0 && C->S.nd[C->S.nd[b].parent].joint) b = C->S.nd[b].parent; return b; }
+    if (m->skinned) { int b = bck_dom(m, v); while (b >= 0 && C->S.nd[b].role <= BCR_SKIP && C->S.nd[b].parent >= 0 && C->S.nd[C->S.nd[b].parent].joint) b = C->S.nd[b].parent; return b; }
     for (int q = m->node; q >= 0; q = C->S.nd[q].parent) if (C->S.nd[q].joint) return q;
     const double p[3] = { m->p[v * 3], m->p[v * 3 + 1], m->p[v * 3 + 2] }; return bck_nearbone(C, p, NULL);
 }
@@ -50,14 +50,14 @@ static void bck_kinds(Bck *C) {
         if (a > ba) { ba = a; big = i; }
     }
     /* "binoculo_corpo", "vara_mao": se ha um corpo inteiro, as outras pecas com nome de corpo e mais alguma palavra sao acessorios */
-    int main = -1, best = 0; for (int i = 0; i < S->nm; i++) if (S->m[i].kind == BK_BODY && S->m[i].skinned) { int r = 0; uint8_t has[BR_N] = { 0 }; for (int v = 0; v < S->m[i].nv; v++) { int b = -1; float w = 0; for (int k = 0; k < BCK_K; k++) if (S->m[i].w[v * BCK_K + k] > w) { w = S->m[i].w[v * BCK_K + k]; b = S->m[i].j[v * BCK_K + k]; } if (b >= 0 && !has[S->nd[b].role]) { has[S->nd[b].role] = 1; r++; } } if (r > best) { best = r; main = i; } }
+    int main = -1, best = 0; for (int i = 0; i < S->nm; i++) if (S->m[i].kind == BK_BODY && S->m[i].skinned) { int r = 0; uint8_t has[BCR_N] = { 0 }; for (int v = 0; v < S->m[i].nv; v++) { int b = -1; float w = 0; for (int k = 0; k < BCK_K; k++) if (S->m[i].w[v * BCK_K + k] > w) { w = S->m[i].w[v * BCK_K + k]; b = S->m[i].j[v * BCK_K + k]; } if (b >= 0 && !has[S->nd[b].role]) { has[S->nd[b].role] = 1; r++; } } if (r > best) { best = r; main = i; } }
     if (best >= 6 && !C->bodyname) { char a[12][32], w[12][32]; const int na = bck_words(bck_last(S->m[main].name), a); for (int i = 0; i < S->nm; i++) if (i != main && S->m[i].kind == BK_BODY && S->m[i].only < 0) { const int n = bck_words(bck_last(S->m[i].name), w); int extra = 0;
         for (int k = 0; k < n; k++) { int known = strlen(w[k]) < 2 || (w[k][0] >= '0' && w[k][0] <= '9') || bck_has("|left|right|esq|dir|", w[k]) || bck_kindof(w[k]) == BK_BODY; for (int q = 0; q < na; q++) known |= !strcmp(w[k], a[q]); extra |= !known; } if (extra) S->m[i].kind = BK_CLOTH; } }
     for (int i = 0; i < S->nm; i++) if (S->m[i].kind == BK_CLOTH) {      /* rigido e preso so a mao: um objeto que ela segura */
         int b = -1, one = 1; if (S->m[i].skinned) { for (int v = 0; v < S->m[i].nv && one; v++) for (int k = 0; k < BCK_K; k++) if (S->m[i].w[v * BCK_K + k] > 0.01f) { if (b < 0) b = S->m[i].j[v * BCK_K + k]; else if (b != S->m[i].j[v * BCK_K + k]) one = 0; } }
         else for (int q = S->m[i].node; q >= 0 && b < 0; q = S->nd[q].parent) if (S->nd[q].joint) b = q;
-        while (b >= 0 && S->nd[b].role <= BR_SKIP && S->nd[b].parent >= 0 && S->nd[S->nd[b].parent].joint) b = S->nd[b].parent;
-        if (one && b >= 0 && (S->nd[b].role == BR_HAND || S->nd[b].role == BR_FINGER)) S->m[i].kind = BK_ITEM; }
+        while (b >= 0 && S->nd[b].role <= BCR_SKIP && S->nd[b].parent >= 0 && S->nd[S->nd[b].parent].joint) b = S->nd[b].parent;
+        if (one && b >= 0 && (S->nd[b].role == BCR_HAND || S->nd[b].role == BCR_FINGER)) S->m[i].kind = BK_ITEM; }
     if (C->bodyname && !named) bck_add(C, BF_WARN, "body.guess", NULL, "pass the exact object name", "no object is called \"%s\"", C->bodyname);
     if (!named && big >= 0) { S->m[big].kind = BK_BODY; if (S->nm > 1) bck_add(C, BF_NOTE, "body.guess", NULL, "name the skin object \"body\", or pass --body <object>", "no object is named as the body: \"%s\" (the largest) was taken as the body", S->m[big].name); }
     for (int i = 0; i < S->nm; i++) { const int k = S->m[i].kind; C->body[i] = k == BK_BODY; C->cloth[i] = k == BK_CLOTH; C->solid[i] = k == BK_BODY || k == BK_CLOTH; C->nbody += C->body[i]; C->ncloth += C->cloth[i]; }
@@ -67,7 +67,7 @@ static void bck_size(Bck *C) {
     for (int i = 0; i < S->nm; i++) for (int v = 0; v < S->m[i].nv; v++) {
         const float *p = S->m[i].p + v * 3; for (int c = 0; c < 3; c++) { if (p[c] < C->lo[c]) C->lo[c] = p[c]; if (p[c] > C->hi[c]) C->hi[c] = p[c]; }
         if (C->solid[i] && p[1] < fl) fl = p[1];                     /* chao: o ponto mais baixo do corpo e da roupa */
-        if (C->body[i]) { if (p[1] > top) top = p[1]; const int b = S->m[i].skinned ? bck_dom(&S->m[i], v) : -1; if (b >= 0 && p[1] > htop && (S->nd[b].role == BR_HEAD || S->nd[b].role == BR_FACE)) htop = p[1]; }
+        if (C->body[i]) { if (p[1] > top) top = p[1]; const int b = S->m[i].skinned ? bck_dom(&S->m[i], v) : -1; if (b >= 0 && p[1] > htop && (S->nd[b].role == BCR_HEAD || S->nd[b].role == BCR_FACE)) htop = p[1]; }
     }
     C->floor = fl < 1e29 ? fl : C->lo[1];
     C->H = (htop > -1e29 ? htop : top) - C->floor; const double big = fmax(C->hi[0] - C->lo[0], fmax(C->hi[1] - C->lo[1], C->hi[2] - C->lo[2]));
@@ -95,7 +95,7 @@ static void bck_place(Bck *C) {
     }
     if (ns) bck_add(C, neg ? BF_ERROR : BF_WARN, "scale.transform", NULL, neg ? "apply the scale, then recalculate the normals outside (mesh.normals_make_consistent)" : "select them and run bpy.ops.object.transform_apply(location=False, rotation=True, scale=True) before parenting to the armature", "%d object(s) have a scale that was not applied: %s%s", ns, list, neg ? "; a negative scale turns the faces inside out" : "");
     /* para cima: do pe a coxa, ou do quadril a cabeca */
-    const double *hip = bck_P(C, BR_HIPS, 0), *head = bck_P(C, BR_HEAD, 0) ? bck_P(C, BR_HEAD, 0) : bck_P(C, BR_NECK, 0), *th = bck_P(C, BR_THIGH, 0), *ft = bck_P(C, BR_FOOT, 0);
+    const double *hip = bck_P(C, BCR_HIPS, 0), *head = bck_P(C, BCR_HEAD, 0) ? bck_P(C, BCR_HEAD, 0) : bck_P(C, BCR_NECK, 0), *th = bck_P(C, BCR_THIGH, 0), *ft = bck_P(C, BCR_FOOT, 0);
     int upbad = 0; const double *a = th && ft ? ft : hip, *b = th && ft ? th : head;
     if (a && b && (R->sp == BS_HUMAN || (th && ft))) { const double dy = b[1] - a[1], dz = b[2] - a[2], dx = b[0] - a[0], l = bck_dist(a, b);
         if (l > 1e-9 && dy < 0.6 * l) { upbad = 1; bck_add(C, BF_ERROR, "orient.up", NULL, dy < -0.6 * l ? "rotate the root 180 degrees and apply the rotation" : "the file was written with Z up: export with export_yup=True, and do not rotate the armature by -90 degrees by hand", "the character is lying down or upside down: its legs go along %s, not down", dy < -0.6 * l ? "+Y" : fabs(dz) > fabs(dx) ? "Z" : "X"); } }
@@ -104,13 +104,13 @@ static void bck_place(Bck *C) {
     /* para a frente: quadrupede e ave, do quadril a cabeca; pessoa, a ponta do pe */
     double f[2] = { 0, 0 }; int got = 0;
     if (R->sp != BS_HUMAN && hip && head) { f[0] = head[0] - hip[0]; f[1] = head[2] - hip[2]; got = 1; }
-    else for (int s = 0; s < 2; s++) { const double *an = bck_P(C, BR_FOOT, s); if (!an) continue;
-        double c[2] = { 0, 0 }; int n = 0; for (int i = 0; i < S->nm; i++) if (C->solid[i] && S->m[i].skinned) for (int v = 0; v < S->m[i].nv; v++) { const float *p = S->m[i].p + v * 3; const int d = bck_dom(&S->m[i], v); if (d >= 0 && S->nd[d].side == (s ? -1 : 1) && (S->nd[d].role == BR_FOOT || S->nd[d].role == BR_TOE)) { c[0] += p[0] - an[0]; c[1] += p[2] - an[2]; n++; } }
+    else for (int s = 0; s < 2; s++) { const double *an = bck_P(C, BCR_FOOT, s); if (!an) continue;
+        double c[2] = { 0, 0 }; int n = 0; for (int i = 0; i < S->nm; i++) if (C->solid[i] && S->m[i].skinned) for (int v = 0; v < S->m[i].nv; v++) { const float *p = S->m[i].p + v * 3; const int d = bck_dom(&S->m[i], v); if (d >= 0 && S->nd[d].side == (s ? -1 : 1) && (S->nd[d].role == BCR_FOOT || S->nd[d].role == BCR_TOE)) { c[0] += p[0] - an[0]; c[1] += p[2] - an[2]; n++; } }
         if (n) { f[0] += c[0] / n; f[1] += c[1] / n; got = 1; } }
     double turn = 0;
     if (got && hypot(f[0], f[1]) > 0.01 * H) { turn = atan2(f[0], f[1]) * 57.29578; if (fabs(turn) > 40) bck_add(C, BF_ERROR, "orient.front", NULL, BFIX("rotate the armature by %.0f degrees around the vertical axis and apply the rotation (in Blender the face must look along -Y)", -90 * floor(turn / 90 + 0.5)), "the character faces %s, not the front (+Z in the file, -Y in Blender)", fabs(turn) > 135 ? "backwards" : turn > 0 ? "+X" : "-X"); }
     /* esquerda e direita: olhando para +z, a esquerda do personagem e +x */
-    double sx = 0; int k = 0; for (int r = BR_CLAV; r <= BR_TOE; r++) { const double *l = bck_P(C, r, 0), *q = bck_P(C, r, 1); if (l && q && S->nd[bck_J(C, r, 0)].side > 0) { sx += (l[0] - q[0]) * cos(turn / 57.29578) - (l[2] - q[2]) * sin(turn / 57.29578); k++; } }
+    double sx = 0; int k = 0; for (int r = BCR_CLAV; r <= BCR_TOE; r++) { const double *l = bck_P(C, r, 0), *q = bck_P(C, r, 1); if (l && q && S->nd[bck_J(C, r, 0)].side > 0) { sx += (l[0] - q[0]) * cos(turn / 57.29578) - (l[2] - q[2]) * sin(turn / 57.29578); k++; } }
     if (k && sx < -0.02 * H) bck_add(C, BF_ERROR, "rig.sides", NULL, "swap the names: the character's own left is +X in Blender when it faces -Y (.L on +X, .R on -X)", "the bones named left are on the character's right side");
 }
 
@@ -119,10 +119,10 @@ static void bck_ground(Bck *C) {
     const BckScene *S = &C->S; char fx[420]; const double H = C->H, y = C->floor;
     if (y > 0.006 * H) bck_add(C, y > 0.02 * H ? BF_ERROR : BF_WARN, "ground.float", NULL, BFIX("move the armature down by %.4f m and apply the location", y), "the feet are %.1f cm above the ground (lowest point at height %.4f)", y * 100, y);
     else if (y < -0.006 * H) bck_add(C, y < -0.02 * H ? BF_ERROR : BF_WARN, "ground.sink", NULL, BFIX("move the armature up by %.4f m and apply the location", -y), "the feet are %.1f cm below the ground (lowest point at height %.4f)", -y * 100, y);
-    double f[2], at[2][3] = { { 0 } }; const int roles[2] = { BR_FOOT, BR_HAND };
+    double f[2], at[2][3] = { { 0 } }; const int roles[2] = { BCR_FOOT, BCR_HAND };
     for (int g = 0; g < (C->R.quad ? 2 : 1); g++) {
         f[0] = f[1] = 1e30;
-        for (int i = 0; i < S->nm; i++) if (C->solid[i]) for (int v = 0; v < S->m[i].nv; v++) { const int b = bck_vbone(C, &S->m[i], v); if (b < 0 || !S->nd[b].side) continue; const int r = S->nd[b].role; if (r != roles[g] && r != (g ? BR_FINGER : BR_TOE)) continue; const int s = S->nd[b].side < 0; const float *p = S->m[i].p + v * 3; if (p[1] < f[s]) { f[s] = p[1]; for (int c = 0; c < 3; c++) at[s][c] = p[c]; } }
+        for (int i = 0; i < S->nm; i++) if (C->solid[i]) for (int v = 0; v < S->m[i].nv; v++) { const int b = bck_vbone(C, &S->m[i], v); if (b < 0 || !S->nd[b].side) continue; const int r = S->nd[b].role; if (r != roles[g] && r != (g ? BCR_FINGER : BCR_TOE)) continue; const int s = S->nd[b].side < 0; const float *p = S->m[i].p + v * 3; if (p[1] < f[s]) { f[s] = p[1]; for (int c = 0; c < 3; c++) at[s][c] = p[c]; } }
         const double d = fabs(f[0] - f[1]); if (f[0] < 1e29 && f[1] < 1e29 && d > 0.012 * H) { const int u = f[1] > f[0]; bck_add(C, d > 0.04 * H ? BF_ERROR : BF_WARN, "ground.uneven", at[u], "make the two legs the same length and pose, or mirror the good leg (Mirror modifier, or bone names .L/.R and Symmetrize)", "the %s %s is %.1f cm higher than the other one", u ? "right" : "left", bck_role_name(C->R.sp, roles[g]), d * 100); }
     }
 }
@@ -134,27 +134,27 @@ static int bck_inside(const Bck *C, const double *p, const uint8_t *use) { int i
 static void bck_skeleton(Bck *C) {
     BckScene *S = &C->S; const BckRig *R = &C->R; char fx[420], a[64], b[64];
     if (!S->njoint) { bck_add(C, BF_NOTE, "rig.none", NULL, "if it must move, add an armature and parent the meshes with automatic weights; the checks by body part need it", "there is no skeleton (skin): only shape, size and mesh were checked, not the proportions of each limb"); return; }
-    static const int need[] = { BR_HIPS, BR_SPINE, BR_HEAD, BR_UARM, BR_FARM, BR_HAND, BR_THIGH, BR_SHIN, BR_FOOT };
+    static const int need[] = { BCR_HIPS, BCR_SPINE, BCR_HEAD, BCR_UARM, BCR_FARM, BCR_HAND, BCR_THIGH, BCR_SHIN, BCR_FOOT };
     char miss[300] = ""; int nm = 0, limb = 0;
-    for (size_t k = 0; k < sizeof need / sizeof *need; k++) for (int s = 0; s < (need[k] >= BR_UARM ? 2 : 1); s++) if (bck_J(C, need[k], s) < 0 && !(R->sp == BS_BIRD && need[k] == BR_SPINE)) { nm++; limb += need[k] >= BR_UARM; snprintf(miss + strlen(miss), sizeof miss - strlen(miss), "%s%s%s", miss[0] ? ", " : "", need[k] >= BR_UARM ? (s ? "right " : "left ") : "", bck_role_name(R->sp, need[k])); }
+    for (size_t k = 0; k < sizeof need / sizeof *need; k++) for (int s = 0; s < (need[k] >= BCR_UARM ? 2 : 1); s++) if (bck_J(C, need[k], s) < 0 && !(R->sp == BS_BIRD && need[k] == BCR_SPINE)) { nm++; limb += need[k] >= BCR_UARM; snprintf(miss + strlen(miss), sizeof miss - strlen(miss), "%s%s%s", miss[0] ? ", " : "", need[k] >= BCR_UARM ? (s ? "right " : "left ") : "", bck_role_name(R->sp, need[k])); }
     if (nm >= 9 && R->known * 2 < S->njoint) bck_add(C, BF_ERROR, "rig.names", NULL, R->quad ? "use the names of docs/body/rig.md: pelvis, spine_1, chest, neck_1, head, tail_1, scapula_L, humerus_L, radius_L, metacarpus_L, fore_paw_L, femur_L, tibia_L, metatarsus_L, hind_paw_L, and the same with _R" : R->sp == BS_BIRD ? "use the names of docs/body/rig.md: pelvis, neck_1, head, tail_1, humerus_L, ulna_L, manus_L, femur_L, tibiotarsus_L, tarsometatarsus_L, toes_L, and the same with _R" : "use the names of docs/body/rig.md: pelvis, spine_1, chest, neck_1, head, clavicle_L, upper_arm_L, forearm_L, hand_L, thigh_L, shin_L, foot_L, toes_L, and the same with _R", "the bone names are not recognised (%d of %d were); animations made for other characters will not fit", R->known, S->njoint);
     else if (nm) bck_add(C, limb ? BF_ERROR : BF_WARN, "rig.missing", NULL, "add the missing bones, or rename them if they exist under another name (names in docs/body/rig.md)", "bones not found: %s", miss);
-    int nounk = 0; char unk[200] = ""; for (int i = 0; i < S->nn; i++) if (S->nd[i].joint && S->nd[i].role == BR_NONE) { if (nounk++ < 4) snprintf(unk + strlen(unk), sizeof unk - strlen(unk), "%s%.40s", unk[0] ? ", " : "", S->nd[i].name[0] ? S->nd[i].name : "(no name)"); }
+    int nounk = 0; char unk[200] = ""; for (int i = 0; i < S->nn; i++) if (S->nd[i].joint && S->nd[i].role == BCR_NONE) { if (nounk++ < 4) snprintf(unk + strlen(unk), sizeof unk - strlen(unk), "%s%.40s", unk[0] ? ", " : "", S->nd[i].name[0] ? S->nd[i].name : "(no name)"); }
     if (nounk && R->known * 2 >= S->njoint) bck_add(C, BF_NOTE, "rig.unknown", NULL, "nothing to do if they are extra bones (cloth, hair, props)", "%d bone name(s) with no known meaning: %s", nounk, unk);
-    static const int up[][2] = { { BR_FARM, BR_UARM }, { BR_HAND, BR_FARM }, { BR_SHIN, BR_THIGH }, { BR_FOOT, BR_SHIN }, { BR_TOE, BR_FOOT }, { BR_UARM, BR_SPINE }, { BR_THIGH, BR_HIPS }, { BR_HEAD, BR_SPINE } };
+    static const int up[][2] = { { BCR_FARM, BCR_UARM }, { BCR_HAND, BCR_FARM }, { BCR_SHIN, BCR_THIGH }, { BCR_FOOT, BCR_SHIN }, { BCR_TOE, BCR_FOOT }, { BCR_UARM, BCR_SPINE }, { BCR_THIGH, BCR_HIPS }, { BCR_HEAD, BCR_SPINE } };
     for (size_t k = 0; k < sizeof up / sizeof *up; k++) for (int s = 0; s < 2; s++) {
-        const int c = bck_J(C, up[k][0], s), p = bck_J(C, up[k][1], up[k][1] >= BR_CLAV ? s : 0); if (c < 0 || p < 0 || bck_under(C, c, p)) continue;
+        const int c = bck_J(C, up[k][0], s), p = bck_J(C, up[k][1], up[k][1] >= BCR_CLAV ? s : 0); if (c < 0 || p < 0 || bck_under(C, c, p)) continue;
         bck_add(C, BF_ERROR, "rig.hierarchy", S->nd[c].pos, BFIX("in edit mode set edit_bones[\"%s\"].parent = edit_bones[\"%s\"]", S->nd[c].name, S->nd[p].name), "the bone %s (%s) does not hang from the %s: it will not follow it", S->nd[c].name, bck_bone_txt(C, c, a, sizeof a), bck_bone_txt(C, p, b, sizeof b));
     }
     int dup = 0; char dn[96] = ""; for (int i = 0; i < S->nn; i++) if (S->nd[i].joint) for (int k = i + 1; k < S->nn; k++) if (S->nd[k].joint && !strcmp(S->nd[i].name, S->nd[k].name)) { if (!dup++) snprintf(dn, sizeof dn, "%s", S->nd[i].name); }
     if (dup) bck_add(C, BF_ERROR, "rig.duplicate", NULL, "give every bone its own name", "%d bone name(s) repeated, for example \"%s\"", dup, dn);
-    for (int r = BR_CLAV; r <= BR_FOOT; r++) { const int l = bck_J(C, r, 0), q = bck_J(C, r, 1); if (l < 0 || q < 0 || r == BR_HAND) continue;
+    for (int r = BCR_CLAV; r <= BCR_FOOT; r++) { const int l = bck_J(C, r, 0), q = bck_J(C, r, 1); if (l < 0 || q < 0 || r == BCR_HAND) continue;
         const double x = bck_dist(S->nd[l].pos, S->nd[l].tail), y = bck_dist(S->nd[q].pos, S->nd[q].tail), d = fabs(x - y); if (d > 0.03 * fmax(x, y) && d > 0.004 * C->H) bck_add(C, d > 0.1 * fmax(x, y) ? BF_ERROR : BF_WARN, "rig.asymmetry", S->nd[x > y ? q : l].pos, "copy the good side: select it in edit mode and run bpy.ops.armature.symmetrize()", "the left %s bone is %.1f cm and the right one is %.1f cm", bck_role_name(R->sp, r), x * 100, y * 100); }
-    for (int r = BR_UARM; r <= BR_FOOT; r++) for (int s = 0; s < 2; s++) { const int j = bck_J(C, r, s); if (j < 0) continue;     /* junta fora do volume */
+    for (int r = BCR_UARM; r <= BCR_FOOT; r++) for (int s = 0; s < 2; s++) { const int j = bck_J(C, r, s); if (j < 0) continue;     /* junta fora do volume */
         const double d = bck_near(&C->T, S->nd[j].pos, C->H, C->solid, NULL); if (d > 0.012 * C->H && bck_inside(C, S->nd[j].pos, C->solid) < 3) bck_add(C, d > 0.05 * C->H ? BF_ERROR : BF_WARN, "rig.outside", S->nd[j].pos, "move the joint to the centre of the limb in edit mode, before binding the skin", "the joint of the %s (%s) is outside the mesh, %.1f cm from it", bck_bone_txt(C, j, a, sizeof a), S->nd[j].name, d * 100); }
     /* sentido em que as juntas dobram, no plano y-z: o meio da perna para a frente (z) ou para tras da linha entre as pontas */
     static const struct { int a, b, c; int dir[3]; const char *nm; } bend[] = {      /* pessoa, quadrupede, ave: 1 = para a frente, -1 = para tras */
-        { BR_THIGH, BR_SHIN, BR_FOOT, { 1, 1, 1 }, "knee" }, { BR_UARM, BR_FARM, BR_HAND, { -1, -1, 0 }, "elbow" }, { BR_SHIN, BR_FOOT, BR_TOE, { 0, -1, -1 }, "hock (ankle)" } };
+        { BCR_THIGH, BCR_SHIN, BCR_FOOT, { 1, 1, 1 }, "knee" }, { BCR_UARM, BCR_FARM, BCR_HAND, { -1, -1, 0 }, "elbow" }, { BCR_SHIN, BCR_FOOT, BCR_TOE, { 0, -1, -1 }, "hock (ankle)" } };
     for (int k = 0; k < 3; k++) for (int s = 0; s < 2; s++) {
         const double *A = bck_P(C, bend[k].a, s), *B = bck_P(C, bend[k].b, s), *D = bck_P(C, bend[k].c, s); const int want = bend[k].dir[R->sp == BS_HUMAN ? 0 : R->quad ? 1 : 2]; if (!A || !B || !D || !want) continue;
         const double L = bck_dist(A, B) + bck_dist(B, D); if (L < 1e-9 || fabs(A[1] - D[1]) < 0.3 * L) continue;
@@ -196,7 +196,7 @@ static double bck_reach(const Bck *C, int side, int r1, int r2, const double *fr
 }
 static double bck_head(const Bck *C) {      /* pessoa: do queixo ao topo; o queixo e onde o perfil da frente recua para o pescoco */
     enum { NB = 80 }; double z[NB]; for (int i = 0; i < NB; i++) z[i] = -1e30;
-    const double top = C->floor + C->H, st = 0.005 * C->H, *hd = bck_P(C, BR_HEAD, 0), cx = hd ? hd[0] : 0;
+    const double top = C->floor + C->H, st = 0.005 * C->H, *hd = bck_P(C, BCR_HEAD, 0), cx = hd ? hd[0] : 0;
     for (int i = 0; i < C->S.nm; i++) if (C->body[i]) for (int t = 0; t < C->S.m[i].nt; t++) { double v[3][3]; bck_tri(&C->S.m[i], t, v); for (int k = 0; k < 3; k++) for (int q = 0; q < 4; q++) { double p[3]; for (int c = 0; c < 3; c++) p[c] = v[k][c] + (v[(k + 1) % 3][c] - v[k][c]) * q / 4; if (fabs(p[0] - cx) > 0.02 * C->H) continue; const int b = (int)floor((top - p[1]) / st); if (b >= 0 && b < NB && p[2] > z[b]) z[b] = p[2]; } }
     double face = -1e30, neck = 1e30; int fi = 0; for (int i = 8; i < 28; i++) if (z[i] > face) { face = z[i]; fi = i; }
     int ni = fi; for (int i = fi; i < NB; i++) if (z[i] > -1e29 && z[i] < neck) { neck = z[i]; ni = i; } else if (z[i] > neck + 0.02 * C->H) break;
@@ -206,38 +206,38 @@ static double bck_head(const Bck *C) {      /* pessoa: do queixo ao topo; o quei
 }
 static void bck_proportions(Bck *C) {
     const BckScene *S = &C->S; const BckRig *R = &C->R; const double H = C->H; double seg[5][2] = { { 0 } }; const int nf0 = C->nf;
-    if (R->sp == BS_HUMAN && C->nbody) { const double h = bck_head(C); if (h > 0) bck_prop(C, "head", h, H, bck_J(C, BR_HEAD, 0), ""); }
+    if (R->sp == BS_HUMAN && C->nbody) { const double h = bck_head(C); if (h > 0) bck_prop(C, "head", h, H, bck_J(C, BCR_HEAD, 0), ""); }
     if (S->njoint < 8) return;
-    static const int ch[5][2] = { { BR_UARM, BR_FARM }, { BR_FARM, BR_HAND }, { BR_THIGH, BR_SHIN }, { BR_SHIN, BR_FOOT }, { BR_FOOT, BR_TOE } }; static const char *const key[5] = { "upper_arm", "forearm", "thigh", "shin", "hock" };
+    static const int ch[5][2] = { { BCR_UARM, BCR_FARM }, { BCR_FARM, BCR_HAND }, { BCR_THIGH, BCR_SHIN }, { BCR_SHIN, BCR_FOOT }, { BCR_FOOT, BCR_TOE } }; static const char *const key[5] = { "upper_arm", "forearm", "thigh", "shin", "hock" };
     for (int k = 0; k < 5; k++) for (int s = 0; s < 2; s++) { const double *a = bck_P(C, ch[k][0], s), *b = bck_P(C, ch[k][1], s); if (a && b) seg[k][s] = bck_dist(a, b); }
     double unit = H;
     if (R->quad) {                      /* cernelha: o topo do tronco em cima do cotovelo; comprimento: do peito a nadega; so vertices do tronco e das raizes das pernas */
-        const double *el = bck_P(C, BR_FARM, 0); if (!el) return; double w = -1e30, z0 = 1e30, z1 = -1e30, low = 1e30, hz0 = 1e30, hz1 = -1e30, hy0 = 1e30, hy1 = -1e30;
+        const double *el = bck_P(C, BCR_FARM, 0); if (!el) return; double w = -1e30, z0 = 1e30, z1 = -1e30, low = 1e30, hz0 = 1e30, hz1 = -1e30, hy0 = 1e30, hy1 = -1e30;
         for (int i = 0; i < S->nm; i++) if (C->body[i]) for (int v = 0; v < S->m[i].nv; v++) { const float *p = S->m[i].p + v * 3; const int b = bck_vbone(C, &S->m[i], v), r = b < 0 ? 0 : S->nd[b].role;
-            if (r == BR_HEAD || r == BR_FACE) { if (p[2] < hz0) hz0 = p[2]; if (p[2] > hz1) hz1 = p[2]; if (p[1] < hy0) hy0 = p[1]; if (p[1] > hy1) hy1 = p[1]; }
-            if (r != BR_SPINE && r != BR_HIPS && r != BR_CLAV && r != BR_UARM && r != BR_THIGH) continue;
+            if (r == BCR_HEAD || r == BCR_FACE) { if (p[2] < hz0) hz0 = p[2]; if (p[2] > hz1) hz1 = p[2]; if (p[1] < hy0) hy0 = p[1]; if (p[1] > hy1) hy1 = p[1]; }
+            if (r != BCR_SPINE && r != BCR_HIPS && r != BCR_CLAV && r != BCR_UARM && r != BCR_THIGH) continue;
             if (p[2] < z0) z0 = p[2];
             if (p[2] > z1) z1 = p[2];
-            if (fabs(p[2] - el[2]) < 0.05 * H) { if (p[1] > w) w = p[1]; if (r == BR_SPINE && p[1] < low) low = p[1]; } }
+            if (fabs(p[2] - el[2]) < 0.05 * H) { if (p[1] > w) w = p[1]; if (r == BCR_SPINE && p[1] < low) low = p[1]; } }
         if (w < -1e29) return;
         C->W = unit = w - C->floor;
         static const double lim[BS_N][2] = { { 0 }, { .14, .95 }, { .19, .34 }, { .70, 1.90 }, { 0 } };
         if (unit < lim[R->sp][0] || unit > lim[R->sp][1]) bck_add(C, BF_WARN, "scale.withers", NULL, "scale the whole character, then apply the scale", "the height at the withers is %.2f m; expected %.2f to %.2f m for a %s", unit, lim[R->sp][0], lim[R->sp][1], bck_species[R->sp]);
-        bck_prop(C, "body", z1 - z0, unit, bck_J(C, BR_HIPS, 0), ""); if (low < 1e29) bck_prop(C, "chest", w - low, unit, bck_J(C, BR_SPINE, 0), "");
-        if (hz1 > hz0) bck_prop(C, "head", hypot(hz1 - hz0, 0.5 * (hy1 - hy0)), unit, bck_J(C, BR_HEAD, 0), "");
+        bck_prop(C, "body", z1 - z0, unit, bck_J(C, BCR_HIPS, 0), ""); if (low < 1e29) bck_prop(C, "chest", w - low, unit, bck_J(C, BCR_SPINE, 0), "");
+        if (hz1 > hz0) bck_prop(C, "head", hypot(hz1 - hz0, 0.5 * (hy1 - hy0)), unit, bck_J(C, BCR_HEAD, 0), "");
     }
     if (R->sp == BS_BIRD) for (int s = 0; s < 2; s++) { const double L = seg[2][s] + seg[3][s] + seg[4][s]; const char *sd = s ? "right " : "left ";
-        if (seg[2][s] > 0 && seg[3][s] > 0 && seg[4][s] > 0) { bck_prop(C, "leg_thigh", seg[2][s], L, bck_J(C, BR_THIGH, s), sd); bck_prop(C, "leg_shin", seg[3][s], L, bck_J(C, BR_SHIN, s), sd); bck_prop(C, "leg_hock", seg[4][s], L, bck_J(C, BR_FOOT, s), sd); }
-        if (seg[0][s] > 0 && seg[1][s] > 0) bck_prop(C, "wing_fore", seg[1][s], seg[0][s], bck_J(C, BR_FARM, s), sd); }
+        if (seg[2][s] > 0 && seg[3][s] > 0 && seg[4][s] > 0) { bck_prop(C, "leg_thigh", seg[2][s], L, bck_J(C, BCR_THIGH, s), sd); bck_prop(C, "leg_shin", seg[3][s], L, bck_J(C, BCR_SHIN, s), sd); bck_prop(C, "leg_hock", seg[4][s], L, bck_J(C, BCR_FOOT, s), sd); }
+        if (seg[0][s] > 0 && seg[1][s] > 0) bck_prop(C, "wing_fore", seg[1][s], seg[0][s], bck_J(C, BCR_FARM, s), sd); }
     else for (int k = 0; k < 5; k++) { const double a = seg[k][0], b = seg[k][1]; const int one = a > 0 && b > 0 && fabs(a - b) < 0.03 * a;      /* lados iguais: uma linha so */
         for (int s = 0; s < (one ? 1 : 2); s++) if (seg[k][s] > 0) bck_prop(C, key[k], seg[k][s], unit, bck_J(C, ch[k][0], s), one ? "" : s ? "right " : "left "); }
     if (R->sp == BS_HUMAN) {
-        for (int s = 0; s < 2; s++) { const double *h = bck_P(C, BR_HAND, s), *f = bck_P(C, BR_FOOT, s); const char *sd = s ? "right " : "left ";
-            if (h) { const double x = bck_reach(C, s ? -1 : 1, BR_HAND, BR_FINGER, h); if (x > 0) bck_prop(C, "hand", x, H, bck_J(C, BR_HAND, s), sd); }
-            if (f) { double z0 = 1e30, z1 = -1e30; for (int i = 0; i < S->nm; i++) if (C->solid[i]) for (int v = 0; v < S->m[i].nv; v++) { const float *p = S->m[i].p + v * 3; if (p[1] > C->floor + 0.04 * H) continue; const int b = bck_vbone(C, &S->m[i], v); if (b < 0 || S->nd[b].side != (s ? -1 : 1) || (S->nd[b].role != BR_FOOT && S->nd[b].role != BR_TOE)) continue; if (p[2] < z0) z0 = p[2]; if (p[2] > z1) z1 = p[2]; } if (z1 > z0) bck_prop(C, "foot", z1 - z0, H, bck_J(C, BR_FOOT, s), sd); } }
-        const double *t = bck_P(C, BR_THIGH, 0), *f = bck_P(C, BR_FOOT, 0), *l = bck_P(C, BR_UARM, 0), *r = bck_P(C, BR_UARM, 1);
-        if (t && f && t[1] - f[1] > 0.95 * (seg[2][0] + seg[3][0])) { bck_prop(C, "hip_height", t[1] - C->floor, H, bck_J(C, BR_THIGH, 0), ""); if (l) bck_prop(C, "shoulder_height", l[1] - C->floor, H, bck_J(C, BR_UARM, 0), ""); }     /* so de pe */
-        if (l && r) bck_prop(C, "shoulders", bck_dist(l, r), H, bck_J(C, BR_UARM, 0), "");
+        for (int s = 0; s < 2; s++) { const double *h = bck_P(C, BCR_HAND, s), *f = bck_P(C, BCR_FOOT, s); const char *sd = s ? "right " : "left ";
+            if (h) { const double x = bck_reach(C, s ? -1 : 1, BCR_HAND, BCR_FINGER, h); if (x > 0) bck_prop(C, "hand", x, H, bck_J(C, BCR_HAND, s), sd); }
+            if (f) { double z0 = 1e30, z1 = -1e30; for (int i = 0; i < S->nm; i++) if (C->solid[i]) for (int v = 0; v < S->m[i].nv; v++) { const float *p = S->m[i].p + v * 3; if (p[1] > C->floor + 0.04 * H) continue; const int b = bck_vbone(C, &S->m[i], v); if (b < 0 || S->nd[b].side != (s ? -1 : 1) || (S->nd[b].role != BCR_FOOT && S->nd[b].role != BCR_TOE)) continue; if (p[2] < z0) z0 = p[2]; if (p[2] > z1) z1 = p[2]; } if (z1 > z0) bck_prop(C, "foot", z1 - z0, H, bck_J(C, BCR_FOOT, s), sd); } }
+        const double *t = bck_P(C, BCR_THIGH, 0), *f = bck_P(C, BCR_FOOT, 0), *l = bck_P(C, BCR_UARM, 0), *r = bck_P(C, BCR_UARM, 1);
+        if (t && f && t[1] - f[1] > 0.95 * (seg[2][0] + seg[3][0])) { bck_prop(C, "hip_height", t[1] - C->floor, H, bck_J(C, BCR_THIGH, 0), ""); if (l) bck_prop(C, "shoulder_height", l[1] - C->floor, H, bck_J(C, BCR_UARM, 0), ""); }     /* so de pe */
+        if (l && r) bck_prop(C, "shoulders", bck_dist(l, r), H, bck_J(C, BCR_UARM, 0), "");
     }
     if (C->nf - nf0 >= 3 && !C->stylized) bck_add(C, BF_NOTE, "prop.style", NULL, "run again with --stylized to turn the proportion lines into notes", "%d proportions are outside the range of a real %s: if it is a cartoon or a creature on purpose, that is expected", C->nf - nf0, bck_species[R->sp]);
 }
@@ -254,11 +254,11 @@ static void bck_skin(Bck *C) {
         long far = 0, side = 0; double worst = 0, pf[3] = { 0 }, ps[3] = { 0 }; int bf = -1, bn = -1, bs = -1, bones = 0; int *cnt = xalloc((size_t)S->nn, sizeof(int)); memset(cnt, 0, (size_t)S->nn * sizeof(int));
         for (int v = 0; v < m->nv; v++) {
             const int b = bck_dom(m, v); if (b < 0) continue; if (!cnt[b]++) bones++;
-            const int r = S->nd[b].role; if (m->kind == BK_HAIR || r <= BR_SKIP) continue;
+            const int r = S->nd[b].role; if (m->kind == BK_HAIR || r <= BCR_SKIP) continue;
             const double p[3] = { m->p[v * 3], m->p[v * 3 + 1], m->p[v * 3 + 2] }, d = bck_segdist(p, S->nd[b].pos, S->nd[b].tail);
             if (d < 0.04 * C->H) continue;
-            if (r >= BR_CLAV && r <= BR_FINGER && S->nd[b].side) { const int o = bck_J(C, r == BR_FINGER ? BR_HAND : r, S->nd[b].side > 0); if (o >= 0 && bck_segdist(p, S->nd[o].pos, S->nd[o].tail) < 0.5 * d) { if (!side++) { memcpy(ps, p, 24); bs = b; } continue; } }
-            double dn; const int n = bck_nearbone(C, p, &dn); if (n >= 0 && d > dn + (r == BR_HEAD || r == BR_FACE || r == BR_HIPS || r == BR_ROOT || (C->R.sp != BS_HUMAN && (r == BR_SPINE || r == BR_CLAV)) ? 0.25 : 0.12) * C->H) { far++; if (d - dn > worst) { worst = d - dn; memcpy(pf, p, 24); bf = b; bn = n; } }
+            if (r >= BCR_CLAV && r <= BCR_FINGER && S->nd[b].side) { const int o = bck_J(C, r == BCR_FINGER ? BCR_HAND : r, S->nd[b].side > 0); if (o >= 0 && bck_segdist(p, S->nd[o].pos, S->nd[o].tail) < 0.5 * d) { if (!side++) { memcpy(ps, p, 24); bs = b; } continue; } }
+            double dn; const int n = bck_nearbone(C, p, &dn); if (n >= 0 && d > dn + (r == BCR_HEAD || r == BCR_FACE || r == BCR_HIPS || r == BCR_ROOT || (C->R.sp != BS_HUMAN && (r == BCR_SPINE || r == BCR_CLAV)) ? 0.25 : 0.12) * C->H) { far++; if (d - dn > worst) { worst = d - dn; memcpy(pf, p, 24); bf = b; bn = n; } }
         }
         if (bones == 1 && (m->kind == BK_CLOTH || m->kind == BK_ITEM)) far = side = 0;       /* peca rigida presa de proposito a um osso (arma, mochila) */
         if (side > m->nv / 500 + 2) bck_add(C, BF_ERROR, "skin.side", ps, "delete the wrong vertex group on that side, or bind again with the legs and arms apart", "\"%s\": %ld vertices follow the opposite side: the %s bone moves the other side of the body", m->name, side, bck_bone_txt(C, bs, nm, sizeof nm));
@@ -272,7 +272,7 @@ static void bck_skin(Bck *C) {
         free(rep);
         if (tear > 2) bck_add(C, tear > m->nv / 50 ? BF_ERROR : BF_WARN, "skin.tear", pt, "merge the vertices by distance before binding, or smooth the weights across the seam", "\"%s\": %ld vertices share a place but have different weights: the surface opens there when it moves", m->name, tear);
     }
-    char un[300] = ""; int n = 0; for (int r = BR_UARM; r <= BR_FOOT; r++) for (int s = 0; s < 2; s++) { const int b = bck_J(C, r, s); if (b < 0) continue; double w = S->nd[b].wsum; for (int i = 0; i < S->nn; i++) if (S->nd[i].joint && i != b && (S->nd[i].role == r || S->nd[i].role <= BR_SKIP || (r == BR_HAND && S->nd[i].role == BR_FINGER)) && bck_under(C, i, b)) w += S->nd[i].wsum;
+    char un[300] = ""; int n = 0; for (int r = BCR_UARM; r <= BCR_FOOT; r++) for (int s = 0; s < 2; s++) { const int b = bck_J(C, r, s); if (b < 0) continue; double w = S->nd[b].wsum; for (int i = 0; i < S->nn; i++) if (S->nd[i].joint && i != b && (S->nd[i].role == r || S->nd[i].role <= BCR_SKIP || (r == BCR_HAND && S->nd[i].role == BCR_FINGER)) && bck_under(C, i, b)) w += S->nd[i].wsum;
         for (int i = 0; i < S->nm; i++) if (!S->m[i].skinned) for (int q = S->m[i].node; q >= 0; q = S->nd[q].parent) if (q == b) w += 1;
         if (w < 1e-3) { n++; snprintf(un + strlen(un), sizeof un - strlen(un), "%s%s%s", un[0] ? ", " : "", s ? "right " : "left ", bck_role_name(C->R.sp, r)); } }
     if (n) bck_add(C, BF_ERROR, "skin.unused", NULL, "model the missing part, or bind the mesh to these bones", "no vertex follows these bones: %s (the part is missing or was never bound)", un);

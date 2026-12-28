@@ -58,9 +58,9 @@ static int bck_is(char w[12][32], int n, const char *list) { /* alguma palavra e
     return 0;
 }
 /* extras.role dos corpos do katana (docs/body/rig.md): dispensa adivinhar pelo nome */
-enum { BR_NONE = 0, BR_SKIP, BR_HIPS, BR_SPINE, BR_NECK, BR_HEAD, BR_CLAV, BR_UARM, BR_FARM, BR_HAND, BR_THIGH, BR_SHIN, BR_FOOT, BR_TOE, BR_FINGER, BR_TAIL, BR_FACE, BR_ROOT, BR_N };
+enum { BCR_NONE = 0, BCR_SKIP, BCR_HIPS, BCR_SPINE, BCR_NECK, BCR_HEAD, BCR_CLAV, BCR_UARM, BCR_FARM, BCR_HAND, BCR_THIGH, BCR_SHIN, BCR_FOOT, BCR_TOE, BCR_FINGER, BCR_TAIL, BCR_FACE, BCR_ROOT, BCR_N };
 static int bck_given(const char *s) {
-    static const struct { const char *s; int r; } t[] = { { "root", BR_ROOT }, { "pelvis", BR_HIPS }, { "spine", BR_SPINE }, { "chest", BR_SPINE }, { "neck", BR_NECK }, { "head", BR_HEAD }, { "jaw", BR_FACE }, { "eye", BR_FACE }, { "ear", BR_FACE }, { "tail", BR_TAIL }, { "girdle", BR_CLAV }, { "fore_1", BR_UARM }, { "fore_2", BR_FARM }, { "fore_3", BR_HAND }, { "fore_4", BR_FINGER }, { "fore_5", BR_FINGER }, { "finger", BR_FINGER }, { "hind_1", BR_THIGH }, { "hind_2", BR_SHIN }, { "hind_3", BR_FOOT }, { "hind_4", BR_TOE }, { "hind_5", BR_TOE } };
+    static const struct { const char *s; int r; } t[] = { { "root", BCR_ROOT }, { "pelvis", BCR_HIPS }, { "spine", BCR_SPINE }, { "chest", BCR_SPINE }, { "neck", BCR_NECK }, { "head", BCR_HEAD }, { "jaw", BCR_FACE }, { "eye", BCR_FACE }, { "ear", BCR_FACE }, { "tail", BCR_TAIL }, { "girdle", BCR_CLAV }, { "fore_1", BCR_UARM }, { "fore_2", BCR_FARM }, { "fore_3", BCR_HAND }, { "fore_4", BCR_FINGER }, { "fore_5", BCR_FINGER }, { "finger", BCR_FINGER }, { "hind_1", BCR_THIGH }, { "hind_2", BCR_SHIN }, { "hind_3", BCR_FOOT }, { "hind_4", BCR_TOE }, { "hind_5", BCR_TOE } };
     for (size_t i = 0; i < sizeof t / sizeof *t; i++) if (!strcmp(s, t[i].s)) return t[i].r;
     return 0;
 }
