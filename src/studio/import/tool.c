@@ -18,7 +18,7 @@ static const char CT_STANIM_PROPS[] =
     "\"op\": {\"type\": \"string\", \"enum\": [\"add\", \"show\"]}, \"file\": {\"type\": \"string\", \"description\": \"The model\"}, "
     "\"out\": {\"type\": \"string\", \"description\": \"Folder for add; .png for show\"}, \"animation\": {\"type\": \"string\", \"description\": \"For show: its name\"}, \"height\": {\"type\": \"number\", \"description\": \"Metres\"}";
 static const char CT_STSCENE_DESC[] =
-    "Place a model in the scene of a Godot project: copies it with collision (and controls for a person or vehicle) and adds it at a position. Levels of a Studio game are written in its description, with Studio. Terrain, vegetation, weather and other engines are not available yet.";
+    "Place a model in the scene of a Godot project: copies it with collision (and controls for a person or vehicle) and adds it at a position. Levels of a Studio game are written in its description, with Studio. Terrain, cities and buildings are made by StudioWorld; weather and other engines are not available yet.";
 static const char CT_STSCENE_PROPS[] =
     "\"project\": {\"type\": \"string\", \"description\": \"Folder of the Godot project\"}, \"scene\": {\"type\": \"string\", \"description\": \"Scene inside it, like main.tscn\"}, "
     "\"file\": {\"type\": \"string\", \"description\": \"The model\"}, \"kind\": {\"type\": \"string\", \"enum\": [\"person\", \"vehicle\", \"model\"], \"description\": \"Default model\"}, "

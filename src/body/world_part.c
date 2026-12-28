@@ -10,6 +10,7 @@ enum { WF_SOLID = 1,      /* colide */
        WF_FLOOR = 32,     /* piso de comodo: o relevo nao pode passar dele */
        WF_STEP = 64,      /* degrau */
        WF_LEAF = 128,     /* folha de porta: vira no proprio, com a origem na dobradica */
+       WF_HIDE = 512,     /* vai ser trocada por um modelo do usuario: nao vira malha; o que e solido segue na colisao */
        WF_FOOT = 256 };   /* os quatro cantos da base precisam alcancar o chao */
 enum { WQ_PX = 1, WQ_NX = 2, WQ_PY = 4, WQ_NY = 8, WQ_PZ = 16, WQ_NZ = 32, WQ_ALL = 63 };      /* faces da caixa */
 typedef struct {
@@ -20,10 +21,10 @@ typedef struct {
 } WoPart;
 typedef struct { double x, y, z, yaw, c, s; } WoF;                    /* referencial corrente: giro em Y e translacao */
 typedef struct { WoF f; double w, h, t; int kind, ent; } WoDoor;      /* centro do vao no piso; +Z local atravessa a parede */
-typedef struct { double x0, x1, z0, z1, y; int type, ent; } WoTarget;   /* comodo (caixa alinhada ao mundo) que precisa ser alcancavel */
+typedef struct { double x0, x1, z0, z1, y, lx0, lx1, lz0, lz1; WoF f; int type, ent; } WoTarget;   /* comodo que precisa ser alcancavel: caixa no mundo, e a exata (l*) no referencial da casa, que pode estar girada */
 typedef struct { double x0, x1, z0, z1; WoV start; int t0, t1; const char *what; } WoNav;
 typedef struct { WoF f; double hx, hz; } WoBand;                       /* faixa livre: nada solido ate 2,10 m */
-typedef struct { float p[3], n[3], c[3]; } WoVtx;
+typedef struct { float p[3], n[3], c[3], w[5]; } WoVtx;                /* w (so no relevo): quanto ha de relva, terra, pedra e areia, e a variacao de brilho */
 typedef struct { const char *name; int mat, color, solid; WoVtx *v; int nv; uint32_t *ix; int ni; } WoMesh;      /* malha livre: relevo, rio, estrada, lavoura */
 typedef struct { int nx, nz; double cell, ox, oz; double *h; } WoTer;
 typedef struct { double x, z, w, level, bed, s; } WoRiv;                 /* ponto do rio: largura, nivel da agua, fundo, distancia desde a nascente */
@@ -33,6 +34,18 @@ typedef struct {
     WoF f; int ent, nent; long tris; uint64_t seed; WoV spawn; int buildings, enterable, plants, storeys; const char *bad;      /* bad: o sorteio nao deu cena; tentar outro */
 } WoScene;
 static WoScene g_sc;
+/* lugares: cada arvore, carro, poste, movel ou construcao da cena, com o tamanho reservado. O modulo do estudio (studio/world/dress.c)
+ * poe neles os modelos realistas do usuario; g_wo_have diz quais tipos ele tem, e a forma gerada desses fica so na colisao. */
+enum { WG_TREE, WG_PINE, WG_PALM, WG_SHRUB, WG_ROCK, WG_LAMP, WG_BENCH, WG_BUS, WG_CAR, WG_BIN, WG_HYDRANT, WG_SIGN, WG_HOUSE, WG_SHOP, WG_APT, WG_BARN, WG_ITEM, WG_N = WG_ITEM + 15 };      /* WG_ITEM + k: movel k */
+typedef struct { int kind, hidden; double x, y, z, yaw, w, h, d; uint32_t seed; } WoSpot;      /* x y z: meio da base; w h d no referencial do lugar, frente em +Z */
+static uint64_t g_wo_have; static WoSpot *g_wo_spot; static int g_wo_nspot, g_wo_cspot; static float *g_wo_mix; static int g_wo_nmix;      /* g_wo_mix: WoVtx.w do relevo, 5 por vertice */
+static int wo_has(int kind) { return (int)(g_wo_have >> kind & 1); }
+/* as pecas desde p0 sao um objeto do tipo kind, centrado no referencial corrente; solid: quantas das primeiras seguem na colisao (-1 = todas) */
+static void wo_spot(int kind, int p0, double w, double h, double d, int solid) {
+    if (g_wo_nspot == g_wo_cspot) { const int c = g_wo_cspot ? g_wo_cspot * 2 : 256; WoSpot *q = realloc(g_wo_spot, (size_t)c * sizeof *q); if (!q) wo_fail("size: out of memory"); g_wo_spot = q; g_wo_cspot = c; }
+    WoSpot *s = &g_wo_spot[g_wo_nspot++]; *s = (WoSpot){kind, wo_has(kind), g_sc.f.x, g_sc.f.y, g_sc.f.z, g_sc.f.yaw, w, h, d, (uint32_t)wo_mix(g_sc.seed + (uint64_t)g_wo_nspot * 7919)};
+    if (s->hidden) for (int i = p0; i < g_sc.np; i++) { g_sc.p[i].flags |= WF_HIDE; if (solid >= 0 && i >= p0 + solid) g_sc.p[i].flags &= ~(WF_SOLID | WF_FOOT); }
+}
 
 static const WoF g_wo_id = {0, 0, 0, 0, 1, 0};
 static WoF wo_frame(WoF f, double x, double y, double z, double yaw) {      /* f composto com um deslocamento e um giro locais */
@@ -90,7 +103,7 @@ static WoPart *wo_beam(int shape, WoV a, WoV b, double hw, double hh, int mat, i
     else { p = wo_part(shape, m.x, m.y, m.z, hw, hh, l, mat, flags); wo_axes(p, side, up, u); }
     return p;
 }
-static void wo_scene_begin(uint64_t seed) { memset(&g_sc, 0, sizeof g_sc); g_sc.f = g_wo_id; g_sc.seed = seed; }
+static void wo_scene_begin(uint64_t seed) { memset(&g_sc, 0, sizeof g_sc); g_wo_nspot = 0; g_sc.f = g_wo_id; g_sc.seed = seed; }
 
 static WoMesh *wo_mesh(const char *name, int mat, int color, int solid) {
     WoMesh *m = WO_PUSH(g_sc.m, g_sc.nm); memset(m, 0, sizeof *m); m->name = name; m->mat = mat; m->color = color; m->solid = solid; return m;
@@ -104,7 +117,7 @@ static int wo_vtx(WoMesh *m, WoV p, WoV n, const double *col) {
 static void wo_tri(WoMesh *m, int a, int b, int c) { *WO_PUSH(m->ix, m->ni) = (uint32_t)a; *WO_PUSH(m->ix, m->ni) = (uint32_t)b; *WO_PUSH(m->ix, m->ni) = (uint32_t)c; }
 static long wo_count_tris(void) {
     long n = 0;
-    for (int i = 0; i < g_sc.np; i++) n += wo_part_tris(&g_sc.p[i]);
+    for (int i = 0; i < g_sc.np; i++) n += g_sc.p[i].flags & WF_HIDE ? 0 : wo_part_tris(&g_sc.p[i]);
     for (int i = 0; i < g_sc.nm; i++) n += g_sc.m[i].ni / 3;
     return n;
 }

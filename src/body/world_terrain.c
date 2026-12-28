@@ -209,7 +209,11 @@ static void wo_terrain_mesh(uint64_t seed, const double *tint) {
         for (int k = 0; k < 3; k++) c[k] = wo_lerp(wo_lerp(wo_lerp(grass[k], grass2[k], wo_smooth(-0.3, 0.4, ns)), soil[k], dirt), rock[k], stone);
         if (g_sc.nr) { const double d = wo_river_near(x, z, NULL); for (int k = 0; k < 3; k++) c[k] = d < 0 ? mud[k] : wo_lerp(sand[k], c[k], wo_smooth(0.2 * t->cell, 1.2 * t->cell, d)); }
         if (tint) { const double *q = tint + ((size_t)j * t->nx + i) * 4; for (int k = 0; k < 3; k++) c[k] = wo_lerp(c[k], q[k], q[3]); }
-        wo_vtx(m, wo_v(x, y, z), wo_norm(wo_v(-gx, 1, -gz)), c);
+        const int vi = wo_vtx(m, wo_v(x, y, z), wo_norm(wo_v(-gx, 1, -gz)), c); double w[4] = {(1 - dirt) * (1 - stone), dirt * (1 - stone), stone, 0};
+        if (g_sc.nr) { const double d = wo_river_near(x, z, NULL), k = d < 0 ? 0 : wo_smooth(0.2 * t->cell, 1.2 * t->cell, d); for (int q = 0; q < 4; q++) w[q] *= k; w[d < 0 ? 1 : 3] += 1 - k; }
+        if (tint) { const double *q = tint + ((size_t)j * t->nx + i) * 4; for (int k = 0; k < 4; k++) w[k] *= 1 - q[3]; w[1] += q[3]; }
+        for (int k = 0; k < 4; k++) m->v[vi].w[k] = (float)w[k];
+        m->v[vi].w[4] = (float)ns;
     }
     for (int j = 0; j + 1 < t->nz; j++) for (int i = 0; i + 1 < t->nx; i++) { const int a = j * t->nx + i, b = a + 1, c = a + t->nx, d = c + 1; wo_tri(m, a, d, b); wo_tri(m, a, c, d); }
 }

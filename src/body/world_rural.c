@@ -98,7 +98,10 @@ static void wo_fence(double x0, double z0, double x1, double z1, int follow, int
     }
 }
 static void wo_barn(WoRng *r) {      /* celeiro 9 x 13 m; portao de 3,2 x 3,3 m na frente */
-    const double w = 9, d = 13, H = 4.15, t = 0.15; const int e = wo_entity(); g_sc.buildings++; g_sc.enterable++; g_sc.storeys++;
+    const double w = 9, d = 13, H = 4.15, t = 0.15; const int e = wo_entity(), p0 = g_sc.np; g_sc.buildings++;
+    if (wo_has(WG_BARN)) { wo_b(-w / 2, w / 2, -0.3, 6.5, -d / 2, d / 2, WM_BARN, WO_S | WF_FOUND); wo_spot(WG_BARN, p0, w, 6.5, d, 1); return; }
+    wo_spot(WG_BARN, p0, w, 6.5, d, -1);
+    g_sc.enterable++; g_sc.storeys++;
     wo_b(-w / 2, w / 2, -0.3, 0, -d / 2, d / 2, WM_CONCRETE, WO_S | WF_FLOOR | WF_FOUND)->faces &= ~WQ_NY; WoOp op[3] = {{0, 3.2, 0, 3.3, WO_VOID}}, sd[3];
     wo_wall(0, d / 2 - t / 2, -w / 2, w / 2, t, H, 1, WM_BARN, op, 1); wo_wall(0, -d / 2 + t / 2, -w / 2, w / 2, t, H, -1, WM_BARN, NULL, 0);
     for (int k = -1; k <= 1; k += 2) { for (int i = 0; i < 3; i++) sd[i] = (WoOp){-4 + 4 * i, 1.0, 1.8, 2.8, WO_WIN}; wo_wall(1, k * (w / 2 - t / 2), -d / 2 + t, d / 2 - t, t, H, k, WM_BARN, sd, 3); }
@@ -162,7 +165,7 @@ static int wo_clear(double cx, double cz, double yaw, double hx, double hz, doub
 }
 /* paisagem com o que o pedido quiser: farm 1 poe estrada, sede e lavouras */
 static void wo_rural(double X, double Z, double relief, int river, int farm, uint64_t seed) {
-    WoRng r = wo_rng(seed, 41); const double cell = wo_clamp(sqrt(X * Z * 2 / wo_max(1500, (double)g_cfg.tris * (farm ? 0.24 : 0.5))), 0.8, 12);
+    WoRng r = wo_rng(seed, 41); const double cell = wo_clamp(sqrt(X * Z * 2 / wo_max(1500, (double)g_cfg.tris * (farm ? 0.24 : 0.5))), g_cfg.tris >= 1000000 ? 0.4 : 0.8, 12);
     wo_landscape(X, Z, cell, relief, river, farm, seed); wo_occ_begin(X, Z); g_nrd = 0; g_rd = NULL; g_yard_hx = 0; const WoTer *t = &g_sc.ter; double *tint = wo_alloc((size_t)t->nx * t->nz * 4 * sizeof *tint);
     if (farm) {
         const double hx = 15.5, hz = 13.5; wo_road_path(X, Z, wo_chance(&r, 0.5) ? 1 : -1); wo_road_grade(1); wo_road_carve(WO_RW, 6, NULL, 0); const WoRd *mrd = g_rd; const int mn = g_nrd;

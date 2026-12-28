@@ -1,11 +1,21 @@
-# Studio: urban and rural surroundings (`src/body/world_*.c`)
+# Studio: urban and rural surroundings (`src/body/world_*.c`, `src/studio/world/`)
 
-Part of the bodies module of the game studio. It has no command and no tool of its own: a thing of the game asks for a part by `kind`, as in
-`docs/studio/architecture.md` (section 4), and gets one GLB. Geometry comes only from the code and the seed: nothing is downloaded and no model file is used.
+The module `studio_world` and its tool `StudioWorld`. It makes one GLB of a place: terrain, streets, buildings with rooms, exact collision, all checked to human scale.
+
+**The code lays the place out; the look comes from your files.** Terrain, streets and walls get photo textures or materials made by the module `studio_materials`. Trees, cars, lamps,
+furniture and whole buildings come from realistic `.glb` or `.gltf` files given in `models`. A kind with no file is a **plain test shape**, good for collision and for testing, not for a
+finished game; the answer names every kind that is still plain.
 
 ```json
-{"kind":"city","size":[130,0,70],"storeys":4}
+{"kind":"city","size":[130,0,70],"storeys":4,
+ "models":{"tree":["art/oak.glb","art/elm.glb"],"car":"art/van.glb","streetlamp":{"file":"art/lamp.glb","front":"x"}},
+ "textures":{"asphalt":"art/asphalt","wall":{"file":"art/plaster","tile_m":3}}}
 ```
+
+- **`models`**: kind of object, then a file, a list (they alternate), or `{"file","front"}` when the front of the model is not +Z. The whole mesh is kept, stored once and repeated by
+  reference. A model is scaled to the space that the layout checked, keeping its proportions; a skeleton is written in its rest pose.
+- **`textures`**: surface, then a folder with `diff`, `nor` and `rough` pictures. `tile_m` is the size of one repetition in metres. Without it the material is made here, at `px` pixels (1024).
+- `"plain":true` writes the shapes with flat colours, for collision tests.
 
 ## Kinds
 
@@ -22,9 +32,8 @@ Part of the bodies module of the game studio. It has no command and no tool of i
 Keys of `spec` (all optional): `storeys`, `relief` (metres), `river`, `furnished`, `interiors` (true or false), `vegetation` (0 to 1). A bad value in one of
 these fails with the key and a value that works.
 
-**Triangle budget.** The generator starts from the richest version and takes detail away until it fits `max_tris` (20,000 if the request gives none): round
-shapes first, then how many buildings have rooms, then furniture. The answer says how many buildings can be entered. In the default city that is two;
-with 120,000 triangles, a 130 x 130 m city had 19 of 23.
+**Triangles.** There is no limit unless the request gives one (`max_tris`), and it counts only the shapes made here, never your models. With a limit, the generator takes detail away
+until it fits: round shapes first, then how many buildings have rooms, then furniture. The answer says how many buildings can be entered.
 
 ## Method
 
@@ -82,11 +91,13 @@ angle, in radians, that opens it) and a collision box of its own.
 ## Limits
 
 - Cities are flat; only `hillside`, `farm` and `landscape` have relief. One request makes one type of surroundings.
-- Colour by material and by vertex; no texture and no texture coordinates.
+- Texture coordinates follow the surface in metres, so a wall has no picture of its own (posters, stains) unless a building comes from `models`.
+- Terrain blends grass, soil, rock and sand by layers with a soft edge; there is no blending by height of the material.
 - Buildings are boxes with openings: no curved walls, balconies or pitched roofs outside houses. Doors swing; elevators are a shaft with a fixed door.
-- Vegetation is stylized and has no wind or season.
+- The preview (`StudioRender`) refuses a scene of over 30 million vertices, and a repeated model counts every time: 16 trees of 3.9 million triangles do not fit. The `.glb` itself stores the model once. Use a lighter copy from `StudioModel(lods=...)` to see it.
+- Plants made here are test shapes. Your models have no wind or season.
 - The walk test covers rooms, not every terrace or roof, and assumes open doors.
-- Not opened in any game engine, and no model has asked for these kinds yet. Nothing was measured about speed.
+- Not opened in any game engine, and no language model has asked for these kinds yet. Nothing was measured about speed.
 
 ## Test
 

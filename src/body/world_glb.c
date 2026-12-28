@@ -73,8 +73,11 @@ static void wo_write_glb(const char *path, const char *kind, double dy, double b
     WoOut o; memset(&o, 0, sizeof o); WoStr node = {0}, ex = {0}, j = {0}; WoPrim *pr = wo_alloc(WM_N * sizeof *pr), *one = wo_alloc(WM_N * sizeof *one); int used[WM_N] = {0}, id[WM_N], nid = 0, nn = 1;
     for (int k = 0; k < 3; k++) { box[k] = 1e9; box[3 + k] = -1e9; }
     for (int i = 0; i < g_sc.np; i++) g_sc.p[i].c[1] += dy;
+    for (int i = 0; i < g_wo_nspot; i++) g_wo_spot[i].y += dy;
+    free(g_wo_mix); g_wo_mix = NULL; g_wo_nmix = 0;
+    for (int i = 0; i < g_sc.nm; i++) if (g_sc.m[i].mat == WM_TERRAIN && (g_wo_mix = malloc((size_t)g_sc.m[i].nv * 20 + 1))) { g_wo_nmix = g_sc.m[i].nv; for (int k = 0; k < g_wo_nmix; k++) memcpy(g_wo_mix + k * 5, g_sc.m[i].v[k].w, 20); break; }
     for (int i = 0; i < g_sc.nm; i++) for (int k = 0; k < g_sc.m[i].nv; k++) g_sc.m[i].v[k].p[1] += (float)dy;
-    for (int i = 0; i < g_sc.np; i++) if (!(g_sc.p[i].flags & WF_LEAF)) wo_emit(&g_sc.p[i], pr); else used[g_sc.p[i].mat] = 1;
+    for (int i = 0; i < g_sc.np; i++) if (g_sc.p[i].flags & WF_HIDE) continue; else if (!(g_sc.p[i].flags & WF_LEAF)) wo_emit(&g_sc.p[i], pr); else used[g_sc.p[i].mat] = 1;
     for (int i = 0; i < WM_N; i++) used[i] |= pr[i].ni > 0;
     for (int i = 0; i < g_sc.nm; i++) used[g_sc.m[i].mat] |= g_sc.m[i].ni > 0;
     for (int i = 0; i < WM_N; i++) id[i] = used[i] ? nid++ : -1;
@@ -87,7 +90,7 @@ static void wo_write_glb(const char *path, const char *kind, double dy, double b
         wo_sf(&o.mesh, "%s{\"name\":\"%s\",\"primitives\":[", o.nmesh ? "," : "", m->name); wo_prim(&o, &q, id[m->mat], 1); wo_sf(&o.mesh, "]}"); GROWBOX(&q, k, 0, 0, 0); wo_sf(&node, ",{\"name\":\"%s\",\"mesh\":%d,\"extras\":{\"solid\":%s}}", m->name, o.nmesh++, m->solid ? "true" : "false"); nn++;
     }
     for (int i = 0, d = 0; i < g_sc.np; i++) {      /* folhas de porta */
-        const WoPart *p = &g_sc.p[i]; if (!(p->flags & WF_LEAF)) continue;
+        const WoPart *p = &g_sc.p[i]; if (!(p->flags & WF_LEAF) || (p->flags & WF_HIDE)) continue;
         const int ax = p->h[0] > p->h[2] ? 0 : 6; const double w = ax ? p->h[2] : p->h[0]; WoPart q = *p; const double hx = p->c[0] + p->r[ax] * w * p->k, hy = p->c[1] - p->h[1], hz = p->c[2] + p->r[ax + 2] * w * p->k; q.c[0] -= hx; q.c[1] -= hy; q.c[2] -= hz; for (int k = 0; k < WM_N; k++) one[k].nv = one[k].ni = 0;
         wo_emit(&q, one); wo_sf(&o.mesh, "%s{\"name\":\"door\",\"primitives\":[", o.nmesh ? "," : ""); wo_prim(&o, &one[p->mat], id[p->mat], 1); wo_sf(&o.mesh, "]}"); GROWBOX(&one[p->mat], 6, hx, hy, hz);
         wo_sf(&node, ",{\"name\":\"door_%d\",\"mesh\":%d,\"translation\":[%.6g,%.6g,%.6g],\"extras\":{\"hinge\":[0,1,0],\"open\":%.4f,\"collision\":{\"shape\":\"box\",\"size\":[%.4g,%.4g,%.4g],\"mass\":25}}}", d++, o.nmesh++, hx, hy, hz, 1.5708 * p->k, ax ? 2 * p->h[0] : 2 * w, 2 * p->h[1], ax ? 2 * w : 2 * p->h[2]); nn++;

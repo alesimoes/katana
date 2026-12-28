@@ -2,7 +2,7 @@
  * O tronco e a unica parte que colide; os galhos ligam cada massa de folhas ao tronco (nada solto no ar). */
 enum { WT_BROAD, WT_PINE, WT_PALM, WT_SHRUB, WT_ROCK, WT_STREET };
 /* planta com altura H no referencial corrente (origem no chao); lod: 0 longe, 1 perto. Devolve o raio ocupado */
-static double wo_plant(int type, double H, WoRng *r, int lod) {
+static double wo_plant1(int type, double H, WoRng *r, int lod) {
     const int leaf = wo_chance(r, 0.7) ? WM_LEAF : WM_LEAF2; wo_entity(); g_sc.plants++;
     if (type == WT_ROCK) {
         const double a = H * wo_r(r, 0.7, 1.2), b = H * wo_r(r, 0.7, 1.2);
@@ -47,6 +47,10 @@ static double wo_plant(int type, double H, WoRng *r, int lod) {
     }
     { WoPart *b = wo_cyl(0, 0, fork - 0.05, fork + crown * 0.62, tr * 0.7, 0.4, 5, WM_BARK, 0); b->faces = 0; WoPart *p = wo_part(WP_BLOB, 0, fork + crown * 0.68, 0, R * 0.66, crown * 0.32, R * 0.66, leaf, WF_SOFT); p->seg = lod > 0; p->k = 0.18; }
     return R;
+}
+
+static double wo_plant(int type, double H, WoRng *r, int lod) {
+    static const int kind[] = {WG_TREE, WG_PINE, WG_PALM, WG_SHRUB, WG_ROCK, WG_TREE}; const int p0 = g_sc.np; const double R = wo_plant1(type, H, r, lod); wo_spot(kind[type], p0, 2 * R, type == WT_ROCK ? H * 0.9 : H, 2 * R, -1); return R;
 }
 
 /* mascara do que ja esta ocupado, em celulas de 1 m */

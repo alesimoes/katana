@@ -38,12 +38,12 @@ static void wo_hut(const WoHill *h, int k, double a, double b, int storeys, WoRn
             const double bw = 1.32, bd = 1.62, ti = 0.1; const int bath = st ? 2 * hx - sw - 0.1 >= bw : 2 * hx > 2.75; const double bx0 = st ? hx - bw : -hx, bx1 = bx0 + bw;
             if (bath) {
                 B.x0 = bx0; B.x1 = bx1; const double wx = st ? bx0 - ti / 2 : bx1 + ti / 2, x0 = st ? bx0 - ti : bx0, x1 = st ? bx1 : bx1 + ti; one[0] = wo_op_door((bx0 + bx1) / 2, dw, WO_DOOR);
-                if (!f) { B.z0 = -hz; B.z1 = -hz + bd; wo_wall(0, B.z1 + ti / 2, x0, x1, ti, H, 0, 0, one, 1); wo_room_keep(&M, x0, x1, -hz, B.z1 + ti + 0.95); wo_room_keep(&B, bx0 + 0.2, bx1 - 0.2, B.z1 - 0.85, B.z1); wo_wall(1, wx, -hz, B.z1, ti, H, 0, 0, NULL, 0); }
-                else { B.z0 = hz - bd; B.z1 = hz; wo_wall(0, B.z0 - ti / 2, x0, x1, ti, H, 0, 0, one, 1); wo_room_keep(&M, x0, x1, B.z0 - ti - 0.95, hz); wo_room_keep(&B, bx0 + 0.2, bx1 - 0.2, B.z0, B.z0 + 0.85); wo_wall(1, wx, B.z0, hz, ti, H, 0, 0, NULL, 0); }
+                if (!f) { B.z0 = -hz; B.z1 = -hz + bd; wo_wall(0, B.z1 + ti / 2, x0, x1, ti, H, 0, 0, one, 1); wo_room_keep(&M, x0, x1, -hz, B.z1 + ti + 0.95); wo_room_wall(&M, x0, x1, -hz, B.z1 + ti); wo_room_keep(&B, bx0 + 0.2, bx1 - 0.2, B.z1 - 0.85, B.z1); wo_wall(1, wx, -hz, B.z1, ti, H, 0, 0, NULL, 0); }
+                else { B.z0 = hz - bd; B.z1 = hz; wo_wall(0, B.z0 - ti / 2, x0, x1, ti, H, 0, 0, one, 1); wo_room_keep(&M, x0, x1, B.z0 - ti - 0.95, hz); wo_room_wall(&M, x0, x1, B.z0 - ti, hz); wo_room_keep(&B, bx0 + 0.2, bx1 - 0.2, B.z0, B.z0 + 0.85); wo_wall(1, wx, B.z0, hz, ti, H, 0, 0, NULL, 0); }
                 wo_target(&B);
             }
             if (st) {
-                const double cy = -1.5707963267948966; wo_room_keep(&M, -hx, -hx + sw + 0.1, hz - sl2 - 1.0, hz); const WoF v = wo_enter(-hx + sw / 2, 0, hz - sl2, cy);      /* X local da escada = +Z da casa */
+                const double cy = -1.5707963267948966; wo_room_keep(&M, -hx, -hx + sw + 0.1, hz - sl2 - 1.0, hz); wo_room_wall(&M, -hx, -hx + sw, hz - sl2, hz); const WoF v = wo_enter(-hx + sw / 2, 0, hz - sl2, cy);      /* X local da escada = +Z da casa */
                 if (f < storeys - 1) wo_stair(0, 1, -sw / 2, sw / 2, sl2, H, WS(WS_HOMESTAIR_W));
                 else { wo_b(-0.05, -0.01, 0.95, WS(WS_GUARD_H), -sw / 2, -sw / 2 + 0.95, WM_METAL, WO_S); for (int i = 0; i < 8; i++) { const double z = -sw / 2 + 0.02 + 0.13 * i; wo_b(-0.04, -0.02, 0, 0.95, z - 0.01, z + 0.01, WM_METAL, WO_S); } }
                 if (f > 1) { wo_b(0, sl2 - 0.005, 0.95, WS(WS_GUARD_H), sw / 2 * -1 - 0.05, -sw / 2 - 0.01, WM_METAL, WO_S); for (int i = 0; i < 15; i++) { const double x = 0.05 + i * (sl2 - 0.1) / 14; wo_b(x - 0.01, x + 0.01, 0, 0.95, -sw / 2 - 0.04, -sw / 2 - 0.02, WM_METAL, WO_S); } }

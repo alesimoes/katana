@@ -1,5 +1,5 @@
 /* ---------- body/world_all.c: ambientes urbanos e rurais procedurais (tipos do estudio; docs/studio/world.md) ----------
- * Incluido por src/body/all.c e pelo teste isolado tools/worldtest/main.c; nao depende do resto do katana. Prefixos wo_/Wo/WO_.
+ * Incluido por src/modules/studio_world.c e pelo teste isolado tools/worldtest/main.c; nao depende do resto do katana. Prefixos wo_/Wo/WO_.
  * Metros, Y para cima, frente de cada objeto em +Z (glTF). O mesmo pedido com a mesma semente grava os mesmos bytes: por isso
  * as contas saem do -ffast-math e do FMA automatico do resto do binario. */
 #include "../studio/api.h"

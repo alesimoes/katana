@@ -10,7 +10,7 @@ typedef struct { double p, w, sill, head; int type; } WoOp;
 #define WO_TE 0.20      /* parede externa */
 #define WO_TI 0.12      /* parede interna */
 #define WO_SLAB 0.15
-typedef struct { double x0, x1, z0, z1; int type; double keep[8][4]; int nkeep; double win[4][4]; int nwin; } WoRoom;      /* win: lado, inicio, fim, peitoril */
+typedef struct { double x0, x1, z0, z1; int type; double keep[8][4]; int nkeep; double win[4][4]; int nwin; double wall[2][4]; int nwall; } WoRoom;      /* win: lado, inicio, fim, peitoril */
 typedef struct { double len; int ground, upper; } WoSlot;
 typedef struct {
     double W, D, H, cx0, cx1, lz[2][5]; WoSlot s[2][4]; int n[2], storeys, roof, facade, sides, shared, shop, backdoor; double stairw, base;
@@ -90,7 +90,27 @@ static void wo_stair(double xs, int dir, double z0, double z1, double xend, doub
     }
 }
 static void wo_room_keep(WoRoom *m, double x0, double x1, double z0, double z1) { if (m->nkeep < 8) { double *k = m->keep[m->nkeep++]; k[0] = x0; k[1] = x1; k[2] = z0; k[3] = z1; } }
+static void wo_room_wall(WoRoom *m, double x0, double x1, double z0, double z1) { if (m->nwall < 2) { double *k = m->wall[m->nwall++]; k[0] = x0; k[1] = x1; k[2] = z0; k[3] = z1; } }
 static int wo_rect_hit(const double *a, const double *b, double gap) { return a[0] < b[1] + gap && b[0] < a[1] + gap && a[2] < b[3] + gap && b[2] < a[3] + gap; }
+/* com os moveis got[0..n) e mais o a, ainda se anda de uma porta a outra do comodo? Malha de 0,1 m; os moveis e as paredes crescem meia pessoa */
+static int wo_room_open(const WoRoom *m, double got[][4], int n, const double *a) {
+    if (m->nkeep < 2) return 1;
+    enum { S = 128 }; static unsigned char c[S * S]; static short q[S * S][2]; const double g = 0.1, r = 0.25; const int nx = (int)((m->x1 - m->x0) / g) + 1, nz = (int)((m->z1 - m->z0) / g) + 1; if (nx > S || nz > S) return 1;
+    for (int j = 0; j < nz; j++) for (int i = 0; i < nx; i++) {
+        const double x = m->x0 + i * g, z = m->z0 + j * g, p[4] = {x, x, z, z}; int b = x < m->x0 + 0.2 || x > m->x1 - 0.2 || z < m->z0 + 0.2 || z > m->z1 - 0.2 || wo_rect_hit(p, a, r);
+        for (int k = 0; k < n && !b; k++) b = wo_rect_hit(p, got[k], r);
+        for (int k = 0; k < m->nwall && !b; k++) b = wo_rect_hit(p, m->wall[k], 0.2);
+        c[j * S + i] = (unsigned char)b;
+    }
+    int h = 0, t = 0;
+    for (int k = 0; k < m->nkeep; k++) {
+        int all = 0, in = 0;
+        for (int j = 0; j < nz; j++) for (int i = 0; i < nx; i++) { const double x = m->x0 + i * g, z = m->z0 + j * g; if (c[j * S + i] == 1 || x < m->keep[k][0] || x > m->keep[k][1] || z < m->keep[k][2] || z > m->keep[k][3]) continue; if (!t) { c[j * S + i] = 2; q[t][0] = (short)i; q[t++][1] = (short)j; } all++; in += c[j * S + i] == 2; }
+        if (!k) { for (; h < t; h++) for (int d = 0; d < 4; d++) { const int i = q[h][0] + (d == 0) - (d == 1), j = q[h][1] + (d == 2) - (d == 3); if (i < 0 || j < 0 || i >= nx || j >= nz || c[j * S + i]) continue; c[j * S + i] = 2; q[t][0] = (short)i; q[t++][1] = (short)j; } if (!t) return 1; continue; }
+        if (in * 5 < all * 2) return 0;
+    }
+    return 1;
+}
 /* encosta um movel numa parede do comodo sem fechar porta, janela baixa nem o espaco de uso dos outros */
 static int wo_place(WoRoom *m, int item, WoRng *r, double got[][4], double use[][4], int *n) {
     const WoItem *it = &g_wi[item];
@@ -108,11 +128,11 @@ static int wo_place(WoRoom *m, int item, WoRng *r, double got[][4], double use[]
         for (int i = 0; i < m->nkeep && !bad; i++) bad = wo_rect_hit(a, m->keep[i], 0);
         for (int i = 0; i < *n && !bad; i++) bad = wo_rect_hit(a, got[i], 0.03) || wo_rect_hit(b, got[i], 0) || wo_rect_hit(a, use[i], 0);
         for (int i = 0; i < m->nwin && !bad; i++) if ((int)m->win[i][0] == side && it->h > m->win[i][3] - 0.02 && u - w < m->win[i][2] && u + w > m->win[i][1]) bad = 1;
-        if (bad || *n >= 12) continue;
+        if (bad || *n >= 12 || !wo_room_open(m, got, *n, a)) continue;
         memcpy(got[*n], a, sizeof a); memcpy(use[(*n)++], b, sizeof b);
         const double k = g + wo_item_back(item); static const double yaw[4] = {0, 3.141592653589793, 1.5707963267948966, -1.5707963267948966};
         const WoF o = side == 0 ? wo_enter(u, 0, m->z0 + k, yaw[0]) : side == 1 ? wo_enter(u, 0, m->z1 - k, yaw[1]) : side == 2 ? wo_enter(m->x0 + k, 0, u, yaw[2]) : wo_enter(m->x1 - k, 0, u, yaw[3]);
-        const int was = g_sc.ent; wo_entity(); it->draw(r); g_sc.ent = was; wo_leave(o); return 1;
+        const int was = g_sc.ent, p0 = g_sc.np; wo_entity(); it->draw(r); g_sc.ent = was; const WoF c = wo_enter(0, 0, it->d / 2 - wo_item_back(item), 0); wo_spot(WG_ITEM + item, p0, it->w, it->h, it->d, -1); wo_leave(c); wo_leave(o); return 1;
     }
     return 0;
 }
@@ -126,7 +146,9 @@ static void wo_furnish(WoRoom *m, WoRng *r, int studio) {
 }
 static void wo_target(const WoRoom *m) {      /* registra o comodo para a conferencia de caminho */
     const WoF f = g_sc.f; const WoV a = wo_at(f, m->x0, 0, m->z0), b = wo_at(f, m->x1, 0, m->z1); WoTarget *t = WO_PUSH(g_sc.t, g_sc.nt);
-    t->x0 = wo_min(a.x, b.x); t->x1 = wo_max(a.x, b.x); t->z0 = wo_min(a.z, b.z); t->z1 = wo_max(a.z, b.z); t->y = a.y; t->type = m->type; t->ent = g_sc.ent;
+    const WoV c = wo_at(f, m->x0, 0, m->z1), d = wo_at(f, m->x1, 0, m->z0);
+    t->x0 = wo_min(wo_min(a.x, b.x), wo_min(c.x, d.x)); t->x1 = wo_max(wo_max(a.x, b.x), wo_max(c.x, d.x)); t->z0 = wo_min(wo_min(a.z, b.z), wo_min(c.z, d.z)); t->z1 = wo_max(wo_max(a.z, b.z), wo_max(c.z, d.z)); t->y = a.y;
+    t->f = f; t->lx0 = m->x0; t->lx1 = m->x1; t->lz0 = m->z0; t->lz1 = m->z1; t->type = m->type; t->ent = g_sc.ent;
 }
 static WoOp wo_op_door(double p, double w, int type) { WoOp o = {p, w + 0.08, 0, WS(WS_DOOR_H) + 0.04, type}; return o; }
 /* janelas do comodo em cada parede externa que ele toca. wall: 0 fundo, 1 frente, 2 esquerda, 3 direita */
@@ -167,9 +189,9 @@ static void wo_storey(const WoPlan *P, int f, int furnish, WoRng *r) {
             if (f) { double *h = hole[nh++]; h[0] = w0; h[1] = w1; h[2] = z0; h[3] = z1; }
             else { wo_b(w0 + 0.1, w1 - 0.1, 0, 0.02, z0 + 0.1, z1 - 0.1, WM_TILE, WO_S); wo_b(dir > 0 ? w1 - 0.14 : w0 + 0.1, dir > 0 ? w1 - 0.1 : w0 + 0.14, 0.02, 2.2, z0 + 0.1, z1 - 0.1, WM_CARB, WO_S); wo_b(w0 + 0.1, w1 - 0.1, 2.2, 2.26, z0 + 0.1, z1 - 0.1, WM_CARB, WO_S); }
         } else if (type == WR_UNIT) {      /* apartamento: sala com cozinha, banheiro junto ao corredor, quarto na fachada */
-            const double Ll = (z1 - z0) * 0.56, zs = z0 + Ll, bd = 1.75, xb1 = xk + dir * bd, xq = xk + dir * (bd + WO_TI);
-            ROOM(xa, xb, z0, zs, WR_LIVING); WoRoom *L = &R[nr - 1]; ROOM(wo_min(xk, xb1), wo_max(xk, xb1), zs + WO_TI, z1, WR_BATH); WoRoom *B = &R[nr - 1]; ROOM(wo_min(xq, xf), wo_max(xq, xf), zs + WO_TI, z1, WR_BED); WoRoom *Q = &R[nr - 1];
-            const double pd = z0 + 0.15 + kd / 2, xbd = xk + dir * bd / 2, xqd = xq + dir * (0.12 + kd / 2);
+            const double Ll = (z1 - z0) * 0.56, zs = z0 + Ll, bd = 1.75, xb1 = xk + dir * bd, xw = xk + dir * (bd + WO_TI);
+            ROOM(xa, xb, z0, zs, WR_LIVING); WoRoom *L = &R[nr - 1]; ROOM(wo_min(xk, xb1), wo_max(xk, xb1), zs + WO_TI, z1, WR_BATH); WoRoom *B = &R[nr - 1]; ROOM(wo_min(xw, xf), wo_max(xw, xf), zs + WO_TI, z1, WR_BED); WoRoom *Q = &R[nr - 1];
+            const double pd = z0 + 0.15 + kd / 2, xbd = xk + dir * bd / 2, xqd = xw + dir * (0.12 + kd / 2);
             cor[sd][ncor[sd]++] = wo_op_door(pd, 0.9, WO_DOOR); own[0] = wo_op_door(xbd, dw, WO_DOOR); own[1] = wo_op_door(xqd, dw, WO_DOOR);
             wo_wall(0, zs + WO_TI / 2, xa, xb, WO_TI, H, 0, 0, own, 2); if (!g_wo_shell) wo_wall(1, xb1 + dir * WO_TI / 2, zs + WO_TI, z1, WO_TI, H, 0, 0, NULL, 0);
             wo_room_keep(L, wo_min(xk, xk + dir * 1.1), wo_max(xk, xk + dir * 1.1), pd - 0.6, pd + 0.6);
@@ -242,8 +264,9 @@ static int wo_plan(WoPlan *P, int kind, double W, double D, int storeys, WoRng *
 }
 /* levanta a construcao no referencial corrente (y = 0 no piso). inside: 0 casca, 1 com interior, 2 interior mobiliado */
 static int wo_build(const WoPlan *P, int inside, WoRng *r) {
+    const int kind = P->shared ? WG_APT : P->shop ? WG_SHOP : WG_HOUSE, p0 = g_sc.np; if (wo_has(kind)) inside = 0;      /* modelo do usuario: fica a caixa que bate */
     const int e = wo_entity(); g_wo_shell = !inside; g_sc.buildings++; g_sc.enterable += inside > 0; g_sc.storeys += P->storeys;
     if (!inside) { WoPart *b = wo_b(-P->W / 2, P->W / 2, -P->base, P->storeys * P->H, -P->D / 2, P->D / 2, P->facade, WO_S | WF_FOUND); b->mat2 = WM_CONCRETE; b->mask2 = WQ_PY; b->faces &= ~WQ_NY; }
     for (int f = 0; f < P->storeys; f++) { const WoF o = wo_enter(0, f * P->H, 0, 0); WoRng q = *r; wo_storey(P, f, inside > 1, &q); wo_leave(o); wo_rand(r); }
-    wo_roof(P, r); g_wo_shell = 0; g_sc.ent = e; return e;
+    wo_roof(P, r); g_wo_shell = 0; g_sc.ent = e; wo_spot(kind, p0, P->W, P->storeys * P->H + (P->roof ? 0.25 * P->W : 0.9), P->D, 1); return e;
 }

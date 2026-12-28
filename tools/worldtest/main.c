@@ -8,10 +8,10 @@
 #include <math.h>
 #include <stdint.h>
 #include <time.h>
-#include "../../src/body/all.c"
+#include "../../src/body/world_all.c"
 static int g_n, g_bad;
 static void ok(int c, const char *what, const char *more) { g_n++; if (!c) { g_bad++; printf("FAIL %s: %s\n", what, more); } }
-static int mk(const char *kind, uint64_t seed, double x, double y, double z, long cap, const char *js, const char *out, StGot *g) { StAsk a = {"part", kind, js, out, {x, y, z}, seed, cap}; return body_make(&a, g); }
+static int mk(const char *kind, uint64_t seed, double x, double y, double z, long cap, const char *js, const char *out, StGot *g) { StAsk a = {"part", kind, js, out, {x, y, z}, seed, cap}; return world_make(&a, g); }
 static unsigned char *slurp(const char *p, size_t *n) { FILE *f = fopen(p, "rb"); if (!f) return NULL; fseek(f, 0, SEEK_END); *n = (size_t)ftell(f); rewind(f); unsigned char *b = malloc(*n + 1); if (fread(b, 1, *n, f) != *n) *n = 0; fclose(f); return b; }
 /* a conferencia precisa enxergar defeito: estraga uma cena boa e espera a queixa certa */
 static void broken(void) {

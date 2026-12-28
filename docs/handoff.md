@@ -145,12 +145,11 @@ Module `src/defense/net/` (one entry point, `module.c`; tool `NetDefense`): read
 language, web code review, check of the user's own site (confirmation outside localhost), threat model and attack catalog; details and limits in
 `docs/network-defense.md`. It is the module `netdefense` (needs `auth`). Checked without a model by `tools/tooltest/netdefense.sh`. Not run: a real model calling the tool; nothing measured.
 
-## Update (2026-12-27, studio: urban and rural surroundings)
+## Update (2026-12-28, places to walk in: module `studio_world`, tool `StudioWorld`)
 
-`src/body/world_*.c`: city, hillside homes, farm, eroded landscape, single buildings with rooms, vegetation and street furniture, each as one GLB for the
-studio (`ST_MAKER_BODY`, kinds only, no tool or command). Measures with sources, invariants, limits and how to test: `docs/studio/world.md`. Open: the
-studio core and the physics module must read `extras.world.colliders`, because the root collision box makes a place solid; kind names (`tree`, `rock`,
-`house`) must not clash with the geometry module. Not run: a real model asking for these kinds, a game engine opening the files; nothing measured.
+City, hillside homes, farm, eroded terrain and buildings with rooms, each one `.glb` with exact collision (`docs/studio/world.md`). The code lays the place out and checks it; trees, cars, lamps,
+furniture and whole buildings come from the user's realistic files (`models`), surfaces from photos (`textures`) or from the materials module. What has no file stays a plain test shape, and the answer says so.
+The root collision box makes a place solid: whoever loads it must read `extras.world.colliders`, as `katana studio walk` does. Open: the studio spine does not read them yet, and no engine export does.
 
 ## Update (2026-12-27, advanced mathematics in the binary: `AdvancedMath`)
 

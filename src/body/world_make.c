@@ -69,7 +69,8 @@ static int world_make(const StAsk *ask, StGot *got) {
     }
     WoAsk a; memset(&a, 0, sizeof a); a.kind = -1; for (int i = 0; i < WK_N; i++) if (ask->kind && !strcmp(ask->kind, g_wk[i].name)) a.kind = i;
     if (a.kind < 0) { wo_next_step("use one of %s", "city, hillside, farm, landscape, house, apartments, shop, barn, tree"); wo_fail("kind: this module does not make \"%.40s\"", ask->kind ? ask->kind : ""); }
-    const char *js = ask->spec; const double *sz = ask->size; const int k = a.kind; const long cap = ask->max_tris > 0 ? ask->max_tris : ST_TRIS_PART;
+    if (a.kind >= WK_HOUSE && a.kind <= WK_CAR) g_wo_have &= ~(1ull << WG_HOUSE | 1ull << WG_SHOP | 1ull << WG_APT | 1ull << WG_BARN);      /* a construcao pedida sozinha e ela mesma */
+    const char *js = ask->spec; const double *sz = ask->size; const int k = a.kind; const long cap = ask->max_tris > 0 ? ask->max_tris : 4000000;      /* sem pedido, sem teto que se note: todo o detalhe */
     for (int i = 0; i < 3; i++) if (!(sz[i] >= 0 && sz[i] < 1e6)) { wo_next_step("use \"size\":[%g,0,%g]", g_wk[k].dx, g_wk[k].dz); wo_fail("size: must be three numbers in metres, 0 where it is free"); }
     a.X = sz[0] > 0 ? sz[0] : g_wk[k].dx; a.Z = sz[2] > 0 ? sz[2] : g_wk[k].dz;
     if (k <= WK_BARN && (a.X < g_wk[k].lo || a.Z < g_wk[k].lo || a.X > g_wk[k].hi || a.Z > g_wk[k].hi)) { wo_next_step("use \"size\":[%g,0,%g]", g_wk[k].dx, g_wk[k].dz); wo_fail("size: a %s goes from %g to %g m in x and z", g_wk[k].name, g_wk[k].lo, g_wk[k].hi); }
@@ -91,7 +92,7 @@ static int world_make(const StAsk *ask, StGot *got) {
     while (scene) {
         wo_check(); if (!g_rep.fails) break;
         if (++attempt >= 12) { char why[240]; snprintf(why, sizeof why, "%s", g_rep.first); wo_next_step("use another \"seed\", like %llu", (unsigned long long)(ask->seed + 1)); wo_fail("seed: no sound %s came out of this seed (%.200s)", g_wk[k].name, why); }
-        do { wo_mem_end(); seed = wo_mix(ask->seed + 1000 + (uint64_t)attempt); wo_scene(&a, seed); tris = wo_count_tris(); } while (tris > cap && ++attempt < 12);
+        do { wo_mem_end(); seed = wo_mix(wo_mix(ask->seed) + 1000 + (uint64_t)attempt); wo_scene(&a, seed); tris = wo_count_tris(); } while (tris > cap && ++attempt < 12);
         if (tris > cap) { wo_next_step("raise max_tris to %ld", tris + tris / 50); wo_fail("max_tris: this %s needs %ld triangles and the limit is %ld", g_wk[k].name, tris, cap); }
     }
     double lo = 1e9; for (int i = 0; i < g_sc.np; i++) { const WoPart *p = &g_sc.p[i]; lo = wo_min(lo, p->c[1] - p->h[0] * fabs(p->r[1]) - p->h[1] * fabs(p->r[4]) - p->h[2] * fabs(p->r[7])); } if (g_sc.ter.h) for (int i = 0; i < g_sc.ter.nx * g_sc.ter.nz; i++) lo = wo_min(lo, g_sc.ter.h[i]);

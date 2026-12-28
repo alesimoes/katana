@@ -3,7 +3,7 @@
 enum { WS_DOOR_W, WS_DOOR_H, WS_RISER, WS_TREAD, WS_BLONDEL, WS_HOMESTAIR_W, WS_STAIR_W, WS_HEADROOM, WS_GUARD_H, WS_HANDRAIL, WS_RAMP, WS_CORRIDOR,
        WS_WALK_BAND, WS_SERVICE, WS_CURB, WS_LANE, WS_CEILING, WS_TABLE, WS_SEAT, WS_ALLEY, WS_ROAD_GRADE, WS_HILL_TREAD, WS_N };
 typedef struct { const char *key; double min, use, max; const char *what, *src; } WoScale;
-static const WoScale g_ws[WS_N] = {
+static const WoScale g_wo_ws[WS_N] = {
     [WS_DOOR_W]     = {"door_clear_width", 0.80, 0.82, 1.60, "clear width of a person door", "NBR 9050 6.9.2.1 (0.80 min); ADA 404.2.3 (0.815 min)"},
     [WS_DOOR_H]     = {"door_clear_height", 2.10, 2.10, 2.60, "clear height of a person door", "NBR 9050 6.9.2.1 (2.10 min)"},
     [WS_RISER]      = {"stair_riser", 0.16, 0.175, 0.18, "step height, uniform in a flight", "NBR 9050 6.6.3 (0.16-0.18); ADA 504.2 (0.10-0.18)"},
@@ -27,7 +27,7 @@ static const WoScale g_ws[WS_N] = {
     [WS_ROAD_GRADE] = {"road_grade", 0.0, 0.10, 0.14, "slope of a rural road along its axis", "design value for low-volume roads"},
     [WS_HILL_TREAD] = {"informal_stair_tread", 0.254, 0.26, 0.32, "step depth inside self-built hillside homes", "IRC R311.7.5.2 (0.254 min)"},
 };
-#define WS(k) (g_ws[k].use)
+#define WS(k) (g_wo_ws[k].use)
 
 /* material: cor linear, metal, aspereza, alfa; classe da superficie para o motor de fisica. Atrito e valor de partida, nao medida. */
 enum { WM_TERRAIN, WM_GRASS, WM_SOIL, WM_ROCK, WM_WATER, WM_ASPHALT, WM_PAINT, WM_CONCRETE, WM_CURB, WM_PAVER, WM_DIRTROAD,

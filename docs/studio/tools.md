@@ -19,8 +19,9 @@ One tool per capability. The model fills arguments; it does not write the code. 
 | `StudioLight` | `studio` | lights and cameras of a scene: **not available yet**, needs the renderer | plug `studio.tech`, name `light` |
 | `StudioModel` | `studio_import` | imports a model whole, with copies for distance; lists defects | `katana studio import` |
 | `StudioAnimation` | `studio_import` | idle, walk and run on a person; a picture sheet of an animation. Other actions are not made | `import person`, `animation` |
-| `StudioScene` | `studio_import` | places a model in a Godot scene. Terrain, vegetation and weather: not available | `import --godot --place` |
+| `StudioScene` | `studio_import` | places a model in a Godot scene. Places come from `StudioWorld`; weather: not available | `import --godot --place` |
 | `StudioExport` | `studio_import` | a model to a Godot or Unreal project. A whole Studio game: not available | `import --godot`, `--unreal` |
+| `StudioWorld` | `studio_world` | a place to walk in: city, hillside homes, farm, terrain, a building with rooms; your models and textures in it, exact collision ([world.md](world.md)) | the kinds of `world.md` |
 | `StudioMaterial` | `studio_materials` | a PBR material on a model or alone | `material`, `ground`, `card`, `atlas` |
 | `StudioPhysics` | `studio_physics` | shatter, collapse, splash, smoke, sparks, baked in a `.glb` | the maker, without its simple car and jointed body, which are for tests |
 | `StudioSound` | `studio_audio` | sound effects and instrumental music | the ten kinds of [audio.md](audio.md) |

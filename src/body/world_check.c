@@ -73,6 +73,11 @@ static int wo_blocked(double x, double y, double z, double hw, double y0, double
     for (int i = 0; i < n; i++) { const WoPart *p = &g_sc.p[c[i]]; if ((p->flags & WF_SOLID) && !(p->flags & WF_LEAF) && wo_pen(&q, p, 1, 1) > 0.003) return c[i] + 1; }
     return 0;
 }
+/* giro da casa em que o ponto esta (ou a menos de 0,6 m): a pessoa de 0,40 m e medida no rumo das paredes, nao na diagonal delas */
+static double wo_house_yaw(const WoNav *nv, double x, double y, double z) {
+    for (int t = nv->t0; t < nv->t1; t++) { const WoTarget *m = &g_sc.t[t]; if (fabs(m->y - y) > 0.4 || x < m->x0 - 0.6 || x > m->x1 + 0.6 || z < m->z0 - 0.6 || z > m->z1 + 0.6) continue; const double dx = x - m->f.x, dz = z - m->f.z, lx = m->f.c * dx - m->f.s * dz, lz = m->f.s * dx + m->f.c * dz; if (lx > m->lx0 - 0.6 && lx < m->lx1 + 0.6 && lz > m->lz0 - 0.6 && lz < m->lz1 + 0.6) return m->f.yaw; }
+    return 0;
+}
 static void wo_check_nav(const WoNav *nv) {
     const double g = 0.2; const int nx = (int)((nv->x1 - nv->x0) / g) + 1, nz = (int)((nv->z1 - nv->z0) / g) + 1; enum { LV = 10, QC = 400 };
     float *seen = wo_alloc((size_t)nx * nz * LV * sizeof *seen); unsigned char *cnt = wo_alloc((size_t)nx * nz); int *q = NULL, nq = 0, near[QC]; int *hit = wo_alloc((size_t)(nv->t1 - nv->t0 + 1) * sizeof *hit);
@@ -81,13 +86,13 @@ static void wo_check_nav(const WoNav *nv) {
     VISIT(si, sj, nv->start.y);
     for (int h = 0; h < nq; h++) {
         const int cell = q[h] / LV, i = cell % nx, j = cell / nx; const double x = nv->x0 + i * g, z = nv->z0 + j * g, y = seen[q[h]]; g_rep.cells++;
-        for (int t = nv->t0; t < nv->t1; t++) { const WoTarget *m = &g_sc.t[t]; if (fabs(m->y - y) < 0.1 && x > m->x0 && x < m->x1 && z > m->z0 && z < m->z1) hit[t - nv->t0]++; }
+        for (int t = nv->t0; t < nv->t1; t++) { const WoTarget *m = &g_sc.t[t]; if (fabs(m->y - y) > 0.1 || x < m->x0 || x > m->x1 || z < m->z0 || z > m->z1) continue; const double dx = x - m->f.x, dz = z - m->f.z, lx = m->f.c * dx - m->f.s * dz, lz = m->f.s * dx + m->f.c * dz; if (lx > m->lx0 && lx < m->lx1 && lz > m->lz0 && lz < m->lz1) hit[t - nv->t0]++; }
         const double lo[3] = {x - 0.45, y - 0.4, z - 0.45}, hi[3] = {x + 0.45, y + 2.3, z + 0.45}; const int n = wo_query(lo, hi, near, QC);
         for (int k = 0; k < 4; k++) {
             const int a = i + (k == 0) - (k == 1), b = j + (k == 2) - (k == 3); if (a < 0 || b < 0 || a >= nx || b >= nz) continue;
             const double X = nv->x0 + a * g, Z = nv->z0 + b * g, Y = wo_support(X, y, Z, near, n); if (Y < -1e8) continue;
             const size_t c = (size_t)b * nx + a; int old = cnt[c] >= LV; for (int e = 0; e < cnt[c] && !old; e++) old = fabs(seen[c * LV + e] - Y) < 0.09;
-            if (old || wo_blocked(X, Y, Z, 0.2, 0.2, 2.0, near, n, 0)) continue;
+            if (old || wo_blocked(X, Y, Z, 0.2, 0.2, 2.0, near, n, wo_house_yaw(nv, X, Y, Z))) continue;
             VISIT(a, b, Y);
         }
     }
@@ -99,7 +104,7 @@ static void wo_check_doors(void) {
     int near[400];
     for (int i = 0; i < g_sc.nd; i++) {
         const WoDoor *d = &g_sc.d[i]; const WoF f = d->f; g_rep.doors++;
-        if (d->w < g_ws[WS_DOOR_W].min - 1e-6 || d->w > g_ws[WS_DOOR_W].max || d->h < g_ws[WS_DOOR_H].min - 1e-6 || d->h > g_ws[WS_DOOR_H].max) wo_bad("door of %.2f x %.2f m is out of human scale", d->w, d->h);
+        if (d->w < g_wo_ws[WS_DOOR_W].min - 1e-6 || d->w > g_wo_ws[WS_DOOR_W].max || d->h < g_wo_ws[WS_DOOR_H].min - 1e-6 || d->h > g_wo_ws[WS_DOOR_H].max) wo_bad("door of %.2f x %.2f m is out of human scale", d->w, d->h);
         const double lo[3] = {f.x - 1, f.y - 0.4, f.z - 1}, hi[3] = {f.x + 1, f.y + 2.3, f.z + 1}; const int n = wo_query(lo, hi, near, 400);
         WoPart q; memset(&q, 0, sizeof q); const double e = d->kind == WD_ELEV ? 0 : 0.3; q.c[0] = f.x; q.c[1] = f.y + d->h / 2 + 0.01; q.c[2] = f.z; q.h[0] = d->w / 2 - 0.005; q.h[1] = d->h / 2 - 0.02; q.h[2] = d->t / 2 + e; q.r[0] = q.r[8] = f.c; q.r[2] = -f.s; q.r[6] = f.s; q.r[4] = 1;
         for (int k = 0; k < n; k++) { const WoPart *p = &g_sc.p[near[k]]; char b[160]; if ((p->flags & WF_SOLID) && !(p->flags & (WF_LEAF | WF_FLOOR | WF_GROUND)) && wo_pen(&q, p, 1, 1) > 0.004) { wo_bad("door at %.2f %.2f %.2f is blocked by %s", f.x, f.y, f.z, wo_where(p, b, sizeof b)); break; } }
@@ -134,7 +139,7 @@ static void wo_check(void) {
             if (over && pen > 0.015 && (!(o & WF_SOFT) || wo_pen(p, q, p->flags & WF_SOFT ? 0.78 : 1, q->flags & WF_SOFT ? 0.78 : 1) > 0.015)) wo_bad("overlap of %.3f m: %s with %s", pen, wo_where(p, b1, sizeof b1), wo_where(q, b2, sizeof b2));
             if (step && pen > -0.02) { const double d = q->c[1] + q->h[1] - p->c[1] - p->h[1]; if (d < rise) { rise = d; run = fabs(p->h[0] - q->h[0]) < 1e-6 && fabs(p->h[2] - q->h[2]) < 1e-6 ? hypot(p->c[0] - q->c[0], p->c[2] - q->c[2]) : 0; } }
         }
-        if (rise < 1e8) { g_rep.steps++; if (rise < g_ws[WS_RISER].min || rise > g_ws[WS_RISER].max) wo_bad("step of %.3f m: %s", rise, wo_where(p, b1, sizeof b1)); if (run > 0.01 && (run < g_ws[WS_TREAD].min - 0.001 || run > g_ws[WS_TREAD].max)) wo_bad("tread of %.3f m: %s", run, wo_where(p, b1, sizeof b1)); }
+        if (rise < 1e8) { g_rep.steps++; if (rise < g_wo_ws[WS_RISER].min || rise > g_wo_ws[WS_RISER].max) wo_bad("step of %.3f m: %s", rise, wo_where(p, b1, sizeof b1)); if (run > 0.01 && (run < g_wo_ws[WS_TREAD].min - 0.001 || run > g_wo_ws[WS_TREAD].max)) wo_bad("tread of %.3f m: %s", run, wo_where(p, b1, sizeof b1)); }
     }
     for (int i = 0, g = wo_find(uf, n); i < n; i++) if (wo_find(uf, i) != g) wo_bad("floating: %s", wo_where(&g_sc.p[i], b1, sizeof b1));
     for (int i = 0; i < g_sc.nb; i++) {
@@ -148,6 +153,6 @@ static void wo_check(void) {
         if (i > g_sc.rseg[k][0] && p->level > p[-1].level + 1e-9) wo_bad("the river runs uphill at %.1f %.1f", p->x, p->z);
         if (i > g_sc.rseg[k][0] + 1 && i + 2 < g_sc.rseg[k][1]) { const WoV u = wo_norm(wo_v(p[1].x - p[-1].x, 0, p[1].z - p[-1].z)); const double w = p->w / 2 + 1.8 * g_sc.ter.cell; for (int s = -1; s <= 1; s += 2) { const double x = p->x + s * u.z * w, z = p->z - s * u.x * w; if (fabs(x) < -g_sc.ter.ox && fabs(z) < -g_sc.ter.oz && wo_river_near(x, z, NULL) > 1.77 * g_sc.ter.cell && wo_h(x, z) < p->level - 0.08) wo_bad("water hangs over its bank at %.1f %.1f (ground %.2f, water %.2f)", x, z, wo_h(x, z), p->level); } }
     }
-    for (int i = 1; i < g_nrd && g_rd; i++) { const double g = fabs(g_rd[i].y - g_rd[i - 1].y) / wo_max(0.2, hypot(g_rd[i].x - g_rd[i - 1].x, g_rd[i].z - g_rd[i - 1].z)); if (g > g_ws[WS_ROAD_GRADE].max) wo_bad("road grade of %.0f%% at %.1f %.1f", g * 100, g_rd[i].x, g_rd[i].z); }
+    for (int i = 1; i < g_nrd && g_rd; i++) { const double g = fabs(g_rd[i].y - g_rd[i - 1].y) / wo_max(0.2, hypot(g_rd[i].x - g_rd[i - 1].x, g_rd[i].z - g_rd[i - 1].z)); if (g > g_wo_ws[WS_ROAD_GRADE].max) wo_bad("road grade of %.0f%% at %.1f %.1f", g * 100, g_rd[i].x, g_rd[i].z); }
     wo_check_doors(); for (int i = 0; i < g_sc.nnav; i++) wo_check_nav(&g_sc.nav[i]);
 }
