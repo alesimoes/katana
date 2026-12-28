@@ -25,8 +25,6 @@
  * (vies, normas) em F32. Dimensoes do GGUF = as do safetensors na ordem inversa (ne0 contiguo): uma convolucao
  * [saida, entrada, kh, kw] vira [kw, kh, entrada, saida]. Nada e transposto. */
 
-typedef struct { char name[160]; const uint8_t *p; int dt; int nd; uint64_t shape[8]; uint32_t otype; uint64_t nbytes, off; } SdT;
-typedef struct { SdT *t; int n, cap; } SdSet;
 
 static int sd_pfx(const char *s, const char *p, const char **rest) {
     const size_t l = strlen(p);
@@ -96,23 +94,6 @@ static void sd_vae_name(const char *name, char *out, size_t cap) {
     }
     snprintf(out, cap, "%s", name);
 }
-
-static SdT *sd_add(SdSet *S, const char *prefix, const char *name, const CvSrcSet *src, const CvSt *st, int force32) {
-    if (S->n == S->cap) { S->cap = S->cap ? S->cap * 2 : 512; S->t = realloc(S->t, (size_t)S->cap * sizeof(SdT)); if (!S->t) die("render: sem memoria"); }
-    SdT *t = &S->t[S->n++];
-    memset(t, 0, sizeof *t);
-    snprintf(t->name, sizeof t->name, "%s%s", prefix, name);
-    const CvShard *sh = &src->sh[st->shard];
-    t->p = sh->base + sh->data0 + st->b;
-    t->dt = st->dt; t->nd = st->nd;
-    uint64_t cnt = 1;
-    for (int d = 0; d < st->nd; d++) { t->shape[d] = st->shape[d]; cnt *= st->shape[d]; }
-    t->otype = (st->nd >= 2 && !force32) ? 1u : 0u;          /* 1 = F16, 0 = F32 */
-    t->nbytes = cnt * (t->otype ? 2u : 4u);
-    return t;
-}
-
-static int sd_t_cmp(const void *a, const void *b) { return strcmp(((const SdT *)a)->name, ((const SdT *)b)->name); }
 
 /* o primeiro *.safetensors de uma pasta (em ordem de nome); 0 se nao ha */
 static int sd_find_st(const char *dir, char *out, size_t cap) {
@@ -197,14 +178,6 @@ static int sd_plan(const char *dir, SdCtx *c) {
 }
 
 /* ---------- metadados ---------- */
-static int sd_ints(const JV *o, const char *key, int32_t *out, int max) {
-    const JV *a = jget(o, key);
-    if (!a || a->t != J_ARR) return 0;
-    int n = 0;
-    for (size_t i = 0; i < a->n && n < max; i++) out[n++] = (int32_t)a->v[i].i;
-    return n;
-}
-
 static void sd_kv_unet(const char *dir, const char *prefix, GBuf *kv, uint64_t *nkv) {
     char p[1100]; JV j; char key[96]; int32_t v[8]; int n;
     snprintf(p, sizeof p, "%s", dir);
@@ -308,57 +281,6 @@ static void sd_lora_merge(const SdT *t, float *fl, size_t n) {
     g_sd_lora_merged++;
 }
 
-/* ---------- gravacao ---------- */
-static int sd_write(const char *out_path, SdSet *S, GBuf *kv, uint64_t nkv) {
-    const uint64_t align = 32;
-    uint64_t off = 0, params = 0;
-    for (int i = 0; i < S->n; i++) {
-        SdT *t = &S->t[i];
-        off = (off + align - 1) / align * align;
-        t->off = off; off += t->nbytes;
-        params += t->nbytes / (t->otype ? 2u : 4u);
-    }
-    GBuf tib = {0};
-    for (int i = 0; i < S->n; i++) {
-        const SdT *t = &S->t[i];
-        gbuf_gstr(&tib, t->name, strlen(t->name)); gbuf_u32(&tib, (uint32_t)t->nd);
-        for (int d = t->nd - 1; d >= 0; d--) gbuf_u64(&tib, t->shape[d]);        /* ordem inversa: ne0 = coluna contigua */
-        gbuf_u32(&tib, t->otype); gbuf_u64(&tib, t->off);
-    }
-    FILE *ex = fopen(out_path, "rb");
-    if (ex) { fclose(ex); fprintf(stderr, "render: %s ja existe; escolha outro nome.\n", out_path); return 1; }
-    char tmpp[2100]; snprintf(tmpp, sizeof tmpp, "%s.part", out_path);
-    FILE *f = fopen(tmpp, "wb");
-    if (!f) { fprintf(stderr, "render: nao consegui gravar %s\n", tmpp); return 1; }
-    uint8_t hdr[24]; const uint32_t magic = 0x46554747u, v3 = 3; const uint64_t nt = (uint64_t)S->n;
-    memcpy(hdr, &magic, 4); memcpy(hdr + 4, &v3, 4); memcpy(hdr + 8, &nt, 8); memcpy(hdr + 16, &nkv, 8);
-    fwrite(hdr, 1, 24, f); fwrite(kv->p, 1, kv->n, f); fwrite(tib.p, 1, tib.n, f);
-    const uint64_t hpos = 24 + kv->n + tib.n, dstart = (hpos + align - 1) / align * align;
-    for (uint64_t p = hpos; p < dstart; p++) fputc(0, f);
-    uint64_t cur = 0;
-    for (int i = 0; i < S->n; i++) {
-        const SdT *t = &S->t[i];
-        while (cur < t->off) { fputc(0, f); cur++; }
-        const size_t n = (size_t)(t->nbytes / (t->otype ? 2u : 4u));
-        float *fl = xalloc(n, sizeof(float));
-        cv_load(t->dt, t->p, fl, n);
-        if (g_sd_lora_on) sd_lora_merge(t, fl, n);
-        if (t->otype == 1) {
-            uint16_t *h = xalloc(n, 2);
-            for (size_t k = 0; k < n; k++) h[k] = f32_to_f16(fl[k]);
-            if (fwrite(h, 2, n, f) != n) { fprintf(stderr, "render: erro de escrita (disco cheio?)\n"); fclose(f); remove(tmpp); return 1; }
-            free(h);
-        } else if (fwrite(fl, 4, n, f) != n) { fprintf(stderr, "render: erro de escrita (disco cheio?)\n"); fclose(f); remove(tmpp); return 1; }
-        free(fl);
-        cur = t->off + t->nbytes;
-    }
-    free(tib.p);
-    if (fclose(f) != 0) { fprintf(stderr, "render: erro ao fechar %s\n", tmpp); remove(tmpp); return 1; }
-    if (rename(tmpp, out_path) != 0) { fprintf(stderr, "render: nao consegui renomear %s\n", tmpp); return 1; }
-    printf("  %s: %d tensores, %.1f M parametros, %.2f GB\n", out_path, S->n, (double)params / 1e6, (double)(dstart + off) / 1073741824.0);
-    return 0;
-}
-
 static int sd_convert(const char *dir, const char *out_base, const char *out_ctrl) {
     SdCtx *c = xalloc(1, sizeof *c);
     if (sd_plan(dir, c)) return 1;
@@ -442,6 +364,10 @@ static int fxg_main(int argc, char **argv);                      /* render/fxgen
 static int sdl_main(int argc, char **argv);                      /* render/sdlogo.c */
 static int sdm_main(int argc, char **argv);                      /* render/sdmask.c */
 static int krd_main(int argc, char **argv);                      /* render/krdit.c */
+static int krt_convert(const char *dir, const char *out_path);   /* render/fxconvert_text.c */
+static int krv_main(int argc, char **argv);                      /* render/krvae.c */
+static int krg_main(int argc, char **argv);                      /* render/krgen.c */
+static int krg_text_main(int argc, char **argv);
 static int fxr_main(int argc, char **argv);                      /* render/fxtrain.c */
 static int render_main(int argc, char **argv) {
     g_cv_skip_int = 1;      /* position_ids do CLIP e outros tensores de inteiros: nao entram */
@@ -459,10 +385,14 @@ static int render_main(int argc, char **argv) {
     if (argc >= 1 && !strcmp(argv[0], "logo")) return sdl_main(argc - 1, argv + 1);
     if (argc >= 1 && !strcmp(argv[0], "mask")) return sdm_main(argc - 1, argv + 1);
     if (argc >= 1 && !strcmp(argv[0], "krea-dit")) return krd_main(argc - 1, argv + 1);
+    if (argc >= 3 && !strcmp(argv[0], "krea-convert-text")) return krt_convert(argv[1], argv[2]);
+    if (argc >= 1 && !strcmp(argv[0], "krea-text")) return krg_text_main(argc - 1, argv + 1);
+    if (argc >= 1 && !strcmp(argv[0], "krea-vae")) return krv_main(argc - 1, argv + 1);
+    if (argc >= 1 && !strcmp(argv[0], "krea-gen")) return krg_main(argc - 1, argv + 1);
     if (argc >= 1 && !strcmp(argv[0], "flux-vae")) return fxv_main(argc - 1, argv + 1);
     if (argc >= 4 && !strcmp(argv[0], "convert")) {
         for (int i = 4; i < argc; i++) {
-            if (!strcmp(argv[i], "--lora") && i + 1 < argc) { cv_open_shard(&g_sd_lora, argv[++i]); qsort(g_sd_lora.st, g_sd_lora.nst, sizeof(CvSt), cv_st_cmp); g_sd_lora_on = 1; }
+            if (!strcmp(argv[i], "--lora") && i + 1 < argc) { cv_open_shard(&g_sd_lora, argv[++i]); qsort(g_sd_lora.st, g_sd_lora.nst, sizeof(CvSt), cv_st_cmp); g_sd_lora_on = 1; g_sd_merge = sd_lora_merge; }
             else if (!strcmp(argv[i], "--diffusers") && i + 1 < argc) g_sd_dif = argv[++i];
             else if (!strcmp(argv[i], "--name") && i + 1 < argc) g_sd_name = argv[++i];
             else if (!strcmp(argv[i], "--lora-scale") && i + 1 < argc) g_sd_lora_scale = atof(argv[++i]);

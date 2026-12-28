@@ -64,7 +64,8 @@ The model is `--model`, else `KATANA_ASR_MODEL`, else the first `.gguf` in `mode
 
 ## Interface for other modules (video)
 
-`src/audio/asr.h`, included early in `src/katana.c`, so any later file can call it:
+The capability is the module `asr` (`src/modules/asr.c`, `docs/modules.md`): `katana module off asr` removes the tool and the command. Another
+module that uses `src/audio/asr.h` declares `needs = "asr"`:
 
 ```c
 char err[400]; Asr *a = asr_open(NULL, err, sizeof err);
@@ -89,4 +90,4 @@ at once) and the final stretches, times and text with a numpy implementation wri
 - Greedy decoding with retries: no beam search, no time per word, no speaker separation, no prompt with names to spell.
 - The whole audio stays in memory: about 230 MB per hour at 16 kHz, plus the original samples while they are held by the caller.
 - Whisper can invent text over music or noise. Digital silence is skipped before the model; there is no other voice detector.
-- There is no agent tool yet: the agent reaches it through `Bash` (`katana asr run`). The weights are not in the `katana pull` catalog.
+- The agent tool `Transcribe` returns text only; subtitle files are written with `katana asr run --out`. The weights are not in the `katana pull` catalog.

@@ -14,7 +14,7 @@ is there, in the by-name list):
 | a build that fails in `Bash` | one line with the likely cause | `src/agent/langhint.c` |
 | on demand | the guide, or one section of it | tool `LanguageGuide` |
 
-`KATANA_LANG=0` turns all of it off, `KATANA_LANGCHECK=0` only the check, `KATANA_LANGCHECK_S` changes its time limit,
+`KATANA_MODULES=-languages` turns all of it off, `KATANA_LANGCHECK=0` only the check, `KATANA_LANGCHECK_S` changes its time limit,
 `KATANA_LANG_DIR` the folder of the guides.
 
 ## Guides (`data/coder/lang/<id>.md`)
@@ -88,4 +88,4 @@ Maven, Gradle and `composer test`.
 - `sh tools/tooltest/langguide.sh ./katana` (no model): guides, cards, checks, hints and the examples. `cargo` and `tsc` are
   imitated by scripts that print the documented format: this tests how katana reads them, not the compilers.
 - `katana codebench run --tasks 'lang-*'`: 14 writing tasks, one per language (`tools/codebench/README.md`). To see what this
-  work is worth, run them with and without `--env KATANA_LANG=0`.
+  work is worth, run them with and without `--env KATANA_MODULES=-languages`.

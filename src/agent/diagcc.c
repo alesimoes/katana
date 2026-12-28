@@ -126,6 +126,8 @@ static int dcc_rust(const char *body, const char *cmd, char *out, size_t cap) {
         {"E0133", "an unsafe call needs an unsafe { } block"},
         {"E0463", "a crate was not found. Add it to Cargo.toml, or install the target with rustup target add"},
     };
+    if (!strcmp(code, "E0277") && strstr(p, "cannot be sent between threads"))
+        DCC("\n[hint: first error E0277: a value that is not Send (Rc, or a lock guard) crosses a thread or an .await. Use Arc, or drop the guard before the .await]");
     for (size_t i = 0; i < sizeof R / sizeof R[0]; i++) if (!strcmp(R[i].code, code)) DCC("\n[hint: first error %s: %s. Fix only this one and compile again; rustc --explain %s has the details]", code, R[i].h, code);
     DCC("\n[hint: fix the first error (%s) and compile again: the others may be a consequence. rustc --explain %s explains it with an example]", code, code);
 }

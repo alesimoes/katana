@@ -1151,8 +1151,7 @@ static void cs_sem_pool(const char *query, const CsView *v, double *const *sc, u
         ti[k] = (char *)malloc((size_t)v->plen[pool[k]] + 1); memcpy(ti[k], v->path[pool[k]], v->plen[pool[k]]); ti[k][v->plen[pool[k]]] = 0;
         tp[k] = tx[k]; tt[k] = ti[k];
     }
-    const char *bm = getenv("KATANA_EMBED_FIND_MS");
-    const int got = es_rank(query, EMB_CODE, tp, tt, np, bm && atoi(bm) > 0 ? atof(bm) : 2000.0, cs);
+    const int got = es_rank_use(ES_FIND, query, tp, tt, np, 0, cs);
     if (got > 0) for (int k = 0; k < np; k++) if (cs[k] > 0.0f) sc[CH_SEM][pool[k]] = cs[k];
     for (int k = 0; k < np; k++) { free(tx[k]); free(ti[k]); }
 }

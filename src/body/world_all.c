@@ -1,0 +1,21 @@
+/* ---------- body/world_all.c: ambientes urbanos e rurais procedurais (tipos do estudio; docs/studio/world.md) ----------
+ * Incluido por src/modules/studio_world.c e pelo teste isolado tools/worldtest/main.c; nao depende do resto do katana. Prefixos wo_/Wo/WO_.
+ * Metros, Y para cima, frente de cada objeto em +Z (glTF). O mesmo pedido com a mesma semente grava os mesmos bytes: por isso
+ * as contas saem do -ffast-math e do FMA automatico do resto do binario. */
+#include "../studio/api.h"
+#pragma GCC push_options
+#pragma GCC optimize("no-fast-math", "fp-contract=off")
+#include "world_core.c"      /* memoria, erro, aleatorio por semente, ruido */
+#include "world_scale.c"     /* medidas humanas com fonte; materiais por superficie */
+#include "world_part.c"      /* pecas (caixa, cilindro, copa, prisma), entidades, registros para a conferencia */
+#include "world_terrain.c"   /* relevo, erosao, drenagem, rios */
+#include "world_nature.c"    /* arvores, arbustos, pedras, distribuicao */
+#include "world_furniture.c" /* moveis e mobiliario urbano */
+#include "world_house.c"     /* plantas, paredes com vaos, escadas, telhados */
+#include "world_city.c"      /* quarteiroes, calcadas, lotes */
+#include "world_hill.c"      /* moradias densas de encosta */
+#include "world_rural.c"     /* fazenda: estrada, ponte, sede, lavouras, cercas */
+#include "world_check.c"     /* invariantes medidos na geometria pronta */
+#include "world_glb.c"       /* grava o GLB */
+#include "world_make.c"      /* tipos, parametros, nivel de detalhe dentro do teto de triangulos */
+#pragma GCC pop_options

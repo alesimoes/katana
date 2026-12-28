@@ -17,7 +17,7 @@ Everything a tool or a UIOE connector returns gets a class.
 | `user` | what the user typed; the owner's memory | no |
 | `project` | files under the working folder | no |
 | `machine` | other files, command output, an MCP tool of the user's own configuration that declares `openWorldHint: false` | no |
-| `third-party` | files downloaded in this conversation (`curl -o`, `wget`, `git clone`), files in the downloads folder, files the browser marked with their origin (`user.xdg.origin.url`); installed dependencies (`node_modules`, `vendor`...) | yes, except installed dependencies |
+| `third-party` | files downloaded in this conversation (`curl -o`, `wget`, `git clone`), files in the downloads folder, files the browser marked with their origin (`user.xdg.origin.url`); logs, captures and site headers read by `NetDefense`; installed dependencies (`node_modules`, `vendor`...) | yes, except installed dependencies |
 | `web` | `WebFetch`, `WebSearch`, the UIOE web connectors, commands that read the network, `gh` issue/PR/API reads | yes |
 | `connector` | MCP results and resources, channel messages | partly (level 1) |
 | `katana` | the engine's own text | no |
