@@ -309,7 +309,7 @@ static size_t ct_wf_pick(const char *txt, size_t n, char w[][32], int nw, char *
         if (nc > 0) {
             char *tx[NC]; const char *tp[NC]; float cs[NC];
             for (int k = 0; k < nc; k++) { const size_t l = be[cb[k]] - bs[cb[k]]; tx[k] = (char *)malloc(l + 1); memcpy(tx[k], txt + bs[cb[k]], l); tx[k][l] = 0; tp[k] = tx[k]; }
-            if (es_rank(g_ct_wf_query, EMB_SEARCH, tp, NULL, nc, g_ct_wf_budget_ms, cs) > 0)
+            if (es_rank_use(ES_PAGE, g_ct_wf_query, tp, NULL, nc, g_ct_wf_budget_ms, cs) > 0)
                 for (int k = 0; k < nc; k++) {
                     if (cs[k] < -1.5f) continue;
                     if (sc[cb[k]] <= 0 && cs[k] < 0.60f) continue;
