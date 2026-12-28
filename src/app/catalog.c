@@ -33,6 +33,11 @@ typedef struct {
 
 static const CatFile cf_gemma[]  = { { "gemma-4-26B-A4B-it-UD-Q4_K_M.gguf", "gemma-4-26B-A4B-it-UD-Q4_K_M.gguf", "f2c28b3dc4776931ac6f879e11f203dec637ea0f14267a86ec8f6165f63f293f", 16947541728LL } };
 static const CatFile cf_qwen[]   = { { "Qwen3.6-35B-A3B-UD-Q4_K_M.gguf", "Qwen3.6-35B-A3B-UD-Q4_K_M.gguf", "ac0e2c1189e055faa36eff361580e79c5bd6f8e76bffb4ce547f167d53e31a61", 22134528992LL } };
+/* Qwen4: arquivos originais do ggml-org, em tres partes (a primeira so tem metadados; o motor abre ela e acha as outras) */
+static const CatFile cf_qwen4[]  = {
+    { "Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf", "Qwen4-35B-A3B-Q4_K_M-00001-of-00003.gguf", "3541f3a49fa532033534566924d059f408365636fb0bb7e43743e3a1868e972c", 10948032LL },
+    { "Qwen4-35B-A3B-Q4_K_M-00002-of-00003.gguf", "Qwen4-35B-A3B-Q4_K_M-00002-of-00003.gguf", "5adee87dac6970b651dae0221d822f8ffbe99f3dbd49b9f654c750ae091a0634", 27989660224LL },
+    { "Qwen4-35B-A3B-Q4_K_M-00003-of-00003.gguf", "Qwen4-35B-A3B-Q4_K_M-00003-of-00003.gguf", "70d8ede707bb6c36bdd91c3d728b76378e61a991177cdcc7b65bee70dde5f5e7", 4897230240LL } };
 /* projetor de visao: arquivo original do repositorio da Unsloth, sem conversao; fica ao lado do modelo (mmproj*.gguf) */
 static const CatFile cf_vision[] = { { "mmproj-F16.gguf", "mmproj-Qwen3.6-35B-A3B-F16.gguf", "8971ee4f331ff0a4c609374f32984b3d4e6dc086c0aa35f1d637fad1829e887f", 899283680LL } };
 static const CatFile cf_vision4[] = { { "mmproj-F16.gguf", "mmproj-Qwen4-35B-A3B-F16.gguf", "3805de49141d2695d7d399ec67766b9f9d9b5f7b00050c1f3e78b3793be77ac6", 899283200LL } };
@@ -51,6 +56,8 @@ static const CatItem g_cat[] = {
       "24 GB de memoria ou mais; usa a placa de video que houver" },
     { "qwen3.6-35b", "Qwen3.6 35B A3B", "llm", "unsloth/Qwen3.6-35B-A3B-GGUF", "a483e9e6cbd595906af30beda3187c2663a1118c", CF(cf_qwen), 3, 1,
       "32 GB de memoria ou mais; o melhor com ferramentas e programacao" },
+    { "qwen4-35b", "Qwen4 35B A3B", "llm", "ggml-org/Qwen4-35B-A3B-GGUF", "3491e7cd686ae33d406931faf76db98fc6cb9c06", CF(cf_qwen4), 3, 1,
+      "48 GB de memoria ou mais; o modelo de referencia do katana" },
     { "qwen3.6-vision", "Qwen3.6 vision projector", "vision", "unsloth/Qwen3.6-35B-A3B-GGUF", "a483e9e6cbd595906af30beda3187c2663a1118c", CF(cf_vision), 0, 0,
       "deixa o Qwen3.6 ler imagens e capturas de tela" },
     { "qwen4-vision", "Qwen4 vision projector", "vision", "unsloth/Qwen4-35B-A3B-GGUF", "3260a77d6f04ad2a5b227b1915b6a1d148140fad", CF(cf_vision4), 0, 0,
@@ -112,7 +119,8 @@ static void hw_probe(HwInfo *h, const char *dir) {
    especialistas so uma parte dos pesos trabalha por token, entao a placa pequena ja ajuda. */
 static int cat_fit(const CatItem *c, const HwInfo *h) {
     if (strcmp(c->kind, "llm") != 0) return 2;      /* extras: o que limita e o disco (o setup confere) */
-    const double gb = c->files[0].bytes / 1073741824.0;
+    long long total = 0; for (int k = 0; k < c->nfiles; k++) total += c->files[k].bytes;
+    const double gb = total / 1073741824.0;
     if (gb + 2.0 > h->ram_gb) return 0;
     if (c->moe) return gb * 1.4 <= h->ram_gb ? 2 : 1;
     if (h->vram_gb >= gb + 1.0) return 2;
