@@ -14,7 +14,7 @@
  * Saida: out_layer( LN(h) ) com eps 1e-5 (as normas de dentro dos blocos usam 1e-6).
  *
  * Os produtos com os pesos sao os do FLUX (fxd_lin, render/fxdit.c). A atencao aqui e a simples (uma tarefa por cabeca e consulta):
- * serve de referencia; com 4096 fichas ou mais ela e lenta e o caminho de verdade e o da placa, que nao existe ainda.
+ * serve de referencia. Com placa NVIDIA os produtos grandes e a atencao vao para ela (tlflow_cu.c); o que nao cabe la cai aqui.
  *
  * Estado: confere com a referencia em numpy (tools/trellis/tiny_ref.py) em modelos minusculos de pesos aleatorios, denso e esparso,
  * e o amostrador tambem. Com os pesos de verdade nada foi rodado. */
@@ -42,7 +42,7 @@ static int tl_lin(const FxDit *F, float *Y, const float *X, int n, int in, int b
     const SdgInfo *w = tl_t(&F->g, "%s.weight", base);
     if (!w) return 0;
     if (w->nd != 2 || (int)w->dim[0] != in) { fprintf(stderr, "trellis: %s.weight com forma inesperada (entrada %d)\n", base, in); return 0; }
-    fxd_lin(F, Y, X, n, w);
+    if (!tlc_lin(F, Y, X, n, w)) fxd_lin(F, Y, X, n, w);
     if (!bias) return 1;
     const int out = (int)w->dim[1];
     float *b = tl_vec(&F->g, (uint64_t)out, "%s.bias", base);
@@ -100,6 +100,7 @@ static void tl_att_job(void *cx, int i0, int i1) {
     free(sc);
 }
 static void tl_attention(float *O, const float *Q, size_t ldq, const float *K, size_t ldk, const float *V, size_t ldv, int n, int m, int nh, int hd) {
+    if (tlc_attn(O, Q, ldq, K, ldk, V, ldv, n, m, nh, hd)) return;      /* na placa (tlflow_cu.c) */
     TlAtt j = { Q, K, V, O, n, m, nh, hd, ldq, ldk, ldv }; pool_for(tl_att_job, &j, n * nh, 4);
 }
 
@@ -158,11 +159,15 @@ static int tlf_open(TlFlow *M, const char *path) {
     return 1;
 }
 
+/* fecha o modelo: solta os paineis da CPU e os pesos da placa (o arquivo mapeado fica; e do processo) */
+static void tlf_close(TlFlow *M) { (void)M; fxd_wdrop(); tlc_release(); }
+
 /* a ida: x [n][inc] (para o material, ruido e forma ja colados), coords [n][3], t em [0, 1000], cond [m][cond]; out [n][outc]. 1 = ok */
 static int tlf_forward(const TlFlow *M, const float *x, const int *coords, int n, float t, const float *cond, int m, float *out, const TlfProbe *pr) {
     const FxDit *F = &M->F; const SdgFile *g = &F->g;
     const int D = M->dim, H = M->heads, hd = M->hd; const size_t D1 = (size_t)D;
     int ok = 0;
+    tlc_plan(n, m, D, M->mlp > 3 * D ? M->mlp : 3 * D);
     float *h = xalloc((size_t)n * D, 4), *a = xalloc((size_t)n * D, 4), *y = xalloc((size_t)n * D, 4), *o = xalloc((size_t)n * D, 4);
     float *qkv = xalloc((size_t)n * 3 * D, 4), *kv = xalloc((size_t)m * 2 * D, 4), *u = xalloc((size_t)n * M->mlp, 4);
     float *cs = xalloc((size_t)n * (hd / 2), 4), *sn = xalloc((size_t)n * (hd / 2), 4), *mod = xalloc(6 * D1, 4), *mods = xalloc(6 * D1, 4);

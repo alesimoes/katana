@@ -230,6 +230,78 @@ class SsDec:
                 h = y
         return self.conv("out_layer.2", silu(self.norm("out_layer.0", h)))
 
+# ================= decodificador esparso (forma e material) e a malha =================
+class SpDec:
+    def __init__(self, name, latent, chans, nblocks, outc, pred):
+        self.cfg = {"name": name, "args": {"model_channels": chans, "latent_channels": latent, "num_blocks": nblocks,
+                    "block_type": ["SparseConvNeXtBlock3d"] * len(chans), "up_block_type": ["SparseResBlockC2S3d"] * (len(chans) - 1),
+                    "block_args": [{}] * len(chans), "use_fp16": True}}
+        if name == "FlexiDualGridVaeDecoder": self.cfg["args"]["resolution"] = 256
+        else: self.cfg["args"]["out_channels"] = outc; self.cfg["args"]["pred_subdiv"] = False
+        self.chans, self.nblocks, self.pred = chans, nblocks, pred
+        W = self.W = {}
+        def lin(n, o, i): W[n + ".weight"] = h16(rng.standard_normal((o, i)) / np.sqrt(i)); W[n + ".bias"] = h16(rng.standard_normal(o) * 0.2)
+        def conv(n, o, i): W[n + ".weight"] = h16(rng.standard_normal((o, 3, 3, 3, i)) / np.sqrt(9 * i)); W[n + ".bias"] = h16(rng.standard_normal(o) * 0.1)
+        def norm(n, c): W[n + ".weight"] = h16(1 + 0.2 * rng.standard_normal(c)); W[n + ".bias"] = h16(0.1 * rng.standard_normal(c))
+        lin("from_latent", chans[0], latent); lin("output_layer", outc, chans[-1])
+        for i, (c, nb) in enumerate(zip(chans, nblocks)):
+            for j in range(nb):
+                b = "blocks.%d.%d" % (i, j); conv(b + ".conv", c, c); norm(b + ".norm", c); lin(b + ".mlp.0", 4 * c, c); lin(b + ".mlp.2", c, 4 * c)
+            if i < len(chans) - 1:
+                b = "blocks.%d.%d" % (i, nb); co = chans[i + 1]
+                norm(b + ".norm1", c); conv(b + ".conv1", 8 * co, c); conv(b + ".conv2", co, co)
+                if pred: lin(b + ".to_subdiv", 8, c)
+    def w(self, n): return self.W[n].astype(f64)
+    def lin(self, n, x): return x @ self.w(n + ".weight").T + self.w(n + ".bias")
+    def conv(self, n, coords, x):            # submanifold: so nos voxels ocupados; vizinho ausente = zero
+        idx = {tuple(c): i for i, c in enumerate(coords.tolist())}
+        Wt = self.w(n + ".weight"); out = np.tile(self.w(n + ".bias"), (len(coords), 1))
+        for i, c in enumerate(coords.tolist()):
+            for a in range(3):
+                for b in range(3):
+                    for e in range(3):
+                        j = idx.get((c[0] + a - 1, c[1] + b - 1, c[2] + e - 1))
+                        if j is not None: out[i] += Wt[:, a, b, e, :] @ x[j]
+        return out
+    def forward(self, z, coords, guide=None, stop=None):
+        h = self.lin("from_latent", z); subs = []
+        for i, (c, nb) in enumerate(zip(self.chans, self.nblocks)):
+            if stop is not None and i == stop: return coords, None, subs
+            for j in range(nb):
+                b = "blocks.%d.%d" % (i, j)
+                t = ln(self.conv(b + ".conv", coords, h), 1e-6, self.w(b + ".norm.weight"), self.w(b + ".norm.bias"))
+                h = h + self.lin(b + ".mlp.2", silu(self.lin(b + ".mlp.0", t)))
+            if i == len(self.chans) - 1: break
+            b = "blocks.%d.%d" % (i, nb); co = self.chans[i + 1]
+            sub = (self.lin(b + ".to_subdiv", h) > 0) if guide is None else guide[i]
+            subs.append(sub)
+            y = self.conv(b + ".conv1", coords, silu(ln(h, 1e-6, self.w(b + ".norm1.weight"), self.w(b + ".norm1.bias"))))
+            xr = np.repeat(h, co // (c // 8), axis=1)                     # repeat_interleave nos canais
+            par, s = np.nonzero(sub)                                      # por voxel, filhos em ordem crescente
+            newc = coords[par] * 2 + np.stack([s % 2, s // 2 % 2, s // 4 % 2], -1)
+            hc = y.reshape(len(coords) * 8, co)[par * 8 + s]; xc = xr.reshape(len(coords) * 8, co)[par * 8 + s]
+            coords = newc
+            h = self.conv(b + ".conv2", coords, silu(ln(hc, 1e-6))) + xc
+        return coords, self.lin("output_layer", ln(h, 1e-5)), subs
+
+def dual_mesh(coords, f, res):
+    """grade dual flexivel: vertices (so os usados, na ordem em que aparecem nos triangulos) e triangulos"""
+    off = [[[0, 0, 0], [0, 0, 1], [0, 1, 1], [0, 1, 0]], [[0, 0, 0], [1, 0, 0], [1, 0, 1], [0, 0, 1]], [[0, 0, 0], [0, 1, 0], [1, 1, 0], [1, 0, 0]]]
+    idx = {tuple(c): i for i, c in enumerate(coords.tolist())}
+    pos = (coords + (1 + 2 * 0.5) / (1 + np.exp(-f[:, 0:3])) - 0.5) / res - 0.5      # margem do voxel 0.5
+    wgt = np.log1p(np.exp(f[:, 6])); tris = []
+    for i, c in enumerate(coords.tolist()):
+        for a in range(3):
+            if not f[i, 3 + a] > 0: continue
+            q = [idx.get((c[0] + o[0], c[1] + o[1], c[2] + o[2])) for o in off[a]]
+            if any(v is None for v in q): continue
+            sp = [0, 1, 2, 0, 2, 3] if wgt[q[0]] * wgt[q[2]] > wgt[q[1]] * wgt[q[3]] else [0, 1, 3, 3, 1, 2]
+            tris += [q[k] for k in sp]
+    new = {}
+    for v in tris:
+        if v not in new: new[v] = len(new)
+    return np.array([pos[v] for v in new]).reshape(-1, 3), np.array([new[v] for v in tris])
+
 def main():
     d = sys.argv[1]; src = os.path.join(d, "src"); os.makedirs(src, exist_ok=True)
     def dump(name, a): np.asarray(a, dtype=f32).tofile(os.path.join(d, name))
@@ -267,7 +339,20 @@ def main():
     sd = SsDec(4, [16, 8], 1, 1, 1); save("ss_dec", sd)
     z = rng.standard_normal((3, 3, 3, 4))
     dump("v_z.bin", z); dump("v_meta.bin", [3]); dump("v_ref_out.bin", sd.forward(z))
-    print("escrito em %s: 4 checkpoints minusculos em src/ e as referencias" % d)
+    # --- decodificador esparso: 23 voxels de uma grade 6^3, latente de 4 canais, canais 16 -> 8 -> 4 (duas ampliacoes)
+    pd = SpDec("FlexiDualGridVaeDecoder", 4, [16, 8, 4], [2, 1, 0], 7, True); save("shape_dec", pd)
+    pt = SpDec("SparseUnetVaeDecoder", 4, [16, 8, 4], [2, 1, 0], 6, False); save("tex_dec", pt)
+    ids = np.sort(rng.choice(6 ** 3, 23, replace=False)); pc = np.stack([ids // 36, ids // 6 % 6, ids % 6], -1)
+    pz = rng.standard_normal((23, 4)); tz = rng.standard_normal((23, 4))
+    oc, of, subs = pd.forward(pz, pc)
+    of[:, 3:6] += 1.0                                                     # mais arestas marcadas, para a malha ter o que conferir
+    mv, mt = dual_mesh(oc, of, 24)
+    c1, _, _ = pd.forward(pz, pc, stop=1)
+    _, tf, _ = pt.forward(tz, pc, guide=subs)
+    dump("p_meta.bin", [23, 6, len(oc), len(c1), len(mv), len(mt) // 3]); dump("p_coords.bin", pc); dump("p_z.bin", pz); dump("p_tz.bin", tz)
+    dump("p_ref_coords.bin", oc); dump("p_ref_out.bin", of); dump("p_ref_up1.bin", c1); dump("p_ref_verts.bin", mv); dump("p_ref_tris.bin", mt)
+    dump("p_ref_tex.bin", tf)
+    print("escrito em %s: 6 checkpoints minusculos em src/ e as referencias" % d)
 
 if __name__ == "__main__":
     main()

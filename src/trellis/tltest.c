@@ -89,14 +89,54 @@ static int tlt_ssdec(const char *dir) {
     printf("decodificador da estrutura: latente %d^3 x %d -> %d^3 x %d\n", R, (int)in->dim[0], Ro, Co);
     return tlt_cmp(dir, "logitos de ocupacao [voxel][saida]", "v_ref_out.bin", out, (size_t)Ro * Ro * Ro * Co);
 }
+/* a referencia de coordenadas e indices vem em float: compara como inteiros exatos */
+static int tlt_cmp_int(const char *dir, const char *what, const char *file, const int *a, size_t n) {
+    float *b = tlt_ref(dir, file, n);
+    if (!b) { printf("  %-52s FALHOU (sem referencia ou tamanho diferente)\n", what); return 1; }
+    size_t bad = 0; for (size_t i = 0; i < n; i++) bad += (int)lrintf(b[i]) != a[i];
+    printf("  %-52s %s  %zu de %zu diferentes\n", what, bad ? "FALHOU" : "OK    ", bad, n);
+    free(b);
+    return bad ? 1 : 0;
+}
+static int tlt_shape(const char *dir) {
+    char p[1300]; snprintf(p, sizeof p, "%s/shape_dec.gguf", dir);
+    FxDit F, T; if (!fxd_open(&F, p)) return 1;
+    snprintf(p, sizeof p, "%s/tex_dec.gguf", dir); if (!fxd_open(&T, p)) return 1;
+    float *meta = tlt_ref(dir, "p_meta.bin", 6); if (!meta) return 1;
+    const int n = (int)meta[0], R = (int)meta[1], no = (int)meta[2], n1 = (int)meta[3], nv = (int)meta[4], nt = (int)meta[5];
+    const int L = tls_width(&F.g, "from_latent.weight", 0);
+    float *cf = tlt_ref(dir, "p_coords.bin", (size_t)n * 3), *z = tlt_ref(dir, "p_z.bin", (size_t)n * L), *tz = tlt_ref(dir, "p_tz.bin", (size_t)n * L);
+    if (!cf || !z || !tz) return 1;
+    int *co = tlt_ints(cf, (size_t)n * 3), bad = 0;
+    TlsOut o, u, t;
+    if (!tls_decode(&F, z, co, n, R, -1, NULL, &o)) { printf("decodificador de forma: FALHOU (nao rodou)\n"); return 1; }
+    printf("decodificador esparso: %d voxels em %d^3 x %d -> %d voxels em %d^3 x %d (%d ampliacoes)\n", n, R, L, o.n, o.res, o.C, o.nsub);
+    if (o.n != no || o.C != 7) { printf("  FALHOU: a referencia tem %d voxels\n", no); return 1; }
+    bad += tlt_cmp_int(dir, "coordenadas dos voxels finais [n][3]", "p_ref_coords.bin", o.co, (size_t)o.n * 3);
+    bad += tlt_cmp(dir, "saida da forma [n][7]", "p_ref_out.bin", o.f, (size_t)o.n * 7);
+    for (int i = 0; i < o.n; i++) for (int a = 3; a < 6; a++) o.f[(size_t)i * 7 + a] += 1.0f;      /* o mesmo deslocamento das marcas que a referencia usa na malha */
+    TlsMesh m; tls_mesh(o.co, o.f, o.n, o.res, &m);
+    if (m.nv != nv || m.nt != nt) { printf("  malha: FALHOU, %d vertices e %d triangulos, referencia %d e %d\n", m.nv, m.nt, nv, nt); bad++; }
+    else { bad += tlt_cmp(dir, "vertices da malha [nv][3]", "p_ref_verts.bin", m.v, (size_t)m.nv * 3); bad += tlt_cmp_int(dir, "triangulos da malha [nt][3]", "p_ref_tris.bin", m.t, (size_t)m.nt * 3); }
+    if (!tls_decode(&F, z, co, n, R, 1, NULL, &u) || u.n != n1) { printf("  so as coordenadas depois de 1 ampliacao: FALHOU\n"); bad++; }
+    else bad += tlt_cmp_int(dir, "coordenadas depois de 1 ampliacao [n][3]", "p_ref_up1.bin", u.co, (size_t)u.n * 3);
+    if (!tls_decode(&T, tz, co, n, R, -1, &o, &t) || t.n != o.n || t.C != 6) { printf("  decodificador de material guiado: FALHOU\n"); bad++; }
+    else bad += tlt_cmp(dir, "saida do material, filhos guiados [n][6]", "p_ref_tex.bin", t.f, (size_t)t.n * 6);
+    return bad;
+}
 static int tlt_selftest(const char *dir) {
     int bad = 0;
-    bad += tlt_dino(dir); bad += tlt_dense(dir); bad += tlt_sparse(dir); bad += tlt_ssdec(dir);
+    bad += tlt_dino(dir); bad += tlt_dense(dir); bad += tlt_sparse(dir); bad += tlt_ssdec(dir); bad += tlt_shape(dir);
     printf("RESULTADO: %s\n", bad ? "FALHOU" : "todos passaram");
     return bad ? 1 : 0;
 }
 
 static int trellis_main(int argc, char **argv) {
+    fxv.tried = 1;      /* o caminho Vulkan do FLUX so sabe pesos Q4_K/Q5_K: aqui nao serve, e abrir o Vulkan tomaria VRAM da CUDA */
+    if (argc >= 3 && !strcmp(argv[0], "image")) return tlg_image(argv[1], argv[2]);
+    if (argc >= 3 && !strcmp(argv[0], "structure")) return tlg_structure(argc - 1, argv + 1);
+    if (argc >= 3 && !strcmp(argv[0], "generate")) return tlg_generate(argc - 1, argv + 1);
+    if (argc >= 1 && !strcmp(argv[0], "gpucheck")) return tlg_gpucheck(argc >= 2 ? atoi(argv[1]) : 512, argc >= 3 ? atoi(argv[2]) : 320);
     if (argc >= 3 && !strcmp(argv[0], "convert")) return tlc_convert(argv[1], argv[2]);
     if (argc >= 2 && !strcmp(argv[0], "selftest")) return tlt_selftest(argv[1]);
     if (argc >= 3 && !strcmp(argv[0], "check") && !strcmp(argv[1], "dino")) {      /* so o cabecalho: formas e chaves */
@@ -109,6 +149,6 @@ static int trellis_main(int argc, char **argv) {
         printf("fluxo: dim %d, %d cabecas de %d, %d blocos, entrada %d, saida %d, condicao %d, MLP %d, resolucao %d\n", M.dim, M.heads, M.hd, M.nblk, M.inc, M.outc, M.cond, M.mlp, M.res);
         return 0;
     }
-    fprintf(stderr, "uso: katana trellis convert <arquivo.safetensors> <saida.gguf>\n     katana trellis check dino|flow <arquivo.gguf>      so o cabecalho: formas e chaves\n     katana trellis selftest <pasta de tools/trellis/selftest.sh>\n(docs/trellis.md: o gerador de objetos 3D a partir de uma foto ainda nao gera; so estas pecas existem)\n");
+    fprintf(stderr, "uso: katana trellis image <foto> <saida.png>                    o recorte que o codificador de imagem vai ver\n     katana trellis structure <foto> <prefixo> [--seed N] [--steps N]      a primeira etapa: latente da estrutura (e ocupacao, com o decodificador)\n     katana trellis generate <foto> <prefixo> [--mode 512|1024] [--seed N] [--steps N] [--structure sphere|<coords.bin>] [--no-material]      ate a malha pesada (.obj, .glb com cor por vertice)\n     katana trellis gpucheck [fichas] [fichas da condicao]      a rede da estrutura, placa contra CPU\n     katana trellis convert <arquivo.safetensors> <saida.gguf>\n     katana trellis check dino|flow <arquivo.gguf>      so o cabecalho: formas e chaves\n     katana trellis selftest <pasta de tools/trellis/selftest.sh>\n(docs/trellis.md: o gerador de objetos 3D a partir de uma foto ainda nao gera uma malha; so estas pecas existem)\n");
     return 1;
 }

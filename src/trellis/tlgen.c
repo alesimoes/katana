@@ -1,0 +1,381 @@
+/* ============================ trellis: as etapas do gerador com os pesos de verdade ===============================
+ * A primeira etapa (docs/trellis.md): foto -> fichas da imagem -> latente da estrutura (grade 16^3 de 8 canais, 12 passos do
+ * amostrador) -> ocupacao 64^3 -> coordenadas dos voxels ocupados (32^3 no modo padrao). Depois: latente de forma -> voxels finos ->
+ * malha; latente de material -> cor por voxel -> cor por vertice.
+ *
+ * Onde os pesos ficam (pasta de modelos): dinov3/dino_f16.gguf; trellis2/gguf/<nome>.gguf, convertido na primeira vez a partir de
+ * trellis2/ckpts/<nome>.safetensors. O decodificador da estrutura (ss_dec_conv3d_16l8_fp16, de outro repositorio) pode nao estar na
+ * maquina: sem ele a etapa para no latente e avisa.
+ *
+ * katana trellis image <foto> <saida.png>                    so a entrada: o recorte que o codificador vai ver
+ * katana trellis structure <foto> <prefixo> [--seed N] [--steps N]
+ *     grava <prefixo>.crop.png, <prefixo>.ss_latent.bin (float32 [4096][8]) e, com o decodificador, <prefixo>.coords.bin
+ *     (int32: lado, n, depois n vezes x y z)
+ * katana trellis generate <foto> <prefixo> [--mode 512|1024] [--seed N] [--steps N] [--structure sphere|<coords.bin>] [--no-material]
+ *     todas as etapas ate a malha pesada com cor por vertice: <prefixo>.obj e <prefixo>.glb (a entrada do acabamento)
+ * katana trellis gpucheck [fichas] [fichas da condicao]      a rede da estrutura com entrada aleatoria: placa contra CPU
+ *
+ * Estado: ver docs/trellis.md. O ruido e o do gerador do katana (nao o da referencia): a mesma semente nao da o mesmo objeto la e aqui. */
+
+static void tlg_path(char *o, size_t cap, const char *rel) { snprintf(o, cap, "%s/%s", models_dir(), rel); }
+static int tlg_exists(const char *p) { FILE *f = fopen(p, "rb"); if (f) fclose(f); return f != NULL; }
+/* caminho do GGUF de um checkpoint do trellis2, convertendo se ainda nao existe. 1 = ok; 0 = a origem nao esta na maquina (quiet) ou falhou */
+static int tlg_weights(char *gguf, size_t cap, const char *name, int quiet) {
+    char rel[300], src[4400];
+    snprintf(rel, sizeof rel, "trellis2/gguf/%s.gguf", name); tlg_path(gguf, cap, rel);
+    if (tlg_exists(gguf)) return 1;
+    snprintf(rel, sizeof rel, "trellis2/ckpts/%s.safetensors", name); tlg_path(src, sizeof src, rel);
+    if (!tlg_exists(src)) { if (!quiet) fprintf(stderr, "trellis: faltam os pesos %s (nem o GGUF nem o safetensors)\n", src); return 0; }
+    mkdir_parents(gguf);
+    return tlc_convert(src, gguf) == 0;
+}
+static int tlg_write(const char *prefix, const char *suf, const void *p, size_t bytes) {
+    char path[2100]; snprintf(path, sizeof path, "%s%s", prefix, suf);
+    FILE *f = fopen(path, "wb");
+    if (!f || fwrite(p, 1, bytes, f) != bytes) { fprintf(stderr, "trellis: nao consegui gravar %s\n", path); if (f) fclose(f); return 0; }
+    fclose(f);
+    printf("  gravado %s\n", path);
+    return 1;
+}
+static void tlg_stats(const char *what, const float *x, size_t n) {
+    double s = 0, s2 = 0, mn = 1e30, mx = -1e30; size_t bad = 0;
+    for (size_t i = 0; i < n; i++) { const double v = x[i]; if (!(v == v) || v > 1e30 || v < -1e30) { bad++; continue; } s += v; s2 += v * v; if (v < mn) mn = v; if (v > mx) mx = v; }
+    const double m = s / (double)(n - bad ? n - bad : 1);
+    printf("  %s: media %.4f, desvio %.4f, min %.3f, max %.3f%s\n", what, m, sqrt(s2 / (double)(n - bad ? n - bad : 1) - m * m), mn, mx, bad ? "  (TEM VALORES NAO FINITOS)" : "");
+}
+
+/* recorte [S][S][3] -> fichas da imagem na resolucao res: [*ntok][1024] (memoria nova; NULL se falhou) */
+static float *tlg_cond(const TlDino *D, const uint8_t *crop, int S, int res, int *ntok) {
+    float *img = tli_tensor(crop, S, res);
+    const int n = tld_tokens(D, res, res);
+    float *tok = xalloc((size_t)n * D->dim, 4);
+    const double t0 = sdt_now();
+    const int ok = tld_forward(D, img, res, res, tok);
+    free(img);
+    if (!ok) { free(tok); return NULL; }
+    printf("  fichas da imagem em %d: %d x %d, %.1f s\n", res, n, D->dim, sdt_now() - t0);
+    *ntok = n;
+    return tok;
+}
+static int tlg_crop_png(const char *path, const uint8_t *crop, int S) {
+    uint8_t *px = xalloc((size_t)S * S, 4);
+    for (size_t i = 0; i < (size_t)S * S; i++) { memcpy(px + 4 * i, crop + 3 * i, 3); px[4 * i + 3] = 255; }
+    const int ok = rgba_png_write(path, px, S, S);
+    free(px);
+    return ok;
+}
+
+/* o amostrador avisando o passo: embrulha a rede */
+typedef struct { TlfCall c; int calls; double t0; } TlgCall;
+static int tlg_call(void *cx, const float *x, float t1000, const float *cond, float *v) {
+    TlgCall *g = cx;
+    const double t0 = sdt_now();
+    const int ok = tlf_call(&g->c, x, t1000, cond, v);
+    g->calls++;
+    fprintf(stderr, "  rede %d: t %.3f, %.1f s (total %.0f s)\n", g->calls, t1000 / 1000.0, sdt_now() - t0, sdt_now() - g->t0);
+    return ok;
+}
+
+static int tlg_image(const char *photo, const char *out) {
+    int S = 0; uint8_t *crop = tli_prepare(photo, &S);
+    if (!crop) return 1;
+    const int ok = tlg_crop_png(out, crop, S);
+    if (ok) printf("katana trellis image: recorte de %d x %d em %s\n", S, S, out);
+    free(crop);
+    return ok ? 0 : 1;
+}
+
+static int tlg_structure(int argc, char **argv) {
+    const char *photo = argv[0], *prefix = argv[1];
+    uint64_t seed = 42; int steps = 12;
+    for (int i = 2; i + 1 < argc; i += 2) {
+        if (!strcmp(argv[i], "--seed")) seed = strtoull(argv[i + 1], NULL, 10);
+        else if (!strcmp(argv[i], "--steps")) steps = atoi(argv[i + 1]);
+        else { fprintf(stderr, "trellis: opcao %s desconhecida\n", argv[i]); return 1; }
+    }
+    if (steps < 1) steps = 1;
+    char p[4400], pd[4400];
+    const double tall = sdt_now();
+    /* 1. a foto */
+    int S = 0; uint8_t *crop = tli_prepare(photo, &S);
+    if (!crop) return 1;
+    printf("katana trellis structure: %s, objeto recortado em %d x %d, semente %llu, %d passos\n", photo, S, S, (unsigned long long)seed, steps);
+    snprintf(p, sizeof p, "%s.crop.png", prefix);
+    if (tlg_crop_png(p, crop, S)) printf("  gravado %s\n", p);
+    /* 2. as fichas da imagem em 512 */
+    tlg_path(pd, sizeof pd, "dinov3/dino_f16.gguf");
+    TlDino D; if (!tld_open(&D, pd)) { fprintf(stderr, "trellis: falta o codificador de imagem em %s\n", pd); return 1; }
+    int m = 0; float *cond = tlg_cond(&D, crop, S, 512, &m);
+    free(crop);
+    if (!cond) return 1;
+    tlg_stats("fichas da imagem", cond, (size_t)m * D.dim);
+    fxd_wdrop();                                               /* os paineis do codificador nao servem mais */
+    /* 3. o latente da estrutura */
+    if (!tlg_weights(p, sizeof p, "ss_flow_img_dit_1_3B_64_bf16", 0)) return 1;
+    TlFlow M; if (!tlf_open(&M, p)) return 1;
+    if (M.cond != D.dim || M.res < 1) { fprintf(stderr, "trellis: %s nao casa com o codificador (condicao %d, resolucao %d)\n", p, M.cond, M.res); return 1; }
+    const int R = M.res, n = R * R * R;
+    float *x = xalloc((size_t)n * M.inc, 4), *neg = xalloc((size_t)m * M.cond, 4);
+    { SdpRng r = { seed, 0, 0 }; for (size_t i = 0; i < (size_t)n * M.inc; i++) x[i] = sdp_rng_gauss(&r); }
+    int *co = xalloc((size_t)n * 3, sizeof(int));
+    for (int i = 0; i < n; i++) { co[3 * i] = i / (R * R); co[3 * i + 1] = i / R % R; co[3 * i + 2] = i % R; }
+    const TlSampler sp = { steps, 7.5f, 0.7f, 0.6f, 1.0f, 5.0f, 1e-5f };
+    TlgCall call = { { &M, co, n, m, NULL }, 0, sdt_now() };
+    printf("  estrutura: %d fichas de %d canais, %d blocos, condicao %d fichas\n", n, M.inc, M.nblk, m);
+    if (!tl_sample(tlg_call, &call, x, (size_t)n * M.inc, cond, neg, &sp)) { fprintf(stderr, "trellis: o amostrador da estrutura falhou\n"); return 1; }
+    printf("  estrutura: %d chamadas da rede em %.0f s\n", call.calls, sdt_now() - call.t0);
+    tlc_report();
+    tlf_close(&M);
+    free(cond); free(neg); free(co);
+    tlg_stats("latente da estrutura", x, (size_t)n * M.inc);
+    if (!tlg_write(prefix, ".ss_latent.bin", x, (size_t)n * M.inc * 4)) return 1;
+    /* 4. a ocupacao */
+    if (!tlg_weights(p, sizeof p, "ss_dec_conv3d_16l8_fp16", 1)) {
+        printf("  o decodificador da estrutura (ss_dec_conv3d_16l8_fp16) nao esta na maquina: a etapa para no latente (%.0f s)\n", sdt_now() - tall);
+        free(x); return 0;
+    }
+    SdgFile g; if (!sdg_open(&g, p)) return 1;
+    int Ro = 0, Co = 0;
+    const double td = sdt_now();
+    float *lg = tlv_ssdec(&g, x, R, &Ro, &Co);
+    free(x);
+    if (!lg || Co != 1) { fprintf(stderr, "trellis: o decodificador da estrutura falhou\n"); free(lg); return 1; }
+    /* ocupado = logito > 0; o modo padrao junta 2x2x2 (maximo) para a grade de 32 */
+    const int Rc = 32, q = Ro / Rc;
+    if (q < 1 || Ro % Rc) { fprintf(stderr, "trellis: ocupacao de lado %d nao reduz para %d\n", Ro, Rc); free(lg); return 1; }
+    uint8_t *occ = xalloc((size_t)Rc * Rc * Rc, 1); int full = 0, cnt = 0;
+    for (int d = 0; d < Ro; d++) for (int h = 0; h < Ro; h++) for (int w = 0; w < Ro; w++)
+        if (lg[((size_t)d * Ro + h) * Ro + w] > 0) { full++; occ[((size_t)(d / q) * Rc + h / q) * Rc + w / q] = 1; }
+    free(lg);
+    for (size_t i = 0; i < (size_t)Rc * Rc * Rc; i++) cnt += occ[i];
+    int32_t *out = xalloc((size_t)cnt * 3 + 2, sizeof(int32_t)); out[0] = Rc; out[1] = cnt; int k = 2;
+    for (int d = 0; d < Rc; d++) for (int h = 0; h < Rc; h++) for (int w = 0; w < Rc; w++) if (occ[((size_t)d * Rc + h) * Rc + w]) { out[k++] = d; out[k++] = h; out[k++] = w; }
+    free(occ);
+    printf("  ocupacao: %d de %d voxels em %d^3, %d em %d^3, %.1f s\n", full, Ro * Ro * Ro, Ro, cnt, Rc, sdt_now() - td);
+    const int ok = tlg_write(prefix, ".coords.bin", out, (size_t)k * 4);
+    free(out);
+    printf("  etapa da estrutura em %.0f s\n", sdt_now() - tall);
+    return ok ? 0 : 1;
+}
+
+/* ---------- as etapas seguintes: latente de forma, decodificador, malha, material ---------- */
+/* media e desvio por canal de um latente, lidos de trellis2/pipeline.json (chave shape_slat_normalization ou tex_slat_normalization) */
+static int tlg_norm(const char *key, float *mean, float *sd, int C) {
+    char p[4400]; tlg_path(p, sizeof p, "trellis2/pipeline.json");
+    JV j; if (!tlg_exists(p) || !cv_json_file(p, &j)) { fprintf(stderr, "trellis: nao li %s\n", p); return 0; }
+    const JV *a = jget(&j, "args"), *nz = a ? jget(a, key) : NULL, *m = nz ? jget(nz, "mean") : NULL, *s = nz ? jget(nz, "std") : NULL;
+    if (!m || !s || m->t != J_ARR || s->t != J_ARR || (int)m->n != C || (int)s->n != C) { fprintf(stderr, "trellis: %s sem %s de %d canais\n", p, key, C); return 0; }
+    for (int i = 0; i < C; i++) { mean[i] = (float)(m->v[i].isint ? (double)m->v[i].i : m->v[i].num); sd[i] = (float)(s->v[i].isint ? (double)s->v[i].i : s->v[i].num); }
+    return 1;
+}
+/* amostra um latente esparso nos voxels co [n][3] com a rede `name`; concat (ou NULL) e colado na entrada a cada chamada.
+ * Devolve [n][saida] na escala da rede (sem desfazer a normalizacao); NULL se falhou */
+static float *tlg_slat(const char *name, const char *what, const int *co, int n, const float *cond, int m, int cdim, const float *concat, const TlSampler *sp, uint64_t seed) {
+    char p[4400];
+    if (!tlg_weights(p, sizeof p, name, 0)) return NULL;
+    TlFlow M; if (!tlf_open(&M, p)) return NULL;
+    if (M.cond != cdim) { fprintf(stderr, "trellis: %s nao casa com o codificador de imagem\n", p); return NULL; }
+    float *x = xalloc((size_t)n * M.outc, 4), *neg = xalloc((size_t)m * M.cond, 4);
+    { SdpRng r = { seed, 0, 0 }; for (size_t i = 0; i < (size_t)n * M.outc; i++) x[i] = sdp_rng_gauss(&r); }
+    TlgCall call = { { &M, co, n, m, concat }, 0, sdt_now() };
+    printf("  %s: %d voxels de %d canais (entrada da rede %d), condicao %d fichas\n", what, n, M.outc, M.inc, m);
+    const int ok = tl_sample(tlg_call, &call, x, (size_t)n * M.outc, cond, neg, sp);
+    printf("  %s: %d chamadas da rede em %.0f s\n", what, call.calls, sdt_now() - call.t0);
+    tlc_report();
+    tlf_close(&M); free(neg);
+    if (!ok) { fprintf(stderr, "trellis: o amostrador falhou (%s)\n", what); free(x); return NULL; }
+    tlg_stats(what, x, (size_t)n * M.outc);
+    return x;
+}
+static int tlg_cmp3(const void *a, const void *b) { const int *x = a, *y = b; for (int i = 0; i < 3; i++) if (x[i] != y[i]) return x[i] < y[i] ? -1 : 1; return 0; }
+/* casca de esfera numa grade de 32: estrutura inventada, so para exercitar as etapas seguintes sem o decodificador da estrutura */
+static int *tlg_sphere(int *n) {
+    int *co = xalloc((size_t)32 * 32 * 32 * 3, sizeof(int)), k = 0;
+    for (int x = 0; x < 32; x++) for (int y = 0; y < 32; y++) for (int z = 0; z < 32; z++) {
+        const double d = sqrt((x - 15.5) * (x - 15.5) + (y - 15.5) * (y - 15.5) + (z - 15.5) * (z - 15.5));
+        if (d > 9.5 && d < 11.5) { co[3 * k] = x; co[3 * k + 1] = y; co[3 * k + 2] = z; k++; }
+    }
+    *n = k;
+    return co;
+}
+/* GLB minimo da malha pesada: posicoes, cor por vertice (cor base e alfa) e, como atributos proprios, _METALLIC e _ROUGHNESS.
+ * E a entrada do acabamento (studio finish), nao o arquivo final. col [nv][6] ou NULL */
+static int tlg_glb_write(const char *path, const TlsMesh *m, const float *col) {
+    const size_t nv = (size_t)m->nv, ni = (size_t)m->nt * 3;
+    const size_t bpos = nv * 12, bcol = col ? nv * 4 : 0, bmr = col ? nv * 8 : 0, bidx = ni * 4, nbin = bpos + bcol + bmr + bidx;
+    float lo[3] = { 1e30f, 1e30f, 1e30f }, hi[3] = { -1e30f, -1e30f, -1e30f };
+    for (size_t i = 0; i < nv; i++) for (int a = 0; a < 3; a++) { const float v = m->v[3 * i + a]; if (v < lo[a]) lo[a] = v; if (v > hi[a]) hi[a] = v; }
+    char js[3000]; int k = 0;
+    k += snprintf(js + k, sizeof js - (size_t)k, "{\"asset\":{\"version\":\"2.0\",\"generator\":\"katana trellis\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"mesh\":0,\"name\":\"object\"}],"
+        "\"materials\":[{\"name\":\"voxel\",\"pbrMetallicRoughness\":{\"metallicFactor\":0.0,\"roughnessFactor\":0.6},\"doubleSided\":true}],"
+        "\"meshes\":[{\"primitives\":[{\"attributes\":{\"POSITION\":0%s},\"indices\":%d,\"material\":0}]}],\"buffers\":[{\"byteLength\":%zu}],\"bufferViews\":[", col ? ",\"COLOR_0\":1,\"_METALLIC\":2,\"_ROUGHNESS\":3" : "", col ? 4 : 1, nbin);
+    k += snprintf(js + k, sizeof js - (size_t)k, "{\"buffer\":0,\"byteOffset\":0,\"byteLength\":%zu,\"target\":34962}", bpos);
+    if (col) k += snprintf(js + k, sizeof js - (size_t)k, ",{\"buffer\":0,\"byteOffset\":%zu,\"byteLength\":%zu,\"target\":34962},{\"buffer\":0,\"byteOffset\":%zu,\"byteLength\":%zu,\"byteStride\":8,\"target\":34962}", bpos, bcol, bpos + bcol, bmr);
+    k += snprintf(js + k, sizeof js - (size_t)k, ",{\"buffer\":0,\"byteOffset\":%zu,\"byteLength\":%zu,\"target\":34963}],\"accessors\":[", bpos + bcol + bmr, bidx);
+    k += snprintf(js + k, sizeof js - (size_t)k, "{\"bufferView\":0,\"componentType\":5126,\"count\":%zu,\"type\":\"VEC3\",\"min\":[%.6f,%.6f,%.6f],\"max\":[%.6f,%.6f,%.6f]}", nv, lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]);
+    if (col) k += snprintf(js + k, sizeof js - (size_t)k, ",{\"bufferView\":1,\"componentType\":5121,\"normalized\":true,\"count\":%zu,\"type\":\"VEC4\"},{\"bufferView\":2,\"componentType\":5126,\"count\":%zu,\"type\":\"SCALAR\"},{\"bufferView\":2,\"byteOffset\":4,\"componentType\":5126,\"count\":%zu,\"type\":\"SCALAR\"}", nv, nv, nv);
+    k += snprintf(js + k, sizeof js - (size_t)k, ",{\"bufferView\":%d,\"componentType\":5125,\"count\":%zu,\"type\":\"SCALAR\"}]}", col ? 3 : 1, ni);
+    while (k % 4) js[k++] = ' ';
+    FILE *f = fopen(path, "wb");
+    if (!f) { fprintf(stderr, "trellis: nao consegui gravar %s\n", path); return 0; }
+    const uint32_t hd[5] = { 0x46546C67u, 2, (uint32_t)(12 + 8 + (size_t)k + 8 + nbin), (uint32_t)k, 0x4E4F534Au }, bh[2] = { (uint32_t)nbin, 0x004E4942u };
+    fwrite(hd, 4, 5, f); fwrite(js, 1, (size_t)k, f); fwrite(bh, 4, 2, f);
+    fwrite(m->v, 12, nv, f);
+    if (col) {
+        uint8_t *c8 = xalloc(nv, 4); float *mr = xalloc(nv, 8);
+        for (size_t i = 0; i < nv; i++) {
+            const float *c = col + 6 * i;
+            for (int a = 0; a < 3; a++) { const float v = c[a] < 0 ? 0 : c[a] > 1 ? 1 : c[a]; c8[4 * i + a] = (uint8_t)(v * 255.0f + 0.5f); }
+            { const float v = c[5] < 0 ? 0 : c[5] > 1 ? 1 : c[5]; c8[4 * i + 3] = (uint8_t)(v * 255.0f + 0.5f); }
+            mr[2 * i] = c[3] < 0 ? 0 : c[3] > 1 ? 1 : c[3]; mr[2 * i + 1] = c[4] < 0 ? 0 : c[4] > 1 ? 1 : c[4];
+        }
+        fwrite(c8, 4, nv, f); fwrite(mr, 8, nv, f); free(c8); free(mr);
+    }
+    fwrite(m->t, 4, ni, f);
+    const int ok = fclose(f) == 0;
+    if (ok) printf("  gravado %s (%d vertices, %d triangulos%s)\n", path, m->nv, m->nt, col ? ", cor por vertice" : "");
+    return ok;
+}
+
+/* katana trellis generate <foto> <prefixo> [--mode 512|1024] [--seed N] [--steps N] [--structure sphere|<arquivo .coords.bin>] [--no-material]
+ * A foto ate a malha pesada com cor por vertice: <prefixo>.obj e <prefixo>.glb. O acabamento (reducao, UV, texturas) e outro comando. */
+static int tlg_generate(int argc, char **argv) {
+    const char *photo = argv[0], *prefix = argv[1], *structure = NULL;
+    uint64_t seed = 42; int steps = 12, mode = 1024, material = 1;
+    for (int i = 2; i < argc; i++) {
+        if (!strcmp(argv[i], "--no-material")) { material = 0; continue; }
+        if (i + 1 >= argc) { fprintf(stderr, "trellis: falta o valor de %s\n", argv[i]); return 1; }
+        if (!strcmp(argv[i], "--seed")) seed = strtoull(argv[++i], NULL, 10);
+        else if (!strcmp(argv[i], "--steps")) steps = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--mode")) mode = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--structure")) structure = argv[++i];
+        else { fprintf(stderr, "trellis: opcao %s desconhecida\n", argv[i]); return 1; }
+    }
+    if (mode != 512 && mode != 1024) { fprintf(stderr, "trellis: --mode 512 ou 1024 (1024 = cascata, o padrao)\n"); return 1; }
+    if (steps < 1) steps = 1;
+    char p[4400], pd[4400];
+    const double tall = sdt_now();
+    float mean_s[32], sd_s[32], mean_t[32], sd_t[32];
+    if (!tlg_norm("shape_slat_normalization", mean_s, sd_s, 32) || !tlg_norm("tex_slat_normalization", mean_t, sd_t, 32)) return 1;
+    /* 1. a foto e as fichas da imagem */
+    int S = 0; uint8_t *crop = tli_prepare(photo, &S);
+    if (!crop) return 1;
+    printf("katana trellis generate: %s, objeto %d x %d, modo %d, semente %llu, %d passos\n", photo, S, S, mode, (unsigned long long)seed, steps);
+    snprintf(p, sizeof p, "%s.crop.png", prefix); if (tlg_crop_png(p, crop, S)) printf("  gravado %s\n", p);
+    tlg_path(pd, sizeof pd, "dinov3/dino_f16.gguf");
+    TlDino D; if (!tld_open(&D, pd)) { fprintf(stderr, "trellis: falta o codificador de imagem em %s\n", pd); return 1; }
+    int m5 = 0, m10 = 0; float *c5 = tlg_cond(&D, crop, S, 512, &m5), *c10 = mode == 1024 ? tlg_cond(&D, crop, S, 1024, &m10) : NULL;
+    free(crop); fxd_wdrop();
+    if (!c5 || (mode == 1024 && !c10)) return 1;
+    /* 2. a estrutura: voxels ocupados numa grade de 32 */
+    int n = 0, *co = NULL;
+    if (structure && !strcmp(structure, "sphere")) { co = tlg_sphere(&n); printf("  estrutura INVENTADA (casca de esfera, %d voxels): o resultado nao e o objeto da foto\n", n); }
+    else {
+        char cf[2100];
+        if (structure) snprintf(cf, sizeof cf, "%s", structure);
+        else {
+            char *av[8]; char sb[32], tb[32]; snprintf(sb, sizeof sb, "%llu", (unsigned long long)seed); snprintf(tb, sizeof tb, "%d", steps);
+            av[0] = (char *)photo; av[1] = (char *)prefix; av[2] = "--seed"; av[3] = sb; av[4] = "--steps"; av[5] = tb;
+            if (tlg_structure(6, av) != 0) return 1;
+            snprintf(cf, sizeof cf, "%s.coords.bin", prefix);
+        }
+        int64_t sz = 0; const uint8_t *b = map_file(cf, &sz);
+        if (!b || sz < 8) { fprintf(stderr, "trellis: sem as coordenadas da estrutura (%s): falta o decodificador da estrutura\n", cf); return 1; }
+        int32_t h2[2]; memcpy(h2, b, 8);
+        if (h2[0] != 32 || h2[1] < 1 || sz != 8 + (int64_t)h2[1] * 12) { fprintf(stderr, "trellis: %s nao e uma estrutura de grade 32\n", cf); return 1; }
+        n = h2[1]; co = xalloc((size_t)n * 3, sizeof(int)); memcpy(co, b + 8, (size_t)n * 12);
+    }
+    /* 3. o latente de forma (grade 32, condicao em 512) */
+    const TlSampler sps = { steps, 7.5f, 0.5f, 0.6f, 1.0f, 3.0f, 1e-5f }, spt = { steps, 1.0f, 0.0f, 0.6f, 0.9f, 3.0f, 1e-5f };
+    float *slat = tlg_slat("slat_flow_img2shape_dit_1_3B_512_bf16", "latente de forma (512)", co, n, c5, m5, D.dim, NULL, &sps, seed + 1);
+    if (!slat) return 1;
+    for (int i = 0; i < n; i++) for (int c = 0; c < 32; c++) slat[(size_t)i * 32 + c] = slat[(size_t)i * 32 + c] * sd_s[c] + mean_s[c];
+    if (!tlg_weights(p, sizeof p, "shape_dec_next_dc_f16c32_fp16", 0)) return 1;
+    FxDit SD; if (!fxd_open(&SD, p)) return 1;
+    int res0 = 32;
+    if (mode == 1024) {
+        /* cascata: o decodificador amplia 4 vezes so as coordenadas (grade 512); viram a grade 64 do latente de 1024 */
+        TlsOut up; const double t0 = sdt_now();
+        if (!tls_decode(&SD, slat, co, n, 32, 4, NULL, &up)) return 1;
+        for (int i = 0; i < up.n * 3; i++) up.co[i] /= 8;
+        qsort(up.co, (size_t)up.n, 3 * sizeof(int), tlg_cmp3);
+        int k = 0; for (int i = 0; i < up.n; i++) if (!k || tlg_cmp3(up.co + 3 * i, up.co + 3 * (k - 1))) { memmove(up.co + 3 * k, up.co + 3 * i, 3 * sizeof(int)); k++; }
+        printf("  cascata: %d voxels na grade 512 -> %d fichas na grade 64, %.0f s\n", up.n, k, sdt_now() - t0);
+        free(co); co = xalloc((size_t)k * 3, sizeof(int)); memcpy(co, up.co, (size_t)k * 3 * sizeof(int)); n = k; res0 = 64;
+        tls_out_free(&up); free(slat); fxd_wdrop();
+        slat = tlg_slat("slat_flow_img2shape_dit_1_3B_1024_bf16", "latente de forma (1024)", co, n, c10, m10, D.dim, NULL, &sps, seed + 2);
+        if (!slat) return 1;
+        for (int i = 0; i < n; i++) for (int c = 0; c < 32; c++) slat[(size_t)i * 32 + c] = slat[(size_t)i * 32 + c] * sd_s[c] + mean_s[c];
+    }
+    /* 4. a forma: voxels finos e a malha */
+    TlsOut sh; double t0 = sdt_now();
+    if (!tls_decode(&SD, slat, co, n, res0, -1, NULL, &sh) || sh.C != 7) { fprintf(stderr, "trellis: o decodificador de forma falhou\n"); return 1; }
+    fxd_wdrop();
+    printf("  forma: %d voxels na grade %d, %.0f s\n", sh.n, sh.res, sdt_now() - t0);
+    tlg_stats("saida da forma", sh.f, (size_t)sh.n * 7);
+    TlsMesh mesh; tls_mesh(sh.co, sh.f, sh.n, sh.res, &mesh);
+    printf("  malha: %d vertices, %d triangulos\n", mesh.nv, mesh.nt);
+    if (mesh.nt < 1) { fprintf(stderr, "trellis: a malha saiu vazia\n"); return 1; }
+    snprintf(p, sizeof p, "%s.obj", prefix); if (tls_obj_write(p, &mesh)) printf("  gravado %s\n", p);
+    /* 5. o material: latente (ruido + o de forma colado, normalizado) e o decodificador guiado pelos filhos da forma */
+    float *vcol = NULL;
+    if (material) {
+        float *cc = xalloc((size_t)n * 32, 4);
+        for (int i = 0; i < n; i++) for (int c = 0; c < 32; c++) cc[(size_t)i * 32 + c] = (slat[(size_t)i * 32 + c] - mean_s[c]) / sd_s[c];
+        float *ts = tlg_slat(mode == 1024 ? "slat_flow_imgshape2tex_dit_1_3B_1024_bf16" : "slat_flow_imgshape2tex_dit_1_3B_512_bf16", "latente de material", co, n, mode == 1024 ? c10 : c5, mode == 1024 ? m10 : m5, D.dim, cc, &spt, seed + 3);
+        free(cc);
+        if (!ts) return 1;
+        for (int i = 0; i < n; i++) for (int c = 0; c < 32; c++) ts[(size_t)i * 32 + c] = ts[(size_t)i * 32 + c] * sd_t[c] + mean_t[c];
+        if (!tlg_weights(p, sizeof p, "tex_dec_next_dc_f16c32_fp16", 0)) return 1;
+        FxDit TD; if (!fxd_open(&TD, p)) return 1;
+        TlsOut tx; t0 = sdt_now();
+        if (!tls_decode(&TD, ts, co, n, res0, -1, &sh, &tx) || tx.C != 6 || tx.n != sh.n) { fprintf(stderr, "trellis: o decodificador de material falhou\n"); return 1; }
+        fxd_wdrop(); free(ts);
+        for (size_t i = 0; i < (size_t)tx.n * 6; i++) tx.f[i] = tx.f[i] * 0.5f + 0.5f;
+        printf("  material: %d voxels, %.0f s\n", tx.n, sdt_now() - t0);
+        tlg_stats("material (cor, metalico, rugosidade, alfa)", tx.f, (size_t)tx.n * 6);
+        /* cada vertice da malha e o vertice dual de um voxel (mesh.vox): leva o material desse voxel; os dois decodificadores
+         * dao os voxels na mesma ordem, porque o de material segue os filhos do de forma */
+        if (memcmp(tx.co, sh.co, (size_t)sh.n * 3 * sizeof(int))) { fprintf(stderr, "trellis: os voxels do material nao sao os da forma\n"); return 1; }
+        vcol = xalloc((size_t)mesh.nv * 6, 4);
+        for (int v = 0; v < mesh.nv; v++) memcpy(vcol + 6 * (size_t)v, tx.f + 6 * (size_t)mesh.vox[v], 24);
+        tls_out_free(&tx);
+    }
+    snprintf(p, sizeof p, "%s.glb", prefix);
+    const int ok = tlg_glb_write(p, &mesh, vcol);
+    free(vcol); free(slat); free(co); free(c5); free(c10); tls_out_free(&sh); tls_mesh_free(&mesh);
+    printf("  tudo em %.0f s\n", sdt_now() - tall);
+    return ok ? 0 : 1;
+}
+
+/* a rede da estrutura com entrada aleatoria (fichas esparsas numa grade de 32), na placa e na CPU: maior diferenca sobre o maior valor */
+static int tlg_gpucheck(int n, int m) {
+    char p[4400];
+    if (!tlg_weights(p, sizeof p, "ss_flow_img_dit_1_3B_64_bf16", 0)) return 1;
+    TlFlow M; if (!tlf_open(&M, p)) return 1;
+    if (n < 64) n = 64;
+    if (m < 64) m = 64;
+    float *x = xalloc((size_t)n * M.inc, 4), *cond = xalloc((size_t)m * M.cond, 4), *a = xalloc((size_t)n * M.outc, 4), *b = xalloc((size_t)n * M.outc, 4);
+    int *co = xalloc((size_t)n * 3, sizeof(int));
+    SdpRng r = { 7, 0, 0 };
+    for (size_t i = 0; i < (size_t)n * M.inc; i++) x[i] = sdp_rng_gauss(&r);
+    for (size_t i = 0; i < (size_t)m * M.cond; i++) cond[i] = sdp_rng_gauss(&r);
+    for (int i = 0; i < n * 3; i++) co[i] = (int)(sdp_rng_u01(&r) * 32.0) % 32;
+    printf("katana trellis gpucheck: %d fichas, condicao %d fichas, %d blocos\n", n, m, M.nblk);
+    double t0 = sdt_now();
+    if (!tlf_forward(&M, x, co, n, 500.0f, cond, m, a, NULL)) return 1;
+    const double tg = sdt_now() - t0; const int on_gpu = g_tlc.on;
+    tlc_report();
+    if (!on_gpu) { printf("  a placa nao entrou (sem CUDA, ou desligada): nada a comparar\n"); return 1; }
+    tlc_release(); g_tlc.off = 1;
+    t0 = sdt_now();
+    if (!tlf_forward(&M, x, co, n, 500.0f, cond, m, b, NULL)) return 1;
+    const double tc = sdt_now() - t0;
+    g_tlc.off = 0;
+    double mx = 0, rm = 0;
+    for (size_t i = 0; i < (size_t)n * M.outc; i++) { const double d = fabs((double)a[i] - b[i]); if (!(d <= mx)) mx = d; if (fabs((double)b[i]) > rm) rm = fabs((double)b[i]); }
+    tlg_stats("saida na CPU", b, (size_t)n * M.outc);
+    printf("  placa %.1f s, CPU %.1f s; maior diferenca / maior |valor| = %.2e  %s\n", tg, tc, rm > 0 ? mx / rm : mx, rm > 0 && mx / rm < 2e-3 ? "OK" : "FALHOU");
+    tlf_close(&M);
+    return rm > 0 && mx / rm < 2e-3 ? 0 : 1;
+}
