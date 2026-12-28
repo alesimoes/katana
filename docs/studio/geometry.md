@@ -1,5 +1,7 @@
 # Geometry core
 
+The parts this module generates are test data and placeholders, not game assets: low-poly is out of the studio (asset rule in [studio.md](../studio.md)).
+
 `src/studio/geo/` is the geometry module of the game studio (`docs/studio/architecture.md`). It has two users:
 
 - **the model**, through the kinds of its maker (`ST_MAKER_GEO`): it names an object and the program builds the mesh;
