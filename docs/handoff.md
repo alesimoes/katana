@@ -24,6 +24,12 @@ export, notices while a session is idle and `katana organizer tick` for the syst
 `calendar`), read-only by default, every write confirmed. Details and limits: `docs/organizer.md`. Checked without a model with `tools/tooltest/organizer.sh`. Not run: a real
 model choosing the tool, a real mail or calendar server, Windows. Next: curriculum situations for the tool, a calendar screen in the desktop.
 
+## Update (2026-12-28, speech to text: module `asr`)
+
+`src/audio/`, `katana asr` and the tool `Transcribe`: Whisper in C on the CPU (`docs/asr.md`). Checked on tiny random models only; **never run
+with real weights** (downloading them needs the owner's approval), so quality and speed are unknown. The generic GGUF reader moved to the core
+(`src/render/sdgguf.c`) and the GGUF writer to `src/app/ggufset.c`, so that `asr` does not depend on the module `render`.
+
 ## Update (2026-12-27, curriculum and codebench for the new tools, games and the context block; nothing trained)
 
 - Seven curriculum families: `x-math`, `x-crypto`, `x-algo` (125 situations for 16 tools), `x-game` (G6), `x-ctxfollow`, `x-ctxnone`, `x-findings` (U13).

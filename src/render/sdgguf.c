@@ -66,3 +66,27 @@ static float *sdg_floats(const SdgFile *g, const char *name, uint64_t *n_out) {
     if (n_out) *n_out = n;
     return f;
 }
+
+/* chave do GGUF: devolve o ponteiro para o valor (logo depois do tipo) ou NULL */
+static const uint8_t *sdg_kv_find(const SdgFile *g, const char *key, uint32_t *type) {
+    const uint8_t *p = g->kv;
+    char k[160];
+    for (uint64_t i = 0; i < g->nkv; i++) {
+        sdg_str(&p, k, sizeof k);
+        const uint32_t t = sdg_u32(&p);
+        if (!strcmp(k, key)) { if (type) *type = t; return p; }
+        sdg_skip(&p, t);
+    }
+    return NULL;
+}
+static uint32_t sdg_kv_u32(const SdgFile *g, const char *key, uint32_t def) {
+    uint32_t t; const uint8_t *p = sdg_kv_find(g, key, &t);
+    return p && t == 4 ? sdg_u32(&p) : def;
+}
+static float sdg_kv_f32(const SdgFile *g, const char *key, float def) {
+    uint32_t t; const uint8_t *p = sdg_kv_find(g, key, &t);
+    float v;
+    if (!p || t != 6) return def;
+    memcpy(&v, p, 4);
+    return v;
+}

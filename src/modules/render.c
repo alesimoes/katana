@@ -1,7 +1,6 @@
 /* ---------- modulo render: imagens: Stable Diffusion, FLUX.2 e Krea 2 (docs/render.md) ---------- */
 #include "tools/render.c"                /* Render: katana render generate como ferramenta do agente */
 #include "render/sdconvert.c"           /* katana render convert: pesos do Stable Diffusion 1.5 -> GGUF (docs/render.md) */
-#include "render/sdgguf.c"              /* render: leitor de GGUF (tensores por nome, sem copiar) */
 #include "render/sdops.c"               /* render: convolucao, norma por grupos, SiLU, ampliacao (CPU, NHWC) */
 #include "render/sdclip.c"              /* render: tokenizador e codificador de texto CLIP */
 #include "render/sdunet.c"              /* render: UNet e ControlNet (CPU) */

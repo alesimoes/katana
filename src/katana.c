@@ -46,6 +46,7 @@
 #include "module/registry.c"         /* modulos: cada capacidade liga e desliga em execucao (docs/modules.md) */
 #include "coder/roots.c"               /* coder: raiz do indice por init (marcador ROOT), indice da home, absorcao */
 /* visao: imagens na conversa (docs/vision.md) */
+#include "render/sdgguf.c"              /* leitor de GGUF por nome de tensor, sem copiar (usado pelos modulos render e asr) */
 #include "vision/tensor.c"             /* algebra float32 na CPU: produto em blocos, norma, GELU, atencao (sem nada de imagem) */
 #include "vision/png.c"                /* limites, orientacao do EXIF, inflate, PNG e BMP */
 #include "compute/deflate.c"           /* deflate, zlib, gzip, CRC, Adler: usados por mais de um modulo */
@@ -229,6 +230,7 @@ static const char KATANA_CHANGES[] = "";
 #include "app/toktest.c"              /* katana toktest <gguf>: auditoria do tokenizador (dourados, ida e volta, conferencias) */
 #include "app/main.c"                  /* toktest, subcomandos e main */
 #include "app/convert.c"               /* katana convert: checkpoint do Hugging Face (safetensors) -> GGUF */
+#include "app/ggufset.c"               /* GGUF a partir de safetensors (conversores dos modulos render e asr) */
 #include "engine/cu_mod.c"             /* CUDA (opcional, API do driver carregada em tempo de execucao): camada, produtos em PTX, kernels de apoio */
 
 /* ---- os modulos (src/modules/<nome>.c), por ultimo: o nucleo acima so os alcanca pelo registro (module/registry.c) ---- */
