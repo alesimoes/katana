@@ -29,6 +29,7 @@ bad "puzzle without solution" '{"game":{"kind":"puzzle","maps":{"1":["######","#
 bad "map without start" '{"game":{"kind":"rooms","maps":{"1":["#####","#..E#","#####"]},"things":{"e":{"role":"goal","symbol":"E"}}}}' 'there are 0 starts'
 o=$(g make level "$T/pit.json" 1 '{"game":{"kind":"platformer","maps":{"1":["............","............","............","............",".P........E.","####....####","####....####","####....####","####....####","############"]},"things":{"e":{"role":"goal","symbol":"E"}}}}'); has "hand map with a pit is proved" "$o" "each with a proof"
 g make level "$T/a.json" 7 '{"game":{"kind":"caves"}}' > /dev/null; g make level "$T/b.json" 7 '{"game":{"kind":"caves"}}' > /dev/null; cmp -s "$T/a.json" "$T/b.json"; ok "same seed, same bytes" $?
+[ "$(head -c 1 "$T/a.json")" = "{" ]; ok "level: one object, not a list" $?
 o=$(g make mechanics "$T/all.js" 3 '{"game":{"kind":"maze"}}'); has "one-file mechanics" "$o" "17 mechanics"; node -e 'const M=require(process.argv[1]);const g=M.world.load(M.RULES,M.LEVELS),w=M.world.create(g,1,1,0);for(let i=0;i<300;i++)M.world.step(w,[2],g);process.exit(w.tick===300?0:1)' "$T/all.js"; ok "one-file mechanics run" $?
 
 GODOT=${KATANA_GODOT:-$(command -v godot || ls -d ~/godot/Godot_v4*x86_64 2>/dev/null | tail -1)}

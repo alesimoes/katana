@@ -21,6 +21,7 @@ static int game_make(const StAsk *q, StGot *got) {
     if (g && g->t == 'o') in = gkj_copy(&x.a, g); else { in = gkj_copy(&x.a, spec); if (in->t == 'o') gkj_sets(&x.a, in, "kind", gk_str(spec, "map", "rooms")); }
     if (in->t == 'o' && !gkj_get(in, "seed")) gkj_put(in, "seed", gkj_num(&x.a, (double)(q->seed & 0xffffffffu)), &x.a);
     if (!gk_in("level|mechanics|balance", q->kind)) { gk_fail(&x, "use level, mechanics or balance", "kind: unknown \"%.40s\"", q->kind); goto end; }
+    if (in->t == 'o' && !strcmp(q->kind, "level") && !gkj_get(in, "levels")) gkj_seti(&x.a, in, "levels", 1);      /* maps quer uma fase; o jogo pronto do tipo traria varias, numa lista */
     if (!gkj_get(in, "things") && in->t == 'o') { GkS w = {0}; char kind[40]; snprintf(kind, sizeof kind, "%s", gk_str(in, "kind", "rooms")); GkJ *base = gk_about(&x, kind, &w); free(w.p); if (!base) goto end; in = gkj_merge(&x.a, base, in); }      /* descricao vazia ja da um jogo */
     if (!gk_build(&x, in, &m)) goto end;
     if (!strcmp(q->kind, "level")) { gkj_write(&s, gkj_len(m.levels) == 1 ? m.levels->kid : m.levels, 0); snprintf(got->note, sizeof got->note, "%d level(s) of kind %s, each with a proof that it can be finished", gkj_len(m.levels), gk_str(m.def, "kind", "")); }
