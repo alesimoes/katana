@@ -36,7 +36,8 @@ static int an_heat(const AnField *f, const AnBody *b, const AnGraph *g, const An
         for (int j = 0; j < nb; j++) if (d[j] < best) best = d[j];
         double s = 0; for (int j = 0; j < nb; j++) if (d[j] <= best * 1.03 + 1e-6) { P[(size_t)i * nb + j] = 1; s++; }
         for (int j = 0; j < nb; j++) P[(size_t)i * nb + j] /= (float)s;
-        H[i] = (float)(g->area[i] * 1.6 / (best * best + 1e-7));
+        /* vertice so com triangulos sem area (a reducao deixa alguns): sem um piso a linha do sistema seria 0 = 0 e o NaN tomaria todos os pesos */
+        H[i] = (float)(fmax(g->area[i], 1e-10) * 1.6 / (best * best + 1e-7));
     }
     double *x = r, *q = r + nv, *z = r + 2 * nv, *dir = r + 3 * nv, *D = r + 4 * nv;
     for (int i = 0; i < nv; i++) { D[i] = H[i]; for (int k = g->start[i]; k < g->start[i + 1]; k++) D[i] += g->w[k]; }

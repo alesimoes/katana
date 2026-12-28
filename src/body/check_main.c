@@ -76,7 +76,7 @@ static int bck_cli(int argc, char **argv) {
 }
 static int body_check_main(int argc, char **argv) { return bck_cli(argc, argv); }
 /* para o estudio (docs/studio/architecture.md): confere uma peca ja gravada; devolve o numero de erros (-1 = nao leu) e escreve o primeiro problema e o conserto */
-static int body_check_file(const char *path, const char *species, int stylized, char *msg, size_t mc, char *fix, size_t fc) {
+__attribute__((unused)) static int body_check_file(const char *path, const char *species, int stylized, char *msg, size_t mc, char *fix, size_t fc) {
     int sp = -1, e = 0; for (int k = 0; species && k < BS_N; k++) if (!strcmp(species, bck_species[k])) sp = k;
     int64_t n = 0; const uint8_t *b = map_file(path, &n); Bck C; memset(&C, 0, sizeof C); C.path = path; C.stylized = stylized; if (mc) msg[0] = 0; if (fc) fix[0] = 0;
     if (!b || !bck_run(&C, b, (size_t)n, sp)) { snprintf(msg, mc, "%s", b ? C.S.err : "cannot open the file"); snprintf(fix, fc, "write the file again"); bck_done(&C); return -1; }

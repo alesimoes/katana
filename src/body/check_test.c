@@ -112,9 +112,9 @@ static uint8_t *bt_glb(const BtRig *R, const BtMesh *m, int nm, size_t *len) {
     size_t nb = (size_t)R->nb * 64; for (int i = 0; i < nm; i++) nb += (size_t)m[i].nv * 48 + (size_t)m[i].nt * 12;
     const size_t jc = 60000; char *js = xalloc(jc, 1); uint8_t *bin = xalloc(nb, 1); size_t l = 0, o = 0; char ac[8000] = "", bv[8000] = ""; int na = 0; size_t la = 0, lb = 0;
     #define J(...) l += (size_t)snprintf(js + l, jc - l, __VA_ARGS__)
-    #define ACC(ptr, sz, cnt, ct, ty, ex) do { memcpy(bin + o, ptr, sz); lb += (size_t)snprintf(bv + lb, sizeof bv - lb, "%s{\"buffer\":0,\"byteOffset\":%zu,\"byteLength\":%zu}", na ? "," : "", o, (size_t)(sz)); la += (size_t)snprintf(ac + la, sizeof ac - la, "%s{\"bufferView\":%d,\"componentType\":%d,\"count\":%d,\"type\":\"%s\"%s}", na ? "," : "", na, ct, cnt, ty, ex); o += sz; na++; } while (0)
+    #define BT_ACC(ptr, sz, cnt, ct, ty, ex) do { memcpy(bin + o, ptr, sz); lb += (size_t)snprintf(bv + lb, sizeof bv - lb, "%s{\"buffer\":0,\"byteOffset\":%zu,\"byteLength\":%zu}", na ? "," : "", o, (size_t)(sz)); la += (size_t)snprintf(ac + la, sizeof ac - la, "%s{\"bufferView\":%d,\"componentType\":%d,\"count\":%d,\"type\":\"%s\"%s}", na ? "," : "", na, ct, cnt, ty, ex); o += sz; na++; } while (0)
     float *ib = xalloc((size_t)R->nb, 64); for (int i = 0; i < R->nb; i++) { ib[i * 16] = ib[i * 16 + 5] = ib[i * 16 + 10] = ib[i * 16 + 15] = 1; for (int c = 0; c < 3; c++) ib[i * 16 + 12 + c] = (float)-R->p[i][c]; }
-    ACC(ib, (size_t)R->nb * 64, R->nb, 5126, "MAT4", ""); free(ib);
+    BT_ACC(ib, (size_t)R->nb * 64, R->nb, 5126, "MAT4", ""); free(ib);
     J("{\"asset\":{\"version\":\"2.0\"},\"scene\":0,\"scenes\":[{\"nodes\":[0");
     for (int i = 0; i < nm; i++) J(",%d", R->nb + i);
     J("]}],\"nodes\":["); for (int i = 0; i < R->nb; i++) { double t[3]; for (int c = 0; c < 3; c++) t[c] = R->p[i][c] - (R->parent[i] >= 0 ? R->p[R->parent[i]][c] : 0); J("%s{\"name\":\"%s\",\"translation\":[%.6f,%.6f,%.6f]", i ? "," : "", R->name[i], t[0], t[1], t[2]); int k = 0; for (int q = 0; q < R->nb; q++) if (R->parent[q] == i) J("%s%d", k++ ? "," : ",\"children\":[", q); J("%s}", k ? "]" : ""); }
@@ -122,10 +122,10 @@ static uint8_t *bt_glb(const BtRig *R, const BtMesh *m, int nm, size_t *len) {
     J("],\"skins\":[{\"inverseBindMatrices\":0,\"joints\":["); for (int i = 0; i < R->nb; i++) J("%s%d", i ? "," : "", i); J("]}],\"meshes\":[");
     for (int i = 0; i < nm; i++) { float lo[3] = { 1e9f, 1e9f, 1e9f }, hi[3] = { -1e9f, -1e9f, -1e9f }; for (int v = 0; v < m[i].nv; v++) for (int c = 0; c < 3; c++) { lo[c] = fminf(lo[c], m[i].p[v * 3 + c]); hi[c] = fmaxf(hi[c], m[i].p[v * 3 + c]); } char ex[200]; snprintf(ex, sizeof ex, ",\"min\":[%g,%g,%g],\"max\":[%g,%g,%g]", lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]);
         J("%s{\"primitives\":[{\"attributes\":{\"POSITION\":%d,\"NORMAL\":%d,\"JOINTS_0\":%d,\"WEIGHTS_0\":%d},\"indices\":%d}]}", i ? "," : "", na, na + 1, na + 2, na + 3, na + 4);
-        ACC(m[i].p, (size_t)m[i].nv * 12, m[i].nv, 5126, "VEC3", ex); ACC(m[i].n, (size_t)m[i].nv * 12, m[i].nv, 5126, "VEC3", ""); ACC(m[i].j, (size_t)m[i].nv * 8, m[i].nv, 5123, "VEC4", ""); ACC(m[i].w, (size_t)m[i].nv * 16, m[i].nv, 5126, "VEC4", ""); ACC(m[i].t, (size_t)m[i].nt * 12, m[i].nt * 3, 5125, "SCALAR", ""); }
+        BT_ACC(m[i].p, (size_t)m[i].nv * 12, m[i].nv, 5126, "VEC3", ex); BT_ACC(m[i].n, (size_t)m[i].nv * 12, m[i].nv, 5126, "VEC3", ""); BT_ACC(m[i].j, (size_t)m[i].nv * 8, m[i].nv, 5123, "VEC4", ""); BT_ACC(m[i].w, (size_t)m[i].nv * 16, m[i].nv, 5126, "VEC4", ""); BT_ACC(m[i].t, (size_t)m[i].nt * 12, m[i].nt * 3, 5125, "SCALAR", ""); }
     J("],\"accessors\":[%s],\"bufferViews\":[%s],\"buffers\":[{\"byteLength\":%zu}]}", ac, bv, o); while (l % 4) js[l++] = ' ';
     #undef J
-    #undef ACC
+    #undef BT_ACC
     const size_t T = 28 + l + o; uint8_t *g = xalloc(T, 1); const uint32_t h[5] = { 0x46546C67u, 2, (uint32_t)T, (uint32_t)l, 0x4E4F534Au }, h2[2] = { (uint32_t)o, 0x004E4942u }; memcpy(g, h, 20); memcpy(g + 20, js, l); memcpy(g + 20 + l, h2, 8); memcpy(g + 28 + l, bin, o); free(js); free(bin); *len = T; return g;
 }
 static int bt_named(const BtRig *R, const char *n) { for (int i = 0; i < R->nb; i++) if (!strcmp(R->name[i], n)) return i; return 0; }
