@@ -1,8 +1,7 @@
 /* ---------- defense/av_tool.c: MalwareDefense, a defesa contra pragas de src/defense/ como ferramenta do agente (docs/malware.md) ----------
  * Uma ferramenta so, com op: o prompt leva a assinatura curta e a lista de operacoes vem numa chamada sem op. Mexer num arquivo do usuario
  * (quarentena, devolver, apagar, criar isca) pergunta SEMPRE, mesmo com o agente autonomo: sem ninguem para responder, nao faz.
- * KATANA_MALWARE=0 desliga e tira a ferramenta da lista. */
-static int md_off(void) { const char *e = getenv("KATANA_MALWARE"); return e && atoi(e) == 0; }
+ * Liga e desliga pelo registro de modulos (src/modules/malware.c). */
 static const char CT_MALWARE_DESC[] =
     "Finds and handles viruses, ransomware, trojans and other malware on this machine, defensively. Call with no op to list the operations: "
     "scan and file (known hashes, pattern rules, static analysis of programs, scripts, macros, PDF and archives; nothing is run), persistence (what starts by itself: services, cron, login, "
@@ -38,7 +37,6 @@ static int av_ask(const char *question, char *why, size_t cap) {
     snprintf(why, cap, "the user did not agree (answer: %.200s). Do not do it another way", ans); return 0;
 }
 static void ct_malware(const char *js, const char *end, char *out, size_t cap) {
-    if (md_off()) { snprintf(out, cap, "error: MalwareDefense is turned off (KATANA_MALWARE=0). Unset KATANA_MALWARE to use it."); return; }
 #ifdef _WIN32
     (void)js; (void)end; snprintf(out, cap, "error: MalwareDefense is not available on Windows yet; use the protection of the system");
 #else
@@ -59,7 +57,7 @@ static void ct_malware(const char *js, const char *end, char *out, size_t cap) {
 #endif
 }
 #ifndef _WIN32
-static int malware_main(int argc, char **argv) { g_md_cli = 1; if (md_off()) { fprintf(stderr, "KATANA_MALWARE=0\n"); return 1; } return av_cli(argc, argv); }
+static int malware_main(int argc, char **argv) { g_md_cli = 1; return av_cli(argc, argv); }
 #else
 static int malware_main(int argc, char **argv) { (void)argc; (void)argv; fprintf(stderr, "katana malware: not available on Windows yet\n"); return 1; }
 #endif

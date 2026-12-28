@@ -200,7 +200,7 @@ static int av_op_persistence(AvOut *o, const char *root, int all) {
     for (int i = 0; i < 5; i++) av_pv_dir(&s, "system service", AV_AT(UD[i]), ".service", av_pv_unit, 1);
     if (lstat(AV_AT("/lib"), &st) == 0 && S_ISDIR(st.st_mode)) av_pv_dir(&s, "system service", AV_AT("/lib/systemd/system"), ".service", av_pv_unit, 1);
     av_pv_cron(&s, "cron", AV_AT("/etc/crontab")); av_pv_dir(&s, "cron", AV_AT("/etc/cron.d"), "", av_pv_cron, 0); av_pv_dir(&s, "cron", AV_AT("/var/spool/cron"), "", av_pv_cron, 1); av_pv_dir(&s, "at job", AV_AT("/var/spool/at"), "", av_pv_script, 1);
-    static const char *const CD[] = {"/etc/cron.hourly", "/etc/cron.daily", "/etc/cron.weekly", "/etc/cron.monthly"}; for (int i = 0; i < 4; i++) av_pv_dir(&s, "cron", AV_AT(CD[i]), "", av_pv_script, 0);
+    static const char *const cron_dirs[] = {"/etc/cron.hourly", "/etc/cron.daily", "/etc/cron.weekly", "/etc/cron.monthly"}; for (int i = 0; i < 4; i++) av_pv_dir(&s, "cron", AV_AT(cron_dirs[i]), "", av_pv_script, 0);
     av_pv_dir(&s, "session startup", AV_AT("/etc/xdg/autostart"), ".desktop", av_pv_unit, 0); av_pv_dir(&s, "init script", AV_AT("/etc/init.d"), "", av_pv_script, 0);
     if (lstat(AV_AT("/etc/rc.local"), &st) == 0) av_pv_script(&s, "init script", p);
     static const char *const SH[] = {"/etc/profile", "/etc/bash.bashrc", "/etc/bashrc", "/etc/zsh/zshrc", "/etc/environment"}; for (int i = 0; i < 5; i++) if (lstat(AV_AT(SH[i]), &st) == 0) av_pv_shell(&s, "shell startup", p);

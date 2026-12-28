@@ -1,6 +1,5 @@
 /* ---------- defense/net/module.c: modulo NetDefense (docs/network-defense.md), unico ponto de entrada da pasta ----------
- * O katana.c inclui so este arquivo. A ferramenta, as operacoes e o interruptor (KATANA_NETDEF=0) moram aqui dentro; os dados em data/defense/net.
- * Enquanto nao ha registro de modulos, o nucleo ainda cita a ferramenta por nome (lista em docs/network-defense.md). */
+ * Quem inclui este arquivo e src/modules/netdefense.c, que declara a ferramenta para o registro (docs/modules.md); os dados em data/defense/net. */
 #ifndef _WIN32
 #include "base.c"              /* achados, enderecos, tabelas, arquivos, execucao sem shell */
 #include "rules.c"             /* regras de intrusao proprias */

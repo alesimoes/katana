@@ -6,6 +6,8 @@ model) and Qwen3.6-35B-A3B. For Qwen4, `katana pull qwen4-vision` downloads the 
 to the model by its `general.basename` (or `general.name`), so several projectors can share the folder. Without one, every
 image request gets a message that says which file is missing and how to get it; nothing crashes.
 
+Image input is the module `vision` (`docs/modules.md`): while it is off, images are refused and nothing of them stays in memory.
+
 ## Formats and photos
 
 - JPEG (baseline and progressive), PNG, WebP (lossy, lossless, alpha; first frame of an animation) and BMP, decoded by our own

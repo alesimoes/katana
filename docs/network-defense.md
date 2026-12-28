@@ -1,7 +1,7 @@
 # Network and web defense (`src/defense/net/`, tool `NetDefense`)
 
 Defensive only: it looks at this machine, at files (logs, captures, code) and at the user's own site. There is no exploitation, no scan of
-other hosts, no password guessing and no load generation. Linux only; on Windows the tool answers that it is not available. `KATANA_NETDEF=0`
+other hosts, no password guessing and no load generation. Linux only; on Windows the tool answers that it is not available. It is the module `netdefense` (`docs/modules.md`): `katana module off netdefense`
 turns it off and removes it from the tool list.
 
 The tool is called by name with `op`; the prompt carries only the short signature, and a call without `op` returns the list.
@@ -23,14 +23,11 @@ outside text, the hiding of secrets, address ranges, and running system commands
 
 ## Module
 
-The whole capability is in `src/defense/net/` (data in `data/defense/net/`). `katana.c` includes one file, `module.c`, which includes the rest and
-`tool.c` (the tool declaration, the dispatch and the switch `KATANA_NETDEF=0`). katana has no module registry yet, so the core still names the
-tool in these places, which the registry has to take over:
-
-- `src/tools/table.c` (entry in `g_ct`, argument aliases, `nd_off`) and `src/tools/toolsearch.c` (`nd_off`);
-- `src/agent/`: `flow.c` (flow class), `loop.c` (read-only in plan mode), `trust.c` (address gate and origin class), `knote.c` (external output),
-  `callgrammar.c` (length limit of `input`);
-- `desktop-qt/qml/Verbs.js` (label) and `tools/release/package-linux.sh` (data folder).
+The whole capability is in `src/defense/net/` (data in `data/defense/net/`). `src/modules/netdefense.c` includes one file, `module.c`, which
+includes the rest and `tool.c` (the tool declaration and the dispatch), and declares the tool for the module registry (`docs/modules.md`).
+It needs the module `auth` (certificates and text helpers). The core still names the tool, as data only, in `src/agent/trust.c` (address gate
+and origin class) and `src/agent/knote.c` (external output); `desktop-qt/qml/Verbs.js` has its label and `tools/release/package-linux.sh`
+the data folder.
 
 ## The only operation that opens a connection
 

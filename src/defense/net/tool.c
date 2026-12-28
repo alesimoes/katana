@@ -1,7 +1,6 @@
 /* ---------- defense/net/tool.c: NetDefense, as operacoes do modulo como ferramenta do agente (docs/network-defense.md) ----------
  * Uma ferramenta chamada pelo nome, com op: o prompt so leva a assinatura, e a lista de operacoes vem numa chamada sem op. Le arquivos e o proprio
- * sistema; a unica operacao que abre conexao e op=site (localhost, ou um site que o usuario declara e confirma como seu). KATANA_NETDEF=0 desliga. */
-static int nd_off(const char *tool) { const char *e = getenv("KATANA_NETDEF"); return e && !strcmp(e, "0") && !strcmp(tool, "NetDefense"); }
+ * sistema; a unica operacao que abre conexao e op=site (localhost, ou um site que o usuario declara e confirma como seu). Liga e desliga pelo registro de modulos (src/modules/netdefense.c). */
 static const char CT_NETDEFENSE_DESC[] =
     "Defensive security of networks and web applications. `op`: "
     "host = audit of THIS machine, read only (listening ports and the program behind each, firewall, SSH, pending updates, permissions, kernel; `check` picks some); "
@@ -42,7 +41,6 @@ static const char *nd_path(char *p, int dir, char *res, size_t cap, AuB *o, cons
     char err[1300]; if (!p || !*p) { au_fmt(o, "error: pass %s", key); return NULL; } if (!agent_read_access(p, dir, res, cap, err, sizeof err)) { au_str(o, err); return NULL; } return res;
 }
 static void ct_netdefense(const char *js, const char *end, char *out, size_t cap) {
-    if (nd_off("NetDefense")) { snprintf(out, cap, "error: NetDefense is off (KATANA_NETDEF=0)"); return; }
     enum { OP, FILE_, PATH, QUERY, CHECK, RSET, ROOT, RULES, TARGET, NV }; static const char *const K[NV] = { "op", "file", "path", "query", "check", "ruleset", "root", "rules", "target" }; char *v[NV]; for (int i = 0; i < NV; i++) v[i] = ct_str(js, end, K[i]);
     static char f[4400], g[4400]; AuB o = {0}; const char *op = v[OP] ? v[OP] : "", *p, *q = NULL; const int only = ct_bool(js, end, "only_rules"); if (!v[FILE_] && v[PATH] && strcmp(op, "code")) { v[FILE_] = v[PATH]; v[PATH] = NULL; } if (!v[PATH] && v[FILE_] && !strcmp(op, "code")) { v[PATH] = v[FILE_]; v[FILE_] = NULL; }
     if (!strcmp(op, "host")) { if (v[RSET] && !(q = nd_path(v[RSET], 0, f, sizeof f, &o, "ruleset"))) goto end; if (v[ROOT] && strcmp(v[ROOT], "/")) { if (!(p = nd_path(v[ROOT], 1, g, sizeof g, &o, "root"))) goto end; } else p = NULL; nd_op_host(p, q, v[CHECK], &o); }

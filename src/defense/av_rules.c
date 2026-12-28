@@ -20,7 +20,7 @@
 #define AV_MAXSTR 40
 typedef struct { uint8_t *b, *m; int n, anc, fold, word, rule, slot, next; } AvPat;
 typedef struct { char name[48], family[32], note[240]; int pts, known, need, nstr, wide; unsigned kinds; uint64_t must; long long max; } AvRule;
-static struct { AvPat *p; int np, cp; AvRule *r; int nr, cr; int head[65536]; int ready, nuser; char err[300]; } g_avr;
+static struct { AvPat *p; int np, cp; AvRule *r; int nr, cr; int *head; int ready, nuser; char err[300]; } g_avr;
 
 static uint16_t g_avh3[3][256];      /* parte de cada byte (ja em minuscula) no resumo da ancora */
 #define AV_H3(p) (unsigned)(g_avh3[0][(p)[0]] ^ g_avh3[1][(p)[1]] ^ g_avh3[2][(p)[2]])
@@ -198,7 +198,8 @@ static const char *av_hash_find(const char *hex) { AvHash k; snprintf(k.h, sizeo
 
 static int av_rules_init(void) {
     if (g_avr.ready) return g_avr.ready > 0;
-    memset(g_avr.head, 255, sizeof g_avr.head);
+    g_avr.head = malloc(65536 * sizeof *g_avr.head); if (!g_avr.head) return 0;
+    memset(g_avr.head, 255, 65536 * sizeof *g_avr.head);
     for (int i = 0; i < 256; i++) { const unsigned c = (unsigned)av_lo(i); g_avh3[0][i] = (uint16_t)(c * 40503u); g_avh3[1][i] = (uint16_t)(c * 9973u); g_avh3[2][i] = (uint16_t)(c * 257u); }
     g_avr.ready = 1;
     if (!av_rules_parse(AV_RULES, "built-in rules", 1)) { g_avr.ready = -1; return 0; }
@@ -208,13 +209,20 @@ static int av_rules_init(void) {
     av_hash_load();
     return 1;
 }
+static uint64_t g_av_map[1024]; static int g_av_mk = -1, g_av_mn = -1;      /* cache das ancoras do ultimo tipo de arquivo */
+/* modulo desligado: solta regras e resumos; a proxima chamada carrega de novo */
+static void av_rules_free(void) {
+    for (int i = 0; i < g_avr.np; i++) free(g_avr.p[i].b);
+    free(g_avr.p); free(g_avr.r); free(g_avr.head); memset(&g_avr, 0, sizeof g_avr);
+    free(g_avh); g_avh = NULL; g_avhn = g_avh_md5 = g_avh_sha1 = 0; g_av_mk = g_av_mn = -1;
+}
 static int av_alnum(int c) { return isalnum(c) || c == '_'; }
 /* roda as regras do tipo kind sobre os bytes e soma os sinais em r */
 static void av_rules_run(AvRes *r, int kind, const uint8_t *p, size_t n) {
     if (!av_rules_init() || n < 3) return;
     /* mapa de bits das ancoras deste tipo de arquivo (8 KB, cabe no cache): quase toda posicao para aqui. Refeito quando muda o tipo ou a lista */
-    static uint64_t map[1024]; static int mk = -1, mn = -1;
-    if (mk != kind || mn != g_avr.np) { memset(map, 0, sizeof map); mk = kind; mn = g_avr.np; for (int k = 0; k < g_avr.np; k++) { const AvPat *a = &g_avr.p[k]; if (a->rule >= g_avr.nr || !(g_avr.r[a->rule].kinds >> kind & 1)) continue; const unsigned h = AV_H3(a->b + a->anc); map[h >> 6] |= 1ull << (h & 63); } }
+    uint64_t *map = g_av_map;
+    if (g_av_mk != kind || g_av_mn != g_avr.np) { memset(map, 0, sizeof g_av_map); g_av_mk = kind; g_av_mn = g_avr.np; for (int k = 0; k < g_avr.np; k++) { const AvPat *a = &g_avr.p[k]; if (a->rule >= g_avr.nr || !(g_avr.r[a->rule].kinds >> kind & 1)) continue; const unsigned h = AV_H3(a->b + a->anc); map[h >> 6] |= 1ull << (h & 63); } }
     uint64_t *hit = calloc((size_t)g_avr.nr, sizeof *hit); if (!hit) return;
     for (size_t i = 0; i + 3 <= n; i++) {
         const unsigned h = AV_H3(p + i);

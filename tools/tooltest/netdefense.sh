@@ -66,6 +66,6 @@ if [ -n "$1" ]; then
     ck "regras: ajuda" "Operators:" "$(t '{"op":"rules"}')"; ck "ataque" "# SYN flood" "$(t '{"op":"attack","query":"syn-flood"}')"; ck "ameacas pelo objeto" "Threat model: loja" "$(t '{"op":"model","input":{"name":"loja","parts":[{"name":"a","type":"api"}]}}')"; ck "codigo" "bad.py:7" "$(t "{\"op\":\"code\",\"path\":\"$D/app\"}")"
     ck "site de terceiro" "is not this machine" "$(t '{"op":"site","target":"https://192.0.2.1/"}')"; ck "sem teclado nao confirma" "error: not run" "$(t '{"op":"site","target":"https://192.0.2.1/","own":true}')"
     printf 'HTTP/1.1 200 OK\r\nContent-Type: text/html\r\n\r\n' > "$D/h.txt"; ck "cabecalhos" "No Content-Security-Policy" "$(t "{\"op\":\"headers\",\"file\":\"$D/h.txt\"}")"
-    ck "desligada" "is off" "$(KATANA_NETDEF=0 t '{"op":"attack"}')"; o=$(cd "$T" && HOME="$T" "$K" tool ToolSearch '{"query":"network security audit ports firewall"}' 2>/dev/null </dev/null); ck "ToolSearch" '"name": "NetDefense"' "$o"
+    ck "desligada" "turned off the module" "$(KATANA_MODULES=-netdefense t '{"op":"attack"}')"; o=$(cd "$T" && HOME="$T" "$K" tool ToolSearch '{"query":"network security audit ports firewall"}' 2>/dev/null </dev/null); ck "ToolSearch" '"name": "NetDefense"' "$o"
 fi
 echo "netdefense: $N verificacoes, $F falhas"; [ $F = 0 ]

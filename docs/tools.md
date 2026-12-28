@@ -38,13 +38,13 @@ Every tool has a test script in `tools/tooltest/` that runs it without a model
 | `calc.c`, over `src/compute/` | `Calc` (2026-12-27: exact and numeric calculation, `docs/compute.md`; `calc.py` compares it with python3 on random cases) | random |
 | `hardware.c` (over `src/hw/`) | `Hardware` (2026-12-27: the machine's CPU, SIMD extensions, cores, caches, NUMA and GPUs with what they mean for code; notes per architecture and example kernels with vendor sources, `docs/hardware.md`; `tools/tooltest/hardware.sh`; not in the prompt declarations) | 81 |
 | `targets.c`, `skillpack.c` | `Targets` (what this machine can compile C and Rust for, project templates, `docs/targets.md`) and the built-in skills `build-*`; `targets.sh` | 116 |
-| `codegen.c` | `CodeGen` (a code spec in, checked and tested code out, in Python, JavaScript, TypeScript, C or Go; new file or change by symbol; `KATANA_CODEGEN=0` turns it off; work in `src/coder/codegentool.c`, see `docs/codegen.md` 9; `tools/tooltest/codegen.sh`) | - |
+| `codegen.c` | `CodeGen` (a code spec in, checked and tested code out, in Python, JavaScript, TypeScript, C or Go; new file or change by symbol; `KATANA_MODULES=-codegen` turns it off; work in `src/coder/codegentool.c`, see `docs/codegen.md` 9; `tools/tooltest/codegen.sh`) | - |
 | `crypto.c` | `Crypto` (2026-12-27: encodings, compression, hashes, ciphers, signatures, RSA and curves of `src/compute/`; `docs/compute/crypto-classic.md`; `crypto.sh`; listed by name, not declared) | 147 |
 | `src/compute/phys_*.c` | `Physics` (2026-12-27: numerical physics by problem name, `docs/physics.md`; `tools/tooltest/physics.sh`; not in the prompt declarations) | 20 |
 | `src/compute/quantum_tool.c` | `Quantum`, `QuantumPhysics`, `PostQuantum` (2026-12-27: quantum simulator and simulated key distribution, quantum physics and mathematics, post-quantum cryptography; `tools/tooltest/quantum.sh`; see `docs/compute/quantum.md`; listed by name, not in the prompt declarations) | 79 |
-| `src/defense/av_tool.c` | `MalwareDefense` (2026-12-27: malware scan, startup check, ransomware detector, quarantine and catalog of `src/defense/`, `docs/malware.md`; changes to files always ask the user; `KATANA_MALWARE=0` turns it off; `tools/tooltest/malware.sh`; listed by name, not in the prompt declarations) | 23 |
-| `src/defense/net/tool.c` | `NetDefense` (2026-12-27: one tool with `op`: audit of this machine, logs, captures, own intrusion rules, web code review, own site, threat model, attack catalog; `docs/network-defense.md`; `KATANA_NETDEF=0` turns it off; `tools/tooltest/netdefense.sh`) | 169 |
-| `advancedmath.c` | `AdvancedMath` (2026-12-27: one tool, `op` plus that operation's arguments, over the exact math of `src/math/`, `docs/math.md`; `KATANA_ADVMATH=0` turns it off; `tools/tooltest/advancedmath.sh`, which also runs the 233 cases of `katana mathtest`) | 12 |
+| `src/defense/av_tool.c` | `MalwareDefense` (2026-12-27: malware scan, startup check, ransomware detector, quarantine and catalog of `src/defense/`, `docs/malware.md`; changes to files always ask the user; module `malware`: `katana module off malware` turns it off; `tools/tooltest/malware.sh`; listed by name, not in the prompt declarations) | 23 |
+| `src/defense/net/tool.c` | `NetDefense` (2026-12-27: one tool with `op`: audit of this machine, logs, captures, own intrusion rules, web code review, own site, threat model, attack catalog; `docs/network-defense.md`; module `netdefense`, needs `auth`: `katana module off netdefense` turns it off; `tools/tooltest/netdefense.sh`) | 169 |
+| `advancedmath.c` | `AdvancedMath` (2026-12-27: one tool, `op` plus that operation's arguments, over the exact math of `src/math/`, `docs/math.md`; `KATANA_MODULES=-math` turns it off; `tools/tooltest/advancedmath.sh`, which also runs the 233 cases of `katana mathtest`) | 12 |
 
 Measured: the 1251 checks pass; `tools/traintest/run.sh` passes, including a whole-loop run with the tiny test model
 and the mock teacher with this set (Write, Edit, Bash with the working-directory reset, Grep).
@@ -70,7 +70,7 @@ calculation. Language, functions and limits: `docs/compute.md`. Not measured: no
 ## Algorithms: RunAlgorithm and AlgorithmRef (2026-12-27)
 
 Two tools that are not declared in the prompt; they appear only by name in the "more tools" line. Both are on by default;
-`KATANA_ALGO=0` removes them from the prompt. Test: `tools/tooltest/algo.sh ./katana` (no model).
+`KATANA_MODULES=-algorithms` removes them from the prompt. Test: `tools/tooltest/algo.sh ./katana` (no model).
 
 **`RunAlgorithm(algorithm, input?, file_path?, offset?, limit?)`** (`src/compute/algo_*.c`) runs an algorithm over data
 given by the user, so the model does not have to simulate it: `sort`, `search`, `kth`, `count`, `shortest_path`,
@@ -136,7 +136,7 @@ Not measured, not done:
 
 `LanguageGuide(language, topic?)` returns a short guide to write one of 14 languages well. `Write` and `Edit` also compile or lint
 the file when the tool of the language is installed, and say what to install when it is not. Everything about it, including what
-was not tested, is in `docs/languages.md`. Off: `KATANA_LANG=0` (all), `KATANA_LANGCHECK=0` (only the check).
+was not tested, is in `docs/languages.md`. Off: `KATANA_MODULES=-languages` (all), `KATANA_LANGCHECK=0` (only the check).
 
 ## Contract
 
