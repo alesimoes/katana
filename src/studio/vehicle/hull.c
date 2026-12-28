@@ -41,7 +41,7 @@ static void vh_ring(VhCar *c, HsSurf *S, const HsCP *plan, int np) {
         T.y = yt = fmax(yt, ye + .004); q[c->ng] = (HsCP){1, yt, rt}; q[c->ng + 1] = (HsCP){2, yt, 0};
         /* perfil num plano (recuo medio, altura); os recuos de lado e de ponta sao aplicados depois, pela fracao entre guias */
         GV3 P[12]; for (int j = 0; j < c->ng; j++) P[j] = gv(p[i].x * (1 - g[j].ds / w), q[j].y, vh_zin(c, z, g[j].df, g[j].dr)); P[c->ng] = T;
-        const GV3 in = gv_norm(gv(-T.x / w * fabs(T.x) / w * 1.2, 0, (T.z > 0 ? -1 : 1) * pow(fabs(T.z) / (T.z > 0 ? c->zf : -c->zr), 14))); GV3 I = gv_mad(T, gv_len(in) > .5 ? in : gv(0, 0, z > 0 ? -1 : 1), .10); I.y = vh_deck_y(c, I.x, I.z); P[c->ng + 1] = I;
+        const GV3 in = gv_norm(gv(-T.x / w * fabs(T.x) / w * 1.2, 0, (T.z > 0 ? -1 : 1) * pow(fabs(T.z) / (T.z > 0 ? c->zf : -c->zr), 14))); GV3 I = gv_mad(T, gv_len(in) > .5 ? in : gv(0, 0, z > 0 ? -1 : 1), .10); I.y = vh_deck_y(c, I.x, I.z); P[c->ng + 1] = I; q[c->ng + 1].y = I.y;      /* a ultima faixa sobe ate a tampa: plana, deixava um degrau na ponta do capo */
         /* a mesma curva em cada eixo: hs_curve trabalha em 2D, entao anda em (distancia horizontal ao topo, altura) e volta para 3D pela posicao */
         GV3 H = gv(P[0].x - I.x, 0, P[0].z - I.z); const double hl = fmax(1e-6, gv_len(H)); H = gv_mul(H, 1 / hl); GV3 off[12]; for (int j = 0; j < nq; j++) { const GV3 d = gv_sub(P[j], I); const double a = d.x * H.x + d.z * H.z; q[j].x = a; off[j] = gv(d.x - a * H.x, 0, d.z - a * H.z); }
         const int m = hs_curve(q, nq, sp, fil, pr); if (!rows) { rows = m; id = GEO_NEW(int, (size_t)n * m); }

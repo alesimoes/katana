@@ -94,8 +94,8 @@ static void vh_flame_ink(const VhSpec *s, const VhFlames *F, double x, double y,
         if (l == 2) { a = tq_mix(tq_mix(tq_mix(hot, mid, .12f), hot, tq_step(0, .10f, t)), tq_mix(hot, mid, .55f), tq_step(.03f, .34f, t)); a = tq_mix(a, mid, tq_step(.35f, .62f, t)); a = tq_mix(a, tq_mix(mid, deep, .55f), tq_step(.58f, .82f, t)); }
         else if (l == 1) { a = tq_mix(tq_mix(hot, mid, .55f), mid, tq_step(0, .4f, t)); a = tq_mix(a, tq_mix(mid, deep, .75f), tq_step(.45f, 1, t)); } else { a = tq_mix(tq_mix(mid, deep, .55f), deep, tq_step(0, .45f, t)); a = tq_mix(a, tq_mul(deep, .22f), tq_step(.5f, 1, t)); }
         const float w = l == 2 ? .040f : .048f, rim = (float)hs_step(0, w, q), top = (float)(gy * exp(-q / .016)); a = tq_mix(tq_had(a, l == 2 ? tq_v(.86f, .36f, .20f) : tq_v(.52f, .26f, .24f)), a, rim);      /* borda aerografada escura, miolo quente */
-        a = tq_mul(a, streak); a = top > 0 ? tq_mix(a, tq_v(1, .93f, .70f), .20f * top * (l == 2 ? 1 : .35f)) : tq_mul(a, 1 + .50f * top);      /* luz de cima no canto da lingua */
-        const float pin = (float)(hs_step(-.0052, -.0040, d) * hs_step(.0008, -.0008, d)); if (l == 2) a = tq_mix(a, tq_v(1, .80f, .34f), pin); else if (l == 1) a = tq_mix(a, tq_v(.95f, .34f, .05f), pin * .8f); else a = tq_mix(a, tq_mul(mid, .55f), pin * .6f);
+        a = tq_mul(a, streak); a = top > 0 ? tq_mix(a, tq_v(1, .72f, .16f), .20f * top * (l == 2 ? 1 : .35f)) : tq_mul(a, 1 + .50f * top);      /* luz de cima no canto da lingua */
+        const float pin = (float)(hs_step(-.0052, -.0040, d) * hs_step(.0008, -.0008, d)); if (l == 2) a = tq_mix(a, tq_v(1, .66f, .12f), pin); else if (l == 1) a = tq_mix(a, tq_v(.95f, .34f, .05f), pin * .8f); else a = tq_mix(a, tq_mul(mid, .55f), pin * .6f);
         o->c = tq_mix(o->c, a, in); o->rough = tq_lerp(o->rough, .42f, in); o->metal = tq_lerp(o->metal, l == 2 ? .10f : .22f, in);
     }
 }

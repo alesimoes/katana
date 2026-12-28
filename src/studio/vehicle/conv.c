@@ -33,7 +33,8 @@ static void vh_conventional(VhModel *m) {
     const HsPoly *green = vh_keep(m, vh_green_poly(c, .03, .004)), *cowl = vh_keep(m, vh_green_poly(c, .03, pk ? .10 : .085));
     /* ---- linhas das portas ---- */
     const double zA = a0 - ra - (pk ? .20 : sp ? .22 : .13), zE = pk ? s->glassr + .02 : two ? a1 + (sp ? .62 : .66) : a1 + .20, zB = two ? zE : (zA + (pk ? zE : a1 + .24)) / 2 - (pk ? .02 : .06);
-    VhCuts door[2]; const int nd = two ? 1 : 2; for (int d = 0; d < nd; d++) { door[d] = vh_cuts(m); const double a = d ? zB : zA, b = d || two ? zE : zB; const HsCP q[] = {{a + .015, sill, .045}, {b + (d || two ? (pk ? 0 : .10) : .0), sill, .045}, {b, sill + .30, .10}, {b - (d || two ? (pk ? 0 : .015) : 0), belt - .10, .20}, {b - (d || two ? (pk ? 0 : -.05) : 0), 9, 0}, {a - .02, 9, 0}}; vh_cut(&door[d], HS_SIDE, 1, q, 6, G); vh_cutg(&door[d], HS_TOP, -1, green, .001); if (!pk && !two) vh_cutg(&door[d], HS_SIDE, -1, &m->arch[1], .016); }
+    /* a porta da frente termina na mesma reta em que a de tras comeca (mb) */
+    VhCuts door[2]; const int nd = two ? 1 : 2; for (int d = 0; d < nd; d++) { door[d] = vh_cuts(m); const double a = d ? zB : zA, b = d || two ? zE : zB; const int mb = !d && !two; const HsCP q[] = {{a + .015, sill, .045}, {b + (mb ? .015 : pk ? 0 : .10), sill, .045}, {b + (mb ? .015 - .035 * .30 / (9 - sill) : 0), sill + .30, mb ? 0 : .10}, {b + (mb ? .015 - .035 * (belt - .10 - sill) / (9 - sill) : pk ? 0 : -.015), belt - .10, mb ? 0 : .20}, {b + (mb ? -.02 : pk ? 0 : .05), 9, 0}, {a - .02, 9, 0}}; vh_cut(&door[d], HS_SIDE, 1, q, 6, G); vh_cutg(&door[d], HS_TOP, -1, green, .001); if (!pk && !two) vh_cutg(&door[d], HS_SIDE, -1, &m->arch[1], .016); }
     /* ---- vistas de cima: capo, porta-malas ou cacamba ---- */
     VhCuts hood = vh_cuts(m), boot = vh_cuts(m); const double hz = zf - (sp ? .20 : pk ? .10 : .15), hxo = pk ? .10 : .095;
 #define RXC(z) (hs_at(&c->railx, z) - hxo)

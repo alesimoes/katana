@@ -57,6 +57,14 @@ for f in sys.argv[1:]:
                     q=k[r==c]; e=np.sort(np.concatenate([q[:,[0,1]],q[:,[1,2]],q[:,[2,0]]]),1); _,n=np.unique(e,axis=0,return_counts=True)
                     if (n==2).all() and vol[r==c].sum()<-1e-9: inv.append('%s/%s'%(m['name'],mats[p['material']]['name']))
     if inv: from collections import Counter; bad.append('closed pieces inside out: '+str(dict(Counter(inv))))
+    if not col and '_lod' not in f:      # portas vizinhas: a de tras comeca depois de onde a da frente acaba (a frente fica em -Z)
+        W={n.get('name'):n for n in N}; ext={}
+        for d in ('door_dside_f','door_dside_r'):
+            if d not in W: continue
+            V=[acc(p['attributes']['POSITION'])+np.array(W[d].get('translation',[0,0,0])) for c in W[d]['children'] if 'mesh' in N[c] for p in j['meshes'][N[c]['mesh']]['primitives'] if mats[p['material']]['name']=='paint']; V=np.concatenate(V); V=V[V[:,0]<-.35*np.ptp(np.concatenate([V[:,0],-V[:,0]]))]; ext[d]=V
+        if len(ext)==2:
+            A,B=ext.values(); g=[B[abs(B[:,1]-y)<.05][:,2].min()-A[abs(A[:,1]-y)<.05][:,2].max() for y in np.arange(max(A[:,1].min(),B[:,1].min())+.1,min(A[:,1].max(),B[:,1].max())-.1,.05)]
+            if min(g)<.002: bad.append('doors overlap or touch: gap %.1f mm'%(1000*min(g)))
     s='%s: %d nodes, %d meshes, %d vertices, %d triangles, uv %.3f..%.3f'%(f.split('/')[-1],len(N),len(j['meshes']),verts,tri,*rng)
     if paint: U=np.concatenate(paint); o,c,n=overlap(U,np.arange(len(U)).reshape(-1,3),4096); s+=', paint covers %.0f%% of the map, %d texels overlap'%(100*c/n,o)
     if paint and o and not any('_lod%d'%k in f for k in (3,4)) and o>20: bad.append('paint overlaps')
