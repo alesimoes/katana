@@ -54,8 +54,8 @@ def model(d, seed, dim, heads, ff, ne, nd, nm, tctx, gain, actx=1500, one_file=T
     json.dump({"decoder_start_token_id": SOT, "eos_token_id": EOT, "prev_sot_token_id": PREV, "no_timestamps_token_id": NOTS, "task_to_id": {"translate": TRANSLATE, "transcribe": TRANSCRIBE},
                "lang_to_id": {f"<|{k}|>": v for k, v in LANGS.items()}, "suppress_tokens": SUP, "begin_suppress_tokens": BSUP}, open(d + "/generation_config.json", "w"))
     json.dump({"".join(ch[b] for b in t): i for i, t in enumerate(TOK)}, open(d + "/vocab.json", "w"))
-    # what the converter stores: matrices rounded to 16 bits, except positions; vectors in 32 bits
-    f = {n: (v.astype("f2") if dtype == "F16" or (v.ndim > 1 and "positions" not in n) else v.astype("f4")).astype("f8") for n, v in w.items()}
+    # what the converter stores: matrices rounded to 16 bits (from the 32 bits of the file, two roundings), except positions; vectors in 32 bits
+    f = {n: (v.astype("f2") if dtype == "F16" else v.astype("f4").astype("f2") if v.ndim > 1 and "positions" not in n else v.astype("f4")).astype("f8") for n, v in w.items()}
     return {"w": f, "heads": heads, "ne": ne, "nd": nd, "nm": nm, "tctx": tctx, "actx": actx}
 
 # ---- the reference
