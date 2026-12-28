@@ -410,6 +410,7 @@ static int curriculum_main(int argc, char **argv) { (void)argc; (void)argv; fpri
 #include "render/fxgen.c"              /* render: FLUX.2 klein completo, amostrador e referencias (katana render generate --engine flux) */
 #include "render/krgen.c"              /* render: Krea 2 completo, texto, amostrador e testes (katana render generate --engine krea) */
 #include "render/fxgrad.c"             /* render: testes de gradiente do treino (katana render flux-train selftest-grad) */
+#include "studio/phys/all.c"            /* estudio: fisica de jogo (docs/studio/physics.md), prefixo gp_; a espinha do estudio a acha por ST_MAKER_PHYS */
 #include "studio/game/all.c"            /* estudio: mecanicas, fases provadas e balanceamento (docs/studio/gameplay.md) */
 #include "app/game.c"                  /* katana game: esqueleto, verificacao sem tela e sprites de jogos; plugins de motor de jogo (docs/games.md) */
 #include "studio/view/all.c"            /* estudio de jogos, ver o que foi criado: renderizador na CPU e pagina 3D (docs/studio/view.md) */
