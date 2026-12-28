@@ -25,6 +25,9 @@ from the tool `blender__human` of the plugin.
 | `skin` | `"#rrggbb"`, replaces the tone of the ancestry |
 | `eyes` | `brown`, `brownlight`, `blue`, `deepblue`, `lightblue`, `bluegreen`, `green`, `grey`, `ice` |
 | `outfit` | `casual`, `work`, `elegant`, `sport`, `none`, with shoes; a person under 18 is always dressed |
+| `top`, `bottom`, `top_color`, `bottom_color`, `pattern` | garments, colours and pattern instead of the ones drawn for the `outfit`; `"list": true` in the plugin prints the names ([generate.md](../studio/generate.md), Clothes) |
+| `expression` | `relaxed` (default), `neutral`, `smile`, `laugh`, `serious`, `angry`, `sad`, `surprised`, `tired`: starting weight of the shape keys |
+| `seed` | another face and other clothes for the same words; without it, it comes from the request |
 | `clothes` | installed pieces by name, instead of `outfit` |
 | `texture`, `guides` | largest side of a texture in pixels (default 2048); `true` adds the brow and lash meshes that only mark where strands start, for `docs/studio/generate.md` |
 | `wear`, `armor` | pieces of [`deform.md`](deform.md) added over the clothes, with 40% of the triangles |

@@ -50,12 +50,12 @@ static void sn_dense(SiModel *m, const StClass *const *cls, const SnProfile *P, 
     if (tot < P->lo) sn_say(r, "note", "%ld triangles is under the %ld usual for this role; a denser model gives more", tot, P->lo);
     free(area); free(w); free(n); free(soft); free(lv); free(s.p);
 }
-static void sn_detail(SiModel *m, const StClass *const *cls, const SnProfile *P, double lines, SnRep *r) {
+static void sn_detail(SiModel *m, const StClass *const *cls, const SnProfile *P, double lines, const SrFace *face, SnRep *r) {      /* face: pessoa feita aqui, cuja pele ganha cor e brilho; NULL = so relevo */
     if (!P->relief) { sn_say(r, "relief", "not used at this distance"); return; }
     StB s = {0}, no = {0};
     for (int k = 0; k < m->nm; k++) {
         const SrKind *q = sn_relief(cls[k], m->M[k].name); char why[200]; if (!q->kind || sn_guide(&m->M[k])) continue; int used = 0; for (int t = 0; t < m->nt && !used; t++) used = m->T[t].mat == k; if (!used) continue;
-        const int d = sr_displace(m, k, q), ok = sr_bake(m, k, q, P->relief, lines, why, sizeof why); StB *o = ok ? &s : &no; sb_f(o, "%s%s (%s%s)", o->n ? ", " : "", m->M[k].name, why, d ? ", and moved vertices" : "");
+        const int d = sr_displace(m, k, q), ok = sr_bake(m, k, q, P->relief, lines, face, why, sizeof why); StB *o = ok ? &s : &no; sb_f(o, "%s%s (%s%s)", o->n ? ", " : "", m->M[k].name, why, d ? ", and moved vertices" : "");
     }
     if (s.n) sn_say(r, "relief", "%s", s.p); if (no.n) sn_say(r, "relief", "not on %s", no.p); if (!s.n && !no.n) sn_say(r, "relief", "no part of a class that has it (skin, cloth, leather, stone)");
     free(s.p); free(no.p);
@@ -96,12 +96,15 @@ static int sn_hair(const StJ *q, const SnProfile *P, const char *glb, const char
 }
 
 /* ---- pessoa: o corpo vem do modulo body ---- */
+static uint32_t sn_seed(const StJ *q) {      /* o pedido inteiro escolhe o rosto e a roupa: igual, a mesma pessoa; outro nome ou outra palavra, outra */
+    if (sj_get(q, "seed")) return (uint32_t)si_clamp(sj_d(q, "seed", 1), 0, 4294967295.0); const char *const t[2] = {sj_s(q, "description", ""), sj_s(q, "name", "")}; uint32_t h = 2166136261u; for (int k = 0; k < 2; k++) for (const char *p = t[k]; ; p++) { h = (h ^ (unsigned char)*p) * 16777619u; if (!*p) break; } return h ^ h >> 15;
+}
 static int sn_person(const StJ *q, const SnProfile *P, const char *tmp, SnRep *r) {
-    static const char *const K[] = {"sex", "age", "height", "build", "ancestry", "skin", "eyes", "outfit", "clothes", "wear", "armor"}; StJ *b = sj_new(SJ_OBJ); StB s = {0}; char *o = NULL, line[500];
+    static const char *const K[] = {"sex", "age", "height", "build", "ancestry", "skin", "eyes", "outfit", "clothes", "wear", "armor", "top", "bottom", "top_color", "bottom_color", "pattern", "expression"}; StJ *b = sj_new(SJ_OBJ); StB s = {0}; char *o = NULL, line[500];
     if (!sn_has("human")) { fprintf(stderr, "error: not available: the module body, which makes people, is off or not in this katana. Nothing was written\nnext: katana module on body, or give a realistic person of yours in \"model\"\n"); sj_free(b); return 0; }
     for (size_t i = 0; i < sizeof K / sizeof *K; i++) if (sj_get(q, K[i])) sj_set(b, K[i], sj_copy(sj_get(q, K[i])));
     if (!sj_get(b, "sex")) sj_set(b, "sex", sj_str("female")); if (!sj_get(b, "outfit") && !sj_get(b, "clothes")) sj_set(b, "outfit", sj_str("casual"));
-    sj_set(b, "texture", sj_num(P->tex)); sj_set(b, "guides", sj_bool(1)); sj_write(&s, b, -1); sj_free(b);
+    sj_set(b, "texture", sj_num(P->tex)); sj_set(b, "guides", sj_bool(1)); sj_set(b, "seed", sj_num(sn_seed(q))); sj_write(&s, b, -1); sj_free(b);
     const char *const a[] = {"body", "make", s.p, tmp, NULL}; const int ok = sn_run(a, &o) && sn_size(tmp) > 0;
     if (ok) { sn_line(o, "year", line, sizeof line); sn_say(r, "person", "%s", o); } else fprintf(stderr, "error: the person was not made\n%s", o ? o : "");
     free(o); free(s.p); return ok;
@@ -114,6 +117,10 @@ static const char SN_HELP[] =
 "  model        your own realistic model (.glb .gltf .obj .fbx); needed for object, vehicle and scene\n"
 "  role         main (default), medium, distant        name  a-z 0-9 _\n"
 "  person: sex age height build ancestry skin eyes outfit clothes wear armor hair (straight wavy curly coily back crop fade buzz none) hair_color (black brown blonde red gray)\n"
+"          top (tee loose_tee long_sleeve shirt jacket work_shirt suit overalls fitted_tee blouse sport_top) bottom (jeans chinos slim_jeans slim_trousers shorts skirt leggings)\n"
+"          top_color bottom_color (white black gray navy blue light_blue red burgundy green olive yellow orange brown beige pink purple teal indigo)\n"
+"          pattern (plain melange breton stripes plaid oxford herringbone pinstripe) expression (relaxed neutral smile laugh serious angry sad surprised tired)\n"
+"          seed (number): the same request and name give the same face and clothes; another seed, others\n"
 "  expert: triangles [low, high], texture, relief (pixels, 0 = off), lods, strands\n";
 static int sn_main(int argc, char **argv) {
     if (argc < 2 || !strcmp(argv[0], "help")) { fputs(SN_HELP, argc ? stdout : stderr); return argc ? 0 : 2; }
@@ -126,13 +133,14 @@ static int sn_main(int argc, char **argv) {
     const SnProfile *P0 = sn_profile(kind, sj_s(q, "role", "main")); if (!P0) { fprintf(stderr, "error: role \"%.30s\" does not exist\nnext: use main, medium or distant\n", sj_s(q, "role", "")); goto end; }
     SnProfile P = *P0; { const StJ *t = sj_get(q, "triangles"); if (sj_len(t) == 2 && sj_at(t, 0)->n > 0 && sj_at(t, 1)->n >= sj_at(t, 0)->n) { P.lo = (long)sj_at(t, 0)->n; P.hi = (long)sj_at(t, 1)->n; } else if (t) { fprintf(stderr, "error: triangles must be [low, high]\nnext: \"triangles\": [%ld, %ld]\n", P.lo, P.hi); goto end; } }
     P.tex = (int)si_clamp(sj_d(q, "texture", P.tex), 256, 8192); P.relief = (int)si_clamp(sj_d(q, "relief", P.relief), 0, 8192); P.lods = (int)si_clamp(sj_d(q, "lods", P.lods), 0, 5);
-    char name[64]; { char w[64]; snprintf(w, sizeof w, "%s", sj_s(q, "name", "")); if (!w[0]) { const char *b = strrchr(dir, '/'); snprintf(w, sizeof w, "%s", b && b[1] ? b + 1 : dir); } si_mkname(w, name, sizeof name); if (!si_isname(name)) snprintf(name, sizeof name, "%s", kind); }
+    char name[64]; { char w[64]; snprintf(w, sizeof w, "%s", sj_s(q, "name", "")); if (!w[0]) { const char *b = strrchr(dir, '/'); snprintf(w, sizeof w, "%s", b && b[1] ? b + 1 : dir); } si_mkname(w, name, sizeof name); if (!si_isname(name)) snprintf(name, sizeof name, "%s", kind); sj_set(q, "name", sj_str(name)); }
     if (!si_mkdirs(dir)) { fprintf(stderr, "error: cannot make the folder %s\n", dir); goto end; }
     char base[1200], glb[1300]; snprintf(base, sizeof base, "%s/%s", dir, name); snprintf(glb, sizeof glb, "%s.glb", base); if (strlen(base) > 1000) { fprintf(stderr, "error: the path of the folder is too long\n"); goto end; }
     sn_say(&R, "profile", "%s, %s: %ld to %ld triangles, textures up to %d px, relief %d px, %d copies for distance", kind, P.role, P.lo, P.hi, P.tex, P.relief, P.lods);
 
     /* 1. origem */
     const char *model = sj_s(q, "model", "");
+    const int model_given = model[0] != 0;
     if (!model[0] && !person) { fprintf(stderr, "error: not available: nothing in this katana makes a realistic %s from a description. Nothing was written\nnext: give a realistic model (.glb .gltf .obj .fbx) in \"model\"; the rest of the chain runs on it\n", kind); goto end; }
     if (!model[0]) { snprintf(tmp, sizeof tmp, "%s_source.glb", base); if (!sn_person(q, &P, tmp, &R)) goto end; model = tmp; } else sn_say(&R, "source", "%s", model);
     if (!si_load(model, &m)) { si_errout(); goto end; } loaded = 1;
@@ -142,14 +150,15 @@ static int sn_main(int argc, char **argv) {
     cls = xalloc((size_t)m.nm + 1, sizeof *cls); { StB s = {0}; for (int k = 0; k < m.nm; k++) { cls[k] = sn_class(&m.M[k], person); if (!sn_guide(&m.M[k])) sb_f(&s, "%s%s = %s", s.n ? ", " : "", m.M[k].name, cls[k]->name); if (!m.M[k].part[0]) snprintf(m.M[k].part, sizeof m.M[k].part, "\"class\":\"%s\"", cls[k]->name); } sn_say(&R, "parts", "%s", s.p ? s.p : ""); free(s.p); }
     sn_dense(&m, cls, &P, &R); { int gd = 0; for (int t = 0; t < m.nt; t++) gd += sn_guide(&m.M[m.T[t].mat]); if (m.nt - gd > P.hi) { if (!strcmp(P.role, "main")) sn_say(&R, "note", "the model has more triangles than usual for this role; all were kept"); else { const int t0 = m.nt - gd; for (int k = 0, g = gd; k < 3 && m.nt - g > P.hi; k++) { si_simplify(&m, m.nt - (int)(m.nt - g - P.hi)); g = 0; for (int t = 0; t < m.nt; t++) g += sn_guide(&m.M[m.T[t].mat]); gd = g; }      /* a reducao tambem gasta triangulos de guia, que nao contam */
             sn_say(&R, "reduction", "%d to %d triangles, for this role", t0, m.nt - gd); } } }
-    sn_detail(&m, cls, &P, si_clamp((sj_d(q, "age", 30) - 12) / 26, .15, 2), &R); sn_images(&m);
+    { SrFace f; const char *anc = sj_s(q, "ancestry", ""); const uint32_t h = sn_seed(q); sr_face(&m, &f); f.seed = (float)(h % 997); f.fair = !strcmp(anc, "african") ? 0 : !strcmp(anc, "caucasian") ? 1 : .6f; f.freckle = sn_says(sj_s(q, "description", ""), "freckle*|sardas|sardent*") ? 1 : f.fair >= 1 && h / 997 % 4 == 0 ? .55f : 0;
+      sn_detail(&m, cls, &P, si_clamp((sj_d(q, "age", 30) - 12) / 26, .15, 2), person && !model_given && f.on ? &f : NULL, &R); } sn_images(&m);
 
     /* 3. esqueleto e animacao */
     int map[SH_N]; double sp[2] = {0, 0}; const int man = person && m.nb > 0 && si_mapbones(&m, map) == 0;
     if (man) { int have = 0; for (int c = 0; c < m.nc; c++) have |= !strcmp(m.C[c].name, "walk"); if (!have) { si_gait(&m, map, "idle", 0, 1); sp[0] = si_gait(&m, map, "walk", 1, 1); sp[1] = si_gait(&m, map, "run", 2, 1); sn_say(&R, "movement", "%d bones; idle, walk %.2f m/s, run %.2f m/s", m.nb, sp[0], sp[1]); } else sn_say(&R, "movement", "%d bones, %d animations of the model", m.nb, m.nc); }
     else if (person) sn_pend(&R, "skeleton and movement", "the model has no skeleton with known bone names; katana studio import person makes one"); else if (m.nc) sn_say(&R, "movement", "%d animations of the model", m.nc);
     if (!strcmp(kind, "vehicle")) sn_pend(&R, "wheels that turn", "katana studio import vehicle separates them, as another step");
-    if (person) sn_pend(&R, "face expressions", m.nmo ? "the model's own shape keys were kept; none were made" : "no shape keys are made yet");
+    if (person && m.nmo) { StB s = {0}; for (int k = 0; k < m.nmo; k++) sb_f(&s, "%s%s", k ? " " : "", m.mon[k]); sn_say(&R, "face", "%s; shape keys: %s", model_given ? "the shape keys of the model" : sj_s(q, "expression", "relaxed"), s.p); free(s.p); } else if (person) sn_pend(&R, "face expressions", "the model has no shape keys, and none are made for a model of yours");
 
     /* 4. cabelo: nasce na pele final; as malhas de guia ficam so no arquivo de trabalho */
     char groom[1500] = "", pic[1500] = "", sheet[1500] = ""; int hair = 0;

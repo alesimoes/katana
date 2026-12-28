@@ -51,6 +51,16 @@ def meshes():
     return [o for o in bpy.context.scene.objects if o.type == "MESH" and not o.hide_render]
 
 
+def drop(o, gone):
+    """apaga os vertices em que gone(v) vale"""
+    import bmesh
+    bm = bmesh.new()
+    bm.from_mesh(o.data)
+    bmesh.ops.delete(bm, geom=[v for v in bm.verts if gone(v)], context="VERTS")
+    bm.to_mesh(o.data)
+    bm.free()
+
+
 def points():
     """Vertices de todas as malhas no mundo, com modificadores e pose."""
     import numpy as np
