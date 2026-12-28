@@ -2,6 +2,7 @@
  * Lento e exato: todos os fragmentos de cada pixel sao guardados e ordenados. A placa e comparada com isto. */
 #include <pthread.h>
 #define SG_THREADS 4
+static double sg_now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (double)t.tv_sec + (double)t.tv_nsec * 1e-9; }
 typedef struct { void (*fn)(void *, int); void *c; int n, *next; } SgPar;
 static void *sg_par_run(void *p) { SgPar *a = p; for (;;) { const int i = __atomic_fetch_add(a->next, 1, __ATOMIC_RELAXED); if (i >= a->n) return NULL; a->fn(a->c, i); } }
 static void sg_par(int n, void (*fn)(void *, int), void *c) {

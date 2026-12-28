@@ -6,4 +6,6 @@
 #include "studio/gpu/mass.c"       /* massa interna */
 #include "studio/gpu/char.c"       /* personagem de fora, sem o cabelo em malha */
 #include "studio/gpu/ref.c"        /* desenho de referencia na CPU */
+#include "studio/gpu/vk.c"         /* camada Vulkan */
+#include "studio/gpu/hair.c"       /* cabelo na placa */
 #include "studio/gpu/cmd.c"        /* katana studio draw */

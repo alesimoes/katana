@@ -1,0 +1,19 @@
+#version 460
+// cor de cada ponto de cada fio
+#include "common.glsl"
+layout(local_size_x = 64) in;
+FRAME(0)
+layout(set = 0, binding = 1, std430) readonly buffer P { vec4 pt[]; };
+layout(set = 0, binding = 2, std430) readonly buffer Z { uint dz[]; };
+layout(set = 0, binding = 3, std430) readonly buffer L { uint dl[]; };
+layout(set = 0, binding = 4, std430) readonly buffer D { float vdir[]; };
+layout(set = 0, binding = 5, std430) readonly buffer B { float vbody[]; };
+layout(set = 0, binding = 6, std430) writeonly buffer C { uvec2 col[]; };
+layout(set = 0, binding = 7, std430) readonly buffer SS { uint sd[]; };
+layout(push_constant) uniform PC { int first; };
+float sunSolid(int l, vec3 p) { return 0; }
+#include "fiber.glsl"
+void main() {
+    int np = f.cnt.y, i = int(gl_GlobalInvocationID.x) + first; if (i >= f.cnt.x * np) return; int s = i / np, k = i % np; vec3 T = nrm(pt[k + 1 < np ? i + 1 : i].xyz - pt[k > 0 ? i - 1 : i].xyz);
+    vec3 c = min(fiberShade(pt[i].xyz, T, rnd(sd[s * 8 + 7], 40)), vec3(6e4)); col[i] = uvec2(packHalf2x16(c.xy), packHalf2x16(vec2(c.z, 0)));
+}
