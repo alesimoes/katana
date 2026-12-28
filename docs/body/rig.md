@@ -1,15 +1,13 @@
 # Rig format of `src/body`
 
-What the anatomy part produces and every other body module may rely on. In memory it is `AnBody`
-(`src/body/anatomy.h`); on disk it is a GLB with the same data. Common rules (metres, Y up, facing +Z, one GLB per
+The bone names, roles and data that the body modules understand. People made by the plugin ([`models.md`](models.md)) use these names;
+an imported model may use its own, as long as the check recognises them. Common rules (metres, Y up, facing +Z, one GLB per
 request, animation names) are in [`docs/studio/architecture.md`](../studio/architecture.md).
 
 ## Space and rest pose
 
 - Metres, kilograms, right-handed, **Y up, the character faces +Z, its left side is +X**. The ground is `y = 0`.
-- Human rest pose: standing, arms abducted 45 degrees from the trunk, elbows and knees straight, palms facing the thighs.
-- Dog, cat, horse: standing square, with the standing joint angles of the species.
-- Bird: standing, wings spread to the sides.
+- Rest pose: standing; a person has the arms away from the trunk, a bird has the wings spread.
 
 ## Bones
 
@@ -23,36 +21,19 @@ at the ground, with no geometry.
 | horse | the same | `scapula`, `humerus`, `radius`, `metacarpus`, `fore_pastern`, `fore_hoof` | `femur`, `tibia`, `metatarsus`, `hind_pastern`, `hind_hoof` |
 | bird | `pelvis` (rigid trunk), `neck_1..4`, `head`, `jaw`, `eye_*`, `tail_1` | `humerus`, `ulna`, `manus` | `femur`, `tibiotarsus`, `tarsometatarsus`, `toes`, `hallux` |
 
-The spine bones group vertebrae; `extras.vertebrae` on the root gives the real count of the species.
+A model may lack some of them: people from the plugin have no `neck_2`, `jaw` or `eye_*`.
 
 **`role`** names the function, equal in all species, so one gait or ragdoll works on any body: `root`, `pelvis`, `spine`,
 `chest`, `neck`, `head`, `jaw`, `eye`, `ear`, `tail`, `girdle` (clavicle, scapula), `fore_1` (humerus), `fore_2` (forearm),
 `fore_3` (hand, metacarpus, manus), `fore_4`, `fore_5`, `finger`, `hind_1` (femur), `hind_2` (tibia), `hind_3` (foot,
-metatarsus, tarsometatarsus), `hind_4`, `hind_5`.
+metatarsus, tarsometatarsus), `hind_4`, `hind_5`. A bird has no `spine`, `chest` or `girdle` (its trunk is `pelvis`), and
+its `hallux` has the role `finger`.
 
-### Local axes and limits
+## Optional data
 
-- The joint is at the head of the bone. **+Y runs along the bone** to its tail. **+X is the flexion axis: a positive
-  rotation flexes** (elbow, knee, hip, trunk and neck forward). For ankle, tarsus and carpus see the table in `anatomy_human.c`
-  and `anatomy_quad.c`; the limits always carry the sign. `+Z = X x Y`.
-- A pose is `R = R_rest * Rz(z) * Rx(x) * Ry(y)`: twist first, then flexion, then sideways.
-- `lim[axis][min,max]` is in degrees **from the rest pose**, not from the anatomical zero. A shoulder that abducts 180 degrees
-  has 135 left, because the rest pose already uses 45. Left and right have mirrored signs on Y and Z.
-- `lim_src` says whether the range was published (0), derived from published numbers (1) or chosen by us (2).
+Read when present; without it the clothes module uses small tables of its own.
 
-## GLB
-
-- One scene: `root` joint tree, one skinned mesh node. The mesh has up to four primitives (materials `skin`, `eye`,
-  `feather`, `horn`). Joint node rotations hold the rest axes, so inverse bind matrices are rotations plus translations.
-- Attributes: `POSITION`, `NORMAL`, `TEXCOORD_0`, `COLOR_0`, `JOINTS_0` (unsigned short), `WEIGHTS_0` (float, 4, sum 1),
-  and **`_FAT`** (float, metres of subcutaneous fat under the vertex: how much the surface may jiggle or compress).
-- `extras` of each joint: `role`, `limits_deg` `[[xmin,xmax],[ymin,ymax],[zmin,zmax]]`, `limits_source`, `mass_kg`, `com`
-  (bone frame), `radius_m` (capsule along the bone).
-- `extras.body` of the root: species, age, height, mass, fat, muscle, density, vertebrae, `muscles`
-  (`name, from, to, p0, p1, volume_cm3, belly_m`, points in the frames of their bones) and `landmarks`
-  (`name, bone, p, girth_m`, world, rest pose) for clothes and armour.
-
-## Mesh
-
-Closed skin without holes, symmetric in X at rest, with no hair, clothes, teeth or inner mouth. It is a neutral mannequin at
-every age: no nipples or genitals are modelled. Eyes are separate closed spheres in their sockets.
+- `_FAT`, vertex attribute: metres of fat under the vertex, how much the surface may jiggle.
+- `extras.body.muscles` of the root: `name, from, to, p0, p1, volume_cm3, belly_m`, points in the frames of their bones.
+- `extras.role` of each joint, as above. It wins over the name.
+- `extras.collision` of the root: `shape`, `size` in metres, `mass` in kg.

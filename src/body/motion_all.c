@@ -1,5 +1,5 @@
 /* ---------- body/motion_all.c: movimento e colisao (docs/body/engines.md), na ordem em que as partes dependem ----------
- * Incluido por src/body/all.c e pelo teste isolado tools/motiontest/main.c (o modulo nao depende do resto do katana).
+ * Incluido por src/modules/studio_motion.c e pelo teste isolado tools/motiontest/main.c (o modulo nao depende do resto do katana).
  * Unidades: metro, segundo, quilograma, radiano. Y para cima, frente do personagem em +Z, esquerda em +X (glTF 2.0).
  * Escrito a partir da literatura (referencias em docs/body/engines.md); nenhum codigo de motor de jogo foi lido ou copiado.
  * O katana compila com -ffast-math; aqui as comparacoes com infinito e a ordem das somas precisam ficar como escritas. */
@@ -8,7 +8,6 @@
 #pragma GCC optimize("no-fast-math")
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"      /* biblioteca: nem toda funcao e chamada pelo maker */
-#include "anatomy.h"          /* AnBody: o corpo do modulo de anatomia, que as marchas tambem movem */
 #include "motion_base.c"      /* vetor, quaternio, transformacao, gerador aleatorio, memoria */
 #include "motion_shape.c"     /* formas convexas: nucleo mais raio, suporte, caixa envolvente, inercia */
 #include "motion_broad.c"     /* fase larga: varredura e poda, arvore dinamica de caixas */

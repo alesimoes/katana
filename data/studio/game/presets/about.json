@@ -1,0 +1,44 @@
+{
+  "kinds": [
+    {"kind": "platformer", "words": ["platform", "plataforma", "side scroll", "pular", "pulo", "jump", "corrida", "runner"],
+     "game": {"kind": "platformer", "size": [80, 15], "levels": 3, "player": {"speed": 6, "jump": 3.2, "health": 30, "attack": "melee"},
+       "things": {"coin": {"role": "collect", "count": 10}, "spikes": {"role": "hazard", "count": 4}, "crawler": {"role": "enemy", "move": "patrol", "count": 3, "symbol": "m"}, "exit": {"role": "goal", "symbol": "E"}}}},
+    {"kind": "puzzle", "words": ["puzzle", "quebra-cabeca", "quebra cabeca", "sokoban", "empurrar", "push", "caixa", "crate"],
+     "game": {"kind": "puzzle", "size": [9, 8], "levels": 5, "things": {"crate": {"role": "block", "count": 3}, "mark": {"role": "target", "count": 3, "symbol": "t"}}}},
+    {"kind": "arena", "words": ["arena", "onda", "wave", "horda", "horde", "survive", "sobreviv", "nave", "bullet"],
+     "game": {"kind": "arena", "size": [25, 17], "levels": 1, "player": {"speed": 5, "health": 60, "attack": {"kind": "shoot", "every": 0.25}},
+       "things": {"nest": {"role": "spawn", "count": 5}, "runner": {"role": "enemy", "move": "swarm", "count": 0, "speed": 2.4, "xp": 5}, "archer": {"role": "enemy", "move": "shoot", "count": 0, "xp": 8}, "medkit": {"role": "heal", "count": 3}},
+       "waves": [{"runner": 4}, {"runner": 6, "archer": 1}, {"runner": 8, "archer": 3}], "win": {"clear": 1}}},
+    {"kind": "maze", "words": ["maze", "labirinto"],
+     "game": {"kind": "maze", "size": [21, 15], "levels": 3, "player": {"speed": 4, "health": 30, "attack": "melee"},
+       "things": {"gem": {"role": "collect", "count": 5}, "wisp": {"role": "enemy", "move": "chase", "count": 2, "speed": 1.8}, "exit": {"role": "goal", "symbol": "E"}}, "win": {"collect": "gem", "reach": "exit"}}},
+    {"kind": "caves", "words": ["cave", "caverna", "roguelike", "gruta"],
+     "game": {"kind": "caves", "size": [37, 25], "levels": 4, "player": {"speed": 4, "health": 40, "attack": "melee"},
+       "things": {"gold": {"role": "collect", "count": 6, "money": 5}, "bat": {"role": "enemy", "move": "patrol", "fly": true, "count": 4, "health": 12}, "hunter": {"role": "enemy", "move": "hunt", "count": 2}, "potion_spot": {"role": "heal", "count": 2, "symbol": "h"}, "stairs": {"role": "goal", "symbol": "E"}}}},
+    {"kind": "rooms", "words": ["dungeon", "masmorra", "rpg", "adventure", "aventura", "room", "sala", "castle", "castelo", "zelda"],
+     "game": {"kind": "rooms", "size": [33, 21], "levels": 3, "player": {"speed": 4, "health": 40, "attack": "melee"},
+       "things": {"iron_key": {"role": "key", "symbol": "k"}, "gate": {"role": "door", "needs": "iron_key", "symbol": "D"}, "slime": {"role": "enemy", "move": "chase", "count": 4}, "guard": {"role": "enemy", "move": "guard", "count": 1, "symbol": "G"}, "heart": {"role": "heal", "count": 2}, "exit": {"role": "goal", "symbol": "E"}}}}
+  ],
+  "parts": [
+    {"name": "inventory", "words": ["item", "inventory", "inventario", "mochila", "potion", "pocao", "loot", "equip", "weapon", "arma", "bau", "chest"],
+     "game": {"items": {"potion": {"heal": 20, "price": 8}, "sword": {"attack": {"power": 130}, "price": 40}, "vest": {"mod": {"def": 15}, "price": 45}},
+       "kit": {"potion": 1}, "things": {"chest": {"role": "chest", "count": 2, "symbol": "C", "loot": {"potion": 50, "sword": 25, "vest": 25}}}}},
+    {"name": "crafting", "words": ["craft", "fabricar", "receita", "recipe", "forja"], "with": ["inventory"],
+     "game": {"items": {"herb": {"price": 2}}, "recipes": {"brew": {"from": {"herb": 3}, "item": "potion"}}, "things": {"herb_patch": {"role": "collect", "item": "herb", "count": 6, "symbol": "b"}}}},
+    {"name": "economy", "words": ["shop", "loja", "econom", "money", "dinheiro", "comerc", "vender", "comprar", "merchant"], "with": ["inventory"],
+     "game": {"shops": {"trader": {"name": "Trader", "stock": {"potion": 5, "sword": 1, "vest": 1}, "restock": 40}}, "things": {"trader": {"role": "shop", "count": 1, "symbol": "$"}, "coin_bag": {"role": "collect", "money": 10, "count": 4, "symbol": "o"}}}},
+    {"name": "progression", "words": ["level up", "nivel", "xp", "experien", "skill", "habilidade", "progress", "rpg", "arvore de"],
+     "game": {"progress": {"levels": 8, "first": 20, "growth": 140}, "skills": {"strong": {"name": "Strong arm", "mod": {"atk%": 20}}, "tough": {"name": "Tough skin", "level": 2, "mod": {"hp%": 25}}, "swift": {"name": "Swift feet", "level": 3, "needs": ["strong"], "mod": {"speed": 15}}}}},
+    {"name": "quests", "words": ["quest", "miss", "historia", "story", "dialog", "convers", "npc", "talk"],
+     "game": {"things": {"elder": {"role": "npc", "count": 1, "symbol": "N"}, "relic": {"role": "collect", "count": 2, "symbol": "r"}},
+       "talks": {"elder": {"name": "Elder", "start": "hello", "nodes": {
+         "hello": {"text": "The relics were scattered. Will you bring them back?", "say": [{"text": "I will.", "if": {"quest": "relics", "is": "open"}, "do": [{"quest": "relics"}], "to": "thanks"}, {"text": "It is done.", "if": {"quest": "relics", "is": "done"}, "to": "peace"}, {"text": "Not now."}]},
+         "thanks": {"text": "Two of them, somewhere in these halls.", "say": [{"text": "On my way."}]}, "peace": {"text": "Then we can rest.", "say": [{"text": "Farewell."}]}}}},
+       "quests": {"relics": {"name": "Bring back the relics", "goals": [{"collect": "relic", "n": 2}], "give": [{"money": 20}, {"xp": 20}]}}}},
+    {"name": "dash", "words": ["dash", "arrancada", "esquiva", "dodge"], "game": {"control": {"dash": 14}}},
+    {"name": "double_jump", "words": ["double jump", "pulo duplo", "wall jump", "pulo na parede"], "game": {"control": {"air_jumps": 1, "wall_jump": true}}},
+    {"name": "effects", "words": ["poison", "veneno", "burn", "fogo", "fire", "gelo", "ice", "slow"], 
+     "game": {"effects": {"poison": {"damage": 1, "every": 0.5, "time": 3}, "chill": {"speed": 60, "time": 2}}, "things": {"spitter": {"role": "enemy", "move": "shoot", "count": 1, "symbol": "p", "attack": {"kind": "shoot", "effect": "poison", "chance": 50}}}}},
+    {"name": "hunters", "words": ["goap", "intelig", "smart", "cacador", "hunter"], "game": {"things": {"stalker": {"role": "enemy", "move": "hunt", "count": 1, "symbol": "S"}}}}
+  ]
+}

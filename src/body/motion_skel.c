@@ -1,11 +1,11 @@
 /* ---------- body/motion_skel.c: esqueletos ----------
  * Por dentro, a pose de repouso so tem translacoes: a rotacao local e a propria diferenca para o repouso. Os eixos de
- * docs/body/rig.md entram na exportacao (mo_pose_local). O esqueleto da anatomia (AnBody) entra por mo_skel_from_body. Medidas em unidades da altura de referencia (humano: estatura; quadrupede: cernelha; ave:
+ * docs/body/rig.md entram na exportacao (mo_pose_local). O esqueleto de um modelo do usuario entra por mo_skel_finish. Medidas em unidades da altura de referencia (humano: estatura; quadrupede: cernelha; ave:
  * comprimento do corpo). Humano: proporcoes de segmentos de Winter (Biomechanics and Motor Control of Human Movement);
  * animais: proporcoes de desenho, na ordem das anatomias de referencia, nao medidas de um animal. */
-#define MO_MAXB AN_MAXBONE
+#define MO_MAXB 96
 #define MO_MAXL 4
-typedef enum { MO_HUMAN = AN_HUMAN, MO_DOG = AN_DOG, MO_CAT = AN_CAT, MO_HORSE = AN_HORSE, MO_BIRD = AN_BIRD, MO_NCRE = AN_NSPECIES } MoCre;
+typedef enum { MO_HUMAN, MO_DOG, MO_CAT, MO_HORSE, MO_BIRD, MO_NCRE } MoCre;
 /* p e tail no mundo, em repouso; rest: eixos do osso em repouso (rig.md: +Y ao longo do osso, +X flexao), so para exportar */
 typedef struct { char name[24], role[20]; int parent; MoV p, tail; double r0, r1, chord; MoQ rest; } MoBone;
 typedef struct { int scap, up, lo, meta, toe, front; double side, pole, l1, l2, l3; MoV heel; int plant; } MoLeg;   /* pole: joelho para +Z ou -Z */
@@ -154,7 +154,7 @@ static int mo_skel_leg(MoSkel *s, int front) {
     }
     return 1;
 }
-/* acha as partes pela funcao; serve ao esqueleto proprio e ao da anatomia. 0 = falta alguma parte */
+/* acha as partes pela funcao; serve ao esqueleto proprio e ao de um modelo de fora. 0 = falta alguma parte */
 static int mo_skel_link(MoSkel *s) {
     s->nl = s->nspine = s->nneck = s->ntail = 0;
     s->pelvis = mo_role(s, "pelvis", 0); s->chest = mo_role(s, "chest", 0); s->head = mo_role(s, "head", 0);
@@ -195,23 +195,12 @@ static void mo_skel_init(MoSkel *s, MoCre cre, double scale) {
     }
     mo_skel_link(s);
 }
-/* rotacao pura, por colunas, para quaternio */
-static MoQ mo_qcols(const float *m) {
-    const MoV x = mo_v(m[0], m[1], m[2]), y = mo_v(m[3], m[4], m[5]);
-    return mo_qbasis(mo_v(0, 1, 0), mo_v(1, 0, 0), y, x);
-}
-/* esqueleto do modulo de anatomia: qualquer especie, idade e tamanho, pelas funcoes dos ossos. 0 = falta alguma parte */
-static int mo_skel_from_body(MoSkel *s, const AnBody *a) {
-    memset(s, 0, sizeof *s); if (a->par.species < 0 || a->par.species >= MO_NCRE || a->nb < 1 || a->nb > MO_MAXB) return 0;
-    s->cre = (MoCre)a->par.species; s->mass = a->mass; s->n = a->nb;
-    for (int i = 0; i < a->nb; i++) {
-        const AnBone *o = &a->bone[i]; MoBone *b = &s->b[i];
-        snprintf(b->name, sizeof b->name, "%s", o->name); snprintf(b->role, sizeof b->role, "%s", o->role); b->parent = o->parent;
-        b->p = mo_v(o->head[0], o->head[1], o->head[2]); b->tail = mo_v(o->tail[0], o->tail[1], o->tail[2]); b->r0 = b->r1 = o->radius; b->rest = mo_qcols(o->rot);
-        if (b->parent >= i) return 0;
-    }
+/* esqueleto de fora (studio/motion/rig.c): quem chama preenche cre, n e b[] (nome, funcao, pai, p, tail, raios); aqui saem as partes, a escala e a corda da asa. 0 = falta alguma parte */
+static int mo_skel_finish(MoSkel *s) {
+    if ((int)s->cre < 0 || s->cre >= MO_NCRE || s->n < 1 || s->n > MO_MAXB) return 0;
+    for (int i = 0; i < s->n; i++) { if (s->b[i].parent >= i) return 0; s->b[i].rest = mo_rest_axes(&s->b[i]); }
     if (!mo_skel_link(s) || !(s->hip > 0)) return 0;
-    s->unit = s->hip / g_mo_cre[s->cre].hip;
+    s->unit = s->hip / g_mo_cre[s->cre].hip; if (!(s->mass > 0)) { const double k = s->unit / g_mo_cre[s->cre].unit; s->mass = g_mo_cre[s->cre].mass * k * k * k; }
     static const double ch[3] = {.30, .34, .26};      /* corda da asa: a do esqueleto proprio, na mesma escala */
     for (int k = 0; k < 2; k++) for (int j = 0; j < 3; j++) if (s->wing[k][j] >= 0) s->b[s->wing[k][j]].chord = ch[j] * s->unit;
     return 1;

@@ -1,7 +1,16 @@
 /* ---------- tools/motiontest/main.c: colisao, movimento e marchas contra casos com resposta conhecida ----------
  * Cada caso compara com uma conta fechada (geometria, cinematica, Coulomb) ou com um segundo metodo independente
  * (forca bruta, SAT contra EPA, ida e volta da cinematica). Com uma pasta no argumento, grava os .glb la. */
-#include "body/all.c"
+#include <ctype.h>
+#include <math.h>
+#include <setjmp.h>
+#include <stdint.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <unistd.h>
+#include "studio/api.h"
+#include "body/motion_all.c"
 #include <unistd.h>
 static int g_n, g_bad;
 static void ok(int c, const char *fmt, ...) {
@@ -177,15 +186,6 @@ static void t_ik(void) {
         near(mo_fabrik(p, 5, g, 1e-6, 500), 0, 1e-5, "FABRIK target"); for (int j = 0; j < 4; j++) near(mo_len(mo_sub(p[j + 1], p[j])), l[j], 1e-9, "FABRIK length");
     }
 }
-/* o corpo que o modulo de anatomia entregaria: aqui, montado das nossas tabelas, com outra escala e dedos a mais */
-static void fake_body(AnBody *b, const MoSkel *s) {
-    memset(b, 0, sizeof *b); b->par.species = s->cre; b->mass = s->mass; b->nb = s->n;
-    for (int i = 0; i < s->n; i++) {
-        AnBone *o = &b->bone[i]; snprintf(o->name, sizeof o->name, "%s", s->b[i].name); snprintf(o->role, sizeof o->role, "%s", s->b[i].role); o->parent = s->b[i].parent;
-        const MoV h = s->b[i].p, t = s->b[i].tail; o->head[0] = (float)h.x; o->head[1] = (float)h.y; o->head[2] = (float)h.z; o->tail[0] = (float)t.x; o->tail[1] = (float)t.y; o->tail[2] = (float)t.z; o->radius = (float)s->b[i].r0;
-        for (int k = 0; k < 3; k++) { const MoV c = mo_rot(s->b[i].rest, mo_v(k == 0, k == 1, k == 2)); o->rot[3 * k] = (float)c.x; o->rot[3 * k + 1] = (float)c.y; o->rot[3 * k + 2] = (float)c.z; }
-    }
-}
 static void t_gait_one(const MoSkel *s, const char *name, double speed, int show) {
     MoGait g; char w[80]; snprintf(w, sizeof w, "%s %s", g_mo_cre[s->cre].name, name); if (!mo_gait_init(&g, s, name, speed)) { ok(0, "%s: missing", w); return; }
     double slip = 0, under = 0, miss = 0, F = 0, bone = 0, ylo = 1e9, yhi = -1e9; MoV held[4]; int was[4] = {0}, air = 0; enum { N = 1000 };
@@ -215,13 +215,13 @@ static void t_gait_one(const MoSkel *s, const char *name, double speed, int show
     if (show) printf("  %-14s %5.2f m/s  Fr %5.2f  stride %5.2f m  %4.2f s  duty %.2f  crouch %4.1f%%  hip travel %4.1f cm  air %2.0f%%\n", w, g.speed, g.fr, g.stride, g.T, g.duty, 100 * g.crouch / h, 100 * (yhi - ylo), 100.0 * air / N);
 }
 static void t_gait(void) {
-    static MoSkel s, s2; static AnBody body; static const char *const q[] = {"walk", "trot", "pace", "canter", "gallop"}, *const b[] = {"walk", "run", "hop"};
+    static MoSkel s, s2; static const char *const q[] = {"walk", "trot", "pace", "canter", "gallop"}, *const b[] = {"walk", "run", "hop"};
     for (int c = 0; c < MO_NCRE; c++) for (int k = 0; k < 3; k++) {
         mo_skel_init(&s, (MoCre)c, k == 0 ? 1 : k == 1 ? .4 : 2.5); ok(s.nl == (c == MO_HUMAN || c == MO_BIRD ? 2 : 4), "%s: parts missing", g_mo_cre[c].name);
         for (int i = 0; i < (s.nl == 4 ? 5 : 3); i++) t_gait_one(&s, s.nl == 4 ? q[i] : b[i], 0, k == 0);
         if (k) continue;
         t_gait_one(&s, "walk", .5 * sqrt(.2 * MO_G * s.hip), 0); t_gait_one(&s, "run", 1.5 * sqrt(2 * MO_G * s.hip), 0);
-        fake_body(&body, &s); ok(mo_skel_from_body(&s2, &body), "%s: AnBody not accepted", g_mo_cre[c].name); t_gait_one(&s2, "walk", 0, 0); t_gait_one(&s2, "run", 0, 0);
+        s2 = s; s2.mass = s2.unit = 0; s2.nl = 0; ok(mo_skel_finish(&s2), "%s: list of bones not accepted", g_mo_cre[c].name); near(s2.unit, s.unit, 1e-9, "scale from the hip"); t_gait_one(&s2, "walk", 0, 0); t_gait_one(&s2, "run", 0, 0);
         double e = 0; for (int i = 0; i < s.n; i++) e = fmax(e, 1 - fabs(mo_qdot(s.b[i].rest, s2.b[i].rest))); ok(e < 1e-6, "%s: rest axes %g", g_mo_cre[c].name, e);
         for (int i = 0; i < 6; i++) {
             const MoKeyClip *kc = mo_key_find(&s, g_mo_std[i < 1 ? 0 : i + 2]); if (!kc) { ok(0, "%s: missing %s", g_mo_cre[c].name, g_mo_std[i < 1 ? 0 : i + 2]); continue; }

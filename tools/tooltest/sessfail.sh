@@ -2,6 +2,7 @@
 # Testa, sem modelo, o detector de falhas de conversa do katana agentlog (agent/sessfail.c) numa sessao sintetica (.ksess gravado aqui):
 # chamada de leitura repetida em outro pedido, fato pedido de novo, plano refeito do passo 1, pedido sem resposta em texto,
 # Edit identico repetido; e o que nao deve sair (Read depois de escrever o arquivo, pergunta sem fato).
+# E o caminho ate o curriculo: katana curriculum failures le as mesmas falhas (sessoes ou o --json) e aumenta os pesos das familias.
 # Uso: sh tools/tooltest/sessfail.sh /caminho/do/katana
 K=${1:?usage: sessfail.sh /path/to/katana}
 case $K in /*) ;; *) K=$(pwd)/$K ;; esac
@@ -97,6 +98,20 @@ printf '2026-12-03 10:00:00\tRead\t{"file_path": "a"}\tok\torigin=console\n' > "
 o=$("$K" agentlog "$T/al.log" 2>&1)
 has "registro dado sozinho: a tabela do registro" "1 calls" "$o"
 no "registro dado sozinho: sem as sessoes" "conversation failures" "$o"
+
+# falhas -> pesos do curriculo (o padrao aparece em 2 sessoes de 8 que dao o peso maximo: 1 + 2 * 2/8 = 1,5x)
+c=$("$K" curriculum failures 2>&1)
+has "curriculum failures: conta as sessoes das pastas padrao" "falhas em 2 arquivo(s) de sessao: read-repeat 2, asked-known-fact 2, plan-restart 2, no-text-answer 2, write-repeat 2" "$c"
+has "curriculum failures: peso de x-replan" "peso x-replan 4 -> 6" "$c"
+has "curriculum failures: peso de x-stuck" "peso x-stuck 24 -> 36" "$c"
+no "curriculum failures: familia sem relacao fica" "peso x-web " "$c"
+"$K" agentlog --json "$S" > "$T/hits.jsonl" 2>/dev/null
+c=$("$K" curriculum failures "$T/hits.jsonl" 2>&1)
+has "curriculum failures: JSONL do agentlog, dois achados da mesma sessao contam uma vez" "read-repeat 1, asked-known-fact 1" "$c"
+mkdir -p "$T/vazia"; c=$("$K" curriculum failures "$T/vazia" 2>&1)
+no "curriculum failures: sem falhas os pesos nao mudam" "peso " "$c"
+if "$K" curriculum --help >/dev/null 2>&1; then r=0; else r=1; fi
+has "curriculum --help sai com 0 (o specialize pergunta por ele)" "0" "$r"
 
 echo "$N testes, $F falhas"
 [ "$F" = 0 ]

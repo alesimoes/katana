@@ -2,14 +2,15 @@
  * <tool_call>nome<arg_key>k</arg_key><arg_value>v</arg_value>...</tool_call>; o resultado volta em
  * <|observation|><tool_response>...</tool_response>. O valor vai como texto (numero e booleano tambem: as
  * ferramentas aceitam os dois como texto, igual ao formato XML). 0 = nao e chamada neste formato. */
+static int glm_ws(char c) { return c == ' ' || c == '\n' || c == '\r' || c == '\t'; }      /* os brancos que a gramatica aceita entre as marcas */
 static int glm_call_parse(const char *tc, const char *end, char *name, size_t ncap, char *js, size_t jcap) {
     const char *f = tc + 11;                                /* depois de <tool_call> */
-    while (f < end && (*f == ' ' || *f == '\n')) f++;
+    while (f < end && glm_ws(*f)) f++;
     if (f >= end || *f == '{' || *f == '<') return 0;       /* JSON ou XML: os outros leitores cuidam */
     const char *ak = strstr(f, "<arg_key>");
     const char *ne = ak && ak < end ? ak : end;
     size_t nl = (size_t)(ne - f);
-    while (nl && (f[nl - 1] == ' ' || f[nl - 1] == '\n')) nl--;
+    while (nl && glm_ws(f[nl - 1])) nl--;
     if (!nl || nl >= ncap) return 0;
     for (size_t i = 0; i < nl; i++) if (f[i] == ' ' || f[i] == '\n' || f[i] == '"') return 0;
     memcpy(name, f, nl); name[nl] = 0;
@@ -26,7 +27,7 @@ static int glm_call_parse(const char *tc, const char *end, char *name, size_t nc
         const char *ve = NULL;
         for (const char *q = strstr(v, "</arg_value>"); q && q < end; q = strstr(q + 1, "</arg_value>")) {
             const char *r = q + 12;
-            while (r < end && (*r == ' ' || *r == '\n')) r++;
+            while (r < end && glm_ws(*r)) r++;
             if (r >= end || strncmp(r, "<arg_key>", 9) == 0 || strncmp(r, "</tool_call>", 12) == 0) { ve = q; break; }
         }
         const char *next = ve ? ve + 12 : end;

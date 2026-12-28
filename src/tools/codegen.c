@@ -71,7 +71,6 @@ static const char CT_CODEGEN_PROPS[] =
 static const char CT_CODEGEN_REQ[] = "\"spec\"";
 
 static void codegen_tool(const char *js, const char *end, char *out, size_t cap);      /* src/coder/codegentool.c */
-static int cgt_off(void);
 static void ct_codegen(const char *js, const char *end, char *out, size_t cap) {
     if (cap < 300) { if (cap) out[0] = 0; return; }
     codegen_tool(js, end, out, cap);

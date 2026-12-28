@@ -1,7 +1,7 @@
 # Collision, movement and surface: how engines do it, and what katana has
 
-**State on 2026-12-27.** Code: `src/body/motion_*.c`, part of the bodies module of the studio
-([architecture](../studio/architecture.md)). Tests: `sh tools/motiontest/build.sh`. Section 9 lists the limits.
+**State on 2026-12-28.** Code: `src/body/motion_*.c` (the library) and `src/studio/motion/` (its use on your models), the module `studio_motion`
+with the tool `StudioMotion`. Tests: `sh tools/motiontest/build.sh`. Section 7 says how to use it; section 9 lists the limits.
 
 Each section answers three questions: how Unreal treats the subject, how Godot treats it, and what our code does.
 Everything here comes from papers, books and the public documentation of the engines. No engine source was read or copied.
@@ -150,24 +150,34 @@ speed, and blend two gaits at the same phase, not the same time.
 - Unreal: a Blend Space over speed, with sync groups or markers; root motion only if the clip moves the root, and ours do not [mem].
 - Godot: `AnimationTree` with a blend space and `TimeScale` [mem].
 
-## 7. The part in the studio
+## 7. In the studio
 
-Kinds `human_rig`, `dog_rig`, `cat_rig`, `horse_rig`, `bird_rig`:
+### Animations on your model
 
-```json
-{"kind": "dog_rig", "clips": ["idle", "walk", "trot"], "walk_speed": 1.0, "color": "#8a6f55"}
+`StudioMotion(op="animate")`, or:
+
+```
+katana studio part motion horse_moves.glb '{"model":"art/horse.glb","clips":["idle","walk","gallop"]}'
 ```
 
-- Without `clips`: `idle`, `walk`, `run`, `jump`, `fall`, `hit`, `die`, `attack`. Also `trot`, `pace`, `canter`, `gallop`
-  (quadrupeds), `hop` (human, bird), `fly`, `glide` (bird).
-- `size` scales the whole body to fit the box; `[0, 1.8, 0]` asks only for the height.
-- One GLB: bones named and oriented as in [rig.md](rig.md), a plain body of rounded limbs, all clips in place.
-- `extras` of each animation: `loop`, `speed` (m/s), `stride` (m), `contacts` (bone and time of each footfall, for sounds).
-  When a creature moves faster than its clip, change the playback rate by the ratio of speeds.
+- `model` is a realistic `.glb` (or glTF, FBX) that **already has a skeleton** and stands on its feet, Y up, looking to +Z. Every triangle, texture and other animation is kept; a clip with the same name is replaced.
+- The skeleton is read by its shape: the chains of bones that reach the ground are the legs, what joins them is the hip and the chest, and the names only help. A person is recognised by
+  the usual bone names. Each leg needs four bones; a bird needs three in each wing. What is missing is named in the error.
+- The rotation written is the difference from the rest pose, so the axes of the bones do not matter. Bones with no part in the movement (fingers, jaw, ears) follow their parents.
+- `like` (`human`, `dog`, `cat`, `horse`, `bird`) chooses whose movement; by default two or four legs and the height of the hip decide. `walk_speed` and `run_speed` in m/s; the natural speed comes from the leg length.
+- Without `clips`: `idle`, `walk`, `run`, `jump`, `fall`, `hit`, `die`, `attack`. Also `trot`, `pace`, `canter`, `gallop` (quadrupeds), `hop` (human, bird), `fly`, `glide` (bird).
+- The written file is read again and its skin is posed: planted feet that slide, skin that enters the floor or stretches are named in the answer.
+- `extras.motion` of the root has the speed of each clip. When a creature moves faster than its clip, change the playback rate by the ratio of speeds.
 
-**For the anatomy module.** `mo_skel_from_body(&skel, body)` accepts any `AnBody` by the roles of its bones;
-`mo_clip_make(&clip, &skel, "walk", 0)` samples a clip; `mo_pose_local(&skel, &clip.f[i], bone)` gives the local rotation in
-the axes of the rig, and `clip.f[i].pelp` the pelvis position relative to the root.
+### Walking through a scene
+
+`StudioMotion(op="walk")`, or `katana studio walk city.glb --to 12,0,-4 --map map.png`. The capsule of section 4 starts at `--from` (or at the `spawn` of the scene) and is pushed to the eight
+neighbours of every place it reaches, with walls, steps, slopes and the friction of each surface. The answer has the area reached, the surfaces, the edges with a fall, and for each `--to` the length
+of the way or the nearest place reached; one that is not reached makes the exit code 1. Scenes of [`StudioWorld`](../studio/world.md) use their exact collision shapes, with doors open; any other model uses its triangles (up to 3 million).
+
+### Test bodies
+
+Kinds `human_rig`, `dog_rig`, `cat_rig`, `horse_rig`, `bird_rig`: a jointed mannequin of rounded limbs with the same clips. They are test data, not offered in the catalog.
 
 **Import.** Godot reads the GLB as it is, but **resamples animations at 30 frames per second by default**. A cat gallop lasts
 0.24 s and a pigeon wing beat 0.13 s, so they keep only 4 to 8 frames: the planted foot was up to 13% off in speed in our check.
@@ -207,7 +217,7 @@ and checks that planted feet move back at the declared speed.
 **Limits**
 
 - **The collision, controller, friction and foot code is a C library inside katana.** The studio's player runs JavaScript and
-  does not use it yet. Today only the kinds of section 7 reach a game.
+  does not use it yet. What reaches a game is the animations; the walk is a check made before.
 - Unreal was not available: nothing here was tried in it.
 - Animal proportions, joint angles, clearances and the keyed clips (`idle`, `jump`, `fall`, `hit`, `die`, `attack`) were drawn
   by eye, not measured from animals or motion capture. A foot can be exact and the movement still look stiff.
@@ -218,4 +228,5 @@ and checks that planted feet move back at the declared speed.
 - No filter for inner edges of triangle floors, no moving platforms, no crouching, no swimming.
 - The solver has no joints, sleeping or warm starting, and only box against box has several contact points. It is for checking
   and small scenes, not for ragdolls.
-- `mo_skel_from_body` was tested with a body built from our own tables, because the anatomy generator did not exist yet.
+- Skeletons whose root is in the chest, or legs with fewer than four bones, are refused. No clip is made for insects, snakes or fish.
+- The walk tests an upright person at walking speed: no jump, no crouch, no ladder. It moves on a grid of 0.36 m or more, so a passage that only opens at an odd angle can be missed.

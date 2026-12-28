@@ -5,7 +5,7 @@
  * (texto e linhas de marcadores \x01...) vira uma sequencia de eventos numerados (anel em memoria) que a pagina le por
  * Server-Sent Events e traduz em cartoes, como o backend do desktop faz. A pagina escreve linhas no agente por POST /web/line.
  * Seguranca: so conexoes do loopback; Host e Origin conferidos (anti DNS rebinding); uma chave aleatoria por execucao vai na
- * URL impressa (/?token=...), troca por um cookie HttpOnly SameSite=Strict e sai da barra de enderecos; todo POST exige o
+ * URL impressa (/?token=...), troca por um cookie HttpOnly SameSite=Strict (valor proprio, com prazo no servidor) e sai da barra; todo POST exige o
  * cabecalho X-Katana (o navegador nao o manda de outro site sem pre-verificacao CORS, que o servidor nao responde).
  * Terminal embutido: um bash (via script, como o desktop) por pty. So Linux. */
 
@@ -61,7 +61,7 @@ static void web_reply(sock_t s, int code, const char *ctype, const char *extra, 
     char h[1400];
     const char *st = code == 200 ? "OK" : code == 302 ? "Found" : code == 400 ? "Bad Request" : code == 401 ? "Unauthorized" :
                      code == 403 ? "Forbidden" : code == 404 ? "Not Found" : code == 405 ? "Method Not Allowed" :
-                     code == 409 ? "Conflict" : code == 413 ? "Payload Too Large" : code == 500 ? "Internal Server Error" : "Error";
+                     code == 409 ? "Conflict" : code == 413 ? "Payload Too Large" : code == 500 ? "Internal Server Error" : code == 429 ? "Too Many Requests" : "Error";
     const int k = snprintf(h, sizeof h, "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\nCache-Control: no-store\r\n"
                            "X-Content-Type-Options: nosniff\r\nReferrer-Policy: no-referrer\r\n%s%sConnection: close\r\n\r\n",
                            code, st, ctype, n,
@@ -122,7 +122,8 @@ static void ws_push_str(WStream *w, const char *type, const char *key, const cha
 }
 
 /* GET /web/events, /web/term/events: SSE a partir do numero pedido (Last-Event-ID dos reconectados, ou ?from=) */
-static void web_sse(sock_t s, WStream *w, unsigned long from) {
+static int web_cookie_ok(const char *head);
+static void web_sse(sock_t s, const char *head, WStream *w, unsigned long from) {
     const char *hd = "HTTP/1.1 200 OK\r\nContent-Type: text/event-stream; charset=utf-8\r\nCache-Control: no-store\r\n"
                      "X-Accel-Buffering: no\r\nConnection: close\r\n\r\n";
     if (!sock_send(s, hd, strlen(hd))) return;
@@ -144,6 +145,7 @@ static void web_sse(sock_t s, WStream *w, unsigned long from) {
         }
         pthread_mutex_unlock(&w->mu);
         if (!out.n) buf_str(&out, ": ping\n\n");
+        if (!web_cookie_ok(head)) break;                 /* a sessao da pagina venceu; aberta, a pagina conta como em uso */
         if (!sock_send(s, out.p, out.n)) break;
     }
     free(out.p);
@@ -841,17 +843,66 @@ static int web_ct_eq(const char *a, const char *b) {
     for (size_t i = 0; i < lb; i++) d |= (unsigned char)(i < la ? a[i] : 0) ^ (unsigned char)b[i];
     return d == 0;
 }
+static void web_random(char out[33]) {
+    unsigned char r[16] = {0};
+    FILE *f = fopen("/dev/urandom", "rb");
+    if (!f || fread(r, 1, sizeof r, f) != sizeof r) die("katana web: sem /dev/urandom para gerar a chave da pagina");
+    fclose(f);
+    for (int i = 0; i < 16; i++) snprintf(out + i * 2, 3, "%02x", r[i]);
+}
+
+/* sessoes da pagina: cada abertura pela URL impressa ganha um cookie proprio. Vence sem uso (WEB_IDLE_S sem nenhuma pagina
+   aberta) ou pela idade (WEB_MAX_S); para voltar, abre-se de novo a URL do terminal. */
+#define WEB_SESS_N 32
+#define WEB_IDLE_S (12 * 3600)
+#define WEB_MAX_S (7 * 24 * 3600)
+static struct { char v[33]; double born, used; } g_wses[WEB_SESS_N];
+static pthread_mutex_t g_wses_mu = PTHREAD_MUTEX_INITIALIZER;
+static double g_wses_idle = WEB_IDLE_S, g_wses_max = WEB_MAX_S;
+
+static double web_boot_now(void) {               /* conta tambem o tempo com a maquina suspensa */
+    struct timespec ts; clock_gettime(CLOCK_BOOTTIME, &ts);
+    return ts.tv_sec + ts.tv_nsec * 1e-9;
+}
+static int web_sess_dead(int i, double now) { return !g_wses[i].v[0] || now - g_wses[i].used > g_wses_idle || now - g_wses[i].born > g_wses_max; }
+static void web_sess_new(char out[33]) {
+    web_random(out);
+    const double now = web_boot_now();
+    pthread_mutex_lock(&g_wses_mu);
+    int at = 0;
+    for (int i = 0; i < WEB_SESS_N; i++) {       /* vaga vencida, ou a usada ha mais tempo */
+        if (web_sess_dead(i, now)) { at = i; break; }
+        if (g_wses[i].used < g_wses[at].used) at = i;
+    }
+    memcpy(g_wses[at].v, out, 33);
+    g_wses[at].born = g_wses[at].used = now;
+    pthread_mutex_unlock(&g_wses_mu);
+}
+static int web_sess_ok(const char *v) {
+    const double now = web_boot_now();
+    int ok = 0;
+    pthread_mutex_lock(&g_wses_mu);
+    for (int i = 0; i < WEB_SESS_N; i++) {
+        if (web_sess_dead(i, now)) { g_wses[i].v[0] = 0; continue; }
+        if (web_ct_eq(v, g_wses[i].v)) { g_wses[i].used = now; ok = 1; }
+    }
+    pthread_mutex_unlock(&g_wses_mu);
+    return ok;
+}
+
+/* o nome leva a porta: o navegador manda os cookies de 127.0.0.1 a todas as portas, e dois katana web se apagariam */
 static int web_cookie_ok(const char *head) {
-    char c[1024];
+    char c[8192], name[32];
+    const size_t nl = (size_t)snprintf(name, sizeof name, "katana_web_%d=", g_web_port);
     if (!hdr_get(head, "Cookie", c, sizeof c)) return 0;
-    const char *p = strstr(c, "katana_web=");
-    while (p && p != c && p[-1] != ' ' && p[-1] != ';') p = strstr(p + 1, "katana_web=");
+    const char *p = strstr(c, name);
+    while (p && p != c && p[-1] != ' ' && p[-1] != ';') p = strstr(p + 1, name);
     if (!p) return 0;
-    p += 11;
+    p += nl;
     char t[80]; size_t i = 0;
     while (p[i] && p[i] != ';' && p[i] != ' ' && i < sizeof t - 1) { t[i] = p[i]; i++; }
     t[i] = 0;
-    return web_ct_eq(t, g_web_token);
+    return web_sess_ok(t);
 }
 static int web_host_ok(const char *h) {          /* 127.0.0.1:PORTA ou localhost:PORTA, a porta deste servidor */
     char a[64], b[64];
@@ -882,7 +933,7 @@ static int web_qget(const char *q, const char *key, char *out, size_t cap) {
 static void web_jstr(const char *body, const char *key, char *out, size_t cap) { out[0] = 0; const char *p = js_ws(body ? body : ""); if (*p == '{') oa_str(g4_js_get(p, key), out, cap); }
 
 /* 1 = tratou (resposta enviada); 0 = nao e da pagina */
-static int web_handle(sock_t s, const char *method, const char *path, const char *query, const char *head, size_t hn, size_t hend, int peer_local) {
+static int web_handle(sock_t s, const char *method, const char *path, const char *query, const char *head, size_t hn, size_t hend, int peer_local, uint32_t ip) {
     if (!(path[0] == '/' && (path[1] == 0 || strncmp(path, "/web/", 5) == 0 || strncmp(path, "/css/", 5) == 0 || strncmp(path, "/js/", 4) == 0 ||
           strncmp(path, "/fonts/", 7) == 0 || strncmp(path, "/img/", 5) == 0 || !strcmp(path, "/index.html") || !strcmp(path, "/favicon.ico"))))
         return 0;
@@ -898,15 +949,24 @@ static int web_handle(sock_t s, const char *method, const char *path, const char
     if (!get && !hdr_get(head, "X-Katana", val, sizeof val)) { web_err(s, 403, "falta o cabecalho X-Katana"); return 1; }
     char tk[80];
     if (get && path[1] == 0 && web_qget(query, "token", tk, sizeof tk)) {      /* a chave da URL vira cookie e sai da barra */
-        if (!web_ct_eq(tk, g_web_token)) { web_err(s, 403, "chave invalida"); return 1; }
-        char ex[200]; snprintf(ex, sizeof ex, "Set-Cookie: katana_web=%s; Path=/; HttpOnly; SameSite=Strict\r\nLocation: /\r\n", g_web_token);
+        const int au = kg_try(ip, KG_PAGE, web_ct_eq(tk, g_web_token));
+        if (!au) { web_err(s, 403, "chave invalida"); return 1; }
+        char ex[200], sv[33];
+        if (au < 0) {
+            const char *b = "{\"error\":\"muitas tentativas com chave errada; espere e tente de novo\"}";
+            snprintf(ex, sizeof ex, "Retry-After: %d\r\n", -au);
+            web_reply(s, 429, "application/json; charset=utf-8", ex, b, strlen(b), 0);
+            return 1;
+        }
+        web_sess_new(sv);
+        snprintf(ex, sizeof ex, "Set-Cookie: katana_web_%d=%s; Path=/; HttpOnly; SameSite=Strict\r\nLocation: /\r\n", g_web_port, sv);
         web_reply(s, 302, "text/plain", ex, "", 0, 0);
         return 1;
     }
     if (!web_cookie_ok(head)) {
         const char *m = "<!doctype html><meta charset=utf-8><title>katana</title><body style=\"font-family:sans-serif;margin:3em\">"
                         "<h3>katana web</h3><p>Abra o endereco completo que o <code>katana serve --agent</code> imprimiu no terminal "
-                        "(termina com <code>/?token=...</code>).</p>";
+                        "(termina com <code>/?token=...</code>). Se a pagina ja estava aberta, o acesso dela venceu: o mesmo endereco abre de novo.</p>";
         web_reply(s, 401, "text/html; charset=utf-8", NULL, m, strlen(m), 1);
         return 1;
     }
@@ -930,18 +990,19 @@ static int web_handle(sock_t s, const char *method, const char *path, const char
     if (!strcmp(method, "POST") || !strcmp(method, "PUT")) { body = srv_body(s, head, hn, hend); if (!body) return 1; }
     Buf b = {0};
     if (get && !strcmp(r, "/state")) { web_state_json(&b); web_json(s, 200, &b); }
+    else if (!strcmp(r, "/modules") && (get || body)) { const int c = srv_mod_switch(body, &b); web_json(s, c, &b); }      /* a lista; com corpo, liga ou desliga */
     else if (get && !strcmp(r, "/sessions")) { web_sessions_json(&b); web_json(s, 200, &b); }
     else if (get && !strcmp(r, "/events")) {
         char f[40], le[40]; unsigned long from = 0;
         if (hdr_get(head, "Last-Event-ID", le, sizeof le)) from = strtoul(le, NULL, 10) + 1;
         else if (web_qget(query, "from", f, sizeof f)) from = strtoul(f, NULL, 10);
-        web_sse(s, &g_wev, from);
+        web_sse(s, head, &g_wev, from);
     }
     else if (get && !strcmp(r, "/term/events")) {
         char f[40], le[40]; unsigned long from = 0;
         if (hdr_get(head, "Last-Event-ID", le, sizeof le)) from = strtoul(le, NULL, 10) + 1;
         else if (web_qget(query, "from", f, sizeof f)) from = strtoul(f, NULL, 10);
-        web_sse(s, &g_wterm, from);
+        web_sse(s, head, &g_wterm, from);
     }
     else if (get && !strcmp(r, "/dirs")) { char p[4096]; web_qget(query, "path", p, sizeof p); web_dirs(s, p); }
     else if (get && !strncmp(r, "/sessions/", 10)) {
@@ -1038,15 +1099,14 @@ static int web_handle(sock_t s, const char *method, const char *path, const char
 }
 
 static void web_init(void) {
-    unsigned char r[16] = {0};
-    FILE *f = fopen("/dev/urandom", "rb");
-    if (!f || fread(r, 1, sizeof r, f) != sizeof r) die("katana web: sem /dev/urandom para gerar a chave da pagina");
-    fclose(f);
-    for (int i = 0; i < 16; i++) snprintf(g_web_token + i * 2, 3, "%02x", r[i]);
+    web_random(g_web_token);
+    const char *e = getenv("KATANA_WEB_IDLE"), *x = getenv("KATANA_WEB_MAX");      /* em segundos */
+    if (e && atoi(e) > 0) g_wses_idle = atoi(e);
+    if (x && atoi(x) > 0) g_wses_max = atoi(x);
 }
 #else
-static int web_handle(sock_t s, const char *method, const char *path, const char *query, const char *head, size_t hn, size_t hend, int peer_local) {
-    (void)s; (void)method; (void)path; (void)query; (void)head; (void)hn; (void)hend; (void)peer_local;
+static int web_handle(sock_t s, const char *method, const char *path, const char *query, const char *head, size_t hn, size_t hend, int peer_local, uint32_t ip) {
+    (void)ip; (void)s; (void)method; (void)path; (void)query; (void)head; (void)hn; (void)hend; (void)peer_local;
     return 0;
 }
 static void web_init(void) {}

@@ -823,7 +823,7 @@ static int ws_verify(WsRun *r, Hit *h, int n, int *dropped, int *sponsored) {
         cs = (float *)malloc(sizeof(float) * (size_t)n);
         if (tx && buf && cs) {
             for (int i = 0; i < n; i++) { snprintf(buf + (size_t)i * 800, 800, "%s. %s", h[i].title, h[i].snip); tx[i] = buf + (size_t)i * 800; }
-            ncos = es_rank(r->q, EMB_SEARCH, tx, NULL, n, 1500.0, cs);
+            ncos = es_rank_use(ES_SOURCES, r->q, tx, NULL, n, 0, cs);
         }
         free(tx); free(buf);
         if (ncos <= 0) { free(cs); cs = NULL; }

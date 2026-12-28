@@ -18,7 +18,7 @@ def ok(g,c,m=''):
     if not c:
         bad+=1
         if bad<40: print('FAIL',g,m)
-H=['md5','sha1','sha224','sha256','sha384','sha512','sha512_256','sha3_224','sha3_256','sha3_384','sha3_512','shake_128','shake_256','blake2b','blake2s']
+H=['md5','sha1','sha224','sha256','sha384','sha512','sha512_224','sha512_256','sha3_224','sha3_256','sha3_384','sha3_512','shake_128','shake_256','blake2b','blake2s']
 def ref(a,d):
     if a.startswith('shake'): return hashlib.new(a,d).digest({'shake_128':32,'shake_256':64}[a])
     return hashlib.new(a,d).digest()
@@ -26,7 +26,7 @@ def ref(a,d):
 for i,a in enumerate(H):
     for n in list(range(0,300))+[1000,4096,70001]:
         d=rb(n); o=csb(64); k=L.cy_hash(i,*S(d),o); ok('hash',o.raw[:k]==ref(a,d),(a,n))
-    if i<11:
+    if i<12:
         for n in (0,1,64,65,128,129,200):
             k=rb(n); d=rb(77); o=csb(64); m=L.cy_hmac(i,*S(k),*S(d),o); ok('hmac',o.raw[:m]==hmac.new(k,d,a).digest(),(a,n))
 # kdf

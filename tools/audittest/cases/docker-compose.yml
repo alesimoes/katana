@@ -1,0 +1,6 @@
+services:
+  app:
+    image: app
+    privileged: true            # BUG:excessive-privilege
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock   # BUG:excessive-privilege

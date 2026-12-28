@@ -1,8 +1,13 @@
 /* ---------- compute: base das codificacoes e da criptografia (docs/compute/crypto-classic.md) ----------
  * Tudo aqui e escrito do zero, so com a libc. AVISO: nao foi auditado. Onde o codigo tenta tempo constante o comentario diz; em nenhum
- * lugar isso e garantido (o compilador pode desfazer). Prefixo cy_ em tudo; as funcoes devolvem 1 (certo) ou 0 (erro). */
+ * lugar isso e garantido (o compilador pode desfazer). Prefixo cy_ em tudo; as funcoes devolvem 1 (certo) ou 0 (erro).
+ * Entra cedo em katana.c (com hash.c e kdf.c), porque o motor, o agente e auth/ usam os mesmos resumos. */
+#include <ctype.h>
 #include <errno.h>
 #include <fcntl.h>
+#include <stdint.h>
+#include <stdlib.h>
+#include <string.h>
 #ifdef _WIN32
 int __stdcall SystemFunction036(void *, unsigned long);      /* RtlGenRandom, advapi32 */
 #else
@@ -15,8 +20,8 @@ typedef unsigned __int128 CyU128;
 static void cy_wipe(void *p, size_t n) { if (p && n) { memset(p, 0, n); __asm__ __volatile__("" : : "r"(p) : "memory"); } }
 /* compara sem parar na primeira diferenca */
 static int cy_eq(const void *a, const void *b, size_t n) {
-    const uint8_t *x = a, *y = b; unsigned d = 0;
-    for (size_t i = 0; i < n; i++) d |= x[i] ^ y[i];
+    const volatile uint8_t *x = a, *y = b; unsigned d = 0;
+    for (size_t i = 0; i < n; i++) d |= (unsigned)(x[i] ^ y[i]);
     return d == 0;
 }
 /* aleatoriedade: so a do sistema; sem ela, erro (nunca um substituto) */

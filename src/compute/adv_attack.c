@@ -148,8 +148,9 @@ static int adv_length_extension(const uint8_t mac[32], size_t orig_len, const vo
     while ((orig_len + (size_t)gn) % 64 != 56) glue[gn++] = 0;
     for (int i = 7; i >= 0; i--) glue[gn++] = (uint8_t)(bits >> (8 * i));
     /* o MAC e o estado interno do hash depois de chave || mensagem || cola: continua dali */
-    for (int i = 0; i < 8; i++) s.h[i] = (uint32_t)mac[4 * i] << 24 | (uint32_t)mac[4 * i + 1] << 16 | (uint32_t)mac[4 * i + 2] << 8 | mac[4 * i + 3];
-    s.len = orig_len + (size_t)gn; s.nb = 0;
+    adv_sha256_init(&s);
+    for (int i = 0; i < 8; i++) s.h.w[i] = (uint32_t)mac[4 * i] << 24 | (uint32_t)mac[4 * i + 1] << 16 | (uint32_t)mac[4 * i + 2] << 8 | mac[4 * i + 3];
+    s.n = orig_len + (size_t)gn;
     adv_sha256_update(&s, extra, en); adv_sha256_final(&s, forged);
     return gn;
 }

@@ -6,23 +6,14 @@
  * tokens. Requisicoes locais com Origin ou Host que nao sejam locais sao recusadas (protege contra paginas de
  * outros sites falando com o servidor).
  * Rede: KATANA_HOST=0.0.0.0 (ou um endereco da maquina) abre para outras maquinas, e exige KATANA_API_KEY;
- * de fora da maquina tudo pede "Authorization: Bearer <chave>". Com chave definida, /v1 sempre pede a chave. */
-#ifdef _WIN32
-typedef SOCKET sock_t;
-#define sock_close closesocket
-#define SOCK_BAD(s) ((s) == INVALID_SOCKET)
-#else
-typedef int sock_t;
-#define sock_close close
-#define SOCK_BAD(s) ((s) < 0)
-#endif
+ * de fora da maquina tudo pede "Authorization: Bearer <chave>". Com chave definida, /v1 sempre pede a chave. Um pedido repassado
+ * por um proxy ou tunel desta maquina conta como de fora. Limites e protecoes: netguard.c. */
 #ifndef MSG_NOSIGNAL
 #define MSG_NOSIGNAL 0
 #endif
 
 #define SRV_MAX_BODY (8 << 20)
 #define SRV_MAX_MSGS 512
-#define SRV_MAX_CONN 64                 /* conexoes abertas ao mesmo tempo (na fila ou gerando) */
 
 static char g_srv_name[256] = "katana";     /* nome do modelo em /v1/models (arquivo sem .gguf) */
 static char g_srv_key[256];                 /* KATANA_API_KEY */
@@ -38,7 +29,6 @@ static char g_web_pre[512];                 /* modelo dado na linha de comando: 
 static pthread_mutex_t g_srv_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_srv_cv = PTHREAD_COND_INITIALIZER;
 static unsigned long g_srv_next, g_srv_serving;
-static volatile int g_srv_conns;
 static void srv_lock(void) {
     pthread_mutex_lock(&g_srv_mu);
     const unsigned long me = g_srv_next++;
@@ -352,25 +342,28 @@ static const char SRV_PAGE[] =
 "</script></body></html>\n";
 
 static int sock_send(sock_t s, const char *p, size_t n) {
+    const double end = guard_now() + SG_SEND_S + (double)n / SG_RATE;     /* quem le um byte por vez nao segura a fila do modelo */
     while (n > 0) {
         const int k = (int)send(s, p, (int)(n > 65536 ? 65536 : n), MSG_NOSIGNAL);
         if (k <= 0) return 0;
         p += k; n -= (size_t)k;
+        if (n && guard_now() > end) return 0;
     }
     return 1;
 }
 
-static void http_reply(sock_t s, int code, const char *ctype, const char *body, size_t n) {
+static void http_reply_x(sock_t s, int code, const char *ctype, const char *extra, const char *body, size_t n) {
     char h[512];
     const char *st = code == 200 ? "OK" : code == 400 ? "Bad Request" : code == 403 ? "Forbidden" : code == 404 ? "Not Found" :
                      code == 405 ? "Method Not Allowed" : code == 413 ? "Payload Too Large" : code == 401 ? "Unauthorized" :
                      code == 503 ? "Service Unavailable" : code == 409 ? "Conflict" : code == 500 ? "Internal Server Error" :
-                     code == 501 ? "Not Implemented" : "Error";
+                     code == 501 ? "Not Implemented" : code == 408 ? "Request Timeout" : code == 429 ? "Too Many Requests" : "Error";
     const int k = snprintf(h, sizeof h, "HTTP/1.1 %d %s\r\nContent-Type: %s\r\nContent-Length: %zu\r\nCache-Control: no-store\r\nX-Content-Type-Options: nosniff\r\n"
-                           "X-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\n%sConnection: close\r\n\r\n", code, st, ctype, n, code == 401 ? "WWW-Authenticate: Bearer\r\n" : "");
+                           "X-Frame-Options: DENY\r\nReferrer-Policy: no-referrer\r\n%sConnection: close\r\n\r\n", code, st, ctype, n, extra ? extra : code == 401 ? "WWW-Authenticate: Bearer\r\n" : "");
     sock_send(s, h, (size_t)k);
     sock_send(s, body, n);
 }
+static void http_reply(sock_t s, int code, const char *ctype, const char *body, size_t n) { http_reply_x(s, code, ctype, NULL, body, n); }
 
 static void http_error(sock_t s, int code, const char *msg) {
     char b[300];
@@ -800,21 +793,55 @@ static void oa_models(sock_t s);
 static void oa_error(sock_t s, int code, const char *msg, const char *type);
 static char *srv_body(sock_t s, const char *head, size_t hn, size_t hend);
 static void ag_route(sock_t s, const char *method, const char *path, const char *query, const char *head, size_t hn, size_t hend);
-static int web_handle(sock_t s, const char *method, const char *path, const char *query, const char *head, size_t hn, size_t hend, int peer_local);
+static int web_handle(sock_t s, const char *method, const char *path, const char *query, const char *head, size_t hn, size_t hend, int peer_local, uint32_t ip);
 static void web_init(void);
 
-/* "Authorization: Bearer <chave>" confere com KATANA_API_KEY (comparacao em tempo constante) */
-static int srv_auth(const char *head) {
+/* "Authorization: Bearer <chave>" confere com KATANA_API_KEY (comparacao em tempo constante). 1 entra, 0 falta ou errada, -N
+   bloqueado por N segundos. Sem chave no pedido nao conta como tentativa: a pagina pergunta primeiro e pede a chave no 401. */
+static int srv_auth(const char *head, uint32_t ip, int proxied) {
     char v[512];
-    if (!g_srv_key[0] || !hdr_get(head, "Authorization", v, sizeof v) || strncmp(v, "Bearer ", 7) != 0) return 0;
+    if (!g_srv_key[0] || !hdr_get(head, "Authorization", v, sizeof v) || strncmp(v, "Bearer ", 7) != 0 || !v[7]) return 0;
     const char *t = v + 7;
     const size_t a = strlen(t), b = strlen(g_srv_key);
     unsigned d = a != b;
     for (size_t i = 0; i < b; i++) d |= (unsigned char)(i < a ? t[i] : 0) ^ (unsigned char)g_srv_key[i];
-    return d == 0;
+    return kg_try(ip, proxied ? KG_PROXY : KG_API, d == 0);
 }
 
 /* corpo da requisicao (Content-Length); NULL se ja respondeu com erro ou a conexao caiu */
+static int oa_str(const char *v, char *out, size_t cap);      /* app/openai.c */
+/* GET: a lista; POST {"name": "render", "on": false}: liga ou desliga. body NULL = GET. O agente filho e os outros processos veem a mudanca pelo arquivo */
+static int srv_mod_switch(const char *body, Buf *b) {
+    if (body) {
+        char nm[1000], msg[2000]; const char *p = js_ws(body), *v = *p == '{' ? g4_js_get(p, "on") : NULL;
+        oa_str(*p == '{' ? g4_js_get(p, "name") : NULL, nm, sizeof nm);
+        if (!nm[0] || !v || (strncmp(v, "true", 4) && strncmp(v, "false", 5))) { buf_str(b, "{\"error\":\"send {\\\"name\\\": \\\"MODULE\\\", \\\"on\\\": true|false}\"}"); return 400; }
+        const int ok = mod_set(nm, *v == 't', msg, sizeof msg);
+        buf_str(b, ok ? "{\"changed\":\"" : "{\"error\":\""); js_escape(b, msg, strlen(msg)); buf_str(b, "\"}");
+        return ok ? 200 : 404;
+    }
+    mod_json(b);
+    return 200;
+}
+/* /v1/modules e as rotas dos modulos ligados; 0 = o caminho nao e daqui. A chave e a origem ja foram conferidas por srv_conn */
+static int srv_modules(sock_t s, const char *method, const char *path, const char *query, const char *head, size_t hn, size_t hend) {
+    const int post = !strcmp(method, "POST") || !strcmp(method, "PUT"), own = !strcmp(path, "/v1/modules");
+    int mi = -1; const ModRoute *rt = NULL;
+    mod_poll();
+    if (!own && (!mod_find_route(path, &mi, &rt) || !mod_enter(mi))) return 0;
+    char *body = post ? srv_body(s, head, hn, hend) : NULL;
+    if (!post || body) {
+        ModReq r = {method, path, query, body, body ? strlen(body) : 0, 200, "application/json; charset=utf-8", {0}};
+        if (!own) rt->fn(&r);
+        else if (post || !strcmp(method, "GET")) r.status = srv_mod_switch(body, &r.out);
+        else { r.status = 405; buf_str(&r.out, "{\"error\":\"use GET or POST\"}"); }
+        http_reply(s, r.status, r.type, r.out.p ? r.out.p : "", r.out.n);
+        free(r.out.p);
+    }
+    free(body);
+    if (!own) mod_leave(mi);
+    return 1;
+}
 static char *srv_body(sock_t s, const char *head, size_t hn, size_t hend) {
     char val[64];
     size_t clen = 0;
@@ -825,22 +852,25 @@ static char *srv_body(sock_t s, const char *head, size_t hn, size_t hend) {
         clen = (size_t)strtoull(val, NULL, 10);
     }
     else { http_error(s, 400, "falta Content-Length"); return NULL; }
-    if (clen > (g_vis.on ? (size_t)32 << 20 : (size_t)SRV_MAX_BODY)) { http_error(s, 413, "corpo grande demais"); return NULL; }
+    if (clen > (vis_ready() ? (size_t)32 << 20 : (size_t)SRV_MAX_BODY)) { http_error(s, 413, "corpo grande demais"); return NULL; }
     if (hdr_get(head, "Expect", val, sizeof val)) sock_send(s, "HTTP/1.1 100 Continue\r\n\r\n", 25);
     char *body = xalloc(clen + 1, 1);
     size_t have = hn - hend;
     if (have > clen) have = clen;
     memcpy(body, head + hend, have);
+    const double end = guard_now() + SG_BODY_S + (double)clen / SG_RATE;
     while (have < clen) {
         const int k = (int)recv(s, body + have, (int)(clen - have > 65536 ? 65536 : clen - have), 0);
         if (k <= 0) { free(body); return NULL; }
         have += (size_t)k;
+        if (have < clen && guard_now() > end) { http_error(s, 408, "o corpo do pedido demorou demais"); free(body); return NULL; }
     }
     return body;
 }
 
 #define SRV_HEAD 65536
-static void srv_conn(Model *m, sock_t s, int peer_local) {
+static void srv_conn(Model *m, sock_t s, uint32_t ip) {
+    const double end = guard_now() + SG_HEAD_S;
     char *head = xalloc(SRV_HEAD, 1);
     size_t hn = 0, hend = 0;
     while (!hend) {      /* cabecalhos ate a linha em branco */
@@ -850,6 +880,7 @@ static void srv_conn(Model *m, sock_t s, int peer_local) {
         hn += (size_t)k; head[hn] = 0;
         const char *e = strstr(head, "\r\n\r\n");
         if (e) hend = (size_t)(e - head) + 4;
+        else if (guard_now() > end) { http_error(s, 408, "os cabecalhos demoraram demais"); free(head); return; }
     }
     head[hend - 2] = 0;                                  /* termina a lista de cabecalhos */
     char method[16] = "", path[512] = "", val[512];
@@ -862,8 +893,25 @@ static void srv_conn(Model *m, sock_t s, int peer_local) {
         http_reply(s, 200, "application/json; charset=utf-8", "{\"status\":\"ok\"}", 15);
         free(head); return;
     }
+    const int proxied = ip >> 24 == 127 && req_forwarded(head);
+    const int peer_local = ip >> 24 == 127 && !proxied;
+    if (proxied && !g_srv_key[0]) {                      /* pode vir de qualquer lugar, e nao ha chave para conferir */
+        const char *e = "request forwarded by a proxy or tunnel: start katana with KATANA_API_KEY and send Authorization: Bearer <key>";
+        if (v1) oa_error(s, 403, e, "invalid_request_error");
+        else http_error(s, 403, "pedido repassado por um proxy ou tunel: defina KATANA_API_KEY no servidor e mande a chave");
+        free(head); return;
+    }
     if (!peer_local || (v1 && g_srv_key[0])) {          /* de fora da maquina (ou /v1 com chave): so com a chave */
-        if (!srv_auth(head)) {
+        const int au = srv_auth(head, ip, proxied);
+        if (au < 0) {
+            char ra[48];
+            snprintf(ra, sizeof ra, "Retry-After: %d\r\n", -au);
+            const char *b = v1 ? "{\"error\":{\"message\":\"too many wrong API keys from this address, try again later\",\"type\":\"rate_limit_error\",\"code\":null}}"
+                               : "{\"error\":\"muitas tentativas com chave errada; espere e tente de novo\"}";
+            http_reply_x(s, 429, "application/json; charset=utf-8", ra, b, strlen(b));
+            free(head); return;
+        }
+        if (!au) {
             if (v1) oa_error(s, 401, "missing or invalid API key (Authorization: Bearer ...)", "invalid_request_error");
             else http_error(s, 401, "chave invalida ou ausente");
             free(head); return;
@@ -876,7 +924,8 @@ static void srv_conn(Model *m, sock_t s, int peer_local) {
             if (!o || strcasecmp(o + 3, host) != 0) { http_error(s, 403, "origem nao permitida"); free(head); return; }
         }
     }
-    if (g_srv_agent && web_handle(s, method, path, query, head, hn, hend, peer_local)) { free(head); return; }   /* a pagina do agente (webui.c) */
+    sg_head_done();
+    if (g_srv_agent && web_handle(s, method, path, query, head, hn, hend, peer_local, ip)) { free(head); return; }   /* a pagina do agente (webui.c) */
     if (strncmp(path, "/v1/agent/", 10) == 0 || strcmp(path, "/v1/agent") == 0) { ag_route(s, method, path, query, head, hn, hend); free(head); return; }
     if (g_srv_agent && (strcmp(path, "/v1/chat/completions") == 0 || strcmp(path, "/api/chat") == 0)) {   /* o modelo esta so no agente */
         oa_error(s, 503, "agent mode: this server runs katana's agent (/v1/agent/sessions) and does not hold the model for chat completions", "server_error");
@@ -890,10 +939,13 @@ static void srv_conn(Model *m, sock_t s, int peer_local) {
     if (strcmp(path, "/v1/chat/completions") == 0) {
         if (strcmp(method, "POST") != 0) { oa_error(s, 405, "use POST", "invalid_request_error"); free(head); return; }
         char *body = srv_body(s, head, hn, hend);
+        const int vi = mod_index("vision"), vh = mod_enter(vi);      /* desligar a visao no meio de uma resposta espera ela acabar */
         if (body) oa_chat(m, s, body);
+        if (vh) mod_leave(vi);
         free(body); free(head);
         return;
     }
+    if (srv_modules(s, method, path, query, head, hn, hend)) { free(head); return; }
     if (v1) { oa_error(s, 404, "unknown endpoint", "invalid_request_error"); free(head); return; }
 
     if (strcmp(path, "/") == 0 || strcmp(path, "/index.html") == 0) {
@@ -904,7 +956,9 @@ static void srv_conn(Model *m, sock_t s, int peer_local) {
     if (strcmp(path, "/api/chat") == 0) {
         if (strcmp(method, "POST") != 0) { http_error(s, 405, "use POST"); free(head); return; }
         char *body = srv_body(s, head, hn, hend);
+        const int vi = mod_index("vision"), vh = mod_enter(vi);
         if (body) { srv_lock(); srv_chat(m, s, body); srv_unlock(); }
+        if (vh) mod_leave(vi);
         free(body); free(head);
         return;
     }
@@ -915,12 +969,12 @@ static void srv_conn(Model *m, sock_t s, int peer_local) {
 static int srv_peer_local(const struct sockaddr_in *a) { return (ntohl(a->sin_addr.s_addr) >> 24) == 127; }
 
 #ifndef _WIN32
-typedef struct { Model *m; sock_t s; int local; } SrvArg;
+typedef struct { Model *m; sock_t s; uint32_t ip; int at; unsigned gen; } SrvArg;
 static void *srv_thread(void *p) {
     SrvArg *a = (SrvArg *)p;
-    srv_conn(a->m, a->s, a->local);
-    sock_close(a->s);
-    __sync_fetch_and_sub(&g_srv_conns, 1);
+    g_sg_me = a->at; g_sg_mygen = a->gen;
+    srv_conn(a->m, a->s, a->ip);
+    sg_close(a->s, a->at, a->gen);
     free(a);
     return NULL;
 }
@@ -958,6 +1012,12 @@ static int serve(Model *m, int port) {
     fprintf(stderr, "katana serve: http://%s:%d  modelo \"%s\"  API: %s%s%s; Ctrl+C encerra\n",
             host, port, g_srv_model_path[0] || !g_srv_agent ? g_srv_name : "(escolhido na pagina)", g_srv_agent ? "/v1/agent/sessions (agente: executa comandos nesta maquina), /v1/models" : "/v1/chat/completions, /v1/models",
             net ? "; aberto para a rede, com chave" : "; so esta maquina", g_srv_key[0] && !net ? "; /v1 com chave" : "");
+    if (net) {
+        fprintf(stderr, "\nAVISO: servidor aberto para a rede (%s:%d) SEM criptografia (HTTP, sem TLS).\n"
+                        "  A chave e tudo o que for pedido e respondido passam legiveis: quem estiver no caminho pode copiar a chave.\n", host, port);
+        if (g_srv_agent) fprintf(stderr, "  Quem tiver a chave executa comandos nesta maquina, como o seu usuario.\n");
+        fprintf(stderr, "  Fora de uma rede de confianca: deixe KATANA_HOST em 127.0.0.1 e use um tunel (ssh -L, VPN) ou um proxy com TLS.\n\n");
+    }
     if (g_srv_agent) fprintf(stderr, "katana web: abra no navegador  http://127.0.0.1:%d/?token=%s\n", port, g_web_token);
     for (;;) {
         struct sockaddr_in pa; socklen_t pl = sizeof pa;
@@ -972,29 +1032,29 @@ static int serve(Model *m, int port) {
 #endif
         setsockopt(cs, SOL_SOCKET, SO_RCVTIMEO, (const char *)&to, sizeof to);
         setsockopt(cs, SOL_SOCKET, SO_SNDTIMEO, (const char *)&sto, sizeof sto);   /* cliente parado nao segura a fila */
-        const int local = srv_peer_local(&pa);
+        const uint32_t ip = ntohl(pa.sin_addr.s_addr);
 #ifdef _WIN32
-        srv_conn(m, cs, local);
+        srv_conn(m, cs, ip);
         sock_close(cs);
 #else
-        if (__sync_fetch_and_add(&g_srv_conns, 1) >= SRV_MAX_CONN) {
-            __sync_fetch_and_sub(&g_srv_conns, 1);
+        unsigned gen = 0;
+        const int at = sg_open(cs, ip, &gen);
+        if (at < 0) {
             http_error(cs, 503, "servidor ocupado, tente de novo");
             sock_close(cs);
             continue;
         }
         SrvArg *arg = xalloc(1, sizeof *arg);
-        arg->m = m; arg->s = cs; arg->local = local;
+        arg->m = m; arg->s = cs; arg->ip = ip; arg->at = at; arg->gen = gen;
         pthread_t th;
-        pthread_attr_t at;
-        pthread_attr_init(&at);
-        pthread_attr_setdetachstate(&at, PTHREAD_CREATE_DETACHED);
-        if (pthread_create(&th, &at, srv_thread, arg) != 0) {
-            __sync_fetch_and_sub(&g_srv_conns, 1);
+        pthread_attr_t ta;
+        pthread_attr_init(&ta);
+        pthread_attr_setdetachstate(&ta, PTHREAD_CREATE_DETACHED);
+        if (pthread_create(&th, &ta, srv_thread, arg) != 0) {
             http_error(cs, 503, "servidor ocupado, tente de novo");
-            sock_close(cs); free(arg);
+            sg_close(cs, at, gen); free(arg);
         }
-        pthread_attr_destroy(&at);
+        pthread_attr_destroy(&ta);
 #endif
     }
     return 0;
