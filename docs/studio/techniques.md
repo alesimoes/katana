@@ -88,6 +88,37 @@ katana studio-tech splat --in capture.ply --up 0,-1,0 --az 30 --el 15
 katana studio-tech splat --count 1500000 --dirs 120      # a neutral scene, compared with light paths
 ```
 
+## V: smoke, fire, cloud (`fluid.c`, `medium.c`)
+
+| Call | What it does |
+|---|---|
+| `TqVol`, `tq_vol_ready` | a grid of density, and of temperature for fire; call `ready` after changing it |
+| `tq_vol_save`, `tq_vol_load` | the `.kvol` file |
+| `tq_fluid_init`, `F.src[]`, `tq_fluid_ball`, `tq_fluid_step`, `tq_fluid_vol` | simulates smoke and fire: sources, a solid ball in the way, buoyancy, whirls, burning, cooling |
+| `tq_vol_cloud(v, size, n, seed)` | a fair weather cloud without simulation |
+| `s.vol = &v` | puts the grid in a scene: it scatters light, casts shadow, and fire lights what is around it by its temperature |
+
+One grid per scene. Smoke at the normal quality takes a few minutes on four threads; `--quality 0.6` is several times faster and blurrier.
+
+```
+katana studio-tech volume --scene fire
+katana studio-tech volume --scene smoke --save smoke.kvol
+katana studio-tech volume --scene cloud --seed 7
+```
+
+## P: particles (`particle.c`)
+
+| Call | What it does |
+|---|---|
+| `tq_parts_emit`, `tq_parts_add`, `tq_parts_step` | sparks, embers, drops: gravity, air or the wind of a fluid, bounces on a mesh or floor, sparks that cool and split, drops that become splashes |
+| `tq_parts_draw(parts, cam, image, gain, vol)` | draws the last steps as a shutter trail over a finished picture, hidden by what is in front and dimmed by smoke |
+| `tq_glare(image, k)` | the glow a lens spreads around very bright points |
+
+```
+katana studio-tech particles --scene sparks
+katana studio-tech particles --scene rain
+```
+
 ## The reference picture (`trace.c`)
 
 `tq_scene_init`, `tq_scene_mat`, `tq_scene_mesh`, `tq_scene_ball`, `tq_scene_light`, `tq_env_sky` or `tq_env_studio`, `tq_camera`, `tq_draw`,

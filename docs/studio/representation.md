@@ -1,6 +1,7 @@
 # Studio: which technique draws what
 
-**Design, 2026-12-27 (owner's request). Nothing here is built except where `hair.md` says so, and nothing is measured.** There is
+**Design, 2026-12-27 (owner's request). D, G, V, P, A and simulated cloth exist as reference pictures on the processor
+(`techniques.md`, `katana studio-tech`); hair is in `hair.md`. No speed is measured.** There is
 no single technique: each model, and each part of a model, uses what looks best on it. Most objects mix two or three.
 
 ## The techniques

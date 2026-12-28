@@ -6,7 +6,6 @@ typedef struct { TqV c, up; float r; int mat; } TqBall;
 typedef struct { int w, h; TqV *c; float *cdf, *row, sum, add; TqV mean; } TqEnv;      /* ceu em latitude e longitude; y para cima */
 typedef struct { TqV p, d, w; } TqPhoton;
 typedef struct { TqPhoton *p; int n, *at; uint32_t mask; float r; } TqPhMap;      /* fotons em ordem de celula; at[c]..at[c + 1] sao os da celula c */
-typedef struct TqVol TqVol;
 typedef struct {
     TqMesh mesh; TqBvh bvh; TqMat *mat; int nmat; TqBall ball[64]; int nball; TqLight light[16]; int nlight; TqEnv env; TqV sun_d, sun_L; float sun_cos;
     TqV bg; int has_bg;                     /* fundo visto pela camera, no lugar do ceu */
@@ -141,11 +140,11 @@ static TqV tq_ph_gather(const TqPhMap *m, const TqBsdf *f, TqV p, float u) {    
 
 /* ---- um caminho ---- */
 static TqV tq_path(const TqScene *s, TqRay r, TqSmp S, float *z0) {
-    TqV T = tq_g(1), O = {0}; float bp = 0; int spec = 1, glassy = 0, rough_seen = 0; TqV from = r.o, in = {0};      /* in: absorcao do meio em que o raio esta; bp: chance da direcao; glassy: vidro desde o ultimo ponto fosco */
-    for (int d = 0; d < s->depth + 400; d++) {
+    TqV T = tq_g(1), O = {0}; float bp = 0; int spec = 1, glassy = 0, rough_seen = 0, ns = 0; TqV from = r.o, in = {0};      /* in: absorcao do meio em que o raio esta; bp: chance da direcao; glassy: vidro desde o ultimo ponto fosco */
+    for (int d = 0; d < s->depth + 600; d++) {
         S.dim = 4 + 8 * (uint32_t)d; TqTouch h; const int hit = tq_touch(s, r, d == 0, &h); if (d == 0) *z0 = hit ? h.p.t : TQ_BIG; const float cl = rough_seen ? s->clamp : 1e9f;
 #define TQ_OUT(v) do { TqV q_ = v; const float m_ = tq_vmaxc(q_); if (m_ > cl) q_ = tq_mul(q_, cl / m_); O = tq_add(O, q_); } while (0)
-        if (s->vol) { TqV e; const int ev = tq_medium(s, &r, hit ? h.p.t : TQ_BIG, &S, &T, &e, spec, &bp); if (tq_vmaxc(e) > 0) TQ_OUT(e); if (ev < 0) break; if (ev > 0) { if (d == 0) *z0 = tq_len(tq_sub(r.o, from)); from = r.o; spec = 0; glassy = 0; rough_seen = 1; if (d > 24) { const float q = tq_clamp(tq_vmaxc(T), .05f, .98f); if (tq_1d(&S) >= q) break; T = tq_mul(T, 1 / q); } continue; } }
+        if (s->vol) { TqV e; const int ev = tq_medium(s, &r, hit ? h.p.t : TQ_BIG, &S, &T, &e, spec, &bp, &ns); if (tq_vmaxc(e) > 0) TQ_OUT(e); if (ev < 0) break; if (ev > 0) { if (d == 0) *z0 = tq_len(tq_sub(r.o, from)); from = r.o; spec = 0; glassy = 0; rough_seen = 1; if (d > 24) { const float q = tq_clamp(tq_vmaxc(T), .05f, .985f); if (tq_1d(&S) >= q) break; T = tq_mul(T, 1 / q); } continue; } }
         if (!hit) {
             if (d == 0 && s->has_bg) { O = tq_add(O, tq_had(T, s->bg)); break; }
             if (s->env.c) { const float w = spec || glassy ? 1 : tq_mis(bp, tq_pick_p(s, s->npick - 1) * tq_env_pdf(&s->env, r.d)); TQ_OUT(tq_mul(tq_had(T, tq_env_at(&s->env, r.d)), w)); }
