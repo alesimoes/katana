@@ -353,8 +353,8 @@ def main():
     ids = np.sort(rng.choice(6 ** 3, 23, replace=False)); pc = np.stack([ids // 36, ids // 6 % 6, ids % 6], -1)
     pz = rng.standard_normal((23, 4)); tz = rng.standard_normal((23, 4))
     oc, of, subs = pd.forward(pz, pc)
-    of[:, 3:6] += 1.0                                                     # mais arestas marcadas, para a malha ter o que conferir
-    mv, mt = dual_mesh(oc, of, 24)
+    om = of.copy(); om[:, 3:6] += 1.0                                     # mais arestas marcadas, para a malha ter o que conferir
+    mv, mt = dual_mesh(oc, om, 24)
     c1, _, _ = pd.forward(pz, pc, stop=1)
     _, tf, _ = pt.forward(tz, pc, guide=subs)
     dump("p_meta.bin", [23, 6, len(oc), len(c1), len(mv), len(mt) // 3]); dump("p_coords.bin", pc); dump("p_z.bin", pz); dump("p_tz.bin", tz)

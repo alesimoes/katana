@@ -4,9 +4,12 @@ Goal (owner, 2026-12-28): katana generates a textured 3D object (GLB, ready for 
 inside the engine, in C, with no Python and no external program. The model is TRELLIS.2-4B (Microsoft, MIT), in
 `models/trellis2`.
 
-**State: under construction. Nothing generates yet.** What exists is the weight converter and four parts of the pipeline
-(image encoder, flow transformer dense and sparse, sampler, structure decoder), each one checked against an independent
-numpy reference on tiny random models. No real weight has been run. See "What is done" and "What is missing".
+**State: under construction. No object from a photo yet.** Every stage up to a heavy mesh with one color per vertex is written
+(`katana trellis generate`), and each part matches an independent numpy reference on tiny random models. With the real weights,
+what has run is the image input, the image encoder, the structure flow (on the card, 22 network calls in 264 s) and, with an
+invented structure, the stages after it. The chain cannot be closed on a real photo because the structure decoder (148 MB, another
+repository) is not on the machine: it was not authorized. No output of a real weight was compared with the public implementation.
+See "What is done", "What ran with the real weights" and "What is missing".
 
 ## The pipeline (read from `pipeline.json`, the configs, the tensor shapes in the local files and the public code)
 
@@ -84,7 +87,7 @@ The pipeline does not use the trained final norm: it normalizes every token with
 Occupied = logit > 0; for the 512 stage the 64^3 grid is max-pooled 2x to 32^3. Resnet = channel layer norm, SiLU, conv, twice;
 upsample = conv to 8x channels and 2x2x2 rearrangement.
 
-### Shape and material decoders (not implemented)
+### Shape and material decoders (`src/trellis/tlshape.c`)
 
 Sparse U-Net decoder, channels 1024, 512, 256, 128, 64 with 4, 16, 8, 4, 0 ConvNeXt blocks and 4 upsample blocks:
 
@@ -99,19 +102,23 @@ Sparse U-Net decoder, channels 1024, 512, 256, 128, 64 with 4, 16, 8, 4, 0 ConvN
 - Sparse convolution is "submanifold": output only on occupied voxels, missing neighbors count as zero. Weight
   `[out][3][3][3][in]`; neighbor `v = (a*3 + b)*3 + c` is the offset `(a-1, b-1, c-1)` on `(x, y, z)` (read in the public
   kernel). `tlv_conv` already takes a neighbor table, so the sparse case only needs the table (a hash of the coordinates).
-- Shape output per voxel (7): dual vertex `1.5 * sigmoid(.) - 0.25` (position inside the voxel, margin 0.5), 3 flags
+- Shape output per voxel (7): dual vertex `2 * sigmoid(.) - 0.5` (`(1 + 2 margin) sigmoid - margin`, margin 0.5: the vertex may
+  sit up to half a voxel outside its own voxel; an earlier version of this page had 1.5 and 0.25, which was wrong), 3 flags
   (logit > 0: the edge along x, y, z crosses the surface), split weight `softplus(.)`.
 - Mesh: each flagged edge makes one quad from the 4 voxels around it (offsets in `flexible_dual_grid.py`); a quad is dropped
   if one of the 4 voxels is empty; the diagonal is the one with the larger product of split weights. Vertex =
   `(coordinate + dual vertex) / resolution - 0.5`.
 - Material output per voxel (6): base color (3), metallic, roughness, alpha, as `value * 0.5 + 0.5`.
 
-### GLB output (not implemented)
+### GLB output
 
-The public code does this with three GPU libraries that we will not use; each step has to be written in C:
-hole filling and cleanup, simplification to a triangle budget (quadric error), UV unwrap into an atlas, rasterizing the atlas
-to find the 3D point of each texel, trilinear sampling of the material voxels at that point, inpainting of empty texels,
-and writing the GLB (`src/studio/glb.c` already writes GLB).
+`generate` writes `<prefix>.glb`: the heavy mesh (hundreds of thousands of triangles, holes, no UV) with `COLOR_0` (base color and
+alpha of the voxel of each vertex) and two custom attributes, `_METALLIC` and `_ROUGHNESS`. It is the input of the finishing step,
+not a game asset. The finishing (cleanup, reduction, UV, baked textures, copies for distance, collision) is `katana studio finish`
+(`docs/studio/finish.md`), written in the branch `mesh-finish` and not merged yet; nothing of it is rewritten here. Open point for
+that step: it bakes from textures, and this mesh carries its material per vertex, so either it learns to read `COLOR_0`,
+`_METALLIC` and `_ROUGHNESS`, or this module bakes from the voxels (trilinear sampling at the 3D point of each texel, as the public
+code does) once the UV exists.
 
 ## Dependencies outside `models/trellis2`
 
@@ -139,46 +146,70 @@ Notes:
 
 `katana trellis convert <file.safetensors> <out.gguf>` (`src/trellis/tlconvert.c`): converts any checkpoint of the pipeline;
 the type comes from the JSON beside it. 3D convolution weights become `[out][27][in]`; the image encoder patch weight
-becomes `[dim][3*p*p]`. Tensors with 2+ dimensions and 65536+ values go to F16, the rest (and 3D convolutions that come in F32) to F32. Reuses the safetensors
-reader (`app/convert.c`) and the GGUF writer (`app/ggufset.c`).
-
-Parts, all on the CPU, reusing the GGUF reader (`render/sdgguf.c`), the weight products of FLUX (`fxd_lin`, with its
-panel cache) and the packed product of `vision/tensor.c`:
+becomes `[dim][3*p*p]`. Tensors with 2+ dimensions and 65536+ values stay in 16 bits: BF16 as in the source for the flow models
+(the products on the card read BF16; nothing is converted, so the question of values above 65504 does not arise there), F16 for
+the others; the rest (and 3D convolutions that come in F32) in F32. `generate` and `structure` convert what they need on first
+use into `models/trellis2/gguf/`.
 
 | part | file | checked against numpy on a tiny random model |
 | --- | --- | --- |
 | image encoder | `tldino.c` | all tokens, 12x8 image, patch 4, 2 registers |
 | flow transformer, dense | `tlflow.c` | step modulation, input embedding, after block 0, output |
 | flow transformer, sparse, with glued input | `tlflow.c` | output |
-| sampler (guidance interval + rescale) | `tlflow.c` | final sample after 4 steps (both branches taken) |
+| sampler (guidance interval + rescale) | `tlflow.c` | final sample after 12 steps (both branches taken) |
 | structure decoder | `tlvox.c` | occupancy logits, 3^3 -> 6^3 |
+| sparse decoder (shape) | `tlshape.c` | final coordinates and the 7 values, 23 voxels -> 219 through two upsamples; coordinates only after one upsample (the cascade call) |
+| sparse decoder (material, children guided by the shape) | `tlshape.c` | the 6 values |
+| mesh from the dual grid | `tlshape.c` | vertices and triangle indices |
 
-Run: `tools/trellis/selftest.sh` (writes the tiny checkpoints with `tools/trellis/tiny_ref.py`, converts them with the real
-converter, runs `katana trellis selftest`). The reference is written again in numpy from the architecture description,
-in float64, and shares no code with katana. Result on 2026-12-28: see the commit message; tolerance 2e-4 of the largest
-reference value.
+Run: `tools/trellis/selftest.sh`. The reference (`tools/trellis/tiny_ref.py`) is written again in numpy from the architecture
+description, in float64, and shares no code with katana; tolerance 2e-4 of the largest reference value.
+
+Not covered by a reference: the image input (`tlimage.c`: alpha crop, plain background, Lanczos; written from the public code,
+looked at by eye, not compared pixel by pixel with the reference resize), the stage glue (`tlgen.c`) and the card path
+(compared with the CPU path, below).
+
+Image input (`tlimage.c`): PNG, WebP or JPEG. With transparency, the public recipe (reduce to 1024, box of alpha > 0.8, square
+crop, color times alpha, Lanczos to 512 / 1024). Without transparency only a plain background works: its color is the median of
+the border, the background is what is reached from the border through similar pixels, and a picture whose border is not one
+color is refused with a message.
+
+On the card (`tlflow_cu.c`, CUDA only): the weight products and the attention of the flow transformer go through the kernels FLUX
+already has (`gemm_bf16`, `attn`/`attnx` of `render/fxdit_cu.c`), with no new kernel: there is no CUDA compiler on this machine,
+so a new kernel could not be built. The attention kernel was written for heads of 128 in rows of 3072; the flow also has heads of
+128, so its 12 heads are laid in the first 1536 columns. The kernel only knows n queries against n keys, so the cross attention
+runs in groups of m queries against the m image tokens. Norms, rms, RoPE, GELU and sums stay on the CPU, and the activations go
+to the card and back at each product (95 of the 165 s spent on the card in the structure stage were this transfer). Not on the
+card: the image encoder (its file is F16; the products read BF16 or quantized weights) and the sparse decoders. Vulkan: nothing;
+its product kernels only read Q4_K / Q5_K weights.
+
+## What ran with the real weights (2026-12-28, RTX 3050 4 GB, 4 threads; not a benchmark)
+
+| what | result |
+| --- | --- |
+| `katana trellis check dino models/dinov3/dino_f16.gguf` | header fits: 1024, 16 heads of 64, 24 layers, MLP 4096, 4 registers, patch 16 |
+| image input, two public example pictures (WebP with alpha) | crops of 704 and 536, look right |
+| image encoder at 512 | 1029 tokens in 7.7 s on the CPU; finite, each token normalized; min -29, max 25 after the final norm, not explained and not compared with anything |
+| `katana trellis gpucheck 512 320` (structure flow, random input, card against CPU) | largest difference / largest value 9.9e-5 |
+| structure stage, 12 steps | 22 network calls of 4096 tokens, 11 to 12 s each, 264 s; weights resident on the card (2.4 GB); latent finite, deviation 0.56 |
+
+The structure latent cannot be judged without its decoder. Until one real object comes out and looks like the photo, a wrong
+reading somewhere in the chain would not be noticed by any of these checks.
 
 ## What is missing (in order)
 
-1. Run the real weights. Needs the two downloads above. First check of each converted file: shapes (`tlf_open`,
-   `tld_open` already refuse what does not fit), then one forward against a reference tensor of the real model. We have no
-   such tensor: the tiny tests prove the C matches our reading of the architecture, not that the reading is right.
-   The reading was reviewed against the public code (see "Review").
-2. Image input: load the picture, alpha crop (bounding box of alpha > 0.8, square, multiply color by alpha), Lanczos resize.
-3. Stage glue for the structure: noise -> `tl_sample` -> `tlv_ssdec` -> occupancy -> coordinates.
-4. Attention on the card. `tl_attention` is the simple CPU version (one task per head and query). It is a reference, not a
-   way to run 4096 tokens x 30 blocks x 12 steps x 2 (guidance), let alone the sparse stages with tens of thousands of tokens.
-   The FLUX path already has blocked attention and linear products on Vulkan and CUDA (`fxvk.c`, `fxdit_cu.c`); the flow
-   blocks here have the same shape of work (qkv product, rms, RoPE, attention, MLP) and should go through the same kernels.
-   Also: the key/value products of the cross attention depend only on the image and can be computed once per stage.
-5. Shape decoder: coordinate hash and neighbor table, ConvNeXt block, upsample block with predicted children, the
-   `upsample` call used by the cascade, output heads, mesh extraction.
-6. Material flow glue and material decoder (same blocks, children guided by the shape decoder).
-7. GLB: cleanup, simplification, UV atlas, baking, inpainting, write.
-8. Agent tool and module prompt, once it generates.
-9. Background removal, if the owner wants photos without transparency.
-
-Honest size of what is left: items 4, 5 and 7 are each bigger than everything done so far.
+1. The structure decoder: `microsoft/TRELLIS-image-large`, `ckpts/ss_dec_conv3d_16l8_fp16.safetensors` and `.json` (148 MB, MIT), into
+   `models/trellis2/ckpts/`. Needs the owner's authorization. With it `generate` runs end to end with no code change, and the
+   first real object says whether the chain is right.
+2. A reference tensor of the real model (one run of the public pipeline anywhere), to compare stage by stage.
+3. Speed and memory of the sparse stages. Attention grows with the square of the tokens: the 1024 stage allows up to 49152 and
+   its activations for the attention kernel alone take about 2.7 GB in the current layout. The residual stream should stay on
+   the card (as in FLUX) instead of travelling at each product, the cross attention keys and values can be computed once per
+   stage, and the sparse decoders (F16 weights, tens of trillions of operations at 1024) run on the CPU only.
+4. Finishing: join `mesh-finish` when it is merged and settle how the per-vertex material reaches the baked textures (see "GLB output").
+5. The image encoder at 1024 on the CPU uses the simple attention (heads of 64 do not fit the card kernel).
+6. Agent tool and module prompt, once it generates.
+7. Background removal for photos without transparency and without a plain background, if the owner wants it.
 
 ## Review (2026-12-28)
 
