@@ -131,7 +131,7 @@ static void si_dirof(const char *p, char *o, size_t n) { snprintf(o, n, "%s", p)
 static const char *si_ext(const char *p) { const char *s = strrchr(p, '.'); return s && !strchr(s, '/') ? s + 1 : ""; }
 
 /* ======== o modelo ======== */
-typedef struct { float p[3], n[3], t[2], w[4]; uint16_t j[4]; uint8_t c[4]; } SiVx;
+typedef struct { float p[3], n[3], t[2], w[4]; uint16_t j[4]; uint8_t c[4]; int mid; } SiVx;      /* mid: linha dele em SiModel.mod (formas); 0 = nenhuma */
 typedef struct { int v[3], mat, obj; } SiT;
 typedef struct { char name[64]; float base[4], metal, rough, emis[3], cut, nscale; int alpha, two, tb, tmr, tn, to, te; char ext[700], part[260]; } SiMat;      /* alpha: 0 opaco, 1 recorte, 2 mistura; t*: imagem ou -1; ext: extensoes do glTF com valores numericos (brilho, verniz, ...), ja em JSON; part: extras.katana (studio/parts.c) */
 typedef struct { uint8_t *p; size_t n; char mime[24], name[64]; } SiImg;
@@ -141,19 +141,25 @@ typedef struct { int bone, path, n, step; float *tm, *val; } SiTrack;      /* pa
 typedef struct { char name[48]; SiTrack *tr; int n; double dur; } SiClip;
 typedef struct {
     SiVx *V; SiT *T; SiMat *M; SiImg *I; SiObj *O; SiBone *B; SiClip *C; int nv, nt, nm, ni, no, nb, nc, cv, ct;
+    char (*mon)[48]; float *mod; int nmo, nmid, cmid;      /* formas (morfos): nomes; por linha e forma, 3 de posicao e 3 de normal. A linha 0 e zero */
     int has_uv, has_n, has_c; double unit; char up; char note[1500];      /* unit: metros por unidade se o arquivo diz (0 = nao diz); up: 'y' ou 'z' se o arquivo diz */
 } SiModel;
 static void si_note(SiModel *m, const char *fmt, ...) { const size_t k = strlen(m->note); if (k + 4 > sizeof m->note) return; va_list a; va_start(a, fmt); vsnprintf(m->note + k, sizeof m->note - k - 2, fmt, a); va_end(a); strcat(m->note, "\n"); }
 static int si_vadd(SiModel *m, const SiVx *v) { if (m->nv == m->cv) { m->cv = m->cv ? m->cv * 2 : 4096; m->V = realloc(m->V, (size_t)m->cv * sizeof *m->V); if (!m->V) die("out of memory"); } m->V[m->nv] = *v; return m->nv++; }
 static void si_tadd(SiModel *m, int a, int b, int c, int mat, int obj) { if (m->nt == m->ct) { m->ct = m->ct ? m->ct * 2 : 4096; m->T = realloc(m->T, (size_t)m->ct * sizeof *m->T); if (!m->T) die("out of memory"); } m->T[m->nt++] = (SiT){{a, b, c}, mat, obj}; }
+static int si_mrow(SiModel *m) {      /* linha nova, zerada */
+    if (!m->nmid) m->nmid = 1;
+    if (m->nmid >= m->cmid) { const int c = m->cmid ? m->cmid * 2 : 4096; const size_t w = (size_t)m->nmo * 6; m->mod = realloc(m->mod, (size_t)c * w * sizeof(float)); if (!m->mod) die("out of memory"); memset(m->mod + (size_t)m->cmid * w, 0, (size_t)(c - m->cmid) * w * sizeof(float)); m->cmid = c; }
+    return m->nmid++;
+}
 static SiVx si_vx0(void) { SiVx v; memset(&v, 0, sizeof v); memset(v.c, 255, 4); return v; }
 static SiMat si_mat0(const char *name) { SiMat m; memset(&m, 0, sizeof m); snprintf(m.name, sizeof m.name, "%s", name); m.base[0] = m.base[1] = m.base[2] = m.base[3] = 1; m.rough = 1; m.cut = 0.5f; m.nscale = 1; m.tb = m.tmr = m.tn = m.to = m.te = -1; return m; }
 static int si_madd(SiModel *m, SiMat x) { m->M = realloc(m->M, (size_t)(m->nm + 1) * sizeof x); m->M[m->nm] = x; return m->nm++; }
 static int si_oadd(SiModel *m, const char *name) { SiObj o; memset(&o, 0, sizeof o); snprintf(o.name, sizeof o.name, "%s", name && *name ? name : "part"); m->O = realloc(m->O, (size_t)(m->no + 1) * sizeof o); m->O[m->no] = o; return m->no++; }
 static int si_iadd(SiModel *m, uint8_t *p, size_t n, const char *name) { SiImg i; memset(&i, 0, sizeof i); i.p = p; i.n = n; const char *k = img_kind(p, n); snprintf(i.mime, sizeof i.mime, "image/%s", k ? k : "unknown"); snprintf(i.name, sizeof i.name, "%s", name); m->I = realloc(m->I, (size_t)(m->ni + 1) * sizeof i); m->I[m->ni] = i; return m->ni++; }
 static void si_clipfree(SiClip *c) { for (int i = 0; i < c->n; i++) { free(c->tr[i].tm); free(c->tr[i].val); } free(c->tr); memset(c, 0, sizeof *c); }
-static void si_free(SiModel *m) { for (int i = 0; i < m->ni; i++) free(m->I[i].p); for (int i = 0; i < m->nc; i++) si_clipfree(&m->C[i]); free(m->V); free(m->T); free(m->M); free(m->I); free(m->O); free(m->B); free(m->C); memset(m, 0, sizeof *m); }
-static SiModel si_copy(const SiModel *a) {      /* copia propria so da malha; imagens, ossos e animacoes sao de `a` (soltar com si_copyfree) */
+static void si_free(SiModel *m) { for (int i = 0; i < m->ni; i++) free(m->I[i].p); for (int i = 0; i < m->nc; i++) si_clipfree(&m->C[i]); free(m->V); free(m->T); free(m->mon); free(m->mod); free(m->M); free(m->I); free(m->O); free(m->B); free(m->C); memset(m, 0, sizeof *m); }
+static SiModel si_copy(const SiModel *a) {      /* copia propria so da malha; imagens, ossos, formas e animacoes sao de `a` (soltar com si_copyfree) */
     SiModel m = *a; m.V = xalloc((size_t)a->nv + 1, sizeof *m.V); memcpy(m.V, a->V, (size_t)a->nv * sizeof *m.V); m.T = xalloc((size_t)a->nt + 1, sizeof *m.T); memcpy(m.T, a->T, (size_t)a->nt * sizeof *m.T); m.cv = a->nv; m.ct = a->nt; return m;
 }
 static void si_copyfree(SiModel *m) { free(m->V); free(m->T); m->V = NULL; m->T = NULL; }

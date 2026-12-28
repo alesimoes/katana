@@ -95,6 +95,9 @@ static int si_gltf_mats(SiG *g, SiModel *m, const char *dir) {
     }
     if (lext) si_note(m, "some material extensions had textures of their own: only their numbers were kept"); free(im); free(tx); free(mt); return 1;
 }
+static SiV si_f3d(const double *d) { return si_v(d[0], d[1], d[2]); }
+static SiV si_mdir(const SiM *a, SiV d) { return si_sub(si_mp(a, d), si_mp(a, si_v(0, 0, 0))); }      /* vetor: sem a translacao */
+static void si_mname(SiModel *m, const char *s, int k) { (void)k; char d[48]; snprintf(d, sizeof d, "%s", s); for (int i = 0; i < m->nmo; i++) if (!strcmp(m->mon[i], d)) return; m->mon = realloc(m->mon, (size_t)(m->nmo + 1) * sizeof *m->mon); if (!m->mon) die("out of memory"); memcpy(m->mon[m->nmo++], d, sizeof d); }
 static int si_gltf_body(SiG *g, SiModel *m) {
     const SiJ *j = &g->j; int nn, nme, nsk, na, ok = 0, *no = si_jlist(j, si_jget(j, 0, "nodes"), &nn), *me = si_jlist(j, si_jget(j, 0, "meshes"), &nme), *sk = si_jlist(j, si_jget(j, 0, "skins"), &nsk), *an = si_jlist(j, si_jget(j, 0, "animations"), &na);
     int *par = xalloc((size_t)nn + 1, sizeof *par), *ord = xalloc((size_t)nn + 1, sizeof *ord), *bone = xalloc((size_t)nn + 1, sizeof *bone), k = 0; SiM *G = xalloc((size_t)nn + 1, sizeof *G); SiBone *L = xalloc((size_t)nn + 1, sizeof *L);
@@ -117,14 +120,18 @@ static int si_gltf_body(SiG *g, SiModel *m) {
     }
     for (int h = 0; h < nn; h++) { const int i = ord[h]; if (!bone[i]) { bone[i] = -1; continue; } m->B = realloc(m->B, (size_t)(m->nb + 1) * sizeof *m->B); m->B[m->nb] = L[i]; m->B[m->nb].parent = par[i] >= 0 ? bone[par[i]] : -1; bone[i] = m->nb++; }
     if (m->nb > 60000) { si_fail("use fewer bones", "%d bones", m->nb); goto out; }
-    int morph = 0, mat0 = -1, more4 = 0; m->has_n = m->has_uv = 0;
+    for (int i = 0; i < nme; i++) {      /* nomes das formas, uma lista so para o modelo: a mesma forma em duas malhas (boca e dentes) continua uma */
+        int n = 0; for (int q = si_jget(j, si_jget(j, me[i], "extras"), "targetNames") >= 0 ? j->v[si_jget(j, si_jget(j, me[i], "extras"), "targetNames")].kid : -1; q >= 0; q = j->v[q].next) if (j->v[q].t == 's') si_mname(m, j->v[q].s, n++);
+        for (int p = si_jget(j, me[i], "primitives"), q = p >= 0 ? j->v[p].kid : -1; q >= 0; q = j->v[q].next) for (int k = n; k < si_jlen(j, si_jget(j, q, "targets")); k++) { char d[48]; snprintf(d, sizeof d, "shape_%d", k); si_mname(m, d, k); }
+    }
+    if (m->nmo > 400) { si_note(m, "%d shape keys: not kept (the limit is 400)", m->nmo); m->nmo = 0; }
+    int mat0 = -1, more4 = 0; m->has_n = m->has_uv = 0;
     for (int h = 0; h < nn; h++) {
         const int i = ord[h], mi = si_jint(j, no[i], "mesh", -1), s = si_jint(j, no[i], "skin", -1); if (mi < 0) continue; if (mi >= nme || s >= nsk) { si_fail("export the model again", "node %d names a mesh or skin that does not exist", i); goto out; }
         const int obj = si_oadd(m, L[i].name), pr = si_jget(j, me[mi], "primitives"); if (s < 0) si_put3(m->O[obj].piv, si_col(&G[i], 3)); int hold = 0; for (int q = i; q >= 0; q = par[q]) if (bone[q] >= 0) { hold = bone[q]; break; }
         for (int q = pr >= 0 ? j->v[pr].kid : -1; q >= 0; q = j->v[q].next) {
             const int mode = si_jint(j, q, "mode", 4), at = si_jget(j, q, "attributes"); if (mode < 4 || mode > 6) { si_note(m, "%s: lines and points are not kept", m->O[obj].name); continue; }
             if (si_jget(j, si_jget(j, q, "extensions"), "KHR_draco_mesh_compression") >= 0) { si_fail("export it without Draco compression", "the mesh is compressed with Draco, which this reader does not open"); goto out; }
-            if (si_jget(j, q, "targets") >= 0) morph++;
             int n = 0, w = 0, n2 = 0, w2 = 0; double *P = si_acc(g, si_jint(j, at, "POSITION", -1), &n, &w), *A[5] = {0}, *ix = NULL; if (!P) goto out; if (w != 3) { free(P); si_fail("export the model again", "positions are not 3D"); goto out; }
             static const char *AN[5] = {"NORMAL", "TEXCOORD_0", "COLOR_0", "JOINTS_0", "WEIGHTS_0"}; int aw[5] = {0}, bad = 0;
             for (int e = 0; e < 5; e++) { const int a = si_jint(j, at, AN[e], -1); if (a < 0) continue; A[e] = si_acc(g, a, &n2, &aw[e]); if (!A[e] || n2 != n || (e == 0 && aw[e] != 3) || (e == 1 && aw[e] != 2) || (e == 2 && aw[e] < 3) || (e > 2 && aw[e] != 4)) { bad = 1; if (A[e]) si_fail("export the model again", "%s does not match the positions", AN[e]); } }
@@ -133,15 +140,23 @@ static int si_gltf_body(SiG *g, SiModel *m) {
             if (!bad) {
                 const int base = m->nv; if (A[0]) m->has_n = 1; if (A[1]) m->has_uv = 1; if (si_jget(j, at, "JOINTS_1") >= 0) more4 = 1; if (A[2]) m->has_c = 1; const int skin = s >= 0 && A[3] && A[4], flip = !skin && si_det(&G[i]) < 0; SiM *K = NULL;
                 if (skin) { K = xalloc((size_t)jn[s] + 1, sizeof *K); for (int b = 0; b < jn[s]; b++) K[b] = si_mm(G[jl[s][b]], ibm[s][b]); }
+                const int tg = m->nmo ? si_jget(j, q, "targets") : -1, ntg = si_jlen(j, tg), tnm = si_jget(j, si_jget(j, me[mi], "extras"), "targetNames"); double **D = xalloc(2 * (size_t)ntg + 1, sizeof *D); int *Dk = xalloc((size_t)ntg + 1, sizeof *Dk), any = 0;
+                for (int k = 0, z = ntg ? j->v[tg].kid : -1, y = tnm >= 0 ? j->v[tnm].kid : -1; z >= 0; k++, z = j->v[z].next) {
+                    char d[48]; snprintf(d, sizeof d, "shape_%d", k); if (y >= 0) { if (j->v[y].t == 's') snprintf(d, sizeof d, "%s", j->v[y].s); y = j->v[y].next; } Dk[k] = -1; for (int c = 0; c < m->nmo; c++) if (!strcmp(m->mon[c], d)) Dk[k] = c;
+                    for (int c = 0; c < 2; c++) { const int a = si_jint(j, z, c ? "NORMAL" : "POSITION", -1); int dn = 0, dw = 0; if (a < 0 || Dk[k] < 0) continue; D[2 * k + c] = si_acc(g, a, &dn, &dw); if (D[2 * k + c] && (dn != n || dw != 3)) { free(D[2 * k + c]); D[2 * k + c] = NULL; } any |= D[2 * k + c] != NULL; }
+                }
+                g_si_err[0] = 0;
                 for (int v = 0; v < n; v++) {
-                    SiVx x = si_vx0(); SiV p = si_v(P[3 * v], P[3 * v + 1], P[3 * v + 2]), nr = A[0] ? si_v(A[0][3 * v], A[0][3 * v + 1], A[0][3 * v + 2]) : si_v(0, 0, 0);
+                    SiVx x = si_vx0(); if (any) x.mid = si_mrow(m); SiV p = si_v(P[3 * v], P[3 * v + 1], P[3 * v + 2]), nr = A[0] ? si_v(A[0][3 * v], A[0][3 * v + 1], A[0][3 * v + 2]) : si_v(0, 0, 0);
                     if (A[1]) { x.t[0] = (float)A[1][2 * v]; x.t[1] = (float)A[1][2 * v + 1]; } if (A[2]) for (int c = 0; c < aw[2] && c < 4; c++) x.c[c] = (uint8_t)(si_clamp(A[2][aw[2] * v + c], 0, 1) * 255 + 0.5);
                     if (skin) { double sum = 0; for (int c = 0; c < 4; c++) { const int b = (int)A[3][4 * v + c]; double ww = si_max(0, A[4][4 * v + c]); if (b < 0 || b >= jn[s]) ww = 0; x.j[c] = ww > 0 ? (uint16_t)bone[jl[s][b]] : 0; x.w[c] = (float)ww; sum += ww; }
-                        if (sum <= 0) { x.w[0] = 1; x.j[0] = (uint16_t)bone[jl[s][0]]; sum = 1; } SiV q3 = {0, 0, 0}, n3 = {0, 0, 0}; for (int c = 0; c < 4; c++) if (x.w[c] > 0) { x.w[c] = (float)(x.w[c] / sum); int b = (int)A[3][4 * v + c]; if (b < 0 || b >= jn[s]) b = 0; q3 = si_add(q3, si_mul(si_mp(&K[b], p), x.w[c])); n3 = si_add(n3, si_mul(si_mnorm(&K[b], nr), x.w[c])); } p = q3; nr = si_unit(n3); }
-                    else { p = si_mp(&G[i], p); nr = si_mnorm(&G[i], nr); if (m->nb) { x.w[0] = 1; x.j[0] = (uint16_t)hold; } }
+                        if (sum <= 0) { x.w[0] = 1; x.j[0] = (uint16_t)bone[jl[s][0]]; sum = 1; } SiV q3 = {0, 0, 0}, n3 = {0, 0, 0}; for (int c = 0; c < 4; c++) if (x.w[c] > 0) { x.w[c] = (float)(x.w[c] / sum); int b = (int)A[3][4 * v + c]; if (b < 0 || b >= jn[s]) b = 0; q3 = si_add(q3, si_mul(si_mp(&K[b], p), x.w[c])); n3 = si_add(n3, si_mul(si_mnorm(&K[b], nr), x.w[c])); } p = q3; nr = si_unit(n3);
+                        for (int k = 0; any && k < 2 * ntg; k++) if (D[k]) { const SiV d = si_f3d(D[k] + 3 * v); SiV o = {0, 0, 0}; for (int c = 0; c < 4; c++) if (x.w[c] > 0) { int b = (int)A[3][4 * v + c]; if (b < 0 || b >= jn[s]) b = 0; o = si_add(o, si_mul(si_mdir(&K[b], d), x.w[c])); } si_put3(m->mod + ((size_t)x.mid * m->nmo + Dk[k / 2]) * 6 + 3 * (k & 1), o); } }
+                    else { for (int k = 0; any && k < 2 * ntg; k++) if (D[k]) si_put3(m->mod + ((size_t)x.mid * m->nmo + Dk[k / 2]) * 6 + 3 * (k & 1), si_mdir(&G[i], si_f3d(D[k] + 3 * v))); p = si_mp(&G[i], p); nr = si_mnorm(&G[i], nr); if (m->nb) { x.w[0] = 1; x.j[0] = (uint16_t)hold; } }
                     si_put3(x.p, p); si_put3(x.n, nr); si_vadd(m, &x);
                 }
-                free(K); const int cnt = mode == 4 ? ni / 3 : ni - 2; long out_ = 0;
+                for (int k = 0; k < 2 * ntg; k++) free(D[k]);
+                free(D); free(Dk); free(K); const int cnt = mode == 4 ? ni / 3 : ni - 2; long out_ = 0;
                 for (int t = 0; t < cnt; t++) { int e[3]; if (mode == 4) { e[0] = 3 * t; e[1] = e[0] + 1; e[2] = e[0] + 2; } else if (mode == 5) { e[0] = t; e[1] = t + 1 + (t & 1); e[2] = t + 2 - (t & 1); } else { e[0] = 0; e[1] = t + 1; e[2] = t + 2; }
                     double x[3]; int in = 1; for (int c = 0; c < 3; c++) { x[c] = ix ? ix[e[c]] : e[c]; if (x[c] < 0 || x[c] >= n) in = 0; } if (!in) { out_++; continue; } si_tadd(m, base + (int)x[0], base + (int)x[flip ? 2 : 1], base + (int)x[flip ? 1 : 2], mat, obj); }
                 if (out_) si_note(m, "%s: %ld triangles pointed to vertices that do not exist and were dropped", m->O[obj].name, out_);
@@ -150,7 +165,6 @@ static int si_gltf_body(SiG *g, SiModel *m) {
         }
     }
     if (more4) si_note(m, "some vertices have more than four bones: the first four were kept");
-    if (morph) si_note(m, "%d parts had shape keys (morph targets): not kept", morph);
     for (int a = 0; a < na && m->nb; a++) {
         SiClip c; memset(&c, 0, sizeof c); snprintf(c.name, sizeof c.name, "%s", si_jtxt(j, an[a], "name", "animation")); int ns, *sm = si_jlist(j, si_jget(j, an[a], "samplers"), &ns); const int ch = si_jget(j, an[a], "channels"); int lost = 0;
         for (int q = ch >= 0 ? j->v[ch].kid : -1; q >= 0; q = j->v[q].next) {
@@ -190,7 +204,7 @@ out:
 typedef struct { CyBuf bin, views, accs; int nv, na; } SiW;
 static int si_wview(SiW *w, const void *p, size_t n, int target) { while (w->bin.n & 3) cy_put(&w->bin, 0); si_pf(&w->views, "%s{\"buffer\":0,\"byteOffset\":%zu,\"byteLength\":%zu", w->nv ? "," : "", w->bin.n, n); if (target) si_pf(&w->views, ",\"target\":%d", target); cy_put(&w->views, '}'); cy_add(&w->bin, p, n); return w->nv++; }
 static int si_wacc(SiW *w, const void *p, int count, int ct, const char *type, int target, const char *extra) { const int v = si_wview(w, p, (size_t)count * (size_t)si_csize(ct) * (size_t)si_ncomp(type), target); si_pf(&w->accs, "%s{\"bufferView\":%d,\"componentType\":%d,\"count\":%d,\"type\":\"%s\"%s}", w->na ? "," : "", v, ct, count, type, extra ? extra : ""); return w->na++; }
-static void si_wprim(SiW *w, const SiModel *m, int obj, int mat, CyBuf *out, int *first) {
+static void si_wprim(SiW *w, const SiModel *m, int obj, int mat, CyBuf *out, int *first, const char *mk) {      /* mk: formas que este objeto usa */
     int *map = xalloc((size_t)m->nv + 1, sizeof *map), nv = 0, ni = 0, *vs = xalloc((size_t)m->nv + 1, sizeof *vs); uint32_t *ix = xalloc(3 * (size_t)m->nt + 1, 4); const SiV pv = m->nb ? si_v(0, 0, 0) : si_f3(m->O[obj].piv);
     for (int t = 0; t < m->nt; t++) if (m->T[t].obj == obj && m->T[t].mat == mat) for (int k = 0; k < 3; k++) { const int v = m->T[t].v[k]; if (!map[v]) { vs[nv++] = v; map[v] = nv; } ix[ni++] = (uint32_t)map[v] - 1; }
     if (ni) {
@@ -204,7 +218,15 @@ static void si_wprim(SiW *w, const SiModel *m, int obj, int mat, CyBuf *out, int
         if (m->has_c) { uint8_t *c = (uint8_t *)f; for (int i = 0; i < nv; i++) memcpy(c + 4 * i, m->V[vs[i]].c, 4); si_pf(out, ",\"COLOR_0\":%d", si_wacc(w, c, nv, 5121, "VEC4", 34962, ",\"normalized\":true")); }
         if (m->nb) { uint16_t *q = (uint16_t *)f; for (int i = 0; i < nv; i++) memcpy(q + 4 * i, m->V[vs[i]].j, 8); si_pf(out, ",\"JOINTS_0\":%d", si_wacc(w, q, nv, 5123, "VEC4", 34962, NULL)); for (int i = 0; i < nv; i++) memcpy(f + 4 * i, m->V[vs[i]].w, 16); si_pf(out, ",\"WEIGHTS_0\":%d", si_wacc(w, f, nv, 5126, "VEC4", 34962, NULL)); }
         int ia; if (nv < 65535) { uint16_t *s = (uint16_t *)ix; for (int i = 0; i < ni; i++) s[i] = (uint16_t)ix[i]; ia = si_wacc(w, s, ni, 5123, "SCALAR", 34963, NULL); } else ia = si_wacc(w, ix, ni, 5125, "SCALAR", 34963, NULL);
-        si_pf(out, "},\"indices\":%d}", ia); free(f);
+        si_pf(out, "},\"indices\":%d", ia);
+        for (int k = 0, first2 = 1; mk && k < m->nmo; k++) if (mk[k]) {
+            for (int c = 0; c < 2; c++) {
+                for (int a = 0; a < 3; a++) { lo[a] = 1e30f; hi[a] = -1e30f; } for (int i = 0; i < nv; i++) for (int a = 0; a < 3; a++) { const int id = m->V[vs[i]].mid; const float x = id ? m->mod[((size_t)id * m->nmo + k) * 6 + 3 * c + a] : 0; f[3 * i + a] = x; if (x < lo[a]) lo[a] = x; if (x > hi[a]) hi[a] = x; }
+                snprintf(ex, sizeof ex, ",\"min\":[%.9g,%.9g,%.9g],\"max\":[%.9g,%.9g,%.9g]", lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]); const int a = si_wacc(w, f, nv, 5126, "VEC3", 34962, c ? NULL : ex); if (!c) si_pf(out, "%s{\"POSITION\":%d", first2 ? ",\"targets\":[" : ",", a); else si_pf(out, ",\"NORMAL\":%d}", a);
+            }
+            first2 = 0;
+        }
+        int mx = 0; for (int k = 0; mk && k < m->nmo; k++) mx |= mk[k]; cy_str(out, mx ? "]}" : "}"); free(f);
     }
     free(map); free(vs); free(ix);
 }
@@ -216,8 +238,10 @@ static int si_glb_write(const SiModel *m, const char *name, const char *extras, 
         int c = 0; for (int k = i + 1; k < m->nb; k++) if (m->B[k].parent == i) si_pf(&nodes, "%s%d", c++ ? "," : ",\"children\":[", b0 + k); cy_str(&nodes, c ? "]}" : "}"); if (b->parent < 0) si_pf(&kids, "%s%d", kids.n ? "," : "", b0 + i); nn++;
     }
     for (int o = 0; o < m->no; o++) {
-        CyBuf pr = {0}; int first = 1; char *has = xalloc((size_t)m->nm + 1, 1); for (int t = 0; t < m->nt; t++) if (m->T[t].obj == o) has[m->T[t].mat] = 1; for (int k = 0; k < m->nm; k++) if (has[k]) si_wprim(&w, m, o, k, &pr, &first); free(has); if (first) { cy_free(&pr); continue; }
-        si_pf(&meshes, "%s{\"name\":", nmesh ? "," : ""); si_jesc(&meshes, m->O[o].name); cy_str(&meshes, ",\"primitives\":["); cy_add(&meshes, pr.p, pr.n); cy_str(&meshes, "]}"); cy_free(&pr);
+        CyBuf pr = {0}; int first = 1; char *mk = xalloc((size_t)m->nmo + 1, 1), mx = 0; for (int t = 0; m->nmo && t < m->nt; t++) if (m->T[t].obj == o) for (int c = 0; c < 3; c++) { const int id = m->V[m->T[t].v[c]].mid; if (id) for (int k = 0; k < m->nmo; k++) if (!mk[k]) { const float *d = m->mod + ((size_t)id * m->nmo + k) * 6; if (d[0] != 0 || d[1] != 0 || d[2] != 0) mx = mk[k] = 1; } }
+        char *has = xalloc((size_t)m->nm + 1, 1); for (int t = 0; t < m->nt; t++) if (m->T[t].obj == o) has[m->T[t].mat] = 1; for (int k = 0; k < m->nm; k++) if (has[k]) si_wprim(&w, m, o, k, &pr, &first, mk); free(has); if (first) { cy_free(&pr); free(mk); continue; }
+        si_pf(&meshes, "%s{\"name\":", nmesh ? "," : ""); si_jesc(&meshes, m->O[o].name); cy_str(&meshes, ",\"primitives\":["); cy_add(&meshes, pr.p, pr.n); cy_put(&meshes, ']'); cy_free(&pr);
+        if (mx) { for (int z = 0; z < 2; z++) { int c = 0; cy_str(&meshes, z ? "],\"extras\":{\"targetNames\":[" : ",\"weights\":["); for (int k = 0; k < m->nmo; k++) if (mk[k]) { if (c++) cy_put(&meshes, ','); if (z) si_jesc(&meshes, m->mon[k]); else cy_put(&meshes, '0'); } } cy_str(&meshes, "]}"); } cy_put(&meshes, '}'); free(mk);
         cy_str(&nodes, ",{\"name\":"); si_jesc(&nodes, m->O[o].name); si_pf(&nodes, ",\"mesh\":%d", nmesh++); if (m->nb) cy_str(&nodes, ",\"skin\":0"); else if (m->O[o].piv[0] != 0 || m->O[o].piv[1] != 0 || m->O[o].piv[2] != 0) si_pf(&nodes, ",\"translation\":[%.9g,%.9g,%.9g]", m->O[o].piv[0], m->O[o].piv[1], m->O[o].piv[2]); cy_put(&nodes, '}'); si_pf(&kids, "%s%d", kids.n ? "," : "", nn++);
     }
     char *used = xalloc((size_t)m->ni + 1, 1); int *im = xalloc((size_t)m->ni + 1, sizeof *im), ni = 0; char *mu = xalloc((size_t)m->nm + 1, 1); for (int t = 0; t < m->nt; t++) mu[m->T[t].mat] = 1;

@@ -191,6 +191,7 @@ static void si_turnq(float *q, SiQ r) { const SiQ z = si_qmul(r, (SiQ){q[0], q[1
 static void si_xform(SiModel *m, SiQ r, double k, SiV off) {      /* p -> r(k p) + off, com esqueleto e animacoes */
     const SiV z = {0, 0, 0}; const float fk = (float)k;
     for (int v = 0; v < m->nv; v++) { for (int c = 0; c < 3; c++) m->V[v].p[c] *= fk; si_turn3(m->V[v].p, r, off); si_turn3(m->V[v].n, r, z); }
+    for (size_t i = 0; i < (size_t)m->nmid * (size_t)m->nmo; i++) { float *d = m->mod + 6 * i; for (int c = 0; c < 3; c++) d[c] *= fk; si_turn3(d, r, z); si_turn3(d + 3, r, z); }
     for (int o = 0; o < m->no; o++) { for (int c = 0; c < 3; c++) m->O[o].piv[c] *= fk; si_turn3(m->O[o].piv, r, off); }
     for (int b = 0; b < m->nb; b++) { SiBone *q = &m->B[b]; for (int c = 0; c < 3; c++) q->t[c] *= fk; if (q->parent < 0) { si_turn3(q->t, r, off); si_turnq(q->q, r); } }
     for (int c = 0; c < m->nc; c++) for (int t = 0; t < m->C[c].n; t++) {
