@@ -20,6 +20,7 @@
  * A carga pode chamar as funcoes e ler as variaveis de topo que o arquivo ja tem (cgx_inc_ext). */
 
 /* ---- tokens e linhas logicas ---- */
+#undef PT_NUM      /* no aarch64 os cabecalhos do sistema trazem o PT_NUM do ELF */
 enum { PT_END, PT_NAME, PT_NUM, PT_STR, PT_OP };
 typedef struct { int k; size_t b0, b1; } CgxPyTok;
 /* proximo token a partir de *pos (pula espacos, quebras, comentarios e continuacoes) */

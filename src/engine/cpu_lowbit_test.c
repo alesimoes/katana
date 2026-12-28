@@ -231,7 +231,8 @@ static int lowbit_test(int argc, char **argv) {
     const int def = lb_mode_v;
     printf("lbtest: modo padrao %d (1 AVX2, 2 VNNI 256, 3 AVX-512; KATANA_LOWBIT)\n", def);
     srand(777);
-    int fails = 0;
+    int fails = lb_eq_test();
+    lb_mode_v = def;
     if (def > 0 && def < 3 && __builtin_cpu_supports("avx512vnni")) lb_mode_v = 3;      /* o teste cobre todos os modos da CPU */
     printf("blocos aleatorios (erro maximo contra o produto dequantizado: linha unica / lote de 8):\n");
     for (size_t k = 0; k < sizeof types / sizeof types[0]; k++) {
@@ -359,6 +360,14 @@ static int lowbit_test(int argc, char **argv) {
     printf("lbtest: %s\n", fails ? "FALHOU" : "OK");
     return fails ? 1 : 0;
 }
+#elif HAVE_LOWBIT_PORT
+/* fora do x86: a conferencia e o teste de igualdade de cpu_lowbit_eq.c */
+static int lowbit_test(int argc, char **argv) {
+    (void)argc; (void)argv;
+    pool_init();
+    lb_mode();
+    return lb_eq_test() ? 1 : 0;
+}
 #else
-static int lowbit_test(int argc, char **argv) { (void)argc; (void)argv; printf("lbtest: sem AVX2 nesta compilacao\n"); return 0; }
+static int lowbit_test(int argc, char **argv) { (void)argc; (void)argv; printf("lbtest: sem produto inteiro de poucos bits nesta compilacao\n"); return 0; }
 #endif

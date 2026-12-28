@@ -398,6 +398,8 @@ static void *xalloc(size_t n, size_t sz) {
     return p;
 }
 
+#include "cpu_feat.c"                   /* o que a CPU tem, em tempo de execucao: extensoes e nucleos P/E */
+
 /* ================= pool de threads =================
  * Threads proprias, criadas uma vez. Entre um trabalho e o proximo elas giram em espera
  * curta (sem dormir: o proximo produto de matriz chega em microssegundos) e so dormem se
@@ -406,7 +408,12 @@ static void *xalloc(size_t n, size_t sz) {
  * tirar uma thread do nucleo, as outras continuam consumindo os blocos (com divisao fixa,
  * uma thread atrasada seguraria a matriz inteira).
  * KATANA_THREADS define o total (padrao: media entre nucleos fisicos e logicos). KATANA_PIN=1 fixa cada thread num
- * nucleo e KATANA_PRIO=0 tira a prioridade acima do normal. Medido numa maquina com 78% da
+ * nucleo e KATANA_PRIO=0 tira a prioridade acima do normal.
+ * CPU hibrida (nucleos P e E, Linux): por padrao uma thread por nucleo fisico, as dos nucleos P presas ao conjunto
+ * das CPUs P e as demais ao das CPUs E (presas a classe, nao a um nucleo: o sistema ainda as move dentro dela). Os
+ * blocos pequenos pegos por contador fazem o nucleo P levar mais blocos que o E sem divisao fixa. A thread principal
+ * nao e presa (a afinidade passaria para os comandos que o agente dispara). KATANA_CORES=p usa so os nucleos P,
+ * KATANA_CORES=all volta ao comportamento sem classes. Nao medido: nao ha CPU hibrida aqui. Medido numa maquina com 78% da
  * CPU ocupada por outros processos: a prioridade dobrou a vazao e fixar em nucleos piorou. */
 typedef void (*PoolFn)(void *ctx, int i0, int i1);
 
@@ -464,7 +471,11 @@ static DWORD WINAPI pool_worker(LPVOID arg) {
 static void *pool_worker(void *arg) {
 #endif
     atom_t last = 0;
+#if defined(__linux__)
+    if (arg) cpu_feat_bind((int)(intptr_t)arg);     /* classe de nucleo desta thread (CPU hibrida) */
+#else
     (void)arg;
+#endif
     for (;;) {
         int spins = 0;
         while (pool.gen == last) {
@@ -557,14 +568,30 @@ static void pool_init(void) {
        meio de um bloco segura o trabalho inteiro ate voltar */
     if (prio) SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
 #else
+    int np = 0, split = 0;      /* split: threads separadas por classe de nucleo; np = quantas ficam nos nucleos P */
+#if defined(__linux__)
+    {
+        const CpuFeat *cf = cpu_feat();
+        const char *cm = getenv("KATANA_CORES");
+        if (cf->hybrid && !(cm && strcmp(cm, "all") == 0)) {
+            const int ponly = cm && strcmp(cm, "p") == 0;
+            split = 1;
+            if (n < 1) n = ponly ? cf->np : cf->np + cf->ne;
+            np = ponly || n < cf->np ? n : cf->np;
+        }
+    }
+#endif
     if (n < 1) { n = (int)sysconf(_SC_NPROCESSORS_ONLN) / 2; if (n < 1) n = 1; }
     if (n > 64) n = 64;
+    if (np > n) np = n;
     (void)pin;
     pthread_mutex_init(&pool.mu, NULL); pthread_mutex_init(&pool.use, NULL); pthread_cond_init(&pool.cv, NULL);
     pool.n = n;
     for (int k = 1; k < n; k++) {
         pthread_t t;
-        if (pthread_create(&t, NULL, pool_worker, NULL) != 0) { pool.n = k; break; }
+        /* a principal conta como a primeira thread P (sem ser presa); as outras recebem a classe: 1 = P, 2 = E */
+        void *cls = split ? (void *)(intptr_t)(k < np ? 1 : 2) : NULL;
+        if (pthread_create(&t, NULL, pool_worker, cls) != 0) { pool.n = k; break; }
         pthread_detach(t);
     }
 #endif
