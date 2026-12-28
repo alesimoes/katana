@@ -5,6 +5,8 @@
 #define AV_UNPACK ((size_t)256 << 20)       /* total descomprimido por arquivo analisado */
 #define AV_MEMBER ((size_t)48 << 20)        /* um membro */
 static size_t g_av_unpacked;
+static void av_ind_layer(const uint8_t *p, size_t n, const char *name, int depth);      /* av_ind.c */
+static void av_xor_hidden(AvRes *r, const uint8_t *p, size_t n);
 static void av_analyze(AvRes *r, const uint8_t *p, size_t n, const char *name, int kind, int depth);
 static void av_child(AvRes *r, const uint8_t *p, size_t n, const char *name, int kind, int depth) {      /* kind < 0: descobrir */
     if (depth >= AV_DEPTH) { r->partial = 1; return; }
@@ -260,6 +262,15 @@ static void av_name_check(AvRes *r, const char *name, int kind) {
     if (x && e - b < 250) { char t[256]; snprintf(t, sizeof t, "%.*s", (int)(e - b), b); size_t l = strlen(t); size_t sp = 0; while (l && t[l - 1] == ' ') { t[--l] = 0; sp++; } const char *e2 = strrchr(t, '.'); for (int i = 0; e2 && D[i]; i++) dx |= !strcasecmp(e2, D[i]); if (dx) av_hit(r, 45, 0, "double-extension", "program disguised as a document: %s", b); else if (sp > 5) av_hit(r, 40, 0, "hidden-extension", "many spaces hide the real extension"); }
     if (kind == AVK_PE || kind == AVK_ELF || kind == AVK_MACHO) for (int i = 0; D[i]; i++) if (!strcasecmp(e, D[i])) av_hit(r, 50, 0, "false-type", "a program named as %s", e);
 }
+/* caracteres que nao aparecem na tela: letras "tag" (U+E0000) escrevem frases inteiras; largura zero e marcas de direcao trocam a ordem do codigo */
+static void av_invisible(AvRes *r, const uint8_t *p, size_t n) {
+    size_t tag = 0, zw = 0, dir = 0, sel = 0;
+    for (const uint8_t *q = p; n && (q = memchr(q, 0xE2, n - (size_t)(q - p))); q++) { const size_t l = n - (size_t)(q - p); if (l < 3) break; if (q[1] == 0x80 && q[2] >= 0x8B && q[2] <= 0x8D) zw++; if (av_bidi(q)) dir++; }
+    for (const uint8_t *q = p; n && (q = memchr(q, 0xF3, n - (size_t)(q - p))); q++) { const size_t l = n - (size_t)(q - p); if (l < 4) break; if (q[1] == 0xA0 && (q[2] == 0x80 || q[2] == 0x81)) tag++; if (q[1] == 0xA0 && q[2] >= 0x84 && q[2] <= 0x87) sel++; }
+    if (tag > 30 || sel > 30) av_hit(r, 50, 0, "invisible-text", "%zu invisible characters that can carry a hidden text or program", tag + sel);      /* bandeiras usam 5 ou 6 */
+    else if (dir > 1 && r->kind == AVK_SCRIPT) av_hit(r, 30, 0, "invisible-text", "%zu direction marks: the code shown may be different from the code that runs", dir);
+    else if (zw > 200 && zw > n / 100) av_hit(r, 20, 0, "invisible-text", "%zu zero-width characters", zw);
+}
 static void av_analyze(AvRes *r, const uint8_t *p, size_t n, const char *name, int kind, int depth) {
     if (kind < 0) kind = av_kind_of(p, n, name);
     r->kind = kind;
@@ -277,4 +288,7 @@ static void av_analyze(AvRes *r, const uint8_t *p, size_t n, const char *name, i
         case AVK_SCRIPT: case AVK_MACRO: case AVK_HTML: av_script(r, p, n, kind, depth); break;
         default: break;
     }
+    if (kind == AVK_ELF || kind == AVK_PE || kind == AVK_MACHO) av_xor_hidden(r, p, n);
+    if (kind == AVK_TEXT || kind == AVK_SCRIPT || kind == AVK_HTML || kind == AVK_MACRO) av_invisible(r, p, n);
+    if (kind != AVK_ZIP && kind != AVK_GZIP && kind != AVK_TAR) av_ind_layer(p, n, name, depth);      /* pacote: contam os membros, nao os bytes comprimidos */
 }
