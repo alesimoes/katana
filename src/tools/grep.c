@@ -438,8 +438,7 @@ static int ct_grep_sem_flush(CtGrep *g) {
             tx[k] = (char *)malloc(strlen(g->gfiles[cand[k]].sample) + 1); strcpy(tx[k], g->gfiles[cand[k]].sample);
             tp[k] = tx[k]; tt[k] = g->gfiles[cand[k]].disp;
         }
-        const char *bm = getenv("KATANA_EMBED_GREP_MS");
-        if (nc > 1 && es_rank(intent, EMB_CODE, tp, tt, nc, bm && atoi(bm) > 0 ? atof(bm) : 2000.0, cs) > 0)
+        if (nc > 1 && es_rank_use(ES_GREP, intent, tp, tt, nc, 0, cs) > 0)
             for (int k = 0; k < nc; k++) g->gfiles[cand[k]].score = cs[k];
         for (int k = 0; k < nc; k++) free(tx[k]);
         /* estavel: os de cosseno >= 0,60 por cosseno decrescente, depois os demais na ordem original */

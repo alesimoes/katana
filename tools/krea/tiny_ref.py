@@ -9,7 +9,7 @@ uso: python3 tools/krea/tiny_ref.py <pasta>
 import os, struct, sys
 import numpy as np
 
-HD, HEADS, KVH, NBLK, INCH = 16, 4, 2, 3, 8          # fluxo principal: dim 64
+HD, HEADS, KVH, NBLK, INCH = 16, 4, 2, 3, 64         # fluxo principal: dim 64; entrada = 16 canais de latente em blocos 2x2
 TD_HEADS, TD_KVH, TLAYERS, TEDIM = 2, 1, 3, 32       # texto: dim 32
 TH, TW, NT, T = 3, 4, 5, 0.37
 DIM, TDIM = HD * HEADS, HD * TD_HEADS
@@ -97,36 +97,36 @@ def blk(pre, x, nh, nkv, mods=None, ang=None):
     y = mlp(pre, b)
     return x + (y * mods[5] if mods is not None else y)
 
-img = rng.standard_normal((TH * TW, INCH)).astype(f32)
-txt = rng.standard_normal((NT, TLAYERS, TDIM)).astype(f32)
-
-half = TEDIM // 2
-arg = f32(T) * f32(1000.0) * np.exp(-np.log(10000.0) * np.arange(half) / half)
-te = np.concatenate([np.cos(arg), np.sin(arg)])
-temb = L("tmlp.2", gelu(L("tmlp.0", te, True)), True)
-tvec = L("tproj.1", gelu(temb), True)
-
-c = txt.astype(np.float64)
-for i in range(2):
-    c = np.stack([blk("txtfusion.layerwise_blocks.%d" % i, c[t], TD_HEADS, TD_KVH) for t in range(NT)])
-fused = np.einsum("tld,l->td", c, W["txtfusion.projector.weight"][0].astype(np.float64))
-for i in range(2):
-    fused = blk("txtfusion.refiner_blocks.%d" % i, fused, TD_HEADS, TD_KVH)
-txt_emb = L("txtmlp.3", gelu(L("txtmlp.1", rms(fused, W["txtmlp.0.scale"]), True)), True)
-x_emb = L("first", img.astype(np.float64), True)
-x = np.concatenate([txt_emb, x_emb])
-ids = np.zeros((NT + TH * TW, 3))
-for i in range(TH):
-    for j in range(TW): ids[NT + i * TW + j] = (0, i, j)
-ang = rope_angles(ids)
-blk0 = None
-for i in range(NBLK):
-    mods = (tvec + W["blocks.%d.mod.lin" % i]).reshape(6, DIM)
-    x = blk("blocks.%d" % i, x, HEADS, KVH, mods, ang)
-    if i == 0: blk0 = x.copy()
-lm = W["last.modulation.lin"].astype(np.float64) + temb[None, :]
-y = rms(x[NT:], W["last.norm.scale"]) * (1.0 + lm[0]) + lm[1]
-out = L("last.linear", y, True)
+def forward(img, txt, th, tw, t):
+    """img [th*tw][INCH], txt [nt][TLAYERS][TDIM], t = sigma -> dicionario com os estados e a saida"""
+    nt = txt.shape[0]; s = {}
+    half = TEDIM // 2
+    arg = f32(t) * f32(1000.0) * np.exp(-np.log(10000.0) * np.arange(half) / half)
+    te = np.concatenate([np.cos(arg), np.sin(arg)])
+    s["temb"] = temb = L("tmlp.2", gelu(L("tmlp.0", te, True)), True)
+    s["tvec"] = tvec = L("tproj.1", gelu(temb), True)
+    c = txt.astype(np.float64)
+    for i in range(2):
+        c = np.stack([blk("txtfusion.layerwise_blocks.%d" % i, c[k], TD_HEADS, TD_KVH) for k in range(nt)])
+    fused = np.einsum("tld,l->td", c, W["txtfusion.projector.weight"][0].astype(np.float64))
+    for i in range(2):
+        fused = blk("txtfusion.refiner_blocks.%d" % i, fused, TD_HEADS, TD_KVH)
+    s["txt_fused"] = fused
+    s["txt_emb"] = L("txtmlp.3", gelu(L("txtmlp.1", rms(fused, W["txtmlp.0.scale"]), True)), True)
+    s["x_emb"] = L("first", img.astype(np.float64), True)
+    x = np.concatenate([s["txt_emb"], s["x_emb"]])
+    ids = np.zeros((nt + th * tw, 3))
+    for i in range(th):
+        for j in range(tw): ids[nt + i * tw + j] = (0, i, j)
+    ang = rope_angles(ids)
+    for i in range(NBLK):
+        mods = (tvec + W["blocks.%d.mod.lin" % i]).reshape(6, DIM)
+        x = blk("blocks.%d" % i, x, HEADS, KVH, mods, ang)
+        if i == 0: s["blk0"] = x.copy()
+    s["blk_last"] = x
+    lm = W["last.modulation.lin"].astype(np.float64) + temb[None, :]
+    s["out"] = L("last.linear", rms(x[nt:], W["last.norm.scale"]) * (1.0 + lm[0]) + lm[1], True)
+    return s
 
 # ---------- arquivos ----------
 def gstr(s):
@@ -146,11 +146,17 @@ def write_gguf(path):
         f.write(head)
         for b in blobs: f.write(b)
 
-d = sys.argv[1] if len(sys.argv) > 1 else "."
-os.makedirs(d, exist_ok=True)
-write_gguf(os.path.join(d, "tiny.gguf"))
-def dump(name, a): np.asarray(a, dtype=f32).tofile(os.path.join(d, name))
-dump("meta.bin", [TH, TW, NT, T]); dump("img.bin", img); dump("txt.bin", txt)
-dump("ref_temb.bin", temb); dump("ref_tvec.bin", tvec); dump("ref_txt_fused.bin", fused); dump("ref_txt_emb.bin", txt_emb)
-dump("ref_x_emb.bin", x_emb); dump("ref_blk0.bin", blk0); dump("ref_blk_last.bin", x); dump("ref_out.bin", out)
-print("escrito em %s: tiny.gguf (%d tensores), entradas e 8 estados de referencia" % (d, len(W)))
+def main():
+    d = sys.argv[1] if len(sys.argv) > 1 else "."
+    os.makedirs(d, exist_ok=True)
+    img = rng.standard_normal((TH * TW, INCH)).astype(f32)
+    txt = rng.standard_normal((NT, TLAYERS, TDIM)).astype(f32)
+    s = forward(img, txt, TH, TW, T)
+    write_gguf(os.path.join(d, "tiny.gguf"))
+    def dump(name, a): np.asarray(a, dtype=f32).tofile(os.path.join(d, name))
+    dump("meta.bin", [TH, TW, NT, T]); dump("img.bin", img); dump("txt.bin", txt)
+    for k, v in s.items(): dump("ref_%s.bin" % k, v)
+    print("escrito em %s: tiny.gguf (%d tensores), entradas e %d estados de referencia" % (d, len(W), len(s)))
+
+if __name__ == "__main__":
+    main()

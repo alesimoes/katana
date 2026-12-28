@@ -14,7 +14,7 @@ static int sym_ensure_index(const char *root, double *ms, int *created) {
 /* a consulta `action` do coder sobre `root`, pela API estruturada (sy_q_* / fl_q_*), renderizada em texto: sem capturar stdout nem stderr e sem estado global.
    Devolve em *so o texto que `katana coder <action> ...` imprimiria, ou, se nao ha como consultar (visao nao abre, indice sem as secoes, uso errado), o texto de erro
    (com a quebra de linha final) em *se e *so vazio. A visao vem do cache de indexctl.c e e fechada aqui; `limit` ja vem dentro dos limites; `depth` so vale em impact. */
-static void sym_query_text(const char *action, const char *target, const char *root, int limit, int depth, char **so, char **se) {
+static void sym_query_text(const char *action, const char *target, const char *deffile, const char *root, int limit, int depth, char **so, char **se) {
     const int isflow = !strcmp(action, "flow");
     { char drop[200]; fresh_note_take(drop, sizeof drop); }          /* so os arquivos citados nesta consulta contam para a linha de aviso (fresh.c) */
     char em[900]; SyView v; char err[300] = ""; SyItems items = {0}; CtSb sb = {0}; *so = *se = NULL;
@@ -28,6 +28,7 @@ static void sym_query_text(const char *action, const char *target, const char *r
         q.brief = 1; fl_render_text(&sb, &q, &items);
     } else {
         SyQ q;
+        v.deffile = deffile;                     /* refs/callers/callees/impact: so a definicao daquele arquivo */
         if (!strcmp(action, "def")) sy_q_def(&v, target, limit, 1, &items, &q);
         else if (!strcmp(action, "refs")) sy_q_refs(&v, target, ~0u, limit, &items, &q);
         else if (!strcmp(action, "callers")) sy_q_callers(&v, target, limit, &items, &q);
@@ -98,7 +99,9 @@ static int sym_tool_run2(const char *action, const char *name, const char *file,
     if (limit > 100) limit = 100;
     double ms = 0; int created = 0;
     if (sym_ensure_index(root, &ms, &created) != 0) { snprintf(out, cap, "error: cannot create or read the symbol index of %s (is the folder writable?)", root); return -1; }
-    char *so, *se; sym_query_text(action, target, root, (int)limit, depth > 0 ? (int)(depth > 6 ? 6 : depth) : 0, &so, &se);
+    const char *deffile = !isfile && !isflow && file && *file ? file : NULL;
+    if (deffile && deffile[0] == '/' && !strncmp(deffile, root, strlen(root)) && deffile[strlen(root)] == '/') deffile += strlen(root) + 1;
+    char *so, *se; sym_query_text(action, target, deffile, root, (int)limit, depth > 0 ? (int)(depth > 6 ? 6 : depth) : 0, &so, &se);
     size_t o = 0; out[0] = 0;
     if (created || ms > 700) o += (size_t)snprintf(out + o, cap - o, "[symbol index %s in %.1f s]\n", created ? "created" : "updated", ms / 1000);
     { char stl[500]; if (idx_status_line(root, "", stl, sizeof stl)) o += (size_t)snprintf(out + o, cap - o, "%s", stl); }       /* no maximo uma linha de estado (J.1) */

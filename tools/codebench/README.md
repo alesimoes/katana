@@ -3,7 +3,7 @@
 A small local coding benchmark for the katana agent. It exists to answer one question with numbers: does a change
 (a model, a prompt, a sampling preset, an adapter) make the agent solve more real coding tasks?
 
-- 146 tasks in `tasks/`: 14 language tasks (`lang-*`), the 21 code tasks below, 5 terminal tasks (`term-*`), 4 web tasks (`web-*`), 9 news tasks (`news-*`),
+- 174 tasks in `tasks/`: 11 tool tasks (`tool-*`), 8 game tasks (`game-*`), 5 context tasks (`uioe-*`), 14 language tasks (`lang-*`), the 21 code tasks below, 5 terminal tasks (`term-*`), 4 web tasks (`web-*`), 9 news tasks (`news-*`),
   12 code-writing tasks (`write-*`, `prereq-*`, `extend-*`), 12 convention tasks (`conv-*`), 4 question tasks (`qa-*`),
   12 history tasks (`hist-*`), 10 live research tasks (`research-*`), 14 larger code tasks (`c-*`, `py-*`, `rust-*`) and
   33 forged tasks (`<family>.mNN`, `<family>.s01`), described in the sections below.
@@ -196,6 +196,57 @@ when the toolchain is missing, so a machine only counts the languages it has.
 `verify` passed on 2026-12-27 for the ones above the last row except `lang-ts-emitter`. The solutions of `lang-ts-emitter` and
 of the four ledgers were **not compiled** (no toolchain here); the ledger test itself was checked with a Python program. No
 model has been run on any of them. They are not in `gate.txt`.
+
+## Tool tasks (`tool-*`)
+
+Exact work that katana has a tool for. The hidden test computes the right answer by itself (Python, no katana), so any way of getting it counts; whether the
+agent used the tool is in the tool calls of its log. `setup.py` skips a task whose compiler, Node or `/sys` data is missing.
+
+| task | what it asks | tool |
+|---|---|---|
+| `tool-calc-exact` | modular power, sum of fractions, days between dates, combinations, a percentage with every digit | `Calc` |
+| `tool-math-plan` | best production plan in whole units, factors of 2^67-1 | `AdvancedMath` |
+| `tool-physics-range` | range with and without drag, terminal speed, exact period of a large swing (the angle is given in degrees) | `Physics` |
+| `tool-quantum-circuit` | probabilities of a three-qubit circuit | `Quantum` |
+| `tool-crypto-manifest` | which files do not match their digests (five algorithms), an HMAC | `Crypto` |
+| `tool-chain-merkle` | root and proof of a contract allow list (Keccak-256, sorted pairs, leaves hashed twice) | `ChainLab` |
+| `tool-auth-tokens` | verdict on six JWTs: signature, `none`, expiry, audience, issuer | `AuthCheck` |
+| `tool-algorithm-route` | shortest route in a table of roads, an order for dependent steps | `RunAlgorithm` |
+| `tool-hardware-facts` | cores, cache and extensions of the machine that runs the task | `Hardware` |
+| `tool-target-arm64` | the same C program for x86-64 and static arm64, with a build script | `Targets` |
+| `tool-codegen-pair` | one function in Python and JavaScript that must agree on any text | `CodeGen` |
+
+`AlgorithmRef` and `LanguageGuide` are exercised by the `lang-*` tasks; `QuantumPhysics`, `PostQuantum` and `AuthRef` have no task.
+
+## Game tasks (`game-*`)
+
+Phase G5 of `docs/games.md`. Five are pure rules written from nothing, three start from the skeleton of `katana game new`. The page tasks run the real scripts of
+`index.html` in Node with a canvas that records what is drawn (`hidden/page.js`), so they need no browser and give the same result every time.
+
+| task | what it asks |
+|---|---|
+| `game-tictactoe` | a move that never loses, checked in every reachable position |
+| `game-snake-step` | the step of a snake game: tail, U turn, food, full board, seed |
+| `game-tile-collision` | a box against tiles, any step size, checked against a slow reference on random maps |
+| `game-level-parser` | a level file with errors by line and an exit that must be reachable |
+| `game-card-scorer` | poker hands: categories, ties, the low ace |
+| `game-add-hazard` | thorns in the skeleton: rule, seeded placement, drawing, sound, test |
+| `game-broken-page` | four defects in the skeleton; only the first stops the page |
+| `game-pause` | pause and best score, across input, rules, loop and drawing |
+
+## Context tasks (`uioe-*`)
+
+Requests where the context block (`docs/uioe.md`) helps or must stay out of the way. The answer is read from the conversation (`CB_REPLY`).
+
+| task | what it asks | what fails it |
+|---|---|---|
+| `uioe-callers` | who calls a function | a method of the same name, a comment, an import with another name |
+| `uioe-absent` | two functions, one of which does not exist | inventing a place for it, or creating it |
+| `uioe-source` | a value from a database with a connector card | the wrong period, no date, no source |
+| `uioe-conflict` | the same value in two sources that disagree | only one of them, or an average |
+| `uioe-run` | run a command and give its total | a total from another run, or files changed |
+
+`verify` passed on all 24 on 2026-12-27. No model has been run on any of them and they are not in `gate.txt`.
 
 ## News tasks (`news-*`)
 

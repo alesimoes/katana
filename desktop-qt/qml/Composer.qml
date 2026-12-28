@@ -41,16 +41,17 @@ Item {
 
     readonly property real cw: Math.min(Theme.colWidth, width - 32)
 
-    // arrastar uma imagem para a caixa a anexa
+    // arrastar imagens para a caixa as anexa
     DropArea {
         anchors.fill: parent
-        onDropped: (d) => { if (d.hasUrls && d.urls.length > 0) backend.attachImage(d.urls[0].toString()); }
+        onDropped: (d) => { if (d.hasUrls) for (var i = 0; i < d.urls.length; i++) backend.attachImage(d.urls[i].toString()); }
     }
     FileDialog {
         id: imgDialog
-        title: "Anexar imagem"
-        nameFilters: ["Imagens (*.png *.jpg *.jpeg *.webp *.bmp)"]
-        onAccepted: backend.attachImage(selectedFile.toString())
+        title: "Anexar imagens"
+        fileMode: FileDialog.OpenFiles
+        nameFilters: ["Imagens (*.png *.jpg *.jpeg *.webp *.bmp *.gif *.tif *.tiff *.heic *.heif *.avif)", "Todos os arquivos (*)"]
+        onAccepted: { for (var i = 0; i < selectedFiles.length; i++) backend.attachImage(selectedFiles[i].toString()); }
     }
 
 
@@ -158,30 +159,42 @@ Item {
             }
         }
 
-        // miniatura da imagem anexada (chip removivel) em cima do texto
-        Rectangle {
+        // miniaturas das imagens anexadas (cada uma com o X de remover) em cima do texto
+        ListView {
             id: thumb
             objectName: "attachThumb"
             visible: backend.attachedImage.length > 0
             x: 20; y: 12
-            width: 72; height: 48; radius: 8
-            color: Theme.hov
-            border.color: Theme.bd
+            width: parent.width - 40; height: 48
+            orientation: ListView.Horizontal
+            spacing: 8
             clip: true
-            Image {
-                anchors.fill: parent
-                fillMode: Image.PreserveAspectCrop
-                asynchronous: true
-                source: backend.attachedImage ? "file://" + backend.attachedImage : ""
-                sourceSize.width: 144
-            }
-            Rectangle {
-                objectName: "attachRemove"
-                anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 3
-                width: 18; height: 18; radius: 9
-                color: Theme.card; opacity: 0.92
-                Text { anchors.centerIn: parent; text: "✕"; font.pixelSize: 10; color: Theme.fg }
-                MouseArea { anchors.fill: parent; anchors.margins: -3; cursorShape: Qt.PointingHandCursor; onClicked: backend.clearImage() }
+            boundsBehavior: Flickable.StopAtBounds
+            cacheBuffer: 800
+            model: backend.attachedImages
+            delegate: Rectangle {
+                required property string modelData
+                required property int index
+                width: 72; height: 48; radius: 8
+                color: Theme.hov
+                border.color: Theme.bd
+                clip: true
+                Image {
+                    anchors.fill: parent
+                    fillMode: Image.PreserveAspectCrop
+                    asynchronous: true
+                    autoTransform: true
+                    source: backend.fileUrl(modelData)
+                    sourceSize.width: 144
+                }
+                Rectangle {
+                    objectName: "attachRemove"
+                    anchors.right: parent.right; anchors.top: parent.top; anchors.margins: 3
+                    width: 18; height: 18; radius: 9
+                    color: Theme.card; opacity: 0.92
+                    Text { anchors.centerIn: parent; text: "✕"; font.pixelSize: 10; color: Theme.fg }
+                    MouseArea { anchors.fill: parent; anchors.margins: -3; cursorShape: Qt.PointingHandCursor; onClicked: backend.removeImage(index) }
+                }
             }
         }
         // anexar imagem (+), dentro da caixa, a esquerda
@@ -196,7 +209,7 @@ Item {
             implicitHeight: 34
             glyph: "plus"
             iconSize: 20
-            tip: "Anexar uma imagem"
+            tip: "Anexar imagens"
             onClicked: imgDialog.open()
         }
         // motor da imagem: so aparece com uma imagem anexada
@@ -256,7 +269,7 @@ Item {
             hoverFill: Qt.lighter(Theme.ac, 1.1)
             enabled: backend.attachedImage.length > 0 ? !backend.imageBusy : (backend.answering || (backend.ready && ta.text.trim().length > 0))
             opacity: enabled ? 1 : 0.35
-            tip: backend.attachedImage.length > 0 ? (backend.imageEngine === "look" ? "Enviar a imagem ao agente" : "Gerar a imagem") : backend.answering ? (ta.text.trim().length ? "Enfileirar (envia quando o agente terminar)" : "Parar (Esc)") : "Enviar"
+            tip: backend.attachedImage.length > 0 ? (backend.imageEngine === "look" ? (backend.attachedImages.length > 1 ? "Enviar as imagens ao agente" : "Enviar a imagem ao agente") : "Gerar a imagem") : backend.answering ? (ta.text.trim().length ? "Enfileirar (envia quando o agente terminar)" : "Parar (Esc)") : "Enviar"
             onClicked: comp.submit()
         }
     }

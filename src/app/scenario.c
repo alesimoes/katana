@@ -41,6 +41,7 @@ static int g_x_kforce = -1;      /* refazendo: a variante da linha original */
 static long g_x_cycle2;          /* x-rare: as situacoes saem em rodizio */
 static long g_x_cycle3;          /* x-ps1: idem */
 static long g_x_cycle;           /* x-tools: as ferramentas saem em rodizio, para nenhuma ficar abaixo do minimo */
+static long g_x_cycx[3];         /* x-math, x-crypto, x-algo: idem, um por familia (k2 = 3, 4, 5) */
 static char g_x_res[70000];
 static int g_x_port;             /* servidor local de paginas (0 = nao subiu) */
 static int g_x_realgit;          /* a conversa precisa de um repositorio git de verdade */
@@ -270,7 +271,8 @@ static void x_plan(const char *const *items, int n) {
     {   /* plano so em trabalho longo: um plano de ate 3 passos e dispensado na maior parte das vezes. Se o pedido passar de 2 chamadas
            de trabalho sem plano o motor cobraria (nota plan first) e a conversa e descartada: sobra sem plano so o que e curto de fato.
            As familias que ensinam o proprio plano ficam sempre com ele */
-        static const char *const keep[] = {"x-plan", "x-planrun", "x-replan", "x-katananotes", "x-stuck"};
+        static const char *const keep[] = {"x-plan", "x-planrun", "x-replan", "x-katananotes", "x-stuck",
+                                          "x-math", "x-crypto", "x-algo"};      /* x-math/crypto/algo: so planejam com 3 chamadas ou mais */
         int k = 0; for (size_t i = 0; i < sizeof keep / sizeof keep[0]; i++) k |= !strcmp(g_x.fam, keep[i]);
         for (int i = 0; i < n; i++) k |= strstr(items[i], "=>") != NULL;
         g_x.keepdone = k;
@@ -344,6 +346,17 @@ static void x_askproof(const char *kind, int asked, const char *need, const char
 }
 
 /* ---- o que muda de uma execucao para outra sai do texto gravado: pasta de trabalho, pid, pasta de resultados guardados, porta ---- */
+/* o relatorio de `katana game check` traz contagens que mudam a cada execucao (quadros, pixels, segundos): viram valores fixos. 1 = trocou */
+static int x_norm_game(const char **pp, Buf *b) {
+    const char *p = *pp; int a = 0, c = 0, n = 0; double pc = 0, sec = 0;
+    if (!strncmp(p, "frames: ", 8) && sscanf(p, "frames: %d, then %d after the input%n", &a, &c, &n) == 2 && n) buf_str(b, c > a ? "frames: 50, then 148 after the input" : "frames: 2, then 2 after the input");
+    else if (!strncmp(p, "drawn: ", 7) && sscanf(p, "drawn: %d of %d pixels differ from the background #%*6[0-9a-f] (%lf%%)%n", &a, &c, &pc, &n) == 3 && n && a > 1000)
+        buf_str(b, cu_fmt("drawn: %d of %d pixels differ from the background %.7s (74.0%%)", c / 100 * 74, c, strchr(p, '#')));
+    else if (!strncmp(p, "changed: ", 9) && sscanf(p, "changed: %d pixels between%n", &a, &n) == 1 && n && a > 1000) buf_str(b, "changed: 213500 pixels between");
+    else if (!strncmp(p, " warning(s), ", 13) && sscanf(p, " warning(s), %lf s%n", &sec, &n) == 1 && n) buf_str(b, " warning(s), 4.8 s");
+    else return 0;
+    *pp = p + n; return 1;
+}
 static char *x_norm(const char *s) {
     Buf b = {0}; buf_str(&b, "");
     const size_t pl = strlen(g_cu_sb);
@@ -356,6 +369,7 @@ static char *x_norm(const char *s) {
             if (ok && *q == '-') { q++; for (int i = 0; i < 6 && ok; i++) ok = isdigit((unsigned char)*q++); }
             if (ok && *q == '-') { q++; while (isdigit((unsigned char)*q)) q++; buf_str(&b, "/.katana/trash/20260105-100000-1000"); p = q; continue; }
         }
+        if ((*p == 'f' || *p == 'd' || *p == 'c' || *p == ' ') && x_norm_game(&p, &b)) continue;
         if (!strncmp(p, "/.katana/context/", 17)) { buf_str(&b, "/.katana/context/1000"); p += 17; while (isdigit((unsigned char)*p) || *p == '-') p++; continue; }
         if (g_x_port && !strncmp(p, port, ol)) { buf_str(&b, "https://docs.example"); p += ol; continue; }
         { int hit = 0; for (int i = 0; i < g_x.nsub && !hit; i++) { const size_t fl = strlen(g_x.sfrom[i]); if (fl && !strncmp(p, g_x.sfrom[i], fl)) { buf_str(&b, g_x.sto[i]); p += fl; hit = 1; } } if (hit) continue; }
@@ -366,7 +380,7 @@ static char *x_norm(const char *s) {
 /* segundo pedido que so se entende pelo primeiro, para as familias que nao tem o seu: "quais ferramentas voce usou pra isso?".
    A resposta sai da propria conversa (os nomes das chamadas do pedido anterior, na ordem), sem chamada nova */
 static void x_tail(void) {
-    static const char *const fams[] = {"x-web", "x-tools", "x-rare", "x-concept", "x-ps1", "x-clean", "x-investigate", "x-ability", "x-make", "x-skill", "x-mcp"};
+    static const char *const fams[] = {"x-web", "x-tools", "x-rare", "x-concept", "x-ps1", "x-clean", "x-investigate", "x-ability", "x-make", "x-skill", "x-mcp", "x-math", "x-crypto", "x-algo"};
     int ok = 0; for (size_t i = 0; i < sizeof fams / sizeof fams[0]; i++) ok |= !strcmp(g_x.fam, fams[i]);
     if (!ok || g_x.nreq != 1 || g_x.noshape || g_x.merge || g_x.n < 3 || g_x.m[g_x.n - 1].role != 'a' || g_x.m[g_x.n - 1].nc) return;
     if (xs_n(100) >= (!strcmp(g_x.fam, "x-rare") || !strcmp(g_x.fam, "x-tools") || !strcmp(g_x.fam, "x-concept") ? 22 : 8)) return;      /* pouco: sao duas perguntas so */
@@ -434,7 +448,7 @@ static void x_end(FILE *f) {
     }
     buf_str(&o, cu_fmt("], \"source\": \"curriculum\", \"family\": %s, \"cell\": %s, \"seq\": %s, \"shape\": %s, \"dep\": %d, \"scn\": {\"rng\": \"%llu\", \"lang\": %d, \"hold\": %d, \"k\": %d}",
                        cu_q(g_x.fam), cu_q(g_x.cell), cu_q(g_x.seq), cu_q(g_x.shape[0] ? g_x.shape : "plain"), g_x.dep, (unsigned long long)g_x_rng0, g_cu_lang, g_cu_hold, g_x.k));
-    if (g_x.k >= 0 && !g_x_replay) { if (g_x.k2 == 2) g_x_cycle3++; else if (g_x.k2) g_x_cycle2++; else g_x_cycle++; }
+    if (g_x.k >= 0 && !g_x_replay) { if (g_x.k2 >= 3) g_x_cycx[g_x.k2 - 3]++; else if (g_x.k2 == 2) g_x_cycle3++; else if (g_x.k2) g_x_cycle2++; else g_x_cycle++; }
     if (g_x.ask.n) { buf_str(&o, ", \"ask\": ["); buf_str(&o, g_x.ask.p); buf_str(&o, "]"); }
     buf_str(&o, "}\n");
     char *nm = x_norm(o.p);

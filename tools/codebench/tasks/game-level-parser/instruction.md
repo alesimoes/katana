@@ -1,0 +1,7 @@
+The levels of our puzzle game are text files (see levels/). Write level.py (Python standard library only) with `parse(text)`, which returns a dict, and a class `LevelError(ValueError)`.
+Format: first the header, lines `key: value` (`title` is required; `light` is optional, a number from 0 to 1, default 1.0; no other key exists, and none may repeat), where empty lines and lines that
+start with `# ` (hash and space) are ignored. The first line made only of the map characters below starts the map, and the map goes to the last line that is not empty; an empty line in the middle of it is an error.
+Map characters: `#` wall, `.` floor, `@` player, `E` exit, `k` key, `D` door, `s` spark. Rows shorter than the longest one are completed with walls on the right.
+Result: `title`, `light` (float), `width`, `height`, `rows` (list of strings, completed, with `@`, `k` and `s` replaced by `.`), `player` (x, y), `exit` (x, y), `keys` and `sparks` (lists of (x, y) in reading order).
+Errors are LevelError with the message `line N: reason` (N counts from 1 in the text): bad header line or value, unknown or repeated key, character that does not exist in the map, empty line inside the map, a second
+player or a second exit. Problems of the whole level use `level: reason`: no title, no map, no player, no exit, more doors than keys, or an exit that the player cannot reach walking in the four directions with doors counted as open.

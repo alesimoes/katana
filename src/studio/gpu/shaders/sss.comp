@@ -1,0 +1,21 @@
+#version 460
+// luz que entra na pele e sai ao lado: perfil de Christensen e Burley 2015, amostrado na tela em volta de cada pixel, com a distancia em 3D
+// e so entre pixels de pele. Poucas amostras por quadro; a soma dos quadros junta centenas
+#include "common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+FRAME(0)
+layout(set = 0, binding = 1, std430) buffer O { vec4 solid[]; };
+layout(set = 0, binding = 2, std430) readonly buffer SK { vec4 skin[]; };
+layout(set = 0, binding = 3, std430) readonly buffer DP { float depth[]; };
+layout(set = 0, binding = 4, std430) readonly buffer SA { uint salb[]; };      // raiz da cor: metade entra com a luz, metade sai com ela, e os poros ficam nitidos
+layout(push_constant) uniform PC { uint frame; int taps; float mfp; };
+const vec3 LD = vec3(3.67, 1.37, .68) * 1e-3;      // percurso livre medio difuso da pele, em metros (Jensen et al. 2001)
+vec3 prof(float r) { vec3 d = LD * mfp / 3.5; return (exp(-r / d) + exp(-r / (3 * d))) / (8 * PI * d); }      // vezes r: ja sem a divisao por r
+void main() {
+    ivec2 p = ivec2(gl_GlobalInvocationID.xy); if (p.x >= f.img.x || p.y >= f.img.y) return; int pi = p.y * f.img.x + p.x; vec4 c = skin[pi]; if (c.w <= 0) return; float z = depth[pi], k = f.F.w / z, d = LD.x * mfp / 3.5, a0 = 2 * PI * rnd(uint(pi), frame * 31u + 3u), j = rnd(uint(pi), frame * 31u + 4u); vec3 s = vec3(0), w = vec3(0);
+    for (int i = 0; i < taps; i++) {
+        float u = (float(i) + j) / float(taps), r = -3 * d * log(1 - u * .995) , pdf = exp(-r / (3 * d)) / (3 * d) / .995, a = 2.399963 * float(i) + a0; ivec2 q = ivec2(floor(vec2(p) + .5 + r * k * vec2(cos(a), sin(a)))); if (any(lessThan(q, ivec2(0))) || q.x >= f.img.x || q.y >= f.img.y) continue; int qi = q.y * f.img.x + q.x; vec4 e = skin[qi]; if (e.w <= 0) continue;
+        float dz = depth[qi] - z, R = sqrt(r * r + dz * dz); vec3 g = prof(R) * (r / max(R, 1e-7)) / pdf; s += g * e.rgb; w += g;
+    }
+    vec3 o = mix(c.rgb, any(lessThan(w, vec3(1e-6))) ? c.rgb : s / max(w, vec3(1e-6)), c.w); solid[pi].rgb += o * unpackUnorm4x8(salb[pi]).rgb;
+}

@@ -10,7 +10,11 @@
  *   - ambiguidade: varias definicoes do mesmo nome baixam (5 por definicao a mais, ate 25);
  *   - verificacao: o texto do nome foi reencontrado relendo a linha do arquivo (+4); a linha nao confere ou o arquivo mudou desde o `index` (-25);
  *   - relacao por nome: mesmo arquivo da definicao ou definicao unica no conjunto nao penalizam; nome sem definicao no conjunto (externo) -25.
- * Caminhos no grafo (impact) tem a confianca da aresta mais fraca. Nada aqui resolve nomes de verdade: parse.c so da o nome final de uma chamada. */
+ * Caminhos no grafo (impact) tem a confianca da aresta mais fraca.
+ *
+ * RESOLUCAO DE CHAMADAS (refs, callers, callees, impact): parse.c so da o nome final de uma chamada; aqui ele e ligado a definicoes por ESCOPO e IMPORT
+ * (sy_resolve_call): funcao aninhada, metodo da classe do chamador (self/this), mesmo arquivo, arquivo importado, mesmo pacote, e so entao nome igual.
+ * O que vem antes do nome na linha (`obj.f`, `Classe::f`, `modulo.f`) restringe os candidatos. Nao ha inferencia de tipos: receptor variavel fica ambiguo. */
 typedef struct { const StoreSeg *seg; SySec x; KySec ky; StoreDocs sd; uint8_t *live; } SyVSeg;
 /* mapa modulo->arquivo e modulos go.mod montados sob demanda por sy_mods_build; pertencem a visao (nao ha estado global): liberados em sy_view_close */
 typedef struct { char *k; StoreLiveDoc *d; } SyNsE;
@@ -21,6 +25,7 @@ typedef struct {
     char fpath[400]; char *fbuf; size_t fn; size_t *fln; int fnl, fok, fstale;
     uint32_t strip;                     /* consulta restrita a um prefixo da raiz: bytes do prefixo (e da barra) tirados dos caminhos */
     SyMods *mods;                       /* sob demanda (deps, imports); da visao, nao do processo */
+    const char *deffile;                /* refs/callers/impact: so as chamadas que ligam a definicoes deste arquivo (caminho ou sufixo); NULL = todas */
     int borrowed; void *slot;           /* visao reaproveitada de indexctl.c: copia rasa do cache; fbuf, fln e os contadores fN sao desta consulta */
 } SyView;
 typedef struct { const char *path; uint32_t plen; const char *name, *sig; uint32_t nl, sl, kind, line0, line1, byte0, byte1, body0, pack, parent, doc, lang; int seg; uint32_t row, rel; } SySym;
@@ -380,13 +385,14 @@ static void sy_render_text(CtSb *b, const SyQ *o, const SyItems *a) {
 static void sy_put(CtSb *b) { if (b->n) fwrite(b->p, 1, b->n, stdout); free(b->p); memset(b, 0, sizeof *b); }
 
 /* ---- argumentos ---- */
-typedef struct { const char *pos[3]; int npos, json, limit, lines, depth, nodes; } SyArgs;
+typedef struct { const char *pos[3], *in; int npos, json, limit, lines, depth, nodes; } SyArgs;
 static int sy_args(int argc, char **argv, SyArgs *a, int deflim) {
     memset(a, 0, sizeof *a); a->limit = deflim; a->lines = 3; a->depth = 0; a->nodes = 100;
     for (int i = 0; i < argc; i++) {
         if (!strcmp(argv[i], "--json")) a->json = 1; else if (!strcmp(argv[i], "--body")) a->lines = 200;
         else if (!strcmp(argv[i], "--limit") && i + 1 < argc) a->limit = atoi(argv[++i]); else if (!strcmp(argv[i], "--lines") && i + 1 < argc) a->lines = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--depth") && i + 1 < argc) a->depth = atoi(argv[++i]); else if (!strcmp(argv[i], "--nodes") && i + 1 < argc) a->nodes = atoi(argv[++i]);
+        else if (!strcmp(argv[i], "--in") && i + 1 < argc) a->in = argv[++i];
         else if (a->npos < 3) a->pos[a->npos++] = argv[i];
     }
     if (a->limit < 1) a->limit = 1;
@@ -752,7 +758,8 @@ static int sy_resolve_import(const SyView *v, const char *from, uint32_t flen, u
 static int sy_resolve_imp_text(const SyView *v, const char *from, uint32_t flen, uint32_t lang, const char *name, uint32_t nl, StoreLiveDoc **m, int cap, int *how, int *conf, char *why, size_t wc) {
     char buf[600]; snprintf(buf, sizeof buf, "%.*s", nl < 590 ? (int)nl : 590, name);
     int nm = sy_resolve_import(v, from, flen, lang, buf, (uint32_t)strlen(buf), m, cap, how, conf, why, wc);
-    if (!nm) { for (char *p = strtok(buf, " "); p && !nm; p = strtok(NULL, " ")) nm = sy_resolve_import(v, from, flen, lang, p, (uint32_t)strlen(p), m, cap, how, conf, why, wc); }
+    /* sem strtok aqui: sy_resolve_import usa strtok por dentro e um laco por fora leria a pilha morta dele (caia em `import json`) */
+    for (char *p = buf; !nm && *p;) { while (*p == ' ') p++; char *e = p; while (*e && *e != ' ') e++; const int more = *e != 0; *e = 0; if (e > p) nm = sy_resolve_import(v, from, flen, lang, p, (uint32_t)(e - p), m, cap, how, conf, why, wc); p = e + more; }
     return nm;
 }
 /* quem importa o arquivo tg: varre as referencias de import dos documentos vigentes; pre-filtro barato pelas chaves do alvo (nome do arquivo, da pasta, namespaces) */
@@ -785,19 +792,214 @@ static int sy_importers(SyView *v, const StoreLiveDoc *tg, SyImp **res) {
     }
     *res = out; return nres;
 }
-/* arquivos que importam algum dos arquivos que definem o nome (ate 4 arquivos): um chamador nesses arquivos tem ligacao por import com a definicao */
-static int sy_link_build(SyView *v, const SySyms *d, SyImp **lk) {
-    int n = 0; *lk = NULL; const StoreLiveDoc *seen[4]; int ns = 0;
-    for (int i = 0; i < d->n && ns < 4; i++) {
-        if ((d->s[i].pack >> 16) & CSF_DECL) continue;
-        StoreLiveDoc *t = sy_lookup(v, d->s[i].path, d->s[i].plen); if (!t) continue;
-        int dup = 0; for (int k = 0; k < ns; k++) if (seen[k] == t) dup = 1; if (dup) continue; seen[ns++] = t;
-        SyImp *im = NULL; int m = sy_importers(v, t, &im); if (!m) { free(im); continue; }
-        *lk = (SyImp *)realloc(*lk, sizeof(SyImp) * (size_t)(n + m)); memcpy(*lk + n, im, sizeof(SyImp) * (size_t)m); n += m; free(im);
+/* ---- resolucao de chamadas por escopo e import ---- */
+#define SY_RESMAX 4
+typedef struct { int n, total, conf; int t[SY_RESMAX]; char why[120]; } SyRes;          /* t: indices em defs; total pode passar de SY_RESMAX */
+/* imports resolvidos de UM arquivo (o ultimo consultado): arquivo importado e a instrucao inteira que o importa */
+typedef struct { int seg; uint32_t doc; int built; StoreLiveDoc **d; char **text; int n, cap; char **ext; int next; } SyFImp;
+static void sy_fimp_free(SyFImp *f) { for (int i = 0; i < f->n; i++) free(f->text[i]); for (int i = 0; i < f->next; i++) free(f->ext[i]); free(f->text); free(f->d); free(f->ext); memset(f, 0, sizeof *f); }
+static int sy_stmt_start(const char *t) { return !strncmp(t, "import", 6) || !strncmp(t, "from", 4) || !strncmp(t, "const ", 6) || !strncmp(t, "let ", 4) || !strncmp(t, "var ", 4) || !strncmp(t, "export", 6) || !strncmp(t, "use ", 4) || !strncmp(t, "pub use", 7) || !strncmp(t, "#include", 8); }
+/* a instrucao de import que contem a linha: volta ate a linha que a comeca (ate 20) e segue enquanto houver ( ou { abertos */
+static char *sy_stmt_text(SyView *v, int line) {
+    char t[300]; int l0 = line;
+    for (int k = 0; k < 20 && l0 > 1; k++) { if (sy_line_text(v, l0, t, sizeof t) && sy_stmt_start(t)) break; l0--; }
+    if (!sy_line_text(v, l0, t, sizeof t) || !sy_stmt_start(t)) l0 = line;
+    char *o = (char *)malloc(1600); size_t n = 0; o[0] = 0; int depth = 0;
+    for (int l = l0; l < l0 + 40 && l <= v->fnl; l++) {
+        sy_line_text(v, l, t, sizeof t); size_t tl = strlen(t);
+        if (n + tl + 2 >= 1600) break;
+        memcpy(o + n, t, tl); n += tl; o[n++] = ' '; o[n] = 0;
+        for (size_t i = 0; i < tl; i++) { if (t[i] == '(' || t[i] == '{') depth++; else if (t[i] == ')' || t[i] == '}') depth--; }
+        if (l >= line && depth <= 0) break;
     }
-    return n;
+    return o;
 }
-static int sy_linked(const SyImp *lk, int n, const char *path, uint32_t pl) { for (int i = 0; i < n; i++) if (lk[i].f.plen == pl && !memcmp(lk[i].f.path, path, pl)) return 1; return 0; }
+static void sy_fimp_build(SyView *v, SyFImp *f, const SyRef *at) {
+    if (f->built && f->seg == at->seg && f->doc == at->doc) return;
+    sy_fimp_free(f); f->built = 1; f->seg = at->seg; f->doc = at->doc;
+    const SySec *x = &v->s[at->seg].x; const uint8_t *dr = store_table_at(&x->docs, at->doc); uint32_t r0 = st_get_u32(dr + 8), nr = st_get_u32(dr + 12);
+    for (uint32_t k = 0; k < nr; k++) {
+        SyRef im; sy_ref_at(v, at->seg, r0 + k, &im); if (im.kind != CR_IMPORT) continue;
+        StoreLiveDoc *m[SY_IMPCAP]; int how = 0, conf = 0; char why[100];
+        int nm = sy_resolve_imp_text(v, at->path, at->plen, at->lang, im.name, im.nl, m, SY_IMPCAP, &how, &conf, why, sizeof why);
+        if (!sy_file_load(v, at->path, at->plen)) continue;
+        char *stmt = sy_stmt_text(v, (int)im.line);
+        if (!nm) { f->ext = (char **)realloc(f->ext, sizeof(char *) * (size_t)(f->next + 1)); f->ext[f->next++] = stmt; continue; }
+        for (int i = 0; i < nm; i++) {
+            if (f->n == f->cap) { f->cap = f->cap ? f->cap * 2 : 16; f->d = (StoreLiveDoc **)realloc(f->d, sizeof *f->d * (size_t)f->cap); f->text = (char **)realloc(f->text, sizeof(char *) * (size_t)f->cap); }
+            f->d[f->n] = m[i]; f->text[f->n++] = strdup(stmt);
+        }
+        free(stmt);
+    }
+}
+static int sy_word_in(const char *t, const char *w) { return w[0] && sy_has_word(t, w, strlen(w)); }
+static int sy_fam(uint32_t l) { return l == CL_QML ? 3 : sy_lfam(l); }
+static int sy_isclass(uint32_t kind) { return kind == CK_CLASS || kind == CK_STRUCT || kind == CK_IFACE || kind == CK_ENUM || kind == CK_UNION; }
+/* simbolo pai de um simbolo (linha na tabela do segmento); SY_NONE se nao ha */
+static uint32_t sy_parent_row(const SyView *v, int seg, uint32_t doc, uint32_t rel) {
+    const SySec *x = &v->s[seg].x; const uint32_t s0 = st_get_u32(store_table_at(&x->docs, doc));
+    const uint32_t p = st_get_u32(store_table_at(&x->syms, s0 + rel) + 8);
+    return p == SY_NONE ? SY_NONE : s0 + p;
+}
+/* classe que contem a definicao: copia o nome em o; 0 se nao e membro. Nomes "Classe::f" (definicao fora da classe) tambem contam */
+static int sy_def_class(const SyView *v, const SySym *d, char *o, size_t cap) {
+    o[0] = 0;
+    for (uint32_t k = d->nl; k >= 3; k--) if (d->name[k - 2] == ':' && d->name[k - 1] == ':') { snprintf(o, cap, "%.*s", (int)(k - 2), d->name); return 1; }
+    const uint32_t p = sy_parent_row(v, d->seg, d->doc, d->rel); if (p == SY_NONE) return 0;
+    SySym ps; sy_sym_at(v, d->seg, p, &ps); if (!sy_isclass(ps.kind)) return 0;
+    snprintf(o, cap, "%.*s", (int)ps.nl, ps.name); return 1;
+}
+static int sy_same_path(const char *a, uint32_t al, const char *b, uint32_t bl) { return al == bl && !memcmp(a, b, al); }
+static int sy_same_dir(const char *a, uint32_t al, const char *b, uint32_t bl) { while (al && a[al - 1] != '/') al--; while (bl && b[bl - 1] != '/') bl--; return sy_same_path(a, al, b, bl); }
+static void sy_stem_of(const char *p, uint32_t l, char *o, size_t cap) { uint32_t b = l; while (b && p[b - 1] != '/') b--; uint32_t e = l; while (e > b && p[e - 1] != '.') e--; if (e <= b + 1) e = l + 1; snprintf(o, cap, "%.*s", (int)(e - 1 - b), p + b); }
+/* o que vem antes do nome na linha: 0 nada, 1 identificador em q, 2 expressao (chamada, indice) */
+static int sy_qualifier(SyView *v, const SyRef *f, char *q, size_t cap, int *scoped) {
+    q[0] = 0; *scoped = 0;
+    if (!sy_file_load(v, f->path, f->plen) || f->line < 1 || (int)f->line > v->fnl || f->col < 1) return 0;
+    const char *ls = v->fbuf + v->fln[f->line - 1]; const size_t rest = v->fn - v->fln[f->line - 1];
+    size_t c = f->col - 1; if (c + f->nl > rest || memcmp(ls + c, f->name, f->nl)) return 0;
+    while (c && (ls[c - 1] == ' ' || ls[c - 1] == '\t')) c--;
+    if (c >= 2 && ls[c - 2] == ':' && ls[c - 1] == ':') { c -= 2; *scoped = 1; }
+    else if (c >= 2 && ls[c - 2] == '-' && ls[c - 1] == '>') c -= 2;
+    else if (c >= 1 && ls[c - 1] == '.') { c--; if (c && ls[c - 1] == '?') c--; }
+    else return 0;
+    while (c && (ls[c - 1] == ' ' || ls[c - 1] == '\t')) c--;
+    if (c >= 7 && !memcmp(ls + c - 7, "super()", 7)) { snprintf(q, cap, "super"); return 1; }
+    size_t e = c; while (c && (isalnum((unsigned char)ls[c - 1]) || ls[c - 1] == '_' || ls[c - 1] == '$' || ((unsigned char)ls[c - 1] & 0x80))) c--;
+    if (e == c) return 2;
+    snprintf(q, cap, "%.*s", (int)(e - c), ls + c); return 1;
+}
+typedef struct { int *i; int n; } SySet;
+static void sy_take(SyRes *r, const SySet *s, int conf, const char *why) {
+    r->total = s->n; r->n = s->n < SY_RESMAX ? s->n : SY_RESMAX; for (int k = 0; k < r->n; k++) r->t[k] = s->i[k];
+    r->conf = s->n > 1 ? conf - 20 : conf;
+    if (s->n > 1) snprintf(r->why, sizeof r->why, "%s; %d candidates", why, s->n); else snprintf(r->why, sizeof r->why, "%s", why);
+}
+/* a chamada/uso f do nome, contra as definicoes `defs` desse nome. r->n == 0: nenhuma definicao indexada e visivel dali */
+static void sy_resolve_call(SyView *v, const SyRef *f, const SySyms *defs, SyFImp *fi, SyRes *r) {
+    memset(r, 0, sizeof *r);
+    const int nd = defs->n; if (!nd) { snprintf(r->why, sizeof r->why, "no definition in the indexed set"); return; }
+    int *buf = (int *)malloc(sizeof(int) * (size_t)nd * 3); SySet c = {buf, 0}, s = {buf + nd, 0}, u = {buf + 2 * nd, 0};
+    int hasdef = 0; for (int i = 0; i < nd; i++) if (!((defs->s[i].pack >> 16) & CSF_DECL) && sy_fam(defs->s[i].lang) == sy_fam(f->lang)) hasdef = 1;
+    for (int i = 0; i < nd; i++) if (sy_fam(defs->s[i].lang) == sy_fam(f->lang) && !(hasdef && ((defs->s[i].pack >> 16) & CSF_DECL))) c.i[c.n++] = i;
+    if (!c.n) { snprintf(r->why, sizeof r->why, "the definitions of this name are in another language"); goto done; }
+    const uint32_t L = f->lang;
+    const int isc = L == CL_C || L == CL_CPP || L == CL_OBJC;
+    const int implicit = L == CL_CPP || L == CL_JAVA || L == CL_KT || L == CL_CS || L == CL_SCALA || L == CL_SWIFT || L == CL_RB || L == CL_GROOVY || L == CL_DART;
+    /* cadeia de simbolos que contem a chamada: funcoes (rows) e a classe mais proxima */
+    const SySec *x = &v->s[f->seg].x; const uint32_t s0 = st_get_u32(store_table_at(&x->docs, f->doc));
+    uint32_t chain[16]; int nch = 0; char cls[128] = ""; uint32_t clsrow = SY_NONE;
+    for (uint32_t row = f->from == SY_NONE ? SY_NONE : s0 + f->from; row != SY_NONE && nch < 16; row = sy_parent_row(v, f->seg, f->doc, row - s0)) {
+        SySym e; sy_sym_at(v, f->seg, row, &e); chain[nch++] = row;
+        if (clsrow == SY_NONE && sy_isclass(e.kind)) { clsrow = row; snprintf(cls, sizeof cls, "%.*s", (int)e.nl, e.name); }
+        else if (!cls[0]) sy_def_class(v, &e, cls, sizeof cls);
+    }
+    char nm[200]; sy_cpy(nm, sizeof nm, f->name, f->nl);          /* nomes do indice nao terminam em zero */
+    char q[128]; int scoped; const int qk = sy_qualifier(v, f, q, sizeof q, &scoped);
+    const int self = qk == 1 && (!strcmp(q, "self") || !strcmp(q, "this") || !strcmp(q, "cls") || !strcmp(q, "Self")), sup = qk == 1 && !strcmp(q, "super");
+    if (self && L == CL_RS && scoped && !strcmp(q, "self")) { for (int k = 0; k < c.n; k++) if (sy_same_path(defs->s[c.i[k]].path, defs->s[c.i[k]].plen, f->path, f->plen)) s.i[s.n++] = c.i[k];
+        if (s.n) { sy_take(r, &s, 90, "self:: path in the same file"); goto done; } }
+    if (self || sup) {
+        char dc[128];
+        if (self && cls[0]) {
+            for (int k = 0; k < c.n; k++) { const SySym *d = &defs->s[c.i[k]]; if (sy_def_class(v, d, dc, sizeof dc) && !strcmp(dc, cls)) { s.i[s.n++] = c.i[k]; if (sy_same_path(d->path, d->plen, f->path, f->plen)) u.i[u.n++] = c.i[k]; } }
+            if (u.n) { sy_take(r, &u, 92, "method of the caller's own class"); goto done; }
+            if (s.n) { sy_take(r, &s, 80, "method of a class with the caller's class name, in another file"); goto done; }
+        }
+        if (clsrow != SY_NONE) {      /* herdado: bases da classe do chamador */
+            const uint8_t *dr = store_table_at(&x->docs, f->doc); const uint32_t r0 = st_get_u32(dr + 8), nr = st_get_u32(dr + 12);
+            for (uint32_t k = 0; k < nr; k++) { SyRef b; sy_ref_at(v, f->seg, r0 + k, &b); if ((b.kind != CR_EXTENDS && b.kind != CR_IMPLEMENTS) || b.from != clsrow - s0) continue;
+                for (int m = 0; m < c.n; m++) if (sy_def_class(v, &defs->s[c.i[m]], dc, sizeof dc) && strlen(dc) == b.nl && !memcmp(dc, b.name, b.nl) && s.n < nd) s.i[s.n++] = c.i[m]; }
+            if (s.n) { sy_take(r, &s, 74, "method inherited from a base class of the caller's class"); goto done; }
+        }
+        for (int k = 0; k < c.n; k++) if (sy_def_class(v, &defs->s[c.i[k]], dc, sizeof dc)) s.i[s.n++] = c.i[k];
+        if (s.n) sy_take(r, &s, 40, "self/super call; the class that holds the method was not identified");
+        else snprintf(r->why, sizeof r->why, "self/super call; no method with this name is indexed");
+        goto done;
+    }
+    sy_fimp_build(v, fi, f);
+    if (qk == 1) {
+        char dc[128];
+        for (int k = 0; k < c.n; k++) if (sy_def_class(v, &defs->s[c.i[k]], dc, sizeof dc) && !strcmp(dc, q)) s.i[s.n++] = c.i[k];
+        if (s.n) { sy_take(r, &s, 88, "qualified by the class name"); goto done; }
+        for (int k = 0; k < c.n; k++) {
+            const SySym *d = &defs->s[c.i[k]]; if (sy_def_class(v, d, dc, sizeof dc)) continue;
+            StoreLiveDoc *ld = sy_lookup(v, d->path, d->plen); char stem[128]; sy_stem_of(d->path, d->plen, stem, sizeof stem);
+            int named = 0, imported = 0; for (int m = 0; m < fi->n; m++) if (fi->d[m] == ld) { imported = 1; if (sy_word_in(fi->text[m], q)) named = 1; }
+            if (named) s.i[s.n++] = c.i[k];
+            else if (!strcmp(stem, q) && (imported || L == CL_RS)) u.i[u.n++] = c.i[k];
+            else { uint32_t dl = d->plen; while (dl && d->path[dl - 1] != '/') dl--; if (dl > 1 && imported) { char dn[128]; sy_stem_of(d->path, dl - 1, dn, sizeof dn); if (!strcmp(dn, q)) u.i[u.n++] = c.i[k]; } }
+        }
+        if (s.n) { sy_take(r, &s, 86, "qualified by a name that the file imports from the defining file"); goto done; }
+        if (u.n) { sy_take(r, &u, 80, "qualified by the module (file or package) name"); goto done; }
+        for (int m = 0; m < fi->next; m++) if (sy_word_in(fi->ext[m], q)) { snprintf(r->why, sizeof r->why, "called through '%.60s', imported from outside the indexed set", q); goto done; }
+        for (int m = 0; m < fi->n; m++) if (sy_word_in(fi->text[m], q)) { snprintf(r->why, sizeof r->why, "'%.60s' is imported from a file that does not define this name", q); goto done; }
+    }
+    if (qk) {
+        char dc[128]; for (int k = 0; k < c.n; k++) if (sy_def_class(v, &defs->s[c.i[k]], dc, sizeof dc)) s.i[s.n++] = c.i[k];
+        if (s.n) sy_take(r, &s, 50, "method call on a value of unknown type");
+        else sy_take(r, &c, 30, "qualifier not resolved; matched by name");
+        goto done;
+    }
+    /* sem qualificador. 1: funcao aninhada em quem contem a chamada */
+    for (int k = 0; k < c.n; k++) { const SySym *d = &defs->s[c.i[k]]; if (d->seg != f->seg || d->doc != f->doc) continue; const uint32_t p = sy_parent_row(v, d->seg, d->doc, d->rel); if (p == SY_NONE || p == clsrow) continue;
+        for (int m = 0; m < nch; m++) if (chain[m] == p) { s.i[s.n++] = c.i[k]; break; } }
+    if (s.n) { sy_take(r, &s, 92, "nested definition in an enclosing function"); goto done; }
+    /* 2: metodo da propria classe (this implicito); membros nao sao visiveis sem receptor nas outras linguagens */
+    for (int k = 0; k < c.n; k++) {
+        char dc[128]; const SySym *d = &defs->s[c.i[k]]; const int member = !sy_isclass(d->kind) && sy_def_class(v, d, dc, sizeof dc);
+        if (member) { if (implicit && cls[0] && !strcmp(dc, cls)) s.i[s.n++] = c.i[k]; else if (implicit) u.i[u.n++] = c.i[k]; }
+    }
+    if (s.n) { sy_take(r, &s, 88, "method of the caller's own class"); goto done; }
+    const int nmem = u.n; u.n = 0;
+    for (int k = 0; k < c.n; k++) {
+        char dc[128]; const SySym *d = &defs->s[c.i[k]]; if (!sy_isclass(d->kind) && sy_def_class(v, d, dc, sizeof dc)) continue;
+        const int same = sy_same_path(d->path, d->plen, f->path, f->plen);
+        if (!same && (d->pack & 0xFF) == CV_FILE && isc) continue;                       /* static de outro arquivo nao e visivel */
+        if (!same && L == CL_GO && !sy_same_dir(d->path, d->plen, f->path, f->plen)) continue;
+        u.i[u.n++] = c.i[k];
+    }
+    if (!u.n) {
+        if (implicit && nmem) { for (int k = 0; k < c.n; k++) { char dc[128]; if (sy_def_class(v, &defs->s[c.i[k]], dc, sizeof dc)) s.i[s.n++] = c.i[k]; } if (s.n) { sy_take(r, &s, 45, "unqualified call; method of another class (possibly inherited)"); goto done; } }
+        snprintf(r->why, sizeof r->why, "no definition visible from here (only members or file-local definitions elsewhere)"); goto done;
+    }
+    for (int k = 0; k < u.n; k++) if (sy_same_path(defs->s[u.i[k]].path, defs->s[u.i[k]].plen, f->path, f->plen)) s.i[s.n++] = u.i[k];
+    if (s.n) { sy_take(r, &s, 90, "defined in the same file"); goto done; }
+    for (int k = 0; k < u.n; k++) {
+        const SySym *d = &defs->s[u.i[k]]; StoreLiveDoc *ld = sy_lookup(v, d->path, d->plen); int ok = 0;
+        for (int m = 0; m < fi->n && !ok; m++) {
+            if (fi->d[m] == ld) ok = isc || (L != CL_PY && L != CL_JS && L != CL_TS && L != CL_RS) || sy_word_in(fi->text[m], nm) || strchr(fi->text[m], '*');
+            else if (isc) {      /* #include do cabecalho de mesmo nome que o arquivo da definicao */
+                char a[128], b[128]; sy_stem_of(fi->d[m]->d.path, fi->d[m]->d.plen, a, sizeof a); sy_stem_of(d->path, d->plen, b, sizeof b); ok = !strcmp(a, b);
+            }
+        }
+        if (ok) s.i[s.n++] = u.i[k];
+    }
+    if (s.n) { sy_take(r, &s, 85, "the file imports the defining file"); goto done; }
+    for (int m = 0; m < fi->next; m++) if (sy_word_in(fi->text[m], nm)) { snprintf(r->why, sizeof r->why, "this name is imported from outside the indexed set"); goto done; }
+    if (L == CL_GO || L == CL_JAVA || L == CL_KT || L == CL_SCALA || L == CL_CS) {
+        for (int k = 0; k < u.n; k++) if (sy_same_dir(defs->s[u.i[k]].path, defs->s[u.i[k]].plen, f->path, f->plen)) s.i[s.n++] = u.i[k];
+        if (s.n) { sy_take(r, &s, 84, "same package folder"); goto done; }
+    }
+    if (L == CL_PY || L == CL_JS || L == CL_TS || L == CL_RS) sy_take(r, &u, 40, "only the name matches; this file does not import the defining file");
+    else sy_take(r, &u, u.n == 1 ? 62 : 50, u.n == 1 ? "the only visible definition of this name" : "matched by name");
+done:
+    free(buf);
+}
+/* o arquivo pedido (caminho relativo ou sufixo em fronteira de '/') */
+static int sy_path_is(const char *p, uint32_t l, const char *want) {
+    if (want[0] == '.' && want[1] == '/') want += 2;
+    const size_t w = strlen(want); return w && w <= l && !memcmp(p + l - w, want, w) && (w == l || p[l - w - 1] == '/');
+}
+static int sy_res_hits(const SyRes *r, const SySyms *d, const char *file) {
+    for (int k = 0; k < r->n; k++) if (sy_path_is(d->s[r->t[k]].path, d->s[r->t[k]].plen, file)) return 1;
+    return 0;
+}
+/* confianca de um resultado resolvido: base da regra, menos o passo da cascata, mais a releitura da linha */
+static int sy_res_conf(int base, int step, int ver) {
+    int c = base - (step == 2 ? 30 : step >= 3 ? 60 : 0) + (ver > 0 ? 4 : -25);
+    return c < 5 ? 5 : c > 96 ? 96 : c;
+}
 /* ---- refs, callers, uses ---- */
 static int sy_q_refs_as(SyView *v, const char *cmd, uint32_t mask, const char *name, int limit, SyItems *out, SyQ *o) {
     sy_q_begin(o, cmd, name);
@@ -805,33 +1007,34 @@ static int sy_q_refs_as(SyView *v, const char *cmd, uint32_t mask, const char *n
     if (nc) sy_cascade_note(o, cand, nc, step);
     for (int c = 0; c < nc; c++) {
         size_t cl = strlen(cand[c].name); SySyms d = {0}; sy_defs_of(v, cand[c].name, cl, &d); int ndef = 0; for (int i = 0; i < d.n; i++) if (!((d.s[i].pack >> 16) & CSF_DECL)) ndef++;
-        SyRefs r = {0}; sy_refs_of(v, cand[c].name, cl, mask, &r); SyImp *lk = NULL; int nlk = r.n ? sy_link_build(v, &d, &lk) : 0;
+        SyRefs r = {0}; sy_refs_of(v, cand[c].name, cl, mask, &r); SyFImp fi = {0};
         for (int i = 0; i < r.n; i++) {
-            const SyRef *f = &r.r[i]; total++; if (out->n >= limit) continue;
+            const SyRef *f = &r.r[i];
+            const int byname = f->kind == CR_IMPORT || f->kind == CR_LITERAL;
+            SyRes rs; memset(&rs, 0, sizeof rs);
+            if (!byname) sy_resolve_call(v, f, &d, &fi, &rs);
+            if (v->deffile && !sy_res_hits(&rs, &d, v->deffile)) continue;
+            total++; if (out->n >= limit) continue;
             SyItem *it = sy_item_new(out); sy_set_path(it, f->path, f->plen); it->line0 = it->line1 = (int)f->line; it->col = (int)f->col;
             snprintf(it->kind, sizeof it->kind, "%s", f->kind < CR_N ? CP_REFN[f->kind] : "?"); sy_cpy(it->name, sizeof it->name, f->name, f->nl);
             if (f->from != SY_NONE) { SySym e; sy_sym_at(v, f->seg, st_get_u32(store_table_at(&v->s[f->seg].x.docs, f->doc)) + f->from, &e); snprintf(it->encl, sizeof it->encl, "in %.*s (%u-%u)", (int)(e.nl < 80 ? e.nl : 80), e.name, e.line0, e.line1); }
             else snprintf(it->encl, sizeof it->encl, "at file level");
-            int same = 0; for (int k = 0; k < d.n; k++) if (d.s[k].plen == f->plen && !memcmp(d.s[k].path, f->path, f->plen)) same = 1;
+            if (rs.n) { const SySym *t0 = &d.s[rs.t[0]]; size_t l = strlen(it->encl); snprintf(it->encl + l, sizeof it->encl - l, " -> %.*s:%u%s", (int)t0->plen, t0->path, t0->line0, rs.total > 1 ? " (ambiguous)" : ""); }
             it->ver = sy_verify(v, f->path, f->plen, (int)f->line, 0, f->name, f->nl);
             if (f->kind == CR_IMPORT) { it->ver = 0; it->conf = 70; snprintf(it->how, sizeof it->how, "import statement text"); }
             else {
-                int linked = !same && ndef > 1 && sy_linked(lk, nlk, f->path, f->plen);      /* o arquivo do chamador importa o arquivo da definicao */
-                int adj = ndef == 0 ? -25 : 0, nd = same || linked ? 1 : ndef;
-                it->conf = sy_conf(cand[c].step, nd, it->ver, adj);
                 const char *ver = it->ver > 0 ? "line verified" : "line NOT verified";
-                if (ndef == 0) snprintf(it->how, sizeof it->how, "name only; no definition in the indexed set; %s", ver);
-                else if (same) snprintf(it->how, sizeof it->how, "name match in same file as a definition; %s", ver);
-                else if (linked) snprintf(it->how, sizeof it->how, "same name, %d definitions; this file imports the defining file; %s", ndef, ver);
-                else snprintf(it->how, sizeof it->how, "same name, %d definition%s; %s", ndef, ndef == 1 ? "" : "s", ver);
+                if (byname) { it->conf = sy_conf(cand[c].step, d.n ? d.n : 1, it->ver, 0); snprintf(it->how, sizeof it->how, "same text as the name; %s", ver); }
+                else { it->conf = sy_res_conf(rs.n ? rs.conf : 25, cand[c].step, it->ver); snprintf(it->how, sizeof it->how, "%s; %s", rs.why, ver); }
                 if (cand[c].step > 1) { size_t l = strlen(it->how); snprintf(it->how + l, sizeof it->how - l, "; step %d", cand[c].step); }
             }
             char t[240]; if (sy_file_load(v, f->path, f->plen) && sy_line_text(v, (int)f->line, t, sizeof t)) { it->snip = (char *)malloc(strlen(t) + 16); sprintf(it->snip, "%u: %s", f->line, t); }
         }
-        free(r.r); free(d.s); free(lk);
+        free(r.r); free(d.s); sy_fimp_free(&fi);
     }
     if (total) snprintf(o->hint, sizeof o->hint, "%d occurrence%s. Next: def %s for the definition, impact %s for the closure of callers.", total, total == 1 ? "" : "s", cand[0].name, cand[0].name);
     char nf[300]; snprintf(nf, sizeof nf, "no %s of '%s' in the indexed set", mask == (1u << CR_CALL) ? "caller" : "reference", name);
+    if (v->deffile) { size_t l = strlen(nf); snprintf(nf + l, sizeof nf - l, " resolving to a definition in '%.120s' (ask without `file` to see every call site)", v->deffile); }
     return sy_q_end(v, o, total, nf);
 }
 
@@ -841,11 +1044,12 @@ static int sy_q_callees(SyView *v, const char *name, int limit, SyItems *out, Sy
     SyCand cand[8]; int step, nc = sy_cascade(v, name, 1, cand, 8, &step); int total = 0;
     if (nc) sy_cascade_note(o, cand, nc, step);
     for (int c = 0; c < nc; c++) {
-        SySyms d = {0}; sy_defs_of(v, cand[c].name, strlen(cand[c].name), &d); int ndef = 0; for (int i = 0; i < d.n; i++) if (!((d.s[i].pack >> 16) & CSF_DECL)) ndef++;
+        SySyms d = {0}; sy_defs_of(v, cand[c].name, strlen(cand[c].name), &d);
         for (int di = 0; di < d.n; di++) {
             const SySym *D = &d.s[di]; if ((D->pack >> 16) & CSF_DECL) continue;
+            if (v->deffile && !sy_path_is(D->path, D->plen, v->deffile)) continue;
             const SySec *x = &v->s[D->seg].x; const uint8_t *dr = store_table_at(&x->docs, D->doc); uint32_t s0 = st_get_u32(dr), r0 = st_get_u32(dr + 8), nr = st_get_u32(dr + 12);
-            char seen[400][64]; int nseen = 0;
+            char seen[400][64]; int nseen = 0; SyFImp fi = {0};
             for (uint32_t k = 0; k < nr; k++) {
                 const SyRef *f; SyRef fr; sy_ref_at(v, D->seg, r0 + k, &fr); f = &fr;
                 if (f->kind != CR_CALL || f->from == SY_NONE) continue;
@@ -853,23 +1057,22 @@ static int sy_q_callees(SyView *v, const char *name, int limit, SyItems *out, Sy
                 if (!inside) continue;
                 int dup = 0; for (int q = 0; q < nseen; q++) if (!strncmp(seen[q], f->name, 63) && strlen(f->name) == f->nl && f->nl < 64) dup = 1; if (dup) continue;
                 if (nseen < 400 && f->nl < 64) { memcpy(seen[nseen], f->name, f->nl); seen[nseen++][f->nl] = 0; }
-                SySyms td = {0}; sy_defs_of(v, f->name, f->nl, &td); int tn = 0, pick = -1;
-                for (int q = 0; q < td.n; q++) if (!((td.s[q].pack >> 16) & CSF_DECL)) { tn++; if (pick < 0 || (td.s[q].plen == D->plen && !memcmp(td.s[q].path, D->path, D->plen))) pick = q; }
+                SySyms td = {0}; sy_defs_of(v, f->name, f->nl, &td); SyRes rs; sy_resolve_call(v, f, &td, &fi, &rs);
                 total++;
-                if (tn == 0) { size_t l = strlen(o->external); if (l < 1300) snprintf(o->external + l, sizeof o->external - l, "%s%.*s", l ? ", " : "", (int)f->nl, f->name); free(td.s); total--; continue; }
+                if (!rs.n) { size_t l = strlen(o->external); if (l < 1300) snprintf(o->external + l, sizeof o->external - l, "%s%.*s", l ? ", " : "", (int)f->nl, f->name); free(td.s); total--; continue; }
                 if (out->n < limit) {
+                    const SySym *T = &td.s[rs.t[0]];
                     SyItem *it = sy_item_new(out); sy_set_path(it, D->path, D->plen); it->line0 = it->line1 = (int)f->line; it->col = (int)f->col; snprintf(it->kind, sizeof it->kind, "call"); sy_cpy(it->name, sizeof it->name, f->name, f->nl);
-                    int same = td.s[pick].plen == D->plen && !memcmp(td.s[pick].path, D->path, D->plen);
-                    snprintf(it->encl, sizeof it->encl, "-> %.*s:%u-%u (%s)", (int)td.s[pick].plen, td.s[pick].path, td.s[pick].line0, td.s[pick].line1, CP_KINDN[td.s[pick].kind < CK_N ? td.s[pick].kind : 0]);
-                    it->ver = sy_verify(v, D->path, D->plen, (int)f->line, 0, f->name, f->nl); it->conf = sy_conf(cand[c].step, same ? 1 : tn, it->ver, 0);
-                    if (same) snprintf(it->how, sizeof it->how, "name match in same file; called from %.*s (%u-%u); %s", (int)D->nl, D->name, D->line0, D->line1, it->ver > 0 ? "line verified" : "line NOT verified");
-                    else snprintf(it->how, sizeof it->how, "same name, %d definition%s; called from %.*s (%u-%u); %s", tn, tn == 1 ? "" : "s", (int)D->nl, D->name, D->line0, D->line1, it->ver > 0 ? "line verified" : "line NOT verified");
+                    snprintf(it->encl, sizeof it->encl, "-> %.*s:%u-%u (%s)%s", (int)T->plen, T->path, T->line0, T->line1, CP_KINDN[T->kind < CK_N ? T->kind : 0], rs.total > 1 ? " (ambiguous)" : "");
+                    it->ver = sy_verify(v, D->path, D->plen, (int)f->line, 0, f->name, f->nl); it->conf = sy_res_conf(rs.conf, cand[c].step, it->ver);
+                    snprintf(it->how, sizeof it->how, "%s; called from %.*s (%u-%u); %s", rs.why, (int)D->nl, D->name, D->line0, D->line1, it->ver > 0 ? "line verified" : "line NOT verified");
                     char t[240]; if (sy_file_load(v, D->path, D->plen) && sy_line_text(v, (int)f->line, t, sizeof t)) { it->snip = (char *)malloc(strlen(t) + 16); sprintf(it->snip, "%u: %s", f->line, t); }
                 }
                 free(td.s);
             }
+            sy_fimp_free(&fi);
         }
-        (void)ndef; free(d.s);
+        free(d.s);
     }
     if (total) snprintf(o->hint, sizeof o->hint, "%d callee%s in the indexed set (calls in source order within each definition). Next: def <callee>, or impact %s.", total, total == 1 ? "" : "s", cand[0].name);
     char nf[300]; snprintf(nf, sizeof nf, "'%s' has no definition with calls to indexed definitions in the indexed set%s", name, o->external[0] ? " (it only calls external names, listed in the JSON field external)" : "");
@@ -973,31 +1176,34 @@ static int sy_q_impact(SyView *v, const char *name, int depth, int nodes, int li
     SyCand cand[8]; int step, nc = sy_cascade(v, name, 2, cand, 8, &step); 
     SyNode *nd = (SyNode *)calloc((size_t)maxn + 1, sizeof *nd); int nn = 0, truncated = 0, total = 0;
     if (nc) sy_cascade_note(o, cand, nc, step);
-    /* raizes: a(s) definicao(oes) do nome; os chamadores buscam-se pelo nome */
-    typedef struct { char name[128]; int depth, conf; int node; } Q; Q *q = (Q *)calloc((size_t)maxn + 8, sizeof(Q)); int qh = 0, qt = 0;
-    if (nc) { snprintf(q[qt].name, sizeof q[qt].name, "%s", cand[0].name); q[qt].depth = 0; q[qt].conf = sy_conf(cand[0].step, 1, 0, 0) + 4; q[qt].node = -1; qt++; }
+    /* cada no da fila e uma DEFINICAO (seg,row): um chamador so entra se a chamada dele resolve para ela. Raiz (row == SY_NONE): as definicoes
+     * do nome, restritas a deffile; sem definicao indexada, casa pelo nome */
+    typedef struct { char name[128]; int depth, conf, node, seg; uint32_t row; } Q; Q *q = (Q *)calloc((size_t)maxn + 8, sizeof(Q)); int qh = 0, qt = 0;
+    if (nc) { snprintf(q[qt].name, sizeof q[qt].name, "%s", cand[0].name); q[qt].depth = 0; q[qt].conf = sy_conf(cand[0].step, 1, 0, 0) + 4; q[qt].node = -1; q[qt].row = SY_NONE; qt++; }
+    SyFImp fi = {0};
     while (qh < qt) {
         Q cur = q[qh++]; if (cur.depth >= maxd) continue;
         size_t cl = strlen(cur.name); SyRefs r = {0}; sy_refs_of(v, cur.name, cl, 1u << CR_CALL, &r); SySyms d = {0}; sy_defs_of(v, cur.name, cl, &d);
-        int ndef = 0; for (int i = 0; i < d.n; i++) if (!((d.s[i].pack >> 16) & CSF_DECL)) ndef++;
-        SyImp *lk = NULL; int nlk = r.n && ndef > 1 ? sy_link_build(v, &d, &lk) : 0;
         for (int i = 0; i < r.n; i++) {
             const SyRef *f = &r.r[i]; if (f->from == SY_NONE) continue;
             uint32_t row = st_get_u32(store_table_at(&v->s[f->seg].x.docs, f->doc)) + f->from; int dup = 0;
             for (int k = 0; k < nn; k++) if (nd[k].seg == f->seg && nd[k].row == row) { dup = 1; break; }
             if (dup) continue;
+            SyRes rs; sy_resolve_call(v, f, &d, &fi, &rs);
+            if (cur.row != SY_NONE) { int hit = 0; for (int k = 0; k < rs.n; k++) if (d.s[rs.t[k]].seg == cur.seg && d.s[rs.t[k]].row == cur.row) hit = 1; if (!hit) continue; }
+            else if (v->deffile ? !sy_res_hits(&rs, &d, v->deffile) : (d.n && !rs.n)) continue;
             if (nn >= maxn) { truncated = 1; break; }
             SySym s; sy_sym_at(v, f->seg, row, &s); SyNode *N = &nd[nn]; N->seg = f->seg; N->row = row; sy_cpy(N->path, sizeof N->path, s.path, s.plen); sy_cpy(N->name, sizeof N->name, s.name, s.nl);
             N->l0 = s.line0; N->l1 = s.line1; N->depth = cur.depth + 1; N->parent = cur.node; N->cline = f->line; snprintf(N->calls, sizeof N->calls, "%s", cur.name);
-            int same = 0; for (int k = 0; k < d.n; k++) if (d.s[k].plen == f->plen && !memcmp(d.s[k].path, f->path, f->plen)) same = 1;
             int ver = sy_verify(v, f->path, f->plen, (int)f->line, 0, f->name, f->nl);
-            int linked = !same && sy_linked(lk, nlk, f->path, f->plen); int edge = sy_conf(cand[0].step, same || linked ? 1 : ndef, ver, ndef == 0 ? -25 : 0); N->conf = edge < cur.conf ? edge : cur.conf;
-            if (qt < maxn + 7) { snprintf(q[qt].name, sizeof q[qt].name, "%s", N->name); q[qt].depth = N->depth; q[qt].conf = N->conf; q[qt].node = nn; qt++; }
+            int edge = sy_res_conf(rs.n ? rs.conf : 25, cand[0].step, ver); N->conf = edge < cur.conf ? edge : cur.conf;
+            if (qt < maxn + 7) { snprintf(q[qt].name, sizeof q[qt].name, "%s", N->name); q[qt].depth = N->depth; q[qt].conf = N->conf; q[qt].node = nn; q[qt].seg = N->seg; q[qt].row = N->row; qt++; }
             nn++;
         }
-        free(r.r); free(d.s); free(lk);
+        free(r.r); free(d.s);
         if (truncated) break;
     }
+    sy_fimp_free(&fi);
     /* ordem de saida: arvore (em profundidade) a partir dos filhos da raiz */
     int *order = (int *)malloc(sizeof(int) * (size_t)(nn + 1)), no = 0; int *stack = (int *)malloc(sizeof(int) * (size_t)(nn + 2)); int sp = 0;
     for (int i = nn - 1; i >= 0; i--) if (nd[i].parent < 0) stack[sp++] = i;
@@ -1006,9 +1212,9 @@ static int sy_q_impact(SyView *v, const char *name, int depth, int nodes, int li
         const SyNode *N = &nd[order[oi]]; total++; if (out->n >= limit) continue;
         SyItem *it = sy_item_new(out); sy_cpy(it->path, sizeof it->path, N->path, strlen(N->path)); it->line0 = (int)N->l0; it->line1 = (int)N->l1; it->depth = N->depth - 1;
         snprintf(it->kind, sizeof it->kind, "caller"); snprintf(it->name, sizeof it->name, "%s", N->name); snprintf(it->encl, sizeof it->encl, "calls %s at line %u", N->calls, N->cline);
-        it->conf = N->conf; it->ver = 0; snprintf(it->how, sizeof it->how, "caller at depth %d; confidence is that of the weakest edge on the path (call sites matched by name)", N->depth);
+        it->conf = N->conf; it->ver = 0; snprintf(it->how, sizeof it->how, "caller at depth %d; confidence is that of the weakest edge on the path (calls resolved by scope and imports)", N->depth);
     }
-    if (total) snprintf(o->hint, sizeof o->hint, "%d node%s at depth <= %d%s. Callers are matched by name only; a path has the confidence of its weakest edge.", total, total == 1 ? "" : "s", maxd, truncated ? " (node limit reached; raise --nodes)" : "");
+    if (total) snprintf(o->hint, sizeof o->hint, "%d node%s at depth <= %d%s. Calls are resolved by scope and imports (no type inference); a path has the confidence of its weakest edge.", total, total == 1 ? "" : "s", maxd, truncated ? " (node limit reached; raise --nodes)" : "");
     char nf[300]; snprintf(nf, sizeof nf, "no caller of '%s' in the indexed set", name);
     free(nd); free(q); free(order); free(stack);
     return sy_q_end(v, o, total, nf);
@@ -1033,6 +1239,7 @@ enum { SYK_DEF, SYK_REFS, SYK_CALLEES, SYK_OUTLINE, SYK_AT, SYK_DEPS, SYK_IMPACT
 static int sy_cli(int kind, const char *cmd, const char *use, uint32_t mask, int deflim, int argc, char **argv) {
     SyArgs a; SyView v; int rc = sy_start(cmd, use, argc, argv, &a, &v, deflim); if (rc) return rc;
     SyItems items = {0}; SyQ q; CtSb sb = {0};
+    v.deffile = a.in;
     switch (kind) {
     case SYK_DEF: sy_q_def(&v, a.pos[0], a.limit, a.lines, &items, &q); break;
     case SYK_REFS: sy_q_refs_as(&v, cmd, mask, a.pos[0], a.limit, &items, &q); break;
@@ -1049,14 +1256,14 @@ static int sy_cli(int kind, const char *cmd, const char *use, uint32_t mask, int
     sy_put(&sb); sy_items_free(&items); sy_view_close(&v); return q.total ? 0 : 1;
 }
 static int coder_def_main(int argc, char **argv) { return sy_cli(SYK_DEF, "def", "def <name> [pasta] [--json] [--lines N|--body] [--limit N]", 0, 50, argc, argv); }
-static int coder_refs_main(int argc, char **argv) { return sy_cli(SYK_REFS, "refs", "refs <name> [pasta] [--json] [--limit N]", ~0u, 100, argc, argv); }
-static int coder_callers_main(int argc, char **argv) { return sy_cli(SYK_REFS, "callers", "callers <name> [pasta] [--json] [--limit N]", 1u << CR_CALL, 100, argc, argv); }
+static int coder_refs_main(int argc, char **argv) { return sy_cli(SYK_REFS, "refs", "refs <name> [pasta] [--json] [--limit N] [--in <file>]", ~0u, 100, argc, argv); }
+static int coder_callers_main(int argc, char **argv) { return sy_cli(SYK_REFS, "callers", "callers <name> [pasta] [--json] [--limit N] [--in <file>]", 1u << CR_CALL, 100, argc, argv); }
 static int coder_uses_main(int argc, char **argv) { return sy_cli(SYK_REFS, "uses", "uses <name> [pasta] [--json] [--limit N]  (every occurrence that is not a call)", ~0u & ~(1u << CR_CALL), 100, argc, argv); }
-static int coder_callees_main(int argc, char **argv) { return sy_cli(SYK_CALLEES, "callees", "callees <name> [pasta] [--json] [--limit N]", 0, 100, argc, argv); }
+static int coder_callees_main(int argc, char **argv) { return sy_cli(SYK_CALLEES, "callees", "callees <name> [pasta] [--json] [--limit N] [--in <file>]", 0, 100, argc, argv); }
 static int coder_outline_main(int argc, char **argv) { return sy_cli(SYK_OUTLINE, "outline", "outline <arquivo> [pasta] [--json]", 0, 100000, argc, argv); }
 static int coder_at_main(int argc, char **argv) { return sy_cli(SYK_AT, "at", "at <arquivo>:<linha> [pasta] [--json]", 0, 100, argc, argv); }
 static int coder_deps_main(int argc, char **argv) { return sy_cli(SYK_DEPS, "deps", "deps <arquivo> [pasta] [--json]", 0, 200, argc, argv); }
-static int coder_impact_main(int argc, char **argv) { return sy_cli(SYK_IMPACT, "impact", "impact <name> [pasta] [--depth N] [--nodes N] [--json]", 0, 1000, argc, argv); }
+static int coder_impact_main(int argc, char **argv) { return sy_cli(SYK_IMPACT, "impact", "impact <name> [pasta] [--depth N] [--nodes N] [--json] [--in <file>]", 0, 1000, argc, argv); }
 
 /* ---- estado do indice para o modelo (fase 6, J.2): o escopo consultado esta completo? ----
  * Uma pasta so pode ser dita "pronta" se todos os arquivos dela que esperam nivel chegaram ao N2/N3. O mapa de estado vem dos documentos vigentes da visao

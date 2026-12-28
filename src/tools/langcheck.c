@@ -6,14 +6,14 @@
  *     estava la nao e cobrado como novo, e um arquivo que ja nao compilava sozinho (pedaco de unidade unica, cabecalho de fora) fica quieto.
  *   - Rust, Go, TypeScript, Swift: o projeto (ou o pacote) inteiro; os erros do arquivo editado vem primeiro.
  * Sem a ferramenta, uma nota por linguagem e por conversa diz que nada foi compilado e o que instalar. Passou do prazo: aquele verificador
- * para ate o fim da conversa. KATANA_LANGCHECK=0 desliga (KATANA_LANG=0 tambem); KATANA_LANGCHECK_S muda o prazo em segundos. */
+ * para ate o fim da conversa. KATANA_LANGCHECK=0 desliga; KATANA_LANGCHECK_S muda o prazo em segundos. */
 #define LC_FILES 64
 static struct { char path[1100]; int quiet, n; uint64_t key[40]; } g_lcf[LC_FILES];      /* o que ja estava no arquivo antes da primeira mudanca */
 static int g_lcf_n;
 static unsigned g_lc_told, g_lc_slow;      /* por linguagem: nota de ferramenta ausente ja dada; verificador que passou do prazo */
 static char *g_lc_old; static size_t g_lc_oldn; static char g_lc_oldp[4300];      /* versao anterior do ultimo arquivo gravado */
 
-static int lc_off(void) { const char *e = getenv("KATANA_LANGCHECK"); return (e && !strcmp(e, "0")) || lg_off(); }
+static int lc_off(void) { const char *e = getenv("KATANA_LANGCHECK"); return e && !strcmp(e, "0"); }
 static void lc_reset(void) { g_lcf_n = 0; g_lc_told = g_lc_slow = 0; free(g_lc_old); g_lc_old = NULL; g_lc_oldp[0] = 0; }
 /* chamado por ct_f_save antes de gravar */
 static void lc_before(const char *abs) {
@@ -375,7 +375,7 @@ done:
 
 /* depois de um Write ou Edit que gravou (ct_dispatch): verificacao e, se a linguagem ainda nao teve cartao nesta conversa, o cartao */
 static void lg_after_write(const char *file, char *out, size_t cap) {
-    if (lg_off() || !file || !*file) return;
+    if (!file || !*file) return;
     const int i = lg_by_ext(file); if (i < 0) return;
     char abs[4300];
     if (!lc_off() && !strstr(out, "[syntax check FAILED") && g_lc_oldp[0] && realpath(g_lc_oldp, abs)) {      /* so quando algo foi gravado (lc_before) */
