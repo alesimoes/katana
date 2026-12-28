@@ -1,7 +1,7 @@
 /* ---------- studio/gpu/hair.c: o cabelo na placa (docs/studio/hair.md) ----------
  * guias -> fios -> densidade -> mapas de opacidade -> cor por ponto -> ladrilhos -> imagem. Cada passo em pedacos com envio proprio. */
 #include "studio/gpu/spv.inc"
-#define SG_PIPES(X) X(expand) X(voldep) X(volsweep) X(dom) X(hairshade) X(hairbin) X(scan) X(hairtiles) X(hairraster) X(tilez) X(cull) X(hzb) X(suncopy) X(surface) X(sss) X(clear) X(accum)
+#define SG_PIPES(X) X(expand) X(voldep) X(volsweep) X(dom) X(hairshade) X(hairbin) X(scan) X(hairtiles) X(hairraster) X(tilez) X(cull) X(hzb) X(suncopy) X(surface) X(sss) X(clear) X(accum) X(sim)
 static struct {
 #define X(n) SvPipe n;
     SG_PIPES(X)
@@ -45,6 +45,12 @@ static void sg_hairg_light(SgHairG *h) {      /* densidade e mapas de opacidade 
 }
 static void sg_hairg_shade(SgHairG *h) { const int64_t n = (int64_t)h->f.ns * h->g->st.np, step = 1 << 20; for (int64_t i = 0; i < n; i += step) { const int f = (int)i; const SvBuf b[] = {h->fb, h->pt, h->z, h->l, h->dir, h->body, h->col, h->strand, h->sun}; sv_run(SGP.hairshade, b, 9, NULL, 0, &f, 4, sg_grp(n - i < step ? n - i : step, 64), 1, 1); sv_cut(); } }
 
+/* move as guias a partir do repouso; h->guide passa a ter a pose movida, a mesma de sg_sim_cpu */
+static int sg_hairg_sim(SgHairG *h, const float (*rest)[4], const SgSim *s) {
+    const size_t n = (size_t)h->g->ng * SG_GP * 16; SvBuf r = sv_buf_with(rest, n), v = sv_buf(n, 0); sv_fill(v, 0, n, 0); sv_put(h->guide, 0, rest, n); const SvBuf b[] = {r, h->guide, v, h->sdf};
+    for (int q = 0; q < s->steps; q += 8) { SgSim c = *s; c.steps = s->steps - q < 8 ? s->steps - q : 8; c.t0 = s->t0 + (float)q * s->dt; sv_run(SGP.sim, b, 4, NULL, 0, &c, sizeof c, sg_grp(c.ng, 64), 1, 1); if (q % 64 == 56 && !sv_cut()) break; }
+    const int ok = sv_cut(); sv_free(&r); sv_free(&v); return ok;
+}
 /* memoria de trabalho do rasterizador, dividida por todos os penteados do quadro */
 typedef struct { SvBuf cnt, blk, ids, tiles, nt, hz; uint32_t cap; int tw, th, retry; uint32_t segs; } SgBin;
 static int sg_bin_make(SgBin *b, int w, int h, uint32_t cap) { memset(b, 0, sizeof *b); b->tw = (w + 7) / 8; b->th = (h + 7) / 8; const size_t nt = (size_t)b->tw * b->th; b->cap = cap; b->cnt = sv_buf(nt * 256, 0); b->blk = sv_buf((nt * 64 / 1024 + 8) * 4, 0); b->ids = sv_buf((size_t)cap * 4, 0); b->tiles = sv_buf(nt * 4, 0); b->nt = sv_buf(16, 0); b->hz = sv_buf(nt * 4, 0); return !SV.fail; }
@@ -78,11 +84,12 @@ static void sg_frame_z(SgFrame *f) {      /* faixa de profundidade do penteado, 
 
 /* compara cada passo com a referencia da CPU: pontos, densidade, mapas, cor e imagem */
 static double sg_rel(const float *a, const float *b, size_t n) { double e = 0, s = 0; for (size_t i = 0; i < n; i++) { e += fabs((double)a[i] - b[i]); s += fabs((double)b[i]); } return s > 0 ? e / s : e; }
-static int sg_check(SgHair *h, const SgGroom *g, const SgSdf *sdf, const SgChar *c, const char *out) {
+static int sg_check(SgHair *h, const SgGroom *g, const SgSdf *sdf, const SgChar *c, const char *out, const float (*rest)[4], const SgSim *sim) {
     if (!sv_open() || !sg_pipes_open()) { fprintf(stderr, "error: %s\n", SV.err); sv_close(); return 1; }
     fprintf(stderr, "card: %s\n", SV.name); sg_frame_z(&h->f); SgFrame *f = &h->f; const size_t N = (size_t)f->w * f->h, np = (size_t)g->ns * g->st.np, nv = (size_t)f->gdim[0] * f->gdim[1] * f->gdim[2]; SgGbuf gb = {f->w, f->h, xalloc(N, 4), xalloc(N, 8), xalloc(N, 4)}; for (size_t i = 0; i < N; i++) { gb.z[i] = 1e9f; gb.id[i] = -1; }
     sg_solid(f, c->all.p, c->all.ix, c->all.nt, 0, &gb); if (h->mass.nt) sg_solid(f, h->mass.p, h->mass.ix, h->mass.nt, 1, &gb); float *ref = xalloc(N * 4, 4), *got = xalloc(N * 4, 4), *pt = xalloc(np * 4, 4); double t = sg_now(); sg_hair_raster(h, gb.z, ref); fprintf(stderr, "reference raster %.2f s\n", sg_now() - t);
     SgHairG q; SgBin b; int ok = sg_hairg_make(&q, g, sdf, f, h->vol.body, h->sun, NULL) && sg_bin_make(&b, f->w, f->h, 32u << 20); SvBuf dep = sv_buf_with(gb.z, N * 4), ob = sv_buf(N * 16, 0), hz = sv_buf(N * 4, 0); for (size_t i = 0; i < N; i++) got[i * 4 + 3] = 1; ok = ok && sv_put(ob, 0, got, N * 16) && sv_put(q.fb, 0, f, sizeof *f) && sv_cut(); SV.nprof = 0; SV.ms_max = 0; t = sg_now();
+    if (ok && rest) { ok = sg_hairg_sim(&q, rest, sim); float *gp = xalloc((size_t)g->ng * SG_GP * 4, 4); sv_get(q.guide, 0, gp, (size_t)g->ng * SG_GP * 16); double mx = 0, av = 0, mv = 0; for (int i = 0; i < g->ng * SG_GP; i++) { double e = 0, m = 0; for (int k = 0; k < 3; k++) { e += pow((double)gp[i * 4 + k] - g->gp[i][k], 2); m += pow((double)rest[i][k] - g->gp[i][k], 2); } mx = fmax(mx, sqrt(e)); av += sqrt(e); mv = fmax(mv, sqrt(m)); } free(gp); printf("guides after %.2f s of wind: moved up to %.1f mm; mean difference %.4f mm, largest %.3f mm\n", (double)sim->dt * sim->steps, mv * 1e3, av / g->ng / SG_GP * 1e3, mx * 1e3); sv_put(q.guide, 0, g->gp, (size_t)g->ng * SG_GP * 16); }
     if (ok) { sg_hairg_expand(&q); sg_hairg_light(&q); sg_hairg_shade(&q); sg_hairg_draw(&q, &b, dep, ob, hz); ok = sv_cut(); }
     const double dt = sg_now() - t;
     if (ok) {

@@ -23,13 +23,7 @@ vec3 base(Strand q, float u) {
     if (c > 1e-4) r += guide(q.g2 & 65535u, u) * c;
     return r;
 }
-float cell(ivec3 c) { return sd[(c.z * sn.y + c.y) * sn.x + c.x]; }
-vec3 push(vec3 p, float gap) {
-    if (sn.x == 0) return p; vec3 q = (p - so.xyz) / so.w; if (any(lessThan(q, vec3(0))) || any(greaterThanEqual(q, vec3(sn.xyz - 1)))) return p; ivec3 c = ivec3(q); vec3 t = q - vec3(c);
-    float a = cell(c), b = cell(c + ivec3(1, 0, 0)), d = cell(c + ivec3(0, 1, 0)), e = cell(c + ivec3(1, 1, 0)), a2 = cell(c + ivec3(0, 0, 1)), b2 = cell(c + ivec3(1, 0, 1)), d2 = cell(c + ivec3(0, 1, 1)), e2 = cell(c + ivec3(1, 1, 1));
-    float a0 = mix(a, b, t.x), a1 = mix(d, e, t.x), b0 = mix(a2, b2, t.x), b1 = mix(d2, e2, t.x), l0 = mix(a0, a1, t.y), l1 = mix(b0, b1, t.y), v = mix(l0, l1, t.z); if (v >= gap) return p;
-    vec3 g = nrm(vec3(mix(mix(b - a, e - d, t.y), mix(b2 - a2, e2 - d2, t.y), t.z), mix(a1 - a0, b1 - b0, t.z), l1 - l0)); return p + g * (gap - v);
-}
+#include "sdf.glsl"
 void main() {
     int id = int(gl_GlobalInvocationID.x) + st.first; if (id >= st.ns) return; Strand q = s[id], c = s[q.clump]; int np = st.np;
     float r1 = rnd(q.seed, 1), cut = (1 - min(.85, st.len_rnd * (1.1 * rnd(c.seed, 12) + .6 * r1 + 2.6 * r1 * r1 * r1 * r1 * r1))) * float(q.g2 >> 16) / 65535.0, sm = min(1.0, cut * 2); bool fly = rnd(q.seed, 2) < .025; float cl = fly ? 0.0 : st.clump * (.75 + .5 * rnd(q.seed, 3)), fz = st.frizz * (fly ? 3.0 : .35 + rnd(q.seed, 4)) * st.len * sm * sm;
