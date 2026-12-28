@@ -53,7 +53,7 @@ static void pf_loadnote(PfOut *o) { double l[1]; const long n = sysconf(_SC_NPRO
 #endif
 typedef struct { uint64_t off, va; int mod; double w; int n; int line, idx; char fn[160], in[120], file[300]; } PfHot;      /* fn: funcao do binario; in: funcao embutida na linha */
 typedef struct { char path[600]; } PfMod;
-typedef struct { uint64_t a, b, off; int mod; } PfMap;
+typedef struct { uint64_t a, b, off; int mod; } PfSeg;
 typedef struct { int tid, tg, pend; double cpu, due; } PfThr;
 typedef struct { PfHot *h; int nh, ch; int *ht; int cht; PfMod *m; int nm, cm; double total; long samples; double wall; int rc, timedout, nthr; const char *backend; char note[400]; char out[300]; } PfProf;
 static void pf_prof_free(PfProf *p) { free(p->h); free(p->ht); free(p->m); if (p->out[0]) unlink(p->out); memset(p, 0, sizeof *p); }
@@ -70,13 +70,13 @@ static double pf_oncpu(int tg, int tid) {      /* segundos de CPU da thread */
     const ssize_t k = read(fd, b, sizeof b - 1); close(fd); if (k <= 0) return -1; b[k] = 0; return strtod(b, NULL) * 1e-9;
 }
 static int pf_tgid(int tid) { char t[60], l[200]; int r = tid; snprintf(t, sizeof t, "/proc/%d/status", tid); FILE *f = fopen(t, "r"); if (!f) return tid; while (fgets(l, sizeof l, f)) if (sscanf(l, "Tgid: %d", &r) == 1) break; fclose(f); return r; }
-typedef struct { int tg; PfMap *m; int n, c; } PfAs;      /* espaco de enderecos de um processo */
+typedef struct { int tg; PfSeg *m; int n, c; } PfAs;      /* espaco de enderecos de um processo */
 static void pf_maps(PfProf *p, PfAs *s) {
     char t[60], l[1400]; snprintf(t, sizeof t, "/proc/%d/maps", s->tg); FILE *f = fopen(t, "r"); s->n = 0; if (!f) return;
     while (fgets(l, sizeof l, f)) {
         unsigned long long a, b, o; char pr[8]; int k = 0; if (sscanf(l, "%llx-%llx %7s %llx %*s %*s %n", &a, &b, pr, &o, &k) < 4 || pr[2] != 'x') continue;
         char *nm = l + k; nm[strcspn(nm, "\n")] = 0; if (!pf_grow((void **)&s->m, &s->c, s->n, sizeof *s->m)) break;
-        PfMap *m = &s->m[s->n++]; m->a = a; m->b = b; m->off = o; m->mod = pf_mod(p, *nm ? nm : "[code generated at run time]");
+        PfSeg *m = &s->m[s->n++]; m->a = a; m->b = b; m->off = o; m->mod = pf_mod(p, *nm ? nm : "[code generated at run time]");
     }
     fclose(f);
 }

@@ -3,7 +3,7 @@
  * sai com a palavra ESTIMATE e com a fonte da tabela. Nao ha desmontador aqui: o assembly e o texto que o compilador gera (-S) e, para
  * binario pronto, a saida do objdump (pf_asm_cmd em asm.c e o unico ponto que o chama; a parte de src/forensic pode tomar o lugar dele).
  * Fora daqui: PF_SH (executa um comando e devolve a saida), PF_KID (filho novo, para morrer junto com o katana), PF_HOST (nome do
- * processador desta maquina nas tabelas). Incluido por src/katana.c, com src/tools/perf.c, e pelo teste tools/perftest/main.c. */
+ * processador desta maquina nas tabelas). Incluido por src/modules/perf.c, com src/tools/perf.c, e pelo teste tools/perftest/main.c. */
 #ifndef _WIN32
 #include "base.c"       /* saida com limite, pedido, processadores conhecidos */
 #include "cost.c"       /* tabelas de latencia, vazao e portas (x86tab.inc, armtab.inc) */
