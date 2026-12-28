@@ -5,6 +5,55 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-27, curriculum and codebench for the new tools, games and the context block; nothing trained)
+
+- Seven curriculum families: `x-math`, `x-crypto`, `x-algo` (125 situations for 16 tools), `x-game` (G6), `x-ctxfollow`, `x-ctxnone`, `x-findings` (U13).
+  The 15 new tools are in the coverage table. See `curriculum.md`, "Tools of calculation, security and code".
+- 24 codebench tasks: `tool-*` (11), `game-*` (8, G5), `uioe-*` (5). `codebench verify` passes them all. **No model has run them**, and they are not in `gate.txt`.
+- Next: generate the full file with `tools/curriculum/generate.sh` (`x-game` needs Chrome or Chromium), run the 24 tasks with the current model for a base line, train, run them again.
+
+## Update (2026-12-27, specialization covers Qwen4; session failures reach the curriculum)
+
+Checked with tiny random models only; no real-model run, no training, no curriculum generated. Details in
+`specialization.md` ("How correctness is checked", "Limits today") and `curriculum.md` ("Weights from the failures of real
+sessions").
+
+- **Trainer**: the Qwen4 graph (`src/app/train_q4.c`). Frozen: the n-gram table and the indexer.
+- **Adapters at run time**: the Qwen4 products on the CPU and on the card ignored low-rank adapters, so a `.kspec` had no
+  effect on those matrices. They are now added (`mm_n.c`, `vk_qwen4exp.c`, `vk_q4spec.c`). Speed not measured.
+- **`katana merge`** reads a model split in parts and finds the halves of fused projections.
+- **Training text**: written by the same code as the agent's turns (`src/agent/turns.c`, pieces cut from the model's
+  template): on Qwen4, calls with nothing between them and each tool result in its own `<|im_start|>tool` turn, without
+  `<tool_response>`.
+- **N2**: `katana curriculum --failures`, on by default inside `katana specialize`. `katana curriculum --help` now exits 0:
+  `specialize` uses that exit code to decide whether the subcommand exists.
+- **Open**: gradcheck of the real Qwen4 (sampled), then the curriculum, a real training run and the task gate (N1).
+
+## Update (2026-12-27, bodies: people from the Blender plugin, clothes and the character check)
+
+`src/body/` is the module `body` (`src/modules/body.c`, `docs/modules.md`): it turns on and off, and no core file knows it.
+The meshes drawn by code (people and animals) were removed by the owner's decision: quality was poor. People now come from
+`plugins/blender/bl_human.py` (MPFB and MakeHuman assets, outside the binary), animals from a realistic GLB of the user (`docs/body/models.md`).
+`make.c` is the request (`katana body make`), `deform_*` adds cloth, armour, feathers and soft tissue, `check_*` is `katana body check <file.glb>`.
+No hair, fur, eyebrow or lash is written as a mesh (owner): `katana body make` gives people without them, and `katana studio generate` adds the strands of `docs/studio/hair.md`.
+The studio sees `ST_MAKER_BODY`, `ST_MAKER_DEFORM` and `ST_CHECK_BODY`. Tests: `tools/deformtest`, `katana body check --selftest`,
+`plugins/blender/test/test.py --real <blender>`, all without a language model.
+
+## Update (2026-12-27, every capability is a module)
+
+`src/module/registry.c` and one file per module in `src/modules/`; recipe in `docs/modules.md`. `katana module list|show|on|off`, `/module` in the
+conversation and `/v1/modules` on the server switch a module without rebuilding, and the choice stays in `~/.katana/modules`. `KATANA_WITHOUT="a b"`
+leaves modules out of the build. The old `KATANA_<NAME>=0` switches of whole capabilities are gone (`KATANA_MODULES=-name`). Test:
+`tools/tooltest/modules.sh ./katana`. The desktop and web pages have no panel for it yet.
+
+## Update (2026-12-27, `katana studio import`: outside models become game parts)
+
+`src/studio/import/` (removable module, `si_`/`sy_` prefixes): GLB, OBJ and FBX in; a person gets a skeleton, weights, idle, walk and run; a vehicle
+gets wheels that turn; both go to Godot 4 or Unreal 5 with scene and code, and the written file is checked. A photo of a person is only a
+reference of style, and the Tripo plugin refuses to send one. Details, limits and the survey of local image-to-3D models: `docs/studio-import.md`.
+Checked: `katana studio import selftest` and a drive in Godot 4.7.2. Not run: Unreal, a real Tripo file, Windows (the module is off there).
+The Studio's builder knows these parts (`look`: `import_person`, `import_vehicle`, `import_model`).
+
 ## Update (2026-12-27, one implementation per cryptographic primitive)
 
 SHA-1/2/3, Keccak, HMAC, HKDF, PBKDF2 and scrypt live only in `src/compute/hash.c` and `kdf.c`, ChaCha20 in `aead.c`, the system random source in
@@ -47,6 +96,55 @@ with its own value and expiry, warning when open to the network without TLS. Wha
 decision), is in `docs/auth.md`. Checked with tiny models: `python3 tools/servertest/test_server.py --security ./katana`. Not run: Windows build, a real proxy.
 
 
+## Update (2026-12-27, game studio: finished assets from one request)
+
+`StudioCharacter(description, out)` and `StudioGenerate(kind, model, out)` run the whole chain with the quality kept in the code (module `studio_gen`, `src/studio/gen/`,
+`docs/studio/generate.md`): body, subdivision (Loop, Catmull-Clark), fine relief, movement, hair in curves (module `studio_gpu`), copies for distance, check, pictures. Missing steps are printed as
+`pending`. The portrait and the six views with hair are drawn by the renderer on the card (`docs/studio/renderer.md`), or on the CPU without one. Next: shape keys for the face, hair that moves, more cuts, a source for objects, vehicles and scenes, and the techniques of `docs/studio/representation.md`.
+
+## Update (2026-12-27, game studio: modules, whole models, tools)
+
+The studio is the module `studio` plus one module per part (`src/modules/studio*.c`), joined through plugs (`mod_plug`, `docs/modules.md`). Import keeps every triangle; the copies for
+distance have about 50%, 20% and 8%. `docs/studio/tools.md` lists the tools the model calls, one per capability, and which still answer `not available`: the eight drawing techniques, scene light and camera, final
+render (all wait for a module in the plug `studio.tech`), and the character in a build without the module `body`. Each part of a `.glb` keeps its material
+class and technique (`StudioParts`, `docs/studio/representation.md`). No model has used them. The main engine (Unreal or our own renderer) is still the owner's decision.
+
+## Update (2026-12-27, game studio: parts joined, T0 of `docs/studio.md`)
+
+Spine, geometry, view, materials and mechanics are on one branch. `src/studio/play/` holds the frozen shared header `play.h` and the reader and
+writer of the `.kpak` container; the format is in `docs/studio/pack.md`, with the choice of one GLB reader (`src/studio/view/gltf.c`).
+`tools/standin` generates the test block. Each part is a module (`katana module off studio_<part>`). Physics, audio and import joined later the same day;
+`tools/tooltest/studio_join.sh` makes one game with a part of each. Next: T1 to T12, each in its own folder.
+
+## Update (2026-12-27, game studio: the spine)
+
+`src/studio/` (json, glb, shape, spec, level, build, cycle), `data/studio/` (rules, automatic player, WebGL page), the tool `Studio`
+(`src/studio/tool.c`), `katana studio make|status|catalog|glb`, the skill `studio` and the `game` flow. The model describes a game; the
+program builds it, validates each GLB, plays every level, repairs and opens the page. Contracts for the other modules (`src/body`,
+`src/studio/geo|mat|phys|game|audio|view`): `src/studio/api.h` and `docs/studio/architecture.md`, which also says what is missing.
+Checked only without a model. Next: join the modules one at a time, then try ten one-line requests with the local model.
+
+## Update (2026-12-27, game studio: materials and textures)
+
+`src/studio/mat/` (prefix `mtl_`, entry `ST_MAKER_MAT`): 37 procedural PBR materials written as texture graphs, a graph language the model can write, normal,
+traced occlusion and roughness from the relief, pictures made seamless, atlas, and materials put into a GLB (its own shapes or an existing model). Details and
+limits: `docs/studio/materials.md`. Checked with `tools/mattest` only. Not run: the studio spine calling it, a language model writing a graph, a real picture from the image model.
+
+## Update (2026-12-27, malware defence: `MalwareDefense`)
+
+`src/defense/` (single entry point `module.c`), the tool `MalwareDefense` and `katana malware`: file and folder scan (hashes, own rule language, ELF/PE/Mach-O, scripts,
+macros, PDF, zip/gzip/tar), startup items read only, ransomware signs (decoys, baseline, live watch), quarantine that can be undone, catalog by
+family and guides. Details and limits in `docs/malware.md`. Changes to files always ask the user. Checked without a model: `katana malware
+selftest` and `tools/tooltest/malware.sh`; never tried on real malware (by decision), so the detection rate is unknown. Not done: Windows,
+7z/rar/xz, signature verification, comparison of system files with the package database. It is the module `malware`
+(`src/modules/malware.c`).
+
+## Update (2026-12-27, network and web defense in the binary: `NetDefense`)
+
+Module `src/defense/net/` (one entry point, `module.c`; tool `NetDefense`): read-only audit of this machine, log and pcap analysis, a small intrusion rule
+language, web code review, check of the user's own site (confirmation outside localhost), threat model and attack catalog; details and limits in
+`docs/network-defense.md`. It is the module `netdefense` (needs `auth`). Checked without a model by `tools/tooltest/netdefense.sh`. Not run: a real model calling the tool; nothing measured.
+
 ## Update (2026-12-27, advanced mathematics in the binary: `AdvancedMath`)
 
 `src/math/` (own module, `x*` prefixes, no dependency on the rest of katana) and the tool `src/tools/advancedmath.c`: 72 operations over number
@@ -72,7 +170,7 @@ Branch `worktree-agent-ac0c81bfd758e757f`. Details in `docs/languages.md`.
 - 14 codebench tasks `lang-*`. **Nothing was measured with a model.** Rust, TypeScript, C#, Kotlin and PHP examples and
   solutions were not compiled: the toolchains are not on this machine.
 - Next: run `tools/tooltest/langguide_examples.py` and `codebench verify --tasks 'lang-*'` where those toolchains exist; then
-  `codebench run --tasks 'lang-*'` with and without `KATANA_LANG=0`.
+  `codebench run --tasks 'lang-*'` with and without `KATANA_MODULES=-languages`.
 
 ## Update (2026-12-27, Physics tool)
 

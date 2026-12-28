@@ -325,6 +325,7 @@ static void mm_n(float *out, const Mat *W, const float *X, XQ *xqs, int *prep, i
         Q4Kj k = { out, W, xqs, B, rows, cols };
         if (chunk > 64) chunk = 64;
         pool_for(q4_k_job, &k, rows, chunk > minc ? chunk : minc);
+        if (W->lr) lr_cpu(out, W->lr, X, B, rows, cols);      /* adaptador da especializacao: o matmat soma o dele, os nucleos daqui nao */
         return;
     }
     /* BF16 (qualquer lote) e Q8_0 (lote; no x86 o produto inteiro nao o liga, a linha seguiria aberta por token) em float */
@@ -334,12 +335,14 @@ static void mm_n(float *out, const Mat *W, const float *X, XQ *xqs, int *prep, i
         if (chunk > lim) chunk = lim;
         if (chunk < minc) chunk = minc;
         pool_for(q4_bf_job, &k, rows, (chunk + 1) & ~1);
+        if (W->lr) lr_cpu(out, W->lr, X, B, rows, cols);
         return;
     }
 #endif
     if (mat_int(W)) { matmat(out, W, X, xqs, prep, B, rows, cols); return; }
     Q4Mm j = { out, W, X, B, rows, cols };
     pool_for(q4_mm_job, &j, rows, chunk > minc ? chunk : minc);
+    if (W->lr) lr_cpu(out, W->lr, X, B, rows, cols);
 }
 
 /* produto do laco de camadas em lote: com qd (modo hibrido: qwen35 denso, qwen4exp com a placa) a matriz que esta na VRAM

@@ -70,21 +70,6 @@ static float sdp_rng_gauss(SdpRng *r) {
 }
 
 /* ---------- PNG sem compressao (blocos "stored" do deflate): simples e correto; o arquivo fica do tamanho da imagem ---------- */
-static uint32_t sdp_crc(uint32_t c, const uint8_t *p, size_t n) {
-    static uint32_t tab[256]; static int init;
-    if (!init) { for (uint32_t i = 0; i < 256; i++) { uint32_t v = i; for (int k = 0; k < 8; k++) v = v & 1 ? 0xEDB88320u ^ (v >> 1) : v >> 1; tab[i] = v; } init = 1; }
-    c = ~c;
-    for (size_t i = 0; i < n; i++) c = tab[(c ^ p[i]) & 0xFF] ^ (c >> 8);
-    return ~c;
-}
-static void sdp_be32(uint8_t *o, uint32_t v) { o[0] = (uint8_t)(v >> 24); o[1] = (uint8_t)(v >> 16); o[2] = (uint8_t)(v >> 8); o[3] = (uint8_t)v; }
-static void sdp_chunk(FILE *f, const char *type, const uint8_t *d, size_t n) {
-    uint8_t h[8]; sdp_be32(h, (uint32_t)n); memcpy(h + 4, type, 4);
-    fwrite(h, 1, 8, f);
-    if (n) fwrite(d, 1, n, f);
-    uint32_t c = sdp_crc(0, (const uint8_t *)type, 4); if (n) c = sdp_crc(c, d, n);      /* a CRC e do tipo mais os dados */
-    uint8_t cb[4]; sdp_be32(cb, c); fwrite(cb, 1, 4, f);
-}
 /* a receita da imagem (motor, semente, passos, texto) vai num bloco iTXt "katana" antes dos pixels: um pedido seguinte ("mais escuro") acha
  * ali de onde partir, mesmo que a imagem tenha sido feita fora da conversa (agent/images.c le). Sem caminhos de arquivo: a imagem pode ser
  * mandada a outras pessoas. KATANA_RENDER_META=0 nao grava. */
@@ -113,19 +98,19 @@ static int sdp_png_write(const char *path, const uint8_t *rgb, int w, int h) {
         z[o++] = p + l >= rawn ? 1 : 0; z[o++] = (uint8_t)l; z[o++] = (uint8_t)(l >> 8); z[o++] = (uint8_t)~l; z[o++] = (uint8_t)(~l >> 8);
         memcpy(z + o, raw + p, l); o += l;
     }
-    sdp_be32(z + o, (b << 16) | a); o += 4;
+    png_be32(z + o, (b << 16) | a); o += 4;
     FILE *f = fopen(path, "wb");
     if (!f) { free(raw); free(z); return 0; }
     static const uint8_t sig[8] = { 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A };
     fwrite(sig, 1, 8, f);
-    uint8_t ihdr[13]; sdp_be32(ihdr, (uint32_t)w); sdp_be32(ihdr + 4, (uint32_t)h); ihdr[8] = 8; ihdr[9] = 2; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
-    sdp_chunk(f, "IHDR", ihdr, 13);
+    uint8_t ihdr[13]; png_be32(ihdr, (uint32_t)w); png_be32(ihdr + 4, (uint32_t)h); ihdr[8] = 8; ihdr[9] = 2; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
+    png_chunk(f, "IHDR", ihdr, 13);
     if (g_sdp_recipe) {
         const size_t l = strlen(g_sdp_recipe); uint8_t *t = xalloc(l + 11, 1);      /* palavra-chave, 0; sem compressao (0, 0); idioma vazio, 0; palavra traduzida vazia, 0 */
         memcpy(t, "katana\0\0\0\0\0", 11); memcpy(t + 11, g_sdp_recipe, l);
-        sdp_chunk(f, "iTXt", t, l + 11); free(t);
+        png_chunk(f, "iTXt", t, l + 11); free(t);
     }
-    sdp_chunk(f, "IDAT", z, o); sdp_chunk(f, "IEND", NULL, 0);
+    png_chunk(f, "IDAT", z, o); png_chunk(f, "IEND", NULL, 0);
     const int ok = fclose(f) == 0;
     free(raw); free(z);
     return ok;

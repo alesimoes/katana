@@ -1,9 +1,7 @@
 /* ---------- ferramentas AuthRef e AuthCheck, e `katana auth` (docs/auth.md) ----------
  * AuthRef: o catalogo data/coder/auth/ (quando usar, passos, lista de revisao, codigo de referencia testado) e a varredura de um projeto com os
  * padroes das listas. AuthCheck: conferencias de src/auth/ sobre um token, certificado ou politica. Segredo entra por ARQUIVO, nunca no
- * argumento (que vai para a conversa, o registro e a lista de processos), e nunca sai na resposta. KATANA_AUTH=0 desliga as duas. */
-static int au_off(void) { const char *e = getenv("KATANA_AUTH"); return e && !strcmp(e, "0"); }
-static int au_hidden(const char *name) { return au_off() && (!strcmp(name, "AuthRef") || !strcmp(name, "AuthCheck")); }
+ * argumento (que vai para a conversa, o registro e a lista de processos), e nunca sai na resposta. */
 static const char CT_AUTHREF_DESC[] =
     "Reference for authentication and authorization: before writing or reviewing login, tokens, sessions, permissions, certificates or key custody, ask here. "
     "`query` = the subject in a few words (passkeys, jwt, oauth client, refresh token, roles and sharing, threshold signature...): when to use it, the steps, the common failures and tested code. "
@@ -172,7 +170,6 @@ static void au_topic(const AuTopic *t, const char *lang, AuB *o) {
 }
 static void au_out(AuB *o, char *out, size_t cap) { size_t n = o->n < cap ? o->n : cap - 1; while (n && n < o->n && (o->p[n] & 0xc0) == 0x80) n--; if (o->p) memcpy(out, o->p, n); out[n] = 0; au_free(o); }
 static void ct_authref(const char *js, const char *end, char *out, size_t cap) {
-    if (au_off()) { snprintf(out, cap, "error: AuthRef is off (KATANA_AUTH=0)"); return; }
     char *q = ct_str(js, end, "query"), *lang = ct_str(js, end, "language"), *path = ct_str(js, end, "path"), f[600]; AuErr err = ""; AuB o = {0}; AuCat *c = malloc(sizeof *c); if (!c) die("sem memoria");
     if (!au_cat_load(c, err)) { snprintf(out, cap, "%s", err); goto end; }
     int best = -1, bs = 0, alt[4], na = 0, as[4]; au_fold(f, sizeof f, q ? q : "");
@@ -265,7 +262,6 @@ static void au_c_cert(const char *file, const char *roots, const char *host, con
     au_free(&t);
 }
 static void ct_authcheck(const char *js, const char *end, char *out, size_t cap) {
-    if (au_off()) { snprintf(out, cap, "error: AuthCheck is off (KATANA_AUTH=0)"); return; }
     static const char *const K[] = { "action", "input", "key_file", "access_token_file", "issuer", "audience", "nonce", "method", "url", "roots", "host", "usage", "user", "do", "object", "with" };
     enum { A, IN, KF, AT, ISS, AUD, NON, MET, URL, ROOT, HOST, USE, USER, DO, OBJ, WITH, NA }; char *v[NA]; AuErr e = ""; AuB o = {0}, f = {0}; struct stat st;
     for (int i = 0; i < NA; i++) { v[i] = ct_str(js, end, K[i]); if (v[i] && !*v[i]) { free(v[i]); v[i] = NULL; } }

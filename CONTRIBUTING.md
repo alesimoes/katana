@@ -25,13 +25,16 @@ The desktop app (`desktop-qt/`) needs Qt 6.5+ and CMake 3.21+ (`sh desktop-qt/bu
 |---|---|
 | `src/engine/` | inference: GGUF, tokenizer, CPU kernels, Vulkan and CUDA graphs, sampler, expert cache |
 | `src/agent/` | the layers above the model: tools, prompt, context, sessions, flows |
+| `src/module/` | the module registry: on and off at run time (`docs/modules.md`) |
+| `src/modules/` | one file per module: what it offers (tools, commands, routes, skills) and the code it includes; a new capability starts here |
 | `src/auth/` | authentication and authorization: tokens, passkeys, OAuth, certificates, threshold keys, policy (`docs/auth.md`) |
 | `src/compute/` | encodings and cryptography behind the `Crypto` tool (`docs/compute/crypto-classic.md`) |
+| `src/studio/` | game studio: description to a playable, automatically tested game (`docs/studio/architecture.md`); page and rules in `data/studio/` |
+| `src/defense/` | defensive security: malware defence behind the `MalwareDefense` tool (`module.c`, `docs/malware.md`) and module `net/`, the `NetDefense` tool (`docs/network-defense.md`) |
 | `src/uioe/` | the layer before the model: interpret, classify, route, retrieve, build context |
+| `src/body/` | bodies of people and animals, clothes, character check (`katana body`, `docs/body/`); one entry, `all.c` |
 | `src/app/` | console, server, `main`, catalog and setup |
 | `src/render/`, `src/vision/` | image generation and image input |
-| `src/compute/` | advanced cryptography lab, study code (`katana advcrypto`, `docs/compute/crypto-advanced.md`) |
-| `src/compute/` | calculations offered as tools: `Physics` (`docs/physics.md`) |
 | `desktop-qt/` | the native desktop app |
 | `tools/` | test and bench scripts, release helpers |
 | `docs/` | documentation; start with `docs/handoff.md` (current state) and `docs/architecture.md` |
@@ -39,7 +42,7 @@ The desktop app (`desktop-qt/`) needs Qt 6.5+ and CMake 3.21+ (`sh desktop-qt/bu
 ## Style
 
 - Code comments are in Portuguese, without accents. Documentation (`README`, `docs/`) is in English.
-- File, command and environment-variable names are in English. A new feature is on by default and has a `KATANA_X=0` switch to turn it off, except anything that sends data off the machine, which is off by default.
+- File, command and environment-variable names are in English. A new capability is a module (`docs/modules.md`), on by default; a part of one may have a `KATANA_X=0` switch. Anything that sends data off the machine is off by default.
 - Do not name other inference engines or products in code or docs; call them "the reference engine" when a comparison is needed.
 - No legacy: when a format changes, the old data is rebuilt or dropped. Do not add aliases for old names, migration code or switches that only restore old behavior.
 - The engine runs without any external service. Only the agent's tools may reach out (web, MCP), and anything that sends data off the machine must be explicit.

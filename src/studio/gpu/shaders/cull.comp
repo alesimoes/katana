@@ -1,0 +1,31 @@
+#version 460
+// escolhe os clusters: nivel de detalhe pelo erro em pixels, campo de visao, cone de normais, e a piramide de profundidade em duas
+// passadas: a primeira usa a do quadro anterior; quem ela esconde e testado de novo com a deste quadro
+#include "common.glsl"
+#include "mesh.glsl"
+layout(local_size_x = 64) in;
+FRAME(0)
+layout(set = 0, binding = 1, std430) readonly buffer C { Clus c[]; };
+layout(set = 0, binding = 2, std430) writeonly buffer V { uint vis[]; };
+layout(set = 0, binding = 3, std430) buffer A { uint vcount, icount, fv, fi; uint nlate, x, y, z; uint tris, seen, late, lodn; } a;
+layout(set = 0, binding = 4, std430) buffer L { uint late[]; };
+layout(set = 0, binding = 5, std430) readonly buffer Z { float hz[]; };
+layout(push_constant) uniform PC { uint n; int pass, light, hw, hh, hl; float tau, texel; };      // pass 0/1; light >= 0: visto da lampada; hl: niveis da piramide (0: ainda nao ha)
+float errpx(vec4 s, float e) { float d = max(dot(s.xyz - f.eye.xyz, f.F.xyz) - s.w, f.z.x); float d2 = max(length(s.xyz - f.eye.xyz) - s.w, f.z.x); return e * f.F.w / min(d2, max(d, f.z.x) * 4); }
+bool hidden(vec3 o, float r) {
+    vec3 q = o - f.eye.xyz; float z = dot(q, f.F.xyz), zn = z - r; if (hl == 0 || zn < .02) return false; float k = f.F.w / zn; vec2 p = vec2(f.R.w + dot(q, f.R.xyz) * f.F.w / z, f.U.w - dot(q, f.U.xyz) * f.F.w / z); float R = r * k * 1.1 + 1;
+    vec2 lo = clamp((p - R) * .5, vec2(0), vec2(hw, hh) - 1), hi = clamp((p + R) * .5, vec2(0), vec2(hw, hh) - 1); float s = max(hi.x - lo.x, hi.y - lo.y); int l = clamp(int(ceil(log2(max(s, 1.0)))), 0, hl - 1); int off = 0, w = hw, h = hh; for (int i = 0; i < l; i++) { off += w * h; w = max((w + 1) / 2, 1); h = max((h + 1) / 2, 1); }
+    ivec2 A = min(ivec2(lo) >> l, ivec2(w, h) - 1), B = min(ivec2(hi) >> l, ivec2(w, h) - 1); float m = 0; for (int y = A.y; y <= B.y; y++) for (int x = A.x; x <= B.x; x++) m = max(m, hz[off + y * w + x]); return zn > m * 1.0005;      // hz: a profundidade mais longe do bloco
+}
+void main() {
+    uint i = gl_GlobalInvocationID.x; if (pass == 1) { if (i >= a.nlate) return; i = late[i]; } else if (i >= n) return; Clus q = c[i]; vec3 o = q.sph.xyz; float r = q.sph.w;
+    if (pass == 0) {
+        float t = light < 0 ? tau : tau * 1.5; if (!(errpx(q.self, q.eself) <= t && errpx(q.par, q.epar) > t)) return;
+        if (light < 0) {
+            atomicAdd(a.lodn, 1); vec3 d = o - f.eye.xyz; float z = dot(d, f.F.xyz), x = dot(d, f.R.xyz), y = dot(d, f.U.xyz); if (z + r < .02) return; float sx = f.img.x * .5 / f.F.w, sy = f.img.y * .5 / f.F.w; if (abs(x) - z * sx > r * sqrt(1 + sx * sx) || abs(y) - z * sy > r * sqrt(1 + sy * sy)) return;
+            if (q.cone.w <= 1 && dot(d, q.cone.xyz) >= q.cone.w * length(d) + r) return;
+        } else { Light L = f.light[light]; if (abs(dot(o, L.r.xyz) - L.r.w) > L.col.w + r || abs(dot(o, L.u.xyz) - L.u.w) > L.col.w + r) return; }
+        if (light < 0 && hidden(o, r)) { late[atomicAdd(a.nlate, 1)] = i; return; }
+    } else if (hidden(o, r)) return;
+    atomicAdd(a.tris, q.count); atomicAdd(a.seen, 1); if (pass == 1) atomicAdd(a.late, 1); vis[atomicAdd(a.icount, 1)] = i;
+}
