@@ -83,11 +83,11 @@ has "techniques" "$(t StudioParts '{"op":"techniques"}')" "splats (G)"
 # comparar: a mesma camera contra outra; a referencia e a propria previa
 t StudioRender '{"file":"skin.glb","views":[[30,10]],"plain":true,"tile":256,"out":"ref.png"}' >/dev/null; t StudioRender '{"file":"skin.glb","views":[[120,10]],"plain":true,"tile":256,"out":"other.png"}' >/dev/null
 o=$(t StudioCompare '{"reference":"ref.png","a":"other.png","b":"clusters","file":"skin.glb","camera":[30,10],"out":"cmp"}'); has "compare: the equal one wins" "$o" "result: b (clusters) is closer"; has "compare: equal is 1" "$o" "b = clusters: similarity 1.0000"; file "compare: picture" cmp/compare.png
-has "compare: nobody draws it" "$(t StudioCompare '{"reference":"ref.png","a":"clusters","b":"splats","file":"skin.glb","camera":[30,10],"out":"cmp2"}')" "not available: nothing in this katana draws splats"
+has "compare: nobody draws it" "$(KATANA_MODULES=-studio_tech t StudioCompare '{"reference":"ref.png","a":"clusters","b":"splats","file":"skin.glb","camera":[30,10],"out":"cmp2"}')" "not available: nothing in this katana draws splats"
 has "compare: sizes" "$(t StudioCompare '{"reference":"ref.png","a":"win.png","b":"other.png","out":"cmp3"}')" "same size and framing"
 
 # o que ainda nao existe diz isso e nao grava nada (deixa de valer para a tecnica que ganhar implementacao)
-no() { n=$1; f=$2; shift 2; o=$(t "$n" "$1"); has "$n says no" "$o" "not available:"; none "$n writes nothing" "$f"; }
+no() { n=$1; f=$2; shift 2; o=$(KATANA_MODULES=-studio_tech t "$n" "$1"); has "$n says no" "$o" "not available:"; none "$n writes nothing" "$f"; }
 H=$(t StudioParts '{"op":"techniques"}')
 for x in Clusters:clusters Displacement:displacement Curves:curves Layers:layers Cloth:cloth; do case $H in *"${x#*:} ("*"Not available yet"*) no "Studio${x%%:*}" "x_${x#*:}.glb" "{\"file\":\"win.glb\",\"part\":\"#1\",\"out\":\"x_${x#*:}.glb\"}" ;; esac; done
 no StudioSplats sp.bin '{"photos":"empty","out":"sp.bin"}'; no StudioVolume v.bin '{"look":"fog","out":"v.bin"}'; no StudioParticles pa.bin '{"look":"rain","out":"pa.bin"}'
