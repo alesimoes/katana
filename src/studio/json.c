@@ -156,7 +156,7 @@ static void sj_write(StB *b, const StJ *j, int ind) {
 static char *stu_slurp(const char *path, size_t *n) {
     FILE *f = fopen(path, "rb"); if (!f) return NULL;
     StB b = {0}; char t[65536]; size_t k; sb_add(&b, "", 0);
-    while ((k = fread(t, 1, sizeof t, f)) > 0) { sb_add(&b, t, k); if (b.n > (size_t)256 << 20) break; }
+    while ((k = fread(t, 1, sizeof t, f)) > 0) { sb_add(&b, t, k); if (b.n > (size_t)4095 << 20) break; }
     fclose(f); if (n) *n = b.n;
     return b.p;
 }

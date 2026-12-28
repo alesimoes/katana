@@ -21,7 +21,7 @@ typedef struct {                    /* o que a espinha pede */
     long max_tris;                  /* teto de triangulos pedido; 0 = sem teto: um modelo de fora entra com a malha inteira */
 } StAsk;
 typedef struct {                    /* o que o modulo devolve */
-    char note[200];                 /* uma linha: o que foi feito, com numeros */
+    char note[600];                 /* uma ou duas linhas: o que foi feito, com numeros */
     char error[300];                /* se falhou: o que esta errado, com a chave do JSON */
     char next[200];                 /* se falhou: a proxima acao concreta, com um valor que funciona */
 } StGot;

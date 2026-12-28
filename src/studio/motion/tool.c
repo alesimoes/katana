@@ -22,7 +22,7 @@ STT_TOOL(ct_stmotion, {
     else if ((f = stt_need(js, end, "file", EA, out, cap)) && (p = stt_need(js, end, "out", EA, out, cap))) {
         StB s = {0}; ct_find(js, end, "file", &a, &b); sb_f(&s, "{\"kind\":\"motion\",\"model\":"); sb_add(&s, a, (size_t)(b - a)); static const char *const K[] = {"clips", "like", "walk_speed", "run_speed"};
         for (int i = 0; i < 4; i++) if (ct_find(js, end, K[i], &a, &b)) { sb_f(&s, ",\"%s\":", K[i]); sb_add(&s, a, (size_t)(b - a)); }
-        sb_f(&s, "}"); r = stt_new("studio"); stt_word(&r, "part"); stt_word(&r, "motion"); stt_word(&r, p); stt_file(&r, s.p, s.n); free(s.p); stt_go(&r, out, cap);
+        sb_f(&s, "}"); r = stt_new("studio"); stt_word(&r, "part"); stt_word(&r, "motion"); stt_word(&r, p); stt_file(&r, s.p, s.n); char at[60]; snprintf(at, sizeof at, "@%s", r.tmp); stt_word(&r, at); free(s.p); stt_go(&r, out, cap);
     }
     free(op); free(f); free(p);
 })

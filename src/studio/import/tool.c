@@ -13,12 +13,12 @@ static const char CT_STMODEL_PROPS[] =
     "\"lods\": {\"type\": \"integer\", \"description\": \"Copies for distance, 0 to 5. Default 3\"}, "
     "\"tris\": {\"type\": \"integer\", \"description\": \"Only to reduce the main model on purpose\"}";
 static const char CT_STANIM_DESC[] =
-    "Animations of a character. op=add: put idle, walk and run on a model of a person (skeleton made if missing); other actions are not made, they come from files that already have them. op=show: a picture sheet of one animation of a .glb, with a check of what moves.";
+    "Animations of a character. op=add: put idle, walk and run on a model of a person (skeleton made if missing); other actions, and animals, are made by StudioMotion. op=show: a picture sheet of one animation of a .glb, with a check of what moves.";
 static const char CT_STANIM_PROPS[] =
     "\"op\": {\"type\": \"string\", \"enum\": [\"add\", \"show\"]}, \"file\": {\"type\": \"string\", \"description\": \"The model\"}, "
     "\"out\": {\"type\": \"string\", \"description\": \"Folder for add; .png for show\"}, \"animation\": {\"type\": \"string\", \"description\": \"For show: its name\"}, \"height\": {\"type\": \"number\", \"description\": \"Metres\"}";
 static const char CT_STSCENE_DESC[] =
-    "Place a model in the scene of a Godot project: copies it with collision (and controls for a person or vehicle) and adds it at a position. Levels of a Studio game are written in its description, with Studio. Terrain, vegetation, weather and other engines are not available yet.";
+    "Place a model in the scene of a Godot project: copies it with collision (and controls for a person or vehicle) and adds it at a position. Levels of a Studio game are written in its description, with Studio. Terrain, cities and buildings are made by StudioWorld; weather and other engines are not available yet.";
 static const char CT_STSCENE_PROPS[] =
     "\"project\": {\"type\": \"string\", \"description\": \"Folder of the Godot project\"}, \"scene\": {\"type\": \"string\", \"description\": \"Scene inside it, like main.tscn\"}, "
     "\"file\": {\"type\": \"string\", \"description\": \"The model\"}, \"kind\": {\"type\": \"string\", \"enum\": [\"person\", \"vehicle\", \"model\"], \"description\": \"Default model\"}, "

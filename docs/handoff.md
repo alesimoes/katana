@@ -152,6 +152,12 @@ language, web code review, check of the user's own site (confirmation outside lo
 - Behind it, `src/body/motion_*.c`: broad and narrow phase, continuous sweep, capsule controller, surface materials, foot IK, gaits. `sh tools/motiontest/build.sh`.
 - Open: the game player is JavaScript and does not use the C collision, controller or foot code. Unreal was not tried.
 
+## Update (2026-12-28, places to walk in: module `studio_world`, tool `StudioWorld`)
+
+City, hillside homes, farm, eroded terrain and buildings with rooms, each one `.glb` with exact collision (`docs/studio/world.md`). The code lays the place out and checks it; trees, cars, lamps,
+furniture and whole buildings come from the user's realistic files (`models`), surfaces from photos (`textures`) or from the materials module. What has no file stays a plain test shape, and the answer says so.
+The root collision box makes a place solid: whoever loads it must read `extras.world.colliders`, as `katana studio walk` does. Open: the studio spine does not read them yet, and no engine export does.
+
 ## Update (2026-12-27, advanced mathematics in the binary: `AdvancedMath`)
 
 `src/math/` (own module, `x*` prefixes, no dependency on the rest of katana) and the tool `src/tools/advancedmath.c`: 72 operations over number

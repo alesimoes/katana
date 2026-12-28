@@ -39,10 +39,10 @@ static int sw_world(SwScene *s, const char *path) {
         const int pr = si_jget(&j, mesh[me], "primitives"); if (pr >= 0) for (int q = j.v[pr].kid; q >= 0; q = j.v[q].next) {
             const int mi = si_jint(&j, q, "material", -1), ma = mi >= 0 && mi < nt ? mat[mi] : -1; if (ma >= 0 && !strcmp(si_jtxt(&j, ma, "alphaMode", ""), "BLEND")) continue;      /* camada pintada por cima do mesmo terreno */
             const int ac[2] = {si_jint(&j, si_jget(&j, q, "attributes"), "POSITION", -1), si_jint(&j, q, "indices", -1)}; const uint8_t *p[2]; size_t cnt[2], st[2]; int bad = 0, ct[2];
-            for (int e = 0; e < 2 && !bad; e++) { bad = 1; if (ac[e] < 0 || ac[e] >= na) break; const int v = si_jint(&j, acc[ac[e]], "bufferView", -1); if (v < 0 || v >= nv) break; ct[e] = si_jint(&j, acc[ac[e]], "componentType", 0); const size_t w = e ? (ct[e] == 5125 ? 4 : ct[e] == 5123 ? 2 : 0) : ct[e] == 5126 ? 12 : 0; const double o = si_jnum(&j, vw[v], "byteOffset", 0) + si_jnum(&j, acc[ac[e]], "byteOffset", 0), c = si_jnum(&j, acc[ac[e]], "count", 0); st[e] = (size_t)si_jint(&j, vw[v], "byteStride", (int)w); if (!w || !(o >= 0 && c >= 1 && c < 1e9) || st[e] < w || st[e] > 256 || o + (c - 1) * (double)st[e] + (double)w > (double)bn) break; p[e] = bin + (size_t)o; cnt[e] = (size_t)c; bad = 0; }
+            for (int e = 0; e < 2 && !bad; e++) { if (e && ac[1] < 0) { p[1] = NULL; cnt[1] = cnt[0]; st[1] = 0; ct[1] = 0; break; } bad = 1; if (ac[e] < 0 || ac[e] >= na) break; const int v = si_jint(&j, acc[ac[e]], "bufferView", -1); if (v < 0 || v >= nv) break; ct[e] = si_jint(&j, acc[ac[e]], "componentType", 0); const size_t w = e ? (ct[e] == 5125 ? 4 : ct[e] == 5123 ? 2 : 0) : ct[e] == 5126 ? 12 : 0; const double o = si_jnum(&j, vw[v], "byteOffset", 0) + si_jnum(&j, acc[ac[e]], "byteOffset", 0), c = si_jnum(&j, acc[ac[e]], "count", 0); st[e] = (size_t)si_jint(&j, vw[v], "byteStride", (int)w); if (!w || !(o >= 0 && c >= 1 && c < 1e9) || st[e] < w || st[e] > 256 || o + (c - 1) * (double)st[e] + (double)w > (double)bn) break; p[e] = bin + (size_t)o; cnt[e] = (size_t)c; bad = 0; }
             if (bad) { r = -1; si_fail("make the scene again with StudioWorld", "the terrain in the file is damaged"); break; }
             const int sf = sw_surf(ma >= 0 ? si_jtxt(&j, si_jget(&j, ma, "extras"), "surface", si_jtxt(&j, ma, "name", "")) : "");
-            for (size_t k = 0; k + 2 < cnt[1]; k += 3) { MoV v[3]; int ok = 1; for (int e = 0; e < 3; e++) { const uint8_t *x = p[1] + (k + e) * st[1]; const uint32_t id = ct[1] == 5125 ? im_le32(x) : (uint32_t)(x[0] | x[1] << 8); if (id >= cnt[0]) { ok = 0; break; } float g[3]; memcpy(g, p[0] + id * st[0], 12); v[e] = mo_v(g[0] + t[0], g[1] + t[1], g[2] + t[2]); } if (ok) sw_tri(s, v[0], v[1], v[2], sf); }
+            for (size_t k = 0; k + 2 < cnt[1]; k += 3) { MoV v[3]; int ok = 1; for (int e = 0; e < 3; e++) { const uint8_t *x = p[1] ? p[1] + (k + e) * st[1] : NULL; const uint32_t id = !x ? (uint32_t)(k + e) : ct[1] == 5125 ? im_le32(x) : (uint32_t)(x[0] | x[1] << 8); if (id >= cnt[0]) { ok = 0; break; } float g[3]; memcpy(g, p[0] + id * st[0], 12); v[e] = mo_v(g[0] + t[0], g[1] + t[1], g[2] + t[2]); } if (ok) sw_tri(s, v[0], v[1], v[2], sf); }
         }
         if (r < 0) break;
     }
@@ -81,7 +81,10 @@ static int smm_walk_main(int argc, char **argv) {
     static SwScene s; if (!sw_open(&s, file)) { mo_world_free(&s.w); return sw_die(g_si_err, g_si_next); }
     MoChar c0; mo_char_init(&c0, from); c0.radius = rad; c0.height = hei; c0.step = step; c0.speed = 1.4;
     if (!hf) from = s.has_spawn ? s.spawn : mo_v((s.lo[0] + s.hi[0]) / 2, s.hi[1], (s.lo[2] + s.hi[2]) / 2);
-    MoTrace tr; const MoShape cs = mo_char_shape(&c0); const double up = hf || s.has_spawn ? 0.5 : 0.1;
+    MoTrace tr; const MoShape cs = mo_char_shape(&c0); const double up = hf || s.has_spawn ? 0.5 : 0.1; int flat = 0;
+    if (s.has_spawn && s.shapes && !s.tris && !mo_world_ray(&s.w, mo_add(s.spawn, mo_v(0, 0.5, 0)), mo_v(0, -3, 0), &tr)) {      /* um predio sozinho nao traz o chao em volta: fica num plano em y = 0 */
+        const double e = 3; mo_world_quad(&s.w, mo_v(s.lo[0] - e, 0, s.lo[2] - e), mo_v(s.lo[0] - e, 0, s.hi[2] + e), mo_v(s.hi[0] + e, 0, s.hi[2] + e), mo_v(s.hi[0] + e, 0, s.lo[2] - e), 0); s.lo[0] -= e; s.lo[2] -= e; s.hi[0] += e; s.hi[2] += e; flat = 1;
+    }
     if (!mo_world_sweep(&s.w, &cs, mo_char_x(&c0, mo_add(from, mo_v(0, up, 0))), mo_v(0, -(up + (hf || s.has_spawn ? 3 : s.hi[1] - s.lo[1] + 1)), 0), &tr) || tr.start) {
         char t[200]; snprintf(t, sizeof t, "a person does not fit at %.2f,%.2f,%.2f, or there is no floor under it", from.x, from.y, from.z); mo_world_free(&s.w); free(s.pts); return sw_die(t, "give --from with a free place on the floor");
     }
@@ -101,6 +104,7 @@ static int smm_walk_main(int argc, char **argv) {
         left = hypot(b.x - c.pos.x, b.z - c.pos.z); if (!c.ground || c.pos.y < y0 - drop) { m.drops++; continue; } if (left > 0.08) { m.blocked++; continue; }
         sw_push(&m, c.pos, h, m.v[h].d + mo_len(mo_sub(c.pos, a)), c.gid >= 0 ? s.w.b[c.gid].surf : 0);
     }
+    if (flat) printf("the file has no ground around the building: a flat one was added at y = 0, only for this check\n");
     double lo = 1e30, hi = -1e30; int by[MO_NSURF] = {0}; for (int i = 0; i < m.n; i++) { lo = si_min(lo, m.v[i].p.y); hi = si_max(hi, m.v[i].p.y); by[m.v[i].surf]++; }
     printf("walked with a capsule %.2f m wide and %.2f m tall, steps up to %.2f m, on %d collision shapes and %d triangles\nstart %.2f,%.2f,%.2f; %.0f m2 of floor reached, heights from %.2f to %.2f m\n", 2 * rad, hei, step, s.shapes, s.tris, from.x, from.y, from.z, m.n * g * g, lo, hi);
     printf("floor:"); for (int i = 0; i < MO_NSURF; i++) if (by[i]) printf(" %s %.0f%%", g_mo_surf[i].name, 100.0 * by[i] / m.n); printf("\n"); if (m.drops) printf("%d edges with a fall of more than %.1f m\n", m.drops, drop); if (m.full) printf("the place is larger than this check covers; the part near the start was walked\n");

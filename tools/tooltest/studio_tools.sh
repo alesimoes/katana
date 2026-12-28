@@ -14,8 +14,8 @@ none() { N=$((N+1)); if [ -e "$2" ]; then F=$((F+1)); echo "FAIL $1: $2 should n
 t() { "$K" tool "$1" "$2" 2>/dev/null </dev/null; }
 
 # todas declaradas, cada uma pelo seu modulo
-o=$("$K" module show studio; for m in import materials physics audio view gen; do "$K" module show studio_$m; done)
-for n in Studio StudioParts StudioCompare StudioClusters StudioDisplacement StudioCurves StudioSplats StudioVolume StudioParticles StudioLayers StudioCloth StudioCharacter StudioHair StudioLight StudioMechanics StudioTest StudioModel StudioAnimation StudioScene StudioExport StudioMaterial StudioPhysics StudioSound StudioRender StudioGenerate; do has "$n is registered" "$o" "$n"; done
+o=$("$K" module show studio; for m in import materials physics audio view gen world motion; do "$K" module show studio_$m; done)
+for n in Studio StudioParts StudioCompare StudioClusters StudioDisplacement StudioCurves StudioSplats StudioVolume StudioParticles StudioLayers StudioCloth StudioWorld StudioMotion StudioCharacter StudioHair StudioLight StudioMechanics StudioTest StudioModel StudioAnimation StudioScene StudioExport StudioMaterial StudioPhysics StudioSound StudioRender StudioGenerate; do has "$n is registered" "$o" "$n"; done
 
 # efeitos fisicos (o arquivo serve de modelo para as outras) e recusas
 has "physics" "$(t StudioPhysics '{"kind":"shatter","material":"glass","pieces":10,"out":"it'"'"'s/win.glb"}')" "studio part: ok"; file "physics file" "it's/win.glb"; cp "it's/win.glb" win.glb
@@ -59,6 +59,19 @@ has "mechanics: bad game" "$(t StudioMechanics '{"kind":"level","game":{"kind":"
 "$K" studio make g --game '{"kind":"arena","levels":1}' >/dev/null 2>&1
 has "test a studio game" "$(t StudioTest '{"folder":"g"}')" "level 1: can be won"
 has "test: no folder" "$(t StudioTest '{"folder":"nope"}')" "is not a folder"
+
+# lugares: a colisao, os modelos do usuario e as recusas
+o=$(t StudioWorld '{"kind":"house","seed":3,"px":64,"models":{"bed":"win.glb"},"out":"home.glb"}'); has "world" "$o" "studio part: ok"; file "world file" home.glb; has "world: plain shapes are named" "$o" "plain test shapes"; has "world: collision is in the file" "$(grep -ac '"colliders":\[' home.glb)" "1"
+has "world: missing model" "$(t StudioWorld '{"kind":"house","models":{"bed":"nope.glb"},"out":"h2.glb"}')" "error:"; none "world: nothing written" h2.glb
+has "world: unknown thing" "$(t StudioWorld '{"kind":"house","models":{"dragon":"win.glb"},"out":"h2.glb"}')" "next:"
+
+# movimento: o boneco de teste do proprio modulo serve de bicho com esqueleto
+"$K" studio part dog_rig dog.glb '{"clips":["idle"]}' >/dev/null 2>&1
+o=$(t StudioMotion '{"op":"animate","file":"dog.glb","clips":["walk","trot"],"out":"dog2.glb"}'); has "motion" "$o" "studio part: ok"; has "motion: what it is" "$o" "dog skeleton"; has "motion: feet and skin" "$o" "no foot slides"; file "motion file" dog2.glb
+has "motion: seen" "$(t StudioAnimation '{"op":"show","file":"dog2.glb","animation":"trot","out":"trot.png"}')" "studio part: ok"
+has "motion: no skeleton" "$(t StudioMotion '{"op":"animate","file":"oak.glb","out":"x3.glb"}')" "has no skeleton"; none "motion: nothing written" x3.glb
+has "motion: a dog does not fly" "$(t StudioMotion '{"op":"animate","file":"dog.glb","clips":["fly"],"out":"x3.glb"}')" "use names from: idle, walk, trot"
+o=$(t StudioMotion '{"op":"walk","file":"home.glb","to":["0,40,0"],"out":"map.png"}'); has "walk" "$o" "m2 of floor reached"; has "walk: a place in the air" "$o" "NOT reached"; file "walk map" map.png
 
 # classe e tecnica por parte; a importacao mantem a escolha
 P=$(t StudioParts '{"op":"list","file":"oak.glb"}' | sed -n '1s/ .*//p'); cp oak.glb c.glb
