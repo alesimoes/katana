@@ -188,3 +188,4 @@ static void bx_ident(BxV v, BxId *d) {
 }
 /* assinaturas boas para procurar no meio de um arquivo (acao carve): as de 4 bytes ou mais, no comeco do formato */
 static int bx_sig_scan(const BxSig *s) { return s->n >= 4 && s->off == 0 && s->id[0] && strcmp(s->id, "pem") && strcmp(s->id, "gguf") && strcmp(s->id, "sfnt"); }
+#undef S

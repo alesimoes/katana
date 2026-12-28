@@ -117,3 +117,4 @@ static void bx_dis_pyc(BxV v) {
     if (f & 1) bx_f(v, 8, 8, "source_hash", "%s", bx_hexs(v, 8, 8)); else { bx_f(v, 8, 4, "source_date", "%s", bx_date(bx_u32(v, 8, 0))); bx_num(v, 12, 4, 0, "source_size"); }
     bx_f(v, 16, v.n > 16 ? v.n - 16 : 0, "code", "marshalled code object, %llu bytes", (unsigned long long)(v.n > 16 ? v.n - 16 : 0));
 }
+#undef DSTR

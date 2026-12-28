@@ -21,7 +21,6 @@
 static void die(const char *f) { fprintf(stderr, "%s\n", f); exit(3); }
 static void *xalloc(size_t n, size_t z) { void *p = calloc(n ? n : 1, z ? z : 1); if (!p) die("memoria"); return p; }
 #include "../../src/vision/png.c"
-#include "sha2.inc"      /* recortado de src/agent/devtools.c por build.sh */
 #include "../../src/compute/cybase.c"
 #include "../../src/compute/hash.c"
 #include "../../src/forensic/all.c"

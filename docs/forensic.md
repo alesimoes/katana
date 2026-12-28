@@ -39,3 +39,30 @@ bx_close(&s);
 Strings the readers return are already escaped (control bytes, invalid UTF-8 and direction marks become `\xNN`), so compare a
 raw name with `bx_rd` when the exact bytes matter. The structs own memory: free them. Do not keep a `BxElf` or `BxPe` across a
 call of the tool itself (`bx_run` frees every block of the module when it starts and ends).
+
+## The tool
+
+`Dissect(path, action, ...)` (`src/tools/dissect.c`). It is listed by name and not declared in the prompt. `KATANA_FORENSIC=0`
+turns it off.
+
+| Action | Arguments | Result |
+|---|---|---|
+| `identify` (default) | | format by content, confidence, sha256, entropy; a name whose extension disagrees with the content is flagged |
+| `dissect` | `part`, `format` | every field with offset, size and value, in groups; `part` shows one group whole |
+| `at` | `offset` | the fields and regions that hold that byte |
+| `map` | | regions claimed by the format reader and the bytes nothing explains |
+| `hex`, `strings`, `entropy`, `find`, `carve` | `offset`, `size`, `pattern`, `min` | raw views; `find` takes `4d 5a ?? 00` or `text:...` |
+| `diff` | `other` | where two files differ |
+| `disasm` | `symbol`, `addr`, `offset`, `size`, `arch` | listing of ELF, PE or raw bytes with symbol names; with no argument it starts at the entry point or `.text` |
+| `struct` | `spec` | reads a new format from a description |
+
+Every call takes `member` (a file inside zip, tar, ar, gzip or zlib; `a!!b` for nested), `from` and `limit` (paging).
+
+Limits: one request has 15 s of CPU and 256 MB of memory; network captures are only identified; SVE and SME instructions are
+named by group, without operands; APFS, Btrfs and other large file systems show their main structures only.
+
+## Tests
+
+`sh tools/forensictest/build.sh [asan]` builds the module alone. `tools/forensictest/run.sh` checks identification, fields and
+disassembly on files it builds itself, then runs the mutation fuzzer under the sanitizers. `discheck.py` compares the
+disassemblers with the system one, instruction by instruction.
