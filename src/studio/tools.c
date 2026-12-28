@@ -55,6 +55,7 @@ done:
 
 /* ---- tecnicas de desenho: uma ferramenta por tecnica, pelo encaixe "studio.tech" (studio/api.h) ---- */
 #define STT_NOTYET " If this katana does not have it yet, the call only says so and writes nothing."
+#define STT_AUTO " Without part, every material whose class asks for it gets it."
 #define STT_FPART "\"file\": {\"type\": \"string\", \"description\": \"The .glb\"}, \"part\": {\"type\": \"string\", \"description\": \"Its material: the name or #number listed by StudioParts\"}, \"out\": {\"type\": \"string\", \"description\": \"File to write\"}"
 #ifndef _WIN32
 static void stt_tech(const char *js, const char *end, char *out, size_t cap, const char *name, const char *now) {
@@ -69,18 +70,18 @@ static void stt_tech(const char *js, const char *end, char *out, size_t cap, con
 #define STT_TECH(fn, name, now) STT_TOOL(fn, { stt_tech(js, end, out, cap, name, now); })
 static const char STT_KEEP[] = "tell the user; the choice for this part can already be recorded with StudioParts, and StudioRender draws a preview of the triangles";
 static const char CT_STCLUS_DESC[] = "Triangle clusters: split a dense model into clusters with continuous level of detail, so millions of triangles can be drawn." STT_NOTYET;
-static const char CT_STDISP_DESC[] = "Micro displacement: pores, stitches, scratches or stone grain as real relief on a part." STT_NOTYET;
+static const char CT_STDISP_DESC[] = "Micro displacement: pores, leather grain, weave, scales, scratches or stone grain as real geometry, chosen by the class of the material. Keeps textures and skeleton. A large part can be too big for fine grain; the answer says so." STT_AUTO;
 static const char CT_STCURV_DESC[] = "Curves on a part: fur, peach fuzz, threads, fringe, grass. For the hair of a person use StudioHair." STT_NOTYET;
-static const char CT_STSPLA_DESC[] = "Gaussian splats: a place or far scenery made from photos." STT_NOTYET;
-static const char CT_STVOLU_DESC[] = "Volumes: smoke, fog, fire, clouds or dust as a density grid." STT_NOTYET;
-static const char CT_STPART_DESC[] = "Particles: sparks, debris, rain, spray, leaves in the wind." STT_NOTYET;
-static const char CT_STLAYE_DESC[] = "Layered shading of a part: eyes, water, glass, lenses, car paint, wet or worn surfaces." STT_NOTYET;
-static const char CT_STCLOT_DESC[] = "Cloth: a garment simulated on a body, with real thickness at the edges." STT_NOTYET;
+static const char CT_STSPLA_DESC[] = "Gaussian splats (.ply) for far scenery, made from a .glb model with its light baked in. Training from photos is not available. Takes minutes.";
+static const char CT_STVOLU_DESC[] = "Volumes: fire, smoke (fog, steam, dust) or cloud as a density grid (.kvol) with a picture, or only the picture (.png). A ready scene of that kind; takes minutes.";
+static const char CT_STPART_DESC[] = "A picture (.png) of sparks or rain. Not a part a game plays; for debris and splashes in a game use StudioPhysics.";
+static const char CT_STLAYE_DESC[] = "Layered shading: clear coat, transmission and refraction for eyes, glass, water, car paint, leather, scales and skin, chosen by the class of the material, written in the .glb." STT_AUTO;
+static const char CT_STCLOT_DESC[] = "Cloth: a garment already in the model, settled on the body by simulation, with thickness at its borders. Keeps textures and skeleton. Takes minutes." STT_AUTO;
 static const char CT_STHAIR_DESC[] = "Hair for a character that already exists: curves over an inner mass of triangles, as a .kgroom file, with a portrait picture beside it. StudioCharacter already gives hair; use this to change it." STT_NOTYET;
 static const char CT_STLIGHT_DESC[] = "Lights and camera of a scene: sun, sky, lamps, shadows, lens. The points of view of a preview are chosen in StudioRender (views, focus)." STT_NOTYET;
 static const char CT_STPARTFILE_PROPS[] = STT_FPART ", \"look\": {\"type\": \"string\", \"description\": \"What it should look like\"}";
-static const char CT_STEFFECT_PROPS[] = "\"look\": {\"type\": \"string\", \"description\": \"What it should look like\"}, \"seconds\": {\"type\": \"number\"}, \"size\": {\"type\": \"array\", \"items\": {\"type\": \"number\"}, \"description\": \"[x, y, z] in metres\"}, \"out\": {\"type\": \"string\", \"description\": \"File to write\"}";
-static const char CT_STSPLA_PROPS[] = "\"photos\": {\"type\": \"string\", \"description\": \"Folder with the photos\"}, \"out\": {\"type\": \"string\", \"description\": \"File to write\"}";
+static const char CT_STEFFECT_PROPS[] = "\"look\": {\"type\": \"string\", \"description\": \"fire, smoke or cloud for volumes; sparks or rain for particles\"}, \"out\": {\"type\": \"string\", \"description\": \"File to write\"}";
+static const char CT_STSPLA_PROPS[] = "\"file\": {\"type\": \"string\", \"description\": \"The .glb\"}, \"out\": {\"type\": \"string\", \"description\": \"The .ply to write\"}";
 static const char CT_STHAIR_PROPS[] = "\"file\": {\"type\": \"string\", \"description\": \"The character .glb\"}, \"style\": {\"type\": \"string\", \"description\": \"Length, shape and curl in words\"}, \"color\": {\"type\": \"string\"}, \"out\": {\"type\": \"string\", \"description\": \"File to write\"}";
 static const char CT_STLIGHT_PROPS[] = "\"file\": {\"type\": \"string\", \"description\": \"The scene or .glb\"}, \"light\": {\"type\": \"string\", \"description\": \"The light in words\"}, \"camera\": {\"type\": \"string\", \"description\": \"The camera in words\"}, \"out\": {\"type\": \"string\", \"description\": \"File to write\"}";
 STT_TECH(ct_stclus, "clusters", "tell the user; StudioModel already keeps every triangle and writes copies for distance")

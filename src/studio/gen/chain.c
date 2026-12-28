@@ -75,6 +75,11 @@ static void sn_mats(SiModel *m, const StClass **cls) {      /* idem para os mate
 static int sn_write(SiModel *m, int side, const char *name, const char *extras, const char *path) {      /* com as imagens no maximo com `side` */
     SiModel q = *m; q.I = sr_small(m, side); const int ok = si_glb_write(&q, name, extras, path); for (int i = 0; i < q.ni; i++) free(q.I[i].p); free(q.I); return ok;
 }
+/* sombreamento em camadas nos materiais cuja classe pede (studio/parts.c), no proprio arquivo; sem parte que o peca, ou modulo desligado, nada muda */
+static int sn_layers(const char *path, char *note, size_t cap) {
+    const StTech *t = stu_tech("layers"); if (!t || !t->make) return 0; StB s = {0}; sb_s(&s, "{\"file\":"); sj_quote(&s, path); sb_s(&s, "}");
+    const StAsk a = {"layers", "layers", s.p, path, {0, 0, 0}, 1, 0}; StGot g = {"", "", ""}; const int ok = t->make(&a, &g); free(s.p); if (ok && note) snprintf(note, cap, "%s", g.note); return ok;
+}
 static long sn_size(const char *p) { struct stat st; return stat(p, &st) ? 0 : (long)st.st_size; }
 
 /* ---- cabelo ---- */
@@ -160,6 +165,7 @@ static int sn_main(int argc, char **argv) {
     { SiV lo, hi; si_box(&m, &lo, &hi); StB x = {0}; sb_f(&x, "{\"kind\":\"%s\",\"role\":\"%s\",\"size\":[%.4f,%.4f,%.4f]", kind, P.role, hi.x - lo.x, hi.y - lo.y, hi.z - lo.z); if (sp[0] > 0) sb_f(&x, ",\"speeds\":{\"walk\":%.4f,\"run\":%.4f}", sp[0], sp[1]); if (hair) sb_f(&x, ",\"hair\":{\"technique\":\"curves\",\"file\":\"%s.kgroom\"}", name); sb_s(&x, "}");
       if (!sn_write(&m, P.tex, name, x.p, glb)) { free(x.p); si_errout(); goto end; }
       StB s = {0}; int side = P.tex; long prev = m.nt; for (int l = 1; l <= P.lods; l++) { SiModel c = si_copy(&m); c.note[0] = 0; si_clean(&c, 0); si_simplify(&c, (int)(m.nt * sn_lodtris(l))); side = side > 512 ? side / 2 : side; char p[1500]; snprintf(p, sizeof p, "%s_lod%d.glb", base, l); if (c.nt > .85 * prev) { si_copyfree(&c); sn_say(&R, "note", "copy %d was not written: the mesh does not reduce below %ld triangles", l, prev); break; } prev = c.nt; const int ok = sn_write(&c, side, name, x.p, p); sb_f(&s, "%s%d triangles (%d px)", s.n ? ", " : "", c.nt, side); si_copyfree(&c); if (!ok) { free(x.p); free(s.p); si_errout(); goto end; } }
+      { char ln[600] = ""; if (sn_layers(glb, ln, sizeof ln)) { sn_say(&R, "layers", "%s", ln); for (int l = 1; l <= P.lods; l++) { char p[1500]; snprintf(p, sizeof p, "%s_lod%d.glb", base, l); if (sn_size(p)) sn_layers(p, NULL, 0); } } }
       sn_say(&R, "file", "%s, %d triangles, %.1f MB", glb, m.nt, (double)sn_size(glb) / 1048576); if (s.n) sn_say(&R, "distance", "%s", s.p); free(s.p); free(x.p); }
 
     /* 6. conferencia do que foi gravado */

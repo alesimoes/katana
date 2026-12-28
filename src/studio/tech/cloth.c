@@ -10,7 +10,7 @@ typedef struct { int v, t; float side; } TqTouchVT;
 typedef struct {
     TqClothOpt o; TqMesh m; int n; TqV *x, *p, *v; float *w; int *id;      /* m: a malha como veio, m.p acompanha; id: vertice da malha -> particula */
     TqLink *ln; int nl; TqFold *fd; int nf; float *lam; int (*tri)[3]; TqV *rest; TqMesh sm; TqBvh sb; TqTouchVT *vt; int nvt, cvt; TqV *seen;
-    TqCapsule cap[64]; int ncap; const TqMesh *body; TqBvh bb; int has_body; TqV *bx, *bn; TqMesh bm; TqV *qpos; float *qsafe; float floor_y; int has_floor; double t; long redo; float move;
+    TqCapsule cap[64]; int ncap; const TqMesh *body; TqBvh bb; int has_body; TqV *bx, *bn; TqMesh bm; TqV *qpos; float *qsafe; float floor_y; int has_floor; double t; long redo; float move; int *an; float *al;      /* an: ponto preso mais perto pelo pano (-1: nenhum); al: distancia pelo pano ate ele */
 } TqCloth;
 
 static int tq_cloth_init(TqCloth *c, const TqMesh *in, const TqClothOpt *o) {      /* a forma dada e a forma de descanso */
@@ -32,10 +32,17 @@ static int tq_cloth_init(TqCloth *c, const TqMesh *in, const TqClothOpt *o) {   
     tq_mesh_alloc(&c->sm, c->n, in->nt); memcpy(c->sm.t, c->tri, (size_t)in->nt * sizeof *c->tri); memcpy(c->sm.p, c->x, n * sizeof(TqV)); tq_bvh_make(&c->sb, &c->sm); for (int i = 0; i < c->n; i++) c->seen[i] = tq_g(1e9f);
     free(E.k); free(E.v); free(op); free(uv); return bad == 0;
 }
-static void tq_cloth_free(TqCloth *c) { tq_mesh_free(&c->m); free(c->x); free(c->p); free(c->v); free(c->w); free(c->id); free(c->ln); free(c->fd); free(c->lam); free(c->tri); free(c->rest); tq_mesh_free(&c->sm); tq_bvh_free(&c->sb); free(c->vt); free(c->seen); free(c->qpos); free(c->qsafe); if (c->has_body) { tq_bvh_free(&c->bb); tq_mesh_free(&c->bm); free(c->bx); free(c->bn); } memset(c, 0, sizeof *c); }
+static void tq_cloth_free(TqCloth *c) { tq_mesh_free(&c->m); free(c->x); free(c->p); free(c->v); free(c->w); free(c->id); free(c->ln); free(c->fd); free(c->lam); free(c->tri); free(c->rest); tq_mesh_free(&c->sm); tq_bvh_free(&c->sb); free(c->vt); free(c->seen); free(c->qpos); free(c->qsafe); if (c->has_body) { tq_bvh_free(&c->bb); tq_mesh_free(&c->bm); free(c->bx); free(c->bn); } free(c->an); free(c->al); memset(c, 0, sizeof *c); }
 static void tq_cloth_pin(TqCloth *c, int vert) { c->w[c->id[vert]] = 0; }      /* preso onde esta; tq_cloth_drag o leva */
 static void tq_cloth_drag(TqCloth *c, int vert, TqV to) { const int i = c->id[vert]; c->x[i] = to; c->v[i] = tq_g(0); }
 static void tq_cloth_floor(TqCloth *c, float y) { c->has_floor = 1; c->floor_y = y; }
+/* roupa pronta: os `band` metros do alto de cada peca solta ficam presos (gola, cos), senao a calca cai */
+static void tq_cloth_hold(TqCloth *c, float band) {
+    if (band <= 0) return;
+    int *up = xalloc((size_t)c->n, 4); float *top = xalloc((size_t)c->n, 4); for (int i = 0; i < c->n; i++) { up[i] = i; top[i] = -1e9f; }
+    for (int k = 0; k < c->nl; k++) { int x = c->ln[k].i, y = c->ln[k].j; while (up[x] != x) x = up[x] = up[up[x]]; while (up[y] != y) y = up[y] = up[up[y]]; if (x != y) up[x] = y; }
+    for (int i = 0; i < c->n; i++) { int x = i; while (up[x] != x) x = up[x]; up[i] = x; top[x] = fmaxf(top[x], c->x[i].y); } for (int i = 0; i < c->n; i++) if (c->x[i].y > top[up[i]] - band) c->w[i] = 0; free(up); free(top);
+}
 static void tq_cloth_body(TqCloth *c, const TqMesh *b) { memset(&c->bm, 0, sizeof c->bm); tq_mesh_add(&c->bm, b, 0); tq_bvh_make(&c->bb, &c->bm); c->bx = xalloc((size_t)b->nv, sizeof(TqV)); c->bn = xalloc((size_t)b->nv, sizeof(TqV)); memcpy(c->bx, b->p, (size_t)b->nv * sizeof(TqV)); c->has_body = 1; }
 static int tq_cloth_body_move(TqCloth *c, const TqV *p) { if (!c->has_body) return 0; memcpy(c->bx, p, (size_t)c->bm.nv * sizeof(TqV)); c->move = 1; return 1; }      /* o corpo chega la no fim do proximo passo */
 
@@ -89,11 +96,28 @@ static void tq_sweep_folds(TqCloth *c, float id2, int back) {
 static void tq_cloth_limit(TqCloth *c) {
     TqV *p = c->p; const float thread = c->o.stretch * 1.01f; for (int it = 0; it < 10; it++) { int hit = 0; for (int n = 0; n < c->nl; n++) { const TqLink *k = &c->ln[it & 1 ? c->nl - 1 - n : n]; const float top = k->l * (k->c <= thread ? 1.04f : 1.18f), s = c->w[k->i] + c->w[k->j]; const TqV d = tq_sub(p[k->i], p[k->j]); const float l2 = tq_dot(d, d); if (l2 <= top * top || s == 0) continue; const float l = sqrtf(l2), q = (top - l) / (s * l); hit += l > top * 1.01f; p[k->i] = tq_mad(p[k->i], d, q * c->w[k->i]); p[k->j] = tq_mad(p[k->j], d, -q * c->w[k->j]); } if (!hit) break; }
 }
+/* amarra de longo alcance (Kim, Chentanez e Muller-Fischer 2012): nenhum ponto fica mais longe do ponto preso do que o caminho pelo pano. Os elos
+ * sozinhos nao seguram o peso de uma coluna comprida em dez idas e voltas, e a sobra aparecia toda junto do preso (presilhas, gola, cos) */
+typedef struct { float d; int i; } TqHeapIt;
+static void tq_heap_put(TqHeapIt *h, int *n, float d, int i) { int k = (*n)++; while (k && h[(k - 1) / 2].d > d) { h[k] = h[(k - 1) / 2]; k = (k - 1) / 2; } h[k] = (TqHeapIt){d, i}; }
+static TqHeapIt tq_heap_get(TqHeapIt *h, int *n) { const TqHeapIt top = h[0], last = h[--*n]; int k = 0; for (;;) { int c = 2 * k + 1; if (c >= *n) break; if (c + 1 < *n && h[c + 1].d < h[c].d) c++; if (h[c].d >= last.d) break; h[k] = h[c]; k = c; } h[k] = last; return top; }
+static void tq_cloth_anchor(TqCloth *c) {      /* Dijkstra a partir de todos os presos; feito no primeiro passo, quando os presos ja foram postos */
+    const int n = c->n; c->an = xalloc((size_t)n + 1, 4); c->al = xalloc((size_t)n + 1, 4); int *at = xalloc((size_t)n + 1, 4), *nb = xalloc((size_t)c->nl * 2 + 1, 4); float *len = xalloc((size_t)c->nl * 2 + 1, 4);
+    for (int e = 0; e < c->nl; e++) { at[c->ln[e].i]++; at[c->ln[e].j]++; } for (int i = 1; i <= n; i++) at[i] += at[i - 1];
+    for (int e = 0; e < c->nl; e++) { const TqLink *k = &c->ln[e]; nb[--at[k->i]] = k->j; len[at[k->i]] = k->l; nb[--at[k->j]] = k->i; len[at[k->j]] = k->l; }
+    TqHeapIt *h = xalloc((size_t)c->nl * 2 + (size_t)n + 1, sizeof *h); int hn = 0;
+    for (int i = 0; i < n; i++) { c->an[i] = -1; c->al[i] = TQ_BIG; if (c->w[i] == 0) { c->an[i] = i; c->al[i] = 0; tq_heap_put(h, &hn, 0, i); } }
+    while (hn) { const TqHeapIt t = tq_heap_get(h, &hn); if (t.d > c->al[t.i]) continue; for (int q = at[t.i]; q < at[t.i + 1]; q++) { const float d = t.d + len[q]; const int j = nb[q]; if (d < c->al[j]) { c->al[j] = d; c->an[j] = c->an[t.i]; tq_heap_put(h, &hn, d, j); } } }
+    free(h); free(at); free(nb); free(len);
+}
+static void tq_cloth_tether(TqCloth *c) {
+    TqV *p = c->p; for (int i = 0; i < c->n; i++) { const int a = c->an[i]; if (a < 0 || c->w[i] == 0) continue; const TqV d = tq_sub(p[i], p[a]); const float l2 = tq_dot(d, d), top = c->al[i] * 1.02f; if (l2 > top * top) p[i] = tq_mad(p[a], d, top / sqrtf(l2)); }
+}
 static void tq_cloth_sub(TqCloth *c, float dt) {
     const float id2 = 1 / (dt * dt), damp = expf(-c->o.damp * dt); TqV *p = c->p; const TqV g = tq_mul(c->o.gravity, dt); const float vmax = .45f * c->o.gap / dt;      /* em um passo ninguem atravessa uma camada */
     if (tq_dot(c->o.wind, c->o.wind) > 0) for (int f = 0; f < c->m.nt; f++) { const int *t = c->tri[f]; const TqV n = tq_cross(tq_sub(c->x[t[1]], c->x[t[0]]), tq_sub(c->x[t[2]], c->x[t[0]])); const float A2 = tq_len(n); if (A2 < 1e-14f) continue; const TqV u = tq_mul(n, 1 / A2), vr = tq_sub(tq_mul(c->o.wind, 1 + .5f * tq_noise(tq_v(c->x[t[0]].x * 3 - (float)c->t * 4, c->x[t[0]].y * 3, c->x[t[0]].z * 3))), tq_mul(tq_add(c->v[t[0]], tq_add(c->v[t[1]], c->v[t[2]])), 1 / 3.f)); const float k = .5f * 1.2f * 1.2f * .5f * A2 * tq_dot(vr, u) * tq_len(vr) / 3 * dt; for (int e = 0; e < 3; e++) c->v[t[e]] = tq_mad(c->v[t[e]], u, k * c->w[t[e]]); }
     for (int i = 0; i < c->n; i++) { if (c->w[i] == 0) { p[i] = c->x[i]; continue; } TqV v = tq_mul(tq_add(c->v[i], g), damp); const float l = tq_len(v); if (l > vmax) v = tq_mul(v, vmax / l); c->v[i] = v; p[i] = tq_mad(c->x[i], v, dt); }
-    memset(c->lam, 0, (size_t)(c->nl + c->nf) * 4); tq_sweep_links(c, id2, 0); tq_sweep_folds(c, id2, 0); tq_sweep_folds(c, id2, 1); tq_sweep_links(c, id2, 1); tq_cloth_limit(c);
+    memset(c->lam, 0, (size_t)(c->nl + c->nf) * 4); tq_sweep_links(c, id2, 0); tq_sweep_folds(c, id2, 0); tq_sweep_folds(c, id2, 1); tq_sweep_links(c, id2, 1); tq_cloth_limit(c); tq_cloth_tether(c);
     if (c->o.self) {
         tq_cloth_find(c); const float h = c->o.gap;
         for (int e = 0; e < c->nvt; e++) {
@@ -106,11 +130,12 @@ static void tq_cloth_sub(TqCloth *c, float dt) {
         for (int i = 0; i < c->n; i++) { if (c->w[i] == 0) continue; const float t = L > 1e-12f ? tq_sat(tq_dot(tq_sub(p[i], q->a), ab) / L) : 0; const TqV d = tq_sub(p[i], tq_mad(q->a, ab, t)); const float l = tq_dot(d, d); if (l >= h * h || l < 1e-14f) continue; const float s = sqrtf(l); const TqV n = tq_mul(d, 1 / s); p[i] = tq_mad(p[i], n, h - s); tq_rub(c, i, n, h - s, tq_mul(tq_mix(q->va, q->vb, t), dt)); } }
     if (c->has_body) tq_cloth_hit_body(c);
     if (c->has_floor) for (int i = 0; i < c->n; i++) { const float y = c->floor_y + .5f * c->o.gap; if (c->w[i] == 0 || p[i].y >= y) continue; const float d = y - p[i].y; p[i].y = y; tq_rub(c, i, tq_v(0, 1, 0), d, tq_g(0)); }
+    tq_cloth_limit(c); tq_cloth_tether(c);      /* corpo, capsulas e o proprio pano empurram depois dos elos: sem isto o esticao junto do preso ficava */
     for (int i = 0; i < c->n; i++) if (c->w[i] > 0) { c->v[i] = tq_mul(tq_sub(p[i], c->x[i]), 1 / dt); c->x[i] = p[i]; }
     c->t += dt;
 }
 static void tq_cloth_step(TqCloth *c, float dt) {
-    const int n = c->o.substeps > 0 ? c->o.substeps : 20;
+    const int n = c->o.substeps > 0 ? c->o.substeps : 20; if (!c->an) tq_cloth_anchor(c);
     if (c->move > 0) for (int i = 0; i < c->bm.nv; i++) c->bn[i] = tq_mul(tq_sub(c->bx[i], c->bm.p[i]), 1.f / n);
     for (int s = 0; s < n; s++) { if (c->move > 0) { for (int i = 0; i < c->bm.nv; i++) c->bm.p[i] = tq_add(c->bm.p[i], c->bn[i]); tq_bvh_refit(&c->bb); } tq_cloth_sub(c, dt / n); }
     if (c->move > 0) { c->move = 0; tq_mesh_normals(&c->bm, 180); } for (int i = 0; i < c->m.nv; i++) c->m.p[i] = c->x[c->id[i]];

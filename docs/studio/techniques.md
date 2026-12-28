@@ -59,7 +59,8 @@ katana studio-tech displace --glb rock.glb --relief stone --edge 0.002 --save ro
 
 Method: extended position based dynamics with 20 small steps per picture. Each step solves the links once forwards and once backwards; forwards
 only, a triangle mesh gains energy by itself and never settles. Threads lock at 4% stretch and the diagonal at 18%, up to what ten
-rounds can correct: next to a pin or a tight neckline a few links still pass that. A relief smaller than the triangles can carry is faded out, and
+rounds can correct. A long range tether (Kim et al. 2012) also keeps every point within its distance along the cloth from the nearest pin, so
+belt loops and necklines do not stretch; contact with the body or with itself can still pull a few links. A relief smaller than the triangles can carry is faded out, and
 the command says so.
 
 ```

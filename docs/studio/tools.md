@@ -14,7 +14,8 @@ One tool per capability. The model fills arguments; it does not write the code. 
 | `StudioMechanics` | `studio`, with `studio_mechanics` on | mechanics, enemy AI, proved levels, balance, or a whole web or Godot project | `level`, `mechanics`, `balance`, `katana game new --mechanics` |
 | `StudioParts` | `studio` | material class and drawing technique of each part of a `.glb` ([representation.md](representation.md)) | `katana studio parts` |
 | `StudioCompare` | `studio` | two techniques or pictures against a reference picture | `katana studio compare` |
-| `StudioClusters`, `StudioDisplacement`, `StudioCurves`, `StudioSplats`, `StudioVolume`, `StudioParticles`, `StudioLayers`, `StudioCloth` | `studio` | one per technique: **not available yet** | plug `studio.tech` |
+| `StudioDisplacement`, `StudioSplats`, `StudioVolume`, `StudioParticles`, `StudioLayers`, `StudioCloth` | `studio`, with `studio_tech` on | one per technique, chosen by class when no part is given ([representation.md](representation.md)) | plug `studio.tech` |
+| `StudioClusters`, `StudioCurves` | `studio` | **not available yet** | plug `studio.tech` |
 | `StudioHair` | `studio`, with `studio_gpu` on | another hair for a character that exists: a `.kgroom` and a portrait ([hair.md](hair.md)) | plug `studio.tech`, name `hair` |
 | `StudioLight` | `studio` | lights and cameras of a scene: **not available yet**, needs the renderer | plug `studio.tech`, name `light` |
 | `StudioModel` | `studio_import` | imports a model whole, with copies for distance; lists defects | `katana studio import` |
