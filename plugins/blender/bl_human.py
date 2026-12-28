@@ -73,6 +73,18 @@ def recolor(im, tint):
     im.pack()
 
 
+def brown(im):
+    """a iris castanha da biblioteca e vermelha: guarda o desenho e a claridade dela e troca o tom"""
+    px = np.empty(len(im.pixels), np.float32)
+    im.pixels.foreach_get(px)
+    px = px.reshape(-1, 4)
+    hi, lo = px[:, :3].max(1), px[:, :3].min(1)
+    k = np.clip((hi - lo - .05) / .10, 0, 1) * np.clip((.40 - lo) / .15, 0, 1)
+    px[:, :3] += k[:, None] * (hi[:, None] * np.array([1.12, .62, .33], np.float32) - px[:, :3])
+    im.pixels.foreach_set(px.ravel())
+    im.pack()
+
+
 # ---- o pedido
 def one(key, default, choices):
     v = op.get(key, default)
@@ -186,6 +198,8 @@ for kind, o, mhmat in objs:
         t.image = image(tx["diffuseTexture"])
         if tint:
             recolor(t.image, tint)
+        if kind == "eyes" and os.path.basename(tx["diffuseTexture"]) == "brown_eye.png":
+            brown(t.image)
         nt.links.new(t.outputs["Color"], bsdf.inputs["Base Color"])
         if kind in ("eyebrows", "eyelashes"):
             nt.links.new(t.outputs["Alpha"], bsdf.inputs["Alpha"])

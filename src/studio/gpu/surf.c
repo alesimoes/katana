@@ -73,7 +73,7 @@ static VwV3 sg_surf_shade(const SgSurfCtx *S, int t, const float *b, VwV3 p, VwV
     float nn[6]; sg_vol_dir(S->vol, vw3_add(p, vw3_mul(ng, 2.2f * S->vol->h)), nn, 0); const float cav = occ * (E ? ao : 1);
     const VwV3 wn = E ? en : n; VwV3 amb = vw_v3(0, 0, 0); for (int d = 0; d < 6; d++) { const VwV3 a = vw_v3(SG_AX[d][0], SG_AX[d][1], SG_AX[d][2]); const float w = fmaxf(0, vw3_dot(n, a)); amb = vw3_add(amb, vw3_mul(vw3_had(sg_env(f, a), sg_through(f, 7 * (1 - expf(-nn[d] / 7)))), w * w)); }
     o = vw3_mul(vw3_had(alb, amb), (1 - metal) * cav);
-    { const float nv = fmaxf(0, vw3_dot(wn, V)), F = (E ? .025f : .04f) + .96f * powf(1 - nv, 5) * (E ? 1 : 1 - rough * .8f); const VwV3 R = vw3_sub(vw3_mul(wn, 2 * vw3_dot(wn, V)), V); float open = 0; for (int d = 0; d < 6; d++) { const float w = fmaxf(0, vw3_dot(R, vw_v3(SG_AX[d][0], SG_AX[d][1], SG_AX[d][2]))); open += w * w * expf(-nn[d]); } o = vw3_add(o, vw3_mul(vw3_had(sg_env(f, R), sg_mix(vw_v3(F, F, F), alb, metal)), open * cav * (E || metal > .5f ? 1 : .55f))); }
+    { const float nv = fmaxf(0, vw3_dot(wn, V)), F = (E ? .025f : .04f) + .96f * powf(1 - nv, 5) * (E ? 1 : (1 - rough * .8f) * (skin ? .3f : 1)); const VwV3 R = vw3_sub(vw3_mul(wn, 2 * vw3_dot(wn, V)), V); float open = 0; for (int d = 0; d < 6; d++) { const float w = fmaxf(0, vw3_dot(R, vw_v3(SG_AX[d][0], SG_AX[d][1], SG_AX[d][2]))); open += w * w * expf(-nn[d]); } o = vw3_add(o, vw3_mul(vw3_had(sg_env(f, R), sg_mix(vw_v3(F, F, F), alb, metal)), open * cav * (E || metal > .5f ? 1 : .55f))); }
     /* agua nao e lisa: o labio tem gomos, a lagrima treme */
     const VwV3 wv = vw_v3(sinf(p.x * 5200 + 3 * sinf(p.y * 2300)), sinf(p.y * 4100 + 2 * sinf(p.x * 3100)), 0), ln = vw3_norm(vw3_add(n, vw3_mul(wv, lip > wet ? .10f : .16f))); const float film = fmaxf(lip * .75f, wet);
     for (int l = 0; l < f->nlight; l++) {
@@ -87,7 +87,7 @@ static VwV3 sg_surf_shade(const SgSurfCtx *S, int t, const float *b, VwV3 p, VwV
             sp = sg_box(L, R, .035f) * F * fminf(1, sh * 1.5f) * hs; { const VwV3 m = vw3_norm(vw3_add(d, V)); (void)m; }
             if (wet > 0) sp += wet * sg_ggx(vw3_norm(vw3_add(vw3_add(en, vw_v3(0, .75f, 0)), vw3_mul(wv, .1f))), V, d, .16f, .025f) * sh * hs * 1.6f;      /* linha d'agua: a lagrima sobe pela palpebra */
         } else if (skin) {
-            sp = (.80f * sg_ggx(n, V, d, vw_clampf(rough * 1.15f, 0, 1), .028f) + .20f * sg_ggx(n, V, d, rough * .62f, .028f)) * (1 - .6f * film); if (film > 0) sp += film * sg_ggx(ln, V, d, lip > wet ? .24f : .15f, .03f); sp *= sh * hs * (.3f + .7f * occ);
+            sp = (.80f * sg_ggx(n, V, d, vw_clampf(rough * 1.15f, 0, 1), .028f) + .20f * sg_ggx(n, V, d, rough * .62f, .028f)) * (1 - .6f * film); if (film > 0) sp += film * sg_ggx(ln, V, d, lip > wet ? .24f : .15f, .03f); sp *= sh * hs * (.3f + .7f * occ) * sg_smooth(-.02f, .35f, vw3_dot(ng, d));
         } else sp = sg_ggx(n, V, d, rough, .04f * (1 - metal)) * sh * hs;
         o = vw3_add(o, vw3_had(C, vw3_add(vw3_mul(vw3_had(alb, k), (1 - metal) * (E ? .35f + .65f * ao : 1) / SG_PI), vw_v3(sp, sp, sp)))); if (metal > 0) o = vw3_add(o, vw3_mul(vw3_had(C, alb), metal * sg_ggx(n, V, d, rough, 1) * sh * hs));
     }

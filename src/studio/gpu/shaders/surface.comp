@@ -71,7 +71,8 @@ void main() {
         alb = mix(alb, scalp.xyz * vec3(.74, .68, .64), fx.z); alb = mix(alb, alb * vec3(1, .72, .70), max(lip * .55, wet * .3)); rough = clamp(rough, .32, .9);
     }
     float nn[6]; volDir(p + ng * (2.2 * f.alpha.w), 0, nn); float cav = occ * (isEye ? ao : 1); vec3 wn = isEye ? en : n, amb = vec3(0), R = wn * (2 * dot(wn, V)) - V; float open = 0; for (int d = 0; d < 6; d++) { float w = max(0.0, dot(n, AX[d])), w2 = max(0.0, dot(R, AX[d])), e = exp(-nn[d]); amb += envAt(AX[d]) * through(7 * (1 - exp(-nn[d] / 7))) * (w * w); open += w2 * w2 * e; }
-    vec3 dif = alb * amb * ((1 - metal) * cav); float nv = max(0.0, dot(wn, V)), F = (isEye ? .025 : .04) + .96 * pow(1 - nv, 5) * (isEye ? 1 : 1 - rough * .8); vec3 spec = envAt(R) * mix(vec3(F), alb, metal) * (open * cav * (isEye || metal > .5 ? 1 : .55));
+    vec3 dif = alb * amb * ((1 - metal) * cav); float nv = max(0.0, dot(wn, V)), F = (isEye ? .025 : .04) + .96 * pow(1 - nv, 5) * (isEye ? 1 : (1 - rough * .8) * (isSkin ? .3 : 1.0));      // pele: ali ela veria o proprio corpo, como o queixo contra o pescoco
+    vec3 spec = envAt(R) * mix(vec3(F), alb, metal) * (open * cav * (isEye || metal > .5 ? 1 : .55));
     vec3 wv = vec3(sin(p.x * 5200 + 3 * sin(p.y * 2300)), sin(p.y * 4100 + 2 * sin(p.x * 3100)), 0), ln = nrm(n + wv * (lip > wet ? .10 : .16)); float film = max(lip * .75, wet);
     for (int l = 0; l < f.img.z; l++) {
         vec3 d = f.light[l].dir.xyz, Lc = f.light[l].col.xyz, kd; float nl = dot(n, d); if (dot(ng, d) < -.35) continue; float hs = domSoft(l, p, rnd(uint(pi), frame * 7u + uint(l))), sh = sunSoft(l, p, ng, jit), sp = 0; vec3 hv = through(-log(max(hs, 1e-9)));
@@ -79,7 +80,7 @@ void main() {
             kd = max(vec3(0), (nl + w) / ((1 + w) * (1 + w))) * pow(sh * hv, vec3(.72, .95, 1.05)); } else kd = hv * (max(0.0, nl) * sh);
         if (isEye) {
             vec3 la = d - ax * dot(d, ax); float ir = max(0.0, .35 + .65 * dot(d, ax)) * (1.5 + 1.7 * clamp(-dot(la, ro), 0.0, 1.0)) * sh * hs; kd = mix(kd, vec3(ir), ck); float Fe = .025 + .975 * pow(1 - max(0.0, dot(en, V)), 5); sp = softbox(l, en * (2 * dot(en, V)) - V, .035) * Fe * min(1.0, sh * 1.5) * hs; if (wet > 0) sp += wet * ggx(nrm(en + vec3(0, .75, 0) + wv * .1), V, d, .16, .025) * sh * hs * 1.6;
-        } else if (isSkin) { sp = (.80 * ggx(n, V, d, min(rough * 1.15, 1.0), .028) + .20 * ggx(n, V, d, rough * .62, .028)) * (1 - .6 * film); if (film > 0) sp += film * ggx(ln, V, d, lip > wet ? .24 : .15, .03); sp *= sh * hs * (.3 + .7 * occ); }
+        } else if (isSkin) { sp = (.80 * ggx(n, V, d, min(rough * 1.15, 1.0), .028) + .20 * ggx(n, V, d, rough * .62, .028)) * (1 - .6 * film); if (film > 0) sp += film * ggx(ln, V, d, lip > wet ? .24 : .15, .03); sp *= sh * hs * (.3 + .7 * occ) * smooth01(-.02, .35, dot(ng, d)); }
         else sp = ggx(n, V, d, rough, .04 * (1 - metal)) * sh * hs;
         dif += Lc * alb * kd * ((1 - metal) * (isEye ? .35 + .65 * ao : 1) / PI); spec += Lc * sp; if (metal > 0) spec += Lc * alb * (metal * ggx(n, V, d, rough, 1) * sh * hs);
     }

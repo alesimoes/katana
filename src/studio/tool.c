@@ -7,24 +7,26 @@ static const char CT_STUDIO_DESC[] =
     "{\"title\":\"Ember Vault\",\"kind\":\"maze\",\"things\":{\"ember\":{\"role\":\"collect\",\"count\":5},\"wisp\":{\"role\":\"enemy\",\"move\":\"chase\"},\"stairs\":{\"role\":\"goal\"}},\"win\":{\"collect\":\"ember\",\"reach\":\"stairs\"}}; "
     "null removes a key. The result ends with next: (what to do) and studio make: ok or FAILED. op=catalog: everything a game can say; read it once before the first make. "
     "op=status: the description, the last result and the next action of a folder, to continue after a break. make can take some minutes. "
-    "op=draw: picture of a realistic person (file, a GLB) with hair in curves, drawn on the graphics card.";
+    "op=draw: picture of a realistic person (file, a GLB) with hair in curves, drawn on the graphics card, or on the processor without one.";
 static const char CT_STUDIO_PROPS[] =
     "\"op\": {\"type\": \"string\", \"enum\": [\"make\", \"status\", \"catalog\", \"draw\"], \"description\": \"make, status, catalog or draw\"}, "
     "\"folder\": {\"type\": \"string\", \"description\": \"The project folder; make creates it\"}, "
     "\"game\": {\"type\": \"object\", \"description\": \"For make: the description, or only the keys that change; omit it to build and check again\"}, "
     "\"file\": {\"type\": \"string\", \"description\": \"For draw: the person, a .glb with a skeleton\"}, "
-    "\"style\": {\"type\": \"string\", \"enum\": [\"straight\", \"wavy\", \"curly\", \"coily\", \"back\", \"crop\", \"buzz\"], \"description\": \"For draw: the hair\"}, "
+    "\"style\": {\"type\": \"string\", \"enum\": [\"straight\", \"wavy\", \"curly\", \"coily\", \"back\", \"crop\", \"fade\", \"buzz\"], \"description\": \"For draw: the hair\"}, "
     "\"out\": {\"type\": \"string\", \"description\": \"For draw: the PNG to write\"}";
 static const char CT_STUDIO_REQ[] = "\"op\"";
 #ifndef _WIN32
 /* o desenho roda noutro processo e precisa da placa: o agente solta a dele antes, se o contexto do modelo tem casa na RAM, e a recompoe */
+static int stu_card_free(void) { Model *m = g_agent_m; return m && !g_in_sub && gpu_suspendable(m) && gpu_ctx_in_ram(m) && gpu_suspend(m); }
+static void stu_card_back(int freed) { if (freed) gpu_resume(g_agent_m); }
 static void ct_studio_draw(const char *js, const char *end, char *out, size_t cap) {
     char *file = ct_str(js, end, "file"), *style = ct_str(js, end, "style"), *dst = ct_str(js, end, "out"), *res = NULL; char self[1100], qb[1200], qf[4200], qs[200], qo[4200], cmd[11000]; const ssize_t n = readlink("/proc/self/exe", self, sizeof self - 1);
     if (!file || !file[0] || !dst || !dst[0]) snprintf(out, cap, "error: draw needs file (a .glb person) and out (the PNG to write)");
     else if (access(file, R_OK)) snprintf(out, cap, "error: cannot read %.300s", file);
     else if (n <= 0 || (self[n] = 0, !shq(self, qb, sizeof qb)) || !shq(file, qf, sizeof qf) || !shq(dst, qo, sizeof qo) || !shq(style && style[0] ? style : "wavy", qs, sizeof qs)) snprintf(out, cap, "error: path too long");
     else {
-        Model *m = g_agent_m; const int free_card = m && !g_in_sub && gpu_suspendable(m) && gpu_ctx_in_ram(m) && gpu_suspend(m); int rc; size_t rn; snprintf(cmd, sizeof cmd, "%s studio draw --card 1 --glb %s --style %s --out %s 2>&1 </dev/null", qb, qf, qs, qo); res = run_capture(cmd, 8000, &rc, &rn); if (free_card) gpu_resume(m);
+        const int freed = stu_card_free(); int rc; size_t rn; snprintf(cmd, sizeof cmd, "%s studio draw --card 2 --glb %s --style %s --out %s 2>&1 </dev/null", qb, qf, qs, qo); res = run_capture(cmd, 8000, &rc, &rn); stu_card_back(freed);
         if (res && !rc) snprintf(out, cap, "studio draw: ok, %s\n%s", dst, res); else snprintf(out, cap, "error: the picture was not made (exit code %d)\n%s", res ? rc : -1, res ? res : "");
     }
     free(file); free(style); free(dst); free(res);

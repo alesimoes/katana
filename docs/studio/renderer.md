@@ -18,9 +18,10 @@ katana studio draw --card 1 --glb person.glb --style wavy --out picture.png
 
 | Option | Meaning |
 |---|---|
-| `--card 1` | draw with Vulkan; without it, the CPU reference |
+| `--card` | 1 draw with Vulkan, 2 the card or, if it fails, the CPU, 0 the CPU reference |
+| `--sheet 1` | six views in one picture: head from the front, side and back, and the whole body |
 | `--glb` | a person with a skeleton; without it, a neutral shape with no face |
-| `--style` | straight, wavy, curly, coily, back, crop, buzz |
+| `--style` | straight, wavy, curly, coily, back, crop, fade, buzz |
 | `--wind`, `--time` | wind in m/s and seconds of motion before the picture |
 | `--size`, `--az`, `--el`, `--dist`, `--fov`, `--up` | picture and camera |
 | `--frames` | shifted frames averaged into the picture |

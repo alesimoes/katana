@@ -16,7 +16,7 @@ static const char CT_STGEN_PROPS[] =
 #ifndef _WIN32
 static void stg_go(const char *js, const char *end, char *out, size_t cap, const char *kind, const char *dst) {      /* os argumentos inteiros sao o pedido */
     const char *p = ct_obj(js, end), *e = p ? ct_skip(p, end) : NULL; char at[60]; if (!e) { snprintf(out, cap, "error: the arguments are not a JSON object"); return; }
-    StRun r = stt_new("studio"); stt_word(&r, "generate"); stt_word(&r, kind); stt_word(&r, dst); stt_file(&r, p, (size_t)(e - p)); snprintf(at, sizeof at, "@%s", r.tmp); stt_word(&r, at); stt_go(&r, out, cap);
+    StRun r = stt_new("studio"); stt_word(&r, "generate"); stt_word(&r, kind); stt_word(&r, dst); stt_file(&r, p, (size_t)(e - p)); snprintf(at, sizeof at, "@%s", r.tmp); stt_word(&r, at); r.card = !strcmp(kind, "person"); stt_go(&r, out, cap);
 }
 #endif
 STT_TOOL(ct_stchar, {
