@@ -762,7 +762,8 @@ static int sy_resolve_import(const SyView *v, const char *from, uint32_t flen, u
 static int sy_resolve_imp_text(const SyView *v, const char *from, uint32_t flen, uint32_t lang, const char *name, uint32_t nl, StoreLiveDoc **m, int cap, int *how, int *conf, char *why, size_t wc) {
     char buf[600]; snprintf(buf, sizeof buf, "%.*s", nl < 590 ? (int)nl : 590, name);
     int nm = sy_resolve_import(v, from, flen, lang, buf, (uint32_t)strlen(buf), m, cap, how, conf, why, wc);
-    if (!nm) { for (char *p = strtok(buf, " "); p && !nm; p = strtok(NULL, " ")) nm = sy_resolve_import(v, from, flen, lang, p, (uint32_t)strlen(p), m, cap, how, conf, why, wc); }
+    /* sem strtok aqui: sy_resolve_import usa strtok por dentro e um laco por fora leria a pilha morta dele (caia em `import json`) */
+    for (char *p = buf; !nm && *p;) { while (*p == ' ') p++; char *e = p; while (*e && *e != ' ') e++; const int more = *e != 0; *e = 0; if (e > p) nm = sy_resolve_import(v, from, flen, lang, p, (uint32_t)(e - p), m, cap, how, conf, why, wc); p = e + more; }
     return nm;
 }
 /* quem importa o arquivo tg: varre as referencias de import dos documentos vigentes; pre-filtro barato pelas chaves do alvo (nome do arquivo, da pasta, namespaces) */
