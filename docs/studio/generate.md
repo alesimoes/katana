@@ -17,14 +17,14 @@ katana studio generate <person|object|vehicle|scene> <folder> ["description" | J
 | 1. source | the module `body` (Blender with MPFB), or `model` | `model`, a realistic file. **Without one: `not available`**, nothing here makes them from words |
 | 2. classes | every material gets its class, from the file or its name; the class brings the technique ([representation.md](representation.md)) | same |
 | 3. subdivision | parts with the largest triangles first, skin well before the rest, until the range of the role | only skin, cloth, leather, scales and stone. Metal, glass and wood have corners and are never rounded |
-| 4. fine relief | pores and lines (deeper with age), weave, denim, leather grain | same, and stone, whose vertices move too |
+| 4. fine relief | pores by place on the face, lines (deeper with age), lip creases, skin colour and shine; weave, denim, leather grain | same, and stone, whose vertices move too |
 | 5. skeleton and movement | idle, walk, run | the animations of the file |
 | 6. hair | hair, eyebrows and lashes in curves, module `studio_gpu` ([hair.md](hair.md)) | |
 | 7. files | the whole model and copies for distance, with smaller textures | same |
 | 8. check | the written file is opened again; the body check for people | same |
 | 9. pictures | portrait with hair, and a sheet of six views (head and body, with the hair), drawn by the renderer ([renderer.md](renderer.md)) on the card, or on the CPU without one | a sheet of triangles only |
 
-A step that a module off or missing code cannot do is printed as `pending: <step>: <why>`. Today always pending: face expressions (no shape keys are made), hair that moves with
+A step that a module off or missing code cannot do is printed as `pending: <step>: <why>`. Today always pending: hair that moves with
 the animation, wheels that turn, and the techniques of the table that no module offers.
 
 ## Defaults by role
@@ -41,8 +41,8 @@ the animation, wheels that turn, and the techniques of the table that no module 
 The table is `src/studio/gen/profile.c`. The person ranges are the owner's; the others are first values. Texture sizes are ceilings: a smaller source is not enlarged. In the role `main` a
 model above the range keeps every triangle; the other roles are reduced to theirs.
 
-The description is read for sex, age, height, build, ancestry, outfit, hair, hair colour, eyes and role, in English and Portuguese, by a word list. A key given in the JSON
-wins. Other keys, for who wants them: `model`, `name`, `skin`, `clothes`, `wear`, `armor`, `triangles` `[low, high]`, `texture`, `relief`, `lods`, `strands`.
+The description is read for sex, age, height, build, ancestry, outfit, hair, hair colour, eyes, garments and their colours, expression and role, in English and Portuguese, by a word list. A key given in the JSON
+wins. Other keys, for who wants them: `model`, `name`, `seed`, `skin`, `clothes`, `wear`, `armor`, `triangles` `[low, high]`, `texture`, `relief`, `lods`, `strands`.
 
 ## Subdivision
 
@@ -56,6 +56,26 @@ position. Open borders and hard edges (split normals) are treated as curves and 
 about two texels fades out instead of becoming noise. It is refused, and said, when the texture repeats over the surface or is too coarse. Only stone moves
 vertices: pores are far smaller than the triangles of a face, and moving them would deform it.
 
+On a person made here the skin also gets, from the same places: colour (melanin in patches, blood on cheeks, nose and ears, darker pores, a few moles, freckles when
+the description says so or by chance on fair skin), roughness (oilier forehead and nose, wetter lips) and the shade inside the pores. The places are measured from the vertices bound to the head
+bone. A person of yours (`model`) keeps its own colour and gets the relief only.
+
+## Face
+
+- **Features**: 23 traits, a head shape and four small asymmetries are drawn from the seed, with the MakeHuman targets that come with MPFB. Without them every man of the same age had the same face.
+- **Seed**: made from the description and the name, so the same request gives the same person and another name gives another. `seed` fixes it.
+- **Shape keys** in the `.glb`, by muscle: `blink_left blink_right eyes_wide squint brow_down brow_up brow_inner_up jaw_open smile lip_raise frown pucker lips_part lips_press sneer`. Lashes and lower teeth follow the skin.
+- **Expression**: `relaxed` (default), `neutral smile laugh serious angry sad surprised tired`. It is only the starting weight of those keys, so an animation can leave it.
+
+## Clothes
+
+`plugins/blender/bl_wear.py` uses the pieces of the installed MakeHuman pack (CC0): 12 sets and 6 pairs of shoes. Each set is split by its panels (UV islands) into 11 upper and 7 lower garments, which
+are combined; each garment gets a new cloth, colour (18) and pattern (8: plain, melange, breton, stripes, plaid, oxford, herringbone, pinstripe). Stripes and checks follow the cut of every panel, in
+metres. Folds, seams, buttons and denim wear are kept; the logo of the pack is removed. Every cloth is its own material, with its own weave and roughness.
+
+What the description does not say is drawn from the seed. `KATANA_FABRICS` may point to a folder with fabric scans named as Poly Haven names them (`cotton_jersey_diff_1k.jpg`, CC0); their
+grain is then added. Nothing is downloaded.
+
 ## Files
 
 `<name>.glb`, `<name>_lod1.glb`..., `<name>.kgroom` with `.1` (eyebrows) and `.2` (lashes), `<name>_portrait.png`, `<name>_sheet.png`. The `.glb` says its kind, role, speeds and hair file in the
@@ -63,7 +83,9 @@ scene's `extras`. No mesh of hair, eyebrow or lash is in it; the ones MPFB has o
 
 ## Limits
 
-- Other engines do not read `.kgroom`. The pores are in the normal map but hardly show at the distance of the portrait.
+- Other engines do not read `.kgroom`.
+- The cuts of clothes are those of the pack. It has no dress, hoodie, sweatpants, men's shorts, long coat, uniform, sandals or boots; asking for men's shorts gives jeans.
+- Expressions move the skin but make no new wrinkles, and there is no tongue.
 - Without a word about length, "short" is the style `crop` (long on top, short at the sides), or `fade` for African ancestry. There are no other cuts, no beard and no braids.
 - Each style has one parting and one crown; at the crown of `crop` the strands point at the camera and look greyer.
 - Main textures are PNG: a main character is near 50 MB.

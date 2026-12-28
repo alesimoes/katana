@@ -302,12 +302,8 @@ static void fl_fold(const char *s, char *o, size_t cap) {
 }
 /* ---- o que o resultado diz ---- */
 static int fl_num_after(const char *r, const char *mark) { const char *p = strstr(r, mark); if (!p) return 0; p += strlen(mark); while (*p == ' ' || *p == '"') p++; return atoi(p); }
-#ifndef _WIN32
 static Job *fl_job(int id) { for (int i = 0; i < JOB_N; i++) if (id && g_jobs[i].id == id) { job_poll(&g_jobs[i]); return &g_jobs[i]; } return NULL; }
 static int fl_job_alive(int id) { Job *j = fl_job(id); return j && !j->done; }
-#else
-static int fl_job_alive(int id) { (void)id; return 0; }
-#endif
 /* primeira linha de erro de uma saida e o arquivo:linha que ela (ou outra linha) aponta e que existe no disco */
 static void fl_first_error(const char *r) {
     static const char *const kw[] = {"error", "Error", "ERROR", "FAILED", "failed", "undefined", "No such", "not found", "Traceback", "panic", "Exception", NULL};

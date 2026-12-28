@@ -10,6 +10,7 @@ trap 'rm -rf "$T"' EXIT
 export HOME="$T/home"; mkdir -p "$HOME" "$T/w"; cd "$T/w" || exit 2
 export KATANA_LOG="$T/agente.log"     # o log das chamadas destes testes nao vai para o ~/.katana/agente.log do dono
 unset KATANA_CONFIRM KATANA_CMD_TIMEOUT KATANA_UI
+WIN=; case "$(uname -s)" in MINGW*|MSYS*) WIN=1;; esac      # no Windows ficam fora mtprompt.c (epoll) e o que depende de pseudo-terminal
 N=0; F=0
 ok() { N=$((N+1)); echo "ok   $1"; }
 bad() { N=$((N+1)); F=$((F+1)); echo "FAIL $1"; printf '%s\n' "$OUT" | head -20 | sed 's/^/     | /'; }
@@ -62,6 +63,7 @@ run Bash '{"command":"printf \"Password: \"; read -rs p; echo; echo got:$p","run
 has "SendInput recusa segredo" "your text was discarded"
 hasnt "texto do modelo nao entra" "got:modeltext"
 
+if [ -z "$WIN" ]; then
 # programa de varias threads (principal em sigsuspend, outras em futex/poll/epoll) que pergunta um caminho sem quebra de
 # linha e le a resposta depois de um epoll: detectado pelo texto em poucos segundos, com dicas achadas no disco
 MT="$T/mtprompt"
@@ -82,6 +84,7 @@ has "segundo plano: pergunta detectada" '[background task 1 ('
 has "segundo plano: contexto de varias linhas" "[prompt context (last lines of the output):
 Logged in as test-user."
 has "segundo plano: dica" "Tool_16.xip"
+fi
 # sem falso positivo: comandos que so esperam o tempo passar (sleep; texto terminado em ':' sem quebra de linha e sleep)
 run Bash '{"command":"sleep 4; echo fim"}'; hasnt "sleep 4 nao e pergunta" "[waiting for input"
 run Bash '{"command":"printf Carregando:; sleep 5; echo fim"}'; hasnt "Carregando: e sleep nao e pergunta" "[waiting for input"
@@ -99,6 +102,7 @@ has "dica de sim/nao: padrao primeiro" '"n" (default shown in brackets); "y"'
 run Bash '{"command":"printf \"Password: \"; read -rs p","timeout":30000}'
 hasnt "segredo sem dicas" "[hints"
 
+if [ -z "$WIN" ]; then
 # ask_user: o modelo nao sabe; sem interface nem terminal a pergunta e cancelada (Ctrl+C no programa)
 run Bash "{\"command\":\"$MT\",\"timeout\":60000}" SendInput '{"task_id":"1","ask_user":true,"ask":"Where is Tool.xip?"}'
 has "ask_user sem interface: cancelado" "The user cancelled the question of task 1; Ctrl+C was sent to the task."
@@ -112,6 +116,7 @@ OUT=$(printf '\001ASKINPUTCANCEL 1\n' | KATANA_UI=1 "$K" tool Bash "{\"command\"
 has "cancelar na interface" "The user cancelled the question of task 1"
 has "cancelar encerra o programa (Ctrl+C)" "The task has exited with code 130"
 
+fi
 # a mesma pergunta volta depois da resposta do modelo: aviso na primeira vez; na segunda o katana pergunta ao usuario
 LOOP='{"command":"while :; do printf \"Path to file: \"; read -r p; [ \"$p\" = good ] && break; echo \"not found: $p\"; done; echo ok:$p","timeout":30000}'
 OUT=$(printf '\001ASKINPUT 1\tgood\n' | KATANA_UI=1 "$K" tool Bash "$LOOP" SendInput '{"task_id":"1","text":"bad1"}' SendInput '{"task_id":"1","text":"bad2"}' 2>/dev/null)

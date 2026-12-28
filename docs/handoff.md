@@ -5,6 +5,12 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-28, Windows build)
+
+`katana.exe` is compiled, linked and tested without a model by `.github/workflows/windows.yml`. Ported: `Bash` (Git's bash), `PowerShell`, `SendInput`, `Monitor`,
+`TaskStop`, LSP, parallel HTTP server, `pull`. What is missing, with sizes: `docs/windows.md`. Not run: a language model, a GPU, a real desktop.
+Next: one real conversation on a Windows machine; then the expert arena (models larger than RAM) and the web page.
+
 ## Update (2026-12-27, Qwen3.8-Flash-Next: real state, low-bit experts in the card's 8-bit layout; no real model run)
 
 Branch `worktree-agent-a587c19e898863a50`, not merged. Details in `docs/new-models.md` ("State on the card").
@@ -256,6 +262,13 @@ Checked only without a model. Next: join the modules one at a time, then try ten
 `src/studio/mat/` (prefix `mtl_`, entry `ST_MAKER_MAT`): 37 procedural PBR materials written as texture graphs, a graph language the model can write, normal,
 traced occlusion and roughness from the relief, pictures made seamless, atlas, and materials put into a GLB (its own shapes or an existing model). Details and
 limits: `docs/studio/materials.md`. Checked with `tools/mattest` only. Not run: the studio spine calling it, a language model writing a graph, a real picture from the image model.
+
+## Update (2026-12-28, malware defence: knowledge base, static analysis, behaviour, prevention)
+
+`MalwareDefense` gained `analyze`, `behavior`, `changes`, `harden`, `technique` and `search`; `family` has 32 families with arrival, spread, detection and ATT&CK
+techniques (numbers checked against v20.2); 21 more built-in rules; `persistence` reads more places, and a mounted Windows disk. The knowledge operations also work on
+Windows (written for it, not compiled there). Details and limits in `docs/malware.md`. Only inert samples were used, so the detection rate on real malware stays unknown.
+Not done: scan, analysis and behaviour on Windows, 7z/rar/xz, signature verification, eBPF listing, memory.
 
 ## Update (2026-12-27, malware defence: `MalwareDefense`)
 

@@ -45,7 +45,6 @@ static int web_url_host(const char *url, char *host, size_t cap) {
     host[e - s] = 0;
     return 1;
 }
-#ifndef _WIN32
 static int web_v4_private(uint32_t a) {      /* a em ordem de rede convertida: 1o octeto nos 8 bits altos */
     const unsigned b1 = a >> 24, b2 = (a >> 16) & 255;
     return b1 == 0 || b1 == 10 || b1 == 127 || b1 >= 224 || (b1 == 169 && b2 == 254) || (b1 == 172 && b2 >= 16 && b2 <= 31) ||
@@ -61,7 +60,6 @@ static int web_v6_private(const unsigned char *x) {
     if (mapped && x[10] == 0xff && x[11] == 0xff) return web_v4_private(((uint32_t)x[12] << 24) | ((uint32_t)x[13] << 16) | ((uint32_t)x[14] << 8) | x[15]);
     return 0;
 }
-#endif
 static int web_host_blocked(const char *host0) {
     if (web_allow_local()) return 0;
     char host[300]; snprintf(host, sizeof host, "%s", host0[0] == '[' ? host0 + 1 : host0);      /* IPv6 vem entre colchetes */
@@ -72,7 +70,6 @@ static int web_host_blocked(const char *host0) {
     static const char *const suf[] = {".localhost", ".local", ".internal", ".lan", ".localdomain", ".intranet", ".home.arpa", ".corp", NULL};
     if (!strcmp(host, "localhost")) return 1;
     for (int i = 0; suf[i]; i++) { const size_t sl = strlen(suf[i]); if (hl > sl && !strcmp(host + hl - sl, suf[i])) return 1; }
-#ifndef _WIN32
     struct in6_addr a6; struct in_addr a4;
     if (strchr(host, ':')) return inet_pton(AF_INET6, host, &a6) != 1 || web_v6_private((const unsigned char *)&a6);
     if (inet_aton(host, &a4)) return web_v4_private(ntohl(a4.s_addr));      /* aceita 127.1, 0x7f000001, 2130706433 e octal, como o curl */
@@ -89,9 +86,6 @@ static int web_host_blocked(const char *host0) {
         return bad;
     }
     return 0;
-#else
-    return !strchr(host, '.');
-#endif
 }
 static int web_url_blocked(const char *url) { char h[300]; return !web_url_host(url, h, sizeof h) || web_host_blocked(h); }
 

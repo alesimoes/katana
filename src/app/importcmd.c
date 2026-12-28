@@ -128,7 +128,6 @@ static int import_main(const char *model_path, int argc, char **argv) {
     } else if (is_tr) {
         ImTr t = { c, sys_fixed, keep, only_known, fo, 0, 0, 0, 0 };
         tro.emit = im_tr_emit; tro.ud = &t;
-#ifndef _WIN32
         struct stat sti; DIR *dd = NULL;
         if (stat(in, &sti) == 0 && S_ISDIR(sti.st_mode)) dd = opendir(in);
         if (dd) {                                  /* uma pasta por projeto: conta o que ficou de cada uma */
@@ -147,7 +146,6 @@ static int import_main(const char *model_path, int argc, char **argv) {
             }
             free(sub);
         } else
-#endif
         tr_run(&tro, in);
         nin = t.nin; nout = t.nout; ncalls = t.ncalls; nunk = t.nunk;
         printf("transcricoes: %ld arquivos, %ld episodios, %ld gravados (%ld falas do modelo, %ld chamadas de ferramenta)", tro.nfiles, tro.nep, tro.nout, tro.nturn, tro.ncall);

@@ -21,7 +21,6 @@ static const char CT_LSP_PROPS[] =
     "\"query\": {\"type\": \"string\", \"description\": \"Search text for workspaceSymbol\"}";
 static const char CT_LSP_REQ[] = "\"operation\", \"filePath\"";
 
-#ifndef _WIN32
 #define LSP_MAXSRV 8
 #define LSP_FILE_MAX (8 << 20)
 
@@ -40,10 +39,15 @@ static double g_lsp_init_cap;       /* >0: prazo (s) do initialize, so durante a
 static int g_nlsp, g_lsp_atexit;
 
 /* ----- texto: URI, colunas UTF-16 ----- */
+#ifdef _WIN32
+#define LSP_COLON ":"
+#else
+#define LSP_COLON ""
+#endif
 static void lsp_uri(McpB *b, const char *path) {
-    mcp_bputs(b, "file://");
+    mcp_bputs(b, fs_is_abs(path) && path[0] != '/' ? "file:///" : "file://");      /* C:/x -> file:///C:/x */
     for (const unsigned char *p = (const unsigned char *)path; *p; p++) {
-        if (isalnum(*p) || strchr("/-._~", *p)) { char c = (char)*p; mcp_bput(b, &c, 1); }
+        if (isalnum(*p) || strchr("/-._~" LSP_COLON, *p)) { char c = (char)*p; mcp_bput(b, &c, 1); }
         else { char t[4]; snprintf(t, sizeof t, "%%%02X", *p); mcp_bputs(b, t); }
     }
 }
@@ -55,6 +59,10 @@ static char *lsp_unuri(const char *uri) {                  /* file:///a%20b -> /
         else o[n++] = *p;
     }
     o[n] = 0;
+#ifdef _WIN32
+    if (o[0] == '/' && isalpha((unsigned char)o[1]) && o[2] == ':') memmove(o, o + 1, n);      /* /c:/x -> C:/x */
+    wc_slashes(o);
+#endif
     return o;
 }
 static int lsp_cplen(unsigned char c) { return c < 0x80 ? 1 : (c & 0xE0) == 0xC0 ? 2 : (c & 0xF0) == 0xE0 ? 3 : (c & 0xF8) == 0xF0 ? 4 : 1; }
@@ -106,6 +114,9 @@ static const char *lsp_cached(const char *path, size_t *n) {
 
 /* ----- escolha do servidor ----- */
 static int lsp_onpath(const char *prog) {
+#ifdef _WIN32
+    return win_which(prog, NULL, 0);
+#else
     if (strchr(prog, '/')) return access(prog, X_OK) == 0;
     const char *pa = getenv("PATH");
     if (!pa) return 0;
@@ -117,6 +128,7 @@ static int lsp_onpath(const char *prog) {
         pa += l; if (*pa) pa++;
     }
     return 0;
+#endif
 }
 static const char *lsp_langid(const char *ext) {
     static const char *t[][2] = {
@@ -193,6 +205,28 @@ static void lsp_kill(LspSrv *s) {
     s->rn = 0;
 }
 static void lsp_shutdown(void) { for (int i = 0; i < g_nlsp; i++) lsp_kill(&g_lsp[i]); }
+#ifdef _WIN32
+static int lsp_spawn(LspSrv *s, const char *cmd) {
+    char **av = lsp_argv(cmd), full[1200], *cl = (char *)malloc(32768); WinProc w; size_t n = 0; int ok = 0;
+    if (cl && av[0] && win_which(av[0], full, sizeof full)) {
+        const char *e = strrchr(full, '.'); const int bat = e && (!_stricmp(e, ".cmd") || !_stricmp(e, ".bat"));      /* os do npm sao .cmd */
+        if (bat) n = (size_t)sprintf(cl, "cmd.exe /d /s /c \"");
+        for (char *q = full; *q; q++) if (*q == '/') *q = '\\';
+        n = win_arg(cl, n, 32768, full);
+        for (int i = 1; av[i] && n < 32768; i++) n = win_arg(cl, n, 32768, av[i]);
+        if (bat && n + 2 < 32768) { cl[n++] = '"'; cl[n] = 0; }
+        ok = n + 2 < 32768 && win_spawn(&w, cl, s->root, NULL, WP_IN | WP_OUT | (getenv("KATANA_LSP_DEBUG") ? WP_ERR_KEEP : 0));
+    }
+    for (int i = 0; av[i]; i++) free(av[i]);
+    free(av); free(cl);
+    if (!ok) return 0;
+    s->fin = _open_osfhandle((intptr_t)w.in, _O_WRONLY | _O_BINARY); s->fout = _open_osfhandle((intptr_t)w.out, _O_RDONLY | _O_BINARY);
+    w.in = w.out = NULL; s->pid = wp_keep(&w, 0);
+    if (s->pid < 0) { close(s->fin); close(s->fout); return 0; }
+    s->alive = 1; s->nextid = 1; s->nreq = 0; s->rn = 0;
+    return 1;
+}
+#else
 static int lsp_spawn(LspSrv *s, const char *cmd) {
     int in[2], out[2];
     signal(SIGPIPE, SIG_IGN);
@@ -219,6 +253,7 @@ static int lsp_spawn(LspSrv *s, const char *cmd) {
     s->fin = in[1]; s->fout = out[0]; s->pid = pid; s->alive = 1; s->nextid = 1; s->nreq = 0; s->rn = 0;
     return 1;
 }
+#endif
 static int lsp_send(LspSrv *s, const char *body, double deadline) {
     char hdr[64]; const size_t bl = strlen(body);
     const int hl = snprintf(hdr, sizeof hdr, "Content-Length: %zu\r\n\r\n", bl);
@@ -228,6 +263,7 @@ static int lsp_send(LspSrv *s, const char *body, double deadline) {
             const ssize_t w = write(s->fin, p + off, n - off);
             if (w > 0) { off += (size_t)w; continue; }
             if (w < 0 && errno == EINTR) continue;
+#ifndef _WIN32
             if (w < 0 && (errno == EAGAIN || errno == EWOULDBLOCK)) {
                 const double rem = deadline - now_sec();
                 if (rem <= 0) { snprintf(s->err, sizeof s->err, "the server stopped reading its input"); lsp_kill(s); return 0; }
@@ -235,6 +271,9 @@ static int lsp_send(LspSrv *s, const char *body, double deadline) {
                 poll(&pf, 1, rem > 0.2 ? 200 : (int)(rem * 1000) + 1);
                 continue;
             }
+#else
+            (void)deadline;                                  /* cano com escrita bloqueante; o servidor que parou de ler cai no prazo da resposta */
+#endif
             snprintf(s->err, sizeof s->err, "the server exited"); lsp_kill(s); return 0;
         }
     }
@@ -270,18 +309,27 @@ static char *lsp_recv(LspSrv *s, double deadline) {
         const double rem = deadline - now_sec();
         if (rem <= 0) { snprintf(s->err, sizeof s->err, "timeout"); return NULL; }
         if (s->rn + 65537 > s->rcap) { s->rcap = s->rcap * 2 + 65536; s->rb = realloc(s->rb, s->rcap); if (!s->rb) die("sem memoria"); }
+#ifdef _WIN32
+        const int r = win_recv((HANDLE)_get_osfhandle(s->fout), s->rb + s->rn, 65536, rem > 0.2 ? 200 : (int)(rem * 1000) + 1);
+        if (r == 0) continue;
+#else
         struct pollfd pf = { s->fout, POLLIN, 0 };
         const int pr = poll(&pf, 1, rem > 0.2 ? 200 : (int)(rem * 1000) + 1);
         if (pr == 0) continue;
         if (pr < 0) { if (errno == EINTR) continue; snprintf(s->err, sizeof s->err, "the server exited"); lsp_kill(s); return NULL; }
         const ssize_t r = read(s->fout, s->rb + s->rn, 65536);
         if (r < 0 && errno == EINTR) continue;
+#endif
         if (r <= 0) { snprintf(s->err, sizeof s->err, "the server exited"); lsp_kill(s); return NULL; }
         s->rn += (size_t)r;
     }
 }
 static LspDoc *lsp_doc(LspSrv *s, const char *uri) {
     for (int i = 0; i < s->ndocs; i++) if (strcmp(s->docs[i].uri, uri) == 0) return &s->docs[i];
+#ifdef _WIN32
+    /* o servidor pode devolver o mesmo arquivo escrito de outro jeito (file:///c%3A/x) */
+    { char *p = lsp_unuri(uri); int k = -1; for (int i = 0; i < s->ndocs && k < 0; i++) if (_stricmp(s->docs[i].path, p) == 0) k = i; free(p); if (k >= 0) return &s->docs[k]; }
+#endif
     s->docs = realloc(s->docs, sizeof *s->docs * (size_t)(s->ndocs + 1));
     LspDoc *d = &s->docs[s->ndocs++];
     memset(d, 0, sizeof *d);
@@ -744,13 +792,3 @@ static void ct_lsp(const char *js, const char *end, char *out, size_t cap) {
 fim:
     free(op); free(fp); free(query); free(resp);
 }
-#else
-static int lsp_diag_get(const char *abs, double secs, int resync, char **diag, char *srv, size_t scap, char *why, size_t wcap) {
-    (void)abs; (void)secs; (void)resync; *diag = NULL; if (scap) srv[0] = 0;
-    snprintf(why, wcap, "no LSP on Windows"); return 0;
-}
-static void ct_lsp(const char *js, const char *end, char *out, size_t cap) {
-    (void)js; (void)end;
-    snprintf(out, cap, "error: LSP is not available on Windows yet");
-}
-#endif

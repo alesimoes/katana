@@ -1,0 +1,2 @@
+# sem conversao de fim de linha: no Windows o checkout trocaria LF por CRLF nos arquivos embutidos no binario e nos scripts
+* -text

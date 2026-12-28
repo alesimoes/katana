@@ -9,9 +9,7 @@ static int ex_write(const char *path, const char *txt, int priv) {
     if (!f) return 0;
     fputs(txt, f);
     fclose(f);
-#ifndef _WIN32
     if (priv) chmod(path, 0600);
-#endif
     return 1;
 }
 static int ex_rmtree(const char *p) {      /* remove arquivo ou pasta */

@@ -62,11 +62,7 @@ static void vis_store_path(char *out, size_t cap, const char *hex) {
 }
 /* renova a data do arquivo guardado: a limpeza tira os mais antigos, e uma imagem em uso numa conversa nao pode sair */
 static void vis_touch(const char *p) {
-#ifndef _WIN32
     utimensat(AT_FDCWD, p, NULL, 0);
-#else
-    (void)p;
-#endif
 }
 /* guarda o arquivo original para a conversa poder ser retomada noutro processo; ficam as mais recentes, ate VIS_STORE_N arquivos e VIS_STORE_MB */
 #define VIS_STORE_N 1000
@@ -91,7 +87,6 @@ static void vis_store_put(const char *hex, const uint8_t *f, size_t n) {
     if (fclose(o) != 0 || !ok) { remove(t); return; }
     remove(p);
     if (rename(t, p) != 0) { remove(t); return; }
-#ifndef _WIN32
     DIR *d = opendir(dir);
     if (!d) return;
     struct dirent *de; struct { char name[210]; long t; double mb; } *e = xalloc(4096, sizeof *e); int ne = 0; double mb = 0;
@@ -111,7 +106,6 @@ static void vis_store_put(const char *hex, const uint8_t *f, size_t n) {
         e[old] = e[--ne];
     }
     free(e);
-#endif
 }
 
 /* registra a imagem (decodifica, reduz ao orcamento); devolve o lugar ou -1 com a mensagem em err */
@@ -377,9 +371,7 @@ static int vis_basename_ok(const char *proj, const char *model) {
             else { const int es = vg_size(et); if (es <= 0 || n > (uint64_t)(r.end - r.p) / (uint64_t)es) break; r.p += n * (uint64_t)es; }
         } else { const int es = vg_size(t); if (es <= 0) break; vg_n(&r, es > 8 ? 8 : es); }
     }
-#ifndef _WIN32
     munmap((void *)mp, sz);
-#endif
     return hasb ? ok : okn;
 }
 static void vis_init(Model *m, const char *model) {
@@ -394,7 +386,6 @@ static void vis_init(Model *m, const char *model) {
     }
     if (e && *e) snprintf(path, sizeof path, "%s", e);
     else {
-#ifndef _WIN32
         char dir[1024]; const char *sl = strrchr(model, '/'), *base = sl ? sl + 1 : model;
         snprintf(dir, sizeof dir, "%.*s", sl ? (int)(sl - model) : 1, sl ? model : ".");
         size_t bl = strlen(base);
@@ -420,7 +411,6 @@ static void vis_init(Model *m, const char *model) {
                      c->q4e ? ", or run: katana pull qwen4-vision" : ", or run: katana pull qwen3.6-vision");
             fprintf(stderr, "[vision: off, %s]\n", g_vis.why);
         }
-#endif
     }
     if (!path[0]) return;
     Vit *v = vit_load(path, 1, err, sizeof err);
@@ -506,9 +496,7 @@ static int vis_user_images(char *line, size_t cap) {
         } else {
             char ab[4200];
             vis_note(k, path, note, sizeof note);
-#ifndef _WIN32
             if (realpath(path, ab)) vis_note(k, ab, note, sizeof note);
-#endif
             fprintf(stderr, "[image %s: %dx%d, %d tokens]\n", path, g_vis.v[k].ow, g_vis.v[k].oh, g_vis.v[k].nt);
             n++;
         }

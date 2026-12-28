@@ -160,9 +160,9 @@ static int qtest(void) {
             e = fabs(dot_row(&W, r, x, sx, cols) - ref) / (mag + 1e-30);
             if (e > e_r) e_r = e;
         }
-        if (t != T_Q8_0 && t != T_Q4_1 && gpu_kind(&W) == T_Q8_0) {
+        if (t != T_Q8_0 && t != T_Q4_1 && t != T_Q5_1 && gpu_kind(&W) == T_Q8_0) {
             /* tipos que sobem no layout de 8 bits (escala float + 32 int8 por bloco de 32): a conversao tem que dar os
-               mesmos pesos do arquivo, bit a bit (Q4_1 e requantizado, fica de fora); nao precisa de placa */
+               mesmos pesos do arquivo, bit a bit (Q4_1, e Q5_1 sem Vulkan, sao requantizados: ficam de fora); nao precisa de placa */
             const long dif = gpu_pack8_diff(&W, rows, cols);
             printf("%-8s layout de 8 bits da placa: %ld pesos diferentes do arquivo em %d %s\n", TT[k].nome, dif, rows * cols, dif ? "FALHOU" : "OK");
             if (dif) fails++;

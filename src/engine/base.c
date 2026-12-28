@@ -22,6 +22,8 @@
 #define _USE_MATH_DEFINES            /* M_PI e as outras constantes */
 #define WIN32_LEAN_AND_MEAN
 #define NOMINMAX
+#define NOGDI                        /* PS_NULL, ERROR, OPAQUE... */
+#define NOWINMESSAGES                /* WM_PAINT... */
 #endif
 #include <stdio.h>
 #include <stdlib.h>

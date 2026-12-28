@@ -39,6 +39,7 @@ extern int grantpt(int);
 extern int unlockpt(int);
 extern char *ptsname(int);
 extern char **environ;
+#endif
 
 static double cm_now(void) { struct timespec ts; clock_gettime(CLOCK_MONOTONIC, &ts); return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9; }
 
@@ -159,7 +160,23 @@ static size_t ht_emit(const HT *h, char *out, size_t cap) {
 }
 
 static volatile sig_atomic_t g_cmd_int;
+#ifndef _WIN32
 static void cmd_on_sigint(int s) { (void)s; g_cmd_int = 1; }
+/* Ctrl+C para o comando em curso, e nao o katana, entre cmd_int_on e cmd_int_off */
+typedef struct sigaction CmdInt;
+static void cmd_int_on(CmdInt *old) {
+    struct sigaction sa;
+    memset(&sa, 0, sizeof sa); sa.sa_handler = cmd_on_sigint; sigemptyset(&sa.sa_mask);
+    sigaction(SIGINT, &sa, old);
+    g_cmd_int = 0;
+}
+static void cmd_int_off(CmdInt *old) { sigaction(SIGINT, old, NULL); }
+#else
+typedef int CmdInt;
+static BOOL WINAPI cmd_on_ctrl(DWORD ev) { if (ev != CTRL_C_EVENT) return FALSE; g_cmd_int = 1; return TRUE; }
+static void cmd_int_on(CmdInt *old) { (void)old; g_cmd_int = 0; SetConsoleCtrlHandler(cmd_on_ctrl, TRUE); }
+static void cmd_int_off(CmdInt *old) { (void)old; SetConsoleCtrlHandler(cmd_on_ctrl, FALSE); }
+#endif
 
 /* roda `sh -c cmd` em novo grupo de processos (setsid), stdin /dev/null, stdout+stderr no mesmo cano.
  * tmo = segundos (0 = sem limite). Devolve 0, ou -1 se nao conseguiu iniciar. */
@@ -193,6 +210,9 @@ static void ui_live(const char *b, size_t n) {
    Depois o sinal segue o caminho padrao. */
 static volatile pid_t g_fg_pid;
 static void (*g_cmd_tap)(const char *, size_t);     /* quem chamou quer ver a saida do comando enquanto ela chega */
+#ifdef _WIN32
+static void cmd_term_hook(void) {}       /* o objeto de trabalho do comando fecha com o katana e leva a arvore junto */
+#else
 static void cmd_on_term(int sig) {
     const pid_t p = g_fg_pid;
     if (p > 0) kill(-p, SIGTERM);
@@ -212,6 +232,41 @@ static void cmd_term_hook(void) {
         sigaction(sigs[i], &sa, NULL);
     }
 }
+#endif
+/* console: comando calado ha 15 s, avisa que segue rodando */
+static void cmd_beat(double *t_beat, double t0, int tmo) {
+    if (!g_ui_live || getenv("KATANA_UI") || cm_now() - *t_beat < 15.0) return;
+    *t_beat = cm_now();
+    fprintf(stderr, "\n[command still running, %.0f s", cm_now() - t0);
+    if (tmo > 0) fprintf(stderr, " of %d s allowed", tmo);
+    fprintf(stderr, "; Ctrl+C stops it]\n"); fflush(stderr);
+}
+#ifdef _WIN32
+/* acompanha o filho ja iniciado (saida em w->out) ate ele acabar, o prazo ou o Ctrl+C; fecha w */
+static void win_follow(WinProc *w, int tmo, HT *ht, int *rc, int *timedout, int *interrupted) {
+    CmdInt old; char buf[8192]; const double t0 = cm_now(); double t_beat = t0;
+    cmd_int_on(&old);
+    for (;;) {
+        if (g_cmd_int) { *interrupted = 1; break; }
+        if (tmo > 0 && cm_now() - t0 >= tmo) { *timedout = 1; break; }
+        const int ended = win_exited(w, 0, rc), n = win_recv(w->out, buf, sizeof buf, 100);
+        if (n > 0) { ht_add(ht, buf, (size_t)n); t_beat = cm_now(); ui_live(buf, (size_t)n); if (g_cmd_tap) g_cmd_tap(buf, (size_t)n); }
+        else if (n < 0) { while (!win_exited(w, 100, rc)) if (g_cmd_int || (tmo > 0 && cm_now() - t0 >= tmo)) { if (g_cmd_int) *interrupted = 1; else *timedout = 1; break; } break; }
+        else if (ended) break;                               /* o shell acabou e nada mais chega (processo em segundo plano segurando o cano) */
+        else cmd_beat(&t_beat, t0, tmo);
+    }
+    cmd_int_off(&old);
+    if (*timedout || *interrupted) *rc = 137; else win_job_release(w);
+    win_close(w, *timedout || *interrupted);
+}
+static int run_cmd_ex(const char *cmd, int tmo, HT *ht, int *rc, int *timedout, int *interrupted) {
+    static const char *const env[] = { "GIT_TERMINAL_PROMPT", "0", "PAGER", "cat", NULL }; WinProc w;
+    *rc = -1; *timedout = 0; *interrupted = 0;
+    if (!win_spawn_sh(&w, cmd, NULL, env, WP_OUT | WP_ERR_OUT)) return -1;
+    win_follow(&w, tmo, ht, rc, timedout, interrupted);
+    return 0;
+}
+#else
 static int run_cmd_ex(const char *cmd, int tmo, HT *ht, int *rc, int *timedout, int *interrupted) {
     int pf[2];
     cmd_term_hook();
@@ -242,10 +297,8 @@ static int run_cmd_ex(const char *cmd, int tmo, HT *ht, int *rc, int *timedout, 
     close(pf[1]); if (dn >= 0) close(dn);
     reap_add(pid);
     g_fg_pid = pid;
-    struct sigaction sa, old;
-    memset(&sa, 0, sizeof sa); sa.sa_handler = cmd_on_sigint; sigemptyset(&sa.sa_mask);
-    sigaction(SIGINT, &sa, &old);
-    g_cmd_int = 0;
+    CmdInt old;
+    cmd_int_on(&old);
     const double t0 = cm_now();
     double t_beat = t0;
     int exited = 0, st = 0, eof = 0;
@@ -261,12 +314,7 @@ static int run_cmd_ex(const char *cmd, int tmo, HT *ht, int *rc, int *timedout, 
             if (n > 0) { ht_add(ht, buf, (size_t)n); t_beat = cm_now(); ui_live(buf, (size_t)n); if (g_cmd_tap) g_cmd_tap(buf, (size_t)n); }
             else if (n == 0 || (errno != EINTR && errno != EAGAIN)) eof = 1;
         } else if (w == 0 && exited) break;                  /* o shell acabou e nada mais chega (processo em segundo plano segurando o cano) */
-        else if (w == 0 && g_ui_live && !getenv("KATANA_UI") && cm_now() - t_beat >= 15.0) {    /* console: comando calado, avisa que segue rodando */
-            t_beat = cm_now();
-            fprintf(stderr, "\n[command still running, %.0f s", cm_now() - t0);
-            if (tmo > 0) fprintf(stderr, " of %d s allowed", tmo);
-            fprintf(stderr, "; Ctrl+C stops it]\n"); fflush(stderr);
-        }
+        else if (w == 0) cmd_beat(&t_beat, t0, tmo);
     }
     close(pf[0]);
     if (*timedout || *interrupted) {
@@ -276,10 +324,11 @@ static int run_cmd_ex(const char *cmd, int tmo, HT *ht, int *rc, int *timedout, 
     }
     if (!exited) waitpid(pid, &st, 0);
     g_fg_pid = 0;
-    sigaction(SIGINT, &old, NULL);
+    cmd_int_off(&old);
     *rc = WIFEXITED(st) ? WEXITSTATUS(st) : 128 + (WIFSIGNALED(st) ? WTERMSIG(st) : 0);
     return 0;
 }
+#endif
 
 /* comando curto com saida completa (ate maxb, mantendo o fim); malloc, *rc codigo */
 static char *run_collect(const char *cmd, int tmo, size_t maxb, int *rc) {
@@ -290,20 +339,8 @@ static char *run_collect(const char *cmd, int tmo, size_t maxb, int *rc) {
     ht_emit(&h, o, maxb + 128);
     ht_free(&h);
     if (to) *rc = 124;
-    return o;
-}
-
-#else
-/* no Windows: pelo popen (sh do Git) com o prazo do timeout; fica com o inicio da saida */
-static char *run_collect(const char *cmd, int tmo, size_t maxb, int *rc) {
-    const size_t cap = strlen(cmd) * 4 + 80; char *c = (char *)malloc(cap), *q = (char *)malloc(cap); size_t n; char *o = NULL;
-    *rc = -1;
-    if (c && q && shq(cmd, q, cap - 40)) {
-        if (tmo > 0) snprintf(c, cap, "timeout -k 1 %d sh -c %s", tmo, q);
-        else snprintf(c, cap, "sh -c %s", q);
-        o = run_capture(c, maxb, rc, &n);
-    }
-    free(c); free(q);
-    return o;
-}
+#ifdef _WIN32
+    wp_crlf(o);
 #endif
+    return o;
+}

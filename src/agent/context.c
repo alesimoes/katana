@@ -864,11 +864,16 @@ static int compact_test_form(const char *form) {
     CK(strstr(T(0), "newer reading") != NULL, "superada: nao manda trazer de volta");
     CK(strstr(T(3), "R3 ") != NULL, "a leitura mais nova do mesmo arquivo fica");
     CK(ah_mask(&h, 0, 16500, 0) == 1 && strstr(T(2), "result of Bash make test was removed") && strstr(T(2), "error: line 7\nexit 2"), "depois a saida velha, com o fim dela");
-    { const char *q = strstr(T(2), "Read /"); char f[900] = "", got[64] = ""; if (q) snprintf(f, sizeof f, "%.*s", (int)strcspn(q + 5, "]\n"), q + 5);
+    { const char *q = strstr(T(2), "Read "); while (q && !fs_is_abs(q + 5)) q = strstr(q + 5, "Read ");
+      char f[900] = "", got[64] = ""; if (q) snprintf(f, sizeof f, "%.*s", (int)strcspn(q + 5, "]\n"), q + 5);
       FILE *fp = f[0] ? fopen(f, "rb") : NULL; struct stat st;
       if (fp) { got[fread(got, 1, 60, fp)] = 0; fclose(fp); }
       CK(strncmp(got, "R2 ", 3) == 0, "a saida que saiu volta inteira pelo Read do arquivo guardado");
+#ifdef _WIN32
+      CK(f[0] && stat(f, &st) == 0, "arquivo guardado existe"); }      /* a pasta do usuario ja e so dele: nao ha modo 0600 */
+#else
       CK(f[0] && stat(f, &st) == 0 && (st.st_mode & 0777) == 0600, "arquivo guardado so para o dono"); }
+#endif
     { AHist e = {0}; for (int i = 0; i < h.n; i++) ah_push(&e, h.v[i].role, h.v[i].s, strlen(h.v[i].s));
       ah_mask(&e, 0, 13700, 8); CK(strstr(e.v[4].s, "R1 ") == NULL && strstr(e.v[8].s, "R3 ") != NULL, "a etapa atual do plano fica"); ah_clear(&e); free(e.v); }
     CK(strstr(T(1), "R1 ") != NULL, "a leitura unica de um arquivo fica enquanto da");

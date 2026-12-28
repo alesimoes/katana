@@ -24,14 +24,9 @@ typedef int sock_t;
 #define SG_RATE 32768.0                 /* bytes por segundo: a rede mais lenta que ainda atende */
 #define SG_YOUNG_S 1.0                  /* conexao mais nova que isto nao e derrubada: um pedido normal chega em milissegundos */
 
-#ifndef _WIN32
 static pthread_mutex_t g_guard_mu = PTHREAD_MUTEX_INITIALIZER;
 #define GUARD_LOCK() pthread_mutex_lock(&g_guard_mu)
 #define GUARD_UNLOCK() pthread_mutex_unlock(&g_guard_mu)
-#else
-#define GUARD_LOCK() ((void)0)          /* Windows: uma conexao de cada vez */
-#define GUARD_UNLOCK() ((void)0)
-#endif
 
 static double guard_now(void) {         /* relogio que nao volta quando a hora do sistema muda */
 #ifdef _WIN32
@@ -108,7 +103,6 @@ static int req_forwarded(const char *hs) {
 }
 
 /* ---- vagas de conexao ---- */
-#ifndef _WIN32
 typedef struct { int used, head; sock_t s; uint32_t ip; unsigned gen; double t0; } SgSlot;    /* head = ainda lendo os cabecalhos */
 static SgSlot g_sg[SRV_MAX_CONN];
 static unsigned g_sg_gen;
@@ -153,6 +147,3 @@ static void sg_close(sock_t s, int at, unsigned gen) {
     sock_close(s);
     GUARD_UNLOCK();
 }
-#else
-static void sg_head_done(void) {}
-#endif

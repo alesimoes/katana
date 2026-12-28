@@ -145,7 +145,7 @@ static int fg_word_line(const FdText *t, const char *w, int wl) {
 }
 /* simbolo definido em def e citado no texto de use (o de menor df) */
 static int fg_sym_between(FdIndex *X, int def, const FdText *tu, char *name, size_t cap, int *dline) {
-    int best = -1; long bdf = 1L << 40;
+    int best = -1; long long bdf = 1LL << 40;
     for (int s = X->fs0[def]; s < X->fs0[def] + X->fsn[def] && s < X->fs0[def] + 400; s++) {
         const char *nm = fd_tstr(&X->T, X->sn[s]); const int l = (int)strlen(nm);
         if (l < 4 || fg_kw(nm, l) || !fd_has_word(tu->s, (int)tu->n, nm, l, 0)) continue;

@@ -1,6 +1,6 @@
 /* ---------- defense/av_persist.c: o que esta maquina inicia sozinha (so leitura) ----------
  * Lugares onde uma praga se deixa para voltar depois de reiniciar: servicos e timers do systemd, cron, inicializacao da sessao, arquivos do
- * shell, ld.so.preload, chaves de ssh, sudoers, udev, extensoes de navegador, processos rodando de lugar estranho, LaunchAgents do macOS.
+ * shell, ld.so.preload, chaves de ssh, sudoers, udev, modulos do nucleo, PAM, ganchos de pacotes, inicio do Python, contas, extensoes de navegador e de editor, processos rodando de lugar estranho, LaunchAgents do macOS.
  * root= examina outro disco montado (a maquina suspeita desligada, lida por uma limpa: o jeito mais confiavel). */
 typedef struct { char place[28], *path, *what; AvRes *r; long long mtime; } AvPv;
 typedef struct { AvPv *v; int n, cap; long denied; const char *root; } AvPvs;
@@ -125,6 +125,70 @@ static void av_pv_grep(AvPvs *s, const char *place, const char *path, const char
 static void av_pv_udev(AvPvs *s, const char *place, const char *path) { char *t = av_text(s, path); if (!t) return; for (char *l = strtok(t, "\n"); l; l = strtok(NULL, "\n")) { const char *q = strstr(l, "RUN+="); if (!q) q = strstr(l, "RUN="); if (*l == '#' || !q) continue; AvPv *v = av_pv(s, place, path, q); if (v) av_cmd(s, v->r, strchr(q, '=') + 1, 1); } free(t); }
 static void av_pv_sudo(AvPvs *s, const char *place, const char *path) { av_pv_grep(s, place, path, "NOPASSWD", 5, "sudo-without-password", "gives administrator power without asking for a password"); }
 
+/* lugares menos lembrados: modulos do nucleo, login (PAM), ganchos do gerenciador de pacotes, bibliotecas, contas, inicio do Python */
+static void av_pv_mods(AvPvs *s, const char *place, const char *path) { char *t = av_text(s, path); if (!t) return; for (char *l = strtok(t, "\n"); l; l = strtok(NULL, "\n")) { while (*l == ' ' || *l == '\t') l++; if (*l && *l != '#' && *l != ';') av_pv(s, place, path, l); } free(t); }
+static void av_pv_modprobe(AvPvs *s, const char *place, const char *path) { char *t = av_text(s, path); if (!t) return; for (char *l = strtok(t, "\n"); l; l = strtok(NULL, "\n")) { while (*l == ' ' || *l == '\t') l++; if (strncmp(l, "install ", 8)) continue; const char *c = strchr(l + 8, ' '); if (!c || strstr(c, "/bin/true") || strstr(c, "/bin/false")) continue; AvPv *v = av_pv(s, place, path, l); if (v) av_cmd(s, v->r, c, 1); } free(t); }
+static void av_pv_pam(AvPvs *s, const char *place, const char *path) {
+    char *t = av_text(s, path); if (!t) return;
+    for (char *l = strtok(t, "\n"); l; l = strtok(NULL, "\n")) {
+        while (*l == ' ' || *l == '\t') l++;
+        if (!*l || *l == '#') continue;
+        const char *x = strstr(l, "pam_exec.so"), *a = strstr(l, " /"); if (!a) a = strstr(l, "\t/");
+        const int odd = a && strstr(a, ".so") && strncmp(a + 1, "/lib/", 5) && strncmp(a + 1, "/lib64/", 7) && strncmp(a + 1, "/usr/lib", 8);
+        if (!x && !odd) continue;
+        AvPv *v = av_pv(s, place, path, l); if (!v) continue;
+        if (x) { av_hit(v->r, strstr(l, "expose_authtok") ? 50 : 15, 0, "login-runs-program", "%s at every login", strstr(l, "expose_authtok") ? "hands the typed password to a program" : "runs a program"); av_cmd(s, v->r, x + 11, 1); }
+        if (odd) av_hit(v->r, 45, 0, "login-module-outside", "a login module outside the system folders can record or accept passwords");
+    }
+    free(t);
+}
+static void av_pv_apt(AvPvs *s, const char *place, const char *path) { char *t = av_text(s, path); if (!t) return; for (char *l = strtok(t, "\n"); l; l = strtok(NULL, "\n")) { while (*l == ' ' || *l == '\t') l++; if (*l == '/' || *l == '#' || (!strstr(l, "Invoke") && !strstr(l, "Pre-Install-Pkgs"))) continue; AvPv *v = av_pv(s, place, path, l); if (v) av_cmd(s, v->r, l, 1); } free(t); }
+static void av_pv_ldconf(AvPvs *s, const char *place, const char *path) { char *t = av_text(s, path); if (!t) return; for (char *l = strtok(t, "\n"); l; l = strtok(NULL, "\n")) { while (*l == ' ') l++; if (*l != '/') continue; const int tmp = av_temp_path(l), home = !strncmp(l, "/home/", 6); AvPv *v = av_pv(s, place, path, l); if (v && (tmp || home)) av_hit(v->r, tmp ? 50 : 20, 0, "library-folder", "every program looks for libraries in %s folder", tmp ? "a temporary" : "a user's"); } free(t); }
+static void av_pv_pth(AvPvs *s, const char *place, const char *path) {
+    char *t = av_text(s, path); if (!t) return;
+    const char *b = av_basename(path); const int cust = !strcmp(b, "sitecustomize.py") || !strcmp(b, "usercustomize.py");
+    if (cust) { AvPv *v = av_pv(s, place, path, "(runs each time Python starts)"); if (v) { av_hit(v->r, 5, 0, "python-startup", "runs each time Python starts"); av_cmd(s, v->r, t, 0); } free(t); return; }
+    for (char *l = strtok(t, "\n"); l; l = strtok(NULL, "\n")) { if (strncmp(l, "import ", 7) && strncmp(l, "import\t", 7)) continue; AvPv *v = av_pv(s, place, path, l); if (!v) continue; av_cmd(s, v->r, l, 0); const size_t n = strlen(l); if (av_ifind(l, n, "exec(") >= 0 && (av_ifind(l, n, "base64") >= 0 || av_ifind(l, n, "urlopen") >= 0 || av_ifind(l, n, "zlib") >= 0 || av_ifind(l, n, "subprocess") >= 0)) av_hit(v->r, 55, 0, "python-startup", "decodes or downloads code and runs it each time Python starts"); }
+    free(t);
+}
+static void av_pv_python(AvPvs *s, const char *lib) {      /* <lib>/python3.X/{site,dist}-packages: so os arquivos de inicio */
+    DIR *d = opendir(lib); if (!d) return;
+    for (struct dirent *e; (e = readdir(d)); ) if (!strncmp(e->d_name, "python", 6)) { static const char *const P[] = {"site-packages", "dist-packages"}; for (int i = 0; i < 2; i++) { char q[2300]; snprintf(q, sizeof q, "%.1800s/%.200s/%s", lib, e->d_name, P[i]); av_pv_dir(s, "python startup", q, ".pth", av_pv_pth, 0); av_pv_dir(s, "python startup", q, "customize.py", av_pv_pth, 0); } }
+    closedir(d);
+}
+static void av_pv_passwd(AvPvs *s, const char *place, const char *path) {
+    char *t = av_text(s, path); if (!t) return;
+    for (char *l = strtok(t, "\n"); l; l = strtok(NULL, "\n")) {
+        const size_t u = strcspn(l, ":"); const char *q = l[u] ? strchr(l + u + 1, ':') : NULL; if (!q) continue;
+        const long id = atol(q + 1); const char *sh = strrchr(l, ':') + 1; const int in = *sh && !strstr(sh, "nologin") && !strstr(sh, "/false") && !strstr(sh, "/sync"); char w[200]; snprintf(w, sizeof w, "user %.*s, number %ld, shell %.60s", (int)(u < 60 ? u : 60), l, id, sh);
+        const int two = !id && (u != 4 || strncmp(l, "root", 4)), nopw = q - (l + u) == 1; if (!two && !nopw && !(in && id > 0 && id < 1000 && strstr(sh, "sh"))) continue;
+        AvPv *v = av_pv(s, place, path, w); if (!v) continue;
+        if (two) av_hit(v->r, 60, 0, "second-root", "another user with the power of root");
+        if (nopw) av_hit(v->r, 50, 0, "no-password", "enters without a password");
+        if (!two && !nopw) av_hit(v->r, 10, 0, "service-user-with-shell", "an account of the system that can open a session");
+    }
+    free(t);
+}
+/* disco do Windows montado: pastas de inicializacao e tarefas agendadas (XML em UTF-16) */
+static void av_pv_wintask(AvPvs *s, const char *place, const char *path) {
+    size_t n; uint8_t *t = av_slurp(path, 2 << 20, &n, NULL); if (!t) { if (errno == EACCES) s->denied++; return; }
+    size_t m = 0; if (n > 2 && t[0] == 0xFF && t[1] == 0xFE) { for (size_t i = 2; i + 1 < n; i += 2) t[m++] = t[i + 1] || !t[i] ? '?' : t[i]; t[m] = 0; } else { m = n; for (size_t i = 0; i < n; i++) if (!t[i]) t[i] = ' '; }
+    char w[1200] = ""; for (const char *p = (char *)t; (p = strstr(p, "<Command>")); ) { p += 9; const char *e = strstr(p, "</Command>"); if (!e) break; const char *a = strstr(e, "<Arguments>"), *b = a ? strstr(a, "</Arguments>") : NULL; const size_t k = strlen(w); snprintf(w + k, sizeof w - k, "%s%.*s %.*s", k ? " ; " : "", (int)(e - p > 400 ? 400 : e - p), p, b ? (int)(b - a - 11 > 400 ? 400 : b - a - 11) : 0, b ? a + 11 : ""); p = e; }
+    free(t); if (!w[0]) return;
+    AvPv *v = av_pv(s, place, path, w); if (!v) return;
+    av_cmd(s, v->r, w, 0); const size_t l = strlen(w);
+    if (av_ifind(w, l, "\\appdata\\") >= 0 || av_ifind(w, l, "\\temp\\") >= 0 || av_ifind(w, l, "%appdata%") >= 0 || av_ifind(w, l, "\\users\\public\\") >= 0) av_hit(v->r, 25, 0, "runs-from-user-folder", "runs from a user or temporary folder (some updaters do it too)");
+    if (av_ifind(w, l, "powershell") >= 0 || av_ifind(w, l, "mshta") >= 0 || av_ifind(w, l, "wscript") >= 0 || av_ifind(w, l, "rundll32") >= 0) av_hit(v->r, 10, 0, "starts-interpreter", "starts an interpreter or a program that runs the code of others");
+}
+static void av_pv_windows(AvPvs *s, const char *rt) {
+    char p[2600]; struct stat st; snprintf(p, sizeof p, "%.1000s/Windows/System32", rt); if (stat(p, &st) != 0) return;
+    snprintf(p, sizeof p, "%.1000s/Windows/System32/Tasks", rt); av_pv_dir(s, "windows task", p, "", av_pv_wintask, 8);
+    snprintf(p, sizeof p, "%.1000s/ProgramData/Microsoft/Windows/Start Menu/Programs/StartUp", rt); av_pv_dir(s, "windows startup folder", p, "", av_pv_script, 0);
+    char u[1100]; snprintf(u, sizeof u, "%.1000s/Users", rt); DIR *d = opendir(u);
+    for (struct dirent *e; d && (e = readdir(d)); ) if (e->d_name[0] != '.') { snprintf(p, sizeof p, "%.1000s/%.255s/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup", u, e->d_name); av_pv_dir(s, "windows startup folder", p, "", av_pv_script, 0); }
+    if (d) closedir(d);
+}
+
 /* extensoes de navegador: valor de texto de uma chave, sem leitor de JSON completo (o manifesto e curto e so serve para mostrar) */
 static int av_jval(const char *t, const char *key, int top, char *o, size_t cap) {
     char k[80]; snprintf(k, sizeof k, "\"%s\"", key); o[0] = 0; const char *from = t; int dep = 0;
@@ -174,6 +238,13 @@ static void av_pv_browsers(AvPvs *s, const char *home) {
     }
 }
 #ifdef __linux__
+static void av_exe_signs(AvRes *r, const char *x, const char *c) {      /* x = programa (readlink de /proc/N/exe), c = linha de comando */
+    const int del = strstr(x, " (deleted)") != NULL, mem = !strncmp(x, "/memfd:", 7), tmp = av_temp_path(x);
+    if (mem) av_hit(r, 40, 0, "runs-from-memory", "the program exists only in memory, with no file (containers and some launchers do it too)");
+    if (tmp) av_hit(r, 30, 0, "runs-from-temp", "runs from a temporary folder (portable applications do it too)");
+    if (tmp && del) av_hit(r, 30, 0, "deleted-program", "its file was erased while it runs");
+    if (c[0] == '[') av_hit(r, 45, 0, "false-kernel-name", "uses a name in brackets, like a kernel task, but has a program file");
+}
 static void av_pv_procs(AvPvs *s) {
     DIR *d = opendir("/proc"); if (!d) return;
     for (struct dirent *e; (e = readdir(d)); ) {
@@ -182,15 +253,19 @@ static void av_pv_procs(AvPvs *s) {
         x[k] = 0; snprintf(p, sizeof p, "/proc/%s/cmdline", e->d_name); size_t n = 0; char *t = (char *)av_slurp(p, 500, &n, NULL); if (t) { for (size_t i = 0; i + 1 < n; i++) if (!t[i]) t[i] = ' '; snprintf(c, sizeof c, "%s", t); free(t); }
         const int del = strstr(x, " (deleted)") != NULL, mem = !strncmp(x, "/memfd:", 7), tmp = av_temp_path(x); if (!tmp && !mem && c[0] != '[' && !(del && av_ifind(c, strlen(c), "stratum") >= 0)) continue;
         snprintf(w, sizeof w, "process %s: %s", e->d_name, c); snprintf(p, sizeof p, "/proc/%s/exe", e->d_name); AvPv *v = av_pv(s, "running process", x, w); if (!v) continue;
-        if (mem) av_hit(v->r, 40, 0, "runs-from-memory", "the program exists only in memory, with no file (containers and some launchers do it too)");
-        if (tmp) av_hit(v->r, 30, 0, "runs-from-temp", "runs from a temporary folder (portable applications do it too)");
-        if (tmp && del) av_hit(v->r, 30, 0, "deleted-program", "its file was erased while it runs");
-        if (c[0] == '[') av_hit(v->r, 45, 0, "false-kernel-name", "uses a name in brackets, like a kernel task, but has a program file");
+        av_exe_signs(v->r, x, c);
     }
     closedir(d);
 }
 #endif
 static int av_pv_cmp(const void *a, const void *b) { const AvPv *x = a, *y = b; if (x->r->pts != y->r->pts) return y->r->pts - x->r->pts; const int c = strcmp(x->place, y->place); return c ? c : strcmp(x->path, y->path); }
+static void av_pv_print(AvOut *o, const AvPvs *s, int all) {
+    for (int i = 0; i < s->n; i++) {
+        AvPv *v = &s->v[i]; if (v->r->pts < 10 && !all) continue;
+        char d[40]; av_date(v->mtime, d, sizeof d); av_p(o, "\n[%s, score %d] %s: %s%s%s\n    %.400s\n", v->r->pts >= AV_SUSPECT ? "SUSPICIOUS" : v->r->pts >= 10 ? "look" : "ok", v->r->pts, v->place, AV_CLEAN(v->path), v->mtime ? "  changed " : "", v->mtime ? d : "", AV_CLEAN(v->what)); av_print_finds(o, v->r);
+    }
+}
+static void av_pv_free(AvPvs *s) { for (int i = 0; i < s->n; i++) { free(s->v[i].path); free(s->v[i].what); free(s->v[i].r); } while (g_av_nclean) free(g_av_clean[--g_av_nclean]); free(s->v); s->v = NULL; s->n = 0; }
 static int av_op_persistence(AvOut *o, const char *root, int all) {
     if (!av_rules_init()) return av_err(o, "%s", g_avr.err);
     char rt[1000] = ""; struct stat st; if (root && *root && strcmp(root, "/")) { snprintf(rt, sizeof rt, "%s", root); size_t l = strlen(rt); while (l > 1 && rt[l - 1] == '/') rt[--l] = 0; if (stat(rt, &st) != 0 || !S_ISDIR(st.st_mode)) return av_err(o, "root must be the folder where the other disk is mounted"); }
@@ -208,6 +283,13 @@ static int av_op_persistence(AvOut *o, const char *root, int all) {
     if (lstat(AV_AT("/etc/ld.so.preload"), &st) == 0) av_pv_grep(&s, "ld.so.preload", p, "", 50, "preload", "this library is forced into EVERY program: almost no system needs it, and rootkits use it");
     if (lstat(AV_AT("/etc/sudoers"), &st) == 0) av_pv_sudo(&s, "sudo rule", p);
     av_pv_dir(&s, "sudo rule", AV_AT("/etc/sudoers.d"), "", av_pv_sudo, 0); av_pv_dir(&s, "udev rule", AV_AT("/etc/udev/rules.d"), "", av_pv_udev, 0);
+    static const char *const GN[] = {"/etc/systemd/system-generators", "/usr/local/lib/systemd/system-generators", "/run/systemd/system-generators", "/etc/NetworkManager/dispatcher.d", "/etc/update-motd.d", "/etc/X11/Xsession.d", "/etc/kernel/postinst.d"}; for (int i = 0; i < 7; i++) av_pv_dir(&s, i < 3 ? "service generator" : i == 3 ? "network script" : i == 4 ? "login message script" : i == 5 ? "session startup" : "kernel update script", AV_AT(GN[i]), "", av_pv_script, 1);
+    av_pv_dir(&s, "user service", AV_AT("/usr/lib/systemd/user"), ".service", av_pv_unit, 1);
+    av_pv_dir(&s, "kernel module", AV_AT("/etc/modules-load.d"), ".conf", av_pv_mods, 0); av_pv_mods(&s, "kernel module", AV_AT("/etc/modules")); av_pv_dir(&s, "kernel module", AV_AT("/etc/modprobe.d"), ".conf", av_pv_modprobe, 0);
+    av_pv_dir(&s, "login rule", AV_AT("/etc/pam.d"), "", av_pv_pam, 0); av_pv_dir(&s, "package manager hook", AV_AT("/etc/apt/apt.conf.d"), "", av_pv_apt, 0); av_pv_dir(&s, "library folder", AV_AT("/etc/ld.so.conf.d"), ".conf", av_pv_ldconf, 0);
+    if (lstat(AV_AT("/etc/passwd"), &st) == 0) av_pv_passwd(&s, "account", p);
+    av_pv_python(&s, AV_AT("/usr/lib")); av_pv_python(&s, AV_AT("/usr/local/lib")); if (lstat(AV_AT("/etc/ssh/sshrc"), &st) == 0) av_pv_script(&s, "ssh login script", p);
+    if (*rt) av_pv_windows(&s, rt);
     static const char *const LA[] = {"/Library/LaunchAgents", "/Library/LaunchDaemons"}; for (int i = 0; i < 2; i++) av_pv_dir(&s, "launch agent", AV_AT(LA[i]), ".plist", av_pv_script, 0);
     /* pastas de usuario: as legiveis em /home, /Users e /root; sem root=, tambem a do usuario atual */
     char (*h)[1100] = calloc(66, sizeof *h); int nh = 0; if (!h) return av_err(o, "out of memory");
@@ -220,6 +302,9 @@ static int av_op_persistence(AvOut *o, const char *root, int all) {
         av_pv_dir(&s, "user service", AV_HM(".config/systemd/user"), ".service", av_pv_unit, 1); av_pv_dir(&s, "session startup", AV_HM(".config/autostart"), ".desktop", av_pv_unit, 0); av_pv_dir(&s, "launch agent", AV_HM("Library/LaunchAgents"), ".plist", av_pv_script, 0);
         static const char *const F[] = {".bashrc", ".bash_profile", ".bash_login", ".profile", ".zshrc", ".zprofile", ".zshenv", ".xprofile", ".xsessionrc", ".bash_logout", ".config/fish/config.fish"}; for (int k = 0; k < 11; k++) if (lstat(AV_HM(F[k]), &st) == 0) av_pv_shell(&s, "shell startup", q);
         static const char *const K[] = {".ssh/authorized_keys", ".ssh/authorized_keys2"}; for (int k = 0; k < 2; k++) if (lstat(AV_HM(K[k]), &st) == 0) av_pv_keys(&s, "ssh key", q);
+        if (lstat(AV_HM(".ssh/rc"), &st) == 0) av_pv_script(&s, "ssh login script", q);
+        av_pv_python(&s, AV_HM(".local/lib")); av_pv_dir(&s, "session startup", AV_HM(".config/plasma-workspace/env"), "", av_pv_script, 0); if (lstat(AV_HM(".gitconfig"), &st) == 0) av_pv_grep(&s, "git hook folder", q, "hooksPath", 8, "git-hooks", "every git command runs scripts from this folder");
+        static const char *const ED[] = {".vscode/extensions", ".vscode-oss/extensions", ".cursor/extensions", ".windsurf/extensions"}; for (int k = 0; k < 4; k++) { DIR *d = opendir(AV_HM(ED[k])); for (struct dirent *e; d && (e = readdir(d)); ) if (e->d_name[0] != '.' && strcmp(e->d_name, "extensions.json")) { char m[4600]; snprintf(m, sizeof m, "%.4200s/%.255s", q, e->d_name); av_pv(&s, "editor extension", m, e->d_name); } if (d) closedir(d); }
         av_pv_browsers(&s, h[i]);
         #undef AV_HM
     }
@@ -233,13 +318,8 @@ static int av_op_persistence(AvOut *o, const char *root, int all) {
     av_p(o, "%s: %d startup items read (nothing was changed): %d suspicious, %d worth a look\n", *rt ? AV_CLEAN(rt) : "This machine", s.n, sus, wk);
     if (s.denied) av_p(o, "NOT examined: %ld place(s) without permission. Run `sudo katana malware persistence` in a terminal to include them.\n", s.denied);
     if (late) av_p(o, "INCOMPLETE: stopped by the time limit.\n");
-    for (int i = 0; i < s.n; i++) {
-        AvPv *v = &s.v[i]; if (v->r->pts < 10 && !all) continue;
-        char d[40]; av_date(v->mtime, d, sizeof d); av_p(o, "\n[%s, score %d] %s: %s%s%s\n    %.400s\n", v->r->pts >= AV_SUSPECT ? "SUSPICIOUS" : v->r->pts >= 10 ? "look" : "ok", v->r->pts, v->place, AV_CLEAN(v->path), v->mtime ? "  changed " : "", v->mtime ? d : "", AV_CLEAN(v->what)); av_print_finds(o, v->r);
-    }
+    av_pv_print(o, &s, all);
     av_p(o, "\nitems by place:"); for (int i = 0; i < s.n; i++) { int first = 1, c = 0; for (int j = 0; j < i; j++) if (!strcmp(s.v[j].place, s.v[i].place)) { first = 0; break; } if (!first) continue; for (int j = i; j < s.n; j++) c += !strcmp(s.v[j].place, s.v[i].place); av_p(o, " %s %d;", s.v[i].place, c); }
     av_p(o, "\nAsk the user about each item before removing anything: an unknown name is not a proof. all=true lists every item. ssh keys and extensions nobody recognizes deserve attention even with no sign.\n");
-    for (int i = 0; i < s.n; i++) { free(s.v[i].path); free(s.v[i].what); free(s.v[i].r); }
-    while (g_av_nclean) free(g_av_clean[--g_av_nclean]);
-    free(s.v); av_end(o, 1); return 0;
+    av_pv_free(&s); av_end(o, 1); return 0;
 }

@@ -153,7 +153,7 @@ One compilation unit (`src/katana.c`), GGUF in, tokens out, no external service.
 | Vulkan | Main GPU path for the language models; SPIR-V compiled at development time. | `src/engine/vk_*.c`, `vk/` | **working** | Measured earlier on an RTX 3050 4 GB (`docs/comparisons.md`). |
 | OpenCL | Older GPU path, kept. | `src/engine/cpu_kernels.c` | **working** | Not the main path. |
 | CUDA | Driver API through `dlopen`, kernels as PTX text, no SDK; used by the image engines only (owner exception to "nothing proprietary"). | `src/engine/cu_*.c`, `src/render/sdcu.c`, `fxdit_cu.c`, `tools/cuda/` | **working** | Measured against the CPU in `docs/render.md`; the language model does not run on CUDA. |
-| Windows | `build.bat`, clang-cl from the Visual Studio 2022 Build Tools; POSIX names through a small layer. Curriculum, Render tool, LSP, Find, worktree and the maintained code index are not ported. | `build.bat`, `src/engine/wincompat.h` | **partial** | Not compiled or linked on Windows. Checked on Linux only, with gcc against stub Windows headers (no errors). |
+| Windows | `build.bat`, clang-cl; POSIX names through a small layer; commands through the bash of Git. The studio, the expert arena, the web page and others are not ported: `docs/windows.md`. | `build.bat`, `src/engine/wincompat.h`, `src/engine/winproc.c` | **partial** | Built, linked and tested without a model by `.github/workflows/windows.yml`. |
 
 ## Request paths
 
@@ -196,5 +196,5 @@ One compilation unit (`src/katana.c`), GGUF in, tokens out, no external service.
 - Nothing here was measured again. Figures cited in `docs/` were taken on one machine (RTX 3050 Laptop 4 GB, Linux) on earlier dates, and many recent changes were never measured on the model.
 - The engine was not rebuilt and no test was run for this page; status comes from the code present and the checks the documents record. Component names and file lists were checked against `src/` and `docs/` on 2026-11-27; on 2026-12-07 only what changed since then was checked again.
 - Whether the UIOE, the tool set, the grammar, the sampler or the index improve the real model's answers is unknown: no Qwen3.6 measurement of them is recorded.
-- Windows was not built after the recent work. Specialization was judged from code and notes.
+- Specialization was judged from code and notes.
 - Some older notes still carry stale status lines (for example the code-index design note and the embedding notes).
