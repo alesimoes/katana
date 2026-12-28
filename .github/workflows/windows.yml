@@ -5,7 +5,7 @@ on:
   workflow_dispatch:
     inputs:
       otimizado:
-        description: compila com /O2 como na main (cerca de 25 min)
+        description: compila com /O2 como na main (cerca de 30 min)
         type: boolean
         default: false
   push:
