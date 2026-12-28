@@ -66,13 +66,17 @@ def out(name, j, d):
     t = json.dumps(j).encode(); t += b' ' * (-len(t) % 4)
     open(name, 'wb').write(struct.pack('<III', 0x46546c67, 2, 28 + len(t) + len(d)) + struct.pack('<II', len(t), 0x4e4f534a) + t + struct.pack('<II', len(d), 0x4e4942) + d)
 c = lambda: (json.loads(json.dumps(j)), bytearray(d))
-J, D = c(); D[0:4] = struct.pack('<f', float('nan')); out('nan.glb', J, D)
-J, D = c(); o = J['bufferViews'][1]['byteOffset']; D[o:o+4] = struct.pack('<I', 999999); out('index.glb', J, D)
-J, D = c(); o = J['bufferViews'][1]['byteOffset']
-for i in range(o, len(D) - 11, 12): D[i:i+4], D[i+4:i+8] = D[i+4:i+8], D[i:i+4]
+# onde cada coisa esta sai do proprio arquivo: a peca pode ser de qualquer modulo, cada um com a sua ordem
+p = j['meshes'][0]['primitives'][0]
+def at(a): v = j['bufferViews'][a['bufferView']]; return v.get('byteOffset', 0) + a.get('byteOffset', 0)
+I = j['accessors'][p['indices']]; o = at(I); w, F = {5123: (2, '<H'), 5125: (4, '<I')}[I['componentType']]; P = at(j['accessors'][p['attributes']['POSITION']]); M = at(j['accessors'][p['attributes']['NORMAL']])
+J, D = c(); D[P:P+4] = struct.pack('<f', float('nan')); out('nan.glb', J, D)
+J, D = c(); D[o:o+w] = struct.pack(F, 65000 if w == 2 else 999999); out('index.glb', J, D)
+J, D = c()
+for i in range(o, o + I['count'] * w, 3 * w): D[i:i+w], D[i+w:i+2*w] = D[i+w:i+2*w], D[i:i+w]
 out('turned.glb', J, D)
-J, D = c(); D[12:24] = struct.pack('<fff', 0, 3, 0); out('normal.glb', J, D)
-J, D = c(); J['accessors'][0]['max'][1] += 1; out('minmax.glb', J, D)
+J, D = c(); D[M:M+12] = struct.pack('<fff', 0, 3, 0); out('normal.glb', J, D)
+J, D = c(); J['accessors'][p['attributes']['POSITION']]['max'][1] += 1; out('minmax.glb', J, D)
 J, D = c(); J['nodes'][0]['scale'] = [100, 100, 100]; J['nodes'][0]['scale'][1] = 9000; out('size.glb', J, D)
 J, D = c(); J['nodes'][0]['children'] = [0]; out('loop.glb', J, D)
 J, D = c(); J['accessors'][0]['count'] = 10**7; out('past.glb', J, D)
