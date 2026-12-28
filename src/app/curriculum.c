@@ -891,6 +891,10 @@ static int cu_args_grounded(const char *args, const char *seen, const char *decl
         Buf vb = {0}; js_string(&q, &vb); q--;
         const char *nx = q + 1; while (*nx == ' ') nx++;
         int ok = *nx == ':' || !vb.p || !*vb.p || !strcmp(vb.p, "true") || !strcmp(vb.p, "false") || cu_ci_has(seen, vb.p) || cu_ci_has(decl, vb.p);
+        if (!ok && strlen(vb.p) == 10 && (!strcmp(vb.p + 4, "-01-01") || !strcmp(vb.p + 4, "-12-31"))) {      /* o primeiro e o ultimo dia de um ano pedido */
+            const char yr[5] = {vb.p[0], vb.p[1], vb.p[2], vb.p[3], 0};
+            ok = cu_ci_has(seen, yr);
+        }
         if (!ok && strchr(vb.p, '-')) {
             ok = 1;
             char *cp = strdup(vb.p);
