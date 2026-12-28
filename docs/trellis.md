@@ -7,7 +7,7 @@ inside the engine, in C, with no Python and no external program. The model is TR
 **State: under construction. No object from a photo yet.** Every stage up to a heavy mesh with one color per vertex is written
 (`katana trellis generate`), and each part matches an independent numpy reference on tiny random models. With the real weights,
 what has run is the image input, the image encoder, the structure flow (on the card, 22 network calls in 264 s) and, with an
-invented structure, the stages after it. The chain cannot be closed on a real photo because the structure decoder (148 MB, another
+invented structure (a sphere shell), every stage after it down to the GLB (572 s in the 512 mode; the default 1024 cascade has not run). The chain cannot be closed on a real photo because the structure decoder (148 MB, another
 repository) is not on the machine: it was not authorized. No output of a real weight was compared with the public implementation.
 See "What is done", "What ran with the real weights" and "What is missing".
 
@@ -192,6 +192,13 @@ its product kernels only read Q4_K / Q5_K weights.
 | image encoder at 512 | 1029 tokens in 7.7 s on the CPU; finite, each token normalized; min -29, max 25 after the final norm, not explained and not compared with anything |
 | `katana trellis gpucheck 512 320` (structure flow, random input, card against CPU) | largest difference / largest value 9.9e-5 |
 | structure stage, 12 steps | 22 network calls of 4096 tokens, 11 to 12 s each, 264 s; weights resident on the card (2.4 GB); latent finite, deviation 0.56 |
+
+| `katana trellis generate <photo> <prefix> --mode 512 --structure sphere` (invented structure: a sphere shell of 2728 voxels) | all stages after the structure ran: shape flow 21 calls in 234 s, shape decoder 75 s (CPU), 1.29 M voxels at 512, mesh of 1.29 M vertices and 2.84 M triangles, material flow 12 calls in 146 s, material decoder 84 s (CPU), GLB of 65 MB; 572 s in all |
+
+About that last run: it is a smoke test, not an object. The mesh is a shell around the invented sphere (radius 0.31 to 0.35), edges
+about one voxel long, 86% of the edges with exactly two faces (5% open, 9% with more than two); the material is inside [0, 1.06] and
+its mean color is a bronze close to the object of the photo. That says the stages connect and give finite, plausible numbers; it
+does not say they are right. Nobody looked at a rendering of it.
 
 The structure latent cannot be judged without its decoder. Until one real object comes out and looks like the photo, a wrong
 reading somewhere in the chain would not be noticed by any of these checks.
