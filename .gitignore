@@ -37,4 +37,5 @@ tmp-pqc/
 tools/mathtest/mathtest
 tools/forensictest/forensictest
 tools/forensictest/forensictest-asan
-tools/forensictest/sha2.inc
+tools/deformtest/deformtest
+nettest.*/
