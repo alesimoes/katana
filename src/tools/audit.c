@@ -43,7 +43,7 @@ static void ct_audit(const char *js, const char *end, char *out, size_t cap) {
 /* katana audit <pasta ou arquivo> [--low] [--groups g,h] */
 static int audit_main(int argc, char **argv) {
     SxReq q; memset(&q, 0, sizeof q); q.path = "."; q.minconf = 1; q.limit = 4000; q.tmax = 600; q.groups = SG_ALL; char err[300];
-    for (int i = 1; i < argc; i++) {
+    for (int i = 0; i < argc; i++) {
         if (!strcmp(argv[i], "--low")) q.minconf = 0;
         else if (!strcmp(argv[i], "--groups") && i + 1 < argc) { if (!ad_groups(argv[++i], &q.groups, err, sizeof err)) { fprintf(stderr, "%s\n", err); return 2; } }
         else if (argv[i][0] == '-') { fprintf(stderr, "uso: katana audit [pasta ou arquivo] [--low] [--groups injection,memory,...]\n"); return 2; }

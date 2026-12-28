@@ -8,7 +8,7 @@ typedef struct SxW { SxFile *f; int fi, L; SxFn *fn; int fnx; SxState s; int loo
                      SxVal cbv, cret; int incl; int nx, xfree[SX_NP], xclean[SX_NP]; uint16_t xcl[SX_NP]; const char *glob[32]; int nglob; } SxW;
 typedef struct { SxVal v; const char *chain, *base; int nx, call; } SxPx;
 typedef struct { int n, a[12], b[12]; const char *kw[12]; SxVal v[12]; const char *ch[12]; int more; } SxArgs;
-static SxNm *g_sx_nm; static int g_sx_nmn, g_sx_nmc;
+static SxNm **g_sx_nm; static int g_sx_nmn, g_sx_nmc;
 static SxVal w_expr(SxW *w, int a, int b);
 static SxPx w_one(SxW *w, int i, int b);
 static int w_stmt(SxW *w, int i, int e);
@@ -25,11 +25,13 @@ static void sx_conc_access(SxW *w, const char *k, int wr, int rmw, int line);
 static void sx_conc_exit(SxW *w, int line);
 static void sx_misuse_call(SxW *w, const char *nm, SxArgs *A, int line);
 
+/* a tabela guarda ponteiros: quem chama segura o SxNm enquanto avalia outras expressoes, e a tabela pode crescer no meio */
 static const SxNm *sx_nm(const char *k, int L) {
-    if (g_sx_nmn * 2 >= g_sx_nmc) { SxNm *o = g_sx_nm; const int oc = g_sx_nmc; g_sx_nmc = oc ? oc * 2 : 4096; g_sx_nm = (SxNm *)calloc((size_t)g_sx_nmc, sizeof *o);
-        for (int i = 0; i < oc; i++) if (o[i].k) { size_t h = (((uintptr_t)o[i].k >> 3) * 31 + (size_t)o[i].L) & (size_t)(g_sx_nmc - 1); while (g_sx_nm[h].k) h = (h + 1) & (size_t)(g_sx_nmc - 1); g_sx_nm[h] = o[i]; } free(o); }
-    size_t h = (((uintptr_t)k >> 3) * 31 + (size_t)L) & (size_t)(g_sx_nmc - 1); while (g_sx_nm[h].k && (g_sx_nm[h].k != k || g_sx_nm[h].L != L)) h = (h + 1) & (size_t)(g_sx_nmc - 1);
-    SxNm *N = &g_sx_nm[h]; if (N->k) return N;
+    if (g_sx_nmn * 2 >= g_sx_nmc) { SxNm **o = g_sx_nm; const int oc = g_sx_nmc; g_sx_nmc = oc ? oc * 2 : 4096; g_sx_nm = (SxNm **)calloc((size_t)g_sx_nmc, sizeof *o);
+        for (int i = 0; i < oc; i++) if (o[i]) { size_t h = (((uintptr_t)o[i]->k >> 3) * 31 + (size_t)o[i]->L) & (size_t)(g_sx_nmc - 1); while (g_sx_nm[h]) h = (h + 1) & (size_t)(g_sx_nmc - 1); g_sx_nm[h] = o[i]; } free(o); }
+    size_t h = (((uintptr_t)k >> 3) * 31 + (size_t)L) & (size_t)(g_sx_nmc - 1); while (g_sx_nm[h] && (g_sx_nm[h]->k != k || g_sx_nm[h]->L != L)) h = (h + 1) & (size_t)(g_sx_nmc - 1);
+    if (g_sx_nm[h]) return g_sx_nm[h];
+    SxNm *N = g_sx_nm[h] = (SxNm *)calloc(1, sizeof *N);
     g_sx_nmn++; N->k = k; N->L = L; const int lb = sx_lbit(L);
     for (size_t i = 0; i < sizeof g_sx_src / sizeof *g_sx_src; i++) if ((g_sx_src[i].langs & lb) && sx_match(g_sx_src[i].names, k, L == CL_C || L == CL_CPP)) { N->src = &g_sx_src[i]; break; }
     for (size_t i = 0; i < sizeof g_sx_snk / sizeof *g_sx_snk && N->nsnk < 4; i++) if ((g_sx_snk[i].langs & lb) && sx_match(g_sx_snk[i].names, k, g_sx_snk[i].fl & SF_NOMETH)) N->snk[N->nsnk++] = &g_sx_snk[i];

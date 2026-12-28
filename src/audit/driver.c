@@ -161,6 +161,7 @@ static void sx_dv_free(void) {
     for (int i = 0; i < X->nblk; i++) free(X->blk[i]);
     free(X->f); free(X->fn); free(X->tr); free(X->r); free(X->mac); free(X->fld); free(X->cl); free(X->lp); free(X->acc); free(X->thr); free(X->sig); free(X->blk); free(X->ih); free(X->fnh); free(X->note.p);
     free(X); X = NULL;
+    for (int i = 0; i < g_sx_nmc; i++) free(g_sx_nm[i]);
     free(g_sx_nm); g_sx_nm = NULL; g_sx_nmn = g_sx_nmc = 0;      /* as chaves apontavam para a arena */
 }
 /* a analise inteira de um arquivo ou pasta; erro comeca com "error:" */

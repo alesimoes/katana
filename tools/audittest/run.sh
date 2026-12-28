@@ -17,4 +17,8 @@ want=$(wc -l < "$W/want"); got=$(wc -l < "$W/got"); miss=$(wc -l < "$W/miss"); f
 echo "plantadas: $want, achadas: $((want - miss)), perdidas: $miss, achados: $got, falsos positivos: $fp"
 [ -s "$W/miss" ] && { echo "-- perdidas"; cat "$W/miss"; }
 [ -s "$W/fp" ] && { echo "-- falsos positivos"; cat "$W/fp"; }
+# arvore grande com os sanitizadores (a tabela de nomes so cresce com muitos nomes)
+sh build.sh asan >/dev/null 2>&1 || { echo "FALHOU: compilacao com sanitizadores"; exit 1; }
+ASAN_OPTIONS=detect_leaks=0 ./audittest-asan ../../src > "$W/big" 2> "$W/err" || { head -30 "$W/err"; echo "FALHOU: varredura de src/"; exit 1; }
+echo "varredura de src/ com sanitizadores: sem erro"
 [ "$miss" = 0 ] && [ "$fp" = 0 ]
