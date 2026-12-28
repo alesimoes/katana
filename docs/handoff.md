@@ -21,6 +21,18 @@ Branch `worktree-agent-a587c19e898863a50`, not merged. Details in `docs/new-mode
 - Next: slots in the file's own low-bit format with a `q4mv`-style pair kernel (about 0.8 GB minimum instead of 2.5 GB), then
   one generation run of the real file on CPU and card.
 
+## Update (2026-12-27, poker table against bots)
+
+`katana game poker` opens a finished browser game, `data/game/poker/`: Hold'em with 2 to 9 seats, cash or tournament, eight bot styles, advice,
+profiles, forecasts checked against what the bot did, and hand review. It is the module `pokertable` (needs `game`, `src/modules/pokertable.c`). Bots and play money only. The math is `src/games/poker_core.c` compiled to
+WebAssembly by `tools/genpoker.sh`, and the generated file is in git. What was and was not checked: `docs/games.md`, section 9.
+
+## Update (2026-12-27, recorded video files: `Video`)
+
+`src/video/` (headers, plugin decoder, scene cuts, key frames, timeline, batched questions), the tool `Video` (module `video`, `src/modules/video.c`), `Read` of a video and `katana video info|timeline|ask`.
+Decoding is the optional plugin `plugins/ffmpeg`. Finished recordings only; poker recordings only 30 minutes after the session, players by seat. Details, limits and
+what is missing to transcribe sound: `docs/video.md`. Checked with generated clips and a tiny random model (`tools/tooltest/video.sh`). Not run: a real model, the GPU path, Windows.
+
 ## Update (2026-12-27, curriculum and codebench for the new tools, games and the context block; nothing trained)
 
 - Seven curriculum families: `x-math`, `x-crypto`, `x-algo` (125 situations for 16 tools), `x-game` (G6), `x-ctxfollow`, `x-ctxnone`, `x-findings` (U13).
@@ -173,6 +185,14 @@ language, web code review, check of the user's own site (confirmation outside lo
 City, hillside homes, farm, eroded terrain and buildings with rooms, each one `.glb` with exact collision (`docs/studio/world.md`). The code lays the place out and checks it; trees, cars, lamps,
 furniture and whole buildings come from the user's realistic files (`models`), surfaces from photos (`textures`) or from the materials module. What has no file stays a plain test shape, and the answer says so.
 The root collision box makes a place solid: whoever loads it must read `extras.world.colliders`, as `katana studio walk` does. Open: the studio spine does not read them yet, and no engine export does.
+
+## Update (2026-12-27, poker study: `Poker`)
+
+`src/games/poker_*.c` and the tool `src/games/tool.c` (module `poker`, `src/modules/poker.c`): 13 operations for No Limit Hold'em study (evaluator, exact and Monte Carlo equity, odds,
+outs, pot odds, EV, ICM, push/fold equilibrium, turn and river solver, bet sizes, review of a finished session, training table against bots).
+`docs/poker.md` has the operations, the firm limits (no screen or image, no game in progress, no player tracking) and what is approximate.
+`src/games/poker_core.c` is pure C without libc so the browser game can compile it to WebAssembly. Checked without a model: `katana poker
+selftest` and `tools/tooltest/poker.sh`. Not run: a real model calling the tool. The review was only tried on an invented history file.
 
 ## Update (2026-12-27, advanced mathematics in the binary: `AdvancedMath`)
 
