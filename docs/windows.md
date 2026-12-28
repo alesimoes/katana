@@ -25,6 +25,16 @@ functions of the single unit on every step; the build had not finished after 27 
 - The tools accept the paths bash prints: `/c/folder` is `C:/folder`, `/tmp` is the user's temporary folder.
 - File names are UTF-8 and paths may exceed 260 characters (`tools/katana.manifest`).
 
+## 3D studio and games
+
+The whole studio is on: the same sources as on Linux, with the missing system calls answered by `src/engine/wincompat.h` and
+`src/engine/winproc.c`. `src/engine/win/` holds empty headers with the names of the POSIX ones, so that the includes of the shared code resolve.
+
+- Vulkan is opened at run time (`vulkan-1.dll`). Without a card the parts that need one say so; the runner has no card, so GPU rendering was never tried on Windows.
+- `katana game check` finds Chrome, Chromium or Edge and talks to it through two inherited pipes (`src/app/game_win.c`). Playing a game to test it needs `node`.
+- Commands of the studio run through the `sh` of Git for Windows.
+- Generating a mesh from a picture and the Blender plugin need their own programs and models; neither was tried on Windows.
+
 ## Tests in the workflow
 
 `tools/wintest/run.sh` (commands that need no model, then suites of `tools/tooltest`) and `tools/wintest/pull.sh` (a real 300 MB download from the
@@ -39,16 +49,12 @@ Lines are the size of the Linux-only part today, not an estimate of the work.
 
 | Part | Where | Lines |
 |---|---|---|
-| 3D studio (the whole module is off) | `src/studio/`, `src/modules/studio.c` | not measured |
 | Expert arena in RAM fed by the SSD, for models larger than RAM (Windows uses the mapped file) | `src/engine/expert_tier.c` | 1560 |
 | `katana codebench` | `src/app/codebench.c` | 1440 |
 | Web page and agent API of `serve --agent` (the plain `/v1` server works in parallel) | `src/app/webui.c`, `src/app/agentapi.c` | 1780 |
-| `katana game`, `katana forge`, `katana targets` | `src/app/game.c`, `src/app/forge.c`, `src/tools/targets.c` | 1750 |
-| MCP server and channels, part of the MCP extras | `src/agent/mcp_serve.c`, `mcp_channel.c`, `mcp_extra.c` | 650 |
-| Video decoding and questions | `src/video/` | 500 |
+| `katana forge` | `src/app/forge.c` | 600 |
+| MCP channels, part of the MCP extras | `src/agent/mcp_channel.c`, `mcp_extra.c` | 500 |
 | Line editor and menus of the console | `src/app/launch.c` | 300 |
-| `Auth` tools | `src/tools/auth.c` | 300 |
-| Performance tool, `update`, parts of the defense module, poker table | several | 450 |
+| Performance tool, `update` | `src/tools/perf.c`, `src/app/update.c` | 300 |
+| Live checks of the defense tools: process behavior and ransomware watch of `MalwareDefense`, `op=host` of `NetDefense` on the running system (an offline copy of a Linux system works), hardening settings | `src/defense/` | not measured |
 | Desktop app | `desktop-qt/` | not tried |
-
-`katana pull` on Windows shows no progress while it downloads and does not send `HF_TOKEN`, so only public files can be downloaded.

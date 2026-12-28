@@ -103,4 +103,3 @@ What is no longer used in a model that receives a material (old material, images
 - Box projection uses the scale of the node itself, not of its parents, and does not support shape keys.
 - With `prompt`, "same input, same bytes" holds while the stored picture exists.
 - Textures are PNG; there is no GPU-compressed format (KTX2).
-- Threads are not used on Windows, and the image model is not available there.
