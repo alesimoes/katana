@@ -30,6 +30,7 @@ The desktop app (`desktop-qt/`) needs Qt 6.5+ and CMake 3.21+ (`sh desktop-qt/bu
 | `src/auth/` | authentication and authorization: tokens, passkeys, OAuth, certificates, threshold keys, policy (`docs/auth.md`) |
 | `src/compute/` | encodings and cryptography behind the `Crypto` tool (`docs/compute/crypto-classic.md`) |
 | `src/studio/` | game studio: description to a playable, automatically tested game (`docs/studio/architecture.md`); page and rules in `data/studio/` |
+| `src/defense/` | defensive security: malware defence behind the `MalwareDefense` tool (`module.c`, `docs/malware.md`) and module `net/`, the `NetDefense` tool (`docs/network-defense.md`) |
 | `src/uioe/` | the layer before the model: interpret, classify, route, retrieve, build context |
 | `src/app/` | console, server, `main`, catalog and setup |
 | `src/render/`, `src/vision/` | image generation and image input |
