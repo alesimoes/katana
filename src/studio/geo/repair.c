@@ -84,18 +84,20 @@ GEO_API int geo_orient(GeoMesh *m) {
     if (turned) geo_drop(m, GEO_NR | GEO_TG);
     free(r); free(vol); free(rep); free(turn); free(next); free(comp); free(fl); free(q.v); gm_free(&g); return turned;
 }
-GEO_API int geo_fill_holes(GeoMesh *m, int maxe) {
+static __attribute__((unused)) int geo_fill_loops(GeoMesh *m, int maxe, double maxlen) {      /* maxlen: contorno em metros; 0 = sem teto */
     int *opp = geo_opposites(m), n = 3 * m->nt, *out = GEO_NEW(int, m->nv), done = 0, nv = m->nv; memset(out, 0xff, sizeof(int) * (size_t)m->nv); GeoInts r = {0}; uint8_t *amb = GEO_NEW(uint8_t, m->nv);
     for (int h = 0; h < n; h++) if (opp[h] == -1) { int a = m->t[h / 3][h % 3]; if (out[a] >= 0) amb[a] = 1; out[a] = h; }
     for (int v = 0; v < nv; v++) {
         if (out[v] < 0) continue;
         r.n = 0; int x = v, mat = m->mat[out[v] / 3], ok = 0; while (out[x] >= 0 && !amb[x] && r.n <= n) { int h = out[x]; gi_push(&r, x); out[x] = -1; x = m->t[h / 3][(h + 1) % 3]; if (x == v) { ok = 1; break; } }
         if (!ok || r.n < 3 || (maxe > 0 && r.n > maxe)) continue;
+        if (maxlen > 0) { double l = 0; for (int i = 0; i < r.n; i++) l += gv_dist(m->p[r.v[i]], m->p[r.v[(i + 1) % r.n]]); if (l > maxlen) continue; }
         int t = m->nt; geo_cap(m, r.v, r.n, 1); for (; t < m->nt; t++) m->mat[t] = mat;
         done++;
     }
     free(opp); free(out); free(amb); free(r.v); return done;
 }
+GEO_API int geo_fill_holes(GeoMesh *m, int maxe) { return geo_fill_loops(m, maxe, 0); }
 typedef struct { int h, v; double t; } RpT;
 static int rpt_cmp(const void *a, const void *b) { const RpT *x = (const RpT *)a, *y = (const RpT *)b; return x->h != y->h ? x->h - y->h : x->t != y->t ? (x->t < y->t ? -1 : 1) : x->v - y->v; }
 static int geo_fix_tjunctions(GeoMesh *m, double eps) {      /* vertice de borda no meio de uma aresta de borda: a aresta passa por ele */

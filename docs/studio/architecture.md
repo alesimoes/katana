@@ -191,7 +191,7 @@ What may be different from the usual tools is one thing: a change is not finishe
 
 ## The studio as a katana module
 
-The spine is the module `studio` (`src/modules/studio.c`) and each part is a module that needs it: `studio_audio`, `studio_fivem`, `studio_gen`, `studio_geo`, `studio_gpu`, `studio_import`, `studio_materials`,
+The spine is the module `studio` (`src/modules/studio.c`) and each part is a module that needs it: `studio_audio`, `studio_finish`, `studio_fivem`, `studio_gen`, `studio_geo`, `studio_gpu`, `studio_import`, `studio_materials`,
 `studio_physics`, `studio_motion`, `studio_view`, `studio_world`. `studio_mechanics` needs nothing, because `katana game new --mechanics` uses it too (plug `game.mechanics`). `docs/modules.md` says how
 
 The spine is the module `studio` (`src/modules/studio.c`) and each part is a module that needs it: `studio_audio`, `studio_gen`, `studio_geo`, `studio_gpu`, `studio_import`, `studio_materials`,
