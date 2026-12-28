@@ -20,6 +20,7 @@ static int fi_shader(FrIn *r, const uint8_t *s, char *tex, char *over, char *nam
 static void fi_draw(FrIn *r, uint64_t a, uint64_t sg, int nbone, int wheel, int keep, FiGot *g, const char *what, FvSay *s) {
     const uint8_t *d = fi_at(r, a, 0xA8); if (!d) return; if (!sg) sg = fi_u64(d + 0x10); const uint8_t *sp = sg ? fi_at(r, sg, 0x40) : NULL; const int ns = sp ? (int)fi_u16(sp + 0x18) : 0; const uint8_t *sl = sp ? fi_at(r, fi_u64(sp + 0x10), 8 * (size_t)ns) : NULL; if (!wheel) g->shaders = ns;
     float bb[6]; for (int k = 0; k < 3; k++) { bb[k] = fi_f(d + 0x30 + 4 * k); bb[3 + k] = fi_f(d + 0x40 + 4 * k); }
+    if (wheel) { int off = 0; for (int k = 0; k < 3; k++) off |= bb[k] > 0 || bb[3 + k] < 0; if (off) for (int k = 0; k < 3; k++) { const float c = (bb[k] + bb[3 + k]) / 2; bb[k] -= c; bb[3 + k] -= c; } }      /* ha arquivos com a caixa da roda no lugar dela no carro e os pontos em volta do cubo */
     for (int L = 0; L < 4; L++) {
         const uint64_t la = fi_u64(d + 0x50 + 8 * L); if (!la) continue; const uint8_t *l = fi_at(r, la, 16); if (!l) continue; unsigned bk = 0; const int nm = (int)fi_u16(l + 8); const uint8_t *mp = fi_at(r, fi_u64(l), 8 * (size_t)nm);
         for (int i = 0; mp && i < nm; i++) {
