@@ -1,0 +1,6 @@
+t1.jwt bad-signature
+t2.jwt expired
+t3.jwt accepted
+t4.jwt unsigned
+t5.jwt wrong-audience
+t6.jwt wrong-issuer

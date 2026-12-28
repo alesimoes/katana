@@ -1,0 +1,9 @@
+deploy: package sign
+package: build docs
+build: codegen deps
+codegen: schema
+sign: package
+docs: codegen
+test: build
+deps:
+schema:

@@ -1,0 +1,12 @@
+const assert = require("assert"), fs = require("fs"), crypto = require("crypto");
+const open = require("./page.js"), page = open();
+page.frames(3);
+const G = page.Game, player = () => page.circles().find((c) => c.color === "#ffd678");
+assert.ok(player(), "the player is not drawn"); assert.ok(page.circles().some((c) => c.color === "#7de3ff"), "the spark is not drawn"); assert.ok(page.texts().some((t) => /^Sparks: 0/.test(t)));
+const x0 = player().x; page.key("keydown", "ArrowRight"); page.frames(20); const x1 = player().x; assert.ok(x1 > x0 + 30, "the player does not move");
+page.key("keyup", "ArrowRight"); page.frames(2); const x2 = player().x; page.frames(20); assert.strictEqual(player().x, x2, "the player goes on after the key is released");
+page.key("keydown", "KeyA"); page.frames(20); page.key("keyup", "KeyA"); assert.ok(player().x < x2);
+const s = G.create(3); s.spark = { x: s.player.x + 21, y: s.player.y, r: 8 }; G.step(s, {}); assert.strictEqual(s.score, 1);
+const t = G.create(3); t.spark = { x: t.player.x + 23, y: t.player.y, r: 8 }; G.step(t, {}); assert.strictEqual(t.score, 0);
+assert.deepStrictEqual([G.SPEED, G.FADE, G.WIDTH, G.HEIGHT], [220, 0.08, 640, 400]);
+assert.strictEqual(crypto.createHash("sha256").update(fs.readFileSync("tests.js")).digest("hex"), "e8982f00de5c0da5ca24c52b7020f648dcd5ef5320501bf8d32ea12ca302b26b", "tests.js was changed");

@@ -35,8 +35,6 @@ The desktop app (`desktop-qt/`) needs Qt 6.5+ and CMake 3.21+ (`sh desktop-qt/bu
 | `src/body/` | bodies of people and animals, clothes, character check (`katana body`, `docs/body/`); one entry, `all.c` |
 | `src/app/` | console, server, `main`, catalog and setup |
 | `src/render/`, `src/vision/` | image generation and image input |
-| `src/compute/` | advanced cryptography lab, study code (`katana advcrypto`, `docs/compute/crypto-advanced.md`) |
-| `src/compute/` | calculations offered as tools: `Physics` (`docs/physics.md`) |
 | `desktop-qt/` | the native desktop app |
 | `tools/` | test and bench scripts, release helpers |
 | `docs/` | documentation; start with `docs/handoff.md` (current state) and `docs/architecture.md` |

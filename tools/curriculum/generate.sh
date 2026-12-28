@@ -1,12 +1,15 @@
 #!/bin/sh
 # Regenerates the whole training curriculum from zero with the binary at hand: every family, the default weights of the binary.
-# usage: sh generate.sh <katana binary> <output folder> [conversations (default 3000)] [seed (default 2026)]
+# usage: sh generate.sh <katana binary> <output folder> [conversations (default 3000)] [seed (default 2026)] [failures source]
+# The failures source (auto, a session folder, or the output of `katana agentlog --json`) raises the weights of the families that teach
+# against the failures found in real sessions; without it the default weights are used and the run does not depend on the sessions.
 # Writes train.jsonl.gz, validation.jsonl.gz, the check reports, the per family counts and SHA256SUMS into <output folder>.
 # Every conversation carries the system prompt the agent sends in production (the same with or without a specialization, tool
 # declarations included) and the `[katana: next ...]` lines the engine appends; there is no other prompt mode.
 # The files depend on the generator's source, on the engine's prompt and tools, and on the vocabulary of the model (KATANA_VOCAB_MODEL,
 # used by the x-docs family): a binary of another commit will not give the same bytes. Nothing here names a version.
-B=${1:?binary}; OUT=${2:?output folder}; N=${3:-3000}; SEED=${4:-2026}
+B=${1:?binary}; OUT=${2:?output folder}; N=${3:-3000}; SEED=${4:-2026}; FAIL=${5:-}
+case $FAIL in ""|auto|/*) ;; *) FAIL=$PWD/$FAIL ;; esac
 mkdir -p "$OUT" || exit 1
 HERE=$(cd "$(dirname "$0")" && pwd)
 OUT=$(cd "$OUT" && pwd)
@@ -14,7 +17,7 @@ B=$(cd "$(dirname "$B")" && pwd)/$(basename "$B")
 [ -n "$KATANA_VOCAB_MODEL" ] || { echo "set KATANA_VOCAB_MODEL to the model .gguf (its vocabulary is read by the x-docs family)" >&2; exit 1; }
 W=$OUT/work; mkdir -p "$W" && cd "$W" || exit 1
 # 1. the pool and the holdout (values and cells the training file never has)
-$B curriculum pool.jsonl --n "$N" --seed "$SEED" --holdout holdout.jsonl > gen.txt 2>&1 || { echo "generation failed, see $W/gen.txt" >&2; exit 1; }
+$B curriculum pool.jsonl --n "$N" --seed "$SEED" --holdout holdout.jsonl ${FAIL:+--failures "$FAIL"} > gen.txt 2>&1 || { echo "generation failed, see $W/gen.txt" >&2; exit 1; }
 # 2. selection by coverage of the pool (every tool of the table reaches its minimum first); without it the whole pool is the training file
 $B curriculum pick pool.jsonl train.jsonl --n $((N * 2 / 3)) > pick.txt 2>&1 || cp pool.jsonl train.jsonl
 cp holdout.jsonl validation.jsonl

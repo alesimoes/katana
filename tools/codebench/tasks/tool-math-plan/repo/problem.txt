@@ -1,0 +1,5 @@
+profit per unit: x 13, y 11, z 8
+wood:   3 x + 5 y + 2 z <= 47
+metal:  4 x + 2 y + 3 z <= 41
+hours:  5 x + 4 y + 2 z <= 53
+at most 6 units of x

@@ -87,8 +87,7 @@ plain text file (one value per line). Limits: 200000 items, about 3e7 dynamic-pr
 
 **`AlgorithmRef(query, language?)`** (`src/compute/algo_ref.c`) is a catalog of structures and algorithms to consult before
 writing one: complexity, when to use it, when not to, and a reference implementation in C, Python or JavaScript. The data is
-in `data/coder/algo` (`catalog.txt` plus one file per entry in `c/`, `py/`, `js/`; `advanced.txt` is read too when present,
-and `rs/` for Rust). The part of each file after the `--- tests ---` line holds its tests and is not shown. The query is a
+in `data/coder/algo` (`catalog.txt` and `advanced.txt`, plus one file per entry in `c/`, `py/` and `js/`). The part of each file after the `--- tests ---` line holds its tests and is not shown. The query is a
 name or a problem, in English or Portuguese; the search also uses the concepts of the pattern base
 (`data/coder/kb/concepts`). `KATANA_ALGO_DIR` overrides the folder.
 
@@ -131,7 +130,7 @@ Not measured, not done:
   program): delivery of scheduled prompts and session mail, `SubagentHandback` inside a sub-agent (its text comes from
   the `KATANA_TEST_SUB_OUTPUT` hook), `SendMessage` continuing a sub-agent, `LSP` against a fake server,
   `EndConversation`. `tools/tooltest/lsp.sh` also tries a real clangd: symbols and diagnostics pass, `goToDefinition` returned
-  nothing on 2026-12-27 (not investigated). Not exercised: `PowerShell` with a real `pwsh`.
+  nothing on 2026-12-27 (not investigated). Servers other than clangd are tried by `tools/tooltest/lsp_real.sh`. Not exercised: `PowerShell` with a real `pwsh`.
 - `EndConversation` stops the turn: later calls of the same turn do not run, nothing more is generated, and it is
   refused inside a sub-agent. The interface gets `END <reason>`; a turn the agent starts by itself (scheduled prompt,
   session mail) is announced with `WAKE <origin><TAB><text>`.

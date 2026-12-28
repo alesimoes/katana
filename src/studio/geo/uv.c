@@ -38,15 +38,15 @@ static int uv_valid(const int *lv, int nf, const GV2 *x, int n) {      /* nenhum
 }
 static GV3 uv_axis(const GeoMesh *m, const int *f, int nf) { GV3 n = gv(0, 0, 0); for (int i = 0; i < nf; i++) n = gv_add(n, geo_tn(m, f[i])); return gv_norm(n); }
 static void uv_grow(const GeoMesh *m, const int *opp, const GV3 *fn, int *ch, int *nch, double cosa) {
-    SxItem x; Sx h; memset(&h, 0, sizeof h); int n = m->nt; GqPair *ord = GEO_NEW(GqPair, n); for (int i = 0; i < n; i++) { ord[i].c = -gv_len(geo_tn(m, i)); ord[i].h = i; } qsort(ord, (size_t)n, sizeof *ord, gq_cmp);
+    SxItem x; GSx h; memset(&h, 0, sizeof h); int n = m->nt; GqPair *ord = GEO_NEW(GqPair, n); for (int i = 0; i < n; i++) { ord[i].c = -gv_len(geo_tn(m, i)); ord[i].h = i; } qsort(ord, (size_t)n, sizeof *ord, gq_cmp);
     for (int i = 0; i < n; i++) {
         int s = ord[i].h; if (ch[s] >= 0) continue;
-        int c = (*nch)++; GV3 ax = gv(0, 0, 0); h.hn = 0; x.c = 0; x.u = s; x.v = 0; sx_push(&h, x);
+        int c = (*nch)++; GV3 ax = gv(0, 0, 0); h.hn = 0; x.c = 0; x.u = s; x.v = 0; gsx_push(&h, x);
         while (h.hn) {
-            x = sx_pop(&h); int t = x.u; if (ch[t] >= 0) continue;
+            x = gsx_pop(&h); int t = x.u; if (ch[t] >= 0) continue;
             GV3 an = gv_norm(ax); if (t != s && gv_dot(an, fn[t]) < cosa) continue;
             ch[t] = c; ax = gv_add(ax, geo_tn(m, t)); an = gv_norm(ax);
-            for (int k = 0; k < 3; k++) { int o = opp[3 * t + k]; if (o < 0 || ch[o / 3] >= 0 || m->mat[o / 3] != m->mat[t]) continue; double d = gv_dot(an, fn[o / 3]); if (d < cosa) continue; x.c = floor((1 - d) * 1e6); x.u = o / 3; x.v = 0; sx_push(&h, x); }
+            for (int k = 0; k < 3; k++) { int o = opp[3 * t + k]; if (o < 0 || ch[o / 3] >= 0 || m->mat[o / 3] != m->mat[t]) continue; double d = gv_dot(an, fn[o / 3]); if (d < cosa) continue; x.c = floor((1 - d) * 1e6); x.u = o / 3; x.v = 0; gsx_push(&h, x); }
         }
     }
     free(h.h); free(ord);

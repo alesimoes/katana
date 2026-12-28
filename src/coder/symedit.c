@@ -260,6 +260,7 @@ static int se_index_callers(const char *root, const char *rel, const char *name,
     if (sy_view_open(root, &v, err, sizeof err) != 0 || !v.any) { if (v.r) sy_view_close(&v); return -1; }
     SyItems items = {0}; SyQ q;
     *ndefs = sy_ndefs(&v, name, strlen(name), NULL);
+    v.deffile = rel;                     /* so quem chama ESTA definicao (escopo e import), nao outra de mesmo nome */
     sy_q_callers(&v, name, 60, &items, &q);
     int n = 0;
     for (int i = 0; i < items.n; i++) {

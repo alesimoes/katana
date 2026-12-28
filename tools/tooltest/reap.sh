@@ -46,7 +46,7 @@ gone "saida normal" job.pid grand.pid late.pid left.pid
 # durante a sessao o filho deixado pelo comando continua (servidor iniciado com &)
 leftover
 OUT=$("$K" tool Bash "$LEFT" Bash '{"command":"sleep 0.5; kill -0 $(cat left.pid) && echo VIVO"}' 2>/dev/null)
-case "$OUT" in *VIVO*) ok "processo com & vive enquanto a sessao vive";; *) bad "processo com & vive enquanto a sessao vive";; esac
+case "$OUT" in *VIVO*) ok "processo com & vive enquanto a sessao vive";; *) bad "processo com & vive enquanto a sessao vive"; printf '%s\n' "$OUT" | sed 's/^/     | /';; esac
 gone "e morre com ela" left.pid
 echo
 if [ $F -gt 0 ]; then echo "FAILED $F de $N"; exit 1; fi
