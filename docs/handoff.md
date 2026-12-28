@@ -5,6 +5,16 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-27, bodies: people from the Blender plugin, clothes and the character check)
+
+`src/body/` is the module `body` (`src/modules/body.c`, `docs/modules.md`): it turns on and off, and no core file knows it.
+The meshes drawn by code (people and animals) were removed by the owner's decision: quality was poor. People now come from
+`plugins/blender/bl_human.py` (MPFB and MakeHuman assets, outside the binary), animals from a realistic GLB of the user (`docs/body/models.md`).
+`make.c` is the request (`katana body make`), `deform_*` adds cloth, armour, feathers and soft tissue, `check_*` is `katana body check <file.glb>`.
+No hair, fur, eyebrow or lash is written as a mesh (owner): people come without them until the strands of `docs/studio/hair.md` exist.
+The studio sees `ST_MAKER_BODY`, `ST_MAKER_DEFORM` and `ST_CHECK_BODY`. Tests: `tools/deformtest`, `katana body check --selftest`,
+`plugins/blender/test/test.py --real <blender>`, all without a language model.
+
 ## Update (2026-12-27, every capability is a module)
 
 `src/module/registry.c` and one file per module in `src/modules/`; recipe in `docs/modules.md`. `katana module list|show|on|off`, `/module` in the
