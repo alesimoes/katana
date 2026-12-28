@@ -228,5 +228,6 @@ and checks that planted feet move back at the declared speed.
 - No filter for inner edges of triangle floors, no moving platforms, no crouching, no swimming.
 - The solver has no joints, sleeping or warm starting, and only box against box has several contact points. It is for checking
   and small scenes, not for ragdolls.
+- The walk does not know water: it goes along a river bed. The fenced pasture of the `farm` has no gate, so the walk shows it as not reached.
 - Skeletons whose root is in the chest, or legs with fewer than four bones, are refused. No clip is made for insects, snakes or fish.
 - The walk tests an upright person at walking speed: no jump, no crouch, no ladder. It moves on a grid of 0.36 m or more, so a passage that only opens at an odd angle can be missed.
