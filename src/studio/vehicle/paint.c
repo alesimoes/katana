@@ -58,7 +58,7 @@ static void vh_field_row(void *q, int y) {      /* a liga entre linguas some ond
 static GV2 vh_flow(const VhFlames *f, double x) { const double i = geo_clamp((x - f->x0) / f->len * 511, 0, 510.999); const int k = (int)i; return hs2(hs_mix(f->guide[k].x, f->guide[k + 1].x, i - k), hs_mix(f->guide[k].y, f->guide[k + 1].y, i - k)); }
 static void vh_flames(const VhModel *m, VhFlames *F) {
     const VhCar *c = &m->c; const VhSpec *s = &c->s; memset(F, 0, sizeof *F); const double front = s->body == VB_WEDGE ? .815 * s->W / 2 : .74 * s->W / 2;      /* caminho ate a quina da frente */
-    F->x0 = front - .30; F->len = s->decal_len * s->L + .30; const double z0 = c->zf - (s->body == VB_WEDGE ? .05 : .22); double lo[512], hi[512];
+    F->x0 = -.45; F->len = s->decal_len * s->L + front - F->x0; const double z0 = c->zf - (s->body == VB_WEDGE ? .05 : .22); double lo[512], hi[512];
     for (int i = 0; i < 512; i++) { const double x = F->x0 + F->len * i / 511, z = z0 - (x - front) * 1.0; double l = s->clear + (s->body == VB_WEDGE ? .27 : .17); for (int a = 0; a < 2; a++) for (int j = 0, q = m->arch[a].n - 1; j < m->arch[a].n; q = j++) { const GV2 p = m->arch[a].p[j], o = m->arch[a].p[q]; for (int e = -6; e <= 6; e++) { const double zz = z + e * .025; if ((p.x > zz) == (o.x > zz)) continue; l = fmax(l, o.y + (p.y - o.y) * (zz - o.x) / (p.x - o.x) + (s->body == VB_WEDGE ? .098 : s->flare ? .075 : .030)); } } lo[i] = l; const double u = (z - c->zr) / (c->zf - c->zr), b = s->body == VB_WEDGE ? hs_mix(s->belt, s->beltr, geo_clamp((c->ax[0] - .7 - z) / 2.4, 0, 1)) : vh_y3(s->belt, (s->belt + s->beltr) / 2, s->beltr, u); hi[i] = fmin(b - .025, hs_at(&c->deck, geo_clamp(z, c->zr, c->zf)) - .012); }
     for (int p = 0; p < 40; p++) { double a[512]; for (int i = 0; i < 512; i++) { const int l = i > 4 ? i - 5 : 0, r = i < 507 ? i + 5 : 511; a[i] = (lo[l] + 2 * lo[i] + lo[r]) / 4; } memcpy(lo, a, sizeof a); for (int i = 0; i < 512; i++) { const int l = i > 2 ? i - 3 : 0, r = i < 509 ? i + 3 : 511; a[i] = (hi[l] + 2 * hi[i] + hi[r]) / 4; } memcpy(hi, a, sizeof a); }
     for (int i = 0; i < 512; i++) F->guide[i] = hs2(lo[i], fmax(hi[i], lo[i] + .05));
@@ -75,7 +75,7 @@ static void vh_flames(const VhModel *m, VhFlames *F) {
             for (int k = 0; k < 34; k++) {
                 const double t = k / 33., T = t0->a + (fmin(.985, t0->b * jl) - t0->a) * t, x = F->x0 + T * F->len; const GV2 g = vh_flow(F, x); const double sp = g.y - g.x;
                 const double h = root ? (y == 2 ? hs_mix(.84, .78, t) : hs_mix(1.25, .80, hs_step(.10, .36, t))) * (t < .5 ? 1 : pow(cos(GEO_PI / 2 * (t - .5) / .5), .92)) : pow(sin(GEO_PI * pow(.10 + .90 * t, .62)), 1.1);
-                l->n[k] = (VhNode){x + (root ? HEAD[y][i % 5] * (1 - hs_step(0, .30, t)) : 0), hs_mix(g.x, g.y, geo_clamp(hs_at(&fn, t), .03, .97)), fmax(.0005, t0->w * h * fmin(sp, .62)), geo_clamp(T, 0, 1)};
+                l->n[k] = (VhNode){x + (root ? HEAD[y][i % 5] * (1 - hs_step(0, .30, t)) : 0), hs_mix(g.x, g.y, geo_clamp(hs_at(&fn, t), .03, .97)), fmax(.0005, t0->w * h * fmin(sp, .62) * hs_mix(2.1, 1, hs_step(front - .10, front + .50, x))), geo_clamp(T, 0, 1)};
             }
             free(fn.p);
         }
