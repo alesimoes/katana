@@ -59,7 +59,9 @@ typedef unsigned short mode_t;
 #define fsync _commit
 #define usleep(us) Sleep((DWORD)(((us) + 999) / 1000))
 #define fdatasync _commit
-#define isatty _isatty
+/* o _isatty da CRT diz sim para qualquer dispositivo de caracteres, e o NUL e um deles: entrada vazia parecia uma pessoa no teclado */
+static inline int wc_isatty(int fd) { DWORD m; return _isatty(fd) && GetConsoleMode((HANDLE)_get_osfhandle(fd), &m); }
+#define isatty wc_isatty
 #define timegm _mkgmtime
 #define getuid() 1000            /* sem uid no Windows: nunca 0 (o katana recusa coisas como root) */
 #define geteuid() 1000
@@ -191,6 +193,17 @@ static inline int wc_fhstat(HANDLE h, struct wc_stat *st) {
     return 0;
 }
 static inline int wc_exec_name(const char *p) { const char *e = strrchr(p, '.'); return e && (!_stricmp(e, ".exe") || !_stricmp(e, ".bat") || !_stricmp(e, ".cmd") || !_stricmp(e, ".com")); }
+static inline char *wc_slashes(char *p) { for (char *q = p; *q; q++) if (*q == '\\') *q = '/'; if (p[0] >= 'a' && p[0] <= 'z' && p[1] == ':') p[0] = (char)(p[0] - 32); return p; }
+/* os caminhos que o bash do Git escreve, na forma do Windows: /c/pasta -> C:/pasta, /tmp/x -> a pasta temporaria do usuario. Devolve buf ou p */
+static inline const char *wc_msys(const char *p, char *buf, size_t cap) {
+    if (p[0] != '/') return p;
+    if (isalpha((unsigned char)p[1]) && (p[2] == '/' || !p[2])) { snprintf(buf, cap, "%c:/%s", toupper((unsigned char)p[1]), p[2] ? p + 3 : ""); return buf; }
+    if (!strncmp(p, "/tmp", 4) && (p[4] == '/' || !p[4])) {
+        char t[MAX_PATH + 2]; const DWORD n = GetTempPathA(sizeof t, t); if (!n || n >= sizeof t) return p;
+        wc_slashes(t); snprintf(buf, cap, "%s%s", t, p[4] ? p + 5 : ""); return buf;
+    }
+    return p;
+}
 static inline int wc_statx(const char *p, struct wc_stat *st, int follow) {
     /* 0 de acesso: so os atributos, abre ate o que outro processo tem aberto com exclusividade */
     const HANDLE h = CreateFileA(p, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | (follow ? 0 : FILE_FLAG_OPEN_REPARSE_POINT), NULL);
@@ -200,8 +213,9 @@ static inline int wc_statx(const char *p, struct wc_stat *st, int follow) {
     if (r == 0 && S_ISREG(st->st_mode) && wc_exec_name(p)) st->st_mode |= 0111;
     return r;
 }
-static inline int wc_stat(const char *p, struct wc_stat *st) { return wc_statx(p, st, 1); }
+static inline int wc_stat(const char *p, struct wc_stat *st) { char b[PATH_MAX + 8]; return wc_statx(wc_msys(p, b, sizeof b), st, 1); }
 static inline int lstat(const char *p, struct wc_stat *st) {
+    char b[PATH_MAX + 8]; p = wc_msys(p, b, sizeof b);
     WIN32_FIND_DATAA f; const DWORD a = GetFileAttributesA(p);
     if (a == INVALID_FILE_ATTRIBUTES) return wc_err();
     if (a & FILE_ATTRIBUTE_REPARSE_POINT) {
@@ -217,7 +231,6 @@ static inline int wc_fstat(int fd, struct wc_stat *st) { return wc_fhstat((HANDL
 #define stat wc_stat
 #define fstat wc_fstat
 
-static inline char *wc_slashes(char *p) { for (char *q = p; *q; q++) if (*q == '\\') *q = '/'; if (p[0] >= 'a' && p[0] <= 'z' && p[1] == ':') p[0] = (char)(p[0] - 32); return p; }
 /* pasta atual com barras normais e a letra do disco maiuscula: o resto do codigo compara caminhos byte a byte com '/' */
 static inline char *wc_getcwd(char *out, size_t cap) { char *r = _getcwd(out, cap > 0x7fffffff ? 0x7fffffff : (int)cap); return r ? wc_slashes(r) : NULL; }
 #define getcwd wc_getcwd
@@ -237,16 +250,6 @@ static inline char *realpath(const char *p, char *out) {
     memcpy(out, s, strlen(s) + 1);      /* quem chama reserva PATH_MAX (4096) ou mais */
     return out;
 }
-/* os caminhos que o bash do Git escreve, na forma do Windows: /c/pasta -> C:/pasta, /tmp/x -> a pasta temporaria do usuario. Devolve buf ou p */
-static inline const char *wc_msys(const char *p, char *buf, size_t cap) {
-    if (p[0] != '/') return p;
-    if (isalpha((unsigned char)p[1]) && (p[2] == '/' || !p[2])) { snprintf(buf, cap, "%c:/%s", toupper((unsigned char)p[1]), p[2] ? p + 3 : ""); return buf; }
-    if (!strncmp(p, "/tmp", 4) && (p[4] == '/' || !p[4])) {
-        char t[MAX_PATH + 2]; const DWORD n = GetTempPathA(sizeof t, t); if (!n || n >= sizeof t) return p;
-        wc_slashes(t); snprintf(buf, cap, "%s%s", t, p[4] ? p + 5 : ""); return buf;
-    }
-    return p;
-}
 /* caminho absoluto: /x, \\x, C:/x, C:\x */
 static inline int wc_abs(const char *p) { return p[0] == '/' || p[0] == '\\' || (isalpha((unsigned char)p[0]) && p[1] == ':' && (p[2] == '/' || p[2] == '\\')); }
 
@@ -257,15 +260,15 @@ static inline int wc_abs(const char *p) { return p[0] == '/' || p[0] == '\\' || 
 #define O_DIRECTORY 0
 #define O_NONBLOCK 0
 /* abre sempre em binario; /dev/null vira NUL. Uma pasta nao abre (devolve -1): fsync de pasta nao existe no Windows */
-static inline const char *wc_dev(const char *p) { return !strcmp(p, "/dev/null") ? "NUL" : p; }
-static inline int wc_open(const char *p, int fl, ...) { return _open(wc_dev(p), fl | _O_BINARY, _S_IREAD | _S_IWRITE); }
+static inline const char *wc_dev(const char *p, char *b, size_t cap) { return !strcmp(p, "/dev/null") ? "NUL" : wc_msys(p, b, cap); }
+static inline int wc_open(const char *p, int fl, ...) { char b[PATH_MAX + 8]; return _open(wc_dev(p, b, sizeof b), fl | _O_BINARY, _S_IREAD | _S_IWRITE); }
 #define open wc_open
 static inline FILE *wc_fopen(const char *p, const char *m) {
-    char mm[12]; size_t n = 0; int bin = 0;
+    char b[PATH_MAX + 8], mm[12]; size_t n = 0; int bin = 0;
     for (; *m && n < 9; m++) { if (*m == 'e') continue; if (*m == 'b') bin = 1; if (*m == 't') bin = 1; mm[n++] = *m; }
     if (!bin) mm[n++] = 'b';                    /* sem traducao de \n: tamanhos, posicoes e hashes ficam iguais aos do Linux */
     mm[n] = 0;
-    return fopen(wc_dev(p), mm);
+    return fopen(wc_dev(p, b, sizeof b), mm);
 }
 #define fopen wc_fopen
 static inline ssize_t wc_read(int fd, void *b, size_t n) { return _read(fd, b, n > 0x40000000 ? 0x40000000u : (unsigned)n); }

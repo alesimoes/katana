@@ -363,7 +363,7 @@ static int win_pump(WinProc *w, int ms, volatile sig_atomic_t *stop, int (*fn)(v
 /* programa do PATH sem shell, com a entrada vazia; /dev/null nos argumentos vira NUL. 0 = nao iniciou */
 static int win_spawn_argv(WinProc *w, char *const *argv, int fl) {
     char f[1200], *cl = (char *)malloc(32768); size_t n = 0; int ok = cl && win_which(argv[0], f, sizeof f);
-    if (ok) { n = win_arg(cl, 0, 32768, f); for (int i = 1; argv[i] && n < 32768; i++) n = win_arg(cl, n, 32768, wc_dev(argv[i])); }
+    if (ok) { n = win_arg(cl, 0, 32768, f); for (int i = 1; argv[i] && n < 32768; i++) n = win_arg(cl, n, 32768, !strcmp(argv[i], "/dev/null") ? "NUL" : argv[i]); }
     ok = ok && n < 32768 && win_spawn(w, cl, NULL, NULL, fl);
     free(cl); return ok;
 }

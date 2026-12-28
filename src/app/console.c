@@ -3,7 +3,7 @@
  * Ctrl+C durante a geracao so interrompe a resposta; fora dela encerra o programa. */
 #ifdef _WIN32
 #include <io.h>
-#define K_ISATTY _isatty
+#define K_ISATTY isatty
 #define K_FILENO _fileno
 #else
 #define K_ISATTY isatty

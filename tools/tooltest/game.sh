@@ -93,6 +93,9 @@ o=$(g sheet --out s/h3.png s/a.png --cell 16); has "sprite larger than the cell"
 # plugins com motores de mentira (o que o motor real escreve: docs/games.md, secao 8)
 o=$(env PATH="$PATH" "$K" game engines 2>&1); has "engines lists the plugins" "$o" "unreal: "
 export FAKE_LOG="$T/args.txt" KATANA_GODOT="$R/plugins/godot/test/fake_engine.sh"
+# no Windows so .exe e .bat sao programas: o motor de mentira ganha um .bat que chama o sh
+bat() { printf '@"%s" "%s" %%*\r\n' "$(cygpath -m "$(command -v sh)")" "$(cygpath -m "$1")" > "$2"; }
+UP=Linux; case $K in *.exe) UP=Win64; bat "$KATANA_GODOT" "$T/godot.bat"; KATANA_GODOT="$T/godot.bat" ;; esac
 g new gd --engine godot --title Lantern >/dev/null
 o=$(KATANA_GODOT=/nope g check gd); has "godot missing: not run" "$o" "NOT RUN"; has "godot missing: 3" "$o" "rc=3"
 o=$(g check gd --no-shot); has "godot check ok" "$o" "game check: ok"; has "godot import first" "$(head -1 args.txt)" "--headless --path gd --import"; has "godot scene bounded" "$(tail -1 args.txt)" "--quit-after 120"
@@ -103,12 +106,13 @@ o=$(FAKE_MODE=exit g check gd --no-shot); has "godot tests fail" "$o" "FAIL a ru
 o=$(FAKE_MODE=hang g run gd --timeout 1); has "godot hang" "$o" "did not end in 1 seconds"
 o=$(FAKE_MODE=crash g run gd); has "godot crash" "$o" "the engine crashed"
 mkdir -p ue5/Engine/Binaries/Linux ue5/Engine/Build/BatchFiles/Linux; cp "$R/plugins/unreal/test/fake_engine.sh" ue5/Engine/Binaries/Linux/UnrealEditor-Cmd; cp "$R/plugins/unreal/test/fake_engine.sh" ue5/Engine/Build/BatchFiles/Linux/Build.sh
+UE="$T/ue5"; if [ $UP = Win64 ]; then mkdir -p ue5/Engine/Binaries/Win64; UE="$UE/Engine/Binaries/Win64/UnrealEditor-Cmd.bat"; bat "$R/plugins/unreal/test/fake_engine.sh" "$UE"; cp "$UE" ue5/Engine/Build/BatchFiles/Build.bat; fi
 echo '{"MajorVersion": 5, "MinorVersion": 6, "PatchVersion": 1}' > ue5/Engine/Build/Build.version
 g new ue --engine unreal --title Lantern >/dev/null
 o=$(g check ue); has "unreal missing: rules still tested" "$o" "tests: "; has "unreal missing: 3" "$o" "rc=3"
-export KATANA_UNREAL="$T/ue5"; : > args.txt
+export KATANA_UNREAL="$UE"; : > args.txt
 has "unreal version" "$("$K" game engines 2>&1)" "version 5.6.1"
-o=$(g check ue); has "unreal check ok" "$o" "game check: ok"; has "unreal builds the editor target" "$(cat args.txt)" "LanternEditor Linux Development -Project="; has "unreal without the card" "$(cat args.txt)" "-run=CompileAllBlueprints -ProjectOnly -nullrhi"
+o=$(g check ue); has "unreal check ok" "$o" "game check: ok"; has "unreal builds the editor target" "$(cat args.txt)" "LanternEditor $UP Development -Project="; has "unreal without the card" "$(cat args.txt)" "-run=CompileAllBlueprints -ProjectOnly -nullrhi"
 o=$(FAKE_MODE=compile g check ue); has "unreal C++ error" "$o" "GameBoard.cpp:12:5: error"; hasnt "unreal stops at the build" "$o" "blueprints: ok"
 o=$(FAKE_MODE=blueprint g check ue); has "unreal blueprint error, no time stamp" "$o" "error: LogBlueprint: [Compiler]"
 o=$(FAKE_MODE=python g script ue Content/Python/build_map.py --editor); has "unreal python error" "$o" "error: LogPython: NameError"; has "unreal python log" "$o" "map built"; has "unreal full editor" "$(tail -1 args.txt)" "-ExecutePythonScript="
