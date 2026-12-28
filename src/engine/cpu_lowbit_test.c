@@ -221,6 +221,7 @@ static void lb_bench(const char *label, uint32_t type, const uint8_t *buf, size_
     free(x);
 }
 
+static long gpu_pack8_diff(const Mat *W, int rows, int cols);       /* src/engine/qtest.c */
 static int lowbit_test(int argc, char **argv) {
     static const uint32_t types[] = { T_IQ2_XXS, T_IQ2_XS, T_IQ3_XXS, T_IQ3_S, T_IQ2_S, T_IQ4_XS, T_IQ4_NL, T_Q2_0 };
     const char *path = argc > 0 && strcmp(argv[0], "bench") ? argv[0] : NULL;
@@ -264,6 +265,14 @@ static int lowbit_test(int argc, char **argv) {
             }
             char lab[32]; snprintf(lab, sizeof lab, "aleatorio cols=%d", cols);
             fails += lb_check(lab, t, buf, stride, rows, cols);
+            {   /* tipos que sobem para a placa no layout de 8 bits (IQ3_XXS, Q2_0, IQ4_NL, IQ4_XS): conversao exata */
+                Mat W; memset(&W, 0, sizeof W); W.q = buf; W.type = t; W.stride = stride;
+                if (gpu_kind(&W) == T_Q8_0) {
+                    const long dif = gpu_pack8_diff(&W, rows, cols);
+                    printf("  %-8s layout de 8 bits da placa (cols=%d): %ld pesos diferentes do arquivo em %d  %s\n", lb_tname(t), cols, dif, rows * cols, dif ? "FALHOU" : "OK");
+                    fails += dif != 0;
+                }
+            }
             free(buf);
         }
     }

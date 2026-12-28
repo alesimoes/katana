@@ -196,7 +196,6 @@ static int arch_suportada(const char *a) {
 /* como o modelo roda nesta maquina, por arquitetura e tamanho (estimativa; prepare mede de fato) */
 static const char *como_roda(const char *arch, int n_expert, double gb) {
     if (!arch_suportada(arch)) return "nao suportado";
-    if (!strcmp(arch, "qwen4exp")) return "CPU";
     if (!strcmp(arch, "gpt-oss") || !strcmp(arch, "glm4") || !strcmp(arch, "glm4moe"))
         return "CPU (Vulkan pendente)";
     if (!strcmp(arch, "gemma4")) return "GPU hibrido (cache esp.)";

@@ -272,7 +272,10 @@ exact float (measurement).
 File: `models/flash-next/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf` (47,039,860,096 bytes, the core) and
 `-00002-of-00002.gguf` (28,800,138,432 bytes, only the n-gram table). Open the first part; the others are found by name.
 48 layers, dim 2560, 512 experts / 10 active (ffn 640) plus a shared expert, DeltaNet in 36 layers, attention in 12
-(3, 7, ..., 47). CPU only. Code: `src/engine/qwen4exp.c`; hooks in `model.c` (metadata, parts, type 42) and `forward.c`.
+(3, 7, ..., 47). Code: `src/engine/qwen4exp.c` (CPU) and `src/engine/vk_qwen4exp.c` (card), the same code that runs
+Qwen4-35B-A3B below; hooks in `model.c` (metadata, parts, type 42) and `forward.c`. Loads and generates on the CPU since
+2026-11-22; the card path is shared with Qwen4 and has not been run to generate text with this file (see "State on the
+card").
 
 ### Conventions (each compared with the published original weights by range requests: difference 0)
 
@@ -311,9 +314,37 @@ File: `models/flash-next/Qwen3.8-Flash-Next-GSQ-RCO-IQ3_XXS-00001-of-00002.gguf`
   Anonymous memory is 0.17-0.30 GB (KATANA_BF16_RAW is not needed here, BF16 stays mapped); the rest is the mapped core,
   which grows with the experts touched (ceiling 47 GB). Batches and single tokens were compared on the tiny model only.
 
+### State on the card (2026-12-27; no generation run with the real file)
+
+Everything written for Qwen4 after 2026-12-09 (card generation, card batch, disk prefix, shards, deferral, speculative
+pass) is architecture code, so it applies to this file too; what differs is the tensor types and the sizes.
+
+- What the loader decides for this file on the RTX 3050 4 GB (from the load log only, no token generated): mixers and
+  DeltaNet, attention of the 12 layers, router of 48 and the shared expert of 2 layers go up (3259 MB: 250 products in
+  the common kernels, 188 in `q4mv`); nothing is left for the expert slots (one slot = one expert of every layer =
+  253 MB in the 8-bit layout, minimum 10 = 2531 MB), so the routed experts, the batch prompt and the n-gram projections
+  stay on the CPU.
+- Expert types (block of 2026-12-27): the routed experts are IQ3_XXS (gate/up) and Q2_0 (down), which had no card
+  layout, so `vk_moe_init` refused them on any card ("especialistas em formato sem kernel de GPU") while the budget
+  already counted the slots as if they had one. Both now go up in the exact 8-bit layout (`gpu_kind`/`gpu_pack_row` in
+  `cpu_kernels.c`: float scale per block of 32 + 32 int8, the layout IQ4_NL and IQ4_XS already used): IQ3_XXS with the
+  sub-block scale `d*(0.5+ls)*0.5` and the signed grid values (4..62), Q2_0 with the codes -1..2 and the `d` of its
+  block of 64. Same weights as the file, bit for bit; 9 bits per weight on the card (3x the file for IQ3_XXS, 4x for
+  Q2_0). This also gives a card layout to any other model stored in those two types. With it a card with about 6 GB
+  free can hold the minimum slots of this file; on 4 GB the experts still run on the CPU.
+- Checked without a real model: `katana lbtest` and `katana qtest` compare the 8-bit layout with the dequantized
+  weights bit for bit (IQ3_XXS, Q2_0, IQ4_NL, IQ4_XS, and in `qtest` also Q4_0, Q5_0, MXFP4); `qtest` multiplies them
+  on the card; `qwen4exp_ref.py --lowexp` writes a tiny model with these expert types (width 256) and
+  `qwen4exp_test.sh` checks it on the CPU and with the experts in the card slots, token by token and in the batch.
+- Next for this file on a 4 GB card: a slot layout in the file's own low-bit format (about 3 bits per weight: about 80 MB
+  per slot, minimum 10 = about 0.8 GB) with a `q4mv`-style kernel for the expert pair, instead of the 8-bit layout; and
+  giving the shared expert and the slots priority over the attention when the VRAM is short.
+
 ### Missing
 
-- Conversation prefix cache (disabled for this architecture); training; GPU.
+- A generation run with the real file after the 2026-12-10 consolidation (CPU and card), and its measurement.
+- Training (`train.c` refuses `qwen4exp`); state snapshots in RAM (`snapshots.c` does not cover `qwen4exp`); the SSD
+  expert tier (`et_init` is skipped for models in parts).
 - MTP head: its tensors (one gated-attention layer with its own mixers and experts, `mtp.fc_embedding`,
   `mtp.fc_hidden`) are not in this GGUF; it would need them converted and the verify loop of speculative decoding with
   rollback of DeltaNet, n-gram and indexer state.
