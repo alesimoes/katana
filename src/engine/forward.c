@@ -1531,6 +1531,11 @@ static void moe_report(void) {
     fprintf(stderr, "[especialistas: %.1f%% dos usos na VRAM, %.1f%% na CPU (%.2f s) | %llu subidas (%llu conversoes, %llu trocas) em %.2f s, leitura do disco %.2f s]\n",
             100.0 * gx.hits / (uses + 1e-9), 100.0 * gx.cpu_runs / (uses + 1e-9), gx.t_cpu,
             (unsigned long long)gx.loads, (unsigned long long)gx.conv, (unsigned long long)gx.evict, gx.t_up, gx.t_read);
+    if (gx.owner) {     /* quem ocupa cada vaga agora (FNV-1a), para comparar duas execucoes */
+        uint64_t hv = 1469598103934665603ull; int occ = 0;
+        for (size_t i = 0; i < (size_t)gx.m->cfg.n_layers * gx.S; i++) { occ += gx.owner[i] >= 0; hv = (hv ^ (uint32_t)gx.owner[i]) * 1099511628211ull; }
+        fprintf(stderr, "[vagas: %d ocupadas, assinatura %016llx]\n", occ, (unsigned long long)hv);
+    }
 }
 
 /* diagnostico da geracao: KATANA_TAPDUMP=arquivo grava a entrada do feed-forward de cada camada nos tokens gerados

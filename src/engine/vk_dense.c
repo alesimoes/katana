@@ -2021,9 +2021,21 @@ static void preload_feed(const Model *m) {
    a area de subida), entao valem para tudo o que for gravado depois e nao mexem no que ja esta na fila. Quem chama: o
    vk_moe_ffn_x logo depois da leitura da camada (fila vazia), ou o vk_moe_pre antes do portao dos quentes, com o
    compartilhado da camada ainda na fila (ele nao usa as vagas). */
+static int loader_sync(void) { static int v = -1; if (v < 0) v = getenv("KATANA_LOADER_SYNC") && atoi(getenv("KATANA_LOADER_SYNC")) > 0; return v; }
 static void loader_install(Model *m) {
     const int E = m->cfg.n_expert;
     gx.fin_safe = gx.fin;
+    /* KATANA_LOADER_SYNC=1 (teste de reprodutibilidade): espera a carregadora terminar tudo o que ja foi pedido. Cada
+       carga passa a ser instalada num ponto fixo da execucao (a primeira instalacao depois do pedido), entao quem esta
+       nas vagas em cada token, e com isso a divisao entre quentes e frios (que muda a saida com o adiamento), deixa de
+       depender do tempo da thread carregadora. A politica de calor e de troca e a mesma; so custa a espera do disco */
+    if (loader_sync())
+        for (long i = gx.fin; i < gx.head; i++)
+#ifdef _WIN32
+            while (!gx.rq[i % LQ].done) Sleep(1);      /* Sleep(0) giraria um nucleo inteiro durante a leitura do disco */
+#else
+            while (!__atomic_load_n(&gx.rq[i % LQ].done, __ATOMIC_ACQUIRE)) usleep(50);      /* par do RELEASE da carregadora */
+#endif
     while (gx.fin < gx.head && gx.rq[gx.fin % LQ].done) {
         LoadReq *r = &gx.rq[gx.fin % LQ];
         const int l = r->l, e = r->e;
