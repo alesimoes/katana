@@ -2274,15 +2274,18 @@ static int gpu_build_all(void) {
     return 1;
 }
 
-/* Especie do layout na VRAM. Q4_0, Q5_0, MXFP4, IQ4_NL e IQ4_XS viram o layout de 8 bits
+/* Especie do layout na VRAM. Q4_0, Q5_0, MXFP4, IQ4_NL, IQ4_XS, IQ3_XXS e Q2_0 viram o layout de 8 bits
    (escala float por bloco de 32 + 32 int8) e Q3_K o de 6 bits: as conversoes sao exatas (os
    mesmos valores inteiros e escalas; no IQ4_XS a escala do sub-bloco e d*(ls-32), exata em
-   float; no MXFP4 os valores E2M1 dobrados sao inteiros e a escala 2^(e-128) e float), so
-   ocupam mais VRAM. Q2_K sobe cru e tem kernel proprio (so no Vulkan). */
+   float; no MXFP4 os valores E2M1 dobrados sao inteiros e a escala 2^(e-128) e float; no IQ3_XXS
+   a escala do sub-bloco de 32 e d*(0.5+ls)*0.5 e os valores sao os da grade, 4 a 62, com sinal;
+   no Q2_0 os codigos -1..2 com o d do bloco de 64), so ocupam mais VRAM (9 bits por peso: 3 vezes
+   o arquivo no IQ3_XXS, 4 vezes no Q2_0). Sao os tipos dos especialistas do Qwen3.8-Flash-Next
+   (gate/up IQ3_XXS, down Q2_0). Q2_K sobe cru e tem kernel proprio (so no Vulkan). */
 static uint32_t gpu_kind(const Mat *W) {
     if (!W->q) return T_F32;
     switch (W->type) {
-        case T_Q4_0: case T_Q5_0: case T_MXFP4: case T_IQ4_NL: case T_IQ4_XS: return T_Q8_0;
+        case T_Q4_0: case T_Q5_0: case T_MXFP4: case T_IQ4_NL: case T_IQ4_XS: case T_IQ3_XXS: case T_Q2_0: return T_Q8_0;
         case T_Q4_1: return T_Q8_0;    /* requantizado (aproximado, ver gpu_pack_row) */
         case T_Q5_1: return gpu.vk ? T_Q5_1 : T_Q8_0;  /* Vulkan: layout exato (o bloco do arquivo reordenado, 6 palavras) */
         case T_Q3_K: return T_Q6_K;
@@ -2337,7 +2340,7 @@ static void gpu_pack_row(const Mat *W, size_t r, size_t cols, uint32_t *o) {
     case T_Q5_K: memcpy(o, src, cols / 256 * 176); return;
     case T_Q2_K: memcpy(o, src, cols / 256 * 84); return;
     case T_BF16: memcpy(o, src, cols * 2); return;      /* cru: 2 pesos por palavra (mv_bf16) */
-    case T_Q5_0: case T_MXFP4: case T_IQ4_NL: case T_IQ4_XS: {   /* -> layout de 8 bits, exato */
+    case T_Q5_0: case T_MXFP4: case T_IQ4_NL: case T_IQ4_XS: case T_IQ3_XXS: case T_Q2_0: {   /* -> layout de 8 bits, exato */
         const int unit = qunit(W->type);
         const size_t ub = qbytes(W->type, unit);
         for (size_t b = 0; b < cols / unit; b++, src += ub) {
@@ -2357,6 +2360,21 @@ static void gpu_pack_row(const Mat *W, size_t r, size_t cols, uint32_t *o) {
                 } else if (W->type == T_IQ4_NL) {
                     d = h2f(src);
                     for (int j = 0; j < 16; j++) { q[j] = q_iq4nl_vals[src[2 + j] & 0xF]; q[j + 16] = q_iq4nl_vals[src[2 + j] >> 4]; }
+                } else if (W->type == T_Q2_0) {     /* bloco de 64, um d; elemento e no byte e/4, deslocamento 2*(e%4) */
+                    d = h2f(src);
+                    for (int j = 0; j < 32; j++) { const int e = 32 * s + j; q[j] = (int8_t)(((src[2 + e / 4] >> (2 * (e % 4))) & 3) - 1); }
+                } else if (W->type == T_IQ3_XXS) {  /* sub-bloco s: 8 indices da grade (4 valores cada) e uma palavra com 4 x 7 bits de sinal e a escala */
+                    const uint8_t *qs = src + 2 + 8 * s;
+                    uint32_t a; memcpy(&a, src + 66 + 4 * s, 4);
+                    d = h2f(src) * (0.5f + (a >> 28)) * 0.5f;
+                    for (int l = 0; l < 4; l++) {
+                        const uint8_t sg = q_ksigns[(a >> 7 * l) & 127];
+                        const uint8_t *g1 = (const uint8_t *)(q_iq3xxs_grid + qs[2 * l]), *g2 = (const uint8_t *)(q_iq3xxs_grid + qs[2 * l + 1]);
+                        for (int j = 0; j < 4; j++) {
+                            q[8 * l + j] = (int8_t)(sg & (1 << j) ? -(int)g1[j] : (int)g1[j]);
+                            q[8 * l + 4 + j] = (int8_t)(sg & (16 << j) ? -(int)g2[j] : (int)g2[j]);
+                        }
+                    }
                 } else {
                     const uint8_t *qs = src + 8 + 16 * s;
                     d = h2f(src) * iq4xs_scale(src, s);

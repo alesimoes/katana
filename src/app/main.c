@@ -196,11 +196,13 @@ static int arch_suportada(const char *a) {
 /* como o modelo roda nesta maquina, por arquitetura e tamanho (estimativa; prepare mede de fato) */
 static const char *como_roda(const char *arch, int n_expert, double gb) {
     if (!arch_suportada(arch)) return "nao suportado";
-    if (!strcmp(arch, "qwen4exp")) return "CPU";
     if (!strcmp(arch, "gpt-oss") || !strcmp(arch, "glm4") || !strcmp(arch, "glm4moe"))
         return "CPU (Vulkan pendente)";
     if (!strcmp(arch, "gemma4")) return "GPU hibrido (cache esp.)";
     if (!strcmp(arch, "deepseek2")) return "GPU hibrido (MLA)";
+    /* misturadores, atencao e compartilhado na placa; as vagas dos especialistas dependem da VRAM que sobra (o minimo do
+       Qwen4-35B cabe em 4 GB, o do Qwen3.8-Flash-Next nao: 2,5 GB alem da parte densa) */
+    if (!strcmp(arch, "qwen4exp")) return "GPU + CPU (especialistas na placa se couberem)";
     if (n_expert > 0) return "GPU (cache especialistas)";
     return gb < 3.4 ? "GPU (Vulkan, inteiro)" : "GPU parcial / CPU";
 }

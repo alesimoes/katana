@@ -8,7 +8,7 @@ conventions (1 + w, -exp(A_log), value heads interleaved across the groups, spli
 So the test covers the tensor mapping as well as the arithmetic, and the incremental decode of katana is compared
 with a reference that has no incremental state.
 
-  python3 tools/tinymodel/qwen4exp_ref.py DIR [--seed 1] [--n 72] [--mutate NAME] [--fused [swap]] [--gpu | --mm]
+  python3 tools/tinymodel/qwen4exp_ref.py DIR [--seed 1] [--n 72] [--mutate NAME] [--fused [swap]] [--gpu | --mm | --lowexp]
   ./katana q4check DIR/q4-00001-of-00002.gguf DIR/ref.bin
 
 --mutate changes one rule of the reference (the file stays the same); q4check must then fail:
@@ -28,6 +28,10 @@ wrong order (second, then first): q4check must then fail.
 mixer rank 64, heads of 32, dense projections and attention-side mixers in Q8_0, FFN-side mixers in BF16, expert
 down in F32. With KATANA_Q4_MVROWS=64 (the tiny matrices have fewer than 512 rows) q4check then runs the prompt batches
 with the dense products and the experts on the card.
+
+--lowexp is --mm with the expert types of the Qwen3.8-Flash-Next file: width 256 (IQ3_XXS rows are blocks of 256), expert
+gate/up in IQ3_XXS and expert down in Q2_0. The IQ3_XXS grid is read from src/qtabs.h (256 packed constants that cannot
+be derived). On the card these experts go up in the exact 8-bit layout. Slow to build: use a small --n.
 """
 import argparse, math, os, random, struct
 
@@ -50,11 +54,13 @@ ap.add_argument("--image", action="store_true", help="two images in the sequence
 ap.add_argument("--dim", type=int, default=0, help="width of the model (default 64 with --mm, else 16); 128 with --mm and KATANA_Q4_MVROWS=128 sends the attention output to the batched product with the mixers still in the small-matrix one")
 ap.add_argument("--ihd", type=int, default=0, help="width of an indexer head (default 8); with --dim 128 and KATANA_Q4_MVROWS=128, 64 sends only the indexer q to the batched product (as on Qwen4) and 128 the q and the k")
 ap.add_argument("--mm", action="store_true", help="--gpu with width 64 and Q8_0 projections: the shape the batched products of the card accept (slower still)")
+ap.add_argument("--lowexp", action="store_true", help="--mm with width 256 and the expert types of Qwen3.8-Flash-Next: gate/up IQ3_XXS, down Q2_0 (slowest; use a small --n)")
 a = ap.parse_args()
+a.mm = a.mm or a.lowexp
 a.gpu = a.gpu or a.mm
 rnd = random.Random(a.seed)
 
-d, R, RANK, NL, EVERY = (64, 4, 64, 8, 4) if a.mm else (16, 4, 8, 8, 4)
+d, R, RANK, NL, EVERY = (256, 4, 64, 8, 4) if a.lowexp else (64, 4, 64, 8, 4) if a.mm else (16, 4, 8, 8, 4)
 if a.dim > 0: d = a.dim
 D = d * R
 HEADS, KV, HD, ROPE = 4, 2, 32 if a.mm else 16, 8
@@ -142,6 +148,39 @@ def rand_q2_0(rows, cols):
     return out, bytes(blob)
 
 
+def iq3xxs_grid():
+    src = open(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "src", "qtabs.h")).read()
+    body = src[src.index("q_iq3xxs_grid[256]"):]
+    g = [int(x, 16) for x in body[body.index("{") + 1:body.index("}")].replace("\n", " ").split(",") if x.strip()]
+    assert len(g) == 256
+    return g
+
+
+def rand_iq3xxs(rows, cols, lo, hi):
+    """256 values: fp16 scale d, 64 grid indices (4 values each, low byte first), 8 words with 4 x 7 sign bits (the 8th
+    sign of each group makes the number of minus signs even) and a 4-bit scale ls in the top bits; a block of 32 has
+    scale d * (0.5 + ls) * 0.5 in float32 and value = scale * grid byte * sign"""
+    grid = iq3xxs_grid()
+    blob, out = bytearray(), []
+    for _ in range(rows):
+        row = []
+        for _ in range(cols // 256):
+            sc = f16(rnd.uniform(lo, hi))
+            idx = [rnd.randrange(256) for _ in range(64)]
+            ws = [rnd.getrandbits(32) for _ in range(8)]
+            blob += struct.pack("<e", sc) + bytes(idx) + struct.pack("<8I", *ws)
+            for ib in range(8):
+                db = f32(f32(sc * (0.5 + (ws[ib] >> 28))) * 0.5)
+                for l in range(4):
+                    sg = (ws[ib] >> 7 * l) & 127
+                    sg |= (bin(sg).count("1") & 1) << 7
+                    for j in range(8):
+                        g = (grid[idx[8 * ib + 2 * l + j // 4]] >> 8 * (j % 4)) & 255
+                        row.append(f32(db * g) * (-1.0 if sg >> j & 1 else 1.0))
+        out.append(row)
+    return out, bytes(blob)
+
+
 pf = q8 if a.mm else bf16 if a.gpu else f32
 def hc_weights(inject, conv=bf16):
     h = {"norm": vec(D, 0.3), "down": mat(RANK, D, 0.3 * B, conv), "up": mat(D, RANK, 0.6 * B, conv), "t": 8 if conv is q8 else 30}
@@ -161,7 +200,11 @@ for l in range(NL):
                  qn=vec(HD, 0.3), kn=vec(HD, 0.3), iqk=mat((IN + 1) * IHD, d, 0.5, bf16), iqn=vec(IHD, 0.3), ikn=vec(IHD, 0.3))
     p.update(router=mat(E, d, 0.6, bf16), gate=[mat(H, d, 0.3 * B) for _ in range(E)], up=[mat(H, d, 0.3) for _ in range(E)],
              sg=mat(H, d, 0.3 * B, pf), su=mat(H, d, 0.3, pf), sd=mat(d, H, 0.1, pf), sgate=vec(d, 0.5 * B, 0, bf16))
-    if a.mm: dn = mat(E * d, H, 0.1); p["down_blob"] = struct.pack("<%df" % (E * d * H), *[x for r in dn for x in r])
+    if a.lowexp:        # gate/up as the file stores them: one tensor, the rows of expert 0, then expert 1, ...
+        for k, sc in (("gate", B), ("up", 1.0)):
+            m, p[k + "_blob"] = rand_iq3xxs(E * H, d, 0.0004 * sc, 0.0012 * sc)
+            p[k] = [m[e * H:(e + 1) * H] for e in range(E)]
+    if a.mm and not a.lowexp: dn = mat(E * d, H, 0.1); p["down_blob"] = struct.pack("<%df" % (E * d * H), *[x for r in dn for x in r])
     else: dn, p["down_blob"] = rand_q2_0(E * d, H)
     p["down"] = [dn[e * d:(e + 1) * d] for e in range(E)]
     if l == PLE_L:
@@ -259,9 +302,13 @@ for l, p in enumerate(W["l"]):
         add(b + "indexer.q_norm.weight", [IHD], 0, [1 + x for x in p["iqn"]])
         add(b + "indexer.k_norm.weight", [IHD], 0, [1 + x for x in p["ikn"]])
     add(b + "ffn_gate_inp.weight", [d, E], 30, flat(p["router"]))
-    add(b + "ffn_gate_exps.weight", [d, H, E], 0, flat(flat(p["gate"])))
-    add(b + "ffn_up_exps.weight", [d, H, E], 0, flat(flat(p["up"])))
-    add(b + "ffn_down_exps.weight", [H, d, E], 0 if a.mm else 42, p["down_blob"])
+    if a.lowexp:
+        add(b + "ffn_gate_exps.weight", [d, H, E], 18, p["gate_blob"])
+        add(b + "ffn_up_exps.weight", [d, H, E], 18, p["up_blob"])
+    else:
+        add(b + "ffn_gate_exps.weight", [d, H, E], 0, flat(flat(p["gate"])))
+        add(b + "ffn_up_exps.weight", [d, H, E], 0, flat(flat(p["up"])))
+    add(b + "ffn_down_exps.weight", [H, d, E], 0 if a.mm and not a.lowexp else 42, p["down_blob"])
     add(b + "ffn_gate_shexp.weight", [d, H], PT, flat(p["sg"]))
     add(b + "ffn_up_shexp.weight", [d, H], PT, flat(p["su"]))
     add(b + "ffn_down_shexp.weight", [H, d], PT, flat(p["sd"]))

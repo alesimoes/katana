@@ -86,6 +86,25 @@ static int qtest_known(void) {
     return bad;
 }
 
+/* layout de 8 bits da placa (gpu_pack_row: escala float + 32 int8 por bloco de 32) contra os pesos do arquivo (dequant):
+   numero de pesos diferentes, bit a bit (+0 e -0 contam como iguais). Usado pelo lbtest e pelo qtest; nao precisa de placa */
+static long gpu_pack8_diff(const Mat *W, int rows, int cols) {
+    uint32_t *pk = xalloc((size_t)cols / 32 * 9, 4);
+    float *row = xalloc(cols, sizeof(float));
+    long dif = 0;
+    for (int r = 0; r < rows; r++) {
+        mat_row(row, W, r, cols);
+        gpu_pack_row(W, (size_t)r, (size_t)cols, pk);
+        for (int b = 0; b < cols / 32; b++) {
+            float d; int8_t q[32];
+            memcpy(&d, pk + 9 * b, 4); memcpy(q, pk + 9 * b + 1, 32);
+            for (int j = 0; j < 32; j++) { const float v = d * (float)q[j]; if (memcmp(&v, &row[32 * b + j], 4) && !(v == 0.0f && row[32 * b + j] == 0.0f)) dif++; }
+        }
+    }
+    free(pk); free(row);
+    return dif;
+}
+
 static int qtest(void) {
     static const struct { uint32_t t; const char *nome; int f16[2]; } TT[] = {
         { T_Q4_0, "Q4_0", { 0, -1 } }, { T_Q4_1, "Q4_1", { 0, 2 } }, { T_Q5_0, "Q5_0", { 0, -1 } }, { T_Q5_1, "Q5_1", { 0, 2 } },
@@ -140,6 +159,13 @@ static int qtest(void) {
             if (mat_int(&W)) xq_prepare(x, cols);
             e = fabs(dot_row(&W, r, x, sx, cols) - ref) / (mag + 1e-30);
             if (e > e_r) e_r = e;
+        }
+        if (t != T_Q8_0 && t != T_Q4_1 && gpu_kind(&W) == T_Q8_0) {
+            /* tipos que sobem no layout de 8 bits (escala float + 32 int8 por bloco de 32): a conversao tem que dar os
+               mesmos pesos do arquivo, bit a bit (Q4_1 e requantizado, fica de fora); nao precisa de placa */
+            const long dif = gpu_pack8_diff(&W, rows, cols);
+            printf("%-8s layout de 8 bits da placa: %ld pesos diferentes do arquivo em %d %s\n", TT[k].nome, dif, rows * cols, dif ? "FALHOU" : "OK");
+            if (dif) fails++;
         }
         if (has_gpu) {
             gpu_upload(&W, rows, cols, TT[k].nome);

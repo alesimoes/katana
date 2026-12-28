@@ -135,6 +135,17 @@ env -u KATANA_CPU KATANA_Q4_MVROWS=128 ./katana q4check "$D/q4-00001-of-00002.gg
 if ! grep -q "GPU: Vulkan" "$D/gpu.out"; then echo "sem placa: teste do residual com up no produto em lote pulado, ok"
 elif grep -q "q4check: OK" "$D/gpu.out" && grep -q "residual na placa em [1-9]" "$D/gpu.out"; then echo "residual do lote na placa (up no produto em lote): ok"
 else echo "residual do lote na placa (up no produto em lote): FALHOU"; fail=1; fi
+# tipos dos especialistas do Qwen3.8-Flash-Next (--lowexp: largura 256, gate/up IQ3_XXS, down Q2_0): na CPU pelos nucleos
+# inteiros e, na placa, nas vagas pelo layout exato de 8 bits (gpu_pack_row), token a token e no lote
+python3 tools/tinymodel/qwen4exp_ref.py "$D" --seed 3 --n 10 --lowexp --fused >/dev/null || fail=1
+if chk; then echo "especialistas IQ3_XXS/Q2_0 na CPU: ok"; else echo "especialistas IQ3_XXS/Q2_0 na CPU: FALHOU"; fail=1; fi
+for e in "X=0" "KATANA_EXPERT_MB=24 KATANA_VK_COLDT=2"; do
+  env -u KATANA_CPU KATANA_Q4_MVROWS=64 $e ./katana q4check "$D/q4-00001-of-00002.gguf" "$D/ref.bin" >"$D/gpu.out" 2>&1
+  if ! grep -q "GPU: Vulkan" "$D/gpu.out"; then echo "sem placa: teste dos especialistas IQ3_XXS/Q2_0 na placa ($e) pulado, ok"
+  elif grep -q "q4check: OK" "$D/gpu.out" && grep -q "especialistas nas vagas" "$D/gpu.out" && grep -q "especialistas: [1-9][0-9]* pares na placa" "$D/gpu.out"; then
+    echo "especialistas IQ3_XXS/Q2_0 na placa ($e): ok, $(grep -o 'especialistas: [0-9]* pares na placa ([^)]*), [0-9]* na CPU' "$D/gpu.out")"
+  else echo "especialistas IQ3_XXS/Q2_0 na placa ($e): FALHOU"; fail=1; fi
+done
 # camada de atencao do lote sem leituras no meio (bit 16384, vk_q4att.c): largura 128 com KATANA_Q4_MVROWS=128 e a forma em
 # que a saida da atencao vai pelo produto em lote com os misturadores no q4mv (residual na placa), como no Qwen4. A entrada do
 # bloco nao desce, o ik sai na placa e as linhas novas do cache KV descem na leitura do feed-forward; logits iguais sem o bit

@@ -5,6 +5,22 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-27, Qwen3.8-Flash-Next: real state, low-bit experts in the card's 8-bit layout; no real model run)
+
+Branch `worktree-agent-a587c19e898863a50`, not merged. Details in `docs/new-models.md` ("State on the card").
+
+- State: Flash-Next is `qwen4exp`, the same code as Qwen4, and has loaded and generated on the CPU since 2026-11-22. It is
+  not a separate graph to build. What it lacks is listed under "Missing" there (MTP head and vision tensors are not in
+  the GGUF; training, RAM snapshots and the SSD tier do not cover `qwen4exp`).
+- Block done: its routed experts (IQ3_XXS gate/up, Q2_0 down) had no card layout, so the expert slots were refused on
+  any card. `gpu_kind`/`gpu_pack_row` now convert both to the exact 8-bit layout. `katana models` no longer says "CPU"
+  for `qwen4exp`: it says card and CPU, with the experts on the card if they fit.
+- Checked on tiny models and random blocks only (`lbtest`, `qtest`, `qwen4exp_test.sh` with `--lowexp`). **Nothing was
+  run or measured with the real file**; on the 4 GB card the slots still do not fit (dense parts 3259 MB, minimum slots
+  2531 MB), so there the change has no effect yet.
+- Next: slots in the file's own low-bit format with a `q4mv`-style pair kernel (about 0.8 GB minimum instead of 2.5 GB), then
+  one generation run of the real file on CPU and card.
+
 ## Update (2026-12-27, poker table against bots)
 
 `katana game poker` opens a finished browser game, `data/game/poker/`: Hold'em with 2 to 9 seats, cash or tournament, eight bot styles, advice,
