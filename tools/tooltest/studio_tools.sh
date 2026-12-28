@@ -15,7 +15,7 @@ t() { "$K" tool "$1" "$2" 2>/dev/null </dev/null; }
 
 # todas declaradas, cada uma pelo seu modulo
 o=$("$K" module show studio; for m in import materials physics audio view; do "$K" module show studio_$m; done)
-for n in Studio StudioCharacter StudioHair StudioLight StudioMechanics StudioTest StudioModel StudioAnimation StudioScene StudioExport StudioMaterial StudioPhysics StudioSound StudioRender; do has "$n is registered" "$o" "$n"; done
+for n in Studio StudioParts StudioCompare StudioClusters StudioDisplacement StudioCurves StudioSplats StudioVolume StudioParticles StudioLayers StudioCloth StudioCharacter StudioHair StudioLight StudioMechanics StudioTest StudioModel StudioAnimation StudioScene StudioExport StudioMaterial StudioPhysics StudioSound StudioRender; do has "$n is registered" "$o" "$n"; done
 
 # efeitos fisicos (o arquivo serve de modelo para as outras) e recusas
 has "physics" "$(t StudioPhysics '{"kind":"shatter","material":"glass","pieces":10,"out":"it'"'"'s/win.glb"}')" "studio part: ok"; file "physics file" "it's/win.glb"; cp "it's/win.glb" win.glb
@@ -60,9 +60,25 @@ has "mechanics: bad game" "$(t StudioMechanics '{"kind":"level","game":{"kind":"
 has "test a studio game" "$(t StudioTest '{"folder":"g"}')" "level 1: can be won"
 has "test: no folder" "$(t StudioTest '{"folder":"nope"}')" "is not a folder"
 
-# o que ainda nao existe diz isso e nao grava nada
-o=$(t StudioHair '{"file":"win.glb","style":"long","out":"hair.glb"}'); has "hair says no" "$o" "not available:"; none "hair writes nothing" hair.glb
-has "light says no" "$(t StudioLight '{"light":"sunset"}')" "not available:"
+# classe e tecnica por parte; a importacao mantem a escolha
+P=$(t StudioParts '{"op":"list","file":"oak.glb"}' | sed -n '1s/ .*//p'); cp oak.glb c.glb
+has "parts: set" "$(t StudioParts "{\"op\":\"set\",\"file\":\"c.glb\",\"part\":\"$P\",\"class\":\"fur\"}")" "class fur, technique curves + clusters"
+t StudioModel '{"file":"c.glb","name":"c","out":"parts","lods":1}' >/dev/null; has "parts: the import keeps them" "$(t StudioParts '{"op":"list","file":"parts/c.glb"}')" "class fur, technique curves + clusters"
+has "parts: nothing to set" "$(t StudioParts '{"op":"set","file":"c.glb","part":"x"}')" "error: give class, technique or also"
+has "techniques" "$(t StudioParts '{"op":"techniques"}')" "splats (G)"
+
+# comparar: a mesma camera contra outra; a referencia e a propria previa
+t StudioRender '{"file":"skin.glb","views":[[30,10]],"plain":true,"tile":256,"out":"ref.png"}' >/dev/null; t StudioRender '{"file":"skin.glb","views":[[120,10]],"plain":true,"tile":256,"out":"other.png"}' >/dev/null
+o=$(t StudioCompare '{"reference":"ref.png","a":"other.png","b":"clusters","file":"skin.glb","camera":[30,10],"out":"cmp"}'); has "compare: the equal one wins" "$o" "result: b (clusters) is closer"; has "compare: equal is 1" "$o" "b = clusters: similarity 1.0000"; file "compare: picture" cmp/compare.png
+has "compare: nobody draws it" "$(t StudioCompare '{"reference":"ref.png","a":"clusters","b":"splats","file":"skin.glb","camera":[30,10],"out":"cmp2"}')" "not available: nothing in this katana draws splats"
+has "compare: sizes" "$(t StudioCompare '{"reference":"ref.png","a":"win.png","b":"other.png","out":"cmp3"}')" "same size and framing"
+
+# o que ainda nao existe diz isso e nao grava nada (deixa de valer para a tecnica que ganhar implementacao)
+no() { n=$1; f=$2; shift 2; o=$(t "$n" "$1"); has "$n says no" "$o" "not available:"; none "$n writes nothing" "$f"; }
+H=$(t StudioParts '{"op":"techniques"}')
+for x in Clusters:clusters Displacement:displacement Curves:curves Layers:layers Cloth:cloth; do case $H in *"${x#*:} ("*"Not available yet"*) no "Studio${x%%:*}" "x_${x#*:}.glb" "{\"file\":\"win.glb\",\"part\":\"#1\",\"out\":\"x_${x#*:}.glb\"}" ;; esac; done
+no StudioSplats sp.bin '{"photos":"empty","out":"sp.bin"}'; no StudioVolume v.bin '{"look":"fog","out":"v.bin"}'; no StudioParticles pa.bin '{"look":"rain","out":"pa.bin"}'
+no StudioHair hair.glb '{"file":"win.glb","style":"long","out":"hair.glb"}'; no StudioLight li.json '{"light":"sunset","out":"li.json"}'
 if "$K" module list | grep -q '^ *body '; then echo "skip character: this build has the module body, which has its own tests"
 else o=$(t StudioCharacter '{"sex":"female","age":30,"out":"hero.glb"}'); has "character says no" "$o" "not available:"; none "character writes nothing" hero.glb; fi
 has "character style: missing photo" "$(t StudioCharacter '{"op":"style","photo":"nope.jpg","out":"s.json"}')" "error:"

@@ -78,13 +78,77 @@ done:
     free(op); free(dst); free(ph);
 })
 
-/* ---- ainda nao existem: respondem isso, com o caminho que ha hoje ---- */
-static const char CT_STHAIR_DESC[] = "Hair, eyebrows and lashes for a character: curves over an inner mass of triangles. NOT AVAILABLE YET in this version: the call only says so.";
-static const char CT_STHAIR_PROPS[] = "\"file\": {\"type\": \"string\", \"description\": \"The character .glb\"}, \"style\": {\"type\": \"string\", \"description\": \"Length, shape and curl in words\"}, \"color\": {\"type\": \"string\"}, \"out\": {\"type\": \"string\"}";
-STT_TOOL(ct_sthair, { (void)js; (void)end; snprintf(out, cap, "not available: the hair generator and its renderer are not built yet (docs/studio/hair.md). Nothing was written.\nnext: tell the user; hair that is already in an imported model is kept by StudioModel"); })
-static const char CT_STLIGHT_DESC[] = "Lights and cameras of a scene: sun, sky, lamps, shadows, lens. NOT AVAILABLE YET in this version: the call only says so. Points of view of a picture are chosen in StudioRender (views, focus).";
-static const char CT_STLIGHT_PROPS[] = "\"project\": {\"type\": \"string\", \"description\": \"The game folder\"}, \"light\": {\"type\": \"string\", \"description\": \"The light in words\"}, \"camera\": {\"type\": \"string\", \"description\": \"The camera in words\"}";
-STT_TOOL(ct_stlight, { (void)js; (void)end; snprintf(out, cap, "not available: scene lights and cameras need the studio renderer, which is not built yet. Nothing was changed.\nnext: tell the user; to look at a model from chosen angles use StudioRender(views=[\"front\",[30,15]], focus=\"head\"), which has one fixed light"); })
+/* ---- tecnicas de desenho: uma ferramenta por tecnica, pelo encaixe "studio.tech" (studio/api.h) ---- */
+#define STT_NOTYET " If this katana does not have it yet, the call only says so and writes nothing."
+#define STT_FPART "\"file\": {\"type\": \"string\", \"description\": \"The .glb\"}, \"part\": {\"type\": \"string\", \"description\": \"Its material: the name or #number listed by StudioParts\"}, \"out\": {\"type\": \"string\", \"description\": \"File to write\"}"
+#ifndef _WIN32
+static void stt_tech(const char *js, const char *end, char *out, size_t cap, const char *name, const char *now) {
+    const StTech *t = stu_tech(name);
+    if (!t || !t->make) { snprintf(out, cap, "not available: %s is not built in this katana yet (docs/studio/representation.md). Nothing was written.\nnext: %s", name, now); return; }
+    char *d = stt_need(js, end, "out", t->example, out, cap); if (!d) return;
+    const char *p = ct_obj(js, end), *e = p ? ct_skip(p, end) : NULL; StRun r = stt_new("studio"); stt_word(&r, "part"); stt_word(&r, name); stt_word(&r, d); free(d);
+    if (e) stt_file(&r, p, (size_t)(e - p)); else r.bad = 1;
+    char at[60]; snprintf(at, sizeof at, "@%s", r.tmp); stt_word(&r, at); stt_go(&r, out, cap);
+}
+#endif
+#define STT_TECH(fn, name, now) STT_TOOL(fn, { stt_tech(js, end, out, cap, name, now); })
+static const char STT_KEEP[] = "tell the user; the choice for this part can already be recorded with StudioParts, and StudioRender draws a preview of the triangles";
+static const char CT_STCLUS_DESC[] = "Triangle clusters: split a dense model into clusters with continuous level of detail, so millions of triangles can be drawn." STT_NOTYET;
+static const char CT_STDISP_DESC[] = "Micro displacement: pores, stitches, scratches or stone grain as real relief on a part." STT_NOTYET;
+static const char CT_STCURV_DESC[] = "Curves on a part: fur, peach fuzz, threads, fringe, grass. For the hair of a person use StudioHair." STT_NOTYET;
+static const char CT_STSPLA_DESC[] = "Gaussian splats: a place or far scenery made from photos." STT_NOTYET;
+static const char CT_STVOLU_DESC[] = "Volumes: smoke, fog, fire, clouds or dust as a density grid." STT_NOTYET;
+static const char CT_STPART_DESC[] = "Particles: sparks, debris, rain, spray, leaves in the wind." STT_NOTYET;
+static const char CT_STLAYE_DESC[] = "Layered shading of a part: eyes, water, glass, lenses, car paint, wet or worn surfaces." STT_NOTYET;
+static const char CT_STCLOT_DESC[] = "Cloth: a garment simulated on a body, with real thickness at the edges." STT_NOTYET;
+static const char CT_STHAIR_DESC[] = "Hair, beard, eyebrows and lashes for a character: curves over an inner mass of triangles." STT_NOTYET;
+static const char CT_STLIGHT_DESC[] = "Lights and camera of a scene: sun, sky, lamps, shadows, lens. The points of view of a preview are chosen in StudioRender (views, focus)." STT_NOTYET;
+static const char CT_STPARTFILE_PROPS[] = STT_FPART ", \"look\": {\"type\": \"string\", \"description\": \"What it should look like\"}";
+static const char CT_STEFFECT_PROPS[] = "\"look\": {\"type\": \"string\", \"description\": \"What it should look like\"}, \"seconds\": {\"type\": \"number\"}, \"size\": {\"type\": \"array\", \"items\": {\"type\": \"number\"}, \"description\": \"[x, y, z] in metres\"}, \"out\": {\"type\": \"string\", \"description\": \"File to write\"}";
+static const char CT_STSPLA_PROPS[] = "\"photos\": {\"type\": \"string\", \"description\": \"Folder with the photos\"}, \"out\": {\"type\": \"string\", \"description\": \"File to write\"}";
+static const char CT_STHAIR_PROPS[] = "\"file\": {\"type\": \"string\", \"description\": \"The character .glb\"}, \"style\": {\"type\": \"string\", \"description\": \"Length, shape and curl in words\"}, \"color\": {\"type\": \"string\"}, \"out\": {\"type\": \"string\", \"description\": \"File to write\"}";
+static const char CT_STLIGHT_PROPS[] = "\"file\": {\"type\": \"string\", \"description\": \"The scene or .glb\"}, \"light\": {\"type\": \"string\", \"description\": \"The light in words\"}, \"camera\": {\"type\": \"string\", \"description\": \"The camera in words\"}, \"out\": {\"type\": \"string\", \"description\": \"File to write\"}";
+STT_TECH(ct_stclus, "clusters", "tell the user; StudioModel already keeps every triangle and writes copies for distance")
+STT_TECH(ct_stdisp, "displacement", STT_KEEP)
+STT_TECH(ct_stcurv, "curves", STT_KEEP)
+STT_TECH(ct_stspla, "splats", "tell the user")
+STT_TECH(ct_stvolu, "volume", "tell the user; StudioPhysics(kind=\"smoke\") makes a simple column of smoke out of triangles")
+STT_TECH(ct_stpart, "particles", "tell the user; StudioPhysics has simple burst, splash and shatter effects made of triangles")
+STT_TECH(ct_stlaye, "layers", STT_KEEP)
+STT_TECH(ct_stclot, "cloth", STT_KEEP)
+STT_TECH(ct_sthair, "hair", "tell the user; hair that is already in an imported model is kept by StudioModel")
+STT_TECH(ct_stlight, "light", "tell the user; to look at a model from chosen angles use StudioRender(views=[\"front\",[30,15]], focus=\"head\"), which has one fixed light")
+
+/* ---- classe e tecnica de cada parte; comparar duas tecnicas ---- */
+static const char CT_STPARTS_DESC[] =
+    "What each part (material) of a .glb is made of and how it is drawn, kept in the file. op=list: class, technique and triangles of each part; a class guessed from the name is marked. "
+    "op=set: give a part its class (hair, fur, eye, skin, cloth, leather, metal, glass, wood, stone, foliage...), which brings its usual technique, or another technique. op=techniques: every class and technique, and which ones work now.";
+static const char CT_STPARTS_PROPS[] =
+    "\"op\": {\"type\": \"string\", \"enum\": [\"list\", \"set\", \"techniques\"]}, \"file\": {\"type\": \"string\", \"description\": \"The .glb\"}, "
+    "\"part\": {\"type\": \"string\", \"description\": \"For set: name of the part, its #number in the list, or * for all\"}, \"class\": {\"type\": \"string\"}, "
+    "\"technique\": {\"type\": \"string\", \"enum\": [\"clusters\", \"displacement\", \"curves\", \"splats\", \"volume\", \"particles\", \"layers\", \"cloth\", \"default\"], \"description\": \"The main one\"}, "
+    "\"also\": {\"type\": \"string\", \"description\": \"Added techniques: displacement,curves\"}, \"out\": {\"type\": \"string\", \"description\": \"Default: the same file\"}";
+STT_TOOL(ct_stparts, {
+    static const char EX[] = "StudioParts(op=\"set\", file=\"parts/hero.glb\", part=\"jacket\", class=\"leather\")"; char *op = ct_str(js, end, "op"), *f = NULL, *p = NULL; StRun r;
+    if (op && !strcmp(op, "techniques")) { r = stt_new("studio"); stt_word(&r, "parts"); stt_word(&r, op); stt_go(&r, out, cap); }
+    else if (!op || (strcmp(op, "list") && strcmp(op, "set"))) snprintf(out, cap, "error: op must be list, set or techniques");
+    else if ((f = stt_need(js, end, "file", EX, out, cap)) != NULL && (*op == 'l' || (p = stt_need(js, end, "part", EX, out, cap)) != NULL)) {
+        r = stt_new("studio"); stt_word(&r, "parts"); stt_word(&r, f); if (p) stt_word(&r, p); int n = 0;
+        static const char *const K[] = {"class", "technique", "also", "out"}; for (int i = 0; p && i < 4; i++) { char *v = ct_str(js, end, K[i]); if (v && (v[0] || i == 2)) { StB s = {0}; sb_f(&s, "%s=", K[i]); sb_s(&s, v); stt_word(&r, s.p); free(s.p); n += i < 3; } free(v); }
+        if (p && !n) { snprintf(out, cap, "error: give class, technique or also. Example: %s", EX); free(r.cmd.p); } else stt_go(&r, out, cap);
+    }
+    free(op); free(f); free(p);
+})
+static const char CT_STCOMP_DESC[] =
+    "Compare two techniques for a part against a reference picture (photo or path traced), with the same camera and light. a and b are techniques, drawn now, or pictures that already exist. Says which is closer and writes the three side by side; the user has the last word. A technique that nothing here can draw is answered with not available.";
+static const char CT_STCOMP_PROPS[] =
+    "\"reference\": {\"type\": \"string\", \"description\": \"The picture to match\"}, \"a\": {\"type\": \"string\", \"description\": \"Technique or picture\"}, \"b\": {\"type\": \"string\", \"description\": \"Technique or picture\"}, "
+    "\"file\": {\"type\": \"string\", \"description\": \"The .glb, when a or b is a technique\"}, \"part\": {\"type\": \"string\"}, \"camera\": {\"type\": \"array\", \"items\": {\"type\": \"number\"}, \"description\": \"[yaw, pitch] in degrees; [0, 0] is the front\"}, "
+    "\"light\": {\"type\": \"string\"}, \"out\": {\"type\": \"string\", \"description\": \"Folder for the pictures\"}";
+STT_TOOL(ct_stcomp, {
+    const char *p = ct_obj(js, end), *e = p ? ct_skip(p, end) : NULL; if (!e) { snprintf(out, cap, "error: the arguments are not a JSON object"); return; }
+    StRun r = stt_new("studio"); stt_word(&r, "compare"); stt_file(&r, p, (size_t)(e - p)); char at[60]; snprintf(at, sizeof at, "@%s", r.tmp); stt_word(&r, at); stt_go(&r, out, cap);
+})
 
 /* ---- testar e jogar: jogo do estudio (game.json) ou projeto de motor ---- */
 static const char CT_STTEST_DESC[] =

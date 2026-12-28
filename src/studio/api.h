@@ -31,6 +31,12 @@ typedef struct {                    /* uma parte do estudio, no encaixe "studio.
     int test;                       /* 1 = formas para teste: funcionam se pedidas pelo nome, mas o catalogo nao as oferece */
     const char *verb; int (*cmd)(int argc, char **argv);      /* subcomando proprio: katana studio <verb> ... */
 } StMaker;
+/* uma tecnica de desenho (docs/studio/representation.md), no encaixe "studio.tech". name: clusters, displacement, curves, splats, volume, particles,
+ * layers, cloth; ou hair, light, render, para as ferramentas StudioHair, StudioLight e StudioRender(quality="final"). Tecnica que ninguem oferece
+ * responde "not available" sozinha: por a implementacao no encaixe e tudo o que falta para a ferramenta dela passar a funcionar.
+ *   make: ask->kind = name; ask->spec = os argumentos da ferramenta (file = o .glb, part = o material); grava ask->out
+ *   draw: grava em ask->out (.png, sem texto) a cena do pedido {"file","part","technique","camera":[yaw,pitch],"light","width","height"}: a comparacao usa */
+typedef struct { const char *name; StMake make, draw; const char *help, *example; } StTech;
 #ifndef KATANA_GAME_MECH            /* o mesmo tipo de app/game.c, para o encaixe "game.mechanics" */
 #define KATANA_GAME_MECH
 typedef struct { int (*run)(const char *dir, const char *title, const char *engine, const char *what); } GameMech;

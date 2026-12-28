@@ -23,6 +23,7 @@ It differs from the other makers in one point: it does not make a part. `out` is
 | `animation`, `time` | pose in the file | name or number, and seconds |
 | `frames` | 8, or 24 if moving | 2 to 36 |
 | `moving` | false | `turntable` and `animation` write an animated PNG instead of a sheet |
+| `plain` | false | no names, no ruler, no ground: only the model, for comparing pictures |
 | `tile` | 448 | pixels of one view, 96 to 1024 |
 
 `page` uses only `glb`. The named straight views have no perspective and share one scale, so proportions can be compared between them. A line or grid marks the ground.

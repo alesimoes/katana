@@ -89,5 +89,20 @@ done
 cp nan.glb g_maze/; o=$(mk g_maze '{"things":{"orb":{"look":{"kind":"file","path":"nan.glb"}}}}'); has "a bad file does not enter the game" "$o" "is not valid"; has "the shape stands in" "$(st glb g_maze/parts/orb.glb)" "studio glb: ok"
 o=$(st catalog); has "catalog" "$o" "platformer"
 if [ -z "$1" ]; then hasnt "one part off: not listed" "$(FAKE_OFF=fakesound st catalog)" "fakesound"; hasnt "shapes for tests are not offered" "$(st catalog)" "fakeshape"; has "one part off: others stay" "$(FAKE_OFF=fakesound st catalog)" "fakelevel"; fi
+# classe e tecnica de cada parte, guardadas no arquivo
+G=g_maze/parts/k1.glb; cp $G p.glb; M=$(st parts p.glb | sed -n '1s/ .*//p')
+has "parts: guessed class is marked" "$(st parts p.glb)" "guessed from the name"
+has "parts: class brings its technique" "$(st parts p.glb "$M" class=hair)" "class hair, technique curves + clusters"
+has "parts: kept in the file" "$(st parts p.glb)" "class hair, technique curves + clusters"; has "parts: the file is still valid" "$(st glb p.glb)" "studio glb: ok"
+has "parts: another technique" "$(st parts p.glb '*' technique=T also=D,layers out=new/q.glb)" "technique clusters + displacement,layers (chosen)"; has "parts: the original stays" "$(st parts p.glb)" "technique curves + clusters"
+has "parts: back to the default" "$(st parts new/q.glb "$M" technique=default)" "class hair, technique curves + clusters"
+has "parts: mesh untouched" "$(python3 -c 'import struct
+def b(f):
+    d=open(f,"rb").read(); return d[20+struct.unpack("<I",d[12:16])[0]:]
+print("same" if b("'$G'")==b("new/q.glb") else "changed")')" "same"
+has "parts: wrong class" "$(st parts p.glb "$M" class=cheese 2>&1)" "next: use one of: hair"; has "parts: wrong technique" "$(st parts p.glb "$M" technique=magic 2>&1)" "next: use one of: clusters"; has "parts: wrong part" "$(st parts p.glb nobody class=skin 2>&1)" "no part is called"
+o=$(st parts techniques); has "techniques: one missing" "$o" "splats (G): Gaussian splats: captured places and far scenery. Not available yet"
+if [ -z "$1" ]; then has "a technique that is plugged in works" "$o" "Makes, does not draw yet"; has "a technique makes a file" "$(st part curves t.json '{}' 2>&1)" "studio part: ok"; fi
+has "a technique nobody has" "$(st part splats s.bin '{}' 2>&1)" "error: no part that is on makes"
 echo "studio: $N checks, $F failures"
 [ "$F" -eq 0 ]

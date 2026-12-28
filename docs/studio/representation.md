@@ -1,6 +1,6 @@
 # Studio: which technique draws what
 
-**Design, 2026-12-27 (owner's request). Nothing here is built except where `hair.md` says so, and nothing is measured.** There is
+**Design, 2026-12-27 (owner's request). Built: the choice per part and the comparison (section "Tools"). The techniques themselves are not joined yet, and nothing is measured.** There is
 no single technique: each model, and each part of a model, uses what looks best on it. Most objects mix two or three.
 
 ## The techniques
@@ -42,3 +42,25 @@ no single technique: each model, and each part of a model, uses what looks best 
    closer to the reference picture (path traced or photographed); the owner has the last word on looks.
 3. Far levels reduce the count inside the same technique, or move to G or stand ins when the difference cannot be seen.
 4. No generated low-poly shapes as game assets.
+
+## Tools
+
+The choice is kept inside the `.glb`, per material, which is what this document calls a part. Import and its copies for distance keep it; other programs ignore it:
+
+```json
+"materials": [{"name": "Jacket", "extras": {"katana": {"class": "leather", "technique": "clusters", "also": "displacement,layers"}}}]
+```
+
+`class` alone is enough: the technique comes from the table in `src/studio/parts.c`. Without a class, one is guessed from the material's name and marked as a guess.
+
+| Tool | Command | Does |
+|---|---|---|
+| `StudioParts` | `katana studio parts` | lists the parts with class, technique and triangles; sets class or technique; lists what works now |
+| `StudioCompare` | `katana studio compare` | two techniques, or two pictures, against a reference: structural similarity, color error, and the three side by side. Same camera and light for what is drawn here |
+| `StudioClusters`, `StudioDisplacement`, `StudioCurves`, `StudioSplats`, `StudioVolume`, `StudioParticles`, `StudioLayers`, `StudioCloth` | `katana studio part <technique>` | one per technique |
+
+**Plug for a technique.** A module offers `{"studio.tech", &X}`, where `X` is a `StTech` (`src/studio/api.h`): its name, a function that makes the data and one that draws a picture from a given camera and light. Nothing else changes:
+the tool of that technique starts to work, `StudioParts` lists it as available and `StudioCompare` can draw it. `hair`, `light` and `render` use the same plug for `StudioHair`, `StudioLight` and `StudioRender(quality="final")`.
+Until then those tools answer `not available`. The one exception is `clusters` in a comparison: without a renderer, the CPU preview draws the triangles, square and with its fixed light.
+
+The measures say which picture is closer to the reference, not which looks better: the user has the last word.

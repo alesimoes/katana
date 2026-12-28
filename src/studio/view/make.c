@@ -133,7 +133,7 @@ static int vw_picture(const StAsk *ask, StGot *got, const JV *sp, const char *gl
         }
         if (!sel) { lo = L; hi = H; }
         const VwV3 c = vw3_mul(vw3_add(lo, hi), 0.5f), sz = vw3_sub(g[0].hi, g[0].lo); const float R = vw3_len(vw3_sub(H, L)) + 1e-6f; float common = 0;
-        const float ground = fabsf(L.y) < 0.3f * (sz.y + 1e-6f) ? 0 : L.y; const int nshot = kind == 0 ? nv : nfr, one = moving ? 1 : nshot, cols = one <= 3 ? one : one <= 8 ? (one + 1) / 2 : (int)ceil(sqrt(one)), head = moving ? 0 : 22, W = cols * tile, Hh = (one + cols - 1) / cols * tile + head;
+        const float ground = fabsf(L.y) < 0.3f * (sz.y + 1e-6f) ? 0 : L.y; const int nshot = kind == 0 ? nv : nfr, one = moving ? 1 : nshot, cols = one <= 3 ? one : one <= 8 ? (one + 1) / 2 : (int)ceil(sqrt(one)), plain = vw_bool(sp, "plain"), head = moving || plain ? 0 : 22, W = cols * tile, Hh = (one + cols - 1) / cols * tile + head;
         np = moving ? nshot : 1; if ((double)W * Hh * np > 6e7 || (!moving && (double)W * Hh > 1.2e7)) { vw_no(got, "\"tile\": 256", "the picture would have %d x %d pixels in %d frame(s), too many", W, Hh, np); goto end; }
         for (int i = 0; i < np; i++) fr[i] = xalloc((size_t)W * Hh * 3, 1);
         VwCam cam; for (int i = 0; i < nv; i++) if (V[i].ortho) { const float h = vw_fit(g, ng, sel, c, V[i].yaw, V[i].pitch, 1, 1, &cam); if (h > common) common = h; }
@@ -142,16 +142,16 @@ static int vw_picture(const StAsk *ask, StGot *got, const JV *sp, const char *gl
             const VwView *v = &V[kind == 2 ? 0 : i]; const VwGeo *G = &g[ng > 1 ? i : 0]; long h1 = 0;
             vw_fit(g, ng, sel, c, v->yaw, v->pitch, v->ortho, 1, &cam); if (v->ortho) { cam.tx = cam.ty = common; cam.eye = vw3_sub(c, vw3_mul(cam.fw, 2 * R)); }      /* vistas retas: a mesma escala, para comparar proporcoes */
             const float dist = vw3_dot(vw3_sub(c, cam.eye), cam.fw), zf = dist + 1.5f * R; float zn = dist - 1.5f * R; if (!v->ortho && zn < dist * 0.05f) zn = dist * 0.05f;
-            vw_shot(s, G, cam, mode, tile, tile, zn, zf, ground, 1, t, &h1, kind == 0 && !moving ? &inside : NULL); hit += h1; if (minhit < 0 || h1 < minhit) minhit = h1;
+            vw_shot(s, G, cam, mode, tile, tile, zn, zf, ground, !plain, t, &h1, kind == 0 && !moving ? &inside : NULL); hit += h1; if (minhit < 0 || h1 < minhit) minhit = h1;
             VwImg im = { fr[moving ? i : 0], W, Hh }; const int ox = moving ? 0 : i % cols * tile, oy = moving ? 0 : i / cols * tile + head;
             for (int y = 0; y < tile; y++) memcpy(im.p + ((size_t)(oy + y) * W + ox) * 3, t + (size_t)y * tile * 3, (size_t)tile * 3);
             cam.w = cam.h = tile; vw_cam_done(&cam, zn, zf); if (vw_bool(sp, "bones")) vw_bones(&im, s, G, &cam, ox, oy);
             char lb[80]; if (kind == 2) snprintf(lb, sizeof lb, "%.2f s", (double)at[i]); else snprintf(lb, sizeof lb, "%s", v->name);
-            vw_text(&im, ox + 6, oy + 6, tile >= 300 ? 2 : 1, lb, tile - 12);
+            if (!plain) vw_text(&im, ox + 6, oy + 6, tile >= 300 ? 2 : 1, lb, tile - 12);
             if (!moving) for (int k = 0; k < tile; k++) { if (ox) vw_put(&im, ox, oy + k, 20, 22, 28, 1); if (oy) vw_put(&im, ox + k, oy, 20, 22, 28, 1); }
         }
         free(t);
-        if (!moving) {
+        if (!moving && !plain) {
             char h[300]; const char *b = strrchr(glb, '/'); VwImg im = { fr[0], W, Hh }; for (int y = 0; y < head; y++) for (int x = 0; x < W; x++) vw_put(&im, x, y, 16, 18, 24, 1);
             snprintf(h, sizeof h, "%.60s  width %.2f height %.2f depth %.2f m  grid %g m  %d triangles  %s%s%.40s", b ? b + 1 : glb, (double)sz.x, (double)sz.y, (double)sz.z, (double)powf(10, floorf(log10f((vw3_len(vw3_sub(g[0].hi, g[0].lo)) + 2e-6f) / 1.5f))), g[0].nt, VW_MODES[mode], anim >= 0 ? "  animation " : "", anim >= 0 ? s->anim[anim].name : "");
             vw_text(&im, 6, 5, (int)strlen(h) * 12 < W - 12 ? 2 : 1, h, W - 12);

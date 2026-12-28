@@ -133,7 +133,7 @@ static const char *si_ext(const char *p) { const char *s = strrchr(p, '.'); retu
 /* ======== o modelo ======== */
 typedef struct { float p[3], n[3], t[2], w[4]; uint16_t j[4]; uint8_t c[4]; } SiVx;
 typedef struct { int v[3], mat, obj; } SiT;
-typedef struct { char name[64]; float base[4], metal, rough, emis[3], cut, nscale; int alpha, two, tb, tmr, tn, to, te; char ext[700]; } SiMat;      /* alpha: 0 opaco, 1 recorte, 2 mistura; t*: imagem ou -1; ext: extensoes do glTF com valores numericos (brilho, verniz, ...), ja em JSON */
+typedef struct { char name[64]; float base[4], metal, rough, emis[3], cut, nscale; int alpha, two, tb, tmr, tn, to, te; char ext[700], part[260]; } SiMat;      /* alpha: 0 opaco, 1 recorte, 2 mistura; t*: imagem ou -1; ext: extensoes do glTF com valores numericos (brilho, verniz, ...), ja em JSON; part: extras.katana (studio/parts.c) */
 typedef struct { uint8_t *p; size_t n; char mime[24], name[64]; } SiImg;
 typedef struct { char name[64]; float piv[3]; } SiObj;      /* objeto = no do arquivo; a geometria fica no espaco do modelo, piv e a origem do no */
 typedef struct { char name[64]; int parent; float t[3], q[4], s[3]; } SiBone;      /* a pose de descanso E a de ligacao */

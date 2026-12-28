@@ -89,7 +89,9 @@ static int si_gltf_mats(SiG *g, SiModel *m, const char *dir) {
         if (si_jarr(&g->j, pb, "baseColorFactor", f, 4)) memcpy(x.base, f, sizeof x.base); x.metal = (float)si_jnum(&g->j, pb, "metallicFactor", 1); x.rough = (float)si_jnum(&g->j, pb, "roughnessFactor", 1); if (si_jarr(&g->j, mt[i], "emissiveFactor", f, 3)) memcpy(x.emis, f, 12);
         const char *al = si_jtxt(&g->j, mt[i], "alphaMode", "OPAQUE"); x.alpha = !strcmp(al, "MASK") ? 1 : !strcmp(al, "BLEND") ? 2 : 0; x.cut = (float)si_jnum(&g->j, mt[i], "alphaCutoff", 0.5); x.two = (int)si_jnum(&g->j, mt[i], "doubleSided", 0);
         x.tb = si_texref(g, m, pb, "baseColorTexture", tx, nt, im, ni); x.tmr = si_texref(g, m, pb, "metallicRoughnessTexture", tx, nt, im, ni); x.tn = si_texref(g, m, mt[i], "normalTexture", tx, nt, im, ni); x.to = si_texref(g, m, mt[i], "occlusionTexture", tx, nt, im, ni); x.te = si_texref(g, m, mt[i], "emissiveTexture", tx, nt, im, ni); x.nscale = (float)si_jnum(&g->j, si_jget(&g->j, mt[i], "normalTexture"), "scale", 1);
-        lext |= si_matext(&g->j, si_jget(&g->j, mt[i], "extensions"), x.ext, sizeof x.ext); si_madd(m, x);
+        lext |= si_matext(&g->j, si_jget(&g->j, mt[i], "extensions"), x.ext, sizeof x.ext);
+        { const int k = si_jget(&g->j, si_jget(&g->j, mt[i], "extras"), "katana"); static const char *const T[3] = {"class", "technique", "also"}; CyBuf b = {0}; for (int q = 0; q < 3; q++) { const char *v = si_jtxt(&g->j, k, T[q], NULL); if (v) { si_pf(&b, "%s\"%s\":", b.n ? "," : "", T[q]); si_jesc(&b, v); } } if (b.n && b.n < sizeof x.part) { memcpy(x.part, b.p, b.n); x.part[b.n] = 0; } cy_free(&b); }
+        si_madd(m, x);
     }
     if (lext) si_note(m, "some material extensions had textures of their own: only their numbers were kept"); free(im); free(tx); free(mt); return 1;
 }
@@ -227,7 +229,7 @@ static int si_glb_write(const SiModel *m, const char *name, const char *extras, 
         if (SI_T(a->tb)) si_pf(&mats, ",\"baseColorTexture\":{\"index\":%d}", im[a->tb]); if (SI_T(a->tmr)) si_pf(&mats, ",\"metallicRoughnessTexture\":{\"index\":%d}", im[a->tmr]); cy_put(&mats, '}');
         if (SI_T(a->tn)) si_pf(&mats, ",\"normalTexture\":{\"index\":%d,\"scale\":%.4g}", im[a->tn], a->nscale); if (SI_T(a->to)) si_pf(&mats, ",\"occlusionTexture\":{\"index\":%d}", im[a->to]); if (SI_T(a->te)) si_pf(&mats, ",\"emissiveTexture\":{\"index\":%d}", im[a->te]);
 #undef SI_T
-        if (a->emis[0] > 0 || a->emis[1] > 0 || a->emis[2] > 0) si_pf(&mats, ",\"emissiveFactor\":[%.6g,%.6g,%.6g]", a->emis[0], a->emis[1], a->emis[2]); if (a->alpha == 1) si_pf(&mats, ",\"alphaMode\":\"MASK\",\"alphaCutoff\":%.4g", a->cut); if (a->alpha == 2) cy_str(&mats, ",\"alphaMode\":\"BLEND\""); if (a->two) cy_str(&mats, ",\"doubleSided\":true"); if (a->ext[0]) { si_pf(&mats, ",\"extensions\":{%s}", a->ext); mext = 1; } cy_put(&mats, '}');
+        if (a->emis[0] > 0 || a->emis[1] > 0 || a->emis[2] > 0) si_pf(&mats, ",\"emissiveFactor\":[%.6g,%.6g,%.6g]", a->emis[0], a->emis[1], a->emis[2]); if (a->alpha == 1) si_pf(&mats, ",\"alphaMode\":\"MASK\",\"alphaCutoff\":%.4g", a->cut); if (a->alpha == 2) cy_str(&mats, ",\"alphaMode\":\"BLEND\""); if (a->two) cy_str(&mats, ",\"doubleSided\":true"); if (a->part[0]) si_pf(&mats, ",\"extras\":{\"katana\":{%s}}", a->part); if (a->ext[0]) { si_pf(&mats, ",\"extensions\":{%s}", a->ext); mext = 1; } cy_put(&mats, '}');
     }
     free(used); free(im); int ib = -1;
     if (m->nb) { SiM *g = xalloc((size_t)m->nb, sizeof *g); float *f = xalloc((size_t)m->nb * 16, 4); si_globals(m, g); for (int i = 0; i < m->nb; i++) { const SiM q = si_minv(g[i]); for (int k = 0; k < 16; k++) f[16 * i + k] = (float)q.m[k]; } ib = si_wacc(&w, f, m->nb, 5126, "MAT4", 0, NULL); free(g); free(f); }

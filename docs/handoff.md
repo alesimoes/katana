@@ -65,8 +65,9 @@ decision), is in `docs/auth.md`. Checked with tiny models: `python3 tools/server
 ## Update (2026-12-27, game studio: modules, whole models, tools)
 
 The studio is the module `studio` plus one module per part (`src/modules/studio*.c`), joined through plugs (`mod_plug`, `docs/modules.md`). Import keeps every triangle; the copies for
-distance have about 50%, 20% and 8%. `docs/studio/tools.md` lists the tools the model calls, one per capability, and which still answer `not available`: hair, scene light and camera, final
-render, and the character in a build without the module `body`. No model has used them. The main engine (Unreal or our own renderer) is still the owner's decision.
+distance have about 50%, 20% and 8%. `docs/studio/tools.md` lists the tools the model calls, one per capability, and which still answer `not available`: the eight drawing techniques, hair, scene light and camera, final
+render (all wait for a module in the plug `studio.tech`), and the character in a build without the module `body`. Each part of a `.glb` keeps its material
+class and technique (`StudioParts`, `docs/studio/representation.md`). No model has used them. The main engine (Unreal or our own renderer) is still the owner's decision.
 
 ## Update (2026-12-27, game studio: parts joined, T0 of `docs/studio.md`)
 

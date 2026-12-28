@@ -11,7 +11,8 @@ static const StFile ST_FILES[] = {{0, 0}};
 static const char ST_SKILL_B64[] = "";
 #endif
 
-static const StMaker *stu_part_at(int k);      /* k-esima parte ligada, NULL no fim: modules/studio.c (encaixe studio.part) ou o teste isolado */
+static const StMaker *stu_part_at(int k);
+static const StTech *stu_tech_at(int k);       /* idem, encaixe studio.tech */      /* k-esima parte ligada, NULL no fim: modules/studio.c (encaixe studio.part) ou o teste isolado */
 static const StMaker ST_SHAPE = {shape_make, SM_KINDS, "", "", 1, NULL, NULL};      /* as da espinha, por ultimo: valem se nenhuma parte faz o tipo */
 static const StMaker *stu_maker(const char *kind) {
     char q[70]; snprintf(q, sizeof q, "|%.60s|", kind);
