@@ -10,7 +10,7 @@ O=$(mktemp -d) || exit 2
 trap 'rm -rf "$O"' EXIT
 LIM=300
 # t <nome> <comando...>: tem de sair com 0
-t() { nm=$1; shift; n=$((n+1)); if timeout $LIM "$@" > "$O/out" 2>&1 < /dev/null; then echo "ok      $nm"; else rc=$?; bad=$((bad+1)); echo "FALHOU  $nm (saiu com $rc)"; grep -A8 '^FAIL\|FALHOU' "$O/out" | head -${LINES_MAX:-120} | sed 's/^/        /'; tail -8 "$O/out" | sed 's/^/        /'; fi; }
+t() { nm=$1; shift; n=$((n+1)); if timeout $LIM "$@" > "$O/out" 2>&1 < /dev/null; then echo "ok      $nm"; else rc=$?; bad=$((bad+1)); echo "FALHOU  $nm (saiu com $rc)"; grep -A14 '^FAIL\|FALHOU' "$O/out" | head -${LINES_MAX:-120} | sed 's/^/        /'; tail -8 "$O/out" | sed 's/^/        /'; fi; }
 t help "$K" --help
 t version "$K" version
 t hw "$K" hw
