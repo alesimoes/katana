@@ -29,10 +29,12 @@ The desktop reads the agent's stdout and stderr and writes lines to its stdin (`
 
 * The server starts `katana agent <model>` (`KATANA_UI=1`, `NO_COLOR=1`, the same environment filter as the desktop, own process group) and turns what it writes into
   numbered events in a ring buffer (4096 events or 24 MB), sent as Server-Sent Events by `GET /web/events` (reconnection resumes with `Last-Event-ID`):
-  `t` text, `m` a marker line (`READY`, `TOOL`, `TOOLOUT`, `TOOLLIVE`, `TOKENS`, `TODO`, `CHOICE`, `ASK`, `MODE`, `CWD`, `NOTIFY`, `FILE`, `FINDING`, `PREP`, `FEED`, `RESUME`, `STEERED`...), `e` a stderr line, `s` started, `x` exited.
+  `t` text, `m` a marker line (`READY`, `TOOL`, `TOOLOUT`, `TOOLLIVE`, `TOKENS`, `TODO`, `CHOICE`, `ASK`, `MODE`, `CWD`, `NOTIFY`, `FILE`, `FINDING`, `PREP`, `FEED`, `RESUME`, `STEERED`, `WAKE`, `END`...), `e` a stderr line, `s` started, `x` exited.
 * `web/js/backend.js` is a port of the desktop backend: the same marker handling, tag filter, `cleanArgs`, tool states, notes split out of results, plan reconciliation
   (`web/js/model.js` is `MessageModel`), request progress, queue, session save format (`~/.katana/desktop/sessoes/<id>.json`, the desktop's own files) and the `/session`, `/resume`, `/new`, `/cd`, `/plan`, `/go`, `/undo`, `/teacher` lines.
 * The page writes to the agent with `POST /web/line` (one line, newlines and `\x01` become spaces), `POST /web/ans` (`\x01ANS`), `POST /web/pass` (`\x01PASS`) and stops it with `POST /web/stop` (SIGINT to the group, like Ctrl+C / Esc).
+* `tools/tooltest/web_markers.js` (node, no browser) feeds marker events to `model.js` and `backend.js` and checks the messages the page would show.
+* The page has no image card for `Render` results and no picture attachment or generation (the desktop has both).
 * Message during a cycle: the desktop also writes `\x01STEER <text>` while the agent works; the engine appends it to the next tool result as a user note and answers `\x01STEERED<TAB><text>`, or, if the request ends first, reads it as the next user message (also with `STEERED`). Details in `desktop-qt/README.md`. The web page does not send STEER yet (no endpoint).
 * Other endpoints: `GET /web/state` (models, engine version, preferences, agent state), `POST /web/start` (start or switch model, with the working folder), `GET/PUT/DELETE /web/sessions[/id]`,
   `GET /web/dirs` (folder browser), `POST /web/ui` (preferences in the desktop's `ui.ini`: theme, font, folder, last model, collapsed sidebar, keep awake), `POST /web/open` (xdg-open on the server machine),
@@ -45,9 +47,9 @@ Test hook: `KATANA_AGENT_EXE=path` makes the server run another executable in pl
 
 The page commands an agent that runs commands and writes files on this machine, so:
 
-* only loopback connections are served (`/web/*` and the page answer 403 to any other peer, even with `KATANA_HOST` opened);
+* only loopback connections are served, and not those forwarded by a proxy (`/web/*` and the page answer 403 to any other peer, even with `KATANA_HOST` opened);
 * `Host` must be exactly `127.0.0.1:PORT` or `localhost:PORT` (anti DNS rebinding) and `Origin`, when present, must be the same host;
-* a random 128-bit key is printed in the opening URL; the first request (`/?token=...`) is answered with a `HttpOnly; SameSite=Strict` cookie and a redirect to `/`, so the key leaves the address bar and the history; every page file and every endpoint needs the cookie (constant-time comparison);
+* a random 128-bit key is printed in the opening URL; the first request (`/?token=...`) is answered with a `HttpOnly; SameSite=Strict` cookie and a redirect to `/`, so the key leaves the address bar and the history; the cookie has its own random value and expires after 12 hours with no page open or 7 days in any case (`KATANA_WEB_IDLE`, `KATANA_WEB_MAX`, in seconds): open the printed address again; every page file and every endpoint needs the cookie (constant-time comparison);
 * every non-GET request must carry `X-Katana: web`, which a page on another site cannot send without a CORS preflight, and the server never answers preflights;
 * the page has a Content-Security-Policy (`script-src 'self'`; no inline script, no external host), and the page builds user and tool text with `textContent`; the only HTML comes from `Markdown.js`, `Highlight.js` and `Verbs.js`, which escape `& < >` first;
 * the agent child does not receive `KATANA_API_KEY` or `KATANA_HOST`;

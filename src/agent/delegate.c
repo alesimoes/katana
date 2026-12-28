@@ -46,6 +46,7 @@ static void tool_delegate(const char *js, const char *end, char *out, size_t cap
     snap_hold();
     sub_say("contexto principal guardado (%d tokens, %.1f s); tarefa: %.200s", mpos, now_sec() - t0, task);
     g_in_sub = 1;
+    g_ct_handback_set = 0; g_ct_handback[0] = 0;        /* o relatorio de um subagente anterior nao vale para este */
     const int save_plan = g_plan_mode;
     g_plan_mode = 1;                                    /* o subagente so le */
     const size_t save_budget = g_budget;
@@ -67,13 +68,17 @@ static void tool_delegate(const char *js, const char *end, char *out, size_t cap
         buf_clear(&reply);
         char tmp[256];
         int gen = 0;
-        for (; gen < SUB_GEN && pos < lim && !g_stop; gen++) {
-            const int t = sample(lg, c->vocab, 0.0f);
+        const char *scripted = getenv("KATANA_TEST_SUB_OUTPUT");      /* gancho de teste: o texto cru que o "modelo" do subagente escreve */
+        if (scripted) buf_add(&reply, scripted, strlen(scripted));
+        SmpSide sd; smp_side_begin(&sd);                    /* guarda de laco, sem tocar no historico da conversa */
+        for (; !scripted && gen < SUB_GEN && pos < lim && !g_stop; gen++) {
+            const int t = smp_side_greedy(lg, c->vocab);
             if (t == c->eos || t == im_end || (tk->toktype && tk->toktype[t] == 3)) break;
             const size_t tl = tok_append(tk, t, tmp, 0, sizeof tmp - 1);
             buf_add(&reply, tmp, tl);
             lg = forward(m, t, pos++, 1);
         }
+        smp_side_end(&sd);
         rounds++;
         if (reply.p) key_scrub(reply.p, reply.n);
         const char *rp = reply.p ? reply.p : "";
@@ -207,13 +212,15 @@ static void tool_digest_in(Model *m, int mpos, const char *name, const char *arg
         float *lg = forward_seq(m, ids.ids, ids.n, 0, 1);
         int pos = ids.n;
         char tmp[256];
+        SmpSide sd; smp_side_begin(&sd);
         for (; gen < DG_GEN && !g_stop; gen++) {
-            const int t = sample(lg, c->vocab, 0.0f);
+            const int t = smp_side_greedy(lg, c->vocab);
             if (t == c->eos || t == im_end || (tcall >= 0 && t == tcall) || (tk->toktype && tk->toktype[t] == 3)) break;
             const size_t tl = tok_append(tk, t, tmp, 0, sizeof tmp - 1);
             buf_add(&note, tmp, tl);
             lg = forward(m, t, pos++, 1);
         }
+        smp_side_end(&sd);
     }
     free(ids.ids);
     const int back = pfx_load(m, ck, mpos, ngl, esz, backend);

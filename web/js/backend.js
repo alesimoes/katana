@@ -162,7 +162,13 @@
     else if (name === "NEEDPASS") { B.pw = { retry: args.trim() === "retry" }; K.redraw(); }
     else if (name === "ASK") { a = args.split("\t"); B.ask = { kind: a[0] || "", what: a[1] || "", detail: a[2] || "" }; K.redraw(); }
     else if (name === "ASKDONE") { B.ask = null; K.redraw(); }
-    else if (name === "CHANNEL") { a = args.split("\t"); B.msgs.append("notice", (a[0] || "") + ": " + a.slice(1).join(" ")); }
+    else if (name === "CHANNEL") { a = args.split("\t"); selfStart(); B.msgs.append("notice", (a[0] || "") + ": " + a.slice(1).join(" ")); }
+    else if (name === "WAKE") {      // o proprio agente comeca um pedido (tarefa agendada, mensagem de outra sessao)
+      a = args.split("\t");
+      selfStart();
+      var lb = a[0] || "", wt = a.slice(1).join(" ");
+      B.msgs.append("notice", (lb.indexOf("cron ") === 0 || lb === "wakeup" ? "Tarefa agendada (" + lb + ")" : "Mensagem para o agente (" + lb + ")") + (wt ? ": " + wt : ""));
+    } else if (name === "END") B.endReason = args.trim() || "sem motivo informado";      // EndConversation
     else if (name === "PREP") {
       a = args.trim().split(" ");
       var total = parseInt(a[0], 10) || 0, done = parseInt(a[1], 10) || 0;
@@ -240,14 +246,24 @@
     else if (wasAnswering) msg += " no meio do pedido";
     msg += ".";
     if (B.errTail.length) msg += "\nUltimas mensagens do motor:\n" + B.errTail.join("\n");
-    B.msgs.append("error", msg);
+    var ended = B.endReason; B.endReason = ""; B.wakeAhead = 0;
+    if (ended && !j.signal && j.code === 0) B.msgs.append("notice", "O agente encerrou a conversa: " + ended);      // EndConversation: nao e um erro
+    else B.msgs.append("error", msg);
     if (B.dirty) saveSession();
     B.setTexts("", "O agente terminou. Escolha um modelo para iniciar de novo.");
   }
 
   /* ---- prontidao ---- */
+  // um pedido que nao saiu da caixa de texto: a pagina fica "respondendo" ate o READY dele
+  function selfStart() {
+    if (B.answering) { B.wakeAhead = (B.wakeAhead || 0) + 1; return; }
+    B.stopRequested = false;
+    beginRequest();
+    B.setState(B.ready, B.loading, true);
+  }
   function markReady() {
     if (B.status.indexOf("Lendo ") === 0) B.setTexts("", B.error);
+    if (B.wakeAhead > 0) { B.wakeAhead--; return; }
     if (B.resuming) {
       B.resuming = false;
       if (!B.resumed) { B.pendingCtx = B.resumeCtx; B.bound = ""; B.msgs.append("notice", "Nao foi possivel retomar pelo motor; a conversa segue com o resumo do historico"); }
