@@ -1,0 +1,1 @@
+which functions call `apply_discount` of shop/money.py directly? Answer here in the conversation, one per line, as `path:function` (a method as Class.method), and nothing else. Do not change any file.

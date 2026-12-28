@@ -1,6 +1,6 @@
 # katana: making games
 
-**State on 2026-12-27.** G1 to G4 and G7 are built, plus optional plugins for Godot and Unreal: section 8 says how to use them and what was checked. No language model has made a game with them yet, and G5 and G6 are open. A whole game from one description, with levels, 3D parts and an automatic player, is the studio: `docs/studio/architecture.md`. Sections 1 to 7 are the survey of 2026-11-26 that led to this work.
+**State on 2026-12-27.** G1 to G4 and G7 are built, plus optional plugins for Godot and Unreal: section 8 says how to use them and what was checked. G5 (eight `game-*` codebench tasks) and G6 (curriculum family `x-game`) were added the same day, with no model run on the tasks and no training. No language model has made a game with any of this yet. A whole game from one description, with levels, 3D parts and an automatic player, is the studio: `docs/studio/architecture.md`. Sections 1 to 7 are the survey of 2026-11-26 that led to this work.
 
 # Survey (2026-11-26)
 
@@ -55,8 +55,8 @@ Ranked by how well the agent can verify its own work without a person looking at
 | G2 (built) | Game `KATANA.md` template and skill `game-new <name>` that writes the skeleton | 1 day | the skeleton passes `game check` untouched |
 | G3 (built) | Flow `game` in `flow.c` plus contract; `Render` allowed in it | 1 day | `katana flow sim` walks design to deliver |
 | G4 (built; no FLUX image tried) | Sprite post-processing helper and sprite-sheet packer | 1 to 2 days | one FLUX image becomes a transparent sprite at a fixed size |
-| G5 | 6 to 8 game codebench tasks | 2 days | `katana codebench verify` passes them |
-| G6 | Curriculum family for games | 2 to 3 days | `katana curriculum check` 0 problems |
+| G5 (built: `tools/codebench/README.md`, game tasks) | 6 to 8 game codebench tasks | 2 days | `katana codebench verify` passes them |
+| G6 (built: `x-game`, `docs/curriculum.md`; not trained) | Curriculum family for games | 2 to 3 days | `katana curriculum check` 0 problems |
 | G7 (built; nobody has listened to it) | Sound: tone table and Web Audio helper in the skeleton | 1 day | skeleton plays a beep on key press |
 
 Everything is behind existing conventions (new things on by default, `=0` off; names in English; code in C for anything in the binary, Python allowed for helpers humans run).

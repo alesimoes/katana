@@ -5,6 +5,14 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-27, curriculum and codebench for the new tools, games and the context block; nothing trained)
+
+- Seven curriculum families: `x-math`, `x-crypto`, `x-algo` (125 situations for 16 tools), `x-game` (G6), `x-ctxfollow`, `x-ctxnone`, `x-findings` (U13).
+  The 15 new tools are in the coverage table. See `curriculum.md`, "Tools of calculation, security and code".
+- 24 codebench tasks: `tool-*` (11), `game-*` (8, G5), `uioe-*` (5). `codebench verify` passes them all. **No model has run them**, and they are not in `gate.txt`.
+- @@HAND@@
+- Next: generate the full file with `tools/curriculum/generate.sh` (`x-game` needs Chrome or Chromium), run the 24 tasks with the current model for a base line, train, run them again.
+
 ## Update (2026-12-27, bodies: people from the Blender plugin, clothes and the character check)
 
 `src/body/` is the module `body` (`src/modules/body.c`, `docs/modules.md`): it turns on and off, and no core file knows it.
