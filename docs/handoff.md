@@ -6,6 +6,13 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 
 
 
+## Update (2026-12-27, studio: urban and rural surroundings)
+
+`src/body/world_*.c`: city, hillside homes, farm, eroded landscape, single buildings with rooms, vegetation and street furniture, each as one GLB for the
+studio (`ST_MAKER_BODY`, kinds only, no tool or command). Measures with sources, invariants, limits and how to test: `docs/studio/world.md`. Open: the
+studio core and the physics module must read `extras.world.colliders`, because the root collision box makes a place solid; kind names (`tree`, `rock`,
+`house`) must not clash with the geometry module. Not run: a real model asking for these kinds, a game engine opening the files; nothing measured.
+
 ## Update (2026-12-27, advanced mathematics in the binary: `AdvancedMath`)
 
 `src/math/` (own module, `x*` prefixes, no dependency on the rest of katana) and the tool `src/tools/advancedmath.c`: 72 operations over number
