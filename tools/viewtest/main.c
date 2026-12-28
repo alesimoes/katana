@@ -2,6 +2,7 @@
 #include "engine/base.c"
 static int hex_val(int ch) { return ch >= '0' && ch <= '9' ? ch - '0' : ch >= 'a' && ch <= 'f' ? ch - 'a' + 10 : ch >= 'A' && ch <= 'F' ? ch - 'A' + 10 : -1; }
 #include "vision/png.c"
+#include "vision/webp.c"
 #include "vision/jpeg.c"
 #include "compute/cybase.c"
 #include "compute/deflate.c"

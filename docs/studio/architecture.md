@@ -29,6 +29,7 @@ A local model has a short context, reads slowly, and is weak at long numeric wor
 | Physics | `src/studio/phys/` | collision shapes, solver | `extras.collision`, section 3 |
 | Mechanics | `src/studio/game/` | rules and level generators beyond the built-in ones | section 5 |
 | Audio | `src/studio/audio/` | effects, ambience | WAV |
+| Import | `src/studio/import/` | models made elsewhere: skeleton and walk for people, wheels for vehicles ([studio-import.md](../studio-import.md)) | GLB |
 | View | `src/studio/view/` | renderer, pictures of a part | reads the common format |
 
 The spine has its own simple maker, `shape` (boxes, balls, cones, cylinders), and its own level generators and renderer. The studio therefore works with no other module present, and each module replaces something that already runs.
@@ -100,7 +101,7 @@ KATANA.md            rules of the project for the agent
 - `role`: `collect`, `key`, `door`, `enemy`, `hazard`, `heal`, `boost`, `goal`.
 - `maps` replaces the generator: `{"1": ["#####", "#P.S#", "#####"]}`, with `#` wall, `.` empty, `P` player, and the `symbol` of a thing.
 - `maps` can also hand a level to a module: `{"2": {"kind": "level", ...}}`. `sounds` does the same for one event each: `{"collect": {"kind": ...}, "music": {...}}`. Without a sound module the game plays short synthesised notes.
-- `"look": {"kind": "file", "path": "art/hero.glb"}` takes a model made elsewhere, after the same validation.
+- `"look": {"kind": "file", "path": "art/hero.glb"}` takes a model made elsewhere, after the same validation. In any look, `path` and `on` are relative to the project folder.
 - `extra.js` is the way out of the vocabulary: functions on the start of a level and on each step, over a state that can be copied. The automatic player runs them too.
 
 `katana studio catalog` prints this vocabulary from the program itself, so it cannot drift from the code.
@@ -154,7 +155,7 @@ Checked, all without a model: `sh tools/studiotest/run.sh` (the studio alone, co
 Not checked or not there:
 
 - **No language model has used it.** Whether the local model writes good descriptions is unknown.
-- None of the other modules has been joined with the spine yet; only stand-ins were.
+- Joined and reachable from a description: geometry, materials, physics, mechanics, audio, view and import (`sh tools/tooltest/studio_join.sh ./katana` makes one game with parts from them). Bodies are not joined.
 - Skinned models are drawn in their rest pose; animations inside a GLB are validated but not played.
 - The dead-end search and the simulated players have no comparison with people. Whether a game is fun or good looking is for the owner to judge.
 - Frame rate was not measured. Touch input was not tried on a device. Sound was not listened to.

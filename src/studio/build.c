@@ -28,6 +28,9 @@ static const StMaker ST_MAKERS[] = {      /* os modulos presentes; o primeiro qu
 #ifdef ST_MAKER_WORLD
     {ST_MAKER_WORLD, "WORLD"},
 #endif
+#ifdef ST_MAKER_IMPORT
+    {ST_MAKER_IMPORT, "IMPORT"},
+#endif
 #ifdef ST_MAKER_GEO
     {ST_MAKER_GEO, "GEO"},
 #endif
@@ -114,8 +117,13 @@ static long stu_part(const char *dir, const StGame *g, int i, StJ *cache, StB *j
     StAsk a = {id, sj_s(spec, "kind", ""), NULL, out, {d.sz[0], d.sz[1], d.sz[2]}, g->seed, (long)sj_d(spec, "max_tris", ST_TRIS_PART)}; StGot got = {"", "", ""};
     if (sj_get(spec, "size") && !(stu_vec3(sj_get(spec, "size"), a.size) && a.size[0] > 0 && a.size[1] > 0 && a.size[2] > 0 && a.size[0] <= 50 && a.size[1] <= 50 && a.size[2] <= 50)) {
         char n[160]; snprintf(n, sizeof n, "set %s.size to [%g,%g,%g]", wh, d.sz[0], d.sz[1], d.sz[2]); ss_bad(s, n, "%s.size must be 3 numbers in metres, above 0 and up to 50", wh); memcpy(a.size, d.sz, sizeof a.size); }
+    uint64_t used = 0;      /* arquivos que a peca le ("path", "on"): caminho a partir da pasta do projeto; o conteudo entra na chave, para refazer quando mudam */
+    if (strcmp(a.kind, "file")) for (int k = 0; k < 2; k++) {
+        const char *key = k ? "on" : "path", *f = sj_s(spec, key, ""); if (!f[0]) continue;
+        char full[4500]; snprintf(full, sizeof full, "%s", f[0] == '/' ? f : stu_path(dir, f)); size_t l = 0; char *t = stu_slurp(full, &l); if (t) used ^= stu_hash(t, l) * (uint64_t)(k + 1); free(t); sj_set(spec, key, sj_str(full));
+    }
     StB sp = {0}; sj_write(&sp, spec, -1); a.spec = sp.p;
-    char key[40]; snprintf(key, sizeof key, "%016llx", (unsigned long long)(stu_hash(sp.p, sp.n) ^ a.seed * 31 ^ stu_hash(KATANA_BUILD, strlen(KATANA_BUILD))));
+    char key[40]; snprintf(key, sizeof key, "%016llx", (unsigned long long)(stu_hash(sp.p, sp.n) ^ used ^ a.seed * 31 ^ stu_hash(KATANA_BUILD, strlen(KATANA_BUILD))));
     size_t n = 0; char *b = NULL; StGlb q; int ok = 0; const int file = !strcmp(a.kind, "file");
     if (!file && !strcmp(sj_s(cache, id, ""), key) && (b = stu_slurp(out, &n)) != NULL && stu_glb_check((const uint8_t *)b, n, a.max_tris, &q)) ok = 1;      /* igual a da ultima vez */
     if (!ok) {

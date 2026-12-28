@@ -337,8 +337,15 @@ def text_to_model(a):
 
 
 @srv.tool("image_to_model", "PAID, sends the image out: 3D model from a picture", dict({
-    "image": {"type": "string", "description": "PNG or JPEG file: one object, whole, plain background"}}, **COMMON), required=["image", "out"], open_world=True)
+    "image": {"type": "string", "description": "PNG or JPEG file: one object, whole, plain background"},
+    "subject": {"type": "string", "enum": ["object", "vehicle", "animal", "drawing", "person"],
+                "description": "what the picture shows, looked at by you. A photo with a real person is always \"person\", and is not sent"}}, **COMMON), required=["image", "out", "subject"], open_world=True)
 def image_to_model(a):
+    # a foto de uma pessoa e so referencia de estilo: nunca sai da maquina
+    if a.get("subject") not in ("object", "vehicle", "animal", "drawing"):
+        raise ToolError("nothing was sent: a photo of a person never goes to the service. It is only a reference of style: run "
+                        "`katana studio import style <photo> -o style.json`, then `katana studio import character style.json`, and use the "
+                        "text it writes with text_to_model. For anything else say subject: object, vehicle, animal or drawing")
     return create(a, "/generation/image-to-model", {}, "the image file %s" % srv.path(a["image"]), read_image(a["image"]))
 
 

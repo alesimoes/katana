@@ -14,6 +14,7 @@
 static void die(const char *m) { fprintf(stderr, "%s\n", m); exit(1); }
 static void *xalloc(size_t n, size_t s) { void *p = calloc(n ? n : 1, s); if (!p) die("sem memoria"); return p; }
 #include "vision/png.c"
+#include "vision/webp.c"
 #include "vision/jpeg.c"
 #include "compute/cybase.c"
 #include "compute/deflate.c"

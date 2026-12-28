@@ -197,7 +197,11 @@ static int stu_usage(FILE *f, int rc) {
     fprintf(f, "katana studio make <folder> [--game JSON | --game @file]   create or change a game from its description, then build, check, play and repair it\n"
                "katana studio status <folder>   where the work stopped and the next action\n"
                "katana studio catalog   what a description can say\n"
-               "katana studio glb <file.glb>   validate a 3D model\n");
+               "katana studio glb <file.glb>   validate a 3D model\n"
+#ifdef ST_MAKER_IMPORT
+               "katana studio import ...   turn a model made elsewhere into a game part; alone, it lists its commands\n"
+#endif
+               );
     return rc;
 }
 static int studio_main(int argc, char **argv) {
@@ -207,6 +211,9 @@ static int studio_main(int argc, char **argv) {
         stu_catalog(stdout); for (int i = 0; i + 1 < ST_NMAKER; i++) if (stu_on(&ST_MAKERS[i])) printf("  %s: %s, for example %s\n", ST_MAKERS[i].help, ST_MAKERS[i].kinds, ST_MAKERS[i].example);
         printf("  file: a .glb of your own, {\"kind\":\"file\",\"path\":\"art/hero.glb\"}\nextra.js: rules of your own, when no role fits (read the comments in the file)\n"); return 0;
     }
+#ifdef ST_MAKER_IMPORT
+    if (!strcmp(v, "import")) return si_main(argc - 1, argv + 1);      /* studio/import/cmd.c (docs/studio-import.md) */
+#endif
     if (argc < 2 || argv[1][0] == '-') return stu_usage(stderr, 2);
     if (!strcmp(v, "glb")) return stu_glb_cmd(argv[1]);
     char dir[4001]; snprintf(dir, sizeof dir, "%s", argv[1]); { size_t l = strlen(dir); while (l > 1 && dir[l - 1] == '/') dir[--l] = 0; }

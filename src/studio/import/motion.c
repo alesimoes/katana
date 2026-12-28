@@ -1,0 +1,88 @@
+/* ---------- studio/import/motion.c: andar, correr e parado para qualquer esqueleto humanoide ----------
+ * O pe apoiado e preso ao chao: o ponto de contato (calcanhar, depois a bola do pe) anda para tras na velocidade exata do passo, e a perna sai por
+ * cinematica inversa. Os giros sao dados como diferenca em relacao ao descanso, entao servem para ossos com qualquer orientacao. */
+static int si_streq(const char *a, const char *b) { for (;; a++, b++) { while (*a == '_' || *a == '-' || *a == '.' || *a == ' ' || *a == ':') a++; while (*b == '_' || *b == '-' || *b == '.' || *b == ' ' || *b == ':') b++; if ((*a | 32) != (*b | 32)) return 0; if (!*a) return 1; } }
+/* osso do arquivo para cada junta, por nome; devolve quantas das 16 essenciais faltam */
+static int si_mapbones(const SiModel *m, int *map) {
+    static const char *const ALT[SH_N][6] = {{"hips", "pelvis", "hip", "root_hips"}, {"spine", "spine_01", "waist"}, {"chest", "spine1", "spine_02", "spine01"}, {"upperchest", "spine2", "spine_03", "spine02"}, {"neck", "neck_01", "necktwist01"}, {"head"},
+        {"leftshoulder", "clavicle_l", "l_clavicle", "shoulder_l"}, {"leftupperarm", "upperarm_l", "leftarm", "l_upperarm", "arm_l"}, {"leftlowerarm", "lowerarm_l", "leftforearm", "l_forearm", "forearm_l"}, {"lefthand", "hand_l", "l_hand"}, {"rightshoulder", "clavicle_r", "r_clavicle", "shoulder_r"}, {"rightupperarm", "upperarm_r", "rightarm", "r_upperarm", "arm_r"}, {"rightlowerarm", "lowerarm_r", "rightforearm", "r_forearm", "forearm_r"}, {"righthand", "hand_r", "r_hand"},
+        {"leftupperleg", "thigh_l", "leftupleg", "l_thigh", "upperleg_l"}, {"leftlowerleg", "calf_l", "leftleg", "l_calf", "shin_l"}, {"leftfoot", "foot_l", "l_foot"}, {"lefttoes", "ball_l", "lefttoebase", "l_toebase", "toe_l", "toes_l"}, {"rightupperleg", "thigh_r", "rightupleg", "r_thigh", "upperleg_r"}, {"rightlowerleg", "calf_r", "rightleg", "r_calf", "shin_r"}, {"rightfoot", "foot_r", "r_foot"}, {"righttoes", "ball_r", "righttoebase", "r_toebase", "toe_r", "toes_r"}};
+    int miss = 0; for (int b = 0; b < SH_N; b++) { map[b] = -1; for (int i = 0; i < m->nb && map[b] < 0; i++) { const char *n = m->B[i].name, *c = strrchr(n, ':'); if (c) n = c + 1; if (!strncasecmp(n, "mixamorig", 9)) n += 9; for (int k = 0; k < 6 && ALT[b][k]; k++) if (si_streq(n, ALT[b][k])) map[b] = i; } if (map[b] < 0 && b != SH_CHEST && b != SH_UCHEST && b != SH_NECK && b != SH_LSHO && b != SH_RSHO && b != SH_LTOE && b != SH_RTOE) miss++; }
+    return miss;
+}
+typedef struct { double v, T, duty, lean, arm, elbow, rise; int kind; const char *name; } SiGait;      /* kind: 0 parado, 1 andar, 2 correr */
+typedef struct { SiV p; double pitch; } SiFt;
+static SiQ si_frame(SiV d, SiV side) { const SiV y = si_mul(si_unit(d), -1); SiV x = si_unit(si_sub(side, si_mul(y, si_dot(side, y)))); if (si_len(x) < 0.5) x = si_v(1, 0, 0); return si_qcols(x, y, si_cross(x, y)); }
+static double si_lerpk(const double (*k)[2], int n, double t) { if (t <= k[0][0]) return k[0][1]; for (int i = 1; i < n; i++) if (t <= k[i][0]) { double f = (t - k[i - 1][0]) / (k[i][0] - k[i - 1][0]); f = f * f * (3 - 2 * f); return k[i - 1][1] + f * (k[i][1] - k[i - 1][1]); } return k[n - 1][1]; }
+/* dedos: planos no chao ate o pe sair, depois acompanham o pe */
+static double si_toe(double t, double D, double pitch) { if (t < 0.13 * D / 0.62) return pitch; if (t <= D) return 0; const double f = si_min(1, (t - D) / 0.10); return pitch * 0.7 * f * f * (3 - 2 * f); }
+/* tornozelo e inclinacao do pe na fase t (0 = toca o chao), a partir do pe em repouso no chao; z0: onde o tornozelo toca */
+static SiFt si_foot(const SiGait *g, double t, SiV an, SiV ball, double heel, double z0, double travel) {
+    SiFt r; const double D = g->duty, ps = g->kind == 1 ? 17 : 6, po = g->kind == 1 ? -58 : -62; const double K[6][2] = {{0, ps}, {0.13 * D / 0.62, 0}, {0.56 * D, 0}, {D, po}, {D + 0.45 * (1 - D), -18}, {1, ps}};
+    const double pi = si_lerpk(K, 6, t); r.pitch = -pi * SI_PI / 180; const SiQ q = si_qaxis(si_v(1, 0, 0), r.pitch);      /* ponta para cima = giro negativo em X */
+    const SiV A = si_v(an.x, an.y, 0), B = si_v(ball.x, ball.y, ball.z - an.z), Hc = si_v(an.x, 0, heel - an.z);
+#define SI_ON(t_, q_, pi_) ({ const SiV c_ = (pi_) > 0 ? Hc : B; si_add(si_add(c_, si_qrot(q_, si_sub(A, c_))), si_v(0, 0, z0 - travel * (t_) / D)); })
+    if (t <= D) { r.p = SI_ON(t, q, pi); return r; }
+    const SiQ qa = si_qaxis(si_v(1, 0, 0), -po * SI_PI / 180), qb = si_qaxis(si_v(1, 0, 0), -ps * SI_PI / 180); const SiV a = SI_ON(D, qa, po), b0 = SI_ON(0, qb, ps); const double f = (t - D) / (1 - D), w = 1 - D, sl = -travel / D * w;      /* balanco: Hermite com a velocidade do chao nas pontas */
+    const double f2 = f * f, f3 = f2 * f, h0 = 2 * f3 - 3 * f2 + 1, h1 = f3 - 2 * f2 + f, h2 = -2 * f3 + 3 * f2, h3 = f3 - f2; r.p.x = an.x; r.p.z = h0 * a.z + h1 * sl * 0.6 + h2 * b0.z + h3 * sl * 0.6; r.p.y = h0 * a.y + h1 * 0.25 * an.y + h2 * b0.y + g->rise * 4 * f * (1 - f) * (g->kind == 2 ? 1 - 0.35 * f : 1) - h3 * 0.0;
+#undef SI_ON
+    const SiV b = si_qrot(q, si_sub(B, A)); const double tp = si_toe(t, D, r.pitch), tl = 0.4 * (ball.z - an.z) + 0.02, dip = si_min(si_min(b.y - ball.y, b.y - ball.y * cos(tp) - tl * sin(tp)), si_qrot(q, si_sub(Hc, A)).y), clear = 0.014 * si_min(1, si_min((t - D) / 0.04, (1 - t) / 0.06)); if (r.p.y + dip < clear) r.p.y = clear - dip;      /* a sola e a ponta nao arrastam */
+    return r;
+}
+static SiTrack *si_track(SiClip *c, int bone, int path, int n) { c->tr = realloc(c->tr, (size_t)(c->n + 1) * sizeof *c->tr); SiTrack *t = &c->tr[c->n++]; memset(t, 0, sizeof *t); t->bone = bone; t->path = path; t->n = n; t->tm = xalloc((size_t)n, 4); t->val = xalloc((size_t)n * 4, 4); return t; }
+/* cria a animacao; devolve a velocidade no chao em m/s (0 no parado) */
+static double si_gait(SiModel *m, const int *map, const char *name, int kind, double stride) {      /* stride: 1 = normal, menos com saia */
+    SiM *G = xalloc((size_t)m->nb, sizeof *G), *N = xalloc((size_t)m->nb, sizeof *N); si_globals(m, G); SiV J[SH_N]; for (int b = 0; b < SH_N; b++) J[b] = map[b] >= 0 ? si_col(&G[map[b]], 3) : si_v(0, 0, 0);
+    double gy = 1e30, heel[2] = {1e30, 1e30}, wx = 0, bz[2]; for (int i = 0; i < m->nv; i++) gy = si_min(gy, m->V[i].p[1]);
+    for (int s = 0; s < 2; s++) { const SiV a = J[s ? SH_RFOOT : SH_LFOOT]; const int t = s ? SH_RTOE : SH_LTOE; if (map[t] < 0) J[t] = si_add(a, si_v(0, 0, 0.6 * si_len(si_sub(a, J[s ? SH_RLL : SH_LLL])) * 0.4)); bz[s] = J[t].z; for (int i = 0; i < m->nv; i++) { const SiV p = si_f3(m->V[i].p); if (p.y < gy + 0.6 * (a.y - gy) && fabs(p.x - a.x) < 0.07 && fabs(p.z - a.z) < 0.16) heel[s] = si_min(heel[s], p.z); } if (heel[s] > 1e29) heel[s] = a.z - 0.05; heel[s] = si_min(heel[s], a.z - 0.02); }
+    const double L = 0.5 * (si_len(si_sub(J[SH_LUL], J[SH_LLL])) + si_len(si_sub(J[SH_LLL], J[SH_LFOOT])) + si_len(si_sub(J[SH_RUL], J[SH_RLL])) + si_len(si_sub(J[SH_RLL], J[SH_RFOOT]))), k = sqrt(L / 0.85), sc = L / 0.85; const double hy = J[SH_HIPS].y - gy;
+    const SiGait GT[3] = {{0, 4, 1, 0, 0, 10, 0, 0, NULL}, {1.25 * k, 1.06 * k, 0.62, 2, 22, 14, 0.045 * sc, 1, NULL}, {3.1 * k, 0.70 * k, 0.36, 9, 38, 82, 0.16 * sc, 2, NULL}}; SiGait g = GT[kind]; g.v *= stride; g.rise *= stride; const int F = kind ? 32 : 48; const double travel = g.v * g.T * g.duty;
+    /* largura do corpo na altura das maos: o braco pende sem entrar no quadril */
+    const double yhd = J[SH_LUA].y - 0.8 * (si_len(si_sub(J[SH_LUA], J[SH_LLA])) + si_len(si_sub(J[SH_LLA], J[SH_LHAND]))); int cn = 0; for (int i = 0; i < m->nv; i++) { const SiVx *v = &m->V[i]; double leg = 0; for (int e = 0; e < 4; e++) { const int b = v->j[e]; if (b == map[SH_HIPS] || b == map[SH_LUL] || b == map[SH_RUL] || b == map[SH_SPINE]) leg += v->w[e]; } if (leg > 0.7 && v->p[1] > yhd - 0.05 && v->p[1] < J[SH_LLA].y + 0.05) { wx = si_max(wx, fabs(v->p[0] - J[SH_HIPS].x)); cn++; } } if (!cn) wx = 0.17 * sc;
+    double drop[64] = {0}; SiFt ft[2][64]; for (int f = 0; f <= F; f++) { double top = 1e30; for (int s = 0; s < 2; s++) { const int o = s ? SH_RUL : SH_LUL; double t = (double)f / F + (s ? 0.5 : 0); t -= floor(t); if (!kind) { ft[s][f].p = J[o + 2]; ft[s][f].p.y -= gy; ft[s][f].pitch = 0; } else { SiV a = J[o + 2], b = J[o + 3]; a.y -= gy; b.y -= gy; b.z = bz[s]; ft[s][f] = si_foot(&g, t, a, b, heel[s], (kind == 1 ? 0.47 : 0.36) * travel, travel); ft[s][f].p.z += J[SH_HIPS].z; ft[s][f].p.x = J[SH_HIPS].x + (a.x - J[SH_HIPS].x) * (kind == 2 ? 0.55 : 0.75); }
+            const double r = 0.995 * (si_len(si_sub(J[o], J[o + 1])) + si_len(si_sub(J[o + 1], J[o + 2]))), dz = ft[s][f].p.z - J[o].z, dx = ft[s][f].p.x - J[o].x, q = r * r - dz * dz - dx * dx; const double t2 = t; if (kind != 2 || t2 <= g.duty * 1.05) top = si_min(top, ft[s][f].p.y + sqrt(si_max(q, 0.04 * r * r)) + (J[SH_HIPS].y - J[o].y)); } drop[f] = top; }
+    double hh[64], h2[64]; for (int f = 0; f < F; f++) { const double ph = 2 * SI_PI * f / F; hh[f] = kind == 0 ? hy - 0.004 * sc : kind == 1 ? si_min(hy - 0.006 * sc, drop[f]) : si_min(hy - 0.045 * sc + 0.03 * sc * cos(2 * (ph - 2 * SI_PI * g.duty / 2) + SI_PI), drop[f]); }
+    if (kind) { for (int f = 0; f < F; f++) { h2[f] = 1e30; for (int e = -2; e <= 2; e++) h2[f] = si_min(h2[f], hh[(f + e + F) % F]); } for (int f = 0; f < F; f++) { hh[f] = 0; for (int e = -2; e <= 2; e++) hh[f] += h2[(f + e + F) % F] / 5; } }
+    SiClip c; memset(&c, 0, sizeof c); snprintf(c.name, sizeof c.name, "%s", name); c.dur = g.T; int tr[SH_N], tp; for (int b = 0; b < SH_N; b++) if (map[b] >= 0) { si_track(&c, map[b], 1, F + 1); tr[b] = c.n - 1; } else tr[b] = -1; si_track(&c, map[SH_HIPS], 0, F + 1); tp = c.n - 1;
+    const SiV X = {1, 0, 0}, Y = {0, 1, 0}, Z = {0, 0, 1};
+    for (int f = 0; f <= F; f++) {
+        const int e = f % F; const double ph = 2 * SI_PI * e / F, yaw = kind ? (kind == 1 ? 5 : 8) * cos(ph) * SI_PI / 180 : 0, br = kind ? 0 : sin(ph); SiQ D[SH_N]; const double dg = SI_PI / 180;
+        const SiQ ql = si_qaxis(X, g.lean * dg), qy = si_qaxis(Y, -yaw), roll = si_qaxis(Z, kind ? 2.5 * dg * sin(ph) : 0.6 * dg * sin(ph)); D[SH_HIPS] = si_qmul(qy, si_qmul(roll, si_qaxis(X, 0.4 * g.lean * dg)));
+        const SiQ tc = si_qmul(ql, si_qaxis(Y, 0.9 * yaw)); D[SH_SPINE] = si_qmul(si_qaxis(X, 0.6 * g.lean * dg), si_qaxis(Y, -0.4 * yaw)); D[SH_CHEST] = si_qmul(si_qaxis(X, 0.9 * g.lean * dg - 0.6 * dg * br), si_qaxis(Y, 0.3 * yaw)); D[SH_UCHEST] = si_qmul(tc, si_qaxis(X, -1.1 * dg * br)); D[SH_NECK] = si_qaxis(X, 0.4 * g.lean * dg); D[SH_HEAD] = si_qaxis(X, 0.15 * g.lean * dg + (kind ? 0 : 0.5 * dg * br));
+        const SiV hips = si_v(J[SH_HIPS].x + (kind ? -0.012 * sc * sin(ph) : 0.006 * sc * sin(ph)), hh[e] + gy, J[SH_HIPS].z);
+        for (int s = 0; s < 2; s++) {
+            const int o = s ? SH_RUL : SH_LUL; const SiV h0 = si_add(hips, si_qrot(D[SH_HIPS], si_sub(J[o], J[SH_HIPS]))); SiV a = ft[s][e].p; a.y += gy; const double l1 = si_len(si_sub(J[o + 1], J[o])), l2 = si_len(si_sub(J[o + 2], J[o + 1])); SiV d = si_sub(a, h0); double l = si_len(d); d = si_unit(d); l = si_clamp(l, fabs(l1 - l2) + 1e-4, 0.9995 * (l1 + l2));
+            const double ca = si_clamp((l1 * l1 + l * l - l2 * l2) / (2 * l1 * l), -1, 1); const SiV fw = si_unit(si_sub(si_v(0, 0.05, 1), si_mul(d, si_dot(si_v(0, 0.05, 1), d)))), kn = si_add(h0, si_add(si_mul(d, l1 * ca), si_mul(fw, l1 * sqrt(1 - ca * ca)))), an = si_add(h0, si_mul(d, l)); const SiV side = si_v(1, 0, 0);
+            D[o] = si_qmul(si_frame(si_sub(kn, h0), side), si_qinv(si_frame(si_sub(J[o + 1], J[o]), side))); D[o + 1] = si_qmul(si_frame(si_sub(an, kn), side), si_qinv(si_frame(si_sub(J[o + 2], J[o + 1]), side))); D[o + 2] = si_qaxis(X, ft[s][e].pitch); double t = (double)e / F + (s ? 0.5 : 0); t -= floor(t);
+            D[o + 3] = kind ? si_qaxis(X, si_toe(t, g.duty, ft[s][e].pitch)) : D[o + 2];
+            /* braco: pende ao lado, balanca contra a perna do mesmo lado */
+            const int q = s ? SH_RSHO : SH_LSHO; const double sg = J[q + 1].x > J[SH_HIPS].x ? 1 : -1, la = si_len(si_sub(J[q + 2], J[q + 1])) + si_len(si_sub(J[q + 3], J[q + 2])), out = si_clamp(asin(si_clamp((wx + 0.045 * sc - fabs(J[q + 1].x - J[SH_HIPS].x)) / la, 0.07, 0.6)), 0.07, 0.62); const SiV hang = si_v(sg * sin(out), -cos(out), 0), hf = si_v(sg * sin(out * 0.75), -cos(out * 0.75), 0);
+            const double sw = kind ? -g.arm * cos(ph + (s ? SI_PI : 0)) - (kind == 2 ? -8 : 2) : 1.2 * br, el = g.elbow + (kind == 1 ? 9 * (1 - cos(ph + (s ? SI_PI : 0))) : kind == 2 ? 10 * -cos(ph + (s ? SI_PI : 0)) : 0); const SiQ ch = tc, rs = si_qaxis(X, -sw * dg), re = si_qaxis(X, -(sw + el) * dg);
+            D[q] = si_qmul(ch, si_qaxis(Z, 0)); D[q + 1] = si_qmul(ch, si_qmul(rs, si_qarc(si_sub(J[q + 2], J[q + 1]), hang))); D[q + 2] = si_qmul(ch, si_qmul(re, si_qarc(si_sub(J[q + 3], J[q + 2]), hf))); D[q + 3] = D[q + 2];
+        }
+        /* diferenca global -> giro local de cada osso; os que nao tem par seguem o pai */
+        for (int i = 0; i < m->nb; i++) {
+            const SiBone *b = &m->B[i]; const SiM P = b->parent >= 0 ? N[b->parent] : si_mid(); int r = -1; for (int z = 0; z < SH_N; z++) if (map[z] == i) r = z; float t[3], ql2[4]; memcpy(t, b->t, 12); memcpy(ql2, b->q, 16);
+            if (r >= 0) { const SiQ gq = si_qmul(D[r], si_mrot(&G[i])), lq = si_qnorm(si_qmul(si_qinv(si_mrot(&P)), gq)); ql2[0] = (float)lq.x; ql2[1] = (float)lq.y; ql2[2] = (float)lq.z; ql2[3] = (float)lq.w; if (r == SH_HIPS) { const SiM iv = si_minv(P); si_put3(t, si_mp(&iv, hips)); SiTrack *w = &c.tr[tp]; w->tm[f] = (float)(g.T * f / F); memcpy(w->val + 3 * f, t, 12); } SiTrack *w = &c.tr[tr[r]]; w->tm[f] = (float)(g.T * f / F); if (f) { float dt = 0; for (int z = 0; z < 4; z++) dt += ql2[z] * w->val[4 * (f - 1) + z]; if (dt < 0) for (int z = 0; z < 4; z++) ql2[z] = -ql2[z]; } memcpy(w->val + 4 * f, ql2, 16); }
+            N[i] = si_mm(P, si_trs(t, ql2, b->s));
+        }
+    }
+    for (int i = 0; i < m->nc; i++) if (!strcmp(m->C[i].name, name)) { si_clipfree(&m->C[i]); m->C[i] = m->C[--m->nc]; i--; }
+    m->C = realloc(m->C, (size_t)(m->nc + 1) * sizeof c); m->C[m->nc++] = c; free(G); free(N); return g.v;
+}
+/* ======== proporcoes de adulto: cada segmento do corpo vai para a medida media, limitado por `most` ========
+ * Fracoes da altura, tabela classica de Drillis e Contini (Winter, Biomechanics and Motor Control of Human Movement). */
+static void si_realprop(SiModel *m, SiHum *u, double height, const char *const *names) {
+    SiHum n = *u; const double H = u->H; SiV *j = n.j; double hs = si_clamp(0.116 * H / (H - u->j[SH_HEAD].y), 0.45, 1.25); double k[SH_N], w[SH_N]; for (int b = 0; b < SH_N; b++) k[b] = w[b] = 1;
+#define SI_K(b_, len_, want_) k[b_] = si_clamp((want_) * H / si_max(len_, 1e-6), 0.6, 1.9)
+    for (int s = 0; s < 2; s++) { const int a = s ? SH_RUA : SH_LUA, l = s ? SH_RUL : SH_LUL; SI_K(a, si_len(si_sub(u->j[a + 1], u->j[a])), 0.180); SI_K(a + 1, si_len(si_sub(u->j[a + 2], u->j[a + 1])), 0.146); SI_K(a + 2, si_len(si_sub(u->tip[s], u->j[a + 2])), 0.108); SI_K(l, si_len(si_sub(u->j[l + 1], u->j[l])), 0.243); SI_K(l + 1, si_len(si_sub(u->j[l + 2], u->j[l + 1])), 0.246); k[l + 2] = k[l + 3] = si_clamp(0.152 * H / si_max(u->tip[2 + s].z - u->j[l + 2].z + 0.04 * H, 1e-6), 0.6, 1.4); }
+    const double tr = si_clamp(0.300 * H / si_max(u->j[SH_NECK].y - u->j[SH_HIPS].y, 1e-6), 0.7, 1.6); for (int b = SH_HIPS; b <= SH_NECK; b++) k[b] = tr; k[SH_HEAD] = hs; k[SH_LSHO] = k[SH_RSHO] = si_clamp(0.115 * H / si_max(fabs(u->j[SH_LUA].x - u->j[SH_NECK].x), 1e-6), 0.8, 1.4);
+#undef SI_K
+    for (int b = 0; b < SH_N; b++) w[b] = b == SH_HEAD ? hs : 1 + 0.35 * (si_clamp(k[b], 0.7, 1.4) - 1);
+    for (int b = 1; b < SH_N; b++) { const int p = SH_PAR[b]; const SiV d = si_sub(u->j[b], u->j[p]); const double f = b == SH_LUL || b == SH_RUL ? 1 : b == SH_LSHO || b == SH_RSHO ? 1 : k[p]; j[b] = si_add(j[p], si_mul(d, f)); }
+    SiV ax[SH_N]; for (int b = 0; b < SH_N; b++) { const int c = b == SH_HEAD || b == SH_LHAND || b == SH_RHAND || b == SH_LTOE || b == SH_RTOE ? -1 : b == SH_HIPS ? SH_SPINE : b == SH_UCHEST ? SH_NECK : b + 1; ax[b] = si_unit(c < 0 ? (b == SH_LHAND ? si_sub(u->tip[0], u->j[b]) : b == SH_RHAND ? si_sub(u->tip[1], u->j[b]) : si_v(0, 1, 0)) : si_sub(u->j[c], u->j[b])); if (b == SH_HEAD || b == SH_LTOE || b == SH_RTOE || b == SH_LFOOT || b == SH_RFOOT) w[b] = k[b]; }
+    for (int i = 0; i < m->nv; i++) { SiVx *v = &m->V[i]; const SiV p = si_f3(v->p); SiV r = {0, 0, 0}; for (int e = 0; e < 4; e++) if (v->w[e] > 0) { const int b = v->j[e]; const SiV d = si_sub(p, u->j[b]); const double a = si_dot(d, ax[b]); r = si_add(r, si_mul(si_add(j[b], si_add(si_mul(ax[b], a * k[b]), si_mul(si_sub(d, si_mul(ax[b], a)), w[b]))), v->w[e])); } si_put3(v->p, r); }
+    const SiV tp[4] = {u->tip[0], u->tip[1], u->tip[2], u->tip[3]}; const int tb[4] = {SH_LHAND, SH_RHAND, SH_LTOE, SH_RTOE}; for (int e = 0; e < 4; e++) n.tip[e] = si_add(j[tb[e]], si_mul(si_sub(tp[e], u->j[tb[e]]), k[tb[e]]));
+    SiV lo, hi; si_box(m, &lo, &hi); const double s = height / (hi.y - lo.y); const SiV off = si_v(0, -lo.y * s, 0); for (int i = 0; i < m->nv; i++) si_put3(m->V[i].p, si_add(si_mul(si_f3(m->V[i].p), s), off)); for (int b = 0; b < SH_N; b++) j[b] = si_add(si_mul(j[b], s), off); for (int e = 0; e < 4; e++) n.tip[e] = si_add(si_mul(n.tip[e], s), off); n.H = height; n.crotch = (n.crotch - 0) * s;
+    si_note(m, "proportions moved to an adult's: head was %.1f times in the height, now %.1f; legs x%.2f, arms x%.2f", H / (H - u->j[SH_HEAD].y) * 0.87, height / (height - j[SH_HEAD].y) * 0.87, k[SH_LUL], k[SH_LUA]); *u = n; si_bones(m, u, names); si_normals(m, 60);
+}
