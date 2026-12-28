@@ -140,11 +140,11 @@ static const FlowTr FL_TR_DELIVER[] = { {FS_ANY, FE_SENT_FILE, 1} };
 /* jogo: desenho no papel, esqueleto que ja roda, uma mecanica por vez com a verificacao, arte so depois, acabamento, entrega. Quem diz se
  * passou e o `katana game check` (app/game.c), nunca o modelo. Dura varios pedidos; o Render tem lugar aqui (arte) e nao abre o fluxo image */
 static const FlowSt FL_ST_GAME[] = {
-    {"design",   "write the design: one paragraph and 3 to 6 mechanics, the smallest first; then create the skeleton with `katana game new`", "Write|Bash|TodoWrite|AskUserQuestion"},
+    {"design",   "write the design: one paragraph and 3 to 6 mechanics, the smallest first; then make it: a whole game with levels and 3D parts with Studio (catalog first, then make), a game of another kind with `katana game new`", "Write|Bash|TodoWrite|AskUserQuestion|Studio"},
     {"skeleton", "the skeleton is on disk: run `katana game check` on it before any change", "Bash|Read"},
-    {"mechanic", "the game passes its check. Write the next mechanic, the rule and its test first, then the drawing; when none is left, make the art or give the finish", "Write|Edit|Read|TodoWrite|Render|Bash"},
-    {"check",    "files changed: run `katana game check` and read its last line", "Bash|Write|Edit"},
-    {"fix",      "the check failed: $E$F. Fix that first error with the smallest Edit, then check again", "Edit|Read|Grep|Write"},
+    {"mechanic", "the game passes its check. Write the next mechanic, the rule and its test first, then the drawing (in a Studio project: Studio make with only the keys that change); when none is left, make the art or give the finish", "Write|Edit|Read|TodoWrite|Render|Bash|Studio"},
+    {"check",    "files changed: run `katana game check` (in a Studio project: Studio make) and read its last line", "Bash|Write|Edit|Studio"},
+    {"fix",      "the check failed: $E$F. Fix that first error with the smallest Edit, then check again (in a Studio project: do what the line `next:` says)", "Edit|Read|Grep|Write|Studio"},
     {"art",      "an image is ready: cut it with `katana game sprite`, pack several with `katana game sheet`, and use it in the drawing code", "Bash|Render|Edit|Write|Read"},
     {"polish",   "all mechanics or the art are in: sounds, messages, start and end screens; then the last `katana game check`", "Edit|Write|Bash|Read"},
     {"deliver",  "the finished game passes: send the picture of the last check with SendUserFile, say how to open and play it, and ask what to change", "SendUserFile|ToolSearch"},
@@ -191,7 +191,6 @@ static const FlowTool FL_TOOL[] = {
     {"LSP",                  FE_READ,       FE_FAIL,         0,           "evidence: exact facts from the language server"},
     {"Write",                FE_WRITE,      FE_FAIL,         0,           "change: opens the verify step"},
     {"Edit",                 FE_WRITE,      FE_FAIL,         0,           "change: opens the verify step"},
-    {"CodeGen",              FE_WRITE,      FE_FAIL,         0,           "change: code from a spec, tested before the write"},
     {"NotebookEdit",         FE_WRITE,      FE_FAIL,         0,           "change (code flow): a notebook cell"},
     {"WebSearch",            FE_SEARCH_OK,  FE_SEARCH_EMPTY, 0,           "web flow: search"},
     {"WebFetch",             FE_FETCH_OK,   FE_FETCH_BAD,    0,           "web flow: read one page"},
@@ -216,22 +215,11 @@ static const FlowTool FL_TOOL[] = {
     {"ListMcpResourcesTool", FE_MCP_LIST,   FE_FAIL,         FL_MCP,      "mcp flow: list"},
     {"ReadMcpResourceTool",  FE_MCP_READ,   FE_FAIL,         FL_MCP,      "mcp flow: read"},
     {"WaitForMcpServers",    FE_OK,         FE_FAIL,         0,           "mcp flow: wait for a server that is starting"},
-    {"AuthRef",              FE_NONE,       FE_NONE,         0,           "neutral: reference and review of authentication and authorization"},
-    {"AuthCheck",            FE_NONE,       FE_NONE,         0,           "neutral: checks a token, certificate or policy"},
     {"ToolSearch",           FE_NONE,       FE_NONE,         0,           "neutral: loads a declaration; never a step of a flow"},
     {"Skill",                FE_PLAN,       FE_FAIL,         FL_PLAN,     "plan flow: the skill's steps become the plan"},
     {"ReportFindings",       FE_FINDINGS,   FE_FAIL,         0,           "review flow: the confirmed findings"},
-    {"Crypto",               FE_OK,         FE_FAIL,         0,           "neutral: one computed answer or one new file"},
     {"Render",               FE_RENDER_OK,  FE_RENDER_ERR,   FL_IMAGE,    "image flow: the picture"},
-    {"Calc",                 FE_NONE,       FE_FAIL,         0,           "neutral: a computed value; fits any flow"},
-    {"RunAlgorithm",         FE_NONE,       FE_FAIL,         0,           "neutral: an exact result over data; fits any flow"},
-    {"LanguageGuide",        FE_NONE,       FE_NONE,         0,           "neutral: reference before writing code; fits any flow"},
-    {"AlgorithmRef",         FE_NONE,       FE_NONE,         0,           "neutral: reference before writing code; fits any flow"},
-    {"Organizer",            FE_OK,         FE_FAIL,         0,           "neutral: the user's tasks, calendar, notes and contacts; one call per change"},
-    {"Hardware",             FE_NONE,       FE_NONE,         0,           "neutral: reads the machine and the architecture notes; never a step of a flow"},
-    {"Targets",              FE_OK,         FE_FAIL,         0,           "code flow: what this machine can compile, for which system"},
-    {"ChainLab",             FE_NONE,       FE_FAIL,         0,           "neutral: an exact result about blockchain or distributed systems; fits any flow"},
-    {"AdvancedMath",         FE_OK,         FE_FAIL,         0,           "neutral: an exact computation; its result is evidence"},
+    {"Remember",             FE_NONE,       FE_FAIL,         0,           "neutral: saves one fact to the persistent memory; never a step of a flow"},
 };
 #define FL_NTOOL ((int)(sizeof FL_TOOL / sizeof FL_TOOL[0]))
 
@@ -263,7 +251,13 @@ static int fl_list_has(const char *list, const char *name) {
     for (const char *p = list; *p; ) { const char *e = strchr(p, '|'); const size_t l = e ? (size_t)(e - p) : strlen(p); if (l == nl && !strncmp(p, name, nl)) return 1; if (!e) break; p = e + 1; }
     return 0;
 }
-static const FlowTool *fl_tool(const char *name) { for (int i = 0; i < FL_NTOOL; i++) if (!strcmp(FL_TOOL[i].tool, name)) return &FL_TOOL[i]; return NULL; }
+static const FlowTool *fl_tool(const char *name) {
+    for (int i = 0; i < FL_NTOOL; i++) if (!strcmp(FL_TOOL[i].tool, name)) return &FL_TOOL[i];
+    /* ferramenta de modulo sem linha propria acima: o contrato sai das marcas que ela declara (CTF_*, module/registry.c) */
+    static const FlowTool neutral = {"", FE_NONE, FE_FAIL, 0, "neutral: a result that fits any flow"}, step = {"", FE_OK, FE_FAIL, 0, "one step of the work"}, wr = {"", FE_WRITE, FE_FAIL, 0, "change: opens the verify step"};
+    int ow; const CtTool *t = mod_tool(name, &ow);
+    return !t ? NULL : t->flags & CTF_WRITE ? &wr : t->flags & CTF_STEP ? &step : &neutral;
+}
 
 /* registro das transicoes (~/.katana/flow.log): o material do aprendizado de fluxos e da conferencia de uma sessao */
 static void fl_log(const char *fmt, ...) {
@@ -367,8 +361,12 @@ static FlowEv fl_event(const char *name, const char *js, const char *end, const 
         }
         if (ev == FE_CMD_FAIL) fl_first_error(r);
         free(cmd);
+    } else if (!strcmp(name, "Studio")) {      /* a ultima linha do make e o veredito; NOT RUN: falta node ou navegador, o jogo nao tem culpa */
+        if (strstr(r, "studio make: FAILED")) { ev = FE_GAME_BAD; fl_first_error(r); }
+        else if (strstr(r, "studio make: NOT RUN")) ev = FE_FAIL;
+        else if (strstr(r, "studio make: ok")) ev = FE_GAME_OK;
     } else if (!strcmp(name, "TodoWrite") || !strcmp(name, "Skill")) {
-        if (!strcmp(name, "Skill") && !strncmp(r, "Loaded skill: game-new", 22)) return FE_GAME_DESIGN;
+        if (!strcmp(name, "Skill") && (!strncmp(r, "Loaded skill: game-new", 22) || !strncmp(r, "Loaded skill: studio", 20))) return FE_GAME_DESIGN;
         if (!failed && (strstr(r, "All steps are completed") || !strncmp(r, "All ", 4))) ev = FE_PLAN_DONE;
     } else if (!strcmp(name, "WebFetch")) {
         if (!failed && (strstr(r, "returned all 13 bytes") || strstr(r, " 0 of 0 bytes"))) ev = FE_FETCH_BAD;

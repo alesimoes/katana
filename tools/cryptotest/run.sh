@@ -16,7 +16,6 @@ sh tools/cryptotest/fetch.sh "$W/vectors"
 #include <sys/types.h>
 static void die(const char*m){puts(m);exit(1);}
 static void *xalloc(size_t n,size_t s){void*p=calloc(n,s);if(!p)die("m");return p;}'
-sed -n '/^\/\* ---- sha256 (so libc)/,/^#ifndef _WIN32/p' src/agent/devtools.c | sed '$d'
 sed -n '/^\/\* ---- inflate/,/^\/\* descomprime um fluxo zlib/p' src/vision/png.c | sed '$d'
 echo '#pragma GCC visibility push(default)'
 for f in cybase codec deflate hash kdf aead cymp ecc ed25519 rsa keyfile modes h2c classic ecstudy failures cytest; do echo "#include \"compute/$f.c\""; done; } > $W/lib.c

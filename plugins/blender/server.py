@@ -237,6 +237,40 @@ def convert(a):
     return Job("convert", os.path.join(HERE, "bl_convert.py"), [json.dumps(op)], os.path.dirname(f), finish).wait(a.get("wait", 3600))
 
 
+@srv.tool("human", "Make a realistic person: textured, dressed, with a skeleton, as a .glb (no hair yet)", {
+    "out": {"type": "string", "description": "output .glb"},
+    "sex": {"type": "string", "enum": ["male", "female"]},
+    "age": {"type": "number", "minimum": 1, "maximum": 90, "description": "years, default 30"},
+    "height": {"type": "number", "minimum": 0.5, "maximum": 2.4, "description": "metres; default the usual one for the age"},
+    "build": {"type": "string", "enum": ["slim", "average", "athletic", "strong", "heavy"]},
+    "ancestry": {"type": "string", "enum": ["african", "asian", "caucasian", "mixed"], "description": "face and skin"},
+    "skin": {"type": "string", "pattern": "^#[0-9a-fA-F]{6}$", "description": "skin colour #rrggbb, instead of the ancestry's"},
+    "eyes": {"type": "string", "enum": ["brown", "brownlight", "blue", "deepblue", "lightblue", "bluegreen", "green", "grey", "ice"]},
+    "outfit": {"type": "string", "enum": ["casual", "work", "elegant", "sport", "none"], "description": "with shoes; default casual"},
+    "clothes": {"type": "array", "items": {"type": "string"}, "description": "installed pieces by name, instead of outfit"},
+    "max_tris": {"type": "integer", "minimum": 3000, "maximum": 200000, "description": "default: no reduction"},
+    "list": {"type": "boolean", "description": "only list the installed clothes and skins"},
+    "wait": WAIT})
+def human(a):
+    if not a.get("out") and not a.get("list"):
+        raise ToolError("give out, the .glb to write (or list=true to see the installed pieces)")
+    out = out_file(a["out"], (".glb",)) if a.get("out") else ""
+    tmp = out[:-4] + ".part.glb"
+    op = {k: a[k] for k in ("sex", "age", "height", "build", "ancestry", "skin", "eyes", "max_tris", "list") if k in a}
+    op.update(out=tmp, clothes=a.get("clothes") or a.get("outfit", "casual"))
+
+    def finish(job, log):
+        said = "\n".join(l[6:] for l in log.splitlines() if l.startswith("HUMAN "))
+        if a.get("list"):
+            return [text(said)]
+        if not os.path.isfile(tmp):
+            raise ToolError("Blender ended without writing the file\nfull log: %s" % job.log)
+        os.replace(tmp, out)
+        return [text("saved %s (%.1f s)\n%s\n%s\nnext: check it with: katana body check %s" % (out, job.t1 - job.t0, said, glb.describe(out), out))]
+    # preferencias do usuario ligadas: a extensao MPFB mora nelas
+    return Job("human", os.path.join(HERE, "bl_human.py"), [json.dumps(op)], os.path.dirname(out) or srv.cwd(), finish, factory=False).wait(a.get("wait", 3600))
+
+
 @srv.tool("info", "Size, triangles, materials, bones of a .glb (instant)", {"file": {"type": "string"}}, required=["file"], read_only=True)
 def info(a):
     p = srv.path(a["file"])

@@ -850,13 +850,18 @@ static int mcp_usage_blob(const char *path, McpB *b) {
     }
     return nn;
 }
-static int mcp_trust_project(const char *path, const char *txt, size_t n) {
-    char hex[72];
+/* o hash que a confianca guarda: a configuracao mais as notas de uso; devolve quantas notas ha */
+static int mcp_trust_hash(const char *path, const char *txt, size_t n, char *hex) {
     McpB all = {0};
     mcp_bput(&all, txt, n);
     const int nuse = mcp_usage_blob(path, &all);
     sha_hex(all.p, all.n, hex);
     free(all.p);
+    return nuse;
+}
+static int mcp_trust_project(const char *path, const char *txt, size_t n) {
+    char hex[72];
+    const int nuse = mcp_trust_hash(path, txt, n, hex);
     if (mcp_trusted(path, hex)) return 1;
     const char *e = getenv("KATANA_MCP_TRUST");
     if (e && *e) { if (*e != '0') { mcp_trust_add(path, hex); return 1; } fprintf(stderr, "[mcp: servers of %s skipped (KATANA_MCP_TRUST=0)]\n", path); return 0; }
@@ -1146,7 +1151,7 @@ static void mcp_block(const char *v, McpB *txt) {
         free(d);
     } else if (strcmp(ty, "image") == 0 || strcmp(ty, "audio") == 0) {
         const char *dv = mcp_get(v, "data"), *de = dv ? mcp_skip(dv) : NULL;
-        if (g_vis.on && *ty == 'i' && dv && *dv == '"' && de && de - dv > 2) {      /* com visao, a imagem vai ao modelo */
+        if (vis_ready() && *ty == 'i' && dv && *dv == '"' && de && de - dv > 2) {      /* com visao, a imagem vai ao modelo */
             char e2[200] = "";
             const int k = vis_add_b64(dv + 1, (size_t)(de - dv) - 2, e2, sizeof e2);
             if (k >= 0) { vis_note(k, mb[0] ? mb : "from the tool", buf, sizeof buf); vis_pend(k); mcp_bputs(txt, buf); return; }

@@ -7,23 +7,9 @@ typedef struct { uint64_t v[ADV_NL]; } AdvN;
 typedef struct { uint64_t v[2 * ADV_NL]; } AdvW;
 typedef unsigned __int128 adv_u128;
 
-/* ---- operacoes em vetores de limbs (little-endian) ---- */
+/* ---- operacoes em vetores de limbs (little-endian); soma, subtracao, produto e passo de Montgomery sao os de cymp.c ---- */
 static int advr_cmp(const uint64_t *a, const uint64_t *b, int n) {
     for (int i = n - 1; i >= 0; i--) if (a[i] != b[i]) return a[i] < b[i] ? -1 : 1;
-    return 0;
-}
-static uint64_t advr_add(uint64_t *r, const uint64_t *a, const uint64_t *b, int n) {
-    uint64_t c = 0;
-    for (int i = 0; i < n; i++) { adv_u128 t = (adv_u128)a[i] + b[i] + c; r[i] = (uint64_t)t; c = (uint64_t)(t >> 64); }
-    return c;
-}
-static uint64_t advr_sub(uint64_t *r, const uint64_t *a, const uint64_t *b, int n) {
-    uint64_t c = 0;
-    for (int i = 0; i < n; i++) { adv_u128 t = (adv_u128)a[i] - b[i] - c; r[i] = (uint64_t)t; c = (uint64_t)(t >> 64) & 1; }
-    return c;
-}
-static int advr_bits(const uint64_t *a, int n) {
-    for (int i = n - 1; i >= 0; i--) if (a[i]) return 64 * i + 64 - __builtin_clzll(a[i]);
     return 0;
 }
 static void advr_shl(uint64_t *r, const uint64_t *a, int n, int sh) {
@@ -40,26 +26,16 @@ static void advr_shr1(uint64_t *a, int n) {
 /* divisao bit a bit: num fica com o resto, q (opcional) com o quociente. den tem n limbs. */
 static void advr_divmod(uint64_t *num, int n, const uint64_t *den, uint64_t *q) {
     uint64_t d[2 * ADV_NL];
-    int nb = advr_bits(num, n), db = advr_bits(den, n);
+    int nb = cy_mp_bits(num, n), db = cy_mp_bits(den, n);
     if (q) memset(q, 0, (size_t)n * 8);
     if (!db || nb < db) return;
     int sh = nb - db;
     advr_shl(d, den, n, sh);
     for (int i = sh; i >= 0; i--) {
-        if (advr_cmp(num, d, n) >= 0) { advr_sub(num, num, d, n); if (q) q[i / 64] |= 1ULL << (i % 64); }
+        if (advr_cmp(num, d, n) >= 0) { cy_mp_sub(num, num, d, n); if (q) q[i / 64] |= 1ULL << (i % 64); }
         advr_shr1(d, n);
     }
 }
-static void advr_mul(uint64_t *r, const uint64_t *a, int an, const uint64_t *b, int bn) {
-    memset(r, 0, (size_t)(an + bn) * 8);
-    for (int i = 0; i < an; i++) {
-        uint64_t c = 0;
-        if (!a[i]) continue;
-        for (int j = 0; j < bn; j++) { adv_u128 t = (adv_u128)a[i] * b[j] + r[i + j] + c; r[i + j] = (uint64_t)t; c = (uint64_t)(t >> 64); }
-        r[i + bn] = c;
-    }
-}
-
 /* ---- AdvN ---- */
 static void advn_zero(AdvN *a) { memset(a, 0, sizeof *a); }
 static void advn_u64(AdvN *a, uint64_t x) { advn_zero(a); a->v[0] = x; }
@@ -67,15 +43,14 @@ static int advn_cmp(const AdvN *a, const AdvN *b) { return advr_cmp(a->v, b->v, 
 static int advn_iszero(const AdvN *a) { for (int i = 0; i < ADV_NL; i++) if (a->v[i]) return 0; return 1; }
 static int advn_isu64(const AdvN *a, uint64_t x) { for (int i = 1; i < ADV_NL; i++) if (a->v[i]) return 0; return a->v[0] == x; }
 static int advn_eq(const AdvN *a, const AdvN *b) { return advn_cmp(a, b) == 0; }
-static void advn_add(AdvN *r, const AdvN *a, const AdvN *b) { advr_add(r->v, a->v, b->v, ADV_NL); }
-static void advn_sub(AdvN *r, const AdvN *a, const AdvN *b) { advr_sub(r->v, a->v, b->v, ADV_NL); }
+static void advn_add(AdvN *r, const AdvN *a, const AdvN *b) { cy_mp_add(r->v, a->v, b->v, ADV_NL); }
+static void advn_sub(AdvN *r, const AdvN *a, const AdvN *b) { cy_mp_sub(r->v, a->v, b->v, ADV_NL); }
 static int advn_bit(const AdvN *a, int i) { return (int)(a->v[i / 64] >> (i % 64) & 1); }
-static int advn_bits(const AdvN *a) { return advr_bits(a->v, ADV_NL); }
+static int advn_bits(const AdvN *a) { return cy_mp_bits(a->v, ADV_NL); }
 static int advn_limbs(const AdvN *a) { return (advn_bits(a) + 63) / 64; }
 static void advn_shr1(AdvN *a) { advr_shr1(a->v, ADV_NL); }
 static void advn_from_be(AdvN *a, const uint8_t *b, int n) {
-    advn_zero(a);
-    for (int i = 0; i < n && i < ADV_NL * 8; i++) a->v[i / 8] |= (uint64_t)b[n - 1 - i] << (8 * (i % 8));
+    cy_mp_rd(a->v, ADV_NL, b, (size_t)n);
 }
 static void advn_to_be(const AdvN *a, uint8_t *b, int n) {
     for (int i = 0; i < n; i++) b[n - 1 - i] = i < ADV_NL * 8 ? (uint8_t)(a->v[i / 8] >> (8 * (i % 8))) : 0;
@@ -88,7 +63,9 @@ static AdvN advn_hex(const char *s) {
     advn_from_be(&a, b, n);
     return a;
 }
-static void advn_mulw(AdvW *r, const AdvN *a, const AdvN *b) { advr_mul(r->v, a->v, ADV_NL, b->v, ADV_NL); }
+static void advn_mulw(AdvW *r, const AdvN *a, const AdvN *b) {      /* so as palavras usadas entram no produto */
+    memset(r, 0, sizeof *r); cy_mp_mul(r->v, a->v, advn_limbs(a), b->v, advn_limbs(b));
+}
 /* w mod m */
 static void advw_mod(AdvN *r, const AdvW *w, const AdvN *m) {
     uint64_t t[2 * ADV_NL], d[2 * ADV_NL] = { 0 };
@@ -151,28 +128,16 @@ static void advn_rand_below(AdvN *a, const AdvN *m) {
 /* ---- Montgomery: modulo impar, n limbs; R = 2^(64n) ---- */
 typedef struct { AdvN m; int n; uint64_t ni; AdvN rr, one; } AdvMod;
 static void advmod_init(AdvMod *c, const AdvN *m) {
-    AdvW w; uint64_t x = 1;
+    AdvW w;
     c->m = *m; c->n = advn_limbs(m);
-    for (int i = 0; i < 6; i++) x *= 2 - m->v[0] * x;      /* inverso de m mod 2^64 (Newton) */
-    c->ni = (uint64_t)0 - x;
+    c->ni = cy_mp_n0(m->v[0]);
     memset(&w, 0, sizeof w); w.v[2 * c->n] = 1; advw_mod(&c->rr, &w, m);
     memset(&w, 0, sizeof w); w.v[c->n] = 1; advw_mod(&c->one, &w, m);
 }
 /* r = a*b/R mod m (CIOS) */
 static void adv_mm(const AdvMod *c, const AdvN *a, const AdvN *b, AdvN *r) {
-    uint64_t t[ADV_NL + 2]; int n = c->n; const uint64_t *M = c->m.v;
-    memset(t, 0, (size_t)(n + 2) * 8);
-    for (int i = 0; i < n; i++) {
-        uint64_t carry = 0, bi = b->v[i], mq;
-        adv_u128 uv;
-        for (int j = 0; j < n; j++) { uv = (adv_u128)a->v[j] * bi + t[j] + carry; t[j] = (uint64_t)uv; carry = (uint64_t)(uv >> 64); }
-        uv = (adv_u128)t[n] + carry; t[n] = (uint64_t)uv; t[n + 1] = (uint64_t)(uv >> 64);
-        mq = t[0] * c->ni;
-        uv = (adv_u128)mq * M[0] + t[0]; carry = (uint64_t)(uv >> 64);
-        for (int j = 1; j < n; j++) { uv = (adv_u128)mq * M[j] + t[j] + carry; t[j - 1] = (uint64_t)uv; carry = (uint64_t)(uv >> 64); }
-        uv = (adv_u128)t[n] + carry; t[n - 1] = (uint64_t)uv; t[n] = t[n + 1] + (uint64_t)(uv >> 64);
-    }
-    if (t[n] || advr_cmp(t, M, n) >= 0) advr_sub(t, t, M, n);
+    uint64_t t[ADV_NL + 2]; const int n = c->n; const uint64_t *M = c->m.v; cy_mp_cios(t, a->v, b->v, M, c->ni, n);
+    if (t[n] || advr_cmp(t, M, n) >= 0) cy_mp_sub(t, t, M, n);
     memcpy(r->v, t, (size_t)n * 8);
     for (int i = n; i < ADV_NL; i++) r->v[i] = 0;
 }
@@ -181,14 +146,14 @@ static void advmod_from(const AdvMod *c, const AdvN *a, AdvN *r) { AdvN one; adv
 /* soma e subtracao modulares (valem nos dois dominios); entradas < m */
 static void advmod_add(const AdvMod *c, const AdvN *a, const AdvN *b, AdvN *r) {
     uint64_t t[ADV_NL]; int n = c->n;
-    uint64_t cy = advr_add(t, a->v, b->v, n);
-    if (cy || advr_cmp(t, c->m.v, n) >= 0) advr_sub(t, t, c->m.v, n);
+    uint64_t cy = cy_mp_add(t, a->v, b->v, n);
+    if (cy || advr_cmp(t, c->m.v, n) >= 0) cy_mp_sub(t, t, c->m.v, n);
     memcpy(r->v, t, (size_t)n * 8);
     for (int i = n; i < ADV_NL; i++) r->v[i] = 0;
 }
 static void advmod_sub(const AdvMod *c, const AdvN *a, const AdvN *b, AdvN *r) {
     uint64_t t[ADV_NL]; int n = c->n;
-    if (advr_sub(t, a->v, b->v, n)) advr_add(t, t, c->m.v, n);
+    if (cy_mp_sub(t, a->v, b->v, n)) cy_mp_add(t, t, c->m.v, n);
     memcpy(r->v, t, (size_t)n * 8);
     for (int i = n; i < ADV_NL; i++) r->v[i] = 0;
 }

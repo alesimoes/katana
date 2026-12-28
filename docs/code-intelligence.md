@@ -1023,6 +1023,29 @@ One intended difference from before: with `Symbols`, a `name` that begins with `
 literally. Everything else printed by `katana coder def|refs|callers|callees|uses|outline|at|deps|impact|flow` (text and `--json`) and by `Symbols` is unchanged;
 `Find` (`mode=refs`, the `called by / calls / links` note) uses the view and the helpers of `symtool.c` as before.
 
+### 4.2 Call resolution (scope and import)
+
+The parsers record only the final name of a call. `sy_resolve_call` (`src/coder/symquery.c`) links it to definitions at
+query time, for `refs`, `callers`, `callees` and `impact`; the index format does not change. The text before the name on
+the call line (`obj.f`, `Class::f`, `module.f`, `self.f`) narrows the candidates, then the first rule that matches wins:
+
+1. `self`/`this`/`super`: method of the caller's class, then of a base class it declares.
+2. Qualifier that names a class, or a module or package that the file imports.
+3. Unknown receiver: methods only, lower confidence.
+4. Unqualified: nested function of an enclosing function; method of the own class (languages with an implicit `this`);
+   same file; an imported file (C and C++: the include of the header with the same stem as the source); same package
+   folder; only then the equal name.
+
+Excluded: `static` C functions of other files, members when there is no receiver, other language families, and names
+imported from outside the indexed set (they are reported as external). Each result states the rule and the target
+(`-> path:line`); several candidates are marked `(ambiguous)`. There is no type inference, and no re-export or alias
+following (`from m import a as b` is not linked to `a`).
+
+`--in <file>` (CLI) or `file` (`Symbols`) keeps only the calls that resolve to the definition in that file, which is how
+two functions with the same name are told apart. `Edit` by symbol uses the same restriction for its caller list.
+
+Checks: `tools/tooltest/coderres.sh` (resolution, text keys, knowledge base).
+
 ## 5. Question interpreter
 
 ### 5.1 The structured request

@@ -15,7 +15,7 @@ static const char *const g_grd_name[] = {"user", "project", "machine", "third-pa
 
 static char *ct_str(const char *js, const char *end, const char *key);      /* src/tools/common.c */
 static void mem_path(char *out, size_t cap);                               /* agent/memory.c */
-static int g_og_ext;                                                       /* organizer/organizer.c: o resultado trouxe texto de outra pessoa (definicao provisoria) */
+static int g_mod_foreign;              /* a ferramenta de um modulo diz que o resultado trouxe texto de outra pessoa; grd_note consome */
 static int uioe_secret_path(const char *rel);                              /* uioe/conn_file.c */
 static char g_ctb_cwd[4200];                                               /* src/tools/bash.c: pasta do shell (definicao provisoria: o mesmo objeto) */
 
@@ -710,6 +710,7 @@ static int grd_gate(const char *name, const char *js, const char *end, char *out
     char why[400] = ""; int no = 0, tj;
     if (!strcmp(name, "WebFetch")) { char *u = ct_str(js, end, "url"); no = u && grd_url(u, why, sizeof why); free(u); }
     else if (!strcmp(name, "WebSearch")) { char *q = ct_str(js, end, "query"); no = q && grd_token(q, why, sizeof why); free(q); }
+    else if (!strcmp(name, "NetDefense")) { char *u = ct_str(js, end, "target"); no = u && grd_url(u, why, sizeof why); free(u); }      /* op=site faz um pedido ao endereco */
     else if (!strcmp(name, "Bash") || !strcmp(name, "Monitor") || !strcmp(name, "SendInput")) {
         char *c = ct_str(js, end, *name == 'S' ? "text" : "command"); static GrdSh S; no = c && grd_shell(c, GRDM_GATE, &S, why, sizeof why); free(c);
     } else if (!strcmp(name, "PowerShell")) { char *c = ct_str(js, end, "command"); no = c && grd_powershell(c, why, sizeof why); free(c); }
@@ -754,8 +755,12 @@ static void grd_note(const char *name, const char *js, const char *end, const ch
         if (S.net && !S.local) { grd_add(&g_grd.ok, out, strlen(out)); sec = 0; }
         else { grd_add_norm(&g_grd.loc, out); if (!was && !S.net) grd_add(&g_grd.ok, out, strlen(out)); }
         char m[200]; snprintf(m, sizeof m, "%.170s", cm); secret_mask(m); snprintf(what, sizeof what, "%s %s", name, m); free(cm);
+    } else if (!strcmp(name, "NetDefense")) {      /* log, captura e cabecalhos: o texto foi escrito por quem mandou o trafego */
+        char *op = ct_str(js, end, "op"); const int alien = op && (!strcmp(op, "log") || !strcmp(op, "pcap") || !strcmp(op, "headers") || !strcmp(op, "site")); snprintf(what, sizeof what, "NetDefense %.40s", op ? op : ""); free(op);
+        if (err) return;
+        c = alien ? GRD_THIRD : GRD_MACHINE; lvl = alien ? 2 : 0;
     } else if (!strcmp(name, "ReadMcpResourceTool")) { if (err) return; char *s = ct_str(js, end, "server"); snprintf(srv, sizeof srv, "%s", s ? s : ""); free(s); c = GRD_CONN; lvl = 1; snprintf(what, sizeof what, "MCP resource of %s", srv); }
-    else if (!strcmp(name, "Organizer")) { if (err) return; c = g_og_ext ? GRD_THIRD : GRD_USER; lvl = g_og_ext ? 2 : 0; snprintf(what, sizeof what, "Organizer: an item written by someone else"); }
+    else if (g_mod_foreign) { g_mod_foreign = 0; if (err) return; c = GRD_THIRD; lvl = 2; snprintf(what, sizeof what, "%.60s: content written by someone else", name); }
     else {
         McpSrv *s = grd_mcp(name, &tj); if (!s || err) return;
         snprintf(srv, sizeof srv, "%s", s->name); snprintf(what, sizeof what, "MCP tool %s", name);

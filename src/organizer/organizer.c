@@ -10,7 +10,6 @@
 static void js_escape(Buf *b, const char *s, size_t n);      /* app/server.c */
 static const char *mem_secret(const char *t);                 /* agent/memory.c */
 static void ux_org_note(Buf *b);                              /* uioe/card.c */
-static int g_og_ext;               /* o resultado trouxe texto escrito por outra pessoa: grd_note marca a conversa */
 
 /* argumento de texto; lista vira "a, b" */
 static char *og_arg(const char *js, const char *end, const char *k) {
@@ -24,7 +23,6 @@ static char *og_arg(const char *js, const char *end, const char *k) {
     return o.p;
 }
 static void og_flat(char *s) { for (; *s; s++) if ((unsigned char)*s < 32) *s = ' '; }
-static void og_hm(int sec, char o[8]) { snprintf(o, 8, "%02d:%02d", sec / 3600 % 24, sec / 60 % 60); }
 static int og_done(const OgIt *it) { return og_has(it, "done"); }
 
 /* ---- linhas de resultado ---- */
@@ -46,7 +44,7 @@ static void og_item(Buf *b, const OgIt *it, const OgOcc *occ) {      /* uma linh
     if (og_has(it, "repeat")) { OgRule r; const char *rp = og_get(it, "repeat"); og_pf(b, "  repeats %s%s", rp, og_rule(rp, &r) && !r.unsup ? "" : " (not expanded: only the first date is shown)"); }
     if (it->kind == 'r' && og_done(it)) buf_str(b, "  (done)");
     if (it->kind != 'n' && og_has(it, "text")) buf_str(b, "  (has text)");
-    if (og_has(it, "ext")) { buf_str(b, "  [from outside]"); g_og_ext = 1; }
+    if (og_has(it, "ext")) { buf_str(b, "  [from outside]"); g_mod_foreign = 1; }
     buf_str(b, "\n");
 }
 static void og_show(Buf *b, const OgIt *it, double now) {
@@ -85,7 +83,7 @@ static void og_summary(const OgDb *db, OgW day, double now, Buf *b) {
     v = og_range(db, 't', a, z, &n); m = 0; for (int i = 0; i < n; i++) if (!today || v[i].o.w.sec < 0 || v[i].o.s >= now) v[m++] = v[i];
     og_sect(b, "Tasks due", v, m, 30); any += m; free(v);
     v = og_range(db, 'r', a, z, &n); og_sect(b, "Reminders", v, n, 30); any += n; free(v);
-    { int y, mo, da, k = 0; og_civil(day.day, &y, &mo, &da); char md[8]; snprintf(md, sizeof md, "%02d-%02d", mo, da); for (int i = 0; i < db->n; i++) { const char *bd = og_get(&db->it[i], "birthday"); const size_t l = strlen(bd); if (db->it[i].kind == 'c' && l >= 5 && !strcmp(bd + l - 5, md)) { if (!k++) buf_str(b, "Birthdays:\n"); og_pf(b, "  %-4s %s", db->it[i].id, og_get(&db->it[i], "title")); if (l == 10) og_pf(b, " (%d years)", y - atoi(bd)); buf_str(b, "\n"); if (og_has(&db->it[i], "ext")) g_og_ext = 1; } } any += k; }
+    { int y, mo, da, k = 0; og_civil(day.day, &y, &mo, &da); char md[8]; snprintf(md, sizeof md, "%02d-%02d", mo, da); for (int i = 0; i < db->n; i++) { const char *bd = og_get(&db->it[i], "birthday"); const size_t l = strlen(bd); if (db->it[i].kind == 'c' && l >= 5 && !strcmp(bd + l - 5, md)) { if (!k++) buf_str(b, "Birthdays:\n"); og_pf(b, "  %-4s %s", db->it[i].id, og_get(&db->it[i], "title")); if (l == 10) og_pf(b, " (%d years)", y - atoi(bd)); buf_str(b, "\n"); if (og_has(&db->it[i], "ext")) g_mod_foreign = 1; } } any += k; }
     if (!any) buf_str(b, "Nothing scheduled for this day.\n");
     if (today) { int k = 0, open = 0; for (int i = 0; i < db->n; i++) { const OgIt *it = &db->it[i]; if (it->kind != 't' || og_done(it)) continue; if (og_has(it, "start")) continue; if (strcmp(og_get(it, "priority"), "high")) { open++; continue; } if (!k++) buf_str(b, "High priority, no date:\n"); if (k <= 15) { buf_str(b, "  "); og_item(b, it, NULL); } } if (open) og_pf(b, "Other open tasks without a date: %d\n", open); }
     v = og_range(db, 'e', z, z7, &n); og_sect(b, "Next 7 days", v, n, 10); free(v);
@@ -290,7 +288,7 @@ static int og_run(const char *js, const char *end, Buf *b, char *err, size_t eca
     const int needid = !strcmp(act, "show") || !strcmp(act, "update") || !strcmp(act, "done") || !strcmp(act, "reopen") || !strcmp(act, "delete");
     if ((needid || !strcmp(act, "restore")) && !*id) OG_STOP("%s needs the id of an item (list or search shows them)", act);
     if (needid && !it) OG_STOP("no item %s (list or search shows the ids)", id);
-    if (wr && it && og_has(it, "ext") && needid) g_og_ext = 1;
+    if (wr && it && og_has(it, "ext") && needid) g_mod_foreign = 1;
     if (!strcmp(act, "add")) {
         if (!kind) OG_STOP("add needs kind: task, reminder, event, note, contact or routine");
         OgIt nw; memset(&nw, 0, sizeof nw); nw.kind = kind; char fe[600]; const char *miss = NULL;
@@ -394,7 +392,7 @@ fim:
 }
 #undef OG_FAIL
 static void ct_organizer(const char *js, const char *end, char *out, size_t cap) {
-    Buf b = {0}; char err[1200] = ""; buf_str(&b, ""); g_og_ext = 0;
+    Buf b = {0}; char err[1200] = ""; buf_str(&b, ""); g_mod_foreign = 0;
     if (!og_run(js, end, &b, err, sizeof err)) { snprintf(out, cap, "error: %s", err); free(b.p); return; }
     while (b.n && b.p[b.n - 1] == '\n') b.p[--b.n] = 0;
     if (b.n < cap) memcpy(out, b.p, b.n + 1);

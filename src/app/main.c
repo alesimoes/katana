@@ -585,8 +585,6 @@ static uint32_t tensor_target(const TInfo *t, uint32_t base, size_t n) {
 
 static int convert_main(int argc, char **argv);   /* app/convert.c */
 static int embed_main(int argc, char **argv);     /* app/embed.c */
-static int render_main(int argc, char **argv);    /* render/sdconvert.c */
-static int game_main(int argc, char **argv);        /* app/game.c */
 static int quantize_cmd(const char *in, const char *out_arg, const char *type_arg) {
     int64_t fsz = 0;
     const uint8_t *buf = map_file(in, &fsz);
@@ -779,6 +777,32 @@ static int quantize_cmd(const char *in, const char *out_arg, const char *type_ar
    Q2_K); senao vai em Q8_0 (ou F16 se as colunas nao fecham blocos de 32). O resto e copiado byte a byte. */
 typedef struct { char name[128]; uint32_t kind; uint64_t rows, cols; int32_t rank; float s; float *w, *a, *b; } MSpec;
 
+/* a parte p da especializacao entra neste tensor? row0 = primeira linha. Especialistas ficam no tensor empilhado; nos modelos
+   que gravam duas projecoes da mesma entrada num tensor so (qwen4exp), cada metade tem as suas linhas: a primeira, depois a segunda */
+static int mg_match(const MSpec *p, const TInfo *t, size_t rows, size_t *row0) {
+    const size_t ln = (size_t)t->namelen, pl = strlen(p->name);
+    *row0 = 0;
+    if (pl == ln && !memcmp(p->name, t->name, ln)) return 1;
+    if (pl > ln + 2 && !memcmp(p->name, t->name, ln) && !strncmp(p->name + ln, ".e", 2)) {
+        char *end = NULL;
+        const size_t e = (size_t)strtoul(p->name + ln + 2, &end, 10);
+        /* gemma4: gate e up de cada especialista no mesmo tensor, gate nas linhas 2eH e up nas (2e+1)H */
+        *row0 = (end && !strcmp(end, ".gate") ? 2 * e : end && !strcmp(end, ".up") ? 2 * e + 1 : e) * (size_t)p->rows;
+        return 1;
+    }
+    static const char *const F[][3] = { {".hc_attn_down_inject.weight", ".hc_attn_down.weight", ".hc_attn_inject.weight"}, {".hc_ffn_down_inject.weight", ".hc_ffn_down.weight", ".hc_ffn_inject.weight"},
+        {".attn_qkv_gate.weight", ".attn_qkv.weight", ".attn_gate.weight"}, {".ssm_beta_alpha.weight", ".ssm_beta.weight", ".ssm_alpha.weight"} };
+    for (size_t i = 0; i < sizeof F / sizeof *F; i++) {
+        const size_t fl = strlen(F[i][0]);
+        if (ln <= fl || memcmp(t->name + ln - fl, F[i][0], fl)) continue;
+        for (int h = 1; h <= 2; h++) if (pl == ln - fl + strlen(F[i][h]) && !memcmp(p->name, t->name, ln - fl) && !strcmp(p->name + ln - fl, F[i][h])) {
+            if (h == 2) *row0 = rows > p->rows ? rows - (size_t)p->rows : 0;
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static int merge_cmd(const char *in, const char *spec, const char *out) {
     FILE *ex = fopen(out, "rb");
     if (ex) { fclose(ex); fprintf(stderr, "merge: %s ja existe; escolha outro nome.\n", out); return 1; }
@@ -810,16 +834,16 @@ static int merge_cmd(const char *in, const char *spec, const char *out) {
     int64_t fsz = 0;
     const uint8_t *buf = map_file(in, &fsz);
     if (!buf) { fprintf(stderr, "merge: nao abriu %s\n", in); return 1; }
-    if (fsz != sfs) { fprintf(stderr, "merge: a especializacao foi treinada sobre outro modelo base (tamanho do arquivo nao confere)\n"); return 1; }
     Rd r = { buf, buf + fsz };
     if (rd_u32(&r) != 0x46554747u || rd_u32(&r) < 2) { fprintf(stderr, "merge: %s nao e GGUF\n", in); return 1; }
-    const uint64_t n_tensors = rd_u64(&r), n_kv = rd_u64(&r);
-    uint64_t align = 32;
+    uint64_t n_tensors = rd_u64(&r); const uint64_t n_kv = rd_u64(&r);
+    uint64_t align = 32; int parts = 1;
     const uint8_t *kv_start = r.p;
     for (uint64_t i = 0; i < n_kv; i++) {
         int kl; const char *k = rd_str(&r, &kl);
         const uint32_t t = rd_u32(&r);
         if (t != 8 && t != 9 && key_is(k, kl, "general.alignment")) align = (uint64_t)rd_num(&r, t);
+        else if (t != 8 && t != 9 && key_is(k, kl, "split.count")) parts = (int)rd_num(&r, t);
         else rd_skip(&r, t);
     }
     if (!align) align = 32;
@@ -833,7 +857,13 @@ static int merge_cmd(const char *in, const char *spec, const char *out) {
         t->type = rd_u32(&r); t->offset = rd_u64(&r);
     }
     const uint64_t info_end = (uint64_t)(r.p - buf);
-    const uint8_t *in_data = buf + (info_end + align - 1) / align * align;
+    for (uint64_t i = 0; i < n_tensors; i++) ts[i].base = buf + (info_end + align - 1) / align * align;
+    if (parts > 1) {      /* modelo em varias partes: os tensores das outras entram na mesma lista; a saida e um arquivo so */
+        Tensors all = { ts, n_tensors };
+        fsz += split_load(&all, in, parts);
+        ts = all.t; n_tensors = all.n;
+    }
+    if (fsz != sfs) { fprintf(stderr, "merge: a especializacao foi treinada sobre outro modelo base (tamanho do arquivo nao confere)\n"); return 1; }
     /* tipo de saida e tamanho de cada tensor */
     int *touch = xalloc(n_tensors, sizeof(int));
     uint32_t *otype = xalloc(n_tensors, 4);
@@ -842,11 +872,7 @@ static int merge_cmd(const char *in, const char *spec, const char *out) {
     for (uint64_t i = 0; i < n_tensors; i++) {
         TInfo *t = &ts[i];
         size_t n = 1; for (uint32_t d = 0; d < t->ndims; d++) n *= (size_t)t->dims[d];
-        for (int j = 0; j < ns; j++) {
-            const size_t ln = (size_t)t->namelen;
-            if ((strlen(sp[j].name) == ln && !memcmp(sp[j].name, t->name, ln)) ||
-                (strlen(sp[j].name) > ln + 2 && !memcmp(sp[j].name, t->name, ln) && !strncmp(sp[j].name + ln, ".e", 2))) { touch[i] = 1; break; }
-        }
+        for (int j = 0; j < ns && !touch[i]; j++) { size_t r0; touch[i] = mg_match(&sp[j], t, n / (size_t)t->dims[0], &r0); }
         uint32_t ot = t->type;
         if (touch[i]) {
             const int enc = ot == T_F32 || ot == T_F16 || ot == T_Q8_0 || ot == T_Q6_K || ot == T_Q5_K || ot == T_Q4_K || ot == T_Q2_K;
@@ -865,7 +891,7 @@ static int merge_cmd(const char *in, const char *spec, const char *out) {
         int kl; const char *k = rd_str(&r2, &kl);
         const uint32_t t = rd_u32(&r2);
         const uint8_t *vs = r2.p; rd_skip(&r2, t);
-        if (key_is(k, kl, "katana.specialization")) continue;
+        if (key_is(k, kl, "katana.specialization") || (kl > 6 && !memcmp(k, "split.", 6))) continue;
         gbuf_gstr(&kv, k, (uint64_t)kl); gbuf_u32(&kv, t); gbuf_bytes(&kv, vs, (size_t)(r2.p - vs)); nkv++;
     }
     {
@@ -892,24 +918,16 @@ static int merge_cmd(const char *in, const char *spec, const char *out) {
         while (cur < off[i]) { fputc(0, f); cur++; }
         TInfo *t = &ts[i];
         size_t n = 1; for (uint32_t d = 0; d < t->ndims; d++) n *= (size_t)t->dims[d];
-        const uint8_t *src = in_data + t->offset;
+        const uint8_t *src = t->base + t->offset;
         const size_t ob = qbytes(otype[i], n);
         if (!touch[i]) { fwrite(src, 1, ob, f); cur = off[i] + ob; continue; }
         float *x = xalloc(n, 4);
         dequant(t->type, src, x, n);
-        const size_t cols = (size_t)t->dims[0], ln = (size_t)t->namelen;
+        const size_t cols = (size_t)t->dims[0];
         for (int j = 0; j < ns; j++) {
             MSpec *p = &sp[j];
-            size_t row0 = 0;
-            if (strlen(p->name) == ln && !memcmp(p->name, t->name, ln)) row0 = 0;
-            else if (strlen(p->name) > ln + 2 && !memcmp(p->name, t->name, ln) && !strncmp(p->name + ln, ".e", 2)) {
-                char *end = NULL;
-                const size_t e = (size_t)strtoul(p->name + ln + 2, &end, 10);
-                /* gemma4: gate e up de cada especialista no mesmo tensor, gate nas linhas 2eH e up nas (2e+1)H */
-                if (end && !strcmp(end, ".gate")) row0 = 2 * e * (size_t)p->rows;
-                else if (end && !strcmp(end, ".up")) row0 = (2 * e + 1) * (size_t)p->rows;
-                else row0 = e * (size_t)p->rows;
-            } else continue;
+            size_t row0;
+            if (!mg_match(p, t, n / cols, &row0)) continue;
             if (p->rows == 1 && p->kind == 0 && p->cols == n && row0 == 0) { memcpy(x, p->w, n * 4); used++; continue; }   /* vetor (normas, convolucao...) */
             if (p->cols != cols || row0 + p->rows > n / cols) { fprintf(stderr, "merge: %s nao confere com o tensor do modelo\n", p->name); return 1; }
             float *w = x + row0 * cols;
@@ -1038,9 +1056,10 @@ static int run_main(int argc, char **argv) {
         }
         return serve(g_srv_agent ? NULL : &m, argc == 4 ? atoi(argv[3]) : 8080);
     }
+    if (argc >= 2 && strcmp(argv[1], "module") == 0) return mod_cli(argc - 2, argv + 2);      /* modulos: list, show, on, off (docs/modules.md) */
+    { const int mr = mod_run_cmd(argc, argv); if (mr >= 0) return mr; }                       /* o comando de um modulo */
     if (argc >= 2 && strcmp(argv[1], "mcp") == 0) return mcp_cli(argc - 2, argv + 2);
     if (argc >= 2 && strcmp(argv[1], "skill") == 0) return skill_cli(argc - 2, argv + 2);
-    if (argc >= 2 && strcmp(argv[1], "targets") == 0) return targets_cli(argc - 2, argv + 2);      /* o que da para compilar aqui, por sistema (docs/targets.md) */
     if (argc >= 2 && strcmp(argv[1], "init") == 0) return init_cli(argc - 2, argv + 2);
     if (argc >= 2 && strcmp(argv[1], "brief") == 0) return brief_cli(argc - 2, argv + 2);
     if (argc >= 2 && strcmp(argv[1], "memory") == 0) return memory_cli(argc - 2, argv + 2);
@@ -1051,16 +1070,11 @@ static int run_main(int argc, char **argv) {
     if (argc >= 2 && strcmp(argv[1], "update") == 0) return update_main(argc - 2, argv + 2);
     if (argc == 3 && strcmp(argv[1], "version") == 0 && strcmp(argv[2], "--changes") == 0) { fputs(KATANA_CHANGES, stdout); return 0; }
     if (argc == 2 && (strcmp(argv[1], "version") == 0 || strcmp(argv[1], "--version") == 0)) { printf("katana %s\n", KATANA_BUILD); return 0; }
-    if (argc >= 2 && strcmp(argv[1], "vision") == 0) return vision_main(argc - 2, argv + 2);
     if (argc >= 2 && strcmp(argv[1], "compacttest") == 0) return compact_test();
     if (argc == 2 && strcmp(argv[1], "calltest") == 0) return calltest();
     if (argc >= 2 && argc <= 3 && strcmp(argv[1], "dialecttest") == 0) return dialect_test(argc == 3 ? argv[2] : "models");
     if (argc == 2 && strcmp(argv[1], "samplertest") == 0) return samplertest();
-    if (argc >= 2 && strcmp(argv[1], "advcrypto") == 0) return adv_main(argc - 2, argv + 2);
-    if (argc >= 2 && strcmp(argv[1], "chaintest") == 0) return chaintest(argc - 2, argv + 2);      /* src/compute/chain_test.c, sem modelo */
-    if (argc >= 2 && strcmp(argv[1], "organizer") == 0) return organizer_main(argc - 2, argv + 2);      /* assistente pessoal: tarefas, agenda, notas (docs/organizer.md) */
-    if (argc >= 2 && strcmp(argv[1], "physics") == 0) return physics_main(argc - 2, argv + 2);      /* contas de fisica, sem modelo */
-    if (argc >= 2 && strcmp(argv[1], "mathtest") == 0) return xm_cli(argc - 2, argv + 2);      /* matematica avancada: autoteste (-v) ou katana mathtest <op> '<json>' */
+    if (argc == 2 && strcmp(argv[1], "catalogtest") == 0) return catalogtest();
     if (argc == 3 && strcmp(argv[1], "toolrun") == 0 && strcmp(argv[2], "notes") == 0) {
         /* teste: como toolrun, mas com as notas que o laco anexa e a decisao do fim do pedido. Linha "USER": pedido novo;
            linhas "FORGET <caminho>" e "COMPACT": resultado de Read saiu do contexto / conversa compactada; linha "END": o modelo respondeu sem chamar ferramenta (imprime se o motor fecha o ultimo passo e se manda o lembrete) */
@@ -1162,11 +1176,6 @@ static int run_main(int argc, char **argv) {
         if (getenv("KATANA_RESUME_FILE")) rz_open("", 0);      /* o estado do trabalho vem do arquivo e volta para ele: cada comando e uma sessao reaberta */
         agent_tool(argv[2], argv[3], argv[3] + strlen(argv[3]), res, sizeof res);
         printf("%s\n", res);
-        return 0;
-    }
-    if (argc >= 3 && strcmp(argv[1], "langcard") == 0) {      /* teste: as notas de linguagem que cada pedido receberia, na mesma conversa */
-        static char lc[1400];
-        for (int i = 2; i < argc; i++) printf("%s\n", lg_request(argv[i], lc, sizeof lc) ? lc : "(none)");
         return 0;
     }
     if (argc >= 2 && strcmp(argv[1], "agentsys") == 0) {      /* teste: imprime o prompt de sistema do agente; formato: qwen (XML, padrao), json, glm ou gemma4 */
@@ -1289,8 +1298,6 @@ static int run_main(int argc, char **argv) {
     }
     if (argc >= 2 && strcmp(argv[1], "qtest") == 0) return qtest();
     if (argc >= 2 && strcmp(argv[1], "lbtest") == 0) return lowbit_test(argc - 2, argv + 2);
-    if (strcmp(argv[1], "flux-train") == 0) return render_main(argc - 1, argv + 1);        /* treino de LoRA do FLUX.2 klein (render/fxtrain.c) */
-    if (strcmp(argv[1], "render") == 0) return render_main(argc - 2, argv + 2);       /* imagens: pesos do Stable Diffusion (render/) */
     if (strcmp(argv[1], "embed") == 0) return embed_main(argc - 2, argv + 2);       /* embeddings de texto na CPU (app/embed.c) */
     if (strcmp(argv[1], "convert") == 0) return convert_main(argc - 2, argv + 2);   /* checkpoint do Hugging Face -> GGUF (app/convert.c) */
     if (strcmp(argv[1], "quantize") == 0) {
@@ -1305,39 +1312,9 @@ static int run_main(int argc, char **argv) {
         return quantize_cmd(in, out, type);
     }
     if (argc >= 3 && strcmp(argv[1], "knowledge") == 0) return kn_main(argc - 2, argv + 2);                  /* notas das sessoes anteriores */
-    if (argc >= 5 && strcmp(argv[1], "import") == 0) return import_main(argv[2], argc - 3, argv + 3);    /* conversas -> dados de treino */
-    if (argc == 5 && strcmp(argv[1], "merge") == 0) return merge_cmd(argv[2], argv[3], argv[4]);          /* GGUF novo com a especializacao */
-    if (argc >= 3 && strcmp(argv[1], "distill") == 0) return distill_main(argc - 2, argv + 2);         /* professor -> sessoes verificaveis */
     if (argc >= 4 && strcmp(argv[1], "tool") == 0) return ct_main(argc - 2, argv + 2);
     if (argc >= 2 && strcmp(argv[1], "agentlog") == 0) return agentlog_main(argc - 2, argv + 2);       /* leitura do registro de acoes do agente */                  /* roda ferramentas de src/tools/ sem modelo */
-    if (argc >= 3 && strcmp(argv[1], "export") == 0) return export_main(argc - 2, argv + 2);           /* sessoes do agente -> dados de treino */
-    if (argc >= 3 && strcmp(argv[1], "learn") == 0) return learn_main(argv[0], argc - 2, argv + 2);    /* coleta, filtra, treina e prova, em rodadas */
     if (argc >= 3 && strcmp(argv[1], "codebench") == 0) return codebench_main(argc - 2, argv + 2);       /* o juiz: run, verify, compare, list */
-    if (argc >= 3 && strcmp(argv[1], "curriculum") == 0) return curriculum_main(argc - 2, argv + 2);   /* convencoes -> dados de treino */
-    if (argc >= 3 && strcmp(argv[1], "specialize") == 0) return specialize_main(argv[0], argc - 2, argv + 2);   /* versao especialista de ponta a ponta */
-    if (argc >= 2 && strcmp(argv[1], "kerneltest") == 0) return argc > 2 && strcmp(argv[2], "bench") == 0 ? tk_bench(argc > 3 ? atoi(argv[3]) : 4, 2000) : tk_selftest();     /* treino: kernels da CPU x lacos simples, formatos reais */
-    if (argc >= 3 && strcmp(argv[1], "gradcheck") == 0) {     /* treino: forward de treino x motor e gradientes x diferencas finitas */
-        Model m; memset(&m, 0, sizeof m);
-        putenv_dup("KATANA_CPU=1");
-        putenv_dup("KATANA_SPEC=");      /* o forward de treino nao ve adaptadores em tempo de execucao */
-        load_model(&m, argv[2]);
-        return train_gradcheck(&m, argc > 3 ? atoi(argv[3]) : 12);
-    }
-    if (argc >= 4 && strcmp(argv[1], "compare") == 0) {       /* perda por fonte e deriva de especializacoes contra a base, nas mesmas janelas */
-        Model m; memset(&m, 0, sizeof m);
-        putenv_dup("KATANA_CPU=1");
-        putenv_dup("KATANA_SPEC=");
-        load_model(&m, argv[2]);
-        return tm_compare_main(&m, argc - 3, argv + 3);
-    }
-    if (argc >= 4 && strcmp(argv[1], "train") == 0) {         /* especializacao: grava um .kspec */
-        Model m; memset(&m, 0, sizeof m);
-        putenv_dup("KATANA_CPU=1");
-        putenv_dup("KATANA_SPEC=");
-        load_model(&m, argv[2]);
-        print_info(&m);
-        return train_main(&m, argv[2], argc - 3, argv + 3);
-    }
     if (argc == 3 && strcmp(argv[1], "q4gpu") == 0) { static Model m; load_model(&m, argv[2]); return q4g_bench(&m); }
     if (argc >= 4 && strcmp(argv[1], "q4bench") == 0) {
         static Model m;
@@ -1420,11 +1397,9 @@ static int run_main(int argc, char **argv) {
         load_model(&m, argv[2]);
         return toktest(&m, argv[3], argc > 4 && strcmp(argv[4], "--chat") == 0);
     }
-    if (argc >= 2 && strcmp(argv[1], "game") == 0) return game_main(argc - 2, argv + 2);      /* jogos: new, check, sprite, sheet, engines, setup (docs/games.md) */
     if (argc >= 2 && strcmp(argv[1], "sources") == 0) return ws_cli(argc - 2, argv + 2);      /* registro de fontes da web e a rota de uma pergunta (docs/web-sources.md) */
     if (argc >= 2 && strcmp(argv[1], "flow") == 0) return flow_main(argc - 2, argv + 2);      /* fluxos declarados: list, tools, classify, learn, lessons (docs/flows.md) */
     if (argc >= 2 && strcmp(argv[1], "uioe") == 0) return uioe_main(argc - 2, argv + 2);      /* UIOE: porta de entrada antes do modelo (docs/uioe.md) */
-    if (argc >= 2 && strcmp(argv[1], "auth") == 0) return auth_main(argc - 2, argv + 2);      /* autenticacao e autorizacao (docs/auth.md) */
     if (argc >= 2 && strcmp(argv[1], "coder") == 0) return coder_main(argc - 2, argv + 2);      /* modulo coder (inteligencia de codigo) */
     if (argc >= 4 && strcmp(argv[1], "docsel") == 0) {      /* katana docsel <modelo.gguf> "pedido" [pasta]: o que o motor entregaria como contexto */
         g_vocab_only = 1;
@@ -1453,7 +1428,6 @@ static int run_main(int argc, char **argv) {
         return tokenize_cmd(&m, src, ids);
     }
     if (strcmp(argv[1], "hw") == 0) return hw_cmd(argc >= 3 ? argv[2] : models_dir());
-    if (strcmp(argv[1], "hardware") == 0) return hardware_cmd(argc - 2, argv + 2);   /* a maquina, as notas por arquitetura e os kernels de exemplo (ferramenta Hardware) */
     if (strcmp(argv[1], "vkcaps") == 0) return vkcaps_cmd();   /* diagnostico: extensoes/recursos Vulkan do aparelho, sem carregar modelo (P8) */
     if (strcmp(argv[1], "setup") == 0) return setup_cmd(argc - 2, argv + 2);
     if (strcmp(argv[1], "catalog") == 0) return catalog_cmd(argc >= 3 ? argv[2] : models_dir());

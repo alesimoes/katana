@@ -3,6 +3,7 @@
 #include <QDateTime>
 #include <QDir>
 #include <QFile>
+#include <QFileInfo>
 #include <QJsonArray>
 #include <QJsonDocument>
 #include <QJsonObject>
@@ -151,12 +152,30 @@ QVariantList listar(const QString &dir, const QString &atual)
     return out;
 }
 
+QString marcasDeImagem(const QString &nome)
+{
+    QString r;
+    for (const QString &p : nome.split('\n', Qt::SkipEmptyParts)) {      // caminho com parenteses vai entre aspas (docs/vision.md)
+        const QString q = !p.contains(')') ? QString() : p.contains('"') ? QStringLiteral("'") : QStringLiteral("\"");
+        r += "@image(" + q + p + q + ") ";
+    }
+    return r;
+}
+
 QString montarContexto(const QList<Msg> &ms)
 {
-    QString b;
+    QString b, im;
+    int ni = 0;
+    for (int i = ms.size() - 1; i >= 0 && ni < 4; i--)      // as ultimas imagens que o usuario mandou voltam para a conversa (se o arquivo ainda existe)
+        if (ms[i].papel == "user")
+            for (const QString &p : ms[i].nome.split('\n', Qt::SkipEmptyParts))
+                if (ni < 4 && QFileInfo(p).isFile()) { im += marcasDeImagem(p); ni++; }
     for (const Msg &m : ms) {
-        if (m.papel == "user")
-            b += "Voce: " + umaLinha(m.texto) + "\n";
+        if (m.papel == "user") {
+            QStringList nomes;
+            for (const QString &p : m.nome.split('\n', Qt::SkipEmptyParts)) nomes << QFileInfo(p).fileName();
+            b += "Voce: " + (nomes.isEmpty() ? QString() : "[imagem " + nomes.join(", ") + "] ") + umaLinha(m.texto) + "\n";
+        }
         else if (m.papel == "assistant")
             b += "Assistente: " + umaLinha(m.texto) + "\n";
         else if (m.papel == "image" && !m.texto.isEmpty())
@@ -167,7 +186,7 @@ QString montarContexto(const QList<Msg> &ms)
     QList<uint> u = b.toUcs4();
     if (u.size() > maxContexto)
         b = "..." + QString::fromUcs4(reinterpret_cast<const char32_t *>(u.constData()) + (u.size() - maxContexto), maxContexto);
-    return "Contexto da conversa anterior:\n" + b + "\n";
+    return "Contexto da conversa anterior:\n" + b + (ni ? "Imagens dessa conversa, da mais nova para a mais antiga: " + im : QString()) + "\n";
 }
 
 }  // namespace Sessoes

@@ -1,0 +1,9 @@
+#version 460
+// lista dos ladrilhos com fios. Os contadores ja sao o fim de cada fatia
+#include "common.glsl"
+layout(local_size_x = 64) in;
+layout(set = 0, binding = 0, std430) readonly buffer N { uint cnt[]; };
+layout(set = 0, binding = 1, std430) buffer T { uint tiles[]; };
+layout(set = 0, binding = 2, std430) buffer A { uint n; };
+layout(push_constant) uniform PC { uint nt; };
+void main() { uint t = gl_GlobalInvocationID.x; if (t >= nt) return; uint lo = t > 0 ? cnt[t * SLICES - 1] : 0; if (cnt[t * SLICES + SLICES - 1] > lo) tiles[atomicAdd(n, 1)] = t; }

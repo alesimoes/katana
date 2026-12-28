@@ -76,7 +76,7 @@ static int cu_pick_main(int argc, char **argv) {
             if ((cc = strstr(k->line, "\"cell\": \"ps1/"))) {
                 cc += 13; const uint64_t ch = cu_fnv(cc, strcspn(cc, "/\""), 5);
                 if (!PK_SEEN(psh, nps, ch) && nps < 64) { psh[nps++] = ch; PK_TAKE(k); }
-            } else if (strstr(k->line, "\"family\": \"x-rare\"")) {
+            } else if (strstr(k->line, "\"family\": \"x-rare\"") || strstr(k->line, "\"family\": \"x-math\"") || strstr(k->line, "\"family\": \"x-crypto\"") || strstr(k->line, "\"family\": \"x-algo\"")) {
                 int need = 0; for (int ci = 0; ci < CU_N(g_cu_cov); ci++) if ((k->tools & (1ull << ci)) && g_cu_cov[ci].tier != 'A' && cnt[ci] < 5) need = 1;
                 if (need) PK_TAKE(k);
             } else if ((cc = strstr(k->line, "\"cell\": \"concept/"))) {

@@ -51,13 +51,7 @@ static void slh_thash(const SlhCtx *c, int which, const SlhAdrs *adrs, const uns
 static void slh_prf(const SlhCtx *c, const SlhAdrs *adrs, unsigned char *out) { slh_thash(c, 0, adrs, c->skseed, (size_t)c->p->n, out); }
 /* HMAC com SHA-256 (n = 16) ou SHA-512, sobre duas partes */
 static void slh_hmac(int big, const unsigned char *key, size_t kn, const unsigned char *a, size_t an, const unsigned char *b, size_t bn, unsigned char *out) {
-    const size_t bs = big ? 128 : 64, hl = big ? 64 : 32; unsigned char pad[128], in[64];
-    for (int pass = 0; pass < 2; pass++) {
-        memset(pad, pass ? 0x5c : 0x36, bs);
-        for (size_t i = 0; i < kn; i++) pad[i] ^= key[i];
-        if (big) { PqSha512 s; pq_sha512_init(&s, 512); pq_sha512_update(&s, pad, bs); if (pass) pq_sha512_update(&s, in, hl); else { pq_sha512_update(&s, a, an); pq_sha512_update(&s, b, bn); } pq_sha512_final(&s, pass ? out : in); }
-        else { PqSha256 s; pq_sha256_init(&s, 256); pq_sha256_update(&s, pad, bs); if (pass) pq_sha256_update(&s, in, hl); else { pq_sha256_update(&s, a, an); pq_sha256_update(&s, b, bn); } pq_sha256_final(&s, pass ? out : in); }
-    }
+    CyHmac m; cy_hmac_init(&m, big ? CYH_SHA512 : CYH_SHA256, key, kn); cy_hash_add(&m.in, a, an); cy_hash_add(&m.in, b, bn); cy_hmac_end(&m, out);
 }
 /* PRF_msg: o randomizador R */
 static void slh_prf_msg(const SlhP *p, const unsigned char *skprf, const unsigned char *optrand, const unsigned char *m, size_t mn, unsigned char *R) {

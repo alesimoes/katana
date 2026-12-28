@@ -97,8 +97,9 @@ enum { KN_BUDGET = 1 };                                    /* flag: conta no orc
 #define KNF_CTX_PROJ "Project instructions there (file %s, written by the owner of the project):\n%s\n"
 #define KNF_CTX_UNDO "Undone by the user: these files are back as they were before your changes of an earlier request: %s.\n"
 #define KNF_CTX_PLAN "Plan mode: on. Tools that change files or the system are refused; the user approves a plan with /go.\n"
+#define KNF_CTX_MODULES "Changed by the user since your last answer: %s. The tool list above is already the new one.\n"
 #define KNF_CTX_TODO "Todo list from an earlier request: %d step(s) still open.\n"
-#define KNF_CTX_LANG "%s\n"
+#define KNF_CTX_FACTS "%s\n"
 #define KNF_CTX_IMAGES "Images of this conversation you have not seen yet (made outside your calls, newest first; Render with from=\"N\" starts from one):\n%s"
 #define KNF_IMAGES_CAPSULE "\n\n[katana: images made in this conversation, newest first; Render with from=\"N\" (or \"last\") starts from one]\n"
 #define KNF_RESUME_CAPSULE "\n\n[katana: state of the work, kept by the engine; where it differs from the summary above, this is right]\n"
@@ -203,7 +204,7 @@ static void kn_escape(char *out, size_t cap) {
 static int kn_external(const char *name) {
     return strcmp(name, "Bash") == 0 || strcmp(name, "PowerShell") == 0 || strcmp(name, "WebFetch") == 0 || strcmp(name, "WebSearch") == 0 ||
            strcmp(name, "Monitor") == 0 || strcmp(name, "TaskOutput") == 0 || strcmp(name, "SendInput") == 0 ||
-           strcmp(name, "ReadMcpResourceTool") == 0 || strcmp(name, "ListMcpResourcesTool") == 0 || strcmp(name, "WaitForMcpServers") == 0 ||
+           strcmp(name, "ReadMcpResourceTool") == 0 || strcmp(name, "ListMcpResourcesTool") == 0 || strcmp(name, "WaitForMcpServers") == 0 || strcmp(name, "NetDefense") == 0 ||
            strcmp(name, "Organizer") == 0 ||      /* convites importados: texto de outra pessoa */
            strstr(name, "__") != NULL;
 }

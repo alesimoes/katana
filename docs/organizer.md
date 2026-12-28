@@ -2,6 +2,8 @@
 
 `Organizer` (a tool of the agent) and `katana organizer` (the same thing on the command line, without a model) keep the owner's tasks,
 reminders, calendar events, notes, contacts and routines, and build the summary of the day. Everything is local, in C, in one text file.
+The capability is the module `organizer` (`src/modules/organizer.c`, `docs/modules.md`): `katana module off organizer` removes the tool, the
+command and the notices; the data stays on disk. The mail and calendar connector rule below stays in the core.
 Code: `src/organizer/` (`store.c` file, `when.c` dates and repetitions, `ics.c` iCalendar, `organizer.c` tool, notices, command). Test without a
 model and without network: `tools/tooltest/organizer.sh ./katana`.
 

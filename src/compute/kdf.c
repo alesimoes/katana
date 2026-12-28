@@ -12,10 +12,9 @@ static void cy_hmac_init(CyHmac *m, int alg, const uint8_t *key, size_t n) {
 static int cy_hmac_end(CyHmac *m, uint8_t *mac) { uint8_t t[CY_HMAX]; const int n = cy_hash_end(&m->in, t); cy_hash_add(&m->out, t, (size_t)n); return cy_hash_end(&m->out, mac); }
 static int cy_hmac(int alg, const uint8_t *key, size_t kn, const void *p, size_t n, uint8_t *mac) { CyHmac m; cy_hmac_init(&m, alg, key, kn); cy_hash_add(&m.in, p, n); return cy_hmac_end(&m, mac); }
 
-static int cy_hkdf(int alg, const uint8_t *ikm, size_t n, const uint8_t *salt, size_t sn, const uint8_t *info, size_t in, uint8_t *out, size_t len) {
-    uint8_t prk[CY_HMAX], t[CY_HMAX]; const size_t H = (size_t)CY_HASH[alg].out;
+static int cy_hkdf_expand(int alg, const uint8_t *prk, const uint8_t *info, size_t in, uint8_t *out, size_t len) {      /* prk do tamanho do resumo */
+    uint8_t t[CY_HMAX]; const size_t H = (size_t)CY_HASH[alg].out;
     if (len > 255 * H) return 0;
-    cy_hmac(alg, salt, sn, ikm, n, prk);
     uint8_t c = 0;
     for (size_t o = 0; o < len; ) {
         CyHmac m; cy_hmac_init(&m, alg, prk, H);
@@ -23,8 +22,12 @@ static int cy_hkdf(int alg, const uint8_t *ikm, size_t n, const uint8_t *salt, s
         cy_hash_add(&m.in, info, in); c++; cy_hash_add(&m.in, &c, 1); cy_hmac_end(&m, t);
         const size_t k = len - o < H ? len - o : H; memcpy(out + o, t, k); o += k;
     }
-    cy_wipe(prk, sizeof prk); cy_wipe(t, sizeof t);
+    cy_wipe(t, sizeof t);
     return 1;
+}
+static int cy_hkdf(int alg, const uint8_t *ikm, size_t n, const uint8_t *salt, size_t sn, const uint8_t *info, size_t in, uint8_t *out, size_t len) {
+    uint8_t prk[CY_HMAX]; cy_hmac(alg, salt, sn, ikm, n, prk);
+    const int ok = cy_hkdf_expand(alg, prk, info, in, out, len); cy_wipe(prk, sizeof prk); return ok;
 }
 static void cy_pbkdf2(int alg, const uint8_t *pw, size_t n, const uint8_t *salt, size_t sn, uint64_t it, uint8_t *out, size_t len) {
     CyHmac base, m; cy_hmac_init(&base, alg, pw, n);      /* os dois blocos da chave ja digeridos: copia em vez de refazer */

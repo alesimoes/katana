@@ -1,0 +1,21 @@
+const assert = require("assert"), fs = require("fs");
+const Game = require("./src/logic.js"), open = require("./page.js");
+let s = Game.create(3); s.spark = { x: 30, y: 30, r: 8 }; assert.ok(!s.paused);
+Game.step(s, { right: true }); Game.togglePause(s); assert.strictEqual(s.paused, true);
+const light = s.light, x = s.player.x; for (let i = 0; i < 100; i++) Game.step(s, { right: true });
+assert.deepStrictEqual([s.light, s.player.x, s.events], [light, x, []]);
+Game.togglePause(s); assert.strictEqual(s.paused, false); Game.step(s, { right: true }); assert.ok(s.player.x > x && s.light < light);
+s.light = 1e-9; Game.step(s, {}); assert.strictEqual(s.over, true); Game.togglePause(s); assert.ok(!s.paused, "P after the end does nothing");
+const page = open(5), at = () => page.circles().find((c) => c.color === "#ffd678").x, has = (re) => page.texts().some((t) => re.test(t));
+page.frames(3); assert.ok(has(/Best: 0/)); assert.ok(!has(/Paused/));
+page.key("keydown", "ArrowRight"); page.frames(10); page.key("keydown", "KeyP"); page.key("keyup", "KeyP"); page.frames(1); const a = at(); page.frames(120);
+assert.strictEqual(at(), a, "moves while paused"); assert.ok(has(/Paused/)); assert.ok(has(/Sparks/));
+page.key("keydown", "KeyP"); page.key("keyup", "KeyP"); page.frames(1); assert.ok(at() - a < 12, "a jump after the pause"); page.frames(5); assert.ok(at() > a); assert.ok(!has(/Paused/)); page.key("keyup", "ArrowRight");
+// a whole game: the state comes from Game.create, so it is caught there
+let live = null; const make = page.Game.create; page.Game.create = (seed) => (live = make(seed));
+const finish = (score) => { live.score = score; live.spark = { x: 30, y: 30, r: 8 }; live.light = 1e-9; page.frames(3); assert.strictEqual(live.over, true); };
+const first = page.Game; live = null;
+page.frames(60 * 14); page.key("keydown", "Enter"); page.key("keyup", "Enter"); page.frames(2); assert.ok(live, "Enter did not start a new game");
+finish(7); assert.ok(has(/Best: 7/)); page.key("keydown", "Enter"); page.key("keyup", "Enter"); page.frames(2); assert.ok(has(/Best: 7/)); assert.ok(has(/Sparks: 0/));
+live.score = 9; page.frames(2); assert.ok(has(/Best: 7/), "changes only when the game ends"); finish(4); assert.ok(has(/Best: 7/)); page.key("keydown", "Enter"); page.frames(2); finish(12); assert.ok(has(/Best: 12/));
+assert.ok(/pause/i.test(fs.readFileSync("tests.js", "utf8")), "tests.js has no test of the pause");

@@ -4,7 +4,7 @@
 > decides; `Next:` is `Suggested next:` without "Do not search again"; the request-card and old-todo clauses left
 > `Not found / limits` (the old todo list is an item the loop adds after the header, `src/agent/reqctx.c`).
 
-Status (2026-11-23, `main` at `44748e1`): the design was written first and phases U0 to U5, U8 and U9 were built. On 2026-12-27 the rest of U8 (session facts, earlier sessions, skills, recipes), the result cache of 3.6.3 and U10 to U12 on katana's side were built too (section 6.2e). Compiled and tested without a model, not measured, no model trained on the block. Not built: U13 (curriculum families), U14 (optional), the trust classes against prompt injection.
+Status (2026-11-23, `main` at `44748e1`): the design was written first and phases U0 to U5, U8 and U9 were built. On 2026-12-27 the rest of U8 (session facts, earlier sessions, skills, recipes), the result cache of 3.6.3 and U10 to U12 on katana's side were built too (section 6.2e). Compiled and tested without a model, not measured, no model trained on the block. U13 was completed on 2026-12-27 (families `x-ctxfollow`, `x-ctxnone` and `x-findings`, and the `uioe-*` codebench tasks; generated and checked, no training). Not built: U14 (optional), the trust classes against prompt injection.
 document. Numbers marked "observed" were read from the owner's real sessions (`~/.katana/agente.log` and
 `~/.katana/desktop/sessoes/*.json`); numbers marked "estimate" are arithmetic or judgment, not results. Function and
 file names were read in the tree at the commit this document is added to.
@@ -1603,6 +1603,11 @@ New families (names provisional):
 | `x-context-none` | requests that get no block | chat, a command to run, "ok, continue": the model works exactly as in v7 |
 | `x-findings` | the other domains | a `Findings` block with sources and dates; a conflict between two sources reported as a conflict; a missing connector named in the limits |
 
+Names in the generator: `x-context` is `x-ctx`, `x-context-limits` is `x-ctxlimits`, `x-context-follow` is `x-ctxfollow`, `x-context-none` is `x-ctxnone`
+(`docs/curriculum.md`). Two details differ from the table: with `KATANA_UIOE_LIMITS=0`, the default, a request whose only content is an absence gets no block, so
+the listed absence of `x-ctxfollow` comes in a block that also has a hit; and a missing connector is not named in the limits (no card, no block), so
+`x-findings` has no such situation.
+
 Generation follows the existing rule: every block is produced by the real engine in deterministic mode
 (`KATANA_UIOE_DET=1`) and `katana curriculum check` replays each conversation byte for byte. v8 is generated only
 after the format of 4.6 is frozen, and together with the lifecycle's own v8 requirements (the `tree` action, the
@@ -1894,7 +1899,7 @@ Owner decision 8.1b item 6, implemented in `src/uioe/conn_memory.c` (new), `src/
 
 | Phase | Content | Depends on | Days |
 |---|---|---|---|
-| **U13. Curriculum v8 families and documents** | the families and format changes of 4.9; `docs/tools.md`, `docs/curriculum.md`, `docs/handoff.md`, `docs/plan.md`, README environment table | the format of 4.6 frozen (after U5 and U7); together with the lifecycle's v8 requirements | 3 to 4 |
+| **U13. Curriculum v8 families and documents** (done 2026-12-27, not trained) | the families and format changes of 4.9; `docs/tools.md`, `docs/curriculum.md`, `docs/handoff.md`, `docs/plan.md`, README environment table | the format of 4.6 frozen (after U5 and U7); together with the lifecycle's v8 requirements | 3 to 4 |
 | **U14 (optional, each switched off)** | (a) the local model as expander with `terms.tsv`; (b) `lsp.confirm`; (c) worker threads for the expansion steps | (a) the side-generation question of `docs/code-intelligence.md` 5.3; (c) lifecycle phase 5 and U2 | (a) 2 to 4, (b) 1, (c) 2 to 3 |
 
 Whole design, U0 to U13: about 39 to 50 agent-days (estimate), of which stage 1 is about half. The third-party

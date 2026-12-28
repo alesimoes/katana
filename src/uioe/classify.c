@@ -184,7 +184,7 @@ static void uioe_classify(UioeCtx *cx, const UioeAsk *a, UioeClass *k) {
     int quiet = 0;       /* o pedido nao consulta nada fora da conversa: a atualidade nao o manda para a web */
     /* ---- R11 a R15, R31: pedidos que os detectores de codigo e de web classificavam errado (docs/uioe.md 3.4.1) ---- */
     if (kind < 0 && uw_any(W, g_ui_m_save, &which) >= 0) { kind = UI_NONE; sure = 1; rule = 15; quiet = 1; ui_note(k->why_kind, sizeof k->why_kind, "something to remember, not to look up (\"%s\")", which); }
-    if (kind < 0 && !ncode && !nurl && !codecue && uw_any(W, g_ui_m_org, &which) >= 0) { short xo[2][2]; UioeDomain xd; char xw[200];      /* um cartao de calendario que responde fica com o pedido (R25) */
+    if (kind < 0 && !ncode && !nurl && !codecue && mod_on("organizer") && uw_any(W, g_ui_m_org, &which) >= 0) { short xo[2][2]; UioeDomain xd; char xw[200];      /* um cartao de calendario que responde fica com o pedido (R25) */
         if (!g_nux || !ux_match(W, xo, &xd, xw, sizeof xw)) { kind = UI_NONE; sure = 1; rule = 16; quiet = 1; ui_note(k->why_kind, sizeof k->why_kind, "the user's own calendar or tasks: the Organizer tool (\"%s\")", which); } }
     if (kind < 0 && !ncode && !nurl && !codecue) {
         const char *yv = NULL;
