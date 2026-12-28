@@ -308,7 +308,7 @@ adapter (`W->lr`) the one-token copy (mode 3) is refused, as `q4g_xfind` already
 not add the adapter (no adapter targets `iq`/`ik` today). The test script gained `--ihd 64` (`iq` in the batched product
 and `ik` in the q4mv, the Qwen4 combination), `--ihd 128` (`ik` in the batched product too, which overwrites the
 borrowed `bXb`), an image in the width-128 shape, and a prefix save/restore that reads the KV rows back from the CPU
-cache. Mode 2 of the keys cannot happen today: `iq`/`ik` are never in the q4mv registry. `q4bdiff` cannot check this path
+cache (checked against a build that drops those rows: 0 of 4 tokens equal, 4 of 4 with the real one). Mode 2 of the keys cannot happen today: `iq`/`ik` are never in the q4mv registry. `q4bdiff` cannot check this path
 (state capture turns it off): on the real model compare with `q4bench ... 16383 32767`.
 
 Left of P4, no design yet: the mixer reads (2.27 ms/token in the 12-12 profile) and what the attention split of
