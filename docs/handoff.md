@@ -27,6 +27,19 @@ the free-size integers of `Calc` (`compute/bigint.c`, arena) and `src/math/bigin
 - New checks: `katana catalogtest`, `tools/tooltest/modelfiles.sh`, `tools/tooltest/sampler.sh`. Nothing run with a real
   model, nothing measured.
 
+## Update (2026-12-27, image input with Qwen4)
+
+Vision never turned on with Qwen4 (the architecture was not on the list, with no message). Now it does, with image positions
+in the sparse attention, the indexer and the n-grams, on the CPU and the card; checked on a tiny Qwen4 against the Python
+reference (`tools/tinymodel/qwen4exp_test.sh`, wrong-position mutations are caught). Also: WebP decoder, EXIF orientation in
+PNG and WebP, JPEG up to 220 MP, images kept across summaries and session resume, up to 8 images per message in the desktop.
+Details in `docs/vision.md`. The desktop stand-in selftest did not start since the default model became Qwen4 (its fake model
+file had the old name); fixed.
+Open, not caused by this work: `tools/visiontest/gpu.py` fails its three "attention on the GPU, one by one" cases on the tiny
+qwen35moe model (relative difference up to 7.6e-03, limit 1e-04, same best token), also without any image and also with the
+main checkout's build that does not have these changes.
+Not run: the real Qwen4 with its real projector (`models/mmproj-Qwen4-35B-A3B-F16.gguf`, already downloaded).
+
 ## Update (2026-12-27, protections of `katana serve` and `katana web`)
 
 `src/app/netguard.c`: wrong keys limited and logged, deadlines and slot recovery against slow clients, proxied requests treated as remote, page cookie
