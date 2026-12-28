@@ -2,7 +2,7 @@
  * O passo a passo para compilar C e Rust para cada sistema. Carregadas pela ferramenta Skill como as da pasta .katana/skills (uma skill do
  * usuario com o mesmo nome ganha); os passos viram a lista de tarefas. Limites do formato: 12 passos, 199 bytes por passo e por conferencia,
  * 299 em done/report/fail. O que muda de maquina para maquina (o que esta instalado) vem da ferramenta Targets (targets.c). */
-static const struct { const char *name, *md; } SK_BUILD[] = {
+static const ModSkill SK_BUILD[] = {
     {"build-linux",
      "---\nname: build-linux\nwhen: Compile a C or Rust program for Linux, x86_64 or arm64\n---\nsteps:\n"
      "1. Call Targets with action=show and target=linux => the wanted target says ready\n"
@@ -62,5 +62,3 @@ static const struct { const char *name, *md; } SK_BUILD[] = {
      "report: simulator or device, signed or not, and what was not tested\n"
      "fail: never say it was compiled for iOS without the .app; there is no way to build it on Linux or Windows alone\n"},
 };
-#define SK_NBUILD ((int)(sizeof SK_BUILD / sizeof SK_BUILD[0]))
-static const char *sk_pack(const char *name) { for (int i = 0; i < SK_NBUILD; i++) if (!strcmp(SK_BUILD[i].name, name)) return SK_BUILD[i].md; return NULL; }

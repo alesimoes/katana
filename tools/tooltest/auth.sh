@@ -67,7 +67,7 @@ if [ -n "$1" ]; then
     has "politica: expect" "RESULT: PASSED" "$(c '{"action":"policy","input":"pol.txt"}')"
     has "politica: permite" "RESULT: ALLOW" "$(c '{"action":"policy","input":"pol.txt","user":"user:ann","do":"doc.read","object":"doc:1","with":"resource.secret=false"}')"
     has "politica: atributo ausente nega" "RESULT: DENY" "$(c '{"action":"policy","input":"pol.txt","user":"user:ann","do":"doc.read","object":"doc:1"}')"
-    has "desligado" "is off" "$(KATANA_AUTH=0 "$K" tool AuthRef '{}')"
+    has "desligado" "turned off the module" "$(KATANA_MODULES=-auth "$K" tool AuthRef '{}')"
     echo 'correct horse battery' | "$K" auth password hash > rec; ck "senha: grava" $?
     echo 'correct horse battery' | "$K" auth password verify rec >/dev/null; ck "senha: confere" $?
     echo 'wrong horse battery' | "$K" auth password verify rec >/dev/null; [ $? = 1 ]; ck "senha: recusa" $?

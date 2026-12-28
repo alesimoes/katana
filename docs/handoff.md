@@ -7,13 +7,20 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 
 ## Update (2026-12-27, bodies: people from the Blender plugin, clothes and the character check)
 
-`src/body/` is one module with one entry, `src/body/all.c`; outside it only the include in `src/katana.c` and one line in `src/app/main.c` know it.
+`src/body/` is the module `body` (`src/modules/body.c`, `docs/modules.md`): it turns on and off, and no core file knows it.
 The meshes drawn by code (people and animals) were removed by the owner's decision: quality was poor. People now come from
 `plugins/blender/bl_human.py` (MPFB and MakeHuman assets, outside the binary), animals from a realistic GLB of the user (`docs/body/models.md`).
 `make.c` is the request (`katana body make`), `deform_*` adds cloth, armour, feathers and soft tissue, `check_*` is `katana body check <file.glb>`.
 No hair, fur, eyebrow or lash is written as a mesh (owner): people come without them until the strands of `docs/studio/hair.md` exist.
 The studio sees `ST_MAKER_BODY`, `ST_MAKER_DEFORM` and `ST_CHECK_BODY`. Tests: `tools/deformtest`, `katana body check --selftest`,
 `plugins/blender/test/test.py --real <blender>`, all without a language model.
+
+## Update (2026-12-27, every capability is a module)
+
+`src/module/registry.c` and one file per module in `src/modules/`; recipe in `docs/modules.md`. `katana module list|show|on|off`, `/module` in the
+conversation and `/v1/modules` on the server switch a module without rebuilding, and the choice stays in `~/.katana/modules`. `KATANA_WITHOUT="a b"`
+leaves modules out of the build. The old `KATANA_<NAME>=0` switches of whole capabilities are gone (`KATANA_MODULES=-name`). Test:
+`tools/tooltest/modules.sh ./katana`. The desktop and web pages have no panel for it yet.
 
 ## Update (2026-12-27, one implementation per cryptographic primitive)
 
@@ -82,7 +89,7 @@ Branch `worktree-agent-ac0c81bfd758e757f`. Details in `docs/languages.md`.
 - 14 codebench tasks `lang-*`. **Nothing was measured with a model.** Rust, TypeScript, C#, Kotlin and PHP examples and
   solutions were not compiled: the toolchains are not on this machine.
 - Next: run `tools/tooltest/langguide_examples.py` and `codebench verify --tasks 'lang-*'` where those toolchains exist; then
-  `codebench run --tasks 'lang-*'` with and without `KATANA_LANG=0`.
+  `codebench run --tasks 'lang-*'` with and without `KATANA_MODULES=-languages`.
 
 ## Update (2026-12-27, Physics tool)
 

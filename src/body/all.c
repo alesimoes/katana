@@ -1,7 +1,7 @@
 /* ---------- body/all.c: entrada unica do modulo de corpos (docs/body/models.md) ----------
  * Nenhum corpo e desenhado por codigo: pessoa vem do plugin do Blender (plugins/blender/bl_human.py), animal vem de um GLB realista do usuario.
- * Cada parte (deform, check; motion e world quando existirem) entra pelo proprio <parte>_all.c. O nucleo nao chama nada daqui alem de
- * body_main (katana body). Para o estudio (docs/studio/architecture.md, secao 4) o modulo so se anuncia por ST_MAKER_* e ST_CHECK_BODY.
+ * Cada parte (deform, check; motion e world quando existirem) entra pelo proprio <parte>_all.c. Entra no katana por
+ * src/modules/body.c (katana body). Para o estudio (docs/studio/architecture.md, secao 4) o modulo so se anuncia por ST_MAKER_* e ST_CHECK_BODY.
  * BODY_ALONE: so a deformacao, que nao usa o resto do katana, para o teste isolado (tools/deformtest). */
 #include "body/deform_all.c"
 #define ST_MAKER_DEFORM bd_make, "dressed|cloth", "clothes, armor or feathers over your own \"model\"; loose cloth: tablecloth, round_table, sheet, curtain, flag", "{\"kind\":\"cloth\",\"shape\":\"tablecloth\"}"
