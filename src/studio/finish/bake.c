@@ -12,10 +12,10 @@ static void smf_tree_job(void *q, int i) { void **x = q; const SmfHigh *h = x[0]
 static SmfTree smf_tree(const SmfHigh *h) { SmfTree t = {NULL, NULL, h->np * 4 + 1}; t.b = xalloc((size_t)t.n, sizeof *t.b); t.map = xalloc((size_t)t.n, sizeof *t.map); void *x[2] = {(void *)h, &t}; smf_each(t.n, smf_tree_job, x); return t; }
 static void smf_tree_free(SmfTree *t) { for (int i = 0; i < t->n; i++) { if (t->b[i]) geo_bvh_free(t->b[i]); free(t->map[i]); } free(t->b); free(t->map); }
 
-typedef struct { const SmfHigh *h; const SmfTree *tr; const GeoMesh *l; SmfMaps *o; double cage; int ss, bands; } SmfBake;
+typedef struct { const SmfHigh *h; const SmfTree *tr; const GeoMesh *l; SmfMaps *o; double cage; int ss, bands, whole; } SmfBake;
 /* toque na alta: 1 e o triangulo do SiModel com os pesos dos cantos */
 static int smf_touch(const SmfBake *b, int code, GV3 p, GV3 n, int *tri, double w[3]) {
-    int c = code < b->tr->n - 1 && b->tr->b[code] ? code : b->tr->n - 1; const GeoBvh *t = b->tr->b[c]; if (!t) return 0; GeoHit h, best; double bd = 1e300; memset(&best, 0, sizeof best);
+    int c = !b->whole && code < b->tr->n - 1 && b->tr->b[code] ? code : b->tr->n - 1; const GeoBvh *t = b->tr->b[c]; if (!t) return 0; GeoHit h, best; double bd = 1e300; memset(&best, 0, sizeof best);
     for (int s = 0; s < 2; s++) {
         const GV3 d = gv_mul(n, s ? -1 : 1); GV3 o = gv_mad(p, n, s ? b->cage * 1e-3 : -b->cage * 1e-3); double left = b->cage, run = 0;
         for (int k = 0; k < 4 && left > 0 && run < bd; k++) { if (!geo_ray(t, o, d, left, &h)) break; const GV3 *q = t->q[h.tri]; const GV3 f = gv_cross(gv_sub(q[1], q[0]), gv_sub(q[2], q[0])); if (gv_dot(f, n) > .15 * gv_len(f)) { if (run + h.t < bd) { bd = run + h.t; best = h; } break; } const double st = h.t + b->cage * 1e-4; o = gv_mad(o, d, st); left -= st; run += st; }
@@ -64,9 +64,9 @@ static void smf_spread(uint8_t *p, int c, const uint8_t *cov, int W) {
     smf_spread(q, c, d, H); for (int y = 0; y < W; y++) for (int x = 0; x < W; x++) { const size_t i = (size_t)y * W + x; if (!cov[i]) memcpy(p + (size_t)c * i, q + (size_t)c * ((size_t)(y / 2 < H ? y / 2 : H - 1) * H + (x / 2 < H ? x / 2 : H - 1)), (size_t)c); }
     free(q); free(d);
 }
-static SmfMaps smf_bake(const SmfHigh *h, const SmfTree *tr, const GeoMesh *l, int W, int ss, double cage) {
+static SmfMaps smf_bake(const SmfHigh *h, const SmfTree *tr, const GeoMesh *l, int W, int ss, double cage, int whole) {      /* whole: toca qualquer parte e grupo */
     SmfMaps o; memset(&o, 0, sizeof o); o.W = W; const size_t n = (size_t)W * W; o.base = xalloc(n, 4); o.orm = xalloc(n, 3); o.nrm = xalloc(n, 3); o.cov = xalloc(n, 1); int em = 0; for (int t = 0; t < h->m.nt && !em; t++) { const SiMat *M = &h->m.M[h->m.T[t].mat]; em = M->emis[0] + M->emis[1] + M->emis[2] > 0; } if (em) o.emis = xalloc(n, 3);
-    smf_lut(); SmfBake b = {h, tr, l, &o, cage, ss, W < 256 ? 8 : W / 32}; smf_each(b.bands, smf_bake_band, &b); int lit = 0; if (o.emis) { for (size_t i = 0; i < 3 * n && !lit; i++) lit = o.emis[i] > 8; if (!lit) { free(o.emis); o.emis = NULL; } }
+    smf_lut(); SmfBake b = {h, tr, l, &o, cage, ss, W < 256 ? 8 : W / 32, whole}; smf_each(b.bands, smf_bake_band, &b); int lit = 0; if (o.emis) { for (size_t i = 0; i < 3 * n && !lit; i++) lit = o.emis[i] > 8; if (!lit) { free(o.emis); o.emis = NULL; } }
     smf_spread(o.base, 4, o.cov, W); smf_spread(o.orm, 3, o.cov, W); smf_spread(o.nrm, 3, o.cov, W); if (o.emis) smf_spread(o.emis, 3, o.cov, W); return o;
 }
 static SmfMaps smf_half(const SmfMaps *a) {      /* metade do lado: textura das copias de distancia */

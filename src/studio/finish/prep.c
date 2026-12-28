@@ -102,6 +102,12 @@ static int smf_crumbs(GeoMesh *m, double size, int see) {
     free(ok); free(id); free(lo); free(hi); free(A); free(V); free(keep); free(p); free(gl); free(s.front); free(s.back); return gone;
 }
 
+/* tira antenas, grades e enfeites (pecas com menos de 0,6% da area) antes da colisao: uma antena puxa o casco inteiro para cima */
+static void smf_slight(GeoMesh *m) {
+    int *id = GEO_NEW(int, m->nt); const int n = smf_pieces(m, id); double *A = GEO_NEW(double, n), all = 0, big = 0; uint8_t *k = GEO_NEW(uint8_t, m->nt); for (int t = 0; t < m->nt; t++) { const double a = gv_len(geo_tn(m, t)); A[id[t]] += a; all += a; } for (int i = 0; i < n; i++) if (A[i] > .006 * all) big += A[i];
+    if (big > .6 * all) { for (int t = 0; t < m->nt; t++) k[t] = A[id[t]] > .006 * all; geo_keep(m, k); geo_compact(m); } free(id); free(A); free(k);
+}
+
 /* ---- malha de trabalho ---- */
 typedef struct { GeoCheck before, after; int holes, shell, dropped; double broken; } SmfFix;
 static void smf_tidy(GeoMesh *m, SmfFix *f) {      /* solda, emendas, sentido, buracos pequenos: nada muda de forma */
@@ -109,18 +115,31 @@ static void smf_tidy(GeoMesh *m, SmfFix *f) {      /* solda, emendas, sentido, b
     f->before = geo_check(m, 0); if (f->before.flipped_edges > .002 * f->before.edges) { geo_orient(m); }
     geo_split_nonmanifold(m); f->holes += geo_fill_loops(m, 0, .12 * D); geo_split_nonmanifold(m); f->after = geo_check(m, 0); f->broken = f->before.edges ? (double)(f->after.open_edges + f->before.nonmanifold_edges + f->after.flipped_edges) / f->before.edges : 0;
 }
-/* encosta os vertices da malha nova na original, sem virar face */
+/* casca: a superficie a distancia off da malha, vista de fora. O lado de fora e o que a agua alcanca a partir da borda da grade, entao furo menor que 2 * off
+ * nao deixa entrar e o miolo some; nao depende do sentido das faces nem de a malha fechar */
+typedef struct { const GeoBvh *b; GV3 o; double cell, off; int n[3]; float *d; } SmfWrap;
+static void smf_wrap_slice(void *q, int z) { SmfWrap *w = q; const int X = w->n[0], Y = w->n[1]; for (int y = 0; y < Y; y++) for (int x = 0; x < X; x++) { const double far = 1.8 * w->cell + w->off, d = geo_nearest(w->b, gv(w->o.x + x * w->cell, w->o.y + y * w->cell, w->o.z + z * w->cell), far, NULL); w->d[((size_t)z * Y + y) * X + x] = (float)((d < 0 ? far : d) - w->off); } }
+static double smf_wrap_at(GV3 p, void *q) {
+    const SmfWrap *w = q; const double x = (p.x - w->o.x) / w->cell, y = (p.y - w->o.y) / w->cell, z = (p.z - w->o.z) / w->cell, i = floor(x + .5), j = floor(y + .5), k = floor(z + .5);
+    if (fabs(x - i) + fabs(y - j) + fabs(z - k) < 1e-4) { if (i < 0 || j < 0 || k < 0 || i >= w->n[0] || j >= w->n[1] || k >= w->n[2]) return w->cell; return w->d[((size_t)k * w->n[1] + (size_t)j) * w->n[0] + (size_t)i]; }
+    const double far = 1.8 * w->cell + w->off, d = geo_nearest(w->b, p, far, NULL); return (d < 0 ? far : d) - w->off;
+}
+static GeoMesh *smf_wrap(const GeoMesh *m, const GeoBvh *b, double cell, double off) {
+    GV3 lo, hi; geo_bounds(m, &lo, &hi); const double e = off + 2 * cell; SmfWrap w = {b, gv(lo.x - e, lo.y - e, lo.z - e), cell, off, {0}, NULL}; w.n[0] = (int)ceil((hi.x - lo.x + 2 * e) / cell) + 1; w.n[1] = (int)ceil((hi.y - lo.y + 2 * e) / cell) + 1; w.n[2] = (int)ceil((hi.z - lo.z + 2 * e) / cell) + 1;
+    const int X = w.n[0], Y = w.n[1], Z = w.n[2]; const size_t N = (size_t)X * Y * Z; if (N > 200000000) { geo_fail("the grid is too large"); return NULL; } w.d = xalloc(N, 4); smf_each(Z, smf_wrap_slice, &w);
+    uint8_t *out = xalloc(N, 1); size_t *st = xalloc(N, sizeof *st), n = 0; out[0] = 1; st[n++] = 0;      /* vizinhanca igual a das arestas dos tetraedros de geo_from_field */
+    while (n) { const size_t c = st[--n]; const int x = (int)(c % X), y = (int)(c / X % Y), z = (int)(c / X / Y); for (int k = 1; k < 8; k++) for (int s = -1; s < 2; s += 2) { const int i = x + s * (k & 1), j = y + s * (k >> 1 & 1), l = z + s * (k >> 2); if (i < 0 || j < 0 || l < 0 || i >= X || j >= Y || l >= Z) continue; const size_t q = ((size_t)l * Y + j) * X + i; if (out[q] || w.d[q] <= 0) continue; out[q] = 1; st[n++] = q; } }
+    for (size_t i = 0; i < N; i++) if (!out[i] && w.d[i] > 0) w.d[i] = (float)-cell; free(out); free(st);
+    GeoMesh *r = geo_from_field(smf_wrap_at, &w, gv(w.o.x + cell, w.o.y + cell, w.o.z + cell), gv(w.o.x + (X - 1) * cell, w.o.y + (Y - 1) * cell, w.o.z + (Z - 1) * cell), cell); free(w.d); if (r && !r->nt) { geo_free(r); r = NULL; } return r;
+}
+/* encosta a casca na original: todos os vertices andam; onde uma face viraria, os dela voltam a meio caminho */
+typedef struct { GeoMesh *m; const GeoBvh *b; GV3 *to; double cell; } SmfSnap;
+static void smf_snap_job(void *q, int i) { SmfSnap *s = q; const int a = (int)((long)s->m->nv * i / 64), b = (int)((long)s->m->nv * (i + 1) / 64); for (int v = a; v < b; v++) { GeoHit h; const GV3 p = s->m->p[v]; const double d = geo_nearest(s->b, p, 3 * s->cell, &h); s->to[v] = d > 1e-9 ? gv_mad(h.p, gv_sub(p, h.p), .03 * s->cell / d) : p; } }
 static void smf_snap(GeoMesh *m, const GeoBvh *b, double cell) {
-    int *hd = GEO_NEW(int, m->nv), *nx = GEO_NEW(int, 3 * (size_t)m->nt); memset(hd, 0xff, sizeof(int) * (size_t)m->nv); for (int h = 0; h < 3 * m->nt; h++) { const int v = m->t[h / 3][h % 3]; nx[h] = hd[v]; hd[v] = h; }
-    for (int it = 0; it < 3; it++) for (int v = 0; v < m->nv; v++) {
-        GeoHit h; const GV3 p = m->p[v]; const double d = geo_nearest(b, p, 2.5 * cell, &h); if (d <= .03 * cell) continue; const GV3 q = gv_mad(h.p, gv_sub(p, h.p), .02 * cell / d);      /* folga: chapa sem espessura fica com duas faces */
-        for (double s = 1; s > .2; s /= 2) {
-            const GV3 x = gv_lerp(p, q, s); int ok = 1;
-            for (int e = hd[v]; e >= 0 && ok; e = nx[e]) { const GV3 a = m->p[m->t[e / 3][(e % 3 + 1) % 3]], c = m->p[m->t[e / 3][(e % 3 + 2) % 3]], o = gv_norm(geo_tn(m, e / 3)), n = gv_cross(gv_sub(a, x), gv_sub(c, x)); if (gv_dot(n, o) < .4 * gv_len(n) || gv_len(n) < .01 * cell * cell) ok = 0; }
-            if (ok) { m->p[v] = x; break; }
-        }
-    }
-    free(hd); free(nx);
+    SmfSnap s = {m, b, GEO_NEW(GV3, m->nv), cell}; smf_each(64, smf_snap_job, &s); GV3 *p0 = GEO_NEW(GV3, m->nv), *n0 = GEO_NEW(GV3, m->nt); uint8_t *bad = GEO_NEW(uint8_t, m->nv);
+    for (int t = 0; t < m->nt; t++) n0[t] = gv_norm(geo_tn(m, t)); memcpy(p0, m->p, sizeof(GV3) * (size_t)m->nv); memcpy(m->p, s.to, sizeof(GV3) * (size_t)m->nv);
+    for (int it = 0; it < 6; it++) { memset(bad, 0, (size_t)m->nv); int any = 0; for (int t = 0; t < m->nt; t++) { const GV3 n = geo_tn(m, t); if (gv_dot(n, n0[t]) < 0) { any = 1; for (int k = 0; k < 3; k++) bad[m->t[t][k]] = 1; } } if (!any) break; for (int v = 0; v < m->nv; v++) if (bad[v]) m->p[v] = gv_lerp(m->p[v], p0[v], it == 5 ? 1 : .35); }
+    free(p0); free(n0); free(bad); free(s.to);
 }
 /* uma malha fechada nova por parte, com a forma do que se ve; o transparente fica como esta. 0 = nao deu (m nao muda) */
 static int smf_shell(GeoMesh **pm, int np, int res) {
@@ -128,7 +147,7 @@ static int smf_shell(GeoMesh **pm, int np, int res) {
     for (int p = 0; p <= np && !bad; p++) {
         int n = 0; for (int t = 0; t < m->nt; t++) { const int solid = (m->mat[t] & 3) == SMF_SOLID; keep[t] = p == np ? !solid : solid && m->mat[t] / 4 == p; n += keep[t]; } if (!n) continue;
         GeoMesh *a = geo_copy(m); geo_keep(a, keep); geo_compact(a); if (p == np) { geo_append(out, a, NULL); geo_free(a); continue; }
-        GV3 lo, hi; geo_bounds(a, &lo, &hi); const double cell = fmax(hi.x - lo.x, fmax(hi.y - lo.y, hi.z - lo.z)) / res; GeoBvh *b = geo_bvh(a); GeoMesh *v = b ? geo_voxel(a, cell, .6 * cell) : NULL;
+        GV3 lo, hi; geo_bounds(a, &lo, &hi); const double cell = fmax(hi.x - lo.x, fmax(hi.y - lo.y, hi.z - lo.z)) / res; GeoBvh *b = geo_bvh(a); GeoMesh *v = b ? smf_wrap(a, b, cell, .7 * cell) : NULL;
         if (v) { smf_snap(v, b, cell); for (int t = 0; t < v->nt; t++) v->mat[t] = 4 * p; smf_crumbs(v, 3 * cell, 1); geo_append(out, v, NULL); geo_free(v); } else bad = 1;
         geo_bvh_free(b); geo_free(a);
     }
