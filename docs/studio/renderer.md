@@ -1,8 +1,14 @@
 # Studio: the renderer on the card
 
-**Built, 2026-12-27**, in `src/studio/gpu/`: C and our own shaders over Vulkan, loaded at run time, in its own process. The whole
-frame was tested on the software driver only; the hair part also ran once on the RTX 3050 (figures in `hair.md`). **There is no speed
-or video memory figure of the whole frame on a real card.**
+**Built, 2026-12-27**, in `src/studio/gpu/`: C and our own shaders over Vulkan, loaded at run time, in its own process. Tested on
+the software driver and on the RTX 3050 Laptop (one run each, 8 frames, about 120,000 wavy strands, no model on the card):
+
+| Picture | Card time per frame | Wall time per frame | Preparation per pose | Memory |
+|---|---|---|---|---|
+| 1080 x 1350 | 60 ms, of which hair 48 and surfaces 11 | 68 ms | 1.4 s | 788 MB |
+| 700 x 860, after 1.1 s of wind | 41 ms, of which hair 32 and surfaces 8 | 46 ms | 1.4 s | 705 MB |
+
+**This makes pictures, not real time**: a moving groom also pays the preparation (shadows, hair shading, level choice) every frame.
 
 ## Use
 

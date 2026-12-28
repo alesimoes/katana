@@ -61,7 +61,7 @@ reconstruction), not by a lower design target.
 
 ## Missing
 
-1. Speed: shading and opacity maps for a moving groom, and measurements of the current version on a real card.
+1. Speed: shading and opacity maps for a moving groom, today redone in full for each pose (figures of the whole frame in `renderer.md`).
 2. Curves imported from other programs, and the block in the game pack.
 3. Hair to hair friction, head motion, and an inner mass built on the card (today the CPU builds it for each pose).
 4. Fewer guides, points per strand and shadow layers at a distance.
