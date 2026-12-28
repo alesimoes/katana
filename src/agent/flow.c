@@ -232,6 +232,7 @@ static const FlowTool FL_TOOL[] = {
     {"ChainLab",             FE_NONE,       FE_FAIL,         0,           "neutral: an exact result about blockchain or distributed systems; fits any flow"},
     {"MalwareDefense",       FE_NONE,       FE_FAIL,         0,           "neutral: examines the machine; the user confirms what changes a file"},
     {"AdvancedMath",         FE_OK,         FE_FAIL,         0,           "neutral: an exact computation; its result is evidence"},
+    {"NetDefense",           FE_NONE,       FE_FAIL,         0,           "neutral: reads logs, captures, code or this machine and reports; changes nothing"},
 };
 #define FL_NTOOL ((int)(sizeof FL_TOOL / sizeof FL_TOOL[0]))
 

@@ -57,6 +57,13 @@ selftest` and `tools/tooltest/malware.sh`; never tried on real malware (by decis
 (`docs/modules.md`, built separately) does not exist yet: the tool row in `table.c` (and `ct_ready`), the command in `main.c` and `launch.c`, the
 flow row in `flow.c` and the desktop verb still name the module directly and must move to the registry.
 
+
+## Update (2026-12-27, network and web defense in the binary: `NetDefense`)
+
+Module `src/defense/net/` (one entry point, `module.c`; tool `NetDefense`): read-only audit of this machine, log and pcap analysis, a small intrusion rule
+language, web code review, check of the user's own site (confirmation outside localhost), threat model and attack catalog; details and limits in
+`docs/network-defense.md`. Checked without a model by `tools/tooltest/netdefense.sh`. Not run: a real model calling the tool; nothing measured.
+
 ## Update (2026-12-27, advanced mathematics in the binary: `AdvancedMath`)
 
 `src/math/` (own module, `x*` prefixes, no dependency on the rest of katana) and the tool `src/tools/advancedmath.c`: 72 operations over number
