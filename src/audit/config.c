@@ -1,7 +1,7 @@
 /* ---------- audit/config.c: uso inseguro de bibliotecas, configuracao, shell e pipelines ---------- */
 static int sx_pwname(const char *s, size_t n) { return sx_cistr(s, n, "passw") || sx_cistr(s, n, "senha") || (n >= 3 && sx_cistr(s, n, "pwd")) ; }
 static int a_haspw(const SxW *w, int a, int b) { for (int i = a; i < b; i++) if (TT(i)->t == T_ID && sx_pwname(TT(i)->s, TT(i)->n) && !sx_cistr(TT(i)->s, TT(i)->n, "hash") && !t_op(w, i + 1, O1('('))) return 1; return 0; }
-static void misuse_call(SxW *w, const char *nm, SxArgs *A, int line) {
+static void sx_misuse_call(SxW *w, const char *nm, SxArgs *A, int line) {
     if (!X->report) return;
     const int L = w->L; const char *l = strrchr(nm, '.'); l = l ? l + 1 : nm;
     #define REP(rule, sev, conf, ...) do { SxFind *r_ = sx_report(rule, w->fi, line, sev, conf, sx_note(__VA_ARGS__)); if (r_) sx_steps(r_, sx_trace(0, w->fi, line, r_->what)); } while (0)
@@ -34,7 +34,7 @@ static void misuse_call(SxW *w, const char *nm, SxArgs *A, int line) {
     for (int i = 0; i < A->n; i++) for (int j = A->a[i]; j < A->b[i]; j++) if (t_in(w, j, "LIBXML_NOENT XML_PARSE_NOENT")) REP(SR_XXE, -1, 2, "`%.60s` with %.*s", nm, (int)TT(j)->n, TT(j)->s);
 }
 /* o que se ve sem fluxo: percorre os tokens do arquivo uma vez */
-static void misuse_file(int fi) {
+static void sx_misuse_file(int fi) {
     SxFile *f = &X->f[fi]; SxW W; memset(&W, 0, sizeof W); SxW *w = &W; w->f = f; w->fi = fi; w->L = f->lang; w->fnx = -1; const int L = f->lang;
     const char *base = strrchr(f->rel, '/'); base = base ? base + 1 : f->rel;
     const int mrand = L == CL_GO && strstr(f->text, "\"math/rand") != NULL && !strstr(f->text, "\"crypto/rand\""); int acao = 0, acac = 0, line;
@@ -64,9 +64,9 @@ static void misuse_file(int fi) {
 }
 
 /* ---- arquivos de configuracao, shell, pipelines: linha a linha ---- */
-static void conf_rep(int fi, int rule, int line, int sev, int conf, const char *what) { SxFind *r = sx_report(rule, fi, line, sev, conf, what); if (r) sx_steps(r, sx_trace(0, fi, line, r->what)); }
+static void sx_conf_rep(int fi, int rule, int line, int sev, int conf, const char *what) { SxFind *r = sx_report(rule, fi, line, sev, conf, what); if (r) sx_steps(r, sx_trace(0, fi, line, r->what)); }
 static int sh_code(const char *l, size_t n) { while (n && isspace((unsigned char)*l)) l++, n--; return n && *l != '#'; }
-static void conf_file(int fi) {
+static void sx_conf_file(int fi) {
     SxFile *f = &X->f[fi]; const char *base = strrchr(f->rel, '/'); base = base ? base + 1 : f->rel; const char *p = f->text, *e = p + f->n, *l; size_t n; int ln = 0;
     const int sh = f->lang == CL_SH, dock = f->lang == CL_DOCKER, yml = sx_ends(base, ".yml") || sx_ends(base, ".yaml"), wf = yml && strstr(f->rel, ".github/workflows") != NULL, tf = sx_ends(base, ".tf");
     if (!sh && !dock && !yml && !tf) return;
@@ -74,31 +74,31 @@ static void conf_file(int fi) {
     while (sx_ln(&p, e, &l, &n)) { ln++; char s[1200]; snprintf(s, sizeof s, "%.*s", (int)(n < 1199 ? n : 1199), l); if (!sh_code(l, n)) continue;
         const char *run = strstr(s, "RUN "); const char *c, *q;
         if (sh || dock || wf) {
-            if ((c = strstr(s, "curl ")) || (c = strstr(s, "wget "))) { q = strchr(c, '|'); if (q && q[1] != '|') { q++; while (*q == ' ') q++; if (!strncmp(q, "sudo ", 5)) q += 5; if ((!strncmp(q, "sh", 2) || !strncmp(q, "bash", 4)) && (!isalnum((unsigned char)q[*q == 'b' ? 4 : 2]))) { const int plain = strstr(c, "http://") != NULL; conf_rep(fi, SR_DEPSRC, ln, plain ? SV_HIGH : SV_LOW, plain ? 2 : 1, plain ? "a script fetched without TLS is run" : "a script from the network is run without checking it"); } }
-                if (!strncmp(c, "curl", 4) && (strstr(c, " -k ") || strstr(c, " --insecure"))) conf_rep(fi, SR_TLS, ln, -1, 2, "curl -k accepts any certificate");
-                if (!strncmp(c, "wget", 4) && strstr(c, "--no-check-certificate")) conf_rep(fi, SR_TLS, ln, -1, 2, "wget accepts any certificate"); }
-            if (strstr(s, "pip install") && (strstr(s, "--index-url http://") || strstr(s, "-i http://") || strstr(s, "--trusted-host"))) conf_rep(fi, SR_DEPSRC, ln, -1, 2, "packages come over a channel that is not verified");
-            if ((c = strstr(s, "chmod ")) && (c == s || !isalnum((unsigned char)c[-1])) && (strstr(c, " 777 ") || strstr(c, " 0777 ") || strstr(c, " a+rwx "))) conf_rep(fi, SR_PERM, ln, -1, 2, "chmod 777");
+            if ((c = strstr(s, "curl ")) || (c = strstr(s, "wget "))) { q = strchr(c, '|'); if (q && q[1] != '|') { q++; while (*q == ' ') q++; if (!strncmp(q, "sudo ", 5)) q += 5; if ((!strncmp(q, "sh", 2) || !strncmp(q, "bash", 4)) && (!isalnum((unsigned char)q[*q == 'b' ? 4 : 2]))) { const int plain = strstr(c, "http://") != NULL; sx_conf_rep(fi, SR_DEPSRC, ln, plain ? SV_HIGH : SV_LOW, plain ? 2 : 1, plain ? "a script fetched without TLS is run" : "a script from the network is run without checking it"); } }
+                if (!strncmp(c, "curl", 4) && (strstr(c, " -k ") || strstr(c, " --insecure"))) sx_conf_rep(fi, SR_TLS, ln, -1, 2, "curl -k accepts any certificate");
+                if (!strncmp(c, "wget", 4) && strstr(c, "--no-check-certificate")) sx_conf_rep(fi, SR_TLS, ln, -1, 2, "wget accepts any certificate"); }
+            if (strstr(s, "pip install") && (strstr(s, "--index-url http://") || strstr(s, "-i http://") || strstr(s, "--trusted-host"))) sx_conf_rep(fi, SR_DEPSRC, ln, -1, 2, "packages come over a channel that is not verified");
+            if ((c = strstr(s, "chmod ")) && (c == s || !isalnum((unsigned char)c[-1])) && (strstr(c, " 777 ") || strstr(c, " 0777 ") || strstr(c, " a+rwx "))) sx_conf_rep(fi, SR_PERM, ln, -1, 2, "chmod 777");
         }
         (void)run;
         if (sh) {
             const char *b = s; while (isspace((unsigned char)*b)) b++;
-            if ((c = strstr(b, "eval ")) && (c == b || strchr(" ;&|(", c[-1]))) { q = c + 5; const char *d = strchr(q, '$'); if (d && d[1] != '(' && d[1] != '\'') { const int arg = isdigit((unsigned char)d[1]) || d[1] == '@' || d[1] == '*' || !strncmp(d, "$QUERY_STRING", 13) || (d[1] == '{' && isdigit((unsigned char)d[2])); conf_rep(fi, SR_SHVAR, ln, arg ? SV_HIGH : SV_MED, arg ? 2 : 0, "eval runs the content of a variable as commands"); } }
-            if (((c = strstr(b, "sh -c \"")) || (c = strstr(b, "bash -c \""))) && (q = strchr(c, '$')) && (isdigit((unsigned char)q[1]) || q[1] == '@' || q[1] == '*')) conf_rep(fi, SR_SHVAR, ln, -1, 2, "an argument of the script is pasted into sh -c");
+            if ((c = strstr(b, "eval ")) && (c == b || strchr(" ;&|(", c[-1]))) { q = c + 5; const char *d = strchr(q, '$'); if (d && d[1] != '(' && d[1] != '\'') { const int arg = isdigit((unsigned char)d[1]) || d[1] == '@' || d[1] == '*' || !strncmp(d, "$QUERY_STRING", 13) || (d[1] == '{' && isdigit((unsigned char)d[2])); sx_conf_rep(fi, SR_SHVAR, ln, arg ? SV_HIGH : SV_MED, arg ? 2 : 0, "eval runs the content of a variable as commands"); } }
+            if (((c = strstr(b, "sh -c \"")) || (c = strstr(b, "bash -c \""))) && (q = strchr(c, '$')) && (isdigit((unsigned char)q[1]) || q[1] == '@' || q[1] == '*')) sx_conf_rep(fi, SR_SHVAR, ln, -1, 2, "an argument of the script is pasted into sh -c");
             if ((c = strstr(b, "rm -")) && (c == b || strchr(" ;&|(", c[-1])) && strchr(c, 'r')) { q = strchr(c, '$'); if (q) { const int br = q[1] == '{'; const char *nm = q + 1 + br; size_t k = 0; while (isalnum((unsigned char)nm[k]) || nm[k] == '_') k++; const char *z = nm + k; const int guard = br && *z == ':'; if (br && *z == '}') z++; if (*z == '"') z++; char as[80]; snprintf(as, sizeof as, "%.*s=", (int)(k < 60 ? k : 60), nm);
-                    if (k && *z == '/' && !guard && !setu && (!z[1] || z[1] == '*' || z[1] == '"' || z[1] == ' ')) { const char *def = strstr(f->text, as); const int cst = def && def < l && def[k + 1] && !strchr("$\"'`\n", def[k + 1]); const int cst2 = def && def < l && (def[k + 1] == '"' || def[k + 1] == '\'') && isgraph((unsigned char)def[k + 2]) && !strchr("$`\"'", def[k + 2]); if (!cst && !cst2) conf_rep(fi, SR_SHVAR, ln, SV_MED, 1, "if the variable is empty this deletes from the root folder"); } } }
+                    if (k && *z == '/' && !guard && !setu && (!z[1] || z[1] == '*' || z[1] == '"' || z[1] == ' ')) { const char *def = strstr(f->text, as); const int cst = def && def < l && def[k + 1] && !strchr("$\"'`\n", def[k + 1]); const int cst2 = def && def < l && (def[k + 1] == '"' || def[k + 1] == '\'') && isgraph((unsigned char)def[k + 2]) && !strchr("$`\"'", def[k + 2]); if (!cst && !cst2) sx_conf_rep(fi, SR_SHVAR, ln, SV_MED, 1, "if the variable is empty this deletes from the root folder"); } } }
         }
-        if (dock && (c = strstr(s, "ADD http://"))) conf_rep(fi, SR_DEPSRC, ln, -1, 2, "ADD over http");
+        if (dock && (c = strstr(s, "ADD http://"))) sx_conf_rep(fi, SR_DEPSRC, ln, -1, 2, "ADD over http");
         if (yml || tf) {
-            if ((c = strstr(s, "privileged")) && (strstr(c, ": true") || strstr(c, "= true"))) conf_rep(fi, SR_PRIV, ln, -1, 2, "privileged: true");
-            if (strstr(s, "/var/run/docker.sock:")) conf_rep(fi, SR_PRIV, ln, -1, 2, "the docker socket is mounted: whoever controls the container controls the host");
+            if ((c = strstr(s, "privileged")) && (strstr(c, ": true") || strstr(c, "= true"))) sx_conf_rep(fi, SR_PRIV, ln, -1, 2, "privileged: true");
+            if (strstr(s, "/var/run/docker.sock:")) sx_conf_rep(fi, SR_PRIV, ln, -1, 2, "the docker socket is mounted: whoever controls the container controls the host");
         }
         if (tf) { if (strstr(s, "ingress")) { ingress = 1; sens = 0; } if (ingress && (c = strstr(s, "from_port"))) { while (*c && !isdigit((unsigned char)*c)) c++; const int pt = atoi(c); sens = pt == 22 || pt == 3389 || pt == 3306 || pt == 5432 || pt == 6379 || pt == 27017 || pt == 9200 || pt == 0; }
-            if (ingress && sens && strstr(s, "cidr") && strstr(s, "0.0.0.0/0")) conf_rep(fi, SR_EXPOSED, ln, -1, 2, "an administration or database port is open to the internet"); if (strchr(s, '}')) ingress = strstr(s, "ingress") != NULL;
-            if (strstr(s, "acl") && (strstr(s, "\"public-read\"") || strstr(s, "\"public-read-write\""))) conf_rep(fi, SR_EXPOSED, ln, -1, 2, "the bucket is public"); }
+            if (ingress && sens && strstr(s, "cidr") && strstr(s, "0.0.0.0/0")) sx_conf_rep(fi, SR_EXPOSED, ln, -1, 2, "an administration or database port is open to the internet"); if (strchr(s, '}')) ingress = strstr(s, "ingress") != NULL;
+            if (strstr(s, "acl") && (strstr(s, "\"public-read\"") || strstr(s, "\"public-read-write\""))) sx_conf_rep(fi, SR_EXPOSED, ln, -1, 2, "the bucket is public"); }
         if (wf) { int ind = 0; while (s[ind] == ' ') ind++; if (runblk >= 0 && ind <= runblk) runblk = -1; if ((c = strstr(s, "run:"))) runblk = ind;
-            if (runblk >= 0) for (c = s; (c = strstr(c, "${{")); c += 3) { q = c + 3; while (*q == ' ') q++; static const char *const U[] = {"github.event.issue.title", "github.event.issue.body", "github.event.pull_request.title", "github.event.pull_request.body", "github.event.pull_request.head.ref", "github.event.pull_request.head.label", "github.event.comment.body", "github.event.review.body", "github.event.head_commit.message", "github.event.discussion.title", "github.event.discussion.body", "github.head_ref", NULL}; for (int k = 0; U[k]; k++) if (!strncmp(q, U[k], strlen(U[k]))) conf_rep(fi, SR_CI, ln, -1, 2, sx_note("%s is pasted into the script", U[k])); }
-            if (prt && strstr(s, "ref:") && (strstr(s, "pull_request.head.") || strstr(s, "github.head_ref"))) conf_rep(fi, SR_CI, ln, SV_CRIT, 2, "pull_request_target checks out the code of the pull request, with the secrets of the repository"); }
+            if (runblk >= 0) for (c = s; (c = strstr(c, "${{")); c += 3) { q = c + 3; while (*q == ' ') q++; static const char *const U[] = {"github.event.issue.title", "github.event.issue.body", "github.event.pull_request.title", "github.event.pull_request.body", "github.event.pull_request.head.ref", "github.event.pull_request.head.label", "github.event.comment.body", "github.event.review.body", "github.event.head_commit.message", "github.event.discussion.title", "github.event.discussion.body", "github.head_ref", NULL}; for (int k = 0; U[k]; k++) if (!strncmp(q, U[k], strlen(U[k]))) sx_conf_rep(fi, SR_CI, ln, -1, 2, sx_note("%s is pasted into the script", U[k])); }
+            if (prt && strstr(s, "ref:") && (strstr(s, "pull_request.head.") || strstr(s, "github.head_ref"))) sx_conf_rep(fi, SR_CI, ln, SV_CRIT, 2, "pull_request_target checks out the code of the pull request, with the secrets of the repository"); }
     }
 }
 #undef REP

@@ -19,7 +19,7 @@ static void dp_check(int fi, int line, char eco, const char *name, const char *v
         if (r) sx_steps(r, sx_trace(0, fi, line, r->what));
     }
 }
-static void deps_file(int fi) {
+static void sx_deps_file(int fi) {
     SxFile *f = &X->f[fi]; const char *base = strrchr(f->rel, '/'); base = base ? base + 1 : f->rel;
     const int npm = !strcmp(base, "package.json"), py = !strncmp(base, "requirements", 12) && sx_ends(base, ".txt"), pom = !strcmp(base, "pom.xml"), go = !strcmp(base, "go.mod");
     if (!npm && !py && !pom && !go) return;

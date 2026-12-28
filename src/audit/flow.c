@@ -14,16 +14,16 @@ static SxPx w_one(SxW *w, int i, int b);
 static int w_stmt(SxW *w, int i, int e);
 static void w_block(SxW *w, int a, int b);
 static void w_refine(SxW *w, int a, int b, int truth);
-static void mem_touch(SxW *w, const char *k, int line, const char *how);
-static int mem_call(SxW *w, const char *nm, SxArgs *A, int line, SxVal *rv);
-static void mem_exit(SxW *w, int line, const char *retk);
-static void mem_decl(SxW *w, SxVar *v, int line);
-static void mem_index(SxW *w, const char *k, int a, int b, int line);
+static void sx_mem_touch(SxW *w, const char *k, int line, const char *how);
+static int sx_mem_call(SxW *w, const char *nm, SxArgs *A, int line, SxVal *rv);
+static void sx_mem_exit(SxW *w, int line, const char *retk);
+static void sx_mem_decl(SxW *w, SxVar *v, int line);
+static void sx_mem_index(SxW *w, const char *k, int a, int b, int line);
 static long c_int(SxW *w, int a, int b);
-static void conc_call(SxW *w, const SxNm *N, const char *nm, const char *recv, SxArgs *A, int line);
-static void conc_access(SxW *w, const char *k, int wr, int rmw, int line);
-static void conc_exit(SxW *w, int line);
-static void misuse_call(SxW *w, const char *nm, SxArgs *A, int line);
+static void sx_conc_call(SxW *w, const SxNm *N, const char *nm, const char *recv, SxArgs *A, int line);
+static void sx_conc_access(SxW *w, const char *k, int wr, int rmw, int line);
+static void sx_conc_exit(SxW *w, int line);
+static void sx_misuse_call(SxW *w, const char *nm, SxArgs *A, int line);
 
 static const SxNm *sx_nm(const char *k, int L) {
     if (g_sx_nmn * 2 >= g_sx_nmc) { SxNm *o = g_sx_nm; const int oc = g_sx_nmc; g_sx_nmc = oc ? oc * 2 : 4096; g_sx_nm = (SxNm *)calloc((size_t)g_sx_nmc, sizeof *o);
@@ -257,12 +257,12 @@ static SxVal w_call(SxW *w, const char *nm, const char *recv, SxVal rv, int o, i
     for (int i = 0; i < A.n; i++) { A.ch[i] = w_chainof(w, A.a[i], A.b[i]); A.v[i] = w_expr(w, A.a[i], A.b[i]); }
     w->cbv = cb;
     if (sx_c(w->L) && !strcmp(nm, "assert") && A.n) { w_refine(w, A.a[0], A.b[0], 1); return v_none(); }
-    misuse_call(w, nm, &A, line);
-    conc_call(w, N, nm, recv, &A, line);
+    sx_misuse_call(w, nm, &A, line);
+    sx_conc_call(w, N, nm, recv, &A, line);
     w_sinks(w, N, nm, recv, rv, &A, tok);
     const int gi = recv && !sx_c(w->L) && N->nsnk ? -1 : w_resolve(w, nm, A.n);
     SxVal mv = v_none(); int done = 0;
-    if (sx_c(w->L)) { done = mem_call(w, nm, &A, line, &mv);
+    if (sx_c(w->L)) { done = sx_mem_call(w, nm, &A, line, &mv);
         for (size_t i = 0; i < sizeof g_sx_out / sizeof *g_sx_out; i++) if (sx_inl(g_sx_out[i].names, nm)) { const int a0 = g_sx_out[i].arg; if (gi >= 0) break;
             for (int k = a0 < 0 ? -a0 : a0; k < A.n && (a0 < 0 || k == a0); k++) { if (!A.ch[k]) { const char *bs = NULL; int j = A.a[k]; while (j < A.b[k] && !(TT(j)->t == T_ID)) j++; if (j < A.b[k]) bs = sx_in(TT(j)->s, TT(j)->n); A.ch[k] = bs; } if (!A.ch[k]) continue;
                 SxVar *x = s_get(&w->s, A.ch[k]); SxVal s = {0}; s.cls = g_sx_out[i].cls; s.fl = g_sx_out[i].fl | VF_STR; s.tr = sx_trace(0, w->fi, line, sx_note("`%s` filled by %s: data from outside (%s)", A.ch[k], nm, g_sx_out[i].what)); x->v = s; if (k == a0) { x->fl |= 0; } x->ub = -1; } } }
@@ -317,11 +317,11 @@ static SxPx w_one(SxW *w, int i, int b) {
     while (i < b) { const SxTok *t = TT(i);
         if (t->t == T_P && (t->op == O1('*') || t->op == O2('*', '*')) && sx_c(L)) { unary++; i++; continue; }
         if (t->t == T_P && t->op == O1('&')) { addr = 1; i++; continue; }
-        if (t->t == T_P && (t->op == O2('+', '+') || t->op == O2('-', '-'))) { const char *k = w_chainof(w, i + 1, i + 2); if (k) { conc_access(w, k, 1, 1, t->line); SxVar *x = s_find(&w->s, k); if (x) x->ub = -1; } i++; continue; }
+        if (t->t == T_P && (t->op == O2('+', '+') || t->op == O2('-', '-'))) { const char *k = w_chainof(w, i + 1, i + 2); if (k) { sx_conc_access(w, k, 1, 1, t->line); SxVar *x = s_find(&w->s, k); if (x) x->ub = -1; } i++; continue; }
         if (t->t == T_P && (strchr("-+~!@", t->s[0]) && t->n == 1)) { i++; continue; }
         if (t->t == T_P && t->op == O3('.', '.', '.')) { i++; continue; }
         if (t->t == T_P && t->op == O2('<', '-')) { i++; continue; }
-        if (t->t == T_ID && sx_word("new await yield typeof delete void not async co_await throw clone go defer print_ return", t->s, t->n) && i + 1 < b && !t_op(w, i + 1, O1('.')) && !(t_op(w, i + 1, O1('(')) && sx_c(L))) { if (t->s[0] == 'n' && t->s[1] == 'e') newx = 1; if (t_is(w, i, "delete") && L == CL_CPP) { int k = i + 1, ar = 0; if (t_op(w, k, O1('['))) { ar = 1; k += 2; } SxArgs A = {0}; A.n = 1; A.a[0] = k; A.b[0] = b; A.ch[0] = w_chainof(w, k, b); SxVal rv; mem_call(w, ar ? "delete[]" : "delete", &A, t->line, &rv); p.nx = b; return p; } i++; continue; }
+        if (t->t == T_ID && sx_word("new await yield typeof delete void not async co_await throw clone go defer print_ return", t->s, t->n) && i + 1 < b && !t_op(w, i + 1, O1('.')) && !(t_op(w, i + 1, O1('(')) && sx_c(L))) { if (t->s[0] == 'n' && t->s[1] == 'e') newx = 1; if (t_is(w, i, "delete") && L == CL_CPP) { int k = i + 1, ar = 0; if (t_op(w, k, O1('['))) { ar = 1; k += 2; } SxArgs A = {0}; A.n = 1; A.a[0] = k; A.b[0] = b; A.ch[0] = w_chainof(w, k, b); SxVal rv; sx_mem_call(w, ar ? "delete[]" : "delete", &A, t->line, &rv); p.nx = b; return p; } i++; continue; }
         break; }
     if (i >= b) { p.nx = b; return p; }
     const SxTok *t = TT(i); const int i0 = i;
@@ -343,7 +343,7 @@ static SxPx w_one(SxW *w, int i, int b) {
             if ((sx_c(L) || L == CL_JAVA || L == CL_CS || L == CL_PHP) && c + 1 < b && c > i + 1 && TT(i + 1)->t == T_ID && (TT(c + 1)->t == T_ID || TT(c + 1)->t == T_NUM || TT(c + 1)->t == T_STR || t_op(w, c + 1, O1('(')) || (sx_c(L) && (t_op(w, c - 1, O1('*')) || c == i + 2) && (t_op(w, c + 1, O1('*')) || t_op(w, c + 1, O1('&')))))) {      /* molde (tipo)x */
                 int ty = 1; for (int k = i + 1; k < c; k++) if (TT(k)->t != T_ID && !t_op(w, k, O1('*')) && !t_op(w, k, O2(':', ':')) && !t_op(w, k, O1('<')) && !t_op(w, k, O1('>')) && !t_op(w, k, O1('.')) && !t_op(w, k, O1('[')) && !t_op(w, k, O1(']'))) ty = 0;
                 if (ty) { const int num = c == i + 2 && t_in(w, i + 1, "int float double long bool boolean Integer Long short byte"); p = w_one(w, c + 1, b); if (num && !sx_c(L)) p.v = v_num(p.v); return p; } }
-            p.v = w_expr(w, i + 1, c); if (c == i + 2 || TT(i + 1)->op == O1('*') || TT(i + 1)->op == O1('&')) p.chain = w_chainof(w, i + 1, c); p.nx = i = c + 1; if (unary && p.chain) mem_touch(w, p.chain, t->line, "read"); goto post;
+            p.v = w_expr(w, i + 1, c); if (c == i + 2 || TT(i + 1)->op == O1('*') || TT(i + 1)->op == O1('&')) p.chain = w_chainof(w, i + 1, c); p.nx = i = c + 1; if (unary && p.chain) sx_mem_touch(w, p.chain, t->line, "read"); goto post;
         }
         if (t->op == O1('[')) {
             const int c = t_close(w, i, b);
@@ -384,14 +384,14 @@ static SxPx w_one(SxW *w, int i, int b) {
             if (L == CL_KT && q->op == O2('-', '>')) break;
             if (q->op == O2('?', '.') && (t_op(w, i + 1, O1('(')) || t_op(w, i + 1, O1('[')))) { i++; continue; }
             if (TT(i + 1)->t != T_ID) { i += 1; if (t_op(w, i, O1('('))) { i = t_close(w, i, b) + 1; } continue; }      /* tipo.(T) do Go */
-            if (sx_c(L) && q->op == O2('-', '>') && k) mem_touch(w, k, q->line, "read");
+            if (sx_c(L) && q->op == O2('-', '>') && k) sx_mem_touch(w, k, q->line, "read");
             if (have && !k) { snprintf(nm, sizeof nm, "()"); n = 2; }
             const SxTok *m = TT(i + 1); if (n + m->n + 2 >= sizeof nm) { i += 2; continue; }
             nm[n++] = '.'; memcpy(nm + n, m->s, m->n); n += m->n; nm[n] = 0; i += 2;
             const char *pk = k; k = sx_in(nm, n);
             if (t_op(w, i, O1('(')) && i < b) {
                 const int c = t_close(w, i, b); const SxVal rv = have ? p.v : pk ? v_var(w, pk, m->line) : v_none();
-                if (pk && !have) conc_access(w, pk, 0, 0, m->line);
+                if (pk && !have) sx_conc_access(w, pk, 0, 0, m->line);
                 p.v = w_call(w, k, pk ? pk : "()", rv, i, c, i - 1); p.call = 1; have = 1; if (n + 3 < sizeof nm) { nm[n++] = '('; nm[n++] = ')'; nm[n] = 0; } k = sx_in(nm, n); p.chain = NULL; i = c + 1; if (L == CL_KT && t_op(w, i, O1('{')) && i < b) { const int e = t_close(w, i, b); SxVal cv = w->cbv; w->cbv = rv; w_closure(w, i, i, i + 1, e, 1); w->cbv = cv; i = e + 1; } if (w->s.dead) break;
                 continue;
             }
@@ -400,8 +400,8 @@ static SxPx w_one(SxW *w, int i, int b) {
             continue;
         }
         if (q->op == O1('[') && !(q->nl && L == CL_KT)) {
-            const int c = t_close(w, i, b); if (sx_c(L) && k && !have) { mem_touch(w, k, q->line, "read"); mem_index(w, k, i + 1, c, q->line); } else if (sx_c(L)) (void)w_expr(w, i + 1, c); else (void)w_expr(w, i + 1, c);
-            if (!have) { if (k) conc_access(w, k, 0, 0, q->line);
+            const int c = t_close(w, i, b); if (sx_c(L) && k && !have) { sx_mem_touch(w, k, q->line, "read"); sx_mem_index(w, k, i + 1, c, q->line); } else if (sx_c(L)) (void)w_expr(w, i + 1, c); else (void)w_expr(w, i + 1, c);
+            if (!have) { if (k) sx_conc_access(w, k, 0, 0, q->line);
                 if (c == i + 2 && TT(i + 1)->t == T_STR && k && n + TT(i + 1)->n + 2 < sizeof nm && !sx_c(L)) { nm[n++] = '.'; memcpy(nm + n, TT(i + 1)->s, TT(i + 1)->n); n += TT(i + 1)->n; nm[n] = 0; k = sx_in(nm, n); p.chain = k; i = c + 1; continue; }
                 p.v = k ? v_var(w, k, q->line) : v_none(); have = 1; }
             p.v.fl &= (uint8_t)~(VF_OBJ | VF_CONST); p.chain = NULL; k = NULL; i = c + 1; continue;
@@ -419,11 +419,11 @@ static SxPx w_one(SxW *w, int i, int b) {
         }
         if (L == CL_KT && q->op == O1('{') && !q->nl && !have) { const int e = t_close(w, i, b); p.v = w_closure(w, i, i, i + 1, e, 1); have = 1; p.chain = NULL; i = e + 1; continue; }
         if ((L == CL_GO || newx) && q->op == O1('{') && !q->nl && k && isupper((unsigned char)(strrchr(k, '.') ? strrchr(k, '.')[1] : k[0]))) { const SxPx z = w_one(w, i, b); p.v = z.v; have = 1; p.chain = NULL; i = z.nx; continue; }
-        if (q->op == O2('+', '+') || q->op == O2('-', '-')) { if (p.chain) { conc_access(w, p.chain, 1, 1, q->line); SxVar *x = s_find(&w->s, p.chain); if (x) x->ub = -1; if (unary) mem_touch(w, p.chain, q->line, "read"); } i++; continue; }
+        if (q->op == O2('+', '+') || q->op == O2('-', '-')) { if (p.chain) { sx_conc_access(w, p.chain, 1, 1, q->line); SxVar *x = s_find(&w->s, p.chain); if (x) x->ub = -1; if (unary) sx_mem_touch(w, p.chain, q->line, "read"); } i++; continue; }
         if (q->op == O1('!') && (L == CL_TS || L == CL_KT || L == CL_CS) && !(i + 1 < b && t_op(w, i + 1, O1('=')))) { i++; continue; }
         break;
     }
-    if (!have && p.chain) { p.v = v_var(w, p.chain, t->line); if (!addr) conc_access(w, p.chain, 0, 0, t->line); if (unary) { mem_touch(w, p.chain, t->line, "read"); p.chain = NULL; } }
+    if (!have && p.chain) { p.v = v_var(w, p.chain, t->line); if (!addr) sx_conc_access(w, p.chain, 0, 0, t->line); if (unary) { sx_mem_touch(w, p.chain, t->line, "read"); p.chain = NULL; } }
     if (addr) { if (p.chain && sx_c(L)) { SxVar *x = s_find(&w->s, p.chain); if (x) { x->fl |= XF_ESC; x->ub = -1; if (!(x->fl & XF_ARR)) x->ps = PS_OTHER; } } p.chain = NULL; }
     p.nx = i > i0 ? i : i0 + 1; return p;
 }
@@ -496,18 +496,18 @@ static void w_setfield(SxW *w, const char *k, SxVal v) {
     for (int i = 0; i < X->ncl; i++) if (X->cl[i].k == q) { const uint16_t o = X->cl[i].v.cls; X->cl[i].v = o ? v_union(X->cl[i].v, v) : v; if (X->cl[i].v.cls != o) X->changed = 1; return; }
     SxFld *f = SX_PUSH(X->cl, X->ncl, X->ccl); f->k = q; f->v = v; X->changed = 1;
 }
-static void mem_set(SxW *w, SxVar *x, SxVal v, int ra, int rb, int line);
+static void sx_mem_set(SxW *w, SxVar *x, SxVal v, int ra, int rb, int line);
 static void w_setvar(SxW *w, const char *k, SxVal v, int ra, int rb, uint32_t op, int line, int weak, int decl) {
     if (op != O1('=') && op != O2(':', '=')) weak = 1;
     const int isnew = !s_find(&w->s, k);
-    if (!decl && op != O2(':', '=')) conc_access(w, k, 1, op != O1('=') || (ra < rb && w_chainof(w, ra, ra + 1) == k) || (ra + 1 < rb && t_is(w, ra, "append") && w_chainof(w, ra + 2, ra + 3) == k), line);
+    if (!decl && op != O2(':', '=')) sx_conc_access(w, k, 1, op != O1('=') || (ra < rb && w_chainof(w, ra, ra + 1) == k) || (ra + 1 < rb && t_is(w, ra, "append") && w_chainof(w, ra + 2, ra + 3) == k), line);
     SxVar *x = s_get(&w->s, k);
     if (isnew || decl || op == O2(':', '=')) { x->depth = w->depth; if (decl) x->fl |= XF_DECL; }
     if (!weak) { s_dropsub(&w->s, k); x = s_find(&w->s, k); }
     if (v.cls) v.tr = sx_trace(v.tr, w->fi, line, sx_note("stored in `%.80s`", k));
     const int num = op == O2('-', '=') || op == O2('*', '=') || op == O2('/', '=');
     if (weak) { const SxVal o = x->v; x->v = isnew ? v : v_union(o, v); if (isnew) x->v.fl &= (uint8_t)~VF_CONST; else if (!(o.fl & v.fl & VF_CONST)) x->v.fl &= (uint8_t)~VF_CONST; x->ub = -1; if (num) x->v = v_num(x->v); if (!v_dirty(&v, TC_ALL) && !isnew) { x->v.tr = o.tr; } }
-    else { x->v = v; x->fl |= XF_REASSIGNED; if (sx_c(w->L)) mem_set(w, x, v, ra, rb, line); }
+    else { x->v = v; x->fl |= XF_REASSIGNED; if (sx_c(w->L)) sx_mem_set(w, x, v, ra, rb, line); }
     if (ra < rb && (t_is(w, ra, "map") || (t_is(w, ra, "make") && t_is(w, ra + 2, "map")))) x->fl |= XF_MAP;
     w_setfield(w, k, v);
 }
@@ -543,13 +543,13 @@ static void w_assign(SxW *w, int a, int b, SxVal v, int ra, int rb, uint32_t op)
         if (sx_js(L) && b - s >= 3 && t_op(w, b - 2, O1('.')) && t_in(w, b - 1, "innerHTML outerHTML srcdoc")) w_hit(w, SR_XSS, TC_XSS, v, b - 1, sx_note("it is written to `%.*s`", (int)TT(b - 1)->n, TT(b - 1)->s), -1, 2);
         (void)w_one(w, s, b); return; }
     const char *k = w_chainof(w, s, idx ? idx : b); if (!k) { (void)w_one(w, s, b); return; }
-    if (idx) { const int c = t_close(w, idx, b); if (sx_c(L)) { mem_touch(w, k, line, "written"); mem_index(w, k, idx + 1, c, line); } else (void)w_expr(w, idx + 1, c); if (c == idx + 2 && TT(idx + 1)->t == T_STR && !sx_c(L) && c + 1 == b) { k = sx_note("%s.%.*s", k, (int)TT(idx + 1)->n, TT(idx + 1)->s); idx = 0; } }
-    else if (sx_c(L)) for (int i = s; i < b; i++) if (t_op(w, i, O2('-', '>'))) { const char *bk = w_chainof(w, s, i); if (bk) mem_touch(w, bk, line, "written"); }
+    if (idx) { const int c = t_close(w, idx, b); if (sx_c(L)) { sx_mem_touch(w, k, line, "written"); sx_mem_index(w, k, idx + 1, c, line); } else (void)w_expr(w, idx + 1, c); if (c == idx + 2 && TT(idx + 1)->t == T_STR && !sx_c(L) && c + 1 == b) { k = sx_note("%s.%.*s", k, (int)TT(idx + 1)->n, TT(idx + 1)->s); idx = 0; } }
+    else if (sx_c(L)) for (int i = s; i < b; i++) if (t_op(w, i, O2('-', '>'))) { const char *bk = w_chainof(w, s, i); if (bk) sx_mem_touch(w, bk, line, "written"); }
     if (sx_js(L)) { const char *p = strrchr(k, '.'); p = p ? p + 1 : "";
         if (!strcmp(p, "innerHTML") || !strcmp(p, "outerHTML") || !strcmp(p, "srcdoc")) w_hit(w, SR_XSS, TC_XSS, v, s, sx_note("it is written to `%.80s`", k), -1, 2);
         if (!strcmp(k, "location") || sx_ends(k, "location.href") || !strcmp(k, "window.location")) w_hit(w, SR_REDIR, TC_REDIR, v, s, sx_note("it is written to `%.80s`", k), -1, 2); }
     if (num) v = v_num(v);
-    if (idx) { SxVar *g = s_find(&w->s, k); if (sx_c(L) || (g && !(g->fl & XF_MAP) && L == CL_GO)) { if (v_dirty(&v, TC_ALL)) { SxVar *x = s_get(&w->s, k); x->v = v_union(x->v, v); x->v.fl &= (uint8_t)~VF_CONST; } if (sx_c(L)) conc_access(w, k, 1, 0, line); return; }
+    if (idx) { SxVar *g = s_find(&w->s, k); if (sx_c(L) || (g && !(g->fl & XF_MAP) && L == CL_GO)) { if (v_dirty(&v, TC_ALL)) { SxVar *x = s_get(&w->s, k); x->v = v_union(x->v, v); x->v.fl &= (uint8_t)~VF_CONST; } if (sx_c(L)) sx_conc_access(w, k, 1, 0, line); return; }
         w_setvar(w, k, v, rb, rb, O2('+', '='), line, 1, 0); return; }
     w_setvar(w, k, v, ra, rb, op, line, 0, decl && s <= b);
 }
@@ -638,10 +638,10 @@ static void w_ret(SxW *w, int a, int b, int line) {
             SxVar *x = rk ? s_find(&w->s, rk) : NULL; if (x && !strchr(rk, '.')) { if ((x->fl & XF_ARR) && !(x->fl & (XF_STATIC | XF_PARAM)) && (x->fl & XF_DECL) && !t_op(w, a, O1('*'))) { SxFind *r = sx_report(SR_RETL, w->fi, line, -1, 2, sx_note("`%s` is an array of this function", rk)); if (r) sx_steps(r, sx_trace(0, w->fi, x->aline ? x->aline : line, "declared here")); }
                 if ((x->ps & PS_ALLOC) && !(x->ps & (PS_FREED | PS_OTHER)) && !(x->fl & XF_ESC) && !F->retalloc) { F->retalloc = 1 + ((x->fl & XF_FILE) != 0); X->changed = 1; } }
             for (int i = a; i < b; i++) if (TT(i)->t == T_ID) { x = s_find(&w->s, sx_in(TT(i)->s, TT(i)->n)); if (x) x->fl |= XF_ESC; }
-            mem_exit(w, line, rk);
+            sx_mem_exit(w, line, rk);
         }
     }
-    conc_exit(w, line); w->s.dead = 1;
+    sx_conc_exit(w, line); w->s.dead = 1;
 }
 static int s_end(const SxW *w, int i, int e) { while (i < e && !t_op(w, i, O1(';'))) i = t_skip(w, i, e); return i; }
 static int w_body(SxW *w, int i, int e) {      /* corpo: bloco ou uma instrucao; devolve onde continua */
@@ -746,12 +746,12 @@ static int w_stmt(SxW *w, int i, int e) {
             if (t_is(w, nx, "finally")) { const int d = w->s.dead; if (d) { SxState m = s_copy(&mid); s_move(&w->s, &m); w->s.dead = 0; } nx = w_body(w, nx + (L == CL_PY ? 2 : 1), e); if (d) w->s.dead = 1; }
             s_free(&mid); return nx; }
         if (KW("with") && L == CL_PY) { const int body = w_cond(w, i + 1, e, &a, &b); if (t_op(w, a, O1('(')) && t_close(w, a, b) == b - 1) { a++; b--; } const int nl = w->s.nlk;
-            for (int s = a; s < b;) { int z = s; while (z < b && !t_op(w, z, O1(','))) z = t_skip(w, z, b); int as = s; while (as < z && !t_is(w, as, "as")) as = t_skip(w, as, z); const SxVal v = w_expr(w, s, as); if (as < z) { SxVal u = v; if (!v_dirty(&u, TC_ALL)) u = v_none(); if (sx_cistr(TT(s)->s, TT(s)->n, "open")) u = v_none(); w_assign(w, as + 1, z, u, z, z, O1('=')); } const char *k = w_chainof(w, s, as); if (k && (sx_cistr(k, strlen(k), "lock") || sx_cistr(k, strlen(k), "mutex") || sx_cistr(k, strlen(k), "cond"))) { SxArgs A = {0}; SxNm N = {0}; N.lock = 1; conc_call(w, &N, "with", k, &A, line); if (w->s.nlk > nl) w->s.lkl[w->s.nlk - 1] = -line; } s = z + 1; }
+            for (int s = a; s < b;) { int z = s; while (z < b && !t_op(w, z, O1(','))) z = t_skip(w, z, b); int as = s; while (as < z && !t_is(w, as, "as")) as = t_skip(w, as, z); const SxVal v = w_expr(w, s, as); if (as < z) { SxVal u = v; if (!v_dirty(&u, TC_ALL)) u = v_none(); if (sx_cistr(TT(s)->s, TT(s)->n, "open")) u = v_none(); w_assign(w, as + 1, z, u, z, z, O1('=')); } const char *k = w_chainof(w, s, as); if (k && (sx_cistr(k, strlen(k), "lock") || sx_cistr(k, strlen(k), "mutex") || sx_cistr(k, strlen(k), "cond"))) { SxArgs A = {0}; SxNm N = {0}; N.lock = 1; sx_conc_call(w, &N, "with", k, &A, line); if (w->s.nlk > nl) w->s.lkl[w->s.nlk - 1] = -line; } s = z + 1; }
             const int nx = w_body(w, body, e); if (w->s.nlk > nl) w->s.nlk = nl; return nx; }
-        if (KW("synchronized") && t_op(w, i + 1, O1('('))) { const int c = t_close(w, i + 1, e), nl = w->s.nlk; const char *k = w_chainof(w, i + 2, c); if (k) { SxArgs A = {0}; SxNm N = {0}; N.lock = 1; conc_call(w, &N, "synchronized", k, &A, line); if (w->s.nlk > nl) w->s.lkl[w->s.nlk - 1] = -line; } const int nx = w_body(w, c + 1, e); if (w->s.nlk > nl) w->s.nlk = nl; return nx; }
+        if (KW("synchronized") && t_op(w, i + 1, O1('('))) { const int c = t_close(w, i + 1, e), nl = w->s.nlk; const char *k = w_chainof(w, i + 2, c); if (k) { SxArgs A = {0}; SxNm N = {0}; N.lock = 1; sx_conc_call(w, &N, "synchronized", k, &A, line); if (w->s.nlk > nl) w->s.lkl[w->s.nlk - 1] = -line; } const int nx = w_body(w, c + 1, e); if (w->s.nlk > nl) w->s.nlk = nl; return nx; }
         if ((KW("using") || KW("lock")) && L == CL_CS && t_op(w, i + 1, O1('('))) { const int c = t_close(w, i + 1, e); (void)w_expr(w, i + 2, c); return w_body(w, c + 1, e); }
         if (KW("return") || (KW("yield") && L == CL_PY)) { const int z = s_end(w, i, e); if (KW("yield")) { (void)w_expr(w, i + 1, z); return z + 1; } w_ret(w, i + 1, z, line); return z + 1; }
-        if (KW("throw") || KW("raise")) { const int z = s_end(w, i, e); (void)w_expr(w, i + 1, z); if (!w->s.dead) conc_exit(w, -line); w->s.dead = 1; return z + 1; }
+        if (KW("throw") || KW("raise")) { const int z = s_end(w, i, e); (void)w_expr(w, i + 1, z); if (!w->s.dead) sx_conc_exit(w, -line); w->s.dead = 1; return z + 1; }
         if (KW("break") || KW("continue")) { SxState *q = KW("break") ? w->brk : w->cont; if (q) s_join(q, &w->s); if (q || w->loop) w->s.dead = 1; return s_end(w, i, e) + 1; }
         if (KW("else") || KW("finally") || KW("unsafe") || KW("catch") || KW("except")) { int k = i + 1; if (t_op(w, k, O1('('))) k = t_close(w, k, e) + 1; while (L == CL_PY && k < e && !t_op(w, k, O1(':'))) k++; if (t_op(w, k, O1(':'))) k++; return w_body(w, k, e); }
         if (KW("import") || KW("package") || (KW("using") && !t_op(w, i + 1, O1('('))) || (KW("from") && L == CL_PY) || KW("typedef") || KW("extern") || KW("namespace") || KW("use")) { const int z = s_end(w, i, e); if (KW("extern") || KW("namespace")) { for (int k = i; k < z; k++) if (t_op(w, k, O1('{'))) { const int c = t_close(w, k, e); w_block(w, k + 1, c); return c + 1; } if (KW("namespace")) return z + 1; if (!KW("extern")) return z + 1; w_decl(w, i + 1, z); } return z + 1; }

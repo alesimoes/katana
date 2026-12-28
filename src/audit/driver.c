@@ -4,9 +4,9 @@
 #define SX_MAXFILES 4000
 typedef struct { const char *path; int groups, minconf, minsev, notests; long from, limit; const char *rule; double tmax; } SxReq;
 
-static int dv_skipdir(const char *n) { return sx_inl(".git .svn .hg node_modules vendor third_party dist build target out venv .venv __pycache__ .next .cache models ref .claude", n); }
-static int dv_flowlang(int L) { return L == CL_C || L == CL_CPP || L == CL_JS || L == CL_TS || L == CL_PY || L == CL_PHP || L == CL_JAVA || L == CL_KT || L == CL_GO || L == CL_CS || L == CL_HTML; }
-static void dv_add(const char *path, const char *rel) {
+static int sx_dv_skipdir(const char *n) { return sx_inl(".git .svn .hg node_modules vendor third_party dist build target out venv .venv __pycache__ .next .cache models ref .claude", n); }
+static int sx_dv_flowlang(int L) { return L == CL_C || L == CL_CPP || L == CL_JS || L == CL_TS || L == CL_PY || L == CL_PHP || L == CL_JAVA || L == CL_KT || L == CL_GO || L == CL_CS || L == CL_HTML; }
+static void sx_dv_add(const char *path, const char *rel) {
     struct stat st; if (stat(path, &st) != 0 || !S_ISREG(st.st_mode)) return;
     if (st.st_size > SX_MAXSRC) { X->toobig++; return; }
     if (X->nf >= SX_MAXFILES) { X->truncated = 1; return; }
@@ -19,7 +19,7 @@ static void dv_add(const char *path, const char *rel) {
     f->hascp = strstr(t, "child_process") != NULL; f->hasmongo = sx_cistr(t, n, "mongo") != NULL;
     for (const char *p = t; (p = memchr(p, '\n', n - (size_t)(p - t))); p++) X->lines++;
 }
-static void dv_walk(const char *dir, const char *rel, int depth) {
+static void sx_dv_walk(const char *dir, const char *rel, int depth) {
     DIR *d = opendir(dir); if (!d) { X->unread++; return; }
     struct dirent *e; char **nm = NULL; int nn = 0, cn = 0;
     while ((e = readdir(d))) { if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue; char **s = SX_PUSH(nm, nn, cn); *s = strdup(e->d_name); }
@@ -27,15 +27,15 @@ static void dv_walk(const char *dir, const char *rel, int depth) {
     for (int i = 1; i < nn; i++) { char *k = nm[i]; int j = i; while (j && strcmp(nm[j - 1], k) > 0) { nm[j] = nm[j - 1]; j--; } nm[j] = k; }      /* ordem fixa */
     for (int i = 0; i < nn; i++) {
         char p[4300], r[4300]; snprintf(p, sizeof p, "%s/%s", dir, nm[i]); snprintf(r, sizeof r, "%s%s%s", rel, *rel ? "/" : "", nm[i]);
-        struct stat st; if (lstat(p, &st) == 0) { if (S_ISDIR(st.st_mode)) { if (depth < 24 && !dv_skipdir(nm[i])) dv_walk(p, r, depth + 1); } else if (S_ISREG(st.st_mode)) dv_add(p, r); }
+        struct stat st; if (lstat(p, &st) == 0) { if (S_ISDIR(st.st_mode)) { if (depth < 24 && !sx_dv_skipdir(nm[i])) sx_dv_walk(p, r, depth + 1); } else if (S_ISREG(st.st_mode)) sx_dv_add(p, r); }
         free(nm[i]);
     }
     free(nm);
 }
 
 /* ---- funcoes: o indice de codigo da os intervalos em bytes; aqui viram intervalos de tokens ---- */
-static int dv_tokat(const SxFile *f, size_t byte) { int a = 0, b = f->nt; while (a < b) { const int m = (a + b) / 2; if (f->tk[m].off < byte) a = m + 1; else b = m; } return a; }
-static void dv_funcs(int fi) {
+static int sx_dv_tokat(const SxFile *f, size_t byte) { int a = 0, b = f->nt; while (a < b) { const int m = (a + b) / 2; if (f->tk[m].off < byte) a = m + 1; else b = m; } return a; }
+static void sx_dv_funcs(int fi) {
     SxFile *f = &X->f[fi]; if (!f->nt) return;
     f->fnat = (int *)malloc(sizeof(int) * (size_t)f->nt); for (int i = 0; i < f->nt; i++) f->fnat[i] = -1;
     if (coder_parse(f->path, f->text, f->n, &f->cf) != 0 && !f->cf.nsym) return;
@@ -44,7 +44,7 @@ static void dv_funcs(int fi) {
         const CoderSym *y = &f->cf.sym[s];
         if (y->kind != CK_FUNC && y->kind != CK_METHOD && y->kind != CK_CTOR) continue;
         if (y->byte1 <= y->byte0 || y->byte1 > f->n || (y->flags & CSF_DECL)) continue;
-        const int t0 = dv_tokat(f, y->byte0), t1 = dv_tokat(f, y->byte1); if (t0 >= t1) continue;
+        const int t0 = sx_dv_tokat(f, y->byte0), t1 = sx_dv_tokat(f, y->byte1); if (t0 >= t1) continue;
         const char *nm = sx_ins(y->name); const char *dot = strrchr(nm, '.'); if (dot && dot[1]) nm = sx_ins(dot + 1);
         int at = -1; for (int i = t0; i < t1; i++) if (t_is(w, i, nm)) { at = i; break; }
         int po = -1; for (int i = at < 0 ? t0 : at + 1; i < t1; i++) { if (t_op(w, i, O1('('))) { po = i; break; } if (t_op(w, i, O1('{')) || t_op(w, i, O1(';'))) break; }
@@ -63,25 +63,25 @@ static void dv_funcs(int fi) {
         f->fnat[t0] = X->nfn - 1;
     }
 }
-static void dv_fnhash(void) {
+static void sx_dv_fnhash(void) {
     X->nfnh = 64; while (X->nfnh < X->nfn * 2 + 8) X->nfnh *= 2;
     X->fnh = (int *)malloc(sizeof(int) * (size_t)X->nfnh); for (int i = 0; i < X->nfnh; i++) X->fnh[i] = -1;
     for (int i = 0; i < X->nfn; i++) { int h = sx_fnhash(X->fn[i].name); while (X->fnh[h] >= 0) h = (h + 1) & (X->nfnh - 1); X->fnh[h] = i; }
 }
 
 /* ---- uma passada ---- */
-static int dv_route(const SxFn *F) { static const char *const R[] = {".route(", ".get(", ".post(", ".put(", ".delete(", ".patch("}; if (!F->deco || !memchr(F->deco, '@', F->ndeco)) return 0; for (int i = 0; i < 6; i++) if (sx_cistr(F->deco, F->ndeco, R[i])) return 1; return 0; }
-static void dv_top(int fi) {
+static int sx_dv_route(const SxFn *F) { static const char *const R[] = {".route(", ".get(", ".post(", ".put(", ".delete(", ".patch("}; if (!F->deco || !memchr(F->deco, '@', F->ndeco)) return 0; for (int i = 0; i < 6; i++) if (sx_cistr(F->deco, F->ndeco, R[i])) return 1; return 0; }
+static void sx_dv_top(int fi) {
     SxFile *f = &X->f[fi]; SxW w; memset(&w, 0, sizeof w); w.f = f; w.fi = fi; w.L = f->lang; w.fnx = -1;
     s_free(&f->gs); w_block(&w, 0, f->nt); w.s.dead = 0; s_move(&f->gs, &w.s);
 }
-static void dv_fn(int gi) {
+static void sx_dv_fn(int gi) {
     SxFn *F = &X->fn[gi]; SxFile *f = &X->f[F->file]; SxW W; memset(&W, 0, sizeof W); SxW *w = &W; w->f = f; w->fi = F->file; w->L = f->lang; w->fn = F; w->fnx = gi;
     const char *pn[SX_NP] = {0}; int pt[SX_NP] = {0}, np = 0;
     if (F->p1 > F->p0) w_params(w, F->p0, F->p1, pn, pt, &np, 1);
     if (np > SX_NP) np = SX_NP;
     F->np = np; memcpy(F->pn, pn, sizeof pn); memcpy(F->pt, pt, sizeof pt);
-    const int route = f->lang == CL_PY && dv_route(F);
+    const int route = f->lang == CL_PY && sx_dv_route(F);
     for (int k = 0; k < np; k++) {
         if (!pn[k] || sx_inl("self cls", pn[k])) continue;
         SxVar *x = s_get(&w->s, pn[k]); x->ps = PS_OTHER; x->fl |= XF_PARAM | ((pt[k] & 2) ? XF_PTR : 0) | ((pt[k] & 1) ? XF_NUM : 0);
@@ -92,38 +92,38 @@ static void dv_fn(int gi) {
     }
     w->nx = 0;
     if (F->b0 < F->b1) { if (F->expr) w_ret(w, F->b0, F->b1, t_ln(w, F->b0)); else w_block(w, F->b0, F->b1); }
-    if (!w->s.dead) { const int line = t_ln(w, F->b1 < f->nt ? F->b1 : f->nt - 1); mem_exit(w, line, NULL); conc_exit(w, line); }
+    if (!w->s.dead) { const int line = t_ln(w, F->b1 < f->nt ? F->b1 : f->nt - 1); sx_mem_exit(w, line, NULL); sx_conc_exit(w, line); }
     for (int k = 0; k < np; k++) F->frees[k] = w->nx && w->xfree[k] == w->nx;
     s_free(&w->s); for (int z = 0; z < w->nlab; z++) s_free(&w->lab[z].s);
 }
-static void dv_pass(void) {
+static void sx_dv_pass(void) {
     X->changed = 0; X->nlp = X->nacc = X->nthr = X->nsig = 0;
     for (int i = 0; i < X->nfn; i++) { X->fn[i].reach = 0; X->fn[i].called = 0; X->fn[i].nclk = 0; }
-    for (int i = 0; i < X->nf; i++) if (X->f[i].nt) dv_top(i);
-    for (int i = 0; i < X->nfn; i++) { if (X->tmax > 0 && sx_now() - X->t0 > X->tmax) { X->truncated = 1; break; } dv_fn(i); }
+    for (int i = 0; i < X->nf; i++) if (X->f[i].nt) sx_dv_top(i);
+    for (int i = 0; i < X->nfn; i++) { if (X->tmax > 0 && sx_now() - X->t0 > X->tmax) { X->truncated = 1; break; } sx_dv_fn(i); }
 }
-static void dv_analyze(void) {
-    for (int i = 0; i < X->nf; i++) if (dv_flowlang(X->f[i].lang) && X->f[i].n) { sx_lex_file(&X->f[i]); dv_funcs(i); }
-    dv_fnhash();
-    X->report = 0; for (int p = 0; p < 4; p++) { dv_pass(); if (!X->changed) break; }
-    X->report = 1; dv_pass();
-    if (X->groups & SG_CONC) conc_final();
+static void sx_dv_analyze(void) {
+    for (int i = 0; i < X->nf; i++) if (sx_dv_flowlang(X->f[i].lang) && X->f[i].n) { sx_lex_file(&X->f[i]); sx_dv_funcs(i); }
+    sx_dv_fnhash();
+    X->report = 0; for (int p = 0; p < 4; p++) { sx_dv_pass(); if (!X->changed) break; }
+    X->report = 1; sx_dv_pass();
+    if (X->groups & SG_CONC) sx_conc_final();
     for (int i = 0; i < X->nf; i++) {
-        SxFile *f = &X->f[i]; if (f->nt) misuse_file(i);
-        conf_file(i); deps_file(i);
-        if (!ign_secret_name(f->rel)) sec_file(i);      /* .env e afins: e o lugar deles, se o git nao os rastreia (sec_git) */
+        SxFile *f = &X->f[i]; if (f->nt) sx_misuse_file(i);
+        sx_conf_file(i); sx_deps_file(i);
+        if (!ign_secret_name(f->rel)) sx_sec_file(i);      /* .env e afins: e o lugar deles, se o git nao os rastreia (sx_sec_git) */
     }
-    sec_git();
+    sx_sec_git();
 }
 
 /* ---- relatorio ---- */
-static int dv_cmp(const void *a, const void *b) {
+static int sx_dv_cmp(const void *a, const void *b) {
     const SxFind *x = (const SxFind *)a, *y = (const SxFind *)b;
     if (x->sev != y->sev) return y->sev - x->sev;
     if (x->conf != y->conf) return y->conf - x->conf;
     const int c = strcmp(X->f[x->file].rel, X->f[y->file].rel); return c ? c : x->line - y->line;
 }
-static int dv_secretline(int file, int line) { for (int i = 0; i < X->nr; i++) if (X->r[i].file == file && X->r[i].line == line && g_sx_rule[X->r[i].rule].group == SG_SECRET) return 1; return 0; }
+static int sx_dv_secretline(int file, int line) { for (int i = 0; i < X->nr; i++) if (X->r[i].file == file && X->r[i].line == line && g_sx_rule[X->r[i].rule].group == SG_SECRET) return 1; return 0; }
 typedef struct { char *out; size_t n, cap; long line, from, limit, shown; int more; } SxOut;
 __attribute__((format(printf, 2, 3))) static void dv_line(SxOut *o, const char *fmt, ...) {
     char l[900]; va_list ap; va_start(ap, fmt); int k = vsnprintf(l, sizeof l, fmt, ap); va_end(ap); if (k < 0) return; if ((size_t)k >= sizeof l) k = (int)sizeof l - 1;
@@ -132,9 +132,9 @@ __attribute__((format(printf, 2, 3))) static void dv_line(SxOut *o, const char *
     if (o->shown >= o->limit || o->n + (size_t)k + 80 > o->cap) { o->more = 1; o->line--; return; }
     memcpy(o->out + o->n, l, (size_t)k); o->n += (size_t)k; o->out[o->n++] = '\n'; o->out[o->n] = 0; o->shown++;
 }
-static void dv_report(const SxReq *q, char *out, size_t cap) {
+static void sx_dv_report(const SxReq *q, char *out, size_t cap) {
     SxOut o = {out, 0, cap, 0, q->from < 0 ? 0 : q->from, q->limit <= 0 ? 120 : q->limit > 4000 ? 4000 : q->limit, 0, 0}; if (cap) out[0] = 0;
-    if (X->nr) qsort(X->r, (size_t)X->nr, sizeof *X->r, dv_cmp);
+    if (X->nr) qsort(X->r, (size_t)X->nr, sizeof *X->r, sx_dv_cmp);
     int ns[4] = {0}, hidden = 0, shown = 0;
     for (int i = 0; i < X->nr; i++) { const SxFind *r = &X->r[i]; if (r->conf < q->minconf || r->sev < q->minsev || (q->rule && *q->rule && strcmp(q->rule, g_sx_rule[r->rule].id))) hidden++; else { ns[r->sev]++; shown++; } }
     dv_line(&o, "audit of %s: %d files, %lld lines, %d findings (%d critical, %d high, %d medium, %d low)%s", q->path, X->nf, X->lines, shown, ns[3], ns[2], ns[1], ns[0], shown ? "" : ". Nothing found by these rules is not proof of safety.");
@@ -147,7 +147,7 @@ static void dv_report(const SxReq *q, char *out, size_t cap) {
         if (r->conf < q->minconf || r->sev < q->minsev || (q->rule && *q->rule && strcmp(q->rule, R->id))) continue;
         dv_line(&o, "%s", "");
         dv_line(&o, "%d. [%s, confidence %s] %s CWE-%d  %s:%d", ++num, g_sx_sev[r->sev], g_sx_conf[r->conf], R->id, R->cwe, X->f[r->file].rel, r->line);
-        if (!dv_secretline(r->file, r->line)) { size_t n; const char *l = sx_line(&X->f[r->file], r->line, &n); if (n) dv_line(&o, "   code: %.*s", (int)(n < 160 ? n : 160), l); }
+        if (!sx_dv_secretline(r->file, r->line)) { size_t n; const char *l = sx_line(&X->f[r->file], r->line, &n); if (n) dv_line(&o, "   code: %.*s", (int)(n < 160 ? n : 160), l); }
         dv_line(&o, "   why: %s: %s%s", R->title, r->what, r->more ? " (and other cases on this line)" : "");
         if (r->nst > 1) { char t[800] = ""; size_t m = 0; for (int k = 0; k < r->nst && m + 160 < sizeof t; k++) m += (size_t)snprintf(t + m, sizeof t - m, "%s%s:%d %.100s", k ? " -> " : "", X->f[r->st[k].file].rel, r->st[k].line, r->st[k].note); dv_line(&o, "   path: %s", t); }
         dv_line(&o, "   fix: %s", R->fix);
@@ -155,7 +155,7 @@ static void dv_report(const SxReq *q, char *out, size_t cap) {
     if (o.more) o.n += (size_t)snprintf(out + o.n, cap - o.n, "[more: call again with from=%ld]\n", o.line);
 }
 
-static void dv_free(void) {
+static void sx_dv_free(void) {
     for (int i = 0; i < X->nf; i++) { SxFile *f = &X->f[i]; free(f->path); free(f->rel); free(f->text); free(f->tk); free(f->fnat); free(f->sup); free(f->supr); s_free(&f->gs); coder_file_free(&f->cf); }
     for (int i = 0; i < X->nfn; i++) free(X->fn[i].sink);
     for (int i = 0; i < X->nblk; i++) free(X->blk[i]);
@@ -169,8 +169,8 @@ static void sx_run(const SxReq *q, char *out, size_t cap) {
     if (stat(q->path, &st) != 0) { snprintf(out, cap, "error: cannot open %.300s: %s", q->path, strerror(errno)); return; }
     X = (SxX *)calloc(1, sizeof *X); if (!X) { snprintf(out, cap, "error: out of memory"); return; }
     X->groups = q->groups ? q->groups : SG_ALL; X->t0 = sx_now(); X->tmax = q->tmax > 0 ? q->tmax : 90;
-    if (S_ISDIR(st.st_mode)) { snprintf(X->root, sizeof X->root, "%s", q->path); dv_walk(q->path, "", 0); }
-    else { const char *b = strrchr(q->path, '/'); snprintf(X->root, sizeof X->root, "%.*s", b ? (int)(b - q->path) : 1, b ? q->path : "."); dv_add(q->path, b ? b + 1 : q->path); }
+    if (S_ISDIR(st.st_mode)) { snprintf(X->root, sizeof X->root, "%s", q->path); sx_dv_walk(q->path, "", 0); }
+    else { const char *b = strrchr(q->path, '/'); snprintf(X->root, sizeof X->root, "%.*s", b ? (int)(b - q->path) : 1, b ? q->path : "."); sx_dv_add(q->path, b ? b + 1 : q->path); }
     if (q->notests) for (int i = 0; i < X->nf; i++) if (X->f[i].test) X->f[i].scope = 0;
-    dv_analyze(); dv_report(q, out, cap); dv_free();
+    sx_dv_analyze(); sx_dv_report(q, out, cap); sx_dv_free();
 }

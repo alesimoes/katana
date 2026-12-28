@@ -63,6 +63,13 @@ static char *ret_bad(void) {
 static void size_bad(int *out) {
     memset(out, 0, sizeof(out));          // BUG:sizeof-pointer
 }
+struct item { int a, b; };
+static void alloc_ok(void) {
+    struct item *a = (struct item *)malloc(sizeof *a);
+    if (!a) return;
+    a->a = 1;
+    free(a);
+}
 static pthread_mutex_t mu = PTHREAD_MUTEX_INITIALIZER;
 static int lock_bad(int x) {
     pthread_mutex_lock(&mu);
