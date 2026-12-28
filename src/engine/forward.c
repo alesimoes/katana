@@ -722,7 +722,7 @@ static int sample(const float *logits, int n, float temp) {
  * <tool_call> (JSON: nome da ferramenta e argumentos conforme o schema dela; XML: nome da funcao). */
 enum { GN_ANY, GN_OBJ, GN_ARR, GN_STR, GN_NUM, GN_INT, GN_BOOL, GN_NULL, GN_ENUM, GN_DISP };
 enum { GF_VAL, GF_OBJ, GF_ARR, GF_STR, GF_NUM, GF_LIT, GF_ENUM, GF_KEY };
-#define GN_MAXN 512
+#define GN_MAXN 2048        /* a tabela inteira de ferramentas passa de 512 nos no formato JSON */
 #define GN_MAXP 48
 #define GN_MAXE 128
 #define GN_DEPTH 48

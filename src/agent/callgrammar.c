@@ -222,7 +222,8 @@ static void cg_setup(const char *sys) {
         }
     }
     g_cg.jroot = 0;
-    if (g_cg.fmt == CGF_JSON && g_cg.nt) {      /* {"name": <enum>, "arguments": <objeto da ferramenta>} */
+    if (g_cg.fmt == CGF_JSON && g_cg.nt > GN_MAXE) g_gr.err = 1;       /* o estado do enum tem GN_MAXE bits */
+    if (g_cg.fmt == CGF_JSON && g_cg.nt && !g_gr.err) {      /* {"name": <enum>, "arguments": <objeto da ferramenta>} */
         const int root = gn_new(GN_OBJ), en = gn_new(GN_ENUM), dp = gn_new(GN_DISP);
         GNode *r = &g_gr.n[root];
         r->ordered = 1; r->np = 2; r->req = 3;
