@@ -1,15 +1,15 @@
 # Roda dentro do Blender: faz uma pessoa com a extensao MPFB (instalada pelo usuario) e os recursos dela, com esqueleto nos nomes de docs/body/rig.md.
 # So chama a API da extensao; nada dela vem neste repositorio. Eixos: Z para cima, frente em -Y; o GLB sai com Y para cima.
-import bpy, bmesh, importlib, json, os, re, sys
+import bpy, bmesh, importlib, json, os, re, sys, zlib
 import numpy as np
 from mathutils import Matrix
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bl_common as c
+import bl_face, bl_wear
 
 op = c.options()
 PARTS = ("clothes", "skins", "eyes", "teeth")          # cabelo, sobrancelha e cilio sao curvas de outro modulo (docs/studio/hair.md), nunca malha
-OUTFITS = {"casual": ("male_casualsuit03", "male_casualsuit03"), "work": ("male_worksuit01", "male_worksuit01"), "elegant": ("male_elegantsuit01", "female_elegantsuit01"),
-           "sport": ("male_casualsuit02", "female_sportsuit01")}
+OUTFITS = tuple(bl_wear.SETS)
 # (massa muscular, peso) de 0 a 1 na escala da extensao
 BUILDS = {"slim": (.42, .30), "average": (.52, .50), "athletic": (.75, .47), "strong": (.92, .60), "heavy": (.48, .85)}
 BONES = {"Root": ("root", "root"), "pelvis": ("pelvis", "pelvis"), "spine_01": ("spine_1", "spine"), "spine_02": ("spine_2", "spine"), "spine_03": ("chest", "chest"), "neck_01": ("neck_1", "neck"),
@@ -51,6 +51,7 @@ if not LIB["skins"] or not LIB["eyes"]:
 if op.get("list"):
     for k in ("clothes", "skins"):
         print("HUMAN %s: %s" % (k, " ".join(sorted(LIB[k]))))
+    print("HUMAN top: %s\nHUMAN bottom: %s\nHUMAN colors: %s\nHUMAN patterns: %s\nHUMAN expressions: %s" % tuple(" ".join(x) for x in (bl_wear.TOPS, bl_wear.BOTTOMS, bl_wear.COLORS, bl_wear.ALL_PATTERNS, bl_face.FACES)))
     sys.exit(0)
 
 
@@ -117,23 +118,45 @@ if age < 18 and (op["clothes"] == "none" or isinstance(op["clothes"], list) and 
 # altura mediana por idade (m): homem, mulher
 GROW = ((1, .76, .74), (2, .87, .86), (5, 1.09, 1.08), (8, 1.28, 1.28), (11, 1.44, 1.45), (13, 1.56, 1.57), (15, 1.70, 1.62), (18, 1.76, 1.63), (90, 1.76, 1.63))
 tall = number("height", 1.7, .5, 2.4) if "height" in op else float(np.interp(age, [g[0] for g in GROW], [g[2 if woman else 1] for g in GROW]))
+for k, known in (("top", bl_wear.TOPS), ("bottom", bl_wear.BOTTOMS), ("top_color", bl_wear.COLORS), ("bottom_color", bl_wear.COLORS), ("pattern", bl_wear.ALL_PATTERNS)):
+    if k in op:
+        one(k, None, tuple(known))
+face = one("expression", "relaxed", tuple(bl_face.FACES))
+# a semente e o proprio pedido: o mesmo pedido da a mesma pessoa, e outro pedido da outro rosto e outra roupa
+seed = zlib.crc32(json.dumps({k: v for k, v in op.items() if k not in ("out", "texture", "max_tris", "guides", "expression")}, sort_keys=True).encode()) if "seed" not in op else int(number("seed", 1, 0, 4294967295))
+rng, wear_rng = np.random.default_rng([seed, 1]), np.random.default_rng([seed, 2])
 muscle, weight = BUILDS[one("build", "average", BUILDS)]
 # a extensao mede a idade de 0 a 1: 1 ano, 10 anos, 25 anos e 90 anos
 steps = ((1, 0.), (10, .1875), (25, .5), (90, 1.))
 macro_age = next(a1 + (age - y0) / (y1 - y0) * (a2 - a1) for (y0, a1), (y1, a2) in zip(steps, steps[1:]) if age <= y1)
 races = ("african", "asian", "caucasian")
 looks = one("ancestry", "mixed", (*races, "mixed"))
-race = {r: (1 / 3 if looks == "mixed" else float(r == looks)) for r in races}
+race = dict(zip(races, map(float, rng.dirichlet((4, 4, 4))))) if looks == "mixed" else {r: float(r == looks) for r in races}
 macro = dict(TargetService.get_default_macro_info_dict(), gender=0. if woman else 1., age=macro_age, muscle=muscle, weight=weight, proportions=.75, height=.5, race=race)
 c.clear()                                                           # a cena inicial do usuario pode trazer cubo, luz e camera
 body = HumanService.create_human(macro_detail_dict=macro)
+bl_face.identity(TargetService, body, rng, age)
 rig = HumanService.add_builtin_rig(body, "game_engine")
+hip, ankle = (float((rig.matrix_world @ rig.data.bones[b].head_local).z) for b in ("thigh_l", "foot_l"))
 
 stage = "young" if age < 40 else "middleage" if age < 60 else "old"
 skin = pick("skins", op["skin_asset"]) if op.get("skin_asset") else pick("skins", "%s_%s_%s" % (stage, "caucasian" if looks == "mixed" else looks, sex))
-wanted = op.get("clothes", "casual")
+wanted, plan = op.get("clothes", "casual"), {}                       # plan: recurso -> {"top": (peca, tecido, cor, estampa), "bottom": ...}
 if isinstance(wanted, str):
-    wanted = [] if wanted == "none" else [OUTFITS[wanted][woman and age >= 18], "shoes04"] if wanted in OUTFITS else [wanted]
+    if wanted in OUTFITS:
+        picks, shoes = bl_wear.choose(op, wanted, woman, age >= 18, wear_rng)
+        first = bl_wear.GARMENTS[picks[0][0]][0]
+        if [q[0] for q in picks] == ["fitted_tee", "shorts"]:
+            first = bl_wear.GARMENTS["shorts"][0]                       # esta bermuda vem com a mesma camiseta, no comprimento certo
+        for i, q in enumerate(picks):
+            asset = bl_wear.GARMENTS[q[0]][0] if i else first
+            if i and (first.startswith("male_casualsuit") and q[0] in ("jeans", "chinos") or first == asset):
+                asset = first                                           # a mesma calca vem em todos os conjuntos masculinos
+            plan.setdefault(asset, {})["bottom" if i else "top"] = q
+        wanted = [*plan, shoes]
+    else:
+        wanted = [] if wanted == "none" else [wanted]
+split, under = hip + .06, ("white", "light_blue", "black", "gray", "burgundy", "navy")[int(wear_rng.integers(6))]
 todo = [("eyes", "high-poly" if "high-poly" in LIB["eyes"] else sorted(LIB["eyes"])[0]), ("teeth", "teeth_base")]
 todo += [("clothes", n) for n in wanted]
 for k, n in (("eyebrows", "eyebrow001"), ("eyelashes", "eyelashes01")):
@@ -141,10 +164,28 @@ for k, n in (("eyebrows", "eyebrow001"), ("eyelashes", "eyelashes01")):
         todo.append((k, n if n in LIB[k] else sorted(LIB[k])[0]))
 pieces = [(kind, name, pick(kind, name)) for kind, name in todo]
 objs = [("body", body, skin)]
+tall_now = bl_face.mixed(body)[:, 2]                                # altura de cada vertice com as formas do corpo ja somadas
+
+
+def bare(before, where):
+    """a ultima peca posta deixa de esconder a pele nestes vertices; o que ja estava escondido antes dela continua"""
+    for g in body.vertex_groups:
+        if g.name.startswith("Delete"):
+            g.remove([int(i) for i in np.nonzero(where)[0] if int(i) not in before.get(g.name, ())])
+
+
 for kind, name, path in pieces:
     # sem material da extensao: os materiais sao refeitos abaixo, no que o glTF sabe guardar
+    hid = {g.name: {v.index for v in body.data.vertices if any(q.group == g.index for q in v.groups)} for g in body.vertex_groups if g.name.startswith("Delete")}
     o = HumanService.add_mhclo_asset(path, body, asset_type=kind, subdiv_levels=0, material_type="NONE")
     o.name = o.data.name = name if kind == "clothes" else kind
+    if name in plan and len(plan[name]) == 1 and len(plan) > 1:         # so metade deste conjunto e usada: a pele que a outra metade cobria volta
+        side = next(iter(plan[name]))
+        bl_wear.cut(o, side, split)
+        bare(hid, tall_now > split + .10 if side == "bottom" else tall_now < split)
+    if name.startswith("shoes") and any(q[0] in ("skirt", "shorts") for w in plan.values() for q in w.values()):      # perna de fora: a meia do pacote acaba no tornozelo
+        bare(hid, tall_now > ankle + .01)
+        c.drop(o, lambda v: v.co.z > ankle + .035)
     mat = None
     with open(path, encoding="utf-8", errors="replace") as f:
         for line in f:
@@ -159,13 +200,20 @@ body.name = body.data.name = "body"
 
 
 # ---- materiais: cor, transparencia e relevo em um Principled so
+def skin_tone():
+    """as peles do pacote sao duas, quase branca e quase vermelha: o tom sai de uma faixa por ascendencia, sorteado pela semente"""
+    a, b = {"african": ("#8a5f49", "#4f3429"), "asian": ("#d8b091", "#b98a68"), "caucasian": ("#dcb39a", "#c4957a"), "mixed": ("#c99e80", "#8f6549")}[looks]
+    t = float(rng.uniform())
+    return "#" + "".join("%02x" % round(int(a[i:i + 2], 16) * (1 - t) + int(b[i:i + 2], 16) * t) for i in (1, 3, 5))
+
+
 def textures(mhmat):
     out = {}
     if mhmat and os.path.isfile(mhmat):
         with open(mhmat, encoding="utf-8", errors="replace") as f:
             for line in f:
                 w = line.strip().split(None, 1)
-                if len(w) == 2 and w[0] in ("diffuseTexture", "normalmapTexture"):
+                if len(w) == 2 and w[0] in ("diffuseTexture", "normalmapTexture", "aomapTexture"):
                     p = os.path.join(os.path.dirname(mhmat), w[1].strip())
                     if os.path.isfile(p):
                         out[w[0]] = p
@@ -184,18 +232,29 @@ def image(path, data=False):
     return im
 
 
+def occlusion(nt, im):
+    """sombra das dobras: o exportador do glTF a le de um grupo com este nome"""
+    g = bpy.data.node_groups.get("glTF Material Output")
+    if not g:
+        g = bpy.data.node_groups.new("glTF Material Output", "ShaderNodeTree")
+        g.interface.new_socket("Occlusion", in_out="INPUT", socket_type="NodeSocketFloat")
+    n, t = nt.nodes.new("ShaderNodeGroup"), nt.nodes.new("ShaderNodeTexImage")
+    n.node_tree, t.image = g, im
+    nt.links.new(t.outputs["Color"], n.inputs[0])
+
+
 ROUGH = {"body": .55, "eyes": .15, "clothes": .85, "teeth": .3, "eyebrows": .8, "eyelashes": .8}
 for kind, o, mhmat in objs:
     m = bpy.data.materials.new("skin" if kind == "body" else o.name)
     m.use_nodes = True
     nt = m.node_tree
     bsdf = next(n for n in nt.nodes if n.type == "BSDF_PRINCIPLED")
-    bsdf.inputs["Roughness"].default_value = ROUGH[kind]
+    bsdf.inputs["Roughness"].default_value = .5 if o.name.startswith("shoes") else ROUGH[kind]
     tx = textures(mhmat)
-    tint = op.get("skin") if kind == "body" else None
+    tint = (op.get("skin") or skin_tone()) if kind == "body" else None
     if "diffuseTexture" in tx:
         t = nt.nodes.new("ShaderNodeTexImage")
-        t.image = image(tx["diffuseTexture"])
+        t.image = t0 = image(tx["diffuseTexture"])
         if tint:
             recolor(t.image, tint)
         if kind == "eyes" and os.path.basename(tx["diffuseTexture"]) == "brown_eye.png":
@@ -209,6 +268,8 @@ for kind, o, mhmat in objs:
             nt.links.new(t.outputs["Alpha"], cut.inputs[0])
             nt.links.new(cut.outputs[0], bsdf.inputs["Alpha"])
             m.use_backface_culling = False
+    if "aomapTexture" in tx:
+        occlusion(nt, image(tx["aomapTexture"], True))
     if "normalmapTexture" in tx:
         t, n = nt.nodes.new("ShaderNodeTexImage"), nt.nodes.new("ShaderNodeNormalMap")
         t.image = image(tx["normalmapTexture"], True)
@@ -216,9 +277,22 @@ for kind, o, mhmat in objs:
         nt.links.new(n.outputs["Normal"], bsdf.inputs["Normal"])
     o.data.materials.clear()
     o.data.materials.append(m)
+    if o.name in plan:                                                  # tecidos novos; cada um vira um material, com a mesma imagem
+        names, which = bl_wear.redo(o, t0, dict(plan[o.name], split=split, under=under), wear_rng, os.environ.get("KATANA_FABRICS", ""))
+        for i, nm in enumerate(names):
+            q = m if i == 0 else m.copy()
+            q.name = nm
+            next(x for x in q.node_tree.nodes if x.type == "BSDF_PRINCIPLED").inputs["Roughness"].default_value = bl_wear.ROUGH[nm.rsplit("_", 1)[1]]
+            if i:
+                o.data.materials.append(q)
+        o.data.polygons.foreach_set("material_index", which)
 
 # ---- malhas prontas: formas somadas, pele coberta pela roupa e geometria auxiliar fora
 TargetService.bake_targets(body)
+for k, o, _ in objs:
+    if k == "teeth":
+        bl_face.seat_teeth(o)
+bl_face.store(TargetService, body, looks, [(o, p, ("jaw_open",) if k == "teeth" else None) for (k, o, _), (_, _, p) in zip(objs[1:], pieces) if k in ("teeth", "eyebrows", "eyelashes")])
 for _, o, _ in objs:
     bpy.ops.object.select_all(action="DESELECT")
     bpy.context.view_layer.objects.active = o
@@ -295,6 +369,8 @@ for o, m in where.items():
     o.data.transform(m)
     o.matrix_parent_inverse = Matrix()
     o.matrix_basis = Matrix()
+    if o.type == "MESH":
+        bl_face.finish(o, s, face)
     for k in [k for k in o.keys() if k.startswith(("MPFB", "Mh"))]:
         del o[k]
 rig.name = rig.data.name = "rig"
@@ -308,4 +384,5 @@ for o in list(bpy.data.objects):
     if o not in keep:
         bpy.data.objects.remove(o, do_unlink=True)
 bpy.ops.export_scene.gltf(filepath=op["out"], export_format="GLB", export_yup=True, export_apply=False, export_extras=True, export_animations=False, export_image_format="AUTO")
-print("HUMAN made: %s, %g years, %.2f m, %d triangles, %d bones, wearing %s" % (sex, age, H, sum(tris(o) for _, o, _ in objs), len(rig.data.bones), " ".join(wanted) or "nothing"))
+said = ["%s %s%s" % (q[2], "" if q[3] == "plain" else q[3] + " ", q[0]) for w in plan.values() for q in w.values()] + [w for w in wanted if w not in plan]
+print("HUMAN made: %s, %g years, %.2f m, %d triangles, %d bones, %s face, wearing %s" % (sex, age, H, sum(tris(o) for _, o, _ in objs), len(rig.data.bones), face, ", ".join(said) or "nothing"))

@@ -2,6 +2,8 @@
  * Os mesmos argumentos de `katana studio ...` e `katana body ...`; "selftest" confere subdivisao e relevo. */
 #include "engine/base.c"
 #include <sys/wait.h>
+#include <immintrin.h>
+static inline float f16_to_f32(uint16_t h) { return _cvtsh_ss(h); }      /* no katana vem do motor (mm_n.c) */
 static int hex_val(int ch) { return ch >= '0' && ch <= '9' ? ch - '0' : ch >= 'a' && ch <= 'f' ? ch - 'a' + 10 : ch >= 'A' && ch <= 'F' ? ch - 'A' + 10 : -1; }
 #include "agent.inc"      /* shq, run_capture, tail_lines, mkdir_parents, map_file: tirados do agente por build.sh */
 #include "vision/png.c"
