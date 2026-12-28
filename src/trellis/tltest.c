@@ -13,11 +13,14 @@ static float *tlt_ref(const char *dir, const char *name, size_t want) {
     float *o = xalloc((size_t)sz, 1); memcpy(o, b, (size_t)sz);
     return o;
 }
+/* infinito ou NaN pelos bits: com -ffast-math o compilador pode supor que eles nao existem, e a comparacao comum deixaria passar */
+static int tlt_bad(float f) { uint32_t u; memcpy(&u, &f, 4); return (u & 0x7f800000u) == 0x7f800000u; }
 static int tlt_cmp(const char *dir, const char *what, const char *file, const float *a, size_t n) {
     float *b = tlt_ref(dir, file, n);
     if (!b) { printf("  %-52s FALHOU (sem referencia)\n", what); return 1; }
     double mx = 0, rm = 0;
-    for (size_t i = 0; i < n; i++) { const double d = fabs((double)a[i] - b[i]); if (!(d <= mx)) mx = d; if (fabs((double)b[i]) > rm) rm = fabs((double)b[i]); }
+    for (size_t i = 0; i < n; i++) if (tlt_bad(a[i]) || tlt_bad(b[i])) { printf("  %-52s FALHOU (infinito ou NaN no valor %zu)\n", what, i); free(b); return 1; }
+    for (size_t i = 0; i < n; i++) { const double d = fabs((double)a[i] - b[i]); if (d > mx) mx = d; if (fabs((double)b[i]) > rm) rm = fabs((double)b[i]); }
     const double rel = rm > 0 ? mx / rm : mx; const int ok = rel < 2e-4 && rm > 0;
     printf("  %-52s %s  erro max/|ref|max %.2e\n", what, ok ? "OK    " : "FALHOU", rel);
     free(b);
