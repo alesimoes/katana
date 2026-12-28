@@ -568,7 +568,7 @@ static void pool_init(void) {
        meio de um bloco segura o trabalho inteiro ate voltar */
     if (prio) SetThreadPriority(GetCurrentThread(), THREAD_PRIORITY_ABOVE_NORMAL);
 #else
-    int np = 0, split = 0;      /* split: threads separadas por classe de nucleo; np = quantas ficam nos nucleos P */
+    int np = 0, ne = 0, split = 0;      /* split: threads separadas por classe de nucleo; np = quantas ficam nos nucleos P, ne = nucleos E */
 #if defined(__linux__)
     {
         const CpuFeat *cf = cpu_feat();
@@ -578,6 +578,7 @@ static void pool_init(void) {
             split = 1;
             if (n < 1) n = ponly ? cf->np : cf->np + cf->ne;
             np = ponly || n < cf->np ? n : cf->np;
+            ne = cf->ne;
         }
     }
 #endif
@@ -589,8 +590,10 @@ static void pool_init(void) {
     pool.n = n;
     for (int k = 1; k < n; k++) {
         pthread_t t;
-        /* a principal conta como a primeira thread P (sem ser presa); as outras recebem a classe: 1 = P, 2 = E */
-        void *cls = split ? (void *)(intptr_t)(k < np ? 1 : 2) : NULL;
+        /* a principal conta como a primeira thread P (sem ser presa); as outras recebem a classe: 1 = P, 2 = E. Com mais
+           threads do que nucleos fisicos (KATANA_THREADS) o excesso vai para os P, que tem a segunda CPU logica: duas
+           threads num nucleo E disputariam a mesma CPU */
+        void *cls = split ? (void *)(intptr_t)(k < np || k >= np + ne ? 1 : 2) : NULL;
         if (pthread_create(&t, NULL, pool_worker, cls) != 0) { pool.n = k; break; }
         pthread_detach(t);
     }
