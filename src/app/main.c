@@ -585,8 +585,6 @@ static uint32_t tensor_target(const TInfo *t, uint32_t base, size_t n) {
 
 static int convert_main(int argc, char **argv);   /* app/convert.c */
 static int embed_main(int argc, char **argv);     /* app/embed.c */
-static int render_main(int argc, char **argv);    /* render/sdconvert.c */
-static int game_main(int argc, char **argv);        /* app/game.c */
 static int quantize_cmd(const char *in, const char *out_arg, const char *type_arg) {
     int64_t fsz = 0;
     const uint8_t *buf = map_file(in, &fsz);
@@ -1038,9 +1036,10 @@ static int run_main(int argc, char **argv) {
         }
         return serve(g_srv_agent ? NULL : &m, argc == 4 ? atoi(argv[3]) : 8080);
     }
+    if (argc >= 2 && strcmp(argv[1], "module") == 0) return mod_cli(argc - 2, argv + 2);      /* modulos: list, show, on, off (docs/modules.md) */
+    { const int mr = mod_run_cmd(argc, argv); if (mr >= 0) return mr; }                       /* o comando de um modulo */
     if (argc >= 2 && strcmp(argv[1], "mcp") == 0) return mcp_cli(argc - 2, argv + 2);
     if (argc >= 2 && strcmp(argv[1], "skill") == 0) return skill_cli(argc - 2, argv + 2);
-    if (argc >= 2 && strcmp(argv[1], "targets") == 0) return targets_cli(argc - 2, argv + 2);      /* o que da para compilar aqui, por sistema (docs/targets.md) */
     if (argc >= 2 && strcmp(argv[1], "init") == 0) return init_cli(argc - 2, argv + 2);
     if (argc >= 2 && strcmp(argv[1], "brief") == 0) return brief_cli(argc - 2, argv + 2);
     if (argc >= 2 && strcmp(argv[1], "memory") == 0) return memory_cli(argc - 2, argv + 2);
@@ -1051,15 +1050,10 @@ static int run_main(int argc, char **argv) {
     if (argc >= 2 && strcmp(argv[1], "update") == 0) return update_main(argc - 2, argv + 2);
     if (argc == 3 && strcmp(argv[1], "version") == 0 && strcmp(argv[2], "--changes") == 0) { fputs(KATANA_CHANGES, stdout); return 0; }
     if (argc == 2 && (strcmp(argv[1], "version") == 0 || strcmp(argv[1], "--version") == 0)) { printf("katana %s\n", KATANA_BUILD); return 0; }
-    if (argc >= 2 && strcmp(argv[1], "vision") == 0) return vision_main(argc - 2, argv + 2);
     if (argc >= 2 && strcmp(argv[1], "compacttest") == 0) return compact_test();
     if (argc == 2 && strcmp(argv[1], "calltest") == 0) return calltest();
     if (argc >= 2 && argc <= 3 && strcmp(argv[1], "dialecttest") == 0) return dialect_test(argc == 3 ? argv[2] : "models");
     if (argc == 2 && strcmp(argv[1], "samplertest") == 0) return samplertest();
-    if (argc >= 2 && strcmp(argv[1], "advcrypto") == 0) return adv_main(argc - 2, argv + 2);
-    if (argc >= 2 && strcmp(argv[1], "chaintest") == 0) return chaintest(argc - 2, argv + 2);      /* src/compute/chain_test.c, sem modelo */
-    if (argc >= 2 && strcmp(argv[1], "physics") == 0) return physics_main(argc - 2, argv + 2);      /* contas de fisica, sem modelo */
-    if (argc >= 2 && strcmp(argv[1], "mathtest") == 0) return xm_cli(argc - 2, argv + 2);      /* matematica avancada: autoteste (-v) ou katana mathtest <op> '<json>' */
     if (argc == 2 && strcmp(argv[1], "catalogtest") == 0) return catalogtest();
     if (argc == 3 && strcmp(argv[1], "toolrun") == 0 && strcmp(argv[2], "notes") == 0) {
         /* teste: como toolrun, mas com as notas que o laco anexa e a decisao do fim do pedido. Linha "USER": pedido novo;
@@ -1162,11 +1156,6 @@ static int run_main(int argc, char **argv) {
         if (getenv("KATANA_RESUME_FILE")) rz_open("", 0);      /* o estado do trabalho vem do arquivo e volta para ele: cada comando e uma sessao reaberta */
         agent_tool(argv[2], argv[3], argv[3] + strlen(argv[3]), res, sizeof res);
         printf("%s\n", res);
-        return 0;
-    }
-    if (argc >= 3 && strcmp(argv[1], "langcard") == 0) {      /* teste: as notas de linguagem que cada pedido receberia, na mesma conversa */
-        static char lc[1400];
-        for (int i = 2; i < argc; i++) printf("%s\n", lg_request(argv[i], lc, sizeof lc) ? lc : "(none)");
         return 0;
     }
     if (argc >= 2 && strcmp(argv[1], "agentsys") == 0) {      /* teste: imprime o prompt de sistema do agente; formato: qwen (XML, padrao), json, glm ou gemma4 */
@@ -1289,8 +1278,6 @@ static int run_main(int argc, char **argv) {
     }
     if (argc >= 2 && strcmp(argv[1], "qtest") == 0) return qtest();
     if (argc >= 2 && strcmp(argv[1], "lbtest") == 0) return lowbit_test(argc - 2, argv + 2);
-    if (strcmp(argv[1], "flux-train") == 0) return render_main(argc - 1, argv + 1);        /* treino de LoRA do FLUX.2 klein (render/fxtrain.c) */
-    if (strcmp(argv[1], "render") == 0) return render_main(argc - 2, argv + 2);       /* imagens: pesos do Stable Diffusion (render/) */
     if (strcmp(argv[1], "embed") == 0) return embed_main(argc - 2, argv + 2);       /* embeddings de texto na CPU (app/embed.c) */
     if (strcmp(argv[1], "convert") == 0) return convert_main(argc - 2, argv + 2);   /* checkpoint do Hugging Face -> GGUF (app/convert.c) */
     if (strcmp(argv[1], "quantize") == 0) {
@@ -1305,39 +1292,9 @@ static int run_main(int argc, char **argv) {
         return quantize_cmd(in, out, type);
     }
     if (argc >= 3 && strcmp(argv[1], "knowledge") == 0) return kn_main(argc - 2, argv + 2);                  /* notas das sessoes anteriores */
-    if (argc >= 5 && strcmp(argv[1], "import") == 0) return import_main(argv[2], argc - 3, argv + 3);    /* conversas -> dados de treino */
-    if (argc == 5 && strcmp(argv[1], "merge") == 0) return merge_cmd(argv[2], argv[3], argv[4]);          /* GGUF novo com a especializacao */
-    if (argc >= 3 && strcmp(argv[1], "distill") == 0) return distill_main(argc - 2, argv + 2);         /* professor -> sessoes verificaveis */
     if (argc >= 4 && strcmp(argv[1], "tool") == 0) return ct_main(argc - 2, argv + 2);
     if (argc >= 2 && strcmp(argv[1], "agentlog") == 0) return agentlog_main(argc - 2, argv + 2);       /* leitura do registro de acoes do agente */                  /* roda ferramentas de src/tools/ sem modelo */
-    if (argc >= 3 && strcmp(argv[1], "export") == 0) return export_main(argc - 2, argv + 2);           /* sessoes do agente -> dados de treino */
-    if (argc >= 3 && strcmp(argv[1], "learn") == 0) return learn_main(argv[0], argc - 2, argv + 2);    /* coleta, filtra, treina e prova, em rodadas */
     if (argc >= 3 && strcmp(argv[1], "codebench") == 0) return codebench_main(argc - 2, argv + 2);       /* o juiz: run, verify, compare, list */
-    if (argc >= 3 && strcmp(argv[1], "curriculum") == 0) return curriculum_main(argc - 2, argv + 2);   /* convencoes -> dados de treino */
-    if (argc >= 3 && strcmp(argv[1], "specialize") == 0) return specialize_main(argv[0], argc - 2, argv + 2);   /* versao especialista de ponta a ponta */
-    if (argc >= 2 && strcmp(argv[1], "kerneltest") == 0) return argc > 2 && strcmp(argv[2], "bench") == 0 ? tk_bench(argc > 3 ? atoi(argv[3]) : 4, 2000) : tk_selftest();     /* treino: kernels da CPU x lacos simples, formatos reais */
-    if (argc >= 3 && strcmp(argv[1], "gradcheck") == 0) {     /* treino: forward de treino x motor e gradientes x diferencas finitas */
-        Model m; memset(&m, 0, sizeof m);
-        putenv_dup("KATANA_CPU=1");
-        putenv_dup("KATANA_SPEC=");      /* o forward de treino nao ve adaptadores em tempo de execucao */
-        load_model(&m, argv[2]);
-        return train_gradcheck(&m, argc > 3 ? atoi(argv[3]) : 12);
-    }
-    if (argc >= 4 && strcmp(argv[1], "compare") == 0) {       /* perda por fonte e deriva de especializacoes contra a base, nas mesmas janelas */
-        Model m; memset(&m, 0, sizeof m);
-        putenv_dup("KATANA_CPU=1");
-        putenv_dup("KATANA_SPEC=");
-        load_model(&m, argv[2]);
-        return tm_compare_main(&m, argc - 3, argv + 3);
-    }
-    if (argc >= 4 && strcmp(argv[1], "train") == 0) {         /* especializacao: grava um .kspec */
-        Model m; memset(&m, 0, sizeof m);
-        putenv_dup("KATANA_CPU=1");
-        putenv_dup("KATANA_SPEC=");
-        load_model(&m, argv[2]);
-        print_info(&m);
-        return train_main(&m, argv[2], argc - 3, argv + 3);
-    }
     if (argc == 3 && strcmp(argv[1], "q4gpu") == 0) { static Model m; load_model(&m, argv[2]); return q4g_bench(&m); }
     if (argc >= 4 && strcmp(argv[1], "q4bench") == 0) {
         static Model m;
@@ -1420,11 +1377,9 @@ static int run_main(int argc, char **argv) {
         load_model(&m, argv[2]);
         return toktest(&m, argv[3], argc > 4 && strcmp(argv[4], "--chat") == 0);
     }
-    if (argc >= 2 && strcmp(argv[1], "game") == 0) return game_main(argc - 2, argv + 2);      /* jogos: new, check, sprite, sheet, engines, setup (docs/games.md) */
     if (argc >= 2 && strcmp(argv[1], "sources") == 0) return ws_cli(argc - 2, argv + 2);      /* registro de fontes da web e a rota de uma pergunta (docs/web-sources.md) */
     if (argc >= 2 && strcmp(argv[1], "flow") == 0) return flow_main(argc - 2, argv + 2);      /* fluxos declarados: list, tools, classify, learn, lessons (docs/flows.md) */
     if (argc >= 2 && strcmp(argv[1], "uioe") == 0) return uioe_main(argc - 2, argv + 2);      /* UIOE: porta de entrada antes do modelo (docs/uioe.md) */
-    if (argc >= 2 && strcmp(argv[1], "auth") == 0) return auth_main(argc - 2, argv + 2);      /* autenticacao e autorizacao (docs/auth.md) */
     if (argc >= 2 && strcmp(argv[1], "coder") == 0) return coder_main(argc - 2, argv + 2);      /* modulo coder (inteligencia de codigo) */
     if (argc >= 4 && strcmp(argv[1], "docsel") == 0) {      /* katana docsel <modelo.gguf> "pedido" [pasta]: o que o motor entregaria como contexto */
         g_vocab_only = 1;
@@ -1453,7 +1408,6 @@ static int run_main(int argc, char **argv) {
         return tokenize_cmd(&m, src, ids);
     }
     if (strcmp(argv[1], "hw") == 0) return hw_cmd(argc >= 3 ? argv[2] : models_dir());
-    if (strcmp(argv[1], "hardware") == 0) return hardware_cmd(argc - 2, argv + 2);   /* a maquina, as notas por arquitetura e os kernels de exemplo (ferramenta Hardware) */
     if (strcmp(argv[1], "vkcaps") == 0) return vkcaps_cmd();   /* diagnostico: extensoes/recursos Vulkan do aparelho, sem carregar modelo (P8) */
     if (strcmp(argv[1], "setup") == 0) return setup_cmd(argc - 2, argv + 2);
     if (strcmp(argv[1], "catalog") == 0) return catalog_cmd(argc >= 3 ? argv[2] : models_dir());

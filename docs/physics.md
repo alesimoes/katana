@@ -13,7 +13,7 @@ katana physics selftest [filter]                 # every calculation against a k
 katana tool Physics '{"problem":"lorentz","input":{"beta":0.6}}'
 ```
 
-`KATANA_PHYSICS=0` removes the tool from the prompt and from `ToolSearch`. Other arguments: `seconds` (time limit,
+`KATANA_MODULES=-physics` removes the tool from the prompt and from `ToolSearch`. Other arguments: `seconds` (time limit,
 default 60) and `seed` (random draws, default 1; the same seed gives the same result). A number may be written as text
 with an expression, `"pi/2"`; a complex number is `[re, im]` or `"0.1-0.2i"`. One call uses at most 768 MB plus the
 tensors of the tensor-network simulations.

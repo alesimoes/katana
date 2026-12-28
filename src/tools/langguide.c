@@ -4,7 +4,7 @@
  *      de um projeto dela (lg_request); se nao foi por ai, junto do primeiro Write/Edit de um arquivo dela (lg_after_write);
  *   2. ferramenta LanguageGuide(language, topic?): o guia sem os exemplos, ou uma secao, com o que existe nesta maquina;
  *   3. dica da causa quando a saida de um compilador e reconhecida (agent/langhint.c).
- * Cada cartao sai uma vez por conversa. KATANA_LANG=0 desliga guia, cartoes e a verificacao depois de editar (langcheck.c);
+ * Cada cartao sai uma vez por conversa. O modulo e src/modules/languages.c (com a verificacao depois de editar, langcheck.c);
  * KATANA_LANG_DIR troca a pasta. */
 typedef struct { const char *id, *name, *exts, *words, *tools; } LgLang;
 static const LgLang LG[] = {
@@ -27,7 +27,6 @@ static const LgLang LG[] = {
 static const char *coder_kb_default_dir(void);      /* coder/kb.c */
 static unsigned g_lg_sent[2];                       /* cartoes ja entregues: [0] agente principal, [1] subagente */
 static void lg_reset(void) { g_lg_sent[0] = g_lg_sent[1] = 0; }
-static int lg_off(void) { const char *e = getenv("KATANA_LANG"); return e && !strcmp(e, "0"); }
 
 static int lg_word_in(const char *list, const char *w) {      /* w inteiro numa lista " a b c " */
     char q[48]; if (!*w || strlen(w) > 40) return 0;
@@ -73,7 +72,7 @@ static size_t lg_section(const char *t, const char *name, const char **s) {
 /* cartao da linguagem i em out, marcado como entregue; 0 = ja entregue, desligado ou sem arquivo */
 static size_t lg_card(int i, char *out, size_t cap) {
     const int sub = g_ct_depth > 1;
-    if (i < 0 || lg_off() || (g_lg_sent[sub] >> i & 1u)) return 0;
+    if (i < 0 || (g_lg_sent[sub] >> i & 1u)) return 0;
     char *t = lg_load(i); if (!t) return 0;
     const char *s; const size_t n = lg_section(t, "card", &s); size_t o = 0;
     if (n && n + 160 < cap) {
@@ -126,7 +125,7 @@ static int lg_any(const char *w, const char *const *v) { for (int i = 0; v[i]; i
 /* cartoes para um pedido (ate 2): escrever codigo na linguagem citada, ou na do projeto da pasta. 0 = nada */
 static size_t lg_request(const char *req, char *out, size_t cap) {
     out[0] = 0;
-    if (lg_off() || !req || !*req) return 0;
+    if (!req || !*req) return 0;
     char w[4000]; lg_words(req, w, sizeof w);
     /* verbos de escrever; palavras de codigo. A linguagem citada pede um dos dois; a da pasta pede palavra de codigo e verbo */
     static const char *const verb[] = {" write", " creat", " implement", " add ", " adds ", " fix", " chang", " refactor", " build ", " port ", " convert", " make ", " rewrit", " updat", " improv", " optimi",
@@ -171,7 +170,6 @@ static void ct_languageguide(const char *js, const char *end, char *out, size_t 
     char *lang = ct_str(js, end, "language"), *topic = ct_str(js, end, "topic"), *t = NULL;
     size_t o = 0;
     do {
-        if (lg_off()) { snprintf(out, cap, "error: the language guides are off (KATANA_LANG=0)"); break; }
         const int i = lang ? lg_by_name(lang) : -1;
         if (i < 0) {
             o = (size_t)snprintf(out, cap, "error: %s%.40s%s; languages:", lang ? "no guide for \"" : "missing language", lang ? lang : "", lang ? "\"" : "");
