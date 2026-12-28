@@ -2,6 +2,12 @@
  * pqc_vectors.py. Programa a parte: inclui so os arquivos de criptografia pos-quantica, sem o resto do katana.
  * Uso: pqc_kat <vetores.txt> [filtro de tipo, ex. slh-] [maximo de casos lentos por conjunto]. Ver pqc_kat.sh. */
 #include <strings.h>
+#include <stdio.h>
+#include <stdlib.h>
+static void die(const char *m) { fprintf(stderr, "die: %s\n", m); exit(2); }
+#include "../../src/compute/cybase.c"
+#include "../../src/compute/hash.c"
+#include "../../src/compute/kdf.c"
 #include "../../src/compute/pq_hash.c"
 #include "../../src/compute/pq_mlkem.c"
 #include "../../src/compute/pq_mldsa.c"

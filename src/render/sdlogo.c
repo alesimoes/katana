@@ -13,48 +13,6 @@
  *                   e o gradiente de luz de baixa frequencia sob o logo (luminancia desfocada do render original) modula o resultado. Sem --blend: alfa puro.
  * Sem --out, grava ao lado do render, com "-logo" antes da extensao. */
 
-typedef struct { int w, h; uint8_t *rgba; } SdlImg;
-
-static int sdl_load_rgba(const char *path, SdlImg *o) {
-    int64_t sz = 0; const uint8_t *b = map_file(path, &sz);
-    if (!b) { fprintf(stderr, "render logo: nao consegui abrir %s\n", path); return 0; }
-    Img im; char err[200] = ""; memset(&im, 0, sizeof im);
-    im_want_alpha = 1;
-    const int ok = img_decode(b, (size_t)sz, &im, 0, err, sizeof err);
-    im_want_alpha = 0;
-    if (!ok) { fprintf(stderr, "render logo: %s: %s\n", path, err); return 0; }
-    o->w = im.w; o->h = im.h; o->rgba = xalloc((size_t)im.w * im.h, 4);
-    for (size_t i = 0; i < (size_t)im.w * im.h; i++) { memcpy(o->rgba + 4 * i, im.rgb + 3 * i, 3); o->rgba[4 * i + 3] = im.alpha ? im.alpha[i] : 255; }
-    free(im.rgb); free(im.alpha);
-    return 1;
-}
-
-static int sdl_png_write_rgba(const char *path, const uint8_t *rgba, int w, int h) {
-    const size_t rowb = (size_t)w * 4 + 1, rawn = rowb * (size_t)h;
-    uint8_t *raw = xalloc(rawn, 1);
-    for (int y = 0; y < h; y++) { raw[(size_t)y * rowb] = 0; memcpy(raw + (size_t)y * rowb + 1, rgba + (size_t)y * w * 4, (size_t)w * 4); }
-    const size_t nblk = (rawn + 65534) / 65535, zn = 2 + rawn + nblk * 5 + 4;
-    uint8_t *z = xalloc(zn, 1); size_t o = 0;
-    z[o++] = 0x78; z[o++] = 0x01;
-    uint32_t a = 1, b = 0;
-    for (size_t i = 0; i < rawn; i++) { a = (a + raw[i]) % 65521u; b = (b + a) % 65521u; }
-    for (size_t p = 0; p < rawn; p += 65535) {
-        const size_t l = rawn - p < 65535 ? rawn - p : 65535;
-        z[o++] = p + l >= rawn ? 1 : 0; z[o++] = (uint8_t)l; z[o++] = (uint8_t)(l >> 8); z[o++] = (uint8_t)~l; z[o++] = (uint8_t)(~l >> 8);
-        memcpy(z + o, raw + p, l); o += l;
-    }
-    sdp_be32(z + o, (b << 16) | a); o += 4;
-    FILE *f = fopen(path, "wb");
-    if (!f) { free(raw); free(z); return 0; }
-    static const uint8_t sig[8] = { 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A };
-    fwrite(sig, 1, 8, f);
-    uint8_t ihdr[13]; sdp_be32(ihdr, (uint32_t)w); sdp_be32(ihdr + 4, (uint32_t)h); ihdr[8] = 8; ihdr[9] = 6; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
-    sdp_chunk(f, "IHDR", ihdr, 13); sdp_chunk(f, "IDAT", z, o); sdp_chunk(f, "IEND", NULL, 0);
-    const int ok = fclose(f) == 0;
-    free(raw); free(z);
-    return ok;
-}
-
 /* homografia que leva (x[i], y[i]) a (u[i], u[i]): h[0..7], h8 = 1. Eliminacao de Gauss com pivo parcial; 0 = quadrilatero degenerado */
 static int sdl_homography(const double *x, const double *y, const double *u, const double *v, double *h) {
     double A[8][9];
@@ -74,7 +32,7 @@ static int sdl_homography(const double *x, const double *y, const double *u, con
 }
 
 /* reduz pela metade (media 2x2, alfa premultiplicado) ate o logo ficar a menos de 2x do alvo */
-static void sdl_shrink(SdlImg *g, double target_w, double target_h) {
+static void sdl_shrink(RgbaImg *g, double target_w, double target_h) {
     while (g->w >= 4 && g->h >= 4 && (g->w > 2.0 * target_w || g->h > 2.0 * target_h)) {
         const int nw = g->w / 2, nh = g->h / 2; uint8_t *n = xalloc((size_t)nw * nh, 4);
         for (int y = 0; y < nh; y++) for (int x = 0; x < nw; x++) {
@@ -91,8 +49,8 @@ static void sdl_shrink(SdlImg *g, double target_w, double target_h) {
 static double sdl_lum(double r, double g, double b) { return (0.2126 * r + 0.7152 * g + 0.0722 * b) / 255.0; }
 
 /* compoe o logo no render (rgb W x H, no lugar). quad = x1,y1..x4,y4 (TL, TR, BR, BL); blend liga o casamento com a parede. Devolve 0 se o quadrilatero e invalido */
-static int sdl_apply(uint8_t *rgb, int W, int H, SdlImg *lgp, const double *quad, int blend) {
-    SdlImg logo = *lgp;
+static int sdl_apply(uint8_t *rgb, int W, int H, RgbaImg *lgp, const double *quad, int blend) {
+    RgbaImg logo = *lgp;
     double qx[4], qy[4], lu[4] = { 0, (double)logo.w, (double)logo.w, 0 }, lv[4] = { 0, 0, (double)logo.h, (double)logo.h }, hm[8];
     double x0 = 1e9, y0 = 1e9, x1 = -1e9, y1 = -1e9;
     for (int i = 0; i < 4; i++) { qx[i] = quad[2 * i]; qy[i] = quad[2 * i + 1]; if (qx[i] < x0) x0 = qx[i]; if (qx[i] > x1) x1 = qx[i]; if (qy[i] < y0) y0 = qy[i]; if (qy[i] > y1) y1 = qy[i]; }
@@ -187,7 +145,7 @@ static int sdl_run(const char *image, const char *logo_path, const char *box, co
     int W, H;
     if (!sdp_peek_size(image, &W, &H)) { fprintf(stderr, "render logo: nao consegui ler %s\n", image); return 1; }
     uint8_t *rgb = sdp_load_image(image, W, H); if (!rgb) return 1;
-    SdlImg lg; if (!sdl_load_rgba(logo_path, &lg)) return 1;
+    RgbaImg lg; if (!rgba_load(logo_path, &lg)) return 1;
     double q[8], v[8]; int frac = 0;
     if (persp) {
         if (!sdl_nums(persp, v, 8, &frac)) { fprintf(stderr, "render logo: --perspective espera 8 numeros x1,y1,x2,y2,x3,y3,x4,y4 (topo-esquerdo, topo-direito, baixo-direito, baixo-esquerdo)\n"); return 1; }
@@ -217,7 +175,7 @@ static int sdl_selftest(void) {
     printf("katana render logo selftest (imagens sinteticas)\n");
     /* 1. PNG RGBA: ida e volta, alfa e cor sem alfa preservados */
     { uint8_t t[40 * 20 * 4]; for (int y = 0; y < 20; y++) for (int x = 0; x < 40; x++) { uint8_t *p = t + ((size_t)y * 40 + x) * 4; if (x < 20) { p[0] = 255; p[1] = 0; p[2] = 0; p[3] = 255; } else { p[0] = 0; p[1] = 0; p[2] = 255; p[3] = 0; } }
-      SdlImg g; int ok = sdl_png_write_rgba(pl, t, 40, 20) && sdl_load_rgba(pl, &g);
+      RgbaImg g; int ok = rgba_png_write(pl, t, 40, 20) && rgba_load(pl, &g);
       if (ok) { ok = g.w == 40 && g.h == 20 && sdl_near(g.rgba + ((size_t)5 * 40 + 5) * 4, 255, 0, 0, 0) && g.rgba[((size_t)5 * 40 + 5) * 4 + 3] == 255 && g.rgba[((size_t)5 * 40 + 30) * 4 + 3] == 0 && g.rgba[((size_t)5 * 40 + 30) * 4 + 2] == 255; free(g.rgba); }
       bad += sdl_ck("PNG com alfa: ida e volta, cor sem alfa preservada", ok); }
     /* fundo: parede cinza 100 de 200x100 com um gradiente vertical leve */
@@ -226,7 +184,7 @@ static int sdl_selftest(void) {
     for (int y = 0; y < BH; y++) for (int x = 0; x < BW; x++) for (int c = 0; c < 3; c++) bg[((size_t)y * BW + x) * 3 + c] = (uint8_t)(100 + y / 10);
     /* 2. caixa: o logo 40x20 (metade esquerda vermelha opaca, direita transparente) numa caixa 80x40 */
     { uint8_t t[40 * 20 * 4]; for (int y = 0; y < 20; y++) for (int x = 0; x < 40; x++) { uint8_t *p = t + ((size_t)y * 40 + x) * 4; p[0] = 255; p[1] = 0; p[2] = 0; p[3] = x < 20 ? 255 : 0; }
-      sdl_png_write_rgba(pl, t, 40, 20); sdp_png_write(pb, bg, BW, BH);
+      rgba_png_write(pl, t, 40, 20); sdp_png_write(pb, bg, BW, BH);
       int rc = sdl_run(pb, pl, "20,30,80,40", NULL, 0, po);
       uint8_t *o = rc ? NULL : sdp_load_image(po, BW, BH);
       bad += sdl_ck("--box: executa e grava", o != NULL);
@@ -241,7 +199,7 @@ static int sdl_selftest(void) {
     /* 3. perspectiva: quatro quadrantes de cores (TL vermelho, TR verde, BR azul, BL amarelo), trapezio */
     { uint8_t t[32 * 32 * 4]; for (int y = 0; y < 32; y++) for (int x = 0; x < 32; x++) { uint8_t *p = t + ((size_t)y * 32 + x) * 4; const int right = x >= 16, low = y >= 16;
           p[0] = !right && !low ? 255 : (!right && low ? 255 : 0); p[1] = right && !low ? 255 : (!right && low ? 255 : 0); p[2] = right && low ? 255 : 0; p[3] = 255; }
-      sdl_png_write_rgba(pl, t, 32, 32);
+      rgba_png_write(pl, t, 32, 32);
       int rc = sdl_run(pb, pl, NULL, "60,10,140,20,170,90,30,80", 0, po);
       uint8_t *o = rc ? NULL : sdp_load_image(po, BW, BH);
       bad += sdl_ck("--perspective: executa e grava", o != NULL);
@@ -258,7 +216,7 @@ static int sdl_selftest(void) {
     /* 4. casamento: logo branco opaco numa parede escura (60): sem --blend fica 255; com --blend escurece e continua mais claro que a parede */
     { for (size_t i = 0; i < (size_t)BW * BH * 3; i++) w[i] = (uint8_t)(60 + (i / 3 / BW) / 10);
       uint8_t t[40 * 20 * 4]; for (size_t i = 0; i < 40 * 20; i++) { t[4 * i] = t[4 * i + 1] = t[4 * i + 2] = 255; t[4 * i + 3] = i % 40 < 36 ? 255 : 0; }
-      sdl_png_write_rgba(pl, t, 40, 20); sdp_png_write(pb, w, BW, BH);
+      rgba_png_write(pl, t, 40, 20); sdp_png_write(pb, w, BW, BH);
       int rc = sdl_run(pb, pl, "60,30,80,40", NULL, 0, po); uint8_t *plain = rc ? NULL : sdp_load_image(po, BW, BH);
       rc = sdl_run(pb, pl, "60,30,80,40", NULL, 1, po); uint8_t *bl = rc ? NULL : sdp_load_image(po, BW, BH);
       if (plain && bl) {

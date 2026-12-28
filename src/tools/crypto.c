@@ -169,7 +169,7 @@ static int cyt_stream(CtCy *c, CyRun *r) {
     } else { CyBuf in = {0}; ok = cyt_input(c, &in, 0); if (ok) cyt_run(r, in.p, in.n); cy_free(&in); }
     free(f); free(e); return ok;
 }
-static const char CYT_HASHES[] = "sha256, sha224, sha384, sha512, sha512-256, sha3-224, sha3-256, sha3-384, sha3-512, shake128, shake256, blake2b, blake2s, md5 or sha1";
+static const char CYT_HASHES[] = "sha256, sha224, sha384, sha512, sha512-224, sha512-256, sha3-224, sha3-256, sha3-384, sha3-512, shake128, shake256, blake2b, blake2s, md5 or sha1";
 static int cyt_hash(CtCy *c) {
     if (!cyt_need(c, CYT_HASHES)) return 0;
     CyRun r = {0}; uint8_t *d; const int a = cy_hash_find(c->alg); if (a < 0) return cyt_err(c, "unknown hash %s: use %s", c->alg, CYT_HASHES);
@@ -350,7 +350,7 @@ static int cyt_failure(CtCy *c) {
 static const char CYT_LIST[] =
     "encode, decode: hex, base32, base32hex, base58, base58check, base64, base64url, base85, ascii85, url, url-form, punycode, idna, utf-8, utf-16le, utf-16be\n"
     "compress, decompress: gzip, zlib, deflate\nchecksum: crc32, crc32c, adler32, crc16\n"
-    "hash: sha224, sha256, sha384, sha512, sha512-256, sha3-224, sha3-256, sha3-384, sha3-512, shake128, shake256, blake2b, blake2s; insecure: md5, sha1\n"
+    "hash: sha224, sha256, sha384, sha512, sha512-224, sha512-256, sha3-224, sha3-256, sha3-384, sha3-512, shake128, shake256, blake2b, blake2s; insecure: md5, sha1\n"
     "mac: hmac-<hash>, blake2b, blake2s, aes-cmac\nderive: argon2id, argon2i, argon2d, scrypt, pbkdf2-<hash>, hkdf-<hash>\n"
     "keygen: ed25519, x25519, p256, p384, p521, secp256k1, rsa-2048, rsa-3072, rsa-4096\n"
     "encrypt, decrypt: aes-gcm, aes-gcm-siv, aes-ccm, chacha20-poly1305, xchacha20-poly1305, aes-kw (wraps keys), hpke (to an x25519 public key), rsa-oaep-sha256 (also sha384, sha512)\n"
@@ -366,10 +366,8 @@ static int cyt_zip(CtCy *c, int dec) {
     if (cyt_input(c, &in, dec ? 2 : 0)) { const char *e = NULL; if (dec) e = cy_decompress(&o, in.p, in.n, f); else cy_compress(&o, in.p, in.n, f); if (e) cyt_err(c, "%s", e); else { ok = cyt_emit(c, dec ? "" : "compressed", o.p ? o.p : in.p, o.n, dec ? 0 : 2, 0); if (ok && !dec) cyt_say(c, "\n%zu bytes became %zu", in.n, o.n); } }
     cy_free(&in); cy_free(&o); return ok;
 }
-static int cy_tool_on(void) { const char *e = getenv("KATANA_CRYPTO"); return !(e && !strcmp(e, "0")); }      /* KATANA_CRYPTO=0 tira a ferramenta */
 static void ct_crypto(const char *js, const char *end, char *out, size_t cap) {
     CtCy c = { js, end, out, cap, ct_str(js, end, "action"), ct_str(js, end, "algorithm"), ct_str(js, end, "output_encoding"), NULL }; const char *a = c.action ? c.action : ""; uint8_t mac[64]; int n, ok = 0; out[0] = 0;
-    if (!cy_tool_on()) { cyt_err(&c, "the Crypto tool is turned off (KATANA_CRYPTO=0)"); goto end; }
     if (c.alg && strncmp(c.alg, "0x", 2)) for (char *q = c.alg; *q; q++) *q = (char)tolower((unsigned char)*q);
     if (c.alg) for (char *q = c.alg; (q = strstr(q, "sha-")); ) memmove(q + 3, q + 4, strlen(q + 4) + 1);      /* SHA-256 e P-256 como nos textos */
     if (c.alg && !strncmp(c.alg, "p-", 2) && isdigit((unsigned char)c.alg[2])) memmove(c.alg + 1, c.alg + 2, strlen(c.alg + 2) + 1);
@@ -385,5 +383,5 @@ static void ct_crypto(const char *js, const char *end, char *out, size_t cap) {
     else if (!strcmp(a, "selftest")) { CyBuf o = {0}; const int bad = cy_selftest(&o); cyt_say(&c, "%s%s", bad ? "error: " : "", (char *)o.p); cy_free(&o); }
     else cyt_err(&c, "action must be list, encode, decode, compress, decompress, checksum, hash, mac, random, derive, keygen, encrypt, decrypt, sign, verify, exchange, hash-to-curve, field, point, failure or selftest");
     if (ok && c.warn) cyt_say(&c, "\n[insecure: %s]", c.warn);
-end: free(c.action); free(c.alg); free(c.oenc);
+    free(c.action); free(c.alg); free(c.oenc);
 }

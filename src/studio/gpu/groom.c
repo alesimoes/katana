@@ -1,0 +1,276 @@
+/* ---------- studio/gpu/groom.c: penteado em curvas (docs/studio/hair.md) ----------
+ * Um penteado e: guias (centenas, simuladas), fios (cada um com raiz, tres guias e pesos) e um estilo. O fio desenhado nao e guardado:
+ * sg_expand o refaz das guias, com mechas, ondas e arrepio, na CPU aqui e na placa em shaders/expand.comp, com as mesmas contas. */
+#define SG_GP 32                /* pontos de cada guia */
+#define SG_NP_MAX 160           /* pontos de cada fio */
+#define SG_PI 3.14159265358979f
+
+typedef struct { int nv, nt; VwV3 *p, *n; uint32_t *ix; } SgSurf;                 /* superficie de onde o cabelo nasce e em que bate */
+typedef struct { VwV3 o; float h; int n[3]; float *d; } SgSdf;                    /* distancia com sinal (dentro < 0) numa grade */
+typedef struct {
+    char name[24]; int comb;                /* 0 cai do repartido, 1 para tras, 2 para fora, 3 curto para a frente */
+    float len, len_rnd, fade;               /* metros; variacao; fracao do comprimento na borda do cabelo */
+    float lift, grav, part;                 /* o quanto levanta na raiz; peso; posicao do repartido (-1..1 da meia largura) */
+    float wave_r, wave_l, flat, frizz;      /* raio e passo da onda (m); 1 = helice, 0 = onda no plano; arrepio (fracao do comprimento) */
+    float clump; int per_clump;             /* forca e tamanho das mechas */
+    float rad, tip;                         /* raio do fio (m) e fracao dele na ponta */
+    float eu, ph, bm, bn, alpha;            /* melanina escura e clara, rugosidades, inclinacao da escama (graus) */
+    int strands, guides, np;
+} SgStyle;
+typedef struct { float root[3]; uint32_t g01, g2, w, clump, seed; } SgStrand;     /* 32 bytes; g01/g2: guias em 16 bits; w: dois pesos em 16 bits */
+typedef struct { SgStyle st; int ng, ns; float (*gp)[4]; float *glen; VwV3 *gn; SgStrand *s; } SgGroom;      /* gp: ng * SG_GP pontos, w = 1/massa */
+
+static const SgStyle SG_STYLE[] = {
+    /* nome      comb len   rnd  fade  lift grav part   raio   passo  flat frizz  clump n  raio_fio tip  eu    ph   bm   bn  alfa fios   guias np */
+    {"straight", 0, .34f, .13f, .80f, .16f, .55f, .25f, .0010f, .110f, 0.f, .010f, .55f, 40, 38e-6f, .35f, 1.6f, .30f, .22f, .30f, 2.5f, 120000, 900, 48},
+    {"wavy",     0, .32f, .16f, .75f, .26f, .45f, -.2f, .0070f, .075f, .55f, .016f, .72f, 60, 36e-6f, .35f, .75f, .65f, .25f, .32f, 2.5f, 120000, 900, 72},
+    {"curly",    0, .28f, .18f, .70f, .45f, .30f, .20f, .0085f, .026f, 1.f, .022f, .80f, 70, 36e-6f, .40f, 2.6f, .30f, .28f, .35f, 2.5f, 110000, 900, 112},
+    {"coily",    2, .115f, .16f, .62f, 1.0f, .04f, 9.f, .0030f, .0080f, 1.f, .060f, .55f, 24, 36e-6f, .50f, 6.0f, .20f, .32f, .38f, 2.5f, 130000, 700, 128},
+    {"back",     1, .17f, .12f, .55f, .45f, .35f, 9.f, .0012f, .080f, 0.f, .012f, .62f, 45, 38e-6f, .35f, 3.2f, .25f, .22f, .30f, 2.5f, 120000, 900, 40},
+    {"crop",     3, .040f, .30f, .30f, .30f, .10f, 9.f, .0008f, .040f, .3f, .022f, .38f, 18, 38e-6f, .30f, 4.0f, .20f, .25f, .32f, 2.5f, 120000, 900, 20},
+    {"fade",     2, .012f, .25f, .30f, .60f, .02f, 9.f, .0011f, .0045f, 1.f, .050f, .35f, 12, 38e-6f, .60f, 6.0f, .20f, .32f, .38f, 2.5f, 130000, 700, 40},
+    {"buzz",     2, .007f, .20f, .60f, 1.0f, .02f, 9.f, .0002f, .010f, 1.f, .080f, .00f, 1, 38e-6f, .60f, 6.0f, .20f, .30f, .35f, 2.5f, 110000, 700, 6},
+};
+#define SG_NSTYLE ((int)(sizeof SG_STYLE / sizeof SG_STYLE[0]))
+static const SgStyle *sg_style(const char *n) { for (int i = 0; i < SG_NSTYLE; i++) if (!strcmp(SG_STYLE[i].name, n)) return &SG_STYLE[i]; return NULL; }
+
+/* ---- sorteio: as mesmas contas em shaders/common.glsl ---- */
+static uint32_t sg_hash(uint32_t v) { v = v * 747796405u + 2891336453u; v = ((v >> ((v >> 28) + 4u)) ^ v) * 277803737u; return (v >> 22) ^ v; }
+static float sg_rnd(uint32_t seed, uint32_t k) { return (float)(sg_hash(seed ^ sg_hash(k)) >> 8) * (1.f / 16777216.f); }
+static float sg_smooth(float a, float b, float x) { x = vw_clampf((x - a) / (b - a), 0, 1);      /* a > b inverte */ return x * x * (3 - 2 * x); }
+static VwV3 sg_mix(VwV3 a, VwV3 b, float t) { return vw3_add(a, vw3_mul(vw3_sub(b, a), t)); }
+
+/* ---- distancia ate a cabeca ---- */
+static float sg_tri_dist2(VwV3 p, VwV3 a, VwV3 b, VwV3 c, float *u, float *v) {      /* ponto mais perto de um triangulo (Ericson 2004) */
+    const VwV3 ab = vw3_sub(b, a), ac = vw3_sub(c, a), ap = vw3_sub(p, a); const float d1 = vw3_dot(ab, ap), d2 = vw3_dot(ac, ap); float s = 0, t = 0;
+    const VwV3 bp = vw3_sub(p, b), cp = vw3_sub(p, c); const float d3 = vw3_dot(ab, bp), d4 = vw3_dot(ac, bp), d5 = vw3_dot(ab, cp), d6 = vw3_dot(ac, cp);
+    const float vc = d1 * d4 - d3 * d2, vb = d5 * d2 - d1 * d6, va = d3 * d6 - d5 * d4;
+    if (d1 <= 0 && d2 <= 0) { } else if (d3 >= 0 && d4 <= d3) s = 1; else if (d6 >= 0 && d5 <= d6) t = 1;
+    else if (vc <= 0 && d1 >= 0 && d3 <= 0) s = d1 / (d1 - d3); else if (vb <= 0 && d2 >= 0 && d6 <= 0) t = d2 / (d2 - d6);
+    else if (va <= 0 && d4 - d3 >= 0 && d5 - d6 >= 0) { t = (d4 - d3) / ((d4 - d3) + (d5 - d6)); s = 1 - t; }
+    else { const float k = 1 / (va + vb + vc); s = vb * k; t = vc * k; }
+    const VwV3 q = vw3_add(a, vw3_add(vw3_mul(ab, s), vw3_mul(ac, t))), d = vw3_sub(p, q); *u = s; *v = t; return vw3_dot(d, d);
+}
+/* faixa de `band` metros em volta da superficie; longe dela fora vale +band, e dentro (alcancado por varredura) -band */
+static void sg_sdf_make(SgSdf *g, const SgSurf *m, VwV3 lo, VwV3 hi, float h, float band) {
+    g->o = lo; g->h = h; g->n[0] = (int)((hi.x - lo.x) / h) + 2; g->n[1] = (int)((hi.y - lo.y) / h) + 2; g->n[2] = (int)((hi.z - lo.z) / h) + 2;
+    const int nx = g->n[0], ny = g->n[1], nz = g->n[2]; const size_t N = (size_t)nx * ny * nz; g->d = xalloc(N, sizeof(float)); float *best = xalloc(N, sizeof(float)); int8_t *sg = xalloc(N, 1);
+    for (size_t i = 0; i < N; i++) best[i] = band * band;
+    for (int t = 0; t < m->nt; t++) {
+        const uint32_t *ix = m->ix + (size_t)t * 3; const VwV3 a = m->p[ix[0]], b = m->p[ix[1]], c = m->p[ix[2]], l = vw3_min(a, vw3_min(b, c)), u = vw3_max(a, vw3_max(b, c));
+        int r[6]; const float lo3[3] = {l.x - lo.x, l.y - lo.y, l.z - lo.z}, hi3[3] = {u.x - lo.x, u.y - lo.y, u.z - lo.z}; int skip = 0;
+        for (int k = 0; k < 3; k++) { r[k] = (int)floorf((lo3[k] - band) / h); r[k + 3] = (int)ceilf((hi3[k] + band) / h); if (r[k] < 0) r[k] = 0; if (r[k + 3] > g->n[k] - 1) r[k + 3] = g->n[k] - 1; if (r[k] > r[k + 3]) skip = 1; }
+        if (skip) continue;
+        for (int z = r[2]; z <= r[5]; z++) for (int y = r[1]; y <= r[4]; y++) for (int x = r[0]; x <= r[3]; x++) {
+            const VwV3 p = vw_v3(lo.x + x * h, lo.y + y * h, lo.z + z * h); float s, v; const float d2 = sg_tri_dist2(p, a, b, c, &s, &v); const size_t i = ((size_t)z * ny + y) * nx + x;
+            if (d2 >= best[i]) continue;
+            best[i] = d2; const VwV3 q = vw3_add(a, vw3_add(vw3_mul(vw3_sub(b, a), s), vw3_mul(vw3_sub(c, a), v)));
+            const VwV3 n = vw3_add(vw3_mul(m->n[ix[0]], 1 - s - v), vw3_add(vw3_mul(m->n[ix[1]], s), vw3_mul(m->n[ix[2]], v))); sg[i] = vw3_dot(vw3_sub(p, q), n) < 0 ? -1 : 1;
+        }
+    }
+    for (int z = 0; z < nz; z++) for (int y = 0; y < ny; y++) {      /* longe da faixa: o sinal do ultimo ponto conhecido na linha */
+        int s = 1; for (int x = 0; x < nx; x++) { const size_t i = ((size_t)z * ny + y) * nx + x; if (sg[i]) s = sg[i]; g->d[i] = sqrtf(best[i]) * (float)s; }
+    }
+    free(best); free(sg);
+}
+static float sg_sdf_at(const SgSdf *g, VwV3 p, VwV3 *grad) {
+    if (!g || !g->d) return 1;
+    float f[3] = {(p.x - g->o.x) / g->h, (p.y - g->o.y) / g->h, (p.z - g->o.z) / g->h}; int c[3];
+    for (int k = 0; k < 3; k++) { if (f[k] < 0 || f[k] >= (float)(g->n[k] - 1)) return 1; c[k] = (int)f[k]; f[k] -= (float)c[k]; }
+    const size_t nx = (size_t)g->n[0], ny = (size_t)g->n[1]; const float *d = g->d + ((size_t)c[2] * ny + (size_t)c[1]) * nx + (size_t)c[0], *e = d + nx * ny; const float x = f[0], y = f[1], z = f[2];
+#define L(a, b, t) ((a) + ((b) - (a)) * (t))
+    const float a0 = L(d[0], d[1], x), a1 = L(d[nx], d[nx + 1], x), b0 = L(e[0], e[1], x), b1 = L(e[nx], e[nx + 1], x), a = L(a0, a1, y), b = L(b0, b1, y);
+    if (grad) *grad = vw3_norm(vw_v3(L(L(d[1] - d[0], d[nx + 1] - d[nx], y), L(e[1] - e[0], e[nx + 1] - e[nx], y), z), L(a1 - a0, b1 - b0, z), b - a));
+    return L(a, b, z);
+#undef L
+}
+static VwV3 sg_push(const SgSdf *g, VwV3 p, float gap) { VwV3 n; const float d = sg_sdf_at(g, p, &n); return d < gap ? vw3_add(p, vw3_mul(n, gap - d)) : p; }
+
+/* ---- onde nasce cabelo: a linha do cabelo em volta do centro da cabeca ---- */
+typedef struct { VwV3 c; VwV3 r; } SgHead;      /* centro e meias medidas da cabeca (largura, altura, fundo); o rosto olha para +z */
+/* 0 fora, 1 dentro, entre os dois perto da borda. Angulos: az 0 = testa, 180 = nuca */
+static float sg_scalp(const SgHead *h, VwV3 p) {
+    const VwV3 d = vw_v3((p.x - h->c.x) / h->r.x, (p.y - h->c.y) / h->r.y, (p.z - h->c.z) / h->r.z); const float az = fabsf(atan2f(d.x, d.z)) * 180 / SG_PI, el = atan2f(d.y, sqrtf(d.x * d.x + d.z * d.z)) * 180 / SG_PI;
+    static const float K[][2] = {{0, 38}, {20, 38}, {38, 36}, {54, 25}, {68, 8}, {78, 2}, {88, 8}, {104, 5}, {122, -14}, {145, -27}, {180, -30}};      /* testa, entrada, costeleta, orelha, nuca */
+    float lim = K[10][1]; for (int i = 0; i < 10; i++) if (az <= K[i + 1][0]) { lim = K[i][1] + (K[i + 1][1] - K[i][1]) * sg_smooth(0, 1, (az - K[i][0]) / (K[i + 1][0] - K[i][0])); break; }
+    lim += 1.1f * sinf(d.x * 23.f + 1.3f) + .8f * sinf(d.x * 51.f + d.z * 37.f) + .5f * sinf(d.x * 117.f + d.z * 71.f) - 1.f; return sg_smooth(-3.0f, 3.0f, el - lim);      /* a linha de verdade nao e lisa */
+}
+
+/* corte curto: o comprimento por lugar. Inteiro no alto, maquina nos lados e na nuca */
+static float sg_cut(const SgStyle *st, const SgHead *h, VwV3 p) {
+    const int fade = !strcmp(st->name, "fade"); if (st->comb != 3 && !fade) return 1; const float ly = (p.y - h->c.y) / h->r.y, lz = (p.z - h->c.z) / h->r.z, k = sg_smooth(.18f, .78f, ly + .10f * sg_smooth(0, 1, lz));
+    return fade ? .55f + .45f * k : fmaxf(.45f + .55f * k, .80f * sg_smooth(-.30f, -.75f, lz) * sg_smooth(-.70f, .05f, ly));
+}
+
+/* ---- guias ---- */
+static VwV3 sg_comb(const SgStyle *st, const SgHead *h, VwV3 root, VwV3 n) {      /* para onde a raiz e penteada, rente a cabeca */
+    const float lx = (root.x - h->c.x) / h->r.x, lz = (root.z - h->c.z) / h->r.z, ly = (root.y - h->c.y) / h->r.y; VwV3 d;
+    if (st->comb == 1) d = vw_v3(.15f * lx, .10f, -1);
+    else if (st->comb == 2) d = n;
+    else if (st->comb == 3) { const float k = sg_smooth(.35f, .80f, ly), f = sg_smooth(.15f, .60f, lz), q = sg_smooth(.0f, .75f, lx); d = sg_mix(vw_v3(0, -1, -.25f * sg_smooth(-.8f, .2f, lz)), sg_mix(vw_v3(.55f, .05f - .9f * q, .75f - .5f * q), vw_v3(.80f, .50f - 1.4f * q, -.10f - .2f * q), f), k); }      /* lados para baixo, alto para a frente e para o lado, testa para cima e para o lado */
+    else { const float s = lx - st->part; const float side = s >= 0 ? 1.f : -1.f, k = sg_smooth(.55f, 1.f, ly); d = vw_v3(side * (.35f + .65f * k), -.15f - .85f * (1 - k), lz > .25f ? -.38f - .25f * (1 - k) : -.42f); const float fr = sg_smooth(.35f, .75f, lz) * sg_smooth(.25f, .5f, ly); d = sg_mix(d, vw_v3(side, .05f, -.62f), .75f * fr); }      /* na testa a raiz vai para tras e para o lado antes de cair */
+    const VwV3 t = vw3_sub(d, vw3_mul(n, vw3_dot(d, n))); return st->comb == 2 ? n : vw3_norm(t);
+}
+static void sg_grow(const SgStyle *st, const SgHead *h, const SgSdf *sdf, VwV3 root, VwV3 n, float len, uint32_t seed, float (*o)[4]) {
+    const VwV3 comb = sg_comb(st, h, root, n); VwV3 d = vw3_norm(vw3_add(vw3_mul(n, .08f + st->lift), vw3_mul(comb, st->comb == 2 ? .2f : 1.f))), p = root; const float step = len / (SG_GP - 1);
+    d = vw3_norm(vw3_add(d, vw_v3((sg_rnd(seed, 1) - .5f) * .22f, (sg_rnd(seed, 2) - .5f) * .16f, (sg_rnd(seed, 3) - .5f) * .22f)));
+    const float slow = st->comb ? .05f : .05f + .05f * sg_smooth(.35f, .75f, (root.z - h->c.z) / h->r.z);
+    for (int k = 0; k < SG_GP; k++) {
+        o[k][0] = p.x; o[k][1] = p.y; o[k][2] = p.z; o[k][3] = k < 2 ? 0.f : 1.f;
+        const float t = (float)k * step, g = st->grav * vw_clampf(t / slow, .20f, 1.f) * step * 95.f;      /* o peso vence a raiz ao longo de uns 5 cm */
+        d = vw3_norm(vw3_add(vw3_mul(d, 1), vw_v3(0, -g, 0)));
+        if (st->comb != 2 && t < .07f) d = vw3_norm(vw3_add(d, vw3_mul(comb, step * (st->comb ? 45.f : 26.f) * (1 - t / .07f))));
+        VwV3 q = vw3_add(p, vw3_mul(d, step)), gn; const float gap = .0025f + .010f * st->lift * vw_clampf(t / .03f, 0, 1), dist = sg_sdf_at(sdf, q, &gn);
+        if (dist < gap) {
+            q = vw3_add(q, vw3_mul(gn, gap - dist)); VwV3 e = vw3_sub(q, p); const float side = root.x > h->c.x ? 1.f : -1.f;
+            if (st->comb == 0 && (q.y - h->c.y) / h->r.y < -1.f && gn.y > .2f) { if (e.x * side > 0) e.x *= .15f; e.z += (root.z > h->c.z - .15f * h->r.z ? 1.f : -1.f) * step * .8f; }      /* no ombro o cabelo cai para a frente ou para tras, nao se deita ao longo do braco */
+            d = vw3_norm(e); q = vw3_add(p, vw3_mul(d, step)); }
+        if (st->comb == 0 && k > 1) {      /* o cabelo emoldura o rosto: a guia que cairia sobre ele escorrega para o lado do repartido em que nasceu */
+            const float lx = (q.x - h->c.x) / h->r.x, ly = (q.y - h->c.y) / h->r.y, lz = (q.z - h->c.z) / h->r.z, side = (root.x - h->c.x) / h->r.x >= st->part ? 1.f : -1.f, W = .80f * sg_smooth(.72f, .15f, ly) * sg_smooth(-.05f, .25f, lz) * (1 - .25f * sg_smooth(-1.1f, -1.6f, ly)); const float miss = W - lx * side;
+            if (miss > 0) { q.x += side * fminf(miss, 1.f) * .20f * h->r.x; d = vw3_norm(vw3_sub(q, p)); q = vw3_add(p, vw3_mul(d, step)); }
+        }
+        p = q;
+    }
+}
+/* o fio cobre o olho, a sobrancelha ou o meio do rosto? */
+static int sg_on_face(const SgHead *h, const float (*p)[4], int np) {
+    int f = 0; for (int k = np / 12 + 1; k < np; k++) { const float x = fabsf(p[k][0] - h->c.x) / h->r.x, y = (p[k][1] - h->c.y) / h->r.y, z = (p[k][2] - h->c.z) / h->r.z; if (y <= -1.05f && y > -2.1f && x < .60f && z > -.25f) { f = 1; continue; } if (z < .25f || y < -1.05f || y > .45f) continue; if (y < .32f && y > -.35f && x < .72f) return 2; if (x < .66f) f = 1; }
+    return f;
+}
+typedef struct { float cell; int n[3]; VwV3 o; int *head, *next; } SgGrid;      /* busca de vizinhos em grade */
+static void sg_grid_make(SgGrid *g, const VwV3 *p, int n, float cell) {
+    VwV3 lo = p[0], hi = p[0]; for (int i = 1; i < n; i++) { lo = vw3_min(lo, p[i]); hi = vw3_max(hi, p[i]); }
+    g->cell = cell; g->o = lo; g->n[0] = (int)((hi.x - lo.x) / cell) + 1; g->n[1] = (int)((hi.y - lo.y) / cell) + 1; g->n[2] = (int)((hi.z - lo.z) / cell) + 1;
+    const size_t N = (size_t)g->n[0] * g->n[1] * g->n[2]; g->head = xalloc(N, sizeof(int)); g->next = xalloc((size_t)n, sizeof(int)); for (size_t i = 0; i < N; i++) g->head[i] = -1;
+    for (int i = 0; i < n; i++) { const size_t c = ((size_t)((p[i].z - lo.z) / cell) * g->n[1] + (size_t)((p[i].y - lo.y) / cell)) * g->n[0] + (size_t)((p[i].x - lo.x) / cell); g->next[i] = g->head[c]; g->head[c] = i; }
+}
+static int sg_grid_near(const SgGrid *g, const VwV3 *p, VwV3 q, int want, int *id, float *d2) {      /* os `want` mais perto; aumenta o raio ate garantir */
+    const int c[3] = {(int)floorf((q.x - g->o.x) / g->cell), (int)floorf((q.y - g->o.y) / g->cell), (int)floorf((q.z - g->o.z) / g->cell)}; int k = 0; const int far = g->n[0] + g->n[1] + g->n[2];
+    for (int r = 0; r <= far; r++) {
+        for (int z = c[2] - r; z <= c[2] + r; z++) { if (z < 0 || z >= g->n[2]) continue; for (int y = c[1] - r; y <= c[1] + r; y++) { if (y < 0 || y >= g->n[1]) continue; for (int x = c[0] - r; x <= c[0] + r; x++) {
+            if (x < 0 || x >= g->n[0] || (abs(x - c[0]) != r && abs(y - c[1]) != r && abs(z - c[2]) != r)) continue;
+            for (int i = g->head[((size_t)z * g->n[1] + y) * g->n[0] + x]; i >= 0; i = g->next[i]) {
+                const VwV3 e = vw3_sub(p[i], q); const float d = vw3_dot(e, e); int a = k < want ? k++ : want; if (a == want) { if (d >= d2[want - 1]) continue; a = want - 1; }
+                while (a && d2[a - 1] > d) { d2[a] = d2[a - 1]; id[a] = id[a - 1]; a--; } d2[a] = d; id[a] = i;
+            }
+        } } }
+        if (k == want && d2[want - 1] <= (float)(r * r) * g->cell * g->cell) break;
+    }
+    return k;
+}
+static void sg_grid_free(SgGrid *g) { free(g->head); free(g->next); }
+
+typedef struct { VwV3 p, n; float edge; } SgRoot;
+/* n raizes espalhadas por igual na area do couro cabeludo; `edge` rareia os fios na borda */
+static int sg_roots(const SgSurf *m, const SgHead *h, int n, uint32_t seed, int edge, SgRoot *out) {
+    double *cum = xalloc((size_t)m->nt + 1, sizeof *cum); double tot = 0;
+    for (int t = 0; t < m->nt; t++) {
+        const uint32_t *x = m->ix + (size_t)t * 3; const VwV3 a = m->p[x[0]], b = m->p[x[1]], c = m->p[x[2]]; const float w = fmaxf(sg_scalp(h, a), fmaxf(sg_scalp(h, b), sg_scalp(h, c)));
+        const VwV3 N = vw3_add(m->n[x[0]], vw3_add(m->n[x[1]], m->n[x[2]])), rel = vw3_sub(a, h->c);
+        if (w > 0 && vw3_dot(N, rel) > 0) tot += vw3_len(vw3_cross(vw3_sub(b, a), vw3_sub(c, a)));
+        cum[t] = tot;
+    }
+    int k = 0; if (tot > 0) for (uint32_t i = 0; k < n && i < (uint32_t)n * 24u; i++) {
+        const double u = tot * fmod((double)i * 0.6180339887498949 + sg_rnd(seed, 77), 1.0); int a = 0, b = m->nt - 1; while (a < b) { const int c = (a + b) / 2; if (cum[c] > u) b = c; else a = c + 1; }
+        const uint32_t *x = m->ix + (size_t)a * 3; float s = sg_rnd(seed + i, 11), t = sg_rnd(seed + i, 12); if (s + t > 1) { s = 1 - s; t = 1 - t; }
+        const VwV3 p = vw3_add(vw3_mul(m->p[x[0]], 1 - s - t), vw3_add(vw3_mul(m->p[x[1]], s), vw3_mul(m->p[x[2]], t))); const float e = sg_scalp(h, p);
+        if (e <= .02f || (edge && sg_rnd(seed + i, 13) > e * (p.z > h->c.z && sg_scalp(h, vw_v3(p.x, p.y - .020f, p.z)) < .5f ? 1.f : .60f))) continue;      /* na linha da testa os fios nascem mais juntos */
+        out[k].p = p; out[k].n = vw3_norm(vw3_add(vw3_mul(m->n[x[0]], 1 - s - t), vw3_add(vw3_mul(m->n[x[1]], s), vw3_mul(m->n[x[2]], t)))); out[k++].edge = e;
+    }
+    free(cum); return k;
+}
+static void sg_groom_free(SgGroom *g) { free(g->gp); free(g->glen); free(g->gn); free(g->s); memset(g, 0, sizeof *g); }
+static void sg_expand(const SgGroom *g, const float (*gp)[4], const SgSdf *sdf, int i, float (*o)[4]);
+static int sg_groom_make(SgGroom *g, const SgStyle *st, const SgSurf *m, const SgHead *h, const SgSdf *sdf, uint32_t seed) {
+    memset(g, 0, sizeof *g); g->st = *st; const int want = st->guides * 6;
+    SgRoot *r = xalloc((size_t)want, sizeof *r); int n = sg_roots(m, h, want, seed, 0, r); if (n < 16) { free(r); return 0; }
+    /* guias: das candidatas fica sempre a mais longe das escolhidas, o que cobre a cabeca por igual */
+    float *dd = xalloc((size_t)n, sizeof(float)); for (int i = 0; i < n; i++) dd[i] = 1e9f;
+    g->ng = n < st->guides ? n : st->guides; g->gp = xalloc((size_t)g->ng * SG_GP, sizeof *g->gp); g->glen = xalloc((size_t)g->ng, sizeof(float)); g->gn = xalloc((size_t)g->ng, sizeof(VwV3)); VwV3 *gr = xalloc((size_t)g->ng, sizeof *gr);
+    for (int k = 0, cur = 0; k < g->ng; k++) {
+        const SgRoot R = r[cur]; gr[k] = R.p; g->gn[k] = R.n; const float e = sg_smooth(0.f, 1.f, R.edge);
+        g->glen[k] = st->len * sg_cut(st, h, R.p) * (st->fade + (1 - st->fade) * e) * (1 + st->len_rnd * (sg_rnd(seed + (uint32_t)k, 21) - .5f));
+        sg_grow(st, h, sdf, R.p, R.n, g->glen[k], seed + (uint32_t)k * 7919u, g->gp + (size_t)k * SG_GP);
+        dd[cur] = -1; float best = -1; for (int i = 0; i < n; i++) { if (dd[i] < 0) continue; const VwV3 v = vw3_sub(r[i].p, R.p); const float q = vw3_dot(v, v); if (q < dd[i]) dd[i] = q; if (dd[i] > best) { best = dd[i]; cur = i; } }
+    }
+    free(dd); free(r);
+    r = xalloc((size_t)st->strands, sizeof *r); g->ns = sg_roots(m, h, st->strands, seed + 1000003u, 1, r); g->s = xalloc((size_t)g->ns + 1, sizeof *g->s);
+    const int nc = st->per_clump > 1 ? g->ns / st->per_clump + 1 : 0; VwV3 *cr = xalloc((size_t)nc + 1, sizeof *cr); for (int i = 0; i < nc; i++) cr[i] = r[i].p;      /* os primeiros nc fios sao os centros das mechas */
+    SgGrid gg, cg; sg_grid_make(&gg, gr, g->ng, .012f); if (nc) sg_grid_make(&cg, cr, nc, .006f);
+    for (int i = 0; i < g->ns; i++) {
+        SgStrand *s = &g->s[i]; int id[4] = {0, 0, 0, 0}, ci = i; float d[4]; s->root[0] = r[i].p.x; s->root[1] = r[i].p.y; s->root[2] = r[i].p.z; s->seed = sg_hash(seed + (uint32_t)i * 2654435761u);
+        const int k = sg_grid_near(&gg, gr, r[i].p, 4, id, d); float w[3] = {1, 0, 0}, sum = 0; const float R = k > 3 ? d[3] : d[k - 1] * 1.2f + 1e-12f;
+        /* guias que caem para lados opostos do repartido nao se misturam: o fio iria reto pelo meio */
+        const VwV3 t0 = vw3_sub(vw_v3(g->gp[id[0] * SG_GP + 9][0], g->gp[id[0] * SG_GP + 9][1], g->gp[id[0] * SG_GP + 9][2]), gr[id[0]]);
+        for (int j = 0; j < 3; j++) { w[j] = j < k ? powf(vw_clampf(1 - d[j] / R, 0.001f, 1), 2) : 0; const VwV3 tj = vw3_sub(vw_v3(g->gp[id[j] * SG_GP + 9][0], g->gp[id[j] * SG_GP + 9][1], g->gp[id[j] * SG_GP + 9][2]), gr[id[j]]); w[j] *= sg_smooth(.6f, .92f, vw3_dot(vw3_norm(t0), vw3_norm(tj))); sum += w[j]; }
+        s->g01 = (uint32_t)id[0] | (uint32_t)id[1] << 16; s->g2 = (uint32_t)id[2] | (uint32_t)(65535.f * (r[i].edge > .7f || sg_rnd(s->seed, 16) < r[i].edge ? 1.f : vw_clampf(.05f + .5f * sg_rnd(s->seed, 15), .05f, 1.f))) << 16;      /* na borda, alguns fios curtos */
+        s->w = (uint32_t)(w[0] / sum * 65535.f + .5f) | (uint32_t)(w[1] / sum * 65535.f + .5f) << 16;
+        if (nc && i >= nc) { int c1; float cd; sg_grid_near(&cg, cr, r[i].p, 1, &c1, &cd); ci = c1; }
+        s->clump = (uint32_t)ci;
+    }
+    sg_grid_free(&gg); if (nc) sg_grid_free(&cg);
+    if (st->comb == 0) {      /* tira o fio que mesmo assim passaria na frente do olho, e quase todos os do rosto; os centros das mechas ficam (sao poucos) mas encurtam */
+        float (*p)[4] = xalloc((size_t)st->np, sizeof *p); int k = nc; for (int i = 0; i < g->ns; i++) { int f = 0; if (r[i].p.z > h->c.z - .3f * h->r.z) { sg_expand(g, (const float (*)[4])g->gp, sdf, i, p); f = sg_on_face(h, (const float (*)[4])p, st->np); } const int cut = f == 2 || (f && sg_rnd(g->s[i].seed, 17) > .002f); if (i < nc) { if (cut) g->s[i].g2 = (g->s[i].g2 & 65535u) | 1500u << 16; } else if (!cut) g->s[k++] = g->s[i]; }
+        free(p); g->ns = k;
+    }
+    free(cr); free(gr); free(r); return g->ns > 0;
+}
+
+/* ---- o fio desenhado, a partir das guias (igual a shaders/expand.comp) ---- */
+static VwV3 sg_guide_at(const SgGroom *g, const float (*gp)[4], int id, float u) {      /* deslocamento desde a raiz da guia; u em [0, SG_GP - 1] */
+    const float (*p)[4] = gp + (size_t)id * SG_GP; int i = (int)u; if (i > SG_GP - 2) i = SG_GP - 2; const float t = u - (float)i; const float *a = p[i ? i - 1 : 0], *b = p[i], *c = p[i + 1], *d = p[i + 2 < SG_GP ? i + 2 : SG_GP - 1]; float o[3]; (void)g;
+    for (int k = 0; k < 3; k++) { const float m0 = .5f * (c[k] - a[k]), m1 = .5f * (d[k] - b[k]), t2 = t * t, t3 = t2 * t; o[k] = (2 * t3 - 3 * t2 + 1) * b[k] + (t3 - 2 * t2 + t) * m0 + (3 * t2 - 2 * t3) * c[k] + (t3 - t2) * m1 - p[0][k]; }
+    return vw_v3(o[0], o[1], o[2]);
+}
+static VwV3 sg_base(const SgGroom *g, const float (*gp)[4], const SgStrand *s, float u) {
+    const float a = (float)(s->w & 65535u) / 65535.f, b = (float)(s->w >> 16) / 65535.f, c = 1 - a - b; VwV3 r = vw3_add(vw_v3(s->root[0], s->root[1], s->root[2]), vw3_mul(sg_guide_at(g, gp, (int)(s->g01 & 65535u), u), a));
+    if (b > 0) r = vw3_add(r, vw3_mul(sg_guide_at(g, gp, (int)(s->g01 >> 16), u), b));
+    if (c > 1e-4f) r = vw3_add(r, vw3_mul(sg_guide_at(g, gp, (int)(s->g2 & 65535u), u), c));
+    return r;
+}
+/* np pontos: x, y, z, raio */
+static void sg_expand(const SgGroom *g, const float (*gp)[4], const SgSdf *sdf, int i, float (*o)[4]) {
+    const SgStyle *st = &g->st; const SgStrand *s = &g->s[i], *c = &g->s[s->clump]; const int np = st->np; const float r1 = sg_rnd(s->seed, 1), cut = (1 - fminf(.85f, st->len_rnd * (1.1f * sg_rnd(c->seed, 12) + .6f * r1 + 2.6f * r1 * r1 * r1 * r1 * r1))) * (float)(s->g2 >> 16) / 65535.f;      /* a mecha varia, o fio varia, e poucos ficam bem mais curtos: ponta desfiada */
+    const float sm = fminf(1.f, cut * 2); const int fly = sg_rnd(s->seed, 2) < .025f; const float cl = fly ? 0.f : st->clump * (.75f + .5f * sg_rnd(s->seed, 3)), fz = st->frizz * (fly ? 3.f : .35f + sg_rnd(s->seed, 4)) * st->len * sm * sm;
+    const float ph0 = 2 * SG_PI * (sg_rnd(c->seed, 5) + (.10f + .9f * (1 - st->clump)) * (sg_rnd(s->seed, 6) - .5f)), wr = st->wave_r * sm * sm * (.75f + .5f * sg_rnd(c->seed, 7)), wl = st->wave_l * (.8f + .4f * sg_rnd(c->seed, 8));
+    const float f1 = 2 * SG_PI * sg_rnd(s->seed, 9), f2 = 2 * SG_PI * sg_rnd(s->seed, 10), f3 = 2 * SG_PI * sg_rnd(s->seed, 11);
+    const VwV3 off = vw_v3(s->root[0] - c->root[0], s->root[1] - c->root[1], s->root[2] - c->root[2]); VwV3 prev = vw_v3(0, 0, 0), T = vw_v3(0, 1, 0), N = vw_v3(1, 0, 0); float arc = 0;
+    for (int k = 0; k < np; k++) {
+        const float t = (float)k / (float)(np - 1), u = t * cut * (SG_GP - 1); VwV3 p = sg_base(g, gp, s, u);
+        if (cl > 0 && s->clump != (uint32_t)i) { const float m = vw_clampf(cl * sg_smooth(0.f, .55f, t), 0, .97f); p = sg_mix(p, vw3_add(sg_base(g, gp, c, u), vw3_mul(off, .35f)), m); }
+        const VwV3 e = k ? vw3_sub(p, prev) : vw3_sub(sg_base(g, gp, s, u + .25f), p), T2 = vw3_norm(e); if (k) arc += vw3_len(e);
+        if (!k) N = vw3_norm(vw3_cross(T2, fabsf(T2.y) < .8f ? vw_v3(0, 1, 0) : vw_v3(1, 0, 0))); else N = vw3_norm(vw3_sub(N, vw3_mul(T2, vw3_dot(N, T2))));
+        T = T2; prev = p; const VwV3 B = vw3_cross(T, N); const float ph = ph0 + 2 * SG_PI * arc / wl, r = wr * sg_smooth(0.f, .16f, t);
+        VwV3 q = vw3_add(p, vw3_add(vw3_mul(N, r * cosf(ph)), vw3_mul(B, r * st->flat * sinf(ph))));
+        const float z = fz * t; q = vw3_add(q, vw_v3(z * sinf(f1 + 7.3f * t) , z * .7f * sinf(f2 + 9.1f * t), z * sinf(f3 + 8.2f * t)));
+        if (k) q = sg_push(sdf, q, .0006f + .0016f * vw_clampf(t * 8, 0, 1)); 
+        o[k][0] = q.x; o[k][1] = q.y; o[k][2] = q.z; o[k][3] = st->rad * (1 - (1 - st->tip) * t * t * t);
+    }
+}
+
+/* ---- arquivo .kgroom: cabecalho, estilo, guias em 16 bits (relativas a raiz) e fios ---- */
+typedef struct { char magic[8]; uint32_t ver, ng, ns, gp, st; float scale; } SgHdr;
+static int sg_groom_save(const SgGroom *g, const char *path) {
+    SgHdr h = {"KGROOM1", 1, (uint32_t)g->ng, (uint32_t)g->ns, SG_GP, sizeof(SgStyle), 0}; float m = 1e-6f;
+    for (int i = 0; i < g->ng * SG_GP; i++) for (int c = 0; c < 3; c++) m = fmaxf(m, fabsf(g->gp[i][c] - g->gp[i / SG_GP * SG_GP][c]));
+    h.scale = m / 32767.f; FILE *f = fopen(path, "wb"); if (!f) return 0; int ok = fwrite(&h, sizeof h, 1, f) == 1 && fwrite(&g->st, sizeof g->st, 1, f) == 1;
+    for (int k = 0; k < g->ng && ok; k++) {
+        int16_t q[SG_GP][3]; const float (*p)[4] = g->gp + (size_t)k * SG_GP; const float hd[7] = {p[0][0], p[0][1], p[0][2], g->gn[k].x, g->gn[k].y, g->gn[k].z, g->glen[k]};
+        for (int i = 0; i < SG_GP; i++) for (int c = 0; c < 3; c++) q[i][c] = (int16_t)lrintf((p[i][c] - p[0][c]) / h.scale);
+        ok = fwrite(hd, sizeof hd, 1, f) == 1 && fwrite(q, sizeof q, 1, f) == 1;
+    }
+    ok = ok && fwrite(g->s, sizeof *g->s, (size_t)g->ns, f) == (size_t)g->ns; return fclose(f) == 0 && ok;
+}
+static int sg_groom_load(SgGroom *g, const char *path) {
+    memset(g, 0, sizeof *g); FILE *f = fopen(path, "rb"); SgHdr h; if (!f) return 0;
+    int ok = fread(&h, sizeof h, 1, f) == 1 && !memcmp(h.magic, "KGROOM1", 8) && h.ver == 1 && h.gp == SG_GP && h.st == sizeof(SgStyle) && h.ng > 0 && h.ng < 65536 && h.ns > 0 && h.ns < 2000000 && fread(&g->st, sizeof g->st, 1, f) == 1 && g->st.np >= 4 && g->st.np <= SG_NP_MAX;
+    if (ok) { g->ng = (int)h.ng; g->ns = (int)h.ns; g->gp = xalloc((size_t)h.ng * SG_GP, sizeof *g->gp); g->glen = xalloc(h.ng, sizeof(float)); g->gn = xalloc(h.ng, sizeof(VwV3)); g->s = xalloc(h.ns, sizeof *g->s); }
+    for (int k = 0; ok && k < g->ng; k++) {
+        int16_t q[SG_GP][3]; float hd[7]; ok = fread(hd, sizeof hd, 1, f) == 1 && fread(q, sizeof q, 1, f) == 1; if (!ok) break;
+        g->gn[k] = vw_v3(hd[3], hd[4], hd[5]); g->glen[k] = hd[6];
+        for (int i = 0; i < SG_GP; i++) { for (int c = 0; c < 3; c++) g->gp[k * SG_GP + i][c] = hd[c] + (float)q[i][c] * h.scale; g->gp[k * SG_GP + i][3] = i < 2 ? 0.f : 1.f; }
+    }
+    ok = ok && fread(g->s, sizeof *g->s, h.ns, f) == h.ns;
+    for (int i = 0; ok && i < g->ns; i++) ok = (g->s[i].g01 & 65535u) < h.ng && (g->s[i].g01 >> 16) < h.ng && (g->s[i].g2 & 65535u) < h.ng && g->s[i].clump < h.ns;
+    fclose(f); if (!ok) sg_groom_free(g); return ok;
+}

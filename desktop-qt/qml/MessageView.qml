@@ -105,20 +105,30 @@ Item {
                     Rectangle {
                         id: bubble
                         anchors.right: parent.right
-                        width: Math.min(parent.width * 0.82, Math.max(tm.advanceWidth + 34, thumb.visible ? thumb.width + 24 : 0))
-                        height: ut.implicitHeight + 20 + (thumb.visible ? thumb.height + 8 : 0)
+                        width: Math.min(parent.width * 0.82, Math.max(tm.advanceWidth + 34, thumb.implicitHeight > 0 ? thumb.implicitWidth + 24 : 0))
+                        height: ut.implicitHeight + 20 + (thumb.implicitHeight > 0 ? thumb.implicitHeight + 8 : 0)
                         radius: 20
                         color: Theme.us
-                        Image {      // imagem que o agente olhou nesta mensagem (a sessao guarda so o caminho)
+                        Grid {      // imagens que o agente olhou nesta mensagem (a sessao guarda so os caminhos, um por linha)
                             id: thumb
-                            objectName: "userImage"
-                            visible: d.name.length > 0 && status === Image.Ready
+                            readonly property var paths: d.name.length > 0 ? d.name.split("\n") : []
                             x: 12; y: 10
-                            source: d.name.length > 0 ? "file://" + d.name : ""
-                            sourceSize: Qt.size(480, 240)
-                            fillMode: Image.PreserveAspectFit
-                            width: Math.min(240, implicitWidth); height: implicitHeight > 0 ? width * implicitHeight / implicitWidth : 0
-                            asynchronous: true
+                            spacing: 6
+                            columns: 3
+                            Repeater {
+                                model: thumb.paths
+                                Image {
+                                    required property string modelData
+                                    objectName: "userImage"
+                                    visible: status === Image.Ready
+                                    source: backend.fileUrl(modelData)
+                                    sourceSize: Qt.size(480, 240)
+                                    fillMode: Image.PreserveAspectFit
+                                    width: Math.min(thumb.paths.length > 1 ? 120 : 240, implicitWidth); height: implicitHeight > 0 ? width * implicitHeight / implicitWidth : 0
+                                    asynchronous: true
+                                    autoTransform: true
+                                }
+                            }
                         }
                         Rectangle {  // canto inferior direito menos arredondado
                             anchors.right: parent.right
@@ -128,7 +138,7 @@ Item {
                         }
                         TextEdit { font.family: Theme.sans;
                             id: ut
-                            x: 16; y: 10 + (thumb.visible ? thumb.height + 8 : 0)
+                            x: 16; y: 10 + (thumb.implicitHeight > 0 ? thumb.implicitHeight + 8 : 0)
                             width: parent.width - 32
                             text: d.text
                             readOnly: true

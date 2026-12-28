@@ -1,0 +1,10 @@
+#version 460
+// junta fundo, solidos e fios deste quadro e soma aos anteriores (cada quadro e deslocado uma fracao de pixel)
+#include "common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+FRAME(0)
+layout(set = 0, binding = 1, std430) readonly buffer O { vec4 solid[]; };
+layout(set = 0, binding = 2, std430) readonly buffer H { vec4 hair[]; };
+layout(set = 0, binding = 3, std430) buffer A { vec4 acc[]; };
+layout(push_constant) uniform PC { int clear, cover; };
+void main() { ivec2 p = ivec2(gl_GlobalInvocationID.xy); if (p.x >= f.img.x || p.y >= f.img.y) return; int i = p.y * f.img.x + p.x; vec3 b = mix(vec3(.30, .32, .35), vec3(.13, .14, .16), float(p.y) / float(f.img.y)); vec4 s = solid[i], h = hair[i]; vec3 c = h.rgb + h.a * mix(b, s.rgb, s.a); if (cover == 1) c = vec3(1 - h.a); acc[i] = (clear == 1 ? vec4(0) : acc[i]) + vec4(c, 1); }

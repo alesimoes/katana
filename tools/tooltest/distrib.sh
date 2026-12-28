@@ -90,7 +90,7 @@ else
     rm -rf "$M"; mkdir -p "$M/embeddinggemma-2" "$M/flux2klein/gguf"
     # todos os itens "instalados": arquivos esparsos com o tamanho do catalogo (nao ocupam disco)
     truncate -s 16947541728 "$M/gemma-4-26B-A4B-it-UD-Q4_K_M.gguf"; truncate -s 22134528992 "$M/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf"
-    truncate -s 899283680 "$M/mmproj-Qwen3.6-35B-A3B-F16.gguf"; truncate -s $EMB_BYTES "$M/$EMB"
+    truncate -s 899283680 "$M/mmproj-Qwen3.6-35B-A3B-F16.gguf"; truncate -s 899283200 "$M/mmproj-Qwen4-35B-A3B-F16.gguf"; truncate -s $EMB_BYTES "$M/$EMB"
     truncate -s 2604311104 "$M/flux2klein/gguf/flux-2-klein-4b-Q4_K_M.gguf"; truncate -s 336206784 "$M/flux2klein/gguf/flux2-vae.gguf"
     truncate -s 6234412640 "$M/flux2klein/gguf/qwen3-4b-text.gguf"
     : > "$T/curl.log"

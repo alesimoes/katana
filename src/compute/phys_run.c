@@ -1,6 +1,6 @@
 /* ---------- compute/phys_run.c: ferramenta Physics e katana physics selftest ----------
  * Uma ferramenta so, chamada pelo nome: problem escolhe a conta e input traz os dados. Sem input devolve a forma esperada; "list" e um
- * nome desconhecido devolvem a lista. KATANA_PHYSICS=0 tira a ferramenta do prompt e da busca. */
+ * nome desconhecido devolvem a lista. O modulo e src/modules/physics.c. */
 typedef struct { const char *name; void (*fn)(Ph *); const char *group, *input, *what; } PhOpT;
 static const PhOpT g_ph_ops[] = {
     {"vqe", ph_do_vqe, "quantum algorithms", "{hamiltonian:{\"ZZ\":-1,\"XI\":0.5,..}, ansatz?:ryrz|ry|hva, layers?, restarts?, initial?:\"01\"} (up to 14 qubits)", "variational ground state, compared with the exact one"},
@@ -61,7 +61,6 @@ static const char CT_PHYSICS_PROPS[] =
     "\"seconds\": {\"type\": \"number\", \"description\": \"Time limit (default 60)\"}, "
     "\"seed\": {\"type\": \"integer\", \"description\": \"Seed of the random draws (default 1)\"}";
 static const char CT_PHYSICS_REQ[] = "\"problem\"";
-static int ph_off(const char *tool) { const char *e = getenv("KATANA_PHYSICS"); return e && !strcmp(e, "0") && !strcmp(tool, "Physics"); }
 static void ph_list(Ph *p) {
     ph_p(p, "problems (call Physics with problem and input):"); const char *g = "";
     for (int i = 0; i < PH_NOPS; i++) { if (strcmp(g, g_ph_ops[i].group)) { g = g_ph_ops[i].group; ph_p(p, "\n[%s]", g); } ph_p(p, "\n%s - %s", g_ph_ops[i].name, g_ph_ops[i].what); }

@@ -1,0 +1,7 @@
+DB_PASSWORD = "Tr0ub4dor&3xyz"                    # BUG:hardcoded-secret
+AWS_KEY = "@@AWS@@"                               # BUG:hardcoded-secret
+API_URL = "https://user:@@PW@@@db.internal/x"     # BUG:hardcoded-secret
+password_field = "password"
+SECRET_KEY = os.environ["SECRET_KEY"]
+token = "changeme"
+DEBUG = True                                      # BUG:debug-enabled

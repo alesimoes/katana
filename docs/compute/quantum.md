@@ -6,7 +6,7 @@ Three tools of the agent, compiled into the binary, with no third-party library:
 |---|---|---|
 | `Quantum` | quantum circuit simulator, the textbook algorithms, error-correcting codes, simulated quantum key distribution | `qsim.c`, `qalgo.c`, `qkd.c` |
 | `QuantumPhysics` | operator algebra over complex matrices, Hermitian eigenproblems, time evolution, the Schrodinger equation in one dimension, closed-form standard systems, physical constants | `qmath.c`, `qphys.c` |
-| `PostQuantum` | ML-KEM (FIPS 203), ML-DSA (FIPS 204), SLH-DSA (FIPS 205) | `pq_hash.c`, `pq_mlkem.c`, `pq_mldsa.c`, `pq_slhdsa.c` |
+| `PostQuantum` | ML-KEM (FIPS 203), ML-DSA (FIPS 204), SLH-DSA (FIPS 205) | `pq_hash.c` (names for `hash.c`), `pq_mlkem.c`, `pq_mldsa.c`, `pq_slhdsa.c` |
 
 `quantum_tool.c` holds the three tool entries and `qselftest.c` their self-tests. They are called by name by the model and from
 the command line (`katana tool Quantum '{"op":"selftest"}'`). They are on by default; `KATANA_QUANTUM=0` turns the three off.
