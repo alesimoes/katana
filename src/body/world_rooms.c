@@ -11,10 +11,10 @@ static const int g_wl_opp[4] = {1, 0, 3, 2}, g_wl_sgn[4] = {1, -1, -1, 1};      
 static void wl_rect(const WoRoom *m, int side, double u, double w, double g0, double g1, double *a) {      /* faixa u +- w/2, de g0 a g1 da parede */
     if (side < 2) { a[0] = u - w / 2; a[1] = u + w / 2; a[2] = side ? m->z1 - g1 : m->z0 + g0; a[3] = side ? m->z1 - g0 : m->z0 + g1; } else { a[2] = u - w / 2; a[3] = u + w / 2; a[0] = side == 3 ? m->x1 - g1 : m->x0 + g0; a[1] = side == 3 ? m->x1 - g0 : m->x0 + g1; }
 }
-/* anda-se da primeira porta a todas as outras e a frente de cada movel? Malha de 0,1 m; moveis e paredes crescem 0,3 m: passagem livre de 0,6 */
+/* anda-se da primeira porta a todas as outras e a frente de cada movel? Malha de 0,1 m; moveis e paredes crescem 0,24 m na casa sozinha e 0,3 nas de encosta e cidade, que giram com a rua */
 static int wl_walk(const WoLay *L) {
     const WoRoom *m = L->m; if (!m->nkeep) return 1;
-    enum { S = 160 }; static unsigned char c[S * S]; static short q[S * S][2]; const double g = 0.1, r = 0.3; const int nx = (int)((m->x1 - m->x0) / g) + 1, nz = (int)((m->z1 - m->z0) / g) + 1; if (nx > S || nz > S) return 1;
+    enum { S = 160 }; static unsigned char c[S * S]; static short q[S * S][2]; const double g = 0.1, r = g_wo_fine ? 0.24 : 0.3; const int nx = (int)((m->x1 - m->x0) / g) + 1, nz = (int)((m->z1 - m->z0) / g) + 1; if (nx > S || nz > S) return 1;
     for (int j = 0; j < nz; j++) for (int i = 0; i < nx; i++) {
         const double x = m->x0 + i * g, z = m->z0 + j * g, p[4] = {x, x, z, z}; int b = x < m->x0 + r || x > m->x1 - r || z < m->z0 + r || z > m->z1 - r;
         for (int k = 0; k < L->n && !b; k++) b = wo_rect_hit(p, L->got[k], r);

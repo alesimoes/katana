@@ -65,7 +65,7 @@ static void wo_wall(int axis, double c, double a0, double a1, double t, double H
         } else if (door) {
             WX(e, e + fr, 0, o->head, -d, d, fm, WO_S)->faces &= ~WQ_NY; WX(b - fr, b, 0, o->head, -d, d, fm, WO_S)->faces &= ~WQ_NY; WX(e + fr, b - fr, o->head - fr, o->head, -d, d, fm, WO_S);
             const double cw = o->w - 2 * fr, ch = o->head - fr; const int hinge = wo_mix((uint64_t)g_sc.np + g_sc.seed) & 1 ? 1 : -1;
-            WoPart *l = WX(e + fr + 0.003, b - fr - 0.003, 0.006, ch - 0.004, -0.0175, 0.0175, o->type == WO_LIFT ? WM_CARB : o->type == WO_ENTRY ? (g_wo_style == WY_CLASSIC ? WM_BARN : WM_DARKWOOD) : g_wo_style == WY_CLASSIC ? WM_WHITE : WM_WOOD, WO_S | WF_LEAF); l->k = hinge;
+            WoPart *l = WX(e + fr + 0.003, b - fr - 0.003, 0.006, ch - 0.004, -0.0175, 0.0175, o->type == WO_LIFT ? WM_CARB : o->type == WO_ENTRY ? (g_wo_style == WY_CLASSIC ? WM_BARN : WM_DARKWOOD) : g_wo_style == WY_CLASSIC ? (g_wo_fine ? WM_TRIM : WM_WHITE) : WM_WOOD, WO_S | WF_LEAF); l->k = hinge;
             if (g_wo_style) for (int k = -1; k <= 1; k += 2) if (k != out) { const double z0 = k > 0 ? t / 2 : -t / 2 - 0.016, z1 = k > 0 ? t / 2 + 0.016 : -t / 2; WX(e - 0.06, e, 0, o->head + 0.06, z0, z1, WM_WHITE, WF_DECAL); WX(b, b + 0.06, 0, o->head + 0.06, z0, z1, WM_WHITE, WF_DECAL); WX(e, b, o->head, o->head + 0.06, z0, z1, WM_WHITE, WF_DECAL); }
             wo_door_note(axis ? c : o->p, axis ? o->p : c, axis ? 1.5707963267948966 : 0, cw, ch, t, o->type == WO_ENTRY ? WD_ENTRY : o->type == WO_LIFT ? WD_ELEV : WD_ROOM);
         } else {
