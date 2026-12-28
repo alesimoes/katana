@@ -32,7 +32,7 @@ has "tool refused while off" "$R" "turned off the module physics"
 hasnt "tool did not run" "$R" "[many bodies]"
 hasnt "ToolSearch does not show it" "$("$K" tool ToolSearch "$S" 2>/dev/null)" '"name": "Physics"'
 hasnt "ToolSearch by words does not show it" "$("$K" tool ToolSearch '{"query":"quantum physics simulation"}' 2>/dev/null)" '"name": "Physics"'
-hasnt "prompt does not name it" "$("$K" agentsys qwen 2>/dev/null | sed 's/QuantumPhysics//g')" "Physics"      # QuantumPhysics e do modulo quantum
+hasnt "prompt does not name it" "$("$K" agentsys qwen 2>/dev/null | sed 's/QuantumPhysics//g; s/StudioPhysics//g')" "Physics"      # QuantumPhysics e do modulo quantum, StudioPhysics do studio_physics
 hasnt "help does not show the command" "$("$K" help 2>&1)" "katana physics"
 R=$("$K" physics selftest 2>&1 </dev/null); C=$?
 rc "command refused with 3" 3 $C; has "and says how to turn it on" "$R" "katana module on physics"

@@ -16,7 +16,7 @@ katana studio import --help
 **Every triangle is kept.** `<name>.glb` is the mesh of the file, whatever its size, with its UV, normals, vertex colours and bone weights; only what cannot be drawn
 (broken coordinates, triangles without area) is left out, and the report says so. For the distance there are three smaller copies, with about 50%, 20% and 8%
 of the triangles (`--lods 0` to `5`). `--tris N` reduces the main file too, only when you ask. The number parameters of the glTF material extensions
-(specular, clearcoat, anisotropy, ...) are kept; their textures, a second UV set, more than four bones per vertex and shape keys are not, and the report says so.
+(specular, clearcoat, anisotropy, ...) are kept; their textures, a second UV set and more than four bones per vertex are not, and the report says so. Shape keys (morph targets) of a glTF are kept, up to 400.
 
 Each run writes `<name>.glb`, `<name>_lod1.glb`, `<name>_lod2.glb`, `<name>_lod3.glb` and `<name>.png` (a sheet with several views, back faces in red), then
 reads the GLB again from the disk and lists its defects. Look at the picture: the check measures, it does not judge beauty.

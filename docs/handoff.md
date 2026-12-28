@@ -11,7 +11,7 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 The meshes drawn by code (people and animals) were removed by the owner's decision: quality was poor. People now come from
 `plugins/blender/bl_human.py` (MPFB and MakeHuman assets, outside the binary), animals from a realistic GLB of the user (`docs/body/models.md`).
 `make.c` is the request (`katana body make`), `deform_*` adds cloth, armour, feathers and soft tissue, `check_*` is `katana body check <file.glb>`.
-No hair, fur, eyebrow or lash is written as a mesh (owner): people come without them until the strands of `docs/studio/hair.md` exist.
+No hair, fur, eyebrow or lash is written as a mesh (owner): `katana body make` gives people without them, and `katana studio generate` adds the strands of `docs/studio/hair.md`.
 The studio sees `ST_MAKER_BODY`, `ST_MAKER_DEFORM` and `ST_CHECK_BODY`. Tests: `tools/deformtest`, `katana body check --selftest`,
 `plugins/blender/test/test.py --real <blender>`, all without a language model.
 
@@ -72,10 +72,16 @@ with its own value and expiry, warning when open to the network without TLS. Wha
 decision), is in `docs/auth.md`. Checked with tiny models: `python3 tools/servertest/test_server.py --security ./katana`. Not run: Windows build, a real proxy.
 
 
+## Update (2026-12-27, game studio: finished assets from one request)
+
+`StudioCharacter(description, out)` and `StudioGenerate(kind, model, out)` run the whole chain with the quality kept in the code (module `studio_gen`, `src/studio/gen/`,
+`docs/studio/generate.md`): body, subdivision (Loop, Catmull-Clark), fine relief, movement, hair in curves (module `studio_gpu`), copies for distance, check, pictures. Missing steps are printed as
+`pending`. Next: shape keys for the face, hair that moves, hair kept off the face, a source for objects, vehicles and scenes, and the techniques of `docs/studio/representation.md`.
+
 ## Update (2026-12-27, game studio: modules, whole models, tools)
 
 The studio is the module `studio` plus one module per part (`src/modules/studio*.c`), joined through plugs (`mod_plug`, `docs/modules.md`). Import keeps every triangle; the copies for
-distance have about 50%, 20% and 8%. `docs/studio/tools.md` lists the tools the model calls, one per capability, and which still answer `not available`: the eight drawing techniques, hair, scene light and camera, final
+distance have about 50%, 20% and 8%. `docs/studio/tools.md` lists the tools the model calls, one per capability, and which still answer `not available`: the eight drawing techniques, scene light and camera, final
 render (all wait for a module in the plug `studio.tech`), and the character in a build without the module `body`. Each part of a `.glb` keeps its material
 class and technique (`StudioParts`, `docs/studio/representation.md`). No model has used them. The main engine (Unreal or our own renderer) is still the owner's decision.
 

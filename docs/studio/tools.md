@@ -9,12 +9,13 @@ One tool per capability. The model fills arguments; it does not write the code. 
 |---|---|---|---|
 | `Studio` | `studio` | a whole game from a description: make, status, catalog | `katana studio make` |
 | `StudioTest` | `studio` | plays and checks a game folder; engine projects run their own check | `katana studio make`, `katana game check` |
-| `StudioCharacter` | `studio` | a realistic person, through the module `body` and Blender with MPFB. **Not available** in a build without that module. `op=style`: colors of hair and clothes of a photo | `katana body make`, `katana studio import style` |
+| `StudioCharacter` | `studio_gen` | a finished realistic person from a description: body, clothes, relief, movement, hair, copies, check, pictures ([generate.md](generate.md)). **Not available** without the module `body` and Blender with MPFB. `op=style`: colors of hair and clothes of a photo | `katana studio generate person`, `katana studio import style` |
+| `StudioGenerate` | `studio_gen` | the same finish for an object, a vehicle or a scene; it needs a realistic `model` | `katana studio generate` |
 | `StudioMechanics` | `studio`, with `studio_mechanics` on | mechanics, enemy AI, proved levels, balance, or a whole web or Godot project | `level`, `mechanics`, `balance`, `katana game new --mechanics` |
 | `StudioParts` | `studio` | material class and drawing technique of each part of a `.glb` ([representation.md](representation.md)) | `katana studio parts` |
 | `StudioCompare` | `studio` | two techniques or pictures against a reference picture | `katana studio compare` |
 | `StudioClusters`, `StudioDisplacement`, `StudioCurves`, `StudioSplats`, `StudioVolume`, `StudioParticles`, `StudioLayers`, `StudioCloth` | `studio` | one per technique: **not available yet** | plug `studio.tech` |
-| `StudioHair` | `studio` | **not available yet** ([hair.md](hair.md)) | plug `studio.tech`, name `hair` |
+| `StudioHair` | `studio`, with `studio_gpu` on | another hair for a character that exists: a `.kgroom` and a portrait ([hair.md](hair.md)) | plug `studio.tech`, name `hair` |
 | `StudioLight` | `studio` | lights and cameras of a scene: **not available yet**, needs the renderer | plug `studio.tech`, name `light` |
 | `StudioModel` | `studio_import` | imports a model whole, with copies for distance; lists defects | `katana studio import` |
 | `StudioAnimation` | `studio_import` | idle, walk and run on a person; a picture sheet of an animation. Other actions are not made | `import person`, `animation` |

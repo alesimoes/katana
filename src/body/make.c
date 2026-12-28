@@ -6,7 +6,7 @@ static int body_no(StGot *g, const char *next, const char *fmt, ...) { va_list a
 static int body_line(const char *log, const char *tag, char *out, size_t cap) { const char *p = log ? strstr(log, tag) : NULL; if (!p) return 0; p += strlen(tag); snprintf(out, cap, "%.*s", (int)strcspn(p, "\r\n"), p); return 1; }
 /* as chaves da pessoa seguem para o plugin como vieram; quem confere os valores e ele */
 static int body_person(const StAsk *a, const char *out, long tris, StGot *g) {
-    static const char *const K[] = {"sex", "age", "height", "build", "ancestry", "skin", "hair", "eyes", "outfit", "clothes", NULL}; char *js = NULL, *log = NULL, err[1400] = ""; int ok = 0;
+    static const char *const K[] = {"sex", "age", "height", "build", "ancestry", "skin", "hair", "eyes", "outfit", "clothes", "texture", "guides", NULL}; char *js = NULL, *log = NULL, err[1400] = ""; int ok = 0;
     bd_begin(a); if (!setjmp(g_bd.jb)) {
         const BdJ *o = bd_spec(a->spec); BdJ *q = bj_new(BJ_OBJ);
         for (int i = 0; K[i]; i++) if (bj_get(o, K[i])) bj_set(q, K[i], bj_get(o, K[i]));

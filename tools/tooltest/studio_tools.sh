@@ -14,8 +14,8 @@ none() { N=$((N+1)); if [ -e "$2" ]; then F=$((F+1)); echo "FAIL $1: $2 should n
 t() { "$K" tool "$1" "$2" 2>/dev/null </dev/null; }
 
 # todas declaradas, cada uma pelo seu modulo
-o=$("$K" module show studio; for m in import materials physics audio view; do "$K" module show studio_$m; done)
-for n in Studio StudioParts StudioCompare StudioClusters StudioDisplacement StudioCurves StudioSplats StudioVolume StudioParticles StudioLayers StudioCloth StudioCharacter StudioHair StudioLight StudioMechanics StudioTest StudioModel StudioAnimation StudioScene StudioExport StudioMaterial StudioPhysics StudioSound StudioRender; do has "$n is registered" "$o" "$n"; done
+o=$("$K" module show studio; for m in import materials physics audio view gen; do "$K" module show studio_$m; done)
+for n in Studio StudioParts StudioCompare StudioClusters StudioDisplacement StudioCurves StudioSplats StudioVolume StudioParticles StudioLayers StudioCloth StudioCharacter StudioHair StudioLight StudioMechanics StudioTest StudioModel StudioAnimation StudioScene StudioExport StudioMaterial StudioPhysics StudioSound StudioRender StudioGenerate; do has "$n is registered" "$o" "$n"; done
 
 # efeitos fisicos (o arquivo serve de modelo para as outras) e recusas
 has "physics" "$(t StudioPhysics '{"kind":"shatter","material":"glass","pieces":10,"out":"it'"'"'s/win.glb"}')" "studio part: ok"; file "physics file" "it's/win.glb"; cp "it's/win.glb" win.glb
@@ -42,7 +42,7 @@ has "import: bad kind" "$(t StudioModel '{"file":"win.glb","kind":"dragon","out"
 has "import: missing file" "$(t StudioModel '{"file":"nope.glb","out":"parts"}')" "error: cannot read nope.glb"
 has "animation: show" "$(t StudioAnimation '{"op":"show","file":"win.glb","animation":"die","out":"die.png"}')" "studio part: ok"; file "animation picture" die.png
 has "animation: unknown name" "$(t StudioAnimation '{"op":"show","file":"win.glb","animation":"dance","out":"d.png"}')" "no such animation"
-has "animation: a box is not a person" "$(t StudioAnimation '{"op":"add","file":"oak.glb","out":"p2"}')" "error:"
+has "animation: a box is not a person" "$(t StudioAnimation '{"op":"add","file":"oak.glb","out":"p2"}')" "DEFECT: "
 
 mkdir godot; printf 'config_version=5\n[application]\nconfig/name="t"\nrun/main_scene="res://main.tscn"\n' > godot/project.godot; printf '[gd_scene format=3]\n\n[node name="Main" type="Node3D"]\n' > godot/main.tscn
 has "export to godot" "$(t StudioExport '{"engine":"godot","project":"godot","file":"win.glb","name":"glass"}')" "scene: "
@@ -53,7 +53,7 @@ has "export: whole game says no" "$(t StudioExport '{"engine":"godot","project":
 
 has "level" "$(t StudioMechanics '{"kind":"level","game":{"kind":"caves"},"out":"level.json"}')" "studio part: ok"; file "level file" level.json
 has "mechanics" "$(t StudioMechanics '{"kind":"mechanics","game":{"kind":"rooms"},"out":"m.js"}')" "studio part: ok"
-has "mechanics project" "$(t StudioMechanics '{"kind":"project","game":{"kind":"rooms"},"engine":"godot","out":"rpg"}')" "game new: created"; file "mechanics project file" rpg/project.godot
+has "mechanics project" "$(t StudioMechanics '{"kind":"project","game":{"kind":"caves"},"engine":"godot","out":"rpg"}')" "game new: created"; file "mechanics project file" rpg/project.godot
 has "mechanics: bad game" "$(t StudioMechanics '{"kind":"level","game":{"kind":"zzz"},"out":"z.json"}')" "next: "
 
 "$K" studio make g --game '{"kind":"arena","levels":1}' >/dev/null 2>&1
@@ -78,9 +78,18 @@ no() { n=$1; f=$2; shift 2; o=$(t "$n" "$1"); has "$n says no" "$o" "not availab
 H=$(t StudioParts '{"op":"techniques"}')
 for x in Clusters:clusters Displacement:displacement Curves:curves Layers:layers Cloth:cloth; do case $H in *"${x#*:} ("*"Not available yet"*) no "Studio${x%%:*}" "x_${x#*:}.glb" "{\"file\":\"win.glb\",\"part\":\"#1\",\"out\":\"x_${x#*:}.glb\"}" ;; esac; done
 no StudioSplats sp.bin '{"photos":"empty","out":"sp.bin"}'; no StudioVolume v.bin '{"look":"fog","out":"v.bin"}'; no StudioParticles pa.bin '{"look":"rain","out":"pa.bin"}'
-no StudioHair hair.glb '{"file":"win.glb","style":"long","out":"hair.glb"}'; no StudioLight li.json '{"light":"sunset","out":"li.json"}'
-if "$K" module list | grep -q '^ *body '; then echo "skip character: this build has the module body, which has its own tests"
-else o=$(t StudioCharacter '{"sex":"female","age":30,"out":"hero.glb"}'); has "character says no" "$o" "not available:"; none "character writes nothing" hero.glb; fi
+no StudioLight li.json '{"light":"sunset","out":"li.json"}'
+has "hair: a pane of glass has no head" "$(t StudioHair '{"file":"win.glb","style":"long","out":"hair.kgroom"}')" "error: no head was found"; none "hair writes nothing" hair.kgroom
+has "hair: out" "$(t StudioHair '{"file":"win.glb","out":"hair.glb"}')" "ending in .kgroom"
+has "hair off" "$(KATANA_MODULES=-studio_gpu t StudioHair '{"file":"win.glb","out":"hair.kgroom"}')" "not available:"
+
+# gerar pronto (a pessoa inteira, com o Blender, esta em tools/gentest/person.sh)
+o=$(KATANA_MODULES=-body t StudioCharacter '{"description":"a tall woman","out":"hero"}'); has "character says no without the body module" "$o" "not available:"; none "character writes nothing" hero/hero.glb
+has "character: role" "$(t StudioCharacter '{"role":"best","out":"hero"}')" "use main, medium or distant"
+has "generate: needs a model" "$(t StudioGenerate '{"kind":"vehicle","description":"a red car","model":"","out":"car"}')" "not available:"
+o=$(t StudioGenerate '{"kind":"object","model":"skin.glb","out":"chest","relief":512}'); has "generate an object" "$o" "studio generate: "; has "generate: what is missing is said" "$o" "pending: techniques"; file "generate file" chest/chest.glb; file "generate picture" chest/chest_sheet.png
+has "generate: class kept" "$(t StudioParts '{"op":"list","file":"chest/chest.glb"}')" "class leather"
+has "generate: pictures module off" "$(KATANA_MODULES=-studio_view t StudioGenerate '{"kind":"object","model":"win.glb","out":"c2","relief":0}')" "pending: pictures"
 has "character style: missing photo" "$(t StudioCharacter '{"op":"style","photo":"nope.jpg","out":"s.json"}')" "error:"
 
 # parte desligada

@@ -17,7 +17,6 @@ static const ModPlug MOD_STUDIO_PLUGS[] = { {"studio.part", &MOD_STUDIO_COMPARE}
 
 static const CtTool MOD_STUDIO_TOOLS[] = {
     {"Studio", ct_studio, 0, CT_STUDIO_DESC, CT_STUDIO_PROPS, CT_STUDIO_REQ, CTF_STEP, "game!"},
-    {"StudioCharacter", ct_stchar, 0, CT_STCHAR_DESC, CT_STCHAR_PROPS, "\"out\"", CTF_STEP, NULL, "*"},
     {"StudioParts", ct_stparts, 0, CT_STPARTS_DESC, CT_STPARTS_PROPS, "\"op\"", CTF_STEP},
     {"StudioCompare", ct_stcomp, 0, CT_STCOMP_DESC, CT_STCOMP_PROPS, "\"reference\", \"a\", \"b\", \"out\"", CTF_STEP},
     {"StudioHair", ct_sthair, 0, CT_STHAIR_DESC, CT_STHAIR_PROPS, "\"file\", \"out\"", CTF_STEP, NULL, "*"},

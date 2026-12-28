@@ -53,31 +53,6 @@ done:
 }
 #endif
 
-/* ---- personagem: o modulo body (Blender com MPFB, instalados pelo usuario) quando esta nesta compilacao ---- */
-static const char CT_STCHAR_DESC[] =
-    "Make a realistic person as a .glb with skin, face, clothes and skeleton (needs Blender with the MPFB extension, installed by the user). No hair: that is StudioHair. "
-    "For a character model you already have, use StudioModel(kind=\"person\"). op=style: measure only the colors of hair and clothes in a photo, never the face.";
-static const char CT_STCHAR_PROPS[] =
-    "\"op\": {\"type\": \"string\", \"enum\": [\"make\", \"style\"], \"description\": \"Default make\"}, "
-    "\"out\": {\"type\": \"string\", \"description\": \"File to write: .glb for make, .json for style\"}, "
-    "\"sex\": {\"type\": \"string\", \"enum\": [\"female\", \"male\"]}, \"age\": {\"type\": \"number\"}, \"height\": {\"type\": \"number\", \"description\": \"Metres\"}, "
-    "\"build\": {\"type\": \"string\", \"enum\": [\"slim\", \"average\", \"athletic\", \"strong\", \"heavy\"]}, "
-    "\"outfit\": {\"type\": \"string\", \"enum\": [\"casual\", \"work\", \"elegant\", \"sport\"]}, "
-    "\"photo\": {\"type\": \"string\", \"description\": \"For style: the picture\"}";
-STT_TOOL(ct_stchar, {
-    char *op = ct_str(js, end, "op"), *dst = stt_need(js, end, "out", "StudioCharacter(sex=\"female\", age=30, out=\"parts/hero.glb\")", out, cap), *ph = NULL; const ModCmd *c;
-    if (!dst) goto done;
-    if (op && !strcmp(op, "style")) {
-        if (!(ph = stt_need(js, end, "photo", "StudioCharacter(op=\"style\", photo=\"ref.jpg\", out=\"style.json\")", out, cap))) goto done;
-        StRun r = stt_new("studio"); stt_word(&r, "import"); stt_word(&r, "style"); stt_word(&r, ph); stt_word(&r, "-o"); stt_word(&r, dst); stt_go(&r, out, cap); goto done;
-    }
-    if (op && op[0] && strcmp(op, "make")) { snprintf(out, cap, "error: op must be make or style"); goto done; }
-    if (mod_cmd_owner("body", &c) < 0) { snprintf(out, cap, "not available: this katana has no character maker (module body). Nothing was written.\nnext: use a realistic model with a skeleton that the user has, with StudioModel(op=\"import\", kind=\"person\", file=..., out=...)"); goto done; }
-    { const char *p = ct_obj(js, end), *e = p ? ct_skip(p, end) : NULL; char *j = e ? strndup(p, (size_t)(e - p)) : strdup("{}"); StRun r = stt_new("body"); stt_word(&r, "make"); stt_word(&r, j ? j : "{}"); stt_word(&r, dst); free(j); stt_go(&r, out, cap); }
-done:
-    free(op); free(dst); free(ph);
-})
-
 /* ---- tecnicas de desenho: uma ferramenta por tecnica, pelo encaixe "studio.tech" (studio/api.h) ---- */
 #define STT_NOTYET " If this katana does not have it yet, the call only says so and writes nothing."
 #define STT_FPART "\"file\": {\"type\": \"string\", \"description\": \"The .glb\"}, \"part\": {\"type\": \"string\", \"description\": \"Its material: the name or #number listed by StudioParts\"}, \"out\": {\"type\": \"string\", \"description\": \"File to write\"}"
@@ -101,7 +76,7 @@ static const char CT_STVOLU_DESC[] = "Volumes: smoke, fog, fire, clouds or dust 
 static const char CT_STPART_DESC[] = "Particles: sparks, debris, rain, spray, leaves in the wind." STT_NOTYET;
 static const char CT_STLAYE_DESC[] = "Layered shading of a part: eyes, water, glass, lenses, car paint, wet or worn surfaces." STT_NOTYET;
 static const char CT_STCLOT_DESC[] = "Cloth: a garment simulated on a body, with real thickness at the edges." STT_NOTYET;
-static const char CT_STHAIR_DESC[] = "Hair, beard, eyebrows and lashes for a character: curves over an inner mass of triangles." STT_NOTYET;
+static const char CT_STHAIR_DESC[] = "Hair for a character that already exists: curves over an inner mass of triangles, as a .kgroom file, with a portrait picture beside it. StudioCharacter already gives hair; use this to change it." STT_NOTYET;
 static const char CT_STLIGHT_DESC[] = "Lights and camera of a scene: sun, sky, lamps, shadows, lens. The points of view of a preview are chosen in StudioRender (views, focus)." STT_NOTYET;
 static const char CT_STPARTFILE_PROPS[] = STT_FPART ", \"look\": {\"type\": \"string\", \"description\": \"What it should look like\"}";
 static const char CT_STEFFECT_PROPS[] = "\"look\": {\"type\": \"string\", \"description\": \"What it should look like\"}, \"seconds\": {\"type\": \"number\"}, \"size\": {\"type\": \"array\", \"items\": {\"type\": \"number\"}, \"description\": \"[x, y, z] in metres\"}, \"out\": {\"type\": \"string\", \"description\": \"File to write\"}";

@@ -1,6 +1,6 @@
 # Studio: hair
 
-**Design, 2026-12-27. Nothing here is built or measured.** Methods are cited from memory and have to be checked against the
+**Design, 2026-12-27. Built from it: styles, guides, strands, inner mass and the CPU reference picture (`src/studio/gpu/`, module `studio_gpu`, `katana studio draw`, tool `StudioHair`), used by [generate.md](generate.md). The drawing on the graphics card is not connected to the command yet, and hair does not move. Nothing was measured.** Methods are cited from memory and have to be checked against the
 sources before they are coded. Numbers marked *target* are goals.
 
 ## Rule 1 (owner)

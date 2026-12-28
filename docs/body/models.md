@@ -26,6 +26,7 @@ from the tool `blender__human` of the plugin.
 | `eyes` | `brown`, `brownlight`, `blue`, `deepblue`, `lightblue`, `bluegreen`, `green`, `grey`, `ice` |
 | `outfit` | `casual`, `work`, `elegant`, `sport`, `none`, with shoes; a person under 18 is always dressed |
 | `clothes` | installed pieces by name, instead of `outfit` |
+| `texture`, `guides` | largest side of a texture in pixels (default 2048); `true` adds the brow and lash meshes that only mark where strands start, for `docs/studio/generate.md` |
 | `wear`, `armor` | pieces of [`deform.md`](deform.md) added over the clothes, with 40% of the triangles |
 
 `plugins/blender/bl_human.py` calls the extension, rebuilds the materials in what glTF can hold, removes skin hidden by clothes,

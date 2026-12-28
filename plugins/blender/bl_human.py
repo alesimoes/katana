@@ -43,6 +43,8 @@ def installed(kind):
     return out
 
 
+if op.get("guides"):                                            # sobrancelha e cilio so para marcar onde os fios nascem: o estudio le o lugar e tira a malha
+    PARTS += ("eyebrows", "eyelashes")
 LIB = {k: installed(k) for k in PARTS}
 if not LIB["skins"] or not LIB["eyes"]:
     fail("MPFB has no MakeHuman system assets", "the user installs the asset pack 'makehuman system assets' (CC0) from the MPFB panel")
@@ -122,6 +124,9 @@ if isinstance(wanted, str):
     wanted = [] if wanted == "none" else [OUTFITS[wanted][woman and age >= 18], "shoes04"] if wanted in OUTFITS else [wanted]
 todo = [("eyes", "high-poly" if "high-poly" in LIB["eyes"] else sorted(LIB["eyes"])[0]), ("teeth", "teeth_base")]
 todo += [("clothes", n) for n in wanted]
+for k, n in (("eyebrows", "eyebrow001"), ("eyelashes", "eyelashes01")):
+    if op.get("guides") and LIB[k]:
+        todo.append((k, n if n in LIB[k] else sorted(LIB[k])[0]))
 pieces = [(kind, name, pick(kind, name)) for kind, name in todo]
 objs = [("body", body, skin)]
 for kind, name, path in pieces:
@@ -167,7 +172,7 @@ def image(path, data=False):
     return im
 
 
-ROUGH = {"body": .55, "eyes": .15, "clothes": .85, "teeth": .3}
+ROUGH = {"body": .55, "eyes": .15, "clothes": .85, "teeth": .3, "eyebrows": .8, "eyelashes": .8}
 for kind, o, mhmat in objs:
     m = bpy.data.materials.new("skin" if kind == "body" else o.name)
     m.use_nodes = True
@@ -182,6 +187,8 @@ for kind, o, mhmat in objs:
         if tint:
             recolor(t.image, tint)
         nt.links.new(t.outputs["Color"], bsdf.inputs["Base Color"])
+        if kind in ("eyebrows", "eyelashes"):
+            nt.links.new(t.outputs["Alpha"], bsdf.inputs["Alpha"])
         if kind == "eyes":                              # cornea: recorte pela transparencia da imagem
             cut = nt.nodes.new("ShaderNodeMath")
             cut.operation, cut.inputs[1].default_value = "GREATER_THAN", .35
