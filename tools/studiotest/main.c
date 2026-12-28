@@ -26,5 +26,6 @@ static int fake_sound(const StAsk *a, StGot *g) {
 }
 static const StMaker FAKE[] = {{fake_level, "fakelevel", "test level", "{}", 0, NULL, NULL}, {fake_sound, "fakesound", "test sound", "{}", 0, NULL, NULL}, {fake_level, "fakeshape", "shape for tests", "{}", 1, NULL, NULL}};
 static const StMaker *stu_part_at(int k) { const char *off = getenv("FAKE_OFF"); for (size_t i = 0; i < sizeof FAKE / sizeof *FAKE; i++) if (!(off && !strcmp(FAKE[i].kinds, off)) && k-- == 0) return &FAKE[i]; return NULL; }      /* o lugar do registro de modulos; FAKE_OFF desliga uma */
+static void mkdir_parents(const char *f) { char t[4500]; snprintf(t, sizeof t, "%s", f); for (char *q = t + 1; *q; q++) if (*q == '/') { *q = 0; mkdir(t, 0755); *q = '/'; } }      /* a do agente faz o mesmo */
 #include "studio/all.c"
 int main(int c, char **v) { return studio_main(c - 1, v + 1); }

@@ -1,0 +1,74 @@
+#!/bin/sh
+# As ferramentas do estudio, uma por capacidade, sem modelo (docs/studio/tools.md). Os modelos 3D do teste sao gerados aqui.
+# Uso: sh tools/tooltest/studio_tools.sh ./katana
+K=$(cd "$(dirname "$1")" && pwd)/$(basename "$1")
+export KATANA_LOG=${KATANA_LOG:-$(mktemp)}
+T=$(mktemp -d) || exit 1
+trap 'rm -rf "${T:?}"' EXIT
+cd "$T" || exit 1
+export HOME="$T/home"; mkdir -p "$HOME"
+N=0; F=0
+has() { N=$((N+1)); case $2 in *"$3"*) echo "ok   $1" ;; *) F=$((F+1)); echo "FAIL $1: wanted [$3] in:"; printf '%s\n' "$2" | sed 's/^/     /' ;; esac; }
+file() { N=$((N+1)); if [ -s "$2" ]; then echo "ok   $1"; else F=$((F+1)); echo "FAIL $1: $2 was not written"; fi; }
+none() { N=$((N+1)); if [ -e "$2" ]; then F=$((F+1)); echo "FAIL $1: $2 should not exist"; else echo "ok   $1"; fi; }
+t() { "$K" tool "$1" "$2" 2>/dev/null </dev/null; }
+
+# todas declaradas, cada uma pelo seu modulo
+o=$("$K" module show studio; for m in import materials physics audio view; do "$K" module show studio_$m; done)
+for n in Studio StudioCharacter StudioHair StudioLight StudioMechanics StudioTest StudioModel StudioAnimation StudioScene StudioExport StudioMaterial StudioPhysics StudioSound StudioRender; do has "$n is registered" "$o" "$n"; done
+
+# efeitos fisicos (o arquivo serve de modelo para as outras) e recusas
+has "physics" "$(t StudioPhysics '{"kind":"shatter","material":"glass","pieces":10,"out":"it'"'"'s/win.glb"}')" "studio part: ok"; file "physics file" "it's/win.glb"; cp "it's/win.glb" win.glb
+has "physics: test bodies refused" "$(t StudioPhysics '{"kind":"ragdoll","out":"x.glb"}')" "Use one of: shatter|collapse"
+has "physics: no out" "$(t StudioPhysics '{"kind":"smoke"}')" "error: out is missing"
+has "option as a path refused" "$(t StudioPhysics '{"kind":"smoke","out":"--x.glb"}')" "not a valid path"
+
+has "material" "$(t StudioMaterial '{"material":"leather","file":"win.glb","px":128,"out":"skin.glb"}')" "studio part: ok"; file "material file" skin.glb
+has "material alone" "$(t StudioMaterial '{"material":"oak wood","px":128,"out":"oak.glb"}')" "studio part: ok"
+has "material: missing model" "$(t StudioMaterial '{"material":"leather","file":"nope.glb","out":"n.glb"}')" "error:"; none "material: nothing written" n.glb
+
+has "sound" "$(t StudioSound '{"kind":"sound_step","type":"gravel","out":"step.wav"}')" "studio part: ok"; file "sound file" step.wav
+has "stereo music" "$(t StudioSound '{"kind":"music","type":"calm","bars":2,"channels":2,"out":"m.wav"}')" "studio part: ok"
+has "sound: wrong type lists them" "$(t StudioSound '{"kind":"sound_step","type":"cheese","out":"s.wav"}')" "gravel"
+
+has "render" "$(t StudioRender '{"file":"win.glb","tile":128,"out":"win.png"}')" "studio part: ok"; file "render file" win.png
+has "render page" "$(t StudioRender '{"file":"win.glb","kind":"page","out":"win.html"}')" "studio part: ok"
+has "render: chosen views" "$(t StudioRender '{"file":"win.glb","views":["front",[30,15]],"mode":"clay","tile":128,"out":"v.png"}')" "studio part: ok"
+o=$(t StudioRender '{"file":"win.glb","quality":"final","out":"final.png"}'); has "render: final says no" "$o" "not available:"; none "render: final writes nothing" final.png
+
+o=$(t StudioModel '{"file":"win.glb","kind":"model","name":"win","out":"parts"}'); has "import" "$o" "studio import: "; file "import file" parts/win.glb; file "import picture" parts/win.png
+has "import: check" "$(t StudioModel '{"op":"check","file":"parts/win.glb"}')" "studio import check:"
+has "import: bad kind" "$(t StudioModel '{"file":"win.glb","kind":"dragon","out":"parts"}')" "error: kind must be person, vehicle or model"
+has "import: missing file" "$(t StudioModel '{"file":"nope.glb","out":"parts"}')" "error: cannot read nope.glb"
+has "animation: show" "$(t StudioAnimation '{"op":"show","file":"win.glb","animation":"die","out":"die.png"}')" "studio part: ok"; file "animation picture" die.png
+has "animation: unknown name" "$(t StudioAnimation '{"op":"show","file":"win.glb","animation":"dance","out":"d.png"}')" "no such animation"
+has "animation: a box is not a person" "$(t StudioAnimation '{"op":"add","file":"oak.glb","out":"p2"}')" "error:"
+
+mkdir godot; printf 'config_version=5\n[application]\nconfig/name="t"\nrun/main_scene="res://main.tscn"\n' > godot/project.godot; printf '[gd_scene format=3]\n\n[node name="Main" type="Node3D"]\n' > godot/main.tscn
+has "export to godot" "$(t StudioExport '{"engine":"godot","project":"godot","file":"win.glb","name":"glass"}')" "scene: "
+has "place in a scene" "$(t StudioScene '{"project":"godot","scene":"main.tscn","file":"win.glb","name":"glass","at":"2,0,-3"}')" "studio import: "; has "the scene has it" "$(cat godot/main.tscn)" "glass"
+has "export: not a project" "$(mkdir -p empty; t StudioExport '{"engine":"unreal","project":"empty","file":"win.glb"}')" "error:"
+has "export: other engine" "$(t StudioExport '{"engine":"other","project":"godot","file":"win.glb"}')" "error: engine must be godot or unreal"
+has "export: whole game says no" "$(t StudioExport '{"engine":"godot","project":"godot","file":"empty"}')" "not available:"
+
+has "level" "$(t StudioMechanics '{"kind":"level","game":{"kind":"caves"},"out":"level.json"}')" "studio part: ok"; file "level file" level.json
+has "mechanics" "$(t StudioMechanics '{"kind":"mechanics","game":{"kind":"rooms"},"out":"m.js"}')" "studio part: ok"
+has "mechanics project" "$(t StudioMechanics '{"kind":"project","game":{"kind":"rooms"},"engine":"godot","out":"rpg"}')" "game new: created"; file "mechanics project file" rpg/project.godot
+has "mechanics: bad game" "$(t StudioMechanics '{"kind":"level","game":{"kind":"zzz"},"out":"z.json"}')" "next: "
+
+"$K" studio make g --game '{"kind":"arena","levels":1}' >/dev/null 2>&1
+has "test a studio game" "$(t StudioTest '{"folder":"g"}')" "level 1: can be won"
+has "test: no folder" "$(t StudioTest '{"folder":"nope"}')" "is not a folder"
+
+# o que ainda nao existe diz isso e nao grava nada
+o=$(t StudioHair '{"file":"win.glb","style":"long","out":"hair.glb"}'); has "hair says no" "$o" "not available:"; none "hair writes nothing" hair.glb
+has "light says no" "$(t StudioLight '{"light":"sunset"}')" "not available:"
+if "$K" module list | grep -q '^ *body '; then echo "skip character: this build has the module body, which has its own tests"
+else o=$(t StudioCharacter '{"sex":"female","age":30,"out":"hero.glb"}'); has "character says no" "$o" "not available:"; none "character writes nothing" hero.glb; fi
+has "character style: missing photo" "$(t StudioCharacter '{"op":"style","photo":"nope.jpg","out":"s.json"}')" "error:"
+
+# parte desligada
+has "part off: its tool refuses" "$(KATANA_MODULES=-studio_audio t StudioSound '{"kind":"music","out":"a.wav"}')" "turned off the module studio_audio"
+has "mechanics off" "$(KATANA_MODULES=-studio_mechanics t StudioMechanics '{"kind":"level","game":{},"out":"l2.json"}')" "error: no part that is on makes"
+echo "studio tools: $N checks, $F failures"
+[ "$F" -eq 0 ]

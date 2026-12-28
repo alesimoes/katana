@@ -62,6 +62,12 @@ with its own value and expiry, warning when open to the network without TLS. Wha
 decision), is in `docs/auth.md`. Checked with tiny models: `python3 tools/servertest/test_server.py --security ./katana`. Not run: Windows build, a real proxy.
 
 
+## Update (2026-12-27, game studio: modules, whole models, tools)
+
+The studio is the module `studio` plus one module per part (`src/modules/studio*.c`), joined through plugs (`mod_plug`, `docs/modules.md`). Import keeps every triangle; the copies for
+distance have about 50%, 20% and 8%. `docs/studio/tools.md` lists the tools the model calls, one per capability, and which still answer `not available`: hair, scene light and camera, final
+render, and the character in a build without the module `body`. No model has used them. The main engine (Unreal or our own renderer) is still the owner's decision.
+
 ## Update (2026-12-27, game studio: parts joined, T0 of `docs/studio.md`)
 
 Spine, geometry, view, materials and mechanics are on one branch. `src/studio/play/` holds the frozen shared header `play.h` and the reader and

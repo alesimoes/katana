@@ -199,6 +199,7 @@ static int stu_usage(FILE *f, int rc) {
                "katana studio status <folder>   where the work stopped and the next action\n"
                "katana studio catalog   what a description can say\n"
                "katana studio glb <file.glb>   validate a 3D model\n"
+               "katana studio part <kind> <file> [JSON | @file]   make one part, sound or picture and check it\n"
                );
     for (int i = 0; stu_part_at(i); i++) if (stu_part_at(i)->verb) fprintf(f, "katana studio %s ...   %s; alone, it lists its commands\n", stu_part_at(i)->verb, stu_part_at(i)->help);
     return rc;
@@ -212,6 +213,7 @@ static int studio_main(int argc, char **argv) {
     }
     for (int i = 0; stu_part_at(i); i++) if (stu_part_at(i)->verb && !strcmp(v, stu_part_at(i)->verb)) return stu_part_at(i)->cmd(argc - 1, argv + 1);
     if (!strcmp(v, "import")) { fprintf(stderr, "katana studio import: that part is off. Turn it on with: katana module on studio_import\n"); return 3; }
+    if (!strcmp(v, "part")) return stu_part_cmd(argc - 1, argv + 1);
     if (argc < 2 || argv[1][0] == '-') return stu_usage(stderr, 2);
     if (!strcmp(v, "glb")) return stu_glb_cmd(argv[1]);
     char dir[4001]; snprintf(dir, sizeof dir, "%s", argv[1]); { size_t l = strlen(dir); while (l > 1 && dir[l - 1] == '/') dir[--l] = 0; }
