@@ -307,8 +307,8 @@ static int gm_measure(const Img *i0, const Img *i1, int x0, int y0, int x1, int 
     if (x1 > i1->w) x1 = i1->w;
     if (y1 > i1->h) y1 = i1->h;
     if (x1 <= x0 || y1 <= y0) { printf("error: the canvas is outside the window or has no size\n"); return 1; }
-    char bg[8] = ""; const long area = (long)(x1 - x0) * (y1 - y0), drawn = gm_drawn(i1, x0, y0, x1, y1, bg);
-    printf("drawn: %ld of %ld pixels differ from the background %s (%.1f%%)\n", drawn, area, bg, 100.0 * drawn / area);
+    char bg[8] = ""; const long long area = (long long)(x1 - x0) * (y1 - y0), drawn = gm_drawn(i1, x0, y0, x1, y1, bg);
+    printf("drawn: %lld of %lld pixels differ from the background %s (%.1f%%)\n", drawn, area, bg, 100.0 * drawn / area);
     if (i0 && i0->w == i1->w && i0->h == i1->h) {
         long moved = 0;
         for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) moved += memcmp(i0->rgb + 3 * ((size_t)y * i0->w + x), i1->rgb + 3 * ((size_t)y * i1->w + x), 3) != 0;
@@ -577,7 +577,7 @@ static int gm_sprite(int argc, char **argv) {
         else { fprintf(stderr, "error: --background is auto, none or #rrggbb\n"); free(im.rgba); return 2; }
         const long cut = gm_cut(&im, bg, tol, holes);
         char hex[8]; snprintf(hex, sizeof hex, "#%02x%02x%02x", (int)(bg[0] + 0.5) & 255, (int)(bg[1] + 0.5) & 255, (int)(bg[2] + 0.5) & 255);
-        if (share < 0.6 || cut * 50 < (long)N) { fprintf(stderr, "error: no plain background found: %.0f%% of the border is %s and %.0f%% of the image was removed. Generate the image again asking for a plain flat background, or give --background or --tolerance\n", share * 100, hex, 100.0 * cut / N); free(im.rgba); return 1; }
+        if (share < 0.6 || (long long)cut * 50 < (long long)N) { fprintf(stderr, "error: no plain background found: %.0f%% of the border is %s and %.0f%% of the image was removed. Generate the image again asking for a plain flat background, or give --background or --tolerance\n", share * 100, hex, 100.0 * cut / N); free(im.rgba); return 1; }
         snprintf(how, sizeof how, "background %s removed, %.0f%% of the image", hex, 100.0 * cut / N);
     }
     int x0 = im.w, y0 = im.h, x1 = -1, y1 = -1;

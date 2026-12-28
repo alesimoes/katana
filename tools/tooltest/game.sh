@@ -36,7 +36,8 @@ o=$(KATANA_MODULES=-pokertable g poker off --no-open); has "pokertable off: not 
 # navegador
 o=$(KATANA_CHROME=/nope g check lantern); has "no browser: not run" "$o" "game check: NOT RUN"; has "no browser: 3" "$o" "rc=3"
 printf '#!/bin/sh\necho "cannot open the thing" >&2\nexit 1\n' > dead.sh; chmod +x dead.sh
-o=$(KATANA_CHROME="$T/dead.sh" g check lantern); has "browser that dies" "$o" "browser: cannot open the thing"; has "browser that dies fails" "$o" "rc=1"
+DEAD=dead.sh; case $K in *.exe) DEAD=dead.bat; printf '@echo cannot open the thing 1>&2\r\n@exit /b 1\r\n' > dead.bat ;; esac
+o=$(KATANA_CHROME="$T/$DEAD" g check lantern); has "browser that dies" "$o" "browser: cannot open the thing"; has "browser that dies fails" "$o" "rc=1"
 if [ $BR = 1 ]; then
   o=$(g check lantern); has "skeleton passes untouched" "$o" "game check: ok, 0 warning(s)"; has "skeleton: tests ran" "$o" "tests: ok"; has "skeleton: canvas" "$o" "canvas: 640x400"; has "skeleton: 0" "$o" "rc=0"
   has "picture saved" "$(ls lantern/.katana/game)" "shot.png"; hasnt "profile removed" "$(ls lantern/.katana/game)" "profile-"

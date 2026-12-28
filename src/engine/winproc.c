@@ -376,7 +376,9 @@ static void win_start(void) {
     const char *h = getenv("HOME"); char t[MAX_PATH + 2], v[1100];
     if (!h || !*h) h = getenv("USERPROFILE");
     if (h && *h) { snprintf(v, sizeof v, "%s", h); wc_slashes(v); setenv("HOME", v, 1); }
-    if (!getenv("TMPDIR")) { const DWORD n = GetTempPathA(sizeof t, t); if (n && n < sizeof t) { wc_slashes(t); size_t l = strlen(t); while (l > 3 && t[l - 1] == '/') t[--l] = 0; setenv("TMPDIR", t, 1); } }
+    const char *td = getenv("TMPDIR");       /* vai em linhas de comando do sh, que come a barra invertida */
+    if (td && *td && strlen(td) < sizeof v) { snprintf(v, sizeof v, "%s", td); wc_slashes(v); setenv("TMPDIR", v, 1); }
+    else { const DWORD n = GetTempPathA(sizeof t, t); if (n && n < sizeof t) { wc_slashes(t); size_t l = strlen(t); while (l > 3 && t[l - 1] == '/') t[--l] = 0; setenv("TMPDIR", t, 1); } }
     const HANDLE o = GetStdHandle(STD_OUTPUT_HANDLE); DWORD m;
     if (GetConsoleMode(o, &m)) SetConsoleMode(o, m | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
 }
