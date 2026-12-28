@@ -222,6 +222,7 @@
 #include "compute/quantum_tool.c"      /* ferramentas Quantum, QuantumPhysics e PostQuantum */
 #include "compute/qselftest.c"         /* autotestes das tres, contra resultados analiticos e respostas conhecidas */
 #include "math/all.c"                    /* matematica avancada (docs/math.md): modulo isolado, prefixos x* */
+#include "studio/audio/all.c"            /* som do estudio de jogos (docs/studio/audio.md): modulo isolado, prefixo snd_ */
 #include "studio/geo/all.c"              /* estudio de jogos: nucleo de geometria e pecas (docs/studio/geometry.md); prefixos geo_/Geo */
 #include "tools/advancedmath.c"          /* AdvancedMath: a matematica avancada como ferramenta */
 #include "studio/module.c"             /* modulo do estudio de jogos: o unico ponto que o nucleo usa (liga e desliga) */
