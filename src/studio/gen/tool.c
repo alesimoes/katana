@@ -2,10 +2,10 @@
 #define STG_ROLE "\"role\": {\"type\": \"string\", \"enum\": [\"main\", \"medium\", \"distant\"], \"description\": \"How close it is seen. Default main, the best quality\"}, "
 #define STG_OUT "\"out\": {\"type\": \"string\", \"description\": \"Folder to write\"}"
 static const char CT_STCHAR_DESC[] =
-    "Make a realistic person, complete, from a description: body and face, clothes, skeleton with idle, walk and run, skin pores, hair, eyebrows and lashes in curves, copies for distance, check and pictures. "
+    "Make a realistic person, complete, from a description: body, face and expression, clothes and their colors, skeleton with idle, walk and run, skin pores, hair, eyebrows and lashes in curves, copies for distance, check and pictures. "
     "description and out are enough; quality is chosen by the program. Takes about 2 minutes. op=style: measure only the colors of hair and clothes in a photo, never the face.";
 static const char CT_STCHAR_PROPS[] =
-    "\"description\": {\"type\": \"string\", \"description\": \"The person in words: a strong 45-year-old man with short black hair, in a suit\"}, " STG_OUT ", " STG_ROLE
+    "\"description\": {\"type\": \"string\", \"description\": \"The person in words: a smiling 45-year-old man with short black hair, in a green plaid shirt and jeans\"}, " STG_OUT ", " STG_ROLE
     "\"model\": {\"type\": \"string\", \"description\": \"Use this realistic character file instead of a new body\"}, "
     "\"op\": {\"type\": \"string\", \"enum\": [\"make\", \"style\"], \"description\": \"Default make\"}, \"photo\": {\"type\": \"string\", \"description\": \"For style; out is then a .json\"}";
 static const char CT_STGEN_DESC[] =

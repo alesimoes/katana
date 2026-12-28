@@ -141,7 +141,7 @@ typedef struct { int bone, path, n, step; float *tm, *val; } SiTrack;      /* pa
 typedef struct { char name[48]; SiTrack *tr; int n; double dur; } SiClip;
 typedef struct {
     SiVx *V; SiT *T; SiMat *M; SiImg *I; SiObj *O; SiBone *B; SiClip *C; int nv, nt, nm, ni, no, nb, nc, cv, ct;
-    char (*mon)[48]; float *mod; int nmo, nmid, cmid;      /* formas (morfos): nomes; por linha e forma, 3 de posicao e 3 de normal. A linha 0 e zero */
+    char (*mon)[48]; float *mod, mow[400]; int nmo, nmid, cmid;      /* formas (morfos): nomes; por linha e forma, 3 de posicao e 3 de normal. A linha 0 e zero. mow: o peso com que cada uma sai (a cara da pessoa) */
     int has_uv, has_n, has_c; double unit; char up; char note[1500];      /* unit: metros por unidade se o arquivo diz (0 = nao diz); up: 'y' ou 'z' se o arquivo diz */
 } SiModel;
 static void si_note(SiModel *m, const char *fmt, ...) { const size_t k = strlen(m->note); if (k + 4 > sizeof m->note) return; va_list a; va_start(a, fmt); vsnprintf(m->note + k, sizeof m->note - k - 2, fmt, a); va_end(a); strcat(m->note, "\n"); }

@@ -247,6 +247,10 @@ def convert(a):
     "skin": {"type": "string", "pattern": "^#[0-9a-fA-F]{6}$", "description": "skin colour #rrggbb, instead of the ancestry's"},
     "eyes": {"type": "string", "enum": ["brown", "brownlight", "blue", "deepblue", "lightblue", "bluegreen", "green", "grey", "ice"]},
     "outfit": {"type": "string", "enum": ["casual", "work", "elegant", "sport", "none"], "description": "with shoes; default casual"},
+    "top": {"type": "string", "description": "garment, like shirt, tee, jacket; list=true prints the names of garments, colours and patterns"},
+    "bottom": {"type": "string"}, "top_color": {"type": "string"}, "bottom_color": {"type": "string"}, "pattern": {"type": "string"},
+    "expression": {"type": "string", "enum": ["relaxed", "neutral", "smile", "laugh", "serious", "angry", "sad", "surprised", "tired"]},
+    "seed": {"type": "integer", "minimum": 0, "description": "another face and other clothes for the same request"},
     "clothes": {"type": "array", "items": {"type": "string"}, "description": "installed pieces by name, instead of outfit"},
     "max_tris": {"type": "integer", "minimum": 3000, "maximum": 200000, "description": "default: no reduction"},
     "list": {"type": "boolean", "description": "only list the installed clothes and skins"},
@@ -256,7 +260,7 @@ def human(a):
         raise ToolError("give out, the .glb to write (or list=true to see the installed pieces)")
     out = out_file(a["out"], (".glb",)) if a.get("out") else ""
     tmp = out[:-4] + ".part.glb"
-    op = {k: a[k] for k in ("sex", "age", "height", "build", "ancestry", "skin", "eyes", "max_tris", "list") if k in a}
+    op = {k: a[k] for k in ("sex", "age", "height", "build", "ancestry", "skin", "eyes", "max_tris", "list", "top", "bottom", "top_color", "bottom_color", "pattern", "expression", "seed") if k in a}
     op.update(out=tmp, clothes=a.get("clothes") or a.get("outfit", "casual"))
 
     def finish(job, log):
