@@ -68,6 +68,26 @@ katana studio-tech cloth --body person.glb --relief weave --save poncho.glb
 katana studio-tech cloth --body person.glb --part shirt
 ```
 
+`--part` simulates a garment that is already in the model. Each loose piece is held by its top 3 cm (`--hold`), because models often have no
+skin under the clothes for a waistband to rest on.
+
+## G: Gaussian splats (`splat.c`)
+
+| Call | What it does |
+|---|---|
+| `tq_splats_load(g, path, err, n)` | reads the usual `.ply` of trained splats: ASCII or binary, properties in any order, color degree 0 to 3 |
+| `tq_splats_draw(g, cam, blur, bg, image)` | draws them sorted by depth, in tiles; also gives coverage and depth, so splats mix with other pictures |
+| `tq_splats_bake(scene, n, degree, dirs, spp, exposure, g)` | turns a studio scene into splats |
+| `tq_splats_save` | writes the same `.ply` |
+
+Training splats from photos is not here. A baked scene keeps soft light and color that changes slowly with the view; sharp highlights
+(varnish, glass, polished metal) are lost, because degree 3 cannot hold them. Use triangles for those.
+
+```
+katana studio-tech splat --in capture.ply --up 0,-1,0 --az 30 --el 15
+katana studio-tech splat --count 1500000 --dirs 120      # a neutral scene, compared with light paths
+```
+
 ## The reference picture (`trace.c`)
 
 `tq_scene_init`, `tq_scene_mat`, `tq_scene_mesh`, `tq_scene_ball`, `tq_scene_light`, `tq_env_sky` or `tq_env_studio`, `tq_camera`, `tq_draw`,
