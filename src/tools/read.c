@@ -314,7 +314,8 @@ static void ct_read_doc(const char *abs, const char *pages, long long offset, lo
 #ifndef _WIN32
         if (dt_kind(abs) == DT_PDF && ct_pdf_external(abs, a, z, offset, limit, out, cap)) return;
 #endif
-        snprintf(out, cap, "error: cannot get text from %s: %s. This model cannot look at the pages as images.", abs, why[0] ? why : "out of memory");
+        snprintf(out, cap, "error: cannot get text from %s: %s. %s", abs, why[0] ? why : "out of memory",
+                 g_vis.on ? "To look at the pages, convert them to PNG with Bash (pdftoppm -r 100 -png) and Read the images." : "This model cannot look at the pages as images.");
         return;
     }
     if (a) {      /* as paginas pedidas viram uma faixa de linhas: a numeracao continua a do arquivo inteiro, a mesma que a busca cita */
@@ -333,7 +334,7 @@ static const char CT_READ_DESC[] =
     "use offset (first line, 1-based) and limit (number of lines) to read a part of a long file. Each line comes back as its line number, a tab, "
     "then the text. A large source file read without offset and limit comes back as a map of its symbols with line numbers plus its first 40 lines: read the part you need with offset and limit, or search with Grep. If the range does not fit in one result, a PARTIAL view notice tells which lines were returned and how to continue. "
     "Also reads PDF and office files (docx, xlsx, pptx, odt) as numbered text (for PDFs and slides you may pass pages like \"1-5\", at most 20 at a time) and Jupyter notebooks (all cells with their text outputs). "
-    "It cannot show images (this model has no vision). It cannot list directories: use Bash with ls. "
+    "It cannot list directories: use Bash with ls. "
     "Read a file before you Edit it or overwrite it with Write.";
 static const char CT_READ_PROPS[] =
     "\"file_path\": {\"type\": \"string\", \"description\": \"The absolute path of the file to read\"}, "
@@ -362,7 +363,7 @@ static void ct_read(const char *js, const char *end, char *out, size_t cap) {
         }
         if (S_ISDIR(st.st_mode)) { snprintf(out, cap, "error: %s is a directory, not a file. List it with Bash (ls -la %s).", abs, abs); break; }
         if (!agent_read_access(abs, 0, res, sizeof res, err, sizeof err)) { snprintf(out, cap, "%s", err); break; }
-        static const char *img[] = { ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff", ".ico", ".heic", ".svgz", NULL };
+        static const char *img[] = { ".png", ".jpg", ".jpeg", ".gif", ".webp", ".bmp", ".tif", ".tiff", ".ico", ".heic", ".heif", ".avif", ".jfif", ".svgz", NULL };
         static const char *bin[] = { ".zip", ".gz", ".tgz", ".bz2", ".xz", ".7z", ".rar", ".tar", ".jar", ".xls", ".doc", ".ppt",
                                      ".exe", ".dll", ".so", ".o", ".a", ".bin", ".dylib", ".class", ".pyc", ".wasm", ".mp3", ".mp4", ".mkv", ".avi", ".mov", ".wav", ".flac", ".ogg",
                                      ".gguf", ".safetensors", ".pt", ".onnx", ".sqlite", ".db", ".iso", ".woff", ".woff2", ".ttf", ".otf", NULL };
@@ -372,10 +373,10 @@ static void ct_read(const char *js, const char *end, char *out, size_t cap) {
             char e2[300] = "";
             const int k = vis_add_file(res, e2, sizeof e2);
             if (k < 0) snprintf(out, cap, "error: cannot show %s: %s", res, e2);
-            else { char nt[500]; const char *b0 = strrchr(res, '/'); vis_note(k, b0 ? b0 + 1 : res, nt, sizeof nt); snprintf(out, cap, "%s", nt); vis_pend(k); ct_seen_mark(res, 0); }
+            else { char nt[1500]; vis_note(k, res, nt, sizeof nt); snprintf(out, cap, "%s", nt); vis_pend(k); ct_seen_mark(res, 0); }
             break;
         }
-        if (hit) { snprintf(out, cap, "error: %s is an image and this model has no vision input, so it cannot be looked at. If the text inside matters, try Bash with an OCR tool (tesseract) if installed; otherwise tell the user.", res); break; }
+        if (hit) { snprintf(out, cap, "error: %s is an image and it cannot be looked at: %s. If the text inside matters, try Bash with an OCR tool (tesseract) if installed; otherwise tell the user.", res, vis_why()); break; }
         for (int i = 0; bin[i]; i++) if (ct_ext_is(res, bin[i])) hit = 1;
         if (hit) { snprintf(out, cap, "error: %s is a binary format and cannot be read as text. Use Bash to inspect it (for example unzip -l, file, or a converter to text).", res); break; }
         if (dt_kind(res)) {      /* PDF e escritorio: o texto extraido em C (agent/doctext.c) */
