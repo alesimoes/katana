@@ -3,8 +3,11 @@
 static const char CT_TRANSCRIBE_DESC[] =
     "Transcribes speech in a WAV file to text with time stamps, locally, on the CPU. Only WAV is read; convert other formats first. "
     "To save subtitles to a file use: katana asr run <file.wav> --format srt --out <file.srt>.";
-#define CT_TRANSCRIBE_PROPS "{\"file_path\": {\"type\": \"string\", \"description\": \"The .wav file\"}, \"lang\": {\"type\": \"string\", \"description\": \"Spoken language, such as pt or en; detected when absent\"}, \"format\": {\"type\": \"string\", \"enum\": [\"text\", \"times\"], \"description\": \"times (default) puts the time stamps before each stretch\"}}"
-#define CT_TRANSCRIBE_REQ "[\"file_path\"]"
+static const char CT_TRANSCRIBE_PROPS[] =
+    "\"file_path\": {\"type\": \"string\", \"description\": \"The .wav file\"}, "
+    "\"lang\": {\"type\": \"string\", \"description\": \"Spoken language, such as pt or en; detected when absent\"}, "
+    "\"format\": {\"type\": \"string\", \"enum\": [\"text\", \"times\"], \"description\": \"times (default) puts the time stamps before each stretch\"}";
+static const char CT_TRANSCRIBE_REQ[] = "\"file_path\"";
 static void ct_transcribe(const char *js, const char *end, char *out, size_t cap) {
     char *path = ct_str(js, end, "file_path"), *lang = ct_str(js, end, "lang"), *fmt = ct_str(js, end, "format"), err[1600] = "";
     float *x = NULL; Asr *a = NULL; int64_t n = 0; int rate = 0;
