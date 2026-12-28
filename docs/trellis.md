@@ -90,8 +90,12 @@ Sparse U-Net decoder, channels 1024, 512, 256, 128, 64 with 4, 16, 8, 4, 0 ConvN
 
 - ConvNeXt block: `x + mlp(LN(conv3x3x3(x)))`, MLP 4x with SiLU.
 - Upsample block (`SparseResBlockC2S3d`): `to_subdiv` (linear to 8 logits) says which of the 8 children of each voxel exist;
-  `conv1` goes to 8x channels and the channels become the children (channel `c*8 + child`... order to confirm in the reference);
-  the skip repeats channels. The material decoder does not predict children: it reuses the ones the shape decoder predicted.
+  `conv1` goes to 8x channels and the channels become the children. The order is NOT the one of the structure decoder: child `k`
+  takes channels `k*C + c` (child first, `C` = channels after the split) and sits at `(2x + k%2, 2y + k/2%2, 2z + k/4)` (x is the
+  fastest). The skip splits the input the same way and then repeats each channel (`repeat_interleave`). Order inside the block:
+  `to_subdiv(x)`; norm1 (with gain and bias), SiLU, conv1, split; norm2 (no gain), SiLU, conv2; plus the skip. The material decoder does not predict children: it reuses the ones the shape decoder predicted.
+- Norms inside the blocks use eps 1e-6 (`tlv_norm_silu` uses 1e-5, right only for the structure decoder); before `output_layer`
+  there is a norm with no gain, eps 1e-5.
 - Sparse convolution is "submanifold": output only on occupied voxels, missing neighbors count as zero. Weight
   `[out][3][3][3][in]`; neighbor `v = (a*3 + b)*3 + c` is the offset `(a-1, b-1, c-1)` on `(x, y, z)` (read in the public
   kernel). `tlv_conv` already takes a neighbor table, so the sparse case only needs the table (a hash of the coordinates).
@@ -135,7 +139,7 @@ Notes:
 
 `katana trellis convert <file.safetensors> <out.gguf>` (`src/trellis/tlconvert.c`): converts any checkpoint of the pipeline;
 the type comes from the JSON beside it. 3D convolution weights become `[out][27][in]`; the image encoder patch weight
-becomes `[dim][3*p*p]`. Tensors with 2+ dimensions and 65536+ values go to F16, the rest to F32. Reuses the safetensors
+becomes `[dim][3*p*p]`. Tensors with 2+ dimensions and 65536+ values go to F16, the rest (and 3D convolutions that come in F32) to F32. Reuses the safetensors
 reader (`app/convert.c`) and the GGUF writer (`app/ggufset.c`).
 
 Parts, all on the CPU, reusing the GGUF reader (`render/sdgguf.c`), the weight products of FLUX (`fxd_lin`, with its
@@ -159,7 +163,7 @@ reference value.
 1. Run the real weights. Needs the two downloads above. First check of each converted file: shapes (`tlf_open`,
    `tld_open` already refuse what does not fit), then one forward against a reference tensor of the real model. We have no
    such tensor: the tiny tests prove the C matches our reading of the architecture, not that the reading is right.
-   The points most likely to be wrong are listed under "For the reviewer".
+   The reading was reviewed against the public code (see "Review").
 2. Image input: load the picture, alpha crop (bounding box of alpha > 0.8, square, multiply color by alpha), Lanczos resize.
 3. Stage glue for the structure: noise -> `tl_sample` -> `tlv_ssdec` -> occupancy -> coordinates.
 4. Attention on the card. `tl_attention` is the simple CPU version (one task per head and query). It is a reference, not a
@@ -176,21 +180,32 @@ reference value.
 
 Honest size of what is left: items 4, 5 and 7 are each bigger than everything done so far.
 
-## For the reviewer
+## Review (2026-12-28)
 
-Things the tiny tests cannot catch, because the reference was written from the same reading of the public code:
+Every point below was read again in the public code (TRELLIS.2, its sparse convolution library, the DINOv3 model code) and against
+the tensor shapes of the local files, by someone who did not write the C. No real weight was run.
 
-- `tlflow.c`: final norm eps 1e-5 (`F.layer_norm` default) versus 1e-6 inside blocks; chunk order of the 6 modulation
-  vectors (shift, scale, gate for attention; shift, scale, gate for MLP); q, k, v order inside `to_qkv` (`[n][3][heads][hd]`)
-  and k, v inside `to_kv`; sinusoidal order `[cos, sin]` and `t * 1000`; RoPE frequency count `hd // 2 // 3` and the unrotated
-  remainder; `rms` uses `F.normalize` (L2, eps 1e-12) times `sqrt(hd)`, not a mean-square norm.
-- `tl_sample`: standard deviation is the sample one (`n - 1`) over all values; the interval test uses the warped `t`;
-  in `tlf_call` the noise is the first `out_channels` of the input and the shape latent the rest.
-- `tldino.c`: tensor names and the `trellis2.dino.*` keys were read from the header of `models/dinov3/dino_f16.gguf` and
-  match what the code expects (patch weight there is `[1024][3][16][16]`, accepted as is); no forward was run on it; rotation pairs `(i, i + hd/2)`; coordinates
-  `(row, column)`; class and register tokens not rotated; output normalized without the trained `norm`.
-- `tlvox.c`: neighbor order `k = (a*3 + b)*3 + c` for both weight layouts; the 2x2x2 rearrangement order; layer norm eps 1e-5.
-- `tlconvert.c`: the dense 3D weight permutation; F16 output for BF16 sources (loses nothing in range for these weights,
-  but check for values above 65504 or denormals when the real files are converted).
-- Independence of the reference: `tools/trellis/tiny_ref.py` must not call katana nor copy its loops; compare it with the
-  public code, not with the C.
+Confirmed: modulation order, q/k/v and k/v order, `[cos, sin]` and `t * 1000`, RoPE frequencies and unrotated remainder, `rms`,
+the norm epsilons, GELU forms, noise before the shape latent in the glued input; the image encoder's coordinates, frequencies, rotation
+pairs, unrotated prefix and final norm; the structure decoder's layer order and 2x2x2 rearrangement; neighbor order
+`k = (a*3 + b)*3 + c` in both weight layouts (the sparse kernel walks x, y, z with z fastest).
+
+Fixed:
+
+- Sampler: the guidance limits were compared in float32. With 12 steps and `r = 3` (shape and material) `t` is exactly 0.6 at step 9,
+  and 0.6 in float32 is above 0.6, so that step ran without guidance. The limits now have a 1e-6 margin, and the test uses the
+  pipeline's 12 steps so that `t` falls on both limits.
+- Converter: `input_layer` of the structure decoder is F32 in the source and was being reduced to F16; F32 convolutions stay F32.
+- Selftest: a NaN could pass (the build uses `-ffast-math`); now it is tested by its bits. The tiny models were so small that every
+  weight stayed F32 and every source was F16; they now go through F16 weights and BF16 sources, as the real files do.
+
+Notes:
+
+- The standard deviation of the guided `x0` divides by `n` in the public sparse code and by `n - 1` in the dense one; only the ratio
+  is used, so both give the same result.
+- Image input: before the crop the public code reduces the picture to at most 1024 on the long side (Lanczos); the crop is
+  `center -/+ size/2` with `size = max(x1 - x0, y1 - y0)` and may leave the picture (filled with zeros); the product by alpha is
+  truncated to 8 bits before the resize to 512 or 1024. An RGBA picture with alpha 255 everywhere counts as having no transparency.
+- `tools/trellis/tiny_ref.py` is independent as code (no katana call, no shared loop, other formulations of convolution, patches and
+  rearrangement) but not as a reading: the same author read the public code for both. This review covers that gap by reading, not
+  by running the public code. A reference tensor of the real model is still missing.
