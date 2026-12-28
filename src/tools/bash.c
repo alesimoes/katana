@@ -19,6 +19,7 @@
 #include <dirent.h>
 #include <poll.h>
 #include <pwd.h>
+#endif
 static char g_ctb_cwd[4200];       /* pasta do shell do Bash entre chamadas ("" = pasta de trabalho do agente) */
 static int g_ctb_seq;
 
@@ -53,10 +54,14 @@ static size_t ctb_q(char *w, const char *s) {
     w[n] = 0;
     return n;
 }
-static const char *ctb_shell(void) { return access("/bin/bash", X_OK) == 0 ? "/bin/bash" : "/bin/sh"; }
-
 /* terminal de um comando: ponta mestre (fd+1, 0 = sem terminal), copiador e nome do terminal */
 typedef struct { int mfd; pid_t pump; char slave[64]; } CtbPty;
+
+#ifdef _WIN32
+#include "tools/bash_win.c"
+#else
+static const char *ctb_shell(void) { return access("/bin/bash", X_OK) == 0 ? "/bin/bash" : "/bin/sh"; }
+
 
 /* versao principal de uma pasta .../node/vNN.x/bin (0 se nao tiver) */
 static long ctb_major(const char *p) { const char *v = strstr(p, "/node/v"); return v ? strtol(v + 7, NULL, 10) : 0; }
@@ -218,6 +223,33 @@ static void ctb_pty_close(CtbPty *t, double wait_s) {
     }
     if (t->mfd > 0) { close(t->mfd - 1); t->mfd = 0; }
 }
+/* escreve n bytes no terminal (espera ate 2 s se ele estiver cheio); devolve os bytes escritos, *err = errno se parou antes */
+static size_t ctb_write(int m, const char *s, size_t n, int *err) {
+    size_t put = 0;
+    *err = 0;
+    const double t0 = cm_now();
+    while (put < n) {
+        struct pollfd pf = { m, POLLOUT, 0 };
+        const int pr = poll(&pf, 1, 100);
+        if (pr < 0 && errno == EINTR) continue;
+        if (pr <= 0 || !(pf.revents & POLLOUT)) { if (cm_now() - t0 < 2.0 && pr == 0) continue; *err = pr < 0 ? errno : EIO; break; }
+        const size_t c = n - put > 512 ? 512 : n - put;
+        const ssize_t k = write(m, s + put, c);
+        if (k > 0) { put += (size_t)k; continue; }
+        if (k < 0 && (errno == EINTR || errno == EAGAIN)) continue;
+        *err = k < 0 ? errno : EIO;
+        break;
+    }
+    return put;
+}
+/* o Ctrl+C do usuario na pergunta */
+static void ctb_note(int m, const char *log, const char *s, size_t n) {      /* texto do katana na saida do comando */
+    (void)m; const int lf = open(log, O_WRONLY | O_APPEND); if (lf < 0) return;
+    if (write(lf, s, n) < 0) {}
+    close(lf);
+}
+static void ctb_cancel(int m) { int err; ctb_write(m, "\x03", 1, &err); }
+#endif
 /* ---------- N9: o Bash conhece a maquina ----------
  * Troca automatica so quando o sentido e o mesmo e o nome pedido NAO existe: `python` sem python no PATH roda python3;
  * `pip` sem pip roda pip3 (ou python3 -m pip). E uma funcao do shell definida no roteiro, so quando TODA ocorrencia do
@@ -284,14 +316,23 @@ static void ctb_rw_prepend(char *out, size_t cap) {
     g_ctb_rw[0] = 0;
 }
 
+#ifdef _WIN32
+#define CTB_PWD "-W"               /* C:/pasta, e nao /c/pasta: o resto do katana so conhece a primeira forma */
+#else
+#define CTB_PWD "-P"
+#endif
 /* roteiro: entra na pasta, (opcional) grava a pasta final ao sair, funcao sudo -A, trocas do N9 e o comando */
 static char *ctb_script(const char *cmd, const char *dir, const char *cwdfile, int sudo) {
     char pre[300];
     ctb_rewrites(cmd, pre, sizeof pre);
-    char *s = (char *)malloc(strlen(cmd) + strlen(dir) * 4 + (cwdfile ? strlen(cwdfile) * 4 : 0) + strlen(pre) + 256);
+    char *s = (char *)malloc(strlen(cmd) + strlen(dir) * 4 + (cwdfile ? strlen(cwdfile) * 4 : 0) + strlen(pre) + 700);
     if (!s) return NULL;
     size_t n = 0;
-    if (cwdfile) { n += (size_t)sprintf(s + n, "trap 'pwd -P > \"$__KT_CWD\" 2>/dev/null' EXIT\n__KT_CWD="); n += ctb_q(s + n, cwdfile); s[n++] = '\n'; }
+    if (cwdfile) { n += (size_t)sprintf(s + n, "trap 'pwd " CTB_PWD " > \"$__KT_CWD\" 2>/dev/null' EXIT\n__KT_CWD="); n += ctb_q(s + n, cwdfile); s[n++] = '\n'; }
+#ifdef _WIN32      /* as pastas usuais de programas do usuario (no Linux, ctb_path) */
+    n += (size_t)sprintf(s + n, "cd -- \"$HOME\" 2>/dev/null && for d in .local/bin .cargo/bin go/bin .bun/bin .deno/bin .dotnet/tools; do "
+        "case \":$PATH:\" in *\":$PWD/$d:\"*) ;; *) [ -d \"$PWD/$d\" ] && PATH=\"$PATH:$PWD/$d\";; esac; done; unset d\n");
+#endif
     n += (size_t)sprintf(s + n, "cd -- "); n += ctb_q(s + n, dir); n += (size_t)sprintf(s + n, " || exit 1\n");
     if (sudo) n += (size_t)sprintf(s + n, "sudo() { command sudo -A \"$@\"; }\n");
     n += (size_t)sprintf(s + n, "%s", pre);
@@ -342,6 +383,7 @@ static size_t ctb_utf8(const char *s, size_t n) { while (n > 0 && ((unsigned cha
 /* 1 = algum processo da sessao sid esta parado lendo o terminal (slave ou /dev/tty); 0 = nenhum (todos rodando, em sleep ou
  * esperando um filho); -1 = nao da para saber (alguma thread em poll/epoll/futex/sigsuspend, /proc fechado, outra arquitetura):
  * entao o texto da ultima linha decide (ctb_prompt_like) */
+#ifndef _WIN32
 static int ctb_reading(pid_t sid, const char *slave) {
 #if defined(__x86_64__) || defined(__aarch64__)
 #if defined(__x86_64__)
@@ -410,6 +452,7 @@ static int ctb_reading(pid_t sid, const char *slave) {
     return -1;
 #endif
 }
+#endif
 /* ultima linha da saida (ou a anterior nao vazia, se a saida acaba em quebra de linha), sem espacos nas pontas e com " virando ';
  * *nl = 1 se a saida acaba em quebra de linha */
 static void ctb_last_line(const char *log, char *o, size_t cap, int *nl) {
@@ -451,8 +494,12 @@ static int ctb_prompt_like(const char *l) {
 /* a pergunta e de segredo: o terminal esta com o eco desligado em modo de linha (como faz quem le senha), ou o texto fala de
  * senha, frase secreta, PIN, codigo de verificacao ou token */
 static int ctb_is_secret(int m, const char *l) {
+#ifndef _WIN32
     struct termios t;
     if (tcgetattr(m, &t) == 0 && !(t.c_lflag & ECHO) && (t.c_lflag & ICANON)) return 1;
+#else
+    (void)m;
+#endif
     char lo[256];
     ctb_lower(l, lo, sizeof lo);
     if (strstr(lo, "password") || strstr(lo, "passphrase") || strstr(lo, "passwd") || strstr(lo, "senha") || strstr(lo, "one-time") || strstr(lo, "two-factor") || strstr(lo, "verification")) return 1;
@@ -469,25 +516,6 @@ static double ctb_wait_s(void) {
     if (ms < 300) ms = 300;
     if (ms > 30000) ms = 30000;
     return ms / 1000.0;
-}
-/* escreve n bytes no terminal (espera ate 2 s se ele estiver cheio); devolve os bytes escritos, *err = errno se parou antes */
-static size_t ctb_write(int m, const char *s, size_t n, int *err) {
-    size_t put = 0;
-    *err = 0;
-    const double t0 = cm_now();
-    while (put < n) {
-        struct pollfd pf = { m, POLLOUT, 0 };
-        const int pr = poll(&pf, 1, 100);
-        if (pr < 0 && errno == EINTR) continue;
-        if (pr <= 0 || !(pf.revents & POLLOUT)) { if (cm_now() - t0 < 2.0 && pr == 0) continue; *err = pr < 0 ? errno : EIO; break; }
-        const size_t c = n - put > 512 ? 512 : n - put;
-        const ssize_t k = write(m, s + put, c);
-        if (k > 0) { put += (size_t)k; continue; }
-        if (k < 0 && (errno == EINTR || errno == EAGAIN)) continue;
-        *err = k < 0 ? errno : EIO;
-        break;
-    }
-    return put;
 }
 /* contexto da pergunta: as ultimas 12 linhas da saida (ate 800 bytes), sem caracteres de controle; o texto da pergunta de
  * muitos programas so faz sentido com a frase anterior */
@@ -641,8 +669,12 @@ static int ctb_hints(const char *label, const char *ctx, CtbHint *h) {
     const int mail = ctb_word(lo, "email") || ctb_word(lo, "e-mail") || strstr(lo, "mail") != NULL;
     if (mail || ctb_word(lo, "user") || ctb_word(lo, "username") || ctb_word(lo, "login") || ctb_word(lo, "account") || strstr(lo, "user name")) {
         /* o e-mail do git nao e oferecido: e dado pessoal do dono e iria para o texto do modelo; quem precisa dele pergunta ao usuario */
-        const struct passwd *pw = getpwuid(getuid());
-        if (!mail && pw && pw->pw_name) n = ctb_hint_add(h, n, pw->pw_name, "user name on this computer");
+#ifdef _WIN32
+        const char *un = getenv("USERNAME");
+#else
+        const struct passwd *pw = getpwuid(getuid()); const char *un = pw ? pw->pw_name : NULL;
+#endif
+        if (!mail && un) n = ctb_hint_add(h, n, un, "user name on this computer");
     }
     return n;
 }
@@ -692,25 +724,30 @@ static int ctb_user_answer(int m, const char *log, const char *label, const char
         for (int i = 0; i < nh && o + 2 < sizeof hj; i++) o += (size_t)snprintf(hj + o, sizeof hj - o, "%s%s", i ? "\x1f" : "", h[i].v);
     }
     const int ok = !cancel && input_ask(++g_ctb_ask_seq, masked, label, question, ctx, hj, pw, sizeof pw - 2);
-    const int lf = open(log, O_WRONLY | O_APPEND);
     int err = 0;
     if (ans && acap) ans[0] = 0;
     if (ok) {
+#ifndef _WIN32
         struct termios t;
         const int echo = masked && tcgetattr(m, &t) == 0 && (t.c_lflag & ECHO);
         if (echo) { struct termios t2 = t; t2.c_lflag &= ~(tcflag_t)(ECHO | ECHONL); tcsetattr(m, TCSANOW, &t2); }
+#endif
         size_t n = strlen(pw);
         if (!masked && ans && acap) snprintf(ans, acap, "%s", pw);
         pw[n++] = '\n';
+#ifdef _WIN32
+        if (!masked) ctb_note(m, log, pw, n);                /* sem terminal nao ha eco: o texto entra na saida aqui */
+#endif
         ctb_write(m, pw, n, &err);
+#ifndef _WIN32
         if (echo) { usleep(300000); if (tcgetattr(m, &t) == 0) { t.c_lflag |= ECHO; tcsetattr(m, TCSANOW, &t); } }      /* a linha ja foi lida pelo terminal sem eco */
-        if (masked && lf >= 0 && write(lf, "[secret entered by the user]\n", 29) < 0) {}
+#endif
+        if (masked) ctb_note(m, log, "[secret entered by the user]\n", 29);
     } else {
-        ctb_write(m, "\x03", 1, &err);
-        if (lf >= 0) { const char *c = masked ? "[secret cancelled]\n" : "[input cancelled by the user]\n"; if (write(lf, c, strlen(c)) < 0) {} }
+        ctb_cancel(m);
+        const char *c = masked ? "[secret cancelled]\n" : "[input cancelled by the user]\n"; ctb_note(m, log, c, strlen(c));
     }
     memset(pw, 0, sizeof pw);
-    if (lf >= 0) close(lf);
     return ok;
 }
 enum { CW_EXIT, CW_PROMPT, CW_TIME, CW_INTR };
@@ -791,16 +828,21 @@ static void ctb_background(const char *cmd, int prazo_s, const char *tool, char 
     ctb_logpath(log, sizeof log);
     char *script = ctb_script(cmd, dir, NULL, 0);
     if (!script) { snprintf(out, cap, "error: out of memory"); return; }
+#ifndef _WIN32
     if (prazo_s > 0) {                                       /* prazo: o proprio shell arma um vigia que encerra o grupo */
         char *s2 = (char *)malloc(strlen(script) + 360);
         if (!s2) { free(script); snprintf(out, cap, "error: out of memory"); return; }
         sprintf(s2, "( i=0; while [ $i -lt %d ] && kill -0 $$ 2>/dev/null; do sleep 1; i=$((i+1)); done; kill -0 $$ 2>/dev/null || exit 0; kill -TERM -$$ 2>/dev/null; sleep 3; kill -0 $$ 2>/dev/null && kill -KILL -$$ 2>/dev/null ) >/dev/null 2>&1 &\n%s", prazo_s, script);      /* o vigia sai assim que o shell acaba: nao fica dormindo nem sinaliza um grupo de processos reaproveitado */
         free(script); script = s2;
     }
+#endif
     CtbPty t;
     const pid_t pid = ctb_spawn(script, log, &t, 0);      /* segundo plano nunca usa sudo (recusado acima) */
     free(script);
     if (pid < 0) { snprintf(out, cap, "error: cannot start the command (output file %s)", log); return; }
+#ifdef _WIN32
+    if (prazo_s > 0) wp_limit(pid, prazo_s);
+#endif
     Job *j = ctb_adopt(pid, log, cmd, time(NULL), &t);
     if (!j) { kill(-pid, SIGKILL); waitpid(pid, NULL, 0); ctb_pty_close(&t, 0.5); remove(log); snprintf(out, cap, "error: %d background tasks are already running; stop one with TaskStop(task_id)", JOB_N); return; }
     cmdlog_add(cmd, 0, "(started in the background)");
@@ -825,10 +867,8 @@ static void ct_bash_run(const char *cmd, long long tmo_ms, char *out, size_t cap
     if (pid < 0) { snprintf(out, cap, "error: cannot start the command (output file %s)", log); return; }
     const time_t t0w = time(NULL);
     g_fg_pid = pid;
-    struct sigaction sa, old;
-    memset(&sa, 0, sizeof sa); sa.sa_handler = cmd_on_sigint; sigemptyset(&sa.sa_mask);
-    sigaction(SIGINT, &sa, &old);
-    g_cmd_int = 0;
+    CmdInt old;
+    cmd_int_on(&old);
     g_ui_live = 1; g_live_total = 0;
     int st = 0;
     long seen = 0;
@@ -844,7 +884,7 @@ static void ct_bash_run(const char *cmd, long long tmo_ms, char *out, size_t cap
     }
     g_ui_live = 0;
     g_fg_pid = 0;
-    sigaction(SIGINT, &old, NULL);
+    cmd_int_off(&old);
     char secs[32];
     snprintf(secs, sizeof secs, "%g", (double)tmo_ms / 1000.0);
 
@@ -888,7 +928,7 @@ static void ct_bash_run(const char *cmd, long long tmo_ms, char *out, size_t cap
         size_t k = ctb_read(cwdf, 0, nd, sizeof nd - 1);
         while (k && (nd[k - 1] == '\n' || nd[k - 1] == '\r')) nd[--k] = 0;
         remove(cwdf);
-        if (k && nd[0] == '/') {
+        if (k && fs_is_abs(nd)) {
             char pj[4200]; ctb_project(pj, sizeof pj);
             if (ctb_allowed(nd)) snprintf(g_ctb_cwd, sizeof g_ctb_cwd, "%s", strcmp(nd, pj) == 0 ? "" : nd);
             else { g_ctb_cwd[0] = 0; snprintf(note, sizeof note, "\nShell cwd was reset to %s", pj); }
@@ -960,6 +1000,10 @@ static void ct_bash_run(const char *cmd, long long tmo_ms, char *out, size_t cap
 }
 
 static const char CT_BASH_DESC[] =
+#ifdef _WIN32
+    "This computer runs Windows and commands run in the bash of Git for Windows: use bash syntax, forward slashes (C:/dir/file) and "
+    "double slashes for the options of Windows programs (cmd //c dir). "
+#endif
     "Run a shell command (bash) and return its output (stdout and stderr together). Each call starts a new shell: "
     "environment variables do not persist, but the working directory does (a `cd` carries over to the next call while it "
     "stays inside the project; otherwise it is reset). Commands run in a terminal. If a command stops at a question (a "
@@ -1156,6 +1200,9 @@ static int ctb_rm_words(const char *s, char w[][280], int max) {
  * respeitando aspas sem misturar com o fim de uma palavra citada e mais risco do que o ganho vale aqui. */
 static int ctb_trash_rm(const char *cmd, const char *dir, char *out, size_t cap) {
     if (ctb_rm_risky(cmd)) return 0;
+#ifdef _WIN32
+    if (strchr(cmd, '\\')) return 0;                         /* escape do shell ou caminho com barra invertida */
+#endif
     char w[80][280]; const int nw = ctb_rm_words(cmd, w, 80);
     if (nw <= 0 || strcmp(w[0], "rm") != 0) return 0;
     trash_cleanup();          /* qualquer rm reconhecido aqui aproveita para limpar o que passou dos 7 dias */
@@ -1178,7 +1225,10 @@ static int ctb_trash_rm(const char *cmd, const char *dir, char *out, size_t cap)
         { const size_t al = strlen(a);      /* "." e ".." (e x/. , x/..): o rm de verdade recusa; nao finge que apagou a pasta de trabalho */
           if (!strcmp(a, ".") || !strcmp(a, "..") || (al >= 2 && !strcmp(a + al - 2, "/.")) || (al >= 3 && !strcmp(a + al - 3, "/.."))) return 0; }
         char abs[4300];
-        if (a[0] == '/') snprintf(abs, sizeof abs, "%s", a);
+#ifdef _WIN32
+        if (a[0] == '/') return 0;                           /* /c/pasta: so o bash resolve */
+#endif
+        if (fs_is_abs(a)) snprintf(abs, sizeof abs, "%s", a);
         else snprintf(abs, sizeof abs, "%s/%s", dir, a);
         path_norm(abs);
         if (!ctb_allowed(abs)) return 0;                       /* fora da pasta de trabalho/raizes liberadas: desiste, roda como sempre */
@@ -1226,10 +1276,16 @@ static void ct_bash(const char *js, const char *end, char *out, size_t cap) {
         char bdir[4200]; ctb_start_dir(bdir, sizeof bdir);
         if (ctb_trash_rm(cmd, bdir, out, cap)) { if (index_bash_may_change(cmd)) index_tree_changed(); free(cmd); return; }
     }
+#ifdef _WIN32
+    if (ctb_nosh()) { snprintf(out, cap, "%s", ctb_nosh()); free(cmd); return; }
+#endif
     ctb_pkg_note(cmd);
     if (ct_bool(js, end, "run_in_background")) ctb_background(cmd, 0, "Command", out, cap);
     else ct_bash_run(cmd, tmo, out, cap);
     ctb_rw_prepend(out, cap);
+#ifdef _WIN32
+    wp_crlf(out);
+#endif
     if (index_bash_may_change(cmd)) index_tree_changed();      /* o indice do coder revalida a arvore na proxima consulta (comandos de leitura simples nao contam) */
     free(cmd);
 }
@@ -1293,6 +1349,9 @@ static void ct_monitor(const char *js, const char *end, char *out, size_t cap) {
     snprintf(what, sizeof what, "monitorar o comando%s%.200s%s", desc && *desc ? " (" : "", desc ? desc : "", desc && *desc ? ")" : "");
     free(desc);
     if (!agent_act(what, cmd)) { free(cmd); snprintf(out, cap, "error: the user denied this action"); return; }
+#ifdef _WIN32
+    if (ctb_nosh()) { snprintf(out, cap, "%s", ctb_nosh()); free(cmd); return; }
+#endif
     ctb_pkg_note(cmd);
     ctb_background(cmd, (int)((ms + 999) / 1000), "Monitor", out, cap);
     ctb_rw_prepend(out, cap);
@@ -1393,11 +1452,19 @@ static void ct_sendinput(const char *js, const char *end, char *out, size_t cap)
         memset(text, 0, tl); free(text);
         size_t wl = tl;
         if (nl) w[wl++] = '\n';
+#ifndef _WIN32
         if (eof) w[wl++] = 4;                                /* VEOF: fim da entrada para quem le o terminal */
+#endif
         int err = 0;
-        const size_t put = ctb_write(m, w, wl, &err);
+#ifdef _WIN32
+        if (wl) ctb_note(m, j->log, w, wl);                  /* o eco que o terminal faria */
+#endif
+        const size_t put = wl ? ctb_write(m, w, wl, &err) : 0;
         memset(w, 0, wl); free(w);
         if (err) { free(question); snprintf(out, cap, "error: could not type into task %d (%s; %zu of %zu bytes written): the program is not reading its input. Read its output in %s", j->id, strerror(err), put, wl, j->log); return; }
+#ifdef _WIN32
+        if (eof) { close(m); j->mfd = 0; j->slave[0] = 0; }      /* sem terminal, o fim da entrada e fechar o cano */
+#endif
         j->typed = 1;
         pl = (size_t)snprintf(pre, sizeof pre, "Typed %zu bytes into task %d%s%s.", tl, j->id, nl ? " followed by a newline" : "", eof ? " and end of input" : "");
     }
@@ -1443,6 +1510,9 @@ static void ct_sendinput(const char *js, const char *end, char *out, size_t cap)
         if (start > from) { char *nlp = memchr(body, '\n', k); s = nlp ? (size_t)(nlp + 1 - body) : 0; }
         while (k > s && (body[k - 1] == '\n' || body[k - 1] == '\r')) body[--k] = 0;
         body[k] = 0;
+#ifdef _WIN32
+        wp_crlf(body + s);
+#endif
         o += (size_t)snprintf(out + o, cap - o, "\nNew output%s:\n%s", start > from ? " (last lines)" : "", body + s);
         free(body);
     }
@@ -1474,22 +1544,3 @@ static void ctb_bg_note(char *out, size_t cap) {
         if (o + k < cap) ctb_waiting(j, label, 1, out + o + k, cap - o - k);
     }
 }
-#else
-static const char CT_BASH_DESC[] = "Run a shell command (not available on Windows yet)";
-static const char CT_BASH_PROPS[] = "\"command\": {\"type\": \"string\"}, \"timeout\": {\"type\": \"number\"}, \"description\": {\"type\": \"string\"}, \"run_in_background\": {\"type\": \"boolean\"}";
-static const char CT_BASH_REQ[] = "\"command\"";
-static void ct_bash(const char *js, const char *end, char *out, size_t cap) { (void)js; (void)end; snprintf(out, cap, "error: Bash is not available on Windows yet"); }
-static const char CT_TASKSTOP_DESC[] = "Stop a background task (not available on Windows yet)";
-static const char CT_TASKSTOP_PROPS[] = "\"task_id\": {\"type\": \"string\"}";
-static const char CT_TASKSTOP_REQ[] = "\"task_id\"";
-static void ct_taskstop(const char *js, const char *end, char *out, size_t cap) { (void)js; (void)end; snprintf(out, cap, "error: TaskStop is not available on Windows yet"); }
-static const char CT_MONITOR_DESC[] = "Watch a command's output (not available on Windows yet)";
-static const char CT_MONITOR_PROPS[] = "\"command\": {\"type\": \"string\"}, \"description\": {\"type\": \"string\"}, \"timeout_ms\": {\"type\": \"number\"}";
-static const char CT_MONITOR_REQ[] = "\"command\", \"description\"";
-static void ct_monitor(const char *js, const char *end, char *out, size_t cap) { (void)js; (void)end; snprintf(out, cap, "error: Monitor is not available on Windows yet"); }
-static const char CT_SENDINPUT_DESC[] = "Type text into a background task (not available on Windows yet)";
-static const char CT_SENDINPUT_PROPS[] = "\"task_id\": {\"type\": \"string\"}, \"text\": {\"type\": \"string\"}, \"newline\": {\"type\": \"boolean\"}, \"eof\": {\"type\": \"boolean\"}, \"ask_user\": {\"type\": \"boolean\"}, \"ask\": {\"type\": \"string\"}";
-static const char CT_SENDINPUT_REQ[] = "\"task_id\"";
-static void ct_sendinput(const char *js, const char *end, char *out, size_t cap) { (void)js; (void)end; snprintf(out, cap, "error: SendInput is not available on Windows yet"); }
-static void ctb_bg_note(char *out, size_t cap) { (void)out; (void)cap; }
-#endif

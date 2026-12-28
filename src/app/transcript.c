@@ -382,7 +382,6 @@ static void tr_file(TrOpt *o, const char *path) {
     fclose(f); free(line);
 }
 
-#ifndef _WIN32
 static int tr_cmp(const void *a, const void *b) { return strcmp(*(char *const *)a, *(char *const *)b); }
 static void tr_walk(const char *dir, char ***v, int *n, int *cap) {
     DIR *d = opendir(dir);
@@ -401,14 +400,11 @@ static void tr_walk(const char *dir, char ***v, int *n, int *cap) {
     }
     closedir(d);
 }
-#endif
 
 /* a entrada e uma transcricao? pasta, ou arquivo cuja primeira linha e um registro com "type" e sem lista de mensagens */
 static int tr_is(const char *path) {
-#ifndef _WIN32
     struct stat st;
     if (stat(path, &st) == 0 && S_ISDIR(st.st_mode)) return 1;
-#endif
     FILE *f = fopen(path, "rb");
     if (!f) return 0;
     Buf l = {0}; int ch, r = 0;
@@ -428,7 +424,6 @@ static int tr_is(const char *path) {
 
 /* le a transcricao (arquivo ou pasta) e entrega cada episodio por o->emit */
 static void tr_run(TrOpt *o, const char *path) {
-#ifndef _WIN32
     struct stat st;
     if (stat(path, &st) == 0 && S_ISDIR(st.st_mode)) {
         char **v = NULL; int n = 0, cap = 0;
@@ -438,7 +433,6 @@ static void tr_run(TrOpt *o, const char *path) {
         free(v);
         return;
     }
-#endif
     tr_file(o, path);
 }
 

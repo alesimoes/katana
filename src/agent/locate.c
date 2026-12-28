@@ -1,6 +1,5 @@
 /* ---------- navegacao no computador: acha onde esta uma pasta ou projeto citado com caminho errado ----------
  * A busca em largura pelo nome (pastas rasas primeiro) serve a nota de lugar (place_note) e a correcao de caminho que nao existe. */
-#ifndef _WIN32
 #define FF_MAX 400
 typedef struct { char path[1024]; int dir, rank, depth; long long size; time_t mt; } FfHit;
 typedef struct { const char *needle; int kind; FfHit *h; int n, total; long visited; double t0; int stop;
@@ -215,9 +214,3 @@ static int place_note(const char *msg, char *out, size_t cap) {
     }
     return r;
 }
-#else
-/* a busca de lugares percorre o disco com nomes POSIX: sem ela no Windows */
-static char g_place_dirs[4][1100]; static int g_place_nd;
-static int ff_resolve_missing(const char *abs, char *out, size_t cap) { (void)abs; (void)out; (void)cap; return 0; }
-static int place_note(const char *msg, char *out, size_t cap) { (void)msg; (void)cap; out[0] = 0; return 0; }
-#endif

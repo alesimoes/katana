@@ -72,14 +72,6 @@ static void kn_mask(const char *s, Buf *out) {
     }
 }
 
-#ifdef _WIN32
-static int kn_main(int argc, char **argv) { fprintf(stderr, "knowledge: so no Linux por enquanto\n"); return 1; }
-static void kn_base(char *out, size_t cap) {                /* uioe/conn_local.c le a pasta das notas tambem no Windows */
-    const char *e = getenv("KATANA_KNOWLEDGE"), *h = getenv("HOME");
-    if (e && *e) snprintf(out, cap, "%s", e);
-    else snprintf(out, cap, "%s/.katana/knowledge", h ? h : ".");
-}
-#else
 
 #define KN_REQ_MAX 800
 #define KN_OUT_MAX 1500
@@ -992,9 +984,9 @@ static char *kn_gen(Model *m, const char *question, int max_tokens) {
     encode(tk, text, &ids);
     free(text);
     if (ids.n == 0) ids_push(&ids, c->bos >= 0 ? c->bos : 0);
-    char *res = NULL; size_t rl = 0;
+    char *res = NULL;
     if (ids.n + 2 >= c->ctx) { free(ids.ids); return strdup(""); }
-    FILE *ms = open_memstream(&res, &rl);
+    FILE *ms = tmpfile();             /* open_memstream nao existe no Windows */
     if (!ms) { free(ids.ids); return strdup(""); }
     float *lg = forward_seq(m, ids.ids, ids.n, 0, 1);
     int pos = ids.n, gen = 0;
@@ -1004,9 +996,10 @@ static char *kn_gen(Model *m, const char *question, int max_tokens) {
         print_token(tk, next, ms); gen++;
         lg = forward(m, next, pos++, 1);
     }
+    const long rl = ftell(ms); rewind(ms);
+    res = xalloc((size_t)(rl > 0 ? rl : 0) + 1, 1); res[fread(res, 1, (size_t)(rl > 0 ? rl : 0), ms)] = 0;
     fclose(ms);
     free(ids.ids);
-    if (!res) res = strdup("");
     return res;
 }
 
@@ -1109,4 +1102,3 @@ static int kn_main(int argc, char **argv) {
                     "     pasta das notas: --out, ou KATANA_KNOWLEDGE, ou ~/.katana/knowledge\n");
     return 1;
 }
-#endif

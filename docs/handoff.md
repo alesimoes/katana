@@ -5,6 +5,12 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-28, Windows build)
+
+`katana.exe` is compiled, linked and tested without a model by `.github/workflows/windows.yml`. Ported: `Bash` (Git's bash), `PowerShell`, `SendInput`, `Monitor`,
+`TaskStop`, LSP, parallel HTTP server, `pull`. What is missing, with sizes: `docs/windows.md`. Not run: a language model, a GPU, a real desktop.
+Next: one real conversation on a Windows machine; then the expert arena (models larger than RAM) and the web page.
+
 ## Update (2026-12-27, Qwen3.8-Flash-Next: real state, low-bit experts in the card's 8-bit layout; no real model run)
 
 Branch `worktree-agent-a587c19e898863a50`, not merged. Details in `docs/new-models.md` ("State on the card").

@@ -6,7 +6,8 @@ export KATANA_LOG=${KATANA_LOG:-$(mktemp)}     # o log das chamadas destes teste
 T=$(mktemp -d) || exit 2
 trap 'rm -rf "$T"' EXIT
 export HOME="$T/home"; mkdir -p "$HOME" "$T/w"; cd "$T/w" || exit 2
-W=$(pwd -P)
+W=$(pwd -W 2>/dev/null || pwd -P); WP=$(pwd -P)      # como o katana escreve a pasta, e como o pwd do comando a escreve (no Windows, D:/x e /d/x)
+WIN=; case "$(uname -s)" in MINGW*|MSYS*) WIN=1;; esac
 unset KATANA_CONFIRM KATANA_CMD_TIMEOUT KATANA_UI
 N=0; F=0
 ok() { N=$((N+1)); echo "ok   $1"; }
@@ -30,13 +31,13 @@ run Bash '{"command":"grep nada /dev/null"}'; has "grep 1: codigo informado" "Ex
 run Bash '{"command":"cd . && git diff --no-index /dev/null /dev/null; exit 1"}'; has "exit 1 comum" "Exit code 1"
 run Bash '{"command":"python3 -c \"import nao_existe_mod\""}'; has "falha com dica (diagnose)" "[hint: the Python module nao_existe_mod is missing"
 # pasta persiste, ambiente nao
-run Bash '{"command":"mkdir -p a/b; cd a/b"}' Bash '{"command":"pwd"}'; has "cd persiste" "$W/a/b"
+run Bash '{"command":"mkdir -p a/b; cd a/b"}' Bash '{"command":"pwd"}'; has "cd persiste" "$WP/a/b"
 run Bash '{"command":"cd a"}' Bash '{"command":"cd /"}' Bash '{"command":"pwd"}'
 has "cd fora volta" "Shell cwd was reset to $W"
 case "$OUT" in *"=== Bash
-$W")  ok "pasta depois do reset";; *) bad "pasta depois do reset";; esac
+$WP")  ok "pasta depois do reset";; *) bad "pasta depois do reset";; esac
 run Bash '{"command":"export ZZ=1"}' Bash '{"command":"echo \"[${ZZ:-vazio}]\""}'; has "ambiente nao persiste" "[vazio]"
-run Bash '{"command":"cd a; exit 0"}' Bash '{"command":"pwd"}'; has "cd com exit persiste" "$W/a"
+run Bash '{"command":"cd a; exit 0"}' Bash '{"command":"pwd"}'; has "cd com exit persiste" "$WP/a"
 # saida grande
 run Bash '{"command":"seq 1 20000"}'; has "grande: arquivo" "Full output saved to: $J/"; has "grande: previa" "Preview (first"
 P=$(printf '%s\n' "$OUT" | sed -n 's/.*saved to: \(.*\)$/\1/p' | head -1)
@@ -58,15 +59,16 @@ run Bash '{"command":"sleep 5","timeout":300}'; has "sleep morre" "timed out aft
 # run_in_background
 rm -rf "$J"; run Bash '{"command":"echo bg; sleep 1; echo bgfim","run_in_background":true}' Bash '{"command":"sleep 2; cat '"$J"'/*-1.log"}'
 has "fundo: id" "Command running in background with ID: 1"; has "fundo: saida no arquivo" "bgfim"
-run Bash '{"command":"sudo ls","run_in_background":true}'; has "fundo sem sudo" "error: a background command cannot use sudo"
+[ -n "$WIN" ] || run Bash '{"command":"sudo ls","run_in_background":true}'; [ -n "$WIN" ] || has "fundo sem sudo" "error: a background command cannot use sudo"
 run Bash '{"command":"sleep 30","run_in_background":"true"}' TaskStop '{"task_id":1}'; has "TaskStop numero" "Successfully stopped task: 1"
 run TaskStop '{"task_id":"9"}'; has "TaskStop inexistente" "error: there is no task 9"
 run TaskStop '{}'; has "TaskStop sem id" "error: missing task_id"
-run Bash '{"command":"cd a"}' Bash '{"command":"pwd > where.txt","run_in_background":true}' Bash '{"command":"sleep 0.5; cat where.txt"}'; has "fundo usa a pasta do shell" "$W/a"
+run Bash '{"command":"cd a"}' Bash '{"command":"pwd > where.txt","run_in_background":true}' Bash '{"command":"sleep 0.5; cat where.txt"}'; has "fundo usa a pasta do shell" "$WP/a"
 # Monitor
 rm -rf "$J"; run Monitor '{"command":"echo m1; sleep 10; echo m2","description":"watch","timeout_ms":1000}' Bash '{"command":"sleep 2.5; cat '"$J"'/*-1.log"}' TaskStop '{"task_id":"1"}'
 has "Monitor: id" "Monitor started with ID: 1 (stops after 1 s)"; has "Monitor: linha" "m1"; hasnt "Monitor: prazo" "m2"; has "Monitor: parou no prazo" "is not running"
 run Monitor '{"description":"x"}'; has "Monitor sem command" "error: missing command"
+if [ -z "$WIN" ]; then      # os programas falsos sao roteiros sem extensao: a procura do Windows so ve .exe, .cmd e .bat
 # N9: o Bash conhece a maquina. PATH falso (so os programas abaixo); python3 falso responde a sonda com KT_FAKE_PY
 # ("managed venv pipmod") e imprime o que rodou; pip falso imprime a recusa do PEP 668
 FB="$T/fakebin"; mkdir -p "$FB" "$T/w/n9"
@@ -107,6 +109,7 @@ printf '#!/bin/sh\necho "Error: Cannot find module '"'"'leftpad'"'"'"; exit 1\n'
 runp Bash '{"command":"node x.js"}'; has "node: pacote sem package.json" "npm init -y && npm install leftpad"
 runp Bash '{"command":"adb shell getprop"}'; has "adb sem aparelho" "no Android device is usable"
 runp Bash '{"command":"adb devices"}'; has "adb devices codigo 0" "no Android device is usable"
+fi
 # o padrao inteiro (KT + A + SELFN9) so aparece no roteiro: no argv deste katana de teste o A vem escrito como escape do JSON
 BS=$(printf '\134'); run Bash '{"command":"pkill -f KT'"$BS"'u0041SELFN9; echo alive"}'; has "pkill -f nao mata o shell" "alive"; hasnt "pkill -f sem 143" "Exit code 143"
 run Bash '{"command":"kill -TERM $$"}'; has "143 com kill" "matched the process that ran it"

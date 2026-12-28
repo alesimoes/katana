@@ -75,8 +75,8 @@ static void ct_wf_expire(const char *url) {
  * nem apaga uma entrada boa (docs/web-design.md 3.7). */
 #ifndef _WIN32
 #include <poll.h>
-#include <errno.h>
 #endif
+#include <errno.h>
 #define CT_WC_BUSCA 21600
 #define CT_WC_PAGINA 86400
 #define CT_WC_MAX (50L * 1024 * 1024)
@@ -86,7 +86,6 @@ static char g_ct_lastq[400];       /* ultima consulta do WebSearch: dica para es
 static time_t g_ct_wc_mtime;          /* quando a ultima entrada lida do disco foi gravada */
 static int ct_wc_on(void) { const char *e = getenv("KATANA_WEB_CACHE"); return !(e && atoi(e) == 0 && *e); }
 static int ct_web_local_ok(void) { const char *e = getenv("KATANA_WEB_ALLOW_LOCAL"); return e && *e && atoi(e) != 0; }   /* gancho de teste: servidor local */
-#ifndef _WIN32
 static void ct_wc_path(char kind, const char *key, char *out, size_t cap) {
     uint64_t h = 0xcbf29ce484222325ULL;
     for (const char *p = key; *p; p++) { h ^= (unsigned char)*p; h *= 0x100000001b3ULL; }
@@ -161,10 +160,6 @@ static void ct_wc_write(char kind, const char *key, const char *a, size_t an, co
     if (fclose(f) != 0 || rename(tmp, p) != 0) { remove(tmp); return; }
     if (!trimmed) { trimmed = 1; char dir[1100]; snprintf(dir, sizeof dir, "%s", p); char *s = strrchr(dir, '/'); if (s) { *s = 0; ct_wc_trim(dir); } }
 }
-#else
-static char *ct_wc_read(char kind, const char *key, int ttl, size_t *len) { (void)kind; (void)key; (void)ttl; (void)len; return NULL; }
-static void ct_wc_write(char kind, const char *key, const char *a, size_t an, const char *b, size_t bn) { (void)kind; (void)key; (void)a; (void)an; (void)b; (void)bn; }
-#endif
 /* pagina do disco para a memoria das paginas (wn_put); 0 se nao ha copia valida */
 static WnPage *ct_wc_page_load(const char *url) {
     size_t len = 0;

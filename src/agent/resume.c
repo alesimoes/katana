@@ -305,9 +305,7 @@ static void rz_emit(char kind, int n, const char *const *f) {
         if (!l) return;      /* nao coube numa linha: nao vale nem na memoria (o arquivo e a memoria nunca divergem) */
         g_rz.seq++; g_rz.since_ckpt++;
         if (fwrite(buf, 1, l, g_rz.f) != l || fflush(g_rz.f) != 0) rz_fail();
-#ifndef _WIN32
         else if (kind == 'B' && n > 0 && ct_readonly(f[0]) == 0) fsync(fileno(g_rz.f));      /* a chamada que muda coisas e anotada em disco de verdade antes de rodar */
-#endif
     }
     char *cp[RZ_MAXF]; char tmp[RZ_LINE]; size_t off = 0; int k = 0;      /* a memoria aplica uma copia: rz_apply pode ler e cortar os campos */
     for (; k < n && k < RZ_MAXF; k++) { const size_t l = strlen(f[k] ? f[k] : "") + 1; if (off + l > sizeof tmp) break; memcpy(tmp + off, f[k] ? f[k] : "", l); cp[k] = tmp + off; off += l; }
@@ -409,12 +407,8 @@ static long rz_dump(FILE *fp) {
     return seq;
 }
 static FILE *rz_fopen_append(const char *path) {
-#ifndef _WIN32
     const int fd = open(path, O_WRONLY | O_APPEND | O_CREAT | O_CLOEXEC, 0600);
     return fd < 0 ? NULL : fdopen(fd, "a");
-#else
-    return fopen(path, "ab");
-#endif
 }
 static void rz_checkpoint(void) {
     if (!g_rz.file[0] || g_rz.readonly) return;
@@ -422,15 +416,11 @@ static void rz_checkpoint(void) {
     char tmp[1120]; snprintf(tmp, sizeof tmp, "%s.tmp", g_rz.file);
     FILE *fp = fopen(tmp, "wb");
     if (!fp) { rz_fail(); return; }
-#ifndef _WIN32
     fchmod(fileno(fp), 0600);
-#endif
     fprintf(fp, "katana-state\t%d\n", RZ_VERSION);
     const long seq = rz_dump(fp);
     int ok = fflush(fp) == 0 && !ferror(fp);
-#ifndef _WIN32
     if (ok) fsync(fileno(fp));
-#endif
     ok = fclose(fp) == 0 && ok;
     if (!ok) { remove(tmp); rz_fail(); return; }
     if (g_rz.f) { fclose(g_rz.f); g_rz.f = NULL; }
@@ -465,9 +455,7 @@ static int rz_replay(const char *path) {
     return events > 0;
 }
 static void rz_host(char *o, size_t cap) { o[0] = 0;
-#ifndef _WIN32
     if (gethostname(o, cap) != 0) o[0] = 0; else o[cap - 1] = 0;
-#endif
 }
 /* cabecalho deste processo: o que mudou em relacao ao que foi gravado fica em g_rz.new_proc, moved e foreign */
 static void rz_env_check(void) {
@@ -491,9 +479,7 @@ static void rz_header(const char *sess_path) {
 static void rz_release(void) {
     if (g_rz.file[0] && !g_rz.readonly) rz_checkpoint();
     if (g_rz.f) { fclose(g_rz.f); g_rz.f = NULL; }
-#ifndef _WIN32
     if (g_rz.lockfd > 0) { flock(g_rz.lockfd, LOCK_UN); close(g_rz.lockfd); }
-#endif
     g_rz.lockfd = 0; g_rz.file[0] = 0; g_rz.readonly = 0; g_rz.seq = 0; g_rz.since_ckpt = 0;
 }
 static void rz_close(void) { rz_release(); memset(&g_rz, 0, sizeof g_rz); }
@@ -511,14 +497,12 @@ static int rz_open(const char *sess_path, int adopt) {
     if (adopt) g_rz.s = keep;
     if (!path[0]) return 0;      /* sem arquivo: o estado fica so na memoria */
     rz_cpy(g_rz.file, sizeof g_rz.file, path);
-#ifndef _WIN32
     char lk[1120]; snprintf(lk, sizeof lk, "%s.lock", path);
     g_rz.lockfd = open(lk, O_CREAT | O_RDWR | O_CLOEXEC, 0600);
     if (g_rz.lockfd > 0 && flock(g_rz.lockfd, LOCK_EX | LOCK_NB) != 0) {
         close(g_rz.lockfd); g_rz.lockfd = 0; g_rz.readonly = 1;
         fprintf(stderr, "%s[work state: this session is open in another window; this one reads the state and writes nothing]%s\n", CE(C_DIM), CE(C_RESET));
     }
-#endif
     struct stat st;
     const int exists = stat(path, &st) == 0;
     if (!adopt || exists) { memset(&g_rz.s, 0, sizeof g_rz.s); g_rz.loaded = rz_replay(path); }
@@ -780,12 +764,15 @@ static long long rz_proc_start(long pid) {
     int field = 3;
     while (*c && field < 22) { c = strchr(c, ' '); if (!c) return 0; c++; field++; }
     return c ? atoll(c) : 0;
+#elif defined(_WIN32)
+    FILETIME c, e, k, u; long long r = 0; const HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, (DWORD)pid); if (!h) return 0;
+    if (GetProcessTimes(h, &c, &e, &k, &u)) r = (long long)(((unsigned long long)c.dwHighDateTime << 32) | c.dwLowDateTime);
+    CloseHandle(h); return r;
 #else
     (void)pid; return 0;
 #endif
 }
 static void rz_sync_jobs(void) {
-#ifndef _WIN32
     RzState *s = &g_rz.s;
     const char *waiting = NULL; int wid = 0;
     for (int i = 0; i < JOB_N; i++) {
@@ -808,7 +795,6 @@ static void rz_sync_jobs(void) {
     }
     char q[240]; rz_clean(q, sizeof q, waiting ? waiting : "", 0);
     if (strcmp(q, s->ask) || (waiting && s->ask_task != wid)) rz_ev('Q', rz_i(waiting ? wid : 0), q, NULL);
-#endif
 }
 static void rz_sync_all(void) {
     if (!rz_on() || g_ct_depth > 1) return;
@@ -827,7 +813,6 @@ static void rz_restore_misc(void) {
 }
 /* arquivos de saida de tarefas mais velhos do que o limite das sessoes saem junto (sess_purge) */
 static void rz_purge_jobs(double days) {
-#ifndef _WIN32
     char h[1024], d[1100]; agent_home(h, sizeof h); snprintf(d, sizeof d, "%s/.katana/jobs", h);
     DIR *dir = opendir(d); if (!dir) return;
     const time_t now = time(NULL);
@@ -840,9 +825,6 @@ static void rz_purge_jobs(double days) {
         if (!live && (double)(now - st.st_mtime) > days * 86400.0) remove(p);
     }
     closedir(dir);
-#else
-    (void)days;
-#endif
 }
 
 /* ---------- reconciliacao: o que se leu de volta e hipotese; confere com o mundo, sem o modelo (docs/flow-resume.md secao 6) ---------- */
@@ -895,7 +877,6 @@ static void rz_reconcile(void) {
         }
         rz_ev('E', s->open_tool, "0", "0", "0", "none", "0", NULL);
     }
-#ifndef _WIN32
     /* tarefas */
     if (!foreign) rz_sync_jobs();      /* o estado e a tabela viva dizem a mesma coisa antes da conferencia */
     for (int k = 0; k < RZ_NJOB; k++) {
@@ -946,7 +927,6 @@ static void rz_reconcile(void) {
             rz_job_put(&e, e.status, e.rc, 1, now_sz);
         }
     }
-#endif
     /* o fluxo que acompanha uma tarefa */
     if (fl_in(FL_TERMINAL) && !fl_job_alive(g_fl.task)) { g_fl.depth = fl_in(FL_TERMINAL); fl_pop("task gone"); g_fl.task = 0; }
     if (fl_in(FL_IMAGE) && !foreign) {
@@ -1009,7 +989,6 @@ static void rz_reconcile(void) {
 /* tarefa de segundo plano terminada e que o modelo nao soube (nao e a que o fluxo acompanha): uma clausula por tarefa, uma vez */
 static size_t rz_job_clause(char *out, size_t cap) {
     out[0] = 0;
-#ifndef _WIN32
     if (!rz_on() || g_ct_depth > 1 || cap < 400) return 0;
     rz_sync_jobs();
     size_t n = 0;
@@ -1022,9 +1001,6 @@ static size_t rz_job_clause(char *out, size_t cap) {
         rz_job_put(&e, e.status, e.rc, 1, e.log_sz);
     }
     return n;
-#else
-    (void)cap; return 0;
-#endif
 }
 
 /* tentativa morta de antes da reentrada: a chamada igual ganha um desvio (so conselho, nunca recusa) */

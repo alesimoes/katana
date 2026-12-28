@@ -25,7 +25,6 @@ static int g_web_port;                      /* porta deste servidor, conferida n
 static char g_web_pre[512];                 /* modelo dado na linha de comando: o que a pagina escolhe ao abrir */
 
 /* fila do modelo: uma geracao por vez, na ordem de chegada (senha numerada) */
-#ifndef _WIN32
 static pthread_mutex_t g_srv_mu = PTHREAD_MUTEX_INITIALIZER;
 static pthread_cond_t g_srv_cv = PTHREAD_COND_INITIALIZER;
 static unsigned long g_srv_next, g_srv_serving;
@@ -41,10 +40,6 @@ static void srv_unlock(void) {
     pthread_cond_broadcast(&g_srv_cv);
     pthread_mutex_unlock(&g_srv_mu);
 }
-#else
-static void srv_lock(void) {}           /* Windows: as conexoes sao atendidas uma de cada vez */
-static void srv_unlock(void) {}
-#endif
 
 static const char SRV_PAGE[] =
 "<!doctype html>\n"
@@ -968,7 +963,6 @@ static void srv_conn(Model *m, sock_t s, uint32_t ip) {
 
 static int srv_peer_local(const struct sockaddr_in *a) { return (ntohl(a->sin_addr.s_addr) >> 24) == 127; }
 
-#ifndef _WIN32
 typedef struct { Model *m; sock_t s; uint32_t ip; int at; unsigned gen; } SrvArg;
 static void *srv_thread(void *p) {
     SrvArg *a = (SrvArg *)p;
@@ -978,7 +972,6 @@ static void *srv_thread(void *p) {
     free(a);
     return NULL;
 }
-#endif
 
 static int serve(Model *m, int port) {
     srand((unsigned)time(NULL));
@@ -1033,10 +1026,6 @@ static int serve(Model *m, int port) {
         setsockopt(cs, SOL_SOCKET, SO_RCVTIMEO, (const char *)&to, sizeof to);
         setsockopt(cs, SOL_SOCKET, SO_SNDTIMEO, (const char *)&sto, sizeof sto);   /* cliente parado nao segura a fila */
         const uint32_t ip = ntohl(pa.sin_addr.s_addr);
-#ifdef _WIN32
-        srv_conn(m, cs, ip);
-        sock_close(cs);
-#else
         unsigned gen = 0;
         const int at = sg_open(cs, ip, &gen);
         if (at < 0) {
@@ -1055,7 +1044,6 @@ static int serve(Model *m, int port) {
             sg_close(cs, at, gen); free(arg);
         }
         pthread_attr_destroy(&ta);
-#endif
     }
     return 0;
 }

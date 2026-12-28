@@ -1,5 +1,24 @@
 /* ---------- execucao de comandos do Bash e o shell root persistente (pty) ---------- */
-#ifndef _WIN32
+/* o texto do resultado (saida, prazo, codigo, dica) a partir do que o comando escreveu; solta h */
+static void run_report(const char *cmd, HT *h, size_t L, int rc, int to, int ir, int tmo, char *out, size_t cap) {
+    char *body = (char *)malloc(L + 200);
+    if (!body) { ht_free(h); snprintf(out, cap, "error: out of memory"); return; }
+    size_t n = ht_emit(h, body, L + 200);
+    ht_free(h);
+#ifdef _WIN32
+    wp_crlf(body); n = strlen(body);
+#endif
+    while (n && (body[n - 1] == '\n' || body[n - 1] == '\r')) body[--n] = 0;
+    size_t o = 0;
+    if (n == 0) o += (size_t)snprintf(out + o, cap - o, "(no output)");
+    else o += (size_t)snprintf(out + o, cap - o, "%s", body);
+    if (to) o += (size_t)snprintf(out + o, cap - o, "\n[timed out after %d s] the command was killed with its whole process group; send a larger timeout (milliseconds, at most 600000) or split the work into shorter commands", tmo);
+    if (ir) o += (size_t)snprintf(out + o, cap - o, "\n[interrupted by the user]");
+    o += (size_t)snprintf(out + o, cap - o, "\n[exit code %d]", rc);
+    cmd_hint(rc, to, body, cmd, out + o, cap - o);
+    cmdlog_add(cmd, rc, body);
+    free(body);
+}
 static void tool_run_command(const char *cmd, const char *js, const char *end, char *out, size_t cap) {
     int tmo = json_int(js, end, "timeout_s", -1);
     if (tmo < 0) { const char *e = getenv("KATANA_CMD_TIMEOUT"); tmo = e && *e ? atoi(e) : 120; }
@@ -30,25 +49,19 @@ static void tool_run_command(const char *cmd, const char *js, const char *end, c
         ran = root_exec(shown, tmo, &h, &rc, &to, &ir);
         if (ran != 0) { ht_free(&h); ht_init(&h, L / 3, L - L / 3); }
     }
-    if (ran != 0 && run_cmd_ex(cmd, tmo, &h, &rc, &to, &ir) != 0) { ht_free(&h); free(wrapped); snprintf(out, cap, "error: cannot run the command"); return; }
+    if (ran != 0 && run_cmd_ex(cmd, tmo, &h, &rc, &to, &ir) != 0) {
+        g_ui_live = 0; ht_free(&h); free(wrapped);
+#ifdef _WIN32
+        if (!win_sh()) { snprintf(out, cap, "error: this command " WP_NOSH); return; }
+#endif
+        snprintf(out, cap, "error: cannot run the command"); return;
+    }
     g_ui_live = 0;
-    cmd = shown; free(wrapped);
-    char *body = (char *)malloc(L + 200);
-    if (!body) { ht_free(&h); snprintf(out, cap, "error: out of memory"); return; }
-    size_t n = ht_emit(&h, body, L + 200);
-    ht_free(&h);
-    while (n && (body[n - 1] == '\n' || body[n - 1] == '\r')) body[--n] = 0;
-    size_t o = 0;
-    if (n == 0) o += (size_t)snprintf(out + o, cap - o, "(no output)");
-    else o += (size_t)snprintf(out + o, cap - o, "%s", body);
-    if (to) o += (size_t)snprintf(out + o, cap - o, "\n[timed out after %d s] the command was killed with its whole process group; send a larger timeout (milliseconds, at most 600000) or split the work into shorter commands", tmo);
-    if (ir) o += (size_t)snprintf(out + o, cap - o, "\n[interrupted by the user]");
-    o += (size_t)snprintf(out + o, cap - o, "\n[exit code %d]", rc);
-    cmd_hint(rc, to, body, cmd, out + o, cap - o);
-    cmdlog_add(cmd, rc, body);
-    free(body);
+    free(wrapped);
+    run_report(shown, &h, L, rc, to, ir, tmo, out, cap);
 }
 
+#ifndef _WIN32
 /* ---- sessao de shell em pty (so a do root, para o sudo) ---- */
 #define TERM_BUF (256 * 1024)
 typedef struct { int used, fd, dead, status; pid_t pid; char name[24]; char *buf; unsigned long long tot, rd; } TermSess;

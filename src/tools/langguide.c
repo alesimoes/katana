@@ -184,13 +184,11 @@ static void ct_languageguide(const char *js, const char *end, char *out, size_t 
         if (!(t = lg_load(i))) { snprintf(out, cap, "error: the guide of %s was not found (data/coder/lang next to the program; KATANA_LANG_DIR changes the folder)", LG[i].name); break; }
         const char *ck = strstr(t, "checked: ");
         o = (size_t)snprintf(out, cap, "%s guide\nexamples: %.*s\non this machine:", LG[i].name, ck ? (int)strcspn(ck + 9, "\n") : 0, ck ? ck + 9 : "");
-#ifndef _WIN32
         for (const char *p = LG[i].tools; *p;) {
             const size_t l = strcspn(p, " "); char nm[40]; snprintf(nm, sizeof nm, "%.*s", (int)l, p);
             o += (size_t)snprintf(out + o, cap - o, " %s %s%s", nm, diag_which(nm, NULL, 0) ? "yes" : "NO", p[l] ? "," : "");
             p += l + (p[l] == ' ');
         }
-#endif
         for (int k = 0; sec[k]; k++) {
             if (one >= 0 ? k != one : !strcmp(sec[k], "example")) continue;
             const char *s; const size_t n = lg_section(t, sec[k], &s);

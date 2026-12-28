@@ -3,7 +3,6 @@
  * saida num arquivo, e devolve na hora o numero do trabalho (tools/bash.c); TaskStop o encerra. Tudo que ainda roda
  * e encerrado quando o agente sai. Todo comando roda num pseudo-terminal: um processo copiador (pump) passa o que o
  * terminal escreve para o arquivo de saida, sem as sequencias de escape; o katana guarda a ponta mestre para o SendInput. */
-#ifndef _WIN32
 #define JOB_N 8
 /* mfd: ponta mestre do pseudo-terminal da tarefa, guardada como fd+1 (0 = sem terminal). Fecha quando a tarefa acaba ou e
  * encerrada. pump: o copiador do terminal para o arquivo. slave: nome do terminal (/dev/pts/N). asked: quando o katana
@@ -66,8 +65,6 @@ static size_t job_tail(const Job *j, char *out, size_t max) {
     while (n && (out[n - 1] == '\n' || out[n - 1] == '\r')) out[--n] = 0;
     return n;
 }
-
-#endif
 
 /* ---- Crypto: chave escrita na chamada. A ferramenta recusa, mas o texto ja esta na resposta do modelo: vira asteriscos (mesmo tamanho) antes de
  * ir para o historico, a sessao e o registro. Referencia (file:, env: ...) fica como esta. ---- */

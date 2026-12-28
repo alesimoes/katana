@@ -241,7 +241,6 @@ static int rz_cmd_report(int argc, char **argv) {
 /* ---- acordar (KATANA_RESUME_WAKE=1, desligado): uma tarefa que acaba com o agente parado no prompt inicia um turno sem o usuario digitar.
  * Devolve a linha que entra como se fosse o pedido; o turno que comeca leva o bloco com a clausula da tarefa ---- */
 static int rz_wake_line(char *line, size_t cap) {
-#ifndef _WIN32
     if (!rz_on() || !rz_flag("KATANA_RESUME_WAKE") || g_ct_depth > 1) return 0;
     for (int i = 0; i < JOB_N; i++) {
         Job *j = &g_jobs[i]; if (!j->id) continue;
@@ -252,9 +251,6 @@ static int rz_wake_line(char *line, size_t cap) {
         if (!g_rz.reason) g_rz.reason = RZR_TASK;
         return 1;
     }
-#else
-    (void)line; (void)cap;
-#endif
     return 0;
 }
 /* ---- trabalhos suspensos (KATANA_RESUME_RECALL=1, desligado): quando um pedido novo derruba o fluxo aberto, o trabalho vai para work[]
