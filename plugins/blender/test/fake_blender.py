@@ -19,7 +19,18 @@ def tiny_glb():
 
 try:
     name = os.path.basename(script)
-    if name in ("bl_photo.py", "bl_convert.py"):
+    if name == "bl_human.py":
+        op = json.loads(a[a.index("--") + 1])
+        if op.get("hair") == "mohawk":
+            print('HUMAN error: "mohawk" is not an installed piece of hair\nHUMAN next: use one of: short01')
+            sys.exit(1)
+        if op.get("list"):
+            print("HUMAN hair: short01")
+        else:
+            with open(op["out"], "wb") as f:
+                f.write(tiny_glb())
+            print("HUMAN made: wearing %s" % op["clothes"])
+    elif name in ("bl_photo.py", "bl_convert.py"):
         op = json.loads(a[a.index("--") + 1])
         with open(op["out"], "wb") as f:
             f.write(PNG if name == "bl_photo.py" else tiny_glb())

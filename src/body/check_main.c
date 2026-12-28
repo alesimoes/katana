@@ -14,24 +14,36 @@ static int bck_run(Bck *C, const uint8_t *b, size_t n, int species) {
 }
 static void bck_js(FILE *o, const char *s) { fputc('"', o); for (; *s; s++) { if (*s == '"' || *s == '\\') fprintf(o, "\\%c", *s); else if ((unsigned char)*s < 32) fprintf(o, "\\u%04x", *s); else fputc(*s, o); } fputc('"', o); }
 
-/* .blend, .fbx e outros: o plugin do Blender (plugins/blender/bl_convert.py) grava um GLB ao lado da saida */
-static int bck_export(const char *in, char *out, size_t cap, char *err, size_t ec) {
+/* roda um script do plugin do Blender (plugins/blender) com as opcoes em JSON e devolve o que ele escreveu (free); err preenchido = nao rodou ou falhou.
+ * factory 0: com as extensoes do usuario */
+static char *bck_blender(const char *script, const char *js, int factory, char *err, size_t ec) {
+    err[0] = 0;
 #ifdef _WIN32
-    (void)in; (void)out; (void)cap; snprintf(err, ec, "export the file to .glb first (Blender: export_scene.gltf with export_yup=True)"); return 0;
+    (void)script; (void)js; (void)factory; snprintf(err, ec, "on this system use the tools of the Blender plugin (plugins/blender) and give the .glb"); return NULL;
 #else
-    char dir[4096] = "", sc[4300] = "", full[4096]; const char *bl = getenv("KATANA_BLENDER"); if (!bl || !*bl) bl = "blender";
-    if (!realpath(in, full)) { snprintf(err, ec, "cannot open %s", in); return 0; }
+    char dir[4096] = "", sc[4300] = ""; const char *bl = getenv("KATANA_BLENDER"); if (!bl || !*bl) bl = "blender";
     const char *pl = getenv("KATANA_PLUGINS"); exe_dir(dir, sizeof dir); const char *base[3] = { pl && *pl ? pl : "plugins", "plugins", dir };
-    for (int i = 0; i < 3; i++) { snprintf(sc, sizeof sc, i == 2 ? "%s/plugins/blender/bl_convert.py" : "%s/blender/bl_convert.py", base[i]); if (!access(sc, R_OK)) break; sc[0] = 0; }
-    if (!sc[0]) { snprintf(err, ec, "the Blender plugin was not found (plugins/blender beside katana, or KATANA_PLUGINS=<folder>); or export to .glb yourself: bpy.ops.export_scene.gltf(filepath='x.glb', export_yup=True)"); return 0; }
+    for (int i = 0; i < 3; i++) { snprintf(sc, sizeof sc, i == 2 ? "%s/plugins/blender/%s" : "%s/blender/%s", base[i], script); if (!access(sc, R_OK)) break; sc[0] = 0; }
+    if (!sc[0]) { snprintf(err, ec, "the Blender plugin was not found (plugins/blender beside katana, or KATANA_PLUGINS=<folder>)"); return NULL; }
+    char q1[8300], q2[8700], q3[17000]; if (!shq(bl, q1, sizeof q1) || !shq(sc, q2, sizeof q2) || !shq(js, q3, sizeof q3)) { snprintf(err, ec, "the request has characters that cannot be passed to Blender"); return NULL; }
+    char *cmd = xalloc(36000, 1); snprintf(cmd, 36000, "nice -n 19 %s -b%s -t 4 --python-exit-code 1 --python %s -- %s 2>&1 </dev/null", q1, factory ? " --factory-startup" : "", q2, q3);
+    int rc = 0; size_t n = 0; char *o = run_capture(cmd, 60000, &rc, &n); free(cmd);
+    if (rc) { const char *e = o ? tail_lines(o, n, 6, 900) : ""; snprintf(err, ec, "Blender failed (set KATANA_BLENDER=/path/to/blender if it is not on PATH):\n%s", e); }
+    return o;
+#endif
+}
+/* .blend, .fbx e outros: bl_convert.py grava um GLB temporario */
+static int bck_export(const char *in, char *out, size_t cap, char *err, size_t ec) {
+    char full[4096];
+#ifdef _WIN32
+    snprintf(full, sizeof full, "%s", in);
+#else
+    if (!realpath(in, full)) { snprintf(err, ec, "cannot open %s", in); return 0; }
+#endif
     const char *t = getenv("TMPDIR"); snprintf(out, cap, "%s/katana-check-%d.glb", t && *t ? t : "/tmp", (int)getpid());
     char *js = xalloc(strlen(full) * 2 + strlen(out) * 2 + 64, 1), *w = js; w += sprintf(w, "{\"file\":\""); for (const char *p = full; *p; p++) { if (*p == '"' || *p == '\\') *w++ = '\\'; *w++ = *p; } w += sprintf(w, "\",\"out\":\""); for (const char *p = out; *p; p++) { if (*p == '"' || *p == '\\') *w++ = '\\'; *w++ = *p; } sprintf(w, "\"}");
-    char q1[8300], q2[8700], q3[17000]; int ok = shq(bl, q1, sizeof q1) && shq(sc, q2, sizeof q2) && shq(js, q3, sizeof q3); free(js); if (!ok) { snprintf(err, ec, "the path has characters that cannot be passed to Blender"); return 0; }
-    char *cmd = xalloc(36000, 1); snprintf(cmd, 36000, "nice -n 19 %s -b --factory-startup --python-exit-code 1 --python %s -- %s 2>&1 </dev/null", q1, q2, q3);
-    fprintf(stderr, "converting with Blender: %s\n", in); int rc = 0; size_t n = 0; char *o = run_capture(cmd, 60000, &rc, &n); free(cmd);
-    ok = rc == 0 && !access(out, R_OK); if (!ok) { const char *e = o ? tail_lines(o, n, 6, 900) : ""; snprintf(err, ec, "Blender could not convert it (set KATANA_BLENDER=/path/to/blender if it is not on PATH):\n%s", e); }
-    free(o); return ok;
-#endif
+    fprintf(stderr, "converting with Blender: %s\n", in); free(bck_blender("bl_convert.py", js, 1, err, ec)); free(js);
+    if (!err[0] && access(out, R_OK)) snprintf(err, ec, "Blender did not write the file"); return !err[0];
 }
 static void bck_usage(void) {
     fprintf(stderr, "usage: katana body check <model.glb|.blend|.fbx> [options]\n"
@@ -76,7 +88,7 @@ static int bck_cli(int argc, char **argv) {
 }
 static int body_check_main(int argc, char **argv) { return bck_cli(argc, argv); }
 /* para o estudio (docs/studio/architecture.md): confere uma peca ja gravada; devolve o numero de erros (-1 = nao leu) e escreve o primeiro problema e o conserto */
-__attribute__((unused)) static int body_check_file(const char *path, const char *species, int stylized, char *msg, size_t mc, char *fix, size_t fc) {
+static int body_check_file(const char *path, const char *species, int stylized, char *msg, size_t mc, char *fix, size_t fc) {
     int sp = -1, e = 0; for (int k = 0; species && k < BS_N; k++) if (!strcmp(species, bck_species[k])) sp = k;
     int64_t n = 0; const uint8_t *b = map_file(path, &n); Bck C; memset(&C, 0, sizeof C); C.path = path; C.stylized = stylized; if (mc) msg[0] = 0; if (fc) fix[0] = 0;
     if (!b || !bck_run(&C, b, (size_t)n, sp)) { snprintf(msg, mc, "%s", b ? C.S.err : "cannot open the file"); snprintf(fix, fc, "write the file again"); bck_done(&C); return -1; }

@@ -6,9 +6,9 @@ morph targets on top, so any viewer shows the same thing. No graphics card, no m
 
 It is used in two ways, both through the studio contract ([`architecture.md`](../studio/architecture.md), section 4):
 
-- a body of the anatomy part (`human`, `dog`, ...) whose description has one of the keys below: `body_make` in `src/body/all.c` makes the body with
-  45% of the triangles and this part dresses the same file with the rest;
-- the kinds `dressed` (over your own `"model"`; without one, a simple doll `"body":"human|dog|bird"`) and `cloth` (a loose piece).
+- a body whose description has one of the keys below: `body_make` in `src/body/make.c` makes the person with 60% of the triangles and this part
+  adds to the same file with the rest (the person already has clothes and hair, so here `wear` and `armor` go over them);
+- the kinds `dressed` (over your own `"model"`) and `cloth` (a loose piece).
 
 ## Keys
 
@@ -45,18 +45,19 @@ Fabric stiffness follows the order of magnitude of the Peirce and Kawabata tests
 
 ```
 sh tools/deformtest/build.sh && tools/deformtest/deformtest     # cases with a known answer
-tools/deformtest/deformtest make '{"kind":"man","wear":["shirt","pants"],"hair":"short"}' out.glb [triangles]
+tools/deformtest/deformtest make '{"kind":"dressed","body":"human","wear":["shirt","pants"],"hair":"short"}' out.glb [triangles]
 ```
 
 The first compares with formulas: gradient of the fold angle, distance to a sphere, radius of a twisted tube, muscle volume, frequency of the fat layer, a
-hanging strip in the Peirce test, cloth on a ramp, cloth over a sphere without crossing it, a hair as a beam. The second prints how many triangles cross the skin and
+hanging strip in the Peirce test, cloth on a ramp, cloth over a sphere without crossing it, a hair as a beam. The second dresses a simple doll that exists only in this test, or a `"model"`, and prints how many triangles cross the skin and
 how many cross other cloth.
 
 ## Known limits
 
 - **Cloth still crosses itself** in dressed bodies: the note says how many triangles (`self`). They are mostly layers over each other; crossings with the skin are zero in the requests
   tried.
-- The bodies of the anatomy part have no animation of their own, so `simulate` needs a file that has one.
+- People from the plugin have no animation of their own, so `simulate` needs a file that has one.
+- The generated garments look simpler than the clothes that come with the plugin: prefer `outfit` for a person, and keep `wear` for capes, robes and bodies without clothes.
 - No seams, buttons, collars, pockets or zips: a garment is the shape of the body at a distance, cut and dropped.
 - Fur and body feathers are cards with a direction, not simulated.
 - Armour was tried on a standing adult; children and extreme builds were not.

@@ -1,5 +1,5 @@
 /* ---------- body/deform_dummy.c: bonecos simples proprios (pessoa, cachorro, ave) ----------
- * Usados nos testes e quando nao ha corpo da anatomia. Cones arredondados unidos por minimo suave e poligonizados; as juntas ficam
+ * So para o teste isolado (tools/deformtest): o produto nunca entrega um deles. Cones arredondados unidos por minimo suave e poligonizados; as juntas ficam
  * nas pontas dos cones, com nomes de papeis. */
 typedef struct { const char *j, *par; BdV a, b; double ra, rb; } BdCone;       /* par "": raiz; par NULL: so volume, da junta j */
 static const BdCone g_bd_human[] = {

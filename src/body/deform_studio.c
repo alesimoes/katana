@@ -54,16 +54,19 @@ static void bd_cloth_make(const StAsk *a, const BdJ *o, char *note, size_t cap) 
 }
 
 static const BdJ *bd_spec(const char *s) { const BdJ *o = bj_parse(s && *s ? s : "{}", s && *s ? strlen(s) : 2, "spec"); if (o->t != BJ_OBJ) bd_fail("send one JSON object, like {\"kind\":\"dressed\",\"wear\":[\"shirt\"]}", "the description must be an object"); return o; }
-/* 1 se a descricao pede algo daqui (roupa, cabelo, armadura...) */
-static int bd_wants(const char *spec) { StAsk a; memset(&a, 0, sizeof a); bd_begin(&a); volatile int r = 0; if (!setjmp(g_bd.jb)) { const BdJ *o = bd_spec(spec); for (int i = 0; g_bd_keys[i]; i++) r |= bj_get(o, g_bd_keys[i]) != NULL; } g_bd.armed = 0; bd_free_all(); return r; }
-/* veste o corpo do arquivo model e grava em ask->out (pode ser o mesmo arquivo); a cor da pele ja veio com o corpo */
+/* 1 se a descricao pede algo daqui (roupa, cabelo, armadura...); hair 0: o cabelo e de quem fez o corpo */
+static int bd_wants(const char *spec, int hair) { StAsk a; memset(&a, 0, sizeof a); bd_begin(&a); volatile int r = 0; if (!setjmp(g_bd.jb)) { const BdJ *o = bd_spec(spec); for (int i = 0; g_bd_keys[i]; i++) if (hair || strcmp(g_bd_keys[i], "hair")) r |= bj_get(o, g_bd_keys[i]) != NULL; } g_bd.armed = 0; bd_free_all(); return r; }
+/* veste o corpo do arquivo model e grava em ask->out (pode ser o mesmo arquivo); pele e cabelo ja vieram com o corpo */
 static int bd_dress_file(const char *model, const StAsk *ask, StGot *got) {
-    bd_begin(ask); if (setjmp(g_bd.jb)) return bd_end(got, 0); BdJ *o = (BdJ *)bd_spec(ask->spec); bj_del(o, "skin"); BdGlb *g = bd_glb_load(model); bd_dress(g, o, ask->max_tris > 0 ? ask->max_tris : ST_TRIS_PART, got->note, sizeof got->note); bd_write(g, ask->out); return bd_end(got, 1);
+    bd_begin(ask); if (setjmp(g_bd.jb)) return bd_end(got, 0); BdJ *o = (BdJ *)bd_spec(ask->spec); bj_del(o, "skin"); bj_del(o, "hair"); BdGlb *g = bd_glb_load(model); bd_dress(g, o, ask->max_tris > 0 ? ask->max_tris : ST_TRIS_PART, got->note, sizeof got->note); bd_write(g, ask->out); return bd_end(got, 1);
 }
 static int bd_make(const StAsk *ask, StGot *got) {
     memset(got, 0, sizeof *got); bd_begin(ask); if (setjmp(g_bd.jb)) return bd_end(got, 0); const BdJ *o = bd_spec(ask->spec); if (ask->kind && !strcmp(ask->kind, "cloth")) { bd_cloth_make(ask, o, got->note, sizeof got->note); return bd_end(got, 1); }
     const char *model = bj_s(o, "model", NULL), *b = bj_s(o, "body", "human"); const long max = ask->max_tris > 0 ? ask->max_tris : ST_TRIS_PART; const int kind = !strcmp(b, "human") ? 0 : !strcmp(b, "dog") ? 1 : !strcmp(b, "bird") ? 2 : -1; const double h = ask->size[1];
-    if (kind < 0) bd_fail("use \"body\":\"human\" (or dog, bird), or \"model\":\"parts/hero.glb\"", "\"body\": \"%s\" is not known", b); if (h && (h < 0.05 || h > 10)) bd_fail("use \"size\":[0,1.75,0]", "\"size\": a height of %g m is out of range (0.05 to 10)", h); if (max < 3000) bd_fail("set \"max_tris\":20000", "\"max_tris\": %ld is too few for a body", max);
+    if (kind < 0) bd_fail("use \"model\":\"parts/hero.glb\"", "\"body\": \"%s\" is not known", b); if (h && (h < 0.05 || h > 10)) bd_fail("use \"size\":[0,1.75,0]", "\"size\": a height of %g m is out of range (0.05 to 10)", h); if (max < 3000) bd_fail("set \"max_tris\":20000", "\"max_tris\": %ld is too few for a body", max);
+#ifndef BODY_ALONE
+    if (!model) bd_fail("add \"model\":\"parts/hero.glb\", or make a person first with \"kind\":\"human\"", "\"model\": say which body to dress");        /* o boneco simples so existe para o teste */
+#endif
     BdGlb *g = model ? bd_glb_load(model) : bd_dummy(kind, max * 2 / 5, h); if (!model) { BdJ *ex = bj_new(BJ_OBJ), *cl = bj_new(BJ_OBJ); const double H = h > 0 ? h : kind == 0 ? 1.768 : kind == 1 ? 0.868 : 0.281, s[3] = {kind == 0 ? 0.45 * H / 1.768 : 0.3 * H, H, kind == 0 ? 0.35 * H / 1.768 : 0.9 * H}; bj_set(cl, "shape", bj_str(kind ? "box" : "capsule")); bj_set(cl, "size", bj_darr(s, 3)); bj_set(cl, "mass", bj_num(kind == 0 ? 70 * pow(H / 1.768, 3) : kind == 1 ? 28 * pow(H / 0.868, 3) : 0.35 * pow(H / 0.281, 3))); bj_set(ex, "collision", cl); bj_set(bj_get(g->root, "nodes")->v[0], "extras", ex); }
     bd_dress(g, o, max, got->note, sizeof got->note); bd_write(g, ask->out); return bd_end(got, 1);
 }

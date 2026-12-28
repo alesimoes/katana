@@ -5,12 +5,14 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
-## Update (2026-12-27, bodies: anatomy, clothes and the character check)
+## Update (2026-12-27, bodies: people from the Blender plugin, clothes and the character check)
 
 `src/body/` is one module with one entry, `src/body/all.c`; outside it only the include in `src/katana.c` and one line in `src/app/main.c` know it.
-`anatomy_*` makes people, dogs, cats, horses and birds with skeleton, composition and skin weights; `deform_*` dresses them (cloth, armour, hair, fur,
-feathers, soft tissue); `check_*` is `katana body check <file.glb>`. The studio sees `ST_MAKER_ANATOMY`, `ST_MAKER_DEFORM` and `ST_CHECK_BODY`.
-Docs in `docs/body/`; tests `tools/bodytest`, `tools/deformtest` and `katana body check --selftest`, all without a model.
+The meshes drawn by code (people and animals) were removed by the owner's decision: quality was poor. People now come from
+`plugins/blender/bl_human.py` (MPFB and MakeHuman assets, outside the binary), animals from a realistic GLB of the user (`docs/body/models.md`).
+`make.c` is the request (`katana body make`), `deform_*` adds cloth, armour, hair, fur, feathers and soft tissue, `check_*` is `katana body check <file.glb>`.
+The studio sees `ST_MAKER_BODY`, `ST_MAKER_DEFORM` and `ST_CHECK_BODY`. Tests: `tools/deformtest`, `katana body check --selftest`,
+`plugins/blender/test/test.py --real <blender>`, all without a language model.
 
 ## Update (2026-12-27, one implementation per cryptographic primitive)
 

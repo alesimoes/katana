@@ -23,7 +23,7 @@ A local model has a short context, reads slowly, and is weak at long numeric wor
 | Part | Folder | Makes | Contract |
 |---|---|---|---|
 | Spine | `src/studio/*.c`, `data/studio/` | project, build, validation, automatic play, repair, tool, flow | this document |
-| Bodies | `src/body/` (anatomy, deform, motion, world, check) | people, animals, clothing, hair, their animation; urban and rural surroundings | GLB, section 4 |
+| Bodies | `src/body/` (make, deform, motion, world, check) | people, animals, clothing, hair, their animation; urban and rural surroundings | GLB, section 4 |
 | Geometry | `src/studio/geo/` | props, terrain, buildings, simplification | GLB |
 | Materials | `src/studio/mat/` | PBR materials and textures | GLB with embedded images |
 | Physics | `src/studio/phys/` | collision shapes, solver | `extras.collision`, section 3 |

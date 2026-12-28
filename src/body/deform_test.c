@@ -63,5 +63,5 @@ static void bt_run(const char *name, void (*f)(void)) { g_bd.armed = 1; g_bd.t0 
 /* uma peca pelo contrato do estudio: deformtest make '<json>' saida.glb [triangulos] */
 static int bt_make(const char *js, const char *out, long max) {
     char kind[24] = "dressed"; const char *k = strstr(js, "\"kind\""); if (k) sscanf(k, "\"kind\" : \"%23[a-z_]", kind); StAsk a; StGot g; memset(&a, 0, sizeof a); a.id = "test"; a.kind = kind; a.spec = js; a.out = out; a.max_tris = max; a.seed = 7;
-    const double t = bd_now(); if (!(strstr("|dressed|cloth|", kind) ? bd_make : body_make)(&a, &g)) { printf("error: %s\nnext: %s\n", g.error, g.next); return 1; } printf("%s (%.1f s of CPU)\n", g.note, bd_now() - t); return 0;
+    const double t = bd_now(); if (!bd_make(&a, &g)) { printf("error: %s\nnext: %s\n", g.error, g.next); return 1; } printf("%s (%.1f s of CPU)\n", g.note, bd_now() - t); return 0;
 }

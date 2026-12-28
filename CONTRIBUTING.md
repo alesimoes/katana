@@ -28,7 +28,7 @@ The desktop app (`desktop-qt/`) needs Qt 6.5+ and CMake 3.21+ (`sh desktop-qt/bu
 | `src/auth/` | authentication and authorization: tokens, passkeys, OAuth, certificates, threshold keys, policy (`docs/auth.md`) |
 | `src/compute/` | encodings and cryptography behind the `Crypto` tool (`docs/compute/crypto-classic.md`) |
 | `src/uioe/` | the layer before the model: interpret, classify, route, retrieve, build context |
-| `src/body/` | bodies of people and animals, clothes, character check (`katana body check`, `docs/body/`); one entry, `all.c` |
+| `src/body/` | bodies of people and animals, clothes, character check (`katana body`, `docs/body/`); one entry, `all.c` |
 | `src/app/` | console, server, `main`, catalog and setup |
 | `src/render/`, `src/vision/` | image generation and image input |
 | `src/compute/` | advanced cryptography lab, study code (`katana advcrypto`, `docs/compute/crypto-advanced.md`) |
