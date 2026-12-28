@@ -10,7 +10,7 @@ layout(std430, binding = 1) readonly buffer AC { float acc[]; };
 layout(std430, binding = 2) readonly buffer KN { float knw[]; };
 layout(std430, binding = 3) readonly buffer FR { float freq[]; };
 layout(std430, binding = 4) buffer KY { float key[]; };
-layout(push_constant) uniform P { int hd, ratio, blk, pos, rhalf, useacc, aofs; float eps; } pc;
+layout(push_constant) uniform P { int hd, ratio, blk, pos, rhalf, useacc, aofs; float eps; int ang; } pc;      /* ang > 0: angulos prontos em freq[ang + j] (conversa com imagem) */
 const int HMAX = 1024;
 shared float v[HMAX];
 shared float red[128];
@@ -32,7 +32,7 @@ void main() {
         if (i < 2 * pc.rhalf) {
             const int j = i < pc.rhalf ? i : i - pc.rhalf;
             float cs, sn;
-            rope_cs(float(pc.pos) * freq[j], cs, sn);
+            rope_cs(pc.ang > 0 ? freq[pc.ang + j] : float(pc.pos) * freq[j], cs, sn);
             const float a = v[j], b = v[pc.rhalf + j];
             r = i < pc.rhalf ? a * cs - b * sn : a * sn + b * cs;
         }
