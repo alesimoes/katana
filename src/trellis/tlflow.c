@@ -227,7 +227,9 @@ done:
  * t vai de 1 a 0 em `steps` passos iguais, entortados por rescale_t: t' = r t / (1 + (r - 1) t). A cada passo a rede da a velocidade v
  * e x anda (t - t_ant) * v. Com lo <= t <= hi e forca != 1: v = forca * v_cond + (1 - forca) * v_vazio (condicao toda zero); se
  * rescale > 0 o x0 previsto com a guia tem o desvio padrao trazido para o do x0 so com a condicao, misturado com peso `rescale`.
- * x0 = (1 - smin) x - (smin + (1 - smin) t) v. O desvio e o amostral (n - 1) sobre todos os valores. */
+ * x0 = (1 - smin) x - (smin + (1 - smin) t) v. O desvio e sobre todos os valores; so entra como razao, entao dividir por n (o caso
+ * esparso do codigo publico) ou n - 1 (o denso) da o mesmo. Os limites tem folga de 1e-6: com 12 passos e rescale_t 3 (forma e
+ * material) t cai exatamente em 0.9 e em 0.6, e 0.6 em float32 e maior que 0.6 em double: sem a folga esse passo ficava sem guia. */
 typedef int (*TlModelFn)(void *cx, const float *x, float t1000, const float *cond, float *v);
 typedef struct { int steps; float gs, rescale, lo, hi, rescale_t, smin; } TlSampler;
 static double tl_std(const float *a, const float *b, double ka, double kb, size_t n) {      /* desvio amostral de ka*a + kb*b */
@@ -245,11 +247,11 @@ static int tl_sample(TlModelFn fn, void *cx, float *x, size_t nel, const float *
         if (i + 1 == s->steps) tp = 0.0;
         t = r * t / (1.0 + (r - 1.0) * t); tp = r * tp / (1.0 + (r - 1.0) * tp);
         if (!fn(cx, x, (float)(1000.0 * t), cond, vp)) goto done;
-        if (t >= (double)s->lo && t <= (double)s->hi && s->gs != 1.0f) {
+        if (t >= (double)s->lo - 1e-6 && t <= (double)s->hi + 1e-6 && s->gs != 1.0f) {
             if (!fn(cx, x, (float)(1000.0 * t), neg, vn)) goto done;
             const double gs = s->gs, k = smin + (1.0 - smin) * t;
             for (size_t j = 0; j < nel; j++) vn[j] = (float)(gs * vp[j] + (1.0 - gs) * vn[j]);       /* vn = velocidade guiada */
-            if (s->rescale > 0) {
+            if (s->rescale > 0 && s->gs != 0.0f) {
                 const double sp = tl_std(x, vp, 1.0 - smin, -k, nel), sc = tl_std(x, vn, 1.0 - smin, -k, nel), rs = s->rescale;
                 const double f = sc > 0 ? rs * sp / sc + (1.0 - rs) : 1.0;
                 for (size_t j = 0; j < nel; j++) { const double xs = (1.0 - smin) * x[j], x0 = (xs - k * vn[j]) * f; vn[j] = (float)((xs - x0) / k); }
