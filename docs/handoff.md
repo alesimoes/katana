@@ -59,7 +59,8 @@ decision), is in `docs/auth.md`. Checked with tiny models: `python3 tools/server
 
 Spine, geometry, view, materials and mechanics are on one branch. `src/studio/play/` holds the frozen shared header `play.h` and the reader and
 writer of the `.kpak` container; the format is in `docs/studio/pack.md`, with the choice of one GLB reader (`src/studio/view/gltf.c`).
-`tools/standin` generates the test block. `KATANA_STUDIO_<PART>=0` turns one maker off. Next: T1 to T12, each in its own folder.
+`tools/standin` generates the test block. `KATANA_STUDIO_<PART>=0` turns one maker off. Physics, audio and import joined later the same day;
+`tools/tooltest/studio_join.sh` makes one game with a part of each. Next: T1 to T12, each in its own folder.
 
 ## Update (2026-12-27, game studio: the spine)
 

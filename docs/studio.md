@@ -219,7 +219,7 @@ Superiority may be stated only as: "on this scene and machine, X was N against M
 
 ## 7. Parallel work
 
-**T0 is done** (2026-12-27: spine, geometry, view, materials and mechanics joined; results in `docs/studio/architecture.md`, section 8). It was: join the spine, geometry and view on one branch, write `src/studio/play/play.h` and the pack format, and generate a stand-in block (about 80 pieces, repeated textures, 12 skinned figures) for the tests. After that, each task owns its folder, touches no other, and needs no language model:
+**T0 is done** (2026-12-27: spine, geometry, view, materials, mechanics, physics, audio and import of outside models joined; results in `docs/studio/architecture.md`, section 8). It was: join the spine, geometry and view on one branch, write `src/studio/play/play.h` and the pack format, and generate a stand-in block (about 80 pieces, repeated textures, 12 skinned figures) for the tests. After that, each task owns its folder, touches no other, and needs no language model:
 
 | Task | Owns | Delivers | Checked alone by |
 |---|---|---|---|
