@@ -1,4 +1,4 @@
-/* ---------- modulo studio_fivem: um .glb vira recurso de FiveM; os binarios do jogo vem de um plugin externo (docs/studio/fivem.md) ---------- */
+/* ---------- modulo studio_fivem: um .glb vira recurso de FiveM, com os arquivos do jogo (docs/studio/fivem.md) ---------- */
 #include "studio/fivem/all.c"
 static const StMaker MOD_STUDIO_FIVEM_PART = {NULL, "", "a FiveM resource from a .glb", "", 1, "fivem", fv_main};
 static const ModPlug MOD_STUDIO_FIVEM_PLUGS[] = { {"studio.part", &MOD_STUDIO_FIVEM_PART} };
@@ -7,7 +7,7 @@ static const CtTool MOD_STUDIO_FIVEM_TOOLS[] = {
 };
 static const Module MOD_studio_fivem = {
     .name = "studio_fivem",
-    .desc = "game studio: a 3D model becomes a FiveM (GTA V) resource: manifest, metas and limits; vehicles for now",
+    .desc = "game studio: a 3D model becomes a finished FiveM (GTA V) resource: game files, collision, manifest and metas; vehicles and props",
     .needs = "studio",
     MOD_LIST(tools, MOD_STUDIO_FIVEM_TOOLS),
     MOD_LIST(plugs, MOD_STUDIO_FIVEM_PLUGS),

@@ -229,12 +229,12 @@ with its own value and expiry, warning when open to the network without TLS. Wha
 decision), is in `docs/auth.md`. Checked with tiny models: `python3 tools/servertest/test_server.py --security ./katana`. Not run: Windows build, a real proxy.
 
 
-## Update (2026-12-28, game studio: vehicle for FiveM)
+## Update (2026-12-28, game studio: FiveM resources)
 
 `plugins/blender/bl_truck.py` (kit in `bl_vehicle.py`, flames in `bl_flames.py`, pictures in `bl_studio.py`) models an angular electric pickup with the bones of the game, five levels and collision.
-`katana studio fivem` / `StudioFivem` (module `studio_fivem`) checks a `.glb` and writes manifest and metas. `plugins/fivem` assembles the scene for the Sollumz extension.
-Nothing was loaded in the game: Sollumz, CodeWalker.Core and .NET are not installed. What to download and what is untested: `plugins/fivem/README.md`, `docs/studio/fivem.md`.
-Next: install them, export, drive the car, fix the metas; then prop, clothes and ped.
+`katana studio fivem make` / `StudioFivem` (module `studio_fivem`, `src/studio/fivem/`) turns a `.glb` into the finished resource, vehicle or prop: `.yft`, `_hi.yft`, `.ydr`, `.ytd`, collision, manifest,
+metas. All in C, no external program. It reads back what it wrote; `check` opens game files, `open` turns them into `.glb`. Nothing was loaded in the game: there is no GTA V here (`docs/studio/fivem.md`
+lists what only the game can confirm). Next: load a vehicle and a prop on a server, fix what the game shows, then clothes and ped.
 
 ## Update (2026-12-27, game studio: finished assets from one request)
 

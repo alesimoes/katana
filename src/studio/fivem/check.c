@@ -53,15 +53,15 @@ static int fv_load(const char *path, FvModel *m, FvSay *s) {
         const StJ *v = sj_at(vw, (long)sj_d(k, "bufferView", -1)); const double off = sj_d(v, "byteOffset", 0), len = sj_d(v, "byteLength", 0); m->nimg++;
         if (!v || off < 0 || len < 24 || off + len > (double)nbin || memcmp(bin + (size_t)off, "\x89PNG", 4)) continue;
         const int w = (int)fv_be(bin + (size_t)off + 16), h = (int)fv_be(bin + (size_t)off + 20); if ((long)w * h > (long)m->imgw * m->imgh) { m->imgw = w; m->imgh = h; }
-        if (w < 1 || h < 1 || (w & (w - 1)) || (h & (h - 1))) fv_say(s, 2, "texture %.60s is %d x %d: the game needs sides that are powers of two", sj_s(k, "name", "?"), w, h);
-        else if (w > 4096 || h > 4096) fv_say(s, 2, "texture %.60s is %d x %d: use at most 4096", sj_s(k, "name", "?"), w, h);
+        if (w < 1 || h < 1 || (w & (w - 1)) || (h & (h - 1))) fv_say(s, 1, "texture %.60s is %d x %d: the game needs sides that are powers of two, so it is resized", sj_s(k, "name", "?"), w, h);
+        else if (w > 4096 || h > 4096) fv_say(s, 1, "texture %.60s is %d x %d: it is reduced to at most 4096", sj_s(k, "name", "?"), w, h);
     }
     sj_free(r); free(f); return 1;
 }
 /* os numeros "hard" sao do formato (indice de 16 bits, tabela de matrizes); os outros sao conselho para nao travar o streaming de quem joga */
 static void fv_vehicle(const FvModel *m, const char *what, int hi, FvSay *s) {
     fv_say(s, 0, "%s: %ld triangles, %ld vertices, %d bones, %d materials, %d textures (largest %d x %d), %.2f x %.2f x %.2f m (width, height, length)", what, m->tris, m->verts, m->bones, m->nmat, m->nimg, m->imgw, m->imgh, m->hi[0] - m->lo[0], m->hi[1] - m->lo[1], m->hi[2] - m->lo[2]);
-    for (int i = 0; i < m->nmat; i++) if (m->mat[i].v > 65535) fv_say(s, 1, "%s: material %s has %ld vertices; one geometry of the game holds 65535 (16-bit index), so the exporter will cut it in pieces", what, m->mat[i].name, m->mat[i].v);
+    for (int i = 0; i < m->nmat; i++) if (m->mat[i].v > 65535) fv_say(s, 1, "%s: material %s has %ld vertices; one geometry of the game holds 65535 (16-bit index), so it is cut in pieces", what, m->mat[i].name, m->mat[i].v);
     if (hi && m->tris > 250000) fv_say(s, 1, "%s: %ld triangles is heavy for a car on a server (advice: up to 250000 near, 80000 for the main file)", what, m->tris);
     if (!hi && m->tris > 80000) fv_say(s, 1, "%s: %ld triangles in the main file (advice: up to 80000); give a lighter one with _lod1", what, m->tris);
     if (m->bones > 128) fv_say(s, 2, "%s: %d bones, more than the 128 a vehicle can use", what, m->bones);

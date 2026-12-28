@@ -1,7 +1,16 @@
 /* ---------- studio/fivem: um .glb vira recurso de servidor FiveM (docs/studio/fivem.md) ----------
- * Aqui: conferir o modelo contra o que o jogo aceita, escrever manifesto e metas, conferir os binarios do jogo que o plugin plugins/fivem
- * gera. O katana nao escreve .yft/.ytd: isso e do programa externo, que fica fora do repositorio. Prefixo fv_. */
-#include "studio/fivem/check.c"      /* o modelo e os binarios */
-#include "studio/fivem/meta.c"       /* fxmanifest.lua e os .meta */
+ * Tudo aqui dentro, sem programa externo: confere o modelo, grava os arquivos que o jogo carrega (.yft, .ydr, .ytd), o manifesto e os metas,
+ * e le de volta o que gravou. Prefixos: fv_ comum, fr_/fi_ recipiente, ft_ texturas, fs_/fk_/fx_ malha e ossos, fh_ materiais, fd_/fdl_
+ * desenho, fb_ colisao, fg_ peca inteira. */
+#include "studio/fivem/check.c"      /* o modelo contra os limites */
+#include "studio/fivem/rsc.c"        /* recipiente: paginas, ponteiros, deflate */
+#include "studio/fivem/tex.c"        /* compressao de texturas e .ytd */
+#include "studio/fivem/src.c"        /* geometria, materiais e ossos do .glb */
+#include "studio/fivem/shade.c"      /* materiais do jogo */
+#include "studio/fivem/drw.c"        /* malha e esqueleto */
+#include "studio/fivem/bnd.c"        /* colisao */
+#include "studio/fivem/frag.c"       /* .yft e .ydr */
+#include "studio/fivem/read.c"       /* leitor, conferencia, volta para .glb */
+#include "studio/fivem/meta.c"       /* fxmanifest.lua, os .meta e os scripts */
 #include "studio/fivem/cmd.c"        /* katana studio fivem */
 #include "studio/fivem/tool.c"       /* ferramenta StudioFivem */
