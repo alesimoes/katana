@@ -126,12 +126,13 @@ static int pf_ptrace(PfProf *p, const char *cmd, double limit) {
                 if (w < 0 && errno == EINTR) continue;
                 got = 1; const int tid = t[i].tid;
                 if (w < 0 || WIFEXITED(s) || WIFSIGNALED(s)) { if (tid == pid && w > 0) { st = s; root = 1; } t[i--] = t[--nt]; continue; }
-                const int sg = WSTOPSIG(s), ev = s >> 16;
+                const int sg = WSTOPSIG(s), ev = s >> 16, was = t[i].pend;
+                t[i].pend = 0;      /* qualquer parada consome o PTRACE_INTERRUPT: uma que chegue antes (exec, sinal) nao deixa a thread esperando para sempre */
                 if (ev == PTRACE_EVENT_CLONE || ev == PTRACE_EVENT_FORK || ev == PTRACE_EVENT_VFORK) { unsigned long nw = 0; if (ptrace(PTRACE_GETEVENTMSG, tid, 0, &nw) == 0 && nw) { pf_addthr(&t, &nt, &ct, (int)nw); if (nt > p->nthr) p->nthr = nt; } ptrace(PTRACE_CONT, tid, 0, 0); }
                 else if (ev == PTRACE_EVENT_EXEC) { for (int k = 0; k < nas; k++) if (as[k].tg == t[i].tg) as[k].n = 0; ptrace(PTRACE_CONT, tid, 0, 0); }
                 else if (ev == PTRACE_EVENT_STOP) {
-                    uint64_t ip; if (t[i].pend && pf_ip(tid, &ip)) pf_hit_ip(p, &as, &nas, &cas, t[i].tg, ip, t[i].due);
-                    t[i].pend = 0; if (sg == SIGSTOP || sg == SIGTSTP || sg == SIGTTIN || sg == SIGTTOU) ptrace(PTRACE_LISTEN, tid, 0, 0); else ptrace(PTRACE_CONT, tid, 0, 0);
+                    uint64_t ip; if (was && pf_ip(tid, &ip)) pf_hit_ip(p, &as, &nas, &cas, t[i].tg, ip, t[i].due);
+                    if (sg == SIGSTOP || sg == SIGTSTP || sg == SIGTTIN || sg == SIGTTOU) ptrace(PTRACE_LISTEN, tid, 0, 0); else ptrace(PTRACE_CONT, tid, 0, 0);
                 } else ptrace(PTRACE_CONT, tid, 0, (void *)(uintptr_t)(sg == SIGTRAP ? 0 : sg));
             }
             if (!nt || (!pend && !got)) break;
