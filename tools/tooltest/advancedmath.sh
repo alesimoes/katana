@@ -29,8 +29,8 @@ R=$(t '{"op":"sat","pigeonhole":7}')
 has "SAT insatisfazivel" "UNSATISFIABLE" "$R"
 R=$(t '{"op":"factor","n":"2^512+1","time_ms":300}')
 has "prazo curto: resposta parcial ou aviso, sem travar" "time" "$R"
-R=$(KATANA_ADVMATH=0 "$K" tool AdvancedMath '{"op":"gcd","a":4,"b":6}' 2>/dev/null </dev/null)
-has "KATANA_ADVMATH=0 desliga" "turned off" "$R"
+R=$(KATANA_MODULES=-math "$K" tool AdvancedMath '{"op":"gcd","a":4,"b":6}' 2>/dev/null </dev/null)
+has "KATANA_MODULES=-math desliga" "turned off" "$R"
 R=$("$K" mathtest 2>&1)
 has "autoteste completo" ", 0 failures" "$R"
 

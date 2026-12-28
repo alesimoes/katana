@@ -140,7 +140,7 @@ if [ -f new.c ]; then
 fi
 # ---- registro
 o=$(run ToolSearch '{"query":"select:CodeGen"}'); has "ToolSearch has the protocol" "$o" "raw python defines data"; has "ToolSearch has the arguments" "$o" "file_path"
-o=$(KATANA_CODEGEN=0 run ToolSearch '{"query":"select:CodeGen"}'); hasnt "KATANA_CODEGEN=0 hides it" "$o" "raw python defines data"
-o=$(KATANA_CODEGEN=0 gen a.spec); has "KATANA_CODEGEN=0 turns it off" "$o" "CodeGen is off"
+o=$(KATANA_MODULES=-codegen run ToolSearch '{"query":"select:CodeGen"}'); hasnt "KATANA_MODULES=-codegen hides it" "$o" "raw python defines data"
+o=$(KATANA_MODULES=-codegen gen a.spec); has "KATANA_MODULES=-codegen turns it off" "$o" "turned off the module"
 ls -d "$TMPDIR"/katana-codegen-* >/dev/null 2>&1; [ $? -ne 0 ]; eq "no temporary folder left" $? 0
 echo; [ $F -eq 0 ] && echo "OK $N checks" || echo "$F of $N FAILED"; [ $F -eq 0 ]

@@ -1,0 +1,164 @@
+# Intrusion rules that come with katana (docs/network-defense.md, "Rules"). Your own file is added to these: NetDefense op=log|pcap rules=file.
+# Several when: lines = all must hold; " or " inside a line = any; unless: = the event is dropped. Regular expressions ignore case.
+# "decoded" is the request address after undoing %xx (up to three times) and "+". A match is an attempt, not proof that it worked.
+
+rule web-sqli
+  on: http
+  when: decoded ~ /\bunion\b.{0,40}\bselect\b|\bselect\b.{1,80}\bfrom\b.{1,40}(information_schema|pg_catalog|sqlite_master|mysql\.user)|['"]\s*(or|and)\s+['"\d][^&]{0,20}=|\b(sleep|benchmark|pg_sleep|waitfor delay|extractvalue|updatexml)\s*\(|;\s*(drop|insert|update|delete|alter)\s+(table|into|from|\w+\s+set)|['"]\s*(--|#|\/\*)/
+  severity: medium
+  class: CWE-89, T1190
+  text: SQL injection attempt
+  do: Use parameterised queries everywhere (op=code path=your project finds string-built SQL). Check the answers with status 200 or 500.
+
+rule web-xss
+  on: http
+  when: decoded ~ /<\s*(script|svg|img|iframe|body|details|object|embed)\b[^>]*(>|on\w+\s*=|src\s*=)|javascript\s*:|\bon(error|load|mouseover|focus|toggle)\s*=\s*\S|document\.(cookie|location)/
+  severity: low
+  class: CWE-79
+  text: Script injection (XSS) attempt
+  do: Escape on output for the place where it goes, and send a Content-Security-Policy.
+
+rule web-traversal
+  on: http
+  when: decoded ~ /(\.\.[\/\\]){2,}|\.\.[\/\\][^&]{0,60}(etc[\/\\]|passwd|win\.ini|boot\.ini|proc[\/\\]self)|[\/=](etc\/(passwd|shadow|hosts)|proc\/self\/(environ|cmdline))|php:\/\/(filter|input)|(file|expect|phar):\/\//
+  severity: medium
+  class: CWE-22, T1190
+  text: Attempt to read files outside the site (path traversal, file inclusion)
+  do: Resolve the final path and check it stays inside the allowed folder; never pass the name straight to open or include.
+
+rule web-command
+  on: http
+  when: decoded ~ /[;|&`]\s*(cat|ls|id|whoami|uname|wget|curl|nc|bash|sh|ping|powershell|cmd)\b(\s|;|\||&|$|%)|\$\((id|whoami|curl|wget|cat|uname)\b|\/bin\/(ba)?sh\b|cmd\.exe|\b(wget|curl)\s+https?:/
+  severity: high
+  class: CWE-78, T1059
+  text: Command injection attempt
+  do: Do not build shell commands with input; call the program with an argument list. Look for new processes and files at that time.
+
+rule web-template-jndi
+  on: http
+  when: decoded ~ /\$\{\s*(jndi|lower|upper|env|sys|::-)|\{\{\s*[^}]{0,60}(__class__|config|self|request|7\s*\*\s*7)|<%=?\s*[^%]{1,60}%>|#\{[^}]{1,60}\}|T\(java\.lang/ or agent ~ /\$\{\s*(jndi|lower|upper|env|sys|::-)/
+  severity: high
+  class: CWE-917, CWE-1336
+  text: Expression or template injection attempt (includes JNDI lookups in logs)
+  do: Update the logging and template libraries; never render input as a template.
+
+rule web-ssrf
+  on: http
+  when: decoded ~ /[?&][\w\[\]]{1,40}=[^&]{0,20}(https?:)?\/\/(127\.|localhost|0\.0\.0\.0|169\.254\.169\.254|\[::1?\]|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|metadata\.google)|[?&][^=]{1,40}=(gopher|dict|ldap|tftp):\/\//
+  severity: medium
+  class: CWE-918
+  text: Attempt to make the server request internal addresses (SSRF)
+  do: Allow only a list of destinations, resolve the name once and refuse private addresses; block the cloud metadata address from the application.
+
+rule web-secrets-probe
+  on: http
+  when: decoded ~ /\/(\.env(\.\w+)?|\.git\/(config|HEAD|index)|\.svn\/|\.aws\/|\.ssh\/|\.htpasswd|wp-config\.php[.~\w]*|id_rsa|\.DS_Store|(backup|dump|db|database)[\w.-]*\.(sql|zip|tar|gz|bak)|docker-compose\.ya?ml|server-status|actuator\/(env|heapdump)|phpinfo\.php)(\?|$)/
+  severity: low
+  class: T1595.003
+  text: Search for exposed secrets and backups
+  do: Confirm that these addresses answer 404 on your site; a 200 means the secret is public: change it.
+
+rule web-secrets-served
+  on: http
+  when: decoded ~ /\/(\.env(\.\w+)?|\.git\/(config|HEAD|index)|\.aws\/credentials|\.htpasswd|id_rsa|(backup|dump|db|database)[\w.-]*\.(sql|zip|tar|gz|bak)|actuator\/(env|heapdump))(\?|$)/
+  when: status = 200, 206
+  severity: high
+  class: CWE-538
+  text: A file with secrets or data was served
+  do: Remove it from the public folder now, change every password and key it holds, and search the log for who else downloaded it. (Some sites answer 200 for every address: open it to confirm.)
+
+rule web-webshell
+  on: http
+  when: decoded ~ /\/(c99|r57|wso|b374k|alfa|mini|shell|cmd|webshell|antsword)[\w-]*\.(php|phtml|jsp|jspx|asp|aspx)\b|\.(php|phtml|jsp|aspx?)\?(cmd|exec|command|c|pass)=|\/(uploads?|images?|files|tmp|cache)\/[^?]{1,120}\.(php\d?|phtml|phar|jsp|aspx?)(\?|$)/
+  severity: medium
+  class: T1505.003
+  text: Request to a page that looks like a web shell or a program inside an upload folder
+  do: Look for that file on the server (date, owner). Upload folders must not run programs.
+
+rule web-scanner
+  on: http
+  when: agent ~ /sqlmap|nikto|nmap|masscan|zgrab|nuclei|wpscan|dirbuster|gobuster|feroxbuster|ffuf|acunetix|nessus|openvas|w3af|havij|hydra|arachni|whatweb/
+  severity: low
+  class: T1595
+  text: Attack or scan tool named in the request
+  do: Expected on the internet. If it was your own test, compare the time; otherwise limit the address.
+
+rule web-crlf
+  on: http
+  when: uri ~ /%0d%0a|%0a\s*(set-cookie|location|content-)|%u000d/
+  severity: low
+  class: CWE-113
+  text: Attempt to inject header lines (CRLF)
+  do: Never put input in a response header without removing line breaks.
+
+rule ssh-root-password
+  on: auth
+  when: result = ok
+  when: user = root
+  when: type = password
+  severity: medium
+  class: T1078
+  text: root entered with a password over the network
+  do: Set PermitRootLogin no (or prohibit-password) and use a key with a normal account.
+
+rule login-from-internet-password
+  on: auth
+  when: result = ok
+  when: type = password, keyboard-interactive/pam
+  unless: src = local
+  severity: low
+  class: T1078
+  text: Password login accepted from outside the local network
+  do: Prefer keys or a second factor for access from the internet.
+
+rule fw-worm-ports
+  on: firewall
+  when: dst_port = 23, 445, 2323, 5555, 7547, 37215
+  count: 20 in 10m by src
+  severity: low
+  class: T1210
+  text: Repeated tries on ports that worms use
+  do: If the source is a machine of yours, isolate it and look for malware.
+
+rule tcp-scan-flags
+  on: tcp
+  when: flags = "", FPU, F, SF, SR, SFR
+  count: 5 in 60s by src
+  severity: medium
+  class: T1046
+  text: Packets with flag combinations that only scanners send
+  do: Find the source; drop invalid packets in the firewall (ct state invalid drop).
+
+rule net-reverse-shell
+  on: tcp
+  when: payload ~ /uid=\d+\([\w-]+\) gid=\d+\(|bash: no job control in this shell|Microsoft Windows \[Version [\d.]+\].{0,120}[A-Z]:\\[^>]{0,80}>/
+  severity: high
+  class: T1059
+  text: Text of a remote command session without encryption
+  do: If you did not open it, isolate the machine, keep its memory and disk for study, and look for the program that owns the connection.
+
+rule net-shellcode-sled
+  on: tcp udp
+  when: payload contains "\x90\x90\x90\x90\x90\x90\x90\x90\x90\x90\x90\x90\x90\x90\x90\x90\x90\x90\x90\x90\x90\x90\x90\x90\x90\x90\x90\x90\x90\x90\x90\x90"
+  severity: low
+  class: T1203
+  text: Long run of no-operation bytes, common before injected machine code
+  do: Often a false alarm inside programs being downloaded. Check the destination service and its version.
+
+rule net-miner
+  on: tcp
+  when: payload ~ /"method"\s*:\s*"(mining\.(subscribe|authorize|submit)|login)".{0,200}("params"|"agent"|xmrig)/
+  severity: high
+  class: T1496
+  text: Cryptocurrency mining protocol
+  do: If you do not mine, find the process on the source machine and how it got there.
+
+rule dns-dynamic-tunnel-types
+  on: dns
+  when: type = TXT, NULL, 65399
+  unless: name contains _domainkey, _dmarc, _acme-challenge, _spf
+  count: 60 in 60s by src
+  severity: medium
+  class: T1071.004
+  text: Many TXT or NULL name queries, the way data is carried inside DNS
+  do: See which program asks; allow DNS only through your own resolver.
