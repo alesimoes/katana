@@ -41,6 +41,15 @@ Then ask for a model, or use `/blender-model name=chair a wooden kitchen chair`.
 studio ([`docs/studio/hair.md`](../../docs/studio/hair.md)), never a mesh. `blender__human(list=true)` shows the installed clothes and skins. The keys are in
 [`docs/body/models.md`](../../docs/body/models.md). Without these two, the tool says so and the others keep working.
 
+## Vehicle: a script to run
+
+`bl_truck.py` models an angular electric pickup, black with flames on the sides, by code: panels, doors, glass, lamps, wheels, simple interior, with the bones
+of the GTA V vehicle, copies for distance and collision. It is not a tool of the server; `blender__run` or the command line runs it:
+
+`blender -b --factory-startup --python plugins/blender/bl_truck.py -- '{"out":"folder","name":"wedge","shots":["front34","side","rear34"]}'`
+
+`bl_vehicle.py` has the pieces for another vehicle (sheet, box, loft, tube, tire). What to do with the result: [`docs/studio/fivem.md`](../../docs/studio/fivem.md).
+
 ## Settings
 
 | Variable | Meaning | Default |
