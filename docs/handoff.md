@@ -61,6 +61,13 @@ Checks (identity only, nothing timed; the machine was shared with other builds a
     prompt did not fit). The sparse one-token path was only checked on the tiny model.
 - After the merge with main (12-28, 4 threads, tiny models only): `qwen4exp_test.sh` all green, `moebench` span check equal
   with 2, 3 and 4 threads, and the default-deferral comparison above, main against this branch, equal in 8 of 8 settings.
+- Independent review (12-28): no race, missing barrier or changed order of sums was found by reading the diff. On the tiny
+  model (seed 3, `KATANA_RAW1=1 rawlogits 200`, 5 of 8 experts in slots), with a temporary, uncommitted delay in the loader thread:
+  **main alone changes its output with the loader's timing** (default deferral, checksum -1975.10 / -2012.72 / -2470.81 / -2266.00
+  with 0 / 0.3 / 3 / 30 ms per load; exact mode also moves, in the seventh digit). With the timing taken out, main and this
+  branch are bit-identical: loader waited for, and `KATANA_SPEC_FREEZE=1`, one run each, deferral on; loader waited for in exact mode.
+  So the engine has a mechanism that can produce the difference seen on the real model without this branch being wrong. It is
+  **not** proof that this is what happened there; the real-model control below still decides the merge.
 - **To finish, on a quiet machine with the card free**: with the real Qwen4, build main without this branch as the base,
   restore the same heat file before every run, and compare `rawlogits <model> 200` with `KATANA_RAW1=1`: base against base
   first (does the engine repeat itself?), then base against new, with and without `KATANA_SPEC_FREEZE=1`. Then
