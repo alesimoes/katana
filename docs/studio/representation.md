@@ -1,8 +1,8 @@
 # Studio: which technique draws what
 
 **Design, 2026-12-27 (owner's request). Built: the choice per part and the comparison (section "Tools"); D, G, V, P, A and
-simulated cloth exist as reference pictures on the processor (`techniques.md`, `katana studio-tech`); hair is in `hair.md`.
-The techniques are not joined to the tools yet, and no speed is measured.** There is
+simulated cloth exist on the processor (`techniques.md`, `katana studio-tech`); hair is in `hair.md`.
+The tools of D, A, cloth, G, V and P are joined (section "Tools"); clusters and curves on a part are not. No speed is measured.** There is
 no single technique: each model, and each part of a model, uses what looks best on it. Most objects mix two or three.
 
 ## The techniques
@@ -63,6 +63,17 @@ The choice is kept inside the `.glb`, per material, which is what this document 
 
 **Plug for a technique.** A module offers `{"studio.tech", &X}`, where `X` is a `StTech` (`src/studio/api.h`): its name, a function that makes the data and one that draws a picture from a given camera and light. Nothing else changes:
 the tool of that technique starts to work, `StudioParts` lists it as available and `StudioCompare` can draw it. `hair`, `light` and `render` use the same plug for `StudioHair`, `StudioLight` and `StudioRender(quality="final")`.
-Until then those tools answer `not available`. The one exception is `clusters` in a comparison: without a renderer, the CPU preview draws the triangles, square and with its fixed light.
+Until then those tools answer `not available`.
+
+The module `studio_tech` offers six of them (`src/studio/tech/plug.c`, quality numbers in its head). Without `part`, the class of each material says who gets the technique:
+
+| Tool | Writes | Limits |
+|---|---|---|
+| `StudioLayers` | the `.glb` with the material extensions clearcoat, transmission and ior (eye, glass, water, paint, leather, scales, skin) | a viewer without the extensions shows the base material; `studio generate` applies it by itself |
+| `StudioDisplacement` | the `.glb` with the part as real relief (skin, leather, cloth, scales, stone, wood, metal); textures, skeleton and animations kept | at most 2 million triangles per primitive: fine grain on a large part is left out and said; shape keys refused |
+| `StudioCloth` | the `.glb` with the garment settled on the body, thickness added at open borders; skeleton kept | one pose (the rest pose), not motion in the game; shape keys refused; minutes |
+| `StudioSplats` | `.ply` from a `.glb`, light baked in | no training from photos |
+| `StudioVolume` | a ready fire, smoke or cloud scene: `.kvol` and picture | not shaped by the description beyond the kind; minutes |
+| `StudioParticles` | a picture of sparks or rain | nothing a game plays | The one exception is `clusters` in a comparison: without a renderer, the CPU preview draws the triangles, square and with its fixed light.
 
 The measures say which picture is closer to the reference, not which looks better: the user has the last word.
