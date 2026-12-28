@@ -47,10 +47,8 @@ static int tch_cmdline(char *out, size_t cap) {
         while (n && (unsigned char)out[n - 1] <= ' ') out[--n] = 0;
         if (n) return 1;
     }
-#ifndef _WIN32
     snprintf(p, sizeof p, "%s/.katana/plugins/teacher/run", h);
     if (access(p, X_OK) == 0) { char q[1300]; shq(p, q, sizeof q); snprintf(out, cap, "%s", q); return 1; }
-#endif
     return 0;
 }
 
@@ -264,7 +262,6 @@ static void tch_mark(const char *sess, int idx, size_t len) {
     fclose(f);
 }
 
-#ifndef _WIN32
 /* ---- saida do programa do professor, linha a linha, enquanto ele escreve ----
  * Eventos (um objeto JSON por linha): thinking e text (pedacos, impressos conforme chegam), progress (bytes ja
  * escritos de chamadas longas), done (a fala inteira) e error. Linhas que nao sao JSON sao ignoradas. */
@@ -312,17 +309,11 @@ static void tp_tap(const char *b, size_t n) {
         buf_clear(&g_tp.line);
     }
 }
-#endif
 
 /* uma fala do professor. slog ja tem a mensagem pendente (pedido do usuario ou resultados de ferramenta).
    Escreve em reply a fala na sintaxe do aluno (sem o comeco que o prompt ja abriu) e devolve 1; *cut = 1 quando
    a resposta parou no limite de tokens. 0 = sem resposta (erro, recusa ou interrompido) */
 static int teacher_turn(const Config *c, const char *sys, const AHist *slog, const char *sess, Buf *reply, int *cut) {
-#ifdef _WIN32
-    (void)c; (void)sys; (void)slog; (void)sess; (void)reply; (void)cut;
-    fprintf(stderr, "[teacher: Linux only for now]\n");
-    return 0;
-#else
     const int g4 = c->chat_fmt == 8;
     *cut = 0;
     char pcmd[2048];
@@ -447,5 +438,4 @@ static int teacher_turn(const Config *c, const char *sys, const AHist *slog, con
     tch_mark(sess, slog->n, a.n);
     free(reason.p); free(text.p); free(a.p);
     return 1;
-#endif
 }

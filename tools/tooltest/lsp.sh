@@ -88,7 +88,7 @@ while True:
     res = None
     if meth == "textDocument/hover":
         res = {"contents": {"kind": "markdown", "value": "```c\nint foo\n```\npos %d:%d version %d" % (pos["line"], pos["character"], docs.get(uri, 0))}}
-        if os.environ.get("FAKE_TOUCH"): open(uri[7:], "a").write("// changed\n")
+        if os.environ.get("FAKE_TOUCH"): open(uri[8 if os.name == "nt" else 7:], "a").write("// changed\n")
     elif meth == "textDocument/definition":
         res = [L(uri, pos["line"], pos["character"])]
     elif meth == "textDocument/references":

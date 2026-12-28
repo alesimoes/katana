@@ -621,13 +621,11 @@ static void pipe_overview(UioeOrch *o) {
     o->st = "P3"; UioeResult r; int map[256]; UioeCall q = {0}; snprintf(q.arg, sizeof q.arg, "*"); q.limit = 20; q.tier = 3;
     po_run(o, "tree", "file.glob", &q, &r, map, 0); ur_free(&r);
     int nd = 0;
-#ifndef _WIN32
     DIR *d = opendir(o->cx->root);
     if (d) { struct dirent *e; while ((e = readdir(d)) != NULL && nd < 24) { if (e->d_name[0] == '.' || sf_skip_dir(e->d_name)) continue; char full[2600]; snprintf(full, sizeof full, "%s/%s", o->cx->root, e->d_name); struct stat st; if (stat(full, &st) != 0 || !S_ISDIR(st.st_mode)) continue;
         UioeNode f; memset(&f, 0, sizeof f); f.kind = UN_FOLDER; snprintf(f.path, sizeof f.path, "%s", e->d_name); f.line0 = f.line1 = 1; snprintf(f.name, sizeof f.name, "%s/", e->d_name); f.conf = 90; f.step = 1; f.tier = 3; snprintf(f.how, sizeof f.how, "top-level folder");
         ug_add(o->g, &f, uioe_find_conn(o->cx->s, "file.glob"), nd + 1, "file.glob"); nd++; }
       closedir(d); }
-#endif
     /* os titulos dos documentos de entrada (o seletor docsel precisa do tokenizador): a primeira linha de titulo e a primeira linha de texto depois dela */
     { static const char *const nm[] = {"README.md", "KATANA.md", "AGENTS.md", "CLAUDE.md", NULL}; const int pi = po_step_find(o->rt, "docs"); int nn = 0;
       for (int k = 0; nm[k]; k++) { if (uv_load(o->cx, nm[k]) != 1) continue; char t[300]; int title = 0;

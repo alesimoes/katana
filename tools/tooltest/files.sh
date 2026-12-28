@@ -9,7 +9,8 @@ HOME_SAVE=$HOME
 HOME=$T/home; export HOME; mkdir -p "$HOME"
 trap 'rm -rf "$T"' EXIT
 cd "$T" || exit 2
-P=$(pwd -P)
+P=$(pwd -W 2>/dev/null || pwd -P)
+WIN=; case "$(uname -s)" in MINGW*|MSYS*) WIN=1;; esac      # no Windows: sem modo de arquivo, linha de comando ate 32 KB
 N=0; BAD=0
 out=
 run() { out=$("$K" tool "$@" 2>/dev/null); }
@@ -213,11 +214,13 @@ has "Write: sem file_path" "error: missing file_path"
 run Write '{"file_path":"dir","content":"x"}'
 has "Write: diretorio" "is a directory"
 # conteudo grande (sem limite de 64 KB)
+if [ -z "$WIN" ]; then
 BIGC=$(awk 'BEGIN{for(i=0;i<4000;i++)printf "linha %d de conteudo grande\\n", i}')
 run Write '{"file_path":"grande.txt","content":"'"$BIGC"'"}'
 has "Write: conteudo de 120 KB" "File created"
 SZ=$(wc -c < grande.txt)
 [ "$SZ" -gt 100000 ] && ok "Write: tamanho gravado ($SZ bytes)" || fail "Write: tamanho gravado ($SZ)"
+fi
 run Write '{"file_path":"u.txt","content":"ação 😀 \"q\"\tfim"}'
 fileis "Write: escapes unicode" u.txt "$(printf 'a\303\247\303\243o \360\237\230\200 "q"\tfim')"
 run Write '{"file_path":"s.py","content":"def f(:\n  pass\n"}'
@@ -227,7 +230,7 @@ has "Write: code_check ok" "syntax check: ok"
 printf '\377\376bin\n' > latin.txt
 run Read '{"file_path":"latin.txt"}' Write '{"file_path":"latin.txt","content":"a�b"}'
 has "Write: U+FFFD sobre arquivo nao UTF-8" "not valid UTF-8"
-if [ "$(id -u)" != 0 ]; then
+if [ "$(id -u)" != 0 ] && [ -z "$WIN" ]; then
   mkdir -p ro; chmod 555 ro
   run Write '{"file_path":"ro/x.txt","content":"x"}'
   has "Write: permissao negada manda usar Bash com sudo" "Bash with sudo"
@@ -487,7 +490,7 @@ has "Edit: arquivo misto casa o trecho CRLF" "has been updated"
 printf 'x\n' > mode.sh; chmod 750 mode.sh
 run Read '{"file_path":"mode.sh"}' Write '{"file_path":"mode.sh","content":"y\n"}'
 has "Write: sobrescreve" "overwritten"
-[ "$(stat -c %a mode.sh)" = 750 ] && ok "Write: mantem o modo do arquivo" || fail "Write: mantem o modo do arquivo"
+[ -n "$WIN" ] || [ "$(stat -c %a mode.sh)" = 750 ] && ok "Write: mantem o modo do arquivo" || fail "Write: mantem o modo do arquivo"
 [ -z "$(ls | grep 'katana-.*tmp')" ] && ok "Write: nao sobra arquivo temporario" || fail "Write: nao sobra arquivo temporario"
 printf 'um\ndois\n' > fresh.txt
 run Read '{"file_path":"fresh.txt"}' Edit '{"file_path":"fresh.txt","old_string":"um","new_string":"1"}' Read '{"file_path":"fresh.txt"}'

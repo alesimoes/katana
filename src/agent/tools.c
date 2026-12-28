@@ -130,15 +130,8 @@ static int ci_ncmp(const char *a, const char *b, size_t n) {
 }
 
 static void agent_home(char *out, size_t cap) {
-#ifdef _WIN32
-    const char *h = getenv("USERPROFILE");
-#else
-    const char *h = getenv("HOME");
-#endif
+    const char *h = getenv("HOME");      /* no Windows, win_start o preenche com a pasta do usuario */
     snprintf(out, cap, "%s", h && *h ? h : ".");
-#ifdef _WIN32
-    if (cap) wc_slashes(out);
-#endif
 }
 
 /* registro de acoes: ~/.katana/agente.log (KATANA_LOG muda o caminho); uma linha: data, ferramenta, argumentos, resultado.
@@ -315,6 +308,9 @@ static void agent_log_turn(int nw, int reused, double pre_s, double gen_s, int g
 
 /* caminho absoluto canonico (aceita ~); 0 se nao existir */
 static int agent_resolve(const char *p, char *out, size_t cap) {
+#ifdef _WIN32
+    char ms[4300]; p = wc_msys(p, ms, sizeof ms);
+#endif
     char tmp[4200];
     if (p[0] == '~' && (p[1] == 0 || p[1] == '/' || p[1] == '\\')) {
         char h[1024]; agent_home(h, sizeof h);
@@ -396,6 +392,9 @@ static void path_norm(char *p) {
 /* caminho final (absoluto, com symlinks resolvidos nas partes que existem). 0 = recusado, com a mensagem em err */
 static int agent_write_path(const char *in, char *res, size_t cap, char *err, size_t ecap) {
     char abs[4300], cwd[4200], rc[4200], head[4300], tail[4300], base[4300];
+#ifdef _WIN32
+    char ms[4300]; in = wc_msys(in, ms, sizeof ms);
+#endif
     if (!*in) { snprintf(err, ecap, "error: empty path"); return 0; }
     if (!getcwd(cwd, sizeof cwd)) { snprintf(err, ecap, "error: cannot read the working folder"); return 0; }
     if (!realpath(cwd, rc)) snprintf(rc, sizeof rc, "%s", cwd);

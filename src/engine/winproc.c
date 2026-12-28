@@ -56,9 +56,11 @@ typedef struct { HANDLE proc, job, in, out; DWORD pid; } WinProc;
 #define WP_ERR_KEEP 8    /* stderr do proprio katana; sem os dois, NUL */
 #define WP_OUT_KEEP 16   /* saida do proprio katana */
 #define WP_BREAK 32      /* sobrevive ao katana (sem job) */
+#define WP_BASH 64       /* win_spawn_sh: o bash em vez do sh */
 static SRWLOCK g_wp_mu = SRWLOCK_INIT;                  /* um CreateProcess por vez: outro filho criado no meio herdaria a ponta deste cano e ele nunca fecharia */
-/* cl e gravavel (exigencia do CreateProcess). env: pares nome, valor, ..., NULL. 1 = iniciou */
-static int win_spawn(WinProc *w, char *cl, const char *cwd, const char *const *env, int fl) {
+/* cl e gravavel (exigencia do CreateProcess). env: pares nome, valor, ..., NULL (ate 8). outf: arquivo que recebe a saida (herdavel), ou NULL.
+ * 1 = iniciou */
+static int win_spawn_to(WinProc *w, char *cl, const char *cwd, const char *const *env, int fl, HANDLE outf) {
     SECURITY_ATTRIBUTES sa = { sizeof sa, NULL, TRUE };
     HANDLE ir = NULL, iw = NULL, or_ = NULL, ow = NULL;
     STARTUPINFOA si; PROCESS_INFORMATION pi; char old[8][1200]; int had[8], ne = 0;
@@ -66,13 +68,13 @@ static int win_spawn(WinProc *w, char *cl, const char *cwd, const char *const *e
     fflush(stdout); fflush(stderr);
     AcquireSRWLockExclusive(&g_wp_mu);
     int ok = 1;
-    if (fl & WP_IN) { ok = CreatePipe(&ir, &iw, &sa, 0); if (ok) SetHandleInformation(iw, HANDLE_FLAG_INHERIT, 0); }
-    if (ok && (fl & WP_OUT)) { ok = CreatePipe(&or_, &ow, &sa, 0); if (ok) SetHandleInformation(or_, HANDLE_FLAG_INHERIT, 0); }
+    if (fl & WP_IN) { ok = CreatePipe(&ir, &iw, &sa, 65536); if (ok) SetHandleInformation(iw, HANDLE_FLAG_INHERIT, 0); }
+    if (ok && (fl & WP_OUT)) { ok = CreatePipe(&or_, &ow, &sa, 65536); if (ok) SetHandleInformation(or_, HANDLE_FLAG_INHERIT, 0); }
     const HANDLE nul = CreateFileA("NUL", GENERIC_READ | GENERIC_WRITE, FILE_SHARE_READ | FILE_SHARE_WRITE, &sa, OPEN_EXISTING, 0, NULL);
     if (ok) {
         si.cb = sizeof si; si.dwFlags = STARTF_USESTDHANDLES;
         si.hStdInput = ir ? ir : nul;
-        si.hStdOutput = ow ? ow : fl & WP_OUT_KEEP ? GetStdHandle(STD_OUTPUT_HANDLE) : nul;
+        si.hStdOutput = ow ? ow : outf ? outf : fl & WP_OUT_KEEP ? GetStdHandle(STD_OUTPUT_HANDLE) : nul;
         si.hStdError = fl & WP_ERR_OUT ? si.hStdOutput : fl & WP_ERR_KEEP ? GetStdHandle(STD_ERROR_HANDLE) : nul;
         /* variaveis so deste filho: postas no processo e desfeitas em seguida, dentro da trava */
         for (; env && env[ne * 2] && ne < 8; ne++) { const DWORD n = GetEnvironmentVariableA(env[ne * 2], old[ne], sizeof old[ne]); had[ne] = n > 0 && n < sizeof old[ne]; SetEnvironmentVariableA(env[ne * 2], env[ne * 2 + 1]); }
@@ -97,6 +99,7 @@ static int win_spawn(WinProc *w, char *cl, const char *cwd, const char *const *e
     w->proc = pi.hProcess; w->pid = pi.dwProcessId; w->in = iw; w->out = or_;
     return 1;
 }
+static int win_spawn(WinProc *w, char *cl, const char *cwd, const char *const *env, int fl) { return win_spawn_to(w, cl, cwd, env, fl, NULL); }
 /* le o que ja chegou, esperando ate ms: >0 bytes, 0 nada no prazo, -1 fim */
 static int win_recv(HANDLE h, void *b, size_t cap, int ms) {
     const ULONGLONG t0 = GetTickCount64();
@@ -108,10 +111,12 @@ static int win_recv(HANDLE h, void *b, size_t cap, int ms) {
         Sleep(i < 20 ? 1 : 10);
     }
 }
+/* o bash do MSYS encerrado por um sinal n sai com n << 8: vira 128 + n, como no Linux */
+static int wp_code(DWORD c) { return c >= 256 && c <= 64u << 8 && !(c & 255) ? 128 + (int)(c >> 8) : (int)c; }
 static int win_exited(const WinProc *w, int ms, int *rc) {
     DWORD c = 0;
     if (WaitForSingleObject(w->proc, (DWORD)ms) != WAIT_OBJECT_0) return 0;
-    GetExitCodeProcess(w->proc, &c); if (rc) *rc = (int)c;
+    GetExitCodeProcess(w->proc, &c); if (rc) *rc = wp_code(c);
     return 1;
 }
 /* encerra a arvore e fecha tudo */
@@ -130,17 +135,160 @@ static void win_job_release(WinProc *w) {
     SetInformationJobObject(w->job, JobObjectExtendedLimitInformation, &li, sizeof li);
 }
 /* `sh -c cmd`. O texto do comando vai por variavel de ambiente: as regras de aspas do sh do MSYS diferem das da CRT e estragariam barras e
- * aspas na linha de comando. env: ate 3 pares a mais. 0 sem sh, comando grande demais ou falha */
-static int win_spawn_sh(WinProc *w, const char *cmd, const char *cwd, const char *const *env, int fl) {
-    const char *sh = win_sh(); char cl[1500]; const char *ev[9]; int n = 0;
+ * aspas na linha de comando; acima do teto de uma variavel (32767) vai por um arquivo, que o sh le e apaga. env: ate 7 pares a mais.
+ * outf: arquivo da saida, ou NULL. 0 sem sh ou falha */
+static int win_spawn_sh_to(WinProc *w, const char *cmd, const char *cwd, const char *const *env, int fl, HANDLE outf) {
+    const char *sh = win_sh(); char cl[1500], bash[1200], big[3000]; const char *ev[17]; int n = 0;
     memset(w, 0, sizeof *w);
     if (!sh) { errno = ENOENT; return 0; }
-    if (strlen(cmd) > 32000) { errno = E2BIG; return 0; }
+    if (fl & WP_BASH) {
+        snprintf(bash, sizeof bash, "%s", sh); char *b = strrchr(bash, '\\'), *b2 = strrchr(bash, '/'); if (b2 > b) b = b2;
+        if (b && !_stricmp(b + 1, "sh.exe") && (size_t)(b - bash) + 10 < sizeof bash) { strcpy(b + 1, "bash.exe"); if (wp_file(bash)) sh = bash; }
+    }
+    if (strlen(cmd) > 30000) {
+        const char *td = getenv("TMPDIR"); char f[1200]; snprintf(f, sizeof f, "%.1000s/katana-cmd-XXXXXX", td && *td ? td : "/tmp");
+        const int fd = strchr(f, '\'') ? -1 : mkstemp(f); if (fd < 0) return 0;
+        const size_t l = strlen(cmd); const int ok = write(fd, cmd, l) == (ssize_t)l; close(fd);
+        if (!ok) { remove(f); return 0; }
+        snprintf(big, sizeof big, "KT_c=$(cat '%s'); rm -f '%s'; eval \"$KT_c\"", f, f); cmd = big;
+    }
     snprintf(cl, sizeof cl, "\"%s\" -c \"c=$KATANA_SH_CMD; unset KATANA_SH_CMD; eval \\\"$c\\\"\"", sh);
     ev[n++] = "KATANA_SH_CMD"; ev[n++] = cmd;
-    for (int i = 0; env && env[i] && i < 6; i += 2) { ev[n++] = env[i]; ev[n++] = env[i + 1]; }
+    for (int i = 0; env && env[i] && i < 14; i += 2) { ev[n++] = env[i]; ev[n++] = env[i + 1]; }
     ev[n] = NULL;
-    return win_spawn(w, cl, cwd, ev, fl);
+    return win_spawn_to(w, cl, cwd, ev, fl, outf);
+}
+static int win_spawn_sh(WinProc *w, const char *cmd, const char *cwd, const char *const *env, int fl) { return win_spawn_sh_to(w, cmd, cwd, env, fl, NULL); }
+
+/* programa no PATH (com as extensoes do Windows quando o nome nao tem); caminho em full */
+static int win_which(const char *name, char *full, size_t cap) {
+    static const char *const ext[] = { ".exe", ".cmd", ".bat", ".com" }; char t[1200], *fp;
+    if (strchr(name, '/') || strchr(name, '\\')) { for (int i = -1; i < 4; i++) { snprintf(t, sizeof t, "%.1100s%s", name, i < 0 ? "" : ext[i]); if (wp_file(t) && (i >= 0 || strrchr(name, '.'))) { if (full) snprintf(full, cap, "%s", t); return 1; } } return 0; }
+    for (int i = 0; i < 4; i++) if (SearchPathA(NULL, name, ext[i], sizeof t, t, &fp)) { if (full) { snprintf(full, cap, "%s", t); wc_slashes(full); } return 1; }
+    return 0;
+}
+
+/* ---- filhos por pid: o codigo comum guarda um pid, espera com waitpid e encerra o grupo com kill(-pid). Aqui o pid leva ao objeto de
+ * trabalho, que fica aberto depois do fim do shell enquanto houver neto vivo (servidor deixado com &) e fecha com o katana ---- */
+#define WNOHANG 1
+#define WP_KEEP 64
+static struct { DWORD pid; int used, done, in_fd; unsigned gen; WinProc w; } g_wp_tab[WP_KEEP];
+static SRWLOCK g_wp_tab_mu = SRWLOCK_INIT; static unsigned g_wp_gen;
+static int wp_job_alive(HANDLE job) { JOBOBJECT_BASIC_ACCOUNTING_INFORMATION a; return job && QueryInformationJobObject(job, JobObjectBasicAccountingInformation, &a, sizeof a, NULL) && a.ActiveProcesses > 0; }
+/* guarda o filho (a tabela passa a ser dona dele) e devolve o pid, ou -1 com a tabela cheia (o filho e encerrado). in_fd: a ponta de escrita da
+ * entrada dele como descritor, 0 se nao ha */
+static pid_t wp_keep(WinProc *w, int in_fd) {
+    int k = -1; pid_t pid = -1;
+    AcquireSRWLockExclusive(&g_wp_tab_mu);
+    for (int i = 0; i < WP_KEEP; i++) {
+        if (g_wp_tab[i].used && g_wp_tab[i].done && !wp_job_alive(g_wp_tab[i].w.job)) { win_close(&g_wp_tab[i].w, 0); g_wp_tab[i].used = 0; }
+        if (!g_wp_tab[i].used && k < 0) k = i;
+    }
+    if (k >= 0) { g_wp_tab[k].used = 1; g_wp_tab[k].done = 0; g_wp_tab[k].gen = ++g_wp_gen; g_wp_tab[k].pid = w->pid; g_wp_tab[k].in_fd = in_fd; g_wp_tab[k].w = *w; pid = (pid_t)w->pid; }
+    ReleaseSRWLockExclusive(&g_wp_tab_mu);
+    if (k < 0) win_close(w, 1);
+    return pid;
+}
+static int wp_slot(long pid) { for (int i = 0; i < WP_KEEP; i++) if (g_wp_tab[i].used && (long)g_wp_tab[i].pid == pid) return i; return -1; }      /* dentro da trava */
+static pid_t waitpid(pid_t pid, int *st, int opt) {
+    AcquireSRWLockExclusive(&g_wp_tab_mu);
+    const int k = wp_slot(pid); const HANDLE h = k >= 0 && !g_wp_tab[k].done ? g_wp_tab[k].w.proc : NULL;
+    ReleaseSRWLockExclusive(&g_wp_tab_mu);
+    if (!h) { errno = ECHILD; return -1; }
+    if (WaitForSingleObject(h, opt & WNOHANG ? 0 : INFINITE) != WAIT_OBJECT_0) return 0;
+    DWORD c = 0; GetExitCodeProcess(h, &c); if (st) *st = wp_code(c);
+    AcquireSRWLockExclusive(&g_wp_tab_mu); g_wp_tab[k].done = 1; ReleaseSRWLockExclusive(&g_wp_tab_mu);
+    return pid;
+}
+/* pid negativo: a arvore inteira daquele filho; qualquer sinal encerra (nao ha aviso previo que um programa de console receba) */
+static int wp_kill(long pid, int sig) {
+    if (pid > 0) { AcquireSRWLockExclusive(&g_wp_tab_mu); const int k = wp_slot(pid); ReleaseSRWLockExclusive(&g_wp_tab_mu); if (k < 0) return kill(pid, sig); pid = -pid; }
+    AcquireSRWLockExclusive(&g_wp_tab_mu);
+    const int k = wp_slot(-pid); int r = -1;
+    if (k < 0) errno = ESRCH;
+    else if (!sig) { r = wp_job_alive(g_wp_tab[k].w.job) ? 0 : -1; if (r) errno = ESRCH; }
+    else r = (g_wp_tab[k].w.job ? TerminateJobObject(g_wp_tab[k].w.job, 128 + (UINT)sig) : TerminateProcess(g_wp_tab[k].w.proc, 128 + (UINT)sig)) ? 0 : -1;
+    ReleaseSRWLockExclusive(&g_wp_tab_mu);
+    return r;
+}
+#define kill wp_kill
+/* prazo: encerra a arvore do filho depois de s segundos, se ele ainda for o mesmo */
+typedef struct { pid_t pid; unsigned gen; int s; } WpLimit;
+static DWORD WINAPI wp_limit_main(LPVOID p) {
+    const WpLimit l = *(WpLimit *)p; free(p);
+    Sleep((DWORD)l.s * 1000);
+    AcquireSRWLockExclusive(&g_wp_tab_mu);
+    const int k = wp_slot(l.pid); if (k >= 0 && g_wp_tab[k].gen == l.gen && g_wp_tab[k].w.job) TerminateJobObject(g_wp_tab[k].w.job, 143);
+    ReleaseSRWLockExclusive(&g_wp_tab_mu);
+    return 0;
+}
+static void wp_limit(pid_t pid, int s) {
+    WpLimit *l = (WpLimit *)malloc(sizeof *l); if (!l) return;
+    AcquireSRWLockExclusive(&g_wp_tab_mu); const int k = wp_slot(pid); l->pid = pid; l->s = s; l->gen = k >= 0 ? g_wp_tab[k].gen : 0; ReleaseSRWLockExclusive(&g_wp_tab_mu);
+    const HANDLE h = CreateThread(NULL, 0, wp_limit_main, l, 0, NULL); if (h) CloseHandle(h); else free(l);
+}
+/* 1 = ha uma leitura pendente na outra ponta do cano (o programa esta parado esperando entrada); -1 = nao da para saber. A cota de escrita
+ * do cano diminui pelo tamanho da leitura pendente, e tambem pelo que foi escrito e nao lido (unread: a ultima escrita) */
+static int wp_reader_waits(int fd, unsigned unread) {
+    struct { ULONG type, conf, maxi, curi, inq, avail, outq, wq, state, end; } f; struct { void *st; ULONG_PTR info; } io;
+    static LONG (WINAPI *q)(HANDLE, void *, void *, ULONG, int); static int tried;
+    if (!tried) { tried = 1; const HMODULE m = GetModuleHandleA("ntdll.dll"); if (m) *(FARPROC *)&q = GetProcAddress(m, "NtQueryInformationFile"); }
+    if (!q || q((HANDLE)_get_osfhandle(fd), &io, &f, sizeof f, 24 /* FilePipeLocalInformation */) < 0) return -1;
+    const ULONG quota = f.inq > f.outq ? f.inq : f.outq, used = quota > f.wq ? quota - f.wq : 0;
+    return used && used != unread ? 1 : -1;
+}
+/* Os programas do MSYS (bash, cat, grep do Git) nao ficam parados numa leitura: consultam o cano vazio centenas de vezes por segundo. 1 = na
+ * arvore do filho alguem faz isso e todo o resto sao shells parados a espera dele; com outro programa vivo (sleep, compilador) a consulta e o
+ * shell esperando a saida desse programa. 0 = ninguem consulta e so ha programas do MSYS (um sleep): ninguem le; -1 = nao da para saber. Leva uns 0,4 s */
+typedef struct { DWORD pid; int shell, msys; IO_COUNTERS io; ULONGLONG cpu; } WpSeen;
+static int wp_tree_look(HANDLE job, WpSeen *v, int cap) {
+    struct { DWORD all, n; ULONG_PTR id[64]; } l; int k = 0;
+    if (!QueryInformationJobObject(job, (JOBOBJECTINFOCLASS)3 /* JobObjectBasicProcessIdList */, &l, sizeof l, NULL) || l.all > 64) return -1;
+    for (DWORD i = 0; i < l.n && k < cap; i++) {
+        const HANDLE h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, FALSE, (DWORD)l.id[i]); if (!h) continue;
+        char f[1200]; DWORD n = sizeof f; FILETIME a, b, c, d; const char *e = f;
+        v[k].pid = (DWORD)l.id[i];
+        if (QueryFullProcessImageNameA(h, 0, f, &n) && GetProcessIoCounters(h, &v[k].io) && GetProcessTimes(h, &a, &b, &c, &d)) {
+            for (const char *q = f; *q; q++) if (*q == '\\' || *q == '/') e = q + 1;
+            v[k].shell = !_stricmp(e, "bash.exe") || !_stricmp(e, "sh.exe") || !_stricmp(e, "conhost.exe") || !_stricmp(e, "env.exe") || !_stricmp(e, "timeout.exe");
+            v[k].msys = !_stricmp(e, "conhost.exe") || strstr(f, "\\usr\\bin\\") || (v[k].shell && strstr(f, "\\bin\\"));
+            v[k++].cpu = (((ULONGLONG)c.dwHighDateTime << 32) | c.dwLowDateTime) + (((ULONGLONG)d.dwHighDateTime << 32) | d.dwLowDateTime);
+        }
+        CloseHandle(h);
+    }
+    return k;
+}
+static int wp_tree_polls(pid_t pid) {
+    WpSeen a[64], b[64]; HANDLE job = NULL; int found = 0, idle = 1, msys = 1;
+    AcquireSRWLockExclusive(&g_wp_tab_mu);
+    const int s = wp_slot(pid); if (s >= 0 && g_wp_tab[s].w.job) DuplicateHandle(GetCurrentProcess(), g_wp_tab[s].w.job, GetCurrentProcess(), &job, 0, FALSE, DUPLICATE_SAME_ACCESS);
+    ReleaseSRWLockExclusive(&g_wp_tab_mu);
+    if (!job) return -1;
+    const int na = wp_tree_look(job, a, 64); Sleep(400);
+    const int nb = na > 0 ? wp_tree_look(job, b, 64) : -1;
+    CloseHandle(job);
+    if (nb <= 0 || na != nb) return -1;
+    for (int i = 0; i < nb; i++) {
+        int j = 0; while (j < na && a[j].pid != b[i].pid) j++;
+        if (j == na || b[i].io.ReadTransferCount != a[j].io.ReadTransferCount || b[i].io.WriteTransferCount != a[j].io.WriteTransferCount) return -1;
+        const ULONGLONG ops = b[i].io.ReadOperationCount - a[j].io.ReadOperationCount + b[i].io.OtherOperationCount - a[j].io.OtherOperationCount;
+        msys &= b[i].msys;
+        if (ops >= 10) found = 1; else if (!b[i].shell || b[i].cpu - a[j].cpu > 300000 /* 30 ms */) idle = 0;
+    }
+    return found && idle ? 1 : !found && msys ? 0 : -1;
+}
+/* a saida vai ao modelo como no Linux: \r\n vira \n e as sequencias de escape (cor, cursor, titulo) saem. No lugar */
+static void wp_crlf(char *s) {
+    char *o = s;
+    while (*s) {
+        if (s[0] == '\r' && s[1] == '\n') { s++; continue; }
+        if (*s != 0x1b) { *o++ = *s++; continue; }
+        if (!*++s) break;
+        if (*s == '[') { s++; while (*s && (*s < '@' || *s > '~')) s++; if (*s) s++; }
+        else if (*s == ']' || *s == 'P') { while (*s && *s != 7 && !(s[0] == 0x1b && s[1] == '\\')) s++; if (*s) s += *s == 7 ? 1 : 2; }
+        else { if (*s == '(' || *s == ')') s++; if (*s) s++; }
+    }
+    *o = 0;
 }
 
 /* outro processo do proprio katana, solto (continua depois deste sair) e sem console */
@@ -188,10 +336,12 @@ static int wc_pclose(FILE *f) {
 
 /* chamada no comeco do main: nada de traducao de \n em arquivo e saida, e as variaveis que o codigo comum espera */
 static void win_start(void) {
+    __builtin_cpu_init();                    /* no Linux a libc ja faz: __builtin_cpu_supports vale em qualquer ponto */
     _setmode(0, _O_BINARY); _setmode(1, _O_BINARY); _setmode(2, _O_BINARY);
     WSADATA wd; WSAStartup(MAKEWORD(2, 2), &wd);
-    const char *h = getenv("USERPROFILE"); char t[MAX_PATH + 2], v[1100];
-    if (h && *h && !getenv("HOME")) { snprintf(v, sizeof v, "%s", h); wc_slashes(v); setenv("HOME", v, 1); }
+    const char *h = getenv("HOME"); char t[MAX_PATH + 2], v[1100];
+    if (!h || !*h) h = getenv("USERPROFILE");
+    if (h && *h) { snprintf(v, sizeof v, "%s", h); wc_slashes(v); setenv("HOME", v, 1); }
     if (!getenv("TMPDIR")) { const DWORD n = GetTempPathA(sizeof t, t); if (n && n < sizeof t) { wc_slashes(t); size_t l = strlen(t); while (l > 3 && t[l - 1] == '/') t[--l] = 0; setenv("TMPDIR", t, 1); } }
     const HANDLE o = GetStdHandle(STD_OUTPUT_HANDLE); DWORD m;
     if (GetConsoleMode(o, &m)) SetConsoleMode(o, m | ENABLE_VIRTUAL_TERMINAL_PROCESSING);

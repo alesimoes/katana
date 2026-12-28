@@ -107,7 +107,7 @@ tar -xzf katana-linux-x86_64.tar.gz && cd katana-linux-x86_64
 
 | You need | |
 |---|---|
-| OS | Linux x86_64 (Windows is not compiled or tested here; ARM64 Android cross-compiles and was tried on one phone) |
+| OS | Linux x86_64 (Windows x86_64 is built and tested without a model on a hosted runner: `docs/windows.md`; ARM64 Android cross-compiles and was tried on one phone) |
 | Tools | `gcc` and `curl` |
 | Memory | at least 24 GB of RAM (32 GB or more recommended for the main model) |
 | Disk | about 25 GB free for the main model; more for the optional extras |
@@ -636,7 +636,7 @@ katana is a personal, from-scratch inference engine plus a tool-using agent and 
 and to be a codebase you can read end to end. It is developed on one Linux machine with a small NVIDIA laptop GPU, and that is the only setup tested day to day.
 
 - It is **not** a drop-in replacement for a mature, widely used inference stack: it supports the architectures listed above and not "every GGUF".
-- The Windows paths are not compiled or tested here.
+- Windows: never run with a language model or a GPU; several parts are missing (`docs/windows.md`).
 - The agent runs commands on your machine without asking unless you turn confirmation on.
 - The UIOE, the web source router and much of the recent agent work compile and have narrow checks, but their effect on the model's answers was not measured.
 - Cold-expert deferral is on by default although it changes the output; on the task benchmark it tied with exact mode (75 against 74 of 100 tasks), and it was not run on the 41 newer tasks.

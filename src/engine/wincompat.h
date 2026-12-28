@@ -16,6 +16,10 @@
 #undef small
 #undef near
 #undef far
+#undef NEAR                     /* o winsock2.h usa FAR nas macros FD_*, e FAR leva a far */
+#undef FAR
+#define NEAR
+#define FAR
 #undef hyper
 #undef interface
 #undef ERROR
@@ -229,6 +233,16 @@ static inline char *realpath(const char *p, char *out) {
     memcpy(out, s, strlen(s) + 1);      /* quem chama reserva PATH_MAX (4096) ou mais */
     return out;
 }
+/* os caminhos que o bash do Git escreve, na forma do Windows: /c/pasta -> C:/pasta, /tmp/x -> a pasta temporaria do usuario. Devolve buf ou p */
+static inline const char *wc_msys(const char *p, char *buf, size_t cap) {
+    if (p[0] != '/') return p;
+    if (isalpha((unsigned char)p[1]) && (p[2] == '/' || !p[2])) { snprintf(buf, cap, "%c:/%s", toupper((unsigned char)p[1]), p[2] ? p + 3 : ""); return buf; }
+    if (!strncmp(p, "/tmp", 4) && (p[4] == '/' || !p[4])) {
+        char t[MAX_PATH + 2]; const DWORD n = GetTempPathA(sizeof t, t); if (!n || n >= sizeof t) return p;
+        wc_slashes(t); snprintf(buf, cap, "%s%s", t, p[4] ? p + 5 : ""); return buf;
+    }
+    return p;
+}
 /* caminho absoluto: /x, \\x, C:/x, C:\x */
 static inline int wc_abs(const char *p) { return p[0] == '/' || p[0] == '\\' || (isalpha((unsigned char)p[0]) && p[1] == ':' && (p[2] == '/' || p[2] == '\\')); }
 
@@ -252,8 +266,8 @@ static inline FILE *wc_fopen(const char *p, const char *m) {
 #define fopen wc_fopen
 static inline ssize_t wc_read(int fd, void *b, size_t n) { return _read(fd, b, n > 0x40000000 ? 0x40000000u : (unsigned)n); }
 static inline ssize_t wc_write(int fd, const void *b, size_t n) { return _write(fd, b, n > 0x40000000 ? 0x40000000u : (unsigned)n); }
-#define read(f, b, n) wc_read(f, b, n)
-#define write(f, b, n) wc_write(f, b, n)
+#define read wc_read             /* sem parametros: um campo de struct chamado read muda de nome junto, em todo lugar */
+#define write wc_write
 static inline int ftruncate(int fd, long long n) { const errno_t e = _chsize_s(fd, n); if (e) { errno = e; return -1; } return 0; }
 static inline int wc_chmod(const char *p) { return _access(p, 0); }
 
@@ -407,6 +421,9 @@ static inline int statfs(const char *p, struct statfs *s) {      /* so distingue
 }
 struct sockaddr_un { unsigned short sun_family; char sun_path[108]; };      /* afunix.h */
 typedef unsigned useconds_t;
+#define SHUT_RDWR SD_BOTH
+/* inet_aton: as mesmas formas curtas e em octal ou hexadecimal que o curl aceita (127.1, 0x7f000001) */
+static inline int inet_aton(const char *s, struct in_addr *a) { a->s_addr = inet_addr(s); return a->s_addr != INADDR_NONE || !strcmp(s, "255.255.255.255"); }
 static inline ssize_t getline(char **b, size_t *cap, FILE *f) {
     size_t n = 0; int c;
     while ((c = fgetc(f)) != EOF) {

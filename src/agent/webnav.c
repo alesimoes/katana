@@ -14,9 +14,7 @@ static unsigned long g_wn_clock;
 static int json_int(const char *js, const char *end, const char *key, int def);
 static int json_bool(const char *js, const char *end, const char *key);
 static int shq(const char *s, char *o, size_t cap);
-#ifndef _WIN32
 static char *run_collect(const char *cmd, int tmo, size_t maxb, int *rc);
-#endif
 
 /* primeira ocorrencia de `needle` em [h, h+n) sem diferenciar maiusculas (ASCII); NULL se nao houver */
 static const char *wn_cifind(const char *h, size_t n, const char *needle) {
@@ -154,14 +152,19 @@ static size_t g_wn_returned;                /* bytes do texto da pagina que o ul
 
 /* a pagina como um navegador a ve: Chrome ou Chromium instalado, sem janela, perfil temporario, devolve o DOM depois
    de o JavaScript rodar. NULL sem navegador ou em falha. Nao faz login nem clica: so carrega e le. tmo: segundos no maximo */
+#ifdef _WIN32      /* fora do PATH; o Edge vem com o sistema */
+#define WN_BROWSERS "'/c/Program Files/Google/Chrome/Application/chrome.exe' '/c/Program Files (x86)/Google/Chrome/Application/chrome.exe' " \
+    "'/c/Program Files (x86)/Microsoft/Edge/Application/msedge.exe' '/c/Program Files/Microsoft/Edge/Application/msedge.exe' "
+#else
+#define WN_BROWSERS ""
+#endif
 static char *wn_render(const char *url, size_t max, long *n, int tmo) {
-#ifndef _WIN32
     static char q[2200], cmd[3400];
     int rc = 0;
     if (!shq(url, q, sizeof q)) return NULL;
-    snprintf(cmd, sizeof cmd, "for b in google-chrome google-chrome-stable chromium chromium-browser microsoft-edge brave-browser; do "
-             "command -v $b >/dev/null 2>&1 || continue; d=$(mktemp -d) || exit 1; "
-             "timeout %d $b --headless=new --disable-gpu --no-first-run --no-default-browser-check --disable-extensions --user-data-dir=\"$d\" "
+    snprintf(cmd, sizeof cmd, "for b in " WN_BROWSERS "google-chrome google-chrome-stable chromium chromium-browser microsoft-edge brave-browser; do "
+             "command -v \"$b\" >/dev/null 2>&1 || continue; d=$(mktemp -d) || exit 1; "
+             "timeout %d \"$b\" --headless=new --disable-gpu --no-first-run --no-default-browser-check --disable-extensions --user-data-dir=\"$d\" "
              "--virtual-time-budget=8000 --dump-dom %s 2>/dev/null; r=$?; rm -rf \"$d\"; exit $r; done; exit 127", tmo, q);
     fprintf(stderr, "%s[web: abrindo a pagina num navegador sem janela para rodar o JavaScript...]%s\n", CE(C_DIM), CE(C_RESET));
     char *o = run_collect(cmd, tmo + 10, max, &rc);
@@ -169,9 +172,6 @@ static char *wn_render(const char *url, size_t max, long *n, int tmo) {
     if (rc != 0 || strlen(o) < 200) { free(o); return NULL; }
     *n = (long)strlen(o);
     return o;
-#else
-    (void)url; (void)max; (void)n; (void)tmo; return NULL;
-#endif
 }
 /* guarda texto e links ja prontos (de uma conversao ou do cache em disco); toma posse de txt e lk. O veredito comeca em ok
    e a rota em vazio: quem sabe mais (wn_ingest, o cache em disco) preenche */
@@ -310,7 +310,6 @@ static int wn_alt_link(const char *raw, size_t n, const char *base, char *out, s
 }
 /* cabecalho Link: <...>; rel="alternate"; type="text/markdown" (uma requisicao HEAD curta) */
 static int wn_link_header(const char *url, char *out, size_t cap) {
-#ifndef _WIN32
     char safe[2300], q[2500], cmd[3000];
     int rc = 0, found = 0;
     if (!url_safe(url, safe, sizeof safe) || !shq(safe, q, sizeof q)) return 0;
@@ -339,9 +338,6 @@ static int wn_link_header(const char *url, char *out, size_t cap) {
     }
     free(h);
     return found;
-#else
-    (void)url; (void)out; (void)cap; return 0;
-#endif
 }
 typedef struct { char url[1100]; const char *route; } WnTwin;
 /* enderecos de gemeos que se adivinham pelo endereco: <endereco>.md, index.md do diretorio, /llms.txt do site */

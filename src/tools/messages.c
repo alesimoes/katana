@@ -109,7 +109,6 @@ static CtAg *ct_agents_find(const char *to) {
 }
 
 /* ---- caixa de correio entre sessoes ---- */
-#ifndef _WIN32
 static int ct_mail_dir(char *o, size_t cap, const char *sub) {
     const char *h = getenv("HOME");
     if (!h || !*h) return 0;
@@ -233,11 +232,6 @@ static int ct_mail_take(char *from, size_t fcap, char *msg, size_t cap) {
     remove(f);
     return 1;
 }
-#else
-static void ct_mail_register(void) {}
-static void ct_mail_unregister(void) {}
-static int ct_mail_take(char *from, size_t fcap, char *msg, size_t cap) { (void)from; (void)fcap; (void)msg; (void)cap; return 0; }
-#endif
 
 /* ---- ListAgents ---- */
 static const char CT_LISTAGENTS_DESC[] = "List the agents you can message with SendMessage: the sub-agents run in this session (id, task, state) "
@@ -253,7 +247,6 @@ static void ct_la_cb(long pid, const char *name, const char *cwd, void *u) {
     if (w->o < w->cap) w->o += (size_t)snprintf(w->out + w->o, w->cap - w->o, "- %ld  name: %s  folder: %s\n", pid, name, cwd);
 }
 static void ct_listagents(const char *js, const char *end, char *out, size_t cap) {
-#ifndef _WIN32
     /* ganchos de teste (so com KATANA_AGENT_FAKE=1): registra, espera uma mensagem, mostra e sai */
     { const char *f = getenv("KATANA_AGENT_FAKE"); char *t = (f && atoi(f) == 1) ? ct_str(js, end, "_test") : NULL;
       if (t) {
@@ -272,9 +265,6 @@ static void ct_listagents(const char *js, const char *end, char *out, size_t cap
           free(t);
           return;
       } }
-#else
-    (void)js; (void)end;
-#endif
     size_t o = 0;
     out[0] = 0;
     if (g_ct_ag_n) o += (size_t)snprintf(out + o, cap - o, "Sub-agents of this session (all finished; continue one with SendMessage to its id):\n");
@@ -285,9 +275,7 @@ static void ct_listagents(const char *js, const char *end, char *out, size_t cap
         o += (size_t)snprintf(out + o, cap - o, "- agent-%d  %s  turns: %d  task: %s%s  context: replay only (task + last report)\n",
                               g_ct_ag[i].id, g_ct_ag[i].ok ? "finished" : "failed", g_ct_ag[i].turns, d, strlen(g_ct_ag[i].task) > 60 ? "..." : "");
     }
-#ifndef _WIN32
     if (o < cap) { CtLaOut w = { out, cap, o, 0 }; ct_mail_each(ct_la_cb, &w); o = w.o; }
-#endif
     if (!out[0]) snprintf(out, cap, "No agents");
     else if (o && o <= cap && out[o - 1] == '\n') out[o - 1] = 0;
 }
@@ -324,7 +312,6 @@ static void ct_sendmessage(const char *js, const char *end, char *out, size_t ca
         free(ans); free(pr);
         goto fim;
     }
-#ifndef _WIN32
     {
         char from[64], err[300] = "";
         const char *nm = getenv("KATANA_AGENT_NAME");
@@ -337,7 +324,6 @@ static void ct_sendmessage(const char *js, const char *end, char *out, size_t ca
             goto fim;
         }
     }
-#endif
     snprintf(out, cap, "error: no agent named %s. Sub-agents are agent-1, agent-2... in the order they ran; other sessions go by pid or name. Call ListAgents", to);
 fim:
     free(to); free(msg); free(sum);

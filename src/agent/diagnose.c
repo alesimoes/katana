@@ -9,6 +9,9 @@ static const char *g_diag_dir;     /* pasta onde o comando terminou (o Bash info
 
 /* 1 se name e um executavel no PATH do Bash (PATH do katana mais as pastas usuais do usuario); caminho em full */
 static int diag_which(const char *name, char *full, size_t cap) {
+#ifdef _WIN32
+    return win_which(name, full, cap);
+#else
     char dirs[8][600]; int nd = 0;
     const char *h = getenv("HOME");
     if (h && *h) {
@@ -32,6 +35,7 @@ static int diag_which(const char *name, char *full, size_t cap) {
         if (access(f, X_OK) == 0) { if (full) snprintf(full, cap, "%s", f); return 1; }
     }
     return 0;
+#endif
 }
 /* o python3 da maquina, sondado uma vez por processo (um python3 -I curto): managed = PEP 668 (pip install no sistema e
  * recusado), venv = python3 -m venv funciona (no Debian/Ubuntu falta sem o pacote python3-venv), pipmod = python3 -m pip

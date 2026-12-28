@@ -1,0 +1,50 @@
+# Compila e liga o katana.exe num Windows de verdade, roda os testes que nao precisam de modelo (tools/wintest/run.sh) e guarda o
+# programa nos artefatos da execucao (katana-windows). A mao, em qualquer ramo: gh workflow run windows.yml --ref <ramo>
+name: windows
+on:
+  workflow_dispatch:
+  push:
+    branches: [main]
+    paths: ['src/**', 'vk/**', 'web/**', 'data/**', 'tools/gen*.sh', 'tools/katana.manifest', 'tools/wintest/**', 'build.bat', '.github/workflows/windows.yml']
+concurrency:
+  group: windows-${{ github.ref }}
+  cancel-in-progress: true
+permissions:
+  contents: read
+jobs:
+  build:
+    env:
+      KATANA_OPT: ${{ github.ref_name == 'main' && '/O2' || '/Od' }}      # fora da main so confere: sem otimizacao
+    runs-on: windows-latest
+    timeout-minutes: 60
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 6      # os assuntos dos ultimos commits vao no binario
+      # a otimizacao leva perto de meia hora: com as mesmas fontes (so testes mudaram) vale o programa da execucao anterior
+      - id: feito
+        uses: actions/cache/restore@v4
+        with:
+          path: katana.exe
+          key: katana-exe${{ env.KATANA_OPT }}-${{ hashFiles('src/**', 'vk/**', 'web/**', 'data/**', 'tools/gen*.sh', 'tools/katana.manifest', 'build.bat') }}
+      - name: Compila e liga
+        if: steps.feito.outputs.cache-hit != 'true'
+        shell: cmd
+        run: build.bat
+      - if: steps.feito.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: katana.exe
+          key: ${{ steps.feito.outputs.cache-primary-key }}
+      - uses: actions/upload-artifact@v4
+        with:
+          name: katana-windows${{ github.ref_name != 'main' && '-lento' || '' }}
+          path: katana.exe
+          if-no-files-found: error
+      - name: Testes sem modelo
+        shell: bash
+        run: sh tools/wintest/run.sh ./katana.exe
+      - name: Download do catalogo (embedder, 300 MB)
+        if: ${{ !cancelled() && hashFiles('katana.exe') != '' }}
+        shell: bash
+        run: sh tools/wintest/pull.sh ./katana.exe

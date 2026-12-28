@@ -226,11 +226,9 @@ static int br_project_check(char *out, size_t cap) {
     if (access("pytest.ini", R_OK) == 0 || access("tests", R_OK) == 0 || access("test", R_OK) == 0) {
         char *pp = mcp_slurp("pyproject.toml", NULL); const int py = pp != NULL || access("pytest.ini", R_OK) == 0 || access("setup.py", R_OK) == 0; free(pp);
         if (py) { snprintf(out, cap, "python3 -m pytest -q"); return 1; }
-#ifndef _WIN32
         DIR *d = opendir(access("tests", R_OK) == 0 ? "tests" : "test"); int pyt = 0;
         if (d) { struct dirent *e; while ((e = readdir(d)) && !pyt) { const size_t l = strlen(e->d_name); pyt = !strncmp(e->d_name, "test_", 5) && l > 3 && !strcmp(e->d_name + l - 3, ".py"); } closedir(d); }
         if (pyt) { snprintf(out, cap, "python3 -m pytest -q"); return 1; }
-#endif
     }
     return 0;
 }

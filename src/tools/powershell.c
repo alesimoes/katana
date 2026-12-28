@@ -1,6 +1,5 @@
 /* ---------- ferramenta PowerShell (docs/tools.md) ----------
  * Roda o comando com pwsh (ou powershell) se estiver no PATH, pelo mesmo ajudante do Bash (tool_run_command). */
-#ifndef _WIN32
 static const char CT_POWERSHELL_DESC[] =
     "Runs a PowerShell command with pwsh (or powershell) and returns its output and exit code. 'timeout' is in "
     "milliseconds (default 120000, maximum 600000). Each call starts a fresh process. Background mode is not "
@@ -12,6 +11,35 @@ static const char CT_POWERSHELL_PROPS[] =
     "\"description\": {\"type\": \"string\", \"description\": \"Short description of what the command does.\"}";
 static const char CT_POWERSHELL_REQ[] = "\"command\"";
 
+#ifdef _WIN32
+static int ct_ps_which(const char *prog) { return win_which(prog, NULL, 0); }
+/* direto, sem o sh: o comando vai em -EncodedCommand (UTF-16 em base64), que nao passa por regra de aspas nenhuma */
+static void ct_ps_run(const char *exe, const char *cmd, int secs, char *out, size_t cap) {
+    static const char pre[] = "$ProgressPreference='SilentlyContinue'; try { [Console]::OutputEncoding = [Text.Encoding]::UTF8 } catch {}\n";
+    static const char post[] = "\nif (-not $?) { if ($LASTEXITCODE) { exit $LASTEXITCODE } exit 1 }\n";
+    static const char B[] = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/"; static const char *const env[] = { "NO_COLOR", "1", NULL };
+    const size_t n = strlen(cmd) + sizeof pre + sizeof post;
+    char *s = (char *)malloc(n), *cl = NULL; wchar_t *w = (wchar_t *)malloc(n * sizeof *w); WinProc p; HT h; int rc = -1, to = 0, ir = 0;
+    if (s && w) { snprintf(s, n, "%s%s%s", pre, cmd, post); const int k = MultiByteToWideChar(CP_UTF8, 0, s, -1, w, (int)n);
+        const size_t nb = k > 0 ? (size_t)(k - 1) * 2 : 0; const unsigned char *u = (const unsigned char *)w;
+        if (nb / 3 * 4 > 32000) snprintf(out, cap, "error: the command is too long for one PowerShell call (about 11000 characters); write it to a .ps1 file and run the file");
+        else if ((cl = (char *)malloc(nb / 3 * 4 + 200)) != NULL) {
+            size_t o = (size_t)sprintf(cl, "%s -NoLogo -NoProfile -NonInteractive -ExecutionPolicy Bypass -OutputFormat Text -EncodedCommand ", exe);
+            for (size_t i = 0; i < nb; i += 3) { const unsigned v = (unsigned)u[i] << 16 | (i + 1 < nb ? (unsigned)u[i + 1] << 8 : 0) | (i + 2 < nb ? u[i + 2] : 0);
+                cl[o++] = B[v >> 18]; cl[o++] = B[v >> 12 & 63]; cl[o++] = i + 1 < nb ? B[v >> 6 & 63] : '='; cl[o++] = i + 2 < nb ? B[v & 63] : '='; }
+            cl[o] = 0;
+            if (!win_spawn(&p, cl, NULL, env, WP_OUT | WP_ERR_OUT)) snprintf(out, cap, "error: cannot start %s", exe);
+            else {
+                size_t L = g_budget < 6000 ? g_budget : 6000; if (L < 1500) L = 1500; if (L + 700 > cap) L = cap > 1500 ? cap - 700 : 800;
+                ht_init(&h, L / 3, L - L / 3); g_ui_live = 1; g_live_total = 0;
+                win_follow(&p, secs, &h, &rc, &to, &ir);
+                g_ui_live = 0; run_report(cmd, &h, L, rc, to, ir, secs, out, cap);
+            }
+        } else snprintf(out, cap, "error: out of memory");
+    } else snprintf(out, cap, "error: out of memory");
+    free(s); free(w); free(cl);
+}
+#else
 /* procura um programa executavel no PATH */
 static int ct_ps_which(const char *prog) {
     const char *path = getenv("PATH");
@@ -28,6 +56,7 @@ static int ct_ps_which(const char *prog) {
     }
     return 0;
 }
+#endif
 static void ct_powershell(const char *js, const char *end, char *out, size_t cap) {
     char *cmd = ct_str(js, end, "command");
     out[0] = 0;
@@ -40,6 +69,10 @@ static void ct_powershell(const char *js, const char *end, char *out, size_t cap
     if (ms > 600000) ms = 600000;
     const int secs = (int)((ms + 999) / 1000);
     if (!agent_act("executar o comando PowerShell", cmd)) { snprintf(out, cap, "error: the user denied this action"); free(cmd); return; }
+#ifdef _WIN32
+    ct_ps_run(exe, cmd, secs, out, cap);
+    free(cmd);
+#else
     const size_t cl = strlen(cmd);
     char *full = (char *)malloc(cl * 4 + 128);
     if (!full) { snprintf(out, cap, "error: out of memory"); free(cmd); return; }
@@ -50,10 +83,5 @@ static void ct_powershell(const char *js, const char *end, char *out, size_t cap
     snprintf(args, sizeof args, "{\"timeout_s\": %d}", secs);
     tool_run_command(full, args, args + strlen(args), out, cap);
     free(full); free(cmd);
-}
-#else
-static const char CT_POWERSHELL_DESC[] = "PowerShell (not available on Windows yet)";
-static const char CT_POWERSHELL_PROPS[] = "";
-static const char CT_POWERSHELL_REQ[] = "";
-static void ct_powershell(const char *js, const char *end, char *out, size_t cap) { (void)js; (void)end; snprintf(out, cap, "error: not available on Windows yet"); }
 #endif
+}

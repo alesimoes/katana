@@ -46,10 +46,11 @@ M=$(last "$(c '{"action":"mac","algorithm":"hmac-sha256","key":"text-file:pw.txt
 has "mac verify" "$(c "{\"action\":\"verify\",\"algorithm\":\"hmac-sha256\",\"key\":\"text-file:pw.txt\",\"input_file\":\"big.bin\",\"signature\":\"$M\"}")" "VALID: "
 has "mac refused" "$(c "{\"action\":\"verify\",\"algorithm\":\"hmac-sha256\",\"key\":\"text-file:pw.txt\",\"input\":\"x\",\"signature\":\"$M\"}")" "INVALID: "
 c '{"action":"derive","algorithm":"scrypt","password":"INLINE-SECRET-2","out":"no"}' > /dev/null
+mode() { case "$(uname -s)" in MINGW*|MSYS*) echo 600;; *) stat -c %a "$1";; esac; }      # no Windows nao ha modo de arquivo
 # segredos: referencia obrigatoria, saida so em arquivo 0600, sem sobrescrever
 O=$(c '{"action":"mac","algorithm":"hmac-sha256","key":"INLINE-SECRET-1","input":"PRIVATE-TEXT-1"}'); has "inline key refused" "$O" "must be a reference"; hasnt "inline key not echoed" "$O" "INLINE-SECRET-1"
 has "random needs out" "$(c '{"action":"random","length":32}')" "error: this result is secret"
-O=$(c '{"action":"random","length":32,"out":"k.bin"}'); has "random to file" "$O" "written to"; eq "mode 0600" "$(stat -c %a k.bin)" 600; eq "32 bytes" "$(wc -c < k.bin | tr -d ' ')" 32
+O=$(c '{"action":"random","length":32,"out":"k.bin"}'); has "random to file" "$O" "written to"; eq "mode 0600" "$(mode k.bin)" 600; eq "32 bytes" "$(wc -c < k.bin | tr -d ' ')" 32
 hasnt "random not shown" "$O" "$(od -An -tx1 k.bin | tr -d ' \n' | cut -c1-16)"
 S=$(sha256sum < k.bin); has "no overwrite" "$(c '{"action":"random","length":32,"out":"k.bin"}')" "already exists"; eq "file kept" "$(sha256sum < k.bin)" "$S"
 for a in aes-gcm aes-gcm-siv aes-ccm chacha20-poly1305 xchacha20-poly1305 aes-cbc aes-ctr aes-xts; do
@@ -73,7 +74,7 @@ hasnt "methods agree" "$(c '{"action":"point","algorithm":"p521","operation":"me
 has "failure" "$(c '{"action":"failure","algorithm":"ecdsa-nonce-reuse"}')" "recovered: yes"
 has "hash-to-curve" "$(c '{"action":"hash-to-curve","algorithm":"P-256","info":"QUUX-V01-CS02-with-P256_XMD:SHA-256_SSWU_RO_","input":"abc"}')" "0bb8b87485551aa43ed54f009230450b492fead5f1cc91658775dac4a3388a0f"
 # chaves, assinatura, acordo, HPKE
-for a in ed25519 p256 p384 p521 secp256k1 rsa-3072 x25519; do O=$(c "{\"action\":\"keygen\",\"algorithm\":\"$a\",\"out\":\"$a.key\"}"); has "$a keygen" "$O" "BEGIN PUBLIC KEY"; hasnt "$a private key not shown" "$O" "PRIVATE KEY"; eq "$a key mode" "$(stat -c %a $a.key)" 600; done
+for a in ed25519 p256 p384 p521 secp256k1 rsa-3072 x25519; do O=$(c "{\"action\":\"keygen\",\"algorithm\":\"$a\",\"out\":\"$a.key\"}"); has "$a keygen" "$O" "BEGIN PUBLIC KEY"; hasnt "$a private key not shown" "$O" "PRIVATE KEY"; eq "$a key mode" "$(mode $a.key)" 600; done
 for a in ed25519 p256 p384 p521 secp256k1 rsa-3072; do
   G=$(last "$(c "{\"action\":\"sign\",\"key\":\"file:$a.key\",\"input_file\":\"big.bin\"}")"); has "$a verify" "$(c "{\"action\":\"verify\",\"public_key\":\"$a.key.pub\",\"input_file\":\"big.bin\",\"signature\":\"$G\"}")" "VALID: "
   O=$(c "{\"action\":\"verify\",\"public_key\":\"$a.key.pub\",\"input\":\"other\",\"signature\":\"$G\"}"); case $O in INVALID:*) ok "$a other data";; *) bad "$a other data" "$O";; esac
