@@ -17,11 +17,17 @@ rng = np.random.default_rng(20261228)
 def h16(a):                      # os pesos sao guardados em F16: a referencia usa o valor ja arredondado
     return np.asarray(a, dtype=np.float16)
 
-def write_st(path, W):
+def b16(a):                      # float32 ja arredondado para BF16 (8 bits de mantissa): e assim que os pesos do fluxo vem
+    u = np.asarray(a, dtype=np.float32).view(np.uint32).astype(np.uint64)
+    u = (u + 0x7fff + ((u >> 16) & 1)) >> 16 << 16
+    return u.astype(np.uint32).view(np.float32)
+
+def write_st(path, W, bf16=False):   # float32 vira BF16 (bf16=True) ou F32; float16 vira F16
     head, off, blobs = {}, 0, []
     for n, a in W.items():
-        raw = a.tobytes()
-        head[n] = {"dtype": "F16", "shape": list(a.shape), "data_offsets": [off, off + len(raw)]}
+        if a.dtype == np.float32 and bf16: raw, dt = (a.view(np.uint32) >> 16).astype(np.uint16).tobytes(), "BF16"
+        else: raw, dt = a.tobytes(), {"float16": "F16", "float32": "F32"}[a.dtype.name]
+        head[n] = {"dtype": dt, "shape": list(a.shape), "data_offsets": [off, off + len(raw)]}
         off += len(raw); blobs.append(raw)
     hj = json.dumps(head).encode()
     hj += b" " * ((-len(hj)) % 8)
@@ -68,6 +74,7 @@ class Flow:
             for a in ("self_attn", "cross_attn"):
                 for qk in ("q", "k"): W[p + a + "." + qk + "_rms_norm.gamma"] = h16(1.0 + rng.standard_normal((heads, self.hd)) * 0.3)
             lin(p + "mlp.mlp.0", m, dim); lin(p + "mlp.mlp.2", dim, m)
+        for n in W: W[n] = b16(W[n])
     def L(self, n, x): return x @ self.W[n + ".weight"].astype(f64).T + self.W[n + ".bias"].astype(f64)
     def rms(self, n, x):         # x [n][h][d]: F.normalize(x) * gamma * sqrt(d)
         nrm = np.maximum(np.sqrt((x ** 2).sum(-1, keepdims=True)), 1e-12)
@@ -306,37 +313,38 @@ def main():
     d = sys.argv[1]; src = os.path.join(d, "src"); os.makedirs(src, exist_ok=True)
     def dump(name, a): np.asarray(a, dtype=f32).tofile(os.path.join(d, name))
     def save(name, m):
-        write_st(os.path.join(src, name + ".safetensors"), m.W)
+        write_st(os.path.join(src, name + ".safetensors"), m.W, isinstance(m, Flow))
         with open(os.path.join(src, name + ".json"), "w") as f: json.dump(m.cfg, f)
 
     # --- fluxo denso (estrutura): grade 4^3, ficha = x*16 + y*4 + z
     R = 4
-    fd = Flow("SparseStructureFlowModel", 8, 8, 64, 2, 40, 2, 5.3334, R); save("ss_flow", fd)
+    fd = Flow("SparseStructureFlowModel", 8, 8, 128, 4, 40, 2, 5.3334, R); save("ss_flow", fd)
     gc = np.stack(np.meshgrid(np.arange(R), np.arange(R), np.arange(R), indexing="ij"), -1).reshape(-1, 3)
     x = rng.standard_normal((R ** 3, 8)); cond = rng.standard_normal((11, 40)); t = 371.5
     pr = {}; out = fd.forward(x, gc, t, cond, pr)
     dump("d_x.bin", x); dump("d_cond.bin", cond); dump("d_meta.bin", [R, 11, t])
     dump("d_ref_mod.bin", pr["mod"]); dump("d_ref_emb.bin", pr["emb"]); dump("d_ref_blk0.bin", pr["blk0"]); dump("d_ref_out.bin", out)
-    sp = dict(steps=4, gs=3.0, resc=0.7, interval=(0.3, 0.8), rescale_t=3.0)
+    # 12 passos com rescale_t 3 (os do pipeline): t cai exatamente em 0.9 e em 0.6, os dois limites do intervalo
+    sp = dict(steps=12, gs=3.0, resc=0.7, interval=(0.6, 0.9), rescale_t=3.0)
     dump("d_samp_meta.bin", [sp["steps"], sp["gs"], sp["resc"], sp["interval"][0], sp["interval"][1], sp["rescale_t"]])
     dump("d_ref_sample.bin", sample(lambda xx, tt, cc: fd.forward(xx, gc, tt, cc), x, cond, **sp))
 
     # --- fluxo esparso (latente de material: ruido de 6 canais + 6 canais de forma colados), 37 voxels de uma grade 16^3
-    fs = Flow("SLatFlowModel", 12, 6, 64, 2, 40, 2, 5.3334, 16); save("slat_flow", fs)
+    fs = Flow("SLatFlowModel", 12, 6, 128, 4, 40, 2, 5.3334, 16); save("slat_flow", fs)
     ids = rng.choice(16 ** 3, 37, replace=False); sc = np.stack([ids // 256, ids // 16 % 16, ids % 16], -1)
     xs = rng.standard_normal((37, 6)); cc = rng.standard_normal((37, 6)); t2 = 820.25
     outs = fs.forward(np.concatenate([xs, cc], 1), sc, t2, cond)
     dump("s_x.bin", xs); dump("s_concat.bin", cc); dump("s_coords.bin", sc); dump("s_meta.bin", [37, 11, t2]); dump("s_ref_out.bin", outs)
 
     # --- codificador de imagem: 12 x 8 pixels, patch 4 (3 x 2 patches), 2 registros
-    dn = Dino(32, 2, 2, 64, 2, 4)
+    dn = Dino(128, 2, 2, 512, 2, 4)
     write_st(os.path.join(src, "dino.safetensors"), dn.W)
     with open(os.path.join(src, "config.json"), "w") as f: json.dump(dn.cfg, f)
     img = rng.standard_normal((3, 12, 8))
     dump("i_img.bin", img.transpose(1, 2, 0)); dump("i_meta.bin", [12, 8]); dump("i_ref_out.bin", dn.forward(img))
 
     # --- decodificador da estrutura: latente 3^3 x 4 -> ocupacao 6^3
-    sd = SsDec(4, [16, 8], 1, 1, 1); save("ss_dec", sd)
+    sd = SsDec(4, [56, 8], 1, 1, 1); save("ss_dec", sd)
     z = rng.standard_normal((3, 3, 3, 4))
     dump("v_z.bin", z); dump("v_meta.bin", [3]); dump("v_ref_out.bin", sd.forward(z))
     # --- decodificador esparso: 23 voxels de uma grade 6^3, latente de 4 canais, canais 16 -> 8 -> 4 (duas ampliacoes)

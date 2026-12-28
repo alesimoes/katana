@@ -11,7 +11,7 @@
  * metades do vetor e o giro junta o valor i com o i + hd/2: y[i] = x[i] cos - x[i + hd/2] sin; y[i + hd/2] = x[i + hd/2] cos + x[i] sin.
  *
  * Entrada de tld_forward: img [H][W][3] ja normalizada ((v/255 - media) / desvio, media 0.485 0.456 0.406, desvio 0.229 0.224 0.225).
- * Estado: confere com a referencia em numpy num modelo minusculo de pesos aleatorios. Os pesos de verdade nao estao na maquina
+ * Estado: confere com a referencia em numpy num modelo minusculo de pesos aleatorios. Os pesos de verdade
  * nao foram rodados. O arquivo da maquina (models/dinov3/dino_f16.gguf, conversao de terceiros) tem os mesmos nomes de tensores e as
  * chaves trellis2.dino.* lidas aqui (conferido no cabecalho dele); o nosso conversor grava as mesmas chaves. */
 
