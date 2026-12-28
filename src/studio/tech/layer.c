@@ -41,14 +41,14 @@ static void tq_e(float rough, float mu, float *A, float *B) {
 }
 
 /* ---- a superficie pronta para um raio que chega: pesos das camadas calculados uma vez ---- */
-typedef struct { TqSurf s; TqV b, o, co, f0, dw, sw, cb, cc; float ax, ay, ca, cf0, ms, pc, ps, pd, psh, ec, ea; int in; } TqBsdf;
+typedef struct { TqSurf s; TqV b, o, co, f0, dw, sw, cb, cc; float ax, ay, ca, cf0, ms, pc, ps, pd, psh, ec; int in, even; } TqBsdf;      /* in: o raio vem de dentro; even: sorteia reflexo e refracao em partes parecidas (superficie vista pela camera) */
 static inline TqV tq_loc(TqV v, TqV t, TqV b, TqV n) { return tq_v(tq_dot(v, t), tq_dot(v, b), tq_dot(v, n)); }
 static inline TqV tq_wld(TqV v, TqV t, TqV b, TqV n) { return tq_add(tq_add(tq_mul(t, v.x), tq_mul(b, v.y)), tq_mul(n, v.z)); }
 static TqV tq_fix_n(TqV n, TqV ng, TqV o) {      /* normal de desenho que da as costas para o olho: volta ate ficar de lado */
     const float c = tq_dot(n, o); if (c < .02f) n = tq_norm(tq_mad(n, o, .02f - c)); (void)ng; return n;
 }
 static void tq_bsdf(TqBsdf *f, const TqSurf *s, TqV o) {      /* o: para o olho */
-    f->s = *s; f->in = 0; TqSurf *q = &f->s; q->rough = tq_clamp(q->rough, .02f, 1); q->coat_rough = tq_clamp(q->coat_rough, .02f, 1); if (tq_dot(q->ng, o) < 0) { q->ng = tq_mul(q->ng, -1); q->n = tq_mul(q->n, -1); q->coat_n = tq_mul(q->coat_n, -1); f->in = 1; }
+    f->s = *s; f->in = f->even = 0; TqSurf *q = &f->s; q->rough = tq_clamp(q->rough, .02f, 1); q->coat_rough = tq_clamp(q->coat_rough, .02f, 1); if (tq_dot(q->ng, o) < 0) { q->ng = tq_mul(q->ng, -1); q->n = tq_mul(q->n, -1); q->coat_n = tq_mul(q->coat_n, -1); f->in = 1; }
     q->n = tq_fix_n(q->n, q->ng, o); if (q->coat > 0) q->coat_n = tq_fix_n(q->coat_n, q->ng, o);
     q->t = tq_mad(q->t, q->n, -tq_dot(q->t, q->n)); TqV t, b; if (tq_dot(q->t, q->t) < 1e-8f) { tq_basis(q->n, &t, &b); q->t = t; } else q->t = tq_norm(q->t); f->b = tq_cross(q->n, q->t);
     f->o = tq_loc(o, q->t, f->b, q->n); tq_basis(q->coat_n, &f->cb, &f->cc); f->co = tq_loc(o, f->cb, f->cc, q->coat_n);
@@ -86,12 +86,12 @@ static TqV tq_eval(const TqBsdf *f, TqV wi, float *pdf) {
 static TqV tq_sample(const TqBsdf *f, TqSmp *S, TqV *wi, float *pdf, int *delta) {
     const TqSurf *q = &f->s; float a, b; tq_2d(S, &a, &b); float c = tq_1d(S); *delta = 0;
     if (q->trans > 0 && c < q->trans) {      /* vidro: reflete ou refrata com a probabilidade de Fresnel; a rugosidade entra pela microfaceta */
-        c /= q->trans; const float al = q->rough <= .021f ? 0 : q->rough * q->rough, eta = f->in ? 1 / q->ior : q->ior; const TqV h = al > 0 ? tq_ggx_h(f->o, al, al, a, b) : tq_v(0, 0, 1); const float oh = tq_dot(f->o, h), F = tq_fresnel(fmaxf(oh, 1e-4f), eta); TqV w; *delta = 1; *pdf = 1;
-        float G = 1; if (c < F) w = tq_sub(tq_mul(h, 2 * oh), f->o); else { const float k = 1 / eta, ct = sqrtf(fmaxf(0, 1 - k * k * (1 - oh * oh))); w = tq_sub(tq_mul(h, k * oh - ct), tq_mul(f->o, k)); }
-        if ((c < F) != (w.z > 0)) return tq_g(0);
+        c /= q->trans; const float al = q->rough <= .021f ? 0 : q->rough * q->rough, eta = f->in ? 1 / q->ior : q->ior; const TqV h = al > 0 ? tq_ggx_h(f->o, al, al, a, b) : tq_v(0, 0, 1); const float oh = tq_dot(f->o, h), F = tq_fresnel(fmaxf(oh, 1e-4f), eta); const float P = F >= 1 || !f->even ? F : tq_clamp(F, .3f, .7f); const int up = c < P; TqV w; *delta = 1; *pdf = 1;
+        float G = 1; if (up) w = tq_sub(tq_mul(h, 2 * oh), f->o); else { const float k = 1 / eta, ct = sqrtf(fmaxf(0, 1 - k * k * (1 - oh * oh))); w = tq_sub(tq_mul(h, k * oh - ct), tq_mul(f->o, k)); }
+        if (up != (w.z > 0)) return tq_g(0);
         if (al > 0) { const float lo = tq_ggx_l(f->o, al, al), li = tq_ggx_l(tq_v(w.x, w.y, fabsf(w.z)), al, al); G = (1 + lo) / (1 + lo + li); }
-        *wi = tq_norm(tq_wld(w, q->t, f->b, q->n)); if ((tq_dot(*wi, q->ng) > 0) != (c < F)) return tq_g(0);
-        return tq_g(G);      /* sem amostragem da lampada: o caminho conta a luz que achar */
+        *wi = tq_norm(tq_wld(w, q->t, f->b, q->n)); if ((tq_dot(*wi, q->ng) > 0) != up) return tq_g(0);
+        return tq_g(G * (up ? F / P : (1 - F) / (1 - P)));      /* sem amostragem da lampada: o caminho conta a luz que achar */
     }
     if (q->trans > 0) c = (c - q->trans) / (1 - q->trans);
     TqV w;

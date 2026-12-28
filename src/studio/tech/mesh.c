@@ -41,7 +41,7 @@ static void tq_mesh_curve(TqMesh *m, float r) {
         for (int i = 0; i < m->nv; i++) if (w[i] > 0) a[i] = tq_mix(a[i], tq_mul(b[i], 1 / w[i]), .5f);
     }
     if (!m->k) m->k = xalloc((size_t)m->nv, 4);
-    for (int i = 0; i < m->nv; i++) m->k[i] = tq_clamp(4 * tq_dot(tq_sub(m->p[i], a[id[i]]), m->n[i]) / r, -1, 1);
+    for (int i = 0; i < m->nv; i++) { const float q = 4 * tq_dot(tq_sub(m->p[i], a[id[i]]), m->n[i]) / r; m->k[i] = tq_clamp(q > .12f ? (q - .12f) * 1.15f : q < -.12f ? (q + .12f) * 1.15f : 0, -1, 1); }      /* faceta de malha grossa nao e quina */
     free(id); free(a); free(b); free(w);
 }
 static void tq_mesh_move(TqMesh *m, float s, TqV d) { for (int i = 0; i < m->nv; i++) m->p[i] = tq_mad(d, m->p[i], s); }

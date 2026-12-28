@@ -156,7 +156,7 @@ static TqV tq_path(const TqScene *s, TqRay r, TqSmp S, float *z0) {
         TqSurf q; tq_surface(s, &h, &q); if (in.x + in.y + in.z > 0) T = tq_had(T, tq_vexp(tq_mul(in, -h.p.t))); if (tq_vmaxc(q.emit) > 0) TQ_OUT(tq_had(T, q.emit));
         if (d >= s->depth) break;
         if (rough_seen) { q.rough = q.trans > 0 ? q.rough : fmaxf(q.rough, .35f); q.coat_rough = fmaxf(q.coat_rough, .35f); }      /* reflexo de reflexo: liso demais so daria pontos soltos */
-        TqBsdf f; tq_bsdf(&f, &q, tq_mul(r.d, -1));
+        TqBsdf f; tq_bsdf(&f, &q, tq_mul(r.d, -1)); f.even = spec && d < 2;
         if (q.trans < 1) {
             TqV wi, L; float dist, lp, bpdf; const TqV P = h.p.p; S.dim = 6 + 8 * (uint32_t)d;
             if (s->npick && tq_light_pick(s, P, &S, &wi, &dist, &L, &lp)) { const TqV e = tq_eval(&f, wi, &bpdf); if (tq_vmaxc(e) > 0) { const TqV o = tq_off(P, f.s.ng, wi); if (!tq_shadow(s, o, wi, dist)) { TqV tr = tq_g(1); if (s->vol) tr = tq_g(tq_vol_tr(s->vol, o, wi, dist, &S)); TQ_OUT(tq_mul(tq_had(tq_had(T, tr), tq_had(e, L)), (1 - q.trans) * tq_mis(lp, bpdf) / lp)); } } }

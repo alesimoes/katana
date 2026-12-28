@@ -29,6 +29,23 @@ katana studio-tech shade --glb helmet.glb --mat worn_metal --amount 0.4
 katana studio-tech water --wave 0.0065
 ```
 
+## D: micro displacement (`displace.c`)
+
+| Call | What it does |
+|---|---|
+| `tq_displace(in, height, ctx, opt, out, got)` | splits only the edges longer than `opt.edge` metres, or `opt.px` pixels of `opt.cam`, then moves each point along the normal by the height in metres |
+| `tq_relief_find(name)`, `tq_relief_h` | ready heights: `weave`, `twill`, `knit`, `scales`, `hammer`, `leather`, `pores`, `stone`, `scratch`, `image` (a gray picture) |
+| `tq_mesh_refine(mesh, edge, max)` | the same split without relief, for example before `tq_mesh_curve` on a coarse model |
+| `tq_loop`, `tq_shell` | smoothing by subdivision; a sheet turned into a solid with rounded borders |
+
+The relief is real geometry: it shows in the outline, the shadow and the contact. Each edge decides alone, so two neighbours always agree and
+there are no cracks, also at texture seams and hard edges. `got` says how many triangles came out and whether the limit stopped it.
+
+```
+katana studio-tech displace --relief weave,knit,scales,stone,leather,hammer
+katana studio-tech displace --glb rock.glb --relief stone --edge 0.002 --save rock_detail.glb
+```
+
 ## The reference picture (`trace.c`)
 
 `tq_scene_init`, `tq_scene_mat`, `tq_scene_mesh`, `tq_scene_ball`, `tq_scene_light`, `tq_env_sky` or `tq_env_studio`, `tq_camera`, `tq_draw`,
