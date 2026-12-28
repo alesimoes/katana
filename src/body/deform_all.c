@@ -1,5 +1,5 @@
 /* ---------- body/deform_all.c: deformacao (docs/body/deform.md), na ordem em que as partes dependem ----------
- * Pele, musculo, gordura, roupa, armadura, cabelo, pelo, pena e materiais. Incluido por src/body/all.c e por tools/deformtest/main.c;
+ * Pele, musculo, gordura, roupa, armadura, penas e materiais. Incluido por src/body/all.c e por tools/deformtest/main.c;
  * nao depende do resto do katana nem dos outros modulos de src/body: conversa com eles por GLB (docs/body/rig.md).
  * O katana compila com -ffast-math; aqui a ordem das somas e as comparacoes ficam como escritas (o mesmo pedido da os mesmos bytes). */
 #pragma GCC push_options
@@ -14,7 +14,7 @@
 #include "deform_soft.c"     /* musculo de volume constante, balanco da gordura */
 #include "deform_cloth.c"    /* tecido XPBD, contato, atrito */
 #include "deform_mat.c"      /* materiais e texturas */
-#include "deform_hair.c"     /* fios guia, cartoes */
+#include "deform_feather.c"  /* penas */
 #include "deform_wear.c"     /* molde das roupas e pesos */
 #include "deform_armor.c"    /* placas rigidas articuladas */
 #include "deform_dummy.c"    /* bonecos simples */

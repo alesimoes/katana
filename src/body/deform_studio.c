@@ -1,5 +1,5 @@
 /* ---------- body/deform_studio.c: as pecas que a deformacao oferece ao estudio (docs/studio/architecture.md, secao 4) ----------
- * dressed: corpo com roupa, armadura, cabelo, pelo, penas; cloth: toalha, cortina, bandeira ou lencol com caimento.
+ * dressed: corpo com roupa, armadura, penas; cloth: toalha, cortina, bandeira ou lencol com caimento.
  * bd_wants e bd_dress_file servem para vestir o corpo que outro modulo de src/body acabou de gravar. */
 #ifdef _WIN32
 #include <process.h>
@@ -8,7 +8,7 @@
 #include <unistd.h>
 #define bd_pid getpid
 #endif
-static const char *const g_bd_keys[] = {"wear", "armor", "hair", "fur", "feathers", "simulate", NULL};
+static const char *const g_bd_keys[] = {"wear", "armor", "feathers", "simulate", NULL};
 static void bd_begin(const StAsk *a) { const char *m = getenv("KATANA_BODY_MB"); g_bd.cap = (size_t)(m && atoi(m) > 0 ? atoi(m) : 3000) << 20; g_bd.t0 = bd_now(); g_bd.limit = 900; g_bd.rng = (unsigned)(a->seed ^ a->seed >> 32) * 2654435761u | 1; g_bd.err[0] = g_bd.next[0] = 0; g_bd.armed = 1; }
 static int bd_end(StGot *got, int ok) { if (!ok) { snprintf(got->error, sizeof got->error, "%s", g_bd.err); snprintf(got->next, sizeof got->next, "%s", g_bd.next); } g_bd.armed = 0; bd_free_all(); return ok; }
 static void bd_write(BdGlb *g, const char *out) { char t[1200]; snprintf(t, sizeof t, "%s.%d.tmp", out, (int)bd_pid()); bd_glb_save(g, t);        /* so troca o arquivo quando o novo esta inteiro */
@@ -54,8 +54,8 @@ static void bd_cloth_make(const StAsk *a, const BdJ *o, char *note, size_t cap) 
 }
 
 static const BdJ *bd_spec(const char *s) { const BdJ *o = bj_parse(s && *s ? s : "{}", s && *s ? strlen(s) : 2, "spec"); if (o->t != BJ_OBJ) bd_fail("send one JSON object, like {\"kind\":\"dressed\",\"wear\":[\"shirt\"]}", "the description must be an object"); return o; }
-/* 1 se a descricao pede algo daqui (roupa, cabelo, armadura...); hair 0: o cabelo e de quem fez o corpo */
-static int bd_wants(const char *spec, int hair) { StAsk a; memset(&a, 0, sizeof a); bd_begin(&a); volatile int r = 0; if (!setjmp(g_bd.jb)) { const BdJ *o = bd_spec(spec); for (int i = 0; g_bd_keys[i]; i++) if (hair || strcmp(g_bd_keys[i], "hair")) r |= bj_get(o, g_bd_keys[i]) != NULL; } g_bd.armed = 0; bd_free_all(); return r; }
+/* 1 se a descricao pede algo daqui (roupa, armadura...) */
+static int bd_wants(const char *spec) { StAsk a; memset(&a, 0, sizeof a); bd_begin(&a); volatile int r = 0; if (!setjmp(g_bd.jb)) { const BdJ *o = bd_spec(spec); for (int i = 0; g_bd_keys[i]; i++) r |= bj_get(o, g_bd_keys[i]) != NULL; } g_bd.armed = 0; bd_free_all(); return r; }
 /* veste o corpo do arquivo model e grava em ask->out (pode ser o mesmo arquivo); pele e cabelo ja vieram com o corpo */
 static int bd_dress_file(const char *model, const StAsk *ask, StGot *got) {
     bd_begin(ask); if (setjmp(g_bd.jb)) return bd_end(got, 0); BdJ *o = (BdJ *)bd_spec(ask->spec); bj_del(o, "skin"); bj_del(o, "hair"); BdGlb *g = bd_glb_load(model); bd_dress(g, o, ask->max_tris > 0 ? ask->max_tris : ST_TRIS_PART, got->note, sizeof got->note); bd_write(g, ask->out); return bd_end(got, 1);

@@ -7,10 +7,9 @@ sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 import bl_common as c
 
 op = c.options()
-PARTS = ("clothes", "hair", "skins", "eyebrows", "eyelashes", "eyes", "teeth")
+PARTS = ("clothes", "skins", "eyes", "teeth")          # cabelo, sobrancelha e cilio sao curvas de outro modulo (docs/studio/hair.md), nunca malha
 OUTFITS = {"casual": ("male_casualsuit03", "male_casualsuit03"), "work": ("male_worksuit01", "male_worksuit01"), "elegant": ("male_elegantsuit01", "female_elegantsuit01"),
            "sport": ("male_casualsuit02", "female_sportsuit01")}
-HAIR = {"short": ("short02", "short01"), "medium": ("short04", "bob01"), "long": ("long01", "long01"), "curly": ("afro01", "afro01"), "ponytail": ("ponytail01", "ponytail01"), "braid": ("braid01", "braid01")}
 # (massa muscular, peso) de 0 a 1 na escala da extensao
 BUILDS = {"slim": (.42, .30), "average": (.52, .50), "athletic": (.75, .47), "strong": (.92, .60), "heavy": (.48, .85)}
 BONES = {"Root": ("root", "root"), "pelvis": ("pelvis", "pelvis"), "spine_01": ("spine_1", "spine"), "spine_02": ("spine_2", "spine"), "spine_03": ("chest", "chest"), "neck_01": ("neck_1", "neck"),
@@ -48,7 +47,7 @@ LIB = {k: installed(k) for k in PARTS}
 if not LIB["skins"] or not LIB["eyes"]:
     fail("MPFB has no MakeHuman system assets", "the user installs the asset pack 'makehuman system assets' (CC0) from the MPFB panel")
 if op.get("list"):
-    for k in ("clothes", "hair", "skins"):
+    for k in ("clothes", "skins"):
         print("HUMAN %s: %s" % (k, " ".join(sorted(LIB[k]))))
     sys.exit(0)
 
@@ -59,15 +58,15 @@ def pick(kind, name):
     fail("\"%s\" is not an installed piece of %s" % (name, kind), "use one of: " + " ".join(sorted(LIB[kind])))
 
 
-def recolor(im, tint, gray):
+def recolor(im, tint):
     """leva a cor media da imagem para tint (#rrggbb) e guarda o desenho dela"""
     want = np.array([int(tint.lstrip("#")[i:i + 2], 16) / 255 for i in (0, 2, 4)], np.float32)
     px = np.empty(len(im.pixels), np.float32)
     im.pixels.foreach_get(px)
     px = px.reshape(-1, 4)
-    col = px[:, :3] @ np.array([.3, .59, .11], np.float32)[:, None] if gray else px[:, :3]
+    col = px[:, :3]
     see = px[:, 3] > .3
-    px[:, :3] = np.clip((col / np.maximum(col[see].mean(0) if see.any() else col.mean(0), .02)) ** (.6 if gray else 1) * want, 0, 1)
+    px[:, :3] = np.clip((col / np.maximum(col[see].mean(0) if see.any() else col.mean(0), .02)) * want, 0, 1)
     im.pixels.foreach_set(px.ravel())
     im.pack()
 
@@ -87,15 +86,16 @@ def number(key, default, lo, hi):
     return float(v)
 
 
-for k in ("skin", "hair_color"):
-    if k in op and not re.fullmatch("#[0-9a-fA-F]{6}", str(op[k])):
-        fail('"%s": %s is not a color' % (k, json.dumps(op[k])), 'write it as "%s":"#8a5a3c"' % k)
+if "skin" in op and not re.fullmatch("#[0-9a-fA-F]{6}", str(op["skin"])):
+    fail('"skin": %s is not a color' % json.dumps(op["skin"]), 'write it as "skin":"#8a5a3c"')
+if op.get("hair", "none") != "none":
+    fail('"hair" is not made here: it is strands, never a mesh', 'leave "hair" out (docs/studio/hair.md)')
 if "clothes" not in op:
     op["clothes"] = one("outfit", "casual", [*OUTFITS, "none"])
 if isinstance(op["clothes"], str) and op["clothes"] not in (*OUTFITS, "none"):
     op["clothes"] = [op["clothes"]]
-if not isinstance(op.get("hair", ""), str) or not (isinstance(op["clothes"], str) or all(isinstance(x, str) for x in op["clothes"])):
-    fail('"hair" is one name and "clothes" a list of names', '"hair":"short","clothes":["male_casualsuit03","shoes04"]')
+if not (isinstance(op["clothes"], str) or all(isinstance(x, str) for x in op["clothes"])):
+    fail('"clothes" is a list of names', '"clothes":["male_casualsuit03","shoes04"]')
 age, sex = number("age", 30, 1, 90), one("sex", "male", ("male", "female"))
 woman = sex == "female"
 if age < 18 and (op["clothes"] == "none" or isinstance(op["clothes"], list) and not any("suit" in x for x in op["clothes"])):
@@ -120,10 +120,7 @@ skin = pick("skins", op["skin_asset"]) if op.get("skin_asset") else pick("skins"
 wanted = op.get("clothes", "casual")
 if isinstance(wanted, str):
     wanted = [] if wanted == "none" else [OUTFITS[wanted][woman and age >= 18], "shoes04"] if wanted in OUTFITS else [wanted]
-hair = op.get("hair", "short")
-hair = None if hair in ("none", "bald") else HAIR[hair][woman] if hair in HAIR else hair
-todo = [("eyes", "high-poly" if "high-poly" in LIB["eyes"] else sorted(LIB["eyes"])[0]), ("eyebrows", "eyebrow%03d" % (10 if woman else 9)), ("eyelashes", "eyelashes01"), ("teeth", "teeth_base")]
-todo += [("hair", hair)] if hair else []
+todo = [("eyes", "high-poly" if "high-poly" in LIB["eyes"] else sorted(LIB["eyes"])[0]), ("teeth", "teeth_base")]
 todo += [("clothes", n) for n in wanted]
 pieces = [(kind, name, pick(kind, name)) for kind, name in todo]
 objs = [("body", body, skin)]
@@ -161,7 +158,7 @@ def textures(mhmat):
 def image(path, data=False):
     im = bpy.data.images.load(path, check_existing=True)
     big = max(im.size)
-    lim = int(op.get("texture", 1024))
+    lim = int(op.get("texture", 2048))
     if big > lim:
         im.scale(max(1, im.size[0] * lim // big), max(1, im.size[1] * lim // big))
         im.pack()
@@ -170,7 +167,7 @@ def image(path, data=False):
     return im
 
 
-ROUGH = {"body": .55, "eyes": .15, "hair": .5, "clothes": .85, "teeth": .3, "eyebrows": .8, "eyelashes": .8}
+ROUGH = {"body": .55, "eyes": .15, "clothes": .85, "teeth": .3}
 for kind, o, mhmat in objs:
     m = bpy.data.materials.new("skin" if kind == "body" else o.name)
     m.use_nodes = True
@@ -178,15 +175,14 @@ for kind, o, mhmat in objs:
     bsdf = next(n for n in nt.nodes if n.type == "BSDF_PRINCIPLED")
     bsdf.inputs["Roughness"].default_value = ROUGH[kind]
     tx = textures(mhmat)
-    gray_hair = "#8c8984" if age >= 62 else "#2b1d14"
-    tint = {"body": op.get("skin"), "hair": op.get("hair_color", gray_hair), "eyebrows": op.get("hair_color", gray_hair)}.get(kind)
+    tint = op.get("skin") if kind == "body" else None
     if "diffuseTexture" in tx:
         t = nt.nodes.new("ShaderNodeTexImage")
         t.image = image(tx["diffuseTexture"])
         if tint:
-            recolor(t.image, tint, kind != "body")
+            recolor(t.image, tint)
         nt.links.new(t.outputs["Color"], bsdf.inputs["Base Color"])
-        if kind in ("hair", "eyebrows", "eyelashes", "eyes"):       # fios em lamina e cornea: recorte pela transparencia da imagem
+        if kind == "eyes":                              # cornea: recorte pela transparencia da imagem
             cut = nt.nodes.new("ShaderNodeMath")
             cut.operation, cut.inputs[1].default_value = "GREATER_THAN", .35
             nt.links.new(t.outputs["Alpha"], cut.inputs[0])
@@ -227,15 +223,15 @@ for _, o, _ in objs:
         p.use_smooth = True
 
 
-# ---- triangulos: cada peca encolhe na mesma proporcao; olhos, dentes e pelos do rosto primeiro
+# ---- triangulos: cada peca encolhe na mesma proporcao; olhos e dentes primeiro
 def tris(o):
     return len(o.data.polygons)
 
 
-limit = int(number("max_tris", 60000, 1, 200000))
+limit = int(number("max_tris", 200000, 1, 200000))
 total = sum(tris(o) for _, o, _ in objs)
 if total > limit:
-    small = [o for k, o, _ in objs if k in ("eyes", "teeth", "eyelashes", "eyebrows")]
+    small = [o for k, o, _ in objs if k in ("eyes", "teeth")]
     rest = [o for _, o, _ in objs if o not in small]
     s0, r0 = sum(map(tris, small)), sum(map(tris, rest))
     ks = min(1., max(.12, .5 * limit / total))
@@ -270,7 +266,7 @@ bpy.context.view_layer.update()
 P = c.points()
 lo, hi = P.min(0), P.max(0)
 head = [o for k, o, _ in objs if k == "body"][0]
-top = max((head.matrix_world @ v.co).z for v in head.data.vertices)     # a altura e da pessoa, sem o cabelo
+top = max((head.matrix_world @ v.co).z for v in head.data.vertices)     # a altura e da pessoa
 s = tall / (top - float(lo[2]))
 fit = Matrix.Translation((0, 0, -float(lo[2]) * s)) @ Matrix.Scale(s, 4)
 where = {o: fit @ o.matrix_world for o in [rig] + [o for _, o, _ in objs]}     # escala dentro da malha e dos ossos: o motor de jogo recebe tudo sem transformacao
@@ -291,4 +287,4 @@ for o in list(bpy.data.objects):
     if o not in keep:
         bpy.data.objects.remove(o, do_unlink=True)
 bpy.ops.export_scene.gltf(filepath=op["out"], export_format="GLB", export_yup=True, export_apply=False, export_extras=True, export_animations=False, export_image_format="AUTO")
-print("HUMAN made: %s, %g years, %.2f m, %d triangles, %d bones, wearing %s, hair %s" % (sex, age, H, sum(tris(o) for _, o, _ in objs), len(rig.data.bones), " ".join(wanted) or "nothing", hair or "none"))
+print("HUMAN made: %s, %g years, %.2f m, %d triangles, %d bones, wearing %s" % (sex, age, H, sum(tris(o) for _, o, _ in objs), len(rig.data.bones), " ".join(wanted) or "nothing"))

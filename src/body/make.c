@@ -6,7 +6,7 @@ static int body_no(StGot *g, const char *next, const char *fmt, ...) { va_list a
 static int body_line(const char *log, const char *tag, char *out, size_t cap) { const char *p = log ? strstr(log, tag) : NULL; if (!p) return 0; p += strlen(tag); snprintf(out, cap, "%.*s", (int)strcspn(p, "\r\n"), p); return 1; }
 /* as chaves da pessoa seguem para o plugin como vieram; quem confere os valores e ele */
 static int body_person(const StAsk *a, const char *out, long tris, StGot *g) {
-    static const char *const K[] = {"sex", "age", "height", "build", "ancestry", "skin", "hair", "hair_color", "eyes", "outfit", "clothes", NULL}; char *js = NULL, *log = NULL, err[1400] = ""; int ok = 0;
+    static const char *const K[] = {"sex", "age", "height", "build", "ancestry", "skin", "hair", "eyes", "outfit", "clothes", NULL}; char *js = NULL, *log = NULL, err[1400] = ""; int ok = 0;
     bd_begin(a); if (!setjmp(g_bd.jb)) {
         const BdJ *o = bd_spec(a->spec); BdJ *q = bj_new(BJ_OBJ);
         for (int i = 0; K[i]; i++) if (bj_get(o, K[i])) bj_set(q, K[i], bj_get(o, K[i]));
@@ -21,12 +21,12 @@ static int body_person(const StAsk *a, const char *out, long tris, StGot *g) {
     free(log); return ok;
 }
 static int body_make(const StAsk *a, StGot *g) {
-    memset(g, 0, sizeof *g); const char *kind = a->kind ? a->kind : "", *sp = strstr("|dog|cat|horse|bird|", kind) && *kind ? kind : "human"; const long max = a->max_tris > 0 ? a->max_tris : ST_TRIS_PART; int ok;
+    memset(g, 0, sizeof *g); const char *kind = a->kind ? a->kind : "", *sp = strstr("|dog|cat|horse|bird|", kind) && *kind ? kind : "human"; const long max = a->max_tris > 0 ? a->max_tris : 200000; int ok;         /* sem teto pedido, a pessoa sai inteira, sem reducao */
     char model[4096] = ""; bd_begin(a); if (setjmp(g_bd.jb)) return bd_end(g, 0); snprintf(model, sizeof model, "%s", bj_s(bd_spec(a->spec), "model", "")); bd_end(g, 1);
-    if (model[0]) { if (bd_wants(a->spec, 1)) { StAsk d = *a; d.kind = "dressed"; ok = bd_make(&d, g); } else { bd_begin(a); if (setjmp(g_bd.jb)) return bd_end(g, 0); BdGlb *m = bd_glb_load(model); bd_write(m, a->out); snprintf(g->note, sizeof g->note, "imported %.150s", model); ok = bd_end(g, 1); } }
+    if (model[0]) { if (bd_wants(a->spec)) { StAsk d = *a; d.kind = "dressed"; ok = bd_make(&d, g); } else { bd_begin(a); if (setjmp(g_bd.jb)) return bd_end(g, 0); BdGlb *m = bd_glb_load(model); bd_write(m, a->out); snprintf(g->note, sizeof g->note, "imported %.150s", model); ok = bd_end(g, 1); } }
     else if (strcmp(sp, "human")) return body_no(g, "add \"model\":\"path/to/animal.glb\", a realistic model with a skeleton; try it with: katana body check animal.glb", "\"model\": a %s is not drawn by code, it comes from a model file", sp);
     else {
-        const int more = bd_wants(a->spec, 0); ok = body_person(a, a->out, more ? max * 6 / 10 : max, g);                  /* o que vai por cima da roupa usa o resto dos triangulos */
+        const int more = bd_wants(a->spec); ok = body_person(a, a->out, more ? max * 6 / 10 : max, g);                  /* o que vai por cima da roupa usa o resto dos triangulos */
         if (ok && more) { char who[sizeof g->note], on[sizeof g->note]; snprintf(who, sizeof who, "%s", g->note); if (!bd_dress_file(a->out, a, g)) { remove(a->out); g->note[0] = 0; return 0; } snprintf(on, sizeof on, "%s", g->note); snprintf(g->note, sizeof g->note, "%.110s; %.80s", who, on); }
     }
     if (!ok) return 0;
@@ -36,7 +36,7 @@ static int body_make(const StAsk *a, StGot *g) {
 }
 static int body_make_main(int argc, char **argv) {
     if (argc < 2) { fprintf(stderr, "usage: katana body make '{\"kind\":\"human\",\"sex\":\"female\",\"age\":30}' <out.glb> [triangles]\nkinds: " BODY_KINDS "|dressed|cloth   (docs/body/models.md)\n"); return 2; }
-    StAsk a; StGot g; memset(&a, 0, sizeof a); memset(&g, 0, sizeof g); char kind[24] = "human"; a.id = "body"; a.spec = argv[0]; a.out = argv[1]; a.max_tris = argc > 2 ? atol(argv[2]) : 60000; a.seed = 1;
+    StAsk a; StGot g; memset(&a, 0, sizeof a); memset(&g, 0, sizeof g); char kind[24] = "human"; a.id = "body"; a.spec = argv[0]; a.out = argv[1]; a.max_tris = argc > 2 ? atol(argv[2]) : 200000; a.seed = 1;
     bd_begin(&a); if (setjmp(g_bd.jb)) { bd_end(&g, 0); fprintf(stderr, "error: %s\nnext: %s\n", g.error, g.next); return 2; } snprintf(kind, sizeof kind, "%s", bj_s(bd_spec(a.spec), "kind", "human")); bd_end(&g, 1); a.kind = kind;
     char set[80]; snprintf(set, sizeof set, "|%s|", kind); const int cloth = !strcmp(kind, "dressed") || !strcmp(kind, "cloth");
     if (!cloth && !strstr("|" BODY_KINDS "|", set)) { fprintf(stderr, "error: \"kind\": \"%s\" is not known\nnext: use one of " BODY_KINDS "|dressed|cloth\n", kind); return 2; }

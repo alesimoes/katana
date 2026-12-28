@@ -1,8 +1,7 @@
-/* ---------- body/deform_mat.c: materiais de pele, pelo, cabelo, pena, tecido e metal, em glTF PBR ----------
+/* ---------- body/deform_mat.c: materiais de pele, pena, tecido e metal, em glTF PBR ----------
  * Pele: absorcao de melanina e sangue e espalhamento da derme, Jacques, "Optical Properties of Biological Tissues: A Review" (2013); reflectancia
  * difusa de meio semi-infinito, Jensen et al., "A Practical Model for Subsurface Light Transport" (2001).
- * Cor do cabelo pela concentracao de melaninas: d'Eon et al., "An Energy-Conserving Hair Reflectance Model" (2011); albedo a partir da
- * absorcao, Chiang et al., "A Practical and Controllable Hair and Fur Model" (2016). Relevo celular: Worley (1996). */
+ * Relevo celular: Worley (1996). */
 static void bd_skin_rgb(double mel, double blood, double *rgb) {            /* mel 0..1 (fracao de melanossomos 1,3% a 43%), blood: fracao de sangue na derme */
     static const double lam[3] = {620, 545, 460}, hb[3] = {12.5, 269, 210}; const double fm = 0.013 * pow(0.43 / 0.013, bd_clamp(mel, 0, 1));
     for (int i = 0; i < 3; i++) {
@@ -10,7 +9,6 @@ static void bd_skin_rgb(double mel, double blood, double *rgb) {            /* m
         rgb[i] = bd_clamp(T * al / 2 * (1 + exp(-4.0 / 3 * A * q)) * exp(-q), 0.005, 0.95);
     }
 }
-static void bd_hair_rgb(double eu, double pheo, double *rgb) {                /* concentracoes: 0,3 loiro, 1,3 castanho, 8 preto; pheo: ruivo */
     static const double se[3] = {0.419, 0.697, 1.37}, sp[3] = {0.187, 0.4, 1.05}; const double b = 0.35, k = 5.969 - 0.215 * b + 2.532 * b * b - 10.73 * b * b * b + 5.574 * pow(b, 4) + 0.245 * pow(b, 5);
     for (int i = 0; i < 3; i++) rgb[i] = bd_clamp(exp(-sqrt(eu * se[i] + pheo * sp[i]) * k), 0.004, 0.95);
 }
@@ -47,18 +45,12 @@ static int bd_weave_tex(BdGlb *g, int twill) {                                 /
     for (int y = 0; y < n; y++) for (int x = 0; x < n; x++) { const double u = (x + 0.5) * c / n, v = (y + 0.5) * c / n, a = u - floor(u) - 0.5, b = v - floor(v) - 0.5; const int i = (int)u, j = (int)v, up = twill ? (i + j) % 3 != 0 : (i + j) & 1; h[y * n + x] = up ? cos(BD_PI * a) * (0.75 + 0.25 * cos(2 * BD_PI * b)) : cos(BD_PI * b) * (0.75 + 0.25 * cos(2 * BD_PI * a)); }
     const int t = bd_height_tex(g, h, n, 2.2); bd_free(h); return t;
 }
-/* fios ou barbas com transparencia. kind 0 mecha de cabelo, 1 tufo de pelo, 2 pena (raque, barbas e pontas). v = 0 na raiz */
-static int bd_strand_tex(BdGlb *g, int kind, unsigned seed) {
-    const int w = 128, h = 128, ns = kind ? 26 : 30; unsigned char *px = BD_NEW(unsigned char, 4 * w * h); double *cov = BD_NEW(double, w * h), *lum = BD_NEW(double, w * h);
-    if (kind == 2) for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
+/* pena com transparencia: raque, barbas e pontas. v = 0 na raiz */
+static int bd_feather_tex(BdGlb *g, unsigned seed) {
+    const int w = 128, h = 128; unsigned char *px = BD_NEW(unsigned char, 4 * w * h); double *cov = BD_NEW(double, w * h), *lum = BD_NEW(double, w * h);
+    for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) {
         const double v = (y + 0.5) / h, u = (x + 0.5) / w * 2 - 1, a = fabs(u), wd = 0.95 * sqrt(bd_clamp(sin(BD_PI * pow(bd_clamp(v * 0.93 + 0.07, 0, 1), 0.75)), 0, 1)), bar = v * 34 - a * 9 + 20, fr = bar - floor(bar); const int gap = bd_hash01((unsigned)(int)(bar / 7) * 2u + (u > 0) + seed) > 0.86 && a > wd * 0.45 && fr < 0.4, sh = a < 0.035 * (1.3 - v);
         cov[y * w + x] = sh || (v > 0.10 && a < wd && !gap); lum[y * w + x] = sh ? 1.0 : 0.72 + 0.20 * sin(BD_PI * fr) - 0.12 * v;
-    } else for (int s = 0; s < ns; s++) {
-        const unsigned k = seed + 5u * (unsigned)s; const double x0 = (s + bd_hash01(k)) / ns, x1 = kind ? 0.5 + (x0 - 0.5) * 0.35 : x0 + 0.05 * (bd_hash01(k + 1) - 0.5), len = kind ? 0.65 + 0.35 * bd_hash01(k + 2) : 0.80 + 0.20 * bd_hash01(k + 2), lm = 0.65 + 0.35 * bd_hash01(k + 3), r0 = kind ? 3.6 : 3.2;
-        for (int y = 0; y < h; y++) {
-            const double v = (y + 0.5) / h; if (v > len) break; const double cx = (x0 + (x1 - x0) * v * v + 0.012 * sin(9 * v + s)) * w, r = r0 * (1 - 0.75 * v / len);
-            for (int x = (int)floor(cx - r); x <= (int)ceil(cx + r); x++) if (x >= 0 && x < w) { const double d = fabs(x + 0.5 - cx) / r, c = bd_clamp(1.5 - 1.2 * d, 0, 1); if (c > cov[y * w + x]) { cov[y * w + x] = c; lum[y * w + x] = lm * (0.75 + 0.25 * sqrt(1 - bd_clamp(d * d, 0, 1))) * (kind ? 0.6 + 0.4 * v : 0.85 + 0.15 * v); } }
-        }
     }
     for (int i = 0; i < w * h; i++) { px[4 * i] = px[4 * i + 1] = px[4 * i + 2] = (unsigned char)(255 * bd_clamp(pow(cov[i] > 0 ? lum[i] : 0.8, 1 / 2.2), 0, 1)); px[4 * i + 3] = (unsigned char)(255 * bd_clamp(cov[i], 0, 1)); }
     const int t = bd_png_add(g, px, w, h, 4); bd_free(px); bd_free(cov); bd_free(lum); return t;

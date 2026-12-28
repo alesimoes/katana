@@ -10,7 +10,7 @@ the machine.
 | `blender__photo` | renders views of a model on one sheet, saves it and returns the picture, so a model with vision sees it |
 | `blender__convert` | reads GLB, glTF, FBX, OBJ, STL, PLY or .blend; sets height in metres, ground, direction, triangle count; writes GLB, FBX, OBJ, STL or .blend |
 | `blender__info` | size in metres, triangles, materials, textures, bones, animations and warnings of a GLB, read directly, without opening Blender |
-| `blender__human` | a realistic person as a GLB: sex, age, height, build, face, skin, hair, outfit; textured, with a skeleton (needs MPFB, below) |
+| `blender__human` | a realistic person as a GLB: sex, age, height, build, face, skin, outfit; textured, with a skeleton (needs MPFB, below) |
 | `blender__job` | waits for a long job, lists jobs, cancels one |
 
 ## Install
@@ -37,7 +37,8 @@ Then ask for a model, or use `/blender-model name=chair a wooden kitchen chair`.
 1. the extension **MPFB** (Preferences, Get Extensions, search "MPFB"). It is GPL and stays inside Blender: this plugin only calls it;
 2. the asset pack **MakeHuman system assets** (CC0), loaded from the MPFB panel.
 
-`bl_human.py` contains no mesh, texture or code of either. `blender__human(list=true)` shows the installed clothes, hair and skins. The keys are in
+`bl_human.py` contains no mesh, texture or code of either. Hair, eyebrows and lashes are left out on purpose: they are strands of the
+studio ([`docs/studio/hair.md`](../../docs/studio/hair.md)), never a mesh. `blender__human(list=true)` shows the installed clothes and skins. The keys are in
 [`docs/body/models.md`](../../docs/body/models.md). Without these two, the tool says so and the others keep working.
 
 ## Settings

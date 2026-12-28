@@ -4,11 +4,11 @@
  * body_main (katana body). Para o estudio (docs/studio/architecture.md, secao 4) o modulo so se anuncia por ST_MAKER_* e ST_CHECK_BODY.
  * BODY_ALONE: so a deformacao, que nao usa o resto do katana, para o teste isolado (tools/deformtest). */
 #include "body/deform_all.c"
-#define ST_MAKER_DEFORM bd_make, "dressed|cloth", "clothes, armor, hair or fur over your own \"model\"; loose cloth: tablecloth, round_table, sheet, curtain, flag", "{\"kind\":\"cloth\",\"shape\":\"tablecloth\"}"
+#define ST_MAKER_DEFORM bd_make, "dressed|cloth", "clothes, armor or feathers over your own \"model\"; loose cloth: tablecloth, round_table, sheet, curtain, flag", "{\"kind\":\"cloth\",\"shape\":\"tablecloth\"}"
 #ifndef BODY_ALONE
 #include "body/check_all.c"
 #include "body/make.c"
-#define ST_MAKER_BODY body_make, BODY_KINDS, "a realistic body with skeleton; person: sex, age, height, build, ancestry, hair, outfit (Blender plugin); animal: your own realistic \"model\" .glb", "{\"kind\":\"human\",\"sex\":\"female\",\"age\":30,\"outfit\":\"casual\",\"hair\":\"medium\"}"
+#define ST_MAKER_BODY body_make, BODY_KINDS, "a realistic body with skeleton; person: sex, age, height, build, ancestry, outfit (Blender plugin); animal: your own realistic \"model\" .glb", "{\"kind\":\"human\",\"sex\":\"female\",\"age\":30,\"outfit\":\"casual\"}"
 /* katana body <parte> ...: argv ja sem "katana body" */
 static int body_main(int argc, char **argv) {
     if (argc >= 1 && !strcmp(argv[0], "check")) return body_check_main(argc - 1, argv + 1);

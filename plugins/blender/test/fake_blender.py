@@ -21,11 +21,11 @@ try:
     name = os.path.basename(script)
     if name == "bl_human.py":
         op = json.loads(a[a.index("--") + 1])
-        if op.get("hair") == "mohawk":
-            print('HUMAN error: "mohawk" is not an installed piece of hair\nHUMAN next: use one of: short01')
+        if op.get("clothes") == ["toga"]:
+            print('HUMAN error: "toga" is not an installed piece of clothes\nHUMAN next: use one of: shoes01')
             sys.exit(1)
         if op.get("list"):
-            print("HUMAN hair: short01")
+            print("HUMAN clothes: shoes01")
         else:
             with open(op["out"], "wb") as f:
                 f.write(tiny_glb())

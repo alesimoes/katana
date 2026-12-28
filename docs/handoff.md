@@ -10,7 +10,8 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `src/body/` is one module with one entry, `src/body/all.c`; outside it only the include in `src/katana.c` and one line in `src/app/main.c` know it.
 The meshes drawn by code (people and animals) were removed by the owner's decision: quality was poor. People now come from
 `plugins/blender/bl_human.py` (MPFB and MakeHuman assets, outside the binary), animals from a realistic GLB of the user (`docs/body/models.md`).
-`make.c` is the request (`katana body make`), `deform_*` adds cloth, armour, hair, fur, feathers and soft tissue, `check_*` is `katana body check <file.glb>`.
+`make.c` is the request (`katana body make`), `deform_*` adds cloth, armour, feathers and soft tissue, `check_*` is `katana body check <file.glb>`.
+No hair, fur, eyebrow or lash is written as a mesh (owner): people come without them until the strands of `docs/studio/hair.md` exist.
 The studio sees `ST_MAKER_BODY`, `ST_MAKER_DEFORM` and `ST_CHECK_BODY`. Tests: `tools/deformtest`, `katana body check --selftest`,
 `plugins/blender/test/test.py --real <blender>`, all without a language model.
 

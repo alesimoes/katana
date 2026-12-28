@@ -53,12 +53,6 @@ static void bt_cloth_sphere(void) {
     bt_ok(!worst, "pano de 1,1 m sobre esfera: no pior dos 180 quadros, %d triangulos do pano cortam a esfera", worst); bt_ok(d > 0.0015, "menor distancia ate a esfera %.2f mm (espessura pedida %.1f)", d * 1000, bd_fabric("cotton")->thick * 1000);
     int hi = 0; for (int i = 0; i < q->ne; i++) hi += bv_dist(q->x[q->e[i].i], q->x[q->e[i].j]) > 1.05 * q->e[i].L; bt_ok(mean < 0.01 && hi < q->ne / 50, "alongamento medio %.2f%%, maximo %.2f%%, acima de 5%%: %d de %d arestas", mean * 100, mx * 100, hi, q->ne); bt_ok(q->x[n / 2 * (n + 1)].y < 1.0 && q->x[0].y < 0.85, "as pontas caem: meio do lado a %.2f m, canto a %.2f m (centro da esfera a 1 m)", q->x[n / 2 * (n + 1)].y, q->x[0].y); bt_ok(bd_self_cross(q->t, q->nt, q->x, q->n) <= q->nt / 100, "dobras: %d de %d triangulos se cruzam entre si; %.1f s de CPU, maior velocidade %.2f m/s", bd_self_cross(q->t, q->nt, q->x, q->n), q->nt, bd_now() - t0, vm);
 }
-static void bt_hair(void) {
-    const double L = 0.03; BdHair *h = bd_hair_new(1, 10); bd_hair_strand(h, 0, bv(0, 1, 0), bv(1, 0, 0), L * 10 / 9, 0, 1); const BdM id = bm_id(); for (int i = 0; i < 3000; i++) bd_hair_substep(h, &id, bq(1, 0, 0, 0), NULL, 0, 1 / 2000.0);
-    const double d = 1 - h->p[10].y, ex = BD_HAIR_ML * 9.81 * pow(L * (1 + 0.5 / 9), 4) / (8 * BD_HAIR_EI); bt_ok(fabs(d / ex - 1) < 0.2,        /* engaste no meio do primeiro trecho */
-        "fio de cabelo de 3 cm em balanco: ponta cai %.3f mm (viga de Euler: %.3f)", d * 1000, ex * 1000);
-    h = bd_hair_new(1, 20); bd_hair_strand(h, 0, bv(0, 1, 0), bv(1, 0, 0), 0.3, 0, 1); for (int i = 0; i < 6000; i++) bd_hair_substep(h, &id, bq(1, 0, 0, 0), NULL, 0, 1 / 1000.0); double len = 0; for (int i = 0; i < 20; i++) len += bv_dist(h->p[i], h->p[i + 1]); bt_ok(fabs(len / 0.3 - 1) < 0.01 && h->p[20].y < 0.76, "fio de 30 cm: comprimento %.4f m, ponta %.3f m abaixo da raiz", len, 1 - h->p[20].y);
-}
 static void bt_run(const char *name, void (*f)(void)) { g_bd.armed = 1; g_bd.t0 = bd_now(); if (setjmp(g_bd.jb)) bt_ok(0, "%s: %s", name, g_bd.err); else f(); g_bd.armed = 0; bd_free_all(); }
 /* uma peca pelo contrato do estudio: deformtest make '<json>' saida.glb [triangulos] */
 static int bt_make(const char *js, const char *out, long max) {
