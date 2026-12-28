@@ -51,7 +51,7 @@ static int geo_make(const StAsk *ask, StGot *got);   /* 1 = wrote ask->out; 0 = 
 #define ST_MAKER_GEO geo_make, "crystal|rock|tower", "props", "{\"kind\":\"crystal\",\"sides\":6}"
 ```
 
-- One entry file per module, `src/studio/<module>/all.c` (`src/body/all.c`), included in `src/katana.c` before `studio/all.c`. The names are `ST_MAKER_BODY`, `ST_MAKER_GEO`, `ST_MAKER_MAT`, `ST_MAKER_PHYS`, `ST_MAKER_GAME`, `ST_MAKER_AUDIO`, `ST_MAKER_VIEW`. The spine looks only at these macros, so an absent module does not break the build.
+- One entry file per module, `src/studio/<module>/all.c` (`src/body/all.c`), included by its file in `src/modules/` ([`../modules.md`](../modules.md)) before `studio/all.c`. The names are `ST_MAKER_BODY`, `ST_MAKER_GEO`, `ST_MAKER_MAT`, `ST_MAKER_PHYS`, `ST_MAKER_GAME`, `ST_MAKER_AUDIO`, `ST_MAKER_VIEW`. The spine looks only at these macros, so an absent module does not break the build.
 - Functions are `static` with a prefix of the module, because katana is one compilation unit.
 - It writes one file, prints nothing, calls no network, and never exits the process. `ask->spec` may hold keys of others: ignore them, but reject a bad value in a key of your own.
 - It does not validate itself for the spine. Its own tests are separate.

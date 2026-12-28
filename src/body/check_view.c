@@ -62,9 +62,10 @@ static int bck_sheet(const Bck *C, const char *out, char *legend, size_t cap) {
         if (i < 4) bv_marks(C, &m, &v, -1); else if (i >= 8) bv_marks(C, &m, &v, zoom[i - 8]);
         bv_line(&m, &v, v.x, v.y, v.x + v.w, v.y, 1, gray); bv_line(&m, &v, v.x, v.y, v.x, v.y + v.h, 1, gray);
     }
-    const int W = m.w / BV_S, Hh = m.h / BV_S; uint8_t *o = xalloc((size_t)W * Hh, 3);
-    for (int y = 0; y < Hh; y++) for (int x = 0; x < W; x++) for (int q = 0; q < 3; q++) { int s = 0; for (int a = 0; a < BV_S; a++) for (int b = 0; b < BV_S; b++) s += m.rgb[3 * ((size_t)(y * BV_S + a) * m.w + x * BV_S + b) + q]; o[3 * ((size_t)y * W + x) + q] = (uint8_t)(s / (BV_S * BV_S)); }
-    const int ok = sdp_png_write(out, o, W, Hh); free(o); free(m.rgb); free(m.z);
+    const int W = m.w / BV_S, Hh = m.h / BV_S; uint8_t *o = xalloc((size_t)W * Hh, 4);
+    for (int y = 0; y < Hh; y++) for (int x = 0; x < W; x++) for (int q = 0; q < 3; q++) { int s = 0; for (int a = 0; a < BV_S; a++) for (int b = 0; b < BV_S; b++) s += m.rgb[3 * ((size_t)(y * BV_S + a) * m.w + x * BV_S + b) + q]; o[4 * ((size_t)y * W + x) + q] = (uint8_t)(s / (BV_S * BV_S)); }
+    for (size_t i = 0; i < (size_t)W * Hh; i++) o[4 * i + 3] = 255;
+    const int ok = rgba_png_write(out, o, W, Hh); free(o); free(m.rgb); free(m.z);
     int l = snprintf(legend, cap, "row 1: front, left side, back, three-quarter; row 2: %s front, %s side, head, feet", rig ? "skeleton" : "whole", rig ? "skeleton" : "whole"); if (nz) { l += snprintf(legend + l, cap - (size_t)l, "; row 3: close-ups of problems"); for (int i = 0; i < nz; i++) l += snprintf(legend + l, cap - (size_t)l, " %d", zoom[i] + 1); }
     snprintf(legend + l, cap - (size_t)l, ". Magenta = face seen from behind (inverted or open); green line = ground");
     return ok;

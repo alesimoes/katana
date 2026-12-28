@@ -9,9 +9,6 @@ static void bd_skin_rgb(double mel, double blood, double *rgb) {            /* m
         rgb[i] = bd_clamp(T * al / 2 * (1 + exp(-4.0 / 3 * A * q)) * exp(-q), 0.005, 0.95);
     }
 }
-    static const double se[3] = {0.419, 0.697, 1.37}, sp[3] = {0.187, 0.4, 1.05}; const double b = 0.35, k = 5.969 - 0.215 * b + 2.532 * b * b - 10.73 * b * b * b + 5.574 * pow(b, 4) + 0.245 * pow(b, 5);
-    for (int i = 0; i < 3; i++) rgb[i] = bd_clamp(exp(-sqrt(eu * se[i] + pheo * sp[i]) * k), 0.004, 0.95);
-}
 static int bd_color(const BdJ *o, const char *k, double *rgb) {                /* "#rrggbb" em sRGB -> linear */
     const BdJ *v = bj_get(o, k); if (!v) return 0; unsigned h = 0; int n = 0;
     if (v->t != BJ_STR || v->s[0] != '#' || strlen(v->s) != 7 || sscanf(v->s + 1, "%6x%n", &h, &n) != 1 || n != 6) bd_fail("write the colour like \"#aa3322\"", "\"%s\" must be a #rrggbb colour", k);
