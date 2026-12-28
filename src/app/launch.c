@@ -1361,7 +1361,7 @@ static int lc_known_cmd(const char *a) {
         "verify", "pack", "prepare", "micro", "vkmicro", "bench", "vkcheck", "qtest", "quantize", "convert", "knowledge", "import", "merge", "distill", "agentlog", "export",
         "learn", "specialize", "gradcheck", "train", "selftest", "snaptest", "snapreplay", "attbench", "rawlogits", "bdiff", "q4check", "q4bench", "q4gpu", "toktest", "tokenize", "hw", "catalog", "setup", "pull", "sha256", "models", "info", "chat", "run",
         "install", "uninstall", "adopt", "init", "skill", "brief", "memory", "calltest", "samplertest", "curriculum", "lbtest", "compare", "compacttest", "codebench", "coder", "docsel", "uioe", "auth",
-        "kerneltest", "spectime", "coldprobe", "placenote", "version", "update", "vision", "advcrypto", "game", "chaintest", "physics", "mathtest", NULL};      /* a mesma lista do main.c: acrescente aqui os subcomandos novos */
+        "kerneltest", "spectime", "coldprobe", "placenote", "version", "update", "vision", "advcrypto", "game", "chaintest", "physics", "mathtest", "asr", NULL};      /* a mesma lista do main.c: acrescente aqui os subcomandos novos */
     for (int i = 0; K[i]; i++) if (!strcmp(a, K[i])) return 1;
     return 0;
 }
@@ -1419,6 +1419,7 @@ static void main_usage(FILE *f) {
         "  katana chat <modelo.gguf> \"pergunta\" [max_tokens] [temperatura]\n"
         "                                 --image ARQ (run, chat, agent): imagem na mensagem, com o projetor mmproj*.gguf ao lado do modelo\n"
         "  katana vision info|stages|bench|fuzz ...   codificador de imagem: cabecalho, etapas, custo, teste dos decodificadores\n"
+        "  katana asr run <audio.wav | -> [--lang pt] [--format text|times|srt|vtt|json] [--out ARQ]   transcreve fala (docs/asr.md); asr convert, asr selftest\n"
         "  katana train <modelo.gguf> <dados.jsonl> [--train padroes] [--rank R] [--experts N] [--steps N] [--lr X] [--seq T] [--out f.kspec]\n"
         "                                       especializa o modelo (grava so os tensores treinados; KATANA_SPEC=f.kspec aplica)\n"
         "  katana import <modelo.gguf> <entrada.jsonl> <saida.jsonl> [--system keep|ksess:ARQ|file:ARQ|none] [--only-known-tools]\n"

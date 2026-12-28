@@ -7,6 +7,7 @@
  *   app/     console, servidor HTTP, subcomandos e main
  */
 #include "engine/base.c"               /* includes, utilitarios, pool de threads, mapa string->int */
+#include "audio/asr.h"                 /* audio: interface da transcricao (o modulo de video usa so isto) */
 #include "engine/dialect.c"            /* dialeto do modelo: interpreta o template de conversa do GGUF (unico lugar que conhece formatos) */
 #include "engine/model.c"              /* estruturas, leitura do GGUF, tipos de quantizacao, carga do modelo */
 #include "engine/tokenizer.c"          /* tokenizadores (BPE, SentencePiece, pre-tokenizacao por familia) */
@@ -406,3 +407,9 @@ static int curriculum_main(int argc, char **argv) { (void)argc; (void)argv; fpri
 #include "render/fxgrad.c"             /* render: testes de gradiente do treino (katana render flux-train selftest-grad) */
 #include "app/game.c"                  /* katana game: esqueleto, verificacao sem tela e sprites de jogos; plugins de motor de jogo (docs/games.md) */
 #include "render/fxtrain.c"            /* render: treino de LoRA do FLUX.2 klein (katana flux-train) */
+#include "audio/asr_wav.c"             /* audio: leitura de WAV e reamostragem para 16 kHz */
+#include "audio/asr_mel.c"             /* audio: espectrograma mel */
+#include "audio/asr_net.c"             /* audio: codificador e decodificador do Whisper na CPU */
+#include "audio/asr_text.c"            /* audio: janelas, regras dos tempos, trechos */
+#include "audio/asr_convert.c"         /* katana asr convert: checkpoint -> GGUF */
+#include "audio/asr_main.c"            /* katana asr: run, stages, selftest */
