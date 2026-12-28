@@ -47,15 +47,18 @@ ap.add_argument("--big", type=float, default=1.0, help="scale of the weights bef
 ap.add_argument("--gpu", action="store_true", help="DeltaNet heads of 128 and BF16 projections: the shape the Vulkan path accepts (slower to build; use a small --n)")
 ap.add_argument("--chat", action="store_true", help="chat template in the shape of the Qwen4 one (tools, reasoning), for the training tests")
 ap.add_argument("--image", action="store_true", help="two images in the sequence (three-axis positions)")
+ap.add_argument("--dim", type=int, default=0, help="width of the model (default 64 with --mm, else 16); 128 with --mm and KATANA_Q4_MVROWS=128 sends the attention output to the batched product with the mixers still in the small-matrix one")
+ap.add_argument("--ihd", type=int, default=0, help="width of an indexer head (default 8); with --dim 128 and KATANA_Q4_MVROWS=128, 64 sends only the indexer q to the batched product (as on Qwen4) and 128 the q and the k")
 ap.add_argument("--mm", action="store_true", help="--gpu with width 64 and Q8_0 projections: the shape the batched products of the card accept (slower still)")
 a = ap.parse_args()
 a.gpu = a.gpu or a.mm
 rnd = random.Random(a.seed)
 
 d, R, RANK, NL, EVERY = (64, 4, 64, 8, 4) if a.mm else (16, 4, 8, 8, 4)
+if a.dim > 0: d = a.dim
 D = d * R
 HEADS, KV, HD, ROPE = 4, 2, 32 if a.mm else 16, 8
-IN, IHD, BUDGET, RATIO = 2, 8, 8, 4
+IN, IHD, BUDGET, RATIO = 2, a.ihd or 8, 8, 4
 DK, NG, NV, DV, CK = (128, 2, 6, 128, 4) if a.gpu else (8, 2, 6, 8, 4)
 PT = 8 if a.mm else 30 if a.gpu else 0        # projections: Q8_0, BF16 or F32
 INNER, C = NV * DV, 2 * NG * DK + NV * DV
