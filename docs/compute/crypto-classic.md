@@ -78,7 +78,7 @@ command line: `katana tool Crypto '{"action":"list"}'`. Post-quantum schemes and
 | 10 | PKCS#1 v1.5 encryption | out (padding oracle) |
 | 10 | multi-prime, blinding | catalogue |
 | 10 Curve schemes | ECDH, ECDSA (deterministic, RFC 6979), Schnorr (BIP 340), X25519, Ed25519 | implemented and tested |
-| 10 | Ed25519ph, Ed25519ctx, batch verification, MuSig2, FROST | catalogue |
+| 10 | Ed25519ph, Ed25519ctx, batch verification, MuSig2, FROST | catalogue (MuSig2 with the BIP-327 vectors and FROST with RFC 9591 live in the advanced lab, `katana advcrypto`) |
 | 10 Hybrid | HPKE base mode, X25519 + HKDF-SHA256 + ChaCha20-Poly1305 | implemented and tested |
 | 10 | HPKE with PSK or Auth, finite-field Diffie-Hellman, TLS, X.509 certificates | out |
 | 10 Key files | PKCS#8 and SPKI in PEM and DER; reads the older RSA and EC private formats | implemented and tested |

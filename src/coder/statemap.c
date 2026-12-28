@@ -9,7 +9,6 @@
  *   - o nivel de um arquivo vem dos bits 8..11 de StoreDoc.flags (0 = completo, 1 = N0, 2 = N1, 4 = N2+N3); arquivo binario, grande, segredo ou
  *     gerado nao tem nivel a esperar (conta em `skipped`).
  *   - STS_DIRS tem o formato de crawl.c (largura 72); a leitura abaixo repete o layout porque crawl.c vem depois deste arquivo na unidade de compilacao. */
-#ifndef _WIN32
 enum { SM_ST_DISC = 0, SM_ST_LISTED, SM_ST_IGNORED, SM_ST_NESTED, SM_ST_LINK, SM_ST_TOODEEP, SM_ST_TOOMANY, SM_ST_UNREAD, SM_ST_GONE, SM_ST_CHECKOUT };     /* espelho de CW_* em crawl.c */
 #define SM_LANG 96
 
@@ -130,6 +129,3 @@ static uint32_t statemap_build(const StoreLive *L, const char *base, int maxdept
 }
 /* ponto de chamada do fim de cs_view_open_raw (search.c): o mapa e montado por consulta com statemap_build, entao aqui nao ha o que fazer */
 static int statemap_get(const void *view, const char *prefix) { (void)view; (void)prefix; return 0; }
-#else
-static int statemap_get(const void *view, const char *prefix) { (void)view; (void)prefix; return 0; }
-#endif

@@ -16,12 +16,8 @@ static void uca_free(struct UioeCache *C) { if (!C) return; while (C->n) uca_dro
 static int uca_policy(const UioeCtx *cx, const char *id, uint64_t *gen, double *ttl) {
     *gen = 0; *ttl = 0; if (cx->fault[0]) return 0;
     if (!strncmp(id, "code.", 5)) {
-#ifndef _WIN32
         IndexLoc L; index_resolve(cx->root, 0, &L); char m[4600]; snprintf(m, sizeof m, "%s/MANIFEST", L.store); struct stat st; if (stat(m, &st) != 0) return 0;
         *gen = (uint64_t)st.st_mtim.tv_sec * 1000000007ull ^ (uint64_t)st.st_mtim.tv_nsec << 8 ^ (uint64_t)st.st_size ^ (uint64_t)st.st_ino << 40; return 1;
-#else
-        return 0;
-#endif
     }
     if (!strncmp(id, "file.", 5) || !strcmp(id, "docs.search") || !strncmp(id, "place.", 6)) { *gen = index_epoch(cx->root, ttl); return *ttl > 0; }
     if (!strcmp(id, "history.search") || !strcmp(id, "skill.match") || !strcmp(id, "howto.recipes")) { *ttl = 60; return 1; }

@@ -8,7 +8,6 @@
  *     (onde cada nome definido e cada nome de arquivo com extensao aparece) em vez de reler todos os arquivos.
  * Nada aqui varre a arvore: a atualizacao do catalogo e do coder (index_ensure, que cria o indice na primeira chamada). O que o ranking perde em
  * relacao ao indice proprio: so os candidatos entram no BM25 de trechos (a nota de um arquivo fora deles nunca e calculada); o df por campo e estimado. */
-#ifndef _WIN32
 struct FsCtx {
     char root[4096], pre[2048]; IndexLoc loc;
     CsView cv; int cv_ok; SyView sv; int sv_ok;
@@ -366,7 +365,7 @@ static void fs_time_line(struct FsCtx *F, char *o, size_t cap) {
 static struct FsCtx *fs_loop(void) {
     static struct FsCtx *L; static char key[4096];
     char cwd[4096], man[4700]; struct stat sv;
-    if (!getcwd(cwd, sizeof cwd) || !strcmp(cwd, "/")) return NULL;
+    if (!getcwd(cwd, sizeof cwd) || fs_is_root(cwd)) return NULL;
     if (L && !strcmp(key, cwd) && L->sv_ok && !store_stale(L->sv.r)) return L;
     if (L) { sy_view_close(&L->sv); fgs_free(&L->g); free(L); L = NULL; key[0] = 0; }
     IndexLoc loc; index_resolve(cwd, 0, &loc);
@@ -695,5 +694,3 @@ static int fs_graph_derive(const char *root, uint64_t sig, StoreBuf *out, uint32
     sy_view_free_real(&sv);
     return 1;
 }
-#else
-#endif

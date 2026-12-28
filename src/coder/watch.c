@@ -20,13 +20,18 @@
 #include <pthread.h>
 #include <poll.h>
 #include <spawn.h>
+#endif
 #include <signal.h>
 #ifdef __linux__
+#ifndef _WIN32
 #include <sys/vfs.h>
 #include <sys/inotify.h>
+#endif
 #define WT_HAVE_INOTIFY 1
 #endif
+#ifndef _WIN32
 extern char **environ;
+#endif
 static int cw_client(const char *key, const char *line, char *reply, size_t cap, int timeout_ms);       /* crawl.c */
 static void index_note_changed(const char *root);                                                       /* indexctl.c */
 static void agent_home(char *out, size_t cap);
@@ -61,7 +66,7 @@ static double wt_reserve_s(void) { const char *e = getenv("KATANA_INDEX_SWEEP_S"
 static void wt_key(const char *root, char *key, size_t cap) { snprintf(key, cap, "%016llx", (unsigned long long)store_hash64(root, strlen(root), 0)); }
 static int64_t wt_mt(const char *p) { struct stat st; if (stat(p, &st) != 0) return 0; return (int64_t)st.st_mtim.tv_sec * 1000000000ll + st.st_mtim.tv_nsec; }
 /* o sistema de arquivos entrega eventos? rede e FUSE nao (o servidor ou o programa de espaco de usuario muda sem o kernel local saber) */
-#ifndef __linux__
+#if !defined(__linux__) && !defined(_WIN32)      /* no Windows: wincompat.h, com o tipo do disco */
 struct statfs { unsigned long f_type; };
 static int statfs(const char *p, struct statfs *s) { (void)p; (void)s; return -1; }
 #endif
@@ -267,8 +272,12 @@ static int wt_spawn(const char *root, int sweep, char **rels, int nr) {
     if (sweep || nr > WT_SPAWN_MAX || nr == 0) argv[k++] = "--sweep";
     else { argv[k++] = "--changed"; for (int i = 0; i < nr; i++) { snprintf(abs[i], sizeof abs[i], "%s%s%s", root, *rels[i] ? "/" : "", rels[i]); argv[k++] = abs[i]; } }
     argv[k] = NULL;
+#ifdef _WIN32
+    return win_self_detached((const char *const *)argv + 4, k - 4) ? 0 : -1;
+#else
     pid_t pid; if (posix_spawn(&pid, "/bin/sh", NULL, NULL, argv, environ) != 0) return -1;
     int st; waitpid(pid, &st, 0); return 0;
+#endif
 }
 static void wt_common_prefix(WtRoot *r) {       /* pasta comum das mudancas: a espera da consulta olha so ela */
     r->sync_prefix[0] = 0; if (r->nq == 0 || r->overflow || r->sweep_req) return;
@@ -427,16 +436,3 @@ static void watch_adopt(const char *root) {
     if (!wt_on()) return;
     pthread_mutex_lock(&g_wt_mx); wt_register_exit(); if (!wt_find(root)) wt_attach(root, 1); pthread_mutex_unlock(&g_wt_mx);
 }
-#else
-static void watch_enable(void) {}
-static void watch_note_path(const char *abs) { (void)abs; }
-static void watch_after_tool(void) {}
-static void watch_idle(void) {}
-static int watch_full(const char *abs) { (void)abs; return 0; }
-static double watch_reserve(void) { return 600.0; }
-static void watch_drain_quiet(void) {}
-static int watch_poll(const char *root, int have_index, int *wait_ms, char *prefix, size_t pcap) { (void)root; (void)have_index; (void)prefix; (void)pcap; if (wait_ms) *wait_ms = 0; return 0; }
-static int watch_wait(const char *root, int ms, const char *prefix) { (void)root; (void)ms; (void)prefix; return 0; }
-static void watch_adopt(const char *root) { (void)root; }
-static void watch_status_print(const char *root) { (void)root; }
-#endif

@@ -7,7 +7,6 @@
  *   - Rust, Go, TypeScript, Swift: o projeto (ou o pacote) inteiro; os erros do arquivo editado vem primeiro.
  * Sem a ferramenta, uma nota por linguagem e por conversa diz que nada foi compilado e o que instalar. Passou do prazo: aquele verificador
  * para ate o fim da conversa. KATANA_LANGCHECK=0 desliga; KATANA_LANGCHECK_S muda o prazo em segundos. */
-#ifndef _WIN32
 #define LC_FILES 64
 static struct { char path[1100]; int quiet, n; uint64_t key[40]; } g_lcf[LC_FILES];      /* o que ja estava no arquivo antes da primeira mudanca */
 static int g_lcf_n;
@@ -134,7 +133,7 @@ static int lc_ccdb(const char *abs, const char *root, char *flags, size_t fcap, 
         const char *fv = mcp_get(it, "file"); char *f = fv ? mcp_dupstr(fv) : NULL, *d = NULL, full[4400], rf[4400];
         const char *dv = mcp_get(it, "directory"); if (dv) d = mcp_dupstr(dv);
         if (f && d) {
-            if (f[0] == '/') snprintf(full, sizeof full, "%s", f); else snprintf(full, sizeof full, "%.2100s/%.2100s", d, f);
+            if (fs_is_abs(f)) snprintf(full, sizeof full, "%s", f); else snprintf(full, sizeof full, "%.2100s/%.2100s", d, f);
             if (!strcmp(full, abs) || (!strcmp(strrchr(full, '/') + 1, base) && realpath(full, rf) && !strcmp(rf, abs))) {
                 const char *av = mcp_get(it, "arguments"), *cv = mcp_get(it, "command"), *pend = NULL;
                 r = 1; snprintf(dir, dcap, "%s", d);
@@ -373,23 +372,17 @@ static void lc_check(int lang, const char *abs, char *out, size_t cap) {
 done:
     free(r); lc_rmtmp(tmp);
 }
-#else
-static void lc_before(const char *abs) { (void)abs; }
-static void lc_reset(void) { }
-#endif
 
 /* depois de um Write ou Edit que gravou (ct_dispatch): verificacao e, se a linguagem ainda nao teve cartao nesta conversa, o cartao */
 static void lg_after_write(const char *file, char *out, size_t cap) {
     if (!file || !*file) return;
     const int i = lg_by_ext(file); if (i < 0) return;
-#ifndef _WIN32
     char abs[4300];
     if (!lc_off() && !strstr(out, "[syntax check FAILED") && g_lc_oldp[0] && realpath(g_lc_oldp, abs)) {      /* so quando algo foi gravado (lc_before) */
         snprintf(g_lc_oldp, sizeof g_lc_oldp, "%s", abs);
         lc_check(i, abs, out, cap);
     }
     g_lc_oldp[0] = 0;
-#endif
     static char cd[1400]; const size_t o = strlen(out);
     if (o + sizeof cd < cap && lg_card(i, cd, sizeof cd)) snprintf(out + o, cap - o, "\n[%s]", cd);
 }

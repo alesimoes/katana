@@ -6,15 +6,11 @@
 static int uioe_exists(const char *p) { struct stat st; return stat(p, &st) == 0; }
 /* ha um armazenamento de indice do coder para a raiz? (so existencia do MANIFEST; nao diz o nivel nem se esta fresco) */
 static int uioe_index_present(const char *root, char *why, size_t cap) {
-#ifndef _WIN32
     IndexLoc L; index_resolve(root, 0, &L);
     char m[4600]; snprintf(m, sizeof m, "%s/MANIFEST", L.store);
     if (uioe_exists(m)) { if (why) snprintf(why, cap, "index store exists (%s root); level and freshness not checked", L.init ? "init" : "home"); return 1; }
     if (why) snprintf(why, cap, "no index store yet (the first Find or Symbols builds it)");
     return 0;
-#else
-    (void)root; if (why) snprintf(why, cap, "the code index is not built on this platform"); return 0;
-#endif
 }
 static int uioe_av_index(const UioeConnector *s, const char *root, char *why, size_t cap) { (void)s; return uioe_index_present(root, why, cap); }
 static int uioe_av_always(const UioeConnector *s, const char *root, char *why, size_t cap) { (void)s; (void)root; snprintf(why, cap, "always (reads files on demand)"); return 1; }

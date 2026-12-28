@@ -57,7 +57,6 @@ static char *cl_quote(const char *b, const char *e, const char *head) {      /* 
 }
 static int cl_history(UioeCtx *cx, const UioeCall *q, UioeResult *r) {
     snprintf(r->source, sizeof r->source, "history.search");
-#ifndef _WIN32
     const UioeAsk *a = &cx->s->cur->ask; const int resume = cx->s->cur->cls.sesscue == 2; char tm[24][48]; const int nt = cl_terms(a, tm);
     if (!nt && !resume) { r->status = UR_EMPTY; snprintf(r->notfound, sizeof r->notfound, "the request has no informative term to look up in the notes of earlier sessions"); return r->status; }
     char base[1300]; kn_base(base, sizeof base); const char *here = strrchr(cx->root, '/'); here = here && here[1] ? here + 1 : cx->root;
@@ -92,9 +91,6 @@ static int cl_history(UioeCtx *cx, const UioeCall *q, UioeResult *r) {
         free(h->req); free(h->out); }
     if (cut) snprintf(r->limits, sizeof r->limits, "history.search: only the %d newest notes were read (time)", nf);
     r->total = nh; r->status = !r->nnode ? UR_EMPTY : cut ? UR_PARTIAL : UR_OK; if (!r->nnode) snprintf(r->notfound, sizeof r->notfound, "no note of an earlier session matches the request");
-#else
-    (void)cx; (void)q; r->status = UR_UNAVAILABLE; snprintf(r->note, sizeof r->note, "session notes are not built on this platform");
-#endif
     return r->status;
 }
 /* quantos termos do pedido estao no nome (vale 2) ou na descricao de uma skill */

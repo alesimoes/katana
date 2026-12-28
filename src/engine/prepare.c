@@ -296,12 +296,16 @@ static int prepare(Model *m, const char *path) {
             struct stat stb;
             /* o pacote so existe para especialistas empilhados e em blocos; etb_write encerra o processo nos outros, o que
                deixava o prepare sem gravar o perfil */
+#ifdef _WIN32
+            int bundlable = 0;      /* sem a camada de especialistas (expert_tier.c) no Windows */
+#else
             int bundlable = 1;
             for (int l = 0; l < c->n_layers && bundlable; l++)
                 for (int e = 0; e < c->n_expert && bundlable; e++) {
                     size_t off[3], len[3];
                     bundlable = m->layers[l].eg && et_regions(m, l, e, off, len);
                 }
+#endif
             if (stat(exb, &stb) == 0) printf("  - bundle (.exb): ja existe em %s\n", exb);
             else if (!bundlable) printf("  - bundle (.exb): especialistas nao quantizados ou nao empilhados; pulado\n");
             else {

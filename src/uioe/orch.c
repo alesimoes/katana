@@ -25,9 +25,7 @@ static void orch_scope(UioeCtx *cx, UioeRecall *rc, const UioeAsk *a) {
     char why[240] = ""; const double t0 = now_sec();
     cx->has_store = uioe_index_present(cx->root, why, sizeof why);
     if (!cx->has_store && cx->build_index) { IndexRes ir; if (index_ensure(cx->root, 2, "", 0, &ir) == 0) { cx->has_store = uioe_index_present(cx->root, why, sizeof why); rc_degrade(rc, "the index was built for this request (--index), %.0f ms", ir.ms); } }
-#ifndef _WIN32
     if (cx->has_store && !cx->tool_form) { IndexLoc L; index_resolve(cx->root, 0, &L); if (ui_is_home(L.root)) { cx->refresh = 0; cx->home_index = 1; rc_degrade(rc, "the index covers the whole home folder: symbols are looked up as they are, words are searched by scanning this folder"); } }
-#endif
     if (cx->has_store && cx->refresh) { IndexRes ir; index_ensure(cx->root, 2, "", 0, &ir); if (ir.walked && !ir.created) rc_degrade(rc, "the index was refreshed before the search (%.0f ms): files had changed since it was built", ir.ms); }
     rc->ms_index = (now_sec() - t0) * 1000.0;
     cx->idx_mode = 0;

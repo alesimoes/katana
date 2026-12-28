@@ -8,7 +8,6 @@ static int g_in_sub;            /* 1 dentro de um subagente (delegate.c) */
 /* confere a sintaxe do arquivo gravado e junta o resultado em out. partial: gravacao com append (podem faltar partes).
    Sem a ferramenta da linguagem instalada, ou para outras extensoes, nao acrescenta nada. */
 static void code_check(const char *path, int partial, char *out, size_t cap) {
-#ifndef _WIN32
     const char *base = strrchr(path, '/'), *ext = strrchr(path, '.');
     if (!ext || (base && ext < base)) return;
     static char q[4400], cmd[9400];
@@ -42,7 +41,4 @@ static void code_check(const char *path, int partial, char *out, size_t cap) {
                  : ": fix this now with an edit of the file before doing anything else", (int)(n - (size_t)(t - o) > 700 ? 700 : n - (size_t)(t - o)), t);
     }
     free(o);
-#else
-    (void)path; (void)partial; (void)out; (void)cap;
-#endif
 }

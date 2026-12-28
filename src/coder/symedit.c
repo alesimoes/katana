@@ -19,7 +19,6 @@
  * Python; balanceamento nas familias de chaves, Python, shell, PowerShell, JSON e CSS; sintaxe externa onde a ferramenta existe. Nas demais o ciclo
  * valida so o que o scanner enxerga (o simbolo existe, extensao). Falhas conhecidas: macros que geram chaves, #if com ramos desbalanceados (a regiao
  * nova com #if so e comparada no arquivo inteiro), linguagens de palavra-fim (Ruby, Lua) sem balanceamento proprio. */
-#ifndef _WIN32
 static int lsp_diag_get(const char *abs, double secs, int resync, char **diag, char *srv, size_t scap, char *why, size_t wcap);
 
 typedef struct { char err[500]; } SeErr;
@@ -616,6 +615,3 @@ static void ct_edit_symbol(const char *js, const char *end, char *out, size_t ca
     if (have_nf) coder_file_free(&nf);
     free(fp); free(spec); free(where); free(ns); free(b); free(nb); free(nmask); free(omask);
 }
-#else
-static void ct_edit_symbol(const char *js, const char *end, char *out, size_t cap) { (void)js; (void)end; snprintf(out, cap, "error: not available on Windows yet"); }
-#endif

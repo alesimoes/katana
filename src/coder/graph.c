@@ -13,7 +13,6 @@
  * VALIDADE: a assinatura resume os documentos vigentes (hash de conteudo, tamanho do caminho, nivel); a compactacao nao a muda, uma edicao muda. Grafo
  * com assinatura velha ainda serve (no sem aresta e no que mudou so perdem vizinhos ate a proxima montagem). Fusor: fica o grafo do segmento mais novo.
  */
-#ifndef _WIN32
 #define STS_GRAPH (STS_SYM_BASE + 11)
 #define FGS_MAGIC 0x4652474Bu       /* "KGRF" */
 #define FGS_HDR 40
@@ -90,7 +89,3 @@ static void graph_on_quiet(StoreReader *r, StoreWriter *w) {
     if (graph_open(r, &g) && g.sig == graph_doc_sig(r)) return;
     graph_write(w, r->man.root);
 }
-#else
-static void graph_register(void) {}
-static void graph_on_quiet(StoreReader *r, StoreWriter *w) { (void)r; (void)w; }
-#endif

@@ -171,4 +171,8 @@ static int sudo_prepare(const char *cmd, int force) {
 
 
 
+#else
+/* sem sudo no Windows: so as duas perguntas que a dica de erro faz */
+static int pw_detect(const char *o) { (void)o; return 0; }
+static int sudo_word(const char *cmd) { (void)cmd; return 0; }
 #endif

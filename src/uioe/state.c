@@ -18,16 +18,10 @@ static void uioe_req_sync(UioeRequest *r) {
     }
     snprintf(r->intent_user, sizeof r->intent_user, "%s", g_intent_user);
     snprintf(r->intent_find, sizeof r->intent_find, "%s", g_intent_find);
-#ifndef _WIN32
     r->nplace = g_place_nd < 4 ? g_place_nd : 4;
     for (int i = 0; i < r->nplace; i++) snprintf(r->place_dirs[i], sizeof r->place_dirs[0], "%.1090s", g_place_dirs[i]);
-#else
-    r->nplace = 0;
-#endif
-#ifndef _WIN32
     snprintf(r->last_query, sizeof r->last_query, "%s", g_fd_lastq);
     r->nlast = g_fd_lqn;
-#endif
     uioe_loop_state(&r->loop);
 }
 

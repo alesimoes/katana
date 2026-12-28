@@ -18,6 +18,11 @@
  */
 
 #define _CRT_SECURE_NO_WARNINGS
+#ifdef _WIN32
+#define _USE_MATH_DEFINES            /* M_PI e as outras constantes */
+#define WIN32_LEAN_AND_MEAN
+#define NOMINMAX
+#endif
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -390,6 +395,25 @@ static int exe_dir(char *out, size_t cap) {
     if (!s) return 0;
     *s = 0;
     return 1;
+}
+
+#ifdef _WIN32
+#include "winproc.c"                  /* filhos no Windows: sh do Git, jobs, popen */
+#endif
+
+/* caminho absoluto, e raiz do sistema de arquivos ou de um disco (C:, C:/) */
+static inline int fs_is_abs(const char *p) {
+#ifdef _WIN32
+    return wc_abs(p);
+#else
+    return p[0] == '/';
+#endif
+}
+static inline int fs_is_root(const char *p) {
+#ifdef _WIN32
+    if (isalpha((unsigned char)p[0]) && p[1] == ':' && (!p[2] || ((p[2] == '/' || p[2] == '\\') && !p[3]))) return 1;
+#endif
+    return p[0] == '/' && !p[1];
 }
 
 static void *xalloc(size_t n, size_t sz) {

@@ -70,8 +70,9 @@ errors, limits, the switch).
 
 ## Not covered
 
-Circuit-level noise and correlated X/Z decoding for the surface code, a union-find decoder for large distances, quantum
-trajectories, two-dimensional tensor networks and time evolution of tensor networks, molecular integrals (a molecule
+Circuit-level noise and correlated X/Z decoding for the surface code, quantum trajectories (a union-find decoder for the
+toric code with perfect measurements exists as study code in `src/advcrypto/adv_ufdecoder.c`, tested by
+`katana advcrypto test uf-decoder`, not yet wired to the Physics tool), two-dimensional tensor networks and time evolution of tensor networks, molecular integrals (a molecule
 enters `vqe` as a given Pauli sum), scattering states beyond layered barriers, full-wave electromagnetism (FDTD), fluid
 dynamics, stiff equations, and rotating black holes. General circuits, protocols such as BB84 and post-quantum
 cryptography are not part of this tool.

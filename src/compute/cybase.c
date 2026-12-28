@@ -9,7 +9,7 @@
 #include <stdlib.h>
 #include <string.h>
 #ifdef _WIN32
-int __stdcall SystemFunction036(void *, unsigned long);      /* RtlGenRandom, advapi32 */
+unsigned char __stdcall SystemFunction036(void *, unsigned long);      /* RtlGenRandom, advapi32; devolve BOOLEAN, de 1 byte */
 #else
 #include <unistd.h>
 #include <sys/random.h>
