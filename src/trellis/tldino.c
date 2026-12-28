@@ -12,7 +12,8 @@
  *
  * Entrada de tld_forward: img [H][W][3] ja normalizada ((v/255 - media) / desvio, media 0.485 0.456 0.406, desvio 0.229 0.224 0.225).
  * Estado: confere com a referencia em numpy num modelo minusculo de pesos aleatorios. Os pesos de verdade nao estao na maquina
- * (licenca com aceite, docs/trellis.md), entao os nomes dos tensores seguem a leitura do codigo publico e nao foram conferidos. */
+ * nao foram rodados. O arquivo da maquina (models/dinov3/dino_f16.gguf, conversao de terceiros) tem os mesmos nomes de tensores e as
+ * chaves trellis2.dino.* lidas aqui (conferido no cabecalho dele); o nosso conversor grava as mesmas chaves. */
 
 typedef struct { FxDit F; int dim, heads, hd, layers, mlp, reg, patch; float theta, eps; } TlDino;
 
@@ -21,13 +22,13 @@ static int tld_open(TlDino *M, const char *path) {
     if (!fxd_open(&M->F, path)) return 0;
     const SdgFile *g = &M->F.g;
     const SdgInfo *pe = sdg_find(g, "embeddings.patch_embeddings.weight"), *up = sdg_find(g, "layer.0.mlp.up_proj.weight"), *rg = sdg_find(g, "embeddings.register_tokens");
-    if (!pe || !up || pe->nd != 2 || !sdg_find(g, "embeddings.cls_token") || !sdg_find(g, "layer.0.attention.q_proj.weight")) { fprintf(stderr, "trellis: %s nao e o codificador de imagem convertido (faltam embeddings.*, layer.0.*)\n", path); return 0; }
+    if (!pe || !up || (pe->nd != 2 && pe->nd != 4) || pe->type > 1 || !sdg_find(g, "embeddings.cls_token") || !sdg_find(g, "layer.0.attention.q_proj.weight")) { fprintf(stderr, "trellis: %s nao e o codificador de imagem convertido (faltam embeddings.*, layer.0.*)\n", path); return 0; }
     if (sdg_find(g, "layer.0.mlp.gate_proj.weight")) { fprintf(stderr, "trellis: %s usa o MLP com portao, que este codificador nao faz\n", path); return 0; }
-    M->dim = (int)pe->dim[1]; M->mlp = (int)up->dim[1];
+    M->dim = (int)pe->dim[pe->nd - 1]; M->mlp = (int)up->dim[1];      /* peso dos patches: [dim][3*p*p] (nosso conversor) ou [dim][3][p][p] (GGUF de terceiros); os dados sao os mesmos */
     M->reg = rg ? (int)(sdg_elems(rg) / (uint64_t)M->dim) : 0;
-    M->heads = (int)sdg_kv_u32(g, "trellis.dino.heads", 0); M->patch = (int)sdg_kv_u32(g, "trellis.dino.patch", 0);
-    M->theta = sdg_kv_f32(g, "trellis.dino.rope_theta", 100.0f); M->eps = sdg_kv_f32(g, "trellis.dino.layer_norm_eps", 1e-5f);
-    if (M->heads < 1 || M->patch < 1 || M->dim % M->heads || (M->dim / M->heads) % 4 || (int)pe->dim[0] != 3 * M->patch * M->patch) { fprintf(stderr, "trellis: %s: cabecas %d, patch %d e dim %d nao fecham\n", path, M->heads, M->patch, M->dim); return 0; }
+    M->heads = (int)sdg_kv_u32(g, "trellis2.dino.n_heads", 0); M->patch = (int)sdg_kv_u32(g, "trellis2.dino.patch_size", 0);
+    M->theta = sdg_kv_f32(g, "trellis2.dino.rope_theta", 100.0f); M->eps = sdg_kv_f32(g, "trellis2.dino.layer_norm_eps", 1e-5f);
+    if (M->heads < 1 || M->patch < 1 || M->dim % M->heads || (M->dim / M->heads) % 4 || sdg_elems(pe) != (uint64_t)M->dim * 3 * M->patch * M->patch) { fprintf(stderr, "trellis: %s: cabecas %d, patch %d e dim %d nao fecham\n", path, M->heads, M->patch, M->dim); return 0; }
     M->hd = M->dim / M->heads;
     while (M->layers < 512) { char nm[80]; snprintf(nm, sizeof nm, "layer.%d.norm1.weight", M->layers); if (!sdg_find(g, nm)) break; M->layers++; }
     return 1;
@@ -63,8 +64,11 @@ static int tld_forward(const TlDino *M, const float *img, int H, int W, float *o
             float *d = pv + ((size_t)i * wp + j) * 3 * P * P;
             for (int c = 0; c < 3; c++) for (int yy = 0; yy < P; yy++) for (int xx = 0; xx < P; xx++) d[(c * P + yy) * P + xx] = img[((size_t)(i * P + yy) * W + (size_t)(j * P + xx)) * 3 + c];
         }
-        const int r = tl_lin(F, x + (size_t)npre * D, pv, np, 3 * P * P, 1, "embeddings.patch_embeddings");
-        free(pv);
+        const SdgInfo *pe = sdg_find(g, "embeddings.patch_embeddings.weight");
+        float *pb = tl_vec(g, (uint64_t)D, "embeddings.patch_embeddings.bias");
+        const int r = pe && pb;
+        if (r) { const VtMat Wp = { sdg_data(g, pe), pe->type == 0 ? VT_F32 : VT_F16, D, 3 * P * P }; vt_linear(x + (size_t)npre * D, pv, np, &Wp, pb); }
+        free(pv); free(pb);
         float *cls = tl_vec(g, (uint64_t)D, "embeddings.cls_token"), *rg = M->reg ? tl_vec(g, (uint64_t)M->reg * D, "embeddings.register_tokens") : NULL;
         if (cls) memcpy(x, cls, (size_t)D * 4);
         if (rg) memcpy(x + D, rg, (size_t)M->reg * D * 4);

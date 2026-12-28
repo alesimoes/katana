@@ -99,6 +99,16 @@ static int tlt_selftest(const char *dir) {
 static int trellis_main(int argc, char **argv) {
     if (argc >= 3 && !strcmp(argv[0], "convert")) return tlc_convert(argv[1], argv[2]);
     if (argc >= 2 && !strcmp(argv[0], "selftest")) return tlt_selftest(argv[1]);
-    fprintf(stderr, "uso: katana trellis convert <arquivo.safetensors> <saida.gguf>\n     katana trellis selftest <pasta de tools/trellis/selftest.sh>\n(docs/trellis.md: o gerador de objetos 3D a partir de uma foto ainda nao gera; so estas pecas existem)\n");
+    if (argc >= 3 && !strcmp(argv[0], "check") && !strcmp(argv[1], "dino")) {      /* so o cabecalho: formas e chaves */
+        TlDino M; if (!tld_open(&M, argv[2])) return 1;
+        printf("codificador de imagem: dim %d, %d cabecas de %d, %d camadas, MLP %d, %d registros, patch %d, theta %.1f, eps %.1e\n", M.dim, M.heads, M.hd, M.layers, M.mlp, M.reg, M.patch, M.theta, M.eps);
+        return 0;
+    }
+    if (argc >= 3 && !strcmp(argv[0], "check") && !strcmp(argv[1], "flow")) {
+        TlFlow M; if (!tlf_open(&M, argv[2])) return 1;
+        printf("fluxo: dim %d, %d cabecas de %d, %d blocos, entrada %d, saida %d, condicao %d, MLP %d, resolucao %d\n", M.dim, M.heads, M.hd, M.nblk, M.inc, M.outc, M.cond, M.mlp, M.res);
+        return 0;
+    }
+    fprintf(stderr, "uso: katana trellis convert <arquivo.safetensors> <saida.gguf>\n     katana trellis check dino|flow <arquivo.gguf>      so o cabecalho: formas e chaves\n     katana trellis selftest <pasta de tools/trellis/selftest.sh>\n(docs/trellis.md: o gerador de objetos 3D a partir de uma foto ainda nao gera; so estas pecas existem)\n");
     return 1;
 }

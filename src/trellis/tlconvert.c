@@ -10,7 +10,7 @@
  *                                                    classe vira [dim] e os registros [n][dim]
  * Em todos, o vizinho k = (a*3 + b)*3 + c do [27] e o deslocamento (a-1, b-1, c-1) nos eixos na ordem em que o modelo os guarda.
  * Tensores de 2 ou mais dimensoes com 65536 valores ou mais vao em F16 (a origem e F16 ou BF16); o resto em F32.
- * Chaves: general.architecture = trellis2.<tipo>; trellis.resolution; para o codificador de imagem, trellis.dino.*. */
+ * Chaves: general.architecture = trellis2.<tipo>; trellis.resolution; para o codificador de imagem, trellis2.dino.* (as mesmas do GGUF de terceiros em models/dinov3). */
 
 static int tlc_ends(const char *s, const char *suf) { const size_t a = strlen(s), b = strlen(suf); return a >= b && !strcmp(s + a - b, suf); }
 
@@ -65,11 +65,11 @@ static int tlc_convert(const char *st, const char *out) {
     gkv_str(&kv, "general.quantized_by", "katana"); nkv++;
     if (args && jget(args, "resolution")) { gkv_u32(&kv, "trellis.resolution", (uint32_t)jnum(args, "resolution", 0)); nkv++; }
     if (kind == K_DINO) {
-        gkv_u32(&kv, "trellis.dino.heads", (uint32_t)jnum(&j, "num_attention_heads", 0)); nkv++;
-        gkv_u32(&kv, "trellis.dino.patch", (uint32_t)jnum(&j, "patch_size", 0)); nkv++;
-        gkv_u32(&kv, "trellis.dino.registers", (uint32_t)jnum(&j, "num_register_tokens", 0)); nkv++;
-        cv_kv_f32(&kv, "trellis.dino.rope_theta", (float)jnum(&j, "rope_theta", 100.0)); nkv++;
-        cv_kv_f32(&kv, "trellis.dino.layer_norm_eps", (float)jnum(&j, "layer_norm_eps", 1e-5)); nkv++;
+        gkv_u32(&kv, "trellis2.dino.n_heads", (uint32_t)jnum(&j, "num_attention_heads", 0)); nkv++;
+        gkv_u32(&kv, "trellis2.dino.patch_size", (uint32_t)jnum(&j, "patch_size", 0)); nkv++;
+        gkv_u32(&kv, "trellis2.dino.num_register_tokens", (uint32_t)jnum(&j, "num_register_tokens", 0)); nkv++;
+        cv_kv_f32(&kv, "trellis2.dino.rope_theta", (float)jnum(&j, "rope_theta", 100.0)); nkv++;
+        cv_kv_f32(&kv, "trellis2.dino.layer_norm_eps", (float)jnum(&j, "layer_norm_eps", 1e-5)); nkv++;
     }
     return sd_write(out, &S, &kv, nkv);
 }

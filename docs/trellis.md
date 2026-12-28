@@ -109,7 +109,12 @@ hole filling and cleanup, simplification to a triangle budget (quadric error), U
 to find the 3D point of each texel, trilinear sampling of the material voxels at that point, inpainting of empty texels,
 and writing the GLB (`src/studio/glb.c` already writes GLB).
 
-## Dependencies outside `models/trellis2` (none downloaded; the owner decides)
+## Dependencies outside `models/trellis2`
+
+Decisions (owner, 2026-12-28): the image encoder was downloaded as a third-party GGUF conversion,
+`models/dinov3/dino_f16.gguf` (607 MB, F16, made for another runtime; the DINOv3 license sits beside it, outside git;
+its README says the source file is byte-identical to the official one). RMBG-2.0 will not be used: the input is a picture
+with transparency or with a plain background. The structure decoder has not been authorized nor downloaded yet.
 
 | what | repository | license | accept needed | size | needed? |
 | --- | --- | --- | --- | --- | --- |
@@ -181,8 +186,8 @@ Things the tiny tests cannot catch, because the reference was written from the s
   remainder; `rms` uses `F.normalize` (L2, eps 1e-12) times `sqrt(hd)`, not a mean-square norm.
 - `tl_sample`: standard deviation is the sample one (`n - 1`) over all values; the interval test uses the warped `t`;
   in `tlf_call` the noise is the first `out_channels` of the input and the shape latent the rest.
-- `tldino.c`: tensor names (`embeddings.cls_token`, `layer.N.attention.q_proj`, `layer.N.layer_scale1.lambda1`,
-  `layer.N.mlp.up_proj`) come from the public model code, not from the real file; rotation pairs `(i, i + hd/2)`; coordinates
+- `tldino.c`: tensor names and the `trellis2.dino.*` keys were read from the header of `models/dinov3/dino_f16.gguf` and
+  match what the code expects (patch weight there is `[1024][3][16][16]`, accepted as is); no forward was run on it; rotation pairs `(i, i + hd/2)`; coordinates
   `(row, column)`; class and register tokens not rotated; output normalized without the trained `norm`.
 - `tlvox.c`: neighbor order `k = (a*3 + b)*3 + c` for both weight layouts; the 2x2x2 rearrangement order; layer norm eps 1e-5.
 - `tlconvert.c`: the dense 3D weight permutation; F16 output for BF16 sources (loses nothing in range for these weights,
