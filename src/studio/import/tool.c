@@ -29,7 +29,6 @@ static const char CT_STEXPORT_PROPS[] =
     "\"engine\": {\"type\": \"string\", \"enum\": [\"godot\", \"unreal\"]}, \"project\": {\"type\": \"string\", \"description\": \"Folder of the engine project\"}, "
     "\"file\": {\"type\": \"string\", \"description\": \"The model\"}, \"kind\": {\"type\": \"string\", \"enum\": [\"person\", \"vehicle\", \"model\"], \"description\": \"Default model\"}, "
     "\"name\": {\"type\": \"string\"}, \"height\": {\"type\": \"number\", \"description\": \"Metres\"}";
-#ifndef _WIN32
 /* katana studio import <kind> <file> -o <out> ...; 0 = kind invalido (erro escrito) */
 static int stt_import(StRun *r, const char *js, const char *end, const char *kind, const char *file, const char *dst, char *out, size_t cap) {
     char *k = kind ? strdup(kind) : ct_str(js, end, "kind"); const char *v = k && k[0] ? k : "model";
@@ -38,7 +37,6 @@ static int stt_import(StRun *r, const char *js, const char *end, const char *kin
     static const char *const O[] = {"name", "height", "length", "front", "up", "lods", "tris"}; for (size_t i = 0; i < sizeof O / sizeof *O; i++) { char o[20]; snprintf(o, sizeof o, "--%s", O[i]); stt_opt(r, js, end, O[i], o); }
     free(k); return 1;
 }
-#endif
 STT_TOOL(ct_stmodel, {
     static const char EX[] = "StudioModel(file=\"art/hero.glb\", kind=\"person\", out=\"parts\")"; char *op = ct_str(js, end, "op"), *f = stt_need(js, end, "file", EX, out, cap), *d = NULL; StRun r;
     if (!f) goto done;
@@ -59,7 +57,6 @@ STT_TOOL(ct_stanim, {
     else if ((f = stt_need(js, end, "file", EX, out, cap)) && (d = stt_need(js, end, "out", EX, out, cap)) && stt_import(&r, js, end, "person", f, d, out, cap)) stt_go(&r, out, cap);
     free(op); free(f); free(d);
 })
-#ifndef _WIN32
 /* leva o modelo para o projeto de um motor; a folha de imagem e o .glb de trabalho ficam em <projeto>/.katana/studio */
 static void stt_send(const char *js, const char *end, char *out, size_t cap, const char *opt, const char *place, const char *ex) {
     char *p = stt_need(js, end, "project", ex, out, cap), *f = p ? stt_need(js, end, "file", ex, out, cap) : NULL; struct stat st; StRun r;
@@ -70,7 +67,6 @@ static void stt_send(const char *js, const char *end, char *out, size_t cap, con
     }
     free(p); free(f);
 }
-#endif
 STT_TOOL(ct_stscene, { static const char EX[] = "StudioScene(project=\"my-game\", scene=\"main.tscn\", file=\"art/tree.glb\", at=\"4,0,-2\")"; char *s = stt_need(js, end, "scene", EX, out, cap); if (s) stt_send(js, end, out, cap, "--godot", s, EX); free(s); })
 STT_TOOL(ct_stexport, {
     char *e = ct_str(js, end, "engine"); const int g = e && !strcmp(e, "godot"); if (!g && (!e || strcmp(e, "unreal"))) snprintf(out, cap, "error: engine must be godot or unreal");

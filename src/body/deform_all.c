@@ -4,6 +4,9 @@
  * O katana compila com -ffast-math; aqui a ordem das somas e as comparacoes ficam como escritas (o mesmo pedido da os mesmos bytes). */
 #pragma GCC push_options
 #pragma GCC optimize("no-fast-math")
+#ifdef __clang__
+#pragma float_control(precise, on, push)
+#endif
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"
 #include "studio/api.h"
@@ -21,4 +24,7 @@
 #include "deform_make.c"     /* o pedido inteiro: corpo entra, corpo vestido sai */
 #include "deform_studio.c"   /* contrato do estudio: tipos dressed e cloth */
 #pragma GCC diagnostic pop
+#ifdef __clang__
+#pragma float_control(pop)
+#endif
 #pragma GCC pop_options

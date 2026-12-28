@@ -4,6 +4,13 @@
  * so e apagado depois que a copia foi gravada, relida e conferida. Toda operacao que mexe num arquivo pergunta ao usuario, e sem usuario nao faz. */
 #define AV_QMAX (1ll << 30)
 typedef struct { char id[40], path[4200], sha[65], reason[300]; unsigned mode, uid, gid; long long mtime, when, size; } AvQ;
+#ifdef _WIN32
+#define av_abs(p) wc_abs(p)
+#define AV_UNHOLD(fd) (close(fd), fd = -1)      /* aqui um arquivo aberto nao se apaga */
+#else
+#define av_abs(p) ((p)[0] == '/')
+#define AV_UNHOLD(fd) ((void)0)
+#endif
 static void av_esc_nl(FILE *f, const char *k, const char *v) { fprintf(f, "%s ", k); for (; *v; v++) { if (*v == '\n' || *v == '\\' || *v == '\r') fprintf(f, "\\%02x", (unsigned char)*v); else fputc(*v, f); } fputc('\n', f); }
 static int av_q_load(const char *id, AvQ *q) {
     for (const char *s = id; *s; s++) if (!isalnum((unsigned char)*s) && *s != '-') return 0;
@@ -19,7 +26,7 @@ static int av_q_load(const char *id, AvQ *q) {
         else if (!strcmp(l, "mode")) q->mode = (unsigned)strtoul(v, NULL, 8); else if (!strcmp(l, "uid")) q->uid = (unsigned)atol(v); else if (!strcmp(l, "gid")) q->gid = (unsigned)atol(v);
         else if (!strcmp(l, "mtime")) q->mtime = atoll(v); else if (!strcmp(l, "when")) q->when = atoll(v); else if (!strcmp(l, "size")) q->size = atoll(v);
     }
-    fclose(h); return q->path[0] == '/' && strlen(q->sha) == 64;
+    fclose(h); return av_abs(q->path) && strlen(q->sha) == 64;
 }
 /* copia de um descritor para outro com o XOR; devolve o tamanho e o resumo do lado claro. clear = 1: a entrada ja esta clara. out < 0: so confere */
 static long long av_q_copy(int in, int out, int clear, char *hex) {
@@ -34,15 +41,18 @@ static long long av_q_copy(int in, int out, int clear, char *hex) {
     free(b); cy_hash_end(&h, d); av_hex(d, 32, hex); return t;
 }
 static int av_op_quarantine(AvOut *o, const char *path, const char *reason) {
-    char real[4200], dir[4200]; struct stat st, s2; const int fd = av_open(path, &st);
+    char real[4200], dir[4200]; struct stat st, s2; int fd = av_open(path, &st);
     if (fd < 0) return av_err(o, "cannot quarantine %s: %s", AV_CLEAN(path), errno == EINVAL || errno == ELOOP ? "only common files, one at a time (not folders or links)" : strerror(errno));
-    #define AV_QFAIL(...) do { close(fd); return av_err(o, __VA_ARGS__); } while (0)
+    #define AV_QFAIL(...) do { if (fd >= 0) close(fd); return av_err(o, __VA_ARGS__); } while (0)
     /* caminho real da pasta: a volta precisa funcionar de qualquer lugar */
     snprintf(dir, sizeof dir, "%s", path); char *sl = strrchr(dir, '/'); if (!sl) snprintf(dir, sizeof dir, "."); else if (sl == dir) dir[1] = 0; else *sl = 0;
     char *rd = realpath(dir, NULL); if (!rd) AV_QFAIL("cannot resolve the folder of %s", AV_CLEAN(path));
     snprintf(real, sizeof real, "%s%s%s", rd, strcmp(rd, "/") ? "/" : "", av_basename(path)); free(rd);
     static const char *const SYS[] = {"/bin", "/sbin", "/lib", "/lib32", "/lib64", "/usr/bin", "/usr/sbin", "/usr/lib", "/usr/lib64", "/usr/libexec", "/boot", "/etc", "/System", "/proc", "/sys", "/dev", NULL};
     for (int i = 0; SYS[i]; i++) if (av_under(real, SYS[i])) AV_QFAIL("%s belongs to the operating system: removing it can stop the machine from starting. If it was changed, reinstall the package it belongs to, or treat the machine as compromised (op=guide topic=incident)", AV_CLEAN(real));
+#ifdef _WIN32
+    { const char *wd = getenv("SystemRoot"); char sr[600]; snprintf(sr, sizeof sr, "%s", wd && *wd ? wd : "C:/Windows"); wc_slashes(sr); if (!_strnicmp(real, sr, strlen(sr)) && (real[strlen(sr)] == '/' || !real[strlen(sr)])) AV_QFAIL("%s belongs to the operating system: removing it can stop the machine from starting. Repair it with `sfc /scannow`, or treat the machine as compromised (op=guide topic=incident)", AV_CLEAN(real)); }
+#endif
     if (av_under(real, av_state(""))) AV_QFAIL("%s is already inside katana's own folder", AV_CLEAN(real));
     if (st.st_size > AV_QMAX) AV_QFAIL("%s is larger than 1 GB", AV_CLEAN(real));
     char q[5200], why[400]; snprintf(q, sizeof q, "Move this file to the quarantine? It can be restored later. File: %s (%lld bytes)", AV_CLEAN(real), (long long)st.st_size);
@@ -64,8 +74,9 @@ static int av_op_quarantine(AvOut *o, const char *path, const char *reason) {
     AvQ chk; if (ok && (!av_q_load(id, &chk) || strcmp(chk.path, real) || strcmp(chk.sha, h1))) ok = 0;
     /* o arquivo ainda e o mesmo que foi copiado? */
     if (ok && (lstat(real, &s2) != 0 || s2.st_ino != st.st_ino || s2.st_dev != st.st_dev || s2.st_size != st.st_size || s2.st_mtime != st.st_mtime)) { unlink(fq); unlink(fi); AV_QFAIL("%s changed during the copy; nothing was moved. Something is writing to it: find the program first", AV_CLEAN(real)); }
+    if (ok) AV_UNHOLD(fd);
     if (!ok || unlink(real) != 0) { const int e = errno; unlink(fq); unlink(fi); AV_QFAIL("the file was NOT moved (%s); it is still in its place", ok ? strerror(e) : "the copy could not be written and checked"); }
-    close(fd);
+    if (fd >= 0) close(fd);
     av_p(o, "Moved to the quarantine: %s\nid %s, sha256 %s\nTo undo: op=restore id=%s. A program already running from this file keeps running until it is stopped or the machine restarts.\n", AV_CLEAN(real), id, h1, id);
     if (st.st_nlink > 1) av_p(o, "Attention: the file has %ld other name(s) on the disk (hard links); they still exist.\n", (long)st.st_nlink - 1);
     #undef AV_QFAIL
@@ -87,6 +98,7 @@ static int av_op_restore(AvOut *o, const char *id, const char *to) {
     /* setuid e setgid nao voltam: um programa suspeito nao recupera poder sozinho */
     if (fchown(out, q->uid, q->gid) != 0) { /* sem ser root o dono continua sendo quem restaurou */ }
     fchmod(out, q->mode & 0777); struct timespec t[2] = {{.tv_sec = (time_t)q->mtime}, {.tv_sec = (time_t)q->mtime}}; futimens(out, t);
+    AV_UNHOLD(in);
     unlink(fq); { char fi[4400]; snprintf(fi, sizeof fi, "%s/%s.info", av_state("quarantine"), id); unlink(fi); }
     av_p(o, "Restored: %s (sha256 checked)%s\n", AV_CLEAN(dst), q->mode & 07000 ? "; the special permission bits (setuid/setgid) were not given back" : "");
 end:

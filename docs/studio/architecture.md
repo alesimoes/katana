@@ -159,7 +159,7 @@ Not checked or not there:
 - Skinned models are drawn in their rest pose; animations inside a GLB are validated but not played.
 - The dead-end search and the simulated players have no comparison with people. Whether a game is fun or good looking is for the owner to judge.
 - Frame rate was not measured. Touch input was not tried on a device. Sound was not listened to.
-- Linux only, and it needs `node` to play and Chrome or Chromium to open the page. Without them the game is written and the answer says `NOT RUN`.
+- It needs `node` to play and Chrome or Chromium to open the page. Without them the game is written and the answer says `NOT RUN`.
 
 ## 9. Compared with a studio of people
 

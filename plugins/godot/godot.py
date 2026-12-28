@@ -7,6 +7,7 @@ Exit code: 0 passed, 1 the project failed, 2 wrong arguments, 3 the engine is mi
 import glob, os, re, shutil, signal, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.realpath(__file__))
+WINDOWS = os.name == "nt"
 NOISE = ("still in use at exit", "leaked at exit", "RID allocations", "were leaked", "ObjectDB instances", "Plugin is not attached to debugger")   # the engine's own shutdown messages
 ANSI = re.compile(r"\x1b\[[0-9;]*m")
 
@@ -18,8 +19,10 @@ def find_engine():
     for name in ("godot", "godot4", "godot-4"):
         if shutil.which(name):
             return shutil.which(name)
-    places = [p for p in os.environ.get("KATANA_GAME_ENGINES", "").split(":") if p]
+    places = [p for p in os.environ.get("KATANA_GAME_ENGINES", "").split(os.pathsep) if p]
     places += [os.path.expanduser(p) for p in ("~/godot", "~/Godot", "~/Applications", "~/.local/bin", "/opt", "/opt/godot")]
+    if WINDOWS:
+        places += [os.path.join(os.environ.get("ProgramFiles", "C:/Program Files"), "Godot"), os.path.expanduser("~/Downloads")]
     for place in places:
         found = [p for pattern in ("Godot_v4*", "godot*") for p in glob.glob(os.path.join(place, pattern))
                  if os.path.isfile(p) and os.access(p, os.X_OK)]
@@ -28,18 +31,31 @@ def find_engine():
     return None
 
 
+if WINDOWS:
+    OWN_GROUP = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.BELOW_NORMAL_PRIORITY_CLASS}
+else:
+    OWN_GROUP = {"start_new_session": True, "preexec_fn": lambda: os.nice(5)}
+
+
+def end_group(p, force):
+    if WINDOWS:      # a program without a window has no gentle request to end
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return
+    os.killpg(p.pid, signal.SIGKILL if force else signal.SIGTERM)
+
+
 def run(command, seconds, env=None):
     """(exit code or None when the time ended, output). The whole process group ends with it."""
     p = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT, env=env,
-                         start_new_session=True, preexec_fn=lambda: os.nice(5))
+                         **OWN_GROUP)
     try:
         out, code = p.communicate(timeout=seconds)[0], p.returncode
     except subprocess.TimeoutExpired:
-        os.killpg(p.pid, signal.SIGTERM)
+        end_group(p, False)
         try:
             out = p.communicate(timeout=5)[0]
         except subprocess.TimeoutExpired:
-            os.killpg(p.pid, signal.SIGKILL)
+            end_group(p, True)
             out = p.communicate()[0]
         code = None
     return code, ANSI.sub("", out.decode("utf-8", "replace"))

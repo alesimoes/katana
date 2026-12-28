@@ -4,16 +4,12 @@
 #include "studio/play/all.c"            /* play.h e o pacote .kpak, comuns a simulacao, desenho e conferencia (docs/studio/pack.md) */
 #include "studio/all.c"                 /* katana studio: monta, confere, joga e corrige */
 #include "studio/tool.c"                /* a ferramenta Studio */
-#ifndef _WIN32
 #include "studio/compare.c"             /* katana studio compare: duas tecnicas contra uma referencia */
-#endif
 #include "studio/tools.c"               /* uma ferramenta por capacidade; as das partes estao no modulo de cada uma */
-#ifndef _WIN32
 static const StMaker *stu_part_at(int k) { return mod_plug("studio.part", k); }
 static const StTech *stu_tech_at(int k) { return mod_plug("studio.tech", k); }
 static const StMaker MOD_STUDIO_COMPARE = {NULL, "", "two techniques for a part, or two pictures, against a reference picture", "", 1, "compare", stu_compare_cmd};
 static const ModPlug MOD_STUDIO_PLUGS[] = { {"studio.part", &MOD_STUDIO_COMPARE} };
-#endif
 
 static const CtTool MOD_STUDIO_TOOLS[] = {
     {"Studio", ct_studio, 0, CT_STUDIO_DESC, CT_STUDIO_PROPS, CT_STUDIO_REQ, CTF_STEP, "game!"},
@@ -42,8 +38,6 @@ static const Module MOD_studio = {
     MOD_LIST(tools, MOD_STUDIO_TOOLS),
     MOD_LIST(cmds, MOD_STUDIO_CMDS),
     MOD_LIST(skills, MOD_STUDIO_SKILLS),
-#ifndef _WIN32
     MOD_LIST(plugs, MOD_STUDIO_PLUGS),
-#endif
     .data = "the project folder it is given",
 };

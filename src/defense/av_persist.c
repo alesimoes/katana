@@ -169,6 +169,12 @@ static void av_pv_passwd(AvPvs *s, const char *place, const char *path) {
     }
     free(t);
 }
+/* sinais num comando do Windows (tarefa agendada, chave Run) */
+static void av_win_cmd(AvPvs *s, AvRes *r, const char *w) {
+    av_cmd(s, r, w, 0); const size_t l = strlen(w);
+    if (av_ifind(w, l, "\\appdata\\") >= 0 || av_ifind(w, l, "\\temp\\") >= 0 || av_ifind(w, l, "%appdata%") >= 0 || av_ifind(w, l, "\\users\\public\\") >= 0) av_hit(r, 25, 0, "runs-from-user-folder", "runs from a user or temporary folder (some updaters do it too)");
+    if (av_ifind(w, l, "powershell") >= 0 || av_ifind(w, l, "mshta") >= 0 || av_ifind(w, l, "wscript") >= 0 || av_ifind(w, l, "rundll32") >= 0) av_hit(r, 10, 0, "starts-interpreter", "starts an interpreter or a program that runs the code of others");
+}
 /* disco do Windows montado: pastas de inicializacao e tarefas agendadas (XML em UTF-16) */
 static void av_pv_wintask(AvPvs *s, const char *place, const char *path) {
     size_t n; uint8_t *t = av_slurp(path, 2 << 20, &n, NULL); if (!t) { if (errno == EACCES) s->denied++; return; }
@@ -176,9 +182,7 @@ static void av_pv_wintask(AvPvs *s, const char *place, const char *path) {
     char w[1200] = ""; for (const char *p = (char *)t; (p = strstr(p, "<Command>")); ) { p += 9; const char *e = strstr(p, "</Command>"); if (!e) break; const char *a = strstr(e, "<Arguments>"), *b = a ? strstr(a, "</Arguments>") : NULL; const size_t k = strlen(w); snprintf(w + k, sizeof w - k, "%s%.*s %.*s", k ? " ; " : "", (int)(e - p > 400 ? 400 : e - p), p, b ? (int)(b - a - 11 > 400 ? 400 : b - a - 11) : 0, b ? a + 11 : ""); p = e; }
     free(t); if (!w[0]) return;
     AvPv *v = av_pv(s, place, path, w); if (!v) return;
-    av_cmd(s, v->r, w, 0); const size_t l = strlen(w);
-    if (av_ifind(w, l, "\\appdata\\") >= 0 || av_ifind(w, l, "\\temp\\") >= 0 || av_ifind(w, l, "%appdata%") >= 0 || av_ifind(w, l, "\\users\\public\\") >= 0) av_hit(v->r, 25, 0, "runs-from-user-folder", "runs from a user or temporary folder (some updaters do it too)");
-    if (av_ifind(w, l, "powershell") >= 0 || av_ifind(w, l, "mshta") >= 0 || av_ifind(w, l, "wscript") >= 0 || av_ifind(w, l, "rundll32") >= 0) av_hit(v->r, 10, 0, "starts-interpreter", "starts an interpreter or a program that runs the code of others");
+    av_win_cmd(s, v->r, w);
 }
 static void av_pv_windows(AvPvs *s, const char *rt) {
     char p[2600]; struct stat st; snprintf(p, sizeof p, "%.1000s/Windows/System32", rt); if (stat(p, &st) != 0) return;
@@ -188,6 +192,26 @@ static void av_pv_windows(AvPvs *s, const char *rt) {
     for (struct dirent *e; d && (e = readdir(d)); ) if (e->d_name[0] != '.') { snprintf(p, sizeof p, "%.1000s/%.255s/AppData/Roaming/Microsoft/Windows/Start Menu/Programs/Startup", u, e->d_name); av_pv_dir(s, "windows startup folder", p, "", av_pv_script, 0); }
     if (d) closedir(d);
 }
+
+#ifdef _WIN32
+/* chaves Run e RunOnce do registro: o que cada uma inicia no login */
+static void av_pv_run_keys(AvPvs *s) {
+    static const char *const K[] = {"Software\\Microsoft\\Windows\\CurrentVersion\\Run", "Software\\Microsoft\\Windows\\CurrentVersion\\RunOnce"};
+    for (int i = 0; i < 6; i++) {      /* do usuario, da maquina, e a vista de 32 bits da maquina */
+        HKEY k; const HKEY top = i < 2 ? HKEY_CURRENT_USER : HKEY_LOCAL_MACHINE;
+        const LONG e = RegOpenKeyExA(top, K[i & 1], 0, KEY_READ | (i >= 4 ? KEY_WOW64_32KEY : KEY_WOW64_64KEY), &k); if (e != ERROR_SUCCESS) { if (e == ERROR_ACCESS_DENIED) s->denied++; continue; }
+        for (DWORD n = 0;; n++) {
+            char name[300], val[2100], p[700]; DWORD nl = sizeof name, vl = sizeof val - 1, ty = 0; const LONG r = RegEnumValueA(k, n, name, &nl, NULL, &ty, (BYTE *)val, &vl);
+            if (r == ERROR_MORE_DATA) continue;
+            if (r != ERROR_SUCCESS) break;
+            if (ty != REG_SZ && ty != REG_EXPAND_SZ) continue;
+            val[vl] = 0; snprintf(p, sizeof p, "%s\\%s\\%s%s", i < 2 ? "HKCU" : "HKLM", K[i & 1], name, i >= 4 ? " (32 bits)" : ""); AvPv *v = av_pv(s, "registry run key", p, val); if (!v) continue;
+            av_win_cmd(s, v->r, val);
+        }
+        RegCloseKey(k);
+    }
+}
+#endif
 
 /* extensoes de navegador: valor de texto de uma chave, sem leitor de JSON completo (o manifesto e curto e so serve para mostrar) */
 static int av_jval(const char *t, const char *key, int top, char *o, size_t cap) {
@@ -290,6 +314,9 @@ static int av_op_persistence(AvOut *o, const char *root, int all) {
     if (lstat(AV_AT("/etc/passwd"), &st) == 0) av_pv_passwd(&s, "account", p);
     av_pv_python(&s, AV_AT("/usr/lib")); av_pv_python(&s, AV_AT("/usr/local/lib")); if (lstat(AV_AT("/etc/ssh/sshrc"), &st) == 0) av_pv_script(&s, "ssh login script", p);
     if (*rt) av_pv_windows(&s, rt);
+#ifdef _WIN32
+    else { const char *sd = getenv("SystemDrive"); av_pv_windows(&s, sd && *sd ? sd : "C:"); av_pv_run_keys(&s); }
+#endif
     static const char *const LA[] = {"/Library/LaunchAgents", "/Library/LaunchDaemons"}; for (int i = 0; i < 2; i++) av_pv_dir(&s, "launch agent", AV_AT(LA[i]), ".plist", av_pv_script, 0);
     /* pastas de usuario: as legiveis em /home, /Users e /root; sem root=, tambem a do usuario atual */
     char (*h)[1100] = calloc(66, sizeof *h); int nh = 0; if (!h) return av_err(o, "out of memory");

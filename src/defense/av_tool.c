@@ -28,9 +28,7 @@ static int g_md_cli;      /* linha de comando: so vale resposta digitada num ter
 static void av_home(char *out, size_t cap) { agent_home(out, cap); }
 static int av_ask(const char *question, char *why, size_t cap) {
     if (g_plan_mode) { snprintf(why, cap, "plan mode only reads; ask for this after the plan is approved"); return 0; }
-#ifndef _WIN32
     if (g_md_cli && (getenv("KATANA_UI") || !isatty(0))) { snprintf(why, cap, "this needs the user's answer in a terminal"); return 0; }
-#endif
     char lab[2][80] = {"Yes", "No"}, ans[600];
     if (!ct_ask(question, lab, 2, ans, sizeof ans)) { snprintf(why, cap, "the user must confirm and nobody answered. Tell the user what you found and let them decide; do not move or erase the file another way"); return 0; }
     ct_trim(ans);
@@ -38,11 +36,6 @@ static int av_ask(const char *question, char *why, size_t cap) {
     snprintf(why, cap, "the user did not agree (answer: %.200s). Do not do it another way", ans); return 0;
 }
 static void ct_malware(const char *js, const char *end, char *out, size_t cap) {
-#ifdef _WIN32
-    char *op = ct_str(js, end, "op"), *t = ct_str(js, end, "topic"), *n = ct_str(js, end, "name"); AvOut o = {.p = out, .cap = cap}; out[0] = 0;
-    const int r = av_ref_run(&o, op ? op : "", t ? t : n); free(op); free(t); free(n);
-    if (r < 0) snprintf(out, cap, "error: on Windows only family, technique, search and guide work for now; use the protection of the system (op=guide topic=windows)");
-#else
     AvArgs a = {0}; char p[3][4300], err[1400]; char *v[10]; static const char *const K[10] = {"op", "path", "to", "root", "id", "reason", "action", "topic", "name", NULL};
     for (int i = 0; K[i]; i++) v[i] = ct_str(js, end, K[i]);
     const char *op = v[0] ? v[0] : ""; const int needs = strcmp(op, "family") && strcmp(op, "guide") && strcmp(op, "technique") && strcmp(op, "search"); int ok = 1;
@@ -58,14 +51,5 @@ static void ct_malware(const char *js, const char *end, char *out, size_t cap) {
         if (av_run(&a, out, cap) == 0 && !strcmp(op, "analyze")) g_mod_foreign = 1;      /* traz textos escritos por quem fez o arquivo (docs/security.md) */
     }
     for (int i = 0; K[i]; i++) free(v[i]);
-#endif
 }
-#ifndef _WIN32
 static int malware_main(int argc, char **argv) { g_md_cli = 1; return av_cli(argc, argv); }
-#else
-static int malware_main(int argc, char **argv) {
-    static char out[65536]; AvOut o = {.p = out, .cap = sizeof out}; const int r = av_ref_run(&o, argc > 0 ? argv[0] : "", argc > 1 ? strncmp(argv[1], "topic=", 6) && strncmp(argv[1], "name=", 5) ? argv[1] : strchr(argv[1], '=') + 1 : NULL);
-    if (r < 0) { fprintf(stderr, "katana malware: on Windows only family, technique, search and guide work for now\n"); return 1; }
-    puts(out); return r;
-}
-#endif

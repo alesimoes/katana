@@ -22,7 +22,7 @@ Each run writes `<name>.glb`, `<name>_lod1.glb`, `<name>_lod2.glb`, `<name>_lod3
 reads the GLB again from the disk and lists its defects. Look at the picture: the check measures, it does not judge beauty.
 
 It is the module `studio_import` (`docs/modules.md`): `katana module off studio_import` turns it off, `KATANA_WITHOUT=studio_import` leaves it out of the build. For the Studio's builder it announces the kinds `import_person`,
-`import_vehicle` and `import_model` (`ST_MAKER_IMPORT`). It does not run on Windows yet.
+`import_vehicle` and `import_model` (`ST_MAKER_IMPORT`).
 
 ## What it reads
 

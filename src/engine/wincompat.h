@@ -8,6 +8,7 @@
 #include <process.h>
 #include <fcntl.h>
 #include <errno.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <sys/types.h>
 #include <sys/stat.h>
@@ -58,7 +59,9 @@ typedef unsigned short mode_t;
 #define fsync _commit
 #define usleep(us) Sleep((DWORD)(((us) + 999) / 1000))
 #define fdatasync _commit
-#define isatty _isatty
+/* o _isatty da CRT diz sim para qualquer dispositivo de caracteres, e o NUL e um deles: entrada vazia parecia uma pessoa no teclado */
+static inline int wc_isatty(int fd) { DWORD m; return _isatty(fd) && GetConsoleMode((HANDLE)_get_osfhandle(fd), &m); }
+#define isatty wc_isatty
 #define timegm _mkgmtime
 #define getuid() 1000            /* sem uid no Windows: nunca 0 (o katana recusa coisas como root) */
 #define geteuid() 1000
@@ -146,6 +149,9 @@ struct wc_stat { unsigned long long st_dev, st_ino; unsigned st_mode, st_nlink, 
 #define S_ISCHR(m) (((m) & S_IFMT) == S_IFCHR)
 #define S_ISFIFO(m) (((m) & S_IFMT) == S_IFIFO)
 #define S_IXUSR 0100
+#define S_ISUID 04000
+#define S_ISGID 02000
+#define S_ISVTX 01000
 #define S_IRUSR 0400
 #define S_IWUSR 0200
 
@@ -187,6 +193,17 @@ static inline int wc_fhstat(HANDLE h, struct wc_stat *st) {
     return 0;
 }
 static inline int wc_exec_name(const char *p) { const char *e = strrchr(p, '.'); return e && (!_stricmp(e, ".exe") || !_stricmp(e, ".bat") || !_stricmp(e, ".cmd") || !_stricmp(e, ".com")); }
+static inline char *wc_slashes(char *p) { for (char *q = p; *q; q++) if (*q == '\\') *q = '/'; if (p[0] >= 'a' && p[0] <= 'z' && p[1] == ':') p[0] = (char)(p[0] - 32); return p; }
+/* os caminhos que o bash do Git escreve, na forma do Windows: /c/pasta -> C:/pasta, /tmp/x -> a pasta temporaria do usuario. Devolve buf ou p */
+static inline const char *wc_msys(const char *p, char *buf, size_t cap) {
+    if (p[0] != '/') return p;
+    if (isalpha((unsigned char)p[1]) && (p[2] == '/' || !p[2])) { snprintf(buf, cap, "%c:/%s", toupper((unsigned char)p[1]), p[2] ? p + 3 : ""); return buf; }
+    if (!strncmp(p, "/tmp", 4) && (p[4] == '/' || !p[4])) {
+        char t[MAX_PATH + 2]; const DWORD n = GetTempPathA(sizeof t, t); if (!n || n >= sizeof t) return p;
+        wc_slashes(t); snprintf(buf, cap, "%s%s", t, p[4] ? p + 5 : ""); return buf;
+    }
+    return p;
+}
 static inline int wc_statx(const char *p, struct wc_stat *st, int follow) {
     /* 0 de acesso: so os atributos, abre ate o que outro processo tem aberto com exclusividade */
     const HANDLE h = CreateFileA(p, FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | (follow ? 0 : FILE_FLAG_OPEN_REPARSE_POINT), NULL);
@@ -196,8 +213,9 @@ static inline int wc_statx(const char *p, struct wc_stat *st, int follow) {
     if (r == 0 && S_ISREG(st->st_mode) && wc_exec_name(p)) st->st_mode |= 0111;
     return r;
 }
-static inline int wc_stat(const char *p, struct wc_stat *st) { return wc_statx(p, st, 1); }
+static inline int wc_stat(const char *p, struct wc_stat *st) { char b[PATH_MAX + 8]; return wc_statx(wc_msys(p, b, sizeof b), st, 1); }
 static inline int lstat(const char *p, struct wc_stat *st) {
+    char b[PATH_MAX + 8]; p = wc_msys(p, b, sizeof b);
     WIN32_FIND_DATAA f; const DWORD a = GetFileAttributesA(p);
     if (a == INVALID_FILE_ATTRIBUTES) return wc_err();
     if (a & FILE_ATTRIBUTE_REPARSE_POINT) {
@@ -213,7 +231,6 @@ static inline int wc_fstat(int fd, struct wc_stat *st) { return wc_fhstat((HANDL
 #define stat wc_stat
 #define fstat wc_fstat
 
-static inline char *wc_slashes(char *p) { for (char *q = p; *q; q++) if (*q == '\\') *q = '/'; if (p[0] >= 'a' && p[0] <= 'z' && p[1] == ':') p[0] = (char)(p[0] - 32); return p; }
 /* pasta atual com barras normais e a letra do disco maiuscula: o resto do codigo compara caminhos byte a byte com '/' */
 static inline char *wc_getcwd(char *out, size_t cap) { char *r = _getcwd(out, cap > 0x7fffffff ? 0x7fffffff : (int)cap); return r ? wc_slashes(r) : NULL; }
 #define getcwd wc_getcwd
@@ -233,16 +250,6 @@ static inline char *realpath(const char *p, char *out) {
     memcpy(out, s, strlen(s) + 1);      /* quem chama reserva PATH_MAX (4096) ou mais */
     return out;
 }
-/* os caminhos que o bash do Git escreve, na forma do Windows: /c/pasta -> C:/pasta, /tmp/x -> a pasta temporaria do usuario. Devolve buf ou p */
-static inline const char *wc_msys(const char *p, char *buf, size_t cap) {
-    if (p[0] != '/') return p;
-    if (isalpha((unsigned char)p[1]) && (p[2] == '/' || !p[2])) { snprintf(buf, cap, "%c:/%s", toupper((unsigned char)p[1]), p[2] ? p + 3 : ""); return buf; }
-    if (!strncmp(p, "/tmp", 4) && (p[4] == '/' || !p[4])) {
-        char t[MAX_PATH + 2]; const DWORD n = GetTempPathA(sizeof t, t); if (!n || n >= sizeof t) return p;
-        wc_slashes(t); snprintf(buf, cap, "%s%s", t, p[4] ? p + 5 : ""); return buf;
-    }
-    return p;
-}
 /* caminho absoluto: /x, \\x, C:/x, C:\x */
 static inline int wc_abs(const char *p) { return p[0] == '/' || p[0] == '\\' || (isalpha((unsigned char)p[0]) && p[1] == ':' && (p[2] == '/' || p[2] == '\\')); }
 
@@ -253,15 +260,15 @@ static inline int wc_abs(const char *p) { return p[0] == '/' || p[0] == '\\' || 
 #define O_DIRECTORY 0
 #define O_NONBLOCK 0
 /* abre sempre em binario; /dev/null vira NUL. Uma pasta nao abre (devolve -1): fsync de pasta nao existe no Windows */
-static inline const char *wc_dev(const char *p) { return !strcmp(p, "/dev/null") ? "NUL" : p; }
-static inline int wc_open(const char *p, int fl, ...) { return _open(wc_dev(p), fl | _O_BINARY, _S_IREAD | _S_IWRITE); }
+static inline const char *wc_dev(const char *p, char *b, size_t cap) { return !strcmp(p, "/dev/null") ? "NUL" : wc_msys(p, b, cap); }
+static inline int wc_open(const char *p, int fl, ...) { char b[PATH_MAX + 8]; return _open(wc_dev(p, b, sizeof b), fl | _O_BINARY, _S_IREAD | _S_IWRITE); }
 #define open wc_open
 static inline FILE *wc_fopen(const char *p, const char *m) {
-    char mm[12]; size_t n = 0; int bin = 0;
+    char b[PATH_MAX + 8], mm[12]; size_t n = 0; int bin = 0;
     for (; *m && n < 9; m++) { if (*m == 'e') continue; if (*m == 'b') bin = 1; if (*m == 't') bin = 1; mm[n++] = *m; }
     if (!bin) mm[n++] = 'b';                    /* sem traducao de \n: tamanhos, posicoes e hashes ficam iguais aos do Linux */
     mm[n] = 0;
-    return fopen(wc_dev(p), mm);
+    return fopen(wc_dev(p, b, sizeof b), mm);
 }
 #define fopen wc_fopen
 static inline ssize_t wc_read(int fd, void *b, size_t n) { return _read(fd, b, n > 0x40000000 ? 0x40000000u : (unsigned)n); }
@@ -308,6 +315,8 @@ static inline int utimes(const char *p, const struct timeval *tv) {
     if (tv) return wc_settime(p, tv[1].tv_sec, tv[1].tv_usec * 1000);
     struct timespec t; timespec_get(&t, TIME_UTC); return wc_settime(p, t.tv_sec, t.tv_nsec);
 }
+static inline int futimens(int fd, const struct timespec *ts) { const FILETIME f = wc_ft(ts[1].tv_sec, ts[1].tv_nsec); return SetFileTime((HANDLE)_get_osfhandle(fd), NULL, &f, &f) ? 0 : wc_err(); }
+#define fchown(f, u, g) ((void)(f), (void)(u), (void)(g), 0)      /* o dono e quem grava */
 #define AT_FDCWD (-100)
 static inline int utimensat(int d, const char *p, const struct timespec *ts, int fl) {
     (void)d; (void)fl;
@@ -419,6 +428,8 @@ static inline int statfs(const char *p, struct statfs *s) {      /* so distingue
     s->f_type = (p[0] == '/' || p[0] == '\\') && p[1] == p[0] ? 0xFF534D42ul : r[0] && GetDriveTypeA(r) == 4 /* DRIVE_REMOTE */ ? 0xFF534D42ul : 0;
     return 0;
 }
+struct utsname { char sysname[16], nodename[64], release[32], version[32], machine[16]; };
+static inline int uname(struct utsname *u) { memset(u, 0, sizeof *u); strcpy(u->sysname, "Windows"); strcpy(u->machine, "x86_64"); return 0; }
 struct sockaddr_un { unsigned short sun_family; char sun_path[108]; };      /* afunix.h */
 typedef unsigned useconds_t;
 #define SHUT_RDWR SD_BOTH
@@ -449,6 +460,12 @@ static inline double lgamma_r(double x, int *sg) { *sg = x < 0 && fmod(floor(x),
 /* sinais e processos: so o que tem sentido por pid. Um pid negativo (grupo) nao existe aqui: winproc.c usa objetos de trabalho */
 #define SIGKILL 9
 #define SIGHUP 1
+#define SIGPIPE 13               /* nao existe aqui: a escrita num cano fechado so devolve erro */
+#define signal(sig, fn) ((sig) == SIGPIPE ? SIG_DFL : (signal)((sig), (fn)))
+#define F_SETFD 2
+#define FD_CLOEXEC 1
+/* so "nao passar aos filhos" */
+static inline int fcntl(int fd, int cmd, int v) { return cmd == F_SETFD && SetHandleInformation((HANDLE)_get_osfhandle(fd), HANDLE_FLAG_INHERIT, v & FD_CLOEXEC ? 0 : HANDLE_FLAG_INHERIT) ? 0 : -1; }
 static inline int kill(long pid, int sig) {
     if (pid <= 0) { errno = ESRCH; return -1; }
     const HANDLE h = OpenProcess(sig ? PROCESS_TERMINATE : SYNCHRONIZE, FALSE, (DWORD)pid);
@@ -467,6 +484,23 @@ static inline ssize_t readlink(const char *p, char *out, size_t cap) {
     if (!n || n >= cap) return -1;
     for (DWORD i = 0; i < n; i++) if (out[i] == '\\') out[i] = '/';
     return (ssize_t)n;
+}
+/* bibliotecas carregadas em execucao, com o nome que elas tem no Linux trocado pelo daqui */
+#define RTLD_NOW 0
+#define RTLD_LAZY 0
+#define RTLD_LOCAL 0
+#define RTLD_GLOBAL 0
+static inline void *dlopen(const char *name, int fl) { (void)fl; return (void *)LoadLibraryA(!strncmp(name, "libvulkan.so", 12) ? "vulkan-1.dll" : name); }
+static inline void *dlsym(void *lib, const char *name) { return (void *)(uintptr_t)GetProcAddress((HMODULE)lib, name); }
+static inline int dlclose(void *lib) { return FreeLibrary((HMODULE)lib) ? 0 : -1; }
+static inline char *dlerror(void) { static char e[60]; snprintf(e, sizeof e, "error %lu", (unsigned long)GetLastError()); return e; }
+/* fnmatch: * e ?, sem diferenca de maiusculas (como os nomes de arquivo daqui); 0 = casou. Classes [...] nao sao usadas no codigo */
+static inline int fnmatch(const char *p, const char *s, int fl) {
+    for (; *p; p++, s++) {
+        if (*p == '*') { for (;; s++) { if (!fnmatch(p + 1, s, fl)) return 0; if (!*s) return 1; } }
+        if (!*s || (*p != '?' && tolower((unsigned char)*p) != tolower((unsigned char)*s))) return 1;
+    }
+    return *s != 0;
 }
 /* dirent sobre FindFirstFileA */
 #define DT_UNKNOWN 0

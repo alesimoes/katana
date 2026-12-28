@@ -8,25 +8,30 @@ Everything runs with -nullrhi (no video card) except shot, which needs the card:
 import glob, json, os, re, shutil, signal, subprocess, sys, tempfile
 
 HERE = os.path.dirname(os.path.realpath(__file__))
+WINDOWS = os.name == "nt"
+PLATFORM = "Win64" if WINDOWS else "Linux"
+EXE = ".exe" if WINDOWS else ""
 QUIET = ["-unattended", "-nopause", "-nosplash", "-nosound", "-stdout", "-FullStdOutLogOutput"]
 
 
 def find_engine():
     """(editor program, engine root). KATANA_UNREAL is the engine folder or the editor program itself."""
     named = os.environ.get("KATANA_UNREAL")
-    places = [named] if named else [p for p in os.environ.get("KATANA_GAME_ENGINES", "").split(":") if p]
+    places = [named] if named else [p for p in os.environ.get("KATANA_GAME_ENGINES", "").split(os.pathsep) if p]
     if not named:
         for name in ("UnrealEditor-Cmd", "UnrealEditor"):
             if shutil.which(name):
                 places.append(os.path.realpath(shutil.which(name)))
         places += [os.path.expanduser(p) for p in ("~/UnrealEngine", "~/Applications", "~", "/opt")]
+        if WINDOWS:
+            places.append(os.path.join(os.environ.get("ProgramFiles", "C:/Program Files"), "Epic Games"))
     for place in places:
         if os.path.isfile(place) and os.access(place, os.X_OK):
             return place, os.path.abspath(os.path.join(os.path.dirname(place), "..", "..", ".."))
         roots = [place] + sorted(glob.glob(os.path.join(place, "U*E*")), reverse=True)
         for root in roots:
             for name in ("UnrealEditor-Cmd", "UnrealEditor"):
-                path = os.path.join(root, "Engine", "Binaries", "Linux", name)
+                path = os.path.join(root, "Engine", "Binaries", PLATFORM, name + EXE)
                 if os.path.isfile(path) and os.access(path, os.X_OK):
                     return path, root
     return None, None
@@ -41,18 +46,31 @@ def engine_version(root):
         return "unknown"
 
 
+if WINDOWS:
+    OWN_GROUP = {"creationflags": subprocess.CREATE_NEW_PROCESS_GROUP | subprocess.BELOW_NORMAL_PRIORITY_CLASS}
+else:
+    OWN_GROUP = {"start_new_session": True, "preexec_fn": lambda: os.nice(5)}
+
+
+def end_group(p, force):
+    if WINDOWS:      # a program without a window has no gentle request to end
+        subprocess.run(["taskkill", "/T", "/F", "/PID", str(p.pid)], stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL)
+        return
+    os.killpg(p.pid, signal.SIGKILL if force else signal.SIGTERM)
+
+
 def run(command, seconds):
     """(exit code or None when the time ended, output). The whole process group ends with it."""
     p = subprocess.Popen(command, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
-                         start_new_session=True, preexec_fn=lambda: os.nice(5))
+                         **OWN_GROUP)
     try:
         out, code = p.communicate(timeout=seconds)[0], p.returncode
     except subprocess.TimeoutExpired:
-        os.killpg(p.pid, signal.SIGTERM)
+        end_group(p, False)
         try:
             out = p.communicate(timeout=20)[0]
         except subprocess.TimeoutExpired:
-            os.killpg(p.pid, signal.SIGKILL)
+            end_group(p, True)
             out = p.communicate()[0]
         code = None
     return code, out.decode("utf-8", "replace")
@@ -246,9 +264,10 @@ def main(argv):
     if verb == "shot":
         return 0 if take_shot(editor, project, second, options["--shot"]) else 1
     if modules and "--no-build" not in flags:
-        build = os.path.join(root, "Engine", "Build", "BatchFiles", "Linux", "Build.sh")
+        scripts = os.path.join(root, "Engine", "Build", "BatchFiles")
+        build = os.path.join(scripts, "Build.bat") if WINDOWS else os.path.join(scripts, "Linux", "Build.sh")
         target = os.path.splitext(os.path.basename(project))[0] + "Editor"
-        if not step("C++ build", [build, target, "Linux", "Development", "-Project=" + project, "-WaitMutex"], max(seconds, 3600))[0]:
+        if not step("C++ build", [build, target, PLATFORM, "Development", "-Project=" + project, "-WaitMutex"], max(seconds, 3600))[0]:
             return finish(False)
     ok = step("blueprints", base + ["-run=CompileAllBlueprints", "-ProjectOnly", "-nullrhi"] + QUIET, seconds)[0]
     if ok and options["--shot"]:

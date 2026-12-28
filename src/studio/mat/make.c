@@ -170,20 +170,14 @@ static int mtl_make1(const StAsk *ask, StGot *got) {
     snprintf(got->note, sizeof got->note, "%.24s %dpx on a %s of %.4gx%.4gx%.4g m, %d triangles, %zu KB (%.119s)", t.name, px, SH[sh], z[0], z[1], z[2], M.ni / 3, bytes >> 10, t.how);
     return 1;
 }
-#ifndef _WIN32
 static pthread_mutex_t g_mtl_mx = PTHREAD_MUTEX_INITIALIZER;
-#endif
 __attribute__((unused)) static int mtl_make(const StAsk *ask, StGot *got) {
-#ifndef _WIN32
     pthread_mutex_lock(&g_mtl_mx);
-#endif
     volatile int ok = 0; memset(got, 0, sizeof *got); g_mtl_err[0] = g_mtl_next[0] = 0; memset(&g_mtl_photo, 0, sizeof g_mtl_photo); g_mtl_jmp_on = 1;
     if (!setjmp(g_mtl_jmp)) ok = mtl_make1(ask, got);
     g_mtl_jmp_on = 0; mtl_drop(); mtl_free_all(); memset(&g_mtl_photo, 0, sizeof g_mtl_photo);
     if (!ok) { got->note[0] = 0; snprintf(got->error, sizeof got->error, "%s", g_mtl_err[0] ? g_mtl_err : "the material could not be made"); snprintf(got->next, sizeof got->next, "%s", g_mtl_next[0] ? g_mtl_next : "try {\"kind\":\"material\",\"material\":\"wood\"}"); }
-#ifndef _WIN32
     pthread_mutex_unlock(&g_mtl_mx);
-#endif
     return ok;
 }
 #define ST_MAKER_MAT mtl_make, "material|ground|card|atlas", "a surface that looks real (wood, stone, metal, cloth, skin, fur...) on an imported model (\"on\")", "{\"kind\":\"material\",\"material\":\"leather\",\"on\":\"art/chair.glb\"}"

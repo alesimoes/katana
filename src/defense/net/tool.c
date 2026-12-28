@@ -25,9 +25,6 @@ static const char CT_NETDEFENSE_PROPS[] =
     "\"own\": {\"type\": \"boolean\", \"description\": \"site: the user said the site is theirs\"}, "
     "\"input\": {\"type\": \"object\", \"description\": \"model: parts and flows (call without it for an example)\"}";
 static const char CT_NETDEFENSE_REQ[] = "\"op\"";
-#ifdef _WIN32
-static void ct_netdefense(const char *js, const char *end, char *out, size_t cap) { (void)js; (void)end; snprintf(out, cap, "error: NetDefense is not available on Windows yet"); }
-#else
 static const char ND_RULES_HELP[] =
     "How to write rules (a text file; pass it as rules=file in op=log and op=pcap, and check it with op=rules file=...):\n\n"
     "rule admin-from-outside\n  on: http\n  when: decoded ~ /^\\/admin/\n  when: status = 200\n  unless: src = local, 203.0.113.7\n  severity: high\n  class: T1078\n  text: Administration page opened from outside\n  do: Allow only the VPN\n\n"
@@ -55,4 +52,3 @@ static void ct_netdefense(const char *js, const char *end, char *out, size_t cap
 end:
     au_out(&o, out, cap); for (int i = 0; i < NV; i++) free(v[i]);
 }
-#endif

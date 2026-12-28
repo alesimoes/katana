@@ -149,7 +149,6 @@ static double vd_time(const char *s) {
     while (*s == ' ') s++;
     return *s || !(v < 1e7) ? -1 : v;
 }
-#ifndef _WIN32
 static VdScan g_vd;      /* a ultima analise: a pergunta seguinte sobre o mesmo trecho nao decodifica de novo */
 static VdScan *vd_scan(const char *path, const VdMeta *m, double from, double to, char *err, size_t ecap) {
     VdScan *S = &g_vd;
@@ -212,4 +211,3 @@ static size_t vd_timeline(const VdScan *S, int max, char *o, size_t cap) {
     return n < cap ? n : cap - 1;
 }
 #undef VP
-#endif

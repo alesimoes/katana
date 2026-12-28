@@ -4,9 +4,5 @@
 #include "av_text.c"        /* saida com teto, limpeza de texto */
 #include "av_kb.c"          /* tecnicas do ATT&CK e detalhe por familia */
 #include "av_ref.c"         /* familias, guias e busca: em qualquer sistema */
-#ifndef _WIN32
 #include "av_all.c"         /* varredura, analise, persistencia, comportamento, ransomware, quarentena, prevencao */
-#else
-static void av_rules_of(AvOut *o, const char *family, const char *id) { (void)o; (void)family; (void)id; }
-#endif
 #include "av_tool.c"        /* ferramenta e linha de comando */

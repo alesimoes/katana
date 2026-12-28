@@ -101,8 +101,8 @@ def b(f):
     d=open(f,"rb").read(); return d[20+struct.unpack("<I",d[12:16])[0]:]
 print("same" if b("'$G'")==b("new/q.glb") else "changed")')" "same"
 has "parts: wrong class" "$(st parts p.glb "$M" class=cheese 2>&1)" "next: use one of: hair"; has "parts: wrong technique" "$(st parts p.glb "$M" technique=magic 2>&1)" "next: use one of: clusters"; has "parts: wrong part" "$(st parts p.glb nobody class=skin 2>&1)" "no part is called"
-o=$(st parts techniques); has "techniques: one missing" "$o" "splats (G): Gaussian splats: captured places and far scenery. Not available yet"
+o=$(st parts techniques); has "techniques: one missing" "$(KATANA_MODULES=-studio_tech st parts techniques)" "splats (G): Gaussian splats: captured places and far scenery. Not available yet"
 if [ -z "$1" ]; then has "a technique that is plugged in works" "$o" "Makes, does not draw yet"; has "a technique makes a file" "$(st part curves t.json '{}' 2>&1)" "studio part: ok"; fi
-has "a technique nobody has" "$(st part splats s.bin '{}' 2>&1)" "error: no part that is on makes"
+has "a technique nobody has" "$(KATANA_MODULES=-studio_tech st part splats s.bin '{}' 2>&1)" "error: no part that is on makes"
 echo "studio: $N checks, $F failures"
 [ "$F" -eq 0 ]

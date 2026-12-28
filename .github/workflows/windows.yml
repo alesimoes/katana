@@ -3,6 +3,11 @@
 name: windows
 on:
   workflow_dispatch:
+    inputs:
+      otimizado:
+        description: compila com /O2 como na main (cerca de 30 min)
+        type: boolean
+        default: false
   push:
     branches: [main]
     paths: ['src/**', 'vk/**', 'web/**', 'data/**', 'tools/gen*.sh', 'tools/katana.manifest', 'tools/wintest/**', 'build.bat', '.github/workflows/windows.yml']
@@ -14,7 +19,7 @@ permissions:
 jobs:
   build:
     env:
-      KATANA_OPT: ${{ github.ref_name == 'main' && '/O2' || '/Od' }}      # fora da main so confere: sem otimizacao
+      KATANA_OPT: ${{ (github.ref_name == 'main' || inputs.otimizado) && '/O2' || '/Od' }}      # fora da main so confere: sem otimizacao
     runs-on: windows-latest
     timeout-minutes: 60
     steps:
@@ -38,7 +43,7 @@ jobs:
           key: ${{ steps.feito.outputs.cache-primary-key }}
       - uses: actions/upload-artifact@v4
         with:
-          name: katana-windows${{ github.ref_name != 'main' && '-lento' || '' }}
+          name: katana-windows${{ (github.ref_name != 'main' && !inputs.otimizado) && '-lento' || '' }}
           path: katana.exe
           if-no-files-found: error
       - name: Testes sem modelo

@@ -9,6 +9,9 @@
 #include <string.h>
 #pragma GCC push_options
 #pragma GCC optimize("no-fast-math")
+#ifdef __clang__
+#pragma float_control(precise, on, push)
+#endif
 #include "studio/api.h"
 #include "geo.h"
 #include "core.c"       /* malha, mapa de arestas, conferencia */
@@ -25,4 +28,7 @@
 #include "uv.c"         /* planificacao e empacotamento */
 #include "glb.c"        /* cena, GLB */
 #include "kinds.c"      /* pecas que o modelo pede pelo nome */
+#ifdef __clang__
+#pragma float_control(pop)
+#endif
 #pragma GCC pop_options

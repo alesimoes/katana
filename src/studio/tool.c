@@ -16,7 +16,7 @@ static const char CT_STUDIO_PROPS[] =
     "\"style\": {\"type\": \"string\", \"enum\": [\"straight\", \"wavy\", \"curly\", \"coily\", \"back\", \"crop\", \"fade\", \"buzz\"], \"description\": \"For draw: the hair\"}, "
     "\"out\": {\"type\": \"string\", \"description\": \"For draw: the PNG to write\"}";
 static const char CT_STUDIO_REQ[] = "\"op\"";
-#ifndef _WIN32
+static void stu_tmpname(char *o, size_t cap) { const char *t = getenv("TMPDIR"); snprintf(o, cap, "%s/katana-studio-XXXXXX", t && *t && strlen(t) < 500 ? t : "/tmp"); }
 /* o desenho roda noutro processo e precisa da placa: o agente solta a dele antes, se o contexto do modelo tem casa na RAM, e a recompoe */
 static int stu_card_free(void) { Model *m = g_agent_m; return m && !g_in_sub && gpu_suspendable(m) && gpu_ctx_in_ram(m) && gpu_suspend(m); }
 static void stu_card_back(int freed) { if (freed) gpu_resume(g_agent_m); }
@@ -31,12 +31,8 @@ static void ct_studio_draw(const char *js, const char *end, char *out, size_t ca
     }
     free(file); free(style); free(dst); free(res);
 }
-#endif
 static void ct_studio(const char *js, const char *end, char *out, size_t cap) {
-#ifdef _WIN32
-    (void)js; (void)end; snprintf(out, cap, "error: Studio only works on Linux");
-#else
-    char *op = ct_str(js, end, "op"), *dir = ct_str(js, end, "folder"), *txt = NULL, *res = NULL, tmp[] = "/tmp/katana-studio-XXXXXX"; int made = 0;
+    char *op = ct_str(js, end, "op"), *dir = ct_str(js, end, "folder"), *txt = NULL, *res = NULL, tmp[600]; int made = 0;
     const char *vs, *ve; char self[1100], qb[1200], qd[4200], cmd[6000]; const ssize_t n = readlink("/proc/self/exe", self, sizeof self - 1);
     if (op && !strcmp(op, "draw")) { free(op); free(dir); ct_studio_draw(js, end, out, cap); return; }
     const int make = op && !strcmp(op, "make"), cat = op && !strcmp(op, "catalog");
@@ -48,7 +44,7 @@ static void ct_studio(const char *js, const char *end, char *out, size_t cap) {
     int k = snprintf(cmd, sizeof cmd, "%s studio %s%s%s", qb, op, cat ? "" : " ", cat ? "" : qd);
     if (make && ct_find(js, end, "game", &vs, &ve)) {      /* a descricao vai por arquivo: cabe qualquer tamanho e nada passa pelo shell */
         size_t len = (size_t)(ve - vs); if (*vs == '"') { txt = ct_str(js, end, "game"); if (txt) { vs = txt; len = strlen(txt); } }
-        const int fd = mkstemp(tmp); made = fd >= 0; const int ok = made && write(fd, vs, len) == (ssize_t)len;
+        stu_tmpname(tmp, sizeof tmp); const int fd = mkstemp(tmp); made = fd >= 0; const int ok = made && write(fd, vs, len) == (ssize_t)len;
         if (made) close(fd);
         if (!ok) { snprintf(out, cap, "error: cannot write a temporary file"); goto done; }
         k += snprintf(cmd + k, sizeof cmd - (size_t)k, " --game @%s", tmp);
@@ -64,5 +60,4 @@ static void ct_studio(const char *js, const char *end, char *out, size_t cap) {
 done:
     if (made) unlink(tmp);
     free(op); free(dir); free(txt); free(res);
-#endif
 }

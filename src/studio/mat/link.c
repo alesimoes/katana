@@ -2,9 +2,6 @@
  * So quando o pedido traz "prompt" e os modelos estao na maquina. Sem eles, ou se a geracao falha, quem chama usa o material
  * procedural e diz isso no resultado. A imagem fica em ~/.katana/cache/textures: o estudio refaz as pecas varias vezes e cada
  * imagem custa minutos. KATANA_RENDER_BIN troca o executavel (teste sem modelo), como na ferramenta Render. */
-#ifdef _WIN32
-static int mtl_render(const char *prompt, uint32_t seed, char *path, size_t cap, char *why, size_t wcap) { (void)prompt; (void)seed; (void)path; (void)cap; snprintf(why, wcap, "the image generator is not available on Windows yet"); return 0; }
-#else
 #ifdef MTL_ALONE      /* teste isolado: sem o resto do katana */
 static int mod_on(const char *name) { (void)name; return 0; }
 static const char *models_dir(void) { return "."; }
@@ -33,4 +30,3 @@ static int mtl_render(const char *prompt, uint32_t seed, char *path, size_t cap,
     if (rc != 0 || stat(path, &st) || st.st_size <= 0) { remove(path); snprintf(why, wcap, "the image generator failed: %.90s", tail); return 0; }
     return 1;
 }
-#endif

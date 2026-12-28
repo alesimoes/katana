@@ -9,6 +9,7 @@ cd "$T" || exit 1
 export HOME="$T/home"; mkdir -p "$HOME/.katana/plugins"
 ln -s "$R/plugins/godot" "$HOME/.katana/plugins/godot"; ln -s "$R/plugins/unreal" "$HOME/.katana/plugins/unreal"
 unset KATANA_GODOT KATANA_UNREAL KATANA_GAME_ENGINES KATANA_CHROME
+BR=0; if "$K" game engines 2>/dev/null | grep -q '^web: ready'; then BR=1; fi      # ha navegador nesta maquina
 N=0; F=0
 has() { N=$((N+1)); if printf '%s' "$2" | grep -qF -- "$3"; then echo "ok   $1"; else echo "FAIL $1: wanted [$3] in:"; printf '%s\n' "$2" | sed 's/^/     /'; F=$((F+1)); fi; }
 hasnt() { N=$((N+1)); if printf '%s' "$2" | grep -qF -- "$3"; then echo "FAIL $1: unexpected [$3]"; F=$((F+1)); else echo "ok   $1"; fi; }
@@ -28,15 +29,16 @@ o=$(g poker cards --no-open); has "poker is written" "$o" "cards/index.html"; ha
 o=$(g poker cards --no-open); has "poker never overwrites a given folder" "$o" "already exists"
 has "poker brief is clean" "$("$K" brief check cards/KATANA.md 2>&1)" "0 error(s)"
 if command -v node >/dev/null; then has "poker rules" "$(node cards/tests.js)" ", 0 failed"; fi
-if command -v google-chrome >/dev/null || command -v chromium >/dev/null; then o=$(g check cards); has "poker passes the check" "$o" "game check: ok"; fi
+if [ $BR = 1 ]; then o=$(g check cards); has "poker passes the check" "$o" "game check: ok"; fi
 
 o=$(KATANA_MODULES=-pokertable g poker off --no-open); has "pokertable off: not offered" "$o" "rc=2"
 
 # navegador
 o=$(KATANA_CHROME=/nope g check lantern); has "no browser: not run" "$o" "game check: NOT RUN"; has "no browser: 3" "$o" "rc=3"
 printf '#!/bin/sh\necho "cannot open the thing" >&2\nexit 1\n' > dead.sh; chmod +x dead.sh
-o=$(KATANA_CHROME="$T/dead.sh" g check lantern); has "browser that dies" "$o" "browser: cannot open the thing"; has "browser that dies fails" "$o" "rc=1"
-if command -v google-chrome >/dev/null || command -v chromium >/dev/null; then
+DEAD=dead.sh; case $K in *.exe) DEAD=dead.bat; printf '@echo cannot open the thing 1>&2\r\n@exit /b 1\r\n' > dead.bat ;; esac
+o=$(KATANA_CHROME="$T/$DEAD" g check lantern); has "browser that dies" "$o" "browser: cannot open the thing"; has "browser that dies fails" "$o" "rc=1"
+if [ $BR = 1 ]; then
   o=$(g check lantern); has "skeleton passes untouched" "$o" "game check: ok, 0 warning(s)"; has "skeleton: tests ran" "$o" "tests: ok"; has "skeleton: canvas" "$o" "canvas: 640x400"; has "skeleton: 0" "$o" "rc=0"
   has "picture saved" "$(ls lantern/.katana/game)" "shot.png"; hasnt "profile removed" "$(ls lantern/.katana/game)" "profile-"
   v() { rm -rf v; cp -r lantern v; }
@@ -91,6 +93,9 @@ o=$(g sheet --out s/h3.png s/a.png --cell 16); has "sprite larger than the cell"
 # plugins com motores de mentira (o que o motor real escreve: docs/games.md, secao 8)
 o=$(env PATH="$PATH" "$K" game engines 2>&1); has "engines lists the plugins" "$o" "unreal: "
 export FAKE_LOG="$T/args.txt" KATANA_GODOT="$R/plugins/godot/test/fake_engine.sh"
+# no Windows so .exe e .bat sao programas: o motor de mentira ganha um .bat que chama o sh
+bat() { printf '@"%s" "%s" %%*\r\n' "$(cygpath -m "$(command -v sh)")" "$(cygpath -m "$1")" > "$2"; }
+UP=Linux; case $K in *.exe) UP=Win64; bat "$KATANA_GODOT" "$T/godot.bat"; KATANA_GODOT="$T/godot.bat" ;; esac
 g new gd --engine godot --title Lantern >/dev/null
 o=$(KATANA_GODOT=/nope g check gd); has "godot missing: not run" "$o" "NOT RUN"; has "godot missing: 3" "$o" "rc=3"
 o=$(g check gd --no-shot); has "godot check ok" "$o" "game check: ok"; has "godot import first" "$(head -1 args.txt)" "--headless --path gd --import"; has "godot scene bounded" "$(tail -1 args.txt)" "--quit-after 120"
@@ -101,12 +106,13 @@ o=$(FAKE_MODE=exit g check gd --no-shot); has "godot tests fail" "$o" "FAIL a ru
 o=$(FAKE_MODE=hang g run gd --timeout 1); has "godot hang" "$o" "did not end in 1 seconds"
 o=$(FAKE_MODE=crash g run gd); has "godot crash" "$o" "the engine crashed"
 mkdir -p ue5/Engine/Binaries/Linux ue5/Engine/Build/BatchFiles/Linux; cp "$R/plugins/unreal/test/fake_engine.sh" ue5/Engine/Binaries/Linux/UnrealEditor-Cmd; cp "$R/plugins/unreal/test/fake_engine.sh" ue5/Engine/Build/BatchFiles/Linux/Build.sh
+UE="$T/ue5"; if [ $UP = Win64 ]; then mkdir -p ue5/Engine/Binaries/Win64; UE="$UE/Engine/Binaries/Win64/UnrealEditor-Cmd.bat"; bat "$R/plugins/unreal/test/fake_engine.sh" "$UE"; cp "$UE" ue5/Engine/Build/BatchFiles/Build.bat; fi
 echo '{"MajorVersion": 5, "MinorVersion": 6, "PatchVersion": 1}' > ue5/Engine/Build/Build.version
 g new ue --engine unreal --title Lantern >/dev/null
 o=$(g check ue); has "unreal missing: rules still tested" "$o" "tests: "; has "unreal missing: 3" "$o" "rc=3"
-export KATANA_UNREAL="$T/ue5"; : > args.txt
+export KATANA_UNREAL="$UE"; : > args.txt
 has "unreal version" "$("$K" game engines 2>&1)" "version 5.6.1"
-o=$(g check ue); has "unreal check ok" "$o" "game check: ok"; has "unreal builds the editor target" "$(cat args.txt)" "LanternEditor Linux Development -Project="; has "unreal without the card" "$(cat args.txt)" "-run=CompileAllBlueprints -ProjectOnly -nullrhi"
+o=$(g check ue); has "unreal check ok" "$o" "game check: ok"; has "unreal builds the editor target" "$(cat args.txt)" "LanternEditor $UP Development -Project="; has "unreal without the card" "$(cat args.txt)" "-run=CompileAllBlueprints -ProjectOnly -nullrhi"
 o=$(FAKE_MODE=compile g check ue); has "unreal C++ error" "$o" "GameBoard.cpp:12:5: error"; hasnt "unreal stops at the build" "$o" "blueprints: ok"
 o=$(FAKE_MODE=blueprint g check ue); has "unreal blueprint error, no time stamp" "$o" "error: LogBlueprint: [Compiler]"
 o=$(FAKE_MODE=python g script ue Content/Python/build_map.py --editor); has "unreal python error" "$o" "error: LogPython: NameError"; has "unreal python log" "$o" "map built"; has "unreal full editor" "$(tail -1 args.txt)" "-ExecutePythonScript="

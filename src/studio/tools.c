@@ -2,11 +2,8 @@
  * Cada parte registra a sua (src/studio/<parte>/tool.c, no modulo dela); aqui ficam o ajudante comum e as que nao sao de uma parte so.
  * O trabalho roda noutro processo (o proprio binario): defeito numa peca nao derruba a conversa. O que ainda nao existe responde
  * "not available" com o que usar no lugar; nenhuma ferramenta finge um resultado. */
-#ifdef _WIN32
-#define STT_TOOL(fn, ...) static void fn(const char *js, const char *end, char *out, size_t cap) { (void)js; (void)end; snprintf(out, cap, "error: the studio only works on Linux"); }
-#else
 #define STT_TOOL(fn, ...) static void fn(const char *js, const char *end, char *out, size_t cap) __VA_ARGS__
-typedef struct { StB cmd; char tmp[40]; int bad, card; } StRun;      /* linha de comando em construcao e o arquivo temporario do pedido; card: o comando desenha na placa */
+typedef struct { StB cmd; char tmp[600]; int bad, card; } StRun;      /* linha de comando em construcao e o arquivo temporario do pedido; card: o comando desenha na placa */
 static void stt_word(StRun *r, const char *w) { const size_t n = strlen(w) * 4 + 8; char *q = malloc(n); if (!q || !shq(w, q, n)) r->bad = 1; else sb_f(&r->cmd, "%s%s", r->cmd.n ? " " : "", q); free(q); }
 static StRun stt_new(const char *sub) {      /* katana <sub> ... */
     StRun r = {{0}, "", 0}; char self[1100]; const ssize_t n = readlink("/proc/self/exe", self, sizeof self - 1); if (n <= 0) { r.bad = 1; return r; }
@@ -15,7 +12,7 @@ static StRun stt_new(const char *sub) {      /* katana <sub> ... */
 /* argumento do pedido -> opcao do comando; opt NULL = posicional */
 static void stt_opt(StRun *r, const char *js, const char *end, const char *key, const char *opt) { char *v = ct_str(js, end, key); if (v && v[0]) { if (opt) stt_word(r, opt); stt_word(r, v); } free(v); }
 static void stt_file(StRun *r, const char *s, size_t n) {      /* o pedido vai por arquivo: qualquer tamanho, nada passa pelo shell */
-    snprintf(r->tmp, sizeof r->tmp, "/tmp/katana-studio-XXXXXX"); const int fd = mkstemp(r->tmp); if (fd < 0) { r->tmp[0] = 0; r->bad = 1; return; }
+    stu_tmpname(r->tmp, sizeof r->tmp); const int fd = mkstemp(r->tmp); if (fd < 0) { r->tmp[0] = 0; r->bad = 1; return; }
     if (write(fd, s, n) != (ssize_t)n) r->bad = 1;
     close(fd);
 }
@@ -46,27 +43,24 @@ static void stt_part(const char *js, const char *end, char *out, size_t cap, con
         const char *p = ct_obj(js, end), *e = p ? ct_skip(p, end) : NULL, *a, *b; if (!e) { snprintf(out, cap, "error: the arguments are not a JSON object. Example: %s", ex); goto done; }
         StB s = {0}; sb_f(&s, "{"); if (as && ct_find(js, end, "file", &a, &b)) { sb_f(&s, "\"%s\":", as); sb_add(&s, a, (size_t)(b - a)); sb_f(&s, ","); }
         sb_add(&s, p + 1, (size_t)(e - p - 1));
-        StRun r = stt_new("studio"); stt_word(&r, "part"); stt_word(&r, k); stt_word(&r, dst); stt_file(&r, s.p, s.n); char at[60]; snprintf(at, sizeof at, "@%s", r.tmp); stt_word(&r, at); free(s.p); stt_go(&r, out, cap);
+        StRun r = stt_new("studio"); stt_word(&r, "part"); stt_word(&r, k); stt_word(&r, dst); stt_file(&r, s.p, s.n); char at[610]; snprintf(at, sizeof at, "@%s", r.tmp); stt_word(&r, at); free(s.p); stt_go(&r, out, cap);
     }
 done:
     free(kind); free(dst); free(file);
 }
-#endif
 
 /* ---- tecnicas de desenho: uma ferramenta por tecnica, pelo encaixe "studio.tech" (studio/api.h) ---- */
 #define STT_NOTYET " If this katana does not have it yet, the call only says so and writes nothing."
 #define STT_AUTO " Without part, every material whose class asks for it gets it."
 #define STT_FPART "\"file\": {\"type\": \"string\", \"description\": \"The .glb\"}, \"part\": {\"type\": \"string\", \"description\": \"Its material: the name or #number listed by StudioParts\"}, \"out\": {\"type\": \"string\", \"description\": \"File to write\"}"
-#ifndef _WIN32
 static void stt_tech(const char *js, const char *end, char *out, size_t cap, const char *name, const char *now) {
     const StTech *t = stu_tech(name);
     if (!t || !t->make) { snprintf(out, cap, "not available: %s is not built in this katana yet (docs/studio/representation.md). Nothing was written.\nnext: %s", name, now); return; }
     char *d = stt_need(js, end, "out", t->example, out, cap); if (!d) return;
     const char *p = ct_obj(js, end), *e = p ? ct_skip(p, end) : NULL; StRun r = stt_new("studio"); stt_word(&r, "part"); stt_word(&r, name); stt_word(&r, d); free(d);
     if (e) stt_file(&r, p, (size_t)(e - p)); else r.bad = 1;
-    char at[60]; snprintf(at, sizeof at, "@%s", r.tmp); stt_word(&r, at); r.card = !strcmp(name, "hair"); stt_go(&r, out, cap);
+    char at[610]; snprintf(at, sizeof at, "@%s", r.tmp); stt_word(&r, at); r.card = !strcmp(name, "hair"); stt_go(&r, out, cap);
 }
-#endif
 #define STT_TECH(fn, name, now) STT_TOOL(fn, { stt_tech(js, end, out, cap, name, now); })
 static const char STT_KEEP[] = "tell the user; the choice for this part can already be recorded with StudioParts, and StudioRender draws a preview of the triangles";
 static const char CT_STCLUS_DESC[] = "Triangle clusters: split a dense model into clusters with continuous level of detail, so millions of triangles can be drawn." STT_NOTYET;
@@ -123,7 +117,7 @@ static const char CT_STCOMP_PROPS[] =
     "\"light\": {\"type\": \"string\"}, \"out\": {\"type\": \"string\", \"description\": \"Folder for the pictures\"}";
 STT_TOOL(ct_stcomp, {
     const char *p = ct_obj(js, end), *e = p ? ct_skip(p, end) : NULL; if (!e) { snprintf(out, cap, "error: the arguments are not a JSON object"); return; }
-    StRun r = stt_new("studio"); stt_word(&r, "compare"); stt_file(&r, p, (size_t)(e - p)); char at[60]; snprintf(at, sizeof at, "@%s", r.tmp); stt_word(&r, at); stt_go(&r, out, cap);
+    StRun r = stt_new("studio"); stt_word(&r, "compare"); stt_file(&r, p, (size_t)(e - p)); char at[610]; snprintf(at, sizeof at, "@%s", r.tmp); stt_word(&r, at); stt_go(&r, out, cap);
 })
 
 /* ---- testar e jogar: jogo do estudio (game.json) ou projeto de motor ---- */

@@ -56,9 +56,7 @@ static int tq_splats_load(TqSplats *g, const char *path, char *err, size_t cap) 
         }
         if (g->n && !gs) tq_cloud_size(g); ok = g->n > 0; if (!ok) snprintf(err, cap, "%s: every point is transparent", path); }
 out:
-#ifndef _WIN32
     munmap((void *)(uintptr_t)b, (size_t)sz);
-#endif
     if (!ok) tq_splats_free(g);
     return ok;
 }

@@ -707,7 +707,7 @@ static void mcp_load_prompts(McpSrv *s) {
 /* o comando existe? (sem '/', procura no PATH) */
 static int mcp_which(const char *cmd) {
 #ifdef _WIN32
-    (void)cmd; return 1;
+    return win_which(cmd, NULL, 0);
 #else
     if (strchr(cmd, '/')) return access(cmd, X_OK) == 0;
     const char *path = getenv("PATH");

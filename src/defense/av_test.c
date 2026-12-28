@@ -48,6 +48,11 @@ static void avt_fuzz(const uint8_t *p, size_t n, const char *name, int rounds) {
 static void avt_make(const char *dir, int n) { char f[400], t[3000]; mkdir(avt_path(dir), 0700); for (int i = 0; i < n; i++) { size_t k = 0; for (int j = 0; j < 60; j++) k += (size_t)snprintf(t + k, sizeof t - k, "line %d of document %d, plain words only\n", j, i); snprintf(f, sizeof f, "%s/doc%02d.txt", dir, i); avt_write(f, t, k); } }
 /* imita o EFEITO de uma cifragem (bytes sorteados no lugar do texto e extensao nova) nos arquivos docNN.txt que avt_make criou na pasta do teste */
 static void avt_scramble(const char *dir, int n, int us) { char f[400], g[420]; uint8_t b[2400]; for (int i = 0; i < n; i++) { avt_rand(b, sizeof b); snprintf(f, sizeof f, "%s/doc%02d.txt", dir, i); snprintf(g, sizeof g, "%s.zzlocked", f); if (access(avt_path(f), F_OK) != 0) continue; avt_write(f, b, sizeof b); if (rename(avt_path(f), avt_path(g)) != 0) return; if (us) usleep((useconds_t)us); } }
+#ifdef _WIN32
+#define AVT_MODE(st) 1                      /* sem bits POSIX */
+#else
+#define AVT_MODE(st) (((st).st_mode & 0777) == 0640)
+#endif
 static int avt_rm(const char *path) { DIR *d = opendir(path); for (struct dirent *e; d && (e = readdir(d)); ) { if (!strcmp(e->d_name, ".") || !strcmp(e->d_name, "..")) continue; char p[4300]; struct stat st; snprintf(p, sizeof p, "%s/%s", path, e->d_name); if (lstat(p, &st) == 0 && S_ISDIR(st.st_mode)) avt_rm(p); else unlink(p); } if (d) closedir(d); return rmdir(path); }
 static int av_run_op(const char *op, const char *path, const char *id, const char *action, int sec, char *out, size_t cap);
 static int av_selftest(void) {
@@ -91,7 +96,7 @@ static int av_selftest(void) {
     { char qf[4400]; size_t m = 0; snprintf(qf, sizeof qf, "%s/%s.q", av_state("quarantine"), id); uint8_t *q = av_slurp(qf, 4096, &m, NULL); avt("stored copy is not the original bytes", q && m == en && memcmp(q, ei, en)); free(q); }
     avt("list", av_run_op("quarantine_list", NULL, NULL, NULL, 0, out, cap) == 0 && strstr(out, id)); avt("id with a path is refused", av_run_op("restore", NULL, "../x", NULL, 0, out, cap) == 1);
     avt_write("box/eicar.com", "x", 1); avt("restore does not overwrite", av_run_op("restore", NULL, id, NULL, 0, out, cap) == 1 && strstr(out, "already exists")); unlink(efp); avt("restore", av_run_op("restore", NULL, id, NULL, 0, out, cap) == 0);
-    { size_t m = 0; struct stat st; uint8_t *q = av_slurp(efp, 4096, &m, &st); avt("restored equal, with its mode", q && m == en && !memcmp(q, ei, en) && (st.st_mode & 0777) == 0640); free(q); }
+    { size_t m = 0; struct stat st; uint8_t *q = av_slurp(efp, 4096, &m, &st); avt("restored equal, with its mode", q && m == en && !memcmp(q, ei, en) && AVT_MODE(st)); free(q); }
     av_run_op("quarantine", efp, NULL, NULL, 0, out, cap); { const char *q = strstr(out, "\nid "); if (q) snprintf(id, sizeof id, "%.*s", (int)strcspn(q + 4, ","), q + 4); } avt("erase for good", av_run_op("quarantine_delete", NULL, id, NULL, 0, out, cap) == 0 && av_run_op("quarantine_list", NULL, NULL, NULL, 0, out, cap) == 0 && strstr(out, "empty"));
     /* ransomware: so dentro da pasta do teste */
     avt_make("docs", 20); const char *docs = avt_path("docs"); char dp[600]; snprintf(dp, sizeof dp, "%s", docs); avt("decoys", av_run_op("decoys", dp, NULL, "create", 0, out, cap) == 0 && strstr(out, "4 decoy(s) created")); avt("baseline", av_run_op("baseline", dp, NULL, NULL, 30, out, cap) == 0 && strstr(out, "20 files")); avt("healthy folder", av_run_op("ransom_check", dp, NULL, NULL, 30, out, cap) == 0 && strstr(out, "no sign of mass"));

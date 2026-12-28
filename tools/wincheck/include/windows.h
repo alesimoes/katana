@@ -175,6 +175,14 @@ typedef DWORD(WINAPI *LPTHREAD_START_ROUTINE)(LPVOID); typedef BOOL(WINAPI *PHAN
 #define ERROR_FILE_EXISTS 80L
 #define ERROR_BROKEN_PIPE 109L
 #define ERROR_ALREADY_EXISTS 183L
+#define ERROR_MORE_DATA 234L
+#define HKEY_CURRENT_USER ((HKEY)(ULONG_PTR)0x80000001)
+#define HKEY_LOCAL_MACHINE ((HKEY)(ULONG_PTR)0x80000002)
+#define KEY_READ 0x20019
+#define KEY_WOW64_64KEY 0x0100
+#define KEY_WOW64_32KEY 0x0200
+#define REG_SZ 1
+#define REG_EXPAND_SZ 2
 #define ERROR_IO_PENDING 997L
 #define ERROR_TIMEOUT 1460L
 #define CTRL_C_EVENT 0
@@ -206,6 +214,7 @@ W(BOOL) GetConsoleMode(HANDLE, LPDWORD); W(BOOL) SetConsoleMode(HANDLE, DWORD); 
 W(BOOL) QueryPerformanceCounter(LARGE_INTEGER *); W(BOOL) QueryPerformanceFrequency(LARGE_INTEGER *); W(DWORD) GetTickCount(void); W(ULONGLONG) GetTickCount64(void); W(void) GetSystemTimeAsFileTime(LPFILETIME); W(void) GetSystemTimePreciseAsFileTime(LPFILETIME); W(void) GetLocalTime(LPSYSTEMTIME);
 W(BOOL) GlobalMemoryStatusEx(LPMEMORYSTATUSEX); W(void) GetSystemInfo(LPSYSTEM_INFO); W(void) GetNativeSystemInfo(LPSYSTEM_INFO); W(BOOL) GetLogicalProcessorInformation(PSYSTEM_LOGICAL_PROCESSOR_INFORMATION, PDWORD); W(DWORD) GetModuleFileNameA(HMODULE, LPSTR, DWORD); W(HMODULE) GetModuleHandleA(LPCSTR); W(HMODULE) LoadLibraryA(LPCSTR); W(BOOL) FreeLibrary(HMODULE); W(FARPROC) GetProcAddress(HMODULE, LPCSTR); W(BOOL) GetComputerNameA(LPSTR, LPDWORD); W(DWORD) FormatMessageA(DWORD, LPCVOID, DWORD, DWORD, LPSTR, DWORD, va_list *); W(HLOCAL) LocalFree(HLOCAL); W(DWORD) SearchPathA(LPCSTR, LPCSTR, LPCSTR, DWORD, LPSTR, LPSTR *);
 W(UINT) GetDriveTypeA(LPCSTR); W(int) MultiByteToWideChar(UINT, DWORD, LPCSTR, int, LPWSTR, int); W(int) WideCharToMultiByte(UINT, DWORD, LPCWSTR, int, LPSTR, int, LPCSTR, LPBOOL); W(BOOL) Beep(DWORD, DWORD); W(BOOL) MessageBeep(UINT); W(BOOL) IsDebuggerPresent(void);
+W(LONG) RegOpenKeyExA(HKEY, LPCSTR, DWORD, DWORD, HKEY *); W(LONG) RegEnumValueA(HKEY, DWORD, LPSTR, LPDWORD, LPDWORD, LPDWORD, BYTE *, LPDWORD); W(LONG) RegCloseKey(HKEY);
 /* nomes de gdi, user e winbase que chocam com nomes curtos */
 W(BOOL) Rectangle(HDC, int, int, int, int); W(BOOL) Ellipse(HDC, int, int, int, int); W(BOOL) Arc(HDC, int, int, int, int, int, int, int, int); W(BOOL) LineTo(HDC, int, int);
 #undef W

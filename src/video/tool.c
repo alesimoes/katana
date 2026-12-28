@@ -15,10 +15,6 @@ static const char CT_VIDEO_PROPS[] =
     "\"detail\": {\"type\": \"string\", \"description\": \"low, normal (default) or high: high to read small text, with fewer frames\"}";
 static const char CT_VIDEO_REQ[] = "\"file_path\"";
 
-#ifdef _WIN32
-static void ct_video(const char *js, const char *end, char *out, size_t cap) { (void)js; (void)end; snprintf(out, cap, "error: not available on Windows yet"); }
-static int video_main(int argc, char **argv) { (void)argc; (void)argv; fprintf(stderr, "katana video: only on Linux\n"); return 2; }
-#else
 typedef struct { const char *q, *from, *to; int frames, box, allow_side; } VdReq;
 /* prepara a faixa e a analise; 0 = erro em err */
 static VdScan *vd_prepare(const char *path, const VdReq *r, VdMeta *m, char *err, size_t ecap) {
@@ -136,4 +132,3 @@ static int video_main(int argc, char **argv) {
     vd_run_tool(path, &r, out, sizeof out); puts(out);
     return strncmp(out, "error:", 6) ? 0 : 1;
 }
-#endif

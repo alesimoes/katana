@@ -7,6 +7,9 @@
 #include <stdarg.h>
 #pragma GCC push_options
 #pragma GCC optimize("no-fast-math")
+#ifdef __clang__
+#pragma float_control(precise, on, push)
+#endif
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"      /* snd_make so tem quem chame quando a espinha esta presente; a conferencia tambem */
 #include "core.c"       /* memoria, erros, filtros, osciladores, eventos, JSON */
@@ -18,6 +21,9 @@
 #include "music.c"      /* composicao, camadas, partitura */
 #include "make.c"       /* o criador */
 #pragma GCC diagnostic pop
+#ifdef __clang__
+#pragma float_control(pop)
+#endif
 #pragma GCC pop_options
 #define ST_MAKER_AUDIO snd_make, SND_KINDS, \
     "sounds and music (.wav); \"type\" picks the variant and a wrong one lists them all; music has \"mood\" and \"layer\"", \

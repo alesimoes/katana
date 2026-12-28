@@ -44,11 +44,10 @@ static char *game_skill_text(void) { return GAME_SKILL_B64[0] ? (char *)gm_b64(G
 
 static int gm_isfile(const char *p) { struct stat st; return stat(p, &st) == 0 && S_ISREG(st.st_mode); }
 
-#ifdef _WIN32
-static int game_main(int argc, char **argv) { (void)argc; (void)argv; fprintf(stderr, "katana game: only on Linux\n"); return 2; }
-#else
+#ifndef _WIN32
 #include <fnmatch.h>
 #include <sys/resource.h>
+#endif
 
 /* ======== plugins de motor de jogo: <pasta>/<nome>/game ("marker: <glob>" por linha) e <pasta>/<nome>/run ======== */
 typedef struct { char name[64], dir[1200], marker[200]; } GamePlug;
@@ -89,6 +88,20 @@ static const GamePlug *gm_plug_for(const char *dir, const GamePlug *v, int n) {
     }
     return NULL;
 }
+/* ======== navegador sem tela, pelo canal de depuracao ======== */
+typedef struct { char text[420]; int n; } GmMsg;
+typedef struct {
+#ifdef _WIN32
+    HANDLE to_h, from_h;
+#endif
+    pid_t pid; int to, from; char *b; size_t n, cap; int id, loaded; char sess[80];
+    const char *dir, *abs, *furl;                      /* a pasta como foi pedida, o caminho real e o file:// dela */
+    GmMsg err[12]; int nerr, more, dialogs, module_blocked;
+} GmWeb;
+
+#ifdef _WIN32
+#include "app/game_win.c"
+#else
 /* roda <plugin>/run <verbo> <argumentos> no lugar deste processo; so volta se falhar */
 static int gm_plug_exec(const GamePlug *g, const char *verb, int argc, char **argv) {
     char run[1300]; snprintf(run, sizeof run, "%s/run", g->dir);
@@ -100,14 +113,6 @@ static int gm_plug_exec(const GamePlug *g, const char *verb, int argc, char **ar
     fprintf(stderr, "error: cannot run %s: %s\n", run, strerror(errno));
     return 3;
 }
-
-/* ======== navegador sem tela, pelo canal de depuracao ======== */
-typedef struct { char text[420]; int n; } GmMsg;
-typedef struct {
-    pid_t pid; int to, from; char *b; size_t n, cap; int id, loaded; char sess[80];
-    const char *dir, *abs, *furl;                      /* a pasta como foi pedida, o caminho real e o file:// dela */
-    GmMsg err[12]; int nerr, more, dialogs, module_blocked;
-} GmWeb;
 
 static const char *gm_chrome(void) {
     static const char *const c[] = {"google-chrome", "google-chrome-stable", "chromium", "chromium-browser", NULL};
@@ -151,6 +156,16 @@ static void gm_web_stop(GmWeb *w) {
     }
     free(w->b); w->b = NULL;
 }
+static ssize_t gm_out(GmWeb *w, const char *p, size_t n) { return write(w->to, p, n); }
+/* bytes do navegador; 0 = nada ate o prazo ou ele sumiu */
+static ssize_t gm_in(GmWeb *w, char *p, size_t n, double left) {
+    struct pollfd pf = {w->from, POLLIN, 0};
+    const int pr = poll(&pf, 1, (int)(left * 1000) + 1);
+    if (pr < 0 && errno == EINTR) return -1;
+    if (pr <= 0) return 0;
+    const ssize_t r = read(w->from, p, n); return r > 0 ? r : 0;
+}
+#endif
 /* file:///pasta/x.js -> x.js dentro da pasta pedida, para o Read e o Edit acharem o arquivo */
 static void gm_where(const GmWeb *w, const char *url, int line, char *out, size_t cap) {
     out[0] = 0; if (!url || !*url) return;
@@ -211,7 +226,7 @@ static int gm_send(GmWeb *w, const char *method, const char *params, int in_page
     if (in_page && w->sess[0]) { mcp_bputs(&b, "\"sessionId\":"); mcp_besc(&b, w->sess); mcp_bputs(&b, ","); }
     mcp_bputs(&b, "\"params\":"); mcp_bputs(&b, params); mcp_bputs(&b, "}");
     size_t o = 0; int ok = 1;
-    while (o < b.n + 1) { const ssize_t r = write(w->to, b.p + o, b.n + 1 - o); if (r <= 0) { if (r < 0 && errno == EINTR) continue; ok = 0; break; } o += (size_t)r; }
+    while (o < b.n + 1) { const ssize_t r = gm_out(w, b.p + o, b.n + 1 - o); if (r <= 0) { if (r < 0 && errno == EINTR) continue; ok = 0; break; } o += (size_t)r; }
     free(b.p);
     return ok ? id : 0;
 }
@@ -221,13 +236,10 @@ static char *gm_wait(GmWeb *w, int id, double deadline) {
         char *z = w->n ? memchr(w->b, 0, w->n) : NULL;
         if (!z) {
             const double left = deadline - now_sec(); if (left <= 0) return NULL;
-            struct pollfd pf = {w->from, POLLIN, 0};
-            const int pr = poll(&pf, 1, (int)(left * 1000) + 1);
-            if (pr < 0 && errno == EINTR) continue;
-            if (pr <= 0) return NULL;
             if (w->cap - w->n < 65536) { w->cap = w->cap * 2 + 131072; w->b = realloc(w->b, w->cap); if (!w->b) die("sem memoria"); }
-            const ssize_t r = read(w->from, w->b + w->n, w->cap - w->n);
-            if (r <= 0) return NULL;
+            const ssize_t r = gm_in(w, w->b + w->n, w->cap - w->n, left);
+            if (r < 0) continue;
+            if (!r) return NULL;
             w->n += (size_t)r;
             continue;
         }
@@ -295,8 +307,8 @@ static int gm_measure(const Img *i0, const Img *i1, int x0, int y0, int x1, int 
     if (x1 > i1->w) x1 = i1->w;
     if (y1 > i1->h) y1 = i1->h;
     if (x1 <= x0 || y1 <= y0) { printf("error: the canvas is outside the window or has no size\n"); return 1; }
-    char bg[8] = ""; const long area = (long)(x1 - x0) * (y1 - y0), drawn = gm_drawn(i1, x0, y0, x1, y1, bg);
-    printf("drawn: %ld of %ld pixels differ from the background %s (%.1f%%)\n", drawn, area, bg, 100.0 * drawn / area);
+    char bg[8] = ""; const long long area = (long long)(x1 - x0) * (y1 - y0), drawn = gm_drawn(i1, x0, y0, x1, y1, bg);
+    printf("drawn: %lld of %lld pixels differ from the background %s (%.1f%%)\n", drawn, area, bg, 100.0 * drawn / area);
     if (i0 && i0->w == i1->w && i0->h == i1->h) {
         long moved = 0;
         for (int y = y0; y < y1; y++) for (int x = x0; x < x1; x++) moved += memcmp(i0->rgb + 3 * ((size_t)y * i0->w + x), i1->rgb + 3 * ((size_t)y * i1->w + x), 3) != 0;
@@ -339,7 +351,7 @@ static int gm_tests(const char *dir) {
 }
 
 static void gm_url(const char *path, char *out, size_t cap) {      /* caminho absoluto -> file:// com os bytes especiais em %XX */
-    size_t n = (size_t)snprintf(out, cap, "file://");
+    size_t n = (size_t)snprintf(out, cap, path[0] == '/' ? "file://" : "file:///");
     for (const unsigned char *p = (const unsigned char *)path; *p && n + 4 < cap; p++) {
         if (isalnum(*p) || strchr("/-_.~!$&'()*+,;=:@", *p)) out[n++] = (char)*p; else n += (size_t)snprintf(out + n, cap - n, "%%%02X", *p);
     }
@@ -565,7 +577,7 @@ static int gm_sprite(int argc, char **argv) {
         else { fprintf(stderr, "error: --background is auto, none or #rrggbb\n"); free(im.rgba); return 2; }
         const long cut = gm_cut(&im, bg, tol, holes);
         char hex[8]; snprintf(hex, sizeof hex, "#%02x%02x%02x", (int)(bg[0] + 0.5) & 255, (int)(bg[1] + 0.5) & 255, (int)(bg[2] + 0.5) & 255);
-        if (share < 0.6 || cut * 50 < (long)N) { fprintf(stderr, "error: no plain background found: %.0f%% of the border is %s and %.0f%% of the image was removed. Generate the image again asking for a plain flat background, or give --background or --tolerance\n", share * 100, hex, 100.0 * cut / N); free(im.rgba); return 1; }
+        if (share < 0.6 || (long long)cut * 50 < (long long)N) { fprintf(stderr, "error: no plain background found: %.0f%% of the border is %s and %.0f%% of the image was removed. Generate the image again asking for a plain flat background, or give --background or --tolerance\n", share * 100, hex, 100.0 * cut / N); free(im.rgba); return 1; }
         snprintf(how, sizeof how, "background %s removed, %.0f%% of the image", hex, 100.0 * cut / N);
     }
     int x0 = im.w, y0 = im.h, x1 = -1, y1 = -1;
@@ -635,9 +647,13 @@ static int gm_engines(void) {
     static GamePlug v[16]; const int n = gm_plugins(v, 16); fflush(stdout);
     for (int i = 0; i < n; i++) {
         printf("%s: ", v[i].name); fflush(stdout);
+#ifdef _WIN32
+        gm_plug_exec(&v[i], "doctor", 0, NULL);
+#else
         const pid_t p = fork(); int st;
         if (p == 0) _exit(gm_plug_exec(&v[i], "doctor", 0, NULL));
         if (p > 0) waitpid(p, &st, 0);
+#endif
     }
     if (!n) printf("no engine plugins (docs/games.md, section 8)\n");
     return 0;
@@ -705,4 +721,3 @@ static int game_main(int argc, char **argv) {
     if (strcmp(v, "check")) { fprintf(stderr, "error: a browser game has only `katana game check`; it also runs the game and saves a picture\n"); return 2; }
     return gm_check_web(dir, url, shot, tmo);
 }
-#endif

@@ -254,6 +254,15 @@ static int av_kind_of(const uint8_t *p, size_t n, const char *name) {
     if (av_iends(name, ".hta") || av_iends(name, ".htm") || av_iends(name, ".html") || av_iends(name, ".svg") || av_ifind(p, n < 512 ? n : 512, "<html") >= 0) return AVK_HTML;
     return AVK_TEXT;
 }
+/* 1 = byte a byte o katana que esta rodando. A base de conhecimento e as listas de nomes dele citam os textos que as regras procuram; so uma
+ * copia identica escapa das regras, e o resto da analise continua */
+static int av_is_self(const uint8_t *p, size_t n) {
+    char me[1100]; const ssize_t k = readlink("/proc/self/exe", me, sizeof me - 1); if (k <= 0) return 0;
+    me[k] = 0; FILE *f = fopen(me, "rb"); if (!f) return 0;
+    uint8_t *b = malloc(1 << 16); size_t at = 0, g; int same = b != NULL;
+    while (same && (g = fread(b, 1, 1 << 16, f)) > 0) { same = g <= n - at && !memcmp(b, p + at, g); at += g; }
+    free(b); fclose(f); return same && at == n;
+}
 /* nome que engana: extensao dupla, espacos antes da extensao, marca de direcao, programa com nome de documento */
 static void av_name_check(AvRes *r, const char *name, int kind) {
     const char *b = av_basename(name), *e = av_ext(name); static const char *const X[] = {".exe", ".scr", ".com", ".pif", ".bat", ".cmd", ".js", ".jse", ".vbs", ".vbe", ".wsf", ".hta", ".lnk", ".ps1", NULL}, *const D[] = {".pdf", ".doc", ".docx", ".xls", ".xlsx", ".jpg", ".jpeg", ".png", ".txt", ".mp4", ".mp3", ".zip", ".odt", ".csv", ".ppt", ".pptx", ".gif", NULL};
@@ -275,7 +284,8 @@ static void av_analyze(AvRes *r, const uint8_t *p, size_t n, const char *name, i
     if (kind < 0) kind = av_kind_of(p, n, name);
     r->kind = kind;
     av_name_check(r, name, kind);
-    av_rules_run(r, kind, p, n);
+    if (!depth && (kind == AVK_PE || kind == AVK_ELF || kind == AVK_MACHO) && av_is_self(p, n)) AV_FACT(r, "this is the katana that is running: its own lists of malware texts were not counted\n");
+    else av_rules_run(r, kind, p, n);
     switch (kind) {
         case AVK_ELF: av_elf(r, p, n); break;
         case AVK_PE: av_pe(r, p, n); break;

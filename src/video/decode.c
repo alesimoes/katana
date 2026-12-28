@@ -13,6 +13,7 @@ static int vd_is(const char *path) {      /* extensao de video; .ts e .mts com t
 
 #ifndef _WIN32
 #include <sys/resource.h>
+#endif
 static int vd_plugin(char *run, size_t cap) {      /* o executavel `run` do primeiro plugin com o arquivo `video`; a pasta pessoal ganha */
     char dirs[2][1100]; int nd = 0; char h[1000]; agent_home(h, sizeof h);
     snprintf(dirs[nd++], sizeof dirs[0], "%s/.katana/plugins", h);
@@ -58,6 +59,9 @@ static void vd_ppm_feed(VdPpm *s) {
     }
     if (at) { memmove(s->b, s->b + at, s->n - at); s->n -= at; }
 }
+#ifdef _WIN32
+#include "video/decode_win.c"
+#else
 /* roda o plugin sem shell. fn: a saida e PPM; sem fn: texto em out. 0 = erro, com o motivo em err */
 static int vd_run(char *const *argv, int tmo, VdFrameFn fn, void *u, char *out, size_t ocap, int *nframes, char *err, size_t ecap) {
     int po[2], pe[2];
@@ -137,6 +141,7 @@ static int vd_growing(const char *path, const struct stat *st) {
     struct stat s2; usleep(1500000);
     return stat(path, &s2) != 0 || s2.st_size != st->st_size || s2.st_mtime != st->st_mtime;
 }
+#endif
 
 /* abre o arquivo: confere que e um video gravado e le os metadados. 0 = erro em err */
 static int vd_open(const char *path, VdMeta *m, char *err, size_t ecap) {
@@ -173,4 +178,3 @@ static int vd_open(const char *path, VdMeta *m, char *err, size_t ecap) {
     if (!(m->dur >= 0 && m->dur < 1e7)) m->dur = 0;
     return 1;
 }
-#endif

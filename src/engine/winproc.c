@@ -331,8 +331,42 @@ static int wc_pclose(FILE *f) {
     win_job_release(&w); win_close(&w, 0);
     return rc;
 }
+/* system com o mesmo sh. Sem o Git instalado, o cmd.exe da CRT. (system)(cmd) chama sempre o da CRT */
+static int wc_system(const char *cmd) {
+    WinProc w; int rc = -1;
+    if (!win_sh()) return (system)(cmd);
+    if (!win_spawn_sh(&w, cmd, NULL, NULL, WP_OUT_KEEP | WP_ERR_KEEP)) return -1;
+    WaitForSingleObject(w.proc, INFINITE); win_exited(&w, 0, &rc);
+    win_job_release(&w); win_close(&w, 0);
+    return rc;
+}
+#define system(c) wc_system(c)
 #define popen wc_popen
 #define pclose wc_pclose
+
+/* le a saida do filho ate o fim, o prazo (ms), o pedido de parar ou fn devolver 0, e fecha tudo. Devolve o codigo de saida, WIN_LATE ou WIN_STOPPED */
+#define WIN_LATE (-2)
+#define WIN_STOPPED (-3)
+static int win_pump(WinProc *w, int ms, volatile sig_atomic_t *stop, int (*fn)(void *u, const void *b, size_t n), void *u) {
+    static __thread char b[65536]; const ULONGLONG t0 = GetTickCount64(); int rc = 0;
+    for (;;) {
+        const LONGLONG left = ms - (LONGLONG)(GetTickCount64() - t0);
+        if (stop && *stop) { win_close(w, 1); return WIN_STOPPED; }
+        if (left <= 0) { win_close(w, 1); return WIN_LATE; }
+        const int r = win_recv(w->out, b, sizeof b, left > 200 ? 200 : (int)left);
+        if (r < 0) break;
+        if (r && !fn(u, b, (size_t)r)) { win_close(w, 1); return WIN_STOPPED; }
+    }
+    if (!win_exited(w, 2000, &rc)) { win_close(w, 1); return WIN_STOPPED; }
+    win_close(w, 0); return rc;
+}
+/* programa do PATH sem shell, com a entrada vazia; /dev/null nos argumentos vira NUL. 0 = nao iniciou */
+static int win_spawn_argv(WinProc *w, char *const *argv, int fl) {
+    char f[1200], *cl = (char *)malloc(32768); size_t n = 0; int ok = cl && win_which(argv[0], f, sizeof f);
+    if (ok) { n = win_arg(cl, 0, 32768, f); for (int i = 1; argv[i] && n < 32768; i++) n = win_arg(cl, n, 32768, !strcmp(argv[i], "/dev/null") ? "NUL" : argv[i]); }
+    ok = ok && n < 32768 && win_spawn(w, cl, NULL, NULL, fl);
+    free(cl); return ok;
+}
 
 /* chamada no comeco do main: nada de traducao de \n em arquivo e saida, e as variaveis que o codigo comum espera */
 static void win_start(void) {
@@ -342,7 +376,9 @@ static void win_start(void) {
     const char *h = getenv("HOME"); char t[MAX_PATH + 2], v[1100];
     if (!h || !*h) h = getenv("USERPROFILE");
     if (h && *h) { snprintf(v, sizeof v, "%s", h); wc_slashes(v); setenv("HOME", v, 1); }
-    if (!getenv("TMPDIR")) { const DWORD n = GetTempPathA(sizeof t, t); if (n && n < sizeof t) { wc_slashes(t); size_t l = strlen(t); while (l > 3 && t[l - 1] == '/') t[--l] = 0; setenv("TMPDIR", t, 1); } }
+    const char *td = getenv("TMPDIR");       /* vai em linhas de comando do sh, que come a barra invertida */
+    if (td && *td && strlen(td) < sizeof v) { snprintf(v, sizeof v, "%s", td); wc_slashes(v); setenv("TMPDIR", v, 1); }
+    else { const DWORD n = GetTempPathA(sizeof t, t); if (n && n < sizeof t) { wc_slashes(t); size_t l = strlen(t); while (l > 3 && t[l - 1] == '/') t[--l] = 0; setenv("TMPDIR", t, 1); } }
     const HANDLE o = GetStdHandle(STD_OUTPUT_HANDLE); DWORD m;
     if (GetConsoleMode(o, &m)) SetConsoleMode(o, m | ENABLE_VIRTUAL_TERMINAL_PROCESSING);
 }

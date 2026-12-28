@@ -25,11 +25,7 @@ static struct {
 } g_xm;
 
 /* o prazo conta tempo de CPU da thread (maquina carregada nao corta a conta no meio); o relogio de parede vale 4x como teto */
-#ifdef _WIN32
-static double xm_wall(void) { return (double)GetTickCount64() * 1e-3; }
-#else
-static double xm_wall(void) { struct timeval tv; gettimeofday(&tv, NULL); return (double)tv.tv_sec + tv.tv_usec * 1e-6; }
-#endif
+static double xm_wall(void) { struct timeval tv; gettimeofday(&tv, NULL); return (double)tv.tv_sec + tv.tv_usec * 1e-6; }      /* tambem data: a revisao de poker compara com ela */
 #ifdef _WIN32
 static double xm_now(void) {
     FILETIME c, e, k, u;
