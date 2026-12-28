@@ -1,4 +1,4 @@
-/* compute/adv_pairing.c: emparelhamento sobre a BLS12-381 e o que se constroi com ele.
+/* advcrypto/adv_pairing.c: emparelhamento sobre a BLS12-381 e o que se constroi com ele.
  *   Torre Fp2/Fp6/Fp12, grupo G2 na curva torcida, emparelhamento ate (laco de Miller em coordenadas afins +
  *   exponenciacao final), assinaturas BLS (simples, agregadas, com prova de posse, em limiar) e compromisso
  *   polinomial KZG.

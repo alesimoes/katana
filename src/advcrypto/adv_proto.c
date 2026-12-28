@@ -1,4 +1,4 @@
-/* compute/adv_proto.c: estruturas e protocolos de sessao.
+/* advcrypto/adv_proto.c: estruturas e protocolos de sessao.
  *   Arvore de Merkle (RFC 6962/9162: hash de folha e de no separados, prova de inclusao), acordo de chaves
  *   autenticado de tres Diffie-Hellman com pre-chave assinada (estilo X3DH, sobre a P-256) e a catraca dupla
  *   (catraca de DH + catraca simetrica, com chaves de mensagens puladas).

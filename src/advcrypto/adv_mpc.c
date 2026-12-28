@@ -1,4 +1,4 @@
-/* compute/adv_mpc.c: computacao multipartidaria e funcao pseudoaleatoria cega.
+/* advcrypto/adv_mpc.c: computacao multipartidaria e funcao pseudoaleatoria cega.
  *   Partes aditivas com multiplicacao por tripla de Beaver (3 participantes, distribuidor confiavel das triplas),
  *   transferencia cega 1-de-2 (Chou-Orlandi), porta AND embaralhada de Yao entregue com a transferencia cega, e
  *   OPRF (RFC 9497, suite P256-SHA256, modo OPRF, com o vetor publico).

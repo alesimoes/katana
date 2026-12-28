@@ -38,7 +38,7 @@ nothing. `KATANA_MODULES=-blockchain` hides it from the prompt. The catalog is i
 | 0 | HMAC-SHA512, PBKDF2 | tested V | through `wallet` (BIP39, BIP32 vectors) |
 | 0 | Quantum risk for chains, VRF and beacons | catalog | `ref post-quantum`, `ref vrf` |
 | 0 | ECDSA, Schnorr, BLS, secp256k1 | out | signature module; hooks `g_bc_sig_verify`, `g_bc_pubkey` |
-| 0 | SNARK, STARK, KZG | out | proofs module; hook `g_bc_proof_verify` |
+| 0 | SNARK, STARK, KZG | out | proofs module; hook `g_bc_proof_verify` (didactic Groth16, STARK and KZG exist in `katana advcrypto`, not wired to ChainLab) |
 | 1 data structures | Merkle: Bitcoin, sorted Keccak, RFC 6962; proofs | tested V | `merkle`, `merkle_verify` (sorted Keccak mode: used by `bridge`, no vector) |
 | 1 | Merkle Patricia trie, presence and absence proofs | tested V | `trie`, `trie_verify` |
 | 1 | Verkle tree, width 16, inner-product openings | tested I | `verkle`; didactic group modulo a 256-bit prime, no aggregated proof, a slot taken by another key is not opened |

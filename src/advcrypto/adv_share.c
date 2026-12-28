@@ -1,4 +1,4 @@
-/* compute/adv_share.c: compartilhamento de segredo.
+/* advcrypto/adv_share.c: compartilhamento de segredo.
  *   Shamir sobre GF(2^8) (bytes quaisquer), Shamir sobre o corpo dos escalares, e Feldman (Shamir verificavel).
  * AVISO: codigo de estudo, nao auditado. O Shamir puro nao detecta parte adulterada; o Feldman detecta, mas
  * os compromissos revelam segredo*G (seguranca computacional, nao incondicional). */

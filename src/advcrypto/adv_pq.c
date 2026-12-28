@@ -1,4 +1,4 @@
-/* compute/adv_pq.c: outros pos-quanticos, como ESTUDO (os padronizados FIPS 203/204/205 ficam em outro modulo).
+/* advcrypto/adv_pq.c: outros pos-quanticos, como ESTUDO (os padronizados FIPS 203/204/205 ficam em outro modulo).
  *   1. KEM de LWE sem estrutura no formato do FrodoKEM-640 (matriz por SHAKE128, erro pela tabela de distribuicao,
  *      transformada de Fujisaki-Okamoto com rejeicao implicita).
  *   2. Niederreiter/McEliece com codigo de Goppa binario pequeno (GF(2^7), n = 127, t = 8), decodificado por

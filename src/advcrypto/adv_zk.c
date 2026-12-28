@@ -1,4 +1,4 @@
-/* compute/adv_zk.c: provas de conhecimento zero sobre a P-256, nao interativas por Fiat-Shamir.
+/* advcrypto/adv_zk.c: provas de conhecimento zero sobre a P-256, nao interativas por Fiat-Shamir.
  *   Schnorr (conheco x com Y = xG), Chaum-Pedersen (mesmo logaritmo em duas bases), compromisso de Pedersen e
  *   prova de abertura, prova de bit (OU de duas provas), prova de intervalo por bits, e o argumento de produto
  *   interno dos Bulletproofs (tamanho logaritmico).
