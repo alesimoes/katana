@@ -102,7 +102,6 @@ static void agent_env(char *out, size_t cap) {
  * no despacho, mas nao ocupam contexto). Ordem: regras e ferramentas (parte estavel, fica no cache de prefixo), depois
  * o ambiente, a memoria e as instrucoes extras do usuario (/sistema) */
 static size_t ct_decl(char *out, size_t cap, const char *name);                 /* src/tools/table.c */
-static size_t ct_names(char *out, size_t cap, const char *const *skip);
 static size_t ct_sigs(char *out, size_t cap, const char *const *skip);
 /* ferramentas declaradas inteiras no prompt de sistema */
 static const char *const g_sys_core[] = {"Bash", "Read", "Edit", "Write", "Find", "Symbols", "Grep", "TodoWrite", "AskUserQuestion", NULL};

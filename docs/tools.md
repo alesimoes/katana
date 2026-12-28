@@ -87,8 +87,7 @@ plain text file (one value per line). Limits: 200000 items, about 3e7 dynamic-pr
 
 **`AlgorithmRef(query, language?)`** (`src/compute/algo_ref.c`) is a catalog of structures and algorithms to consult before
 writing one: complexity, when to use it, when not to, and a reference implementation in C, Python or JavaScript. The data is
-in `data/coder/algo` (`catalog.txt` plus one file per entry in `c/`, `py/`, `js/`; `advanced.txt` is read too when present,
-and `rs/` for Rust). The part of each file after the `--- tests ---` line holds its tests and is not shown. The query is a
+in `data/coder/algo` (`catalog.txt` and `advanced.txt`, plus one file per entry in `c/`, `py/` and `js/`). The part of each file after the `--- tests ---` line holds its tests and is not shown. The query is a
 name or a problem, in English or Portuguese; the search also uses the concepts of the pattern base
 (`data/coder/kb/concepts`). `KATANA_ALGO_DIR` overrides the folder.
 
