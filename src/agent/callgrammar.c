@@ -4,6 +4,7 @@
  *   - ChatML com XML (Qwen3.6): <tool_call>\n<function=NOME>\n<parameter=CHAVE>\nvalor\n</parameter>\n</function>\n</tool_call>
  *   - ChatML com JSON:          <tool_call>\n{"name": "NOME", "arguments": {...}}\n</tool_call>
  *   - Gemma 4:                  <|tool_call>call:NOME{chave:<|"|>texto<|"|>,n:3}<tool_call|>
+ *   - GLM 4.5+:                 <tool_call>NOME<arg_key>CHAVE</arg_key><arg_value>valor</arg_value></tool_call>
  * O nome so pode ser de uma ferramenta que o agente tem; a chave so pode ser uma propriedade do esquema dessa
  * ferramenta, cada uma uma vez, e a chamada so fecha depois das obrigatorias. Valor de tipo array, object, integer,
  * number ou boolean segue a gramatica JSON do motor (forward.c); valor de texto fica LIVRE (texto cru ate o marcador
@@ -19,7 +20,7 @@
 #define CG_MAXP 40
 #define CG_NAME 64
 #define CG_WS 2
-enum { CGF_OFF, CGF_XML, CGF_JSON, CGF_G4 };
+enum { CGF_OFF, CGF_XML, CGF_JSON, CGF_G4, CGF_GLM };
 typedef struct {
     char name[CG_NAME];
     int np;
@@ -35,7 +36,8 @@ enum {
     CX_FUNC = 1, CX_LB, CX_NAME, CX_TAG, CX_PNAME, CX_VSTART, CX_STR, CX_JSON, CX_AFTERV, CX_END,
     CJ_JSON, CJ_END,
     CG_CALL, CG_GNAME, CG_KEY, CG_KEY2, CG_VSTART, CG_QOPEN, CG_GSTR, CG_GJSON, CG_SEP, CG_CLOSE,
-    CG_OPEN, CG_DONE, CG_AFTER
+    CG_OPEN, CG_DONE, CG_AFTER,
+    CL_KCLOSE, CL_VOPEN          /* GLM: fecho da chave e abertura do valor */
 };
 typedef struct {
     int ph, pos, ws, n, tool, prop, qm, bare, opened, after;   /* after: 1 = depois do fecho so espacos, outra chamada ou fim */
@@ -306,12 +308,14 @@ static void cg_enter(CgState *s, int ph) { s->ph = ph; s->pos = 0; s->ws = 0; s-
 static int cg_step_xml(CgState *s, unsigned char c);
 static int cg_step_g4(CgState *s, unsigned char c);
 static void cg_start(CgState *s, int before_opener);
+/* primeira fase depois do abridor */
+static int cg_first_phase(void) { return g_cg.fmt == CGF_XML ? CX_FUNC : g_cg.fmt == CGF_JSON ? CJ_JSON : g_cg.fmt == CGF_GLM ? CX_NAME : CG_CALL; }
 
 static int cg_step(CgState *s, unsigned char c) {
     if (s->ph == CG_DONE) return 1;
     if (s->force && s->force[s->fpos]) { if (c != (unsigned char)s->force[s->fpos]) return 0; s->fpos++; }
     if (s->ph == CG_AFTER) {      /* depois da chamada: espacos, outra chamada ou o fim do turno */
-        static const char *const A[] = {"<|tool_response>", "<turn|>", "<|im_end|>", "<|endoftext|>", NULL};
+        static const char *const A[] = {"<|tool_response>", "<turn|>", "<|im_end|>", "<|endoftext|>", "<|observation|>", "<|user|>", NULL};
         const char *op = g_cg.fmt == CGF_G4 ? "<|tool_call>" : "<tool_call>";
         if (s->pos == 0 && cg_isws(c)) return 1;
         if (s->pos + 1 >= CG_NAME) return 0;
@@ -328,7 +332,7 @@ static int cg_step(CgState *s, unsigned char c) {
         const char *op = g_cg.fmt == CGF_G4 ? "<|tool_call>" : "<tool_call>";
         if (s->pos == 0 && cg_isws(c)) return 1;                /* conserto tardio: quebra de linha antes do abridor */
         if (c != (unsigned char)op[s->pos]) return 0;
-        if (!op[++s->pos]) { s->opened = 1; cg_enter(s, g_cg.fmt == CGF_XML ? CX_FUNC : g_cg.fmt == CGF_JSON ? CJ_JSON : CG_CALL); if (g_cg.fmt == CGF_JSON) cg_json_begin(s, g_cg.jroot); }
+        if (!op[++s->pos]) { s->opened = 1; cg_enter(s, cg_first_phase()); if (g_cg.fmt == CGF_JSON) cg_json_begin(s, g_cg.jroot); }
         return 1;
     }
     if (g_cg.fmt == CGF_JSON) {
@@ -347,46 +351,64 @@ static int cg_step(CgState *s, unsigned char c) {
         }
         return cg_lit(s, c, "</tool_call>", CG_DONE);
     }
-    return g_cg.fmt == CGF_XML ? cg_step_xml(s, c) : cg_step_g4(s, c);
+    return g_cg.fmt == CGF_G4 ? cg_step_g4(s, c) : cg_step_xml(s, c);
 }
 
 static int cg_step_xml(CgState *s, unsigned char c) {
-    static const char PEND[] = "</parameter>";
+    const int glm = g_cg.fmt == CGF_GLM;       /* GLM: as mesmas fases, com as marcas dele */
+    const char *PEND = glm ? "</arg_value>" : "</parameter>";
     for (;;) {
         const CgTool *t = s->tool >= 0 ? &g_cg.t[s->tool] : NULL;
         switch (s->ph) {
         case CX_FUNC: return cg_lit(s, c, "<function=", CX_NAME);
         case CX_NAME: {
-            const int r = cg_name_byte(s, c, cg_tool_names, g_cg.nt, g_cg_probe ? g_cg_skip : 0, '>');
+            if (glm && s->pos == 0 && cg_isws(c)) return ++s->ws <= CG_WS;
+            /* GLM: o nome termina no primeiro '<' (ou numa quebra de linha, como alguns templates escrevem) */
+            const char term = !glm ? '>' : c == '\n' ? '\n' : '<';
+            const int r = cg_name_byte(s, c, cg_tool_names, g_cg.nt, g_cg_probe ? g_cg_skip : 0, term);
             if (r == -2) return 0;
-            if (r >= 0) { s->tool = r; s->used = 0; cg_enter(s, CX_TAG); }
+            if (r >= 0) {
+                s->tool = r; s->used = 0; cg_enter(s, CX_TAG);
+                if (glm && term == '<') { s->nb[0] = '<'; s->pos = 1; }      /* o '<' ja e da marca seguinte */
+            }
             return 1;
         }
         case CX_TAG: {                  /* <parameter= ou </function> (este so com as obrigatorias) */
             if (s->pos == 0 && cg_isws(c)) return ++s->ws <= CG_WS;
             const uint64_t all = t->np >= 64 ? ~0ULL : (1ULL << t->np) - 1;
             const int canp = !s->close && (s->used & all) != all, canf = s->close || !(t->req & ~s->used);
-            static const char *const L[2] = { "<parameter=", "</function>" };
+            const char *L[2] = { glm ? "<arg_key>" : "<parameter=", glm ? "</tool_call>" : "</function>" };
             int ok = 0;
             for (int i = 0; i < 2; i++) if ((i ? canf : canp) && L[i][s->pos] == (char)c && !strncmp(L[i], s->nb, (size_t)s->pos)) ok = 1;
             if (!ok) return 0;
             s->nb[s->pos++] = (char)c;
-            if (s->pos == 11) {
-                if (!strncmp(s->nb, L[0], 11)) cg_enter(s, CX_PNAME);
-                else { cg_enter(s, s->opened ? CX_END : CG_DONE); }
-            }
+            if (canp && (int)strlen(L[0]) == s->pos && !memcmp(s->nb, L[0], (size_t)s->pos)) cg_enter(s, CX_PNAME);
+            else if (canf && (int)strlen(L[1]) == s->pos && !memcmp(s->nb, L[1], (size_t)s->pos)) cg_enter(s, glm || !s->opened ? CG_DONE : CX_END);
             return 1;
         }
         case CX_PNAME: {
             const char *pn[CG_MAXP]; cg_prop_names(t, pn);
-            const int r = cg_name_byte(s, c, pn, t->np, s->used, '>');
+            const int r = cg_name_byte(s, c, pn, t->np, s->used, glm ? '<' : '>');
             if (r == -2) return 0;
             if (r >= 0) {
                 s->prop = r; s->used |= 1ULL << r;
-                if (t->pt[r]) { cg_enter(s, CX_VSTART); cg_json_begin(s, t->pn[r]); }
+                if (glm) cg_enter(s, CL_KCLOSE);
+                else if (t->pt[r]) { cg_enter(s, CX_VSTART); cg_json_begin(s, t->pn[r]); }
                 else cg_enter(s, CX_STR);
             }
             return 1;
+        }
+        case CL_KCLOSE:                 /* GLM: o resto de </arg_key> */
+            if (c != (unsigned char)"/arg_key>"[s->pos]) return 0;
+            if (!"/arg_key>"[++s->pos]) cg_enter(s, CL_VOPEN);
+            return 1;
+        case CL_VOPEN: {                /* GLM: <arg_value>; o valor de texto comeca logo depois */
+            const int r = cg_lit(s, c, "<arg_value>", CX_STR);
+            if (r && s->ph == CX_STR) {
+                s->n = 0;
+                if (t->pt[s->prop]) { cg_enter(s, CX_VSTART); cg_json_begin(s, t->pn[s->prop]); }
+            }
+            return r;
         }
         case CX_VSTART:                 /* valor tipado: espacos, depois JSON (ou linhas de texto em todos) */
             if (cg_isws(c)) return ++s->ws <= CG_WS;
@@ -542,7 +564,7 @@ static void cg_start(CgState *s, int before_opener) {
     s->tool = -1; s->prop = -1;
     if (before_opener) { s->ph = CG_OPEN; return; }
     s->opened = 1;
-    cg_enter(s, g_cg.fmt == CGF_XML ? CX_FUNC : g_cg.fmt == CGF_JSON ? CJ_JSON : CG_CALL);
+    cg_enter(s, cg_first_phase());
     if (g_cg.fmt == CGF_JSON) cg_json_begin(s, g_cg.jroot);
 }
 /* prepara as ferramentas para o formato; 0 se nao ha o que restringir */
@@ -604,6 +626,7 @@ static int cg_fmt_of(void) {
         case DLC_G4: return CGF_G4;
         case DLC_XML: return CGF_XML;
         case DLC_JSON: return CGF_JSON;
+        case DLC_GLM: return CGF_GLM;
         default: return CGF_OFF;
     }
 }
@@ -840,7 +863,7 @@ static void ps_byte(PsScan *p, const char *base, long i) {
     }
     if (p->span >= 0 && (i - p->span > 160 || !ps_match(base + p->span, (size_t)(i - p->span + 1)))) p->span = -1;
 }
-static int ps_live(void) { return g_cg.ready && !g_cg.on && !g_cg_textonly && (g_cg.fmt == CGF_XML || g_cg.fmt == CGF_JSON || g_cg.fmt == CGF_G4); }
+static int ps_live(void) { return g_cg.ready && !g_cg.on && !g_cg_textonly && g_cg.fmt != CGF_OFF; }
 /* le o texto novo da resposta; skip: so avanca (raciocinio, chamada nativa em curso) */
 static void cg_ps_sync(const Buf *cap, int skip) {
     if (!cap || !cap->p) { g_ps.off = 0; return; }
@@ -852,7 +875,7 @@ static void ps_log(const char *when, const char *T, size_t n) {
     char a[200], t[96]; size_t k = 0;
     for (size_t i = 0; i < n && k < sizeof t - 1; i++) t[k++] = T[i] == '\n' || T[i] == '\t' ? ' ' : T[i];
     t[k] = 0;
-    snprintf(a, sizeof a, "when=%s fmt=%s n=%ld text=%s", when, g_cg.fmt == CGF_XML ? "xml" : g_cg.fmt == CGF_JSON ? "json" : "g4", g_cg.repairs, t);
+    snprintf(a, sizeof a, "when=%s fmt=%s n=%ld text=%s", when, g_cg.fmt == CGF_XML ? "xml" : g_cg.fmt == CGF_JSON ? "json" : g_cg.fmt == CGF_GLM ? "glm" : "g4", g_cg.repairs, t);
     agent_log_raw("[call repair]", a, "ok");
     if (g_cg.verbose) fprintf(stderr, "[call repair: %s]\n", a);
 }
@@ -948,9 +971,9 @@ static int cg_feed_all(const char *txt, int step) { const int L = (int)strlen(tx
 static int cg_loop_run(int fmt, int reps) {
     cg_prepare(fmt, ""); memset(&g_cg.capped, 0, sizeof g_cg.capped);
     cg_start(&g_cg.st, 0); g_cg.st.after = 1;
-    const char *head = fmt == CGF_XML ? "\n<function=TodoWrite>\n<parameter=todos>\n" : fmt == CGF_JSON ? "\n{\"name\": \"TodoWrite\", \"arguments\": {\"todos\": \"" : "call:TodoWrite{todos:<|\"|>";
+    const char *head = fmt == CGF_GLM ? "TodoWrite<arg_key>todos</arg_key><arg_value>" : fmt == CGF_XML ? "\n<function=TodoWrite>\n<parameter=todos>\n" : fmt == CGF_JSON ? "\n{\"name\": \"TodoWrite\", \"arguments\": {\"todos\": \"" : "call:TodoWrite{todos:<|\"|>";
     if (!cg_feed_all(head, 64)) return -1;
-    const char *rep = fmt == CGF_XML || fmt == CGF_G4 ? "=> tool: Bash\n" : "=> tool: Bash\\n";
+    const char *rep = fmt != CGF_JSON ? "=> tool: Bash\n" : "=> tool: Bash\\n";
     int got = 0;
     for (int r = 0; r < reps; r++) {
         const int L = (int)strlen(rep), k = cg_feed(rep, 5), want = (L + 4) / 5;
@@ -1009,6 +1032,22 @@ static int calltest(void) {
         {CGF_G4, "call:Read{file_path:<|\"|>a<tool_call|>", 0, "g4: call closer inside a string"},
         {CGF_G4, "call:Read{file_path:<|\"|>a<|tool_call>", 0, "g4: call opener inside a string"},
         {CGF_G4, "call:Write{content:<|\"|><b>x</b> <tool_call> {k:1}<|\"|>,file_path:<|\"|>x<|\"|>}<tool_call|>", 2, "g4: other markup inside a string"},
+        /* GLM */
+        {CGF_GLM, "Read<arg_key>file_path</arg_key><arg_value>src/a.c</arg_value></tool_call>", 2, "glm: Read"},
+        {CGF_GLM, "Read\n<arg_key>file_path</arg_key>\n<arg_value>a.c</arg_value>\n<arg_key>limit</arg_key>\n<arg_value>80</arg_value>\n</tool_call>", 2, "glm: line breaks between tags"},
+        {CGF_GLM, "ReadAll</tool_call>", 2, "glm: no arguments, name that extends another name"},
+        {CGF_GLM, "ReadAll\n</tool_call>", 2, "glm: no arguments on two lines"},
+        {CGF_GLM, "Read</tool_call>", 0, "glm: closes before required parameter"},
+        {CGF_GLM, "Raed<", 0, "glm: unknown tool"},
+        {CGF_GLM, "Read<arg_key>path</arg_key>", 0, "glm: parameter of no schema"},
+        {CGF_GLM, "Read<arg_key>file_path</arg_key><arg_value>a</arg_value><arg_key>file_path<", 0, "glm: same parameter twice"},
+        {CGF_GLM, "Read<arg_key>file_path</arg_value>", 0, "glm: wrong key closer"},
+        {CGF_GLM, "Read<arg_key>offset</arg_key><arg_value>ten", 0, "glm: integer refuses text"},
+        {CGF_GLM, "Read<arg_key>offset</arg_key><arg_value>3.5</arg_value>", 0, "glm: integer refuses 3.5"},
+        {CGF_GLM, "Write<arg_key>file_path</arg_key><arg_value>x.html</arg_value><arg_key>content</arg_key><arg_value><p>a</p></arg_key> </tool_call> \"q\" {[</arg_value></tool_call>", 2, "glm: free string with markup inside"},
+        {CGF_GLM, "TodoWrite<arg_key>todos</arg_key><arg_value>[{\"content\": \"a\", \"status\": \"pending\"}]</arg_value></tool_call>", 2, "glm: todos as JSON array"},
+        {CGF_GLM, "TodoWrite<arg_key>todos</arg_key><arg_value>[x] read\n[ ] test</arg_value></tool_call>", 2, "glm: todos as lines"},
+        {CGF_GLM, "TodoWrite<arg_key>todos</arg_key><arg_value>[{\"content\": \"a\"}]", 0, "glm: todos array item missing status"},
     };
     for (size_t i = 0; i < sizeof C / sizeof C[0]; i++) {
         CT_EXPECT(cg_prepare(C[i].fmt, sys), "setup");
@@ -1100,6 +1139,7 @@ static int calltest(void) {
             {CGF_XML, "<|srv__echo|>", 1, "\n<function=srv__echo>\n<parameter=text>\nhi\n</parameter>\n</function>\n</tool_call>", "pseudo xml: MCP tool name"},
             {CGF_JSON, "<|Bash|>|ls", 1, "\n{\"name\": \"Bash\", \"arguments\": {\"command\": \"ls\"}}\n</tool_call>", "pseudo json: <Bash>"},
             {CGF_JSON, "{\"|name|\": \"|Grep|\"", 2, "\n{\"name\": \"Grep\", \"arguments\": {\"pattern\": \"*.c\"}}\n</tool_call>", "pseudo json: bare JSON blob (late)"},
+            {CGF_GLM, "<|Bash|>|ls", 1, "\nBash<arg_key>command</arg_key><arg_value>ls</arg_value></tool_call>", "pseudo glm: <Bash>"},
             {CGF_G4, "<|tool|_call|>", 1, "call:Bash{command:<|\"|>ls<|\"|>}<tool_call|>", "pseudo g4: <tool_call>"},
             {CGF_G4, "<|Read|>", 1, "call:Read{file_path:<|\"|>a.c<|\"|>}<tool_call|>", "pseudo g4: <Read>"},
             /* sem disparo */
@@ -1146,7 +1186,7 @@ static int calltest(void) {
                     const int ok2 = cg_bytes(&g_cg.st, PC[i].tail, (int)strlen(PC[i].tail));
                     snprintf(w, sizeof w, "%s: native call completes", PC[i].what);
                     CT_EXPECT(ok1 && ok2 && g_cg.st.ph == CG_AFTER, w);
-                    const char *op = PC[i].fmt == CGF_G4 ? "<|tool_call>call:" : PC[i].fmt == CGF_XML ? "<tool_call>\n<function=" : "<tool_call>\n{\"name\": ";
+                    const char *op = PC[i].fmt == CGF_GLM ? "<tool_call>\nBash<arg_key>" : PC[i].fmt == CGF_G4 ? "<|tool_call>call:" : PC[i].fmt == CGF_XML ? "<tool_call>\n<function=" : "<tool_call>\n{\"name\": ";
                     snprintf(w, sizeof w, "%s: text holds the native call", PC[i].what);
                     CT_EXPECT(cap.p && strstr(cap.p, op), w);
                     if (got == 1) {         /* cedo: o envelope inventado nao entrou no texto */
@@ -1163,6 +1203,30 @@ static int calltest(void) {
                 g_cg.on = 0;
                 free(cap.p);
             }
+        {   /* GLM: o leitor entende o que a gramatica aceita, depois da chamada so outra chamada ou o fim do turno, e o teto vale */
+            cg_prepare(CGF_GLM, "");
+            static const char two[] = "Read<arg_key>file_path</arg_key><arg_value>a.c</arg_value></tool_call>\n<tool_call>Read<arg_key>file_path</arg_key><arg_value>b.c</arg_value></tool_call><|observation|>";
+            cg_start(&g_cg.st, 0); g_cg.st.after = 1;
+            CT_EXPECT(cg_bytes(&g_cg.st, two, (int)strlen(two)) && g_cg.st.ph == CG_DONE, "after call glm: second call and observation accepted");
+            cg_start(&g_cg.st, 0); g_cg.st.after = 1;
+            CT_EXPECT(cg_text_split("Read<arg_key>file_path</arg_key><arg_value>a</arg_value></tool_call>", 4) == 2, "glm: call in pieces");
+            g_cg.st.after = 1; g_cg.st.ph = CG_AFTER; g_cg.st.pos = 0;
+            CT_EXPECT(!cg_bytes(&g_cg.st, "Now I", 5), "after call glm: prose refused");
+            CT_EXPECT(cg_text("<tool_call>Read<arg_key>file_path<", 1) == 1, "glm: before opener");
+            static const char g[] = "<tool_call>Read<arg_key>file_path</arg_key><arg_value>a b.c</arg_value><arg_key>limit</arg_key><arg_value>5</arg_value></tool_call>";
+            char nm[64], js[512];
+            CT_EXPECT(cg_text(g, 1) == 2 && glm_call_parse(g, strstr(g, "</tool_call>") + 12, nm, sizeof nm, js, sizeof js) && !strcmp(nm, "Read")
+                      && !strcmp(js, "\"arguments\": {\"file_path\": \"a b.c\", \"limit\": \"5\"}"), "glm: the reader understands an accepted call");
+            static const char ws[] = "<tool_call>\t\rRead\n\r\t<arg_key>file_path</arg_key>\r\n<arg_value>a</arg_value>\r\r</tool_call>";
+            CT_EXPECT(cg_text("\t\rRead\n\r\t<arg_key>file_path</arg_key>\r\n<arg_value>a</arg_value>\r\r</tool_call>", 0) == 2
+                      && glm_call_parse(ws, strstr(ws, "</tool_call>") + 12, nm, sizeof nm, js, sizeof js) && !strcmp(nm, "Read")
+                      && !strcmp(js, "\"arguments\": {\"file_path\": \"a\"}"), "glm: tabs and carriage returns between tags");
+            const int f0 = g_cg.fmax; g_cg.fmax = 0;
+            const int on = cg_loop_run(CGF_GLM, 2000);
+            CT_EXPECT(on >= 1020 && on <= 1030 && g_cg.st.close && g_cg.capped.on, "field cap glm: TodoWrite.todos closes near 1024 tokens");
+            CT_EXPECT(cg_feed_all("</arg_value>", 3) && !cg_feed_all("<arg_key>", 9) && cg_feed_all("</tool_call>", 4), "field cap glm: only the closers pass");
+            g_cg.fmax = f0;
+        }
         {   /* depois da chamada: outra chamada e o fim de turno do Gemma 4 passam */
             cg_prepare(CGF_XML, "");
             cg_start(&g_cg.st, 0); g_cg.st.after = 1;

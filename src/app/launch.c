@@ -1360,7 +1360,7 @@ static int lc_known_cmd(const char *a) {
     static const char *const K[] = {"serve", "mcp", "jsontest", "toolrun", "tool", "agentsys", "toolparse", "calibrar", "agent", "routing", "sparsity", "tune",
         "verify", "pack", "prepare", "micro", "vkmicro", "bench", "vkcheck", "qtest", "quantize", "convert", "knowledge", "agentlog", 
         "selftest", "snaptest", "snapreplay", "attbench", "rawlogits", "bdiff", "q4check", "q4bench", "q4gpu", "toktest", "tokenize", "hw", "catalog", "setup", "pull", "sha256", "models", "info", "chat", "run",
-        "install", "uninstall", "adopt", "init", "skill", "brief", "memory", "calltest", "samplertest", "lbtest", "compacttest", "codebench", "coder", "docsel", "uioe", 
+        "install", "uninstall", "adopt", "init", "skill", "brief", "memory", "calltest", "samplertest", "catalogtest", "lbtest", "compacttest", "codebench", "coder", "docsel", "uioe", 
         "spectime", "coldprobe", "placenote", "version", "update", "module", NULL};      /* a mesma lista do main.c: acrescente aqui os subcomandos novos */
     for (int i = 0; K[i]; i++) if (!strcmp(a, K[i])) return 1;
     { const ModCmd *c; if (mod_cmd_owner(a, &c) >= 0) return 1; }      /* comando de modulo, mesmo desligado: o main diz como ligar, nao vira mensagem para o modelo */

@@ -335,9 +335,10 @@ static int steer_poll(char *out, size_t cap, char *after, size_t acap) {      /*
     if (!g_steer_q[0] || lim < 4 * STEER_MAX) return 0;
     static char note[sizeof g_steer_q + 2048];
     size_t nl = 0;
-    while (g_steer_q[0] && nl + STEER_MAX + 200 < sizeof note && nl + STEER_MAX + 200 < lim / 2) {
-        char m[STEER_MAX + 8];
-        steer_pop(m, sizeof m);
+    while (g_steer_q[0] && nl + 2 * STEER_MAX + 200 < sizeof note && nl + STEER_MAX + 200 < lim / 2) {
+        char m[2 * STEER_MAX];
+        steer_pop(m, STEER_MAX + 8);
+        if (vis_user_images(m, sizeof m)) vis_pend_text(m);      /* imagem anexada no meio do trabalho: entra junto com a mensagem */
         nl += (size_t)snprintf(note + nl, sizeof note - nl,
             "\n[user message, sent while you were working: \"%s\". Read it now and follow it; it takes priority over your plan.]", m);
     }

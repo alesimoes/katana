@@ -17,6 +17,7 @@ static uint64_t pfx_hash(uint64_t h, const void *p, size_t n);      /* agent/pre
 #define VIS_EMB_KEEP 4                       /* imagens com os vetores na memoria */
 typedef struct { char hex[33]; uint8_t full[32]; Img px; int ow, oh, gw, gh, nt; float *emb; uint64_t used; } VisImg;
 static struct {
+    char why[700];                           /* por que a visao esta desligada (o que falta), para as mensagens de erro */
     int on, start, end, ps, mg, outd, budget, n, store, nemb, warned;
     char path[1200]; int64_t psize;
     VisImg *v; Vit *vit; uint64_t tick; volatile int lock;
@@ -27,7 +28,11 @@ static struct {
 } g_vis;
 /* ha projetor para este modelo e o modulo vision esta ligado (sem o modulo, imagem nenhuma entra) */
 static int vis_ready(void) { return g_vis.on && mod_on("vision"); }
-#define VIS_OFF (g_vis.on ? "image input is turned off (the user turns it on with /module on vision)" : "this model has no vision loaded (no projector file next to it)")
+/* por que nao ha visao: diz o arquivo que falta, ou o modulo desligado, para o usuario (ou o modelo) saber o que fazer */
+static const char *vis_why(void) {
+    if (g_vis.on) return "image input is turned off (the user turns it on with /module on vision)";
+    return g_vis.why[0] ? g_vis.why : "this model has no vision input";
+}
 static void vis_lock(void) { while (__sync_lock_test_and_set(&g_vis.lock, 1)) CPU_RELAX(); }
 static void vis_unlock(void) { __sync_lock_release(&g_vis.lock); }
 
@@ -55,7 +60,17 @@ static void vis_store_path(char *out, size_t cap, const char *hex) {
     if (over && *over) snprintf(out, cap, "%s/img-%.32s.bin", over, hex);
     else { char home[700]; agent_home(home, sizeof home); snprintf(out, cap, "%s/.katana/cache/img-%.32s.bin", home, hex); }
 }
-/* guarda o arquivo original para a conversa poder ser retomada noutro processo; ficam as 64 mais recentes */
+/* renova a data do arquivo guardado: a limpeza tira os mais antigos, e uma imagem em uso numa conversa nao pode sair */
+static void vis_touch(const char *p) {
+#ifndef _WIN32
+    utimensat(AT_FDCWD, p, NULL, 0);
+#else
+    (void)p;
+#endif
+}
+/* guarda o arquivo original para a conversa poder ser retomada noutro processo; ficam as mais recentes, ate VIS_STORE_N arquivos e VIS_STORE_MB */
+#define VIS_STORE_N 1000
+#define VIS_STORE_MB 1024
 static void vis_store_put(const char *hex, const uint8_t *f, size_t n) {
     char p[1100], t[1140], dir[1100];
     vis_store_path(p, sizeof p, hex);
@@ -63,7 +78,7 @@ static void vis_store_put(const char *hex, const uint8_t *f, size_t n) {
     char *sl = strrchr(dir, '/');
     if (sl) { *sl = 0; char *s2 = strrchr(dir, '/'); if (s2) { *s2 = 0; MKDIR(dir); *s2 = '/'; } MKDIR(dir); }
     struct stat st;
-    if (stat(p, &st) == 0 && (size_t)st.st_size == n) return;
+    if (stat(p, &st) == 0 && (size_t)st.st_size == n) { vis_touch(p); return; }
     snprintf(t, sizeof t, "%s.%ld.tmp", p, (long)getpid());
 #ifndef _WIN32
     const int fd = open(t, O_WRONLY | O_CREAT | O_TRUNC, 0600);
@@ -79,19 +94,20 @@ static void vis_store_put(const char *hex, const uint8_t *f, size_t n) {
 #ifndef _WIN32
     DIR *d = opendir(dir);
     if (!d) return;
-    struct dirent *de; struct { char name[300]; long t; } *e = xalloc(512, sizeof *e); int ne = 0;
-    while ((de = readdir(d)) && ne < 512) {
+    struct dirent *de; struct { char name[210]; long t; double mb; } *e = xalloc(4096, sizeof *e); int ne = 0; double mb = 0;
+    while ((de = readdir(d)) && ne < 4096) {
         char fp[1500];
         if (strncmp(de->d_name, "img-", 4) != 0 || strlen(de->d_name) > 200) continue;
         snprintf(fp, sizeof fp, "%s/%s", dir, de->d_name);
         if (stat(fp, &st) != 0) continue;
-        snprintf(e[ne].name, sizeof e[ne].name, "%s", de->d_name); e[ne++].t = (long)st.st_mtime;
+        snprintf(e[ne].name, sizeof e[ne].name, "%s", de->d_name); mb += e[ne].mb = (double)st.st_size / 1048576; e[ne++].t = (long)st.st_mtime;
     }
     closedir(d);
-    while (ne > 64) {
+    while (ne > 1 && (ne > VIS_STORE_N || mb > VIS_STORE_MB)) {
         int old = 0; char fp[1500];
         for (int i = 1; i < ne; i++) if (e[i].t < e[old].t) old = i;
         snprintf(fp, sizeof fp, "%s/%s", dir, e[old].name); remove(fp);
+        mb -= e[old].mb;
         e[old] = e[--ne];
     }
     free(e);
@@ -100,17 +116,17 @@ static void vis_store_put(const char *hex, const uint8_t *f, size_t n) {
 
 /* registra a imagem (decodifica, reduz ao orcamento); devolve o lugar ou -1 com a mensagem em err */
 static int vis_add(const uint8_t *f, size_t n, char *err, size_t cap) {
-    if (!vis_ready()) { im_fail(err, cap, VIS_OFF); return -1; }
+    if (!vis_ready()) { snprintf(err, cap, "%s", vis_why()); return -1; }
     char hx[65];
     if (n < 16 || n > IM_MAX_FILE) { im_fail(err, cap, n < 16 ? "the image is empty" : "image file is too large (limit 64 MB)"); return -1; }
     sha_hex(f, n, hx);
     vis_lock();
     int k = vis_find(hx);
     vis_unlock();
-    if (k >= 0) return k;
+    if (k >= 0) { if (g_vis.store) vis_store_put(hx, f, n); return k; }      /* volta ao armazenamento se a limpeza a tirou */
     Img im; int ow, oh;
     if (!img_decode(f, n, &im, 0, err, cap)) return -1;
-    const int w0 = im.w, h0 = im.h;
+    const int w0 = im.ow, h0 = im.oh;
     if (!vis_target(im.w, im.h, &ow, &oh)) { free(im.rgb); im_fail(err, cap, "the image is too thin (one side more than 200 times the other)"); return -1; }
     const int nt = (ow / (g_vis.ps * g_vis.mg)) * (oh / (g_vis.ps * g_vis.mg));
     if (nt < 1 || nt > VIS_IDX) { free(im.rgb); im_fail(err, cap, "the image needs too many tokens"); return -1; }
@@ -180,8 +196,8 @@ static void vis_note(int k, const char *name, char *out, size_t cap) {
     const VisImg *v = &g_vis.v[k];
     char mk[80]; vis_mark(k, mk, sizeof mk);
     if (v->px.w != v->ow || v->px.h != v->oh)
-        snprintf(out, cap, "[image %.300s: %dx%d pixels, shown to you at %dx%d, %d tokens]\n%s", name, v->ow, v->oh, v->px.w, v->px.h, v->nt, mk);
-    else snprintf(out, cap, "[image %.300s: %dx%d pixels, %d tokens]\n%s", name, v->ow, v->oh, v->nt, mk);
+        snprintf(out, cap, "[image %.1000s: %dx%d pixels, shown to you at %dx%d, %d tokens]\n%s", name, v->ow, v->oh, v->px.w, v->px.h, v->nt, mk);
+    else snprintf(out, cap, "[image %.1000s: %dx%d pixels, %d tokens]\n%s", name, v->ow, v->oh, v->nt, mk);
 }
 
 /* ---- tokenizador: marca em s -> ids; devolve quantos bytes a marca ocupa (0 = nao e marca) ---- */
@@ -200,7 +216,7 @@ static int vis_by_mark(const char *s) {
         size_t n; uint8_t *b = vis_slurp(p, &n, err, sizeof err);
         if (b) {
             char hx[65]; sha_hex(b, n, hx);
-            if (!memcmp(hx, hex, 32)) k = vis_add(b, n, err, sizeof err);
+            if (!memcmp(hx, hex, 32)) k = vis_add(b, n, err, sizeof err);      /* o vis_store_put renova a data */
             free(b);
         }
     }
@@ -284,6 +300,18 @@ static void vis_row(const Model *m, float *out, int id) {
     memcpy(out, v->emb + (size_t)x * g_vis.outd, (size_t)m->cfg.dim * 4);
 }
 
+/* q4check (modelo minusculo de teste): imagem com os vetores ja prontos, sem arquivo nem projetor */
+static void vis_test_put(const Model *m, int gh, int gw, const float *emb) {
+    if (!g_vis.v) g_vis.v = xalloc(VIS_MAX, sizeof(VisImg));
+    if (g_vis.n >= VIS_EMB_KEEP) die("q4check: imagens demais na referencia");      /* os vetores nao podem ser recalculados */
+    VisImg *v = &g_vis.v[g_vis.n++];
+    g_vis.outd = m->cfg.dim;
+    v->gh = gh; v->gw = gw; v->nt = gh * gw;
+    const size_t nb = (size_t)v->nt * g_vis.outd * 4;
+    v->emb = vt_alloc(nb);
+    memcpy(v->emb, emb, nb);
+}
+
 /* ---- posicoes: chamada antes de cada passada com os ids que entram em pos0..pos0+n-1 ---- */
 static void vis_seq(Model *m, const int *toks, int n, int pos0) {
     if (!vis_rp) {
@@ -313,11 +341,24 @@ static void vis_seq(Model *m, const int *toks, int n, int pos0) {
 
 /* ---- ligar: projetor ao lado do modelo ----
    KATANA_MMPROJ=arquivo forca, 0 desliga. Procura na pasta do modelo um arquivo mmproj*.gguf cuja saida tem a largura do
-   modelo e cujo nome casa com o dele: <modelo sem .gguf>.mmproj.gguf, ou general.basename do projetor dentro do nome do
-   modelo (um projetor de outro modelo com a mesma largura nao serve). */
+   modelo e cujo nome casa com o dele: <modelo sem .gguf>.mmproj.gguf (num modelo em partes, sem o -00001-of-0000N), ou
+   general.basename do projetor (sem ele, general.name) dentro do nome do modelo: um projetor de outro modelo com a mesma
+   largura (Qwen3.6 e Qwen4: 2048) carregaria sem erro e daria vetores sem sentido, por isso nao serve. */
+/* s[0..sl) dentro do nome do modelo; espaco, '_' e '-' valem o mesmo ("Qwen4 35B A3B" casa com Qwen4-35B-A3B) */
+static int vis_name_in(const char *s, size_t sl, const char *model) {
+    for (const char *q = model; sl >= 4 && strlen(q) >= sl; q++) {
+        size_t i = 0;
+        for (; i < sl; i++) {
+            const int a = tolower((unsigned char)q[i]), b = tolower((unsigned char)s[i]);
+            if ((a == ' ' || a == '_' ? '-' : a) != (b == ' ' || b == '_' ? '-' : b)) break;
+        }
+        if (i == sl) return 1;
+    }
+    return 0;
+}
 static int vis_basename_ok(const char *proj, const char *model) {
     VitRd r; size_t sz; const uint8_t *mp = vit_map(proj, &sz);
-    int ok = 0;
+    int ok = 0, okn = 0, hasb = 0;
     if (!mp) return 0;
     r.p = mp; r.end = mp + sz; r.bad = 0;
     const uint32_t magic = (uint32_t)vg_n(&r, 4); vg_n(&r, 4); vg_n(&r, 8);
@@ -327,7 +368,9 @@ static int vis_basename_ok(const char *proj, const char *model) {
         const uint32_t t = (uint32_t)vg_n(&r, 4);
         if (t == 8) {
             const char *s = vg_str(&r, &sl);
-            if (vg_is(k, kl, "general.basename") && sl >= 4) for (const char *q = model; strlen(q) >= sl && !ok; q++) ok = ci_ncmp(q, s, (int)sl) == 0;
+            if (r.bad) break;
+            if (vg_is(k, kl, "general.basename")) { hasb = 1; ok = vis_name_in(s, sl, model); }
+            else if (vg_is(k, kl, "general.name")) okn = vis_name_in(s, sl, model);
         } else if (t == 9) {
             const uint32_t et = (uint32_t)vg_n(&r, 4); const uint64_t n = vg_n(&r, 8);
             if (et == 8) for (uint64_t j = 0; j < n && !r.bad; j++) vg_str(&r, &sl);
@@ -337,14 +380,18 @@ static int vis_basename_ok(const char *proj, const char *model) {
 #ifndef _WIN32
     munmap((void *)mp, sz);
 #endif
-    return ok;
+    return hasb ? ok : okn;
 }
 static void vis_init(Model *m, const char *model) {
     const Config *c = &m->cfg;
     const char *e = getenv("KATANA_MMPROJ");
     char path[1200] = "", err[200] = "";
-    if (e && !strcmp(e, "0")) return;
-    if (strcmp(c->arch, "qwen35moe")) { if (e && *e) fprintf(stderr, "[vision: off, the %s architecture has no vision support yet]\n", c->arch); return; }
+    if (e && !strcmp(e, "0")) { snprintf(g_vis.why, sizeof g_vis.why, "vision is off (KATANA_MMPROJ=0)"); return; }
+    if (strcmp(c->arch, "qwen35moe") && !c->q4e) {
+        snprintf(g_vis.why, sizeof g_vis.why, "the %s architecture has no vision support", c->arch);
+        if (e && *e) fprintf(stderr, "[vision: off, %s]\n", g_vis.why);
+        return;
+    }
     if (e && *e) snprintf(path, sizeof path, "%s", e);
     else {
 #ifndef _WIN32
@@ -352,6 +399,8 @@ static void vis_init(Model *m, const char *model) {
         snprintf(dir, sizeof dir, "%.*s", sl ? (int)(sl - model) : 1, sl ? model : ".");
         size_t bl = strlen(base);
         if (bl > 5 && !strcmp(base + bl - 5, ".gguf")) bl -= 5;
+        int p0, pn, pe = 0;
+        if (bl > 15 && sscanf(base + bl - 15, "-%5d-of-%5d%n", &p0, &pn, &pe) == 2 && pe == 15) bl -= 15;      /* modelo em partes */
         struct stat st;
         snprintf(path, sizeof path, "%s/%.*s.mmproj.gguf", dir, (int)bl, base);
         if (stat(path, &st) != 0) {
@@ -366,14 +415,20 @@ static void vis_init(Model *m, const char *model) {
             }
             if (d) closedir(d);
         }
+        if (!path[0]) {
+            snprintf(g_vis.why, sizeof g_vis.why, "no vision projector for this model: put its mmproj GGUF next to it (%.300s/%.*s.mmproj.gguf%s)", dir, (int)bl, base,
+                     c->q4e ? ", or run: katana pull qwen4-vision" : ", or run: katana pull qwen3.6-vision");
+            fprintf(stderr, "[vision: off, %s]\n", g_vis.why);
+        }
 #endif
     }
     if (!path[0]) return;
     Vit *v = vit_load(path, 1, err, sizeof err);
-    if (!v) { fprintf(stderr, "[vision: off, %s: %s]\n", path, err); return; }
+    if (!v) { snprintf(g_vis.why, sizeof g_vis.why, "the vision projector %.400s did not load: %.200s", path, err); fprintf(stderr, "[vision: off, %s: %s]\n", path, err); return; }
     g_vis.start = map_get(&m->tk.vocab, "<|vision_start|>", 16);
     g_vis.end = map_get(&m->tk.vocab, "<|vision_end|>", 14);
     if (v->outd != c->dim || g_vis.start < 0 || g_vis.end < 0) {
+        snprintf(g_vis.why, sizeof g_vis.why, "the vision projector %.400s does not fit this model (%d x %d)", path, v->outd, c->dim);
         fprintf(stderr, "[vision: off, %s does not fit this model (%d x %d)]\n", path, v->outd, c->dim);
         vit_free(v); return;
     }
@@ -383,6 +438,7 @@ static void vis_init(Model *m, const char *model) {
     const char *b = getenv("KATANA_IMAGE_TOKENS");
     g_vis.budget = b && atoi(b) > 0 ? atoi(b) : 1000;
     if (g_vis.budget > 16384) g_vis.budget = 16384;
+    if (m->q4 && !m->q4->img) m->q4->img = map_get(&m->tk.vocab, "<|image_pad|>", 13);      /* arquivo sem ple.image_token_id */
     g_vis.on = 1; g_img_mark = vis_encode_mark;
     fprintf(stderr, "[vision: %s, up to %d tokens per image (KATANA_IMAGE_TOKENS)]\n", path, g_vis.budget);
 }
@@ -397,7 +453,7 @@ static int vis_cli_images(void) {
         if (q) *q++ = 0;
         char err[700] = "";
         const int k = vis_ready() ? vis_add_file(p, err, sizeof err) : -1;
-        if (k < 0) { fprintf(stderr, "katana: --image %s: %s\n", p, vis_ready() ? err : VIS_OFF); ok = 0; continue; }
+        if (k < 0) { fprintf(stderr, "katana: --image %s: %s\n", p, vis_ready() ? err : vis_why()); ok = 0; continue; }
         char mk[80]; vis_mark(k, mk, sizeof mk);
         buf_str(&g_vis.next, mk);
         fprintf(stderr, "[image %s: %dx%d, %d tokens]\n", p, g_vis.v[k].ow, g_vis.v[k].oh, g_vis.v[k].nt);
@@ -410,6 +466,23 @@ static int vis_cli_images(void) {
    (o caminho fica no texto, a sessao guarda o caminho e o hash; os pixels ficam no armazenamento de imagens). Erro (arquivo ausente,
    formato nao suportado, sem projetor) vira uma linha "[image CAMINHO not attached: motivo]" no texto e na saida de erro; nunca aborta.
    Caminho absoluto, relativo a pasta de trabalho ou com ~/. Devolve quantas imagens entraram. */
+/* p em "@image(": caminho em [*a, *e), sem espacos e aspas em volta; devolve o que vem depois do ")" ou NULL. Entre aspas o
+   caminho pode ter parenteses: @image("/fotos/praia (2).jpg") */
+static const char *vis_ref(const char *p, const char **a, const char **e) {
+    const char *s = p + 7, *q;
+    while (*s == ' ' || *s == '\t') s++;
+    if (*s == '"' || *s == '\'') {
+        for (q = strchr(s + 1, *s); q; q = strchr(q + 1, *s)) {
+            const char *f = q + 1;
+            while (*f == ' ' || *f == '\t') f++;
+            if (*f == ')') { *a = s + 1; *e = q; return f + 1; }
+        }
+    }
+    if (!(q = strchr(s, ')'))) return NULL;
+    *a = s; *e = q;
+    while (*e > *a && ((*e)[-1] == ' ' || (*e)[-1] == '\t')) (*e)--;
+    return q + 1;
+}
 static int vis_user_images(char *line, size_t cap) {
     static const char T[] = "@image(";
     if (!strstr(line, T)) return 0;
@@ -417,22 +490,18 @@ static int vis_user_images(char *line, size_t cap) {
     if (!o) return 0;
     size_t w = 0; int n = 0;
     for (const char *p = line; *p; ) {
-        const char *q = strncmp(p, T, 7) == 0 ? strchr(p + 7, ')') : NULL;
+        const char *a, *e, *q = strncmp(p, T, 7) == 0 ? vis_ref(p, &a, &e) : NULL;
         if (!q) { if (w + 1 >= cap) break; o[w++] = *p++; continue; }
         char path[1100], err[700] = "", note[1500];
-        const char *a = p + 7, *e = q;
-        while (a < e && (*a == ' ' || *a == '\t')) a++;
-        while (e > a && (e[-1] == ' ' || e[-1] == '\t')) e--;
-        if (e - a >= 2 && (*a == '"' || *a == '\'') && e[-1] == *a) { a++; e--; }
         if (a == e) { if (w + 1 >= cap) break; o[w++] = *p++; continue; }      /* @image() vazio: fica como texto */
         const char *hm = getenv("HOME");
         if (*a == '~' && (a + 1 == e || a[1] == '/') && hm) snprintf(path, sizeof path, "%s%.*s", hm, (int)(e - a - 1), a + 1);
         else snprintf(path, sizeof path, "%.*s", (int)(e - a), a);
         int k = -1;
-        if (!vis_ready()) snprintf(err, sizeof err, "%s", VIS_OFF);
+        if (!vis_ready()) snprintf(err, sizeof err, "%s", vis_why());
         else k = vis_add_file(path, err, sizeof err);
         if (k < 0) {
-            snprintf(note, sizeof note, "[image %.600s not attached: %.300s]", path, err);
+            snprintf(note, sizeof note, "[image %.600s not attached: %.600s]", path, err);
             fprintf(stderr, "[image %s not attached: %s]\n", path, err);
         } else {
             char ab[4200];
@@ -446,12 +515,30 @@ static int vis_user_images(char *line, size_t cap) {
         const size_t nl = strlen(note);
         if (w + nl + 1 >= cap) break;
         memcpy(o + w, note, nl); w += nl;
-        p = q + 1;
+        p = q;
     }
     o[w] = 0;
     snprintf(line, cap, "%s", o);
     free(o);
     return n;
+}
+/* o pedido como texto, para quem o interpreta sem ver imagens (roteamento, ficha, pastas citadas): cada @image(CAMINHO) vira
+   [image NOME], para a pasta das fotos nao passar por pasta de trabalho citada */
+static void vis_strip_refs(char *s) {
+    char *w = s;
+    for (const char *p = s; *p; ) {
+        const char *a, *e, *q = strncmp(p, "@image(", 7) == 0 ? vis_ref(p, &a, &e) : NULL;
+        if (!q || a == e) { *w++ = *p++; continue; }
+        for (const char *t = a; t < e; t++) if (*t == '/') a = t + 1;
+        const size_t n = (size_t)(e - a);      /* "[image " + nome + "]" cabe no lugar de "@image(" + nome + ")" */
+        memmove(w + 7, a, n); memcpy(w, "[image ", 7); w += 7 + n; *w++ = ']';
+        p = q;
+    }
+    *w = 0;
+}
+/* as imagens de uma mensagem do usuario entregue no meio do ciclo passam pelo defang como as da ferramenta */
+static void vis_pend_text(const char *s) {
+    for (const char *p = s; (p = strstr(p, VIS_TAG)); p++) if (vis_parse(p, strlen(p))) { const int k = vis_by_mark(p); if (k >= 0) vis_pend(k); }
 }
 /* poe as marcas pendentes na frente da mensagem do usuario */
 static void vis_take(char *line, size_t cap) {

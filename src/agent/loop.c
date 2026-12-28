@@ -826,7 +826,7 @@ static int agent(Model *m, int max_tokens, float temp) {
             if (!first && hist.n) { g_ctx_lost = 1; fprintf(stderr, "%s[modules: %s; reading the conversation again with the new tool list]%s\n", CE(C_DIM), mod_nt, CE(C_RESET)); }
             else mod_nt[0] = 0;           /* conversa nova: o prompt ja nasce certo, nao ha o que contar */
         }
-        static char ureq[2000]; snprintf(ureq, sizeof ureq, "%.1999s", uioe_request_tail(line));      /* o pedido como o usuario o escreveu, antes de qualquer nota: o que o UIOE interpreta */
+        static char ureq[2000], uline[sizeof line]; snprintf(uline, sizeof uline, "%s", uioe_request_tail(line)); vis_strip_refs(uline); snprintf(ureq, sizeof ureq, "%.1999s", uline);      /* o pedido como o usuario o escreveu, antes de qualquer nota: o que o UIOE interpreta */
         grd_user(line);
         vis_user_images(line, sizeof line);      /* @image(CAMINHO): as imagens da mensagem (uma ou mais) viram marcas */
         /* bloco unico de contexto (agent/reqctx.c, docs/harness.md): o que o motor sabe sobre o pedido vai depois do texto do usuario, rotulado

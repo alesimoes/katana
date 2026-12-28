@@ -71,7 +71,7 @@ static int oa_content(const char *val, Buf *out, const char **why) {
                 const char *u = NULL, *v3, *q3 = img + 1, *e3; char k3[32];
                 if (*img == '"') u = img;
                 else if (*img == '{') while ((e3 = gs_member(q3, k3, sizeof k3, &v3))) { if (!strcmp(k3, "url") && *v3 == '"') u = v3; q3 = e3; }
-                if (!vis_ready()) { *why = VIS_OFF; return 0; }
+                if (!vis_ready()) { *why = vis_why(); return 0; }
                 if (!u || strncmp(u + 1, "data:image/", 11)) { *why = "image_url must be a data: URI (data:image/png;base64,...); remote addresses are not fetched"; return 0; }
                 const char *c = strchr(u + 1, ','), *ue = gs_skipv(u);
                 if (!c || !ue || c > ue || c - u < 8 || strncmp(c - 7, ";base64", 7)) { *why = "image_url: the data: URI must be base64"; return 0; }
