@@ -67,8 +67,9 @@ static void smf_split_parts(SmfHigh *h, char how, const char *name) {
 /* ---- antes e depois: a origem, o resultado, as copias e a colisao, pelo renderizador do estudio ---- */
 static int smf_sheet(SmfHigh *h, const char *glb, const char *l1, const char *ln, const char *col, const char *path) {
     const int W = 420, H = 360; SiPic o = si_pic(4 * W, 3 * H); SiV lo, hi; si_box(&h->m, &lo, &hi); const SiV c = si_mul(si_add(lo, hi), .5), d = si_sub(hi, lo); const double sp = 1.08 * si_max(d.y + .3 * sqrt(d.x * d.x + d.z * d.z), sqrt(d.x * d.x + d.z * d.z) * H / W); static const double A[4][2] = {{35, 16}, {90, 0}, {0, 4}, {215, 16}};
+    for (int i = 0; i < h->m.nm; i++) if (h->m.M[i].te >= 0) memset(h->m.M[i].emis, 0, sizeof h->m.M[i].emis);      /* quem desenha nao abre a textura do brilho */
     SiTx tx = si_textures(&h->m, 1); for (int i = 0; i < 4; i++) si_view1(&o, i * W, 0, W, H, &h->m, &tx, NULL, NULL, A[i][0], A[i][1], c, sp); si_txfree(&tx); int ok = 1; const char *f[4] = {glb, l1, ln, col};
-    for (int k = 0; k < 4 && ok; k++) { if (!f[k][0]) continue; SiModel m; if (!si_load(f[k], &m)) { ok = 0; break; } for (int i = 0; i < m.nm; i++) if (m.M[i].te >= 0) memset(m.M[i].emis, 0, sizeof m.M[i].emis); /* quem desenha nao abre a textura do brilho */ tx = si_textures(&m, 1); for (int i = 0; i < (k ? 1 : 4); i++) si_view1(&o, k ? (k - 1) * W : i * W, k ? 2 * H : H, W, H, &m, &tx, NULL, NULL, A[i][0], A[i][1], c, sp); if (k == 1 || (k == 0 && !l1[0])) si_view1(&o, 3 * W, 2 * H, W, H, &m, &tx, NULL, NULL, 35, -30, c, sp); si_txfree(&tx); si_free(&m); }      /* a ultima: por baixo */
+    for (int k = 0; k < 4 && ok; k++) { if (!f[k][0]) continue; SiModel m; if (!si_load(f[k], &m)) { ok = 0; break; } for (int i = 0; i < m.nm; i++) if (m.M[i].te >= 0) memset(m.M[i].emis, 0, sizeof m.M[i].emis); tx = si_textures(&m, 1); for (int i = 0; i < (k ? 1 : 4); i++) si_view1(&o, k ? (k - 1) * W : i * W, k ? 2 * H : H, W, H, &m, &tx, NULL, NULL, A[i][0], A[i][1], c, sp); if (k == 1 || (k == 0 && !l1[0])) si_view1(&o, 3 * W, 2 * H, W, H, &m, &tx, NULL, NULL, 35, -30, c, sp); si_txfree(&tx); si_free(&m); }      /* a ultima: por baixo */
     ok = ok && si_png(path, o.px, o.w, o.h, 3); free(o.px); return ok;
 }
 static long smf_file(const char *p) { struct stat st; return stat(p, &st) ? 0 : (long)st.st_size; }
@@ -95,6 +96,7 @@ static int smf_run(const SmfOpt *o, SiRep *rep, char *next, size_t ncap) {
     if (m->nb) { si_dropbones(m); si_note(m, "the skeleton was left out: a person or animal goes through StudioModel"); } m->nmo = 0;
     si_upright(m, o->up); si_clean(m, 1); if (!m->nt) { si_fail("export the model again", "nothing was left after cleaning"); goto end; }
     if (car) {
+        if (!o->up) { SiV a, b; si_box(m, &a, &b); const SiV d = si_sub(b, a); if (d.y > .95 * si_max(d.x, d.z) && d.z < .8 * si_max(d.x, d.y)) { si_xform(m, si_qarc(si_v(0, 0, 1), si_v(0, 1, 0)), 1, si_v(0, 0, 0)); si_note(m, "the file had the vehicle standing on its end: Z was taken as up; --up changes it"); } }
         if (!(o->front && *o->front)) smf_square(m); const char k = o->parts ? o->parts[0] : 'a';
         if (k == 'n' || !si_vehicle(m, &h.car, car, o->size, o->front)) { if (k != 'n') si_note(m, "DEFECT: wheels were not separated: %s; %s", g_si_err, g_si_next); g_si_err[0] = g_si_next[0] = 0; h.car.n = 0; si_ground(m); smf_part_add(&h, name, "chassis", si_v(0, 0, 0)); for (int t = 0; t < m->nt; t++) m->T[t].obj = 0; } else smf_wheel_parts(&h, name);
     } else {
@@ -108,7 +110,7 @@ static int smf_run(const SmfOpt *o, SiRep *rep, char *next, size_t ncap) {
 
     /* malha de trabalho */
     SmfFix fx; memset(&fx, 0, sizeof fx); w = smf_work(&h); smf_tidy(w, &fx); const char mk = o->mesh ? o->mesh[0] : 'a'; const long want = o->tris > 0 ? o->tris : C->tris;
-    if (mk == 's' || (mk == 'a' && fx.broken > .06 && w->nt > 500)) { fx.shell = smf_shell(&w, h.np, 256); if (!fx.shell) si_note(m, "DEFECT: the new surface could not be made: %s", geo_err()); else { h.two[SMF_SOLID] = 0; geo_drop_bad(w, NULL, NULL); fx.after = geo_check(w, 0); } }
+    if (mk == 's' || (mk == 'a' && fx.broken > .06 && w->nt > 500)) { fx.shell = smf_shell(&w, h.np, 256, 1); if (!fx.shell) si_note(m, "DEFECT: the new surface could not be made: %s", geo_err()); else { h.two[SMF_SOLID] = 1; geo_drop_bad(w, NULL, NULL); fx.after = geo_check(w, 0); } }
     si_rep(rep, 0, "mesh: %d triangles, %d pieces, %d open edges, %d edges with more than two faces; %d small holes closed%s; now %d open edges%s", src, fx.before.components, fx.before.open_edges, fx.before.nonmanifold_edges, fx.holes, fx.shell ? "; a new closed surface was made around it" : "", fx.after.open_edges, fx.after.closed ? ", closed" : "");
     if (w->nt > want) { smf_crumbs(w, .003 * D, 0); GeoSimplify s = {(int)want, 0, 0}; geo_simplify(w, &s, NULL); if (w->nt > 1.3 * want) { smf_crumbs(w, .012 * D, 0); geo_simplify(w, &s, NULL); } }
     if (w->nt > 1.6 * want) si_note(m, "the shape did not go under %d triangles without breaking; --mesh shell does", w->nt);
@@ -118,10 +120,10 @@ static int smf_run(const SmfOpt *o, SiRep *rep, char *next, size_t ncap) {
     int tex = o->tex > 0 ? o->tex : C->tex, any = 0; if (!(o->tex > 0)) { double px = 0; for (int i = 0; i < m->ni; i++) if (h.tx[i].rgb) for (int k = 0; k < m->nm; k++) if (m->M[k].tb == i) { px += (double)h.tx[i].w * h.tx[i].h; break; } int lim = 1024; while (px > 0 && lim * (double)lim < .9 * px) lim *= 2; if (tex > lim) tex = lim; } { int q = 256; while (q < tex && q < 8192) q *= 2; tex = q; }
     L = w; w = NULL; int charts, fl, ov; double fill; if (!smf_unwrap(L, tex, &charts, &fill)) goto end; const int uvok = geo_uv_check(L, &fl, &ov); const double tuv = smf_now();
     tr = smf_tree(&h); const double cage = si_clamp(1.3 * mx, .004 * D, .02 * D); mp = smf_bake(&h, &tr, L, tex, tex <= 2048 ? 2 : 1, cage, 0); for (int t = 0; t < L->nt; t++) any |= (L->mat[t] & 3) != SMF_SOLID;
-    si_rep(rep, !uvok, "UV: %d pieces, %.0f%% of the map used, %s", charts, 100 * fill, uvok ? "no overlap" : geo_err()); si_rep(rep, mp.hit && mp.miss > .1 * mp.hit, "textures: %d px, color, normal, roughness and metal%s, baked from the heavy mesh; %.1f%% of the points had no direct hit and took the nearest", tex, mp.emis ? ", light" : "", mp.hit ? 100.0 * mp.miss / mp.hit : 0);
+    si_rep(rep, !uvok, "UV: %d pieces, %.0f%% of the map used, %s", charts, 100 * fill, uvok ? "no overlap" : geo_err()); si_rep(rep, !fx.shell && mp.hit && mp.miss > .1 * mp.hit, "textures: %d px, color, normal, roughness and metal%s, baked from the heavy mesh; %.1f%% of the points had no direct hit and took the nearest", tex, mp.emis ? ", light" : "", mp.hit ? 100.0 * mp.miss / mp.hit : 0);
 
     /* extras, colisao */
-    if (!si_mkdirs(o->out)) goto end; const int trimesh = !C->solid; { GeoMesh *q = geo_copy(L); geo_drop(q, GEO_UV | GEO_NR | GEO_TG); for (int t = 0; t < q->nt; t++) q->mat[t] = q->mat[t] / 4; GeoSimplify s = {trimesh ? 3000 : 5000, 0, 0}; geo_weld(q, 1e-5 * D); smf_slight(q); if (q->nt > s.target) geo_simplify(q, &s, NULL);
+    if (!si_mkdirs(o->out)) goto end; const int trimesh = !C->solid; { GeoMesh *q = geo_copy(L); geo_drop(q, GEO_UV | GEO_NR | GEO_TG); for (int t = 0; t < q->nt; t++) q->mat[t] = q->mat[t] / 4; GeoSimplify s = {trimesh ? 3000 : 40000, 0, 0}; geo_weld(q, 1e-5 * D); smf_slight(q); if (q->nt > s.target) geo_simplify(q, &s, NULL);
         int *tri = xalloc((size_t)q->nt + 1, sizeof *tri), nb = 0; for (int p = 0; p < h.np; p++) nb += !h.part[p].wheel; for (int p = 0; p < h.np && ns < 78; p++) {
             const SmfPart *P = &h.part[p]; if (P->wheel) { sol[ns] = smf_wheel_solid(P->r, P->width); GeoXf x = geo_xf_id(); x.m[3] = P->c.x; x.m[7] = P->c.y; x.m[11] = P->c.z; geo_transform(sol[ns], x); sp[ns++] = p; continue; } int n = 0; for (int t = 0; t < q->nt; t++) if (q->mat[t] == p) tri[n++] = t; if (!n) continue;
             if (trimesh) { uint8_t *k = GEO_NEW(uint8_t, q->nt); for (int t = 0; t < q->nt; t++) k[t] = q->mat[t] == p; GeoMesh *a = geo_copy(q); geo_keep(a, k); geo_compact(a); for (int t = 0; t < a->nt; t++) a->mat[t] = 0; free(k); sol[ns] = a; sp[ns++] = p; continue; }
@@ -139,14 +141,15 @@ static int smf_run(const SmfOpt *o, SiRep *rep, char *next, size_t ncap) {
     for (int k = 0; k <= lods && fine; k++) {
         GeoMesh *a = L; SmfMaps own = {0}; char tag[16] = ""; if (k) {
             if (lm.W > 256) { SmfMaps x = smf_half(&lm); if (lm.base != mp.base) smf_maps_free(&lm); lm = x; } a = geo_copy(L); geo_drop(a, GEO_NR | GEO_TG); smf_crumbs(a, CR[k] * D, 0); const int goal = (int)si_max(24, L->nt * R[k]); smf_reduce(&a, &h, goal);
-            const int many = k >= 3 && fx.after.components > 40; if (many || a->nt > 1.4 * goal) {      /* costuras da UV seguram a forma, ou muitas pecas pequenas que se desfazem: UV e texturas proprias; com muitas pecas, uma casca unica */
-                GeoMesh *b = geo_copy(many ? L : a); geo_drop(b, GEO_UV | GEO_NR | GEO_TG); int c2, shell = 0; double f2; if (many) { for (int t = 0; t < b->nt; t++) b->mat[t] = b->mat[t] / 4 * 4; geo_weld(b, 1e-5 * D); shell = smf_shell(&b, h.np, k == 3 ? 120 : 80); geo_drop_bad(b, NULL, NULL); } smf_reduce(&b, &h, goal);
-                if ((shell || (!many && b->nt < .8 * a->nt)) && smf_unwrap(b, lm.W, &c2, &f2)) { double x2, y2; smf_dev(&h, b, &x2, &y2); own = smf_bake(&h, &tr, b, lm.W, 1, si_clamp(1.3 * x2, .004 * D, .05 * D), shell); geo_free(a); a = b; snprintf(tag, sizeof tag, "_lod%d", k); } else { geo_free(b); g_si_err[0] = 0; }
+            const int many = k >= 3 && (fx.after.components > 40 || a->nt > 1.4 * goal); if (many || a->nt > 1.4 * goal) {      /* costuras da UV seguram a forma, ou muitas pecas pequenas que se desfazem: UV e texturas proprias; com muitas pecas, uma casca unica */
+                GeoMesh *b = geo_copy(many ? L : a); geo_drop(b, GEO_UV | GEO_NR | GEO_TG); int c2, shell = 0; double f2; if (many) { for (int t = 0; t < b->nt; t++) b->mat[t] = b->mat[t] / 4 * 4; geo_weld(b, 1e-5 * D); shell = smf_shell(&b, h.np, k == 3 ? 110 : 80, 0); geo_drop_bad(b, NULL, NULL); } smf_reduce(&b, &h, goal);
+                int W2 = lm.W, fit = 0; if (shell || (!many && b->nt < .8 * a->nt)) while (!(fit = smf_unwrap(b, W2, &c2, &f2)) && W2 < 2 * lm.W) { W2 *= 2; g_si_err[0] = 0; }
+                if (fit) { double x2, y2; smf_dev(&h, b, &x2, &y2); own = smf_bake(&h, &tr, b, W2, 1, si_clamp(1.3 * x2, .004 * D, .05 * D), shell); geo_free(a); a = b; snprintf(tag, sizeof tag, "_lod%d", k); } else { geo_free(b); g_si_err[0] = 0; }
             }
             if (a->nt > .88 * prev) { geo_free(a); smf_maps_free(&own); break; } if (!own.W) { smf_normals(a, 45); geo_tangents(a); } lod[k - 1] = a;
         }
-        smf_png_free(&png); png = smf_png(own.W ? &own : &lm, any); smf_maps_free(&own); if (k) snprintf(f, sizeof f, "%.1200s/%s_lod%d.glb", o->out, name, k); else snprintf(f, sizeof f, "%s", glb);
-        fine = smf_write(f, name, &h, a, &png, tag, NULL, NULL, 0, 0, 0, (char *)ex.p); if (k == 1) snprintf(l1, sizeof l1, "%s", f); if (k > 1) snprintf(ln, sizeof ln, "%s", f); si_pf(&ls, "%s%d (%d px, %.1f MB%s)", k ? ", " : "", a->nt, lm.W, (double)smf_file(f) / 1048576, tag[0] ? ", own UV" : "");
+        smf_png_free(&png); png = smf_png(own.W ? &own : &lm, any); const int px = own.W ? own.W : lm.W; smf_maps_free(&own); if (k) snprintf(f, sizeof f, "%.1200s/%s_lod%d.glb", o->out, name, k); else snprintf(f, sizeof f, "%s", glb);
+        fine = smf_write(f, name, &h, a, &png, tag, NULL, NULL, 0, 0, 0, (char *)ex.p); if (k == 1) snprintf(l1, sizeof l1, "%s", f); if (k > 1) snprintf(ln, sizeof ln, "%s", f); si_pf(&ls, "%s%d (%d px, %.1f MB%s)", k ? ", " : "", a->nt, px, (double)smf_file(f) / 1048576, tag[0] ? ", own UV" : "");
         if (fine && fm) { if (k) snprintf(f, sizeof f, "%s/%s_lod%d.glb", fd, name, k); else snprintf(f, sizeof f, "%s/%s.glb", fd, name); fine = smf_write(f, name, &h, a, &png, tag, NULL, NULL, 0, 0, 1, NULL); } prev = a->nt;
     }
     cy_put(&ls, 0); if (fine) si_rep(rep, 0, "triangles by distance: %s", (char *)ls.p); cy_free(&ls); if (!fine) goto end;
