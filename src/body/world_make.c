@@ -34,9 +34,36 @@ static int wo_flag(const char *js, const char *key, int def) {
     if (!strncmp(v, "false", 5) || *v == '0') return 0;
     wo_next_step("use \"%s\":true", key); wo_fail("%s: must be true or false", key);
 }
-typedef struct { int kind, storeys, river, furnished, inside; double X, Z, H, relief, veg; } WoAsk;
+/* indice do texto do pedido na lista a|b|c; -1 se a chave nao veio */
+static int wo_word(const char *js, const char *key, const char *list) {
+    const char *v = wo_key(js, key); if (!v || !strncmp(v, "null", 4)) return -1;
+    if (*v == '"') { const char *e = strchr(++v, '"'); int i = 0; for (const char *p = list; e; i++) { const char *q = strchr(p, '|'); const size_t n = q ? (size_t)(q - p) : strlen(p); if (n == (size_t)(e - v) && !memcmp(p, v, n)) return i; if (!q) break; p = q + 1; } }
+    wo_next_step("use one of %s", list); wo_fail("%s: unknown value", key);
+}
+/* "rooms": ["living","kitchen",...] para o terreo, ou uma lista por andar */
+static void wo_read_rooms(const char *js, int kind, WoRooms *R) {
+    memset(R, 0, sizeof *R); const char *v = wo_key(js, "rooms"); if (!v || !strncmp(v, "null", 4)) return;
+    const char *ex = kind == WK_SHOP ? "use \"rooms\":[\"shop\",\"storage\",\"office\",\"bathroom\"]" : "use \"rooms\":[\"living\",\"kitchen\",\"bedroom\",\"bathroom\"]";
+    if (kind != WK_HOUSE && kind != WK_SHOP) { wo_next_step("remove \"rooms\", or use \"kind\":\"house\""); wo_fail("rooms: only a house or a shop takes a list of rooms"); }
+    static const struct { const char *n; int t, shop; } N[] = {{"living", WR_LIVING, 0}, {"kitchen", WR_KITCHEN, 0}, {"bedroom", WR_BED, 0}, {"bathroom", WR_BATH, 2}, {"office", WR_OFFICE, 2}, {"storage", WR_STORE, 2}, {"shop", WR_SHOP, 1}};
+    if (*v != '[') { wo_next_step("%s", ex); wo_fail("rooms: must be a list"); }
+    const char *p = v + 1; while (isspace((unsigned char)*p)) p++; const int nested = *p == '[';
+    for (int depth = 1; *p && depth; p++) {
+        if (*p == '[') { if (depth++ != 1 || R->storeys == 4) break; R->storeys++; }
+        else if (*p == ']') depth--;
+        else if (*p == '"') {
+            const char *s = ++p; while (*p && *p != '"') p++; if (!*p) break;
+            if (!nested) R->storeys = 1;
+            int k = -1; for (int i = 0; i < 7; i++) if (strlen(N[i].n) == (size_t)(p - s) && !memcmp(N[i].n, s, (size_t)(p - s)) && (kind == WK_SHOP ? N[i].shop : N[i].shop != 1)) k = i;
+            if (k < 0 || !R->storeys || R->n[R->storeys - 1] == 8) { wo_next_step("%s", ex); wo_fail("rooms: \"%.*s\" is not a room of a %s, or more than 8 on a storey", (int)(p - s > 30 ? 30 : p - s), s, g_wk[kind].name); }
+            R->type[R->storeys - 1][R->n[R->storeys - 1]++] = N[k].t;
+        }
+    }
+    if (!R->storeys) { wo_next_step("%s", ex); wo_fail("rooms: the list is empty"); }
+}
+typedef struct { int kind, storeys, river, furnished, inside, style, roof, paint; WoRooms rooms; double X, Z, H, relief, veg; } WoAsk;
 static void wo_scene(const WoAsk *a, uint64_t seed) {
-    wo_scene_begin(seed); g_rd = NULL; g_nrd = 0; WoRng r = wo_rng(seed, 3);
+    wo_scene_begin(seed); g_rd = NULL; g_nrd = 0; WoRng r = wo_rng(seed, 3); g_wo_style = a->style; g_wo_roofask = a->roof; g_wo_paintask = a->paint; g_wo_rooms = a->rooms; g_wo_fy = 0;
     switch (a->kind) {
         case WK_CITY: wo_city(a->X, a->Z, a->storeys, seed); break;
         case WK_HILL: wo_hillside(a->X, a->Z, a->storeys, seed); break;
@@ -44,7 +71,7 @@ static void wo_scene(const WoAsk *a, uint64_t seed) {
         case WK_LAND: wo_rural(a->X, a->Z, a->relief, a->river, 0, seed); break;
         case WK_HOUSE: case WK_APT: case WK_SHOP: {
             WoPlan P; const int k = a->kind - WK_HOUSE, st = a->storeys ? a->storeys : k == 1 ? 4 : 1;
-            if (!wo_plan(&P, k, a->X, a->Z, st, &r)) { wo_next_step(k == 1 ? "use \"size\":[16,0,16]" : st > 1 ? "use \"size\":[10,0,11]" : "use \"size\":[9,0,10]"); wo_fail("size: a %s of %d storeys does not fit in %.1f x %.1f m with rooms, corridor and stairs to human scale", g_wk[a->kind].name, st, a->X, a->Z); }
+            if (!wo_plan(&P, k, a->X, a->Z, st, &r)) { if (a->rooms.storeys) { wo_next_step("use \"size\":[%g,0,%g], or fewer rooms", wo_min(a->X + 2, 14), wo_min(a->Z + 3, k ? 16 : 14)); wo_fail("rooms: they do not fit in %.1f x %.1f m (each storey needs the same number of rooms; bathroom 1.6 m, living 3 m, others 2.3 m of depth, two columns)", a->X, a->Z); } wo_next_step(k == 1 ? "use \"size\":[16,0,16]" : st > 1 ? "use \"size\":[10,0,11]" : "use \"size\":[9,0,10]"); wo_fail("size: a %s of %d storeys does not fit in %.1f x %.1f m with rooms, corridor and stairs to human scale", g_wk[a->kind].name, st, a->X, a->Z); }
             const int t0 = g_sc.nt, in = wo_inside(k == 1); const WoF o = wo_enter(0, WO_SLAB, 0, 0); wo_build(&P, in, &r); wo_leave(o); const double gx = (P.cx0 + P.cx1) / 2;
             if (in) wo_nav(-a->X / 2 - 0.5, a->X / 2 + 0.5, -a->Z / 2 - 0.5, a->Z / 2 + 2.4, wo_v(gx, 0, a->Z / 2 + 1.4), t0, g_wk[a->kind].name);
             g_sc.spawn = wo_v(gx, 0, a->Z / 2 + 1.4);
@@ -79,6 +106,13 @@ static int world_make(const StAsk *ask, StGot *got) {
     if (k == WK_APT && a.storeys == 1) { wo_next_step("use \"storeys\":3, or \"kind\":\"house\""); wo_fail("storeys: apartments have 2 storeys or more"); }
     if ((k == WK_HOUSE || k == WK_SHOP) && a.storeys > 3) { wo_next_step("use \"storeys\":2, or \"kind\":\"apartments\" for a tall building"); wo_fail("storeys: a %s has at most 3 storeys", g_wk[k].name); }
     a.relief = wo_num(js, "relief", wo_max(a.X, a.Z) * (k == WK_FARM ? 0.075 : 0.11), 0, 200, 14); a.river = wo_flag(js, "river", 1); a.furnished = wo_flag(js, "furnished", 1); a.inside = wo_flag(js, "interiors", 1); a.veg = wo_num(js, "vegetation", 0.7, 0, 1, 0.5);
+    if (k >= WK_HOUSE && k <= WK_SHOP) {      /* construcao sozinha: fachada com acabamento; sem pedido, o estilo sai da semente */
+        a.style = wo_word(js, "style", "plain|modern|classic|brick"); if (a.style < 0) a.style = 1 + (int)(wo_mix(ask->seed + 11) % 3);
+        a.roof = 1 + wo_word(js, "roof", "flat|pitched"); if (a.roof && k != WK_HOUSE) { wo_next_step("remove \"roof\", or use \"kind\":\"house\""); wo_fail("roof: only a house chooses its roof"); }
+        const int c = wo_word(js, "color", "white|cream|ochre|rose|blue|green|grey|brick"); a.paint = c < 0 ? 0 : g_wo_paint[c] + 1;
+        wo_read_rooms(js, k, &a.rooms); if (a.rooms.storeys && !a.storeys) a.storeys = a.rooms.storeys;
+        if (a.rooms.storeys > (a.storeys ? a.storeys : 1)) { wo_next_step("use \"storeys\":%d", a.rooms.storeys); wo_fail("storeys: the list of rooms has more storeys than the building"); }
+    }
     if (a.relief > 0.3 * wo_max(a.X, a.Z)) { wo_next_step("use \"relief\":%.0f", wo_max(a.X, a.Z) * 0.12); wo_fail("relief: %.0f m is too steep for a scene of %.0f m", a.relief, wo_max(a.X, a.Z)); }
     /* do mais rico ao mais leve; fica com o primeiro que cabe no teto */
     static const struct { int inside, tower, furnish, lod; } lv[] = {{999, 1, 1, 2}, {999, 1, 1, 1}, {999, 0, 1, 1}, {24, 0, 1, 1}, {16, 0, 1, 1}, {12, 0, 1, 1}, {8, 0, 1, 1}, {6, 0, 1, 1}, {4, 0, 1, 1}, {4, 0, 1, 0}, {3, 0, 1, 0}, {2, 0, 1, 0}, {1, 0, 1, 0}, {1, 0, 0, 0}, {0, 0, 0, 1}, {0, 0, 0, 0}};

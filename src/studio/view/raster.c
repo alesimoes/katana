@@ -8,7 +8,7 @@ enum { VW_SHADED, VW_CLAY, VW_NORMALS, VW_UV, VW_WIRE, VW_WEIGHTS, VW_FACES, VW_
 static const char *const VW_MODES[VW_NMODE] = { "shaded", "clay", "normals", "uv", "wire", "weights", "faces" };
 
 typedef struct {
-    VwV3 eye, sx, sy, fw; int ortho, w, h; float tx, ty;      /* tx, ty: meia largura e meia altura do quadro (a distancia 1, na perspectiva) */
+    VwV3 eye, sx, sy, fw; int ortho, w, h; float tx, ty, cut;      /* cut: corta o que passa desta altura (0 = nada) */      /* tx, ty: meia largura e meia altura do quadro (a distancia 1, na perspectiva) */
     VwM4 vp;
 } VwCam;
 typedef struct { const VwScene *s; const VwGeo *g; const VwCam *c; int cull, alpha; float *z; int32_t *id; float (*cv)[4]; } VwRas;
@@ -136,6 +136,8 @@ typedef struct { const VwRas *r; int id; const VwTri *t; float cut; } VwZ;
 static void vw_zpix(void *cx, int x, int y, float z) {
     const VwZ *k = cx; const size_t i = (size_t)y * k->r->c->w + (size_t)x;
     if (z >= k->r->z[i] || z < -1) return;
+    if (k->r->c->cut != 0) { float bs[3][3], d; VwV3 dir; const VwV3 *P = k->r->g->p; if (!vw_bary3(k->r->g, k->r->c, k->t, (float)x + 0.5f, (float)y + 0.5f, bs, &d, &dir)) return;
+        if (bs[0][0] * P[k->t->v[0]].y + bs[0][1] * P[k->t->v[1]].y + bs[0][2] * P[k->t->v[2]].y > k->r->c->cut) return; }
     if (k->cut > 0 && vw_alpha(k->r, k->t, (float)x + 0.5f, (float)y + 0.5f) < k->cut) return;
     k->r->z[i] = z; if (k->r->id) k->r->id[i] = k->id;
 }

@@ -16,6 +16,7 @@
 #include "world_nature.c"    /* arvores, arbustos, pedras, distribuicao */
 #include "world_furniture.c" /* moveis e mobiliario urbano */
 #include "world_house.c"     /* plantas, paredes com vaos, escadas, telhados */
+#include "world_facade.c"    /* acabamento da fachada por estilo: molduras, base, cornijas, telhas, calhas */
 #include "world_city.c"      /* quarteiroes, calcadas, lotes */
 #include "world_hill.c"      /* moradias densas de encosta */
 #include "world_rural.c"     /* fazenda: estrada, ponte, sede, lavouras, cercas */
