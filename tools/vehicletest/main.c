@@ -12,4 +12,8 @@ static const uint8_t *map_file(const char *p, int64_t *n) { const int fd = open(
 #include "studio/geo/all.c"
 #include "studio/json.c"
 #include "studio/tech/all.c"
+static void mkdir_parents(const char *file) { char d[4300]; snprintf(d, sizeof d, "%s", file); for (char *q = d + 1; *q; q++) if (*q == '/') { *q = 0; mkdir(d, 0755); *q = '/'; } }
 #include "studio/vehicle/all.c"
+#ifndef VEHICLETEST_NO_MAIN
+int main(int argc, char **argv) { return vh_main(argc - 1, argv + 1); }      /* os mesmos argumentos de katana studio vehicle */
+#endif

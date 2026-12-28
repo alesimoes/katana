@@ -21,3 +21,5 @@
 #include "studio/vehicle/render.c"     /* foto de estudio */
 #include "studio/vehicle/paint.c"      /* folha de UV, chamas, faixas */
 #include "studio/vehicle/build.c"      /* materiais e montagem */
+#include "studio/vehicle/request.c"    /* o pedido em JSON */
+#include "studio/vehicle/out.c"        /* GLB, copias, colisao, fotos; katana studio vehicle */

@@ -5,7 +5,7 @@ typedef struct { double m, k, x[5], y[5]; } VhAtlas;      /* m: metros do lado d
 enum { VC_LEFT, VC_RIGHT, VC_TOP, VC_FRONT, VC_REAR };
 static VhAtlas vh_atlas(const VhSpec *s) { VhAtlas a; memset(&a, 0, sizeof a); const double g = .03, L = s->L + .10, h = s->H - s->clear + .08, w = s->W + .10; a.m = fmax(L, 2 * w) + 2 * g; a.m = fmax(a.m, 2 * h + w + h + 5 * g); a.x[0] = a.x[1] = a.x[2] = a.x[3] = g; a.x[4] = 2 * g + w; a.y[0] = g; a.y[1] = 2 * g + h; a.y[2] = 3 * g + 2 * h; a.y[3] = a.y[4] = 4 * g + 2 * h + w; a.k = 1 / a.m; return a; }
 static void vh_uv_at(const VhAtlas *a, const VhSpec *s, int ch, GV3 p, float *uv) {
-    const double L = s->L / 2 + .05, w = s->W / 2 + .05, top = s->H + .04; double x, y; switch (ch) { case VC_LEFT: x = L - p.z; y = top - p.y; break; case VC_RIGHT: x = L + p.z; y = top - p.y; break; case VC_TOP: x = L - p.z; y = w - p.x; break; case VC_FRONT: x = w + p.x; y = top - p.y; break; default: x = w - p.x; y = top - p.y; }
+    const double L = s->L / 2 + .05, w = s->W / 2 + .05, top = s->H + .04; double x, y; switch (ch) { case VC_LEFT: x = L - p.z; y = top - p.y; break; case VC_RIGHT: x = L + p.z; y = top - p.y; break; case VC_TOP: x = L - p.z; y = w + p.x; break; case VC_FRONT: x = w + p.x; y = top - p.y; break; default: x = w - p.x; y = top - p.y; }
     uv[0] = (float)((a->x[ch] + x) * a->k); uv[1] = (float)((a->y[ch] + y) * a->k);
 }
 static int vh_chart(GV3 n) { if (fabs(n.x) >= .5) return n.x > 0 ? VC_LEFT : VC_RIGHT; if (n.y > .55) return VC_TOP; return n.z > 0 ? VC_FRONT : VC_REAR; }
@@ -14,6 +14,26 @@ static void vh_paint_uv(HsSurf *s, const VhAtlas *a, const VhSpec *sp) {      /*
     for (int i = 0; i < s->nt; i++) { int *t = s->t[i]; if (s->mat[i] != VM_PAINT) { for (int k = 0; k < 3; k++) if (t[k] < nv) used[t[k]] = used[t[k]] ? used[t[k]] : 9; continue; } GV3 n = gv(0, 0, 0); for (int k = 0; k < 3; k++) n = gv_add(n, s->h[t[k]]); const int c = vh_chart(gv_norm(n));
         for (int k = 0; k < 3; k++) { const int v = t[k]; if (id[c][v] < 0) { int w = v; if (used[v]) { w = hs_v(s, s->p[v], s->n[v], s->st[v][0], s->st[v][1]); s->h[w] = s->h[v]; s->q[w] = s->q[v]; } else used[v] = 1; id[c][v] = w; vh_uv_at(a, sp, c, s->q[v], s->uv[w]); } s->t[i][k] = id[c][v]; } }
     for (int c = 0; c < 5; c++) free(id[c]); free(used);
+}
+
+/* fecha a folha: a aba da fresta (invisivel de frente) passa para a tinta lisa; peca solta (retrovisor, macaneta, antena) e o que ainda cruzar
+ * vao para o quadrado livre a direita. Devolve quantos cruzamentos restaram; -1 = nao coube */
+static double vh_uv_area(const HsSurf *s, const int *t) { const double ax = s->uv[t[1]][0] - s->uv[t[0]][0], ay = s->uv[t[1]][1] - s->uv[t[0]][1], bx = s->uv[t[2]][0] - s->uv[t[0]][0], by = s->uv[t[2]][1] - s->uv[t[0]][1]; return -.5 * (ax * by - ay * bx); }
+static GeoMesh *vh_uv_flat(const HsSurf *s, const uint8_t *st, int want, int **list) { GeoMesh *g = geo_new(); *list = GEO_NEW(int, s->nt + 1); int n = 0; geo_attr(g, GEO_UV); for (int i = 0; i < s->nt; i++) if (st[i] == want) { int v[3]; for (int k = 0; k < 3; k++) v[k] = geo_vert(g, want == 1 ? gv(s->uv[s->t[i][k]][0], 1. - s->uv[s->t[i][k]][1], 0) : s->p[s->t[i][k]]); const int t = geo_tri(g, v[0], v[1], v[2], 0); for (int k = 0; k < 3; k++) memcpy(g->uv[3 * t + k], s->uv[s->t[i][k]], 8); (*list)[n++] = i; } return g; }
+static int vh_paint_atlas(HsSurf *s, const VhAtlas *a, const VhSpec *sp) {
+    vh_paint_uv(s, a, sp); uint8_t *st = xalloc((size_t)s->nt + 1, 1); int nl = 0;      /* 0 fora, 1 na vista, 2 solta */
+    for (int i = 0; i < s->nt; i++) if (s->mat[i] == VM_PAINT) { const int *t = s->t[i]; const double A = gv_len(gv_cross(gv_sub(s->p[t[1]], s->p[t[0]]), gv_sub(s->p[t[2]], s->p[t[0]]))) / 2, U = vh_uv_area(s, t) * a->m * a->m; if (!s->tag[i]) { st[i] = 2; nl++; } else if (U < .20 * A) s->mat[i] = VM_JAMB; else st[i] = 1; }
+    int *ls; GeoMesh *g = vh_uv_flat(s, st, 1, &ls); const int cap = 200000; int (*pr)[2] = xalloc((size_t)cap, sizeof *pr); int np = g->nt ? geo_hits_eps(g, pr, cap, 1e-6) : 0; if (np > cap) np = cap;
+    for (int i = 0; i < np; i++) { const int x = ls[pr[i][0]], y = ls[pr[i][1]]; if (st[x] != 1 || st[y] != 1) continue; double q[2]; for (int e = 0; e < 2; e++) { const int *t = s->t[e ? y : x]; q[e] = vh_uv_area(s, t) * a->m * a->m / fmax(1e-14, gv_len(gv_cross(gv_sub(s->p[t[1]], s->p[t[0]]), gv_sub(s->p[t[2]], s->p[t[0]]))) / 2); } const int k = q[0] < q[1] ? x : y; if (fmin(q[0], q[1]) < .7) { st[k] = 0; s->mat[k] = VM_JAMB; } else { st[k] = 2; nl++; } }
+    free(pr); free(ls); geo_free(g); int rest = 0;
+    if (nl) {      /* o quadrado livre: a direita das vistas de lado */
+        g = vh_uv_flat(s, st, 2, &ls); geo_weld(g, 0); const double x0 = fmax(sp->L + .10, 2 * (sp->W + .10) + .03) + .06, side = a->m - x0 - .03; GeoUnwrap o = {60, 3, (int)fmax(256, side * a->k * sp->tex)};
+        if (side < .2 || g->nt != nl || !geo_unwrap(g, &o, NULL)) rest = -1;
+        else for (int i = 0; i < g->nt; i++) { int w[3]; for (int k = 0; k < 3; k++) { const int v = s->t[ls[i]][k]; w[k] = hs_v(s, s->p[v], s->n[v], s->st[v][0], s->st[v][1]); s->h[w[k]] = s->h[v]; s->q[w[k]] = s->q[v]; s->uv[w[k]][0] = (float)((x0 + g->uv[3 * i + k][0] * side) * a->k); s->uv[w[k]][1] = (float)((.03 + g->uv[3 * i + k][1] * side) * a->k); } for (int k = 0; k < 3; k++) s->t[ls[i]][k] = w[k]; }
+        free(ls); geo_free(g);
+    }
+    if (rest >= 0) { for (int i = 0; i < s->nt; i++) st[i] = s->mat[i] == VM_PAINT; g = vh_uv_flat(s, st, 1, &ls); int fl = 0; if (g->nt) geo_uv_check(g, &fl, &rest); rest += fl; free(ls); geo_free(g); }
+    free(st); return rest;
 }
 
 /* ---- chamas: linguas que seguem a linha entre a soleira (subindo por cima das rodas) e a cintura ---- */
@@ -81,7 +101,7 @@ static void vh_flame_ink(const VhSpec *s, const VhFlames *F, double x, double y,
 }
 static VhInk vh_ink(const VhModel *m, const VhFlames *F, GV3 p, GV3 n, double st0) {
     const VhSpec *s = &m->c.s; VhInk o = {vh_ink3(s->paint), (float)s->rough, (float)s->metallic}; const double nx = fabs(n.x);
-    if (s->decal == VD_FLAMES) { if (fabs(n.y) < .62 && (p.y < m->c.s.hood - .010 || fabs(n.x) > .5) && st0 < F->x0 + F->len + .05 && p.z > m->c.zr + .1) vh_flame_ink(s, F, st0, p.y, &o); }
+    if (s->decal == VD_FLAMES) { if (fabs(n.y) < .50 && (p.y < m->c.s.hood - .010 || fabs(n.x) > .5) && st0 < F->x0 + F->len + .05 && p.z > m->c.zr + .1) vh_flame_ink(s, F, st0, p.y, &o); }
     else if (s->decal == VD_STRIPES) { const double x = fabs(p.x), a = hs_step(.0555, .0565, x) * hs_step(.2805, .2795, x) * (nx < .5), b = hs_step(.3005, .3015, x) * hs_step(.3115, .3105, x) * (nx < .5); o.c = tq_mix(o.c, vh_ink3(s->paint2), (float)fmax(a, b)); }
     else if (s->decal == VD_TWOTONE) { const double u = (p.z - m->c.zr) / (m->c.zf - m->c.zr); const VhCar *c = &m->c; const VhGuide *g = &c->g[c->ng - (s->body == VB_WEDGE ? 1 : 2)]; const double y = vh_y3(g->yf, g->ym, g->yr, u); o.c = tq_mix(o.c, vh_ink3(s->paint2), (float)hs_step(y + .0005, y - .0005, p.y)); if (fabs(p.y - y + .004) < .003) o.c = tq_mul(vh_ink3(s->paint), .3f); }
     return o;

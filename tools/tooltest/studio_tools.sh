@@ -14,8 +14,8 @@ none() { N=$((N+1)); if [ -e "$2" ]; then F=$((F+1)); echo "FAIL $1: $2 should n
 t() { "$K" tool "$1" "$2" 2>/dev/null </dev/null; }
 
 # todas declaradas, cada uma pelo seu modulo
-o=$("$K" module show studio; for m in import materials physics audio view gen world motion; do "$K" module show studio_$m; done)
-for n in Studio StudioParts StudioCompare StudioClusters StudioDisplacement StudioCurves StudioSplats StudioVolume StudioParticles StudioLayers StudioCloth StudioWorld StudioMotion StudioCharacter StudioHair StudioLight StudioMechanics StudioTest StudioModel StudioAnimation StudioScene StudioExport StudioMaterial StudioPhysics StudioSound StudioRender StudioGenerate; do has "$n is registered" "$o" "$n"; done
+o=$("$K" module show studio; for m in import materials physics audio view gen world motion vehicle; do "$K" module show studio_$m; done)
+for n in Studio StudioParts StudioCompare StudioClusters StudioDisplacement StudioCurves StudioSplats StudioVolume StudioParticles StudioLayers StudioCloth StudioWorld StudioMotion StudioCharacter StudioHair StudioLight StudioMechanics StudioTest StudioModel StudioAnimation StudioScene StudioExport StudioMaterial StudioPhysics StudioSound StudioRender StudioGenerate StudioVehicle; do has "$n is registered" "$o" "$n"; done
 
 # efeitos fisicos (o arquivo serve de modelo para as outras) e recusas
 has "physics" "$(t StudioPhysics '{"kind":"shatter","material":"glass","pieces":10,"out":"it'"'"'s/win.glb"}')" "studio part: ok"; file "physics file" "it's/win.glb"; cp "it's/win.glb" win.glb
@@ -104,6 +104,11 @@ o=$(t StudioGenerate '{"kind":"object","model":"skin.glb","out":"chest","relief"
 has "generate: class kept" "$(t StudioParts '{"op":"list","file":"chest/chest.glb"}')" "class leather"
 has "generate: pictures module off" "$(KATANA_MODULES=-studio_view t StudioGenerate '{"kind":"object","model":"win.glb","out":"c2","relief":0}')" "pending: pictures"
 has "character style: missing photo" "$(t StudioCharacter '{"op":"style","photo":"nope.jpg","out":"s.json"}')" "error:"
+
+# veiculo do zero, sem modelo 3D
+o=$(t StudioVehicle '{"body":"hatch","color":"red","decal":"flames","texture":512,"lods":1,"pictures":[],"wings":2,"out":"car"}'); has "vehicle" "$o" "studio vehicle: ok"; has "vehicle: paint without overlap" "$o" "uv: no overlap"; has "vehicle: unknown key is said" "$o" "ignored, not a parameter: wings"
+file "vehicle file" car/hatch.glb; file "vehicle copy" car/hatch_lod1.glb; file "vehicle collision" car/hatch_col.glb; has "vehicle: valid file" "$(t StudioParts '{"op":"list","file":"car/hatch.glb"}')" "carpaint"
+has "vehicle: body" "$(t StudioVehicle '{"body":"boat","out":"car2"}')" "sedan, hatch, sport, pickup or wedge"; has "vehicle: color" "$(t StudioVehicle '{"color":"blurple","out":"car2"}')" "is not a color"; has "vehicle: size" "$(t StudioVehicle '{"length":20,"out":"car2"}')" "a number from"; none "vehicle writes nothing on error" car2
 
 # parte desligada
 has "part off: its tool refuses" "$(KATANA_MODULES=-studio_audio t StudioSound '{"kind":"music","out":"a.wav"}')" "turned off the module studio_audio"

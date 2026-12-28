@@ -21,7 +21,7 @@ static void vh_shade(const TqMat *m, const TqPoint *p, TqSurf *s) {
 typedef struct { float az, el, w, h, soft, power; TqV col; } VhBox;
 static void vh_sky(TqScene *s, float cam_az) {      /* cam_az: de onde a camera olha; 0 = atras da camera, 90 = a direita dela */
     static const VhBox B[] = {
-        {0, 80, 150, 26, 14, 4.2f, {1, .985f, .96f}}, {-58, 30, 70, 18, 11, 4.0f, {.93f, .97f, 1}}, {58, 26, 60, 14, 9, 2.6f, {1, .965f, .92f}}, {-4, 42, 60, 10, 9, 2.6f, {1, 1, 1}},
+        {0, 80, 150, 26, 14, 3.4f, {1, .985f, .96f}}, {-58, 30, 70, 18, 11, 4.0f, {.93f, .97f, 1}}, {58, 26, 60, 14, 9, 2.6f, {1, .965f, .92f}}, {-4, 42, 60, 10, 9, 2.6f, {1, 1, 1}},
         {-142, 30, 40, 7, 5, 9.f, {.84f, .92f, 1}}, {146, 27, 38, 7, 5, 7.5f, {1, .94f, .86f}}, {-102, 44, 46, 13, 11, 3.0f, {.95f, .98f, 1}}, {102, 40, 46, 13, 11, 3.0f, {1, .97f, .94f}}};
     TqEnv *e = &s->env; e->w = 720; e->h = 360; e->c = xalloc((size_t)e->w * e->h, sizeof(TqV));
     for (int i = 0; i < e->w * e->h; i++) {

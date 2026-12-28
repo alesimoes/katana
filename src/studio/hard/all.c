@@ -10,6 +10,7 @@
 #include "studio/hard/surf.c"       /* superficie-mae: malha com normal, corte, refino */
 #include "studio/hard/panel.c"      /* painel: fresta, borda, aba, forro */
 #include "studio/hard/part.c"       /* pecas soltas: perfil girado, caixa chanfrada, varredura, instancias */
+#include "studio/hard/convex.c"     /* solido convexo para colisao */
 #ifdef __clang__
 #pragma float_control(pop)
 #endif

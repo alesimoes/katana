@@ -48,3 +48,10 @@ static void vh_brake(HsSurf *o, const VhSpec *s, double detail) {      /* disco 
     if (detail > .8) for (int k = 0; k < 36; k++) { const double a = 2 * GEO_PI * k / 36, r = rd * (.68 + .11 * (k % 3)); hs_cyl(o, gv(.0236, r * cos(a), r * sin(a)), gv(1, 0, 0), .0045, .0008, .0002, 8, VM_DARK); }
     HsRib r[7]; const double a0 = 1.05; for (int i = 0; i < 7; i++) { const double f = i / 6., a = a0 + (f - .5) * 1.05, e = i == 0 || i == 6 ? .72 : 1; r[i] = (HsRib){gv(.012, rd * .86 * cos(a), rd * .86 * sin(a)), gv(1, 0, 0), gv(0, cos(a), sin(a)), .047 * e, rd * .225 * e, 5}; } hs_ribs(o, r, 7, 16, VM_CALIPER, 40);
 }
+/* roda de longe: torneada com poucos gomos, em vez de simplificar a boa (que perde a forma) */
+static void vh_far_wheel(HsSurf *o, const VhSpec *s, int seg) {
+    const double R = s->R, w = s->tw / 2, r = s->rim; const GeoXf X = vh_wxf();
+    const GV2 ty[] = {{r, -w * .86}, {hs_mix(r, R, .5), -w}, {R * .97, -w * .86}, {R, -w * .5}, {R, w * .5}, {R * .97, w * .86}, {hs_mix(r, R, .5), w}, {r, w * .86}}; hs_lathe(o, X, ty, 8, seg, VM_RUBBER, 50);
+    const GV2 lip[] = {{r, w * .86}, {r * .90, w * .80}, {r * .88, w * .30}}; hs_lathe(o, X, lip, 3, seg, VM_RIM, 40); const GV2 in[] = {{r * .88, w * .30}, {0, w * .30}}; hs_lathe(o, X, in, 2, seg, VM_DARK, 40); const GV2 back[] = {{0, -w * .80}, {r, -w * .86}}; hs_lathe(o, X, back, 2, seg, VM_DARK, 40);
+    if (seg >= 14) { for (int i = 0; i < s->spokes; i++) { const double a = 2 * GEO_PI * i / s->spokes; const GV3 u = gv(0, cos(a), sin(a)), t = gv(0, -sin(a), cos(a)), c = gv_mad(gv(w * .62, 0, 0), u, r * .50); const double hw = r * (s->spokes > 7 ? .055 : .085), hl = r * .42; const int b = o->nv; for (int k = 0; k < 4; k++) hs_v(o, gv_mad(gv_mad(c, u, k & 1 ? hl : -hl), t, k & 2 ? hw : -hw), gv(1, 0, 0), 0, 0); hs_quad(o, b, b + 1, b + 3, b + 2, VM_RIM, 0); } const GV2 hub[] = {{r * .24, w * .56}, {r * .20, w * .68}, {0, w * .68}}; hs_lathe(o, X, hub, 3, seg / 2, VM_RIM, 40); }
+}
