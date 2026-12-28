@@ -1,0 +1,11 @@
+/* ---------- studio/gpu: o renderizador do estudio (docs/studio/renderer.md) ----------
+ * Cabelo em curvas com massa interna de triangulos, malhas em clusters, pele, sombras. A camada Vulkan (vk.c) segue o padrao de
+ * vk/kvk.h e e outra: tem imagens e triangulos, e vive em processo proprio. Prefixos sg_/Sg. Usa studio/view (vetores e GLB). */
+#include "studio/gpu/groom.c"      /* penteado: estilos, guias, fios, arquivo */
+#include "studio/gpu/fiber.c"      /* luz no fio, densidade, mapas de opacidade */
+#include "studio/gpu/mass.c"       /* massa interna */
+#include "studio/gpu/char.c"       /* personagem de fora, sem o cabelo em malha */
+#include "studio/gpu/ref.c"        /* desenho de referencia na CPU */
+#include "studio/gpu/vk.c"         /* camada Vulkan */
+#include "studio/gpu/hair.c"       /* cabelo na placa */
+#include "studio/gpu/cmd.c"        /* katana studio draw */

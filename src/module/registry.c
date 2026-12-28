@@ -30,6 +30,10 @@ typedef struct { const char *path; void (*fn)(ModReq *r); } ModRoute;
 /* skill embutida: o SKILL.md em md, ou text devolve uma copia nova dele (free de quem chama) */
 typedef struct { const char *name, *md; char *(*text)(void); } ModSkill;
 
+/* encaixe: o que o modulo oferece a outro, que o procura por mod_plug sem saber o nome de quem oferece. where e o nome do encaixe e what aponta
+ * para o tipo que o dono do encaixe define ("studio.part": StMaker, em studio/api.h) */
+typedef struct { const char *where; const void *what; } ModPlug;
+
 typedef struct {
     const char *name;                 /* igual ao do arquivo: letras minusculas, numeros e _ */
     const char *desc;                 /* uma linha, em ingles, para `katana module list` */
@@ -39,6 +43,7 @@ typedef struct {
     const ModCmd *cmds; int ncmds;
     const ModRoute *routes; int nroutes;
     const ModSkill *skills; int nskills;
+    const ModPlug *plugs; int nplugs;
     const char *data;                 /* pastas e arquivos que o modulo le ou grava, para `katana module show` */
     size_t (*prompt)(char *out, size_t cap);                                             /* regras para o prompt de sistema ("- ...\n") */
     size_t (*request)(const char *req, char *out, size_t cap);                           /* pedido novo: informacao para o bloco de contexto */
@@ -206,6 +211,12 @@ static int mod_tool_also(const CtTool *t, const char *k, size_t kl) {
     char w[64];
     for (const char *p = t->also; (p = mod_word(p, w, sizeof w)); ) if (!strcmp(w, "*") || (strlen(w) == kl && !strncmp(w, k, kl))) return 1;
     return 0;
+}
+
+/* o que os modulos ligados oferecem no encaixe where, um por volta: for (int k = 0; (p = mod_plug("studio.part", k)); k++) */
+static const void *mod_plug(const char *where, int k) {
+    for (int i = mod_next(0); i >= 0; i = mod_next(i + 1)) for (int q = 0; q < mod_at(i)->nplugs; q++) if (!strcmp(mod_at(i)->plugs[q].where, where) && k-- == 0) return mod_at(i)->plugs[q].what;
+    return NULL;
 }
 
 /* ---- skills embutidas: k-esima dos modulos ligados ---- */

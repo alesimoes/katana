@@ -31,15 +31,18 @@ with tempfile.TemporaryDirectory(dir=os.environ.get("KATANA_TEST_DIR")) as d:
 
     with open(d + "/secret name.png", "wb") as f:
         f.write(b"\x89PNG\r\n\x1a\n" + b"\0" * 50)
-    e, t, _ = c.call("image_to_model", image="secret name.png", out="c.glb", style="lowpoly", face_limit=3000)
+    e, t, _ = c.call("image_to_model", image="secret name.png", out="c.glb", subject="vehicle", style="lowpoly", face_limit=3000)
     p, b = api.created[-1]
     ok("image: uploads and uses the token", not e and p.endswith("image-to-model") and b["input"] == "file_1" and b["model"].startswith("P2") and b["face_limit"] == 3000, (t, b))
     ok("the file name is not sent", b"secret" not in api.uploads[0])
     with open(d + "/x.png", "w") as f:
         f.write("text")
     k = len(api.created), len(api.uploads), len(c.asked)
-    e, t, _ = c.call("image_to_model", image="x.png", out="c.glb")
+    e, t, _ = c.call("image_to_model", image="x.png", out="c.glb", subject="object")
     ok("a file that is not an image is refused before asking", e and k == (len(api.created), len(api.uploads), len(c.asked)), t)
+    for s in ({"subject": "person"}, {}):
+        e, t, _ = c.call("image_to_model", image="secret name.png", out="c.glb", again=True, **s)
+        ok("a photo of a person, or an unsaid subject, is refused before asking", e and k == (len(api.created), len(api.uploads), len(c.asked)), t)
     e, t, _ = c.call("text_to_model", prompt="x" * 1025, out="c.glb")
     ok("prompt too long", e and "1024" in t, t)
 

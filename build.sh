@@ -14,6 +14,12 @@ sh tools/genweb.sh || exit 1
 sh tools/genhw.sh || exit 1
 # o esqueleto de jogo e a skill game-new embutidos no binario: src/app/game_files.inc (docs/games.md)
 sh tools/gengame.sh || exit 1
+# as regras, o jogador automatico e a pagina do estudio embutidos no binario: src/studio/files.inc (docs/studio/architecture.md)
+sh tools/genstudio.sh || exit 1
+# a pagina de ver modelos 3D do estudio embutida no binario: src/studio/view/page.inc (docs/studio/view.md)
+sh tools/genview.sh || exit 1
+# as mecanicas de jogo prontas embutidas no binario: src/studio/game/files.inc (docs/studio/gameplay.md)
+sh tools/gengameplay.sh || exit 1
 # a lista dos modulos: src/modules/all.inc (docs/modules.md). KATANA_WITHOUT="render game" sh build.sh deixa modulos de fora
 sh tools/genmodules.sh || exit 1
 [ -n "$KATANA_WITHOUT" ] && EXTRA="$EXTRA -Wno-unused-function"      # o nucleo guarda funcoes que so os modulos usam

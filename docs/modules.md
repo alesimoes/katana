@@ -68,6 +68,7 @@ static const Module MOD_poker = {
 | `cmds` | `katana <cmd>`: `int fn(int argc, char **argv)`; `help` goes into the general help, `NULL` hides it |
 | `routes` | server paths (`/v1/<name>` and everything under it): fill `r->out` with JSON; set `r->status` when it is not 200 |
 | `skills` | built-in skills: the `SKILL.md` text, or a function that returns a fresh copy of it |
+| `plugs` | what it offers to another module: `{"studio.part", &PART}`. The one that owns the plug defines the type and finds the offers of the modules that are on with `mod_plug("studio.part", k)` |
 | `data` | folders and files it reads or writes, as text for `module show` |
 | `prompt` | adds `- ...` lines to the rules of the system prompt; every byte costs context in every conversation |
 | `request` | a new user request: adds facts to its context block |
@@ -83,7 +84,7 @@ text (`"history"`; add `!` for very long ones, `"code!"`), and the last one the 
 Rules:
 
 1. The core never calls a module function. If the core needs to tell modules something new, add a field to `Module` and a
-   `mod_*` function to the registry. A module calls another one only if it is in `needs`.
+   `mod_*` function to the registry. A module calls another one only if it is in `needs`, or through a plug.
    One exception: image input (`vision`) has its decoders and encoder in the core, because documents, `render` and `game` use them, and
    the core asks `mod_on("vision")` before it accepts an image.
 2. Allocate on first use, never at program start. Large tables that are filled at run time are `malloc`ed, not `static`
