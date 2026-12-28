@@ -936,7 +936,7 @@ static void sy_resolve_call(SyView *v, const SyRef *f, const SySyms *defs, SyFIm
         }
         if (s.n) { sy_take(r, &s, 86, "qualified by a name that the file imports from the defining file"); goto done; }
         if (u.n) { sy_take(r, &u, 80, "qualified by the module (file or package) name"); goto done; }
-        for (int m = 0; m < fi->next; m++) if (sy_word_in(fi->text[m], q)) { snprintf(r->why, sizeof r->why, "called through '%.60s', imported from outside the indexed set", q); goto done; }
+        for (int m = 0; m < fi->next; m++) if (sy_word_in(fi->ext[m], q)) { snprintf(r->why, sizeof r->why, "called through '%.60s', imported from outside the indexed set", q); goto done; }
         for (int m = 0; m < fi->n; m++) if (sy_word_in(fi->text[m], q)) { snprintf(r->why, sizeof r->why, "'%.60s' is imported from a file that does not define this name", q); goto done; }
     }
     if (qk) {
