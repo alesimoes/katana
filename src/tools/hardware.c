@@ -7,8 +7,16 @@
  * documentacao do fabricante e o que foi ou nao conferido; tools/hwtest/run.sh compila e roda os kernels.
  * Fora das declaracoes do prompt: chamada direto pelo nome (entra so na linha "More tools", sem argumento obrigatorio). */
 typedef struct { int kind; const char *name, *file, *sum, *text; } HwdDoc;      /* kind: 0 = nota, 1 = kernel */
+#if defined(__has_include)
+#if __has_include("hw/hwdata.inc")
 #include "hw/hwdata.inc"
 #define HWD_NDOC ((int)(sizeof HWD_DOCS / sizeof HWD_DOCS[0]))
+#endif
+#endif
+#ifndef HWD_NDOC      /* compilado sem tools/genhw.sh (build.bat): a deteccao funciona, as notas e os kernels ficam de fora */
+static const HwdDoc HWD_DOCS[] = { {0, "", "", "", ""} };
+#define HWD_NDOC 0
+#endif
 
 static const char CT_HARDWARE_DESC[] =
     "Reports this machine's hardware and how to write fast code for a processor. "

@@ -35,7 +35,7 @@ Numbers may be written as expressions (`2^127-1`, `10^15+37`, `0x...`, `100!`). 
 - Every error starts with `error:`, says what to change (a smaller input, a larger `time_ms`, the argument that is missing),
   and is followed by the operation's usage line. Partial output (for example the factors found before the time ran out)
   is kept after the error.
-- `KATANA_ADVMATH=0` turns the tool off and removes it from the tool list.
+- `KATANA_MODULES=-math` turns the tool off and removes it from the tool list.
 
 ### Checked results
 
@@ -73,7 +73,7 @@ numeric; a curvature component that only vanishes numerically is reported as suc
 - Each area adds its operation rows (`XM_OPS_*`) and its known-answer tests (`XM_TESTS_*`) in its own file; `tool.c`
   joins the tables. A test passes when the output contains the expected text and is not an error.
 - Self test: 233 known-answer cases (`katana mathtest`), also run by `tools/tooltest/advancedmath.sh`, which checks the
-  tool path (arguments at the top level and in `input`, op suggestions, errors, `KATANA_ADVMATH=0`).
+  tool path (arguments at the top level and in `input`, op suggestions, errors, `KATANA_MODULES=-math`).
 
 ## Known gaps
 

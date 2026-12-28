@@ -17,10 +17,13 @@ for i, kw in enumerate((dict(quality=75), dict(quality=90, subsampling=0, progre
     im.save("%s/j%d.jpg" % (d, i), **kw)
 im.convert("CMYK").save(d + "/j9.jpg"); im.convert("L").save(d + "/j8.jpg", progressive=True)
 ex = Image.Exif(); ex[0x0112] = 6; im.save(d + "/j7.jpg", exif=ex)
+im.save(d + "/p7.png", exif=ex); ra = im.convert("RGBA"); ra.putalpha(im.convert("L"))
+im.save(d + "/w0.webp", quality=70); im.save(d + "/w1.webp", lossless=True, method=6); ra.save(d + "/w2.webp", quality=50, exif=ex)
+im.quantize(13).convert("RGB").save(d + "/w3.webp", lossless=True); im.save(d + "/w4.webp", save_all=True, append_images=[im.rotate(90)])
 im.save(d + "/b0.bmp"); im.convert("P").save(d + "/b1.bmp"); im.convert("RGBA").save(d + "/b2.bmp"); im.convert("1").save(d + "/b3.bmp")
 PY
 bad=0
-for f in "$D"/*.png "$D"/*.jpg "$D"/*.bmp; do
+for f in "$D"/*.png "$D"/*.jpg "$D"/*.webp "$D"/*.bmp; do
   o=$(ASAN_OPTIONS=detect_leaks=0:allocator_may_return_null=1 timeout 1200 "$D/katana-asan" vision fuzz "$f" "$N" "$(date +%s)" 2>"$D/err") || { bad=1; echo "FAIL $(basename "$f")"; head -20 "$D/err"; }
   echo "$(basename "$f"): $o"
 done

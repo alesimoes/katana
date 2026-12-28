@@ -9,7 +9,7 @@ It does not cover the classic layer (hashes, AES, RSA, curves, signatures as pro
 post-quantum schemes (FIPS 203/204/205); those live in their own modules. The lab is a
 katana module: it lives in `src/advcrypto/` (`all.c` includes the parts), its only entry point is `adv_main`, and
 nothing outside the folder uses it. Hashes, HMAC, HKDF, ChaCha20, the 64-bit word loops and BIP-340 Schnorr come from
-`src/compute/`.
+`src/compute/`. The module is `advcrypto` (`src/modules/advcrypto.c`, `katana module off advcrypto`); it needs `crypto`.
 
 ## Read this first
 
@@ -86,7 +86,7 @@ weaker evidence than a public vector and is marked in the notes column.
 
 ## Matrix: level x item x status
 
-Status is one of **implemented and tested** (code in `src/compute/`, checks in `katana advcrypto test`),
+Status is one of **implemented and tested** (code in `src/advcrypto/`, checks in `katana advcrypto test`),
 **catalog only** (described here as the next step; no code) and **out** (not planned in this lab).
 
 ### Level 1 Base mathematics

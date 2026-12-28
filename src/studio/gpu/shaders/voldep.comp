@@ -1,0 +1,17 @@
+#version 460
+// fios -> grade de densidade (soma em ponto fixo, 1/4096 de area de sombra por area de celula)
+#extension GL_EXT_shader_atomic_float : disable
+#include "common.glsl"
+layout(local_size_x = 64) in;
+FRAME(0)
+layout(set = 0, binding = 1, std430) readonly buffer P { vec4 pt[]; };
+layout(set = 0, binding = 2, std430) buffer R { uint rho[]; };
+layout(push_constant) uniform PC { int first; };
+void main() {
+    int id = int(gl_GlobalInvocationID.x) + first, np = f.cnt.y; if (id >= f.cnt.x) return; float h = f.alpha.w; ivec3 n = f.gdim.xyz;
+    for (int k = 0; k + 1 < np; k++) {
+        vec4 a = pt[id * np + k], b = pt[id * np + k + 1]; float w = distance(a.xyz, b.xyz) * (a.w + b.w) * f.z.z / (h * h) * 4096.0; vec3 q = ((a.xyz + b.xyz) * .5 - f.grid.xyz) / h - .5; ivec3 c = ivec3(floor(q)); vec3 t = q - vec3(c);
+        w += rnd(uint(id), uint(k)) - .5;      // o arredondamento nao pode apagar trechos curtos
+        for (int j = 0; j < 8; j++) { ivec3 e = ivec3(j & 1, j >> 1 & 1, j >> 2), d = c + e; if (any(lessThan(d, ivec3(0))) || any(greaterThanEqual(d, n))) continue; vec3 m = mix(1 - t, t, vec3(e)); uint v = uint(max(0.0, w * m.x * m.y * m.z + rnd(uint(id), uint(k * 8 + j + 999)))); if (v > 0) atomicAdd(rho[(d.z * n.y + d.y) * n.x + d.x], v); }
+    }
+}

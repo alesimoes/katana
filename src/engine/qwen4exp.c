@@ -35,6 +35,7 @@ typedef struct Q4 {
     Mat tab, pkey, pval; size_t tab_rows;       /* tabela de n-gramas (no arquivo) e projecoes */
     float *pconv, *pn_key, *pn_q, *pn_conv;
     /* estado */
+    int img;                                    /* id que os n-gramas veem no lugar de cada vetor de imagem (ple.image_token_id) */
     int hist[8];                                /* ultimos ng-1 tokens */
     float *conv;                                /* [(pk-1)*ng][R*dim] entradas da convolucao do ple */
     uint8_t *lseen;                             /* [camada] pedida inteira (prompt em lote) */
@@ -48,6 +49,7 @@ static int q4_card;
 /* menor linha de chave do indice (q->ikey) gravada pela CPU desde a ultima subida para a placa (atencao esparsa de um token na placa) */
 static int q4_ikdirty;
 static int q4g_att_full(Model *m, int l, const float *Xb, float *out, int pos0, int B, XQ *xqs);
+static void q4g_ach_done(void);        /* src/engine/vk_q4att.c */
 static int q4g_att_n(Model *m, int l, const float *qq, const float *QG, const int *sel, const int *nsel, int scap, int pos0, int B, float *O, int card);
 static int q4g_moe_n(Model *m, const Layer *L, int l, const float *Xb, const float *LG, int B, float *out, XQ *xqs, int *prep);
 
@@ -103,6 +105,7 @@ static int q4_kv(Model *m, const char *k, int kl, uint32_t t, Rd *r) {
              : key_ends(k, kl, ".embedding_length_per_layer_input") ? &q->pd : NULL;
     if (dst) { *dst = (int)rd_num(r, t); return 1; }
     if (key_ends(k, kl, ".ple.eos_token_id")) { q->eos = (uint64_t)rd_num(r, t); return 1; }
+    if (key_ends(k, kl, ".ple.image_token_id")) { q->img = (int)rd_num(r, t); return 1; }
     return 0;
 }
 
@@ -313,6 +316,15 @@ static void q4_hc_write(const Q4 *q, float *X, const float *y, const float *inj,
 /* ---- n-gramas ----
    h guarda os ng-1 tokens anteriores seguidos dos n do lote; ids [n][(ng-1)*hpn] = linhas da tabela. O token a `s` posicoes
    so vale se nenhum fim de texto (eos) fica entre ele e o atual; senao entra o proprio eos. */
+/* o que os n-gramas veem: os ids internos de imagem (VIS_BASE...) viram todos o token de imagem do modelo. O historico guarda
+   ja trocado, porque vai para o disco e o id interno so vale neste processo */
+static int q4_ng_tok(const Q4 *q, int tok) { return tok >= VIS_BASE ? q->img : tok; }
+static void q4_hist_push(Q4 *q, int tok) {
+    const int cl = q->ng - 1;
+    if (!q->n_ple) return;
+    memmove(q->hist, q->hist + 1, (size_t)(cl - 1) * sizeof(int));
+    q->hist[cl - 1] = q4_ng_tok(q, tok);
+}
 static void q4_ngram_ids(const Q4 *q, const int *toks, int n, uint64_t *ids) {
     const int cl = q->ng - 1, nh = cl * q->hpn;
     for (int t = 0; t < n; t++) {
@@ -320,7 +332,7 @@ static void q4_ngram_ids(const Q4 *q, const int *toks, int n, uint64_t *ids) {
         int cut = 0;
         for (int s = 0; s < q->ng; s++) {
             const int p = t - s;
-            const uint64_t tok = (uint64_t)(p >= 0 ? toks[p] : q->hist[cl + p]);
+            const uint64_t tok = (uint64_t)(p >= 0 ? q4_ng_tok(q, toks[p]) : q->hist[cl + p]);
             sh[s] = cut ? q->eos : tok;
             if (s > 0 && tok == q->eos) cut = 1;
         }
@@ -443,10 +455,12 @@ static void q4_ple(Model *m, const int *toks, float *X, int B) {
 /* ---- DeltaNet: como no qwen35, com portao sigmoide na saida (dn_gate com c->dn_gate_sig) ---- */
 
 /* ---- atencao esparsa ---- */
+/* angulo da frequencia i na posicao pos do cache: com imagem na conversa sao tres eixos (vis_rp; a frequencia i usa i mod 3) */
+static inline float q4_ang(const Model *m, int pos, int i) { return (vis_rp ? vis_rp[3 * (size_t)pos + i % 3] : pos) * m->rope_freq[i]; }
 static void q4_rope(const Model *m, float *p, int pos) {
     const int half = m->cfg.rope_dim / 2;
     for (int i = 0; i < half; i++) {
-        const float ang = pos * m->rope_freq[i], cs = cosf(ang), sn = sinf(ang), a = p[i], b = p[half + i];
+        const float ang = q4_ang(m, pos, i), cs = cosf(ang), sn = sinf(ang), a = p[i], b = p[half + i];
         p[i] = a * cs - b * sn; p[half + i] = a * sn + b * cs;
     }
 }
@@ -557,21 +571,14 @@ static void q4_attn_job(void *cx, int t0, int t1) {
 }
 /* chaves: q/k com norma e RoPE (qq, K), k e v no cache KV, chave do indice (IK somada no bloco; bloco completo vira chave).
    Separado do nucleo: a atencao de um token na placa (regime em que o indice ve tudo) so precisa disto na CPU */
-/* kv = 0: q/k ja passaram pela norma e RoPE e o cache ja foi gravado (lote com a atencao toda na placa): so o indice */
-static void q4_att_keys_kv(Model *m, int l, const float *Xb, const float *QG, float *K, const float *V, float *qq, int pos0, int B, XQ *xqs, int *prep, int kv) {
+/* indice: soma as k cruas (IK [B][ihd]) do bloco; bloco completo vira chave (media, norma, RoPE da primeira posicao) */
+static void q4_ik_acc(Model *m, int l, const float *IK, int pos0, int B) {
     const Config *c = &m->cfg;
     Q4 *q = m->q4;
-    const Layer *L = &m->layers[l];
     const Q4L *Q = &q->l[l];
-    const int d = c->dim, kvd = c->n_kv * c->hd, ih = q->ihd;
-    float *IK = q4_scr(14, (size_t)B * ih);
-    ln_mul(q4_card, IK, &Q->ik, Xb, xqs, prep, B, ih, d);
-    Q4Nj nj = { m, L, QG, qq, K, pos0 };
-    if (kv) { if ((q4_opt & QO_PAR) && B > 1) pool_for(q4_attn_job, &nj, B, 1); else q4_attn_job(&nj, 0, B); }
+    const int ih = q->ihd;
     for (int t = 0; t < B; t++) {
         const int pos = pos0 + t;
-        if (kv) qn_kv_put(m, L, pos, K + (size_t)t * kvd, V + (size_t)t * kvd);
-        /* indice: soma as k cruas do bloco; bloco completo vira chave (media, norma, RoPE da primeira posicao) */
         float *acc = q->iacc + (size_t)Q->ia * ih;
         if (pos % q->ratio == 0) memset(acc, 0, ih * sizeof(float));
         for (int i = 0; i < ih; i++) acc[i] += IK[(size_t)t * ih + i];
@@ -583,6 +590,20 @@ static void q4_att_keys_kv(Model *m, int l, const float *Xb, const float *QG, fl
             q4_rope(m, key, pos - (q->ratio - 1));
         }
     }
+}
+/* kv = 0: q/k ja passaram pela norma e RoPE e o cache ja foi gravado (lote com a atencao toda na placa): so o indice */
+static void q4_att_keys_kv(Model *m, int l, const float *Xb, const float *QG, float *K, const float *V, float *qq, int pos0, int B, XQ *xqs, int *prep, int kv) {
+    const Config *c = &m->cfg;
+    Q4 *q = m->q4;
+    const Layer *L = &m->layers[l];
+    const Q4L *Q = &q->l[l];
+    const int d = c->dim, kvd = c->n_kv * c->hd, ih = q->ihd;
+    float *IK = q4_scr(14, (size_t)B * ih);
+    ln_mul(q4_card, IK, &Q->ik, Xb, xqs, prep, B, ih, d);
+    Q4Nj nj = { m, L, QG, qq, K, pos0 };
+    if (kv) { if ((q4_opt & QO_PAR) && B > 1) pool_for(q4_attn_job, &nj, B, 1); else q4_attn_job(&nj, 0, B); }
+    for (int t = 0; kv && t < B; t++) qn_kv_put(m, L, pos0 + t, K + (size_t)t * kvd, V + (size_t)t * kvd);
+    q4_ik_acc(m, l, IK, pos0, B);
 }
 static void q4_att_keys(Model *m, int l, const float *Xb, const float *QG, float *K, const float *V, float *qq, int pos0, int B, XQ *xqs, int *prep) {
     q4_att_keys_kv(m, l, Xb, QG, K, V, qq, pos0, B, xqs, prep, 1);
@@ -675,7 +696,9 @@ static void q4_att(Model *m, int l, const float *Xb, float *out, int pos0, int B
     const Layer *L = &m->layers[l];
     const int d = c->dim, hd = c->hd, kvd = c->n_kv * hd, qd = c->n_heads * hd;
     float *QG = q4_scr(8, (size_t)B * 2 * qd), *K = q4_scr(9, (size_t)B * kvd), *V = q4_scr(10, (size_t)B * kvd), *O = q4_scr(11, (size_t)B * qd);
-    if (q4_card && q4g_att_full(m, l, Xb, out, pos0, B, xqs)) return;      /* atencao toda na placa */
+    const int full = q4_card && q4g_att_full(m, l, Xb, out, pos0, B, xqs);      /* atencao toda na placa */
+    q4g_ach_done();
+    if (full) return;
     int prep = 0;
     double tk = q4_tick(-1, 0);
     /* com a placa: q, k e v na placa quando estao na VRAM; o que nao estiver vai pela CPU */
@@ -1001,6 +1024,7 @@ static void q4_opts(void) {
 
 #include "vk_qwen4exp.c"        /* geracao com os mixers e o DeltaNet na placa */
 #include "vk_q4spec.c"          /* passada de K posicoes (geracao especulativa) */
+#include "vk_q4att.c"           /* lote: camada de atencao sem idas e voltas no meio (bit QO_ACH) */
 static void qn_layers_n(Model *m, int l0, int l1, int pos0, int B, float *X, const int *toks, int qd);     /* src/engine/forward.c */
 
 /* ---- B tokens (B <= Q4_BMAX) a partir de pos0: deixa em m->x a entrada da projecao final do ultimo ----
@@ -1021,18 +1045,18 @@ static void q4_batch(Model *m, const int *toks, int B, int pos0, int card) {
     q4_card = card;
     q4_resm = m;
     if (q4_res_card()) q4g_res_io(X, B, 1);         /* o residual sobe uma vez e fica na placa ate o fim do lote */
+    q4a.pos0 = pos0; q4a.on = q4a.used = 0;
     qn_layers_n(m, 0, c->n_layers, pos0, B, X, toks, card);
+    q4g_ach_flush(m);
     if (q4_res_card()) q4g_res_io(X, B, 0);
     q4_card = 0;
     if (card) { q4g.nb_tok += B; q4g.nb_pass++; }
     q4_hc_read(m, &q->out, X + (size_t)(B - 1) * D, 1, m->x, NULL);
-    for (int i = 0, cl = q->ng - 1; i < B && q->n_ple; i++) {
-        memmove(q->hist, q->hist + 1, (cl - 1) * sizeof(int));
-        q->hist[cl - 1] = toks[i];
-    }
+    for (int i = 0; i < B; i++) q4_hist_push(q, toks[i]);
 }
 
 static float *cpu_head(Model *m);
+static float *forward_seq(Model *m, const int *toks, int n, int pos0, int want_logits);
 static void logit_softcap(const Model *m, float *lg);
 static float *q4_forward(Model *m, const int *toks, int n, int pos0, int want_logits) {
     const Config *c = &m->cfg;
@@ -1336,6 +1360,8 @@ static int q4_bdiff(Model *m, int argc, char **argv) {
 
 /* katana q4check <gguf> <referencia>: estados por camada e logits contra a definicao de referencia.
    Arquivo: "Q4RF", int32 n, camadas, R*dim, vocab; int32 tokens[n]; float32 estados[n][camadas][R*dim]; float32 logits[n][vocab].
+   Depois, opcional, imagens: "Q4IM", int32 quantas; cada uma int32 linhas, colunas e float32 vetores[linhas*colunas][dim]. No lugar
+   delas os tokens trazem os ids internos (VIS_BASE | imagem << 16 | vetor).
    Com produtos exatos e depois inteiros, tres formas: token a token, prompt inteiro em lotes e pedacos de tamanho variado seguidos de token a token. */
 static int q4_check(Model *m, const char *path) {
     const Config *c = &m->cfg;
@@ -1349,6 +1375,18 @@ static int q4_check(Model *m, const char *path) {
     int *tk = xalloc(n, 4);
     float *ref = xalloc((size_t)n * nl * D, 4), *lg = xalloc((size_t)n * V, 4);
     if (fread(tk, 4, n, f) != (size_t)n || fread(ref, 4, (size_t)n * nl * D, f) != (size_t)n * nl * D || fread(lg, 4, (size_t)n * V, f) != (size_t)n * V) die("q4check: referencia truncada");
+    for (int im[2]; fread(im, 4, 2, f) == 2; ) {
+        if (im[0] != 0x4D493451) die("q4check: referencia invalida (imagens)");
+        for (int k = 0; k < im[1]; k++) {
+            int g[2];
+            if (fread(g, 4, 2, f) != 2 || g[0] < 1 || g[1] < 1 || (long)g[0] * g[1] > n) die("q4check: referencia invalida (imagens)");
+            const size_t nv = (size_t)g[0] * g[1] * c->dim;
+            float *e = xalloc(nv, 4);
+            if (fread(e, 4, nv, f) != nv) die("q4check: referencia truncada");
+            vis_test_put(m, g[0], g[1], e);
+            free(e);
+        }
+    }
     fclose(f);
         if (!q4_kern_test()) ok = 0;
     if (!q4g_test()) ok = 0;
@@ -1364,7 +1402,7 @@ static int q4_check(Model *m, const char *path) {
         for (int i = 0, p = 0; i < n;) {
             int B = mode == 0 ? 1 : mode == 1 ? n : i < n * 2 / 3 ? pieces[p++ % 8] : 1;
             if (B > n - i) B = n - i;
-            const float *o = q4_forward(m, tk + i, B, i, 1), *w = lg + (size_t)(i + B - 1) * V;
+            const float *o = forward_seq(m, tk + i, B, i, 1), *w = lg + (size_t)(i + B - 1) * V;
             int a = 0, b = 0;
             for (int k = 0; k < V; k++) {
                 uint32_t u; memcpy(&u, o + k, 4); nan += (u & 0x7f800000u) == 0x7f800000u;     /* pelos bits: -ffast-math apaga o isnan */

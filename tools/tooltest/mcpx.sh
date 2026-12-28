@@ -226,7 +226,8 @@ R=$("$K" tool web__hello '{}' 2>&1); has "g: streamable: resposta em JSON" "$R" 
 R=$("$K" tool web__sseecho '{}' 2>&1); has "g: streamable: resposta dentro de SSE" "$R" "hello"
 R=$("$K" tool web__cut '{}' 2>&1); has "g: SSE cai sem a resposta: retoma com Last-Event-ID" "$R" "resumed hello"
 R=$(printf '!streamfd web\n' | "$K" toolrun 2>&1); case $R in *"streamfd="[3-9]*|*"streamfd="[1-9][0-9]*) ok "g: o descritor do fluxo GET esta exposto";; *) bad "g: descritor do fluxo" "$R";; esac
-R=$(printf 'web__poke {}\nweb__hello {}\n' | "$K" toolrun 2>&1)
+# o aviso vem por outra conexao: um segundo entre as duas chamadas, para a maquina ocupada nao mudar a ordem
+R=$(printf 'web__poke {}\nBash {"command":"sleep 1"}\nweb__hello {}\n' | "$K" toolrun 2>&1)
 has "g: aviso pelo fluxo GET chega fora de uma chamada" "$R" "the prompt list of this MCP server changed"
 R=$(printf 'web__poke2 {}\nweb__hello {}\nweb__lastreply {}\n' | "$K" toolrun 2>&1)
 has "g: pedido roots/list pelo fluxo GET e respondido por POST" "$R" 'file://'

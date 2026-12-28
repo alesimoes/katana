@@ -98,7 +98,7 @@ command line: `katana tool Crypto '{"action":"list"}'`. Post-quantum schemes and
 - AES-XTS takes 32 or 64-byte keys and data of 16 bytes or more; CBC uses PKCS#7 padding.
 - Defaults: Argon2id 3 passes, 64 MiB, 4 lanes; scrypt N = 2^17, r = 8, p = 1; PBKDF2 600000 rounds; 32 bytes.
 - Limits: 1 GiB in memory (hash, checksum, HMAC and keyed BLAKE2 stream files of any size), 1 GiB for the memory of Argon2.
-- `KATANA_CRYPTO=0` removes the tool.
+- `KATANA_MODULES=-crypto` removes the tool.
 
 ## Tests
 

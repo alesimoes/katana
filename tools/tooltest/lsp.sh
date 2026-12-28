@@ -167,7 +167,8 @@ fi
 
 # ---- clangd real, se houver ----
 if command -v clangd >/dev/null 2>&1; then
-  mkdir -p "$T/c"; printf 'static int twice(int x) { return 2 * x; }\nint main(void) { return twice(3) + undefined_thing; }\n' > "$T/c/m.c"
+  # o erro fica noutra funcao: numa expressao com um nome desconhecido o clang nao guarda o resto dela e a definicao sai vazia
+  mkdir -p "$T/c"; printf 'static int twice(int x) { return 2 * x; }\nint main(void) { return twice(3); }\nint bad(void) { return undefined_thing; }\n' > "$T/c/m.c"
   R=$("$K" tool LSP "{\"operation\":\"goToDefinition\",\"filePath\":\"$T/c/m.c\",\"line\":2,\"character\":26}" 2>&1); has "clangd definition" "$R" "m.c:1:12:"
   R=$("$K" tool LSP "{\"operation\":\"documentSymbol\",\"filePath\":\"$T/c/m.c\"}" 2>&1); has "clangd symbols" "$R" "Function twice"
   R=$("$K" tool LSP "{\"operation\":\"diagnostics\",\"filePath\":\"$T/c/m.c\"}" 2>&1); has "clangd diagnostics" "$R" "undefined_thing"

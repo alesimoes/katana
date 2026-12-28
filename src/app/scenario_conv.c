@@ -104,7 +104,7 @@ static const char *x_mc(const CuMs *m, const CuMt *t, const char *args, int flag
     if (!cu_valid(cu_mt_schema(t, 1), args, t->name, err, sizeof err)) cu_die("%s__%s: %s\nargumentos: %s", m->name, t->name, err, args);
     {   Buf seen = {0}; buf_str(&seen, ""); char bad[80];      /* o modelo so pode mandar o que o pedido ou um resultado anterior trouxe */
         for (int i = 0; i < g_x.n; i++) if (g_x.m[i].role == 'u' || g_x.m[i].role == 't') { buf_str(&seen, g_x.m[i].text); buf_str(&seen, "\n"); }
-        const int ok = cu_args_grounded(args, seen.p, bad, sizeof bad); free(seen.p);
+        const int ok = cu_args_grounded(args, seen.p, "", bad, sizeof bad); free(seen.p);
         if (!ok) cu_die("argumento sem origem no pedido nem em resultado anterior"); }
     return x_call(NULL, cu_mfull(m, t), args, flags | XF_MCP);
 }
