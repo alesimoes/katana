@@ -68,6 +68,7 @@ static char *mcpx_legacy_request(McpSrv *s, const char *body, long id, int ms);
 static void mcpx_refresh(McpSrv *s, McpB *note);
 static void mcpx_ann_parse(McpTool *t, const char *v);
 static int mcpx_skip_confirm(const McpSrv *s, int tj);
+static int ux_gate(const McpSrv *s, int tj, char *why, size_t cap);      /* uioe/card.c: servidor de e-mail ou de calendario */
 static void mcpx_ann_text(const McpSrv *s, int tj, char *out, size_t cap);
 
 static int g_mcp_ms_cap;            /* prazo proprio de uma chamada (o `timeout:` do cartao de conector, src/uioe/conn_ext.c); 0 = o normal */
@@ -1221,7 +1222,10 @@ static void mcp_call(const char *name, const char *js, char *out, size_t cap) {
     fprintf(stderr, "%s[mcp %s: %s %s]%s\n", CE(C_DIM), s->name, tn, brief, CE(C_RESET));
     const char *cf = getenv("KATANA_MCP_CONFIRM"), *cf2 = getenv("KATANA_CONFIRM"), *cf3 = getenv("KATANA_MCP_CONFIRM_DESTRUCTIVE");
     int want = (cf && *cf && *cf != '0') || (cf2 && *cf2 && *cf2 != '0');
-    if (want && mcpx_skip_confirm(s, tj)) { want = 0; mcp_log(s->name, tn, args, 0, "sem pergunta: servidor do usuario declara somente leitura"); }
+    char gw[500]; const int gt = ux_gate(s, tj, gw, sizeof gw);      /* e-mail e calendario: so leitura, ou com confirmacao (docs/organizer.md) */
+    if (gt < 0) { mcp_log(s->name, tn, args, 1, "recusado: servidor de e-mail ou calendario somente leitura"); snprintf(out, cap, "error: not called: %s", gw); free(args); return; }
+    if (gt > 0) want = 2;
+    if (want == 1 && mcpx_skip_confirm(s, tj)) { want = 0; mcp_log(s->name, tn, args, 0, "sem pergunta: servidor do usuario declara somente leitura"); }
     if (!want && cf3 && *cf3 && *cf3 != '0' && s->tools[tj].destr == 1) want = 1;      /* a dica so deixa o katana mais cuidadoso */
     if (want) {
         char what[400], det[9000], an[200];
@@ -1230,7 +1234,7 @@ static void mcp_call(const char *name, const char *js, char *out, size_t cap) {
         snprintf(det, sizeof det, "argumentos: %s%s%s", args, an[0] ? "\ndicas do servidor (nao verificadas): " : "", an);
         if (!agent_confirm(what, det)) {
             mcp_log(s->name, tn, args, 1, "negado pelo usuario");
-            snprintf(out, cap, "error: the user denied this action");
+            snprintf(out, cap, "error: the user denied this action%s", want == 2 ? " (or nobody could be asked); nothing was sent or changed" : "");
             free(args); return;
         }
     }

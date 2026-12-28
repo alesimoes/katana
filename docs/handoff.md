@@ -17,6 +17,13 @@ WebAssembly by `tools/genpoker.sh`, and the generated file is in git. What was a
 Decoding is the optional plugin `plugins/ffmpeg`. Finished recordings only; poker recordings only 30 minutes after the session, players by seat. Details, limits and
 what is missing to transcribe sound: `docs/video.md`. Checked with generated clips and a tiny random model (`tools/tooltest/video.sh`). Not run: a real model, the GPU path, Windows.
 
+## Update (2026-12-27, personal organizer: `Organizer`)
+
+`src/organizer/` and `katana organizer`: tasks, reminders, calendar with repetitions and time zones, notes, contacts, routines, summary of the day, iCalendar import and
+export, notices while a session is idle and `katana organizer tick` for the system's scheduler. External mail and calendars only through an MCP connector card (domains `mail` and
+`calendar`), read-only by default, every write confirmed. Details and limits: `docs/organizer.md`. Checked without a model with `tools/tooltest/organizer.sh`. Not run: a real
+model choosing the tool, a real mail or calendar server, Windows. Next: curriculum situations for the tool, a calendar screen in the desktop.
+
 ## Update (2026-12-27, curriculum and codebench for the new tools, games and the context block; nothing trained)
 
 - Seven curriculum families: `x-math`, `x-crypto`, `x-algo` (125 situations for 16 tools), `x-game` (G6), `x-ctxfollow`, `x-ctxnone`, `x-findings` (U13).

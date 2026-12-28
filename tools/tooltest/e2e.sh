@@ -48,6 +48,14 @@ R=$("$K" tool SendMessage '{"to":"alvo","message":"MAIL-1 da outra sessao","summ
 has "SendMessage para a sessao pelo nome" "$R" "Message sent to session"
 waitlog "MAIL-1" 30 && ok "correio entregue pelo laco com o agente parado" || bad "correio nao entregue" "$(cat "$T/err")"
 
+# assistente pessoal: um lembrete vencido vira notificacao e uma rotina vencida vira um pedido, com o agente parado
+mkdir -p "$HOME/.katana/organizer"
+printf 'r\tr1\tstart=2026-01-01T09:00\ttitle=AVISO-1\tfired=0\nu\tu2\tcron=* * * * *\ttitle=Manha\ttext=ROTINA-1\tfired=0\n' > "$HOME/.katana/organizer/organizer.txt"
+waitlog "ROTINA-1" 30 && ok "rotina entregue pelo laco" || bad "rotina nao entregue" "$(cat "$T/err")"
+has "lembrete vencido: marcador NOTIFY para a interface" "$(cat "$T/out")" "NOTIFY katana: Reminder (late)	Thu 2026-01-01 09:00: AVISO-1"
+has "lembrete avisado fica como feito" "$(cat "$HOME/.katana/organizer/organizer.txt")" "done="
+rm -rf "$HOME/.katana/organizer"
+
 echo "CENARIO agenda" >&8
 waitlog "WAKE-PROMPT-1" 100 && ok "ScheduleWakeup entregue pelo laco" || bad "ScheduleWakeup nao entregue" "$(cat "$T/err")"
 waitlog "CRON-PROMPT-1" 30 && ok "CronCreate entregue pelo laco" || bad "tarefa do cron nao entregue" "$(cat "$T/err")"

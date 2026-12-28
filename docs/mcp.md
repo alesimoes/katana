@@ -167,3 +167,6 @@ query schema(words):
 Only tools that the server marks `readOnlyHint` are called, whatever the card says, and no credential goes in the card: it stays in the server's `env`.
 `katana uioe connector check` validates the cards, `list` and `show` print the policy and the counters, `trust NAME` accepts a card that came with a
 project. Every field and rule: `uioe.md` 3.8.5.
+
+Domains `mail` and `calendar` are for the user's external mail and calendar and are read-only: a tool that is not read-only is refused, or asked every time with
+`write: confirm`. The rule also covers a server without a card whose name or tool names say mail or calendar. Example and table: `organizer.md`.

@@ -50,6 +50,7 @@ typedef struct {
     void (*before_write)(const char *path);                                              /* antes de Write/Edit gravar */
     void (*after_write)(const char *path, char *out, size_t cap);                        /* depois de gravar: acrescenta ao resultado */
     void (*reset)(int why);                                                              /* conversa: MODR_* */
+    int (*idle)(char *line, size_t cap);                                                 /* sessao parada no prompt: 1 = line tem um pedido para o modelo */
     void (*close)(void);                                                                 /* desligado: solta toda a memoria e encerra os filhos */
 } Module;
 enum { MODR_NEW, MODR_CONTEXT };      /* conversa nova; o contexto foi compactado (o que ja foi dito ao modelo pode ter saido) */
@@ -174,6 +175,10 @@ static size_t mod_request(const char *req, char *out, size_t cap) {
 }
 static void mod_before_write(const char *path) { for (int i = mod_next(0); i >= 0; i = mod_next(i + 1)) if (mod_at(i)->before_write && mod_enter(i)) { mod_at(i)->before_write(path); mod_leave(i); } }
 static void mod_after_write(const char *path, char *out, size_t cap) { for (int i = mod_next(0); i >= 0; i = mod_next(i + 1)) if (mod_at(i)->after_write && mod_enter(i)) { mod_at(i)->after_write(path, out, cap); mod_leave(i); } }
+static int mod_idle(char *line, size_t cap) {
+    for (int i = mod_next(0); i >= 0; i = mod_next(i + 1)) if (mod_at(i)->idle && mod_enter(i)) { const int r = mod_at(i)->idle(line, cap); mod_leave(i); if (r) return 1; }
+    return 0;
+}
 static void mod_reset(int why) { for (int i = mod_next(0); i >= 0; i = mod_next(i + 1)) if (mod_at(i)->reset && mod_enter(i)) { mod_at(i)->reset(why); mod_leave(i); } }
 /* o que mudou desde a ultima pergunta (o laco conta ao modelo); 0 = nada */
 static int mod_take_note(char *out, size_t cap) {

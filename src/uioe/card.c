@@ -18,6 +18,7 @@ typedef struct { char name[48]; char arg[6][24]; int narg; char tool[64]; char a
 typedef struct {
     char name[40], file[1300], server[48], id[56];
     UioeDomain domain; uint32_t answers; int sensitive, autob, sends, rate_min, rate_day, timeout_ms, cache_s;      /* sends: 0 none, 1 terms, 2 question */
+    int wr; char reads[300];      /* wr: 1 = write: confirm; reads: ferramentas que o dono declara de leitura */
     char date[32], words[300]; char ent[4][64]; int nent;
     UxQuery q[UX_MAXQ]; int nq;
     char err[8][160]; int nerr; int project, untrusted;
@@ -45,7 +46,7 @@ static int ux_argtype(const char *a) {      /* 1 periodo, 2 data, 3 palavras, 4 
 static int ux_is_fixed(const UxQuery *q) { return !strcmp(q->name, "schema") || !strcmp(q->name, "entities"); }
 static void ux_check(UxCard *c) {
     if (!c->server[0]) ux_err(c, "missing \"server:\" (the name of the MCP server)");
-    if ((int)c->domain < 0) { ux_err(c, "missing or unknown \"domain:\" (data, legal, finance, research or files)"); c->domain = UD_DATA; }
+    if ((int)c->domain < 0) { ux_err(c, "missing or unknown \"domain:\" (data, legal, finance, research, files, mail or calendar)"); c->domain = UD_DATA; }
     if (!c->nq) ux_err(c, "no \"query name(args):\"; without one only the tool of the server can be suggested");
     for (int i = 0; i < c->nq; i++) { const UxQuery *q = &c->q[i];
         if (!q->tool[0]) ux_err(c, "query %s: missing \"tool:\"", q->name);
@@ -81,7 +82,7 @@ static int ux_load_file(UxCard *c, const char *path, int project) {
             continue; }
         q = NULL;
         if (!strcmp(k, "server")) snprintf(c->server, sizeof c->server, "%.47s", v);
-        else if (!strcmp(k, "domain")) { for (int i = 0; i <= UD_RESEARCH; i++) if (i != UD_CODE && !strcmp(v, g_uioe_domname[i])) c->domain = (UioeDomain)i; }
+        else if (!strcmp(k, "domain")) { for (int i = 0; i <= UD_CALENDAR; i++) if (i != UD_CODE && !strcmp(v, g_uioe_domname[i])) c->domain = (UioeDomain)i; }
         else if (!strcmp(k, "answers")) { c->answers = (ux_has(v, "fact") ? UQ_FACT_OF_RECORD : 0) | (ux_has(v, "aggregate") ? UQ_AGGREGATE : 0) | (ux_has(v, "schema") ? UQ_SCHEMA : 0) | (ux_has(v, "clause") ? UQ_CLAUSE : 0) | (ux_has(v, "quote") ? UQ_QUOTE : 0) | (ux_has(v, "document") ? UQ_DOC : 0); if (!c->answers) ux_err(c, "\"answers:\" has no known capability (fact, aggregate, schema, clause, quote)"); }
         else if (!strcmp(k, "sensitive")) c->sensitive = !strcmp(v, "yes");
         else if (!strcmp(k, "auto")) { c->autob = ux_has(v, "all") ? UXA_SCHEMA | UXA_NAMED : (ux_has(v, "schema") ? UXA_SCHEMA : 0) | (ux_has(v, "named") ? UXA_NAMED : 0); if (!c->autob && !ux_has(v, "none")) ux_err(c, "\"auto:\" is none, schema, named or all"); }
@@ -90,6 +91,8 @@ static int ux_load_file(UxCard *c, const char *path, int project) {
         else if (!strcmp(k, "timeout")) { const int n = ux_secs(v); c->timeout_ms = (n < 1 ? 1 : n > 60 ? 60 : n) * 1000; }
         else if (!strcmp(k, "cache")) c->cache_s = ux_secs(v);
         else if (!strcmp(k, "date")) snprintf(c->date, sizeof c->date, "%.31s", v);
+        else if (!strcmp(k, "write")) { c->wr = !strcmp(v, "confirm"); if (!c->wr && strcmp(v, "none")) ux_err(c, "\"write:\" is none or confirm"); }
+        else if (!strcmp(k, "reads")) snprintf(c->reads, sizeof c->reads, "%s", v);
         else if (!strcmp(k, "words")) snprintf(c->words, sizeof c->words, "%s", v);
         else if (!strcmp(k, "entities")) c->nent = ux_split(v, c->ent[0], 4, sizeof c->ent[0]);
         else ux_err(c, "unknown field \"%.40s\"", k);
@@ -153,6 +156,8 @@ next:;  }
 static const char *const g_ux_cue_data[] = {"faturamento", "receita", "vendas", "pedidos", "clientes", "cliente", "estoque", "fornecedor", "banco de dados", "sql", "revenue", "sales", "orders", "customers", "customer", "inventory", "supplier", "database", NULL};
 static const char *const g_ux_cue_legal[] = {"lei", "leis", "artigo", "clausula", "clausulas", "contrato", "contratos", "jurisprudencia", "decreto", "sumula", "norma", "law", "statute", "clause", "contract", "regulation", "ruling", NULL};
 static const char *const g_ux_cue_finance[] = {"cotacao", "cotacoes", "cambio", "dolar", "euro", "acoes", "ticker", "bolsa", "selic", "juros", "dividendo", "dividendos", "quote", "stock", "share price", "exchange rate", "interest rate", NULL};
+static const char *const g_ux_cue_mail[] = {"email", "emails", "e mail", "e mails", "caixa de entrada", "inbox", "remetente", "mail", "mails", "gmail", "nao lidos", "unread", NULL};
+static const char *const g_ux_cue_calendar[] = {"agenda", "calendario", "compromisso", "compromissos", "reuniao", "reunioes", "calendar", "meeting", "meetings", "appointment", "appointments", NULL};
 static int ux_wmatch(const char *w, const char *t) {      /* igual, ou o mesmo radical a partir de 5 letras ("cliente", "clientes") */
     size_t i = 0; while (w[i] && w[i] == t[i]) i++;
     return (!w[i] && !t[i]) || (i >= 5 && strlen(w) - i <= 2 && strlen(t) - i <= 2);
@@ -171,7 +176,7 @@ static int ux_match(const UioeWords *W, short out[2][2], UioeDomain *dom, char *
         for (int j = 0; j < c->nq; j++) { const UxQuery *q = &c->q[j]; if (ux_is_fixed(q) || !q->tool[0]) continue;
             const int s = 3 * ux_words_in(W, q->about) + 3 * ux_words_in(W, q->name); int cs = 0; for (int k = 0; k < q->ncol; k++) cs += ux_words_in(W, q->col[k]) > 0;
             if (s && s + cs > bs) { bs = s + cs; bq = j; } }
-        const char *const *cue = c->domain == UD_DATA ? g_ux_cue_data : c->domain == UD_LEGAL ? g_ux_cue_legal : c->domain == UD_FINANCE ? g_ux_cue_finance : NULL;
+        const char *const *cue = c->domain == UD_DATA ? g_ux_cue_data : c->domain == UD_LEGAL ? g_ux_cue_legal : c->domain == UD_FINANCE ? g_ux_cue_finance : c->domain == UD_MAIL ? g_ux_cue_mail : c->domain == UD_CALENDAR ? g_ux_cue_calendar : NULL;
         int dc = 0; for (int k = 0; cue && cue[k]; k++) if (uw_find(W, 0, W->n, cue[k], NULL) >= 0) dc++;
         dc += ux_words_in(W, c->words);
         const int sc = bq >= 0 ? 10 + bs : dc >= 2 ? dc : 0; if (!sc) continue;
@@ -254,4 +259,31 @@ static void ux_toolname(const UxCard *c, int qi, char *o, size_t cap) {
     if (!*t && c->nq) t = c->q[0].tool;
     const char *pre = "mcp__"; for (int i = 0; i < g_nmcp; i++) if (!strcmp(g_mcp[i].name, c->server)) pre = g_mcp[i].prefix;
     if (*t) snprintf(o, cap, "%s%s__%s", pre, c->server, t); else snprintf(o, cap, "a tool of the MCP server %s", c->server);
+}
+/* ---- e-mail e calendario de fora (docs/organizer.md) ----
+ * Um servidor com cartao de dominio mail ou calendar e somente leitura: uma ferramenta que nao e de leitura so roda com `write: confirm` no cartao do
+ * usuario e uma confirmacao a cada chamada. Sem cartao, um servidor que parece de e-mail ou calendario tem a mesma regra, sem como escrever. */
+static int ux_word_in(const char *s, const char *const *w) {      /* alguma palavra da lista, inteira, em "send_email", "sendEmail" ou "create-event" */
+    char b[300]; size_t n = 0; for (const char *p = s; *p && n + 3 < sizeof b; p++) { if (isupper((unsigned char)*p) && p > s && islower((unsigned char)p[-1])) b[n++] = ' '; b[n++] = isalnum((unsigned char)*p) ? (char)tolower((unsigned char)*p) : ' '; }
+    b[n] = 0; for (char *sv = NULL, *t = strtok_r(b, " ", &sv); t; t = strtok_r(NULL, " ", &sv)) for (int i = 0; w[i]; i++) if (!strcmp(t, w[i])) return 1;
+    return 0;
+}
+static const UxCard *ux_personal(const McpSrv *s) { for (int i = 0; i < g_nux; i++) if (g_ux[i].id[0] && !strcmp(g_ux[i].server, s->name) && (g_ux[i].domain == UD_MAIL || g_ux[i].domain == UD_CALENDAR)) return &g_ux[i]; return NULL; }
+/* 0 = segue; 1 = perguntar ao usuario; -1 = recusar, motivo em why */
+static int ux_gate(const McpSrv *s, int tj, char *why, size_t cap) {
+    static const char *const W[] = {"mail", "mails", "email", "emails", "gmail", "imap", "smtp", "outlook", "calendar", "calendars", "caldav", "gcal", "inbox", "mailbox", NULL};
+    if (!g_ux) { char cwd[4200]; if (!getcwd(cwd, sizeof cwd)) cwd[0] = 0; ux_load(cwd); }      /* so na primeira vez: recarregar no meio de uma chamada invalidaria os cartoes em uso */
+    const char *tn = s->tools[tj].name; const UxCard *c = ux_personal(s);
+    if (!c && !ux_word_in(s->name, W) && !ux_word_in(tn, W)) return 0;
+    if (mcpx_readonly_trusted(s, tj)) return 0;
+    if (c && !c->project && s->tools[tj].destr != 1 && ux_has(c->reads, tn)) return 0;
+    if (c && !c->project && c->wr) return 1;
+    if (c) snprintf(why, cap, "the connector card %s is read-only (write: none) and %s is not declared read-only. Nothing was sent or changed. Give the user the text to send themselves; only the user can allow it, with `write: confirm` in %s", c->name, tn, c->file);
+    else snprintf(why, cap, "%s belongs to a mail or calendar server (%s) without a connector card, so only tools declared read-only run. Nothing was sent or changed. The user can write a card for it (docs/organizer.md)", tn, s->name);
+    return -1;
+}
+/* o resumo do dia diz o que ficou de fora: os servidores de e-mail e calendario, que o modelo consulta a parte */
+static void ux_org_note(Buf *b) {
+    if (!g_ux) { char cwd[4200]; if (!getcwd(cwd, sizeof cwd)) cwd[0] = 0; ux_load(cwd); }
+    for (int i = 0; i < g_nux; i++) if (g_ux[i].id[0] && !g_ux[i].untrusted && (g_ux[i].domain == UD_MAIL || g_ux[i].domain == UD_CALENDAR)) { char l[300]; snprintf(l, sizeof l, "Not included: the user's external %s, on the MCP server %s (read it with its own tools).\n", g_ux[i].domain == UD_MAIL ? "mail" : "calendar", g_ux[i].server); buf_str(b, l); }
 }

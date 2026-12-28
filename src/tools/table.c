@@ -462,6 +462,7 @@ static int ct_idle_line(char *line, size_t cap) {
     watch_idle();                                     /* vigia de arquivos: le os eventos e entrega ao rastreador com a sessao ociosa no prompt */
     if (launch_first_line(line, cap)) return 1;      /* katana "mensagem": a primeira mensagem entra como se tivesse sido digitada */
     if (mcpch_take(line, cap)) return 1;              /* mensagem de um canal MCP autorizado */
+    if (mod_idle(line, cap)) { fprintf(stderr, "\n[rotina]\n"); ct_ui_line("WAKE", "routine", strchr(line, '\n') ? strchr(line, '\n') + 1 : ""); return 1; }      /* rotina de um modulo */
     static char body[8000]; char label[300];
     if (ct_sched_due(ct_sched_now(), body, sizeof body, label, sizeof label)) {
         snprintf(line, cap, "[scheduled task (%s): you scheduled this yourself earlier; the user did not type it]\n%s", label, body);

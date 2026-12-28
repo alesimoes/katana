@@ -15,6 +15,7 @@ static const char *const g_grd_name[] = {"user", "project", "machine", "third-pa
 
 static char *ct_str(const char *js, const char *end, const char *key);      /* src/tools/common.c */
 static void mem_path(char *out, size_t cap);                               /* agent/memory.c */
+static int g_mod_foreign;              /* a ferramenta de um modulo diz que o resultado trouxe texto de outra pessoa; grd_note consome */
 static int uioe_secret_path(const char *rel);                              /* uioe/conn_file.c */
 static char g_ctb_cwd[4200];                                               /* src/tools/bash.c: pasta do shell (definicao provisoria: o mesmo objeto) */
 
@@ -700,6 +701,11 @@ static McpSrv *grd_mcp(const char *name, int *tj) { *tj = -1; if (!strstr(name, 
 /* antes de rodar: 1 = recusada, out tem o texto para o modelo */
 static int grd_gate(const char *name, const char *js, const char *end, char *out, size_t cap) {
     grd_init();
+    if (!strcmp(name, "Bash") || !strcmp(name, "Monitor")) {      /* e-mail pelo shell: nada e enviado sem o usuario confirmar, com a sessao limpa ou nao */
+        char *c = ct_str(js, end, "command"), w[400] = ""; static GrdSh M; const int mail = c && grd_shell(c, GRDM_GATE, &M, w, sizeof w) && strstr(w, "sends e-mail");
+        const int deny = mail && (g_grd.lvl || !agent_confirm("run a command that sends e-mail", c)); free(c);
+        if (deny && !g_grd.lvl) { snprintf(out, cap, "error: not run: the command sends e-mail and the user did not confirm it. Give the user the text and the command instead."); return 1; }
+    }
     if (!g_grd.lvl) return 0;
     char why[400] = ""; int no = 0, tj;
     if (!strcmp(name, "WebFetch")) { char *u = ct_str(js, end, "url"); no = u && grd_url(u, why, sizeof why); free(u); }
@@ -754,6 +760,7 @@ static void grd_note(const char *name, const char *js, const char *end, const ch
         if (err) return;
         c = alien ? GRD_THIRD : GRD_MACHINE; lvl = alien ? 2 : 0;
     } else if (!strcmp(name, "ReadMcpResourceTool")) { if (err) return; char *s = ct_str(js, end, "server"); snprintf(srv, sizeof srv, "%s", s ? s : ""); free(s); c = GRD_CONN; lvl = 1; snprintf(what, sizeof what, "MCP resource of %s", srv); }
+    else if (g_mod_foreign) { g_mod_foreign = 0; if (err) return; c = GRD_THIRD; lvl = 2; snprintf(what, sizeof what, "%.60s: content written by someone else", name); }
     else {
         McpSrv *s = grd_mcp(name, &tj); if (!s || err) return;
         snprintf(srv, sizeof srv, "%s", s->name); snprintf(what, sizeof what, "MCP tool %s", name);

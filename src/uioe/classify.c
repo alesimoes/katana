@@ -61,6 +61,10 @@ static const char *const g_ui_m_status[] = {"que foi feito ate", "o que foi feit
 /* de sessoes anteriores: as notas de sessao (history.search) e a memoria */
 static const char *const g_ui_m_resume[] = {"onde paramos", "de onde paramos", "onde a gente parou", "where did we stop", "where we left off", "where we stopped", NULL};
 static const char *const g_ui_m_save[] = {"lembre se que", "lembre se disso", "lembre disso", "lembra disso", "guarde isso", "guarde que", "guarde na memoria", "guarda na memoria", "salve na memoria", "anote que", "anote isso", "memorize", "remember this", "remember that", "keep in mind", "note that i", NULL};
+/* a agenda e as tarefas do dono: a ferramenta Organizer responde; nunca a web nem a busca no projeto */
+static const char *const g_ui_m_org[] = {"minha agenda", "na agenda", "meus compromissos", "minhas tarefas", "minhas reunioes", "meus lembretes", "resumo do dia", "resumo do meu dia", "o que tenho hoje", "o que eu tenho hoje", "o que tenho amanha", "o que eu tenho amanha", "o que tenho para hoje", "o que tenho pra hoje", "o que tenho para amanha",
+    "me lembre", "me lembra", "me avise", "me avisa", "crie um lembrete", "criar um lembrete", "cria um lembrete", "marque uma reuniao", "marca uma reuniao", "agende uma reuniao", "meus contatos", "my calendar", "my agenda", "my schedule", "my tasks", "my reminders", "my appointments", "my meetings", "my contacts", "remind me", "summary of my day",
+    "summary of the day", "what do i have today", "what do i have tomorrow", "what s on today", "schedule a meeting", NULL};
 /* criar ou transformar uma imagem, um desenho, uma musica: verbo e, ate 4 palavras depois, o substantivo */
 static const char *const g_ui_v_make[] = {"gere", "gerar", "gera", "gerou", "crie", "criar", "cria", "criando", "criou", "faca", "fazer", "desenhe", "desenhar", "desenha", "monte", "coloque", "transforme", "edite", "ilustre", "componha", "renderize", "refaca", "quero",
     "generate", "create", "draw", "make", "paint", "render", "compose", "edit", NULL};
@@ -180,6 +184,8 @@ static void uioe_classify(UioeCtx *cx, const UioeAsk *a, UioeClass *k) {
     int quiet = 0;       /* o pedido nao consulta nada fora da conversa: a atualidade nao o manda para a web */
     /* ---- R11 a R15, R31: pedidos que os detectores de codigo e de web classificavam errado (docs/uioe.md 3.4.1) ---- */
     if (kind < 0 && uw_any(W, g_ui_m_save, &which) >= 0) { kind = UI_NONE; sure = 1; rule = 15; quiet = 1; ui_note(k->why_kind, sizeof k->why_kind, "something to remember, not to look up (\"%s\")", which); }
+    if (kind < 0 && !ncode && !nurl && !codecue && mod_on("organizer") && uw_any(W, g_ui_m_org, &which) >= 0) { short xo[2][2]; UioeDomain xd; char xw[200];      /* um cartao de calendario que responde fica com o pedido (R25) */
+        if (!g_nux || !ux_match(W, xo, &xd, xw, sizeof xw)) { kind = UI_NONE; sure = 1; rule = 16; quiet = 1; ui_note(k->why_kind, sizeof k->why_kind, "the user's own calendar or tasks: the Organizer tool (\"%s\")", which); } }
     if (kind < 0 && !ncode && !nurl && !codecue) {
         const char *yv = NULL;
         if (uw_any(W, g_ui_m_resume, &which) >= 0) { kind = UI_HISTORY; sure = 1; rule = 31; quiet = 1; k->sesscue = 2; ui_note(k->why_kind, sizeof k->why_kind, "where the earlier work stopped (\"%s\")", which); }

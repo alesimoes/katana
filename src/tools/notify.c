@@ -11,6 +11,42 @@ static int ct_nt_cut(char *s, size_t n) {
     return 0;
 }
 
+/* KATANA_NO_NOTIFY=1 desliga o notify-send (testes, geracao de dados, maquina sem tela) */
+static int ct_nt_quiet(void) { const char *e = getenv("KATANA_NO_NOTIFY"); return e && e[0] && strcmp(e, "0") != 0; }
+/* o notify-send no PATH; 0 = nao ha */
+static int ct_nt_bin(char *bin, size_t cap) {
+#ifndef _WIN32
+    const char *path = getenv("PATH");
+    for (const char *p = path ? path : ""; *p; ) {
+        const size_t l = strcspn(p, ":");
+        if (l && l + 14 < cap) { snprintf(bin, cap, "%.*s/notify-send", (int)l, p); if (access(bin, X_OK) == 0) return 1; }
+        p += l; if (*p == ':') p++;
+    }
+#else
+    (void)bin; (void)cap;
+#endif
+    return 0;
+}
+/* ha por onde avisar? */
+static int ct_nt_channel(void) { char b[4400]; return getenv("KATANA_UI") != NULL || (!ct_nt_quiet() && ct_nt_bin(b, sizeof b)); }
+/* mostra o aviso: na interface, se ligada; senao pelo notify-send. Os textos ja vem sem controles */
+static void ct_nt_show(const char *title, const char *msg, int *sent, int *ui) {
+    *sent = *ui = 0;
+    if (getenv("KATANA_UI")) { printf("\x01" "NOTIFY %s\t%s\n", title, msg); fflush(stdout); *ui = 1; return; }
+#ifndef _WIN32
+    char bin[4400];
+    if (ct_nt_quiet() || !ct_nt_bin(bin, sizeof bin)) return;
+    const pid_t pid = fork();
+    if (pid == 0) {
+        const int dn = open("/dev/null", O_RDWR);
+        if (dn >= 0) { dup2(dn, 0); dup2(dn, 1); dup2(dn, 2); }
+        execl(bin, "notify-send", "-a", "katana", "--", title, msg, (char *)NULL);
+        _exit(127);
+    }
+    if (pid > 0) { int st = 0; waitpid(pid, &st, 0); *sent = WIFEXITED(st) && WEXITSTATUS(st) == 0; }
+#endif
+}
+
 static const char CT_PUSHNOTIFICATION_DESC[] =
     "Shows a local desktop notification to the user (the desktop application when it is running, otherwise notify-send). "
     "Use it to say that a long task finished or that something needs the user's attention. 'message' is limited to "
@@ -27,31 +63,9 @@ static void ct_pushnotification(const char *js, const char *end, char *out, size
     ct_nt_clean(msg); ct_nt_clean(title);
     const int truncated = ct_nt_cut(msg, 200);
     ct_nt_cut(title, 80);
-    int ui = 0, sent = 0;
-    /* com a interface ligada o aviso e dela; KATANA_NO_NOTIFY=1 desliga o notify-send (testes, geracao de dados, maquina sem tela) */
-    const char *nn = getenv("KATANA_NO_NOTIFY");
-    const int quiet = nn && nn[0] && strcmp(nn, "0") != 0;
-    if (getenv("KATANA_UI")) { printf("\x01" "NOTIFY %s\t%s\n", title, msg); fflush(stdout); ui = 1; }
-#ifndef _WIN32
-    if (!ui && !quiet) {
-        const char *path = getenv("PATH"); int have = 0; char bin[4400];
-        for (const char *p = path ? path : ""; *p; ) {
-            size_t l = strcspn(p, ":");
-            if (l && l + 14 < sizeof bin) { snprintf(bin, sizeof bin, "%.*s/notify-send", (int)l, p); if (access(bin, X_OK) == 0) { have = 1; break; } }
-            p += l; if (*p == ':') p++;
-        }
-        if (have) {
-            const pid_t pid = fork();
-            if (pid == 0) {
-                const int dn = open("/dev/null", O_RDWR);
-                if (dn >= 0) { dup2(dn, 0); dup2(dn, 1); dup2(dn, 2); }
-                execl(bin, "notify-send", "-a", "katana", "--", title, msg, (char *)NULL);
-                _exit(127);
-            }
-            if (pid > 0) { int st = 0; waitpid(pid, &st, 0); sent = WIFEXITED(st) && WEXITSTATUS(st) == 0; }
-        }
-    }
-#endif
+    int ui, sent;
+    ct_nt_show(title, msg, &sent, &ui);
+    const int quiet = ct_nt_quiet();
     if (sent || ui) snprintf(out, cap, "notification shown (%s%s%s)%s", sent ? "notify-send" : "", sent && ui ? " and " : "", ui ? "desktop application" : "", truncated ? "; the message was cut to 200 characters" : "");
     else if (quiet) snprintf(out, cap, "notifications are turned off here (KATANA_NO_NOTIFY is set); nothing was shown. Tell the user in your answer instead.");
     else snprintf(out, cap, "no notification channel is available (notify-send is not installed or failed, and the desktop application is not running); nothing was shown");

@@ -432,6 +432,7 @@ paraphrased cases are in `tools/tooltest/uioe_class.sh`). They run before R20.
 | R13 | download or convert media from an address | none; the page of the address is not read |
 | R14 | something to run with nothing named to look up | none, domain system |
 | R15 | something to remember | none; the memory tools handle it |
+| R16 | the user's own calendar, tasks or reminders ("minha agenda", "what do I have today", "remind me"), unless a connector card covers it | none, no retrieval, never the web; the `Organizer` tool answers |
 | R31 | the progress of this session, or where earlier work stopped | history: `session.facts`; for "where did we stop" also memory and `history.search` |
 | R25 | a connector card covers the question (3.8.5) | findings, in the card's domain |
 

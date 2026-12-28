@@ -74,6 +74,7 @@ static const Module MOD_poker = {
 | `request` | a new user request: adds facts to its context block |
 | `before_write`, `after_write` | around a file written by `Write`, `Edit` or `CodeGen` |
 | `reset` | a new conversation (`MODR_NEW`) or a compacted context (`MODR_CONTEXT`) |
+| `idle` | the session is waiting at the prompt: show due notices; 1 = `line` holds a request for the model |
 | `close` | the module was turned off: free all memory, stop its processes and threads |
 
 Tool flags: `CTF_PURE` (same arguments, same answer: a repeated call is not run again), `CTF_STEP` (the result is a step of the
