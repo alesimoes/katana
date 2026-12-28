@@ -29,13 +29,13 @@ static struct {
 
 /* por onde sai o produto W [rows][d] com a entrada do bloco na placa: 1 = produto em lote (vk_mm_p) e 2 = q4mv em lote
    do registro (*ex), os dois como o ln_mul ja fazia; 3 = q4mv com a matriz alt da atencao de um token (o ln_mul iria
-   para a CPU); 0 = so na CPU */
+   para a CPU); 0 = so na CPU. Com adaptador (W->lr) so o 1: o q4mv em lote nao o soma, como no q4g_xfind */
 static int q4g_ach_mode(const Mat *W, int rows, int d, int B, const Q4Gm *alt, Q4Gx *ex) {
     if (B <= vkqd.P && qd_gpu_ok(W, rows, d)) return 1;
     const int mv = q4g.bx && (q4_opt & QO_BMV) && B <= q4g.nb && rows <= q4g.xrows;       /* a saida cabe em bxo */
     const Q4Gx *e = mv && ln_mul_alt == q4g_ln_alt ? q4g_xfind(W) : NULL;
     if (e && d == e->g->cols && d <= q4g.xcols) { if (ex) *ex = *e; return 2; }
-    if (mv && alt && alt->ok && alt->b.b && alt->n == 1 && alt->w[0] == W && alt->cols == d && alt->tot == rows) {
+    if (mv && !W->lr && alt && alt->ok && alt->b.b && alt->n == 1 && alt->w[0] == W && alt->cols == d && alt->tot == rows) {
         if (ex) *ex = (Q4Gx){ W, alt, 0 };
         return 3;
     }

@@ -300,6 +300,17 @@ mixers stay in the q4mv, as on Qwen4; that case is in the test script and requir
 the tiny model the `ik` move from the CPU to the card did not change any logit; on the real model it may change the
 last bits, as described above.
 
+Independent review (2026-12-28). No path skips the FFN read that brings the pending KV rows down, and nothing reads
+those rows of the CPU cache before it (`q4g_kv_up` only takes rows below the batch start; prefix save runs after the
+batch). The conditions of `q4g_ach_ok` still match `q4g_att_full` after the vision merge: an image only changes the angle
+rows (`q4g_angles`), and the block keys take their position from the same `q4_rope`. One fix: with a specialization
+adapter (`W->lr`) the one-token copy (mode 3) is refused, as `q4g_xfind` already does, because the batched q4mv does
+not add the adapter (no adapter targets `iq`/`ik` today). The test script gained `--ihd 64` (`iq` in the batched product
+and `ik` in the q4mv, the Qwen4 combination), `--ihd 128` (`ik` in the batched product too, which overwrites the
+borrowed `bXb`), an image in the width-128 shape, and a prefix save/restore that reads the KV rows back from the CPU
+cache. Mode 2 of the keys cannot happen today: `iq`/`ik` are never in the q4mv registry. `q4bdiff` cannot check this path
+(state capture turns it off): on the real model compare with `q4bench ... 16383 32767`.
+
 Left of P4, no design yet: the mixer reads (2.27 ms/token in the 12-12 profile) and what the attention split of
 12-13 shows after the core fix (projections and `qkv_post`, indexer `iq` + `att_isel`).
 
