@@ -147,7 +147,7 @@ static long sf_int(const char *args, const char *k) {
     while (*q == ' ' || *q == ':' || *q == '"' || *q == '\n') q++;
     return isdigit((unsigned char)*q) ? atol(q) : -1;
 }
-static int sf_is_edit(const char *n) { return !strcmp(n, "Edit") || !strcmp(n, "Write") || !strcmp(n, "MultiEdit") || !strcmp(n, "NotebookEdit"); }
+static int sf_is_edit(const char *n) { return !strcmp(n, "Edit") || !strcmp(n, "Write") || !strcmp(n, "MultiEdit") || !strcmp(n, "NotebookEdit") || !strcmp(n, "CodeGen"); }
 static int sf_is_web(const char *n) { return !strcmp(n, "WebFetch") || !strcmp(n, "WebSearch"); }
 static int sf_same_path(const char *a, const char *b) {
     if (!a[0] || !b[0]) return 0;

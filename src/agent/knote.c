@@ -73,7 +73,7 @@ enum { KN_BUDGET = 1 };                                    /* flag: conta no orc
 #define KNF_CONDENSED_OUT "[katana: condensed note of this %s output (%zu bytes read; the raw text was left out of the context). " \
     "For exact lines call Read with offset and limit, or Find.]\n%s%s%s"
 #define KNF_STORED_PRE "[katana: notes kept from the lines you read before in this file]\n%s[now the next lines]\n%s"
-#define KNF_REMOVED "<tool_response>\n[katana: the result of %s%s%s was removed to save context (%zu bytes); %s%s%s]"
+#define KNF_REMOVED "[katana: the result of %s%s%s was removed to save context (%zu bytes); %s%s%s]"
 #define KNF_COMPACT "[katana: context compaction] Pause the task for this one message and do NOT call any tool. Write a faithful summary of " \
     "the conversation so far, in the language of the conversation, in at most 25 lines: 1) what the user asked, keeping exact requirements, " \
     "names and numbers; 2) the decisions made with the user (what was chosen, what was ruled out, and why); 3) what is already done: every file created " \
@@ -98,6 +98,9 @@ enum { KN_BUDGET = 1 };                                    /* flag: conta no orc
 #define KNF_CTX_UNDO "Undone by the user: these files are back as they were before your changes of an earlier request: %s.\n"
 #define KNF_CTX_PLAN "Plan mode: on. Tools that change files or the system are refused; the user approves a plan with /go.\n"
 #define KNF_CTX_TODO "Todo list from an earlier request: %d step(s) still open.\n"
+#define KNF_CTX_LANG "%s\n"
+#define KNF_CTX_IMAGES "Images of this conversation you have not seen yet (made outside your calls, newest first; Render with from=\"N\" starts from one):\n%s"
+#define KNF_IMAGES_CAPSULE "\n\n[katana: images made in this conversation, newest first; Render with from=\"N\" (or \"last\") starts from one]\n"
 #define KNF_RESUME_CAPSULE "\n\n[katana: state of the work, kept by the engine; where it differs from the summary above, this is right]\n"
 /* R22: plano e execucao (tools/tasks.c, pr_after): uma linha so, no fim do resultado do ultimo passo rodado */
 #define KNF_PLAN_RUN "\n[katana: ran plan %s without a turn and marked done; results above. Now step %d of %d: %.200s (%s).]"

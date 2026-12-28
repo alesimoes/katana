@@ -1360,8 +1360,8 @@ static int lc_known_cmd(const char *a) {
     static const char *const K[] = {"serve", "mcp", "jsontest", "toolrun", "tool", "agentsys", "toolparse", "calibrar", "agent", "routing", "sparsity", "tune",
         "verify", "pack", "prepare", "micro", "vkmicro", "bench", "vkcheck", "qtest", "quantize", "convert", "knowledge", "import", "merge", "distill", "agentlog", "export",
         "learn", "specialize", "gradcheck", "train", "selftest", "snaptest", "snapreplay", "attbench", "rawlogits", "bdiff", "q4check", "q4bench", "q4gpu", "toktest", "tokenize", "hw", "catalog", "setup", "pull", "sha256", "models", "info", "chat", "run",
-        "install", "uninstall", "adopt", "init", "skill", "brief", "memory", "calltest", "samplertest", "curriculum", "lbtest", "compare", "compacttest", "codebench", "coder", "docsel", "uioe",
-        "kerneltest", "spectime", "coldprobe", "placenote", "version", "update", "vision", NULL};      /* a mesma lista do main.c: acrescente aqui os subcomandos novos */
+        "install", "uninstall", "adopt", "init", "skill", "brief", "memory", "calltest", "samplertest", "catalogtest", "curriculum", "lbtest", "compare", "compacttest", "codebench", "coder", "docsel", "uioe", "auth",
+        "kerneltest", "spectime", "coldprobe", "placenote", "version", "update", "vision", "advcrypto", "game", "chaintest", "physics", "mathtest", NULL};      /* a mesma lista do main.c: acrescente aqui os subcomandos novos */
     for (int i = 0; K[i]; i++) if (!strcmp(a, K[i])) return 1;
     return 0;
 }
@@ -1382,6 +1382,7 @@ static void lc_usage(FILE *f) {
         "      --system-prompt-file F  troca as regras do prompt de sistema; --append-system-prompt TEXTO acrescenta\n"
         "      --session-id ID         grava (ou retoma) a sessao com este id; --no-session nao grava\n"
         "      --quiet                 sem o progresso no erro padrao\n"
+        "katana game new|check|sprite|sheet|engines|setup   jogos: esqueleto que ja roda, verificacao sem tela, sprites (katana game help)\n"
         "katana install [--dir DIR] [--force]   coloca o comando katana no PATH (link simbolico)   katana uninstall\n"
         "katana adopt [dir] --instructions ARQ --mcp ARQ --skills PASTA [--dry-run] [--force]   traz a configuracao de um projeto\n"
         "katana help PALAVRA           so as linhas das ajudas (opcoes, subcomandos, comandos do console) que tem a palavra\n"
@@ -1393,6 +1394,7 @@ static void main_usage(FILE *f) {
         "Uso:\n"
         "  katana [opcoes] [\"mensagem\"]   console do agente na pasta atual (katana --help; docs/console.md); katana -p \"pedido\" e o modo headless\n"
         "  katana install | uninstall     coloca o comando katana no PATH; katana adopt traz a configuracao de outro projeto\n"
+        "  katana targets [show ALVO | new c|rust PASTA | try [ALVO] | ci | inspect ARQ]   compilar C e Rust para Linux, Windows, macOS, Android e iOS\n"
         "  katana info <modelo.gguf>\n"
         "  katana selftest <modelo.gguf>\n"
         "  katana toktest <modelo.gguf> <casos.hex> [--chat]   ids do tokenizador (ou do formato de conversa) de cada caso\n"

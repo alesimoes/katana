@@ -9,7 +9,7 @@ No AI and no embeddings are involved: everything here is plain text, reviewed by
 ## Files
 
 One file per domain: `business`, `security`, `data`, `network`, `concurrency`, `ui`, `system`,
-`build`, `error`, `algorithm`, `media`, `ai`, `mobile`, `project` (`.kb`). A concept lives in the file
+`build`, `error`, `algorithm`, `media`, `ai`, `mobile`, `project`, `blockchain` (`.kb`). A concept lives in the file
 of its main domain; the category (below) is independent of the file. Concept IDs are unique across
 the whole base.
 

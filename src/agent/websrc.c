@@ -17,8 +17,9 @@ enum { WF_HOURS, WF_DAYS, WF_YEARS };
 static const char *const g_wf_names[] = {"hours", "days", "years", NULL};
 
 #define WS_MAXSRC 64
-#define WS_PICK 6                  /* fontes consultadas numa rodada (2 a 4 especificas + a busca geral) */
+#define WS_PICK 8                  /* fontes consultadas numa rodada (2 a 4 especificas, a busca geral e as trocas de rota) */
 #define WS_PER 8                   /* resultados por fonte */
+#define WS_NGEN 2                  /* motores de busca geral na primeira rodada */
 #define WS_FEED_SCAN 80            /* entradas lidas de um feed antes do filtro por palavras */
 #define WS_TMO 8                   /* segundos por fonte (curl --max-time) */
 #define WS_BUDGET 14.0             /* segundos da busca inteira, com os passos de troca de rota */
@@ -197,7 +198,7 @@ static int ws_has(const char *t, const char *w) {
 }
 
 /* ---------- classificacao da pergunta (assunto, idioma, pais, recencia, entidades) ---------- */
-typedef struct { unsigned topics; char lang[4], country[4]; int recent; char ent[6][80]; int nent; char w[16][32]; int nw; char why[200]; } WsAsk;
+typedef struct { unsigned topics; char lang[4], country[4]; int recent, artifact; char ent[6][80]; int nent; char w[16][32]; int nw; char why[200]; } WsAsk;
 static const char *const g_wsk_code[] = {"code", "codigo", "repo", "repository", "repositorio", "library", "biblioteca", "lib", "function", "funcao", "compile", "compilar", "compiler",
     "compilador", "api", "sdk", "npm", "pip", "crate", "cargo", "package", "pacote", "git", "python", "rust", "javascript", "typescript", "java", "golang", "c++", "linux", "kernel",
     "script", "bash", "shell", "framework", "github", "source", "plugin", "cli", "build", "debug", "segfault", "exception", "stack", "error", "erro", "bug", "install", "instalar",
@@ -227,6 +228,16 @@ static const char *const g_wsk_br[] = {"brasil", "brazil", "brasileiro", "brasil
     "minas", "bahia", "parana", "pernambuco", "ceara", "nordeste", "amazonia", "reais", "lula", "planalto", NULL};
 static const char *const g_wsk_us[] = {"eua", "usa", "america", "american", "americano", "washington", "york", "california", "texas", "congress", "senate", "biden", "trump", "fed", NULL};
 
+/* a pergunta procura um repositorio, um pacote ou um modelo (so entao os catalogos deles servem: 01/12, "latest Linux kernel version"
+ * voltava com pacotes e repositorios sem relacao e a busca geral nem rodava) */
+static const char *const g_wsk_artifact[] = {"repo", "repos", "repository", "repositorio", "github", "gitlab", "library", "libraries", "biblioteca", "lib", "package", "packages",
+    "pacote", "pacotes", "npm", "crate", "crates", "cargo", "pip", "pypi", "plugin", "sdk", "cli", "framework", "tool", "ferramenta", "project", "projeto", "implementation",
+    "implementacao", "model", "models", "modelo", "modelos", "weights", "gguf", "safetensors", "checkpoint", "lora", "huggingface", "dataset", "datasets", "module", "modulo",
+    "extension", "extensao", NULL};
+/* palavras que quase toda pagina tem: contam para a ordem, nao para dizer se o resultado e do assunto */
+static const char *const g_ws_weak[] = {"best", "things", "thing", "top", "good", "new", "newest", "latest", "recent", "current", "currently", "stable", "free", "list", "guide",
+    "how", "using", "use", "get", "melhor", "melhores", "coisas", "novo", "nova", "ultima", "ultimo", "recente", "atual", "gratis", "lista", "guia", "usar", "fazer",
+    "version", "versao", "name", "nome", "news", "noticias", "today", "hoje", "2024", "2025", "2026", "2027", NULL};
 static int ws_count(const char *const *list, char w[][32], int n) { int c = 0; for (int i = 0; i < n; i++) if (ws_inlist(list, w[i])) c++; return c; }
 static void ws_classify(const char *q, WsAsk *a) {
     memset(a, 0, sizeof *a);
@@ -252,6 +263,7 @@ static void ws_classify(const char *q, WsAsk *a) {
         {g_wsk_papers, WT_PAPERS}, {g_wsk_qa, WT_QA}, {g_wsk_docs, WT_DOCS} };
     for (size_t i = 0; i < sizeof T / sizeof *T; i++) if (ws_count(T[i].l, all, na) > 0) a->topics |= T[i].t;
     a->recent = ws_count(g_wsk_recent, all, na) > 0;
+    a->artifact = ws_count(g_wsk_artifact, all, na) > 0;
     {   /* ano corrente ou o anterior citado: pede dado recente */
         const int y = 1970 + (int)(time(NULL) / 31556952);
         for (int i = 0; i < na; i++) { const int v = atoi(all[i]); if (strlen(all[i]) == 4 && (v == y || v == y - 1)) a->recent = 1; }
@@ -267,8 +279,8 @@ static void ws_classify(const char *q, WsAsk *a) {
         while (strlen(t) && strchr(",.;:?!()", t[strlen(t) - 1])) t[strlen(t) - 1] = 0;
         const char *sl = strchr(t, '/');
         int dig = 0, alp = 0; for (const char *c = t; *c; c++) { if (isdigit((unsigned char)*c)) dig = 1; else if (isalpha((unsigned char)*c)) alp = 1; }
-        if (sl && sl > t && sl[1] && !strchr(sl + 1, '/') && !strstr(t, "://")) { snprintf(a->ent[a->nent++], 80, "%s", t); a->topics |= WT_CODE | WT_AI; }
-        else if (dig && alp && strlen(t) >= 3) { snprintf(a->ent[a->nent++], 80, "%s", t); }
+        if (sl && sl > t && sl[1] && !strchr(sl + 1, '/') && !strstr(t, "://")) { snprintf(a->ent[a->nent++], 80, "%s", t); a->topics |= WT_CODE | WT_AI; a->artifact = 1; }
+        else if (dig && alp && strlen(t) >= 3) { snprintf(a->ent[a->nent++], 80, "%s", t); if (strchr(t, '-')) { a->artifact = 1; a->topics |= WT_AI; } }
         else if (b != q && isupper((unsigned char)t[0]) && strlen(t) >= 3) { snprintf(a->ent[a->nent++], 80, "%s", t); }
     }
     if (a->topics & WT_QA) a->topics |= WT_CODE;
@@ -286,6 +298,7 @@ static int ws_fit(const WsSource *s, const WsAsk *a) {
     const unsigned m = s->topics & a->topics;
     if (!m) return -1;
     if (!ws_has_query(s) && !(m & (WT_NEWS | WT_WORLD))) return -1;   /* feed sem consulta so para noticia */
+    if ((s->topics & (WT_CODE | WT_AI)) && !(s->topics & (WT_NEWS | WT_QA | WT_PAPERS | WT_ENC | WT_DOCS)) && !a->artifact) return -1;   /* catalogo de repositorios, pacotes ou modelos */
     int bits = 0; for (unsigned x = m; x; x &= x - 1) bits++;
     int sc = bits * 10 + s->trust * 2;
     if (strcmp(s->lang, "*")) { if (!strcmp(s->lang, a->lang)) sc += 4; else if (strcmp(a->lang, "*")) sc -= 6; } else sc += 1;
@@ -676,14 +689,43 @@ typedef struct {
     char why[WS_PICK][100]; int got[WS_PICK];
     int general; double t0;
 } WsRun;
+/* as APIs de busca casam todas as palavras (e uma delas recusa mais de 64 bytes: HTTP 400): uma frase longa vai sem as palavras vazias
+ * e as fracas, ate 8 palavras e 64 bytes. A busca geral recebe a frase inteira. */
+static void ws_compact(const char *q, char *out, size_t cap) {
+    char all[48][32];
+    const int total = ws_words(q, all, 48);
+    int toks = 0; for (const char *p = q; *p; ) { while (*p == ' ') p++; if (*p) toks++; while (*p && *p != ' ') p++; }
+    if ((toks <= 5 && strlen(q) <= 64) || total < 2) { snprintf(out, cap, "%s", q); return; }
+    size_t o = 0; int k = 0; out[0] = 0;
+    for (const char *p = q; *p && k < 8; ) {
+        while (*p == ' ') p++;
+        const size_t l = strcspn(p, " ");
+        if (!l) break;
+        char t[200], w[4][32]; snprintf(t, sizeof t, "%.*s", (int)(l < 199 ? l : 199), p);
+        p += l;
+        const int nw = ws_words(t, w, 4);
+        if (!nw || (nw == 1 && ws_inlist(g_ws_weak, w[0]) && !isdigit((unsigned char)w[0][0]))) continue;
+        size_t tl = strlen(t);
+        while (tl && strchr(",.;:?!", t[tl - 1])) t[--tl] = 0;
+        if (o + tl + 2 > 64 || o + tl + 2 > cap) break;
+        o += (size_t)snprintf(out + o, cap - o, "%s%s", o ? " " : "", t); k++;
+    }
+    if (!o) snprintf(out, cap, "%s", q);
+}
 static void ws_open(WsRun *r, int i, const char *q, int tmo) {
     char url[1600], why[100];
     const WsSource *s = &g_wsr[r->src[i]];
     r->fp[i] = NULL; r->got[i] = 0; r->why[i][0] = 0;
     if (!ws_rate_take(s, why, sizeof why)) { r->state[i] = 2; snprintf(r->why[i], sizeof r->why[i], "%s", why); return; }
-    ws_url(s, q, url, sizeof url);
+    char cq[400];
+    if (s->topics == WT_GENERAL) snprintf(cq, sizeof cq, "%s", q); else ws_compact(q, cq, sizeof cq);
+    ws_url(s, cq, url, sizeof url);
+    char header[120];
+    ws_map(s, "header", header, sizeof header);
     g_curl_want_status = 1;
+    g_curl_header = header;
     r->fp[i] = curl_open(url, tmo);
+    g_curl_header = NULL;
     g_curl_want_status = 0;
     r->state[i] = r->fp[i] ? 0 : 2;
     if (!r->fp[i]) snprintf(r->why[i], sizeof r->why[i], "could not start the request");
@@ -691,7 +733,7 @@ static void ws_open(WsRun *r, int i, const char *q, int tmo) {
 /* fonte da busca geral (indice em g_wsr) para o passo k (0, 1, ...); a variavel KATANA_SEARX vira a primeira */
 static int ws_general(int k) {
     int c = 0;
-    for (int i = 0; i < g_nws; i++) if (g_wsr[i].topics & WT_GENERAL && g_wsr[i].kind == WK_HTML) { if (c == k) return i; c++; }
+    for (int i = 0; i < g_nws; i++) if (g_wsr[i].topics == WT_GENERAL) { if (c == k) return i; c++; }      /* motores de busca, na ordem do registro */
     return -1;
 }
 static void ws_add_searx(void) {
@@ -711,7 +753,7 @@ static int ws_start(const char *q, WsRun *r) {
     int pick[WS_MAXSRC];
     r->n = ws_route(&r->a, pick, 4);
     for (int i = 0; i < r->n; i++) r->src[i] = pick[i];
-    if (r->n < 2) { const int g = ws_general(0); if (g >= 0) { r->src[r->n++] = g; r->general = 1; } }
+    for (int k = 0; k < WS_NGEN; k++) { const int g = ws_general(k); if (g >= 0) { r->src[r->n++] = g; r->general = 1; } }      /* sempre, dois motores: juntados sem repetir; os outros sao reserva */
     for (int i = 0; i < r->n; i++) ws_open(r, i, q, WS_TMO);
     return r->n;
 }
@@ -731,6 +773,7 @@ static int ws_collect(WsRun *r, int i, char *raw, size_t RAW, Hit *all, int na, 
         if (http == 429 || http == 403) ws_rate_pause(s, 120.0);
         return 0;
     }
+    if (http == 202 && s->kind == WK_HTML) { r->state[i] = 2; snprintf(r->why[i], sizeof r->why[i], "challenge page (too many searches in a row)"); ws_rate_pause(s, 120.0); return 0; }
     if (len <= 0) { r->state[i] = 2; snprintf(r->why[i], sizeof r->why[i], rc ? "network failure or timeout" : "empty answer"); return 0; }
     Hit *h = all + na;
     const int room = cap - na, scan = s->kind == WK_FEED && !ws_has_query(s) ? WS_FEED_SCAN : WS_PER;
@@ -780,7 +823,7 @@ static int ws_verify(WsRun *r, Hit *h, int n, int *dropped, int *sponsored) {
         cs = (float *)malloc(sizeof(float) * (size_t)n);
         if (tx && buf && cs) {
             for (int i = 0; i < n; i++) { snprintf(buf + (size_t)i * 800, 800, "%s. %s", h[i].title, h[i].snip); tx[i] = buf + (size_t)i * 800; }
-            ncos = es_rank(r->q, EMB_SEARCH, tx, NULL, n, 1500.0, cs);
+            ncos = es_rank_use(ES_SOURCES, r->q, tx, NULL, n, 0, cs);
         }
         free(tx); free(buf);
         if (ncos <= 0) { free(cs); cs = NULL; }
@@ -795,10 +838,13 @@ static int ws_verify(WsRun *r, Hit *h, int n, int *dropped, int *sponsored) {
         for (int j = 0; j < r->a.nw; j++) if (ws_has(f, r->a.w[j])) x.words++;
         int si = 0; for (int b = 0; b < WS_PICK; b++) if (x.src & (1u << b)) { si = b; break; }
         const WsSource *s = &g_wsr[r->src[si]];
-        if (r->a.nw > 0 && x.words == 0) {
-            /* sem nenhuma palavra: cai se o cosseno tambem e baixo; sem cosseno, cai so o que veio da busca geral (a API de uma fonte especifica ja casou a consulta) */
-            if (x.cos > -1.5f ? x.cos < WS_COS_LOW : (s->topics & WT_GENERAL) != 0) { (*dropped)++; continue; }
-        }
+        /* cobertura: metade das palavras de assunto (sem as fracas) para uma fonte especifica, cuja API casa qualquer coisa; uma palavra
+           basta para a busca geral, que ja julgou. Um cosseno alto salva o que usa outras palavras (ou outra lingua) */
+        int strong = 0, got = 0;
+        for (int j = 0; j < r->a.nw; j++) if (!ws_inlist(g_ws_weak, r->a.w[j])) { strong++; got += ws_has(f, r->a.w[j]); }
+        const int need = strong >= 2 ? (strong + 1) / 2 : 1;
+        const int low = (s->topics & WT_GENERAL) ? x.words == 0 : strong ? got < (s->kind == WK_FEED && !ws_has_query(s) ? 1 : need) : x.words == 0;
+        if (r->a.nw > 0 && low && !(x.cos >= 0.6f)) { (*dropped)++; continue; }
         double rel = (r->a.nw ? (double)x.words / r->a.nw : 0.5) + 0.3 * x.rel;
         if (x.cos > -1.5f) rel += 0.8 * x.cos;
         double fr = 1.0;
@@ -846,12 +892,14 @@ static void ws_finish(WsRun *r, char *out, size_t cap) {
     m = ws_verify(r, all, na, &dropped, &spons); tdrop += dropped; tspons += spons;
     /* troca de rota antes de o modelo ver a falha: a busca geral (as fontes gerais ainda nao usadas) e depois a primeira delas com a
        consulta reduzida as palavras informativas */
-    int gen_used = r->general ? 1 : 0;
-    for (int step = 0; m == 0 && step < 3 && now_sec() - r->t0 < WS_BUDGET - 4 && r->n < WS_PICK; step++) {
+    int gen_used = r->general ? WS_NGEN : 0;
+    for (int step = 0; step < 3 && now_sec() - r->t0 < WS_BUDGET - 4 && r->n < WS_PICK; step++) {
+        int gok = 0; for (int i = 0; i < r->n; i++) if (g_wsr[r->src[i]].topics == WT_GENERAL && r->state[i] == 1) gok = 1;
+        if (m > 0 && (gok || m >= 3)) break;      /* nada serviu, ou quase nada e a busca geral falhou: proxima rota */
         char q2[400];
         int g;
         snprintf(q2, sizeof q2, "%s", r->q);
-        if (step < 2) { g = ws_general(gen_used); if (g < 0) continue; gen_used++; }
+        if (step < 2) { g = ws_general(gen_used); if (g < 0) continue; gen_used++; }      /* reserva */
         else {
             g = ws_general(0);
             if (g < 0 || r->a.nw < 2) break;
@@ -867,13 +915,14 @@ static void ws_finish(WsRun *r, char *out, size_t cap) {
         char qsave[400];
         snprintf(qsave, sizeof qsave, "%s", r->q);
         snprintf(r->q, sizeof r->q, "%s", q2);
-        na = ws_collect(r, i, raw, RAW, all, 0, MAXH);
+        na = m + ws_collect(r, i, raw, RAW, all, m, MAXH);
         m = ws_verify(r, all, na, &dropped, &spons); tdrop += dropped; tspons += spons;
         snprintf(r->q, sizeof r->q, "%s", qsave);
         if (m == 0) reduced = 0;
     }
     free(raw);
     size_t o = ws_state_line(r, m < 8 ? m : 8, out, cap);
+    int answered = 0; for (int i = 0; i < r->n; i++) if (r->state[i] == 1) answered = 1;
     for (int i = 0; i < m && i < 8 && o + 1800 < cap; i++) {
         o += (size_t)snprintf(out + o, cap - o, "%d. %s\n   %s\n   %.250s\n   (sources:", i + 1, all[i].title, all[i].url, all[i].snip[0] ? all[i].snip : "-");
         int f1 = 1;
@@ -884,7 +933,8 @@ static void ws_finish(WsRun *r, char *out, size_t cap) {
     if (m == 0) {
         o += (size_t)snprintf(out + o, cap - o, "error: no source returned a result about \"%.200s\"", r->q);
         if (tdrop || tspons) o += (size_t)snprintf(out + o, cap - o, " (%d off-topic and %d sponsored results were dropped)", tdrop, tspons);
-        o += (size_t)snprintf(out + o, cap - o, ". Try other words");
+        o += (size_t)snprintf(out + o, cap - o, "%s", answered ? ". Next: search again with fewer, more specific words (the name of the thing), or WebFetch a site you know; do not repeat this query"
+                                                        : ". Next: no source answered (network down or searches limited): do not repeat the search now; WebFetch a known address or tell the user");
     } else if (reduced) o += (size_t)snprintf(out + o, cap - o, "(the general search was repeated with only the main words of the question)\n");
     char lg[700]; size_t l = 0;
     l += (size_t)snprintf(lg + l, sizeof lg - l, "%s; picked:", r->a.why);
@@ -897,6 +947,154 @@ static void ws_search(const char *q, char *out, size_t cap) {
     static WsRun r;
     ws_start(q, &r);
     ws_finish(&r, out, cap);
+}
+
+/* ---------- imagens de referencia: Wikimedia Commons e Openverse (Flickr e outros), so as APIs publicas, sem chave ----------
+ * Cada imagem sai numa linha TSV com o que um arquivo de creditos pede: titulo, autor, licenca, endereco da licenca, pagina e arquivo. */
+#define WS_IMG_MAX 16
+#define WS_IMG_PER 10
+typedef struct { char title[160], author[120], lic[40], licurl[120], page[500], file[500], via[32]; } WsImg;
+/* uma celula: sem marcacao, sem tab nem quebra de linha */
+static void ws_cell(const char *s, char *o, size_t cap) {
+    html_snip(s, s + strlen(s), o, cap);
+    for (char *c = o; *c; c++) if (*c == '\t' || *c == '\n' || *c == '\r') *c = ' ';
+    ws_trim(o);
+}
+static void ws_jget(const char *v, const char *e, const char *path, char *o, size_t cap) {
+    static char t[3000];
+    jx_text(jx_path(v, e, path), e, t, sizeof t);
+    ws_cell(t, o, cap);
+}
+/* le a resposta de um dos dois servicos; -1 se nao tem o formato esperado */
+static int ws_read_images(int commons, const char *raw, size_t n, WsImg *out, int max) {
+    const char *e = raw + n, *arr = jx_path(raw, e, commons ? "query.pages" : "results");
+    if (!arr || *jx_ws(arr, e) != '[') return commons && strstr(raw, "batchcomplete") ? 0 : -1;
+    int k = 0;
+    for (int i = 0; k < max; i++) {
+        const char *it = jx_at(arr, e, i);
+        if (!it) break;
+        const char *ie = jx_skip(it, e);
+        if (!ie) break;
+        WsImg *m = &out[k];
+        memset(m, 0, sizeof *m);
+        if (commons) {
+            char mime[40];
+            ws_jget(it, ie, "imageinfo.0.mime", mime, sizeof mime);
+            if (strncmp(mime, "image/", 6)) continue;
+            ws_jget(it, ie, "title", m->title, sizeof m->title);
+            if (!strncmp(m->title, "File:", 5)) memmove(m->title, m->title + 5, strlen(m->title + 5) + 1);
+            ws_jget(it, ie, "imageinfo.0.extmetadata.Artist.value", m->author, sizeof m->author);
+            ws_jget(it, ie, "imageinfo.0.extmetadata.LicenseShortName.value", m->lic, sizeof m->lic);
+            ws_jget(it, ie, "imageinfo.0.extmetadata.LicenseUrl.value", m->licurl, sizeof m->licurl);
+            ws_jget(it, ie, "imageinfo.0.descriptionurl", m->page, sizeof m->page);
+            ws_jget(it, ie, "imageinfo.0.url", m->file, sizeof m->file);
+            snprintf(m->via, sizeof m->via, "wikimedia-commons");
+        } else {
+            char code[24], ver[12], src[24];
+            ws_jget(it, ie, "title", m->title, sizeof m->title);
+            ws_jget(it, ie, "creator", m->author, sizeof m->author);
+            ws_jget(it, ie, "license", code, sizeof code);
+            ws_jget(it, ie, "license_version", ver, sizeof ver);
+            for (char *c = code; *c; c++) *c = (char)toupper((unsigned char)*c);
+            snprintf(m->lic, sizeof m->lic, "%s%s%s%s", !strcmp(code, "CC0") || !strcmp(code, "PDM") || !code[0] ? "" : "CC ", code, ver[0] ? " " : "", ver);
+            ws_jget(it, ie, "license_url", m->licurl, sizeof m->licurl);
+            ws_jget(it, ie, "foreign_landing_url", m->page, sizeof m->page);
+            ws_jget(it, ie, "url", m->file, sizeof m->file);
+            ws_jget(it, ie, "source", src, sizeof src);
+            snprintf(m->via, sizeof m->via, "%s", src[0] ? src : "openverse");
+        }
+        if (!m->file[0] || !m->page[0]) continue;
+        if (!m->author[0]) snprintf(m->author, sizeof m->author, "unknown (see the page)");
+        if (!m->lic[0]) snprintf(m->lic, sizeof m->lic, "see the page");
+        k++;
+    }
+    return k;
+}
+static int ws_images(const char *q, char *out, size_t cap) {
+    static const char *const name[2] = {"wikimedia-commons", "openverse"};
+    static const char *const api[2] = {
+        "https://commons.wikimedia.org/w/api.php?action=query&format=json&formatversion=2&generator=search&gsrnamespace=6&gsrlimit=10&gsrsearch=%s&prop=imageinfo&iiprop=url%%7Cmime%%7Cextmetadata&iiextmetadatafilter=Artist%%7CLicenseShortName%%7CLicenseUrl",
+        "https://api.openverse.org/v1/images/?q=%s&page_size=10"};
+    const size_t RAW = 600000;
+    static WsImg img[2][WS_IMG_PER];
+    int n[2] = {0, 0};
+    char why[2][120] = {"", ""}, enc[900], url[1400], cq[300];
+    char *raw = (char *)malloc(RAW + 1);
+    if (!raw) { snprintf(out, cap, "error: out of memory"); return 0; }
+    FILE *fp[2];
+    ws_compact(q, cq, sizeof cq);
+    url_enc(cq, enc, sizeof enc);
+    static const char *const fixenv[2] = {"KATANA_IMAGES_FIXTURE_COMMONS", "KATANA_IMAGES_FIXTURE_OPENVERSE"};      /* gancho de teste: resposta gravada em arquivo */
+    for (int i = 0; i < 2; i++) {
+        const char *fix = getenv(fixenv[i]);
+        if (fix) {
+            fp[i] = NULL;
+            FILE *ff = fopen(fix, "rb");
+            const size_t len = ff ? fread(raw, 1, RAW, ff) : 0;
+            if (ff) fclose(ff);
+            raw[len] = 0;
+            const int k = len ? ws_read_images(i == 0, raw, len, img[i], WS_IMG_PER) : -1;
+            if (k < 0) snprintf(why[i], sizeof why[i], "unexpected format"); else n[i] = k;
+            continue;
+        }
+        snprintf(url, sizeof url, api[i], enc);
+        g_curl_want_status = 1;
+        fp[i] = curl_open(url, 12);
+        g_curl_want_status = 0;
+    }
+    for (int i = 0; i < 2; i++) {
+        if (getenv(fixenv[i])) continue;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            if (attempt) {      /* o servico respondeu "ocupado": uma nova tentativa depois de 2 s */
+                struct timespec ts = {2, 0}; nanosleep(&ts, NULL);
+                snprintf(url, sizeof url, api[i], enc);
+                g_curl_want_status = 1; fp[i] = curl_open(url, 12); g_curl_want_status = 0;
+            }
+            if (!fp[i]) { snprintf(why[i], sizeof why[i], "could not start the request"); break; }
+            int rc = 0, http = 0;
+            long len = curl_finish(fp[i], raw, RAW, &rc);
+            const size_t ml = strlen(CURL_STATUS_MARK);
+            for (long k = len - (long)ml; k >= 0 && k >= len - (long)ml - 2100; k--)
+                if (memcmp(raw + k, CURL_STATUS_MARK, ml) == 0) { http = atoi(raw + k + ml); len = k; raw[len] = 0; break; }
+            why[i][0] = 0;
+            if (http == 429) {
+                const char *w = strstr(raw, "available in ");
+                if (w) snprintf(why[i], sizeof why[i], "daily or per-minute quota of the anonymous API used up, back in about %ld min", atol(w + 13) / 60 + 1);
+                else snprintf(why[i], sizeof why[i], "HTTP 429, the site is limiting requests");
+                break;
+            }
+            if (http >= 400) { snprintf(why[i], sizeof why[i], "HTTP %d", http); break; }
+            if (len <= 0) { snprintf(why[i], sizeof why[i], "network failure or timeout"); break; }
+            if (strstr(raw, "too-busy")) { snprintf(why[i], sizeof why[i], "search too busy, try again in a minute"); continue; }
+            const int k = ws_read_images(i == 0, raw, (size_t)len, img[i], WS_IMG_PER);
+            if (k < 0) snprintf(why[i], sizeof why[i], "unexpected format"); else n[i] = k;
+            break;
+        }
+    }
+    free(raw);
+    /* um de cada, sem repetir o mesmo arquivo (o Openverse tambem indexa o Commons) */
+    const WsImg *pick[WS_IMG_MAX];
+    int m = 0;
+    for (int k = 0; k < WS_IMG_PER && m < WS_IMG_MAX; k++)
+        for (int i = 0; i < 2 && m < WS_IMG_MAX; i++) {
+            if (k >= n[i]) continue;
+            int dup = 0;
+            for (int j = 0; j < m; j++) if (!strcmp(pick[j]->file, img[i][k].file) || !strcmp(pick[j]->page, img[i][k].page)) dup = 1;
+            if (!dup) pick[m++] = &img[i][k];
+        }
+    const int fails = (why[0][0] != 0) + (why[1][0] != 0);
+    size_t o = (size_t)snprintf(out, cap, "[image search: %s, sources:", m == 0 ? "empty" : fails ? "partial" : "ok");
+    for (int i = 0; i < 2 && o < cap; i++)
+        o += (size_t)snprintf(out + o, cap - o, "%s %s%s%s%s", i ? "," : "", name[i], why[i][0] ? " (failed: " : "", why[i], why[i][0] ? ")" : "");
+    if (o < cap) o += (size_t)snprintf(out + o, cap - o, ", %d image%s]\n", m, m == 1 ? "" : "s");
+    if (m && o < cap) o += (size_t)snprintf(out + o, cap - o, "title\tauthor\tlicense\tlicense_url\tpage\timage\tvia\n");
+    int shown = 0;
+    for (int j = 0; j < m && o + 1500 < cap; j++, shown++)
+        o += (size_t)snprintf(out + o, cap - o, "%s\t%s\t%s\t%s\t%s\t%s\t%s\n", pick[j]->title, pick[j]->author, pick[j]->lic, pick[j]->licurl, pick[j]->page, pick[j]->file, pick[j]->via);
+    if (m == 0 && o < cap) snprintf(out + o, cap - o, "error: no image found. %s\n", fails ? "Next: try again later for the source that failed, or use the other words in English" : "Next: use fewer words, or English words (the collections are mostly described in English)");
+    else if (o < cap) snprintf(out + o, cap - o, "[tab separated, ready for a credits file; keep author and license with each image you use%s]\n", shown < m ? "; more were found than fit" : "");
+    agent_log("ImageSearch", q, fails ? (why[0][0] ? why[0] : why[1]) : "ok");
+    return m;
 }
 
 /* ---------- WebFetch: endereco de uma fonte registrada usa o leitor dela ----------

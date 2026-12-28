@@ -7,7 +7,7 @@
    O caminho de um token (q4g_token) nao muda: a passada usa buffers proprios por posicao (apelidos dentro da memoria das vagas
    temporarias do lote, ociosa na geracao) e troca os campos do q4g/vkm/dn por eles enquanto roda.
    Desfazer (q4s_keep): antes da passada guarda o estado do DeltaNet e o anel da convolucao (copia na placa), as vagas do anel
-   dos n-gramas que a passada vai gravar, o calor dos especialistas, as somas abertas do indice e o historico de tokens; ao
+   dos n-gramas que a passada vai gravar, o calor e os carimbos das vagas dos especialistas, as somas abertas do indice e o historico de tokens; ao
    ficar com c posicoes, restaura e repete o passo do DeltaNet das c primeiras com as entradas que a passada guardou (mesmo
    shader, mesmas entradas, mesmos bytes).
    Atencao esparsa com um bloco do indice fechando dentro da passada: a posicao que fecha precisa das somas da CPU das
@@ -20,6 +20,8 @@ enum { QD_QKV, QD_Z, QD_AB, QD_N };
 static struct {
     int ok, tried, kmax;                    /* ok: buffers prontos para kmax posicoes */
     VkBuffer tgb, tdb;                      /* buffers de base (vagas temporarias) em que os apelidos foram feitos */
+    unsigned long long gen;                 /* kvk_mem_gen() no fim da montagem: memoria solta depois disso refaz os apelidos */
+    KvkBuf own; size_t own_sz;              /* foto do DeltaNet fora das vagas temporarias, quando elas nao comportam */
     KvkBuf base[QF_NF]; size_t st[QF_NF];     /* apelido largo (kmax vagas) e passo em bytes de cada campo */
     KvkBuf al[QF_NF][Q4S_KMAX];              /* apelido de cada posicao */
     KvkBuf *dbase[QD_N], (*dal[QD_N])[Q4S_KMAX]; size_t dst[QD_N];      /* entradas do passo do DeltaNet por camada linear */
@@ -78,53 +80,68 @@ static void q4s_free(Model *m) {
     kvk_buf_destroy(&q4s.prs);
     q4s.ok = 0;
 }
+static void q4s_drop_own(void) {
+    if (!q4s.own.b) return;
+    kvk_buf_destroy(&q4s.own); gpu.used -= q4s.own_sz; q4s.own_sz = 0;
+}
+/* uma tentativa com kmax posicoes: foto do DeltaNet em A (buffer proprio ou vagas tg), o resto em B (vagas td), cada um
+   com sobra no outro; sem lugar, os apelidos da tentativa sao destruidos */
+static int q4s_layout(Model *m, int kmax) {
+    const int nl = m->n_lin;
+    const size_t dsz[QD_N] = { q4g.dn.qkv.size, q4g.dn.z.size, q4g.dn.ab.size };
+    SpvAr A = { q4s.own.b ? q4s.own : vkbm.tg, 0 }, B = { vkbm.td, 0 };
+    int fail = 0;
+    memset(q4s.sst, 0, (nl + 1) * sizeof(KvkBuf)); memset(q4s.sring, 0, (nl + 1) * sizeof(KvkBuf));
+    for (int d = 0; d < QD_N; d++) { memset(q4s.dbase[d], 0, (nl + 1) * sizeof(KvkBuf)); memset(q4s.dal[d], 0, (nl + 1) * sizeof *q4s.dal[d]); }
+    memset(q4s.base, 0, sizeof q4s.base); memset(q4s.al, 0, sizeof q4s.al); memset(&q4s.prs, 0, sizeof q4s.prs);
+    for (int li = 0; li < nl; li++) { q4s.sst[li] = spv_one(&A, &B, q4g.dn.st[li].size, &fail); q4s.sring[li] = spv_one(&A, &B, q4g.dn.ring[li].size, &fail); }
+    for (int f = 0; f < QF_NF; f++) {
+        const KvkBuf o = *q4s_field(f);
+        q4s.st[f] = o.b ? spv_r256(o.size) : 0;
+        if (o.b) q4s.base[f] = spv_wide(&B, &A, q4s.st[f], kmax, q4s.al[f], &fail);
+    }
+    for (int d = 0; d < QD_N; d++) {
+        q4s.dst[d] = spv_r256(dsz[d]);
+        for (int li = 0; li < nl; li++) q4s.dbase[d][li] = spv_wide(&B, &A, q4s.dst[d], kmax, q4s.dal[d][li], &fail);
+    }
+    if (q4g.pr.b) q4s.prs = spv_one(&B, &A, (size_t)kmax * q4g.R * q4g.d * 4, &fail);
+    if (fail) { q4s_free(m); return 0; }
+    q4s.kmax = kmax; q4s.ok = 1;
+    fprintf(stderr, "[especulacao: passada de ate %d posicoes, buffers %s (%.1f + %.1f MB de %.1f + %.1f)]\n", kmax,
+            q4s.own.b ? "num buffer proprio e nas vagas temporarias" : "dentro das vagas temporarias",
+            A.off / 1048576.0, B.off / 1048576.0, A.mem.size / 1048576.0, vkbm.td.size / 1048576.0);
+    return 1;
+}
 static int q4s_build(Model *m) {
     const Config *c = &m->cfg;
-    if (q4s.tgb == vkbm.tg.b && q4s.tdb == vkbm.td.b && q4s.tried) return q4s.ok;
+    /* os apelidos valem enquanto as vagas temporarias forem as mesmas: mesmos handles e nenhuma memoria de buffer solta
+       desde a montagem (um driver pode dar o mesmo handle a um buffer novo; o contador do kvk nao se repete) */
+    if (q4s.tried && q4s.gen == kvk_mem_gen() && q4s.tgb == vkbm.tg.b && q4s.tdb == vkbm.td.b) return q4s.ok;
     if (q4s.tried) q4s_free(m);
-    q4s.tried = 1; q4s.tgb = vkbm.tg.b; q4s.tdb = vkbm.td.b;
-    if (!vkbm.tg.b || !vkbm.td.b || !vkbm.tg.m || !vkbm.td.m) { fprintf(stderr, "[especulacao: sem vagas temporarias para a passada; desligada]\n"); return 0; }
+    q4s.tried = 1; q4s.ok = 0; q4s.tgb = vkbm.tg.b; q4s.tdb = vkbm.td.b;
+    if (!vkbm.tg.b || !vkbm.td.b || !vkbm.tg.m || !vkbm.td.m) {
+        q4s_drop_own(); q4s.gen = kvk_mem_gen();
+        fprintf(stderr, "[especulacao: sem vagas temporarias para a passada; desligada]\n");
+        return 0;
+    }
     const int nl = m->n_lin, NU = c->n_used;
-    const size_t dsz[QD_N] = { q4g.dn.qkv.size, q4g.dn.z.size, q4g.dn.ab.size };
     if (!q4s.sst) {
         q4s.sst = xalloc(nl + 1, sizeof(KvkBuf)); q4s.sring = xalloc(nl + 1, sizeof(KvkBuf));
         for (int d = 0; d < QD_N; d++) { q4s.dbase[d] = xalloc(nl + 1, sizeof(KvkBuf)); q4s.dal[d] = xalloc(nl + 1, sizeof *q4s.dal[d]); }
     }
-    static KvkBuf own;      /* sem lugar nas vagas temporarias: um buffer proprio para a foto do DeltaNet */
-    for (int kmax = Q4S_KMAX, own_try = 0; kmax >= 2; kmax = kmax > 2 ? kmax / 2 : (own_try ? 1 : 2)) {
-        if (kmax == 2 && own_try == 0 && q4s.tried == 2) {
-            size_t need = (size_t)24 << 20;
-            for (int li = 0; li < nl; li++) need += spv_r256(q4g.dn.st[li].size) + spv_r256(q4g.dn.ring[li].size);
-            own = kvk_buf_create(need, KVK_USAGE_RW);
-            own_try = 1;
-            if (!own.b) break;
-            gpu.used += need; kmax = Q4S_KMAX;
+    for (int kmax = Q4S_KMAX; kmax >= 2 && !q4s.ok; kmax /= 2) q4s_layout(m, kmax);
+    if (!q4s.ok && !q4s.own.b) {       /* sem lugar nas vagas temporarias: um buffer proprio para a foto do DeltaNet */
+        size_t need = (size_t)24 << 20;
+        for (int li = 0; li < nl; li++) need += spv_r256(q4g.dn.st[li].size) + spv_r256(q4g.dn.ring[li].size);
+        q4s.own = kvk_buf_create(need, KVK_USAGE_RW);
+        if (q4s.own.b) {
+            q4s.own_sz = need; gpu.used += need;
             fprintf(stderr, "[especulacao: foto do DeltaNet num buffer proprio de %.0f MB]\n", need / 1048576.0);
+            for (int kmax = Q4S_KMAX; kmax >= 2 && !q4s.ok; kmax /= 2) q4s_layout(m, kmax);
         }
-        SpvAr A = { own.b ? own : vkbm.tg, 0 }, B = { vkbm.td, 0 };
-        int fail = 0;
-        memset(q4s.sst, 0, (nl + 1) * sizeof(KvkBuf)); memset(q4s.sring, 0, (nl + 1) * sizeof(KvkBuf));
-        for (int d = 0; d < QD_N; d++) { memset(q4s.dbase[d], 0, (nl + 1) * sizeof(KvkBuf)); memset(q4s.dal[d], 0, (nl + 1) * sizeof *q4s.dal[d]); }
-        memset(q4s.base, 0, sizeof q4s.base); memset(q4s.al, 0, sizeof q4s.al);
-        for (int li = 0; li < nl; li++) { q4s.sst[li] = spv_one(&A, &B, q4g.dn.st[li].size, &fail); q4s.sring[li] = spv_one(&A, &B, q4g.dn.ring[li].size, &fail); }
-        for (int f = 0; f < QF_NF; f++) {
-            const KvkBuf o = *q4s_field(f);
-            q4s.st[f] = o.b ? spv_r256(o.size) : 0;
-            if (o.b) q4s.base[f] = spv_wide(&B, &A, q4s.st[f], kmax, q4s.al[f], &fail);
-        }
-        for (int d = 0; d < QD_N; d++) {
-            q4s.dst[d] = spv_r256(dsz[d]);
-            for (int li = 0; li < nl; li++) q4s.dbase[d][li] = spv_wide(&B, &A, q4s.dst[d], kmax, q4s.dal[d][li], &fail);
-        }
-        if (q4g.pr.b) q4s.prs = spv_one(&B, &A, (size_t)kmax * q4g.R * q4g.d * 4, &fail);
-        if (!fail) {
-            q4s.kmax = kmax; q4s.ok = 1;
-            fprintf(stderr, "[especulacao: passada de ate %d posicoes, buffers dentro das vagas temporarias (%.1f + %.1f MB de %.1f + %.1f)]\n", kmax,
-                    A.off / 1048576.0, B.off / 1048576.0, vkbm.tg.size / 1048576.0, vkbm.td.size / 1048576.0);
-            break;
-        }
-        q4s_free(m); q4s.tried = kmax == 2 ? 2 : 1;
     }
+    if (!q4s.ok) q4s_drop_own();       /* especulacao desligada nao fica com VRAM */
+    q4s.gen = kvk_mem_gen();
     if (!q4s.ok) { fprintf(stderr, "[especulacao: sem memoria para a passada (vagas temporarias %.1f + %.1f MB); desligada]\n", vkbm.tg.size / 1048576.0, vkbm.td.size / 1048576.0); return 0; }
     const size_t d = c->dim, E = c->n_expert, qd = (size_t)c->n_heads * c->hd, kvd = (size_t)c->n_kv * c->hd;
     for (int k = 0; k < Q4S_KMAX; k++) {
@@ -311,14 +328,14 @@ static int q4s_att(Model *m, int l, int pos, int K) {
             }
         }
         if (k == kc) {
-            const struct { int hd, ratio, blk, pos, rhalf, useacc, aofs; float eps; } pk =
-                { ih, q->ratio, p / q->ratio, p - (q->ratio - 1), rh, q->ratio > 1, Ql->ia * ih, c->eps };
+            const struct { int hd, ratio, blk, pos, rhalf, useacc, aofs; float eps; int ang; } pk =
+                { ih, q->ratio, p / q->ratio, p - (q->ratio - 1), rh, q->ratio > 1, Ql->ia * ih, c->eps, 0 };
             const KvkBuf kb[5] = { q4s.al[QF_IK1][k], q4g.iac, G->ikn, q4g.freq, G->ky };
             ok = ok && q4g_mv(&G->ik, q4s.al[QF_XN][k], q4s.al[QF_IK1][k], 0) && kvk_dispatch(q4g.ikey, kb, 5, &pk, sizeof pk, 1, 1, 1);
             q4g.n_tkey++;
         }
         {   const KvkBuf io[6] = { q4s.al[QF_IQ1][k], G->ky, G->iqn, q4g.freq, q4g.bsel, q4g.bns };
-            const struct { int B, pos0, nh, hd, ratio, top, scap, rhalf; float eps; } pi = { 1, p, q->in, ih, q->ratio, q->ibudget / q->ratio, scap, rh, c->eps };
+            const struct { int B, pos0, nh, hd, ratio, top, scap, rhalf; float eps; int ang; } pi = { 1, p, q->in, ih, q->ratio, q->ibudget / q->ratio, scap, rh, c->eps, 0 };
             const int nbk = (p + 1) / q->ratio;
             if (q4g.isc.p && q4g.irk.p && q4g.iou.p && nbk > pi.top && nbk <= 2048 && 256 % q->in == 0) {
                 const KvkBuf io7[7] = { q4s.al[QF_IQ1][k], G->ky, G->iqn, q4g.freq, q4g.bsel, q4g.bns, q4g.iscg };
@@ -335,9 +352,8 @@ static int q4s_att(Model *m, int l, int pos, int K) {
 }
 /* n-gramas: linhas da tabela de cada posicao (historico de tokens daquela posicao) e a parte da placa */
 static void q4s_hist(Q4 *q, const int *toks, int k) {
-    const int cl = q->ng - 1;
     memcpy(q->hist, q4s.hist0, sizeof q->hist);
-    for (int j = 0; j < k; j++) { memmove(q->hist, q->hist + 1, (cl - 1) * sizeof(int)); q->hist[cl - 1] = toks[j]; }
+    for (int j = 0; j < k; j++) q4_hist_push(q, toks[j]);
 }
 static int q4s_ple_rows(Model *m, const int *toks, int K) {
     Q4 *q = m->q4;
@@ -406,7 +422,7 @@ static int q4s_mode(const Model *m, int p) {
 }
 static int q4s_can(Model *m, int pos, int K) {
     const Config *c = &m->cfg;
-    if (!q4g.on || !q4g.exp || vk_dstats || K < 2 || K > Q4S_KMAX || pos + K > c->ctx) return 0;
+    if (!q4g.on || !q4g.exp || vis_rp || vk_dstats || K < 2 || K > Q4S_KMAX || pos + K > c->ctx) return 0;
     if (!q4s_build(m) || K > q4s.kmax) return 0;
     const int md = q4s_mode(m, pos);
     if (!md || q4s_mode(m, pos + K - 1) != md) return 0;
@@ -545,6 +561,7 @@ static void q4s_keep(Model *m, int n) {
     if (n < 1) n = 1;
     q4s.kept[n]++;
     memcpy(m->x, q4s.xo + (size_t)(n - 1) * c->dim, (size_t)c->dim * sizeof(float));
+    spv_cache_commit(m, K, n);       /* calor, carimbos, relogio, contadores e pedidos a carregadora como depois de n tokens sozinhos */
     if (n == K) return;
     const double t0 = now_sec();
     q4s.rollbacks++;
@@ -559,7 +576,6 @@ static void q4s_keep(Model *m, int n) {
     }
     ok = ok && kvk_flush();
     if (!ok) die("qwen4exp: falha ao desfazer a passada");
-    spv_heat_back(m, n);
     /* somas abertas do indice depois da posicao n - 1 */
     if (q4s.na && q4s_mode(m, pos) != 0) memcpy(q->iacc, q4s.accs + (size_t)(n - 1) * q4s.na * q->ihd, (size_t)q4s.na * q->ihd * sizeof(float));
     q4s_hist(q, q4s.toks, n);
@@ -571,6 +587,7 @@ static void q4s_keep(Model *m, int n) {
 static int q4s_noxk(void) { static int v = -1; if (v < 0) v = getenv("KATANA_SPEC_XK") && atoi(getenv("KATANA_SPEC_XK")) == 0; return v; }
 static const uint32_t *const q4s_qspv[9] = { 0, 0, q4mv_x2_spv, q4mv_x3_spv, q4mv_x4_spv, q4mv_x5_spv, q4mv_x6_spv, q4mv_x7_spv, q4mv_x8_spv };
 static const size_t q4s_qspvn[9] = { 0, 0, sizeof q4mv_x2_spv, sizeof q4mv_x3_spv, sizeof q4mv_x4_spv, sizeof q4mv_x5_spv, sizeof q4mv_x6_spv, sizeof q4mv_x7_spv, sizeof q4mv_x8_spv };
+static struct { uint32_t t, wide, nx; KvkPipe p; } q4s_px[64]; static int q4s_npx;      /* pipelines xK do q4mv; fora da funcao para o q4s_gpu_forget */
 static int q4s_xk(const Q4Gm *g, int fx, int fo, int oofs, int k0, int k1) {
     const int nx = k1 - k0;
     if (k0 || nx < 2 || nx > 8 || q4s_noxk() || !q4s.base[fx].b || !q4s.base[fo].b) return 0;
@@ -578,17 +595,15 @@ static int q4s_xk(const Q4Gm *g, int fx, int fo, int oofs, int k0, int k1) {
     if (g->b.b) {
         const uint32_t t = q4g_t(g->w[0]);
         if (t != T_Q8_0 && t != T_BF16 && t != T_F32) return 0;
-        static struct { uint32_t t, wide, nx; KvkPipe p; } px[64];
-        static int npx;
         KvkPipe *pp = NULL;
-        for (int i = 0; i < npx; i++) if (px[i].t == t && px[i].wide == (uint32_t)g->wide && px[i].nx == (uint32_t)nx) pp = &px[i].p;
+        for (int i = 0; i < q4s_npx; i++) if (q4s_px[i].t == t && q4s_px[i].wide == (uint32_t)g->wide && q4s_px[i].nx == (uint32_t)nx) pp = &q4s_px[i].p;
         if (!pp) {
-            if (npx == 64) return 0;
+            if (q4s_npx == 64) return 0;
             const uint32_t id[2] = { 0, 1 }, val[2] = { t, (uint32_t)g->wide };
-            px[npx].p = kvk_pipe_create(q4s_qspv[nx], q4s_qspvn[nx], 4, 24, id, val, 2);
-            if (!px[npx].p.p) return 0;
-            px[npx].t = t; px[npx].wide = (uint32_t)g->wide; px[npx].nx = (uint32_t)nx;
-            pp = &px[npx++].p;
+            q4s_px[q4s_npx].p = kvk_pipe_create(q4s_qspv[nx], q4s_qspvn[nx], 4, 24, id, val, 2);
+            if (!q4s_px[q4s_npx].p.p) return 0;
+            q4s_px[q4s_npx].t = t; q4s_px[q4s_npx].wide = (uint32_t)g->wide; q4s_px[q4s_npx].nx = (uint32_t)nx;
+            pp = &q4s_px[q4s_npx++].p;
         }
         const KvkBuf b[4] = { g->b, q4s.base[fx], q4s.base[fo], q4g.grid };
         const int pc[6] = { g->tot, g->rw, oofs, g->cols, xst, ost };
@@ -601,6 +616,14 @@ static int q4s_xk(const Q4Gm *g, int fx, int fo, int oofs, int k0, int k1) {
         ok = vk_gmv_xk(gpu_kind(W), *(const KvkBuf *)W->gbuf, q4s.base[fx], q4s.base[fo], g->rows[i], g->cols, 0, W->gs, W->go, oofs, nx, xst, ost);
     }
     return ok;
+}
+/* o dispositivo Vulkan vai ser destruido (gpu_suspend, ainda com ele vivo): apelidos, buffer proprio e pipelines xK somem com
+   ele; a proxima passada monta tudo de novo (q4s_build). A passada pendente ja foi fechada (q4_state_home) */
+static void q4s_gpu_forget(Model *m) {
+    if (q4s.tried) q4s_free(m);
+    q4s_drop_own();
+    q4s.tried = q4s.ok = q4s.kmax = 0; q4s.tgb = 0; q4s.tdb = 0; q4s.pend = 0;
+    memset(q4s_px, 0, sizeof q4s_px); q4s_npx = 0;
 }
 static int q4s_gmv_xk(const Mat *W, int fx, int fo, int rows, int cols, int pair, int k0, int k1) {
     const int nx = k1 - k0;

@@ -164,11 +164,10 @@ static size_t rz_block(char *out, size_t cap) {
 }
 /* a capsula dentro de um resumo (context.c, loop.c): so o estavel; 1 se acrescentou algo */
 static int rz_capsule(Buf *o) {
-    if (!rz_on() || g_ct_depth > 1) return 0;
-    char body[3200]; rz_body(body, sizeof body, 2);
-    if (!body[0]) return 0;
-    buf_str(o, KNF_RESUME_CAPSULE); buf_str(o, body);
-    return 1;
+    if (g_ct_depth > 1) return 0;
+    char body[3200] = ""; if (rz_on()) rz_body(body, sizeof body, 2);
+    if (body[0]) { buf_str(o, KNF_RESUME_CAPSULE); buf_str(o, body); }
+    return img_capsule(o) || body[0];      /* as imagens da conversa, com o texto que as gerou */
 }
 /* depois de uma compactacao que escreveu resumo: a proxima linha `next` sai de novo e o estado anota (loop.c) */
 static void rz_after_compact(void) {
@@ -187,6 +186,7 @@ static int rz_cmd_state(const char *file) {
     g_rz.t_saved = g_rz.s.t_event;
     rz_body(body, sizeof body, 0); printf("--- block (full form)\n%s\n", body);
     rz_body(body, sizeof body, 2); printf("--- capsule\n%s\n", body);
+    { Buf o = {0}; if (img_capsule(&o)) printf("--- images%s\n", o.p + 1); free(o.p); }
     return 0;
 }
 /* simulador (katana flow sim): R = reinicio; guarda o estado, limpa a memoria, le de volta e reconcilia */

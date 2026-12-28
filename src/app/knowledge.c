@@ -8,30 +8,7 @@
  * Incremental: .src/<hash do caminho> guarda o nome da nota; transcricao mais velha que esse marcador e pulada (--force refaz).
  * katana knowledge corpus: as notas viram pares pergunta -> resposta para o treino (so extracao, sem modelo). */
 
-#ifdef _WIN32
-static int kn_main(int argc, char **argv) { fprintf(stderr, "knowledge: so no Linux por enquanto\n"); return 1; }
-#else
-
-#define KN_REQ_MAX 800
-#define KN_OUT_MAX 1500
-#define KN_CMDS 12
-#define KN_PROBS 5
-#define KN_FILES 30
-
-typedef struct { char id[96]; int kind; char *cmd, *desc, *path, *err; int done, fail; } KnCall;
-typedef struct {
-    Rx *cut;
-    Buf body; int nep; TrOpt *o;
-    char cwd[512], ts[40], title[160], first[512];
-} KnSess;
-
-static const char *kn_s(const Buf *b) { return b->p ? b->p : ""; }
-static void kn_cpy(char *d, const char *s, size_t cap) { size_t n = strlen(s); if (n >= cap) n = cap - 1; memcpy(d, s, n); d[n] = 0; }
-static char *kn_str(const char *v) {                       /* valor JSON de texto -> texto no heap ("" se nao e texto) */
-    Buf b = {0};
-    if (v && *v == '"') { const char *p = v; js_string(&p, &b); }
-    return b.p ? b.p : strdup("");
-}
+/* ---------- mascara de segredos (fora do #ifdef: o Construtor de Contexto da UIOE tambem usa) ---------- */
 static int kn_ieq(const char *a, const char *b, size_t n) { for (size_t i = 0; i < n; i++) if (tolower((unsigned char)a[i]) != tolower((unsigned char)b[i])) return 0; return 1; }
 static int kn_hexn(const char *s, int n) { for (int i = 0; i < n; i++) if (!isxdigit((unsigned char)s[i])) return 0; return 1; }
 static int kn_uuid(const char *s) {
@@ -40,7 +17,6 @@ static int kn_uuid(const char *s) {
 static int kn_tokch(int c) { return isalnum(c) || c == '_' || c == '-'; }
 static int kn_run(const char *s, int minlen) { int n = 0; while (kn_tokch((unsigned char)s[n]) || s[n] == '.') n++; return n >= minlen ? n : 0; }
 
-/* ---------- mascara de segredos ---------- */
 static void kn_mask(const char *s, Buf *out) {
     static const char *const kw[] = { "api_key", "apikey", "api-key", "authorization", "password", "passwd", "secret", "token", "senha" };
     const size_t n = strlen(s);
@@ -94,6 +70,31 @@ static void kn_mask(const char *s, Buf *out) {
         if (hit) continue;
         buf_add(out, s + i, 1); i++;
     }
+}
+
+#ifdef _WIN32
+static int kn_main(int argc, char **argv) { fprintf(stderr, "knowledge: so no Linux por enquanto\n"); return 1; }
+#else
+
+#define KN_REQ_MAX 800
+#define KN_OUT_MAX 1500
+#define KN_CMDS 12
+#define KN_PROBS 5
+#define KN_FILES 30
+
+typedef struct { char id[96]; int kind; char *cmd, *desc, *path, *err; int done, fail; } KnCall;
+typedef struct {
+    Rx *cut;
+    Buf body; int nep; TrOpt *o;
+    char cwd[512], ts[40], title[160], first[512];
+} KnSess;
+
+static const char *kn_s(const Buf *b) { return b->p ? b->p : ""; }
+static void kn_cpy(char *d, const char *s, size_t cap) { size_t n = strlen(s); if (n >= cap) n = cap - 1; memcpy(d, s, n); d[n] = 0; }
+static char *kn_str(const char *v) {                       /* valor JSON de texto -> texto no heap ("" se nao e texto) */
+    Buf b = {0};
+    if (v && *v == '"') { const char *p = v; js_string(&p, &b); }
+    return b.p ? b.p : strdup("");
 }
 
 /* corta em cap bytes sem partir um caractere UTF-8 */

@@ -4,10 +4,12 @@
    especialistas de cada tipo cujos bytes ja chegaram. Confere contra o produto escalar dequantizado em double
    (erro relativo a soma dos modulos < 1e-4, o mesmo criterio do qtest); com "bench" mede G pesos/s. */
 #if HAVE_LOWBIT
-#include <sys/mman.h>
 #include <sys/stat.h>
+#ifndef _WIN32
+#include <sys/mman.h>
 #include <fcntl.h>
 #include <unistd.h>
+#endif
 
 typedef struct { char name[96]; uint32_t type; uint64_t dims[4]; int nd; uint64_t off; } LbRT;
 
@@ -291,6 +293,9 @@ static int lowbit_test(int argc, char **argv) {
         }
         free(buf); free(x); free(tmp);
     }
+#ifdef _WIN32
+    if (path) { printf("lbtest com arquivo ainda nao roda no Windows\n"); return 1; }
+#else
     if (path) {
         int fd = open(path, O_RDONLY);
         struct stat st;
@@ -332,7 +337,9 @@ static int lowbit_test(int argc, char **argv) {
                 }
             }
         }
-    } else if (bench) {
+    } else
+#endif
+    if (bench) {
         lb_mode_v = def > 0 && __builtin_cpu_supports("avx512vnni") ? 3 : def;
         printf("medidas em blocos aleatorios (G pesos/s):\n");
         for (size_t k = 0; k < sizeof types / sizeof types[0]; k++) {

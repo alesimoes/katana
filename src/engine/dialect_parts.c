@@ -15,10 +15,16 @@ typedef struct {
     char *call_open, *call_close;     /* marcas de uma chamada na resposta */
     int call_kind;
     char *res_close, *res_after;    /* fecho de um resultado; o que o template poe depois do ultimo antes da resposta */
+    char *res_open, *res_name, *res_join;   /* abertura de um resultado depois da marca do turno (res_name: o que vem depois do nome, quando a marca leva o nome); entre dois resultados */
+    int res_turn;                   /* resultados num turno proprio (tf_end + tf_tool ... tf_end + tf_asst); 0: dentro do turno do modelo */
+    char *think_head, *think_tail;  /* o que cerca o raciocinio numa fala pronta, com as quebras de linha do template */
+    char *think_mark;               /* a marca que fecha o raciocinio, sem espacos */
+    char *call_sep0, *call_sep;     /* entre o texto e a primeira chamada; entre duas chamadas */
     char *answer_pre, *answer_off;  /* inicio da resposta que o template escreve (com e sem raciocinio) */
     char *tf_end, *tf_user, *tf_asst, *tf_tool;   /* marcas de turno soltas (fecho, usuario, resposta, resultados) */
     int stop_answer, stop_call;
-    char stop_text[48];          /* texto do token stop_answer */  /* tokens em que a geracao para (fim da resposta; fim do turno com chamada) */
+                                 /* tokens em que a geracao para (fim da resposta; fim do turno com chamada) */
+    char stop_text[48], stop_call_text[48];      /* o texto deles */
     char err[300];
 } DlForm;
 static DlForm g_dlf;
@@ -90,11 +96,57 @@ static int dl_first_tok(const Tokenizer *tk, const char *s) {
     Ids ids = {0}; encode(tk, s, &ids);
     const int t = ids.n ? ids.ids[0] : -1; free(ids.ids); return t;
 }
+static void dl_tok_text(const Tokenizer *tk, int t, char *o, size_t cap) {
+    o[0] = 0;
+    if (t >= 0 && tk->toklen[t] < (int)cap) { memcpy(o, tk->tok[t], (size_t)tk->toklen[t]); o[tk->toklen[t]] = 0; }
+}
 static void dl_form_free(void) {
     char **f[] = {&g_dlf.user_open, &g_dlf.user_gen, &g_dlf.asst_close, &g_dlf.think_open, &g_dlf.think_close, &g_dlf.call_open, &g_dlf.call_close,
-                  &g_dlf.res_close, &g_dlf.res_after, &g_dlf.answer_pre, &g_dlf.answer_off, &g_dlf.tf_end, &g_dlf.tf_user, &g_dlf.tf_asst, &g_dlf.tf_tool};
+                  &g_dlf.res_close, &g_dlf.res_after, &g_dlf.answer_pre, &g_dlf.answer_off, &g_dlf.tf_end, &g_dlf.tf_user, &g_dlf.tf_asst, &g_dlf.tf_tool,
+                  &g_dlf.res_open, &g_dlf.res_name, &g_dlf.res_join, &g_dlf.think_head, &g_dlf.think_tail, &g_dlf.think_mark, &g_dlf.call_sep0, &g_dlf.call_sep};
     for (size_t i = 0; i < sizeof f / sizeof f[0]; i++) { free(*f[i]); *f[i] = NULL; }
     dl_free(&g_dlf.d);
+}
+/* o envelope dos resultados: open vai do fim da chamada ao texto do primeiro (\x01 = nome da ferramenta), sep fica entre os
+   textos de dois, gen vai do texto do ultimo ao inicio da resposta */
+static void dl_form_results(const char *open, const char *sep, const char *gen) {
+    const size_t el = strlen(g_dlf.tf_end);
+    char *turn = xalloc(el + strlen(g_dlf.tf_asst) + 1, 1); strcpy(turn, g_dlf.tf_end); strcat(turn, g_dlf.tf_asst);
+    char *head = xalloc(el + strlen(g_dlf.tf_tool) + 1, 1); strcpy(head, g_dlf.tf_end); strcat(head, g_dlf.tf_tool);
+    const char *t = *g_dlf.tf_asst ? strstr(gen, turn) : NULL;
+    size_t k = 0;
+    g_dlf.res_turn = t && !strncmp(open, head, strlen(head));
+    if (g_dlf.res_turn) { k = (size_t)(t - gen); open += strlen(head); }      /* o turno fecha e a resposta abre o dela: o que vem antes e o fecho do resultado */
+    else {      /* dentro do turno do modelo: o comeco comum de "entre dois" e "depois do ultimo", ate a ultima marca inteira */
+        while (sep[k] && sep[k] == gen[k]) k++;
+        while (k && gen[k - 1] != '>') k--;
+    }
+    g_dlf.res_close = dl_sdup(gen, k);
+    g_dlf.res_after = dl_sdup(gen + k, strlen(gen + k));
+    const size_t ol = strlen(open), sl = strlen(sep);
+    if (!strncmp(sep, g_dlf.res_close, k) && sl >= k + ol && !strcmp(sep + sl - ol, open)) g_dlf.res_join = dl_sdup(sep + k, sl - k - ol);
+    else g_dlf.res_join = dl_sdup(g_dlf.res_turn ? head : "", g_dlf.res_turn ? strlen(head) : 0);      /* forma irregular: um turno por resultado */
+    const char *nm = strchr(open, 1);
+    g_dlf.res_open = dl_sdup(open, nm ? (size_t)(nm - open) : ol);
+    g_dlf.res_name = nm ? dl_sdup(nm + 1, strlen(nm + 1)) : dl_sdup("", 0);
+    free(turn); free(head);
+}
+/* o que cerca o raciocinio numa fala pronta: da resposta de sonda com raciocinio (rt); quando o template nao o escreve na
+   conversa, da resposta com raciocinio desligado (o bloco vazio) */
+static void dl_form_think(const char *rt) {
+    const char *sv = rt ? strstr(rt, DL_SV) : NULL, *sa = sv ? strstr(sv, DL_SA) : NULL, *a = NULL;
+    if (sa && *g_dlf.tf_asst) for (const char *q = strstr(rt, g_dlf.tf_asst); q && q < sv; q = strstr(q + 1, g_dlf.tf_asst)) a = q;
+    if (a) {
+        a += strlen(g_dlf.tf_asst); sv += strlen(DL_SV);
+        g_dlf.think_head = dl_sdup(a, (size_t)(sv - strlen(DL_SV) - a)); g_dlf.think_tail = dl_sdup(sv, (size_t)(sa - sv));
+    } else {
+        const char *o = g_dlf.answer_off, *c = strrchr(o, '<');
+        if (!c || c == o) c = o + strlen(o), o = c;
+        g_dlf.think_head = dl_sdup(o, (size_t)(c - o)); g_dlf.think_tail = dl_sdup(c, strlen(c));
+    }
+    const char *m = g_dlf.think_tail; while (*m == '\n' || *m == ' ') m++;
+    size_t l = strlen(m); while (l && (m[l - 1] == '\n' || m[l - 1] == ' ')) l--;
+    g_dlf.think_mark = dl_sdup(m, l);
 }
 /* monta as pecas a partir do template (chamado na carga do modelo, com o tokenizador pronto). bos: texto que o
    template escreve como bos_token ("" quando o motor poe o token BOS por conta propria) */
@@ -108,7 +160,7 @@ static int dl_form_init(const char *tmpl, const Tokenizer *tk, const char *bos, 
     snprintf(call1, sizeof call1, "{\"" DL_SK "\": \"" DL_SVAL "1\"}");
     snprintf(call2, sizeof call2, "{\"" DL_SK "\": \"" DL_SVAL "2\"}");
     const char *tools = "[{\"type\": \"function\", \"function\": {\"name\": \"" DL_SN1 "\", \"description\": \"d\", \"parameters\": {\"type\": \"object\", \"properties\": {\"" DL_SK "\": {\"type\": \"string\"}}, \"required\": [\"" DL_SK "\"]}}}]";
-    char *r1 = NULL, *r2 = NULL, *r3 = NULL, *r4 = NULL, *r5 = NULL, *r6 = NULL, *r0 = NULL;
+    char *r1 = NULL, *r2 = NULL, *r3 = NULL, *r4 = NULL, *r5 = NULL, *r6 = NULL, *r0 = NULL, *rt = NULL;
     char *res_open = NULL, *res_sep = NULL, *res_gen = NULL;    /* resultados: abertura e entre dois (\x01 = nome); depois do ultimo */
     int ok = 0;
     {   /* turnos sem ferramentas: sistema, usuario, resposta, usuario */
@@ -128,7 +180,7 @@ static int dl_form_init(const char *tmpl, const Tokenizer *tk, const char *bos, 
         if (strlen(ac) < ul || strcmp(ac + strlen(ac) - ul, g_dlf.user_open)) { free(ac); snprintf(g_dlf.err, sizeof g_dlf.err, "template: abertura do usuario muda no meio da conversa"); goto out; }
         ac[strlen(ac) - ul] = 0; g_dlf.asst_close = ac;
         g_dlf.stop_answer = dl_first_tok(tk, *ac ? ac : g_dlf.user_open);
-        if (g_dlf.stop_answer >= 0 && tk->toklen[g_dlf.stop_answer] < (int)sizeof g_dlf.stop_text) memcpy(g_dlf.stop_text, tk->tok[g_dlf.stop_answer], (size_t)tk->toklen[g_dlf.stop_answer]);
+        dl_tok_text(tk, g_dlf.stop_answer, g_dlf.stop_text, sizeof g_dlf.stop_text);
         /* o template apara o texto do usuario? a sonda com espacos nas pontas diz (os turnos seguintes repetem isso) */
         DlMsg w[] = {{"system", DL_SS}, {"user", " \n" DL_SU "\n "}};
         char *rw = dl_rend(w, 2, NULL, 1);
@@ -139,7 +191,7 @@ static int dl_form_init(const char *tmpl, const Tokenizer *tk, const char *bos, 
     {   /* raciocinio: o inicio da resposta deixa um bloco aberto? as marcas vem de uma resposta com raciocinio renderizada */
         DlS js = {0};
         dls_str(&js, "[{\"role\": \"system\", \"content\": \"" DL_SS "\"}, {\"role\": \"user\", \"content\": \"" DL_SU "\"}, {\"role\": \"assistant\", \"content\": \"" DL_SA "\", \"reasoning_content\": \"" DL_SV "\"}]");
-        char *rt = dl_render(&g_dlf.d, js.p, NULL, 0, g_dlf.vars[0] ? g_dlf.vars : NULL); free(js.p);
+        rt = dl_render(&g_dlf.d, js.p, NULL, 0, g_dlf.vars[0] ? g_dlf.vars : NULL); free(js.p);
         if (rt && strstr(rt, DL_SV) && strstr(rt, DL_SV) < strstr(rt, DL_SA)) {
             const char *sv = strstr(rt, DL_SV), *su = strstr(rt, DL_SU) + strlen(DL_SU);
             /* a marca de abertura e o trecho entre o ultimo '<' antes do raciocinio e ele */
@@ -155,7 +207,6 @@ static int dl_form_init(const char *tmpl, const Tokenizer *tk, const char *bos, 
             const char *lo = *g_dlf.think_open ? strstr(gen, g_dlf.think_open) : NULL;
             g_dlf.think = lo && !(*g_dlf.think_close && strstr(lo, g_dlf.think_close));
         } else { g_dlf.think_open = dl_sdup("", 0); g_dlf.think_close = dl_sdup("", 0); }
-        free(rt);
     }
     {   /* chamadas e resultados */
         DlMsg one[] = {{"system", DL_SS}, {"user", DL_SU}, {"assistant", "", NULL, {{DL_SN1, call1}}, 1}, {"tool", DL_ST1, DL_SN1}, {"tool", DL_ST2, DL_SN2}};
@@ -179,6 +230,7 @@ static int dl_form_init(const char *tmpl, const Tokenizer *tk, const char *bos, 
         res_open = dl_subst(ro, DL_SN1, "\x01"); free(ro);
         res_gen = dl_sdup(t1 + strlen(DL_ST1), strlen(t1 + strlen(DL_ST1)));
         g_dlf.stop_call = dl_first_tok(tk, rb + cend);
+        dl_tok_text(tk, g_dlf.stop_call, g_dlf.stop_call_text, sizeof g_dlf.stop_call_text);
         free(rb);
         DlMsg two5[] = {{"system", DL_SS}, {"user", DL_SU}, {"assistant", "", NULL, {{DL_SN1, call1}, {DL_SN2, call2}}, 2}, {"tool", DL_ST1, DL_SN1}, {"tool", DL_ST2, DL_SN2}};
         free(r5); r5 = dl_rend(two5, 5, tools, 1);
@@ -239,12 +291,7 @@ static int dl_form_init(const char *tmpl, const Tokenizer *tk, const char *bos, 
         }
         g_dlf.tf_tool = dl_sdup(t, tl);
         g_dlf.answer_pre = dl_sdup(a + al, strlen(a + al));
-        {   /* fecho do resultado: o comeco comum de "entre dois resultados" e "depois do ultimo", ate a ultima marca inteira */
-            size_t k = 0; while (res_sep[k] && res_sep[k] == res_gen[k]) k++;
-            while (k && res_gen[k - 1] != '>') k--;
-            g_dlf.res_close = dl_sdup(res_gen, k);
-            g_dlf.res_after = dl_sdup(res_gen + k, strlen(res_gen + k));
-        }
+        dl_form_results(res_open, res_sep, res_gen);
         /* sem raciocinio: o mesmo pedido com enable_thinking falso */
         char *vs = dl_sdup(g_dlf.vars, strlen(g_dlf.vars));
         snprintf(g_dlf.vars, sizeof g_dlf.vars, "{\"enable_thinking\": false}");
@@ -260,9 +307,22 @@ static int dl_form_init(const char *tmpl, const Tokenizer *tk, const char *bos, 
         } else g_dlf.answer_off = dl_sdup("", 0);
         free(rq);
     }
+    dl_form_think(rt);
+    {   /* separadores das chamadas numa fala pronta: depois do texto e entre duas */
+        DlMsg s[] = {{"system", DL_SS}, {"user", DL_SU}, {"assistant", DL_SA, NULL, {{DL_SN1, call1}, {DL_SN2, call2}}, 2}};
+        char *rs = dl_rend(s, 3, tools, 0);
+        if (!rs) goto out;
+        const char *u = strstr(rs, DL_SU), *a = u ? strstr(u, DL_SA) : NULL, *v = u ? strstr(u, DL_SVAL "1") : NULL;
+        g_dlf.call_sep0 = a && v && a < v ? dl_between(a, DL_SA, g_dlf.call_open) : NULL;
+        const char *cc = v && *g_dlf.call_close ? strstr(v, g_dlf.call_close) : NULL;
+        g_dlf.call_sep = cc ? dl_between(cc, g_dlf.call_close, g_dlf.call_open) : NULL;
+        if (!g_dlf.call_sep0) g_dlf.call_sep0 = dl_sdup("", 0);      /* o template poe o texto depois das chamadas */
+        if (!g_dlf.call_sep) g_dlf.call_sep = dl_sdup("", 0);
+        free(rs);
+    }
     ok = 1;
 out:
-    free(r0); free(r1); free(r2); free(r3); free(r4); free(r5); free(r6);
+    free(r0); free(r1); free(r2); free(r3); free(r4); free(r5); free(r6); free(rt);
     free(res_open); free(res_sep); free(res_gen);
     g_dlf.ok = ok;
     return ok;
@@ -325,9 +385,9 @@ static char *dl_first_off(const char *sys, const char *user) {
 }
 /* o modelo terminou o raciocinio na resposta? (sem bloco de raciocinio: sempre) */
 static const char *dl_after_think(const char *reply) {
-    if (!g_dlf.think_close || !*g_dlf.think_close) return reply;
-    const char *e = strstr(reply, g_dlf.think_close);
-    return e ? e + strlen(g_dlf.think_close) : NULL;
+    if (!g_dlf.think_mark || !*g_dlf.think_mark) return reply;
+    const char *e = strstr(reply, g_dlf.think_mark);
+    return e ? e + strlen(g_dlf.think_mark) : NULL;
 }
 static const char *dl_call_open(void) { return g_dlf.call_open ? g_dlf.call_open : ""; }
 static const char *dl_call_close(void) { return g_dlf.call_close ? g_dlf.call_close : ""; }
@@ -345,6 +405,8 @@ static void dl_form_print(const Tokenizer *tk) {
     dl_show("call_open", g_dlf.call_open); dl_show("call_close", g_dlf.call_close);
     dl_show("tf_end", g_dlf.tf_end); dl_show("tf_user", g_dlf.tf_user); dl_show("tf_asst", g_dlf.tf_asst); dl_show("tf_tool", g_dlf.tf_tool);
     dl_show("res_close", g_dlf.res_close); dl_show("res_after", g_dlf.res_after);
+    dl_show("res_open", g_dlf.res_open); dl_show("res_name", g_dlf.res_name); dl_show("res_join", g_dlf.res_join); printf("%-12s %d\n", "res_turn", g_dlf.res_turn);
+    dl_show("think_head", g_dlf.think_head); dl_show("think_tail", g_dlf.think_tail); dl_show("call_sep0", g_dlf.call_sep0); dl_show("call_sep", g_dlf.call_sep);
     dl_show("answer_pre", g_dlf.answer_pre); dl_show("answer_off", g_dlf.answer_off);
     dl_show("think_open", g_dlf.think_open); dl_show("think_close", g_dlf.think_close);
     printf("%-12s %s\n%-12s %d\n%-12s %d\n", "call_kind", kinds[g_dlf.call_kind], "think", g_dlf.think, "trim_user", g_dlf.trim_user);

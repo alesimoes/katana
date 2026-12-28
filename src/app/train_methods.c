@@ -165,7 +165,7 @@ static double tm_kl_row(const float *zb, const float *zs, int V);
 static int tm_shape(void) { return tm.smooth > 0 || tm.tool_w != 1.0f || tm.anchor > 0 || tm.force_w; }
 static int tm_anchor_on(void) { return tm.anchor > 0 && !tm.askip; }
 
-/* t_tool_flags: fl[j] = 1 se o token j esta dentro de uma chamada de ferramenta (<tool_call>...</tool_call> ou o par do Gemma 4) */
+/* t_tool_flags: fl[j] = 1 se o token j esta dentro de uma chamada de ferramenta (marcas do template) */
 static void tm_tool_flags(const Model *m, const int *toks, int T, uint8_t *fl) {
     memset(fl, 0, (size_t)T);
     size_t cap = (size_t)T * 12 + 64, n = 0;
@@ -179,12 +179,11 @@ static void tm_tool_flags(const Model *m, const int *toks, int T, uint8_t *fl) {
     }
     st[T] = n; tx[n] = 0;
     uint8_t *bf = xalloc(n + 1, 1);
-    static const char *pr[2][2] = { { "<tool_call>", "</tool_call>" }, { "<|tool_call>", "<tool_call|>" } };
-    for (int k = 0; k < 2; k++) {
-        const char *s = tx;
-        while ((s = strstr(s, pr[k][0]))) {
-            const char *e = strstr(s + strlen(pr[k][0]), pr[k][1]);
-            const size_t a = (size_t)(s - tx), b = e ? (size_t)(e - tx) + strlen(pr[k][1]) : n;
+    {
+        const char *s = tx, *co = tc_open(), *cc = tc_close();
+        while ((s = strstr(s, co))) {
+            const char *e = strstr(s + strlen(co), cc);
+            const size_t a = (size_t)(s - tx), b = e ? (size_t)(e - tx) + strlen(cc) : n;
             memset(bf + a, 1, b - a);
             s = e ? e : tx + n;
             if (!e) break;

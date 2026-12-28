@@ -1,0 +1,26 @@
+[gd_scene load_steps=2 format=3]
+
+[sub_resource type="GDScript" id="1"]
+script/source = "extends Node
+# Loads every script and scene of the project, so that the engine reports parse errors and missing files.
+# Run by godot.py as a scene, not as a --script: only a scene has the autoloads of the project.
+
+func _ready() -> void:
+	print('loaded %d scripts and scenes' % walk('res://'))
+	get_tree().quit()
+
+func walk(folder: String) -> int:
+	var count := 0
+	for file in DirAccess.get_files_at(folder):
+		if file.get_extension() in ['gd', 'tscn', 'gdshader']:
+			count += 1
+			if ResourceLoader.load(folder.path_join(file)) == null:
+				print('LOAD FAILED ', folder.path_join(file))
+	for sub in DirAccess.get_directories_at(folder):
+		if not sub.begins_with('.') and not FileAccess.file_exists(folder.path_join(sub).path_join('.gdignore')):
+			count += walk(folder.path_join(sub))
+	return count
+"
+
+[node name="LoadAll" type="Node"]
+script = SubResource("1")

@@ -122,6 +122,7 @@ while IFS= read -r line; do
         *) printf 'other' > "${HOME:-/tmp}/.standin-input";;
         esac
         printf '\001READY\n';;
+    "/image -q "*) echo "${line#/image -q }" >> "${HOME:-/tmp}/.standin-image-cmds";;      # imagem feita pelo aplicativo: sem READY
     /session*|/cd*) ;;                                   # comandos silenciosos: sem READY
     /*) printf '\001READY\n';;
     *"@image("*)
@@ -131,6 +132,23 @@ while IFS= read -r line; do
         echo "[image $P: 64x64, 4 tokens]" >&2
         printf 'Vi a imagem %s.\n' "$(basename "$P")"
         printf '\001READY\n';;
+    *"agende um lembrete"*)
+        # o pedido acaba; depois o proprio agente comeca outro (tarefa agendada: marcador WAKE)
+        printf 'Agendado.\n'
+        printf '\001READY\n'
+        sleep 1
+        printf '\001WAKE cron 1a2b3c4d\tbeber agua\n'
+        printf '\001TOOL Bash\t{"command":"date","description":"Ver a hora"}\tVer a hora\n'
+        sleep 2
+        printf '\001TOOLOUT Bash\tdom\n'
+        printf 'Lembrete: beber agua.\n'
+        printf '\001READY\n';;
+    *"encerre a conversa"*)
+        # EndConversation: o motor avisa o motivo (marcador END) e sai com codigo 0
+        printf '\001TOOL EndConversation\t{"reason":"o usuario pediu"}\n'
+        printf '\001TOOLOUT EndConversation\tok\n'
+        printf '\001END o usuario pediu\n'
+        exit 0;;
     *arquivos*)
         printf '\001TOOL notify\t{"message":"pronto"}\n'
         printf '\001NOTIFY Tarefa concluida\tO relatorio ficou pronto\n'

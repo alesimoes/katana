@@ -22,7 +22,9 @@ Every tool has a test script in `tools/tooltest/` that runs it without a model
 | `read.c`, `write.c`, `edit.c`, `notebookedit.c` | `Read`, `Write`, `Edit`, `NotebookEdit` | 125 |
 | `filewalk.c`, `grep.c` | `Grep` (`filewalk.c` keeps only the pattern matcher, the file list and the growing text buffer that `Grep` and the UIOE file connector use) | - |
 | `regex.c` | the regular-expression engine used by `Grep` | 415 |
+| `src/compute/chain_*.c` | `ChainLab` (blockchain and distributed systems, computed locally; `docs/compute/blockchain.md`; `chain.sh`, `katana chaintest`) | 10 + chaintest |
 | `symbols.c` | `Symbols` (def, refs, callers, callees, uses, outline, at, deps, impact, flow, tree over the symbol index; work in `src/coder/symtool.c`) | - |
+| `auth.c` | `AuthRef`, `AuthCheck` (`docs/auth.md`; work in `src/auth/`, catalog in `data/coder/auth/`, `auth.sh`) | see `auth.sh` |
 | `find.c`, `findgraph.c` | `Find` (navigation: index, search, references; added 2026-11-22) and its file graph, sparse activation and neighbour note | 59 |
 | `webfetch.c`, `websearch.c` | `WebFetch`, `WebSearch` | 45 |
 | `tasks.c`, `askuserquestion.c`, `planmode.c` | `TodoWrite`, `AskUserQuestion`, `EnterPlanMode`, `ExitPlanMode` | 80 |
@@ -32,7 +34,15 @@ Every tool has a test script in `tools/tooltest/` that runs it without a model
 | `worktree.c`, `powershell.c`, `notify.c` | `EnterWorktree`, `ExitWorktree`, `PowerShell`, `PushNotification`, `SendUserFile`, `EndConversation` | 61 |
 | `lsp.c` | `LSP` | 39 |
 | `schedule.c` | `CronCreate`, `CronDelete`, `CronList`, `ScheduleWakeup` | 156 |
-| `render.c` | `Render` (2026-11-24: `katana render generate` for an image and a request; `tools/tooltest/render.sh`, fake engine via `KATANA_RENDER_BIN`; not in the prompt declarations) | 21 |
+| `render.c` | `Render` (2026-11-24: `katana render generate` for an image and a request; `from` starts from an earlier picture, `region`/`mask`/`expand` redraw only part of it, `docs/render.md`; `tools/tooltest/render.sh` and `imageflow.sh`, fake engine via `KATANA_RENDER_BIN`; not in the prompt declarations) | 21 |
+| `calc.c`, over `src/compute/` | `Calc` (2026-12-27: exact and numeric calculation, `docs/compute.md`; `calc.py` compares it with python3 on random cases) | random |
+| `hardware.c` (over `src/hw/`) | `Hardware` (2026-12-27: the machine's CPU, SIMD extensions, cores, caches, NUMA and GPUs with what they mean for code; notes per architecture and example kernels with vendor sources, `docs/hardware.md`; `tools/tooltest/hardware.sh`; not in the prompt declarations) | 81 |
+| `targets.c`, `skillpack.c` | `Targets` (what this machine can compile C and Rust for, project templates, `docs/targets.md`) and the built-in skills `build-*`; `targets.sh` | 116 |
+| `codegen.c` | `CodeGen` (a code spec in, checked and tested code out, in Python, JavaScript, TypeScript, C or Go; new file or change by symbol; `KATANA_CODEGEN=0` turns it off; work in `src/coder/codegentool.c`, see `docs/codegen.md` 9; `tools/tooltest/codegen.sh`) | - |
+| `crypto.c` | `Crypto` (2026-12-27: encodings, compression, hashes, ciphers, signatures, RSA and curves of `src/compute/`; `docs/compute/crypto-classic.md`; `crypto.sh`; listed by name, not declared) | 147 |
+| `src/compute/phys_*.c` | `Physics` (2026-12-27: numerical physics by problem name, `docs/physics.md`; `tools/tooltest/physics.sh`; not in the prompt declarations) | 20 |
+| `src/compute/quantum_tool.c` | `Quantum`, `QuantumPhysics`, `PostQuantum` (2026-12-27: quantum simulator and simulated key distribution, quantum physics and mathematics, post-quantum cryptography; `tools/tooltest/quantum.sh`; see `docs/compute/quantum.md`; listed by name, not in the prompt declarations) | 79 |
+| `advancedmath.c` | `AdvancedMath` (2026-12-27: one tool, `op` plus that operation's arguments, over the exact math of `src/math/`, `docs/math.md`; `KATANA_ADVMATH=0` turns it off; `tools/tooltest/advancedmath.sh`, which also runs the 233 cases of `katana mathtest`) | 12 |
 
 Measured: the 1251 checks pass; `tools/traintest/run.sh` passes, including a whole-loop run with the tiny test model
 and the mock teacher with this set (Write, Edit, Bash with the working-directory reset, Grep).
@@ -41,13 +51,42 @@ The prompt declares 11 tools (the lean list of `docs/tools-review.md`): `Bash`, 
 `Grep`, `TodoWrite`, `AskUserQuestion`, `WebSearch` and `WebFetch`, and lists the rest with their required arguments, to be
 called directly by name (see "Direct calls" below; `Skill`, `ToolSearch` and `SubagentHandback` are not listed: skills are named in
 the environment block, `ToolSearch` is only a keyword search, the hand-back exists only inside a sub-agent). File names are found with `Find` or `Bash ls`, changes in many places are `Grep` plus
-`Edit` (`replace_all`) or a `Bash` script, and the plan is `TodoWrite`. The table has 41 tools (`Remember` added
-2026-11-29, listed by name like the other less common ones). The teacher takes its tool list from the
+`Edit` (`replace_all`) or a `Bash` script, and the plan is `TodoWrite`. Tools added later (`Remember`, `Render`, `CodeGen`, `Targets`,
+`Crypto` and others) are listed by name like the other less common ones. The teacher takes its tool list from the
 prompt, so it follows the switch.
 
 The declarations in the prompt are a short form kept in `src/tools/table.c` (`g_ct_short`): the system prompt is
 8.8k characters (19k with the full descriptions).
 `ToolSearch` returns the full description and schema of any tool.
+
+## Calc (2026-12-27)
+
+`Calc(expression, digits?, timeout_ms?)` computes what the model would otherwise work out by itself: arithmetic, percentages, dates, units,
+statistics, algebra, calculus, numeric methods. It is listed by name, and one line of "How to work" tells the model to use it for every
+calculation. Language, functions and limits: `docs/compute.md`. Not measured: no run with a model, so how often the models call it is unknown.
+
+## Algorithms: RunAlgorithm and AlgorithmRef (2026-12-27)
+
+Two tools that are not declared in the prompt; they appear only by name in the "more tools" line. Both are on by default;
+`KATANA_ALGO=0` removes them from the prompt. Test: `tools/tooltest/algo.sh ./katana` (no model).
+
+**`RunAlgorithm(algorithm, input?, file_path?, offset?, limit?)`** (`src/compute/algo_*.c`) runs an algorithm over data
+given by the user, so the model does not have to simulate it: `sort`, `search`, `kth`, `count`, `shortest_path`,
+`topological_sort`, `max_flow`, `mst`, `components`, `knapsack`, `coin_change`, `longest_increasing_subsequence`,
+`interval_scheduling`, `lcs`, `edit_distance`, `find`, `common_substring`, `palindrome`, `word_frequency`, `anagrams`.
+Calling it with only `algorithm` returns the input shape of that algorithm; an unknown name returns the list. Numbers are
+fixed-point decimals (9 places, magnitude up to 1e18): sums of weights and values do not round, and a number that cannot
+be kept exactly is refused. Text positions are in characters. `file_path` takes a JSON object with the same fields, or a
+plain text file (one value per line). Limits: 200000 items, about 3e7 dynamic-programming cells, 5000 nodes for max flow.
+
+**`AlgorithmRef(query, language?)`** (`src/compute/algo_ref.c`) is a catalog of structures and algorithms to consult before
+writing one: complexity, when to use it, when not to, and a reference implementation in C, Python or JavaScript. The data is
+in `data/coder/algo` (`catalog.txt` plus one file per entry in `c/`, `py/`, `js/`; `advanced.txt` is read too when present,
+and `rs/` for Rust). The part of each file after the `--- tests ---` line holds its tests and is not shown. The query is a
+name or a problem, in English or Portuguese; the search also uses the concepts of the pattern base
+(`data/coder/kb/concepts`). `KATANA_ALGO_DIR` overrides the folder.
+
+Not measured: no run with a model, so it is unknown whether the models call these tools from the name alone.
 
 ## Direct calls (N7, 2026-12-03)
 
@@ -82,9 +121,20 @@ this machine), even `select:Write`, `select:Read` and `select:Bash`. Now no tool
 
 Not measured, not done:
 - No run with Qwen3.6 or Gemma 4 yet: the effect of this set on the local models is unknown.
-- Written but not exercised: delivery of scheduled prompts and session mail by the loop, `EndConversation`,
-  `SubagentHandback` inside a real sub-agent, `LSP` against servers other than clangd (`tools/tooltest/lsp_real.sh`), `PowerShell` with a real `pwsh`.
-- The desktop does not show the `NOTIFY`, `FILE` and `FINDING` markers yet.
+- Run end to end in the agent loop without a model (`tools/tooltest/e2e.sh`: tiny model plus a scripted teacher
+  program): delivery of scheduled prompts and session mail, `SubagentHandback` inside a sub-agent (its text comes from
+  the `KATANA_TEST_SUB_OUTPUT` hook), `SendMessage` continuing a sub-agent, `LSP` against a fake server,
+  `EndConversation`. `tools/tooltest/lsp.sh` also tries a real clangd: symbols and diagnostics pass, `goToDefinition` returned
+  nothing on 2026-12-27 (not investigated). Servers other than clangd are tried by `tools/tooltest/lsp_real.sh`. Not exercised: `PowerShell` with a real `pwsh`.
+- `EndConversation` stops the turn: later calls of the same turn do not run, nothing more is generated, and it is
+  refused inside a sub-agent. The interface gets `END <reason>`; a turn the agent starts by itself (scheduled prompt,
+  session mail) is announced with `WAKE <origin><TAB><text>`.
+
+## LanguageGuide and the check after an edit (2026-12-27)
+
+`LanguageGuide(language, topic?)` returns a short guide to write one of 14 languages well. `Write` and `Edit` also compile or lint
+the file when the tool of the language is installed, and say what to install when it is not. Everything about it, including what
+was not tested, is in `docs/languages.md`. Off: `KATANA_LANG=0` (all), `KATANA_LANGCHECK=0` (only the check).
 
 ## Contract
 
@@ -104,7 +154,7 @@ grammar (`src/agent/callgrammar.c`, `cg_field_cap`): 16384 for file contents and
 `Edit.old_string/new_string/edits/insert_after`, `NotebookEdit.new_source`, `Workflow.script`, `ExitPlanMode.plan`,
 `Agent.prompt`, `SubagentHandback.message`), 4096 for commands and prompts (`Bash/PowerShell/Monitor.command`,
 `SendInput.text`, `SendMessage.message`, `CronCreate/ScheduleWakeup.prompt`, `WebFetch.prompt`,
-`Render.request/brief`, `ReportFindings.findings`, `AskUserQuestion.questions`, and any argument of a tool outside the
+`Render.request/brief`, `Physics.input`, `ReportFindings.findings`, `AskUserQuestion.questions`, and any argument of a tool outside the
 table, such as MCP tools), 1024 for everything else (paths, patterns, queries, `TodoWrite.todos`, ...). Past the limit
 only the closer of the argument, of the call and of the turn can be generated (no new argument, no new call), and the
 loop does not run the cut call; the model gets:
@@ -274,7 +324,8 @@ an answer (`Operation unsupported`, `not a tty`, `no tty present`, ...) gets the
 ### Read, Write, Edit, NotebookEdit
 `Read(file_path, offset, limit, pages)`: lines prefixed with their number; 2000 lines by default; a `PARTIAL view`
 notice when the range does not fit; notices for an empty file and an offset past the end; a directory and binary
-files are errors with a hint; PDF as text (by `pages` above 10 pages); notebooks as cells. Marks the file as seen.
+files are errors with a hint; PDF, docx, xlsx, pptx and OpenDocument files as numbered text extracted in C (`pages` picks PDF pages or slides);
+notebooks as cells. Marks the file as seen (not for PDF and office files, so they are not overwritten with text).
 `Edit(file_path, edits)`: several changes to one file in one call, applied in order in memory, all or none, written once. `edits` is an
 array of `{old_string, new_string, replace_all}` or plain text blocks (`<<<<<<<`, old, `=======`, new, `>>>>>>>`, each marker
 on its own line, nothing escaped; an empty new part deletes the lines). Up to 64 changes.
@@ -706,6 +757,10 @@ With `offset`, `find` or `links` the content is exact, as before. An HTTP status
 the result carries no page text, the browser fallback is not tried and nothing is cached. `WebSearch` reading several
 pages in parallel does not see the status yet.
 
+**Page text, errors and reuse (2026-12-27).** `footer`, `aside`, dialogs and blocks whose class, id or role name a menu, sidebar, cookie notice, breadcrumb or similar are removed before the text is extracted (only when the block is mostly links or has little text, never one holding `main`, `article` or `h1`). Passages are chosen by the words of the prompt without accents, in Portuguese and English, rare words weighing more; `find` ignores accents and falls back to the longest word of the phrase. A redirect to another address is named (`[redirected to ...]`), an HTML `meta refresh` is followed once, binary files are refused with what to do instead, and network failures say which one (DNS, TLS, timeout, redirect loop, size) and the next action. An address that answered 401/403/404/410, failed DNS or TLS, or was binary is not requested again for 10 minutes. A page from the cache says how old it is.
+
+`WebSearch` with `images=true` searches reference pictures instead (see `docs/web-sources.md` 5c): link, author and license of each image, tab separated, for a credits file.
+
 **State line (2026-11-25, `docs/web-design.md` phase 1).** Every `WebFetch` result starts with one line,
 `[web: ok|partial|shell|empty|blocked|login|error, via <route>, <n> of <m> bytes of text, quality <q>]`: `n` is what this
 result carries, `m` the whole page text, `q` a 0-100 score from the verifier. `partial` is a good page of which only a
@@ -813,6 +868,16 @@ and `ask:` patterns of `KATANA.md`; the first `Read`, `Edit` or `Write` in a fol
 with the result. MCP calls accept `server__tool` and `mcp__server__tool`; results carry `structuredContent`, errors and a
 one-line description of images. A result is shown up to 2700 bytes, cut on a UTF-8 boundary, and the cut says how many bytes were shown of how many and to call again with a range, filter or page argument; an empty result says `(no output)`. The usage notes of a project (`.katana/mcp/<server>.md`) are part of what the user approves for a project `.mcp.json` (a changed note asks again), and the cards in the prompt are introduced as written by the servers and the project, not by the user. Formats, commands and examples: `docs/extending.md`.
 
+
+### Quantum, QuantumPhysics, PostQuantum (2026-12-27)
+
+Three tools whose code lives in `src/compute/` (not in `src/tools/`), each with an `op` argument and an `op=selftest`:
+`Quantum` (circuit simulator, algorithms, error correction, simulated key distribution), `QuantumPhysics` (operator
+algebra, eigenvalues, time evolution, the Schrodinger equation, standard systems, constants) and `PostQuantum` (ML-KEM,
+ML-DSA, SLH-DSA). The quantum results are simulations and say so in their first line; the post-quantum code matches the
+official NIST vectors but is not audited, and says so too. `Quantum` and `QuantumPhysics` only compute (allowed in plan
+mode); `PostQuantum` can write key and signature files (`out`). `KATANA_QUANTUM=0` turns the three off. Levels, what is
+implemented and what is only listed: `docs/compute/quantum.md`.
 
 ## Changes of 2026-11-22 that affect what the model sees
 

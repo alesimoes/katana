@@ -140,3 +140,30 @@ descriptor to put in `poll()` (-1 when the server has no stream, or it is dead);
 `mcpx_stream_pump(McpSrv *, ms)`, which reads what arrived, dispatches it (flags such as `dirty`, `rdirty`, `pdirty` are set
 and requests are answered) and reconnects with `Last-Event-ID` if the stream dropped. Both are in `src/agent/mcp_extra.c`.
 `katana toolrun` accepts `!streamfd NAME` in tests.
+
+## Connector cards: a server consulted before the model
+
+A server's tools are normally called by the model. With a connector card, katana can ask the server a named query before the model starts and put the
+rows in the request's context, with source and date. The card is a text file, `~/.katana/connectors/NAME.conn`:
+
+```
+server: sales-db                      # the name in mcp.json (the user's own configuration)
+domain: data                          # data, legal, finance, research or files
+answers: fact, aggregate, schema
+auto: schema, named                   # what may be called before the model; none (the default) only suggests the tool
+sends: terms                          # none, terms (names, dates, words) or question
+rate: 30/min, 500/day
+timeout: 5s
+cache: 10min
+date: updated_at                      # the column that dates a row
+query revenue_by_customer(customer, period):
+  tool: run_named        args: {"name": "revenue_by_customer", "customer": $customer, "from": $period.start, "to": $period.end}
+  returns: rows(customer, total, currency, updated_at)
+  about: revenue, faturamento, receita
+query schema(words):
+  tool: describe         args: {"match": $words}
+```
+
+Only tools that the server marks `readOnlyHint` are called, whatever the card says, and no credential goes in the card: it stays in the server's `env`.
+`katana uioe connector check` validates the cards, `list` and `show` print the policy and the counters, `trust NAME` accepts a card that came with a
+project. Every field and rule: `uioe.md` 3.8.5.

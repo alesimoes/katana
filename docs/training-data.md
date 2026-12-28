@@ -124,7 +124,7 @@ Resuming reads up to the whole conversation and stops, so old and new files keep
 ```
 
 `train_spans` are character offsets into `text` (Python string indices, not bytes): each assistant turn plus the
-token that ends it (`<|im_end|>`, `<|tool_response>`, `<turn|>`, `<|observation|>` or `<|user|>`), so the model also
+token that ends it (found in the model's template, for example `<|im_end|>`), so the model also
 learns where to stop and where to hand over to a tool. The last turn gets its end-of-turn token appended. To train,
 tokenize `text` with offset mapping and set the label of every token that does not fall inside a span to -100.
 

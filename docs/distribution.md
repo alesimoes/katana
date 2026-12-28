@@ -2,6 +2,8 @@
 
 How the converted model files and the Linux binary are published. The GitHub repository and the two Hugging Face repos `alesimoes/katana-embeddinggemma` and `alesimoes/katana-flux2-klein` are public (checked on 2026-12-07: HTTP 200 without a token). There is no binary release yet. The scripts in `tools/release/` only act when the owner runs them. Nothing here was measured.
 
+`katana pull`, `setup` and `update` are checked by `tools/tooltest/distrib.sh` with substitutes (a stand-in `curl`, `file://` sources, sparse files in place of the models, a stand-in source folder); with `KATANA_TEST_MODELS` it also does one complete, resumed and sha256-checked pull of the embedder from a local copy. No download from Hugging Face is part of it. `install` and `adopt` are in `tools/tooltest/launch.sh`.
+
 ## What is hosted where
 
 | Artifact | Where | Source in this repo |

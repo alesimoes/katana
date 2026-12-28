@@ -70,10 +70,12 @@ static void mcpx_ann_parse(McpTool *t, const char *v);
 static int mcpx_skip_confirm(const McpSrv *s, int tj);
 static void mcpx_ann_text(const McpSrv *s, int tj, char *out, size_t cap);
 
+static int g_mcp_ms_cap;            /* prazo proprio de uma chamada (o `timeout:` do cartao de conector, src/uioe/conn_ext.c); 0 = o normal */
 static int mcp_call_ms(void) {      /* KATANA_MCP_TIMEOUT: segundos de espera por uma chamada (padrao 60) */
     const char *e = getenv("KATANA_MCP_TIMEOUT");
     const int v = e && *e ? atoi(e) : 0;
-    return v > 0 && v <= 3600 ? v * 1000 : MCP_CALL_MS;
+    const int ms = v > 0 && v <= 3600 ? v * 1000 : MCP_CALL_MS;
+    return g_mcp_ms_cap > 0 && g_mcp_ms_cap < ms ? g_mcp_ms_cap : ms;
 }
 /* ganchos do canal (src/agent/mcp_channel.c) */
 static int mcpch_cfg(const char *v, const char *name, int project, int shadows, int owner_on);

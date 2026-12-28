@@ -10,6 +10,8 @@ jobs:
     runs-on: ubuntu-22.04
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 6      # build.sh embute os assuntos dos ultimos 6 commits
       - name: Qt 6.8
         uses: jurplel/install-qt-action@v4
         with:

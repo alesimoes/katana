@@ -74,6 +74,15 @@ static int se_balance(const char *nc, size_t n, size_t from, size_t to, const ch
     free(st);
     return rc;
 }
+/* Rust sem rustfmt na maquina: confere so parenteses, colchetes e chaves, fora de comentarios e strings. Calado quando esta certo, porque
+ * isto nao prova a sintaxe. */
+static void rs_struct_check(const char *path, char *out, size_t cap) {
+    char err[600]; size_t n = 0; char *t = ct_f_slurp(path, &n, err, sizeof err);
+    if (!t) return;
+    char *m = se_mask(CL_RS, t, n); SeErr e;
+    if (m && se_balance(m, n, 0, n, se_brk(CL_RS), 1, &e)) { const size_t l = strlen(out); snprintf(out + l, cap - l, "\n[syntax check FAILED: fix this now with an edit of the file before doing anything else]\n%s", e.err); }
+    free(m); free(t);
+}
 /* a linha n (1-based) de t, sem a quebra, no maximo 160 bytes, em o */
 static void se_line_text(const char *t, size_t tn, int ln, char *o, size_t cap) {
     size_t s = 0; int l = 1;
@@ -207,6 +216,11 @@ static int se_resolve(const CoderFile *f, const char *spec, char *err, size_t ec
         if (!(y->flags & CSF_DECL)) anydef = 1;
     }
     if (anydef) { int k = 0; for (int i = 0; i < nc; i++) if (!(f->sym[cand[i]].flags & CSF_DECL)) cand[k++] = cand[i]; nc = k; }
+    if (nc > 1 && !line && f->lang == CL_RS) {      /* Rust: o nome do tipo quer dizer o struct, enum ou trait; um bloco impl se diz com nome:LINHA */
+        int k = 0, ty = -1;
+        for (int i = 0; i < nc; i++) if (f->sym[cand[i]].kind != CK_CLASS) { k++; ty = cand[i]; }
+        if (k == 1) return ty;
+    }
     if (nc == 1) return cand[0];
     if (nc > 1) {
         size_t o = (size_t)snprintf(err, ecap, "error: symbol `%s` matches %d definitions in this file; say which with Class.name or name:LINE: ", spec, nc);
@@ -423,14 +437,22 @@ static void ct_edit_symbol(const char *js, const char *end, char *out, size_t ca
             free(r2.p);
         } else {                                                              /* delete */
             size_t ds = sy->byte0, de = sy->byte1;
+            /* item de uma lista separada por virgula (variante de enum, campo de struct em Rust): a virgula dele vai junto */
+            const int pk = sy->parent >= 0 ? of.sym[sy->parent].kind : -1; int comma = 0;
+            if ((pk == CK_ENUM && sy->kind == CK_CONST) || (L == CL_RS && pk == CK_STRUCT && sy->kind == CK_VAR)) {
+                size_t q = de; while (q < n && (b[q] == ' ' || b[q] == '\t')) q++;
+                if (q < n && b[q] == ',') { de = q + 1; comma = 1; }
+            }
+            const int own_end_d = comma ? se_blank(b, de, eol) : own_end;
             if (own_line) ds = se_attach_top(b, n, symls, L);
-            if (own_end && own_line) {
+            if (own_end_d && own_line) {
                 de = eol < n ? eol + 1 : eol;
                 if (ds > 0 && de < n) {                                       /* sobra uma linha vazia de cada lado: tira uma */
                     const size_t pls = se_ls(b, ds - 1), nle = se_le(b, n, de);
                     if (se_blank(b, pls, ds - 1) && se_blank(b, de, nle)) de = nle < n ? nle + 1 : nle;
                 }
-            } else if (own_end) { de = eol; while (ds > 0 && (b[ds - 1] == ' ' || b[ds - 1] == '\t')) ds--; }
+            } else if (comma) { while (de < n && (b[de] == ' ' || b[de] == '\t')) de++; }
+            else if (own_end) { de = eol; while (ds > 0 && (b[ds - 1] == ' ' || b[ds - 1] == '\t')) ds--; }
             if (de >= n) while (ds > 0) { const size_t pls = se_ls(b, ds - 1); if (!se_blank(b, pls, ds - 1)) break; ds = pls; }     /* fim do arquivo: sem linhas vazias sobrando */
             cut0 = ds; cut1 = de;
         }

@@ -225,6 +225,7 @@ done:
     free(act);
 }
 #else
+static int g_wt_active;                 /* sempre 0: lido por agent/resume.c */
 static const char CT_ENTERWORKTREE_DESC[] = "EnterWorktree (not available on Windows yet)";
 static const char CT_ENTERWORKTREE_PROPS[] = "";
 static const char CT_ENTERWORKTREE_REQ[] = "";

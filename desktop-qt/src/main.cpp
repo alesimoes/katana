@@ -44,7 +44,7 @@ int main(int argc, char **argv)
         QDir().mkpath(standinDir.path() + "/.katana/specs");
         QDir().mkpath(standinDir.path() + "/models");
         for (const char *f : {"/.katana/specs/tools.kspec", "/.katana/specs/teacher.kspec", "/.katana/specs/outro-base.kspec",
-                              "/models/Qwen3.6-35B-A3B-standin.gguf"}) {
+                              "/models/Qwen4-35B-A3B-standin.gguf"}) {
             QFile x(standinDir.path() + f);
             x.open(QIODevice::WriteOnly);
             x.write("x");
