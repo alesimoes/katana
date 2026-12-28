@@ -82,7 +82,7 @@ static const char *const g_cg_cap_long[] = { "Write.content", "Edit.new_string",
     "SubagentHandback.message", "CodeGen.spec", "ChainLab.input", NULL };
 static const char *const g_cg_cap_mid[] = { "Bash.command", "PowerShell.command", "Monitor.command", "SendInput.text",
     "SendMessage.message", "CronCreate.prompt", "ScheduleWakeup.prompt", "WebFetch.prompt", "Render.request",
-    "Render.brief", "Calc.expression", "RunAlgorithm.input", "ReportFindings.findings", "AskUserQuestion.questions", "AuthCheck.input", "Physics.input", NULL };
+    "Render.brief", "Calc.expression", "RunAlgorithm.input", "ReportFindings.findings", "AskUserQuestion.questions", "AuthCheck.input", "Physics.input", "Organizer.text", NULL };
 static int cg_cap_in(const char *const *l, const char *tool, const char *prop) {
     const size_t tl = strlen(tool);
     for (int i = 0; l[i]; i++) if (!strncmp(l[i], tool, tl) && l[i][tl] == '.' && !strcmp(l[i] + tl + 1, prop)) return 1;

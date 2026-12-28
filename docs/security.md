@@ -5,7 +5,8 @@ all three, a sentence in a web page can tell the model to send a local file away
 `docs/plan.md`) and, just as important, what they do not cover. Code: `src/agent/trust.c`, `src/uioe/pin.c`. Tests, without a model:
 `tools/tooltest/trust.sh`.
 
-Nothing here asks the user anything. A call that would send local data out is refused, the model gets the reason, the terminal shows a line, and the
+With one exception, nothing here asks the user anything: a `Bash` command that sends e-mail asks first, in a clean conversation too, and saving a routine
+(`organizer.md`) asks in a contaminated one. A call that would send local data out is refused, the model gets the reason, the terminal shows a line, and the
 action log keeps a record.
 
 ## 1. Trust classes
@@ -74,7 +75,7 @@ The protection makes the direct routes fail. It is not a sandbox, and a determin
 - **Read-only MCP tools and same-server writes.** A server that lies about `readOnlyHint` is believed when it is in the user's own configuration.
   After level 1, an instruction inside one service can still act in that same service.
 - **Damage that is not a leak.** Contaminated content can still lead the model to change or delete local files, or to save a false fact in memory.
-  Memory is not marked: a fact saved in a contaminated conversation is read as the owner's in the next one.
+  Memory is not marked: a fact saved in a contaminated conversation is read as the owner's in the next one. (Items of the organizer are marked.)
 - **The first read.** The command that brings the outside content in runs with full privileges, and so does everything before it.
 - **Text the engine did not see.** After a resume, only results still in the saved conversation are known as local data. The stores keep about 2 MB each.
 - **Installed dependencies and `git pull`** do not contaminate, although other people wrote that text.

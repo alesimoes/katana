@@ -227,6 +227,7 @@ static const FlowTool FL_TOOL[] = {
     {"RunAlgorithm",         FE_NONE,       FE_FAIL,         0,           "neutral: an exact result over data; fits any flow"},
     {"LanguageGuide",        FE_NONE,       FE_NONE,         0,           "neutral: reference before writing code; fits any flow"},
     {"AlgorithmRef",         FE_NONE,       FE_NONE,         0,           "neutral: reference before writing code; fits any flow"},
+    {"Organizer",            FE_OK,         FE_FAIL,         0,           "neutral: the user's tasks, calendar, notes and contacts; one call per change"},
     {"Hardware",             FE_NONE,       FE_NONE,         0,           "neutral: reads the machine and the architecture notes; never a step of a flow"},
     {"Targets",              FE_OK,         FE_FAIL,         0,           "code flow: what this machine can compile, for which system"},
     {"ChainLab",             FE_NONE,       FE_FAIL,         0,           "neutral: an exact result about blockchain or distributed systems; fits any flow"},

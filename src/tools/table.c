@@ -57,6 +57,7 @@ static const CtTool g_ct[] = {
     {"WaitForMcpServers", ct_waitformcpservers, 1, CT_WAITFORMCPSERVERS_DESC, CT_WAITFORMCPSERVERS_PROPS, CT_WAITFORMCPSERVERS_REQ},
     {"ToolSearch", ct_toolsearch, 1, CT_TOOLSEARCH_DESC, CT_TOOLSEARCH_PROPS, CT_TOOLSEARCH_REQ},
     {"Remember", ct_remember, 0, CT_REMEMBER_DESC, CT_REMEMBER_PROPS, CT_REMEMBER_REQ},
+    {"Organizer", ct_organizer, 0, CT_ORGANIZER_DESC, CT_ORGANIZER_PROPS, CT_ORGANIZER_REQ},
     {"Skill", ct_skill, 1, CT_SKILL_DESC, CT_SKILL_PROPS, CT_SKILL_REQ},
     {"ReportFindings", ct_reportfindings, 1, CT_REPORTFINDINGS_DESC, CT_REPORTFINDINGS_PROPS, CT_REPORTFINDINGS_REQ},
     {"SendMessage", ct_sendmessage, 0, CT_SENDMESSAGE_DESC, CT_SENDMESSAGE_PROPS, CT_SENDMESSAGE_REQ},
@@ -165,6 +166,7 @@ static size_t ct_args_error(char *out, size_t cap, const CtTool *t, const char *
 /* nomes alternativos que a propria ferramenta le alem do esquema (o modelo os escreve; ela os traduz): nao sao "desconhecidos" */
 static const char *const g_ct_alias[][2] = {
     { "Grep", "|include|case_insensitive|ignore_case|regex|fixed_strings|" },
+    { "Organizer", "|name|start|due|prompt|" },
     { "RunAlgorithm", "|values|records|by|desc|unique|target|k|largest|edges|nodes|directed|from|to|source|sink|items|capacity|unbounded|coins|amount|intervals|allow_equal|a|b|text|pattern|words|" },
     { "AdvancedMath", "|*|" },      /* cada operacao le os proprios argumentos (n, expr, basis, ...) e o erro dela diz o que falta */
 };
@@ -454,6 +456,7 @@ static int ct_idle_line(char *line, size_t cap) {
     watch_idle();                                     /* vigia de arquivos: le os eventos e entrega ao rastreador com a sessao ociosa no prompt */
     if (launch_first_line(line, cap)) return 1;      /* katana "mensagem": a primeira mensagem entra como se tivesse sido digitada */
     if (mcpch_take(line, cap)) return 1;              /* mensagem de um canal MCP autorizado */
+    if (og_idle(line, cap)) { fprintf(stderr, "\n[rotina]\n"); ct_ui_line("WAKE", "routine", strchr(line, '\n') ? strchr(line, '\n') + 1 : ""); return 1; }      /* avisos do assistente pessoal; 1 = uma rotina */
     static char body[8000]; char label[300];
     if (ct_sched_due(ct_sched_now(), body, sizeof body, label, sizeof label)) {
         snprintf(line, cap, "[scheduled task (%s): you scheduled this yourself earlier; the user did not type it]\n%s", label, body);

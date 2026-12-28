@@ -324,6 +324,7 @@ the rest with their required arguments; they are called directly by name, and a 
 | `WebSearch`, `WebFetch` | built-in meta-search (DuckDuckGo, Bing, Mojeek, Wikipedia; no API key, optional SearXNG) and the main text of a page |
 | `Agent`, `SendMessage`, `Workflow` | sub-agents with a clean context and orchestration of several of them |
 | `Remember`, `Skill`, `ToolSearch` | persistent memory across sessions (secrets are refused); named sets of instructions; keyword search over the tool descriptions |
+| `Organizer` | the user's tasks, reminders, calendar (iCalendar import and export), notes, contacts, routines and summary of the day, local; also `katana organizer` ([`docs/organizer.md`](docs/organizer.md)) |
 | MCP tools | any [Model Context Protocol](https://modelcontextprotocol.io) server (stdio or streamable HTTP), listed as `server__tool` |
 
 **Finding things in code.** `Find` is the one search entry point: it looks at the question, picks the way to search (a name, a quoted text, or a

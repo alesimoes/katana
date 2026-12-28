@@ -15,7 +15,7 @@ var verbos = ({
     // ferramentas do indice do codigo
     "Find": "Procurando no projeto", "Symbols": "Consultando os símbolos",
     "SendMessage": "Falando com outro agente", "ListAgents": "Listando agentes", "SubagentHandback": "Entregando relatório", "Workflow": "Rodando fluxo de agentes",
-    "Physics": "Calculando física"
+    "Organizer": "Consultando a agenda", "Physics": "Calculando física"
 });
 
 function verbo(n) { return verbos[n] || n || "Usando ferramenta"; }

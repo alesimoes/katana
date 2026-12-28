@@ -109,6 +109,10 @@
 #include "tools/lsp.c"                   /* LSP */
 #include "tools/schedule.c"              /* CronCreate, CronDelete, CronList, ScheduleWakeup */
 #include "tools/notify.c"                /* PushNotification, SendUserFile, EndConversation */
+#include "organizer/store.c"             /* Organizer (docs/organizer.md): o arquivo de tarefas, agenda, notas, contatos e rotinas */
+#include "organizer/when.c"              /* datas, fusos e repeticoes (RRULE) */
+#include "organizer/ics.c"               /* importar e exportar iCalendar */
+#include "organizer/organizer.c"         /* a ferramenta, os avisos e katana organizer */
 /* autenticacao e autorizacao (docs/auth.md); o binario usa parte destas funcoes, as outras tem teste em tools/authtest */
 #ifndef _WIN32
 #pragma GCC diagnostic push

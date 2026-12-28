@@ -5,6 +5,13 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-27, personal organizer: `Organizer`)
+
+`src/organizer/` and `katana organizer`: tasks, reminders, calendar with repetitions and time zones, notes, contacts, routines, summary of the day, iCalendar import and
+export, notices while a session is idle and `katana organizer tick` for the system's scheduler. External mail and calendars only through an MCP connector card (domains `mail` and
+`calendar`), read-only by default, every write confirmed. Details and limits: `docs/organizer.md`. Checked without a model with `tools/tooltest/organizer.sh`. Not run: a real
+model choosing the tool, a real mail or calendar server, Windows. Next: curriculum situations for the tool, a calendar screen in the desktop.
+
 ## Update (2026-12-27, protections of `katana serve` and `katana web`)
 
 `src/app/netguard.c`: wrong keys limited and logged, deadlines and slot recovery against slow clients, proxied requests treated as remote, page cookie
