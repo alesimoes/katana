@@ -1,7 +1,7 @@
 /* ---------- studio/tech/plug.c: as tecnicas no encaixe studio.tech (StTech, studio/api.h) ----------
  * O agente so diz o arquivo (e, se quiser, a parte). Sem parte, a classe de cada material diz quem recebe a tecnica (studio/parts.c);
  * os numeros de qualidade estao aqui. O que muda malha reescreve so as primitivas da parte: texturas, esqueleto e animacoes ficam. */
-#define TP_TRIS 2000000      /* teto de triangulos do microrrelevo de uma primitiva */
+#define TP_TRIS 800000       /* teto de triangulos do microrrelevo de uma primitiva */
 #define TP_CLOTH_POINTS 150000
 #define TP_CLOTH_S 2.0f      /* segundos de queda */
 #define TP_CLOTH_HOLD .03f   /* metros presos no alto de cada peca solta: cos, gola, presilha */

@@ -70,7 +70,7 @@ The module `studio_tech` offers six of them (`src/studio/tech/plug.c`, quality n
 | Tool | Writes | Limits |
 |---|---|---|
 | `StudioLayers` | the `.glb` with the material extensions clearcoat, transmission and ior (eye, glass, water, paint, leather, scales, skin) | a viewer without the extensions shows the base material; `studio generate` applies it by itself |
-| `StudioDisplacement` | the `.glb` with the part as real relief (skin, leather, cloth, scales, stone, wood, metal); textures, skeleton and animations kept | at most 2 million triangles per primitive: fine grain on a large part is left out and said; shape keys refused |
+| `StudioDisplacement` | the `.glb` with the part as real relief (skin, leather, cloth, scales, stone, wood, metal); textures, skeleton and animations kept | at most 800 thousand triangles per primitive: fine grain on a large part is left out and said; shape keys refused |
 | `StudioCloth` | the `.glb` with the garment settled on the body, thickness added at open borders; skeleton kept | one pose (the rest pose), not motion in the game; shape keys refused; minutes |
 | `StudioSplats` | `.ply` from a `.glb`, light baked in | no training from photos |
 | `StudioVolume` | a ready fire, smoke or cloud scene: `.kvol` and picture | not shaped by the description beyond the kind; minutes |
