@@ -65,13 +65,15 @@ static void sg_fiber_setup(SgFrame *f, const SgStyle *st) {
 static VwV3 sg_tabat(const float (*t)[4], float s) { s = fminf(fabsf(s), 1) * (SG_NTAB - 1); int i = (int)s; if (i > SG_NTAB - 2) i = SG_NTAB - 2; const float k = s - (float)i; return sg_mix(vw_v3(t[i][0], t[i][1], t[i][2]), vw_v3(t[i + 1][0], t[i + 1][1], t[i + 1][2]), k); }
 static VwV3 sg_pow3(VwV3 a, float n) { return vw_v3(powf(fmaxf(a.x, 1e-6f), n), powf(fmaxf(a.y, 1e-6f), n), powf(fmaxf(a.z, 1e-6f), n)); }
 
-/* luz de uma lampada refletida pelo fio para quem olha; n = fios entre o ponto e a lampada */
-static VwV3 sg_fiber_light(const SgFrame *f, const SgAp *ap, VwV3 T, VwV3 V, float so, float co, VwV3 L, float n) {
+/* luz de uma lampada refletida pelo fio para quem olha; n = fios entre o ponto e a lampada; sol = o que os solidos tapam. Quanto mais o cabelo assenta,
+ * mais fios se escondem uns atras dos outros: para a luz espalhada a conta satura (ha frestas), senao o penteado rente fica preto. O .08 e o .22 abrem a luz espalhada: na mecha os fios nunca correm todos na mesma direcao */
+#define SG_NSAT 2.5f
+static VwV3 sg_fiber_light(const SgFrame *f, const SgAp *ap, VwV3 T, VwV3 V, float so, float co, VwV3 L, float n, float sol) {
     const float si = vw_clampf(vw3_dot(L, T), -.999f, .999f), ci = sqrtf(1 - si * si); const VwV3 Lp = vw3_sub(L, vw3_mul(T, si)), Vp = vw3_sub(V, vw3_mul(T, so));
     const float cp = vw_clampf(vw3_dot(Lp, Vp) / fmaxf(ci * co, 1e-6f), -1, 1), phi = acosf(cp), sd = .5f * (so - si);      /* seno do angulo de diferenca */
     const VwV3 af = sg_tabat(f->tab, sd), ab = sg_tabat(f->tabb, sd); const float sa = f->alpha[0], ca = f->alpha[1], s2 = 2 * sa * ca, c2 = ca * ca - sa * sa, s4 = 2 * s2 * c2, c4 = c2 * c2 - s2 * s2;
     const float sp[3] = {so * c2 - co * s2, so * ca + co * sa, so * c4 + co * s4}, cq[3] = {fabsf(co * c2 + so * s2), fabsf(co * ca - so * sa), fabsf(co * c4 - so * s4)};
-    const float dirf = expf(-n), vf = fminf(n * f->v[1], .35f), sw = fmaxf(f->v[3], .75f); VwV3 d = vw_v3(0, 0, 0), g = d; const float mr = sg_mp(ci, co, si, so, f->v[2]) / (2 * SG_PI);
+    const float dirf = expf(-n - sol), vf = fminf(.08f + n * f->v[1], .35f), sw = fmaxf(f->v[3], .75f); VwV3 d = vw_v3(0, 0, 0), g = d; const float mr = sg_mp(ci, co, si, so, f->v[2]) / (2 * SG_PI);
     for (int p = 0; p < 3; p++) {
         const float m = sg_mp(ci, cq[p], si, sp[p], f->v[p]), mg = sg_mp(ci, cq[p], si, sp[p], f->v[p] + vf); VwV3 a = vw_v3(0, 0, 0), b = a;
         for (int k = 0; k < 4; k++) { a = vw3_add(a, vw3_mul(ap->A[k][p], .125f * (sg_np(phi - ap->phi[k][p], f->v[3]) + sg_np(-phi - ap->phi[k][p], f->v[3])))); b = vw3_add(b, vw3_mul(ap->A[k][p], .25f * sg_np(phi - ap->phi[k][p], sw))); }
@@ -79,8 +81,8 @@ static VwV3 sg_fiber_light(const SgFrame *f, const SgAp *ap, VwV3 T, VwV3 V, flo
     }
     for (int k = 0; k < 4; k++) { const VwV3 r = vw3_mul(ap->A[k][3], .25f * mr); d = vw3_add(d, r); g = vw3_add(g, r); }
     const VwV3 a2 = vw3_had(af, af), k1 = vw_v3(1 / fmaxf(1 - a2.x, .02f), 1 / fmaxf(1 - a2.y, .02f), 1 / fmaxf(1 - a2.z, .02f)), ab3 = vw3_had(ab, vw3_had(ab, ab));
-    const VwV3 Ab = vw3_add(vw3_had(vw3_had(ab, a2), k1), vw3_had(vw3_had(ab3, a2), vw3_had(k1, vw3_had(k1, k1)))); const VwV3 back = vw3_mul(Ab, .7f * sg_mp(ci, co, si, so, f->v[0] + f->v[2] * .5f + .04f) * (1 + cp) / (2 * SG_PI));
-    const VwV3 tf = sg_pow3(af, n), s = vw3_mul(vw3_had(tf, vw3_add(g, back)), .7f * (1 - dirf)); return vw3_add(vw3_mul(vw3_add(d, back), dirf), s);
+    const VwV3 Ab = vw3_add(vw3_had(vw3_had(ab, a2), k1), vw3_had(vw3_had(ab3, a2), vw3_had(k1, vw3_had(k1, k1)))); const VwV3 back = vw3_mul(Ab, .7f * sg_mp(ci, co, si, so, f->v[0] + f->v[2] * .5f + .22f) * (1 + cp) / (2 * SG_PI));
+    const VwV3 tf = vw3_mul(sg_pow3(af, SG_NSAT * (1 - expf(-n / SG_NSAT))), expf(-sol)), s = vw3_mul(vw3_had(tf, vw3_add(g, back)), .7f * (1 - dirf)); return vw3_add(vw3_mul(vw3_add(d, back), dirf), s);
 }
 
 /* ---- densidade: grade de voxels e, por eixo, quantos fios ha ate o lado de fora ---- */

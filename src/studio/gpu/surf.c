@@ -64,9 +64,9 @@ static VwV3 sg_surf_shade(const SgSurfCtx *S, int t, const float *b, VwV3 p, VwV
             if (vw3_len(T) > .5f) n = vw3_norm(vw3_add(vw3_add(vw3_mul(T, (2 * q[0] - 1) * m->nscale), vw3_mul(B, (2 * q[1] - 1) * m->nscale)), vw3_mul(n, 2 * q[2] - 1)));
         }
     }
-    rough = vw_clampf(rough, .08f, 1); const int skin = cls == SG_C_SKIN; float lip = 0;
+    rough = vw_clampf(rough, .08f, 1); const int skin = cls == SG_C_SKIN; float lip = 0, root = 0;
     if (skin) {
-        const float r = (c->root[x[0]] * w0 + c->root[x[1]] * b[0] + c->root[x[2]] * b[1]); const VwV3 hc = vw3_had(c->skin, vw_v3(.74f, .68f, .64f)), l = vw_v3((p.x - c->head.c.x) / c->head.r.x, (p.y - c->head.c.y) / c->head.r.y, (p.z - c->head.c.z) / c->head.r.z);
+        const float r = root = (c->root[x[0]] * w0 + c->root[x[1]] * b[0] + c->root[x[2]] * b[1]); const VwV3 hc = vw3_had(c->skin, vw_v3(.74f, .68f, .64f)), l = vw_v3((p.x - c->head.c.x) / c->head.r.x, (p.y - c->head.c.y) / c->head.r.y, (p.z - c->head.c.z) / c->head.r.z);
         lip = c->on ? sg_smooth(.50f, .38f, alb.y / fmaxf(alb.x, 1e-3f)) * sg_smooth(.62f, .45f, fabsf(l.x)) * sg_smooth(-.95f, -.85f, l.y) * sg_smooth(-.38f, -.48f, l.y) * sg_smooth(.55f, .7f, l.z) : 0;
         alb = sg_mix(alb, hc, r);      /* a raiz dos fios escurece a pele */ alb = sg_mix(alb, vw3_had(alb, vw_v3(1.0f, .72f, .70f)), fmaxf(lip * .55f, wet * .3f)); rough = vw_clampf(rough, .32f, .9f);
     }
@@ -87,7 +87,7 @@ static VwV3 sg_surf_shade(const SgSurfCtx *S, int t, const float *b, VwV3 p, VwV
             sp = sg_box(L, R, .035f) * F * fminf(1, sh * 1.5f) * hs; { const VwV3 m = vw3_norm(vw3_add(d, V)); (void)m; }
             if (wet > 0) sp += wet * sg_ggx(vw3_norm(vw3_add(vw3_add(en, vw_v3(0, .75f, 0)), vw3_mul(wv, .1f))), V, d, .16f, .025f) * sh * hs * 1.6f;      /* linha d'agua: a lagrima sobe pela palpebra */
         } else if (skin) {
-            sp = (.80f * sg_ggx(n, V, d, vw_clampf(rough * 1.15f, 0, 1), .028f) + .20f * sg_ggx(n, V, d, rough * .62f, .028f)) * (1 - .6f * film); if (film > 0) sp += film * sg_ggx(ln, V, d, lip > wet ? .24f : .15f, .03f); sp *= sh * hs * (.3f + .7f * occ) * sg_smooth(-.02f, .35f, vw3_dot(ng, d));
+            sp = (.80f * sg_ggx(n, V, d, vw_clampf(rough * 1.15f, 0, 1), .028f) + .20f * sg_ggx(n, V, d, rough * .62f, .028f)) * (1 - .6f * film); if (film > 0) sp += film * sg_ggx(ln, V, d, lip > wet ? .24f : .15f, .03f); sp *= sh * hs * (.3f + .7f * occ) * sg_smooth(-.02f, .35f, vw3_dot(ng, d)) * (1 - .85f * root);      /* entre as raizes o couro cabeludo nao brilha */
         } else sp = sg_ggx(n, V, d, rough, .04f * (1 - metal)) * sh * hs;
         o = vw3_add(o, vw3_had(C, vw3_add(vw3_mul(vw3_had(alb, k), (1 - metal) * (E ? .35f + .65f * ao : 1) / SG_PI), vw_v3(sp, sp, sp)))); if (metal > 0) o = vw3_add(o, vw3_mul(vw3_had(C, alb), metal * sg_ggx(n, V, d, rough, 1) * sh * hs));
     }

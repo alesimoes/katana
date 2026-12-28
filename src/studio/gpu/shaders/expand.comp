@@ -26,8 +26,9 @@ vec3 base(Strand q, float u) {
 #include "sdf.glsl"
 void main() {
     int id = int(gl_GlobalInvocationID.x) + st.first; if (id >= st.ns) return; Strand q = s[id], c = s[q.clump], m = s[c.clump]; int np = st.np;
-    float r1 = rnd(q.seed, 1), cut = (1 - min(.85, st.len_rnd * (1.1 * rnd(c.seed, 12) + .6 * r1 + 2.6 * r1 * r1 * r1 * r1 * r1))) * float(q.g2 >> 16) / 65535.0, sm = min(1.0, cut * 2); bool fly = rnd(q.seed, 2) < .025; float cl = fly ? 0.0 : st.clump * (.75 + .5 * rnd(q.seed, 3)), fz = st.frizz * (fly ? 3.0 : .35 + rnd(q.seed, 4)) * st.len * sm * sm;
+    float r1 = rnd(q.seed, 1), cut = (1 - min(.85, st.len_rnd * (1.1 * rnd(c.seed, 12) + .6 * r1 + 2.6 * r1 * r1 * r1 * r1 * r1))) * float(q.g2 >> 16) / 65535.0, sm = min(1.0, cut * 2); bool fly = rnd(q.seed, 2) < .025; float cl = fly || (q.g2 >> 16) < 29491u ? 0.0 : st.clump * (.75 + .5 * rnd(q.seed, 3)), fz = st.frizz * (fly ? 3.0 : .35 + rnd(q.seed, 4)) * st.len * sm * sm;
     float ph0 = 2 * PI * (rnd(m.seed, 5) + (.30 + .30 * st.flat_) * (rnd(c.seed, 5) - .5) + (.10 + .9 * (1 - st.clump)) * (rnd(q.seed, 6) - .5)), wr = st.wave_r * sm * sm * (.75 + .5 * rnd(c.seed, 7)), wl = st.wave_l * (.8 + .4 * rnd(m.seed, 8)); vec3 fp = 2 * PI * vec3(rnd(q.seed, 9), rnd(q.seed, 10), rnd(q.seed, 11));
+    float by = smooth01(.45, .12, float(q.g2 >> 16) / 65535.0), rd = st.rad * (1 - .45 * by), zb = by * .30 * cut * st.len;
     vec3 off = root(q) - root(c), ofm = root(c) - root(m), prev = vec3(0), N = vec3(1, 0, 0); float arc = 0;
     for (int k = 0; k < np; k++) {
         float t = float(k) / float(np - 1), u = t * cut * (GP - 1); vec3 p = base(q, u);
@@ -36,9 +37,9 @@ void main() {
             p = mix(p, b + off * (.55 - .40 * t), e);
         }
         vec3 e = k > 0 ? p - prev : base(q, u + .25) - p, T = nrm(e); if (k > 0) arc += length(e);
-        N = k == 0 ? nrm(cross(T, abs(T.y) < .8 ? vec3(0, 1, 0) : vec3(1, 0, 0))) : nrm(N - T * dot(N, T)); prev = p; vec3 B = cross(T, N); float ph = ph0 + 2 * PI * arc / wl, r = wr * smooth01(0.0, .16, t);
-        vec3 o = p + N * (r * cos(ph)) + B * (r * st.flat_ * sin(ph)); float z = fz * t; o += vec3(z * sin(fp.x + 7.3 * t), z * .7 * sin(fp.y + 9.1 * t), z * sin(fp.z + 8.2 * t));
+        N = k == 0 ? nrm(cross(T, abs(T.y) < .8 ? vec3(0, 1, 0) : vec3(1, 0, 0))) : nrm(N - T * dot(N, T)); prev = p; vec3 B = cross(T, N); float ph = ph0 + 2 * PI * arc / wl, r = wr * smooth01(.05 * (1 - st.flat_), .16 + .20 * (1 - st.flat_), t);
+        vec3 o = p + N * (r * cos(ph)) + B * (r * st.flat_ * sin(ph)); float z = fz * t + zb * t * (.4 + .6 * t); o += vec3(z * sin(fp.x + 7.3 * t), z * .7 * sin(fp.y + 9.1 * t), z * sin(fp.z + 8.2 * t));
         if (k > 0) o = push(o, .0006 + .0016 * clamp(t * 8, 0.0, 1.0));
-        pt[id * np + k] = vec4(o, st.rad * (1 - (1 - st.tip) * t * t * t));
+        pt[id * np + k] = vec4(o, rd * (1 - (1 - st.tip) * t * t * t));
     }
 }

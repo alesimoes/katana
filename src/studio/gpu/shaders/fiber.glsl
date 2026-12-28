@@ -14,16 +14,16 @@ Ap fiberAp(float so, float co, float jit) {
     return o;
 }
 vec3 tabAt(bool back, float s) { s = min(abs(s), 1.0) * 31; int i = min(int(s), 30); float k = s - float(i); return back ? mix(f.tabb[i].xyz, f.tabb[i + 1].xyz, k) : mix(f.tab[i].xyz, f.tab[i + 1].xyz, k); }
-vec3 fiberLight(Ap ap, vec3 T, vec3 V, float so, float co, vec3 L, float n) {
+vec3 fiberLight(Ap ap, vec3 T, vec3 V, float so, float co, vec3 L, float n, float sol) {
     float si = clamp(dot(L, T), -.999, .999), ci = sqrt(1 - si * si), cp = clamp(dot(L - T * si, V - T * so) / max(ci * co, 1e-6), -1.0, 1.0), phi = acos(cp), sd = .5 * (so - si); vec3 af = tabAt(false, sd), ab = tabAt(true, sd);
     float sa = f.alpha.x, ca = f.alpha.y, s2 = 2 * sa * ca, c2 = ca * ca - sa * sa, s4 = 2 * s2 * c2, c4 = c2 * c2 - s2 * s2; vec3 sp = vec3(so * c2 - co * s2, so * ca + co * sa, so * c4 + co * s4), cq = abs(vec3(co * c2 + so * s2, co * ca - so * sa, co * c4 - so * s4));
-    float dirf = exp(-n), vf = min(n * f.v.y, .35), sw = max(f.v.w, .75), mr = mp(ci, co, si, so, f.v.z) / (2 * PI); vec3 d = vec3(0), g = vec3(0);
+    float dirf = exp(-n - sol), vf = min(.08 + n * f.v.y, .35), sw = max(f.v.w, .75), mr = mp(ci, co, si, so, f.v.z) / (2 * PI); vec3 d = vec3(0), g = vec3(0);
     for (int p = 0; p < 3; p++) {
         vec3 a = vec3(0), b = vec3(0); for (int k = 0; k < 4; k++) { a += ap.A[k][p] * .125 * (npf(phi - ap.phi[k][p], f.v.w) + npf(-phi - ap.phi[k][p], f.v.w)); b += ap.A[k][p] * .25 * npf(phi - ap.phi[k][p], sw); }
         d += a * mp(ci, cq[p], si, sp[p], f.v[p]); g += b * mp(ci, cq[p], si, sp[p], f.v[p] + vf);
     }
     for (int k = 0; k < 4; k++) { vec3 r = ap.A[k][3] * .25 * mr; d += r; g += r; }
-    vec3 a2 = af * af, k1 = 1 / max(1 - a2, vec3(.02)), Ab = ab * a2 * k1 + ab * ab * ab * a2 * k1 * k1 * k1, back = Ab * (.7 * mp(ci, co, si, so, f.v.x + f.v.z * .5 + .04) * (1 + cp) / (2 * PI)), tf = pow(max(af, vec3(1e-6)), vec3(n));
+    vec3 a2 = af * af, k1 = 1 / max(1 - a2, vec3(.02)), Ab = ab * a2 * k1 + ab * ab * ab * a2 * k1 * k1 * k1, back = Ab * (.7 * mp(ci, co, si, so, f.v.x + f.v.z * .5 + .22) * (1 + cp) / (2 * PI)), tf = pow(max(af, vec3(1e-6)), vec3(2.5 * (1 - exp(-n / 2.5)))) * exp(-sol);
     return (d + back) * dirf + tf * (g + back) * (.7 * (1 - dirf));
 }
 const vec3 AX[6] = vec3[](vec3(1, 0, 0), vec3(-1, 0, 0), vec3(0, 1, 0), vec3(0, -1, 0), vec3(0, 0, 1), vec3(0, 0, -1));
@@ -49,6 +49,6 @@ float domAt(int l, vec3 p) {
 }
 vec3 fiberShade(vec3 p, vec3 T, float jit) {
     vec3 V = nrm(f.eye.xyz - p); float so = clamp(dot(V, T), -.999, .999), co = sqrt(1 - so * so); Ap ap = fiberAp(so, co, jit); vec3 c = fiberAmb(p, T);
-    for (int l = 0; l < f.img.z; l++) c += f.light[l].col.xyz * fiberLight(ap, T, V, so, co, f.light[l].dir.xyz, domAt(l, p) + sunSolid(l, p));
+    for (int l = 0; l < f.img.z; l++) c += f.light[l].col.xyz * fiberLight(ap, T, V, so, co, f.light[l].dir.xyz, domAt(l, p), sunSolid(l, p));
     return c;
 }
