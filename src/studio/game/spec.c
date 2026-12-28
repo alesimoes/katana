@@ -306,6 +306,7 @@ static GkJ *gk_compile(GkCtx *x, const GkJ *in) {
     /* coisas */
     GkA *ba = a; char e2[200]; GkJ *brains = gkj_parse(ba, gk_brains_text(), e2, sizeof e2); const GkJ *th = gk_obj(x, in, "", "things"); GkJ *T = gkj_sub(a, def, "things", 'o');
     if (!brains) { gk_fail(x, "build with build.sh", "brains.json: %s", e2); return NULL; }
+    if (!th && !gkj_get(in, "win") && !gkj_get(in, "waves") && !grid && strcmp(kind, "arena")) th = gkj_parse(ba, "{\"exit\":{\"role\":\"goal\"}}", e2, sizeof e2);      /* pedido minimo: chegar a saida ja e um jogo */
     if (th) for (const GkJ *k = th->kid; k; k = k->next) {
         snprintf(P, sizeof P, "things.%.40s", k->key); const char *role = gk_str(k, "role", ""); int r = 0; while (r < GR_N && strcmp(role, GK_ROLE[r])) r++;
         if (r == GR_N) { gk_fail(x, "use collect, key, door, enemy, hazard, heal, boost, goal, npc, shop, chest, checkpoint, spawn, block or target", "%s.role: unknown \"%.40s\"", P, role); return NULL; }
