@@ -10,4 +10,6 @@ if not exist "%CLANGCL%" (
     echo build.bat: clang-cl nao encontrado; instale "C++ Clang Compiler for Windows" nas Build Tools.
     exit /b 1
 )
+rem a lista dos modulos (docs/modules.md); o sh vem com o Git for Windows
+sh tools/genmodules.sh || exit /b 1
 "%CLANGCL%" /nologo /O2 /arch:AVX2 /fp:fast /W3 /D_CRT_NONSTDC_NO_WARNINGS /I . /I src /I vk/include src\katana.c /Fe:katana.exe shell32.lib synchronization.lib ws2_32.lib

@@ -20,7 +20,7 @@ sh tools/tooltest/chain.sh ./katana                                             
 ```
 
 The tool is on by default, listed in the prompt by name only (like the other less common tools) and allowed in plan mode, because it changes
-nothing. `KATANA_CHAIN=0` hides it from the prompt. The catalog is inside the binary (`chain_ref.c`); the code search also knows the vocabulary
+nothing. `KATANA_MODULES=-blockchain` hides it from the prompt. The catalog is inside the binary (`chain_ref.c`); the code search also knows the vocabulary
 (`data/coder/kb/concepts/blockchain.kb`).
 
 ## Matrix: level x item x state

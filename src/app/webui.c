@@ -990,6 +990,7 @@ static int web_handle(sock_t s, const char *method, const char *path, const char
     if (!strcmp(method, "POST") || !strcmp(method, "PUT")) { body = srv_body(s, head, hn, hend); if (!body) return 1; }
     Buf b = {0};
     if (get && !strcmp(r, "/state")) { web_state_json(&b); web_json(s, 200, &b); }
+    else if (!strcmp(r, "/modules") && (get || body)) { const int c = srv_mod_switch(body, &b); web_json(s, c, &b); }      /* a lista; com corpo, liga ou desliga */
     else if (get && !strcmp(r, "/sessions")) { web_sessions_json(&b); web_json(s, 200, &b); }
     else if (get && !strcmp(r, "/events")) {
         char f[40], le[40]; unsigned long from = 0;

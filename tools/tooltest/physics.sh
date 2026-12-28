@@ -21,6 +21,6 @@ o=$(run '{"problem":"spin_model","input":{"model":"heisenberg","sites":40,"perio
 o=$(run '{"problem":"surface_code","seconds":2,"input":{"distance":21,"p":0.09,"shots":100000000}}'); has "time limit" "$o" "limited by time"
 a=$(run '{"problem":"surface_code","seed":3,"input":{"distance":3,"p":0.1,"shots":500}}' | grep '^0.1'); b=$(run '{"problem":"surface_code","seed":3,"input":{"distance":3,"p":0.1,"shots":500}}' | grep '^0.1'); N=$((N+1)); if [ -n "$a" ] && [ "$a" = "$b" ]; then echo "ok   same seed, same result"; else echo "FAIL same seed: [$a] [$b]"; F=$((F+1)); fi
 o=$("$K" tool ToolSearch '{"query":"quantum physics simulation"}' 2>/dev/null); has "ToolSearch finds it" "$o" "Physics"
-o=$(KATANA_PHYSICS=0 "$K" tool ToolSearch '{"query":"quantum physics simulation"}' 2>/dev/null); hasnt "KATANA_PHYSICS=0 hides it" "$o" '"name": "Physics"'
+o=$(KATANA_MODULES=-physics "$K" tool ToolSearch '{"query":"quantum physics simulation"}' 2>/dev/null); hasnt "KATANA_MODULES=-physics hides it" "$o" '"name": "Physics"'
 if [ "$2" = selftest ]; then "$K" physics selftest || F=$((F+1)); N=$((N+1)); fi
 echo "$N checks, $F failed"; [ "$F" = 0 ]
