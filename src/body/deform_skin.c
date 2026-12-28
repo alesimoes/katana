@@ -45,7 +45,7 @@ static int bd_paired(int role) { return role >= BR_CLAV && role <= BR_FOOT; }
 static BdV bd_joint_bind(const BdRig *r, int j) { BdM b; bm_inv(&r->ibm[j], &b); return bv(b.m[3], b.m[7], b.m[11]); }
 /* t ao longo do eixo da parte (0 = inicio, 1 = fim), sem corte, e distancia ao eixo */
 static double bd_limb_t(const BdLimb *l, BdV p, double *dist) { const BdV d = bv_sub(l->b, l->a); const double t = bv_dot(bv_sub(p, l->a), d) / (bv_dot(d, d) + 1e-12); if (dist) *dist = bv_dist(p, bv_mad(l->a, d, bd_clamp(t, 0, 1))); return t; }
-static const char g_bd_model_next[] = "leave \"model\" out to use the built-in figure, or send a .glb with one skinned mesh";
+static const char g_bd_model_next[] = "send a .glb with a skeleton and a skinned mesh";
 
 static BdRig *bd_rig_new(BdGlb *g) {
     BdRig *r = BD_NEW(BdRig, 1); r->g = g; const BdJ *nodes = bj_get(g->root, "nodes"), *meshes = bj_get(g->root, "meshes"), *skins = bj_get(g->root, "skins");
@@ -61,6 +61,8 @@ static BdRig *bd_rig_new(BdGlb *g) {
     for (int j = 0; j < r->nj; j++) { const int n = (int)jo->v[j]->n; if (n < 0 || n >= r->nn) bd_fail(g_bd_bad, "\"model\": joint %d is not a node", j); r->jn[j] = n; n2j[n] = j; r->ibm[j] = bm_id(); }
     if (bj_get(sk, "inverseBindMatrices")) { const double *d = bd_acc_read(g, bj_i(sk, "inverseBindMatrices", -1), 16, &c); if (c < r->nj) bd_fail(g_bd_bad, "\"model\": too few inverse bind matrices"); for (int j = 0; j < r->nj; j++, d += 16) r->ibm[j] = (BdM){{d[0], d[4], d[8], d[12], d[1], d[5], d[9], d[13], d[2], d[6], d[10], d[14]}}; }
     for (int j = 0; j < r->nj; j++) { int p = r->par[r->jn[j]]; while (p >= 0 && n2j[p] < 0) p = r->par[p]; r->jpar[j] = p < 0 ? -1 : n2j[p]; bd_name_role(bj_s(nodes->v[r->jn[j]], "name", ""), &r->role[j], &r->side[j]); const char *ro = bj_s(bj_get(nodes->v[r->jn[j]], "extras"), "role", ""); for (size_t k = 0; k < sizeof g_bd_roles / sizeof *g_bd_roles; k++) if (!strcmp(ro, g_bd_roles[k].s)) r->role[j] = g_bd_roles[k].r; }
+    int chest = 0; for (int j = 0; j < r->nj; j++) chest |= r->role[j] == BR_CHEST;      /* spine_01..03 sem osso de peito: o que segura pescoco ou claviculas e o peito */
+    if (!chest) for (int j = 0; j < r->nj; j++) { const int p = r->jpar[j]; if (p >= 0 && (r->role[j] == BR_NECK || r->role[j] == BR_CLAV) && r->role[p] == BR_SPINE) r->role[p] = BR_CHEST; }
     for (int pass = 0; pass < r->nj; pass++) { int ch = 0; for (int j = 0; j < r->nj; j++) if (r->role[j] == BR_NONE && r->jpar[j] >= 0 && r->role[r->jpar[j]] != BR_NONE) { r->role[j] = r->role[r->jpar[j]]; if (r->side[j] < 0) r->side[j] = r->side[r->jpar[j]]; ch = 1; } if (!ch) break; }
     for (int j = 0; j < r->nj; j++) { if (r->side[j] < 0) r->side[j] = bd_joint_bind(r, j).x < 0; if (!bd_paired(r->role[j])) r->side[j] = 0; }
     /* malhas da pele escolhida, todas juntas */
