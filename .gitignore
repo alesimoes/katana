@@ -35,5 +35,7 @@ katana-cuda
 desktop-qt/packaging/tools/*.AppImage
 tmp-pqc/
 tools/mathtest/mathtest
+tools/forensictest/forensictest
+tools/forensictest/forensictest-asan
 tools/deformtest/deformtest
 nettest.*/
