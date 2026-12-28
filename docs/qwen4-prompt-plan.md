@@ -261,6 +261,59 @@ accents; one commit per step; built by one agent, reviewed by another (engine wo
 - **Accept.** Byte-identical to the unstaggered path in the test above; prompt >= 65.0 on L and >= 74.8 on S (three
   alternated warm rounds, method of the plan section 1); generation unchanged within 2%.
 
+### P3 item 5 / P4, done on 2026-12-27: the batch attention layer without round trips in the middle
+
+Items 1-4 of the list above went in on 2026-12-13 without the two-pass stagger. Item 5 is in `src/engine/vk_q4att.c`,
+bit `QO_ACH = 16384` of `KATANA_Q4_OPT` (on in the default mask; without the bit the path is the previous one).
+**Not run on the real model, nothing measured.**
+
+Before, an attention layer of the batch that ran whole on the card still had three waits besides the FFN read: the
+block input came down (`Xb`, 2 MB at 256 tokens); the `ik` product of the indexer ran on the CPU from it (or, for a
+matrix in the batched q4mv registry, uploaded the same input again and read the result); and the new KV rows were read
+at the end, with the card idle while the CPU converted them. Now:
+
+- The block input stays on the card (`q4g_ach_ok`, called by `q4g_hcr_n`). Matrices of the batched product read the
+  transposed copy the mixer leaves in the product input, as before. Matrices of the q4mv read `bXb` on the card and
+  their output is transposed there (`q4g_ach_mv`).
+- One small read is left in the middle: the `ik` output, `[B][ihd]` (128 KB at 256 tokens). The block keys are still
+  closed on the CPU by the same code (`q4_ik_acc`: sum, mean, norm, RoPE). The shader form of the plan ("later
+  version") was not done: it would change the key arithmetic.
+- The new rows of the KV mirror are copied on the card to `bK`/`bV` (free after `qkv_post`) and come down in the FFN
+  read of the same layer (`kvk_buf_readv` in `q4g_hcr_n`), with no wait of their own. This part does not depend on the
+  first one: it applies whenever the attention output goes to the mixer on the card.
+
+What changes in the arithmetic: nothing for matrices the batch already computed on the card (same kernel, same input).
+An indexer matrix that the batch computed on the CPU moves to the q4mv of the card, using the copy the one-token sparse
+attention already has in VRAM (`q4g.l[l].iq`/`ik`). On Qwen4 that is `ik` (128 x 2048, BF16); `iq` (512 rows) was
+already in the batched product. The last bits of that output change (other summation order), and with them the last
+bits of the block keys; the chosen positions change only on a near tie of the block top-k. The layer keeps the previous
+path when q/k/v would run on the CPU, when the one-token copy of `ik`/`iq` is not in VRAM, when the indexer runs on the
+CPU, and under `q4bdiff`/`q4check` state capture (which needs `Xb`).
+
+Counters: line "cadeia da atencao" of `q4g_batch_stats` (layer-passes without the input read, how many of them moved
+`ik` from the CPU to the card, layer-passes with the KV rows in the FFN read).
+
+Checked on the tiny models only (`tools/tinymodel/qwen4exp_test.sh`, all cases pass): logits byte-identical to the
+build without this change and to the bit off, in the `--mm` shapes and in a width-128 one (`--dim 128`,
+`KATANA_Q4_MVROWS=128`), the only tiny shape where the attention output goes through the batched product while the
+mixers stay in the q4mv, as on Qwen4; that case is in the test script and requires the first and third counters above zero and no row read apart. On
+the tiny model the `ik` move from the CPU to the card did not change any logit; on the real model it may change the
+last bits, as described above.
+
+Independent review (2026-12-28). No path skips the FFN read that brings the pending KV rows down, and nothing reads
+those rows of the CPU cache before it (`q4g_kv_up` only takes rows below the batch start; prefix save runs after the
+batch). The conditions of `q4g_ach_ok` still match `q4g_att_full` after the vision merge: an image only changes the angle
+rows (`q4g_angles`), and the block keys take their position from the same `q4_rope`. One fix: with a specialization
+adapter (`W->lr`) the one-token copy (mode 3) is refused, as `q4g_xfind` already does, because the batched q4mv does
+not add the adapter (no adapter targets `iq`/`ik` today). The test script gained `--ihd 64` (`iq` in the batched product
+and `ik` in the q4mv, the Qwen4 combination), `--ihd 128` (`ik` in the batched product too, which overwrites the
+borrowed `bXb`), an image in the width-128 shape, and a prefix save/restore that reads the KV rows back from the CPU
+cache (checked against a build that drops those rows: 0 of 4 tokens equal, 4 of 4 with the real one). Mode 2 of the keys cannot happen today: `iq`/`ik` are never in the q4mv registry. `q4bdiff` cannot check this path
+(state capture turns it off): on the real model compare with `q4bench ... 16383 32767`.
+
+Left of P4, no design yet: the mixer reads (2.27 ms/token in the 12-12 profile) and what the attention split of
+12-13 shows after the core fix (projections and `qkv_post`, indexer `iq` + `att_isel`).
+
 ### P4. Dense chain (after the step 0 split of the attention time)
 
 After P3 the card is the limit and the dense chain is 60% of its work. Known items: the attention layers (3.24

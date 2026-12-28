@@ -49,6 +49,7 @@ static int q4_card;
 /* menor linha de chave do indice (q->ikey) gravada pela CPU desde a ultima subida para a placa (atencao esparsa de um token na placa) */
 static int q4_ikdirty;
 static int q4g_att_full(Model *m, int l, const float *Xb, float *out, int pos0, int B, XQ *xqs);
+static void q4g_ach_done(void);        /* src/engine/vk_q4att.c */
 static int q4g_att_n(Model *m, int l, const float *qq, const float *QG, const int *sel, const int *nsel, int scap, int pos0, int B, float *O, int card);
 static int q4g_moe_n(Model *m, const Layer *L, int l, const float *Xb, const float *LG, int B, float *out, XQ *xqs, int *prep);
 
@@ -570,21 +571,14 @@ static void q4_attn_job(void *cx, int t0, int t1) {
 }
 /* chaves: q/k com norma e RoPE (qq, K), k e v no cache KV, chave do indice (IK somada no bloco; bloco completo vira chave).
    Separado do nucleo: a atencao de um token na placa (regime em que o indice ve tudo) so precisa disto na CPU */
-/* kv = 0: q/k ja passaram pela norma e RoPE e o cache ja foi gravado (lote com a atencao toda na placa): so o indice */
-static void q4_att_keys_kv(Model *m, int l, const float *Xb, const float *QG, float *K, const float *V, float *qq, int pos0, int B, XQ *xqs, int *prep, int kv) {
+/* indice: soma as k cruas (IK [B][ihd]) do bloco; bloco completo vira chave (media, norma, RoPE da primeira posicao) */
+static void q4_ik_acc(Model *m, int l, const float *IK, int pos0, int B) {
     const Config *c = &m->cfg;
     Q4 *q = m->q4;
-    const Layer *L = &m->layers[l];
     const Q4L *Q = &q->l[l];
-    const int d = c->dim, kvd = c->n_kv * c->hd, ih = q->ihd;
-    float *IK = q4_scr(14, (size_t)B * ih);
-    ln_mul(q4_card, IK, &Q->ik, Xb, xqs, prep, B, ih, d);
-    Q4Nj nj = { m, L, QG, qq, K, pos0 };
-    if (kv) { if ((q4_opt & QO_PAR) && B > 1) pool_for(q4_attn_job, &nj, B, 1); else q4_attn_job(&nj, 0, B); }
+    const int ih = q->ihd;
     for (int t = 0; t < B; t++) {
         const int pos = pos0 + t;
-        if (kv) qn_kv_put(m, L, pos, K + (size_t)t * kvd, V + (size_t)t * kvd);
-        /* indice: soma as k cruas do bloco; bloco completo vira chave (media, norma, RoPE da primeira posicao) */
         float *acc = q->iacc + (size_t)Q->ia * ih;
         if (pos % q->ratio == 0) memset(acc, 0, ih * sizeof(float));
         for (int i = 0; i < ih; i++) acc[i] += IK[(size_t)t * ih + i];
@@ -596,6 +590,20 @@ static void q4_att_keys_kv(Model *m, int l, const float *Xb, const float *QG, fl
             q4_rope(m, key, pos - (q->ratio - 1));
         }
     }
+}
+/* kv = 0: q/k ja passaram pela norma e RoPE e o cache ja foi gravado (lote com a atencao toda na placa): so o indice */
+static void q4_att_keys_kv(Model *m, int l, const float *Xb, const float *QG, float *K, const float *V, float *qq, int pos0, int B, XQ *xqs, int *prep, int kv) {
+    const Config *c = &m->cfg;
+    Q4 *q = m->q4;
+    const Layer *L = &m->layers[l];
+    const Q4L *Q = &q->l[l];
+    const int d = c->dim, kvd = c->n_kv * c->hd, ih = q->ihd;
+    float *IK = q4_scr(14, (size_t)B * ih);
+    ln_mul(q4_card, IK, &Q->ik, Xb, xqs, prep, B, ih, d);
+    Q4Nj nj = { m, L, QG, qq, K, pos0 };
+    if (kv) { if ((q4_opt & QO_PAR) && B > 1) pool_for(q4_attn_job, &nj, B, 1); else q4_attn_job(&nj, 0, B); }
+    for (int t = 0; kv && t < B; t++) qn_kv_put(m, L, pos0 + t, K + (size_t)t * kvd, V + (size_t)t * kvd);
+    q4_ik_acc(m, l, IK, pos0, B);
 }
 static void q4_att_keys(Model *m, int l, const float *Xb, const float *QG, float *K, const float *V, float *qq, int pos0, int B, XQ *xqs, int *prep) {
     q4_att_keys_kv(m, l, Xb, QG, K, V, qq, pos0, B, xqs, prep, 1);
@@ -688,7 +696,9 @@ static void q4_att(Model *m, int l, const float *Xb, float *out, int pos0, int B
     const Layer *L = &m->layers[l];
     const int d = c->dim, hd = c->hd, kvd = c->n_kv * hd, qd = c->n_heads * hd;
     float *QG = q4_scr(8, (size_t)B * 2 * qd), *K = q4_scr(9, (size_t)B * kvd), *V = q4_scr(10, (size_t)B * kvd), *O = q4_scr(11, (size_t)B * qd);
-    if (q4_card && q4g_att_full(m, l, Xb, out, pos0, B, xqs)) return;      /* atencao toda na placa */
+    const int full = q4_card && q4g_att_full(m, l, Xb, out, pos0, B, xqs);      /* atencao toda na placa */
+    q4g_ach_done();
+    if (full) return;
     int prep = 0;
     double tk = q4_tick(-1, 0);
     /* com a placa: q, k e v na placa quando estao na VRAM; o que nao estiver vai pela CPU */
@@ -1014,6 +1024,7 @@ static void q4_opts(void) {
 
 #include "vk_qwen4exp.c"        /* geracao com os mixers e o DeltaNet na placa */
 #include "vk_q4spec.c"          /* passada de K posicoes (geracao especulativa) */
+#include "vk_q4att.c"           /* lote: camada de atencao sem idas e voltas no meio (bit QO_ACH) */
 static void qn_layers_n(Model *m, int l0, int l1, int pos0, int B, float *X, const int *toks, int qd);     /* src/engine/forward.c */
 
 /* ---- B tokens (B <= Q4_BMAX) a partir de pos0: deixa em m->x a entrada da projecao final do ultimo ----
@@ -1034,7 +1045,9 @@ static void q4_batch(Model *m, const int *toks, int B, int pos0, int card) {
     q4_card = card;
     q4_resm = m;
     if (q4_res_card()) q4g_res_io(X, B, 1);         /* o residual sobe uma vez e fica na placa ate o fim do lote */
+    q4a.pos0 = pos0; q4a.on = q4a.used = 0;
     qn_layers_n(m, 0, c->n_layers, pos0, B, X, toks, card);
+    q4g_ach_flush(m);
     if (q4_res_card()) q4g_res_io(X, B, 0);
     q4_card = 0;
     if (card) { q4g.nb_tok += B; q4g.nb_pass++; }
