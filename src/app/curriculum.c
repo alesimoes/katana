@@ -2540,6 +2540,21 @@ static void cu_gen(FILE *f, long n, uint64_t seed, const int *w, int wsum, const
     }
     if (chdir(cwd0) != 0) {}
 }
+#include "app/curriculum_fail.c"      /* falhas das sessoes reais -> pesos das familias (--failures) */
+/* pesos padrao: so as familias do motor de cenarios (x-*), na proporcao do conjunto v4. As familias de molde (brief-*, skill-*,
+   mcp-*, mixed) continuam no binario e saem quando sao pedidas pelo nome em --families: as nove que tinham uma sequencia so ou
+   uma primeira ferramenta so foram passadas para x-mcp, x-ability e x-make */
+static void cu_default_weights(int *w) {
+    static const struct { const char *nm; int w; } defw[] = {{"x-fix", 24}, {"x-add", 16}, {"x-rename", 14}, {"x-find", 10}, {"x-explain", 10}, {"x-run", 8}, {"x-config", 24}, {"x-clean", 18}, {"x-investigate", 8},
+        {"x-web", 26}, {"x-concept", 58}, {"x-tools", 36}, {"x-skill", 10}, {"x-rare", 95}, {"x-ps1", 22}, {"x-mcp", 60}, {"x-ability", 30}, {"x-make", 40}, {"x-docs", 30}, {"x-find6", 30}, {"x-batch", 20}, {"x-script", 20}, {"x-symbols", 40}, {"x-find7", 25}, {"x-place", 20}, {"x-cursor", 15}, {"x-katananotes", 7},
+        {"x-nav", 40}, {"x-ctx", 100}, {"x-ctxlimits", 20}, {"x-notes", 15}, {"x-plan", 5}, {"x-multi", 25},
+        {"x-term", 30}, {"x-stuck", 24}, {"x-replan", 4}, {"x-planrun", 5},
+        {"x-math", 45}, {"x-crypto", 45}, {"x-algo", 50}, {"x-game", 14}, {"x-ctxfollow", 20}, {"x-ctxnone", 15}, {"x-findings", 25}};      /* as familias do plano e das notas do plano pesam de um terco a metade do que pesavam: TodoWrite abaixo de 10% das chamadas */
+    for (int i = 0; i < CU_NFAM; i++) {
+        w[i] = 0;
+        for (int k = 0; k < CU_N(defw); k++) if (!strcmp(g_cu_fams[i].name, defw[k].nm)) w[i] = defw[k].w;
+    }
+}
 static int curriculum_main(int argc, char **argv) {
     /* o gerador e o check rodam ferramentas do motor: nada aqui pergunta ao usuario (um item ask: sem terminal e recusado, que e o caso "nao") */
     if (!freopen("/dev/null", "r", stdin)) {}
@@ -2549,6 +2564,19 @@ static int curriculum_main(int argc, char **argv) {
     if (argc >= 1 && !strcmp(argv[0], "variety")) return cu_variety_main(argc - 1, argv + 1);
     if (argc >= 1 && !strcmp(argv[0], "matrix")) return cu_matrix_main(argc - 1, argv + 1);
     if (argc >= 1 && !strcmp(argv[0], "show")) return cu_show_main(argc - 1, argv + 1);
+    if (argc >= 1 && !strcmp(argv[0], "failures")) {
+        CuFail F = {0}; int w[CU_NFAM], any = 0; double days = 30;
+        for (int i = 1; i + 1 < argc; i++) if (!strcmp(argv[i], "--days")) days = atof(argv[i + 1]);
+        for (int i = 1; i < argc; i++) {
+            if (!strcmp(argv[i], "--days")) { i++; continue; }
+            if (!cf_source(&F, argv[i], days)) return 1;
+            any = 1;
+        }
+        if (!any && !cf_source(&F, "auto", days)) return 1;
+        cu_default_weights(w);
+        cf_apply(&F, w);
+        return 0;
+    }
     if (argc >= 2 && (!strcmp(argv[0], "stats") || !strcmp(argv[0], "check"))) {
         char full[4400];
         if (!realpath(argv[1], full)) { fprintf(stderr, "curriculum: nao abri %s\n", argv[1]); return 1; }
@@ -2564,35 +2592,28 @@ static int curriculum_main(int argc, char **argv) {
     }
     if (argc < 1 || argv[0][0] == '-') {
         fprintf(stderr, "uso: katana curriculum <saida.jsonl> [--n N] [--seed S] [--families a,b=2,...] [--lang pt,en] [--holdout F.jsonl]\n"
+                        "         [--failures auto|PASTA|SESSAO.ksess|ACHADOS.jsonl]... [--failures-days N]\n"
+                        "     katana curriculum failures [FONTE...] [--days N]\n"
                         "     katana curriculum stats <arquivo>\n     katana curriculum check <arquivo> [--all] [--coverage]\nfamilias:");
         for (int i = 0; i < CU_NFAM; i++) fprintf(stderr, " %s", g_cu_fams[i].name);
         fprintf(stderr, "\n");
-        return 1;
+        return argc >= 1 && !strcmp(argv[0], "--help") ? 0 : 1;      /* o specialize pergunta por --help se o subcomando existe */
     }
     const char *outp = argv[0], *hold = NULL, *fams = NULL, *langs = "pt,en";
-    long n = 1000; uint64_t seed = 1;
+    long n = 1000; uint64_t seed = 1; double fdays = 30; const char *fsrc[16]; int nfs = 0;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--n") && i + 1 < argc) n = atol(argv[++i]);
         else if (!strcmp(argv[i], "--seed") && i + 1 < argc) seed = strtoull(argv[++i], NULL, 10);
         else if (!strcmp(argv[i], "--families") && i + 1 < argc) fams = argv[++i];
         else if (!strcmp(argv[i], "--lang") && i + 1 < argc) langs = argv[++i];
         else if (!strcmp(argv[i], "--holdout") && i + 1 < argc) hold = argv[++i];
+        else if (!strcmp(argv[i], "--failures") && i + 1 < argc && nfs < 16) fsrc[nfs++] = argv[++i];
+        else if (!strcmp(argv[i], "--failures-days") && i + 1 < argc) fdays = atof(argv[++i]);
         else { fprintf(stderr, "curriculum: opcao desconhecida %s\n", argv[i]); return 1; }
     }
     int w[CU_NFAM]; int wsum = 0;
-    /* pesos padrao: so as familias do motor de cenarios (x-*), na proporcao do conjunto v4. As familias de molde (brief-*, skill-*,
-       mcp-*, mixed) continuam no binario e saem quando sao pedidas pelo nome em --families: as nove que tinham uma sequencia so ou
-       uma primeira ferramenta so foram passadas para x-mcp, x-ability e x-make */
-    static const struct { const char *nm; int w; } defw[] = {{"x-fix", 24}, {"x-add", 16}, {"x-rename", 14}, {"x-find", 10}, {"x-explain", 10}, {"x-run", 8}, {"x-config", 24}, {"x-clean", 18}, {"x-investigate", 8},
-        {"x-web", 26}, {"x-concept", 58}, {"x-tools", 36}, {"x-skill", 10}, {"x-rare", 95}, {"x-ps1", 22}, {"x-mcp", 60}, {"x-ability", 30}, {"x-make", 40}, {"x-docs", 30}, {"x-find6", 30}, {"x-batch", 20}, {"x-script", 20}, {"x-symbols", 40}, {"x-find7", 25}, {"x-place", 20}, {"x-cursor", 15}, {"x-katananotes", 7},
-        {"x-nav", 40}, {"x-ctx", 100}, {"x-ctxlimits", 20}, {"x-notes", 15}, {"x-plan", 5}, {"x-multi", 25},
-        {"x-term", 30}, {"x-stuck", 24}, {"x-replan", 4}, {"x-planrun", 5},
-        {"x-math", 45}, {"x-crypto", 45}, {"x-algo", 50}, {"x-game", 14}, {"x-ctxfollow", 20}, {"x-ctxnone", 15}, {"x-findings", 25}};      /* as familias do plano e das notas do plano pesam de um terco a metade do que pesavam: TodoWrite abaixo de 10% das chamadas */
-    for (int i = 0; i < CU_NFAM; i++) {
-        const char *nm = g_cu_fams[i].name;
-        w[i] = 0;
-        if (!fams) for (int k = 0; k < CU_N(defw); k++) if (!strcmp(nm, defw[k].nm)) w[i] = defw[k].w;
-    }
+    memset(w, 0, sizeof w);
+    if (!fams) cu_default_weights(w);
     if (fams) {
         const int k = cu_count(fams, ',');
         for (int i = 0; i < k; i++) {
@@ -2602,6 +2623,11 @@ static int curriculum_main(int argc, char **argv) {
             if (fi < 0) { fprintf(stderr, "curriculum: familia desconhecida %s\n", p); return 1; }
             w[fi] = wt;
         }
+    }
+    if (nfs) {                               /* antes de o gerador trocar o HOME */
+        CuFail F = {0};
+        for (int i = 0; i < nfs; i++) if (!cf_source(&F, fsrc[i], fdays)) return 1;
+        cf_apply(&F, w);
     }
     for (int i = 0; i < CU_NFAM; i++) wsum += w[i];
     if (wsum <= 0) { fprintf(stderr, "curriculum: nenhuma familia com peso\n"); return 1; }
