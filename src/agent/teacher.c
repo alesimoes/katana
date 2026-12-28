@@ -160,11 +160,9 @@ static void tch_sys(const char *sys, Buf *o) {
    ids/nid: identificadores das chamadas, na ordem. Devolve o numero de blocos */
 static int tch_asst_blocks(const Config *c, const char *s, int midx, Buf *o, char ids[][40], int *nid) {
     const int g4 = c->chat_fmt == 8, glm = c->chat_fmt == 10 && c->glm_args;
-    const char *th = strstr(s, g4 ? "<channel|>" : "</think>");
-    const char *body = th ? th + (g4 ? 10 : 8) : s;
-    const int g4_native = g4 && strstr(body, "<|tool_call>") != NULL;
-    const char *open_t = g4_native ? "<|tool_call>" : "<tool_call>", *close_t = g4_native ? "<tool_call|>" : "</tool_call>";
-    const char *fc = strstr(body, open_t);
+    const char *th = dl_after_think(s), *body = th ? th : s;
+    const char *open_t, *close_t, *fc = tc_first(body, &open_t, &close_t);
+    const int g4_native = g4 && !strcmp(open_t, dl_call_open());
     const char *te = fc ? fc : body + strlen(body);
     int nb = 0;
     while (body < te && (unsigned char)*body <= ' ') body++;
@@ -205,8 +203,6 @@ static const char *tch_opaque_for(int idx, const char *txt) {
    text, tool_call (id, name, arguments), tool_result (id, content) e opaque (data). Regras garantidas aqui: papeis
    alternados (falas seguidas do mesmo papel viram uma), todo tool_call com o seu tool_result logo depois, nenhuma fala vazia */
 static void tch_messages(const Config *c, const AHist *h, Buf *o) {
-    const int g4 = c->chat_fmt == 8;
-    const char *ro = g4 ? "<|tool_response>" : "<tool_response>\n", *rc = g4 ? "<tool_response|>" : "\n</tool_response>";
     static char ids[64][40];
     int nid = 0, n = 0; char last = 0;
 #define TCH_OPEN(role) do { if (last != (role)) { if (last) buf_str(o, "]}, "); buf_str(o, (role) == 'a' ? "{\"role\": \"assistant\", \"content\": [" : "{\"role\": \"user\", \"content\": ["); last = (role); n = 0; } } while (0)
@@ -231,14 +227,8 @@ static void tch_messages(const Config *c, const AHist *h, Buf *o) {
             nid = nn; memcpy(ids, nids, sizeof ids);
         } else if (r == 't') {
             TCH_OPEN('u');
-            int j = 0;
-            for (const char *p = strstr(s, ro); p; p = strstr(p, ro)) {
-                p += strlen(ro);
-                const char *e = strstr(p, rc);
-                if (!e) e = p + strlen(p);
-                if (j < nid) TCH_RESULT(ids[j], p, (size_t)(e - p)); else TCH_TEXT(p, (size_t)(e - p));
-                j++; p = e;
-            }
+            int j = 0; TrRes tr;
+            for (const char *p = s; trn_next(&p, &tr); j++) { if (j < nid) TCH_RESULT(ids[j], tr.b, (size_t)(tr.be - tr.b)); else TCH_TEXT(tr.b, (size_t)(tr.be - tr.b)); }
             for (; j < nid; j++) TCH_RESULT(ids[j], "(no result recorded)", 20);
             if (!n) TCH_TEXT(*s ? s : "(empty)", *s ? strlen(s) : 7);
             nid = 0;
@@ -426,20 +416,17 @@ static int teacher_turn(const Config *c, const char *sys, const AHist *slog, con
     const size_t think_n = a.n;
     if (text.n) buf_add(&a, text.p, text.n);
     for (int i = 0; i < ntu; i++) {
-        if (!g4) {
-            const char tail = a.n ? a.p[a.n - 1] : '\n';
-            if (i > 0) buf_str(&a, "\n"); else if (tail != '\n') buf_str(&a, c->chat_fmt == 10 ? "\n" : "\n\n");
-        }
+        buf_str(&a, tc_sep(i, text.n ? a.p[a.n - 1] : '\n'));      /* separador antes da chamada, como o template escreve */
         char *args = NULL;
         if (tu[i].in && tu[i].ine) { const size_t l = (size_t)(tu[i].ine - tu[i].in); args = xalloc(l + 1, 1); memcpy(args, tu[i].in, l); }
         im_call(c, &a, tu[i].name, args ? args : "{}");
         free(args);
     }
-    const char *pre = g4 ? think_pre() : think_pre();
+    const char *pre = think_pre();
     const size_t pl = strlen(pre);
     size_t skip = a.p && pl <= a.n && !strncmp(a.p, pre, pl) ? pl : 0;
     /* gemma4 com raciocinio: depois de resultados o prompt ja abriu o canal de pensamento; a fala so o continua */
-    if (g4 && g4_think() && slog->n && slog->v[slog->n - 1].role == 't' && a.p && a.n >= 18 && !strncmp(a.p, "<|channel>thought\n", 18)) skip = 18;
+    if (trn_inturn() && *g_dlf.res_after && slog->n && slog->v[slog->n - 1].role == 't' && a.p && !strncmp(a.p, g_dlf.res_after, strlen(g_dlf.res_after))) skip = strlen(g_dlf.res_after);
     buf_clear(reply);
     buf_add(reply, a.p + skip, a.n - skip);
     fprintf(stderr, "%s[teacher %s: %ld tokens in (%ld cached), %ld out, %.1f s]%s\n", CE(C_DIM), g_tch_model[0] ? g_tch_model : "default", tin, tread, tout, now_sec() - t0, CE(C_RESET));

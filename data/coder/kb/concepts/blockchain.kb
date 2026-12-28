@@ -1,0 +1,310 @@
+# Blockchain and distributed systems concepts (source seed unless noted). Format: see README.md
+
+concept BLOCKCHAIN
+  category DATA
+  canonical blockchain
+  term pt cadeia de blocos 1.0
+  term pt blockchain 0.95
+  term pt bloco 0.9
+  term pt altura do bloco 0.85
+  term pt reorganizacao da cadeia 0.8
+  term en blockchain 1.0
+  term en chain of blocks 0.95
+  term en block header 0.9
+  term en block height 0.85
+  term en chain reorg 0.8
+  term code blockchain 0.95
+  term code block_header 0.91
+  term code block_hash 0.87
+  term code prev_hash 0.83
+  term code block_height 0.79
+  term code reorg 0.75
+  term code genesis 0.71
+  action append
+  action verify
+  related MERKLE_TREE 0.7
+  related CONSENSUS_PROTOCOL 0.7
+  related HASH_FUNCTION 0.5
+  source seed
+  note ChainLab op ref lists the subjects by level
+end
+
+concept MERKLE_TREE
+  category ALGORITHM
+  canonical merkle_tree
+  term pt arvore de merkle 1.0
+  term pt prova de inclusao 0.95
+  term pt raiz de merkle 0.9
+  term pt arvore patricia 0.85
+  term pt arvore verkle 0.8
+  term en merkle tree 1.0
+  term en merkle proof 0.95
+  term en merkle root 0.9
+  term en inclusion proof 0.85
+  term en patricia trie 0.8
+  term en verkle tree 0.75
+  term code merkle 0.95
+  term code merkle_root 0.91
+  term code merkle_proof 0.87
+  term code mpt 0.83
+  term code trie_root 0.79
+  term code state_root 0.75
+  term code verkle 0.71
+  action hash
+  action verify
+  related HASH_FUNCTION 0.7
+  related BLOCKCHAIN 0.6
+  source seed
+end
+
+concept CONSENSUS_PROTOCOL
+  category NETWORK
+  canonical consensus_protocol
+  term pt consenso 1.0
+  term pt consenso bizantino 0.95
+  term pt tolerancia a falhas bizantinas 0.9
+  term pt quorum 0.85
+  term pt finalidade 0.8
+  term pt troca de visao 0.75
+  term en consensus 1.0
+  term en byzantine consensus 0.95
+  term en byzantine fault tolerance 0.9
+  term en quorum 0.85
+  term en finality 0.8
+  term en view change 0.75
+  term code consensus 0.95
+  term code pbft 0.91
+  term code bft 0.87
+  term code tendermint 0.83
+  term code hotstuff 0.79
+  term code quorum 0.75
+  term code prevote 0.71
+  term code precommit 0.67
+  term code view_change 0.63
+  action vote
+  action commit
+  related BLOCKCHAIN 0.6
+  related PEER_DISCOVERY 0.4
+  source seed
+end
+
+concept PROOF_OF_WORK
+  category ALGORITHM
+  canonical proof_of_work
+  term pt prova de trabalho 1.0
+  term pt mineracao 0.95
+  term pt dificuldade da mineracao 0.9
+  term en proof of work 1.0
+  term en mining 0.95
+  term en mining difficulty 0.9
+  term code pow 0.95
+  term code nonce_search 0.91
+  term code nbits 0.87
+  term code mine_block 0.83
+  term code difficulty_target 0.79
+  term code retarget 0.75
+  action mine
+  action verify
+  related CONSENSUS_PROTOCOL 0.6
+  related HASH_FUNCTION 0.5
+  source seed
+  note nonce de cifra e outro assunto
+end
+
+concept PROOF_OF_STAKE
+  category ALGORITHM
+  canonical proof_of_stake
+  term pt prova de participacao 1.0
+  term pt validador 0.95
+  term pt corte de garantia 0.9
+  term en proof of stake 1.0
+  term en validator set 0.95
+  term en slashing 0.9
+  term en staking 0.85
+  term code pos 0.95
+  term code staking 0.91
+  term code validator_set 0.87
+  term code slashing 0.83
+  term code attestation 0.79
+  term code proposer 0.75
+  action stake
+  action slash
+  related CONSENSUS_PROTOCOL 0.6
+  source seed
+end
+
+concept PEER_DISCOVERY
+  category NETWORK
+  canonical peer_discovery
+  term pt rede entre pares 1.0
+  term pt tabela hash distribuida 0.95
+  term pt difusao por boato 0.9
+  term pt descoberta de pares 0.85
+  term en peer to peer 1.0
+  term en distributed hash table 0.95
+  term en gossip 0.9
+  term en peer discovery 0.85
+  term code p2p 0.95
+  term code dht 0.91
+  term code kademlia 0.87
+  term code kbucket 0.83
+  term code find_node 0.79
+  term code gossip 0.75
+  term code peer_id 0.71
+  action find
+  action broadcast
+  related CONSENSUS_PROTOCOL 0.4
+  related BLOCKCHAIN 0.4
+  source seed
+end
+
+concept CRDT
+  category DATA
+  canonical crdt
+  term pt tipo replicado sem conflito 1.0
+  term pt juncao sem conflito 0.95
+  term pt convergencia de replicas 0.9
+  term en conflict free replicated data type 1.0
+  term en convergent replica 0.95
+  term en merge without conflict 0.9
+  term code crdt 0.95
+  term code gcounter 0.91
+  term code pncounter 0.87
+  term code orset 0.83
+  term code lww_register 0.79
+  term code rga 0.75
+  action merge
+  action replicate
+  related LOGICAL_CLOCK 0.6
+  source seed
+end
+
+concept LOGICAL_CLOCK
+  category ALGORITHM
+  canonical logical_clock
+  term pt relogio logico 1.0
+  term pt relogio vetorial 0.95
+  term pt ordem causal 0.9
+  term en logical clock 1.0
+  term en vector clock 0.95
+  term en lamport clock 0.9
+  term en causal order 0.85
+  term code lamport 0.95
+  term code vector_clock 0.91
+  term code vclock 0.87
+  term code hlc 0.83
+  term code happens_before 0.79
+  action compare
+  action merge
+  related CRDT 0.6
+  source seed
+end
+
+concept SMART_CONTRACT
+  category SECURITY
+  canonical smart_contract
+  term pt contrato inteligente 1.0
+  term pt reentrancia 0.95
+  term pt maquina virtual de contrato 0.9
+  term pt custo de gas 0.85
+  term en smart contract 1.0
+  term en reentrancy 0.95
+  term en contract vm 0.9
+  term en gas cost 0.85
+  term code solidity 0.95
+  term code evm 0.91
+  term code reentrancy 0.87
+  term code non_reentrant 0.83
+  term code delegatecall 0.79
+  term code msg_sender 0.75
+  term code sload 0.71
+  term code sstore 0.67
+  action call
+  action review
+  related BLOCKCHAIN 0.6
+  related CHAIN_TRANSACTION 0.5
+  source seed
+  note ChainLab op review e op vm
+end
+
+concept CHAIN_TRANSACTION
+  category DATA
+  canonical chain_transaction
+  term pt transacao na cadeia 1.0
+  term pt saida nao gasta 0.95
+  term pt gasto duplo 0.9
+  term pt fila de transacoes 0.85
+  term en unspent output 1.0
+  term en double spend 0.95
+  term en mempool 0.9
+  term en raw transaction 0.85
+  term code utxo 0.95
+  term code txid 0.91
+  term code sighash 0.87
+  term code mempool 0.83
+  term code gas_price 0.79
+  term code base_fee 0.75
+  term code eip1559 0.71
+  term code tx_nonce 0.67
+  action sign
+  action spend
+  related BLOCKCHAIN 0.6
+  related CRYPTO_WALLET 0.5
+  source seed
+  note transacao de banco de dados: DB_TRANSACTION
+end
+
+concept CRYPTO_WALLET
+  category SECURITY
+  canonical crypto_wallet
+  term pt carteira deterministica 1.0
+  term pt frase mnemonica 0.95
+  term pt carteira de limiar 0.9
+  term pt caminho de derivacao 0.85
+  term en hd wallet 1.0
+  term en mnemonic phrase 0.95
+  term en threshold wallet 0.9
+  term en derivation path 0.85
+  term code bip32 0.95
+  term code bip39 0.91
+  term code bip44 0.87
+  term code mnemonic 0.83
+  term code xprv 0.79
+  term code xpub 0.75
+  term code derivation_path 0.71
+  term code shamir 0.67
+  action derive
+  related CHAIN_TRANSACTION 0.5
+  related DIGITAL_SIGNATURE 0.6
+  source seed
+end
+
+concept CHAIN_SCALING
+  category NETWORK
+  canonical chain_scaling
+  term pt canal de estado 1.0
+  term pt canal de pagamento 0.95
+  term pt fragmentacao da cadeia 0.9
+  term pt disponibilidade de dados 0.85
+  term pt ponte entre cadeias 0.8
+  term en rollup 1.0
+  term en state channel 0.95
+  term en payment channel 0.9
+  term en data availability 0.85
+  term en cross chain bridge 0.8
+  term en fraud proof 0.75
+  term code rollup 0.95
+  term code sequencer 0.91
+  term code htlc 0.87
+  term code fraud_proof 0.83
+  term code calldata_batch 0.79
+  term code blob 0.75
+  term code erasure_code 0.71
+  term code bridge_relayer 0.67
+  action settle
+  action prove
+  related BLOCKCHAIN 0.6
+  related MERKLE_TREE 0.4
+  source seed
+  note fragmentacao de banco de dados e outro assunto
+end

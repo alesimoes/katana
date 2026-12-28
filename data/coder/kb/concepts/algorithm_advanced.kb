@@ -1,0 +1,341 @@
+# Advanced algorithm concepts, used by data/coder/algo/advanced.txt. Format: see README.md
+
+concept CPU_MEMORY_HIERARCHY
+  category SYSTEM
+  canonical cpu_memory_hierarchy
+  term pt hierarquia de memoria 1.00
+  term pt cache do processador 0.95
+  term pt linha de cache 0.90
+  term pt tabela de paginas 0.85
+  term pt coerencia de cache 0.80
+  term en memory hierarchy 1.00
+  term en cpu cache 0.95
+  term en cache line 0.90
+  term en page table 0.85
+  term en branch prediction 0.80
+  term code tlb 1.00
+  term code cacheline 0.95
+  term code prefetch 0.90
+  term code numa 0.85
+  action analyze
+  action measure
+  related MEMORY_ADDRESS 0.4
+  related CACHE 0.4
+  source seed
+end
+
+concept ORDERED_INDEX_STRUCT
+  category DATA
+  canonical ordered_index_struct
+  term pt arvore b 1.00
+  term pt indice ordenado 0.95
+  term pt lista com saltos 0.90
+  term pt arvore lsm 0.85
+  term pt mapa ordenado 0.80
+  term en b-tree 1.00
+  term en ordered index 0.95
+  term en skip list 0.90
+  term en lsm tree 0.85
+  term en ordered map 0.80
+  term code btree 1.00
+  term code skiplist 0.95
+  term code memtable 0.90
+  term code sstable 0.85
+  action insert
+  action search
+  related TREE 0.4
+  related INDEX_DB 0.4
+  source seed
+end
+
+concept RANGE_QUERY_STRUCT
+  category ALGORITHM
+  canonical range_query_struct
+  term pt consulta em intervalo 1.00
+  term pt arvore de segmentos 0.95
+  term pt soma de prefixo 0.90
+  term pt atualizacao em intervalo 0.85
+  term en range query 1.00
+  term en segment tree 0.95
+  term en prefix sum 0.90
+  term en range update 0.85
+  term code fenwick 1.00
+  term code segtree 0.95
+  term code prefix_sum 0.90
+  term code rmq 0.85
+  action query
+  action update
+  related TREE 0.4
+  related AGGREGATION 0.4
+  source seed
+end
+
+concept PROBABILISTIC_STRUCT
+  category DATA
+  canonical probabilistic_struct
+  term pt filtro de bloom 1.00
+  term pt contagem aproximada 0.95
+  term pt estrutura probabilistica 0.90
+  term pt contar distintos 0.85
+  term en bloom filter 1.00
+  term en approximate counting 0.95
+  term en probabilistic structure 0.90
+  term en count distinct 0.85
+  term code bloom 1.00
+  term code hyperloglog 0.95
+  term code hll 0.90
+  term code count_min 0.85
+  action estimate
+  action count
+  related HASH_FUNCTION 0.4
+  related SET_UNIQUE 0.4
+  source seed
+end
+
+concept DATA_COMPRESSION_ALGO
+  category ALGORITHM
+  canonical data_compression_algo
+  term pt codificacao de entropia 1.00
+  term pt codigo de huffman 0.95
+  term pt compressao por dicionario 0.90
+  term pt algoritmo de compressao 0.85
+  term en entropy coding 1.00
+  term en huffman coding 0.95
+  term en dictionary compression 0.90
+  term en compression algorithm 0.85
+  term code huffman 1.00
+  term code lz77 0.95
+  term code rans 0.90
+  term code entropy_coder 0.85
+  action encode
+  action decode
+  related COMPRESSION 0.4
+  source seed
+end
+
+concept COMPUTATIONAL_GEOMETRY
+  category ALGORITHM
+  canonical computational_geometry
+  term pt geometria computacional 1.00
+  term pt fecho convexo 0.95
+  term pt triangulacao de delaunay 0.90
+  term pt ponto no poligono 0.85
+  term pt par mais proximo 0.80
+  term en computational geometry 1.00
+  term en convex hull 0.95
+  term en delaunay triangulation 0.90
+  term en point in polygon 0.85
+  term en closest pair 0.80
+  term code convex_hull 1.00
+  term code delaunay 0.95
+  term code kd_tree 0.90
+  action calculate
+  action intersect
+  related GEOMETRY_MATH 0.4
+  source seed
+end
+
+concept RASTER_RAYTRACE
+  category MEDIA
+  canonical raster_raytrace
+  term pt rasterizacao 1.00
+  term pt tracado de raios 0.95
+  term pt teste de profundidade 0.90
+  term pt renderizador por software 0.85
+  term en rasterization 1.00
+  term en ray tracing 0.95
+  term en depth buffer 0.90
+  term en software renderer 0.85
+  term code zbuffer 1.00
+  term code bvh 0.95
+  term code raycast 0.90
+  term code bresenham 0.85
+  action draw
+  action render
+  related GEOMETRY_MATH 0.4
+  source seed
+end
+
+concept SIGNAL_PROCESSING
+  category MEDIA
+  canonical signal_processing
+  term pt processamento de sinais 1.00
+  term pt transformada de fourier 0.95
+  term pt filtro passa baixa 0.90
+  term pt filtro digital 0.85
+  term pt filtro de kalman 0.80
+  term en signal processing 1.00
+  term en fourier transform 0.95
+  term en low pass filter 0.90
+  term en digital filter 0.85
+  term en kalman filter 0.80
+  term code fft 1.00
+  term code fir 0.95
+  term code iir 0.90
+  term code biquad 0.85
+  action filter
+  action transform
+  related AUDIO_SAMPLE 0.4
+  source seed
+end
+
+concept LOCK_FREE_ALGO
+  category CONCURRENCY
+  canonical lock_free_algo
+  term pt sem bloqueio 1.00
+  term pt estrutura sem trava 0.95
+  term pt roubo de trabalho 0.90
+  term pt ordem de memoria 0.85
+  term pt fila sem trava 0.80
+  term en lock free 1.00
+  term en wait free 0.95
+  term en work stealing 0.90
+  term en memory ordering 0.85
+  term en compare and swap 0.80
+  term code spsc 1.00
+  term code mpmc 0.95
+  term code seqlock 0.90
+  term code compare_exchange 0.85
+  term code stdatomic 0.80
+  action push
+  action pop
+  related MUTEX_LOCK 0.4
+  related QUEUE_STRUCT 0.4
+  source seed
+end
+
+concept OS_KERNEL_ALGO
+  category SYSTEM
+  canonical os_kernel_algo
+  term pt alocador de memoria 1.00
+  term pt troca de paginas 0.95
+  term pt escalonador justo 0.90
+  term pt algoritmo de sistema operacional 0.85
+  term en memory allocator 1.00
+  term en page replacement 0.95
+  term en fair scheduler 0.90
+  term en operating system algorithm 0.85
+  term code buddy 1.00
+  term code slab 0.95
+  term code vruntime 0.90
+  term code page_fault 0.85
+  action allocate
+  action schedule
+  related MEMORY_ALLOC 0.4
+  related SCHEDULER 0.4
+  source seed
+end
+
+concept DB_ENGINE_ALGO
+  category DATA
+  canonical db_engine_algo
+  term pt motor de banco de dados 1.00
+  term pt isolamento de snapshot 0.95
+  term pt juncao por hash 0.90
+  term pt recuperacao de falha 0.85
+  term pt otimizador de consultas 0.80
+  term en database engine 1.00
+  term en snapshot isolation 0.95
+  term en hash join 0.90
+  term en crash recovery 0.85
+  term en query optimizer 0.80
+  term code mvcc 1.00
+  term code wal 0.95
+  term code redo_log 0.90
+  term code hash_join 0.85
+  action commit
+  action recover
+  related DATABASE 0.4
+  related DB_TRANSACTION 0.4
+  source seed
+end
+
+concept COMPILER_ALGO
+  category BUILD_TOOLING
+  canonical compiler_algo
+  term pt construcao de compilador 1.00
+  term pt alocacao de registradores 0.95
+  term pt analise de fluxo de dados 0.90
+  term pt numeracao de valores 0.85
+  term pt representacao intermediaria 0.80
+  term en compiler construction 1.00
+  term en register allocation 0.95
+  term en dataflow analysis 0.90
+  term en value numbering 0.85
+  term en intermediate representation 0.80
+  term code ssa 1.00
+  term code phi_node 0.95
+  term code regalloc 0.90
+  term code codegen 0.85
+  term code liveness 0.80
+  action parse
+  action optimize
+  related PARSER 0.4
+  related BUILD_COMPILE 0.4
+  source seed
+end
+
+concept DISTRIBUTED_CONSENSUS
+  category NETWORK
+  canonical distributed_consensus
+  term pt consenso distribuido 1.00
+  term pt eleicao de lider 0.95
+  term pt log replicado 0.90
+  term pt maioria de votos 0.85
+  term en distributed consensus 1.00
+  term en leader election 0.95
+  term en replicated log 0.90
+  term en majority quorum 0.85
+  term code raft 1.00
+  term code paxos 0.95
+  term code quorum 0.90
+  term code append_entries 0.85
+  action elect
+  action replicate
+  related DISTRIBUTED_STATE_ALGO 0.4
+  source seed
+end
+
+concept DISTRIBUTED_STATE_ALGO
+  category NETWORK
+  canonical distributed_state_algo
+  term pt estado distribuido 1.00
+  term pt hash consistente 0.95
+  term pt relogio vetorial 0.90
+  term pt consistencia eventual 0.85
+  term en distributed state 1.00
+  term en consistent hashing 0.95
+  term en vector clock 0.90
+  term en eventual consistency 0.85
+  term code crdt 1.00
+  term code hash_ring 0.95
+  term code vclock 0.90
+  term code gossip 0.85
+  action merge
+  action replicate
+  related DISTRIBUTED_CONSENSUS 0.4
+  related CONCURRENT_STATE 0.4
+  source seed
+end
+
+concept NEURAL_NET_ALGO
+  category AI_ML
+  canonical neural_net_algo
+  term pt retropropagacao 1.00
+  term pt rede neural do zero 0.95
+  term pt descida de gradiente 0.90
+  term pt mecanismo de atencao 0.85
+  term en backpropagation 1.00
+  term en neural network from scratch 0.95
+  term en gradient descent 0.90
+  term en attention mechanism 0.85
+  term code backprop 1.00
+  term code adamw 0.95
+  term code softmax 0.90
+  term code grad_norm 0.85
+  action train
+  action optimize
+  related LM_TRAINING 0.4
+  related LM_ATTENTION 0.4
+  source seed
+end

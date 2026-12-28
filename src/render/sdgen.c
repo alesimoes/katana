@@ -70,20 +70,19 @@ static float sdp_rng_gauss(SdpRng *r) {
 }
 
 /* ---------- PNG sem compressao (blocos "stored" do deflate): simples e correto; o arquivo fica do tamanho da imagem ---------- */
-static uint32_t sdp_crc(uint32_t c, const uint8_t *p, size_t n) {
-    static uint32_t tab[256]; static int init;
-    if (!init) { for (uint32_t i = 0; i < 256; i++) { uint32_t v = i; for (int k = 0; k < 8; k++) v = v & 1 ? 0xEDB88320u ^ (v >> 1) : v >> 1; tab[i] = v; } init = 1; }
-    c = ~c;
-    for (size_t i = 0; i < n; i++) c = tab[(c ^ p[i]) & 0xFF] ^ (c >> 8);
-    return ~c;
-}
-static void sdp_be32(uint8_t *o, uint32_t v) { o[0] = (uint8_t)(v >> 24); o[1] = (uint8_t)(v >> 16); o[2] = (uint8_t)(v >> 8); o[3] = (uint8_t)v; }
-static void sdp_chunk(FILE *f, const char *type, const uint8_t *d, size_t n) {
-    uint8_t h[8]; sdp_be32(h, (uint32_t)n); memcpy(h + 4, type, 4);
-    fwrite(h, 1, 8, f);
-    if (n) fwrite(d, 1, n, f);
-    uint32_t c = sdp_crc(0, (const uint8_t *)type, 4); if (n) c = sdp_crc(c, d, n);      /* a CRC e do tipo mais os dados */
-    uint8_t cb[4]; sdp_be32(cb, c); fwrite(cb, 1, 4, f);
+/* a receita da imagem (motor, semente, passos, texto) vai num bloco iTXt "katana" antes dos pixels: um pedido seguinte ("mais escuro") acha
+ * ali de onde partir, mesmo que a imagem tenha sido feita fora da conversa (agent/images.c le). Sem caminhos de arquivo: a imagem pode ser
+ * mandada a outras pessoas. KATANA_RENDER_META=0 nao grava. */
+static char *g_sdp_recipe;
+static void sdp_recipe(const char *engine, uint64_t seed, int steps, double strength, const char *prompt) {
+    const char *e = getenv("KATANA_RENDER_META");
+    free(g_sdp_recipe); g_sdp_recipe = NULL;
+    if (e && *e && atoi(e) == 0) return;
+    const size_t n = strlen(prompt) + 200;
+    g_sdp_recipe = xalloc(n, 1);
+    int k = snprintf(g_sdp_recipe, n, "engine: %s\nseed: %llu\nsteps: %d\n", engine, (unsigned long long)seed, steps);
+    if (strength > 0) k += snprintf(g_sdp_recipe + k, n - (size_t)k, "strength: %.3f\n", strength);
+    snprintf(g_sdp_recipe + k, n - (size_t)k, "prompt: %s", prompt);
 }
 static int sdp_png_write(const char *path, const uint8_t *rgb, int w, int h) {
     const size_t rowb = (size_t)w * 3 + 1, rawn = rowb * (size_t)h;
@@ -99,13 +98,19 @@ static int sdp_png_write(const char *path, const uint8_t *rgb, int w, int h) {
         z[o++] = p + l >= rawn ? 1 : 0; z[o++] = (uint8_t)l; z[o++] = (uint8_t)(l >> 8); z[o++] = (uint8_t)~l; z[o++] = (uint8_t)(~l >> 8);
         memcpy(z + o, raw + p, l); o += l;
     }
-    sdp_be32(z + o, (b << 16) | a); o += 4;
+    png_be32(z + o, (b << 16) | a); o += 4;
     FILE *f = fopen(path, "wb");
     if (!f) { free(raw); free(z); return 0; }
     static const uint8_t sig[8] = { 0x89, 'P', 'N', 'G', 0x0D, 0x0A, 0x1A, 0x0A };
     fwrite(sig, 1, 8, f);
-    uint8_t ihdr[13]; sdp_be32(ihdr, (uint32_t)w); sdp_be32(ihdr + 4, (uint32_t)h); ihdr[8] = 8; ihdr[9] = 2; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
-    sdp_chunk(f, "IHDR", ihdr, 13); sdp_chunk(f, "IDAT", z, o); sdp_chunk(f, "IEND", NULL, 0);
+    uint8_t ihdr[13]; png_be32(ihdr, (uint32_t)w); png_be32(ihdr + 4, (uint32_t)h); ihdr[8] = 8; ihdr[9] = 2; ihdr[10] = 0; ihdr[11] = 0; ihdr[12] = 0;
+    png_chunk(f, "IHDR", ihdr, 13);
+    if (g_sdp_recipe) {
+        const size_t l = strlen(g_sdp_recipe); uint8_t *t = xalloc(l + 11, 1);      /* palavra-chave, 0; sem compressao (0, 0); idioma vazio, 0; palavra traduzida vazia, 0 */
+        memcpy(t, "katana\0\0\0\0\0", 11); memcpy(t + 11, g_sdp_recipe, l);
+        png_chunk(f, "iTXt", t, l + 11); free(t);
+    }
+    png_chunk(f, "IDAT", z, o); png_chunk(f, "IEND", NULL, 0);
     const int ok = fclose(f) == 0;
     free(raw); free(z);
     return ok;
@@ -152,7 +157,7 @@ static uint8_t *sdp_canny(const uint8_t *rgb, int w, int h, int lo, int hi) {
 
 /* ---------- pipeline ---------- */
 typedef struct {
-    const char *prompt, *negative, *models, *out, *control, *init, *sdmodel;
+    const char *prompt, *negative, *models, *out, *control, *init, *sdmodel, *mask, *mask_box;      /* mask/mask_box: so a regiao marcada e refeita (render/sdmask.c) */
     int steps, w, h, canny_lo, canny_hi, control_lines, max_chunks, lcm; double guidance, strength, control_scale; uint64_t seed;
 } SdpParams;
 
@@ -274,6 +279,15 @@ static int sdp_generate(const SdpParams *P) {
     SdpRng rng = { P->seed * 0x9E3779B97F4A7C15ull + 12345, 0, 0 };
     float *x = sdn_alloc((size_t)h8 * w8 * 4); int start = 0;
     for (size_t i = 0; i < (size_t)h8 * w8 * 4; i++) x[i] = sdp_rng_gauss(&rng);
+    /* mascara: as celulas mantidas voltam ao latente original a cada passo, e os pixels de fora sao os da entrada no fim (render/sdmask.c) */
+    const int masked = P->mask || P->mask_box; const size_t nlat = (size_t)h8 * w8 * 4;
+    SdMask mk; float *m_cell = NULL, *m_orig = NULL, *m_noise = NULL; uint8_t *m_px = NULL;
+    if (masked) {
+        if (!P->init) { fprintf(stderr, "render: a mascara exige a imagem de partida (--init)\n"); return 1; }
+        if (!sdm_open(&mk, P->mask, P->mask_box, W, H)) return 1;
+        m_cell = sdm_cells(&mk, 8);
+        m_noise = xalloc(nlat, sizeof(float)); memcpy(m_noise, x, nlat * sizeof(float));
+    }
     if (P->init) {
         uint8_t *rgb = sdp_load_image(P->init, W, H);
         if (!rgb) return 1;
@@ -285,6 +299,7 @@ static int sdp_generate(const SdpParams *P) {
         start = P->steps - (int)(P->steps * P->strength); if (start < 0) start = 0; if (start > P->steps - 1) start = P->steps - 1;
         if (P->lcm) { const double a = lc.ac[lc.t[start]]; for (size_t i = 0; i < (size_t)h8 * w8 * 4; i++) x[i] = (float)(sqrt(a) * m[i] * vscale + sqrt(1.0 - a) * x[i]); }
         else for (size_t i = 0; i < (size_t)h8 * w8 * 4; i++) x[i] = m[i] * vscale + x[i] * (float)eu.sigma[start];
+        if (masked) { m_orig = xalloc(nlat, sizeof(float)); for (size_t i = 0; i < nlat; i++) m_orig[i] = m[i] * vscale; m_px = rgb; rgb = NULL; }
         free(m); free(im); free(rgb);
     } else if (!P->lcm) for (size_t i = 0; i < (size_t)h8 * w8 * 4; i++) x[i] *= (float)eu.init_sigma;
     SdpPass Q = { &base, use_ctrl ? &ctrl : NULL, ctrl_img, cond, gpu, W, H, h8, w8, nctx, P->control_scale };
@@ -293,7 +308,7 @@ static int sdp_generate(const SdpParams *P) {
         int hc, wc; Q.cond = sdn_cond_embed(&ctrl, ctrl_img, H, W, &hc, &wc);
         if (!Q.cond || hc != h8 || wc != w8) { fprintf(stderr, "render: falhou o embedding da imagem de controle\n"); return 1; }
     }
-    fprintf(stderr, "[render] %dx%d, %d passos (comecando no %d), guia %.1f, semente %llu%s%s\n", W, H, P->steps, start, P->guidance, (unsigned long long)P->seed, use_ctrl ? ", ControlNet" : "", P->init ? ", imagem a imagem" : "");
+    fprintf(stderr, "[render] %dx%d, %d passos (comecando no %d), guia %.1f, semente %llu%s%s\n", W, H, P->steps, start, P->guidance, (unsigned long long)P->seed, use_ctrl ? ", ControlNet" : "", masked ? ", so a regiao da mascara" : P->init ? ", imagem a imagem" : "");
     float *xin = sdn_alloc((size_t)h8 * w8 * 4), *e_c = sdn_alloc((size_t)h8 * w8 * 4), *e_u = sdn_alloc((size_t)h8 * w8 * 4);
     if (P->lcm) {
         float *den = sdn_alloc((size_t)h8 * w8 * 4);
@@ -307,6 +322,7 @@ static int sdp_generate(const SdpParams *P) {
                 den[i] = (float)d;
                 x[i] = last ? (float)d : (float)(sqrt(ap) * d + sqrt(1.0 - ap) * sdp_rng_gauss(&rng));
             }
+            if (masked) sdm_pin(x, m_orig, m_noise, m_cell, (size_t)h8 * w8, 4, last ? 1.0f : (float)sqrt(ap), last ? 0.0f : (float)sqrt(1.0 - ap));
             fprintf(stderr, "[render] passo LCM %d/%d  (t %d)  %.1f s\n", s + 1, P->steps, t, sdp_now() - ts);
         }
     } else for (int s = start; s < P->steps; s++) {
@@ -319,6 +335,7 @@ static int sdp_generate(const SdpParams *P) {
         }
         const float dt = (float)(eu.sigma[s + 1] - eu.sigma[s]);
         for (size_t i = 0; i < (size_t)h8 * w8 * 4; i++) { const float eps = e_u[i] + (float)P->guidance * (e_c[i] - e_u[i]); x[i] += eps * dt; }
+        if (masked) sdm_pin(x, m_orig, m_noise, m_cell, (size_t)h8 * w8, 4, 1.0f, (float)eu.sigma[s + 1]);
         fprintf(stderr, "[render] passo %d/%d  (sigma %.3f)  %.1f s\n", s + 1, P->steps, sg, sdp_now() - ts);
     }
     for (size_t i = 0; i < (size_t)h8 * w8 * 4; i++) x[i] /= vscale;
@@ -327,6 +344,7 @@ static int sdp_generate(const SdpParams *P) {
     if (!img) { fprintf(stderr, "render: VAE falhou\n"); return 1; }
     uint8_t *px = xalloc((size_t)Wo * Ho * 3, 1);
     for (size_t i = 0; i < (size_t)Wo * Ho * 3; i++) { float v = (img[i] * 0.5f + 0.5f) * 255.0f; v = v < 0 ? 0 : v > 255 ? 255 : v; px[i] = (uint8_t)(v + 0.5f); }
+    if (masked && Wo == W && Ho == H) { float *soft = sdm_soft(&mk, sdm_feather(W, H)); sdm_composite(px, m_px, soft, W, H); free(soft); }
     if (!sdp_png_write(P->out, px, Wo, Ho)) { fprintf(stderr, "render: nao consegui gravar %s\n", P->out); return 1; }
     { static const char *nmb[3] = { "cpu", "cuda", "vulkan" }; fprintf(stderr, "[stable] usado: unet=%s vae=%s\n", nmb[g_sd_be_unet], nmb[g_sd_be_vae]); }
     fprintf(stderr, "[render] pronto: %s (%dx%d) em %.0f s\n", P->out, Wo, Ho, sdp_now() - t0);
@@ -335,8 +353,11 @@ static int sdp_generate(const SdpParams *P) {
 
 static int sds_fill(SdpParams *P, const char *nl);
 static void sds_nl_prose(const char *nl, int has_image, char *out, size_t cap);   /* render/sdspec.c */
-static int fxg_generate(const char *prompt, const char *ref1, const char *ref2, int w, int h, int steps, uint64_t seed, const char *out, const char *lora, float lora_scale);   /* render/fxgen.c */
+static int fxg_generate(const char *prompt, const char *ref1, const char *ref2, int w, int h, int steps, uint64_t seed, const char *out, const char *lora, float lora_scale, const char *mask, const char *mask_box);   /* render/fxgen.c */
 static char *sdb_flux_prompt(const char *text, const char *extra, FILE *rep);                 /* render/sdbrief.c */
+static int krg_generate(const char *prompt, int w, int h, int steps, uint64_t seed, const char *out);     /* render/krgen.c */
+static int krg_ready(void);
+static char *krg_brief_prompt(const char *text, const char *extra, FILE *rep);
 static char *sdb_read_text(const char *path);
 static int sdb_fill(SdpParams *P, const char *path, const char *extra);
 static int sdl_run(const char *image, const char *logo_path, const char *box, const char *persp, int blend, const char *out);   /* render/sdlogo.c */
@@ -353,7 +374,7 @@ static int sdp_post_logo(const char *out, const char *logo, const char *box, con
 }
 
 static int sdp_main(int argc, char **argv) {
-    SdpParams P; memset(&P, 0, sizeof P); int steps_set = 0; const char *engine = NULL, *nl = NULL, *init2 = NULL, *brief = NULL, *logo = NULL, *logo_box = NULL, *logo_persp = NULL; int logo_blend = 0; const char *lora = NULL; double lora_scale = 1.0;
+    SdpParams P; memset(&P, 0, sizeof P); int steps_set = 0; const char *engine = NULL, *nl = NULL, *init2 = NULL, *brief = NULL, *logo = NULL, *logo_box = NULL, *logo_persp = NULL; int logo_blend = 0; const char *lora = NULL; double lora_scale = 1.0; const char *outpaint = NULL; int strength_set = 0;
     P.steps = 20; P.guidance = 7.5; P.strength = 0.75; P.control_scale = 1.0; P.canny_lo = 100; P.canny_hi = 200; P.negative = ""; P.max_chunks = 4;
     static char models[1100]; snprintf(models, sizeof models, "%s/render", models_dir()); P.models = models;
     for (int i = 0; i < argc; i++) {
@@ -389,13 +410,29 @@ static int sdp_main(int argc, char **argv) {
         else if (!strcmp(a, "--logo-blend")) logo_blend = 1;
         else if (!strcmp(a, "--lora") && more) lora = argv[++i];
         else if (!strcmp(a, "--lora-scale") && more) lora_scale = atof(argv[++i]);
-        else if (!strcmp(a, "--strength") && more) P.strength = atof(argv[++i]);
+        else if (!strcmp(a, "--strength") && more) { P.strength = atof(argv[++i]); strength_set = 1; }
+        else if (!strcmp(a, "--mask") && more) P.mask = argv[++i];
+        else if (!strcmp(a, "--mask-box") && more) P.mask_box = argv[++i];
+        else if (!strcmp(a, "--outpaint") && more) outpaint = argv[++i];
         else if (!strcmp(a, "--models") && more) P.models = argv[++i];
         else if (!strcmp(a, "--out") && more) P.out = argv[++i];
         else { fprintf(stderr, "render: opcao desconhecida ou sem valor: %s\n", a); return 1; }
     }
     if (logo && !logo_box && !logo_persp) { fprintf(stderr, "render: --logo exige --logo-box x,y,w,h (ou --logo-perspective)\n"); return 1; }
     if ((logo_box || logo_persp) && !logo) { fprintf(stderr, "render: --logo-box/--logo-perspective exigem --logo arquivo.png\n"); return 1; }
+    /* mascara (inpaint) e tela ampliada (outpaint): render/sdmask.c. O outpaint vira uma imagem de partida maior e a mascara da area nova */
+    if ((P.mask != NULL) + (P.mask_box != NULL) + (outpaint != NULL) > 1) { fprintf(stderr, "render: use so um de --mask, --mask-box e --outpaint\n"); return 1; }
+    if ((P.mask || P.mask_box || outpaint) && !P.init) { fprintf(stderr, "render: --mask, --mask-box e --outpaint exigem a imagem de partida (--init)\n"); return 1; }
+    if ((P.mask || P.mask_box || outpaint) && P.control) { fprintf(stderr, "render: --control nao combina com mascara nem com --outpaint\n"); return 1; }
+    if (P.mask && access(P.mask, R_OK) != 0) { fprintf(stderr, "render: nao consegui abrir a mascara %s\n", P.mask); return 1; }
+    static char op_canvas[1300], op_mask[1300];
+    if (outpaint) {
+        if (!P.out) { fprintf(stderr, "render: --outpaint exige --out\n"); return 1; }
+        snprintf(op_canvas, sizeof op_canvas, "%s.canvas.png", P.out); snprintf(op_mask, sizeof op_mask, "%s.mask.png", P.out);
+        if (!sdm_outpaint(P.init, outpaint, op_canvas, op_mask)) return 1;
+        P.init = op_canvas; P.mask = op_mask;
+    }
+    if ((P.mask || P.mask_box) && !strength_set) P.strength = 1.0;      /* dentro da mascara o padrao e refazer do zero; --strength menor preserva parte do que havia */
     if (engine && !strcmp(engine, "flux")) {                                 /* FLUX.2 klein: prosa, sem negativo, referencias como fichas (fxgen.c) */
         char prose[6000]; const char *pr = P.prompt;
         if (brief) {                                                         /* o briefing E o prompt, com as palavras do autor; passando do limite de tokens e recusado, nunca cortado (render/sdbrief.c) */
@@ -404,23 +441,39 @@ static int sdp_main(int argc, char **argv) {
             if (!pr) return 1;
             fprintf(stderr, "[brief] prompt do FLUX: %s\n", pr);
         } else if (nl) { sds_nl_prose(nl, P.init != NULL, prose, sizeof prose); pr = prose; }
-        if (!pr || !P.out) { fprintf(stderr, "uso: katana render generate --engine flux (--brief briefing.md [--nl \"pedido adicional\"] | --nl \"pedido\" | --prompt \"...\" | --prompt-file arq) --out saida.png [--init ref.png [--init2 ref2.png]] [--size WxH (multiplos de 16)] [--steps 4] [--seed 0] [--lora arq.fxlora [--lora-scale 1.0]]\n       [--logo logo.png --logo-box x,y,w,h [--logo-perspective x1,y1,..,x4,y4] [--logo-blend]]\n"); return 1; }
+        if (!pr || !P.out) { fprintf(stderr, "uso: katana render generate --engine flux (--brief briefing.md [--nl \"pedido adicional\"] | --nl \"pedido\" | --prompt \"...\" | --prompt-file arq) --out saida.png [--init ref.png [--init2 ref2.png] [--mask mascara.png | --mask-box x,y,l,a | --outpaint e,c,d,b]] [--size WxH (multiplos de 16)] [--steps 4] [--seed 0] [--lora arq.fxlora [--lora-scale 1.0]]\n       [--logo logo.png --logo-box x,y,w,h [--logo-perspective x1,y1,..,x4,y4] [--logo-blend]]\n"); return 1; }
         if (init2 && !P.init) { fprintf(stderr, "render: --init2 exige --init\n"); return 1; }
         if (lora && !fxr_exists(lora)) { fprintf(stderr, "render: --lora: nao achei %s\n", lora); return 1; }
-        if (!fxg_generate(pr, P.init, init2, P.w, P.h, steps_set ? P.steps : 4, P.seed, P.out, lora, (float)lora_scale)) return 2;
+        sdp_recipe("flux", P.seed, steps_set ? P.steps : 4, 0, pr);
+        { const int fok = fxg_generate(pr, P.init, init2, P.w, P.h, steps_set ? P.steps : 4, P.seed, P.out, lora, (float)lora_scale, P.mask, P.mask_box);
+          if (outpaint) { remove(op_canvas); remove(op_mask); }
+          if (!fok) return 2; }
+        return logo ? sdp_post_logo(P.out, logo, logo_box, logo_persp, logo_blend) : 0;
+    }
+    if (engine && !strcmp(engine, "krea")) {                                 /* Krea 2 Turbo: so texto para imagem, na CPU; prosa, sem negativo (krgen.c) */
+        char prose[6000]; const char *pr = P.prompt;
+        if (P.init || init2 || P.control || lora) { fprintf(stderr, "render: o motor krea ainda so gera a partir do texto (sem --init, --init2, --control, --lora nem mascara)\n"); return 3; }      /* 3 = nao disponivel: o desktop mostra um aviso, nao um erro */
+        if (brief) {
+            char *bt = sdb_read_text(brief); if (!bt) return 1;
+            pr = krg_brief_prompt(bt, nl, stderr); free(bt);
+            if (!pr) return 1;
+        } else if (nl) { sds_nl_prose(nl, 0, prose, sizeof prose); pr = prose; }
+        if (!pr || !P.out) { fprintf(stderr, "uso: katana render generate --engine krea (--brief briefing.md [--nl \"pedido adicional\"] | --nl \"pedido\" | --prompt \"...\" | --prompt-file arq) --out saida.png [--size WxH (multiplos de 16; padrao 512x512)] [--steps 8] [--seed 0]\n"); return 1; }
+        if (!krg_ready()) return 3;
+        const int st = steps_set ? P.steps : 8;
+        sdp_recipe("krea", P.seed, st, 0, pr);
+        if (!krg_generate(pr, P.w, P.h, st, P.seed, P.out)) return 2;
         return logo ? sdp_post_logo(P.out, logo, logo_box, logo_persp, logo_blend) : 0;
     }
     if (brief && P.out) { if (!sdb_fill(&P, brief, nl)) return 1; }
     else if (nl && P.out && !sds_fill(&P, nl)) return 1;
     if (!P.prompt || !P.out) { fprintf(stderr, "uso: katana render generate --prompt \"...\" (ou --prompt-file arq) --out saida.png [--chunks 4] [--lcm: LCM, 4 passos, 1 passe] [--sd-model nome (ou KATANA_SD_MODEL): realistic-vision (padrao), interior] [--negative \"...\"] [--steps 20] [--guidance 7.5] [--seed 0]\n"
-                                              "       [--size WxH (multiplos de 64)] [--control img [--control-lines] [--control-scale 1.0] [--canny BAIXO ALTO]] [--init img [--strength 0.75]] [--models pasta]\n"); return 1; }
-    if (engine && strcmp(engine, "stable")) {                                /* motores em preparacao (WIP): contrato ja fixado para o desktop */
-        if (!strcmp(engine, "flux") || !strcmp(engine, "krea")) { fprintf(stderr, "render: o motor %s esta em desenvolvimento (WIP), ainda nao disponivel\n", engine); return 3; }
-        fprintf(stderr, "render: motor desconhecido: %s (stable, flux ou krea)\n", engine); return 1;
-    }
+                                              "       [--size WxH (multiplos de 64)] [--control img [--control-lines] [--control-scale 1.0] [--canny BAIXO ALTO]] [--init img [--strength 0.75] [--mask mascara.png | --mask-box x,y,l,a (%%) | --outpaint esq,cima,dir,baixo (%%)]] [--models pasta]\n"); return 1; }
+    if (engine && strcmp(engine, "stable")) { fprintf(stderr, "render: motor desconhecido: %s (stable, flux ou krea)\n", engine); return 1; }
     if (P.lcm && !steps_set) P.steps = 4;
     if (P.steps < 1 || P.steps > 200) { fprintf(stderr, "render: --steps entre 1 e 200\n"); return 1; }
     if (P.strength <= 0 || P.strength > 1) { fprintf(stderr, "render: --strength entre 0 (exclusive) e 1\n"); return 1; }
-    { const int rc = sdp_generate(&P); if (rc || !logo) return rc; }
+    sdp_recipe("stable", P.seed, P.steps, P.init ? P.strength : 0, P.prompt);
+    { const int rc = sdp_generate(&P); if (outpaint) { remove(op_canvas); remove(op_mask); } if (rc || !logo) return rc; }
     return sdp_post_logo(P.out, logo, logo_box, logo_persp, logo_blend);
 }

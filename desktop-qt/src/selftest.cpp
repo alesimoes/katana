@@ -965,6 +965,31 @@ int runStandinTest(Backend &be, QQuickWindow *win, const QString &capDir)
         c.grab("50-agente-morreu.png");
     }
 
+    // EndConversation: o processo sai com codigo 0 e a conversa mostra o motivo, nao um erro
+    fprintf(stderr, "-- agente encerra a conversa\n");
+    be.start(be.currentModel());
+    check(waitFor([&] { return be.ready(); }, 60000), "agente iniciado de novo");
+    fprintf(stderr, "-- pedido que o proprio agente comeca (WAKE)\n");
+    {
+        c.typeAndEnter("agende um lembrete");
+        check(waitFor([&] { return be.answering() && be.messages()->get(be.messages()->count() - 1)["kind"] == "tool"; }, 30000), "tarefa agendada: a interface volta a ficar respondendo");
+        check(waitFor([&] { return be.ready() && !be.answering(); }, 30000), "tarefa agendada: o pedido termina no READY");
+        bool aviso = false, parou = false;
+        for (int i = 0; i < be.messages()->count(); i++) {
+            const QVariantMap m = be.messages()->get(i);
+            aviso |= m["kind"] == "notice" && m["text"].toString().contains("Tarefa agendada (cron 1a2b3c4d): beber agua");
+            parou |= i == be.messages()->count() - 1 && m["kind"] == "stopped";
+        }
+        check(aviso && !parou, "tarefa agendada: aviso com a origem e o texto, sem linha de parada");
+    }
+
+    c.typeAndEnter("encerre a conversa");
+    check(waitFor([&] { return !be.ready() && !be.answering(); }, 30000), "o agente saiu");
+    {
+        const QVariantMap m = be.messages()->get(be.messages()->count() - 1);
+        check(m["kind"] == "notice" && m["text"].toString() == "O agente encerrou a conversa: o usuario pediu", "encerramento aparece como aviso: " + m["kind"].toString() + " " + m["text"].toString());
+    }
+
     // ---- geracao de imagem: anexar (+), motor (2 opcoes), gerar (stable), FLUX indisponivel, briefing colado e falha ----
     fprintf(stderr, "-- imagem: anexar, motor, gerar\n");
     {
@@ -976,6 +1001,7 @@ int runStandinTest(Backend &be, QQuickWindow *win, const QString &capDir)
         be.setImageEngine("krea");
         check(be.imageEngine() == "look", "Krea nao e aceito como acao (continua Só olhar)");
         check(!be.attachImage("/tmp/katana-standin/relatorio final.txt"), "anexar um arquivo que nao e imagem e recusado");
+        check(be.errorText().contains("relatorio final.txt"), "a recusa diz qual arquivo: " + be.errorText());
         check(be.attachedImage().isEmpty() && !c.item("attachThumb")->isVisible(), "sem anexo: sem miniatura");
         check(!c.item("imageEngineBox")->isVisible(), "sem anexo: sem seletor de motor");
         check(c.item("attachButton") && c.item("attachButton")->isVisible(), "botao + de anexar visivel");
@@ -1033,6 +1059,26 @@ int runStandinTest(Backend &be, QQuickWindow *win, const QString &capDir)
             // texto vazio: pedido padrao
             toAgent.clear(); be.attachImage(img);
             check(be.sendImage("") && waitFor([&] { return toAgent.size() == 1 && be.ready(); }, 30000) && toAgent[0] == "@image(" + img + ") Descreva a imagem.", "so olhar sem texto: pede para descrever");
+            {   // varias imagens num pedido; nome com parenteses vai entre aspas; X remove so a sua; formato que o motor nao le vira PNG
+                QTemporaryDir td;
+                const QString im2 = td.filePath("praia (2) #1.png"), im3 = td.filePath("cartaz.ppm");
+                QFile::copy(img, im2); QImage(img).save(im3, "PPM");
+                check(be.attachImage(img) && be.attachImage(im2) && be.attachImage(im3) && be.attachedImages().size() == 3, "tres imagens anexadas");
+                check(be.attachedImages().value(2).endsWith(".png"), "formato que o motor nao le e convertido para PNG");
+                check(be.attachImage(img) && be.attachedImages().size() == 3, "a mesma imagem nao entra duas vezes");
+                QTest::qWait(300);
+                { QList<QQuickItem *> xs; findAll(c.root(), "attachRemove", xs); check(xs.size() == 3, "uma miniatura com X por imagem"); }
+                c.grab("69-varias-imagens.png");
+                be.removeImage(2);
+                toAgent.clear();
+                check(be.sendImage("compare") && waitFor([&] { return toAgent.size() == 1 && be.ready(); }, 30000)
+                      && toAgent[0] == "@image(" + img + ") @image(\"" + im2 + "\") compare", "duas marcas @image na mesma linha: " + toAgent.value(0));
+                QTest::qWait(400);
+                { QList<QQuickItem *> ims; findAll(c.root(), "userImage", ims); int v = 0; for (QQuickItem *i : ims) v += i->isVisible(); check(v >= 3, "balao mostra as duas imagens"); c.grab("70-varias-imagens-no-balao.png"); }
+                const QString ctx = Sessoes::montarContexto({{"user", "compare", img + "\n" + im2, QString()}, {"assistant", "sao iguais", QString(), QString()}});
+                check(ctx.contains("@image(" + img + ") @image(\"" + im2 + "\")") && ctx.contains("[imagem render-entrada.png, praia (2) #1.png] compare"), "sessao antiga retomada: as imagens voltam ao contexto");
+                check(!Sessoes::montarContexto({{"user", "x", "/nao/existe.png", QString()}}).contains("@image("), "imagem apagada do disco nao volta como marca");
+            }
             // a escolha e lembrada entre anexos e em ui.ini; Stable/FLUX continuam indo ao gerador
             be.setImageEngine("flux"); be.clearImage(); be.attachImage(img);
             check(be.imageEngine() == "flux", "a escolha persiste entre anexos");
@@ -1242,6 +1288,34 @@ int runStandinTest(Backend &be, QQuickWindow *win, const QString &capDir)
         check(be.messages()->get(be.messages()->count() - 1)["text"].toString() == "error: the brief has 812 tokens, the limit for stable is 504 (about 350 words): shorten it and send it again", "o cartao mostra o erro do motor, so ele, sem codigo de saida");
         { QFile f(argsFile); QString ra; if (f.open(QIODevice::ReadOnly)) ra = QString::fromUtf8(f.readAll()); check(ra.contains("--brief") && !ra.contains("--nl"), "o texto da caixa foi literal (--brief), sem --nl"); }
         be.clearImage();
+
+        // a imagem feita aqui e o pedido seguinte: o agente sai para liberar a placa, volta, e recebe o arquivo antes da mensagem
+        {
+            const QString cmds = QDir::homePath() + "/.standin-image-cmds";
+            QFile::remove(cmds);
+            be.start(be.currentModel());
+            check(waitFor([&] { return be.ready(); }, 240000), "imagem e depois texto: agente pronto");
+            be.setImageEngine("stable");
+            be.attachImage(img);
+            // a ultima imagem da conversa (depois dela pode vir o aviso da retomada); vazio se nao ha
+            auto ultima = [&] {
+                for (int i = be.messages()->count() - 1; i >= 0; i--)
+                    if (be.messages()->get(i)["kind"] == "image") return be.messages()->get(i)["text"].toString();
+                return QString();
+            };
+            const QString antesT = ultima();
+            c.typeAndEnter("uma torre ao entardecer");
+            check(waitFor([&] { return !be.imageBusy() && be.ready() && ultima() != antesT; }, 60000), "imagem e depois texto: imagem pronta e agente de volta");
+            const QString feita = ultima();
+            sentToAgent.clear();
+            c.typeAndEnter("agora mais escuro");
+            check(waitFor([&] { return sentToAgent.size() == 1 && be.ready(); }, 30000), "imagem e depois texto: a mensagem foi ao agente");
+            auto ler = [&] { QFile f(cmds); return f.open(QIODevice::ReadOnly) ? QString::fromUtf8(f.readAll()) : QString(); };
+            check(!feita.isEmpty() && ler().endsWith(feita + "\n"), "o agente recebeu o arquivo da imagem antes do pedido: " + ler());
+            c.typeAndEnter("e com chuva");
+            check(waitFor([&] { return sentToAgent.size() == 2 && be.ready(); }, 30000), "segundo pedido foi ao agente");
+            check(ler().count(feita + "\n") == 1, "a mesma imagem nao e mandada duas vezes");
+        }
 
         // processamento da imagem: nas configuracoes (engrenagem), 4 opcoes, gravado no ui.ini
         check(be.imageBackend() == "auto", "Auto e o padrao");

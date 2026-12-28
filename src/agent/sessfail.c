@@ -147,7 +147,7 @@ static long sf_int(const char *args, const char *k) {
     while (*q == ' ' || *q == ':' || *q == '"' || *q == '\n') q++;
     return isdigit((unsigned char)*q) ? atol(q) : -1;
 }
-static int sf_is_edit(const char *n) { return !strcmp(n, "Edit") || !strcmp(n, "Write") || !strcmp(n, "MultiEdit") || !strcmp(n, "NotebookEdit"); }
+static int sf_is_edit(const char *n) { return !strcmp(n, "Edit") || !strcmp(n, "Write") || !strcmp(n, "MultiEdit") || !strcmp(n, "NotebookEdit") || !strcmp(n, "CodeGen"); }
 static int sf_is_web(const char *n) { return !strcmp(n, "WebFetch") || !strcmp(n, "WebSearch"); }
 static int sf_same_path(const char *a, const char *b) {
     if (!a[0] || !b[0]) return 0;
@@ -380,6 +380,10 @@ static void sf_scan(const char *dir, int depth, double days, char ***v, int *n, 
     }
     closedir(d);
 }
+static void sf_free(void) {
+    for (int i = 0; i < g_sf_nh; i++) free(g_sf_hit[i].args);
+    free(g_sf_hit); g_sf_hit = NULL; g_sf_nh = g_sf_ch = 0;
+}
 static void sf_json_str(const char *s) { Buf b = {0}; js_escape(&b, s, strlen(s)); printf("\"%.*s\"", (int)b.n, b.p ? b.p : ""); free(b.p); }
 /* analisa as sessoes e imprime os achados: tabela por sessao ou uma linha JSON por achado */
 static void sf_report(char **paths, int np, int json) {
@@ -407,6 +411,5 @@ static void sf_report(char **paths, int np, int json) {
             printf("%5d %4d  %-17s %-12s %s\n", h->msg, h->req, h->pat, h->tool[0] ? h->tool : "-", h->ex);
         }
     }
-    for (int i = 0; i < g_sf_nh; i++) free(g_sf_hit[i].args);
-    free(g_sf_hit); g_sf_hit = NULL; g_sf_nh = g_sf_ch = 0;
+    sf_free();
 }

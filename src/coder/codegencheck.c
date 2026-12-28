@@ -128,6 +128,7 @@ static CgxTy cgx_ex(CgxV *v, CgxNode *n) {
         case CGN_VAR: {
             CgxSym *s = cgx_lookup(v, n->s);
             if (s) { r = s->ty; n->ref = s->decl; break; }
+            if (cgx_ext_find(n->s, 1)) { r = cgx_t(CGT_ANY); break; }
             if (cgx_find_fn(v, n->s) || cgx_find_cls(v, n->s)) cgx_verr(v, n->line, "`%s` is a %s, not a variable: call it as `%s(...)`", n->s, cgx_find_fn(v, n->s) ? "function" : "class", n->s);
             else { char kn[400]; cgx_known_names(v, kn, sizeof kn); cgx_verr(v, n->line, "variable `%s` is not declared (declare it with `let %s = ...` first)%s%s", n->s, n->s, kn[0] ? "; names in scope: " : "", kn); }
             break;
@@ -238,7 +239,7 @@ static CgxTy cgx_ex(CgxV *v, CgxNode *n) {
             CgxTy a[16]; int na = n->b1.n > 16 ? 16 : n->b1.n;
             for (int i = 0; i < n->b1.n; i++) { CgxTy t = cgx_ex(v, n->b1.p[i]); if (i < 16) a[i] = t; }
             CgxNode *fn = cgx_find_fn(v, n->s), *cl = fn ? NULL : cgx_find_cls(v, n->s);
-            const CgxOp *bop = cgx_op_find(n->s); const int bi = bop ? bop->id : 0;
+            const CgxExt *ext; const CgxOp *bop = cgx_op_find(n->s); const int bi = bop ? bop->id : 0;
             if (fn) { cgx_check_args(v, n, fn, n->s, a, na); n->ref = fn; r = fn->ty; if (fn->k == CGN_FN && !fn->has_ty && v->pass == 0 && fn->flag == 0) r = cgx_t(CGT_ANY); }
             else if (cl) {
                 CgxNode *init = cgx_cls_method(cl, "init");
@@ -249,6 +250,10 @@ static CgxTy cgx_ex(CgxV *v, CgxNode *n) {
                 if (na < bop->lo || na > bop->hi) { cgx_verr(v, n->line, "%s called with %d argument%s (expected %s)", n->s, na, na == 1 ? "" : "s", bop->use); r = cgx_t(CGT_ANY); }
                 else r = cgx_builtin(v, n, a, na);
             } else if (cgx_lookup(v, n->s)) cgx_verr(v, n->line, "`%s` is a variable, not a function", n->s);
+            else if ((ext = cgx_ext_find(n->s, 0)) != NULL) {
+                if (na < ext->lo || (ext->hi >= 0 && na > ext->hi)) cgx_verr(v, n->line, "`%s` of the destination file takes %d%s argument%s (found %d)", n->s, ext->lo, ext->hi > ext->lo ? " or more" : "", ext->lo == 1 && ext->hi == 1 ? "" : "s", na);
+                r = cgx_t(CGT_ANY);
+            }
             else cgx_verr(v, n->line, "unknown function `%s` (not defined in the spec and not a built-in; built-ins: %s)", n->s, cgx_reg_names_all());
             break;
         }

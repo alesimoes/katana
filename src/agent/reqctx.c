@@ -10,8 +10,11 @@ typedef struct {
     const char *proj_path, *proj_text;      /* instrucoes do projeto da pasta nova */
     const char *undo;            /* arquivos que o /undo devolveu */
     int plan_mode;               /* modo plano ligado */
+    const char *modules;         /* modulos ligados ou desligados no meio da conversa (module/registry.c) */
     int todo_open;               /* passos em aberto da lista de um pedido anterior */
     const char *resume;          /* estado do trabalho de antes (reentrada; resume_note.c) */
+    const char *facts;           /* o que os modulos acrescentam a este pedido (gancho request; module/registry.c) */
+    const char *images;          /* imagens feitas fora das chamadas do modelo, que ele ainda nao viu (images.c) */
     const char *place;           /* pasta citada que existe em outro lugar (locate.c; uma linha por pasta) */
     const char *docs;            /* trechos dos documentos do projeto escolhidos para o pedido (docsel.c) */
     const char *uioe;            /* bloco inteiro do UIOE (cabecalho ... [end of context]) */
@@ -25,8 +28,11 @@ static size_t rq_items(const RqCtx *x, char *out, size_t cap) {
     if (x->proj_text && x->proj_text[0]) RQ(KNF_CTX_PROJ, x->proj_path ? x->proj_path : "KATANA.md", x->proj_text);
     if (x->undo && x->undo[0]) RQ(KNF_CTX_UNDO, x->undo);
     if (x->plan_mode) RQ("%s", KNF_CTX_PLAN);
+    if (x->modules && x->modules[0]) RQ(KNF_CTX_MODULES, x->modules);
     if (x->todo_open > 0) RQ(KNF_CTX_TODO, x->todo_open);
     if (x->resume && x->resume[0]) RQ("%s\n", x->resume);
+    if (x->facts && x->facts[0]) RQ(KNF_CTX_FACTS, x->facts);
+    if (x->images && x->images[0]) RQ(KNF_CTX_IMAGES, x->images);
     if (!x->uioe) {
         if (x->place && x->place[0]) RQ("%s\n", x->place);
         if (x->docs && x->docs[0]) RQ("%s\n", x->docs);

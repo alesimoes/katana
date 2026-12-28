@@ -730,6 +730,7 @@ static CgxTid inf_ex(CgxInf *c, CgxNode *n, CgxTid want) {
             const int sid = cgx_intern(c->g, n->s), y = inf_lookup(c, sid);
             if (y >= 0 && c->cconst && c->sym[y].glob && c->sym[y].decl && c->sym[y].decl != c->cconst && c->sym[y].decl->line > c->cconst->line) inf_err(c, n->line, "constant `%s` is used before its declaration (line %d)", n->s, c->sym[y].decl->line);
             if (y >= 0) { r = c->sym[y].nty ? c->sym[y].nty : c->sym[y].ty; n->ref = c->sym[y].decl; cert = c->sym[y].declared ? CGC_DECLARED : CGC_DERIVED; break; }
+            if (cgx_ext_find(n->s, 1)) { r = c->A; cert = CGC_ANY; break; }
             if (sid < c->nh && (c->hfn[sid] || c->hcls[sid])) inf_err(c, n->line, "`%s` is a %s, not a variable: call it as `%s(...)`", n->s, c->hfn[sid] ? "function" : "class", n->s);
             else { const char *sg = inf_suggest(c, n->s); inf_err(c, n->line, "variable `%s` is not declared (declare it with `let %s = ...` first)%s%s%s", n->s, n->s, sg ? "; did you mean `" : "", sg ? sg : "", sg ? "`?" : ""); }
             break;
@@ -857,6 +858,7 @@ static CgxTid inf_ex(CgxInf *c, CgxNode *n, CgxTid want) {
             } else {
                 for (int i = 0; i < n->b1.n; i++) inf_ex(c, n->b1.p[i], 0);
                 if (inf_lookup(c, sid) >= 0) inf_err(c, n->line, "`%s` is a variable, not a function", n->s);
+                else if (cgx_ext_find(n->s, 0)) { r = c->A; cert = CGC_ANY; }
                 else inf_err(c, n->line, "unknown function `%s` (not defined in the spec and not a built-in; built-ins: %s)", n->s, cgx_reg_names_all());
             }
             break;

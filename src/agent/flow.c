@@ -5,18 +5,20 @@
  * resume_note.c: reentrada, capsula do resumo, katana flow state). Nada daqui entra no texto que o modelo le a cada chamada: o pedido
  * do usuario decide o que fazer (docs/harness.md). O estado e da CONVERSA. */
 
-enum { FL_NONE, FL_IMAGE, FL_TERMINAL, FL_DEBUG, FL_CODE, FL_WEB, FL_PLAN, FL_DELEGATE, FL_WORKTREE, FL_PLANMODE, FL_SCHEDULE, FL_MCP, FL_REVIEW, FL_DELIVER, FL_COUNT };
+enum { FL_NONE, FL_IMAGE, FL_TERMINAL, FL_DEBUG, FL_CODE, FL_WEB, FL_PLAN, FL_DELEGATE, FL_WORKTREE, FL_PLANMODE, FL_SCHEDULE, FL_MCP, FL_REVIEW, FL_DELIVER, FL_GAME, FL_COUNT };
 typedef enum {
     FE_NONE, FE_OK, FE_FAIL, FE_READ, FE_WRITE, FE_CMD_OK, FE_CMD_FAIL, FE_SEARCH_OK, FE_SEARCH_EMPTY, FE_FETCH_OK, FE_FETCH_BAD,
     FE_RENDER_OK, FE_RENDER_LONG, FE_RENDER_ERR, FE_IMG_CMD, FE_IMG_BG, FE_SENT_FILE, FE_WAIT_INPUT, FE_BG, FE_TYPED, FE_STOPPED,
     FE_PLAN, FE_PLAN_DONE, FE_ASKED, FE_SUB_OK, FE_SUB_FAIL, FE_WT_IN, FE_WT_OUT, FE_PM_IN, FE_PM_OUT, FE_SCHED, FE_SCHED_LIST,
-    FE_MCP_LIST, FE_MCP_READ, FE_FINDINGS, FE_NOTIFY, FE_USER_YES, FE_USER_CHANGE, FE_TASK_ENDED, FE_COUNT
+    FE_MCP_LIST, FE_MCP_READ, FE_FINDINGS, FE_NOTIFY, FE_USER_YES, FE_USER_CHANGE, FE_TASK_ENDED,
+    FE_GAME_DESIGN, FE_GAME_NEW, FE_GAME_OK, FE_GAME_BAD, FE_GAME_ART, FE_COUNT
 } FlowEv;
 static const char *const FE_NAME[FE_COUNT] = {
     "none", "ok", "fail", "read", "write", "cmd_ok", "cmd_fail", "search_ok", "search_empty", "fetch_ok", "fetch_bad",
     "render_ok", "render_long", "render_err", "img_cmd", "img_bg", "sent_file", "wait_input", "bg", "typed", "stopped",
     "plan", "plan_done", "asked", "sub_ok", "sub_fail", "wt_in", "wt_out", "pm_in", "pm_out", "sched", "sched_list",
-    "mcp_list", "mcp_read", "findings", "notify", "user_yes", "user_change", "task_ended" };
+    "mcp_list", "mcp_read", "findings", "notify", "user_yes", "user_change", "task_ended",
+    "game_design", "game_new", "game_ok", "game_bad", "game_art" };
 
 #define FS_ANY 255
 #define FS_END 254
@@ -32,7 +34,7 @@ static const FlowSt FL_ST_IMAGE[] = {
     {"show",    "the image is on screen from the Render result. Answer now: give the path and ask if it is approved. Call no tool", ""},
     {"deliver", "the image file $P was made outside Render, so the user has not seen it: hand it over with SendUserFile(files=[\"$P\"]), then ask if it is approved", "SendUserFile|ToolSearch"},
     {"wait",    "the image command still runs as background task $T: Read its output file until it ends. Start nothing else", "Read|Monitor"},
-    {"final",   "approved: call Render with engine flux and the same subject written as English prose", "Render"},
+    {"final",   "approved: call Render with from=\"last\", engine flux and the same subject written as English prose", "Render"},
     {"failed",  "Render failed. Tell the user the error in one sentence and stop. Do not try Bash, the katana command line or the web for images", ""},
 };
 static const FlowTr FL_TR_IMAGE[] = {
@@ -65,7 +67,7 @@ static const FlowTr FL_TR_DEBUG[] = {
 /* mudanca de codigo: ler o que vai mudar, mudar, verificar, relatar */
 static const FlowSt FL_ST_CODE[] = {
     {"read",   "before editing, find and read the exact code you will change (Find or Symbols for the place, Read for that part)", "Find|Symbols|Grep|Read|LSP"},
-    {"edit",   "make the change with Edit (Write only for a new file); keep it to what the request asks", "Edit|Write|NotebookEdit|Read"},
+    {"edit",   "make the change with Edit (Write only for a new file); keep it to what the request asks", "Edit|Write|NotebookEdit|CodeGen|Read"},
     {"verify", "files changed: build or run the tests once with Bash and read the exit code$V", "Bash"},
     {"repair", "the check failed: $E$F. Fix that first error with the smallest Edit, then run the same check again", "Edit|Read|Grep"},
     {"report", "the check passed. Tell the user what changed (files and behaviour). Call no tool", ""},
@@ -135,6 +137,23 @@ static const FlowSt FL_ST_DELIVER[] = {
     {"tell", "the file was handed over. Say in one sentence what it is. Call no tool", ""},
 };
 static const FlowTr FL_TR_DELIVER[] = { {FS_ANY, FE_SENT_FILE, 1} };
+/* jogo: desenho no papel, esqueleto que ja roda, uma mecanica por vez com a verificacao, arte so depois, acabamento, entrega. Quem diz se
+ * passou e o `katana game check` (app/game.c), nunca o modelo. Dura varios pedidos; o Render tem lugar aqui (arte) e nao abre o fluxo image */
+static const FlowSt FL_ST_GAME[] = {
+    {"design",   "write the design: one paragraph and 3 to 6 mechanics, the smallest first; then make it: a whole game with levels and 3D parts with Studio (catalog first, then make), a game of another kind with `katana game new`", "Write|Bash|TodoWrite|AskUserQuestion|Studio"},
+    {"skeleton", "the skeleton is on disk: run `katana game check` on it before any change", "Bash|Read"},
+    {"mechanic", "the game passes its check. Write the next mechanic, the rule and its test first, then the drawing (in a Studio project: Studio make with only the keys that change); when none is left, make the art or give the finish", "Write|Edit|Read|TodoWrite|Render|Bash|Studio"},
+    {"check",    "files changed: run `katana game check` (in a Studio project: Studio make) and read its last line", "Bash|Write|Edit|Studio"},
+    {"fix",      "the check failed: $E$F. Fix that first error with the smallest Edit, then check again (in a Studio project: do what the line `next:` says)", "Edit|Read|Grep|Write|Studio"},
+    {"art",      "an image is ready: cut it with `katana game sprite`, pack several with `katana game sheet`, and use it in the drawing code", "Bash|Render|Edit|Write|Read"},
+    {"polish",   "all mechanics or the art are in: sounds, messages, start and end screens; then the last `katana game check`", "Edit|Write|Bash|Read"},
+    {"deliver",  "the finished game passes: send the picture of the last check with SendUserFile, say how to open and play it, and ask what to change", "SendUserFile|ToolSearch"},
+};
+static const FlowTr FL_TR_GAME[] = {
+    {FS_ANY, FE_GAME_DESIGN, 0}, {FS_ANY, FE_GAME_NEW, 1}, {FS_ANY, FE_GAME_BAD, 4}, {5, FE_GAME_OK, 6}, {6, FE_GAME_OK, 7}, {7, FE_GAME_OK, 7}, {FS_ANY, FE_GAME_OK, 2},
+    {FS_ANY, FE_GAME_ART, 5}, {FS_ANY, FE_RENDER_OK, 5}, {FS_ANY, FE_IMG_CMD, 5}, {FS_ANY, FE_PLAN_DONE, 6}, {FS_ANY, FE_SENT_FILE, 7},
+    {1, FE_WRITE, 3}, {2, FE_WRITE, 3}, {4, FE_WRITE, 3}, {5, FE_WRITE, 6}, {7, FE_WRITE, 3}, {3, FE_CMD_FAIL, 4},
+};
 
 #define FL_PB(n, g, S, T, off) {n, g, S, (int)(sizeof S / sizeof S[0]), T, (int)(sizeof T / sizeof T[0]), off}
 static const Playbook FL_BOOK[FL_COUNT] = {
@@ -147,11 +166,12 @@ static const Playbook FL_BOOK[FL_COUNT] = {
     [FL_PLAN]     = FL_PB("plan",     "long job: plan once, progress by number", FL_ST_PLAN, FL_TR_PLAN, NULL),
     [FL_DELEGATE] = FL_PB("delegate", "hand a closed task to a sub-agent", FL_ST_DELEGATE, FL_TR_DELEGATE, NULL),
     [FL_WORKTREE] = FL_PB("worktree", "work in an isolated copy of the repository", FL_ST_WORKTREE, FL_TR_WORKTREE, NULL),
-    [FL_PLANMODE] = FL_PB("planmode", "read only until the user approves the plan", FL_ST_PLANMODE, FL_TR_PLANMODE, "Write|Edit|NotebookEdit"),
+    [FL_PLANMODE] = FL_PB("planmode", "read only until the user approves the plan", FL_ST_PLANMODE, FL_TR_PLANMODE, "Write|Edit|NotebookEdit|CodeGen"),
     [FL_SCHEDULE] = FL_PB("schedule", "schedule a job or a wake-up", FL_ST_SCHEDULE, FL_TR_SCHEDULE, NULL),
     [FL_MCP]      = FL_PB("mcp",      "use a resource of an MCP server", FL_ST_MCP, FL_TR_MCP, NULL),
-    [FL_REVIEW]   = FL_PB("review",   "review a change and report confirmed findings", FL_ST_REVIEW, FL_TR_REVIEW, "Write|Edit|NotebookEdit"),
+    [FL_REVIEW]   = FL_PB("review",   "review a change and report confirmed findings", FL_ST_REVIEW, FL_TR_REVIEW, "Write|Edit|NotebookEdit|CodeGen"),
     [FL_DELIVER]  = FL_PB("deliver",  "hand a finished file to the user", FL_ST_DELIVER, FL_TR_DELIVER, NULL),
+    [FL_GAME]     = FL_PB("game",     "make a game, one checked mechanic at a time", FL_ST_GAME, FL_TR_GAME, NULL),
 };
 
 /* contrato de cada ferramenta: o evento que ela gera quando da certo e quando falha, o fluxo em que ela ENTRA sozinha (a
@@ -199,6 +219,7 @@ static const FlowTool FL_TOOL[] = {
     {"Skill",                FE_PLAN,       FE_FAIL,         FL_PLAN,     "plan flow: the skill's steps become the plan"},
     {"ReportFindings",       FE_FINDINGS,   FE_FAIL,         0,           "review flow: the confirmed findings"},
     {"Render",               FE_RENDER_OK,  FE_RENDER_ERR,   FL_IMAGE,    "image flow: the picture"},
+    {"Remember",             FE_NONE,       FE_FAIL,         0,           "neutral: saves one fact to the persistent memory; never a step of a flow"},
 };
 #define FL_NTOOL ((int)(sizeof FL_TOOL / sizeof FL_TOOL[0]))
 
@@ -230,7 +251,13 @@ static int fl_list_has(const char *list, const char *name) {
     for (const char *p = list; *p; ) { const char *e = strchr(p, '|'); const size_t l = e ? (size_t)(e - p) : strlen(p); if (l == nl && !strncmp(p, name, nl)) return 1; if (!e) break; p = e + 1; }
     return 0;
 }
-static const FlowTool *fl_tool(const char *name) { for (int i = 0; i < FL_NTOOL; i++) if (!strcmp(FL_TOOL[i].tool, name)) return &FL_TOOL[i]; return NULL; }
+static const FlowTool *fl_tool(const char *name) {
+    for (int i = 0; i < FL_NTOOL; i++) if (!strcmp(FL_TOOL[i].tool, name)) return &FL_TOOL[i];
+    /* ferramenta de modulo sem linha propria acima: o contrato sai das marcas que ela declara (CTF_*, module/registry.c) */
+    static const FlowTool neutral = {"", FE_NONE, FE_FAIL, 0, "neutral: a result that fits any flow"}, step = {"", FE_OK, FE_FAIL, 0, "one step of the work"}, wr = {"", FE_WRITE, FE_FAIL, 0, "change: opens the verify step"};
+    int ow; const CtTool *t = mod_tool(name, &ow);
+    return !t ? NULL : t->flags & CTF_WRITE ? &wr : t->flags & CTF_STEP ? &step : &neutral;
+}
 
 /* registro das transicoes (~/.katana/flow.log): o material do aprendizado de fluxos e da conferencia de uma sessao */
 static void fl_log(const char *fmt, ...) {
@@ -325,9 +352,21 @@ static FlowEv fl_event(const char *name, const char *js, const char *end, const 
         if (img && cmd) {      /* o arquivo que o comando grava: --out <caminho> */
             const char *o = strstr(cmd, "--out "); if (o) { o += 6; while (*o == ' ' || *o == '"' || *o == '\'') o++; size_t n = 0; while (o[n] && o[n] != ' ' && o[n] != '"' && o[n] != '\'' && n < sizeof g_fl.path - 1) n++; snprintf(g_fl.path, sizeof g_fl.path, "%.*s", (int)n, o); }
         }
+        if (cmd && strstr(cmd, "game ")) {      /* katana game: a linha final diz o que aconteceu, com qualquer programa na frente */
+            if (strstr(r, "game check: FAILED")) { ev = FE_GAME_BAD; fl_first_error(r); }
+            else if (strstr(r, ": NOT RUN")) ev = FE_FAIL;      /* falta o motor ou o navegador: o jogo nao tem culpa */
+            else if (!failed && strstr(r, "game check: ok")) ev = FE_GAME_OK;
+            else if (!failed && strstr(r, "game new: created ")) ev = FE_GAME_NEW;
+            else if (!failed && (strstr(r, "game sprite: wrote ") || strstr(r, "game sheet: wrote "))) ev = FE_GAME_ART;
+        }
         if (ev == FE_CMD_FAIL) fl_first_error(r);
         free(cmd);
+    } else if (!strcmp(name, "Studio")) {      /* a ultima linha do make e o veredito; NOT RUN: falta node ou navegador, o jogo nao tem culpa */
+        if (strstr(r, "studio make: FAILED")) { ev = FE_GAME_BAD; fl_first_error(r); }
+        else if (strstr(r, "studio make: NOT RUN")) ev = FE_FAIL;
+        else if (strstr(r, "studio make: ok")) ev = FE_GAME_OK;
     } else if (!strcmp(name, "TodoWrite") || !strcmp(name, "Skill")) {
+        if (!strcmp(name, "Skill") && (!strncmp(r, "Loaded skill: game-new", 22) || !strncmp(r, "Loaded skill: studio", 20))) return FE_GAME_DESIGN;
         if (!failed && (strstr(r, "All steps are completed") || !strncmp(r, "All ", 4))) ev = FE_PLAN_DONE;
     } else if (!strcmp(name, "WebFetch")) {
         if (!failed && (strstr(r, "returned all 13 bytes") || strstr(r, " 0 of 0 bytes"))) ev = FE_FETCH_BAD;
@@ -399,8 +438,9 @@ static void flow_request(const char *ureq) {
     char t[2048]; fl_fold(ureq, t, sizeof t);
     g_fl.req++; g_fl.dev[0] = 0; g_fl.plan_calls = 0;
     if (fl_in(FL_TERMINAL) && !fl_job_alive(g_fl.task)) { g_fl.depth = fl_in(FL_TERMINAL); fl_pop("task gone"); }      /* a tarefa acabou entre os pedidos */
+    if (fl_in(FL_GAME)) g_fl.depth = fl_in(FL_GAME);      /* um jogo dura varios pedidos: so o que esta por cima dele acaba */
     const FlowPos *top = fl_top();
-    if (top && top->id != FL_TERMINAL && top->id != FL_PLAN && top->id != FL_WORKTREE && top->id != FL_PLANMODE && !rz_grace()) {
+    if (top && top->id != FL_GAME && top->id != FL_TERMINAL && top->id != FL_PLAN && top->id != FL_WORKTREE && top->id != FL_PLANMODE && !rz_grace()) {
         rz_suspend(); fl_log("end\t%s\t-\tnew request", FL_BOOK[top->id].name); g_fl.depth = 0;
     }
     if (!g_fl.depth) rz_try_recall(t, 0);      /* o usuario volta a um trabalho suspenso (desligado) */
@@ -429,7 +469,8 @@ static void flow_after_body(const char *name, const char *js, const char *end, c
     if (ev == FE_NONE) return;                                           /* ToolSearch: neutro */
     /* entrada por evento: a chamada abre o fluxo dela */
     if (ev == FE_WAIT_INPUT || ev == FE_BG) { if (fl_id() != FL_TERMINAL) { fl_enter(FL_TERMINAL, ev == FE_WAIT_INPUT ? 0 : 1, 1, FE_NAME[ev]); changed = 1; } }
-    else if (ev == FE_RENDER_OK || ev == FE_RENDER_LONG || ev == FE_RENDER_ERR || ev == FE_IMG_CMD || ev == FE_IMG_BG) { if (!fl_in(FL_IMAGE)) { fl_enter(FL_IMAGE, 0, 0, FE_NAME[ev]); changed = 1; } }
+    else if (ev == FE_RENDER_OK || ev == FE_RENDER_LONG || ev == FE_RENDER_ERR || ev == FE_IMG_CMD || ev == FE_IMG_BG) { if (!fl_in(FL_IMAGE) && !fl_in(FL_GAME)) { fl_enter(FL_IMAGE, 0, 0, FE_NAME[ev]); changed = 1; } }
+    else if (ev == FE_GAME_DESIGN || ev == FE_GAME_NEW || ev == FE_GAME_OK || ev == FE_GAME_BAD) { if (!fl_in(FL_GAME)) { fl_enter(FL_GAME, 0, 0, FE_NAME[ev]); changed = 1; } }
     else if (ft && ft->enter && ft->enter != FL_TERMINAL && ft->enter != FL_IMAGE && !failed && !fl_in(ft->enter)) {
         if (ft->enter != FL_PLAN || fl_id() == FL_NONE) { fl_enter(ft->enter, 0, fl_id() != FL_NONE, name); changed = 1; }
     }

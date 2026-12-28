@@ -115,9 +115,8 @@ done:
     free(caption); free(display);
 }
 
-/* EndConversation: o laco do agente (src/agent/loop.c) deve testar g_ct_end_conversation logo depois que agent_tool()
- * volta, em cada chamada de ferramenta do turno: se for 1, nao gera mais nada, mostra g_ct_end_reason ao usuario e
- * encerra a conversa (como /exit ou /clear, e zera a flag). */
+/* EndConversation: o laco do agente (src/agent/loop.c) testa g_ct_end_conversation depois de cada chamada de ferramenta:
+ * nao roda o resto do turno nem gera mais nada, ct_end_check mostra o motivo e encerra o agente. So o agente principal. */
 static int g_ct_end_conversation;
 static char g_ct_end_reason[400];
 static const char CT_ENDCONVERSATION_DESC[] =
@@ -128,6 +127,7 @@ static const char CT_ENDCONVERSATION_PROPS[] =
     "\"reason\": {\"type\": \"string\", \"description\": \"Why the conversation is being ended (one short sentence).\"}";
 static const char CT_ENDCONVERSATION_REQ[] = "\"reason\"";
 static void ct_endconversation(const char *js, const char *end, char *out, size_t cap) {
+    if (g_in_sub) { snprintf(out, cap, "error: EndConversation is only for the main agent; finish your task and report"); return; }
     char *r = ct_str(js, end, "reason");
     if (!r || !r[0]) { snprintf(out, cap, "error: missing reason; say in one sentence why the conversation is ending (only for sustained abuse after a warning, or a confirmed user request)"); free(r); return; }
     snprintf(g_ct_end_reason, sizeof g_ct_end_reason, "%s", r);

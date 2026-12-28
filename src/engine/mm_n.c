@@ -6,10 +6,11 @@ static void matmat(float *out, const Mat *W, const float *X, XQ *xqs, int *prepa
    1 lotes grandes no prompt (KATANA_Q4_BATCH, padrao 256), 2 produtos em lote com a linha aberta uma vez tambem em Q4_K/Q5_K/Q6_K
    e BF16 em AVX-512, 4 DeltaNet por cabeca e por canal (todos os tokens do lote de uma vez), 8 trabalho serial por token repartido
    entre as threads, 16 especialistas em blocos com saida local, 32 leitura antecipada dos especialistas ainda nao tocados,
-   64 Q2_0 e IQ4_NL em 8 bits (VBMI), 128 geracao com a placa (vk_qwen4exp.c), 8192 quentes enviados antes do roteamento (vk_moe_pre) */
+   64 Q2_0 e IQ4_NL em 8 bits (VBMI), 128 geracao com a placa (vk_qwen4exp.c), 8192 quentes enviados antes do roteamento (vk_moe_pre),
+   16384 camada de atencao do lote sem leituras no meio (vk_q4att.c) */
 enum { QO_BATCH = 1, QO_KERN = 2, QO_DN = 4, QO_PAR = 8, QO_EXP = 16, QO_AHEAD = 32, QO_K8 = 64, QO_GPU = 128, QO_GPUB = 256 /* prompt em lote com a placa */,
        /* partes do lote com a placa (q4bench/q4bdiff A/B): DeltaNet, nucleo da atencao, q4mv em lote, residual */
-       QO_BDN = 512, QO_BATT = 1024, QO_BMV = 2048, QO_BRES = 4096, QO_PREHOT = 8192, QO_ONE = 1 << 20 /* q4bench: prompt token a token */ };
+       QO_BDN = 512, QO_BATT = 1024, QO_BMV = 2048, QO_BRES = 4096, QO_PREHOT = 8192, QO_ACH = 16384, QO_ONE = 1 << 20 /* q4bench: prompt token a token */ };
 static int q4_opt = -1;
 
 /* ---- produtos em lote: cada linha e aberta uma vez e atende os B tokens ---- */
@@ -324,6 +325,7 @@ static void mm_n(float *out, const Mat *W, const float *X, XQ *xqs, int *prep, i
         Q4Kj k = { out, W, xqs, B, rows, cols };
         if (chunk > 64) chunk = 64;
         pool_for(q4_k_job, &k, rows, chunk > minc ? chunk : minc);
+        if (W->lr) lr_cpu(out, W->lr, X, B, rows, cols);      /* adaptador da especializacao: o matmat soma o dele, os nucleos daqui nao */
         return;
     }
     /* BF16 (qualquer lote) e Q8_0 (lote; no x86 o produto inteiro nao o liga, a linha seguiria aberta por token) em float */
@@ -333,12 +335,14 @@ static void mm_n(float *out, const Mat *W, const float *X, XQ *xqs, int *prep, i
         if (chunk > lim) chunk = lim;
         if (chunk < minc) chunk = minc;
         pool_for(q4_bf_job, &k, rows, (chunk + 1) & ~1);
+        if (W->lr) lr_cpu(out, W->lr, X, B, rows, cols);
         return;
     }
 #endif
     if (mat_int(W)) { matmat(out, W, X, xqs, prep, B, rows, cols); return; }
     Q4Mm j = { out, W, X, B, rows, cols };
     pool_for(q4_mm_job, &j, rows, chunk > minc ? chunk : minc);
+    if (W->lr) lr_cpu(out, W->lr, X, B, rows, cols);
 }
 
 /* produto do laco de camadas em lote: com qd (modo hibrido: qwen35 denso, qwen4exp com a placa) a matriz que esta na VRAM

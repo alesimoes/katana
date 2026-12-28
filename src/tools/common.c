@@ -326,6 +326,7 @@ static void ct_noundo_note(char *out, size_t cap) {
  * quando a pasta nao aceita um arquivo novo mas o arquivo aceita. 1 se foi, senao a mensagem em out */
 static int ct_f_save(const char *abs, const char *data, size_t n, char *out, size_t cap) {
     mkdir_parents(abs);
+    mod_before_write(abs);
     g_f_noundo = !undo_note(abs);
     struct stat st;
     const int had = stat(abs, &st) == 0;

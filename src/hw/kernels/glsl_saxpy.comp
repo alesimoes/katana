@@ -1,0 +1,20 @@
+#version 450
+/* GLSL compute (Vulkan): saxpy, y = a*x + y, um elemento por invocacao.
+ * Para: qualquer GPU com Vulkan 1.0 (NVIDIA, AMD, Intel, Adreno, Mali, Xclipse) e CPU (lavapipe).
+ * Compilar: glslang -V glsl_saxpy.comp -o saxpy.spv. Disparo: vkCmdDispatch(cmd, (n + 63) / 64, 1, 1).
+ * Ideias: local_size_x = 64 cabe no minimo garantido (128 invocacoes por grupo) e e multiplo dos tamanhos de subgrupo
+ * comuns (8, 16, 32, 64); indice global = gl_GlobalInvocationID.x; o teste contra n e obrigatorio porque o numero de
+ * grupos e arredondado para cima; n e a vem por push constant (sem buffer extra).
+ * Fonte: Vulkan Specification (Compute Shaders, Limits), https://docs.vulkan.org/spec/latest/ ; GLSL 4.60 specification,
+ * https://registry.khronos.org/OpenGL/specs/gl/GLSLangSpec.4.60.html
+ * Conferido: compilado para SPIR-V (glslang) e executado SO na CPU (lavapipe) por tools/hwtest/vkrun.c; nao executado em GPU. */
+layout(local_size_x = 64) in;
+layout(std430, set = 0, binding = 0) readonly buffer X { float x[]; };
+layout(std430, set = 0, binding = 1) buffer Y { float y[]; };
+layout(std430, set = 0, binding = 2) buffer O { float unused[]; };
+layout(push_constant) uniform P { uint n; float a; } p;
+
+void main() {
+    const uint i = gl_GlobalInvocationID.x;
+    if (i < p.n) y[i] = p.a * x[i] + y[i];
+}

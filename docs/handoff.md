@@ -7,7 +7,7 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 
 ## Update (2026-12-27, lossless one-token work on Qwen4: cold experts on the CPU, attention products grouped, keys after the hot experts)
 
-Branch `worktree-agent-aeaff8bc779f8ea48` on top of `1cbfc51` (not merged, not pushed). Everything below keeps the
+Branch `worktree-agent-aeaff8bc779f8ea48`, with main merged in on 12-28. Everything below keeps the
 output bit-identical and is on with no switch. **No speed was measured** (owner's instruction); the items come from
 the "what is left" list of the 12-13 entry ("Qwen4 generation: whole-token counters") and section 8.1 of `docs/qwen4-generation-speedup-plan.md`.
 
@@ -63,6 +63,339 @@ Checks (identity only, nothing timed; the machine was shared with other builds a
   in `.q4m/`), on a quiet machine with the card free.
 
 
+## Update (2026-12-27, curriculum and codebench for the new tools, games and the context block; nothing trained)
+
+- Seven curriculum families: `x-math`, `x-crypto`, `x-algo` (125 situations for 16 tools), `x-game` (G6), `x-ctxfollow`, `x-ctxnone`, `x-findings` (U13).
+  The 15 new tools are in the coverage table. See `curriculum.md`, "Tools of calculation, security and code".
+- 24 codebench tasks: `tool-*` (11), `game-*` (8, G5), `uioe-*` (5). `codebench verify` passes them all. **No model has run them**, and they are not in `gate.txt`.
+- Next: generate the full file with `tools/curriculum/generate.sh` (`x-game` needs Chrome or Chromium), run the 24 tasks with the current model for a base line, train, run them again.
+
+## Update (2026-12-27, specialization covers Qwen4; session failures reach the curriculum)
+
+Checked with tiny random models only; no real-model run, no training, no curriculum generated. Details in
+`specialization.md` ("How correctness is checked", "Limits today") and `curriculum.md` ("Weights from the failures of real
+sessions").
+
+- **Trainer**: the Qwen4 graph (`src/app/train_q4.c`). Frozen: the n-gram table and the indexer.
+- **Adapters at run time**: the Qwen4 products on the CPU and on the card ignored low-rank adapters, so a `.kspec` had no
+  effect on those matrices. They are now added (`mm_n.c`, `vk_qwen4exp.c`, `vk_q4spec.c`). Speed not measured.
+- **`katana merge`** reads a model split in parts and finds the halves of fused projections.
+- **Training text**: written by the same code as the agent's turns (`src/agent/turns.c`, pieces cut from the model's
+  template): on Qwen4, calls with nothing between them and each tool result in its own `<|im_start|>tool` turn, without
+  `<tool_response>`.
+- **N2**: `katana curriculum --failures`, on by default inside `katana specialize`. `katana curriculum --help` now exits 0:
+  `specialize` uses that exit code to decide whether the subcommand exists.
+- **Open**: gradcheck of the real Qwen4 (sampled), then the curriculum, a real training run and the task gate (N1).
+
+## Update (2026-12-27, bodies: people from the Blender plugin, clothes and the character check)
+
+`src/body/` is the module `body` (`src/modules/body.c`, `docs/modules.md`): it turns on and off, and no core file knows it.
+The meshes drawn by code (people and animals) were removed by the owner's decision: quality was poor. People now come from
+`plugins/blender/bl_human.py` (MPFB and MakeHuman assets, outside the binary), animals from a realistic GLB of the user (`docs/body/models.md`).
+`make.c` is the request (`katana body make`), `deform_*` adds cloth, armour, feathers and soft tissue, `check_*` is `katana body check <file.glb>`.
+No hair, fur, eyebrow or lash is written as a mesh (owner): `katana body make` gives people without them, and `katana studio generate` adds the strands of `docs/studio/hair.md`.
+The studio sees `ST_MAKER_BODY`, `ST_MAKER_DEFORM` and `ST_CHECK_BODY`. Tests: `tools/deformtest`, `katana body check --selftest`,
+`plugins/blender/test/test.py --real <blender>`, all without a language model.
+
+## Update (2026-12-27, every capability is a module)
+
+`src/module/registry.c` and one file per module in `src/modules/`; recipe in `docs/modules.md`. `katana module list|show|on|off`, `/module` in the
+conversation and `/v1/modules` on the server switch a module without rebuilding, and the choice stays in `~/.katana/modules`. `KATANA_WITHOUT="a b"`
+leaves modules out of the build. The old `KATANA_<NAME>=0` switches of whole capabilities are gone (`KATANA_MODULES=-name`). Test:
+`tools/tooltest/modules.sh ./katana`. The desktop and web pages have no panel for it yet.
+
+## Update (2026-12-27, `katana studio import`: outside models become game parts)
+
+`src/studio/import/` (removable module, `si_`/`sy_` prefixes): GLB, OBJ and FBX in; a person gets a skeleton, weights, idle, walk and run; a vehicle
+gets wheels that turn; both go to Godot 4 or Unreal 5 with scene and code, and the written file is checked. A photo of a person is only a
+reference of style, and the Tripo plugin refuses to send one. Details, limits and the survey of local image-to-3D models: `docs/studio-import.md`.
+Checked: `katana studio import selftest` and a drive in Godot 4.7.2. Not run: Unreal, a real Tripo file, Windows (the module is off there).
+The Studio's builder knows these parts (`look`: `import_person`, `import_vehicle`, `import_model`).
+
+## Update (2026-12-27, one implementation per cryptographic primitive)
+
+SHA-1/2/3, Keccak, HMAC, HKDF, PBKDF2 and scrypt live only in `src/compute/hash.c` and `kdf.c`, ChaCha20 in `aead.c`, the system random source in
+`cybase.c`, the 64-bit word loops and the Montgomery step in `cymp.c`. `cybase.c`, `hash.c`, `kdf.c` and `cymp.c` are included before `engine/shards.c`;
+`auth/prim.c`, `pq_hash.c`, `chain_base.c`, `adv_base.c`, `adv_bn.c` and the modular power of `Calc` only give them other names. Still duplicated:
+the free-size integers of `Calc` (`compute/bigint.c`, arena) and `src/math/bigint.c` (own memory, standalone build), three sets of Weierstrass curves
+(`ecc.c`, `auth/prim.c`, `adv_ec.c`) with ECDSA, RFC 6979 and hash to curve on top, RSA verification (`rsa.c`, `auth/prim.c`), the 256-bit division of
+`chain_base.c`, and the small GF(2^k) tables (each uses another polynomial).
+
+## Update (2026-12-27, L1 partial items without Vulkan)
+
+- Tool-call grammar now covers the GLM format (`docs/call-formats.md`); Harmony is still unconstrained.
+- Internal greedy generations (sub-agent, result note, both compaction summaries) run the loop guard with a history of
+  their own (`smp_side_begin`/`smp_side_end`).
+- Embedding uses go through `es_rank_use()` (table in `src/app/embsvc.c`, `docs/embedding-usage.md`); web search results
+  and page blocks gained budget variables.
+- `pull` no longer gets stuck on a `.part` larger than the expected file, and on Windows replaces an existing file.
+- `prepare` on a MoE whose experts are not quantized, with an expert arena asked for, no longer exits before writing the
+  profile: the bundle is skipped.
+- New checks: `katana catalogtest`, `tools/tooltest/modelfiles.sh`, `tools/tooltest/sampler.sh`. Nothing run with a real
+  model, nothing measured.
+
+## Update (2026-12-27, image input with Qwen4)
+
+Vision never turned on with Qwen4 (the architecture was not on the list, with no message). Now it does, with image positions
+in the sparse attention, the indexer and the n-grams, on the CPU and the card; checked on a tiny Qwen4 against the Python
+reference (`tools/tinymodel/qwen4exp_test.sh`, wrong-position mutations are caught). Also: WebP decoder, EXIF orientation in
+PNG and WebP, JPEG up to 220 MP, images kept across summaries and session resume, up to 8 images per message in the desktop.
+Details in `docs/vision.md`. The desktop stand-in selftest did not start since the default model became Qwen4 (its fake model
+file had the old name); fixed.
+Open, not caused by this work: `tools/visiontest/gpu.py` fails its three "attention on the GPU, one by one" cases on the tiny
+qwen35moe model (relative difference up to 7.6e-03, limit 1e-04, same best token), also without any image and also with the
+main checkout's build that does not have these changes.
+Not run: the real Qwen4 with its real projector (`models/mmproj-Qwen4-35B-A3B-F16.gguf`, already downloaded).
+
+## Update (2026-12-27, protections of `katana serve` and `katana web`)
+
+`src/app/netguard.c`: wrong keys limited and logged, deadlines and slot recovery against slow clients, proxied requests treated as remote, page cookie
+with its own value and expiry, warning when open to the network without TLS. What is left, including the proposal for a key in local mode (owner's
+decision), is in `docs/auth.md`. Checked with tiny models: `python3 tools/servertest/test_server.py --security ./katana`. Not run: Windows build, a real proxy.
+
+
+## Update (2026-12-27, game studio: finished assets from one request)
+
+`StudioCharacter(description, out)` and `StudioGenerate(kind, model, out)` run the whole chain with the quality kept in the code (module `studio_gen`, `src/studio/gen/`,
+`docs/studio/generate.md`): body, subdivision (Loop, Catmull-Clark), fine relief, movement, hair in curves (module `studio_gpu`), copies for distance, check, pictures. Missing steps are printed as
+`pending`. The portrait and the six views with hair are drawn by the renderer on the card (`docs/studio/renderer.md`), or on the CPU without one. Next: shape keys for the face, hair that moves, more cuts, a source for objects, vehicles and scenes, and the techniques of `docs/studio/representation.md`.
+
+## Update (2026-12-27, game studio: modules, whole models, tools)
+
+The studio is the module `studio` plus one module per part (`src/modules/studio*.c`), joined through plugs (`mod_plug`, `docs/modules.md`). Import keeps every triangle; the copies for
+distance have about 50%, 20% and 8%. `docs/studio/tools.md` lists the tools the model calls, one per capability, and which still answer `not available`: the eight drawing techniques, scene light and camera, final
+render (all wait for a module in the plug `studio.tech`), and the character in a build without the module `body`. Each part of a `.glb` keeps its material
+class and technique (`StudioParts`, `docs/studio/representation.md`). No model has used them. The main engine (Unreal or our own renderer) is still the owner's decision.
+
+## Update (2026-12-27, game studio: parts joined, T0 of `docs/studio.md`)
+
+Spine, geometry, view, materials and mechanics are on one branch. `src/studio/play/` holds the frozen shared header `play.h` and the reader and
+writer of the `.kpak` container; the format is in `docs/studio/pack.md`, with the choice of one GLB reader (`src/studio/view/gltf.c`).
+`tools/standin` generates the test block. Each part is a module (`katana module off studio_<part>`). Physics, audio and import joined later the same day;
+`tools/tooltest/studio_join.sh` makes one game with a part of each. Next: T1 to T12, each in its own folder.
+
+## Update (2026-12-27, game studio: the spine)
+
+`src/studio/` (json, glb, shape, spec, level, build, cycle), `data/studio/` (rules, automatic player, WebGL page), the tool `Studio`
+(`src/studio/tool.c`), `katana studio make|status|catalog|glb`, the skill `studio` and the `game` flow. The model describes a game; the
+program builds it, validates each GLB, plays every level, repairs and opens the page. Contracts for the other modules (`src/body`,
+`src/studio/geo|mat|phys|game|audio|view`): `src/studio/api.h` and `docs/studio/architecture.md`, which also says what is missing.
+Checked only without a model. Next: join the modules one at a time, then try ten one-line requests with the local model.
+
+## Update (2026-12-27, game studio: materials and textures)
+
+`src/studio/mat/` (prefix `mtl_`, entry `ST_MAKER_MAT`): 37 procedural PBR materials written as texture graphs, a graph language the model can write, normal,
+traced occlusion and roughness from the relief, pictures made seamless, atlas, and materials put into a GLB (its own shapes or an existing model). Details and
+limits: `docs/studio/materials.md`. Checked with `tools/mattest` only. Not run: the studio spine calling it, a language model writing a graph, a real picture from the image model.
+
+## Update (2026-12-27, malware defence: `MalwareDefense`)
+
+`src/defense/` (single entry point `module.c`), the tool `MalwareDefense` and `katana malware`: file and folder scan (hashes, own rule language, ELF/PE/Mach-O, scripts,
+macros, PDF, zip/gzip/tar), startup items read only, ransomware signs (decoys, baseline, live watch), quarantine that can be undone, catalog by
+family and guides. Details and limits in `docs/malware.md`. Changes to files always ask the user. Checked without a model: `katana malware
+selftest` and `tools/tooltest/malware.sh`; never tried on real malware (by decision), so the detection rate is unknown. Not done: Windows,
+7z/rar/xz, signature verification, comparison of system files with the package database. It is the module `malware`
+(`src/modules/malware.c`).
+
+## Update (2026-12-27, network and web defense in the binary: `NetDefense`)
+
+Module `src/defense/net/` (one entry point, `module.c`; tool `NetDefense`): read-only audit of this machine, log and pcap analysis, a small intrusion rule
+language, web code review, check of the user's own site (confirmation outside localhost), threat model and attack catalog; details and limits in
+`docs/network-defense.md`. It is the module `netdefense` (needs `auth`). Checked without a model by `tools/tooltest/netdefense.sh`. Not run: a real model calling the tool; nothing measured.
+
+## Update (2026-12-28, movement on the user's models and a walk through a scene: module `studio_motion`, tool `StudioMotion`)
+
+- Gaits and actions go on the skeleton of a realistic animal or person that the user has, with every triangle kept; the bones are recognised by the shape of the skeleton. `docs/body/engines.md`, section 7.
+- `katana studio walk`: a capsule with steps, slopes and friction explores a scene and says which places are reached. It reads `extras.world.colliders` of the scenes of `StudioWorld`.
+- Behind it, `src/body/motion_*.c`: broad and narrow phase, continuous sweep, capsule controller, surface materials, foot IK, gaits. `sh tools/motiontest/build.sh`.
+- Open: the game player is JavaScript and does not use the C collision, controller or foot code. Unreal was not tried.
+
+## Update (2026-12-28, places to walk in: module `studio_world`, tool `StudioWorld`)
+
+City, hillside homes, farm, eroded terrain and buildings with rooms, each one `.glb` with exact collision (`docs/studio/world.md`). The code lays the place out and checks it; trees, cars, lamps,
+furniture and whole buildings come from the user's realistic files (`models`), surfaces from photos (`textures`) or from the materials module. What has no file stays a plain test shape, and the answer says so.
+The root collision box makes a place solid: whoever loads it must read `extras.world.colliders`, as `katana studio walk` does. Open: the studio spine does not read them yet, and no engine export does.
+
+## Update (2026-12-27, advanced mathematics in the binary: `AdvancedMath`)
+
+`src/math/` (own module, `x*` prefixes, no dependency on the rest of katana) and the tool `src/tools/advancedmath.c`: 72 operations over number
+theory, abstract algebra, polynomials and Groebner bases, symbolic calculus, elliptic curves, lattices, SAT, codes, exact LP/ILP and curvature;
+details in `docs/math.md`, depth matrix (base, upper, research) in `docs/compute/math-levels.md`. Checked without a model: `katana mathtest`
+233 known-answer cases and `tools/tooltest/advancedmath.sh` 12. Not run: a real model calling the tool; nothing measured. Follow-up: merge its
+big-integer and GF(p^k) code with the numeric layer of `src/compute/` (another branch) when both are on main.
+
+## Update (2026-12-27, `Calc`: calculation engine inside the binary; no real model run)
+
+- `src/compute/` (own code, no library): exact integers and fractions, decimals of any precision, symbolic algebra and calculus, matrices, statistics, number
+  theory, finite fields, optimization, differential equations, FFT, units, dates. Tool `Calc` (`src/tools/calc.c`), one new line in "How to work", 11
+  situations in `x-rare`. See `docs/compute.md`.
+- Checked with `tools/tooltest/calc.py` against python3. **Not checked**: whether the models call it (needs a run with a model); the training file was not generated again.
+
+## Update (2026-12-27, writing code in many languages; no model run)
+
+Branch `worktree-agent-ac0c81bfd758e757f`. Details in `docs/languages.md`.
+
+- `data/coder/lang/`: a guide for each of 14 languages, the tool `LanguageGuide`, a card of under 700 bytes that goes with a request
+  for code or with the first edit of a language, and one-line causes for common compiler errors in failed `Bash` calls.
+- `Write` and `Edit` compile or lint the file when the tool exists (`src/tools/langcheck.c`) and say what to install when not.
+- 14 codebench tasks `lang-*`. **Nothing was measured with a model.** Rust, TypeScript, C#, Kotlin and PHP examples and
+  solutions were not compiled: the toolchains are not on this machine.
+- Next: run `tools/tooltest/langguide_examples.py` and `codebench verify --tasks 'lang-*'` where those toolchains exist; then
+  `codebench run --tasks 'lang-*'` with and without `KATANA_MODULES=-languages`.
+
+## Update (2026-12-27, Physics tool)
+
+`src/compute/phys_*.c`: one tool, `Physics`, called by name (`problem` + `input`), and `katana physics`. Variational algorithms, amplitude
+amplification, HHL, walks, stabilizer and surface codes with a matching decoder, tensor networks and DMRG, Lindblad, angular momentum,
+perturbation theory, spin and Hubbard models, and classical mechanics, electromagnetism, thermodynamics and relativity. Methods, limits and what
+is not covered: `docs/physics.md`. Checked with `katana physics selftest` and `tools/tooltest/physics.sh`. Not run: a real model choosing the tool.
+
+## Update (2026-12-27, UIOE: classification of real requests, session, history and skill connectors, result cache, external connectors)
+
+Compiled and tested without a model; **nothing measured, no model run**. Details: `uioe.md` 3.4.1 and 6.2e.
+
+- Classification fixed for requests that went to code search or the web by mistake (images and music to make, talk about the assistant itself, media
+  to download, product names, general how-to questions). The home folder is no longer searched or re-indexed before the model.
+- New sources: `session.facts`, `history.search`, `skill.match`, `howto.recipes`, and any read-only MCP server with a connector card
+  (`~/.katana/connectors/NAME.conn`, `mcp.md`). Result cache per session.
+- Passwords typed in a request are masked before they reach a search or `~/.katana/uioe.log`. Older records of that log are not rewritten.
+- Next: connect a first real server with a card; curriculum families (U13); the trust classes stay postponed.
+
+## Update (2026-12-27, authentication and authorization)
+
+`src/auth/`, tools `AuthRef` and `AuthCheck`, `katana auth`, catalog `data/coder/auth/`; details, limits and the review of the server in
+`docs/auth.md`. Checked with `tools/tooltest/auth.sh` (42 checks on an `-O0` binary, and the vectors again with
+the release flags; the release binary compiles, but its run of the tool checks was still waiting for `tools/heavy.sh`). Not run: a real model choosing these tools. Next: add Argon2id (now in
+`src/compute/kdf.c`), and close item 1 of the server review.
+
+## Update (2026-12-27, C and Rust programs for other systems)
+
+`katana targets`, the `Targets` tool, five `build-*` skills, compile and link hints, Rust fixes in the code index and four
+codebench tasks: `docs/targets.md`, which also lists what was never run. Open, all for lack of the tools on this machine:
+the Rust template and the reference solutions of `rust-borrow-stock` and `rust-logstats` were never compiled; Windows, macOS
+and iOS builds were never made; the APK was not run on a device; `katana targets` is not available in katana for Windows.
+
+## Update (2026-12-27, API and agent sessions; distribution checks; compiled, no real model run)
+
+- `/v1/chat/completions`: the whole conversation (tools, history, results) goes through the model's template
+  (`dl_render`), replacing the hand-written `# Tools` block and turn builders. On Qwen4 a tool result is now its own
+  `<|im_start|>tool` turn without `<tool_response>` tags. Streamed tool calls send the name as soon as written and the
+  arguments when the call closes. The agent follows the same layout (next section).
+- `katana serve --agent`: any number of saved sessions, one live; switching uses `/new`, `/cd`, `/resume`, `/session`
+  in the same process. New `GET .../events`, `?purge=1`, SSE keepalive.
+- Fixed: after `agent_regrow` the agent could reopen the `--sessao` file of the command line instead of the current one;
+  `katana update` now honours `TMPDIR`.
+- Checks: `tools/servertest/oa_unit.c` (also renders real GGUF templates from metadata), `test_server.py --all` (Qwen4
+  shape, session switching and restart), `tools/tooltest/distrib.sh` (new), `tools/tooltest/launch.sh`.
+
+## Update (2026-12-27, tool results and past turns in the template's own format)
+
+Closes the two dialect items left open on 2026-12-05 and 2026-12-10. `docs/dialect.md` has the pieces and the formats.
+**No real model was run and nothing was measured.**
+
+- Tool results go through one file, `src/agent/turns.c`, with the envelope cut from the template. On Qwen4 each result is
+  its own `<|im_start|>tool` turn; until now the agent wrote `<tool_response>` blocks inside one tool turn. The loop,
+  the sub-agent, compaction, the teacher, the importer and curriculum and `snaptest` use it; the API renders through
+  `dl_render` and takes only the label of the result text from it.
+- Past answers and calls also follow the template. On Qwen4 the importer, the teacher and the API wrote line breaks around
+  the reasoning and the calls that the template does not have (the API now renders with the template itself).
+- GLM: `<think>r</think>text<tool_call>` now has no line break, as its template. This was listed as an owner decision
+  because it changes GLM training text; it follows from the rule that all text sent to the model comes from its template.
+- Text generated before this (curriculum, imported datasets, KV caches) has the old format: regenerate it. An old session
+  still opens as text, but compaction cannot shorten its old results.
+- Left as is: the tool declarations in the system prompt (the agent's own text, not the template's), and readers of text
+  from any model (`sessfail.c`, `learn.c`, `launch.c`).
+- To run with the real models: `katana dialecttest`, `katana dialect <model>` for each work model, a multi-turn agent
+  session on Qwen4 with parallel calls, a sub-agent and a compaction; then the curriculum again and `traintest`.
+
+## Update (2026-12-27, Krea 2 from text to picture on the CPU)
+
+Branch `worktree-agent-ad6e265e91a854228`. Details in `docs/render.md`, section "Krea 2 Turbo".
+
+- `--engine krea` is connected: text encoder (`krea-convert-text`, `fxtext.c`), VAE decoder (`krea-vae convert`, `krvae.c`), sampler (`krgen.c`). Text to
+  image only. Every stage agrees with an independent numpy reference on tiny random models (`tools/tooltest/krea.sh`).
+- Fixed: the transformer read only Q4_K and Q5_K, and the real file is Q2_K, Q3_K and IQ4_XS, which would have become zeros without stopping.
+- **No picture was generated with the real weights.** Next, in order: confirm the chat template and the other points listed in `docs/render.md` against the
+  original pipeline; `katana render krea-convert-text models/krea2/Krea-2-Turbo models/krea2/gguf/krea2-text.gguf` (about 7.8 GB) and
+  `katana render krea-vae convert models/krea2/Krea-2-Turbo/vae models/krea2/gguf/krea2-vae.gguf`; one small picture; then the GPU path.
+
+## Update (2026-12-27, masks for inpaint and outpaint; Krea 2 transformer on the CPU)
+
+Branch `worktree-agent-a9a72553b30434e52` (on top of the image-context branch). Details in `docs/render.md`, sections "Masks" and "Krea 2 Turbo".
+
+- `--mask`, `--mask-box`, `--outpaint` in `katana render generate` (Stable and FLUX) and `mask`, `region`, `expand` in `Render`: only the marked
+  region is redrawn (`src/render/sdmask.c`). Checked without a model (`katana render mask selftest`, `tools/tooltest/render.sh`). **No real
+  picture was generated.**
+- `src/render/krdit.c`: forward pass of the Krea 2 transformer on the CPU, checked on a tiny random model against a numpy reference
+  (`tools/tooltest/krea.sh`). **Nothing run with the real weights.** The rest of the engine: see the update above.
+- Next: generate one inpaint and one outpaint picture in each engine and look at them; get float32 reference tensors of the Krea pipeline before
+  writing its next stages.
+
+## Update (2026-12-27, speculative generation: open defects of 12-13 fixed, cold experts of the K positions in one grouped call)
+
+Branch `worktree-agent-adc5da1f7748fd736` (not merged, not pushed). **Compiled only (Linux, gcc): nothing was run, nothing
+was measured**, not even the byte-identity tests; the machine was in use. Speculation stays **off by default**
+(`KATANA_DRAFT=1` turns it on). No shader was touched, so the K = 1 SPIR-V is the same; with speculation off the only
+new code that runs is one counter increment in `kvk_buf_destroy` / `kvk_shutdown` and `spec_finish` returning at once
+at three more call sites.
+
+Defects listed as open in the 12-13 entry, all only reachable with speculation on:
+- Stale aliases: `kvk_mem_gen()` (`vk/kvk.h`) counts every buffer memory freed and every device shutdown. `q4s_build`
+  and `qns_build` keep the value seen at the end of their build and rebuild the aliases when it moved (the `VkBuffer`
+  handle comparison stays as a second test). Chosen instead of a counter at each of the five places that create
+  `vkbm.tg`/`vkbm.td`, so `vk_dense.c` is not touched. Buffer memory is only freed at setup and in probes, so the
+  aliases are not rebuilt during generation.
+- Handle leaks: `qns_build` now destroys the aliases of a previous build and of each failed attempt (`qns_free`), as
+  `q4s_build` already did. Both builders were rewritten around one `*_layout(kmax)` attempt.
+- Own buffer with speculation disabled: when no layout fits even with the own DeltaNet snapshot buffer (88 MB on
+  Qwen4), the buffer is destroyed and `gpu.used` given back (`q4s_drop_own`, `qns_drop_own`); also when the temporary
+  slots are gone.
+- Rollback state: `spv_heat_snap` now also keeps the slot stamps, `gx.clock` and the hit / miss / CPU-run counters, and
+  the pass records per position and layer the slot of every pick. `spv_cache_commit(m, K, n)`, called on every close
+  (also a fully accepted pass), leaves the expert cache as after n plain tokens: heat from the kept picks, stamps and
+  clock in token order, counters of the kept positions only. Loader requests of drafted positions (1..K-1) are no
+  longer sent during the pass: they are recorded and sent at the close for the kept positions only (position 0 always
+  stays, so its requests go at once). Effect on timing: a load asked by a drafted position starts up to K - 1 tokens
+  later than before.
+- Callers that did not close the pass: `forward` and `forward_seq_in` call `spec_finish` before `vis_seq` when an image
+  is involved; the agent session (`src/agent/loop.c`) and the console (`src/app/console.c`) call it before `heat_save`.
+- After review (second commit): a deferred loader request is sent at the close only if the expert is still outside the
+  slots (a load installed during the pass may already have brought it; otherwise it would take two slots). More closes:
+  `sess_save` (writes the heat into the session file) and the session resume before `heat_apply` in
+  `src/agent/loop.c`, `prepare.c` before `heat_save`, and `spec_finish` now runs before `moe_report` in `generate`, the
+  agent and the console, so the report counts only kept positions.
+- Two lines starting with `[especulacao:`: the older batch-draft counter of `generate` now prints `[rascunho em lote:`.
+
+Cost of the pass (`spv_moe` in `src/engine/vk_spec.c`, shared by Qwen4 and Qwen3.6): the cold experts were one flush
+and one `moe_cpu_multi` call per position per layer, each with its own experts. Now a layer has three stages: routing,
+shared and hot experts queued position by position; then the cold experts of all K positions in one submit and one
+`moe_cpu_multi` call (the ones that go before the sum, then, after the next mixer was queued, the deferred ones).
+`moe_cpu_multi` already groups pairs by expert (the prompt batch uses it), so a cold expert picked by several positions
+has its weights read once (plan 11.3: 10-17% of the cold picks at K = 2, 19-30% at K = 4, 28-42% at K = 8), and the
+thread pool is woken once per layer instead of once per position. The per-pair arithmetic is the one of the kernel
+(same rows, same quantized input) and the order of each position's card commands is unchanged; `cpu_kernels.c`,
+`vk_dense.c` and the indexer were not touched.
+
+To check before anything is decided (none of it was run):
+- byte identity with `KATANA_SPEC_FREEZE=1` against `KATANA_DRAFT=0` (Qwen4 copy/edit/free, `KATANA_SPEC_TEST=2/4/8`,
+  also `KATANA_SPEC_XK=0`): the grouped cold call must give the same bytes as the per-position calls did (depends on
+  the pool slices staying multiples of 16 rows, as in the batch path);
+- that the expert arena (`et_wrap`, `expert_tier.c`) accepts pairs over several inputs from this caller;
+- the report counters (hits, misses, CPU runs) and the heat file after a run with rollbacks;
+- an image arriving while a pass is pending, the agent session and the console end of turn;
+- Qwen3.6 (`qns_*`): built, never run after this change; `gpu_suspend` with the rebuilt `spec_gpu_forget`;
+- the measured cost of a pass (`[especulacao: ... custo medido K=2 ...]`, was 1.4-1.5 / 2.2-2.3 plain tokens for
+  K = 2 / 4) and the tok/s on copy/edit, on the card, alternated.
+
+Still open:
+- Qwen4 has no `spec_gpu_forget` equivalent (`q4s`): not needed today because `gpu_suspend` excludes Qwen4, but a device
+  shutdown with Qwen4 loaded would leave `q4s` aliases, the own buffer and the `q4s_xk` pipeline cache pointing at the
+  dead device.
+- Other costs of the pass, untouched: the `xK` products are compute bound from K = 2 on this card (plan 11.2), hot
+  experts are still one dispatch pair per position (positions on the same slot could share the weight read), the
+  DeltaNet snapshot is copied on every pass (the K = 2 two-buffer variant of plan 3.4 was not built), Qwen3.6 has no
+  `xK` products.
+
 ## Update (2026-12-20, hot experts submitted before the routing result: implemented, compiled, not run)
 
 Branch `speed/presubmit-hot` on top of `12a5ede` (not merged). Design, risks, identity argument and measurement plan:
@@ -80,6 +413,24 @@ estimate with an upper bound of 0.8 ms/token on the short prompt.
 - Open before any merge: the probe, `tools/tinymodel/qwen4exp_test.sh` (it has two new cases, written without running
   them), identity against the `12a5ede` binary, `q4bench` in one process (masks 8191 against 16383) and against the base
   binary. If neither gate resumes the card in under about 20 us there is no gain and the change is dropped.
+
+
+## Update (2026-12-27, agent tools run end to end without a model; WAKE and END markers)
+
+`tools/tooltest/e2e.sh` drives the real agent loop (tiny model, scripted teacher program). Fixed on the way:
+`SendMessage`/`Workflow` could never run a real sub-agent (`prompt` sent where `task` is read); a `SubagentHandback`
+report leaked into the next sub-agent; `EndConversation` kept generating and ran the rest of the turn; turns the agent
+starts by itself and the end of a conversation were invisible to desktop and web (markers `WAKE`, `END`). Not run with
+a real model.
+
+
+## Update (2026-12-27, a picture request starts from the previous picture)
+
+`src/agent/images.c`, `from`/`strength`/`seed` in `Render`, recipe in the PNG, `/image`, desktop follow-up; details in `docs/render.md`. Checked
+without a real model or image engine: `render.sh` 71, `imageflow.sh` 10, desktop `--selftest-standin` (234). Not run: a real picture, a real model
+choosing `from`. The stand-in desktop test had been failing since the default model became Qwen4 (its fake model was named Qwen3.6); fixed.
+
+
 
 ## Update (2026-12-27, the 22% Qwen4 generation regression of 12-14 does not reproduce)
 
@@ -192,7 +543,7 @@ Review before the merge (2026-12-13), looking for anything that runs with specul
   (no difference beyond the drift between rounds). After the fixes, with `KATANA_SPEC_FREEZE=1`: `KATANA_SPEC_TEST=4`
   (copy, 64 tokens) and `KATANA_DRAFT=1` (edit, 96 tokens) give the same tokens as with it off. Not run: Qwen3.6,
   prefix save/load, snapshots, the agent, `gpu_suspend`, the ARM build.
-- Open, only with speculation on (not fixed):
+- Open, only with speculation on (not fixed at the time; fixed on 2026-12-27, see that entry; compiled, not run):
   - Stale aliases: `q4s_build`/`qns_build` notice that the temporary slots were recreated by comparing the `VkBuffer`
     handles. A driver may hand the same handle value to the new buffer, and then the old aliases (bound to freed memory)
     would be used. Needs a generation counter bumped wherever `vkbm.tg`/`vkbm.td` are created.
@@ -986,8 +1337,8 @@ dialect warning, reasoning then `</think>` then a Portuguese answer (391, three 
 `<|im_end|>` after 515 tokens; `KATANA_THINK=0` "capital da Franca" -> "A capital da Franca e **Paris**." (14 tokens,
 stopped by itself). ~4 tok/s generation, single runs.
 
-Open: the agent's tool results go in a `<|im_start|>tool` turn derived from the template; whether this matches the
-native Qwen4 `<tool_response>` layout exactly in multi-turn agent use was not checked (decide later).
+Tool results: the native layout has no `<tool_response>`, one `<|im_start|>tool` turn per result; the agent follows it
+since 2026-12-27 (top of this file).
 
 
 ## Update (2026-12-09): Qwen4-35B-A3B loads and generates (fused tensor pairs in `qwen4exp`)
@@ -1281,11 +1632,11 @@ Details: `docs/dialect.md`. Compiles; `calltest` (with new dialect cases), `comp
   reason instead of sending an empty prompt. Dead code removed (`dl_results`, `dl_user_turn`, `tf_sys`, `turn_text`,
   `g4_answer_pre`, the always-true `cml`, probe-only fields). Tiny model templates now trim and the Gemma 4 one opens
   the thought channel after results.
-- **GLM separator, open.** Teacher/imported GLM turns write `</think>\n<tool_call>` (unchanged from before); the real
+- **GLM separator (closed on 2026-12-27: follows the template).** Teacher/imported GLM turns write `</think>\n<tool_call>` (unchanged from before); the real
   GLM-4.7 template renders a past turn as `</think><tool_call>` (and `<think>r</think>text<tool_call>`, no newline).
   Changing it changes GLM training text: owner decision.
 - **Pending (from the review).**
-  - Hand-written marks still left: `src/agent/delegate.c` (results), `src/agent/context.c` (tool result shrink,
+  - (Done on 2026-12-27.) Hand-written marks still left: `src/agent/delegate.c` (results), `src/agent/context.c` (tool result shrink,
     summary turn), `src/agent/loop.c` (tool results assembled per format), `src/agent/teacher.c`, `src/app/openai.c`
     (past answers, tool results, calls), `src/app/importer.c` (`im_think`, results), `src/app/snaptest.c`.
   - `g_dlf` is a global rebuilt at every `load_model` (`src/engine/model.c`); two models in one process share it.
@@ -1779,7 +2130,7 @@ further down are measurements from the dates in their titles; do not read them a
    Open: measurement on real trees.
 5. **UIOE (`docs/uioe.md`): U0 to U5, U8 and U9 built.** The pre-LLM layer interprets, classifies, routes, retrieves and appends one `[katana: context ...]`
    block to the user message (`KATANA_UIOE=pack` is the default; `off` is the escape; `katana uioe ask --pack` prints the block with no model). U8 brings
-   memory as dated, low-confidence evidence. U9 (2026-11-26) adds `web.fetch` and the pre-LLM web route (`uioe.md` 6.2c; compiled, not measured; the live `KATANA_UIOE_WEB=1` path was not run). Not started: U10 and later (external connectors, curriculum families). Not measured.
+   memory as dated, low-confidence evidence. U9 (2026-11-26) adds `web.fetch` and the pre-LLM web route (`uioe.md` 6.2c; compiled, not measured; the live `KATANA_UIOE_WEB=1` path was not run). U10 to U12 on katana's side (connector cards) were built on 2026-12-27. Not started: U13 (curriculum families). Not measured.
 6. **Curriculum and training.** The curriculum generator (`tools/curriculum`, `docs/curriculum.md`) was regenerated for the lean list and the context block;
    training runs only at night (`katana specialize`, `docs/specialization.md`). No training result and no codebench pass on the new data exist yet.
 7. **Recent fixes:** the file watch read fd 0 (stdin) before init and stalled the agent at the prompt, swallowing the desktop's first message (fixed in `966ba85`);
@@ -1848,7 +2199,7 @@ Done, not measured: prefix cache for the small-context Vulkan graph of Qwen3.6 (
 (4) Curriculum: the composed generator already held the MCP, skill and make families; added worktree situations and held-out situations for every rare tool. `Agent`/`SubagentHandback` situations need a model and are not done.
 `tools/tooltest/web.sh` had 5 failures before U9 (same on the base build); being fixed.
 
-To resume: `plan.md` (backlog T1 to T7 and the current goal), then `uioe.md` section 6 for U10, then `curriculum.md` for the data.
+To resume: `plan.md` (backlog T1 to T7 and the current goal), then `uioe.md` section 6 (U13), then `curriculum.md` for the data.
 
 **2026-11-23, the teacher is an external plugin.** The vendor part of teacher mode left the binary: `src/agent/teacher.c` now runs a configured program (`KATANA_TEACHER_CMD`, `~/.katana/teacher.cmd` or `~/.katana/plugins/teacher/run`) with a JSON-lines protocol (`docs/teacher-protocol.md`) and keeps everything vendor-free (rewrite in the student's syntax, history and KV cache, `<session>.teacher`, `export --teacher`, on/off in the middle of a conversation). The Messages API and CLI connections, key reading, default model/URL/effort and the fallback are in `plugins/teacher-external/` (Python, standard library). Install it once (`ln -s plugins/teacher-external ~/.katana/plugins/teacher`) or the teacher refuses to turn on. `/teacher api|cli` are gone (use `KATANA_TEACHER_VIA`). Checked: build; a shell stand-in teacher (text + tool call) on a tiny model through `/teacher on`, tool ran, `export --teacher` ok; the plugin against its mock API server (6 requests accepted, signed reasoning round trip, 6 teacher spans); `tools/tooltest/channel.sh` 76/0; the plugin's cli connection with a fake program. **Not checked**: the plugin against the real API and the real `claude` program (no key), the rest of `tools/traintest/run.sh`, `tools/tooltest/launch.sh`/`extend.sh`/`console_pty.py`, `tools/servertest` (scripts updated, not re-run), the desktop build (QML/C++ text and defaults only changed).
 

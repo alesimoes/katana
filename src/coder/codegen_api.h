@@ -1,7 +1,7 @@
 /* ---------- coder/codegen_api.h: contrato estavel do codegen entre as fases (docs/codegen.md, "API") ----------
  * NAO e incluido por ninguem: o katana e uma unidade de compilacao so (src/katana.c) e os arquivos codegen*.c sao `static`. Este arquivo e a
  * lista do que cada modulo da fase 2 pode usar e do que precisa fornecer. Mudar uma assinatura aqui exige mudar docs/codegen.md e avisar os modulos.
- * Ordem de inclusao (katana.c, depois de coder/symedit.c): codegen.c, codegencheck.c, codegentype.c, codegendoc.c, codegenpy.c, [um arquivo por backend], codegentool.c.
+ * Ordem de inclusao (katana.c, depois de coder/symedit.c): codegen.c, codegencheck.c, codegentype.c, codegendoc.c, codegenpy.c, [um arquivo por backend], codegeninc.c, codegenrun.c, codegentool.c.
  * Dependencias: so a biblioteca padrao (<stdio.h> <stdlib.h> <string.h> <stdarg.h> <ctype.h> <math.h>); codegentool.c e o unico que conhece o katana.
  *
  * ---- entrada e erros (codegen.c) ----

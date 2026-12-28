@@ -473,18 +473,29 @@ static int mcp_add_cli(int argc, char **argv) {
     mcp_bputs(&e, "}");
     char path[4300];
     if (project) ex_proj_cfg_new(path, sizeof path); else ex_user_cfg(path, sizeof path);
+    /* quem escreve o arquivo do projeto confia no que escreveu, nao no que outra pessoa deixou la: so vale se nao havia nada ou se o que havia
+       (configuracao e notas de uso) ja era confiavel */
+    int mine = 0;
+    if (project) {
+        size_t tn = 0; char *t = mcp_slurp(path, &tn), hex[72];
+        const int nuse = mcp_trust_hash(path, t ? t : "", t ? tn : 0, hex);
+        mine = t ? mcp_trusted(path, hex) : nuse == 0;
+        free(t);
+    }
     int existed = 0;
     if (!mcpcfg_edit(path, name, e.p, &existed)) { fprintf(stderr, "mcp add: cannot write %s\n", path); free(e.p); return 1; }
     free(e.p);
     printf("%s server '%s' in %s\n", existed ? "replaced" : "added", name, path);
-    if (project) {      /* quem escreveu o arquivo ja confia nele */
-        size_t tn; char *t = mcp_slurp(path, &tn); char hex[72];
-        if (t) { sha_hex(t, tn, hex); if (!mcp_trusted(path, hex)) mcp_trust_add(path, hex); free(t); }
+    if (project) {
         if (ne || nh) printf("warning: this file is inside the project and may be committed; keep secrets (env values, headers) in your own file instead\n");
     }
     /* arquivo de uso: o que o modelo ve em first:/avoid: */
     char up[4400]; { char d[4300]; snprintf(d, sizeof d, "%s", path); char *sl = strrchr(d, '/'); if (sl) *sl = 0; snprintf(up, sizeof up, "%s/mcp/%s.md", d, name); }
     if (access(up, F_OK) != 0 && ex_write(up, "what: \nfirst: \norder: \navoid: \n", 0)) printf("created the usage file %s with empty keys (what, first, order, avoid: one line each); the model sees them in the server's card\n", up);
+    if (mine) {      /* depois do arquivo de uso: ele tambem entra no hash */
+        size_t tn = 0; char *t = mcp_slurp(path, &tn), hex[72];
+        if (t) { mcp_trust_hash(path, t, tn, hex); if (!mcp_trusted(path, hex)) mcp_trust_add(path, hex); free(t); }
+    } else if (project) printf("this project already had an MCP configuration that you have not approved: katana asks before starting its servers\n");
     printf("check it: katana mcp test %s\n", name);
     return 0;
 }
@@ -669,7 +680,9 @@ static int ext_slash(const char *line) {
     if (!ex_builtin(w)) {       /* /nome argumentos: uma skill com esse nome */
         static SkInfo v[200];
         const int n = sk_collect(v, 200);
-        for (int i = 0; i < n; i++) if (!strcmp(v[i].name, w)) {
+        int have = mod_skill(w) != NULL;      /* embutida de um modulo ligado; uma da pasta de skills com o mesmo nome vale no lugar dela */
+        for (int i = 0; i < n; i++) if (!strcmp(v[i].name, w)) have = 1;
+        if (have) {
             McpB js = {0};
             mcp_bputs(&js, "{\"skill\": "); mcp_besc(&js, w); mcp_bputs(&js, ", \"args\": "); mcp_besc(&js, rest); mcp_bputs(&js, "}");
             static char res[14000];

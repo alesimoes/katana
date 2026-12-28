@@ -115,8 +115,7 @@ hasnt "Read mapa: arquivo pequeno nao muda" "[map:"
 seq 1 400 > big2.txt
 run Read '{"file_path":"big2.txt"}'
 hasnt "Read mapa: extensao sem mapa nao muda" "this is its map"
-# PDF
-if command -v pdftotext >/dev/null 2>&1; then
+# PDF (extrator proprio, sem programa externo)
   cat > mk.py <<'PY'
 import sys
 # PDF minimo de uma pagina com o texto HELLO
@@ -141,9 +140,6 @@ PY
   has "Read: pages invalido" "pages must look like"
   run Read '{"file_path":"t.pdf","pages":"1-30"}'
   has "Read: mais de 20 paginas" "at most 20 pages"
-else
-  echo "skip PDF (pdftotext ausente)"
-fi
 # caderno
 cat > nb.ipynb <<'EOF'
 {

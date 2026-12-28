@@ -61,17 +61,20 @@ static void alog_sess_set(void) {
  * em ~/.katana/agente.log (KATANA_LOG muda o caminho) */
 static void agent_tool(const char *name, const char *js, const char *end, char *out, size_t cap) {
     if (!launch_tool_allowed(name)) { snprintf(out, cap, "error: the tool %s is not allowed in this run (--allowed-tools / --disallowed-tools). Use one of the tools you were given, or tell the user what you could not do.", name); return; }
+    mod_poll();      /* modulo desligado no meio do pedido: a chamada ja e recusada */
     snprintf(g_chn_tool, sizeof g_chn_tool, "%s", name);
     g_vis.npend = 0;
     g_alog_t0 = alog_now(); g_alog_req = g_undo_req;
     alog_sess_set();
-    agent_tool_run(name, js, end, out, cap);
+    const int refused = grd_gate(name, js, end, out, cap);      /* sessao contaminada: o que leva dado local para fora nao roda (trust.c) */
+    if (!refused) agent_tool_run(name, js, end, out, cap);
     if (kn_external(name)) kn_escape(out, cap);      /* o que vem de fora (shell, web, MCP) nao pode imitar uma nota do katana */
     char a[8192], ra[8192];
     const char *rend, *rjs = job_redact(name, js, end, ra, sizeof ra, &rend);      /* texto do SendInput nao vai para o log */
     const size_t l = (size_t)(rend - rjs) < sizeof a - 1 ? (size_t)(rend - rjs) : sizeof a - 1;
     memcpy(a, rjs, l); a[l] = 0;
     agent_log(name, a, out);
+    if (!refused) grd_note(name, js, end, out);
 }
 
 /* copia o resultado de uma ferramenta neutralizando marcas especiais do formato de conversa, para que

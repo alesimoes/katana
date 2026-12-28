@@ -485,3 +485,11 @@ copy and agent edit turns about 60-64 tok/s, rewrite, new code and prose unchang
 Whether to build step 1 for copy/edit only is the owner's call; the numbers say the K-wide pass is worth it only where
 the output repeats the context verbatim, and that the cold kernel (11.4) and the `xK` products (11.2, compute bound)
 are the two costs that decide C(K).
+
+### 11.8 After the first implementation (2026-12-27)
+
+The pass was built (handoff, 2026-12-13) and gave no gain: measured cost 1.4-1.5 plain tokens at K = 2 and 2.2-2.3 at
+K = 4. First cost removed, not measured yet: the cold experts of the K positions now go in one grouped CPU call per
+layer (each distinct cold expert read once, the share of 11.3), instead of one call per position. Remaining costs, in
+the order of 11.2 and 3.4: compute-bound `xK` products, hot experts dispatched per position, the DeltaNet snapshot copy
+on every pass. Off by default until a gain is measured.

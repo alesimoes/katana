@@ -7,7 +7,7 @@
 #define WN_LINKS_MAX 300
 #define WN_LINKS_BYTES 60000
 enum { WQ_OK = 0, WQ_SHELL = 1, WQ_EMPTY = 2 };      /* veredito do verificador de qualidade (wn_quality) */
-typedef struct { char url[1024]; char *txt, *links; size_t tn, ln; int nlinks; unsigned long use; int verdict, quality; char route[24], tried[160]; } WnPage;
+typedef struct { char url[1024]; char *txt, *links; size_t tn, ln; int nlinks; unsigned long use; int verdict, quality; char route[24], tried[160]; char moved[300]; } WnPage;
 static WnPage g_wn[WN_PAGES];
 static unsigned long g_wn_clock;
 
@@ -24,6 +24,27 @@ static const char *wn_cifind(const char *h, size_t n, const char *needle) {
     if (!nl || n < nl) return NULL;
     for (size_t i = 0; i + nl <= n; i++)
         if (tolower((unsigned char)h[i]) == tolower((unsigned char)needle[0]) && ci_ncmp(h + i, needle, nl) == 0) return h + i;
+    return NULL;
+}
+/* minuscula sem acento do proximo caractere (ASCII ou latino C3 xx); *l recebe os bytes consumidos */
+static int wn_fold1(const unsigned char *p, size_t room, int *l) {
+    static const char m[] = "aaaaaaaceeeeiiiidnooooo/ouuuuyty";
+    if (room > 1 && *p == 0xC3 && p[1] >= 0x80 && p[1] <= 0xBF) { *l = 2; return m[(p[1] - 0x80) & 31]; }
+    *l = 1;
+    return tolower(*p);
+}
+/* wn_cifind que tambem ignora acentos; *mlen recebe os bytes casados em h */
+static const char *wn_afind(const char *h, size_t n, const char *needle, size_t *mlen) {
+    const size_t nl = strlen(needle);
+    for (size_t i = 0; nl && i < n; i++) {
+        size_t a = i, b = 0;
+        while (b < nl && a < n) {
+            int la, lb;
+            if (wn_fold1((const unsigned char *)h + a, n - a, &la) != wn_fold1((const unsigned char *)needle + b, nl - b, &lb)) break;
+            a += (size_t)la; b += (size_t)lb;
+        }
+        if (b >= nl) { if (mlen) *mlen = a - i; return h + i; }
+    }
     return NULL;
 }
 /* abertura de <tag ...> a partir de p; exige que depois do nome venha espaco, > ou / */
@@ -161,7 +182,7 @@ static WnPage *wn_put(const char *url, char *txt, size_t tn, char *lk, size_t ln
     free(g_wn[v].txt); free(g_wn[v].links);
     snprintf(g_wn[v].url, sizeof g_wn[v].url, "%s", url);
     g_wn[v].txt = txt; g_wn[v].tn = tn; g_wn[v].links = lk; g_wn[v].ln = ln; g_wn[v].nlinks = nl; g_wn[v].use = ++g_wn_clock;
-    g_wn[v].verdict = WQ_OK; g_wn[v].quality = 0; g_wn[v].route[0] = 0; g_wn[v].tried[0] = 0;
+    g_wn[v].verdict = WQ_OK; g_wn[v].quality = 0; g_wn[v].route[0] = 0; g_wn[v].moved[0] = 0; g_wn[v].tried[0] = 0;
     return &g_wn[v];
 }
 
@@ -250,8 +271,13 @@ static size_t wn_convert(const char *url, const char *raw, long n, int plain, ch
         if (t0 && t1 && t1 - t0 < 2000) { const char *g = (const char *)memchr(t0, '>', (size_t)(t1 - t0)); if (g) html_snip(g + 1, t1, title, sizeof title); }
         size_t hd = title[0] ? (size_t)snprintf(txt, 600, "# %s\n\n", title) : 0;
         g_html_fold = 1;
-        if (wn_main(raw, (size_t)n, &s, &e)) tn = html_to_text(s, (size_t)(e - s), txt + hd);
-        if (tn < 400) { hd = 0; tn = html_to_text(raw, (size_t)n, txt); }  /* sem conteudo principal marcado (ou vazio): a pagina inteira, que ja traz o titulo */
+        char *cl = (char *)malloc((size_t)n + 1);                  /* copia sem os blocos de menu (os links abaixo saem do original) */
+        const char *src = raw;
+        if (cl) { memcpy(cl, raw, (size_t)n); cl[n] = 0; html_strip_boiler(cl, (size_t)n); src = cl; }
+        if (wn_main(src, (size_t)n, &s, &e)) tn = html_to_text(s, (size_t)(e - s), txt + hd);
+        if (tn < 400) { hd = 0; tn = html_to_text(src, (size_t)n, txt); }  /* sem conteudo principal marcado (ou vazio): a pagina inteira, que ja traz o titulo */
+        if (tn < 400 && cl) tn = html_to_text(raw, (size_t)n, txt);      /* a limpeza levou demais: a pagina como veio */
+        free(cl);
         g_html_fold = 0;
         tn += hd;
         *nl = wn_links(raw, (size_t)n, url, lk, WN_LINKS_BYTES, ln);
@@ -479,6 +505,7 @@ static void wn_prefix(char *out, size_t cap, const WnPage *pg, const char *url, 
     char head[1700];
     const char *st = wn_state_name(pg, returned);
     int n = snprintf(head, sizeof head, "[web: %s, via %s, %zu of %zu bytes of text, quality %d]", st, pg->route[0] ? pg->route : "plain", returned, pg->tn, pg->quality);
+    if (pg->moved[0]) n += snprintf(head + n, sizeof head - (size_t)n, "\n[redirected to %s]", pg->moved);
     if (strcmp(st, "shell") == 0 || strcmp(st, "empty") == 0) { head[n++] = '\n'; wn_next(url, st, pg, pg->tried, head + n, sizeof head - (size_t)n); }
     wn_front(out, cap, head);
 }
@@ -583,9 +610,16 @@ static WnPage *wn_ingest(const char *url, char *raw, long n, int rendered, int a
         snprintf(g_wn_errst, sizeof g_wn_errst, "error"); snprintf(g_wn_errroute, sizeof g_wn_errroute, "plain");
         free(raw); return NULL;
     }
+    if (memchr(raw, 0, (size_t)(n < 4096 ? n : 4096))) {
+        snprintf(err, ecap, "error: this URL is a binary file (image, archive or other), not a page. Save it with Bash (curl -L -o) and open it with the tool for that file type");
+        snprintf(g_wn_errst, sizeof g_wn_errst, "error"); snprintf(g_wn_errroute, sizeof g_wn_errroute, "plain");
+        free(raw); return NULL;
+    }
     raw = wn_to_utf8(raw, &n);
+    char moved[300] = "";      /* endereco final, quando o site redirecionou para outro */
+    if (g_curl_eff[0]) { char a[500], b[500]; url_key(url, a, sizeof a); url_key(g_curl_eff, b, sizeof b); if (strcmp(a, b)) snprintf(moved, sizeof moved, "%s", g_curl_eff); g_curl_eff[0] = 0; }
     WnTry cur;
-    if (!wn_try_make(&cur, url, raw, n, 0)) { free(raw); snprintf(err, ecap, "error: out of memory"); snprintf(g_wn_errst, sizeof g_wn_errst, "error"); return NULL; }
+    if (!wn_try_make(&cur, moved[0] ? moved : url, raw, n, 0)) { free(raw); snprintf(err, ecap, "error: out of memory"); snprintf(g_wn_errst, sizeof g_wn_errst, "error"); return NULL; }
     char route[24], tried[160] = "", alt[1100] = "";
     snprintf(route, sizeof route, "%s", rendered ? "browser" : "plain");
     wn_add(tried, sizeof tried, route);
@@ -633,7 +667,36 @@ static WnPage *wn_ingest(const char *url, char *raw, long n, int rendered, int a
     pg->verdict = cur.q.verdict; pg->quality = cur.q.score;
     snprintf(pg->route, sizeof pg->route, "%s", route);
     snprintf(pg->tried, sizeof pg->tried, "%s", tried);
+    snprintf(pg->moved, sizeof pg->moved, "%s", moved);
     return pg;
+}
+
+/* <meta http-equiv="refresh" content="0; url=X"> numa pagina quase sem texto: o endereco X */
+static int wn_meta_refresh(const char *raw, size_t n, const char *base, char *out, size_t cap) {
+    if (n > 6000) return 0;
+    const char *end = raw + n, *m = wn_cifind(raw, n, "http-equiv=\"refresh\"");
+    if (!m) return 0;
+    const char *u = wn_cifind(m, (size_t)(end - m), "url=");
+    if (!u || u - m > 200) return 0;
+    u += 4;
+    if (*u == '\'' || *u == '"') u++;
+    char href[900]; size_t l = 0;
+    while (u < end && l + 1 < sizeof href && *u != '"' && *u != '\'' && *u != '>') href[l++] = *u++;
+    href[l] = 0;
+    return wn_resolve(base, href, out, cap);
+}
+/* falha do curl (codigo de saida) em palavras, com a proxima acao */
+static const char *wn_curl_why(int rc) {
+    switch (rc) {
+    case 6: return "the host name does not resolve: the address is probably wrong, find the right one with WebSearch";
+    case 7: return "the server refused or dropped the connection: it is down or blocks this client, use another source (WebSearch)";
+    case 28: return "the site did not answer in time: try another source (WebSearch), or this address again later";
+    case 35: case 51: case 58: case 60: return "the TLS certificate or handshake failed, so the site was not read: use another source";
+    case 47: return "too many redirects (often a login or cookie wall): use another source";
+    case 52: case 56: return "the server closed the connection without a page: use another source";
+    case 63: return "the file is larger than 3 MB: save it with Bash (curl -L -o) and read parts of it";
+    default: return "network failure or blocked: use another source (WebSearch)";
+    }
 }
 
 /* baixa a pagina (passo 1), roda a escada e guarda; em erro escreve a mensagem em err, o estado em g_wn_errst e devolve NULL */
@@ -646,6 +709,11 @@ static WnPage *wn_load_in(const char *url, char *err, size_t ecap) {
     if (!raw) { snprintf(err, ecap, "error: out of memory"); snprintf(g_wn_errst, sizeof g_wn_errst, "error"); return NULL; }
     long n = curl_get(url, raw, RAW, &rc);
     int rendered = 0;
+    if (n > 0 && g_curl_http < 400) {      /* redirecionamento pelo proprio HTML: segue uma vez */
+        char nx[1024], first[2200];
+        snprintf(first, sizeof first, "%s", g_curl_eff[0] ? g_curl_eff : url);
+        if (wn_meta_refresh(raw, (size_t)n, first, nx, sizeof nx) && strcmp(nx, first) && !web_url_blocked(nx)) n = curl_get(nx, raw, RAW, &rc);
+    }
     if (n >= 0 && g_curl_http >= 400) {      /* a pagina de erro do site nao e o conteudo pedido: vira erro, nao texto */
         const int c = g_curl_http;
         snprintf(err, ecap, "error: HTTP %d (%s) from %.300s: %s.", c, http_reason(c), url,
@@ -655,7 +723,7 @@ static WnPage *wn_load_in(const char *url, char *err, size_t ecap) {
         snprintf(g_wn_errroute, sizeof g_wn_errroute, "plain");
         free(raw); return NULL;
     }
-    if (n != -2 && (n <= 0 || g_wn_render)) {     /* pedido explicito, ou o curl nao trouxe nada (bloqueio a clientes sem navegador) */
+    if (n != -2 && ((n <= 0 && rc != 6 && rc != 7 && rc != 47 && rc != 63 && rc != 35 && rc != 60) || g_wn_render)) {      /* sem rede ou sem certificado o navegador tambem nao le */     /* pedido explicito, ou o curl nao trouxe nada (bloqueio a clientes sem navegador) */
         int rt = (int)(g_wn_deadline - now_sec()) - 12;
         if (rt > 40) rt = 40;
         if (rt < 10) rt = 10;
@@ -666,8 +734,8 @@ static WnPage *wn_load_in(const char *url, char *err, size_t ecap) {
         if (n == -2) { snprintf(err, ecap, "error: invalid URL (only http and https; no control characters)"); snprintf(g_wn_errst, sizeof g_wn_errst, "error"); }
         else if (n < 0) { snprintf(err, ecap, "error: cannot run curl"); snprintf(g_wn_errst, sizeof g_wn_errst, "error"); }
         else {
-            snprintf(err, ecap, "error: no content received (curl exit code %d: network failure, timeout, blocked or file too large). curl -sSL -D- <url> with Bash shows the HTTP status", rc);
-            snprintf(g_wn_errst, sizeof g_wn_errst, "%s", rc == 0 ? "empty" : (rc == 6 || rc == 7 || rc == 28) ? "error" : "blocked");
+            snprintf(err, ecap, "error: no content received from %.300s (curl exit code %d): %s.", url, rc, wn_curl_why(rc));
+            snprintf(g_wn_errst, sizeof g_wn_errst, "%s", rc == 0 ? "empty" : (rc == 6 || rc == 7 || rc == 28 || rc == 35 || rc == 60 || rc == 47 || rc == 63) ? "error" : "blocked");
         }
         snprintf(g_wn_errroute, sizeof g_wn_errroute, "%s", g_wn_render ? "browser" : "plain");
         free(raw); return NULL;
@@ -718,7 +786,14 @@ static void tool_web_fetch(const char *js, const char *end, char *out, size_t ca
     if (find[0]) {                                       /* so os trechos que citam o termo */
         int hits = 0;
         const char *p = pg->txt, *te = pg->txt + pg->tn;
-        while (hits < 6 && o + 900 < lim && (p = wn_cifind(p, (size_t)(te - p), find))) {
+        char word[200];
+        snprintf(word, sizeof word, "%s", find);
+        if (!wn_afind(pg->txt, pg->tn, word, NULL)) {      /* a frase nao aparece: a palavra mais longa dela */
+            size_t best = 0;
+            for (const char *w = find; *w; ) { const size_t l = strcspn(w, " "); if (l > best && l >= 4) { best = l; snprintf(word, sizeof word, "%.*s", (int)l, w); } w += l; while (*w == ' ') w++; }
+            if (best && strcmp(word, find) && wn_afind(pg->txt, pg->tn, word, NULL)) o += (size_t)snprintf(out + o, cap - o, "[the phrase \"%s\" is not in the page; passages with \"%s\"]\n\n", find, word);
+        }
+        while (hits < 6 && o + 900 < lim && (p = wn_afind(p, (size_t)(te - p), word, NULL))) {
             const char *a = p - 350 > pg->txt ? p - 350 : pg->txt, *b = p + 450 < te ? p + 450 : te;
             while (a > pg->txt && a[-1] != '\n' && p - a < 500) a--;         /* comeca no inicio da linha quando esta perto */
             while (b < te && *b != '\n' && b - p < 600) b++;

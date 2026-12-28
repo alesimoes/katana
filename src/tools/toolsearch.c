@@ -10,6 +10,10 @@
 #if defined(__GNUC__) && !defined(_WIN32)
 int ct_tool_info(int i, const char **name, const char **desc, const char **props, const char **req) __attribute__((weak));
 #define TSR_HAVE_TABLE (ct_tool_info != NULL)
+#elif defined(_WIN32)
+/* sem simbolo fraco no Windows: a unidade unica (katana.c) sempre traz table.c */
+int ct_tool_info(int i, const char **name, const char **desc, const char **props, const char **req);
+#define TSR_HAVE_TABLE 1
 #else
 #define ct_tool_info(i, n, d, p, r) 0
 #define TSR_HAVE_TABLE 0
@@ -132,8 +136,7 @@ static void ct_toolsearch(const char *js, const char *end, char *out, size_t cap
             const char **tp = (const char **)malloc(sizeof *tp * (size_t)n), **tt = (const char **)malloc(sizeof *tt * (size_t)n);
             for (int i = 0; i < n; i++) { tp[i] = v[i].desc; tt[i] = v[i].name; }
             cs = (float *)malloc(sizeof *cs * (size_t)n);
-            const char *bm = getenv("KATANA_EMBED_TOOLS_MS");
-            if (es_rank(qq, EMB_SEARCH, tp, tt, n, bm && atoi(bm) > 0 ? atof(bm) : 1500.0, cs) <= 0) { free(cs); cs = NULL; }
+            if (es_rank_use(ES_TOOLS, qq, tp, tt, n, 0, cs) <= 0) { free(cs); cs = NULL; }
             free(tp); free(tt);
         }
         for (int i = 0; i < n; i++) {

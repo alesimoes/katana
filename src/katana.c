@@ -13,7 +13,11 @@
 #include "engine/dialect_parts.c"      /* dialeto: marcas de turno, chamada e resultados recortadas do template do modelo */
 #include "engine/cpu_kernels.c"        /* matematica e produtos na CPU (float, inteiros, VNNI), backends de GPU base */
 #include "engine/cpu_lowbit.c"         /* produtos inteiros dos tipos de poucos bits (IQ2/IQ3/IQ4, Q2_0): AVX2 e AVX-512 */
-#include "engine/shards.c"             /* SHA-256 e shards (pesos ja no layout da GPU) */
+#include "compute/cybase.c"            /* codificacoes e criptografia (docs/compute/crypto-classic.md): base, aleatoriedade do sistema */
+#include "compute/hash.c"              /* MD5, SHA-1, SHA-2, SHA-3, BLAKE2 */
+#include "compute/kdf.c"               /* HMAC, HKDF, PBKDF2, scrypt, Argon2 */
+#include "compute/cymp.c"              /* palavras de 64 bits e Montgomery: criptografia, auth/, Calc, ChainLab */
+#include "engine/shards.c"             /* shards (pesos ja no layout da GPU) */
 #include "engine/vk_dense.c"           /* Vulkan: grafo denso e prompt em lote */
 #include "engine/vk_moe.c"             /* Vulkan: MoE, cache de especialistas, MLA */
 #include "engine/qwen35.c"             /* qwen35/qwen35moe: DeltaNet, atencao com portao, grafo Vulkan */
@@ -22,9 +26,9 @@
 #include "engine/vk_qnspec.c"          /* qwen35moe: passada de K posicoes */
 #include "engine/vk_gemma4.c"          /* gemma4 em Vulkan (hibrido) */
 #include "engine/vk_qwen35d.c"         /* qwen35 denso no modo hibrido: prompt em lote com os produtos na GPU */
-#include "engine/gpu_suspend.c"         /* gpu_suspend/gpu_resume: solta a VRAM do qwen35moe e a recompoe (Render do agente) */
 #include "engine/mm_n.c"               /* produtos em lote na CPU (mm_n) e seus nucleos: Q4_K/Q5_K/Q6_K, poucos bits, BF16 */
 #include "engine/qwen4exp.c"           /* qwen4exp na CPU: 4 ramos residuais, atencao esparsa, n-gramas no disco */
+#include "engine/gpu_suspend.c"        /* gpu_suspend/gpu_resume: solta a VRAM do qwen35moe ou do qwen4exp e a recompoe (Render do agente) */
 #include "engine/sampler.c"            /* amostrador: min-p, penalidades, typical-p, mirostat v2, DRY, logit_bias, seed (katana samplertest) */
 #include "engine/forward.c"            /* camadas na CPU em lote, forward, amostragem, decodificacao especulativa, generate */
 #include "engine/granite.c"            /* granitehybrid: Mamba-2 (SSD) intercalado com atencao, MoE em toda camada */
@@ -39,11 +43,16 @@
 #include "app/embsvc.c"                /* servico de embeddings para as ferramentas: carga unica, cache em disco, es_rank() */
 #include "agent/knote.c"               /* notas [katana: ...] do motor: tabela de tipos, orcamento e escape unico */
 #include "agent/tools.c"               /* agente: ferramentas basicas (arquivos, web, memoria, sudo, caminhos) */
+#include "module/registry.c"         /* modulos: cada capacidade liga e desliga em execucao (docs/modules.md) */
 #include "coder/roots.c"               /* coder: raiz do indice por init (marcador ROOT), indice da home, absorcao */
 /* visao: imagens na conversa (docs/vision.md) */
 #include "vision/tensor.c"             /* algebra float32 na CPU: produto em blocos, norma, GELU, atencao (sem nada de imagem) */
-#include "vision/png.c"                /* limites, inflate, PNG e BMP */
+#include "vision/png.c"                /* limites, orientacao do EXIF, inflate, PNG e BMP */
+#include "compute/deflate.c"           /* deflate, zlib, gzip, CRC, Adler: usados por mais de um modulo */
+#include "vision/webp.c"               /* WebP com e sem perda, com transparencia */
+#include "agent/doctext.c"             /* texto de PDF e de arquivos de escritorio (docx, xlsx, pptx, odt), sem biblioteca */
 #include "vision/jpeg.c"               /* JPEG sequencial e progressivo; escolha do formato */
+#include "vision/rgba.c"               /* PNG com alfa: ler e gravar */
 #include "vision/resize.c"             /* tamanho pela regra de referencia, bicubico, recortes */
 #include "vision/vit.c"                /* projetor (GGUF) e codificador de imagem */
 #include "vision/image.c"              /* marcas, ids, vetores, posicoes, projetor ao lado do modelo */
@@ -57,26 +66,31 @@
 #include "agent/mcp.c"                 /* cliente MCP */
 #include "agent/mcp_channel.c"         /* canal MCP: mensagens e confirmacoes empurradas por um servidor */
 #include "agent/mcp_extra.c"           /* MCP alem do basico: variaveis na configuracao, roots, anotacoes, elicitation */
-#include "agent/devtools.c"            /* utilitarios de execucao: aspas de shell, captura de saida, hash */
+#include "agent/devtools.c"            /* utilitarios de execucao: aspas de shell, captura de saida */
 #include "agent/code.c"               /* leitura por trechos e verificacao de sintaxe depois de gravar */
 #include "agent/reaper.c"              /* vigia: encerra os comandos do agente quando ele morre (SIGKILL incluido) */
 #include "agent/exec.c"                /* execucao de comandos: stdin fechado, timeout, inicio+fim da saida, anel dos ultimos comandos */
 #include "agent/sudo.c"                /* sudo: pedido de senha (terminal ou modal), arquivos como root */
 #include "agent/jobs.c"                /* comandos em segundo plano (Bash em segundo plano) */
+#include "agent/langhint.c"            /* causa provavel de um erro de compilador, para a dica do Bash */
 #include "agent/diagnose.c"            /* dica de proximo passo quando um comando falha */
+#include "agent/diagcc.c"              /* dicas para erros de compilacao e de ligacao de C e Rust */
 #include "agent/howto.c"               /* receitas de uso das ferramentas (Skill) */
 #include "agent/terminal.c"            /* execucao do Bash e shell root persistente (pty) */
 #include "agent/locate.c"              /* navegacao no computador: caminho citado que nao existe, nota de lugar */
 #include "agent/ask.c"                 /* interacao com o usuario: pergunta com opcoes (AskUserQuestion) */
 #include "agent/planmode.c"            /* modo plano: so leitura ate o usuario aprovar (/plan, /go) */
+#include "agent/trust.c"               /* classes de confianca, sessao contaminada, saida de dados locais recusada (docs/security.md) */
 #include "agent/dispatch.c"            /* despacho das ferramentas e leitura das chamadas em XML */
 #include "agent/fmt_glm.c"             /* chamada de ferramenta no formato do GLM */
 #include "agent/fmt_gemma4.c"          /* ferramentas no formato nativo do Gemma 4 */
+#include "agent/turns.c"               /* mensagens de resultado e marcas de chamada, com as pecas do template do modelo */
 #include "agent/prefix_cache.c"        /* cache de prefixo persistente e aquecimento */
 #include "agent/snapshots.c"            /* fotos do estado recorrente na RAM, para voltar atras */
 #include "agent/reuse.c"               /* chamada de leitura repetida na conversa: resultado ainda no contexto, nao roda de novo (KATANA_REUSE) */
 #include "agent/reqcard.c"             /* ficha do pedido: fatos que o usuario ja deu, lembrados nas mensagens seguintes */
 #include "agent/facts.c"               /* caderno de fatos e leitura por diferenca */
+#include "agent/images.c"              /* as imagens da conversa: receita de cada uma, para o pedido seguinte partir dela */
 #include "agent/context.c"             /* compactacao do contexto */
 #include "agent/delegate.c"            /* subagente com contexto limpo (delegate) */
 /* segundo conjunto de ferramentas do agente, uma por arquivo (docs/tools.md) */
@@ -109,7 +123,6 @@
 #include "tools/reportfindings.c"        /* ReportFindings */
 #include "tools/messages.c"              /* SendMessage, ListAgents, SubagentHandback */
 #include "tools/workflow.c"              /* Workflow */
-#include "tools/render.c"                /* Render: katana render generate como ferramenta do agente */
 #include "tools/table.c"               /* tabela, despacho e katana tool */
 #include "agent/brief.c"               /* formato brief do KATANA.md: lint, never/ask impostos, nota de fim de pedido */
 #include "agent/docsel.c"              /* o motor escolhe, nos .md do projeto, os trechos que importam para o pedido */
@@ -135,27 +148,6 @@
 #include "coder/flow.c"              /* coder: ligacoes por chave de texto (katana coder flow) */
 #include "coder/symtool.c"           /* coder: ferramenta Symbols e Find mode=refs em cima do indice de simbolos */
 #include "coder/symedit.c"           /* coder: Edit por simbolo com validacao (scanner da familia, chamadores, LSP opcional) */
-/* codegen (docs/codegen.md): gerador de codigo a partir da especificacao (code spec). Ainda sem chamador no katana (a ferramenta de agente vem depois); o
- * pragma abaixo cobre so este bloco e evita o aviso de funcao static sem uso ate la. A ordem e a de tools/codegen/codegencli.c. */
-#define CGX_INC_KATANA 1             /* o escritor do AST incremental passa por ct_edit_symbol (symedit.c) */
-#pragma GCC diagnostic push
-#pragma GCC diagnostic ignored "-Wunused-function"
-#include "coder/codegen.c"                  /* codegen: nucleo: UIR-H, parser, tipos */
-#include "coder/codegenreg.c"               /* codegen: registro de operacoes */
-#include "coder/codegencheck.c"             /* codegen: validador */
-#include "coder/codegentype.c"              /* codegen: tabela de tipos e unificacao */
-#include "coder/codegeninfer.c"             /* codegen: inferencia de tipos */
-#include "coder/codegendoc.c"               /* codegen: algebra de documentos e renderizador */
-#include "coder/codegenpy.c"                /* codegen: backend Python e tabela de backends */
-#include "coder/codegenjs.c"                /* codegen: backends JavaScript e TypeScript */
-#include "coder/codegenc.c"                 /* codegen: backend C */
-#include "coder/codegengo.c"                /* codegen: backend Go */
-#include "coder/codegencfg.c"               /* codegen: CFG, dominadores, SSA */
-#include "coder/codegenflow.c"              /* codegen: analises de fluxo de dados e relatorio */
-#include "coder/codegenopt.c"               /* codegen: otimizador */
-#include "coder/codegendep.c"               /* codegen: grafo de dependencia e cache de codigo */
-#include "coder/codegeninc.c"               /* codegen: AST incremental */
-#pragma GCC diagnostic pop
 #include "coder/search.c"            /* coder: busca por nome e texto (indice em secoes 0x100, canais, fusao, evidencia) */
 #include "coder/findstore.c"        /* coder: o Find unificado: candidatos do indice, indice de trechos por consulta, grafo derivado de N2/N3 (fase 7) */
 #include "coder/crawl.c"              /* coder: o rastreador do indice (katana coder crawl): niveis N0..N3, retomavel, sob demanda */
@@ -165,6 +157,7 @@
 #include "uioe/state.c"
 #include "uioe/registry.c"
 #include "uioe/interpret.c"
+#include "uioe/card.c"                 /* UIOE U10: cartoes de conector externo (consultas nomeadas de um servidor MCP) */
 #include "uioe/fresh_rules.c"           /* UIOE: atualidade, detector por regras */
 #include "uioe/fresh_linear.c"          /* UIOE: atualidade, classificador linear */
 #include "uioe/fresh_embed.c"           /* UIOE: atualidade, protipos de embedding */
@@ -176,7 +169,11 @@
 #include "uioe/conn_docs.c"            /* UIOE N4: docs.search, busca hibrida em documentos (palavras, vetores, RRF) */
 #include "uioe/conn_web.c"             /* UIOE: o conector web.search sobre o roteador de fontes (agent/websrc.c) */
 #include "uioe/conn_memory.c"          /* UIOE U8: o conector memory.recall (a memoria do dono como evidencia datada) */
+#include "uioe/conn_local.c"           /* UIOE U8: session.facts, history.search, skill.match, howto.recipes */
+#include "uioe/conn_ext.c"             /* UIOE U10: a chamada de um conector externo com cartao */
 #include "uioe/conn_code.c"           /* UIOE U3: conectores de codigo (API estruturada do coder) */
+#include "uioe/pin.c"                  /* UIOE: a rota fixada antes de ler conteudo (docs/security.md) */
+#include "uioe/cache.c"                /* UIOE: memoria de resultados de conector (sessao) */
 #include "uioe/budget.c"               /* UIOE U3: prazos, disjuntor, uma chamada de conector */
 #include "uioe/pipes.c"                /* UIOE U3: pipelines por tipo de tarefa */
 #include "uioe/orch.c"                 /* UIOE U3: maquina de estados, porta G4 a G6 */
@@ -197,6 +194,7 @@
 #include "agent/loop.c"                /* sessoes (gravar, retomar) e o laco do agente */
 #include "agent/sessfail.c"            /* katana agentlog: falhas de conversa nas sessoes gravadas (chamada repetida, fato pedido de novo, plano refeito) */
 #include "agent/agentlog.c"            /* katana agentlog: chamadas, falhas e repeticoes por ferramenta no registro de acoes */
+#include "app/netguard.c"              /* servidor: limite de chave errada, conexoes lentas, pedidos repassados por proxy */
 #include "app/server.c"                /* servidor HTTP (pagina, /api/chat, rede, fila do modelo) */
 #include "app/openai.c"                /* API no formato da OpenAI (/v1/chat/completions, /v1/models) */
 #include "app/agentapi.c"              /* o agente pela rede: /v1/agent/sessions (katana serve --agent) */
@@ -204,9 +202,7 @@
 #include "app/transcript.c"            /* transcricoes de um agente de programacao -> conversas, para o katana import */
 #include "app/importer.c"              /* katana import: conversas de fora -> dados de treino no formato do modelo */
 #include "app/knowledge.c"             /* katana knowledge: notas de texto das sessoes anteriores (build, search, stats) */
-#include "app/distill.c"               /* katana distill: um modelo professor trabalha com as ferramentas do katana */
 #include "app/heldout.c"               /* tarefas separadas do codebench (o portao): nunca viram dados de treino */
-#include "app/learn.c"                 /* katana export (sessoes -> dados) e katana learn (aprende com o proprio uso) */
 #ifndef KATANA_BUILD
 #define KATANA_BUILD "?"
 #endif
@@ -225,41 +221,17 @@ static const char KATANA_CHANGES[] = "";
 #include "app/codebench.c"             /* katana codebench: o juiz (tarefas com testes escondidos): run, verify, compare, list */
 #include "app/forge.c"                 /* katana codebench forge: tarefas novas por mutacao e reescrita das existentes */
 #include "app/update.c"                /* katana update: compila, confere e troca o programa instalado */
-#include "app/specialize.c"            /* katana specialize: versoes especialistas (teacher, tools, code) de ponta a ponta */
-#include "app/curriculum.c"            /* katana curriculum: as convencoes (KATANA.md, skills, MCP) viram dados de treino */
 #include "app/catalog.c"               /* maquina, catalogo de modelos e download (hw, catalog, pull) */
 #include "app/launch.c"                /* katana sem subcomando: console na pasta atual, headless (-p), install, adopt */
 #include "app/deeptest.c"              /* katana selftest --deep: caminhos, estado, contexto longo, precisao */
 #include "app/attbench.c"              /* katana attbench: custo da atencao do qwen35moe por posicao */
-#include "app/visiontest.c"            /* katana vision: cabecalho, custo, etapas para o oraculo, fuzz dos decodificadores */
 #include "app/snaptest.c"              /* katana snaptest e snapreplay: fotos do estado recorrente */
 #include "app/toktest.c"              /* katana toktest <gguf>: auditoria do tokenizador (dourados, ida e volta, conferencias) */
 #include "app/main.c"                  /* toktest, subcomandos e main */
 #include "app/convert.c"               /* katana convert: checkpoint do Hugging Face (safetensors) -> GGUF */
-#include "render/sdconvert.c"           /* katana render convert: pesos do Stable Diffusion 1.5 -> GGUF (docs/render.md) */
-#include "render/sdgguf.c"              /* render: leitor de GGUF (tensores por nome, sem copiar) */
-#include "render/sdops.c"               /* render: convolucao, norma por grupos, SiLU, ampliacao (CPU, NHWC) */
-#include "render/sdclip.c"              /* render: tokenizador e codificador de texto CLIP */
-#include "render/sdunet.c"              /* render: UNet e ControlNet (CPU) */
-#include "render/sdvae.c"               /* render: VAE, codificador e decodificador (CPU) */
-#include "render/sdgen.c"               /* render: amostrador, PNG, bordas e o comando katana render generate */
-#include "render/sdbrief.c"             /* render: o briefing e o prompt, sem reescrita nem corte; conta tokens e recusa o que passa do limite (katana render brief) */
-#include "render/sdlogo.c"               /* render: logo (PNG com alfa) composto no render gerado (katana render logo) */
-#include "render/fxconvert_text.c"      /* render: conversor do codificador de texto do FLUX.2 klein (katana render flux-convert-text) */
-#include "render/fxtext.c"              /* render: texto do FLUX.2 klein, Qwen3-4B camadas 9/18/27 (katana render flux-text) */
-#include "render/sdspec.c"              /* render: pedido -> especificacao de imagem -> prompt do Stable Diffusion (katana render spec) */
-#include "render/sdtest.c"              /* katana render selftest: as operacoes contra os tensores de referencia */
 #include "engine/cu_mod.c"             /* CUDA (opcional, API do driver carregada em tempo de execucao): camada, produtos em PTX, kernels de apoio */
-#include "render/sdvk.c"               /* render: Stable Diffusion 1.5 na GPU (Vulkan): arena, kernels GLSL */
-#include "render/sdcu.c"               /* render: Stable Diffusion 1.5 na GPU (CUDA): UNet, ControlNet, VAE */
-#include "render/fxconvert_vae.c"        /* render: VAE do FLUX.2 klein, conversor (katana render flux-vae convert) */
-#include "render/fxvk.c"              /* render: FLUX.2 na GPU (Vulkan): produtos Q4_K/Q5_K, blocos do transformador */
-#include "render/fxvaegpu.c"        /* render: VAE do FLUX.2 na GPU (Vulkan): convolucao, GroupNorm */
-#include "render/fxvae.c"                /* render: VAE do FLUX.2 klein na CPU (katana render flux-vae selftest) */
-#include "render/fxdit.c"              /* render: transformador do FLUX.2 klein (katana render flux-dit) */
-#include "render/fxlora.c"             /* render: adaptadores LoRA do transformador do FLUX.2 klein (.fxlora) */
-#include "render/fxback.c"             /* render: volta (gradientes) das pecas do transformador, para o treino de LoRA */
-#include "render/fxblocks.c"           /* render: ida guardada e volta dos blocos do FLUX.2 klein, passo de treino */
-#include "render/fxgen.c"              /* render: FLUX.2 klein completo, amostrador e referencias (katana render generate --engine flux) */
-#include "render/fxgrad.c"             /* render: testes de gradiente do treino (katana render flux-train selftest-grad) */
-#include "render/fxtrain.c"            /* render: treino de LoRA do FLUX.2 klein (katana flux-train) */
+
+/* ---- os modulos (src/modules/<nome>.c), por ultimo: o nucleo acima so os alcanca pelo registro (module/registry.c) ---- */
+#include "modules/all.inc"             /* gerado por tools/genmodules.sh; KATANA_WITHOUT="a b" deixa modulos de fora */
+static const Module *mod_at(int i) { return MOD_ALL[i]; }
+static const char *mod_left_out(int i) { return MOD_OUT[i]; }

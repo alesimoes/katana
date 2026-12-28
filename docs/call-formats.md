@@ -28,7 +28,8 @@ of the template (the AgentWorld template only adds audio input).
 - Typed values: the template writes a mapping or a list as JSON (`tojson`), anything else as text (`| string`). So a
   number is `320`, a boolean `True`/`true` as text, an array is a JSON array, and a string is the raw text, with no
   escaping at all: multi-line code goes in as it is.
-- Result: a `user` turn with `<tool_response>\n...\n</tool_response>` (several results in the same turn).
+- Result: a `user` turn with `<tool_response>\n...\n</tool_response>` (several results in the same turn). Qwen4 calls the
+  same way, with no line break around the calls, and takes each result in its own `<|im_start|>tool` turn (`dialect.md`).
 - Reader in katana: `tool_xml_parse` (`src/agent/dispatch.c`); every value arrives as a JSON string and
   `ct_unwrap` (`src/tools/table.c`) unwraps the ones the schema declares array or object.
 
@@ -145,6 +146,12 @@ allowed it gives up and leaves the call alone (counted in `g_cg.gaveup`). `KATAN
 `=2` prints each correction. The earlier constraint in `forward.c` (JSON calls from the `<tools>` block, and only the
 function name in XML) is still used for formats this module does not handle.
 
+GLM 4.5+ (2026-12-27): `<tool_call>NAME<arg_key>k</arg_key><arg_value>v</arg_value>...</tool_call>` is constrained
+by the same phases as the XML format, with its own markers; line breaks between tags are accepted, the name ends at the
+first `<` or line break, and a string value ends at the first `</arg_value>`. The argument limits, the made-up envelope
+repair and the end of turn (`<|observation|>`, `<|user|>`) apply as in the other formats. Checked with `katana
+calltest` only; not run with a GLM model.
+
 After a call closes, the rest of the turn may only hold whitespace, another call or the turn end (the native formats
 have no text after the calls).
 
@@ -179,4 +186,4 @@ values where the schema says integer; with the constraint off, no call). Both ru
   measurement that would show the benefit: rejected or malformed calls per 100 calls in `~/.katana/agente.log` on the
   same task set, before and after (`KATANA_CALL_GRAMMAR=0` against the default), alternating runs in the same hour.
 - Limits: at most 160 tools and 40 parameters per tool; a schema the JSON grammar does not understand (anyOf, oneOf)
-  accepts any JSON value; GLM and the harmony format are not constrained.
+  accepts any JSON value; the harmony format is not constrained.

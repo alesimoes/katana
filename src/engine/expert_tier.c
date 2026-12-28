@@ -1640,4 +1640,6 @@ static int et_cmd(int argc, char **argv) {
 static int et_wrap(Model *m, const Layer *L, const int *ex, const int *xi, int n, int n_x, const float *xs, float *outs) { return 0; }
 static void et_init(Model *m, const char *path, const uint8_t *base) { (void)m; (void)path; (void)base; }
 static int et_cmd(int argc, char **argv) { (void)argc; (void)argv; return -1; }
+static void et_bx_name(char *out, size_t cap, const char *model) { snprintf(out, cap, "%s.exb", model); }
+static int etb_write(const char *model) { (void)model; return 1; }
 #endif

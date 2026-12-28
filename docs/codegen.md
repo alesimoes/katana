@@ -2,7 +2,7 @@
 
 Codegen is the **Unified Code Generation Engine**: one engine that turns a short code spec into code in several languages, through a typed AST, instead of asking the model to write the final code or filling text templates.
 
-Status: phase 1 (design and core) and the phase 2 modules A (JavaScript and TypeScript backends, section 17), B (C and Go backends, sections 12b and 12c), C (type inference, section 5b), D (graphs, analyses, optimizer, section 16), I, J and K (registry, incremental AST, dependency graph, code cache, section 15) are done; phases 2 (the rest) and 3 are planned at the end of this page. The code is included in `src/katana.c` (after `coder/symedit.c`, in the order of `tools/codegen/codegencli.c`) but nothing in katana calls it yet: a local `#pragma GCC diagnostic` around the include block silences the unused-function warning until the `CodeGen` tool exists. The files are `static`, plain C, and also compile standalone with `tools/codegen/codegencli.c`. Phase 2 adds the `CodeGen` tool.
+Status: phases 1 and 2 are done except the measurement with a real model (module G) and language growth (module H). The agent calls the engine through the `CodeGen` tool (`src/coder/codegentool.c`, declaration in `src/tools/codegen.c`), on by default; `KATANA_MODULES=-codegen` turns it off. Generated code is run only in the isolated runner of section 18. Not in use: the code cache and the optimizer passes are built and tested standalone, but the tool does not call them (15.3 explains why the cache would not pay). The files are `static`, plain C, included in `src/katana.c` in the order of `tools/codegen/codegencli.c`, and also compile standalone with that command.
 
 Names: the module is "codegen" and the input format is the "code spec" (files `.kcode`; not `.kspec`, which is the model specialization file, see `docs/specialization.md`). The internal prefixes `cgx_`, `Cgx` and `CGN_` mean "codegen" and are kept as they are.
 
@@ -339,29 +339,35 @@ every finding and never says "exact":
 - `[derived]`: by name or by analysis (callers, unused, unreachable, cross-target divergence notes);
 - `[tested]`: the given `test` lines passed on the target when executed (only those cases);
 - `[untrusted]`: each `raw` block, with lines, language, "balanced by the scanner mask; content not understood by the engine"; tests of a spec with `raw` are
-  **not executed** unless the caller asks (`run=yes`), because the block is arbitrary code.
+  **not executed** unless the caller asks (`run=true`), because the block is arbitrary code;
+- `[not tested]`: the tests did not run, with the reason (no `test` lines, `run=false`, tool not installed, no isolation on this system).
 
-## 9. Integration with the rest of katana (phase 2)
+## 9. Integration with the rest of katana
 
-- **Tool**: one tool `CodeGen(spec, target, path, symbol, where, run, comments)` registered like `Render` (full declaration in `src/tools/codegen.c`,
-  loaded through `ToolSearch select:CodeGen`, not in the lean prompt list; the declaration is kept under the existing token limit and the tests that check
-  it must stay green). Without `path` it only returns the code and the report. With `path` and no file it creates the file; with `path` and `symbol` it
-  builds the JSON for `Edit` by symbol (`ct_edit_symbol`, `where` replace/before/after/body) so the insertion gets the existing bracket/scanner/LSP report
-  too; without `symbol` in an existing file it inserts after the last top-level symbol found by `coder_parse`.
-- **Index**: names in the spec that are not defined in it (`unknown function`) are looked up in the coder symbol index (`symindex.c`) of the destination
-  project; a hit becomes an `extern fn name(params) -> type` known to the checker (arity and types from the signature scanner), so generated code can call
-  existing project code and be checked against it.
-- **Imports**: `import` is not UIR. A function that needs one gets it from a `raw` header, or (phase 3) from `extern module` declarations the backend
-  turns into import lines. When inserting by symbol the report says which import line the spec needs and could not add.
+- **Tool**: `CodeGen(spec, target, file_path, symbol, where, run, comments)`, only `spec` required. The system prompt has its signature, like every tool outside the
+  short list; the declaration comes with `ToolSearch select:CodeGen`. The target is the extension of `file_path`, else `target`, else Python.
+- **Pipeline**: parse, validator and inference; cycles of constants and class fields; flow findings (reported, not blocking); generation; the coder scanner must find
+  every function and class of the spec in the output, delimiters must balance, the language's syntax tool must accept it; `test` lines run isolated (section 18);
+  only then the file is written. Any error stops there: nothing is written and the answer holds only the errors.
+- **Without `file_path`** the answer is the code and the report. The runtime of C and Go output is left out of the answer, with its line count.
+- **New file**: the whole output, runtime included.
+- **Existing `.py`**: the incremental AST (15.2). A plain spec is the `merge` operation: same text, no edit; same name, replaced; new name, added. `symbol` with
+  `where` = `replace`, `body`, `before` or `after` changes one definition. A spec whose first line is an operation (`add-param ...`, `rename ...`) is a change list.
+- **Existing `.js`, `.mjs`, `.cjs`, `.ts`**: each generated definition goes through `Edit` by symbol (replace by name, else insert after the previous one); an `export` in front of the
+  old definition is kept; a helper the generated code needs is added when absent, and is an error when the file has a different one with that name. If one step fails the file is restored.
+- **Existing `.c` and `.go`**: only a file that CodeGen generated is regenerated, because the output carries its own runtime. Any other file is refused, and `symbol` is not available.
+- **Names of the destination file**: its top-level functions (with their argument count), classes and variables are known to the checker, typed `any`. When a spec uses one of
+  them its `test` lines cannot run alone; the report says so. Only the destination file is looked at, not the project index.
+- **Imports**: `import` is not UIR. `math` and `re` are added when the generated Python needs them; anything else goes in a `raw` block.
+- **Agent bookkeeping**: CodeGen counts as a file write for the task brief, the write scope, the facts, the flow playbooks and the loop detector; writes go through `/undo` and the confirmation hook.
 
-## 10. Protocol with the model (phase 2/3)
+## 10. Protocol with the model
 
-1. The system prompt carries nothing (the tool is deferred); `ToolSearch select:CodeGen` returns a declaration whose description holds the grammar in about
-   40 lines and 3 examples. Few-shot examples are the tasks of `tools/codegen/tasks/`.
-2. The model writes the code spec (or the JSON) in the `spec` argument. 3. The engine answers with the code and the graded report, or with **the errors only**
-   (line, what was expected, the offending line quoted): the model repairs the spec and calls again; the harness measures how many repairs it needs.
-4. Training the model on the protocol is out of scope until the owner decides (the curriculum is final at the end of the UIOE): the plan is measured
-   few-shot first.
+1. The tool description is the protocol: the grammar, the built-ins, three examples and the meaning of the grades. It is in `src/tools/codegen.c`.
+2. The model writes the spec (or its JSON form). 3. The engine answers with the graded report, or with **the errors only** (line, message, the line quoted; for a failed test, its
+   line and the value obtained): the model corrects the spec and calls again.
+4. How often a model writes a valid spec at the first try, and how many corrections it needs, is **not measured**: no model was run (module G).
+5. Training the model on the protocol is out of scope until the owner decides.
 
 ## 11. Source map and API
 
@@ -510,9 +516,9 @@ under `tools/codegen/` and keeps `sh tools/codegen/test.sh` green. Interfaces be
 | B | C backend (`codegenc.c`), then Go (`codegengo.c`) | **done** (sections 12b and 12c): a real runtime (arena, tagged values, lists, maps, strings, `setjmp` exceptions) instead of the limited MVP; 13 of 13 raw-free tasks, 200 random programs per seed, ASan/UBSan clean; Go with `gofmt` and `go vet` clean | same | tasks 01, 04, 06, 10, 12, 13 compile with `gcc -Wall -Werror` and pass; unsupported constructs give the exact message |
 | C (done) | Type inference (`codegeninfer.c`) | HM with let-polymorphism over `codegentype.c`, gradual `any`, classes, replaces the type part of `cgx_check` | `int cgx_infer(Cgx *, CgxTypes *)`, same error texts, `n->ty` filled (plus `n->tid`) | all current error tests unchanged; `fn first(xs)` infers `list[a] -> a`; unification tests added to `selftest` |
 | D | **done** (section 16). IR and analyses (`codegencfg.c`, `codegenflow.c`, `codegenopt.c`) | CFG, dominators (CHK), SSA, worklist solver, reaching defs, liveness, SCCP, definite assignment, call graph (Tarjan), unused/unreachable/pure reports, optional folding | `cgx_ir_build`, `cgx_flow_run`, `cgx_opt_fold` (see the API header) | dumps stable for the tasks; a seeded set of 20 programs with known dead code, unused names and unreachable branches is reported exactly, no false positive on the 15 tasks |
-| E | Validator and runner (`codegenrun.c`) | per-target syntax tools, scanner cross-check (`coder_parse`: every spec symbol present with the right kind), raw balance (`se_mask`/`se_balance`), sandboxed execution of `test` lines (limits: CPU time, memory, tmp cwd, no env), graded report text | `int cgx_validate(Cgx *, const CgxBackend *, const char *code, CgxB *report)` | report grades match section 8; RAW never executes unless asked; timeouts and crashes are reported, not fatal |
-| F | Tool and integration (`codegentool.c`, `src/tools/codegen.c`, table, `docs/tools.md`) | `CodeGen` tool, `path`/`symbol`/`where` through `ct_edit_symbol`, create/insert, index `extern` lookup, include in `katana.c`, `tools/tooltest/codegen.sh` | `codegen_tool(js, end, out, cap)` | declaration under the token limit (tests that check it green), `sh build.sh` and the tool tests (files, meta, find, misc, loopnotes, lsp, launch, symedit, render) green |
-| G | Protocol and model measurement | the description text and few-shot for the tool, repair loop, a natural-language-to-code spec harness (20 requests) run with Qwen on CPU when the machine is free, repair counts | uses F | measured valid-first-try rate and repairs per task, reported honestly, with the raw fraction |
+| E | **done** (sections 9 and 18). Validator (`codegentool.c`) and runner (`codegenrun.c`) | scanner cross-check, delimiters, syntax tools, isolated execution of `test` lines, graded report | `int cgx_run(target, code, tests, ntest, flags, CgxRun *)` | `sh tools/codegen/runtest.sh` |
+| F | **done** (section 9). Tool and integration (`codegentool.c`, `src/tools/codegen.c`) | `CodeGen` tool, create, merge, change by symbol, names of the destination file. Lookup in the project index: not built | `codegen_tool(js, end, out, cap)` | `sh tools/tooltest/codegen.sh ./katana` |
+| G | Protocol and model measurement | the protocol text is **done** (section 10); the harness (20 requests, valid-first-try rate, corrections per task, raw fraction) is **not done** | uses F | measured and reported, with the raw fraction |
 | H | Language growth (`codegen.c`, `codegencheck.c`, all backends) | tuples, closures/lambdas, `extern` declarations, modules/imports, typed errors, more built-ins (set, sort by key, string format), Go, Java and Rust backends | grammar change in section 2 first, then parser, checker, each backend | each addition covered by a task and by every backend, or rejected by the checker for the targets that lack it |
 | I | Operation Registry (`codegenops.c`) | moves `CGB`, `CGO_*` and the builtin mappings of every backend into one extensible table (section 2b.1) | `const CgxOp *cgx_op_find(const char *name)`, `cgx_op_register(const CgxOp *)` | `codegencli ops` lists name, arity, types, level, targets; the checker and `codegenpy.c` read it; a new operation is one row; tests that every row has a mapping or an explicit "unsupported" per backend  **Done (section 15).** |
 | J | Incremental AST (`codegeninc.c`) | symbol-level and statement-level patching of existing files (section 2b.4) | `int cgx_inc_apply(const char *file, Cgx *spec, ...)` over `coder_parse` ranges and `ct_edit_symbol` | editing one function of a 200-line file leaves every other byte unchanged (byte-compare test); an identical unit writes nothing; `patch` forms covered  **Done (section 15).** |
@@ -524,12 +530,10 @@ E's report shape and at least A; G needs F; H is continuous and must wait for a 
 The Optimization Engine is part of module D; Typed IR resolution and ambiguity part of C; the Registry (I) should land **before** A and B grow their
 mappings (or those two keep their mappings in a local table that I then absorbs).
 
-## 14. Left out of phase 1
+## 14. Left out
 
-Java and Rust backends (JS and TS: section 17; C and Go: sections 12b and 12c); the Operation Registry as one table (done, section 15); the incremental AST for other languages than Python;  the `CodeGen` tool, the inclusion in `katana.c`, `docs/tools.md`, tooltests; insertion by symbol through `Edit`; the
-validator/runner with the graded report (the CLI runs Python tests only, with `ulimit` and `timeout`, which is not a sandbox); the coder index lookup for
-`extern` functions; tuples, closures, imports, inheritance, typed errors, regex outside `matches`, formatting; the protocol text for the model and any
-measurement with the real model (**not run**: it needs the model and the machine); training or curriculum (outside this work by decision).
+Still left out: Java and Rust backends; the incremental AST for languages other than Python; lookup of `extern` functions in the project index; tuples, closures, imports,
+inheritance, typed errors, regex outside `matches`, formatting; any measurement with a real model; the tool on Windows (the runner needs Linux); training or curriculum.
 
 ## 15. Registry, incremental AST, dependency graph and cache (modules I, J, K)
 
@@ -604,17 +608,18 @@ result is scanned again and must still be structurally valid.
 | `rename OLD NEW` | only the identifier tokens: the definition and the uses; not strings, comments, imports, keyword arguments, attribute uses of a function name, or a function where the name is a parameter or a local |
 | `add-param FN text [call=EXPR]` | one inserted piece in the header (before `*args` when present; multi-line headers get a new line in their own style, trailing comma kept) and, with `call=`, `name=EXPR` in every call |
 | `insert FN start\|end\|before N\|after N [vars a b]` and `insert-py ...` | new lines at a statement boundary; comments above a statement stay with it; `start` is after the docstring |
+| `merge` | the payload is a whole program: definitions with the same text are left alone, others with the same name are replaced, new ones go to the end (before `if __name__ ...`), new constants before the first definition. A class that would lose methods is refused |
 | `delete-function NAME` | the symbol, the comments attached to it and the blank lines that followed |
 
 Code spec payloads go through the real validator and Python backend (errors say `spec line N: ...` relative to the payload); for methods the engine declares the fields it finds
 (`self.x`, class attributes) so `self.x` checks. `rename Class.method` renames the definition and every `.method`; it says so, because other classes may have it.
-`Class.method` addresses members everywhere a name is taken.
+`Class.method` addresses members everywhere a name is taken. A payload may use the file's own top-level functions, classes and variables.
 
 **Writing.** `cgx_inc_apply_file(path, spec, writer, ctx, dry, ...)` returns the result and, through `cgx_inc_diff`, the symbol-level actions (`replace NAME`,
 `replace Class.method` when only methods changed, `after`/`before NAME`, `delete NAME`). The default writer is atomic (temporary file in the same folder,
 `rename`, permissions kept). With `-DCGX_INC_KATANA` the writer `cgx_inc_write_symedit` sends every action to `ct_edit_symbol` (structural validation, callers,
-LSP, undo, the confirmation hook); after the actions it reads the file back and, if text outside symbols changed (imports), writes the expected final text
-atomically. `codegencli inc apply FILE SPEC [--write] [--acts]` prints the result (or writes it), `inc read` lists the units with bytes and lines, `inc uir` prints the code spec.
+LSP, undo, the confirmation hook), refuses a result that would break the file's syntax, and restores the file if one action fails; after the actions it reads the file back and, if text outside symbols changed (imports), writes the expected final text
+atomically, with undo. This is the writer the `CodeGen` tool uses. `codegencli inc apply FILE SPEC [--write] [--acts]` prints the result (or writes it), `inc read` lists the units with bytes and lines, `inc uir` prints the code spec.
 
 ### 15.3 Dependency graph and code cache (`codegendep.c`)
 
@@ -657,7 +662,6 @@ The honest reading: the Python backend takes about 15 to 30 microseconds per fun
 - An inline comment at the end of a replaced body line goes with the line. The UIR-H of the file has no comments (they stay in the bytes).
 - The registry has 192 operations and 128 rules at most; templates have no conditionals except the per-type variants; the checker's built-in-specific hooks are code, not data.
 - The checker's table of functions was raised from 160 to 4096 entries (the 2000-function benchmark needed it); symbols per scope (600) and classes (40) are unchanged.
-- The katana writer (`cgx_inc_write_symedit`) compiles inside `katana.c` but was not run (no model, no desktop here); the standalone writer and every test run without it.
 
 ## 16. UIR-G: graphs, analyses and the optimizer (module D)
 
@@ -899,3 +903,28 @@ combination, zero divisors, float formatting, `int()`/`float()` parsing, `sum` o
 whose bound or variable changes in the body, `try/finally`, rethrow, classes, defaults, `any`) print the same lines on Python, JS and TS; and `jsfuzz.py` generates random valid programs (typed expression
 generator over int, float, str, bool, `list[int]`, `list[str]`, `map[str,int]`, functions with defaults, a class, nested control flow, every operation that can fail wrapped in `try/catch` that prints `errmsg`) and
 compares the standard output of the three targets line by line.
+
+## 18. Isolated runner (`src/coder/codegenrun.c`)
+
+Generated code never runs in the open. `cgx_run` writes the program to a temporary folder, compiles it when the language needs it, and executes it in a child process with:
+
+- **Landlock** (kernel ABI 3 or newer): the program folder and the system folders the language needs are readable, nothing can be written while the program runs, and the user's files cannot be opened.
+  The compile step may write to its temporary folder and to Go's build cache (`$GOCACHE`, else `~/.katana/codegen-gocache`);
+- **seccomp**: no sockets, no new processes in the program (threads are allowed), no calls that reach other processes or change the system's state;
+- **resource limits** (10 s of CPU, 1 GB of data memory, file size, descriptors), a 15 s wall-clock limit that kills the whole group, and an environment without any of the user's variables.
+
+It uses no external program and no user namespaces, which some distributions block for normal users. If the isolation cannot be set up, the code is **not run** and the
+report says `[not tested]`; there is no fallback to an open run. `KATANA_CODEGEN_RUN=0` turns execution off.
+
+| target | needs | without it |
+|---|---|---|
+| python | `python3` | not tested |
+| javascript | `node` | not tested |
+| typescript | `tsc` (PATH or `KATANA_CODEGEN_TSC`) and `node` | the JavaScript form of the same spec runs; the report says the types were not checked |
+| c | `gcc` | not tested |
+| go | `go` | not tested |
+
+A program that prints lines shaped like test results is reported as untrustworthy, not as passed. Isolation limits what the code can reach; it does not make a hostile `raw`
+block safe against a kernel flaw, which is why `raw` runs only with `run=true`.
+
+Tests: `sh tools/codegen/runtest.sh` (isolation and limits, with positive controls). `codegencli run` and every backend test use the same runner.

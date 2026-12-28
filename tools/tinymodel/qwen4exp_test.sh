@@ -135,10 +135,43 @@ env -u KATANA_CPU KATANA_Q4_MVROWS=128 ./katana q4check "$D/q4-00001-of-00002.gg
 if ! grep -q "GPU: Vulkan" "$D/gpu.out"; then echo "sem placa: teste do residual com up no produto em lote pulado, ok"
 elif grep -q "q4check: OK" "$D/gpu.out" && grep -q "residual na placa em [1-9]" "$D/gpu.out"; then echo "residual do lote na placa (up no produto em lote): ok"
 else echo "residual do lote na placa (up no produto em lote): FALHOU"; fail=1; fi
+# camada de atencao do lote sem leituras no meio (bit 16384, vk_q4att.c): largura 128 com KATANA_Q4_MVROWS=128 e a forma em
+# que a saida da atencao vai pelo produto em lote com os misturadores no q4mv (residual na placa), como no Qwen4. A entrada do
+# bloco nao desce, o ik sai na placa e as linhas novas do cache KV descem na leitura do feed-forward; logits iguais sem o bit
+# --ihd muda por onde sai o indexador: 8 = q e k no q4mv; 64 = q no produto em lote e k no q4mv (a combinacao do Qwen4);
+# 128 = os dois no produto em lote (o k escreve por cima de onde o misturador deixou a entrada). O KATANA_CACHE_DIR grava e
+# restaura o prefixo a partir do cache KV da CPU: acusa linhas novas que nao desceram (a geracao sozinha usa o espelho). Vai num
+# processo a parte so com o bit ligado: uma passada sem ele gravaria as mesmas linhas e esconderia a falta
+for ih in 8 64 128; do
+  python3 tools/tinymodel/qwen4exp_ref.py "$D" --seed 3 --n 40 --mm --fused --dim 128 --ihd $ih >/dev/null || fail=1
+  env -u KATANA_CPU KATANA_Q4_MVROWS=128 ./katana q4check "$D/q4-00001-of-00002.gguf" "$D/ref.bin" >"$D/gpu.out" 2>&1
+  env -u KATANA_CPU KATANA_Q4_MVROWS=128 ./katana q4bench "$D/q4-00001-of-00002.gguf" LICENSE 200 4 16383 32767 2 >"$D/gpu2.out" 2>&1
+  env -u KATANA_CPU KATANA_Q4_MVROWS=128 KATANA_CACHE_DIR="$D/cache" ./katana q4bench "$D/q4-00001-of-00002.gguf" LICENSE 200 4 32767 32767 1 >"$D/gpu3.out" 2>&1
+  if ! grep -q "GPU: Vulkan" "$D/gpu.out"; then echo "sem placa: teste da cadeia da atencao do lote (indexador de $ih) pulado, ok"
+  elif grep -q "q4check: OK" "$D/gpu.out" && grep -q "cadeia da atencao: [1-9][0-9]* camadas-passada sem a entrada descer.*, [1-9][0-9]* com as linhas novas do cache KV na leitura do feed-forward (0 lidas a parte)" "$D/gpu.out" \
+       && [ "$(grep -c '^B opt=32767.*maior diferenca 0.000e+00' "$D/gpu2.out")" = 2 ] && grep -q "restaurado sim.*; 4 tokens gerados depois, 4 com logits iguais" "$D/gpu3.out"; then echo "cadeia da atencao do lote (indexador de $ih): ok"
+  else echo "cadeia da atencao do lote (indexador de $ih): FALHOU"; fail=1; fi
+done
 # todas as regras da referencia, uma errada por vez: o teste precisa falhar
 for m in nosparse rowpos noeos silu nodilation meaninject notile norelu; do
   python3 tools/tinymodel/qwen4exp_ref.py "$D" --seed 1 --mutate $m >/dev/null || fail=1
   if chk; then echo "mutacao $m: passou (FALHOU)"; fail=1; else echo "mutacao $m: acusada, ok"; fi
+done
+# imagem no meio do prompt (posicoes de 3 eixos na atencao e no indexador, id da imagem nos n-gramas): CPU e placa; com a
+# referencia errada (posicoes de texto, ou ids internos nos n-gramas) o teste tem que falhar
+for s in 7 8; do
+  python3 tools/tinymodel/qwen4exp_ref.py "$D" --seed $s --n 60 --image >/dev/null || fail=1
+  if chk; then echo "imagem, semente $s: ok"; else echo "imagem, semente $s: FALHOU"; fail=1; fi
+done
+for m in noimgpos imgid; do
+  python3 tools/tinymodel/qwen4exp_ref.py "$D" --seed 7 --n 60 --image --mutate $m >/dev/null || fail=1
+  if chk; then echo "imagem, mutacao $m: passou (FALHOU)"; fail=1; else echo "imagem, mutacao $m: acusada, ok"; fi
+done
+for c in "--gpu|X=0" "--mm --fused|KATANA_Q4_MVROWS=64" "--mm --fused|X=0" "--mm --fused --dim 128 --ihd 64|KATANA_Q4_MVROWS=128"; do
+  python3 tools/tinymodel/qwen4exp_ref.py "$D" --seed 3 --n 60 --image ${c%|*} >/dev/null || fail=1
+  env -u KATANA_CPU ${c#*|} ./katana q4check "$D/q4-00001-of-00002.gguf" "$D/ref.bin" >"$D/gpu.out" 2>&1
+  if ! grep -q "GPU: Vulkan" "$D/gpu.out"; then echo "sem placa: teste da imagem na placa ($c) pulado, ok"
+  elif grep -q "q4check: OK" "$D/gpu.out" && { [ "${c#*--ihd}" = "$c" ] || grep -q "cadeia da atencao: [1-9][0-9]* camadas-passada sem a entrada descer" "$D/gpu.out"; }; then echo "imagem na placa ($c): ok"; else echo "imagem na placa ($c): FALHOU"; fail=1; fi
 done
 # partes: a segunda sozinha e a primeira sem a segunda tem que dar erro claro
 ./katana info "$D/q4-00002-of-00002.gguf" 2>&1 | grep -q "abra a primeira" && echo "parte 2 sozinha: erro claro, ok" || { echo "parte 2 sozinha: FALHOU"; fail=1; }

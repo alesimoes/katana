@@ -176,14 +176,20 @@ static float es_dot(const float *a, const float *b) {
  * budget_ms: tempo maximo gasto CALCULANDO vetores de trechos (o que ja esta no cache e de graca; a consulta e sempre calculada).
  * Trecho sem vetor (acabou o tempo) fica com score -2. Devolve quantos trechos tem score, ou -1 se nao ha modelo ou a consulta falhou.
  * A ordem em que os trechos sao tentados e a dada: quem chama manda os mais provaveis primeiro. */
+static double g_es_cap_ms;                                 /* > 0: teto do UIOE antes do modelo (uioe/budget.c): so com o modelo de embeddings ja carregado e livre, e o vetor da consulta conta no tempo */
 static int es_rank(const char *query, int qtask, const char *const *chunk, const char *const *title, int n, double budget_ms, float *score) {
     for (int i = 0; i < n; i++) score[i] = -2.0f;
-    pthread_mutex_lock(&g_es_mu);
+    if (g_es_cap_ms > 0) {
+        if (pthread_mutex_trylock(&g_es_mu) != 0) return -1;
+        if (g_es_state != 1) { pthread_mutex_unlock(&g_es_mu); return -1; }
+        if (budget_ms > g_es_cap_ms) budget_ms = g_es_cap_ms;
+    } else pthread_mutex_lock(&g_es_mu);
     if (es_load_locked() != 0) { pthread_mutex_unlock(&g_es_mu); return -1; }
+    const double tq = emb_now();
     float q[ES_DIM], v[ES_DIM];
     int ok = es_vec_locked(query, qtask, NULL, q, 0) == 0, got = 0;
     if (ok) {
-        const double t0 = emb_now();
+        const double t0 = g_es_cap_ms > 0 ? tq : emb_now();
         for (int i = 0; i < n; i++) {
             const int cached_only = emb_now() - t0 > budget_ms;
             if (es_vec_locked(chunk[i], EMB_DOCUMENT, title ? title[i] : NULL, v, cached_only) == 0) { score[i] = es_dot(q, v); got++; }
@@ -198,6 +204,31 @@ static int es_rank(const char *query, int qtask, const char *const *chunk, const
             fprintf(stderr, "[embed] cos %6.3f  %s\n", (double)score[i], t);
         }
     return ok ? got : -1;
+}
+
+/* ---- usos nas ferramentas ----
+ * Toda ferramenta que reordena por sentido passa por aqui: a tarefa do prefixo, o orcamento e a variavel que o muda ficam numa
+ * tabela so (docs/embedding-usage.md). Os limiares de cosseno e a mistura com a nota por palavras continuam em cada ferramenta,
+ * porque dependem da escala dela. */
+typedef enum { ES_MEM, ES_BASH, ES_FIND, ES_GREP, ES_READ, ES_TOOLS, ES_SOURCES, ES_PAGE, ES_N_USE } EsUse;
+static const struct { int task; const char *env; int ms; } g_es_use[ES_N_USE] = {
+    [ES_MEM]     = { EMB_SEARCH, "KATANA_EMBED_MEM_MS",     1500 },   /* agent/memory.c: fatos guardados */
+    [ES_BASH]    = { EMB_SEARCH, "KATANA_EMBED_BASH_MS",    1500 },   /* agent/exec.c: saida longa de comando */
+    [ES_FIND]    = { EMB_CODE,   "KATANA_EMBED_FIND_MS",    2000 },   /* coder/search.c: Find */
+    [ES_GREP]    = { EMB_CODE,   "KATANA_EMBED_GREP_MS",    2000 },   /* tools/grep.c */
+    [ES_READ]    = { EMB_CODE,   "KATANA_EMBED_READ_MS",    2500 },   /* coder/text.c: janelas de um arquivo grande */
+    [ES_TOOLS]   = { EMB_SEARCH, "KATANA_EMBED_TOOLS_MS",   1500 },   /* tools/toolsearch.c */
+    [ES_SOURCES] = { EMB_SEARCH, "KATANA_EMBED_SOURCES_MS", 1500 },   /* agent/websrc.c: resultados de busca */
+    [ES_PAGE]    = { EMB_SEARCH, "KATANA_EMBED_PAGE_MS",    2500 },   /* tools/webfetch.c: blocos de uma pagina */
+};
+/* orcamento de um uso em ms; dflt > 0 troca o padrao da tabela (a variavel do usuario sempre vence) */
+static double es_budget_ms(EsUse u, double dflt) {
+    const char *e = getenv(g_es_use[u].env);
+    if (e && atoi(e) > 0) return atof(e);
+    return dflt > 0 ? dflt : g_es_use[u].ms;
+}
+static int es_rank_use(EsUse u, const char *query, const char *const *chunk, const char *const *title, int n, double dflt_ms, float *score) {
+    return es_rank(query, g_es_use[u].task, chunk, title, n, es_budget_ms(u, dflt_ms), score);
 }
 
 /* Carrega o modelo e o cache numa linha propria, para o agente nao esperar na primeira pergunta. Sem modelo, nao faz nada. */

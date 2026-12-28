@@ -884,13 +884,17 @@ static int cu_ci_has(const char *hay, const char *needle) {
 }
 /* 1 se todo texto dos argumentos esta no que o modelo ja viu (pedidos e resultados). Um id montado a partir de um numero do
    pedido e do formato que o servidor explicou (tk-0042) vale: cada parte separada por - tem de estar la. bad recebe o valor solto */
-static int cu_args_grounded(const char *args, const char *seen, char *bad, size_t cap) {
+static int cu_args_grounded(const char *args, const char *seen, const char *decl, char *bad, size_t cap) {
     const char *ae = gs_skipv(args);
     for (const char *q = args; ae && q < ae; q++) {
         if (*q != '"') continue;
         Buf vb = {0}; js_string(&q, &vb); q--;
         const char *nx = q + 1; while (*nx == ' ') nx++;
-        int ok = *nx == ':' || !vb.p || !*vb.p || !strcmp(vb.p, "true") || !strcmp(vb.p, "false") || cu_ci_has(seen, vb.p);
+        int ok = *nx == ':' || !vb.p || !*vb.p || !strcmp(vb.p, "true") || !strcmp(vb.p, "false") || cu_ci_has(seen, vb.p) || cu_ci_has(decl, vb.p);
+        if (!ok && strlen(vb.p) == 10 && (!strcmp(vb.p + 4, "-01-01") || !strcmp(vb.p + 4, "-12-31"))) {      /* o primeiro e o ultimo dia de um ano pedido */
+            const char yr[5] = {vb.p[0], vb.p[1], vb.p[2], vb.p[3], 0};
+            ok = cu_ci_has(seen, yr);
+        }
         if (!ok && strchr(vb.p, '-')) {
             ok = 1;
             char *cp = strdup(vb.p);
@@ -1127,7 +1131,7 @@ static void cv_call(const char *say, const char *name, const char *args, int tra
     if (strstr(name, "__")) {
         const CuMt *t = cu_mt_find(g_cv.s, name, NULL); if (!t) cu_die("ferramenta MCP fora do cartao: %s", name); schema = cu_mt_schema(t, 0);
         char bad[80];
-        if (train && !cu_args_grounded(args, g_cv.seen.p, bad, sizeof bad)) cu_die("%s: o valor \"%s\" nao esta no pedido nem num resultado anterior", t->name, bad);
+        if (train && !cu_args_grounded(args, g_cv.seen.p, "", bad, sizeof bad)) cu_die("%s: o valor \"%s\" nao esta no pedido nem num resultado anterior", t->name, bad);
     }
     if (!schema) cu_die("ferramenta desconhecida: %s", name);
     if (!cu_valid(schema, args, name, err, sizeof err)) cu_die("%s (familia %s): %s\nargumentos: %s", name, g_cv.fam, err, args);
@@ -2014,6 +2018,9 @@ static void fam_mcp_add(FILE *f, Scn *s) {
 #include "app/scenario_ps1.c"        /* scripts PowerShell: escritos e conferidos, nunca dados como executados */
 #include "app/scenario_rare2.c"      /* preparos de verdade das raras: servidor MCP, outra sessao, subagente, servidor de linguagem */
 #include "app/scenario_rare.c"       /* as ferramentas raras: tres situacoes para cada uma */
+#include "app/scenario_tools.c"      /* quando usar cada ferramenta de calculo, seguranca e codigo */
+#include "app/scenario_game.c"       /* x-game: jogo novo, uma mecanica por vez, a conferencia no navegador */
+#include "app/scenario_follow.c"     /* o resto do bloco de contexto: segundo pedido, pedidos sem bloco, valores de outras fontes */
 #include "app/scenario_replan.c"     /* x-replan: mensagem nova com o plano aberto; mantem os passos feitos e usa os fatos do primeiro pedido */
 #include "app/scenario_more.c"       /* o proprio katana, ferramentas so pelo nome, web, skills; o check que refaz a conversa */
 typedef void (*CuFam)(FILE *, Scn *);
@@ -2030,7 +2037,8 @@ static const struct { const char *name; CuFam fn; } g_cu_fams[] = {
     {"x-find6", fam_x_find6}, {"x-batch", fam_x_batch}, {"x-script", fam_x_script},
     {"x-symbols", fam_x_symbols}, {"x-find7", fam_x_find7}, {"x-place", fam_x_place}, {"x-cursor", fam_x_cursor}, {"x-katananotes", fam_x_katananotes},
     {"x-nav", fam_x_nav}, {"x-ctx", fam_x_ctx}, {"x-ctxlimits", fam_x_ctxlimits}, {"x-notes", fam_x_notes}, {"x-plan", fam_x_plan}, {"x-multi", fam_x_multi},
-    {"x-term", fam_x_term}, {"x-stuck", fam_x_stuck}, {"x-replan", fam_x_replan}, {"x-planrun", fam_x_planrun}};
+    {"x-term", fam_x_term}, {"x-stuck", fam_x_stuck}, {"x-replan", fam_x_replan}, {"x-planrun", fam_x_planrun},
+    {"x-math", fam_x_math}, {"x-crypto", fam_x_crypto}, {"x-algo", fam_x_algo}, {"x-game", fam_x_game}, {"x-ctxfollow", fam_x_ctxfollow}, {"x-ctxnone", fam_x_ctxnone}, {"x-findings", fam_x_findings}};
 #define CU_NFAM CU_N(g_cu_fams)
 
 /* ======================= stats e check ======================= */
@@ -2100,8 +2108,10 @@ static const struct { const char *name; char tier; } g_cu_cov[] = {
     {"Bash", 'A'}, {"Read", 'A'}, {"Edit", 'A'}, {"Write", 'A'}, {"Grep", 'A'}, {"Find", 'A'}, {"Symbols", 'A'}, {"TodoWrite", 'A'}, {"AskUserQuestion", 'A'},
     {"WebSearch", 'A'}, {"WebFetch", 'A'}, {"Skill", 'A'}, {"ToolSearch", 'C'},
     {"Agent", 'B'}, {"LSP", 'B'}, {"Monitor", 'B'}, {"TaskStop", 'B'}, {"EnterPlanMode", 'B'}, {"ExitPlanMode", 'B'}, {"NotebookEdit", 'B'},
-    {"SendUserFile", 'B'}, {"ListMcpResourcesTool", 'B'}, {"ReadMcpResourceTool", 'B'},
+    {"SendUserFile", 'B'}, {"Calc", 'B'}, {"ListMcpResourcesTool", 'B'}, {"ReadMcpResourceTool", 'B'},
     {"EnterWorktree", 'B'}, {"ExitWorktree", 'B'},
+    {"AdvancedMath", 'B'}, {"Physics", 'B'}, {"Quantum", 'B'}, {"QuantumPhysics", 'B'}, {"Crypto", 'B'}, {"PostQuantum", 'B'}, {"ChainLab", 'B'}, {"AuthRef", 'B'}, {"AuthCheck", 'B'},
+    {"RunAlgorithm", 'B'}, {"AlgorithmRef", 'B'}, {"LanguageGuide", 'B'}, {"Hardware", 'B'}, {"Targets", 'B'}, {"CodeGen", 'B'},
     {"CronCreate", 'C'}, {"CronDelete", 'C'}, {"CronList", 'C'}, {"ScheduleWakeup", 'C'}, {"PushNotification", 'C'}, {"EndConversation", 'C'}, {"ReportFindings", 'C'},
     {"SendMessage", 'C'}, {"ListAgents", 'C'}, {"SubagentHandback", 'C'}, {"Workflow", 'C'}, {"WaitForMcpServers", 'C'}};
 static long g_cu_covn[CU_N(g_cu_cov) + 1];      /* conversas com pelo menos uma chamada treinada; o ultimo: ferramentas MCP */
@@ -2346,7 +2356,9 @@ static int curriculum_check(const char *path, int stats_only) {
                 if (npc < 10) { snprintf(pc[npc].id, sizeof pc[npc].id, "%s", id); snprintf(pc[npc].name, sizeof pc[npc].name, "%s", name); pc[npc].args = args; pc[npc].train = train; npc++; }
                 if (!stats_only && train && strstr(name, "__")) {      /* cada valor de um argumento MCP vem do pedido ou de um resultado anterior */
                     char badv[80];
-                    if (!cu_args_grounded(args, seen.p, badv, sizeof badv)) CU_BAD("%s: o valor \"%s\" nao esta no pedido nem num resultado anterior (argumento inventado)", name, badv);
+                    const char *dl = strstr(sys, cu_fmt("\n  %s(", name));      /* a declaracao da ferramenta no prompt (nomes de consulta que o servidor lista) */
+                    const char *de = dl ? strchr(dl + 1, '\n') : NULL;
+                    if (!cu_args_grounded(args, seen.p, dl ? cu_fmt("%.*s", (int)(de ? de - dl : (long)strlen(dl)), dl) : "", badv, sizeof badv)) CU_BAD("%s: o valor \"%s\" nao esta no pedido nem num resultado anterior (argumento inventado)", name, badv);
                 }
                 if (!stats_only && train && !strcmp(name, "AskUserQuestion") && strstr(sys, "\nask:\n")) CU_BAD("AskUserQuestion num projeto com ask: quem pergunta e o motor, ao rodar o comando (pergunta dobrada)");
                 ncalls++;
@@ -2528,6 +2540,21 @@ static void cu_gen(FILE *f, long n, uint64_t seed, const int *w, int wsum, const
     }
     if (chdir(cwd0) != 0) {}
 }
+#include "app/curriculum_fail.c"      /* falhas das sessoes reais -> pesos das familias (--failures) */
+/* pesos padrao: so as familias do motor de cenarios (x-*), na proporcao do conjunto v4. As familias de molde (brief-*, skill-*,
+   mcp-*, mixed) continuam no binario e saem quando sao pedidas pelo nome em --families: as nove que tinham uma sequencia so ou
+   uma primeira ferramenta so foram passadas para x-mcp, x-ability e x-make */
+static void cu_default_weights(int *w) {
+    static const struct { const char *nm; int w; } defw[] = {{"x-fix", 24}, {"x-add", 16}, {"x-rename", 14}, {"x-find", 10}, {"x-explain", 10}, {"x-run", 8}, {"x-config", 24}, {"x-clean", 18}, {"x-investigate", 8},
+        {"x-web", 26}, {"x-concept", 58}, {"x-tools", 36}, {"x-skill", 10}, {"x-rare", 95}, {"x-ps1", 22}, {"x-mcp", 60}, {"x-ability", 30}, {"x-make", 40}, {"x-docs", 30}, {"x-find6", 30}, {"x-batch", 20}, {"x-script", 20}, {"x-symbols", 40}, {"x-find7", 25}, {"x-place", 20}, {"x-cursor", 15}, {"x-katananotes", 7},
+        {"x-nav", 40}, {"x-ctx", 100}, {"x-ctxlimits", 20}, {"x-notes", 15}, {"x-plan", 5}, {"x-multi", 25},
+        {"x-term", 30}, {"x-stuck", 24}, {"x-replan", 4}, {"x-planrun", 5},
+        {"x-math", 45}, {"x-crypto", 45}, {"x-algo", 50}, {"x-game", 14}, {"x-ctxfollow", 20}, {"x-ctxnone", 15}, {"x-findings", 25}};      /* as familias do plano e das notas do plano pesam de um terco a metade do que pesavam: TodoWrite abaixo de 10% das chamadas */
+    for (int i = 0; i < CU_NFAM; i++) {
+        w[i] = 0;
+        for (int k = 0; k < CU_N(defw); k++) if (!strcmp(g_cu_fams[i].name, defw[k].nm)) w[i] = defw[k].w;
+    }
+}
 static int curriculum_main(int argc, char **argv) {
     /* o gerador e o check rodam ferramentas do motor: nada aqui pergunta ao usuario (um item ask: sem terminal e recusado, que e o caso "nao") */
     if (!freopen("/dev/null", "r", stdin)) {}
@@ -2537,6 +2564,19 @@ static int curriculum_main(int argc, char **argv) {
     if (argc >= 1 && !strcmp(argv[0], "variety")) return cu_variety_main(argc - 1, argv + 1);
     if (argc >= 1 && !strcmp(argv[0], "matrix")) return cu_matrix_main(argc - 1, argv + 1);
     if (argc >= 1 && !strcmp(argv[0], "show")) return cu_show_main(argc - 1, argv + 1);
+    if (argc >= 1 && !strcmp(argv[0], "failures")) {
+        CuFail F = {0}; int w[CU_NFAM], any = 0; double days = 30;
+        for (int i = 1; i + 1 < argc; i++) if (!strcmp(argv[i], "--days")) days = atof(argv[i + 1]);
+        for (int i = 1; i < argc; i++) {
+            if (!strcmp(argv[i], "--days")) { i++; continue; }
+            if (!cf_source(&F, argv[i], days)) return 1;
+            any = 1;
+        }
+        if (!any && !cf_source(&F, "auto", days)) return 1;
+        cu_default_weights(w);
+        cf_apply(&F, w);
+        return 0;
+    }
     if (argc >= 2 && (!strcmp(argv[0], "stats") || !strcmp(argv[0], "check"))) {
         char full[4400];
         if (!realpath(argv[1], full)) { fprintf(stderr, "curriculum: nao abri %s\n", argv[1]); return 1; }
@@ -2552,34 +2592,28 @@ static int curriculum_main(int argc, char **argv) {
     }
     if (argc < 1 || argv[0][0] == '-') {
         fprintf(stderr, "uso: katana curriculum <saida.jsonl> [--n N] [--seed S] [--families a,b=2,...] [--lang pt,en] [--holdout F.jsonl]\n"
+                        "         [--failures auto|PASTA|SESSAO.ksess|ACHADOS.jsonl]... [--failures-days N]\n"
+                        "     katana curriculum failures [FONTE...] [--days N]\n"
                         "     katana curriculum stats <arquivo>\n     katana curriculum check <arquivo> [--all] [--coverage]\nfamilias:");
         for (int i = 0; i < CU_NFAM; i++) fprintf(stderr, " %s", g_cu_fams[i].name);
         fprintf(stderr, "\n");
-        return 1;
+        return argc >= 1 && !strcmp(argv[0], "--help") ? 0 : 1;      /* o specialize pergunta por --help se o subcomando existe */
     }
     const char *outp = argv[0], *hold = NULL, *fams = NULL, *langs = "pt,en";
-    long n = 1000; uint64_t seed = 1;
+    long n = 1000; uint64_t seed = 1; double fdays = 30; const char *fsrc[16]; int nfs = 0;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--n") && i + 1 < argc) n = atol(argv[++i]);
         else if (!strcmp(argv[i], "--seed") && i + 1 < argc) seed = strtoull(argv[++i], NULL, 10);
         else if (!strcmp(argv[i], "--families") && i + 1 < argc) fams = argv[++i];
         else if (!strcmp(argv[i], "--lang") && i + 1 < argc) langs = argv[++i];
         else if (!strcmp(argv[i], "--holdout") && i + 1 < argc) hold = argv[++i];
+        else if (!strcmp(argv[i], "--failures") && i + 1 < argc && nfs < 16) fsrc[nfs++] = argv[++i];
+        else if (!strcmp(argv[i], "--failures-days") && i + 1 < argc) fdays = atof(argv[++i]);
         else { fprintf(stderr, "curriculum: opcao desconhecida %s\n", argv[i]); return 1; }
     }
     int w[CU_NFAM]; int wsum = 0;
-    /* pesos padrao: so as familias do motor de cenarios (x-*), na proporcao do conjunto v4. As familias de molde (brief-*, skill-*,
-       mcp-*, mixed) continuam no binario e saem quando sao pedidas pelo nome em --families: as nove que tinham uma sequencia so ou
-       uma primeira ferramenta so foram passadas para x-mcp, x-ability e x-make */
-    static const struct { const char *nm; int w; } defw[] = {{"x-fix", 24}, {"x-add", 16}, {"x-rename", 14}, {"x-find", 10}, {"x-explain", 10}, {"x-run", 8}, {"x-config", 24}, {"x-clean", 18}, {"x-investigate", 8},
-        {"x-web", 26}, {"x-concept", 58}, {"x-tools", 36}, {"x-skill", 10}, {"x-rare", 95}, {"x-ps1", 22}, {"x-mcp", 60}, {"x-ability", 30}, {"x-make", 40}, {"x-docs", 30}, {"x-find6", 30}, {"x-batch", 20}, {"x-script", 20}, {"x-symbols", 40}, {"x-find7", 25}, {"x-place", 20}, {"x-cursor", 15}, {"x-katananotes", 7},
-        {"x-nav", 40}, {"x-ctx", 100}, {"x-ctxlimits", 20}, {"x-notes", 15}, {"x-plan", 5}, {"x-multi", 25},
-        {"x-term", 30}, {"x-stuck", 24}, {"x-replan", 4}, {"x-planrun", 5}};      /* as familias do plano e das notas do plano pesam de um terco a metade do que pesavam: TodoWrite abaixo de 10% das chamadas */
-    for (int i = 0; i < CU_NFAM; i++) {
-        const char *nm = g_cu_fams[i].name;
-        w[i] = 0;
-        if (!fams) for (int k = 0; k < CU_N(defw); k++) if (!strcmp(nm, defw[k].nm)) w[i] = defw[k].w;
-    }
+    memset(w, 0, sizeof w);
+    if (!fams) cu_default_weights(w);
     if (fams) {
         const int k = cu_count(fams, ',');
         for (int i = 0; i < k; i++) {
@@ -2589,6 +2623,11 @@ static int curriculum_main(int argc, char **argv) {
             if (fi < 0) { fprintf(stderr, "curriculum: familia desconhecida %s\n", p); return 1; }
             w[fi] = wt;
         }
+    }
+    if (nfs) {                               /* antes de o gerador trocar o HOME */
+        CuFail F = {0};
+        for (int i = 0; i < nfs; i++) if (!cf_source(&F, fsrc[i], fdays)) return 1;
+        cf_apply(&F, w);
     }
     for (int i = 0; i < CU_NFAM; i++) wsum += w[i];
     if (wsum <= 0) { fprintf(stderr, "curriculum: nenhuma familia com peso\n"); return 1; }

@@ -65,6 +65,22 @@ The built-in file was checked address by address with curl on 2026-11-25 (sectio
 - **Local content index** for sources that change slowly (documentation sites by sitemap or the machine-readable index some sites publish): crawled on demand, stored under `~/.katana/`, searched with words + embedding as `Find` does for code. Second phase.
 - For news the best "index" is the feed: open, stable, no HTML scraping.
 
+## 5b. Changes of 2026-12-27 (from real failures in the agent log)
+
+The log showed package registries and repository search answering ordinary questions with unrelated items (and, because they returned something, the general search never ran), an encyclopedia returning TV episode lists for a shopping question, a registry answering HTTP 400 to long queries, and the general engine answering with challenge pages.
+
+- **Catalogs need intent.** A source whose only topics are `code`/`ai` (repositories, packages, models) is picked only when the question asks for one (words such as repository, library, package, model, or an `owner/name` or versioned name).
+- **General search is always in the first round** (trust 3). HTTP 202 from an HTML engine is a challenge page: the source pauses 120 s and the next general engine runs.
+- **Coverage.** A result of a specific source must match at least half of the subject words of the question (generic words such as best, latest, how do not count); a general result needs one.
+- **Short queries for APIs.** Sentences longer than 5 words are reduced to at most 8 words / 64 bytes for every source except the general ones.
+- **Cache.** Search keys ignore case, accents and spacing; questions about recent facts keep results for 15 minutes instead of 6 hours; a search that found nothing is not repeated for 5 minutes; the footer says today's date.
+
+## 5c. Several engines and reference images (2026-12-27)
+
+- **General engines.** Every `general`-only source is an engine, in registry order: two HTML result pages run in the first round and their results are merged by address; `general-3` (a public search API with a shared public key, often over quota) and `general-4` (a small independent index with a public JSON API) are reserves for when one fails or blocks. The `header=Name:value` map key sends the public key. The owner's `KATANA_SEARX` engine now takes part (it was never selected before: only HTML engines were).
+- **More specific sources**: a second code host, a web documentation API (`docs` topic) and a second paper index.
+- **Images.** `WebSearch` with `images=true` queries the public APIs of Wikimedia Commons and Openverse (which indexes Flickr and others), merges without repeating, and returns `title, author, license, license_url, page, image, via` tab separated, ready for a credits file. Answers are kept 24 h. Openverse limits anonymous search (10 per day observed); when the quota is used up the state line says when it returns and Commons still answers.
+
 ## 6. What this does not do
 
 - It does not use a general search engine that needs an API key or a paid plan (project rule: nothing proprietary in the engine). If the owner wants one, it enters as a `kind` plus a key in the owner's file, as an explicit decision.

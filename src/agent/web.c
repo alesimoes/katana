@@ -124,17 +124,24 @@ static void url_dec(const char *s, const char *end, char *out, size_t cap) {
  * -2 se a URL for recusada */
 #define CURL_STATUS_MARK "\nKATANA-HTTP-STATUS:"
 static int g_curl_want_status;      /* 1: o curl escreve o codigo HTTP depois do corpo (so curl_get pede) */
+static const char *g_curl_header;   /* cabecalho extra da proxima curl_open (chave publica de uma API, do mapa da fonte); so letras, digitos, - _ : */
 static int g_curl_http;             /* codigo HTTP da ultima curl_get; 0 se nao deu para saber */
 static int g_curl_tmo;              /* segundos maximos da proxima curl_get (0: 20); a escada de rotas do WebFetch encurta quando o tempo total esta acabando */
 static FILE *curl_open(const char *url, int max_time) {
     char safe[4400], cmd[7000];
     if (!url_safe(url, safe, sizeof safe)) return NULL;
     if (web_url_blocked(safe)) return NULL;      /* local ou interno: nao busca */
+    char hd[200] = "";
+    if (g_curl_header && *g_curl_header && strlen(g_curl_header) < 120) {
+        int good = 1;
+        for (const char *c = g_curl_header; *c; c++) if (!isalnum((unsigned char)*c) && !strchr("-_:", *c)) good = 0;
+        if (good) snprintf(hd, sizeof hd, "-H " CURL_Q "%s" CURL_Q " ", g_curl_header);
+    }
     snprintf(cmd, sizeof cmd,
         CURL_BIN " -sS -g -L --max-time %d --max-redirs 5 --max-filesize 3000000 --compressed "
-        "--proto " CURL_Q "=http,https" CURL_Q " --proto-redir " CURL_Q "=http,https" CURL_Q " %s"
+        "--proto " CURL_Q "=http,https" CURL_Q " --proto-redir " CURL_Q "=http,https" CURL_Q " %s%s"
         "-A " CURL_Q "Mozilla/5.0 (compatible; katana-agent)" CURL_Q " -- " CURL_Q "%s" CURL_Q " 2>" CURL_NUL, max_time,
-        g_curl_want_status ? "-w " CURL_Q "\\nKATANA-HTTP-STATUS:%{http_code}\\nKATANA-URL:%{url_effective}" CURL_Q " " : "", safe);
+        g_curl_want_status ? "-w " CURL_Q "\\nKATANA-HTTP-STATUS:%{http_code}\\nKATANA-URL:%{url_effective}" CURL_Q " " : "", hd, safe);
 #ifdef _WIN32
     return _popen(cmd, "rb");
 #else
@@ -154,14 +161,19 @@ static long curl_finish(FILE *f, char *buf, size_t cap, int *rc) {
 #else
     const int c = pclose(f);
 #endif
+#ifndef _WIN32
+    if (rc) *rc = c < 0 ? -1 : WIFEXITED(c) ? WEXITSTATUS(c) : 128;      /* codigo do curl, nao o estado de espera */
+#else
     if (rc) *rc = c;
+#endif
     return (long)n;
 }
 
 /* o codigo HTTP fica em g_curl_http e sai do fim do corpo. Uma pagina de erro (404, 500...) vem com corpo: quem chama
    decide o que fazer com ela olhando g_curl_http */
+static char g_curl_eff[2200];       /* endereco final (depois dos redirecionamentos) da ultima curl_get */
 static long curl_get(const char *url, char *buf, size_t cap, int *rc) {
-    *rc = -1; g_curl_http = 0;
+    *rc = -1; g_curl_http = 0; g_curl_eff[0] = 0;
     g_curl_want_status = 1;
     FILE *f = curl_open(url, g_curl_tmo > 0 ? g_curl_tmo : 20);
     g_curl_want_status = 0;
@@ -173,6 +185,7 @@ static long curl_get(const char *url, char *buf, size_t cap, int *rc) {
             g_curl_http = atoi(buf + i + ml);
             const char *eff = strstr(buf + i + ml, "\nKATANA-URL:");
             char ef[2200]; ef[0] = 0; if (eff) snprintf(ef, sizeof ef, "%s", eff + 12);
+            snprintf(g_curl_eff, sizeof g_curl_eff, "%s", ef);
             n = i; buf[n] = 0;
             if (ef[0] && web_url_blocked(ef)) { buf[0] = 0; g_curl_http = 0; return -2; }      /* terminou num endereco local ou interno (redirecionamento): o conteudo nao e lido */
             break;
@@ -281,7 +294,7 @@ static size_t html_to_text(const char *in, size_t n, char *out) {
             }
             i = j < n ? j + 1 : n;
             if (nlen == 1 && name[0] == 'a') in_a = !closing;
-            if (!closing && tag_is(name, nlen, "script,style,noscript,svg,template,nav,select,button")) {
+            if (!closing && (tag_is(name, nlen, "script,style,noscript,svg,template,nav,select,button,iframe") || (g_html_fold && tag_is(name, nlen, "footer,aside,dialog")))) {
                 char endtag[24]; snprintf(endtag, sizeof endtag, "</%s", name);
                 const size_t el = strlen(endtag);
                 size_t k = i;
@@ -321,6 +334,62 @@ static size_t html_to_text(const char *in, size_t n, char *out) {
     if (g_html_fold) html_fold(out, &o, line_s, line_plain, &run_n, &run_s, 1);
     out[o] = 0;
     return o;
+}
+
+/* ---- blocos de menu, barra lateral, aviso de cookies e afins: o nome em class, id ou role denuncia; so sai o bloco que e quase so
+ * link ou que tem pouco texto, e nunca o que contem <main>, <article> ou <h1> (um "content has-sidebar" nao pode levar a pagina) ---- */
+static int html_boiler_attr(const char *a, const char *gt) {
+    static const char *const bad[] = {"menu", "navbar", "navigation", "sidebar", "cookie", "consent", "breadcrumb", "footer", "share", "social",
+                                      "related", "newsletter", "subscribe", "advert", "banner", "popup", "modal", "skip-link", NULL};
+    for (const char *p = a; p < gt; p++) {
+        size_t al = 0;
+        if (p > a && isspace((unsigned char)p[-1])) {
+            if (ci_ncmp(p, "class=", 6) == 0) al = 6; else if (ci_ncmp(p, "id=", 3) == 0) al = 3; else if (ci_ncmp(p, "role=", 5) == 0) al = 5;
+        }
+        if (!al) continue;
+        const char *v = p + al;
+        const char q = *v == '"' || *v == '\'' ? *v++ : 0;
+        const char *e = v;
+        while (e < gt && (q ? *e != q : !isspace((unsigned char)*e))) e++;
+        for (const char *c = v; c < e; c++)
+            for (int k = 0; bad[k]; k++) if ((size_t)(e - c) >= strlen(bad[k]) && ci_ncmp(c, bad[k], strlen(bad[k])) == 0) return 1;
+        p = e;
+    }
+    return 0;
+}
+/* apaga (com espacos) os blocos acima em h, no proprio lugar */
+static void html_strip_boiler(char *h, size_t n) {
+    char *end = h + n;
+    for (char *p = h; (p = (char *)memchr(p, '<', (size_t)(end - p))); p++) {
+        char name[10]; int nl = 0;
+        for (const char *c = p + 1; c < end && nl < 9 && isalnum((unsigned char)*c); c++) name[nl++] = (char)tolower((unsigned char)*c);
+        name[nl] = 0;
+        if (!nl || !tag_is(name, nl, "div,ul,ol,section,header,table")) continue;
+        char *gt = (char *)memchr(p, '>', (size_t)(end - p));
+        if (!gt) return;
+        if (gt - p > 2000 || !html_boiler_attr(p, gt)) continue;
+        int depth = 1, in_a = 0, keep = 0;
+        size_t text = 0, link = 0;
+        char *q = gt + 1;
+        while (q < end && depth > 0) {
+            if (*q != '<') { if (!isspace((unsigned char)*q)) { text++; if (in_a) link++; } q++; continue; }
+            const int close = q + 1 < end && q[1] == '/';
+            const char *t = q + 1 + close;
+            const size_t room = (size_t)(end - t);
+            if (room > (size_t)nl && ci_ncmp(t, name, (size_t)nl) == 0 && !isalnum((unsigned char)t[nl])) depth += close ? -1 : 1;
+            if (room > 1 && tolower((unsigned char)t[0]) == 'a' && !isalnum((unsigned char)t[1])) in_a = !close;
+            if (!close && ((room > 4 && ci_ncmp(t, "main", 4) == 0) || (room > 7 && ci_ncmp(t, "article", 7) == 0) || (room > 2 && ci_ncmp(t, "h1", 2) == 0))) keep = 1;
+            if (!close && (ci_ncmp(t, "script", room < 6 ? room : 6) == 0 || ci_ncmp(t, "style", room < 5 ? room : 5) == 0)) {      /* codigo nao conta como texto */
+                char *c = q + 1;
+                while (c + 1 < end && !(c[0] == '<' && c[1] == '/')) c++;
+                q = c;
+                continue;
+            }
+            char *g = (char *)memchr(q, '>', (size_t)(end - q));
+            q = g ? g + 1 : end;
+        }
+        if (depth == 0 && !keep && (link * 2 > text || text < 300)) { memset(p, ' ', (size_t)(q - p)); p = q - 1; }
+    }
 }
 
 /* texto limpo de um trecho HTML curto (titulo, resumo), numa linha so */

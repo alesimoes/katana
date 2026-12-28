@@ -47,6 +47,10 @@ typedef struct {
     int *dqkv, *dz, *dal, *dbe, *dcv, *dsa, *ddt, *dsn, *dout;    /* Gated DeltaNet (camadas lineares do qwen35) */
     int *ews;                   /* MoE: escala de cada especialista (gemma4) */
     int *gpan, *gpfn, *gp1, *gp2, *gpre2, *grsc;     /* gemma4: normas extras e escala da entrada do roteador */
+    int *ahn, *ahd, *ahu, *ahi, *fhn, *fhd, *fhu, *fhi;      /* qwen4exp: misturas dos ramos antes da atencao e do MoE (norma, down, up, inject) */
+    int *pky, *pvl, *pcv, *pnk, *pnq, *pnc;          /* qwen4exp: n-gramas (chave, valor, convolucao e normas) */
+    int ohd, ohu;               /* qwen4exp: mistura de saida (a norma dela e o onorm) */
+    TPar *ixp;                  /* qwen4exp: projecoes do indexador [2 L], congeladas e fora da tabela */
     int moe;                    /* o modelo tem camadas MoE */
 } TTab;
 
@@ -90,13 +94,14 @@ static int tm_gradcheck(Model *m, int T);
 static void tm_untrain(TPar *p);
 static int tm_blocks_opt(void);
 
+static void tt_q4(Model *m, TTab *t);      /* train_q4.c */
 static int tt_is_moe(const Model *m, int l) { return m->cfg.n_expert && l >= m->cfg.n_dense && m->layers[l].eg; }
 
 /* tabela dos tensores treinaveis (nomes do GGUF; especialista e de um tensor empilhado: nome + ".e<e>") */
 static const char *tt_build(Model *m, TTab *t) {
     const Config *c = &m->cfg;
-    if (c->go || c->mla || c->glm || c->glmoe || c->q4e)
-        return "this architecture is not supported by the trainer yet (llama, qwen2, qwen3, olmoe, qwen3moe, qwen35, qwen35moe, gemma4)";
+    if (c->go || c->mla || c->glm || c->glmoe)
+        return "this architecture is not supported by the trainer yet (llama, qwen2, qwen3, olmoe, qwen3moe, qwen35, qwen35moe, qwen4exp, gemma4)";
     if (c->ssm_inner && c->ssm_inner / c->ssm_rank > 512) return "DeltaNet: v head too wide";
     if (!c->g4 && ((c->emb_scale != 0.0f && c->emb_scale != 1.0f) || c->softcap != 0.0f)) return "embedding scale or logit softcap not supported yet";
     if (c->n_expert && (c->gate_sig || c->mla)) return "sigmoid routers (DeepSeek-style) are not supported by the trainer yet";
@@ -107,17 +112,20 @@ static const char *tt_build(Model *m, TTab *t) {
     }
     size_t cap = (size_t)L * (34 + 3 * (size_t)E) + 4;
     t->p = xalloc(cap, sizeof(TPar)); t->n = 0;
-    const int NA = 33;
+    const int NA = 47;
     int *all = xalloc((size_t)L * NA, sizeof(int));
     for (int i = 0; i < L * NA; i++) all[i] = -1;
     int **fields[] = { &t->an, &t->fn, &t->q, &t->k, &t->v, &t->o, &t->gt, &t->up, &t->dn, &t->qn, &t->kn, &t->rt, &t->ex0, &t->sg, &t->su, &t->sd, &t->sgv,
                        &t->dqkv, &t->dz, &t->dal, &t->dbe, &t->dcv, &t->dsa, &t->ddt, &t->dsn, &t->dout,
-                       &t->ews, &t->gpan, &t->gpfn, &t->gp1, &t->gp2, &t->gpre2, &t->grsc };
+                       &t->ews, &t->gpan, &t->gpfn, &t->gp1, &t->gp2, &t->gpre2, &t->grsc,
+                       &t->ahn, &t->ahd, &t->ahu, &t->ahi, &t->fhn, &t->fhd, &t->fhu, &t->fhi, &t->pky, &t->pvl, &t->pcv, &t->pnk, &t->pnq, &t->pnc };
     for (int i = 0; i < NA; i++) *fields[i] = all + (size_t)i * L;
     t->tok = t->n; tt_add(t, "token_embd.weight", &m->tok_emb, &m->tok_emb, NULL, NULL, c->vocab, d);
     const int tied = m->lm_head.f == m->tok_emb.f && m->lm_head.q == m->tok_emb.q;
     t->out = -1;
     if (!tied) { t->out = t->n; tt_add(t, "output.weight", &m->lm_head, &m->lm_head, NULL, NULL, c->vocab, d); }
+    t->ohd = t->ohu = -1;
+    if (c->q4e) { tt_q4(m, t); return NULL; }
     t->onorm = t->n; tt_add(t, "output_norm.weight", NULL, NULL, m->out_norm, &m->out_norm, 1, d);
     char nm[96];
     for (int l = 0; l < L; l++) {
@@ -376,7 +384,7 @@ static int tg_bucket(double macs) { int b = macs < 1.0 ? 0 : ilogb(macs); return
 static int tg_worth(int mode, double macs, int cls) {
     if (mode == 2 || tg.fixed) return macs >= tg.min_mac;
     const int b = tg_bucket(macs);
-    typeof(tg.gcal[0][0][0]) *g = &tg.gcal[mode][cls][b], *c = &tg.ccal[mode][b];
+    __typeof__(tg.gcal[0][0][0]) *g = &tg.gcal[mode][cls][b], *c = &tg.ccal[mode][b];
     g->seen++;
     if (g->n < 3) return 1;                                      /* ainda sem medida da GPU nesta faixa */
     if (c->n < 3) return 0;                                      /* ainda sem medida da CPU */
@@ -385,13 +393,13 @@ static int tg_worth(int mode, double macs, int cls) {
 }
 static void tg_note_gpu(int mode, int cls, double macs, double sec) {
     if (mode > 1 || macs < 1.0) return;
-    typeof(tg.gcal[0][0][0]) *g = &tg.gcal[mode][cls][tg_bucket(macs)];
+    __typeof__(tg.gcal[0][0][0]) *g = &tg.gcal[mode][cls][tg_bucket(macs)];
     g->ema = g->n++ ? 0.8 * g->ema + 0.2 * sec / macs : sec / macs;
 }
 static void tg_note_cpu(int mode, double macs, double sec) {      /* chamado quando o produto ficou na CPU */
     tg_ts[mode][1] += sec; tg_ns[mode][1]++;
     if (!tg.on || macs < 1.0) return;
-    typeof(tg.gcal[0][0][0]) *c = &tg.ccal[mode][tg_bucket(macs)];
+    __typeof__(tg.gcal[0][0][0]) *c = &tg.ccal[mode][tg_bucket(macs)];
     c->ema = c->n++ ? 0.8 * c->ema + 0.2 * sec / macs : sec / macs;
 }
 
@@ -564,7 +572,7 @@ static void tpc_add(const TPar *cp, int mode, int cpu, int B, double sec) {
         if (i == ntpc) { if (ntpc == 64) i = 63; else { memcpy(tpc[i].nm, nm, sizeof tpc[i].nm); ntpc++; } }
         p->pcls = i + 1;
     }
-    typeof(tpc[0]) *c = &tpc[p->pcls - 1];
+    __typeof__(tpc[0]) *c = &tpc[p->pcls - 1];
     c->t[mode][cpu] += sec; c->n[mode][cpu]++; c->macs[mode][cpu] += (double)p->rows * p->cols * B;
     pthread_mutex_unlock(&tpc_mu);
 }
@@ -630,7 +638,7 @@ static int tp_split(int mode, const TPar *cp, const float *in, float *out, int B
     const double macs = (double)p->rows * p->cols * B;
     if (macs < 4194304.0) return 0;
     const int b = tg_bucket(macs), cls = p->gstat == 1 ? 0 : 1;
-    typeof(tg.gcal[0][0][0]) *g = &tg.gcal[mode][cls][b], *c = &tg.ccal[mode][b];
+    __typeof__(tg.gcal[0][0][0]) *g = &tg.gcal[mode][cls][b], *c = &tg.ccal[mode][b];
     if (g->n < 3 || c->n < 3) return 0;                          /* sem medida dos dois lados: o caminho comum mede */
     double *sh = &tg.share[mode][b];
     if (*sh <= 0) *sh = c->ema / (g->ema + c->ema);
@@ -950,11 +958,16 @@ typedef struct {
     /* gemma4: v antes da norma e fator dela, saida da atencao e do FFN denso antes das normas extras, entrada do
        roteador (sem peso e com escala), entrada dos especialistas, soma deles, soma dos ramos */
     float *gvr, *ginvv, *gyo, *gipa, *gyd, *gip1, *gxrn, *gir, *gxr, *gxe, *gie, *gyb, *gip2, *gs, *gipf;
+    /* qwen4exp: estado dos ramos antes de cada bloco, saida dos blocos, peso por ramo; n-gramas (uma camada so); blocos que
+       o indexador escolheu [camada de atencao][T][T / ratio] */
+    float *qx, *qxm, *qya, *qyf, *qia, *qif, *pe, *pK, *pV, *pX, *pik, *piq, *pic, *pg, *pG, *pN, *pY;
+    uint8_t *qmk;
 } TAct;
 
 static size_t g_ta_bytes;      /* bytes das ativacoes da ultima tact_alloc */
 static int g_ta_dry;              /* 1: tact_alloc so faz a conta (g_ta_bytes), sem alocar */
 static void *ta_alloc(size_t n, size_t sz) { g_ta_bytes += n * sz; return g_ta_dry ? NULL : xalloc(n, sz); }
+static void tact_q4(TAct *A, const Config *c, int T);
 static void tact_alloc(TAct *A, const Config *c, int T) {
     g_ta_bytes = 0;
     const size_t hdm = c->g4 && c->hd_swa > c->hd ? (size_t)c->hd_swa : (size_t)c->hd;
@@ -965,12 +978,16 @@ static void tact_alloc(TAct *A, const Config *c, int T) {
     A->H = c->n_expert ? (c->hidden_dense > 0 ? c->hidden_dense : 1) : c->hidden;
     A->E = c->n_expert; A->K = c->n_expert ? c->n_used : 0; A->Hs = c->n_shared * c->hidden;
     const size_t H = A->H;
-    A->x = ta_alloc(L * T * d, 4); A->xn1 = ta_alloc(L * T * d, 4); A->inv1 = ta_alloc(L * T, 4);
+    A->xn1 = ta_alloc(L * T * d, 4); A->xn2 = ta_alloc(L * T * d, 4);
+    if (c->q4e) tact_q4(A, c, T);
+    else {
+        A->x = ta_alloc(L * T * d, 4); A->xm = ta_alloc(L * T * d, 4); A->inv1 = ta_alloc(L * T, 4); A->inv2 = ta_alloc(L * T, 4);
+        A->xf = ta_alloc((size_t)T * d, 4); A->xnf = ta_alloc((size_t)T * d, 4); A->invf = ta_alloc(T, 4);
+    }
     A->qr = ta_alloc(L * T * qd, 4); A->kr = ta_alloc(L * T * kvd, 4);
     A->invq = ta_alloc(L * T * c->n_heads, 4); A->invk = ta_alloc(L * T * c->n_kv, 4);
     A->q = ta_alloc(L * T * qd, 4); A->k = ta_alloc(L * T * kvd, 4); A->v = ta_alloc(L * T * kvd, 4);
     A->P = ta_alloc((size_t)T, 4); A->ao = ta_alloc(L * T * qd, 4);      /* P: uma linha de rascunho (a atencao e refeita na volta) */
-    A->xm = ta_alloc(L * T * d, 4); A->xn2 = ta_alloc(L * T * d, 4); A->inv2 = ta_alloc(L * T, 4);
     A->a = ta_alloc(L * T * H, 4); A->u = ta_alloc(L * T * H, 4); A->h = ta_alloc(L * T * H, 4);
     if (A->E) {
         const size_t K = A->K, He = c->hidden;
@@ -998,15 +1015,15 @@ static void tact_alloc(TAct *A, const Config *c, int T) {
             A->gxe = ta_alloc(L * T * d, 4); A->gie = ta_alloc(L * T, 4); A->gyb = ta_alloc(L * T * d, 4); A->gip2 = ta_alloc(L * T, 4);
         }
     }
-    A->xf = ta_alloc((size_t)T * d, 4); A->xnf = ta_alloc((size_t)T * d, 4); A->invf = ta_alloc(T, 4);
 }
 static void tact_free(TAct *A) {
     float *fs[] = { A->x, A->xn1, A->inv1, A->qr, A->kr, A->invq, A->invk, A->q, A->k, A->v, A->P, A->ao, A->xm, A->xn2, A->inv2,
                     A->a, A->u, A->h, A->pr, A->ew, A->ea, A->eu, A->eh, A->eo, A->sa, A->su, A->sh, A->so, A->sgt, A->xf, A->xnf, A->invf,
                     A->qg, A->apre, A->draw, A->dcy, A->dcs, A->dqk, A->diqk, A->dzz, A->dal, A->dbe, A->ddec, A->dbet, A->dS, A->dor, A->dio, A->don, A->dog,
-                    A->gvr, A->ginvv, A->gyo, A->gipa, A->gyd, A->gip1, A->gxrn, A->gir, A->gxr, A->gxe, A->gie, A->gyb, A->gip2, A->gs, A->gipf };
+                    A->gvr, A->ginvv, A->gyo, A->gipa, A->gyd, A->gip1, A->gxrn, A->gir, A->gxr, A->gxe, A->gie, A->gyb, A->gip2, A->gs, A->gipf,
+                    A->qx, A->qxm, A->qya, A->qyf, A->qia, A->qif, A->pe, A->pK, A->pV, A->pX, A->pik, A->piq, A->pic, A->pg, A->pG, A->pN, A->pY };
     for (size_t i = 0; i < sizeof fs / sizeof fs[0]; i++) free(fs[i]);
-    free(A->sel);
+    free(A->sel); free(A->qmk);
     memset(A, 0, sizeof *A);
 }
 
@@ -1325,7 +1342,7 @@ static void t_dn_rec_job(void *ctx, int h0, int h1) {               /* recorrenc
 }
 static void t_dn_gate_job(void *ctx, int i0, int i1) {
     const TDn *J = (const TDn *)ctx;
-    for (int i = i0; i < i1; i++) J->og[i] = J->on[i] * t_silu(J->z[i]);
+    for (int i = i0; i < i1; i++) J->og[i] = J->on[i] * (J->c->dn_gate_sig ? 1.0f / (1.0f + expf(t_nclamp(J->z[i]))) : t_silu(J->z[i]));
 }
 
 static void t_dn_fwd(Model *m, TTab *tt, TAct *A, int l, const float *x, float *out) {
@@ -1364,6 +1381,7 @@ static void t_dn_dg_job(void *ctx, int i0, int i1) {                /* gradiente
     const TDn *J = (const TDn *)ctx;
     for (int i = i0; i < i1; i++) {
         const float g = J->z[i], sg = 1.0f / (1.0f + expf(t_nclamp(g)));
+        if (J->c->dn_gate_sig) { J->don[i] = J->dog[i] * sg; J->dz[i] = J->dog[i] * J->on[i] * sg * (1.0f - sg); continue; }      /* qwen4exp */
         J->don[i] = J->dog[i] * g * sg;
         J->dz[i] = J->dog[i] * J->on[i] * sg * (1.0f + g * (1.0f - sg));
     }
@@ -1631,6 +1649,28 @@ static void t_att_back(const float *q, const float *k, const float *v, const flo
     tprof[TP_ATT_B] += now_sec() - pa0;
 }
 
+/* camada mais baixa com algum parametro treinavel (nome blk.<l>.*); n_layers se nenhuma; 0 se o embedding treina */
+static int t_lowest_layer(const Config *c, const TTab *tt) {
+    if (tt->p[tt->tok].g) return 0;
+    int low = c->n_layers;
+    for (int i = 0; i < tt->n; i++) {
+        const TPar *p = &tt->p[i];
+        if ((!p->g && !p->r) || strncmp(p->name, "blk.", 4)) continue;
+        const int l = atoi(p->name + 4);
+        if (l < low) low = l;
+    }
+    return low;
+}
+/* algum parametro da parte de atencao (ou linear) da camada l treina? */
+static int t_attn_trains(const TTab *tt, int l) {
+    const int ix[] = { tt->an[l], tt->q[l], tt->k[l], tt->v[l], tt->o[l], tt->qn[l], tt->kn[l], tt->dqkv[l], tt->dz[l], tt->dal[l], tt->dbe[l],
+                       tt->dcv[l], tt->dsa[l], tt->ddt[l], tt->dsn[l], tt->dout[l], tt->gpan[l] };
+    for (size_t i = 0; i < sizeof ix / sizeof ix[0]; i++) if (ix[i] >= 0 && (tt->p[ix[i]].g || tt->p[ix[i]].r)) return 1;
+    return 0;
+}
+
+#include "train_q4.c"            /* grafo do qwen4exp */
+
 /* forward da sequencia inteira guardando o necessario para voltar */
 /* ---- camada do gemma4: mesma conta do motor (g4_layer) ----
    xn = norma(x); q, k = Wq xn, Wk xn; v = Wv xn ou o proprio k (sem attn_v); norma por cabeca em q e k (com peso) e em v
@@ -1759,6 +1799,7 @@ static void t_forward(Model *m, TTab *tt, const int *toks, TAct *A) {
         if (c->emb_scale != 0.0f && c->emb_scale != 1.0f) for (int i = 0; i < d; i++) x[(size_t)t * d + i] *= c->emb_scale;
     }
     tm_neft_add(x, T, d);                                /* NEFTune: ruido nos embeddings (so no treino) */
+    if (c->q4e) { t_q4_fwd(m, tt, toks, A); free(tmp); return; }
     for (int l = 0; l < c->n_layers; l++) {
         if (c->g4) { t_g4_fwd(m, tt, A, l, l + 1 < c->n_layers ? A->x + (size_t)(l + 1) * T * d : A->xf); continue; }
         const Layer *Ly = &m->layers[l];
@@ -1845,26 +1886,6 @@ static void t_loss_job(void *ctx, int i0, int i1) {
     }
 }
 
-/* camada mais baixa com algum parametro treinavel (nome blk.<l>.*); n_layers se nenhuma; 0 se o embedding treina */
-static int t_lowest_layer(const Config *c, const TTab *tt) {
-    if (tt->p[tt->tok].g) return 0;
-    int low = c->n_layers;
-    for (int i = 0; i < tt->n; i++) {
-        const TPar *p = &tt->p[i];
-        if ((!p->g && !p->r) || strncmp(p->name, "blk.", 4)) continue;
-        const int l = atoi(p->name + 4);
-        if (l < low) low = l;
-    }
-    return low;
-}
-/* algum parametro da parte de atencao (ou linear) da camada l treina? */
-static int t_attn_trains(const TTab *tt, int l) {
-    const int ix[] = { tt->an[l], tt->q[l], tt->k[l], tt->v[l], tt->o[l], tt->qn[l], tt->kn[l], tt->dqkv[l], tt->dz[l], tt->dal[l], tt->dbe[l],
-                       tt->dcv[l], tt->dsa[l], tt->ddt[l], tt->dsn[l], tt->dout[l], tt->gpan[l] };
-    for (size_t i = 0; i < sizeof ix / sizeof ix[0]; i++) if (ix[i] >= 0 && (tt->p[ix[i]].g || tt->p[ix[i]].r)) return 1;
-    return 0;
-}
-
 static float t_gscale = 1.0f;      /* peso desta janela no passo (1/lote quando o gradiente acumula varias) */
 
 /* perda media nos alvos marcados (mask[t] = 1: o token t+1 conta) e, se back, o passo para tras inteiro */
@@ -1921,6 +1942,7 @@ static double t_step_(Model *m, TTab *tt, const int *toks, const uint8_t *mask, 
         for (int i = 0; i < Nr; i++) memcpy(dxn + (size_t)pos[i] * d, dxs + (size_t)i * d, (size_t)d * 4);
         free(dxs); free(dl); free(pos); free(xs);
     }
+    if (c->q4e) { t_q4_back(m, tt, toks, A, dxn); free(dxn); free(dx); tprof[TP_BACK] += now_sec() - pb0; return loss; }
     t_rms_back(&tt->p[tt->onorm], A->xf, A->invf, dxn, dx, T, d);       /* dx = gradiente na saida da ultima camada */
     float *dxm = xalloc((size_t)T * d, 4), *dao = xalloc((size_t)T * qd, 4);
     float *dq = xalloc((size_t)T * qd, 4), *dk = xalloc((size_t)T * kvd, 4), *dv = xalloc((size_t)T * kvd, 4);
@@ -2099,6 +2121,28 @@ static void spec_row(float *wi, const Mat *w, int i, int cols) {
     for (int k = 0; k < lr->rk; k++) { const float bk = lr->b[(size_t)i * lr->rk + k]; const float *ak = lr->a + (size_t)k * cols; for (int c = 0; c < cols; c++) wi[c] += bk * ak[c]; }
 }
 
+/* qwen4exp: a placa le [down|inject] das misturas e [alpha|beta] do DeltaNet como uma matriz so, de um tipo so. Se a
+   especializacao deixou uma metade em float32, a outra vai junto (os mesmos valores, so abertos) */
+static void spec_q4_pair(Mat *a, size_t ra, Mat *b, size_t rb, size_t cols) {
+    if (!a->f == !b->f) return;
+    Mat *w = a->f ? b : a;
+    const size_t r = a->f ? rb : ra;
+    float *f = xalloc(r * cols, 4);
+    for (size_t i = 0; i < r; i++) mat_row(f + i * cols, w, (int)i, (int)cols);
+    memset(w, 0, sizeof *w);
+    shards_mark_dirty(w);
+    w->f = f;
+}
+static void spec_q4_pairs(Model *m) {
+    const size_t R = m->q4->R, rk = m->q4->rank, d = m->cfg.dim;
+    for (int l = 0; l < m->cfg.n_layers; l++) {
+        Q4L *Q = &m->q4->l[l]; Layer *L = &m->layers[l];
+        spec_q4_pair(&Q->att.down, rk, &Q->att.inj, R, R * d);
+        spec_q4_pair(&Q->ffn.down, rk, &Q->ffn.inj, R, R * d);
+        if (L->lin) spec_q4_pair(&L->walpha, m->cfg.ssm_rank, &L->wbeta, m->cfg.ssm_rank, d);
+    }
+}
+
 /* aplica uma especializacao sobre o modelo carregado. strict: arquivo dado pelo nome, qualquer problema encerra;
    sem strict (arquivo de uma pasta): o que nao e deste modelo base e pulado com um aviso. 1 = aplicou */
 static int spec_apply_file(Model *m, const char *path, int strict) {
@@ -2166,8 +2210,9 @@ static int spec_apply_file(Model *m, const char *path, int strict) {
     }
     fclose(f);
     tm_dsec_free(&dsec);
+    if (m->cfg.q4e) { m->out_norm = m->q4->out.norm; spec_q4_pairs(m); }
     fprintf(stderr, "especializacao: %s (%d tensores: %d adaptadores em tempo de execucao, %d matrizes em float32)\n", path, n, n_lr, n_f32);
-    free(tt.p); free(tt.an);
+    free(tt.p); free(tt.an); free(tt.ixp);
     model_fid(m, path);          /* o cache de prefixo do modelo base nao vale com a especializacao */
     return 1;
 }
@@ -2452,6 +2497,10 @@ static double t_adamw(TTab *tt, int step, float lr, float wd, float clip) {
    de um vetor aleatorio (a direcao inteira da um sinal muito maior que um peso so, entao o arredondamento do float pesa
    pouco). Devolve 1 se falhou; *zero = 1 quando os dois lados deram nulo (a conferencia nao disse nada). */
 static int g_gc_floor;         /* partes acima de 1% relativo que passaram so pelo piso absoluto */
+/* tamanhos do passo das diferencas finitas, na ordem em que sao tentados. Os tres pequenos so servem ao que ainda nao fechou e tem
+   sinal acima do piso absoluto (5e-4): no qwen4exp a raiz do portao dos n-gramas e as normas L2 de vetores curtos do DeltaNet
+   tem curvatura alta demais para os dois primeiros. Um gradiente errado erra em todos */
+static const double gc_steps[5] = { 1.0, 4.0, 0.3, 0.1, 0.03 };
 static int gc_one(Model *m, TTab *tt, const int *toks, const uint8_t *mask, TAct *A, int i, int part, double *maxrel, int *zero) {
     const Config *c = &m->cfg;
     TPar *p = &tt->p[i];
@@ -2473,8 +2522,9 @@ static int gc_one(Model *m, TTab *tt, const int *toks, const uint8_t *mask, TAct
     double nd[2] = {0, 0}, num = 0, rel = 1;
     /* dois tamanhos de passo (o segundo so se o primeiro nao fecha): o pequeno sofre com o ruido do float (na GPU as somas
        mudam de ordem), o grande com a curvatura; um gradiente errado erra nos dois */
-    for (int tries = 0; tries < 2; tries++) {
-        const double hs = hs0 * (tries ? 4.0 : 1.0), h = hs * (wl > 2e-2 ? wl : 2e-2) / sqrt(un);    /* passo com piso: tensor pequeno da sinal pequeno */
+    for (int tries = 0; tries < 5; tries++) {
+        if (tries == 2 && fabs(num) < 5e-4 && fabs(gu) < 5e-4) break;
+        const double hs = hs0 * gc_steps[tries], h = hs * (wl > 2e-2 ? wl : 2e-2) / sqrt(un);    /* passo com piso: tensor pequeno da sinal pequeno */
         for (int r = 0; r < 2; r++) {                     /* diferenca central com h e h/2 */
             const double hh = r ? h / 2 : h;
             for (size_t j = 0; j < n; j++) W[j] = w0[j] + (float)(hh * u[j]);
@@ -2512,18 +2562,19 @@ static int gc_one(Model *m, TTab *tt, const int *toks, const uint8_t *mask, TAct
    do meio e a ultima de cada tipo (DeltaNet, atencao, atencao local, MoE, feed-forward denso), mais dois especialistas por
    camada MoE, os que o roteador mais escolhe nesta sequencia (os nao escolhidos tem gradiente nulo: nao provam nada). */
 #define GC_NL 24
+#define GC_NF 32          /* tensores de uma camada numa das duas listas do gc_fields, no maximo */
 typedef struct { int n, l[GC_NL], sig[GC_NL], ex[GC_NL][2]; } GcSample;
 static int gc_sig(const Model *m, const TTab *tt, int l) {
-    return (tt->dqkv[l] >= 0) | (tt->q[l] >= 0) << 1 | (tt->rt[l] >= 0 && tt->ex0[l] >= 0) << 2 | (tt->gt[l] >= 0) << 3 | (m->layers[l].swa != 0) << 4;
+    return (tt->dqkv[l] >= 0) | (tt->q[l] >= 0) << 1 | (tt->rt[l] >= 0 && tt->ex0[l] >= 0) << 2 | (tt->gt[l] >= 0) << 3 | (m->layers[l].swa != 0) << 4 | (tt->pky[l] >= 0) << 5;
 }
 static void gc_kind(int sig, char *dst, size_t cap) {
-    snprintf(dst, cap, "%s%s%s%s", sig & 1 ? "deltanet" : "", sig & 2 ? (sig & 16 ? "atencao local" : "atencao") : "",
+    snprintf(dst, cap, "%s%s%s%s%s", sig & 32 ? "n-gramas + " : "", sig & 1 ? "deltanet" : "", sig & 2 ? (sig & 16 ? "atencao local" : "atencao") : "",
              sig & 4 ? " + moe" : "", sig & 8 ? " + ffn denso" : "");
 }
 static void gc_sample(const Model *m, const TTab *tt, GcSample *S) {
     const int L = m->cfg.n_layers;
     memset(S, 0, sizeof *S);
-    for (int sg = 0; sg < 32; sg++) {
+    for (int sg = 0; sg < 64; sg++) {
         int cnt = 0, k = 0;
         for (int l = 0; l < L; l++) cnt += gc_sig(m, tt, l) == sg;
         if (!cnt) continue;
@@ -2541,12 +2592,13 @@ static void gc_sample(const Model *m, const TTab *tt, GcSample *S) {
 /* tensores de uma camada da amostra, fora os especialistas: which 0 = matrizes principais, 1 = normas e vetores */
 static int gc_fields(const TTab *tt, int l, int which, int *out) {
     const int a[] = { tt->dqkv[l], tt->q[l], tt->k[l], tt->v[l], tt->o[l], tt->dout[l], tt->rt[l], tt->gt[l], tt->up[l], tt->dn[l],
-                      tt->dz[l], tt->dal[l], tt->dbe[l], tt->sg[l], tt->su[l], tt->sd[l] };
+                      tt->dz[l], tt->dal[l], tt->dbe[l], tt->sg[l], tt->su[l], tt->sd[l],
+                      tt->ahd[l], tt->ahu[l], tt->ahi[l], tt->fhd[l], tt->fhu[l], tt->fhi[l], tt->pky[l], tt->pvl[l] };
     const int b[] = { tt->an[l], tt->fn[l], tt->qn[l], tt->kn[l], tt->dcv[l], tt->dsa[l], tt->ddt[l], tt->dsn[l], tt->sgv[l], tt->ews[l],
-                      tt->gpan[l], tt->gpfn[l], tt->gp1[l], tt->gp2[l], tt->gpre2[l], tt->grsc[l] };
-    const int *src = which ? b : a;
+                      tt->gpan[l], tt->gpfn[l], tt->gp1[l], tt->gp2[l], tt->gpre2[l], tt->grsc[l], tt->ahn[l], tt->fhn[l], tt->pcv[l], tt->pnk[l], tt->pnq[l], tt->pnc[l] };
+    const int *src = which ? b : a, ns = (int)(which ? sizeof b / sizeof b[0] : sizeof a / sizeof a[0]);
     int n = 0;
-    for (int i = 0; i < 16; i++) if (src[i] >= 0) out[n++] = src[i];
+    for (int i = 0; i < ns; i++) if (src[i] >= 0) out[n++] = src[i];
     return n;
 }
 /* bytes que a conferencia de um parametro pede: adaptador de posto 3 (A, B e gradientes) ou vetor inteiro, mais a direcao e a copia */
@@ -2574,13 +2626,13 @@ static uint64_t gc_sample_need(const Model *m, const TTab *tt, const GcSample *S
     TAct D;
     g_ta_dry = 1; tact_alloc(&D, c, T); g_ta_dry = 0;
     uint64_t need = g_ta_bytes + (uint64_t)T * c->vocab * 4 * 3 + ((uint64_t)256 << 20);
-    int f[16];
+    int f[GC_NF];
     for (int s = 0; s < S->n; s++) {
         const int l = S->l[s];
         for (int w = 0; w < 2; w++) { const int n = gc_fields(tt, l, w, f); for (int i = 0; i < n; i++) need += gc_bytes(&tt->p[f[i]]); }
         if (S->sig[s] & 4) for (int part = 0; part < 3; part++) need += 2 * gc_bytes(&tt->p[tt->ex0[l] + part]);
     }
-    return need + gc_bytes(&tt->p[tt->onorm]);
+    return need + gc_bytes(&tt->p[tt->onorm]) + (tt->ohd >= 0 ? gc_bytes(&tt->p[tt->ohd]) + gc_bytes(&tt->p[tt->ohu]) : 0);
 }
 static int gc_sampled(Model *m, TTab *tt, const int *toks, const uint8_t *mask, TAct *A, int T, GcSample *S, double t0, int *nchecked, double *maxrel) {
     const int K = A->K, E = A->E;
@@ -2588,10 +2640,11 @@ static int gc_sampled(Model *m, TTab *tt, const int *toks, const uint8_t *mask, 
     for (int t = 0; t + 1 < T; t++) if (mask[t]) last = t;
     const int Ts = last + 1;                         /* tokens que o t_step usa: o layout das ativacoes dentro dele */
     const double budget = getenv("KATANA_GC_SECONDS") ? atof(getenv("KATANA_GC_SECONDS")) : 1200.0;
-    int f[16];
+    int f[GC_NF];
     /* 1. adaptadores e normas das camadas da amostra, fora os especialistas */
     for (int s = 0; s < S->n; s++) for (int w = 0; w < 2; w++) { const int n = gc_fields(tt, S->l[s], w, f); for (int i = 0; i < n; i++) gc_enable(tt, f[i]); }
     gc_enable(tt, tt->onorm);
+    if (tt->ohd >= 0) { gc_enable(tt, tt->ohd); gc_enable(tt, tt->ohu); }
     /* 2. especialistas, de baixo para cima: a escolha do roteador da camada l so depende do que esta abaixo dela e da parte
           de atencao dela, que ja estao como vao ficar; ligar os especialistas de l so muda as camadas de cima */
     for (int s = 0; s < S->n; s++) {
@@ -2628,9 +2681,9 @@ static int gc_sampled(Model *m, TTab *tt, const int *toks, const uint8_t *mask, 
     A->fixsel = 1;          /* MoE: as diferencas finitas usam os mesmos escolhidos (a derivada so existe com a escolha fixa) */
     int fails = 0, checked = 0, skipped = 0, nzero = 0, nad = 0, nvec = 0;
     double per = 0;
-    for (int r = -1; r < 48; r++) for (int s = 0; s < (r < 0 ? 1 : S->n); s++) {
+    for (int r = tt->ohd >= 0 ? -3 : -1; r < 48; r++) for (int s = 0; s < (r < 0 ? 1 : S->n); s++) {
         if (r >= 0 && r >= nc[s]) continue;
-        const int i = r < 0 ? tt->onorm : cand[s][r];
+        const int i = r == -1 ? tt->onorm : r == -2 ? tt->ohd : r == -3 ? tt->ohu : cand[s][r];
         if (getenv("KATANA_GC_ONLY") && !strstr(tt->p[i].name, getenv("KATANA_GC_ONLY"))) continue;     /* so as partes com este trecho no nome */
         for (int part = 0; part < 3; part++) {
             const TPar *p = &tt->p[i];

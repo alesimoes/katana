@@ -217,6 +217,12 @@ static int br_project_check(char *out, size_t cap) {
     if (nt) { snprintf(out, cap, "npm test"); return 1; }
     if (access("Cargo.toml", R_OK) == 0) { snprintf(out, cap, "cargo test"); return 1; }
     if (access("go.mod", R_OK) == 0) { snprintf(out, cap, "go test ./..."); return 1; }
+    if (access("Package.swift", R_OK) == 0 && access("Tests", R_OK) == 0) { snprintf(out, cap, "swift test"); return 1; }
+    if (access("pom.xml", R_OK) == 0 && access("src/test", R_OK) == 0) { snprintf(out, cap, "%s test", access("mvnw", X_OK) == 0 ? "./mvnw -q" : "mvn -q"); return 1; }
+    if ((access("build.gradle", R_OK) == 0 || access("build.gradle.kts", R_OK) == 0) && (access("src/test", R_OK) == 0 || access("app/src/test", R_OK) == 0)) { snprintf(out, cap, "%s test", access("gradlew", X_OK) == 0 ? "./gradlew" : "gradle"); return 1; }
+    char *cj = mcp_slurp("composer.json", NULL);
+    const int ct = cj && strstr(cj, "\"scripts\"") && strstr(cj, "\"test\""); free(cj);
+    if (ct) { snprintf(out, cap, "composer test"); return 1; }
     if (access("pytest.ini", R_OK) == 0 || access("tests", R_OK) == 0 || access("test", R_OK) == 0) {
         char *pp = mcp_slurp("pyproject.toml", NULL); const int py = pp != NULL || access("pytest.ini", R_OK) == 0 || access("setup.py", R_OK) == 0; free(pp);
         if (py) { snprintf(out, cap, "python3 -m pytest -q"); return 1; }
@@ -231,7 +237,7 @@ static int br_project_check(char *out, size_t cap) {
 static int brief_guard_subject(int bash, const char *subj, char *out, size_t cap);
 /* antes de Bash/Write/Edit: 1 se a regra do projeto recusa (out recebe o motivo) */
 static int brief_guard(const char *name, const char *js, const char *end, char *out, size_t cap) {
-    const int bash = strcmp(name, "Bash") == 0, wr = strcmp(name, "Write") == 0 || strcmp(name, "Edit") == 0 || strcmp(name, "NotebookEdit") == 0;
+    const int bash = strcmp(name, "Bash") == 0, wr = strcmp(name, "Write") == 0 || strcmp(name, "Edit") == 0 || strcmp(name, "NotebookEdit") == 0 || strcmp(name, "CodeGen") == 0;
     if (!bash && !wr) return 0;
     char *subj = ct_str(js, end, bash ? "command" : "file_path");
     if (!subj && wr) subj = ct_str(js, end, "notebook_path");
@@ -281,7 +287,8 @@ static int br_done_cmd(const char *dn, char *out, size_t cap) {
 static void brief_track(const char *name, const char *js, const char *end, const char *res) {
     br_sync();
     if (strncmp(res, "error:", 6) == 0) { if (strcmp(name, "Bash") != 0) return; }
-    if (strcmp(name, "Write") == 0 || strcmp(name, "Edit") == 0 || strcmp(name, "NotebookEdit") == 0) {
+    if (strcmp(name, "CodeGen") == 0 && !ct_has(js, end, "file_path")) return;      /* so devolveu o codigo */
+    if (strcmp(name, "Write") == 0 || strcmp(name, "Edit") == 0 || strcmp(name, "NotebookEdit") == 0 || strcmp(name, "CodeGen") == 0) {
         /* skill, uso de MCP e o proprio KATANA.md nao sao codigo do projeto: nao cobram o teste (decisao do dono, 2026-11-22) */
         char *fp = ct_str(js, end, strcmp(name, "NotebookEdit") == 0 ? "notebook_path" : "file_path");
         const char *bn = fp ? strrchr(fp, '/') : NULL; bn = bn ? bn + 1 : fp;

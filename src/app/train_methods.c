@@ -165,7 +165,7 @@ static double tm_kl_row(const float *zb, const float *zs, int V);
 static int tm_shape(void) { return tm.smooth > 0 || tm.tool_w != 1.0f || tm.anchor > 0 || tm.force_w; }
 static int tm_anchor_on(void) { return tm.anchor > 0 && !tm.askip; }
 
-/* t_tool_flags: fl[j] = 1 se o token j esta dentro de uma chamada de ferramenta (<tool_call>...</tool_call> ou o par do Gemma 4) */
+/* t_tool_flags: fl[j] = 1 se o token j esta dentro de uma chamada de ferramenta (marcas do template) */
 static void tm_tool_flags(const Model *m, const int *toks, int T, uint8_t *fl) {
     memset(fl, 0, (size_t)T);
     size_t cap = (size_t)T * 12 + 64, n = 0;
@@ -179,12 +179,11 @@ static void tm_tool_flags(const Model *m, const int *toks, int T, uint8_t *fl) {
     }
     st[T] = n; tx[n] = 0;
     uint8_t *bf = xalloc(n + 1, 1);
-    static const char *pr[2][2] = { { "<tool_call>", "</tool_call>" }, { "<|tool_call>", "<tool_call|>" } };
-    for (int k = 0; k < 2; k++) {
-        const char *s = tx;
-        while ((s = strstr(s, pr[k][0]))) {
-            const char *e = strstr(s + strlen(pr[k][0]), pr[k][1]);
-            const size_t a = (size_t)(s - tx), b = e ? (size_t)(e - tx) + strlen(pr[k][1]) : n;
+    {
+        const char *s = tx, *co = tc_open(), *cc = tc_close();
+        while ((s = strstr(s, co))) {
+            const char *e = strstr(s + strlen(co), cc);
+            const size_t a = (size_t)(s - tx), b = e ? (size_t)(e - tx) + strlen(cc) : n;
             memset(bf + a, 1, b - a);
             s = e ? e : tx + n;
             if (!e) break;
@@ -268,6 +267,10 @@ static float *tm_base_lg(Model *m, TTab *tt, const int *toks, void *Av, const in
     int *sel = NULL; const int fx = A->fixsel;
     const size_t nsel = A->sel ? (size_t)A->T * A->K * m->cfg.n_layers : 0;
     if (nsel) { sel = xalloc(nsel, sizeof(int)); memcpy(sel, A->sel, nsel * sizeof(int)); }
+    /* qwen4exp: os blocos que o indexador escolheu tambem sao da conta treinada; a da base escreve por cima */
+    const size_t nmk = A->qmk && m->q4 && m->q4->ratio ? (size_t)(m->cfg.n_layers / m->cfg.attn_every) * A->T * (A->T / m->q4->ratio) : 0;
+    uint8_t *mk = NULL;
+    if (nmk) { mk = xalloc(nmk, 1); memcpy(mk, A->qmk, nmk); }
     A->fixsel = 0; tm_off = 1;
     const int on = tm_on; tm_on = 0;
     const double pa0 = now_sec();
@@ -278,6 +281,7 @@ static float *tm_base_lg(Model *m, TTab *tt, const int *toks, void *Av, const in
     free(xs);
     tm_on = on; tm_off = 0; A->fixsel = fx;
     if (sel) { memcpy(A->sel, sel, nsel * sizeof(int)); free(sel); }
+    if (mk) { memcpy(A->qmk, mk, nmk); free(mk); }
     tprof[TP_ANCHOR] += now_sec() - pa0;
     return lg;
 }
@@ -979,8 +983,9 @@ static int tm_gradcheck(Model *m, int T) {
             for (size_t j = 0; j < n; j++) gu += (double)G[j] * u[j];
             double nd[2] = {0, 0}, num = 0, rel = 1;
             /* dois tamanhos de passo: o pequeno sofre com o ruido do float, o grande com a curvatura; um gradiente errado erra nos dois */
-            for (int tries = 0; tries < 2; tries++) {
-                const double hs = hs0 * (tries ? 4.0 : 1.0), h = hs * (wl > 2e-2 ? wl : 2e-2) / sqrt(un);
+            for (int tries = 0; tries < 5; tries++) {
+                if (tries == 2 && fabs(num) < 5e-4 && fabs(gu) < 5e-4) break;
+                const double hs = hs0 * gc_steps[tries], h = hs * (wl > 2e-2 ? wl : 2e-2) / sqrt(un);
                 for (int r = 0; r < 2; r++) {
                     const double hh = r ? h / 2 : h;
                     for (size_t j = 0; j < n; j++) W[j] = w0[j] + (float)(hh * u[j]);

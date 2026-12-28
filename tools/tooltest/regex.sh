@@ -13,7 +13,7 @@ chk() {   # nome esperado obtido
     N=$((N+1))
     if [ "$2" = "$3" ]; then printf 'ok   %s\n' "$1"; else F=$((F+1)); printf 'FAIL %s\n' "$1"; printf '  esperado: %s\n  obtido:   %s\n' "$2" "$3"; fi
 }
-rx() { KATANA_REGEX_TEST=1 "$K" tool Grep "$1" 2>&1; }
+rx() { KATANA_REGEX_TEST=1 "$K" tool Grep "$1" 2>&1 | sed '/^\[katana: subject.* of Grep and was ignored/d; /^wrong arguments for Grep: /,$d'; }      # subject so existe neste gancho
 
 while IFS= read -r line; do
     case "$line" in ''|'#'*) continue;; esac
@@ -431,7 +431,7 @@ EOF
 
 # ---- UTF-8 invalido (bytes crus no padrao e no texto) ----
 bad() {   # nome padrao(printf) texto(printf) esperado
-    chk "$1" "$4" "$(KATANA_REGEX_TEST=1 "$K" tool Grep "$(printf "{\"pattern\":\"$2\",\"subject\":\"$3\"}")" 2>&1)"
+    chk "$1" "$4" "$(KATANA_REGEX_TEST=1 "$K" tool Grep "$(printf "{\"pattern\":\"$2\",\"subject\":\"$3\"}")" 2>&1 | LC_ALL=C sed '/^\[katana: subject.* of Grep and was ignored/d')"
 }
 bad "byte invalido no texto e ." 'a.b' 'a\377b' "0:0-3"
 bad "byte invalido no padrao e no texto" '\377' 'x\377y' "0:1-2"

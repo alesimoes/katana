@@ -585,7 +585,6 @@ static uint32_t tensor_target(const TInfo *t, uint32_t base, size_t n) {
 
 static int convert_main(int argc, char **argv);   /* app/convert.c */
 static int embed_main(int argc, char **argv);     /* app/embed.c */
-static int render_main(int argc, char **argv);    /* render/sdconvert.c */
 static int quantize_cmd(const char *in, const char *out_arg, const char *type_arg) {
     int64_t fsz = 0;
     const uint8_t *buf = map_file(in, &fsz);
@@ -778,6 +777,32 @@ static int quantize_cmd(const char *in, const char *out_arg, const char *type_ar
    Q2_K); senao vai em Q8_0 (ou F16 se as colunas nao fecham blocos de 32). O resto e copiado byte a byte. */
 typedef struct { char name[128]; uint32_t kind; uint64_t rows, cols; int32_t rank; float s; float *w, *a, *b; } MSpec;
 
+/* a parte p da especializacao entra neste tensor? row0 = primeira linha. Especialistas ficam no tensor empilhado; nos modelos
+   que gravam duas projecoes da mesma entrada num tensor so (qwen4exp), cada metade tem as suas linhas: a primeira, depois a segunda */
+static int mg_match(const MSpec *p, const TInfo *t, size_t rows, size_t *row0) {
+    const size_t ln = (size_t)t->namelen, pl = strlen(p->name);
+    *row0 = 0;
+    if (pl == ln && !memcmp(p->name, t->name, ln)) return 1;
+    if (pl > ln + 2 && !memcmp(p->name, t->name, ln) && !strncmp(p->name + ln, ".e", 2)) {
+        char *end = NULL;
+        const size_t e = (size_t)strtoul(p->name + ln + 2, &end, 10);
+        /* gemma4: gate e up de cada especialista no mesmo tensor, gate nas linhas 2eH e up nas (2e+1)H */
+        *row0 = (end && !strcmp(end, ".gate") ? 2 * e : end && !strcmp(end, ".up") ? 2 * e + 1 : e) * (size_t)p->rows;
+        return 1;
+    }
+    static const char *const F[][3] = { {".hc_attn_down_inject.weight", ".hc_attn_down.weight", ".hc_attn_inject.weight"}, {".hc_ffn_down_inject.weight", ".hc_ffn_down.weight", ".hc_ffn_inject.weight"},
+        {".attn_qkv_gate.weight", ".attn_qkv.weight", ".attn_gate.weight"}, {".ssm_beta_alpha.weight", ".ssm_beta.weight", ".ssm_alpha.weight"} };
+    for (size_t i = 0; i < sizeof F / sizeof *F; i++) {
+        const size_t fl = strlen(F[i][0]);
+        if (ln <= fl || memcmp(t->name + ln - fl, F[i][0], fl)) continue;
+        for (int h = 1; h <= 2; h++) if (pl == ln - fl + strlen(F[i][h]) && !memcmp(p->name, t->name, ln - fl) && !strcmp(p->name + ln - fl, F[i][h])) {
+            if (h == 2) *row0 = rows > p->rows ? rows - (size_t)p->rows : 0;
+            return 1;
+        }
+    }
+    return 0;
+}
+
 static int merge_cmd(const char *in, const char *spec, const char *out) {
     FILE *ex = fopen(out, "rb");
     if (ex) { fclose(ex); fprintf(stderr, "merge: %s ja existe; escolha outro nome.\n", out); return 1; }
@@ -809,16 +834,16 @@ static int merge_cmd(const char *in, const char *spec, const char *out) {
     int64_t fsz = 0;
     const uint8_t *buf = map_file(in, &fsz);
     if (!buf) { fprintf(stderr, "merge: nao abriu %s\n", in); return 1; }
-    if (fsz != sfs) { fprintf(stderr, "merge: a especializacao foi treinada sobre outro modelo base (tamanho do arquivo nao confere)\n"); return 1; }
     Rd r = { buf, buf + fsz };
     if (rd_u32(&r) != 0x46554747u || rd_u32(&r) < 2) { fprintf(stderr, "merge: %s nao e GGUF\n", in); return 1; }
-    const uint64_t n_tensors = rd_u64(&r), n_kv = rd_u64(&r);
-    uint64_t align = 32;
+    uint64_t n_tensors = rd_u64(&r); const uint64_t n_kv = rd_u64(&r);
+    uint64_t align = 32; int parts = 1;
     const uint8_t *kv_start = r.p;
     for (uint64_t i = 0; i < n_kv; i++) {
         int kl; const char *k = rd_str(&r, &kl);
         const uint32_t t = rd_u32(&r);
         if (t != 8 && t != 9 && key_is(k, kl, "general.alignment")) align = (uint64_t)rd_num(&r, t);
+        else if (t != 8 && t != 9 && key_is(k, kl, "split.count")) parts = (int)rd_num(&r, t);
         else rd_skip(&r, t);
     }
     if (!align) align = 32;
@@ -832,7 +857,13 @@ static int merge_cmd(const char *in, const char *spec, const char *out) {
         t->type = rd_u32(&r); t->offset = rd_u64(&r);
     }
     const uint64_t info_end = (uint64_t)(r.p - buf);
-    const uint8_t *in_data = buf + (info_end + align - 1) / align * align;
+    for (uint64_t i = 0; i < n_tensors; i++) ts[i].base = buf + (info_end + align - 1) / align * align;
+    if (parts > 1) {      /* modelo em varias partes: os tensores das outras entram na mesma lista; a saida e um arquivo so */
+        Tensors all = { ts, n_tensors };
+        fsz += split_load(&all, in, parts);
+        ts = all.t; n_tensors = all.n;
+    }
+    if (fsz != sfs) { fprintf(stderr, "merge: a especializacao foi treinada sobre outro modelo base (tamanho do arquivo nao confere)\n"); return 1; }
     /* tipo de saida e tamanho de cada tensor */
     int *touch = xalloc(n_tensors, sizeof(int));
     uint32_t *otype = xalloc(n_tensors, 4);
@@ -841,11 +872,7 @@ static int merge_cmd(const char *in, const char *spec, const char *out) {
     for (uint64_t i = 0; i < n_tensors; i++) {
         TInfo *t = &ts[i];
         size_t n = 1; for (uint32_t d = 0; d < t->ndims; d++) n *= (size_t)t->dims[d];
-        for (int j = 0; j < ns; j++) {
-            const size_t ln = (size_t)t->namelen;
-            if ((strlen(sp[j].name) == ln && !memcmp(sp[j].name, t->name, ln)) ||
-                (strlen(sp[j].name) > ln + 2 && !memcmp(sp[j].name, t->name, ln) && !strncmp(sp[j].name + ln, ".e", 2))) { touch[i] = 1; break; }
-        }
+        for (int j = 0; j < ns && !touch[i]; j++) { size_t r0; touch[i] = mg_match(&sp[j], t, n / (size_t)t->dims[0], &r0); }
         uint32_t ot = t->type;
         if (touch[i]) {
             const int enc = ot == T_F32 || ot == T_F16 || ot == T_Q8_0 || ot == T_Q6_K || ot == T_Q5_K || ot == T_Q4_K || ot == T_Q2_K;
@@ -864,7 +891,7 @@ static int merge_cmd(const char *in, const char *spec, const char *out) {
         int kl; const char *k = rd_str(&r2, &kl);
         const uint32_t t = rd_u32(&r2);
         const uint8_t *vs = r2.p; rd_skip(&r2, t);
-        if (key_is(k, kl, "katana.specialization")) continue;
+        if (key_is(k, kl, "katana.specialization") || (kl > 6 && !memcmp(k, "split.", 6))) continue;
         gbuf_gstr(&kv, k, (uint64_t)kl); gbuf_u32(&kv, t); gbuf_bytes(&kv, vs, (size_t)(r2.p - vs)); nkv++;
     }
     {
@@ -891,24 +918,16 @@ static int merge_cmd(const char *in, const char *spec, const char *out) {
         while (cur < off[i]) { fputc(0, f); cur++; }
         TInfo *t = &ts[i];
         size_t n = 1; for (uint32_t d = 0; d < t->ndims; d++) n *= (size_t)t->dims[d];
-        const uint8_t *src = in_data + t->offset;
+        const uint8_t *src = t->base + t->offset;
         const size_t ob = qbytes(otype[i], n);
         if (!touch[i]) { fwrite(src, 1, ob, f); cur = off[i] + ob; continue; }
         float *x = xalloc(n, 4);
         dequant(t->type, src, x, n);
-        const size_t cols = (size_t)t->dims[0], ln = (size_t)t->namelen;
+        const size_t cols = (size_t)t->dims[0];
         for (int j = 0; j < ns; j++) {
             MSpec *p = &sp[j];
-            size_t row0 = 0;
-            if (strlen(p->name) == ln && !memcmp(p->name, t->name, ln)) row0 = 0;
-            else if (strlen(p->name) > ln + 2 && !memcmp(p->name, t->name, ln) && !strncmp(p->name + ln, ".e", 2)) {
-                char *end = NULL;
-                const size_t e = (size_t)strtoul(p->name + ln + 2, &end, 10);
-                /* gemma4: gate e up de cada especialista no mesmo tensor, gate nas linhas 2eH e up nas (2e+1)H */
-                if (end && !strcmp(end, ".gate")) row0 = 2 * e * (size_t)p->rows;
-                else if (end && !strcmp(end, ".up")) row0 = (2 * e + 1) * (size_t)p->rows;
-                else row0 = e * (size_t)p->rows;
-            } else continue;
+            size_t row0;
+            if (!mg_match(p, t, n / cols, &row0)) continue;
             if (p->rows == 1 && p->kind == 0 && p->cols == n && row0 == 0) { memcpy(x, p->w, n * 4); used++; continue; }   /* vetor (normas, convolucao...) */
             if (p->cols != cols || row0 + p->rows > n / cols) { fprintf(stderr, "merge: %s nao confere com o tensor do modelo\n", p->name); return 1; }
             float *w = x + row0 * cols;
@@ -1037,21 +1056,25 @@ static int run_main(int argc, char **argv) {
         }
         return serve(g_srv_agent ? NULL : &m, argc == 4 ? atoi(argv[3]) : 8080);
     }
+    if (argc >= 2 && strcmp(argv[1], "module") == 0) return mod_cli(argc - 2, argv + 2);      /* modulos: list, show, on, off (docs/modules.md) */
+    { const int mr = mod_run_cmd(argc, argv); if (mr >= 0) return mr; }                       /* o comando de um modulo */
     if (argc >= 2 && strcmp(argv[1], "mcp") == 0) return mcp_cli(argc - 2, argv + 2);
     if (argc >= 2 && strcmp(argv[1], "skill") == 0) return skill_cli(argc - 2, argv + 2);
     if (argc >= 2 && strcmp(argv[1], "init") == 0) return init_cli(argc - 2, argv + 2);
     if (argc >= 2 && strcmp(argv[1], "brief") == 0) return brief_cli(argc - 2, argv + 2);
     if (argc >= 2 && strcmp(argv[1], "memory") == 0) return memory_cli(argc - 2, argv + 2);
     if (argc == 2 && strcmp(argv[1], "jsontest") == 0) return jsontest();
+#ifndef _WIN32
     if (argc == 3 && strcmp(argv[1], "placenote") == 0) { static char pn[2400]; printf("%s\n", place_note(argv[2], pn, sizeof pn) ? pn : "(nenhuma pasta citada fora do lugar)"); for (int i = 0; i < g_place_nd; i++) printf("indexaria: %s\n", g_place_dirs[i]); return 0; }
+#endif
     if (argc >= 2 && strcmp(argv[1], "update") == 0) return update_main(argc - 2, argv + 2);
     if (argc == 3 && strcmp(argv[1], "version") == 0 && strcmp(argv[2], "--changes") == 0) { fputs(KATANA_CHANGES, stdout); return 0; }
     if (argc == 2 && (strcmp(argv[1], "version") == 0 || strcmp(argv[1], "--version") == 0)) { printf("katana %s\n", KATANA_BUILD); return 0; }
-    if (argc >= 2 && strcmp(argv[1], "vision") == 0) return vision_main(argc - 2, argv + 2);
     if (argc >= 2 && strcmp(argv[1], "compacttest") == 0) return compact_test();
     if (argc == 2 && strcmp(argv[1], "calltest") == 0) return calltest();
     if (argc >= 2 && argc <= 3 && strcmp(argv[1], "dialecttest") == 0) return dialect_test(argc == 3 ? argv[2] : "models");
     if (argc == 2 && strcmp(argv[1], "samplertest") == 0) return samplertest();
+    if (argc == 2 && strcmp(argv[1], "catalogtest") == 0) return catalogtest();
     if (argc == 3 && strcmp(argv[1], "toolrun") == 0 && strcmp(argv[2], "notes") == 0) {
         /* teste: como toolrun, mas com as notas que o laco anexa e a decisao do fim do pedido. Linha "USER": pedido novo;
            linhas "FORGET <caminho>" e "COMPACT": resultado de Read saiu do contexto / conversa compactada; linha "END": o modelo respondeu sem chamar ferramenta (imprime se o motor fecha o ultimo passo e se manda o lembrete) */
@@ -1065,10 +1088,10 @@ static int run_main(int argc, char **argv) {
                 RqCtx rq = {0}; int td = 0; const int tn = todo_count(&td); rq.todo_open = tn > td ? tn - td : 0; rq.plan_mode = g_plan_mode;
                 snprintf(nt, sizeof nt, "%s", ln + 4); rq_append(nt, sizeof nt, &rq);
                 printf("%s\n----\n", nt);
-                rr_reset(); rp_n = 0; g_todo_touched = 0; continue;
+                rr_reset(); rp_n = 0; bk_n = 0; rp_stuck = 0; rp_refused = 0; rp_fail = 0; g_todo_touched = 0; continue;
             }
             if (!strcmp(ln, "CARD")) { static char ck[400]; rcard_all(ck, 300); printf("[card: %s]\n----\n", ck); continue; }      /* teste: a ficha inteira (capsula do resumo) */
-            if (!strcmp(ln, "USER")) { td_nc = 0; rr_reset(); rp_n = 0; g_todo_touched = 0; continue; }
+            if (!strcmp(ln, "USER")) { td_nc = 0; rr_reset(); rp_n = 0; bk_n = 0; rp_stuck = 0; rp_refused = 0; rp_fail = 0; g_todo_touched = 0; continue; }
             if (!strncmp(ln, "FORGET ", 7)) { rd_forget_key(ln + 7); continue; }      /* o resultado de um Read desse arquivo saiu do contexto (context.c) */
             if (!strcmp(ln, "COMPACT")) { rd_forget_all(); continue; }      /* a conversa foi compactada */
             if (!strncmp(ln, "REPLY ", 6)) {      /* N11: a resposta do modelo (\\n vira quebra) tem texto para o usuario? 0 = o motor roda o turno final so de texto */
@@ -1082,6 +1105,18 @@ static int run_main(int argc, char **argv) {
                 int td = 0; const int tn = todo_count(&td);
                 const int fin = tn - td == 1 && ct_todo_autofinish();
                 printf("[end: open=%d autofinish=%d nudge=%d]\n----\n", tn - td, fin, !fin && tn > td && loop_todo_should_nudge());
+                continue;
+            }
+            if (!strncmp(ln, "RESULT ", 7)) {      /* teste: resultado sintetico de <ferramenta>, confere rp_failed, a chave do obstaculo (bk_key_of) e o corte (bk_limit), sem rodar a ferramenta nem rede */
+                char *sp2 = strchr(ln + 7, ' ');
+                if (!sp2) continue;
+                *sp2 = 0;
+                const char *nm = ln + 7;
+                snprintf(res, sizeof res, "%s", sp2 + 1);
+                const int failed = rp_failed(res);
+                char bkey[96] = ""; int bk = 0;
+                if (failed) { bk_key_of(nm, "", "", res, bkey, sizeof bkey); bk = bk_count(bkey); }
+                printf("[result: failed=%d bk=%d key=%s cut=%d]\n----\n", failed, bk, bkey, bk && bk >= bk_limit(bkey));
                 continue;
             }
             char *sp = strchr(ln, ' ');
@@ -1115,6 +1150,7 @@ static int run_main(int argc, char **argv) {
         return 0;
     }
     if (argc == 2 && strcmp(argv[1], "toolrun") == 0) {      /* teste: le linhas "<ferramenta> <json>" da entrada e executa em sequencia, no mesmo processo (sessoes de terminal persistem) */
+        g_grd_say = 1;
         static char res[TOOL_WEB + 512], ln[20000];
         g_web = !(getenv("KATANA_WEB") && strcmp(getenv("KATANA_WEB"), "0") == 0);
         while (fgets(ln, sizeof ln, stdin)) {
@@ -1122,6 +1158,10 @@ static int run_main(int argc, char **argv) {
             if (strncmp(ln, "!cd ", 4) == 0) { if (chdir(ln + 4) == 0) mcpx_cwd_sync(); else printf("cd failed\n----\n"); continue; }      /* teste: troca a pasta como o /cd do agente */
             if (strncmp(ln, "!streamfd ", 10) == 0) { mcp_init(0); const int i = mcp_find(ln + 10); printf("streamfd=%d\n----\n", i >= 0 ? mcpx_stream_fd(&g_mcp[i]) : -2); continue; }      /* teste: descritor do fluxo SSE de um servidor */
             if (strncmp(ln, "!plan ", 6) == 0) { g_plan_mode = strcmp(ln + 6, "off") != 0; continue; }       /* teste: liga/desliga o modo plano */
+            if (strncmp(ln, "!trust ", 7) == 0) {      /* teste (agent/trust.c): o que o laco faz com a marca de contaminacao: new, save ARQ, load ARQ, user TEXTO */
+                const char *a = ln + 7; if (!strncmp(a, "new", 3)) grd_reset(); else if (!strncmp(a, "save ", 5)) grd_save(a + 5); else if (!strncmp(a, "load ", 5)) grd_load(a + 5); else if (!strncmp(a, "user ", 5)) grd_user(a + 5);
+                continue;
+            }
             char *sp = strchr(ln, ' ');
             if (!sp) continue;
             *sp = 0;
@@ -1133,6 +1173,7 @@ static int run_main(int argc, char **argv) {
     if (argc == 4 && strcmp(argv[1], "tool") == 0) {         /* teste: executa uma ferramenta do agente sem modelo */
         static char res[TOOL_WEB + 512];
         g_web = !(getenv("KATANA_WEB") && strcmp(getenv("KATANA_WEB"), "0") == 0);
+        if (getenv("KATANA_RESUME_FILE")) rz_open("", 0);      /* o estado do trabalho vem do arquivo e volta para ele: cada comando e uma sessao reaberta */
         agent_tool(argv[2], argv[3], argv[3] + strlen(argv[3]), res, sizeof res);
         printf("%s\n", res);
         return 0;
@@ -1257,8 +1298,6 @@ static int run_main(int argc, char **argv) {
     }
     if (argc >= 2 && strcmp(argv[1], "qtest") == 0) return qtest();
     if (argc >= 2 && strcmp(argv[1], "lbtest") == 0) return lowbit_test(argc - 2, argv + 2);
-    if (strcmp(argv[1], "flux-train") == 0) return render_main(argc - 1, argv + 1);        /* treino de LoRA do FLUX.2 klein (render/fxtrain.c) */
-    if (strcmp(argv[1], "render") == 0) return render_main(argc - 2, argv + 2);       /* imagens: pesos do Stable Diffusion (render/) */
     if (strcmp(argv[1], "embed") == 0) return embed_main(argc - 2, argv + 2);       /* embeddings de texto na CPU (app/embed.c) */
     if (strcmp(argv[1], "convert") == 0) return convert_main(argc - 2, argv + 2);   /* checkpoint do Hugging Face -> GGUF (app/convert.c) */
     if (strcmp(argv[1], "quantize") == 0) {
@@ -1273,39 +1312,9 @@ static int run_main(int argc, char **argv) {
         return quantize_cmd(in, out, type);
     }
     if (argc >= 3 && strcmp(argv[1], "knowledge") == 0) return kn_main(argc - 2, argv + 2);                  /* notas das sessoes anteriores */
-    if (argc >= 5 && strcmp(argv[1], "import") == 0) return import_main(argv[2], argc - 3, argv + 3);    /* conversas -> dados de treino */
-    if (argc == 5 && strcmp(argv[1], "merge") == 0) return merge_cmd(argv[2], argv[3], argv[4]);          /* GGUF novo com a especializacao */
-    if (argc >= 3 && strcmp(argv[1], "distill") == 0) return distill_main(argc - 2, argv + 2);         /* professor -> sessoes verificaveis */
     if (argc >= 4 && strcmp(argv[1], "tool") == 0) return ct_main(argc - 2, argv + 2);
     if (argc >= 2 && strcmp(argv[1], "agentlog") == 0) return agentlog_main(argc - 2, argv + 2);       /* leitura do registro de acoes do agente */                  /* roda ferramentas de src/tools/ sem modelo */
-    if (argc >= 3 && strcmp(argv[1], "export") == 0) return export_main(argc - 2, argv + 2);           /* sessoes do agente -> dados de treino */
-    if (argc >= 3 && strcmp(argv[1], "learn") == 0) return learn_main(argv[0], argc - 2, argv + 2);    /* coleta, filtra, treina e prova, em rodadas */
     if (argc >= 3 && strcmp(argv[1], "codebench") == 0) return codebench_main(argc - 2, argv + 2);       /* o juiz: run, verify, compare, list */
-    if (argc >= 3 && strcmp(argv[1], "curriculum") == 0) return curriculum_main(argc - 2, argv + 2);   /* convencoes -> dados de treino */
-    if (argc >= 3 && strcmp(argv[1], "specialize") == 0) return specialize_main(argv[0], argc - 2, argv + 2);   /* versao especialista de ponta a ponta */
-    if (argc >= 2 && strcmp(argv[1], "kerneltest") == 0) return argc > 2 && strcmp(argv[2], "bench") == 0 ? tk_bench(argc > 3 ? atoi(argv[3]) : 4, 2000) : tk_selftest();     /* treino: kernels da CPU x lacos simples, formatos reais */
-    if (argc >= 3 && strcmp(argv[1], "gradcheck") == 0) {     /* treino: forward de treino x motor e gradientes x diferencas finitas */
-        Model m; memset(&m, 0, sizeof m);
-        putenv_dup("KATANA_CPU=1");
-        putenv_dup("KATANA_SPEC=");      /* o forward de treino nao ve adaptadores em tempo de execucao */
-        load_model(&m, argv[2]);
-        return train_gradcheck(&m, argc > 3 ? atoi(argv[3]) : 12);
-    }
-    if (argc >= 4 && strcmp(argv[1], "compare") == 0) {       /* perda por fonte e deriva de especializacoes contra a base, nas mesmas janelas */
-        Model m; memset(&m, 0, sizeof m);
-        putenv_dup("KATANA_CPU=1");
-        putenv_dup("KATANA_SPEC=");
-        load_model(&m, argv[2]);
-        return tm_compare_main(&m, argc - 3, argv + 3);
-    }
-    if (argc >= 4 && strcmp(argv[1], "train") == 0) {         /* especializacao: grava um .kspec */
-        Model m; memset(&m, 0, sizeof m);
-        putenv_dup("KATANA_CPU=1");
-        putenv_dup("KATANA_SPEC=");
-        load_model(&m, argv[2]);
-        print_info(&m);
-        return train_main(&m, argv[2], argc - 3, argv + 3);
-    }
     if (argc == 3 && strcmp(argv[1], "q4gpu") == 0) { static Model m; load_model(&m, argv[2]); return q4g_bench(&m); }
     if (argc >= 4 && strcmp(argv[1], "q4bench") == 0) {
         static Model m;
