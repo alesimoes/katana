@@ -1,7 +1,7 @@
 # Studio: vehicles modelled by the engine
 
 **State on 2026-12-28: built (`src/studio/hard/`, `src/studio/vehicle/`, module `studio_vehicle`). Five body types were generated, their files read back and checked, and their pictures looked at.
-No language model has used the tool, and no file from here has been loaded in a game.**
+The FiveM exporter (still on its own branch) turned the wedge and the sedan into resources and read its game files back. No language model has used the tool, and nothing from here has been loaded in a game.**
 
 ```
 StudioVehicle(body="wedge", color="black", decal="flames", out="parts/truck")
@@ -69,11 +69,13 @@ Metallic-roughness, with `KHR_materials_clearcoat` on paint and `KHR_materials_e
 
 There is no normal map and there are no tangents: gaps, rolled edges, seams and tyre blocks are geometry.
 
+At `texture: 4096` a decal takes 32 MB of video memory in the game file, and the exporter warns that a server complains above 16 MB; ask for `texture: 2048` for an online server.
+
 ## UV
 
 - **Paint**: one map for the whole vehicle, five flat views (left, right, top, front, rear) at the same scale, none mirrored. Loose painted pieces (mirrors, handles) sit in the free square on the right.
 - **Everything else**: its own map per part, in 0 to 1, for a texture added later.
-- Nothing overlaps in the near model; the command checks the paint on every run and says so. In `_lod3` and `_lod4` the simplification lets paint triangles cross, over less than 1% of the painted area.
+- Nothing overlaps in the near model; the command checks the paint on every run and says so. In `_lod3` and `_lod4` the simplification lets paint triangles cross, over up to 1.4% of the painted area (`wedge_lod4`).
 
 ## How the shape is made
 
@@ -89,12 +91,13 @@ There is no normal map and there are no tangents: gaps, rolled edges, seams and 
 
 ```
 sh tools/vehicletest/build.sh && tools/vehicletest/vehicletest out/car '{"body": "sport"}'      the generator alone, built in seconds
-python3 tools/vehicletest/check.py out/car/*.glb      reads the files back (needs numpy): UV, normals, winding, closed convex solids
+python3 tools/vehicletest/check.py out/car/*.glb      reads the files back (needs numpy): UV, normals, winding, closed convex solids, gap between the doors
 ```
 
 ## Limits
 
 - Five body types. No van, truck, motorcycle, convertible, badge or lettering.
 - Doors, hood and trunk open as separate parts, but the engine bay and the trunk behind them are only a dark shell.
+- The doors were never pictured open.
 - No wear, dirt, damage model or scratches.
 - The cabin is plain: seats, dash, screen, wheel, console. It is meant to be seen through the glass.

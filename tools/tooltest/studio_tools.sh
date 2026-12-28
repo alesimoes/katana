@@ -107,7 +107,7 @@ has "character style: missing photo" "$(t StudioCharacter '{"op":"style","photo"
 
 # veiculo do zero, sem modelo 3D
 o=$(t StudioVehicle '{"body":"hatch","color":"red","decal":"flames","texture":512,"lods":1,"pictures":[],"wings":2,"out":"car"}'); has "vehicle" "$o" "studio vehicle: ok"; has "vehicle: paint without overlap" "$o" "uv: no overlap"; has "vehicle: unknown key is said" "$o" "ignored, not a parameter: wings"
-file "vehicle file" car/hatch.glb; file "vehicle copy" car/hatch_lod1.glb; file "vehicle collision" car/hatch_col.glb; has "vehicle: valid file" "$(t StudioParts '{"op":"list","file":"car/hatch.glb"}')" "carpaint"
+file "vehicle file" car/hatch.glb; file "vehicle copy" car/hatch_lod1.glb; file "vehicle collision" car/hatch_col.glb; o=$(t StudioParts '{"op":"list","file":"car/hatch.glb"}'); has "vehicle: valid file" "$o" "class paint, technique"; case $o in *"guessed from the name"*) has "vehicle: every class is written" "guessed" "none guessed" ;; *) has "vehicle: every class is written" "$o" "class" ;; esac
 has "vehicle: body" "$(t StudioVehicle '{"body":"boat","out":"car2"}')" "sedan, hatch, sport, pickup or wedge"; has "vehicle: color" "$(t StudioVehicle '{"color":"blurple","out":"car2"}')" "is not a color"; has "vehicle: size" "$(t StudioVehicle '{"length":20,"out":"car2"}')" "a number from"; none "vehicle writes nothing on error" car2
 
 # parte desligada
