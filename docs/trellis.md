@@ -1,0 +1,191 @@
+# 3D objects from one photo (module `trellis`)
+
+Goal (owner, 2026-12-28): katana generates a textured 3D object (GLB, ready for our games and for FiveM) from one photo,
+inside the engine, in C, with no Python and no external program. The model is TRELLIS.2-4B (Microsoft, MIT), in
+`models/trellis2`.
+
+**State: under construction. Nothing generates yet.** What exists is the weight converter and four parts of the pipeline
+(image encoder, flow transformer dense and sparse, sampler, structure decoder), each one checked against an independent
+numpy reference on tiny random models. No real weight has been run. See "What is done" and "What is missing".
+
+## The pipeline (read from `pipeline.json`, the configs, the tensor shapes in the local files and the public code)
+
+```
+photo -> [background removal] -> crop to the object, black background
+      -> image encoder (DINOv3 ViT-L/16) at 512 and at 1024  -> 1029 and 4101 tokens of 1024
+      -> structure flow (dense 16^3 x 8 latent, 12 steps)    -> structure decoder (conv3d) -> occupancy 64^3 -> pooled to 32^3
+      -> shape flow 512 (sparse tokens at 32^3, 32 channels) -> shape decoder, upsample only -> finer occupancy
+      -> shape flow 1024 (sparse tokens at 64^3, up to 49152 tokens)
+      -> shape decoder (sparse conv, 4 x 2x upsamples)       -> per voxel: dual vertex, 3 edge flags, split weight -> mesh
+      -> material flow 1024 (noise + shape latent as input)  -> material decoder -> per voxel: base color, metallic, roughness, alpha
+      -> mesh cleanup, simplification, UV unwrap, texture baking from the voxels -> GLB
+```
+
+Default mode is `1024_cascade`. The other modes (`512`, `1024`, `1536_cascade`) use the same parts.
+
+### Files in `models/trellis2` (complete, 16.2 GB)
+
+| file (`ckpts/`) | what | parameters | type |
+| --- | --- | --- | --- |
+| `ss_flow_img_dit_1_3B_64_bf16` | structure flow, dense 16^3, 8 channels | 1.29 B | BF16 |
+| `slat_flow_img2shape_dit_1_3B_512_bf16` / `_1024_` | shape flow, 32 channels | 1.29 B each | BF16 |
+| `slat_flow_imgshape2tex_dit_1_3B_512_bf16` / `_1024_` | material flow, 64 in (32 noise + 32 shape), 32 out | 1.29 B each | BF16 |
+| `shape_dec_next_dc_f16c32_fp16` | shape decoder, output 7 per voxel | 474 M | F16 |
+| `tex_dec_next_dc_f16c32_fp16` | material decoder, output 6 per voxel | 474 M | F16 |
+| `shape_enc_...`, `tex_enc_...` | encoders (mesh -> latent) | 354 M each | F16 |
+
+The two encoders are not used to generate from a photo (only to texture an existing mesh or to train).
+
+### Flow transformer (all five flow models; `src/trellis/tlflow.c`)
+
+Width 1536, 12 heads of 128, 30 blocks, MLP 8192 (`int(1536 * 5.3334)`), condition width 1024. One block:
+
+```
+mods = blocks.b.modulation + mod(t)                     # 6 vectors of 1536; mod(t) is shared by all blocks
+h += gate_a * to_out(attn(rms(q), rms(k), v))           # input LN(h) * (1 + scale_a) + shift_a; q, k rotated by 3D RoPE
+h += to_out(cross_attn(rms(q), rms(k), v))              # input LN(h) with gain and bias (norm2); k, v from the image tokens
+h += gate_m * mlp(LN(h) * (1 + scale_m) + shift_m)      # GELU (tanh form)
+```
+
+- `rms(x) = x / max(|x|, 1e-12) * gamma[head] * sqrt(128)`, gamma is `[12][128]`.
+- RoPE: 21 frequencies per axis, `1 / 10000^(j/21)`, angle = integer coordinate * frequency, complex pairs `(2k, 2k+1)`;
+  3 * 21 = 63 pairs, the last pair is not rotated. Dense token `i` of the 16^3 grid has coordinates `(i/256, i/16%16, i%16)`.
+- `mod(t) = adaLN(silu(mlp(sinusoidal(t, 256))))`, `t` in [0, 1000], sinusoidal = `[cos, sin]`.
+- Output: `out_layer(LN(h))` with eps 1e-5 and no gain; the norms inside the blocks use 1e-6.
+- "Sparse" is, with batch 1, just a token list with coordinates: same code as the dense case.
+
+### Sampler (`tl_sample` in `tlflow.c`)
+
+Euler over the flow, `t` from 1 to 0 in 12 steps, warped by `t' = r t / (1 + (r - 1) t)`. Classifier-free guidance only when
+`lo <= t <= hi` (the empty condition is all zeros); with `rescale > 0` the guided `x0` gets the standard deviation of the
+conditional `x0`, blended. `x0 = (1 - smin) x - (smin + (1 - smin) t) v`, `smin = 1e-5`.
+
+| stage | steps | guidance | rescale | interval | r |
+| --- | --- | --- | --- | --- | --- |
+| structure | 12 | 7.5 | 0.7 | [0.6, 1.0] | 5.0 |
+| shape | 12 | 7.5 | 0.5 | [0.6, 1.0] | 3.0 |
+| material | 12 | 1.0 (off) | 0.0 | [0.6, 0.9] | 3.0 |
+
+The shape and material latents are normalized per channel (`mean`, `std` of 32 values each, in `pipeline.json`):
+the flow works on `(z - mean) / std`, the decoders get `z`.
+
+### Image encoder (`src/trellis/tldino.c`)
+
+DINOv3 ViT-L/16: 24 layers, width 1024, 16 heads of 64, MLP 4096, 4 register tokens, patch 16. Tokens: class, registers,
+patches row by row. Layer: `x += lambda1 * o_proj(attn(q, k, v))` on `LN(x)`; `x += lambda2 * down(gelu(up(LN(x))))`; `k_proj`
+has no bias; exact GELU. 2D RoPE on the patch tokens only: patch center in [-1, 1], 16 frequencies `1 / 100^(4j/64)`, angle =
+`2 pi * coordinate * frequency`, the 32 angles (row, then column) repeated on both halves, rotation pairs `i` with `i + 32`.
+The pipeline does not use the trained final norm: it normalizes every token with no gain (eps 1e-5) and feeds all of them
+(class and registers included) to the cross attention. Input: resize (Lanczos) to 512 or 1024, `/255`, ImageNet mean and deviation.
+
+### Structure decoder (`src/trellis/tlvox.c`)
+
+`ss_dec_conv3d_16l8_fp16` from TRELLIS-image-large: dense 3D convolutions, channels 512, 128, 32; 16^3 x 8 -> 64^3 logits.
+Occupied = logit > 0; for the 512 stage the 64^3 grid is max-pooled 2x to 32^3. Resnet = channel layer norm, SiLU, conv, twice;
+upsample = conv to 8x channels and 2x2x2 rearrangement.
+
+### Shape and material decoders (not implemented)
+
+Sparse U-Net decoder, channels 1024, 512, 256, 128, 64 with 4, 16, 8, 4, 0 ConvNeXt blocks and 4 upsample blocks:
+
+- ConvNeXt block: `x + mlp(LN(conv3x3x3(x)))`, MLP 4x with SiLU.
+- Upsample block (`SparseResBlockC2S3d`): `to_subdiv` (linear to 8 logits) says which of the 8 children of each voxel exist;
+  `conv1` goes to 8x channels and the channels become the children (channel `c*8 + child`... order to confirm in the reference);
+  the skip repeats channels. The material decoder does not predict children: it reuses the ones the shape decoder predicted.
+- Sparse convolution is "submanifold": output only on occupied voxels, missing neighbors count as zero. Weight
+  `[out][3][3][3][in]`; neighbor `v = (a*3 + b)*3 + c` is the offset `(a-1, b-1, c-1)` on `(x, y, z)` (read in the public
+  kernel). `tlv_conv` already takes a neighbor table, so the sparse case only needs the table (a hash of the coordinates).
+- Shape output per voxel (7): dual vertex `1.5 * sigmoid(.) - 0.25` (position inside the voxel, margin 0.5), 3 flags
+  (logit > 0: the edge along x, y, z crosses the surface), split weight `softplus(.)`.
+- Mesh: each flagged edge makes one quad from the 4 voxels around it (offsets in `flexible_dual_grid.py`); a quad is dropped
+  if one of the 4 voxels is empty; the diagonal is the one with the larger product of split weights. Vertex =
+  `(coordinate + dual vertex) / resolution - 0.5`.
+- Material output per voxel (6): base color (3), metallic, roughness, alpha, as `value * 0.5 + 0.5`.
+
+### GLB output (not implemented)
+
+The public code does this with three GPU libraries that we will not use; each step has to be written in C:
+hole filling and cleanup, simplification to a triangle budget (quadric error), UV unwrap into an atlas, rasterizing the atlas
+to find the 3D point of each texel, trilinear sampling of the material voxels at that point, inpainting of empty texels,
+and writing the GLB (`src/studio/glb.c` already writes GLB).
+
+## Dependencies outside `models/trellis2` (none downloaded; the owner decides)
+
+| what | repository | license | accept needed | size | needed? |
+| --- | --- | --- | --- | --- | --- |
+| image encoder | `facebook/dinov3-vitl16-pretrain-lvd1689m` (`model.safetensors`, `config.json`) | DINOv3 License (Meta's own; commercial use allowed, with conditions) | yes: gated, manual approval of a form on the site | 1.21 GB | yes, no substitute: the flow models were trained on these tokens |
+| structure decoder | `microsoft/TRELLIS-image-large` (`ckpts/ss_dec_conv3d_16l8_fp16.safetensors` and `.json`) | MIT | no | 148 MB | yes |
+| background removal (what `pipeline.json` names) | `briaai/RMBG-2.0` | CC BY-NC 4.0 (non-commercial; commercial use needs a paid agreement) | yes: gated, automatic | 885 MB | no: only for photos without transparency |
+| background removal (free alternative, same architecture family) | `ZhengPeng7/BiRefNet` | MIT | no | 444 MB | optional |
+
+Notes:
+- RMBG-2.0 is non-commercial, which does not fit a tool whose output goes into games we publish. The free BiRefNet is the
+  candidate. Either one is a large separate model (Swin-L backbone plus a decoder) and a whole new architecture to write in C.
+  The pipeline skips it when the picture already has transparency, so the first version can require a PNG with alpha.
+- Code libraries used by the public pipeline and replaced by our own C (no download, no license issue since we write the
+  code from the description): sparse convolution (FlexGEMM), mesh from voxels (o-voxel), mesh cleanup / simplification / UV
+  (CuMesh), rasterization for baking (nvdiffrast), inpainting (OpenCV).
+
+## What is done
+
+`katana trellis convert <file.safetensors> <out.gguf>` (`src/trellis/tlconvert.c`): converts any checkpoint of the pipeline;
+the type comes from the JSON beside it. 3D convolution weights become `[out][27][in]`; the image encoder patch weight
+becomes `[dim][3*p*p]`. Tensors with 2+ dimensions and 65536+ values go to F16, the rest to F32. Reuses the safetensors
+reader (`app/convert.c`) and the GGUF writer (`app/ggufset.c`).
+
+Parts, all on the CPU, reusing the GGUF reader (`render/sdgguf.c`), the weight products of FLUX (`fxd_lin`, with its
+panel cache) and the packed product of `vision/tensor.c`:
+
+| part | file | checked against numpy on a tiny random model |
+| --- | --- | --- |
+| image encoder | `tldino.c` | all tokens, 12x8 image, patch 4, 2 registers |
+| flow transformer, dense | `tlflow.c` | step modulation, input embedding, after block 0, output |
+| flow transformer, sparse, with glued input | `tlflow.c` | output |
+| sampler (guidance interval + rescale) | `tlflow.c` | final sample after 4 steps (both branches taken) |
+| structure decoder | `tlvox.c` | occupancy logits, 3^3 -> 6^3 |
+
+Run: `tools/trellis/selftest.sh` (writes the tiny checkpoints with `tools/trellis/tiny_ref.py`, converts them with the real
+converter, runs `katana trellis selftest`). The reference is written again in numpy from the architecture description,
+in float64, and shares no code with katana. Result on 2026-12-28: see the commit message; tolerance 2e-4 of the largest
+reference value.
+
+## What is missing (in order)
+
+1. Run the real weights. Needs the two downloads above. First check of each converted file: shapes (`tlf_open`,
+   `tld_open` already refuse what does not fit), then one forward against a reference tensor of the real model. We have no
+   such tensor: the tiny tests prove the C matches our reading of the architecture, not that the reading is right.
+   The points most likely to be wrong are listed under "For the reviewer".
+2. Image input: load the picture, alpha crop (bounding box of alpha > 0.8, square, multiply color by alpha), Lanczos resize.
+3. Stage glue for the structure: noise -> `tl_sample` -> `tlv_ssdec` -> occupancy -> coordinates.
+4. Attention on the card. `tl_attention` is the simple CPU version (one task per head and query). It is a reference, not a
+   way to run 4096 tokens x 30 blocks x 12 steps x 2 (guidance), let alone the sparse stages with tens of thousands of tokens.
+   The FLUX path already has blocked attention and linear products on Vulkan and CUDA (`fxvk.c`, `fxdit_cu.c`); the flow
+   blocks here have the same shape of work (qkv product, rms, RoPE, attention, MLP) and should go through the same kernels.
+   Also: the key/value products of the cross attention depend only on the image and can be computed once per stage.
+5. Shape decoder: coordinate hash and neighbor table, ConvNeXt block, upsample block with predicted children, the
+   `upsample` call used by the cascade, output heads, mesh extraction.
+6. Material flow glue and material decoder (same blocks, children guided by the shape decoder).
+7. GLB: cleanup, simplification, UV atlas, baking, inpainting, write.
+8. Agent tool and module prompt, once it generates.
+9. Background removal, if the owner wants photos without transparency.
+
+Honest size of what is left: items 4, 5 and 7 are each bigger than everything done so far.
+
+## For the reviewer
+
+Things the tiny tests cannot catch, because the reference was written from the same reading of the public code:
+
+- `tlflow.c`: final norm eps 1e-5 (`F.layer_norm` default) versus 1e-6 inside blocks; chunk order of the 6 modulation
+  vectors (shift, scale, gate for attention; shift, scale, gate for MLP); q, k, v order inside `to_qkv` (`[n][3][heads][hd]`)
+  and k, v inside `to_kv`; sinusoidal order `[cos, sin]` and `t * 1000`; RoPE frequency count `hd // 2 // 3` and the unrotated
+  remainder; `rms` uses `F.normalize` (L2, eps 1e-12) times `sqrt(hd)`, not a mean-square norm.
+- `tl_sample`: standard deviation is the sample one (`n - 1`) over all values; the interval test uses the warped `t`;
+  in `tlf_call` the noise is the first `out_channels` of the input and the shape latent the rest.
+- `tldino.c`: tensor names (`embeddings.cls_token`, `layer.N.attention.q_proj`, `layer.N.layer_scale1.lambda1`,
+  `layer.N.mlp.up_proj`) come from the public model code, not from the real file; rotation pairs `(i, i + hd/2)`; coordinates
+  `(row, column)`; class and register tokens not rotated; output normalized without the trained `norm`.
+- `tlvox.c`: neighbor order `k = (a*3 + b)*3 + c` for both weight layouts; the 2x2x2 rearrangement order; layer norm eps 1e-5.
+- `tlconvert.c`: the dense 3D weight permutation; F16 output for BF16 sources (loses nothing in range for these weights,
+  but check for values above 65504 or denormals when the real files are converted).
+- Independence of the reference: `tools/trellis/tiny_ref.py` must not call katana nor copy its loops; compare it with the
+  public code, not with the C.
