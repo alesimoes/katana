@@ -80,7 +80,7 @@ def brown(im):
     px = px.reshape(-1, 4)
     hi, lo = px[:, :3].max(1), px[:, :3].min(1)
     k = np.clip((hi - lo - .05) / .10, 0, 1) * np.clip((.40 - lo) / .15, 0, 1)
-    px[:, :3] += k[:, None] * (hi[:, None] * np.array([1.12, .62, .33], np.float32) - px[:, :3])
+    px[:, :3] += k[:, None] * (hi[:, None] * np.array([.86, .50, .29], np.float32) - px[:, :3])
     im.pixels.foreach_set(px.ravel())
     im.pack()
 

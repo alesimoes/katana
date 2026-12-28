@@ -21,7 +21,7 @@ static int sg_shot_make(SgShot *s, const SgOpt *o) {
     if (o->wind > 0 && o->time > 0) { const float a = o->az * SG_PI / 180 + 2.3f; s->sim = (SgSim){{o->wind * sinf(a), .10f * o->wind, o->wind * cosf(a)}, 0, 1.f / 120, 1, s->g[0].ng, (int)(o->time * 120 + .5f), 0}; s->rest = sg_sim_cpu(&s->g[0], &s->sim, &s->sdf); }
     s->ng = 1; if (sg_brows(&s->g[s->ng], &s->c, &q)) s->ng++; if (sg_lashes(&s->g[s->ng], &s->c, &q)) s->ng++;
     if (o->groom && s->ng == 1) for (int i = 1; i < 3; i++) { char bs[1600]; snprintf(bs, sizeof bs, "%.1500s.%d", o->groom, i); if (sg_groom_load(&s->g[s->ng], bs)) s->ng++; }      /* o personagem pronto nao tem mais as malhas de guia */
-    { const float k = 1 - .55f * vw_clampf(s->g[0].st.eu / 3, 0, 1); s->c.skin = vw3_mul(s->c.skin, k); }      /* entre as raizes ve-se a pele com fios escuros brotando, nao a pele limpa */
+    { const float k = 1 - .58f * vw_clampf((s->g[0].st.eu + .4f * s->g[0].st.ph) / 1.8f, 0, 1); s->c.skin = vw3_mul(s->c.skin, k); }      /* entre as raizes ve-se a pele com fios escuros brotando, nao a pele limpa */
     sg_shot_cam(s, o);
     fprintf(stderr, "solid %d triangles, %d strands, %d points, %d brow and lash strands: %.1f s\n", s->c.all.nt, s->g[0].ns, s->g[0].ns * s->g[0].st.np, s->g[1].ns + s->g[2].ns, sg_now() - t); return 1;
 }

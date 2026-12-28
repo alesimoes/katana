@@ -99,7 +99,7 @@ static float sg_scalp(const SgHead *h, VwV3 p) {
 /* corte curto: o comprimento por lugar. Inteiro no alto, maquina nos lados e na nuca */
 static float sg_cut(const SgStyle *st, const SgHead *h, VwV3 p) {
     const int fade = !strcmp(st->name, "fade"); if (st->comb != 3 && !fade) return 1; const float ly = (p.y - h->c.y) / h->r.y, lz = (p.z - h->c.z) / h->r.z, k = sg_smooth(.18f, .78f, ly + .10f * sg_smooth(0, 1, lz));
-    return fade ? .55f + .45f * k : .30f + .70f * k;
+    return fade ? .55f + .45f * k : fmaxf(.45f + .55f * k, .80f * sg_smooth(-.30f, -.75f, lz) * sg_smooth(-.70f, .05f, ly));
 }
 
 /* ---- guias ---- */
@@ -107,7 +107,7 @@ static VwV3 sg_comb(const SgStyle *st, const SgHead *h, VwV3 root, VwV3 n) {    
     const float lx = (root.x - h->c.x) / h->r.x, lz = (root.z - h->c.z) / h->r.z, ly = (root.y - h->c.y) / h->r.y; VwV3 d;
     if (st->comb == 1) d = vw_v3(.15f * lx, .10f, -1);
     else if (st->comb == 2) d = n;
-    else if (st->comb == 3) { const float k = sg_smooth(.35f, .80f, ly), f = sg_smooth(.15f, .60f, lz); d = sg_mix(vw_v3(0, -1, -.25f * sg_smooth(-.8f, .2f, lz)), sg_mix(vw_v3(.55f, .05f, .75f), vw_v3(.80f, .55f, -.10f), f), k); }      /* lados para baixo, alto para a frente e para o lado, testa para cima e para o lado */
+    else if (st->comb == 3) { const float k = sg_smooth(.35f, .80f, ly), f = sg_smooth(.15f, .60f, lz), q = sg_smooth(.0f, .75f, lx); d = sg_mix(vw_v3(0, -1, -.25f * sg_smooth(-.8f, .2f, lz)), sg_mix(vw_v3(.55f, .05f - .9f * q, .75f - .5f * q), vw_v3(.80f, .50f - 1.4f * q, -.10f - .2f * q), f), k); }      /* lados para baixo, alto para a frente e para o lado, testa para cima e para o lado */
     else { const float s = lx - st->part; const float side = s >= 0 ? 1.f : -1.f, k = sg_smooth(.55f, 1.f, ly); d = vw_v3(side * (.35f + .65f * k), -.15f - .85f * (1 - k), lz > .25f ? -.38f - .25f * (1 - k) : -.42f); const float fr = sg_smooth(.35f, .75f, lz) * sg_smooth(.25f, .5f, ly); d = sg_mix(d, vw_v3(side, .05f, -.62f), .75f * fr); }      /* na testa a raiz vai para tras e para o lado antes de cair */
     const VwV3 t = vw3_sub(d, vw3_mul(n, vw3_dot(d, n))); return st->comb == 2 ? n : vw3_norm(t);
 }
