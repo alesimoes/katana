@@ -33,6 +33,7 @@ The whole studio is on: the same sources as on Linux, with the missing system ca
 - Vulkan is opened at run time (`vulkan-1.dll`). Without a card the parts that need one say so; the runner has no card, so GPU rendering was never tried on Windows.
 - `katana game check` finds Chrome, Chromium or Edge and talks to it through two inherited pipes (`src/app/game_win.c`). Playing a game to test it needs `node`.
 - Commands of the studio run through the `sh` of Git for Windows.
+- The Godot and Unreal plugins look for the Windows programs (`godot.exe`, `Engine/Binaries/Win64`, `Build.bat`); they were tested with stand-in engines, not with the real ones.
 - Generating a mesh from a picture and the Blender plugin need their own programs and models; neither was tried on Windows.
 
 ## Tests in the workflow
@@ -42,6 +43,10 @@ catalog into a folder with a space and an accent: hash, resume, refusal of a cor
 
 Left out on Windows, because they do not apply there: file modes (0600, 750), `sudo`, the checks of missing programs (they use fake programs without
 extension) and the multi-threaded prompt program (it uses epoll).
+
+The suites of the studio (`studio`, `studio_tools`, `studio_join`, `tools/studiotest/run.sh`), of `katana game` (with a real browser), of
+`MalwareDefense` and of the poker tools run in full, except for the checks of process behavior; `NetDefense`, `AuthRef`, `Targets` and
+`katana mcp serve` have one or a few direct checks each. `AuthCheck`, `Video` and the poker table page are on but have no test on Windows yet.
 
 ## Not available yet
 
