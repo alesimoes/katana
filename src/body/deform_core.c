@@ -2,6 +2,7 @@
  * Vetores, quaternios, matrizes 3x4, alocador do pedido (tudo solto no fim, erro volta por longjmp), JSON em arvore, texto.
  * Metros, segundos, quilos; Y para cima, +Z e a frente do corpo e +X e o lado esquerdo dele (glTF 2.0).
  * Nada aqui depende do resto do katana: o modulo compila sozinho (tools/deformtest/build.sh). */
+#include <ctype.h>
 #include <setjmp.h>
 #include <stdarg.h>
 #include <stdint.h>

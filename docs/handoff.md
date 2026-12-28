@@ -5,6 +5,13 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-27, bodies: anatomy, clothes and the character check)
+
+`src/body/` is one module with one entry, `src/body/all.c`; outside it only the include in `src/katana.c` and one line in `src/app/main.c` know it.
+`anatomy_*` makes people, dogs, cats, horses and birds with skeleton, composition and skin weights; `deform_*` dresses them (cloth, armour, hair, fur,
+feathers, soft tissue); `check_*` is `katana body check <file.glb>`. The studio sees `ST_MAKER_ANATOMY`, `ST_MAKER_DEFORM` and `ST_CHECK_BODY`.
+Docs in `docs/body/`; tests `tools/bodytest`, `tools/deformtest` and `katana body check --selftest`, all without a model.
+
 ## Update (2026-12-27, one implementation per cryptographic primitive)
 
 SHA-1/2/3, Keccak, HMAC, HKDF, PBKDF2 and scrypt live only in `src/compute/hash.c` and `kdf.c`, ChaCha20 in `aead.c`, the system random source in

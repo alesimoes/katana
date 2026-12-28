@@ -2,8 +2,8 @@
 
 One request, one GLB with skeleton, skin weights, muscles, fat, masses and joint limits. The format is in
 [`rig.md`](rig.md), the studio contract in [`../studio/architecture.md`](../studio/architecture.md). The code is
-`src/body/anatomy_*.c`; `src/body/all.c` is the only entry point, and nothing in the core calls into the folder: it only
-announces `ST_MAKER_ANATOMY`. No downloaded model, scan or mesh is used: every surface comes from
+`src/body/anatomy_*.c`; `src/body/all.c` is the only entry point, and the core calls only `body_main` (`katana body`): the rest just
+announces `ST_MAKER_ANATOMY`; clothes and hair come from [`deform.md`](deform.md). No downloaded model, scan or mesh is used: every surface comes from
 measurements and formulas.
 
 ## Request
