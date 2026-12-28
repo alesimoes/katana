@@ -2031,13 +2031,11 @@ static void loader_install(Model *m) {
        depender do tempo da thread carregadora. A politica de calor e de troca e a mesma; so custa a espera do disco */
     if (loader_sync())
         for (long i = gx.fin; i < gx.head; i++)
-            while (!gx.rq[i % LQ].done) {      /* volatile: relido a cada volta */
 #ifdef _WIN32
-                Sleep(0);
+            while (!gx.rq[i % LQ].done) Sleep(1);      /* Sleep(0) giraria um nucleo inteiro durante a leitura do disco */
 #else
-                usleep(50);
+            while (!__atomic_load_n(&gx.rq[i % LQ].done, __ATOMIC_ACQUIRE)) usleep(50);      /* par do RELEASE da carregadora */
 #endif
-            }
     while (gx.fin < gx.head && gx.rq[gx.fin % LQ].done) {
         LoadReq *r = &gx.rq[gx.fin % LQ];
         const int l = r->l, e = r->e;
