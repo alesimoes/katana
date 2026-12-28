@@ -215,7 +215,7 @@
     renderDialogs(); renderMenu(); renderStore(); updateWake();
     document.title = "Katana";
   }
-  K.authLost = function () { B.error = "A chave desta página não vale mais (o servidor foi reiniciado?). Abra de novo o endereço que o katana serve imprimiu no terminal."; K.redraw(); };
+  K.authLost = function () { B.error = "A chave desta página não vale mais (venceu ou o servidor foi reiniciado). Abra de novo o endereço que o katana serve imprimiu no terminal."; K.redraw(); };
 
   /* dicas dos elementos que mudam (data-tip) */
 

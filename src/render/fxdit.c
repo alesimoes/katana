@@ -59,7 +59,11 @@ static void fxd_row(const SdgInfo *t, const uint8_t *data, int row, int cols, fl
     case T_Q4_K: dequant(t->type, data + (size_t)row * (cols / 256) * 144, out, (size_t)cols); break;
     case T_Q5_K: dequant(t->type, data + (size_t)row * (cols / 256) * 176, out, (size_t)cols); break;
     case T_F16: dequant(t->type, data + (size_t)row * cols * 2, out, (size_t)cols); break;
-    default: fprintf(stderr, "flux: tipo de peso %u nao suportado\n", t->type); memset(out, 0, (size_t)cols * 4);
+    default: {
+        const size_t rb = qbytes(t->type, (size_t)cols);
+        if (rb) dequant(t->type, data + (size_t)row * rb, out, (size_t)cols);
+        else { fprintf(stderr, "flux: tipo de peso %u nao suportado\n", t->type); memset(out, 0, (size_t)cols * 4); }
+    }
     }
 }
 
@@ -93,10 +97,11 @@ static void fxd_pack_job(void *cx, int j0, int j1) {
  * a memoria), none (desquantiza a cada chamada, o caminho original). */
 typedef struct { const SdgInfo *t; float *f; uint16_t *h; } FxdWE;
 static FxdWE g_fxd_wc[320]; static int g_fxd_nwc;
+static int g_fxd_wdef = 2;      /* sem a variavel: 2 = f32; o Krea 2 (12,8 B de pesos, 51 GB em f32) troca para 0 = none (krdit.c) */
 static int fxd_wmode(void) {
-    static int m = -1;
-    if (m < 0) { const char *e = getenv("KATANA_FLUX_WEIGHTS"); m = !e || !strcmp(e, "f32") ? 2 : !strcmp(e, "f16") ? 1 : 0; }
-    return m;
+    static int m = -2;
+    if (m == -2) { const char *e = getenv("KATANA_FLUX_WEIGHTS"); m = !e ? -1 : !strcmp(e, "f32") ? 2 : !strcmp(e, "f16") ? 1 : 0; }
+    return m < 0 ? g_fxd_wdef : m;
 }
 static const FxdWE *fxd_wget(const FxDit *F, const SdgInfo *t) {
     for (int i = 0; i < g_fxd_nwc; i++) if (g_fxd_wc[i].t == t) return &g_fxd_wc[i];
