@@ -13,8 +13,8 @@ static void fg_mass(FvSols *c, const FvSkel *k, double total) {
     for (int i = 0; i < c->n; i++) { double w = .01, V = 0; for (size_t j = 0; j < sizeof W / sizeof *W; j++) if (!strncmp(k->b[c->s[i].bone].name, W[j].n, strlen(W[j].n))) { w = W[j].v; break; } for (int j = 0; j < c->n; j++) if (c->s[j].bone == c->s[i].bone) V += c->s[j].vol; c->s[i].mass = (float)(w * c->s[i].vol / V); sum += c->s[i].mass; }
     for (int i = 0; i < c->n; i++) c->s[i].mass = (float)(c->s[i].mass * total / sum);
 }
-static int fg_child_mesh(FrOut *r, const FvLod *wheel, const FvUse *u, const FvSrc *g, const float *dist, const FvXf *m) {
-    const int d = fr_new(r, 0x150, 0); const float w0[4] = {0, 0, 0, 0}; fr_head(r, d, 1079456120); fd_mat(r, d, 0xB0, m, w0); int any = 0; float lo[3] = {1e9f, 1e9f, 1e9f}, hi[3] = {-1e9f, -1e9f, -1e9f};
+static int fg_child_mesh(FrOut *r, const FvLod *wheel, const FvUse *u, const FvSrc *g, const float *dist) {
+    const int d = fr_new(r, 0x150, 0); fr_head(r, d, 1079456120); fd_bind(r, d); int any = 0; float lo[3] = {1e9f, 1e9f, 1e9f}, hi[3] = {-1e9f, -1e9f, -1e9f};
     for (int L = 0; wheel && L < 4; L++) { any |= wheel[L].n; fdl_box(&wheel[L], lo, hi); }
     if (any) { fd_base(r, d, lo, hi); fd_models(r, d, wheel, u, g, 0, dist); } else { const float z[3] = {0, 0, 0}; fd_base(r, d, z, z); for (int L = 0; L < 4; L++) fr_f(r, d, 0x70 + 4 * (size_t)L, 9998); }
     return d;
@@ -25,10 +25,10 @@ static size_t fg_yft(const char *path, const char *name, const FvSrc *g, const F
     const int f = fr_new(&r, 0x130, 0), d = fr_new(&r, 0x150, 0); float lo[3] = {1e9f, 1e9f, 1e9f}, hi[3] = {-1e9f, -1e9f, -1e9f}; for (int L = 0; L < 4; L++) fdl_box(&body[L], lo, hi); const int wb = fk_find(k, "wheel_lf");
     for (int i = 0; i < k->n; i++) if (!strncmp(k->b[i].name, "wheel_", 6) && wb >= 0) { float a[3] = {1e9f, 1e9f, 1e9f}, b[3] = {-1e9f, -1e9f, -1e9f}; for (int L = 0; L < 4; L++) fdl_box(&wheel[L], a, b); if (a[0] < b[0]) for (int x = 0; x < 3; x++) { lo[x] = fminf(lo[x], k->b[i].w.t[x] + a[x]); hi[x] = fmaxf(hi[x], k->b[i].w.t[x] + b[x]); } }
     /* a malha principal */
-    fr_head(&r, d, 1079456120); fd_shaders(&r, d, g, u, use, ns); fd_skeleton(&r, d, k); fd_base(&r, d, lo, hi); fd_models(&r, d, body, u, g, k->n, dist); const FvXf id = fx_id(); fd_mat(&r, d, 0xB0, &id, NULL); fr_ptr(&r, d, 0x130, fr_str(&r, "skel"), 0);
+    fr_head(&r, d, 1079456120); fd_shaders(&r, d, g, u, use, ns); fd_skeleton(&r, d, k); fd_base(&r, d, lo, hi); fd_models(&r, d, body, u, g, k->n, dist); fd_bind(&r, d); fr_ptr(&r, d, 0x130, fr_str(&r, "skel"), 0);
     char pn[80]; snprintf(pn, sizeof pn, "pack:/%s", name); fr_head(&r, f, 1079456040); float ce[3], rad = 0; for (int a = 0; a < 3; a++) { ce[a] = (lo[a] + hi[a]) / 2; rad += (hi[a] - ce[a]) * (hi[a] - ce[a]); } fr_v3(&r, f, 0x20, ce); fr_f(&r, f, 0x2C, sqrtf(rad)); fr_ptr(&r, f, 0x30, d, 0); fr_u32(&r, f, 0x4C, 0xFFFFFFFFu); fr_ptr(&r, f, 0x58, fr_str(&r, pn), 0);
     const int bt = fr_new(&r, 0x20 + 48 * (size_t)k->n, 0); fr_u8(&r, bt, 0x10, (unsigned)k->n); fr_u8(&r, bt, 0x11, (unsigned)k->n); fr_u16(&r, bt, 0x12, 1); for (int i = 0; i < k->n; i++) for (int row = 0; row < 3; row++) { const FvXf *w = &k->b[i].w; const float q[4] = {w->r[0][row], w->r[1][row], w->r[2][row], w->t[row]}; for (int a = 0; a < 4; a++) fr_f(&r, bt, 0x20 + 48 * (size_t)i + 16 * (size_t)row + 4 * (size_t)a, q[a]); } fr_ptr(&r, f, 0xA8, bt, 0);
-    fr_u32(&r, f, 0xC0, 0xFF00); fr_u32(&r, f, 0xC4, 1 | 64); fr_u32(&r, f, 0xC8, 0xFFFFFFFFu); fr_f(&r, f, 0xD0, 1); fr_f(&r, f, 0xD4, 1);
+    fr_u32(&r, f, 0xC0, 0xFF00); fr_u32(&r, f, 0xC4, 0x43); fr_u32(&r, f, 0xC8, 0xFFFFFFFFu); fr_f(&r, f, 0xD0, 1); fr_f(&r, f, 0xD4, 1);
     /* grupos em largura (os filhos de um grupo ficam seguidos); os solidos ficam na ordem dos grupos */
     int *grp = malloc(((size_t)k->n + 1) * sizeof *grp), ng = 0, gb[256]; uint8_t *has = calloc((size_t)k->n + 1, 1); if (!grp || !has) abort(); for (int i = 0; i < k->n; i++) grp[i] = -1; for (int j = 0; j < nc; j++) has[c->s[j].bone] = 1;
     for (int at = -1; at < ng; at++) for (int i = 0; i < k->n && ng < 250; i++) if (has[i] && grp[i] < 0) { int up = k->b[i].parent; while (up >= 0 && !has[up]) up = k->b[up].parent; if (up == (at < 0 ? -1 : gb[at])) { grp[i] = ng; gb[ng++] = i; } }
@@ -43,12 +43,12 @@ static size_t fg_yft(const char *path, const char *name, const FvSrc *g, const F
         while (up >= 0 && grp[up] < 0) up = k->b[up].parent; if (up >= 0) pg = grp[up];
         for (int j = 0; j < ng; j++) { int q = k->b[gb[j]].parent; while (q >= 0 && grp[q] < 0) q = k->b[q].parent; if (q >= 0 && grp[q] == i) { if (fc == 255) fc = j; cg_n++; } roots += q < 0; }
         const int o = fr_new(&r, 0xB0, 0); fr_ptr(&r, gl, 8 * (size_t)i, o, 0); fr_ptr(&r, gn, 8 * (size_t)i, o, 0x80); fr_f(&r, o, 0x10, 100); fr_f(&r, o, 0x14, .25); fr_f(&r, o, 0x18, .25); fr_f(&r, o, 0x20, -1); fr_f(&r, o, 0x24, 1); fr_f(&r, o, 0x28, 1); fr_f(&r, o, 0x2C, 1); fr_f(&r, o, 0x44, m); fr_u8(&r, o, 0x4C, (unsigned)fc); fr_u8(&r, o, 0x4D, (unsigned)pg); fr_u8(&r, o, 0x4E, (unsigned)first); fr_u8(&r, o, 0x4F, (unsigned)cnt); fr_u8(&r, o, 0x50, (unsigned)cg_n); fr_u8(&r, o, 0x51, 255);
-        fr_f(&r, o, 0x54, 100); fr_f(&r, o, 0x58, 1000); for (int a = 0; a < 7; a++) fr_f(&r, o, 0x60 + 4 * (size_t)a, 1); fr_put(&r, o, 0x80, k->b[gb[i]].name, strnlen(k->b[gb[i]].name, 39)); fr_f(&r, o, 0xA8, 1); if (!i) fr_u8(&r, p, 0x11B, (unsigned)roots);
+        fr_f(&r, o, 0x54, 100); fr_f(&r, o, 0x58, 1000); for (int a = 0; a < 7; a++) fr_f(&r, o, 0x60 + 4 * (size_t)a, 1); fr_put(&r, o, 0x80, k->b[gb[i]].name, strnlen(k->b[gb[i]].name, 39)); fr_f(&r, o, 0xA8, 1); fr_f(&r, o, 0xAC, 1); if (!i) fr_u8(&r, p, 0x11B, (unsigned)roots);
     }
     fr_u32(&r, gn, 8 * (size_t)ng, 1095046985); fr_u32(&r, gn, 8 * (size_t)ng + 4, 1); fr_head(&r, la, 1080043536); fr_u32(&r, la, 0x10, (uint32_t)nc);
     for (int i = 0, last = -1; i < nc; i++) {
         const FvSol *s = &c->s[i]; const int G = grp[s->bone], w = s->bone == wb && G != last, o = fr_new(&r, 0x100, 0), ev = fr_new(&r, 0x30, 0); last = G; fr_ptr(&r, cl, 8 * (size_t)i, o, 0); fr_head(&r, o, 1080061712); fr_f(&r, o, 8, s->mass); fr_f(&r, o, 12, s->mass); fr_u16(&r, o, 0x10, (unsigned)G); fr_u16(&r, o, 0x12, (unsigned)k->b[s->bone].tag);
-        fr_ptr(&r, o, 0xA0, fg_child_mesh(&r, w ? wheel : NULL, u, g, dist, &id), 0); fr_head(&r, ev, 1080060072); fr_ptr(&r, o, 0xB0, ev, 0);
+        fr_ptr(&r, o, 0xA0, fg_child_mesh(&r, w ? wheel : NULL, u, g, dist), 0); fr_head(&r, ev, 1080060072); fr_ptr(&r, o, 0xB0, ev, 0);
         float in[3]; for (int a = 0; a < 3; a++) { in[a] = s->inert[a] * s->mass; big = fmaxf(big, in[a]); } for (int t = 0; t < 2; t++) { fr_v3(&r, t ? i2 : i1, 16 * (size_t)i, in); fr_f(&r, t ? i2 : i1, 16 * (size_t)i + 12, s->vol * s->mass); } FvXf m = k->b[s->bone].w; for (int a = 0; a < 3; a++) m.t[a] -= cf[a]; fd_mat(&r, la, 0x20 + 64 * (size_t)i, &m, NULL);
     }
     for (int a = 0; a < 3; a++) big = fmaxf(big, ti[a]);
@@ -59,7 +59,7 @@ static size_t fg_yft(const char *path, const char *name, const FvSrc *g, const F
     if (windows) {      /* vidros que quebram: um registro por peca de vidro, sem desenho de rachadura */
         int W[64][2], nw = 0; for (int i = 0; i < nc && nw < 64; i++) { if (i && c->s[i].bone == c->s[i - 1].bone) continue; for (int j = 0; j < body[0].n; j++) { const FvGeo *q = &body[0].g[j]; if (strcmp(u[q->mat].s->name, "vehicle_vehglass")) continue; int has = 0; for (uint32_t v = 0; v < q->nv && !has; v++) has = q->bone[v] == c->s[i].bone; if (has && c->s[i].bone) { W[nw][0] = i; W[nw++][1] = j; break; } } }
         if (nw) { const size_t hd = 16 + 8 * (size_t)((nw + 1) & ~1) + 4, st = (hd + 15) & ~(size_t)15, tot = st + 112 * (size_t)nw; const int b = fr_new(&r, tot, 0); fr_u32(&r, b, 0, 0x56475748); fr_u16(&r, b, 4, 112); fr_u16(&r, b, 6, (unsigned)nw); fr_u32(&r, b, 8, (uint32_t)tot);
-            for (int i = 0; i < nw; i++) { const size_t o = st + 112 * (size_t)i; fr_u32(&r, b, 12 + 8 * (size_t)i, (uint32_t)W[i][0]); fr_u32(&r, b, 16 + 8 * (size_t)i, (uint32_t)o); fr_f(&r, b, o + 12, .5); fr_f(&r, b, o + 28, .5); fr_f(&r, b, o + 60, 1); fr_u32(&r, b, o + 0x40, 0x56475743); fr_u16(&r, b, o + 0x44, (unsigned)W[i][0]); fr_u16(&r, b, o + 0x46, (unsigned)W[i][1]); fr_u16(&r, b, o + 0x48, 1); fr_u16(&r, b, o + 0x4A, 1); fr_u16(&r, b, o + 0x62, 2); fr_f(&r, b, o + 0x64, 1.5); } fr_ptr(&r, f, 0x120, b, 0); }
+            for (int i = 0; i < nw; i++) { const size_t o = st + 112 * (size_t)i; fr_u32(&r, b, 12 + 8 * (size_t)i, (uint32_t)W[i][0]); fr_u32(&r, b, 16 + 8 * (size_t)i, (uint32_t)o); fr_f(&r, b, o + 0x30, .5); fr_f(&r, b, o + 0x34, .5); fr_f(&r, b, o + 0x3C, .5); fr_u32(&r, b, o + 0x40, 0x56475743); fr_u16(&r, b, o + 0x44, (unsigned)W[i][0]); fr_u16(&r, b, o + 0x46, (unsigned)W[i][1]); fr_u16(&r, b, o + 0x48, 1); fr_u16(&r, b, o + 0x4A, 1); fr_u16(&r, b, o + 0x62, 2); fr_f(&r, b, o + 0x64, 1.5); } fr_ptr(&r, f, 0x120, b, 0); }
         out->wins = nw;
     }
     for (int L = 0; L < 8; L++) for (int i = 0; i < all[L].n; i++) { out->geos++; out->tris += all[L].g[i].ni / 3; out->verts += all[L].g[i].nv; } out->groups = ng; out->childs = nc;
@@ -67,7 +67,7 @@ static size_t fg_yft(const char *path, const char *name, const FvSrc *g, const F
 }
 static size_t fg_ydr(const char *path, const char *name, const FvSrc *g, const FvUse *u, const FvLod *lod, FvSols *c, const float *dist, float *lo, float *hi, FgDone *out, char *err, size_t cap) {
     FrOut r = {0}; int *use = malloc(((size_t)g->nm + 1) * sizeof *use); if (!use) abort(); const int ns = fg_use(g, lod, 4, u, use), d = fr_new(&r, 0xD0, 0); memset(out, 0, sizeof *out); for (int k = 0; k < 3; k++) { lo[k] = 1e9f; hi[k] = -1e9f; } for (int L = 0; L < 4; L++) fdl_box(&lod[L], lo, hi);
-    fr_head(&r, d, 1079456120); fd_shaders(&r, d, g, u, use, ns); fd_base(&r, d, lo, hi); fd_models(&r, d, lod, u, g, 0, dist); char dn[80]; snprintf(dn, sizeof dn, "%s.#dr", name); fr_ptr(&r, d, 0xA8, fr_str(&r, dn), 0); if (c->n) fr_ptr(&r, d, 0xC8, fb_all(&r, c, NULL, 0, NULL, NULL), 0);
+    fr_head(&r, d, 1079456120); fd_shaders(&r, d, g, u, use, ns); fd_base(&r, d, lo, hi); fr_u16(&r, d, 0x9A, (unsigned)fd_models(&r, d, lod, u, g, 0, dist)); char dn[80]; snprintf(dn, sizeof dn, "%s.#dr", name); fr_ptr(&r, d, 0xA8, fr_str(&r, dn), 0); if (c->n) fr_ptr(&r, d, 0xC8, fb_all(&r, c, NULL, 0, NULL, NULL), 0);
     for (int L = 0; L < 4; L++) for (int i = 0; i < lod[L].n; i++) { out->geos++; out->tris += lod[L].g[i].ni / 3; out->verts += lod[L].g[i].nv; } out->childs = c->n;
     out->bytes = fr_save(&r, 165, path, err, cap); fr_free(&r); free(use); return out->bytes;
 }

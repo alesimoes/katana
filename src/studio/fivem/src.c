@@ -45,6 +45,12 @@ static void fk_vehicle(const FvModel *m, FvSkel *k) {
         for (int j = 0; j < k->n; j++) if (k->b[j].parent == i) { b->flags |= 0x1000; break; }
     }
 }
+/* tampa traseira com a dobradica embaixo (a malha fica acima do osso) desce para tras: giro positivo; a de cima sobe: negativo */
+static void fk_boot(FvSkel *k, const FvSrc *g) {
+    const int b = fk_find(k, "boot"); if (b < 0) return; float lo[3] = {1e9f, 1e9f, 1e9f}, hi[3] = {-1e9f, -1e9f, -1e9f};
+    for (int i = 0; i < g->np; i++) if (g->p[i].bone == b) for (uint32_t v = 0; v < g->p[i].nv; v++) for (int a = 1; a < 3; a++) { lo[a] = fminf(lo[a], g->p[i].v[v].p[a] - k->b[b].w.t[a]); hi[a] = fmaxf(hi[a], g->p[i].v[v].p[a] - k->b[b].w.t[a]); }
+    if (hi[2] + lo[2] > fabsf(hi[1] + lo[1])) { k->b[b].hi[0] = -k->b[b].lo[0]; k->b[b].lo[0] = 0; }
+}
 static void fs_free(FvSrc *g) { for (int i = 0; i < g->np; i++) { free(g->p[i].v); free(g->p[i].ix); } for (int i = 0; i < g->nim; i++) free(g->im[i].f); free(g->p); free(g->m); free(g->im); memset(g, 0, sizeof *g); }
 /* passa as malhas de b para a, como nivel de distancia; materiais iguais pelo nome */
 static void fs_join(FvSrc *a, FvSrc *b, int level) {

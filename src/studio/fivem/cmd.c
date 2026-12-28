@@ -60,7 +60,7 @@ static int fv_file(const char *path, const char *out) {      /* check ou open de
 /* os arquivos do jogo: malhas, texturas, colisao. want recebe os triangulos gravados; tx, as texturas como entraram */
 static int fv_build(const char *glb, const char *dir, const char *name, int prop, const FvModel *m, double mass, long *want, FvTexs *tx, float *lo, float *hi, double *far, FvSay *s) {
     FvSrc g, x; FvSkel k = {0}; FvSols c = {0}; char p[4200], t[20], sign[4200], er[200] = "", q[90]; int lods = 0, ok = 0; if (!prop) fk_vehicle(m, &k); const FvSkel *kp = prop ? NULL : &k;
-    if (!fs_load(glb, kp, !prop, 1, &g, s)) { free(k.b); fs_free(&g); return 0; }
+    if (!fs_load(glb, kp, !prop, 1, &g, s)) { free(k.b); fs_free(&g); return 0; } if (!prop) fk_boot(&k, &g);
     for (; lods < 4; lods++) { snprintf(t, sizeof t, "_lod%d.glb", lods + 1); if (!fv_beside(glb, t, p, sizeof p)) break; if (!fs_load(p, kp, !prop, 1, &x, s)) { fs_free(&x); break; } fs_join(&g, &x, lods + 1); }
     if (fv_beside(glb, "_col.glb", p, sizeof p)) { if (fs_load(p, kp, !prop, 0, &x, s)) fb_solids(&x, kp, !prop, prop, &c, s); fs_free(&x); }
     else if (prop) { FvSrc one = g; one.p = malloc((size_t)g.np * sizeof *one.p); if (!one.p) abort(); one.np = 0; for (int i = 0; i < g.np; i++) if (g.p[i].level == lods) one.p[one.np++] = g.p[i]; fb_solids(&one, NULL, 0, 1, &c, s); free(one.p); }

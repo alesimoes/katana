@@ -1,7 +1,8 @@
 # Studio: a model becomes a FiveM resource
 
 **State on 2026-12-28: `katana studio fivem make` writes the whole resource for vehicles and props, game files included, in C and with no external program
-(`src/studio/fivem/`, module `studio_fivem`). No file made here has been loaded in the game: there is no GTA V on this machine. No language model has used the tool.**
+(`src/studio/fivem/`, module `studio_fivem`). No file made here has been loaded in the game: there is no GTA V on this machine. No language model has used the tool.
+The layout was compared field by field with one public vehicle made by others (two `.yft`, one `.ytd`), read locally and not kept here.**
 
 ```
 StudioFivem(file="truck.glb", name="wedge", out="resources/wedge")
@@ -51,17 +52,20 @@ The layout of the files was learned from public documentation and open projects;
 `make` opens what it wrote and follows it again from the first byte, without trusting the writer; `check` does the same with any resource or loose game file.
 
 - Defect: `chassis` or a wheel missing, car backwards, sides swapped, wrong scale, more than 128 bones, collision missing on the chassis or a wheel, metas about different names, file of another
-  edition or damaged, pointer outside the file, index past the last point, point outside the box or tied to no bone, two bones with the same number, rest position that does not match its inverse,
-  collision face or tree out of range, physical part without bone or group, no wheel mesh, dictionary out of order, triangle count different from the one written.
+  edition or damaged, pointer outside the file, block split between two pages, index past the last point, point outside the box or tied to no bone, two bones with the same number, rest position that does not match its inverse,
+  collision face or tree out of range, drawing order not listed in the level (the glass would not show), physical part without bone or group, no wheel mesh, dictionary out of order, triangle count different from the one written.
 - Warning: solid that is not convex, texture asked for and not in the `.ytd`, bone number different from the one the game computes, texture loss below 28 dB, heavy triangle counts, no copies for
   distance, functions without a node, file above 16 MB in memory (advice, not a limit of the format).
 
 ## What only the game can confirm
 
-- That the game accepts the files at all: reading them back proves that they agree with what is documented, not that the documentation is complete.
-- The class numbers at the start of each block, the shader parameters, the paint layers other than primary and secondary, the names of the shared textures (dirt, plates).
-- Doors: they have limits on the bone but no articulated body. How they swing, latch and fall off has to be seen.
-- Strength of the parts, how the body dents, how glass breaks; wheel solids are discs.
+- That the game accepts the files at all: reading them back and comparing them with one real vehicle proves that they agree, not that nothing else is needed.
+- Shaders seen in the real vehicle, whose parameters, order, registers and vertex format were made equal: `vehicle_paint1`, `mesh`, `tire`, `shuts`, `interior2`, `badges`, `decal`, `licenseplate`,
+  `lightsemissive`, `dash_emissive`, `dash_emissive_opaque`, `vehglass`, `vehglass_inner`. Registers of the others are extrapolated from the same rule: `vehicle_paint2`, `paint3`, `paint4` (the one used under a
+  livery), `generic`, `basic`, `cutout`, `interior`, `emissive_opaque`, and all the shaders of props.
+- Paint layers other than primary (1), secondary (2) and none (5). The class numbers at the start of each block: the real files carry other values there, so they seem not to matter.
+- Doors: limits on the bone and no articulated body, as in the real vehicle. How they swing, latch and fall off has to be seen. A trunk lid hinged below its panel opens downwards, one hinged above opens upwards.
+- Strength of the parts, how the body dents, how glass breaks (the record of each window is a neutral one, as in the real vehicle).
 - `handling.meta`, camera offsets, `wheelScale` (0.68 times the wheel radius) and distances: starting values.
 - The shine: it is derived from roughness and metal by a rule of ours.
 

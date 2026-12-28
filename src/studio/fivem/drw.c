@@ -46,7 +46,7 @@ static void fd_verts(FrOut *r, int b, size_t at, const FvGeo *g, const FvUse *u,
     fr_ptr(r, b, at + 0x18, vb, 0); fr_ptr(r, b, at + 0x38, ib, 0); fr_u32(r, b, at + 0x58, g->ni); fr_u32(r, b, at + 0x5C, g->ni / 3); fr_u16(r, b, at + 0x60, g->nv); fr_u16(r, b, at + 0x62, 3); fr_u16(r, b, at + 0x70, (unsigned)st); fr_ptr(r, b, at + 0x78, d, 0);
 }
 /* os quatro niveis num bloco so (o jogo guarda o tamanho dele): por nivel, cabecalho da lista, ponteiro, modelo, materiais, caixas, geometrias */
-static void fd_models(FrOut *r, int root, const FvLod *lod, const FvUse *u, const FvSrc *g, int bones, const float *dist) {
+static int fd_models(FrOut *r, int root, const FvLod *lod, const FvUse *u, const FvSrc *g, int bones, const float *dist) {
     const int b = fr_new(r, 16, 0), skinned = bones > 0; size_t cur = 0; int first = 1;
     for (int L = 0; L < 4; L++) {
         const FvLod *l = &lod[L]; fr_f(r, root, 0x70 + 4 * (size_t)L, dist ? dist[L] : 9998); if (!l->n) continue;
@@ -61,9 +61,9 @@ static void fd_models(FrOut *r, int root, const FvLod *lod, const FvUse *u, cons
             fr_u32(r, b, ge, 1080133528); fr_u32(r, b, ge + 4, 1); fd_verts(r, b, ge, q, &u[q->mat], &g->m[q->mat], skinned);
             if (skinned) { const size_t id = fd_at(&cur, 2 * (size_t)bones, 16); for (int k = 0; k < bones; k++) fr_u16(r, b, id + 2 * (size_t)k, (unsigned)k); fr_ptr(r, b, ge + 0x68, b, id); fr_u16(r, b, ge + 0x72, (unsigned)bones); }
         }
-        fr_u32(r, root, 0x80 + 4 * (size_t)L, 0xFF00u | 1);
+        unsigned bk = 0; for (int i = 0; i < n; i++) bk |= 1u << u[l->g[i].mat].s->bucket; fr_u32(r, root, 0x80 + 4 * (size_t)L, 0xFF00u | bk);      /* um bit por ordem de desenho; sem o bit, o vidro nao aparece */
     }
-    fr_grow(r, b, cur); if (cur) fr_u16(r, root, 0x9A, (unsigned)((cur + 15) / 16));
+    fr_grow(r, b, cur); return (int)((cur + 15) / 16);
 }
 static void fd_base(FrOut *r, int root, const float *lo, const float *hi) {
     float c[3], d = 0; for (int k = 0; k < 3; k++) { c[k] = (lo[k] + hi[k]) / 2; d += (hi[k] - c[k]) * (hi[k] - c[k]); }
@@ -76,6 +76,7 @@ static int fd_shaders(FrOut *r, int root, const FvSrc *g, const FvUse *u, const 
     fr_u32(r, s, 0x30, (uint32_t)(sz / 16)); fr_ptr(r, root, 0x10, s, 0); return s;
 }
 static void fd_mat(FrOut *r, int b, size_t o, const FvXf *m, const float *w) { for (int i = 0; i < 4; i++) { fr_v3(r, b, o + 16 * (size_t)i, i < 3 ? m->r[i] : m->t); fr_f(r, b, o + 16 * (size_t)i + 12, w ? w[i] : 0); } }
+static void fd_bind(FrOut *r, int d) { const FvXf id = fx_id(); fd_mat(r, d, 0xB0, &id, NULL); for (int i = 0; i < 4; i++) fr_u32(r, d, 0xBC + 16 * (size_t)i, FR_INF); fr_u16(r, d, 0x112, 1); }      /* parte de um .yft: matriz do desenho */
 static void fx_quat(const FvXf *m, float *q) {      /* x y z w da matriz de linhas */
     const float (*r)[3] = m->r; const float t = r[0][0] + r[1][1] + r[2][2]; float s;
     if (t > 0) { s = sqrtf(t + 1) * 2; q[3] = s / 4; q[0] = (r[1][2] - r[2][1]) / s; q[1] = (r[2][0] - r[0][2]) / s; q[2] = (r[0][1] - r[1][0]) / s; return; }

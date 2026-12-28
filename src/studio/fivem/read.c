@@ -21,7 +21,7 @@ static void fi_draw(FrIn *r, uint64_t a, uint64_t sg, int nbone, int wheel, int 
     const uint8_t *d = fi_at(r, a, 0xA8); if (!d) return; if (!sg) sg = fi_u64(d + 0x10); const uint8_t *sp = sg ? fi_at(r, sg, 0x40) : NULL; const int ns = sp ? (int)fi_u16(sp + 0x18) : 0; const uint8_t *sl = sp ? fi_at(r, fi_u64(sp + 0x10), 8 * (size_t)ns) : NULL; if (!wheel) g->shaders = ns;
     float bb[6]; for (int k = 0; k < 3; k++) { bb[k] = fi_f(d + 0x30 + 4 * k); bb[3 + k] = fi_f(d + 0x40 + 4 * k); }
     for (int L = 0; L < 4; L++) {
-        const uint64_t la = fi_u64(d + 0x50 + 8 * L); if (!la) continue; const uint8_t *l = fi_at(r, la, 16); if (!l) continue; const int nm = (int)fi_u16(l + 8); const uint8_t *mp = fi_at(r, fi_u64(l), 8 * (size_t)nm);
+        const uint64_t la = fi_u64(d + 0x50 + 8 * L); if (!la) continue; const uint8_t *l = fi_at(r, la, 16); if (!l) continue; unsigned bk = 0; const int nm = (int)fi_u16(l + 8); const uint8_t *mp = fi_at(r, fi_u64(l), 8 * (size_t)nm);
         for (int i = 0; mp && i < nm; i++) {
             const uint8_t *m = fi_at(r, fi_u64(mp + 8 * i), 0x30); if (!m) continue; const int ng = (int)fi_u16(m + 0x10), skin = m[0x29]; const uint8_t *gp = fi_at(r, fi_u64(m + 8), 8 * (size_t)ng), *sm = fi_at(r, fi_u64(m + 0x20), 2 * (size_t)ng); if (!gp || !sm) continue;
             for (int j = 0; j < ng; j++) {
@@ -38,7 +38,7 @@ static void fi_draw(FrIn *r, uint64_t a, uint64_t sg, int nbone, int wheel, int 
                 }
                 if (ix_bad) fv_say(s, 2, "%s: level %d, geometry %d: %ld indices past the last point", what, L, j, ix_bad); if (pos_bad) fv_say(s, 2, "%s: level %d, geometry %d: %ld points outside the box of the model", what, L, j, pos_bad);
                 if (bi_bad) fv_say(s, 2, "%s: level %d, geometry %d: %ld points tied to no bone", what, L, j, bi_bad); if (nr_bad) fv_say(s, 1, "%s: level %d, geometry %d: %ld normals are not unit length", what, L, j, nr_bad);
-                const uint8_t *sa = sl ? fi_at(r, fi_u64(sl + 8 * sx), 0x30) : NULL; char tex[64] = "", ov[64] = "", nm2[40] = ""; if (sa) fi_shader(r, sa, tex, ov, nm2, g, what, s);
+                const uint8_t *sa = sl ? fi_at(r, fi_u64(sl + 8 * sx), 0x30) : NULL; char tex[64] = "", ov[64] = "", nm2[40] = ""; if (sa) { bk |= 1u << (sa[0x11] & 31); fi_shader(r, sa, tex, ov, nm2, g, what, s); }
                 if (keep && L == 0 && plain && !ix_bad) {
                     if (g->nm == g->cm) { g->cm = g->cm * 2 + 32; g->m = realloc(g->m, (size_t)g->cm * sizeof *g->m); if (!g->m) abort(); } FiMesh *o = &g->m[g->nm++]; memset(o, 0, sizeof *o); o->nv = nv; o->ni = ni; o->wheel = wheel; snprintf(o->tex, 64, "%s", tex); snprintf(o->over, 64, "%s", ov); snprintf(o->sh, 40, "%s", nm2);
                     o->p = calloc((size_t)nv + 1, 12); o->n = calloc((size_t)nv + 1, 12); o->uv = calloc((size_t)nv + 1, 8); o->ix = malloc(((size_t)ni + 1) * 4); if (!o->p || !o->n || !o->uv || !o->ix) abort(); for (uint32_t k = 0; k < ni; k++) o->ix[k] = fi_u16(id + 2 * k);
@@ -46,6 +46,7 @@ static void fi_draw(FrIn *r, uint64_t a, uint64_t sg, int nbone, int wheel, int 
                 }
             }
         }
+        if (bk & ~(unsigned)d[0x80 + 4 * L]) fv_say(s, 2, "%s: level %d does not list all of its drawing orders (has %02x, needs %02x): part of it, such as the glass, does not show", what, L, d[0x80 + 4 * L], bk);
     }
 }
 static int fi_bones(FrIn *r, uint64_t a, int vehicle, int *tags, FiGot *g, const char *what, FvSay *s) {
@@ -105,6 +106,7 @@ static int fi_ytd(const char *path, const char *what, FvTexs *o, char (*names)[6
         const uint8_t *t = fi_at(&r, fi_u64(l + 8 * i), 0x90); if (!t) continue; char nm[64]; fi_name(&r, fi_u64(t + 0x28), nm, sizeof nm); const int w = (int)fi_u16(t + 0x50), H = (int)fi_u16(t + 0x52), lv = t[0x5D], st = (int)fi_u16(t + 0x56); const uint32_t f = sg_u32(t + 0x58);
         if (fr_hash(nm) != sg_u32(h + 4 * i)) fv_say(s, 2, "%s: the texture %s is filed under another name", what, nm); if (i && sg_u32(h + 4 * i) <= sg_u32(h + 4 * i - 4)) fv_say(s, 2, "%s: the names are out of order: the game will not find %s", what, nm);
         if (w < 4 || H < 4 || (w & (w - 1)) || (H & (H - 1)) || w > 8192 || H > 8192) fv_say(s, 2, "%s: the texture %s is %d x %d", what, nm, w, H);
+        if (lv < 1 || lv > 14) { fv_say(s, 2, "%s: the texture %s says it has %d sizes", what, nm, lv); continue; }
         size_t need = 0; for (int q = 0; q < lv; q++) need += (size_t)st * (size_t)H >> 2 * q; const uint8_t *px = fi_at(&r, fi_u64(t + 0x70), need ? need : 1); if (px && fi_u64(t + 0x70) < FR_GFX) fv_say(s, 1, "%s: the pixels of %s are in main memory", what, nm);
         if (names && k < cap) snprintf(names[k++], 64, "%s", nm); if (o && px && need >= ft_size(w, H, f == FV_DXT5) && w <= 8192 && H <= 8192 && (f == FV_DXT1 || f == FV_DXT5)) { FvTex *x = ft_add(o, nm, w, H, 0); x->alpha = f == FV_DXT5; ft_unpack(px, need, f, w, H, x->px); }
     }

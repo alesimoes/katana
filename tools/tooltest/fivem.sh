@@ -4,10 +4,10 @@ K=$(realpath "${1:-./katana}"); T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; cd "$T"
 ok() { n=$((n+1)); if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; bad=$((bad+1)); fi; }
 python3 - <<'P'
 import json, struct, zlib
-def glb(path, skip=(), flip=1, scale=1, image=None):
+def glb(path, skip=(), flip=1, scale=1, image=None, more={}):
     v = [(x*.5*scale, y*.5*scale, z*2.5*scale) for x in (-1, 1) for y in (0, 1) for z in (-1, 1)]; f = [0,1,3,0,3,2, 4,6,7,4,7,5, 0,4,5,0,5,1, 2,3,7,2,7,6, 0,2,6,0,6,4, 1,5,7,1,7,3]
     uv = [(p[2]/5+.5, p[1]) for p in v]; b = b"".join(struct.pack("<3f", *p) for p in v) + struct.pack("<36H", *f) + b"".join(struct.pack("<2f", *t) for t in uv)
-    at = {"chassis": (0,0,0), "wheel_lf": (-.8,.4,-1.8), "wheel_rf": (.8,.4,-1.8), "wheel_lr": (-.8,.4,1.8), "wheel_rr": (.8,.4,1.8), "door_dside_f": (-.6,.5,-1)}
+    at = {"chassis": (0,0,0), "wheel_lf": (-.8,.4,-1.8), "wheel_rf": (.8,.4,-1.8), "wheel_lr": (-.8,.4,1.8), "wheel_rr": (.8,.4,1.8), "door_dside_f": (-.6,.5,-1), **more}
     N = [{"name": k, "translation": [p[0], p[1], p[2]*flip]} for k, p in at.items() if k not in skip]; m = len(N)
     for i in range(m): N[i].setdefault("children", []).append(m+i); N.append({"name": N[i]["name"]+"_mesh", "mesh": 0})
     j = {"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": list(range(m))}], "nodes": N, "materials": [{"name": "paint"}], "meshes": [{"primitives": [{"attributes": {"POSITION": 0, "TEXCOORD_0": 2}, "indices": 1, "material": 0}]}],
@@ -20,7 +20,7 @@ def glb(path, skip=(), flip=1, scale=1, image=None):
     j["buffers"] = [{"byteLength": len(b)}]
     s = json.dumps(j).encode(); s += b" " * (-len(s) % 4)
     open(path, "wb").write(struct.pack("<3I", 0x46546C67, 2, 28+len(s)+len(b)) + struct.pack("<2I", len(s), 0x4E4F534A) + s + struct.pack("<2I", len(b), 0x004E4942) + b)
-glb("car.glb"); glb("car_lod1.glb"); glb("car_col.glb"); glb("nowheel.glb", ("wheel_rr",)); glb("nowheel_col.glb"); glb("back.glb", flip=-1); glb("back_col.glb"); glb("nocol.glb"); glb("box.glb", image=(100, 64))
+glb("car.glb"); glb("car_lod1.glb"); glb("car_col.glb"); glb("nowheel.glb", ("wheel_rr",)); glb("nowheel_col.glb"); glb("back.glb", flip=-1); glb("back_col.glb"); glb("nocol.glb"); glb("box.glb", image=(100, 64)); glb("gate.glb", more={"boot": (0,.4,2)}); glb("gate_col.glb", more={"boot": (0,.4,2)})
 P
 F="$K studio fivem"
 o=$($F make car.glb -o r1 --name car --label "Bob's car" 2>&1); c=$?
@@ -43,6 +43,12 @@ for i in range(n): a=P(bo+80*i+0x38); names.append(m[a:m.index(b"\0",a)].decode(
 T=dict(zip(names,tags)); assert T["chassis"]==0 and T["wheel_lf"]==27922 and T["wheel_rf"]==26418 and T["wheel_lr"]==27902 and T["wheel_rr"]==26398 and T["door_dside_f"]==60963
 ph=P(P(0xF0)+0x10); assert m[ph+0x11E]==6 and abs(sum(u("f",P(P(ph+0xD0)+8*i)+8) for i in range(6))-2200)<1
 lf=names.index("wheel_lf"); assert [round(u("f",bo+80*lf+16+4*k),3) for k in range(3)]==[-.8,1.8,.4]
+def H(s):
+    h=0
+    for c in s.lower().encode(): h=(h+c)&0xffffffff; h=(h+(h<<10))&0xffffffff; h^=h>>6
+    h=(h+(h<<3))&0xffffffff; h^=h>>11; return (h+(h<<15))&0xffffffff
+s=P(P(P(d+0x10)+0x10)); q=P(s); z=u("H",s+0x14); g={u("I",q+z+4*i):m[q+16*i+1] for i in range(m[s+0x10])}
+assert [g[H(k)] for k in ("DiffuseSampler","DamageSampler","BoundRadius","matDiffuseColor")]==[0,2,162,167] and u("I",d+0x80)&1<<m[s+0x11] and u("I",0xBC+d)==0x7f800001
 Q'
 o=$($F open r1/stream/car.yft -o back2.glb 2>&1); c=$?; ok "back to a model" '[ $c = 0 ] && [ -s back2.glb ]'
 ok "all the triangles, four wheels" 'python3 -c "
@@ -53,6 +59,14 @@ cp -r r1 r2; sed -i "s/<handlingName>car/<handlingName>other/" r2/data/handling.
 cp -r r1 r3; python3 -c "
 b=bytearray(open('r3/stream/car.yft','rb').read()); import zlib,struct; m=bytearray(zlib.decompress(bytes(b[16:]),-15)); struct.pack_into('<Q',m,0x30,0x5FFFFFF0); z=zlib.compressobj(9,8,-15); open('r3/stream/car.yft','wb').write(bytes(b[:16])+z.compress(bytes(m))+z.flush())"
 ok "pointer outside the file" '$F check r3 2>&1 | grep -q "outside the file"'
+cp -r r1 r8; python3 -c "
+b=bytearray(open('r8/stream/car.yft','rb').read()); import zlib,struct; m=bytearray(zlib.decompress(bytes(b[16:]),-15)); struct.pack_into('<I',m,struct.unpack_from('<Q',m,0x30)[0]-0x50000000+0x80,0xFF00); z=zlib.compressobj(9,8,-15); open('r8/stream/car.yft','wb').write(bytes(b[:16])+z.compress(bytes(m))+z.flush())"
+ok "drawing order not listed" '$F check r8 2>&1 | grep -q "drawing orders"'
+$F make gate.glb -o r9 --name gate >/dev/null 2>&1; ok "tailgate hinged below opens down" 'python3 - r9/stream/gate.yft <<"Q"
+import struct, sys, zlib
+m=zlib.decompress(open(sys.argv[1],"rb").read()[16:],-15); u=lambda f,o:struct.unpack_from("<"+f,m,o)[0]; P=lambda o:u("Q",o)-0x50000000; j=P(P(0x30)+0x90); a=P(j+0x10)
+L={u("H",a+192*i+8):(u("f",a+192*i+0x5C),u("f",a+192*i+0x68)) for i in range(u("H",j+0x30))}; assert L[31608][0]==0 and L[31608][1]>1.5
+Q'
 cp -r r1 r4; head -c 900 r1/stream/car.yft > r4/stream/car.yft; ok "cut file" '$F check r4 2>&1 | grep -q "cut or damaged"'
 echo '<?xml version="1.0"?>' > r4/stream/car.yft; ok "XML renamed as game file" '$F check r4 2>&1 | grep -q "still XML"'
 python3 -c "b=bytearray(open('r1/stream/car.yft','rb').read()); b[4]=171; open('r4/stream/car.yft','wb').write(b)"; ok "file of the other edition" '$F check r4 2>&1 | grep -q "Enhanced"'
