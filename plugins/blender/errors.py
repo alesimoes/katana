@@ -24,6 +24,9 @@ HINTS = [
 
 def explain(log, script=None):
     """Texto do erro, ou '' quando o log nao tem nenhum."""
+    said = [l[6:] for l in log.splitlines() if re.match(r"HUMAN (error|next): ", l)]
+    if said:
+        return "\n".join(said)
     lines = log.splitlines()
     at = [i for i, l in enumerate(lines) if l.startswith("Traceback (most recent call last)")]
     out = []

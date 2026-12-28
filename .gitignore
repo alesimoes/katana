@@ -38,3 +38,5 @@ tools/mathtest/mathtest
 tools/audittest/audittest
 tools/audittest/audittest-asan
 tools/audittest/ign.inc
+tools/deformtest/deformtest
+nettest.*/

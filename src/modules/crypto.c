@@ -1,6 +1,5 @@
 /* ---------- modulo crypto: codificacoes e criptografia (docs/compute/crypto-classic.md) e o laboratorio avancado ---------- */
 #include "compute/codec.c"             /* hex, base32/58/64/85, URL, UTF-16, punycode */
-#include "compute/deflate.c"           /* deflate, zlib, gzip, CRC, Adler */
 #include "compute/aead.c"              /* AES, GCM, ChaCha20-Poly1305 */
 #include "compute/ecc.c"               /* P-256, P-384, P-521, secp256k1: pontos, ECDH, ECDSA, Schnorr */
 #include "compute/ed25519.c"           /* X25519 e Ed25519 */
