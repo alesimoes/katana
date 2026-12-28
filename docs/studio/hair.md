@@ -25,6 +25,22 @@ An imported character that carries hair as a mesh has that mesh replaced, not dr
 - Compact storage: quantized points relative to the strand root; render strands are rebuilt on the card each frame.
 - Own file (`--save-groom`); the block in the game pack is not written yet. Sources: our generator. Planned: curves imported from Blender (Alembic or glTF line data).
 
+## How long hair falls
+
+`sg_fall` (`groom.c`) grows every guide of the parted and combed-back styles as a heavy rod, in steps of about 2 mm. The style gives the numbers, so a
+caller only names the style.
+
+- **Weight and stiffness** (`grav`, `bend`): the direction turns down within a radius of `bend` metres: straight bends soonest, curly last.
+- **Layer** (`vol`): the thickness the hair may have over the head. Hair rooted higher lies on top. A damped spring holds the guide at
+  that height, so it follows the skull and is pulled back when it stands off.
+- **Collision** with head, shoulders and clothes removes only the part of the direction that goes into the body; it adds no outward speed.
+- **Face**: guides pass over the temple and come down by the ear, so the face is free from the front and in profile.
+- **Parting**: slightly irregular, and it ends at the crown; behind it the hair fans down.
+- **Locks in two levels**: strands close into small locks and those into about nine times fewer large ones, tighter toward the tip.
+  Waves share their phase inside a large lock. Strands thin at the tip; `frizz` is per style.
+
+Short cuts shrink gradually to the nape instead of ending at full length on the hairline.
+
 ## Drawing
 
 The card has no useful hardware path for lines thinner than a pixel, so strands are rasterized by our compute shaders, which
@@ -65,4 +81,4 @@ reconstruction), not by a lower design target.
 2. Curves imported from other programs, and the block in the game pack.
 3. Hair to hair friction, head motion, and an inner mass built on the card (today the CPU builds it for each pose).
 4. Fewer guides, points per strand and shadow layers at a distance.
-5. Looks: `crop` and `fade` have a length by place (full on top, short at the sides), but there is one cut of each and a hard edge at the nape; `straight` still has a wide parting.
+5. Looks: one cut each of `crop` and `fade`; the parted styles have one hem and no fringe, and the length is not a setting of the caller.
