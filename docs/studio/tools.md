@@ -19,6 +19,7 @@ One tool per capability. The model fills arguments; it does not write the code. 
 | `StudioHair` | `studio`, with `studio_gpu` on | another hair for a character that exists: a `.kgroom` and a portrait ([hair.md](hair.md)) | plug `studio.tech`, name `hair` |
 | `StudioLight` | `studio` | lights and cameras of a scene: **not available yet**, needs the renderer | plug `studio.tech`, name `light` |
 | `StudioModel` | `studio_import` | imports a model whole, with copies for distance; lists defects | `katana studio import` |
+| `StudioFinish` | `studio_finish` | any model, also a heavy mesh made from a photo, ready for a game or FiveM: clean, UV, baked textures, copies, collision, scale, pivot, wheels (`finish.md`) | `katana studio finish` |
 | `StudioAnimation` | `studio_import` | idle, walk and run on a person; a picture sheet of an animation. Other actions: `StudioMotion` | `import person`, `animation` |
 | `StudioScene` | `studio_import` | places a model in a Godot scene. Places come from `StudioWorld`; weather: not available | `import --godot --place` |
 | `StudioExport` | `studio_import` | a model to a Godot or Unreal project. A whole Studio game: not available | `import --godot`, `--unreal` |

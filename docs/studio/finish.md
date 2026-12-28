@@ -1,0 +1,47 @@
+# Finishing a model for a game (`studio finish`)
+
+A mesh made from a photo is one heavy, messy surface: hundreds of thousands of triangles, holes, pieces inside other pieces, no real size, no parts. `katana studio finish` turns it, or any `.glb`, `.gltf`, `.obj` or `.fbx`, into a game asset with one command. It is the module `studio_finish`, in C, on the CPU, with no outside program.
+
+```
+katana studio finish chair.glb -o parts --class chair
+katana studio finish van.glb -o parts --class van --name van
+katana studio finish classes        # the classes, with size, pivot and triangles
+```
+
+The agent has it as the tool `StudioFinish(file, class, out, ...)`.
+
+## What it writes
+
+| File | Content |
+|---|---|
+| `N.glb` | the asset: tangents, one material per kind of surface (`baked_N`, `cutout_N`, `glass_N`), node extras with collision box, mass and wheels |
+| `N_lod1.glb` ... | copies for distance (4 for a vehicle, 3 for the rest; fewer when there is nothing left to remove), textures halved at each level |
+| `N_col.glb` | collision: convex solids (`-convcolonly` nodes), or the reduced mesh itself for a house or building (`-colonly`) |
+| `N.png` | before and after, from the same directions, plus two copies, the collision and a view from below |
+| `fivem/` | vehicles with wheels only: the same files with the front at -Z and the bones `chassis`, `wheel_lf`, `wheel_rf`, `wheel_lr`, `wheel_rr` (`wheel_lm1`... for more axles) |
+
+## What it does, in order
+
+1. **Place.** Up, front, size and pivot come from the class: a rifle lies along Z with the pivot at the grip, a chair stands on the ground, a door turns at its hinge. A vehicle gets its yaw squared, the front found from its shape, the length of its class, and its wheels cut out as parts with the pivot at the axle. `--up`, `--front`, `--size`, `--axis` and `--pivot` override.
+2. **Look.** The model is seen from 48 directions. A piece nobody sees is dropped, a piece that shows only its back is turned, and a surface seen from both sides becomes double sided. Glass and cutouts are told apart by the alpha of the texture, not by the flag of the material, which generators often set on everything.
+3. **Clean.** Weld, degenerate faces, T-junctions, direction, edges with more than two faces, small holes. If more than 6% of the edges are still broken, a new closed surface is made around what is seen (`--mesh shell` forces it, `--mesh keep` forbids it) and pulled back to the original.
+4. **Reduce** by quadric error to the triangles of the class. The report gives how far the surface moved.
+5. **UV** without overlap, checked triangle by triangle, then normals and tangents.
+6. **Bake** from the heavy mesh: base color with alpha, roughness and metal, tangent normal map, emission when there is any. Rays go out and in from each texel and only reach the same part and the same kind of surface. The space between UV pieces is filled from the nearest color.
+7. **Copies, collision, files, picture.** A copy uses the same UV while the seams allow it; when they block the reduction it gets its own UV and textures.
+
+Lines that start with `DEFECT` say what did not work. Look at the picture before using the asset.
+
+## Limits
+
+- The front of a class without a clear shape (chair, statue, sneaker) is a guess from the direction of the file; `--front` fixes it.
+- Only wheels are cut out of a fused mesh. Doors, a magazine or a trigger stay fused unless the file has them as nodes; `--parts loose` separates large loose pieces.
+- Lights and reflections painted into the source texture stay in the color map.
+- A person or an animal loses the skeleton here: use `StudioModel`.
+- Baking is on the CPU, 4 threads; a 4096 texture takes the most time.
+
+## Code and checks
+
+`src/studio/finish/`: `class.c` (classes, direction, scale, pivot), `prep.c` (visibility, cleaning, new surface), `bake.c`, `solid.c` (convex collision), `cmd.c` (the chain and the files), `tool.c`. The mesh operations are in `src/studio/geo` (`docs/studio/geometry.md`), reading and wheels in `src/studio/import`.
+
+`sh tools/tooltest/studio_finish.sh ./katana` runs a small object through everything. `sh tools/finishtest/build.sh <out>` builds only this part, in seconds.
