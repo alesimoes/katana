@@ -2,7 +2,6 @@
  * Os quadros escolhidos vao ao modelo com visao em lotes que cabem num contexto limpo: cada lote vira uma nota curta com os instantes, e
  * uma ultima passada responde a partir das notas. A conversa principal e guardada antes e volta depois (o mecanismo do subagente,
  * agent/delegate.c); nela so entra a resposta. Os quadros saem da tabela de imagens no fim de cada lote e nunca vao para o disco. */
-#ifndef _WIN32
 #define VD_NOTE_GEN 280
 #define VD_FINAL_GEN 600
 typedef struct { uint8_t *px; int w, h; double t; } VdPic;
@@ -167,4 +166,3 @@ static int vd_ask(Model *m, int mpos, const char *path, const VdMeta *mt, const 
     fprintf(stderr, "[video: %d frames in %d groups, %.0f s%s]\n", seen, batch, now_sec() - t0, back ? "" : "; the conversation will be recomputed");
     return 1;
 }
-#endif

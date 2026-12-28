@@ -292,38 +292,38 @@ static int pull_file(const CatItem *c, const CatFile *f, const char *dir) {
     int rc = 1;
     if (have0 == f->bytes) rc = 0;          /* parcial ja completo: so falta conferir */
     else {
+        /* repositorio privado: HF_TOKEN vira o cabecalho de autorizacao (so para o Hugging Face) */
+        const char *tok = getenv("HF_TOKEN"); char auth[600] = "";
+        if (tok && *tok && strstr(url, "://huggingface.co/")) snprintf(auth, sizeof auth, "Authorization: Bearer %s", tok);
+        char *av[] = {"curl", "-sS", "-L", "--fail", "--retry", "3", "--connect-timeout", "20", "-C", "-", "-o", part, url, auth[0] ? "-H" : NULL, auth, NULL};
 #ifdef _WIN32
-        char cmd[6000];
-        snprintf(cmd, sizeof cmd, "curl -sS -L --fail --retry 3 -C - -o \"%s\" \"%s\"", part, url);
-        rc = (system)(cmd);      /* o curl do Windows: baixar modelo nao depende do Git */
+        WinProc wp;      /* o curl que vem com o Windows: baixar modelo nao depende do Git */
+        if (!win_spawn_argv(&wp, av, WP_OUT_KEEP | WP_ERR_KEEP)) { printf("ERROR\to programa curl nao esta instalado\n"); return 1; }
 #else
         signal(SIGTERM, pull_sig); signal(SIGINT, pull_sig);
         const pid_t pid = fork();
-        if (pid == 0) {
-            /* repositorio privado: HF_TOKEN vira o cabecalho de autorizacao (so para o Hugging Face) */
-            const char *tok = getenv("HF_TOKEN");
-            char auth[600];
-            if (tok && *tok && strstr(url, "://huggingface.co/")) {
-                snprintf(auth, sizeof auth, "Authorization: Bearer %s", tok);
-                execlp("curl", "curl", "-sS", "-L", "--fail", "--retry", "3", "--connect-timeout", "20", "-C", "-", "-H", auth, "-o", part, url, (char *)NULL);
-            }
-            execlp("curl", "curl", "-sS", "-L", "--fail", "--retry", "3", "--connect-timeout", "20", "-C", "-", "-o", part, url, (char *)NULL);
-            _exit(127);
-        }
+        if (pid == 0) { execvp("curl", av); _exit(127); }
         if (pid < 0) { printf("ERROR\tnao foi possivel iniciar o curl\n"); return 1; }
-        g_pull_pid = pid;
+        g_pull_pid = pid; int st = 0;
+#endif
         long long last = have0;
-        int st = 0;
         for (;;) {
-            const pid_t w = waitpid(pid, &st, WNOHANG);
+#ifdef _WIN32
+            const int done = win_exited(&wp, 0, &rc);
+#else
+            const int done = waitpid(pid, &st, WNOHANG) == pid;
+#endif
             const long long now = file_bytes(part) > 0 ? file_bytes(part) : 0;
             if (g_pull_human) printf("\r  %s: %.2f de %.2f GB (%.0f MB/s)   ", f->dest, now / 1073741824.0, f->bytes / 1073741824.0, (now - last) / 1048576.0);
-        else printf("PROGRESS\t%lld\t%lld\t%lld\n", now, f->bytes, now - last);
+            else printf("PROGRESS\t%lld\t%lld\t%lld\n", now, f->bytes, now - last);
             fflush(stdout);
             last = now;
-            if (w == pid) break;
+            if (done) break;
             sleep(1);
         }
+#ifdef _WIN32
+        win_close(&wp, 0);
+#else
         g_pull_pid = 0;
         rc = WIFEXITED(st) ? WEXITSTATUS(st) : 1;
         if (rc == 127) { printf("ERROR\to programa curl nao esta instalado\n"); return 1; }

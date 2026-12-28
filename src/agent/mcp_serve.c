@@ -8,7 +8,6 @@
  * O protocolo anda num descritor proprio (copia do stdout original); o stdout das ferramentas vai para o stderr e o stdin
  * das ferramentas e /dev/null, assim nada que uma ferramenta imprima estraga o protocolo nem consome mensagens.
  * Revisao do protocolo: aceita 2025-11-25, 2025-06-18 e 2025-03-26 (a mesma negociacao do cliente). */
-#ifndef _WIN32
 #define MCPS_MAXROOT 8
 typedef struct { const char *name, *title; int ro, destr, idem, open, shell; } McpsTool;
 static const McpsTool g_mcps_tools[] = {
@@ -244,6 +243,3 @@ static int mcps_serve_cli(int argc, char **argv) {
     }
     return 0;
 }
-#else
-static int mcps_serve_cli(int argc, char **argv) { (void)argc; (void)argv; fprintf(stderr, "katana mcp serve needs a POSIX system\n"); return 1; }
-#endif

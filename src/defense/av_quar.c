@@ -43,6 +43,9 @@ static int av_op_quarantine(AvOut *o, const char *path, const char *reason) {
     snprintf(real, sizeof real, "%s%s%s", rd, strcmp(rd, "/") ? "/" : "", av_basename(path)); free(rd);
     static const char *const SYS[] = {"/bin", "/sbin", "/lib", "/lib32", "/lib64", "/usr/bin", "/usr/sbin", "/usr/lib", "/usr/lib64", "/usr/libexec", "/boot", "/etc", "/System", "/proc", "/sys", "/dev", NULL};
     for (int i = 0; SYS[i]; i++) if (av_under(real, SYS[i])) AV_QFAIL("%s belongs to the operating system: removing it can stop the machine from starting. If it was changed, reinstall the package it belongs to, or treat the machine as compromised (op=guide topic=incident)", AV_CLEAN(real));
+#ifdef _WIN32
+    { const char *wd = getenv("SystemRoot"); char sr[600]; snprintf(sr, sizeof sr, "%s", wd && *wd ? wd : "C:/Windows"); wc_slashes(sr); if (!_strnicmp(real, sr, strlen(sr)) && (real[strlen(sr)] == '/' || !real[strlen(sr)])) AV_QFAIL("%s belongs to the operating system: removing it can stop the machine from starting. Repair it with `sfc /scannow`, or treat the machine as compromised (op=guide topic=incident)", AV_CLEAN(real)); }
+#endif
     if (av_under(real, av_state(""))) AV_QFAIL("%s is already inside katana's own folder", AV_CLEAN(real));
     if (st.st_size > AV_QMAX) AV_QFAIL("%s is larger than 1 GB", AV_CLEAN(real));
     char q[5200], why[400]; snprintf(q, sizeof q, "Move this file to the quarantine? It can be restored later. File: %s (%lld bytes)", AV_CLEAN(real), (long long)st.st_size);

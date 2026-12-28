@@ -6,7 +6,7 @@ D="wintest-pull/pasta com espaço"; F="$D/embeddinggemma-2/embeddinggemma-2-q8_0
 rm -rf wintest-pull; mkdir -p "$D"
 "$K" pull embeddinggemma-2 "$D" > wintest-pull/1.log 2>&1; rc=$?; tail -3 wintest-pull/1.log
 [ $rc = 0 ] && [ -f "$F" ] || { echo "FALHOU: pull saiu com $rc"; exit 1; }
-grep -q '^PROGRESS' wintest-pull/1.log || echo "aviso: sem linhas de progresso (no Windows o pull ainda nao as mostra)"
+grep -q '^PROGRESS' wintest-pull/1.log || { echo "FALHOU: sem linhas de progresso"; exit 1; }
 sha=$("$K" sha256 "$F"); [ "$sha" = "$(sha256sum "$F" | cut -c1-64)" ] || { echo "FALHOU: sha256 $sha"; exit 1; }
 "$K" catalog "$D" | grep '^embeddinggemma-2' | grep -q installed || { echo "FALHOU: o catalogo nao ve o arquivo"; exit 1; }
 # parcial: so o que falta e baixado

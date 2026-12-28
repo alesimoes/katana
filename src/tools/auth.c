@@ -32,11 +32,6 @@ static const char CT_AUTHCHECK_PROPS[] =
     "\"with\": {\"type\": \"string\", \"description\": \"policy, macaroon: attributes, name=value separated by spaces\"}";
 static const char CT_AUTHCHECK_REQ[] = "\"action\"";
 
-#ifdef _WIN32
-static void ct_authref(const char *js, const char *end, char *out, size_t cap) { (void)js; (void)end; snprintf(out, cap, "error: AuthRef is not available on Windows yet"); }
-static void ct_authcheck(const char *js, const char *end, char *out, size_t cap) { (void)js; (void)end; snprintf(out, cap, "error: AuthCheck is not available on Windows yet"); }
-static int auth_main(int argc, char **argv) { (void)argc; (void)argv; fprintf(stderr, "katana auth: not available on Windows yet\n"); return 2; }
-#else
 static const char *au_ref_dir(void) {
     static char buf[4300]; struct stat st; const char *e = getenv("KATANA_AUTH_DIR"); if (e && *e) { snprintf(buf, sizeof buf, "%s", e); return buf; }
     char exe[4096]; const ssize_t n = readlink("/proc/self/exe", exe, sizeof exe - 1);
@@ -342,4 +337,3 @@ static int auth_main(int argc, char **argv) {
     }
     printf("%s\n", out); au_free(&j); return !strncmp(out, "error:", 6) || strstr(out, "RESULT: REFUSED") || strstr(out, "RESULT: DENY") || strstr(out, "RESULT: FAILED") ? 1 : 0;
 }
-#endif

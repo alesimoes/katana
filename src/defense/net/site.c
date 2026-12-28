@@ -27,11 +27,26 @@ static void nd_headers(NdRep *r, const char *s, size_t n, int https, int local) 
     if (ck) nd_na(r, "cookies set after login: this check does not log in");
 }
 /* ---- TLS: um ClientHello feito a mao por versao, so para saber se o servidor aceita ---- */
+#ifdef _WIN32
+#define nd_sclose(s) closesocket((SOCKET)(s))
+#define nd_spoll(p, n, ms) WSAPoll((p), (n), (ms))
+#define SOCK_CLOEXEC 0
+#define SOCK_NONBLOCK 0
+#define MSG_NOSIGNAL 0
+static int nd_going(int s, int rc) { (void)s; return rc && WSAGetLastError() == WSAEWOULDBLOCK; }
+#else
+#define nd_sclose(s) close(s)
+#define nd_spoll(p, n, ms) poll((p), (n), (ms))
+static int nd_going(int s, int rc) { (void)s; return rc && errno == EINPROGRESS; }
+#endif
 static int nd_connect(const NdIp *ip, int port, int ms) {
-    struct sockaddr_in6 a = {0}; struct sockaddr_in b = {0}; const int v4 = nd_is4(ip); const int s = socket(v4 ? AF_INET : AF_INET6, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0); if (s < 0) return -1;
+    struct sockaddr_in6 a = {0}; struct sockaddr_in b = {0}; const int v4 = nd_is4(ip); const int s = (int)socket(v4 ? AF_INET : AF_INET6, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0); if (s < 0) return -1;
+#ifdef _WIN32
+    { u_long nb = 1; ioctlsocket((SOCKET)s, FIONBIO, &nb); }
+#endif
     b.sin_family = AF_INET; b.sin_port = htons((uint16_t)port); memcpy(&b.sin_addr, ip->b + 12, 4); a.sin6_family = AF_INET6; a.sin6_port = htons((uint16_t)port); memcpy(&a.sin6_addr, ip->b, 16);
-    if (connect(s, v4 ? (struct sockaddr *)&b : (struct sockaddr *)&a, v4 ? sizeof b : sizeof a) && errno != EINPROGRESS) { close(s); return -1; }
-    struct pollfd p = { s, POLLOUT, 0 }; int e = 0; socklen_t l = sizeof e; if (poll(&p, 1, ms) != 1 || getsockopt(s, SOL_SOCKET, SO_ERROR, &e, &l) || e) { close(s); return -1; } return s;
+    const int rc = connect(s, v4 ? (struct sockaddr *)&b : (struct sockaddr *)&a, v4 ? sizeof b : sizeof a); if (rc && !nd_going(s, rc)) { nd_sclose(s); return -1; }
+    struct pollfd p = { s, POLLOUT, 0 }; int e = 0; socklen_t l = sizeof e; if (nd_spoll(&p, 1, ms) != 1 || getsockopt(s, SOL_SOCKET, SO_ERROR, (void *)&e, &l) || e) { nd_sclose(s); return -1; } return s;
 }
 static int nd_tls_try(const NdIp *ip, int port, const char *host, int ver) {      /* 1 aceita a versao, 0 recusa, -1 sem resposta */
     AuB h = {0}, r = {0}, x = {0}; NdIp dummy; const int named = !nd_ip_parse(host, strlen(host), &dummy);
@@ -41,8 +56,8 @@ static int nd_tls_try(const NdIp *ip, int port, const char *host, int ver) {    
     static const uint8_t C13[] = { 0x13, 1, 0x13, 2, 0x13, 3 }, C12[] = { 0xc0, 0x2f, 0xc0, 0x2b, 0xc0, 0x30, 0xc0, 0x2c, 0xcc, 0xa8, 0xcc, 0xa9, 0xc0, 0x13, 0xc0, 0x14, 0xc0, 9, 0xc0, 10, 0, 0x9c, 0, 0x9d, 0, 0x2f, 0, 0x35, 0, 10 }; const uint8_t *cs = ver == 0x0304 ? C13 : ver == 0x0303 ? C12 : C12 + 12; const size_t cn = ver == 0x0304 ? 6 : ver == 0x0303 ? 30 : 18; uint8_t rnd[32]; if (getrandom(rnd, 32, 0) != 32) memset(rnd, 7, 32);
     const int lv = ver == 0x0304 ? 0x0303 : ver; const size_t body = 2 + 32 + 1 + 2 + cn + 2 + 2 + x.n; au_be(&h, 22, 1); au_be(&h, 0x0301, 2); au_be(&h, body + 4, 2); au_be(&h, 1, 1); au_be(&h, body, 3); au_be(&h, (uint64_t)lv, 2); au_add(&h, rnd, 32); au_be(&h, 0, 1); au_be(&h, cn, 2); au_add(&h, cs, cn); au_be(&h, 0x0100, 2); au_be(&h, x.n, 2); au_add(&h, x.p, x.n);
     int res = -1, ty, v; NdS sn = {0}; const int s = nd_connect(ip, port, 6000);
-    if (s >= 0 && send(s, h.p, h.n, MSG_NOSIGNAL) == (ssize_t)h.n) { const double t0 = nd_now(); while (nd_now() - t0 < 6 && r.n < 4096) { struct pollfd p = { s, POLLIN, 0 }; if (poll(&p, 1, 3000) != 1) break; uint8_t b[2048]; const ssize_t k = recv(s, b, sizeof b, 0); if (k <= 0) { if (res < 0 && !r.n) res = 0; break; } au_add(&r, b, (size_t)k); if (r.n >= 7 && r.p[0] == 21) { res = 0; break; } if (r.n >= 5 && r.p[0] != 22) break; if (r.n >= 5 && r.n >= 5 + (size_t)nd_b16(r.p + 3) && nd_hello(r.p, r.n, &ty, &v, &sn)) { res = ty == 2 && v == ver; break; } } }
-    if (s >= 0) close(s);
+    if (s >= 0 && send(s, (const void *)h.p, h.n, MSG_NOSIGNAL) == (ssize_t)h.n) { const double t0 = nd_now(); while (nd_now() - t0 < 6 && r.n < 4096) { struct pollfd p = { s, POLLIN, 0 }; if (nd_spoll(&p, 1, 3000) != 1) break; uint8_t b[2048]; const ssize_t k = recv(s, (void *)b, sizeof b, 0); if (k <= 0) { if (res < 0 && !r.n) res = 0; break; } au_add(&r, b, (size_t)k); if (r.n >= 7 && r.p[0] == 21) { res = 0; break; } if (r.n >= 5 && r.p[0] != 22) break; if (r.n >= 5 && r.n >= 5 + (size_t)nd_b16(r.p + 3) && nd_hello(r.p, r.n, &ty, &v, &sn)) { res = ty == 2 && v == ver; break; } } }
+    if (s >= 0) nd_sclose(s);
     au_free(&h); au_free(&r); au_free(&x); return res;
 }
 static void nd_certs(NdRep *r, const char *pem, const char *host, int local) {
@@ -54,6 +69,9 @@ static void nd_certs(NdRep *r, const char *pem, const char *host, int local) {
       if (f->key.kty == AU_KRSA && f->key.n.n * 8 < 2048) nd_add(r, ND_HIGH, "The key is too short", "RSA of 2048 bits or more, or P-256.", "RSA %zu bits", f->key.n.n * 8);
       if (!f->hash) nd_add(r, ND_LOW, "The signature method was not recognised", "Normal for Ed25519 and RSA-PSS; SHA-1 and MD5 must be replaced.", "leaf certificate");
       static const char *const CA[] = { "/etc/ssl/certs/ca-certificates.crt", "/etc/pki/tls/certs/ca-bundle.crt", "/etc/ssl/cert.pem" }; int nr = 0; const char *env = getenv("SSL_CERT_FILE"); for (int i = env ? -1 : 0; i < 3 && !t.n; i++) nd_slurp(i < 0 ? env : CA[i], 4 << 20, &t);
+#ifdef _WIN32
+      if (!t.n && win_sh()) { char ca[1300]; snprintf(ca, sizeof ca, "%s", win_sh()); wc_slashes(ca); char *q = strstr(ca, "/bin/sh.exe"); if (q) { snprintf(q, sizeof ca - (size_t)(q - ca), "/mingw64/etc/ssl/certs/ca-bundle.crt"); nd_slurp(ca, 4 << 20, &t); } }      /* a lista que vem com o Git */
+#endif
       if (t.n) for (const char *p = (char *)t.p; nr < 400 && (p = strstr(p, "-----BEGIN CERTIFICATE")); p++) if (au_pem(p, &rt[nr], &rb[nr], 1, e)) nr++;      /* um a um: uma raiz de tipo que o leitor nao conhece nao derruba as outras */
       e[0] = 0; if (!nr) nd_na(r, "the chain up to a trusted root: no root list found on this machine"); else if (au_chain(f, c + 1, n - 1, rt, nr, AU_EKU_SERVER, now, e)) nd_ok(r, "the chain reaches a root this machine trusts"); else if (left >= 0 && now >= f->from) { const int self = au_deq(f->issuer, f->subject); nd_add(r, local || strstr(e, "does not handle") ? ND_LOW : ND_HIGH, self ? "Self-signed certificate" : "The chain does not reach a trusted root", self ? "Browsers refuse it. For a public site use a free ACME authority; for a private one install your own root on the machines." : "Send the intermediate certificate too (fullchain).", "%s", e); }
       for (int i = 0; i < nr; i++) { au_cert_free(&rt[i]); au_free(&rb[i]); } }

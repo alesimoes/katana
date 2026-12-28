@@ -16,7 +16,9 @@
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/wait.h>
+#ifndef _WIN32
 extern char **environ;
+#endif
 
 enum { ND_INFO, ND_LOW, ND_MED, ND_HIGH };
 static const char *const g_nd_sev[] = { "INFO", "LOW", "MEDIUM", "HIGH" };
@@ -161,6 +163,14 @@ static const char *nd_time(double t) { static char ring[6][32]; static int at; c
 static const char *nd_span(double s) { static char ring[6][32]; static int at; char *o = ring[at++ % 6]; if (s < 120) snprintf(o, 32, "%.0f s", s); else if (s < 7200) snprintf(o, 32, "%.0f min", s / 60); else if (s < 172800) snprintf(o, 32, "%.1f h", s / 3600); else snprintf(o, 32, "%.0f days", s / 86400); return o; }
 
 /* roda um programa sem shell, com prazo; saida (e o erro, se werr) em o. Devolve o codigo de saida, -1 se nao rodou, -2 se passou do prazo */
+#ifdef _WIN32
+typedef struct { AuB *o; size_t max; } NdOut;
+static int nd_exec_in(void *u, const void *b, size_t n) { NdOut *x = u; if (x->o->n < x->max) au_add(x->o, b, n); return 1; }
+static int nd_exec(char *const *argv, AuB *o, int werr, size_t max, int ms) {
+    WinProc w; NdOut x = { o, max }; if (!win_spawn_argv(&w, argv, WP_OUT | (werr ? WP_ERR_OUT : 0))) return -1;
+    const int rc = win_pump(&w, ms, NULL, nd_exec_in, &x); au_room(o, 0); return rc == WIN_LATE ? -2 : rc < 0 ? -1 : rc;
+}
+#else
 static int nd_exec(char *const *argv, AuB *o, int werr, size_t max, int ms) {
     int p[2]; if (pipe(p)) return -1;
     fcntl(p[0], F_SETFD, FD_CLOEXEC); fcntl(p[1], F_SETFD, FD_CLOEXEC);      /* o dup2 para 1 e 2 tira a marca no filho */
@@ -181,6 +191,7 @@ static int nd_exec(char *const *argv, AuB *o, int werr, size_t max, int ms) {
     int st = 0; while (waitpid(pid, &st, 0) < 0 && errno == EINTR) {}
     au_room(o, 0); return late ? -2 : WIFEXITED(st) ? WEXITSTATUS(st) : -1;
 }
+#endif
 /* proxima linha de um texto; 0 no fim. *n sem o \r\n */
 static int nd_line(const char **p, const char *e, const char **s, size_t *n) {
     if (*p >= e) return 0;

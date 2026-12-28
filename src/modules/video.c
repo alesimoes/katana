@@ -11,17 +11,13 @@ static const CtTool MOD_VIDEO_TOOLS[] = {
 static const ModCmd MOD_VIDEO_CMDS[] = {
     {"video", video_main, "  katana video info|timeline|ask ...   video ja gravado: metadados, cenas e quadros-chave, perguntas (docs/video.md)\n"},
 };
-#ifndef _WIN32
 static const ReadHandler MOD_VIDEO_READ = { vd_is, vd_read };
 static const ModPlug MOD_VIDEO_PLUGS[] = { {"read.file", &MOD_VIDEO_READ} };
-#endif
 static const Module MOD_video = {
     .name = "video",
     .desc = "recorded video files: metadata, scenes, key frames and questions about them",
     MOD_LIST(tools, MOD_VIDEO_TOOLS),
     MOD_LIST(cmds, MOD_VIDEO_CMDS),
-#ifndef _WIN32
     MOD_LIST(plugs, MOD_VIDEO_PLUGS),
-#endif
     .data = "~/.katana/plugins/ffmpeg or plugins/ffmpeg (decoder)",
 };

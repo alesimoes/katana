@@ -8,6 +8,7 @@
 #include <process.h>
 #include <fcntl.h>
 #include <errno.h>
+#include <signal.h>
 #include <stdarg.h>
 #include <sys/types.h>
 #include <sys/stat.h>
@@ -146,6 +147,9 @@ struct wc_stat { unsigned long long st_dev, st_ino; unsigned st_mode, st_nlink, 
 #define S_ISCHR(m) (((m) & S_IFMT) == S_IFCHR)
 #define S_ISFIFO(m) (((m) & S_IFMT) == S_IFIFO)
 #define S_IXUSR 0100
+#define S_ISUID 04000
+#define S_ISGID 02000
+#define S_ISVTX 01000
 #define S_IRUSR 0400
 #define S_IWUSR 0200
 
@@ -308,6 +312,8 @@ static inline int utimes(const char *p, const struct timeval *tv) {
     if (tv) return wc_settime(p, tv[1].tv_sec, tv[1].tv_usec * 1000);
     struct timespec t; timespec_get(&t, TIME_UTC); return wc_settime(p, t.tv_sec, t.tv_nsec);
 }
+static inline int futimens(int fd, const struct timespec *ts) { const FILETIME f = wc_ft(ts[1].tv_sec, ts[1].tv_nsec); return SetFileTime((HANDLE)_get_osfhandle(fd), NULL, &f, &f) ? 0 : wc_err(); }
+#define fchown(f, u, g) ((void)(f), (void)(u), (void)(g), 0)      /* o dono e quem grava */
 #define AT_FDCWD (-100)
 static inline int utimensat(int d, const char *p, const struct timespec *ts, int fl) {
     (void)d; (void)fl;
@@ -419,6 +425,8 @@ static inline int statfs(const char *p, struct statfs *s) {      /* so distingue
     s->f_type = (p[0] == '/' || p[0] == '\\') && p[1] == p[0] ? 0xFF534D42ul : r[0] && GetDriveTypeA(r) == 4 /* DRIVE_REMOTE */ ? 0xFF534D42ul : 0;
     return 0;
 }
+struct utsname { char sysname[16], nodename[64], release[32], version[32], machine[16]; };
+static inline int uname(struct utsname *u) { memset(u, 0, sizeof *u); strcpy(u->sysname, "Windows"); strcpy(u->machine, "x86_64"); return 0; }
 struct sockaddr_un { unsigned short sun_family; char sun_path[108]; };      /* afunix.h */
 typedef unsigned useconds_t;
 #define SHUT_RDWR SD_BOTH
@@ -449,6 +457,12 @@ static inline double lgamma_r(double x, int *sg) { *sg = x < 0 && fmod(floor(x),
 /* sinais e processos: so o que tem sentido por pid. Um pid negativo (grupo) nao existe aqui: winproc.c usa objetos de trabalho */
 #define SIGKILL 9
 #define SIGHUP 1
+#define SIGPIPE 13               /* nao existe aqui: a escrita num cano fechado so devolve erro */
+#define signal(sig, fn) ((sig) == SIGPIPE ? SIG_DFL : (signal)((sig), (fn)))
+#define F_SETFD 2
+#define FD_CLOEXEC 1
+/* so "nao passar aos filhos" */
+static inline int fcntl(int fd, int cmd, int v) { return cmd == F_SETFD && SetHandleInformation((HANDLE)_get_osfhandle(fd), HANDLE_FLAG_INHERIT, v & FD_CLOEXEC ? 0 : HANDLE_FLAG_INHERIT) ? 0 : -1; }
 static inline int kill(long pid, int sig) {
     if (pid <= 0) { errno = ESRCH; return -1; }
     const HANDLE h = OpenProcess(sig ? PROCESS_TERMINATE : SYNCHRONIZE, FALSE, (DWORD)pid);

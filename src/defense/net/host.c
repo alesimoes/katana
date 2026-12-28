@@ -259,7 +259,11 @@ static void nd_h_kernel(NdHostA *A) {
     au_free(&b);
 }
 static void nd_op_host(const char *root, const char *ruleset, const char *only, AuB *o) {
-    static NdHostA A; memset(&A, 0, sizeof A); A.live = !root || !*root || !strcmp(root, "/"); if (!A.live) { snprintf(A.root, sizeof A.root, "%s", root); size_t l = strlen(A.root); while (l && A.root[l - 1] == '/') A.root[--l] = 0; }
+    static NdHostA A; memset(&A, 0, sizeof A); A.live = !root || !*root || !strcmp(root, "/");
+#ifdef _WIN32
+    if (A.live) { au_str(o, "error: op=host reads Linux system files and cannot audit a running Windows. Use MalwareDefense op=persistence and op=harden here, or root=<folder> with the disk of a Linux machine. The other operations work on Windows"); return; }
+#endif
+    if (!A.live) { snprintf(A.root, sizeof A.root, "%s", root); size_t l = strlen(A.root); while (l && A.root[l - 1] == '/') A.root[--l] = 0; }
     static const char *const S[] = { "ports", "firewall", "ssh", "updates", "permissions", "kernel" }; int any = 0, w[6]; for (int i = 0; i < 6; i++) any |= w[i] = only && nd_has_ci(only, strlen(only), S[i]);
     if (only && *only && !any && strcasecmp(only, "all")) { au_str(o, "error: check takes ports, firewall, ssh, updates, permissions, kernel (one or more, comma separated) or all"); return; }
     for (int i = 0; i < 6; i++) { if (any && !w[i]) continue; if (i == 0) nd_h_ports(&A); else if (i == 1) nd_h_firewall(&A, ruleset); else if (i == 2) nd_h_ssh(&A); else if (i == 3) nd_h_updates(&A); else if (i == 4) nd_h_perms(&A); else nd_h_kernel(&A); }

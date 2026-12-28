@@ -5,7 +5,7 @@ K=$(cd "$(dirname "$1")" && pwd)/$(basename "$1"); bad=0; n=0
 R=$(cd "$(dirname "$0")/../.." && pwd); cd "$R" || exit 2
 # no Git Bash: pastas temporarias com o nome que o katana entende (C:/...), nao /tmp
 command -v cygpath > /dev/null && { TMPDIR=$(cygpath -m "${RUNNER_TEMP:-$TEMP}"); export TMPDIR; }
-SUITES=${SUITES-"files sendinput lsp bash trash find crypto studio studio_tools studio_join game"}
+SUITES=${SUITES-"files sendinput lsp bash trash find crypto studio studio_tools studio_join game malware poker"}
 O=$(mktemp -d) || exit 2
 trap 'rm -rf "$O"' EXIT
 LIM=300
@@ -46,7 +46,16 @@ has sendinput-eof 'got:abc' Bash '{"command":"x=$(cat); echo got:$x","run_in_bac
 has taskstop 'Successfully stopped task: 1' Bash '{"command":"sleep 100","run_in_background":true}' TaskStop '{"task_id":"1"}'
 has monitor 'exited with code' Monitor '{"command":"while true; do echo y; sleep 1; done","description":"y","timeout_ms":2000}' Bash '{"command":"sleep 5"}' TaskStop '{"task_id":"1"}'
 has write-read 'ação' Write '{"file_path":"é.txt","content":"ação\n"}' Read '{"file_path":"é.txt"}'
+# seguranca, alvos e o servidor MCP: so o que nao pede compilador nem rede
+printf 'const q = "SELECT * FROM t WHERE id=" + req.query.id; db.query(q);\napi_key = "AKIAABCDEFGHIJKLMNOP"\n' > app.js
+has netdefense-codigo 'app.js:' NetDefense '{"op":"code","path":"app.js"}'
+has netdefense-ataque '# SYN flood' NetDefense '{"op":"attack","query":"syn-flood"}'
+has netdefense-host 'cannot audit a running Windows' NetDefense '{"op":"host"}'
+has authref 'jwt' AuthRef '{}'
+has targets 'windows-x86_64' Targets '{}'
+n=$((n+1)); if printf '%s\n' '{"jsonrpc":"2.0","id":1,"method":"initialize","params":{"protocolVersion":"2025-11-25","capabilities":{}}}' '{"jsonrpc":"2.0","id":2,"method":"tools/list"}' | timeout 60 "$K" mcp serve 2>/dev/null | grep -q '"id":2,.*"tools"'; then echo "ok      mcp-serve"; else bad=$((bad+1)); echo "FALHOU  mcp-serve"; fi
 if command -v powershell > /dev/null; then
+  has malware-inicio 'startup items read' MalwareDefense '{"op":"persistence"}'
   has powershell 'total 42' PowerShell '{"command":"$x = 40 + 2; \"total $x\""}'
   has powershell-codigo '[exit code 5]' PowerShell '{"command":"exit 5"}'
   has powershell-acento 'ação' PowerShell '{"command":"Write-Output \"ação\""}'

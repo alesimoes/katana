@@ -22,7 +22,6 @@ static const char CT_TARGETS_PROPS[] =
     "\"name\": {\"type\": \"string\", \"description\": \"new: name of the program (default: the folder name)\"}";
 static const char CT_TARGETS_REQ[] = "";
 
-#ifndef _WIN32
 static int ex_rmtree(const char *p);      /* src/agent/extend.c */
 enum { TGF_C = 1, TGF_RUST = 2, TGF_CI = 4 };
 typedef struct { const char *path; int kind; const char *text; } TgFile;
@@ -102,7 +101,7 @@ static void tg_have(TgHave *h) {
     memset(h, 0, sizeof *h);
     struct utsname u; char p[2000], q[1400], line[800];
     if (uname(&u) != 0) memset(&u, 0, sizeof u);
-    h->host_os = !strcmp(u.sysname, "Linux") ? TGO_LINUX : !strcmp(u.sysname, "Darwin") ? TGO_MACOS : -1;
+    h->host_os = !strcmp(u.sysname, "Linux") ? TGO_LINUX : !strcmp(u.sysname, "Darwin") ? TGO_MACOS : !strcmp(u.sysname, "Windows") ? TGO_WINDOWS : -1;
     snprintf(h->host_arch, sizeof h->host_arch, "%.15s", !strcmp(u.machine, "aarch64") ? "arm64" : u.machine);
     h->mac_host = getenv("MAC_HOST"); if (h->mac_host && !*h->mac_host) h->mac_host = NULL;
     TG_FIRST(h->cc, "cc", "gcc", "clang");
@@ -532,14 +531,3 @@ static int targets_cli(int argc, char **argv) {
     fprintf(bad && !strncmp(out, "error:", 6) ? stderr : stdout, "%s\n", out);
     return bad;
 }
-#else
-static void ct_targets(const char *js, const char *end, char *out, size_t cap) {
-    (void)js; (void)end;
-    snprintf(out, cap, "error: Targets does not run on Windows yet; the guide is docs/targets.md");
-}
-static int targets_cli(int argc, char **argv) {
-    (void)argc; (void)argv;
-    fprintf(stderr, "katana targets does not run on Windows yet; the guide is docs/targets.md\n");
-    return 1;
-}
-#endif

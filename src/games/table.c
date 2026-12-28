@@ -1,6 +1,5 @@
 /* ---------- games/table.c: katana game poker, a mesa de poker contra bots (embutida, data/game/poker): grava e abre no navegador ----------
- * Incluido por src/modules/pokertable.c, depois de app/game.c (usa gm_b64, gm_url e GameFile). Fora do Linux o katana game nao existe. */
-#ifndef _WIN32
+ * Incluido por src/modules/pokertable.c, depois de app/game.c (usa gm_b64, gm_url e GameFile). */
 #if __has_include("games/table_files.inc")
 #include "games/table_files.inc"
 #define GAME_HAVE_TABLE
@@ -28,14 +27,15 @@ static int gm_poker(int argc, char **argv) {
     if (!realpath(base, abs)) { fprintf(stderr, "error: cannot open %s\n", base); return 1; }
     snprintf(p, sizeof p, "%s/index.html", abs); gm_url(p, url, sizeof url);
     printf("game poker: %s\n", url); fflush(stdout);
+#ifdef _WIN32
+    if (show && (INT_PTR)ShellExecuteA(NULL, "open", url, NULL, NULL, SW_SHOWNORMAL) <= 32) printf("open this address in a browser\n");
+#else
     if (show) {
         if (!mcp_which("xdg-open")) { printf("open this address in a browser (no xdg-open here)\n"); return 0; }
         const pid_t c = fork();
         if (c == 0) { const int n = open("/dev/null", O_RDWR); setsid(); if (n >= 0) { dup2(n, 0); dup2(n, 1); dup2(n, 2); } execlp("xdg-open", "xdg-open", url, (char *)NULL); _exit(127); }
         if (c < 0) printf("open this address in a browser\n");
     }
+#endif
     return 0;
 }
-#else
-static int gm_poker(int argc, char **argv) { (void)argc; (void)argv; fprintf(stderr, "katana game poker: only on Linux\n"); return 2; }
-#endif

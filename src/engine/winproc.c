@@ -344,6 +344,30 @@ static int wc_system(const char *cmd) {
 #define popen wc_popen
 #define pclose wc_pclose
 
+/* le a saida do filho ate o fim, o prazo (ms), o pedido de parar ou fn devolver 0, e fecha tudo. Devolve o codigo de saida, WIN_LATE ou WIN_STOPPED */
+#define WIN_LATE (-2)
+#define WIN_STOPPED (-3)
+static int win_pump(WinProc *w, int ms, volatile sig_atomic_t *stop, int (*fn)(void *u, const void *b, size_t n), void *u) {
+    static __thread char b[65536]; const ULONGLONG t0 = GetTickCount64(); int rc = 0;
+    for (;;) {
+        const LONGLONG left = ms - (LONGLONG)(GetTickCount64() - t0);
+        if (stop && *stop) { win_close(w, 1); return WIN_STOPPED; }
+        if (left <= 0) { win_close(w, 1); return WIN_LATE; }
+        const int r = win_recv(w->out, b, sizeof b, left > 200 ? 200 : (int)left);
+        if (r < 0) break;
+        if (r && !fn(u, b, (size_t)r)) { win_close(w, 1); return WIN_STOPPED; }
+    }
+    if (!win_exited(w, 2000, &rc)) { win_close(w, 1); return WIN_STOPPED; }
+    win_close(w, 0); return rc;
+}
+/* programa do PATH sem shell, com a entrada vazia; /dev/null nos argumentos vira NUL. 0 = nao iniciou */
+static int win_spawn_argv(WinProc *w, char *const *argv, int fl) {
+    char f[1200], *cl = (char *)malloc(32768); size_t n = 0; int ok = cl && win_which(argv[0], f, sizeof f);
+    if (ok) { n = win_arg(cl, 0, 32768, f); for (int i = 1; argv[i] && n < 32768; i++) n = win_arg(cl, n, 32768, wc_dev(argv[i])); }
+    ok = ok && n < 32768 && win_spawn(w, cl, NULL, NULL, fl);
+    free(cl); return ok;
+}
+
 /* chamada no comeco do main: nada de traducao de \n em arquivo e saida, e as variaveis que o codigo comum espera */
 static void win_start(void) {
     __builtin_cpu_init();                    /* no Linux a libc ja faz: __builtin_cpu_supports vale em qualquer ponto */
