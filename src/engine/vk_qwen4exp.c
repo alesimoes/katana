@@ -391,7 +391,13 @@ static int q4g_mv(const Q4Gm *g, KvkBuf x, KvkBuf o, int oofs) {
 static int q4g_dn_mv(Model *m, const Layer *L, int part, KvkBuf x, KvkBuf o, int mode) {
     const Q4Gl *G = &q4g.l[L - m->layers];
     (void)mode;
-    return q4g_mv(part == 0 ? &G->qkv : part == 1 ? &G->z : part == 2 ? &G->ab : &G->out, x, o, 0);
+    /* z e [alpha|beta] leem a mesma entrada do qkv, que o vk_dn_1 despacha logo antes, e gravam em buffers proprios: a
+       barreira do qkv ja deixa a entrada visivel e os tres produtos podem rodar juntos na placa (o [alpha|beta], de 64
+       linhas, sozinho deixava a placa quase toda parada). Mesmos kernels e mesmos dados: so muda quando cada um roda */
+    if (part == 1 || part == 2) kvk_set_auto_barrier(0);
+    const int ok = q4g_mv(part == 0 ? &G->qkv : part == 1 ? &G->z : part == 2 ? &G->ab : &G->out, x, o, 0);
+    kvk_set_auto_barrier(1);
+    return ok;
 }
 /* chamado pelo vk_setup (dispositivo, orcamento e gpu.vxb/vob prontos); devolve 0 se nada foi para a placa */
 static int q4g_setup(Model *m, const KvkInfo *I) {
@@ -1348,8 +1354,8 @@ static int q4g_write(KvkBuf inj) { return q4g_write_from(q4g.y, inj); }
 enum { QG_GAP, QG_COPY, QG_EMB, QG_RDA, QG_DN, QG_ATT, QG_RDF, QG_RT, QG_SH, QG_HOT, QG_SUM, QG_CUP, QG_CSUM, QG_RDO, QG_HEAD, QG_AQKV, QG_AIDX, QG_ACORE, QG_AIQ, QG_AISC, QG_GATE, QG_N };
 static const char *const q4g_tsname[QG_N] = { "card idle (buffer start)", "copy to CPU", "embedding upload", "write iF + read A (+n-grams)", "DeltaNet", "attention",
     "write iA + read F (q4fin)", "router", "shared expert", "hot experts", "hot sum", "cold upload", "cold sum (no q4fin)", "read out", "output head",
-    "attention q/k/v (+norm, RoPE)", "attention top-k pick", "attention core",
-    "attention indexer q (+block key)", "attention block scores", "gate (card waits for the CPU)" };
+    "attention q/k/v + indexer q (+norm, RoPE)", "attention top-k pick", "attention core",
+    "attention block key", "attention block scores", "gate (card waits for the CPU)" };
 static double q4g_tst[QG_N], q4g_tsg[QG_N]; static long q4g_tsc[QG_N];      /* tsg: parada da placa antes da parte */
 static void q4g_ts_acc(void) {
     static uint64_t ns[4096]; static int tg[4096], ix[4096];
@@ -1377,13 +1383,24 @@ static int q4g_isel_pick(const KvkBuf *io7, const void *pi, size_t pib, int nbk)
    crus descem depois com a leitura do feed-forward (cache KV e chaves da CPU) */
 static int q4g_att_tok(Model *m, int l) {
     const Config *c = &m->cfg;
-    const Q4 *q = m->q4;
     Q4Gl *G = &q4g.l[l];
     const int d = c->dim, hd = c->hd, nh = c->n_heads, qd = nh * hd, kvd = c->n_kv * hd, pos = q4g.tpos;
     const int nrot = c->rope_dim > 0 && c->rope_dim < hd ? c->rope_dim : hd;
     const float scale = c->kq_mul / sqrtf((float)hd);
-    int ok = q4g_mv(&G->q, q4g.xn, q4g.qg, 0) && q4g_mv(&G->k, q4g.xn, q4g.kb, 0) && q4g_mv(&G->v, q4g.xn, q4g.vb, 0)
-             && kvk_buf_copy(q4g.xa, 0, q4g.xn, 0, (size_t)d * 4);
+    const Q4 *q = m->q4;
+    /* Tudo o que le a entrada da camada (q4g.xn) vai num grupo so, com uma barreira antes do primeiro: q, k, v, a copia da
+       entrada e, no regime esparso, a q do indexador e a k do bloco que fecha. Cada um grava no seu buffer e nenhum le o
+       que o outro grava, entao a placa pode rodar todos juntos. A q do indexador (512 linhas) e k/v (512 cada) ocupam
+       so uma fracao da placa quando rodam sozinhos, um depois do outro; juntos com a q (8192 linhas) enchem as faixas
+       paradas. Mesmos kernels, mesmas entradas e mesmas saidas: a conta de cada linha nao muda. */
+    const int sp_ = q4g.tmode != 1, key_ = sp_ && q4g.tpos % q->ratio == q->ratio - 1;
+    int ok = q4g_mv(&G->q, q4g.xn, q4g.qg, 0);
+    kvk_set_auto_barrier(0);
+    ok = ok && q4g_mv(&G->k, q4g.xn, q4g.kb, 0) && q4g_mv(&G->v, q4g.xn, q4g.vb, 0);
+    if (sp_) ok = ok && q4g_mv(&G->iq, q4g.xn, q4g.iq1, 0);
+    if (key_) ok = ok && q4g_mv(&G->ik, q4g.xn, q4g.ik1, 0);
+    ok = ok && kvk_buf_copy(q4g.xa, 0, q4g.xn, 0, (size_t)d * 4);
+    kvk_set_auto_barrier(1);
     if (q4g.tmode == 1) {
         QGT(QG_AQKV);
         const KvkBuf ab[15] = { q4g.qg, q4g.kb, q4g.vb, q4g.grid, q4g.grid, q4g.grid, G->kc, G->vc, q4g.att, q4g.dn.o,
@@ -1408,12 +1425,11 @@ static int q4g_att_tok(Model *m, int l) {
     const int ih = q->ihd, rh = c->rope_dim / 2;
     int scap = q->ibudget + q->ratio;
     if (pos + 1 < scap) scap = pos + 1;
-    ok = ok && q4g_mv(&G->iq, q4g.xn, q4g.iq1, 0);
-    if (pos % q->ratio == q->ratio - 1) {      /* o bloco fecha neste token: a chave dele sai na placa (a da CPU sobe no proximo) */
+    if (key_) {      /* o bloco fecha neste token: a chave dele sai na placa (a da CPU sobe no proximo); a k crua ja saiu com q/k/v */
         const struct { int hd, ratio, blk, pos, rhalf, useacc, aofs; float eps; int ang; } pk =
             { ih, q->ratio, pos / q->ratio, pos - (q->ratio - 1), rh, q->ratio > 1, Ql->ia * ih, c->eps, vis_rp ? hd / 2 + nrot / 2 : 0 };
         const KvkBuf kb[5] = { q4g.ik1, q4g.iac, G->ikn, q4g.freq, G->ky };
-        ok = ok && q4g_mv(&G->ik, q4g.xn, q4g.ik1, 0) && kvk_dispatch(q4g.ikey, kb, 5, &pk, sizeof pk, 1, 1, 1);
+        ok = ok && kvk_dispatch(q4g.ikey, kb, 5, &pk, sizeof pk, 1, 1, 1);
         q4g.n_tkey++;
     }
     QGT(QG_AIQ);
@@ -1557,7 +1573,10 @@ static void q4g_token(Model *m, int tok, int pos, int want) {
                 q4_tick(QP_ATP, tk);
             } else if (G->att) {
                 QT(QT_MIX);
-                ok = ok && q4g_mv(&G->q, q4g.xn, q4g.qg, 0) && q4g_mv(&G->k, q4g.xn, q4g.kb, 0) && q4g_mv(&G->v, q4g.xn, q4g.vb, 0);
+                ok = ok && q4g_mv(&G->q, q4g.xn, q4g.qg, 0);
+                kvk_set_auto_barrier(0);        /* k e v leem a mesma entrada da q e gravam em buffers proprios (como no q4g_att_tok) */
+                ok = ok && q4g_mv(&G->k, q4g.xn, q4g.kb, 0) && q4g_mv(&G->v, q4g.xn, q4g.vb, 0);
+                kvk_set_auto_barrier(1);
                 const KvkBuf rb[4] = { q4g.xn, q4g.qg, q4g.kb, q4g.vb };
                 void *const rd[4] = { xb, QG, K, V };
                 const size_t rn[4] = { (size_t)d * 4, (size_t)2 * qd * 4, (size_t)kvd * 4, (size_t)kvd * 4 };
@@ -1598,8 +1617,13 @@ static void q4g_token(Model *m, int tok, int pos, int want) {
             QT(QT_WAIT);
         } else ok = ok && kvk_buf_readv(rb, rd, rn, ka ? 5 : 1);
         if (G->sh && ok) {     /* compartilhado: despachado agora, roda junto com os especialistas da CPU */
-            ok = vk_gmv_ex(&L->sg, q4g.xn, q4g.shh, q4g.xn, c->hidden, d, 0, 1) && q4g_mv(&G->sw, q4g.xn, q4g.shs, d)
-                 && q4g_mv(&G->sd, q4g.shh, q4g.shs, 0)
+            /* o portao do compartilhado (uma linha) le a mesma entrada do gate/up e grava em outro buffer: sem barreira
+               entre os dois, roda junto em vez de segurar a placa sozinho */
+            ok = vk_gmv_ex(&L->sg, q4g.xn, q4g.shh, q4g.xn, c->hidden, d, 0, 1);
+            kvk_set_auto_barrier(0);
+            ok = ok && q4g_mv(&G->sw, q4g.xn, q4g.shs, d);
+            kvk_set_auto_barrier(1);
+            ok = ok && q4g_mv(&G->sd, q4g.shh, q4g.shs, 0)
                  && q4g_hc(5, q4g.shs, q4g.iF, q4g.X, 0, (uint32_t)(((size_t)q4g.R * d + 255) / 256));
             QGT(QG_SH);
             /* quentes desta camada ja na fila, atras de um portao que o vk_moe_ffn_x abre depois de rotear */
@@ -1613,7 +1637,11 @@ static void q4g_token(Model *m, int tok, int pos, int want) {
         if (q4_prof > 0) { const int b = l == 0 ? 2 : vk_tp_busy; q4t_nb[b]++; q4t_wb[b] += now_sec() - (pip ? tw : qt0); QT(QT_WAIT); }
         vk_tp_busy = 0;
         if (!ok) break;
-        if (ka) { int pz = 0; tk = q4_tick(-1, 0); q4_att_keys(m, l, XA, QG, K, V, QQ, pos, 1, xqs, &pz); q4_tick(QP_ATI, tk); }
+        /* chaves da atencao na CPU (cache KV e indice, usados so a partir do proximo token). Com os especialistas nas vagas
+           elas ficam para depois do vk_moe_ffn_x: feitas aqui, a placa esperava parada por elas antes de receber os quentes
+           desta camada; la, a placa ja tem os quentes, a soma e o misturador seguinte na fila. Nada do que o roteamento e
+           os especialistas usam vem delas (so XA, QG, K e V, que ja desceram), entao a ordem nao muda nenhuma conta. */
+        if (ka && !pip) { int pz = 0; tk = q4_tick(-1, 0); q4_att_keys(m, l, XA, QG, K, V, QQ, pos, 1, xqs, &pz); q4_tick(QP_ATI, tk); }
         if (layer_tap) layer_tap(l, pos, xb);
         QT(QT_KEYS);
         if (pip) {     /* especialistas: quentes nas vagas, frios na CPU (vk_moe_ffn_x), soma gravada em q4g.y */
@@ -1633,6 +1661,12 @@ static void q4g_token(Model *m, int tok, int pos, int want) {
             if (kvk_held()) { ok = kvk_release(); pre = 1; }     /* sem frios adiados: a escrita e o misturador seguinte vao como estavam guardados */
             ok = ok && (pre || q4g_write(q4g.iF));
             QT(QT_WRF);
+            if (ka && ok) {     /* o que ja esta gravado vai para a placa e as chaves saem enquanto ela trabalha */
+                int pz = 0;
+                ok = kvk_flush();
+                tk = q4_tick(-1, 0); q4_att_keys(m, l, XA, QG, K, V, QQ, pos, 1, xqs, &pz); q4_tick(QP_ATI, tk);
+                QT(QT_KEYS);
+            }
         } else {
             pre = 0;
             q4_lg = G->rt.ok ? xb + d : NULL;

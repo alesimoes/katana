@@ -27,6 +27,75 @@ CPU features read at run time, AVX-VNNI, threads split by P and E cores, low-bit
 Checked: `katana lbtest` equal bit for bit on x86 (AVX2, VNNI 256) and on ARM in emulation (DotProd and I8MM builds); an ARMv8.0 build compiles and runs.
 Not run: the AVX-VNNI path (no such CPU here), a real hybrid CPU (the split was checked with a simulated sysfs), ARM hardware, a real model.
 
+## Update (2026-12-27, lossless one-token work on Qwen4: cold experts on the CPU, attention products grouped, keys after the hot experts)
+
+Branch `worktree-agent-aeaff8bc779f8ea48`, with main merged in on 12-28. Everything below keeps the
+output bit-identical and is on with no switch. **No speed was measured** (owner's instruction); the items come from
+the "what is left" list of the 12-13 entry ("Qwen4 generation: whole-token counters") and section 8.1 of `docs/qwen4-generation-speedup-plan.md`.
+
+- **Cold experts on the CPU** (`moe_cpu_multi`, `src/engine/vk_dense.c`): one contiguous span of rows per thread
+  with help between spans (`moe_span_job`) instead of 32-row blocks from one counter, and a software prefetch that
+  crosses the end of a matrix into the next one the thread reads (gate -> up -> gate of the next expert; down -> down
+  of the next). Details and the identity argument: `docs/optimization-roadmap.md` 3.2. The RAM arena in huge pages is
+  not used by Qwen4 (`et_init` is skipped for models in parts) and file-backed huge pages do not exist on this machine
+  (ntfs3); nothing was changed there.
+- **Indexer q with the q/k/v read** (`q4g_att_tok`, `src/engine/vk_qwen4exp.c`): q, k, v, the indexer q, the raw k of
+  the block that closes and the copy of the layer input all read the same buffer and write their own; they now go as
+  one group with a single barrier before the first (`kvk_set_auto_barrier`, as the Qwen3.6 graph already does for
+  q/k/v), so the card runs them together. No shader was changed: the indexer q is BF16 on `mv_bf16` and q/k/v are Q8_0
+  on `mv_q8`, so one fused kernel would need a new mixed-format shader; without the barriers the card overlaps them
+  with the same kernels and the same arithmetic. The same grouping was applied to the DeltaNet products of one token
+  (z and alpha/beta after qkv, `q4g_dn_mv`), to the shared expert gate, and to k/v when the attention core is on the
+  CPU.
+- **Attention keys on the CPU after the hot experts** (`q4g_token`): `q4_att_keys` (KV cache and index keys, only
+  used from the next token on) ran between the layer read and the routing, with the card idle. In layers with the
+  experts in slots it now runs after `vk_moe_ffn_x`, behind a flush, while the card works on the hot experts, the sum
+  and the next mixer.
+- Looked at and left alone: the output head on the CPU (one row at a time over 547 MB in 8 MB blocks per thread,
+  already contiguous: it is bound by memory bandwidth), the router top-k and the heat decay (256 values per layer),
+  and first-touch page faults of cold experts on the mapped file (populating the tables at load would read 20 GB
+  when the file is not cached).
+
+Checks (identity only, nothing timed; the machine was shared with other builds and tests the whole time, load 20 to
+120):
+- `sh build.sh`; `MOEB_NOBW=1 MOEB_SYNTH=1 tools/moebench/moebench x` with 2, 3, 8 and 13 threads: the span path is
+  equal to the counter blocks by `memcmp`.
+- `tools/tinymodel/qwen4exp_test.sh` under `tools/heavy.sh`: all cases green, the card cases included (one-token
+  generation, sparse one-token attention whole on the card, default deferral, pre-submitted hot experts).
+- Tiny model, default deferral with cold experts (`KATANA_EXPERT_MB=4`), base binary (`1cbfc51`) against the new one,
+  `KATANA_SPEC_FREEZE` 0 and 1, two models (seed 3: 60 tokens and 40 tokens `--mm --fused`): every `q4check` line
+  that is not a time or a budget is equal (69 lines each).
+- Real Qwen4, base against new, one run each, heat restored before every run:
+  - one token at a time in exact mode (`KATANA_RAW1=1 KATANA_MOE_DEFER=0 rawlogits 200`): identical (checksum
+    -2501836.964277, same top-8);
+  - `katana run`, short prompt, 64 greedy tokens, default deferral: identical text;
+  - `rawlogits 1024` (batch): **different** (5471032.088881 against 5471030.674507). The Qwen4 batch runs none of the
+    changed code (its cold experts go through `q4g_cold_n`, not `moe_cpu_multi`, and nothing of the one-token path
+    is called), so this is the engine not repeating itself on a loaded machine (temporary-slot uploads follow a
+    reader thread);
+  - one token at a time with default deferral (`KATANA_RAW1=1 rawlogits 200`): **different** (-4568819.636354
+    against -2486753.131471, same top token). **Not explained.** The control (base against base, and both binaries
+    with `KATANA_SPEC_FREEZE=1`) was queued and did not run: Blender came back on the card and the job was killed by
+    the memory-pressure watcher of `heavy.sh`. Until that control runs, identity with the default deferral in
+    one-token mode on the real model is not confirmed (the slot loader is asynchronous, so a timing difference is
+    enough to change the hot/cold split, but that is a guess);
+  - long prompt (sparse regime per token): not run (the script left the context at the `katana run` default and the
+    prompt did not fit). The sparse one-token path was only checked on the tiny model.
+- After the merge with main (12-28, 4 threads, tiny models only): `qwen4exp_test.sh` all green, `moebench` span check equal
+  with 2, 3 and 4 threads, and the default-deferral comparison above, main against this branch, equal in 8 of 8 settings.
+- Independent review (12-28): no race, missing barrier or changed order of sums was found by reading the diff. On the tiny
+  model (seed 3, `KATANA_RAW1=1 rawlogits 200`, 5 of 8 experts in slots), with a temporary, uncommitted delay in the loader thread:
+  **main alone changes its output with the loader's timing** (default deferral, checksum -1975.10 / -2012.72 / -2470.81 / -2266.00
+  with 0 / 0.3 / 3 / 30 ms per load; exact mode also moves, in the seventh digit). With the timing taken out, main and this
+  branch are bit-identical: loader waited for, and `KATANA_SPEC_FREEZE=1`, one run each, deferral on; loader waited for in exact mode.
+  So the engine has a mechanism that can produce the difference seen on the real model without this branch being wrong. It is
+  **not** proof that this is what happened there; the real-model control below still decides the merge.
+- **To finish, on a quiet machine with the card free**: with the real Qwen4, build main without this branch as the base,
+  restore the same heat file before every run, and compare `rawlogits <model> 200` with `KATANA_RAW1=1`: base against base
+  first (does the engine repeat itself?), then base against new, with and without `KATANA_SPEC_FREEZE=1`. Then
+  `katana run` with a prompt of about 12 KB and `KATANA_CTX=8192`, for the sparse regime.
+
+
 ## Update (2026-12-27, poker table against bots)
 
 `katana game poker` opens a finished browser game, `data/game/poker/`: Hold'em with 2 to 9 seats, cash or tournament, eight bot styles, advice,

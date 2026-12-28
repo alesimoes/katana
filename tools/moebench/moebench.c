@@ -67,6 +67,21 @@ static int synth_check(void) {
             fprintf(stderr, "synth down=%s modo %d: max|dif|=%.3g max|saida|=%.3g rel=%.3g\n", ty ? "Q4_K" : "Q6_K", mode, md, mx, rel);
             if (!(rel < 1e-4)) bad = 1;
         }
+        /* faixa por thread e prefetch entre matrizes (moe_opt_span) contra os blocos do contador: bit a bit, com 1 a K
+           pares de um token, lote agrupado e lote sem agrupar */
+        for (int mode = 0; mode < 3; mode++) for (int rep = 0; rep < 8; rep++) {
+            for (int i = 0; i < B * d; i++) xs[i] = (float)rand() / RAND_MAX * 2.0f - 1.0f + (i % 11 == 0 ? 3.0f : 0.0f);
+            const int n = mode ? B * K : rep + 1, nx = mode ? B : 1;
+            for (int j = 0; j < n; j++) { xi[j] = mode ? j / K : 0; ex[j] = mode ? rand() % 5 : (j * 3 + rep) % E; }
+            moe_grouped = mode != 2;
+            moe_opt_span = 0;
+            moe_cpu_multi(&m, &L, ex, xi, n, nx, xs, o0);
+            moe_opt_span = 1;
+            moe_cpu_multi(&m, &L, ex, xi, n, nx, xs, o1);
+            moe_grouped = 1;
+            if (memcmp(o0, o1, (size_t)n * d * sizeof(float))) { bad = 1; fprintf(stderr, "span down=%s modo %d n=%d: DIFERENTE\n", ty ? "Q4_K" : "Q6_K", mode, n); }
+        }
+        fprintf(stderr, "span down=%s: faixa por thread igual bit a bit aos blocos do contador (%d threads)\n", ty ? "Q4_K" : "Q6_K", pool.n);
         /* moe_rows direto: tamanhos 1..9 e inicios nao alinhados, contra moe_dot linha a linha */
         for (int wi = 0; wi < 2; wi++) {
             const Mat *W = wi ? &L.ed[3] : &L.eg[3];
@@ -76,9 +91,9 @@ static int synth_check(void) {
             for (int n = 1; n <= 9; n++) {
                 float a[16], b2[16];
                 const size_t r0 = (size_t)(n * 5) % (rows - 9);
-                moe_rows(W, r0, n, cols, (size_t)rows, a);
+                moe_rows(W, NULL, r0, n, cols, (size_t)rows, a);
                 moe_opt_rows = 0;
-                moe_rows(W, r0, n, cols, (size_t)rows, b2);
+                moe_rows(W, NULL, r0, n, cols, (size_t)rows, b2);
                 moe_opt_rows = 1;
                 for (int i = 0; i < n; i++) if (fabsf(a[i] - b2[i]) > 1e-4f * (fabsf(b2[i]) + 1.0f)) { bad = 1; fprintf(stderr, "moe_rows n=%d i=%d: %g x %g\n", n, i, a[i], b2[i]); }
             }
@@ -175,8 +190,6 @@ int main(int argc, char **argv) {
     if (nc < 1 || nc > K) nc = K;
     const double gap = getenv("MOEB_GAP_US") ? atof(getenv("MOEB_GAP_US")) * 1e-6 : 0.0;
     for (int r = 0; r < R; r++) {
-        moe_prof_on = getenv("MOEB_PROF") != NULL;
-        memset(moe_prof, 0, sizeof moe_prof);
         double tg = 0.0;
         const double t0 = now_sec();
         for (int t = 0; t < T; t++)
@@ -189,10 +202,7 @@ int main(int argc, char **argv) {
             }
         const double dt = (now_sec() - t0 - tg) / T;
         fprintf(stderr, "rep %d: %.2f ms/token  %.1f GB/s efetivos\n", r, dt * 1e3, bytes * ((double)nc / K) / dt / 1e9);
-        if (moe_prof_on) fprintf(stderr, "  fases ms/token: xq %.2f  gate/up %.2f  ativ+xq %.2f  down %.2f\n",
-                                 moe_prof[0] * 1e3 / T, moe_prof[1] * 1e3 / T, moe_prof[2] * 1e3 / T, moe_prof[3] * 1e3 / T);
     }
-    moe_prof_on = 0;
     {   /* checagem numerica: saida da ultima camada MoE */
         const Layer *L = &m.layers[lastl];
         moe_cpu_multi(&m, L, sel, zero, K, 1, x, outs);
