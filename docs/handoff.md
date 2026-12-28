@@ -5,6 +5,12 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-28, engine on ARM, AMD and hybrid Intel; nothing measured)
+
+CPU features read at run time, AVX-VNNI, threads split by P and E cores, low-bit types in NEON: `docs/optimization-roadmap.md`, "CPU features at run time".
+Checked: `katana lbtest` equal bit for bit on x86 (AVX2, VNNI 256) and on ARM in emulation (DotProd and I8MM builds); an ARMv8.0 build compiles and runs.
+Not run: the AVX-VNNI path (no such CPU here), a real hybrid CPU (the split was checked with a simulated sysfs), ARM hardware, a real model.
+
 ## Update (2026-12-27, curriculum and codebench for the new tools, games and the context block; nothing trained)
 
 - Seven curriculum families: `x-math`, `x-crypto`, `x-algo` (125 situations for 16 tools), `x-game` (G6), `x-ctxfollow`, `x-ctxnone`, `x-findings` (U13).
