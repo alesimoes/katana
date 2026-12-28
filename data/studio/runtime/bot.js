@@ -52,7 +52,10 @@ function explore(from, budget, most, rnd, wantAll) {
       try { for (; n < HOLD && !s.over; n++) { S.step(s, ACTIONS[a]); var c1 = cellOf(s); if (c1 !== c0) { if (!moves.has(c1)) moves.set(c1, new Set()); moves.get(c1).add(c0); c0 = c1; } } }
       catch (e) { bad = { text: String(e.message), at: ((e.stack || "").match(/(\w[\w\/.]*\.js):(\d+)/) || [""])[0] }; break; }
       steps += n; var f = fault(s); if (f) { bad = { text: f, at: "" }; break; }
-      if (s.over > 0) { node.out.push("win"); if (!win) win = { parent: node, a: a, n: n, s: s }; }
+      if (s.over > 0) {      // the goal is touched from the next cell, so its own cell may never be entered: that last move counts too
+        s.things.forEach(function (o) { var c = Math.floor(o.y) * S.levels[s.level].w + Math.floor(o.x); if (o.t === g.win.reach && c !== c0 && Math.hypot(o.x - s.p.x, o.y - s.p.y) < 2) { if (!moves.has(c)) moves.set(c, new Set()); moves.get(c).add(c0); } });
+        node.out.push("win"); if (!win) win = { parent: node, a: a, n: n, s: s };
+      }
       else if (!s.over) node.out.push(add(s, node, a, n));
     }
   }

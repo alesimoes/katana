@@ -24,6 +24,7 @@ o=$(mk g_maze '{"colors":{"wall":"#112233"},"things":{"imp":{"look":{"kind":"con
 # vitorias de outros tipos
 o=$(mk w1 '{"kind":"arena","levels":1,"player":{"attack":"shoot"},"things":{"imp":{"role":"enemy","move":"chase","count":3}},"win":{"defeat":"imp"}}'); has "defeat with shots" "$o" "level 1: can be won"
 o=$(mk w2 '{"kind":"platformer","levels":1,"things":{"imp":{"role":"enemy","count":2}},"win":{"defeat":"imp"}}'); has "defeat by jumping on" "$o" "level 1: can be won"
+o=$(mk w4 '{"kind":"maze","levels":1,"things":{"way":{"role":"goal"}}}'); has "only a goal: simulated players find it" "$o" "simulated players win 100%"
 o=$(mk w3 '{"kind":"arena","levels":1,"things":{"imp":{"role":"enemy","move":"chase","count":2}},"win":{"survive":20}}'); has "survive" "$o" "level 1: can be won"
 
 # erros da descricao: dizem a chave e o que por; o que foi mandado fica gravado

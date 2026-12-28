@@ -17,6 +17,7 @@ has "import alone" "$("$K" studio import selftest 2>&1)" "studio import selftest
 
 # um boneco de caixas em OBJ, em T: tronco, cabeca, bracos e pernas
 mkdir -p j/art; python3 - > j/art/toy.obj <<'P'
+open("j/art/toy.mtl", "w").write("newmtl red\nKd 0.7 0.2 0.15\n"); print("mtllib toy.mtl\nusemtl red")
 n = 0
 def box(x0, y0, z0, x1, y1, z1, k=6):
     """caixa com as faces divididas em k x k, para a pele ter vertices onde dobrar"""
