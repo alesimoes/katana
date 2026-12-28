@@ -19,7 +19,7 @@ static int sg_shot_make(SgShot *s, const SgOpt *o) {
 }
 static int sg_draw_ref(const SgOpt *o) {
     SgShot s; if (!sg_shot_make(&s, o)) return 1; double t = sg_now(); const VwV3 hc = s.c.head.c, lo = vw_v3(hc.x - .24f, hc.y - .34f, hc.z - .2f), hi = vw_v3(hc.x + .24f, hc.y + .12f, hc.z + .2f); SgHair h[3];
-    for (int i = 0; i < s.ng; i++) sg_hair_build(&h[i], &s.g[i], i ? NULL : &s.sdf, &s.f, i ? hc : lo, i ? hc : hi, i ? 0 : o->deep);
+    for (int i = 0; i < s.ng; i++) sg_hair_build(&h[i], &s.g[i], i ? NULL : &s.sdf, &s.f, i ? hc : lo, i ? hc : hi, i ? 0 : o->deep, &s.c.all, i ? &h[0] : NULL);
     fprintf(stderr, "build %.1f s, mass %d triangles, grid %dx%dx%d, sub %d\n", sg_now() - t, h[0].mass.nt, h[0].vol.n[0], h[0].vol.n[1], h[0].vol.n[2], h[0].f.sub); t = sg_now();
     if (o->check) { const int r = sg_check(&h[0], &s.g[0], &s.sdf, &s.c, o->out); for (int i = 0; i < s.ng; i++) sg_hair_free(&h[i]); sg_shot_free(&s); return r; }
     uint8_t *px = xalloc((size_t)o->w * o->h, 4); sg_ref_image(h, s.ng, &s.c, o->ss, o->show, px, NULL); fprintf(stderr, "draw %.1f s\n", sg_now() - t); int ok = rgba_png_write(o->out, px, o->w, o->h);

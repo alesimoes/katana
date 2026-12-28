@@ -18,18 +18,19 @@ static void sg_pipes_close(void) {
     SG_PIPES(X)
 #undef X
 }
-typedef struct { const SgGroom *g; SgFrame f; SvBuf fb, strand, guide, sdf, pt, col, rho, dir, body, z, l; int own; } SgHairG;      /* own: densidade e mapas sao deste penteado (os outros usam os do cabelo) */
+typedef struct { const SgGroom *g; SgFrame f; SvBuf fb, strand, guide, sdf, pt, col, rho, dir, body, z, l, sun; int own; } SgHairG;      /* own: densidade e mapas sao deste penteado (os outros usam os do cabelo) */
 static uint32_t sg_grp(int64_t n, int g) { return (uint32_t)((n + g - 1) / g); }
 static SvBuf sg_sdf_up(const SgSdf *d) {
     if (!d) { const int32_t z[8] = {0}; return sv_buf_with(z, sizeof z); }
     const size_t n = (size_t)d->n[0] * d->n[1] * d->n[2]; float *b = xalloc(n + 8, 4); b[0] = d->o.x; b[1] = d->o.y; b[2] = d->o.z; b[3] = d->h; memcpy(b + 4, d->n, 12); memcpy(b + 8, d->d, n * 4); const SvBuf r = sv_buf_with(b, (n + 8) * 4); free(b); return r;
 }
-static void sg_hairg_free(SgHairG *h) { SvBuf *b[] = {&h->fb, &h->strand, &h->guide, &h->sdf, &h->pt, &h->col}; for (int i = 0; i < 6; i++) sv_free(b[i]); if (h->own) { SvBuf *c[] = {&h->rho, &h->dir, &h->body, &h->z, &h->l}; for (int i = 0; i < 5; i++) sv_free(c[i]); } memset(h, 0, sizeof *h); }
+static SvBuf sg_sun_up(const SgSun *s, int n) { const size_t N = s && s[0].z ? (size_t)s[0].n * s[0].n : 0; float *b = xalloc(4 + N * (size_t)n, 4); if (N) memcpy(b, &s[0].n, 4); for (int i = 0; N && i < n; i++) memcpy(b + 4 + N * (size_t)i, s[i].z, N * 4); const SvBuf r = sv_buf_with(b, (4 + N * (size_t)n) * 4); free(b); return r; }
+static void sg_hairg_free(SgHairG *h) { SvBuf *b[] = {&h->fb, &h->strand, &h->guide, &h->sdf, &h->pt, &h->col}; for (int i = 0; i < 6; i++) sv_free(b[i]); if (h->own) { SvBuf *c[] = {&h->rho, &h->dir, &h->body, &h->z, &h->l, &h->sun}; for (int i = 0; i < 6; i++) sv_free(c[i]); } memset(h, 0, sizeof *h); }
 /* f ja vem com grade, luzes e tabelas do fio; body: a parte do corpo na sombra do ambiente. share: penteado que ja tem mapas */
-static int sg_hairg_make(SgHairG *h, const SgGroom *g, const SgSdf *sdf, const SgFrame *f, const float *body, const SgHairG *share) {
+static int sg_hairg_make(SgHairG *h, const SgGroom *g, const SgSdf *sdf, const SgFrame *f, const float *body, const SgSun *sun, const SgHairG *share) {
     memset(h, 0, sizeof *h); h->g = g; h->f = *f; h->f.ns = g->ns; h->f.np = g->st.np; const size_t np = (size_t)g->ns * g->st.np, nv = (size_t)f->gdim[0] * f->gdim[1] * f->gdim[2], nt = (size_t)f->dom * f->dom * SG_NLIGHT;
     h->fb = sv_buf(sizeof(SgFrame), 0); h->strand = sv_buf_with(g->s, (size_t)g->ns * sizeof *g->s); h->guide = sv_buf_with(g->gp, (size_t)g->ng * SG_GP * 16); h->sdf = sg_sdf_up(sdf); h->pt = sv_buf(np * 16, 0); h->col = sv_buf(np * 8, 0);
-    if (share) { h->rho = share->rho; h->dir = share->dir; h->body = share->body; h->z = share->z; h->l = share->l; } else { h->own = 1; h->rho = sv_buf(nv * 4, 0); h->dir = sv_buf(nv * 24, 0); h->body = sv_buf_with(body, nv * 24); h->z = sv_buf(nt * 4, 0); h->l = sv_buf(nt * 32, 0); }
+    if (share) { h->rho = share->rho; h->dir = share->dir; h->body = share->body; h->z = share->z; h->l = share->l; h->sun = share->sun; } else { h->own = 1; h->rho = sv_buf(nv * 4, 0); h->dir = sv_buf(nv * 24, 0); h->body = sv_buf_with(body, nv * 24); h->z = sv_buf(nt * 4, 0); h->l = sv_buf(nt * 32, 0); h->sun = sg_sun_up(sun, f->nlight); }
     return !SV.fail;
 }
 static void sg_hairg_expand(SgHairG *h) {
@@ -42,7 +43,7 @@ static void sg_hairg_light(SgHairG *h) {      /* densidade e mapas de opacidade 
     for (int d = 0; d < 6; d++) { const int32_t *n = h->f.gdim; const int pc[2] = {d, 0}; const SvBuf b[] = {h->fb, h->rho, h->dir}; sv_run(SGP.volsweep, b, 3, NULL, 0, pc, 8, sg_grp((int64_t)n[(d / 2 + 1) % 3] * n[(d / 2 + 2) % 3], 64), 1, 1); }
     for (int l = 0; l < h->f.nlight; l++) for (int p = 0; p < 2; p++) for (int i = 0; i < ns; i += step) { const int pc[3] = {i, l, p}; const SvBuf b[] = {h->fb, h->pt, h->z, h->l}; sv_run(SGP.dom, b, 4, NULL, 0, pc, 12, sg_grp(ns - i < step ? ns - i : step, 64), 1, 1); sv_cut(); }
 }
-static void sg_hairg_shade(SgHairG *h) { const int64_t n = (int64_t)h->g->ns * h->g->st.np, step = 1 << 20; for (int64_t i = 0; i < n; i += step) { const int f = (int)i; const SvBuf b[] = {h->fb, h->pt, h->z, h->l, h->dir, h->body, h->col, h->strand}; sv_run(SGP.hairshade, b, 8, NULL, 0, &f, 4, sg_grp(n - i < step ? n - i : step, 64), 1, 1); sv_cut(); } }
+static void sg_hairg_shade(SgHairG *h) { const int64_t n = (int64_t)h->g->ns * h->g->st.np, step = 1 << 20; for (int64_t i = 0; i < n; i += step) { const int f = (int)i; const SvBuf b[] = {h->fb, h->pt, h->z, h->l, h->dir, h->body, h->col, h->strand, h->sun}; sv_run(SGP.hairshade, b, 9, NULL, 0, &f, 4, sg_grp(n - i < step ? n - i : step, 64), 1, 1); sv_cut(); } }
 
 /* memoria de trabalho do rasterizador, dividida por todos os penteados do quadro */
 typedef struct { SvBuf cnt, blk, ids, tiles, nt, hz; uint32_t cap; int tw, th, retry; uint32_t segs; } SgBin;
@@ -81,7 +82,7 @@ static int sg_check(SgHair *h, const SgGroom *g, const SgSdf *sdf, const SgChar 
     if (!sv_open() || !sg_pipes_open()) { fprintf(stderr, "error: %s\n", SV.err); sv_close(); return 1; }
     fprintf(stderr, "card: %s\n", SV.name); sg_frame_z(&h->f); SgFrame *f = &h->f; const size_t N = (size_t)f->w * f->h, np = (size_t)g->ns * g->st.np, nv = (size_t)f->gdim[0] * f->gdim[1] * f->gdim[2]; SgGbuf gb = {f->w, f->h, xalloc(N, 4), xalloc(N, 8), xalloc(N, 4)}; for (size_t i = 0; i < N; i++) { gb.z[i] = 1e9f; gb.id[i] = -1; }
     sg_solid(f, c->all.p, c->all.ix, c->all.nt, 0, &gb); if (h->mass.nt) sg_solid(f, h->mass.p, h->mass.ix, h->mass.nt, 1, &gb); float *ref = xalloc(N * 4, 4), *got = xalloc(N * 4, 4), *pt = xalloc(np * 4, 4); double t = sg_now(); sg_hair_raster(h, gb.z, ref); fprintf(stderr, "reference raster %.2f s\n", sg_now() - t);
-    SgHairG q; SgBin b; int ok = sg_hairg_make(&q, g, sdf, f, h->vol.body, NULL) && sg_bin_make(&b, f->w, f->h, 32u << 20); SvBuf dep = sv_buf_with(gb.z, N * 4), ob = sv_buf(N * 16, 0), hz = sv_buf(N * 4, 0); for (size_t i = 0; i < N; i++) got[i * 4 + 3] = 1; ok = ok && sv_put(ob, 0, got, N * 16) && sv_put(q.fb, 0, f, sizeof *f) && sv_cut(); SV.nprof = 0; SV.ms_max = 0; t = sg_now();
+    SgHairG q; SgBin b; int ok = sg_hairg_make(&q, g, sdf, f, h->vol.body, h->sun, NULL) && sg_bin_make(&b, f->w, f->h, 32u << 20); SvBuf dep = sv_buf_with(gb.z, N * 4), ob = sv_buf(N * 16, 0), hz = sv_buf(N * 4, 0); for (size_t i = 0; i < N; i++) got[i * 4 + 3] = 1; ok = ok && sv_put(ob, 0, got, N * 16) && sv_put(q.fb, 0, f, sizeof *f) && sv_cut(); SV.nprof = 0; SV.ms_max = 0; t = sg_now();
     if (ok) { sg_hairg_expand(&q); sg_hairg_light(&q); sg_hairg_shade(&q); sg_hairg_draw(&q, &b, dep, ob, hz); ok = sv_cut(); }
     const double dt = sg_now() - t;
     if (ok) {

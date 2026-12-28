@@ -4,7 +4,9 @@
 #include "studio/gpu/groom.c"      /* penteado: estilos, guias, fios, arquivo */
 #include "studio/gpu/fiber.c"      /* luz no fio, densidade, mapas de opacidade */
 #include "studio/gpu/mass.c"       /* massa interna */
+#include "studio/gpu/mat.c"        /* classe de material por parte e tecnica que a desenha */
 #include "studio/gpu/char.c"       /* personagem de fora, sem o cabelo em malha */
+#include "studio/gpu/surf.c"       /* luz nas superficies: pele, olho, resto */
 #include "studio/gpu/ref.c"        /* desenho de referencia na CPU */
 #include "studio/gpu/vk.c"         /* camada Vulkan */
 #include "studio/gpu/hair.c"       /* cabelo na placa */

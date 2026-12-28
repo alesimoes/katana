@@ -33,7 +33,7 @@ void volDir(vec3 p, float body, out float o[6]) {
     for (int j = 0; j < 8; j++) { ivec3 e = ivec3(j & 1, j >> 1 & 1, j >> 2), a = c + e; vec3 m = mix(1 - t, t, vec3(e)); float w = m.x * m.y * m.z; int i = ((a.z * n.y + a.y) * n.x + a.x) * 6; for (int d = 0; d < 6; d++) o[d] += w * (vdir[i + d] + body * vbody[i + d]); }
 }
 vec3 fiberAmb(vec3 p, vec3 T) {
-    float n[6]; volDir(p, 1, n); vec3 s = vec3(0);
+    float n[6]; volDir(p, 1, n); for (int d = 0; d < 6; d++) n[d] = 7 * (1 - exp(-n[d] / 7)); vec3 s = vec3(0);
     for (int d = 0; d < 6; d++) { float si = dot(AX[d], T); vec3 af = tabAt(false, si), ab = tabAt(true, si); s += envAt(AX[d]) * pow(max(af, vec3(1e-6)), vec3(n[d])) * (af + ab) * (.25 * (1 - si * si)); }
     return s;
 }
