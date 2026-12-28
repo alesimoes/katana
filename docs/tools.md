@@ -130,7 +130,7 @@ Not measured, not done:
   program): delivery of scheduled prompts and session mail, `SubagentHandback` inside a sub-agent (its text comes from
   the `KATANA_TEST_SUB_OUTPUT` hook), `SendMessage` continuing a sub-agent, `LSP` against a fake server,
   `EndConversation`. `tools/tooltest/lsp.sh` also tries a real clangd: symbols and diagnostics pass, `goToDefinition` returned
-  nothing on 2026-12-27 (not investigated). Not exercised: `PowerShell` with a real `pwsh`.
+  nothing on 2026-12-27 (not investigated). Servers other than clangd are tried by `tools/tooltest/lsp_real.sh`. Not exercised: `PowerShell` with a real `pwsh`.
 - `EndConversation` stops the turn: later calls of the same turn do not run, nothing more is generated, and it is
   refused inside a sub-agent. The interface gets `END <reason>`; a turn the agent starts by itself (scheduled prompt,
   session mail) is announced with `WAKE <origin><TAB><text>`.

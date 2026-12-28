@@ -23,7 +23,7 @@ static const char CT_SYMBOLS_DESC[] =
 static const char CT_SYMBOLS_PROPS[] =
     "\"action\": {\"type\": \"string\", \"enum\": [\"def\", \"refs\", \"callers\", \"callees\", \"uses\", \"outline\", \"at\", \"deps\", \"impact\", \"flow\", \"tree\"], \"description\": \"The query\"}, "
     "\"name\": {\"type\": \"string\", \"description\": \"Symbol name, for def, refs, callers, callees, uses, impact; the text key for flow (register, /channel, KATANA_SESSION_ID)\"}, "
-    "\"file\": {\"type\": \"string\", \"description\": \"File, for outline, at, deps, flow; the folder to show for tree\"}, "
+    "\"file\": {\"type\": \"string\", \"description\": \"File, for outline, at, deps, flow; with refs, callers, callees, impact: only the definition of `name` in that file; the folder to show for tree\"}, "
     "\"line\": {\"type\": \"integer\", \"description\": \"Line number, for at and flow\"}, "
     "\"limit\": {\"type\": \"integer\", \"description\": \"Maximum results (default depends on the action, max 100; tree: folder lines, default 40)\"}, "
     "\"depth\": {\"type\": \"integer\", \"description\": \"impact: levels of callers (default 3, max 6); tree: levels of folders (default 2, max 4)\"}, "
