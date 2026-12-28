@@ -13,7 +13,7 @@ artifact `katana-windows`; it is not a release and it is not signed.
 
 One flag matters: `-mllvm -max-devirt-iterations=0`. Without it the optimizer rescans the largest group of mutually recursive
 functions of the single unit on every step; the build had not finished after 27 minutes. With it, the optimized build takes about 25 minutes on the runner;
-`set KATANA_OPT=/Od` builds in about one minute, for checking only. The workflow uses `/O2` on `main` and `/Od` on other branches.
+`set KATANA_OPT=/Od` builds in about one minute, for checking only. The workflow uses `/O2` on `main` and `/Od` on other branches. `gh workflow run windows.yml --ref <branch> -f otimizado=true` uses `/O2` there too.
 
 ## Running commands
 
