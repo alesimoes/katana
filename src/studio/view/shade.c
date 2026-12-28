@@ -120,7 +120,7 @@ static void vw_shade_rows(void *cx, int y0, int y1) {
 typedef struct { VwShot *S; int id; long hit; } VwBl;
 static void vw_blpix(void *cx, int x, int y, float z) {
     VwBl *k = cx; VwShot *S = k->S; const size_t i = (size_t)y * S->cam.w + (size_t)x; if (z > S->ras.z[i] || z < -1) return;
-    float a, t; const VwV3 c = vw_shade(S, k->id, (float)x + 0.5f, (float)y + 0.5f, &a, &t); float *o = S->img + i * 3; if (a > 0.05f && S->ras.id[i] < 0) k->hit++;
+    float a, t; const VwV3 c = vw_shade(S, k->id, (float)x + 0.5f, (float)y + 0.5f, &a, &t); float *o = S->img + i * 3; if (a > 0.05f && S->ras.id[i] < 0) { S->ras.id[i] = k->id; k->hit++; }      /* vidro tambem e modelo: conta uma vez por ponto */
     o[0] += (c.x - o[0]) * a; o[1] += (c.y - o[1]) * a; o[2] += (c.z - o[2]) * a;
 }
 static void vw_blend_rows(void *cx, int b0, int b1) {
@@ -129,6 +129,7 @@ static void vw_blend_rows(void *cx, int b0, int b1) {
         const int y0 = b * VW_BAND, y1 = y0 + VW_BAND < S->cam.h ? y0 + VW_BAND : S->cam.h; k.id = S->blend[i]; const VwTri *t = &S->g->tri[k.id];
         vw_tri_scan(&S->ras, t, y0, y1, vw_blpix, &k, S->ras.cull && !S->s->mat[S->s->prim[S->g->inst[t->inst].prim].mat].dbl);
     }
+    __atomic_fetch_add(&S->hit, k.hit, __ATOMIC_RELAXED);
 }
 typedef struct { float d; int id; } VwOrd;
 static int vw_ord_cmp(const void *a, const void *b) { const VwOrd *x = a, *y = b; return x->d != y->d ? (x->d > y->d ? -1 : 1) : x->id - y->id; }
