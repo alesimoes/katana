@@ -1,6 +1,6 @@
 #!/bin/sh
 # Poker sem modelo: chamada pela ferramenta (katana tool), limites (tela, partida em andamento, nomes), revisao do historico de
-# exemplo, mesa de treino, chave de desligar e o autoteste (katana poker selftest).
+# exemplo, mesa de treino, modulo desligado e o autoteste (katana poker selftest).
 # Uso: sh tools/tooltest/poker.sh /caminho/do/katana
 K=${1:?usage: poker.sh /path/to/katana}
 case $K in /*) ;; *) K=$(pwd)/$K ;; esac
@@ -53,8 +53,8 @@ R=$(t '{"op":"train","action":"hint","board":"2c 7d Kh"}')
 has "treino nao aceita cartas de fora" "train takes no board" "$R"
 R=$(t '{"op":"train","action":"end"}')
 has "treino: fecha" "closed" "$R"
-R=$(KATANA_POKER=0 "$K" tool Poker '{"op":"odds","hand":"AhKh"}' 2>/dev/null </dev/null)
-has "KATANA_POKER=0 desliga" "turned off" "$R"
+R=$(KATANA_MODULES=-poker "$K" tool Poker '{"op":"odds","hand":"AhKh"}' 2>/dev/null </dev/null)
+has "modulo desligado recusa" "turned off the module poker" "$R"
 R=$("$K" poker selftest 2>&1)
 has "autoteste: contas" "tests, 0 failures" "$R"
 has "autoteste: mesa de treino" "hands, 0 failures" "$R"

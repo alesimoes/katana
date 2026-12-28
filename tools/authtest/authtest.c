@@ -5,6 +5,10 @@
 #include <stdlib.h>
 #include <strings.h>
 static void die(const char *m) { fprintf(stderr, "die: %s\n", m); exit(2); }
+#include "compute/cybase.c"
+#include "compute/hash.c"
+#include "compute/kdf.c"
+#include "compute/cymp.c"
 #include "auth/prim.c"
 #include "auth/text.c"
 #include "auth/otp.c"

@@ -8,7 +8,7 @@ through that API shape can point at katana instead. It has two modes:
 | Model | `katana serve <model.gguf> [port]` | `GET /v1/models`, `POST /v1/chat/completions` (text, streaming, JSON mode, client-side tools), the legacy `POST /api/chat` and the built-in page at `/` |
 | Agent | `katana serve <model.gguf> [port] --agent` | `GET /v1/models` and `/v1/agent/sessions`: a remote client holds conversations with katana's own agent, which runs its tools **on the machine where the server runs** |
 
-Default port 8080. Code: `src/app/server.c` (HTTP, queue, network rules), `src/app/openai.c` (chat completions),
+Default port 8080. Code: `src/app/server.c` (HTTP, queue, network rules), `src/app/netguard.c` (limits), `src/app/openai.c` (chat completions),
 `src/app/agentapi.c` (agent sessions). Tests: `tools/servertest/oa_unit.c` and `tools/servertest/test_server.py --all ./katana`.
 
 ## Network and keys
@@ -19,9 +19,14 @@ Default port 8080. Code: `src/app/server.c` (HTTP, queue, network rules), `src/a
 - When `KATANA_API_KEY` is set, `/v1/...` asks for the key even from the same machine.
 - Local requests without a key are refused when their `Host` is missing or not local, or when their `Origin` is not this same address and port (a web page from another site
   cannot drive the server).
+- A request forwarded by a proxy or tunnel on the same machine (`X-Forwarded-*`, `Forwarded`, `Via`, `X-Real-IP`, `CF-*`...) counts as remote: it needs
+  the key, and gets 403 when the server has none.
+- After 10 wrong keys from one address the server answers 429 with `Retry-After` (seconds) to any key from it, right or wrong; wrong keys are logged on stderr.
+- The headers must arrive within 10 s and the body within 30 s plus its size at 32 KB/s.
+- There is no TLS: open to the network, the key travels in clear (the server warns at start). Use a tunnel or a proxy with TLS.
 - Errors on `/v1` come as `{"error": {"message": "...", "type": "invalid_request_error", "code": null}}` with the HTTP
-  status: 400 bad request (the message says why), 401 key, 404 unknown path or session, 405 method, 409 conflict
-  (agent busy or already active), 413 body too large (8 MB), 503 busy server or wrong mode.
+  status: 400 bad request (the message says why), 401 key, 404 unknown path or session, 405 method, 408 too slow, 409 conflict
+  (agent busy or already active), 413 body too large (8 MB), 429 too many wrong keys, 503 busy server or wrong mode.
 
 ## Model mode
 
@@ -52,7 +57,8 @@ Request fields:
 | `response_format` | `{"type": "json_object"}` and `{"type": "json_schema", "json_schema": {"schema": {...}}}`, enforced by a grammar |
 | `tools`, `tool_choice`, `parallel_tool_calls` | yes, see below |
 | `n` | only 1 (anything else is 400) |
-| images, audio, files in `content` | no (400) |
+| images in `content` | yes, as `image_url` with a `data:` URL, when a vision projector is loaded (`docs/vision.md`) |
+| audio, files in `content` | no (400) |
 | `presence_penalty`, `frequency_penalty`, `logit_bias`, `top_k`, `min_p`, `typical_p`, `repeat_penalty`, `repeat_last_n`, `mirostat*`, `dry_*` | yes, see "Sampling parameters" below |
 | `logprobs`, `top_logprobs`, `user`, `metadata` | ignored |
 
@@ -287,7 +293,7 @@ resumed. `?purge=1` also deletes its files. 409 while busy.
 
 ## Not supported
 
-- `n` > 1, images and audio, logprobs, penalties, `logit_bias`; the Responses and Assistants style endpoints;
+- `n` > 1, audio, images by http URL, logprobs, penalties, `logit_bias`; the Responses and Assistants style endpoints;
   embeddings; several models in one server.
 - True parallel generation: one request generates at a time, and one agent session works at a time.
 - Tool arguments constrained by the schema (no grammar for calls yet).
@@ -336,8 +342,11 @@ Order of the pipeline: logit_bias, repeat penalty, presence/frequency, DRY, loop
 temperature, top-k and top-p. It works on a copy of the logits and only lowers logits or sets them to a very
 negative value; cut tokens are never restored. The call grammar and the flow bias run on those same processed
 logits: when the sampled token is not valid for the tool-call grammar, the re-draw happens over the already
-filtered logits, so a token the sampler cut or the grammar forbids is never rescued. Internal greedy steps
-(context compaction, sub-agents) do not use the sampler.
+filtered logits, so a token the sampler cut or the grammar forbids is never rescued. Internal greedy steps (context
+compaction, sub-agents, result notes) use only the loop guard, with a history of their own; the history of the
+conversation is saved and restored around them.
 
 Check without a model: `katana samplertest` (synthetic distributions: each filter keeps the expected set, the
-probabilities sum to 1, same seed gives the same sequence, penalties lower the right mass, no logit ever rises).
+probabilities sum to 1, same seed gives the same sequence, penalties lower the right mass, no logit ever rises), plus the
+environment variables, history overflow, request scope and internal generations. `tools/tooltest/sampler.sh` checks on the
+tiny random model that the parameters reach `run` and both chat endpoints.

@@ -1358,11 +1358,12 @@ static char g_mcp_tmp[4400];
 static void lc_cleanup_tmp(void) { if (g_mcp_tmp[0]) remove(g_mcp_tmp); }
 static int lc_known_cmd(const char *a) {
     static const char *const K[] = {"serve", "mcp", "jsontest", "toolrun", "tool", "agentsys", "toolparse", "calibrar", "agent", "routing", "sparsity", "tune",
-        "verify", "pack", "prepare", "micro", "vkmicro", "bench", "vkcheck", "qtest", "quantize", "convert", "knowledge", "import", "merge", "distill", "agentlog", "export",
-        "learn", "specialize", "gradcheck", "train", "selftest", "snaptest", "snapreplay", "attbench", "rawlogits", "bdiff", "q4check", "q4bench", "q4gpu", "toktest", "tokenize", "hw", "catalog", "setup", "pull", "sha256", "models", "info", "chat", "run",
-        "install", "uninstall", "adopt", "init", "skill", "brief", "memory", "calltest", "samplertest", "curriculum", "lbtest", "compare", "compacttest", "codebench", "coder", "docsel", "uioe", "auth",
-        "kerneltest", "spectime", "coldprobe", "placenote", "version", "update", "vision", "advcrypto", "game", "chaintest", "physics", "mathtest", "poker", NULL};      /* a mesma lista do main.c: acrescente aqui os subcomandos novos */
+        "verify", "pack", "prepare", "micro", "vkmicro", "bench", "vkcheck", "qtest", "quantize", "convert", "knowledge", "agentlog", 
+        "selftest", "snaptest", "snapreplay", "attbench", "rawlogits", "bdiff", "q4check", "q4bench", "q4gpu", "toktest", "tokenize", "hw", "catalog", "setup", "pull", "sha256", "models", "info", "chat", "run",
+        "install", "uninstall", "adopt", "init", "skill", "brief", "memory", "calltest", "samplertest", "catalogtest", "lbtest", "compacttest", "codebench", "coder", "docsel", "uioe", 
+        "spectime", "coldprobe", "placenote", "version", "update", "module", NULL};      /* a mesma lista do main.c: acrescente aqui os subcomandos novos */
     for (int i = 0; K[i]; i++) if (!strcmp(a, K[i])) return 1;
+    { const ModCmd *c; if (mod_cmd_owner(a, &c) >= 0) return 1; }      /* comando de modulo, mesmo desligado: o main diz como ligar, nao vira mensagem para o modelo */
     return 0;
 }
 static void lc_usage(FILE *f) {
@@ -1382,7 +1383,6 @@ static void lc_usage(FILE *f) {
         "      --system-prompt-file F  troca as regras do prompt de sistema; --append-system-prompt TEXTO acrescenta\n"
         "      --session-id ID         grava (ou retoma) a sessao com este id; --no-session nao grava\n"
         "      --quiet                 sem o progresso no erro padrao\n"
-        "katana game new|check|sprite|sheet|engines|setup   jogos: esqueleto que ja roda, verificacao sem tela, sprites (katana game help)\n"
         "katana install [--dir DIR] [--force]   coloca o comando katana no PATH (link simbolico)   katana uninstall\n"
         "katana adopt [dir] --instructions ARQ --mcp ARQ --skills PASTA [--dry-run] [--force]   traz a configuracao de um projeto\n"
         "katana help PALAVRA           so as linhas das ajudas (opcoes, subcomandos, comandos do console) que tem a palavra\n"
@@ -1394,7 +1394,7 @@ static void main_usage(FILE *f) {
         "Uso:\n"
         "  katana [opcoes] [\"mensagem\"]   console do agente na pasta atual (katana --help; docs/console.md); katana -p \"pedido\" e o modo headless\n"
         "  katana install | uninstall     coloca o comando katana no PATH; katana adopt traz a configuracao de outro projeto\n"
-        "  katana targets [show ALVO | new c|rust PASTA | try [ALVO] | ci | inspect ARQ]   compilar C e Rust para Linux, Windows, macOS, Android e iOS\n"
+        "  katana module [list | show NOME | on NOME... | off NOME...]   liga e desliga capacidades (docs/modules.md); vale na hora, tambem no que ja esta aberto\n"
         "  katana info <modelo.gguf>\n"
         "  katana selftest <modelo.gguf>\n"
         "  katana toktest <modelo.gguf> <casos.hex> [--chat]   ids do tokenizador (ou do formato de conversa) de cada caso\n"
@@ -1418,35 +1418,20 @@ static void main_usage(FILE *f) {
         "  katana run  <modelo.gguf> \"texto\" [max_tokens] [temperatura]\n"
         "  katana chat <modelo.gguf> \"pergunta\" [max_tokens] [temperatura]\n"
         "                                 --image ARQ (run, chat, agent): imagem na mensagem, com o projetor mmproj*.gguf ao lado do modelo\n"
-        "  katana vision info|stages|bench|fuzz ...   codificador de imagem: cabecalho, etapas, custo, teste dos decodificadores\n"
-        "  katana train <modelo.gguf> <dados.jsonl> [--train padroes] [--rank R] [--experts N] [--steps N] [--lr X] [--seq T] [--out f.kspec]\n"
-        "                                       especializa o modelo (grava so os tensores treinados; KATANA_SPEC=f.kspec aplica)\n"
-        "  katana import <modelo.gguf> <entrada.jsonl> <saida.jsonl> [--system keep|ksess:ARQ|file:ARQ|none] [--only-known-tools]\n"
-        "                                       conversas (mensagens ou ShareGPT) -> dados de treino no formato exato do modelo\n"
-        "  katana distill --url URL --model M [--format qwen|json|gemma4|glm] [--out f.jsonl] \"tarefa\"\n"
-        "  katana export <saida.jsonl> <sessoes.ksess ou pastas> [--bench resultados.jsonl]   sessoes do agente -> dados de treino\n"
-        "  katana learn <modelo.gguf> [--rounds N] [--repeat K] [--teacher URL --teacher-model M] [-- opcoes do train]\n"
-        "                                 aprende com o proprio uso: coleta no codebench, treina no que passou, prova e guarda o melhor\n"
         "  katana codebench run --model M.gguf --out r.jsonl [--tasks 'a,b-*'] [--repeat N] [--timeout S] [--label L] [--env K=V]...\n"
         "  katana codebench verify|list [--tasks ...]   /   katana codebench compare A.jsonl B.jsonl\n"
         "                                 o juiz: tarefas com testes escondidos (tools/codebench); o agente roda como processo filho\n"
         "  katana codebench gate --model M.gguf --spec new.kspec [--base-spec old.kspec] [--out gate.json]\n"
         "                                 portao da especializacao: pareado por tarefa, adaptativo; 0 PASS, 1 FAIL, 3 INCONCLUSIVE\n"
         "  katana codebench forge [--tasks ...] [--out PASTA]   tarefas novas por mutacao das existentes (padrao ~/.katana/codebench/forged)\n"
-        "  katana specialize <modelo.gguf> [all|teacher|tools|code|knowledge] [--from PASTA] [--sessions PASTA] [--hours H] [--wait-idle [H]] [--dry-run]\n"
-        "                                 a rotina da noite: conhecimento, dados, plano de memoria, treino e relatorio (padroes no katana.cfg)\n"
-        "  katana specialize --status           relatorio das noites (janelas vistas, perda, comandos para testar e ativar)\n"
         "  katana knowledge quiz <modelo.gguf> <holdout.jsonl> [--limit N] [--spec ARQ.kspec]   o conhecimento entrou? (nota por sobreposicao)\n"
-        "                                       um modelo professor (API no formato da OpenAI) resolve a tarefa com as ferramentas do katana\n"
-        "  katana merge <modelo.gguf> <espec.kspec> <saida.gguf>   GGUF novo com a especializacao dentro\n"
-        "  katana compare <modelo.gguf> --val-data F [--drift-data G] a.kspec [b.kspec ...]   perda por fonte e deriva (KL) de especializacoes contra a base\n"
-        "  katana gradcheck <modelo.gguf> [T]   confere o passo para tras do treino (forward x motor, gradientes x diferencas finitas)\n"
         "  katana serve <modelo.gguf> [porta]   conversa no navegador e API da OpenAI em http://127.0.0.1:porta (padrao 8080;\n"
         "                                       so conversa). Rede: KATANA_HOST=0.0.0.0 KATANA_API_KEY=<chave de 16+ caracteres>\n"
         "  katana serve <modelo.gguf> [porta] --agent   o agente pela rede (/v1/agent/sessions, docs/api.md): quem tem a chave\n"
         "                                       executa comandos nesta maquina\n"
         "  katana agent <modelo.gguf>     conversa com ferramentas (ler, listar, gravar e executar; KATANA_CONFIRM=1 pede confirmacao)\n"
         "  katana chat <modelo.gguf>      conversa interativa de varios turnos (KATANA_SYSTEM = prompt de sistema)\n");
+    mod_usage(f);
 }
 /* katana help <palavra...>: so as linhas das ajudas que tem alguma das palavras (sem diferenciar maiusculas), por secao.
    Serve para perguntar por um assunto sem despejar a ajuda inteira; uma linha de continuacao acompanha a linha de cima */

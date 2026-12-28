@@ -1,6 +1,7 @@
 /* ---------- compute: inteiros de tamanho fixo so para a criptografia ----------
  * Palavras de 64 bits, a menos significativa primeiro, ate 4096 bits. Montgomery com o numero de passos fixo pelo tamanho do modulo, sem
- * desvio que dependa do valor. Nao e a aritmetica geral de inteiros grandes (essa e outra parte de compute/). */
+ * desvio que dependa do valor. Os lacos basicos (soma, subtracao, produto, passo de Montgomery) sao os unicos do katana com palavras de 64 bits:
+ * auth/prim.c, adv_bn.c, chain_base.c e a potencia modular do Calc (bigint.c) usam estes. Numero de tamanho livre continua em bigint.c. */
 #define CY_MPMAX 64
 static uint64_t cy_mp_add(uint64_t *r, const uint64_t *a, const uint64_t *b, int n) { uint64_t c = 0; for (int i = 0; i < n; i++) { const CyU128 t = (CyU128)a[i] + b[i] + c; r[i] = (uint64_t)t; c = (uint64_t)(t >> 64); } return c; }
 static uint64_t cy_mp_sub(uint64_t *r, const uint64_t *a, const uint64_t *b, int n) { uint64_t c = 0; for (int i = 0; i < n; i++) { const CyU128 t = (CyU128)a[i] - b[i] - c; r[i] = (uint64_t)t; c = (uint64_t)(t >> 64) & 1; } return c; }
@@ -27,18 +28,23 @@ static void cy_mp_mod(uint64_t *r, const uint64_t *a, int an, const uint64_t *m,
     }
     memcpy(r, t, (size_t)n * 8); cy_wipe(t, sizeof t); cy_wipe(u, sizeof u);
 }
-typedef struct { int n; uint64_t n0, m[CY_MPMAX], one[CY_MPMAX], rr[CY_MPMAX]; } CyMont;      /* one = R mod m (o 1 em Montgomery), rr = R^2 mod m */
-static void cy_mt_mul(uint64_t *r, const uint64_t *a, const uint64_t *b, const CyMont *M) {
-    const int n = M->n; uint64_t t[CY_MPMAX + 2], u[CY_MPMAX]; memset(t, 0, (size_t)(n + 2) * 8);
+static uint64_t cy_mp_n0(uint64_t m) { uint64_t v = 1; for (int i = 0; i < 6; i++) v *= 2 - m * v; return 0 - v; }      /* -1/m mod 2^64, m impar (Newton) */
+/* a*b/2^(64n) mod m sem a subtracao final: t (n + 2 palavras, de quem chama, sem limite de tamanho) fica com n + 1 palavras, menor que 2m */
+static void cy_mp_cios(uint64_t *t, const uint64_t *a, const uint64_t *b, const uint64_t *m, uint64_t n0, int n) {
+    memset(t, 0, (size_t)(n + 2) * 8);
     for (int i = 0; i < n; i++) {
         uint64_t c = 0; CyU128 x;
         for (int j = 0; j < n; j++) { x = (CyU128)a[j] * b[i] + t[j] + c; t[j] = (uint64_t)x; c = (uint64_t)(x >> 64); }
         x = (CyU128)t[n] + c; t[n] = (uint64_t)x; t[n + 1] = (uint64_t)(x >> 64);
-        const uint64_t q = t[0] * M->n0;
-        x = (CyU128)q * M->m[0] + t[0]; c = (uint64_t)(x >> 64);
-        for (int j = 1; j < n; j++) { x = (CyU128)q * M->m[j] + t[j] + c; t[j - 1] = (uint64_t)x; c = (uint64_t)(x >> 64); }
+        const uint64_t q = t[0] * n0;
+        x = (CyU128)q * m[0] + t[0]; c = (uint64_t)(x >> 64);
+        for (int j = 1; j < n; j++) { x = (CyU128)q * m[j] + t[j] + c; t[j - 1] = (uint64_t)x; c = (uint64_t)(x >> 64); }
         x = (CyU128)t[n] + c; t[n - 1] = (uint64_t)x; t[n] = t[n + 1] + (uint64_t)(x >> 64);
     }
+}
+typedef struct { int n; uint64_t n0, m[CY_MPMAX], one[CY_MPMAX], rr[CY_MPMAX]; } CyMont;      /* one = R mod m (o 1 em Montgomery), rr = R^2 mod m */
+static void cy_mt_mul(uint64_t *r, const uint64_t *a, const uint64_t *b, const CyMont *M) {
+    const int n = M->n; uint64_t t[CY_MPMAX + 2], u[CY_MPMAX]; cy_mp_cios(t, a, b, M->m, M->n0, n);
     const uint64_t b2 = cy_mp_sub(u, t, M->m, n); cy_mp_sel(t, u, 0 - (uint64_t)(t[n] | !b2), n);
     memcpy(r, t, (size_t)n * 8);
 }
@@ -52,8 +58,7 @@ static void cy_mt_sub(uint64_t *r, const uint64_t *a, const uint64_t *b, const C
 }
 static void cy_mt_init(CyMont *M, const uint64_t *m, int n) {      /* m impar, com a palavra mais alta diferente de zero */
     memset(M, 0, sizeof *M); M->n = n; memcpy(M->m, m, (size_t)n * 8);
-    uint64_t v = 1; for (int i = 0; i < 6; i++) v *= 2 - m[0] * v;
-    M->n0 = 0 - v;
+    M->n0 = cy_mp_n0(m[0]);
     uint64_t w[CY_MPMAX + 1] = {0}; w[n] = 1; cy_mp_mod(M->one, w, n + 1, m, n);
     memcpy(M->rr, M->one, (size_t)n * 8);
     for (int i = 0; i < 64 * n; i++) cy_mt_add(M->rr, M->rr, M->rr, M);

@@ -2,7 +2,7 @@
 
 A study tool for No Limit Hold'em: exact odds, strategy for reduced situations, review of a session after it ended, and practice against
 bots. One tool, `Poker(op, ...)`, called by name; a call with no `op` lists the operations, so the prompt carries only the short signature.
-`KATANA_POKER=0` turns it off.
+It is the module `poker` (needs `math`): `katana module off poker` turns it off.
 
 ```
 katana poker equity '{"hands":["AhKh","QQ+, AKs"],"board":"2h 7h Kd"}'
