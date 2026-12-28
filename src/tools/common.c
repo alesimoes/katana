@@ -324,10 +324,9 @@ static void ct_noundo_note(char *out, size_t cap) {
 }
 /* grava o arquivo (cria ou sobrescreve) sem deixar pela metade: escreve num temporario ao lado e troca por rename; so cai na gravacao direta
  * quando a pasta nao aceita um arquivo novo mas o arquivo aceita. 1 se foi, senao a mensagem em out */
-static void lc_before(const char *abs);      /* tools/langcheck.c: guarda a versao anterior, para separar erro novo de erro antigo */
 static int ct_f_save(const char *abs, const char *data, size_t n, char *out, size_t cap) {
     mkdir_parents(abs);
-    lc_before(abs);
+    mod_before_write(abs);
     g_f_noundo = !undo_note(abs);
     struct stat st;
     const int had = stat(abs, &st) == 0;

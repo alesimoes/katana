@@ -90,15 +90,14 @@ static size_t ht_sem_mid(const char *mid, size_t mn, char *buf, size_t bcap, siz
         int dup = 0; for (int k = 0; k < nw; k++) if (wa[k] == w * WL) dup = 1;
         if (!dup) { wa[nw] = w * WL; prior[nw] = 0; nw++; }
     }
-    char *wt[MAXW]; const char *tp[MAXW]; float cs[MAXW];
+    char *wt[MAXW]; const char *tp[MAXW] = {0}; float cs[MAXW];
     for (int k = 0; k < nw; k++) {
         const size_t a = wa[k], z = a + WL < nl ? a + WL : nl;
         wt[k] = (char *)malloc(WL * 200 + 8); size_t tl = 0;
         for (size_t i = a; i < z; i++) { size_t l = ls[i + 1] - ls[i]; if (l && mid[ls[i] + l - 1] == '\n') l--; if (l > 200) l = 200; memcpy(wt[k] + tl, mid + ls[i], l); tl += l; wt[k][tl++] = '\n'; }
         wt[k][tl] = 0; tp[k] = wt[k];
     }
-    const char *bm = getenv("KATANA_EMBED_BASH_MS");
-    const int got = es_rank(intent, EMB_SEARCH, tp, NULL, nw, bm && atoi(bm) > 0 ? atof(bm) : 1500.0, cs);
+    const int got = es_rank_use(ES_BASH, intent, tp, NULL, nw, 0, cs);
     size_t o = 0; int pick[2] = {-1, -1};
     if (got > 0) {
         double bs[2] = {-9, -9};

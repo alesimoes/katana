@@ -212,10 +212,18 @@ static const char *uioe_request_tail(const char *t) {
     const char *last = NULL; for (const char *p = t; (p = strstr(p, "Nova mensagem: ")) != NULL; p += 15) last = p;
     return last && last[15] ? last + 15 : t;
 }
-/* tira as marcas @image(CAMINHO) (o caminho da imagem nao e assunto do pedido) e conta quantas eram */
+/* tira as imagens anexadas, "@image(CAMINHO)" ou "[image NOME]" (vis_strip_refs), porque o arquivo nao e assunto do pedido, e conta quantas eram */
+static const char *vis_ref(const char *p, const char **a, const char **e);      /* src/vision/image.c */
 static int ui_strip_images(char *t) {
-    int n = 0; char *p;
-    while ((p = strstr(t, "@image(")) != NULL) { char *e = strchr(p, ')'); if (!e) break; e++; while (*e == ' ' || *e == '\n') e++; memmove(p, e, strlen(e) + 1); n++; }
+    int n = 0;
+    for (char *p = t; *p; ) {
+        const char *a, *z, *e = NULL;
+        if (!strncmp(p, "@image(", 7)) e = vis_ref(p, &a, &z);
+        else if (!strncmp(p, "[image ", 7) && (e = strchr(p, ']')) != NULL) e++;
+        if (!e) { p++; continue; }
+        while (*e == ' ' || *e == '\n') e++;
+        memmove(p, e, strlen(e) + 1); n++;
+    }
     return n;
 }
 /* segredo digitado no pedido (senha depois de "senha", o que vem logo depois de um e-mail, formas de chave): vira asteriscos ANTES de interpretar, entao nunca chega a

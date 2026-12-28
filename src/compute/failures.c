@@ -42,7 +42,7 @@ static int cy_f_ecb(CyBuf *o) {
 static int cy_f_length(CyBuf *o) {      /* SHA-256(segredo | mensagem) nao e um MAC */
     uint8_t sec[16], mac[32], forged[32], real[32]; static const char m[] = "user=guest", x[] = "&admin=1"; if (!cy_random(sec, 16)) return 0;
     CyHash c; cy_hash_init(&c, CYH_SHA256); cy_hash_add(&c, sec, 16); cy_hash_add(&c, m, 10); cy_hash_end(&c, mac);
-    CyHash f; cy_hash_init(&f, CYH_SHA256); for (int i = 0; i < 8; i++) f.h.s2.h[i] = cy_r32be(mac + 4 * i);      /* continua do resumo publicado */
+    CyHash f; cy_hash_init(&f, CYH_SHA256); for (int i = 0; i < 8; i++) f.h.w[i] = cy_r32be(mac + 4 * i);      /* continua do resumo publicado */
     f.n = 64; cy_hash_add(&f, x, 8); cy_hash_end(&f, forged);
     uint8_t full[72]; memset(full, 0, 72); memcpy(full, sec, 16); memcpy(full + 16, m, 10); full[26] = 0x80; full[63] = 26 * 8; memcpy(full + 64, x, 8); cy_hash(CYH_SHA256, full, 72, real);
     const int ok = !memcmp(real, forged, 32); cy_sayf(o, "tag = SHA-256(secret | \"%s\"). Without the secret, the published tag is the internal state of the hash:\n", m); cy_say_hex(o, "tag        = ", mac, 32); cy_say_hex(o, "forged tag = ", forged, 32);

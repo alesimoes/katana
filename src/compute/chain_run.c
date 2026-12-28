@@ -1,6 +1,6 @@
 /* ---------- compute/chain_run.c: ferramenta ChainLab ----------
  * Uma ferramenta com varias operacoes, fora da lista enxuta do prompt (chamada direta pelo nome). So calcula sobre a entrada: nao abre
- * conexao, nao assina, nao gera chave e nao grava arquivo. KATANA_CHAIN=0 tira a ferramenta do prompt. */
+ * conexao, nao assina, nao gera chave e nao grava arquivo. O modulo e src/modules/blockchain.c. */
 typedef struct { int lv; const char *name; int (*fn)(Bc *, BcSpan); const char *input, *what; } BcOpT;
 static const BcOpT BC_RUN[] = {
     {0, "ref", bc_op_ref, "{query: subject, or \"list\"}", "catalog: how it works, when to use it, known failures"},
@@ -85,5 +85,3 @@ static void ct_chainlab(const char *js, const char *end, char *out, size_t cap) 
     if (have) bc_run(t->name, s, out, cap);
     free(in); free(op);
 }
-/* KATANA_CHAIN=0 */
-static int bc_off(const char *tool) { const char *e = getenv("KATANA_CHAIN"); return e && !strcmp(e, "0") && !strcmp(tool, "ChainLab"); }

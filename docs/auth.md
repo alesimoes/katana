@@ -21,7 +21,7 @@ vectors of the standards.
 | `katana auth catalog` | validates the catalog (patterns compile, code files exist) |
 
 Secrets are passed by file path, never as an argument, and are not printed; the review scan covers long literals in the lines it shows.
-`KATANA_AUTH=0` turns both tools off. `KATANA_AUTH_DIR` points to another catalog. Linux only (the tools answer that on Windows).
+`KATANA_MODULES=-auth` turns both tools off. `KATANA_AUTH_DIR` points to another catalog. Linux only (the tools answer that on Windows).
 
 A place found by the scan is a place to read, not a bug, and no places does not mean safe.
 
@@ -29,7 +29,7 @@ A place found by the scan is a place to read, not a bug, and no places does not 
 
 | File | Content | Checked with |
 |---|---|---|
-| `prim.c` | hashes, HMAC, HKDF, PBKDF2, scrypt, P-256, P-384, ECDSA, RSA verification, hash to curve | RFC 4231, 5869, 6979, 7914, 9380 |
+| `prim.c` | hashes, HMAC, HKDF, PBKDF2, scrypt (names for `src/compute/hash.c` and `kdf.c`), P-256, P-384, ECDSA, RSA verification, hash to curve | RFC 4231, 5869, 6979, 7914, 9380 |
 | `text.c` | strict base64url, base32, base58, JSON (duplicate keys refused) | negative cases |
 | `otp.c` | HOTP, TOTP | RFC 4226, 6238 |
 | `password.c` | scrypt records, rehash, policy of NIST SP 800-63B rev. 4 | own cases |
@@ -87,7 +87,7 @@ digest) to store with the protected content; a replica that is behind, or whose 
 
 ## Not included
 
-- Argon2id (needs BLAKE2b in `prim.c`), Ed25519, RSA signing, encrypted tokens (JWE).
+- Argon2id for passwords (it exists in `src/compute/kdf.c`, not wired here), Ed25519, RSA signing, encrypted tokens (JWE).
 - The TLS handshake; CRL and OCSP; X.509 name constraints (a certificate with them is refused).
 - WebAuthn attestation trust chains (`none` and packed self attestation are read; others register as not attested).
 - Third-party macaroon caveats; biscuit tokens (catalog only); credential status lists; fetching did:web documents.

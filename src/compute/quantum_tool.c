@@ -7,6 +7,11 @@
  * a criptografia pos-quantica e real, conferida com os vetores oficiais (tools/tooltest/pqc_kat.sh), mas NAO auditada.
  * KATANA_QUANTUM=0 desliga as tres. Niveis e o que esta implementado: docs/compute/quantum.md. */
 
+/* tira as tres do prompt e do ToolSearch */
+static int qt_off(const char *tool) {
+    const char *e = getenv("KATANA_QUANTUM");
+    return e && !strcmp(e, "0") && (!strcmp(tool, "Quantum") || !strcmp(tool, "QuantumPhysics") || !strcmp(tool, "PostQuantum"));
+}
 static int qt_enabled(char *out, size_t cap) {
     const char *e = getenv("KATANA_QUANTUM");
     if (e && !strcmp(e, "0")) { snprintf(out, cap, "error: the quantum tools are turned off (KATANA_QUANTUM=0)"); return 0; }

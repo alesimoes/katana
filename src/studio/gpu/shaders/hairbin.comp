@@ -1,0 +1,19 @@
+#version 460
+// reparte os trechos em ladrilhos de 8x8 pixels e SLICES fatias de profundidade. pass 0 conta, pass 1 grava
+#include "common.glsl"
+layout(local_size_x = 64) in;
+FRAME(0)
+layout(set = 0, binding = 1, std430) readonly buffer P { vec4 pt[]; };
+layout(set = 0, binding = 2, std430) buffer N { uint cnt[]; };
+layout(set = 0, binding = 3, std430) writeonly buffer I { uint ids[]; };
+layout(set = 0, binding = 4, std430) readonly buffer Z { float hz[]; };      // profundidade mais longe do que e solido, por ladrilho
+layout(push_constant) uniform PC { uint first, n; int pass, y0, y1, tw, x0, x1; uint cap; };      // [y0, y1) e [x0, x1): faixa de ladrilhos desta rodada
+#include "seg.glsl"
+void main() {
+    uint q = gl_GlobalInvocationID.x; if (q >= n) return; uint id = first + q; Seg s; if (!seg(id, s)) return; vec2 lo = min(s.a.xy, s.b.xy) - max(s.ha, s.hb) - .75, hi = max(s.a.xy, s.b.xy) + max(s.ha, s.hb) + .75; ivec2 a = max(ivec2(floor(lo / 8)), ivec2(x0, y0)), b = min(ivec2(floor(hi / 8)), ivec2(x1, y1) - 1); if (any(greaterThan(a, b))) return;
+    int sl = clamp(int((min(s.a.z, s.b.z) - f.z.x) / (f.z.y - f.z.x) * SLICES), 0, SLICES - 1); float zn = min(s.a.z, s.b.z); vec2 e = s.b.xy - s.a.xy; float L = length(e); vec2 nn = L > 1e-6 ? vec2(-e.y, e.x) / L : vec2(1, 0); float r = max(s.ha, s.hb) + .75 + 4 * (abs(nn.x) + abs(nn.y));
+    for (int y = a.y; y <= b.y; y++) for (int x = a.x; x <= b.x; x++) {
+        if (abs(dot(vec2(x, y) * 8 + 4 - s.a.xy, nn)) > r) continue; if (zn > hz[y * tw + x]) continue; uint c = uint((y - y0) * (x1 - x0) + x - x0) * SLICES + uint(sl);
+        if (pass == 0) atomicAdd(cnt[c], 1); else { uint o = atomicAdd(cnt[c], 1); if (o < cap) ids[o] = id; }
+    }
+}

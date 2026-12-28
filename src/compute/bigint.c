@@ -274,20 +274,12 @@ static void km_from(uint64_t *o, int n, const Kb *a) { for (int i = 0; i < n; i+
 static Kb *km_to(const uint64_t *a, int n) { Kb *r = kb_new(2 * n); for (int i = 0; i < n; i++) { r->d[2 * i] = (uint32_t)a[i]; r->d[2 * i + 1] = (uint32_t)(a[i] >> 32); } return kb_trim(r); }
 static void km_init(KcMont *M, const Kb *m) {
     M->n = (m->n + 1) / 2; M->m = (uint64_t *)kc_alloc((size_t)M->n * 8); km_from(M->m, M->n, m); M->big = m;
-    uint64_t x = 1; for (int i = 0; i < 6; i++) x *= 2 - M->m[0] * x;
-    M->inv = 0 - x;
+    M->inv = cy_mp_n0(M->m[0]);
 }
 static int km_ge(const uint64_t *a, const uint64_t *b, int n) { for (int i = n - 1; i >= 0; i--) if (a[i] != b[i]) return a[i] > b[i]; return 1; }
-static void km_subn(uint64_t *a, const uint64_t *b, int n) { uint64_t c = 0; for (int i = 0; i < n; i++) { const KcU128 t = (KcU128)a[i] - b[i] - c; a[i] = (uint64_t)t; c = (uint64_t)(t >> 64) & 1; } }
+static void km_subn(uint64_t *a, const uint64_t *b, int n) { cy_mp_sub(a, a, b, n); }
 static void km_mul(const KcMont *M, uint64_t *r, const uint64_t *a, const uint64_t *b, uint64_t *t) {      /* t: n + 2 palavras */
-    const int n = M->n; memset(t, 0, (size_t)(n + 2) * 8);
-    for (int i = 0; i < n; i++) {
-        KcU128 c = 0; for (int j = 0; j < n; j++) { c += (KcU128)a[j] * b[i] + t[j]; t[j] = (uint64_t)c; c >>= 64; }
-        c += t[n]; t[n] = (uint64_t)c; t[n + 1] = (uint64_t)(c >> 64);
-        const uint64_t q = t[0] * M->inv; c = (KcU128)q * M->m[0] + t[0]; c >>= 64;
-        for (int j = 1; j < n; j++) { c += (KcU128)q * M->m[j] + t[j]; t[j - 1] = (uint64_t)c; c >>= 64; }
-        c += t[n]; t[n - 1] = (uint64_t)c; t[n] = t[n + 1] + (uint64_t)(c >> 64);
-    }
+    const int n = M->n; cy_mp_cios(t, a, b, M->m, M->inv, n);
     if (t[n] || km_ge(t, M->m, n)) km_subn(t, M->m, n);
     memcpy(r, t, (size_t)n * 8); kc_tickn((unsigned)(n * n));
 }

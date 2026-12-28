@@ -2,7 +2,8 @@
  * Os coeficientes de toda a imagem ficam na memoria (int16 por amostra) e a transformada roda no fim, para os dois modos
  * seguirem o mesmo caminho. Transformada inversa inteira de 13 bits (fatoracao de 11 produtos), croma ampliado com o
  * filtro triangular, cores em ponto fixo de 16 bits. A orientacao do EXIF e aplicada. Limites: os de png.c, mais um
- * teto de varreduras (arquivo progressivo malicioso com milhares de varreduras). */
+ * teto de varreduras (arquivo progressivo malicioso com milhares de varreduras). Foto acima de IM_JPEG_FULL sai com metade
+ * (ou um quarto) do lado, pela media dos pixels de cada bloco: o modelo ve no maximo cerca de 1 MP, e a memoria fica limitada. */
 typedef struct { uint8_t size[256], val[256]; uint16_t code_max_ok; int32_t maxcode[18]; int valptr[17], mincode[17], ok; uint16_t fast[512]; } JHuff;
 typedef struct { int id, hs, vs, tq, bw, bh, w, h, dcpred, td, ta; int16_t *co; uint8_t *px; size_t stride; } JComp;
 typedef struct {
@@ -242,30 +243,12 @@ static void j_row(const Jpg *j, const JComp *c, int y, uint8_t *out, int *tmp) {
 }
 static uint8_t j_clip(int v) { return (uint8_t)(v < 0 ? 0 : v > 255 ? 255 : v); }
 
-/* orientacao (marca 0x0112 do primeiro diretorio do EXIF) */
-static void j_exif(Jpg *j, const uint8_t *d, size_t n) {
-    if (n < 14 || memcmp(d, "Exif\0\0", 6)) return;
-    d += 6; n -= 6;
-    const int le = d[0] == 'I' && d[1] == 'I';
-    if (!le && !(d[0] == 'M' && d[1] == 'M')) return;
-#define E16(p) (le ? im_le16(p) : (uint32_t)(p)[0] << 8 | (p)[1])
-#define E32(p) (le ? im_le32(p) : im_be32(p))
-    const size_t o = E32(d + 4);
-    if (o < 8 || o > n - 2 || n < 10) return;
-    const size_t k = E16(d + o);
-    for (size_t i = 0; i < k && o + 2 + (i + 1) * 12 <= n; i++) {
-        const uint8_t *e = d + o + 2 + i * 12;
-        if (E16(e) == 0x0112 && E16(e + 2) == 3) { const int v = (int)E16(e + 8); if (v >= 1 && v <= 8) j->orient = v; return; }
-    }
-#undef E16
-#undef E32
-}
 static int j_frame(Jpg *j, const uint8_t *d, size_t n, int dims_only, char *err, size_t cap) {
     if (n < 6 || d[0] != 8) return j_err(j, "unsupported JPEG (only 8 bits per sample)");
     if (j->nc) return j_err(j, "invalid JPEG (two frames)");
     j->h = d[1] << 8 | d[2]; j->w = d[3] << 8 | d[4];
     const int nc = d[5];
-    if (!im_dims_ok((uint64_t)j->w, (uint64_t)j->h, err, cap)) return j_err(j, err);
+    if ((size_t)j->w * j->h > IM_MAX_JPEG || (size_t)j->w * j->h <= IM_MAX_PIX) { if (!im_dims_ok((uint64_t)j->w, (uint64_t)j->h, err, cap)) return j_err(j, err); }
     if ((nc != 1 && nc != 3 && nc != 4) || n < 6 + 3 * (size_t)nc) return j_err(j, "unsupported JPEG components");
     j->hmax = j->vmax = 1;
     for (int i = 0; i < nc; i++) {
@@ -339,7 +322,7 @@ static int jpeg_decode(const uint8_t *f, size_t n, Img *im, int dims_only, char 
                 d += sz; dn -= sz;
             }
         } else if (m == 0xDD) { if (dn >= 2) j->restart = d[0] << 8 | d[1]; }
-        else if (m == 0xE1) j_exif(j, d, dn);
+        else if (m == 0xE1) { if (dn > 6 && !memcmp(d, "Exif\0\0", 6)) { const int o = im_exif_orient(d + 6, dn - 6); if (o > 1) j->orient = o; } }
         else if (m == 0xEE) { if (dn >= 12 && !memcmp(d, "Adobe", 5)) j->adobe = d[11]; }
         else if (m == 0xDA) {
             const int ns = dn ? d[0] : 0;
@@ -374,15 +357,35 @@ static int jpeg_decode(const uint8_t *f, size_t n, Img *im, int dims_only, char 
     if (ok && !j->nc) ok = j_err(j, "JPEG without image data");
     if (ok && !dims_only && !j->scans) ok = j_err(j, "JPEG without image data");
     const int swap = j->orient >= 5;
+    int sc = 1;
+    if (ok) {
+        im->ow = swap ? j->h : j->w; im->oh = swap ? j->w : j->h;
+        while (sc < 8 && (size_t)(j->w / sc) * (j->h / sc) > IM_JPEG_FULL) sc *= 2;
+        j->w = (j->w + sc - 1) / sc; j->h = (j->h + sc - 1) / sc;
+    }
     if (ok) { im->w = swap ? j->h : j->w; im->h = swap ? j->w : j->h; }
     if (ok && !dims_only) {
         for (int i = 0; ok && i < j->nc; i++) {
             JComp *c = &j->c[i];
             if (!j->qok[c->tq]) { ok = j_err(j, "JPEG without a quantization table"); break; }
-            c->px = malloc(c->stride * c->bh * 8);
+            int sx = sc, sy = sc;      /* o croma ja guardado com metade do lado reduz menos (4:2:0 na metade: nada), senao perderia nitidez duas vezes */
+            while (sx > 1 && j->hmax % (c->hs * 2) == 0) { sx /= 2; c->hs *= 2; }
+            while (sy > 1 && j->vmax % (c->vs * 2) == 0) { sy /= 2; c->vs *= 2; }
+            const int bw = 8 / sx, bh = 8 / sy;      /* lados do bloco na saida */
+            c->w = (c->w + sx - 1) / sx; c->h = (c->h + sy - 1) / sy; c->stride = (size_t)c->bw * bw;
+            c->px = malloc(c->stride * c->bh * bh);
             if (!c->px) { ok = j_err(j, "out of memory for the image"); break; }
-            for (int by = 0; by < c->bh; by++) for (int bx = 0; bx < c->bw; bx++)
-                j_idct(c->co + ((size_t)by * c->bw + bx) * 64, j->q[c->tq], c->px + (size_t)by * 8 * c->stride + (size_t)bx * 8, c->stride);
+            for (int by = 0; by < c->bh; by++) for (int bx = 0; bx < c->bw; bx++) {
+                const int16_t *co = c->co + ((size_t)by * c->bw + bx) * 64;
+                uint8_t *o = c->px + (size_t)by * bh * c->stride + (size_t)bx * bw, t[64];
+                if (sx == 1 && sy == 1) { j_idct(co, j->q[c->tq], o, c->stride); continue; }
+                j_idct(co, j->q[c->tq], t, 8);
+                for (int y = 0; y < bh; y++) for (int x = 0; x < bw; x++) {
+                    int s = sx * sy / 2;
+                    for (int v = 0; v < sy; v++) for (int u = 0; u < sx; u++) s += t[(y * sy + v) * 8 + x * sx + u];
+                    o[(size_t)y * c->stride + x] = (uint8_t)(s / (sx * sy));
+                }
+            }
             free(c->co); c->co = NULL;
         }
         im->rgb = ok ? malloc((size_t)j->w * j->h * 3) : NULL;
@@ -409,16 +412,8 @@ static int jpeg_decode(const uint8_t *f, size_t n, Img *im, int dims_only, char 
                     if (j->adobe < 0) { r = 255 - r; g = 255 - g; b = 255 - b; k = 255 - k; }
                     r = (r * k + 127) / 255; g = (g * k + 127) / 255; b = (b * k + 127) / 255;
                 }
-                int ox = x, oy = y;
-                switch (j->orient) {
-                case 2: ox = j->w - 1 - x; break;
-                case 3: ox = j->w - 1 - x; oy = j->h - 1 - y; break;
-                case 4: oy = j->h - 1 - y; break;
-                case 5: ox = y; oy = x; break;
-                case 6: ox = j->h - 1 - y; oy = x; break;
-                case 7: ox = j->h - 1 - y; oy = j->w - 1 - x; break;
-                case 8: ox = y; oy = j->w - 1 - x; break;
-                }
+                int ox, oy;
+                im_orient_xy(j->orient, j->w, j->h, x, y, &ox, &oy);
                 uint8_t *o = im->rgb + ((size_t)oy * im->w + ox) * 3;
                 o[0] = (uint8_t)r; o[1] = (uint8_t)g; o[2] = (uint8_t)b;
             }
@@ -438,16 +433,31 @@ static const char *img_kind(const uint8_t *f, size_t n) {
     if (n >= 3 && f[0] == 0xFF && f[1] == 0xD8 && f[2] == 0xFF) return "jpeg";
     if (n >= 2 && f[0] == 'B' && f[1] == 'M') return "bmp";
     if (n >= 12 && !memcmp(f, "RIFF", 4) && !memcmp(f + 8, "WEBP", 4)) return "webp";
-    if (n >= 4 && !memcmp(f, "GIF8", 4)) return "gif";
+    if (n >= 4 && !memcmp(f, "GIF8", 4)) return "GIF";
+    if (n >= 4 && (!memcmp(f, "II*\0", 4) || !memcmp(f, "MM\0*", 4))) return "TIFF";
+    if (n >= 12 && !memcmp(f + 4, "ftyp", 4)) {      /* fotos de celular em HEIF: o conteudo e video comprimido, fora do alcance deste leitor */
+        if (!memcmp(f + 8, "avif", 4) || !memcmp(f + 8, "avis", 4)) return "AVIF";
+        if (!memcmp(f + 8, "hei", 3) || !memcmp(f + 8, "hev", 3) || !memcmp(f + 8, "mif1", 4) || !memcmp(f + 8, "msf1", 4)) return "HEIC";
+    }
     return NULL;
 }
-static int img_decode(const uint8_t *f, size_t n, Img *im, int dims_only, char *err, size_t cap) {
-    memset(im, 0, sizeof *im);
+static int img_decode_in(const uint8_t *f, size_t n, Img *im, int dims_only, char *err, size_t cap) {
     if (n > IM_MAX_FILE) return im_fail(err, cap, "image file is too large (limit 64 MB)");
     const char *k = img_kind(f, n);
     if (k && *k == 'p') return png_decode(f, n, im, dims_only, err, cap);
     if (k && *k == 'j') return jpeg_decode(f, n, im, dims_only, err, cap);
     if (k && *k == 'b') return bmp_decode(f, n, im, dims_only, err, cap);
-    if (k) { snprintf(err, cap, "%s images are not supported (PNG, JPEG and BMP are); convert it first", k); return 0; }
-    return im_fail(err, cap, "not an image file this reader knows (PNG, JPEG, BMP)");
+    if (k && *k == 'w') return webp_decode(f, n, im, dims_only, err, cap);
+    if (k) {
+        snprintf(err, cap, "%s images are not supported (JPEG, PNG, WebP and BMP are); convert it first, for example: %s", k,
+                 *k == 'H' ? "heif-convert photo.heic photo.jpg" : *k == 'A' ? "avifdec photo.avif photo.png" : "ffmpeg -i picture -frames:v 1 picture.png");
+        return 0;
+    }
+    return im_fail(err, cap, "not an image file this reader knows (JPEG, PNG, WebP, BMP)");
+}
+static int img_decode(const uint8_t *f, size_t n, Img *im, int dims_only, char *err, size_t cap) {
+    memset(im, 0, sizeof *im);
+    if (!img_decode_in(f, n, im, dims_only, err, cap)) return 0;
+    if (!im->ow) { im->ow = im->w; im->oh = im->h; }
+    return 1;
 }

@@ -173,6 +173,9 @@ static pid_t ctb_spawn(const char *script, const char *log, CtbPty *t, int sudo)
     if (pid == 0) {
         setsid();
         signal(SIGPIPE, SIG_DFL);
+        /* quando o shell (dono do terminal) acaba, o sistema manda SIGHUP ao grupo dele: matava o servidor deixado com `&`. No fim da sessao
+         * quem encerra e o vigia (reaper.c), pelo grupo */
+        signal(SIGHUP, SIG_IGN);
         if (s >= 0) { ioctl(s, TIOCSCTTY, 0); dup2(s, 0); dup2(s, 1); dup2(s, 2); if (s > 2) close(s); }
         else { if (dn >= 0) dup2(dn, 0); dup2(lf, 1); dup2(lf, 2); }
         if (lf > 2) close(lf);
@@ -1253,13 +1256,13 @@ static int ctb_task_id(const char *id) {
 static const char CT_TASKSTOP_REQ[] = "\"task_id\"";
 static void ct_taskstop(const char *js, const char *end, char *out, size_t cap) {
     char *id = ct_str(js, end, "task_id");
-    const int n = ctb_task_id(id);
+    const int n = ctb_task_id(id), none = !id || !*id;
     free(id);
     for (int i = 0; i < JOB_N; i++) job_poll(&g_jobs[i]);
     Job *j = NULL;
     for (int i = 0; i < JOB_N; i++) if (n && g_jobs[i].id == n) j = &g_jobs[i];
     if (!j) {
-        size_t o = (size_t)snprintf(out, cap, n ? "error: there is no task %d." : "error: task_id must be the NUMBER of the task (the ID in the result that started it), not the command.", n);
+        size_t o = (size_t)snprintf(out, cap, none ? "error: missing task_id." : n ? "error: there is no task %d." : "error: task_id must be the NUMBER of the task (the ID in the result that started it), not the command.", n);
         int k = 0;
         for (int i = 0; i < JOB_N && o + 300 < cap; i++) if (g_jobs[i].id && !g_jobs[i].done) o += (size_t)snprintf(out + o, cap - o, "%s %d (%s)", k++ ? "," : " Running tasks:", g_jobs[i].id, g_jobs[i].cmd);
         if (!k && o < cap) snprintf(out + o, cap - o, " No background task is running.");

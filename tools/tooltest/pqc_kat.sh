@@ -14,5 +14,5 @@ for n in ML-KEM-keyGen-FIPS203 ML-KEM-encapDecap-FIPS203 ML-DSA-keyGen-FIPS204 M
 done
 # os .json vem de fora: o conversor roda isolado (-I) e so le a pasta dada
 [ -s "$D/vectors.txt" ] || python3 -I tools/tooltest/pqc_vectors.py "$D/vec" > "$D/vectors.txt" || exit 2
-${CC:-gcc} -O2 -o "$D/pqc_kat" tools/tooltest/pqc_kat.c || exit 2
+${CC:-gcc} -O2 -I src -o "$D/pqc_kat" tools/tooltest/pqc_kat.c || exit 2
 exec "$D/pqc_kat" "$D/vectors.txt" "$FILTER" "$SLOW"

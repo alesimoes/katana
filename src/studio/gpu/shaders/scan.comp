@@ -1,0 +1,16 @@
+#version 460
+// soma de prefixos: pass 0 soma blocos de 1024, pass 1 soma os blocos (um grupo por vez em cadeia), pass 2 espalha
+#include "common.glsl"
+layout(local_size_x = 256) in;
+layout(set = 0, binding = 0, std430) buffer N { uint cnt[]; };
+layout(set = 0, binding = 1, std430) buffer B { uint blk[]; };      // blk[0]: total
+layout(push_constant) uniform PC { uint n; int pass; };
+shared uint v[1024];
+void main() {
+    uint g = gl_WorkGroupID.x, l = gl_LocalInvocationIndex;
+    if (pass == 1) { if (g > 0 || l > 0) return; uint nb = (n + 1023) / 1024, s = 0; for (uint i = 0; i < nb; i++) { uint t = blk[i + 1]; blk[i + 1] = s; s += t; } blk[0] = s; return; }
+    for (uint k = 0; k < 4; k++) { uint i = g * 1024 + k * 256 + l; v[k * 256 + l] = i < n ? cnt[i] : 0; } barrier();
+    if (pass == 0) { for (uint m = 512; m > 0; m >>= 1) { for (uint k = 0; k < 4; k++) { uint i = k * 256 + l; if (i < m) v[i] += v[i + m]; } barrier(); } if (l == 0) blk[g + 1] = v[0]; return; }
+    for (uint m = 1; m < 1024; m <<= 1) { for (uint k = 0; k < 2; k++) { uint i = k * 256 + l, lo = i & (m - 1), hi = (i ^ lo) << 1; v[hi | m | lo] += v[hi | (m - 1)]; } barrier(); }
+    uint b = blk[g + 1]; for (uint k = 0; k < 4; k++) { uint e = k * 256 + l, i = g * 1024 + e; if (i < n) cnt[i] = b + (e > 0 ? v[e - 1] : 0); }
+}

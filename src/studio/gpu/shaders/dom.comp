@@ -1,0 +1,24 @@
+#version 460
+// mapa de opacidade em profundidade: passada 0 acha o z do primeiro fio, passada 1 soma os fios por camada (1/1024 de fio)
+#include "common.glsl"
+layout(local_size_x = 64) in;
+FRAME(0)
+layout(set = 0, binding = 1, std430) readonly buffer P { vec4 pt[]; };
+layout(set = 0, binding = 2, std430) buffer Z { uint dz[]; };
+layout(set = 0, binding = 3, std430) buffer L { uint dl[]; };
+layout(push_constant) uniform PC { int first, l, pass; };
+void main() {
+    int id = int(gl_GlobalInvocationID.x) + first, np = f.cnt.y, n = f.img.w; if (id >= f.cnt.x) return; Light q = f.light[l]; float tx = 2 * q.col.w / float(n); uint base = uint(l) * uint(n) * uint(n); vec3 pa = vec3(0);
+    float th[8]; for (int k = 0; k < 8; k++) { float v = float(k + 1) / 8; th[k] = f.alpha.z * v * sqrt(v); }
+    for (int k = 0; k < np; k++) {
+        vec4 p = pt[id * np + k]; vec3 b = vec3(((dot(p.xyz, q.r.xyz) - q.r.w) / q.col.w * .5 + .5) * n, ((dot(p.xyz, q.u.xyz) - q.u.w) / q.col.w * .5 + .5) * n, dot(p.xyz, q.f.xyz) - q.f.w);
+        if (k > 0) {
+            float len = distance(pa.xy, b.xy); int N = int(ceil(len)) + 1; float w = pt[id * np + k - 1].w + p.w; uint cov = uint(len * w * f.z.z / tx / float(N) * 1024.0 + rnd(uint(id), uint(k)));
+            for (int i = 0; i < N; i++) {
+                vec3 c = mix(pa, b, (float(i) + .5) / float(N)); ivec2 e = ivec2(floor(c.xy)); if (any(lessThan(e, ivec2(0))) || any(greaterThanEqual(e, ivec2(n)))) continue; uint o = base + uint(e.y * n + e.x);
+                if (pass == 0) atomicMin(dz[o], floatBitsToUint(max(c.z, 1e-6))); else { float z0 = uintBitsToFloat(dz[o]); for (int j = 7; j >= 0 && c.z <= z0 + th[j]; j--) atomicAdd(dl[o * 8 + uint(j)], cov); }
+            }
+        }
+        pa = b;
+    }
+}
