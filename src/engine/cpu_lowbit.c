@@ -9,12 +9,28 @@
    tem escala f16 propria por 32/64 pesos: uma conversao por grupo de 32.
    Em lote (prompt) a linha de pesos e decodificada uma vez e multiplicada pelas ativacoes de ate 8 tokens.
    KATANA_LOWBIT=0 desliga (volta ao caminho em float), 1 = AVX2, 2 = VNNI 256 bits, 3 = AVX-512 (padrao quando a CPU
-   tem AVX-512 VNNI; KATANA_LOWBIT_TILE=0 tira o bloco de 4 tokens do lote). O erro e o da quantizacao da ativacao em 16 bits, como nos tipos K. */
+   tem AVX-512 VNNI; KATANA_LOWBIT_TILE=0 tira o bloco de 4 tokens do lote). O erro e o da quantizacao da ativacao em 16 bits, como nos tipos K.
+   O modo 2 tem duas codificacoes da mesma instrucao: EVEX (AVX-512 VL + VNNI) e VEX (AVX-VNNI, dos Intel hibridos sem
+   AVX-512). Numa CPU com AVX-VNNI e sem AVX-512 o padrao e o modo 2 em VEX; os modos 1 e 2 dao o mesmo resultado bit a
+   bit (madd + soma e dpwssd fazem a mesma soma inteira). KATANA_LOWBIT_VEX=1 escolhe a codificacao VEX quando ha as duas.
+   No ARM (AArch64 com a ativacao de 16 bits pronta, hoje so na compilacao com dotprod) o caminho e o NEON de
+   cpu_lowbit_port.c, com o mesmo resultado bit a bit dos modos 1 e 2. */
 #define LB_MAXB 32      /* tokens por grupo no produto em lote */
+/* tipos tratados (mascara de bits: lowbit_ok esta no caminho de todo produto, tem que custar quase nada) */
+#define LB_MASK ((1ull << T_IQ2_XXS) | (1ull << T_IQ2_XS) | (1ull << T_IQ3_XXS) | (1ull << T_IQ4_NL) | (1ull << T_IQ3_S) | \
+                 (1ull << T_IQ2_S) | (1ull << T_IQ4_XS) | (1ull << T_Q2_0))
+#include "cpu_lowbit_port.c"      /* C puro (referencia do teste de igualdade) e NEON */
 #if defined(__GNUC__) && defined(__x86_64__) && defined(__AVX2__)
 #define HAVE_LOWBIT 1
 #define LB_512 __attribute__((target("avx2,fma,f16c,avx512f,avx512bw,avx512vl,avx512vnni")))
 #define LB_256 __attribute__((target("avx2,fma,f16c,avx512f,avx512bw,avx512vl,avx512vnni")))
+/* AVX-VNNI (VEX): precisa de um compilador que conheca a extensao */
+#if (defined(__clang__) && __clang_major__ >= 12) || (!defined(__clang__) && __GNUC__ >= 11)
+#define LB_HAVE_AVN 1
+#define LB_AVN __attribute__((target("avx2,fma,f16c,avxvnni")))
+#else
+#define LB_HAVE_AVN 0
+#endif
 
 typedef void (*LbDec)(const uint8_t *src, int16_t *w, float *f, int n);
 typedef struct { uint32_t type; int unit, ub, fold; LbDec dec, dec5; } LbT;     /* dec5: decodificador AVX-512 (modo 3) */
@@ -272,21 +288,22 @@ static const LbT *lb_by_type(uint32_t type) {
 
 static int lb_mode_v = -1;
 static int lb_tile = 1;     /* lote em AVX-512 com 4 tokens por vez */
+static int lb_vex;          /* modo 2 pela codificacao VEX (AVX-VNNI) em vez da EVEX */
 static int lb_mode(void) {
     if (lb_mode_v >= 0) return lb_mode_v;
-    __builtin_cpu_init();
+    __builtin_cpu_init();       /* outros arquivos consultam __builtin_cpu_supports depois de lb_mode() */
+    const CpuFeat *cf = cpu_feat();
+    const int avn = LB_HAVE_AVN && cf->avxvnni;
     int m = 1;
-    if (__builtin_cpu_supports("avx512vnni") && __builtin_cpu_supports("avx512vl") && __builtin_cpu_supports("avx512bw") &&
-        __builtin_cpu_supports("avx512f")) m = 3;       /* medido: o AVX-512 (decodificacao e produto) vence o de 256 bits na maioria dos tipos */
+    if (cf->avx512vnni) m = 3;       /* medido: o AVX-512 (decodificacao e produto) vence o de 256 bits na maioria dos tipos */
+    else if (avn) m = 2;             /* Intel hibrido: VNNI de 256 bits em VEX (nao medido: nao ha uma CPU dessas aqui) */
+    lb_vex = avn && (!cf->avx512vnni || (getenv("KATANA_LOWBIT_VEX") && atoi(getenv("KATANA_LOWBIT_VEX")) != 0));
     const char *e = getenv("KATANA_LOWBIT");
-    if (e) { const int v = atoi(e); if (v == 0) m = 0; else if (v == 1) m = 1; else if (m >= 2 && v <= 3) m = v; }
+    if (e) { const int v = atoi(e); if (v == 0) m = 0; else if (v >= 1 && v <= m) m = v; }
     if (getenv("KATANA_LOWBIT_TILE")) lb_tile = atoi(getenv("KATANA_LOWBIT_TILE")) != 0;
     lb_mode_v = m;
     return m;
 }
-/* tipos tratados (mascara de bits: lowbit_ok esta no caminho de todo produto, tem que custar quase nada) */
-#define LB_MASK ((1ull << T_IQ2_XXS) | (1ull << T_IQ2_XS) | (1ull << T_IQ3_XXS) | (1ull << T_IQ4_NL) | (1ull << T_IQ3_S) | \
-                 (1ull << T_IQ2_S) | (1ull << T_IQ4_XS) | (1ull << T_Q2_0))
 static int lowbit_ok(uint32_t type) { return type < 64 && ((LB_MASK >> type) & 1) && lb_mode() > 0; }
 
 /* o corpo dos produtos, igual para as tres larguras: DOT(p, w, x) soma em p os produtos de 32 pesos por 32 ativacoes */
@@ -344,6 +361,13 @@ ATTR static void NAME##_b(const LbT *T, const uint8_t *row, XQ *xqs, int t0, int
 #define LB_DOT_V512(p, w, x) _mm512_dpwssd_epi32(p, _mm512_loadu_si512((const void *)(w)), _mm512_loadu_si512((const void *)(x)))
 LB_ROW(lb_row_avx2, , LB_D2, __m256i, __m256, _mm256_setzero_si256(), _mm256_setzero_ps(), LB_DOT_AVX2, _mm256_cvtepi32_ps, _mm256_fmadd_ps, _mm256_set1_ps, hsum256)
 LB_ROW(lb_row_v256, LB_256, LB_D2, __m256i, __m256, _mm256_setzero_si256(), _mm256_setzero_ps(), LB_DOT_V256, _mm256_cvtepi32_ps, _mm256_fmadd_ps, _mm256_set1_ps, hsum256)
+#if LB_HAVE_AVN
+#define LB_DOT_AVN(p, w, x) _mm256_dpwssd_avx_epi32(_mm256_dpwssd_avx_epi32(p, LB_L(w), LB_L(x)), LB_L((w) + 16), LB_L((x) + 16))
+LB_ROW(lb_row_avn, LB_AVN, LB_D2, __m256i, __m256, _mm256_setzero_si256(), _mm256_setzero_ps(), LB_DOT_AVN, _mm256_cvtepi32_ps, _mm256_fmadd_ps, _mm256_set1_ps, hsum256)
+#else
+#define lb_row_avn lb_row_avx2
+#define lb_row_avn_b lb_row_avx2_b
+#endif
 LB_ROW(lb_row_v512, LB_512, LB_D5, __m512i, __m512, _mm512_setzero_si512(), _mm512_setzero_ps(), LB_DOT_V512, _mm512_cvtepi32_ps, _mm512_fmadd_ps, _mm512_set1_ps, _mm512_reduce_add_ps)
 
 /* lote em AVX-512 com 4 tokens por vez: cada vetor de pesos (carregado uma vez) serve a 4 produtos independentes */
@@ -409,7 +433,7 @@ static float lowbit_dot(const Mat *W, const uint8_t *row, int cols) {
     const LbT *T = lb_by_type(W->type);
     switch (lb_mode_v) {
     case 3: return lb_row_v512(T, row, cols);
-    case 2: return lb_row_v256(T, row, cols);
+    case 2: return lb_vex ? lb_row_avn(T, row, cols) : lb_row_v256(T, row, cols);
     default: return lb_row_avx2(T, row, cols);
     }
 }
@@ -418,7 +442,7 @@ static void lowbit_dot_batch(const Mat *W, const uint8_t *row, XQ *xqs, int t0, 
     const LbT *T = lb_by_type(W->type);
     switch (lb_mode_v) {
     case 3: if (lb_tile) lb_row_v512_t(T, row, xqs, t0, t1, cols, out); else lb_row_v512_b(T, row, xqs, t0, t1, cols, out); break;
-    case 2: lb_row_v256_b(T, row, xqs, t0, t1, cols, out); break;
+    case 2: if (lb_vex) lb_row_avn_b(T, row, xqs, t0, t1, cols, out); else lb_row_v256_b(T, row, xqs, t0, t1, cols, out); break;
     default: lb_row_avx2_b(T, row, xqs, t0, t1, cols, out); break;
     }
 }
@@ -442,6 +466,42 @@ static float lowbit_bf16_dot(const uint8_t *row, const float *x, int cols) {
     for (; j < cols; j++) { uint16_t h; memcpy(&h, row + 2 * j, 2); s += bf16_to_f32(h) * x[j]; }
     return s;
 }
+#elif LBP_NEON && HAVE_INT_DOT
+/* AArch64 com a ativacao de 16 bits (xq.q) montada: NEON. HAVE_LOWBIT continua 0 porque nos outros arquivos ele marca
+   os ladrilhos AVX-512; aqui vale HAVE_LOWBIT_PORT. KATANA_LOWBIT=0 desliga; o modo 9 (C puro) so existe no teste. */
+#define HAVE_LOWBIT 0
+#define HAVE_LOWBIT_PORT 1
+static int lb_mode_v = -1;
+static int lb_mode(void) {
+    if (lb_mode_v >= 0) return lb_mode_v;
+    const char *e = getenv("KATANA_LOWBIT");
+    lb_mode_v = e && atoi(e) == 0 ? 0 : 1;
+    return lb_mode_v;
+}
+static int lowbit_ok(uint32_t type) { return type < 64 && ((LB_MASK >> type) & 1) && lb_mode() > 0; }
+static float lowbit_dot(const Mat *W, const uint8_t *row, int cols) {
+    const LbpT *T = lbp_by_type(W->type);
+    return lb_mode_v == 9 ? lbp_row(T, row, &xq, cols) : lbn_row(T, row, &xq, cols);
+}
+static void lowbit_dot_batch(const Mat *W, const uint8_t *row, XQ *xqs, int t0, int t1, int cols, float *out) {
+    const LbpT *T = lbp_by_type(W->type);
+    if (lb_mode_v == 9) lbp_row_b(T, row, xqs, t0, t1, cols, out); else lbn_row_b(T, row, xqs, t0, t1, cols, out);
+}
+/* BF16 em float: 4 acumuladores de 4 */
+static float lowbit_bf16_dot(const uint8_t *row, const float *x, int cols) {
+    float32x4_t a0 = vdupq_n_f32(0.0f), a1 = a0, a2 = a0, a3 = a0;
+    int j = 0;
+    for (; j + 16 <= cols; j += 16) {
+        const uint16x8_t h0 = vld1q_u16((const uint16_t *)(const void *)(row + 2 * j)), h1 = vld1q_u16((const uint16_t *)(const void *)(row + 2 * j + 16));
+        a0 = vfmaq_f32(a0, vreinterpretq_f32_u32(vshll_n_u16(vget_low_u16(h0), 16)), vld1q_f32(x + j));
+        a1 = vfmaq_f32(a1, vreinterpretq_f32_u32(vshll_high_n_u16(h0, 16)), vld1q_f32(x + j + 4));
+        a2 = vfmaq_f32(a2, vreinterpretq_f32_u32(vshll_n_u16(vget_low_u16(h1), 16)), vld1q_f32(x + j + 8));
+        a3 = vfmaq_f32(a3, vreinterpretq_f32_u32(vshll_high_n_u16(h1, 16)), vld1q_f32(x + j + 12));
+    }
+    float s = vaddvq_f32(vaddq_f32(vaddq_f32(a0, a1), vaddq_f32(a2, a3)));
+    for (; j < cols; j++) { uint16_t h; memcpy(&h, row + 2 * j, 2); s += bf16_to_f32(h) * x[j]; }
+    return s;
+}
 #else
 #define HAVE_LOWBIT 0
 static int lowbit_ok(uint32_t type) { (void)type; return 0; }
@@ -453,4 +513,8 @@ static void lowbit_dot_batch(const Mat *W, const uint8_t *row, XQ *xqs, int t0, 
     (void)W; (void)row; (void)xqs; (void)t0; (void)t1; (void)cols; (void)out;
 }
 #endif
+#ifndef HAVE_LOWBIT_PORT
+#define HAVE_LOWBIT_PORT 0
+#endif
+#include "cpu_lowbit_eq.c"        /* teste de igualdade bit a bit entre o C puro e cada caminho vetorial */
 #include "cpu_lowbit_test.c"      /* katana lbtest: conferencia e medidas */

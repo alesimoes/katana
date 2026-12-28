@@ -1177,6 +1177,20 @@ runaway generation of 10.13 while it was happening).
   I/O (expert cache hit rate, read pattern). More NEON beyond that is unlikely to change Qwen3.6 tok/s while
   reads dominate; it matters for models that fit in RAM (GLM-4.7-Flash hits, Granite).
 
+## CPU features at run time, AVX-VNNI, P and E cores, low-bit types on ARM (2026-12-28, NOT measured)
+
+- `src/engine/cpu_feat.c`: one read of CPUID and XCR0 (x86) or the hwcaps (ARM), plus the kinds of core from sysfs.
+- **AVX-VNNI** (`cpu_lowbit.c`): the 256-bit VNNI product in its VEX form, for Intel parts without AVX-512. It is mode 2
+  there; the result equals the AVX2 path bit for bit by construction (same integer sum).
+- **Hybrid CPUs, Linux** (`base.c`): one thread per physical core, kept on the P set or the E set; the main thread is free.
+  This also applies to ARM parts with two or more core capacities.
+- **ARM** (`cpu_lowbit_port.c`): IQ2, IQ3, IQ4 and Q2_0 products and the BF16 product in NEON, in builds with DotProd.
+- `katana lbtest` starts with an equality test of every path against plain C (`cpu_lowbit_eq.c`).
+- **Still open on ARM**: DotProd and I8MM of `cpu_kernels.c` are chosen when compiling, so an ARMv8.0 build keeps the float
+  path; `mm_n.c`, `qwen4exp.c`, `vision/tensor.c`, `render/` and `train_kernels.c` are scalar there. On hybrid Intel, the
+  Q4_K to Q8_0 kernels of `cpu_kernels.c` still use AVX2 (their VNNI form is AVX-512 VL only). The Vulkan path of
+  qwen4exp needs subgroups of 32.
+
 ## Large CPU prefill chunks for qwen35moe: measured, not merged (2026-12-04)
 
 Branch commit `9bba531` (`KATANA_PREFILL_BATCH`, chunks up to 256 tokens in `qn_layers_n`) was measured on the owner's

@@ -490,6 +490,8 @@ Most useful environment variables; the full list is in [`docs/handoff.md`](docs/
 | `KATANA_CALL_FIELD_MAX=N` | token limit of every tool-call argument (default per argument: 16384 file contents, 4096 commands and prompts, 1024 the rest; 0 = no limit) |
 | `KATANA_KV16=0/1` | force the KV cache to float32 or float16 |
 | `KATANA_THREADS=N` | CPU threads |
+| `KATANA_CORES=p` or `all` | hybrid CPU (Linux): use only the performance cores, or ignore the kinds of core (default: one thread per physical core, each kept on its kind) |
+| `KATANA_CPU_OFF=name,name` | ignore CPU extensions in the low-bit kernels (`avx512`, `avx512vnni`, `avxvnni`, ...) or the kinds of core (`hybrid`) |
 | `KATANA_EXPERT_MB` | MoE: cap the expert cache in VRAM |
 | `KATANA_SWAP` | MoE: how much hotter than the coldest resident an expert must be to take its slot |
 | `KATANA_NOHEAT=1` | MoE: do not save or read heat between sessions |

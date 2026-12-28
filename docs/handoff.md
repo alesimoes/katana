@@ -21,6 +21,12 @@ Branch `worktree-agent-a587c19e898863a50`, not merged. Details in `docs/new-mode
 - Next: slots in the file's own low-bit format with a `q4mv`-style pair kernel (about 0.8 GB minimum instead of 2.5 GB), then
   one generation run of the real file on CPU and card.
 
+## Update (2026-12-28, engine on ARM, AMD and hybrid Intel; nothing measured)
+
+CPU features read at run time, AVX-VNNI, threads split by P and E cores, low-bit types in NEON: `docs/optimization-roadmap.md`, "CPU features at run time".
+Checked: `katana lbtest` equal bit for bit on x86 (AVX2, VNNI 256) and on ARM in emulation (DotProd and I8MM builds); an ARMv8.0 build compiles and runs.
+Not run: the AVX-VNNI path (no such CPU here), a real hybrid CPU (the split was checked with a simulated sysfs), ARM hardware, a real model.
+
 ## Update (2026-12-27, poker table against bots)
 
 `katana game poker` opens a finished browser game, `data/game/poker/`: Hold'em with 2 to 9 seats, cash or tournament, eight bot styles, advice,
