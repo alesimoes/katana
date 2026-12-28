@@ -5,6 +5,48 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-27, one implementation per cryptographic primitive)
+
+SHA-1/2/3, Keccak, HMAC, HKDF, PBKDF2 and scrypt live only in `src/compute/hash.c` and `kdf.c`, ChaCha20 in `aead.c`, the system random source in
+`cybase.c`, the 64-bit word loops and the Montgomery step in `cymp.c`. `cybase.c`, `hash.c`, `kdf.c` and `cymp.c` are included before `engine/shards.c`;
+`auth/prim.c`, `pq_hash.c`, `chain_base.c`, `adv_base.c`, `adv_bn.c` and the modular power of `Calc` only give them other names. Still duplicated:
+the free-size integers of `Calc` (`compute/bigint.c`, arena) and `src/math/bigint.c` (own memory, standalone build), three sets of Weierstrass curves
+(`ecc.c`, `auth/prim.c`, `adv_ec.c`) with ECDSA, RFC 6979 and hash to curve on top, RSA verification (`rsa.c`, `auth/prim.c`), the 256-bit division of
+`chain_base.c`, and the small GF(2^k) tables (each uses another polynomial).
+
+## Update (2026-12-27, L1 partial items without Vulkan)
+
+- Tool-call grammar now covers the GLM format (`docs/call-formats.md`); Harmony is still unconstrained.
+- Internal greedy generations (sub-agent, result note, both compaction summaries) run the loop guard with a history of
+  their own (`smp_side_begin`/`smp_side_end`).
+- Embedding uses go through `es_rank_use()` (table in `src/app/embsvc.c`, `docs/embedding-usage.md`); web search results
+  and page blocks gained budget variables.
+- `pull` no longer gets stuck on a `.part` larger than the expected file, and on Windows replaces an existing file.
+- `prepare` on a MoE whose experts are not quantized, with an expert arena asked for, no longer exits before writing the
+  profile: the bundle is skipped.
+- New checks: `katana catalogtest`, `tools/tooltest/modelfiles.sh`, `tools/tooltest/sampler.sh`. Nothing run with a real
+  model, nothing measured.
+
+## Update (2026-12-27, image input with Qwen4)
+
+Vision never turned on with Qwen4 (the architecture was not on the list, with no message). Now it does, with image positions
+in the sparse attention, the indexer and the n-grams, on the CPU and the card; checked on a tiny Qwen4 against the Python
+reference (`tools/tinymodel/qwen4exp_test.sh`, wrong-position mutations are caught). Also: WebP decoder, EXIF orientation in
+PNG and WebP, JPEG up to 220 MP, images kept across summaries and session resume, up to 8 images per message in the desktop.
+Details in `docs/vision.md`. The desktop stand-in selftest did not start since the default model became Qwen4 (its fake model
+file had the old name); fixed.
+Open, not caused by this work: `tools/visiontest/gpu.py` fails its three "attention on the GPU, one by one" cases on the tiny
+qwen35moe model (relative difference up to 7.6e-03, limit 1e-04, same best token), also without any image and also with the
+main checkout's build that does not have these changes.
+Not run: the real Qwen4 with its real projector (`models/mmproj-Qwen4-35B-A3B-F16.gguf`, already downloaded).
+
+## Update (2026-12-27, protections of `katana serve` and `katana web`)
+
+`src/app/netguard.c`: wrong keys limited and logged, deadlines and slot recovery against slow clients, proxied requests treated as remote, page cookie
+with its own value and expiry, warning when open to the network without TLS. What is left, including the proposal for a key in local mode (owner's
+decision), is in `docs/auth.md`. Checked with tiny models: `python3 tools/servertest/test_server.py --security ./katana`. Not run: Windows build, a real proxy.
+
+
 ## Update (2026-12-27, advanced mathematics in the binary: `AdvancedMath`)
 
 `src/math/` (own module, `x*` prefixes, no dependency on the rest of katana) and the tool `src/tools/advancedmath.c`: 72 operations over number
@@ -12,8 +54,6 @@ theory, abstract algebra, polynomials and Groebner bases, symbolic calculus, ell
 details in `docs/math.md`, depth matrix (base, upper, research) in `docs/compute/math-levels.md`. Checked without a model: `katana mathtest`
 233 known-answer cases and `tools/tooltest/advancedmath.sh` 12. Not run: a real model calling the tool; nothing measured. Follow-up: merge its
 big-integer and GF(p^k) code with the numeric layer of `src/compute/` (another branch) when both are on main.
-
-## Update (2026-12-27, a picture request starts from the previous picture)
 
 ## Update (2026-12-27, `Calc`: calculation engine inside the binary; no real model run)
 
@@ -56,8 +96,8 @@ Compiled and tested without a model; **nothing measured, no model run**. Details
 
 `src/auth/`, tools `AuthRef` and `AuthCheck`, `katana auth`, catalog `data/coder/auth/`; details, limits and the review of the server in
 `docs/auth.md`. Checked with `tools/tooltest/auth.sh` (42 checks on an `-O0` binary, and the vectors again with
-the release flags; the release binary compiles, but its run of the tool checks was still waiting for `tools/heavy.sh`). Not run: a real model choosing these tools. Next: point `prim.c` to `src/compute/` when
-it is merged, add Argon2id, and close item 1 of the server review.
+the release flags; the release binary compiles, but its run of the tool checks was still waiting for `tools/heavy.sh`). Not run: a real model choosing these tools. Next: add Argon2id (now in
+`src/compute/kdf.c`), and close item 1 of the server review.
 
 ## Update (2026-12-27, C and Rust programs for other systems)
 
@@ -99,16 +139,26 @@ Closes the two dialect items left open on 2026-12-05 and 2026-12-10. `docs/diale
 - To run with the real models: `katana dialecttest`, `katana dialect <model>` for each work model, a multi-turn agent
   session on Qwen4 with parallel calls, a sub-agent and a compaction; then the curriculum again and `traintest`.
 
+## Update (2026-12-27, Krea 2 from text to picture on the CPU)
+
+Branch `worktree-agent-ad6e265e91a854228`. Details in `docs/render.md`, section "Krea 2 Turbo".
+
+- `--engine krea` is connected: text encoder (`krea-convert-text`, `fxtext.c`), VAE decoder (`krea-vae convert`, `krvae.c`), sampler (`krgen.c`). Text to
+  image only. Every stage agrees with an independent numpy reference on tiny random models (`tools/tooltest/krea.sh`).
+- Fixed: the transformer read only Q4_K and Q5_K, and the real file is Q2_K, Q3_K and IQ4_XS, which would have become zeros without stopping.
+- **No picture was generated with the real weights.** Next, in order: confirm the chat template and the other points listed in `docs/render.md` against the
+  original pipeline; `katana render krea-convert-text models/krea2/Krea-2-Turbo models/krea2/gguf/krea2-text.gguf` (about 7.8 GB) and
+  `katana render krea-vae convert models/krea2/Krea-2-Turbo/vae models/krea2/gguf/krea2-vae.gguf`; one small picture; then the GPU path.
+
 ## Update (2026-12-27, masks for inpaint and outpaint; Krea 2 transformer on the CPU)
 
-Branch `worktree-agent-a9a72553b30434e52` (on top of the image-context branch). Details in `docs/render.md`, sections "Masks" and "Krea 2 Turbo: stage K1".
+Branch `worktree-agent-a9a72553b30434e52` (on top of the image-context branch). Details in `docs/render.md`, sections "Masks" and "Krea 2 Turbo".
 
 - `--mask`, `--mask-box`, `--outpaint` in `katana render generate` (Stable and FLUX) and `mask`, `region`, `expand` in `Render`: only the marked
   region is redrawn (`src/render/sdmask.c`). Checked without a model (`katana render mask selftest`, `tools/tooltest/render.sh`). **No real
   picture was generated.**
 - `src/render/krdit.c`: forward pass of the Krea 2 transformer on the CPU, checked on a tiny random model against a numpy reference
-  (`tools/tooltest/krea.sh`). **Nothing run with the real weights**; text encoder, VAE, sampler and GPU path are missing, `--engine krea` still
-  exits with code 3.
+  (`tools/tooltest/krea.sh`). **Nothing run with the real weights.** The rest of the engine: see the update above.
 - Next: generate one inpaint and one outpaint picture in each engine and look at them; get float32 reference tensors of the Krea pipeline before
   writing its next stages.
 
@@ -195,11 +245,22 @@ estimate with an upper bound of 0.8 ms/token on the short prompt.
   them), identity against the `12a5ede` binary, `q4bench` in one process (masks 8191 against 16383) and against the base
   binary. If neither gate resumes the card in under about 20 us there is no gain and the change is dropped.
 
+
+## Update (2026-12-27, agent tools run end to end without a model; WAKE and END markers)
+
+`tools/tooltest/e2e.sh` drives the real agent loop (tiny model, scripted teacher program). Fixed on the way:
+`SendMessage`/`Workflow` could never run a real sub-agent (`prompt` sent where `task` is read); a `SubagentHandback`
+report leaked into the next sub-agent; `EndConversation` kept generating and ran the rest of the turn; turns the agent
+starts by itself and the end of a conversation were invisible to desktop and web (markers `WAKE`, `END`). Not run with
+a real model.
+
+
 ## Update (2026-12-27, a picture request starts from the previous picture)
 
 `src/agent/images.c`, `from`/`strength`/`seed` in `Render`, recipe in the PNG, `/image`, desktop follow-up; details in `docs/render.md`. Checked
 without a real model or image engine: `render.sh` 71, `imageflow.sh` 10, desktop `--selftest-standin` (234). Not run: a real picture, a real model
 choosing `from`. The stand-in desktop test had been failing since the default model became Qwen4 (its fake model was named Qwen3.6); fixed.
+
 
 
 ## Update (2026-12-27, the 22% Qwen4 generation regression of 12-14 does not reproduce)

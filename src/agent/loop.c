@@ -812,7 +812,7 @@ static int agent(Model *m, int max_tokens, float temp) {
         if (cmd == 3) snprintf(line, sizeof line, "%s", g_ext_msg);      /* /init, /skill, /nome, /servidor:prompt: a mensagem vai ao modelo */
         else if (cmd) continue;
         if (first) ah_clear(&hist);
-        static char ureq[2000]; snprintf(ureq, sizeof ureq, "%.1999s", uioe_request_tail(line));      /* o pedido como o usuario o escreveu, antes de qualquer nota: o que o UIOE interpreta */
+        static char ureq[2000], uline[sizeof line]; snprintf(uline, sizeof uline, "%s", uioe_request_tail(line)); vis_strip_refs(uline); snprintf(ureq, sizeof ureq, "%.1999s", uline);      /* o pedido como o usuario o escreveu, antes de qualquer nota: o que o UIOE interpreta */
         grd_user(line);
         vis_user_images(line, sizeof line);      /* @image(CAMINHO): as imagens da mensagem (uma ou mais) viram marcas */
         /* bloco unico de contexto (agent/reqctx.c, docs/harness.md): o que o motor sabe sobre o pedido vai depois do texto do usuario, rotulado
@@ -1127,7 +1127,13 @@ static int agent(Model *m, int max_tokens, float temp) {
                 { Buf rb = {0}; trn_result(&rb, name, safe, sas, calls == 0); tl += (size_t)snprintf(text + tl, sizeof text - tl, "%s", rb.p); free(rb.p); }
                 buf_str(&tr, "[ferramenta "); buf_str(&tr, name); buf_str(&tr, "]\n");
                 calls++;
+                if (g_ct_end_conversation) break;      /* EndConversation: nenhuma chamada depois dela roda */
                 if (tl + 2 * TOOL_WEB + 2048 >= sizeof text) break;
+            }
+            if (g_ct_end_conversation) {      /* nao gera mais nada: os resultados entram no historico (a sessao gravada fica completa) e o pedido acaba */
+                const size_t h0 = g4 ? 0 : strlen(tf_end()) + strlen(tf_tool());
+                if (tl > h0) { ah_push(&hist, 't', text + h0, tl - h0); ah_push(&slog, 't', text + h0, tl - h0); }
+                break;
             }
             if (!calls) {
                 if (loop_reply_has_text(rp, g4, 0)) loop_reply_file(rp);

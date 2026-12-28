@@ -7,6 +7,7 @@
 #include <QElapsedTimer>
 #include <QProcess>
 #include <QSettings>
+#include <QUrl>
 #include <QVariantList>
 #include <functional>
 
@@ -129,7 +130,8 @@ class Backend : public QObject
     Q_PROPERTY(bool planMode READ planMode NOTIFY planModeChanged)        // modo plano: o agente so le ate o plano ser aprovado
     Q_PROPERTY(QVariantList catalog READ catalog NOTIFY catalogChanged)   // modelos que o aplicativo sabe baixar (katana catalog)
     Q_PROPERTY(QVariantMap machine READ machine NOTIFY catalogChanged)    // memoria, placa, disco livre (katana hw)
-    Q_PROPERTY(QString attachedImage READ attachedImage NOTIFY imageChanged)      // imagem anexada ao proximo envio ("" = nenhuma)
+    Q_PROPERTY(QString attachedImage READ attachedImage NOTIFY imageChanged)      // primeira imagem anexada ao proximo envio ("" = nenhuma)
+    Q_PROPERTY(QStringList attachedImages READ attachedImages NOTIFY imageChanged)      // todas as anexadas (ate 8)
     Q_PROPERTY(QString imageEngine READ imageEngine WRITE setImageEngine NOTIFY imageChanged)   // look (so olhar, conversar), stable ou flux
     Q_PROPERTY(int imageSize READ imageSize WRITE setImageSize NOTIFY imageChanged)   // largura da imagem gerada em 16:9: 1024 (a menor), 1280, 1600 ou 1920
     Q_PROPERTY(int imageSteps READ imageSteps WRITE setImageSteps NOTIFY imageChanged)   // passos do FLUX: de 1 a 8 (4 e o padrao do modelo)
@@ -246,8 +248,9 @@ public:
 
     Q_INVOKABLE void start(const QString &modelFile);
     Q_INVOKABLE bool send(const QString &text);
-    bool sendMsg(const QString &text, const QString &image);   // send com uma imagem para o agente olhar (@image no protocolo)
-    QString attachedImage() const { return m_attach; }
+    bool sendMsg(const QString &text, const QString &image);   // send com imagens (caminhos separados por \n) para o agente olhar (@image no protocolo)
+    QString attachedImage() const { return m_attach.value(0); }
+    QStringList attachedImages() const { return m_attach; }
     int imageSize() const;
     void setImageSize(int w);
     int imageSteps() const;
@@ -261,9 +264,11 @@ public:
     QString imageEngine() const { return m_imgEngine; }
     void setImageEngine(const QString &e);   // look (so olhar, padrao), stable ou flux; lembrado em ui.ini (imagemAcao)
     bool imageBusy() const { return m_imgProc != nullptr; }
-    Q_INVOKABLE bool attachImage(const QString &pathOrUrl);   // anexa uma imagem (caminho ou file://); false se nao for imagem legivel
+    Q_INVOKABLE bool attachImage(const QString &pathOrUrl);   // acrescenta uma imagem (caminho ou file://); false, com aviso, se nao for imagem legivel
     Q_INVOKABLE void clearImage();
-    Q_INVOKABLE bool pasteClipboardImage();                   // anexa a imagem da area de transferencia (se houver); false se nao houver
+    Q_INVOKABLE void removeImage(int i);
+    Q_INVOKABLE QUrl fileUrl(const QString &path) const { return QUrl::fromLocalFile(path); }   // nome com #, ? ou % numa miniatura
+    Q_INVOKABLE bool pasteClipboardImage();                   // anexa a imagem, ou os arquivos de imagem copiados, da area de transferencia; false se nao houver
     void reopenAgentAfterImage();                             // volta a abrir o agente fechado para liberar a placa
     Q_INVOKABLE bool sendImage(const QString &text);          // gera a imagem com `katana render generate`; com a acao "look" manda ao agente com a imagem anexada
     Q_INVOKABLE QString imageDir() const;                     // pasta das imagens geradas
@@ -288,7 +293,7 @@ public:
     QString workspace() const;
     bool workspaceTrusted() const { return m_wsTrusted; }
     Q_INVOKABLE bool enqueue(const QString &text);  // mensagem para depois: so enquanto o agente responde
-    Q_INVOKABLE bool steer(const QString &text);    // mensagem para o modelo agora, no meio do ciclo (\x01STEER): so enquanto o agente responde
+    Q_INVOKABLE bool steer(const QString &text, const QString &image = QString());    // mensagem para o modelo agora, no meio do ciclo (\x01STEER): so enquanto o agente responde
     Q_INVOKABLE void removeQueued(int i);
     Q_INVOKABLE void resumeQueue();                 // depois de Parar a fila fica pausada
     QStringList queue() const { return m_queue; }
@@ -377,6 +382,7 @@ private:
     void endRequest();
     void updateProgress();
     void syncPlanSess();
+    void selfStart();
     void markReady();
     void saveSession();
     void setTexts(const QString &status, const QString &error);
@@ -388,7 +394,8 @@ private:
 
     QString m_katana, m_modelsDir, m_home, m_sessDir;
     QString m_reloadModel;      // modelo do agente fechado para liberar a placa durante a imagem; volta a abrir quando a imagem termina
-    QString m_attach, m_imgEngine = QStringLiteral("look");
+    QStringList m_attach;
+    QString m_imgEngine = QStringLiteral("look");
     QProcess *m_imgProc = nullptr;
     QSettings *m_ui = nullptr;
     QVariantList m_models;
@@ -465,6 +472,8 @@ private:
     void drainQueue();
     QStringList m_specsActive, m_specsSkipped;
     QString m_engineVersion, m_engineChanges;
+    int m_wakeAhead = 0;       // turnos que o proprio agente comecou antes da mensagem pendente
+    QString m_endReason;       // EndConversation (marcador END)
     bool m_stopRequested = false;     // o usuario apertou Parar neste pedido: terminar sem texto e esperado
     bool m_testMode = false;
     QString m_lastOpened;
