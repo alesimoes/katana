@@ -46,6 +46,7 @@ Every tool has a test script in `tools/tooltest/` that runs it without a model
 | `src/defense/net/tool.c` | `NetDefense` (2026-12-27: one tool with `op`: audit of this machine, logs, captures, own intrusion rules, web code review, own site, threat model, attack catalog; `docs/network-defense.md`; module `netdefense`, needs `auth`: `katana module off netdefense` turns it off; `tools/tooltest/netdefense.sh`) | 169 |
 | `advancedmath.c` | `AdvancedMath` (2026-12-27: one tool, `op` plus that operation's arguments, over the exact math of `src/math/`, `docs/math.md`; `KATANA_MODULES=-math` turns it off; `tools/tooltest/advancedmath.sh`, which also runs the 233 cases of `katana mathtest`) | 12 |
 | `dissect.c`, over `src/forensic/` | `Dissect` (2026-12-27: any file bit by bit, read-only, with x86 and arm64 disassembly, `docs/forensic.md`; module `forensic`; `tools/forensictest/run.sh`; listed by name, not declared) | - |
+| `audit.c`, over `src/audit/` | `Audit` (2026-12-27: security and reliability defects in source code, read-only, `docs/audit.md`; module `audit`, also `katana audit`; `tools/audittest/run.sh`; listed by name, not declared) | - |
 
 Measured: the 1251 checks pass; `tools/traintest/run.sh` passes, including a whole-loop run with the tiny test model
 and the mock teacher with this set (Write, Edit, Bash with the working-directory reset, Grep).

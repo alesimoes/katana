@@ -37,5 +37,8 @@ tmp-pqc/
 tools/mathtest/mathtest
 tools/forensictest/forensictest
 tools/forensictest/forensictest-asan
+tools/audittest/audittest
+tools/audittest/audittest-asan
+tools/audittest/ign.inc
 tools/deformtest/deformtest
 nettest.*/
