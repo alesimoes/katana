@@ -32,6 +32,7 @@ The desktop app (`desktop-qt/`) needs Qt 6.5+ and CMake 3.21+ (`sh desktop-qt/bu
 | `src/studio/` | game studio: description to a playable, automatically tested game (`docs/studio/architecture.md`); page and rules in `data/studio/` |
 | `src/defense/` | defensive security: malware defence behind the `MalwareDefense` tool (`module.c`, `docs/malware.md`) and module `net/`, the `NetDefense` tool (`docs/network-defense.md`) |
 | `src/uioe/` | the layer before the model: interpret, classify, route, retrieve, build context |
+| `src/body/` | bodies of people and animals, clothes, character check (`katana body`, `docs/body/`); one entry, `all.c` |
 | `src/app/` | console, server, `main`, catalog and setup |
 | `src/render/`, `src/vision/` | image generation and image input |
 | `src/compute/` | advanced cryptography lab, study code (`katana advcrypto`, `docs/compute/crypto-advanced.md`) |

@@ -23,7 +23,7 @@ A local model has a short context, reads slowly, and is weak at long numeric wor
 | Part | Folder | Makes | Contract |
 |---|---|---|---|
 | Spine | `src/studio/*.c`, `data/studio/` | project, build, validation, automatic play, repair, tool, flow | this document |
-| Bodies | `src/body/` (anatomy, deform, motion, world, check) | people, animals, clothing, hair, their animation; urban and rural surroundings | GLB, section 4 |
+| Bodies | `src/body/` ([models.md](../body/models.md)) | people through the Blender plugin, animals from a model of the user, clothing and armor, a character check | GLB, section 4 |
 | Geometry | `src/studio/geo/` | mesh processing; its generated props, terrain and buildings are test data, not game assets ([asset rule](../studio.md)) | GLB |
 | Materials | `src/studio/mat/` | PBR materials and textures | GLB with embedded images |
 | Physics | `src/studio/phys/` | collision shapes, solver | `extras.collision`, section 3 |
@@ -155,7 +155,7 @@ Checked, all without a model: `sh tools/studiotest/run.sh` (the studio alone, co
 Not checked or not there:
 
 - **No language model has used it.** Whether the local model writes good descriptions is unknown.
-- Joined and reachable from a description: geometry, materials, physics, mechanics, audio, view and import (`sh tools/tooltest/studio_join.sh ./katana` makes one game with parts from them). Bodies are not joined.
+- Joined and reachable from a description: geometry, materials, physics, mechanics, audio, view and import (`sh tools/tooltest/studio_join.sh ./katana` makes one game with parts from them). Bodies are the module `body`, joined through the same plug.
 - Skinned models are drawn in their rest pose; animations inside a GLB are validated but not played.
 - The dead-end search and the simulated players have no comparison with people. Whether a game is fun or good looking is for the owner to judge.
 - Frame rate was not measured. Touch input was not tried on a device. Sound was not listened to.
