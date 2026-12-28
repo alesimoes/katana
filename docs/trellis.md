@@ -183,7 +183,11 @@ Honest size of what is left: items 4, 5 and 7 are each bigger than everything do
 ## Review (2026-12-28)
 
 Every point below was read again in the public code (TRELLIS.2, its sparse convolution library, the DINOv3 model code) and against
-the tensor shapes of the local files, by someone who did not write the C. No real weight was run.
+the tensor shapes of the flow checkpoints in `models/trellis2` and of the published structure decoder, by someone who did not write
+the C. No real weight was run.
+
+Not checked: the header of `models/dinov3/dino_f16.gguf` (shapes and `trellis2.dino.*` keys), and the values of the BF16 weights. BF16 to
+F16 is exact between 2^-17 and 65504; smaller values lose at most 2^-25, larger ones would become infinite.
 
 Confirmed: modulation order, q/k/v and k/v order, `[cos, sin]` and `t * 1000`, RoPE frequencies and unrotated remainder, `rms`,
 the norm epsilons, GELU forms, noise before the shape latent in the glued input; the image encoder's coordinates, frequencies, rotation
