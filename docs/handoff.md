@@ -14,7 +14,7 @@ Branch `worktree-agent-a587c19e898863a50`, not merged. Details in `docs/new-mode
   the GGUF; training, RAM snapshots and the SSD tier do not cover `qwen4exp`).
 - Block done: its routed experts (IQ3_XXS gate/up, Q2_0 down) had no card layout, so the expert slots were refused on
   any card. `gpu_kind`/`gpu_pack_row` now convert both to the exact 8-bit layout. `katana models` no longer says "CPU"
-  for `qwen4exp`.
+  for `qwen4exp`: it says card and CPU, with the experts on the card if they fit.
 - Checked on tiny models and random blocks only (`lbtest`, `qtest`, `qwen4exp_test.sh` with `--lowexp`). **Nothing was
   run or measured with the real file**; on the 4 GB card the slots still do not fit (dense parts 3259 MB, minimum slots
   2531 MB), so there the change has no effect yet.
