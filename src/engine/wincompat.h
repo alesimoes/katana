@@ -468,6 +468,23 @@ static inline ssize_t readlink(const char *p, char *out, size_t cap) {
     for (DWORD i = 0; i < n; i++) if (out[i] == '\\') out[i] = '/';
     return (ssize_t)n;
 }
+/* bibliotecas carregadas em execucao, com o nome que elas tem no Linux trocado pelo daqui */
+#define RTLD_NOW 0
+#define RTLD_LAZY 0
+#define RTLD_LOCAL 0
+#define RTLD_GLOBAL 0
+static inline void *dlopen(const char *name, int fl) { (void)fl; return (void *)LoadLibraryA(!strncmp(name, "libvulkan.so", 12) ? "vulkan-1.dll" : name); }
+static inline void *dlsym(void *lib, const char *name) { return (void *)(uintptr_t)GetProcAddress((HMODULE)lib, name); }
+static inline int dlclose(void *lib) { return FreeLibrary((HMODULE)lib) ? 0 : -1; }
+static inline char *dlerror(void) { static char e[60]; snprintf(e, sizeof e, "error %lu", (unsigned long)GetLastError()); return e; }
+/* fnmatch: * e ?, sem diferenca de maiusculas (como os nomes de arquivo daqui); 0 = casou. Classes [...] nao sao usadas no codigo */
+static inline int fnmatch(const char *p, const char *s, int fl) {
+    for (; *p; p++, s++) {
+        if (*p == '*') { for (;; s++) { if (!fnmatch(p + 1, s, fl)) return 0; if (!*s) return 1; } }
+        if (!*s || (*p != '?' && tolower((unsigned char)*p) != tolower((unsigned char)*s))) return 1;
+    }
+    return *s != 0;
+}
 /* dirent sobre FindFirstFileA */
 #define DT_UNKNOWN 0
 #define DT_DIR 4

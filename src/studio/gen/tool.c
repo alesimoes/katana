@@ -13,12 +13,10 @@ static const char CT_STGEN_DESC[] =
     "The program chooses the quality. It needs model: nothing here makes these from words alone.";
 static const char CT_STGEN_PROPS[] =
     "\"kind\": {\"type\": \"string\", \"enum\": [\"object\", \"vehicle\", \"scene\"]}, \"model\": {\"type\": \"string\", \"description\": \".glb .gltf .obj .fbx\"}, " STG_ROLE STG_OUT;
-#ifndef _WIN32
 static void stg_go(const char *js, const char *end, char *out, size_t cap, const char *kind, const char *dst) {      /* os argumentos inteiros sao o pedido */
-    const char *p = ct_obj(js, end), *e = p ? ct_skip(p, end) : NULL; char at[60]; if (!e) { snprintf(out, cap, "error: the arguments are not a JSON object"); return; }
+    const char *p = ct_obj(js, end), *e = p ? ct_skip(p, end) : NULL; char at[610]; if (!e) { snprintf(out, cap, "error: the arguments are not a JSON object"); return; }
     StRun r = stt_new("studio"); stt_word(&r, "generate"); stt_word(&r, kind); stt_word(&r, dst); stt_file(&r, p, (size_t)(e - p)); snprintf(at, sizeof at, "@%s", r.tmp); stt_word(&r, at); r.card = !strcmp(kind, "person"); stt_go(&r, out, cap);
 }
-#endif
 STT_TOOL(ct_stchar, {
     char *op = ct_str(js, end, "op"), *dst = stt_need(js, end, "out", "StudioCharacter(description=\"a tall young woman with curly red hair\", out=\"parts/hero\")", out, cap), *ph = NULL;
     if (!dst) { free(op); return; }

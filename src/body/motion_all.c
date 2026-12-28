@@ -6,6 +6,9 @@
 #include <stddef.h>
 #pragma GCC push_options
 #pragma GCC optimize("no-fast-math")
+#ifdef __clang__
+#pragma float_control(precise, on, push)
+#endif
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wunused-function"      /* biblioteca: nem toda funcao e chamada pelo maker */
 #include "motion_base.c"      /* vetor, quaternio, transformacao, gerador aleatorio, memoria */
@@ -22,4 +25,7 @@
 #include "motion_glb.c"       /* exportacao glTF 2.0 binario */
 #include "motion_make.c"      /* o maker do estudio */
 #pragma GCC diagnostic pop
+#ifdef __clang__
+#pragma float_control(pop)
+#endif
 #pragma GCC pop_options

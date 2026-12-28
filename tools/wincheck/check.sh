@@ -10,4 +10,4 @@ for g in genweb genhw gengame genstudio genview gengameplay genmodules; do sh to
 # mesmas opcoes do build.bat que mudam a analise
 exec "$CLANG" --target=x86_64-pc-windows-msvc -fms-extensions -fms-compatibility -fms-compatibility-version=19.40 -nostdlibinc \
   -isystem tools/wincheck/include -mavx2 -mfma -mf16c -ffast-math -D_CRT_NONSTDC_NO_WARNINGS \
-  -Wall -ferror-limit=0 -I . -I src -I vk/include "$@" -fsyntax-only src/katana.c
+  -Wall -ferror-limit=0 -I . -I src -I vk/include -I src/engine/win "$@" -fsyntax-only src/katana.c

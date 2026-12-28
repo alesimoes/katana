@@ -1,9 +1,11 @@
 /* ---------- studio/import/all.c: modelos de fora viram pecas de jogo (docs/studio-import.md) ----------
  * Um GLB, glTF, OBJ ou FBX (do Tripo ou de outro lugar) e limpo, posto em escala, reduzido e, se for gente, ganha esqueleto e passo; se for
  * veiculo, ganha rodas que giram e vai dirigivel para o Godot, o Unreal ou o motor do estudio. Modulo studio_import (src/modules/). */
-#ifndef _WIN32
 #pragma GCC push_options
 #pragma GCC optimize("no-fast-math")
+#ifdef __clang__
+#pragma float_control(precise, on, push)
+#endif
 #include "studio/api.h"
 #include "studio/import/base.c"
 #include "studio/import/gltf.c"
@@ -18,7 +20,7 @@
 #include "studio/import/check.c"
 #include "studio/import/export.c"
 #include "studio/import/cmd.c"
-#pragma GCC pop_options
-#else
-static int si_main(int argc, char **argv) { (void)argc; (void)argv; fprintf(stderr, "error: katana studio import does not run on Windows yet\n"); return 1; }
+#ifdef __clang__
+#pragma float_control(pop)
 #endif
+#pragma GCC pop_options

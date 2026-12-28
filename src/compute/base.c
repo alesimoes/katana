@@ -10,6 +10,9 @@
 /* o binario e compilado com -ffast-math; aqui NaN, infinito e a ordem das somas importam */
 #pragma GCC push_options
 #pragma GCC optimize ("no-fast-math")
+#ifdef __clang__
+#pragma float_control(precise, on, push)
+#endif
 #pragma GCC diagnostic push
 #pragma GCC diagnostic ignored "-Wmisleading-indentation"
 

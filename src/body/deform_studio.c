@@ -1,20 +1,12 @@
 /* ---------- body/deform_studio.c: as pecas que a deformacao oferece ao estudio (docs/studio/architecture.md, secao 4) ----------
  * dressed: corpo com roupa, armadura, penas; cloth: toalha, cortina, bandeira ou lencol com caimento.
  * bd_wants e bd_dress_file servem para vestir o corpo que outro modulo de src/body acabou de gravar. */
-#ifdef _WIN32
-#include <process.h>
-#define bd_pid _getpid
-#else
 #include <unistd.h>
 #define bd_pid getpid
-#endif
 static const char *const g_bd_keys[] = {"wear", "armor", "feathers", "simulate", NULL};
 static void bd_begin(const StAsk *a) { const char *m = getenv("KATANA_BODY_MB"); g_bd.cap = (size_t)(m && atoi(m) > 0 ? atoi(m) : 3000) << 20; g_bd.t0 = bd_now(); g_bd.limit = 900; g_bd.rng = (unsigned)(a->seed ^ a->seed >> 32) * 2654435761u | 1; g_bd.err[0] = g_bd.next[0] = 0; g_bd.armed = 1; }
 static int bd_end(StGot *got, int ok) { if (!ok) { snprintf(got->error, sizeof got->error, "%s", g_bd.err); snprintf(got->next, sizeof got->next, "%s", g_bd.next); } g_bd.armed = 0; bd_free_all(); return ok; }
 static void bd_write(BdGlb *g, const char *out) { char t[1200]; snprintf(t, sizeof t, "%s.%d.tmp", out, (int)bd_pid()); bd_glb_save(g, t);        /* so troca o arquivo quando o novo esta inteiro */
-#ifdef _WIN32
-    remove(out);
-#endif
     if (rename(t, out)) { remove(t); bd_fail("check that the folder exists and can be written", "cannot write %s", out); } }
 
 /* ----- pano solto ----- */

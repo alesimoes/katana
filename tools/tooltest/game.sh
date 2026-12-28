@@ -9,6 +9,7 @@ cd "$T" || exit 1
 export HOME="$T/home"; mkdir -p "$HOME/.katana/plugins"
 ln -s "$R/plugins/godot" "$HOME/.katana/plugins/godot"; ln -s "$R/plugins/unreal" "$HOME/.katana/plugins/unreal"
 unset KATANA_GODOT KATANA_UNREAL KATANA_GAME_ENGINES KATANA_CHROME
+BR=0; if "$K" game engines 2>/dev/null | grep -q '^web: ready'; then BR=1; fi      # ha navegador nesta maquina
 N=0; F=0
 has() { N=$((N+1)); if printf '%s' "$2" | grep -qF -- "$3"; then echo "ok   $1"; else echo "FAIL $1: wanted [$3] in:"; printf '%s\n' "$2" | sed 's/^/     /'; F=$((F+1)); fi; }
 hasnt() { N=$((N+1)); if printf '%s' "$2" | grep -qF -- "$3"; then echo "FAIL $1: unexpected [$3]"; F=$((F+1)); else echo "ok   $1"; fi; }
@@ -28,7 +29,7 @@ o=$(g poker cards --no-open); has "poker is written" "$o" "cards/index.html"; ha
 o=$(g poker cards --no-open); has "poker never overwrites a given folder" "$o" "already exists"
 has "poker brief is clean" "$("$K" brief check cards/KATANA.md 2>&1)" "0 error(s)"
 if command -v node >/dev/null; then has "poker rules" "$(node cards/tests.js)" ", 0 failed"; fi
-if command -v google-chrome >/dev/null || command -v chromium >/dev/null; then o=$(g check cards); has "poker passes the check" "$o" "game check: ok"; fi
+if [ $BR = 1 ]; then o=$(g check cards); has "poker passes the check" "$o" "game check: ok"; fi
 
 o=$(KATANA_MODULES=-pokertable g poker off --no-open); has "pokertable off: not offered" "$o" "rc=2"
 
@@ -36,7 +37,7 @@ o=$(KATANA_MODULES=-pokertable g poker off --no-open); has "pokertable off: not 
 o=$(KATANA_CHROME=/nope g check lantern); has "no browser: not run" "$o" "game check: NOT RUN"; has "no browser: 3" "$o" "rc=3"
 printf '#!/bin/sh\necho "cannot open the thing" >&2\nexit 1\n' > dead.sh; chmod +x dead.sh
 o=$(KATANA_CHROME="$T/dead.sh" g check lantern); has "browser that dies" "$o" "browser: cannot open the thing"; has "browser that dies fails" "$o" "rc=1"
-if command -v google-chrome >/dev/null || command -v chromium >/dev/null; then
+if [ $BR = 1 ]; then
   o=$(g check lantern); has "skeleton passes untouched" "$o" "game check: ok, 0 warning(s)"; has "skeleton: tests ran" "$o" "tests: ok"; has "skeleton: canvas" "$o" "canvas: 640x400"; has "skeleton: 0" "$o" "rc=0"
   has "picture saved" "$(ls lantern/.katana/game)" "shot.png"; hasnt "profile removed" "$(ls lantern/.katana/game)" "profile-"
   v() { rm -rf v; cp -r lantern v; }

@@ -3,10 +3,8 @@
  * Aqui: erro, memoria, linhas em paralelo, sorteio por hash, arvore JSON e gravacao de PNG.
  * Memoria: tudo sai de mtl_alloc e fica numa lista; a entrada do modulo (mtl_make) solta a lista no fim, com erro ou sem. Falta de
  * memoria volta para a entrada por longjmp (o contrato proibe encerrar o processo). So a thread que entrou aloca. */
-#ifndef _WIN32
 #include <pthread.h>
 #include <unistd.h>
-#endif
 #include <stdarg.h>
 #include <errno.h>
 #include <setjmp.h>
@@ -75,9 +73,6 @@ static void *mtl_par_run(void *p) {
 }
 static void mtl_rows(MtlRowFn fn, void *ctx, int h, int step) {
     MtlPar r = { fn, ctx, h, step, 0 };
-#ifdef _WIN32
-    mtl_par_run(&r);
-#else
     int nt = g_mtl_threads;
     if (nt <= 0) { const long c = sysconf(_SC_NPROCESSORS_ONLN); nt = c > 8 ? 8 : c < 1 ? 1 : (int)c; }
     if (nt > 32) nt = 32;
@@ -86,7 +81,6 @@ static void mtl_rows(MtlRowFn fn, void *ctx, int h, int step) {
     for (; n < nt - 1; n++) if (pthread_create(&t[n], NULL, mtl_par_run, &r)) break;
     mtl_par_run(&r);
     for (int i = 0; i < n; i++) pthread_join(t[i], NULL);
-#endif
 }
 
 /* ---- arvore JSON: os textos e numeros ficam crus (como no arquivo), para reescrever um GLB sem mudar o que nao e nosso ---- */
@@ -195,9 +189,6 @@ static int mtl_write(const char *path, const void *p, size_t n) {      /* grava 
     snprintf(t, sizeof t, "%s.part", path);
     FILE *f = fopen(t, "wb"); if (!f) return mtl_fail("cannot write %.200s: %s", path, strerror(errno));
     int ok = fwrite(p, 1, n, f) == n; if (fclose(f)) ok = 0;
-#ifdef _WIN32
-    if (ok) remove(path);
-#endif
     if (!ok || rename(t, path)) { remove(t); return mtl_fail("cannot write %.200s (disk full?)", path); }
     return 1;
 }

@@ -12,6 +12,10 @@
 #elif defined(__GNUC__)
 #pragma GCC push_options
 #pragma GCC optimize("no-fast-math", "fp-contract=off")
+#ifdef __clang__
+#pragma float_control(precise, on, push)
+#pragma clang fp contract(off)
+#endif
 #endif
 #include "../api.h"
 #include "base.c"        /* vetores, quaternios, matrizes, seno e raiz sem libm, sorteio, soma de conferencia */
@@ -27,6 +31,9 @@
 #include "make.c"        /* pecas para a espinha: simula, grava o GLB com a animacao */
 #if defined(__clang__)
 #elif defined(__GNUC__)
+#ifdef __clang__
+#pragma float_control(pop)
+#endif
 #pragma GCC pop_options
 #endif
 #ifdef __GNUC__

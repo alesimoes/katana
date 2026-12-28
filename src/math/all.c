@@ -3,6 +3,9 @@
  * O katana compila com -ffast-math; aqui as contas precisam de NaN, infinito e ordem das somas como escritas. */
 #pragma GCC push_options
 #pragma GCC optimize("no-fast-math")
+#ifdef __clang__
+#pragma float_control(precise, on, push)
+#endif
 #include "core.c"       /* alocador contado, prazo, saida, JSON dos argumentos */
 #include "bigint.c"     /* inteiros grandes e racionais exatos, avaliador de expressoes numericas */
 #include "ntheory.c"    /* primalidade, fatoracao, logaritmo discreto, raizes modulares, contagem de primos */
@@ -20,4 +23,7 @@
 #include "tensor.c"     /* curvatura (Christoffel, Riemann, Ricci), einsum */
 #include "groebner.c"   /* polinomios em varias variaveis, bases de Groebner, sistemas polinomiais */
 #include "tool.c"       /* tabela de operacoes, entrada da ferramenta, autoteste */
+#ifdef __clang__
+#pragma float_control(pop)
+#endif
 #pragma GCC pop_options

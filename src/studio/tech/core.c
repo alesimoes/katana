@@ -1,8 +1,6 @@
 /* ---------- studio/tech/core.c: base das tecnicas do estudio (docs/studio/techniques.md) ----------
  * Vetores, sorteio de baixa discrepancia, ruido, trabalho em paralelo, imagem. Unidades: metros, segundos, luz linear. */
-#ifndef _WIN32                          /* no Windows as threads vem de engine/wincompat.h */
 #include <pthread.h>
-#endif
 #define TQ_PI 3.14159265358979f
 #define TQ_BIG 1e18f
 typedef struct { float x, y, z; } TqV;

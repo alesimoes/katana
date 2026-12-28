@@ -18,9 +18,6 @@ static void bck_js(FILE *o, const char *s) { fputc('"', o); for (; *s; s++) { if
  * factory 0: com as extensoes do usuario */
 static char *bck_blender(const char *script, const char *js, int factory, char *err, size_t ec) {
     err[0] = 0;
-#ifdef _WIN32
-    (void)script; (void)js; (void)factory; snprintf(err, ec, "on this system use the tools of the Blender plugin (plugins/blender) and give the .glb"); return NULL;
-#else
     char dir[4096] = "", sc[4300] = ""; const char *bl = getenv("KATANA_BLENDER"); if (!bl || !*bl) bl = "blender";
     const char *pl = getenv("KATANA_PLUGINS"); exe_dir(dir, sizeof dir); const char *base[3] = { pl && *pl ? pl : "plugins", "plugins", dir };
     for (int i = 0; i < 3; i++) { snprintf(sc, sizeof sc, i == 2 ? "%s/plugins/blender/%s" : "%s/blender/%s", base[i], script); if (!access(sc, R_OK)) break; sc[0] = 0; }
@@ -30,16 +27,11 @@ static char *bck_blender(const char *script, const char *js, int factory, char *
     int rc = 0; size_t n = 0; char *o = run_capture(cmd, 60000, &rc, &n); free(cmd);
     if (rc) { const char *e = o ? tail_lines(o, n, 6, 900) : ""; snprintf(err, ec, "Blender failed (set KATANA_BLENDER=/path/to/blender if it is not on PATH):\n%s", e); }
     return o;
-#endif
 }
 /* .blend, .fbx e outros: bl_convert.py grava um GLB temporario */
 static int bck_export(const char *in, char *out, size_t cap, char *err, size_t ec) {
     char full[4096];
-#ifdef _WIN32
-    snprintf(full, sizeof full, "%s", in);
-#else
     if (!realpath(in, full)) { snprintf(err, ec, "cannot open %s", in); return 0; }
-#endif
     const char *t = getenv("TMPDIR"); snprintf(out, cap, "%s/katana-check-%d.glb", t && *t ? t : "/tmp", (int)getpid());
     char *js = xalloc(strlen(full) * 2 + strlen(out) * 2 + 64, 1), *w = js; w += sprintf(w, "{\"file\":\""); for (const char *p = full; *p; p++) { if (*p == '"' || *p == '\\') *w++ = '\\'; *w++ = *p; } w += sprintf(w, "\",\"out\":\""); for (const char *p = out; *p; p++) { if (*p == '"' || *p == '\\') *w++ = '\\'; *w++ = *p; } sprintf(w, "\"}");
     fprintf(stderr, "converting with Blender: %s\n", in); free(bck_blender("bl_convert.py", js, 1, err, ec)); free(js);

@@ -8,7 +8,7 @@ static int si_png(const char *path, const uint8_t *px, int w, int h, int ch) {
     int ok = 1; if (path) ok = si_write(path, o.p, o.n); free(l); cy_free(&raw); cy_free(&z); cy_free(&o); return ok;
 }
 static uint8_t *si_png_mem(const uint8_t *px, int w, int h, int ch, size_t *n) {      /* o mesmo, na memoria */
-    char t[] = "/dev/shm/katana-png-XXXXXX"; const int fd = mkstemp(t); if (fd < 0) return NULL; close(fd); uint8_t *r = si_png(t, px, w, h, ch) ? si_read(t, n, (size_t)1 << 30) : NULL; remove(t); return r;
+    char t[600]; const char *td = access("/dev/shm", W_OK) ? getenv("TMPDIR") : "/dev/shm"; snprintf(t, sizeof t, "%.500s/katana-png-XXXXXX", td && *td ? td : "/tmp"); const int fd = mkstemp(t); if (fd < 0) return NULL; close(fd); uint8_t *r = si_png(t, px, w, h, ch) ? si_read(t, n, (size_t)1 << 30) : NULL; remove(t); return r;
 }
 typedef struct { Img *t; int n; } SiTx;      /* texturas abertas; rgb NULL = nao deu */
 static SiTx si_textures(SiModel *m, int only_base) {

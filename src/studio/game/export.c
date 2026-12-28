@@ -9,13 +9,8 @@
 #ifndef GK_HAVE_FILES
 static const struct { const char *path, *b64; } GK_FILES[] = {{0, 0}};
 #endif
-#ifdef _WIN32
-#include <direct.h>
-#define GK_MKDIR(p) _mkdir(p)
-#else
 #include <sys/stat.h>
 #define GK_MKDIR(p) mkdir(p, 0777)
-#endif
 static const char *const GK_MODULES[] = {"core", "control", "combat", "items", "economy", "progress", "puzzle", "story", "save", "camera", "nav", "ai", "sense", "crowd", "brain", "world", "net"};
 #define GK_NMOD (int)(sizeof GK_MODULES / sizeof *GK_MODULES)
 
@@ -43,9 +38,6 @@ static int gk_write(const char *path, const char *t, size_t n) {      /* cria as
     snprintf(d, sizeof d, "%s", path); for (char *c = d + 1; *c; c++) if (*c == '/') { *c = 0; GK_MKDIR(d); *c = '/'; }
     snprintf(tmp, sizeof tmp, "%s.tmp", path); FILE *f = fopen(tmp, "wb"); if (!f) return 0;
     const int ok = fwrite(t, 1, n, f) == n; if (fclose(f) != 0 || !ok) { remove(tmp); return 0; }
-#ifdef _WIN32
-    remove(path);
-#endif
     return rename(tmp, path) == 0;
 }
 
@@ -106,9 +98,6 @@ static int gk_bundle(GkCtx *x, const GkMade *m, GkS *s) {
  * Fora da faixa, ajusta vida e forca dos inimigos em game.json, a nao ser que ele diga "balance": "done" ou "off". */
 static int gk_playtest(GkCtx *x, GkMade *m, const char *dir) {
     const char *mode = gk_str(m->in, "balance", "auto"); if (!strcmp(mode, "off") || !strcmp(gk_str(m->def, "view", ""), "grid")) return 1;
-#ifdef _WIN32
-    (void)dir; gks_f(&m->report, "balance: not played on this system\n"); return 1;
-#else
     char base[4200], b[4300], t[4300], cmd[9400]; snprintf(base, sizeof base, "%s/.katana/playtest", dir); if (strchr(base, '\'')) return 1;
     snprintf(b, sizeof b, "%s/game.js", base); snprintf(t, sizeof t, "%s/playtest.js", base); GkS s = {0}; const char *pt = gk_text(&x->a, "web/playtest.js");
     if (!pt || !gk_bundle(x, m, &s) || !gk_write(b, s.p, s.n) || !gk_write(t, pt, strlen(pt))) { free(s.p); return gk_fail(x, "check the folder", "cannot write in %.200s", base); }
@@ -125,7 +114,6 @@ static int gk_playtest(GkCtx *x, GkMade *m, const char *dir) {
     GkS w = {0}; gkj_write(&w, p, -1); gks_f(&m->report, "balance: enemies at %g%%, average player now wins %g%%. Changed in game.json: ", gkj_get(o, "factor")->d, got); gks_put(&m->report, w.p, w.n < 700 ? w.n : 700); gks_put(&m->report, "\n", 1); free(w.p);
     if (got < band->kid->d || got > band->last->d) gks_f(&m->report, "warning: balance is still outside the wanted range; change the number of enemies, lives or healing\n");
     m->in = gkj_merge(&x->a, m->in, p); gkj_sets(&x->a, m->in, "balance", "done"); m->def = gk_compile(x, m->in); return m->def != NULL;
-#endif
 }
 
 static const char GK_NOTE[] = "generated from game.json by katana; do not edit";

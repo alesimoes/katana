@@ -5,7 +5,7 @@ K=$(cd "$(dirname "$1")" && pwd)/$(basename "$1"); bad=0; n=0
 R=$(cd "$(dirname "$0")/../.." && pwd); cd "$R" || exit 2
 # no Git Bash: pastas temporarias com o nome que o katana entende (C:/...), nao /tmp
 command -v cygpath > /dev/null && { TMPDIR=$(cygpath -m "${RUNNER_TEMP:-$TEMP}"); export TMPDIR; }
-SUITES=${SUITES-"files sendinput lsp bash trash find crypto"}
+SUITES=${SUITES-"files sendinput lsp bash trash find crypto studio studio_tools studio_join game"}
 O=$(mktemp -d) || exit 2
 trap 'rm -rf "$O"' EXIT
 LIM=300
@@ -24,6 +24,12 @@ t compacttest "$K" compacttest
 t samplertest "$K" samplertest
 t catalogtest "$K" catalogtest
 t tokenizador-sintetico "$K" toktest --spm-synth
+# o estudio de jogos, sem modelo: provas de dentro do programa, o que cada parte oferece, uma peca pequena de cada tipo
+t studio-import-selftest "$K" studio import selftest
+t body-check-selftest "$K" body check --selftest
+t studio-catalogo "$K" studio catalog
+t studio-motor sh tools/studiotest/run.sh "$K"
+t game-engines "$K" game engines
 # ferramentas do agente que rodam comandos, e o que o Windows muda nelas. has <nome> <texto esperado> <ferramenta json...>
 export KATANA_LOG="$O/agente.log"
 has() { nm=$1; want=$2; shift 2; n=$((n+1)); timeout 120 "$K" tool "$@" > "$O/out" 2>&1 < /dev/null; if grep -qF -- "$want" "$O/out"; then echo "ok      $nm"; else bad=$((bad+1)); echo "FALHOU  $nm (esperava: $want)"; tail -15 "$O/out" | sed 's/^/        /'; fi; }

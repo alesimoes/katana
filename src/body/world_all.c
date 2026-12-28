@@ -5,6 +5,10 @@
 #include "../studio/api.h"
 #pragma GCC push_options
 #pragma GCC optimize("no-fast-math", "fp-contract=off")
+#ifdef __clang__
+#pragma float_control(precise, on, push)
+#pragma clang fp contract(off)
+#endif
 #include "world_core.c"      /* memoria, erro, aleatorio por semente, ruido */
 #include "world_scale.c"     /* medidas humanas com fonte; materiais por superficie */
 #include "world_part.c"      /* pecas (caixa, cilindro, copa, prisma), entidades, registros para a conferencia */
@@ -18,4 +22,7 @@
 #include "world_check.c"     /* invariantes medidos na geometria pronta */
 #include "world_glb.c"       /* grava o GLB */
 #include "world_make.c"      /* tipos, parametros, nivel de detalhe dentro do teto de triangulos */
+#ifdef __clang__
+#pragma float_control(pop)
+#endif
 #pragma GCC pop_options

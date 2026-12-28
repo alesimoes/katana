@@ -331,6 +331,16 @@ static int wc_pclose(FILE *f) {
     win_job_release(&w); win_close(&w, 0);
     return rc;
 }
+/* system com o mesmo sh. Sem o Git instalado, o cmd.exe da CRT. (system)(cmd) chama sempre o da CRT */
+static int wc_system(const char *cmd) {
+    WinProc w; int rc = -1;
+    if (!win_sh()) return (system)(cmd);
+    if (!win_spawn_sh(&w, cmd, NULL, NULL, WP_OUT_KEEP | WP_ERR_KEEP)) return -1;
+    WaitForSingleObject(w.proc, INFINITE); win_exited(&w, 0, &rc);
+    win_job_release(&w); win_close(&w, 0);
+    return rc;
+}
+#define system(c) wc_system(c)
 #define popen wc_popen
 #define pclose wc_pclose
 

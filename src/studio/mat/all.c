@@ -3,6 +3,9 @@
  * O katana compila com -ffast-math; aqui as contas ficam como escritas: a mesma semente tem de dar os mesmos bytes. */
 #pragma GCC push_options
 #pragma GCC optimize("no-fast-math")
+#ifdef __clang__
+#pragma float_control(precise, on, push)
+#endif
 #include "core.c"       /* erro, memoria, threads, sorteio, JSON, PNG, borrado */
 #include "gen.c"        /* geradores periodicos: ruido, celulas, tijolos, tecido, trico, madeira, fios, formas soltas */
 #include "graph.c"      /* linguagem do grafo: filtros, leitura e calculo */
@@ -11,4 +14,7 @@
 #include "glb.c"        /* GLB: leitura, escrita, material embutido, UV por caixa, formas */
 #include "link.c"       /* gerador de imagem da casa */
 #include "make.c"       /* entrada: contrato de studio/api.h */
+#ifdef __clang__
+#pragma float_control(pop)
+#endif
 #pragma GCC pop_options

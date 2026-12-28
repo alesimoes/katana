@@ -168,9 +168,7 @@ static int tq_glb_load(TqGlb *o, const char *path, char *err, size_t cap) {
     ok = o->mesh.nt > 0; if (!ok) snprintf(err, cap, "%s has no triangles", path);
 end:
     free(w); free(par); free(dn); jv_free(&g.js);
-#ifndef _WIN32
     munmap((void *)(uintptr_t)b, (size_t)sz);
-#endif
     if (!ok) tq_glb_free(o);
     return ok;
 }

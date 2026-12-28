@@ -188,9 +188,7 @@ static __attribute__((unused)) int view_make(const StAsk *ask, StGot *got) {
     if (!ask->out || !*ask->out) { vw_no(got, "give the file to write", "no output file"); goto end; }
     if (!jstr(&sp, "glb") || !*jstr(&sp, "glb")) { vw_no(got, "\"glb\": \"parts/hero.glb\"", "glb is missing: the model file to look at"); goto end; }
     snprintf(glb, sizeof glb, "%s", jstr(&sp, "glb"));
-#ifndef _WIN32
     { struct stat a, b; if (stat(glb, &a) == 0 && stat(ask->out, &b) == 0 && a.st_dev == b.st_dev && a.st_ino == b.st_ino) { vw_no(got, "write the view to another file", "the output would replace the model"); goto end; } }
-#endif
     if (!pool.n) pool_init();
     rc = kind == 3 ? vw_page(ask, got, glb) : vw_picture(ask, got, &sp, glb, kind);
 end:

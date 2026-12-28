@@ -188,4 +188,7 @@ static int kc_run(const char *src, int digits, int ms, char *out, size_t cap) { 
 #undef KF_FN
 #undef KF_DIST
 #pragma GCC diagnostic pop
+#ifdef __clang__
+#pragma float_control(pop)
+#endif
 #pragma GCC pop_options

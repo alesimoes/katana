@@ -295,7 +295,7 @@ static int pull_file(const CatItem *c, const CatFile *f, const char *dir) {
 #ifdef _WIN32
         char cmd[6000];
         snprintf(cmd, sizeof cmd, "curl -sS -L --fail --retry 3 -C - -o \"%s\" \"%s\"", part, url);
-        rc = system(cmd);
+        rc = (system)(cmd);      /* o curl do Windows: baixar modelo nao depende do Git */
 #else
         signal(SIGTERM, pull_sig); signal(SIGINT, pull_sig);
         const pid_t pid = fork();
