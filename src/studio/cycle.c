@@ -128,7 +128,7 @@ static int stu_make(const char *dir, const char *patch, size_t np) {
     if (!sj_get(j, "format")) sj_set(j, "format", sj_num(ST_FORMAT));
     if (!sj_get(j, "title")) sj_set(j, "title", sj_str("Untitled game"));
     { StB b = {0}; sj_write(&b, j, 0); sb_s(&b, "\n"); const int ok = stu_save(gp, b.p, b.n); free(b.p); if (!ok) { sj_free(j); snprintf(msg, sizeof msg, "cannot write %s", gp); return stu_stop(msg, "use a folder where you can write"); } }
-    StSay s = {0}; StB log = {0}, told = {0}, pj = {0}; sb_add(&log, "", 0); sb_add(&told, "", 0);
+    StSay s = {0}; StB log = {0}, told = {0}, pj = {0}, plain = {0}; sb_add(&log, "", 0); sb_add(&told, "", 0);
     StJ *old = stu_load(stu_path(dir, ".katana/studio/state.json"), er, sizeof er), *def = NULL, *cache = sj_get(old, "parts") ? sj_copy(sj_get(old, "parts")) : sj_new(SJ_OBJ); StGame g; StLv *v = NULL; int rc = 1;
     if (!stu_spec(j, &g, &def, &s)) {      /* a descricao fica gravada: a proxima chamada manda so o conserto */
         sb_s(&log, "game.json was saved, but the game was not built\n"); stu_state(dir, &(StState){.stage = "describe", .error = s.err.p, .next = s.next.p, .parts = cache});
@@ -138,10 +138,11 @@ static int stu_make(const char *dir, const char *patch, size_t np) {
     sb_f(&log, "%s: %s, %d level%s of %dx%d m, %d kind%s of thing\n", g.title, ST_KIND[g.kind], g.levels, g.levels > 1 ? "s" : "", g.w, g.h, g.n, g.n == 1 ? "" : "s");
     for (int i = 0; ST_FILES[i].path; i++) if (!stu_put(dir, &ST_FILES[i], g.title, !strcmp(ST_FILES[i].path, "extra.js"))) ss_bad(&s, "check the folder and the free space", "cannot write %s", ST_FILES[i].path);
     long tris = 0; int stand = 0, made = 0, nparts = 0; sb_s(&pj, "Studio.parts={};\n");
-    for (int i = -2; i < g.n; i++) { if (i == -2 && g.attack != SA_SHOOT) continue; const long t = stu_part(dir, &g, i, cache, &pj, &s, &stand, &made); nparts++; if (t > 0) tris += t * (i < 0 ? 1 : g.th[i].count); }
+    for (int i = -2; i < g.n; i++) { if (i == -2 && g.attack != SA_SHOOT) continue; const long t = stu_part(dir, &g, i, cache, &pj, &s, &stand, &made, &plain); nparts++; if (t > 0) tris += t * (i < 0 ? 1 : g.th[i].count); }
     int nsnd = 0; stu_sounds(dir, &g, &pj, &s, &nsnd); if (nsnd) sb_f(&log, "sounds: %d valid\n", nsnd);
     if (!stu_save(stu_path(dir, "data/parts.js"), pj.p, pj.n)) ss_bad(&s, "check the folder and the free space", "cannot write data/parts.js");
     sb_f(&log, "parts: %d valid (%d made now), about %ld triangles in a level%s\n", nparts, made, tris, stand ? "; simple shapes stand in for the ones that failed" : "");
+    if (plain.n) sb_f(&log, "placeholders: %s are simple generated shapes, good only to test the rules. For the look of a real game give each a realistic model: {\"kind\":\"import_model\",\"path\":\"art/x.glb\"} (import_person, import_vehicle) or {\"kind\":\"file\",...}\n", plain.p);
     if (pj.n > (size_t)30 << 20) sb_f(&log, "warning: the parts take %zu MB; the page will open slowly\n", pj.n >> 20);
 
     char rules[40]; stu_rules_id(dir, &g, rules, sizeof rules); const StJ *tn = sj_get(old, "tune");
@@ -170,7 +171,7 @@ static int stu_make(const char *dir, const char *patch, size_t np) {
     rc = stu_finish(dir, &log, &s, s.bad ? "FAILED" : run ? "ok" : "NOT RUN", msg);
 end:
     for (int i = 0; v && i < g.levels; i++) { free(v[i].js); sj_free(v[i].inputs); }
-    free(v); free(told.p); free(pj.p); free(log.p); free(s.err.p); free(s.warn.p); free(s.next.p); sj_free(cache); sj_free(j); sj_free(old); sj_free(def);
+    free(v); free(plain.p); free(told.p); free(pj.p); free(log.p); free(s.err.p); free(s.warn.p); free(s.next.p); sj_free(cache); sj_free(j); sj_free(old); sj_free(def);
     return rc;
 }
 
@@ -198,22 +199,19 @@ static int stu_usage(FILE *f, int rc) {
                "katana studio status <folder>   where the work stopped and the next action\n"
                "katana studio catalog   what a description can say\n"
                "katana studio glb <file.glb>   validate a 3D model\n"
-#ifdef ST_MAKER_IMPORT
-               "katana studio import ...   turn a model made elsewhere into a game part; alone, it lists its commands\n"
-#endif
                );
+    for (int i = 0; stu_part_at(i); i++) if (stu_part_at(i)->verb) fprintf(f, "katana studio %s ...   %s; alone, it lists its commands\n", stu_part_at(i)->verb, stu_part_at(i)->help);
     return rc;
 }
 static int studio_main(int argc, char **argv) {
-    const char *e = getenv("KATANA_STUDIO"), *v = argc ? argv[0] : "help"; if (e && !strcmp(e, "0")) { fprintf(stderr, "error: the studio is turned off (KATANA_STUDIO=0)\n"); return 3; }
+    const char *v = argc ? argv[0] : "help";
     if (!strcmp(v, "help") || !strcmp(v, "--help")) return stu_usage(stdout, 0);
     if (!strcmp(v, "catalog")) {
-        stu_catalog(stdout); for (int i = 0; i + 1 < ST_NMAKER; i++) if (stu_on(&ST_MAKERS[i])) printf("  %s: %s, for example %s\n", ST_MAKERS[i].help, ST_MAKERS[i].kinds, ST_MAKERS[i].example);
-        printf("  file: a .glb of your own, {\"kind\":\"file\",\"path\":\"art/hero.glb\"}\nextra.js: rules of your own, when no role fits (read the comments in the file)\n"); return 0;
+        stu_catalog(stdout); for (int i = 0; stu_part_at(i); i++) { const StMaker *m = stu_part_at(i); if (!m->test) printf("  %s: %s, for example %s\n", m->help, m->kinds, m->example); }
+        printf("  file: a finished .glb as it is, every triangle kept, {\"kind\":\"file\",\"path\":\"art/hero.glb\"}\nextra.js: rules of your own, when no role fits (read the comments in the file)\n"); return 0;
     }
-#ifdef ST_MAKER_IMPORT
-    if (!strcmp(v, "import")) return si_main(argc - 1, argv + 1);      /* studio/import/cmd.c (docs/studio-import.md) */
-#endif
+    for (int i = 0; stu_part_at(i); i++) if (stu_part_at(i)->verb && !strcmp(v, stu_part_at(i)->verb)) return stu_part_at(i)->cmd(argc - 1, argv + 1);
+    if (!strcmp(v, "import")) { fprintf(stderr, "katana studio import: that part is off. Turn it on with: katana module on studio_import\n"); return 3; }
     if (argc < 2 || argv[1][0] == '-') return stu_usage(stderr, 2);
     if (!strcmp(v, "glb")) return stu_glb_cmd(argv[1]);
     char dir[4001]; snprintf(dir, sizeof dir, "%s", argv[1]); { size_t l = strlen(dir); while (l > 1 && dir[l - 1] == '/') dir[--l] = 0; }

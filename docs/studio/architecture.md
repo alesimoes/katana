@@ -52,12 +52,12 @@ static int geo_make(const StAsk *ask, StGot *got);   /* 1 = wrote ask->out; 0 = 
 #define ST_MAKER_GEO geo_make, "crystal|rock|tower", "props", "{\"kind\":\"crystal\",\"sides\":6}"
 ```
 
-- One entry file per module, `src/studio/<module>/all.c` (`src/body/all.c`), included in `src/katana.c` before `studio/all.c`. The names are `ST_MAKER_BODY` (or `ST_MAKER_ANATOMY`, `ST_MAKER_DEFORM`, `ST_MAKER_MOTION`, `ST_MAKER_WORLD` for parts of `src/body/` with their own maker), `ST_MAKER_GEO`, `ST_MAKER_MAT`, `ST_MAKER_PHYS`, `ST_MAKER_GAME`, `ST_MAKER_AUDIO`, `ST_MAKER_VIEW`. The spine looks only at these macros, so an absent module does not break the build.
+- One entry file per part, `src/studio/<part>/all.c`, and one katana module that includes it, `src/modules/studio_<part>.c`. The module puts a `StMaker` (the macro plus three fields) in the plug `studio.part`; the spine asks the registry for the parts that are on (`mod_plug`, `docs/modules.md`), so a part that is off or left out breaks nothing. `test = 1` marks shapes for tests: they work when asked for by name but the catalog does not offer them.
 - Functions are `static` with a prefix of the module, because katana is one compilation unit.
 - What it writes depends on who asks: `.glb` for a `look`, `.wav` for a `sounds` entry, `.json` for a level in `maps` (section 5). The extension of `ask->out` says which.
 - It writes one file, prints nothing, calls no network, and never exits the process. `ask->spec` may hold keys of others: ignore them, but reject a bad value in a key of your own.
 - It does not validate itself for the spine. Its own tests are separate.
-- Budget: `ask->max_tris`. A maker that cannot respect it fails and says which value fits.
+- Triangles: `ask->max_tris` is what the description asked for; 0 means no limit, and an imported model then keeps all its triangles. A maker that cannot respect a limit fails and says which value fits.
 
 A thing in the game asks for a part with `"look"`: `{"kind":"crystal","color":"#66ccff","size":[0.6,1,0.6]}`. The spine finds the maker by `kind`, calls it, validates the file, and only then puts it in the game. If it fails, the game is still built with a `shape` part, and the answer says so: a bad model never stops the work on the rules.
 
@@ -144,7 +144,7 @@ If the rules did not change since the last call (only looks, colours or sounds d
 | `Studio(op="catalog")` | `katana studio catalog` | the vocabulary, with the kinds of every module present |
 | | `katana studio glb <file>` | validates one model file |
 
-The tool drives the existing `game` flow (`src/agent/flow.c`): `make` that passes gives the event `game_ok`, one that fails gives `game_bad` with the first error. `KATANA_STUDIO=0` turns the module off; `KATANA_STUDIO_<PART>=0` (`GEO`, `MAT`, `GAME`, `VIEW`...) takes one maker away from the catalog and the build.
+The tool drives the existing `game` flow (`src/agent/flow.c`): `make` that passes gives the event `game_ok`, one that fails gives `game_bad` with the first error. `katana module off studio` turns everything off; `katana module off studio_audio` (or `_geo`, `_import`, `_materials`, `_mechanics`, `_physics`, `_view`) takes one part away.
 
 ## 8. State (2026-12-27)
 
@@ -191,8 +191,7 @@ What may be different from the usual tools is one thing: a change is not finishe
 
 ## The studio as a katana module
 
-The studio turns on and off: `KATANA_STUDIO=0` removes the `Studio` tool, the `katana studio` command and the `studio` skill. Its code lives in
-`src/studio/`, and `src/studio/module.c` is the single entry point the core uses. Still wired by hand in the core, until the module
-registry (`docs/modules.md`, built separately) takes it over: one row in `src/tools/table.c`, the dispatch in `src/app/main.c`, the skill
-listing, and the `game` flow text, which names `Studio` even when the module is off. External generators are meant to join as optional
-plugins; none is connected yet.
+The spine is the module `studio` (`src/modules/studio.c`) and each part is a module that needs it: `studio_audio`, `studio_geo`, `studio_import`, `studio_materials`,
+`studio_physics`, `studio_view`. `studio_mechanics` needs nothing, because `katana game new --mechanics` uses it too (plug `game.mechanics`). `docs/modules.md` says how
+to turn them on and off and how to leave them out of the build. The core has no line about the studio, except the texts of the `game` flow (`src/agent/flow.c`), which name
+the tool `Studio` in `katana flow list`, and the reading of its last line.

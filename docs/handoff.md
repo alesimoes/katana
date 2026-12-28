@@ -5,6 +5,13 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-27, every capability is a module)
+
+`src/module/registry.c` and one file per module in `src/modules/`; recipe in `docs/modules.md`. `katana module list|show|on|off`, `/module` in the
+conversation and `/v1/modules` on the server switch a module without rebuilding, and the choice stays in `~/.katana/modules`. `KATANA_WITHOUT="a b"`
+leaves modules out of the build. The old `KATANA_<NAME>=0` switches of whole capabilities are gone (`KATANA_MODULES=-name`). Test:
+`tools/tooltest/modules.sh ./katana`. The desktop and web pages have no panel for it yet.
+
 ## Update (2026-12-27, `katana studio import`: outside models become game parts)
 
 `src/studio/import/` (removable module, `si_`/`sy_` prefixes): GLB, OBJ and FBX in; a person gets a skeleton, weights, idle, walk and run; a vehicle
@@ -59,13 +66,13 @@ decision), is in `docs/auth.md`. Checked with tiny models: `python3 tools/server
 
 Spine, geometry, view, materials and mechanics are on one branch. `src/studio/play/` holds the frozen shared header `play.h` and the reader and
 writer of the `.kpak` container; the format is in `docs/studio/pack.md`, with the choice of one GLB reader (`src/studio/view/gltf.c`).
-`tools/standin` generates the test block. `KATANA_STUDIO_<PART>=0` turns one maker off. Physics, audio and import joined later the same day;
+`tools/standin` generates the test block. Each part is a module (`katana module off studio_<part>`). Physics, audio and import joined later the same day;
 `tools/tooltest/studio_join.sh` makes one game with a part of each. Next: T1 to T12, each in its own folder.
 
 ## Update (2026-12-27, game studio: the spine)
 
 `src/studio/` (json, glb, shape, spec, level, build, cycle), `data/studio/` (rules, automatic player, WebGL page), the tool `Studio`
-(`src/studio/module.c`, the single entry point of the module), `katana studio make|status|catalog|glb`, the skill `studio` and the `game` flow. The model describes a game; the
+(`src/studio/tool.c`), `katana studio make|status|catalog|glb`, the skill `studio` and the `game` flow. The model describes a game; the
 program builds it, validates each GLB, plays every level, repairs and opens the page. Contracts for the other modules (`src/body`,
 `src/studio/geo|mat|phys|game|audio|view`): `src/studio/api.h` and `docs/studio/architecture.md`, which also says what is missing.
 Checked only without a model. Next: join the modules one at a time, then try ten one-line requests with the local model.
@@ -101,7 +108,7 @@ Branch `worktree-agent-ac0c81bfd758e757f`. Details in `docs/languages.md`.
 - 14 codebench tasks `lang-*`. **Nothing was measured with a model.** Rust, TypeScript, C#, Kotlin and PHP examples and
   solutions were not compiled: the toolchains are not on this machine.
 - Next: run `tools/tooltest/langguide_examples.py` and `codebench verify --tasks 'lang-*'` where those toolchains exist; then
-  `codebench run --tasks 'lang-*'` with and without `KATANA_LANG=0`.
+  `codebench run --tasks 'lang-*'` with and without `KATANA_MODULES=-languages`.
 
 ## Update (2026-12-27, Physics tool)
 

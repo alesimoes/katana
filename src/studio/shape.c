@@ -117,7 +117,7 @@ static int shape_make(const StAsk *a, StGot *g) {
         for (const StPre *p = SM_PRE; p->kind; p++) if (!strcmp(p->kind, a->kind)) { double at[3], sz[3]; for (int k = 0; k < 3; k++) { at[k] = p->at[k] * u[k]; sz[k] = p->sz[k] * u[k]; } sm_solid(&m, p->solid, at, sz, sm_tone(rgb, p->col), p->glow); n++; }
         const double z[3] = {0, 0, 0}; if (!n) sm_solid(&m, a->kind, z, u, rgb, sj_d(j, "glow", 0) != 0);
     }
-    if (m.ni / 3 > a->max_tris) { snprintf(g->error, sizeof g->error, "%ld triangles, over the limit of %ld", m.ni / 3, a->max_tris); snprintf(g->next, sizeof g->next, "use fewer balls and rings; a box has 12 triangles"); goto end; }
+    if (a->max_tris > 0 && m.ni / 3 > a->max_tris) { snprintf(g->error, sizeof g->error, "%ld triangles, over the limit of %ld", m.ni / 3, a->max_tris); snprintf(g->next, sizeof g->next, "use fewer balls and rings; a box has 12 triangles"); goto end; }
     ok = m.ni > 0 && sm_glb(&m, a->out);
     if (ok) snprintf(g->note, sizeof g->note, "%s, %ld triangles", a->kind, m.ni / 3); else { snprintf(g->error, sizeof g->error, "could not write %.200s", a->out); snprintf(g->next, sizeof g->next, "check the folder and the free space"); }
 end:

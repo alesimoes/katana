@@ -98,7 +98,7 @@ has "ref asks for a language" "call AlgorithmRef again with language" "$(t Algor
 has "ref missing language" "no rs code for this entry; available: c, python, javascript" "$(t AlgorithmRef '{"query":"union_find","language":"rust"}')"
 has "ref nothing" "nothing in the catalog" "$(t AlgorithmRef '{"query":"zzzz qqqq"}')"
 has "ref bad language" "error: language must be" "$(t AlgorithmRef '{"query":"lcs","language":"cobol"}')"
-has "switch off hides from the prompt" "0" "$(KATANA_ALGO=0 "$K" agentsys qwen 2>/dev/null | grep -c AlgorithmRef)"
+has "switch off hides from the prompt" "0" "$(KATANA_MODULES=-algorithms "$K" agentsys qwen 2>/dev/null | grep -c AlgorithmRef)"
 has "listed by name in the prompt" "RunAlgorithm(algorithm, ...)" "$("$K" agentsys qwen 2>/dev/null)"
 
 # cada entrada do catalogo, nas tres linguagens, com os proprios testes

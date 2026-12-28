@@ -64,8 +64,10 @@ static void si_normals(SiModel *m, double deg) {
     for (int t = 0; t < m->nt; t++) for (int c = 0; c < 3; c++) m->T[t].v[c] = 3 * t + c;
     free(m->V); m->V = V; m->nv = m->cv = 3 * m->nt; free(pid); free(hd); free(nx); free(fn); free(fu); m->has_n = 1; si_compact(m);
 }
-/* limpeza: numeros invalidos, triangulos sem area ou repetidos, sobras soltas, pecas viradas do avesso, normais ruins */
-static void si_clean(SiModel *m) {
+/* limpeza. keep = a malha original fica (o nivel 0 da importacao): so sai o que nao se desenha (coordenada invalida, triangulo sem area) e so
+ * ganha normal o vertice que nao tem. Sem keep (niveis de distancia e pedidos com --tris) saem tambem repetidos e sobras soltas, e normais
+ * ruins ou facetadas sao refeitas, porque travam a reducao. */
+static void si_clean(SiModel *m, int keep) {
     int bad = 0, k = 0;
     for (int i = 0; i < m->nv; i++) { SiVx *v = &m->V[i]; for (int c = 0; c < 3; c++) if (!si_fin(v->p[c]) || fabsf(v->p[c]) > 1e7f) { v->p[0] = 1e30f; break; } for (int c = 0; c < 2; c++) if (!si_fin(v->t[c])) v->t[c] = 0; for (int c = 0; c < 3; c++) if (!si_fin(v->n[c])) v->n[c] = 0; }
     for (int t = 0; t < m->nt; t++) { const int *v = m->T[t].v; if (m->V[v[0]].p[0] > 1e29f || m->V[v[1]].p[0] > 1e29f || m->V[v[2]].p[0] > 1e29f) bad++; else m->T[k++] = m->T[t]; }
@@ -76,21 +78,33 @@ static void si_clean(SiModel *m) {
         while (a > b || a > c) { const int q = a; a = b; b = c; c = q; } key[3 * k] = a; key[3 * k + 1] = b; key[3 * k + 2] = c; m->T[k++] = m->T[t];
     }
     m->nt = k; const int ng = si_group(key, 12, 12, k, id); char *seen = xalloc((size_t)ng + 1, 1); k = 0;
-    for (int t = 0; t < m->nt; t++) { if (seen[id[t]]) { dup++; continue; } seen[id[t]] = 1; m->T[k++] = m->T[t]; }
+    for (int t = 0; t < m->nt; t++) { if (seen[id[t]] && !keep) { dup++; continue; } seen[id[t]] = 1; m->T[k++] = m->T[t]; }
     m->nt = k; free(seen); free(key); free(id);
     int *pc = si_pieces(m, pid, np, &npc), *cnt = xalloc((size_t)npc + 1, sizeof *cnt), ne, f; double *vol = xalloc((size_t)npc + 1, 8); SiV *a0 = xalloc((size_t)npc + 1, sizeof *a0), *a1 = xalloc((size_t)npc + 1, sizeof *a1); char *op = xalloc((size_t)npc + 1, 1);
     for (int i = 0; i < npc; i++) { a0[i] = si_v(1e30, 1e30, 1e30); a1[i] = si_v(-1e30, -1e30, -1e30); }
     for (int t = 0; t < m->nt; t++) { const int c = pc[pid[m->T[t].v[0]]]; cnt[c]++; vol[c] += si_dot(si_sub(si_f3(m->V[m->T[t].v[0]].p), lo), si_tn(m, t)); for (int e = 0; e < 3; e++) { const SiV p = si_f3(m->V[m->T[t].v[e]].p); a0[c] = si_v(si_min(a0[c].x, p.x), si_min(a0[c].y, p.y), si_min(a0[c].z, p.z)); a1[c] = si_v(si_max(a1[c].x, p.x), si_max(a1[c].y, p.y), si_max(a1[c].z, p.z)); } }
     SiEd *e = si_edges(m, pid, &ne); for (int i = 0, j; i < ne; i = j) { j = si_edrun(e, ne, i, &f); if (j - i != 2 || f != 1) op[pc[e[i].a]] = 1; } free(e);
-    int crumbs = 0, inv = 0; for (int i = 0; i < npc; i++) if (cnt[i]) { if (si_len(si_sub(a1[i], a0[i])) < 0.002 * D) { crumbs++; op[i] = 2; } else if (!op[i] && vol[i] < 0) { inv++; op[i] = 3; } }
-    k = 0; for (int t = 0; t < m->nt; t++) { const int s = op[pc[pid[m->T[t].v[0]]]]; if (s == 2) continue; if (s == 3) { const int q = m->T[t].v[1]; m->T[t].v[1] = m->T[t].v[2]; m->T[t].v[2] = q; } m->T[k++] = m->T[t]; }
-    m->nt = k; free(pc); free(vol); free(a0); free(a1); free(cnt); free(op); free(pid);
-    int nb = 0; for (int t = 0; t < m->nt && m->has_n; t++) { const SiV n = si_unit(si_tn(m, t)); for (int c = 0; c < 3; c++) { const SiV q = si_f3(m->V[m->T[t].v[c]].n); const double l = si_len(q); if (l < 0.5 || si_dot(q, n) < -0.2 * l) nb++; } }
+    int crumbs = 0, inv = 0; for (int i = 0; i < npc; i++) if (cnt[i]) { if (!keep && si_len(si_sub(a1[i], a0[i])) < 0.002 * D) { crumbs++; op[i] = 2; } else if (!op[i] && vol[i] < 0) op[i] = 3; else op[i] = 0; } else op[i] = 0;
+    /* peca fechada do avesso: vira se as normais do arquivo discordam dos lados, ou se ela e o modelo; senao e de proposito (boca, contorno) */
+    int *agree = xalloc((size_t)npc + 1, sizeof *agree); for (int t = 0; t < m->nt && m->has_n; t++) { const SiV n = si_tn(m, t); for (int c = 0; c < 3; c++) agree[pc[pid[m->T[t].v[0]]]] += si_dot(si_f3(m->V[m->T[t].v[c]].n), n) > 0 ? 1 : -1; }
+    char *turn = xalloc((size_t)m->nv + 1, 1); for (int i = 0; i < npc; i++) if (op[i] == 3) { if (agree[i] > 0 && cnt[i] * 2 < m->nt) op[i] = 0; else { inv++; if (agree[i] > 0) op[i] = 4; } }
+    k = 0; for (int t = 0; t < m->nt; t++) { const int s = op[pc[pid[m->T[t].v[0]]]]; if (s == 2) continue; if (s >= 3) { if (s == 4) for (int c = 0; c < 3; c++) turn[m->T[t].v[c]] = 1; const int q = m->T[t].v[1]; m->T[t].v[1] = m->T[t].v[2]; m->T[t].v[2] = q; } m->T[k++] = m->T[t]; }
+    for (int i = 0; i < m->nv; i++) if (turn[i]) for (int c = 0; c < 3; c++) m->V[i].n[c] = -m->V[i].n[c];
+    m->nt = k; free(turn); free(agree); free(pc); free(vol); free(a0); free(a1); free(cnt); free(op); free(pid);
+    int nb = 0; for (int t = 0; t < m->nt && m->has_n && !keep; t++) { const SiV n = si_unit(si_tn(m, t)); const int two = m->M[m->T[t].mat].two;      /* fio de cabelo e folha tem dois lados e normal inclinada de proposito */
+        for (int c = 0; c < 3; c++) { const SiV q = si_f3(m->V[m->T[t].v[c]].n); const double l = si_len(q); if (l < 0.5 || (!two && si_dot(q, n) < -0.2 * l)) nb++; } }
     if (thin) si_note(m, "%d triangles without area were dropped", thin);
     if (dup) si_note(m, "%d repeated triangles were dropped", dup);
     if (crumbs) si_note(m, "%d loose crumbs (under 0.2%% of the size) were dropped", crumbs);
     if (inv) si_note(m, "%d closed pieces were inside out and were turned", inv);
-    if (m->has_n && m->nt > 3000) {      /* facetado: cada triangulo com a propria normal numa malha densa; impede a reducao e fica feio */
+    if (keep && m->has_n) {      /* vertice sem normal: a media das faces que o tocam; os outros ficam como vieram */
+        int none = 0; for (int i = 0; i < m->nv; i++) none += si_len(si_f3(m->V[i].n)) < 0.5;
+        if (none) {
+            int *p2 = si_posid(m, &np); SiV *s = xalloc((size_t)np + 1, sizeof *s); for (int t = 0; t < m->nt; t++) for (int c = 0; c < 3; c++) { SiV *a = &s[p2[m->T[t].v[c]]]; *a = si_add(*a, si_tn(m, t)); }
+            for (int i = 0; i < m->nv; i++) if (si_len(si_f3(m->V[i].n)) < 0.5) si_put3(m->V[i].n, si_unit(s[p2[i]]));
+            free(p2); free(s);
+        }
+    } else if (m->has_n && m->nt > 3000) {      /* facetado: cada triangulo com a propria normal numa malha densa; impede a reducao e fica feio */
         si_compact(m); SiVx *z = xalloc((size_t)m->nv + 1, sizeof *z); int *g = xalloc((size_t)m->nv + 1, sizeof *g); memcpy(z, m->V, (size_t)m->nv * sizeof *z); for (int i = 0; i < m->nv; i++) memset(z[i].n, 0, sizeof z[i].n);
         const int ng2 = si_group(z, sizeof *z, sizeof *z, m->nv, g); free(z); free(g); if (m->nv > 1.6 * ng2) { m->has_n = 0; si_note(m, "the surface was faceted (one normal per triangle): it was made smooth"); }
     }

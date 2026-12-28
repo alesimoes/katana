@@ -1,5 +1,5 @@
 /* ---------- studio: jogos feitos pelo proprio katana (docs/studio/architecture.md) ----------
- * Incluido depois de todos os modulos de pecas (src/body, src/studio/<modulo>), que se anunciam por ST_MAKER_* (api.h). */
+ * Incluido por src/modules/studio.c; as partes sao modulos proprios e chegam pelo encaixe studio.part (api.h). */
 #include "studio/api.h"
 #ifdef _WIN32
 static int studio_main(int argc, char **argv) { (void)argc; (void)argv; fprintf(stderr, "katana studio: only on Linux\n"); return 2; }

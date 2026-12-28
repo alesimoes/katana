@@ -148,6 +148,7 @@ static void stu_catalog(FILE *f) {
         "  collect *, key K, door D, enemy E, hazard ^, heal +, boost B, goal G, or the thing's own \"symbol\"\n"
         "  a level can also be made by a module: {\"2\": {\"kind\": ...}}, with a kind from below that makes levels\n"
         "sounds: {\"collect\": {\"kind\": ...}}, one for each event: music, jump, collect, key, open, hurt, attack, hit, defeat, heal, boost, won, lost\n"
-        "look: {\"kind\": ..., \"color\": \"#rrggbb\", \"size\": [x,y,z] in metres, y up}\n");
-    fprintf(f, "  shape: %s\n", SM_KINDS);
+        "look: {\"kind\": ..., \"size\": [x,y,z] in metres, y up}. The parts of a real game are realistic models made elsewhere, taken in by an import kind or by file.\n"
+        "  Without look, a thing gets a placeholder shape, good only to test the rules\n");
+    fprintf(f, "  placeholders (with \"color\"): %s\n", SM_KINDS);
 }

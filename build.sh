@@ -20,6 +20,9 @@ sh tools/genstudio.sh || exit 1
 sh tools/genview.sh || exit 1
 # as mecanicas de jogo prontas embutidas no binario: src/studio/game/files.inc (docs/studio/gameplay.md)
 sh tools/gengameplay.sh || exit 1
+# a lista dos modulos: src/modules/all.inc (docs/modules.md). KATANA_WITHOUT="render game" sh build.sh deixa modulos de fora
+sh tools/genmodules.sh || exit 1
+[ -n "$KATANA_WITHOUT" ] && EXTRA="$EXTRA -Wno-unused-function"      # o nucleo guarda funcoes que so os modulos usam
 # ultimas mudancas (assuntos dos commits) embutidas no binario: katana version --changes; a tela de abertura do desktop mostra
 { git log -6 --format=%s 2>/dev/null | cut -c1-120 | sed 's/\\/\\\\/g; s/"/\\"/g; s/^/"- /; s/$/\\n"/'; echo '""'; } > src/app/changes.inc
 exec "$CC" -DKATANA_BUILD="\"${V:-?} $(date +%Y-%m-%d)\"" -O2 -mavx2 -mfma -mf16c -ffast-math -Wall -I . -I src -I vk/include $EXTRA src/katana.c -o katana -lm -lpthread -ldl "$@"

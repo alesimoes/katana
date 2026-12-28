@@ -91,9 +91,9 @@ GEO_API void geo_attr(GeoMesh *m, int fl) {
 #undef GA
 }
 GEO_API void geo_drop(GeoMesh *m, int fl) {
-#define GD(bit, f) if (fl & bit) { free(m->f); m->f = NULL; }
-    GD(GEO_UV, uv) GD(GEO_NR, nr) GD(GEO_TG, tg) GD(GEO_COL, col) GD(GEO_SKIN, jn) GD(GEO_SKIN, wt)
-#undef GD
+#define GEO_GD(bit, f) if (fl & bit) { free(m->f); m->f = NULL; }
+    GEO_GD(GEO_UV, uv) GEO_GD(GEO_NR, nr) GEO_GD(GEO_TG, tg) GEO_GD(GEO_COL, col) GEO_GD(GEO_SKIN, jn) GEO_GD(GEO_SKIN, wt)
+#undef GEO_GD
 }
 static int geo_flags(const GeoMesh *m) { return (m->uv ? GEO_UV : 0) | (m->nr ? GEO_NR : 0) | (m->tg ? GEO_TG : 0) | (m->col ? GEO_COL : 0) | (m->jn ? GEO_SKIN : 0); }
 GEO_API int geo_vert(GeoMesh *m, GV3 p) {

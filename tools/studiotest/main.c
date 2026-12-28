@@ -24,7 +24,7 @@ static int fake_sound(const StAsk *a, StGot *g) {
     for (int i = 0; i < n; i++) { const int16_t v = (int16_t)(i / 50 % 2 ? amp : -amp); fwrite(&v, 2, 1, f); }
     fclose(f); return 1;
 }
-#define ST_MAKER_GAME fake_level, "fakelevel", "test level", "{}"
-#define ST_MAKER_AUDIO fake_sound, "fakesound", "test sound", "{}"
+static const StMaker FAKE[] = {{fake_level, "fakelevel", "test level", "{}", 0, NULL, NULL}, {fake_sound, "fakesound", "test sound", "{}", 0, NULL, NULL}, {fake_level, "fakeshape", "shape for tests", "{}", 1, NULL, NULL}};
+static const StMaker *stu_part_at(int k) { const char *off = getenv("FAKE_OFF"); for (size_t i = 0; i < sizeof FAKE / sizeof *FAKE; i++) if (!(off && !strcmp(FAKE[i].kinds, off)) && k-- == 0) return &FAKE[i]; return NULL; }      /* o lugar do registro de modulos; FAKE_OFF desliga uma */
 #include "studio/all.c"
 int main(int c, char **v) { return studio_main(c - 1, v + 1); }

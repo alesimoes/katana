@@ -21,7 +21,9 @@ has "game as text" "$(t '{"op":"make","folder":"b","game":"{\"kind\":\"cave\"}"}
 has "status after a stop" "$(t '{"op":"status","folder":"b"}')" "next: set kind"
 has "game kept" "$(ls "it's here/.katana")" "game"
 if command -v google-chrome >/dev/null || command -v chromium >/dev/null; then echo 'window.addEventListener("load", function () { lost(); });' > "b/extra.js"; o=$(t '{"op":"make","folder":"b","game":{"kind":"arena","levels":1}}'); has "error in the page or in the rules" "$o" "studio make: FAILED"; fi
-has "switch" "$(KATANA_STUDIO=0 t '{"op":"catalog"}')" "turned off"
+has "module off: the tool refuses" "$(KATANA_MODULES=-studio t '{"op":"catalog"}')" "turned off the module studio"
+has "module off: the parts go with it" "$(KATANA_MODULES=-studio "$K" module list | grep '^ *studio_import')" " off "
+has "generated shapes are said to be placeholders" "$o" "placeholders:"
 cat > sim.txt <<'S'
 U	make me a small 3D maze game
 C	Skill	{"skill":"studio","args":"folder=vault"}	Loaded skill: studio (base directory: built-in)\nsteps:

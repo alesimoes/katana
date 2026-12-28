@@ -11,50 +11,11 @@ static const StFile ST_FILES[] = {{0, 0}};
 static const char ST_SKILL_B64[] = "";
 #endif
 
-typedef struct { StMake fn; const char *kinds, *help, *example, *part; } StMaker;
-static const StMaker ST_MAKERS[] = {      /* os modulos presentes; o primeiro que anuncia o tipo fica com ele, a espinha por ultimo */
-#ifdef ST_MAKER_BODY
-    {ST_MAKER_BODY, "BODY"},
-#endif
-#ifdef ST_MAKER_ANATOMY
-    {ST_MAKER_ANATOMY, "ANATOMY"},
-#endif
-#ifdef ST_MAKER_DEFORM
-    {ST_MAKER_DEFORM, "DEFORM"},
-#endif
-#ifdef ST_MAKER_MOTION
-    {ST_MAKER_MOTION, "MOTION"},
-#endif
-#ifdef ST_MAKER_WORLD
-    {ST_MAKER_WORLD, "WORLD"},
-#endif
-#ifdef ST_MAKER_IMPORT
-    {ST_MAKER_IMPORT, "IMPORT"},
-#endif
-#ifdef ST_MAKER_GEO
-    {ST_MAKER_GEO, "GEO"},
-#endif
-#ifdef ST_MAKER_MAT
-    {ST_MAKER_MAT, "MAT"},
-#endif
-#ifdef ST_MAKER_PHYS
-    {ST_MAKER_PHYS, "PHYS"},
-#endif
-#ifdef ST_MAKER_GAME
-    {ST_MAKER_GAME, "GAME"},
-#endif
-#ifdef ST_MAKER_AUDIO
-    {ST_MAKER_AUDIO, "AUDIO"},
-#endif
-#ifdef ST_MAKER_VIEW
-    {ST_MAKER_VIEW, "VIEW"},
-#endif
-    {shape_make, SM_KINDS, "simple solids", "{\"kind\":\"gem\",\"color\":\"#66ccff\"}", ""}};
-#define ST_NMAKER ((int)(sizeof ST_MAKERS / sizeof ST_MAKERS[0]))
-static int stu_on(const StMaker *m) { char v[40]; snprintf(v, sizeof v, "KATANA_STUDIO_%s", m->part); const char *e = getenv(v); return !m->part[0] || !e || strcmp(e, "0"); }      /* KATANA_STUDIO_<PARTE>=0 desliga uma parte; a espinha fica */
+static const StMaker *stu_part_at(int k);      /* k-esima parte ligada, NULL no fim: modules/studio.c (encaixe studio.part) ou o teste isolado */
+static const StMaker ST_SHAPE = {shape_make, SM_KINDS, "", "", 1, NULL, NULL};      /* as da espinha, por ultimo: valem se nenhuma parte faz o tipo */
 static const StMaker *stu_maker(const char *kind) {
     char q[70]; snprintf(q, sizeof q, "|%.60s|", kind);
-    for (int i = 0; i < ST_NMAKER; i++) { char all[2000]; snprintf(all, sizeof all, "|%s|", ST_MAKERS[i].kinds); if (kind[0] && strstr(all, q) && stu_on(&ST_MAKERS[i])) return &ST_MAKERS[i]; }
+    for (int i = 0; kind[0]; i++) { const StMaker *m = stu_part_at(i); char all[2000]; snprintf(all, sizeof all, "|%s|", m ? m->kinds : SM_KINDS); if (strstr(all, q)) return m ? m : &ST_SHAPE; if (!m) break; }
     return NULL;
 }
 static void sb_b64(StB *o, const void *p, size_t n) {
@@ -106,7 +67,7 @@ static StDef stu_def_look(const StGame *g, int i) {      /* i = -1 jogador, -2 t
     }
 }
 /* faz, confere e guarda a peca; se a pedida falha, a de formas simples entra no lugar. Devolve triangulos, -1 = nem a simples */
-static long stu_part(const char *dir, const StGame *g, int i, StJ *cache, StB *js, StSay *s, int *stand, int *made) {
+static long stu_part(const char *dir, const StGame *g, int i, StJ *cache, StB *js, StSay *s, int *stand, int *made, StB *plain) {
     const char *id = i == -1 ? "player" : i == -2 ? "shot" : g->th[i].id; const StJ *look = i == -1 ? g->look : i == -2 ? NULL : g->th[i].look; const StDef d = stu_def_look(g, i);
     char rel[80], wh[80], out[4500]; snprintf(rel, sizeof rel, "parts/%s.glb", id); snprintf(out, sizeof out, "%s", stu_path(dir, rel));
     if (i == -1) snprintf(wh, sizeof wh, "player.look"); else snprintf(wh, sizeof wh, "things.%s.look", id);
@@ -114,12 +75,14 @@ static long stu_part(const char *dir, const StGame *g, int i, StJ *cache, StB *j
     StJ *spec = look && look->t == SJ_OBJ ? sj_copy(look) : sj_new(SJ_OBJ);
     if (!sj_get(spec, "kind")) sj_set(spec, "kind", sj_str(d.kind));
     if (!sj_get(spec, "color")) sj_set(spec, "color", sj_str(d.color));
-    StAsk a = {id, sj_s(spec, "kind", ""), NULL, out, {d.sz[0], d.sz[1], d.sz[2]}, g->seed, (long)sj_d(spec, "max_tris", ST_TRIS_PART)}; StGot got = {"", "", ""};
+    StAsk a = {id, sj_s(spec, "kind", ""), NULL, out, {d.sz[0], d.sz[1], d.sz[2]}, g->seed, 0}; StGot got = {"", "", ""};
+    { const double t = sj_d(spec, "max_tris", 0); a.max_tris = t >= 1 && t < 1e9 ? (long)t : 0; }      /* sem max_tris nao ha teto: o modelo entra inteiro */
     if (sj_get(spec, "size") && !(stu_vec3(sj_get(spec, "size"), a.size) && a.size[0] > 0 && a.size[1] > 0 && a.size[2] > 0 && a.size[0] <= 50 && a.size[1] <= 50 && a.size[2] <= 50)) {
         char n[160]; snprintf(n, sizeof n, "set %s.size to [%g,%g,%g]", wh, d.sz[0], d.sz[1], d.sz[2]); ss_bad(s, n, "%s.size must be 3 numbers in metres, above 0 and up to 50", wh); memcpy(a.size, d.sz, sizeof a.size); }
-    uint64_t used = 0;      /* arquivos que a peca le ("path", "on"): caminho a partir da pasta do projeto; o conteudo entra na chave, para refazer quando mudam */
+    int own = !strcmp(a.kind, "file"); uint64_t used = 0;      /* arquivos que a peca le ("path", "on"): caminho a partir da pasta do projeto; o conteudo entra na chave, para refazer quando mudam */
     if (strcmp(a.kind, "file")) for (int k = 0; k < 2; k++) {
         const char *key = k ? "on" : "path", *f = sj_s(spec, key, ""); if (!f[0]) continue;
+        own = 1;
         char full[4500]; snprintf(full, sizeof full, "%s", f[0] == '/' ? f : stu_path(dir, f)); size_t l = 0; char *t = stu_slurp(full, &l); if (t) used ^= stu_hash(t, l) * (uint64_t)(k + 1); free(t); sj_set(spec, key, sj_str(full));
     }
     StB sp = {0}; sj_write(&sp, spec, -1); a.spec = sp.p;
@@ -146,6 +109,7 @@ static long stu_part(const char *dir, const StGame *g, int i, StJ *cache, StB *j
         free(b); b = NULL; key[0] = 0;
         if (!shape_make(&f, &z) || !(b = stu_slurp(out, &n)) || !stu_glb_check((const uint8_t *)b, n, ST_TRIS_PART, &q)) { free(b); sj_free(spec); free(sp.p); return -1; }
     }
+    if (!own || !key[0]) sb_f(plain, "%s%s", plain->n ? ", " : "", id);      /* forma gerada: serve para testar as regras, nao e asset de jogo */
     sj_set(cache, id, sj_str(key)); sb_f(js, "Studio.parts[\"%s\"]=\"", id); sb_b64(js, b, n); sb_s(js, "\";\n");
     free(b); sj_free(spec); free(sp.p);
     return q.tris;

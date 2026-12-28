@@ -186,4 +186,4 @@ __attribute__((unused)) static int mtl_make(const StAsk *ask, StGot *got) {
 #endif
     return ok;
 }
-#define ST_MAKER_MAT mtl_make, "material|ground|card|atlas", "a surface that looks real (wood, stone, metal, cloth, skin, fur...) on a simple shape, or on a model with \"on\"", "{\"kind\":\"material\",\"material\":\"wood\",\"shape\":\"box\",\"color\":\"#a9774a\"}"
+#define ST_MAKER_MAT mtl_make, "material|ground|card|atlas", "a surface that looks real (wood, stone, metal, cloth, skin, fur...) on an imported model (\"on\")", "{\"kind\":\"material\",\"material\":\"leather\",\"on\":\"art/chair.glb\"}"

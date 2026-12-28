@@ -1,7 +1,6 @@
 /* ---------- studio/import/all.c: modelos de fora viram pecas de jogo (docs/studio-import.md) ----------
  * Um GLB, glTF, OBJ ou FBX (do Tripo ou de outro lugar) e limpo, posto em escala, reduzido e, se for gente, ganha esqueleto e passo; se for
- * veiculo, ganha rodas que giram e vai dirigivel para o Godot, o Unreal ou o motor do estudio. Incluido por src/katana.c depois de vision/,
- * compute/ e app/game.c; sem esta linha o resto compila igual. */
+ * veiculo, ganha rodas que giram e vai dirigivel para o Godot, o Unreal ou o motor do estudio. Modulo studio_import (src/modules/). */
 #ifndef _WIN32
 #pragma GCC push_options
 #pragma GCC optimize("no-fast-math")

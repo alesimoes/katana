@@ -7,7 +7,7 @@ The parts this module generates are test data and placeholders, not game assets:
 - **the model**, through the kinds of its maker (`ST_MAKER_GEO`): it names an object and the program builds the mesh;
 - **the code inside this folder**, through the C API in `src/studio/geo/geo.h`, which is the reference for every signature.
 
-**It is a katana module: it can be on or off.** `ST_MAKER_GEO` (the function `geo_make`) is its only entry point. The core and the other modules never call a `geo_` function directly: they ask for a part by `kind` and receive a GLB, so everything else keeps working without this folder. Nothing runs and no memory is used until a part is asked for.
+**It is the katana module `studio_geo`: it can be on or off.** Its kinds are not in the catalog; they work when a test asks for them by name. `ST_MAKER_GEO` (the function `geo_make`) is its only entry point. The core and the other modules never call a `geo_` function directly: they ask for a part by `kind` and receive a GLB, so everything else keeps working without this folder. Nothing runs and no memory is used until a part is asked for.
 
 It depends only on libc, so a module's isolated test can include `src/studio/geo/all.c` alone.
 

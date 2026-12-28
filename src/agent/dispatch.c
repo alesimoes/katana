@@ -61,6 +61,7 @@ static void alog_sess_set(void) {
  * em ~/.katana/agente.log (KATANA_LOG muda o caminho) */
 static void agent_tool(const char *name, const char *js, const char *end, char *out, size_t cap) {
     if (!launch_tool_allowed(name)) { snprintf(out, cap, "error: the tool %s is not allowed in this run (--allowed-tools / --disallowed-tools). Use one of the tools you were given, or tell the user what you could not do.", name); return; }
+    mod_poll();      /* modulo desligado no meio do pedido: a chamada ja e recusada */
     snprintf(g_chn_tool, sizeof g_chn_tool, "%s", name);
     g_vis.npend = 0;
     g_alog_t0 = alog_now(); g_alog_req = g_undo_req;

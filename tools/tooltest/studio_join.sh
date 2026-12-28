@@ -10,9 +10,12 @@ has() { N=$((N+1)); case $2 in *"$3"*) echo "ok   $1" ;; *) F=$((F+1)); echo "FA
 no() { N=$((N+1)); case $2 in *"$3"*) F=$((F+1)); echo "FAIL $1: [$3] should not be there" ;; *) echo "ok   $1" ;; esac; }
 
 c=$("$K" studio catalog 2>&1)
-for k in crystal material shatter level sound_step sheet import_person; do has "catalog has $k" "$c" "$k"; done
-for p in GEO:crystal MAT:material PHYS:shatter GAME:mechanics AUDIO:sound_step VIEW:turntable IMPORT:import_person; do no "${p%%:*} unplugs" "$(env KATANA_STUDIO_${p%%:*}=0 "$K" studio catalog 2>&1)" "${p##*:}"; done
-has "import: off with the studio" "$(KATANA_STUDIO=0 "$K" studio import selftest 2>&1)" "KATANA_STUDIO=0"
+for k in material shatter level sound_step sheet import_person; do has "catalog has $k" "$c" "$k"; done
+no "the shapes of geo are not offered" "$c" "crystal"
+for p in materials:material physics:shatter mechanics:mechanics audio:sound_step view:turntable import:import_person; do no "${p%%:*} unplugs" "$(KATANA_MODULES=-studio_${p%%:*} "$K" studio catalog 2>&1)" "${p##*:}"; done
+has "import: off with the studio" "$(KATANA_MODULES=-studio "$K" studio import selftest 2>&1)" "katana module on studio"
+has "import off alone: says how to turn it on" "$(KATANA_MODULES=-studio_import "$K" studio import selftest 2>&1)" "katana module on studio_import"
+has "mechanics off: game new says so" "$(KATANA_MODULES=-studio_mechanics "$K" game new m0 --mechanics rooms 2>&1)" "katana module on studio_mechanics"
 has "import alone" "$("$K" studio import selftest 2>&1)" "studio import selftest: ok"
 
 # um boneco de caixas em OBJ, em T: tronco, cabeca, bracos e pernas

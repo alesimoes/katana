@@ -2,8 +2,17 @@
  * O arquivo vem de fora: todo indice, tamanho e deslocamento e conferido antes de usar. Os nos sao resolvidos: a malha sai no espaco do
  * modelo, na pose de descanso; varias peles viram um esqueleto so. Formas (morph targets) sao deixadas de fora, com aviso. */
 typedef struct { SiJ j; uint8_t **buf; size_t *bn; int nb; int *acc, na, *view, nv; } SiG;
+static uint8_t *si_b64(const char *s, size_t *n) {      /* base64 -> bytes novos; para no primeiro sinal de fim */
+    uint8_t *o = xalloc(strlen(s) / 4 * 3 + 4, 1); size_t k = 0; uint32_t a = 0; int b = 0;
+    for (; *s && *s != '=' && *s != '"'; s++) {
+        const char c = *s; const int v = c >= 'A' && c <= 'Z' ? c - 'A' : c >= 'a' && c <= 'z' ? c - 'a' + 26 : c >= '0' && c <= '9' ? c - '0' + 52 : c == '+' ? 62 : c == '/' ? 63 : -1;
+        if (v < 0) continue;
+        a = a << 6 | (uint32_t)v; b += 6; if (b >= 8) { b -= 8; o[k++] = (uint8_t)(a >> b); }
+    }
+    *n = k; return o;
+}
 static uint8_t *si_uri(const char *uri, const char *dir, size_t *n) {
-    if (!strncmp(uri, "data:", 5)) { const char *c = strstr(uri, ";base64,"); if (!c) return NULL; return gm_b64(c + 8, n); }
+    if (!strncmp(uri, "data:", 5)) { const char *c = strstr(uri, ";base64,"); if (!c) return NULL; return si_b64(c + 8, n); }
     char u[600]; size_t k = 0; for (const char *s = uri; *s && k + 1 < sizeof u; s++) { unsigned x; if (*s == '%' && isxdigit((unsigned char)s[1]) && isxdigit((unsigned char)s[2]) && sscanf(s + 1, "%2x", &x) == 1) { u[k++] = (char)x; s += 2; } else u[k++] = *s; } u[k] = 0;
     if (u[0] == '/' || strstr(u, "..") || strchr(u, ':')) { si_fail("use a file with everything inside (.glb)", "the file points outside its folder: %.80s", u); return NULL; }
     char p[1800]; snprintf(p, sizeof p, "%s/%s", dir, u); return si_read(p, n, (size_t)1 << 30);
@@ -47,6 +56,24 @@ static int si_texref(SiG *g, SiModel *m, int mat, const char *k, const int *tex,
     int s = si_jint(&g->j, tex[t], "source", -1); if (s < 0) { const int e = si_jget(&g->j, tex[t], "extensions"), w = si_jget(&g->j, e, "EXT_texture_webp"); s = si_jint(&g->j, w >= 0 ? w : si_jget(&g->j, e, "KHR_texture_basisu"), "source", -1); }
     return s >= 0 && s < ni ? imgs[s] : -1;
 }
+/* extensoes KHR_materials_* do material, so os numeros: as texturas delas nao sao lidas (1 = havia alguma) */
+static int si_matext(const SiJ *j, int e, char *out, size_t cap) {
+    int lost = 0; CyBuf b = {0}; if (e < 0 || j->v[e].t != 'o') return 0;
+    for (int x = j->v[e].kid; x >= 0; x = j->v[x].next) {
+        if (strncmp(j->v[x].k, "KHR_materials_", 14) || j->v[x].t != 'o' || !strcmp(j->v[x].k, "KHR_materials_pbrSpecularGlossiness")) continue;
+        si_pf(&b, "%s", b.n ? "," : ""); si_jesc(&b, j->v[x].k); cy_str(&b, ":{"); int n = 0;
+        for (int q = j->v[x].kid; q >= 0; q = j->v[q].next) {
+            int num = j->v[q].t == 'a'; for (int c = num ? j->v[q].kid : -1; c >= 0; c = j->v[c].next) num &= j->v[c].t == 'n';
+            if (j->v[q].t != 'n' && !num) { lost = 1; continue; }
+            if (n++) cy_put(&b, ','); si_jesc(&b, j->v[q].k); cy_put(&b, ':');
+            if (!num) { si_pf(&b, "%.7g", j->v[q].n); continue; }
+            cy_put(&b, '['); for (int c = j->v[q].kid, i = 0; c >= 0; c = j->v[c].next) si_pf(&b, "%s%.7g", i++ ? "," : "", j->v[c].n); cy_put(&b, ']');
+        }
+        cy_put(&b, '}');
+    }
+    if (b.n && b.n < cap) { memcpy(out, b.p, b.n); out[b.n] = 0; } else if (b.n) lost = 1;
+    cy_free(&b); return lost;
+}
 static int si_gltf_mats(SiG *g, SiModel *m, const char *dir) {
     int ni, nt, nm, *im = si_jlist(&g->j, si_jget(&g->j, 0, "images"), &ni), *tx = si_jlist(&g->j, si_jget(&g->j, 0, "textures"), &nt), *mt = si_jlist(&g->j, si_jget(&g->j, 0, "materials"), &nm);
     for (int i = 0; i < ni; i++) {
@@ -56,15 +83,15 @@ static int si_gltf_mats(SiG *g, SiModel *m, const char *dir) {
         if (!p) { si_note(m, "image %s is missing: %s", nm2, g_si_err[0] ? g_si_err : "no data"); g_si_err[0] = 0; im[i] = -1; continue; }
         im[i] = si_iadd(m, p, n, nm2);
     }
-    for (int i = 0; i < nm; i++) {
+    int lext = 0; for (int i = 0; i < nm; i++) {
         SiMat x = si_mat0(si_jtxt(&g->j, mt[i], "name", "material")); const int pb = si_jget(&g->j, mt[i], "pbrMetallicRoughness"); float f[4];
         x.metal = 1; if (pb < 0 && si_jget(&g->j, si_jget(&g->j, mt[i], "extensions"), "KHR_materials_pbrSpecularGlossiness") >= 0) si_note(m, "material %s uses the old specular-glossiness model: its colors are lost", x.name);
         if (si_jarr(&g->j, pb, "baseColorFactor", f, 4)) memcpy(x.base, f, sizeof x.base); x.metal = (float)si_jnum(&g->j, pb, "metallicFactor", 1); x.rough = (float)si_jnum(&g->j, pb, "roughnessFactor", 1); if (si_jarr(&g->j, mt[i], "emissiveFactor", f, 3)) memcpy(x.emis, f, 12);
         const char *al = si_jtxt(&g->j, mt[i], "alphaMode", "OPAQUE"); x.alpha = !strcmp(al, "MASK") ? 1 : !strcmp(al, "BLEND") ? 2 : 0; x.cut = (float)si_jnum(&g->j, mt[i], "alphaCutoff", 0.5); x.two = (int)si_jnum(&g->j, mt[i], "doubleSided", 0);
         x.tb = si_texref(g, m, pb, "baseColorTexture", tx, nt, im, ni); x.tmr = si_texref(g, m, pb, "metallicRoughnessTexture", tx, nt, im, ni); x.tn = si_texref(g, m, mt[i], "normalTexture", tx, nt, im, ni); x.to = si_texref(g, m, mt[i], "occlusionTexture", tx, nt, im, ni); x.te = si_texref(g, m, mt[i], "emissiveTexture", tx, nt, im, ni); x.nscale = (float)si_jnum(&g->j, si_jget(&g->j, mt[i], "normalTexture"), "scale", 1);
-        si_madd(m, x);
+        lext |= si_matext(&g->j, si_jget(&g->j, mt[i], "extensions"), x.ext, sizeof x.ext); si_madd(m, x);
     }
-    free(im); free(tx); free(mt); return 1;
+    if (lext) si_note(m, "some material extensions had textures of their own: only their numbers were kept"); free(im); free(tx); free(mt); return 1;
 }
 static int si_gltf_body(SiG *g, SiModel *m) {
     const SiJ *j = &g->j; int nn, nme, nsk, na, ok = 0, *no = si_jlist(j, si_jget(j, 0, "nodes"), &nn), *me = si_jlist(j, si_jget(j, 0, "meshes"), &nme), *sk = si_jlist(j, si_jget(j, 0, "skins"), &nsk), *an = si_jlist(j, si_jget(j, 0, "animations"), &na);
@@ -88,7 +115,7 @@ static int si_gltf_body(SiG *g, SiModel *m) {
     }
     for (int h = 0; h < nn; h++) { const int i = ord[h]; if (!bone[i]) { bone[i] = -1; continue; } m->B = realloc(m->B, (size_t)(m->nb + 1) * sizeof *m->B); m->B[m->nb] = L[i]; m->B[m->nb].parent = par[i] >= 0 ? bone[par[i]] : -1; bone[i] = m->nb++; }
     if (m->nb > 60000) { si_fail("use fewer bones", "%d bones", m->nb); goto out; }
-    int morph = 0, mat0 = -1; m->has_n = m->has_uv = 1;
+    int morph = 0, mat0 = -1, more4 = 0; m->has_n = m->has_uv = 0;
     for (int h = 0; h < nn; h++) {
         const int i = ord[h], mi = si_jint(j, no[i], "mesh", -1), s = si_jint(j, no[i], "skin", -1); if (mi < 0) continue; if (mi >= nme || s >= nsk) { si_fail("export the model again", "node %d names a mesh or skin that does not exist", i); goto out; }
         const int obj = si_oadd(m, L[i].name), pr = si_jget(j, me[mi], "primitives"); if (s < 0) si_put3(m->O[obj].piv, si_col(&G[i], 3)); int hold = 0; for (int q = i; q >= 0; q = par[q]) if (bone[q] >= 0) { hold = bone[q]; break; }
@@ -102,11 +129,11 @@ static int si_gltf_body(SiG *g, SiModel *m) {
             const int ia = si_jint(j, q, "indices", -1); int ni = n; if (!bad && ia >= 0) { ix = si_acc(g, ia, &ni, &w2); if (!ix || w2 != 1) bad = 1; }
             int mat = si_jint(j, q, "material", -1); if (mat < 0 || mat >= m->nm) { if (mat0 < 0) { SiMat x = si_mat0("default"); x.rough = 0.8f; mat0 = -2; mat0 = si_madd(m, x); } mat = mat0; }
             if (!bad) {
-                const int base = m->nv; if (!A[0]) m->has_n = 0; if (!A[1]) m->has_uv = 0; if (A[2]) m->has_c = 1; const int skin = s >= 0 && A[3] && A[4], flip = !skin && si_det(&G[i]) < 0; SiM *K = NULL;
+                const int base = m->nv; if (A[0]) m->has_n = 1; if (A[1]) m->has_uv = 1; if (si_jget(j, at, "JOINTS_1") >= 0) more4 = 1; if (A[2]) m->has_c = 1; const int skin = s >= 0 && A[3] && A[4], flip = !skin && si_det(&G[i]) < 0; SiM *K = NULL;
                 if (skin) { K = xalloc((size_t)jn[s] + 1, sizeof *K); for (int b = 0; b < jn[s]; b++) K[b] = si_mm(G[jl[s][b]], ibm[s][b]); }
                 for (int v = 0; v < n; v++) {
                     SiVx x = si_vx0(); SiV p = si_v(P[3 * v], P[3 * v + 1], P[3 * v + 2]), nr = A[0] ? si_v(A[0][3 * v], A[0][3 * v + 1], A[0][3 * v + 2]) : si_v(0, 0, 0);
-                    if (A[1]) { x.t[0] = (float)A[1][2 * v]; x.t[1] = (float)A[1][2 * v + 1]; } if (A[2]) for (int c = 0; c < 3; c++) x.c[c] = (uint8_t)(si_clamp(A[2][aw[2] * v + c], 0, 1) * 255 + 0.5);
+                    if (A[1]) { x.t[0] = (float)A[1][2 * v]; x.t[1] = (float)A[1][2 * v + 1]; } if (A[2]) for (int c = 0; c < aw[2] && c < 4; c++) x.c[c] = (uint8_t)(si_clamp(A[2][aw[2] * v + c], 0, 1) * 255 + 0.5);
                     if (skin) { double sum = 0; for (int c = 0; c < 4; c++) { const int b = (int)A[3][4 * v + c]; double ww = si_max(0, A[4][4 * v + c]); if (b < 0 || b >= jn[s]) ww = 0; x.j[c] = ww > 0 ? (uint16_t)bone[jl[s][b]] : 0; x.w[c] = (float)ww; sum += ww; }
                         if (sum <= 0) { x.w[0] = 1; x.j[0] = (uint16_t)bone[jl[s][0]]; sum = 1; } SiV q3 = {0, 0, 0}, n3 = {0, 0, 0}; for (int c = 0; c < 4; c++) if (x.w[c] > 0) { x.w[c] = (float)(x.w[c] / sum); int b = (int)A[3][4 * v + c]; if (b < 0 || b >= jn[s]) b = 0; q3 = si_add(q3, si_mul(si_mp(&K[b], p), x.w[c])); n3 = si_add(n3, si_mul(si_mnorm(&K[b], nr), x.w[c])); } p = q3; nr = si_unit(n3); }
                     else { p = si_mp(&G[i], p); nr = si_mnorm(&G[i], nr); if (m->nb) { x.w[0] = 1; x.j[0] = (uint16_t)hold; } }
@@ -120,6 +147,7 @@ static int si_gltf_body(SiG *g, SiModel *m) {
             free(P); free(ix); for (int e = 0; e < 5; e++) free(A[e]); if (bad) goto out; if (m->nt > 20000000) { si_fail("reduce it before importing", "over 20 million triangles"); goto out; }
         }
     }
+    if (more4) si_note(m, "some vertices have more than four bones: the first four were kept");
     if (morph) si_note(m, "%d parts had shape keys (morph targets): not kept", morph);
     for (int a = 0; a < na && m->nb; a++) {
         SiClip c; memset(&c, 0, sizeof c); snprintf(c.name, sizeof c.name, "%s", si_jtxt(j, an[a], "name", "animation")); int ns, *sm = si_jlist(j, si_jget(j, an[a], "samplers"), &ns); const int ch = si_jget(j, an[a], "channels"); int lost = 0;
@@ -169,7 +197,8 @@ static void si_wprim(SiW *w, const SiModel *m, int obj, int mat, CyBuf *out, int
         snprintf(ex, sizeof ex, ",\"min\":[%.9g,%.9g,%.9g],\"max\":[%.9g,%.9g,%.9g]", lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]);
         si_pf(out, "%s{\"mode\":4,\"material\":%d,\"attributes\":{\"POSITION\":%d", *first ? "" : ",", mat, si_wacc(w, f, nv, 5126, "VEC3", 34962, ex)); *first = 0;
         for (int i = 0; i < nv; i++) memcpy(f + 3 * i, m->V[vs[i]].n, 12); si_pf(out, ",\"NORMAL\":%d", si_wacc(w, f, nv, 5126, "VEC3", 34962, NULL));
-        if (m->has_uv || m->M[mat].tb >= 0) { for (int i = 0; i < nv; i++) memcpy(f + 2 * i, m->V[vs[i]].t, 8); si_pf(out, ",\"TEXCOORD_0\":%d", si_wacc(w, f, nv, 5126, "VEC2", 34962, NULL)); }
+        int uv = 0; for (int i = 0; i < nv && !uv; i++) uv = m->V[vs[i]].t[0] != 0 || m->V[vs[i]].t[1] != 0;
+        if (uv) { for (int i = 0; i < nv; i++) memcpy(f + 2 * i, m->V[vs[i]].t, 8); si_pf(out, ",\"TEXCOORD_0\":%d", si_wacc(w, f, nv, 5126, "VEC2", 34962, NULL)); }
         if (m->has_c) { uint8_t *c = (uint8_t *)f; for (int i = 0; i < nv; i++) memcpy(c + 4 * i, m->V[vs[i]].c, 4); si_pf(out, ",\"COLOR_0\":%d", si_wacc(w, c, nv, 5121, "VEC4", 34962, ",\"normalized\":true")); }
         if (m->nb) { uint16_t *q = (uint16_t *)f; for (int i = 0; i < nv; i++) memcpy(q + 4 * i, m->V[vs[i]].j, 8); si_pf(out, ",\"JOINTS_0\":%d", si_wacc(w, q, nv, 5123, "VEC4", 34962, NULL)); for (int i = 0; i < nv; i++) memcpy(f + 4 * i, m->V[vs[i]].w, 16); si_pf(out, ",\"WEIGHTS_0\":%d", si_wacc(w, f, nv, 5126, "VEC4", 34962, NULL)); }
         int ia; if (nv < 65535) { uint16_t *s = (uint16_t *)ix; for (int i = 0; i < ni; i++) s[i] = (uint16_t)ix[i]; ia = si_wacc(w, s, ni, 5123, "SCALAR", 34963, NULL); } else ia = si_wacc(w, ix, ni, 5125, "SCALAR", 34963, NULL);
@@ -191,14 +220,14 @@ static int si_glb_write(const SiModel *m, const char *name, const char *extras, 
     }
     char *used = xalloc((size_t)m->ni + 1, 1); int *im = xalloc((size_t)m->ni + 1, sizeof *im), ni = 0; char *mu = xalloc((size_t)m->nm + 1, 1); for (int t = 0; t < m->nt; t++) mu[m->T[t].mat] = 1;
     for (int i = 0; i < m->nm; i++) if (mu[i]) { const SiMat *a = &m->M[i]; const int r[5] = {a->tb, a->tmr, a->tn, a->to, a->te}; for (int k = 0; k < 5; k++) if (r[k] >= 0) used[r[k]] = 1; } free(mu);
-    int webp = 0; for (int i = 0; i < m->ni; i++) if (used[i]) { im[i] = ni; const int v = si_wview(&w, m->I[i].p, m->I[i].n, 0), wp = !strcmp(m->I[i].mime, "image/webp"); webp |= wp; si_pf(&imgs, "%s{\"bufferView\":%d,\"mimeType\":\"%s\",\"name\":", ni ? "," : "", v, m->I[i].mime); si_jesc(&imgs, m->I[i].name); cy_put(&imgs, '}'); if (wp) si_pf(&tex, "%s{\"sampler\":0,\"extensions\":{\"EXT_texture_webp\":{\"source\":%d}}}", ni ? "," : "", ni); else si_pf(&tex, "%s{\"sampler\":0,\"source\":%d}", ni ? "," : "", ni); ni++; }
+    int webp = 0, mext = 0; for (int i = 0; i < m->ni; i++) if (used[i]) { im[i] = ni; const int v = si_wview(&w, m->I[i].p, m->I[i].n, 0), wp = !strcmp(m->I[i].mime, "image/webp"); webp |= wp; si_pf(&imgs, "%s{\"bufferView\":%d,\"mimeType\":\"%s\",\"name\":", ni ? "," : "", v, m->I[i].mime); si_jesc(&imgs, m->I[i].name); cy_put(&imgs, '}'); if (wp) si_pf(&tex, "%s{\"sampler\":0,\"extensions\":{\"EXT_texture_webp\":{\"source\":%d}}}", ni ? "," : "", ni); else si_pf(&tex, "%s{\"sampler\":0,\"source\":%d}", ni ? "," : "", ni); ni++; }
     for (int i = 0; i < m->nm; i++) {
         const SiMat *a = &m->M[i]; si_pf(&mats, "%s{\"name\":", i ? "," : ""); si_jesc(&mats, a->name); si_pf(&mats, ",\"pbrMetallicRoughness\":{\"baseColorFactor\":[%.6g,%.6g,%.6g,%.6g],\"metallicFactor\":%.6g,\"roughnessFactor\":%.6g", a->base[0], a->base[1], a->base[2], a->base[3], a->metal, a->rough);
 #define SI_T(x) ((x) >= 0 && used[x])
         if (SI_T(a->tb)) si_pf(&mats, ",\"baseColorTexture\":{\"index\":%d}", im[a->tb]); if (SI_T(a->tmr)) si_pf(&mats, ",\"metallicRoughnessTexture\":{\"index\":%d}", im[a->tmr]); cy_put(&mats, '}');
         if (SI_T(a->tn)) si_pf(&mats, ",\"normalTexture\":{\"index\":%d,\"scale\":%.4g}", im[a->tn], a->nscale); if (SI_T(a->to)) si_pf(&mats, ",\"occlusionTexture\":{\"index\":%d}", im[a->to]); if (SI_T(a->te)) si_pf(&mats, ",\"emissiveTexture\":{\"index\":%d}", im[a->te]);
 #undef SI_T
-        if (a->emis[0] > 0 || a->emis[1] > 0 || a->emis[2] > 0) si_pf(&mats, ",\"emissiveFactor\":[%.6g,%.6g,%.6g]", a->emis[0], a->emis[1], a->emis[2]); if (a->alpha == 1) si_pf(&mats, ",\"alphaMode\":\"MASK\",\"alphaCutoff\":%.4g", a->cut); if (a->alpha == 2) cy_str(&mats, ",\"alphaMode\":\"BLEND\""); if (a->two) cy_str(&mats, ",\"doubleSided\":true"); cy_put(&mats, '}');
+        if (a->emis[0] > 0 || a->emis[1] > 0 || a->emis[2] > 0) si_pf(&mats, ",\"emissiveFactor\":[%.6g,%.6g,%.6g]", a->emis[0], a->emis[1], a->emis[2]); if (a->alpha == 1) si_pf(&mats, ",\"alphaMode\":\"MASK\",\"alphaCutoff\":%.4g", a->cut); if (a->alpha == 2) cy_str(&mats, ",\"alphaMode\":\"BLEND\""); if (a->two) cy_str(&mats, ",\"doubleSided\":true"); if (a->ext[0]) { si_pf(&mats, ",\"extensions\":{%s}", a->ext); mext = 1; } cy_put(&mats, '}');
     }
     free(used); free(im); int ib = -1;
     if (m->nb) { SiM *g = xalloc((size_t)m->nb, sizeof *g); float *f = xalloc((size_t)m->nb * 16, 4); si_globals(m, g); for (int i = 0; i < m->nb; i++) { const SiM q = si_minv(g[i]); for (int k = 0; k < 16; k++) f[16 * i + k] = (float)q.m[k]; } ib = si_wacc(&w, f, m->nb, 5126, "MAT4", 0, NULL); free(g); free(f); }
@@ -209,7 +238,12 @@ static int si_glb_write(const SiModel *m, const char *name, const char *extras, 
         cy_str(&anim, ",\"channels\":["); cy_add(&anim, ch.p, ch.n); cy_str(&anim, "],\"samplers\":["); cy_add(&anim, sm.p, sm.n); cy_str(&anim, "]}"); cy_free(&ch); cy_free(&sm);
     }
     while (w.bin.n & 3) cy_put(&w.bin, 0);
-    cy_str(&js, "{\"asset\":{\"version\":\"2.0\",\"generator\":\"katana studio import\"},"); if (webp) cy_str(&js, "\"extensionsUsed\":[\"EXT_texture_webp\"],\"extensionsRequired\":[\"EXT_texture_webp\"],"); cy_str(&js, "\"scene\":0,\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"name\":"); si_jesc(&js, name); cy_str(&js, ",\"children\":["); cy_add(&js, kids.p, kids.n); cy_put(&js, ']'); if (extras) { cy_str(&js, ",\"extras\":"); cy_str(&js, extras); } cy_put(&js, '}'); if (nodes.n) cy_add(&js, nodes.p, nodes.n);
+    cy_str(&js, "{\"asset\":{\"version\":\"2.0\",\"generator\":\"katana studio import\"},"); if (webp || mext) {
+        cy_str(&js, "\"extensionsUsed\":["); int n = 0; if (webp) { cy_str(&js, "\"EXT_texture_webp\""); n = 1; }
+        static const char *const X[] = {"anisotropy", "clearcoat", "dispersion", "emissive_strength", "ior", "iridescence", "sheen", "specular", "transmission", "unlit", "volume"};
+        for (size_t x = 0; x < sizeof X / sizeof *X; x++) { char k[60]; snprintf(k, sizeof k, "\"KHR_materials_%s\":", X[x]); int on = 0; for (int i = 0; i < m->nm; i++) on |= strstr(m->M[i].ext, k) != NULL; if (on) si_pf(&js, "%s\"KHR_materials_%s\"", n++ ? "," : "", X[x]); }
+        cy_str(&js, webp ? "],\"extensionsRequired\":[\"EXT_texture_webp\"]," : "],");
+    } cy_str(&js, "\"scene\":0,\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"name\":"); si_jesc(&js, name); cy_str(&js, ",\"children\":["); cy_add(&js, kids.p, kids.n); cy_put(&js, ']'); if (extras) { cy_str(&js, ",\"extras\":"); cy_str(&js, extras); } cy_put(&js, '}'); if (nodes.n) cy_add(&js, nodes.p, nodes.n);
     cy_str(&js, "],\"meshes\":["); cy_add(&js, meshes.p, meshes.n); cy_str(&js, "],\"materials\":["); cy_add(&js, mats.p, mats.n); cy_put(&js, ']');
     if (ni) { cy_str(&js, ",\"images\":["); cy_add(&js, imgs.p, imgs.n); cy_str(&js, "],\"textures\":["); cy_add(&js, tex.p, tex.n); cy_str(&js, "],\"samplers\":[{\"magFilter\":9729,\"minFilter\":9987,\"wrapS\":10497,\"wrapT\":10497}]"); }
     if (m->nb) { si_pf(&js, ",\"skins\":[{\"inverseBindMatrices\":%d,\"skeleton\":%d,\"joints\":[", ib, b0); for (int i = 0; i < m->nb; i++) si_pf(&js, "%s%d", i ? "," : "", b0 + i); cy_str(&js, "]}]"); }

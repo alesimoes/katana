@@ -13,11 +13,15 @@ katana studio import check   parts/hero.glb person
 katana studio import --help
 ```
 
-Each run writes `<name>.glb`, `<name>_lod1.glb`, `<name>_lod2.glb` and `<name>.png` (a sheet with several views, back faces in red), then
+**Every triangle is kept.** `<name>.glb` is the mesh of the file, whatever its size, with its UV, normals, vertex colours and bone weights; only what cannot be drawn
+(broken coordinates, triangles without area) is left out, and the report says so. For the distance there are three smaller copies, with about 50%, 20% and 8%
+of the triangles (`--lods 0` to `5`). `--tris N` reduces the main file too, only when you ask. The number parameters of the glTF material extensions
+(specular, clearcoat, anisotropy, ...) are kept; their textures, a second UV set, more than four bones per vertex and shape keys are not, and the report says so.
+
+Each run writes `<name>.glb`, `<name>_lod1.glb`, `<name>_lod2.glb`, `<name>_lod3.glb` and `<name>.png` (a sheet with several views, back faces in red), then
 reads the GLB again from the disk and lists its defects. Look at the picture: the check measures, it does not judge beauty.
 
-The module can be unplugged: without its `#include` in `src/katana.c` everything else compiles the same, and `KATANA_STUDIO=0` or
-`KATANA_STUDIO_IMPORT=0` turns it off at run time. For the Studio's builder it announces the kinds `import_person`,
+It is the module `studio_import` (`docs/modules.md`): `katana module off studio_import` turns it off, `KATANA_WITHOUT=studio_import` leaves it out of the build. For the Studio's builder it announces the kinds `import_person`,
 `import_vehicle` and `import_model` (`ST_MAKER_IMPORT`). It does not run on Windows yet.
 
 ## What it reads
@@ -32,7 +36,8 @@ External files are only opened inside the folder of the model. The common result
 
 ## Person
 
-1. The mesh is cleaned (loose crumbs, inside-out pieces, faceted normals) and reduced, 40000 triangles by default.
+1. The mesh stays as it is; closed pieces that are inside out by mistake are turned. Loose crumbs, faceted normals and repeated triangles are cleaned only in
+   the distance copies and with `--tris`.
 2. A skeleton of 22 joints is placed from the shape alone, and each vertex gets up to four weights by distance measured *through the
    body*, so that an arm near the hip does not pull it. If the file already has a skeleton with known bone names, it is kept
    (`--rig new` replaces it). Bones have the names of Godot's humanoid profile, or of Unreal's mannequin when only `--unreal` is given.
