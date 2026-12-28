@@ -1,6 +1,6 @@
 # katana: making games
 
-**State on 2026-12-27.** G1 to G4 and G7 are built, plus optional plugins for Godot and Unreal: section 8 says how to use them and what was checked. G5 (eight `game-*` codebench tasks) and G6 (curriculum family `x-game`) were added the same day, with no model run on the tasks and no training. No language model has made a game with any of this yet. A whole game from one description, with levels, 3D parts and an automatic player, is the studio: `docs/studio/architecture.md`. Sections 1 to 7 are the survey of 2026-11-26 that led to this work.
+**State on 2026-12-27.** G1 to G4 and G7 are built, plus optional plugins for Godot and Unreal: section 8 says how to use them and what was checked. G5 (eight `game-*` codebench tasks) and G6 (curriculum family `x-game`) were added the same day, with no model run on the tasks and no training. No language model has made a game with any of this yet. A whole game from one description, with levels, 3D parts and an automatic player, is the studio: `docs/studio/architecture.md`. Section 9 is a finished game, poker against bots (module `pokertable`). Sections 1 to 7 are the survey of 2026-11-26 that led to this work.
 
 # Survey (2026-11-26)
 
@@ -86,6 +86,7 @@ Code: `src/app/game.c` (the commands), `data/game/` (the browser skeleton and th
 | `katana game new <folder> [--title T] [--engine NAME]` | writes a small game that already runs, with rules, tests and `KATANA.md`; never overwrites. Without `--engine`, a browser game |
 | `katana game check <folder> [--shot FILE] [--timeout S] [--url URL]` | runs the game without a screen and reports in text. The last line is `game check: ok`, `game check: FAILED` or `game check: NOT RUN`; exit code 0, 1 or 3 |
 | `katana game run`, `shot`, `script <folder> ...` | engine projects only, see the plugins below |
+| `katana game poker [<folder>] [--no-open]` | a finished game: No-Limit Hold'em against bots in the browser (section 9) |
 | `katana game sprite <image> --out <png> [--size 64]` | removes a plain background, crops, and fits the subject to a fixed size with a transparent background |
 | `katana game sheet --out <png> <sprite>... [--js NAME]` | packs sprites in a grid and writes the index as `.json`, or as `.js` for a page opened from disk, which cannot read JSON |
 | `katana game picture <png> [<earlier png>]` | what a screenshot shows, as text |
@@ -125,3 +126,28 @@ All example games are the same small original one: gather sparks before the lant
 - Unreal: **no engine was available.** Only the plugin's own logic was tested, against a stand-in whose log lines follow the documented form. Not checked: that the C++ skeleton compiles in the engine, that `build_map.py` builds the map, the command-line options, the error patterns against a real log, and `shot`. The rules header and its tests do compile and pass with `g++`.
 - Sprites: tested on a drawn disc, not on an image from the render models.
 - No language model used any of this.
+
+## 9. Mesa Âmbar: poker against bots (2026-12-27)
+
+It is the module `pokertable` (needs `game`): `katana module off pokertable` takes the command away. `katana game poker` writes the game to `~/.katana/games/poker` and opens it in the browser; opening `data/game/poker/index.html` does the same. The screen is in Portuguese. There is no server, no network and no library.
+
+**Scope.** Play money, one person against the eight bots of the folder. The game has no way to read, type in or follow a table of another program or site, and it must not get one.
+
+**What it has.**
+
+- Texas Hold'em without limit, 2 to 9 seats, cash (blinds 5/10, 100 big blinds, automatic rebuy) or a one-table tournament (blinds rise every 8 hands, antes, prizes by place). Side pots, returned uncalled chips, short all-ins that do not reopen the betting, odd chips to the left of the button, losers may hide at showdown.
+- Eight styles of bot, one per name, unknown to the player: rock, solid, loose-aggressive, calling station, maniac, scared, trapper, tilter. The names keep their style and their profile between sessions (`localStorage`) until the player asks for new opponents.
+- Tab "Agora": suggestion with size, equity with its error, pot odds, position, stacks, and the value of each play. Before a bot acts, the forecast of its action; after it, forecast against fact.
+- Tab "Adversários": the profile that builds up from what each bot shows, and how often the forecast was right with the profile and without it.
+- Tab "Revisão": every hand of the session (the last 200), a grade for each decision, the play by play and everybody's cards.
+
+**How the numbers are made.** The poker math (evaluator, Monte Carlo equity, hand percentiles, pot odds, profile label) is `src/games/poker_core.c`, compiled to WebAssembly by `tools/genpoker.sh` into `src/mathwasm.js`; run it again after changing the C file (it needs `clang` and `wasm-ld`; nobody else does). The rest is JavaScript:
+
+- Forecast: counts of fold, check, call and raise in six situations, mixed with an average player worth 5 observations, then corrected for the price and the position.
+- Ranges: one weight for each of the 1,326 hands of a rival, multiplied at each action by how well the hand fits it.
+- Advice: the value of folding, calling and three to five raise sizes in the current betting round. Later rounds enter only as a fixed discount on equity, a raise is assumed to be called by the one most likely caller, and tournament prizes are not considered. It is a guide against these bots, not an equilibrium solution.
+- Forecast, ranges and advice use the public actions and the player's own cards. Two tests hide the bots' cards and styles and require the same answer.
+
+**Checked.** `node tests.js` in the folder (hand order and ties, blinds, minimum raise, side pots, split pots, odd chip, elimination order, chip conservation over hundreds of bot hands, tournaments to the end). A simulation of 800 hands with eight bots: the forecast with the profile beat the average-player forecast in squared error for all eight, and matched the action in 55% (maniac) to 84% (rock) of the cases. The page was played by a script in headless Chrome: cash with 2 and 6 seats, a tournament with 9, and a 420-pixel window.
+
+**Not checked.** No person has played it, and nobody has listened to the sounds. Browsers other than Chrome were not tried.

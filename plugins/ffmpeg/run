@@ -1,0 +1,31 @@
+#!/bin/sh
+# Decodificador de video para o katana (contrato: docs/video.md). So arquivos locais ja gravados.
+#   run doctor                          uma linha com a versao
+#   run probe  ARQ                      linhas "chave=valor"
+#   run frames ARQ DE ATE FPS L A [keys]  quadros em PPM na saida: o quadro i e o do instante DE + i/FPS, dentro de LxA; keys: so quadros-chave do arquivo
+#   run frame  ARQ T L A                um quadro em PPM
+FF=${KATANA_FFMPEG:-ffmpeg}; FP=${KATANA_FFPROBE:-ffprobe}
+verb=$1; [ $# -gt 0 ] && shift
+command -v "$FF" >/dev/null 2>&1 || { echo "error: ffmpeg is not installed (Debian/Ubuntu: sudo apt install ffmpeg)" >&2; exit 3; }
+case $verb in
+doctor) "$FF" -version 2>/dev/null | head -1; exit 0 ;;
+probe|frames|frame) ;;
+*) echo "usage: run doctor | probe FILE | frames FILE FROM TO FPS W H [keys] | frame FILE T W H" >&2; exit 2 ;;
+esac
+[ -f "$1" ] || { echo "error: not a regular file: $1" >&2; exit 2; }
+F="file:$1"                             # o nome nunca vira protocolo nem opcao; a lista fecha rede e listas que apontam para fora
+PW="-protocol_whitelist file"
+fit() { echo "scale=trunc(iw*sar/2)*2:ih,setsar=1,scale=w='min($1,iw)':h='min($2,ih)':force_original_aspect_ratio=decrease:flags=area,format=rgb24"; }
+case $verb in
+probe)
+  command -v "$FP" >/dev/null 2>&1 || { echo "error: ffprobe is not installed" >&2; exit 3; }
+  "$FP" -v error $PW -show_entries format=format_name,duration -of default=nw=1 "$F" || exit 1
+  "$FP" -v error $PW -select_streams v:0 -show_entries stream=codec_name,width,height,avg_frame_rate:stream_side_data=rotation -of default=nw=1 "$F" | sed 's/^codec_name=/video_codec=/'
+  "$FP" -v error $PW -select_streams a:0 -show_entries stream=codec_name,sample_rate,channels -of default=nw=1 "$F" | sed 's/^codec_name=/audio_codec=/'
+  ;;
+frames)
+  LEN=$(awk "BEGIN { printf \"%.3f\", $3 - $2 }"); SK=; [ "$7" = keys ] && SK="-skip_frame nokey"
+  exec "$FF" -v error -nostdin $PW $SK -ss "$2" -i "$F" -t "$LEN" -map 0:v:0 -an -sn -vf "fps=$4:round=up,$(fit "$5" "$6")" -f image2pipe -c:v ppm - ;;
+frame)
+  exec "$FF" -v error -nostdin $PW -ss "$2" -i "$F" -map 0:v:0 -an -sn -frames:v 1 -vf "$(fit "$3" "$4")" -f image2pipe -c:v ppm - ;;
+esac

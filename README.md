@@ -361,6 +361,8 @@ and resumes old sessions without recomputing when it can.
 - **Look at an image.** Attach a picture (`--image FILE` in the console; the `+` button in the desktop). It needs the Qwen3.6 vision projector next to the model
   (`mmproj*.gguf`, installed by `katana setup`); the engine finds it on its own. `KATANA_MMPROJ=0` turns it off. PNG, JPEG and BMP decoders and the vision
   encoder are written in C.
+- **Look at a recorded video.** `Read` or the `Video` tool: scenes and timeline without a model, questions with one. Decoding needs `ffmpeg`, through the optional
+  plugin `plugins/ffmpeg`; the sound is not heard ([`docs/video.md`](docs/video.md)).
 - **Generate an image.** `katana render generate` runs FLUX.2 klein or a Stable Diffusion 1.5 pipeline (UNet, VAE, edge-based ControlNet; its weights are not in the catalog yet); the agent can also call a
   `Render` tool. It runs on the CPU, Vulkan or CUDA (CUDA is optional and only for images: the driver API is loaded at run time, kernels are PTX, no NVIDIA
   library at build time). Image generation is the newest part of the project and little of it has been measured ([`docs/render.md`](docs/render.md)).
