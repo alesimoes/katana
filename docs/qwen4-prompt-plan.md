@@ -293,6 +293,13 @@ CPU, and under `q4bdiff`/`q4check` state capture (which needs `Xb`).
 Counters: line "cadeia da atencao" of `q4g_batch_stats` (layer-passes without the input read, how many of them moved
 `ik` from the CPU to the card, layer-passes with the KV rows in the FFN read).
 
+Checked on the tiny models only (`tools/tinymodel/qwen4exp_test.sh`, all cases pass): logits byte-identical to the
+build without this change and to the bit off, in the `--mm` shapes and in a width-128 one (`--dim 128`,
+`KATANA_Q4_MVROWS=128`), the only tiny shape where the attention output goes through the batched product while the
+mixers stay in the q4mv, as on Qwen4; that case is in the test script and requires the first and third counters above zero and no row read apart. On
+the tiny model the `ik` move from the CPU to the card did not change any logit; on the real model it may change the
+last bits, as described above.
+
 Left of P4, no design yet: the mixer reads (2.27 ms/token in the 12-12 profile) and what the attention split of
 12-13 shows after the core fix (projections and `qkv_post`, indexer `iq` + `att_isel`).
 

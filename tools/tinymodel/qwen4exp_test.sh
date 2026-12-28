@@ -135,6 +135,16 @@ env -u KATANA_CPU KATANA_Q4_MVROWS=128 ./katana q4check "$D/q4-00001-of-00002.gg
 if ! grep -q "GPU: Vulkan" "$D/gpu.out"; then echo "sem placa: teste do residual com up no produto em lote pulado, ok"
 elif grep -q "q4check: OK" "$D/gpu.out" && grep -q "residual na placa em [1-9]" "$D/gpu.out"; then echo "residual do lote na placa (up no produto em lote): ok"
 else echo "residual do lote na placa (up no produto em lote): FALHOU"; fail=1; fi
+# camada de atencao do lote sem leituras no meio (bit 16384, vk_q4att.c): largura 128 com KATANA_Q4_MVROWS=128 e a forma em
+# que a saida da atencao vai pelo produto em lote com os misturadores no q4mv (residual na placa), como no Qwen4. A entrada do
+# bloco nao desce, o ik sai na placa e as linhas novas do cache KV descem na leitura do feed-forward; logits iguais sem o bit
+python3 tools/tinymodel/qwen4exp_ref.py "$D" --seed 3 --n 40 --mm --fused --dim 128 >/dev/null || fail=1
+env -u KATANA_CPU KATANA_Q4_MVROWS=128 ./katana q4check "$D/q4-00001-of-00002.gguf" "$D/ref.bin" >"$D/gpu.out" 2>&1
+env -u KATANA_CPU KATANA_Q4_MVROWS=128 ./katana q4bench "$D/q4-00001-of-00002.gguf" LICENSE 200 4 16383 32767 2 >"$D/gpu2.out" 2>&1
+if ! grep -q "GPU: Vulkan" "$D/gpu.out"; then echo "sem placa: teste da cadeia da atencao do lote pulado, ok"
+elif grep -q "q4check: OK" "$D/gpu.out" && grep -q "cadeia da atencao: [1-9][0-9]* camadas-passada sem a entrada descer.*, [1-9][0-9]* com as linhas novas do cache KV na leitura do feed-forward (0 lidas a parte)" "$D/gpu.out" \
+     && [ "$(grep -c '^B opt=32767.*maior diferenca 0.000e+00' "$D/gpu2.out")" = 2 ]; then echo "cadeia da atencao do lote (entrada na placa, linhas do KV na leitura do feed-forward): ok"
+else echo "cadeia da atencao do lote: FALHOU"; fail=1; fi
 # todas as regras da referencia, uma errada por vez: o teste precisa falhar
 for m in nosparse rowpos noeos silu nodilation meaninject notile norelu; do
   python3 tools/tinymodel/qwen4exp_ref.py "$D" --seed 1 --mutate $m >/dev/null || fail=1

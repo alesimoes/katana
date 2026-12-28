@@ -46,12 +46,14 @@ ap.add_argument("--fused", nargs="?", const="ab", default="", choices=["ab", "sw
 ap.add_argument("--big", type=float, default=1.0, help="scale of the weights before every sigmoid/SiLU (saturated activations)")
 ap.add_argument("--gpu", action="store_true", help="DeltaNet heads of 128 and BF16 projections: the shape the Vulkan path accepts (slower to build; use a small --n)")
 ap.add_argument("--image", action="store_true", help="two images in the sequence (three-axis positions)")
+ap.add_argument("--dim", type=int, default=0, help="width of the model (default 64 with --mm, else 16); 128 with --mm and KATANA_Q4_MVROWS=128 sends the attention output to the batched product with the mixers still in the small-matrix one")
 ap.add_argument("--mm", action="store_true", help="--gpu with width 64 and Q8_0 projections: the shape the batched products of the card accept (slower still)")
 a = ap.parse_args()
 a.gpu = a.gpu or a.mm
 rnd = random.Random(a.seed)
 
 d, R, RANK, NL, EVERY = (64, 4, 64, 8, 4) if a.mm else (16, 4, 8, 8, 4)
+if a.dim > 0: d = a.dim
 D = d * R
 HEADS, KV, HD, ROPE = 4, 2, 32 if a.mm else 16, 8
 IN, IHD, BUDGET, RATIO = 2, 8, 8, 4
