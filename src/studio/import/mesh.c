@@ -182,7 +182,9 @@ static void si_simplify(SiModel *m, int target) {
         for (int c = s.hd[b]; c >= 0; c = s.nx[c]) { const SiT *t = &m->T[c / 3]; if (t->mat >= 0) for (int k = 1; k < 3; k++) { const int o = s.pid[t->v[(c + k) % 3]]; if (o != b) si_smedge(&s, &h, b, o); } }
     }
     int k = 0; for (int t = 0; t < m->nt; t++) if (m->T[t].mat >= 0) m->T[k++] = m->T[t];
-    m->nt = k; free(h.h); free(s.pid); free(s.hd); free(s.tl); free(s.ver); free(s.nx); free(s.pos); free(s.q); si_compact(m);
+    m->nt = k;
+    for (int t = 0; t < m->nt; t++) { const SiV n = si_tn(m, t); for (int c = 0; c < 3; c++) if (si_dot(si_f3(m->V[m->T[t].v[c]].n), n) < 0) { SiVx v = m->V[m->T[t].v[c]]; si_put3(v.n, si_unit(n)); m->T[t].v[c] = si_vadd(m, &v); } }      /* a face virou em relacao a normal original: naquele canto vale a da face */
+    free(h.h); free(s.pid); free(s.hd); free(s.tl); free(s.ver); free(s.nx); free(s.pos); free(s.q); si_compact(m);
 }
 
 /* ======== lugar, tamanho e direcao ======== */

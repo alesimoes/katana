@@ -139,7 +139,8 @@ static int sn_main(int argc, char **argv) {
 
     /* 2. classes, subdivisao, relevo */
     cls = xalloc((size_t)m.nm + 1, sizeof *cls); { StB s = {0}; for (int k = 0; k < m.nm; k++) { cls[k] = sn_class(&m.M[k], person); if (!sn_guide(&m.M[k])) sb_f(&s, "%s%s = %s", s.n ? ", " : "", m.M[k].name, cls[k]->name); if (!m.M[k].part[0]) snprintf(m.M[k].part, sizeof m.M[k].part, "\"class\":\"%s\"", cls[k]->name); } sn_say(&R, "parts", "%s", s.p ? s.p : ""); free(s.p); }
-    sn_dense(&m, cls, &P, &R); { int gd = 0; for (int t = 0; t < m.nt; t++) gd += sn_guide(&m.M[m.T[t].mat]); if (m.nt - gd > P.hi) { if (!strcmp(P.role, "main")) sn_say(&R, "note", "the model has more triangles than usual for this role; all were kept"); else { const int t0 = m.nt; si_simplify(&m, (int)P.hi + gd); sn_say(&R, "reduction", "%d to %d triangles, for this role", t0 - gd, m.nt - gd); } } }
+    sn_dense(&m, cls, &P, &R); { int gd = 0; for (int t = 0; t < m.nt; t++) gd += sn_guide(&m.M[m.T[t].mat]); if (m.nt - gd > P.hi) { if (!strcmp(P.role, "main")) sn_say(&R, "note", "the model has more triangles than usual for this role; all were kept"); else { const int t0 = m.nt - gd; for (int k = 0, g = gd; k < 3 && m.nt - g > P.hi; k++) { si_simplify(&m, m.nt - (int)(m.nt - g - P.hi)); g = 0; for (int t = 0; t < m.nt; t++) g += sn_guide(&m.M[m.T[t].mat]); gd = g; }      /* a reducao tambem gasta triangulos de guia, que nao contam */
+            sn_say(&R, "reduction", "%d to %d triangles, for this role", t0, m.nt - gd); } } }
     sn_detail(&m, cls, &P, si_clamp((sj_d(q, "age", 30) - 12) / 26, .15, 2), &R); sn_images(&m);
 
     /* 3. esqueleto e animacao */

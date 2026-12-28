@@ -49,6 +49,7 @@ static void sn_plain(const char *s, char *o, size_t cap) {
 static void sn_read(StJ *q, const char *text) {
     char t[4000]; sn_plain(text, t, sizeof t);
     for (size_t i = 0; i < sizeof SN_WORDS / sizeof *SN_WORDS; i++) if (!sj_get(q, SN_WORDS[i].key) && sn_says(t, SN_WORDS[i].words)) sj_set(q, SN_WORDS[i].key, !strcmp(SN_WORDS[i].key, "age") ? sj_num(atof(SN_WORDS[i].val)) : sj_str(SN_WORDS[i].val));
+    if (!sj_get(q, "height") && sj_d(q, "age", 30) >= 17) { const int man = !strcmp(sj_s(q, "sex", ""), "male"), up = sn_says(t, "tall|alto|alta"), dn = sn_says(t, "short man|short woman|baixo|baixa|baixinh*"); if (up || dn) sj_set(q, "height", sj_num(up ? man ? 1.9 : 1.77 : man ? 1.65 : 1.52)); }
     for (const char *p = t; *p; p++) if (isdigit((unsigned char)*p) && (p == t || (!isalnum((unsigned char)p[-1]) && p[-1] != '.' && p[-1] != ','))) {      /* "45 anos", "45-year-old", "1.80 m", "180 cm" */
         char *e; char b[16]; snprintf(b, sizeof b, "%.15s", p); for (char *c = b; *c; c++) if (*c == ',') *c = '.'; const double v = strtod(b, &e); const char *u = p + (e - b); while (*u == ' ' || *u == '-') u++;
         if ((!strncasecmp(u, "year", 4) || !strncasecmp(u, "ano", 3) || !strncasecmp(u, "yo", 2)) && v >= 1 && v <= 90) sj_set(q, "age", sj_num(v)); else if (v > .5 && v < 2.4 && *u == 'm') sj_set(q, "height", sj_num(v)); else if (v > 50 && v < 240 && !strncasecmp(u, "cm", 2)) sj_set(q, "height", sj_num(v / 100));
