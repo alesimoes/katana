@@ -1,0 +1,57 @@
+<!DOCTYPE html>
+<html lang="pt-BR">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Mesa Âmbar: poker contra bots</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<main>
+  <section id="stage">
+    <canvas id="game" width="960" height="620" aria-label="Mesa de poker"></canvas>
+    <form id="setup">
+      <h1>Mesa Âmbar</h1>
+      <p>Texas Hold'em sem limite contra bots, com fichas de brincadeira.</p>
+      <label>Jogo <select id="mode"><option value="cash">Cash, blinds 5/10</option><option value="tourney">Torneio, blinds sobem a cada 8 mãos</option></select></label>
+      <label>Lugares <input id="seats" type="range" min="2" max="9" value="6"><output id="seatsOut">6</output></label>
+      <p id="known"></p>
+      <button type="submit" class="main" autofocus>Sentar à mesa</button>
+      <button type="button" id="forget">Trocar os adversários e apagar os perfis</button>
+    </form>
+    <div id="bar">
+      <button id="fold">Desistir <kbd>F</kbd></button>
+      <button id="call">Passar <kbd>C</kbd></button>
+      <div id="sizes"></div>
+      <input id="amount" type="range" aria-label="Tamanho da aposta">
+      <button id="raise" class="main">Apostar <kbd>R</kbd></button>
+      <button id="next" class="main">Próxima mão <kbd>Enter</kbd></button>
+    </div>
+  </section>
+  <aside>
+    <nav><button data-tab="now">Agora</button><button data-tab="rivals">Adversários</button><button data-tab="review">Revisão</button></nav>
+    <div id="panel"></div>
+    <footer>
+      <label><input type="checkbox" id="hide"> Conselho só depois da minha jogada</label>
+      <label>Ritmo <select id="speed"><option value="1500">calmo</option><option value="800" selected>normal</option><option value="250">rápido</option></select></label>
+      <label><input type="checkbox" id="sound" checked> Som</label>
+      <button id="leave">Encerrar sessão</button>
+    </footer>
+  </aside>
+</main>
+<script src="src/cards.js"></script>
+<script src="src/mathwasm.js"></script>
+<script src="src/math.js"></script>
+<script src="src/table.js"></script>
+<script src="src/bots.js"></script>
+<script src="src/reads.js"></script>
+<script src="src/ranges.js"></script>
+<script src="src/advisor.js"></script>
+<script src="src/review.js"></script>
+<script src="src/session.js"></script>
+<script src="src/draw.js"></script>
+<script src="src/sound.js"></script>
+<script src="src/panel.js"></script>
+<script src="src/main.js"></script>
+</body>
+</html>
