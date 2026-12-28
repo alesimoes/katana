@@ -33,7 +33,7 @@ static const CtTool MOD_STUDIO_TOOLS[] = {
     {"StudioTest", ct_sttest, 0, CT_STTEST_DESC, CT_STTEST_PROPS, "\"folder\"", CTF_STEP},
 };
 static const ModCmd MOD_STUDIO_CMDS[] = {
-    {"studio", studio_main, "  katana studio make|status|catalog|glb|import   jogos inteiros a partir de uma descricao, jogados e corrigidos sozinhos (katana studio help)\n"},
+    {"studio", studio_main, "  katana studio make|status|catalog|glb|import|draw   jogos inteiros a partir de uma descricao, jogados e corrigidos sozinhos (katana studio help)\n"},
 };
 static const ModSkill MOD_STUDIO_SKILLS[] = { {"studio", NULL, studio_skill_text} };
 static const Module MOD_studio = {

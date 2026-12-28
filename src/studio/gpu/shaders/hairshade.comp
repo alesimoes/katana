@@ -11,7 +11,13 @@ layout(set = 0, binding = 5, std430) readonly buffer B { float vbody[]; };
 layout(set = 0, binding = 6, std430) writeonly buffer C { uvec2 col[]; };
 layout(set = 0, binding = 7, std430) readonly buffer SS { uint sd[]; };
 layout(push_constant) uniform PC { int first; };
-float sunSolid(int l, vec3 p) { return 0; }
+layout(set = 0, binding = 8, std430) readonly buffer SZ { int sunN; int pad[3]; float sz[]; };      // profundidade dos solidos por lampada
+vec3 lightUv(int l, vec3 p);
+float sunSolid(int l, vec3 p) {
+    if (sunN == 0) return 0; vec3 q = lightUv(l, p); vec2 u = q.xy * (float(sunN) / float(f.img.w)); const vec2 K[5] = vec2[](vec2(0), vec2(-3, -1), vec2(1, -3), vec2(3, 1), vec2(-1, 3)); float v = 0;
+    for (int i = 0; i < 5; i++) { ivec2 c = ivec2(floor(u + K[i])); if (any(lessThan(c, ivec2(0))) || any(greaterThanEqual(c, ivec2(sunN)))) continue; if (sz[(l * sunN + c.y) * sunN + c.x] < q.z - .005) v += 1; }
+    return v * 1.6;
+}
 #include "fiber.glsl"
 void main() {
     int np = f.cnt.y, i = int(gl_GlobalInvocationID.x) + first; if (i >= f.cnt.x * np) return; int s = i / np, k = i % np; vec3 T = nrm(pt[k + 1 < np ? i + 1 : i].xyz - pt[k > 0 ? i - 1 : i].xyz);

@@ -1,14 +1,20 @@
 # Studio: hair
 
-**Design, 2026-12-27. Built from it: styles, guides, strands, inner mass and the CPU reference picture (`src/studio/gpu/`, module `studio_gpu`, `katana studio draw`, tool `StudioHair`), used by [generate.md](generate.md). The drawing on the graphics card is not connected to the command yet, and hair does not move. Nothing was measured.** Methods are cited from memory and have to be checked against the
-sources before they are coded. Numbers marked *target* are goals.
+**Built, 2026-12-27**, in `src/studio/gpu/` (module `studio_gpu`; [renderer.md](renderer.md) describes the whole frame and how to run it), used by `StudioHair` and [generate.md](generate.md). Methods are cited
+from memory. Numbers marked *target* are goals.
+
+One run on the RTX 3050 Laptop (one sample, 800 x 1000, 120,000 straight strands, an earlier version of the style): 686 ms of card
+time for a whole pose, of which 381 ms shading and 246 ms opacity maps, done once per pose, and 27 ms drawing; 501 MB; longest
+submission 70 ms. Against the CPU reference: 40.1 dB, mean point difference 0.00003 mm, largest 9.6 mm (a few strands). **A moving
+groom is therefore far from real time.** What is still missing is at the end.
 
 ## Rule 1 (owner)
 
-**Hair is a mix of triangles and curves** (owner, 2026-12-27, replaces the earlier "never triangles"). Triangles give the
-inner mass: a filling layer near the scalp and inside the volume, shaded with the fiber model along the strand direction.
-Curves make everything that is seen: outer layer, silhouette, fringe, loose strands, eyebrows, lashes. The mass never
-reaches the silhouette and never reads as a card or a helmet, at any level.
+**Every visible hair is a curve, and triangles are only a hidden filling.** The contour, fringe, loose hairs, eyebrows and lashes
+are curves from the asset to the pixel, at every distance and quality level: no cards, shells, tubes or strips. Under them there
+may be an inner mass of triangles, close to the scalp and in the core of the style, shaded with the same fiber model and the
+direction of the strands. The mass must never be seen as a surface: `--show 1` paints it magenta, and no magenta pixel may appear.
+An imported character that carries hair as a mesh has that mesh replaced, not drawn.
 
 ## Representation
 
@@ -17,7 +23,7 @@ reaches the silhouette and never reads as a card or a helmet, at any level.
   placed on the scalp and interpolated from nearby guides. Clumping, curl and frizz are applied in the interpolation, so
   straight, wavy, curly and coily hair are parameters of one system.
 - Compact storage: quantized points relative to the strand root; render strands are rebuilt on the card each frame.
-- Own file block in the game pack. Sources: our generator, or curves imported from Blender (Alembic or glTF line data).
+- Own file (`--save-groom`); the block in the game pack is not written yet. Sources: our generator. Planned: curves imported from Blender (Alembic or glTF line data).
 
 ## Drawing
 
@@ -39,26 +45,24 @@ fits the compute-only Vulkan layer the project already has.
 
 ## Motion
 
-Position based dynamics on the guides only: inextensible segments, bending toward the styled shape, collision with capsules of
-head and shoulders, wind, and a density grid for hair to hair friction and volume. Fixed step, on the card.
+Position based dynamics on the guides (`sim.c`, `shaders/sim.comp`): segments that do not stretch, return to the styled shape, wind
+with gusts, and collision with the distance field of the body. Fixed step of 1/120 s. The strands are interpolated again from the
+moved guides. Hair to hair friction and head motion as an input are not built.
 
 ## Levels
 
 Every level keeps curves on what is seen. Going down changes how many and how they are lit; the inner mass may take more of the filling.
 
-| Level | Render strands (*target*) | Guides simulated | Shadows and scattering |
-|---|---|---|---|
-| L0, target of the design | all | all | full |
-| L1 | about half, wider to keep the coverage | half | fewer depth layers |
-| L2, far away | about a tenth, much wider | few | one density sample |
+The count falls continuously with the projected width of a strand, and the width grows by the same factor, so the coverage is kept.
+Fewer simulated guides and fewer shadow layers at a distance are not built.
 
 The 4 GB card is served by optimization (culling, compact storage, shading per point, smaller shadow maps, temporal
 reconstruction), not by a lower design target.
 
-## Order of work
+## Missing
 
-1. Groom format and generator, with a CPU reference rasterizer that the card version is compared against.
-2. Compute rasterizer: binning, coverage, blending.
-3. Fiber shading and self shadows.
-4. Guide simulation and collision.
-5. Levels, then measurement on this notebook and on any better card available.
+1. Speed: shading and opacity maps for a moving groom, today redone in full for each pose (figures of the whole frame in `renderer.md`).
+2. Curves imported from other programs, and the block in the game pack.
+3. Hair to hair friction, head motion, and an inner mass built on the card (today the CPU builds it for each pose).
+4. Fewer guides, points per strand and shadow layers at a distance.
+5. Looks: short styles have too even a length and a hard edge; the parting is too wide in some styles.
