@@ -884,13 +884,13 @@ static int cu_ci_has(const char *hay, const char *needle) {
 }
 /* 1 se todo texto dos argumentos esta no que o modelo ja viu (pedidos e resultados). Um id montado a partir de um numero do
    pedido e do formato que o servidor explicou (tk-0042) vale: cada parte separada por - tem de estar la. bad recebe o valor solto */
-static int cu_args_grounded(const char *args, const char *seen, char *bad, size_t cap) {
+static int cu_args_grounded(const char *args, const char *seen, const char *decl, char *bad, size_t cap) {
     const char *ae = gs_skipv(args);
     for (const char *q = args; ae && q < ae; q++) {
         if (*q != '"') continue;
         Buf vb = {0}; js_string(&q, &vb); q--;
         const char *nx = q + 1; while (*nx == ' ') nx++;
-        int ok = *nx == ':' || !vb.p || !*vb.p || !strcmp(vb.p, "true") || !strcmp(vb.p, "false") || cu_ci_has(seen, vb.p);
+        int ok = *nx == ':' || !vb.p || !*vb.p || !strcmp(vb.p, "true") || !strcmp(vb.p, "false") || cu_ci_has(seen, vb.p) || cu_ci_has(decl, vb.p);
         if (!ok && strchr(vb.p, '-')) {
             ok = 1;
             char *cp = strdup(vb.p);
@@ -1127,7 +1127,7 @@ static void cv_call(const char *say, const char *name, const char *args, int tra
     if (strstr(name, "__")) {
         const CuMt *t = cu_mt_find(g_cv.s, name, NULL); if (!t) cu_die("ferramenta MCP fora do cartao: %s", name); schema = cu_mt_schema(t, 0);
         char bad[80];
-        if (train && !cu_args_grounded(args, g_cv.seen.p, bad, sizeof bad)) cu_die("%s: o valor \"%s\" nao esta no pedido nem num resultado anterior", t->name, bad);
+        if (train && !cu_args_grounded(args, g_cv.seen.p, "", bad, sizeof bad)) cu_die("%s: o valor \"%s\" nao esta no pedido nem num resultado anterior", t->name, bad);
     }
     if (!schema) cu_die("ferramenta desconhecida: %s", name);
     if (!cu_valid(schema, args, name, err, sizeof err)) cu_die("%s (familia %s): %s\nargumentos: %s", name, g_cv.fam, err, args);
@@ -2352,7 +2352,9 @@ static int curriculum_check(const char *path, int stats_only) {
                 if (npc < 10) { snprintf(pc[npc].id, sizeof pc[npc].id, "%s", id); snprintf(pc[npc].name, sizeof pc[npc].name, "%s", name); pc[npc].args = args; pc[npc].train = train; npc++; }
                 if (!stats_only && train && strstr(name, "__")) {      /* cada valor de um argumento MCP vem do pedido ou de um resultado anterior */
                     char badv[80];
-                    if (!cu_args_grounded(args, seen.p, badv, sizeof badv)) CU_BAD("%s: o valor \"%s\" nao esta no pedido nem num resultado anterior (argumento inventado)", name, badv);
+                    const char *dl = strstr(sys, cu_fmt("\n  %s(", name));      /* a declaracao da ferramenta no prompt (nomes de consulta que o servidor lista) */
+                    const char *de = dl ? strchr(dl + 1, '\n') : NULL;
+                    if (!cu_args_grounded(args, seen.p, dl ? cu_fmt("%.*s", (int)(de ? de - dl : (long)strlen(dl)), dl) : "", badv, sizeof badv)) CU_BAD("%s: o valor \"%s\" nao esta no pedido nem num resultado anterior (argumento inventado)", name, badv);
                 }
                 if (!stats_only && train && !strcmp(name, "AskUserQuestion") && strstr(sys, "\nask:\n")) CU_BAD("AskUserQuestion num projeto com ask: quem pergunta e o motor, ao rodar o comando (pergunta dobrada)");
                 ncalls++;

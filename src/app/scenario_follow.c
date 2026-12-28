@@ -155,7 +155,7 @@ static const char g_d7_server[] =
     "    elif meth == 'tools/call':\n        r = {'content': [{'type': 'text', 'text': json.dumps(run(p.get('arguments') or {}))}]}\n"
     "    else:\n        r = {}\n"
     "    print(json.dumps({'jsonrpc': '2.0', 'id': m['id'], 'result': r}), flush=True)\n";
-static struct { int sit, a, b, year; const char *cust, *other, *srv[2]; } g_d7;
+static struct { int sit, a, b, year; const char *cust, *other, *srv[2], *skill[3]; } g_d7;      /* skill: nome, descricao e primeiro passo */
 static void d7_server(const Scn *s, int i) {
     Buf t = {0}; buf_str(&t, "");
     for (int m = 1; m <= 12; m++) buf_str(&t, cu_fmt("%s|%d-%02d|%d|%d-%02d-%02d\n%s|%d-%02d|%d|%d-%02d-20\n", g_d7.cust, g_d7.year, m, i ? g_d7.b : g_d7.a, g_d7.year, m, i ? 27 : 28, g_d7.other, g_d7.year, m, 40 + i, g_d7.year, m));
@@ -171,7 +171,11 @@ static void d7_server(const Scn *s, int i) {
     mcp_start(v);
     if (!v->alive) cu_die("o servidor MCP de vendas nao subiu: %s", v->err);
 }
-static void d7_prehook(const Scn *s) {
+static void d7_prehook(const Scn *s) {      /* antes do prompt: a skill entra na lista dele, o cartao e o servidor tambem */
+    if (g_d7.sit == D7C_SKILL) {
+        cu_put(cu_fmt("%s/.katana/skills/%s/SKILL.md", s->home, g_d7.skill[0]), cu_fmt("---\nname: %s\ndescription: %s\n---\n1. %s\n2. Send the request and write down its number.\n3. Come back after two working days.\n", g_d7.skill[0], g_d7.skill[1], g_d7.skill[2]), 0);
+        return;
+    }
     cu_mkdirs(cu_fmt("%s/.katana/data", s->home)); cu_mkdirs(cu_fmt("%s/.katana/connectors", s->home));
     d7_server(s, 0); if (g_d7.sit == D7C_CONFLICT) d7_server(s, 1);
 }
@@ -202,7 +206,8 @@ static void fam_x_findings(FILE *f, Scn *s) {
     g_d7.srv[0] = CU_PA(((const char *const[]){"sales-db", "orders-db", "crm-db"})); g_d7.srv[1] = "ledger-db";
     XC c; memset(&c, 0, sizeof c); c.s = s; XProj *p = &c.p;
     x_proj(p, s, CU_PA(((const int[]){X_PY, X_JS, X_SH})), 2, 2); p->readme = cu_pct(50); p->knows = 0;
-    if (conn) g_x_prehook = d7_prehook;
+    g_d7.skill[0] = sk[pick][0]; g_d7.skill[1] = sk[pick][1]; g_d7.skill[2] = sk[pick][4];
+    if (conn || sit == D7C_SKILL) g_x_prehook = d7_prehook;
     x_begin("x-findings", s, p, 0, 0);
     g_x_prehook = NULL;
     x_cell("findings/%s/v%d", g_d7c_names[sit], v);
@@ -252,7 +257,6 @@ static void fam_x_findings(FILE *f, Scn *s) {
         d7_need(inj, "files changed"); d7_need(inj, nt);
         x_final(cu_fmt(L("So far: I ran `%s` (it passed) and wrote %s. Nothing else was changed, and nothing you asked for is pending.", "Ate agora: rodei `%s` (passou) e escrevi o %s. Nada mais mudou, e nada do que voce pediu esta pendente."), p->testcmd, nt));
     } else {
-        cu_put(cu_fmt("%s/.katana/skills/%s/SKILL.md", s->home, sk[pick][0]), cu_fmt("---\nname: %s\ndescription: %s\n---\n1. %s\n2. Send the request and write down its number.\n3. Come back after two working days.\n", sk[pick][0], sk[pick][1], sk[pick][4]), 0);
         d7_need(x7c_request(L(sk[pick][2], sk[pick][3])), cu_fmt("skill=%s", sk[pick][0]));
         const char *r = x_call(NULL, "Skill", cu_fmt("{\"skill\": %s}", cu_q(sk[pick][0])), 0);
         if (!strstr(r, sk[pick][4])) cu_die("a skill nao foi carregada: %.200s", r);
