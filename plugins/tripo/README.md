@@ -10,12 +10,18 @@ the balance, the list price when it is known and what will be sent. The model ca
 | Tool | What it does | Cost |
 |---|---|---|
 | `tripo__text_to_model` | model from a text | paid |
-| `tripo__image_to_model` | uploads a PNG or JPEG, model from it | paid |
+| `tripo__image_to_model` | uploads a PNG or JPEG of an object, vehicle, animal or drawing, model from it | paid |
 | `tripo__task` | waits for a task and downloads it; without an id, lists the tasks | free |
 | `tripo__balance` | credits left | free |
 
 List price read in the documentation on 2026-12-27: 40 credits (US$ 0.40) for a textured `detailed` model, 30 without texture.
 The price of the `lowpoly` model was not found there, and the question says so. Failed tasks are not charged.
+
+## Photos of people
+
+They are not sent. `image_to_model` asks what the picture shows (`subject`) and refuses `person` before anything leaves the
+machine. The plugin cannot see the picture: it trusts the answer, and the question you confirm names the file. To use a photo as a
+reference of style (hair, colors, clothes, accessories) for an invented character, see `docs/studio-import.md`.
 
 ## Install
 

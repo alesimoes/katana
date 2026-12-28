@@ -30,6 +30,8 @@ has "poker brief is clean" "$("$K" brief check cards/KATANA.md 2>&1)" "0 error(s
 if command -v node >/dev/null; then has "poker rules" "$(node cards/tests.js)" ", 0 failed"; fi
 if command -v google-chrome >/dev/null || command -v chromium >/dev/null; then o=$(g check cards); has "poker passes the check" "$o" "game check: ok"; fi
 
+o=$(KATANA_MODULES=-pokertable g poker off --no-open); has "pokertable off: not offered" "$o" "rc=2"
+
 # navegador
 o=$(KATANA_CHROME=/nope g check lantern); has "no browser: not run" "$o" "game check: NOT RUN"; has "no browser: 3" "$o" "rc=3"
 printf '#!/bin/sh\necho "cannot open the thing" >&2\nexit 1\n' > dead.sh; chmod +x dead.sh

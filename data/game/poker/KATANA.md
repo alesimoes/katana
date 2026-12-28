@@ -14,8 +14,8 @@ layout:
   src/session.js  one step at a time, without DOM or clock
   src/draw.js, src/panel.js, src/sound.js, src/main.js  screen, sound and pace
 rules:
-  - Opponents are the bots of this folder only. Never add a way to read, type in or follow a table of another program or site.
-  - reads.js, ranges.js and advisor.js use public information and the player's own cards, never a bot's cards or style.
+  - Opponents are only the bots here. Never add a way to read, type in or follow a real table.
+  - reads.js, ranges.js and advisor.js use public information and own cards, never a bot's.
   - Poker math goes in src/games/poker_core.c, not in JavaScript.
   - Write the test in tests.js together with each new rule.
   - Use classic scripts; modules do not load from a file opened on disk.

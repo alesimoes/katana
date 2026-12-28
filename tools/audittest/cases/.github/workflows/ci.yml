@@ -1,0 +1,9 @@
+on: issues
+jobs:
+  x:
+    runs-on: ubuntu-latest
+    steps:
+      - run: echo "${{ github.event.issue.title }}"   # BUG:ci-injection
+      - env:
+          TITLE: ${{ github.event.issue.title }}
+        run: echo "$TITLE"

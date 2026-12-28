@@ -30,7 +30,7 @@ has "guide c++" "C++ guide" "$(t LanguageGuide '{"language":"C++"}')"
 has "guide unknown" "error: no guide for \"cobol\"; languages: c cpp rust" "$(t LanguageGuide '{"language":"cobol"}')"
 has "guide bad topic" "error: topic must be" "$(t LanguageGuide '{"language":"c","topic":"x"}')"
 has "tool named in the prompt" "LanguageGuide(language, ...)" "$("$K" agentsys qwen 2>/dev/null)"
-hasnt "switch off" "LanguageGuide" "$(KATANA_LANG=0 "$K" agentsys qwen 2>/dev/null)"
+hasnt "switch off" "LanguageGuide" "$(KATANA_MODULES=-languages "$K" agentsys qwen 2>/dev/null)"
 
 # ---- cartao no pedido (katana tool nao tem pedido: comando de teste langcard)
 card() { "$K" langcard "$@" 2>/dev/null; }
@@ -48,7 +48,7 @@ has "card: once per conversation" "(none)" "$(card 'write it in Rust' 'now write
 touch Cargo.toml
 has "card: from the project" "Rust notes" "$(card 'adiciona uma funcao que soma')"
 hasnt "card: project, not code" "notes" "$(card 'faz um resumo do README')"
-hasnt "card: switch off" "notes" "$(KATANA_LANG=0 card 'write a Rust function')"
+hasnt "card: switch off" "notes" "$(KATANA_MODULES=-languages card 'write a Rust function')"
 
 # ---- verificacao depois de gravar
 if have gcc; then
@@ -129,9 +129,9 @@ has "missing tool: what to install" "https://rustup.rs" "$R"; has "missing tool:
 N=$((N+1)); if [ "$(printf '%s' "$R" | grep -c rustup)" = 1 ]; then echo "ok   missing tool said once"; else F=$((F+1)); echo "FAIL missing tool said once"; fi
 
 # ---- dica na saida do compilador
-has "hint: rust" "a value was used after it moved" "$(t Bash '{"command":"echo \"error[E0382]: borrow of moved value\"; exit 101"}')"
-has "hint: header" "did not find an included header" "$(t Bash '{"command":"echo \"a.c:1:10: fatal error: zlib.h: No such file or directory\"; exit 1"}')"
-if have gcc; then new; printf '#include <math.h>\nint main(int c, char **v) { (void)v; return (int)nosuch(c); }\n' > l.c; has "hint: link" "linker error" "$(t Bash '{"command":"gcc -Dnosuch=nosuch_f -include /dev/null -Wno-implicit-function-declaration -fpermissive l.c"}')"; fi
+has "hint: rust" "a value was used after being moved" "$(t Bash '{"command":"echo \"error[E0382]: borrow of moved value\"; exit 101"}')"
+has "hint: header" "zlib1g-dev" "$(t Bash '{"command":"echo \"a.c:1:10: fatal error: zlib.h: No such file or directory\"; exit 1"}')"
+if have gcc; then new; printf '#include <math.h>\nint main(int c, char **v) { (void)v; return (int)nosuch(c); }\n' > l.c; has "hint: link" "no linked file defines it" "$(t Bash '{"command":"gcc -Dnosuch=nosuch_f -include /dev/null -Wno-implicit-function-declaration -fpermissive l.c"}')"; fi
 
 # ---- exemplos dos guias
 if [ "$2" != --no-examples ]; then

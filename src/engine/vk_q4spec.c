@@ -328,14 +328,14 @@ static int q4s_att(Model *m, int l, int pos, int K) {
             }
         }
         if (k == kc) {
-            const struct { int hd, ratio, blk, pos, rhalf, useacc, aofs; float eps; } pk =
-                { ih, q->ratio, p / q->ratio, p - (q->ratio - 1), rh, q->ratio > 1, Ql->ia * ih, c->eps };
+            const struct { int hd, ratio, blk, pos, rhalf, useacc, aofs; float eps; int ang; } pk =
+                { ih, q->ratio, p / q->ratio, p - (q->ratio - 1), rh, q->ratio > 1, Ql->ia * ih, c->eps, 0 };
             const KvkBuf kb[5] = { q4s.al[QF_IK1][k], q4g.iac, G->ikn, q4g.freq, G->ky };
             ok = ok && q4g_mv(&G->ik, q4s.al[QF_XN][k], q4s.al[QF_IK1][k], 0) && kvk_dispatch(q4g.ikey, kb, 5, &pk, sizeof pk, 1, 1, 1);
             q4g.n_tkey++;
         }
         {   const KvkBuf io[6] = { q4s.al[QF_IQ1][k], G->ky, G->iqn, q4g.freq, q4g.bsel, q4g.bns };
-            const struct { int B, pos0, nh, hd, ratio, top, scap, rhalf; float eps; } pi = { 1, p, q->in, ih, q->ratio, q->ibudget / q->ratio, scap, rh, c->eps };
+            const struct { int B, pos0, nh, hd, ratio, top, scap, rhalf; float eps; int ang; } pi = { 1, p, q->in, ih, q->ratio, q->ibudget / q->ratio, scap, rh, c->eps, 0 };
             const int nbk = (p + 1) / q->ratio;
             if (q4g.isc.p && q4g.irk.p && q4g.iou.p && nbk > pi.top && nbk <= 2048 && 256 % q->in == 0) {
                 const KvkBuf io7[7] = { q4s.al[QF_IQ1][k], G->ky, G->iqn, q4g.freq, q4g.bsel, q4g.bns, q4g.iscg };
@@ -352,9 +352,8 @@ static int q4s_att(Model *m, int l, int pos, int K) {
 }
 /* n-gramas: linhas da tabela de cada posicao (historico de tokens daquela posicao) e a parte da placa */
 static void q4s_hist(Q4 *q, const int *toks, int k) {
-    const int cl = q->ng - 1;
     memcpy(q->hist, q4s.hist0, sizeof q->hist);
-    for (int j = 0; j < k; j++) { memmove(q->hist, q->hist + 1, (cl - 1) * sizeof(int)); q->hist[cl - 1] = toks[j]; }
+    for (int j = 0; j < k; j++) q4_hist_push(q, toks[j]);
 }
 static int q4s_ple_rows(Model *m, const int *toks, int K) {
     Q4 *q = m->q4;
@@ -423,7 +422,7 @@ static int q4s_mode(const Model *m, int p) {
 }
 static int q4s_can(Model *m, int pos, int K) {
     const Config *c = &m->cfg;
-    if (!q4g.on || !q4g.exp || vk_dstats || K < 2 || K > Q4S_KMAX || pos + K > c->ctx) return 0;
+    if (!q4g.on || !q4g.exp || vis_rp || vk_dstats || K < 2 || K > Q4S_KMAX || pos + K > c->ctx) return 0;
     if (!q4s_build(m) || K > q4s.kmax) return 0;
     const int md = q4s_mode(m, pos);
     if (!md || q4s_mode(m, pos + K - 1) != md) return 0;
@@ -592,6 +591,7 @@ static struct { uint32_t t, wide, nx; KvkPipe p; } q4s_px[64]; static int q4s_np
 static int q4s_xk(const Q4Gm *g, int fx, int fo, int oofs, int k0, int k1) {
     const int nx = k1 - k0;
     if (k0 || nx < 2 || nx > 8 || q4s_noxk() || !q4s.base[fx].b || !q4s.base[fo].b) return 0;
+    for (int i = 0; i < g->n; i++) if (g->w[i]->lr) return 0;      /* adaptador: um q4g_mv por posicao, que o soma */
     const int xst = (int)(q4s.st[fx] / 4), ost = (int)(q4s.st[fo] / 4);
     if (g->b.b) {
         const uint32_t t = q4g_t(g->w[0]);

@@ -1,7 +1,8 @@
 /* ---------- katana game: esqueleto, verificacao e arte de jogos (docs/games.md) ----------
  *   game new <pasta> [--title T] [--engine NOME]   grava o esqueleto (navegador: embutido, data/game/web; outro motor: o plugin dele)
+ *   game new <pasta> --mechanics X                X = game.json ou texto livre: jogo com as mecanicas prontas de src/studio/game
  *   game check <pasta>                             roda o jogo sem tela e devolve TEXTO: erros, quadros, tamanho do canvas, pontos desenhados
- *   game poker [<pasta>]                           a mesa de poker contra bots (embutida, data/game/poker): grava e abre no navegador
+ *   game <jogo pronto>                             jogos prontos que outros modulos oferecem no encaixe "game.ready" (game poker)
  *   game sprite / game sheet                       imagem gerada -> sprite transparente de tamanho fixo -> folha de sprites
  *   game engines / game setup                      o que ha na maquina; instala a skill game-new e os plugins na pasta pessoal
  * O modelo nao ve a tela: o que ele le e a ultima linha ("game check: ok" ou "game check: FAILED") e as linhas "error:" antes dela.
@@ -9,6 +10,8 @@
  * nenhuma porta de rede e aberta. Outro motor de jogo e programa de fora: um plugin (pasta com os arquivos `game` e `run`), nunca codigo daqui. */
 
 typedef struct { const char *path, *b64; } GameFile;
+/* jogo pronto oferecido por outro modulo no encaixe "game.ready": katana game <name>; help e a linha da ajuda */
+typedef struct { const char *name, *help; int (*run)(int argc, char **argv); } GameReady;
 #if defined(__has_include)
 #if __has_include("app/game_files.inc")
 #include "app/game_files.inc"
@@ -16,10 +19,15 @@ typedef struct { const char *path, *b64; } GameFile;
 #endif
 #endif
 #ifndef GAME_HAVE_FILES
-static const GameFile GAME_FILES[] = { {0, 0} }, GAME_POKER[] = { {0, 0} };
+static const GameFile GAME_FILES[] = { {0, 0} };
 static const char GAME_SKILL_B64[] = "";
 #endif
 
+/* mecanicas prontas (--mechanics), oferecidas por outro modulo no encaixe game.mechanics; devolve o codigo de saida */
+#ifndef KATANA_GAME_MECH
+#define KATANA_GAME_MECH
+typedef struct { int (*run)(const char *dir, const char *title, const char *engine, const char *what); } GameMech;
+#endif
 static uint8_t *gm_b64(const char *s, size_t *n) {      /* base64 -> bytes novos, com NUL no fim */
     uint8_t *o = xalloc(strlen(s) / 4 * 3 + 4, 1); size_t k = 0; uint32_t acc = 0; int bits = 0;
     for (; *s && *s != '=' && *s != '"'; s++) {
@@ -436,43 +444,16 @@ static int gm_new_web(const char *dir, const char *title) {
     printf("game new: created %s (browser game, no dependencies). Next: katana game check %s\n", dir, dir);
     return 0;
 }
-/* a mesa de poker: jogo pronto, so contra os bots dela. Na pasta padrao os arquivos sao regravados a cada vez; numa pasta dada, nunca */
-static int gm_poker(int argc, char **argv) {
-    const char *dir = NULL; int show = 1; char h[1000], base[4200], p[4500], abs[4200], url[6100];
-    for (int i = 0; i < argc; i++) {
-        if (!strcmp(argv[i], "--no-open")) show = 0;
-        else if (argv[i][0] == '-' || dir) { fprintf(stderr, "usage: katana game poker [<folder>] [--no-open]\n"); return 2; }
-        else dir = argv[i];
-    }
-    if (!GAME_POKER[0].path) { fprintf(stderr, "error: this build has no game files (build with build.sh)\n"); return 3; }
-    if (dir) snprintf(base, sizeof base, "%s", dir); else { agent_home(h, sizeof h); snprintf(base, sizeof base, "%s/.katana/games/poker", h); }
-    if (dir) for (int i = 0; GAME_POKER[i].path; i++) { snprintf(p, sizeof p, "%s/%s", base, GAME_POKER[i].path); if (access(p, F_OK) == 0) { fprintf(stderr, "error: %s already exists; give an empty folder\n", p); return 1; } }
-    for (int i = 0; GAME_POKER[i].path; i++) {
-        char *t = (char *)gm_b64(GAME_POKER[i].b64, NULL); snprintf(p, sizeof p, "%s/%s", base, GAME_POKER[i].path);
-        const int ok = ex_write(p, t, 0); free(t);
-        if (!ok) { fprintf(stderr, "error: cannot write %s\n", p); return 1; }
-    }
-    if (!realpath(base, abs)) { fprintf(stderr, "error: cannot open %s\n", base); return 1; }
-    snprintf(p, sizeof p, "%s/index.html", abs); gm_url(p, url, sizeof url);
-    printf("game poker: %s\n", url); fflush(stdout);
-    if (show) {
-        const char *opener = mcp_which("xdg-open");
-        if (!opener) { printf("open this address in a browser (no xdg-open here)\n"); return 0; }
-        const pid_t c = fork();
-        if (c == 0) { const int n = open("/dev/null", O_RDWR); setsid(); if (n >= 0) { dup2(n, 0); dup2(n, 1); dup2(n, 2); } execlp("xdg-open", "xdg-open", url, (char *)NULL); _exit(127); }
-        if (c < 0) printf("open this address in a browser\n");
-    }
-    return 0;
-}
 static int gm_new(int argc, char **argv) {
-    const char *dir = NULL, *title = NULL, *engine = "web";
+    const char *dir = NULL, *title = NULL, *engine = "web", *mech = NULL;
     for (int i = 0; i < argc; i++) {
         if (!strcmp(argv[i], "--title") && i + 1 < argc) title = argv[++i];
         else if (!strcmp(argv[i], "--engine") && i + 1 < argc) engine = argv[++i];
+        else if (!strcmp(argv[i], "--mechanics") && i + 1 < argc) mech = argv[++i];
         else if (argv[i][0] == '-' || dir) { fprintf(stderr, "error: unexpected argument %s\n", argv[i]); return 2; }
         else dir = argv[i];
     }
-    if (!dir) { fprintf(stderr, "usage: katana game new <folder> [--title TEXT] [--engine NAME]\n"); return 2; }
+    if (!dir) { fprintf(stderr, "usage: katana game new <folder> [--title TEXT] [--engine NAME] [--mechanics WHAT]\n"); return 2; }
     char base[4200], tt[80]; snprintf(base, sizeof base, "%s", dir);
     { size_t l = strlen(base); while (l > 1 && base[l - 1] == '/') base[--l] = 0; }
     if (!title) { char rp[4200]; const char *n = realpath(base, rp) ? rp : base; const char *s = strrchr(n, '/'); title = s && s[1] ? s + 1 : n; }
@@ -480,6 +461,11 @@ static int gm_new(int argc, char **argv) {
     while (k && ((unsigned char)tt[k - 1] & 0xC0) == 0x80 && *title && strlen(title) > sizeof tt - 1) k--;      /* corte no meio de um caractere UTF-8 */
     tt[k] = 0;
     if (!tt[0]) snprintf(tt, sizeof tt, "Game");
+    if (mech) {      /* vem do modulo que se encaixa em game.mechanics (studio_mechanics) */
+        const GameMech *gm = mod_plug("game.mechanics", 0);
+        if (gm) return gm->run(base, tt, engine, mech);
+        fprintf(stderr, "error: no module with ready mechanics is on. Turn it on with: katana module on studio_mechanics\n"); return 2;
+    }
     if (!strcmp(engine, "web")) return gm_new_web(base, tt);
     static GamePlug v[16]; const int n = gm_plugins(v, 16);
     for (int i = 0; i < n; i++) if (!strcmp(v[i].name, engine)) { char *av[] = {base, (char *)"--title", tt}; return gm_plug_exec(&v[i], "new", 3, av); }
@@ -497,7 +483,7 @@ static int gm_size(const char *s, int *w, int *h) {
 }
 static double gm_dist(const uint8_t *p, const double *bg) { const double r = p[0] - bg[0], g = p[1] - bg[1], b = p[2] - bg[2]; return sqrt((r * r + g * g + b * b) / 3); }
 /* cor do fundo: media dos pontos da borda da imagem na faixa de cor mais comum dela; share = parte da borda que tem essa cor */
-static void gm_border(const SdlImg *im, double *bg, double *share) {
+static void gm_border(const RgbaImg *im, double *bg, double *share) {
     uint32_t *h = xalloc(4096, sizeof *h); int best = 0; long tot = 0, hit = 0; double s[3] = {0, 0, 0};
     for (int pass = 0; pass < 2; pass++) {
         for (int y = 0; y < im->h; y++) for (int x = 0; x < im->w; x += (y == 0 || y == im->h - 1 || im->w == 1) ? 1 : im->w - 1) {
@@ -511,7 +497,7 @@ static void gm_border(const SdlImg *im, double *bg, double *share) {
     free(h);
 }
 /* tira o fundo a partir da borda: o que tem a cor dele e se liga a borda fica transparente; a mesma cor DENTRO do desenho fica (holes = 1 tira tambem) */
-static long gm_cut(SdlImg *im, const double *bg, double tol, int holes) {
+static long gm_cut(RgbaImg *im, const double *bg, double tol, int holes) {
     const size_t N = (size_t)im->w * im->h; uint8_t *out = xalloc(N, 1); uint32_t *q = xalloc(N, sizeof *q); size_t a = 0, b = 0;
 #define GM_TRY(i) do { const size_t i_ = (i); if (!out[i_] && gm_dist(im->rgba + 4 * i_, bg) <= tol) { out[i_] = 1; q[b++] = (uint32_t)i_; } } while (0)
     if (holes) for (size_t i = 0; i < N; i++) GM_TRY(i);
@@ -535,7 +521,7 @@ static long gm_cut(SdlImg *im, const double *bg, double tol, int holes) {
     return (long)b;
 }
 /* recorte [x0,y0,cw,ch] -> dw x dh: media por area, com a cor pesada pelo alfa */
-static void gm_scale(const SdlImg *im, int x0, int y0, int cw, int ch, uint8_t *dst, int W, int ox, int oy, int dw, int dh) {
+static void gm_scale(const RgbaImg *im, int x0, int y0, int cw, int ch, uint8_t *dst, int W, int ox, int oy, int dw, int dh) {
     for (int y = 0; y < dh; y++) for (int x = 0; x < dw; x++) {
         const double fx0 = (double)x * cw / dw, fx1 = (double)(x + 1) * cw / dw, fy0 = (double)y * ch / dh, fy1 = (double)(y + 1) * ch / dh;
         double s[4] = {0, 0, 0, 0}, t = 0;
@@ -568,7 +554,7 @@ static int gm_sprite(int argc, char **argv) {
     if (!in || !out) { fprintf(stderr, "usage: katana game sprite <image> --out <sprite.png> [--size 64|WxH] [--background auto|none|#rrggbb] [--tolerance 24] [--holes] [--pad N] [--bottom] [--pixel]\n"); return 2; }
     if (pad < 0 || 2 * pad >= W || 2 * pad >= H) { fprintf(stderr, "error: --pad leaves no room in %dx%d\n", W, H); return 2; }
     if (tol < 1 || tol > 200) { fprintf(stderr, "error: --tolerance goes from 1 to 200\n"); return 2; }
-    SdlImg im; if (!sdl_load_rgba(in, &im)) return 1;
+    RgbaImg im; if (!rgba_load(in, &im)) return 1;
     const size_t N = (size_t)im.w * im.h; char how[120] = "kept the image's own transparency";
     size_t clear = 0; for (size_t i = 0; i < N; i++) clear += im.rgba[4 * i + 3] < 128;
     if (!strcmp(bgs, "none")) snprintf(how, sizeof how, "background kept");
@@ -592,7 +578,7 @@ static int gm_sprite(int argc, char **argv) {
     gm_scale(&im, x0, y0, cw, ch, o, W, (W - dw) / 2, bottom ? H - pad - dh : (H - dh) / 2, dw, dh);
     if (pixel) for (size_t i = 0; i < (size_t)W * H; i++) { if (o[4 * i + 3] >= 128) o[4 * i + 3] = 255; else memset(o + 4 * i, 0, 4); }
     mkdir_parents(out);
-    const int ok = sdl_png_write_rgba(out, o, W, H); free(o); free(im.rgba);
+    const int ok = rgba_png_write(out, o, W, H); free(o); free(im.rgba);
     if (!ok) { fprintf(stderr, "error: cannot write %s\n", out); return 1; }
     printf("game sprite: wrote %s, %dx%d, subject %dx%d (%s)\n", out, W, H, dw, dh, how);
     return 0;
@@ -611,8 +597,8 @@ static int gm_sheet(int argc, char **argv) {
     }
     if (!out || !n || cols < 0) { fprintf(stderr, "usage: katana game sheet --out <sheet.png> <sprite.png>... [--cols N] [--cell WxH] [--js NAME]\n"); return 2; }
     if (var) for (const char *c = var; *c; c++) if (!isalnum((unsigned char)*c) && *c != '_' && *c != '.' && *c != '$') { fprintf(stderr, "error: --js is a JavaScript name, for example Game.sheet\n"); return 2; }
-    SdlImg *im = xalloc((size_t)n, sizeof *im); int rc = 1, mw = 0, mh = 0; uint8_t *o = NULL; McpB j = {0};
-    for (int i = 0; i < n; i++) { if (!sdl_load_rgba(in[i], &im[i])) goto done; if (im[i].w > mw) mw = im[i].w; if (im[i].h > mh) mh = im[i].h; }
+    RgbaImg *im = xalloc((size_t)n, sizeof *im); int rc = 1, mw = 0, mh = 0; uint8_t *o = NULL; McpB j = {0};
+    for (int i = 0; i < n; i++) { if (!rgba_load(in[i], &im[i])) goto done; if (im[i].w > mw) mw = im[i].w; if (im[i].h > mh) mh = im[i].h; }
     if (!cw) { cw = mw; ch = mh; }
     if (mw > cw || mh > ch) { fprintf(stderr, "error: a sprite is %dx%d, larger than the cell %dx%d\n", mw, mh, cw, ch); goto done; }
     if (!cols) { cols = 1; while (cols * cols < n) cols++; }
@@ -634,7 +620,7 @@ static int gm_sheet(int argc, char **argv) {
     if (var) { McpB k = {0}; mcp_bputs(&k, var); mcp_bputs(&k, " = "); mcp_bput(&k, j.p, j.n); mcp_bputs(&k, ";"); free(j.p); j = k; }      /* .js: uma pagina aberta do disco nao le JSON */
     mcp_bputs(&j, "\n");
     mkdir_parents(out);
-    if (!sdl_png_write_rgba(out, o, W, H) || !ex_write(ip, j.p, 0)) { fprintf(stderr, "error: cannot write %s or %s\n", out, ip); goto done; }
+    if (!rgba_png_write(out, o, W, H) || !ex_write(ip, j.p, 0)) { fprintf(stderr, "error: cannot write %s or %s\n", out, ip); goto done; }
     printf("game sheet: wrote %s, %dx%d, %d sprites in cells of %dx%d, and %s\n", out, W, H, n, cw, ch, ip); rc = 0;
 done:
     for (int i = 0; i < n; i++) free(im[i].rgba);
@@ -675,20 +661,21 @@ static int gm_setup(void) {
 
 static int gm_usage(FILE *f, int rc) {
     fprintf(f, "katana game new <folder> [--title TEXT] [--engine NAME]   a small game that already runs, with its KATANA.md and tests\n"
+               "      --mechanics WHAT   start from ready mechanics (web or godot): a game.json, or words such as \"dungeon with quests and a shop\"\n"
                "katana game check <folder> [--shot FILE] [--timeout S] [--url URL]   run the game without a screen and report as text; exit code 0 = ok\n"
                "katana game run|shot|script <folder> ...   engine projects only: run a scene, take a picture, run an editor script (the plugin's README)\n"
-               "katana game poker [<folder>] [--no-open]   play poker against bots in the browser, with play money\n"
                "katana game sprite <image> --out <sprite.png> [--size 64]   remove the background, crop and fit to a fixed size\n"
                "katana game sheet --out <sheet.png> <sprite.png>... [--js NAME]   pack sprites and write the index of the cells\n"
                "katana game picture <screen.png> [<earlier.png>]   what a screenshot shows, as text: drawn and changed pixels\n"
                "katana game engines   what is installed      katana game setup   install the game-new skill and the plugins for this user\n");
+    { const GameReady *g; for (int k = 0; (g = mod_plug("game.ready", k)); k++) fputs(g->help, f); }
     return rc;
 }
 static int game_main(int argc, char **argv) {
     const char *v = argc ? argv[0] : "help";
     if (!strcmp(v, "help") || !strcmp(v, "--help")) return gm_usage(stdout, 0);
     if (!strcmp(v, "new")) return gm_new(argc - 1, argv + 1);
-    if (!strcmp(v, "poker")) return gm_poker(argc - 1, argv + 1);
+    { const GameReady *g; for (int k = 0; (g = mod_plug("game.ready", k)); k++) if (!strcmp(v, g->name)) return g->run(argc - 1, argv + 1); }
     if (!strcmp(v, "sprite")) return gm_sprite(argc - 1, argv + 1);
     if (!strcmp(v, "sheet")) return gm_sheet(argc - 1, argv + 1);
     if (!strcmp(v, "picture")) return gm_picture(argc - 1, argv + 1);

@@ -1,0 +1,9 @@
+#version 460
+// piramide de profundidade: a mais longe de cada 2x2. Nivel 0 le a imagem (z = perto / d); os outros leem o anterior
+#include "common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0, std430) buffer Z { float hz[]; };
+layout(set = 0, binding = 16) uniform sampler2D dimg;
+layout(push_constant) uniform PC { int src, sw, sh, dst, dw, dh; float zn; };
+float rd(ivec2 p) { p = min(p, ivec2(sw, sh) - 1); if (src < 0) { float d = texelFetch(dimg, p, 0).x; return d > 0 ? zn / d : 1e9; } return hz[src + p.y * sw + p.x]; }
+void main() { ivec2 p = ivec2(gl_GlobalInvocationID.xy); if (p.x >= dw || p.y >= dh) return; hz[dst + p.y * dw + p.x] = max(max(rd(p * 2), rd(p * 2 + ivec2(1, 0))), max(rd(p * 2 + ivec2(0, 1)), rd(p * 2 + 1))); }

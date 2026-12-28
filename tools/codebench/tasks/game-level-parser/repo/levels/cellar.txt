@@ -1,0 +1,8 @@
+# first room
+title: The cellar
+light: 0.5
+
+#######
+#@.k.D#
+#..s..E
+#######
