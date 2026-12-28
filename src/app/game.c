@@ -468,7 +468,7 @@ static int gm_size(const char *s, int *w, int *h) {
 }
 static double gm_dist(const uint8_t *p, const double *bg) { const double r = p[0] - bg[0], g = p[1] - bg[1], b = p[2] - bg[2]; return sqrt((r * r + g * g + b * b) / 3); }
 /* cor do fundo: media dos pontos da borda da imagem na faixa de cor mais comum dela; share = parte da borda que tem essa cor */
-static void gm_border(const SdlImg *im, double *bg, double *share) {
+static void gm_border(const RgbaImg *im, double *bg, double *share) {
     uint32_t *h = xalloc(4096, sizeof *h); int best = 0; long tot = 0, hit = 0; double s[3] = {0, 0, 0};
     for (int pass = 0; pass < 2; pass++) {
         for (int y = 0; y < im->h; y++) for (int x = 0; x < im->w; x += (y == 0 || y == im->h - 1 || im->w == 1) ? 1 : im->w - 1) {
@@ -482,7 +482,7 @@ static void gm_border(const SdlImg *im, double *bg, double *share) {
     free(h);
 }
 /* tira o fundo a partir da borda: o que tem a cor dele e se liga a borda fica transparente; a mesma cor DENTRO do desenho fica (holes = 1 tira tambem) */
-static long gm_cut(SdlImg *im, const double *bg, double tol, int holes) {
+static long gm_cut(RgbaImg *im, const double *bg, double tol, int holes) {
     const size_t N = (size_t)im->w * im->h; uint8_t *out = xalloc(N, 1); uint32_t *q = xalloc(N, sizeof *q); size_t a = 0, b = 0;
 #define GM_TRY(i) do { const size_t i_ = (i); if (!out[i_] && gm_dist(im->rgba + 4 * i_, bg) <= tol) { out[i_] = 1; q[b++] = (uint32_t)i_; } } while (0)
     if (holes) for (size_t i = 0; i < N; i++) GM_TRY(i);
@@ -506,7 +506,7 @@ static long gm_cut(SdlImg *im, const double *bg, double tol, int holes) {
     return (long)b;
 }
 /* recorte [x0,y0,cw,ch] -> dw x dh: media por area, com a cor pesada pelo alfa */
-static void gm_scale(const SdlImg *im, int x0, int y0, int cw, int ch, uint8_t *dst, int W, int ox, int oy, int dw, int dh) {
+static void gm_scale(const RgbaImg *im, int x0, int y0, int cw, int ch, uint8_t *dst, int W, int ox, int oy, int dw, int dh) {
     for (int y = 0; y < dh; y++) for (int x = 0; x < dw; x++) {
         const double fx0 = (double)x * cw / dw, fx1 = (double)(x + 1) * cw / dw, fy0 = (double)y * ch / dh, fy1 = (double)(y + 1) * ch / dh;
         double s[4] = {0, 0, 0, 0}, t = 0;
@@ -539,7 +539,7 @@ static int gm_sprite(int argc, char **argv) {
     if (!in || !out) { fprintf(stderr, "usage: katana game sprite <image> --out <sprite.png> [--size 64|WxH] [--background auto|none|#rrggbb] [--tolerance 24] [--holes] [--pad N] [--bottom] [--pixel]\n"); return 2; }
     if (pad < 0 || 2 * pad >= W || 2 * pad >= H) { fprintf(stderr, "error: --pad leaves no room in %dx%d\n", W, H); return 2; }
     if (tol < 1 || tol > 200) { fprintf(stderr, "error: --tolerance goes from 1 to 200\n"); return 2; }
-    SdlImg im; if (!sdl_load_rgba(in, &im)) return 1;
+    RgbaImg im; if (!rgba_load(in, &im)) return 1;
     const size_t N = (size_t)im.w * im.h; char how[120] = "kept the image's own transparency";
     size_t clear = 0; for (size_t i = 0; i < N; i++) clear += im.rgba[4 * i + 3] < 128;
     if (!strcmp(bgs, "none")) snprintf(how, sizeof how, "background kept");
@@ -563,7 +563,7 @@ static int gm_sprite(int argc, char **argv) {
     gm_scale(&im, x0, y0, cw, ch, o, W, (W - dw) / 2, bottom ? H - pad - dh : (H - dh) / 2, dw, dh);
     if (pixel) for (size_t i = 0; i < (size_t)W * H; i++) { if (o[4 * i + 3] >= 128) o[4 * i + 3] = 255; else memset(o + 4 * i, 0, 4); }
     mkdir_parents(out);
-    const int ok = sdl_png_write_rgba(out, o, W, H); free(o); free(im.rgba);
+    const int ok = rgba_png_write(out, o, W, H); free(o); free(im.rgba);
     if (!ok) { fprintf(stderr, "error: cannot write %s\n", out); return 1; }
     printf("game sprite: wrote %s, %dx%d, subject %dx%d (%s)\n", out, W, H, dw, dh, how);
     return 0;
@@ -582,8 +582,8 @@ static int gm_sheet(int argc, char **argv) {
     }
     if (!out || !n || cols < 0) { fprintf(stderr, "usage: katana game sheet --out <sheet.png> <sprite.png>... [--cols N] [--cell WxH] [--js NAME]\n"); return 2; }
     if (var) for (const char *c = var; *c; c++) if (!isalnum((unsigned char)*c) && *c != '_' && *c != '.' && *c != '$') { fprintf(stderr, "error: --js is a JavaScript name, for example Game.sheet\n"); return 2; }
-    SdlImg *im = xalloc((size_t)n, sizeof *im); int rc = 1, mw = 0, mh = 0; uint8_t *o = NULL; McpB j = {0};
-    for (int i = 0; i < n; i++) { if (!sdl_load_rgba(in[i], &im[i])) goto done; if (im[i].w > mw) mw = im[i].w; if (im[i].h > mh) mh = im[i].h; }
+    RgbaImg *im = xalloc((size_t)n, sizeof *im); int rc = 1, mw = 0, mh = 0; uint8_t *o = NULL; McpB j = {0};
+    for (int i = 0; i < n; i++) { if (!rgba_load(in[i], &im[i])) goto done; if (im[i].w > mw) mw = im[i].w; if (im[i].h > mh) mh = im[i].h; }
     if (!cw) { cw = mw; ch = mh; }
     if (mw > cw || mh > ch) { fprintf(stderr, "error: a sprite is %dx%d, larger than the cell %dx%d\n", mw, mh, cw, ch); goto done; }
     if (!cols) { cols = 1; while (cols * cols < n) cols++; }
@@ -605,7 +605,7 @@ static int gm_sheet(int argc, char **argv) {
     if (var) { McpB k = {0}; mcp_bputs(&k, var); mcp_bputs(&k, " = "); mcp_bput(&k, j.p, j.n); mcp_bputs(&k, ";"); free(j.p); j = k; }      /* .js: uma pagina aberta do disco nao le JSON */
     mcp_bputs(&j, "\n");
     mkdir_parents(out);
-    if (!sdl_png_write_rgba(out, o, W, H) || !ex_write(ip, j.p, 0)) { fprintf(stderr, "error: cannot write %s or %s\n", out, ip); goto done; }
+    if (!rgba_png_write(out, o, W, H) || !ex_write(ip, j.p, 0)) { fprintf(stderr, "error: cannot write %s or %s\n", out, ip); goto done; }
     printf("game sheet: wrote %s, %dx%d, %d sprites in cells of %dx%d, and %s\n", out, W, H, n, cw, ch, ip); rc = 0;
 done:
     for (int i = 0; i < n; i++) free(im[i].rgba);

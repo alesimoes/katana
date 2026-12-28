@@ -13,6 +13,23 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 - @@HAND@@
 - Next: generate the full file with `tools/curriculum/generate.sh` (`x-game` needs Chrome or Chromium), run the 24 tasks with the current model for a base line, train, run them again.
 
+## Update (2026-12-27, bodies: people from the Blender plugin, clothes and the character check)
+
+`src/body/` is the module `body` (`src/modules/body.c`, `docs/modules.md`): it turns on and off, and no core file knows it.
+The meshes drawn by code (people and animals) were removed by the owner's decision: quality was poor. People now come from
+`plugins/blender/bl_human.py` (MPFB and MakeHuman assets, outside the binary), animals from a realistic GLB of the user (`docs/body/models.md`).
+`make.c` is the request (`katana body make`), `deform_*` adds cloth, armour, feathers and soft tissue, `check_*` is `katana body check <file.glb>`.
+No hair, fur, eyebrow or lash is written as a mesh (owner): people come without them until the strands of `docs/studio/hair.md` exist.
+The studio sees `ST_MAKER_BODY`, `ST_MAKER_DEFORM` and `ST_CHECK_BODY`. Tests: `tools/deformtest`, `katana body check --selftest`,
+`plugins/blender/test/test.py --real <blender>`, all without a language model.
+
+## Update (2026-12-27, every capability is a module)
+
+`src/module/registry.c` and one file per module in `src/modules/`; recipe in `docs/modules.md`. `katana module list|show|on|off`, `/module` in the
+conversation and `/v1/modules` on the server switch a module without rebuilding, and the choice stays in `~/.katana/modules`. `KATANA_WITHOUT="a b"`
+leaves modules out of the build. The old `KATANA_<NAME>=0` switches of whole capabilities are gone (`KATANA_MODULES=-name`). Test:
+`tools/tooltest/modules.sh ./katana`. The desktop and web pages have no panel for it yet.
+
 ## Update (2026-12-27, one implementation per cryptographic primitive)
 
 SHA-1/2/3, Keccak, HMAC, HKDF, PBKDF2 and scrypt live only in `src/compute/hash.c` and `kdf.c`, ChaCha20 in `aead.c`, the system random source in
@@ -55,6 +72,21 @@ with its own value and expiry, warning when open to the network without TLS. Wha
 decision), is in `docs/auth.md`. Checked with tiny models: `python3 tools/servertest/test_server.py --security ./katana`. Not run: Windows build, a real proxy.
 
 
+## Update (2026-12-27, malware defence: `MalwareDefense`)
+
+`src/defense/` (single entry point `module.c`), the tool `MalwareDefense` and `katana malware`: file and folder scan (hashes, own rule language, ELF/PE/Mach-O, scripts,
+macros, PDF, zip/gzip/tar), startup items read only, ransomware signs (decoys, baseline, live watch), quarantine that can be undone, catalog by
+family and guides. Details and limits in `docs/malware.md`. Changes to files always ask the user. Checked without a model: `katana malware
+selftest` and `tools/tooltest/malware.sh`; never tried on real malware (by decision), so the detection rate is unknown. Not done: Windows,
+7z/rar/xz, signature verification, comparison of system files with the package database. It is the module `malware`
+(`src/modules/malware.c`).
+
+## Update (2026-12-27, network and web defense in the binary: `NetDefense`)
+
+Module `src/defense/net/` (one entry point, `module.c`; tool `NetDefense`): read-only audit of this machine, log and pcap analysis, a small intrusion rule
+language, web code review, check of the user's own site (confirmation outside localhost), threat model and attack catalog; details and limits in
+`docs/network-defense.md`. It is the module `netdefense` (needs `auth`). Checked without a model by `tools/tooltest/netdefense.sh`. Not run: a real model calling the tool; nothing measured.
+
 ## Update (2026-12-27, advanced mathematics in the binary: `AdvancedMath`)
 
 `src/math/` (own module, `x*` prefixes, no dependency on the rest of katana) and the tool `src/tools/advancedmath.c`: 72 operations over number
@@ -80,7 +112,7 @@ Branch `worktree-agent-ac0c81bfd758e757f`. Details in `docs/languages.md`.
 - 14 codebench tasks `lang-*`. **Nothing was measured with a model.** Rust, TypeScript, C#, Kotlin and PHP examples and
   solutions were not compiled: the toolchains are not on this machine.
 - Next: run `tools/tooltest/langguide_examples.py` and `codebench verify --tasks 'lang-*'` where those toolchains exist; then
-  `codebench run --tasks 'lang-*'` with and without `KATANA_LANG=0`.
+  `codebench run --tasks 'lang-*'` with and without `KATANA_MODULES=-languages`.
 
 ## Update (2026-12-27, Physics tool)
 
