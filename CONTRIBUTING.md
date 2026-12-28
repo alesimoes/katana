@@ -36,6 +36,8 @@ The desktop app (`desktop-qt/`) needs Qt 6.5+ and CMake 3.21+ (`sh desktop-qt/bu
 | `src/app/` | console, server, `main`, catalog and setup |
 | `src/render/`, `src/vision/` | image generation and image input |
 | `src/games/` | poker study behind the `Poker` tool (`docs/poker.md`, module `poker`) |
+
+| `src/video/` | recorded video files behind the `Video` tool (`docs/video.md`, module `video`) |
 | `desktop-qt/` | the native desktop app |
 | `tools/` | test and bench scripts, release helpers |
 | `docs/` | documentation; start with `docs/handoff.md` (current state) and `docs/architecture.md` |

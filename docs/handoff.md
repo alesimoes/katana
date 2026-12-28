@@ -11,6 +11,12 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 profiles, forecasts checked against what the bot did, and hand review. It is the module `pokertable` (needs `game`, `src/modules/pokertable.c`). Bots and play money only. The math is `src/games/poker_core.c` compiled to
 WebAssembly by `tools/genpoker.sh`, and the generated file is in git. What was and was not checked: `docs/games.md`, section 9.
 
+## Update (2026-12-27, recorded video files: `Video`)
+
+`src/video/` (headers, plugin decoder, scene cuts, key frames, timeline, batched questions), the tool `Video` (module `video`, `src/modules/video.c`), `Read` of a video and `katana video info|timeline|ask`.
+Decoding is the optional plugin `plugins/ffmpeg`. Finished recordings only; poker recordings only 30 minutes after the session, players by seat. Details, limits and
+what is missing to transcribe sound: `docs/video.md`. Checked with generated clips and a tiny random model (`tools/tooltest/video.sh`). Not run: a real model, the GPU path, Windows.
+
 ## Update (2026-12-27, curriculum and codebench for the new tools, games and the context block; nothing trained)
 
 - Seven curriculum families: `x-math`, `x-crypto`, `x-algo` (125 situations for 16 tools), `x-game` (G6), `x-ctxfollow`, `x-ctxnone`, `x-findings` (U13).
