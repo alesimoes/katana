@@ -39,7 +39,16 @@ caller only names the style.
 - **Locks in two levels**: strands close into small locks and those into about nine times fewer large ones, tighter toward the tip.
   Waves share their phase inside a large lock. Strands thin at the tip; `frizz` is per style.
 
-Short cuts shrink gradually to the nape instead of ending at full length on the hairline.
+- **At the parting** hair is born lying down (`by`), and a lock only gathers strands that fall to the same side, so nothing is pulled across it.
+
+Short cuts shrink gradually to the nape and lie on the skull behind the crown. Collision there only turns the direction along the skin:
+pushing the point outward made every short hair stand up.
+
+## Hairline
+
+`sg_density` says how many strands are born at a place. Toward the forehead and temples it falls over a wide, irregular band with a long
+thin tail. Most strands in that band are baby hairs (`sg_baby`): 1 to 7 cm, thinner, less combed and outside the locks. The scalp under
+the roots is darkened and has almost no shine, so it does not read as a stripe.
 
 ## Drawing
 
@@ -55,6 +64,8 @@ fits the compute-only Vulkan layer the project already has.
 
 - Fiber scattering model with the three lobes (reflection, transmission, internal reflection) of Marschner and the later
   energy-conserving form by Chiang et al.; colour from melanin concentration.
+- Hair that lies flat hides behind itself, so the strand count for scattered light saturates (`SG_NSAT`) and the scattered lobes are wider
+  than one fiber's. This is a correction by eye, not a physical model: without it a settled style turned almost black.
 - Self shadowing by deep opacity maps (depth layers of accumulated density seen from each light).
 - Multiple scattering approximated from the density map; without it light hair looks dark.
 - The groom casts shadows on the face and receives them from the body.

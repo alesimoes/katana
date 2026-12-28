@@ -24,7 +24,7 @@ static VwV3 sg_tan(const float (*p)[4], int k, int np) { const float *a = p[k ? 
 static VwV3 sg_shade_at(const SgHair *h, VwV3 p, VwV3 T, float jit) {
     const SgFrame *f = &h->f; const VwV3 V = vw3_norm(vw_v3(f->eye[0] - p.x, f->eye[1] - p.y, f->eye[2] - p.z)); const float so = vw_clampf(vw3_dot(V, T), -.999f, .999f), co = sqrtf(1 - so * so); SgAp ap; sg_ap(f, so, co, jit, &ap);
     VwV3 c = sg_fiber_amb(f, &h->vol, p, T);
-    for (int l = 0; l < f->nlight; l++) { const SgLight *L = &f->light[l]; c = vw3_add(c, vw3_had(vw_v3(L->col[0], L->col[1], L->col[2]), sg_fiber_light(f, &ap, T, V, so, co, vw_v3(L->dir[0], L->dir[1], L->dir[2]), sg_dom_at(f, L, &h->dom[l], p) + sg_sun_fiber(L, &h->sun[l], p)))); }
+    for (int l = 0; l < f->nlight; l++) { const SgLight *L = &f->light[l]; c = vw3_add(c, vw3_had(vw_v3(L->col[0], L->col[1], L->col[2]), sg_fiber_light(f, &ap, T, V, so, co, vw_v3(L->dir[0], L->dir[1], L->dir[2]), sg_dom_at(f, L, &h->dom[l], p), sg_sun_fiber(L, &h->sun[l], p)))); }
     return c;
 }
 static void sg_shade_job(void *c, int b) {

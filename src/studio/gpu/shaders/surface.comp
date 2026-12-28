@@ -65,7 +65,7 @@ void main() {
     }
     if (M.tb >= 0) { alb *= samp(M.tb, uv, dx, dy).rgb; ask(M.tb, dx, dy); } if (M.tr >= 0) { vec4 q = samp(M.tr, uv, dx, dy); rough *= q.y; metal *= q.z; ask(M.tr, dx, dy); } if (M.to >= 0) { occ = 1 + M.occ * (samp(M.to, uv, dx, dy).x - 1); ask(M.to, dx, dy); }
     if (M.tn >= 0 && !isEye && abs(D) > 1e-14) { vec2 q = samp(M.tn, uv, dx, dy).xy * 2 - 1; ask(M.tn, dx, dy); float sg = D < 0 ? -1 : 1; vec3 T = (e1 * u2.y - e2 * u1.y) * sg; T = nrm(T - n * dot(n, T)); vec3 Bt = cross(n, T) * -sg; if (length(T) > .5) n = nrm(T * (q.x * M.nscale) + Bt * (q.y * M.nscale) + n * sqrt(max(0.0, 1 - dot(q, q)))); }
-    rough = clamp(rough, .08, 1.0); float lip = 0;
+    rough = clamp(rough, .08, 1.0); float lip = 0, root = isSkin ? fx.z : 0;
     if (isSkin) {
         vec3 l = (p - headc.xyz) / headr.xyz; lip = headc.w * (1 - smooth01(.38, .50, alb.y / max(alb.x, 1e-3))) * (1 - smooth01(.45, .62, abs(l.x))) * smooth01(-.95, -.85, l.y) * (1 - smooth01(-.48, -.38, l.y)) * smooth01(.55, .7, l.z);
         alb = mix(alb, scalp.xyz * vec3(.74, .68, .64), fx.z); alb = mix(alb, alb * vec3(1, .72, .70), max(lip * .55, wet * .3)); rough = clamp(rough, .32, .9);
@@ -80,7 +80,7 @@ void main() {
             kd = max(vec3(0), (nl + w) / ((1 + w) * (1 + w))) * pow(sh * hv, vec3(.72, .95, 1.05)); } else kd = hv * (max(0.0, nl) * sh);
         if (isEye) {
             vec3 la = d - ax * dot(d, ax); float ir = max(0.0, .35 + .65 * dot(d, ax)) * (1.5 + 1.7 * clamp(-dot(la, ro), 0.0, 1.0)) * sh * hs; kd = mix(kd, vec3(ir), ck); float Fe = .025 + .975 * pow(1 - max(0.0, dot(en, V)), 5); sp = softbox(l, en * (2 * dot(en, V)) - V, .035) * Fe * min(1.0, sh * 1.5) * hs; if (wet > 0) sp += wet * ggx(nrm(en + vec3(0, .75, 0) + wv * .1), V, d, .16, .025) * sh * hs * 1.6;
-        } else if (isSkin) { sp = (.80 * ggx(n, V, d, min(rough * 1.15, 1.0), .028) + .20 * ggx(n, V, d, rough * .62, .028)) * (1 - .6 * film); if (film > 0) sp += film * ggx(ln, V, d, lip > wet ? .24 : .15, .03); sp *= sh * hs * (.3 + .7 * occ) * smooth01(-.02, .35, dot(ng, d)); }
+        } else if (isSkin) { sp = (.80 * ggx(n, V, d, min(rough * 1.15, 1.0), .028) + .20 * ggx(n, V, d, rough * .62, .028)) * (1 - .6 * film); if (film > 0) sp += film * ggx(ln, V, d, lip > wet ? .24 : .15, .03); sp *= sh * hs * (.3 + .7 * occ) * smooth01(-.02, .35, dot(ng, d)) * (1 - .85 * root); }
         else sp = ggx(n, V, d, rough, .04 * (1 - metal)) * sh * hs;
         dif += Lc * alb * kd * ((1 - metal) * (isEye ? .35 + .65 * ao : 1) / PI); spec += Lc * sp; if (metal > 0) spec += Lc * alb * (metal * ggx(n, V, d, rough, 1) * sh * hs);
     }
