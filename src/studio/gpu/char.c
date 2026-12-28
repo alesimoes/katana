@@ -8,6 +8,12 @@ typedef struct {
     SgSurf brow, lash; int brow_mat;
 } SgChar;
 static int sg_has(const char *s, const char *const *w) { char b[160]; size_t i = 0; for (; s[i] && i < sizeof b - 1; i++) b[i] = (char)tolower((unsigned char)s[i]); b[i] = 0; for (; *w; w++) if (strstr(b, *w)) return 1; return 0; }
+/* camada transparente (cornea por cima da iris): este desenho nao tem transparencia, entao o triangulo sai */
+static int sg_clear(const VwScene *s, const VwGeo *g, int t) {
+    const VwTri *r = &g->tri[t]; const VwInst *in = &g->inst[r->inst]; const VwPrim *p = &s->prim[in->prim]; const VwMat *m = &s->mat[p->mat]; float a = m->base[3], uv[6], c[4]; if (m->mode == VW_OPAQUE) return 0;
+    if (m->sb.tex >= 0 && p->uv[m->sb.uv]) { const float *U = p->uv[m->sb.uv]; for (int k = 0; k < 2; k++) uv[k] = uv[k + 2] = uv[k + 4] = (U[(r->v[0] - in->v0) * 2 + k] + U[(r->v[1] - in->v0) * 2 + k] + U[(r->v[2] - in->v0) * 2 + k]) / 3; vw_tex(s, &m->sb, uv, 1, c); a *= c[3]; }
+    return a < (m->mode == VW_MASK ? m->cutoff : .5f);
+}
 static const char *const SG_W_BROW[] = {"eyebrow", "sobrancelha", NULL}, *const SG_W_LASH[] = {"eyelash", "cilio", NULL}, *const SG_W_HAIR[] = {"crespo", "fios", "cabelo", "barba", "tranca", "hair", "beard", "bigode", NULL}, *const SG_W_BODY[] = {"corpo", "body", "skin", "pele", NULL};
 static void sg_surf_add(SgSurf *d, const VwGeo *g, int inst, int nv, int **tri) {      /* junta um pedaco da cena; os vertices vem inteiros */
     const uint32_t v0 = g->inst[inst].v0, b = (uint32_t)d->nv; int nt = 0; for (int t = 0; t < g->nt; t++) nt += g->tri[t].inst == inst;
@@ -40,7 +46,8 @@ static int sg_char_load(SgChar *c, const char *glb) {
         if (sg_has(nm, SG_W_BROW)) { if (strstr(nm, "eyebrow")) sg_surf_add(&c->brow, &c->g, i, p->nv, NULL); continue; }
         if (sg_has(nm, SG_W_LASH)) { sg_surf_add(&c->lash, &c->g, i, p->nv, NULL); continue; }
         if (sg_has(nm, SG_W_HAIR)) continue;
-        sg_surf_add(&c->all, &c->g, i, p->nv, &c->tri); if (!sg_has(nm, SG_W_BODY)) continue;
+        { const int t0 = c->all.nt; sg_surf_add(&c->all, &c->g, i, p->nv, &c->tri); int k = t0; for (int t = t0; t < c->all.nt; t++) if (!sg_clear(&c->s, &c->g, c->tri[t])) { memmove(c->all.ix + k * 3L, c->all.ix + t * 3L, 12); c->tri[k++] = c->tri[t]; } c->all.nt = k; }
+        if (!sg_has(nm, SG_W_BODY)) continue;
         sg_surf_add(&c->scalp, &c->g, i, p->nv, NULL); if (hj < 0 || nd->skin < 0 || !p->jnt) continue;
         const VwSkin *sk = &c->s.skin[nd->skin];
         for (int v = 0; v < p->nv; v++) for (int k = 0; k < 4; k++) if (p->wgt[v * 4L + k] > .6f && p->jnt[v * 4L + k] < sk->n && sk->joint[p->jnt[v * 4L + k]] == hj) { const VwV3 q = c->g.p[in->v0 + (uint32_t)v]; lo = vw3_min(lo, q); hi = vw3_max(hi, q); nh++; }
