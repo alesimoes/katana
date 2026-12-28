@@ -397,7 +397,7 @@ static int cp_recent_files(const AHist *h, Buf *o) {
 static int cp_images(const AHist *h, int upto, const char *req, Buf *o) {
     struct { const char *mark, *line; int ll, user; } v[10];
     int n = 0, kept = 0;
-    if (!g_vis.on) return 0;
+    if (!vis_ready()) return 0;
     for (int i = upto - 1; i >= 0 && n < 10; i--) {
         if (h->v[i].role != 'u' && h->v[i].role != 't') continue;
         const char *s = h->v[i].s, *at[32]; int na = 0;
@@ -760,7 +760,7 @@ static int agent_compact(Model *m, AHist *h, const char *sys, const char *pendin
         }
         ah_clear(&keep); free(keep.v);
     }
-    rd_forget_all(); lg_reset();
+    rd_forget_all(); mod_reset(MODR_CONTEXT);
     g_rd_epoch++;       /* o que o modelo tinha lido pode ter saido: a proxima leitura do arquivo vai inteira */
     if (n + 64 >= c->ctx) { free(r.p); return -1; }
     Ids ids = {0};
@@ -944,7 +944,7 @@ static int compact_test_form(const char *form) {
     for (int i = 0; i < 100; i++) { char fn[40]; snprintf(fn, sizeof fn, "/q/%d", i); facts_note(i < 5 ? "Write" : "Read", fn, NULL, "x"); }
     { Buf f = {0}; facts_text(&f); CK(strstr(f.p, "/p/a.c (1)") && strstr(f.p, "/q/4 (1)") && strstr(f.p, "/q/99"), "caderno cheio: mudados ficam, entram os lidos novos"); free(f.p); }
     facts_reset();
-    {   /* imagens no resumo: as duas ultimas do usuario seguem, as outras deixam o caminho, as que continuam na conversa nao se repetem */
+    if (mod_on("vision")) {   /* imagens no resumo: as duas ultimas do usuario seguem, as outras deixam o caminho, as que continuam na conversa nao se repetem */
         static VisImg im[4]; AHist q = {0}; Buf o = {0}; char t[4][400];
         const int on0 = g_vis.on, n0 = g_vis.n; VisImg *v0 = g_vis.v;
         g_vis.on = 1; g_vis.v = im; g_vis.n = 4;

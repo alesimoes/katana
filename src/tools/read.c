@@ -315,7 +315,7 @@ static void ct_read_doc(const char *abs, const char *pages, long long offset, lo
         if (dt_kind(abs) == DT_PDF && ct_pdf_external(abs, a, z, offset, limit, out, cap)) return;
 #endif
         snprintf(out, cap, "error: cannot get text from %s: %s. %s", abs, why[0] ? why : "out of memory",
-                 g_vis.on ? "To look at the pages, convert them to PNG with Bash (pdftoppm -r 100 -png) and Read the images." : "This model cannot look at the pages as images.");
+                 vis_ready() ? "To look at the pages, convert them to PNG with Bash (pdftoppm -r 100 -png) and Read the images." : "This model cannot look at the pages as images.");
         return;
     }
     if (a) {      /* as paginas pedidas viram uma faixa de linhas: a numeracao continua a do arquivo inteiro, a mesma que a busca cita */
@@ -369,7 +369,7 @@ static void ct_read(const char *js, const char *end, char *out, size_t cap) {
                                      ".gguf", ".safetensors", ".pt", ".onnx", ".sqlite", ".db", ".iso", ".woff", ".woff2", ".ttf", ".otf", NULL };
         int hit = 0;
         for (int i = 0; img[i]; i++) if (ct_ext_is(res, img[i])) hit = 1;
-        if (hit && g_vis.on) {
+        if (hit && vis_ready()) {
             char e2[300] = "";
             const int k = vis_add_file(res, e2, sizeof e2);
             if (k < 0) snprintf(out, cap, "error: cannot show %s: %s", res, e2);

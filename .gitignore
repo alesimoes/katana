@@ -22,6 +22,7 @@ __pycache__/
 src/app/changes.inc
 src/app/web.inc
 src/hw/hwdata.inc
+src/modules/all.inc
 src/app/game_files.inc
 katana-dev
 katana-dev2
