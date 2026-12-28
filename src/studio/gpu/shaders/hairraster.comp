@@ -1,0 +1,36 @@
+#version 460
+// um grupo por ladrilho de 8x8: percorre as fatias da frente para tras. Dentro da fatia a cor e a media pesada pela area e a
+// passagem e o produto, entao a ordem de gravacao nao muda nada; entre fatias, mistura exata. Para quando o ladrilho fecha
+#include "common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+FRAME(0)
+layout(set = 0, binding = 1, std430) readonly buffer P { vec4 pt[]; };
+layout(set = 0, binding = 2, std430) readonly buffer N { uint cnt[]; };      // fim de cada fatia (depois de gravar)
+layout(set = 0, binding = 3, std430) readonly buffer I { uint ids[]; };
+layout(set = 0, binding = 4, std430) readonly buffer Z { float depth[]; };
+layout(set = 0, binding = 5, std430) readonly buffer C { uvec2 col[]; };
+layout(set = 0, binding = 6, std430) buffer O { vec4 outc[]; };
+layout(set = 0, binding = 7, std430) readonly buffer T { uint tiles[]; };
+layout(set = 0, binding = 8, std430) buffer H { float hzo[]; };      // profundidade media dos fios, para quem vem depois
+layout(push_constant) uniform PC { uint first; int y0, tw, x0, bw; uint base; };
+#include "seg.glsl"
+shared vec4 sa[64], sb[64]; shared vec3 ca[64], cb[64]; shared uint sslice[64]; shared uint live;
+vec3 unp(uvec2 c) { return vec3(unpackHalf2x16(c.x), unpackHalf2x16(c.y).x); }
+void main() {
+    uint t = tiles[first + gl_WorkGroupID.x], l = gl_LocalInvocationIndex; ivec2 tp = ivec2(int(t) % bw + x0, int(t) / bw + y0), px = tp * 8 + ivec2(gl_LocalInvocationID.xy); bool in_ = px.x < f.img.x && px.y < f.img.y; int pi = px.y * f.img.x + px.x; float zd = in_ ? depth[pi] : 0;
+    uint b0 = t * SLICES, lo = b0 > 0 ? cnt[b0 - 1] : 0, hi = cnt[b0 + SLICES - 1]; vec2 c = vec2(px) + .5; vec3 acc = vec3(0), sc = vec3(0); float T = 1, st = 1, sw = 0, zs = 0, zw = 0; uint cur = 0xffffffffu; int np = f.cnt.y, sub = f.cnt.z; uint per = uint((np - 1) * sub);
+    vec4 prev = in_ ? outc[pi] : vec4(0, 0, 0, 1); 
+    for (uint q = lo; q < hi; q += 64) {
+        sslice[l] = 0xffffffffu; uint r = q + l;
+        if (r < hi) { uint id = ids[r]; Seg s; if (seg(id, s)) { uint i = id / per, k = id % per, o = i * uint(np) + k / uint(sub); float u = float(k % uint(sub)) / float(sub), u1 = u + 1.0 / float(sub); vec3 e0 = unp(col[o]), e1 = unp(col[o + 1]); sa[l] = vec4(s.a, s.ha); sb[l] = vec4(s.b, s.hb); ca[l] = mix(e0, e1, u); cb[l] = mix(e0, e1, u1); sslice[l] = uint(clamp(int((min(s.a.z, s.b.z) - f.z.x) / (f.z.y - f.z.x) * SLICES), 0, SLICES - 1)); } }
+        if (l == 0) live = 0; barrier();
+        if (in_ && T > .002) for (int i = 0; i < 64; i++) {
+            uint sl = sslice[i]; if (sl == 0xffffffffu) continue; if (sl != cur) { if (sw > 0) { acc += T * (1 - st) * sc / sw; T *= st; } sc = vec3(0); sw = 0; st = 1; cur = sl; if (T <= .002) break; }
+            vec2 a = sa[i].xy, e = sb[i].xy - a; float L = length(e); if (L < 1e-4) continue; vec2 u = e / L, p = c - a; float s = dot(p, u), d = abs(p.x * u.y - p.y * u.x), tt = clamp(s / L, 0.0, 1.0), hw = mix(sa[i].w, sb[i].w, tt), w = clamp(d + hw, -.5, .5) - clamp(d - hw, -.5, .5), m = clamp(L - s, -.5, .5) + clamp(s, -.5, .5); if (w <= 0 || m <= 0) continue;
+            float al = w * m, z = mix(sa[i].z, sb[i].z, tt); if (al < 1e-4 || z > zd) continue; sc += al * mix(ca[i], cb[i], tt); sw += al; st *= 1 - al; zs += T * al * z; zw += T * al;
+        }
+        if (in_ && T > .002) atomicOr(live, 1u); barrier(); if (live == 0) break; barrier();
+    }
+    if (sw > 0) { acc += T * (1 - st) * sc / sw; T *= st; }
+    if (in_) { outc[pi] = vec4(prev.rgb + prev.a * acc, prev.a * T); if (zw > 0 && prev.a == 1) hzo[pi] = zs / zw; }
+}

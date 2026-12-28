@@ -1,7 +1,7 @@
 /* ---------- compute/algo_run.c: ferramenta RunAlgorithm ----------
  * Executa o algoritmo sobre os dados do usuario, sem o modelo simular a conta. Fora da lista enxuta do prompt: chamada
  * direta pelo nome; sem input devolve a forma esperada de cada algoritmo, e um nome desconhecido devolve a lista.
- * KATANA_ALGO=0 tira RunAlgorithm e AlgorithmRef do prompt. */
+ * O modulo e src/modules/algorithms.c. */
 typedef struct { const char *name; int (*fn)(Al *, AlSpan); const char *input, *what; } AlOp;
 static const AlOp g_al_ops[] = {
     {"sort", al_op_sort, "{values:[..], desc?, unique?} or {records:[{..}], by:[\"age\",\"-name\"]}", "stable sort"},
@@ -125,9 +125,3 @@ static const char CT_ALGOREF_PROPS[] =
     "\"language\": {\"type\": \"string\", \"description\": \"c, python or javascript (where it exists): include the code\"}";
 static const char CT_ALGOREF_REQ[] = "\"query\"";
 static void ct_algorithmref(const char *js, const char *end, char *out, size_t cap);
-/* KATANA_ALGO=0; KATANA_LANG=0 tira a LanguageGuide */
-static int al_off(const char *tool) {
-    if (!strcmp(tool, "LanguageGuide")) return lg_off();
-    const char *e = getenv("KATANA_ALGO");
-    return e && !strcmp(e, "0") && (!strcmp(tool, "RunAlgorithm") || !strcmp(tool, "AlgorithmRef"));
-}

@@ -1,0 +1,37 @@
+{
+  "patrol": {"kind": "fsm", "def": {"start": "walk", "states": {
+    "walk": {"do": "patrol", "to": [["inreach", "hit"]]},
+    "hit": {"do": "attack", "to": [["not inreach", "walk"]]}}}},
+  "chase": {"kind": "fsm", "def": {"start": "walk", "states": {
+    "walk": {"do": "patrol", "to": [["sees", "chase"], ["knows", "look"]]},
+    "chase": {"do": "chase", "to": [["inreach", "hit"], ["not knows", "back"]]},
+    "hit": {"do": "attack", "to": [["not inreach", "chase"]]},
+    "look": {"do": "goto", "to": [["sees", "chase"], ["not knows", "back"]]},
+    "back": {"do": "return", "to": [["sees", "chase"], ["home", "walk"]]}}}},
+  "guard": {"kind": "tree", "def": ["sel",
+    ["seq", "inreach?", "attack"],
+    ["seq", "sees?", "near:5?", "chase"],
+    ["seq", "not home?", "return"],
+    ["seq", ["wait", 60], "face"]]},
+  "shoot": {"kind": "utility", "def": [
+    {"do": "attack", "base": 90, "of": [["sees", "up"], ["ready", "up"]]},
+    {"do": "flee", "base": 100, "of": [["sees", "up"], ["closeness", "over:75"]]},
+    {"do": "strafe", "base": 60, "of": [["sees", "up"], ["closeness", "over:45"]]},
+    {"do": "chase", "base": 40, "of": [["knows", "up"], ["closeness", "down"]]},
+    {"do": "patrol", "base": 5, "of": []}]},
+  "hunt": {"kind": "goap", "def": {
+    "facts": {"known": "knows", "reach": "inreach", "strong": "not hp:30", "safe": "not knows"},
+    "goals": [{"if": ["hp:30"], "want": {"strong": 1}}, {"if": ["knows"], "want": {"won": 1}}, {"if": ["always"], "want": {"known": 1}}],
+    "actions": {
+      "patrol": {"cost": 3, "needs": {}, "makes": {"known": 1}},
+      "chase": {"cost": 2, "needs": {"known": 1}, "makes": {"reach": 1}},
+      "attack": {"cost": 1, "needs": {"reach": 1}, "makes": {"won": 1}},
+      "flee": {"cost": 2, "needs": {}, "makes": {"safe": 1}},
+      "rest": {"cost": 1, "needs": {"safe": 1}, "makes": {"strong": 1}}}}},
+  "swarm": {"kind": "fsm", "def": {"start": "go", "states": {
+    "go": {"do": "goto", "to": [["inreach", "hit"]]},
+    "hit": {"do": "attack", "to": [["not inreach", "go"]]}}}},
+  "flee": {"kind": "fsm", "def": {"start": "walk", "states": {
+    "walk": {"do": "patrol", "to": [["knows", "run"]]},
+    "run": {"do": "flee", "to": [["not knows", "walk"]]}}}}
+}

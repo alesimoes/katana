@@ -1,13 +1,16 @@
 /* ---------- compute: resumos (hashes) ----------
  * MD5 (RFC 1321), SHA-1, SHA-2 (FIPS 180-4), SHA-3 e SHAKE (FIPS 202), BLAKE2b/2s (RFC 7693). MD5 e SHA-1 estao quebrados: so para conferir
- * arquivos antigos. O bloco do SHA-256 e o de agent/devtools.c. */
-enum { CYH_MD5, CYH_SHA1, CYH_SHA224, CYH_SHA256, CYH_SHA384, CYH_SHA512, CYH_SHA512_256, CYH_SHA3_224, CYH_SHA3_256, CYH_SHA3_384, CYH_SHA3_512, CYH_SHAKE128, CYH_SHAKE256, CYH_BLAKE2B, CYH_BLAKE2S, CYH_N };
+ * arquivos antigos. E a UNICA implementacao de cada resumo no katana: engine/shards.c, agent/devtools.c, auth/prim.c, pq_hash.c, chain_base.c e
+ * adv_base.c so dao nomes proprios a estas funcoes. Por isso cybase.c, hash.c e kdf.c entram em katana.c antes de engine/shards.c. */
+enum { CYH_MD5, CYH_SHA1, CYH_SHA224, CYH_SHA256, CYH_SHA384, CYH_SHA512, CYH_SHA512_224, CYH_SHA512_256, CYH_SHA3_224, CYH_SHA3_256, CYH_SHA3_384, CYH_SHA3_512, CYH_SHAKE128, CYH_SHAKE256, CYH_BLAKE2B, CYH_BLAKE2S, CYH_N };
 static const struct { const char *name; int out, block, weak; } CY_HASH[CYH_N] = {
-    {"md5", 16, 64, 1}, {"sha1", 20, 64, 1}, {"sha224", 28, 64, 0}, {"sha256", 32, 64, 0}, {"sha384", 48, 128, 0}, {"sha512", 64, 128, 0}, {"sha512-256", 32, 128, 0},
+    {"md5", 16, 64, 1}, {"sha1", 20, 64, 1}, {"sha224", 28, 64, 0}, {"sha256", 32, 64, 0}, {"sha384", 48, 128, 0}, {"sha512", 64, 128, 0}, {"sha512-224", 28, 128, 0}, {"sha512-256", 32, 128, 0},
     {"sha3-224", 28, 144, 0}, {"sha3-256", 32, 136, 0}, {"sha3-384", 48, 104, 0}, {"sha3-512", 64, 72, 0}, {"shake128", 32, 168, 0}, {"shake256", 64, 136, 0},
     {"blake2b", 64, 128, 0}, {"blake2s", 32, 64, 0} };
 #define CY_HMAX 64
-typedef struct { int alg, out; uint64_t n; size_t bl; uint8_t b[200]; union { uint32_t w[8]; uint64_t q[8]; uint64_t k[25]; Sha2 s2; } h; } CyHash;
+/* esponja do Keccak: rate em bytes; ds = byte de dominio (0x06 SHA-3, 0x1F SHAKE, 0x01 o Keccak original das redes de conta) */
+typedef struct { uint64_t s[25]; unsigned rate, pos; uint8_t ds; int squeezing; } CySponge;
+typedef struct { int alg, out; uint64_t n; size_t bl; uint8_t b[128]; union { uint32_t w[8]; uint64_t q[8]; CySponge k; } h; } CyHash;
 
 static void cy_md5_block(uint32_t *h, const uint8_t *p) {
     static const uint8_t S[16] = {7,12,17,22, 5,9,14,20, 4,11,16,23, 6,10,15,21};
@@ -29,6 +32,17 @@ static void cy_sha1_block(uint32_t *h, const uint8_t *p) {
         e = d; d = c; c = cy_rol32(b, 30); b = a; a = t;
     }
     h[0] += a; h[1] += b; h[2] += c; h[3] += d; h[4] += e;
+}
+static void cy_sha256_block(uint32_t *s, const uint8_t *p) {      /* a tabela do SHA-256 sao os 32 bits altos da do SHA-512 */
+    uint32_t w[64], a = s[0], b = s[1], c = s[2], d = s[3], e = s[4], f = s[5], g = s[6], h = s[7];
+    for (int i = 0; i < 16; i++) w[i] = cy_r32be(p + 4 * i);
+    for (int i = 16; i < 64; i++) w[i] = w[i - 16] + w[i - 7] + (cy_ror32(w[i - 15], 7) ^ cy_ror32(w[i - 15], 18) ^ w[i - 15] >> 3) + (cy_ror32(w[i - 2], 17) ^ cy_ror32(w[i - 2], 19) ^ w[i - 2] >> 10);
+    for (int i = 0; i < 64; i++) {
+        const uint32_t t1 = h + (cy_ror32(e, 6) ^ cy_ror32(e, 11) ^ cy_ror32(e, 25)) + ((e & f) ^ (~e & g)) + (uint32_t)(CY_K512[i] >> 32) + w[i];
+        const uint32_t t2 = (cy_ror32(a, 2) ^ cy_ror32(a, 13) ^ cy_ror32(a, 22)) + ((a & b) ^ (a & c) ^ (b & c));
+        h = g; g = f; f = e; e = d + t1; d = c; c = b; b = a; a = t1 + t2;
+    }
+    s[0] += a; s[1] += b; s[2] += c; s[3] += d; s[4] += e; s[5] += f; s[6] += g; s[7] += h;
 }
 static void cy_sha512_block(uint64_t *h, const uint8_t *p) {
     uint64_t w[80], v[8];
@@ -52,6 +66,25 @@ static void cy_keccak(uint64_t *a) {
         t = a[1]; for (int i = 0; i < 24; i++) { const uint64_t u = a[pi[i]]; a[pi[i]] = cy_ror64(t, 64 - rot[i]); t = u; }
         for (int y = 0; y < 25; y += 5) { memcpy(c, a + y, 40); for (int x = 0; x < 5; x++) a[y + x] = c[x] ^ (~c[(x + 1) % 5] & c[(x + 2) % 5]); }
         a[0] ^= CY_KRC[r];
+    }
+}
+static void cy_sponge_init(CySponge *x, unsigned rate, uint8_t ds) { memset(x, 0, sizeof *x); x->rate = rate; x->ds = ds; }
+static void cy_sponge_absorb(CySponge *x, const void *data, size_t n) {
+    const uint8_t *p = data;
+    while (n) {
+        if (!x->pos && n >= x->rate) { for (unsigned i = 0; i < x->rate / 8; i++) x->s[i] ^= cy_r64le(p + 8 * i); cy_keccak(x->s); p += x->rate; n -= x->rate; continue; }
+        x->s[x->pos >> 3] ^= (uint64_t)*p++ << 8 * (x->pos & 7); n--;
+        if (++x->pos == x->rate) { cy_keccak(x->s); x->pos = 0; }
+    }
+}
+static void cy_sponge_squeeze(CySponge *x, uint8_t *out, size_t n) {      /* a primeira chamada fecha a entrada; as seguintes continuam a saida */
+    if (!x->squeezing) {
+        x->s[x->pos >> 3] ^= (uint64_t)x->ds << 8 * (x->pos & 7); x->s[(x->rate - 1) >> 3] ^= 0x80ull << 8 * ((x->rate - 1) & 7);
+        cy_keccak(x->s); x->pos = 0; x->squeezing = 1;
+    }
+    for (size_t i = 0; i < n; i++) {
+        if (x->pos == x->rate) { cy_keccak(x->s); x->pos = 0; }
+        out[i] = (uint8_t)(x->s[x->pos >> 3] >> 8 * (x->pos & 7)); x->pos++;
     }
 }
 static const uint8_t CY_SIGMA[10][16] = {
@@ -93,16 +126,16 @@ static void cy_hash_init_k(CyHash *c, int alg, int out, const uint8_t *key, size
     memset(c, 0, sizeof *c); c->alg = alg; c->out = out ? out : CY_HASH[alg].out;
     switch (alg) {
     case CYH_MD5: case CYH_SHA1: memcpy(c->h.w, I1, 20); break;
-    case CYH_SHA224: sha2_init(&c->h.s2); memcpy(c->h.s2.h, CY_IV224, 32); break;
-    case CYH_SHA256: sha2_init(&c->h.s2); break;
+    case CYH_SHA224: memcpy(c->h.w, CY_IV224, 32); break;
+    case CYH_SHA256: memcpy(c->h.w, CY_IV256, 32); break;
     case CYH_SHA384: memcpy(c->h.q, CY_IV384, 64); break;
     case CYH_SHA512: memcpy(c->h.q, CY_IV512, 64); break;
-    case CYH_SHA512_256: {      /* FIPS 180-4, 5.3.6: o proprio SHA-512 com o inicio mascarado gera o inicio */
+    case CYH_SHA512_224: case CYH_SHA512_256: {      /* FIPS 180-4, 5.3.6: o proprio SHA-512 com o inicio mascarado gera o inicio */
         CyHash g; cy_hash_init_k(&g, CYH_SHA512, 0, NULL, 0); for (int i = 0; i < 8; i++) g.h.q[i] ^= 0xa5a5a5a5a5a5a5a5ull;
-        uint8_t b[128] = "SHA-512/256"; b[11] = 0x80; b[127] = 88; cy_sha512_block(g.h.q, b); memcpy(c->h.q, g.h.q, 64); break; }
+        uint8_t b[128] = "SHA-512/256"; if (alg == CYH_SHA512_224) memcpy(b + 8, "224", 3); b[11] = 0x80; b[127] = 88; cy_sha512_block(g.h.q, b); memcpy(c->h.q, g.h.q, 64); break; }
     case CYH_BLAKE2B: memcpy(c->h.q, CY_IV512, 64); c->h.q[0] ^= 0x01010000u ^ (uint64_t)klen << 8 ^ (uint64_t)c->out; break;
     case CYH_BLAKE2S: memcpy(c->h.w, CY_IV256, 32); c->h.w[0] ^= 0x01010000u ^ (uint32_t)klen << 8 ^ (uint32_t)c->out; break;
-    default: break;
+    default: cy_sponge_init(&c->h.k, (unsigned)CY_HASH[alg].block, alg >= CYH_SHAKE128 ? 0x1F : 6);
     }
     if (klen) { memcpy(c->b, key, klen); c->bl = (size_t)CY_HASH[alg].block; }
 }
@@ -111,15 +144,15 @@ static void cy_hash_block(CyHash *c, const uint8_t *p, int last) {
     switch (c->alg) {
     case CYH_MD5: cy_md5_block(c->h.w, p); break;
     case CYH_SHA1: cy_sha1_block(c->h.w, p); break;
-    case CYH_SHA224: case CYH_SHA256: sha2_block(&c->h.s2, p); break;
-    case CYH_SHA384: case CYH_SHA512: case CYH_SHA512_256: cy_sha512_block(c->h.q, p); break;
+    case CYH_SHA224: case CYH_SHA256: cy_sha256_block(c->h.w, p); break;
     case CYH_BLAKE2B: cy_b2b_block(c->h.q, p, c->n, last); break;
     case CYH_BLAKE2S: cy_b2s_block(c->h.w, p, c->n, last); break;
-    default: for (int i = 0; i < CY_HASH[c->alg].block / 8; i++) c->h.k[i] ^= cy_r64le(p + 8 * i); cy_keccak(c->h.k);
+    default: cy_sha512_block(c->h.q, p);
     }
 }
 static void cy_hash_add(CyHash *c, const void *data, size_t n) {
     const uint8_t *p = data; const size_t B = (size_t)CY_HASH[c->alg].block; const int b2 = c->alg >= CYH_BLAKE2B;
+    if (c->alg >= CYH_SHA3_224 && !b2) { cy_sponge_absorb(&c->h.k, p, n); return; }
     while (n) {
         if (b2 && c->bl == B) { c->n += B; cy_hash_block(c, c->b, 0); c->bl = 0; }      /* BLAKE2: o ultimo bloco cheio espera o fim */
         if (!c->bl && n > B) { do { c->n += B; cy_hash_block(c, p, 0); p += B; n -= B; } while (n > B); continue; }
@@ -129,9 +162,9 @@ static void cy_hash_add(CyHash *c, const void *data, size_t n) {
     }
 }
 static int cy_hash_end(CyHash *c, uint8_t *out) {      /* escreve c->out bytes e apaga o estado */
-    const size_t B = (size_t)CY_HASH[c->alg].block; const int a = c->alg; const uint64_t bits = (c->n + c->bl) * 8;
+    const size_t B = (size_t)CY_HASH[c->alg].block; const int a = c->alg, n = c->out; const uint64_t bits = (c->n + c->bl) * 8;
+    if (a >= CYH_SHA3_224 && a <= CYH_SHAKE256) { cy_sponge_squeeze(&c->h.k, out, (size_t)n); cy_wipe(c, sizeof *c); return n; }
     if (a >= CYH_BLAKE2B) { c->n += c->bl; memset(c->b + c->bl, 0, B - c->bl); cy_hash_block(c, c->b, 1); }
-    else if (a >= CYH_SHA3_224) { memset(c->b + c->bl, 0, B - c->bl); c->b[c->bl] = a >= CYH_SHAKE128 ? 0x1F : 6; c->b[B - 1] |= 0x80; cy_hash_block(c, c->b, 1); }
     else {
         const size_t L = B / 8;      /* campo do tamanho: 8 ou 16 bytes */
         c->b[c->bl++] = 0x80;
@@ -140,12 +173,9 @@ static int cy_hash_end(CyHash *c, uint8_t *out) {      /* escreve c->out bytes e
         if (a == CYH_MD5) cy_w64le(c->b + 56, bits); else cy_w64be(c->b + B - 8, bits);
         cy_hash_block(c, c->b, 1);
     }
-    const int n = c->out;
-    if (a >= CYH_SHA3_224 && a <= CYH_SHAKE256) for (int i = 0, k = 0; i < n; i++, k++) { if (k == (int)B) { cy_keccak(c->h.k); k = 0; } out[i] = (uint8_t)(c->h.k[k / 8] >> 8 * (k % 8)); }
-    else for (int i = 0; i < n; i++) switch (a) {
+    for (int i = 0; i < n; i++) switch (a) {
         case CYH_MD5: case CYH_BLAKE2S: out[i] = (uint8_t)(c->h.w[i / 4] >> 8 * (i % 4)); break;
-        case CYH_SHA1: out[i] = (uint8_t)(c->h.w[i / 4] >> (24 - 8 * (i % 4))); break;
-        case CYH_SHA224: case CYH_SHA256: out[i] = (uint8_t)(c->h.s2.h[i / 4] >> (24 - 8 * (i % 4))); break;
+        case CYH_SHA1: case CYH_SHA224: case CYH_SHA256: out[i] = (uint8_t)(c->h.w[i / 4] >> (24 - 8 * (i % 4))); break;
         case CYH_BLAKE2B: out[i] = (uint8_t)(c->h.q[i / 8] >> 8 * (i % 8)); break;
         default: out[i] = (uint8_t)(c->h.q[i / 8] >> (56 - 8 * (i % 8)));
     }

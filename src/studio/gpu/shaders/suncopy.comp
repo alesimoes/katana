@@ -1,0 +1,9 @@
+#version 460
+// mapa de profundidade da lampada -> distancia em metros, no buffer que fios e superficies leem
+#include "common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+FRAME(0)
+layout(set = 0, binding = 1, std430) buffer S { int sunN; int pad[3]; float sz[]; };
+layout(set = 0, binding = 16) uniform sampler2D d;
+layout(push_constant) uniform PC { int l; };
+void main() { ivec2 p = ivec2(gl_GlobalInvocationID.xy); if (p.x >= sunN || p.y >= sunN) return; float z = texelFetch(d, p, 0).x; sz[(l * sunN + p.y) * sunN + p.x] = z > 0 ? (1 - z) * 2.2 * f.light[l].col.w : 1e9; }

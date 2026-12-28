@@ -1,0 +1,331 @@
+# Review checks for web and network flaws (docs/network-defense.md). Read by NetDefense op=code.
+# in: extensions, file names or path parts. find: regular expression on one line (case matters). unless: drops the line (ignores case).
+# with-input: a wider expression that counts only when data from the request reaches the line.
+# Authentication, sessions, CSRF, tokens, access control and secret comparison are NOT here: data/coder/auth/catalog.txt has them.
+
+check: sql-injection
+cwe: CWE-89
+in: .py .js .ts .jsx .tsx .mjs .php .rb .java .go .cs .kt
+severity: high
+text: SQL built by joining text
+find: (?=.*(?i:\b(select|insert|update|delete|where|from|drop|alter|create)\b))(execute|executemany|query|raw|exec|prepare|createQuery|createNativeQuery|Exec|Query|QueryRow|mysqli_query|whereRaw|\$queryRawUnsafe|\$executeRawUnsafe|executeQuery|executeUpdate|text)\s*\(.*((["'`]\s*(\+|\.|%)\s*[\w$(])|\bf["'].*\{|\$\{|\.format\(|Sprintf|["'][^"']*\$[A-Za-z_])|(?i:["'`]\s*(select|insert|update|delete)\b[^"'`]*["'`]\s*(\+|\.)\s*\$?\w)|(?i:\bf["'](select|insert|update|delete)\b.*\{)|(?i:`\s*(select|insert|update|delete)\b[^`]*\$\{)
+unless: (sql`|Prisma\.sql|console\.|logger|log\.)
+with-input: (execute|query|raw|exec|Exec|Query|QueryRow|mysqli_query)\s*\(\s*(f["']|`|["'][^"']*["']\s*[+.%])
+fix: Parameters in the driver (cursor.execute("... WHERE id = %s", (id,))). Names of tables and columns come from a fixed list.
+
+check: command-injection
+cwe: CWE-78
+in: .py .js .ts .mjs .php .rb .java .go .c .cpp .cc .cs .pl
+severity: high
+text: Shell command built with data
+find: (os\.(system|popen)|subprocess\.(run|call|Popen|check_output|check_call|getoutput).*shell\s*=\s*True|commands\.getoutput)\s*|\b(child_process\.)?(exec|execSync)\s*\(\s*(`[^`]*\$\{|["'][^"']*["']\s*\+|\w+\s*\+)|\b(shell_exec|passthru|system|popen|proc_open)\s*\(\s*(["'][^"']*["']?\s*[.+]|\$|["'][^"']*\$|\w+\s*[,)])|Runtime\.getRuntime\(\)\.exec\(.*\+|exec\.Command\(\s*"(sh|bash|cmd)"|\bIO\.popen\(|%x\(.*#\{
+unless: (escapeshellarg|shlex\.quote|def system|RegExp)
+fix: Call the program with a list of arguments and no shell; put -- before values that come from outside.
+
+check: code-injection
+cwe: CWE-95
+in: .py .js .ts .mjs .jsx .tsx .php .rb .pl
+severity: high
+text: Text executed as code
+find: (^|[^\w.])(eval|exec)\s*\(\s*[^)"'\s]|new Function\s*\(|\bvm\.runIn\w+\(|setTimeout\(\s*["'`]|\bassert\s*\(\s*\$|create_function\(|preg_replace\(\s*["']/.*/e|instance_eval|\bimportlib\.import_module\(\s*[a-z_]*(req|param|input|name)
+unless: (ast\.literal_eval|regex\.exec|\.exec\()
+fix: Replace with a table of allowed operations or a parser (JSON.parse, ast.literal_eval).
+
+check: xss
+cwe: CWE-79
+in: .js .ts .jsx .tsx .mjs .html .htm .vue .svelte .php .py .rb .erb .ejs .hbs .jinja .j2 .twig .cshtml .jsp .go
+severity: medium
+text: Content placed in the page without escaping
+find: \.(innerHTML|outerHTML)\s*\+?=(?!=)\s*[^"'`\s]|\.(innerHTML|outerHTML)\s*\+?=\s*(`[^`]*\$\{|["'][^"']*["']\s*\+)|insertAdjacentHTML\(|document\.write(ln)?\(|dangerouslySetInnerHTML|v-html\s*=|\{@html\s|\|\s*safe\b|\bmark_safe\(|Markup\(\s*[^"')]|<%-\s|\{\{\{|\{!!|\bhtml_safe\b|<%=\s*raw\b|Html\.Raw\(|template\.HTML\(\s*[^"`]|\becho\s+[^;]*\$_(GET|POST|REQUEST|COOKIE)|bypassSecurityTrust\w+
+unless: (DOMPurify|sanitize|htmlspecialchars|htmlentities|escapeHtml|innerHTML\s*=\s*["']["'])
+fix: textContent or the template's own escaping; for rich text, a maintained sanitizer; plus a Content-Security-Policy.
+
+check: template-injection
+cwe: CWE-1336
+in: .py .js .ts .php .rb .java
+severity: high
+text: Template built from data
+find: render_template_string\(\s*[^"')]|render_template_string\(.*(\+|%|format|f["'])|\bTemplate\(\s*(request|req|f["']|\w+\s*\+)|from_string\(\s*[^"')]|(ejs|pug|handlebars|Handlebars|nunjucks)\.(render|compile|renderString)\(\s*(req|\w+\s*\+|`)
+fix: Fixed template, data only in the variables.
+
+check: path-traversal
+cwe: CWE-22
+in: .py .js .ts .mjs .php .rb .java .go .cs
+severity: high
+text: File path built with data from the request
+find: (open|send_file|send_from_directory|FileResponse|readFile(Sync)?|createReadStream|writeFile(Sync)?|unlink(Sync)?|sendFile|res\.download|file_get_contents|fopen|readfile|include|include_once|require_once|os\.Open|ioutil\.ReadFile|os\.ReadFile|http\.ServeFile|new File|new FileInputStream|Paths\.get|File\.(open|read|ReadAll\w+))\s*\(?.*((?<!urllib\.)\breq(uest)?\.|\$_(GET|POST|REQUEST|COOKIE|FILES)|params\[|getParameter|r\.URL|FormValue|filename)
+unless: (secure_filename|basename|filepath\.Base|realpath)
+with-input: \b(open|send_file|FileResponse|readFile(Sync)?|createReadStream|writeFile(Sync)?|unlink(Sync)?|sendFile|res\.download|file_get_contents|fopen|readfile|include|require|os\.(Open|ReadFile|remove|unlink)|http\.ServeFile|new File|Paths\.get|File\.(open|read))\s*\(
+fix: Resolve the final path (realpath) and refuse when it leaves the base folder; better, look the file up by an id.
+
+check: zip-slip
+cwe: CWE-22
+in: .py .js .ts .java .go .rb .cs
+severity: medium
+text: Archive extracted without checking the names inside
+find: \.extractall\(|\.extract\(\s*\w+\s*,|getNextEntry\(|\btar\.NewReader\(|unzipper\.Extract\(|ExtractToDirectory\(
+unless: filter\s*=\s*["']data
+fix: Refuse absolute names, ".." and links before writing (Python 3.12: extractall(filter="data")); limit size and count.
+
+check: ssrf
+cwe: CWE-918
+in: .py .js .ts .mjs .php .rb .java .go .cs
+severity: high
+text: Address of an outgoing request comes from data
+find: (requests\.(get|post|put|head|request)|httpx\.\w+|urlopen|urllib\.request\.\w+|aiohttp.*\.(get|post)|\bfetch|axios(\.\w+)?|got(\.\w+)?|needle|http\.(get|request|Get|Post)|https\.(get|request)|curl_setopt\(.*CURLOPT_URL,|curl_init|file_get_contents|Net::HTTP\.\w+|new URL|WebClient)\s*\(?\s*.*(req(uest)?\.(query|body|params|args|form|json|GET|POST)|\$_(GET|POST|REQUEST)|params\[|getParameter|FormValue|\b(url|uri|callback|webhook|target|link)\b\s*[,)])
+with-input: \b(requests\.(get|post|put|patch|delete|head|request)|httpx\.\w+|urlopen|urlretrieve|fetch|axios(\.\w+)?|got(\.\w+)?|needle|https?\.(get|request|Get|Post)|curl_init|file_get_contents|Net::HTTP\.\w+)\s*\(
+unless: (^|\s)(def|function|func)\s
+fix: List of allowed destinations; resolve once, refuse private and link-local addresses, connect to that address, do not follow redirects.
+
+check: open-redirect
+cwe: CWE-601
+in: .py .js .ts .mjs .php .rb .java .go .cs
+severity: medium
+text: Redirect to an address that comes from the request
+find: \b(redirect|res\.redirect|HttpResponseRedirect|RedirectResponse|redirect_to|sendRedirect|http\.Redirect|Redirect)\s*\(.*(req(uest)?\.|params\[|getParameter|FormValue|\b(next|return_?url|returnTo|dest(ination)?|continue)\b)|header\(\s*["']Location:.*\$_(GET|POST|REQUEST)|(window\.)?location(\.href)?\s*=(?!=).*(URLSearchParams|location\.(search|hash)|\.get\()
+with-input: \b(redirect|res\.redirect|HttpResponseRedirect|RedirectResponse|redirect_to|sendRedirect|http\.Redirect)\s*\(
+fix: Accept only paths that start with a single "/", or a list of addresses.
+
+check: deserialization
+cwe: CWE-502
+in: .py .js .ts .php .rb .java .cs .kt
+severity: high
+text: Object rebuilt from data (can run code)
+find: \b(c?[Pp]ickle|dill|shelve|marshal)\.(loads?|open|Unpickler)\(|yaml\.(load|unsafe_load|full_load)\(|jsonpickle\.decode|torch\.load\(|joblib\.load\(|\bunserialize\(|Marshal\.load|YAML\.load\(|new ObjectInputStream|\.readObject\(|XMLDecoder|BinaryFormatter|TypeNameHandling\.(All|Auto|Objects)|node-serialize|enableDefaultTyping
+unless: (SafeLoader|safe_load|weights_only\s*=\s*True|allowed_classes)
+fix: Use JSON with a schema; for files of your own, sign them and check the signature first.
+
+check: xxe
+cwe: CWE-611
+in: .py .php .java .cs .js .ts .kt
+severity: medium
+text: XML read with external entities possibly on
+find: lxml.*(parse|fromstring|XMLParser)|etree\.(parse|fromstring)\(|xml\.(sax|dom\.minidom|etree)|DocumentBuilderFactory\.newInstance|SAXParserFactory\.newInstance|XMLInputFactory\.new\w+|LIBXML_NOENT|simplexml_load_\w+\(|XmlDocument\(|noent\s*:\s*true
+unless: (defusedxml|disallow-doctype-decl|resolve_entities\s*=\s*False|SUPPORT_DTD|DtdProcessing\.Prohibit)
+fix: Turn off DTDs and external entities (defusedxml in Python; disallow-doctype-decl in Java).
+
+check: nosql-injection
+cwe: CWE-943
+in: .js .ts .mjs .py .php
+severity: high
+text: Database filter receives an object from the request
+find: \.(find|findOne|findOneAndUpdate|updateOne|updateMany|deleteOne|deleteMany|aggregate|count\w*)\(\s*(req\.(body|query)|\{[^}]*:\s*req\.(body|query)\.\w+|request\.(json|get_json))|\$where
+unless: (String\(|toString\(|sanitize)
+fix: Convert each field to the expected type (String(x)) or check with a schema before the query; never use $where.
+
+check: ldap-injection
+cwe: CWE-90
+in: .py .js .ts .php .java .cs
+severity: medium
+text: LDAP filter built by joining text
+find: (search_s|search_ext|ldap_search|\.search)\(.*(\(\w+=["']?\s*(\+|\.|%|\{|\$))|["'`]\(&?\(?(uid|cn|sAMAccountName|mail)=(["']\s*[+.]|\{|\$|%s)
+unless: (escape_filter_chars|ldap_escape)
+fix: Escape the value with the library's filter function.
+
+check: header-injection
+cwe: CWE-113
+in: .py .js .ts .php .rb .java .go
+severity: low
+text: Response header receives data from the request
+find: (setHeader|res\.set|res\.header|headers\[[^\]]+\]\s*=|\.headers\.add|Header\(\)\.Set|addHeader|header\()\s*.*(req(uest)?\.(query|body|params|args|form|headers)|\$_(GET|POST|REQUEST)|getParameter|FormValue)
+fix: Refuse line breaks and accept only expected values.
+
+check: prototype-pollution
+cwe: CWE-1321
+in: .js .ts .mjs
+severity: medium
+text: Object from outside merged into another
+find: (_\.(merge|mergeWith|defaultsDeep|set|setWith)|\$\.extend\(\s*true|deepmerge|merge)\(.*(req\.|JSON\.parse|body)|\w+\[(key|k|prop|path|name|part)\w*\](\[\w+\])?\s*=(?!=)\s*(req\.|body|JSON\.parse|value\b|val\b)
+fix: Check with a schema, refuse __proto__, constructor and prototype, or use Map or Object.create(null).
+
+check: upload
+cwe: CWE-434
+in: .py .js .ts .php .rb .java
+severity: medium
+text: Uploaded file saved: check name, type and place
+find: move_uploaded_file\(|\.save\(.*(filename|request\.files)|multer\(|originalname|getSubmittedFileName|\.original_filename
+unless: (secure_filename|uuid|randomUUID)
+fix: New random name, allowed type decided by content, size limit, folder outside the site and without execution.
+
+check: tls-off
+cwe: CWE-295
+in: .py .js .ts .mjs .php .rb .java .go .cs .c .cpp .sh .yml .yaml .kt .rs
+severity: high
+text: Certificate check turned off
+find: verify\s*=\s*False|rejectUnauthorized\s*:\s*false|NODE_TLS_REJECT_UNAUTHORIZED|InsecureSkipVerify\s*:\s*true|CURLOPT_SSL_VERIFY(PEER|HOST)\s*(,|=>)\s*(0|false)|VERIFY_NONE|_create_unverified_context|check_hostname\s*=\s*False|TrustAllCerts|ALLOW_ALL_HOSTNAME|danger_accept_invalid_certs|ServerCertificateValidationCallback.*true|\bcurl\b.*\s(-k|--insecure)\b|\bwget\b.*--no-check-certificate|sslverify\s*=?\s*false
+fix: Remove it. For a private authority, give the client its root certificate.
+
+check: cleartext
+cwe: CWE-319
+in: .py .js .ts .mjs .php .rb .java .go .cs .kt .swift
+severity: low
+text: Address without encryption
+find: ["'`]http://(?!localhost|127\.|0\.0\.0\.0|\[::1|10\.|192\.168\.|172\.(1[6-9]|2\d|3[01])\.|www\.w3\.org|schemas?\.|xmlns|example\.|json-schema\.org|purl\.org|xml\.)[\w.-]+|["'](ftp|telnet|ldap)://
+unless: (xmlns|namespace|schema|doctype)
+fix: https:// (or the encrypted form of the protocol).
+
+check: cors
+cwe: CWE-942
+in: .py .js .ts .mjs .php .rb .java .go .cs .conf .kt
+severity: medium
+text: Other origins may read answers with the user's session
+find: Access-Control-Allow-Origin.*(req(uest)?\.|\$http_origin|HTTP_ORIGIN|Origin\"\))|origin\s*:\s*(true|\(.*callback\(null,\s*true)|allow_origins\s*=\s*\[\s*["']\*["'].*allow_credentials\s*=\s*True|CORS_ALLOW_ALL_ORIGINS\s*=\s*True|supports_credentials\s*=\s*True|AllowAllOrigins\s*:\s*true|setAllowedOriginPatterns\(.*\*
+fix: Compare the origin with a fixed list; credentials only for origins of yours.
+
+check: hardcoded-secret
+cwe: CWE-798
+in: .py .js .ts .mjs .jsx .tsx .php .rb .java .go .cs .kt .swift .c .cpp .h .rs .sh .yml .yaml .json .toml .ini .conf .properties .tf .env Dockerfile
+severity: high
+text: Key or password written in the code
+find: \b(AKIA|ASIA)[0-9A-Z]{16}\b|-----BEGIN (RSA |EC |OPENSSH |DSA )?PRIVATE KEY-----|\bgh[pousr]_[A-Za-z0-9]{36}|\bxox[baprs]-[A-Za-z0-9-]{10,}|\bAIza[0-9A-Za-z_-]{35}|\bsk_live_[0-9a-zA-Z]{20,}|(?i:(password|passwd|senha|secret|api_?key|access_?token|private_?key)["']?\s*[:=]\s*["'][^"'\s$\{<]{8,}["'])|(?i:(postgres|postgresql|mysql|mongodb(\+srv)?|redis|amqp)://[^:/\s"']+:[^@\s"'$\{]{3,}@)
+unless: (example|changeme|placeholder|your[_-]|xxxx|test|dummy|getenv|environ|process\.env|\*\*\*|localhost|sample)
+fix: Read it from the environment or a vault, and change the value: it stays in the git history.
+
+check: debug-on
+cwe: CWE-489
+in: .py .js .ts .php .rb .java .properties .yml .yaml .env .ini .cs
+severity: medium
+text: Debug mode or detailed errors
+find: \bDEBUG\s*=\s*True|app\.run\(.*debug\s*=\s*True|display_errors\s*[=,]\s*["']?(1|On|on|true)|APP_DEBUG\s*=\s*true|ini_set\(\s*["']display_errors|management\.endpoints\.web\.exposure\.include\s*[=:]\s*["']?\*|UseDeveloperExceptionPage|res\.(send|json)\(.*\b(err|error)\.stack|traceback\.format_exc\(\).*return|return.*traceback\.format_exc
+unless: (getenv|environ|IsDevelopment)
+fix: Off in production; the details go to the log, the user gets an identifier.
+
+check: bind-all
+cwe: CWE-1327
+in: .py .js .ts .mjs .go .rb .java .c .cpp .rs .php .yml .yaml .toml .conf .sh
+severity: low
+text: Service listens on every network
+find: ["'\s=(]0\.0\.0\.0(:\d+)?["'\s,)]|INADDR_ANY|--host[= ]0\.0\.0\.0|host\s*[:=]\s*["']::["']|listen_addresses\s*=\s*'\*'|protected-mode\s+no
+unless: (/0|cidr|0\.0\.0\.0/)
+fix: 127.0.0.1 during development; in production, the private interface or a proxy in front.
+
+check: weak-crypto
+cwe: CWE-327
+in: .py .js .ts .php .rb .java .go .cs .c .cpp .kt .rs
+severity: medium
+text: Old cipher or mode
+find: \b(DES|3DES|DESede|RC4|ARC4|Blowfish)\b[./(]|MODE_ECB|AES/ECB|Cipher\.getInstance\(\s*"AES"\s*\)|createCipher\(|aes-\d+-ecb|des\.NewCipher|rc4\.NewCipher|EVP_(des|rc4|aes_\d+_ecb)|MCRYPT_|CipherMode\.ECB|(PROTOCOL_)?(SSLv2|SSLv3|TLSv1(_1)?)(_METHOD|_method)?\b(?![._]?[23])|MinVersion\s*:\s*tls\.VersionTLS1[01]\b
+fix: AES-GCM or ChaCha20-Poly1305 with a new nonce per message; TLS 1.2 or newer.
+
+check: c-unsafe-copy
+cwe: CWE-120
+in: .c .h .cpp .cc .hpp
+severity: medium
+text: Copy without a size limit
+find: \b(gets|strcpy|strcat|vsprintf|sprintf|stpcpy)\s*\(|\bscanf\s*\(\s*"[^"]*%s|sscanf\s*\([^,]+,\s*"[^"]*%s|\balloca\s*\(
+fix: snprintf with the size of the destination and a check of the result; a width in %s of scanf.
+
+check: c-format
+cwe: CWE-134
+in: .c .cpp .cc
+severity: high
+text: Format string that is not constant
+find: \b(printf|syslog\s*\(\s*\w+\s*,|fprintf\s*\(\s*\w+\s*,|snprintf\s*\(\s*\w+\s*,\s*[^,]+,)\s*\(?\s*[a-z_]\w*\s*\)
+fix: printf("%s", text).
+
+check: c-size
+cwe: CWE-190
+in: .c .cpp .cc
+severity: medium
+text: Size from the network used in memory or copy
+find: \b(malloc|realloc|memcpy|memmove|alloca|recv|read)\s*\(.*\b(ntohs|ntohl|be16toh|be32toh|le32toh)\s*\(
+fix: Check the size against what was received and a maximum before using it, and do the sum in size_t.
+
+check: temp-file
+cwe: CWE-377
+in: .py .c .cpp .sh .php .rb .js .ts
+severity: low
+text: Predictable temporary file
+find: \b(mktemp|tmpnam|tempnam)\s*\(|(open|writeFile\w*|fopen)\s*\(\s*["']/tmp/[\w.-]+["']|>\s*/tmp/[\w.-]+(\s|$)
+unless: (mkstemp|NamedTemporaryFile|\$\(mktemp|\$\$)
+fix: mkstemp, tempfile.NamedTemporaryFile, or mktemp in the shell.
+
+check: redos
+cwe: CWE-1333
+in: .py .js .ts .mjs .rb .java .php .cs
+severity: low
+text: Regular expression that can take exponential time
+find: (/|["'(])[^"'\n]*\((\?:)?[^()\n]*[+*]\)[+*][^"'\n]*(/|["')])
+fix: Remove the repetition inside a repetition, limit the text size, or use an engine without backtracking.
+
+check: log-injection
+cwe: CWE-117
+in: .py .js .ts .java .go .php .cs
+severity: low
+text: Data from the request written in the log as it came
+find: \b(log(ger|ging)?|console|LOG)\.(info|warn|warning|error|debug|log|Printf|Println)\(.*(req(uest)?\.(query|body|params|args|form|headers|url)|\$_(GET|POST|REQUEST|SERVER)|getParameter|getHeader|FormValue)
+fix: Structured log (JSON) or removal of line breaks; never write tokens or passwords.
+
+check: postmessage
+cwe: CWE-346
+in: .js .ts .jsx .tsx .mjs .html .vue
+severity: medium
+text: Message between windows without checking the origin
+find: addEventListener\(\s*["']message["']|\bonmessage\s*=|postMessage\(.*,\s*["']\*["']
+unless: (\.origin|worker|Worker|WebSocket|socket|ws\.|EventSource)
+fix: Compare event.origin with a fixed list, and name the destination in postMessage.
+
+check: sri
+cwe: CWE-353
+in: .html .htm .ejs .jinja .j2 .php .erb
+severity: low
+text: Script from another site without an integrity hash
+find: <script[^>]+src\s*=\s*["'](https?:)?//
+unless: integrity=
+fix: Host the file yourself, or add integrity and crossorigin.
+
+check: rate-and-size
+cwe: CWE-770
+in: .py .js .ts .mjs .go .conf
+severity: low
+text: Size or time limit removed
+find: MAX_CONTENT_LENGTH\s*=\s*None|limit\s*:\s*["'](\d{3,}mb|\d+gb)["']|client_max_body_size\s+(0|\d+[gG]|\d{3,}[mM])|requests\.(get|post)\((?!.*timeout).*\)\s*$|ReadTimeout\s*:\s*0
+fix: A size limit on what comes in and a time limit on what goes out.
+
+check: docker
+cwe: CWE-250
+in: Dockerfile docker-compose compose.yml compose.yaml
+severity: medium
+text: Container with more power or exposure than needed
+find: ^\s*USER\s+(root|0)\b|^\s*ADD\s+https?://|\bcurl\b.*\|\s*(ba)?sh\b|privileged\s*:\s*true|/var/run/docker\.sock|network_mode\s*:\s*["']?host|cap_add|^\s*(ENV|ARG)\s+\w*(PASSWORD|SECRET|TOKEN|KEY)\w*\s*=?\s*\S|["']?0\.0\.0\.0:\d+:\d+|^\s*-\s*["']?(3306|5432|6379|27017|9200|11211):\d+
+fix: A normal user, only the needed ports on 127.0.0.1, secrets by file at run time, images fixed by version.
+
+check: kubernetes
+cwe: CWE-250
+in: .yml .yaml
+severity: medium
+text: Pod with power over the machine
+find: privileged\s*:\s*true|hostNetwork\s*:\s*true|hostPID\s*:\s*true|allowPrivilegeEscalation\s*:\s*true|runAsUser\s*:\s*0\b|hostPath\s*:|verbs\s*:\s*\[\s*["']\*["']
+fix: Restricted pod security profile, runAsNonRoot, and rights by name.
+
+check: ci
+cwe: CWE-94
+in: .github/workflows .gitlab-ci.yml
+severity: high
+text: Pipeline runs text or code written by outsiders
+find: \$\{\{\s*github\.(event\.(issue|pull_request|comment|review|head_commit)\.[\w.]*(title|body|message|ref|label|name|email)|head_ref)|pull_request_target|permissions\s*:\s*write-all|uses\s*:\s*(?!actions/|github/)[\w.-]+/[\w./-]+@(main|master|v\d+)\s*$
+fix: Pass the text through env and quote it; do not check out the pull request with pull_request_target; fix third-party actions by commit.
+
+check: nginx
+cwe: CWE-16
+in: nginx.conf .conf
+severity: medium
+text: Web server setting that opens files or requests
+find: \bautoindex\s+on|location\s+/[\w-]+\s*\{[^}]*alias\s+\S+/;|proxy_pass\s+https?://\$(http_|arg_|host|uri)|ssl_protocols.*(SSLv3|TLSv1(\s|;|\.1))|add_header\s+Access-Control-Allow-Origin\s+\$http_origin|\bOptions\s+\+?Indexes
+fix: autoindex off; "location /x/" and "alias /y/" both with the final slash; fixed proxy destinations; TLS 1.2 and 1.3.
+
+check: terraform
+cwe: CWE-284
+in: .tf
+severity: medium
+text: Cloud resource open to the internet
+find: cidr_blocks\s*=\s*\[\s*"0\.0\.0\.0/0"|acl\s*=\s*"public-read|publicly_accessible\s*=\s*true|"Principal"\s*:\s*"\*"|encrypted\s*=\s*false|actions?\s*=\s*\[?\s*"\*"
+fix: Limit the sources, private storage, encryption on, rights by action.
+
+check: prompt-injection
+cwe: CWE-1427
+in: .py .js .ts .mjs
+severity: medium
+text: Answer of a language model used as code, command or page
+find: (eval|exec|os\.system|subprocess\.\w+|innerHTML\s*=|execute|query)\s*\(?.*\b(completion|llm|model_output|ai_response|choices\[0\]|generated)\b
+fix: Treat the answer as data from outside: schema, list of allowed actions, escaping, and confirmation for what has an effect.

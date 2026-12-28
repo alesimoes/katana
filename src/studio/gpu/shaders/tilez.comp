@@ -1,0 +1,8 @@
+#version 460
+// profundidade mais longe do que e solido em cada ladrilho de 8x8: o fio atras disso nao entra
+#include "common.glsl"
+layout(local_size_x = 8, local_size_y = 8) in;
+layout(set = 0, binding = 0, std430) readonly buffer Z { float depth[]; };
+layout(set = 0, binding = 1, std430) writeonly buffer O { float hz[]; };
+layout(push_constant) uniform PC { int w, h, tw; };
+void main() { ivec2 t = ivec2(gl_GlobalInvocationID.xy); if (t.x >= tw || t.y * 8 >= h) return; float m = 0; for (int y = 0; y < 8; y++) for (int x = 0; x < 8; x++) { ivec2 p = t * 8 + ivec2(x, y); if (p.x < w && p.y < h) m = max(m, depth[p.y * w + p.x]); } hz[t.y * tw + t.x] = m; }

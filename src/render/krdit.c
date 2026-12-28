@@ -7,7 +7,8 @@
  * FLUX.2 klein (fxdit.c): nao ha blocos duplos; a atencao tem menos cabecas de chave/valor que de consulta (48 e 12: cada cabeca de
  * chave/valor serve 4 de consulta) e um portao sigmoide na saida; a norma e RMS com ganho (1 + scale); o texto chega como 12 camadas do
  * codificador por token e e fundido antes (2 blocos sobre as camadas de cada token, uma soma pesada das camadas, 2 blocos sobre os tokens).
- * Os produtos com os pesos (Q4_K, Q5_K, BF16, F16, F32) sao os mesmos do FLUX: fxd_lin (CPU ou Vulkan) e fxd_mv.
+ * Os produtos com os pesos sao os mesmos do FLUX: fxd_lin (CPU; Vulkan so para Q4_K e Q5_K) e fxd_mv. O GGUF "Q4_K_S" do Turbo e misto:
+ * os 28 blocos vem em Q2_K, Q3_K e IQ4_XS (um tensor em Q5_K), a fusao do texto em BF16 e o resto em F32.
  *
  * Tamanhos lidos das formas dos pesos (os do Turbo): dim 6144 = 48 cabecas x 128, 12 cabecas de chave/valor, MLP 16384 (SwiGLU),
  * texto 2560 = 20 cabecas x 128 em 12 camadas, MLP do texto 6912, entrada 64 = latente de 16 canais em blocos 2x2, 28 blocos.
@@ -48,6 +49,7 @@ static float *krd_vec(const KrDit *K, const char *fmt, const char *pre, int a, u
 
 static int krd_open(KrDit *K, const char *path) {
     memset(K, 0, sizeof *K);
+    g_fxd_wdef = 0;       /* sem paineis em cache: em f32 seriam 51 GB; desquantizar a cada produto custa pouco perto do produto com mais de mil fichas */
     if (!fxd_open(&K->F, path)) return 0;
     const SdgFile *g = &K->F.g;
     const SdgInfo *first = sdg_find(g, "first.weight"), *qn = sdg_find(g, "blocks.0.attn.qknorm.qnorm.scale"), *wk = sdg_find(g, "blocks.0.attn.wk.weight"), *up = sdg_find(g, "blocks.0.mlp.up.weight");
@@ -290,8 +292,7 @@ static int krd_want(const KrDit *K, const char *name, int nd, uint64_t d0, uint6
     if (!t) { if (*bad < 12) printf("  falta: %s\n", name); (*bad)++; return 0; }
     const int okd = nd == 1 ? sdg_elems(t) == d0 : (t->nd == 2 && t->dim[0] == d0 && t->dim[1] == d1);
     if (!okd) { if (*bad < 12) printf("  forma inesperada: %s [%llu, %llu] (esperado [%llu%s%llu])\n", name, (unsigned long long)t->dim[0], (unsigned long long)(t->nd > 1 ? t->dim[1] : 0), (unsigned long long)d0, nd == 1 ? " x " : ", ", (unsigned long long)(nd == 1 ? 1 : d1)); (*bad)++; return 0; }
-    if (!(t->type == T_F32 || t->type == T_F16 || t->type == T_BF16 || t->type == T_Q4_K || t->type == T_Q5_K)) { if (*bad < 12) printf("  tipo %u nao suportado: %s\n", t->type, name); (*bad)++; return 0; }
-    if ((t->type == T_Q4_K || t->type == T_Q5_K) && t->dim[0] % 256) { if (*bad < 12) printf("  K-quant com entrada %llu que nao e multiplo de 256: %s\n", (unsigned long long)t->dim[0], name); (*bad)++; return 0; }
+    if (!qbytes(t->type, (size_t)t->dim[0])) { if (*bad < 12) printf("  tipo %u nao suportado (ou linha de %llu que nao fecha os blocos dele): %s\n", t->type, (unsigned long long)t->dim[0], name); (*bad)++; return 0; }
     return 1;
 }
 static void krd_want_block(const KrDit *K, const char *pre, int d, int nh, int nkv, int m, int mod, int *n, int *bad) {

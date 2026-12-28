@@ -7,20 +7,22 @@
  * estados ocultos depois de 9, de 18 e de 27 camadas, um atras do outro. Todas as posicoes saem, as de preenchimento tambem (o
  * transformador do FLUX as recebe): uma posicao de preenchimento atende as posicoes reais anteriores e nunca as de preenchimento.
  * Atencao causal com mascara de chaves, GQA (32 cabecas de consulta, 8 de chave/valor), norma RMS por cabeca em q e k, RoPE de
- * metades (rotate_half) com theta 1e6, MLP SwiGLU. Pesos F16 no GGUF (fxconvert_text.c), contas em float32. */
-
-#define FXT_MAXL 27
+ * metades (rotate_half) com theta 1e6, MLP SwiGLU. Pesos F16 no GGUF (fxconvert_text.c), contas em float32.
+ * O codificador do Krea 2 (torre de texto do Qwen3-VL) e a mesma rede com outro theta e outras camadas de saida: o mesmo codigo le o GGUF
+ * dele (arquitetura "kreatext", com a lista de camadas em kreatext.taps). So com texto, os tres eixos do RoPE do Qwen3-VL tem a mesma
+ * posicao e a conta e a do RoPE comum. */
 
 typedef struct { VtMat q, k, v, o, gate, up, down; const float *qn, *kn, *ln1, *ln2; } FxtLayer;
 typedef struct {
     SdgFile g; Tokenizer tk;
     int pad, eos, D, H, KV, hd, F, NL, vocab;
     float eps, theta;
+    int nout, tap[FXT_MAXTAP];                              /* saidas: hidden_states depois de tap[i] camadas, em ordem crescente */
     const uint16_t *emb;
     FxtLayer L[FXT_MAXL];
 } FxText;
 
-#define FXT_OUT 3
+#define FXT_OUT 3                                          /* FLUX: tres camadas; o Krea 2 (krgen.c) grava as suas doze no GGUF */
 static const int FXT_TAP[FXT_OUT] = { 9, 18, 27 };         /* hidden_states depois de tantas camadas */
 
 static const uint8_t *fxt_kv_arr(const SdgFile *g, const char *key, uint32_t want_et, uint64_t *n) {
@@ -76,14 +78,24 @@ static int fxt_load(FxText *t, const char *path) {
     if (!sdg_open(&t->g, path)) return 0;
     uint32_t ty; const uint8_t *p = sdg_kv_find(&t->g, "general.architecture", &ty);
     if (!p || ty != 8) { fprintf(stderr, "render: %s sem general.architecture\n", path); return 0; }
-    { const uint64_t sl = sdg_u64(&p); if (sl != 8 || memcmp(p, "fluxtext", 8)) { fprintf(stderr, "render: %s nao e o codificador de texto do FLUX (flux-convert-text)\n", path); return 0; } }
-    t->D = (int)sdg_kv_u32(&t->g, "fluxtext.hidden_size", 0); t->F = (int)sdg_kv_u32(&t->g, "fluxtext.intermediate_size", 0);
-    t->H = (int)sdg_kv_u32(&t->g, "fluxtext.num_attention_heads", 0); t->KV = (int)sdg_kv_u32(&t->g, "fluxtext.num_key_value_heads", 0);
-    t->hd = (int)sdg_kv_u32(&t->g, "fluxtext.head_dim", 0); t->NL = (int)sdg_kv_u32(&t->g, "fluxtext.num_layers", 0);
-    t->vocab = (int)sdg_kv_u32(&t->g, "fluxtext.vocab_size", 0);
-    t->eps = sdg_kv_f32(&t->g, "fluxtext.rms_eps", 1e-6f); t->theta = sdg_kv_f32(&t->g, "fluxtext.rope_theta", 1e6f);
+    char arch[9] = "", key[64];
+    { const uint64_t sl = sdg_u64(&p); if (sl == 8) memcpy(arch, p, 8);
+      if (strcmp(arch, "fluxtext") && strcmp(arch, "kreatext")) { fprintf(stderr, "render: %s nao e um codificador de texto do render (flux-convert-text, krea-convert-text)\n", path); return 0; } }
+#define FXT_K(name) (snprintf(key, sizeof key, "%s." name, arch), key)
+    t->D = (int)sdg_kv_u32(&t->g, FXT_K("hidden_size"), 0); t->F = (int)sdg_kv_u32(&t->g, FXT_K("intermediate_size"), 0);
+    t->H = (int)sdg_kv_u32(&t->g, FXT_K("num_attention_heads"), 0); t->KV = (int)sdg_kv_u32(&t->g, FXT_K("num_key_value_heads"), 0);
+    t->hd = (int)sdg_kv_u32(&t->g, FXT_K("head_dim"), 0); t->NL = (int)sdg_kv_u32(&t->g, FXT_K("num_layers"), 0);
+    t->vocab = (int)sdg_kv_u32(&t->g, FXT_K("vocab_size"), 0);
+    t->eps = sdg_kv_f32(&t->g, FXT_K("rms_eps"), 1e-6f); t->theta = sdg_kv_f32(&t->g, FXT_K("rope_theta"), 1e6f);
+    if (!strcmp(arch, "kreatext")) {
+        uint64_t n = 0; const uint8_t *a = fxt_kv_arr(&t->g, FXT_K("taps"), 5, &n);
+        if (!a || n < 1 || n > FXT_MAXTAP) { fprintf(stderr, "render: %s sem a lista das camadas de saida\n", path); return 0; }
+        t->nout = (int)n; for (uint64_t i = 0; i < n; i++) { int32_t v; memcpy(&v, a + 4 * i, 4); t->tap[i] = v; }
+    } else { t->nout = FXT_OUT; memcpy(t->tap, FXT_TAP, sizeof FXT_TAP); }
+#undef FXT_K
+    for (int i = 0; i < t->nout; i++) if (t->tap[i] < 1 || (i && t->tap[i] <= t->tap[i - 1])) { fprintf(stderr, "render: camadas de saida invalidas em %s\n", path); return 0; }
     t->pad = (int)sdg_kv_u32(&t->g, "tokenizer.ggml.padding_token_id", 0); t->eos = (int)sdg_kv_u32(&t->g, "tokenizer.ggml.eos_token_id", 0);
-    if (!t->D || !t->F || !t->H || !t->KV || !t->hd || t->NL < FXT_TAP[FXT_OUT - 1] || t->NL > FXT_MAXL || t->H % t->KV || t->hd % 2) { fprintf(stderr, "render: metadados do codificador de texto incompletos\n"); return 0; }
+    if (!t->D || !t->F || !t->H || !t->KV || !t->hd || t->NL < t->tap[t->nout - 1] || t->NL > FXT_MAXL || t->H % t->KV || t->hd % 2 || t->hd > 256) { fprintf(stderr, "render: metadados do codificador de texto incompletos\n"); return 0; }
     const SdgInfo *e = sdg_find(&t->g, "txt.model.embed_tokens.weight");
     if (!e || e->type != 1 || e->nd != 2 || (int)e->dim[0] != t->D) { fprintf(stderr, "render: embedding ausente ou com forma/tipo inesperado\n"); return 0; }
     t->emb = (const uint16_t *)sdg_data(&t->g, e);
@@ -194,12 +206,13 @@ static void fxt_att_job(void *cx, int i0, int i1) {
 typedef struct { float *G; const float *U; } FxtSiluJob;
 static void fxt_silu_job(void *cx, int i0, int i1) { const FxtSiluJob *j = cx; for (int i = i0; i < i1; i++) { const float g = j->G[i]; j->G[i] = g / (1.0f + expf(-g)) * j->U[i]; } }
 
-/* ids[n], mask[n] -> [n][3*D] (estados depois de 9, 18 e 27 camadas); NULL se falhou */
+/* ids[n], mask[n] -> [n][nout*D] (estados depois de tap[0], tap[1], ... camadas; no FLUX 9, 18 e 27); NULL se falhou */
 static float *fxt_encode_ids(const FxText *t, const int32_t *ids, const int32_t *mask, int n) {
     const int D = t->D, H = t->H, KV = t->KV, hd = t->hd, F = t->F, h2 = hd / 2;
     float *x = xalloc((size_t)n * D, 4), *h = xalloc((size_t)n * D, 4), *q = xalloc((size_t)n * H * hd, 4), *k = xalloc((size_t)n * KV * hd, 4), *v = xalloc((size_t)n * KV * hd, 4);
     float *a = xalloc((size_t)n * H * hd, 4), *g = xalloc((size_t)n * F, 4), *u = xalloc((size_t)n * F, 4);
-    float *out = xalloc((size_t)n * FXT_OUT * D, 4);
+    const int no = t->nout;
+    float *out = xalloc((size_t)n * no * D, 4);
     float *cs = xalloc((size_t)n * h2, 4), *sn = xalloc((size_t)n * h2, 4);
     for (int pos = 0; pos < n; pos++)
         for (int i = 0; i < h2; i++) { const double ang = (double)pos * pow((double)t->theta, -2.0 * i / hd); cs[(size_t)pos * h2 + i] = (float)cos(ang); sn[(size_t)pos * h2 + i] = (float)sin(ang); }
@@ -227,8 +240,8 @@ static float *fxt_encode_ids(const FxText *t, const int32_t *ids, const int32_t 
         pool_for(fxt_silu_job, &sj, (int)((size_t)n * F), 65536);
         vt_linear(h, g, n, &y->down, NULL);
         for (size_t i = 0; i < (size_t)n * D; i++) x[i] += h[i];
-        if (tap < FXT_OUT && l + 1 == FXT_TAP[tap]) {                       /* hidden_states[l+1] */
-            for (int i = 0; i < n; i++) memcpy(out + (size_t)i * FXT_OUT * D + (size_t)tap * D, x + (size_t)i * D, (size_t)D * 4);
+        if (tap < no && l + 1 == t->tap[tap]) {                       /* hidden_states[l+1] */
+            for (int i = 0; i < n; i++) memcpy(out + (size_t)i * no * D + (size_t)tap * D, x + (size_t)i * D, (size_t)D * 4);
             tap++;
         }
     }
@@ -313,6 +326,7 @@ static int fxt_main(int argc, char **argv) {
     if (!prompt || maxlen < 16 || maxlen > 1024) { fprintf(stderr, "uso: katana render flux-text \"<prompt>\" [--gguf arq] [--maxlen 512] [--out emb.bin]\n       katana render flux-text --selftest [pasta-ref] [--gguf arq]\n"); return 1; }
     FxText t;
     if (!fxt_load(&t, gg)) return 1;
+    if (t.nout != FXT_OUT) { fprintf(stderr, "flux-text: %s nao e o codificador do FLUX\n", gg); return 1; }
     int nreal = 0;
     float *e = fxt_embed(&t, prompt, maxlen, &nreal);
     if (!e) return 1;
