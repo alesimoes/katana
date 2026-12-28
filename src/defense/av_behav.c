@@ -88,7 +88,7 @@ static void av_bh_fds(AvBh *b, AvProc *v) {
             }
         }
         else if (!strncmp(x, "/dev/input/event", 16)) { if (!sysd) av_hit(v->r, 40, 0, "reads-keyboard", "has the keyboard or mouse device open (%s) and is not a program of the system [T1056.001]", x); else if (v->shell || !av_name_in(nm, "Xorg|gnome-shell|kwin*|systemd-logind|libinput*|acpid|sway|Hyprland|weston|mutter*|thermald|upowerd|triggerhappy|inputattach|keyd|input-remapper*|evtest")) av_hit(v->r, v->shell ? 40 : 8, 0, "reads-keyboard", "has the keyboard or mouse device open (%s) [T1056.001]", x); }
-        else if (!v->browser && (strstr(x, "/Login Data") || strstr(x, "/key4.db") || strstr(x, "/logins.json") || strstr(x, "/cookies.sqlite") || (strstr(x, "/Cookies") && strstr(x, "/.config/")))) av_hit(v->r, 50, 0, "opens-browser-passwords", "is not a browser and has open %s [T1555.003]", x);
+        else if (!v->browser && (strstr(x, av_un("/Login D~ata")) || strstr(x, av_un("/key4.d~b")) || strstr(x, av_un("/logins.js~on")) || strstr(x, av_un("/cookies.sql~ite")) || (strstr(x, "/Cookies") && strstr(x, "/.config/")))) av_hit(v->r, 50, 0, "opens-browser-passwords", "is not a browser and has open %s [T1555.003]", x);
         else if (strstr(x, "/etc/shadow") || strstr(x, "/proc/kcore")) av_hit(v->r, 30, 0, "opens-secrets", "has open %s [T1003]", x);
         else if (!strncmp(x, "/proc/", 6) && strlen(x) > 4 && !strcmp(x + strlen(x) - 4, "/mem") && !av_name_in(nm, "gdb|lldb*|strace|perf|rr")) av_hit(v->r, 25, 0, "opens-memory", "has the memory of another process open: %s [T1055]", x);
     }

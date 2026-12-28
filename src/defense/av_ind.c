@@ -187,10 +187,10 @@ static void av_xor_hidden(AvRes *r, const uint8_t *p, size_t n) {
 
 /* ---- com o que foi feito: muda o caminho da analise ---- */
 static const struct { const char *t; int l; const char *what; } AV_MADE[] = {
-    {"UPX!", 4, "UPX packer: unpack a copy with its own tool and analyse the result"}, {"MEI\014\013\012\013\016", 8, "Python program in one file (PyInstaller): the scripts are at the end, compressed"}, {"NullsoftInst", 12, "NSIS installer: the real files are inside, compressed"},
-    {"Inno Setup Setup Data", 21, "Inno Setup installer: the real files are inside, compressed"}, {"AU3!EA0", 7, "AutoIt script compiled: the script is inside, encoded"}, {"Go buildinf:", 12, "Go program: big, static, keeps the names of its packages"},
-    {"/rustc/", 7, "Rust program: static, keeps the paths of its sources"}, {"_CorExeMain", 11, ".NET program: the code can be read almost as source with a .NET decompiler, unless it was scrambled"}, {"ConfuserEx", 10, "ConfuserEx: .NET code scrambled on purpose"}, {"$Info: This file is packed", 26, "UPX packer"},
-    {"Electron Framework", 18, "Electron application: the logic is in resources/app.asar, as JavaScript"}, {"nuitka", 6, "Python compiled by Nuitka"}, {"BSJB", 4, NULL}, {"Borland", 7, NULL}, {"Delphi", 6, "Delphi program: forms and texts are in the resources"}, {NULL, 0, NULL}};
+    {"UP~X!", 4, "UPX packer: unpack a copy with its own tool and analyse the result"}, {"MEI~\014\013\012\013\016", 8, "Python program in one file (PyInstaller): the scripts are at the end, compressed"}, {"Nullsoft~Inst", 12, "NSIS installer: the real files are inside, compressed"},
+    {"Inno Setup Setup~ Data", 21, "Inno Setup installer: the real files are inside, compressed"}, {"AU3!~EA0", 7, "AutoIt script compiled: the script is inside, encoded"}, {"Go build~inf:", 12, "Go program: big, static, keeps the names of its packages"},
+    {"/rus~tc/", 7, "Rust program: static, keeps the paths of its sources"}, {"_CorExe~Main", 11, ".NET program: the code can be read almost as source with a .NET decompiler, unless it was scrambled"}, {"Confuser~Ex", 10, "ConfuserEx: .NET code scrambled on purpose"}, {"$Info: This file~ is packed", 26, "UPX packer"},
+    {"Electron Frame~work", 18, "Electron application: the logic is in resources/app.asar, as JavaScript"}, {"nuit~ka-", 7, "Python compiled by Nuitka"}, {"SOFTWARE\\Borland\\Del~phi", 23, "Delphi program: forms and texts are in the resources"}, {NULL, 0, NULL}};
 static const char *av_struct_id(const char *hit) {      /* sinal de forma -> tecnica */
     static const char *const M[][2] = {{"packed-code", "T1027.002"}, {"writable-code", "T1027.002"}, {"hidden-imports", "T1027.007"}, {"upx", "T1027.002"}, {"packer", "T1027.002"}, {"program-in-text", "T1027.009"}, {"embedded-program", "T1027.009"}, {"program-inside", "T1027.009"}, {"appended-data", "T1027.009"}, {"split-words", "T1027"}, {"escaped-text", "T1027"}, {"xor-hidden-text", "T1027"}, {"invisible-text", "T1027"},
         {"remote-template", "T1221"}, {"dde-field", "T1559.002"}, {"equation-object", "T1203"}, {"excel4-macro", "T1059.005"}, {"double-extension", "T1036.007"}, {"reversed-name", "T1036.002"}, {"false-type", "T1036.008"}, {"odd-library", "T1574.006"}, {"odd-rpath", "T1574.006"}, {"kernel-module", "T1547.006"}, {NULL, NULL}};
@@ -227,7 +227,7 @@ static int av_op_analyze(AvOut *o, const char *path, int all) {
     if (r->nf) { av_p(o, "signs:\n"); av_print_finds(o, r); }
     if (facts[0]) av_p(o, "structure:\n%s", facts);
     if (d->nneed) av_p(o, "  libraries: %.1500s\n", AV_CLEAN((const char *)d->need.p));
-    for (int i = 0, k = 0; p && AV_MADE[i].t; i++) if (AV_MADE[i].what && (r->kind == AVK_PE || r->kind == AVK_ELF || r->kind == AVK_MACHO) && memmem(p, n, AV_MADE[i].t, (size_t)AV_MADE[i].l)) av_p(o, "%s  %s\n", k++ ? "" : "made with:\n", AV_MADE[i].what);
+    for (int i = 0, k = 0; p && AV_MADE[i].t; i++) if ((r->kind == AVK_PE || r->kind == AVK_ELF || r->kind == AVK_MACHO) && memmem(p, n, av_un(AV_MADE[i].t), (size_t)AV_MADE[i].l)) av_p(o, "%s  %s\n", k++ ? "" : "made with:\n", AV_MADE[i].what);
     av_p(o, "what its functions allow%s (each one also has legitimate uses; compare with what the program says it does):\n", d->soft ? ", part of them by name found as text" : "");
     if (!av_caps(o, d, ids, sizeof ids)) av_p(o, "  nothing recognized%s\n", r->kind == AVK_PE || r->kind == AVK_ELF || r->kind == AVK_MACHO ? " (packed, static and small programs do not show it)" : " (not a program)");
     int any = 0;

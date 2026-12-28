@@ -39,6 +39,8 @@ static const char *av_clean(char *dst, size_t cap, const char *src, size_t n) {
     return dst;
 }
 #define AV_CLEAN(s) av_clean((char[700]){0}, 700, (s), strlen(s))
+/* tira o '~' que quebra no fonte os textos procurados em arquivos alheios: sem isso o proprio katana casaria com as regras */
+static const char *av_un(const char *s) { static char b[8][120]; static int k; char *o = b[k = (k + 1) & 7]; size_t n = 0; for (; *s && n < 119; s++) if (*s != '~') o[n++] = *s; o[n] = 0; return o; }
 static int av_lo(int c) { return c >= 'A' && c <= 'Z' ? c + 32 : c; }
 /* procura sem diferenciar maiusculas em bytes quaisquer; -1 se nao ha */
 static long av_ifind(const void *hay, size_t n, const char *needle) {
