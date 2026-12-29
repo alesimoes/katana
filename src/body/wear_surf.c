@@ -89,6 +89,12 @@ static void wm_crumbs(const WrMesh *m, char *hid) {
     for (int pass = 0; pass < 3; pass++) for (int i = 0; i < m->nt; i++) { const int *t = m->t + 3 * i; if (hid[t[0]] && hid[t[1]] && hid[t[2]]) continue; int q[3]; for (int e = 0; e < 3; e++) { q[e] = t[e]; while (r[q[e]] != q[e]) q[e] = r[q[e]] = r[r[q[e]]]; } if (!pass) { r[q[1]] = q[0]; int z = t[2]; while (r[z] != z) z = r[z]; if (z != q[0]) r[z] = q[0]; } else if (pass == 1) { c[q[0]]++; live++; } else if (c[q[0]] < 100) hid[t[0]] = hid[t[1]] = hid[t[2]] = 2; }
     (void)live; bd_free(r); bd_free(c);
 }
+/* so o maior pedaco fica: o corte do capuz deixava um disco dentro do peito */
+static void wm_largest(WrMesh *m) {
+    int *r = BD_NEW(int, m->n), *c = BD_NEW(int, m->n), top = 0, k = 0; for (int i = 0; i < m->n; i++) r[i] = i;
+    for (int pass = 0; pass < 3; pass++) for (int i = 0; i < m->nt; i++) { int q[3]; for (int e = 0; e < 3; e++) { int z = m->t[3 * i + e]; while (r[z] != z) z = r[z] = r[r[z]]; q[e] = z; if (!pass && e) { r[z] = q[0]; q[e] = q[0]; } } if (pass == 1) { if (++c[q[0]] > c[top]) top = q[0]; } else if (pass == 2 && q[0] == top) { memmove(m->t + 3 * k, m->t + 3 * i, 12); memmove(m->uv + 6 * k, m->uv + 6 * i, 48); m->ch[k++] = m->ch[i]; } }
+    m->nt = k; bd_free(r); bd_free(c); wm_compact(m);
+}
 static void wm_ease(WrMesh *m, int it) {      /* pesos: a passagem de um osso ao outro fica gradual */
     const size_t S = (size_t)m->n * (size_t)m->nb; float *s = BD_NEW(float, S); int *tw = wm_twins(m), *c = BD_NEW(int, m->n);
     for (int z = 0; z < it; z++) { memset(s, 0, S * 4); memset(c, 0, 4 * (size_t)m->n);
@@ -170,4 +176,5 @@ static WrBody *wr_body(const HuMan *h, const HuBone *B, int nb, const int *J, co
 /* altura de uma medida de comprimento: 0 cintura, 1 virilha, 2 joelho, 3 tornozelo, 3.4 chao */
 static double wr_level(const WrBody *b, double k) { const double y[5] = {b->waist, b->crotch, b->knee, b->ankle, b->floor + .012}; if (k <= 0) return y[0] - k * (b->neck.y - b->waist); if (k < 3) { const int i = (int)k; return y[i] + (k - i) * (y[i + 1] - y[i]); } return y[3] + bd_clamp((k - 3) / .4, 0, 1) * (y[4] - y[3]); }
 /* empurra para fora de tudo o que ja esta vestido */
+static double wr_scale(const WrBody *b) { return bd_clamp((b->neck.y - b->waist) / .47, .4, 1.3); }      /* tamanho do tronco, 1 = homem de 1,80 m */
 static void wr_push(const WrBody *b, WrMesh *m, double gap, int it) { for (int z = 0; z < it; z++) { int hit = 0; for (int i = 0; i < m->n; i++) { BdHit h; if (bd_nearest(b->bvh, m->p[i], .06, &h) && h.d < gap) { m->p[i] = bv_mad(m->p[i], h.n, gap - h.d); hit++; } } if (!hit) break; } }

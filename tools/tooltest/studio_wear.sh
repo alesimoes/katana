@@ -23,6 +23,6 @@ if [ -n "$FULL" ]; then
   "$K" body make '{"kind":"human","sex":"male","age":30,"seed":3,"outfit":"casual","clothes":"tunica verde com cinto"}' a.glb 200000 > a.txt 2>&1; has "dressed" "$(cat a.txt)" "check: OK"
   o=$("$K" studio wear "tunica verde, bota de couro" --person "homem de 40 anos forte" -o p --role distant --save piece.glb 2>&1); has "person" "$o" "saved piece"; yes "piece" '[ -s piece.glb ]'
   o=$("$K" studio wear piece.glb --person "mulher baixa de 60 anos" -o r --role distant 2>&1); has "another body" "$o" "tunic"; yes "file" '[ -s r/r.glb ]'
-  o=$("$K" studio wear "coroa" --on p/p.glb -o p2 --role distant 2>&1); has "added" "$o" "crown"; has "kept" "$o" "tunic"
+  o=$("$K" studio wear "coroa, capa azul com bordado dourado, cota de malha, luvas" --on p/p.glb -o p2 --role distant 2>&1); has "added" "$o" "crown"; has "kept" "$o" "tunic"; has "valid with many pieces" "$("$K" studio glb p2/p2.glb 2>&1)" "ok"; not "no defect" "$o" "DEFECT: the file"
 fi
 echo "$((N-F)) of $N"; [ $F = 0 ]
