@@ -19,7 +19,7 @@ typedef struct {
     int strands, guides, np;
 } SgStyle;
 typedef struct { float root[3]; uint32_t g01, g2, w, clump, seed; } SgStrand;     /* 32 bytes; g01/g2: guias em 16 bits; w: dois pesos em 16 bits */
-typedef struct { SgStyle st; int ng, ns; float (*gp)[4]; float *glen; VwV3 *gn; SgStrand *s; } SgGroom;      /* gp: ng * SG_GP pontos, w = 1/massa */
+typedef struct { SgStyle st; int ng, ns; float (*gp)[4]; float *glen; VwV3 *gn; SgStrand *s; int reach; VwV3 lo, hi; } SgGroom;      /* gp: ng * SG_GP pontos, w = 1/massa; reach: a grade da luz tambem cobre lo..hi (a barba, que usa os mapas do cabelo) */
 
 static const SgStyle SG_STYLE[] = {
     /* nome      comb len   rnd  fade  lift grav part   raio   passo  flat frizz  vol    curva clump n raio_fio tip   eu    ph   bm   bn  alfa fios   guias np */

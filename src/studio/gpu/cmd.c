@@ -13,15 +13,19 @@ static void sg_shot_cam(SgShot *s, const SgOpt *o) {
     SgFrame *f = &s->f; f->zn = .05f; const float a = o->az * SG_PI / 180, e = o->el * SG_PI / 180; const VwV3 at = vw_v3(hc.x, hc.y + o->up, hc.z); sg_camera(f, vw3_add(at, vw3_mul(vw_v3(sinf(a) * cosf(e), sinf(e), cosf(a) * cosf(e)), o->dist)), at, o->fov, o->w, o->h); sg_lights(f, a);
     f->sky[3] *= s->expo;      /* a camera mede a luz pela pele: a clara nao estoura e a escura nao some */
 }
+static void sg_reach(SgGroom *g, const SgGroom *b) {      /* b usa a grade de luz de g */
+    const VwV3 m = vw_v3(b->st.len * 1.3f, b->st.len * 1.3f, b->st.len * 1.3f); for (int i = 0; i < b->ns; i++) { const VwV3 p = vw_v3(b->s[i].root[0], b->s[i].root[1], b->s[i].root[2]), lo = vw3_sub(p, m), hi = vw3_add(p, m); g->lo = g->reach ? vw3_min(g->lo, lo) : lo; g->hi = g->reach ? vw3_max(g->hi, hi) : hi; g->reach = 1; }
+}
 static int sg_shot_make(SgShot *s, const SgOpt *o) {
     memset(s, 0, sizeof *s); const double t = sg_now(); if (!sg_char_load(&s->c, o->glb)) return 0; s->expo = vw_clampf(powf(.33f / fmaxf(.3f * s->c.skin.x + .6f * s->c.skin.y + .1f * s->c.skin.z, .01f), .22f), .78f, 1.25f); const VwV3 hc = s->c.head.c; const SgStyle *st = sg_style(o->style); if (!st) { fprintf(stderr, "error: unknown style %s\n", o->style); return 0; } SgStyle q = *st; const int bald = !strcmp(q.name, "none"); if (o->strands && !bald) q.strands = o->strands; if (o->len > 0) q.len = vw_clampf(o->len, .002f, .60f);
     if (o->eu >= 0) q.eu = o->eu; if (o->ph >= 0) q.ph = o->ph;
     sg_sdf_make(&s->sdf, &s->c.all, vw_v3(hc.x - .27f, hc.y - .42f, hc.z - .27f), vw_v3(hc.x + .27f, hc.y + .16f, hc.z + .27f), .003f, .02f);
     if (o->groom ? !sg_groom_load(&s->g[0], o->groom) : !sg_groom_make(&s->g[0], &q, &s->c.scalp, &s->c.head, &s->sdf, 1)) { fprintf(stderr, "error: cannot make the groom\n"); return 0; }
     if (o->wind > 0 && o->time > 0) { const float a = o->az * SG_PI / 180 + 2.3f; s->sim = (SgSim){{o->wind * sinf(a), .10f * o->wind, o->wind * cosf(a)}, 0, 1.f / 120, 1, s->g[0].ng, (int)(o->time * 120 + .5f), 0}; s->rest = sg_sim_cpu(&s->g[0], &s->sim, &s->sdf); }
-    s->ng = 1; if (sg_brows(&s->g[s->ng], &s->c, &q)) s->ng++; if (sg_lashes(&s->g[s->ng], &s->c, &q)) s->ng++; if (o->beard && sg_beard(&s->g[s->ng], &s->c, &q, sg_beard_of(o->beard))) s->ng++;
-    if (o->groom && s->ng == 1) for (int i = 1; i < 4; i++) { char bs[1600]; snprintf(bs, sizeof bs, "%.1500s.%d", o->groom, i); if (sg_groom_load(&s->g[s->ng], bs)) s->ng++; }      /* o personagem pronto nao tem mais as malhas de guia */
+    s->ng = 1; if (sg_brows(&s->g[s->ng], &s->c, &q)) s->ng++; if (sg_lashes(&s->g[s->ng], &s->c, &q)) s->ng++; if (o->beard && sg_beard(&s->g[s->ng], &s->c, &q, sg_beard_of(o->beard))) sg_reach(&s->g[0], &s->g[s->ng++]);
+    if (o->groom && s->ng == 1) for (int i = 1; i < 4; i++) { char bs[1600]; snprintf(bs, sizeof bs, "%.1500s.%d", o->groom, i); if (sg_groom_load(&s->g[s->ng], bs)) sg_reach(&s->g[0], &s->g[s->ng++]); }      /* o personagem pronto nao tem mais as malhas de guia */
     if (strcmp(s->g[0].st.name, "none")) { const float k = 1 - .58f * vw_clampf((s->g[0].st.eu + .4f * s->g[0].st.ph) / 1.8f, 0, 1); s->c.skin = vw3_mul(s->c.skin, k); }      /* entre as raizes ve-se a pele com fios escuros brotando, nao a pele limpa */
+    else memset(s->c.root, 0, (size_t)s->c.all.nv * sizeof(float));      /* careca: a pele da cabeca aparece como e */
     sg_shot_cam(s, o);
     fprintf(stderr, "solid %d triangles, %d strands, %d points, %d brow, lash and beard strands: %.1f s\n", s->c.all.nt, s->g[0].ns, s->g[0].ns * s->g[0].st.np, s->g[1].ns + s->g[2].ns + s->g[3].ns, sg_now() - t); return 1;
 }

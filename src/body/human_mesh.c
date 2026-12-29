@@ -1,7 +1,7 @@
 /* ---------- body/human_mesh.c: do poligono com UV ao triangulo do glTF: normais, costuras, pesos, formas do rosto, reducao ---------- */
 typedef struct {
     char name[40]; int n, nt; BdV *p, *nm; double *uv; int *t, *mat;      /* n: cantos distintos (vertice e UV); mat por triangulo */
-    int *j; double *w; BdV *key[HS_NK], *knm[HS_NK]; int *src; int small, matbase;      /* src: vertice de origem; small: olho e dente, os ultimos a reduzir */
+    int *j; double *w; BdV *key[HU_NK], *knm[HU_NK]; int *src; int small, matbase;      /* src: vertice de origem; small: olho e dente, os ultimos a reduzir */
 } HmMesh;
 static void hm_quad(const HbObj *o, const BdV *p, int f, int *t, int *nt) {      /* cantos (0..3) dos triangulos da face, cortada pela diagonal menor */
     const int *v = o->f + 4 * f; *nt = v[3] < 0 ? 1 : 2; static const int A[6] = {0, 1, 2, 0, 2, 3}, B[6] = {0, 1, 3, 1, 2, 3}; memcpy(t, *nt == 2 && bv_dist(p[v[1]], p[v[3]]) < bv_dist(p[v[0]], p[v[2]]) ? B : A, sizeof A);
@@ -25,13 +25,13 @@ static HmMesh *hm_build(const char *name, const HbObj *o, const BdV *p, const ch
     for (int f = 0; f < o->nf; f++) if (HM_USE(f)) { int c[6], k; hm_quad(o, p, f, c, &k); for (int i = 0; i < k; i++) { for (int e = 0; e < 3; e++) { const int64_t q = HM_KEY(f, c[3 * i + e]); int a = 0, b = m->n - 1; while (a < b) { const int z = (a + b) / 2; if (u[z] < q) a = z + 1; else b = z; } m->t[3 * m->nt + e] = a; } m->mat[m->nt++] = mat ? mat[f] : 0; } }
     const int n = m->n; m->p = BD_NEW(BdV, n); m->nm = BD_NEW(BdV, n); m->uv = BD_NEW(double, 2 * n); m->j = BD_NEW(int, 4 * n); m->w = BD_NEW(double, 4 * n); m->src = BD_NEW(int, n); BdV *nm = hm_normals(o, p);
     for (int i = 0; i < n; i++) { const int v = (int)(u[i] >> 32), t = (int)(u[i] & 0x7fffffff); m->src[i] = v; m->p[i] = p[v]; m->nm[i] = nm[v]; m->uv[2 * i] = o->uv[2 * t]; m->uv[2 * i + 1] = 1 - o->uv[2 * t + 1]; memcpy(m->j + 4 * i, J + 4 * v, 16); memcpy(m->w + 4 * i, W + 4 * v, 32); }
-    if (key) { BdV *q = BD_NEW(BdV, o->n); for (int k = 0; k < HS_NK; k++) if (key[k]) { double mx = 0; for (int i = 0; i < n; i++) mx = fmax(mx, bv_len(key[k][m->src[i]])); if (mx < 1e-5) continue; for (int i = 0; i < o->n; i++) q[i] = bv_add(p[i], key[k][i]); BdV *kn = hm_normals(o, q); m->key[k] = BD_NEW(BdV, n); m->knm[k] = BD_NEW(BdV, n); for (int i = 0; i < n; i++) { m->key[k][i] = key[k][m->src[i]]; m->knm[k][i] = bv_sub(kn[m->src[i]], nm[m->src[i]]); } bd_free(kn); } bd_free(q); }
+    if (key) { BdV *q = BD_NEW(BdV, o->n); for (int k = 0; k < HU_NK; k++) if (key[k]) { double mx = 0; for (int i = 0; i < n; i++) mx = fmax(mx, bv_len(key[k][m->src[i]])); if (mx < 1e-5) continue; for (int i = 0; i < o->n; i++) q[i] = bv_add(p[i], key[k][i]); BdV *kn = hm_normals(o, q); m->key[k] = BD_NEW(BdV, n); m->knm[k] = BD_NEW(BdV, n); for (int i = 0; i < n; i++) { m->key[k][i] = key[k][m->src[i]]; m->knm[k][i] = bv_sub(kn[m->src[i]], nm[m->src[i]]); } bd_free(kn); } bd_free(q); }
     bd_free(nm); bd_free(u); return m;
 }
 /* pesos de uma peca: os dos tres vertices do corpo em que cada ponto se apoia. J, W do corpo: BD_K por vertice */
 static void hm_follow(const HbFit *f, const int *J, const double *W, int nb, int **oj, double **ow) {
     int *j = BD_NEW(int, 4 * f->n); double *w = BD_NEW(double, 4 * f->n), acc[64];
-    for (int i = 0; i < f->n; i++) { memset(acc, 0, sizeof acc); for (int c = 0; c < 3; c++) { const int v = f->v[3 * i + c]; const double k = f->w[3 * i + c]; if (k > 0) for (int e = 0; e < BD_K; e++) acc[J[v * BD_K + e]] += k * W[v * BD_K + e]; } hs_four(acc, nb, j + 4 * i, w + 4 * i); } *oj = j; *ow = w;
+    for (int i = 0; i < f->n; i++) { memset(acc, 0, sizeof acc); for (int c = 0; c < 3; c++) { const int v = f->v[3 * i + c]; const double k = f->w[3 * i + c]; if (k > 0) for (int e = 0; e < BD_K; e++) acc[J[v * BD_K + e]] += k * W[v * BD_K + e]; } hu_four(acc, nb, j + 4 * i, w + 4 * i); } *oj = j; *ow = w;
 }
 
 /* ---- reducao: um canto por vez escorrega para um vizinho (Garland e Heckbert, "Surface Simplification Using Quadric Error Metrics", 1997).
@@ -64,7 +64,7 @@ static void hm_reduce(HmMesh *m, int want) {
         for (int i = 0; i < deg[b]; i++) for (int k = 0; k < 3; k++) { const int s = HM_S(ring[b][i], k); if (s != b) { hm_push(&H, &nh, &ch, (HmE){HM_COST(b, s), b, s, st[b] + st[s]}); hm_push(&H, &nh, &ch, (HmE){HM_COST(s, b), s, b, st[b] + st[s]}); } }
     }
     int k = 0; for (int t = 0; t < nt; t++) if (!dead[t]) { memmove(m->t + 3 * k, m->t + 3 * t, 12); m->mat[k++] = m->mat[t]; } m->nt = k; int *id = BD_NEW(int, m->n), n = 0; for (int i = 0; i < 3 * k; i++) id[m->t[i]] = 1;
-    for (int i = 0; i < m->n; i++) if (id[i]) { m->p[n] = m->p[i]; m->nm[n] = m->nm[i]; m->src[n] = m->src[i]; memmove(m->uv + 2 * n, m->uv + 2 * i, 16); memmove(m->j + 4 * n, m->j + 4 * i, 16); memmove(m->w + 4 * n, m->w + 4 * i, 32); for (int q = 0; q < HS_NK; q++) if (m->key[q]) { m->key[q][n] = m->key[q][i]; m->knm[q][n] = m->knm[q][i]; } id[i] = n++; }
+    for (int i = 0; i < m->n; i++) if (id[i]) { m->p[n] = m->p[i]; m->nm[n] = m->nm[i]; m->src[n] = m->src[i]; memmove(m->uv + 2 * n, m->uv + 2 * i, 16); memmove(m->j + 4 * n, m->j + 4 * i, 16); memmove(m->w + 4 * n, m->w + 4 * i, 32); for (int q = 0; q < HU_NK; q++) if (m->key[q]) { m->key[q][n] = m->key[q][i]; m->knm[q][n] = m->knm[q][i]; } id[i] = n++; }
     for (int i = 0; i < 3 * k; i++) m->t[i] = id[m->t[i]]; m->n = n; for (int i = 0; i < np; i++) bd_free(ring[i]); bd_free(ring); bd_free(deg); bd_free(st); bd_free(cap); bd_free(dead); bd_free(P); bd_free(Q); bd_free(H); bd_free(E); bd_free(id);
 }
 
@@ -94,8 +94,8 @@ static int hm_sparse(BdGlb *g, const BdV *d, int n, double eps) {      /* desloc
 }
 static void hm_write(BdGlb *g, HmMesh *m, const char *face, int rig, int skin) {
     const int ap = bd_acc_v3(g, m->p, m->n, 1), an = bd_acc_v3(g, m->nm, m->n, 0), au = bd_acc_add(g, m->uv, m->n, "VEC2", 5126, 34962, 0), aw = bd_acc_add(g, m->w, m->n, "VEC4", 5126, 34962, 0); double *d = BD_NEW(double, 4 * m->n); for (int i = 0; i < 4 * m->n; i++) d[i] = m->j[i]; const int aj = bd_acc_add(g, d, m->n, "VEC4", 5123, 34962, 0); bd_free(d);
-    BdJ *me = bj_new(BJ_OBJ), *pr = bj_new(BJ_ARR), *tg = bj_new(BJ_ARR), *nm = bj_new(BJ_ARR), *ws = bj_new(BJ_ARR); bj_set(me, "name", bj_str(m->name)); int nk = 0, fc = 0; for (size_t i = 0; i < sizeof HS_FACE / sizeof *HS_FACE; i++) if (!strcmp(HS_FACE[i].name, face)) fc = (int)i;
-    for (int k = 0; k < HS_NK; k++) if (m->key[k]) { BdJ *t = bj_push(tg, bj_new(BJ_OBJ)); bj_set(t, "POSITION", bj_num(hm_sparse(g, m->key[k], m->n, 1e-6))); bj_set(t, "NORMAL", bj_num(hm_sparse(g, m->knm[k], m->n, 1e-3))); bj_push(nm, bj_str(HS_KEY[k].name)); double w = 0; for (int i = 0; i < 5 && HS_FACE[fc].k[i].t; i++) if (!strcmp(HS_FACE[fc].k[i].t, HS_KEY[k].name)) w = HS_FACE[fc].k[i].w; bj_push(ws, bj_num(w)); nk++; }
+    BdJ *me = bj_new(BJ_OBJ), *pr = bj_new(BJ_ARR), *tg = bj_new(BJ_ARR), *nm = bj_new(BJ_ARR), *ws = bj_new(BJ_ARR); bj_set(me, "name", bj_str(m->name)); int nk = 0, fc = 0; for (size_t i = 0; i < sizeof HU_FACE / sizeof *HU_FACE; i++) if (!strcmp(HU_FACE[i].name, face)) fc = (int)i;
+    for (int k = 0; k < HU_NK; k++) if (m->key[k]) { BdJ *t = bj_push(tg, bj_new(BJ_OBJ)); bj_set(t, "POSITION", bj_num(hm_sparse(g, m->key[k], m->n, 1e-6))); bj_set(t, "NORMAL", bj_num(hm_sparse(g, m->knm[k], m->n, 1e-3))); bj_push(nm, bj_str(HU_KEY[k].name)); double w = 0; for (int i = 0; i < 5 && HU_FACE[fc].k[i].t; i++) if (!strcmp(HU_FACE[fc].k[i].t, HU_KEY[k].name)) w = HU_FACE[fc].k[i].w; bj_push(ws, bj_num(w)); nk++; }
     int mx = 0; for (int t = 0; t < m->nt; t++) if (m->mat[t] > mx) mx = m->mat[t];
     for (int q = 0; q <= mx; q++) {
         double *ix = BD_NEW(double, 3 * m->nt); int c = 0; for (int t = 0; t < m->nt; t++) if (m->mat[t] == q) for (int e = 0; e < 3; e++) ix[c++] = m->t[3 * t + e]; if (!c) { bd_free(ix); continue; }

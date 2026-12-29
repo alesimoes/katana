@@ -19,7 +19,7 @@ static const struct { const char *name, *dyes, *pats; double rough; const char *
     {"jersey", "white|black|gray|navy|burgundy|green|yellow|orange|light_blue|beige|teal|pink", "plain|plain|melange|melange|breton", .92, "cotton_jersey"}, {"poplin", "white|light_blue|navy|burgundy|beige|green|pink|black|olive", "plain|stripes|plaid|oxford|plaid", .84, "stretch_poplin"}, {"canvas", "olive|navy|brown|beige|black|burgundy", "plain", .80, "caban"},
     {"wool", "black|navy|gray|brown|burgundy|olive", "plain|herringbone|pinstripe", .95, "caban"}, {"denim", "wash|wash|indigo|black|gray", "plain", .88, ""}, {"twill", "beige|olive|navy|gray|brown|black", "plain", .86, "rough_linen"}, {"stretch", "black|navy|gray|teal|purple|burgundy", "plain", .62, "bi_stretch"}};
 static int hc_cloth(const char *n) { for (int i = 0; i < 7; i++) if (!strcmp(HC_CLOTH[i].name, n)) return i; return 0; }
-static void hc_rgb(const char *n, double *c) { for (size_t i = 0; i < sizeof HC_COLOR / sizeof *HC_COLOR; i++) if (!strcmp(HC_COLOR[i].name, n)) { hs_hex(HC_COLOR[i].hex, c); return; } hs_hex("#84878c", c); }
+static void hc_rgb(const char *n, double *c) { for (size_t i = 0; i < sizeof HC_COLOR / sizeof *HC_COLOR; i++) if (!strcmp(HC_COLOR[i].name, n)) { hu_hex(HC_COLOR[i].hex, c); return; } hu_hex("#84878c", c); }
 static void hc_draw(const char *l, uint32_t *r, const char *not, char *o, size_t cap) {      /* um da lista "a|b|c", menos `not` */
     int n = 0; for (const char *p = l; *p; ) { const size_t k = strcspn(p, "|"); if (!not || strlen(not) != k || strncmp(p, not, k)) n++; p += k; if (*p) p++; } int i = (int)(hw_rnd(r) * n); if (i >= n) i = n - 1;
     for (const char *p = l; *p; ) { const size_t k = strcspn(p, "|"); if (!not || strlen(not) != k || strncmp(p, not, k)) if (!i--) { snprintf(o, cap, "%.*s", (int)k, p); return; } p += k; if (*p) p++; } snprintf(o, cap, "%.*s", (int)strcspn(l, "|"), l);
@@ -59,7 +59,7 @@ static char *hc_lower(const HbObj *o, const BdV *p, const int *isl, int ni, doub
 
 /* ---- tecido ---- */
 static float *hc_noise(uint32_t *r, int n, int cell) {
-    const int k = n / cell > 2 ? n / cell : 2; float *g = BD_NEW(float, (k + 1) * (k + 1)), *o = BD_NEW(float, (size_t)n * (size_t)n); for (int i = 0; i < (k + 1) * (k + 1); i++) g[i] = (float)(2 * hs_gauss(r));
+    const int k = n / cell > 2 ? n / cell : 2; float *g = BD_NEW(float, (k + 1) * (k + 1)), *o = BD_NEW(float, (size_t)n * (size_t)n); for (int i = 0; i < (k + 1) * (k + 1); i++) g[i] = (float)(2 * hu_gauss(r));
     for (int y = 0; y < n; y++) { const double b = (double)y * k / n; const int j = (int)b; double v = b - j; v = v * v * (3 - 2 * v); for (int x = 0; x < n; x++) { const double a = (double)x * k / n; const int i = (int)a; double u = a - i; u = u * u * (3 - 2 * u); const float *q = g + j * (k + 1) + i; o[(size_t)y * (size_t)n + (size_t)x] = (float)((q[0] * (1 - u) + q[1] * u) * (1 - v) + (q[k + 1] * (1 - u) + q[k + 2] * u) * v); } }
     bd_free(g); return o;
 }

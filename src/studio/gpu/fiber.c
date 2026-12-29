@@ -90,8 +90,8 @@ typedef struct { int n[3]; VwV3 o; float h; float *rho; float *dir, *body; float
 static void sg_vol_free(SgVol *v) { free(v->rho); free(v->dir); free(v->body); free(v->tan); memset(v, 0, sizeof *v); }
 static size_t sg_vi(const SgVol *v, int x, int y, int z) { return ((size_t)z * v->n[1] + y) * v->n[0] + x; }
 static void sg_vol_soft(SgVol *v);
-static void sg_vol_make(SgVol *v, const float (*pt)[4], int ns, int np, const SgSdf *sdf, float h) {
-    VwV3 lo = vw_v3(1e9f, 1e9f, 1e9f), hi = vw_v3(-1e9f, -1e9f, -1e9f); for (long i = 0; i < (long)ns * np; i++) { const VwV3 p = vw_v3(pt[i][0], pt[i][1], pt[i][2]); lo = vw3_min(lo, p); hi = vw3_max(hi, p); }
+static void sg_vol_make(SgVol *v, const float (*pt)[4], int ns, int np, const SgSdf *sdf, float h, const VwV3 *box) {
+    VwV3 lo = vw_v3(1e9f, 1e9f, 1e9f), hi = vw_v3(-1e9f, -1e9f, -1e9f); for (long i = 0; i < (long)ns * np; i++) { const VwV3 p = vw_v3(pt[i][0], pt[i][1], pt[i][2]); lo = vw3_min(lo, p); hi = vw3_max(hi, p); } if (box) { lo = vw3_min(lo, box[0]); hi = vw3_max(hi, box[1]); }
     v->h = h; v->o = vw3_sub(lo, vw_v3(2 * h, 2 * h, 2 * h)); v->n[0] = (int)((hi.x - lo.x) / h) + 5; v->n[1] = (int)((hi.y - lo.y) / h) + 5; v->n[2] = (int)((hi.z - lo.z) / h) + 5;
     const size_t N = (size_t)v->n[0] * v->n[1] * v->n[2]; v->rho = xalloc(N, sizeof(float)); v->dir = xalloc(N * 6, sizeof(float)); v->body = xalloc(N * 6, sizeof(float)); v->tan = xalloc(N * 3, sizeof(float));
     for (int s = 0; s < ns; s++) for (int k = 0; k + 1 < np; k++) {      /* cada trecho soma sua area de sombra no meio dele, repartida pelas 8 celulas */

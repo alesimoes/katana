@@ -102,7 +102,8 @@ static HbFit *hb_fit(const char *path, int nb) {
     for (const char *q = s; *q; q = hb_eol(q)) {
         while (*q == ' ' || *q == '\t') q++; if (*q == '#' || *q == '\n' || *q == '\r' || !*q) { if (!*q) break; continue; }
         if (isalpha((unsigned char)*q)) {
-            char k[40] = "", a[300] = ""; sscanf(q, "%39s %299[^\r\n]", k, a); st = !strcmp(k, "verts") ? 1 : !strcmp(k, "delete_verts") ? 2 : 0; for (size_t l = strlen(a); l && a[l - 1] == ' '; ) a[--l] = 0;
+            char k[40] = "", a[300] = ""; sscanf(q, "%39s %299[^\r\n]", k, a); st = !strcmp(k, "delete_verts") ? 2 : !strcmp(k, "verts") ? 1 : st == 2 ? 0 : st;      /* os sapatos tem outros campos entre "verts" e os numeros */
+            for (size_t l = strlen(a); l && a[l - 1] == ' '; ) a[--l] = 0;
             if (!strcmp(k, "obj_file")) snprintf(f->obj, sizeof f->obj, "%.199s", a); else if (!strcmp(k, "material")) snprintf(f->mat, sizeof f->mat, "%.299s", a);
             for (int c = 0; c < 3; c++) { char z[8] = "x_scale"; z[0] = (char)('x' + c); if (!strcmp(k, z)) { double v[3]; const char *e = a; for (int i = 0; i < 3 && e; i++) e = hb_num(e, v + i); if (e && v[2] > 0 && v[0] >= 0 && v[0] < nb && v[1] >= 0 && v[1] < nb) { f->sc[c][0] = (int)v[0]; f->sc[c][1] = (int)v[1]; f->sd[c] = v[2] * .1; } } }
             continue;
