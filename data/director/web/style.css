@@ -1,0 +1,31 @@
+* { box-sizing: border-box; margin: 0; }
+html, body { height: 100%; overflow: hidden; background: #000; color: #fff; font: 20px system-ui, sans-serif; user-select: none; }
+#view { position: fixed; inset: 0; width: 100%; height: 100%; display: block; outline: none; }
+#hud { position: fixed; inset: 0; pointer-events: none; text-shadow: 0 0 4px #000, 0 1px 3px #000; }
+#hud > * { position: absolute; }
+[hidden] { display: none !important; }
+#goal { left: 32px; top: 26px; max-width: 55vw; font-size: 24px; }
+#clock { left: 50%; top: 24px; transform: translateX(-50%); font-size: 30px; color: #ffd980; }
+#money { right: 32px; top: 26px; font-size: 24px; color: #bff2bf; }
+#mark, .tag { left: 0; top: 0; white-space: pre; text-align: center; font-size: 18px; color: #ffdc73; }
+.tag { color: #fff; font-size: 15px; }
+#hint { left: 0; right: 0; bottom: 88px; text-align: center; font-size: 24px; }
+#note { left: 10vw; right: 10vw; top: 130px; text-align: center; font-size: 30px; white-space: pre-line; }
+.bar { left: 32px; bottom: 38px; width: 260px; height: 11px; background: #0009; border-radius: 5px; overflow: hidden; }
+.bar.low { bottom: 28px; height: 5px; }
+.bar div { height: 100%; background: #d8533f; }
+.bar.low div { background: #d9c069; }
+#source { right: 10px; bottom: 8px; font-size: 13px; opacity: .75; }
+#talk { left: 50%; bottom: 70px; transform: translateX(-50%); width: min(1040px, 92vw); padding: 22px; background: #0a0d12dd; border-radius: 6px; font-size: 25px; pointer-events: auto; }
+#who { color: #ffdc73; font-size: 20px; margin-bottom: 8px; }
+button { display: block; width: 100%; margin-top: 10px; padding: 10px 18px; font: inherit; font-size: 23px; color: #fff; background: #2a313c; border: 1px solid #4a5464; border-radius: 5px; cursor: pointer; }
+button:hover, button:focus { background: #3d4a5e; outline: 2px solid #ffdc73; }
+#options button { text-align: left; }
+#card, #menu { inset: 0; display: flex; flex-direction: column; align-items: center; justify-content: center; text-align: center; background: #000; }
+#menu { background: #05070acc; pointer-events: auto; gap: 14px; }
+h1 { font-size: 58px; font-weight: 600; }
+#cardText, #about { max-width: 760px; margin-top: 14px; color: #ccc; white-space: pre-line; }
+#entries { width: 340px; }
+#keys { max-width: 900px; margin-top: 18px; font-size: 17px; color: #aaa; white-space: pre-line; }
+#credits { max-width: 760px; max-height: 130px; overflow: auto; font: 13px system-ui, sans-serif; color: #aaa; white-space: pre-wrap; }
+#loading { inset: 0; display: flex; align-items: center; justify-content: center; padding: 10vw; background: #05070a; font-size: 26px; }

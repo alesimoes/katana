@@ -18,8 +18,7 @@ static const StMaker WORLD = {NULL, "city|hillside|farm|landscape|house|apartmen
 static const StMaker ERA = {NULL, "realm|castle|village|tavern", "", "", 0, NULL, NULL};
 static const StMaker CITY = {NULL, "", "", "", 1, "city", NULL};
 static const StMaker *stu_part_at(int k) { return k == 0 ? &WORLD : k == 1 ? &CITY : k == 2 ? &ERA : NULL; }
-static int ex_rmtree(const char *p) { (void)p; return 0; }
-static void agent_home(char *o, size_t cap) { const char *h = getenv("HOME"); snprintf(o, cap, "%s", h && *h ? h : "."); }
+static int fs_is_abs(const char *p) { return *p == '/'; }
 static const StTech *stu_tech_at(int k) { (void)k; return NULL; }
 static void mkdir_parents(const char *f) { char t[4500]; snprintf(t, sizeof t, "%s", f); for (char *q = t + 1; *q; q++) if (*q == '/') { *q = 0; mkdir(t, 0755); *q = '/'; } }
 static int shq(const char *s, char *o, size_t cap) { size_t n = 0; if (cap < 3) return 0; o[n++] = '\''; for (; *s; s++) { if (n + 6 > cap) return 0; if (*s == '\'') { memcpy(o + n, "'\\''", 4); n += 4; } else o[n++] = *s; } o[n++] = '\''; o[n] = 0; return 1; }

@@ -85,7 +85,8 @@ Code: `src/app/game.c` (the commands), `data/game/` (the browser skeleton and th
 |---|---|
 | `katana game new <folder> [--title T] [--engine NAME]` | writes a small game that already runs, with rules, tests and `KATANA.md`; never overwrites. Without `--engine`, a browser game |
 | `katana game check <folder> [--shot FILE] [--timeout S] [--url URL]` | runs the game without a screen and reports in text. The last line is `game check: ok`, `game check: FAILED` or `game check: NOT RUN`; exit code 0, 1 or 3 |
-| `katana game run`, `shot`, `script <folder> ...` | engine projects only, see the plugins below |
+| `katana game run <folder> [--port N] [--no-open]` | a browser game that loads models: serves it to this machine only and opens the browser |
+| `katana game run`, `shot`, `script <folder> ...` | engine projects, see the plugins below |
 | `katana game poker [<folder>] [--no-open]` | a finished game: No-Limit Hold'em against bots in the browser (section 9) |
 | `katana game sprite <image> --out <png> [--size 64]` | removes a plain background, crops, and fits the subject to a fixed size with a transparent background |
 | `katana game sheet --out <png> <sprite>... [--js NAME]` | packs sprites in a grid and writes the index as `.json`, or as `.js` for a page opened from disk, which cannot read JSON |

@@ -1,8 +1,8 @@
 extends CharacterBody3D
 # Alguem que anda: corpo, degraus, modelo e animacao. Frente do no: -Z.
 
-const STEP := 0.42
-const GRAVITY := 18.0
+static var RULES: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://data/rules.json"))      # as regras, iguais em todo motor
+static var STEP: float = RULES.move.step
 
 var id := ""
 var info := {}
@@ -20,14 +20,14 @@ func build(key: String, data: Dictionary, show_model: bool) -> void:
 	name = key
 	tall = clampf(float(data.get("tall", 1.75)), 0.6, 2.6)
 	var shape := CapsuleShape3D.new()
-	shape.radius = 0.28
+	shape.radius = RULES.move.radius
 	shape.height = tall
 	var node := CollisionShape3D.new()
 	node.shape = shape
 	node.position.y = tall / 2.0
 	add_child(node)
 	floor_snap_length = 0.45
-	floor_max_angle = deg_to_rad(52)
+	floor_max_angle = deg_to_rad(RULES.move.slope)
 	if show_model:
 		_show(key, data)
 	if ResourceLoader.exists("res://scripts/life.gd") and FileAccess.file_exists("res://data/motion/%s.json" % key):
@@ -100,7 +100,7 @@ func _animate(speed: float) -> void:
 # dir: para onde, no chao, de tamanho 0 a 1
 func walk(dir: Vector3, speed: float, delta: float, hop := 0.0) -> void:
 	var free_turn := true
-	var ease_ := 1.0 - exp(-12.0 * delta)
+	var ease_ := 1.0 - exp(-RULES.move.ease * delta)
 	if life:
 		var now: Array = life.tick(dir, speed, delta)
 		dir = now[0]
@@ -112,10 +112,10 @@ func walk(dir: Vector3, speed: float, delta: float, hop := 0.0) -> void:
 	var want := dir * speed
 	velocity.x = lerpf(velocity.x, want.x, ease_) + pushed.x
 	velocity.z = lerpf(velocity.z, want.z, ease_) + pushed.z
-	pushed = pushed.move_toward(Vector3.ZERO, 30.0 * delta)
-	velocity.y = hop if hop > 0.0 and is_on_floor() else velocity.y - GRAVITY * delta
+	pushed = pushed.move_toward(Vector3.ZERO, RULES.move.push_fade * delta)
+	velocity.y = hop if hop > 0.0 and is_on_floor() else velocity.y - RULES.move.gravity * delta
 	if free_turn and dir.length() > 0.1:
-		rotation.y = lerp_angle(rotation.y, atan2(-dir.x, -dir.z), 1.0 - exp(-10.0 * delta))
+		rotation.y = lerp_angle(rotation.y, atan2(-dir.x, -dir.z), 1.0 - exp(-RULES.move.turn * delta))
 	_climb(delta)
 	move_and_slide()
 	_animate(Vector2(velocity.x, velocity.z).length())

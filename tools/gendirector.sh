@@ -11,6 +11,7 @@ trap 'rm -f "$T"' EXIT
   for f in $(cd data/director && find . -type f | sed 's|^\./||' | LC_ALL=C sort); do
     printf '{"%s",\n' "$f"; base64 -w 120 "data/director/$f" | sed 's/.*/"&"/'; echo '},'
   done
+  printf '{"rules.json",\n'; base64 -w 120 data/motion/rules.json | sed 's/.*/"&"/'; echo '},'      # as regras de movimento e luta, as mesmas em todo motor
   echo "{0,0}};"
 } > "$T" || exit 1
 mv "$T" "$OUT"

@@ -9,8 +9,7 @@ signal did(what: String)                     # attack, block, dodge, shoot, stun
 
 const Touch := preload("res://scripts/life_touch.gd")
 const Shot := preload("res://scripts/life_shot.gd")
-const BODY := 0.2           # raio do corpo para um golpe
-const EDGE := 0.07          # raio do punho, do pe e da lamina
+static var R: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://data/rules.json"))      # as regras, iguais em todo motor
 
 static var everyone: Array[Node] = []
 
@@ -271,7 +270,7 @@ func carried(items: Dictionary, about: Dictionary) -> void:      # a arma que el
 func stand() -> void:      # de volta, inteiro
 	state = "free"
 	then = ""
-	stamina = 100.0
+	stamina = R.stamina.full
 	crouched = false
 	now = ""
 
@@ -300,7 +299,7 @@ func attack(heavy := false, at: Node3D = null) -> bool:
 	if at:
 		foe = at
 	if state == "act" and clips[act].has("hit"):      # combo: guarda o pedido ate o golpe poder virar o proximo
-		if t > float(clips[act].hit.at[0]) * 0.6:
+		if t > float(clips[act].hit.at[0]) * R.hit.combo:
 			queued = "heavy" if heavy else "light"
 		return false
 	if state == "aim" or not (state in ["free", "block"]):
@@ -334,10 +333,10 @@ func _swing(clip: String) -> bool:
 	if not clips.has(clip) or not clips[clip].has("hit"):
 		return false
 	var cost := float(clips[clip].hit.cost)
-	if stamina < cost * 0.5:
+	if stamina < cost * R.stamina.attack_least:
 		return false
 	stamina = maxf(0.0, stamina - cost)
-	rest = 0.7
+	rest = R.stamina.attack_rest
 	crouched = false
 	did.emit("attack")
 	return _start(clip, "act")
@@ -353,11 +352,11 @@ func block(on: bool) -> void:
 
 
 func dodge(dir: Vector3) -> bool:      # dir no mundo; parado, esquiva para tras. Correndo, rola
-	if not (state in ["free", "block"]) or stamina < 8.0 or not body.is_on_floor():
+	if not (state in ["free", "block"]) or stamina < R.stamina.dodge_least or not body.is_on_floor():
 		return false
 	var clip := "dodge_back"
 	var local := body.global_basis.inverse() * dir
-	var fast := Vector2(body.velocity.x, body.velocity.z).length() > 3.0
+	var fast := Vector2(body.velocity.x, body.velocity.z).length() > R.dodge.roll_speed
 	if dir.length() > 0.1 and (fast or local.z < -0.6 or not held.is_empty() and local.z < 0.0):
 		body.rotation.y = atan2(-dir.x, -dir.z)
 		clip = "roll"
@@ -369,8 +368,8 @@ func dodge(dir: Vector3) -> bool:      # dir no mundo; parado, esquiva para tras
 		clip = style.dodge.pick_random()
 	if not clips.has(clip):
 		return false
-	stamina -= 14.0 if clip == "roll" else 9.0
-	rest = 0.6
+	stamina -= R.stamina.roll if clip == "roll" else R.stamina.dodge
+	rest = R.stamina.dodge_rest
 	crouched = false
 	did.emit("dodge")
 	return _start(clip, "act", "", 0.07)
@@ -444,24 +443,24 @@ func throw() -> bool:      # arremessa a faca ou a lanca que esta na mao
 func take(amount: float, from: Vector3, hit: Dictionary, who: Node) -> float:
 	if state in ["dead", "down"]:
 		return 0.0
-	if state == "act" and clips[act].group in ["dodge", "floor"] and t > 0.05 and t < span * 0.62:
+	if state == "act" and clips[act].group in ["dodge", "floor"] and t > R.dodge.from and t < span * R.dodge.to:
 		return 0.0      # no meio da esquiva
 	last_hit = clock
-	var facing := (-body.global_basis.z).dot(-from) > 0.15
+	var facing := (-body.global_basis.z).dot(-from) > R.hit.front
 	var effect: String = hit.get("effect", "")
 	if state == "block" and facing:
-		var keep := float(held.get("guard", 0.7))
+		var keep := float(held.get("guard", R.block.guard))
 		if hit.get("level", "") == "low":
-			keep *= 0.5
-		if t < 0.16 and who and who.has_method("parried"):      # aparou na hora certa
+			keep *= R.block.low
+		if t < R.block.parry and who and who.has_method("parried"):      # aparou na hora certa
 			who.parried()
 			return 0.0
-		stamina -= amount * 1.3
-		rest = 1.0
-		body.pushed += from * float(hit.get("push", 1.0)) * 0.35
+		stamina -= amount * R.stamina.block
+		rest = R.stamina.block_rest
+		body.pushed += from * float(hit.get("push", 1.0)) * R.block.push
 		if effect == "break" or stamina <= 0.0:
 			stamina = maxf(stamina, 0.0)
-			_stun("guard_break", 0.75)
+			_stun("guard_break", R.block.broken)
 		return amount * (1.0 - keep)
 	body.pushed += from * float(hit.get("push", 1.0))
 	if effect in ["knockdown", "trip"] and clips.has("knockdown"):
@@ -471,17 +470,17 @@ func take(amount: float, from: Vector3, hit: Dictionary, who: Node) -> float:
 		_start("knockdown", "down", "get_up", 0.06)
 		return amount
 	if effect == "slow":
-		slow = 2.0
+		slow = R.slow.time
 	if effect == "launch":
-		body.velocity.y = 3.0
+		body.velocity.y = R.launch
 	var where: String = {"low": "hit_leg", "mid": "hit_body"}.get(hit.get("level", "high"), "hit_head")
-	if not (state == "act" and clips[act].has("hit") and amount < 7.0 and t < float(clips[act].hit.at[0])):      # golpe leve nao corta um golpe que ja vem
+	if not (state == "act" and clips[act].has("hit") and amount < R.hit.light and t < float(clips[act].hit.at[0])):      # golpe leve nao corta um golpe que ja vem
 		_stun(where, float(hit.get("stun", 0.3)))
 	return amount
 
 
 func parried() -> void:
-	_stun("guard_break", 0.9)
+	_stun("guard_break", R.block.parried)
 
 
 func _stun(clip: String, time: float) -> void:
@@ -506,7 +505,7 @@ func tick(dir: Vector3, speed: float, delta: float) -> Array:
 	rest -= delta
 	slow -= delta
 	if rest <= 0.0:
-		stamina = minf(100.0, stamina + 24.0 * delta)
+		stamina = minf(R.stamina.full, stamina + R.stamina.back * delta)
 	air = 0.0 if body.is_on_floor() else air + delta
 	var free_turn := true
 	if state != "free":
@@ -541,16 +540,16 @@ func tick(dir: Vector3, speed: float, delta: float) -> Array:
 			v = 1.0
 			free_turn = false
 		"block":
-			v = minf(speed, 1.1)
+			v = minf(speed, R.states.block.speed)
 			free_turn = false
 		"aim":
-			v = minf(speed, 1.2)
+			v = minf(speed, R.states.aim.speed)
 			free_turn = false
 			body.face(goal, delta * 3.0)
 	if crouched and state == "free":
-		v = minf(v, float(clips.crouch_walk.speed) if clips.has("crouch_walk") else 1.0)
+		v = minf(v, float(clips.crouch_walk.speed) if clips.has("crouch_walk") else R.move.crouch)
 	if slow > 0.0 and state == "free":
-		v *= 0.6
+		v *= R.slow.speed
 	_wear()
 	return [out, v, free_turn]
 
@@ -580,7 +579,7 @@ func _root(delta: float) -> Vector3:      # o deslocamento do proprio movimento,
 			ends = Vector2(e[0], e[1]).length() - gone.length()
 		var gap := d.length() - float(c.hit.reach) * 0.85 - ends
 		if gap > 0.0 and gap < 1.0:
-			v += d.normalized() * minf(gap / maxf(float(c.hit.at[1]) - t, 0.05), 3.5)
+			v += d.normalized() * minf(gap / maxf(float(c.hit.at[1]) - t, 0.05), R.hit.lunge)
 	return v
 
 
@@ -647,14 +646,14 @@ func _blade(t0: float, t1: float, hit: Dictionary) -> void:      # o caminho da 
 		for other in everyone:
 			if other == self or other.body == null or other in hit_already or not other.alive() or not against(other):
 				continue
-			if other.body.global_position.distance_to(body.global_position) > 5.0:
+			if other.body.global_position.distance_to(body.global_position) > R.hit.far:
 				continue
 			var s: PackedVector3Array = other.shape()
 			var d := INF
 			for k in 2:
 				var near := Geometry3D.get_closest_points_between_segments(p, q, s[k], s[k + 1])
-				d = minf(d, near[0].distance_to(near[1]) + (0.08 if k == 1 and near[1].distance_to(s[2]) < 0.12 else 0.0))      # a cabeca e mais fina que o tronco
-			if d < BODY + EDGE:
+				d = minf(d, near[0].distance_to(near[1]) + (R.hit.head_thin if k == 1 and near[1].distance_to(s[2]) < R.hit.head_near else 0.0))      # a cabeca e mais fina que o tronco
+			if d < R.hit.body + R.hit.edge:
 				hit_already.append(other)
 				var way: Vector3 = other.body.global_position - body.global_position
 				way.y = 0
