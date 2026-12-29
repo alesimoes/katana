@@ -1,14 +1,14 @@
 /* ---------- studio/fivem/tool.c: ferramenta StudioFivem (docs/studio/tools.md) ---------- */
 static const char CT_STFIVEM_DESC[] =
-    "Turn a .glb into a finished FiveM (GTA V) server resource: game files (.yft or .ydr, .ytd, collision), fxmanifest.lua, metas; then reads them back and checks bones, limits and textures. kind=vehicle, prop or interior; clothes and ped are not available yet. interior takes a building made by StudioWorld (house, shop, apartments, barn) and needs `at`: rooms, portals, doors that swing, collision and lights (MLO). "
+    "Turn a .glb into a finished FiveM (GTA V) server resource: game files (.yft or .ydr, .ytd, collision), fxmanifest.lua, metas; then reads them back and checks bones, limits and textures. kind=vehicle, prop, interior or map; map takes a large open-world .glb (StudioWorld city, farm) and needs `at`: blocks with near and far levels, collision and shared texture dictionaries. clothes and ped are not available yet. interior takes a building made by StudioWorld (house, shop, apartments, barn) and needs `at`: rooms, portals, doors that swing, collision and lights (MLO). "
     "Beside the model it uses <model>_lod1.glb to _lod4.glb, <model>_col.glb (needed for a vehicle) and <model>_sign_1.png (livery). op=open turns a .yft, a .ydr or an interior folder back into a .glb to look at.";
 static const char CT_STFIVEM_PROPS[] =
     "\"op\": {\"type\": \"string\", \"enum\": [\"make\", \"check\", \"open\"], \"description\": \"Default make\"}, "
     "\"file\": {\"type\": \"string\", \"description\": \"The .glb; for check, also a resource folder or a game file; for open, a .yft, a .ydr or the folder of an interior\"}, "
-    "\"kind\": {\"type\": \"string\", \"enum\": [\"vehicle\", \"prop\", \"interior\", \"clothes\", \"ped\"], \"description\": \"Default vehicle\"}, "
+    "\"kind\": {\"type\": \"string\", \"enum\": [\"vehicle\", \"prop\", \"interior\", \"map\", \"clothes\", \"ped\"], \"description\": \"Default vehicle\"}, "
     "\"out\": {\"type\": \"string\", \"description\": \"Folder of the resource; for open, the .glb to write\"}, \"name\": {\"type\": \"string\", \"description\": \"Spawn name: a-z 0-9 _\"}, "
     "\"label\": {\"type\": \"string\", \"description\": \"Name shown in the game\"}, \"mass\": {\"type\": \"number\", \"description\": \"kg, vehicle only\"}, "
-    "\"at\": {\"type\": \"string\", \"description\": \"Interior only: place in the map, x,y,z,heading\"}";
+    "\"at\": {\"type\": \"string\", \"description\": \"Interior and map: place in the world, x,y,z,heading (heading optional for a map)\"}";
 STT_TOOL(ct_stfivem, {
     static const char EX[] = "StudioFivem(file=\"truck.glb\", name=\"wedge\", out=\"resources/wedge\")"; char *op = ct_str(js, end, "op"); char *f = stt_need(js, end, "file", EX, out, cap); StRun r;
     if (f && op && !strcmp(op, "check")) { r = stt_new("studio"); stt_word(&r, "fivem"); stt_word(&r, "check"); stt_word(&r, f); stt_opt(&r, js, end, "kind", "--kind"); stt_go(&r, out, cap); }
