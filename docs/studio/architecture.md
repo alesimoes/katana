@@ -195,6 +195,6 @@ The spine is the module `studio` (`src/modules/studio.c`) and each part is a mod
 `studio_physics`, `studio_motion`, `studio_view`, `studio_world`. `studio_mechanics` needs nothing, because `katana game new --mechanics` uses it too (plug `game.mechanics`). `docs/modules.md` says how
 
 The spine is the module `studio` (`src/modules/studio.c`) and each part is a module that needs it: `studio_audio`, `studio_gen`, `studio_geo`, `studio_gpu`, `studio_import`, `studio_materials`,
-`studio_physics`, `studio_motion`, `studio_vehicle`, `studio_view`, `studio_world`. `studio_mechanics` needs nothing, because `katana game new --mechanics` uses it too (plug `game.mechanics`). `docs/modules.md` says how
+`studio_physics`, `studio_motion`, `studio_vehicle`, `studio_director` (`director.md`), `studio_view`, `studio_world`. `studio_mechanics` needs nothing, because `katana game new --mechanics` uses it too (plug `game.mechanics`). `docs/modules.md` says how
 to turn them on and off and how to leave them out of the build. The core has no line about the studio, except the texts of the `game` flow (`src/agent/flow.c`), which name
 the tool `Studio` in `katana flow list`, and the reading of its last line.
