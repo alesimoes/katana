@@ -133,7 +133,7 @@ func _dress(model: Node3D) -> void:
 	touch = Touch.new()
 	touch.life = self
 	skeleton.add_child(touch)
-	touch.setup(facts.bones)
+	touch.setup(facts.bones, skeleton)
 	for n in arms:
 		_forge(arms[n])
 	_wear()
@@ -174,8 +174,9 @@ func _forge(w: Dictionary) -> void:
 
 
 func _wear() -> void:
+	var reaching: bool = state == "act" and act == held.get("draw", "-") and t < float(clips[act].get("event", 0.0))      # a mao ainda nao chegou nela
 	for n in models:
-		var on: bool = not held.is_empty() and (held.name == n or held.get("with", "") == n)
+		var on: bool = not held.is_empty() and not reaching and (held.name == n or held.get("with", "") == n)
 		models[n].hand.visible = on
 		if models[n].has("back"):
 			models[n].back.visible = not on
@@ -219,6 +220,8 @@ func shape() -> PackedVector3Array:      # pes, quadril e cabeca agora: e isto q
 	var at := [0.0, tall * 0.53, 0.0, 0.0, tall * 0.92, 0.02]
 	if state != "free" and clips.has(act) and clips[act].has("body"):
 		at = _sample(clips[act].body, t / span)
+	elif crouched and clips.has("crouch") and clips.crouch.has("body"):
+		at = clips.crouch.body[0]
 	elif crouched:
 		at = [0.0, tall * 0.33, -0.05, 0.0, tall * 0.66, 0.2]
 	return PackedVector3Array([body.global_position + Vector3.UP * minf(0.15, at[1]), _world(at, 0), _world(at, 3)])
@@ -525,7 +528,8 @@ func tick(dir: Vector3, speed: float, delta: float) -> Array:
 		if state == "act":
 			free_turn = false
 			if foe and is_instance_valid(foe) and c.has("hit") and t < float(c.hit.at[0]):      # vira para quem vai acertar
-				body.face(foe.global_position, delta * 2.5)
+				var d := foe.global_position - body.global_position
+				body.face(body.global_position + d.rotated(Vector3.UP, -_slant(c.hit)), delta * 2.5)
 		if t >= span and not clips[act].loop:
 			_done()
 	shown_ammo = _ammo()
@@ -549,6 +553,14 @@ func tick(dir: Vector3, speed: float, delta: float) -> Array:
 		v *= 0.6
 	_wear()
 	return [out, v, free_turn]
+
+
+func _slant(hit: Dictionary) -> float:      # um corte passa de lado: para onde ele alcanca mais longe e que tem de apontar para o alvo
+	var far: Array = hit.b[0]
+	for p in hit.b:
+		if p[2] > far[2]:
+			far = p
+	return clampf(atan2(far[0], far[2]), -0.45, 0.45)
 
 
 func _root(delta: float) -> Vector3:      # o deslocamento do proprio movimento, e um passo a mais para alcancar o alvo
@@ -641,7 +653,7 @@ func _blade(t0: float, t1: float, hit: Dictionary) -> void:      # o caminho da 
 			var d := INF
 			for k in 2:
 				var near := Geometry3D.get_closest_points_between_segments(p, q, s[k], s[k + 1])
-				d = minf(d, near[0].distance_to(near[1]))
+				d = minf(d, near[0].distance_to(near[1]) + (0.08 if k == 1 and near[1].distance_to(s[2]) < 0.12 else 0.0))      # a cabeca e mais fina que o tronco
 			if d < BODY + EDGE:
 				hit_already.append(other)
 				var way: Vector3 = other.body.global_position - body.global_position
@@ -764,7 +776,7 @@ func fight(who: Node3D, gap: float, speed: float, delta: float, along: Vector3) 
 		return [Vector3.ZERO, 0.0]
 	if ranged():
 		return _snipe(who, gap, speed, along, ahead)
-	var far := reach() * 0.8 + 0.12
+	var far := maxf(reach() * 0.8 + 0.12, 0.7)      # dois corpos encostados ficam a 0,56: menos que isto nunca chega
 	if held.has("throw") and held.has("shot") and gap > 4.0 and gap < 11.0 and brain <= 0.0:
 		brain = 2.5
 		if randf() < 0.25:

@@ -15,8 +15,7 @@ var tilt := 0.0
 var legs: Array[int] = []
 
 
-func setup(names: Dictionary) -> void:
-	var s := get_skeleton()
+func setup(names: Dictionary, s: Skeleton3D) -> void:      # o esqueleto vem de fora: ainda nao ha arvore
 	for k in names:
 		bone[k] = s.find_bone(names[k])
 	for k in ["thigh_l", "shin_l", "foot_l", "thigh_r", "shin_r", "foot_r"]:
@@ -26,7 +25,8 @@ func setup(names: Dictionary) -> void:
 			legs.append(c)
 
 
-func _process_modification_with_delta(delta: float) -> void:
+func _process_modification() -> void:
+	var delta := get_physics_process_delta_time()
 	var s := get_skeleton()
 	if s == null or life == null or life.body == null or not bone.has("hips"):
 		return

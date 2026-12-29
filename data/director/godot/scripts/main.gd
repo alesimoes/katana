@@ -313,8 +313,8 @@ func _plain(side: float, y: float, color: Color) -> void:
 func add_person(id: String, at: Vector3, mode: String) -> Npc:
 	var n := Npc.new()
 	n.build(id, game.characters[id], show_models)
+	n.position = at + Vector3.UP * 0.05      # antes de entrar: senao empurra quem estiver na origem
 	world.add_child(n)
-	n.global_position = at + Vector3.UP * 0.05
 	n.rotation.y = deg_to_rad(float(game.characters[id].get("yaw", 0)))
 	n.setup(self, mode)
 	return n
