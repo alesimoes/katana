@@ -174,10 +174,25 @@ static int fvi_load(const char *glb, FviPlan *p, FvSay *s) {
 /* ---- gravacao ---- */
 static void fvi_put_quat(FvmEnt *e, double yaw, int inverse) { e->rot[0] = e->rot[1] = 0; e->rot[2] = (float)(sin(yaw / 2) * (inverse ? -1 : 1)); e->rot[3] = (float)cos(yaw / 2); }      /* o interior guarda o giro como e; qualquer outro objeto, o inverso */
 static void fvi_ball(FvmArch *a) { float d = 0; for (int k = 0; k < 3; k++) { a->c[k] = (a->lo[k] + a->hi[k]) / 2; d += (a->hi[k] - a->c[k]) * (a->hi[k] - a->c[k]); } a->rad = sqrtf(d); }
+/* um dicionario so para a casa toda, ate 16 MB na placa: o tamanho de cada textura sai de quantos metros ela cobre (um tecido que se repete a
+ * cada 16 cm nao precisa dos pontos de uma parede), e a densidade desce ate caber. Relevo e brilho ficam com a metade da cor */
+static void fvi_fit(const FviPlan *p, const FvUse *u, FvTexs *tx, FvSay *s) {
+    double *m = calloc((size_t)tx->n + 1, sizeof *m); int *w = calloc((size_t)tx->n + 1, sizeof *w), *h = calloc((size_t)tx->n + 1, sizeof *h); if (!m || !w || !h) abort();
+    for (int i = 0; i < p->g.nm; i++) {
+        double a = 0, b = 0; for (int j = 0; j < p->g.np; j++) if (p->g.p[j].mat == i) { const FvPrim *q = &p->g.p[j]; for (uint32_t t = 0; t + 2 < q->ni; t += 3) { const FvVx *x = &q->v[q->ix[t]], *y = &q->v[q->ix[t + 1]], *z = &q->v[q->ix[t + 2]]; a += fvi_area(x->p, y->p, z->p); b += fabs((double)(y->uv[0] - x->uv[0]) * (z->uv[1] - x->uv[1]) - (double)(y->uv[1] - x->uv[1]) * (z->uv[0] - x->uv[0])) / 2; } }
+        const char *n[3] = {u[i].diff, u[i].bump, u[i].spec}; const double len = b > 1e-9 ? sqrt(a / b) : 0; for (int k = 0; k < 3; k++) { const int t = a > 0 && n[k][0] ? ft_find(tx, n[k]) : -1; if (t >= 0) m[t] = fmax(m[t], len); }
+    }
+    double size = 0, was = 0, d = 1024; for (int go = 0; go < 24; go++, d *= .84) {
+        size = was = 0; for (int i = 0; i < tx->n; i++) { const FvTex *t = &tx->t[i]; int cut = 0; const double want = d * m[i] * (t->linear ? .5 : 1); if (m[i] > 0) while ((t->w >> (cut + 1)) >= 64 && (t->h >> (cut + 1)) >= 64 && (t->w >> cut) > want * 1.42) cut++; w[i] = t->w >> cut; h[i] = t->h >> cut; size += (double)ft_size(w[i], h[i], t->alpha) * 4 / 3; was += (double)ft_size(t->w, t->h, t->alpha) * 4 / 3; }
+        if (size < 14.0 * (1 << 20)) break;
+    }
+    for (int i = 0; i < tx->n; i++) { FvTex *t = &tx->t[i]; if (w[i] == t->w && h[i] == t->h) continue; uint8_t *px = malloc((size_t)w[i] * (size_t)h[i] * 4); if (!px) abort(); ft_scale(t->px, t->w, t->h, px, w[i], h[i], t->linear); free(t->px); t->px = px; t->w = w[i]; t->h = h[i]; }
+    fv_say(s, 0, "textures: %d, about %.0f points per metre, %.1f MB (%.1f MB in the .glb sizes)", tx->n, d, size / 1048576, was / 1048576); free(m); free(w); free(h);
+}
 enum { FVI_DOOR = 7, FVI_DOOR_FLAGS = 1 << 17 | 1 << 26, FVI_STILL = 32, FVI_SHADOW = 0x180000 };      /* porta que gira: atributo 7, objeto dinamico, fisica de porta */
 static int fvi_write(FviPlan *p, const char *dir, const char *name, const FviAt *at, FvTexs *tx, FvSay *s) {
     char q[90], nm[40], er[200] = ""; const int bad = s->bad; FvmTypes t; memset(&t, 0, sizeof t); FvUse *u = calloc((size_t)p->g.nm + 1, sizeof *u); int *none = calloc((size_t)p->g.nm + 1, sizeof *none); t.a = calloc(FVM_ROOMS + 64, sizeof *t.a); t.e = calloc((size_t)(FVM_ROOMS + p->nd), sizeof *t.e); t.p = calloc((size_t)p->nh + 1, sizeof *t.p); if (!u || !none || !t.a || !t.e || !t.p) abort();
-    fh_uses(&p->g, name, 0, NULL, u, tx, s); snprintf(q, sizeof q, "stream/%s.ytd", name); if (!ft_dict(tx, stu_path(dir, q), er, sizeof er)) fv_say(s, 2, "%s: %s", q, er);
+    fh_uses(&p->g, name, 0, NULL, u, tx, s); fvi_fit(p, u, tx, s); snprintf(q, sizeof q, "stream/%s.ytd", name); if (!ft_dict(tx, stu_path(dir, q), er, sizeof er)) fv_say(s, 2, "%s: %s", q, er);
     float big = 0; for (int k = 0; k < 3; k++) big += (p->hi[k] - p->lo[k]) * (p->hi[k] - p->lo[k]); big = sqrtf(big) / 2; const float near = fminf(150, 40 + 2 * big), far = fmaxf(150, fminf(500, 40 * big)); const uint32_t id = fr_hash(name); size_t bytes = 0; int files = 0, lights = 0;
     for (int i = 0; i < p->nr + p->nl; i++) {      /* a casca, as salas, as portas */
         const int leaf = i - p->nr; FvSrc *g = leaf >= 0 ? &p->leaf[leaf].s : &p->part[i]; if (!g->np) continue; if (leaf >= 0) snprintf(nm, sizeof nm, "%s_d%d", name, leaf + 1); else if (i) snprintf(nm, sizeof nm, "%s_r%d", name, i); else snprintf(nm, sizeof nm, "%s_ext", name);
