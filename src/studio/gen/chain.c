@@ -121,7 +121,7 @@ static int sn_person(const StJ *q, const SnProfile *P, const char *tmp, SnRep *r
 static int sn_no(const char *s) { return !*s || !strcasecmp(s, "false") || !strcasecmp(s, "no") || !strcasecmp(s, "nao") || !strcmp(s, "0"); }
 static void sn_fivem(const StJ *q, const char *glb, const char *dir, const char *name, SnRep *r) {
     char to[1300], *o = NULL, line[400]; if (!sn_verb("fivem")) { sn_pend(r, "FiveM", "the module studio_fivem is off or not in this katana"); return; } snprintf(to, sizeof to, "%.1200s/fivem", dir);
-    const char *const a[] = {"studio", "fivem", "make", glb, "-o", to, "--name", name, "--kind", "ped", "--sex", !strcmp(sj_s(q, "sex", ""), "male") ? "m" : "f", NULL}; if (sn_run(a, &o)) sn_say(r, "FiveM", "ready to copy to the server: %s", to); else { sn_line(o, "error", line, sizeof line); sn_pend(r, "FiveM", line); } free(o);
+    const char *const a[] = {"studio", "fivem", "make", glb, "-o", to, "--name", name, "--kind", "ped", "--sex", !strcmp(sj_s(q, "sex", ""), "male") ? "m" : "f", NULL}; if (sn_run(a, &o)) sn_say(r, "FiveM", "ready to copy to the server: %s", to); else { sn_line(o, "error", line, sizeof line); sn_pend(r, "FiveM", strstr(line, "not an option") || strstr(line, "ped") ? "studio fivem of this katana does not export people yet" : line); } free(o);
 }
 static const char SN_HELP[] =
 "katana studio generate <person|object|vehicle|scene> <folder> [\"description\" | JSON | @file]\n"

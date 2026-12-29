@@ -64,8 +64,8 @@ reason. From the first zip only the data folder is extracted, by file type; no p
 
 | Part | Origin | Size | Used from it |
 |---|---|---|---|
-| core | the `data` folder of MPFB 2.0.18, `github.com/makehumancommunity/mpfb2` (zip of the tag; `KATANA_HUMAN_CORE_URL` changes it) | the server does not say; 85 MB unpacked | `3dobjs/base.obj`, `targets/` (1,258 shapes), `rigs/standard/rig.game_engine.json`, `weights.game_engine.json` |
-| pack | "MakeHuman system assets", `files.makehumancommunity.org` (`KATANA_HUMAN_PACK_URL` changes it) | 280,737,770 bytes; 287 MB unpacked | `skins/`, `eyes/`, `teeth/`, `clothes/`, `eyebrows/`, `eyelashes/` |
+| core | the `data` folder of MPFB 2.0.18, `github.com/makehumancommunity/mpfb2` (zip of the tag; `KATANA_HUMAN_CORE_URL` changes it) | the server does not say; the data alone makes a zip of 44 MB, 73 MB unpacked | `3dobjs/base.obj`, `targets/` (1,258 shapes), `rigs/standard/rig.game_engine.json`, `weights.game_engine.json` |
+| pack | "MakeHuman system assets", `files.makehumancommunity.org` (`KATANA_HUMAN_PACK_URL` changes it) | 280,737,770 bytes; 279 MB unpacked | `skins/`, `eyes/`, `teeth/`, `clothes/`, `eyebrows/`, `eyelashes/` |
 
 Licences, checked on 2026-12-29:
 
