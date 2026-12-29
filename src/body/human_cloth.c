@@ -27,11 +27,12 @@ static void hc_draw(const char *l, uint32_t *r, const char *not, char *o, size_t
 typedef struct { char g[16], cloth[12], dye[16], pat[16]; } HcPick;
 typedef struct { HcPick p[2]; int n; char shoes[16]; } HcOutfit;      /* p[0] em cima, p[1] embaixo */
 /* o que o pedido diz vale; o resto sai da semente */
-static void hc_choose(const HwAsk *q, int woman, uint32_t *r, HcOutfit *o) {
+static void hc_choose(HwAsk *q, int woman, uint32_t *r, HcOutfit *o) {
     const char *fit = hw_get(q, "outfit"); int k = 0; for (size_t i = 0; i < sizeof HC_SET / sizeof *HC_SET; i++) if (!strcmp(HC_SET[i].name, fit)) k = (int)i; memset(o, 0, sizeof *o); const int old = !strcmp(fit, "historical"), arm = !strcmp(fit, "armor"); char top[16], low[16] = "", used[16] = "";
     if (*hw_get(q, "top")) snprintf(top, sizeof top, "%.15s", hw_get(q, "top")); else hc_draw(HC_SET[k].top[woman], r, NULL, top, sizeof top); if (woman && !strcmp(top, "tee")) strcpy(top, "fitted_tee"); if (!woman && !strcmp(top, "sport_top")) strcpy(top, "tee"); if (!woman && !strcmp(top, "blouse")) strcpy(top, "shirt");
     if (!strcmp(top, "work_shirt")) strcpy(low, "jeans"); else if (strcmp(hc_g(top)->side, "all")) { if (*hw_get(q, "bottom")) snprintf(low, sizeof low, "%.15s", hw_get(q, "bottom")); else hc_draw(HC_SET[k].low[woman], r, NULL, low, sizeof low); if (woman && !strcmp(low, "jeans") && strcmp(fit, "urban")) strcpy(low, "slim_jeans"); if (woman && !strcmp(low, "chinos")) strcpy(low, "slim_trousers"); }
     if (!woman && (!strcmp(low, "shorts") || !strcmp(low, "slim_jeans"))) strcpy(low, "jeans"); if (!woman && (!strcmp(low, "skirt") || !strcmp(low, "leggings") || !strcmp(low, "slim_trousers"))) strcpy(low, "chinos");      /* no pacote estas sao so femininas */
+    if (*low && hw_said(q, "bottom") && !woman && !hw_is(q, "bottom", low)) hw_say(q, "\"bottom\": there is no %s for a man in the pack: used %s", hw_get(q, "bottom"), low);
     for (int s = 0; s < 2; s++) {
         const char *g = s ? low : top; if (!*g) continue; HcPick *p = &o->p[o->n++]; snprintf(p->g, sizeof p->g, "%s", g); snprintf(p->cloth, sizeof p->cloth, "%s", hc_g(g)->cloth); const int c = hc_cloth(p->cloth); const char *said = hw_get(q, s ? "bottom_color" : "top_color"), *pt = hw_get(q, "pattern");
         if (*said) snprintf(p->dye, sizeof p->dye, "%.15s", said); else hc_draw(arm ? "black|gray" : old ? s ? "brown|olive|black|gray" : "beige|brown|olive|burgundy|green" : !strcmp(fit, "urban") && !s ? "black|white|gray|red|olive|purple|yellow" : !strcmp(g, "suit") ? "black|navy|gray|navy|brown" : HC_CLOTH[c].dyes, r, used, p->dye, sizeof p->dye);

@@ -44,6 +44,7 @@ static const struct { const char *c, *en, *pt; } HW_DYE[] = {{"navy", "navy", "m
 typedef struct { struct { char val[64]; int said; } v[HW_NK]; char note[1400]; } HwAsk;      /* said: 2 no campo, 1 na descricao, 0 escolhido aqui */
 static int hw_id(const char *key) { for (int i = 0; i < HW_NK; i++) if (!strcmp(HW_KEYS[i], key)) return i; return -1; }
 static const char *hw_get(const HwAsk *a, const char *key) { const int i = hw_id(key); return i < 0 ? "" : a->v[i].val; }
+static int hw_said(const HwAsk *a, const char *key) { const int i = hw_id(key); return i >= 0 && a->v[i].val[0] ? a->v[i].said : 0; }
 static int hw_is(const HwAsk *a, const char *key, const char *val) { return !strcmp(hw_get(a, key), val); }
 static void hw_put(HwAsk *a, const char *key, const char *val, int said) { const int i = hw_id(key); if (i >= 0) { snprintf(a->v[i].val, sizeof a->v[i].val, "%s", val); a->v[i].said = said; } }
 static void hw_say(HwAsk *a, const char *fmt, ...) { const size_t n = strlen(a->note); if (n + 8 > sizeof a->note) return; va_list p; if (n) strcat(a->note, "; "); va_start(p, fmt); vsnprintf(a->note + strlen(a->note), sizeof a->note - strlen(a->note), fmt, p); va_end(p); }

@@ -64,7 +64,7 @@ static void hp_bald(HbImg *im, const HbObj *o) {
     im->raw = NULL;
 }
 /* texture: lado maximo das imagens; max: teto de triangulos */
-static BdGlb *hp_person(const HwAsk *q, uint32_t seed, long max, int texture, int guides, char *note, size_t ncap) {
+static BdGlb *hp_person(HwAsk *q, uint32_t seed, long max, int texture, int guides, char *note, size_t ncap) {
     HuMan *h = BD_NEW(HuMan, 1); h->q = q; h->rng = seed * 2654435761u + 17; h->wear = seed * 2246822519u + 29; for (int i = 0; i < 8; i++) { hw_rnd(&h->rng); hw_rnd(&h->wear); }
     hu_who(h); hu_body(h); hu_face(h); bd_tick("body"); HuBone *B = BD_NEW(HuBone, HU_NB); const int nb = hu_rig(h, B), nv = h->base->n; int *J; double *W; hu_weights(h, B, nb, &J, &W); double hip = 0, ankle = 0; for (int i = 0; i < nb; i++) { if (!strcmp(B[i].name, "thigh_L")) hip = B[i].a.y; if (!strcmp(B[i].name, "foot_L")) ankle = B[i].a.y; }
 
