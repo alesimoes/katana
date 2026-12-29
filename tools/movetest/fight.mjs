@@ -53,8 +53,8 @@ function hands(a, b) {
 	r = pair(a, b, 0.7); r[0].life.swing(PUNCH); wait(clips[PUNCH].hit.at[0] - 0.08); r[1].life.block(true); wait(0.2);
 	check("a block at the last moment turns the blow", r[1].health === 100 && r[0].life.state === "stun", [r[1].health, r[0].life.state]);
 	r = pair(a, b, 1);
-	if (clips.cocorinha) { r[1].life.start("cocorinha", "stun"); r[1].life.span = 99; r[1].life.t = 50; }
-	swing(r[0], "cross"); check("a punch at the head passes over who is down on his heels", r[1].health === 100, r[1].health);
+	if (r[1].life.clips.cocorinha) { r[1].life.start("cocorinha", "stun"); r[1].life.span = 99; r[1].life.t = 50;
+	swing(r[0], "cross"); check("a punch at the head passes over who is down on his heels", r[1].health === 100, r[1].health); }
 	if (clips.sweep) {
 		r = pair(a, b, 0.75); swing(r[0], "sweep"); check("a sweep takes him down", r[1].life.state === "down" || r[1].life.act === "get_up", [r[1].life.state, r[1].life.act]);
 		wait(4); check("he gets up", r[1].life.state === "free", r[1].life.state);

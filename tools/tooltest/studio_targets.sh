@@ -25,7 +25,8 @@ not "none is different" "$(for f in game.json rules.json campo.ground motion/lia
 # as provas da luta, nas tres linguagens; o arco e do jogador, a besta do Ze
 if command -v node >/dev/null; then o=$(node "$R/tools/movetest/fight.mjs" g/web lia rufino lia ze 2>&1); not "fight in the browser rules" "$o" "FAIL"; has "it ran" "$o" "fight:"; W=$(echo "$o" | tail -1); else echo "skip fight in JavaScript: no node"; fi
 if command -v g++ >/dev/null; then g++ -std=c++17 -O1 -Wall -Wextra -Wshadow -I g/unreal/Source/Katana/Rules "$R/tools/movetest/fight.cpp" -o fight 2>&1 | head -5; o=$(./fight g/unreal/Content/Katana/data lia rufino lia ze 2>&1); not "fight in the Unreal rules" "$o" "FAIL"; has "same number of checks" "$o" "${W:-fight:}"; fi
-o=$("$K" game check g/unreal 2>&1); has "Unreal: the story, in its own C++" "$o" "4 of 4 missions played"; has "Unreal: models read back" "$o" "files read back"; not "Unreal: no error" "$o" "error:"
+g++ -std=c++17 -O1 -Wall -Wextra -Wshadow g/unreal/Tests/rules_test.cpp -o story 2>&1 | head -5; o=$(./story 2>&1); has "Unreal: the story, in its own C++" "$o" "4 of 4 missions played"; has "Unreal: models read back" "$o" "files read back"; not "Unreal: no error" "$o" "error:"
+o=$("$K" game check g/unreal 2>&1); has "Unreal: game check runs that test" "$o" "tests: ok"
 [ -n "${KATANA_UNREAL:-}" ] || has "Unreal: says the engine did not run" "$o" "NOT RUN"
 
 # o jogo no navegador
@@ -39,7 +40,7 @@ o=$("$K" tool GameProject '{"op":"build","folder":"g","target":"unity"}' 2>/dev/
 
 if [ -n "${KATANA_GODOT:-}" ]; then
     G() { timeout 280 "$KATANA_GODOT" --headless --fixed-fps 60 --path g/godot "$@" 2>&1; }
-    G --import >/dev/null; o=$(G --script "$R/tools/movetest/fight.gd" -- lia rufino lia ze); not "fight in Godot" "$o" "FAIL"; has "it ran in Godot" "$o" "fight:"; o=$("$K" game check g/godot --no-shot --timeout 600 2>&1); has "Godot: the story" "$o" "4 of 4"; not "Godot: nothing fails" "$o" "FAILED"
+    G --import >/dev/null; o=$(G --script "$R/tools/movetest/fight.gd" -- lia rufino lia ze); not "fight in Godot" "$o" "FAIL"; has "same number of checks in Godot" "$o" "${W:-fight:}"; o=$("$K" game check g/godot --no-shot --timeout 600 2>&1); has "Godot: the story, to the end" "$o" "tests: ok"; not "Godot: nothing fails" "$o" "FAILED"
 else echo "skip Godot: set KATANA_GODOT"; fi
 [ -n "${KATANA_KEEP:-}" ] && { rm -rf "${KATANA_KEEP:?}/g"; mkdir -p "$KATANA_KEEP"; cp -a g "$KATANA_KEEP/"; }
 echo "studio_targets: $((N-F)) of $N"; [ $F = 0 ]

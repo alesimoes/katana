@@ -70,7 +70,7 @@ func _physics_process(delta: float) -> void:
 			if near[0].distance_to(near[1]) < Life.R.hit.body + Life.R.shot.width:
 				var way := Vector3(speed.x, 0, speed.z).normalized()
 				var head: bool = near[1].distance_to(s[2]) < Life.R.shot.head_near
-				var hurt := float(data.get("damage", 20)) * power * (speed.length() / first) * (Life.R.shot.head if head else 1.0)
+				var hurt: float = float(data.get("damage", 20)) * power * (speed.length() / first) * (Life.R.shot.head if head else 1.0)
 				var hit := {"level": "high" if head else "mid", "push": Life.R.shot.push, "stun": Life.R.shot.stun}
 				if is_instance_valid(owner_life):
 					owner_life._hurt(n, hurt, way, hit)

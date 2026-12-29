@@ -100,7 +100,7 @@ func _animate(speed: float) -> void:
 # dir: para onde, no chao, de tamanho 0 a 1
 func walk(dir: Vector3, speed: float, delta: float, hop := 0.0) -> void:
 	var free_turn := true
-	var ease_ := 1.0 - exp(-RULES.move.ease * delta)
+	var ease_: float = 1.0 - exp(-RULES.move.ease * delta)
 	if life:
 		var now: Array = life.tick(dir, speed, delta)
 		dir = now[0]

@@ -75,7 +75,8 @@ static int dr_neutral(DrProj *p, StJ *game, StB *out) {
     free(miss.p); return !bad && !p->nerr;
 }
 /* o programa do alvo e os dados dentro dele; o que o dono pode ter mudado fica */
-static int dr_kit(DrProj *p, int t, const char *title, StB *out) {
+static int dr_kit(DrProj *p, int t, const char *name, StB *out) {
+    char title[300]; snprintf(title, sizeof title, "%s", name); for (char *c = title; *c; c++) if (*c == '"') *c = '\''; else if (*c == '\\') *c = '/';      /* o titulo entra entre aspas em project.godot e Katana.uproject */
     static const char *const OWN[DR_NTARGET] = {"project.godot|main.tscn|extra.gd", "extra.js", "DefaultEngine.ini|DefaultGame.ini|KatanaExtra.cpp"}; const char *dir = DR_TARGET[t]; char pre[20], rel[300]; snprintf(pre, sizeof pre, "%s/", dir); int n = 0, bad = 0;
     for (int i = 0; DR_FILES[i].path; i++) if (!strncmp(DR_FILES[i].path, pre, strlen(pre))) {
         StFile f = DR_FILES[i]; char to[300]; snprintf(to, sizeof to, "%s", f.path); char *b = strrchr(to, '/') + 1; if (!strcmp(b, "gitignore")) snprintf(b, sizeof to - (size_t)(b - to), ".gitignore"); f.path = to; bad |= !stu_put(p->dir, &f, title, dr_word(OWN[t], b)); n++;

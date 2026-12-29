@@ -356,7 +356,7 @@ func dodge(dir: Vector3) -> bool:      # dir no mundo; parado, esquiva para tras
 		return false
 	var clip := "dodge_back"
 	var local := body.global_basis.inverse() * dir
-	var fast := Vector2(body.velocity.x, body.velocity.z).length() > R.dodge.roll_speed
+	var fast: bool = Vector2(body.velocity.x, body.velocity.z).length() > R.dodge.roll_speed
 	if dir.length() > 0.1 and (fast or local.z < -0.6 or not held.is_empty() and local.z < 0.0):
 		body.rotation.y = atan2(-dir.x, -dir.z)
 		clip = "roll"
@@ -446,7 +446,7 @@ func take(amount: float, from: Vector3, hit: Dictionary, who: Node) -> float:
 	if state == "act" and clips[act].group in ["dodge", "floor"] and t > R.dodge.from and t < span * R.dodge.to:
 		return 0.0      # no meio da esquiva
 	last_hit = clock
-	var facing := (-body.global_basis.z).dot(-from) > R.hit.front
+	var facing: bool = (-body.global_basis.z).dot(-from) > R.hit.front
 	var effect: String = hit.get("effect", "")
 	if state == "block" and facing:
 		var keep := float(held.get("guard", R.block.guard))
