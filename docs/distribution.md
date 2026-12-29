@@ -13,7 +13,8 @@ How the converted model files and the Linux binary are published. The GitHub rep
 | TRELLIS.2 4B in GGUF, 512 mode (6 files, 9.8 GB) | `<owner>/katana-trellis2` (public, 2026-12-29) | `tools/release/cards/katana-trellis2.md`, `licenses/trellis2.txt` |
 | DINOv3 ViT-L/16 F16 (0.6 GB), unmodified copy of a third-party conversion | `<owner>/katana-dinov3` (public, 2026-12-29) | `tools/release/cards/katana-dinov3.md`, `licenses/dinov3.txt` |
 | Stable Diffusion 1.5 render files (3 files, about 5.3 GB) | `<owner>/katana-sd15`, **not publishable yet** (license BLOCKED) | none |
-| Linux x86_64 binary | GitHub release asset `katana-linux-x86_64.tar.gz` | `tools/release/package-linux.sh` |
+| Linux x86_64 binary, engine only | GitHub release asset `katana-linux-x86_64.tar.gz` | `tools/release/package-linux.sh` |
+| Installers with the desktop app: Windows `.exe`, Linux `.tar.gz` and AppImage | artifacts of the workflow `pacotes`, to attach to a release | `desktop-qt/packaging/`, [setup.md](setup.md) |
 
 The upload script creates repos private; `--public` is an explicit choice. The sha256 and size of every hosted file are in `tools/release/MANIFEST.txt` (regenerate with `tools/release/manifest.sh`).
 

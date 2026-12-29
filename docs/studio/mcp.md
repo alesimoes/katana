@@ -56,7 +56,7 @@ A result brings up to three of the pictures the tool made, as MCP image content:
 
 ## Clients
 
-Read in the official documentation on 2026-12-29. **None of these clients was run against katana**: only the client of `tools/tooltest/mcp_studio.sh` was. Replace `/usr/local/bin/katana` and the folder with yours; both must be absolute.
+Read in the official documentation on 2026-12-29. **None of these clients was run against katana**: only the client of `tools/tooltest/mcp_studio.sh` was. Replace `/usr/local/bin/katana` and the folder with yours; both must be absolute. `katana setup --mcp` writes these entries for you in the assistants it finds ([setup.md](../setup.md)).
 
 | Client | Runs a local command (stdio) | Local HTTP with a token | Its limit for one call |
 |---|---|---|---|
