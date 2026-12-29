@@ -15,7 +15,7 @@
 static const char VIEW_PAGE_B64[] = "";
 #endif
 #define VW_MAXF 36
-typedef struct { char name[32]; float yaw, pitch; int ortho; } VwView;
+typedef struct { char name[32]; float yaw, pitch; int ortho, free_; float eye[3], at[3], fov; } VwView;
 static const VwView VW_VIEWS[] = {      /* a esquerda e a do personagem, que olha para +Z: camera em +X */
     { "front", 0, 0, 1 }, { "left", 90, 0, 1 }, { "back", 180, 0, 1 }, { "right", 270, 0, 1 }, { "top", 0, 90, 1 }, { "bottom", 0, -90, 1 }, { "three_quarter", 35, 18, 0 }, { "back_three_quarter", 215, 18, 0 } };
 
@@ -97,7 +97,7 @@ static int vw_picture(const StAsk *ask, StGot *got, const JV *sp, const char *gl
     const char *md = jstr(sp, "mode"), *fo = jstr(sp, "focus"); if (jget(sp, "mode")) { mode = -1; for (int i = 0; i < VW_NMODE && md; i++) if (!strcmp(md, VW_MODES[i])) mode = i; }
     if (mode < 0) return vw_no(got, "\"mode\": \"shaded\" (or clay, normals, uv, wire, weights, faces)", "mode \"%.30s\" does not exist", md ? md : "?");
     if (jget(sp, "focus") && (!fo || !*fo)) return vw_no(got, "\"focus\": \"head\"", "focus must be the name of a bone or of a part");
-    VwView V[VW_MAXF]; const JV *vs = jget(sp, "views"); const int NV = (int)(sizeof VW_VIEWS / sizeof *VW_VIEWS);
+    VwView V[VW_MAXF]; const JV *vs = jget(sp, "views"); const int NV = (int)(sizeof VW_VIEWS / sizeof *VW_VIEWS); const float cut = (float)vw_num(sp, "cut", 0); memset(V, 0, sizeof V);
     if (vs && (vs->t != J_ARR || !vs->n || vs->n > 12)) return vw_no(got, "\"views\": [\"front\",\"left\",\"back\"]", "views must be a list of 1 to 12 views");
     if (kind == 1) for (int i = 0; i < nfr; i++) { V[nv].yaw = 360.f * (float)i / (float)nfr; V[nv].pitch = 12; V[nv].ortho = 0; snprintf(V[nv].name, 32, "%.0f deg", (double)V[nv].yaw); nv++; }
     else if (!vs) { static const int D[6] = {6, 0, 1, 7, 2, 4}; for (int i = 0; i < (kind ? 1 : 6); i++) V[nv++] = VW_VIEWS[D[i]]; }
@@ -105,7 +105,12 @@ static int vw_picture(const StAsk *ask, StGot *got, const JV *sp, const char *gl
         const JV *e = &vs->v[i]; int k = 0;
         if (e->t == J_STR) { while (k < NV && strcmp(e->s, VW_VIEWS[k].name)) k++; if (k == NV) return vw_no(got, "names: front, left, back, right, top, bottom, three_quarter, back_three_quarter; or [yaw, pitch] in degrees", "view \"%.40s\" does not exist", e->s); V[nv++] = VW_VIEWS[k]; }
         else if (e->t == J_ARR && e->n == 2 && e->v[0].t == J_NUM && e->v[1].t == J_NUM && fabs(e->v[0].num) <= 720 && fabs(e->v[1].num) <= 90) { V[nv].yaw = (float)e->v[0].num; V[nv].pitch = (float)e->v[1].num; V[nv].ortho = 0; snprintf(V[nv].name, 32, "yaw %.0f pitch %.0f", e->v[0].num, e->v[1].num); nv++; }
-        else return vw_no(got, "\"views\": [\"front\", [35, 18]]", "a view is a name or [yaw, pitch] in degrees, pitch from -90 to 90");
+        else if (e->t == J_OBJ) {      /* camera livre: {"eye":[x,y,z],"at":[x,y,z],"fov":70} */
+            const JV *ey = jget(e, "eye"), *to = jget(e, "at"); if (!ey || !to || ey->t != J_ARR || to->t != J_ARR || ey->n != 3 || to->n != 3) return vw_no(got, "\"views\": [{\"eye\":[0,1.6,4],\"at\":[0,1,0],\"fov\":70}]", "a free camera needs eye and at with three numbers");
+            for (int q = 0; q < 3; q++) { V[nv].eye[q] = (float)ey->v[q].num; V[nv].at[q] = (float)to->v[q].num; }
+            V[nv].free_ = 1; V[nv].fov = (float)vw_num(e, "fov", 60); if (!(V[nv].fov >= 5 && V[nv].fov <= 120)) V[nv].fov = 60;
+            snprintf(V[nv].name, 32, "%.20s", jstr(e, "name") ? jstr(e, "name") : "camera"); nv++; }
+        else return vw_no(got, "\"views\": [\"front\", [35, 18]]", "a view is a name, [yaw, pitch] in degrees (pitch from -90 to 90) or {eye, at, fov}");
     }
     if (kind == 2) nv = 1;
     VwScene *s = xalloc(1, sizeof *s); VwGeo *g = xalloc(VW_MAXF, sizeof *g); uint8_t *sel = NULL, *fr[VW_MAXF] = {0}; float at[VW_MAXF] = {0}; char ls[150]; int np = 0;
@@ -141,8 +146,12 @@ static int vw_picture(const StAsk *ask, StGot *got, const JV *sp, const char *gl
         for (int i = 0; i < nshot; i++) {
             const VwView *v = &V[kind == 2 ? 0 : i]; const VwGeo *G = &g[ng > 1 ? i : 0]; long h1 = 0;
             vw_fit(g, ng, sel, c, v->yaw, v->pitch, v->ortho, 1, &cam); if (v->ortho) { cam.tx = cam.ty = common; cam.eye = vw3_sub(c, vw3_mul(cam.fw, 2 * R)); }      /* vistas retas: a mesma escala, para comparar proporcoes */
-            const float dist = vw3_dot(vw3_sub(c, cam.eye), cam.fw), zf = dist + 1.5f * R; float zn = dist - 1.5f * R; if (!v->ortho && zn < dist * 0.05f) zn = dist * 0.05f;
-            vw_shot(s, G, cam, mode, tile, tile, zn, zf, ground, !plain, t, &h1, kind == 0 && !moving ? &inside : NULL); hit += h1; if (minhit < 0 || h1 < minhit) minhit = h1;
+            float dist = vw3_dot(vw3_sub(c, cam.eye), cam.fw), zf = dist + 1.5f * R, zn = dist - 1.5f * R; if (!v->ortho && zn < dist * 0.05f) zn = dist * 0.05f;
+            int lamp = 0;
+            if (v->free_) { const VwV3 e = vw_v3(v->eye[0], v->eye[1], v->eye[2]); cam.ortho = 0; cam.eye = e; cam.fw = vw3_norm(vw3_sub(vw_v3(v->at[0], v->at[1], v->at[2]), e)); cam.ty = cam.tx = tanf(v->fov * 0.00872664626f);
+                zn = 0.05f; zf = vw3_len(vw3_sub(c, e)) + 2 * R; lamp = e.x > L.x && e.x < H.x && e.z > L.z && e.z < H.z && e.y < H.y && (cut == 0 || e.y < cut); vw_cam_done(&cam, zn, zf); }
+            cam.cut = cut;
+            vw_shot(s, G, cam, mode, tile, tile, zn, zf, ground, !plain && !lamp, t, &h1, kind == 0 && !moving && cut == 0 && !v->free_ ? &inside : NULL, lamp); hit += h1; if (minhit < 0 || h1 < minhit) minhit = h1;
             VwImg im = { fr[moving ? i : 0], W, Hh }; const int ox = moving ? 0 : i % cols * tile, oy = moving ? 0 : i / cols * tile + head;
             for (int y = 0; y < tile; y++) memcpy(im.p + ((size_t)(oy + y) * W + ox) * 3, t + (size_t)y * tile * 3, (size_t)tile * 3);
             cam.w = cam.h = tile; vw_cam_done(&cam, zn, zf); if (vw_bool(sp, "bones")) vw_bones(&im, s, G, &cam, ox, oy);

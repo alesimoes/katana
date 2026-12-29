@@ -32,6 +32,21 @@ finished game; the answer names every kind that is still plain.
 Keys of `spec` (all optional): `storeys`, `relief` (metres), `river`, `furnished`, `interiors` (true or false), `vegetation` (0 to 1). A bad value in one of
 these fails with the key and a value that works.
 
+## One house or building alone (`house`, `shop`, `apartments`)
+
+| Key | Values |
+|---|---|
+| `style` | `modern` (dark window boxes, wood slats by the door, concrete canopy, floor-to-ceiling windows with glass guards), `classic` (surrounds, shutters, quoins, cornice, porch with columns, tiled roof), `brick` (brick, stone lintels and sills, pilasters, steel awning), `plain` (the bare box of the cities). Without it, chosen by the seed |
+| `roof` | `flat` or `pitched` (house) |
+| `color` | `white`, `cream`, `ochre`, `rose`, `blue`, `green`, `grey`, `brick` |
+| `rooms` | house and shop: `["living","kitchen","bathroom"]`, the first at the front, or one list per storey (same count per column): `living kitchen bedroom bathroom office storage shop` |
+
+The facade is added by `src/body/world_facade.c`: plinth, bands, window surrounds, mullions, entry steps and cover, downpipes, roof tiles one by one, gutters, chimney. Thin parts are
+seen but do not collide. Inside: baseboards, door casings; each door is its own node, with raised panels and a handle. In the preview, `views` also takes a free camera
+`{"eye":[x,y,z],"at":[x,y,z],"fov":70}` and `"cut": height` removes what is above, to see the rooms. The root of the `.glb` says, in `extras.world` (metres, Y up): `rooms` (type and floor of
+each room, stairs left out), `spaces` (every space, stairs and elevator included: type, x0, x1, floor, ceiling, z0, z1) and `openings` (`door window void shopwindow entry lift`, and two opposite corners in the middle
+of the wall). From them `katana studio fivem --kind interior` makes a FiveM interior: [`fivem-interior.md`](fivem-interior.md).
+
 **Triangles.** There is no limit unless the request gives one (`max_tris`), and it counts only the shapes made here, never your models. With a limit, the generator takes detail away
 until it fits: round shapes first, then how many buildings have rooms, then furniture. The answer says how many buildings can be entered.
 

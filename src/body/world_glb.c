@@ -1,6 +1,6 @@
 /* ---------- body/world_glb.c: da cena para um GLB so (docs/studio/architecture.md, secao 3) ----------
  * Tudo que nao se mexe vira uma malha, com uma primitiva por material (poucas chamadas de desenho); cada folha de porta e um no com a
- * origem na dobradica. Em extras da raiz: collision (contrato), colliders (caixas exatas com a superficie), portas, comodos e ponto de partida. */
+ * origem na dobradica. Em extras da raiz: collision (contrato), colliders (caixas exatas com a superficie), portas, comodos, vaos e ponto de partida. */
 typedef struct { float *v; int nv, ncol; uint32_t *ix; int ni; } WoPrim;      /* v: 6 ou 9 floats por vertice */
 static void wo_pv(WoPrim *q, const double p[3], const double n[3]) { q->v = wo_grow(q->v, (size_t)q->nv * 24, (size_t)(q->nv + 1) * 24); for (int k = 0; k < 3; k++) { q->v[q->nv * 6 + k] = (float)p[k]; q->v[q->nv * 6 + 3 + k] = (float)n[k]; } q->nv++; }
 static void wo_pt(WoPrim *q, int a, int b, int c) { *WO_PUSH(q->ix, q->ni) = (uint32_t)a; *WO_PUSH(q->ix, q->ni) = (uint32_t)b; *WO_PUSH(q->ix, q->ni) = (uint32_t)c; }
@@ -68,6 +68,19 @@ static void wo_prim(WoOut *o, const WoPrim *q, int mat, int first) {
     wo_sf(&o->mesh, "%s{\"attributes\":{\"POSITION\":%d,\"NORMAL\":%d", first ? "" : ",", at, at + 1); if (q->ncol) wo_sf(&o->mesh, ",\"COLOR_0\":%d", at + 2);
     wo_sf(&o->mesh, "},\"indices\":%d,\"material\":%d}", o->na - 1, mat); wo_free(t);
 }
+/* almofadas em relevo nas duas faces e macaneta do lado livre. ax: coluna do eixo da largura (0 ou 6); hinge: lado da dobradica */
+static void wo_door_trim(const WoPart *leaf, int ax, int hinge, WoPrim *one) {
+    const int wi = ax ? 2 : 0, ti = ax ? 0 : 2; const double hw = leaf->h[wi], hh = leaf->h[1], ht = leaf->h[ti];
+    for (int side = -1; side <= 1; side += 2) {
+#define TRIM(u0, u1, v0, v1, d, mt) do { WoPart b_ = *leaf; b_.mat = b_.mat2 = (unsigned char)(mt); b_.mask2 = 0; b_.faces = WQ_ALL; const double l_[3] = {ax ? side * (ht + (d) / 2) : ((u0) + (u1)) / 2, ((v0) + (v1)) / 2, ax ? ((u0) + (u1)) / 2 : side * (ht + (d) / 2)}; \
+    for (int k_ = 0; k_ < 3; k_++) b_.c[k_] += leaf->r[k_] * l_[0] + leaf->r[3 + k_] * l_[1] + leaf->r[6 + k_] * l_[2]; b_.h[wi] = ((u1) - (u0)) / 2; b_.h[1] = ((v1) - (v0)) / 2; b_.h[ti] = (d) / 2; wo_emit(&b_, one); } while (0)
+        for (int k = 0; k < 2; k++) { const double a = -hw + 0.1, z = hw - 0.1, c = k ? 0.02 : -hh + 0.14, d = k ? hh - 0.13 : -0.12;
+            TRIM(a, z, c, c + 0.035, 0.01, leaf->mat); TRIM(a, z, d - 0.035, d, 0.01, leaf->mat); TRIM(a, a + 0.035, c + 0.035, d - 0.035, 0.01, leaf->mat); TRIM(z - 0.035, z, c + 0.035, d - 0.035, 0.01, leaf->mat); }
+        const double u = -hinge * (hw - 0.07), y = -hh + 1.02;
+        TRIM(u - 0.022, u + 0.022, y - 0.09, y + 0.09, 0.008, WM_METAL); TRIM(wo_min(u, u + hinge * 0.12), wo_max(u, u + hinge * 0.12), y - 0.01, y + 0.01, 0.055, WM_METAL);
+#undef TRIM
+    }
+}
 /* grava a cena; dy desloca tudo na vertical. caixa final em box (min, max) */
 static void wo_write_glb(const char *path, const char *kind, double dy, double box[6]) {
     WoOut o; memset(&o, 0, sizeof o); WoStr node = {0}, ex = {0}, j = {0}; WoPrim *pr = wo_alloc(WM_N * sizeof *pr), *one = wo_alloc(WM_N * sizeof *one); int used[WM_N] = {0}, id[WM_N], nid = 0, nn = 1;
@@ -79,6 +92,7 @@ static void wo_write_glb(const char *path, const char *kind, double dy, double b
     for (int i = 0; i < g_sc.nm; i++) for (int k = 0; k < g_sc.m[i].nv; k++) g_sc.m[i].v[k].p[1] += (float)dy;
     for (int i = 0; i < g_sc.np; i++) if (g_sc.p[i].flags & WF_HIDE) continue; else if (!(g_sc.p[i].flags & WF_LEAF)) wo_emit(&g_sc.p[i], pr); else used[g_sc.p[i].mat] = 1;
     for (int i = 0; i < WM_N; i++) used[i] |= pr[i].ni > 0;
+    if (g_wo_style) for (int i = 0; i < g_sc.np; i++) if ((g_sc.p[i].flags & WF_LEAF) && !(g_sc.p[i].flags & WF_HIDE)) used[WM_METAL] = 1;
     for (int i = 0; i < g_sc.nm; i++) used[g_sc.m[i].mat] |= g_sc.m[i].ni > 0;
     for (int i = 0; i < WM_N; i++) id[i] = used[i] ? nid++ : -1;
 #define GROWBOX(q, k, dx, d1, dz) do { const double off[3] = {dx, d1, dz}; for (int v_ = 0; v_ < (q)->nv; v_++) for (int c_ = 0; c_ < 3; c_++) { const double t_ = (q)->v[v_ * (k) + c_] + off[c_]; box[c_] = wo_min(box[c_], t_); box[3 + c_] = wo_max(box[3 + c_], t_); } } while (0)
@@ -92,7 +106,8 @@ static void wo_write_glb(const char *path, const char *kind, double dy, double b
     for (int i = 0, d = 0; i < g_sc.np; i++) {      /* folhas de porta */
         const WoPart *p = &g_sc.p[i]; if (!(p->flags & WF_LEAF) || (p->flags & WF_HIDE)) continue;
         const int ax = p->h[0] > p->h[2] ? 0 : 6; const double w = ax ? p->h[2] : p->h[0]; WoPart q = *p; const double hx = p->c[0] + p->r[ax] * w * p->k, hy = p->c[1] - p->h[1], hz = p->c[2] + p->r[ax + 2] * w * p->k; q.c[0] -= hx; q.c[1] -= hy; q.c[2] -= hz; for (int k = 0; k < WM_N; k++) one[k].nv = one[k].ni = 0;
-        wo_emit(&q, one); wo_sf(&o.mesh, "%s{\"name\":\"door\",\"primitives\":[", o.nmesh ? "," : ""); wo_prim(&o, &one[p->mat], id[p->mat], 1); wo_sf(&o.mesh, "]}"); GROWBOX(&one[p->mat], 6, hx, hy, hz);
+        wo_emit(&q, one); if (g_wo_style) wo_door_trim(&q, ax, (int)p->k, one);
+        wo_sf(&o.mesh, "%s{\"name\":\"door\",\"primitives\":[", o.nmesh ? "," : ""); wo_prim(&o, &one[p->mat], id[p->mat], 1); if (one[WM_METAL].ni && p->mat != WM_METAL) wo_prim(&o, &one[WM_METAL], id[WM_METAL], 0); wo_sf(&o.mesh, "]}"); GROWBOX(&one[p->mat], 6, hx, hy, hz);
         wo_sf(&node, ",{\"name\":\"door_%d\",\"mesh\":%d,\"translation\":[%.6g,%.6g,%.6g],\"extras\":{\"hinge\":[0,1,0],\"open\":%.4f,\"collision\":{\"shape\":\"box\",\"size\":[%.4g,%.4g,%.4g],\"mass\":25}}}", d++, o.nmesh++, hx, hy, hz, 1.5708 * p->k, ax ? 2 * p->h[0] : 2 * w, 2 * p->h[1], ax ? 2 * w : 2 * p->h[2]); nn++;
     }
     /* extras da raiz */
@@ -107,6 +122,11 @@ static void wo_write_glb(const char *path, const char *kind, double dy, double b
         static const char *const sh[] = {"box", "cylinder", "blob", "gable", "wedge", "quarter", "leaf"}; wo_sf(&ex, "%s[\"%s\",%.5g,%.5g,%.5g,%.4g,%.4g,%.4g,%.4g,%.4g,%.4g,%.4g,\"%s\"]", f ? "" : ",", sh[p->shape], p->c[0], p->c[1], p->c[2], p->h[0], p->h[1], p->h[2], x, y, z, w, g_wm[p->mat].surface); f = 0;
     }
     wo_sf(&ex, "],\"rooms\":["); for (int i = 0; i < g_sc.nt; i++) { const WoTarget *t = &g_sc.t[i]; wo_sf(&ex, "%s[\"%s\",%.4g,%.4g,%.4g,%.4g,%.4g]", i ? "," : "", g_wr_name[t->type], t->x0, t->x1, t->y + dy, t->z0, t->z1); }
+    if (g_sc.nsp) {      /* comodos com altura e vaos com os dois cantos: quem corta o interior em salas (studio/fivem/mlo.c) parte daqui */
+        static const char *const op[] = {"", "door", "window", "void", "shopwindow", "entry", "lift"}; wo_sf(&ex, "],\"spaces\":[");
+        for (int i = 0; i < g_sc.nsp; i++) { const WoSpace *s = &g_sc.sp[i]; wo_sf(&ex, "%s[\"%s\",%.5g,%.5g,%.5g,%.5g,%.5g,%.5g]", i ? "," : "", g_wr_name[s->type], s->x0, s->x1, s->y0 + dy, s->y1 + dy, s->z0, s->z1); }
+        wo_sf(&ex, "],\"openings\":["); for (int i = 0; i < g_sc.nop; i++) { const WoOpen *o = &g_sc.op[i]; wo_sf(&ex, "%s[\"%s\",%.5g,%.5g,%.5g,%.5g,%.5g,%.5g]", i ? "," : "", op[o->type], o->a.x, o->a.y + dy, o->a.z, o->b.x, o->b.y + dy, o->b.z); }
+    }
     wo_sf(&ex, "]}}");
     wo_sf(&j, "{\"asset\":{\"version\":\"2.0\",\"generator\":\"katana world\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"name\":\"%s\",\"children\":[", kind); for (int i = 1; i < nn; i++) wo_sf(&j, "%s%d", i > 1 ? "," : "", i);
     wo_sf(&j, "],\"extras\":"); 

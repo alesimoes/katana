@@ -5,7 +5,7 @@
 typedef struct {
     const VwScene *s; const VwGeo *g; VwCam cam, lit; int mode, ss, w, h; float ground, grid; int showground;
     VwRas ras, sh; VwV3 key, rim; float *img; long hit, inside;
-    int *blend; int nblend; float bias;
+    int *blend; int nblend, noshadow; float bias;
 } VwShot;
 
 static VwV3 vw_env(VwV3 d, float rough) {      /* claridade que chega de uma direcao */
@@ -13,6 +13,7 @@ static VwV3 vw_env(VwV3 d, float rough) {      /* claridade que chega de uma dir
     return vw_v3(0.22f + (0.92f - 0.22f) * t, 0.21f + (0.95f - 0.21f) * t, 0.20f + (1.02f - 0.20f) * t);
 }
 static float vw_shadow(const VwShot *S, VwV3 p, VwV3 n) {
+    if (S->noshadow) return 1;
     const VwCam *c = &S->lit; const VwV3 q = vw3_add(p, vw3_mul(n, S->bias)); const float *m = c->vp.m;
     const float x = (m[0] * q.x + m[4] * q.y + m[8] * q.z + m[12]) * 0.5f + 0.5f, y = 0.5f - (m[1] * q.x + m[5] * q.y + m[9] * q.z + m[13]) * 0.5f, z = m[2] * q.x + m[6] * q.y + m[10] * q.z + m[14] - 0.0015f;
     const float fx = x * (float)c->w - 0.5f, fy = y * (float)c->h - 0.5f; const int ix = (int)floorf(fx), iy = (int)floorf(fy); const float ax = fx - (float)ix, ay = fy - (float)iy; float sum = 0;
@@ -120,7 +121,7 @@ static void vw_shade_rows(void *cx, int y0, int y1) {
 typedef struct { VwShot *S; int id; long hit; } VwBl;
 static void vw_blpix(void *cx, int x, int y, float z) {
     VwBl *k = cx; VwShot *S = k->S; const size_t i = (size_t)y * S->cam.w + (size_t)x; if (z > S->ras.z[i] || z < -1) return;
-    float a, t; const VwV3 c = vw_shade(S, k->id, (float)x + 0.5f, (float)y + 0.5f, &a, &t); float *o = S->img + i * 3; if (a > 0.05f && S->ras.id[i] < 0) { S->ras.id[i] = k->id; k->hit++; }      /* vidro tambem e modelo: conta uma vez por ponto */
+    float a, t; if (S->cam.cut != 0) { float bs[3][3]; VwV3 d; const VwTri *q = &S->g->tri[k->id]; const VwV3 *P = S->g->p; if (!vw_bary3(S->g, &S->cam, q, (float)x + 0.5f, (float)y + 0.5f, bs, &t, &d) || bs[0][0] * P[q->v[0]].y + bs[0][1] * P[q->v[1]].y + bs[0][2] * P[q->v[2]].y > S->cam.cut) return; } const VwV3 c = vw_shade(S, k->id, (float)x + 0.5f, (float)y + 0.5f, &a, &t); float *o = S->img + i * 3; if (a > 0.05f && S->ras.id[i] < 0) { S->ras.id[i] = k->id; k->hit++; }      /* vidro tambem e modelo: conta uma vez por ponto */
     o[0] += (c.x - o[0]) * a; o[1] += (c.y - o[1]) * a; o[2] += (c.z - o[2]) * a;
 }
 static void vw_blend_rows(void *cx, int b0, int b1) {
@@ -135,15 +136,16 @@ typedef struct { float d; int id; } VwOrd;
 static int vw_ord_cmp(const void *a, const void *b) { const VwOrd *x = a, *y = b; return x->d != y->d ? (x->d > y->d ? -1 : 1) : x->id - y->id; }
 
 /* uma vista: imagem de w x h em RGB de 8 bits. cam vem com olho, direcao, tamanho do quadro e profundidades */
-static void vw_shot(const VwScene *s, const VwGeo *g, VwCam cam, int mode, int w, int h, float zn, float zf, float ground, int showground, uint8_t *rgb, long *hit, long *inside) {
-    const int ss = 2; VwShot S; memset(&S, 0, sizeof S); vw_tab();
+static void vw_shot(const VwScene *s, const VwGeo *g, VwCam cam, int mode, int w, int h, float zn, float zf, float ground, int showground, uint8_t *rgb, long *hit, long *inside, int lamp) {
+    const int ss = 2; VwShot S; memset(&S, 0, sizeof S); vw_tab(); S.noshadow = lamp;      /* lamp: camera dentro do modelo, luz sem sombra */
     S.s = s; S.g = g; S.mode = mode; S.ss = ss; S.w = w; S.h = h; S.cam = cam; S.cam.w = w * ss; S.cam.h = h * ss; vw_cam_done(&S.cam, zn, zf);
     const size_t np = (size_t)S.cam.w * S.cam.h; const VwV3 ext = vw3_sub(g->hi, g->lo), mid = vw3_mul(vw3_add(g->lo, g->hi), 0.5f); const float R = 0.5f * vw3_len(ext) + 1e-6f;
     S.ground = ground; S.showground = showground; S.grid = powf(10, floorf(log10f(2 * R / 1.5f)));
     VwV3 up = S.cam.sy; if (fabsf(S.cam.fw.y) > 0.9f) up = vw_v3(0, 1, 0);      /* de cima, a luz continua vindo do alto */
     S.key = vw3_norm(vw3_add(vw3_add(vw3_mul(S.cam.fw, -0.75f), vw3_mul(S.cam.sx, -0.55f)), vw3_mul(up, 0.9f))); if (S.cam.fw.y < 0.5f && S.key.y < 0.25f) { S.key.y = 0.25f; S.key = vw3_norm(S.key); }
     S.rim = vw3_norm(vw3_add(vw3_add(vw3_mul(S.cam.fw, 0.8f), vw3_mul(S.cam.sx, 0.7f)), vw3_mul(up, 0.5f)));
-    VwCam *L = &S.lit; L->ortho = 1; L->w = L->h = 1536; L->tx = L->ty = R * 1.02f; L->fw = vw3_mul(S.key, -1); L->eye = vw3_add(mid, vw3_mul(S.key, 2 * R)); vw_cam_done(L, R * 0.9f, R * 3.1f); S.bias = 3 * 2 * R / (float)L->w;
+    if (lamp) { S.key = vw3_norm(vw3_add(vw3_add(vw3_mul(S.cam.fw, -0.5f), vw3_mul(S.cam.sx, -0.35f)), vw_v3(0, 0.75f, 0))); }
+    VwCam *L = &S.lit; L->ortho = 1; L->w = L->h = 1536; L->tx = L->ty = R * 1.02f; L->fw = vw3_mul(S.key, -1); L->eye = vw3_add(mid, vw3_mul(S.key, 2 * R)); L->cut = S.cam.cut; vw_cam_done(L, R * 0.9f, R * 3.1f); S.bias = 3 * 2 * R / (float)L->w;
     S.sh = (VwRas){ s, g, &S.lit, 0, 2, xalloc((size_t)L->w * L->h, 4), NULL, xalloc((size_t)g->nv, 16) }; vw_raster(&S.sh);
     S.ras = (VwRas){ s, g, &S.cam, mode != VW_FACES, mode == VW_SHADED, xalloc(np, 4), xalloc(np, 4), xalloc((size_t)g->nv, 16) }; S.img = xalloc(np * 3, sizeof(float));
     if (inside) {      /* superficie virada para dentro: sem o corte das costas, o triangulo da frente e a face de tras de um material de um lado so */

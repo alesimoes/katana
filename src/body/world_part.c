@@ -22,6 +22,8 @@ typedef struct {
 typedef struct { double x, y, z, yaw, c, s; } WoF;                    /* referencial corrente: giro em Y e translacao */
 typedef struct { WoF f; double w, h, t; int kind, ent; } WoDoor;      /* centro do vao no piso; +Z local atravessa a parede */
 typedef struct { double x0, x1, z0, z1, y, lx0, lx1, lz0, lz1; WoF f; int type, ent; } WoTarget;   /* comodo que precisa ser alcancavel: caixa no mundo, e a exata (l*) no referencial da casa, que pode estar girada */
+typedef struct { double x0, x1, z0, z1, y0, y1; int type; } WoSpace;      /* todo comodo, com a escada e o elevador, do piso ao teto */
+typedef struct { WoV a, b; int type; } WoOpen;      /* vao no meio da parede: canto de baixo de um lado e canto de cima do outro */
 typedef struct { double x0, x1, z0, z1; WoV start; int t0, t1; const char *what; } WoNav;
 typedef struct { WoF f; double hx, hz; } WoBand;                       /* faixa livre: nada solido ate 2,10 m */
 typedef struct { float p[3], n[3], c[3], w[5]; } WoVtx;                /* w (so no relevo): quanto ha de relva, terra, pedra e areia, e a variacao de brilho */
@@ -29,7 +31,7 @@ typedef struct { const char *name; int mat, color, solid; WoVtx *v; int nv; uint
 typedef struct { int nx, nz; double cell, ox, oz; double *h; } WoTer;
 typedef struct { double x, z, w, level, bed, s; } WoRiv;                 /* ponto do rio: largura, nivel da agua, fundo, distancia desde a nascente */
 typedef struct {
-    WoPart *p; int np; WoDoor *d; int nd; WoTarget *t; int nt; WoNav *nav; int nnav; WoBand *b; int nb; WoMesh *m; int nm;
+    WoPart *p; int np; WoDoor *d; int nd; WoTarget *t; int nt; WoSpace *sp; int nsp; WoOpen *op; int nop; WoNav *nav; int nnav; WoBand *b; int nb; WoMesh *m; int nm;
     WoTer ter; WoRiv *rv; int nrv; int rseg[8][2]; int nr;                /* rseg: trechos [ini, fim) do vetor de pontos: rio principal e afluentes */
     WoF f; int ent, nent; long tris; uint64_t seed; WoV spawn; int buildings, enterable, plants, storeys; const char *bad;      /* bad: o sorteio nao deu cena; tentar outro */
 } WoScene;

@@ -6,6 +6,9 @@ static const char CT_STWORLD_DESC[] =
 static const char CT_STWORLD_PROPS[] =
     "\"kind\": {\"type\": \"string\", \"enum\": [\"city\", \"hillside\", \"farm\", \"landscape\", \"house\", \"apartments\", \"shop\", \"barn\"]}, \"out\": {\"type\": \"string\", \"description\": \".glb to write\"}, "
     "\"size\": {\"type\": \"array\", \"items\": {\"type\": \"number\"}, \"description\": \"[x, 0, z] in metres\"}, \"storeys\": {\"type\": \"integer\"}, "
+    "\"style\": {\"type\": \"string\", \"enum\": [\"modern\", \"classic\", \"brick\", \"plain\"], \"description\": \"Facade of a house, shop or apartments\"}, \"roof\": {\"type\": \"string\", \"enum\": [\"flat\", \"pitched\"]}, "
+    "\"color\": {\"type\": \"string\", \"enum\": [\"white\", \"cream\", \"ochre\", \"rose\", \"blue\", \"green\", \"grey\", \"brick\"]}, "
+    "\"rooms\": {\"type\": \"array\", \"description\": \"House or shop: rooms of the ground floor, the first at the front, or one list per storey with the same count: living kitchen bedroom bathroom office storage shop\"}, "
     "\"models\": {\"type\": \"object\", \"description\": \"Your .glb or .gltf files by kind of object, one or a list: {\\\"tree\\\": [\\\"art/oak.glb\\\"], \\\"car\\\": \\\"art/van.glb\\\"}. Kinds: tree pine palm shrub rock car streetlamp bench busstop bin hydrant sign house shop apartments barn, and furniture (bed sofa table desk ...)\"}, "
     "\"textures\": {\"type\": \"object\", \"description\": \"Your photo textures by surface, a folder with diff, nor and rough pictures: {\\\"asphalt\\\": \\\"art/asphalt\\\"}. Without it, made here\"}, "
     "\"vegetation\": {\"type\": \"number\", \"description\": \"0 to 1\"}, \"relief\": {\"type\": \"number\", \"description\": \"Height of the hills in metres\"}, \"river\": {\"type\": \"boolean\"}, \"seed\": {\"type\": \"integer\"}";

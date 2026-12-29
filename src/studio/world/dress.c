@@ -222,6 +222,7 @@ static int wd_tex(WdJob *w, const MtlJ *spec, const WdSurf *s, int px, uint32_t 
     const MtlJ *u = mtl_jget(mtl_jget(spec, "textures"), s->group); char *dir = u ? u->t == 'o' ? mtl_jstr(u, "file") : mtl_jtext(u) : NULL;
     if (dir && dir[0]) { const double own = stt_in("grass|soil|dirt_road|rock|sand", s->group) ? 5 : 2; t->tile = mtl_jnum(u, "tile_m", own); if (!(t->tile > 0.01 && t->tile < 500)) t->tile = own; return wd_photo(&w->g, dir, s->group, t); }
     MtlJ *q = mtl_jnew('o', NULL, 0); mtl_jadd(q, "material", mtl_js(s->preset)); if (s->color) mtl_jadd(q, "color", mtl_js(s->color)); mtl_jadd(q, "tile_m", mtl_jn(s->tile));
+    if (!strcmp(s->group, "metal")) mtl_jadd(q, "wear", mtl_jn(0));      /* caixilho e cano pintados, sem ferrugem */
     const double own = !strcmp(s->preset, "scales") ? 0.25 : !strcmp(s->preset, "grass") || !strcmp(s->preset, "cotton") ? 0.8 : 1; mtl_jadd(q, "relief", mtl_jn(own));
     MtlMat M; if (!mtl_material(q, s->preset, px, seed, 16, &M)) return 0;
     if (s->tint) for (int c = 0; c < 3; c++) { double a = 0; const MtlBuf *b = &M.m[MO_ALBEDO]; const size_t N = (size_t)b->w * (size_t)b->h; for (size_t i = 0; i < N; i += 7) a += mtl_lin(b->p[i * 3 + (size_t)c]); t->mean[c] = a / ((double)(N + 6) / 7); }
