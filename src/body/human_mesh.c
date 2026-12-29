@@ -1,7 +1,7 @@
 /* ---------- body/human_mesh.c: do poligono com UV ao triangulo do glTF: normais, costuras, pesos, formas do rosto, reducao ---------- */
 typedef struct {
     char name[40]; int n, nt; BdV *p, *nm; double *uv; int *t, *mat;      /* n: cantos distintos (vertice e UV); mat por triangulo */
-    int *j; double *w; BdV *key[HU_NK], *knm[HU_NK]; int *src; int small, matbase;      /* src: vertice de origem; small: olho e dente, os ultimos a reduzir */
+    int *j; double *w; BdV *key[HU_NK], *knm[HU_NK]; int *src; int tiny, matbase;      /* src: vertice de origem; tiny: olho e dente, os ultimos a reduzir */
 } HmMesh;
 static void hm_quad(const HbObj *o, const BdV *p, int f, int *t, int *nt) {      /* cantos (0..3) dos triangulos da face, cortada pela diagonal menor */
     const int *v = o->f + 4 * f; *nt = v[3] < 0 ? 1 : 2; static const int A[6] = {0, 1, 2, 0, 2, 3}, B[6] = {0, 1, 3, 1, 2, 3}; memcpy(t, *nt == 2 && bv_dist(p[v[1]], p[v[3]]) < bv_dist(p[v[0]], p[v[2]]) ? B : A, sizeof A);
