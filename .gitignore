@@ -8,7 +8,7 @@ katana.cfg
 ref/
 *.heat
 .claude/settings.local.json
-katana
+/katana
 tools/vkq4k/vkmm
 .claude/worktrees/
 tools/tokref/vendor/
