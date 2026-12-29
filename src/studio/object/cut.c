@@ -5,9 +5,9 @@ typedef struct { const uint8_t *px; int w, h; float *bg; uint8_t *out; int *st; 
 static int ob_far(const ObCut *c, size_t i) { int d = 0; for (int k = 0; k < 3; k++) { const int e = (int)fabsf((float)c->px[4 * i + (size_t)k] - c->bg[3 * i + (size_t)k]); if (e > d) d = e; } return d; }
 static float ob_lum(const ObCut *c, size_t i) { const uint8_t *p = c->px + 4 * i; return .3f * p[0] + .59f * p[1] + .11f * p[2]; }
 static int ob_shade(const ObCut *c, size_t i) {      /* fundo, ou fundo com sombra */
-    if (ob_far(c, i) < 9) return 1; const uint8_t *p = c->px + 4 * i; const float *b = c->bg + 3 * i, r = (float)(p[0] + p[1] + p[2]) / (b[0] + b[1] + b[2] + 1e-3f); if (r < .5f || r > 1.06f) return 0;
+    if (ob_far(c, i) < 9) return 1; const uint8_t *p = c->px + 4 * i; const float *b = c->bg + 3 * i, r = (float)(p[0] + p[1] + p[2]) / (b[0] + b[1] + b[2] + 1e-3f); const float lo = b[0] + b[1] + b[2] < 330 ? .1f : c->peel ? .68f : .5f; if (r < lo || r > 1.06f) return 0;      /* em fundo escuro a sombra chega perto do preto */
     for (int k = 0; k < 3; k++) if (fabsf((float)p[k] - r * b[k]) > 7) return 0;
-    if (c->peel) return r > .68f; const int x = (int)(i % (size_t)c->w), y = (int)(i / (size_t)c->w), x0 = x > 1 ? x - 2 : x, x1 = x + 2 < c->w ? x + 2 : x, y0 = y > 1 ? y - 2 : y, y1 = y + 2 < c->h ? y + 2 : y; const size_t w = (size_t)c->w;
+    if (c->peel) return 1; const int x = (int)(i % (size_t)c->w), y = (int)(i / (size_t)c->w), x0 = x > 1 ? x - 2 : x, x1 = x + 2 < c->w ? x + 2 : x, y0 = y > 1 ? y - 2 : y, y1 = y + 2 < c->h ? y + 2 : y; const size_t w = (size_t)c->w;
     return fabsf(ob_lum(c, (size_t)y * w + (size_t)x0) - ob_lum(c, (size_t)y * w + (size_t)x1)) < 13 && fabsf(ob_lum(c, (size_t)y0 * w + (size_t)x) - ob_lum(c, (size_t)y1 * w + (size_t)x)) < 13;
 }
 static void ob_push(ObCut *c, size_t i) { if (!c->out[i] && ob_shade(c, i)) { c->out[i] = 1; c->st[c->top++] = (int)i; } }
