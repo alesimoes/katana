@@ -2,9 +2,9 @@
 
 The module `studio_world` and its tool `StudioWorld`. It makes one GLB of a place: terrain, streets, buildings with rooms, exact collision, all checked to human scale.
 
-**The code lays the place out; the look comes from your files.** Terrain, streets and walls get photo textures or materials made by the module `studio_materials`. Trees, cars, lamps,
-furniture and whole buildings come from realistic `.glb` or `.gltf` files given in `models`. A kind with no file is a **plain test shape**, good for collision and for testing, not for a
-finished game; the answer names every kind that is still plain.
+**Outdoors, the code lays the place out and the look comes from your files.** Terrain, streets and walls get photo textures or materials made by the module `studio_materials`. Trees, cars,
+street lamps and whole buildings come from realistic `.glb` or `.gltf` files given in `models`. A kind with no file is a **plain test shape**, good for collision and for testing, not for a
+finished game; the answer names every kind that is still plain. **Inside a building asked alone, the furniture is made here** (see below); a file in `models` still replaces any piece.
 
 ```json
 {"kind":"city","size":[130,0,70],"storeys":4,
@@ -39,13 +39,28 @@ these fails with the key and a value that works.
 | `style` | `modern` (dark window boxes, wood slats by the door, concrete canopy, floor-to-ceiling windows with glass guards), `classic` (surrounds, shutters, quoins, cornice, porch with columns, tiled roof), `brick` (brick, stone lintels and sills, pilasters, steel awning), `plain` (the bare box of the cities). Without it, chosen by the seed |
 | `roof` | `flat` or `pitched` (house) |
 | `color` | `white`, `cream`, `ochre`, `rose`, `blue`, `green`, `grey`, `brick` |
-| `rooms` | house and shop: `["living","kitchen","bathroom"]`, the first at the front, or one list per storey (same count per column): `living kitchen bedroom bathroom office storage shop` |
+| `rooms` | house and shop: `["living","kitchen","bathroom"]`, the first at the front, or one list per storey, each with its own walls: `living dining kitchen laundry bedroom closet bathroom office storage shop` |
 
 The facade is added by `src/body/world_facade.c`: plinth, bands, window surrounds, mullions, entry steps and cover, downpipes, roof tiles one by one, gutters, chimney. Thin parts are
-seen but do not collide. Inside: baseboards, door casings; each door is its own node, with raised panels and a handle. In the preview, `views` also takes a free camera
+seen but do not collide. Each door is its own node, with raised panels and a handle. In the preview, `views` also takes a free camera
 `{"eye":[x,y,z],"at":[x,y,z],"fov":70}` and `"cut": height` removes what is above, to see the rooms. The root of the `.glb` says, in `extras.world` (metres, Y up): `rooms` (type and floor of
 each room, stairs left out), `spaces` (every space, stairs and elevator included: type, x0, x1, floor, ceiling, z0, z1) and `openings` (`door window void shopwindow entry lift`, and two opposite corners in the middle
 of the wall). From them `katana studio fivem --kind interior` makes a FiveM interior: [`fivem-interior.md`](fivem-interior.md).
+
+### Inside
+
+- **Plan** (`world_plan.c`): each kind of room has a smallest and a largest depth (`g_wr_min`, `g_wr_max`). A slot deeper than that is split, and the rest becomes a room that goes with it:
+  living gets dining, kitchen gets laundry, bedroom gets a closet or a second bathroom. So a large house has **more rooms than the list asked for**. Living and dining open to each other.
+- **Furniture** (`world_items.c`, over the shapes of `world_shape.c`): 30 pieces modelled here with rounded edges, cushions, draped cloth, turned and bent parts: sofa, armchair, coffee table, TV unit,
+  bookcase, bed, nightstand, wardrobe, dresser, dining table with chairs, sideboard, kitchen run with sink, range, hood and fridge, island, washer and dryer, basin, toilet, shower, bathtub, desk, clothes rack, shelves,
+  lamps, plants, rugs. One palette per building. What is seen does not collide; each piece has a few invisible boxes that do.
+- **Arrangement** (`world_rooms.c`): a rule per kind of room (sofa faces the TV, bed has its head on a wall and a nightstand each side, sink looks for the window). A place is accepted only if it keeps the
+  front of every door free, covers no window, and a person can still walk between all doors and to the front of each piece.
+- **Finish**: baseboards, crown moulding or a shadow cove (modern), wainscot in corridor and dining, floor and wall tiles one by one, accent wall, curtains, pictures, switches. Stairs have wood treads, white risers, balusters and a handrail.
+- **Lights**: every lamp is a point light in the file (`KHR_lights_punctual`, candela, with a range), and its shade or bulb glows (`KHR_materials_emissive_strength`). Many engines limit how many
+  lights are active at once; a two-storey house has dozens, so choose the near ones or bake them.
+
+Cities, hillsides and farms use the same plans and arrangement with simple shapes and no finish.
 
 **Triangles.** There is no limit unless the request gives one (`max_tris`), and it counts only the shapes made here, never your models. With a limit, the generator takes detail away
 until it fits: round shapes first, then how many buildings have rooms, then furniture. The answer says how many buildings can be entered.

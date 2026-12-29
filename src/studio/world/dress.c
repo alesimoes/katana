@@ -185,9 +185,13 @@ static const WdSurf g_wd_surf[] = {
     {"plaster", "wall", "plaster", "#f0f0f0", 2, 1}, {"paint_white", "wall", "plaster", "#f0f0f0", 2, 1}, {"paint_cream", "wall", "plaster", "#f0f0f0", 2, 1}, {"paint_ochre", "wall", "plaster", "#f0f0f0", 2, 1}, {"paint_rose", "wall", "plaster", "#f0f0f0", 2, 1},
     {"paint_blue", "wall", "plaster", "#f0f0f0", 2, 1}, {"paint_green", "wall", "plaster", "#f0f0f0", 2, 1}, {"paint_grey", "wall", "plaster", "#f0f0f0", 2, 1},
     {"brick", "brick", "brick", NULL, 1, 0}, {"hollow_clay_block", "block", "brick", "#b4633a", 2, 0}, {"floor_tile", "floor", "marble", "#d8d2c6", 1.2, 0}, {"roof_tile", "roof", "scales", "#a4502e", 2.2, 0}, {"zinc_sheet", "metal_roof", "painted_metal", "#a9adb0", 2, 0},
-    {"wood_floor", "wood_floor", "planks", NULL, 1.2, 0}, {"wood", "wood", "wood", NULL, 0.8, 0}, {"dark_wood", "wood", "wood", "#4a2f1e", 0.8, 0}, {"barn_wood", "barn", "planks", "#7a2a20", 1.2, 0}, {"painted_metal", "metal", "painted_metal", "#3a4144", 1, 0},
+    {"wood_floor", "wood_floor", "parquet", NULL, 1.2, 0}, {"wood", "wood", "wood", NULL, 0.8, 0}, {"dark_wood", "wood", "wood", "#4a2f1e", 0.8, 0}, {"barn_wood", "barn", "planks", "#7a2a20", 1.2, 0}, {"painted_metal", "metal", "painted_metal", "#3a4144", 1, 0},
     {"rebar", "rust", "rust", NULL, 1, 0}, {"fabric", "fabric", "cotton", "#5b6478", 0.1, 0}, {"linen", "linen", "cotton", "#d9d3c5", 0.1, 0}, {"rubber", "rubber", "rubber", NULL, 0.3, 0}, {"bark", "bark", "bark", NULL, 0.6, 0},
     {"sand", "sand", "sand", NULL, 1.5, 0},
+    {"wall_inside", "inner_wall", "wall_paint", "#f0f0f0", 1.5, 1}, {"wall_sage", "inner_wall", "wall_paint", "#f0f0f0", 1.5, 1}, {"wall_dusk_blue", "inner_wall", "wall_paint", "#f0f0f0", 1.5, 1}, {"wall_clay", "inner_wall", "wall_paint", "#f0f0f0", 1.5, 1}, {"ceiling", "ceiling", "wall_paint", "#f2f2f2", 1.5, 1},
+    {"oak", "oak", "timber", "#b98d5f", 0.8, 0}, {"walnut", "walnut", "timber", "#6e4a33", 0.8, 0}, {"countertop", "countertop", "marble", "#e6e3dd", 1.3, 0}, {"porcelain_tile", "tiles", "marble", "#c9c3b8", 1.7, 0}, {"leather_camel", "leather", "leather", "#9a6238", 0.4, 0},
+    {"upholstery_grey", "upholstery", "cotton", "#f0f0f0", 0.16, 1}, {"upholstery_teal", "upholstery", "cotton", "#f0f0f0", 0.16, 1}, {"cloth_terracotta", "upholstery", "cotton", "#f0f0f0", 0.16, 1}, {"cloth_mustard", "upholstery", "cotton", "#f0f0f0", 0.16, 1}, {"cloth_navy", "upholstery", "cotton", "#f0f0f0", 0.16, 1},
+    {"cloth_white", "upholstery", "cotton", "#f0f0f0", 0.16, 1}, {"curtain", "curtain", "cotton", "#f0f0f0", 0.12, 1}, {"rug_ivory", "rug", "cotton", "#f0f0f0", 0.3, 1}, {"rug_charcoal", "rug", "cotton", "#f0f0f0", 0.3, 1},
 };
 typedef struct { const WdSurf *s; int mat; double tile, mean[3]; } WdTex;
 /* fotos do usuario: pasta com diff/color, nor e rough (nomes usuais), usadas como estao, sem recomprimir */
@@ -281,7 +285,7 @@ static StMake g_wd_scene = world_make;      /* quem faz a cena sem textura: worl
 static int wd_make1(const StAsk *ask, StGot *got, WdJob *w) {
     const char *s = ask->spec && ask->spec[0] ? ask->spec : "{}"; MtlJ *spec = mtl_jparse(s, strlen(s)); if (!spec || spec->t != 'o') { mtl_next("write {\"kind\":\"city\"}"); return mtl_fail("the description is not a JSON object"); }
     const int px = mtl_px(spec, 1024), plain = mtl_jnum(spec, "plain", 0) != 0; if (!px || !wd_models(w, spec)) return 0;
-    MTL_FOR(t, spec, "textures") { int ok = 0; for (size_t k = 0; k < sizeof g_wd_surf / sizeof *g_wd_surf; k++) ok |= !strcmp(g_wd_surf[k].group, t->k); if (!ok) { mtl_next("use grass, soil, dirt_road, rock, sand, asphalt, sidewalk, curb, concrete, wall, brick, block, floor, roof, metal_roof, wood_floor, wood, metal, bark"); return mtl_fail("textures.%.40s is not a surface of a scene", t->k); } }
+    MTL_FOR(t, spec, "textures") { int ok = 0; for (size_t k = 0; k < sizeof g_wd_surf / sizeof *g_wd_surf; k++) ok |= !strcmp(g_wd_surf[k].group, t->k); if (!ok) { mtl_next("use grass, soil, dirt_road, rock, sand, asphalt, sidewalk, curb, concrete, wall, brick, block, floor, roof, metal_roof, wood_floor, wood, metal, bark, inner_wall, ceiling, oak, walnut, countertop, tiles, leather, upholstery, curtain, rug"); return mtl_fail("textures.%.40s is not a surface of a scene", t->k); } }
     StGot in; StAsk raw = *ask; raw.out = w->tmp; snprintf(w->tmp, sizeof w->tmp, "%s.part", ask->out); if (!g_wd_scene(&raw, &in)) { *got = in; return 0; }
     int dressed = 0, done[WG_N] = {0}, left[WG_N] = {0}, nl = 0; WdTex list[sizeof g_wd_surf / sizeof *g_wd_surf];
     if (!mtl_glb_read(w->tmp, &w->g)) return 0;
@@ -291,7 +295,7 @@ static int wd_make1(const StAsk *ask, StGot *got, WdJob *w) {
     for (int i = 0; i < w->nmd; i++) if (w->md[i].used) mt += w->md[i].tris;
     sb_f(&b, "%s", in.note); if (dressed) sb_f(&b, "; %d textured surfaces", dressed);
     for (int k = 0; k < WG_N; k++) if (done[k]) { sb_f(&b, "%s%d %s", nd++ ? ", " : "\nyour models: ", done[k], wd_kind_name(k)); } if (nd) sb_f(&b, " (%ld different triangles)", mt);
-    for (int k = 0; k < WG_N; k++) if (left[k] && (k < WG_HOUSE || k > WG_BARN)) sb_f(&b, "%s%d %s", npl++ ? ", " : "\nplain test shapes, not final: ", left[k], wd_kind_name(k)); if (npl) sb_f(&b, "; give realistic files in models");
+    for (int k = 0; k < WG_N; k++) if (left[k] && (k < WG_HOUSE || (k > WG_BARN && !g_wo_fine))) sb_f(&b, "%s%d %s", npl++ ? ", " : "\nplain test shapes, not final: ", left[k], wd_kind_name(k)); if (npl) sb_f(&b, "; give realistic files in models");
     snprintf(got->note, sizeof got->note, "%s", b.p); free(b.p); return 1;
 }
 static int wd_make_by(StMake scene, const StAsk *ask, StGot *got) {

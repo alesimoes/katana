@@ -65,11 +65,11 @@ static size_t fg_yft(const char *path, const char *name, const FvSrc *g, const F
     for (int L = 0; L < 8; L++) for (int i = 0; i < all[L].n; i++) { out->geos++; out->tris += all[L].g[i].ni / 3; out->verts += all[L].g[i].nv; } out->groups = ng; out->childs = nc;
     out->bytes = fr_save(&r, 162, path, err, cap); fr_free(&r); free(grp); free(use); return out->bytes;
 }
-typedef struct { const FvSkel *k; const float (*li)[4]; int nl; } FgMore;      /* osso da porta; lampadas do comodo: posicao e alcance */
+typedef struct { const FvSkel *k; const float (*li)[5]; int nl; } FgMore;      /* osso da porta; lampadas do comodo: posicao, alcance e forca */
 static void fg_lights(FrOut *r, int d, const FgMore *m) {      /* pontos de luz que so valem dentro do interior, acesos o dia todo */
     if (!m->nl) return; const int b = fr_new(r, 0xA8 * (size_t)m->nl, 0); fr_list(r, d, 0xB0, b, 0, m->nl);
     for (int i = 0; i < m->nl; i++) {
-        const size_t o = 0xA8 * (size_t)i; const float dir[3] = {0, 0, -1}, tan[3] = {1, 0, 0}, one[3] = {1, 1, 1}; fr_v3(r, b, o + 8, m->li[i]); fr_u8(r, b, o + 0x18, 255); fr_u8(r, b, o + 0x19, 236); fr_u8(r, b, o + 0x1A, 210); fr_f(r, b, o + 0x1C, 4); fr_u32(r, b, o + 0x20, 1); fr_u8(r, b, o + 0x26, 1); fr_u32(r, b, o + 0x28, 0xFFFFFF); fr_f(r, b, o + 0x2C, m->li[i][3]); fr_f(r, b, o + 0x30, 8); fr_v3(r, b, o + 0x34, dir);
+        const size_t o = 0xA8 * (size_t)i; const float dir[3] = {0, 0, -1}, tan[3] = {1, 0, 0}, one[3] = {1, 1, 1}; fr_v3(r, b, o + 8, m->li[i]); fr_u8(r, b, o + 0x18, 255); fr_u8(r, b, o + 0x19, 236); fr_u8(r, b, o + 0x1A, 210); fr_f(r, b, o + 0x1C, m->li[i][4]); fr_u32(r, b, o + 0x20, 1); fr_u8(r, b, o + 0x26, 1); fr_u32(r, b, o + 0x28, 0xFFFFFF); fr_f(r, b, o + 0x2C, m->li[i][3]); fr_f(r, b, o + 0x30, 8); fr_v3(r, b, o + 0x34, dir);
         fr_f(r, b, o + 0x50, 1); fr_f(r, b, o + 0x58, 1); fr_f(r, b, o + 0x60, 1); fr_f(r, b, o + 0x68, .01); fr_f(r, b, o + 0x70, .1); fr_v3(r, b, o + 0x74, dir); fr_v3(r, b, o + 0x80, tan); fr_f(r, b, o + 0x8C, 45); fr_f(r, b, o + 0x90, 60); fr_v3(r, b, o + 0x94, one);
     }
 }

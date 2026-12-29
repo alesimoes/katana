@@ -35,7 +35,8 @@ the room). The `.glb` has to be made by this version, which writes `extras.world
 - **Portals.** One per opening between two different spaces, in the middle of the wall. To the street always from the room to limbo. Flags 0.
 - **Doors.** Attached to the portal of their opening. Elevator doors do not move.
 - **Collision.** The solids of `extras.world.colliders`, with the material of each surface. Faces that look up carry the number of the room; walls and ceilings carry 0.
-- **Lights.** One point of light per 5 m of ceiling (at most 4 per storey), inside only, all day: without them an interior is black. Strength and reach are starting values.
+- **Lights.** The lamps of the `.glb` (`KHR_lights_punctual`), each in its room: those of one chandelier become one, at most 16 per room, the strongest. A room without lamps gets one point of light per 5 m of
+  ceiling (at most 4 per storey). The strength of a room is the same in both cases, shared by how strong each lamp is. Inside only, all day: without them an interior is black. Strength and reach are starting values.
 
 ## What the check looks at
 
@@ -69,7 +70,8 @@ After `make` it also puts all the pieces back in place and compares surface area
 - That the world around does not pass through the building: an occluder or a building of the map at that place has to be removed by hand.
 - Portal flag 6 (hide when the door is closed) is off: on, it saves drawing, but a door that does not move would leave the room invisible.
 
-A house with many materials has a `.ytd` above 16 MB in memory (43 MB in the largest one made here): the check warns, and players may see the textures late.
+**Textures.** One `.ytd` for the whole building, kept under 16 MB of video memory. The size of each texture comes from how many metres it covers, so a cloth that repeats every 16 cm does not take the space of a wall; the
+number of points per metre (up to 1024) goes down until all fit, and `make` says it. Relief and gloss get half the points of the color. The color of a material multiplies its image, because the shaders of the game have no place for it.
 
 Not made: elevators that work, entity sets, mirrors, sound of the rooms (audio occlusion), a lighter copy of the outside for distance.
 

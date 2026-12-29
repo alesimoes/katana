@@ -9,13 +9,14 @@ typedef struct { FvSrc s; float lo[3], hi[3]; int lift; } FviLeaf;
 typedef struct { int leaf, hole; float at[3], yaw; } FviDoor;
 typedef struct { float p[3][3]; uint64_t mat; } FviTri;
 typedef struct { FviTri *t; int n, cap; } FviTris;
+typedef struct { float p[3], range, cd; int room; } FviLamp;      /* lampada do .glb (KHR_lights_punctual) */
 typedef struct {
-    FvSrc g, part[FVM_ROOMS]; FviRoom r[FVM_ROOMS]; int nr; FviHole *h; int nh; FviLeaf leaf[64]; int nl; FviDoor *d; int nd; FviTris col[FVM_ROOMS]; float spawn[3], lo[3], hi[3]; double area;
+    FvSrc g, part[FVM_ROOMS]; FviRoom r[FVM_ROOMS]; int nr; FviHole *h; int nh; FviLeaf leaf[64]; int nl; FviDoor *d; int nd; FviTris col[FVM_ROOMS]; FviLamp *la; int nla; float spawn[3], lo[3], hi[3]; double area;
 } FviPlan;
 typedef struct { double x, y, z, yaw; } FviAt;      /* yaw em radianos */
 typedef struct { FvVx v[16]; int n, room; } FviPoly;
 #define FVI_POLYS 2048
-static void fvi_free(FviPlan *p) { for (int i = 0; i < FVM_ROOMS; i++) { p->part[i].m = NULL; fs_free(&p->part[i]); free(p->col[i].t); } for (int i = 0; i < p->nl; i++) { p->leaf[i].s.m = NULL; fs_free(&p->leaf[i].s); } fs_free(&p->g); free(p->h); free(p->d); memset(p, 0, sizeof *p); }
+static void fvi_free(FviPlan *p) { for (int i = 0; i < FVM_ROOMS; i++) { p->part[i].m = NULL; fs_free(&p->part[i]); free(p->col[i].t); } for (int i = 0; i < p->nl; i++) { p->leaf[i].s.m = NULL; fs_free(&p->leaf[i].s); } fs_free(&p->g); free(p->h); free(p->d); free(p->la); memset(p, 0, sizeof *p); }
 static double fvi_area(const float *a, const float *b, const float *c) { float u[3], w[3], n[3]; for (int k = 0; k < 3; k++) { u[k] = b[k] - a[k]; w[k] = c[k] - a[k]; } f3_cross(u, w, n); return sqrtf(f3_dot(n, n)) / 2; }
 static void fvi_zero(float *lo, float *hi) { for (int k = 0; k < 3; k++) { lo[k] = 1e9f; hi[k] = -1e9f; } }
 static void fvi_wide(float *lo, float *hi, const float *p) { for (int k = 0; k < 3; k++) { lo[k] = fminf(lo[k], p[k]); hi[k] = fmaxf(hi[k], p[k]); } }
@@ -141,12 +142,22 @@ static void fvi_door(FviPlan *p, const FvModel *m, int node, FvSay *s) {      /*
     for (d->leaf = 0; d->leaf < p->nl; d->leaf++) if (p->leaf[d->leaf].lift == o.lift && fvi_same(&p->leaf[d->leaf].s, &o.s)) { fs_free(&o.s); p->nd++; return; }
     if (p->nl == 64) { fv_say(s, 2, "more than 64 different doors"); fs_free(&o.s); return; } o.s.nm = p->g.nm; o.s.m = p->g.m; p->leaf[p->nl++] = o; p->nd++;
 }
+/* as lampadas do arquivo, cada uma na sua sala; as do mesmo lustre (a menos de 0,7 m) viram uma */
+static void fvi_lamps(FviPlan *p, const FvModel *m, const StJ *r) {
+    const StJ *no = sj_get(r, "nodes"), *li = sj_get(sj_get(sj_get(r, "extensions"), "KHR_lights_punctual"), "lights"); p->la = calloc((size_t)m->nn + 1, sizeof *p->la); if (!p->la) abort(); int i = 0;
+    for (const StJ *q = no ? no->kid : NULL; q && i < m->nn; q = q->next, i++) {
+        const StJ *x = sj_get(sj_get(sj_get(q, "extensions"), "KHR_lights_punctual"), "light"), *l = x ? sj_at(li, (int)x->n) : NULL, *v; if (!l) continue; const FvXf w = fx_node(m->n[i].m); const int room = fvi_where(p, w.t); if (!room) continue;
+        const float cd = (v = sj_get(l, "intensity")) ? (float)v->n : 1, range = (v = sj_get(l, "range")) ? (float)v->n : 6; int j = 0; if (cd <= 0) continue;
+        for (; j < p->nla; j++) { const float d[3] = {p->la[j].p[0] - w.t[0], p->la[j].p[1] - w.t[1], p->la[j].p[2] - w.t[2]}; if (p->la[j].room == room && f3_dot(d, d) < .49f) break; }
+        FviLamp *a = &p->la[j]; if (j == p->nla) { p->nla++; memcpy(a->p, w.t, 12); a->room = room; } else for (int k = 0; k < 3; k++) a->p[k] += (w.t[k] - a->p[k]) * cd / (a->cd + cd); a->cd += cd; a->range = fmaxf(a->range, range);
+    }
+}
 static int fvi_load(const char *glb, FviPlan *p, FvSay *s) {
     memset(p, 0, sizeof *p); FvModel m; if (!fv_load(glb, &m, s)) return 0; size_t n; char *f = stu_slurp(glb, &n), er[200] = ""; StJ *r = f ? sj_parse(f + 20, sg_u32((const uint8_t *)f + 12), er, sizeof er) : NULL; const StJ *no = sj_get(r, "nodes"), *w = NULL; const int bad = s->bad;
     for (const StJ *q = no ? no->kid : NULL; q && !w; q = q->next) w = sj_get(sj_get(q, "extras"), "world");
     if (!sj_len(sj_get(w, "spaces"))) fv_say(s, 2, "this .glb does not say where its rooms are: an interior starts from a building of StudioWorld (katana studio part house, shop, apartments or barn; one made by an older version has to be made again)");
     else if (fvi_rooms(p, sj_get(w, "spaces"), s) && fs_load(glb, NULL, 0, 1, &p->g, s)) {
-        fvi_holes(p, sj_get(w, "openings")); p->d = calloc((size_t)m.nn + 1, sizeof *p->d); FviPoly *buf = malloc(FVI_POLYS * sizeof *buf); if (!p->d || !buf) abort(); fvi_zero(p->lo, p->hi); for (int i = 0; i < FVM_ROOMS; i++) { p->part[i].m = p->g.m; p->part[i].nm = p->g.nm; }
+        fvi_lamps(p, &m, r); fvi_holes(p, sj_get(w, "openings")); p->d = calloc((size_t)m.nn + 1, sizeof *p->d); FviPoly *buf = malloc(FVI_POLYS * sizeof *buf); if (!p->d || !buf) abort(); fvi_zero(p->lo, p->hi); for (int i = 0; i < FVM_ROOMS; i++) { p->part[i].m = p->g.m; p->part[i].nm = p->g.nm; }
         int *mat = calloc((size_t)p->g.nm + 1, sizeof *mat); if (!mat) abort(); for (int i = 0; i < p->g.nm; i++) mat[i] = fvi_surface(sj_s(sj_get(sj_at(sj_get(r, "materials"), i), "extras"), "surface", ""));
         for (int i = 0; i < p->g.np; i++) {
             const FvPrim *q = &p->g.p[i]; for (uint32_t v = 0; v < q->nv; v++) fvi_wide(p->lo, p->hi, q->v[v].p); if (!strncmp(m.n[q->node].name, "door_", 5)) continue; fvi_split(p, q, buf);
@@ -163,18 +174,36 @@ static int fvi_load(const char *glb, FviPlan *p, FvSay *s) {
 /* ---- gravacao ---- */
 static void fvi_put_quat(FvmEnt *e, double yaw, int inverse) { e->rot[0] = e->rot[1] = 0; e->rot[2] = (float)(sin(yaw / 2) * (inverse ? -1 : 1)); e->rot[3] = (float)cos(yaw / 2); }      /* o interior guarda o giro como e; qualquer outro objeto, o inverso */
 static void fvi_ball(FvmArch *a) { float d = 0; for (int k = 0; k < 3; k++) { a->c[k] = (a->lo[k] + a->hi[k]) / 2; d += (a->hi[k] - a->c[k]) * (a->hi[k] - a->c[k]); } a->rad = sqrtf(d); }
+/* um dicionario so para a casa toda, ate 16 MB na placa: o tamanho de cada textura sai de quantos metros ela cobre (um tecido que se repete a
+ * cada 16 cm nao precisa dos pontos de uma parede), e a densidade desce ate caber. Relevo e brilho ficam com a metade da cor */
+static void fvi_fit(const FviPlan *p, const FvUse *u, FvTexs *tx, FvSay *s) {
+    double *m = calloc((size_t)tx->n + 1, sizeof *m); int *w = calloc((size_t)tx->n + 1, sizeof *w), *h = calloc((size_t)tx->n + 1, sizeof *h); if (!m || !w || !h) abort();
+    for (int i = 0; i < p->g.nm; i++) {
+        double a = 0, b = 0; for (int j = 0; j < p->g.np; j++) if (p->g.p[j].mat == i) { const FvPrim *q = &p->g.p[j]; for (uint32_t t = 0; t + 2 < q->ni; t += 3) { const FvVx *x = &q->v[q->ix[t]], *y = &q->v[q->ix[t + 1]], *z = &q->v[q->ix[t + 2]]; a += fvi_area(x->p, y->p, z->p); b += fabs((double)(y->uv[0] - x->uv[0]) * (z->uv[1] - x->uv[1]) - (double)(y->uv[1] - x->uv[1]) * (z->uv[0] - x->uv[0])) / 2; } }
+        const char *n[3] = {u[i].diff, u[i].bump, u[i].spec}; const double len = b > 1e-9 ? sqrt(a / b) : 0; for (int k = 0; k < 3; k++) { const int t = a > 0 && n[k][0] ? ft_find(tx, n[k]) : -1; if (t >= 0) m[t] = fmax(m[t], len); }
+    }
+    double size = 0, was = 0, d = 1024; for (int go = 0; go < 24; go++, d *= .84) {
+        size = was = 0; for (int i = 0; i < tx->n; i++) { const FvTex *t = &tx->t[i]; int cut = 0; const double want = d * m[i] * (t->linear ? .5 : 1); if (m[i] > 0) while ((t->w >> (cut + 1)) >= 64 && (t->h >> (cut + 1)) >= 64 && (t->w >> cut) > want * 1.42) cut++; w[i] = t->w >> cut; h[i] = t->h >> cut; size += (double)ft_size(w[i], h[i], t->alpha) * 4 / 3; was += (double)ft_size(t->w, t->h, t->alpha) * 4 / 3; }
+        if (size < 14.0 * (1 << 20)) break;
+    }
+    for (int i = 0; i < tx->n; i++) { FvTex *t = &tx->t[i]; if (w[i] == t->w && h[i] == t->h) continue; uint8_t *px = malloc((size_t)w[i] * (size_t)h[i] * 4); if (!px) abort(); ft_scale(t->px, t->w, t->h, px, w[i], h[i], t->linear); free(t->px); t->px = px; t->w = w[i]; t->h = h[i]; }
+    fv_say(s, 0, "textures: %d, about %.0f points per metre, %.1f MB (%.1f MB in the .glb sizes)", tx->n, d, size / 1048576, was / 1048576); free(m); free(w); free(h);
+}
 enum { FVI_DOOR = 7, FVI_DOOR_FLAGS = 1 << 17 | 1 << 26, FVI_STILL = 32, FVI_SHADOW = 0x180000 };      /* porta que gira: atributo 7, objeto dinamico, fisica de porta */
 static int fvi_write(FviPlan *p, const char *dir, const char *name, const FviAt *at, FvTexs *tx, FvSay *s) {
     char q[90], nm[40], er[200] = ""; const int bad = s->bad; FvmTypes t; memset(&t, 0, sizeof t); FvUse *u = calloc((size_t)p->g.nm + 1, sizeof *u); int *none = calloc((size_t)p->g.nm + 1, sizeof *none); t.a = calloc(FVM_ROOMS + 64, sizeof *t.a); t.e = calloc((size_t)(FVM_ROOMS + p->nd), sizeof *t.e); t.p = calloc((size_t)p->nh + 1, sizeof *t.p); if (!u || !none || !t.a || !t.e || !t.p) abort();
-    fh_uses(&p->g, name, 0, NULL, u, tx, s); snprintf(q, sizeof q, "stream/%s.ytd", name); if (!ft_dict(tx, stu_path(dir, q), er, sizeof er)) fv_say(s, 2, "%s: %s", q, er);
+    fh_uses(&p->g, name, 0, NULL, u, tx, s); fvi_fit(p, u, tx, s); snprintf(q, sizeof q, "stream/%s.ytd", name); if (!ft_dict(tx, stu_path(dir, q), er, sizeof er)) fv_say(s, 2, "%s: %s", q, er);
     float big = 0; for (int k = 0; k < 3; k++) big += (p->hi[k] - p->lo[k]) * (p->hi[k] - p->lo[k]); big = sqrtf(big) / 2; const float near = fminf(150, 40 + 2 * big), far = fmaxf(150, fminf(500, 40 * big)); const uint32_t id = fr_hash(name); size_t bytes = 0; int files = 0, lights = 0;
     for (int i = 0; i < p->nr + p->nl; i++) {      /* a casca, as salas, as portas */
         const int leaf = i - p->nr; FvSrc *g = leaf >= 0 ? &p->leaf[leaf].s : &p->part[i]; if (!g->np) continue; if (leaf >= 0) snprintf(nm, sizeof nm, "%s_d%d", name, leaf + 1); else if (i) snprintf(nm, sizeof nm, "%s_r%d", name, i); else snprintf(nm, sizeof nm, "%s_ext", name);
-        const FviRoom *r = &p->r[i < p->nr ? i : 0]; float o[3] = {0}, li[16][4]; FgMore more; memset(&more, 0, sizeof more); if (leaf < 0 && i) { o[0] = (r->lo[0] + r->hi[0]) / 2; o[1] = (r->lo[1] + r->hi[1]) / 2; o[2] = r->lo[2]; }
+        const FviRoom *r = &p->r[i < p->nr ? i : 0]; float o[3] = {0}, li[16][5]; FgMore more; memset(&more, 0, sizeof more); if (leaf < 0 && i) { o[0] = (r->lo[0] + r->hi[0]) / 2; o[1] = (r->lo[1] + r->hi[1]) / 2; o[2] = r->lo[2]; }
         for (int j = 0; j < g->np; j++) for (uint32_t v = 0; v < g->p[j].nv; v++) for (int k = 0; k < 3; k++) g->p[j].v[v].p[k] -= o[k];
-        if (leaf < 0 && i) {      /* uma lampada no teto a cada 5 m; na escada, uma por andar */
+        if (leaf < 0 && i) {      /* as lampadas do arquivo; sem elas, uma no teto a cada 5 m; na escada, uma por andar. A forca somada da sala e a mesma nos dois casos */
             const float w[2] = {r->hi[0] - r->lo[0], r->hi[1] - r->lo[1]}, hz = (r->hi[2] - r->lo[2]) / (float)r->levels; int c[2]; for (int k = 0; k < 2; k++) c[k] = (int)fminf(2, fmaxf(1, ceilf(w[k] / 5 - .2f)));
-            for (int l = 0; l < r->levels; l++) for (int x = 0; x < c[0]; x++) for (int y = 0; y < c[1] && more.nl < 16; y++) { float *z = li[more.nl++]; z[0] = w[0] * (((float)x + .5f) / (float)c[0] - .5f); z[1] = w[1] * (((float)y + .5f) / (float)c[1] - .5f); z[2] = hz * (float)(l + 1) - .35f; z[3] = fminf(12, fmaxf(4, 1.3f * hypotf(hypotf(w[0] / (float)c[0], w[1] / (float)c[1]) / 2, hz))); } more.li = (const float (*)[4])li; lights += more.nl;
+            float cd = 0; int at[16]; for (int l = 0; l < p->nla; l++) if (p->la[l].room == i) { int j = more.nl; if (j == 16) { for (int x = j = 0; x < 16; x++) if (p->la[at[x]].cd < p->la[at[j]].cd) j = x; if (p->la[at[j]].cd >= p->la[l].cd) continue; } else more.nl++; at[j] = l; }      /* cabem 16: ficam as mais fortes */
+            for (int j = 0; j < more.nl; j++) cd += p->la[at[j]].cd;
+            for (int j = 0; j < more.nl; j++) { const FviLamp *a = &p->la[at[j]]; for (int k = 0; k < 3; k++) li[j][k] = a->p[k] - o[k]; li[j][3] = fminf(12, fmaxf(4, a->range)); li[j][4] = 4 * (float)(c[0] * c[1] * r->levels) * a->cd / cd; }
+            if (!more.nl) for (int l = 0; l < r->levels; l++) for (int x = 0; x < c[0]; x++) for (int y = 0; y < c[1] && more.nl < 16; y++) { float *z = li[more.nl++]; z[0] = w[0] * (((float)x + .5f) / (float)c[0] - .5f); z[1] = w[1] * (((float)y + .5f) / (float)c[1] - .5f); z[2] = hz * (float)(l + 1) - .35f; z[3] = fminf(12, fmaxf(4, 1.3f * hypotf(hypotf(w[0] / (float)c[0], w[1] / (float)c[1]) / 2, hz))); z[4] = 4; } more.li = (const float (*)[5])li; lights += more.nl;
         }
         FvLod l[4]; memset(l, 0, sizeof l); fdl_make(g, NULL, 0, -1, NULL, none, &l[0]); FvSols c = {0}; FvBone bone; FvSkel sk = {&bone, 1}; const int swing = leaf >= 0 && !p->leaf[leaf].lift;
         if (leaf >= 0) { const FviLeaf *b = &p->leaf[leaf]; FviTris bt = {0}; float P[8][3]; for (int k = 0; k < 8; k++) { P[k][0] = k & 1 ? b->hi[0] : b->lo[0]; P[k][1] = k & 2 ? .025f : -.025f; P[k][2] = k & 4 ? b->hi[2] : b->lo[2]; } static const int F[12][3] = {{1, 3, 7}, {1, 7, 5}, {0, 4, 6}, {0, 6, 2}, {2, 6, 7}, {2, 7, 3}, {0, 1, 5}, {0, 5, 4}, {4, 5, 7}, {4, 7, 6}, {0, 2, 3}, {0, 3, 1}};

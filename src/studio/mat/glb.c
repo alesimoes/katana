@@ -106,8 +106,8 @@ static int mtl_acc_get(const MtlGlb *g, int i, MtlAcc *a) {
     a->p = g->bin.p + (size_t)off; return 1;
 }
 static uint32_t mtl_idx(const MtlAcc *a, int i) { const uint8_t *p = a->p + (size_t)a->stride * (size_t)i; return a->ct == 5125 ? cy_r32le(p) : a->ct == 5123 ? (uint32_t)(p[0] | p[1] << 8) : *p; }
-/* coordenadas de textura por projecao em caixa, em metros: cada triangulo usa o eixo da sua normal, entao os vertices sao separados por
- * triangulo e a textura fica do tamanho certo em qualquer malha, mesmo sem UV. prim fica sem indices. */
+/* coordenadas de textura por projecao em caixa, em metros: cada triangulo usa o eixo da sua normal, entao um vertice so se
+ * divide quando os triangulos dele olham para eixos diferentes. A textura fica do tamanho certo em qualquer malha, mesmo sem UV. */
 static int mtl_boxmap(MtlGlb *g, MtlJ *prim, const double *scale, double size_m) {
     if (mtl_jget(prim, "targets")) { mtl_next("give that mesh TEXCOORD_0, or choose another target"); return mtl_fail("a mesh with shape keys has no texture coordinates"); }
     if (mtl_jnum(prim, "mode", 4) != 4) return mtl_fail("only triangle meshes can receive a material");
@@ -117,30 +117,35 @@ static int mtl_boxmap(MtlGlb *g, MtlJ *prim, const double *scale, double size_m)
     if (ii >= 0 && !mtl_acc_get(g, ii, &I)) return 0;
     const int n = (ii >= 0 ? I.n : P.n) / 3 * 3; uint32_t *ix = mtl_alloc((size_t)n * 4); if (n < 3) return mtl_fail("the mesh has no triangles");
     for (int i = 0; i < n; i++) { ix[i] = ii >= 0 ? mtl_idx(&I, i) : (uint32_t)i; if (ix[i] >= (uint32_t)P.n) return mtl_fail("the model has an index outside its vertices"); }
-    float *uv = mtl_alloc((size_t)n * 8), *ps = mtl_alloc((size_t)n * 12);
-    for (int i = 0; i < n; i++) memcpy(ps + i * 3, P.p + (size_t)P.stride * ix[i], 12);
+    float *uv = mtl_alloc((size_t)n * 8), *ps = mtl_alloc((size_t)n * 12); uint32_t *at6 = mtl_alloc((size_t)P.n * 24), *from = mtl_alloc((size_t)n * 4), *ni = mtl_alloc((size_t)n * 4); int nv = 0;      /* at6: onde ficou o vertice em cada um dos 6 lados, + 1 */
+    memset(at6, 0, (size_t)P.n * 24);
     for (int i = 0; i < n; i += 3) {
-        double q[3][3]; for (int k = 0; k < 3; k++) for (int c = 0; c < 3; c++) q[k][c] = ps[(i + k) * 3 + c] * scale[c];
+        double q[3][3]; for (int k = 0; k < 3; k++) { float v[3]; memcpy(v, P.p + (size_t)P.stride * ix[i + k], 12); for (int c = 0; c < 3; c++) q[k][c] = v[c] * scale[c]; }
         double a[3], b[3], N[3]; for (int c = 0; c < 3; c++) { a[c] = q[1][c] - q[0][c]; b[c] = q[2][c] - q[0][c]; }
         N[0] = a[1] * b[2] - a[2] * b[1]; N[1] = a[2] * b[0] - a[0] * b[2]; N[2] = a[0] * b[1] - a[1] * b[0];
         const int ax = fabs(N[1]) >= fabs(N[0]) && fabs(N[1]) >= fabs(N[2]) ? 1 : fabs(N[0]) >= fabs(N[2]) ? 0 : 2; const double s = N[ax] < 0 ? -1 : 1;
-        for (int k = 0; k < 3; k++) { uv[(i + k) * 2] = (float)((ax == 1 ? q[k][0] : ax == 0 ? -q[k][2] * s : q[k][0] * s) / size_m); uv[(i + k) * 2 + 1] = (float)((ax == 1 ? q[k][2] * s : -q[k][1]) / size_m); }
+        for (int k = 0; k < 3; k++) {
+            uint32_t *w = &at6[(size_t)ix[i + k] * 6 + (size_t)(ax * 2 + (s < 0))];
+            if (!*w) { const int j = nv++; *w = (uint32_t)nv; from[j] = ix[i + k]; memcpy(ps + j * 3, P.p + (size_t)P.stride * ix[i + k], 12); uv[j * 2] = (float)((ax == 1 ? q[k][0] : ax == 0 ? -q[k][2] * s : q[k][0] * s) / size_m); uv[j * 2 + 1] = (float)((ax == 1 ? q[k][2] * s : -q[k][1]) / size_m); }
+            ni[i + k] = *w - 1;
+        }
     }
     MtlJ *na = mtl_jnew('o', NULL, 0);
     for (const MtlJ *c = at->c; c; c = c->next) {
         if (!strncmp(c->k, "TEXCOORD_", 9) || !strcmp(c->k, "TANGENT")) continue;
         MtlAcc A; if (!mtl_acc_get(g, (int)mtl_jval(c, -1), &A)) return 0;
         if (A.n != P.n) return mtl_fail("the attributes of the model have different lengths");
-        const int st = (A.es + 3) & ~3; uint8_t *d = mtl_alloc((size_t)st * (size_t)n); for (int i = 0; i < n; i++) memcpy(d + (size_t)st * (size_t)i, A.p + (size_t)A.stride * ix[i], (size_t)A.es);
+        const int st = (A.es + 3) & ~3; uint8_t *d = mtl_alloc((size_t)st * (size_t)nv); for (int i = 0; i < nv; i++) memcpy(d + (size_t)st * (size_t)i, A.p + (size_t)A.stride * from[i], (size_t)A.es);
         const MtlJ *old = mtl_jat(mtl_jget(g->j, "accessors"), (int)mtl_jval(c, 0)), *nm = mtl_jget(old, "normalized"); const int ct = A.ct, isn = nm && nm->s && !strcmp(nm->s, "true"); char ty[8]; snprintf(ty, sizeof ty, "%s", A.type);
-        const int v = mtl_view(g, d, (size_t)st * (size_t)n, st, 34962), id = mtl_acc(g, v, ct, n, ty, !strcmp(c->k, "POSITION") ? ps : NULL, 3);
+        const int v = mtl_view(g, d, (size_t)st * (size_t)nv, st, 34962), id = mtl_acc(g, v, ct, nv, ty, !strcmp(c->k, "POSITION") ? ps : NULL, 3);
         if (isn) mtl_jadd(mtl_jat(mtl_jget(g->j, "accessors"), id), "normalized", mtl_jnew('l', "true", 4));
         mtl_jadd(na, c->k, mtl_jn(id)); mtl_free(d);
     }
-    mtl_jadd(na, "TEXCOORD_0", mtl_jn(mtl_acc(g, mtl_view(g, uv, (size_t)n * 8, 0, 34962), 5126, n, "VEC2", NULL, 0)));
+    mtl_jadd(na, "TEXCOORD_0", mtl_jn(mtl_acc(g, mtl_view(g, uv, (size_t)nv * 8, 0, 34962), 5126, nv, "VEC2", NULL, 0)));
+    const int id = mtl_acc(g, mtl_view(g, ni, (size_t)n * 4, 0, 34963), 5125, n, "SCALAR", NULL, 0);
     at->c = na->c; at->last = na->last;
-    if (ii >= 0) { MtlJ **q = &prim->c, *prev = NULL; while (*q) { if (!strcmp((*q)->k, "indices")) { if (prim->last == *q) prim->last = prev; *q = (*q)->next; break; } prev = *q; q = &(*q)->next; } }
-    mtl_free(ix); mtl_free(uv); mtl_free(ps); return 1;
+    mtl_jset(prim, "indices", mtl_jn(id));
+    mtl_free(ix); mtl_free(uv); mtl_free(ps); mtl_free(at6); mtl_free(from); mtl_free(ni); return 1;
 }
 static int mtl_uvscale(MtlGlb *g, MtlJ *prim, double k) {      /* repete a textura k vezes sobre a UV que a malha ja tem */
     MtlJ *at = mtl_jget(prim, "attributes"); MtlAcc A; if (!mtl_acc_get(g, (int)mtl_jnum(at, "TEXCOORD_0", -1), &A)) return 0;
