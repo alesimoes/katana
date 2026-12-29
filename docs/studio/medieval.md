@@ -48,7 +48,7 @@ The scene passes the same checks as the other places ([world.md](world.md)): not
 - Surfaces are PBR sets made by the materials module: `rubble_wall ashlar daub thatch clay_tiles shingles slate_tiles flagstones oak_beam straw`, added with this module and usable in `StudioMaterial`. The user's photos replace them by group in `textures`: `castle_wall dressed_stone daub beam old_planks old_oak thatch clay_roof shingles slate_roof flagstone street earth_floor straw ironwork canvas wicker hide copperware`, besides the groups of `StudioWorld`.
 - Era pieces carry their own texture coordinates in metres, so courses follow a wall that is turned and grain follows the beam.
 - Trees and shrubs are the plants of `studio_city`; grass tufts and wheat are patches made once and repeated by reference. A file in `models` (`tree pine shrub rock tuft wheat`) replaces them.
-- `studio city shot` and the previews also draw the flames and the 16 lamps that matter most to the view, and raise the exposure indoors.
+- `studio city shot` and the previews also draw the flames and the 16 lamps that matter most to the view, raise the exposure indoors, and clean the grain of an indoor picture (the light is smoothed, the textures are not).
 
 ## Adding another age
 
@@ -62,4 +62,4 @@ An age is one row of `g_era[]` in `world_era_core.c`: folk, wall, block, timber,
 
 ## Tests
 
-`sh tools/worldtest/build.sh && tools/worldtest/worldtest` makes every kind with several seeds, compares bytes, checks the named points and the refusals. `sh tools/directortest/run.sh` plays the one-request project against a fake maker. `tools/tooltest/studio_tools.sh` calls the tool in the binary.
+`sh tools/worldtest/build.sh && tools/worldtest/worldtest` makes every kind with several seeds, compares bytes, checks the named points and the refusals. `sh tools/directortest/run.sh` plays the one-request project against a fake maker. `tools/tooltest/studio_tools.sh` calls the tool in the binary. `sh tools/eratest/build.sh` builds the tool alone, textures and pictures included, without the rest of katana.
