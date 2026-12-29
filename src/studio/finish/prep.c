@@ -35,7 +35,7 @@ static void smf_tap(const Img *im, float u, float v, int lin, float *o) {
 static float smf_alpha(const SmfHigh *h, int t, float a, float b, float c) {
     const SiModel *m = &h->m; const SiT *q = &m->T[t]; const SiMat *M = &m->M[q->mat]; const SiVx *x = &m->V[q->v[0]], *y = &m->V[q->v[1]], *z = &m->V[q->v[2]]; float al = M->base[3]; const Img *im = smf_tex(h, M->tb);
     if (im && im->alpha) { float o[4]; smf_tap(im, a * x->t[0] + b * y->t[0] + c * z->t[0], a * x->t[1] + b * y->t[1] + c * z->t[1], 0, o); al *= o[3]; }
-    if (m->has_c) al *= (a * x->c[3] + b * y->c[3] + c * z->c[3]) / 255;
+    if (m->has_c) al *= (a * x->c[3] + b * y->c[3] + c * z->c[3]) / 65535;
     if (M->alpha == 2 && strstr(M->ext, "transmission") && al > .99f) al = .35f; return al;
 }
 /* grupo por triangulo: ha gerador que marca o material inteiro como transparente; vale o que a textura diz. Uma votacao com os vizinhos tira o chuvisco */
@@ -117,38 +117,62 @@ static void smf_tidy(GeoMesh *m, SmfFix *f) {      /* solda, emendas, sentido, b
 }
 /* casca: a superficie a distancia off da malha, vista de fora. O lado de fora e o que a agua alcanca a partir da borda da grade, entao furo menor que 2 * off
  * nao deixa entrar e o miolo some; nao depende do sentido das faces nem de a malha fechar */
-typedef struct { const GeoBvh *b; GV3 o; double cell, off; int n[3]; float *d; } SmfWrap;
+typedef struct { const GeoBvh *b; GV3 o; double cell, off; int n[3]; float *d; int grid; } SmfWrap;      /* grid: o campo so existe na grade */
 static void smf_wrap_slice(void *q, int z) { SmfWrap *w = q; const int X = w->n[0], Y = w->n[1]; for (int y = 0; y < Y; y++) for (int x = 0; x < X; x++) { const double far = 1.8 * w->cell + w->off, d = geo_nearest(w->b, gv(w->o.x + x * w->cell, w->o.y + y * w->cell, w->o.z + z * w->cell), far, NULL); w->d[((size_t)z * Y + y) * X + x] = (float)((d < 0 ? far : d) - w->off); } }
+/* fecha as aberturas por onde nao passa uma bola de raio off (palhinha, tela, filigrana): fora e a uniao das bolas vazias com centro onde a agua chega.
+ * Com o peso ao quadrado, a uniao se faz um eixo por vez (envoltoria de parabolas). skin: folga, para uma folha sem espessura nao sumir */
+typedef struct { SmfWrap *w; const float *f; float *o; int ax; double skin; } SmfShut;
+static void smf_shut_line(void *q, int k) {
+    SmfShut *s = q; const int *n = s->w->n, ax = s->ax, L = n[ax], a = ax ? 0 : 1, M = n[a]; const size_t st[3] = {1, (size_t)n[0], (size_t)n[0] * n[1]}; const double c2 = s->w->cell * s->w->cell; int *v = xalloc((size_t)L, sizeof *v); double *e = xalloc((size_t)L + 1, sizeof *e), *g = xalloc((size_t)L, sizeof *g);
+    const int b = 3 - ax - a; for (int i = 0; i < M; i++) {
+        const size_t at = (size_t)i * st[a] + (size_t)k * st[b]; int m = -1; for (int x = 0; x < L; x++) g[x] = s->f[at + (size_t)x * st[ax]];
+        for (int x = 0; x < L; x++) { if (g[x] > 1e29) continue; double t = -1e30; while (m >= 0) { t = ((g[x] - g[v[m]]) / c2 + (double)x * x - (double)v[m] * v[m]) / (2. * (x - v[m])); if (t > e[m]) break; m--; } if (m < 0) t = -1e30; v[++m] = x; e[m] = t; }
+        for (int x = 0, j = 0; x < L; x++) { if (m < 0) { s->o[at + (size_t)x * st[ax]] = 1e30f; continue; } while (j < m && e[j + 1] < x) j++; s->o[at + (size_t)x * st[ax]] = (float)(g[v[j]] + c2 * (x - v[j]) * (x - v[j])); }
+    }
+    free(v); free(e); free(g);
+}
+static void smf_shut(SmfWrap *w, const uint8_t *out, double skin) {      /* w->d: distancia - off nas celulas de fora; vira o campo fechado */
+    const size_t N = (size_t)w->n[0] * w->n[1] * w->n[2]; float *a = xalloc(N, 4), *b = xalloc(N, 4); for (size_t i = 0; i < N; i++) { const double d = w->d[i] + w->off - skin; a[i] = out[i] && d > 0 ? (float)(-d * d) : 1e30f; }
+    for (int ax = 0; ax < 3; ax++) { SmfShut s = {w, a, b, ax, skin}; smf_each(w->n[ax == 2 ? 1 : 2], smf_shut_line, &s); float *t = a; a = b; b = t; }
+    for (size_t i = 0; i < N; i++) w->d[i] = a[i] > 1e29f ? (float)-w->cell : (float)si_clamp(-a[i] / (2 * w->off), -w->cell, w->cell); free(a); free(b); w->grid = 1;
+}
 static double smf_wrap_at(GV3 p, void *q) {
     const SmfWrap *w = q; const double x = (p.x - w->o.x) / w->cell, y = (p.y - w->o.y) / w->cell, z = (p.z - w->o.z) / w->cell, i = floor(x + .5), j = floor(y + .5), k = floor(z + .5);
     if (fabs(x - i) + fabs(y - j) + fabs(z - k) < 1e-4) { if (i < 0 || j < 0 || k < 0 || i >= w->n[0] || j >= w->n[1] || k >= w->n[2]) return w->cell; return w->d[((size_t)k * w->n[1] + (size_t)j) * w->n[0] + (size_t)i]; }
+    if (w->grid) {      /* entre os pontos da grade: media dos oito */
+        const int X = w->n[0], Y = w->n[1], x0 = (int)si_clamp(floor(x), 0, X - 2), y0 = (int)si_clamp(floor(y), 0, Y - 2), z0 = (int)si_clamp(floor(z), 0, w->n[2] - 2); double v = 0;
+        for (int c = 0; c < 8; c++) { const int a = c & 1, b = c >> 1 & 1, e = c >> 2; v += (a ? x - x0 : 1 - x + x0) * (b ? y - y0 : 1 - y + y0) * (e ? z - z0 : 1 - z + z0) * w->d[((size_t)(z0 + e) * Y + (size_t)(y0 + b)) * X + (size_t)(x0 + a)]; } return v;
+    }
     const double far = 1.8 * w->cell + w->off, d = geo_nearest(w->b, p, far, NULL); return (d < 0 ? far : d) - w->off;
 }
-static GeoMesh *smf_wrap(const GeoMesh *m, const GeoBvh *b, double cell, double off) {
-    GV3 lo, hi; geo_bounds(m, &lo, &hi); const double e = off + 2 * cell; SmfWrap w = {b, gv(lo.x - e, lo.y - e, lo.z - e), cell, off, {0}, NULL}; w.n[0] = (int)ceil((hi.x - lo.x + 2 * e) / cell) + 1; w.n[1] = (int)ceil((hi.y - lo.y + 2 * e) / cell) + 1; w.n[2] = (int)ceil((hi.z - lo.z + 2 * e) / cell) + 1;
+static GeoMesh *smf_wrap(const GeoMesh *m, const GeoBvh *b, double cell, double off, double skin) {      /* skin > 0: fecha o que a bola de raio off nao atravessa, e a superficie volta a skin da original */
+    GV3 lo, hi; geo_bounds(m, &lo, &hi); const double e = off + 2 * cell; SmfWrap w = {b, gv(lo.x - e, lo.y - e, lo.z - e), cell, off, {0}, NULL, 0}; w.n[0] = (int)ceil((hi.x - lo.x + 2 * e) / cell) + 1; w.n[1] = (int)ceil((hi.y - lo.y + 2 * e) / cell) + 1; w.n[2] = (int)ceil((hi.z - lo.z + 2 * e) / cell) + 1;
     const int X = w.n[0], Y = w.n[1], Z = w.n[2]; const size_t N = (size_t)X * Y * Z; if (N > 200000000) { geo_fail("the grid is too large"); return NULL; } w.d = xalloc(N, 4); smf_each(Z, smf_wrap_slice, &w);
     uint8_t *out = xalloc(N, 1); size_t *st = xalloc(N, sizeof *st), n = 0; out[0] = 1; st[n++] = 0;      /* vizinhanca igual a das arestas dos tetraedros de geo_from_field */
     while (n) { const size_t c = st[--n]; const int x = (int)(c % X), y = (int)(c / X % Y), z = (int)(c / X / Y); for (int k = 1; k < 8; k++) for (int s = -1; s < 2; s += 2) { const int i = x + s * (k & 1), j = y + s * (k >> 1 & 1), l = z + s * (k >> 2); if (i < 0 || j < 0 || l < 0 || i >= X || j >= Y || l >= Z) continue; const size_t q = ((size_t)l * Y + j) * X + i; if (out[q] || w.d[q] <= 0) continue; out[q] = 1; st[n++] = q; } }
-    for (size_t i = 0; i < N; i++) if (!out[i] && w.d[i] > 0) w.d[i] = (float)-cell; free(out); free(st);
+    for (size_t i = 0; i < N; i++) if (!out[i] && w.d[i] > 0) w.d[i] = (float)-cell; free(st); if (skin > 0) smf_shut(&w, out, skin); free(out);
     GeoMesh *r = geo_from_field(smf_wrap_at, &w, gv(w.o.x + cell, w.o.y + cell, w.o.z + cell), gv(w.o.x + (X - 1) * cell, w.o.y + (Y - 1) * cell, w.o.z + (Z - 1) * cell), cell); free(w.d); if (r && !r->nt) { geo_free(r); r = NULL; } return r;
 }
 /* encosta a casca na original: todos os vertices andam; onde uma face viraria, os dela voltam a meio caminho */
-typedef struct { GeoMesh *m; const GeoBvh *b; GV3 *to; double cell; } SmfSnap;
-static void smf_snap_job(void *q, int i) { SmfSnap *s = q; const int a = (int)((long)s->m->nv * i / 64), b = (int)((long)s->m->nv * (i + 1) / 64); for (int v = a; v < b; v++) { GeoHit h; const GV3 p = s->m->p[v]; const double d = geo_nearest(s->b, p, 3 * s->cell, &h); s->to[v] = d > 1e-9 ? gv_mad(h.p, gv_sub(p, h.p), .12 * s->cell / d) : p; } }
-static void smf_snap(GeoMesh *m, const GeoBvh *b, double cell) {
-    SmfSnap s = {m, b, GEO_NEW(GV3, m->nv), cell}; smf_each(64, smf_snap_job, &s); GV3 *p0 = GEO_NEW(GV3, m->nv), *n0 = GEO_NEW(GV3, m->nt); uint8_t *bad = GEO_NEW(uint8_t, m->nv);
+typedef struct { GeoMesh *m; const GeoBvh *b; GV3 *to; double cell, span; } SmfSnap;      /* span: quem esta mais longe cobre uma abertura fechada, e fica */
+static void smf_snap_job(void *q, int i) { SmfSnap *s = q; const int a = (int)((long)s->m->nv * i / 64), b = (int)((long)s->m->nv * (i + 1) / 64); for (int v = a; v < b; v++) { GeoHit h; const GV3 p = s->m->p[v]; const double d = geo_nearest(s->b, p, 3 * s->cell, &h); s->to[v] = d > 1e-9 ? gv_mad(h.p, gv_sub(p, h.p), .12 * s->cell / d) : p; if (s->span > 0 && d > s->span) s->to[v] = p; } }
+static void smf_snap(GeoMesh *m, const GeoBvh *b, double cell, double span) {
+    SmfSnap s = {m, b, GEO_NEW(GV3, m->nv), cell, span}; smf_each(64, smf_snap_job, &s); GV3 *p0 = GEO_NEW(GV3, m->nv), *n0 = GEO_NEW(GV3, m->nt); uint8_t *bad = GEO_NEW(uint8_t, m->nv);
     for (int t = 0; t < m->nt; t++) n0[t] = gv_norm(geo_tn(m, t)); memcpy(p0, m->p, sizeof(GV3) * (size_t)m->nv); memcpy(m->p, s.to, sizeof(GV3) * (size_t)m->nv);
     for (int it = 0; it < 6; it++) { memset(bad, 0, (size_t)m->nv); int any = 0; for (int t = 0; t < m->nt; t++) { const GV3 n = geo_tn(m, t); if (gv_dot(n, n0[t]) < 0) { any = 1; for (int k = 0; k < 3; k++) bad[m->t[t][k]] = 1; } } if (!any) break; for (int v = 0; v < m->nv; v++) if (bad[v]) m->p[v] = gv_lerp(m->p[v], p0[v], it == 5 ? 1 : .35); }
     free(p0); free(n0); free(bad); free(s.to);
 }
 /* uma malha fechada nova por parte, com a forma do que se ve; o transparente fica como esta. 0 = nao deu (m nao muda) */
-static int smf_shell(GeoMesh **pm, int np, int res, int snap) {      /* res: celulas no lado maior; snap 0: fica a folga, para as copias de longe */
+static long smf_genus(const GeoMesh *m) { const GeoCheck c = geo_check(m, 0); return c.components - c.euler / 2; }      /* alcas de uma malha fechada */
+static int smf_shell(GeoMesh **pm, int np, int res, int snap, long want, double *shut) {      /* want: triangulos que o objeto vai ter; shut: maior abertura fechada, ou 0; res: celulas no lado maior; snap 0: fica a folga, para as copias de longe */
     GeoMesh *m = *pm, *out = geo_new(); uint8_t *keep = GEO_NEW(uint8_t, m->nt); int bad = 0;
     for (int p = 0; p <= np && !bad; p++) {
         int n = 0; for (int t = 0; t < m->nt; t++) { const int solid = (m->mat[t] & 3) == SMF_SOLID; keep[t] = p == np ? !solid : solid && m->mat[t] / 4 == p; n += keep[t]; } if (!n) continue;
         GeoMesh *a = geo_copy(m); geo_keep(a, keep); geo_compact(a); if (p == np) { geo_append(out, a, NULL); geo_free(a); continue; }
-        GV3 lo, hi; geo_bounds(a, &lo, &hi); const double own = fmax(hi.x - lo.x, fmax(hi.y - lo.y, hi.z - lo.z)) / res, cell = fmax(own, geo_diag(m) / (2.5 * res)); GeoBvh *b = geo_bvh(a); GeoMesh *v = b ? smf_wrap(a, b, cell, .7 * cell) : NULL;
-        if (v) { if (snap) smf_snap(v, b, cell); for (int t = 0; t < v->nt; t++) v->mat[t] = 4 * p; smf_crumbs(v, 3 * cell, 1); geo_append(out, v, NULL); geo_free(v); } else bad = 1;
+        GV3 lo, hi; geo_bounds(a, &lo, &hi); const double own = fmax(hi.x - lo.x, fmax(hi.y - lo.y, hi.z - lo.z)) / res, cell = fmax(own, geo_diag(m) / (2.5 * res)); GeoBvh *b = geo_bvh(a); GeoMesh *v = b ? smf_wrap(a, b, cell, .7 * cell, 0) : NULL; double span = 0;
+        /* cada furo custa dezenas de triangulos e a reducao nao o desfaz: com furo demais para o orcamento, as pernas pagam pela palhinha. Fecha os miudos */
+        for (int i = 0; v && want > 0 && i < 4 && smf_genus(v) > 6 + want / 400; i++) { const double R = fmax((1.5 + i) * cell, (double[]){.006, .010, .015, .022}[i] * geo_diag(a)); GeoMesh *c = smf_wrap(a, b, cell, R, .7 * cell); if (!c) break; geo_free(v); v = c; span = 1.5 * cell; if (shut) *shut = fmax(*shut, 2 * R); }
+        if (v) { if (snap) smf_snap(v, b, cell, span); for (int t = 0; t < v->nt; t++) v->mat[t] = 4 * p; smf_crumbs(v, 8 * cell, 1); geo_append(out, v, NULL); geo_free(v); } else bad = 1;
         geo_bvh_free(b); geo_free(a);
     }
     free(keep); if (bad || !out->nt) { geo_free(out); return 0; } geo_free(m); *pm = out; return 1;

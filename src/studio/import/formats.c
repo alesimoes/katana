@@ -29,7 +29,7 @@ static int si_obj_read(const uint8_t *f, size_t n, const char *dir, SiModel *m) 
         else if (l[0] == 'f' && l[1] == ' ') {
             int first = -1, prev = -1; char *s = l + 1; if (obj < 0) obj = si_oadd(m, "model"); if (mat < 0) { SiMat x = si_mat0("default"); x.rough = 0.7f; mat = si_madd(m, x); }
             for (;;) { while (*s == ' ' || *s == '\t') s++; if (!*s) break; long a = strtol(s, &s, 10), b = 0, c = 0; if (*s == '/') { s++; if (*s != '/') b = strtol(s, &s, 10); if (*s == '/') { s++; c = strtol(s, &s, 10); } } while (*s && *s != ' ' && *s != '\t') s++;
-                a = a < 0 ? np + a : a - 1; b = b < 0 ? nu + b : b - 1; c = c < 0 ? nn + c : c - 1; if (a < 0 || a >= np) { bad++; first = -1; break; } SiVx x = si_vx0(); memcpy(x.p, P + 3 * a, 12); if (C[3 * a] >= 0) for (int k = 0; k < 3; k++) x.c[k] = (uint8_t)(si_clamp(C[3 * a + k], 0, 1) * 255 + 0.5); if (b >= 0 && b < nu) { x.t[0] = U[2 * b]; x.t[1] = 1 - U[2 * b + 1]; } else m->has_uv = 0; if (c >= 0 && c < nn) memcpy(x.n, N + 3 * c, 12); else m->has_n = 0;
+                a = a < 0 ? np + a : a - 1; b = b < 0 ? nu + b : b - 1; c = c < 0 ? nn + c : c - 1; if (a < 0 || a >= np) { bad++; first = -1; break; } SiVx x = si_vx0(); memcpy(x.p, P + 3 * a, 12); if (C[3 * a] >= 0) for (int k = 0; k < 3; k++) x.c[k] = (uint16_t)(si_clamp(C[3 * a + k], 0, 1) * 65535 + 0.5); if (b >= 0 && b < nu) { x.t[0] = U[2 * b]; x.t[1] = 1 - U[2 * b + 1]; } else m->has_uv = 0; if (c >= 0 && c < nn) memcpy(x.n, N + 3 * c, 12); else m->has_n = 0;
                 const int v = si_vadd(m, &x); if (first < 0) first = v; else if (prev != first) si_tadd(m, first, prev, v, mat, obj); prev = v; }
         }
     }
