@@ -132,6 +132,16 @@ while IFS= read -r line; do
         echo "[image $P: 64x64, 4 tokens]" >&2
         printf 'Vi a imagem %s.\n' "$(basename "$P")"
         printf '\001READY\n';;
+    *"estudio "*)
+        # uma ferramenta do estudio: o motor diz, depois do resultado, que imagens e modelos ela gravou (marcador STUDIO).
+        # Os arquivos sao os da pasta STANDIN_STUDIO/<palavra>
+        S=${line##*estudio }; S=${S%% *}
+        printf '\001TOOL StudioVehicle\t{"out":"%s"}\n' "$S"
+        printf '\001TOOLOUT StudioVehicle\tstudio vehicle: ok\n'
+        printf '\001STUDIO StudioVehicle'
+        for f in "$STANDIN_STUDIO/$S"/*.png "$STANDIN_STUDIO/$S"/*.glb; do [ -f "$f" ] && printf '\t%s' "$f"; done
+        printf '\nPronto: %s.\n' "$S"
+        printf '\001READY\n';;
     *"agende um lembrete"*)
         # o pedido acaba; depois o proprio agente comeca outro (tarefa agendada: marcador WAKE)
         printf 'Agendado.\n'

@@ -1342,3 +1342,140 @@ int runStandinTest(Backend &be, QQuickWindow *win, const QString &capDir)
     printf("%s\n", g_fail == 0 ? "PASSOU" : "FALHOU");
     return g_fail == 0 ? 0 : 1;
 }
+
+// Previas do estudio e visualizador 3D: motor de mentira que manda o marcador STUDIO, arquivos de verdade e OpenGL (Xvfb serve)
+int runStudioTest(Backend &be, QQuickWindow *win, const QString &capDir, const QString &samples, const QString &engine)
+{
+    g_ok = g_fail = 0;
+    Ctx c{win, &be, capDir};
+    be.setTestMode(true);
+    QTest::qWait(300);
+    const QDir dir(samples);
+    qputenv("STANDIN_STUDIO", dir.absolutePath().toUtf8());
+    be.start(QFileInfo(be.modelsDir() + "/Qwen4-35B-A3B-standin.gguf").fileName());
+    check(waitFor([&] { return be.ready(); }, 30000), "agente de mentira pronto");
+    auto view = [&] { return c.item("view3d"); };
+    auto eye = [&] { return view()->property("eye").value<QVector3D>(); };
+    auto drawn = [&] { return waitFor([&] { return view() && view()->property("drawn").toBool(); }, 90000); };
+    auto cards = [&] { QList<QQuickItem *> l; findAll(c.root(), "studioCard", l); return l; };
+    auto cardOf = [&](const QString &s) -> QQuickItem * { for (QQuickItem *k : cards()) if (k->property("paths").toString().contains("/" + s + "/")) return k; return nullptr; };
+    // leva os botoes do cartao para a vista antes de clicar
+    auto show = [&](QQuickItem *k) {
+        QQuickItem *lv = c.item("messageList"), *in = lv->property("contentItem").value<QQuickItem *>();
+        lv->setProperty("contentY", k->mapToItem(in, QPointF(0, k->height())).y() - lv->height() * 0.6);
+        QTest::qWait(300);
+    };
+    // cores diferentes numa faixa do meio da janela: uma tela vazia ou de uma cor so nao passa
+    auto colors = [&] { const QImage im = win->grabWindow(); QSet<QRgb> s; for (int y = im.height() / 3; y < im.height() * 2 / 3; y += 4) for (int x = im.width() / 2; x < im.width() * 5 / 6; x += 4) s.insert(im.pixel(x, y) & 0xfff0f0f0); return s.size(); };
+
+    fprintf(stderr, "-- cartao do estudio\n");
+    const QStringList sets = dir.entryList(QDir::Dirs | QDir::NoDotAndDotDot, QDir::Name);
+    check(!sets.isEmpty(), "pastas de amostra: " + sets.join(", "));
+    for (const QString &s : sets) {
+        const int n = be.messages()->count();
+        c.typeAndEnter("estudio " + s);
+        check(waitFor([&] { return be.ready() && be.messages()->count() > n + 2; }, 60000), s + ": pedido terminou");
+        int at = -1;
+        for (int i = n; i < be.messages()->count(); i++) if (be.messages()->get(i)["kind"] == "studio") at = i;
+        check(at > n && be.messages()->get(at - 1)["kind"] == "tool", s + ": cartao logo depois da acao");
+        QQuickItem *card = nullptr;
+        check(waitFor([&] { card = cardOf(s); QQuickItem *p = findItem(card, "studioPicture"); return p && p->property("status").toInt() == 1 && p->isVisible() && p->height() > 40; }, 90000), s + ": a previa aparece na conversa");
+        QTest::qWait(500);
+        c.grab("70-cartao-" + s + ".png");
+        QQuickItem *b = card ? findItem(card, "studioView3d") : nullptr;
+        check(b && b->isVisible(), s + ": botao Ver em 3D");
+        if (!b) continue;
+        c.click(b);
+        check(drawn(), s + ": o visualizador desenhou o modelo");
+        if (!view()) continue;
+        fprintf(stderr, "  %s\n", qPrintable(c.item("viewerInfo")->property("text").toString()));
+        check(colors() > 12, s + QString(": a tela tem o modelo (%1 cores)").arg(colors()));
+        c.grab("71-girar-" + s + ".png");
+        const QPoint mid = center(view());
+        QVector3D a = eye();
+        QTest::mousePress(win, Qt::LeftButton, Qt::NoModifier, mid);
+        for (int i = 1; i <= 10; i++) { QTest::mouseMove(win, mid + QPoint(i * 16, i * 4)); QTest::qWait(10); }
+        QTest::mouseRelease(win, Qt::LeftButton, Qt::NoModifier, mid + QPoint(160, 40));
+        check((eye() - a).length() > 0.05f, s + ": arrastar gira");
+        a = eye();
+        QTest::wheelEvent(win, mid, QPoint(0, 360));
+        QTest::qWait(100);
+        check((eye() - a).length() > 0.05f, s + ": a roda aproxima");
+        c.grab("72-girado-" + s + ".png");
+        c.click(c.item("viewerMode_walk"));
+        QTest::qWait(600);
+        a = eye();
+        c.grab("73-andar-" + s + ".png");
+        QTest::keyPress(win, Qt::Key_W);
+        auto walked = [&] { return std::hypot(eye().x() - a.x(), eye().z() - a.z()); };
+        waitFor([&] { return walked() > 3.f; }, 20000);
+        QTest::keyRelease(win, Qt::Key_W);
+        QTest::qWait(200);
+        const float w = walked();
+        fprintf(stderr, "  andou %.2f m, altura %.2f -> %.2f\n", double(w), double(a.y()), double(eye().y()));
+        check(w > 0.5f, s + ": W anda");
+        c.grab("74-andou-" + s + ".png");
+        c.click(c.item("viewerMode_fly"));
+        a = eye();
+        QTest::keyPress(win, Qt::Key_E);
+        waitFor([&] { return eye().y() > a.y() + 2.f; }, 20000);
+        QTest::keyRelease(win, Qt::Key_E);
+        check(eye().y() > a.y() + 0.5f, s + ": E sobe voando");
+        c.click(c.item("viewerFolder"));
+        check(QFileInfo(be.lastOpened()).isDir(), s + ": Abrir pasta: " + be.lastOpened());
+        QTest::keyClick(win, Qt::Key_Escape);
+        check(waitFor([&] { return !c.item("viewer3d"); }, 20000), s + ": Esc fecha o visualizador");
+        if (QQuickItem *x = c.item("viewerClose")) { c.click(x); QTest::qWait(500); }      // o resto do teste segue
+    }
+
+    fprintf(stderr, "-- exportar para FiveM\n");
+    if (!engine.isEmpty() && !cards().isEmpty()) {
+        const QString fake = be.katanaPath(), models = be.modelsDir();
+        be.testRedirect(engine, models);
+        for (const QString &s : sets) {
+            QQuickItem *card = cardOf(s);
+            if (!card) continue;
+            show(card);
+            const QString glb = card->property("set").toMap()["main"].toString(), kind = be.fivemKind(glb);
+            if (glb.isEmpty()) continue;
+            c.click(findItem(card, "studioView3d"));
+            check(drawn(), "visualizador de " + QFileInfo(glb).fileName());
+            c.click(c.item("viewerExport"));
+            QTest::qWait(200);
+            QQuickItem *vw = c.item("viewer3d");
+            if (kind == "interior") {
+                c.click(findItem(vw, "fivemGo"));
+                check(!be.exportBusy() && !be.exportResult()["ok"].toBool() && be.exportResult()["text"].toString().contains("lugar no mapa"), "interior sem lugar: a tela pede o lugar");
+                findItem(vw, "fivemPlace")->setProperty("text", "1520.5,3100.0,40.2,90");
+            }
+            c.click(findItem(vw, "fivemGo"));
+            check(waitFor([&] { return !be.exportBusy() && be.exportResult()["glb"] == glb; }, 300000), "exportacao terminou (" + kind + ")");
+            const QString out = be.exportResult()["folder"].toString();
+            check(be.exportResult()["ok"].toBool() && QFileInfo(out + "/fxmanifest.lua").isFile(), "recurso com fxmanifest.lua: " + out);
+            if (!be.exportResult()["ok"].toBool()) fprintf(stderr, "%s\n", qPrintable(be.exportResult()["text"].toString()));
+            QTest::qWait(300);
+            c.grab("75-fivem-" + QFileInfo(glb).completeBaseName() + ".png");
+            if (QQuickItem *b = findItem(vw, "fivemFolder"); b && b->isVisible()) { c.click(b); check(be.lastOpened() == out, "abre a pasta do recurso"); }
+            c.click(c.item("viewerClose"));
+            QTest::qWait(200);
+        }
+        be.testRedirect(fake, models);
+    }
+
+    fprintf(stderr, "-- conversa gravada\n");
+    const QString id = be.currentSessionId();
+    Session ss;
+    int saved = 0;
+    if (Sessoes::carregar(be.sessionsDir(), id, &ss)) for (const Msg &m : ss.mensagens) saved += m.papel == "studio";
+    check(saved == sets.size(), QString("a sessao guarda os %1 cartoes").arg(saved));
+    be.newChat();
+    waitFor([&] { return be.ready() && cards().isEmpty(); }, 20000);
+    check(waitFor([&] { return be.openSession(id); }, 20000), "a conversa gravada abre");
+    check(waitFor([&] { return cards().size() == sets.size(); }, 10000), "reabrir a conversa traz os cartoes de volta");
+    QFile bad(QDir::homePath() + "/ruim.glb");
+    if (bad.open(QIODevice::WriteOnly)) { bad.write("glTF nada"); bad.close(); }
+
+    fprintf(stderr, "== %d verificacoes ok, %d falhas\n", g_ok, g_fail);
+    printf("%s\n", g_fail == 0 ? "PASSOU" : "FALHOU");
+    return g_fail == 0 ? 0 : 1;
+}
