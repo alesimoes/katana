@@ -4,7 +4,7 @@ Goal (owner, 2026-12-28): katana generates a textured 3D object (GLB, ready for 
 inside the engine, in C, with no Python and no external program. The model is TRELLIS.2-4B (Microsoft, MIT), in
 `models/trellis2`.
 
-**State: under construction. No object from a photo yet.** Every stage up to a heavy mesh with one color per vertex is written
+**State: objects come out in the 512 mode (a crown from a photo, a chair from a drawn picture); the 1024 cascade has not run.** Every stage up to a heavy mesh with one color per vertex is written
 (`katana trellis generate`), and each part matches an independent numpy reference on tiny random models. With the real weights,
 what has run is the image input, the image encoder, the structure flow (on the card, 22 network calls in 264 s) and, with an
 invented structure (a sphere shell), every stage after it down to the GLB (572 s in the 512 mode; the default 1024 cascade has not run). With the structure decoder on the machine (authorized
@@ -117,10 +117,15 @@ Sparse U-Net decoder, channels 1024, 512, 256, 128, 64 with 4, 16, 8, 4, 0 ConvN
 `generate` writes `<prefix>.glb`: the heavy mesh (hundreds of thousands of triangles, holes, no UV) with `COLOR_0` (base color and
 alpha of the voxel of each vertex) and two custom attributes, `_METALLIC` and `_ROUGHNESS`. It is the input of the finishing step,
 not a game asset. The finishing (cleanup, reduction, UV, baked textures, copies for distance, collision) is `katana studio finish`
-(`docs/studio/finish.md`), written in the branch `mesh-finish` and not merged yet; nothing of it is rewritten here. Open point for
-that step: it bakes from textures, and this mesh carries its material per vertex, so either it learns to read `COLOR_0`,
-`_METALLIC` and `_ROUGHNESS`, or this module bakes from the voxels (trilinear sampling at the 3D point of each texel, as the public
-code does) once the UV exists.
+(`docs/studio/finish.md`), which reads the three attributes and bakes them into the textures. `COLOR_0` has 16 bits, because linear
+color in 8 bits shows bands in the dark. `katana studio make-object` runs the whole chain from a sentence or a photo
+(`docs/studio/make-object.md`).
+
+`generate --resume` keeps the structure, the shape latent and the material latent in `<prefix>.coords.bin`, `.shape.bin` and
+`.material.bin`, and a second call uses what is there; the caller must delete them when the photo changes. `--no-obj` skips the OBJ.
+
+`katana pull trellis2` and `katana pull dinov3` download the converted weights of the 512 mode and the image encoder (sha256 checked).
+The default 1024 mode needs two more flow models, which are not in the catalog: use `--mode 512`.
 
 ## Dependencies outside `models/trellis2`
 
@@ -220,9 +225,8 @@ is linear). One object, one seed, judged by eye: it says the chain is not grossl
    its activations for the attention kernel alone take about 2.7 GB in the current layout. The residual stream should stay on
    the card (as in FLUX) instead of travelling at each product, the cross attention keys and values can be computed once per
    stage, and the sparse decoders (F16 weights, tens of trillions of operations at 1024) run on the CPU only.
-4. Finishing: join `mesh-finish` when it is merged and settle how the per-vertex material reaches the baked textures (see "GLB output").
-5. The image encoder at 1024 on the CPU uses the simple attention (heads of 64 do not fit the card kernel).
-6. Agent tool and module prompt, once it generates.
+4. The image encoder at 1024 on the CPU uses the simple attention (heads of 64 do not fit the card kernel).
+5. Thin open objects (filigree) lose their shape in the finish.
 7. Background removal for photos without transparency and without a plain background, if the owner wants it.
 
 ## Review (2026-12-28)

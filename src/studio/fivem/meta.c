@@ -1,12 +1,22 @@
 /* ---------- studio/fivem/meta.c: os textos do recurso ----------
  * Os nomes de campos sao os que o jogo le; os valores de partida (camera, painel, som) sao de veiculos do proprio jogo. */
-typedef struct { const char *name, *label, *cls, *audio; double mass, wheel; int electric, livery, color; const FvModel *m; } FvCar;
+typedef struct { const char *name, *label, *cls, *audio; double mass, wheel; int electric, livery, color, rim, paint; const FvModel *m; } FvCar;      /* paint: 0xRRGGBB exato, ou -1 */
+/* as cores do jogo pelo numero; rgb aproximado. As foscas tem numeros proprios */
+static int fv_color(int rgb, int matte) {
+    static const struct { short n; int c; } G[] = {{0, 0x0d1116}, {1, 0x1c1d21}, {2, 0x32383d}, {3, 0x454b4f}, {4, 0x999da0}, {5, 0xc2c4c6}, {7, 0x637380}, {27, 0xc00e1a}, {28, 0xda1918}, {34, 0x7b1a22}, {36, 0xd44a17}, {37, 0xc2944f}, {38, 0xf78616}, {50, 0x122e2b}, {53, 0x155c2d}, {61, 0x222e46}, {62, 0x233155}, {64, 0x47578f}, {70, 0x0b9cf1}, {73, 0x2354a1}, {88, 0xffcf20}, {90, 0x916532}, {94, 0x503218}, {99, 0xac9975}, {107, 0xdfd5b2}, {111, 0xfffff6}, {112, 0xeaeaea}, {135, 0xf21f99}, {137, 0xdf5891}, {145, 0x621276}},
+        M[] = {{12, 0x151921}, {13, 0x1e2429}, {14, 0x999da0}, {39, 0xcf1f21}, {40, 0x732021}, {41, 0xf27d20}, {42, 0xffc91f}, {55, 0x66b81f}, {82, 0x1f2852}, {83, 0x253aa7}, {128, 0x4e6443}, {129, 0x453831}, {131, 0xfffff6}, {148, 0x6b1f7b}, {149, 0x1e1d22}};
+    long long best = 1ll << 40; int k = 0; for (size_t i = 0; i < (matte ? sizeof M / sizeof *M : sizeof G / sizeof *G); i++) { const int c = matte ? M[i].c : G[i].c, r = (c >> 16) - (rgb >> 16), g = (c >> 8 & 255) - (rgb >> 8 & 255), b = (c & 255) - (rgb & 255); const long d = 3L * r * r + 4L * g * g + 2L * b * b; if (d < best) { best = d; k = matte ? M[i].n : G[i].n; } } return k;
+}
 static void fv_manifest(StB *b, const FvCar *c) {
     sb_f(b, "fx_version 'cerulean'\ngame 'gta5'\n\nname '%s'\ndescription 'Vehicle %s'\nversion '1.0.0'\n\n", c->name, c->name);
     sb_s(b, "files {\n    'data/handling.meta',\n    'data/vehicles.meta',\n    'data/carvariations.meta',\n}\n\ndata_file 'HANDLING_FILE' 'data/handling.meta'\ndata_file 'VEHICLE_METADATA_FILE' 'data/vehicles.meta'\ndata_file 'VEHICLE_VARIATION_FILE' 'data/carvariations.meta'\n\nclient_script 'names.lua'\n");
 }
 static void fv_names(StB *b, const FvCar *c) {
-    sb_f(b, "-- nome que aparece no jogo\nAddTextEntry('%s', '", c->name); for (const char *s = c->label; *s; s++) { if (*s == '\'' || *s == '\\') sb_s(b, "\\"); if ((unsigned char)*s >= 32) sb_add(b, s, 1); } sb_s(b, "')\n");
+    sb_f(b, "-- nome que aparece no jogo\nAddTextEntry('%s', '", c->name); for (const char *s = c->label; *s; s++) { if (*s == '\'' || *s == '\\') sb_s(b, "\\"); if ((unsigned char)*s >= 32) sb_add(b, s, 1); } sb_s(b, "')\n\n");
+    sb_f(b, "-- /%s no chat poe o jogador dentro de um. Num servidor aberto, apague daqui para baixo e use o comando de veiculos do servidor\nRegisterCommand('%s', function()\n    local model = GetHashKey('%s')\n    if not IsModelInCdimage(model) then print('%s: the model is not in the game') return end\n    RequestModel(model)\n    while not HasModelLoaded(model) do Wait(0) end\n", c->name, c->name, c->name, c->name);
+    sb_s(b, "    local ped = PlayerPedId()\n    local p = GetOffsetFromEntityInWorldCoords(ped, 0.0, 5.0, 0.5)\n    local car = CreateVehicle(model, p.x, p.y, p.z, GetEntityHeading(ped), true, false)\n");
+    if (c->paint >= 0) sb_f(b, "    SetVehicleCustomPrimaryColour(car, %d, %d, %d)\n", c->paint >> 16 & 255, c->paint >> 8 & 255, c->paint & 255);
+    sb_s(b, "    SetVehicleOnGroundProperly(car)\n    SetPedIntoVehicle(ped, car, -1)\n    SetModelAsNoLongerNeeded(model)\nend, false)\n");
 }
 static void fv_vec(StB *b, const char *k, double x, double y, double z) { sb_f(b, "      <%s x=\"%.6f\" y=\"%.6f\" z=\"%.6f\" />\n", k, x, y, z); }
 static void fv_vehicles(StB *b, const FvCar *c) {
@@ -42,14 +52,19 @@ static void fv_handling(StB *b, const FvCar *c) {
 }
 /* objeto de cenario: o arquetipo e registrado por script, sem .ytyp; o comando com o nome dele poe um na frente do jogador, para olhar */
 static void fv_prop_manifest(StB *b, const char *n) { sb_f(b, "fx_version 'cerulean'\ngame 'gta5'\n\nname '%s'\ndescription 'Prop %s'\nversion '1.0.0'\n\nclient_script 'props.lua'\n", n, n); }
-static void fv_prop_script(StB *b, const char *n, const float *lo, const float *hi, double far) {
-    float c[3], d = 0; for (int k = 0; k < 3; k++) { c[k] = (lo[k] + hi[k]) / 2; d += (hi[k] - c[k]) * (hi[k] - c[k]); }
-    sb_f(b, "RegisterArchetypes(function()\n    return {\n        {\n            flags = 32,\n            bbMin = vector3(%.4f, %.4f, %.4f),\n            bbMax = vector3(%.4f, %.4f, %.4f),\n            bsCentre = vector3(%.4f, %.4f, %.4f),\n            bsRadius = %.4f,\n", lo[0], lo[1], lo[2], hi[0], hi[1], hi[2], c[0], c[1], c[2], sqrtf(d));
-    sb_f(b, "            name = '%s',\n            textureDictionary = '%s',\n            physicsDictionary = '%s',\n            assetName = '%s',\n            assetType = 'ASSET_TYPE_DRAWABLE',\n            lodDist = %.1f,\n            specialAttribute = 0\n        }\n    }\nend)\n\n", n, n, n, n, far);
-    sb_f(b, "-- /%s in the chat puts one in front of the player\nRegisterCommand('%s', function()\n    local model = GetHashKey('%s')\n    RequestModel(model)\n    while not HasModelLoaded(model) do Wait(0) end\n    local p = GetOffsetFromEntityInWorldCoords(PlayerPedId(), 0.0, %.1f, 0.0)\n    local o = CreateObject(model, p.x, p.y, p.z, true, true, false)\n    PlaceObjectOnGroundProperly(o)\n    FreezeEntityPosition(o, true)\n    SetModelAsNoLongerNeeded(model)\nend, false)\n", n, n, n, 2 + sqrtf(d));
+static void fv_prop_script(StB *b, const char *n, const FzParts *P) {
+    float D = 0; sb_f(b, "RegisterArchetypes(function()\n    return {\n");
+    for (int i = 0; i < P->n; i++) {
+        const float *lo = P->lo[i], *hi = P->hi[i]; float c[3], d = 0; char pn[80]; fz_part(n, i, pn, sizeof pn); for (int k = 0; k < 3; k++) { c[k] = (lo[k] + hi[k]) / 2; d += (hi[k] - c[k]) * (hi[k] - c[k]); } if (!i) D = sqrtf(d);
+        sb_f(b, "        {\n            flags = 32,\n            bbMin = vector3(%.4f, %.4f, %.4f),\n            bbMax = vector3(%.4f, %.4f, %.4f),\n            bsCentre = vector3(%.4f, %.4f, %.4f),\n            bsRadius = %.4f,\n", lo[0], lo[1], lo[2], hi[0], hi[1], hi[2], c[0], c[1], c[2], sqrtf(d));
+        sb_f(b, "            name = '%s',\n            textureDictionary = '%s',\n            physicsDictionary = '%s',\n            assetName = '%s',\n            assetType = 'ASSET_TYPE_DRAWABLE',\n            lodDist = %.1f,\n            specialAttribute = 0\n        }%s\n", pn, n, i ? "" : pn, pn, P->far, i + 1 < P->n ? "," : "");
+    }
+    sb_f(b, "    }\nend)\n\n-- /%s in the chat puts one in front of the player\nRegisterCommand('%s', function()\n    local model = GetHashKey('%s')\n    RequestModel(model)\n    while not HasModelLoaded(model) do Wait(0) end\n    local p = GetOffsetFromEntityInWorldCoords(PlayerPedId(), 0.0, %.1f, 0.0)\n    local o = CreateObject(model, p.x, p.y, p.z, true, true, false)\n    PlaceObjectOnGroundProperly(o)\n    FreezeEntityPosition(o, true)\n    SetModelAsNoLongerNeeded(model)\n", n, n, n, 2 + D);
+    if (P->n > 1) sb_f(b, "    for i = 2, %d do      -- the other parts of the same model, at the same point\n        local more = GetHashKey('%s_p' .. i)\n        RequestModel(more)\n        while not HasModelLoaded(more) do Wait(0) end\n        local e = CreateObject(more, p.x, p.y, p.z, true, true, false)\n        AttachEntityToEntity(e, o, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, false, false, false, false, 2, true)\n        SetModelAsNoLongerNeeded(more)\n    end\n", P->n, n);
+    sb_f(b, "end, false)\n");
 }
 static void fv_variations(StB *b, const FvCar *c) {
-    sb_f(b, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<CVehicleModelInfoVariation>\n  <variationData>\n    <Item>\n      <modelName>%s</modelName>\n      <colors>\n        <Item>\n          <indices content=\"char_array\">\n            %d\n            %d\n            0\n            156\n            0\n            0\n          </indices>\n          <liveries>\n", c->name, c->color, c->color);
+    sb_f(b, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<CVehicleModelInfoVariation>\n  <variationData>\n    <Item>\n      <modelName>%s</modelName>\n      <colors>\n        <Item>\n          <indices content=\"char_array\">\n            %d\n            %d\n            0\n            %d\n            0\n            0\n          </indices>\n          <liveries>\n", c->name, c->color, c->color, c->rim);
     for (int i = 0; i < 8; i++) sb_f(b, "            <Item value=\"%s\" />\n", i < c->livery ? "true" : "false");
     sb_s(b, "          </liveries>\n        </Item>\n      </colors>\n      <kits>\n        <Item>0_default_modkit</Item>\n      </kits>\n      <windowsWithExposedEdges />\n      <plateProbabilities>\n        <Probabilities>\n          <Item>\n            <Name>Standard White</Name>\n            <Value value=\"100\" />\n          </Item>\n        </Probabilities>\n      </plateProbabilities>\n      <lightSettings value=\"1\" />\n      <sirenSettings value=\"0\" />\n    </Item>\n  </variationData>\n</CVehicleModelInfoVariation>\n");
 }

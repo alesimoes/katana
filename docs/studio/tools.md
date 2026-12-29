@@ -9,14 +9,14 @@ One tool per capability. The model fills arguments; it does not write the code. 
 |---|---|---|---|
 | `Studio` | `studio` | a whole game from a description: make, status, catalog | `katana studio make` |
 | `GameProject`, `GameThing`, `GameChapter`, `GameMission` | `studio_director` | a game project that grows by conversation: city, cast, cars, chapters and missions, checked, played from beginning to end in Godot, exported as a FiveM resource ([director.md](director.md)) | `katana studio project` |
+| `StudioMake` | `studio_make` | any object from one sentence or one photo: picture, 3D, finish, and with `fivem=true` the resource checked and installed ([make-object.md](make-object.md)) | `katana studio make-object` |
 | `StudioTest` | `studio` | plays and checks a game folder; engine projects run their own check | `katana studio make`, `katana game check` |
-| `StudioCharacter` | `studio_gen` | a finished realistic person from a few plain words, all optional: body, clothes, relief, movement, hair, beard, copies, check, pictures, and the FiveM resource when asked ([generate.md](generate.md)). **Not available** without the module `body`; the first person downloads its data once ([models.md](../body/models.md)). `op=style`: colors of hair and clothes of a photo | `katana studio generate person`, `katana studio import style` |
+| `StudioCharacter` | `studio_gen` | a finished realistic person from a few plain words, all optional: body, clothes, relief, movement, hair, beard, copies, check, pictures, and with `fivem=true` the FiveM resource, `kind` ped, clothes or both ([generate.md](generate.md)). **Not available** without the module `body`; the first person downloads its data once ([models.md](../body/models.md)). `op=style`: colors of hair and clothes of a photo | `katana studio generate person`, `katana studio import style` |
 | `StudioGenerate` | `studio_gen` | the same finish for an object, a vehicle or a scene; it needs a realistic `model` | `katana studio generate` |
-| `StudioFivem` | `studio_fivem` | a finished FiveM (GTA V) resource from a `.glb`: game files, collision, manifest, metas, read back and checked; vehicles and props ([fivem.md](fivem.md)) | `katana studio fivem` |
 
-| `StudioVehicle` | `studio_vehicle` | a car or pickup modelled by the engine from words, with no model file: separate doors, lamps, cabin, flames or stripes, bones of the game, copies, collision, pictures ([vehicle.md](vehicle.md)) | `katana studio vehicle` |
+| `StudioVehicle` | `studio_vehicle` | a car or pickup modelled by the engine from one sentence, English or Portuguese, and with `fivem=true` the resource checked and installed in the server; no model file: separate doors, lamps, cabin, flames or stripes, bones of the game, copies, collision, pictures ([vehicle.md](vehicle.md)) | `katana studio vehicle` |
 
-| `StudioFivem` | `studio_fivem` | a finished FiveM (GTA V) resource from a `.glb`: game files, collision, manifest, metas, read back and checked; vehicles, props, interiors and open-world maps ([fivem.md](fivem.md)) | `katana studio fivem` |
+| `StudioFivem` | `studio_fivem` | a finished FiveM (GTA V) resource from a `.glb`: game files, collision, manifest, metas, read back and checked; vehicles, props, interiors, open-world maps, people and clothes ([fivem.md](fivem.md)) | `katana studio fivem` |
 | `StudioMechanics` | `studio`, with `studio_mechanics` on | mechanics, enemy AI, proved levels, balance, or a whole web or Godot project | `level`, `mechanics`, `balance`, `katana game new --mechanics` |
 | `StudioParts` | `studio` | material class and drawing technique of each part of a `.glb` ([representation.md](representation.md)) | `katana studio parts` |
 | `StudioCompare` | `studio` | two techniques or pictures against a reference picture | `katana studio compare` |
@@ -30,6 +30,7 @@ One tool per capability. The model fills arguments; it does not write the code. 
 | `StudioScene` | `studio_import` | places a model in a Godot scene. Places come from `StudioWorld`; weather: not available | `import --godot --place` |
 | `StudioExport` | `studio_import` | a model to a Godot or Unreal project. A whole Studio game: not available | `import --godot`, `--unreal` |
 | `StudioWorld` | `studio_world` | a place to walk in: city, hillside homes, farm, terrain, a building with rooms; your models and textures in it, exact collision ([world.md](world.md)) | the kinds of `world.md` |
+| `StudioCity` | `studio_city` | any real place by its name: open map, relief, outlines, measured heights and photos (`op="fetch"` only downloads them) become streets, bridges, water, trees and buildings ([city.md](city.md)) | `city` |
 | `StudioMotion` | `studio_motion` | gaits and actions on the skeleton of your realistic animal or person; a person walks a scene with collision ([engines.md](../body/engines.md), section 7) | the kind `motion`, `katana studio walk` |
 | `StudioMaterial` | `studio_materials` | a PBR material on a model or alone | `material`, `ground`, `card`, `atlas` |
 | `StudioPhysics` | `studio_physics` | shatter, collapse, splash, smoke, sparks, baked in a `.glb` | the maker, without its simple car and jointed body, which are for tests |

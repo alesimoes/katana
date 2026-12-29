@@ -135,6 +135,8 @@ static int si_gltf_body(SiG *g, SiModel *m) {
             int n = 0, w = 0, n2 = 0, w2 = 0; double *P = si_acc(g, si_jint(j, at, "POSITION", -1), &n, &w), *A[5] = {0}, *ix = NULL; if (!P) goto out; if (w != 3) { free(P); si_fail("export the model again", "positions are not 3D"); goto out; }
             static const char *AN[5] = {"NORMAL", "TEXCOORD_0", "COLOR_0", "JOINTS_0", "WEIGHTS_0"}; int aw[5] = {0}, bad = 0;
             for (int e = 0; e < 5; e++) { const int a = si_jint(j, at, AN[e], -1); if (a < 0) continue; A[e] = si_acc(g, a, &n2, &aw[e]); if (!A[e] || n2 != n || (e == 0 && aw[e] != 3) || (e == 1 && aw[e] != 2) || (e == 2 && aw[e] < 3) || (e > 2 && aw[e] != 4)) { bad = 1; if (A[e]) si_fail("export the model again", "%s does not match the positions", AN[e]); } }
+            double *MR[2] = {0}; static const char *MN[2] = {"_METALLIC", "_ROUGHNESS"};      /* atributos proprios de katana trellis: o material por vertice */
+            for (int e = 0; e < 2 && !bad; e++) { const int a = si_jint(j, at, MN[e], -1); if (a < 0) continue; MR[e] = si_acc(g, a, &n2, &w2); if (!MR[e] || n2 != n || w2 != 1) { free(MR[e]); MR[e] = NULL; g_si_err[0] = 0; } } if (!MR[0] || !MR[1]) { free(MR[0]); free(MR[1]); MR[0] = MR[1] = NULL; }
             const int ia = si_jint(j, q, "indices", -1); int ni = n; if (!bad && ia >= 0) { ix = si_acc(g, ia, &ni, &w2); if (!ix || w2 != 1) bad = 1; }
             int mat = si_jint(j, q, "material", -1); if (mat < 0 || mat >= m->nm) { if (mat0 < 0) { SiMat x = si_mat0("default"); x.rough = 0.8f; mat0 = -2; mat0 = si_madd(m, x); } mat = mat0; }
             if (!bad) {
@@ -149,7 +151,8 @@ static int si_gltf_body(SiG *g, SiModel *m) {
                 g_si_err[0] = 0;
                 for (int v = 0; v < n; v++) {
                     SiVx x = si_vx0(); if (any) x.mid = si_mrow(m); SiV p = si_v(P[3 * v], P[3 * v + 1], P[3 * v + 2]), nr = A[0] ? si_v(A[0][3 * v], A[0][3 * v + 1], A[0][3 * v + 2]) : si_v(0, 0, 0);
-                    if (A[1]) { x.t[0] = (float)A[1][2 * v]; x.t[1] = (float)A[1][2 * v + 1]; } if (A[2]) for (int c = 0; c < aw[2] && c < 4; c++) x.c[c] = (uint8_t)(si_clamp(A[2][aw[2] * v + c], 0, 1) * 255 + 0.5);
+                    if (A[1]) { x.t[0] = (float)A[1][2 * v]; x.t[1] = (float)A[1][2 * v + 1]; } if (A[2]) for (int c = 0; c < aw[2] && c < 4; c++) x.c[c] = (uint16_t)(si_clamp(A[2][aw[2] * v + c], 0, 1) * 65535 + 0.5);
+                    for (int c = 0; c < 2; c++) if (MR[c]) x.mr[c] = (uint16_t)(si_clamp(MR[c][v], 0, 1) * 65534 + 0.5);
                     if (skin) { double sum = 0; for (int c = 0; c < 4; c++) { const int b = (int)A[3][4 * v + c]; double ww = si_max(0, A[4][4 * v + c]); if (b < 0 || b >= jn[s]) ww = 0; x.j[c] = ww > 0 ? (uint16_t)bone[jl[s][b]] : 0; x.w[c] = (float)ww; sum += ww; }
                         if (sum <= 0) { x.w[0] = 1; x.j[0] = (uint16_t)bone[jl[s][0]]; sum = 1; } SiV q3 = {0, 0, 0}, n3 = {0, 0, 0}; for (int c = 0; c < 4; c++) if (x.w[c] > 0) { x.w[c] = (float)(x.w[c] / sum); int b = (int)A[3][4 * v + c]; if (b < 0 || b >= jn[s]) b = 0; q3 = si_add(q3, si_mul(si_mp(&K[b], p), x.w[c])); n3 = si_add(n3, si_mul(si_mnorm(&K[b], nr), x.w[c])); } p = q3; nr = si_unit(n3);
                         for (int k = 0; any && k < 2 * ntg; k++) if (D[k]) { const SiV d = si_f3d(D[k] + 3 * v); SiV o = {0, 0, 0}; for (int c = 0; c < 4; c++) if (x.w[c] > 0) { int b = (int)A[3][4 * v + c]; if (b < 0 || b >= jn[s]) b = 0; o = si_add(o, si_mul(si_mdir(&K[b], d), x.w[c])); } si_put3(m->mod + ((size_t)x.mid * m->nmo + Dk[k / 2]) * 6 + 3 * (k & 1), o); } }
@@ -162,7 +165,7 @@ static int si_gltf_body(SiG *g, SiModel *m) {
                     double x[3]; int in = 1; for (int c = 0; c < 3; c++) { x[c] = ix ? ix[e[c]] : e[c]; if (x[c] < 0 || x[c] >= n) in = 0; } if (!in) { out_++; continue; } si_tadd(m, base + (int)x[0], base + (int)x[flip ? 2 : 1], base + (int)x[flip ? 1 : 2], mat, obj); }
                 if (out_) si_note(m, "%s: %ld triangles pointed to vertices that do not exist and were dropped", m->O[obj].name, out_);
             }
-            free(P); free(ix); for (int e = 0; e < 5; e++) free(A[e]); if (bad) goto out; if (m->nt > 20000000) { si_fail("reduce it before importing", "over 20 million triangles"); goto out; }
+            free(P); free(ix); free(MR[0]); free(MR[1]); for (int e = 0; e < 5; e++) free(A[e]); if (bad) goto out; if (m->nt > 20000000) { si_fail("reduce it before importing", "over 20 million triangles"); goto out; }
         }
     }
     if (more4) si_note(m, "some vertices have more than four bones: the first four were kept");
@@ -216,7 +219,8 @@ static void si_wprim(SiW *w, const SiModel *m, int obj, int mat, CyBuf *out, int
         for (int i = 0; i < nv; i++) memcpy(f + 3 * i, m->V[vs[i]].n, 12); si_pf(out, ",\"NORMAL\":%d", si_wacc(w, f, nv, 5126, "VEC3", 34962, NULL));
         int uv = 0; for (int i = 0; i < nv && !uv; i++) uv = m->V[vs[i]].t[0] != 0 || m->V[vs[i]].t[1] != 0;
         if (uv) { for (int i = 0; i < nv; i++) memcpy(f + 2 * i, m->V[vs[i]].t, 8); si_pf(out, ",\"TEXCOORD_0\":%d", si_wacc(w, f, nv, 5126, "VEC2", 34962, NULL)); }
-        if (m->has_c) { uint8_t *c = (uint8_t *)f; for (int i = 0; i < nv; i++) memcpy(c + 4 * i, m->V[vs[i]].c, 4); si_pf(out, ",\"COLOR_0\":%d", si_wacc(w, c, nv, 5121, "VEC4", 34962, ",\"normalized\":true")); }
+        if (m->has_c) { uint16_t *c = (uint16_t *)f; for (int i = 0; i < nv; i++) memcpy(c + 4 * i, m->V[vs[i]].c, 8); si_pf(out, ",\"COLOR_0\":%d", si_wacc(w, c, nv, 5123, "VEC4", 34962, ",\"normalized\":true")); }
+        int mr = nv > 0; for (int i = 0; i < nv && mr; i++) mr = m->V[vs[i]].mr[0] != 65535; for (int c = 0; mr && c < 2; c++) { for (int i = 0; i < nv; i++) f[i] = (float)m->V[vs[i]].mr[c] / 65534; si_pf(out, c ? ",\"_ROUGHNESS\":%d" : ",\"_METALLIC\":%d", si_wacc(w, f, nv, 5126, "SCALAR", 34962, NULL)); }
         if (m->nb) { uint16_t *q = (uint16_t *)f; for (int i = 0; i < nv; i++) memcpy(q + 4 * i, m->V[vs[i]].j, 8); si_pf(out, ",\"JOINTS_0\":%d", si_wacc(w, q, nv, 5123, "VEC4", 34962, NULL)); for (int i = 0; i < nv; i++) memcpy(f + 4 * i, m->V[vs[i]].w, 16); si_pf(out, ",\"WEIGHTS_0\":%d", si_wacc(w, f, nv, 5126, "VEC4", 34962, NULL)); }
         int ia; if (nv < 65535) { uint16_t *s = (uint16_t *)ix; for (int i = 0; i < ni; i++) s[i] = (uint16_t)ix[i]; ia = si_wacc(w, s, ni, 5123, "SCALAR", 34963, NULL); } else ia = si_wacc(w, ix, ni, 5125, "SCALAR", 34963, NULL);
         si_pf(out, "},\"indices\":%d", ia);

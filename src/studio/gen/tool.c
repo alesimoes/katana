@@ -4,13 +4,13 @@
 static const char CT_STCHAR_DESC[] =
     "Make a realistic person with one call: body, face, hair and beard in strands, clothes, skeleton with idle, walk and run, copies for distance, check and pictures. "
     "Only pass what the user asked, in plain words, English or Portuguese; every field is optional and the program chooses the rest, so do not ask the user for more. An unknown word uses the nearest one and the answer says which. "
-    "description alone is enough. fivem=true also writes the FiveM resource. Takes about 2 minutes. op=style: measure only the colors of hair and clothes in a photo, never the face.";
+    "description alone is enough. fivem=true: the same call also makes the FiveM resource, of the person, of the clothes or of both. Takes about 2 minutes. op=style: measure only the colors of hair and clothes in a photo, never the face.";
 #define STG_WORD(k, d) "\"" k "\": {\"type\": \"string\", \"description\": \"" d "\"}, "
 static const char CT_STCHAR_PROPS[] =
     STG_WORD("description", "The person in words: homem de uns 40 anos, alto e forte, cabelo curto preto, de jaqueta") STG_WORD("sex", "man or woman") STG_WORD("age", "30, child, idoso") STG_WORD("height", "tall, short, 1.80 m") STG_WORD("build", "slim, average, athletic, strong, chubby, heavy")
     STG_WORD("ancestry", "black, white, mixed, indigenous, east asian, south asian, arab, latino...; two = a mix") STG_WORD("skin", "very light to very dark") STG_WORD("face", "round, square, long, oval, heart") STG_WORD("eyes", "Color or shape") STG_WORD("nose", "big, small, wide, narrow, hooked, flat") STG_WORD("mouth", "full, thin, wide, small")
     STG_WORD("hair", "short black, long curly red, braids, afro, bald") STG_WORD("beard", "none, stubble, short, full, goatee, mustache") STG_WORD("outfit", "casual, social, sport, work, urban, historical, armor, or pieces: red jacket and jeans") STG_WORD("expression", "smile, serious, angry, sad, laugh")
-    "\"fivem\": {\"type\": \"boolean\", \"description\": \"Also export to FiveM\"}, " STG_OUT ", " STG_ROLE
+    STT_FIVEM "\"kind\": {\"type\": \"string\", \"enum\": [\"ped\", \"clothes\", \"both\"], \"description\": \"For fivem: ped (default), the person as a new model; clothes, only the garments, for the freemode person; both\"}, \"name\": {\"type\": \"string\", \"description\": \"Name of the files and of the resource\"}, " STG_OUT ", " STG_ROLE
     "\"model\": {\"type\": \"string\", \"description\": \"Use this realistic character file instead of a new body\"}, "
     "\"op\": {\"type\": \"string\", \"enum\": [\"make\", \"style\"], \"description\": \"Default make\"}, \"photo\": {\"type\": \"string\", \"description\": \"For style; out is then a .json\"}";
 static const char CT_STGEN_DESC[] =

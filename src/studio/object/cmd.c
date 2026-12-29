@@ -1,0 +1,157 @@
+/* ---------- studio/object/cmd.c: katana studio make-object: de uma frase ao objeto pronto, e ao recurso de FiveM (docs/studio/make-object.md) ----------
+ * Etapas, cada uma num processo proprio, uma por vez na memoria: imagem (render), forma e material (trellis), acabamento (studio finish), recurso
+ * (studio ship). O que cada uma grava fica em <pasta>/work; o mesmo pedido, chamado de novo, segue da primeira que falta. */
+typedef struct { const char *text, *look, *photo, *out, *name, *cls, *axis, *way; double size; long seed; int fivem, plan; } ObOpt;
+typedef struct { ObOpt o; ObAsk a; char dir[1200], name[24], cls[40], axis[10], key[1700]; double size, t0; int step, steps, said; double last; } ObJob;
+
+static double ob_now(void) { struct timespec t; clock_gettime(CLOCK_MONOTONIC, &t); return (double)t.tv_sec + t.tv_nsec * 1e-9; }
+static const char *ob_path(const ObJob *j, const char *f) { static char b[4][1400]; static int k; char *p = b[k = (k + 1) & 3]; snprintf(p, 1400, "%s/work/%s", j->dir, f); return p; }
+static int ob_have(const char *p) { struct stat st; return !stat(p, &st) && S_ISREG(st.st_mode) && st.st_size > 0; }
+__attribute__((format(printf, 2, 3))) static void ob_say(ObJob *j, const char *f, ...) {
+    char t[700]; va_list a; va_start(a, f); vsnprintf(t, sizeof t, f, a); va_end(a); printf("[%d/%d] %s\n", j->step, j->steps, t); fflush(stdout); j->last = ob_now();
+}
+static int ob_bad(const char *next, const char *f, ...) { char t[900]; va_list a; va_start(a, f); vsnprintf(t, sizeof t, f, a); va_end(a); printf("error: %s\nnext: %s\n", t, next); fflush(stdout); return 0; }
+/* roda o proprio binario; a saida inteira vai para work/<log>; see ve cada linha. Devolve o codigo de saida */
+typedef void (*ObSee)(ObJob *j, const char *line);
+static int ob_run(ObJob *j, const char *log, ObSee see, const char *const *a) {
+    char self[1100]; StB c = {0}; int ok = 1; const ssize_t n = readlink("/proc/self/exe", self, sizeof self - 1); if (n <= 0) return -1; self[n] = 0;
+    for (int i = -1; i < 0 || a[i]; i++) { const char *w = i < 0 ? self : a[i]; const size_t l = strlen(w) * 4 + 8; char *q = malloc(l); if (!q || !shq(w, q, l)) ok = 0; else sb_f(&c, "%s%s", c.n ? " " : "", q); free(q); }
+    sb_s(&c, " 2>&1 </dev/null"); FILE *lg = ok ? fopen(ob_path(j, log), "w") : NULL; if (!lg) { free(c.p); return -1; } fflush(stdout);
+    FILE *p = popen(c.p, "r");
+    free(c.p); int rc = -1; char ln[2000]; if (p) { while (fgets(ln, sizeof ln, p)) { fputs(ln, lg); fflush(lg); if (see) see(j, ln); }
+        rc = pclose(p); rc = WIFEXITED(rc) ? WEXITSTATUS(rc) : 128 + (WIFSIGNALED(rc) ? WTERMSIG(rc) : 0);
+    }
+    fclose(lg); return rc;
+}
+static void ob_tail(const ObJob *j, const char *log, int max) {      /* o fim do registro de quem falhou */
+    size_t n; char *t = stu_slurp(ob_path(j, log), &n); if (!t) return; char *p = t + n; int k = 0; while (p > t && k <= max) if (*--p == '\n') k++; printf("%s%s", p + (*p == '\n'), n && t[n - 1] == '\n' ? "" : "\n"); printf("log: %s\n", ob_path(j, log)); free(t);
+}
+/* linhas do registro que comecam com pre */
+static void ob_show(const ObJob *j, const char *log, const char *pre, int max) { size_t n; char *t = stu_slurp(ob_path(j, log), &n), *sv = NULL; if (t) for (char *l = strtok_r(t, "\n", &sv); l && max; l = strtok_r(NULL, "\n", &sv)) if (!strncmp(l, pre, strlen(pre))) { puts(l); max--; } free(t); }
+
+/* ---- imagem de referencia ---- */
+/* recorta o objeto do fundo liso e grava com transparencia. 1: serve; 0: why diz por que nao. own: foto do usuario, com menos exigencia */
+static int ob_cut(const char *in, const char *out, int own, char *why, size_t cap) {
+    RgbaImg im; memset(&im, 0, sizeof im); if (!rgba_load(in, &im)) { snprintf(why, cap, "the image cannot be read"); return 0; } const int w = im.w, h = im.h; const size_t N = (size_t)w * h; int alpha = 0, ok = 0; for (size_t i = 0; i < N && !alpha; i++) alpha = im.rgba[4 * i + 3] < 250;
+    int *id = NULL; size_t *st = NULL; if (w < 128 || h < 128) { snprintf(why, cap, "the image is too small (%d x %d)", w, h); goto end; }
+    const int mk = alpha ? 1 : ob_mask(im.rgba, w, h); if (!mk) { snprintf(why, cap, "the background is not of one color"); goto end; } if (mk == 2) { snprintf(why, cap, "the object blends with the background"); goto end; }
+    /* pedacos: o maior e o objeto; farelo sai */
+    id = xalloc(N, sizeof *id); st = xalloc(N, sizeof *st); size_t big = 0, second = 0, all = 0; int bi = 0, ni = 0;
+    for (size_t s = 0; s < N; s++) {
+        if (id[s] || im.rgba[4 * s + 3] < 128) continue; size_t top = 0, n = 0; id[s] = ++ni; st[top++] = s;
+        while (top) { const size_t q = st[--top]; const int x = (int)(q % (size_t)w), y = (int)(q / (size_t)w); n++; const long D[4] = {x ? -1 : 0, x + 1 < w ? 1 : 0, y ? -w : 0, y + 1 < h ? w : 0}; for (int k = 0; k < 4; k++) { const size_t r = (size_t)((long)q + D[k]); if (!id[r] && im.rgba[4 * r + 3] >= 128) { id[r] = ni; st[top++] = r; } } }
+        all += n; if (n > big) { second = big; big = n; bi = ni; } else if (n > second) second = n;
+    }
+    size_t edge = 0; for (int x = 0; x < w; x++) edge += (id[x] == bi) + (id[(size_t)(h - 1) * w + x] == bi); for (int y = 0; y < h; y++) edge += (id[(size_t)y * w] == bi) + (id[(size_t)y * w + w - 1] == bi);
+    if (big < N / 100) snprintf(why, cap, "no object was found in the image"); else if (all > N * 88 / 100) snprintf(why, cap, "the object fills the whole image");
+    else if (edge > (size_t)(w + h) / (own ? 12 : 100)) snprintf(why, cap, "the object is cut by the edge of the image"); else if (!own && second > big / 4) snprintf(why, cap, "there is more than one object in the image");
+    else { for (size_t i = 0; i < N; i++) if (id[i] != bi && im.rgba[4 * i + 3] >= 128 && !own) im.rgba[4 * i + 3] = 0; char tmp[1500]; snprintf(tmp, sizeof tmp, "%s.part", out); ok = rgba_png_write(tmp, im.rgba, w, h) && !rename(tmp, out); if (!ok) snprintf(why, cap, "%s cannot be written", out); }
+end: free(id); free(st); free(im.rgba); return ok;
+}
+/* objeto claro pede fundo escuro: senao o recorte come o objeto */
+static int ob_light(const char *en) { static const char *const L[] = {"white", "silver", "chrome", "beige", "toilet", "refrigerator", "washing", "sink", "ceramic mug", "bone", "bathtub", "milk", "plate", "skull", "aluminum"}; for (size_t i = 0; i < sizeof L / sizeof *L; i++) if (strstr(en, L[i])) return 1; return 0; }
+static int ob_picture(ObJob *j) {
+    char ref[1400], cut[1400], why[200] = ""; snprintf(ref, sizeof ref, "%s", ob_path(j, "ref.png")); snprintf(cut, sizeof cut, "%s", ob_path(j, "cut.png")); if (ob_have(cut)) { ob_say(j, "picture: kept from the last time"); return 1; }
+    if (j->o.photo && ob_cut(j->o.photo, cut, 1, why, sizeof why)) { ob_say(j, "picture: your photo, cut from its background"); return 1; }
+    if (!render_have(1)) return j->o.photo ? ob_bad("give a photo on a plain background, or a PNG with a transparent background", "the photo cannot be used: %s", why) : ob_bad("give a photo of the object: photo=\"file.png\" (--photo file.png)", "the image model (FLUX.2 klein, models/flux2klein/gguf) is not on this machine, so there is no picture to start from");
+    if (j->o.photo) ob_say(j, "picture: %s; the image model takes the object out of it (about a minute or more)", why); else ob_say(j, "picture: drawing \"%s\" (about a minute or more)", j->a.en);
+    int dark = ob_light(j->a.en); char pr[1600];
+    for (int t = 0; t < 4; t++) {
+        snprintf(pr, sizeof pr, "%s %s. The whole object is visible and centered, with wide empty margin on every side, seen from a three-quarter view slightly above. It floats in front of a perfectly plain, uniform, solid %s background, with no floor, no shadow, no reflection, no text, no logo, no people and no other object. Even soft light from all sides, sharp focus, realistic materials, high detail.",
+            j->o.photo ? "Studio product photograph of only the object of the reference image, the same shape, colors and materials:" : "Studio product photograph of a single", j->a.en, dark ? "dark slate gray" : "light gray");
+        char sd[24], nw[1400]; snprintf(sd, sizeof sd, "%ld", j->o.seed + t * 101); snprintf(nw, sizeof nw, "%s", ob_path(j, "new.png")); remove(nw); const char *a[24] = {"render", "generate", "--engine", "flux", "--prompt", pr, "--size", "768x768", "--steps", "4", "--seed", sd, "--out", nw}; int n = 14; if (j->o.photo) { a[n++] = "--init"; a[n++] = j->o.photo; } a[n] = NULL;
+        const int rc = ob_run(j, "picture.log", NULL, a); if (rc || !ob_have(nw)) { printf("error: the picture was not made (exit code %d)\n", rc); ob_tail(j, "picture.log", 4); return 0; }
+        if (ob_cut(nw, cut, 0, why, sizeof why)) { rename(nw, ref); ob_say(j, "picture: ready, %s", ref); return 1; } if (strstr(why, "blends")) dark = !dark; if (t < 3) ob_say(j, "picture: %s; drawing another", why); rename(nw, ref);
+    }
+    return ob_bad("say the object in other words, or give a photo of it", "4 pictures were drawn and none can be used: %s (the last one is %s)", why, ref);
+}
+/* ---- trellis: as linhas "rede N" viram uma linha por minuto ---- */
+static void ob_see3d(ObJob *j, const char *l) {
+    static const char *const P[] = {"finding the volume", "shaping the surface", "coloring the material"}; int k; double s; const char *r = strstr(l, "rede ");
+    if (r && sscanf(r, "rede %d:", &k) == 1) { if (k == 1) j->said++; (void)s; if (ob_now() - j->last >= 60 || k == 1) ob_say(j, "3D: %s, pass %d, %.0f min so far", P[j->said < 1 ? 0 : j->said > 3 ? 2 : j->said - 1], k, (ob_now() - j->t0) / 60); }
+    else if (strstr(l, "aproveitado") && strstr(l, ".bin")) { j->said++; ob_say(j, "3D: a part already made was kept"); }
+}
+static int ob_solid(ObJob *j) {
+    char pre[1400], glb[1400], cut[1400], sd[24]; snprintf(pre, sizeof pre, "%s", ob_path(j, "heavy")); snprintf(glb, sizeof glb, "%s.glb", pre); snprintf(cut, sizeof cut, "%s", ob_path(j, "cut.png")); if (ob_have(glb)) { ob_say(j, "3D: kept from the last time"); return 1; }
+    ob_say(j, "3D: this is the long part, 20 to 30 minutes on a small card; if it stops, the same request goes on from here"); j->t0 = ob_now(); j->said = 0; snprintf(sd, sizeof sd, "%ld", j->o.seed);
+    const char *const a[] = {"trellis", "generate", cut, pre, "--mode", "512", "--seed", sd, "--resume", "--no-obj", NULL}; const int rc = ob_run(j, "3d.log", ob_see3d, a);
+    if (rc || !ob_have(glb)) { printf("error: the 3D shape was not made (exit code %d)\n", rc); ob_tail(j, "3d.log", 5); printf("next: the same request again: it goes on from the last finished part\n"); return 0; } ob_say(j, "3D: ready in %.0f min", (ob_now() - j->t0) / 60); return 1;
+}
+/* ---- acabamento ---- */
+static int ob_finish(ObJob *j, int code) {
+    char glb[1400], sz[32], in[1400], key[200]; snprintf(glb, sizeof glb, "%s/%s.glb", j->dir, j->name); snprintf(in, sizeof in, "%s", ob_path(j, "heavy.glb")); snprintf(key, sizeof key, "%s %s %.4f %s\n", j->name, j->cls, j->size, j->axis); size_t n; char *was = stu_slurp(ob_path(j, "finish.txt"), &n); const int same = was && !strcmp(was, key) && ob_have(glb); free(was);
+    if (same) { ob_say(j, "finish: kept from the last time"); return 1; } remove(ob_path(j, "finish.txt")); ob_say(j, "finish: size, clean mesh, textures, copies for distance, collision (about 1 to 4 minutes)");
+    const char *a[24] = {"studio", "finish", in, "-o", j->dir, "--name", j->name, "--class", j->cls}; int k = 9; if (j->size > 0) { snprintf(sz, sizeof sz, "%.4f", j->size); a[k++] = "--size"; a[k++] = sz; if (j->axis[0]) { a[k++] = "--axis"; a[k++] = j->axis; } } if (code) { a[k++] = "--texture"; a[k++] = "2048"; } a[k] = NULL;
+    const int rc = ob_run(j, "finish.log", NULL, a); if (rc || !ob_have(glb)) { printf("error: the finish failed (exit code %d)\n", rc); ob_tail(j, "finish.log", 5); return 0; }
+    stu_save(ob_path(j, "finish.txt"), key, strlen(key)); return 1;
+}
+static int ob_ship(ObJob *j) {
+    char glb[1400], car[1400]; snprintf(glb, sizeof glb, "%s/%s.glb", j->dir, j->name); snprintf(car, sizeof car, "%s/fivem/%s.glb", j->dir, j->name); int wheels = j->a.way == 'V' && ob_have(car);
+    for (;; wheels = 0) {
+        const char *const a[] = {"studio", "ship", wheels ? car : glb, "--kind", wheels ? "vehicle" : "prop", "--name", j->name, "-o", j->dir, NULL}; ob_say(j, "FiveM: writing the resource"); const int rc = ob_run(j, "fivem.log", NULL, a); if (rc && wheels) { ob_say(j, "FiveM: it did not pass as a vehicle that drives; trying as an object"); continue; }
+        size_t n; char *t = stu_slurp(ob_path(j, "fivem.log"), &n); if (t) fputs(t, stdout); free(t); if (rc) return 0; break;
+    }
+    if (j->a.way == 'V' && !wheels) printf("note: it is an object to look at, it does not drive\n"); if (ob_in("bat|axe|knife|sword|pistol|smg|rifle|shotgun|sniper", j->cls)) printf("note: in the game it is an object, not a weapon that hits: a weapon needs its own data and animations, which katana does not write\n"); return 1;
+}
+/* ---- o pedido ---- */
+static const char OB_HELP[] =
+    "katana studio make-object \"<words>\" [--fivem]     any object from one sentence, in English or Portuguese:\n"
+    "  katana studio make-object \"faca um taco de beisebol e exporte para o FiveM\"\n"
+    "  --fivem          the finished FiveM resource, checked, and installed when the server folder is configured\n"
+    "  --photo F        start from this photo (plain background or transparent PNG is best) instead of a drawn picture\n"
+    "  --size M         real size in metres of the longest side, or 80cm; needed when the object is not a known one\n"
+    "  --look \"...\"     how it looks, in English, for the drawn picture\n"
+    "  --name N, -o F   file name and folder (default objects/<name>)\n"
+    "  --class C        katana studio finish classes; --axis height|width|length|longest\n"
+    "  --way code|image bat, crate, barrel and drum are made by code in seconds; image forces the picture and the 3D model\n"
+    "  --seed N         another picture and another shape;  --plan: only says what would be done\n"
+    "The same request again goes on from where it stopped.\n";
+static int ob_opts(int argc, char **argv, ObOpt *o) {
+    for (int i = 0; i < argc; i++) {
+        const char *a = argv[i]; if (!strcmp(a, "--fivem")) { o->fivem = 1; continue; } if (!strcmp(a, "--plan")) { o->plan = 1; continue; } if (a[0] != '-') { if (o->text) return ob_bad("put the whole request between quotes", "too many arguments: %s", a); o->text = a; continue; }
+        if (i + 1 >= argc) return ob_bad("katana studio make-object help", "%s needs a value, or is not an option", a); const char *v = argv[++i]; char *e;
+        if (!strcmp(a, "-o")) o->out = v; else if (!strcmp(a, "--photo")) o->photo = v; else if (!strcmp(a, "--look")) o->look = v; else if (!strcmp(a, "--name")) o->name = v; else if (!strcmp(a, "--class")) o->cls = v; else if (!strcmp(a, "--axis")) o->axis = v; else if (!strcmp(a, "--way")) o->way = v; else if (!strcmp(a, "--seed")) o->seed = atol(v);
+        else if (!strcmp(a, "--size")) { o->size = strtod(v, &e); while (*e == ' ') e++; const double m = *e ? ob_metre(e) : 1; if (!(o->size * m > .005 && o->size * m < 60)) return ob_bad("--size 0.85 or --size 85cm", "size \"%s\" is not a size in metres", v); o->size *= m; } else return ob_bad("katana studio make-object help", "%s is not an option", a);
+    }
+    return 1;
+}
+/* o que vai ser feito; 0: o erro ja foi escrito */
+static int ob_plan(ObJob *j) {
+    ObOpt *o = &j->o; ObAsk *a = &j->a; char err[600], b[60]; if (!ob_read(o->text ? o->text : o->look ? o->look : "", o->look, a, err, sizeof err)) { printf("error: %s\n", err); return 0; }
+    if (a->way == 'p') return ob_bad("StudioCharacter(...) (katana studio generate person)", "a person is made by another tool"); if (a->way == 'h') return ob_bad("StudioWorld(kind=\"house\", ...)", "a building or a city is made by another tool");
+    o->fivem |= a->fivem; if (o->way && strcmp(o->way, "auto")) { const char w = a->n ? a->n->way : 0; if (!strcmp(o->way, "image")) a->way = a->way == 'V' ? 'V' : 0; else if (!strcmp(o->way, "code") && strchr("bckd", w) && w) a->way = w; else return ob_bad("leave way out", "way \"%.30s\" is not possible for this object", o->way); }
+    if (o->photo) { if (access(o->photo, R_OK)) return ob_bad("give the path of a PNG or JPEG", "cannot read the photo %s", o->photo); if (a->way != 'V') a->way = 0; }
+    snprintf(j->cls, sizeof j->cls, "%s", o->cls ? o->cls : a->n ? a->n->cls : "object"); const char *car; if (!smf_class(j->cls, &car)) return ob_bad("katana studio finish classes", "class \"%.40s\" does not exist", j->cls);
+    j->size = o->size > 0 ? o->size : a->size; const char ax = o->size > 0 ? 'm' : a->axis; snprintf(j->axis, sizeof j->axis, "%s", o->axis ? o->axis : ax == 'h' ? "height" : ax == 'w' ? "width" : ax == 'l' ? "length" : ax == 'm' ? "longest" : "");
+    if (!(j->size > 0) && !strcmp(j->cls, "object")) return ob_bad("the same call with size=<longest side in metres> (--size 0.4)", "the real size of \"%.200s\" is not known here", a->en);
+    if (j->size > 60) return ob_bad("give the size in metres", "%.0f m is too big for an object", j->size);
+    sh_name(o->name && o->name[0] ? o->name : a->name, j->name, 20); if (a->way == 'v') return 1;
+    uint64_t ph = 0; if (o->photo) { size_t n; char *p = stu_slurp(o->photo, &n); if (p) ph = stu_hash(p, n); free(p); }
+    snprintf(j->key, sizeof j->key, "1 way=%c seed=%ld photo=%016llx body=%06x%d grip=%06x%d metal=%d worn=%d tape=%d\n%s\n", a->way && a->way != 'V' ? a->way : 'i', o->seed, (unsigned long long)ph, a->col, a->has_col, a->grip, a->has_grip, a->metal, a->worn, a->tape, a->way && a->way != 'V' ? "" : a->en);
+    /* sem pasta pedida, outro pedido com o mesmo nome fica como esta, e este ganha _2 */
+    if (o->out && o->out[0]) { snprintf(j->dir, sizeof j->dir, "%s", o->out); return 1; }
+    snprintf(b, sizeof b, "%s", j->name); for (int k = 1; k < 100; k++) { if (k > 1) { char t[8]; const int l = snprintf(t, sizeof t, "_%d", k); snprintf(j->name, sizeof j->name, "%.*s%s", 20 - l, b, t); } snprintf(j->dir, sizeof j->dir, "objects/%s", j->name); size_t n; char *was = stu_slurp(ob_path(j, "request.txt"), &n); const int free_ = !was, mine = was && !strcmp(was, j->key); free(was); if (mine || (free_ && access(j->dir, F_OK))) return 1; }
+    return ob_bad("give out=\"folder\"", "objects/%s to objects/%s are all taken", b, j->name);
+}
+static void ob_forget(ObJob *j) { static const char *const F[] = {"request.txt", "finish.txt", "ref.png", "cut.png", "new.png", "heavy.glb", "heavy.coords.bin", "heavy.shape.bin", "heavy.material.bin", "heavy.crop.png"}; for (size_t i = 0; i < sizeof F / sizeof *F; i++) remove(ob_path(j, F[i])); }
+static int ob_main(int argc, char **argv) {
+    static ObJob J; ObJob *j = &J; memset(j, 0, sizeof *j); j->o.seed = 1; if (argc < 1 || !strcmp(argv[0], "help") || !strcmp(argv[0], "--help")) { fputs(OB_HELP, stdout); return argc < 1 ? 2 : 0; }
+    if (!ob_opts(argc, argv, &j->o) || !ob_plan(j)) return 1; const char w = j->a.way; const int code = w && strchr("bckd", w);
+    if (j->o.plan) {
+        if (w == 'v') { printf("forwarded to: katana studio vehicle\n"); return 0; }
+        printf("object: %s\nclass: %s\nmade: %s\nsize: %s%.3g%s\nfivem: %s\nfolder: %s\n", j->a.en, j->cls, code ? "by code, in about a minute" : j->o.photo ? "from the photo, in about half an hour" : "from a drawn picture, in about half an hour", j->size > 0 ? "" : "usual of the class", j->size, j->size > 0 ? " m" : "", j->o.fivem ? "yes" : "no", j->dir); if (j->a.odd[0]) printf("only in the picture: %s\n", j->a.odd); return 0;
+    }
+    if (w == 'v') {      /* carros tem gerador proprio */
+        const char *a[8] = {"studio", "vehicle", j->o.text}; int n = 3; if (j->o.fivem) a[n++] = "--fivem"; if (j->o.out) { a[n++] = "-o"; a[n++] = j->o.out; } a[n] = NULL; int rc; char *t = sh_run(a, &rc); if (t) fputs(t, stdout); free(t); return rc ? 1 : 0;
+    }
+    if (j->o.fivem) { int on = 0; for (int i = 0; stu_part_at(i); i++) on |= stu_part_at(i)->verb && !strcmp(stu_part_at(i)->verb, "fivem"); if (!on) return !ob_bad("katana module on studio_fivem", "the FiveM exporter is off, so nothing was made"); }
+    mkdir_parents(ob_path(j, "x")); size_t n; char *was = stu_slurp(ob_path(j, "request.txt"), &n); if (!was || strcmp(was, j->key)) { ob_forget(j); if (!stu_save(ob_path(j, "request.txt"), j->key, strlen(j->key))) { free(was); return !ob_bad("choose another folder", "%s cannot be written", j->dir); } } free(was);
+    j->steps = (code ? 2 : 3) + j->o.fivem; j->step = 1; const double t0 = ob_now();
+    if (code) {
+        ObLook k; memset(&k, 0, sizeof k); if (j->a.has_col) { ob_hex(j->a.col, k.body); k.has_body = 1; } if (j->a.has_grip) { ob_hex(j->a.grip, k.grip); k.has_grip = 1; } k.metal = j->a.metal; k.worn = j->a.worn; k.tape = j->a.tape; k.seed = (uint64_t)j->o.seed; char p[1400], tmp[1500]; snprintf(p, sizeof p, "%s", ob_path(j, "heavy.glb")); snprintf(tmp, sizeof tmp, "%s", ob_path(j, "new.glb"));
+        if (!ob_have(p)) { ob_say(j, "shape: %s, modelled here", j->a.n->en); if (!ob_shape(w, &k, tmp) || rename(tmp, p)) return !ob_bad("choose another folder", "%s cannot be written", p); } else ob_say(j, "shape: kept from the last time");
+    } else { if (!ob_picture(j)) return 1; j->step++; if (!ob_solid(j)) return 1; }
+    j->step++; if (!ob_finish(j, code)) return 1; if (j->o.fivem) { j->step++; if (!ob_ship(j)) return 1; }
+    ob_show(j, "finish.log", "DEFECT", 4); ob_show(j, "finish.log", "class ", 1); ob_show(j, "finish.log", "triangles by distance", 1); printf("model: %s/%s.glb\npicture: %s/%s.png\n", j->dir, j->name, j->dir, j->name); if (!code && j->a.odd[0] && !j->o.look && !j->o.photo) printf("only the image model read these words: %s\n", j->a.odd);
+    printf("studio make-object: ok, %.0f s\n", ob_now() - t0); return 0;
+}

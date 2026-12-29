@@ -152,7 +152,7 @@ static int ui_has_lower_then_upper(const char *c) { for (; c[0] && c[1]; c++) if
 /* camelCase que e marca ou produto, nao identificador: "manda para o meu iPhone" nao cita um simbolo do codigo */
 static int ui_is_brand(const char *w) {
     static const char *const b[] = {"iphone", "ipad", "ipados", "ios", "imac", "macos", "macbook", "airpods", "icloud", "itunes", "ebay", "github", "gitlab", "youtube", "whatsapp", "linkedin", "javascript", "typescript", "playstation",
-        "tiktok", "paypal", "powerpoint", "onedrive", "wordpress", "facebook", "soundcloud", "duckduckgo", "chatbot", "openai", "chatgpt", "deepseek", "smartthings", "virtualbox", "postgresql", "mysql", "mongodb", "graphql", "nodejs", "vscode", "mcdonalds", NULL};
+        "tiktok", "paypal", "powerpoint", "onedrive", "wordpress", "facebook", "soundcloud", "duckduckgo", "chatbot", "openai", "chatgpt", "deepseek", "smartthings", "virtualbox", "postgresql", "mysql", "mongodb", "graphql", "nodejs", "vscode", "mcdonalds", "fivem", NULL};
     for (int i = 0; b[i]; i++) if (!strcasecmp(w, b[i])) return 1;
     return 0;
 }

@@ -70,6 +70,7 @@ static void hu_who(HuMan *h) {
     for (int k = 0; k < 3; k++) { h->race[k] /= n ? n : 1; lo[k] /= n ? n : 1; hi[k] /= n ? n : 1; } if (!n) { h->race[2] = 1; hu_hex(HU_PEOPLE[2].lo, lo); hu_hex(HU_PEOPLE[2].hi, hi); }
     h->top = h->race[0] >= h->race[1] && h->race[0] >= h->race[2] ? "african" : h->race[1] >= h->race[2] ? "asian" : "caucasian";
     if (!strcmp(an, "mixed")) u = bd_clamp(.55 * u + .75 * h->race[0], 0, 1);      /* o tom acompanha a mistura */
+    if (n > 1 && h->race[0] > .2 && h->race[0] < .8) { u = .3 + .7 * u; for (int k = 0; k < 3; k++) lo[k] *= .95; }      /* a media simples de uma pele escura e uma clara sai clara demais na luz do retrato */
     const char *sk = hw_get(q, "skin"); if (sk[0] == '#') { snprintf(h->skin, sizeof h->skin, "%.7s", sk); return; }
     double c[3]; for (int k = 0; k < 3; k++) c[k] = lo[k] + (hi[k] - lo[k]) * u; for (size_t i = 0; i < sizeof HU_TONE / sizeof *HU_TONE; i++) if (!strcmp(HU_TONE[i].name, sk)) { double z[3]; hu_hex(HU_TONE[i].hex, z); const double j = 1 + .05 * hu_gauss(&h->rng); for (int k = 0; k < 3; k++) c[k] = bd_clamp(z[k] * j, 0, 1); }
     snprintf(h->skin, sizeof h->skin, "#%02x%02x%02x", (int)lround(c[0] * 255), (int)lround(c[1] * 255), (int)lround(c[2] * 255));

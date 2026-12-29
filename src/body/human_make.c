@@ -64,6 +64,25 @@ static void hp_bald(HbImg *im, const HbObj *o) {
     im->raw = NULL;
 }
 /* texture: lado maximo das imagens; max: teto de triangulos */
+/* a pele que passou para fora do pano entra de volta. seen: face da pele que fica; amostra vertices e centros de face, porque o pano pode cortar so o meio dela */
+typedef struct { BdV a, e1, e2; int next; } HpTri;
+static int hp_out(const HpTri *T, const int *row, BdV p, BdV n, double *deep) {      /* pano ate 12 mm para dentro e nenhum para fora: a pele aparece */
+    double in = 9; const int y = (int)floor(p.y * 100 + 50);
+    for (int r = y - 3; r <= y + 3; r++) if (r >= 0 && r < 350) for (int i = row[r]; i >= 0; i = T[i].next) {
+        const BdV h = bv_cross(n, T[i].e2), s = bv_sub(p, T[i].a); const double d = bv_dot(T[i].e1, h); if (fabs(d) < 1e-12) continue; const double u = bv_dot(s, h) / d; if (u < 0 || u > 1) continue;
+        const BdV k = bv_cross(s, T[i].e1); const double v = bv_dot(n, k) / d; if (v < 0 || u + v > 1) continue; const double t = bv_dot(T[i].e2, k) / d; if (t > 0 && t < .03) return 0; if (t <= 0 && -t < .012) in = fmin(in, -t); }
+    *deep = in; return in < 1;
+}
+static void hp_tuck(const HbObj *o, BdV *p, const char *seen, const HpTri *T, const int *row) {
+    double *by = BD_NEW(double, o->n);
+    for (int it = 0; it < 4; it++) {
+        BdV *n = hm_normals(o, p); int hit = 0; double d; memset(by, 0, sizeof(double) * (size_t)o->n);
+        for (int f = 0; f < o->nf; f++) if (seen[f] && o->on[f]) { const int *v = o->f + 4 * f, k = v[3] >= 0 ? 4 : 3; BdV c = bv(0, 0, 0), m = c; for (int e = 0; e < k; e++) { c = bv_add(c, bv_mul(p[v[e]], 1. / k)); m = bv_add(m, n[v[e]]); if (hp_out(T, row, p[v[e]], n[v[e]], &d)) { by[v[e]] = fmax(by[v[e]], d + .0015); hit++; } }
+            if (hp_out(T, row, c, bv_norm(m), &d)) { hit++; for (int e = 0; e < k; e++) by[v[e]] = fmax(by[v[e]], .7 * d + .0015); } }
+        for (int i = 0; i < o->n; i++) if (by[i] > 0) p[i] = bv_mad(p[i], n[i], -by[i]); bd_free(n); if (!hit) break;
+    }
+    bd_free(by);
+}
 static BdGlb *hp_person(HwAsk *q, uint32_t seed, long max, int texture, int guides, char *note, size_t ncap) {
     HuMan *h = BD_NEW(HuMan, 1); h->q = q; h->rng = seed * 2654435761u + 17; h->wear = seed * 2246822519u + 29; for (int i = 0; i < 8; i++) { hw_rnd(&h->rng); hw_rnd(&h->wear); }
     hu_who(h); hu_body(h); hu_face(h); bd_tick("body"); HuBone *B = BD_NEW(HuBone, HU_NB); const int nb = hu_rig(h, B), nv = h->base->n; int *J; double *W; hu_weights(h, B, nb, &J, &W); double hip = 0, ankle = 0; for (int i = 0; i < nb; i++) { if (!strcmp(B[i].name, "thigh_L")) hip = B[i].a.y; if (!strcmp(B[i].name, "foot_L")) ankle = B[i].a.y; }
@@ -98,6 +117,9 @@ static BdGlb *hp_person(HwAsk *q, uint32_t seed, long max, int texture, int guid
     const char *stage = h->age < 40 ? "young" : h->age < 60 ? "middleage" : "old"; const int soft = h->woman || h->age < 15; HbMat ma; const char *base = h->top; { double c[3]; hu_hex(h->skin, c); if (!strcmp(base, "african") && .3 * c[0] + .59 * c[1] + .11 * c[2] > (h->race[0] < .75 ? .32 : .40)) base = h->race[1] > h->race[2] ? "asian" : "caucasian"; }      /* clarear a imagem escura deixa o labio cinza */
     snprintf(t, sizeof t, "%s_%s_%s", stage, base, soft ? "female" : "male"); snprintf(path, sizeof path, "%s/skins/%s/%s.mhmat", g_hb.pack, t, t); hb_mat(path, &ma); if (!ma.tx[0][0]) bd_fail(g_hb_fix, "the skin %s is missing", t);
     { HbImg *im = hb_img(ma.tx[0], tex); hp_tone(im, h->skin); if (hw_is(q, "hair", "none")) hp_bald(im, h->base); im->alpha = 0; const int a = hm_png(g, im, t); bd_free(im->px); char *kp = BD_NEW(char, h->base->nf); for (int f = 0; f < h->base->nf; f++) { kp[f] = 1; for (int e = 0; e < 4; e++) if (h->base->f[4 * f + e] >= 0 && hide[h->base->f[4 * f + e]]) kp[f] = 0; }
+      { int row[350], nt = 0, cap = 0; for (int i = 0; i < np; i++) cap += 2 * O[i]->nf; HpTri *T = BD_NEW(HpTri, cap + 1); for (int i = 0; i < 350; i++) row[i] = -1;
+        for (int i = 0; i < np; i++) if (!strcmp(P[i].dir, "clothes") && strncmp(P[i].id, "shoes", 5)) for (int f = 0; f < O[i]->nf; f++) if (keep[i][f]) { const int *v = O[i]->f + 4 * f; for (int e = 1; e < 3; e++) if (v[e + 1] >= 0) { HpTri *z = T + nt; z->a = V[i][v[0]]; z->e1 = bv_sub(V[i][v[e]], z->a); z->e2 = bv_sub(V[i][v[e + 1]], z->a); const int r = (int)floor((z->a.y + (z->e1.y + z->e2.y) / 3) * 100 + 50); if (r < 0 || r >= 350) continue; z->next = row[r]; row[r] = nt++; } }
+        if (nt) hp_tuck(h->base, h->p, kp, T, row); bd_free(T); }
       int *j4 = BD_NEW(int, 4 * nv); double *w4 = BD_NEW(double, 4 * nv), acc[64]; for (int v = 0; v < nv; v++) { memset(acc, 0, sizeof acc); for (int e = 0; e < BD_K; e++) acc[J[v * BD_K + e]] += W[v * BD_K + e]; hu_four(acc, nb, j4 + 4 * v, w4 + 4 * v); } M[nm] = hm_build("body", h->base, h->p, kp, NULL, j4, w4, key); M[nm++]->matbase = hp_mat(g, "skin", .55, a, -1, -1, 0);
       if (guides && !hw_is(q, "beard", "none")) {      /* guia da barba: a propria pele, com densidade e regiao no lugar do UV */
           HbObj c = *h->base; char *kb = BD_NEW(char, c.nf); double *dn = BD_NEW(double, 2 * nv); for (int v = 0; v < nv; v++) dn[2 * v] = hp_beard(c.p[v], dn + 2 * v + 1); for (int f = 0; f < c.nf; f++) { double m = 0; for (int e = 0; e < 4; e++) if (c.f[4 * f + e] >= 0) m = fmax(m, dn[2 * c.f[4 * f + e]]); kb[f] = kp[f] && m > .01; } c.uv = dn; c.fu = c.f; c.nuv = nv;

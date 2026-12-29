@@ -84,7 +84,7 @@ static long stu_part(const char *dir, const StGame *g, int i, StJ *cache, StB *j
     if (strcmp(a.kind, "file")) for (int k = 0; k < 2; k++) {
         const char *key = k ? "on" : "path", *f = sj_s(spec, key, ""); if (!f[0]) continue;
         own = 1;
-        char full[4500]; snprintf(full, sizeof full, "%s", f[0] == '/' ? f : stu_path(dir, f)); size_t l = 0; char *t = stu_slurp(full, &l); if (t) used ^= stu_hash(t, l) * (uint64_t)(k + 1); free(t); sj_set(spec, key, sj_str(full));
+        char full[4500]; snprintf(full, sizeof full, "%s", fs_is_abs(f) ? f : stu_path(dir, f)); size_t l = 0; char *t = stu_slurp(full, &l); if (t) used ^= stu_hash(t, l) * (uint64_t)(k + 1); free(t); sj_set(spec, key, sj_str(full));
     }
     StB sp = {0}; sj_write(&sp, spec, -1); a.spec = sp.p;
     char key[40]; snprintf(key, sizeof key, "%016llx", (unsigned long long)(stu_hash(sp.p, sp.n) ^ used ^ a.seed * 31 ^ stu_hash(KATANA_BUILD, strlen(KATANA_BUILD))));
@@ -94,7 +94,7 @@ static long stu_part(const char *dir, const StGame *g, int i, StJ *cache, StB *j
         free(b); b = NULL; (*made)++;
         const StMaker *m = stu_maker(a.kind);
         if (file) {
-            const char *f = sj_s(spec, "path", ""); b = stu_slurp(f[0] == '/' ? f : stu_path(dir, f), &n);
+            const char *f = sj_s(spec, "path", ""); b = stu_slurp(fs_is_abs(f) ? f : stu_path(dir, f), &n);
             if (!b) { snprintf(got.error, sizeof got.error, "%s.path: cannot read \"%.150s\"", wh, f); snprintf(got.next, sizeof got.next, "give the path of a .glb file, relative to the project folder"); }
         } else if (!m) { snprintf(got.error, sizeof got.error, "%s.kind \"%.40s\" does not exist", wh, a.kind); snprintf(got.next, sizeof got.next, "use a kind from Studio(op=\"catalog\"), for example \"%s\"", d.kind); }
         else { remove(out); mkdir(stu_path(dir, "parts"), 0777); if (m->fn(&a, &got) && !(b = stu_slurp(out, &n))) snprintf(got.error, sizeof got.error, "%s: the maker of \"%.40s\" wrote no file", wh, a.kind); }

@@ -4,7 +4,7 @@ typedef struct { int prim, node; uint32_t v0; } VwInst;
 typedef struct { uint32_t v[3]; int inst; } VwTri;
 typedef struct {
     int nv, nt, ninst; VwV3 *p, *n; float *tan; VwTri *tri; VwInst *inst; VwM4 *world;      /* tan: 4 por vertice; w = 0 quando nao ha tangente */
-    VwV3 lo, hi; long noweight, badweight, badjoint;
+    VwV3 lo, hi; long noweight, badweight, badjoint; void *bvh;      /* arvore dos raios, feita na primeira vista que precisar */
 } VwGeo;
 
 static void vw_chan(const VwChan *c, float t, float *o) {
@@ -22,7 +22,8 @@ static void vw_chan(const VwChan *c, float t, float *o) {
     }
     if (c->path == 1) vw_qnorm(o);
 }
-static void vw_geo_free(VwGeo *g) { free(g->p); free(g->n); free(g->tan); free(g->tri); free(g->inst); free(g->world); memset(g, 0, sizeof *g); }
+static void vw_bvh_free(void *t);
+static void vw_geo_free(VwGeo *g) { vw_bvh_free(g->bvh); free(g->p); free(g->n); free(g->tan); free(g->tri); free(g->inst); free(g->world); memset(g, 0, sizeof *g); }
 /* anim < 0: a pose do arquivo. 0 = a cena nao tem triangulos ligados */
 static int vw_pose(const VwScene *s, int anim, float t, VwGeo *g) {
     memset(g, 0, sizeof *g);

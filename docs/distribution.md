@@ -10,6 +10,8 @@ How the converted model files and the Linux binary are published. The GitHub rep
 |---|---|---|
 | FLUX.2 [klein] 4B in GGUF (3 files, about 9.2 GB) | Hugging Face model repo `<owner>/katana-flux2-klein` | `tools/release/cards/katana-flux2-klein.md` |
 | EmbeddingGemma 2 Q8_0 (about 0.3 GB) | `<owner>/katana-embeddinggemma` | `tools/release/cards/katana-embeddinggemma.md` |
+| TRELLIS.2 4B in GGUF, 512 mode (6 files, 9.8 GB) | `<owner>/katana-trellis2` (public, 2026-12-29) | `tools/release/cards/katana-trellis2.md`, `licenses/trellis2.txt` |
+| DINOv3 ViT-L/16 F16 (0.6 GB), unmodified copy of a third-party conversion | `<owner>/katana-dinov3` (public, 2026-12-29) | `tools/release/cards/katana-dinov3.md`, `licenses/dinov3.txt` |
 | Stable Diffusion 1.5 render files (3 files, about 5.3 GB) | `<owner>/katana-sd15`, **not publishable yet** (license BLOCKED) | none |
 | Linux x86_64 binary | GitHub release asset `katana-linux-x86_64.tar.gz` | `tools/release/package-linux.sh` |
 
@@ -21,7 +23,7 @@ The files are format conversions only (GGUF re-encoding and quantization), with 
 
 The catalog is fixed in the engine (`src/app/catalog.c`): each item names a repo, an exact revision (commit sha) and the sha256 of the file. `katana pull <id>` downloads from `https://huggingface.co/<repo>/resolve/<rev>/<file>` with curl, resumes interrupted downloads and verifies the sha256. Pinning the revision means a later change to the repo cannot alter what katana downloads.
 
-The catalog has the two chat models, the vision projector, the embedder and the FLUX.2 klein files. A new hosted file needs an entry with: `repo` = `<owner>/katana-...`, `rev` = the commit sha printed by `hf-upload.sh`, `sha` and `bytes` = from `MANIFEST.txt`. A private repo needs a Hugging Face token at download time (`HF_TOKEN`), so an entry should only be added once its repo is public. `katana setup` uses the same catalog.
+The catalog has the two chat models, the vision projector, the embedder, the FLUX.2 klein files and the 3D generator (`trellis2` and `dinov3`). A new hosted file needs an entry with: `repo` = `<owner>/katana-...`, `rev` = the commit sha printed by `hf-upload.sh`, `sha` and `bytes` = from `MANIFEST.txt`. A private repo needs a Hugging Face token at download time (`HF_TOKEN`), so an entry should only be added once its repo is public. `katana setup` uses the same catalog.
 
 ## Licence status per file
 
@@ -31,6 +33,8 @@ Details and quotes are in `tools/release/LICENSES.md`.
 |---|---|---|
 | FLUX.2 [klein] 4B (transformer, VAE, text encoder) | `license: apache-2.0` | can be published |
 | EmbeddingGemma 2 | `license: apache-2.0`, but the header link points to a Gemma license page | can be published; owner should open that link first and confirm it is Apache 2.0 |
+| TRELLIS.2 4B and the structure decoder of TRELLIS-image-large | MIT, Microsoft | published with the notice and the text |
+| DINOv3 ViT-L/16 | DINOv3 License (Meta) | published: section 1.b allows redistribution under the same Agreement with a copy of it |
 | SD 1.5 group (Realistic Vision, LCM-LoRA, ControlNet canny, VAE) | `creativeml-openrail-m`, `openrail++`, `openrail`, `mit` | BLOCKED: OpenRAIL redistribution needs the license text and use restrictions passed on; the local folders only carry the identifiers. No card, and `hf-upload.sh` skips the group |
 
 ## Cutting a release

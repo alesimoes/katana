@@ -27,7 +27,7 @@ katana studio generate <person|object|vehicle|scene> <folder> ["description" | J
 | 8. check | the written file is opened again; the body check for people | same |
 | 9. pictures | portrait with hair, and a sheet of six views (head and body, with the hair), drawn by the renderer ([renderer.md](renderer.md)) on the card, or on the CPU without one | a sheet of triangles only |
 
-With `fivem` (or the word in the description) a person also becomes a FiveM resource, in `<folder>/fivem`, through `katana studio fivem make --kind ped`.
+With `fivem` (or the word in the description) a person also becomes a FiveM resource, through `katana studio ship`: checked, and installed when the server folder is configured. `kind`: `ped` (default), `clothes` or `both` (two resources).
 
 A step that a module off or missing code cannot do is printed as `pending: <step>: <why>`. Today always pending: hair that moves with
 the animation, wheels that turn, and the techniques of the table that no module offers.

@@ -1,16 +1,33 @@
 # Studio: a model becomes a FiveM resource
 
-**State on 2026-12-28: `katana studio fivem make` writes the whole resource for vehicles, props and interiors ([fivem-interior.md](fivem-interior.md)), game files included, in C and with no external program
+**State on 2026-12-28: `katana studio fivem make` writes the whole resource for vehicles, props, interiors ([fivem-interior.md](fivem-interior.md)), open-world maps, people and clothes ([fivem-ped.md](fivem-ped.md)), game files included, in C and with no external program
 (`src/studio/fivem/`, module `studio_fivem`). No file made here has been loaded in the game: there is no GTA V on this machine. No language model has used the tool.
 The layout was compared field by field with one public vehicle made by others (two `.yft`, one `.ytd`), read locally and not kept here.**
 
 ```
 StudioFivem(file="truck.glb", name="wedge", out="resources/wedge")
-katana studio fivem make <model.glb> -o <folder> --name N [--kind vehicle|prop|interior] [--at x,y,z,heading] [--label "..."] [--mass kg] [--class VC_OFF_ROAD] [--audio raiden] [--petrol] [--color N] [--liveries N]
-katana studio fivem check <model.glb | resource folder | .yft .ydr .ytd .ybn>
-katana studio fivem open <.yft | .ydr | interior folder | map folder> -o <file.glb>
+katana studio fivem make <model.glb> -o <folder> --name N [--kind vehicle|prop|interior|map|ped|clothes] [--at x,y,z,heading] [--label "..."] [--mass kg] [--class VC_OFF_ROAD] [--audio raiden] [--petrol] [--color N | --paint #rrggbb [--matte]] [--rim #rrggbb] [--liveries N]
 katana studio fivem make <city.glb> -o <folder> --name N --kind map --at x,y,z[,heading] [--block 128] [--tris 150000] [--objects 200] [--tex 1024] [--far 1500]
+katana studio fivem check <model.glb | resource folder | .yft .ydr .ydd .ytd .ymt .ybn>
+katana studio fivem open <.yft | .ydr | .ydd | folder of an interior, map, ped or clothes> -o <file.glb>
 ```
+
+## In one call, and into the server
+
+`StudioVehicle`, `StudioWorld`, `StudioFinish` and `StudioCharacter` take `fivem=true` and end with the resource; for a model that already exists: `katana studio ship <model.glb> [--kind prop|vehicle|interior|map|ped|clothes] [--name N] [--at x,y,z,heading] [--sex m|f]` (clothes also `--slot`, `--only`, `--bone`, `--fit`).
+Without `--kind` the file says what it is: wheels, a skinned body with legs, rooms, or a scene made as a city, hillside, farm or landscape; anything else is an object. `StudioCharacter` chooses with `kind`: `ped` (default), `clothes` or `both` (two resources, the second called `N_wear`).
+All use `src/studio/ship.c`: `make`, `check`, then the server.
+
+Say once where the server is, with a line in `~/.katana/katana.cfg` (or the variable `KATANA_FIVEM_RESOURCES`, which wins). The file of the work folder is not read for this.
+
+```
+fivem-resources=/srv/fivem/resources
+```
+
+- The resource goes to `resources/[katana]/<name>`. With `ensure [katana]` in `server.cfg` the next ones need no new line. `server.cfg` is read, never written.
+- Each resource carries a mark with a sum of its files in `fxmanifest.lua`. A new version replaces only a folder with the mark and the sum intact. A resource with the same name made by others, or edited after it was made, stays, and the new one is `<name>_2`.
+- A building or a map without `at` goes to a place chosen here (the desert airstrip; the sea to the northwest), not yet seen in the game.
+- `/<name>` in the chat puts the player in the vehicle, for any player. On an open server delete that part of `names.lua`.
 
 ## What goes in
 
@@ -35,6 +52,18 @@ Without them the shader comes from the name and the kind of the material. A mate
 | `fxmanifest.lua`, `data/*.meta`, `names.lua` | vehicle |
 | `fxmanifest.lua`, `props.lua` (prop) | the archetype registered by script (`RegisterArchetypes`), so there is no `.ytyp`; `/N` in the chat puts one in front of the player |
 
+## Large objects (`fit.c`)
+
+A house exported as an object passes the 16 MB a server advises per file. Four things are done on their own, and only when needed:
+
+- **Textures**: the ones with more points per metre than the others are halved first, until the file with its pages is under 16 MB. Relief and shine keep half the points of the color.
+- **Mesh**: when the `.ydr` is above 16 MB, triangles that barely change the shape are joined. Seams, sharp edges and borders between materials stay. The surface moves 2 mm at most (less on a small object); the output says how much.
+- **Collision**: the boxes that `StudioWorld` wrote in the file are used when there are any, else the lightest copy of the model. More than 250 solids (the limit of one object) are joined into few, with the material kept per face.
+
+- **Parts**: what is still too large is divided into several models at the same point, `N`, `N_p2`, `N_p3`..., with nothing lost. `/N` puts them together; who places the object with another script must attach the others to the first, as `props.lua` does. The collision is in the first.
+
+An object more than 150 m across gets the advice to use `--kind map`.
+
 ## Open-world map (`--kind map`)
 
 A large `.glb` (a district, a street, a farm; StudioWorld `city` or `farm`, or an imported town with separate nodes) becomes a map resource. `--at` is where the origin of the `.glb` goes in the world;
@@ -45,7 +74,7 @@ pick a free place, away from the city of the game.
 | Blocks | a grid of `--block` metres; a block above `--tris` splits in four, down to about 32 to 64 m. Triangles go to the block of their centre; edges longer than 32 m are halved first, so no crack appears |
 | Repeated objects | a mesh placed 3 times or more, only turned and scaled, is one model in `stream/N_p*.ydr` placed many times. Over `--objects` in a block, the lightest ones are merged into the block mesh |
 | Distance | each block has a near `.ymap` and a far one (`N_bXXX_lod`): a mesh joined on a grid to about 1/20 of the triangle budget, with 64 px textures. Near objects are its children; objects under 6 m just fade out. There is no SLOD level |
-| Textures | shared `N_t*.ytd` of at most 12 MB of pixels (limit of a file: 16 MB), one `N_lod.ytd` for the far level; largest side `--tex`. A drawable uses one dictionary |
+| Textures | shared `N_t*.ytd`, each filled up to 16 MB counted with the pages of the file, one `N_lod.ytd` for the far level; largest side `--tex`. A drawable uses one dictionary |
 | Collision | `N_bXXX.ybn` per block, in world coordinates: `extras.world.colliders` and nodes marked `solid` when there are colliders; else every mesh except glass, water and leaves |
 | Index | `N_bXXX.ytyp`, `N_p.ytyp`, `_manifest.ymf`, `fxmanifest.lua`, `map.lua` (`/N` in the chat goes there) |
 
@@ -64,6 +93,7 @@ with the `.glb`. Only the game can confirm: the link between the near and far ma
 | `read.c` | reader and checker, and the way back to `.glb` |
 | `district.c` | open-world map: blocks, far level, shared dictionaries, check |
 | `map.c`, `mlo.c` | `.ytyp`, `.ymap` and `.ymf`, written and read; a building cut into rooms, portals, doors and collision |
+| `bones.c`, `skin.c`, `ymt.c`, `ped.c` | the person of the game: bones, models with skin, list of parts, `.ydd`, clothes |
 | `check.c`, `meta.c`, `cmd.c`, `tool.c` | model limits; texts; command; tool |
 
 The layout of the files was learned from public documentation and open projects; the code is our own and nothing of the game is in the repository.
@@ -92,5 +122,5 @@ The layout of the files was learned from public documentation and open projects;
 
 ## Other kinds
 
-`--kind clothes` and `ped` answer `not available`. Missing: fitting to the skeleton and body of the game's person (names of bones, weights, slot such as `jbib` or `task`), the `.ydd` writer (a
-dictionary of the drawables that already exist here), the `.ymt` of the component and, for a ped, `peds.meta`. Loose `.ybn` files are read; one is written only for an interior.
+People, clothes, armour and things held in the hand: [fivem-ped.md](fivem-ped.md). Buildings: [fivem-interior.md](fivem-interior.md). A weapon that shoots is not made (`--kind weapon` says why).
+Loose `.ybn` files are read; one is written only for an interior or a map.

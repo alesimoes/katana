@@ -303,6 +303,11 @@ static inline int symlink(const char *to, const char *at) {
     const DWORD a = GetFileAttributesA(to);
     return CreateSymbolicLinkA(at, to, 2 /* ALLOW_UNPRIVILEGED_CREATE */ | (a != INVALID_FILE_ATTRIBUTES && (a & FILE_ATTRIBUTE_DIRECTORY) ? SYMBOLIC_LINK_FLAG_DIRECTORY : 0)) ? 0 : wc_err();
 }
+/* link fixo: so no mesmo disco e em NTFS; sem isso falha e quem chama copia */
+static inline int link(const char *from, const char *to) {
+    char a[PATH_MAX + 8], b[PATH_MAX + 8];
+    return CreateHardLinkA(wc_msys(to, b, sizeof b), wc_msys(from, a, sizeof a), NULL) ? 0 : wc_err();
+}
 static inline int wc_settime(const char *p, long long sec, long nsec) {
     const HANDLE h = CreateFileA(p, 0x0100 /* FILE_WRITE_ATTRIBUTES */, FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, NULL, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS, NULL);
     if (h == INVALID_HANDLE_VALUE) return wc_err();

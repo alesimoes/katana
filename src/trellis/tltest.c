@@ -135,6 +135,7 @@ static int tlt_selftest(const char *dir) {
 }
 
 static int trellis_main(int argc, char **argv) {
+    setvbuf(stdout, NULL, _IOLBF, 0);      /* quem acompanha por um cano (studio make-object) ve cada etapa na hora */
     fxv.tried = 1;      /* o caminho Vulkan do FLUX so sabe pesos Q4_K/Q5_K: aqui nao serve, e abrir o Vulkan tomaria VRAM da CUDA */
     if (argc >= 3 && !strcmp(argv[0], "image")) return tlg_image(argv[1], argv[2]);
     if (argc >= 3 && !strcmp(argv[0], "structure")) return tlg_structure(argc - 1, argv + 1);

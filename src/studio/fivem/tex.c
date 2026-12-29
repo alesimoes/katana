@@ -39,7 +39,7 @@ static void ft_un565(unsigned v, int *c) { const int r = (int)(v >> 11 & 31), g 
 static void ft_pal(unsigned a, unsigned b, int four, int p[4][3]) { ft_un565(a, p[0]); ft_un565(b, p[1]); for (int i = 0; i < 3; i++) { p[2][i] = four ? (2 * p[0][i] + p[1][i]) / 3 : (p[0][i] + p[1][i]) / 2; p[3][i] = four ? (p[0][i] + 2 * p[1][i]) / 3 : 0; } }
 static long ft_pick(const uint8_t *px, unsigned a, unsigned b, uint32_t *ix) {
     int p[4][3]; ft_pal(a, b, 1, p); long e = 0; *ix = 0;
-    for (int i = 0; i < 16; i++) { long best = 1l << 40; int k = 0; for (int j = 0; j < 4; j++) { const int r = px[4 * i] - p[j][0], g = px[4 * i + 1] - p[j][1], c = px[4 * i + 2] - p[j][2]; const long d = 3l * r * r + 6l * g * g + (long)c * c; if (d < best) { best = d; k = j; } } e += best; *ix |= (uint32_t)k << 2 * i; }
+    for (int i = 0; i < 16; i++) { long long best = 1ll << 40; int k = 0; for (int j = 0; j < 4; j++) { const int r = px[4 * i] - p[j][0], g = px[4 * i + 1] - p[j][1], c = px[4 * i + 2] - p[j][2]; const long d = 3l * r * r + 6l * g * g + (long)c * c; if (d < best) { best = d; k = j; } } e += best; *ix |= (uint32_t)k << 2 * i; }
     return e;
 }
 static void ft_color(const uint8_t *px, uint8_t *o) {
@@ -48,7 +48,7 @@ static void ft_color(const uint8_t *px, uint8_t *o) {
     for (int it = 0; it < 6; it++) { const float x = cv[0] * d[0] + cv[1] * d[1] + cv[2] * d[2], y = cv[1] * d[0] + cv[3] * d[1] + cv[4] * d[2], z = cv[2] * d[0] + cv[4] * d[1] + cv[5] * d[2], n = fmaxf(fabsf(x), fmaxf(fabsf(y), fabsf(z))); if (n < 1e-6f) break; d[0] = x / n; d[1] = y / n; d[2] = z / n; }
     const float l = d[0] * d[0] + d[1] * d[1] + d[2] * d[2]; for (int i = 0; i < 16; i++) { float t = 0; for (int k = 0; k < 3; k++) t += (px[4 * i + k] - m[k]) * d[k]; t /= l; lo = fminf(lo, t); hi = fmaxf(hi, t); }
     for (int k = 0; k < 3; k++) { a[k] = m[k] + hi * d[k]; b[k] = m[k] + lo * d[k]; }
-    unsigned ba = 0, bb = 0; uint32_t bi = 0; long be = 1l << 60;
+    unsigned ba = 0, bb = 0; uint32_t bi = 0; long long be = 1ll << 60;
     for (int it = 0; it < 3; it++) {      /* cada volta: arredonda, escolhe, e acha por minimos quadrados as pontas melhores para as escolhas */
         unsigned qa = ft_565(a), qb = ft_565(b); if (qa < qb) { const unsigned t = qa; qa = qb; qb = t; } uint32_t ix; const long e = ft_pick(px, qa, qb, &ix); if (e < be) { be = e; ba = qa; bb = qb; bi = ix; } else break;
         if (!e || qa == qb) break;
@@ -90,14 +90,15 @@ static int ft_unpack(const uint8_t *q, size_t n, uint32_t fmt, int w, int h, uin
 /* ---- .ytd ---- */
 typedef struct { uint32_t h; int i; } FtKey;
 static int ft_cmp(const void *a, const void *b) { const FtKey *x = a, *y = b; return x->h < y->h ? -1 : x->h > y->h; }
-static size_t ft_dict(const FvTexs *s, const char *path, char *err, size_t cap) {
-    FrOut r = {0}; const int d = fr_new(&r, 0x40, 0), hs = fr_new(&r, 4 * (size_t)s->n, 0), ls = fr_new(&r, 8 * (size_t)s->n, 0); FtKey *k = malloc(((size_t)s->n + 1) * sizeof *k); if (!k) abort();
+static int ft_table(FrOut *r, const FvTexs *s) {      /* o dicionario como bloco: raiz do .ytd, ou dentro de um desenho */
+    const int d = fr_new(r, 0x40, 0), hs = fr_new(r, 4 * (size_t)s->n, 0), ls = fr_new(r, 8 * (size_t)s->n, 0); FtKey *k = malloc(((size_t)s->n + 1) * sizeof *k); if (!k) abort();
     for (int i = 0; i < s->n; i++) k[i] = (FtKey){fr_hash(s->t[i].name), i};
-    qsort(k, (size_t)s->n, sizeof *k, ft_cmp); fr_head(&r, d, 0); fr_u32(&r, d, 0x18, 1); fr_list(&r, d, 0x20, hs, 0, s->n); fr_list(&r, d, 0x30, ls, 0, s->n);
+    qsort(k, (size_t)s->n, sizeof *k, ft_cmp); fr_head(r, d, 0); fr_u32(r, d, 0x18, 1); fr_list(r, d, 0x20, hs, 0, s->n); fr_list(r, d, 0x30, ls, 0, s->n);
     for (int i = 0; i < s->n; i++) {
-        const FvTex *t = &s->t[k[i].i]; size_t n; uint8_t *px = ft_pack(t, &n); const int b = fr_new(&r, 0x90, 0), g = fr_new(&r, n, 1); fr_put(&r, g, 0, px, n); free(px);
-        fr_u32(&r, hs, 4 * (size_t)i, k[i].h); fr_ptr(&r, ls, 8 * (size_t)i, b, 0); fr_head(&r, b, 0); fr_ptr(&r, b, 0x28, fr_str(&r, t->name), 0); fr_u16(&r, b, 0x30, 1); fr_u16(&r, b, 0x32, 0x80); fr_u32(&r, b, 0x40, t->linear ? 1 : 20); fr_u32(&r, b, 0x44, 2);
-        fr_u16(&r, b, 0x50, (unsigned)t->w); fr_u16(&r, b, 0x52, (unsigned)t->h); fr_u16(&r, b, 0x54, 1); fr_u16(&r, b, 0x56, (unsigned)(t->alpha ? t->w : t->w / 2)); fr_u32(&r, b, 0x58, t->alpha ? FV_DXT5 : FV_DXT1); fr_u8(&r, b, 0x5D, (unsigned)ft_levels(t->w, t->h)); fr_ptr(&r, b, 0x70, g, 0);
+        const FvTex *t = &s->t[k[i].i]; size_t n; uint8_t *px = ft_pack(t, &n); const int b = fr_new(r, 0x90, 0), g = fr_new(r, n, 1); fr_put(r, g, 0, px, n); free(px);
+        fr_u32(r, hs, 4 * (size_t)i, k[i].h); fr_ptr(r, ls, 8 * (size_t)i, b, 0); fr_head(r, b, 0); fr_ptr(r, b, 0x28, fr_str(r, t->name), 0); fr_u16(r, b, 0x30, 1); fr_u16(r, b, 0x32, 0x80); fr_u32(r, b, 0x40, t->linear ? 1 : 20); fr_u32(r, b, 0x44, 2);
+        fr_u16(r, b, 0x50, (unsigned)t->w); fr_u16(r, b, 0x52, (unsigned)t->h); fr_u16(r, b, 0x54, 1); fr_u16(r, b, 0x56, (unsigned)(t->alpha ? t->w : t->w / 2)); fr_u32(r, b, 0x58, t->alpha ? FV_DXT5 : FV_DXT1); fr_u8(r, b, 0x5D, (unsigned)ft_levels(t->w, t->h)); fr_ptr(r, b, 0x70, g, 0);
     }
-    free(k); const size_t n = fr_save(&r, 13, path, err, cap); fr_free(&r); return n;
+    free(k); return d;
 }
+static size_t ft_dict(const FvTexs *s, const char *path, char *err, size_t cap) { FrOut r = {0}; ft_table(&r, s); const size_t n = fr_save(&r, 13, path, err, cap); fr_free(&r); return n; }

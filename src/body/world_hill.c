@@ -51,7 +51,7 @@ static void wo_hut(const WoHill *h, int k, double a, double b, int storeys, WoRn
             }
             if (f < 2) { const double z = f ? -hz : hz; wo_room_keep(&M, dx - 0.55, dx + 0.55, wo_min(z, z + (f ? 1.2 : -1.2)), wo_max(z, z + (f ? 1.2 : -1.2))); }
             for (int i = 0; i < nf + nb; i++) { const WoOp *p = i < nf ? &fr[i] : &bk[i - nf]; if (p->type != WO_WIN || M.nwin > 3) continue; double *q2 = M.win[M.nwin++]; q2[0] = i < nf; q2[1] = p->p - p->w / 2; q2[2] = p->p + p->w / 2; q2[3] = p->sill; }
-            wo_target(&M); if (g_cfg.furnish) { WoRng q3 = wo_rng(wo_rand(r), 4); if (bath) wo_furnish(&B, &q3, 0); wo_furnish(&M, &q3, !f); }
+            wo_target(&M); if (g_cfg.furnish) { WoRng q3 = wo_rng(wo_rand(r), 4); static WoLay L; if (bath) wo_furnish(&B, &q3, 0, &L); wo_furnish(&M, &q3, !f, &L); }
         }
         wo_leave(q);
     }

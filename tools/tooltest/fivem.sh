@@ -123,7 +123,212 @@ o=$($F make box.glb -o i4 --kind interior --name home --at 1,2,3,4 2>&1); c=$?; 
 o=$($F make nowheel.glb -o r5 --name car 2>&1); c=$?; ok "missing wheel writes nothing" '[ $c = 1 ] && [ ! -e r5 ] && grep -q "wheel_rr is missing" <<<"$o"'
 ok "backwards" '$F check back.glb 2>&1 | grep -q backwards'
 ok "no collision" '$F check nocol.glb 2>&1 | grep -q "no collision model"'
-$F make car.glb -o r6 --name car --kind ped >/dev/null 2>&1; c=$?; ok "ped is not available" '[ $c = 3 ] && [ ! -e r6 ]'
+# pessoa e roupa: um corpo de caixas com pele, com os nomes de osso daqui; frente em +Z, esquerda em +X, bracos em T
+cat > man.py <<'Q'
+import json, struct, zlib, math
+J = {"root": (None,(0,0,0)), "pelvis": ("root",(0,1,0)), "spine_1": ("pelvis",(0,1.1,0)), "chest": ("spine_1",(0,1.28,0)), "neck_1": ("chest",(0,1.52,0)), "head": ("neck_1",(0,1.62,.02))}
+for s, x in (("L",1),("R",-1)): J.update({f"clavicle_{s}": ("chest",(.03*x,1.48,0)), f"upper_arm_{s}": (f"clavicle_{s}",(.2*x,1.46,0)), f"forearm_{s}": (f"upper_arm_{s}",(.48*x,1.46,0)), f"hand_{s}": (f"forearm_{s}",(.74*x,1.46,0)), f"thigh_{s}": ("pelvis",(.1*x,.92,0)), f"shin_{s}": (f"thigh_{s}",(.1*x,.5,0)), f"foot_{s}": (f"shin_{s}",(.1*x,.09,-.02)), f"toes_{s}": (f"foot_{s}",(.1*x,.03,.12))})
+def glb(path, parts, J=J, turn=0, skin=True, drop=(), image=None):
+    N = [k for k in J if k not in drop]; ix = {k: i for i, k in enumerate(N)}; mats = []; prims = []; acc = []; views = []; b = b""
+    c, s = math.cos(turn), math.sin(turn); R = lambda p: (c*p[0]+s*p[2], p[1], -s*p[0]+c*p[2]); W = {k: R(J[k][1]) for k in N}
+    def put(d, ct, n, ty, **k):
+        nonlocal b; b += b"\0" * (-len(b) % 4); views.append({"buffer": 0, "byteOffset": len(b), "byteLength": len(d)}); b += d; acc.append({"bufferView": len(views)-1, "componentType": ct, "count": n, "type": ty, **k}); return len(acc)-1
+    for mat, boxes in parts.items():
+        V, F, U, K, Q = [], [], [], [], []
+        for (x0,y0,z0), (x1,y1,z1), w in boxes:
+            o = len(V); V += [R((x,y,z)) for x in (x0,x1) for y in (y0,y1) for z in (z0,z1)]; U += [(i%2, i//4) for i in range(8)]
+            F += [o+i for i in (0,1,3,0,3,2, 4,6,7,4,7,5, 0,4,5,0,5,1, 2,3,7,2,7,6, 0,2,6,0,6,4, 1,5,7,1,7,3)]
+            for i in range(8): e = [(ix[j], v) for j, v in w]+[(0,0)]*(4-len(w)); K.append([a for a, _ in e]); Q.append([v for _, v in e])
+        at = {"POSITION": put(b"".join(struct.pack("<3f",*v) for v in V), 5126, len(V), "VEC3", min=[min(v[k] for v in V) for k in range(3)], max=[max(v[k] for v in V) for k in range(3)]), "TEXCOORD_0": put(b"".join(struct.pack("<2f",*v) for v in U), 5126, len(U), "VEC2")}
+        if skin: at["JOINTS_0"] = put(b"".join(struct.pack("<4B",*v) for v in K), 5121, len(K), "VEC4"); at["WEIGHTS_0"] = put(b"".join(struct.pack("<4f",*v) for v in Q), 5126, len(Q), "VEC4")
+        prims.append({"attributes": at, "indices": put(struct.pack("<%dH"%len(F),*F), 5123, len(F), "SCALAR"), "material": len(mats)}); mats.append({"name": mat, "pbrMetallicRoughness": {"baseColorFactor": [.6,.4,.3,1]}})
+    nodes = [{"name": k, "translation": [W[k][i]-(W[J[k][0]][i] if J[k][0] in W else 0) for i in range(3)], "children": [ix[q] for q in N if J[q][0] == k]} for k in N]
+    for n in nodes:
+        if not n["children"]: del n["children"]
+    j = {"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0, len(N)] if skin else [0]}], "materials": mats, "meshes": [{"primitives": prims}]}
+    if skin: j["skins"] = [{"joints": list(range(len(N))), "inverseBindMatrices": put(b"".join(struct.pack("<16f",1,0,0,0,0,1,0,0,0,0,1,0,-W[k][0],-W[k][1],-W[k][2],1) for k in N), 5126, len(N), "MAT4")}]; j["nodes"] = nodes+[{"name": "mesh", "mesh": 0, "skin": 0}]
+    else: j["nodes"] = [{"name": "mesh", "mesh": 0}]
+    if image:
+        b += b"\0" * (-len(b) % 4); views.append({"buffer": 0, "byteOffset": len(b), "byteLength": len(image)}); b += image; j["images"] = [{"mimeType": "image/png", "bufferView": len(views)-1}]; j["textures"] = [{"source": 0}]
+        for m in mats: m["pbrMetallicRoughness"] = {"baseColorTexture": {"index": 0}}
+    j["accessors"] = acc; j["bufferViews"] = views; b += b"\0" * (-len(b) % 4); j["buffers"] = [{"byteLength": len(b)}]; t = json.dumps(j).encode(); t += b" " * (-len(t) % 4)
+    open(path,"wb").write(struct.pack("<3I",0x46546C67,2,28+len(t)+len(b))+struct.pack("<2I",len(t),0x4E4F534A)+t+struct.pack("<2I",len(b),0x4E4942)+b)
+P = {"skin": [((-.1,1.55,-.1),(.1,1.8,.1),[("head",1)])], "hair": [((-.11,1.78,-.11),(.11,1.82,.11),[("head",1)])], "loose_tee": [((-.2,1.0,-.12),(.2,1.5,.12),[("spine_1",.5),("chest",.5)])], "slim_jeans": [], "shoes06": []}
+for s, x in (("L",1),("R",-1)):
+    q = lambda a, z: (min(a*x,z*x), max(a*x,z*x)); a, z = q(.2,.7); P["skin"].append(((a,1.42,-.04),(z,1.5,.04),[(f"upper_arm_{s}",.6),(f"forearm_{s}",.4)])); a, z = q(.7,.9); P["skin"].append(((a,1.44,-.04),(z,1.48,.04),[(f"hand_{s}",1)]))
+    a, z = q(.03,.17); P["slim_jeans"].append(((a,.1,-.07),(z,1.0,.07),[(f"thigh_{s}",.7),(f"shin_{s}",.3)])); P["shoes06"].append(((a,0,-.08),(z,.1,.18),[(f"foot_{s}",1)]))
+def big():      # 2048 x 2048 com transparencia: 5,3 MB comprimida, uma por peca
+    ck = lambda t, d: struct.pack(">I", len(d))+t+d+struct.pack(">I", zlib.crc32(t+d)); raw = b"".join(b"\0"+bytes((200, y//8, 90, 200))*2048 for y in range(2048)); return b"\x89PNG\r\n\x1a\n"+ck(b"IHDR",struct.pack(">IIBBBBB",2048,2048,8,6,0,0,0))+ck(b"IDAT",zlib.compress(raw))+ck(b"IEND",b"")
+def png(path):
+    ck = lambda t, d: struct.pack(">I", len(d))+t+d+struct.pack(">I", zlib.crc32(t+d)); raw = b"".join(b"\0"+bytes((20,60,200))*32 for _ in range(32)); open(path,"wb").write(b"\x89PNG\r\n\x1a\n"+ck(b"IHDR",struct.pack(">IIBBBBB",32,32,8,2,0,0,0))+ck(b"IDAT",zlib.compress(raw))+ck(b"IEND",b""))
+if __name__ == "__main__":
+    glb("man.glb", P); glb("rich.glb", P, image=big()); glb("side.glb", P, turn=math.pi/2); k9 = lambda v: tuple(.9*c for c in v); glb("small.glb", {m: [(k9(a), k9(b), w) for a, b, w in q] for m, q in P.items()}, J={k: (p, k9(v)) for k, (p, v) in J.items()})
+    glb("vest.glb", {"kevlar": [((-.22,1.05,-.15),(.22,1.45,.15),[("chest",1)])]}); png("vest_b.png")
+    glb("plate.glb", {"plate": [((-.2,1.1,.12),(.2,1.45,.16),[])]}, skin=False); glb("hat.glb", {"helmet": [((-.12,.1,-.12),(.12,.25,.2),[])]}, skin=False)
+    Y = {}
+    sw = lambda k: k and (k[:-1]+{"L":"R","R":"L"}[k[-1]] if k[-2:] in ("_L","_R") else k)
+    for k, (p, v) in J.items(): Y[sw(k)] = (sw(p), v)
+    glb("mirror.glb", P, J=Y)
+    fit = dict(SKEL_L_Hand=[-.5,.1,.2], SKEL_R_Hand=[.5,.1,.2]); json.dump(fit, open("fit.json","w"))
+Q
+python3 man.py
+cat > ydd.py <<'Q'
+import struct, zlib
+def H(s):
+    h=0
+    for c in s.lower().encode(): h=(h+c)&0xffffffff; h=(h+(h<<10))&0xffffffff; h^=h>>6
+    h=(h+(h<<3))&0xffffffff; h^=h>>11; return (h+(h<<15))&0xffffffff
+class F:
+    def __init__(s,p): s.b=open(p,"rb").read(); s.ver=struct.unpack("<I",s.b[4:8])[0]; s.m=zlib.decompress(s.b[16:],-15)
+    def u(s,f,o): return struct.unpack_from("<"+f,s.m,o)[0]
+    def P(s,o): return s.u("Q",o)-0x50000000
+    def s_(s,o): a=s.P(o); return s.m[a:s.m.index(b"\0",a)].decode()
+    def bones(s,k): n=s.u("H",k+0x5E); b=s.P(k+0x20); return [(s.s_(b+80*i+0x38),s.u("H",b+80*i+0x44),s.u("h",b+80*i+0x32),[s.u("f",b+80*i+4*k) for k in range(4)],[s.u("f",b+80*i+16+4*k) for k in range(3)]) for i in range(n)]
+    def dic(s): n=s.u("H",0x28); return {s.u("I",s.P(0x20)+4*i): s.P(s.P(0x30)+8*i) for i in range(n)}
+    def verts(s,d):      # (posicao, normal, {osso: peso}) de cada ponto
+        o=[]; m=s.P(s.P(s.P(d+0x50))); g=s.P(m+8)
+        for i in range(s.u("H",m+0x10)):
+            q=s.P(g+8*i); vb=s.P(q+0x18); st=s.u("H",vb+8); a=s.P(vb+0x10); f=s.u("I",s.P(vb+0x30)); ids=[s.u("H",s.P(q+0x68)+2*k) for k in range(s.u("H",q+0x72))]
+            for v in range(s.u("I",vb+0x18)): e=a+v*st; sk=bool(f&2); o.append(([s.u("f",e+4*k) for k in range(3)],[s.u("f",e+12+8*sk+4*k) for k in range(3)],{ids[s.m[e+16+k]]:s.m[e+12+k] for k in range(4) if s.m[e+12+k]} if sk else None))
+        return o
+    def texs(s,d): t=s.P(s.P(d+0x10)+8); return [s.s_(s.P(s.P(t+0x30)+8*i)+0x28) for i in range(s.u("H",t+0x28))] if t>0 else []
+def rot(q,v): x,y,z,w=q; t=[2*(y*v[2]-z*v[1]),2*(z*v[0]-x*v[2]),2*(x*v[1]-y*v[0])]; return [v[0]+w*t[0]+y*t[2]-z*t[1],v[1]+w*t[1]+z*t[0]-x*t[2],v[2]+w*t[2]+x*t[1]-y*t[0]]
+def world(B):
+    W=[]
+    for n,t,p,q,l in B:
+        if p<0: W.append((lambda v,q=q,l=l: [a+b for a,b in zip(rot(q,v),l)])); continue
+        W.append((lambda v,q=q,l=l,f=W[p]: f([a+b for a,b in zip(rot(q,v),l)])))
+    return {B[i][0]: W[i] for i in range(len(B))}
+Q
+o=$($F make man.glb -o m1 --name bob --kind ped 2>&1); c=$?; ok "person is ready" '[ $c = 0 ] && [ -s m1/stream/bob.ydd ] && [ -s m1/stream/bob.yft ] && [ -s m1/stream/bob.ytd ] && [ -s m1/stream/bob.ymt ] && grep -q PED_METADATA_FILE m1/fxmanifest.lua && $F check m1 >/dev/null 2>&1'
+ok "peds.meta is XML" 'python3 -c "
+import xml.etree.ElementTree as E
+r=E.parse(\"m1/peds.meta\").getroot(); assert r.find(\".//InitDatas/Item/Name\").text==\"bob\" and r.find(\".//Pedtype\").text==\"CIVMALE\""'
+ok "person read by another reader" 'python3 - <<"Q"
+from ydd import *
+y,d=F("m1/stream/bob.yft"),F("m1/stream/bob.ydd"); assert (y.ver,d.ver)==(162,165); B=y.bones(y.P(y.P(0x30)+0x18)); D=d.dic(); assert set(D)=={H(k+"_000_u") for k in ("head","uppr","lowr","feet","jbib","hair")}
+assert len(B)==98 and d.bones(d.P(D[H("head_000_u")]+0x18))==B and d.u("Q",D[H("lowr_000_u")]+0x18)==0
+T={n:t for n,t,*_ in B}; assert [T[k] for k in ("SKEL_ROOT","SKEL_Pelvis","SKEL_Head","SKEL_L_Hand","SKEL_R_Hand","IK_Root","FB_Jaw_000")]==[0,11816,31086,18905,57005,56604,46240]
+W=world(B); near=lambda a,b: all(abs(x-z)<2e-3 for x,z in zip(a,b)); at=lambda n,v=(0,0,0): W[n](list(v))
+assert near(at("SKEL_L_Hand"),(-.74,0,.46)) and near(at("SKEL_R_Foot"),(.1,-.02,-.91)) and near(at("SKEL_Head"),(0,.02,.62))
+for a,b in (("SKEL_L_UpperArm","SKEL_L_Forearm"),("SKEL_R_Thigh","SKEL_R_Calf"),("SKEL_Spine3","SKEL_Neck_1")): p,q=at(a),at(b); l=sum((x-z)**2 for x,z in zip(p,q))**.5; assert near(at(a,(l,0,0)),q)
+o=at("SKEL_L_Thigh"); assert at("SKEL_L_Thigh",(0,1,0))[1]-o[1]>.99
+N=[b[0] for b in B]; V=d.verts(D[H("lowr_000_u")]); assert len(V)==16 and all(sum(w.values())==255 and {N[k] for k in w} in ({"SKEL_L_Thigh","SKEL_L_Calf"},{"SKEL_R_Thigh","SKEL_R_Calf"}) and (p[0]<0)==any(N[k][5]=="L" for k in w) for p,n,w in V)
+V=d.verts(D[H("feet_000_u")]); assert max(p[1] for p,_,_ in V)>.17 and abs(min(p[2] for p,_,_ in V)+1)<1e-3
+Q'
+$F make side.glb -o m2 --name bob --kind ped >/dev/null 2>&1; ok "person turned to the side comes out straight" 'python3 - <<"Q"
+from ydd import *
+a,b=[F(p+"/stream/bob.ydd") for p in ("m1","m2")]; k=H("feet_000_u"); assert all(abs(x-z)<1e-4 for p,q in zip(a.verts(a.dic()[k]),b.verts(b.dic()[k])) for x,z in zip(p[0]+p[1],q[0]+q[1]))
+Q'
+ok "smaller person is resized to the hip of the game" '$F make small.glb -o m6 --name bob --kind ped 2>&1 | grep -q "resized x 1.111" && python3 - <<"Q"
+from ydd import *
+a,b=[F(p+"/stream/bob.ydd") for p in ("m1","m6")]; k=H("feet_000_u"); assert all(abs(x-z)<1e-3 for p,q in zip(a.verts(a.dic()[k]),b.verts(b.dic()[k])) for x,z in zip(p[0],q[0]))
+A,B=[world(y.bones(y.P(y.P(0x30)+0x18))) for y in (F(p+"/stream/bob.yft") for p in ("m1","m6"))]; assert all(abs(x-z)<1e-3 for n in A if n[:5]=="SKEL_" for x,z in zip(A[n]([0,0,0]),B[n]([0,0,0])))      # olhos e queixo sem junta crescem com a cabeca
+Q'
+o=$($F make rich.glb -o m7 --name bob --kind ped 2>&1); c=$?; ok "textures of a person fit in 16 MB, the face keeps its size" '[ $c = 0 ] && grep -q "reduced from" <<<"$o" && ! grep -q "above 16 MB" <<<"$o" && python3 - <<"Q"
+from ydd import *
+f=F("m7/stream/bob.ytd"); W={f.s_(t+0x28): f.u("H",t+0x50) for t in (f.P(f.P(0x30)+8*i) for i in range(f.u("H",0x28)))}; assert W["head_diff_000_a_uni"]==2048 and W["lowr_diff_000_a_uni"]==1024,W
+Q'
+ok "same person, same bytes" '$F make man.glb -o m3 --name bob --kind ped >/dev/null 2>&1; diff -r m1 m3'
+o=$($F make mirror.glb -o m4 --name bob --kind ped 2>&1); c=$?; ok "left and right swapped" '[ $c = 1 ] && [ ! -e m4 ] && grep -q "swapped" <<<"$o"'
+o=$($F make car.glb -o r6 --name car --kind ped 2>&1); c=$?; ok "person without bones" '[ $c = 1 ] && [ ! -e r6 ] && grep -q "has no skin" <<<"$o"'
+cp -r m1 m5; cp m1/stream/bob.ytd m5/stream/bob.ydd; ok "wrong file as models" '! $F check m5 >/dev/null 2>&1'; rm m5/stream/bob.ymt; ok "person without the list of parts" '$F check m5 2>&1 | grep -q "bob.ymt is missing"'
+ok "person opens as a model" '$F open m1 -o bob.glb >/dev/null 2>&1 && [ -s bob.glb ]'
+o=$($F make man.glb -o w1 --name street --kind clothes 2>&1); c=$?; S=w1/stream/mp_m_freemode_01_mp_m_street
+ok "clothes are ready, two bodies" '[ $c = 0 ] && for p in mp_m mp_f; do for q in jbib lowr feet; do [ -s "w1/stream/${p}_freemode_01_${p}_street^${q}_000_u.ydd" ] && [ -s "w1/stream/${p}_freemode_01_${p}_street^${q}_diff_000_a_uni.ytd" ] || exit 1; done; [ -s w1/stream/${p}_freemode_01_${p}_street.ymt ] || exit 1; done; ! ls w1/stream | grep -q uppr && $F check w1 >/dev/null 2>&1'
+ok "clothes read by another reader" 'python3 - <<"Q"
+from ydd import *; import zlib, struct
+S="w1/stream/mp_m_freemode_01_mp_m_street"; d=F(S+"^jbib_000_u.ydd"); D=d.dic(); assert set(D)=={H("jbib_000_u")}; a=D[H("jbib_000_u")]; assert d.u("Q",a+0x18)==0 and {"jbib_normal_000","jbib_spec_000"}<=set(d.texs(a)) and "jbib_diff_000_a_uni" not in d.texs(a)
+assert all(set(w)<={35,36,37,38} and sum(w.values())==255 for _,_,w in d.verts(a)); d=F(S+"^lowr_000_u.ydd"); assert all(set(w) in ({2,3},{14,15}) for _,_,w in d.verts(d.dic()[H("lowr_000_u")]))
+y=F(S+".ymt"); assert y.ver==2; R=y.P(y.P(0x30)+8); assert list(y.m[R+4:R+16])==[255]*4+[0,255,1]+[255]*4+[2] and y.u("I",R+104)==H("mp_m_street") and y.u("H",R+24)==3 and y.u("H",R+56)==3
+Q'
+ok "clothes open as a model, one body" '$F open w1 -o street.glb >/dev/null 2>&1 && python3 -c "
+import json,struct
+b=open(\"street.glb\",\"rb\").read(); j=json.loads(b[20:20+struct.unpack(\"<I\",b[12:16])[0]]); n=sum(j[\"accessors\"][p[\"indices\"]][\"count\"] for m in j[\"meshes\"] for p in m[\"primitives\"]); assert n==180,n"'
+o=$($F make vest.glb -o w2 --name vest --kind clothes --slot task --sex m 2>&1); c=$?; ok "armour in two colors" '[ $c = 0 ] && [ -s "w2/stream/mp_m_freemode_01_mp_m_vest^task_diff_000_b_uni.ytd" ] && ! ls w2/stream | grep -q mp_f && grep -q "with 2 textures" <<<"$o"'
+rm "w2/stream/mp_m_freemode_01_mp_m_vest^task_diff_000_b_uni.ytd"; ok "color without a file" '$F check w2 2>&1 | grep -q "b_uni.ytd is missing"'
+$F make plate.glb -o w3 --name plate --kind clothes --slot task >/dev/null 2>&1; c=$?; ok "hard piece asks for its bone" '[ $c = 1 ]'
+ok "hard piece on one bone" '$F make plate.glb -o w4 --name plate --kind clothes --slot task --bone SKEL_Spine3 --sex m >/dev/null 2>&1 && python3 - <<"Q"
+from ydd import *
+d=F("w4/stream/mp_m_freemode_01_mp_m_plate^task_000_u.ydd"); V=d.verts(d.dic()[H("task_000_u")]); assert all(w=={38:255} for _,_,w in V) and abs(max(p[1] for p,_,_ in V)-.16)<1e-4 and abs(max(p[2] for p,_,_ in V)-.45)<1e-4
+Q'
+ok "helmet as prop" '$F make hat.glb -o w5 --name hat --kind clothes --slot p_head --sex f >/dev/null 2>&1 && python3 - <<"Q"
+from ydd import *
+S="w5/stream/mp_f_freemode_01_p_mp_f_hat^p_head_"; d=F(S+"000.ydd"); F(S+"diff_000_a.ytd"); V=d.verts(d.dic()[H("p_head_000")]); assert all(w is None for _,_,w in V) and abs(max(p[0] for p,_,_ in V)-.25)<1e-4 and abs(max(p[1] for p,_,_ in V)-.2)<1e-4
+y=F("w5/stream/mp_f_freemode_01_mp_f_hat.ymt"); R=y.P(y.P(0x30)+8); assert y.m[R+64]==1 and list(y.m[R+4:R+16])==[255]*12
+Q'
+ok "body given by hand" '$F make man.glb -o w6 --name street --kind clothes --sex m --only skin --slot uppr --fit fit.json >/dev/null 2>&1 && python3 - <<"Q"
+from ydd import *
+d=F("w6/stream/mp_m_freemode_01_mp_m_street^uppr_000_u.ydd"); V=[p for p,_,w in d.verts(d.dic()[H("uppr_000_u")]) if set(w)=={42}]; c=[sum(p[k] for p in V)/len(V) for k in range(3)]; assert len(V)==8 and all(abs(a-b)<.12 for a,b in zip(c,(-.5,.1,.2))),c
+Q'
+$F make man.glb -o w7 --name street --kind clothes --slot cape >/dev/null 2>&1; c=$?; ok "slot that does not exist" '[ $c = 2 ] && [ ! -e w7 ]'
+$F make box.glb -o w8 --name gun --kind weapon >/dev/null 2>&1; c=$?; ok "a weapon that shoots is not available" '[ $c = 3 ] && [ ! -e w8 ]'
+ok "prop in the hand" '$F make box.glb -o w9 --name gun --kind prop --hold >/dev/null 2>&1 && grep -q AttachEntityToEntity w9/props.lua'
+# mapa de mundo aberto: um chao de 300 m com 81 predios
+python3 - <<'Q'
+import json,struct
+v=[];f=[]
+def box(x,z,w,h,y=0):
+    o=len(v)
+    for a in (x-w,x+w):
+        for b in (y,y+h):
+            for c in (z-w,z+w): v.append((a,b,c))
+    for t in (0,1,3,0,3,2,4,6,7,4,7,5,0,4,5,0,5,1,2,3,7,2,7,6,0,2,6,0,6,4,1,5,7,1,7,3): f.append(o+t)
+box(0,0,150,.5,-.5)
+for i in range(-4,5):
+    for k in range(-4,5): box(i*30,k*30,6,10+(i*k)%7)
+b=b"".join(struct.pack("<3f",*p) for p in v); n=len(b); b+=struct.pack("<%dI"%len(f),*f)
+j={"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"name":"city","mesh":0}],"materials":[{"name":"concrete"}],"meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1,"material":0}]}],"accessors":[{"bufferView":0,"componentType":5126,"count":len(v),"type":"VEC3","min":[min(p[k] for p in v) for k in range(3)],"max":[max(p[k] for p in v) for k in range(3)]},{"bufferView":1,"componentType":5125,"count":len(f),"type":"SCALAR"}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":n},{"buffer":0,"byteOffset":n,"byteLength":len(b)-n}],"buffers":[{"byteLength":len(b)}]}
+s=json.dumps(j).encode(); s+=b" "*(-len(s)%4)
+open("city.glb","wb").write(struct.pack("<3I",0x46546C67,2,28+len(s)+len(b))+struct.pack("<2I",len(s),0x4E4F534A)+s+struct.pack("<2I",len(b),0x4E4942)+b)
+Q
+o=$($F make city.glb -o c1 --name town --kind map --at -3000,6000,30 2>&1); c=$?; ok "open-world map" '[ $c = 0 ] && ls c1/stream/*.ymap c1/stream/*.ybn >/dev/null && $F check c1 >/dev/null 2>&1 && $F open c1 -o city_back.glb >/dev/null 2>&1 && [ -s city_back.glb ]'
+mem() { python3 - "$@" <<'Q'
+import struct, sys
+size=lambda f:(0x200<<(f&15))*((f>>27&1)+(f>>26&1)*2+(f>>25&1)*4+(f>>24&1)*8+(f>>17&127)*16+(f>>11&63)*32+(f>>7&15)*64+(f>>5&3)*128+(f>>4&1)*256)
+for p in sys.argv[1:]: s,g=map(size,struct.unpack("<2I",open(p,"rb").read(16)[8:])); assert max(s,g)<=16<<20,(p,s,g)
+Q
+}
+ok "map: every file fits in 16 MB" 'mem c1/stream/*.y[tdb][dnr]'
+# casa inteira como objeto: textura e malha passam de 16 MB e sao reduzidas; a colisao e a do gerador
+o=$($F make home.glb -o h1 --name home --kind prop 2>&1); c=$?; ok "house as an object fits in 16 MB" '[ $c = 0 ] && ! grep -q "above 16 MB" <<<"$o" && grep -Eq "textures: .*MB in the .glb sizes" <<<"$o" && mem h1/stream/home*.ydr h1/stream/home.ytd && $F check h1 >/dev/null 2>&1'
+cat > same.py <<'Q'
+import json, struct, sys
+def box(p):
+    b=open(p,"rb").read(); j=json.loads(b[20:20+struct.unpack("<I",b[12:16])[0]]); N=j["nodes"]; lo=[1e9]*3; hi=[-1e9]*3
+    def go(i,t):
+        n=N[i]; t=[a+b for a,b in zip(t,n.get("translation",[0]*3))]
+        if "mesh" in n and "rotation" not in n:
+            for q in j["meshes"][n["mesh"]]["primitives"]:
+                a=j["accessors"][q["attributes"]["POSITION"]]; lo[:]=[min(x,y+z) for x,y,z in zip(lo,a["min"],t)]; hi[:]=[max(x,y+z) for x,y,z in zip(hi,a["max"],t)]
+        for c in n.get("children",[]): go(c,t)
+    for r in j["scenes"][0]["nodes"]: go(r,[0]*3)
+    return lo+hi
+a=box(sys.argv[1]); P=[box(p) for p in sys.argv[2:]]; b=[min(p[k] for p in P) for k in range(3)]+[max(p[k] for p in P) for k in range(3,6)]; assert all(abs(x-y)<.05 for x,y in zip(a,b)),(a,b)
+Q
+$F make box.glb -o h2o --name one --kind prop >/dev/null 2>&1; for f in h1/stream/*.ydr; do $F open $f -o h1_$(basename $f .ydr).glb >/dev/null 2>&1; done; ok "house: same size when opened again" 'python3 same.py home.glb h1_*.glb'
+ok "house: every part is described and put together" '[ $(ls h1/stream/*.ydr | wc -l) = $(grep -c "assetName = " h1/props.lua) ] && [ $(ls h1/stream/*.ydr | wc -l) -gt 1 ] && grep -q AttachEntityToEntity h1/props.lua && ! grep -q AttachEntityToEntity h2o/props.lua'
+rm h1/stream/home_p2.ydr; ok "house: a missing part is a defect" '! $F check h1 >/dev/null 2>&1'
+# muitos solidos soltos: 300 caixas num objeto so viram poucos, com todas as faces
+python3 - <<'Q'
+import json, struct
+b=open("box.glb","rb").read(); n=struct.unpack("<I",b[12:16])[0]; j=json.loads(b[20:20+n]); m=[x["mesh"] for x in j["nodes"] if "mesh" in x][0]
+j["nodes"]=[{"name":"b%d"%i,"mesh":m,"translation":[i%20*9,0,i//20*9]} for i in range(300)]; j["scenes"]=[{"nodes":list(range(300))}]; j["scene"]=0
+def save(p,j): t=json.dumps(j).encode(); t+=b" "*(-len(t)%4); r=b[20+n:]; open(p,"wb").write(struct.pack("<3I",0x46546C67,2,20+len(t)+len(r))+struct.pack("<2I",len(t),0x4E4F534A)+t+r)
+save("many.glb",j); j["nodes"][0]["extras"]={"world":{"kind":"city"}}; save("town.glb",j)
+Q
+o=$($F make many.glb -o h2 --name many --kind prop 2>&1); c=$?; ok "300 solids in one object" '[ $c = 0 ] && ! grep -q "at most 250" <<<"$o" && $F check h2 >/dev/null 2>&1 && grep -q "belongs in --kind map" <<<"$o"'
+# do modelo ao servidor: pessoa e roupa num pedido so, com o tipo lido do arquivo
+mkdir -p srv/resources; ship() { KATANA_FIVEM_RESOURCES=$PWD/srv/resources $K studio ship "$@" 2>&1; }; I="srv/resources/[katana]"
+o=$(ship man.glb --name bob --sex male); ok "person into the server" 'grep -q "^kind: ped" <<<"$o" && grep -q "studio ship: ok" <<<"$o" && grep -q "/bob turns the player into the person" <<<"$o" && $F check "$I/bob" >/dev/null 2>&1 && ls "$I/bob/stream" | grep -q "\.ydd"'
+o=$(ship man.glb --kind clothes --name street --sex m); ok "clothes into the server" 'grep -q "studio ship: ok" <<<"$o" && grep -q "/street dresses the player" <<<"$o" && $F check "$I/street" >/dev/null 2>&1 && ls "$I/street/stream" | grep -q mp_m_ && ! ls "$I/street/stream" | grep -q mp_f_'
+o=$(ship vest.glb --kind clothes --name vest --slot task); ok "armour into the server" 'grep -q "studio ship: ok" <<<"$o" && ls "$I/vest/stream" | grep -q "task_000_u.ydd"'
+o=$(ship man.glb --name bob); ok "the same person again takes the place of the old one" 'grep -q "studio ship: ok" <<<"$o" && [ -d "$I/bob" ] && [ ! -e "$I/bob_2" ]'
+o=$(ship town.glb --name town); ok "a city is a map without being told" 'grep -q "^kind: map" <<<"$o" && grep -q "studio ship: ok" <<<"$o"'
+o=$(ship home.glb --name casa); ok "a house with rooms is an interior without being told" 'grep -q "^kind: interior" <<<"$o" && grep -q "studio ship: ok" <<<"$o"'
+ship man.glb --kind ped --slot task >/dev/null; c=$?; ok "option of another kind" '[ $c = 2 ]'
+ship man.glb --kind hat >/dev/null; c=$?; ok "kind that does not exist" '[ $c = 2 ]'
+o=$(KATANA_FIVEM_RESOURCES=$PWD/srv/resources $K tool StudioCharacter '{"description":"a man","out":"p","fivem":true,"kind":"hat"}' 2>&1); ok "tool: kind of a person" 'grep -q "ped, clothes or both" <<<"$o" && [ ! -e p ]'
 $F make car.glb -o r7 --name "../x" >/dev/null 2>&1; c=$?; ok "bad name" '[ $c = 2 ] && [ ! -e r7 ]'
 ok "module off" '! KATANA_MODULES=-studio_fivem $F check car.glb 2>&1 | grep -q "studio fivem: ok"'
 echo "fivem: $((n-bad))/$n"; [ $bad = 0 ]

@@ -101,7 +101,7 @@ static uint32_t sn_seed(const StJ *q) {      /* o pedido inteiro escolhe o rosto
 }
 /* le os campos soltos e a descricao, completa o que falta e devolve tudo resolvido em q, com a semente */
 static void sn_who(StJ *q, SnRep *r) {
-    static const char *const OWN[] = {"description", "name", "out", "op", "role", "model", "photo", "seed", "fivem", "triangles", "texture", "relief", "lods", "strands", "wear", "armor", "feathers", NULL};
+    static const char *const OWN[] = {"description", "name", "out", "op", "role", "model", "photo", "seed", "fivem", "kind", "triangles", "texture", "relief", "lods", "strands", "wear", "armor", "feathers", NULL};
     HwAsk *a = xalloc(1, sizeof *a); uint32_t seed = sn_seed(q); char t[600];
     for (const StJ *v = q->kid; v; v = v->next) { int own = 0; for (int k = 0; OWN[k]; k++) own |= !strcmp(OWN[k], v->k); if (own) continue; if (v->t == SJ_STR) snprintf(t, sizeof t, "%.590s", v->s); else if (v->t == SJ_NUM) snprintf(t, sizeof t, "%g", v->n); else continue; if (!*t) continue; if (!hw_field(a, v->k, t)) hw_say(a, "\"%.24s\" is not a field of a person: ignored", v->k); else if (!sj_get(q, "seed") && strcmp(v->k, "expression")) seed = hw_hash(t, hw_hash(v->k, seed)); }
     hw_text(a, sj_s(q, "description", ""), 1); hw_fill(a, seed); sj_set(q, "seed", sj_num(seed)); StB s = {0};
@@ -117,11 +117,13 @@ static int sn_person(const StJ *q, const SnProfile *P, const char *tmp, SnRep *r
     if (ok) sn_say(r, "person", "%s", o); else fprintf(stderr, "error: the person was not made\n%s", o ? o : "");
     free(o); free(s.p); return ok;
 }
-/* a pessoa como ped de FiveM, pelo modulo que faz os arquivos do jogo */
+/* a pessoa pronta vira recurso de FiveM conferido e instalado (studio/ship.c). kind: ped, clothes ou both: os dois juntos sao dois recursos, cada um com o seu nome */
 static int sn_no(const char *s) { return !*s || !strcasecmp(s, "false") || !strcasecmp(s, "no") || !strcasecmp(s, "nao") || !strcmp(s, "0"); }
-static void sn_fivem(const StJ *q, const char *glb, const char *dir, const char *name, SnRep *r) {
-    char to[1300], *o = NULL, line[400]; if (!sn_verb("fivem")) { sn_pend(r, "FiveM", "the module studio_fivem is off or not in this katana"); return; } snprintf(to, sizeof to, "%.1200s/fivem", dir);
-    const char *const a[] = {"studio", "fivem", "make", glb, "-o", to, "--name", name, "--kind", "ped", "--sex", !strcmp(sj_s(q, "sex", ""), "male") ? "m" : "f", NULL}; if (sn_run(a, &o)) sn_say(r, "FiveM", "ready to copy to the server: %s", to); else { sn_line(o, "error", line, sizeof line); sn_pend(r, "FiveM", strstr(line, "not an option") || strstr(line, "ped") ? "studio fivem of this katana does not export people yet" : line); } free(o);
+static int sn_fivem(const StJ *q) { const StJ *f = sj_get(q, "fivem"); char t[4000]; if (f) return f->t == SJ_STR ? !sn_no(f->s) : f->n != 0; hw_plain(sj_s(q, "description", ""), t, sizeof t); return hw_says(t, "fivem|gta") > 0; }
+static int sn_ship(const StJ *q, const char *glb, const char *name, const char *kind) {
+    const int both = !strcmp(kind, "both"); int ok = 1;
+    for (int i = 0; i < 1 + both; i++) { const char *k = both ? i ? "clothes" : "ped" : kind; char *o = NULL, nw[64]; if (i) snprintf(nw, sizeof nw, "%.14s_wear", name); else snprintf(nw, sizeof nw, "%s", name); const char *const a[] = {"studio", "ship", glb, "--kind", k, "--name", nw, "--sex", sj_s(q, "sex", "female"), NULL}; ok &= sn_run(a, &o); if (o) fputs(o, stdout); free(o); }
+    return ok;
 }
 static const char SN_HELP[] =
 "katana studio generate <person|object|vehicle|scene> <folder> [\"description\" | JSON | @file]\n"
@@ -136,7 +138,7 @@ static const char SN_HELP[] =
 "          face (oval round square long heart diamond triangular)  eyes (brown blue green ...)  eye_shape (almond narrow hooded deep big small round)  nose (big small wide narrow hooked flat upturned bulbous straight)  mouth (full thin wide small)\n"
 "          hair (straight wavy curly coily braids back crop fade buzz none)  hair_length (short medium long)  hair_color (black dark_brown brown light_brown blonde platinum auburn red gray white)  beard (none stubble short full goatee mustache)\n"
 "          outfit (casual elegant sport work urban historical armor)  top  bottom  top_color  bottom_color  pattern  expression (relaxed neutral smile laugh serious angry sad surprised tired)\n"
-"          fivem (true: also a FiveM resource)  seed (number): the same request and name give the same person; another seed, another\n"
+"          fivem (true: also the FiveM resource, checked and installed)  kind (for fivem: ped clothes both)  seed (number): the same request and name give the same person; another seed, another\n"
 "  expert: triangles [low, high], texture, relief (pixels, 0 = off), lods, strands\n";
 static int sn_main(int argc, char **argv) {
     if (argc < 2 || !strcmp(argv[0], "help")) { fputs(SN_HELP, argc ? stdout : stderr); return argc ? 0 : 2; }
@@ -146,6 +148,9 @@ static int sn_main(int argc, char **argv) {
     { const char *p = txt; while (*p == ' ' || *p == '\n') p++; if (*p == '{') q = sj_parse(txt, tn, er, sizeof er); else { q = sj_new(SJ_OBJ); if (*p) sj_set(q, "description", sj_str(p)); } }
     if (!q || q->t != SJ_OBJ) { fprintf(stderr, "error: the request is not a JSON object: %s\n", er); goto end; }
     const int person = !strcmp(kind, "person"); { StJ *said = sj_copy(q); if (!*sj_s(q, "role", "") && *sn_role(sj_s(q, "description", ""))) sj_set(said, "role", sj_str(sn_role(sj_s(q, "description", "")))); sj_free(q); q = said; }
+    const int game = person && sn_fivem(q); const char *gk = *sj_s(q, "kind", "") ? sj_s(q, "kind", "") : "ped";
+    if (person && strcmp(gk, "ped") && strcmp(gk, "clothes") && strcmp(gk, "both")) { fprintf(stderr, "error: kind is ped, clothes or both: what the FiveM resource holds\n"); goto end; }
+    if (game && !sn_verb("fivem")) { fprintf(stderr, "error: the FiveM exporter is off, so nothing was made\nnext: katana module on studio_fivem\n"); goto end; }
     const SnProfile *P0 = sn_profile(kind, sj_s(q, "role", "main")); if (!P0) { fprintf(stderr, "error: role \"%.30s\" does not exist\nnext: use main, medium or distant\n", sj_s(q, "role", "")); goto end; }
     SnProfile P = *P0; { const StJ *t = sj_get(q, "triangles"); if (sj_len(t) == 2 && sj_at(t, 0)->n > 0 && sj_at(t, 1)->n >= sj_at(t, 0)->n) { P.lo = (long)sj_at(t, 0)->n; P.hi = (long)sj_at(t, 1)->n; } else if (t) { fprintf(stderr, "error: triangles must be [low, high]\nnext: \"triangles\": [%ld, %ld]\n", P.lo, P.hi); goto end; } }
     P.tex = (int)si_clamp(sj_d(q, "texture", P.tex), 256, 8192); P.relief = (int)si_clamp(sj_d(q, "relief", P.relief), 0, 8192); P.lods = (int)si_clamp(sj_d(q, "lods", P.lods), 0, 5);
@@ -188,7 +193,7 @@ static int sn_main(int argc, char **argv) {
       if (!sn_write(&m, P.tex, name, x.p, glb)) { free(x.p); si_errout(); goto end; }
       StB s = {0}; int side = P.tex; long prev = m.nt; for (int l = 1; l <= P.lods; l++) { SiModel c = si_copy(&m); c.note[0] = 0; si_clean(&c, 0); si_simplify(&c, (int)(m.nt * sn_lodtris(l))); side = side > 512 ? side / 2 : side; char p[1500]; snprintf(p, sizeof p, "%s_lod%d.glb", base, l); if (c.nt > .85 * prev) { si_copyfree(&c); sn_say(&R, "note", "copy %d was not written: the mesh does not reduce below %ld triangles", l, prev); break; } prev = c.nt; const int ok = sn_write(&c, side, name, x.p, p); sb_f(&s, "%s%d triangles (%d px)", s.n ? ", " : "", c.nt, side); si_copyfree(&c); if (!ok) { free(x.p); free(s.p); si_errout(); goto end; } }
       { char ln[600] = ""; if (sn_layers(glb, ln, sizeof ln)) { sn_say(&R, "layers", "%s", ln); for (int l = 1; l <= P.lods; l++) { char p[1500]; snprintf(p, sizeof p, "%s_lod%d.glb", base, l); if (sn_size(p)) sn_layers(p, NULL, 0); } } }
-      sn_say(&R, "file", "%s, %d triangles, %.1f MB", glb, m.nt, (double)sn_size(glb) / 1048576); if (s.n) sn_say(&R, "distance", "%s", s.p); free(s.p); free(x.p); }
+      if (person) sn_say(&R, "sex", "%s", sj_s(q, "sex", "female")); sn_say(&R, "file", "%s, %d triangles, %.1f MB", glb, m.nt, (double)sn_size(glb) / 1048576); if (s.n) sn_say(&R, "distance", "%s", s.p); free(s.p); free(x.p); }
 
     /* 6. conferencia do que foi gravado */
     { SiRep c = {{0}, 0}; si_check(glb, person ? 'p' : 'm', sp, 0, &c); char *sv = NULL; if (c.o.p) for (char *l = strtok_r((char *)c.o.p, "\n", &sv); l; l = strtok_r(NULL, "\n", &sv)) sb_f(&R.log, "check: %s\n", l); R.bad += c.bad; cy_free(&c.o); }
@@ -201,13 +206,12 @@ static int sn_main(int argc, char **argv) {
         snprintf(sheet, sizeof sheet, "%s_sheet.png", base); const char *const a[] = {"studio", "draw", "--sheet", "1", "--card", "2", "--glb", glb, "--groom", groom, "--size", "1500x1500", "--frames", "8", "--out", sheet, NULL}; char *o = NULL, line[300]; if (!sn_run(a, &o) || !sn_size(sheet)) { sn_line(o, "error", line, sizeof line); sn_say(&R, "DEFECT", "no picture of the views: %s", line); R.bad++; sheet[0] = 0; } free(o);
     } else if (sn_has("sheet")) { StJ *j = sj_new(SJ_OBJ); sj_set(j, "glb", sj_str(glb)); StB s = {0}; sj_write(&s, j, -1); sj_free(j); snprintf(sheet, sizeof sheet, "%s_sheet.png", base); const char *const a[] = {"studio", "part", "sheet", sheet, s.p, NULL}; char *o = NULL, line[300]; if (!sn_run(a, &o)) { sn_line(o, "error", line, sizeof line); sn_say(&R, "DEFECT", "no picture: %s", line); R.bad++; sheet[0] = 0; } free(o); free(s.p); } else sn_pend(&R, "pictures", "the module studio_view is off or not in this katana");
 
-    if (person) { const StJ *f = sj_get(q, "fivem"); char t[4000]; hw_plain(sj_s(q, "description", ""), t, sizeof t); if (f ? f->t == SJ_STR ? !sn_no(f->s) : f->n != 0 : hw_says(t, "fivem|gta") > 0) sn_fivem(q, glb, dir, name, &R); }
-
     /* 8. o que a tabela de tecnicas pede e ninguem faz ainda */
     { char need[300] = "", all[300]; for (int k = 0; k < m.nm; k++) { int used = 0; for (int t = 0; t < m.nt && !used; t++) used = m.T[t].mat == k; if (!used) continue; snprintf(all, sizeof all, "%s,%s", cls[k]->main, cls[k]->also); char *sv = NULL; for (char *w = strtok_r(all, ",", &sv); w; w = strtok_r(NULL, ",", &sv)) if (!stu_tech(w) && !strstr(need, w)) { if (need[0]) strcat(need, ", "); strcat(need, w); } }
       if (need[0]) { char t[400]; snprintf(t, sizeof t, "%s: recorded per part in the file, not drawn by this katana yet", need); sn_pend(&R, "techniques", t); } }
     fputs(R.log.p, stdout); if (R.pend.p) fputs(R.pend.p, stdout);
     printf("studio generate: %s\nnext: look at the picture%s%s%s%s\n", R.bad ? "DONE, WITH DEFECTS (above)" : "ok", pic[0] ? " " : "", pic, sheet[0] ? pic[0] ? " and " : " " : "", sheet); rc = 0;
+    if (game && R.bad) printf("fivem: not made, because the person above has defects\nnext: fix it, or send the .glb as it is: katana studio ship %s --kind %s\n", glb, strcmp(gk, "clothes") ? "ped" : "clothes"); else if (game) { fflush(stdout); rc = !sn_ship(q, glb, name, gk); }
 end:
     if (tmp[0]) unlink(tmp); if (hb[0]) unlink(hb); if (loaded) si_free(&m); free(cls); free(own); free(R.log.p); free(R.pend.p); sj_free(q); return rc;
 }

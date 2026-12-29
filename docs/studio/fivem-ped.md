@@ -1,0 +1,86 @@
+# Studio: people, clothes and armour for FiveM
+
+**State on 2026-12-28: `--kind ped` and `--kind clothes` write the whole resource in C (`bones.c`, `skin.c`, `ymt.c`, `ped.c` in `src/studio/fivem/`), with no external program, and read it back.
+No file made here has been loaded in the game: there is no GTA V on this machine. The list of what only the game can confirm is long, and is below.**
+
+```
+katana studio fivem make person.glb -o resources/bob --name bob --kind ped [--sex m|f] [--two-sided]
+katana studio fivem make dressed.glb -o resources/street --name street --kind clothes [--sex m|f|both] [--slot auto|jbib|...] [--only names] [--fit joints.json|body.glb]
+katana studio fivem make vest.glb -o resources/vest --name vest --kind clothes --slot task
+katana studio fivem make helmet.glb -o resources/hat --name hat --kind clothes --slot p_head
+katana studio fivem make rifle.glb -o resources/rifle --name rifle --kind prop --hold
+katana studio ship person.glb --kind ped|clothes [--name N] [--sex m|f]      # writes, checks and installs in the configured resources folder
+katana studio fivem check <resource folder | .ydd | .yft | .ymt>      katana studio fivem open <folder | .ydd> -o back.glb
+```
+
+## A whole person (`ped`)
+
+Input: a `.glb` with skin and bones, standing, Y up, in metres, looking to any side. Joint names understood: ours (`thigh_L`, `upper_arm_L`), UE, VRM, Mixamo and the ones of the game (`SKEL_...`).
+Joints the game does not have (twist, hair, skirt) give their weight to the nearest ancestor that has a place.
+
+| File | Contents |
+|---|---|
+| `stream/N.ydd` | one model per component: the names of materials and meshes say which (`hair`, `jeans`, `shoes`, `tee`...), the bones say the rest; skin is cut into head and arms/torso. The head carries the skeleton |
+| `stream/N.yft` | the 98-bone skeleton of a common person, with the proportions of the model. No physical body |
+| `stream/N.ytd` | textures: color up to 2048, relief and shine up to 1024; when the file would pass 16 MB of video memory, the heaviest are halved, relief and shine first and the face last |
+| `stream/N.ymt` | which components and textures exist |
+| `peds.meta`, `client.lua`, `fxmanifest.lua` | `/N` turns the player into the person, `/N_npc` puts one in front |
+
+The person keeps its own body: nothing is stretched. The animations of the game have the hip about 1.00 m above the ground, so the whole person is resized to it (by up to 25%, and the command says how much); beyond that it only warns.
+
+## Clothes and armour (`clothes`)
+
+For the online person (`mp_m_freemode_01`, `mp_f_freemode_01`). From a dressed person it takes the garments and leaves the body, eyes, teeth and hair out; `--only` names what to take, `--slot` forces the place.
+Each point is moved from our body to the body of the game: one move per bone (place, direction, length), mixed by the weights. A model whose bones are already `SKEL_...` is not changed.
+
+| Slot | For | Slot | For |
+|---|---|---|---|
+| `jbib` | top | `task` | armour, vest |
+| `lowr` | legs | `accs` | undershirt |
+| `feet` | shoes | `teef` | scarf, chain |
+| `berd` | mask | `hand` | bag |
+| `hair`, `head`, `uppr`, `decl` | hair, head, arms, decals | `p_head`, `p_eyes`, `p_ears`, `p_lwrist`, `p_rwrist` | props: no skin, tied to one place |
+
+- A hard piece without skin needs `--bone SKEL_Spine3` (or another): the piece where it is worn, on a person standing at the origin, looking at +Z.
+- A prop without skin has its origin at the head joint, looking at +Z.
+- More colors: `<model>_b.png`, `<model>_c.png`... beside the model, or `<model>_jbib_b.png` when there are several pieces.
+- `/N [color]` in the chat puts the pieces on the player (collection natives of FiveM; needs a recent client).
+- The game hides nothing by itself: pick arms (`uppr`) and undershirt (`accs`) that go with a new top.
+
+`--fit` gives the real joints of the body: a `.json` such as `{"SKEL_L_Hand": [-0.55, 0.05, 0.12]}` (metres, origin at the hip, front +Y, left -X), or a `.glb` with the bones of the game. Joints not given are estimated.
+
+## Weapons
+
+`--kind prop --hold` adds the command `/N_hold`, which attaches the model to the right hand. It does not shoot. An add-on weapon that shoots is **not** made: the model itself would fit (a drawable with
+a few bones), but the metas describe damage, recoil, sound and animations in some hundred fields, and nothing here could tell right from wrong. `--kind weapon` answers `not available`.
+
+## What the check looks at
+
+Every `.ydd`, `.yft` and `.ymt` is opened again from the bytes: pages and pointers, four weights that add to 255, bones inside the list, names against their hashes, order of the dictionary, bone numbers against the table,
+rest position against its inverse, skeleton in the head and the same number of bones in the `.yft`, every component and color of the `.ymt` with its model and texture, counts, collection name against the `.meta`.
+
+## What only the game can confirm
+
+1. **The body of the freemode person.** Its rest position is not public, and no file of the game was opened to get it. The joints used are estimated from a public table of bone lengths, with the arms 45 degrees
+   down, and are the same for man and woman. Expect clothes that do not sit exactly on the body, arms above all, until `--fit` gives the real joints. The surface of the body is not known at all, so skin may show through tight clothes.
+2. **The axes of the bones.** The game plays absolute rotations, so each bone must have the axes the game expects: X along the bone, Y to the front, and in the hand to the thumb side. This follows a public table for trunk, legs and arms; for feet,
+   fingers and head it is a rule of ours. A wrong axis shows as a twisted limb.
+3. That a person without a physical body is accepted, and how it behaves when it should fall.
+4. Registers and values of the shaders `ped`, `ped_alpha` and `ped_default_cutout`: names, order and vertex layout come from public tables, registers from the rule of the other shaders.
+5. Meaning of the flags left at zero in the `.ymt`, and the values of `peds.meta` (those of an ordinary passer-by).
+6. The turn of props (head and wrists) and the grip of `--hold`.
+7. No facial animation is promised: eyes and jaw move with their bones if the model has them; the other face bones exist but hold no point. No cloth simulation, no first-person model, no lighter copies for distance.
+
+## Tried on
+
+The test (`tools/tooltest/fivem.sh`) makes a person of boxes and reads the result with a second reader written apart.
+
+Two finished characters also went through (2026-12-28). One of ours became a person of 5 components, 33,850 triangles and 98 bones (52 tied to its own joints); it was resized by 1.157, and its textures were reduced on their own from 19.3 to 14.3 MB (15 MB as a file, under the 16 MB the server advises). A character with Unreal joint names became a person too.
+Top, leggings and shoes of the first became clothes for both bodies: size x 1.093, shoulders x 1.339. Opened back and looked at, the person is whole; the clothes keep their shape, but the top is visibly widened at the shoulders, which is only right if the estimated body is.
+None of this was seen in the game.
+
+## Sources
+
+Facts only; no code was copied and nothing was kept: bone order, numbers and `peds.meta` values, [gta-v-data-dumps](https://github.com/DurtyFree/gta-v-data-dumps); bone lengths and axes, [qbx-editor](https://github.com/Qbox-project/qbx-editor) (GPL);
+shader parameters and vertex layouts, [fivefury](https://github.com/Hancapo/fivefury); file naming and `.ymt` contents, [durty-cloth-tool](https://github.com/DurtyFree/durty-cloth-tool) and
+[star-clthn](https://github.com/Eministar/star-clthn); collections, [Cfx.re documentation](https://docs.fivem.net/docs/).

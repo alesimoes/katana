@@ -1,7 +1,7 @@
 /* ---------- studio/fivem/shade.c: os materiais do jogo e o que cada um le ----------
  * fmt: P posicao, N normal, C cor, 0 1 2 coordenadas de textura, T tangente. par: na ordem do arquivo; texturas sem `=`, numeros com `=`,
  * [n] = n vetores zerados. reg: registrador do ultimo numero que nao tem lugar fixo (fh_reg); os outros sobem dele, de tras para a frente.
- * FH_*: grupos que se repetem. */
+ * c: segunda cor (so nos de pessoa). FH_*: grupos que se repetem. */
 typedef struct { const char *name, *file; int bucket, reg; const char *fmt, *par; } FvShade;
 #define FH_E "envEffTexTileUV=8 envEffScale=1,.001 envEffThickness=25 "
 #define FH_I "specMapIntMask=1,0,0 "
@@ -15,6 +15,8 @@ typedef struct { const char *name, *file; int bucket, reg; const char *fmt, *par
 #define FH_A "globalAnimUV1=0,1,0 globalAnimUV0=1,0,0"
 #define FH_NS "DiffuseSampler BumpSampler SpecSampler HardAlphaBlend=1 useTessellation=0 wetnessMultiplier=1 bumpiness=1 " FH_I FH_S("1", "100", ".75")
 #define FH_GEN(f, m) FH_B4 FH_E "reflectivePower=.45 bumpiness=1 " FH_I FH_S(".15", "180", f) "dirtLevelMod=1,1,1,1 matDiffuseColor=" m " " FH_X
+#define FH_P(v) "DiffuseSampler TextureSamplerDiffPal " v "BumpSampler SpecSampler "
+#define FH_PE "bumpiness=1 detailSettings=.1,.75,40 StubbleControl=2,.6"
 static const FvShade FV_SHADES[] = {
     {"vehicle_paint4", 0, 0, 169, "PNC01", "DiffuseSampler DamageSampler DiffuseSampler2 DirtSampler SpecSampler " FH_E "diffuse2SpecMod=.8 reflectivePower=.45 " FH_L "specular2ColorIntensity=1.7 specular2Factor=40 specTexTileUV=1 " FH_I FH_S(".15", "180", ".97") FH_D "matDiffuseColor2=1,1,1,1 matDiffuseColor=2,1,1 DiffuseTexTileUV=8 " FH_X},
     {"vehicle_paint3", 0, 0, 169, "PNC01", "DiffuseSampler DamageSampler DiffuseSampler2 DirtSampler SpecSampler " FH_E "diffuse2SpecMod=.8 reflectivePower=.45 " FH_L FH_I FH_S(".15", "180", ".97") FH_D "matDiffuseColor2=1,1,1,1 matDiffuseColor=2,1,1 " FH_X},
@@ -41,13 +43,15 @@ static const FvShade FV_SHADES[] = {
     {"normal_spec", 0, 0, 160, "PNC0T", FH_NS}, {"normal_spec", "normal_spec_cutout", 3, 160, "PNC0T", FH_NS}, {"normal_spec", "normal_spec_alpha", 1, 160, "PNC0T", FH_NS},
     {"emissive", 0, 0, 160, "PNC0", "DiffuseSampler matMaterialColorScale=1,0,0,1 HardAlphaBlend=1 useTessellation=0 emissiveMultiplier=1 " FH_A},
     {"emissive", "emissive_alpha", 1, 160, "PNC0", "DiffuseSampler matMaterialColorScale=1,0,0,1 HardAlphaBlend=1 useTessellation=0 emissiveMultiplier=1 " FH_A},
+    {"ped", 0, 0, 160, "PNCc01T", FH_P("VolumeSampler ") "umGlobalParams=0,0,7,7 envEffFatThickness=25,25 " FH_S("1", "250", ".96") FH_PE}, {"ped_alpha", 0, 1, 160, "PNCc01T", FH_P("") "umGlobalParams=0,0,7,7 envEffFatThickness=25,25 " FH_S("1", "400", ".8") FH_PE},
+    {"ped_default", "ped_default_cutout", 3, 160, "PNCc0", FH_P("VolumeSampler ") "envEffFatThickness=25,25 " FH_I FH_S(".125", "100", ".97") FH_PE},
     {"glass_env", 0, 1, 160, "PNC0T", "DiffuseSampler BumpSampler SpecSampler useTessellation=0 bumpiness=.1 " FH_I FH_S("1", "400", ".96") FH_A},
 };
 static const FvShade *fh_find(const char *n) { for (size_t i = 0; i < sizeof FV_SHADES / sizeof *FV_SHADES; i++) if (!strcmp(n, FV_SHADES[i].file ? FV_SHADES[i].file : FV_SHADES[i].name)) return &FV_SHADES[i]; return NULL; }
 /* um material pronto para gravar: o do jogo e os nomes das texturas */
 typedef struct { const FvShade *s; char diff[64], diff2[64], bump[64], spec[64]; float mdc[3]; } FvUse;
 static const char *fh_tex(const FvUse *u, const char *k) {
-    static const struct { const char *k, *v; } G[] = {{"DirtSampler", "vehicle_genericmud_car"}, {"PlateBgSampler", "plate01"}, {"PlateBgBumpSampler", "plate01_n"}, {"FontSampler", "vehicle_generic_plate_font"}, {"FontNormalSampler", "vehicle_generic_plate_font_n"}};      /* do dicionario vehshare do proprio jogo; se um nome nao existir la, so aquela camada some */
+    static const struct { const char *k, *v; } G[] = {{"DirtSampler", "vehicle_genericmud_car"}, {"PlateBgSampler", "plate01"}, {"PlateBgBumpSampler", "plate01_n"}, {"FontSampler", "vehicle_generic_plate_font"}, {"FontNormalSampler", "vehicle_generic_plate_font_n"}, {"VolumeSampler", "givemechecker"}};      /* do dicionario vehshare do proprio jogo; se um nome nao existir la, so aquela camada some */
     if (!strcmp(k, "DirtSampler") && u->s->bucket == 1) return "vehicle_generic_glassdirt"; if (!strcmp(k, "DiffuseSampler")) return u->diff; if (!strcmp(k, "DiffuseSampler2")) return u->diff2; if (!strcmp(k, "BumpSampler")) return u->bump; if (!strcmp(k, "SpecSampler")) return u->spec;
     for (size_t i = 0; i < sizeof G / sizeof *G; i++) if (!strcmp(G[i].k, k)) return G[i].v; return "";
 }
@@ -79,6 +83,10 @@ static int fh_write(FrOut *r, const FvUse *u, int at_b, size_t at) {      /* um 
 }
 static void fh_low(char *s) { for (; *s; s++) { *s = (char)tolower((unsigned char)*s); if (!isalnum((unsigned char)*s) && *s != '_' && *s != '-') *s = '_'; } }
 static int fh_srgb(float c) { c = c < 0 ? 0 : c > 1 ? 1 : c; return (int)((c <= .0031308f ? c * 12.92f : 1.055f * powf(c, 1 / 2.4f) - .055f) * 255 + .5f); }
+static void fh_tint(FvTex *t, const float *c) {      /* a cor do material multiplica a imagem (em luz): estes materiais do jogo nao tem onde guardar a cor */
+    uint8_t to[3][256]; for (int k = 0; k < 3; k++) for (int i = 0; i < 256; i++) { const float x = (float)i / 255; to[k][i] = (uint8_t)fh_srgb((x <= .04045f ? x / 12.92f : powf((x + .055f) / 1.055f, 2.4f)) * c[k]); }
+    for (size_t i = 0; i < (size_t)t->w * (size_t)t->h; i++) for (int k = 0; k < 3; k++) t->px[4 * i + k] = to[k][t->px[4 * i + k]];
+}
 /* as texturas de cada material: a imagem dele ou uma cor lisa. O brilho do jogo (r = forca, g = concentracao) sai da rugosidade e do metal */
 static void fh_uses(const FvSrc *g, const char *name, int vehicle, const char *sign, FvUse *u, FvTexs *tx, FvSay *s) {
     char er[200]; int alpha_paint = 0;
@@ -90,7 +98,7 @@ static void fh_uses(const FvSrc *g, const char *name, int vehicle, const char *s
         if (!used) continue;
         char mn[40]; snprintf(mn, sizeof mn, "%s", m->name); fh_low(mn);
         const int prim = !strcmp(m->layer, "PRIMARY"), two = strstr(o->s->par, "DiffuseSampler2") != NULL; char own[64] = "";
-        if (m->img[0] >= 0 && m->img[0] < g->nim && g->im[m->img[0]].f && !(prim && two && sign)) { snprintf(own, sizeof own, "%.20s_img%d", name, m->img[0]); if (!ft_image(tx, own, g->im[m->img[0]].f, g->im[m->img[0]].n, 0, er, sizeof er)) { fv_say(s, 1, "the image of the material %s was left out: %s", m->name, er); own[0] = 0; } }
+        if (m->img[0] >= 0 && m->img[0] < g->nim && g->im[m->img[0]].f && !(prim && two && sign)) { const int tint = !vehicle && fminf(m->base[0], fminf(m->base[1], m->base[2])) < .995f; if (tint) snprintf(own, sizeof own, "%.20s_img%d_%02x%02x%02x", name, m->img[0], fh_srgb(m->base[0]), fh_srgb(m->base[1]), fh_srgb(m->base[2])); else snprintf(own, sizeof own, "%.20s_img%d", name, m->img[0]); const int had = ft_find(tx, own) >= 0; if (!ft_image(tx, own, g->im[m->img[0]].f, g->im[m->img[0]].n, 0, er, sizeof er)) { fv_say(s, 1, "the image of the material %s was left out: %s", m->name, er); own[0] = 0; } else if (tint && !had) fh_tint(&tx->t[tx->n - 1], m->base); }
         if (prim && two) {      /* pintura: branco, que a cor do jogo tinge, e por cima a segunda imagem, onde ela nao e transparente */
             snprintf(o->diff, sizeof o->diff, "%.20s_white", name); ft_flat(tx, o->diff, 255, 255, 255, 255, 0);
             if (sign) { snprintf(o->diff2, sizeof o->diff2, "%.20s_sign_1", name); size_t n; char *f = stu_slurp(sign, &n); if (f && !ft_image(tx, o->diff2, (const uint8_t *)f, n, 0, er, sizeof er)) { fv_say(s, 1, "%s was left out: %s", sign, er); o->diff2[0] = 0; } free(f); } else if (own[0]) snprintf(o->diff2, sizeof o->diff2, "%s", own);

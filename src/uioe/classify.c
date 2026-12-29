@@ -69,6 +69,7 @@ static const char *const g_ui_m_org[] = {"minha agenda", "na agenda", "meus comp
 static const char *const g_ui_v_make[] = {"gere", "gerar", "gera", "gerou", "crie", "criar", "cria", "criando", "criou", "faca", "fazer", "desenhe", "desenhar", "desenha", "monte", "coloque", "transforme", "edite", "ilustre", "componha", "renderize", "refaca", "quero",
     "generate", "create", "draw", "make", "paint", "render", "compose", "edit", NULL};
 static const char *const g_ui_n_media[] = {"imagem", "imagens", "foto", "fotos", "fotografia", "desenho", "ilustracao", "retrato", "logotipo", "poster", "wallpaper", "avatar", "personagem", "personagens", "musica", "musicas", "melodia", "wav", "mp3",
+    "carro", "picape", "caminhonete", "sedan", "car", "pickup",      /* StudioVehicle faz sozinha */
     "image", "images", "picture", "photo", "drawing", "illustration", "portrait", "character", "song", "music", NULL};
 static const char *const g_ui_n_notmedia[] = {"funcao", "funcoes", "function", "script", "classe", "class", "endpoint", "docker", "container", "dockerfile", "codigo", "code", "componente", "component", "modulo", "module", "programa", "program", "parser", "api",
     "teste", "testes", "test", "tests", "banco", "tabela", "table", "upload", "tela", "pagina", "botao", "button", "iso", "prompt", "app", "aplicativo", NULL};
@@ -193,6 +194,8 @@ static void uioe_classify(UioeCtx *cx, const UioeAsk *a, UioeClass *k) {
         else if (W->n <= 24 && uw_any(W, g_ui_k_web, NULL) < 0 && (uw_any(W, g_ui_m_talk, &which) >= 0 || (uw_any(W, g_ui_k_hist, NULL) < 0 && (yv = ui_you_verb(W)) != NULL))) { kind = UI_NONE; sure = 1; rule = 12; quiet = 1; ui_note(k->why_kind, sizeof k->why_kind, "about this conversation or what the assistant did (\"%s\")", yv ? yv : which); }
     }
     if (kind < 0 && ncode == nimgent && !nurl && uw_any(W, g_ui_n_notmedia, NULL) < 0 && uw_near(W, g_ui_v_make, g_ui_n_media, 4) >= 0) { kind = UI_NONE; sure = 1; rule = 11; quiet = 1; snprintf(k->why_kind, sizeof k->why_kind, "an image, a drawing or music to make: nothing to look up"); }
+    static const char *const n3d[] = {"fivem", "gta", "glb", "3d", "prop", "props", NULL};      /* StudioMake, StudioVehicle: "faca uma cadeira e exporte para o FiveM" */
+    if (kind < 0 && ncode == nimgent && !nurl && !codecue && uw_any(W, g_ui_n_notmedia, NULL) < 0 && uw_near(W, g_ui_v_make, n3d, 14) >= 0) { kind = UI_NONE; sure = 1; rule = 11; quiet = 1; snprintf(k->why_kind, sizeof k->why_kind, "a 3D object to make: nothing to look up"); }
     if (kind < 0 && a->nimg && ncode == nimgent && !nurl && !codecue && uw_any(W, g_ui_k_web, NULL) < 0) { kind = UI_NONE; sure = 1; rule = 11; quiet = 1; snprintf(k->why_kind, sizeof k->why_kind, "the attached image is the material of the request"); }
     if (kind < 0 && nurl && uw_any(W, g_ui_v_dl, &which) >= 0) { int media = 0; for (int i = 0; i < a->nent; i++) if (a->ent[i].kind == UK_URL) for (int j = 0; g_ui_h_media[j]; j++) if (strcasestr(a->ent[i].text, g_ui_h_media[j])) media = 1;
         if (media) { kind = UI_NONE; sure = 1; rule = 13; quiet = 1; ui_note(k->why_kind, sizeof k->why_kind, "media to download or convert (\"%s\"): the page of the address is not the answer", which); } }

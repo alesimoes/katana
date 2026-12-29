@@ -14,7 +14,7 @@ static Kf kf_d(double x) { int e; const double m = frexp(x, &e); return kf_mk(kb
 static double kf_dbl(Kf a) { return kb_dbl(a.m, a.e); }
 static int kf_is0(Kf a) { return !a.m->n; }
 static int kf_sgn(Kf a) { return kb_sgn(a.m); }
-static long kf_mag(Kf a) { return a.m->n ? kb_bits(a.m) + a.e : -(1L << 40); }      /* |a| < 2^mag */
+static long kf_mag(Kf a) { return a.m->n ? kb_bits(a.m) + a.e : -(long)(sizeof(long) > 4 ? 1ll << 40 : 1ll << 28); }      /* |a| < 2^mag; o long do Windows tem 32 bits */
 static Kf kf_neg(Kf a) { a.m = kb_neg(a.m); return a; }
 static Kf kf_abs(Kf a) { a.m = kb_abs(a.m); return a; }
 static Kf kf_scale(Kf a, long k) { if (a.m->n) a.e += k; return a; }

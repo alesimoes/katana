@@ -10,7 +10,16 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `src/body/human_*.c` reads the CC0 data of MakeHuman and writes the whole person: shape, face, skin, eyes, teeth, clothes, skeleton, weights, 15 shape keys
 (`docs/body/models.md`: fields, licences, download, what is approximate). `bl_human.py`, `bl_face.py`, `bl_wear.py` and `blender__human` are gone.
 A person is asked in plain words, Portuguese or English (`src/body/human_words.c`, shared with `katana studio generate`); an unknown word uses the nearest one and says so.
-Hair got `braids`, `none`, a length and beards, all in curves (`docs/studio/hair.md`). `fivem=true` in `StudioCharacter` calls `studio fivem make --kind ped`.
+Hair got `braids`, `none`, a length and beards, all in curves (`docs/studio/hair.md`). `fivem=true` in `StudioCharacter` ends in `studio ship` (`kind`: ped, clothes or both).
+
+## Update (2026-12-29, FiveM export: large objects, cities, people in one request)
+
+Branch `fivem-fix`. Details in `docs/studio/fivem.md` ("Large objects").
+
+- A house exported as an object is reduced on its own to files of at most 16 MB: textures first, then up to 2 mm of mesh simplification, then several models at the same point. Collision comes from the boxes of `StudioWorld`; more than 250 solids are joined.
+- `studio ship` guesses the kind (a city is a `map`) and takes `ped` and `clothes`; `StudioCharacter` takes `fivem=true`. The desktop has the same kinds.
+- The check of a map no longer refuses an object with a short draw distance that is far from the edge.
+- Nothing was opened in the game. The attached parts of a divided object are the first thing to look at there.
 
 ## Update (2026-12-28, Windows build)
 
@@ -236,12 +245,18 @@ with its own value and expiry, warning when open to the network without TLS. Wha
 decision), is in `docs/auth.md`. Checked with tiny models: `python3 tools/servertest/test_server.py --security ./katana`. Not run: Windows build, a real proxy.
 
 
+## Update (2026-12-29, game studio: one sentence to a car in the FiveM server)
+
+`StudioVehicle(request="carro preto com chamas", fivem=true)` (or `katana studio vehicle "..." --fivem`) makes the car, the resource and the check, and installs it when `fivem-resources=` is in `~/.katana/katana.cfg`
+(`src/studio/vehicle/order.c`, `src/studio/ship.c`; `docs/studio/vehicle.md`, `docs/studio/fivem.md`). `StudioWorld` and `StudioFinish` take `fivem=true` too. Checked without a model: `tools/tooltest/studio_vehicle.sh`
+(`ALL=1`: the five bodies at full quality). Not checked: a language model calling it, and the game.
+
 ## Update (2026-12-28, game studio: FiveM resources)
 
 `plugins/blender/bl_truck.py` (kit in `bl_vehicle.py`, flames in `bl_flames.py`, pictures in `bl_studio.py`) models an angular electric pickup with the bones of the game, five levels and collision.
 `katana studio fivem make` / `StudioFivem` (module `studio_fivem`, `src/studio/fivem/`) turns a `.glb` into the finished resource, vehicle or prop: `.yft`, `_hi.yft`, `.ydr`, `.ytd`, collision, manifest,
 metas. All in C, no external program. It reads back what it wrote; `check` opens game files, `open` turns them into `.glb`. Nothing was loaded in the game: there is no GTA V here (`docs/studio/fivem.md`
-lists what only the game can confirm). `--kind interior` does the same with a building of `StudioWorld`: rooms, portals, doors, collision, lights (`docs/studio/fivem-interior.md`). Next: load a vehicle and a prop on a server, fix what the game shows, then clothes and ped.
+lists what only the game can confirm). `--kind interior` does the same with a building of `StudioWorld`: rooms, portals, doors, collision, lights (`docs/studio/fivem-interior.md`). `--kind ped` and `--kind clothes` make a person and the clothes, armour and props of the freemode person (`docs/studio/fivem-ped.md`); the body of the freemode person is estimated. Next: load one of each on a server and fix what the game shows.
 
 ## Update (2026-12-27, game studio: finished assets from one request)
 
@@ -305,6 +320,13 @@ language, web code review, check of the user's own site (confirmation outside lo
 - `katana studio walk`: a capsule with steps, slopes and friction explores a scene and says which places are reached. It reads `extras.world.colliders` of the scenes of `StudioWorld`.
 - Behind it, `src/body/motion_*.c`: broad and narrow phase, continuous sweep, capsule controller, surface materials, foot IK, gaits. `sh tools/motiontest/build.sh`.
 - Open: the game player is JavaScript and does not use the C collision, controller or foot code. Unreal was not tried.
+
+## Update (2026-12-28, any real place by its name: module `studio_city`, tool `StudioCity`)
+
+`katana studio city "<place>"` finds the place, downloads map, relief, building outlines, measured building heights and freely licensed photos into a cache, models it, photographs it and writes the credits (`docs/studio/city.md`; code in
+`src/body/city_*.c` and `src/studio/city/`; tests in `tools/citytest/`, where `studio.sh` builds the whole tool in seconds). What changes by country is a table, `src/body/city_region.c`.
+`fetch` only downloads, into a folder; the skill `real-city` explains it to the local model. Whether a street looks old or recent comes from the data around it, not from the country (`city_style.c`).
+Open: photos give only colours and are chosen by title, categories and date, no vision model reads them; measured heights do not cover Europe, North America, Japan or Australia; the Mapillary path was never run with a real token; cars and lamps need user models.
 
 ## Update (2026-12-28, places to walk in: module `studio_world`, tool `StudioWorld`)
 

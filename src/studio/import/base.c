@@ -131,7 +131,7 @@ static void si_dirof(const char *p, char *o, size_t n) { snprintf(o, n, "%s", p)
 static const char *si_ext(const char *p) { const char *s = strrchr(p, '.'); return s && !strchr(s, '/') ? s + 1 : ""; }
 
 /* ======== o modelo ======== */
-typedef struct { float p[3], n[3], t[2], w[4]; uint16_t j[4]; uint8_t c[4]; int mid; } SiVx;      /* mid: linha dele em SiModel.mod (formas); 0 = nenhuma */
+typedef struct { float p[3], n[3], t[2], w[4]; uint16_t j[4], c[4], mr[2]; int mid; } SiVx;      /* c: cor linear e alfa, 65535 = 1; mr: metal e rugosidade do ponto (65534 = 1; 65535 = nao tem, vale o material); mid: linha dele em SiModel.mod (formas); 0 = nenhuma */
 typedef struct { int v[3], mat, obj; } SiT;
 typedef struct { char name[64]; float base[4], metal, rough, emis[3], cut, nscale; int alpha, two, tb, tmr, tn, to, te; char ext[700], part[260]; } SiMat;      /* alpha: 0 opaco, 1 recorte, 2 mistura; t*: imagem ou -1; ext: extensoes do glTF com valores numericos (brilho, verniz, ...), ja em JSON; part: extras.katana (studio/parts.c) */
 typedef struct { uint8_t *p; size_t n; char mime[24], name[64]; } SiImg;
@@ -152,7 +152,7 @@ static int si_mrow(SiModel *m) {      /* linha nova, zerada */
     if (m->nmid >= m->cmid) { const int c = m->cmid ? m->cmid * 2 : 4096; const size_t w = (size_t)m->nmo * 6; m->mod = realloc(m->mod, (size_t)c * w * sizeof(float)); if (!m->mod) die("out of memory"); memset(m->mod + (size_t)m->cmid * w, 0, (size_t)(c - m->cmid) * w * sizeof(float)); m->cmid = c; }
     return m->nmid++;
 }
-static SiVx si_vx0(void) { SiVx v; memset(&v, 0, sizeof v); memset(v.c, 255, 4); return v; }
+static SiVx si_vx0(void) { SiVx v; memset(&v, 0, sizeof v); memset(v.c, 255, sizeof v.c); memset(v.mr, 255, sizeof v.mr); return v; }
 static SiMat si_mat0(const char *name) { SiMat m; memset(&m, 0, sizeof m); snprintf(m.name, sizeof m.name, "%s", name); m.base[0] = m.base[1] = m.base[2] = m.base[3] = 1; m.rough = 1; m.cut = 0.5f; m.nscale = 1; m.tb = m.tmr = m.tn = m.to = m.te = -1; return m; }
 static int si_madd(SiModel *m, SiMat x) { m->M = realloc(m->M, (size_t)(m->nm + 1) * sizeof x); m->M[m->nm] = x; return m->nm++; }
 static int si_oadd(SiModel *m, const char *name) { SiObj o; memset(&o, 0, sizeof o); snprintf(o.name, sizeof o.name, "%s", name && *name ? name : "part"); m->O = realloc(m->O, (size_t)(m->no + 1) * sizeof o); m->O[m->no] = o; return m->no++; }
