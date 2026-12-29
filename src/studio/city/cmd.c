@@ -59,7 +59,8 @@ static int cf_tool(const StAsk *ask, StGot *got) {
     if (!j || j->t != SJ_OBJ) { sj_free(j); snprintf(got->error, sizeof got->error, "the description is not a JSON object"); snprintf(got->next, sizeof got->next, "write {\"place\":\"<neighbourhood, city, country>\"}"); return 0; }
     char dir[1100], cache[1200], base[1200]; snprintf(dir, sizeof dir, "%.1000s", ask->out); char *sl = strrchr(dir, '/'); if (sl) *sl = 0; else snprintf(dir, sizeof dir, "."); snprintf(base, sizeof base, "%.1100s", ask->out); { char *d = strrchr(base, '.'); if (d && !strchr(d, '/')) *d = 0; }
     int want = (int)sj_d(j, "previews", 0); if (want > 6) want = 6; const char *place = sj_s(j, "place", ""); const StJ *c = sj_get(j, "center");
-    if (sj_get(j, "map") || (!place[0] && sj_len(c) != 2)) { const int ok = ct_city_dress(ask, got); if (ok && want > 0) cp_shots(ask->out, base, want, 1280, 720, 64); sj_free(j); return ok; }
+    if (!sj_get(j, "map") && !place[0] && sj_len(c) != 2) { sj_free(j); snprintf(got->error, sizeof got->error, "place: say which place"); snprintf(got->next, sizeof got->next, "write \"place\":\"<neighbourhood, city, country>\""); return 0; }
+    if (sj_get(j, "map")) { const int ok = ct_city_dress(ask, got); if (ok && want > 0) cp_shots(ask->out, base, want, 1280, 720, 64); sj_free(j); return ok; }
     { const char *k = sj_s(j, "cache", NULL); if (k && k[0]) snprintf(cache, sizeof cache, "%.1100s", k); else snprintf(cache, sizeof cache, "%s/cache", dir); } { char x[1210]; snprintf(x, sizeof x, "%s/x", cache); mkdir_parents(x); }
     int ok = 0; CfFiles f; memset(&f, 0, sizeof f); g_cf_err[0] = g_cf_next[0] = 0; CfPlace p; memset(&p, 0, sizeof p); double la, lo;
     if (sj_len(c) == 2) { la = sj_at(c, 0)->n; lo = sj_at(c, 1)->n; snprintf(p.name, sizeof p.name, "%.290s", place); } else { CF_STEP("place: %s", place); if (!cf_where(place, cache, &p)) goto end; la = p.lat; lo = p.lon; }

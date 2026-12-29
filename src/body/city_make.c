@@ -74,13 +74,13 @@ static int city_make(const StAsk *ask, StGot *got) {
     ci_colors(js); g_cn.infill = wo_flag(js, "infill", g_cu.fill); ci_collect(); if (!g_cn.nst && !g_cn.nbd) { wo_next_step("use a \"center\" on a mapped street"); wo_fail("center: the map has no street and no building there"); }
     ci_water(); ci_levels(); ci_fields(cell); wo_scene_begin(ask->seed); g_sc.ter = g_cgr.ter; ci_plan_all(); g_cb.askinside = inside; g_cu.cars = have_car ? 0.35 : 0;
     /* do mais rico ao mais leve; fica com o primeiro que cabe. near mid: ate onde vai a fachada completa e a janela com vao */
-    static const struct { double near, mid; int lod; double veg; } lv[] = {{1e9, 1e9, 2, 1}, {1e9, 1e9, 1, 1}, {170, 1e9, 1, 1}, {100, 1e9, 1, 1}, {100, 300, 1, 0.8}, {60, 180, 1, 0.6}, {40, 110, 0, 0.6}, {25, 70, 0, 0.4}, {0, 45, 0, 0.3}, {0, 0, 0, 0.15}, {0, 0, 0, 0}}; const double veg = g_cu.veg;
+    static const struct { double near, mid, tile; int lod; double veg; } lv[] = {{1e9, 1e9, 160, 2, 1}, {1e9, 1e9, 90, 1, 1}, {1e9, 1e9, 50, 1, 1}, {170, 1e9, 50, 1, 1}, {120, 1e9, 40, 1, 1}, {90, 1e9, 30, 1, 1}, {90, 300, 30, 1, 0.8}, {60, 180, 25, 1, 0.6}, {40, 110, 0, 0, 0.6}, {25, 70, 0, 0, 0.4}, {0, 45, 0, 0, 0.3}, {0, 0, 0, 0, 0.15}, {0, 0, 0, 0, 0}}; const double veg = g_cu.veg;
     const int nl = (int)(sizeof lv / sizeof *lv); long tris = 0; int fit = -1, i; void *mark = wo_alloc(8);
     for (i = 0; i < nl && fit < 0; i++) {
         while ((void *)(g_wo.head.next + 1) != mark) wo_free(g_wo.head.next + 1);
         wo_scene_begin(ask->seed); g_sc.ter = g_cgr.ter; memset(&g_ci_mh, 0, sizeof g_ci_mh); g_cb.flat = 0; g_cb.askinside = i + 3 < nl ? inside : 0; g_wo_style = g_wo_roofask = 0; g_wo_paintask = 0; memset(&g_wo_rooms, 0, sizeof g_wo_rooms); g_cfg = (WoCfg){inside, 1, 1, lv[i].lod, veg, cap};
         const int fill = g_cu.fill, lefty = g_cu.lefty, yellow = g_cu.yellow; const double cars = g_cu.cars; memset(&g_cu, 0, sizeof g_cu); g_cu.fill = fill; g_cu.lefty = lefty; g_cu.yellow = yellow; g_cu.cars = cars; g_cu.veg = veg * lv[i].veg; g_cu.lod = lv[i].lod; g_cu.left = cap;
-        ci_ground(); ci_buildings(lv[i].near, lv[i].mid); tris = wo_count_tris(); if (tris > cap && i + 1 < nl) continue;
+        g_cb.tile = lv[i].tile; ci_ground(); ci_buildings(lv[i].near, lv[i].mid); tris = wo_count_tris(); if (tris > cap && i + 1 < nl) continue;
         ci_details(); tris = wo_count_tris(); if (tris <= cap) fit = i;
     }
     if (fit < 0) { wo_next_step("ask for a smaller \"size\", or raise max_tris to %ld", tris + tris / 50 + 1); wo_fail("max_tris: this place needs at least %ld triangles and the limit is %ld", tris, cap); }

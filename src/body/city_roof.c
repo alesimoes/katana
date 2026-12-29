@@ -4,7 +4,7 @@
 static double ci_parapet(const CiB *b) { return b->shape != CR_FLAT || b->kind == CB_CARPORT ? 0 : b->kind == CB_SHED ? 0.12 : b->kind == CB_HOUSE ? 0.5 : 0.9; }
 typedef struct { WoF f; int m, mf; const double *col, *fcol; double x, z; const CiB *b; int fine; } CiRf;      /* fine: telha a telha, calha, testeira e caibros */
 static void ci_arc(int m, WoV p0, WoV p1, WoV side, WoV up, double w, double h, const double *col) {      /* meia-cana de p0 (ponta de baixo, fechada) a p1 */
-    enum { K = 6 }; WoMesh *q = &g_sc.m[m]; int v[2][K + 1]; const WoV d = wo_norm(wo_sub(p0, p1));
+    enum { K = 5 }; WoMesh *q = &g_sc.m[m]; int v[2][K + 1]; const WoV d = wo_norm(wo_sub(p0, p1));
     for (int e = 0; e < 2; e++) for (int i = 0; i <= K; i++) { const double a = 3.14159265358979 * i / K, c = cos(a), s = sin(a); const WoV o = wo_add(wo_mul(side, c * w / 2), wo_mul(up, s * h)), n = wo_norm(wo_add(wo_mul(side, c * h), wo_mul(up, s * w / 2 + 1e-4))); v[e][i] = wo_vtx(q, wo_add(e ? p1 : p0, o), n, col); }
     const int flip = wo_dot(wo_cross(side, up), d) < 0; for (int i = 0; i < K; i++) { const int a = v[0][i], b = v[0][i + 1], c = v[1][i + 1], e = v[1][i]; if (flip) { wo_tri(q, a, b, c); wo_tri(q, a, c, e); } else { wo_tri(q, a, c, b); wo_tri(q, a, e, c); } }
     const double dark[3] = {col[0] * 0.35, col[1] * 0.35, col[2] * 0.35}; int o[K + 1]; for (int i = 0; i <= K; i++) { const double a = 3.14159265358979 * i / K; o[i] = wo_vtx(q, wo_add(p0, wo_add(wo_mul(side, cos(a) * w / 2), wo_mul(up, sin(a) * h))), d, dark); } for (int i = 1; i < K; i++) if (flip) wo_tri(q, o[0], o[i + 1], o[i]); else wo_tri(q, o[0], o[i], o[i + 1]);
@@ -26,7 +26,8 @@ static void ci_slope(const CiRf *R, WoV e0, WoV e1, WoV t0, WoV t1) {
     const int m = ci_mesh("tiles", WM_WHITE, 1, 0, R->x, R->z), nc = (int)wo_max(1, floor(W / 0.215)); const double cw = W / nc; WoRng r = wo_rng(b->seed, 72 + (uint64_t)(int64_t)(e0.x * 8 + e0.z * 64));
     for (int c = 0; c < nc; c++) {
         const double x = (c + 0.5) * cw, top = x < a0 ? L * x / a0 : x > a1 ? L * (W - x) / wo_max(1e-6, W - a1) : L; const WoV p = wo_add(e0, wo_mul(u, x));
-        for (double q = -0.04; q < top - 0.05; q += 0.36) { double k[3]; ci_clay(b, &r, k); const double hi = wo_min(top, q + 0.42); ci_arc(m, wo_add(p, wo_add(wo_mul(s, q), wo_mul(n, 0.024))), wo_add(p, wo_add(wo_mul(s, hi), wo_mul(n, 0.002))), u, n, cw, 0.062, k); }
+        const double st = R->fine > 1 ? 0.36 : 2.9;      /* longe: a onda da telha em pecas compridas */
+        for (double q = -0.04; q < top - 0.05; q += st) { double k[3]; ci_clay(b, &r, k); const double hi = wo_min(top, q + st + 0.06); ci_arc(m, wo_add(p, wo_add(wo_mul(s, q), wo_mul(n, 0.024))), wo_add(p, wo_add(wo_mul(s, hi), wo_mul(n, 0.002))), u, n, cw, 0.062, k); }
     }
 }
 static void ci_eave(const CiRf *R, WoV a, WoV b, WoV in, double deep) {      /* testeira, calha com condutor e caibros aparentes. a b: borda de baixo do beiral; in: para a parede, seguindo a agua */
@@ -92,7 +93,7 @@ static void ci_roof(const CiB *b, int lod) {
     const CiPoly *q = b->q; const int mr = ci_mesh("roof", b->rmat, b->rtint, 1, b->cx, b->cz), mw = ci_mesh("walls", b->fmat, b->ftint, 1, b->cx, b->cz); const double *rc = b->rtint ? b->rcol : NULL, *fc = b->ftint ? b->fcol : NULL, top = b->floor + b->wall;
     g_cb.flat += b->shape == CR_FLAT; if (b->shape == CR_FLAT) { ci_flat(b, lod, mr, rc); return; }
     if (b->shape == CR_PYRAMID || b->shape == CR_DOME) {
-        const int n = q->rs[1]; const CiRf R = {g_wo_id, mr, mw, rc, fc, b->cx, b->cz, b, lod > 1};
+        const int n = q->rs[1]; const CiRf R = {g_wo_id, mr, mw, rc, fc, b->cx, b->cz, b, lod > 1 ? 1 + g_cb.close : 0};
         if (b->shape == CR_PYRAMID) { const WoV t = wo_v(b->cx, top + b->rise, b->cz); for (int i = 0; i < n; i++) { const CiPt a = q->p[i], c = q->p[(i + 1) % n]; const double k = 1.06; const WoV e0 = wo_v(b->cx + (c.x - b->cx) * k, top - 0.02, b->cz + (c.z - b->cz) * k), e1 = wo_v(b->cx + (a.x - b->cx) * k, top - 0.02, b->cz + (a.z - b->cz) * k); ci_tri3(mr, e0, e1, t, rc); ci_tri3(mr, e1, e0, wo_v(b->cx, top - 0.02, b->cz), rc); ci_slope(&R, e0, e1, t, t); if (R.fine && n < 9 && b->rmat != WM_ZINC) ci_ridge(&R, e0, t); } }
         else {      /* cupula: 96 gomos por 24 aneis, normais lisas; a planta passa do contorno a um circulo enquanto sobe */
             enum { N = 96, K = 24 }; double ra[N], mean = 0, dev = 0; for (int i = 0; i < N; i++) { const double c = cos(6.283185307179586 * i / N), s = sin(6.283185307179586 * i / N); ra[i] = 0.1; for (int j = 0; j < n; j++) { const CiPt a = q->p[j], d = q->p[(j + 1) % n]; const double ax = a.x - b->cx, az = a.z - b->cz, dx = d.x - a.x, dz = d.z - a.z, D = c * dz - s * dx; if (fabs(D) < 1e-9) continue; const double t = (ax * dz - az * dx) / D, w = (ax * s - az * c) / D; if (t > ra[i] && w >= -1e-6 && w <= 1 + 1e-6) ra[i] = t; } mean += ra[i] / N; } for (int i = 0; i < N; i++) dev = wo_max(dev, fabs(ra[i] / mean - 1));
@@ -126,7 +127,7 @@ static void ci_roof(const CiB *b, int lod) {
     for (int i = 0; i < b->nr; i++) {
         const double *r = b->rect[i]; double hu = (r[1] - r[0]) / 2, hv = (r[3] - r[2]) / 2; const double cu = (r[0] + r[1]) / 2, cv = (r[2] + r[3]) / 2, x = b->box.x + cu * b->box.ux - cv * b->box.uz, z = b->box.z + cu * b->box.uz + cv * b->box.ux; double ux = b->box.ux, uz = b->box.uz;
         if ((hv > hu) != (across && b->nr == 1)) { const double t = hu; hu = hv; hv = t; const double k = ux; ux = -uz; uz = k; }      /* a cumeeira segue o lado comprido */
-        CiRf R = {wo_frame(g_wo_id, x, top, z, atan2(ux, uz)), mr, mw, rc, fc, b->cx, b->cz, b, lod > 1}; const double rise = b->nr == 1 ? b->rise : b->rise * wo_min(1, hv / wo_min(b->box.hv, 6)), ev0 = b->kind == CB_INDUSTRY ? 0.25 : 0.5; double ev[4];      /* beiral: -X, +X, -Z, +Z; nenhum onde a vizinha encosta */
+        CiRf R = {wo_frame(g_wo_id, x, top, z, atan2(ux, uz)), mr, mw, rc, fc, b->cx, b->cz, b, lod > 1 ? 1 + g_cb.close : 0}; const double rise = b->nr == 1 ? b->rise : b->rise * wo_min(1, hv / wo_min(b->box.hv, 6)), ev0 = b->kind == CB_INDUSTRY ? 0.25 : 0.5; double ev[4];      /* beiral: -X, +X, -Z, +Z; nenhum onde a vizinha encosta */
         for (int s = 0; s < 4; s++) { int ok = 1; for (int k = -1; k <= 1; k++) { const WoV p = s < 2 ? wo_at(R.f, (s ? 1 : -1) * (hv + 0.55), 0, k * hu * 0.8) : wo_at(R.f, k * hv * 0.8, 0, (s == 3 ? 1 : -1) * (hu + 0.55)); ok &= ci_side_free(b, p.x, p.z); } ev[s] = ok ? ev0 : 0.02; }
         double p[56][2]; int n = 0;
 #define PT(a, c) (p[n][0] = (a) * hv, p[n++][1] = (c) * rise)

@@ -12,7 +12,7 @@ typedef struct { int edge; double u; } CiDoor;      /* entrada marcada no mapa: 
 typedef struct CiB_ {
     const CiPoly *q; int look, part, bd, kind, levels, hsrc, shape, shaped, fmat, ftint, rmat, rtint, style, nr, front, street, tight, ndoor; double lh, floor, wall, minh, rise, fcol[3], rcol[3], rect[8][4], cx, cz, foot; CiBox box; CiDoor door[6]; const char *name, *num; uint64_t seed;
 } CiB;
-static struct { CiB *b; int n, by[4], flat, detailed, inside, askinside; } g_cb;
+static struct { CiB *b; int n, by[4], flat, detailed, inside, askinside; int close; double tile; } g_cb;
 
 static double ci_srgb(double v) { return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4); }
 static int ci_color(const char *s, double c[3]) {      /* #rrggbb, #rgb ou nome -> cor linear */
@@ -257,6 +257,6 @@ static int ci_inside(const CiB *b) {
 static void ci_buildings(double near, double mid) {
     int *ord = wo_alloc((size_t)(g_cb.n + 1) * sizeof *ord); double *d = wo_alloc((size_t)(g_cb.n + 1) * sizeof *d); g_cb.inside = g_cb.detailed = 0;
     for (int i = 0; i < g_cb.n; i++) { d[i] = hypot(g_cb.b[i].cx, g_cb.b[i].cz); int j = i; for (; j && d[ord[j - 1]] > d[i]; j--) ord[j] = ord[j - 1]; ord[j] = i; }
-    for (int i = 0; i < g_cb.n; i++) { const CiB *b = &g_cb.b[ord[i]]; const int lod = d[ord[i]] < near ? 2 : d[ord[i]] < mid ? 1 : 0; wo_entity(); g_sc.buildings++; if (ci_inside(b)) continue; g_cb.detailed += lod == 2; ci_walls(b, lod); ci_roof(b, lod); }
+    for (int i = 0; i < g_cb.n; i++) { const CiB *b = &g_cb.b[ord[i]]; const int lod = d[ord[i]] < near ? 2 : d[ord[i]] < mid ? 1 : 0; wo_entity(); g_sc.buildings++; if (ci_inside(b)) continue; g_cb.close = d[ord[i]] < g_cb.tile; g_cb.detailed += lod == 2; ci_walls(b, lod); ci_roof(b, lod); }
     wo_free(ord); wo_free(d);
 }

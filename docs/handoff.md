@@ -299,11 +299,11 @@ language, web code review, check of the user's own site (confirmation outside lo
 - Behind it, `src/body/motion_*.c`: broad and narrow phase, continuous sweep, capsule controller, surface materials, foot IK, gaits. `sh tools/motiontest/build.sh`.
 - Open: the game player is JavaScript and does not use the C collision, controller or foot code. Unreal was not tried.
 
-## Update (2026-12-28, real places from map files: module `studio_city`, tool `StudioCity`)
+## Update (2026-12-28, any real place by its name: module `studio_city`, tool `StudioCity`)
 
-An OpenStreetMap extract (`.osm`, `.osm.pbf`) and a relief file (`.hgt`, GeoTIFF) become one `.glb`: streets, crossings, bridges, water, parks, buildings on their outline with height and roof from the tags,
-street details, and the ODbL credit inside the file (`docs/studio/city.md`, code in `src/body/city_*.c`, test in `tools/citytest/`). Textures and user models go through `src/studio/world/dress.c`.
-Only an invented test place was tried. Next: a real extract cut by the owner, and what its tags bring that the rules do not cover.
+`katana studio city "<place>"` finds the place, downloads map, relief, building outlines and freely licensed photos into a cache, models it, photographs it and writes the credits (`docs/studio/city.md`; code in
+`src/body/city_*.c` and `src/studio/city/`; tests in `tools/citytest/`, where `studio.sh` builds the whole tool in seconds). What changes by country is a table, `src/body/city_region.c`.
+Open: photos give only colours, no vision model reads them; the Mapillary path was never run with a real token; cars and lamps need user models.
 
 ## Update (2026-12-28, places to walk in: module `studio_world`, tool `StudioWorld`)
 
