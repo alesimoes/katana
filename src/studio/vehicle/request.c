@@ -1,5 +1,5 @@
 /* ---------- studio/vehicle/request.c: o pedido em JSON vira VhAskd; valor fora do que o gerador sabe fazer e erro, com o que usar ---------- */
-typedef struct { VhSpec s; double k[3], detail, mass; int lods, w, h, spp; char view[8][12]; int nv; char warn[200], err[260], next[200]; } VhAskd;      /* k: escala da carroceria em x, y, z */
+typedef struct { VhSpec s; double k[3], detail, mass; int lods, w, h, spp; char view[16][12]; int nv; char warn[200], err[260], next[200]; } VhAskd;      /* k: escala da carroceria em x, y, z */
 static const char *const VR_KEYS = "|body|name|color|color2|finish|metallic|decal|decal_colors|decal_length|doors|spokes|wheel_color|caliper_color|trim_color|interior_color|tint|lights|length|width|height|mass|seed|texture|quality|lods|pictures|picture_size|samples|kind|out|model|description|";
 static double vh_unsrgb(double c) { return c <= .04045 ? c / 12.92 : pow((c + .055) / 1.055, 2.4); }
 static int vh_color(const char *t, float *o) {      /* nome ou #rrggbb (sRGB) -> linear */
@@ -31,8 +31,8 @@ static int vh_request(const StJ *q, VhAskd *a) {
     { const char *t = sj_s(q, "quality", "game"); if (!strcmp(t, "game")) a->detail = .45; else if (!strcmp(t, "show")) a->detail = 1; else return vr_fail(a, "\"quality\": game (for playing) or show (dense, for pictures and film)", "quality \"%.40s\" does not exist", t); }
     v = 4; if (!vr_num(a, q, "lods", 0, 4, &v)) return 0; a->lods = (int)v; v = 96; if (!vr_num(a, q, "samples", 4, 2000, &v)) return 0; a->spp = (int)v;
     a->w = 1280; a->h = 720; { const StJ *z = sj_get(q, "picture_size"); if (z) { if (sj_len(z) != 2 || !(sj_at(z, 0)->n >= 64 && sj_at(z, 0)->n <= 3840 && sj_at(z, 1)->n >= 64 && sj_at(z, 1)->n <= 2160)) return vr_fail(a, "\"picture_size\": [1280, 720]", "picture_size needs a width up to 3840 and a height up to 2160"); a->w = (int)sj_at(z, 0)->n; a->h = (int)sj_at(z, 1)->n; } }
-    static const char *const P[] = {"front34", "rear34", "side", "front", "rear", "top", "lamp", "cabin"}; const StJ *p = sj_get(q, "pictures"); if (!p) { strcpy(a->view[0], P[0]); strcpy(a->view[1], P[1]); a->nv = 2; }
-    else for (const StJ *c = p->t == SJ_ARR ? p->kid : NULL; c; c = c->next) { const int i = c->t == SJ_STR ? vr_word(P, 8, c->s) : -1; if (i < 0 || a->nv >= 8) return vr_fail(a, "\"pictures\": some of front34, rear34, side, front, rear, top, lamp, cabin, or [] for none", "a picture name does not exist"); strcpy(a->view[a->nv++], P[i]); }
+    static const char *const P[] = {"front34", "rear34", "side", "front", "rear", "top", "lamp", "cabin", "driver", "dash", "seats", "door", "engine", "trunk", "open", "open_rear"}; const StJ *p = sj_get(q, "pictures"); if (!p) { strcpy(a->view[0], P[0]); strcpy(a->view[1], P[1]); a->nv = 2; }
+    else for (const StJ *c = p->t == SJ_ARR ? p->kid : NULL; c; c = c->next) { const int i = c->t == SJ_STR ? vr_word(P, 16, c->s) : -1; if (i < 0 || a->nv >= 16) return vr_fail(a, "\"pictures\": some of front34, rear34, side, front, rear, top, lamp, cabin, driver, dash, seats, door, engine, trunk, open, open_rear, or [] for none", "a picture name does not exist"); strcpy(a->view[a->nv++], P[i]); }
     { const char *n = sj_s(q, "name", ""); int k = 0; for (; *n && k < 30; n++) if (isalnum((unsigned char)*n) || *n == '_') s->name[k++] = (char)tolower((unsigned char)*n); else if (k && s->name[k - 1] != '_') s->name[k++] = '_'; s->name[k] = 0; if (!k) snprintf(s->name, sizeof s->name, "%s", VB_NAME[body]); }
     return 1;
 }

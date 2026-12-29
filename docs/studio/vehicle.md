@@ -1,7 +1,7 @@
 # Studio: vehicles modelled by the engine
 
 **State on 2026-12-28: built (`src/studio/hard/`, `src/studio/vehicle/`, module `studio_vehicle`). Five body types were generated, their files read back and checked, and their pictures looked at.
-The FiveM exporter (still on its own branch) turned the wedge and the sedan into resources and read its game files back. No language model has used the tool, and nothing from here has been loaded in a game.**
+The FiveM exporter (still on its own branch) turned the wedge and the sedan into resources and read its game files back, before the full cabin, engine bay and trunk were added; the export was not repeated since. No language model has used the tool, and nothing from here has been loaded in a game.**
 
 ```
 StudioVehicle(body="wedge", color="black", decal="flames", out="parts/truck")
@@ -24,9 +24,9 @@ Everything has a default. A value the generator cannot do is an error that says 
 | `doors`, `spokes`, `tint`, `lights` | 2 or 4 (`sport` has 2, `wedge` has 4); 4 to 14; glass 0 clear to 1 dark; lamps lit in the materials |
 | `length`, `width`, `height` | metres, up to 12% from the body's own. The body stretches; wheels grow with the height and stay round |
 | `mass`, `seed`, `name` | kg, written in the file; shape of the flames; file name |
-| `quality` | `game` (default, under 200 thousand triangles) or `show` (about 400 thousand) |
+| `quality` | `game` (default, 207 to 228 thousand triangles by body; it was 168 to 189 thousand before the full interior) or `show` (354 thousand for the sedan) |
 | `texture`, `lods` | 512 to 8192 (default 4096); 0 to 4 copies (default 4) |
-| `pictures`, `picture_size`, `samples` | `front34`, `rear34`, `side`, `front`, `rear`, `top`, `lamp`, `cabin` (default the first two, `[]` for none); `[1280, 720]`; 96 paths per pixel |
+| `pictures`, `picture_size`, `samples` | `front34`, `rear34`, `side`, `front`, `rear`, `top`, `lamp`, `cabin`, and inside or opened: `driver`, `dash`, `seats`, `door`, `engine`, `trunk`, `open`, `open_rear` (default the first two, `[]` for none; up to 16); `[1280, 720]`; 96 paths per pixel |
 
 ## Files
 
@@ -66,6 +66,9 @@ Metallic-roughness, with `KHR_materials_clearcoat` on paint and `KHR_materials_e
 - `rim`: `layer: WHEEL`.
 - `light_*`: one material per lamp the game switches, with `light_id` 1 to 13.
 - `glass`, `lens`, `lens_red`: `BLEND`, two-sided.
+- `screen`: one 1024 x 1024 image as color and as light: the navigation map in the upper 598 lines, the instruments below. Drawn by `vehicle/screen.c`; it shows a parked car, and the needles are part of the picture.
+- `marking`: backlit symbols on switches. It is not a lamp of the game and has no `light_id`.
+- `upholstery`, `upholstery_insert`, `stitch`, `belt`, `headliner`, `cast_metal`, `cap_yellow`: cabin and engine, plain numbers.
 
 There is no normal map and there are no tangents: gaps, rolled edges, seams and tyre blocks are geometry.
 
@@ -75,15 +78,18 @@ At `texture: 4096` a decal takes 32 MB of video memory in the game file, and the
 
 - **Paint**: one map for the whole vehicle, five flat views (left, right, top, front, rear) at the same scale, none mirrored. Loose painted pieces (mirrors, handles) sit in the free square on the right.
 - **Everything else**: its own map per part, in 0 to 1, for a texture added later.
-- Nothing overlaps in the near model; the command checks the paint on every run and says so. In `_lod3` and `_lod4` the simplification lets paint triangles cross, over up to 1.4% of the painted area (`wedge_lod4`).
+- Nothing overlaps in the near model; the command checks the paint on every run and says so. `hatch_lod2` has 59 overlapping texels out of 16.8 million. In `_lod3` and `_lod4` the simplification lets paint triangles cross, over up to 1.4% of the painted area (`wedge_lod4`).
 
 ## How the shape is made
 
 1. **Mother surface** (`vehicle/hull.c`): one smooth body with no gaps, from a plan, a roof line and side profiles. Its normals are kept to the end, so a cut never dents the reflection.
 2. **Cuts** (`hard/surf.c`): curves drawn in side, top or front view cut the mesh exactly, keeping the normals.
 3. **Panels** (`hard/panel.c`): each region gets half the gap, a rolled edge, an inward fold and, if it opens, a back.
-4. **Trim, lamps, wheels, cabin**: profiles, ribs, lathes and wires from `hard/part.c`.
-5. **Paint** (`vehicle/paint.c`): the drawing is evaluated at the 3D point of each texel, so a flame crosses a door gap without a seam. Flames have three layers, each with its shadow, dark airbrushed edge and pin line.
+4. **Trim, lamps, wheels**: profiles, ribs, lathes and wires from `hard/part.c`.
+5. **Cabin** (`vehicle/cabin.c`): dash, instruments, navigation screen, steering wheel, console, shifter, pedals, seats, belts, visors, mirror. Seams are real stitches, four triangles each.
+6. **Doors** (`vehicle/door.c`): the panel follows the skin at a thickness that varies (armrest, pocket, soft top); door frame, seal, sill plate and pillars follow the outline of the same cut that made the door.
+7. **Engine bay and trunk** (`vehicle/bay.c`): a tub that follows the hood opening, a generic in-line engine with its parts, a lined trunk or a truck bed. The sizes come from the room the body leaves.
+8. **Paint** (`vehicle/paint.c`): the drawing is evaluated at the 3D point of each texel, so a flame crosses a door gap without a seam. Flames have three layers, each with its shadow, dark airbrushed edge and pin line. They start as points on the front fender and run back; the front of the car keeps the paint color.
 
 `src/studio/hard/` knows nothing about cars: it is meant for armour, weapons and props too, but only vehicles use it today. There is no boolean of solids in it; `geo_bool` ([geometry.md](geometry.md)) does that.
 
@@ -97,7 +103,8 @@ python3 tools/vehicletest/check.py out/car/*.glb      reads the files back (need
 ## Limits
 
 - Five body types. No van, truck, motorcycle, convertible, badge or lettering.
-- Doors, hood and trunk open as separate parts, but the engine bay and the trunk behind them are only a dark shell.
-- The doors were never pictured open.
+- The engine bay, the trunk, the stitches and the small parts exist in the near model only; the first distance copy keeps a simpler cabin.
+- In the pictures the large panes are shot through a polarizing filter (weaker reflection). It is a choice of the picture; the file does not change.
 - No wear, dirt, damage model or scratches.
-- The cabin is plain: seats, dash, screen, wheel, console. It is meant to be seen through the glass.
+- The engine is the same generic one in every body, resized; no electric, V or rear engine.
+- The belts hang unfastened. The screens are still pictures.
