@@ -46,8 +46,8 @@ From the project documents that KATANA.md points to (a selection that matches th
 ```
 
 The tools this request needs and the system prompt only names (`src/agent/reqtools.c`): a short declaration of one or two, in a
-`<tools>` block, once per conversation. They are the ones a module names in its request hook and the ones the studio guide picks
-(`docs/studio/guide.md`). The model treats as functions only what is declared, and looked in the shell for a tool it had only read about. If
+`<tools>` block, once per conversation. The studio guide picks them (`docs/studio/guide.md`): its
+tools that a module names in the request hook, then the ones the words of the request ask for. The model treats as functions only what is declared, and looked in the shell for a tool it had only read about. If
 it still runs a tool name as a command, the result of Bash says that it is a function and gives the declaration.
 
 Each item appears only when it changes something for this request. A request with no item gets no block at all.

@@ -141,16 +141,20 @@ static int gd_act(char *const *t, int nt, const char *acts) {
     }
     return 0;
 }
-static int gd_pick(const char *req, ModPick *v, int max) {
+/* o texto cita a ferramenta como chamada: Nome( */
+static int gd_called(const char *text, const char *name) { char q[60]; snprintf(q, sizeof q, "%s(", name); for (const char *p = text; (p = strstr(p, q)); p++) if (p == text || !isalnum((unsigned char)p[-1])) return 1; return 0; }
+static int gd_pick(const char *req, const char *facts, ModPick *v, int max) {
     static const char MAKE[] = "crie cria criar crio gere gera gerar faca faz fazer faco monte monta montar quero queria preciso modele modela modelar construa construir desenhe desenha desenhar make create generate build model want need draw";
     static const char CODE[] = "classe class funcao function script codigo code programa program site pagina page app aplicativo tabela api json html css sql python javascript banco database teste test commit texto text resumo summary lista list relatorio report documento document email plano plan readme";
     if (!req || !*req || strlen(req) > 1200) return 0;
     char *f = malloc(strlen(req) + 1), *t[400], *sv = NULL; int nt = 0, n = 0; if (!f) die("sem memoria"); sh_fold(req, f, "");
     for (char *w = strtok_r(f, " ", &sv); w && nt < 400; w = strtok_r(NULL, " ", &sv)) t[nt++] = w;
-    if (!nt || gd_first(t, nt, CODE, sizeof CODE - 1, ' ') >= 0) { free(f); return 0; }
-    GdBook *b = gd_open(); const int mk = gd_first(t, nt, MAKE, sizeof MAKE - 1, ' '); int at[GD_MAX], first = 9999; char h[900];
+    const int code = !nt || gd_first(t, nt, CODE, sizeof CODE - 1, ' ') >= 0;
+    GdBook *b = gd_open(); const int mk = code ? -1 : gd_first(t, nt, MAKE, sizeof MAKE - 1, ' '); int at[GD_MAX], first = 9999; char h[900];
     for (int i = 0; i < b->n; i++) { at[i] = 9999; if (b->p[i].recipe || !gd_on(&b->p[i], gd_table)) continue; gd_head(b->p[i].text, "words", h, sizeof h); const int k = mk < 0 ? -1 : gd_first(t, nt, h, strlen(h), ' '); if (k >= 0) { at[i] = k; if (k < first) first = k; } }
-    if (first == 9999 || (first > mk && first - mk > 7)) for (int i = 0; i < b->n; i++) { at[i] = 9999; if (b->p[i].recipe || !gd_on(&b->p[i], gd_table)) continue; gd_head(b->p[i].text, "acts", h, sizeof h); if (h[0] && gd_act(t, nt, h)) at[i] = 0; }
+    if (code) for (int i = 0; i < b->n; i++) at[i] = 9999;
+    else if (first == 9999 || (first > mk && first - mk > 7)) for (int i = 0; i < b->n; i++) { at[i] = 9999; if (b->p[i].recipe || !gd_on(&b->p[i], gd_table)) continue; gd_head(b->p[i].text, "acts", h, sizeof h); if (h[0] && gd_act(t, nt, h)) at[i] = 0; }
+    if (*facts) for (int i = 0; i < b->n; i++) if (!b->p[i].recipe && gd_on(&b->p[i], gd_table) && gd_called(facts, b->p[i].id)) at[i] = -1;      /* um modulo reconheceu o pedido: a ferramenta dele vem primeiro */
     while (n < max) {
         int k = -1; for (int i = 0; i < b->n; i++) if (at[i] < 9999 && (k < 0 || at[i] < at[k])) k = i;
         if (k < 0) break;

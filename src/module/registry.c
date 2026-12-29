@@ -35,10 +35,10 @@ typedef struct { const char *name, *md; char *(*text)(void); char *(*with)(const
 typedef struct { char name[48], title[120], about[300]; int recipe; } ModTopic;
 /* ferramenta que serve a um pedido, com os argumentos de um exemplo dela em JSON (ou "") */
 typedef struct { char name[48], ex[400]; } ModPick;
-/* pick: as ferramentas do guia que o pedido do usuario pede, a principal primeiro (agent/reqtools.c) */
+/* pick: as ferramentas do guia que o pedido do usuario pede, a principal primeiro (agent/reqtools.c); facts: o que o gancho request disse dele */
 typedef struct {
     char *(*text)(const char *topic, const char *where, int (*has)(const char *tool)); int (*topic)(int i, int (*has)(const char *tool), ModTopic *t);
-    int (*pick)(const char *req, ModPick *v, int max);
+    int (*pick)(const char *req, const char *facts, ModPick *v, int max);
 } ModGuide;
 
 /* encaixe: o que o modulo oferece a outro, que o procura por mod_plug sem saber o nome de quem oferece. where e o nome do encaixe e what aponta
