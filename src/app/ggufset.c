@@ -70,6 +70,11 @@ static int sd_write(const char *out_path, SdSet *S, GBuf *kv, uint64_t nkv) {
             for (size_t k = 0; k < n; k++) h[k] = f32_to_f16(fl[k]);
             if (fwrite(h, 2, n, f) != n) { fprintf(stderr, "gguf: erro de escrita (disco cheio?)\n"); fclose(f); remove(tmpp); return 1; }
             free(h);
+        } else if (t->otype == 30) {                         /* BF16: os 16 bits altos do F32 (exato quando a origem ja e BF16) */
+            uint16_t *h = xalloc(n, 2);
+            for (size_t k = 0; k < n; k++) { uint32_t u; memcpy(&u, &fl[k], 4); const uint32_t r = u + 0x7FFFu + ((u >> 16) & 1u); h[k] = (uint16_t)(((u & 0x7F800000u) == 0x7F800000u ? u : r) >> 16); }
+            if (fwrite(h, 2, n, f) != n) { fprintf(stderr, "gguf: erro de escrita (disco cheio?)\n"); fclose(f); remove(tmpp); return 1; }
+            free(h);
         } else if (fwrite(fl, 4, n, f) != n) { fprintf(stderr, "gguf: erro de escrita (disco cheio?)\n"); fclose(f); remove(tmpp); return 1; }
         free(fl);
         cur = t->off + t->nbytes;

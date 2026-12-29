@@ -15,7 +15,7 @@ One tool per capability. The model fills arguments; it does not write the code. 
 
 | `StudioVehicle` | `studio_vehicle` | a car or pickup modelled by the engine from words, with no model file: separate doors, lamps, cabin, flames or stripes, bones of the game, copies, collision, pictures ([vehicle.md](vehicle.md)) | `katana studio vehicle` |
 
-| `StudioFivem` | `studio_fivem` | a finished FiveM (GTA V) resource from a `.glb`: game files, collision, manifest, metas, read back and checked; vehicles, props and interiors ([fivem.md](fivem.md)) | `katana studio fivem` |
+| `StudioFivem` | `studio_fivem` | a finished FiveM (GTA V) resource from a `.glb`: game files, collision, manifest, metas, read back and checked; vehicles, props, interiors and open-world maps ([fivem.md](fivem.md)) | `katana studio fivem` |
 | `StudioMechanics` | `studio`, with `studio_mechanics` on | mechanics, enemy AI, proved levels, balance, or a whole web or Godot project | `level`, `mechanics`, `balance`, `katana game new --mechanics` |
 | `StudioParts` | `studio` | material class and drawing technique of each part of a `.glb` ([representation.md](representation.md)) | `katana studio parts` |
 | `StudioCompare` | `studio` | two techniques or pictures against a reference picture | `katana studio compare` |
@@ -24,6 +24,7 @@ One tool per capability. The model fills arguments; it does not write the code. 
 | `StudioHair` | `studio`, with `studio_gpu` on | another hair for a character that exists: a `.kgroom` and a portrait ([hair.md](hair.md)) | plug `studio.tech`, name `hair` |
 | `StudioLight` | `studio` | lights and cameras of a scene: **not available yet**, needs the renderer | plug `studio.tech`, name `light` |
 | `StudioModel` | `studio_import` | imports a model whole, with copies for distance; lists defects | `katana studio import` |
+| `StudioFinish` | `studio_finish` | any model, also a heavy mesh made from a photo, ready for a game or FiveM: clean, UV, baked textures, copies, collision, scale, pivot, wheels (`finish.md`) | `katana studio finish` |
 | `StudioAnimation` | `studio_import` | idle, walk and run on a person; a picture sheet of an animation. Other actions: `StudioMotion` | `import person`, `animation` |
 | `StudioScene` | `studio_import` | places a model in a Godot scene. Places come from `StudioWorld`; weather: not available | `import --godot --place` |
 | `StudioExport` | `studio_import` | a model to a Godot or Unreal project. A whole Studio game: not available | `import --godot`, `--unreal` |
