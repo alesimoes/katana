@@ -70,7 +70,7 @@ an assumed house; and two lists, driving on the left and yellow centre lines. A 
 The country only says what an old and a recent house look like there. Which one a street gets comes from the data within 150 m of it (`src/body/city_style.c`), each sign weighted by its distance:
 
 - **old**: `start_date` before 1930, `heritage`, `historic` (memorials and works of art do not count), an old `building:architecture`, streets of setts or cobblestone, and heritage photographed there (Commons categories);
-- **recent**: buildings of 4, 6 or 8 storeys and more, offices, `start_date` after 1945, modern architecture. Recent quarters also get more flat roofs.
+- **recent**: buildings of 4, 6 or 8 storeys and more, offices, `start_date` after 1945, modern architecture. Recent quarters also get more flat roofs, and in a clearly old or recent quarter the ground around the buildings is paved, not lawn.
 
 Without any sign of old, nothing is old: a colonial-looking street needs evidence. A tag of the building itself wins over the quarter. `extras.map.buildings[].look` is `old`, `common` or `recent`.
 

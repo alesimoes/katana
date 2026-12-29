@@ -3,7 +3,7 @@
  * nas etiquetas, calcamento de pedra, altura e tipo das construcoes. Sem nenhum sinal de antigo, nada fica antigo.
  * "heights": GeoTIFF com a altura das construcoes sobre o chao (0 onde nao ha), em metros. "old": [lat, lon] de patrimonio historico conhecido. */
 static CiDem g_csh; static struct { int sky, towers, blocks; } g_csk;
-typedef struct { double x, z, old, now; } CiAge; static CiAge *g_csa; static int g_ncsa;
+typedef struct { double x, z, old, now; } CiAge; static CiAge *g_csa; static int g_ncsa; static int g_cp_new;      /* 1: os sinais mudaram */
 static void ci_heights(const char *js, const double *box) {
     memset(&g_csh, 0, sizeof g_csh); memset(&g_csk, 0, sizeof g_csk); char path[1200]; const char *v = wo_key(js, "heights"); if (!v || !strncmp(v, "null", 4)) return;
     if (!ci_json_str(v, path, sizeof path)) { wo_next_step("use \"heights\":\"maps/heights.tif\""); wo_fail("heights: give the path of a GeoTIFF with the height of the buildings"); }
@@ -90,7 +90,7 @@ static int ci_heir(int t0, int nt) {      /* 1: a etiqueta diz antigo; -1: diz r
 }
 static void ci_age_put(double x, double z, double old, double now) { if (ci_inbox(x, z, 260)) *WO_PUSH(g_csa, g_ncsa) = (CiAge){x, z, old, now}; }
 static void ci_ages(const char *js) {      /* junta os sinais; depois de ci_measure */
-    g_csa = NULL; g_ncsa = 0; const int low = g_region->levels < 3;
+    g_csa = NULL; g_ncsa = 0; g_cp_new = 1; const int low = g_region->levels < 3;
     for (int i = 0; i < g_cn.nbd; i++) {
         const CiPoly *q = &g_cn.bd[i]; const int e = ci_heir(q->t0, q->nt); const double H = ci_len(ci_tag(q->t0, q->nt, "height"), 0), L = wo_max(ci_len(ci_tag(q->t0, q->nt, "building:levels"), 0), H / 3.1), x = (q->x0 + q->x1) / 2, z = (q->z0 + q->z1) / 2; const double now = L >= 8 ? 1 : L > 5.5 ? 0.6 : L > 3.6 && low ? 0.4 : 0;
         if (e > 0) ci_age_put(x, z, 2, 0); else if (e < 0) ci_age_put(x, z, 0, 2); else if (now > 0) ci_age_put(x, z, 0, now); else if (ci_is(q->t0, q->nt, "building", "office|commercial")) ci_age_put(x, z, 0, 0.3);

@@ -58,6 +58,13 @@ static void ci_crossings(void) {
 }
 /* campos e relevo; uma vez por pedido */
 static double *g_ci_base;      /* cota do terreno de cada construcao */
+/* bairro denso, antigo ou de predios: o chao em volta das construcoes e pavimentado, nao gramado. Metros a mais de piso, num quadro de 16 m */
+static double ci_paved(double x, double z) {
+    static float g[130 * 130]; const int w = 130; const double u = wo_clamp((x + g_cn.X / 2) / 16, 0, w - 2), v = wo_clamp((z + g_cn.Z / 2) / 16, 0, w - 2);
+    if (!g_ncsa) return 0;
+    if (g_cp_new) { g_cp_new = 0; for (int i = 0; i < w * w; i++) { const double a = i % w * 16 - g_cn.X / 2, b = i / w * 16 - g_cn.Z / 2; double o = 0, n = 0; if (a < g_cn.X / 2 + 17 && b < g_cn.Z / 2 + 17) ci_age(a, b, &o, &n); g[i] = (float)(14 * wo_clamp((wo_max(o, n) - 0.35) / 0.3, 0, 1)); } }
+    const int i = (int)u, j = (int)v; const double a = u - i, b = v - j; const float *q = &g[j * w + i]; return wo_lerp(wo_lerp(q[0], q[1], a), wo_lerp(q[w], q[w + 1], a), b);
+}
 static void ci_fields(double cell) {
     memset(&g_cgr, 0, sizeof g_cgr); g_cgr.sub = 2; const int cx = (int)(g_cn.X / cell + 0.5), cz = (int)(g_cn.Z / cell + 0.5); WoTer T = {cx + 1, cz + 1, cell, -g_cn.X / 2, -g_cn.Z / 2, NULL}; T.h = wo_alloc((size_t)T.nx * T.nz * sizeof(double)); g_cgr.tr = wo_alloc((size_t)T.nx * T.nz * 4); ci_crossings();
     for (int j = 0; j < T.nz; j++) for (int i = 0; i < T.nx; i++) {
@@ -85,7 +92,7 @@ static void ci_fields(double cell) {
     g_cgr.ld = wo_alloc(N * 2); g_cgr.mr = wo_alloc(N); g_cgr.mp = wo_alloc(N); g_cgr.vm = wo_alloc(N * 4); g_cgr.vi = wo_alloc(N * 4);
     for (int j = 0; j < NZ; j++) for (int i = 0; i < NX; i++) {
         const size_t k = (size_t)j * NX + i; const double x = T.ox + i * g_cgr.f, z = T.oz + j * g_cgr.f; CiRd r; ci_road(x, z, &r); double lv; const double w = ci_wet(x, z, &lv);
-        g_cgr.fr[k] = (float)r.fr; g_cgr.fa[k] = (float)r.fa; g_cgr.fs[k] = (float)r.fs; g_cgr.fp[k] = (float)r.fp; g_cgr.fc[k] = (float)r.fc; g_cgr.cb[k] = (float)(WS(WS_CURB) * wo_clamp(r.fn / 3, 0, 1) * (r.e < 6 ? ci_ramp(x, z) : 1) * (r.flat > 0 ? 0 : 1)); g_cgr.fb[k] = (float)ci_edge(x, z, NULL); g_cgr.fw[k] = (float)wo_max(w, 0.7 - wo_min(r.e, r.ep)); g_cgr.lv[k] = (float)lv; g_cgr.mr[k] = (unsigned char)r.mr; g_cgr.mp[k] = (unsigned char)r.mp; g_cgr.ld[k] = -1;
+        g_cgr.fr[k] = (float)r.fr; g_cgr.fa[k] = (float)r.fa; g_cgr.fs[k] = (float)r.fs; g_cgr.fp[k] = (float)r.fp; g_cgr.fc[k] = (float)r.fc; g_cgr.cb[k] = (float)(WS(WS_CURB) * wo_clamp(r.fn / 3, 0, 1) * (r.e < 6 ? ci_ramp(x, z) : 1) * (r.flat > 0 ? 0 : 1)); g_cgr.fb[k] = (float)(ci_edge(x, z, NULL) - ci_paved(x, z)); g_cgr.fw[k] = (float)wo_max(w, 0.7 - wo_min(r.e, r.ep)); g_cgr.lv[k] = (float)lv; g_cgr.mr[k] = (unsigned char)r.mr; g_cgr.mp[k] = (unsigned char)r.mp; g_cgr.ld[k] = -1;
     }
     for (int q = wo_min(g_cn.nld, 32000) - 1; q >= 0; q--) {      /* do maior para o menor: o ultimo a pintar e o que vence */
         const CiPoly *p = &g_cn.ld[q].q; const int i0 = (int)wo_max(0, floor((p->x0 - T.ox) / g_cgr.f)), i1 = (int)wo_min(NX - 1, ceil((p->x1 - T.ox) / g_cgr.f)), j0 = (int)wo_max(0, floor((p->z0 - T.oz) / g_cgr.f)), j1 = (int)wo_min(NZ - 1, ceil((p->z1 - T.oz) / g_cgr.f));
