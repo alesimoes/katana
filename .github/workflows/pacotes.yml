@@ -29,6 +29,8 @@ jobs:
         run: sudo apt-get update && sudo apt-get install -y build-essential cmake ninja-build libgl1-mesa-dev libxkbcommon-dev libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libfuse2 file xvfb
       - name: Motor
         run: sh build.sh
+      - name: Testes de setup, pull e install
+        run: sh tools/tooltest/distrib.sh ./katana && sh tools/tooltest/launch.sh ./katana
       - name: Aplicativo
         run: cd desktop-qt && cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j4
       - name: AppImage e pacote com instalador
@@ -56,6 +58,9 @@ jobs:
           rm -rf katana-studio-linux-x86_64
           grep -q katana-studio "$HOME/.codex/config.toml"
           python3 -I check.py --pull "$HOME/.local/bin/katana"
+          # num terminal: mostra o total e pergunta; "n" nao baixa nada
+          printf 'n\n' | script -qec "'$HOME/.local/bin/katana' setup --studio" /dev/null | tee terminal.txt
+          grep -q 'Total to download' terminal.txt && grep -q 'Models skipped' terminal.txt
           ls "$HOME/.local/share/katana-app/usr/share/licenses/katana" "$HOME/.local/share/katana-app/usr/share/doc" | head -60
           QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software timeout 90 "$HOME/.local/bin/katana-desktop" --selftest-open "$PWD/tela-tar.png"
           sh "$HOME/.local/share/katana-app/uninstall.sh"
