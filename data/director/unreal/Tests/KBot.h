@@ -16,7 +16,7 @@ public:
 		last = p.pos;
 	}
 private:
-	void fight(Player& p, Npc* f) { V3 d = f->pos - p.pos; d.y = 0; going = false; if (p.life && f->life) { p.rival = f; p.push = norm(d); return; } p.attack(); p.fast = true; p.push = len(d) > 1.5 && p.clock >= p.nextHit - 0.15 ? norm(d) : norm(d) * -0.8; }      // bate e recua
+	void fight(Player& p, Npc* f) { V3 d = f->pos - p.pos; d.y = 0; going = false; if (p.life && f->life) { p.rival = f; p.push = norm(d); return; } if (p.life) p.life->foe = f; p.attack(); p.fast = true; p.push = len(d) > 1.5 && p.clock >= p.nextHit - 0.15 ? norm(d) : norm(d) * -0.8; }      // bate e recua
 	void away(Player& p, Npc* f) {
 		if (!f) return;
 		if (think <= 0 || leg >= way.size()) { think = 6; double best = -1e9; for (int k = 0; k < 24; k++) { const V3 q = g.ground->point((int)(g.dice.next() * g.ground->n)); const double gain = dist(q, f->pos) - 0.3 * dist(q, p.pos); if (gain > best) { best = gain; goal = q; } } way = g.ground->way(p.pos, goal); leg = 0; }

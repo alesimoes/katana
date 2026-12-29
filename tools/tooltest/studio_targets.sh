@@ -13,9 +13,10 @@ p new g '{"title":"Tres Motores","language":"pt","target":"web"}' >/dev/null; p 
 "$K" studio part human_rig body.glb '{}' >/dev/null 2>&1; [ -s body.glb ] || { echo "FAIL no body to test with"; exit 1; }
 p set g character '{"name":"Lia","role":"player","weapon":"espada, arco","health":200}' >/dev/null; p set g character '{"name":"Ze","at":[6,6],"weapon":"besta"}' >/dev/null; p set g character '{"name":"Rufino","role":"enemy","style":"boxing","at":[-20,-20],"health":40}' >/dev/null
 for i in lia ze rufino; do mkdir -p g/assets/$i; cp body.glb g/assets/$i/$i.glb; done
+p set g character '{"name":"Sombra","role":"enemy","at":[25,-25],"health":40}' >/dev/null      # sem modelo: a forma lisa tambem luta e apanha
 p set g vehicle '{"name":"Jipe","at":[12,0]}' >/dev/null; p set g item '{"name":"Mapa"}' >/dev/null
 p set g mission '{"title":"O mapa","giver":"Ze","steps":[{"do":"get","item":"Mapa","at":[-8,10]},{"do":"deliver","item":"Mapa","to":"Ze"},{"do":"drive","vehicle":"Jipe","to":[45,-40]}]}' >/dev/null
-p set g mission '{"title":"A briga","steps":[{"do":"defeat","who":"Rufino"},{"do":"choose","ask":"E agora?","options":[{"text":"Poupar","flag":"poupou"},{"text":"Prender","flag":"prendeu"}]}]}' >/dev/null
+p set g mission '{"title":"A briga","steps":[{"do":"defeat","who":"Rufino"},{"do":"defeat","who":"Sombra"},{"do":"choose","ask":"E agora?","options":[{"text":"Poupar","flag":"poupou"},{"text":"Prender","flag":"prendeu"}]}]}' >/dev/null
 p set g mission '{"title":"Paz","if":"poupou","steps":[{"do":"talk","to":"Ze"}]}' >/dev/null; p set g mission '{"title":"Lei","if":"prendeu","after":"A briga","steps":[{"do":"go","to":[20,20]}]}' >/dev/null
 has "check" "$(p check g)" "project check: ok"
 o=$(p build g '{"target":"all"}' --no-test); has "one request, three engines" "$o" "project build: ok"; for t in godot web unreal; do has "$t is written" "$o" "wrote g/$t"; done; has "people who move" "$o" "3 people who move and fight"

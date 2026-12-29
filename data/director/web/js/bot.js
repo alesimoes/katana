@@ -23,6 +23,7 @@ export class Bot {
 	fight(p, f) {
 		const d = sub(f.pos, p.pos); d[1] = 0; this.goal = null;
 		if (p.life && f.life) { p.rival = f; p.push = norm(d); return; }      // luta com os mesmos golpes e a mesma cabeca dos inimigos
+		if (p.life) p.life.foe = f;      // inimigo ainda sem modelo: o golpe simples precisa do alvo
 		p.attack(); p.fast = true; p.push = len(d) > 1.5 && p.clock >= p.nextHit - 0.15 ? norm(d) : mul(norm(d), -0.8);      // bate e recua
 	}
 	away(p, f) {

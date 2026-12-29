@@ -68,4 +68,15 @@ Simpler than the other two targets: weather is only light and fog (no rain drops
 
 `sh tools/tooltest/studio_targets.sh ./katana` builds one small project for the three targets and runs what follows; `KATANA_GODOT` adds Godot. `sh tools/directortest/run.sh` checks the choice of target and the files.
 
-(being filled in)
+Run on 2026-12-29:
+
+- **The same fight checks in GDScript, JavaScript and C++**, on the same people: 86 of 86 in JavaScript and C++ with a person who carries every weapon, and the shorter set for the two people of the small project in all three.
+- **A whole story played by the automatic player** in each target, once for each choice, with walking, driving, talking, taking, fighting and choosing: in node, in C++ (`Tests/rules_test.cpp`, without the engine) and in Godot 4.7.2.
+- **Web in a real browser**: headless Chrome, by `katana game check` (drawn by the processor) and on the video card of this machine (Intel UHD). Pictures were looked at: people with weapons, bow and crossbow drawn, city with shadows, night with rain, dialogue. The server was asked for files outside the folder, hidden files and another host name, and refused.
+- **Unreal, only what needs no engine**: the rules compile without warnings and play the story; every `.glb` in `Import/` is read back and has the skeleton, the animations and the weapon bones the data names; the project file and the Python script parse. The glue (`KatanaWorld.cpp`) passed the syntax check of `g++` only against stand-in headers written from memory of the interface.
+
+Not checked:
+
+- **Unreal itself.** Compiling in the engine, the import script, axes and scale after the import, the picture, the keys and the packaged game were never tried. Expect to fix something the first time; the import script names what is wrong.
+- Web in Firefox, Safari and phones, and a pad in any target.
+- Whether fights are fun or fair: the automatic player only proves that they can be won.
