@@ -264,6 +264,25 @@ Q'
 $F make man.glb -o w7 --name street --kind clothes --slot cape >/dev/null 2>&1; c=$?; ok "slot that does not exist" '[ $c = 2 ] && [ ! -e w7 ]'
 $F make box.glb -o w8 --name gun --kind weapon >/dev/null 2>&1; c=$?; ok "a weapon that shoots is not available" '[ $c = 3 ] && [ ! -e w8 ]'
 ok "prop in the hand" '$F make box.glb -o w9 --name gun --kind prop --hold >/dev/null 2>&1 && grep -q AttachEntityToEntity w9/props.lua'
+# mapa de mundo aberto: um chao de 300 m com 81 predios
+python3 - <<'Q'
+import json,struct
+v=[];f=[]
+def box(x,z,w,h,y=0):
+    o=len(v)
+    for a in (x-w,x+w):
+        for b in (y,y+h):
+            for c in (z-w,z+w): v.append((a,b,c))
+    for t in (0,1,3,0,3,2,4,6,7,4,7,5,0,4,5,0,5,1,2,3,7,2,7,6,0,2,6,0,6,4,1,5,7,1,7,3): f.append(o+t)
+box(0,0,150,.5,-.5)
+for i in range(-4,5):
+    for k in range(-4,5): box(i*30,k*30,6,10+(i*k)%7)
+b=b"".join(struct.pack("<3f",*p) for p in v); n=len(b); b+=struct.pack("<%dI"%len(f),*f)
+j={"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"name":"city","mesh":0}],"materials":[{"name":"concrete"}],"meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1,"material":0}]}],"accessors":[{"bufferView":0,"componentType":5126,"count":len(v),"type":"VEC3","min":[min(p[k] for p in v) for k in range(3)],"max":[max(p[k] for p in v) for k in range(3)]},{"bufferView":1,"componentType":5125,"count":len(f),"type":"SCALAR"}],"bufferViews":[{"buffer":0,"byteOffset":0,"byteLength":n},{"buffer":0,"byteOffset":n,"byteLength":len(b)-n}],"buffers":[{"byteLength":len(b)}]}
+s=json.dumps(j).encode(); s+=b" "*(-len(s)%4)
+open("city.glb","wb").write(struct.pack("<3I",0x46546C67,2,28+len(s)+len(b))+struct.pack("<2I",len(s),0x4E4F534A)+s+struct.pack("<2I",len(b),0x4E4942)+b)
+Q
+o=$($F make city.glb -o c1 --name town --kind map --at -3000,6000,30 2>&1); c=$?; ok "open-world map" '[ $c = 0 ] && ls c1/stream/*.ymap c1/stream/*.ybn >/dev/null && $F check c1 >/dev/null 2>&1 && $F open c1 -o city_back.glb >/dev/null 2>&1 && [ -s city_back.glb ]'
 $F make car.glb -o r7 --name "../x" >/dev/null 2>&1; c=$?; ok "bad name" '[ $c = 2 ] && [ ! -e r7 ]'
 ok "module off" '! KATANA_MODULES=-studio_fivem $F check car.glb 2>&1 | grep -q "studio fivem: ok"'
 echo "fivem: $((n-bad))/$n"; [ $bad = 0 ]
