@@ -70,6 +70,7 @@ in `extras.wear`: that is why a piece can be cut again for another body, and a p
   does not swing. In a high kick the inside of a skirt is seen, and the inside of the plates in extreme poses.
 - **Plates** each follow one bone. On bent knees and raised arms they open gaps and may cross each other or the surcoat.
 - **Tailoring**: no lapels, no pockets, no real opening for a zip; a suit is a plain jacket over a shirt. Buttons, lacing, stitches, embroidery and emblems are painted (colour and relief), not modelled.
+- The **poncho** is still a very wide shirt, and small tears may show in a surcoat worn between mail and plates.
 - **Shoes** are the three pairs of the MakeHuman pack, dyed; a boot is a shoe with a leather leg. There are no sandals, high heels or bare toes in shoes.
 - **Emblems** by word are simple shapes. A lion, an eagle or a brand is not drawn: give a picture in `art=`.
 - **What the program does not know** by name needs a line of your own or, for a rigid object, a `.glb` from `StudioMake`. A made `.glb` is scaled to the place by its box and must face forward; soft clothes from a photo are not fitted this way.
