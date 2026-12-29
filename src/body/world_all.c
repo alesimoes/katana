@@ -14,8 +14,12 @@
 #include "world_part.c"      /* pecas (caixa, cilindro, copa, prisma), entidades, registros para a conferencia */
 #include "world_terrain.c"   /* relevo, erosao, drenagem, rios */
 #include "world_nature.c"    /* arvores, arbustos, pedras, distribuicao */
-#include "world_furniture.c" /* moveis e mobiliario urbano */
-#include "world_house.c"     /* plantas, paredes com vaos, escadas, telhados */
+#include "world_furniture.c" /* mobiliario urbano */
+#include "world_shape.c"     /* formas curvas: caixa arredondada, almofada, torneado, cano, perfil */
+#include "world_items.c"     /* moveis e objetos de dentro de casa */
+#include "world_house.c"     /* paredes com vaos, lajes, escadas, janelas */
+#include "world_rooms.c"     /* arranjo por comodo, acabamento, luminarias */
+#include "world_plan.c"      /* um andar, telhado, planta, construcao inteira */
 #include "world_facade.c"    /* acabamento da fachada por estilo: molduras, base, cornijas, telhas, calhas */
 #include "world_city.c"      /* quarteiroes, calcadas, lotes */
 #include "world_hill.c"      /* moradias densas de encosta */

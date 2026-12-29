@@ -83,6 +83,10 @@ static int fh_write(FrOut *r, const FvUse *u, int at_b, size_t at) {      /* um 
 }
 static void fh_low(char *s) { for (; *s; s++) { *s = (char)tolower((unsigned char)*s); if (!isalnum((unsigned char)*s) && *s != '_' && *s != '-') *s = '_'; } }
 static int fh_srgb(float c) { c = c < 0 ? 0 : c > 1 ? 1 : c; return (int)((c <= .0031308f ? c * 12.92f : 1.055f * powf(c, 1 / 2.4f) - .055f) * 255 + .5f); }
+static void fh_tint(FvTex *t, const float *c) {      /* a cor do material multiplica a imagem (em luz): estes materiais do jogo nao tem onde guardar a cor */
+    uint8_t to[3][256]; for (int k = 0; k < 3; k++) for (int i = 0; i < 256; i++) { const float x = (float)i / 255; to[k][i] = (uint8_t)fh_srgb((x <= .04045f ? x / 12.92f : powf((x + .055f) / 1.055f, 2.4f)) * c[k]); }
+    for (size_t i = 0; i < (size_t)t->w * (size_t)t->h; i++) for (int k = 0; k < 3; k++) t->px[4 * i + k] = to[k][t->px[4 * i + k]];
+}
 /* as texturas de cada material: a imagem dele ou uma cor lisa. O brilho do jogo (r = forca, g = concentracao) sai da rugosidade e do metal */
 static void fh_uses(const FvSrc *g, const char *name, int vehicle, const char *sign, FvUse *u, FvTexs *tx, FvSay *s) {
     char er[200]; int alpha_paint = 0;
@@ -94,7 +98,7 @@ static void fh_uses(const FvSrc *g, const char *name, int vehicle, const char *s
         if (!used) continue;
         char mn[40]; snprintf(mn, sizeof mn, "%s", m->name); fh_low(mn);
         const int prim = !strcmp(m->layer, "PRIMARY"), two = strstr(o->s->par, "DiffuseSampler2") != NULL; char own[64] = "";
-        if (m->img[0] >= 0 && m->img[0] < g->nim && g->im[m->img[0]].f && !(prim && two && sign)) { snprintf(own, sizeof own, "%.20s_img%d", name, m->img[0]); if (!ft_image(tx, own, g->im[m->img[0]].f, g->im[m->img[0]].n, 0, er, sizeof er)) { fv_say(s, 1, "the image of the material %s was left out: %s", m->name, er); own[0] = 0; } }
+        if (m->img[0] >= 0 && m->img[0] < g->nim && g->im[m->img[0]].f && !(prim && two && sign)) { const int tint = !vehicle && fminf(m->base[0], fminf(m->base[1], m->base[2])) < .995f; if (tint) snprintf(own, sizeof own, "%.20s_img%d_%02x%02x%02x", name, m->img[0], fh_srgb(m->base[0]), fh_srgb(m->base[1]), fh_srgb(m->base[2])); else snprintf(own, sizeof own, "%.20s_img%d", name, m->img[0]); const int had = ft_find(tx, own) >= 0; if (!ft_image(tx, own, g->im[m->img[0]].f, g->im[m->img[0]].n, 0, er, sizeof er)) { fv_say(s, 1, "the image of the material %s was left out: %s", m->name, er); own[0] = 0; } else if (tint && !had) fh_tint(&tx->t[tx->n - 1], m->base); }
         if (prim && two) {      /* pintura: branco, que a cor do jogo tinge, e por cima a segunda imagem, onde ela nao e transparente */
             snprintf(o->diff, sizeof o->diff, "%.20s_white", name); ft_flat(tx, o->diff, 255, 255, 255, 255, 0);
             if (sign) { snprintf(o->diff2, sizeof o->diff2, "%.20s_sign_1", name); size_t n; char *f = stu_slurp(sign, &n); if (f && !ft_image(tx, o->diff2, (const uint8_t *)f, n, 0, er, sizeof er)) { fv_say(s, 1, "%s was left out: %s", sign, er); o->diff2[0] = 0; } free(f); } else if (own[0]) snprintf(o->diff2, sizeof o->diff2, "%s", own);

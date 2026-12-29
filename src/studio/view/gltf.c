@@ -22,11 +22,12 @@ typedef struct { char name[64]; int parent, mesh, skin, hasm, is_joint; float t[
 typedef struct { int n, *joint; VwM4 *ibm; } VwSkin;
 typedef struct { int node, path, mode, n, comp; float *t, *v; } VwChan;      /* path: 0 translacao, 1 rotacao, 2 escala, 3 pesos; mode: 0 linear, 1 degrau, 2 cubico */
 typedef struct { char name[64]; float t0, t1; int n; VwChan *c; } VwAnim;
+typedef struct { int node; float c[3], range; } VwLight;      /* lampada: candelas por cor */
 typedef struct {
     JV js; uint8_t *file; size_t filen; char dir[4096];
     int nbuf; uint8_t **buf; size_t *bufn; int *bufown;
     int nprim, nmesh, nnode, nord, nskin, nanim, nmat, ntex;
-    VwPrim *prim; VwMesh *mesh; VwNode *node; VwSkin *skin; VwAnim *anim; VwMat *mat; VwTex *tex;
+    VwPrim *prim; VwMesh *mesh; VwNode *node; VwSkin *skin; VwAnim *anim; VwMat *mat; VwTex *tex; VwLight *lum; int nlum;
     int *order, *live;           /* nos com o pai antes do filho (nord deles); no faz parte da cena */
     long badf; int nwarn; char warn[24][240]; char err[300];
 } VwScene;
@@ -352,6 +353,15 @@ static void vw_load_anims(VwScene *s) {
 }
 
 /* ======== o arquivo ======== */
+/* lampadas do arquivo (KHR_lights_punctual). As de feixe sao lidas como pontos; as de sol, nao: a vista tem o seu */
+static void vw_load_lights(VwScene *s) {
+    const JV *l = jget(jget(jget(&s->js, "extensions"), "KHR_lights_punctual"), "lights"); if (!l || l->t != J_ARR) return; s->lum = xalloc((size_t)s->nnode + 1, sizeof *s->lum);
+    for (int i = 0; i < s->nnode && s->nlum < 4096; i++) {
+        const int k = vw_int(jget(jget(vw_at(s, "nodes", i), "extensions"), "KHR_lights_punctual"), "light", -1); if (k < 0 || (size_t)k >= l->n || l->v[k].t != J_OBJ || !s->live[i]) continue;
+        const char *ty = jstr(&l->v[k], "type"); if (!ty || !strcmp(ty, "directional")) continue; float c[3] = {1, 1, 1}; vw_floats(&l->v[k], "color", c, 3); const float cd = (float)vw_num(&l->v[k], "intensity", 1);
+        VwLight *o = &s->lum[s->nlum++]; o->node = i; o->range = (float)vw_num(&l->v[k], "range", 0); for (int e = 0; e < 3; e++) o->c[e] = c[e] * cd;
+    }
+}
 static int vw_load(VwScene *s, const char *path) {
     memset(s, 0, sizeof *s);
     snprintf(s->dir, sizeof s->dir, "%s", path); { char *sl = strrchr(s->dir, '/'); if (sl) sl[1] = 0; else s->dir[0] = 0; }
@@ -370,7 +380,7 @@ static int vw_load(VwScene *s, const char *path) {
     } else { size_t k = 0; while (k < n && isspace(f[k])) k++; if (k == n || f[k] != '{') return vw_fail(s, "not a GLB or glTF file"); }
     JP jp = { js, js + jn, 0 }; jp_value(&jp, &s->js, 0);
     if (jp.err || s->js.t != J_OBJ) return vw_fail(s, "the JSON inside the file is broken");
-    static const char *const known[] = { "KHR_texture_transform", "KHR_materials_unlit", "KHR_materials_emissive_strength", "KHR_mesh_quantization", NULL };
+    static const char *const known[] = { "KHR_texture_transform", "KHR_materials_unlit", "KHR_materials_emissive_strength", "KHR_mesh_quantization", "KHR_lights_punctual", NULL };
     for (int r = 1; r >= 0; r--) {
         const char *key = r ? "extensionsRequired" : "extensionsUsed";
         for (int i = 0; i < vw_arrn(&s->js, key); i++) {
@@ -389,7 +399,7 @@ static int vw_load(VwScene *s, const char *path) {
     for (int i = 0; i < s->ntex; i++) vw_load_image(s, i);
     vw_load_mats(s);
     if (!vw_load_meshes(s)) return vw_fail(s, "the file has no triangles to draw%s%s", s->nwarn ? ": " : "", s->nwarn ? s->warn[s->nwarn - 1] : "");
-    vw_load_nodes(s); vw_load_skins(s); vw_load_anims(s);
+    vw_load_nodes(s); vw_load_skins(s); vw_load_anims(s); vw_load_lights(s);
     if (s->badf) vw_warn(s, "%ld number(s) are NaN, infinite or absurd: read as zero", s->badf);
     return 1;
 }
@@ -401,6 +411,6 @@ static void vw_free(VwScene *s) {
     for (int i = 0; i < s->nanim; i++) { for (int k = 0; k < s->anim[i].n; k++) { free(s->anim[i].c[k].t); free(s->anim[i].c[k].v); } free(s->anim[i].c); }
     if (s->tex) for (int i = 0; i < s->ntex; i++) for (int k = 0; k < s->tex[i].nl; k++) free(s->tex[i].px[k]);
     if (s->buf) for (int i = 0; i < s->nbuf; i++) if (s->bufown[i]) free(s->buf[i]);
-    free(s->prim); free(s->mesh); free(s->node); free(s->skin); free(s->anim); free(s->tex); free(s->mat); free(s->buf); free(s->bufn); free(s->bufown); free(s->order); free(s->live); free(s->file); jv_free(&s->js);
+    free(s->prim); free(s->mesh); free(s->node); free(s->skin); free(s->anim); free(s->tex); free(s->mat); free(s->lum); free(s->buf); free(s->bufn); free(s->bufown); free(s->order); free(s->live); free(s->file); jv_free(&s->js);
     memset(s, 0, sizeof *s);
 }

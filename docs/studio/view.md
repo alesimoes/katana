@@ -32,11 +32,14 @@ It differs from the other makers in one point: it does not make a part. `out` is
 
 ## How it works
 
-`gltf.c` reads the file and checks every index and size; `pose.c` applies animation, morph targets and skin; `raster.c` finds the nearest triangle of each point; `shade.c` computes colour (metal and roughness, one light with shadow, a rim light, a sky); `sheet.c` writes labels and PNG. Pictures are computed at twice the size and reduced. The light is fixed to the camera. The same request gives the same bytes, with any number of threads.
+`gltf.c` reads the file and checks every index and size; `pose.c` applies animation, morph targets and skin; `raster.c` finds the nearest triangle of each point; `shade.c` computes colour (metal and roughness, one light with shadow, a rim light, a sky); `sheet.c` writes labels and PNG. Pictures are computed at twice the size and reduced. The light is fixed to the camera, except inside a lit room (below). The same request gives the same bytes, with any number of threads.
+
+**Inside a room**: a free camera inside the model, in `shaded` mode, without `cut`, when the file has point lights (`KHR_lights_punctual`). `light.c` then follows rays through a tree of boxes: shadow of every lamp,
+late-afternoon sun and sky through the windows, two bounces of indirect light (filtered, 32 samples for every four points of the picture) and mirrors. Exposure comes from the picture, so brightness cannot be compared between pictures. It is much slower than a view from outside.
 
 ## Limits
 
-- Not read: Draco, meshopt, WebP and KTX2 images, points, lines, cameras and lights of the file, a second set of four bones. A file that *requires* one of the unknown extensions is refused; otherwise it is a warning.
+- Not read: Draco, meshopt, WebP and KTX2 images, points, lines, cameras of the file, directional lights, the cone of spot lights (read as points), a second set of four bones. A file that *requires* one of the unknown extensions is refused; otherwise it is a warning.
 - Not drawn: transmission, clear coat, subsurface, reflections of the scene, ambient occlusion other than the one in the material.
 - Transparent triangles are sorted by their centre, so ones that cross can be drawn in the wrong order.
 - Files up to 512 MB, 8 million vertices per part. The page repeats the whole model inside it, one third larger.

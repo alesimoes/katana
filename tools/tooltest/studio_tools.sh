@@ -61,7 +61,7 @@ has "test a studio game" "$(t StudioTest '{"folder":"g"}')" "level 1: can be won
 has "test: no folder" "$(t StudioTest '{"folder":"nope"}')" "is not a folder"
 
 # lugares: a colisao, os modelos do usuario e as recusas
-o=$(t StudioWorld '{"kind":"house","seed":3,"px":64,"models":{"bed":"win.glb"},"out":"home.glb"}'); has "world" "$o" "studio part: ok"; file "world file" home.glb; has "world: plain shapes are named" "$o" "plain test shapes"; has "world: collision is in the file" "$(grep -ac '"colliders":\[' home.glb)" "1"
+o=$(t StudioWorld '{"kind":"house","seed":3,"px":64,"models":{"bed":"win.glb"},"out":"home.glb"}'); has "world" "$o" "studio part: ok"; file "world file" home.glb; has "world: the user models are named" "$o" "your models:"; has "world: collision is in the file" "$(grep -ac '"colliders":\[' home.glb)" "1"
 has "world: missing model" "$(t StudioWorld '{"kind":"house","models":{"bed":"nope.glb"},"out":"h2.glb"}')" "error:"; none "world: nothing written" h2.glb
 has "world: unknown thing" "$(t StudioWorld '{"kind":"house","models":{"dragon":"win.glb"},"out":"h2.glb"}')" "next:"
 
