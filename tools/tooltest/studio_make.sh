@@ -11,7 +11,7 @@ p() { "$K" studio make-object "$@" --plan 2>&1; }
 # palavras
 o=$(p "faça um taco de beisebol e exporte para o FiveM"); has "bat" "$o" "object: baseball bat"; has "bat: class" "$o" "class: bat"; has "bat: by code" "$o" "made: by code"; has "bat: fivem" "$o" "fivem: yes"; has "bat: folder" "$o" "objects/taco_de_beisebol"
 has "no cedilla" "$(p "faca um taco de basebol")" "class: bat"; has "a knife is a knife" "$(p "faça uma faca de cozinha")" "class: knife"; has "english" "$(p "a black baseball bat with red tape")" "made: by code"
-o=$(p "taco de beisebol com pregos"); has "detail goes to the picture" "$o" "from a drawn picture"; has "detail is named" "$o" "only in the picture: pregos"
+o=$(p "taco de beisebol com pregos e purpurina"); has "detail goes to the picture" "$o" "from a drawn picture"; has "detail is translated" "$o" "object: baseball bat, with nails and purpurina"; has "unknown word is named" "$o" "only in the picture: purpurina"
 o=$(p "cadeira vermelha de madeira"); has "chair" "$o" "object: red wooden chair"; has "chair: class" "$o" "class: chair"
 has "size in words" "$(p "poste de luz de 5 metros de altura")" "size: 5 m"; has "size as option" "$(p "lustre de cristal" --size 80cm)" "size: 0.8 m"; has "unknown needs a size" "$(p "lustre de cristal")" "real size of \"lustre de cristal\" is not known"
 has "look" "$(p "lustre de cristal" --size 0.8 --look "crystal chandelier")" "object: crystal chandelier"; has "car is forwarded" "$(p "um carro preto com chamas")" "forwarded to: katana studio vehicle"; has "toy car is not a car" "$(p "carro de brinquedo")" "class: toy"
