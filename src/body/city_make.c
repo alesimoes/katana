@@ -39,7 +39,7 @@ static void ci_extras(WoStr *s, double base) {      /* de onde veio cada coisa: 
 static void ci_patch(const char *path, const WoStr *ex) {      /* credito em asset.copyright e origem em extras da raiz do GLB pronto */
     size_t n; uint8_t *b = ci_slurp(path, "out", &n); uint32_t h[5]; memcpy(h, b, 20); size_t jl = h[3]; while (jl && b[20 + jl - 1] == ' ') jl--;
     static const char A[] = "{\"asset\":{"; if (n < 28 || memcmp(b + 20, A, sizeof A - 1) || b[20 + jl - 1] != '}') wo_fail("the GLB did not take the credit of the map");
-    WoStr j = {0}; wo_sf(&j, "%s\"copyright\":\"%s", A, CI_CREDIT); if (g_ncd) wo_sf(&j, "; relief: %s", g_cd[0].credit); wo_sf(&j, "\",");
+    WoStr j = {0}; wo_sf(&j, "%s\"copyright\":\"%s", A, CI_CREDIT); if (g_ncd) wo_sf(&j, "; %s", g_cd[0].credit); wo_sf(&j, "\",");
     const size_t mid = jl - (sizeof A - 1) - 1; j.p = wo_grow(j.p, j.n + 1, j.n + mid + ex->n + 40); memcpy(j.p + j.n, b + 20 + sizeof A - 1, mid); j.n += mid; j.p[j.n] = 0; wo_sf(&j, ",\"extras\":{"); j.p = wo_grow(j.p, j.n + 1, j.n + ex->n + 40); memcpy(j.p + j.n, ex->p, ex->n + 1); j.n += ex->n; wo_sf(&j, "}}"); while (j.n & 3) wo_sf(&j, " ");
     const size_t rest = 20 + (size_t)h[3]; h[2] = (uint32_t)(20 + j.n + n - rest); h[3] = (uint32_t)j.n; FILE *f = fopen(path, "wb"); int ok = f && fwrite(h, 4, 5, f) == 5 && fwrite(j.p, 1, j.n, f) == j.n && fwrite(b + rest, 1, n - rest, f) == n - rest; if (f) ok &= fclose(f) == 0;
     if (!ok) { remove(path); wo_next_step("free some disk space and ask again"); wo_fail("the disk did not take the whole file"); }
