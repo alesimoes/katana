@@ -25,6 +25,8 @@
 #include <QTemporaryFile>
 #include <cmath>
 #include <QHash>
+#include <QCryptographicHash>
+#include <QtEndian>
 #include <QLocale>
 #include <algorithm>
 #ifdef Q_OS_UNIX
@@ -2020,6 +2022,98 @@ void Backend::openPath(const QString &path) { openLocal(resolveFile(path)); }
 
 void Backend::openFolderOf(const QString &path) { openLocal(QFileInfo(resolveFile(path)).absolutePath()); }
 
+// ---- estudio: previas na conversa e exportacao para FiveM ----
+QVariantMap Backend::studioSet(const QString &paths) const
+{
+    static const QRegularExpression side(QStringLiteral("_(lod\\d|col|hi)$"));
+    QStringList pics, signs;
+    QVariantList mains, extra;
+    for (const QString &p : paths.split('\n', Qt::SkipEmptyParts)) {
+        const QFileInfo f(p);
+        if (!f.isFile()) continue;
+        const QString stem = f.completeBaseName();
+        if (f.suffix() != "glb") { (stem.contains("_sign_") ? signs : pics) << p; continue; }      // _sign_N: o desenho da pintura, nao e previa
+        const auto m = side.match(stem);
+        const QString k = m.captured(1);
+        const QString label = !m.hasMatch() ? stem : k == "col" ? QStringLiteral("Colisão") : k == "hi" ? QStringLiteral("De perto") : QStringLiteral("Distância ") + k.mid(3);
+        (m.hasMatch() ? extra : mains).append(QVariantMap{{"path", p}, {"label", label}});
+    }
+    auto byPath = [](const QVariant &a, const QVariant &b) { return a.toMap()["path"].toString() < b.toMap()["path"].toString(); };
+    std::sort(extra.begin(), extra.end(), byPath);
+    if (pics.isEmpty()) pics = signs;
+    const QVariantList models = mains + extra;
+    const QString main = models.isEmpty() ? QString() : models.first().toMap()["path"].toString(), any = main.isEmpty() ? pics.value(0) : main;
+    return {{"pictures", pics}, {"models", models}, {"main", main}, {"title", QFileInfo(any).completeBaseName()}, {"folder", any.isEmpty() ? QString() : QFileInfo(any).absolutePath()}};
+}
+
+QString Backend::thumbPath(const QString &glb) const
+{
+    const QFileInfo f(glb);
+    const QByteArray key = (glb + '|' + QString::number(f.size()) + '|' + QString::number(f.lastModified().toMSecsSinceEpoch())).toUtf8();
+    const QString dir = QDir(m_home).filePath("previas");
+    QDir().mkpath(dir);
+    return QDir(dir).filePath(QString::fromLatin1(QCryptographicHash::hash(key, QCryptographicHash::Sha1).toHex()) + ".png");
+}
+
+QString Backend::fivemKind(const QString &glb) const
+{
+    QFile f(glb);
+    if (!f.open(QIODevice::ReadOnly)) return QStringLiteral("prop");
+    const QByteArray h = f.read(20);
+    if (h.size() < 20 || !h.startsWith("glTF")) return QStringLiteral("prop");
+    const QByteArray j = f.read(qMin<qint64>(qFromLittleEndian<quint32>(h.constData() + 12), 64 << 20));
+    return j.contains("\"wheel_lf\"") || j.contains("\"wheel_fl\"") ? QStringLiteral("vehicle") : j.contains("\"spaces\"") ? QStringLiteral("interior") : QStringLiteral("prop");
+}
+
+QString Backend::fivemName(const QString &glb) const
+{
+    QString n;
+    for (QChar c : QFileInfo(glb).completeBaseName().toLower().normalized(QString::NormalizationForm_D))
+        if (c.unicode() < 128 && (c.isLetterOrNumber() || c == '_')) n += c;
+        else if (c == ' ' || c == '-' || c == '.') n += '_';
+    while (!n.isEmpty() && !n[0].isLetter()) n.remove(0, 1);
+    return n.isEmpty() ? QStringLiteral("modelo") : n.left(20);
+}
+
+bool Backend::exportFivem(const QString &glb, const QString &kind, const QString &name, const QString &place)
+{
+    static const QRegularExpression okName(QStringLiteral("^[a-z][a-z0-9_]{0,19}$")), okPlace(QStringLiteral("^-?[0-9.]+(,-?[0-9.]+){3}$"));
+    if (m_fvProc || m_katana.isEmpty()) return false;
+    const QString out = QDir(QFileInfo(glb).absolutePath()).filePath("fivem/" + name);
+    QString at = place;
+    at.remove(' ');
+    auto done = [this, glb, out](bool ok, const QString &text) {
+        m_fvResult = {{"glb", glb}, {"ok", ok}, {"folder", ok ? out : QString()}, {"text", text}};
+        emit exportChanged();
+    };
+    if (!QFileInfo(glb).isFile()) { done(false, QStringLiteral("O arquivo do modelo não existe mais.")); return false; }
+    if (!okName.match(name).hasMatch()) { done(false, QStringLiteral("O nome no jogo usa só letras minúsculas sem acento, números e _, começa com letra e tem até 20 caracteres.")); return false; }
+    if (kind == "interior" && !okPlace.match(at).hasMatch()) { done(false, QStringLiteral("Um interior precisa do lugar no mapa: x,y,z,direção. Exemplo: 1520.5,3100.0,40.2,90")); return false; }
+    QStringList args{"studio", "fivem", "make", glb, "-o", out, "--name", name, "--kind", kind};
+    if (kind == "interior") args << "--at" << at;
+    QDir().mkpath(QFileInfo(out).absolutePath());
+    auto *p = new QProcess(this);
+    m_fvProc = p;
+    m_fvResult.clear();
+    p->setProcessChannelMode(QProcess::MergedChannels);
+    connect(p, &QProcess::finished, this, [this, p, done](int code, QProcess::ExitStatus st) {
+        if (m_fvProc != p) return;
+        const QString log = QString::fromUtf8(p->readAll()).trimmed();
+        m_fvProc = nullptr;
+        p->deleteLater();
+        done(st == QProcess::NormalExit && code == 0, log.isEmpty() ? QStringLiteral("O motor saiu com o código %1, sem explicar.").arg(code) : log);
+    });
+    connect(p, &QProcess::errorOccurred, this, [this, p, done](QProcess::ProcessError e) {
+        if (e != QProcess::FailedToStart || m_fvProc != p) return;
+        m_fvProc = nullptr;
+        p->deleteLater();
+        done(false, QStringLiteral("Não foi possível iniciar o katana: ") + p->errorString());
+    });
+    emit exportChanged();
+    p->start(m_katana, args);
+    return true;
+}
+
 void Backend::openSpecsFolder()
 {
     QDir().mkpath(specsDir());
@@ -2274,6 +2368,13 @@ void Backend::handleMarker(const QByteArray &line)
     } else if (name == "FILE") {  // FILE <modo>\t<caminho>\t<legenda>: SendUserFile
         const QStringList a = args.split('\t');
         m_msgs.append("file", a.value(1), a.value(0), {}, a.value(2));
+    } else if (name == "STUDIO") {  // STUDIO <ferramenta>\t<caminho>...: imagens e modelos 3D que a ferramenta do estudio acabou de gravar
+        const QString tool = args.section('\t', 0, 0), paths = args.section('\t', 1).split('\t', Qt::SkipEmptyParts).join('\n');
+        if (!paths.isEmpty()) {
+            m_msgs.append("studio", paths, tool);
+            m_sess.mensagens.append({"studio", paths, tool, QDateTime::currentDateTime().toString(Qt::ISODate)});
+            saveSession();
+        }
     } else if (name == "FINDING") {  // FINDING <arquivo>\t<linha>\t<categoria>\t<resumo>: ReportFindings
         const QStringList a = args.split('\t');
         const QString loc = a.value(1).isEmpty() ? a.value(0) : a.value(0) + ":" + a.value(1);
@@ -2343,7 +2444,7 @@ void Backend::markReady()
         QString last;
         for (int i = m_msgs.count() - 1; i >= 0; i--) {
             const QString k = m_msgs.get(i)["kind"].toString();
-            if (k == "notice" || k == "notify" || k == "image" || k == "file" || k == "finding" || k == "plan") continue;
+            if (k == "notice" || k == "notify" || k == "image" || k == "file" || k == "studio" || k == "finding" || k == "plan") continue;
             last = k;
             break;
         }

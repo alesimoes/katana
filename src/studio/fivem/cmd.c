@@ -3,7 +3,7 @@ static const char FV_HELP[] =
 "katana studio fivem: a model becomes a FiveM resource (docs/studio/fivem.md)\n"
 "  make <model.glb> -o <folder> --name N [--kind vehicle|prop|interior|map|ped|clothes]   the whole resource: game files, manifest, metas, checks\n"
 "      --label \"Name in the game\"\n"
-"      vehicle: --mass kg  --class VC_OFF_ROAD  --audio raiden  --petrol  --color N  --liveries N\n"
+"      vehicle: --mass kg  --class VC_OFF_ROAD  --audio raiden  --petrol  --color N  --paint #rrggbb [--matte]  --rim #rrggbb  --liveries N\n"
 "      interior: a building of StudioWorld (house, shop, apartments, barn) with rooms, portals and doors; --at x,y,z,heading  where it stands\n"
 "      map: a large open-world .glb (streets, farm) split in blocks with far levels; --at x,y,z[,heading] where its origin goes\n"
 "          --block m (128)  --tris per block (150000)  --objects per block (200)  --tex largest texture side (1024)  --far m (1500)\n"
@@ -110,11 +110,11 @@ static int fv_interior(const char *glb, const char *out, const char *name, const
 }
 static int fv_main(int argc, char **argv) {
     if (argc < 1 || !strcmp(argv[0], "help") || !strcmp(argv[0], "--help")) { fputs(FV_HELP, stdout); return argc < 1 ? 2 : 0; }
-    const char *verb = argv[0], *glb = NULL, *out = NULL, *kind = "vehicle", *label = NULL, *where = NULL; FvcOpt wo = {.block = 128, .far = 1500, .tex = 1024, .tris = 150000, .objects = 200}; FvCar c = {.cls = "VC_OFF_ROAD", .audio = NULL, .mass = 2200, .electric = 1, .livery = -1, .color = 0}; PdOpt w; memset(&w, 0, sizeof w); int hold = 0;
+    const char *verb = argv[0], *glb = NULL, *out = NULL, *kind = "vehicle", *label = NULL, *where = NULL; FvcOpt wo = {.block = 128, .far = 1500, .tex = 1024, .tris = 150000, .objects = 200}; FvCar c = {.cls = "VC_OFF_ROAD", .audio = NULL, .mass = 2200, .electric = 1, .livery = -1, .color = 0, .rim = 156, .paint = -1}; int matte = 0, rim = -1; PdOpt w; memset(&w, 0, sizeof w); int hold = 0;
     for (int i = 1; i < argc; i++) {
-        const char *a = argv[i]; if (!strcmp(a, "--petrol")) { c.electric = 0; continue; } if (!strcmp(a, "--hold")) { hold = 1; continue; } if (!strcmp(a, "--two-sided")) { w.two = 1; continue; } if (a[0] != '-') { if (glb) { fprintf(stderr, "error: too many arguments: %s\n", a); return 2; } glb = a; continue; }
+        const char *a = argv[i]; if (!strcmp(a, "--petrol")) { c.electric = 0; continue; } if (!strcmp(a, "--matte")) { matte = 1; continue; } if (!strcmp(a, "--hold")) { hold = 1; continue; } if (!strcmp(a, "--two-sided")) { w.two = 1; continue; } if (a[0] != '-') { if (glb) { fprintf(stderr, "error: too many arguments: %s\n", a); return 2; } glb = a; continue; }
         if (i + 1 >= argc) { fprintf(stderr, "error: %s needs a value, or is not an option\n", a); return 2; } const char *v = argv[++i];
-        if (!strcmp(a, "-o")) out = v; else if (!strcmp(a, "--name")) c.name = v; else if (!strcmp(a, "--kind")) kind = v; else if (!strcmp(a, "--label")) label = v; else if (!strcmp(a, "--at")) where = v; else if (!strcmp(a, "--block")) wo.block = (float)atof(v); else if (!strcmp(a, "--far")) wo.far = (float)atof(v); else if (!strcmp(a, "--tex")) wo.tex = atoi(v); else if (!strcmp(a, "--tris")) wo.tris = atoi(v); else if (!strcmp(a, "--objects")) wo.objects = atoi(v); else if (!strcmp(a, "--slot")) w.slot = v; else if (!strcmp(a, "--sex")) w.sex = v; else if (!strcmp(a, "--only")) w.only = v; else if (!strcmp(a, "--bone")) w.bone = v; else if (!strcmp(a, "--fit")) w.fit = v; else if (!strcmp(a, "--class")) c.cls = v; else if (!strcmp(a, "--audio")) c.audio = v; else if (!strcmp(a, "--mass")) c.mass = atof(v); else if (!strcmp(a, "--color")) c.color = atoi(v); else if (!strcmp(a, "--liveries")) c.livery = atoi(v); else { fprintf(stderr, "error: %s is not an option\n", a); return 2; }
+        if (!strcmp(a, "-o")) out = v; else if (!strcmp(a, "--name")) c.name = v; else if (!strcmp(a, "--kind")) kind = v; else if (!strcmp(a, "--label")) label = v; else if (!strcmp(a, "--at")) where = v; else if (!strcmp(a, "--block")) wo.block = (float)atof(v); else if (!strcmp(a, "--far")) wo.far = (float)atof(v); else if (!strcmp(a, "--tex")) wo.tex = atoi(v); else if (!strcmp(a, "--tris")) wo.tris = atoi(v); else if (!strcmp(a, "--objects")) wo.objects = atoi(v); else if (!strcmp(a, "--slot")) w.slot = v; else if (!strcmp(a, "--sex")) w.sex = v; else if (!strcmp(a, "--only")) w.only = v; else if (!strcmp(a, "--bone")) w.bone = v; else if (!strcmp(a, "--fit")) w.fit = v; else if (!strcmp(a, "--class")) c.cls = v; else if (!strcmp(a, "--audio")) c.audio = v; else if (!strcmp(a, "--mass")) c.mass = atof(v); else if (!strcmp(a, "--color")) c.color = atoi(v); else if (!strcmp(a, "--paint") || !strcmp(a, "--rim")) { char *e; const long x = strtol(v + (*v == '#'), &e, 16); if (*e || x < 0 || x > 0xffffff) { fprintf(stderr, "error: %s takes a color as #rrggbb\n", a); return 2; } if (a[2] == 'p') c.paint = (int)x; else rim = (int)x; } else if (!strcmp(a, "--liveries")) c.livery = atoi(v); else { fprintf(stderr, "error: %s is not an option\n", a); return 2; }
     }
     if (!glb) { fputs(FV_HELP, stderr); return 2; }
     const char *ext = strrchr(glb, '.'); const int game = ext && (!strcmp(ext, ".yft") || !strcmp(ext, ".ydr") || !strcmp(ext, ".ytd") || !strcmp(ext, ".ybn") || !strcmp(ext, ".ydd") || !strcmp(ext, ".ymt")), prop = !strcmp(kind, "prop"), inside = !strcmp(kind, "interior"), world = !strcmp(kind, "map"); struct stat st; const int dir = !stat(glb, &st) && S_ISDIR(st.st_mode);
@@ -141,6 +141,7 @@ static int fv_main(int argc, char **argv) {
     if (!c.audio) c.audio = c.electric ? "raiden" : "sandking";
     if (!fv_word(c.cls) || !fv_word(c.audio)) { fprintf(stderr, "error: --class and --audio take a name of the game, like VC_OFF_ROAD and raiden\n"); return 2; }
     if (!(c.mass >= 100 && c.mass <= 60000)) { fprintf(stderr, "error: --mass is in kg, 100 to 60000\n"); return 2; }
+    if (c.paint >= 0) c.color = fv_color(c.paint, matte); if (rim >= 0) c.rim = fv_color(rim, 0);
     if (c.color < 0 || c.color > 160) { fprintf(stderr, "error: --color is a paint number of the game, 0 (black) to 160\n"); return 2; }
     FvSay s = {{0}, 0, 0}; FvModel m; if (!fv_models(glb, !prop, &m, &s)) return fv_end(&s, NULL);
     if (s.bad) { fv_free(&m); fv_say(&s, 0, "nothing was written"); return fv_end(&s, "fix the model first"); }
@@ -155,5 +156,5 @@ static int fv_main(int argc, char **argv) {
         fv_stream(out, c.name, prop, want, &tx, &s); fv_say(&s, 0, "written: %s (fxmanifest.lua, %s, stream/)", out, prop ? "props.lua" : "names.lua, data/*.meta");
     }
     ft_free(&tx); fv_free(&m);
-    return fv_end(&s, s.bad ? "fix the defects above" : prop ? "copy the folder to the server's resources, add `ensure <folder>` to server.cfg and type /<name> in the chat" : "copy the folder to the server's resources, add `ensure <folder>` to server.cfg and spawn it by its name");
+    return fv_end(&s, s.bad ? "fix the defects above" : prop ? "copy the folder to the server's resources, add `ensure <folder>` to server.cfg and type /<name> in the chat" : "copy the folder to the server's resources, add `ensure <folder>` to server.cfg and spawn it by its name, or type /<name> in the chat");
 }

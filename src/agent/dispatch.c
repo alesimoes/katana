@@ -25,6 +25,63 @@ static void ui_toolout(const char *name, const char *res) {
     }
     putchar('\n'); fflush(stdout);
 }
+/* interface: imagens e modelos 3D que uma ferramenta do estudio acabou de gravar, um marcador por chamada:
+ *   \x01STUDIO <ferramenta>\t<caminho absoluto>\t<caminho absoluto>...
+ * Entram os arquivos citados na resposta e os da pasta (ou do arquivo) pedida em out ou folder, gravados desde o comeco da chamada:
+ * o que so foi lido fica de fora. */
+#define UIF_MAX 24
+static time_t g_uif_t0;                 /* comeco da ultima chamada que rodou (0 = nenhuma) */
+typedef struct { char *p[UIF_MAX]; int n, seen; } UiFiles;
+static int uif_ext(const char *p) {
+    const char *e = strrchr(p, '.');
+    return e && (!strcmp(e, ".glb") || !strcmp(e, ".png") || !strcmp(e, ".jpg"));
+}
+static void uif_add(UiFiles *u, const char *path) {
+    struct stat st; char *r;
+    if (u->n >= UIF_MAX || !uif_ext(path) || stat(path, &st) || !S_ISREG(st.st_mode) || !st.st_size || st.st_mtime < g_uif_t0) return;
+    if (!(r = realpath(path, NULL))) return;
+    int bad = strpbrk(r, "\t\r\n\x01") != NULL;
+    for (int i = 0; i < u->n && !bad; i++) bad = !strcmp(u->p[i], r);
+    if (bad) free(r); else u->p[u->n++] = r;
+}
+static void uif_scan(UiFiles *u, const char *dir, int depth) {
+    DIR *d = opendir(dir); struct dirent *e; char p[4400]; struct stat st;
+    if (!d) return;
+    while (u->n < UIF_MAX && u->seen < 2000 && (e = readdir(d))) {
+        if (e->d_name[0] == '.' || !strcmp(e->d_name, "node_modules")) continue;
+        u->seen++;
+        if (snprintf(p, sizeof p, "%s/%s", dir, e->d_name) >= (int)sizeof p) continue;
+        if (uif_ext(p)) uif_add(u, p);
+        else if (depth > 0 && !stat(p, &st) && S_ISDIR(st.st_mode)) uif_scan(u, p, depth - 1);
+    }
+    closedir(d);
+}
+static char *ct_str(const char *js, const char *end, const char *key);
+static void ui_studio(const char *name, const char *js, const char *end, const char *res) {
+    if (!g_uif_t0) return;
+    if (getenv("KATANA_UI") && !strncmp(name, "Studio", 6) && strncmp(res, "error", 5)) {      /* erro nao gravou nada: o arquivo de mesmo nome e de uma chamada anterior */
+        UiFiles u = {0}; char w[4400];
+        for (const char *p = res; *p; ) {
+            p += strspn(p, " \t\r\n\"'(),;=");
+            size_t l = strcspn(p, " \t\r\n\"'(),;="), k = l;
+            while (k && strchr(".:]", p[k - 1])) k--;
+            if (k > 4 && k < sizeof w) { memcpy(w, p, k); w[k] = 0; uif_add(&u, w); }
+            p += l;
+        }
+        static const char *const K[] = {"out", "folder"};
+        for (int i = 0; i < 2; i++) {
+            char *o = ct_str(js, end, K[i]); struct stat st;
+            if (o && !stat(o, &st)) { if (S_ISDIR(st.st_mode)) uif_scan(&u, o, 2); else uif_add(&u, o); }
+            free(o);
+        }
+        if (u.n) {
+            printf("\x01" "STUDIO %s", name);
+            for (int i = 0; i < u.n; i++) { printf("\t%s", u.p[i]); free(u.p[i]); }
+            putchar('\n'); fflush(stdout);
+        }
+    }
+    g_uif_t0 = 0;
+}
 static char g_sess_path[1024];          /* definido em loop.c (definicao provisoria: o mesmo objeto) */
 static void tool_delegate(const char *js, const char *end, char *out, size_t cap);
 static int ct_dispatch(const char *name, const char *js, const char *end, char *out, size_t cap);      /* src/tools/table.c */
@@ -65,6 +122,7 @@ static void agent_tool(const char *name, const char *js, const char *end, char *
     snprintf(g_chn_tool, sizeof g_chn_tool, "%s", name);
     g_vis.npend = 0;
     g_alog_t0 = alog_now(); g_alog_req = g_undo_req;
+    g_uif_t0 = time(NULL);
     alog_sess_set();
     const int refused = grd_gate(name, js, end, out, cap);      /* sessao contaminada: o que leva dado local para fora nao roda (trust.c) */
     if (!refused) agent_tool_run(name, js, end, out, cap);

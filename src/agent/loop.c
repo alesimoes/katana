@@ -1103,6 +1103,7 @@ static int agent(Model *m, int max_tokens, float temp) {
                     else { rz_before(name, ap, end); g_agent_m = m; g_agent_pos = pos; agent_tool(name, ap, end, result, sizeof result); }
                     if (aq_on && rr_hit) snprintf(result, sizeof result, "same call as above; its result is there");      /* o modelo ja tinha mandado a chamada do passo neste turno */
                     ui_toolout(name, result);
+                    ui_studio(name, ap, end, result);
                 if (!g_con_rich) fprintf(stderr, "%s[ferramenta %s: %zu bytes de resultado]%s\n", CE(C_DIM), name, strlen(result), CE(C_RESET));
                 /* Corte da repeticao (rp_stuck), conferido lendo o codigo em 2026-11-23: a 2a, 3a e 4a chamada identica que o rr_check pega (rr_hit) e
                    a chamada que da o mesmo resultado de antes (same >= 1) somam 1 cada; uma chamada com resultado novo zera. No 3o ponto, e se

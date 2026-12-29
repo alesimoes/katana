@@ -4,7 +4,7 @@ Native chat application for the katana agent (a layer above the engine, a separa
 Own window in Qt Quick; no browser and no HTTP server. The backend (C++17) launches
 `katana agent <model>` directly with QProcess.
 
-- Build: `desktop-qt/build.sh` (CMake; only Qt modules: Core, Gui, Qml, Quick, QuickControls2, Test).
+- Build: `desktop-qt/build.sh` (CMake; only Qt modules: Core, Gui, Qml, Quick, QuickControls2, OpenGL, Test).
   Produces `desktop-qt/build/katana-desktop-qt`. For a shortcut use a link, not a copy (see "Install at the repository root").
 - Run: `desktop-qt/build/katana-desktop-qt`. Options: `--katana PATH`, `--models FOLDER`.
   `katana` and `models/` are searched next to the binary, in `..` and in the current directory.
@@ -39,6 +39,14 @@ Render by the agent: when the agent calls the `Render` tool (the model writes th
 Follow-ups on a picture: a picture made in the image mode does not go through the agent, so before the next message the app sends `/image -q <path>` for every picture of the conversation that this agent process was not told about (the last 12). The agent reads the prompt, seed and size from the PNG and can change it (`docs/render.md`). Covered by `--selftest-standin`.
 
 Image processing (CUDA/Vulkan/CPU) is in the settings menu (gear), section "Processamento da imagem": Auto / CUDA / Vulkan / CPU, kept in `ui.ini` (`imagemBackend`) and sent to the engine as `KATANA_BACKEND` for FLUX and Stable (the card says who processed: `[flux|stable] usado:` line; Auto sends nothing and lets the engine choose). Covered by `--selftest-standin` (the stand-in engine answers `render generate` and writes the arguments to `$HOME/.standin-render-args` and the `--brief` file content to `$HOME/.standin-render-brief` for the test to read; captures `60` to `66`, including a 715 px wide window).
+
+Studio previews: after each `Studio...` tool the engine sends `STUDIO <tool>\t<path>\t<path>...` (`ui_studio`, `src/agent/dispatch.c`): the `.png`, `.jpg` and `.glb` files written since the call began, among those named in the answer and those in the folder given as `out` or `folder` (up to 24). The app turns it into one card (`StudioCard.qml`, session role `studio`) with the picture (thumbnails when there are several), "Ver em 3D", "Exportar para FiveM" and "Abrir pasta". A model without a picture gets a thumbnail drawn once and kept in `~/.katana/desktop/previas`.
+
+3D viewer (`Viewer3D.qml`, `src/view3d.cpp`, `src/glbmodel.cpp`): our own, with OpenGL through `QQuickFramebufferObject`, so no Qt Quick 3D is needed; the whole window therefore draws with OpenGL, on Windows too. Modes: "Girar" (drag, wheel, right button moves), "Andar" (WASD or arrows, drag to look, Shift runs; floors, stairs and walls hold you, doors let you through) and "Voar". It reads node transforms, skins in the pose of the file, PBR materials, clear coat, emission, transparency and texture placement; it does not play animations, cast shadows or use the lamps of the scene, and refuses Draco, Meshopt and Basis files. Textures are reduced until they fit 384 MB, and closing the viewer frees the card.
+
+Export to FiveM: runs `katana studio fivem make` on the model shown and writes `fivem/<name>` beside it. The kind is guessed from the file (vehicle, object, building with interior) and can be changed; an interior also needs its place in the map. The engine's own check is shown as it came.
+
+Test of these parts: `--selftest-studio FOLDER --katana tools/standin-engine.sh [--selftest-engine KATANA] [--capturas DIR]`; each subfolder of FOLDER (`.png` and `.glb`) becomes one request. It needs OpenGL; without a screen, run it under Xvfb.
 
 Second tool set markers: `NOTIFY <title>\t<message>` (PushNotification) becomes a highlighted line and, if the window is not active, a taskbar alert (the engine itself already calls `notify-send`; the app adds no second desktop notification); `FILE <mode>\t<path>\t<caption>` (SendUserFile) becomes a card with the file name and the buttons "Abrir" (default program, `QDesktopServices`) and "Abrir pasta"; `FINDING <file>\t<line>\t<category>\t<summary>` (ReportFindings) become one compact card, and each item opens its file (a relative path is resolved against the working folder). These items are screen-only: they are not saved in the session file.
 
