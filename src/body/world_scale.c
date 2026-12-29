@@ -33,8 +33,10 @@ static const WoScale g_wo_ws[WS_N] = {
 enum { WM_TERRAIN, WM_GRASS, WM_SOIL, WM_ROCK, WM_WATER, WM_ASPHALT, WM_PAINT, WM_CONCRETE, WM_CURB, WM_PAVER, WM_DIRTROAD,
        WM_PLASTER, WM_WHITE, WM_CREAM, WM_OCHRE, WM_ROSE, WM_BLUEW, WM_GREENW, WM_GREY, WM_BRICK, WM_BLOCK, WM_TILE, WM_ROOFTILE, WM_ZINC, WM_WOODFLOOR, WM_WOOD, WM_DARKWOOD,
        WM_BARN, WM_METAL, WM_RUST, WM_GLASS, WM_CERAMIC, WM_FABRIC, WM_LINEN, WM_PLASTICB, WM_PLASTICG, WM_RUBBER, WM_CARA, WM_CARB, WM_CARC, WM_LAMP, WM_RED,
-       WM_BARK, WM_LEAF, WM_LEAF2, WM_PINE, WM_PALM, WM_DRY, WM_CROP, WM_MAIZE, WM_HAY, WM_WIRE, WM_N };
-typedef struct { const char *name, *surface; float c[4], metal, rough, friction; } WoMat;
+       WM_BARK, WM_LEAF, WM_LEAF2, WM_PINE, WM_PALM, WM_DRY, WM_CROP, WM_MAIZE, WM_HAY, WM_WIRE,
+       /* dentro de casa */
+       WM_WALLIN, WM_CEIL, WM_TRIM, WM_SAGE, WM_DUSK, WM_CLAY, WM_WTILE, WM_GROUT, WM_FTILE, WM_OAK, WM_WALNUT, WM_LACQ, WM_LACQG, WM_STONE, WM_CHROME, WM_BRASS, WM_BLACKM, WM_STEEL, WM_SCREEN, WM_MIRROR, WM_SOFAG, WM_SOFAT, WM_LEATH, WM_CLOTHR, WM_CLOTHM, WM_CLOTHN, WM_SHEET, WM_RUGA, WM_RUGB, WM_CURT, WM_PAPER, WM_POT, WM_BLACKP, WM_SHADE, WM_BULB, WM_N };
+typedef struct { const char *name, *surface; float c[4], metal, rough, friction, glow[4]; } WoMat;      /* glow: cor da luz propria e quantas vezes o branco */
 static const WoMat g_wm[WM_N] = {
     [WM_TERRAIN] = {"terrain", "soil", {1, 1, 1, 1}, 0, 0.95f, 0.6f}, [WM_GRASS] = {"grass", "grass", {0.13f, 0.24f, 0.06f, 1}, 0, 0.95f, 0.55f},
     [WM_SOIL] = {"soil", "soil", {0.2f, 0.11f, 0.055f, 1}, 0, 0.95f, 0.6f}, [WM_ROCK] = {"rock", "rock", {0.27f, 0.26f, 0.24f, 1}, 0, 0.9f, 0.7f},
@@ -63,5 +65,40 @@ static const WoMat g_wm[WM_N] = {
     [WM_DRY] = {"dry_grass", "foliage", {0.42f, 0.34f, 0.13f, 1}, 0, 1, 0.45f}, [WM_CROP] = {"crop_low", "foliage", {0.09f, 0.22f, 0.045f, 1}, 0, 0.95f, 0.45f},
     [WM_MAIZE] = {"maize", "foliage", {0.17f, 0.27f, 0.06f, 1}, 0, 0.95f, 0.45f}, [WM_HAY] = {"hay", "foliage", {0.55f, 0.4f, 0.14f, 1}, 0, 1, 0.6f},
     [WM_WIRE] = {"wire", "metal", {0.02f, 0.02f, 0.02f, 1}, 0.2f, 0.7f, 0.3f},
+    [WM_WALLIN] = {"wall_inside", "plaster", {0.80f, 0.775f, 0.72f, 1}, 0, 0.88f, 0.6f},
+    [WM_CEIL] = {"ceiling", "plaster", {0.86f, 0.855f, 0.84f, 1}, 0, 0.92f, 0.6f},
+    [WM_TRIM] = {"trim_white", "wood", {0.84f, 0.835f, 0.815f, 1}, 0, 0.38f, 0.5f},
+    [WM_SAGE] = {"wall_sage", "plaster", {0.34f, 0.40f, 0.31f, 1}, 0, 0.88f, 0.6f},
+    [WM_DUSK] = {"wall_dusk_blue", "plaster", {0.22f, 0.31f, 0.38f, 1}, 0, 0.88f, 0.6f},
+    [WM_CLAY] = {"wall_clay", "plaster", {0.55f, 0.36f, 0.27f, 1}, 0, 0.88f, 0.6f},
+    [WM_WTILE] = {"wall_tile", "ceramic", {0.80f, 0.81f, 0.79f, 1}, 0, 0.16f, 0.45f},
+    [WM_GROUT] = {"grout", "ceramic", {0.42f, 0.41f, 0.39f, 1}, 0, 0.9f, 0.45f},
+    [WM_FTILE] = {"porcelain_tile", "ceramic", {0.46f, 0.44f, 0.41f, 1}, 0, 0.3f, 0.45f},
+    [WM_OAK] = {"oak", "wood", {0.46f, 0.29f, 0.155f, 1}, 0, 0.5f, 0.5f},
+    [WM_WALNUT] = {"walnut", "wood", {0.15f, 0.077f, 0.04f, 1}, 0, 0.42f, 0.5f},
+    [WM_LACQ] = {"lacquer_white", "wood", {0.80f, 0.795f, 0.77f, 1}, 0, 0.3f, 0.5f},
+    [WM_LACQG] = {"lacquer_green", "wood", {0.075f, 0.125f, 0.10f, 1}, 0, 0.34f, 0.5f},
+    [WM_STONE] = {"countertop", "stone", {0.72f, 0.71f, 0.69f, 1}, 0, 0.2f, 0.6f},
+    [WM_CHROME] = {"chrome", "metal", {0.62f, 0.63f, 0.64f, 1}, 1, 0.12f, 0.4f},
+    [WM_BRASS] = {"brass", "metal", {0.66f, 0.44f, 0.18f, 1}, 1, 0.28f, 0.4f},
+    [WM_BLACKM] = {"black_metal", "metal", {0.018f, 0.018f, 0.02f, 1}, 0.5f, 0.42f, 0.4f},
+    [WM_STEEL] = {"brushed_steel", "metal", {0.50f, 0.51f, 0.52f, 1}, 1, 0.34f, 0.4f},
+    [WM_SCREEN] = {"screen", "glass", {0.006f, 0.007f, 0.009f, 1}, 0, 0.09f, 0.4f},
+    [WM_MIRROR] = {"mirror", "glass", {0.86f, 0.88f, 0.88f, 1}, 1, 0.045f, 0.4f},
+    [WM_SOFAG] = {"upholstery_grey", "fabric", {0.38f, 0.37f, 0.345f, 1}, 0, 1, 0.7f},
+    [WM_SOFAT] = {"upholstery_teal", "fabric", {0.05f, 0.13f, 0.14f, 1}, 0, 0.95f, 0.7f},
+    [WM_LEATH] = {"leather_camel", "fabric", {0.34f, 0.145f, 0.05f, 1}, 0, 0.45f, 0.7f},
+    [WM_CLOTHR] = {"cloth_terracotta", "fabric", {0.43f, 0.13f, 0.065f, 1}, 0, 1, 0.7f},
+    [WM_CLOTHM] = {"cloth_mustard", "fabric", {0.52f, 0.31f, 0.06f, 1}, 0, 1, 0.7f},
+    [WM_CLOTHN] = {"cloth_navy", "fabric", {0.035f, 0.06f, 0.12f, 1}, 0, 1, 0.7f},
+    [WM_SHEET] = {"cloth_white", "fabric", {0.78f, 0.765f, 0.73f, 1}, 0, 1, 0.7f},
+    [WM_RUGA] = {"rug_ivory", "fabric", {0.60f, 0.55f, 0.46f, 1}, 0, 1, 0.7f},
+    [WM_RUGB] = {"rug_charcoal", "fabric", {0.12f, 0.125f, 0.135f, 1}, 0, 1, 0.7f},
+    [WM_CURT] = {"curtain", "fabric", {0.66f, 0.625f, 0.55f, 1}, 0, 1, 0.7f},
+    [WM_PAPER] = {"paper", "paper", {0.75f, 0.73f, 0.67f, 1}, 0, 0.9f, 0.5f},
+    [WM_POT] = {"terracotta_pot", "ceramic", {0.42f, 0.17f, 0.09f, 1}, 0, 0.8f, 0.45f},
+    [WM_BLACKP] = {"black_plastic", "plastic", {0.02f, 0.02f, 0.022f, 1}, 0, 0.45f, 0.4f},
+    [WM_SHADE] = {"lamp_shade", "fabric", {0.85f, 0.74f, 0.55f, 1}, 0, 0.9f, 0.7f, {1, 0.74f, 0.44f, 1.3f}},
+    [WM_BULB] = {"lamp_bulb", "glass", {1, 0.93f, 0.8f, 1}, 0, 0.3f, 0.4f, {1, 0.86f, 0.66f, 9}},
 };
 static const int g_wo_paint[8] = {WM_WHITE, WM_CREAM, WM_OCHRE, WM_ROSE, WM_BLUEW, WM_GREENW, WM_GREY, WM_BRICK};
