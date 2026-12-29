@@ -313,8 +313,8 @@ static int sg_groom_make(SgGroom *g, const SgStyle *st, const SgSurf *m, const S
         s->clump = (uint32_t)ci;
     }
     sg_grid_free(&gg); if (nc) { sg_grid_free(&cg); sg_grid_free(&mg); }
-    if (st->comb == 0) {      /* tira o fio que mesmo assim passaria na frente do olho, e quase todos os do rosto; os centros das mechas ficam (sao poucos) mas encurtam */
-        float (*p)[4] = xalloc((size_t)st->np, sizeof *p); int k = nc; for (int i = 0; i < g->ns; i++) { int f = 0; if (r[i].p.z > h->c.z - .3f * h->r.z) { sg_expand(g, (const float (*)[4])g->gp, sdf, i, p); f = sg_on_face(h, (const float (*)[4])p, st->np); } const int cut = f == 2 || (f && sg_rnd(g->s[i].seed, 17) > .002f); if (i < nc) { if (cut) g->s[i].g2 = (g->s[i].g2 & 65535u) | 1500u << 16; } else if (!cut) g->s[k++] = g->s[i]; }
+    if (st->comb == 0) {      /* tira o fio que mesmo assim passaria na frente do olho ou da garganta (tambem o da nuca, que da a volta no pescoco), e quase todos os do rosto; os centros das mechas ficam (sao poucos) mas encurtam */
+        float (*p)[4] = xalloc((size_t)st->np, sizeof *p); int k = nc; for (int i = 0; i < g->ns; i++) { int f = 0; { sg_expand(g, (const float (*)[4])g->gp, sdf, i, p); f = sg_on_face(h, (const float (*)[4])p, st->np); } const int cut = f == 2 || (f && sg_rnd(g->s[i].seed, 17) > .002f); if (i < nc) { if (cut) g->s[i].g2 = (g->s[i].g2 & 65535u) | 1500u << 16; } else if (!cut) g->s[k++] = g->s[i]; }
         free(p); g->ns = k;
     }
     free(cd); free(cr); free(gr); free(r); return g->ns > 0;
