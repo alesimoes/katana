@@ -7,8 +7,10 @@ inside the engine, in C, with no Python and no external program. The model is TR
 **State: under construction. No object from a photo yet.** Every stage up to a heavy mesh with one color per vertex is written
 (`katana trellis generate`), and each part matches an independent numpy reference on tiny random models. With the real weights,
 what has run is the image input, the image encoder, the structure flow (on the card, 22 network calls in 264 s) and, with an
-invented structure (a sphere shell), every stage after it down to the GLB (572 s in the 512 mode; the default 1024 cascade has not run). The chain cannot be closed on a real photo because the structure decoder (148 MB, another
-repository) is not on the machine: it was not authorized. No output of a real weight was compared with the public implementation.
+invented structure (a sphere shell), every stage after it down to the GLB (572 s in the 512 mode; the default 1024 cascade has not run). With the structure decoder on the machine (authorized
+2026-12-28), one real photo ran end to end in the 512 mode and the object that came out is the object of the photo, looked at in
+our own viewer (see "What ran with the real weights"). No output of a real weight was compared number by number with the public
+implementation.
 See "What is done", "What ran with the real weights" and "What is missing".
 
 ## The pipeline (read from `pipeline.json`, the configs, the tensor shapes in the local files and the public code)
@@ -125,7 +127,7 @@ code does) once the UV exists.
 Decisions (owner, 2026-12-28): the image encoder was downloaded as a third-party GGUF conversion,
 `models/dinov3/dino_f16.gguf` (607 MB, F16, made for another runtime; the DINOv3 license sits beside it, outside git;
 its README says the source file is byte-identical to the official one). RMBG-2.0 will not be used: the input is a picture
-with transparency or with a plain background. The structure decoder has not been authorized nor downloaded yet.
+with transparency or with a plain background. The structure decoder was authorized and downloaded on 2026-12-28.
 
 | what | repository | license | accept needed | size | needed? |
 | --- | --- | --- | --- | --- | --- |
@@ -200,14 +202,19 @@ about one voxel long, 86% of the edges with exactly two faces (5% open, 9% with 
 its mean color is a bronze close to the object of the photo. That says the stages connect and give finite, plausible numbers; it
 does not say they are right. Nobody looked at a rendering of it.
 
-The structure latent cannot be judged without its decoder. Until one real object comes out and looks like the photo, a wrong
-reading somewhere in the chain would not be noticed by any of these checks.
+First real object (2026-12-28): `katana trellis generate <photo> <prefix> --mode 512 --seed 42` on a public example picture (a
+crown with purple stones, WebP with transparency). Structure: 12020 occupied voxels of 64^3, 2586 at 32^3, drawn as projections:
+a ring with the points of the crown. Mesh: 1.23 M vertices, 2.69 M triangles, 1.00 x 0.63 x 1.00 m; the six views drawn by the
+studio viewer (`katana studio part sheet`) show the crown of the photo, filigree open, stones purple, metal gold. The run took
+1058 s the first time (structure 505 s, shape flow 237 s, shape decoder 74 s, material flow 129 s, material decoder 92 s) and
+1606 s the second, with the machine shared with other jobs; neither is a measurement. Two faults were found by looking and fixed
+in the GLB writer: the object came out lying down (the model is z up, glTF is y up) and too pale (the color is sRGB and COLOR_0
+is linear). One object, one seed, judged by eye: it says the chain is not grossly wrong, not that every number is right.
+`generate` computes the image tokens twice (once inside the structure stage), about 15 s wasted.
 
 ## What is missing (in order)
 
-1. The structure decoder: `microsoft/TRELLIS-image-large`, `ckpts/ss_dec_conv3d_16l8_fp16.safetensors` and `.json` (148 MB, MIT), into
-   `models/trellis2/ckpts/`. Needs the owner's authorization. With it `generate` runs end to end with no code change, and the
-   first real object says whether the chain is right.
+1. More objects and the 1024 cascade (the default mode), which has not run.
 2. A reference tensor of the real model (one run of the public pipeline anywhere), to compare stage by stage.
 3. Speed and memory of the sparse stages. Attention grows with the square of the tokens: the 1024 stage allows up to 49152 and
    its activations for the attention kernel alone take about 2.7 GB in the current layout. The residual stream should stay on

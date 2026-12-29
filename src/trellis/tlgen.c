@@ -204,7 +204,10 @@ static int tlg_glb_write(const char *path, const TlsMesh *m, const float *col) {
     const size_t nv = (size_t)m->nv, ni = (size_t)m->nt * 3;
     const size_t bpos = nv * 12, bcol = col ? nv * 4 : 0, bmr = col ? nv * 8 : 0, bidx = ni * 4, nbin = bpos + bcol + bmr + bidx;
     float lo[3] = { 1e30f, 1e30f, 1e30f }, hi[3] = { -1e30f, -1e30f, -1e30f };
-    for (size_t i = 0; i < nv; i++) for (int a = 0; a < 3; a++) { const float v = m->v[3 * i + a]; if (v < lo[a]) lo[a] = v; if (v > hi[a]) hi[a] = v; }
+    /* o modelo tem z para cima; o glTF tem y para cima: (x, y, z) vira (x, z, -y), rotacao que mantem o sentido das faces */
+    float *pv = xalloc(nv, 12);
+    for (size_t i = 0; i < nv; i++) { pv[3 * i] = m->v[3 * i]; pv[3 * i + 1] = m->v[3 * i + 2]; pv[3 * i + 2] = -m->v[3 * i + 1]; }
+    for (size_t i = 0; i < nv; i++) for (int a = 0; a < 3; a++) { const float v = pv[3 * i + a]; if (v < lo[a]) lo[a] = v; if (v > hi[a]) hi[a] = v; }
     char js[3000]; int k = 0;
     k += snprintf(js + k, sizeof js - (size_t)k, "{\"asset\":{\"version\":\"2.0\",\"generator\":\"katana trellis\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"mesh\":0,\"name\":\"object\"}],"
         "\"materials\":[{\"name\":\"voxel\",\"pbrMetallicRoughness\":{\"metallicFactor\":0.0,\"roughnessFactor\":0.6},\"doubleSided\":true}],"
@@ -217,15 +220,16 @@ static int tlg_glb_write(const char *path, const TlsMesh *m, const float *col) {
     k += snprintf(js + k, sizeof js - (size_t)k, ",{\"bufferView\":%d,\"componentType\":5125,\"count\":%zu,\"type\":\"SCALAR\"}]}", col ? 3 : 1, ni);
     while (k % 4) js[k++] = ' ';
     FILE *f = fopen(path, "wb");
-    if (!f) { fprintf(stderr, "trellis: nao consegui gravar %s\n", path); return 0; }
+    if (!f) { fprintf(stderr, "trellis: nao consegui gravar %s\n", path); free(pv); return 0; }
     const uint32_t hd[5] = { 0x46546C67u, 2, (uint32_t)(12 + 8 + (size_t)k + 8 + nbin), (uint32_t)k, 0x4E4F534Au }, bh[2] = { (uint32_t)nbin, 0x004E4942u };
     fwrite(hd, 4, 5, f); fwrite(js, 1, (size_t)k, f); fwrite(bh, 4, 2, f);
-    fwrite(m->v, 12, nv, f);
+    fwrite(pv, 12, nv, f); free(pv);
     if (col) {
         uint8_t *c8 = xalloc(nv, 4); float *mr = xalloc(nv, 8);
         for (size_t i = 0; i < nv; i++) {
             const float *c = col + 6 * i;
-            for (int a = 0; a < 3; a++) { const float v = c[a] < 0 ? 0 : c[a] > 1 ? 1 : c[a]; c8[4 * i + a] = (uint8_t)(v * 255.0f + 0.5f); }
+            /* a cor do modelo e sRGB (a de uma textura de cor); COLOR_0 do glTF e linear */
+            for (int a = 0; a < 3; a++) { float v = c[a] < 0 ? 0 : c[a] > 1 ? 1 : c[a]; v = v <= 0.04045f ? v / 12.92f : powf((v + 0.055f) / 1.055f, 2.4f); c8[4 * i + a] = (uint8_t)(v * 255.0f + 0.5f); }
             { const float v = c[5] < 0 ? 0 : c[5] > 1 ? 1 : c[5]; c8[4 * i + 3] = (uint8_t)(v * 255.0f + 0.5f); }
             mr[2 * i] = c[3] < 0 ? 0 : c[3] > 1 ? 1 : c[3]; mr[2 * i + 1] = c[4] < 0 ? 0 : c[4] > 1 ? 1 : c[4];
         }
