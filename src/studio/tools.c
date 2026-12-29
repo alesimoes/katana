@@ -56,7 +56,7 @@ static void stt_ship(const char *js, const char *end, char *out, size_t cap, con
     if (!ct_bool(js, end, "fivem") || !strstr(out, ": ok")) return;
     char glb[1500] = "", *d = ct_str(js, end, "out"); if (!mark) snprintf(glb, sizeof glb, "%s", d ? d : ""); else { const char *l = strstr(out, mark); if (l) { l += strlen(mark); const char *e = strstr(l, ".glb"); if (e && e - l < 1400) snprintf(glb, sizeof glb, "%.*s", (int)(e - l + 4), l); } }
     free(d); if (!glb[0]) return; char car[1600]; const char *k = kind, *s = strrchr(glb, '/'); snprintf(car, sizeof car, "%.*sfivem/%s", s ? (int)(s - glb + 1) : 0, glb, s ? s + 1 : glb); const char *use = glb; if (!strcmp(kind, "prop") && !access(car, R_OK)) { use = car; k = "vehicle"; }      /* StudioFinish deixa ali o carro com os ossos do jogo */
-    StRun r = stt_new("studio"); stt_word(&r, "ship"); stt_word(&r, use); stt_word(&r, "--kind"); stt_word(&r, k); stt_opt(&r, js, end, "name", "--name"); stt_opt(&r, js, end, "label", "--label"); if (!strcmp(k, "interior") || !strcmp(k, "map")) stt_opt(&r, js, end, "at", "--at");
+    StRun r = stt_new("studio"); stt_word(&r, "ship"); stt_word(&r, use); stt_word(&r, "--kind"); stt_word(&r, k); stt_opt(&r, js, end, "name", "--name"); stt_opt(&r, js, end, "label", "--label"); if (!strcmp(k, "interior") || !strcmp(k, "map")) stt_opt(&r, js, end, "at", "--at"); if (!strcmp(k, "ped") || !strcmp(k, "clothes")) stt_opt(&r, js, end, "sex", "--sex"); if (!strcmp(k, "clothes")) stt_opt(&r, js, end, "only", "--only");
     size_t n = strlen(out); if (n + 2 < cap) { if (n && out[n - 1] != '\n') out[n++] = '\n'; out[n] = 0; stt_go(&r, out + n, cap - n); } else free(r.cmd.p);
 }
 

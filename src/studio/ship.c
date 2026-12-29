@@ -1,5 +1,5 @@
 /* ---------- studio/ship.c: do modelo pronto ao recurso no servidor, num passo so (docs/studio/fivem.md) ----------
- * Quem gera (StudioVehicle, StudioWorld, StudioFinish, StudioGenerate) pede com `fivem`: escolhe o nome, chama `studio fivem make` e `check`,
+ * Quem gera (StudioVehicle, StudioWorld, StudioFinish, StudioCharacter) pede com `fivem`: escolhe o nome, chama `studio fivem make` e `check`,
  * e, se a pasta de resources do servidor esta configurada, instala la. Um recurso leva no manifesto a marca SH_MARK com a soma do que foi
  * gravado: so se troca uma pasta com a marca e com a soma ainda igual; a de outra pessoa, ou a que alguem editou, fica e o nome novo ganha _2. */
 #define SH_MARK "\nkatana_made '"
@@ -118,19 +118,30 @@ static int sh_finish(Ship *s, const char *glb, const char *const *more) {
     printf("FiveM resource: %s (%.1f MB, read back and checked)\n", in ? s->at : s->dir, sh_mb(s->dir)); sh_lines(o, "warning", 4); free(o); if (s->note[0]) printf("note: %s\n", s->note);
     const int car = !strcmp(s->kind, "vehicle"), listed = in && sh_listed(s); printf("next: ");
     if (!in) printf("copy that folder to the resources folder of the server, "); if (listed) printf("server.cfg already starts it; in the server console: refresh; ensure %s. ", s->name); else printf("put this line in server.cfg: ensure %s (server already running: type refresh, then the same line, in its console). ", s->name);
-    printf("In the game chat: /%s %s\n", s->name, car ? "puts the player in the vehicle" : !strcmp(s->kind, "prop") ? "puts one in front of the player" : "goes to the place"); if (car) printf("spawn name: %s\n", s->name);
+    printf("In the game chat: /%s %s\n", s->name, car ? "puts the player in the vehicle" : !strcmp(s->kind, "prop") ? "puts one in front of the player" : !strcmp(s->kind, "ped") ? "turns the player into the person" : !strcmp(s->kind, "clothes") ? "dresses the player, who must be a freemode person" : "goes to the place"); if (car) printf("spawn name: %s\n", s->name); if (!strcmp(s->kind, "ped")) printf("/%s_npc puts the person in front of the player\n", s->name);
     if (!s->root[0] && !s->note[0]) printf("to have the next ones installed in the server: fivem-resources=<resources folder> in ~/.katana/katana.cfg\n");
     return 1;
 }
+/* o que o arquivo e, pelo que esta escrito nele: carro pelas rodas, pessoa pela pele e pelos ossos da perna, construcao pelos comodos, lugar pelo tipo de cena */
+static const char *sh_guess(const char *glb) {
+    uint8_t h[20]; FILE *f = fopen(glb, "rb"); const char *k = "prop"; if (!f) return k; char *j = NULL; size_t n = fread(h, 1, 20, f) == 20 && !memcmp(h, "glTF", 4) ? (size_t)h[12] | (size_t)h[13] << 8 | (size_t)h[14] << 16 | (size_t)h[15] << 24 : 0; if (n && n <= 256u << 20 && (j = malloc(n + 1))) { n = fread(j, 1, n, f); j[n] = 0; for (size_t i = 0; i < n; i++) if (!j[i]) j[i] = ' '; } fclose(f); if (!j) return k;
+    static const char *const LEG[] = {"\"thigh_L\"", "\"thigh_l\"", "LeftUpLeg\"", "leftUpperLeg\"", "L_UpperLeg\"", "\"SKEL_L_Thigh\""}; int leg = 0; for (size_t i = 0; i < sizeof LEG / sizeof *LEG; i++) leg |= strstr(j, LEG[i]) != NULL; const char *w = strstr(j, "\"world\"");
+    if (strstr(j, "\"wheel_lf\"")) k = "vehicle"; else if (leg && strstr(j, "\"JOINTS_0\"")) k = "ped"; else if (strstr(j, "\"spaces\"")) k = "interior";
+    else for (; w && !strcmp(k, "prop"); w = strstr(w + 1, "\"world\"")) { char v[24] = ""; if (sscanf(w + 7, " : { \"kind\" : \"%23[a-z]", v) == 1 && (!strcmp(v, "city") || !strcmp(v, "hillside") || !strcmp(v, "farm") || !strcmp(v, "landscape"))) k = "map"; }
+    free(j); return k;
+}
 /* katana studio ship <modelo.glb> ... : o mesmo passo para um modelo que ja existe */
 static int sh_main(int argc, char **argv) {
-    const char *glb = NULL, *kind = "prop", *out = NULL, *name = NULL, *label = NULL, *at = NULL; int bad = argc < 1;
-    for (int i = 0; i < argc; i++) { const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL; if (a[0] != '-' && !glb) { glb = a; continue; } if (!v) { bad = 1; break; } i++; if (!strcmp(a, "--kind")) kind = v; else if (!strcmp(a, "-o")) out = v; else if (!strcmp(a, "--name")) name = v; else if (!strcmp(a, "--label")) label = v; else if (!strcmp(a, "--at")) at = v; else bad = 1; }
-    if (bad || !glb) { fprintf(stderr, "usage: katana studio ship <model.glb> [--kind prop|vehicle|interior|map] [--name N] [--label \"...\"] [--at x,y,z,heading] [-o folder]\n  a FiveM resource, checked, and installed when the folder of the server is configured (docs/studio/fivem.md)\n"); return 2; }
+    const char *glb = NULL, *kind = NULL, *m[20]; int nm = 0; const char *out = NULL, *name = NULL, *label = NULL, *at = NULL, *sex = NULL; int bad = argc < 1;
+    for (int i = 0; i < argc; i++) { const char *a = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL; if (a[0] != '-' && !glb) { glb = a; continue; } if (!v) { bad = 1; break; } i++; if (!strcmp(a, "--kind")) kind = v; else if (!strcmp(a, "-o")) out = v; else if (!strcmp(a, "--name")) name = v; else if (!strcmp(a, "--label")) label = v; else if (!strcmp(a, "--at")) at = v; else if (!strcmp(a, "--sex")) sex = v; else if ((!strcmp(a, "--slot") || !strcmp(a, "--only") || !strcmp(a, "--bone") || !strcmp(a, "--fit")) && nm < 16) { m[nm++] = a; m[nm++] = v; } else bad = 1; }
+    if (bad || !glb) { fprintf(stderr, "usage: katana studio ship <model.glb> [--kind prop|vehicle|interior|map|ped|clothes] [--name N] [--label \"...\"] [--at x,y,z,heading] [-o folder]\n  without --kind the file itself says what it is; ped and clothes: [--sex m|f], clothes also [--slot jbib|lowr|feet|task|p_head...] [--only names] [--bone SKEL_Spine3] [--fit joints.json]\n  a FiveM resource, checked, and installed when the folder of the server is configured (docs/studio/fivem.md)\n"); return 2; }
     char base[200], dir[4300]; const char *b = strrchr(glb, '/'); snprintf(base, sizeof base, "%.190s", b ? b + 1 : glb); { char *e = strrchr(base, '.'); if (e) *e = 0; } if (out) snprintf(dir, sizeof dir, "%s", out); else if (b) snprintf(dir, sizeof dir, "%.*s", (int)(b - glb), glb); else strcpy(dir, ".");
     if (access(glb, R_OK)) { fprintf(stderr, "error: cannot read %s\n", glb); return 1; }
+    if (!kind || !kind[0]) { kind = sh_guess(glb); printf("kind: %s, by what the file holds\n", kind); } if (!strstr("|prop|vehicle|interior|map|ped|clothes|", kind) || strchr(kind, '|')) { fprintf(stderr, "error: --kind takes prop, vehicle, interior, map, ped or clothes\n"); return 2; }
+    const int ped = !strcmp(kind, "ped"), wear = !strcmp(kind, "clothes"); if (nm && !wear) { fprintf(stderr, "error: %s is for --kind clothes\n", m[0]); return 2; }
+    if (sex && sex[0] && (ped || wear)) { char s0[40]; snprintf(s0, sizeof s0, "|%.36s|", sex); for (char *c = s0; *c; c++) *c = (char)tolower((unsigned char)*c); const char *x = strstr("|m|male|man|homem|masculino|", s0) ? "m" : strstr("|f|female|woman|mulher|feminino|", s0) ? "f" : wear && !strcmp(s0, "|both|") ? "both" : NULL; if (!x) { fprintf(stderr, "error: --sex takes m or f%s\n", wear ? " or both" : ""); return 2; } m[nm++] = "--sex"; m[nm++] = x; }
     const int inside = !strcmp(kind, "interior"), map = !strcmp(kind, "map"); Ship s; if (!sh_begin(&s, kind, dir, name && name[0] ? name : base)) return 1; s.label = label;
     /* sem lugar pedido: a casa vai para a pista de pouso do deserto, o mapa para o mar aberto a noroeste */
-    const int placed = at && at[0]; const char *pos = placed ? at : inside ? "1747,3273,41.1,0" : "-3000,6000,30"; const char *const m[] = {"--at", pos, NULL}; if (!sh_finish(&s, glb, inside || map ? m : NULL)) return 1;
+    const int placed = at && at[0]; const char *pos = placed ? at : inside ? "1747,3273,41.1,0" : "-3000,6000,30"; if (inside || map) { m[nm++] = "--at"; m[nm++] = pos; } m[nm] = NULL; if (!sh_finish(&s, glb, m)) return 1;
     if ((inside || map) && !placed) printf("place: %s, chosen here and not seen in the game; for another, call again with at=\"x,y,z%s\"\n", pos, inside ? ",heading" : ""); printf("studio ship: ok\n"); return 0;
 }

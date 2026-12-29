@@ -174,9 +174,9 @@ static size_t pd_ytd(FvTexs *tx, int face, const char *path, FvSay *s, char *er,
     for (double most = 15.5 * (1 << 20);; most -= 1.5 * (1 << 20)) {
         while (size > most) {
             int k = -1; double top = 0; for (int i = 0; i < tx->n; i++) { const FvTex *t = &tx->t[i]; if (t->w < 256 || t->h < 256) continue; const double v = (double)ft_size(t->w, t->h, t->alpha) * (t->linear ? 4.5 : 1) * (i < face ? .2 : 1); if (v > top) { top = v; k = i; } } if (k < 0) break;
-            FvTex *t = &tx->t[k]; const int w = t->w / 2, h = t->h / 2; uint8_t *px = malloc((size_t)w * (size_t)h * 4); if (!px) abort(); size -= (double)ft_size(t->w, t->h, t->alpha) * 4 / 3; ft_scale(t->px, t->w, t->h, px, w, h, t->linear); free(t->px); t->px = px; t->w = w; t->h = h; size += (double)ft_size(w, h, t->alpha) * 4 / 3; cut++;
+            FvTex *t = &tx->t[k]; size -= (double)ft_size(t->w, t->h, t->alpha) * 4 / 3; fz_resize(t, t->w / 2, t->h / 2); size += (double)ft_size(t->w, t->h, t->alpha) * 4 / 3; cut++;
         }
-        const size_t n = ft_dict(tx, path, er, cap); uint8_t b[16] = {0}; FILE *f = n ? fopen(path, "rb") : NULL; if (!f) return 0; const int ok = fread(b, 1, 16, f) == 16; fclose(f); if (ok && fv_rsc(sg_u32(b + 12)) > 16l << 20 && most > 4.0 * (1 << 20)) continue;
+        const size_t n = ft_dict(tx, path, er, cap); if (!n) return 0; if (fz_mem(path, 1) > FZ_FILE && most > 4.0 * (1 << 20)) continue;
         if (cut) fv_say(s, 0, "textures: %d, reduced from %.1f to %.1f MB to stay under the 16 MB of a file (relief and shine first, the face last)", tx->n, was / 1048576, size / 1048576); return n;
     }
 }

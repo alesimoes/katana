@@ -332,7 +332,7 @@ public:
     Q_INVOKABLE QString thumbPath(const QString &glb) const;      // PNG da miniatura deste .glb nesta versao do arquivo (pode nao existir ainda)
     Q_INVOKABLE bool exists(const QString &path) const { return QFileInfo::exists(path); }
     // exportar para FiveM: `katana studio fivem make`, um por vez; o recurso sai em fivem/<nome>, ao lado do modelo
-    Q_INVOKABLE QString fivemKind(const QString &glb) const;      // palpite pelo conteudo: vehicle, interior ou prop
+    Q_INVOKABLE QString fivemKind(const QString &glb) const;      // palpite pelo conteudo: vehicle, ped, interior, map ou prop
     Q_INVOKABLE QString fivemName(const QString &glb) const;      // nome aceito pelo jogo, tirado do nome do arquivo
     Q_INVOKABLE bool exportFivem(const QString &glb, const QString &kind, const QString &name, const QString &place);
     bool exportBusy() const { return m_fvProc != nullptr; }

@@ -9,6 +9,7 @@ katana studio fivem make dressed.glb -o resources/street --name street --kind cl
 katana studio fivem make vest.glb -o resources/vest --name vest --kind clothes --slot task
 katana studio fivem make helmet.glb -o resources/hat --name hat --kind clothes --slot p_head
 katana studio fivem make rifle.glb -o resources/rifle --name rifle --kind prop --hold
+katana studio ship person.glb --kind ped|clothes [--name N] [--sex m|f]      # writes, checks and installs in the configured resources folder
 katana studio fivem check <resource folder | .ydd | .yft | .ymt>      katana studio fivem open <folder | .ydd> -o back.glb
 ```
 

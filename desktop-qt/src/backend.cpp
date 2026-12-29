@@ -2062,7 +2062,12 @@ QString Backend::fivemKind(const QString &glb) const
     const QByteArray h = f.read(20);
     if (h.size() < 20 || !h.startsWith("glTF")) return QStringLiteral("prop");
     const QByteArray j = f.read(qMin<qint64>(qFromLittleEndian<quint32>(h.constData() + 12), 64 << 20));
-    return j.contains("\"wheel_lf\"") || j.contains("\"wheel_fl\"") ? QStringLiteral("vehicle") : j.contains("\"spaces\"") ? QStringLiteral("interior") : QStringLiteral("prop");
+    // a mesma leitura de sh_guess (src/studio/ship.c)
+    if (j.contains("\"wheel_lf\"") || j.contains("\"wheel_fl\"")) return QStringLiteral("vehicle");
+    if (j.contains("\"JOINTS_0\"")) for (const char *leg : {"\"thigh_L\"", "\"thigh_l\"", "LeftUpLeg\"", "leftUpperLeg\"", "L_UpperLeg\"", "\"SKEL_L_Thigh\""}) if (j.contains(leg)) return QStringLiteral("ped");
+    if (j.contains("\"spaces\"")) return QStringLiteral("interior");
+    static const QRegularExpression place(QStringLiteral("\"world\"\\s*:\\s*\\{\\s*\"kind\"\\s*:\\s*\"(city|hillside|farm|landscape)\""));
+    return place.match(QString::fromUtf8(j)).hasMatch() ? QStringLiteral("map") : QStringLiteral("prop");
 }
 
 QString Backend::fivemName(const QString &glb) const
@@ -2077,7 +2082,7 @@ QString Backend::fivemName(const QString &glb) const
 
 bool Backend::exportFivem(const QString &glb, const QString &kind, const QString &name, const QString &place)
 {
-    static const QRegularExpression okName(QStringLiteral("^[a-z][a-z0-9_]{0,19}$")), okPlace(QStringLiteral("^-?[0-9.]+(,-?[0-9.]+){3}$"));
+    static const QRegularExpression okName(QStringLiteral("^[a-z][a-z0-9_]{0,19}$")), okPlace(QStringLiteral("^-?[0-9.]+(,-?[0-9.]+){3}$")), okMap(QStringLiteral("^-?[0-9.]+(,-?[0-9.]+){2,3}$"));
     if (m_fvProc || m_katana.isEmpty()) return false;
     const QString out = QDir(QFileInfo(glb).absolutePath()).filePath("fivem/" + name);
     QString at = place;
@@ -2089,8 +2094,10 @@ bool Backend::exportFivem(const QString &glb, const QString &kind, const QString
     if (!QFileInfo(glb).isFile()) { done(false, QStringLiteral("O arquivo do modelo não existe mais.")); return false; }
     if (!okName.match(name).hasMatch()) { done(false, QStringLiteral("O nome no jogo usa só letras minúsculas sem acento, números e _, começa com letra e tem até 20 caracteres.")); return false; }
     if (kind == "interior" && !okPlace.match(at).hasMatch()) { done(false, QStringLiteral("Um interior precisa do lugar no mapa: x,y,z,direção. Exemplo: 1520.5,3100.0,40.2,90")); return false; }
+    if (kind == "map" && at.isEmpty()) at = QStringLiteral("-3000,6000,30");      // mar aberto a noroeste, o mesmo lugar de `katana studio ship`
+    if (kind == "map" && !okMap.match(at).hasMatch()) { done(false, QStringLiteral("O lugar do mapa é x,y,z ou x,y,z,direção. Exemplo: -3000,6000,30. Vazio, vai para o mar aberto a noroeste.")); return false; }
     QStringList args{"studio", "fivem", "make", glb, "-o", out, "--name", name, "--kind", kind};
-    if (kind == "interior") args << "--at" << at;
+    if (kind == "interior" || kind == "map") args << "--at" << at;
     QDir().mkpath(QFileInfo(out).absolutePath());
     auto *p = new QProcess(this);
     m_fvProc = p;

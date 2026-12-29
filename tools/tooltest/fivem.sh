@@ -283,6 +283,52 @@ s=json.dumps(j).encode(); s+=b" "*(-len(s)%4)
 open("city.glb","wb").write(struct.pack("<3I",0x46546C67,2,28+len(s)+len(b))+struct.pack("<2I",len(s),0x4E4F534A)+s+struct.pack("<2I",len(b),0x4E4942)+b)
 Q
 o=$($F make city.glb -o c1 --name town --kind map --at -3000,6000,30 2>&1); c=$?; ok "open-world map" '[ $c = 0 ] && ls c1/stream/*.ymap c1/stream/*.ybn >/dev/null && $F check c1 >/dev/null 2>&1 && $F open c1 -o city_back.glb >/dev/null 2>&1 && [ -s city_back.glb ]'
+mem() { python3 - "$@" <<'Q'
+import struct, sys
+size=lambda f:(0x200<<(f&15))*((f>>27&1)+(f>>26&1)*2+(f>>25&1)*4+(f>>24&1)*8+(f>>17&127)*16+(f>>11&63)*32+(f>>7&15)*64+(f>>5&3)*128+(f>>4&1)*256)
+for p in sys.argv[1:]: s,g=map(size,struct.unpack("<2I",open(p,"rb").read(16)[8:])); assert max(s,g)<=16<<20,(p,s,g)
+Q
+}
+ok "map: every file fits in 16 MB" 'mem c1/stream/*.y[tdb][dnr]'
+# casa inteira como objeto: textura e malha passam de 16 MB e sao reduzidas; a colisao e a do gerador
+o=$($F make home.glb -o h1 --name home --kind prop 2>&1); c=$?; ok "house as an object fits in 16 MB" '[ $c = 0 ] && ! grep -q "above 16 MB" <<<"$o" && grep -Eq "textures: .*MB in the .glb sizes" <<<"$o" && mem h1/stream/home*.ydr h1/stream/home.ytd && $F check h1 >/dev/null 2>&1'
+cat > same.py <<'Q'
+import json, struct, sys
+def box(p):
+    b=open(p,"rb").read(); j=json.loads(b[20:20+struct.unpack("<I",b[12:16])[0]]); N=j["nodes"]; lo=[1e9]*3; hi=[-1e9]*3
+    def go(i,t):
+        n=N[i]; t=[a+b for a,b in zip(t,n.get("translation",[0]*3))]
+        if "mesh" in n and "rotation" not in n:
+            for q in j["meshes"][n["mesh"]]["primitives"]:
+                a=j["accessors"][q["attributes"]["POSITION"]]; lo[:]=[min(x,y+z) for x,y,z in zip(lo,a["min"],t)]; hi[:]=[max(x,y+z) for x,y,z in zip(hi,a["max"],t)]
+        for c in n.get("children",[]): go(c,t)
+    for r in j["scenes"][0]["nodes"]: go(r,[0]*3)
+    return lo+hi
+a=box(sys.argv[1]); P=[box(p) for p in sys.argv[2:]]; b=[min(p[k] for p in P) for k in range(3)]+[max(p[k] for p in P) for k in range(3,6)]; assert all(abs(x-y)<.05 for x,y in zip(a,b)),(a,b)
+Q
+$F make box.glb -o h2o --name one --kind prop >/dev/null 2>&1; for f in h1/stream/*.ydr; do $F open $f -o h1_$(basename $f .ydr).glb >/dev/null 2>&1; done; ok "house: same size when opened again" 'python3 same.py home.glb h1_*.glb'
+ok "house: every part is described and put together" '[ $(ls h1/stream/*.ydr | wc -l) = $(grep -c "assetName = " h1/props.lua) ] && [ $(ls h1/stream/*.ydr | wc -l) -gt 1 ] && grep -q AttachEntityToEntity h1/props.lua && ! grep -q AttachEntityToEntity h2o/props.lua'
+rm h1/stream/home_p2.ydr; ok "house: a missing part is a defect" '! $F check h1 >/dev/null 2>&1'
+# muitos solidos soltos: 300 caixas num objeto so viram poucos, com todas as faces
+python3 - <<'Q'
+import json, struct
+b=open("box.glb","rb").read(); n=struct.unpack("<I",b[12:16])[0]; j=json.loads(b[20:20+n]); m=[x["mesh"] for x in j["nodes"] if "mesh" in x][0]
+j["nodes"]=[{"name":"b%d"%i,"mesh":m,"translation":[i%20*9,0,i//20*9]} for i in range(300)]; j["scenes"]=[{"nodes":list(range(300))}]; j["scene"]=0
+def save(p,j): t=json.dumps(j).encode(); t+=b" "*(-len(t)%4); r=b[20+n:]; open(p,"wb").write(struct.pack("<3I",0x46546C67,2,20+len(t)+len(r))+struct.pack("<2I",len(t),0x4E4F534A)+t+r)
+save("many.glb",j); j["nodes"][0]["extras"]={"world":{"kind":"city"}}; save("town.glb",j)
+Q
+o=$($F make many.glb -o h2 --name many --kind prop 2>&1); c=$?; ok "300 solids in one object" '[ $c = 0 ] && ! grep -q "at most 250" <<<"$o" && $F check h2 >/dev/null 2>&1 && grep -q "belongs in --kind map" <<<"$o"'
+# do modelo ao servidor: pessoa e roupa num pedido so, com o tipo lido do arquivo
+mkdir -p srv/resources; ship() { KATANA_FIVEM_RESOURCES=$PWD/srv/resources $K studio ship "$@" 2>&1; }; I="srv/resources/[katana]"
+o=$(ship man.glb --name bob --sex male); ok "person into the server" 'grep -q "^kind: ped" <<<"$o" && grep -q "studio ship: ok" <<<"$o" && grep -q "/bob turns the player into the person" <<<"$o" && $F check "$I/bob" >/dev/null 2>&1 && ls "$I/bob/stream" | grep -q "\.ydd"'
+o=$(ship man.glb --kind clothes --name street --sex m); ok "clothes into the server" 'grep -q "studio ship: ok" <<<"$o" && grep -q "/street dresses the player" <<<"$o" && $F check "$I/street" >/dev/null 2>&1 && ls "$I/street/stream" | grep -q mp_m_ && ! ls "$I/street/stream" | grep -q mp_f_'
+o=$(ship vest.glb --kind clothes --name vest --slot task); ok "armour into the server" 'grep -q "studio ship: ok" <<<"$o" && ls "$I/vest/stream" | grep -q "task_000_u.ydd"'
+o=$(ship man.glb --name bob); ok "the same person again takes the place of the old one" 'grep -q "studio ship: ok" <<<"$o" && [ -d "$I/bob" ] && [ ! -e "$I/bob_2" ]'
+o=$(ship town.glb --name town); ok "a city is a map without being told" 'grep -q "^kind: map" <<<"$o" && grep -q "studio ship: ok" <<<"$o"'
+o=$(ship home.glb --name casa); ok "a house with rooms is an interior without being told" 'grep -q "^kind: interior" <<<"$o" && grep -q "studio ship: ok" <<<"$o"'
+ship man.glb --kind ped --slot task >/dev/null; c=$?; ok "option of another kind" '[ $c = 2 ]'
+ship man.glb --kind hat >/dev/null; c=$?; ok "kind that does not exist" '[ $c = 2 ]'
+o=$(KATANA_FIVEM_RESOURCES=$PWD/srv/resources $K tool StudioCharacter '{"description":"a man","out":"p","fivem":true,"kind":"hat"}' 2>&1); ok "tool: kind of a person" 'grep -q "ped, clothes or both" <<<"$o" && [ ! -e p ]'
 $F make car.glb -o r7 --name "../x" >/dev/null 2>&1; c=$?; ok "bad name" '[ $c = 2 ] && [ ! -e r7 ]'
 ok "module off" '! KATANA_MODULES=-studio_fivem $F check car.glb 2>&1 | grep -q "studio fivem: ok"'
 echo "fivem: $((n-bad))/$n"; [ $bad = 0 ]

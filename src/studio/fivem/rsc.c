@@ -65,18 +65,23 @@ static int fr_pack(FrOut *r, const int *ids, int n, int root, int shift, int max
     *flags = (uint32_t)shift; for (int c = 0; c < 9; c++) *flags |= (uint32_t)cnt[c] << FR_BIT[c];
     *total = at; return np;
 }
+/* tenta cada tamanho de base das paginas e fica com o que ocupa menos memoria; 0 = nao cabe em nenhum */
+static int fr_arrange(FrOut *r, int g, FrPg *pg, uint32_t *flags, size_t *total) {
+    int *ids = malloc(((size_t)r->nb + 1) * sizeof *ids), n = 0, best = -1, np = 0; size_t least = 0; if (!ids) abort(); for (int i = 0; i < r->nb; i++) if (r->b[i].gfx == g) ids[n++] = i;
+    fr_cmp_r = r; qsort(ids, (size_t)n, sizeof *ids, fr_cmp); const int root = !n ? 0 : g ? ids[0] : 0;
+    for (int sh = 0; n && sh < 11; sh++) if (fr_pack(r, ids, n, root, sh, 64, pg, flags, total) && (best < 0 || *total < least)) { best = sh; least = *total; }
+    if (best >= 0) np = fr_pack(r, ids, n, root, best, 64, pg, flags, total);
+    free(ids); return np;
+}
 /* o bloco 0 e a raiz. Devolve o tamanho do arquivo, ou 0 se nao coube no formato */
 static size_t fr_save(FrOut *r, int ver, const char *path, char *err, size_t cap) {
     const int map = fr_new(r, 16 + 8 * 128, 0); fr_ptr(r, 0, 8, map, 0);
-    int *ids = malloc((size_t)r->nb * sizeof *ids), np[2] = {0, 0}; FrPg pg[128]; uint32_t fl[2] = {0, 0}; size_t tot[2] = {0, 0}; if (!ids) abort();
+    int np[2] = {0, 0}; FrPg pg[128]; uint32_t fl[2] = {0, 0}; size_t tot[2] = {0, 0};
     for (int g = 0; g < 2; g++) {
-        int n = 0; for (int i = 0; i < r->nb; i++) if (r->b[i].gfx == g) ids[n++] = i;
-        if (!n) continue;
-        fr_cmp_r = r; qsort(ids, (size_t)n, sizeof *ids, fr_cmp); int sh = 0;
-        while (sh < 11 && !(np[g] = fr_pack(r, ids, n, g ? ids[0] : 0, sh, 64, pg, &fl[g], &tot[g]))) sh++;
-        if (!np[g]) { free(ids); snprintf(err, cap, "the contents do not fit in the pages of the format"); return 0; }
+        int n = 0; for (int i = 0; i < r->nb; i++) n += r->b[i].gfx == g;
+        if (n && !(np[g] = fr_arrange(r, g, pg, &fl[g], &tot[g]))) { snprintf(err, cap, "the contents do not fit in the pages of the format"); return 0; }
     }
-    free(ids); fr_u8(r, map, 8, (unsigned)np[0]); fr_u8(r, map, 9, (unsigned)np[1]);
+    fr_u8(r, map, 8, (unsigned)np[0]); fr_u8(r, map, 9, (unsigned)np[1]);
     uint8_t *m = calloc(1, tot[0] + tot[1] + 1); if (!m) abort();
     for (int i = 0; i < r->nx; i++) { const FrFix *x = &r->x[i]; const FrBlk *t = &r->b[x->tb]; const uint64_t a = (t->gfx ? FR_GFX : FR_SYS) + t->at + x->toff; fr_u32(r, x->b, x->off, (uint32_t)a); fr_u32(r, x->b, x->off + 4, 0); }
     for (int i = 0; i < r->nb; i++) memcpy(m + (r->b[i].gfx ? tot[0] : 0) + r->b[i].at, r->b[i].p, r->b[i].n);

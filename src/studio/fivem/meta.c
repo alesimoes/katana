@@ -52,11 +52,16 @@ static void fv_handling(StB *b, const FvCar *c) {
 }
 /* objeto de cenario: o arquetipo e registrado por script, sem .ytyp; o comando com o nome dele poe um na frente do jogador, para olhar */
 static void fv_prop_manifest(StB *b, const char *n) { sb_f(b, "fx_version 'cerulean'\ngame 'gta5'\n\nname '%s'\ndescription 'Prop %s'\nversion '1.0.0'\n\nclient_script 'props.lua'\n", n, n); }
-static void fv_prop_script(StB *b, const char *n, const float *lo, const float *hi, double far) {
-    float c[3], d = 0; for (int k = 0; k < 3; k++) { c[k] = (lo[k] + hi[k]) / 2; d += (hi[k] - c[k]) * (hi[k] - c[k]); }
-    sb_f(b, "RegisterArchetypes(function()\n    return {\n        {\n            flags = 32,\n            bbMin = vector3(%.4f, %.4f, %.4f),\n            bbMax = vector3(%.4f, %.4f, %.4f),\n            bsCentre = vector3(%.4f, %.4f, %.4f),\n            bsRadius = %.4f,\n", lo[0], lo[1], lo[2], hi[0], hi[1], hi[2], c[0], c[1], c[2], sqrtf(d));
-    sb_f(b, "            name = '%s',\n            textureDictionary = '%s',\n            physicsDictionary = '%s',\n            assetName = '%s',\n            assetType = 'ASSET_TYPE_DRAWABLE',\n            lodDist = %.1f,\n            specialAttribute = 0\n        }\n    }\nend)\n\n", n, n, n, n, far);
-    sb_f(b, "-- /%s in the chat puts one in front of the player\nRegisterCommand('%s', function()\n    local model = GetHashKey('%s')\n    RequestModel(model)\n    while not HasModelLoaded(model) do Wait(0) end\n    local p = GetOffsetFromEntityInWorldCoords(PlayerPedId(), 0.0, %.1f, 0.0)\n    local o = CreateObject(model, p.x, p.y, p.z, true, true, false)\n    PlaceObjectOnGroundProperly(o)\n    FreezeEntityPosition(o, true)\n    SetModelAsNoLongerNeeded(model)\nend, false)\n", n, n, n, 2 + sqrtf(d));
+static void fv_prop_script(StB *b, const char *n, const FzParts *P) {
+    float D = 0; sb_f(b, "RegisterArchetypes(function()\n    return {\n");
+    for (int i = 0; i < P->n; i++) {
+        const float *lo = P->lo[i], *hi = P->hi[i]; float c[3], d = 0; char pn[80]; fz_part(n, i, pn, sizeof pn); for (int k = 0; k < 3; k++) { c[k] = (lo[k] + hi[k]) / 2; d += (hi[k] - c[k]) * (hi[k] - c[k]); } if (!i) D = sqrtf(d);
+        sb_f(b, "        {\n            flags = 32,\n            bbMin = vector3(%.4f, %.4f, %.4f),\n            bbMax = vector3(%.4f, %.4f, %.4f),\n            bsCentre = vector3(%.4f, %.4f, %.4f),\n            bsRadius = %.4f,\n", lo[0], lo[1], lo[2], hi[0], hi[1], hi[2], c[0], c[1], c[2], sqrtf(d));
+        sb_f(b, "            name = '%s',\n            textureDictionary = '%s',\n            physicsDictionary = '%s',\n            assetName = '%s',\n            assetType = 'ASSET_TYPE_DRAWABLE',\n            lodDist = %.1f,\n            specialAttribute = 0\n        }%s\n", pn, n, i ? "" : pn, pn, P->far, i + 1 < P->n ? "," : "");
+    }
+    sb_f(b, "    }\nend)\n\n-- /%s in the chat puts one in front of the player\nRegisterCommand('%s', function()\n    local model = GetHashKey('%s')\n    RequestModel(model)\n    while not HasModelLoaded(model) do Wait(0) end\n    local p = GetOffsetFromEntityInWorldCoords(PlayerPedId(), 0.0, %.1f, 0.0)\n    local o = CreateObject(model, p.x, p.y, p.z, true, true, false)\n    PlaceObjectOnGroundProperly(o)\n    FreezeEntityPosition(o, true)\n    SetModelAsNoLongerNeeded(model)\n", n, n, n, 2 + D);
+    if (P->n > 1) sb_f(b, "    for i = 2, %d do      -- the other parts of the same model, at the same point\n        local more = GetHashKey('%s_p' .. i)\n        RequestModel(more)\n        while not HasModelLoaded(more) do Wait(0) end\n        local e = CreateObject(more, p.x, p.y, p.z, true, true, false)\n        AttachEntityToEntity(e, o, 0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, false, false, false, false, 2, true)\n        SetModelAsNoLongerNeeded(more)\n    end\n", P->n, n);
+    sb_f(b, "end, false)\n");
 }
 static void fv_variations(StB *b, const FvCar *c) {
     sb_f(b, "<?xml version=\"1.0\" encoding=\"UTF-8\"?>\n<CVehicleModelInfoVariation>\n  <variationData>\n    <Item>\n      <modelName>%s</modelName>\n      <colors>\n        <Item>\n          <indices content=\"char_array\">\n            %d\n            %d\n            0\n            %d\n            0\n            0\n          </indices>\n          <liveries>\n", c->name, c->color, c->color, c->rim);
