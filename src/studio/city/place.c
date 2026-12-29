@@ -3,7 +3,8 @@
  * So roda quando o usuario pede uma cidade. O pedido leva so o lugar; nada sobre o usuario ou o projeto sai da maquina. Prefixo cf_. */
 #define CF_AGENT "katana-studio/1.0"
 #define CF_CREDIT_MS "Microsoft Global ML Building Footprints, ODbL 1.0 (github.com/microsoft/GlobalMLBuildingFootprints)"
-static char g_cf_err[400], g_cf_next[300];
+static int g_cf_talk;      /* 1: uma linha por etapa na saida padrao */
+static char g_cf_err[400], g_cf_next[300]; static const char *g_cf_range;      /* intervalo de bytes do proximo pedido, ou NULL */
 static int cf_fail(const char *next, const char *f, ...) { va_list a; va_start(a, f); vsnprintf(g_cf_err, sizeof g_cf_err, f, a); va_end(a); snprintf(g_cf_next, sizeof g_cf_next, "%s", next); return 0; }
 static void cf_step(const char *f, ...) { va_list a; va_start(a, f); vprintf(f, a); va_end(a); putchar('\n'); fflush(stdout); }
 static int cf_have(const char *p) { struct stat s; return !stat(p, &s) && S_ISREG(s.st_mode) && s.st_size > 0; }
@@ -11,7 +12,8 @@ static void cf_enc(StB *o, const char *s) { for (; *s; s++) if (isalnum((unsigne
 /* curl do sistema, sem shell. secret: cabecalho que vai pela entrada padrao, para nao aparecer na lista de processos; body: arquivo do POST. 0 = ok; > 0: codigo do curl */
 static int cf_get(const char *url, const char *out, int secs, const char *secret, const char *body) {
     char part[1400], tm[20], data[1400]; snprintf(part, sizeof part, "%s.part", out); snprintf(tm, sizeof tm, "%d", secs); snprintf(data, sizeof data, "data@%s", body ? body : ""); int pi[2]; if (pipe(pi)) return -1;
-    const char *av[32]; int n = 0; static const char *const A[] = {"curl", "-sS", "-f", "-L", "--compressed", "--retry", "2", "--retry-delay", "3", "--proto", "=https", "--proto-redir", "=https", "--max-filesize", "2000000000", "-A", CF_AGENT, "-K", "-"}; for (size_t i = 0; i < sizeof A / sizeof *A; i++) av[n++] = A[i];
+    const char *av[34]; int n = 0; static const char *const A[] = {"curl", "-sS", "-f", "-L", "--compressed", "--retry", "2", "--retry-delay", "3", "--proto", "=https", "--proto-redir", "=https", "--max-filesize", "2000000000", "-A", CF_AGENT, "-K", "-"}; for (size_t i = 0; i < sizeof A / sizeof *A; i++) if (!g_cf_range || strcmp(A[i], "--compressed")) av[n++] = A[i];
+    if (g_cf_range) { av[n++] = "-r"; av[n++] = g_cf_range; }
     av[n++] = "--max-time"; av[n++] = tm; if (body) { av[n++] = "--data-urlencode"; av[n++] = data; } av[n++] = "-o"; av[n++] = part; av[n++] = "--"; av[n++] = url; av[n] = NULL;
     fflush(stdout); const pid_t p = fork(); if (p < 0) { close(pi[0]); close(pi[1]); return -1; }
     if (!p) { dup2(pi[0], 0); close(pi[0]); close(pi[1]); const int nul = open("/dev/null", O_WRONLY); if (nul >= 0) dup2(nul, 2); execvp("curl", (char *const *)av); _exit(127); }
@@ -95,7 +97,7 @@ static int cf_where(const char *place, const char *cache, CfPlace *p) {
 }
 
 /* ---- os arquivos do lugar. box: sul, oeste, norte, leste ---- */
-typedef struct { char map[1300], relief[4][1300], foot[1300], photos[1300]; int nrelief, nfoot, nphoto; StB credits, palette, tints; } CfFiles;
+typedef struct { char map[1300], relief[4][1300], foot[1300], heights[1300], photos[1300], noheights[80], got[300]; int nrelief, nfoot, nphoto, passed; StB credits, palette, tints, old; } CfFiles;
 static int cf_map(const double *b, const char *cache, CfFiles *f) {
     char q[500]; snprintf(q, sizeof q, "[out:xml][timeout:180];(node(%.6f,%.6f,%.6f,%.6f);way(%.6f,%.6f,%.6f,%.6f);relation(%.6f,%.6f,%.6f,%.6f)[type=multipolygon];);(._;>;);out body;", b[0], b[1], b[2], b[3], b[0], b[1], b[2], b[3], b[0], b[1], b[2], b[3]);
     snprintf(f->map, sizeof f->map, "%s/map-%016llx.osm", cache, (unsigned long long)stu_hash(q, strlen(q))); sb_f(&f->credits, "Map: \xc2\xa9 OpenStreetMap contributors, ODbL 1.0 (openstreetmap.org/copyright)\n"); return cf_overpass(q, f->map, "map");
@@ -156,6 +158,18 @@ static int cf_exif(const char *path, double *la, double *lo) {      /* posicao g
     free(b); return ok;
 }
 typedef struct { CfPhoto *p; int n, cap; char dir[1200]; } CfSet;
+/* foto do Commons: so serve a de rua ou fachada. Quem diz e o titulo, as categorias e a descricao; na duvida, fica sem foto */
+static int cf_word(const char *list, const char *w, size_t n) { if (!n || n > 30) return 0; char k[36]; snprintf(k, sizeof k, " %.*s ", (int)n, w); return strstr(list, k) != NULL; }
+static int cf_any(const char *text, const char *list) { static char d[6000]; cf_fold(text, d, sizeof d); for (const char *p = d; *p;) { const size_t n = strcspn(p, " \t\r\n|,.;:()[]{}<>\"'/_-+=!?&#"); if (cf_word(list, p, n)) return 1; p += n; if (*p) p++; } return 0; }
+static int cf_street(const char *title, const char *cats, const char *text, const char *date) {
+    static const char YES[] = " street streets streetscape road avenue alley lane square plaza building buildings house houses townhouse townhouses facade facades architecture apartment apartments storefront rua ruas avenida travessa beco ladeira largo praca edificio edificios predio predios casa casas casarao casaroes sobrado sobrados fachada fachadas arquitetura arquitectura calle calles edificaciones rue rues place immeuble immeubles maison maisons strasse platz gebaude haus wohnhaus via piazza palazzo edifici straat huis ulica kamienica gata hus ";
+    static const char CAT[] = " street streets streetscape streetscapes building buildings house houses townhouse townhouses facade facades architecture apartments storefronts edificios predios casas casarao casaroes sobrados fachadas arquitetura arquitectura edificaciones immeubles maisons wohnhaus palazzi kamienice ";      /* nas categorias nome de rua ou praca so diz onde foi */
+    static const char NO[] = " hair cosplay party selfie crowd crowds pride portrait portraits people person persons politician politicians infancia childhood child children crianca criancas retrato pessoas men women man woman protest protests protesto protestos manifestacao manifestacoes manifestacion demonstration demonstrations rally rallies strike greve concert concerts show event events evento eventos festival festivals festa carnival carnaval parade marathon football soccer futebol interior interiors inside indoor indoors museum museums museu exhibition exhibitions exposicao painting paintings pintura drawing drawings map maps mapa plan plans logo logos poster banner advertisement document documents statue statues estatua sculpture sculptures escultura bust busto memorial graffiti mural murals grafite food comida bird birds flower flowers plant plants animal animals cat dog bus buses onibus tram trams train trains metro subway station aerial aerea drone panorama night noite noturna sunset sunrise fire incendio accident ruins demolition construction wikimedia wikipedia wikipedian wikipedians meetup wikisampa band banda election elections president governor mayor prefeito governador senador deputado minister church churches igreja igrejas chapel capela cathedral catedral altar cemetery cemiterio ";
+    if (!cf_any(title, YES) && !cf_any(cats, CAT)) return 0;
+    if (cf_any(title, NO) || cf_any(cats, NO) || cf_any(text, NO)) return 0;
+    for (const char *p = date; *p; p++) if (isdigit((unsigned char)*p)) { const int y = atoi(p); if (y >= 1800 && y < 2200) return y >= 2005; while (isdigit((unsigned char)p[1])) p++; }      /* foto antiga ou sem data nao diz a cor de hoje */
+    return 0;
+}
 static CfPhoto *cf_photo(CfSet *s, const char *url, const char *src, const char *id, double la, double lo) {      /* baixa uma foto; NULL se nao veio */
     char p[1500]; CfPhoto q; memset(&q, 0, sizeof q); snprintf(q.file, sizeof q.file, "%s-%016llx.jpg", src, (unsigned long long)stu_hash(id, strlen(id))); snprintf(p, sizeof p, "%s/%s", s->dir, q.file); if (s->n >= s->cap || strncmp(url, "https://", 8) || (!cf_have(p) && cf_get(url, p, 60, NULL, NULL))) return NULL;
     snprintf(q.source, sizeof q.source, "%s", src); q.lat = la; q.lon = lo; q.has = 1; q.head = -1; q.nc = cf_colors(p, q.col); s->p = realloc(s->p, (size_t)(s->n + 1) * sizeof *s->p); s->p[s->n] = q; return &s->p[s->n++];
@@ -165,13 +179,16 @@ static int cf_token(char *o, size_t cap) {      /* nunca impresso, nunca gravado
     size_t n = strcspn(o, "\r\n \t"); o[n] = 0; for (size_t i = 0; i < n; i++) if (!isalnum((unsigned char)o[i]) && !strchr("|_-.", o[i])) return 0; return n > 8;
 }
 static void cf_photos(const double *b, double la, double lo, double rad, const char *cache, const char *own, CfFiles *f) {
-    CfSet s; memset(&s, 0, sizeof s); snprintf(s.dir, sizeof s.dir, "%s/photos", cache); { char x[1300]; snprintf(x, sizeof x, "%s/x", s.dir); mkdir_parents(x); } char u[900], j1[1400], got[300] = ""; const unsigned long long key = stu_hash(b, 32); StJ *j; int n0;
+    CfSet s; memset(&s, 0, sizeof s); snprintf(s.dir, sizeof s.dir, "%s/photos", cache); { char x[1300]; snprintf(x, sizeof x, "%s/x", s.dir); mkdir_parents(x); } char u[900], j1[1400], got[300] = ""; const unsigned long long key = stu_hash(b, 32); StJ *j; int n0, asked = 0;
     char keep[400]; snprintf(keep, sizeof keep, "%s", g_cf_err);
     s.cap = 24; snprintf(u, sizeof u, "https://commons.wikimedia.org/w/api.php?action=query&format=json&generator=geosearch&ggscoord=%.6f%%7C%.6f&ggsradius=%.0f&ggslimit=60&ggsnamespace=6&prop=imageinfo%%7Ccoordinates&colimit=60&iiprop=url%%7Cextmetadata%%7Cmime&iiurlwidth=960", la, lo, fmin(10000, fmax(150, rad))); snprintf(j1, sizeof j1, "%s/commons-%016llx.json", s.dir, key);
     if ((j = cf_ask(u, j1, 60, NULL, "Commons")) != NULL) { for (const StJ *p = sj_get(sj_get(j, "query"), "pages") ? sj_get(sj_get(j, "query"), "pages")->kid : NULL; p; p = p->next) {
         const StJ *i = sj_at(sj_get(p, "imageinfo"), 0), *x = sj_get(i, "extmetadata"), *c = sj_at(sj_get(p, "coordinates"), 0); const char *lic = sj_s(sj_get(x, "LicenseShortName"), "value", ""); if (strcmp(sj_s(i, "mime", ""), "image/jpeg") || (strncmp(lic, "CC BY", 5) && strncmp(lic, "CC0", 3) && strncasecmp(lic, "Public domain", 13)) || strstr(lic, "NC") || strstr(lic, "ND")) continue;
+        const char *cat = sj_s(sj_get(x, "Categories"), "value", ""), *desc = sj_s(sj_get(x, "ImageDescription"), "value", ""), *date = sj_s(sj_get(x, "DateTimeOriginal"), "value", sj_s(sj_get(x, "DateTime"), "value", "")); asked++;
+        if (c && (strcasestr(cat, "heritage monument") || strcasestr(cat, "listed building") || strcasestr(cat, "colonial") || strcasestr(cat, "baroque")) && !strcasestr(cat, "modern")) sb_f(&f->old, "%s[%.6f,%.6f]", f->old.n ? "," : "", sj_d(c, "lat", 0), sj_d(c, "lon", 0));      /* patrimonio fotografado ali: sinal de bairro antigo */
+        { char pl[3000]; cf_plain(desc, pl, sizeof pl); if (!cf_street(sj_s(p, "title", ""), cat, pl, date)) continue; }
         CfPhoto *q = cf_photo(&s, sj_s(i, "thumburl", ""), "commons", sj_s(p, "title", ""), c ? sj_d(c, "lat", 0) : la, c ? sj_d(c, "lon", 0) : lo); if (!q) continue; cf_plain(sj_s(sj_get(x, "Artist"), "value", "unknown"), q->author, sizeof q->author); snprintf(q->license, sizeof q->license, "%s", lic); snprintf(q->page, sizeof q->page, "%s", sj_s(i, "descriptionurl", "")); } sj_free(j); }
-    snprintf(got + strlen(got), sizeof got - strlen(got), "Commons %d", s.n); n0 = s.n; char tk[400];
+    snprintf(got + strlen(got), sizeof got - strlen(got), "Commons %d of %d (streets and facades only)", s.n, asked); n0 = s.n; char tk[400];
     if (cf_token(tk, sizeof tk)) {
         char h[500]; snprintf(h, sizeof h, "Authorization: OAuth %s", tk); memset(tk, 0, sizeof tk); s.cap = s.n + 60; const double cx = fmin(0.0045, (b[3] - b[1]) / 2), cy = fmin(0.0045, (b[2] - b[0]) / 2); snprintf(u, sizeof u, "https://graph.mapillary.com/images?fields=id,thumb_1024_url,computed_geometry,geometry,compass_angle,creator&limit=60&bbox=%.6f,%.6f,%.6f,%.6f", lo - cx, la - cy, lo + cx, la + cy); snprintf(j1, sizeof j1, "%s/mapillary-%016llx.json", s.dir, key); remove(j1);      /* os enderecos das fotos vencem: a lista e pedida de novo */
         if ((j = cf_ask(u, j1, 60, h, "Mapillary")) != NULL) { for (const StJ *p = sj_get(j, "data") ? sj_get(j, "data")->kid : NULL; p; p = p->next) { const StJ *g = sj_get(sj_get(p, "computed_geometry") ? sj_get(p, "computed_geometry") : sj_get(p, "geometry"), "coordinates"); const char *id = sj_s(p, "id", ""); CfPhoto *q = g ? cf_photo(&s, sj_s(p, "thumb_1024_url", ""), "mapillary", id, sj_at(g, 1)->n, sj_at(g, 0)->n) : NULL; if (!q) continue; q->head = sj_d(p, "compass_angle", -1); snprintf(q->author, sizeof q->author, "%s", sj_s(sj_get(p, "creator"), "username", "Mapillary contributor")); snprintf(q->license, sizeof q->license, "CC BY-SA 4.0"); snprintf(q->page, sizeof q->page, "https://www.mapillary.com/app/?pKey=%s", id); } sj_free(j); }
@@ -186,10 +203,10 @@ static void cf_photos(const double *b, double la, double lo, double rad, const c
         DIR *d = opendir(own); for (struct dirent *e; d && (e = readdir(d)) && s.n < n0 + 400;) { const char *x = strrchr(e->d_name, '.'); if (!x || (strcasecmp(x, ".jpg") && strcasecmp(x, ".jpeg") && strcasecmp(x, ".png")) || strlen(e->d_name) >= 300) continue; char p[1600]; snprintf(p, sizeof p, "%.1200s/%.299s", own, e->d_name); CfPhoto q; memset(&q, 0, sizeof q); snprintf(q.file, sizeof q.file, "%s", e->d_name); snprintf(q.source, sizeof q.source, "yours"); q.head = -1; q.has = cf_exif(p, &q.lat, &q.lon); q.nc = cf_colors(p, q.col); if (!q.nc) continue; s.p = realloc(s.p, (size_t)(s.n + 1) * sizeof *s.p); s.p[s.n++] = q; }
         if (d) closedir(d); snprintf(got + strlen(got), sizeof got - strlen(got), ", yours %d", s.n - n0);
     }
-    snprintf(g_cf_err, sizeof g_cf_err, "%s", keep); cf_step("photos: %s", got); f->nphoto = s.n; StB o = {0}; sb_s(&o, "["); int np = 0, nt = 0, nc = 0;
+    snprintf(g_cf_err, sizeof g_cf_err, "%s", keep); snprintf(f->got, sizeof f->got, "%s", got); if (g_cf_talk) cf_step("photos: %s", got); f->nphoto = s.n; StB o = {0}; sb_s(&o, "["); int np = 0, nt = 0, nc = 0, good = 0; for (int i = 0; i < s.n; i++) good += s.p[i].nc > 0;
     for (int i = 0; i < s.n; i++) {
         const CfPhoto *q = &s.p[i]; sb_s(&o, i ? ",\n" : "\n"); sb_s(&o, "{\"file\":"); sj_quote(&o, q->file); sb_f(&o, ",\"source\":\"%s\",\"author\":", q->source); sj_quote(&o, q->author); sb_s(&o, ",\"license\":"); sj_quote(&o, q->license); sb_s(&o, ",\"page\":"); sj_quote(&o, q->page); if (q->has) sb_f(&o, ",\"at\":[%.6f,%.6f]", q->lat, q->lon); if (q->head >= 0) sb_f(&o, ",\"heading\":%.1f", q->head); sb_s(&o, ",\"colors\":["); for (int k = 0; k < q->nc; k++) sb_f(&o, "%s\"#%06x\"", k ? "," : "", q->col[k]); sb_s(&o, "]}");
-        for (int k = 0; k < q->nc && np < 200; k++) { sb_f(&f->palette, "%s\"#%06x\"", np++ ? "," : "", q->col[k]); } if (q->has && q->nc) sb_f(&f->tints, "%s[%.6f,%.6f,\"#%06x\",%.1f]", nt++ ? "," : "", q->lat, q->lon, q->col[0], q->head); if (strcmp(q->source, "yours")) { if (!nc++) sb_s(&f->credits, "Photos used to choose colours:\n"); sb_f(&f->credits, "  %s, %s, %s\n", q->author, q->license, q->page); }
+        if (good > 3) for (int k = 0; k < q->nc && np < 200; k++) { sb_f(&f->palette, "%s\"#%06x\"", np++ ? "," : "", q->col[k]); } if (q->has && q->nc && q->head >= 0) sb_f(&f->tints, "%s[%.6f,%.6f,\"#%06x\",%.1f]", nt++ ? "," : "", q->lat, q->lon, q->col[0], q->head); if (strcmp(q->source, "yours")) { if (!nc++) sb_s(&f->credits, "Photos used to choose colours:\n"); sb_f(&f->credits, "  %s, %s, %s\n", q->author, q->license, q->page); }
     }
     sb_s(&o, "\n]\n"); snprintf(f->photos, sizeof f->photos, "%s/list-%016llx.json", s.dir, key); stu_save(f->photos, o.p, o.n); free(o.p); free(s.p);
 }

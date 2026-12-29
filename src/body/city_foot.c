@@ -1,7 +1,6 @@
 /* ---------- body/city_foot.c: contornos de um segundo arquivo e cores tiradas de fotos ----------
  * "footprints": um poligono por linha (GeoJSON), como nos conjuntos abertos de telhados vistos do alto. Entra so onde o mapa nao desenhou nada.
  * "palette": cores de fachada do lugar. "tints": [lat, lon, "#rrggbb", rumo] de uma foto: a construcao na frente da camera ganha a cor. */
-#define CI_FOOT (1ll << 40)      /* numero do contorno: -CI_FOOT - linha; os supostos ficam entre -CI_FOOT e 0 */
 typedef struct { double x, z; uint32_t c; } CiTint;
 static struct { uint32_t pal[256]; int np, nt, feet; CiTint *t; char path[1200]; } g_cf2;
 static const char *ci_foot_path(void) { return g_cf2.path[0] ? g_cf2.path : NULL; }

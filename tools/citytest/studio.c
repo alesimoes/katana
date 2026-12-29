@@ -25,6 +25,7 @@ static void mkdir_parents(const char *file) { char d[4300]; snprintf(d, sizeof d
 #define STT_TOOL(n, ...)
 #include "studio/city/tool.c"
 #include "studio/city/place.c"
+#include "studio/city/heights.c"
 #include "studio/city/photo.c"
 #include "studio/city/cmd.c"
 int main(int argc, char **argv) { return cf_cmd(argc, argv); }

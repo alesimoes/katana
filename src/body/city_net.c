@@ -128,6 +128,8 @@ static double ci_edge(double x, double z, int *who) {      /* distancia ate a pa
     return d;
 }
 static int ci_dcmp(const void *a, const void *b) { const double x = *(const double *)a, y = *(const double *)b; return x < y ? -1 : x > y; }
+#define CI_FOOT (1ll << 40)      /* numero do contorno: -CI_FOOT - linha; torres e predios medidos do alto a partir de -2 e -3 CI_FOOT; os supostos ficam entre -CI_FOOT e 0 */
+static void ci_put_tag(const char *k, const char *v), ci_measure(void), ci_ages(const char *js); static const char *g_ci_js;
 static int ci_infill(void); static void ci_pois(void), ci_feet(const char *path); static const char *ci_foot_path(void);
 static void ci_edges(void) {      /* as paredes, repartidas por quadros */
     g_cn.nbe = 0; ci_bk_make(&g_cn.bb, 12, 30);
@@ -154,7 +156,7 @@ static void ci_collect(void) {
     wo_free(seen);
     for (int i = 0, nc = 0; i < g_cn.ncoast; i++) { int m; CiPt *p = ci_line(&g_cm.wy[g_cn.coast[i]], &m); for (int k = 0; k < m; k++) { *WO_PUSH(g_cn.cr, nc) = k == 0; *WO_PUSH(g_cn.cp, g_cn.ncp) = p[k]; } wo_free(p); }
     if (ci_foot_path()) ci_feet(ci_foot_path());
-    ci_edges();
+    ci_measure(); ci_edges();
     /* calcada quando o mapa nao diz: rua com construcoes perto, ou dentro de zona urbana. E a pista suposta cede para caber entre as fachadas */
     for (int i = 0; i < g_cn.nst; i++) {
         CiSt *s = &g_cn.st[i]; double *d = wo_alloc((size_t)s->nv * sizeof *d); int near = 0; for (int k = 0; k < s->nv; k++) { d[k] = fabs(ci_edge(ST_V(s, k)->x, ST_V(s, k)->z, NULL)); near += d[k] < 22; if (k) s->len += hypot(ST_V(s, k)->x - ST_V(s, k - 1)->x, ST_V(s, k)->z - ST_V(s, k - 1)->z); }
@@ -163,7 +165,7 @@ static void ci_collect(void) {
         if (!s->wsrc && !s->bridge && s->cls != CS_RAIL) { qsort(d, (size_t)s->nv, sizeof *d, ci_dcmp); const double room = d[s->nv / 10] - 0.15, walk = wo_max(s->sw[0], s->sw[1]); if (room < s->hw + walk) { const double keep = wo_min(walk, 1.2); s->hw = wo_max(g_cs[s->cls].path ? 0.6 : 1.5, wo_min(s->hw, room - keep)); for (int e = 0; e < 2; e++) s->sw[e] = wo_min(s->sw[e], wo_max(0.6, room - s->hw)); if (s->hw < 2.5) s->lanes = 1; } }
         wo_free(d);
     }
-    ci_pois(); if (g_cn.infill && ci_infill()) ci_edges();
+    ci_ages(g_ci_js); ci_pois(); if (g_cn.infill && ci_infill()) ci_edges();
 }
 
 /* ---- agua: o nivel so desce no sentido da via (a regra do mapa: desenhada no sentido da corrente) ---- */

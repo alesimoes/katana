@@ -17,7 +17,7 @@ static const uint32_t g_rg_trim[][8] = {
 typedef struct {
     const char *cc;
     int wall[3], trim;              /* paletas: antiga, comum, atual; molduras */
-    double old, modern, brick;      /* parte das casas de cada feicao; parte com tijolo a vista */
+    double old, modern, brick;      /* o maximo de casas antigas, onde os dados do lugar mostram bairro antigo (city_style.c; 0: a feicao antiga daqui nao serve); parte de atuais sem outro sinal; parte com tijolo a vista */
     double flat, zinc;              /* parte com laje; parte dos telhados inclinados de chapa */
     float clay[3];                  /* telha, linear */
     double grate, garage, balcony, awning;      /* chance de grade na janela, portao de garagem, sacada, toldo */
@@ -26,15 +26,15 @@ typedef struct {
 } CiRegion;
 static const CiRegion g_rg[] = {
     /* cc                                         paletas    m   antiga atual tijolo laje chapa  telha                  grade gar. sac. toldo fio cx pd and. frente     fundo */
-    {" br ",                                      {0, 1, 2}, 0, 0.18, 0.14, 0.00, 0.45, 0.20, {0.47f, 0.175f, 0.085f}, 0.72, 0.8, 0.75, 0.50, 1, 1, 0, 1.5, 6.0, 10.5, 9, 14},
-    {" pt ",                                      {3, 3, 2}, 1, 0.65, 0.10, 0.00, 0.10, 0.00, {0.50f, 0.180f, 0.085f}, 0.10, 0.2, 0.60, 0.30, 0, 0, 1, 3.6, 6.0, 11.0, 10, 15},
-    {" es it gr hr mt cy al me sm va mc ad il lb tr tn ma dz ", {4, 4, 2}, 1, 0.50, 0.15, 0.00, 0.30, 0.00, {0.46f, 0.190f, 0.100f}, 0.20, 0.25, 0.75, 0.35, 0, 0, 0, 3.6, 7.0, 13.0, 10, 15},
-    {" fr be lu ch at li cz sk si hu pl ro bg rs ba mk ", {5, 5, 2}, 1, 0.35, 0.15, 0.08, 0.10, 0.05, {0.26f, 0.110f, 0.075f}, 0.03, 0.2, 0.35, 0.30, 0, 0, 0, 3.4, 8.0, 14.0, 10, 14},
+    {" br ",                                      {0, 1, 2}, 0, 0.90, 0.14, 0.00, 0.45, 0.20, {0.47f, 0.175f, 0.085f}, 0.72, 0.8, 0.75, 0.50, 1, 1, 0, 1.5, 6.0, 10.5, 9, 14},
+    {" pt ",                                      {3, 3, 2}, 1, 0.95, 0.10, 0.00, 0.10, 0.00, {0.50f, 0.180f, 0.085f}, 0.10, 0.2, 0.60, 0.30, 0, 0, 1, 3.6, 6.0, 11.0, 10, 15},
+    {" es it gr hr mt cy al me sm va mc ad il lb tr tn ma dz ", {4, 4, 2}, 1, 0.90, 0.15, 0.00, 0.30, 0.00, {0.46f, 0.190f, 0.100f}, 0.20, 0.25, 0.75, 0.35, 0, 0, 0, 3.6, 7.0, 13.0, 10, 15},
+    {" fr be lu ch at li cz sk si hu pl ro bg rs ba mk ", {5, 5, 2}, 1, 0.80, 0.15, 0.08, 0.10, 0.05, {0.26f, 0.110f, 0.075f}, 0.03, 0.2, 0.35, 0.30, 0, 0, 0, 3.4, 8.0, 14.0, 10, 14},
     {" gb ie ",                                   {5, 5, 2}, 2, 0.00, 0.15, 0.70, 0.06, 0.00, {0.085f, 0.085f, 0.095f}, 0.00, 0.05, 0.05, 0.20, 0, 0, 0, 2.2, 4.8, 7.0, 9, 12},
     {" nl de dk se no fi ee lv lt is ",           {5, 5, 2}, 2, 0.00, 0.20, 0.45, 0.12, 0.05, {0.24f, 0.090f, 0.065f}, 0.00, 0.1, 0.25, 0.20, 0, 0, 0, 3.0, 6.0, 10.0, 9, 13},
     {" us ca ",                                   {6, 6, 2}, 2, 0.00, 0.20, 0.30, 0.20, 0.05, {0.075f, 0.072f, 0.070f}, 0.02, 0.5, 0.10, 0.35, 1, 0, 0, 1.8, 8.0, 13.0, 10, 15},
     {" au nz ",                                   {6, 5, 2}, 2, 0.00, 0.25, 0.35, 0.08, 0.45, {0.20f, 0.090f, 0.070f}, 0.02, 0.7, 0.10, 0.40, 1, 0, 0, 1.4, 9.0, 14.0, 11, 16},
-    {" ar uy cl py bo pe ec co ve gt hn sv ni cr pa mx cu do pr ", {0, 1, 2}, 0, 0.20, 0.18, 0.08, 0.60, 0.15, {0.45f, 0.170f, 0.085f}, 0.65, 0.6, 0.50, 0.40, 1, 1, 0, 1.6, 6.0, 10.5, 10, 15},
+    {" ar uy cl py bo pe ec co ve gt hn sv ni cr pa mx cu do pr ", {0, 1, 2}, 0, 0.90, 0.18, 0.08, 0.60, 0.15, {0.45f, 0.170f, 0.085f}, 0.65, 0.6, 0.50, 0.40, 1, 1, 0, 1.6, 6.0, 10.5, 10, 15},
     {" jp kr tw ",                                {7, 7, 2}, 2, 0.00, 0.35, 0.05, 0.35, 0.20, {0.060f, 0.065f, 0.075f}, 0.02, 0.4, 0.50, 0.30, 1, 0, 0, 2.3, 6.0, 9.5, 8, 11},
     {" in pk bd lk np id ph th my vn kh la mm ",  {1, 1, 2}, 0, 0.00, 0.25, 0.05, 0.75, 0.40, {0.40f, 0.160f, 0.090f}, 0.60, 0.3, 0.65, 0.50, 1, 1, 0, 2.2, 5.0, 9.0, 9, 14},
     {"",                                          {5, 5, 2}, 2, 0.00, 0.25, 0.10, 0.35, 0.10, {0.30f, 0.120f, 0.080f}, 0.05, 0.3, 0.25, 0.30, 0, 0, 0, 2.0, 7.0, 12.0, 9, 14}};      /* neutra: a ultima */

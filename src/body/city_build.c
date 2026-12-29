@@ -7,12 +7,12 @@ static const char *const g_cb_name[CB_N] = {"house", "apartments", "shop", "offi
 static const double g_cb_lh[CB_N] = {2.9, 3.0, 3.3, 3.5, 6.0, 7.5, 3.5, 2.5, 2.8};      /* altura de um andar quando o mapa so diz quantos sao */
 enum { CR_FLAT, CR_GABLED, CR_HIPPED, CR_PYRAMID, CR_SKILLION, CR_ROUND, CR_GAMBREL, CR_MANSARD, CR_DOME, CR_SALTBOX, CR_KINDS };
 static const char *const g_cr_name[CR_KINDS] = {"flat", "gabled", "hipped", "pyramidal", "skillion", "round", "gambrel", "mansard", "dome", "saltbox"};
-enum { CH_TAG, CH_LEVELS, CH_NEAR, CH_RULE };
+enum { CH_TAG, CH_LEVELS, CH_NEAR, CH_RULE, CH_SKY, CH_COUNT };
 typedef struct { int edge; double u; } CiDoor;      /* entrada marcada no mapa: aresta e posicao a partir do meio */
 typedef struct CiB_ {
-    const CiPoly *q; int look, part, bd, kind, levels, hsrc, shape, shaped, fmat, ftint, rmat, rtint, style, nr, front, street, tight, ndoor; double lh, floor, wall, minh, rise, fcol[3], rcol[3], rect[8][4], cx, cz, foot; CiBox box; CiDoor door[6]; const char *name, *num; uint64_t seed;
+    const CiPoly *q; int look, part, bd, kind, levels, hsrc, shape, shaped, fmat, ftint, rmat, rtint, style, nr, front, street, tight, ndoor; double old, now, lh, floor, wall, minh, rise, fcol[3], rcol[3], rect[8][4], cx, cz, foot; CiBox box; CiDoor door[6]; const char *name, *num; uint64_t seed;
 } CiB;
-static struct { CiB *b; int n, by[4], flat, detailed, inside, askinside; int close; double tile; } g_cb;
+static struct { CiB *b; int n, by[CH_COUNT], flat, detailed, inside, askinside; int close; double tile; } g_cb;
 
 static double ci_srgb(double v) { return v <= 0.04045 ? v / 12.92 : pow((v + 0.055) / 1.055, 2.4); }
 static int ci_color(const char *s, double c[3]) {      /* #rrggbb, #rgb ou nome -> cor linear */
@@ -41,7 +41,7 @@ static int ci_kind(const CiPoly *q) {
     int zone = 0; for (int i = 0; i < g_cn.nld; i++) { const CiLand *l = &g_cn.ld[i]; if (l->built && ci_in(&l->q, (q->x0 + q->x1) / 2, (q->z0 + q->z1) / 2)) { zone = ci_is(l->q.t0, l->q.nt, "landuse", "industrial|garages") ? 1 : ci_is(l->q.t0, l->q.nt, "landuse", "commercial|retail") ? 2 : 3; break; } }
     if (zone == 1 || q->area > 2600) return CB_INDUSTRY;
     if (zone == 2) return CB_SHOP;
-    return ci_len(ci_tag(t0, nt, "building:levels"), 1) > 3 ? CB_APT : q->area < 260 ? CB_HOUSE : q->area < 700 ? CB_APT : CB_SHOP;
+    return ci_len(ci_tag(t0, nt, "building:levels"), 1) > 3 || ci_len(ci_tag(t0, nt, "height"), 0) > 11 ? CB_APT : q->area < 260 ? CB_HOUSE : q->area < 700 ? CB_APT : CB_SHOP;
 }
 /* entradas do mapa e a aresta da frente: a que olha para a rua mais perto (a do endereco, se houver) */
 static void ci_face(CiB *b) {
@@ -74,7 +74,7 @@ static void ci_plan_b(CiB *b) {      /* medidas, forma do telhado e materiais */
     if (b->kind == CB_SHED || b->kind == CB_CARPORT) b->foot = 0.02; else b->foot = 0.15;
     /* telhado: a forma do mapa; senao a do tipo */
     b->shape = ci_shape_of(T("roof:shape")); b->shaped = b->shape >= 0; const double hu = b->box.hu, hv = b->box.hv, sq = q->area / (4 * hu * hv);
-    if (b->shape < 0) { const double k = b->look == 1 ? 0.6 * wo_u(&r) : wo_chance(&r, b->look == 3 ? wo_max(0.7, g_region->flat) : g_region->flat) ? 0.9 : 0.8 * wo_u(&r); b->shape = b->look == 1 && b->nr && b->kind != CB_CHURCH ? (k < 0.42 ? CR_GABLED : CR_HIPPED) : b->nr && (b->kind == CB_HOUSE || (b->look != 3 && (b->kind == CB_SHOP || b->kind == CB_APT))) && b->levels <= 6 && hv < 11 ? (k < 0.5 ? CR_GABLED : k < 0.82 ? CR_HIPPED : CR_FLAT) : b->nr == 1 && b->kind == CB_INDUSTRY ? CR_GABLED : b->nr && b->kind == CB_CHURCH ? CR_GABLED : b->kind == CB_SHED && b->nr == 1 && k < 0.6 ? CR_SKILLION : CR_FLAT; if (b->part) b->shape = CR_FLAT; }
+    if (b->shape < 0) { const double k = b->look == 1 ? 0.6 * wo_u(&r) : wo_chance(&r, wo_max(b->look == 3 ? wo_max(0.7, g_region->flat) : g_region->flat, b->now)) ? 0.9 : 0.8 * wo_u(&r); b->shape = b->look == 1 && b->nr ? (k < 0.42 ? CR_GABLED : CR_HIPPED) : b->nr && (b->kind == CB_HOUSE || (b->look != 3 && (b->kind == CB_SHOP || b->kind == CB_APT))) && b->levels <= 6 && hv < 11 ? (k < 0.5 ? CR_GABLED : k < 0.82 ? CR_HIPPED : CR_FLAT) : b->nr == 1 && b->kind == CB_INDUSTRY ? CR_GABLED : b->nr && b->kind == CB_CHURCH ? CR_GABLED : b->kind == CB_SHED && b->nr == 1 && k < 0.6 ? CR_SKILLION : CR_FLAT; if (b->part) b->shape = CR_FLAT; }
     if (b->shape == CR_DOME && q->nr > 1) b->shape = CR_FLAT;
     if (b->shape == CR_HIPPED && !b->nr) b->shape = CR_GABLED;      /* contorno torto: duas aguas recortadas nele */
     if ((b->shape == CR_ROUND || b->shape == CR_GAMBREL || b->shape == CR_MANSARD || b->shape == CR_SALTBOX) && !b->nr) b->shape = sq > 0.5 ? CR_GABLED : CR_FLAT;
@@ -94,7 +94,7 @@ static void ci_plan_b(CiB *b) {      /* medidas, forma do telhado e materiais */
     if (ci_color(col, b->rcol) && !(b->rmat == WM_ROOFTILE && b->rcol[0] > 1.8 * b->rcol[2])) { b->rmat = WM_WHITE; b->rtint = 1; }      /* telha avermelhada fica com a textura de telha */
     if (b->look == 2 && !m && !col && b->shape != CR_FLAT && wo_chance(&r, g_region->zinc)) b->rmat = WM_ZINC;
     if (b->rmat == WM_ROOFTILE && !b->rtint) for (int i = 0; i < 3; i++) b->rcol[i] = g_region->clay[i];
-    b->style = b->fmat == WM_BRICK ? WY_BRICK : b->kind == CB_HOUSE ? (b->shape == CR_FLAT ? WY_MODERN : wo_chance(&r, 0.7) ? WY_CLASSIC : WY_MODERN) : b->kind == CB_APT || b->kind == CB_OFFICE ? WY_MODERN : b->kind == CB_CHURCH || b->kind == CB_CIVIC ? WY_CLASSIC : WY_MODERN;
+    b->style = b->fmat == WM_BRICK ? WY_BRICK : b->kind == CB_HOUSE ? (b->shape == CR_FLAT ? WY_MODERN : wo_chance(&r, b->now > 0.4 ? 0.3 : 0.7) ? WY_CLASSIC : WY_MODERN) : b->kind == CB_APT || b->kind == CB_OFFICE ? WY_MODERN : b->kind == CB_CHURCH || b->kind == CB_CIVIC ? WY_CLASSIC : WY_MODERN;
     if (b->look == 1) b->style = WY_CLASSIC;
 #undef T
 }
@@ -112,7 +112,7 @@ static void ci_plan_all(void) {
         else for (int k = 0; k < g_cn.npt; k++) { const CiPoly *p = &g_cn.pt[k]; double cx = 0, cz = 0; for (int j = 0; j < 3; j++) { cx += p->p[j].x / 3; cz += p->p[j].z / 3; } if (!ci_in(&g_cn.bd[i], cx, cz) || g_cb.n >= g_cn.nbd + g_cn.npt) continue; CiB *b = &g_cb.b[g_cb.n++]; b->q = p; b->part = 1; b->bd = i; }
     }
     double *lv = wo_alloc((size_t)(g_cb.n + 1) * sizeof *lv);
-    for (int i = 0; i < g_cb.n; i++) { CiB *b = &g_cb.b[i]; b->kind = ci_kind(b->part ? &g_cn.bd[b->bd] : b->q); b->seed = wo_mix(g_cn.seed ^ wo_mix((uint64_t)b->q->id)); const double L = ci_len(ci_tag(b->q->t0, b->q->nt, "building:levels"), 0), H = ci_len(ci_tag(b->q->t0, b->q->nt, "height"), 0); if (L >= 1) lv[i] = floor(L + 0.5); else if (H > 1.5) lv[i] = wo_max(1, floor(H / g_cb_lh[b->kind] + 0.35)); b->hsrc = b->q->id < 0 ? CH_RULE : H > 1.5 ? CH_TAG : L >= 1 ? CH_LEVELS : CH_RULE; }
+    for (int i = 0; i < g_cb.n; i++) { CiB *b = &g_cb.b[i]; b->kind = ci_kind(b->part ? &g_cn.bd[b->bd] : b->q); b->seed = wo_mix(g_cn.seed ^ wo_mix((uint64_t)b->q->id)); const double L = ci_len(ci_tag(b->q->t0, b->q->nt, "building:levels"), 0), H = ci_len(ci_tag(b->q->t0, b->q->nt, "height"), 0); if (L >= 1) lv[i] = floor(L + 0.5); else if (H > 1.5) lv[i] = wo_max(1, floor(H / g_cb_lh[b->kind] + 0.35)); b->hsrc = ci_tag(b->q->t0, b->q->nt, "katana:sky") ? CH_SKY : b->q->id < 0 ? CH_RULE : H > 1.5 ? CH_TAG : L >= 1 ? CH_LEVELS : CH_RULE; }
     for (int i = 0; i < g_cb.n; i++) {
         CiB *b = &g_cb.b[i]; WoRng r = wo_rng(b->seed, 30); b->levels = (int)wo_clamp(lv[i], 0, 150);
         if (!b->levels) { const double m = b->part ? 0 : ci_neighbor(i, lv, 130); if (m > 0) { b->levels = (int)m; b->hsrc = CH_NEAR; } else b->levels = g_region->levels > 1.9 && (b->kind == CB_HOUSE || b->kind == CB_APT || b->kind == CB_SHOP) && b->q->area > 28 ? (int)wo_clamp(floor(g_region->levels + wo_r(&r, -0.9, 1.1)), 1, 7) : b->kind == CB_HOUSE ? (wo_chance(&r, b->q->area > 110 ? 0.5 : 0.3) ? 2 : 1) : b->kind == CB_APT ? (int)wo_clamp(3 + (b->q->area - 250) / 150 + wo_i(&r, 0, 1), 3, 7) : b->kind == CB_OFFICE ? (int)wo_clamp(3 + b->q->area / 350, 3, 8) : b->kind == CB_SHOP ? wo_i(&r, 1, 2) : b->kind == CB_CIVIC ? 2 : 1; }

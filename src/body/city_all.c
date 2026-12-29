@@ -13,6 +13,7 @@
 #include "city_poly.c"       /* poligonos: aneis, triangulos, distancias, retangulos */
 #include "city_net.c"        /* ruas: largura, eixo, cota, pontes; aguas; areas */
 #include "city_region.c"     /* o que muda de pais para pais, em tabela */
+#include "city_style.c"      /* altura medida do alto; idade do bairro pelos sinais dos dados */
 #include "city_ground.c"     /* relevo moldado e o chao recortado em pista, guia, calcada, caminho, agua */
 #include "city_build.c"      /* construcoes no contorno: altura, janelas, fachada */
 #include "city_roof.c"       /* telhados por tipo */

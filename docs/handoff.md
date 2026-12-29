@@ -301,9 +301,10 @@ language, web code review, check of the user's own site (confirmation outside lo
 
 ## Update (2026-12-28, any real place by its name: module `studio_city`, tool `StudioCity`)
 
-`katana studio city "<place>"` finds the place, downloads map, relief, building outlines and freely licensed photos into a cache, models it, photographs it and writes the credits (`docs/studio/city.md`; code in
+`katana studio city "<place>"` finds the place, downloads map, relief, building outlines, measured building heights and freely licensed photos into a cache, models it, photographs it and writes the credits (`docs/studio/city.md`; code in
 `src/body/city_*.c` and `src/studio/city/`; tests in `tools/citytest/`, where `studio.sh` builds the whole tool in seconds). What changes by country is a table, `src/body/city_region.c`.
-Open: photos give only colours, no vision model reads them; the Mapillary path was never run with a real token; cars and lamps need user models.
+`fetch` only downloads, into a folder; the skill `real-city` explains it to the local model. Whether a street looks old or recent comes from the data around it, not from the country (`city_style.c`).
+Open: photos give only colours and are chosen by title, categories and date, no vision model reads them; measured heights do not cover Europe, North America, Japan or Australia; the Mapillary path was never run with a real token; cars and lamps need user models.
 
 ## Update (2026-12-28, places to walk in: module `studio_world`, tool `StudioWorld`)
 
