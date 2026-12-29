@@ -302,7 +302,7 @@ static size_t ct_sigs(char *out, size_t cap, const char *const *skip) {
 }
 /* Uma chamada em XML traz todo valor como texto. Um argumento que o esquema declara array ou object e chegou como
    texto com esse JSON dentro e desembrulhado antes de a ferramenta ver (TodoWrite, AskUserQuestion e SendUserFile
-   recusavam toda chamada dos modelos que usam XML). Devolve os argumentos novos, ou NULL se nada mudou. */
+   recusavam toda chamada dos modelos que usam XML). Um numero ou booleano declarado que chegou como texto tambem. Devolve os argumentos novos, ou NULL se nada mudou. */
 static char *ct_unwrap(const CtTool *t, const char *js, const char *end) {
     const char *p = ct_obj(js, end);
     if (!p) return NULL;
@@ -326,6 +326,13 @@ static char *ct_unwrap(const CtTool *t, const char *js, const char *end) {
             char needle[128]; snprintf(needle, sizeof needle, "%.*s: {\"type\": \"", (int)(ke - ks), ks);
             const char *d = strstr(t->props, needle);
             const char want = d ? (!strncmp(d + strlen(needle), "array", 5) ? '[' : !strncmp(d + strlen(needle), "object", 6) ? '{' : 0) : 0;
+            /* numero e booleano em texto ("previews": "2"): quem le o JSON pelo tipo perdia o valor em silencio */
+            const char *ty = d ? d + strlen(needle) : "", *a = v + 1; const size_t al = e > v + 1 ? (size_t)(e - 1 - a) : 0; char num[48] = "";
+            if ((!strncmp(ty, "integer\"", 8) || !strncmp(ty, "number\"", 7)) && al && al < sizeof num && strspn(a, "0123456789+-.eE") >= al && (isdigit((unsigned char)*a) || (*a == '-' && al > 1 && isdigit((unsigned char)a[1])))) {
+                char *z; snprintf(num, sizeof num, "%.*s", (int)al, a); strtod(num, &z);
+                if (*z || z[-1] == '.' || (num[num[0] == '-'] == '0' && isdigit((unsigned char)num[(num[0] == '-') + 1]))) num[0] = 0;      /* so o que e numero em JSON */
+            } else if (!strncmp(ty, "boolean\"", 8)) snprintf(num, sizeof num, "%s", al == 4 && !strncasecmp(a, "true", 4) ? "true" : al == 5 && !strncasecmp(a, "false", 5) ? "false" : "");
+            if (num[0]) { buf_str(&o, num); changed = 1; p = e; continue; }
             size_t len = 0;
             if (want && (in = ct_unquote(v, e, &len))) {
                 const char *q = in; while (isspace((unsigned char)*q)) q++;

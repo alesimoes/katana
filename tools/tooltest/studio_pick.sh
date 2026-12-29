@@ -5,7 +5,7 @@
 K=$(realpath "${1:-./katana}"); T=$(mktemp -d) || exit 1; trap 'rm -rf "${T:?}"' EXIT
 export HOME=$T/home KATANA_LOG=$T/log; unset KATANA_FIVEM_RESOURCES KATANA_MODULES; mkdir -p "$HOME" "$T/w"; cd "$T/w" || exit 1
 python3 -I - "$K" <<'P'
-import json, subprocess, sys
+import json, subprocess, sys, wave
 K = sys.argv[1]
 N = F = 0
 def say(*msgs):
@@ -59,5 +59,11 @@ def bash(c): return subprocess.run([K, "tool", "Bash", json.dumps({"command": c}
 check("which X: it is a function", "StudioVehicle is not a program" in bash("which StudioVehicle 2>/dev/null; echo ok"))
 check("X {..}: it is a function", "StudioMake is not a program" in bash("StudioMake '{}'"))
 check("a search in the code says nothing", "is not a program" not in bash("echo StudioVehicle | grep StudioVehicle"))
+def sound(sec, out):      # the XML formats send every value as text: a declared number must arrive as a number
+    subprocess.run([K, "tool", "StudioSound", json.dumps({"kind": "sound_ambience", "type": "rain", "seconds": sec, "out": out})], capture_output=True)
+    try: w = wave.open(out); return round(w.getnframes() / w.getframerate(), 2)
+    except (OSError, EOFError, wave.Error) as e: return str(e)
+a, b, c = sound(3, "a.wav"), sound("3", "b.wav"), sound(5, "c.wav")
+check("a number sent as text is the same number", a == b and a != c and not isinstance(a, str), (a, b, c))
 print(f"{N} checks, {F} failures"); sys.exit(F > 0)
 P
