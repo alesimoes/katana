@@ -6,7 +6,7 @@ typedef struct { const char *t; double w; } HuBias;      /* "@" vira l e r */
 typedef struct { const char *name; double race[3]; const char *lo, *hi; HuBias b[7]; } HuPeople;      /* lo, hi: do tom mais claro ao mais escuro que a semente sorteia */
 static const HuPeople HU_PEOPLE[] = {
     {"black", {1, 0, 0}, "#7a5240", "#3a2620", {{0, 0}}},
-    {"east_asian", {0, 1, 0}, "#d6b08f", "#b48460", {{0, 0}}},
+    {"east_asian", {0, 1, 0}, "#d6b08f", "#b48460", {{"nose/nose-hump-decr", .30}, {"nose/nose-scale-depth-decr", .15}}},
     {"white", {0, 0, 1}, "#e6c1aa", "#c4957a", {{0, 0}}},
     {"southeast_asian", {.20, .68, .12}, "#b98a62", "#7d5439", {{"nose/nose-width2-incr", .15}, {"mouth/mouth-lowerlip-volume-incr", .15}}},
     {"indigenous", {.08, .60, .32}, "#a5714e", "#6e4530", {{"cheek/@-cheek-bones-incr", .40}, {"nose/nose-hump-incr", .30}, {"nose/nose-width2-incr", .25}, {"chin/chin-width-incr", .20}, {"head/head-scale-horiz-incr", .15}}},
@@ -92,6 +92,9 @@ static void hu_body(HuMan *h) {
             for (int k = 0; k < 2; k++) if (*P.n[k] && x * P.w[k] > HU_LT) { snprintf(t, sizeof t, "macrodetails/proportions/%s-%s-%s-%s-%s", G.n[g], A.n[i], M.n[m], W.n[w], P.n[k]); hb_target(h->p, n, t, x * P.w[k]); }
             for (int c = 0; c < 2 && h->woman && h->age >= 18; c++) for (int f = 0; f < 2; f++) if (x * C.w[c] * F.w[f] > HU_LT) { snprintf(t, sizeof t, "breast/%s-%s-%s-%s-%s-%s", G.n[g], A.n[i], M.n[m], W.n[w], C.n[c], F.n[f]); hb_target(h->p, n, t, x * C.w[c] * F.w[f]); } }
     }
+    /* o maior peso dos dados ainda e magro: quem e gordo ganha barriga, quadril, bracos e pernas pelos alvos de cada parte */
+    static const HuBias FAT[] = {{"stomach/stomach-pregnant-incr", .50}, {"stomach/stomach-tone-decr", .60}, {"torso/measure-waist-circ-incr", 1}, {"torso/torso-scale-horiz-incr", .45}, {"torso/torso-scale-depth-incr", .55}, {"hip/hip-scale-horiz-incr", .50}, {"hip/hip-scale-depth-incr", .40}, {"buttocks/buttocks-volume-incr", .50}, {"arms/@-upperarm-fat-incr", .90}, {"arms/@-lowerarm-fat-incr", .60}, {"legs/@-upperleg-fat-incr", .85}, {"legs/@-lowerleg-fat-incr", .55}};
+    const double fat = bd_clamp((h->weight - .62) / .35, 0, 1) * (a < 12 ? .6 : 1); for (size_t i = 0; i < sizeof FAT / sizeof *FAT && fat > 0; i++) { const char *at = strchr(FAT[i].t, '@'); for (int e = 0; e < (at ? 2 : 1); e++) { if (at) snprintf(t, sizeof t, "%.*s%c%s", (int)(at - FAT[i].t), FAT[i].t, "lr"[e], at + 1); else snprintf(t, sizeof t, "%s", FAT[i].t); hb_target(h->p, n, t, FAT[i].w * fat); } }
 }
 /* rosto: sem isto, todo homem e toda mulher da mesma idade tem a mesma cara */
 static void hu_face(HuMan *h) {
