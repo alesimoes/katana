@@ -57,7 +57,7 @@ my-game/
 
 References exist; no mission waits for itself; the order agrees with the chapters; what is delivered was obtained before; nobody is needed after being beaten; every mission is reached by some combination of choices (up to 4096 combinations) and no combination ends in a dead end; every target is a point one can walk to, and a car can drive to; the time limits are enough for the distance. Taste, difficulty and pace are for the user.
 
-`build` then has the game played in Godot without a screen: `tests/run_tests.gd` walks, drives, talks, fights and chooses, once for each option, until every mission was finished.
+`build` then has the game played in Godot without a screen: `tests/run_tests.gd` walks, drives, talks, fights and chooses, once for each option, until every mission was finished. No picture is taken in this step: drawn by the processor, a whole city takes longer than the check allows.
 
 ## What is a stand-in
 

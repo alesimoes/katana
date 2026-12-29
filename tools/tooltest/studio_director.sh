@@ -26,7 +26,7 @@ has "mission with a mistake" "$(t GameMission '{"title":"Outra","steps":[{"do":"
 has "remove" "$(t GameMission '{"title":"Outra","remove":true}')" "removed mission outra"
 has "show one" "$(t GameProject '{"op":"show","only":"Fusca"}')" "hatch azul"
 has "check" "$(t GameProject '{"op":"check"}')" "project check: ok"
-o=$(t GameProject '{"op":"build"}'); case $o in *"NOT PLAYED"*) echo "skip the played game: no Godot" ;; *) has "built and played to the end" "$o" "project build: ok"; has "every mission" "$o" "1 of 1 missions played" ;; esac
+o=$(t GameProject '{"op":"build"}'); case $o in *"NOT PLAYED"*) echo "skip the played game: no Godot" ;; *) has "built and played to the end" "$o" "project build: ok"; has "the automatic player ran" "$o" "tests: ok" ;; esac
 has "fivem" "$(t GameProject '{"op":"fivem"}')" "project fivem: ok"
 has "off" "$(KATANA_MODULES=-studio_director "$K" tool GameProject '{"op":"show"}' 2>&1)" "studio_director"
 echo "$((N-F)) of $N"; [ $F = 0 ]

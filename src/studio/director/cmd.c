@@ -72,7 +72,7 @@ static int dr_makeall(DrProj *p, const char *only) {
 }
 static int dr_play_test(const DrProj *p) {      /* 0 = jogou e passou, 1 = falhou, 3 = nao ha Godot aqui */
     char dir[4500], *o = NULL; snprintf(dir, sizeof dir, "%s", dr_path(p, "godot")); if (access(dr_path(p, "godot/project.godot"), F_OK)) { printf("error: the game was not built yet\nnext: GameProject(op=\"build\")\n"); return 1; }
-    const char *const a[] = {"game", "check", dir, "--timeout", "1200", NULL}; const int ok = dr_run(a, &o); fputs(o ? o : "", stdout); if (o && *o && o[strlen(o) - 1] != '\n') printf("\n"); if (o && strstr(o, "no engine plugin")) printf("the plugin that opens Godot is not installed for this katana: katana game setup\n"); const int none = o && (strstr(o, "NOT RUN") || strstr(o, "no engine") || strstr(o, "not found")); free(o); return ok ? 0 : none ? 3 : 1;
+    const char *const a[] = {"game", "check", dir, "--timeout", "1200", "--no-shot", NULL}; const int ok = dr_run(a, &o); fputs(o ? o : "", stdout); if (o && *o && o[strlen(o) - 1] != '\n') printf("\n"); if (o && strstr(o, "no engine plugin")) printf("the plugin that opens Godot is not installed for this katana: katana game setup\n"); const int none = o && (strstr(o, "NOT RUN") || strstr(o, "no engine") || strstr(o, "not found")); free(o); return ok ? 0 : none ? 3 : 1;
 }
 #include "studio/director/run.c"
 static int dr_main_cmd(int argc, char **argv) {
