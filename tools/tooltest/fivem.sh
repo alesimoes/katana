@@ -162,7 +162,7 @@ def big():      # 2048 x 2048 com transparencia: 5,3 MB comprimida, uma por peca
 def png(path):
     ck = lambda t, d: struct.pack(">I", len(d))+t+d+struct.pack(">I", zlib.crc32(t+d)); raw = b"".join(b"\0"+bytes((20,60,200))*32 for _ in range(32)); open(path,"wb").write(b"\x89PNG\r\n\x1a\n"+ck(b"IHDR",struct.pack(">IIBBBBB",32,32,8,2,0,0,0))+ck(b"IDAT",zlib.compress(raw))+ck(b"IEND",b""))
 if __name__ == "__main__":
-    glb("man.glb", P); glb("collar.glb", {**P, "loose_tee": [], "odd_wool": P["loose_tee"], "under_poplin": [((-.08,1.5,-.08),(.08,1.55,.08),[("neck_1",1)])], "chinos_twill": [((-.15,.9,-.1),(.15,1.0,.1),[("pelvis",1)])]}); glb("rich.glb", P, image=big()); glb("side.glb", P, turn=math.pi/2); k9 = lambda v: tuple(.9*c for c in v); glb("small.glb", {m: [(k9(a), k9(b), w) for a, b, w in q] for m, q in P.items()}, J={k: (p, k9(v)) for k, (p, v) in J.items()})
+    glb("man.glb", P); glb("collar.glb", {**{k: v for k, v in P.items() if k != "loose_tee"}, "odd_wool": P["loose_tee"], "under_poplin": [((-.08,1.5,-.08),(.08,1.55,.08),[("neck_1",1)])], "chinos_twill": [((-.15,.9,-.1),(.15,1.0,.1),[("pelvis",1)])]}); glb("rich.glb", P, image=big()); glb("side.glb", P, turn=math.pi/2); k9 = lambda v: tuple(.9*c for c in v); glb("small.glb", {m: [(k9(a), k9(b), w) for a, b, w in q] for m, q in P.items()}, J={k: (p, k9(v)) for k, (p, v) in J.items()})
     glb("vest.glb", {"kevlar": [((-.22,1.05,-.15),(.22,1.45,.15),[("chest",1)])]}); png("vest_b.png")
     glb("plate.glb", {"plate": [((-.2,1.1,.12),(.2,1.45,.16),[])]}, skin=False); glb("hat.glb", {"helmet": [((-.12,.1,-.12),(.12,.25,.2),[])]}, skin=False)
     Y = {}

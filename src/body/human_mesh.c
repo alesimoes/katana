@@ -34,14 +34,14 @@ static void hm_follow(const HbFit *f, const int *J, const double *W, int nb, int
     for (int i = 0; i < f->n; i++) { memset(acc, 0, sizeof acc); for (int c = 0; c < 3; c++) { const int v = f->v[3 * i + c]; const double k = f->w[3 * i + c]; if (k > 0) for (int e = 0; e < BD_K; e++) acc[J[v * BD_K + e]] += k * W[v * BD_K + e]; } hu_four(acc, nb, j + 4 * i, w + 4 * i); } *oj = j; *ow = w;
 }
 /* na axila o pano pula do osso do peito para o do braco de um vertice ao outro e estica ao correr: a passagem vira gradual, so onde ha salto */
-static void hm_ease(const HbObj *o, int nb, int *j, double *w) {
-    const size_t S = (size_t)o->n * (size_t)nb; double *a = BD_NEW(double, S), *s = BD_NEW(double, S), t[64]; int *c = BD_NEW(int, o->n); for (int i = 0; i < o->n; i++) for (int e = 0; e < 4; e++) a[(size_t)i * (size_t)nb + (size_t)j[4 * i + e]] += w[4 * i + e];
+static void hm_ease(const HbObj *o, const BdV *p, const BdV *pit, double r, int nb, int *j, double *w) {      /* so perto do ombro (pit, raio r): no joelho a roupa tem de seguir a pele que cobre */
+    const size_t S = (size_t)o->n * (size_t)nb; double *a = BD_NEW(double, S), *s = BD_NEW(double, S), t[64]; int *c = BD_NEW(int, o->n); double *zone = BD_NEW(double, o->n); for (int i = 0; i < o->n; i++) zone[i] = bd_smooth(r, .6 * r, fmin(bv_dist(p[i], pit[0]), bv_dist(p[i], pit[1]))); for (int i = 0; i < o->n; i++) for (int e = 0; e < 4; e++) a[(size_t)i * (size_t)nb + (size_t)j[4 * i + e]] += w[4 * i + e];
     for (int it = 0; it < 8; it++) {
         memset(s, 0, S * sizeof *s); memset(c, 0, sizeof(int) * (size_t)o->n);
         for (int f = 0; f < o->nf; f++) { const int *v = o->f + 4 * f, k = v[3] >= 0 ? 4 : 3; for (int e = 0; e < k; e++) { const int x = v[e], y = v[(e + 1) % k]; c[x]++; c[y]++; for (int b = 0; b < nb; b++) { s[(size_t)x * (size_t)nb + (size_t)b] += a[(size_t)y * (size_t)nb + (size_t)b]; s[(size_t)y * (size_t)nb + (size_t)b] += a[(size_t)x * (size_t)nb + (size_t)b]; } } }
-        for (int i = 0; i < o->n; i++) if (c[i]) { double *p = a + (size_t)i * (size_t)nb, *q = s + (size_t)i * (size_t)nb, d = 0; for (int b = 0; b < nb; b++) { q[b] /= c[i]; d += fabs(q[b] - p[b]); } d = .6 * bd_clamp(d / .12, 0, 1); for (int b = 0; b < nb; b++) p[b] += d * (q[b] - p[b]); }
+        for (int i = 0; i < o->n; i++) if (c[i] && zone[i] > 0) { double *x = a + (size_t)i * (size_t)nb, *q = s + (size_t)i * (size_t)nb, d = 0; for (int b = 0; b < nb; b++) { q[b] /= c[i]; d += fabs(q[b] - x[b]); } d = .6 * zone[i] * bd_clamp(d / .12, 0, 1); for (int b = 0; b < nb; b++) x[b] += d * (q[b] - x[b]); }
     }
-    for (int i = 0; i < o->n; i++) { memcpy(t, a + (size_t)i * (size_t)nb, sizeof(double) * (size_t)nb); hu_four(t, nb, j + 4 * i, w + 4 * i); } bd_free(a); bd_free(s); bd_free(c);
+    for (int i = 0; i < o->n; i++) { memcpy(t, a + (size_t)i * (size_t)nb, sizeof(double) * (size_t)nb); hu_four(t, nb, j + 4 * i, w + 4 * i); } bd_free(a); bd_free(s); bd_free(c); bd_free(zone);
 }
 
 /* ---- reducao: um canto por vez escorrega para um vizinho (Garland e Heckbert, "Surface Simplification Using Quadric Error Metrics", 1997).

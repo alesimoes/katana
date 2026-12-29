@@ -61,15 +61,17 @@ static void hp_bald(HbImg *im, const HbObj *o) {
 /* texture: lado maximo das imagens; max: teto de triangulos */
 /* a pele que passou para fora do pano entra de volta. seen: face da pele que fica; amostra vertices e centros de face, porque o pano pode cortar so o meio dela */
 #define HP_GAP .004
-typedef struct { BdV a, e1, e2; int next; } HpTri;
+typedef struct { BdV a, e1, e2; double lo, hi; int next; } HpTri;      /* lo, hi: alturas; a lista de uma linha guarda os que comecam nela, e os compridos (a perna da calca tem faces de 6 cm) sao procurados de mais longe */
+static int hp_tri(HpTri *T, int nt, int *row, BdV a, BdV b, BdV c) { HpTri *z = T + nt; z->a = a; z->e1 = bv_sub(b, a); z->e2 = bv_sub(c, a); z->lo = fmin(a.y, fmin(b.y, c.y)); z->hi = fmax(a.y, fmax(b.y, c.y)); const int r = (int)floor(z->lo * 100 + 50); if (r < 0 || r >= 350) return 0; z->next = row[r]; row[r] = nt; return 1; }
 static int hp_out(const HpTri *T, const int *row, BdV p, BdV n, double *deep) {      /* pano ate 12 mm para dentro e nenhum para fora: a pele aparece. Rente por baixo tambem conta: a subdivisao arredonda o pano e a pele furaria */
     double in = 9, out = 9; const int y = (int)floor(p.y * 100 + 50);
-    for (int r = y - 3; r <= y + 3; r++) if (r >= 0 && r < 350) for (int i = row[r]; i >= 0; i = T[i].next) {
+    for (int r = y - 14; r <= y + 3; r++) if (r >= 0 && r < 350) for (int i = row[r]; i >= 0; i = T[i].next) {
+        if (T[i].hi < p.y - .03 || T[i].lo > p.y + .03) continue;
         const BdV h = bv_cross(n, T[i].e2), s = bv_sub(p, T[i].a); const double d = bv_dot(T[i].e1, h); if (fabs(d) < 1e-12) continue; const double u = bv_dot(s, h) / d; if (u < 0 || u > 1) continue;
         const BdV k = bv_cross(s, T[i].e1); const double v = bv_dot(n, k) / d; if (v < 0 || u + v > 1) continue; const double t = bv_dot(T[i].e2, k) / d; if (t > 0 && t < .03) out = fmin(out, t); if (t <= 0 && -t < .012) in = fmin(in, -t); }
     if (out < 1) { *deep = -out; return out < HP_GAP; } *deep = in; return in < 1;
 }
-static void hp_tuck(const HbObj *o, BdV *p, const char *seen, const HpTri *T, const int *row) {
+static void hp_tuck(const HbObj *o, BdV *p, char *seen, const HpTri *T, const int *row, double low) {      /* low: abaixo disto nada sai (coxa sob saia ou bermuda, vista por baixo) */
     double *by = BD_NEW(double, o->n);
     for (int it = 0; it < 4; it++) {
         BdV *n = hm_normals(o, p); int hit = 0; double d; memset(by, 0, sizeof(double) * (size_t)o->n);
@@ -77,7 +79,12 @@ static void hp_tuck(const HbObj *o, BdV *p, const char *seen, const HpTri *T, co
             if (hp_out(T, row, c, bv_norm(m), &d)) { hit++; for (int e = 0; e < k; e++) by[v[e]] = fmax(by[v[e]], .7 * d + HP_GAP); } }
         for (int i = 0; i < o->n; i++) if (by[i] > 0) p[i] = bv_mad(p[i], n[i], -by[i]); bd_free(n); if (!hit) break;
     }
-    bd_free(by);
+    /* o que o pano cobre inteiro, a mais de duas faces de qualquer borda, sai: nao aparece e nao tem como furar */
+    BdV *n = hm_normals(o, p); char *bare_v = BD_NEW(char, o->n), *cov = BD_NEW(char, o->nf); double d; memset(bare_v, 0, (size_t)o->n);
+    for (int f = 0; f < o->nf; f++) { cov[f] = 0; if (!seen[f] || !o->on[f]) continue; const int *v = o->f + 4 * f, k = v[3] >= 0 ? 4 : 3; int c = 0; for (int e = 0; e < k; e++) { hp_out(T, row, p[v[e]], n[v[e]], &d); c += d < 0; } cov[f] = c == k && p[v[0]].y > low; if (c < k) for (int e = 0; e < k; e++) bare_v[v[e]] = 1; }
+    for (int it = 0; it < 2; it++) { char *was = BD_NEW(char, o->n); memcpy(was, bare_v, (size_t)o->n); for (int f = 0; f < o->nf; f++) if (cov[f]) { const int *v = o->f + 4 * f, k = v[3] >= 0 ? 4 : 3; int c = 0; for (int e = 0; e < k; e++) c |= was[v[e]]; if (c) for (int e = 0; e < k; e++) bare_v[v[e]] = 1; } bd_free(was); }
+    for (int f = 0; f < o->nf; f++) if (cov[f]) { const int *v = o->f + 4 * f, k = v[3] >= 0 ? 4 : 3; int c = 0; for (int e = 0; e < k; e++) c |= bare_v[v[e]]; if (!c) seen[f] = 0; }
+    bd_free(n); bd_free(bare_v); bd_free(cov); bd_free(by);
 }
 /* roupa: o que sobra de pele em ilhas soltas (menos de 40 faces) some */
 static void hp_islands(const HbObj *o, char *kp) {
@@ -137,15 +144,15 @@ static BdGlb *hp_person(HwAsk *q, uint32_t seed, long max, int texture, int guid
     { HbImg *im = hb_img(ma.tx[0], tex); hp_tone(im, h->skin); if (hw_is(q, "hair", "none")) hp_bald(im, h->base); im->alpha = 0; const int a = hm_png(g, im, t); bd_free(im->px); char *kp = BD_NEW(char, h->base->nf); for (int f = 0; f < h->base->nf; f++) { kp[f] = 1; for (int e = 0; e < 4; e++) if (h->base->f[4 * f + e] >= 0 && hide[h->base->f[4 * f + e]]) kp[f] = 0; }
       if (wear && wear->n) hp_islands(h->base, kp);
       { int row[350], nt = 0, cap = 0; for (int i = 0; i < np; i++) cap += 2 * O[i]->nf; for (int i = 0; i < suit->n; i++) if (suit->d[i].m) cap += suit->d[i].m->nt; HpTri *T = BD_NEW(HpTri, cap + 1); for (int i = 0; i < 350; i++) row[i] = -1;
-        for (int i = 0; i < np; i++) if (!strcmp(P[i].dir, "clothes") && strncmp(P[i].id, "shoes", 5)) for (int f = 0; f < O[i]->nf; f++) if (keep[i][f]) { const int *v = O[i]->f + 4 * f; for (int e = 1; e < 3; e++) if (v[e + 1] >= 0) { HpTri *z = T + nt; z->a = V[i][v[0]]; z->e1 = bv_sub(V[i][v[e]], z->a); z->e2 = bv_sub(V[i][v[e + 1]], z->a); const int r = (int)floor((z->a.y + (z->e1.y + z->e2.y) / 3) * 100 + 50); if (r < 0 || r >= 350) continue; z->next = row[r]; row[r] = nt++; } }
-        for (int i = 0; i < suit->n; i++) if (suit->d[i].m) { const WrMesh *m = suit->d[i].m; for (int f = 0; f < m->nt; f++) { const int *v = m->t + 3 * f; HpTri *z = T + nt; z->a = m->p[v[0]]; z->e1 = bv_sub(m->p[v[1]], z->a); z->e2 = bv_sub(m->p[v[2]], z->a); const int r = (int)floor((z->a.y + (z->e1.y + z->e2.y) / 3) * 100 + 50); if (r < 0 || r >= 350) continue; z->next = row[r]; row[r] = nt++; } }
-        if (nt) hp_tuck(h->base, h->p, kp, T, row); bd_free(T); }
+        for (int i = 0; i < np; i++) if (!strcmp(P[i].dir, "clothes") && strncmp(P[i].id, "shoes", 5)) for (int f = 0; f < O[i]->nf; f++) if (keep[i][f]) { const int *v = O[i]->f + 4 * f; for (int e = 1; e < 3; e++) if (v[e + 1] >= 0) nt += hp_tri(T, nt, row, V[i][v[0]], V[i][v[e]], V[i][v[e + 1]]); }
+        for (int i = 0; i < suit->n; i++) if (suit->d[i].m) { const WrMesh *m = suit->d[i].m; for (int f = 0; f < m->nt; f++) nt += hp_tri(T, nt, row, m->p[m->t[3 * f]], m->p[m->t[3 * f + 1]], m->p[m->t[3 * f + 2]]); }
+        if (nt) hp_tuck(h->base, h->p, kp, T, row, bare || (wear && wear->n) ? split : -9); bd_free(T); }
       int *j4 = BD_NEW(int, 4 * nv); double *w4 = BD_NEW(double, 4 * nv), acc[64]; for (int v = 0; v < nv; v++) { memset(acc, 0, sizeof acc); for (int e = 0; e < BD_K; e++) acc[J[v * BD_K + e]] += W[v * BD_K + e]; hu_four(acc, nb, j4 + 4 * v, w4 + 4 * v); } M[nm] = hm_build("body", h->base, h->p, kp, NULL, j4, w4, key); M[nm++]->matbase = hp_mat(g, "skin", .55, a, -1, -1, 0);
       if (guides && !hw_is(q, "beard", "none")) {      /* guia da barba: a propria pele, com densidade e regiao no lugar do UV */
           HbObj c = *h->base; char *kb = BD_NEW(char, c.nf); double *dn = BD_NEW(double, 2 * nv); for (int v = 0; v < nv; v++) dn[2 * v] = hp_beard(c.p[v], dn + 2 * v + 1); for (int f = 0; f < c.nf; f++) { double m = 0; for (int e = 0; e < 4; e++) if (c.f[4 * f + e] >= 0) m = fmax(m, dn[2 * c.f[4 * f + e]]); kb[f] = kp[f] && m > .01; } c.uv = dn; c.fu = c.f; c.nuv = nv;
           M[nm] = hm_build("beard", &c, h->p, kb, NULL, j4, w4, key); if (M[nm]->nt) M[nm++]->matbase = hp_mat(g, "beard", .8, -1, -1, -1, 0); } }
     for (int i = 0; i < np; i++) {
-        const char *d = P[i].dir; const int cl = !strcmp(d, "clothes"), eye = !strcmp(d, "eyes"), too = !strcmp(d, "teeth"), hr = !cl && !eye && !too, shoe = cl && !strncmp(P[i].id, "shoes", 5); int *j4; double *w4; hm_follow(F[i], J, W, nb, &j4, &w4); BdV *kd[HU_NK] = {0}; HbObj *o = O[i]; if (cl && !shoe) hm_ease(o, nb, j4, w4);
+        const char *d = P[i].dir; const int cl = !strcmp(d, "clothes"), eye = !strcmp(d, "eyes"), too = !strcmp(d, "teeth"), hr = !cl && !eye && !too, shoe = cl && !strncmp(P[i].id, "shoes", 5); int *j4; double *w4; hm_follow(F[i], J, W, nb, &j4, &w4); BdV *kd[HU_NK] = {0}; HbObj *o = O[i]; if (cl && !shoe) { BdV pit[2] = {{9, 9, 9}, {9, 9, 9}}; for (int k = 0; k < nb; k++) for (int e = 0; e < 2; e++) if (!strcmp(B[k].name, e ? "upper_arm_R" : "upper_arm_L")) pit[e] = bv(B[k].m.m[3], B[k].m.m[7], B[k].m.m[11]); hm_ease(o, V[i], pit, .23 * split, nb, j4, w4); }
         if (hr) for (int k = 0; k < HU_NK; k++) { kd[k] = BD_NEW(BdV, o->n); hb_place(F[i], key[k], kd[k], 1); }
         if (too) { double *w = hp_jaw(o, V[i]), zm = -9; BdV *x = kd[HU_JAW] = BD_NEW(BdV, o->n); hb_place(F[i], key[HU_JAW], x, 1); for (int k = 0; k < o->n; k++) zm = fmax(zm, V[i][k].z); for (int k = 0; k < o->n; k++) x[k] = bv(-.16 * V[i][k].x * w[k] * bd_clamp((zm - V[i][k].z) / .012, 0, 1), x[k].y * w[k] * .85, x[k].z * w[k] * .9); }      /* a bochecha estica por cima dos molares */
         char mt[1600]; if (eye) { char e[24]; hp_guess_eyes(h, e, sizeof e); snprintf(mt, sizeof mt, "%s/eyes/materials/%s.mhmat", g_hb.pack, e); if (access(mt, R_OK)) snprintf(mt, sizeof mt, "%s/eyes/materials/brown.mhmat", g_hb.pack); } else snprintf(mt, sizeof mt, "%s/%s/%s/%s", g_hb.pack, d, P[i].id, F[i]->mat); hb_mat(mt, &ma); if (!ma.tx[0][0]) bd_fail(g_hb_fix, "the colors of %s are missing", P[i].id);
