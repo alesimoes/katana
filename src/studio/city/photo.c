@@ -1,52 +1,52 @@
 /* ---------- studio/city/photo.c: fotografa a cidade pronta ----------
  * Le o proprio .glb gravado (com as texturas, as cores e os modelos repetidos por referencia) e o fotografa pelo tracado de caminhos de studio/tech:
- * sol, ceu com nuvens, sombra e luz que rebate. A foto mostra o que esta no arquivo. Prefixo cp_. */
-typedef struct { int w[12], h[12], nl; uint8_t *px[12]; } CpTex;
-typedef struct { float base[3], metal, rough, ns; int col, mr, nr, glass, leaf, water; } CpMat;
-static struct { CpTex *tx; int ntx; CpMat *m; int nm; uint16_t (*c)[3]; const TqMesh *g; float pix; } g_cph;
-static TqV cp_texel(const CpTex *t, int l, float u, float v, int lin) {
+ * sol, ceu com nuvens, sombra e luz que rebate. A foto mostra o que esta no arquivo. Prefixo cph_. */
+typedef struct { int w[12], h[12], nl; uint8_t *px[12]; } CphTex;
+typedef struct { float base[3], metal, rough, ns; int col, mr, nr, glass, leaf, water; } CphMat;
+static struct { CphTex *tx; int ntx; CphMat *m; int nm; uint16_t (*c)[3]; const TqMesh *g; float pix; } g_cph;
+static TqV cph_texel(const CphTex *t, int l, float u, float v, int lin) {
     const int w = t->w[l], h = t->h[l]; u = (u - floorf(u)) * w - .5f; v = (v - floorf(v)) * h - .5f; const int x = (int)floorf(u), y = (int)floorf(v); const float fx = u - x, fy = v - y; TqV c = {0};
     for (int k = 0; k < 4; k++) { const int X = ((x + (k & 1)) % w + w) % w, Y = ((y + (k >> 1)) % h + h) % h; const uint8_t *q = t->px[l] + 3 * ((size_t)Y * w + X); const TqV e = tq_v(q[0] / 255.f, q[1] / 255.f, q[2] / 255.f); c = tq_mad(c, lin ? e : tq_vlinear(e), (k & 1 ? fx : 1 - fx) * (k >> 1 ? fy : 1 - fy)); }
     return c;
 }
-static TqV cp_sample(int ti, const TqPoint *p, int lin) {
-    const CpTex *t = &g_cph.tx[ti]; const float per = tq_len(p->dpdu), f = log2f(fmaxf(1e-6f, p->t * g_cph.pix * t->w[0] / fmaxf(per, 1e-3f))) + .35f; const int a = (int)tq_clamp(floorf(f), 0, t->nl - 1), b = a + 1 < t->nl ? a + 1 : a;
-    const TqV x = cp_texel(t, a, p->uv[0], p->uv[1], lin); if (f <= 0 || a == b) return x;
-    return tq_mix(x, cp_texel(t, b, p->uv[0], p->uv[1], lin), f - floorf(f));
+static TqV cph_sample(int ti, const TqPoint *p, int lin) {
+    const CphTex *t = &g_cph.tx[ti]; const float per = tq_len(p->dpdu), f = log2f(fmaxf(1e-6f, p->t * g_cph.pix * t->w[0] / fmaxf(per, 1e-3f))) + .35f; const int a = (int)tq_clamp(floorf(f), 0, t->nl - 1), b = a + 1 < t->nl ? a + 1 : a;
+    const TqV x = cph_texel(t, a, p->uv[0], p->uv[1], lin); if (f <= 0 || a == b) return x;
+    return tq_mix(x, cph_texel(t, b, p->uv[0], p->uv[1], lin), f - floorf(f));
 }
-static void cp_shade(const TqMat *m, const TqPoint *p, TqSurf *s) {
-    const CpMat *q = &g_cph.m[(int)m->a[0]]; const TqMesh *g = g_cph.g; const int *t = g->t[p->id]; const float w[3] = {1 - p->u - p->v, p->u, p->v}; TqV c = {0}; for (int k = 0; k < 3; k++) c = tq_mad(c, tq_v(g_cph.c[t[k]][0], g_cph.c[t[k]][1], g_cph.c[t[k]][2]), w[k] / 16384.f);
+static void cph_shade(const TqMat *m, const TqPoint *p, TqSurf *s) {
+    const CphMat *q = &g_cph.m[(int)m->a[0]]; const TqMesh *g = g_cph.g; const int *t = g->t[p->id]; const float w[3] = {1 - p->u - p->v, p->u, p->v}; TqV c = {0}; for (int k = 0; k < 3; k++) c = tq_mad(c, tq_v(g_cph.c[t[k]][0], g_cph.c[t[k]][1], g_cph.c[t[k]][2]), w[k] / 16384.f);
     s->base = tq_had(tq_v(q->base[0], q->base[1], q->base[2]), c); s->metal = q->metal; s->rough = q->rough;
-    if (q->col >= 0) s->base = tq_had(s->base, cp_sample(q->col, p, 0));
-    if (q->mr >= 0) { const TqV r = cp_sample(q->mr, p, 1); s->rough *= r.y; s->metal *= r.z; }
+    if (q->col >= 0) s->base = tq_had(s->base, cph_sample(q->col, p, 0));
+    if (q->mr >= 0) { const TqV r = cph_sample(q->mr, p, 1); s->rough *= r.y; s->metal *= r.z; }
     if (q->nr >= 0) {
-        const TqV e = cp_sample(q->nr, p, 1), a = g->p[t[0]], d1 = tq_sub(g->p[t[1]], a), d2 = tq_sub(g->p[t[2]], a); const float u1 = g->uv[t[1]][0] - g->uv[t[0]][0], v1 = g->uv[t[1]][1] - g->uv[t[0]][1], u2 = g->uv[t[2]][0] - g->uv[t[0]][0], v2 = g->uv[t[2]][1] - g->uv[t[0]][1], det = u1 * v2 - u2 * v1;
+        const TqV e = cph_sample(q->nr, p, 1), a = g->p[t[0]], d1 = tq_sub(g->p[t[1]], a), d2 = tq_sub(g->p[t[2]], a); const float u1 = g->uv[t[1]][0] - g->uv[t[0]][0], v1 = g->uv[t[1]][1] - g->uv[t[0]][1], u2 = g->uv[t[2]][0] - g->uv[t[0]][0], v2 = g->uv[t[2]][1] - g->uv[t[0]][1], det = u1 * v2 - u2 * v1;
         if (fabsf(det) > 1e-14f) { const TqV pv = tq_mul(tq_sub(tq_mul(d2, u1), tq_mul(d1, u2)), 1 / det); TqV T = tq_norm(tq_mad(p->dpdu, s->n, -tq_dot(p->dpdu, s->n))), B = tq_cross(s->n, T); if (tq_dot(B, pv) < 0) B = tq_mul(B, -1); s->n = tq_norm(tq_add(tq_add(tq_mul(T, (e.x * 2 - 1) * q->ns), tq_mul(B, -(e.y * 2 - 1) * q->ns)), tq_mul(s->n, fmaxf(.05f, e.z * 2 - 1)))); }
     }
     s->rough = fmaxf(s->rough, .04f); if (q->glass) { s->base = tq_v(.86f, .9f, .89f); s->rough = .02f; s->metal = 0; s->trans = .92f; s->thin = 1; s->ior = 1.5f; }
     if (q->water) { s->base = tq_v(.02f, .05f, .045f); s->rough = .06f; s->n = tq_norm(tq_v(.05f * tq_fbm(tq_mul(p->p, 1.3f), 3), 1, .05f * tq_fbm(tq_mul(tq_add(p->p, tq_g(9)), 1.3f), 3))); }
     s->coat_n = s->n;
 }
-static int cp_texture(const MtlGlb *g, int ti) {      /* textura do arquivo -> niveis; cada imagem uma vez */
+static int cph_texture(const MtlGlb *g, int ti) {      /* textura do arquivo -> niveis; cada imagem uma vez */
     const MtlJ *im = mtl_jat(mtl_jget(g->j, "images"), (int)mtl_jnum(mtl_jat(mtl_jget(g->j, "textures"), ti), "source", -1)), *bv = im ? mtl_jat(mtl_jget(g->j, "bufferViews"), (int)mtl_jnum(im, "bufferView", -1)) : NULL; if (!bv) return -1;
     const size_t off = (size_t)mtl_jnum(bv, "byteOffset", 0), n = (size_t)mtl_jnum(bv, "byteLength", 0); if (off + n > g->bin.n) return -1;
     Img im2; char e[200]; memset(&im2, 0, sizeof im2); if (!img_decode(g->bin.p + off, n, &im2, 0, e, sizeof e)) return -1;
-    g_cph.tx = tq_grow(g_cph.tx, (size_t)g_cph.ntx + 1, sizeof *g_cph.tx); CpTex *t = &g_cph.tx[g_cph.ntx]; memset(t, 0, sizeof *t); t->w[0] = im2.w; t->h[0] = im2.h; t->px[0] = im2.rgb; t->nl = 1; free(im2.alpha);
+    g_cph.tx = tq_grow(g_cph.tx, (size_t)g_cph.ntx + 1, sizeof *g_cph.tx); CphTex *t = &g_cph.tx[g_cph.ntx]; memset(t, 0, sizeof *t); t->w[0] = im2.w; t->h[0] = im2.h; t->px[0] = im2.rgb; t->nl = 1; free(im2.alpha);
     while (t->nl < 12 && t->w[t->nl - 1] > 1 && t->h[t->nl - 1] > 1) { const int l = t->nl, w = t->w[l - 1] / 2, h = t->h[l - 1] / 2, W = t->w[l - 1]; const uint8_t *s = t->px[l - 1]; uint8_t *d = xalloc((size_t)w * h, 3); for (int y = 0; y < h; y++) for (int x = 0; x < w; x++) for (int c = 0; c < 3; c++) { const size_t a = ((size_t)(2 * y) * W + 2 * x) * 3 + (size_t)c; d[((size_t)y * w + x) * 3 + c] = (uint8_t)((s[a] + s[a + 3] + s[a + 3 * (size_t)W] + s[a + 3 * (size_t)W + 3] + 2) / 4); } t->w[l] = w; t->h[l] = h; t->px[l] = d; t->nl++; }
     return g_cph.ntx++;
 }
-static void cp_free(void) { for (int i = 0; i < g_cph.ntx; i++) for (int l = 0; l < g_cph.tx[i].nl; l++) free(g_cph.tx[i].px[l]); free(g_cph.tx); free(g_cph.m); free(g_cph.c); memset(&g_cph, 0, sizeof g_cph); }
-static void cp_mats(const MtlGlb *g) {
+static void cph_free(void) { for (int i = 0; i < g_cph.ntx; i++) for (int l = 0; l < g_cph.tx[i].nl; l++) free(g_cph.tx[i].px[l]); free(g_cph.tx); free(g_cph.m); free(g_cph.c); memset(&g_cph, 0, sizeof g_cph); }
+static void cph_mats(const MtlGlb *g) {
     const MtlJ *ma = mtl_jget(g->j, "materials"); const int n = mtl_jlen(ma), nt = mtl_jlen(mtl_jget(g->j, "textures")); int *seen = xalloc((size_t)nt + 1, sizeof *seen); for (int i = 0; i < nt; i++) seen[i] = -2; g_cph.m = xalloc((size_t)n + 1, sizeof *g_cph.m); g_cph.nm = n + 1;
     int i = 0; for (const MtlJ *m = ma ? ma->c : NULL; m; m = m->next, i++) {
-        CpMat *q = &g_cph.m[i]; const MtlJ *p = mtl_jget(m, "pbrMetallicRoughness"), *b = mtl_jget(p, "baseColorFactor"); for (int k = 0; k < 3; k++) q->base[k] = (float)mtl_jval(mtl_jat(b, k), 1); q->metal = (float)mtl_jnum(p, "metallicFactor", 1); q->rough = (float)mtl_jnum(p, "roughnessFactor", 1); q->ns = (float)mtl_jnum(mtl_jget(m, "normalTexture"), "scale", 1);
-        int *to[3] = {&q->col, &q->mr, &q->nr}; const MtlJ *tx[3] = {mtl_jget(p, "baseColorTexture"), mtl_jget(p, "metallicRoughnessTexture"), mtl_jget(m, "normalTexture")}; for (int k = 0; k < 3; k++) { *to[k] = -1; const int t = (int)mtl_jnum(tx[k], "index", -1); if (t < 0 || t >= nt) continue; if (seen[t] == -2) seen[t] = cp_texture(g, t); *to[k] = seen[t]; }
+        CphMat *q = &g_cph.m[i]; const MtlJ *p = mtl_jget(m, "pbrMetallicRoughness"), *b = mtl_jget(p, "baseColorFactor"); for (int k = 0; k < 3; k++) q->base[k] = (float)mtl_jval(mtl_jat(b, k), 1); q->metal = (float)mtl_jnum(p, "metallicFactor", 1); q->rough = (float)mtl_jnum(p, "roughnessFactor", 1); q->ns = (float)mtl_jnum(mtl_jget(m, "normalTexture"), "scale", 1);
+        int *to[3] = {&q->col, &q->mr, &q->nr}; const MtlJ *tx[3] = {mtl_jget(p, "baseColorTexture"), mtl_jget(p, "metallicRoughnessTexture"), mtl_jget(m, "normalTexture")}; for (int k = 0; k < 3; k++) { *to[k] = -1; const int t = (int)mtl_jnum(tx[k], "index", -1); if (t < 0 || t >= nt) continue; if (seen[t] == -2) seen[t] = cph_texture(g, t); *to[k] = seen[t]; }
         const MtlJ *nm = mtl_jget(m, "name"); q->glass = nm && mtl_streq(nm, "glass"); q->water = nm && mtl_streq(nm, "water"); q->leaf = nm && (mtl_streq(nm, "foliage") || mtl_streq(nm, "foliage_light") || mtl_streq(nm, "needles") || mtl_streq(nm, "palm_leaf"));
     }
-    g_cph.m[n] = (CpMat){{.6f, .6f, .6f}, 0, .8f, 1, -1, -1, -1, 0, 0, 0}; free(seen);
+    g_cph.m[n] = (CphMat){{.6f, .6f, .6f}, 0, .8f, 1, -1, -1, -1, 0, 0, 0}; free(seen);
 }
-typedef struct { TqMesh m; int cv, ct; } CpFlat;
-static void cp_prim(CpFlat *o, const MtlGlb *g, const MtlJ *p, const WdM *w, double dist) {
+typedef struct { TqMesh m; int cv, ct; } CphFlat;
+static void cph_prim(CphFlat *o, const MtlGlb *g, const MtlJ *p, const WdM *w, double dist) {
     const MtlJ *at = mtl_jget(p, "attributes"); const int ip = (int)mtl_jnum(at, "POSITION", -1), in = (int)mtl_jnum(at, "NORMAL", -1), iu = (int)mtl_jnum(at, "TEXCOORD_0", -1), ic = (int)mtl_jnum(at, "COLOR_0", -1), ix = (int)mtl_jnum(p, "indices", -1); MtlAcc P, N, U, C, I; int mi = (int)mtl_jnum(p, "material", -1); if (mi < 0 || mi >= g_cph.nm) mi = g_cph.nm - 1;
     if (ip < 0 || in < 0 || !mtl_acc_get(g, ip, &P) || !mtl_acc_get(g, in, &N) || (ix >= 0 && !mtl_acc_get(g, ix, &I)) || P.ct != 5126 || N.ct != 5126) return;
     if (ix < 0) { memset(&I, 0, sizeof I); I.n = P.n / 3 * 3; }      /* sem indices: cada tres vertices, um triangulo */
@@ -65,12 +65,12 @@ static void cp_prim(CpFlat *o, const MtlGlb *g, const MtlJ *p, const WdM *w, dou
     for (int i = 0; i < nt; i++) { for (int k = 0; k < 3; k++) { static const int Q[6] = {0, 1, 2, 0, 2, 3}; o->m.t[t0 + i][k] = v0 + (ix < 0 ? i * 3 + k : st == 1 ? (int)mtl_idx(&I, i * 3 + k) : i / 2 * 4 + Q[i % 2 * 3 + k]); if (o->m.t[t0 + i][k] >= v0 + nv || o->m.t[t0 + i][k] < v0) o->m.t[t0 + i][k] = v0; } o->m.m[t0 + i] = (uint16_t)mi; }
     o->m.nv += nv; o->m.nt += nt;
 }
-static void cp_walk(CpFlat *o, const MtlGlb *g, const MtlJ *const *nd, int nn, int i, WdM up, int depth, TqV eye) {
+static void cph_walk(CphFlat *o, const MtlGlb *g, const MtlJ *const *nd, int nn, int i, WdM up, int depth, TqV eye) {
     if (i < 0 || i >= nn || depth > 32) return;
-    const WdM l = wd_node(nd[i]); const WdM w = wd_mul(&up, &l); const int me = (int)mtl_jnum(nd[i], "mesh", -1); const double D = mtl_jget(nd[i], "matrix") ? hypot(w.m[12] - eye.x, w.m[14] - eye.z) : 0; if (me >= 0 && D < 420) MTL_FOR(p, mtl_jat(mtl_jget(g->j, "meshes"), me), "primitives") cp_prim(o, g, p, &w, D);
-    MTL_FOR(c, nd[i], "children") cp_walk(o, g, nd, nn, (int)mtl_jval(c, -1), w, depth + 1, eye);
+    const WdM l = wd_node(nd[i]); const WdM w = wd_mul(&up, &l); const int me = (int)mtl_jnum(nd[i], "mesh", -1); const double D = mtl_jget(nd[i], "matrix") ? hypot(w.m[12] - eye.x, w.m[14] - eye.z) : 0; if (me >= 0 && D < 420) MTL_FOR(p, mtl_jat(mtl_jget(g->j, "meshes"), me), "primitives") cph_prim(o, g, p, &w, D);
+    MTL_FOR(c, nd[i], "children") cph_walk(o, g, nd, nn, (int)mtl_jval(c, -1), w, depth + 1, eye);
 }
-static void cp_sky(TqScene *s, float el, float az, float cloud) {      /* o ceu de studio/tech mais nuvens de tempo bom; a energia do sol nao muda */
+static void cph_sky(TqScene *s, float el, float az, float cloud) {      /* o ceu de studio/tech mais nuvens de tempo bom; a energia do sol nao muda */
     tq_env_sky(s, el, az, 1.6f, 1, .45f); TqEnv o = s->env, *e = &s->env; memset(e, 0, sizeof *e); e->w = 1536; e->h = 768; e->c = xalloc((size_t)e->w * e->h, sizeof(TqV)); const TqV sd = s->sun_d; const float up = tq_lum(tq_env_at(&o, tq_v(0, 1, 0)));
     for (int i = 0; i < e->w * e->h; i++) {
         const TqV d = tq_env_dir(e, (float)(i % e->w) + .5f, (float)(i / e->w) + .5f); TqV c = tq_env_at(&o, d.y < .012f ? tq_norm(tq_v(d.x, .012f, d.z)) : d); if (d.y < 0) c = tq_mul(c, tq_lerp(1, .3f, tq_step(-.05f, -.5f, d.y)));      /* o mapa acaba: dali em diante, bruma */
@@ -80,13 +80,13 @@ static void cp_sky(TqScene *s, float el, float az, float cloud) {      /* o ceu 
     tq_env_done(e); free(o.c); free(o.cdf); free(o.row);
 }
 /* eye at: metros, no sistema do arquivo. 1 = gravou */
-static int cp_photo(const MtlGlb *g, TqV eye, TqV at, float fov, int w, int h, int spp, float sun_el, float sun_az, float exposure, const char *out) {
+static int cph_photo(const MtlGlb *g, TqV eye, TqV at, float fov, int w, int h, int spp, float sun_el, float sun_az, float exposure, const char *out) {
     const MtlJ *ns = mtl_jget(g->j, "nodes"), *sc = mtl_jat(mtl_jget(g->j, "scenes"), (int)mtl_jnum(g->j, "scene", 0)); const int nn = mtl_jlen(ns); const MtlJ **nd = xalloc((size_t)nn + 1, sizeof *nd); { int i = 0; for (const MtlJ *n = ns ? ns->c : NULL; n; n = n->next) nd[i++] = n; }
-    CpFlat o; memset(&o, 0, sizeof o); if (!g_cph.m) cp_mats(g);
-    MTL_FOR(c, sc, "nodes") cp_walk(&o, g, nd, nn, (int)mtl_jval(c, -1), WD_ID, 0, eye);
+    CphFlat o; memset(&o, 0, sizeof o); if (!g_cph.m) cph_mats(g);
+    MTL_FOR(c, sc, "nodes") cph_walk(&o, g, nd, nn, (int)mtl_jval(c, -1), WD_ID, 0, eye);
     free(nd); if (!o.m.nt) { tq_mesh_free(&o.m); return 0; }
-    TqScene S; tq_scene_init(&S); o.m.k = xalloc((size_t)o.m.nv + 1, 4); S.mesh = o.m; for (int i = 0; i < g_cph.nm; i++) { TqMat q = {0}; q.fn = cp_shade; q.ior = 1.5f; q.rough = .6f; q.a[0] = (float)i; tq_scene_mat(&S, &q); }
-    cp_sky(&S, sun_el, sun_az, .5f); const TqCam cam = tq_camera(eye, at, fov, w, h); g_cph.g = &S.mesh; g_cph.pix = 1 / cam.k; S.clamp = 5; S.depth = 7; TqImg m = tq_img(w, h); tq_draw(&S, &cam, &m, spp);
+    TqScene S; tq_scene_init(&S); o.m.k = xalloc((size_t)o.m.nv + 1, 4); S.mesh = o.m; for (int i = 0; i < g_cph.nm; i++) { TqMat q = {0}; q.fn = cph_shade; q.ior = 1.5f; q.rough = .6f; q.a[0] = (float)i; tq_scene_mat(&S, &q); }
+    cph_sky(&S, sun_el, sun_az, .5f); const TqCam cam = tq_camera(eye, at, fov, w, h); g_cph.g = &S.mesh; g_cph.pix = 1 / cam.k; S.clamp = 5; S.depth = 7; TqImg m = tq_img(w, h); tq_draw(&S, &cam, &m, spp);
     for (int i = 0; i < w * h; i++) if (m.z[i] < TQ_BIG) { const float f = m.a[i] * (1 - expf(-m.z[i] / 2600.f)); m.c[i] = tq_mix(m.c[i], tq_v(.30f, .36f, .44f), f * .6f); }      /* ar entre a camera e o longe */
     const int ok = tq_img_png(&m, out, exposure, 1); tq_img_free(&m); tq_scene_free(&S); free(g_cph.c); g_cph.c = NULL; return ok;
 }

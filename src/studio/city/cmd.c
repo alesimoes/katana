@@ -7,12 +7,12 @@ static int g_cf_talk;      /* 1: uma linha por etapa na saida padrao */
 #define CF_STEP(...) do { if (g_cf_talk) cf_step(__VA_ARGS__); } while (0)
 
 /* ---- previas: escolhe sozinho de onde olhar ---- */
-typedef struct { TqV eye, at; float fov, sun; double score; char what[160]; } CpView;
-static int cp_views(const MtlGlb *g, CpView *v, int want) {
+typedef struct { TqV eye, at; float fov, sun; double score; char what[160]; } CphView;
+static int cph_views(const MtlGlb *g, CphView *v, int want) {
     const MtlJ *mp = mtl_jget(mtl_jget(g->j, "extras"), "map"), *bs = mtl_jget(mp, "buildings"); int nb = 0, n = 0; double (*b)[4] = mtl_alloc((size_t)(mtl_jlen(bs) + 1) * sizeof *b);
     for (const MtlJ *q = bs ? bs->c : NULL; q; q = q->next) { const MtlJ *a = mtl_jget(q, "at"); b[nb][0] = mtl_jval(mtl_jat(a, 0), 0); b[nb][1] = mtl_jval(mtl_jat(a, 2), 0); b[nb][2] = mtl_jnum(q, "height", 4); b[nb++][3] = mtl_jget(q, "way") || mtl_jget(q, "relation"); }
     for (int k = 0; k < want; k++) {
-        CpView best; memset(&best, 0, sizeof best); best.score = -1;
+        CphView best; memset(&best, 0, sizeof best); best.score = -1;
         MTL_FOR(s, mp, "streets") {
             static const char *const NO[] = {"footway", "steps", "path", "service", "track", "motorway", "cycleway", "corridor", "motorway_link", "trunk"};
             const MtlJ *ln = mtl_jget(s, "line"), *cl = mtl_jget(s, "class"), *br = mtl_jget(s, "bridge"); int m = 0, no = 0; double p[600][3]; for (const MtlJ *q = ln ? ln->c : NULL; q && m < 600; q = q->next) { p[m][0] = mtl_jval(q, 0); q = q->next; if (!q) break; p[m][1] = mtl_jval(q, 0); q = q->next; if (!q) break; p[m++][2] = mtl_jval(q, 0); }
@@ -36,22 +36,22 @@ static int cp_views(const MtlGlb *g, CpView *v, int want) {
     return n;
 }
 /* do alto, de lado: cabe o lugar inteiro */
-static int cp_above(const MtlGlb *g, CpView *o) {
+static int cph_above(const MtlGlb *g, CphView *o) {
     double lo[2] = {1e9, 1e9}, hi[2] = {-1e9, -1e9}, y = 0; int c = 0; MTL_FOR(q, mtl_jget(mtl_jget(g->j, "extras"), "map"), "buildings") { const MtlJ *a = mtl_jget(q, "at"); const double x = mtl_jval(mtl_jat(a, 0), 0), z = mtl_jval(mtl_jat(a, 2), 0); lo[0] = fmin(lo[0], x); hi[0] = fmax(hi[0], x); lo[1] = fmin(lo[1], z); hi[1] = fmax(hi[1], z); y += mtl_jval(mtl_jat(a, 1), 0); c++; }
     if (!c) return 0;
     const double R = fmin(260, fmax(60, 0.5 * fmax(hi[0] - lo[0], hi[1] - lo[1]))); memset(o, 0, sizeof *o); o->at = tq_v(0, (float)(y / c), 0); o->eye = tq_v((float)(0.55 * R), (float)(y / c + 0.55 * R), (float)(0.95 * R)); o->fov = 46; o->sun = 60; snprintf(o->what, sizeof o->what, "from above"); return 1;
 }
 /* n fotos (a ultima do alto) em base-1.png, base-2.png, ...; devolve quantas gravou */
-static int cp_shots(const char *glb, const char *base, int n, int w, int h, int spp) {
-    pthread_mutex_lock(&g_mtl_mx); static MtlGlb g; static CpView v[9]; volatile int made = 0; memset(&g, 0, sizeof g); g_mtl_jmp_on = 1; if (n > 8) n = 8;
+static int cph_shots(const char *glb, const char *base, int n, int w, int h, int spp) {
+    pthread_mutex_lock(&g_mtl_mx); static MtlGlb g; static CphView v[9]; volatile int made = 0; memset(&g, 0, sizeof g); g_mtl_jmp_on = 1; if (n > 8) n = 8;
     if (!setjmp(g_mtl_jmp) && mtl_glb_read(glb, &g)) {
-        int nv = cp_views(&g, v, n > 1 ? n - 1 : n); if (nv < n) nv += cp_above(&g, &v[nv]);
-        for (int i = 0; i < nv; i++) { char p[1400]; snprintf(p, sizeof p, "%s-%d.png", base, i + 1); CF_STEP("preview %d of %d: %s", i + 1, nv, v[i].what[0] ? v[i].what : "street"); if (cp_photo(&g, v[i].eye, v[i].at, v[i].fov, w, h, spp, 40, v[i].sun, .8f, p)) made++; }
+        int nv = cph_views(&g, v, n > 1 ? n - 1 : n); if (nv < n) nv += cph_above(&g, &v[nv]);
+        for (int i = 0; i < nv; i++) { char p[1400]; snprintf(p, sizeof p, "%s-%d.png", base, i + 1); CF_STEP("preview %d of %d: %s", i + 1, nv, v[i].what[0] ? v[i].what : "street"); if (cph_photo(&g, v[i].eye, v[i].at, v[i].fov, w, h, spp, 40, v[i].sun, .8f, p)) made++; }
     }
     if (!made && g_mtl_err[0]) CF_STEP("no previews: %s", g_mtl_err);
-    g_mtl_jmp_on = 0; cp_free(); cy_free(&g.bin); mtl_drop(); mtl_free_all(); pthread_mutex_unlock(&g_mtl_mx); return made;
+    g_mtl_jmp_on = 0; cph_free(); cy_free(&g.bin); mtl_drop(); mtl_free_all(); pthread_mutex_unlock(&g_mtl_mx); return made;
 }
-static int cp_places(const char *glb, const char *out) {      /* a lista do que tem nome: o que o jogo usa e o que o usuario confere */
+static int cph_places(const char *glb, const char *out) {      /* a lista do que tem nome: o que o jogo usa e o que o usuario confere */
     size_t n; char *s = stu_slurp(glb, &n); if (!s || n < 20) { free(s); return 0; } uint32_t jl; memcpy(&jl, s + 12, 4); if (jl > n - 20) jl = (uint32_t)(n - 20); char e[200]; StJ *j = sj_parse(s + 20, jl, e, sizeof e); free(s); const StJ *p = sj_get(sj_get(sj_get(j, "extras"), "map"), "places"); const int k = (int)sj_len(p); if (p) { StB b = {0}; sj_write(&b, p, 1); stu_save(out, b.p, b.n); free(b.p); } sj_free(j); return k;
 }
 /* o pedido inteiro. 1 = gravou */
@@ -61,7 +61,7 @@ static int cf_tool(const StAsk *ask, StGot *got) {
     char dir[1100], cache[1200], base[1200]; snprintf(dir, sizeof dir, "%.1000s", ask->out); char *sl = strrchr(dir, '/'); if (sl) *sl = 0; else snprintf(dir, sizeof dir, "."); snprintf(base, sizeof base, "%.1100s", ask->out); { char *d = strrchr(base, '.'); if (d && !strchr(d, '/')) *d = 0; }
     int want = (int)sj_d(j, "previews", 0); if (want > 6) want = 6; const char *place = sj_s(j, "place", ""); const StJ *c = sj_get(j, "center");
     if (!sj_get(j, "map") && !place[0] && sj_len(c) != 2) { sj_free(j); snprintf(got->error, sizeof got->error, "place: say which place"); snprintf(got->next, sizeof got->next, "write \"place\":\"<neighbourhood, city, country>\""); return 0; }
-    if (sj_get(j, "map")) { const int ok = ct_city_dress(ask, got); if (ok && want > 0) cp_shots(ask->out, base, want, 1280, 720, 64); sj_free(j); return ok; }
+    if (sj_get(j, "map")) { const int ok = ct_city_dress(ask, got); if (ok && want > 0) cph_shots(ask->out, base, want, 1280, 720, 64); sj_free(j); return ok; }
     { const char *k = sj_s(j, "cache", NULL); if (k && k[0]) snprintf(cache, sizeof cache, "%.1100s", k); else snprintf(cache, sizeof cache, "%s/cache", dir); } { char x[1210]; snprintf(x, sizeof x, "%s/x", cache); mkdir_parents(x); }
     int ok = 0; CfFiles f; memset(&f, 0, sizeof f); g_cf_err[0] = g_cf_next[0] = 0; CfPlace p; memset(&p, 0, sizeof p); double la, lo;
     if (sj_len(c) == 2) { la = sj_at(c, 0)->n; lo = sj_at(c, 1)->n; snprintf(p.name, sizeof p.name, "%.290s", place); } else { CF_STEP("place: %s", place); if (!cf_where(place, cache, &p)) goto end; la = p.lat; lo = p.lon; }
@@ -79,8 +79,8 @@ static int cf_tool(const StAsk *ask, StGot *got) {
         if (!ok) { snprintf(g_cf_err, sizeof g_cf_err, "%s", got->error); snprintf(g_cf_next, sizeof g_cf_next, "%s", got->next); goto end; }
     }
     {
-        char o[1300]; snprintf(o, sizeof o, "%s-places.json", base); const int np = cp_places(ask->out, o); snprintf(o, sizeof o, "%s-credits.txt", base); StB b = {0}; sb_f(&b, "%s\n%.6f, %.6f\n\nShow these credits with the game:\n", p.name, la, lo); sb_add(&b, f.credits.p, f.credits.n); stu_save(o, b.p, b.n); free(b.p); CF_STEP("written: %s-places.json, %s-credits.txt", base, base);
-        const int made = want > 0 ? cp_shots(ask->out, base, want, 1280, 720, 64) : 0; char tail[400]; const char *bn = strrchr(base, '/'); bn = bn ? bn + 1 : base; snprintf(tail, sizeof tail, "\n%.90s; %d named places, %d photos%s; beside the file: %.60s-places.json, %.60s-credits.txt", p.name, np, f.nphoto, f.nrelief ? "" : ", no relief here", bn, bn); if (made) { const size_t k = strlen(tail); snprintf(tail + k, sizeof tail - k, ", %.60s-1.png to -%d.png", bn, made); }
+        char o[1300]; snprintf(o, sizeof o, "%s-places.json", base); const int np = cph_places(ask->out, o); snprintf(o, sizeof o, "%s-credits.txt", base); StB b = {0}; sb_f(&b, "%s\n%.6f, %.6f\n\nShow these credits with the game:\n", p.name, la, lo); sb_add(&b, f.credits.p, f.credits.n); stu_save(o, b.p, b.n); free(b.p); CF_STEP("written: %s-places.json, %s-credits.txt", base, base);
+        const int made = want > 0 ? cph_shots(ask->out, base, want, 1280, 720, 64) : 0; char tail[400]; const char *bn = strrchr(base, '/'); bn = bn ? bn + 1 : base; snprintf(tail, sizeof tail, "\n%.90s; %d named places, %d photos%s; beside the file: %.60s-places.json, %.60s-credits.txt", p.name, np, f.nphoto, f.nrelief ? "" : ", no relief here", bn, bn); if (made) { const size_t k = strlen(tail); snprintf(tail + k, sizeof tail - k, ", %.60s-1.png to -%d.png", bn, made); }
         const size_t r = sizeof got->note - strlen(tail) - 1; if (strlen(got->note) > r) got->note[r] = 0; strcat(got->note, tail);
     }
 end:
@@ -101,8 +101,8 @@ static int cf_cmd(int argc, char **argv) {      /* argv[0] = "city" */
     }
     if (!strcmp(v, "shot")) {
         if (argc < 10) { fputs(H, stdout); return 2; } float q[6]; for (int i = 0; i < 6; i++) q[i] = (float)atof(argv[4 + i]); static MtlGlb m; volatile int ok = 0; pthread_mutex_lock(&g_mtl_mx); g_mtl_jmp_on = 1;
-        if (!setjmp(g_mtl_jmp) && mtl_glb_read(argv[2], &m)) ok = cp_photo(&m, tq_v(q[0], q[1], q[2]), tq_v(q[3], q[4], q[5]), 52, 1280, 720, argc > 11 ? atoi(argv[11]) : 64, 40, argc > 10 ? (float)atof(argv[10]) : 60, .8f, argv[3]);
-        g_mtl_jmp_on = 0; cp_free(); cy_free(&m.bin); if (!ok) printf("error: %s. Next: give a .glb made by katana studio city\n", g_mtl_err[0] ? g_mtl_err : "nothing to photograph"); mtl_drop(); mtl_free_all(); pthread_mutex_unlock(&g_mtl_mx); return !ok;
+        if (!setjmp(g_mtl_jmp) && mtl_glb_read(argv[2], &m)) ok = cph_photo(&m, tq_v(q[0], q[1], q[2]), tq_v(q[3], q[4], q[5]), 52, 1280, 720, argc > 11 ? atoi(argv[11]) : 64, 40, argc > 10 ? (float)atof(argv[10]) : 60, .8f, argv[3]);
+        g_mtl_jmp_on = 0; cph_free(); cy_free(&m.bin); if (!ok) printf("error: %s. Next: give a .glb made by katana studio city\n", g_mtl_err[0] ? g_mtl_err : "nothing to photograph"); mtl_drop(); mtl_free_all(); pthread_mutex_unlock(&g_mtl_mx); return !ok;
     }
     g_cf_talk = 1;
     if (!strcmp(v, "make")) {

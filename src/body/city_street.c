@@ -10,7 +10,7 @@ static int ci_free(double x, double z, double r) {      /* cabe um objeto de rai
 static void ci_take(double x, double z, double r) { *WO_PUSH(g_cu.occ, g_cu.nocc) = (float)x; *WO_PUSH(g_cu.occ, g_cu.nocc) = (float)z; *WO_PUSH(g_cu.occ, g_cu.nocc) = (float)r; }
 static int ci_offroad(double x, double z, double r) { return ci_f(g_cgr.fr, x, z) > r && ci_f(g_cgr.fp, x, z) > r; }
 static int ci_atcross(double x, double z, double r) { for (int i = 0; i < g_cgr.ncr; i++) { const CiCr *c = &g_cgr.cr[i]; const double dx = x - c->x, dz = z - c->z, u = fabs(dx * c->ux + dz * c->uz), v = fabs(dx * c->uz - dz * c->ux); if (u < 2 + r && v < c->hw + 4) return 1; } return 0; }
-static double ci_low(double x, double z, double r) { double y = ci_top(x, z); for (int k = 0; k < 4; k++) y = wo_min(y, ci_top(wo_clamp(x + (k & 1 ? r : -r), -g_cn.X / 2, g_cn.X / 2), wo_clamp(z + (k & 2 ? r : -r), -g_cn.Z / 2, g_cn.Z / 2))); return y; }
+static double ci_lowest(double x, double z, double r) { double y = ci_top(x, z); for (int k = 0; k < 4; k++) y = wo_min(y, ci_top(wo_clamp(x + (k & 1 ? r : -r), -g_cn.X / 2, g_cn.X / 2), wo_clamp(z + (k & 2 ? r : -r), -g_cn.Z / 2, g_cn.Z / 2))); return y; }
 static double ci_toroad(double x, double z, int *st) {      /* giro que olha para a rua mais perto */
     double bd = 1e18, yaw = 0; if (st) *st = -1; CI_NEAR(&g_cn.sb, x, z, k) { const CiSg *s = &g_cn.sg[k]; if (g_cs[g_cn.st[s->st].cls].path) continue; double t; const double d = ci_seg2(x, z, (CiPt){s->x0, s->z0}, (CiPt){s->x1, s->z1}, &t); if (d < bd) { bd = d; yaw = atan2(wo_lerp(s->x0, s->x1, t) - x, wo_lerp(s->z0, s->z1, t) - z); if (st) *st = s->st; } } return yaw;
 }
@@ -66,7 +66,7 @@ static void ci_marks(void) {
 
 /* ---- postes, luz e fios ---- */
 static void ci_pole(double x, double z, double yaw, int lamp) {      /* poste de concreto com cruzeta; yaw olha para a rua */
-    const WoF o = wo_enter(x, ci_low(x, z, 0.15), z, yaw); wu_pole(8.4); wo_b(-0.05, 0.05, 7.05, 7.13, -0.45, 0.45, WM_WOOD, WO_S);
+    const WoF o = wo_enter(x, ci_lowest(x, z, 0.15), z, yaw); wu_pole(8.4); wo_b(-0.05, 0.05, 7.05, 7.13, -0.45, 0.45, WM_WOOD, WO_S);
     for (int k = 0; k < 3; k++) wo_cyl(0, -0.6 + 0.6 * k, 7.82, 7.95, 0.045, 0.8, 8, WM_CERAMIC, WF_DECAL);
     if (lamp) { wo_beam(WP_CYL, wo_v(0, 6.3, 0.08), wo_v(0, 6.9, 1.5), 0.028, 0, WM_METAL, WO_S); wo_b(-0.12, 0.12, 6.86, 6.95, 1.4, 1.95, WM_METAL, WO_S); wo_b(-0.09, 0.09, 6.845, 6.86, 1.5, 1.9, WM_LAMP, WF_DECAL)->faces = WQ_NY; }
     if (wo_mix((uint64_t)(x * 10) * 31 + (uint64_t)(z * 10)) % 7 == 0) { wo_cyl(0.32, 0, 6.0, 6.95, 0.24, 1, 14, WM_GREY, WO_S); wo_b(0.05, 0.3, 6.3, 6.4, -0.04, 0.04, WM_METAL, WO_S); wo_b(0.05, 0.3, 6.7, 6.8, -0.04, 0.04, WM_METAL, WO_S); }      /* transformador */
@@ -87,11 +87,11 @@ static void ci_power(void) {
         for (int k = 0; k < n; k++) { const CiPt a = p[k ? k - 1 : 0], b = p[k + 1 < n ? k + 1 : k]; yw[k] = atan2(b.z - a.z, -(b.x - a.x)); if (cos(ci_toroad(p[k].x, p[k].z, NULL) - yw[k]) < 0) yw[k] += 3.14159265358979; }
         for (int k = 0; k < n; k++) {
             const int in = ci_inbox(p[k].x, p[k].z, -1); const int64_t nd = g_cm.ref[w->r0 + k]; if (!in) continue;
-            const double y = ci_low(p[k].x, p[k].z, 0.15);
+            const double y = ci_lowest(p[k].x, p[k].z, 0.15);
             if (!used[nd]) { used[nd] = 1; g_cu.poles++;
                 if (big) { const WoF o = wo_enter(p[k].x, y - 0.3, p[k].z, yw[k]); wo_entity(); for (int s = 0; s < 4; s++) wo_beam(WP_BOX, wo_v(s & 1 ? 1.8 : -1.8, 0, s & 2 ? 1.8 : -1.8), wo_v(s & 1 ? 0.35 : -0.35, 20, s & 2 ? 0.35 : -0.35), 0.08, 0.08, WM_ZINC, WO_S); for (int q = 0; q < 6; q++) for (int s = 0; s < 4; s++) { const double r0 = 1.8 - 1.45 * q / 6, r1 = 1.8 - 1.45 * (q + 1) / 6, h0 = 20.0 * q / 6, h1 = 20.0 * (q + 1) / 6; const int ax = s & 1, sg = s & 2 ? 1 : -1; wo_beam(WP_BOX, ax ? wo_v(sg * r0, h0, -r0) : wo_v(-r0, h0, sg * r0), ax ? wo_v(sg * r1, h1, r1) : wo_v(r1, h1, sg * r1), 0.04, 0.04, WM_ZINC, WO_S); } for (int q = 0; q < 2; q++) wo_b(-0.1, 0.1, 15.5 + q * 4, 15.7 + q * 4, -4, 4, WM_ZINC, WO_S); wo_leave(o); ci_take(p[k].x, p[k].z, 2.2); }
                 else ci_pole(p[k].x, p[k].z, yw[k], ci_offroad(p[k].x, p[k].z, 0.1)); }
-            if (k + 1 < n && ci_inbox(p[k + 1].x, p[k + 1].z, -1)) { const double y1 = ci_low(p[k + 1].x, p[k + 1].z, 0.15); if (!big) ci_wires(p[k], y, p[k + 1], y1, yw[k], yw[k + 1]); else for (int q = 0; q < 6; q++) { const double o = q % 3 * 3.7 - 3.7, h = q < 3 ? 15.2 : 19.2; wu_wire(wo_v(p[k].x + sin(yw[k]) * o, y + h, p[k].z + cos(yw[k]) * o), wo_v(p[k + 1].x + sin(yw[k + 1]) * o, y1 + h, p[k + 1].z + cos(yw[k + 1]) * o), hypot(p[k].x - p[k + 1].x, p[k].z - p[k + 1].z) * 0.02, 8); } }
+            if (k + 1 < n && ci_inbox(p[k + 1].x, p[k + 1].z, -1)) { const double y1 = ci_lowest(p[k + 1].x, p[k + 1].z, 0.15); if (!big) ci_wires(p[k], y, p[k + 1], y1, yw[k], yw[k + 1]); else for (int q = 0; q < 6; q++) { const double o = q % 3 * 3.7 - 3.7, h = q < 3 ? 15.2 : 19.2; wu_wire(wo_v(p[k].x + sin(yw[k]) * o, y + h, p[k].z + cos(yw[k]) * o), wo_v(p[k + 1].x + sin(yw[k + 1]) * o, y1 + h, p[k + 1].z + cos(yw[k + 1]) * o), hypot(p[k].x - p[k + 1].x, p[k].z - p[k + 1].z) * 0.02, 8); } }
         }
         wo_free(p); wo_free(yw);
     }
@@ -99,7 +99,7 @@ static void ci_power(void) {
         const CiNode *n = &g_cm.nd[i]; if (!n->nt || used[i] || !(ci_is(n->t0, n->nt, "highway", "street_lamp") || ci_is(n->t0, n->nt, "power", "pole"))) continue;
         double x, z; ci_to_m(n->lat, n->lon, &x, &z); if (!ci_inbox(x, z, -1)) continue;
         if (ci_is(n->t0, n->nt, "power", "pole")) { ci_pole(x, z, ci_toroad(x, z, NULL), 1); g_cu.poles++; continue; }
-        const WoF o = wo_enter(x, ci_low(x, z, 0.1), z, ci_toroad(x, z, NULL)); wu_lamp(wo_clamp(ci_len(ci_tag(n->t0, n->nt, "height"), 6), 3, 14), 1); wo_leave(o); ci_take(x, z, 0.3); g_cu.lamps++;
+        const WoF o = wo_enter(x, ci_lowest(x, z, 0.1), z, ci_toroad(x, z, NULL)); wu_lamp(wo_clamp(ci_len(ci_tag(n->t0, n->nt, "height"), 6), 3, 14), 1); wo_leave(o); ci_take(x, z, 0.3); g_cu.lamps++;
     }
     wo_free(used); if (!g_cu.fill || (!g_region->wires && g_cu.lamps > 3)) return;
     const int known = g_cu.nocc; 
@@ -112,7 +112,7 @@ static void ci_power(void) {
                 const CiAt a = ci_along(s, (k + 0.5) * step + (tr + 1) / 2 * (tr & 1 ? 2.2 : -2.2)); const CiPt p = ci_off(a, (sd ? 1 : -1) * (s->hw + 0.42)); if (!ci_offroad(p.x, p.z, 0.28) || ci_atcross(p.x, p.z, 0.4) || !ci_free(p.x, p.z, 0.45)) continue;
                 int near = 0; for (int q = 0; q < known && !near; q += 3) near = hypot(g_cu.occ[q] - p.x, g_cu.occ[q + 1] - p.z) < 24;
                 if (near) { have = 0; break; }
-                const double yaw = atan2(a.x - p.x, a.z - p.z), y = ci_low(p.x, p.z, 0.15); ci_pole(p.x, p.z, yaw, 1); g_cu.gp++; ok = 1;
+                const double yaw = atan2(a.x - p.x, a.z - p.z), y = ci_lowest(p.x, p.z, 0.15); ci_pole(p.x, p.z, yaw, 1); g_cu.gp++; ok = 1;
                 if (have) ci_wires(last, ly, p, y, lw, yaw);
                 for (int q = 0, d = 0; q < g_cb.n && d < 3; q++) { const CiB *b = &g_cb.b[q]; if (b->part || b->kind > CB_SHOP || hypot(b->cx - p.x, b->cz - p.z) > 24 || b->street != i) continue; ci_drop(p, y, b); d++; }
                 last = p; ly = y; lw = yaw; have = 1;
@@ -138,8 +138,8 @@ static void ci_corner_signs(void) {
         for (double r = 4; r < 15 && !ok; r += 0.5) for (int k = 0; k < 24 && !ok; k++) {      /* o ponto livre de calcada mais perto da esquina */
             const double an = 6.2831853 * (k + 0.5) / 24, x = v->x + cos(an) * r, z = v->z + sin(an) * r; if (!ci_inbox(x, z, -1)) continue;
             const double fr = ci_f(g_cgr.fr, x, z); if (fr < 0.4 || fr > 1.1 || !ci_free(x, z, 0.3) || ci_atcross(x, z, 0)) continue;
-            const WoF f = wo_enter(x, ci_low(x, z, 0.1), z, 0); wo_entity(); wo_cyl(0, 0, -0.2, 2.95, 0.03, 1, 10, WM_METAL, WO_S); wo_leave(f); ok = 1; g_cu.signs++; ci_take(x, z, 0.25);
-            const double y0 = ci_low(x, z, 0.1), yb = atan2(d->z - c->z, d->x - c->x), ya = atan2(b->z - a->z, b->x - a->x); ci_plate(wo_frame(g_wo_id, x, y0, z, -ya), 2.65, s->name, x, z); ci_plate(wo_frame(g_wo_id, x, y0, z, -yb), 2.38, o->name, x, z);
+            const WoF f = wo_enter(x, ci_lowest(x, z, 0.1), z, 0); wo_entity(); wo_cyl(0, 0, -0.2, 2.95, 0.03, 1, 10, WM_METAL, WO_S); wo_leave(f); ok = 1; g_cu.signs++; ci_take(x, z, 0.25);
+            const double y0 = ci_lowest(x, z, 0.1), yb = atan2(d->z - c->z, d->x - c->x), ya = atan2(b->z - a->z, b->x - a->x); ci_plate(wo_frame(g_wo_id, x, y0, z, -ya), 2.65, s->name, x, z); ci_plate(wo_frame(g_wo_id, x, y0, z, -yb), 2.38, o->name, x, z);
         }
     }
     wo_free(done);
@@ -162,7 +162,7 @@ static void ci_node_things(void) {      /* sinais, pare, pontos, bancos, lixeira
                     double p = inter ? acc - dir * 8 : acc; for (int t = 0; t < 12 && inter; t++) { const CiPt q = ci_off(ci_along(s, wo_clamp(p, 0, s->len)), (g_cu.lefty ? -1 : 1) * dir * (s->hw + 0.5)); if (ci_f(g_cgr.fr, q.x, q.z) > 0.25 && ci_f(g_cgr.fr, q.x, q.z) < 0.8) break; p -= dir; }      /* mais para tras enquanto a curva da esquina ainda e pista */
                     if (p < 0 || p > s->len) continue;
                     const CiAt a = ci_along(s, p); const double rt = (g_cu.lefty ? -1 : 1) * dir * (s->hw + 0.5); const CiPt q = ci_off(a, rt); if (!ci_inbox(q.x, q.z, -1) || !ci_free(q.x, q.z, 0.2)) continue;
-                    const WoF o = wo_enter(q.x, ci_low(q.x, q.z, 0.1), q.z, atan2(-dir * a.ux, -dir * a.uz)); wo_entity(); const double arm = g_cu.lefty ? -1 : 1;      /* +Z local olha para quem chega; a rua fica do lado +X */
+                    const WoF o = wo_enter(q.x, ci_lowest(q.x, q.z, 0.1), q.z, atan2(-dir * a.ux, -dir * a.uz)); wo_entity(); const double arm = g_cu.lefty ? -1 : 1;      /* +Z local olha para quem chega; a rua fica do lado +X */
                     if (!kind) { wo_cyl(0, 0, -0.2, 5.6, 0.075, 0.8, 12, WM_METAL, WO_S); wo_beam(WP_CYL, wo_v(0, 5.4, 0), wo_v(-arm * wo_min(3.6, s->hw + 0.4), 5.6, 0), 0.05, 0, WM_METAL, WO_S); for (int h = 0; h < 2; h++) { const double cx = h ? -arm * wo_min(3.4, s->hw + 0.2) : 0, y = h ? 4.75 : 2.6, zc = h ? 0 : 0.14; wo_b(cx - 0.16, cx + 0.16, y, y + 0.9, zc - 0.11, zc + 0.08, WM_RUBBER, WO_S); for (int c = 0; c < 3; c++) { WoPart *l = wo_part(WP_CYL, cx, y + 0.75 - 0.29 * c, zc + 0.09, 0.1, 0.012, 0.1, c == 0 ? WM_RED : c == 1 ? WM_OCHRE : WM_PLASTICG, WF_DECAL); wo_axes(l, wo_v(1, 0, 0), wo_v(0, 0, 1), wo_v(0, -1, 0)); l->seg = 14; } } g_cu.signals++; }
                     else { wo_cyl(0, 0, -0.2, 2.55, 0.03, 1, 10, WM_METAL, WO_S); WoPart *l = wo_part(WP_CYL, 0, 2.3, 0.045, 0.38, 0.01, 0.38, WM_WHITE, WO_S); wo_axes(l, wo_v(1, 0, 0), wo_v(0, 0, 1), wo_v(0, -1, 0)); l->seg = kind == 1 ? 8 : 3; WoPart *m = wo_part(WP_CYL, 0, 2.3, 0.056, kind == 1 ? 0.34 : 0.25, 0.006, kind == 1 ? 0.34 : 0.25, kind == 1 ? WM_RED : WM_WHITE, WF_DECAL); wo_axes(m, wo_v(1, 0, 0), wo_v(0, 0, 1), wo_v(0, -1, 0)); m->seg = l->seg; if (kind == 2) l->mat = l->mat2 = WM_RED; const WoF f = g_sc.f; if (kind == 1) ci_sign_text(g_cu.yellow == 2 ? "PARE" : "STOP", f, 0, 2.2, 0.0635, 0.2, 0.52, WM_WHITE, q.x, q.z); g_cu.signs++; }
                     wo_leave(o); ci_take(q.x, q.z, 0.3);
@@ -173,7 +173,7 @@ static void ci_node_things(void) {      /* sinais, pare, pontos, bancos, lixeira
         double Y = 0; int kind = -1; if (IS("natural", "tree")) kind = 0; else if (IS("amenity", "bench")) kind = 1; else if (IS("amenity", "waste_basket|recycling")) kind = 2; else if (IS("emergency", "fire_hydrant")) kind = 3; else if (IS("highway", "bus_stop") || (IS("public_transport", "platform") && !IS("railway", "*"))) kind = 4; else if (IS("barrier", "bollard|block")) kind = 5; else if (IS("amenity", "fountain")) kind = 6; else if (IS("man_made", "water_tower")) kind = 7; else continue;
         if (kind == 4 && st >= 0) { const CiSt *s = &g_cn.st[st]; const double fr = ci_f(g_cgr.fr, x, z); if (fr < 1.0) { const double go = 1.05 - fr; const double cy = cos(yaw), sy = sin(yaw); x -= sy * go; z -= cy * go; (void)s; if (ci_f(g_cgr.fr, x, z) < 0.6) continue; } }      /* ponto marcado na pista vai para a calcada */
         if (!ci_inbox(x, z, -1.5) || !ci_free(x, z, kind == 5 ? 0.1 : 0.25) || (kind != 5 && ci_f(g_cgr.fr, x, z) < 0.15)) continue;
-        Y = ci_low(x, z, 0.3); const WoF o = wo_enter(x, Y, z, yaw);
+        Y = ci_lowest(x, z, 0.3); const WoF o = wo_enter(x, Y, z, yaw);
         switch (kind) {
             case 0: { const char *lt = ci_tag(n->t0, n->nt, "leaf_type"), *ge = ci_tag(n->t0, n->nt, "genus"); const double h = ci_len(ci_tag(n->t0, n->nt, "height"), 0), H = h > 1.5 && h < 60 ? h : wo_r(&r, 5.5, 8.5); const int palm = (ge && strcasestr(ge, "palm")) || (lt && !strcmp(lt, "palm")) || (ci_tag(n->t0, n->nt, "species") && strcasestr(ci_tag(n->t0, n->nt, "species"), "roystonea")); wo_plant(palm ? WT_PALM : lt && !strcmp(lt, "needleleaved") ? WT_PINE : ci_f(g_cgr.fs, x, z) < 1 ? WT_STREET : WT_BROAD, H, &r, g_cu.lod); g_cu.trees++; ci_take(x, z, 0.5); } break;
             case 1: { const double dr = ci_len(ci_tag(n->t0, n->nt, "direction"), -1); if (dr >= 0) { wo_leave(o); wo_enter(x, Y, z, 3.14159265358979 - dr * CI_RAD); } wu_bench(); ci_take(x, z, 0.9); } break;
@@ -265,7 +265,7 @@ static void ci_lots(void) {
 /* ---- plantas, carros, degraus, trilhos ---- */
 static int ci_plant_at(double x, double z, int type, double H, WoRng *r) {
     if (g_cu.left < 300) return 0;
-    const int was = g_sc.np; const WoF o = wo_enter(x, ci_low(x, z, 0.2) - 0.02, z, wo_r(r, 0, 6.28)); wo_plant(type, H, r, g_cu.lod); wo_leave(o); for (int i = was; i < g_sc.np; i++) g_cu.left -= wo_part_tris(&g_sc.p[i]);
+    const int was = g_sc.np; const WoF o = wo_enter(x, ci_lowest(x, z, 0.2) - 0.02, z, wo_r(r, 0, 6.28)); wo_plant(type, H, r, g_cu.lod); wo_leave(o); for (int i = was; i < g_sc.np; i++) g_cu.left -= wo_part_tris(&g_sc.p[i]);
     ci_take(x, z, type == WT_SHRUB ? 0.5 : 0.9); return 1;
 }
 static void ci_plants(void) {
@@ -303,7 +303,7 @@ static void ci_steps_rails(void) {
         } else if (s->cls == CS_RAIL) {
             const int tram = ci_is(g_cm.wy[s->way].t0, g_cm.wy[s->way].nt, "railway", "tram"); wo_entity();
             for (int e = -1; e <= 1; e += 2) for (double at = 0; at < s->len; at += 2) { const CiPt p = ci_off(ci_along(s, at), e * 0.75), q = ci_off(ci_along(s, wo_min(s->len, at + 2)), e * 0.75); if (!ci_inbox(p.x, p.z, 0) || !ci_inbox(q.x, q.z, 0) || hypot(p.x - q.x, p.z - q.z) < 0.05) continue; const double up = tram ? 0.0 : 0.2; wo_beam(WP_BOX, wo_v(p.x, ci_top(p.x, p.z) + up, p.z), wo_v(q.x, ci_top(q.x, q.z) + up, q.z), 0.036, tram ? 0.03 : 0.08, WM_RUST, WO_S); }
-            if (!tram && g_cu.lod) for (double at = 0.3; at < s->len; at += 0.65) { const CiAt p = ci_along(s, at); if (!ci_inbox(p.x, p.z, -1.4)) continue; const WoF o = wo_enter(p.x, ci_low(p.x, p.z, 0.4), p.z, atan2(p.ux, p.uz)); wo_b(-1.25, 1.25, -0.05, 0.12, -0.11, 0.11, WM_CONCRETE, WO_S); wo_leave(o); }
+            if (!tram && g_cu.lod) for (double at = 0.3; at < s->len; at += 0.65) { const CiAt p = ci_along(s, at); if (!ci_inbox(p.x, p.z, -1.4)) continue; const WoF o = wo_enter(p.x, ci_lowest(p.x, p.z, 0.4), p.z, atan2(p.ux, p.uz)); wo_b(-1.25, 1.25, -0.05, 0.12, -0.11, 0.11, WM_CONCRETE, WO_S); wo_leave(o); }
         }
     }
 }
