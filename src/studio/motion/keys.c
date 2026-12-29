@@ -80,13 +80,16 @@ static double mv_curve(const MvK *k, int n, double t, double dur, int loop) {
     const double x = (t - k[i].t) / h, x2 = x * x, x3 = x2 * x; return (2 * x3 - 3 * x2 + 1) * k[i].v + (x3 - 2 * x2 + x) * h * m[0] + (3 * x2 - 2 * x3) * k[i + 1].v + (x3 - x2) * h * m[1];
 }
 /* passada escrita em controles: serve para andar em qualquer direcao, agachado ou armado */
-static void mv_step(const MvMove *m, double u, double *c, double L) {
+static void mv_step(const MvMove *m, double u, double *c, const MvRig *r) {
+    const double L = r->L;
     const double D = m->g.duty, T = m->g.T, tr = m->g.v * T * D / L, dx = sin(m->g.dir * MV_DG), dz = cos(m->g.dir * MV_DG), run = D < 0.5, ph = 2 * SI_PI * u, fw = dz;
     for (int s = 0; s < 2; s++) {
         double t = u + (s ? 0.5 : 0); t -= floor(t); const double sg = s ? -1 : 1, x0 = c[MV_FOOT + 3 * s] * m->g.width, z0 = c[MV_FOOT + 3 * s + 2]; double a, y = 0, p; const double st = run ? 0.42 : 0.5;
         const double hs = (run ? 6 : 20) * fabs(fw), to = run ? 52 : 50 * fabs(fw) + 14 * (1 - fabs(fw)); const double back = fw < -0.3;
         if (t <= D) { const double f = t / D; a = st - f; p = back ? (f < 0.35 ? 38 * (1 - f / 0.35) * (1 - f / 0.35) : f > 0.8 ? -14 * pow((f - 0.8) / 0.2, 2) : 0) : f < 0.18 ? -hs * pow(1 - f / 0.18, 2) : f > 0.55 ? to * pow((f - 0.55) / 0.45, 1.8) : 0; }
         else { const double f = (t - D) / (1 - D), f2 = f * f, f3 = f2 * f, v = -(1 - D) / D; a = (2 * f3 - 3 * f2 + 1) * (st - 1) + (f3 - 2 * f2 + f) * v * 0.7 + (3 * f2 - 2 * f3) * st + (f3 - f2) * v * 0.7; y = m->g.lift * pow(sin(SI_PI * pow(f, run ? 0.75 : 0.85)), 1.3) * (run ? 1.6 : 1); p = back ? -14 + (38 + 14) * f2 * (3 - 2 * f) : f < 0.45 ? to + (4 - to) * pow(f / 0.45, 1.2) : 4 + (-hs - 4) * pow((f - 0.45) / 0.55, 1.5); }
+        if (t > D) {      /* no balanco a sola passa livre do chao, seja qual for a inclinacao do pe */
+            const double f = (t - D) / (1 - D), clr = 0.3 * m->g.lift * L * pow(sin(SI_PI * f), 0.6); const SiQ q = si_qaxis(si_v(1, 0, 0), p * MV_DG); const SiV an = si_qrot(q, si_sub(r->J[r->map[s ? SH_RFOOT : SH_LFOOT]], r->J[r->map[s ? SH_RTOE : SH_LTOE]])); const double b = r->sole[s] + y * L + an.y, low = si_min(b + si_qrot(q, r->heel[s]).y, p > 0 ? r->sole[s] * 0.5 + y * L : b + si_qrot(q, r->tip[s]).y); if (low < clr) y += (clr - low) / L; }
         c[MV_FOOT + 3 * s] = x0 + dx * a * tr; c[MV_FOOT + 3 * s + 1] += y; c[MV_FOOT + 3 * s + 2] = z0 * (fabs(fw) > 0.5 ? 0.6 : 1) + dz * a * tr; c[MV_TURN + 3 * s + 1] += p;
         /* braco contra a perna do mesmo lado */
         if (m->g.arms > 0) { const double q = -cos(2 * SI_PI * (t - (run ? 0.02 : 0))) * fw * m->g.arms - (run ? 12 : 0), el = run ? 92 : 14 + 7 * (1 - cos(2 * SI_PI * t - SI_PI)), r = sqrt(si_max(0.05, 0.5 + 0.5 * cos(el * MV_DG))), an = (q + el * 0.5) * MV_DG; c[MV_HAND + 3 * s] = sg * (run ? 0.06 : 0.15); c[MV_HAND + 3 * s + 1] = -0.985 * r * cos(an); c[MV_HAND + 3 * s + 2] = 0.985 * r * sin(an); if (run) { c[MV_GRIP + s] = 0.7; c[MV_ELBOW + s] = 12; c[MV_PALM + s] = 5; } }
@@ -96,5 +99,5 @@ static void mv_step(const MvMove *m, double u, double *c, double L) {
 }
 /* todos os controles no tempo t */
 static void mv_eval(const MvBook *b, const MvRig *r, const MvMove *m, double t, double *c) {
-    const MvStance *p = mv_stance((MvBook *)b, m->base); memcpy(c, p->c, MV_NC * sizeof *c); if (m->hasgait) mv_step(m, t / m->dur, c, r->L); for (int i = 0; i < MV_NC; i++) if (m->nk[i]) c[i] = mv_curve(m->k[i], m->nk[i], t, m->dur, m->loop);
+    const MvStance *p = mv_stance((MvBook *)b, m->base); memcpy(c, p->c, MV_NC * sizeof *c); if (m->hasgait) mv_step(m, t / m->dur, c, r); for (int i = 0; i < MV_NC; i++) if (m->nk[i]) c[i] = mv_curve(m->k[i], m->nk[i], t, m->dur, m->loop);
 }

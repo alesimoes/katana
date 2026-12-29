@@ -1,4 +1,9 @@
-{
+{"styles": [
+{"name":"boxing","words":"boxe|boxeador|boxeadora|pugilista|soco|socos|boxing|boxer","stance":"guard","walk":"guard_walk","light":["jab","cross","hook","uppercut"],"heavy":["overhand","uppercut"],"air":"","block":"block","dodge":["slip_left","slip_right","dodge_back"]},
+{"name":"kick","words":"chute|chutes|chutador|kickboxing|muay thai|karate|carate|taekwondo|kick","stance":"guard","walk":"guard_walk","light":["front_kick","low_kick","cross","roundhouse"],"heavy":["side_kick","roundhouse"],"air":"flying_kick","block":"block","dodge":["dodge_left","dodge_right","dodge_back"]},
+{"name":"capoeira","words":"capoeira|capoeirista","stance":"ginga","walk":"ginga","light":["half_moon","martelo","sweep"],"heavy":["compasso","armada"],"air":"flying_kick","block":"block","dodge":["au","esquiva","negativa","cocorinha"]},
+{"name":"mix","words":"mistura|misto|mma|vale tudo|briga de rua|briga|lutador|lutadora|mix","stance":"guard","walk":"guard_walk","light":["jab","cross","low_kick","hook"],"heavy":["roundhouse","compasso","side_kick"],"air":"flying_kick","block":"block","dodge":["dodge_left","dodge_right","dodge_back"]}
+],
 "poses": {
 "guard": {"footL":[0.09,0,0.44],"footR":[-0.18,0,-0.20],"turnL":[-12,0,0],"turnR":[-48,20,0],"hip":[-0.02,-0.07,0.06],"pelvis":[-34,4,0],"chest":[-8,9,0],"head":[0,7,0],"freeL":1,"freeR":1,"reachL":[0.13,0.06,0.70],"reachR":[-0.17,0.0,0.40],"elbowL":4,"elbowR":4,"palmL":40,"palmR":25,"gripL":1,"gripR":1},
 "cover": {"from":"guard","+hip.y":-0.04,"reachL":[0.13,0.27,0.40],"reachR":[-0.13,0.27,0.34],"palmL":-15,"palmR":-15,"head":[0,22,0],"+chest.pitch":8},

@@ -1,6 +1,6 @@
 /* ---------- studio/motion/arms.c: as armas como dados (data/motion/weapons.json), a corda que puxa e a arma pronta na mao ---------- */
 #define MV_MAXA 40
-typedef struct { char name[24], words[200], kind[12], with[24], ammo[24], bone[16], clip[13][24], attack[8][24]; int na, own; double damage, guard, shot[5] /* speed gravity drag damage spin */, at[3], tip[3]; MvHold h; } MvArm;
+typedef struct { char name[24], words[200], kind[12], with[24], ammo[24], bone[16], clip[13][24], attack[8][24]; int na, own; char model[300]; double length, damage, guard, shot[5] /* speed gravity drag damage spin */, at[3], tip[3]; MvHold h; } MvArm;
 typedef struct { MvArm a[MV_MAXA]; int n; } MvArms;
 enum { MVA_READY, MVA_WALK, MVA_DRAW, MVA_SHEATHE, MVA_BLOCK, MVA_THROW, MVA_NOCK, MVA_AIM, MVA_HOLD, MVA_SHOOT, MVA_CANCEL, MVA_NC };
 static const char *const MVA_K[] = {"ready", "walk", "draw", "sheathe", "block", "throw", "nock", "aim", "hold", "shoot", "cancel"};
@@ -10,10 +10,10 @@ static int mva_read(MvArms *w, const char *txt, size_t len, int own) {      /* a
     if (l >= 0) for (int q = j.v[l].kid; ok && q >= 0; q = j.v[q].next) {
         char name[24]; mv_cp(name, sizeof name, &j, q, "name", ""); const char *fr = si_jtxt(&j, q, "from", name); const MvArm *z = mva_find(w, fr); MvArm k; if (z) k = *z; else { memset(&k, 0, sizeof k); k.damage = 1; k.h.hand = 1; k.h.hands = 1; k.h.tilt = 10; snprintf(k.kind, sizeof k.kind, "melee"); snprintf(k.bone, sizeof k.bone, "hips"); } if (!name[0]) { ok = si_fail("give \"name\"", "a weapon has no name"); break; } snprintf(k.name, sizeof k.name, "%s", name); k.own = own;
 #define MVA_S(f, key) do { char t_[sizeof k.f]; snprintf(t_, sizeof t_, "%s", k.f); mv_cp(k.f, sizeof k.f, &j, q, key, t_); } while (0)
-        MVA_S(words, "words"); MVA_S(kind, "kind"); MVA_S(with, "with"); MVA_S(ammo, "ammo"); for (int i = 0; i < MVA_NC; i++) MVA_S(clip[i], MVA_K[i]);
+        MVA_S(words, "words"); MVA_S(kind, "kind"); MVA_S(with, "with"); MVA_S(ammo, "ammo"); MVA_S(model, "model"); for (int i = 0; i < MVA_NC; i++) MVA_S(clip[i], MVA_K[i]);
 #undef MVA_S
         if (!strstr("melee shield bow crossbow gun", k.kind)) { ok = si_fail("use melee, shield, bow, crossbow or gun", "%s: \"kind\" is \"%s\"", k.name, k.kind); break; }
-        const char *hd = si_jtxt(&j, q, "hand", k.h.hand ? "R" : "L"); k.h.hand = hd[0] == 'R'; k.h.hands = (int)si_jnum(&j, q, "hands", k.h.hands); k.h.tilt = si_jnum(&j, q, "tilt", k.h.tilt); k.h.second = si_jnum(&j, q, "second", k.h.second); k.damage = si_jnum(&j, q, "damage", k.damage); k.guard = si_jnum(&j, q, "guard", k.guard > 0 ? k.guard : 0.7);
+        const char *hd = si_jtxt(&j, q, "hand", k.h.hand ? "R" : "L"); k.h.hand = hd[0] == 'R'; k.h.hands = (int)si_jnum(&j, q, "hands", k.h.hands); k.h.tilt = si_jnum(&j, q, "tilt", k.h.tilt); k.h.second = si_jnum(&j, q, "second", k.h.second); k.damage = si_jnum(&j, q, "damage", k.damage); k.length = si_jnum(&j, q, "length", k.length > 0 ? k.length : 0.6); k.guard = si_jnum(&j, q, "guard", k.guard > 0 ? k.guard : 0.7);
         k.h.level = !strcmp(k.kind, "gun"); const int st = si_jget(&j, q, "string"), at = si_jget(&j, q, "attacks"), pj = si_jget(&j, q, "projectile"), ho = si_jget(&j, q, "holster"); if (st >= 0) { SiV p[2] = {{0, 0, 0}, {0, 0, 0}}; int n = 0; for (int e = j.v[st].kid; e >= 0 && n < 2; e = j.v[e].next, n++) { double v[3] = {0}; int c = 0; for (int d = j.v[e].kid; d >= 0 && c < 3; d = j.v[d].next) v[c++] = j.v[d].n; p[n] = si_v(v[0], v[1], v[2]); } k.h.n0 = p[0]; k.h.n1 = p[1]; k.h.str = !strcmp(k.kind, "crossbow") ? 2 : 1; }
         if (at >= 0) { k.na = 0; for (int e = j.v[at].kid; e >= 0 && k.na < 8; e = j.v[e].next) if (j.v[e].t == 's') snprintf(k.attack[k.na++], 24, "%s", j.v[e].s); }
         if (pj >= 0) { static const char *const K[] = {"speed", "gravity", "drag", "damage", "spin"}; static const double D[] = {30, 9.8, 0.01, 20, 0}; for (int i = 0; i < 5; i++) k.shot[i] = si_jnum(&j, pj, K[i], k.shot[0] > 0 ? k.shot[i] : D[i]); }

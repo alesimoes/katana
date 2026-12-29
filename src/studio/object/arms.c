@@ -110,7 +110,8 @@ static void ar_shaft(SiModel *m, const ObLook *k, int bolt) {      /* o encaixe 
     for (int i = 0; i < 3; i++) { ArS w[] = {{f0, r, 0, 0}, {f0 + .001, r + .004, .0055, .00045}, {f0 + .010, r + .0062, .0072, .00045}, {(f0 + f1) / 2, r + .0046, .0056, .0004}, {f1 - .006, r + .0012, .0020, .0004}, {f1, r, 0, .0002}}; ar_put(m, k, w, 6, ARM_WEDGE, ARM_FEATHER, 0, 0, si_qaxis(si_v(0, 1, 0), 2 * GEO_PI * i / 3 + (bolt ? 0 : GEO_PI)), O); }
 }
 /* nome da arma -> letra da forma; o taco ja existia (b) */
-static const struct { const char *name; char kind; double size; } AR_KINDS[] = {{"sword", 's', .930}, {"katana", 'n', .969}, {"machete", 'j', .547}, {"knife", 'f', .287}, {"axe", 'x', .690}, {"spear", 'l', 2.022}, {"staff", 't', 1.708}, {"shield", 'e', .62}, {"bow", 'o', 1.491}, {"crossbow", 'q', .725}, {"arrow", 'r', .786}, {"bolt", 'w', .376}, {"bat", 'B', .84}};
+typedef struct { const char *name; char kind; double size; } ArKind;
+static const ArKind AR_KINDS[] = {{"sword", 's', .930}, {"katana", 'n', .969}, {"machete", 'j', .547}, {"knife", 'f', .287}, {"axe", 'x', .690}, {"spear", 'l', 2.022}, {"staff", 't', 1.708}, {"shield", 'e', .62}, {"bow", 'o', 1.491}, {"crossbow", 'q', .725}, {"arrow", 'r', .786}, {"bolt", 'w', .376}, {"bat", 'B', .84}};
 #define AR_N ((int)(sizeof AR_KINDS / sizeof *AR_KINDS))
 static int ar_make(SiModel *m, char kind, const ObLook *k) {
     switch (kind) { case 's': ar_sword(m, k); break; case 'n': ar_curved(m, k, 0); break; case 'j': ar_curved(m, k, 1); break; case 'f': ar_knife(m, k); break; case 'x': ar_axe(m, k); break; case 'l': ar_pole(m, k, 1); break; case 't': ar_pole(m, k, 0); break; case 'e': ar_shield(m, k); break; case 'o': ar_bow(m, k); break; case 'q': ar_crossbow(m, k); break; case 'r': ar_shaft(m, k, 0); break; case 'w': ar_shaft(m, k, 1); break; default: return 0; } return 1;
