@@ -2,7 +2,7 @@
  * escolha de clusters -> triangulos (quem cobre cada pixel) -> sombras -> luz -> pele -> fios -> soma. A imagem final e a media de
  * varios quadros deslocados uma fracao de pixel: bordas, penumbra e pele ficam lisas sem borrar. */
 typedef struct {
-    SgMesh m; SgTexSet tx; SvBuf fb, vb, ib, cb, mb, sc, vis, arg, late, hz, solid, skin, depth, want, hair, hzd, acc, salb; SvImg vimg, dimg, simg; SvPipe pvis, psun; SgHairG h[3]; int nh; SgBin bin; int hl, hw, hh; uint32_t tris, seen, latec, lodn; SgFrame f;
+    SgMesh m; SgTexSet tx; SvBuf fb, vb, ib, cb, mb, sc, vis, arg, late, hz, solid, skin, depth, want, hair, hzd, acc, salb; SvImg vimg, dimg, simg; SvPipe pvis, psun; SgHairG h[4]; int nh; SgBin bin; int hl, hw, hh; uint32_t tris, seen, latec, lodn; SgFrame f;
 } SgCard;
 typedef struct { float headc[4], headr[4], scalp[4], eye[2][4], iris[4]; } SgScene;
 static void sg_card_free(SgCard *c) {

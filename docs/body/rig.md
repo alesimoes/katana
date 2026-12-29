@@ -1,6 +1,6 @@
 # Rig format of `src/body`
 
-The bone names, roles and data that the body modules understand. People made by the plugin ([`models.md`](models.md)) use these names;
+The bone names, roles and data that the body modules understand. People made by `katana body make` ([`models.md`](models.md)) use these names;
 an imported model may use its own, as long as the check recognises them. Common rules (metres, Y up, facing +Z, one GLB per
 request, animation names) are in [`docs/studio/architecture.md`](../studio/architecture.md).
 
@@ -21,7 +21,7 @@ at the ground, with no geometry.
 | horse | the same | `scapula`, `humerus`, `radius`, `metacarpus`, `fore_pastern`, `fore_hoof` | `femur`, `tibia`, `metatarsus`, `hind_pastern`, `hind_hoof` |
 | bird | `pelvis` (rigid trunk), `neck_1..4`, `head`, `jaw`, `eye_*`, `tail_1` | `humerus`, `ulna`, `manus` | `femur`, `tibiotarsus`, `tarsometatarsus`, `toes`, `hallux` |
 
-A model may lack some of them: people from the plugin have no `neck_2`, `jaw` or `eye_*`.
+A model may lack some of them: people made here have no `neck_2`, `jaw` or `eye_*`.
 
 **`role`** names the function, equal in all species, so one gait or ragdoll works on any body: `root`, `pelvis`, `spine`,
 `chest`, `neck`, `head`, `jaw`, `eye`, `ear`, `tail`, `girdle` (clavicle, scapula), `fore_1` (humerus), `fore_2` (forearm),

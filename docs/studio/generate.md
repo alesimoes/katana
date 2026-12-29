@@ -1,13 +1,14 @@
 # Studio: finished assets from one request
 
-**State on 2026-12-27: built (`src/studio/gen/`, module `studio_gen`). People were generated from a description only, drawn on the RTX 3050, and the pictures were looked at. No language model has used it.**
+**State on 2026-12-29: built (`src/studio/gen/`, module `studio_gen`). People were generated from a description only, drawn on the RTX 3050, and the pictures were looked at. No language model has used it.**
 
 Rule (owner): the quality lives in the code and is the default. The model only asks; it never picks numbers.
 
 This finishes a vehicle that already exists as a file. To make one from words, use `StudioVehicle` ([vehicle.md](vehicle.md)).
 
 ```
-StudioCharacter(description="a strong 45-year-old man with short black hair, in a suit", out="parts/joao")
+StudioCharacter(description="homem de uns 45 anos, forte, cabelo curto preto, de terno")
+StudioCharacter(sex="woman", ancestry="indigenous", hair="long black", outfit="social", fivem=true, out="parts/ana")
 StudioGenerate(kind="object", model="chest.glb", out="parts/chest")
 katana studio generate <person|object|vehicle|scene> <folder> ["description" | JSON | @file]
 ```
@@ -16,15 +17,17 @@ katana studio generate <person|object|vehicle|scene> <folder> ["description" | J
 
 | Step | Person | Object, vehicle, scene |
 |---|---|---|
-| 1. source | the module `body` (Blender with MPFB), or `model` | `model`, a realistic file. **Without one: `not available`**, nothing here makes them from words |
+| 1. source | the module `body` ([models.md](../body/models.md)), or `model` | `model`, a realistic file. **Without one: `not available`**, nothing here makes them from words |
 | 2. classes | every material gets its class, from the file or its name; the class brings the technique ([representation.md](representation.md)) | same |
 | 3. subdivision | parts with the largest triangles first, skin well before the rest, until the range of the role | only skin, cloth, leather, scales and stone. Metal, glass and wood have corners and are never rounded |
 | 4. fine relief | pores by place on the face, lines (deeper with age), lip creases, skin colour and shine; weave, denim, leather grain | same, and stone, whose vertices move too |
 | 5. skeleton and movement | idle, walk, run | the animations of the file |
-| 6. hair | hair, eyebrows and lashes in curves, module `studio_gpu` ([hair.md](hair.md)) | |
+| 6. hair | hair, beard, eyebrows and lashes in curves, module `studio_gpu` ([hair.md](hair.md)) | |
 | 7. files | the whole model and copies for distance, with smaller textures | same |
 | 8. check | the written file is opened again; the body check for people | same |
 | 9. pictures | portrait with hair, and a sheet of six views (head and body, with the hair), drawn by the renderer ([renderer.md](renderer.md)) on the card, or on the CPU without one | a sheet of triangles only |
+
+With `fivem` (or the word in the description) a person also becomes a FiveM resource, in `<folder>/fivem`, through `katana studio fivem make --kind ped`.
 
 A step that a module off or missing code cannot do is printed as `pending: <step>: <why>`. Today always pending: hair that moves with
 the animation, wheels that turn, and the techniques of the table that no module offers.
@@ -43,8 +46,10 @@ the animation, wheels that turn, and the techniques of the table that no module 
 The table is `src/studio/gen/profile.c`. The person ranges are the owner's; the others are first values. Texture sizes are ceilings: a smaller source is not enlarged. In the role `main` a
 model above the range keeps every triangle; the other roles are reduced to theirs.
 
-The description is read for sex, age, height, build, ancestry, outfit, hair, hair colour, eyes, garments and their colours, expression and role, in English and Portuguese, by a word list. A key given in the JSON
-wins. Other keys, for who wants them: `model`, `name`, `seed`, `skin`, `clothes`, `wear`, `armor`, `triangles` `[low, high]`, `texture`, `relief`, `lods`, `strands`.
+A person is asked in plain words, in English or Portuguese: `description`, or any of the fields of [models.md](../body/models.md) and `hair`, `hair_length`,
+`hair_color`, `beard`. All are optional. The program fills in the rest from the seed, prints what it chose (`chosen here:`) and what it read differently (`note:`), and
+never asks back or fails for a word. Without `out` the tool writes to `characters/person_<number>`. Other keys, for who wants them: `model`, `name`, `seed`, `wear`, `armor`, `triangles`
+`[low, high]`, `texture`, `relief`, `lods`, `strands`.
 
 ## Subdivision
 
@@ -64,14 +69,14 @@ bone. A person of yours (`model`) keeps its own colour and gets the relief only.
 
 ## Face
 
-- **Features**: 23 traits, a head shape and four small asymmetries are drawn from the seed, with the MakeHuman targets that come with MPFB. Without them every man of the same age had the same face.
+- **Features**: 23 traits, a head shape and four small asymmetries are drawn from the seed, with the MakeHuman targets. The words for face, eyes, nose and mouth fix some of them. Without them every man of the same age had the same face.
 - **Seed**: made from the description and the name, so the same request gives the same person and another name gives another. `seed` fixes it.
 - **Shape keys** in the `.glb`, by muscle: `blink_left blink_right eyes_wide squint brow_down brow_up brow_inner_up jaw_open smile lip_raise frown pucker lips_part lips_press sneer`. Lashes and lower teeth follow the skin.
 - **Expression**: `relaxed` (default), `neutral smile laugh serious angry sad surprised tired`. It is only the starting weight of those keys, so an animation can leave it.
 
 ## Clothes
 
-`plugins/blender/bl_wear.py` uses the pieces of the installed MakeHuman pack (CC0): 12 sets and 6 pairs of shoes. Each set is split by its panels (UV islands) into 11 upper and 7 lower garments, which
+`src/body/human_cloth.c` uses the pieces of the MakeHuman pack (CC0): 12 sets and 6 pairs of shoes. Each set is split by its panels (UV islands) into 11 upper and 7 lower garments, which
 are combined; each garment gets a new cloth, colour (18) and pattern (8: plain, melange, breton, stripes, plaid, oxford, herringbone, pinstripe). Stripes and checks follow the cut of every panel, in
 metres. Folds, seams, buttons and denim wear are kept; the logo of the pack is removed. Every cloth is its own material, with its own weave and roughness.
 
@@ -80,19 +85,18 @@ grain is then added. Nothing is downloaded.
 
 ## Files
 
-`<name>.glb`, `<name>_lod1.glb`..., `<name>.kgroom` with `.1` (eyebrows) and `.2` (lashes), `<name>_portrait.png`, `<name>_sheet.png`. The `.glb` says its kind, role, speeds and hair file in the
-scene's `extras`. No mesh of hair, eyebrow or lash is in it; the ones MPFB has only mark where the strands start.
+`<name>.glb`, `<name>_lod1.glb`..., `<name>.kgroom` with `.1` (eyebrows), `.2` (lashes) and `.3` (beard), `<name>_portrait.png`, `<name>_sheet.png`. The `.glb` says its kind, role, speeds and hair file in the
+scene's `extras`. No mesh of hair, eyebrow or lash is in it; the ones of MakeHuman only mark where the strands start.
 
 ## Limits
 
 - Other engines do not read `.kgroom`.
 - The cuts of clothes are those of the pack. It has no dress, hoodie, sweatpants, men's shorts, long coat, uniform, sandals or boots; asking for men's shorts gives jeans.
 - Expressions move the skin but make no new wrinkles, and there is no tongue.
-- Without a word about length, "short" is the style `crop` (long on top, short at the sides), or `fade` for African ancestry. There are no other cuts, no beard and no braids.
+- Short hair is `crop` (long on top, short at the sides), or `fade` for coily hair. There are no other cuts and no fringe.
 - Each style has one parting and one crown; at the crown of `crop` the strands point at the camera and look greyer.
 - Main textures are PNG: a main character is near 50 MB.
 
 ## Tests
 
-`sh tools/gentest/build.sh <out>` compiles the chain without the rest of katana; `<out> selftest` checks subdivision, relief and the word list. `tools/gentest/person.sh` makes one whole person
-(needs Blender with MPFB). `tools/tooltest/studio_tools.sh` checks the two tools, an object, and the answers when a module is off.
+`sh tools/gentest/build.sh <out>` compiles the chain without the rest of katana; `<out> selftest` checks subdivision, relief and the word list. `tools/gentest/person.sh` makes one whole person. `tools/tooltest/studio_tools.sh` checks the two tools, an object, and the answers when a module is off.

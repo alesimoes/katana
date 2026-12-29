@@ -1,44 +1,84 @@
 # Bodies: where they come from
 
-No body is drawn by code. A person is made by Blender with the MPFB extension and the MakeHuman assets; an animal, or any other
-character, is a realistic model the user already has. Both end as one GLB that the character check
-([`check.md`](check.md)) reads and that the clothes module ([`deform.md`](deform.md)) can add to. Stylized packs are not used.
+No body is drawn by code. A person is assembled by katana itself, in C, from the CC0 data of MakeHuman: a base mesh, sculpted shapes, a skeleton, skins and
+clothes. An animal, or any other character, is a realistic model the user already has. Both end as one GLB that the character check
+([`check.md`](check.md)) reads and that the clothes module ([`deform.md`](deform.md)) can add to. Stylized packs are not used. Blender is not needed.
 
 ```
-katana body make '{"kind":"human","sex":"female","age":45,"outfit":"elegant"}' woman.glb [triangles]
+katana body make '{"description":"homem de uns 40 anos, alto e forte, de jaqueta"}' man.glb [triangles]
+katana body make '{"sex":"woman","age":"45","ancestry":"indigenous","outfit":"social"}' woman.glb
 katana body make '{"kind":"dog","model":"my_dog.glb"}' dog.glb
 katana body check woman.glb
 ```
 
-The same requests come from the studio (`ST_MAKER_BODY`, [`architecture.md`](../studio/architecture.md) section 4) and, for people,
-from the tool `blender__human` of the plugin.
+The same requests come from the studio (`ST_MAKER_BODY`, [`architecture.md`](../studio/architecture.md) section 4). For a finished character, with hair, relief,
+movement and pictures, use `StudioCharacter` ([generate.md](../studio/generate.md)).
 
 ## People
 
-| Key | Values |
+Every field is optional and takes plain words, in Portuguese or English (`src/body/human_words.c` has the words). `description` is a sentence that may say all of
+them; a field wins over it. What nobody said is drawn from the seed so that it fits the rest. A word that is not known never fails: the nearest one is used, or a
+drawn value, and the answer says which.
+
+| Field | Values (and words like them) |
 |---|---|
-| `kind` | `human`, `man`, `woman`, `child` (8 years unless `age` says otherwise) |
-| `sex`, `age` | `male`, `female`; 1 to 90 years |
-| `height` | 0.5 to 2.4 m; without it, the usual height for the age |
-| `build` | `slim`, `average`, `athletic`, `strong`, `heavy` |
-| `ancestry` | `african`, `asian`, `caucasian`, `mixed`: face and skin |
-| `skin` | `"#rrggbb"`, replaces the tone of the ancestry |
-| `eyes` | `brown`, `brownlight`, `blue`, `deepblue`, `lightblue`, `bluegreen`, `green`, `grey`, `ice` |
-| `outfit` | `casual`, `work`, `elegant`, `sport`, `none`, with shoes; a person under 18 is always dressed |
-| `top`, `bottom`, `top_color`, `bottom_color`, `pattern` | garments, colours and pattern instead of the ones drawn for the `outfit`; `"list": true` in the plugin prints the names ([generate.md](../studio/generate.md), Clothes) |
-| `expression` | `relaxed` (default), `neutral`, `smile`, `laugh`, `serious`, `angry`, `sad`, `surprised`, `tired`: starting weight of the shape keys |
-| `seed` | another face and other clothes for the same words; without it, it comes from the request |
-| `clothes` | installed pieces by name, instead of `outfit` |
-| `texture`, `guides` | largest side of a texture in pixels (default 2048); `true` adds the brow and lash meshes that only mark where strands start, for `docs/studio/generate.md` |
-| `wear`, `armor` | pieces of [`deform.md`](deform.md) added over the clothes, with 40% of the triangles |
+| `sex` | `male`, `female` |
+| `age` | 1 to 90, "uns 40 anos", `child`, `teen`, `young`, `adult`, `elderly` |
+| `height` | `short`, `average`, `tall`, `very_tall`, or 0.5 to 2.4 m |
+| `build` | `very_slim`, `slim`, `average`, `athletic`, `strong`, `chubby`, `heavy` |
+| `ancestry` | `black`, `white`, `mixed`, `latino`, `indigenous`, `east_asian`, `southeast_asian`, `south_asian`, `arab`, `mediterranean`, `pacific`; two of them ("black and asian") give the mean |
+| `skin` | `very_light`, `light`, `medium`, `tan`, `brown`, `dark`, `very_dark`, or `"#rrggbb"`; without it, a tone in the range of the ancestry |
+| `face` | `oval`, `round`, `square`, `long`, `heart`, `diamond`, `triangular` |
+| `eyes`, `eye_shape` | `brown`, `brownlight`, `blue`, `deepblue`, `lightblue`, `bluegreen`, `green`, `grey`, `ice`; `almond`, `narrow`, `hooded`, `deep`, `big`, `small`, `round` |
+| `nose` | `big`, `small`, `wide`, `narrow`, `hooked`, `flat`, `upturned`, `bulbous`, `straight` |
+| `mouth` | `full`, `thin`, `wide`, `small` |
+| `outfit` | `casual`, `elegant` (social), `sport`, `work`, `urban`, `historical`, `armor`, `none`; or pieces, "red jacket and jeans". A person under 18 is always dressed |
+| `top`, `bottom`, `top_color`, `bottom_color`, `pattern` | one garment, colour or pattern ([generate.md](../studio/generate.md), Clothes) |
+| `expression` | `relaxed`, `neutral`, `smile`, `laugh`, `serious`, `angry`, `sad`, `surprised`, `tired`: starting weight of the shape keys |
+| `hair`, `hair_length`, `hair_color`, `beard` | read here, made in curves by [hair.md](../studio/hair.md) |
+| `seed` | another person for the same words; without it, it comes from the request |
+| `wear`, `armor` | pieces of [`deform.md`](deform.md) over the clothes, with 40% of the triangles |
+| `texture`, `guides` | for the programs that call this: largest side of a texture (default 2048); `true` adds the meshes that mark where brows, lashes and beard start |
 
-`plugins/blender/bl_human.py` calls the extension, rebuilds the materials in what glTF can hold, removes skin hidden by clothes,
-reduces to the triangle budget, renames the bones to [`rig.md`](rig.md) and sets metres, ground and direction. It carries no
-animation, and no hair, eyebrows or lashes: those are strands of the studio (`docs/studio/hair.md`), never a mesh. Without a triangle limit the
-person is not reduced. Without Blender, the extension or its assets, the request fails and says what to install.
+How it is made: `human_data.c` finds and reads the files; `human_shape.c` mixes the shapes, the face and the skeleton; `human_cloth.c` chooses, splits and paints
+the clothes; `human_mesh.c` triangulates, keeps UV seams, computes normals and reduces; `human_make.c` puts it together. The result has 53 bones named as in
+[`rig.md`](rig.md), up to 4 weights per vertex, 15 shape keys of the face, one material per cloth, metres, ground at zero. No hair, eyebrow or lash is a mesh in a
+finished file. Without a triangle limit the person is not reduced. There is no animation here.
 
-**Licences.** MPFB is GPL and runs only inside Blender, as a separate program; nothing of it is in katana or in this repository. The
-MakeHuman system assets are CC0, and so is what is made with them. Neither is downloaded by katana.
+### What is approximate
+
+- **Ancestry.** MakeHuman has three sculpted bases: African, East Asian and European. `black`, `east_asian` and `white` are those bases. Every other
+  one is a blend of the three with small changes of bone, nose and eyes, drawn between half and one and a half times a mean, and a range of skin tones; it was
+  tuned by eye, not measured on people. `indigenous` is mostly the Asian base with some European, wider cheekbones and copper skin: it stands for the
+  peoples of the Americas in general, not for one people. A tendency is never a rule: the seed moves 23 traits of every face.
+- **Skin.** The pack has one skin per base, sex and three age bands; the tone is changed over it. Boys under 15 use the female skin, which has no beard shadow.
+- **Children** come from the 1 and 10 year shapes of MakeHuman; there is no skin made for them.
+- **Historical and armor** are the simple pieces of [`deform.md`](deform.md) over plain clothes: the pack has no period clothes.
+- **Clothes** are the cuts of the pack ([generate.md](../studio/generate.md), Limits).
+
+### The data: origin, size, licence
+
+katana looks for the data in `KATANA_HUMAN_DATA` (a folder with `core` and `pack`), then in `~/.katana/human`, then where the MPFB extension of Blender keeps
+it. If it is nowhere, the first person downloads it once to `~/.katana/human`, saying so; `KATANA_OFFLINE=1` forbids that and the request fails with the
+reason. From the first zip only the data folder is extracted, by file type; no program.
+
+| Part | Origin | Size | Used from it |
+|---|---|---|---|
+| core | the `data` folder of MPFB 2.0.18, `github.com/makehumancommunity/mpfb2` (zip of the tag; `KATANA_HUMAN_CORE_URL` changes it) | the server does not say; 85 MB unpacked | `3dobjs/base.obj`, `targets/` (1,258 shapes), `rigs/standard/rig.game_engine.json`, `weights.game_engine.json` |
+| pack | "MakeHuman system assets", `files.makehumancommunity.org` (`KATANA_HUMAN_PACK_URL` changes it) | 280,737,770 bytes; 287 MB unpacked | `skins/`, `eyes/`, `teeth/`, `clothes/`, `eyebrows/`, `eyelashes/` |
+
+Licences, checked on 2026-12-29:
+
+| Files | What says it |
+|---|---|
+| pack: all 55 `.mhclo`, 85 `.mhmat` and 62 `.obj` | each file's own header: released as CC0 in September 2020. The pack's list gives CC0 for its 94 assets |
+| `base.obj` | its own header: CC0 |
+| `weights.game_engine.json` | its field `license`: CC0 |
+| the shapes (`.target.gz`), `macro.json`, `rig.game_engine.json` | nothing in the files. `LICENSE.md` of MPFB puts them under CC0 1.0: base mesh, targets, rigs, expressions, textures and "JSON data with mesh information" |
+| textures (`.png`) | `LICENSE.md` of MPFB and the page of the pack: CC0 |
+
+The program code of MPFB is GPLv3: none of it is in katana, was copied or is run. Only the data and the facts of its file formats are used. No file of
+either package is in this repository. What is made with them is free of conditions.
 
 ## Animals and other models
 

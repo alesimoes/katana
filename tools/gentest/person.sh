@@ -1,5 +1,5 @@
 #!/bin/sh
-# Uma pessoa pelo caminho inteiro, so com a descricao (precisa do Blender com MPFB; KATANA_BLENDER=/caminho). Uso: sh tools/gentest/person.sh ./katana <pasta> ["descricao"]
+# Uma pessoa pelo caminho inteiro, so com a descricao. Uso: sh tools/gentest/person.sh ./katana <pasta> ["descricao"]
 K=$1; D=$2; W=${3:-a 30-year-old woman with wavy brown hair}; F=0
 [ -x "$K" ] && [ -n "$D" ] || { echo "uso: sh tools/gentest/person.sh ./katana <pasta> [descricao]" >&2; exit 2; }
 o=$("$K" tool StudioCharacter "{\"description\":\"$W\",\"out\":\"$D\"}" 2>&1); printf '%s\n' "$o"; n=$(basename "$D")

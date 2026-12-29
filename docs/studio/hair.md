@@ -44,6 +44,17 @@ caller only names the style.
 Short cuts shrink gradually to the nape and lie on the skull behind the crown. Collision there only turns the direction along the skin:
 pushing the point outward made every short hair stand up.
 
+## Styles, length, beard
+
+`straight wavy curly coily braids back crop fade buzz none`. `--length` (metres) changes the length of the first five and of `back`. `none` leaves a bald head
+with brows and lashes.
+
+- **Braids** (`sg_braids`): the scalp is split into about 125 squares. The hair of a square runs along the skin to its middle, where a braid of three legs
+  starts and falls as a guide does. A leg is a row of short guides joined end to end, because one guide has too few points for the turns, and a strand is the
+  guide plus a fixed offset. Braids do not swing with the wind, and they are not kept from crossing each other.
+- **Beard** (`sg_beard`, `--beard stubble|short|full|goatee|mustache`): curves born on the skin of the face, with the density that `body/human_make.c` writes per
+  vertex on the base mesh, where the place of the mouth, jaw and neck is the same for everyone. A model of your own has no such guide and gets no beard.
+
 ## Hairline
 
 `sg_density` says how many strands are born at a place. Toward the forehead and temples it falls over a wide, irregular band with a long
@@ -92,4 +103,4 @@ reconstruction), not by a lower design target.
 2. Curves imported from other programs, and the block in the game pack.
 3. Hair to hair friction, head motion, and an inner mass built on the card (today the CPU builds it for each pose).
 4. Fewer guides, points per strand and shadow layers at a distance.
-5. Looks: one cut each of `crop` and `fade`; the parted styles have one hem and no fringe, and the length is not a setting of the caller.
+5. Looks: one cut each of `crop` and `fade`; the parted styles have one hem and no fringe.

@@ -1,5 +1,5 @@
 /* ---------- body/all.c: entrada unica do modulo de corpos (docs/body/models.md) ----------
- * Nenhum corpo e desenhado por codigo: pessoa vem do plugin do Blender (plugins/blender/bl_human.py), animal vem de um GLB realista do usuario.
+ * Nenhum corpo e desenhado por codigo: pessoa vem dos dados CC0 do MakeHuman (human_*.c), animal vem de um GLB realista do usuario.
  * Cada parte (deform, check; motion e world quando existirem) entra pelo proprio <parte>_all.c. Entra no katana por
  * src/modules/body.c (katana body). Para o estudio (docs/studio/architecture.md, secao 4) o modulo so se anuncia por ST_MAKER_* e ST_CHECK_BODY.
  * BODY_ALONE: so a deformacao, que nao usa o resto do katana, para o teste isolado (tools/deformtest). */
@@ -7,8 +7,14 @@
 #define ST_MAKER_DEFORM bd_make, "dressed|cloth", "clothes, armor or feathers over your own \"model\"; loose cloth: tablecloth, round_table, sheet, curtain, flag", "{\"kind\":\"cloth\",\"shape\":\"tablecloth\"}"
 #ifndef BODY_ALONE
 #include "body/check_all.c"
+#include "body/human_words.c"
+#include "body/human_data.c"
+#include "body/human_shape.c"
+#include "body/human_cloth.c"
+#include "body/human_mesh.c"
+#include "body/human_make.c"
 #include "body/make.c"
-#define ST_MAKER_BODY body_make, BODY_KINDS, "a realistic body with skeleton; person: sex, age, height, build, ancestry, outfit (Blender plugin); animal: your own realistic \"model\" .glb", "{\"kind\":\"human\",\"sex\":\"female\",\"age\":30,\"outfit\":\"casual\"}"
+#define ST_MAKER_BODY body_make, BODY_KINDS, "a realistic body with skeleton; person: sex, age, height, build, ancestry, hair, outfit, in plain words, all optional; animal: your own realistic \"model\" .glb", "{\"kind\":\"human\",\"sex\":\"female\",\"age\":30,\"outfit\":\"casual\"}"
 /* katana body <parte> ...: argv ja sem "katana body" */
 static int body_main(int argc, char **argv) {
     if (argc >= 1 && !strcmp(argv[0], "check")) return body_check_main(argc - 1, argv + 1);

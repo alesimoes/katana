@@ -96,7 +96,7 @@ has "hair: a pane of glass has no head" "$(t StudioHair '{"file":"win.glb","styl
 has "hair: out" "$(t StudioHair '{"file":"win.glb","out":"hair.glb"}')" "ending in .kgroom"
 has "hair off" "$(KATANA_MODULES=-studio_gpu t StudioHair '{"file":"win.glb","out":"hair.kgroom"}')" "not available:"
 
-# gerar pronto (a pessoa inteira, com o Blender, esta em tools/gentest/person.sh)
+# gerar pronto (a pessoa inteira esta em tools/gentest/person.sh)
 o=$(KATANA_MODULES=-body t StudioCharacter '{"description":"a tall woman","out":"hero"}'); has "character says no without the body module" "$o" "not available:"; none "character writes nothing" hero/hero.glb
 has "character: role" "$(t StudioCharacter '{"role":"best","out":"hero"}')" "use main, medium or distant"
 has "generate: needs a model" "$(t StudioGenerate '{"kind":"vehicle","description":"a red car","model":"","out":"car"}')" "not available:"
