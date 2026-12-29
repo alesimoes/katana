@@ -1,41 +1,82 @@
-# Studio: what a FiveM interior (MLO) needs
+# Studio: a building becomes a FiveM interior (MLO)
 
-**State on 2026-12-28.** Research only, from public pages. No exporter for this exists, nothing was opened in the game or in FiveM, and no
-file of another project was saved or copied. Items marked **unconfirmed** come from a single community page, or the sources disagree.
+**State on 2026-12-28: `katana studio fivem make --kind interior` turns a building of `StudioWorld` into a whole resource, in C and with no external program. No file made here has been
+loaded in the game: there is no GTA V on this machine.** The layout of `.ytyp`, `.ymap` and `_manifest.ymf` was learned from the source of open tools, not compared with a real file. Facts only: no code was copied and no
+file of others is kept here.
 
-## Files of one interior
+```
+katana studio part house home.glb '{"style":"classic","storeys":2,"seed":3}'
+katana studio fivem make home.glb -o resources/home --kind interior --name home --at 1520.5,3100,40.2,90
+katana studio fivem check resources/home
+katana studio fivem open resources/home -o inside.glb
+StudioFivem(file="home.glb", name="home", out="resources/home", kind="interior", at="1520.5,3100,40.2,90")
+```
+
+`--at` is x, y, z and heading (degrees) of the origin of the building, whose ground is at height 0. Accepted: `house`, `shop`, `apartments` and `barn`, up to 31 rooms (the floor has 5 bits for the number of
+the room). The `.glb` has to be made by this version, which writes `extras.world.spaces` and `openings` ([world.md](world.md)).
+
+## What comes out
 
 | File | Holds |
 |---|---|
-| `.ytyp` | `CMapTypes`: the archetypes. One per model (shell, door, prop) and one `CMloArchetypeDef` for the interior: entities, rooms, portals, entity sets |
-| `.ymap` | `CMapData` with one `CMloInstanceDef`, which places the interior in the world |
-| `.ydr` (or `.ydd`, `.yft`) | drawables: the shell, the exterior, the doors; textures in `.ytd` or embedded |
-| `.ybn` | collision of the interior, separate from the drawables; a second one for the outside if the world collision changes |
-| `_manifest.ymf` | ties the interior to its `.ybn`; CodeWalker generates it. Without the collision the player falls through [4] |
-| `fxmanifest.lua` + `stream/` | `this_is_a_map 'yes'` [8]; one `data_file 'DLC_ITYP_REQUEST'` for each `.ytyp` [9] |
-| `interiorproxies.meta` | order of the interior proxies; without it parts may not show from outside [4] (**unconfirmed**) |
+| `stream/N.ytyp` | one archetype per model, and the interior (`CMloArchetypeDef`): objects, rooms, portals |
+| `stream/N_milo.ymap` | the interior (`CMloInstanceDef`) and the outside of the building (`CEntityDef`), at the same place |
+| `stream/N_ext.ydr` | facade, roof, ground: an ordinary object of the map, seen from far away |
+| `stream/N_r1.ydr`... | what is inside each room, with its lights |
+| `stream/N_d1.ydr`... | each different door leaf, hinge at the origin, one bone, its own collision |
+| `stream/N.ybn`, `N.ytd` | collision of the whole building; textures |
+| `stream/_manifest.ymf` | ties the map to the `.ytyp` and the interior to its `.ybn` |
+| `fxmanifest.lua`, `interior.lua` | `/N` takes the player there; `/N_room` prints the interior and the room the game sees |
 
-A streamed file above 16 MiB crashes the client [4] (**unconfirmed**): a large shell has to be split.
+## How it is made (`src/studio/fivem/mlo.c`, `map.c`)
 
-## The interior archetype (`CMloArchetypeDef`)
+- **Rooms.** Room 0 is `limbo`, the outside. One room per space of the plan; the stairs, or the elevator, of all storeys are one tall room. Flags 96 (fewer cars and people), no timecycle modifier.
+- **Shell.** Every triangle is cut by the boxes of the rooms, grown 6 cm into the walls. The pieces go to their room and the rest to the outside, so nothing is drawn twice.
+- **Portals.** One per opening between two different spaces, in the middle of the wall. To the street always from the room to limbo. Flags 0.
+- **Doors.** Attached to the portal of their opening. Elevator doors do not move.
+- **Collision.** The solids of `extras.world.colliders`, with the material of each surface. Faces that look up carry the number of the room; walls and ceilings carry 0.
+- **Lights.** The lamps of the `.glb` (`KHR_lights_punctual`), each in its room: those of one chandelier become one, at most 16 per room, the strongest. A room without lamps gets one point of light per 5 m of
+  ceiling (at most 4 per storey). The strength of a room is the same in both cases, shared by how strong each lamp is. Inside only, all day: without them an interior is black. Strength and reach are starting values.
 
-**Entities** (`CEntityDef`): archetype name, position in the interior's own space, rotation quaternion, scale (the game's own maps use 1 [4]),
-draw distance (`lodDist`), flags. They live in the `.ytyp`, not in the `.ymap` [1]. Each entity belongs to a room or to a portal (doors and
-windows belong to the portal of their opening).
+## What the check looks at
 
-**Rooms** (`CMloRoomDef`): name, box (min and max), flags, timecycle modifier (the look of the light inside), portal count, indices of the
-entities it holds [4]. **Room 0 is `limbo`**, the outside world, with the box of the whole interior [1][4]. At most 31 rooms [4].
+`make` and `check` read the files from zero, with the field positions that the files themselves describe:
 
-**Portals** (`CMloPortalDef`): four corners in one plane, `roomFrom`, `roomTo`, flags, indices of the attached entities [4][5]. At most 255, and
-a warning above 30 per room [4]. A door or window to the street goes from the interior room to limbo [1][7]. **Corner order is unconfirmed**:
-one guide says anticlockwise seen so the normal points to the destination, another gives different orders for inside and outside [7]; the
-exporter must be checked against the arrow that Sollumz or CodeWalker draws.
+- every pointer; edition of each structure; every object in exactly one room or portal, described, with its `.ydr`, inside its box, with its textures;
+- portals flat, between the two rooms they name, corners turned to the destination, exits to limbo; portal counts; a chain of portals from every room to the outside;
+- doors with a bone, collision and flags, and in the place of their portal once turned; the outside in the same place and rotation as the interior;
+- the box and exit count of the map; the `.ymf` naming the map and the collision; floor of every room in the `.ybn`, inside the box of that room.
 
-**Entity sets** (`CMloEntitySet`): named groups that a script turns on or off (furniture variants) [4]. Not needed for a first house.
+After `make` it also puts all the pieces back in place and compares surface area and corners with the `.glb`.
 
-### Flags
+## What was found out
 
-Bit positions as named in Sollumz [3] (bit 0 = value 1):
+| Question | Answer | Evidence |
+|---|---|---|
+| Rotation in the `.ymap` | the interior (`CMloInstanceDef`) is stored as is; every other object, in the map or inside the interior, stored inverted | two independent open tools agree [1][2] |
+| Corners of a portal | `(c2-c1) x (c3-c1)` points from `roomFrom` to `roomTo`: anticlockwise seen from the destination | the arrow and the flip of one tool [2]; its guide asks for exits from the room to limbo and says the direction does not matter between two rooms [3] |
+| How a door turns | special attribute 7, archetype flags `Dynamic` and `Enable Door Physics` (67239936), a drawable with a bone, collision inside, origin on the hinge | game modding documentation [4] and a forum value that matches [5]. Other attributes: 5 garage, 8 sliding, 9 barrier, 10 vertical |
+| Side, angle and latch of a door | come from `doortuning` of the game, by model name | community page [6]; the default for an unknown model is not documented |
+| `interiorproxies.meta` | not written: advice on it disagrees, and overlapping orders can crash | forum [7] |
+| `_manifest.ymf` | FiveM loads every `.ymf` of a resource by itself | its source [8] |
+
+## What only the game can confirm
+
+- That it accepts the `.ytyp`, `.ymap`, `.ymf` and the drawables with light lists.
+- That the game reads the corners of a portal as the tools draw them. Wrong: rooms vanish when looking through an opening.
+- That doors swing at all without a `doortuning` entry, to which side, how far, and whether they close.
+- That the collision loads without `interiorproxies.meta`, and that the player keeps the room (`/N_room`) on stairs and at doorways.
+- Strength and reach of the lights; look without a timecycle modifier; distances at which the inside appears.
+- That the world around does not pass through the building: an occluder or a building of the map at that place has to be removed by hand.
+- Portal flag 6 (hide when the door is closed) is off: on, it saves drawing, but a door that does not move would leave the room invisible.
+
+A house with many materials has a `.ytd` above 16 MB in memory (43 MB in the largest one made here): the check warns, and players may see the textures late.
+
+Not made: elevators that work, entity sets, mirrors, sound of the rooms (audio occlusion), a lighter copy of the outside for distance.
+
+## Reference: flags
+
+Bit positions as named in an open tool [2] (bit 0 = value 1):
 
 | Set | Bits |
 |---|---|
@@ -43,50 +84,14 @@ Bit positions as named in Sollumz [3] (bit 0 = value 1):
 | Room | 0 freeze vehicles, 1 freeze peds, 2 no directional light, 3 no exterior lights, 4 force freeze, 5 reduce cars, 6 reduce peds, 7 force directional light, 8 do not render exterior, 9 mirror potentially visible |
 | Interior (MLO) | 8 subway, 9 office, 10 allow run, 11 cutscene only, 12 LOD when locked, 13 no water reflection, 15 has low LOD portals |
 
-## Placement (`CMloInstanceDef` in the `.ymap`)
-
-It is a `CEntityDef` (archetype name = the interior's, position, rotation, draw distance) plus `groupId`, `floorId`, `defaultEntitySets`,
-`numExitPortals` (portals that reach limbo) and `MLOInstflags` [6]. The map needs its streaming extents computed [1]. A draw distance of 0, or
-the priority `PRI_OPTIONAL_LOW`, means it never appears [4]. **Unconfirmed:** whether the rotation here is stored as is or conjugated [10].
-
-## Collision (`.ybn`)
-
-`BoundComposite` > `BoundGeometryBVH` > polygon mesh or boxes [2]. The collision **flags** are set on the BVH level (forgetting them leaves no
-collision), and each polygon has a **material** (footstep sound, friction, bullet effect) [2]. In an interior the material also carries the
-**room id**: walls and ceilings 0, floors the number of their room [1]. A BVH child with no polygons can crash the game [11]. An occluder of the
-world that crosses the interior has to be removed, or geometry vanishes from inside [1].
-
-## Doors
-
-A door is its own entity, attached to the portal of its opening, so that the portal can hide what is behind it when closed (portal flag 6). It
-needs its own drawable with the origin on the hinge and its own collision. **Not researched enough:** the archetype flags, physics and
-fragment data that make the game swing it. That is the first thing to find out before writing the exporter.
-
-## What `StudioWorld` already gives, and what is missing
-
-| Needed | In the `.glb` today | To do |
-|---|---|---|
-| Shell drawable | mesh `static`, one primitive per material | split into shell (inside) and exterior; write `.ydr` |
-| Rooms | `extras.world.rooms`: type and floor box | height of each box, one room per stair well and elevator shaft, limbo |
-| Portals | not written; the generator knows every opening | four corners of each door and window with the two rooms |
-| Doors | nodes `door_N`, origin on the hinge, `extras.open` | one archetype per distinct leaf, attached to its portal |
-| Collision | `extras.world.colliders`: exact boxes with surface | boxes to `.ybn`, surface to game material, room id on floors |
-| Lights | none | interiors are black without lights or a timecycle modifier: put light entries in the drawable |
-| Placement | none | `.ymap` at coordinates chosen by the owner, `.ytyp`, manifests |
-
-Also: the game is Z up and our scene is Y up (rotate on export), and the vehicle and prop exporter of the branch `fivem-export` is the place for
-the binary formats; this document does not change it.
-
 ## Sources
 
-1. Sollumz wiki, MLO (Interior) Tutorial: <https://github.com/Sollumz/Sollumz/wiki/MLO-(Interior)-Tutorial>
-2. Sollumz documentation, Collisions: <https://docs.sollumz.org/documentation/collisions.ybn>
-3. Sollumz, flag names (`ytyp/properties/flags.py`): <https://github.com/Sollumz/Sollumz>
-4. Room Optimizer guide (community): <https://gtahash.com/guides/room-optimizer>
-5. Field names read by gtav-audio-occlusion: <https://github.com/pedr0fontoura/gtav-audio-occlusion>
-6. Game structure dump cited for `CMloInstanceDef`: <https://alexguirre.github.io/rage-parser-dumps/dumps/gta5/b372.html> (seen through a search summary)
-7. Portal guides: <https://dekurwinator-mods.bitrix24.site/portals/>, <https://starboys.gitbook.io/starboys-docs/resources/premium-resources/sb-or-studio/mlo-creator>
-8. Cfx.re, resource manifest: <https://docs.fivem.net/docs/scripting-reference/resource-manifest/>
-9. Community install guides: <https://zap-hosting.com/en/help/articles/install-fivem-mlos-and-maps>
-10. Note on the unconfirmed rotation: <https://github.com/ItsNotRexed/Leonida/pull/1981>
-11. Sollumz, empty collision crash: <https://github.com/Sollumz/Sollumz/pull/1244>
+1. CodeWalker, map and meta files: <https://github.com/dexyfex/CodeWalker>
+2. Sollumz, flags, portal arrow, map export: <https://github.com/Sollumz/Sollumz>
+3. Sollumz documentation: <https://docs.sollumz.org/tutorials/creating-interiors/create-ytyp>, <https://docs.sollumz.org/documentation/archetype-definition.ytyp>, collisions: <https://docs.sollumz.org/documentation/collisions.ybn>
+4. Cfx.re, assets manual, doors: <https://docs.fivem.net/docs/assets-manual/beginner-series/part-8/>
+5. Door flags: <https://forum.cfx.re/t/help-looking-for-guidance-on-creating-custom-doors-and-rooms-in-gta/5280348>
+6. Door tuning: <https://octavista-development.gitbook.io/octavista-development/information/toturials/proper-door-barrier-configuration>
+7. Interior proxies: <https://forum.cfx.re/t/onesync-people-stuttering-blinking-and-going-invisible-inside-interiors-mlos/778397>
+8. FiveM streaming: <https://github.com/citizenfx/fivem>
+9. Room limits (community): <https://gtahash.com/guides/room-optimizer>; empty collision crash: <https://github.com/Sollumz/Sollumz/pull/1244>

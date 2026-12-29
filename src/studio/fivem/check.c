@@ -81,7 +81,7 @@ static void fv_vehicle(const FvModel *m, const char *what, int hi, FvSay *s) {
 /* cabecalho RSC7: versao do tipo e memoria que o arquivo ocupa depois de aberto */
 static long fv_rsc(uint32_t f) { const uint32_t p = (f >> 27 & 1) + (f >> 26 & 1) * 2 + (f >> 25 & 1) * 4 + (f >> 24 & 1) * 8 + (f >> 17 & 0x7F) * 16 + (f >> 11 & 0x3F) * 32 + (f >> 7 & 0xF) * 64 + (f >> 5 & 3) * 128 + (f >> 4 & 1) * 256; return (long)(0x200u << (f & 15)) * (long)p; }
 static int fv_binary(const char *path, const char *what, FvSay *s) {      /* 1 = existe e e do jogo */
-    static const struct { const char *ext; int v, g9; } V[] = {{".yft", 162, 171}, {".ytd", 13, 5}, {".ydr", 165, 159}, {".ydd", 165, 159}, {".ybn", 43, 43}};
+    static const struct { const char *ext; int v, g9; } V[] = {{".yft", 162, 171}, {".ytd", 13, 5}, {".ydr", 165, 159}, {".ydd", 165, 159}, {".ybn", 43, 43}, {".ytyp", 2, 2}, {".ymap", 2, 2}};
     FILE *f = fopen(path, "rb"); if (!f) return 0; uint8_t h[16]; const size_t n = fread(h, 1, 16, f); fclose(f);
     if (n < 16 || memcmp(h, "RSC7", 4)) { fv_say(s, 2, "%s is not a game file (no RSC7 header): %s", what, n > 5 && !memcmp(h, "<?xml", 5) ? "it is still XML and must be converted" : "it is something else with that name"); return 0; }
     const char *e = strrchr(path, '.'); const uint32_t ver = sg_u32(h + 4); const long sys = fv_rsc(sg_u32(h + 8)), gfx = fv_rsc(sg_u32(h + 12)); int known = 0;

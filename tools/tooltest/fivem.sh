@@ -73,6 +73,53 @@ python3 -c "b=bytearray(open('r1/stream/car.yft','rb').read()); b[4]=171; open('
 o=$($F make box.glb -o p1 --name box --kind prop 2>&1); c=$?; ok "prop is ready" '[ $c = 0 ] && [ -s p1/stream/box.ydr ] && [ -s p1/stream/box.ytd ] && grep -q RegisterArchetypes p1/props.lua && $F check p1 >/dev/null 2>&1'
 ok "image resized and kept" 'grep -Eq "[3-9][0-9]\.[0-9] dB or better" <<<"$o"'
 ok "same request, same bytes" '$F make box.glb -o p2 --name box --kind prop >/dev/null 2>&1; diff -r p1 p2'
+# interior: uma casa gerada aqui; o segundo leitor segue o arquivo pela descricao que ele mesmo traz
+$K studio part house home.glb '{"style":"classic","size":[10,0,11],"storeys":2,"seed":3}' >/dev/null 2>&1
+o=$($F make home.glb -o i1 --kind interior --name home --at 100,200,30,90 2>&1); c=$?; ok "interior is ready" '[ $c = 0 ] && [ -s i1/stream/home.ytyp ] && [ -s i1/stream/home_milo.ymap ] && [ -s i1/stream/home.ybn ] && [ -s i1/stream/_manifest.ymf ] && grep -q DLC_ITYP_REQUEST i1/fxmanifest.lua'
+ok "nothing lost in the cut" 'grep -q "put together again" <<<"$o" && ! grep -q "lost or moved" <<<"$o"'
+ok "check of the interior passes" '$F check i1 >/dev/null 2>&1'
+cat > meta.py <<'Q'
+import struct, sys, zlib
+def H(s):
+    h=0
+    for c in s.encode(): h=(h+c)&0xffffffff; h=(h+(h<<10))&0xffffffff; h^=h>>6
+    h=(h+(h<<3))&0xffffffff; h^=h>>11; return (h+(h<<15))&0xffffffff
+class M:
+    def __init__(s,p):
+        s.p=p; s.b=open(p,"rb").read(); assert struct.unpack("<I",s.b[4:8])[0]==2; s.m=bytearray(zlib.decompress(s.b[16:],-15)); u=s.u; s.S={}
+        for i in range(u("H",0x48)):
+            a=s.P(0x20)+32*i; e=s.P(a+16); s.S[u("I",a)]={u("I",e+16*k):u("i",e+16*k+4) for k in range(u("H",a+30)) if u("I",e+16*k)!=0x100}
+        s.B=[(u("I",s.P(0x30)+16*i),s.P(s.P(0x30)+16*i+8),u("I",s.P(0x30)+16*i+4)) for i in range(u("H",0x4C))]
+    def u(s,f,o): return struct.unpack_from("<"+f,s.m,o)[0]
+    def P(s,o): return s.u("Q",o)-0x50000000
+    def at(s,v): return s.B[(v&0xfff)-1][1]+(v>>12)
+    def f(s,t,n): return s.S[H(t)][H(n)]
+    def arr(s,a,t,n): o=a+s.f(t,n); return s.at(s.u("I",o)) if s.u("H",o+8) else 0, s.u("H",o+8)
+    def save(s,p): z=zlib.compressobj(9,8,-15); open(p,"wb").write(s.b[:16]+z.compress(bytes(s.m))+z.flush())
+Q
+ok "map read by another reader" 'python3 - <<"Q"
+from meta import *
+t=M("i1/stream/home.ytyp"); a,n=t.arr(t.B[0][1],"CMapTypes","archetypes"); mlo=t.at(t.u("I",a+8*(n-1))); A="CMloArchetypeDef"; r,nr=t.arr(mlo,A,"rooms"); p,np=t.arr(mlo,A,"portals"); e,ne=t.arr(mlo,A,"entities"); assert nr>5 and np>8 and ne>nr
+out=0
+for i in range(np):
+    q=p+64*i; F,T=t.u("I",q+8),t.u("I",q+12); c=t.arr(q,"CMloPortalDef","corners")[0]; v=[[t.u("f",c+16*k+4*x) for x in range(3)] for k in range(4)]; a=[v[1][x]-v[0][x] for x in range(3)]; b=[v[2][x]-v[0][x] for x in range(3)]; n=[a[1]*b[2]-a[2]*b[1],a[2]*b[0]-a[0]*b[2],a[0]*b[1]-a[1]*b[0]]; l=sum(x*x for x in n)**.5
+    m=[(v[0][x]+v[2][x])/2-.2*n[x]/l for x in range(3)]; R=r+112*F; assert F and all(t.u("f",R+32+4*x)-.1<=m[x]<=t.u("f",R+48+4*x)+.1 for x in range(3)); out+=T==0
+m=M("i1/stream/home_milo.ymap"); e,n=m.arr(m.B[0][1],"CMapData","entities"); I,X=m.at(m.u("I",e)),m.at(m.u("I",e+8)); assert m.u("I",I+152)==out
+assert abs(m.u("f",I+56)-.70711)<1e-4 and abs(m.u("f",X+56)+.70711)<1e-4 and [m.u("f",I+32+4*k) for k in range(3)]==[100,200,30]
+b=open("i1/stream/_manifest.ymf","rb").read(); assert b[:4]==b"PSIN" and b.index(b"PMAP")==struct.unpack(">I",b[4:8])[0]
+Q'
+bend() { rm -rf ix; cp -r i1 ix; python3 -c "from meta import *
+$1"; $F check ix 2>&1; }
+ok "corners turned around" 'bend "t=M(\"ix/stream/home.ytyp\"); o=[b[1] for b in t.B if b[0]==0x33][0]; t.m[o:o+64]=b\"\".join(bytes(t.m[o+16*k:o+16*k+16]) for k in (3,2,1,0)); t.save(t.p)" | grep -q "turn the wrong way"'
+ok "door out of its opening" 'bend "t=M(\"ix/stream/home.ytyp\"); o=[b for b in t.B if b[0]==H(\"CEntityDef\")][0]; o=o[1]+o[2]-128; t.m[o+48:o+64]=struct.pack(\"<4f\",0,0,1,0); t.save(t.p)" | grep -q "turned or moved"'
+ok "object that belongs to no room" 'bend "t=M(\"ix/stream/home.ytyp\"); o=[b[1] for b in t.B if b[0]==H(\"CMloRoomDef\")][0]; struct.pack_into(\"<HH\",t.m,o+112+104,0,0); t.save(t.p)" | grep -q "it must be in one"'
+ok "outside turned like the interior" 'bend "t=M(\"ix/stream/home_milo.ymap\"); o=[b[1] for b in t.B if b[0]==H(\"CEntityDef\")][0]; struct.pack_into(\"<f\",t.m,o+56,.70711); t.save(t.p)" | grep -q "not in the same place"'
+rm -rf ix; cp -r i1 ix; rm ix/stream/_manifest.ymf; ok "no collision index" '$F check ix 2>&1 | grep -q "_manifest.ymf is missing"'
+rm -rf ix; cp -r i1 ix; rm ix/stream/home_r1.ydr; ok "model without a file" '$F check ix 2>&1 | grep -q "has no .ydr"'
+ok "interior opens as a model" '$F open i1 -o inside.glb >/dev/null 2>&1 && [ -s inside.glb ]'
+ok "same interior, same bytes" '$F make home.glb -o i2 --kind interior --name home --at 100,200,30,90 >/dev/null 2>&1; diff -r i1 i2'
+$F make home.glb -o i3 --kind interior --name home >/dev/null 2>&1; c=$?; ok "interior without a place" '[ $c = 2 ] && [ ! -e i3 ]'
+o=$($F make box.glb -o i4 --kind interior --name home --at 1,2,3,4 2>&1); c=$?; ok "model without rooms" '[ $c = 1 ] && [ ! -e i4 ] && grep -q "where its rooms are" <<<"$o"'
 o=$($F make nowheel.glb -o r5 --name car 2>&1); c=$?; ok "missing wheel writes nothing" '[ $c = 1 ] && [ ! -e r5 ] && grep -q "wheel_rr is missing" <<<"$o"'
 ok "backwards" '$F check back.glb 2>&1 | grep -q backwards'
 ok "no collision" '$F check nocol.glb 2>&1 | grep -q "no collision model"'

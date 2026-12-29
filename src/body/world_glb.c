@@ -1,6 +1,6 @@
 /* ---------- body/world_glb.c: da cena para um GLB so (docs/studio/architecture.md, secao 3) ----------
  * Tudo que nao se mexe vira uma malha, com uma primitiva por material (poucas chamadas de desenho); cada folha de porta e um no com a
- * origem na dobradica. Em extras da raiz: collision (contrato), colliders (caixas exatas com a superficie), portas, comodos e ponto de partida. */
+ * origem na dobradica. Em extras da raiz: collision (contrato), colliders (caixas exatas com a superficie), portas, comodos, vaos e ponto de partida. */
 typedef struct { float *v; int nv, ncol; uint32_t *ix; int ni; } WoPrim;      /* v: 6 ou 9 floats por vertice */
 static void wo_pv(WoPrim *q, const double p[3], const double n[3]) { q->v = wo_grow(q->v, (size_t)q->nv * 24, (size_t)(q->nv + 1) * 24); for (int k = 0; k < 3; k++) { q->v[q->nv * 6 + k] = (float)p[k]; q->v[q->nv * 6 + 3 + k] = (float)n[k]; } q->nv++; }
 static void wo_pt(WoPrim *q, int a, int b, int c) { *WO_PUSH(q->ix, q->ni) = (uint32_t)a; *WO_PUSH(q->ix, q->ni) = (uint32_t)b; *WO_PUSH(q->ix, q->ni) = (uint32_t)c; }
@@ -125,6 +125,11 @@ static void wo_write_glb(const char *path, const char *kind, double dy, double b
         static const char *const sh[] = {"box", "cylinder", "blob", "gable", "wedge", "quarter", "leaf"}; wo_sf(&ex, "%s[\"%s\",%.5g,%.5g,%.5g,%.4g,%.4g,%.4g,%.4g,%.4g,%.4g,%.4g,\"%s\"]", f ? "" : ",", sh[p->shape], p->c[0], p->c[1], p->c[2], p->h[0], p->h[1], p->h[2], x, y, z, w, g_wm[p->mat].surface); f = 0;
     }
     wo_sf(&ex, "],\"rooms\":["); for (int i = 0; i < g_sc.nt; i++) { const WoTarget *t = &g_sc.t[i]; wo_sf(&ex, "%s[\"%s\",%.4g,%.4g,%.4g,%.4g,%.4g]", i ? "," : "", g_wr_name[t->type], t->x0, t->x1, t->y + dy, t->z0, t->z1); }
+    if (g_sc.nsp) {      /* comodos com altura e vaos com os dois cantos: quem corta o interior em salas (studio/fivem/mlo.c) parte daqui */
+        static const char *const op[] = {"", "door", "window", "void", "shopwindow", "entry", "lift"}; wo_sf(&ex, "],\"spaces\":[");
+        for (int i = 0; i < g_sc.nsp; i++) { const WoSpace *s = &g_sc.sp[i]; wo_sf(&ex, "%s[\"%s\",%.5g,%.5g,%.5g,%.5g,%.5g,%.5g]", i ? "," : "", g_wr_name[s->type], s->x0, s->x1, s->y0 + dy, s->y1 + dy, s->z0, s->z1); }
+        wo_sf(&ex, "],\"openings\":["); for (int i = 0; i < g_sc.nop; i++) { const WoOpen *o = &g_sc.op[i]; wo_sf(&ex, "%s[\"%s\",%.5g,%.5g,%.5g,%.5g,%.5g,%.5g]", i ? "," : "", op[o->type], o->a.x, o->a.y + dy, o->a.z, o->b.x, o->b.y + dy, o->b.z); }
+    }
     wo_sf(&ex, "]}}");
     wo_sf(&j, "{\"asset\":{\"version\":\"2.0\",\"generator\":\"katana world\"},\"scene\":0,\"scenes\":[{\"nodes\":[0]}],\"nodes\":[{\"name\":\"%s\",\"children\":[", kind); for (int i = 1; i < nn; i++) wo_sf(&j, "%s%d", i > 1 ? "," : "", i);
     wo_sf(&j, "],\"extras\":"); 

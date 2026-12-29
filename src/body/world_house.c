@@ -49,6 +49,7 @@ static void wo_wall(int axis, double c, double a0, double a1, double t, double H
         }
         return;
     }
+    for (int i = 0; i < n; i++) { const double u0 = op[i].p - op[i].w / 2, u1 = op[i].p + op[i].w / 2; WoOpen *o = WO_PUSH(g_sc.op, g_sc.nop); o->type = op[i].type; o->a = wo_at(g_sc.f, axis ? c : u0, op[i].sill, axis ? u0 : c); o->b = wo_at(g_sc.f, axis ? c : u1, op[i].head, axis ? u1 : c); }
     double u = a0;
     for (int i = 0; i <= n; i++) {
         const double e = i < n ? op[i].p - op[i].w / 2 : a1; WoPart *p;
@@ -119,6 +120,10 @@ static void wo_target(const WoRoom *m) {      /* registra o comodo para a confer
     const WoV c = wo_at(f, m->x0, 0, m->z1), d = wo_at(f, m->x1, 0, m->z0);
     t->x0 = wo_min(wo_min(a.x, b.x), wo_min(c.x, d.x)); t->x1 = wo_max(wo_max(a.x, b.x), wo_max(c.x, d.x)); t->z0 = wo_min(wo_min(a.z, b.z), wo_min(c.z, d.z)); t->z1 = wo_max(wo_max(a.z, b.z), wo_max(c.z, d.z)); t->y = a.y;
     t->f = f; t->lx0 = m->x0; t->lx1 = m->x1; t->lz0 = m->z0; t->lz1 = m->z1; t->type = m->type; t->ent = g_sc.ent;
+}
+static void wo_space(const WoRoom *m, double top) {      /* anota o volume do comodo, no mundo */
+    WoSpace *s = WO_PUSH(g_sc.sp, g_sc.nsp); s->x0 = s->z0 = 1e9; s->x1 = s->z1 = -1e9; s->type = m->type; s->y0 = g_sc.f.y; s->y1 = g_sc.f.y + top;
+    for (int i = 0; i < 4; i++) { const WoV v = wo_at(g_sc.f, i & 1 ? m->x1 : m->x0, 0, i & 2 ? m->z1 : m->z0); s->x0 = wo_min(s->x0, v.x); s->x1 = wo_max(s->x1, v.x); s->z0 = wo_min(s->z0, v.z); s->z1 = wo_max(s->z1, v.z); }
 }
 static WoOp wo_op_door(double p, double w, int type) { WoOp o = {p, w + 0.08, 0, WS(WS_DOOR_H) + 0.04, type}; return o; }
 /* janelas do comodo em cada parede externa que ele toca. wall: 0 fundo, 1 frente, 2 esquerda, 3 direita */

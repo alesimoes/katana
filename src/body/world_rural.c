@@ -107,7 +107,7 @@ static void wo_barn(WoRng *r) {      /* celeiro 9 x 13 m; portao de 3,2 x 3,3 m 
     for (int k = -1; k <= 1; k += 2) { for (int i = 0; i < 3; i++) sd[i] = (WoOp){-4 + 4 * i, 1.0, 1.8, 2.8, WO_WIN}; wo_wall(1, k * (w / 2 - t / 2), -d / 2 + t, d / 2 - t, t, H, k, WM_BARN, sd, 3); }
     { const double y = H - WO_SLAB, half = w / 2, rise = 2.6, a = atan2(rise, half), th = 0.05, L = (half / cos(a) + 0.4) / 2; wo_slab(-w / 2, w / 2, -d / 2, d / 2, y + 0.1, 0.1, NULL, 0, WM_WOOD, WM_WOOD, -1, 0); wo_part(WP_GABLE, 0, y + 0.1 + rise / 2, 0, half, rise / 2, d / 2, WM_BARN, WO_S)->faces &= ~WQ_NY;
       for (int k = -1; k <= 1; k += 2) { WoPart *p = wo_part(WP_BOX, k * (cos(a) * L + sin(a) * th), y + 0.1 + rise - sin(a) * L + cos(a) * th, 0, L, th, d / 2 + 0.4, WM_ZINC, WO_S); wo_axes(p, wo_v(cos(a), -k * sin(a), 0), wo_v(k * sin(a), cos(a), 0), wo_v(0, 0, 1)); } }
-    { WoRoom m = {.x0 = -w / 2 + t, .x1 = w / 2 - t, .z0 = -d / 2 + t, .z1 = d / 2 - t, .type = WR_STORE}; wo_target(&m); }
+    { WoRoom m = {.x0 = -w / 2 + t, .x1 = w / 2 - t, .z0 = -d / 2 + t, .z1 = d / 2 - t, .type = WR_STORE}; wo_target(&m); wo_space(&m, H - WO_SLAB); }
     for (int k = -1; k <= 1; k += 2) wo_b(k * 1.7 + (k > 0 ? 0 : -1.6), k * 1.7 + (k > 0 ? 1.6 : 0), 0.05, 3.25, d / 2 + 0.005, d / 2 + 0.065, WM_WOOD, WO_S);      /* folhas de correr, abertas */
     for (int i = 0; i < 6; i++) { const double x = (i < 3 ? -1 : 1) * 3.4, z = -5.2 + 1.5 * (i % 3), y = 0; wo_entity(); wo_beam(WP_CYL, wo_v(x - 0.6, y + 0.65, z), wo_v(x + 0.6, y + 0.65, z), 0.65, 0, WM_HAY, WO_S)->seg = 10; }
     (void)r; g_sc.ent = e;

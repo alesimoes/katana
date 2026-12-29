@@ -58,7 +58,7 @@ static void wo_storey(const WoPlan *P, int f, int furnish, WoRng *r) {
     if (g_wo_shell) return;
     for (int sd = 0; sd < 2; sd++) if (lv->n[sd]) wo_wall(1, sd ? P->cx1 + WO_TI / 2 : P->cx0 - WO_TI / 2, -hz, hz, WO_TI, H, 0, 0, cor[sd], ncor[sd]);
     wo_slab(-P->W / 2, P->W / 2, -P->D / 2, P->D / 2, 0, f ? WO_SLAB : P->base, hole, nh, P->shared || P->shop ? WM_TILE : WM_WOODFLOOR, WM_CEIL, -1, WF_FLOOR | (f ? 0 : WF_FOUND));
-    for (int i = 0; i < nr; i++) { if (R[i].type == WR_ELEV || R[i].type == WR_STAIR) continue;      /* a escada fica provada pelos comodos de cima */
+    for (int i = 0; i < nr; i++) { wo_space(&R[i], H - WO_SLAB); if (R[i].type == WR_ELEV || R[i].type == WR_STAIR) continue;      /* a escada fica provada pelos comodos de cima */
         wo_target(&R[i]); }
     /* portas e passagens do corredor: a frente delas fica livre */
     for (int i = 0; i < g_wo_nopn; i++) { const WoOpn *o = &g_wo_opn[i]; if (o->type == WO_WIN || o->type == WO_SHOPWIN || o->sill > 0.2) continue; const double a = o->p - o->w / 2, b = o->p + o->w / 2;

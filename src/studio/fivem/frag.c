@@ -65,9 +65,17 @@ static size_t fg_yft(const char *path, const char *name, const FvSrc *g, const F
     for (int L = 0; L < 8; L++) for (int i = 0; i < all[L].n; i++) { out->geos++; out->tris += all[L].g[i].ni / 3; out->verts += all[L].g[i].nv; } out->groups = ng; out->childs = nc;
     out->bytes = fr_save(&r, 162, path, err, cap); fr_free(&r); free(grp); free(use); return out->bytes;
 }
-static size_t fg_ydr(const char *path, const char *name, const FvSrc *g, const FvUse *u, const FvLod *lod, FvSols *c, const float *dist, float *lo, float *hi, FgDone *out, char *err, size_t cap) {
+typedef struct { const FvSkel *k; const float (*li)[5]; int nl; } FgMore;      /* osso da porta; lampadas do comodo: posicao, alcance e forca */
+static void fg_lights(FrOut *r, int d, const FgMore *m) {      /* pontos de luz que so valem dentro do interior, acesos o dia todo */
+    if (!m->nl) return; const int b = fr_new(r, 0xA8 * (size_t)m->nl, 0); fr_list(r, d, 0xB0, b, 0, m->nl);
+    for (int i = 0; i < m->nl; i++) {
+        const size_t o = 0xA8 * (size_t)i; const float dir[3] = {0, 0, -1}, tan[3] = {1, 0, 0}, one[3] = {1, 1, 1}; fr_v3(r, b, o + 8, m->li[i]); fr_u8(r, b, o + 0x18, 255); fr_u8(r, b, o + 0x19, 236); fr_u8(r, b, o + 0x1A, 210); fr_f(r, b, o + 0x1C, m->li[i][4]); fr_u32(r, b, o + 0x20, 1); fr_u8(r, b, o + 0x26, 1); fr_u32(r, b, o + 0x28, 0xFFFFFF); fr_f(r, b, o + 0x2C, m->li[i][3]); fr_f(r, b, o + 0x30, 8); fr_v3(r, b, o + 0x34, dir);
+        fr_f(r, b, o + 0x50, 1); fr_f(r, b, o + 0x58, 1); fr_f(r, b, o + 0x60, 1); fr_f(r, b, o + 0x68, .01); fr_f(r, b, o + 0x70, .1); fr_v3(r, b, o + 0x74, dir); fr_v3(r, b, o + 0x80, tan); fr_f(r, b, o + 0x8C, 45); fr_f(r, b, o + 0x90, 60); fr_v3(r, b, o + 0x94, one);
+    }
+}
+static size_t fg_ydr(const char *path, const char *name, const FvSrc *g, const FvUse *u, const FvLod *lod, FvSols *c, const float *dist, const FgMore *more, float *lo, float *hi, FgDone *out, char *err, size_t cap) {
     FrOut r = {0}; int *use = malloc(((size_t)g->nm + 1) * sizeof *use); if (!use) abort(); const int ns = fg_use(g, lod, 4, u, use), d = fr_new(&r, 0xD0, 0); memset(out, 0, sizeof *out); for (int k = 0; k < 3; k++) { lo[k] = 1e9f; hi[k] = -1e9f; } for (int L = 0; L < 4; L++) fdl_box(&lod[L], lo, hi);
-    fr_head(&r, d, 1079456120); fd_shaders(&r, d, g, u, use, ns); fd_base(&r, d, lo, hi); fr_u16(&r, d, 0x9A, (unsigned)fd_models(&r, d, lod, u, g, 0, dist)); char dn[80]; snprintf(dn, sizeof dn, "%s.#dr", name); fr_ptr(&r, d, 0xA8, fr_str(&r, dn), 0); if (c->n) fr_ptr(&r, d, 0xC8, fb_all(&r, c, NULL, 0, NULL, NULL), 0);
+    fr_head(&r, d, 1079456120); fd_shaders(&r, d, g, u, use, ns); fd_base(&r, d, lo, hi); fr_u16(&r, d, 0x9A, (unsigned)fd_models(&r, d, lod, u, g, 0, dist)); char dn[80]; snprintf(dn, sizeof dn, "%s.#dr", name); fr_ptr(&r, d, 0xA8, fr_str(&r, dn), 0); if (more && more->k) fd_skeleton(&r, d, more->k); if (more) fg_lights(&r, d, more); if (c->n) fr_ptr(&r, d, 0xC8, fb_all(&r, c, NULL, 0, NULL, NULL), 0);
     for (int L = 0; L < 4; L++) for (int i = 0; i < lod[L].n; i++) { out->geos++; out->tris += lod[L].g[i].ni / 3; out->verts += lod[L].g[i].nv; } out->childs = c->n;
     out->bytes = fr_save(&r, 165, path, err, cap); fr_free(&r); free(use); return out->bytes;
 }

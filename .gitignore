@@ -58,3 +58,6 @@ tools/deformtest/deformtest
 nettest.*/
 tools/pokertest/pokertest
 src/app/build_win.rsp
+tools/vehicletest/vehicletest
+tools/vehicletest/json.inc
+tools/finishtest/json.inc
