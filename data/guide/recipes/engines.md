@@ -15,4 +15,4 @@ needs: StudioExport
 > StudioTest {"folder": "godot-game"}
 5. The web: every .glb here is glTF 2.0 and loads in web engines as it is. To only look at one, a page that turns it:
 > StudioRender {"file": "parts/bat.glb", "kind": "page", "out": "bat.html"}
-6. A game that is born in the browser is Studio; one with a story is GameProject, already in Godot.
+6. A game that is born in the browser is Studio; one with a story is GameProject, with target web, godot or unreal.

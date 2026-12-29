@@ -1,10 +1,10 @@
 ---
 title: A whole game with story and missions
-for: a game with city or castle, characters, cars, chapters and missions, playable in Godot
+for: a game with city or castle, characters, cars, chapters and missions, for Godot, the browser or Unreal
 ask: "quero um jogo em Belo Horizonte", "um GTA na minha cidade", "um jogo medieval", missão, história
 needs: GameProject, GameThing, GameMission
 ---
-1. Start it. For a real city:
+1. Start it. For the browser or Unreal add `target` web or unreal; without it, Godot. For a real city:
 > GameProject {"op": "new", "city": "Belo Horizonte, MG", "language": "pt"}
 2. For the Middle Ages:
 > GameProject {"op": "new", "era": "medieval", "title": "O Reino", "language": "pt"}
@@ -17,4 +17,5 @@ needs: GameProject, GameThing, GameMission
 > GameMission {"title": "O recado", "giver": "Maria", "steps": [{"do": "talk", "to": "Maria", "say": ["maria: Preciso de ajuda."]}, {"do": "survive", "seconds": 30}]}
 7. op continue again: it makes what is missing, builds, and plays every mission to the end.
 8. Tell how to open it, what is still a stand-in, and ask what comes next.
-9. FiveM, only when asked: op fivem writes the missions as a resource.
+9. Another engine later: op build with `target` web, unreal or all. The web one opens with `katana game run FOLDER/web`; the Unreal one was never opened in the engine, say so.
+10. FiveM, only when asked: op fivem writes the missions as a resource.

@@ -5,6 +5,7 @@ group: export
 ---
 When: the user has an engine project and wants one model in it.
 Not: FiveM is StudioFivem.
+Not: a whole game with a story goes to an engine by GameProject, with target.
 Not: to put it at a point of a Godot scene use StudioScene.
 >> StudioExport {"engine": "godot", "project": "godot-game", "file": "parts/bat.glb", "name": "bat"}
 > StudioExport {"engine": "unreal", "project": "MyGame", "file": "people/joao/joao.glb", "kind": "person"}
