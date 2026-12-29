@@ -4,9 +4,20 @@
 The FiveM exporter (still on its own branch) turned the wedge and the sedan into resources and read its game files back, before the full cabin, engine bay and trunk were added; the export was not repeated since. No language model has used the tool, and nothing from here has been loaded in a game.**
 
 ```
-StudioVehicle(body="wedge", color="black", decal="flames", out="parts/truck")
-katana studio vehicle <folder> ['{"body": "sedan", "color": "dark blue"}' | @request.json]
+StudioVehicle(request="carro preto com chamas", fivem=true)
+katana studio vehicle "picape vermelha fosca com faixas brancas e rodas pretas" --fivem
+katana studio vehicle <folder> ['{"body": "sedan", "color": "dark blue"}' | @request.json] [--fivem]
 ```
+
+## One sentence to a car in the server
+
+`request` is the sentence of the user, in English or Portuguese (`vehicle/order.c`). It fills only the keys that the JSON does not give, so any key below corrects it. In Portuguese a color belongs to the name before it
+("rodas pretas"), in English to the name after it ("black wheels"). Words after "with"/"com" that mean nothing here are named in the answer; a body that does not exist (SUV, van, motorcycle) is an error.
+`--plan` shows what was understood and makes nothing. The keys `body`, `color`, `decal` and `finish` also take the Portuguese words. In a conversation, a request to make a car brings the ready call with it (hook `request` of the module).
+
+`fivem: true` (or "FiveM" in the sentence) goes on to the finished resource (`studio/ship.c`): it is made, opened and checked in `<out>/fivem/<name>`, with the textures at 2048 instead of 4096, the class, sound, mass and paint number of the
+game that match the car, and a short answer with the `ensure` line and the chat command. Without `out`, the folder is `vehicles/<name>`; without `name`, the name comes from body, color and decal (`sedan_black_flames`).
+Installing in the server is in [fivem.md](fivem.md).
 
 No model file, no external program: the body is computed from measures. The designs are generic, with no brand, badge or lettering; the plate is blank. This is the exception to the rule that assets are made
 elsewhere ([studio.md](../studio.md)), asked for by the owner on 2026-12-28.
