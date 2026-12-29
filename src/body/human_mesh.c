@@ -115,3 +115,9 @@ static void hm_write(BdGlb *g, HmMesh *m, const char *face, int rig, int skin) {
     bj_set(me, "primitives", pr); if (nk) { BdJ *x = bj_new(BJ_OBJ); bj_set(x, "targetNames", nm); bj_set(me, "extras", x); bj_set(me, "weights", ws); } BdJ *ms = bj_need(g->root, "meshes", BJ_ARR); bj_push(ms, me);
     BdJ *no = bj_new(BJ_OBJ); bj_set(no, "name", bj_str(m->name)); bj_set(no, "mesh", bj_num(ms->nv - 1)); bj_set(no, "skin", bj_num(skin)); bd_node_add(g, no, rig);
 }
+/* ruido suave no espaco, de -1 a 1 */
+static double hp_hash3(int x, int y, int z) { uint32_t a = (uint32_t)x * 73856093u ^ (uint32_t)y * 19349663u ^ (uint32_t)z * 83492791u; a ^= a >> 13; a *= 1274126177u; a ^= a >> 16; return (a & 0xffffff) / 16777215.0; }
+static double hp_noise(BdV p, double f) {
+    p = bv_mul(p, f); const int x = (int)floor(p.x), y = (int)floor(p.y), z = (int)floor(p.z); double t[3] = {p.x - x, p.y - y, p.z - z}, r = 0; for (int i = 0; i < 3; i++) t[i] = t[i] * t[i] * (3 - 2 * t[i]);
+    for (int c = 0; c < 8; c++) r += hp_hash3(x + (c & 1), y + (c >> 1 & 1), z + (c >> 2)) * (c & 1 ? t[0] : 1 - t[0]) * (c & 2 ? t[1] : 1 - t[1]) * (c & 4 ? t[2] : 1 - t[2]); return 2 * r - 1;
+}

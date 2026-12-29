@@ -1,0 +1,65 @@
+# The wardrobe: one tool for any garment
+
+There is one tool that dresses a person, not one per item. A request in words (Portuguese or English) becomes **pieces**; a piece is a line of text; the
+line is measured, cut, draped, painted and weighted on the body that is going to wear it. A new kind of garment is a new line, not new code.
+
+```
+katana studio wear "tunica medieval de la marrom com capuz" --person "homem de 40 anos forte" -o hero
+katana studio wear "coroa" --on hero/hero.glb -o king                     # adds to what the person already wears
+katana studio wear "cota de malha" --person "..." --save mail.glb          # keeps the piece
+katana studio wear mail.glb --person "mulher baixa de 60 anos" -o other    # the same piece, cut again for another body
+katana studio wear helmet.glb --on hero/hero.glb                           # your own rigid mesh (StudioMake, photo to 3D), on the head
+katana studio wear list                                                    # pieces, sets, materials
+katana body wardrobe "elmo e capa verde"                                   # only shows how the words are read
+```
+
+The model calls the same thing as `StudioWear` (`request`, `on`, `person`, `only`, `save`, `out`, `fivem`, `role`, `op`). `--only` replaces the clothes
+instead of adding to them; `--fivem` goes on to `studio ship` ([fivem-ped.md](../studio/fivem-ped.md)). `studio person` and `body make` take the same words in the key `clothes`.
+
+## A piece
+
+```
+name : words : place : part ; part ; ...
+sash : faixa ninja|ninja sash : + layer=6 : shell limb=torso from=-.05 to=.16 gap=.3 mat=silk dye=black
+```
+
+| Field | Meaning |
+|---|---|
+| `words` | expressions that name the piece, separated by a bar; `*` at the end of a word accepts any ending |
+| `place` | what it replaces: `t` torso, `b` legs, `f` feet, `h` head, `g` hands, `+` nothing (goes over). `layer=N`: order of dressing, inside to outside. `with=a+b`: what comes along if nobody named that place. `like`: takes cloth and colour of the piece named before it. `set`: the fourth field is a list of pieces |
+| parts | a type and `name=value` settings |
+
+Lines in `~/.katana/wear/*.wear` (or the folder in `KATANA_WEAR`) are read together with the built-in ones and win over them. A whole line can also be given as the request.
+
+## Parts
+
+| Type | What it is |
+|---|---|
+| `cloth` | cut from the surface of the body: torso, sleeves, legs, skirt; loose ones fall in a cloth simulation. In a plate material it is a rigid shell with the same cut |
+| `cape`, `hood` | cloth hung from the shoulders; cloth around the head, open at the face, down to the shoulders |
+| `shell` | a stiff shape around one `limb`: `torso`, `neck`, `head`, `arm`, `forearm`, `thigh`, `shin`, `foot`, `shoulder`, `elbow`, `knee` |
+| `glove`, `shoe` | the hand with an offset; a shoe of the MakeHuman pack (`id=shoes03`, `shoes04`, `shoes05`), dyed |
+| `made` | a finished `.glb` (`art=path`) scaled to `head`, `foot`, `hand` or `torso` |
+
+Settings of `cloth` (lengths of ease, neck and trims in cm):
+
+| Setting | Meaning |
+|---|---|
+| `torso`, `sleeve`, `leg` | 1 = has a torso; sleeve 0 none, 1 elbow, 2 wrist; leg 0 none, 1 knee, 2 ankle |
+| `hem` | 0 waist, 1 crotch, 2 knee, 3 ankle, 3.3 floor; below the crotch it is a skirt |
+| `ease`, `arm_ease`, `leg_ease`, `cuff`, `gather` | room between body and cloth; `cuff` widens (or, negative, closes) the end of the sleeve |
+| `flare`, `folds`, `slit`, `open`, `belted` | width and waves of the skirt; side slits; open at the front; held at the waist |
+| `neck`, `depth`, `vneck`, `collar` | half width and depth of the neckline, V shape, height of the collar |
+| `buttons`, `lace`, `quilt`, `stitch`, `trim` | details that are painted, in colour and relief; `trim` is a border in the second colour, `dye2` |
+| `thick`, `stiff`, `old`, `shine` | thickness in mm; 1 = does not fall; wear and dirt; less rough |
+
+Settings of `shell`: `from`, `to` (along the limb), `arc`, `turn` (degrees), `gap`, `gap2` (cm, at both ends), `dome` (closed cap), `peak`, `brim`, `brim_arc`, `droop`,
+`lames` (overlapping bands), `ridge`, `bulge`, `flute`, `rim`, `rivet`, `points`, `point_h`, `taut`. All parts: `mat`, `dye` (a name or `#rrggbb`), `dye2`, `pat`
+(`stripes`, `plaid`, `herringbone`, ...), `art` (`cross`, `fleur`, `star`, ..., or the path of a `.png`), `emblem_size`.
+
+## How it is made
+
+`wear_spec.c` reads the words; `wear_surf.c` has the mesh and the measured body; `wear_cloth.c` and `wear_shell.c` make the parts; `wear_paint.c` lays the patterns
+on a sheet and paints colour, relief and roughness/metal; `wear_make.c` dresses. The pieces go on from the inside out, and each one is measured against the body plus everything already worn. What is completely covered is removed, and the skin near
+an edge is pulled in, so that it does not come through in motion. Weights come from the skin under the cloth; plates follow one bone each. The finished file keeps the lines
+in `extras.wear`: that is why a piece can be cut again for another body, and a person made elsewhere cannot be dressed with `--on`.

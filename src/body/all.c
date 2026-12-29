@@ -12,6 +12,12 @@
 #include "body/human_shape.c"
 #include "body/human_cloth.c"
 #include "body/human_mesh.c"
+#include "body/wear_surf.c"
+#include "body/wear_cloth.c"
+#include "body/wear_paint.c"
+#include "body/wear_shell.c"
+#include "body/wear_spec.c"
+#include "body/wear_make.c"
 #include "body/human_make.c"
 #include "body/make.c"
 #define ST_MAKER_BODY body_make, BODY_KINDS, "a realistic body with skeleton; person: sex, age, height, build, ancestry, hair, outfit, in plain words, all optional; animal: your own realistic \"model\" .glb", "{\"kind\":\"human\",\"sex\":\"female\",\"age\":30,\"outfit\":\"casual\"}"
@@ -19,6 +25,7 @@
 static int body_main(int argc, char **argv) {
     if (argc >= 1 && !strcmp(argv[0], "check")) return body_check_main(argc - 1, argv + 1);
     if (argc >= 1 && !strcmp(argv[0], "make")) return body_make_main(argc - 1, argv + 1);
-    fprintf(stderr, "usage: katana body check <file.glb> [options]            (docs/body/check.md)\n       katana body make '<description in JSON>' <out.glb> [triangles]   (docs/body/models.md)\n"); return 2;
+    if (argc >= 1 && !strcmp(argv[0], "wardrobe")) return wr_list_main(argc > 1 ? argv[1] : NULL);
+    fprintf(stderr, "usage: katana body check <file.glb> [options]            (docs/body/check.md)\n       katana body make '<description in JSON>' <out.glb> [triangles]   (docs/body/models.md)\n       katana body wardrobe [\"clothes in words\"]                       (docs/body/wardrobe.md)\n"); return 2;
 }
 #endif

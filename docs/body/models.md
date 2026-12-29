@@ -33,6 +33,7 @@ drawn value, and the answer says which.
 | `nose` | `big`, `small`, `wide`, `narrow`, `hooked`, `flat`, `upturned`, `bulbous`, `straight` |
 | `mouth` | `full`, `thin`, `wide`, `small` |
 | `outfit` | `casual`, `elegant` (social), `sport`, `work`, `urban`, `historical`, `armor`, `none`; or pieces, "red jacket and jeans". A person under 18 is always dressed |
+| `clothes` | any garments in words, over or instead of the outfit: [`wardrobe.md`](wardrobe.md) |
 | `top`, `bottom`, `top_color`, `bottom_color`, `pattern` | one garment, colour or pattern ([generate.md](../studio/generate.md), Clothes) |
 | `expression` | `relaxed`, `neutral`, `smile`, `laugh`, `serious`, `angry`, `sad`, `surprised`, `tired`: starting weight of the shape keys |
 | `hair`, `hair_length`, `hair_color`, `beard` | read here, made in curves by [hair.md](../studio/hair.md) |
@@ -54,7 +55,7 @@ finished file. Without a triangle limit the person is not reduced. There is no a
 - **Skin.** The pack has one skin per base, sex and three age bands; the tone is changed over it. Boys under 15 use the female skin, which has no beard shadow.
 - **Chubby and heavy**: the largest weight of the macro shapes is still slim, so belly, hips, arms and legs are added with the shapes of each part; tuned by eye.
 - **Children** come from the 1 and 10 year shapes of MakeHuman; there is no skin made for them.
-- **Historical** (cape and boots, or a long skirt) **and armor** (plates, no helmet) are the simple pieces of [`deform.md`](deform.md) over plain clothes: the pack has no period clothes.
+- **Historical** and **armor** are the sets `peasant` and `plate armor` of [`wardrobe.md`](wardrobe.md): made here, because the pack has no period clothes.
 - **Clothes** are the cuts of the pack ([generate.md](../studio/generate.md), Limits).
 
 ### The data: origin, size, licence

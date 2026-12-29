@@ -2,9 +2,9 @@
  * Pessoa: feita aqui, com os dados CC0 do MakeHuman (human_*.c). Animal: o GLB do usuario. Os dois podem receber armadura e pecas da deformacao e passam pelo conferidor. */
 #define BODY_KINDS "human|man|woman|child|dog|cat|horse|bird"
 static int body_no(StGot *g, const char *next, const char *fmt, ...) { va_list ap; va_start(ap, fmt); vsnprintf(g->error, sizeof g->error, fmt, ap); va_end(ap); snprintf(g->next, sizeof g->next, "%s", next); return 0; }
-/* o pedido em palavras simples vira os campos de human_words.c; *more: pecas da deformacao que o traje pede por cima (free) */
-static int body_person(const StAsk *a, const char *out, long tris, StGot *g, char **more) {
-    static const char *const OWN[] = {"kind", "id", "name", "out", "seed", "texture", "guides", "max_tris", "description", "model", NULL}; HwAsk *q = xalloc(1, sizeof *q); char err[400]; *more = NULL;
+/* o pedido em palavras simples vira os campos de human_words.c */
+static int body_person(const StAsk *a, const char *out, long tris, StGot *g) {
+    static const char *const OWN[] = {"kind", "id", "name", "out", "seed", "texture", "guides", "max_tris", "description", "model", "clothes", NULL}; HwAsk *q = xalloc(1, sizeof *q); char err[400];
     if (!hb_need(err, sizeof err)) { free(q); return body_no(g, "connect to the internet and ask again: the files are downloaded once and kept in ~/.katana/human (docs/body/models.md)", "%s", err); }
     bd_begin(a); if (setjmp(g_bd.jb)) { free(q); return bd_end(g, 0); }
     BdJ *o = (BdJ *)bd_spec(a->spec); uint32_t seed = 2166136261u; char t[700], who[sizeof g->note];
@@ -16,11 +16,12 @@ static int body_person(const StAsk *a, const char *out, long tris, StGot *g, cha
     if (!strcmp(a->kind, "man")) hw_put(q, "sex", "male", 2); if (!strcmp(a->kind, "woman")) hw_put(q, "sex", "female", 2); const char *desc = bj_s(o, "description", ""); if (*desc) hw_text(q, desc, 1); if (!strcmp(a->kind, "child") && !*hw_get(q, "age")) hw_put(q, "age", "8", 2);
     if (!*hw_get(q, "height") && a->size[1] > 0) { snprintf(t, sizeof t, "%g", a->size[1]); hw_field(q, "height", t); }
     if (bj_get(o, "seed")) seed = (uint32_t)bd_clamp(bj_d(o, "seed", 1), 0, 4294967295.0); hw_fill(q, seed);
-    BdGlb *b = hp_person(q, seed, tris, (int)bj_d(o, "texture", 2048), bj_d(o, "guides", 0) != 0, who, sizeof who); bd_write(b, out);
-    const int plate = hw_is(q, "outfit", "armor") && !bj_get(o, "armor"), old = hw_is(q, "outfit", "historical") && !bj_get(o, "wear"); static const char AR[] = "[\"cuirass\",\"fauld\",\"pauldron\",\"rerebrace\",\"couter\",\"vambrace\",\"gauntlet\",\"cuisse\",\"poleyn\",\"greave\"]"; if (plate) bj_set(o, "armor", bj_parse(AR, sizeof AR - 1, "armor")), bj_get(o, "armor_color") ? (void)0 : bj_set(o, "armor_color", bj_str("#7d8288"));      /* sem elmo nem sapato de ferro: o cabelo e o rosto ficam a vista */
-    if (old) bj_set(o, "wear", bj_parse(hw_is(q, "sex", "female") ? "[\"robe\"]" : "[\"cape\",\"boots\"]", strlen(hw_is(q, "sex", "female") ? "[\"robe\"]" : "[\"cape\",\"boots\"]"), "wear"));
-    if (plate || old) { BdBuf w = {0}; bj_write(&w, o); *more = xalloc(w.n + 1, 1); memcpy(*more, w.p, w.n); }
-    snprintf(g->note, sizeof g->note, "%s%s%.300s", who, q->note[0] ? "; note: " : "", q->note); free(q); return bd_end(g, 1);
+    /* roupas: o campo clothes, ou o que a descricao cita e o pacote nao tem; os trajes de epoca sao conjuntos do guarda-roupa */
+    WrList *L = BD_NEW(WrList, 1); const int woman = hw_is(q, "sex", "female"); const BdJ *cl = bj_get(o, "clothes"); if (cl) wr_take_json(L, cl, woman); else if (*desc) { wr_read(L, desc, woman); wr_unpack(L); }
+    if (!L->n && !cl) { if (hw_is(q, "outfit", "armor")) wr_take(L, "plate armor", woman); else if (hw_is(q, "outfit", "historical")) wr_take(L, "peasant", woman); } if (L->n) wr_finish(L);
+    char *saved; { BdJ *w = bj_new(BJ_OBJ), *sp = bj_new(BJ_OBJ), *pc = bj_new(BJ_ARR); for (int i = 0; i < o->nv; i++) { const char *k = o->v[i]->key; if (!strcmp(k, "clothes") || !strcmp(k, "out") || !strcmp(k, "id")) continue; BdBuf j = {0}; bj_write(&j, o->v[i]); bj_set(sp, k, bj_parse(j.p, j.n, "spec")); bd_free(j.p); } bj_set(sp, "seed", bj_num(seed)); if (!bj_get(sp, "kind")) bj_set(sp, "kind", bj_str(a->kind)); if (!bj_get(sp, "height") && a->size[1] > 0) bj_set(sp, "height", bj_num(a->size[1])); for (int i = 0; i < L->n; i++) { BdBuf t2 = {0}; wr_text(L->v + i, &t2); bb_put(&t2, "", 1); bj_push(pc, bj_str(t2.p)); } bj_set(w, "spec", sp); bj_set(w, "pieces", pc); BdBuf j = {0}; bj_write(&j, w); bb_put(&j, "", 1); saved = j.p; }
+    BdGlb *b = hp_person(q, seed, tris, (int)bj_d(o, "texture", 2048), bj_d(o, "guides", 0) != 0, L, saved, who, sizeof who); bd_write(b, out);
+    snprintf(g->note, sizeof g->note, "%s%s%.300s%s%.200s", who, q->note[0] ? "; note: " : "", q->note, L->note[0] ? "; note: " : "", L->note); free(q); return bd_end(g, 1);
 }
 static int body_make(const StAsk *a, StGot *g) {
     memset(g, 0, sizeof *g); const char *kind = a->kind ? a->kind : "", *sp = strstr("|dog|cat|horse|bird|", kind) && *kind ? kind : "human"; const long max = a->max_tris > 0 ? a->max_tris : 200000; int ok;         /* sem teto pedido, a pessoa sai inteira, sem reducao */
@@ -28,9 +29,8 @@ static int body_make(const StAsk *a, StGot *g) {
     if (model[0]) { if (bd_wants(a->spec)) { StAsk d = *a; d.kind = "dressed"; ok = bd_make(&d, g); } else { bd_begin(a); if (setjmp(g_bd.jb)) return bd_end(g, 0); BdGlb *m = bd_glb_load(model); bd_write(m, a->out); snprintf(g->note, sizeof g->note, "imported %.150s", model); ok = bd_end(g, 1); } }
     else if (strcmp(sp, "human")) return body_no(g, "add \"model\":\"path/to/animal.glb\", a realistic model with a skeleton; try it with: katana body check animal.glb", "\"model\": a %s is not drawn by code, it comes from a model file", sp);
     else {
-        char *up = NULL; int more = bd_wants(a->spec); ok = body_person(a, a->out, more ? max * 6 / 10 : max, g, &up); StAsk d = *a; if (up) { d.spec = up; more = 1; }                  /* o que vai por cima da roupa usa o resto dos triangulos */
-        if (ok && more) { char who[sizeof g->note], on[sizeof g->note]; snprintf(who, sizeof who, "%s", g->note); if (!bd_dress_file(a->out, &d, g)) { remove(a->out); g->note[0] = 0; free(up); return 0; } snprintf(on, sizeof on, "%s", g->note); snprintf(g->note, sizeof g->note, "%.420s; %.150s", who, on); }
-        free(up);
+        const int more = bd_wants(a->spec); ok = body_person(a, a->out, more ? max * 6 / 10 : max, g); StAsk d = *a;                  /* o que vai por cima da roupa usa o resto dos triangulos */
+        if (ok && more) { char who[sizeof g->note], on[sizeof g->note]; snprintf(who, sizeof who, "%s", g->note); if (!bd_dress_file(a->out, &d, g)) { remove(a->out); g->note[0] = 0; return 0; } snprintf(on, sizeof on, "%s", g->note); snprintf(g->note, sizeof g->note, "%.420s; %.150s", who, on); }
     }
     if (!ok) return 0;
     char msg[300], fix[200]; const int e = body_check_file(a->out, sp, 0, msg, sizeof msg, fix, sizeof fix); const size_t n = strlen(g->note);

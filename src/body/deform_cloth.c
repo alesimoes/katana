@@ -24,7 +24,8 @@ typedef struct {
     int n, nt, ne, nh, np, nr, npair, nep, ce, ch, cp, cr, cpair, cep;
     BdV *x, *o, *v, *ref; double *im, *area, *mass, *gap, *h, *mu; int *t; BdEdge *e; BdHinge *hg; BdPin *pin; BdTether *tet; BdPair *pair, *ep;          /* pair: vertice e triangulo; ep: aresta e aresta */
    
-    BdNbr nb; BdV g, wind; double damp, air; int self, step; double hself, moved;
+    BdNbr nb; BdV g, wind; double damp, air; int self, rough, step;      /* rough: so os vertices tocam o corpo, para um caimento que ainda sera arrumado */
+    double hself, moved;
 } BdCloth;
 
 static BdCol *bd_col_new(const BdMesh *src) {
@@ -181,7 +182,7 @@ static void bd_cloth_substep(BdCloth *c, BdCol *col, double dt) {
     }
     for (int q = 0; q < c->nr; q++) { const BdTether *t = c->tet + q; const BdV d = bv_sub(c->x[t->v], c->x[t->c]); const double l = bv_len(d); if (l > t->L) c->x[t->v] = bv_mad(c->x[t->v], d, t->L / l - 1); }
     if (c->self) { if (c->step % 4 == 1) bd_cloth_pairs(c); bd_solve_pairs(c); }
-    if (col) { for (int i = 0; i < c->ne; i++) bd_contact(c, col, c->e[i].i, c->e[i].j, &c->e[i].gap); for (int i = 0; i < c->n; i++) bd_contact(c, col, i, -1, c->gap + i); }
+    if (col) { for (int i = 0; i < c->ne && !c->rough; i++) bd_contact(c, col, c->e[i].i, c->e[i].j, &c->e[i].gap); for (int i = 0; i < c->n; i++) bd_contact(c, col, i, -1, c->gap + i); }
     for (int i = 0; i < c->n; i++) c->v[i] = bv_mul(bv_sub(c->x[i], c->o[i]), 1 / dt);
 }
 static void bd_cloth_frame(BdCloth *c, BdCol *col, double dt, int sub) { for (int s = 1; s <= sub; s++) { if (col) bd_col_at(col, (double)s / sub); bd_cloth_substep(c, col, dt / sub); } bd_tick("the cloth simulation"); }

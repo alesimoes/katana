@@ -80,6 +80,8 @@ bone. A person of yours (`model`) keeps its own colour and gets the relief only.
 are combined; each garment gets a new cloth, colour (18) and pattern (8: plain, melange, breton, stripes, plaid, oxford, herringbone, pinstripe). Stripes and checks follow the cut of every panel, in
 metres. Folds, seams, buttons and denim wear are kept; the logo of the pack is removed. Every cloth is its own material, with its own weave and roughness.
 
+Anything the pack does not have (medieval clothes, armor, capes, hats, long dresses) comes from the [wardrobe](../body/wardrobe.md), by the key `clothes` or by words in the description.
+
 What the description does not say is drawn from the seed. `KATANA_FABRICS` may point to a folder with fabric scans named as Poly Haven names them (`cotton_jersey_diff_1k.jpg`, CC0); their
 grain is then added. Nothing is downloaded.
 

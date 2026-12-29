@@ -191,8 +191,9 @@ static void bck_prop(Bck *C, const char *key, double val, double unit, int bone,
         return;
     }
 }
-static double bck_reach(const Bck *C, int side, int r1, int r2, const double *from) {     /* distancia do osso ao vertice mais longe que ele move */
-    double d = 0; for (int i = 0; i < C->S.nm; i++) if (C->body[i]) { const BckMesh *m = &C->S.m[i]; for (int v = 0; v < m->nv; v++) { const int b = bck_vbone(C, m, v); if (b < 0 || C->S.nd[b].side != side || (C->S.nd[b].role != r1 && C->S.nd[b].role != r2)) continue; const double p[3] = { m->p[v * 3], m->p[v * 3 + 1], m->p[v * 3 + 2] }, x = bck_dist(p, from); if (x > d) d = x; } }
+static double bck_reach(const Bck *C, int side, int r1, int r2, const double *from) {     /* distancia do osso ao vertice mais longe que ele move; de luva, a pele nao tem dedos e a medida e a da luva */
+    double d = 0; int bare = 0; for (int i = 0; i < C->S.nm && !bare; i++) if (C->body[i]) for (int v = 0; v < C->S.m[i].nv && !bare; v++) { const int b = bck_vbone(C, &C->S.m[i], v); bare = b >= 0 && C->S.nd[b].side == side && C->S.nd[b].role == r2; }
+    for (int i = 0; i < C->S.nm; i++) if (bare ? C->body[i] : C->solid[i]) { const BckMesh *m = &C->S.m[i]; for (int v = 0; v < m->nv; v++) { const int b = bck_vbone(C, m, v); if (b < 0 || C->S.nd[b].side != side || (C->S.nd[b].role != r1 && C->S.nd[b].role != r2)) continue; const double p[3] = { m->p[v * 3], m->p[v * 3 + 1], m->p[v * 3 + 2] }, x = bck_dist(p, from); if (x > d) d = x; } }
     return d;
 }
 static double bck_head(const Bck *C) {      /* pessoa: do queixo ao topo; o queixo e onde o perfil da frente recua para o pescoco */

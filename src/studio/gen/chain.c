@@ -101,7 +101,7 @@ static uint32_t sn_seed(const StJ *q) {      /* o pedido inteiro escolhe o rosto
 }
 /* le os campos soltos e a descricao, completa o que falta e devolve tudo resolvido em q, com a semente */
 static void sn_who(StJ *q, SnRep *r) {
-    static const char *const OWN[] = {"description", "name", "out", "op", "role", "model", "photo", "seed", "fivem", "kind", "triangles", "texture", "relief", "lods", "strands", "wear", "armor", "feathers", NULL};
+    static const char *const OWN[] = {"description", "name", "out", "op", "role", "model", "photo", "seed", "fivem", "kind", "triangles", "texture", "relief", "lods", "strands", "wear", "armor", "feathers", "clothes", NULL};
     HwAsk *a = xalloc(1, sizeof *a); uint32_t seed = sn_seed(q); char t[600];
     for (const StJ *v = q->kid; v; v = v->next) { int own = 0; for (int k = 0; OWN[k]; k++) own |= !strcmp(OWN[k], v->k); if (own) continue; if (v->t == SJ_STR) snprintf(t, sizeof t, "%.590s", v->s); else if (v->t == SJ_NUM) snprintf(t, sizeof t, "%g", v->n); else continue; if (!*t) continue; if (!hw_field(a, v->k, t)) hw_say(a, "\"%.24s\" is not a field of a person: ignored", v->k); else if (!sj_get(q, "seed") && strcmp(v->k, "expression")) seed = hw_hash(t, hw_hash(v->k, seed)); }
     hw_text(a, sj_s(q, "description", ""), 1); hw_fill(a, seed); sj_set(q, "seed", sj_num(seed)); StB s = {0};
@@ -109,13 +109,19 @@ static void sn_who(StJ *q, SnRep *r) {
     if (a->note[0]) sn_say(r, "note", "%s", a->note); if (s.n) sn_say(r, "chosen here", "%s", s.p); free(s.p); free(a);
 }
 static int sn_person(const StJ *q, const SnProfile *P, const char *tmp, SnRep *r) {
-    static const char *const K[] = {"seed", "wear", "armor"}; StJ *b = sj_new(SJ_OBJ); StB s = {0}; char *o = NULL;
+    static const char *const K[] = {"seed", "wear", "armor", "clothes"}; StJ *b = sj_new(SJ_OBJ); StB s = {0}; char *o = NULL;
     if (!sn_has("human")) { fprintf(stderr, "error: not available: the module body, which makes people, is off or not in this katana. Nothing was written\nnext: katana module on body, or give a realistic person of yours in \"model\"\n"); sj_free(b); return 0; }
-    for (int k = 0; k < HW_NK; k++) if (sj_get(q, HW_KEYS[k])) sj_set(b, HW_KEYS[k], sj_copy(sj_get(q, HW_KEYS[k]))); for (int i = 0; i < 3; i++) if (sj_get(q, K[i])) sj_set(b, K[i], sj_copy(sj_get(q, K[i])));
-    sj_set(b, "texture", sj_num(P->tex)); sj_set(b, "guides", sj_bool(1)); sj_write(&s, b, -1); sj_free(b);
+    for (int k = 0; k < HW_NK; k++) if (sj_get(q, HW_KEYS[k])) sj_set(b, HW_KEYS[k], sj_copy(sj_get(q, HW_KEYS[k]))); for (int i = 0; i < 4; i++) if (sj_get(q, K[i])) sj_set(b, K[i], sj_copy(sj_get(q, K[i])));
+    sj_set(b, "texture", sj_num(P->tex)); sj_set(b, "guides", sj_bool(1)); if (*sj_s(q, "description", "")) sj_set(b, "description", sj_str(sj_s(q, "description", ""))); sj_write(&s, b, -1); sj_free(b);
     const char *const a[] = {"body", "make", s.p, tmp, NULL}; const int ok = sn_run(a, &o) && sn_size(tmp) > 0;
     if (ok) sn_say(r, "person", "%s", o); else fprintf(stderr, "error: the person was not made\n%s", o ? o : "");
     free(o); free(s.p); return ok;
+}
+/* a receita que o corpo gravou (docs/body/wardrobe.md): o pedido resolvido e as pecas, uma linha cada; assim o arquivo pronto pode trocar de roupa. NULL = nao ha */
+static char *sn_wear(const char *glb, const StJ *q) {
+    size_t n; char *b = stu_slurp(glb, &n), er[200], *out = NULL; if (!b || n < 20) { free(b); return NULL; } uint32_t jl; memcpy(&jl, b + 12, 4); StJ *r = jl <= n - 20 ? sj_parse(b + 20, jl, er, sizeof er) : NULL; free(b); const StJ *nd = r ? sj_get(r, "nodes") : NULL, *w = NULL; for (int i = 0; nd && i < sj_len(nd) && !w; i++) { const StJ *x = sj_get(sj_at(nd, i), "extras"); w = x ? sj_get(x, "wear") : NULL; }
+    if (w && sj_get(w, "pieces")) { StJ *o = sj_new(SJ_OBJ), *sp = sj_copy(q); static const char *const NO[] = {"clothes", "out", "op", "fivem", "kind", "photo"}; StJ *s2 = sj_new(SJ_OBJ); for (const StJ *k = sp->kid; k; k = k->next) { int no = 0; for (int i = 0; i < 6; i++) no |= !strcmp(k->k, NO[i]); if (!no) sj_set(s2, k->k, sj_copy(k)); } sj_set(o, "spec", s2); sj_set(o, "pieces", sj_copy(sj_get(w, "pieces"))); StB t = {0}; sj_write(&t, o, -1); out = t.p; sj_free(o); sj_free(sp); }
+    sj_free(r); return out;
 }
 /* a pessoa pronta vira recurso de FiveM conferido e instalado (studio/ship.c). kind: ped, clothes ou both: os dois juntos sao dois recursos, cada um com o seu nome */
 static int sn_no(const char *s) { return !*s || !strcasecmp(s, "false") || !strcasecmp(s, "no") || !strcasecmp(s, "nao") || !strcmp(s, "0"); }
@@ -142,7 +148,7 @@ static const char SN_HELP[] =
 "  expert: triangles [low, high], texture, relief (pixels, 0 = off), lods, strands\n";
 static int sn_main(int argc, char **argv) {
     if (argc < 2 || !strcmp(argv[0], "help")) { fputs(SN_HELP, argc ? stdout : stderr); return argc ? 0 : 2; }
-    const char *kind = argv[0], *dir = argv[1], *txt = argc > 2 ? argv[2] : ""; char er[200] = "", *own = NULL; size_t tn = strlen(txt); int rc = 1; StJ *q = NULL; SnRep R; memset(&R, 0, sizeof R); SiModel m; memset(&m, 0, sizeof m); int loaded = 0; char tmp[1500] = "", hb[1500] = ""; const StClass **cls = NULL; g_si_err[0] = g_si_next[0] = 0;
+    const char *kind = argv[0], *dir = argv[1], *txt = argc > 2 ? argv[2] : ""; char er[200] = "", *own = NULL; size_t tn = strlen(txt); int rc = 1; StJ *q = NULL; SnRep R; memset(&R, 0, sizeof R); SiModel m; memset(&m, 0, sizeof m); int loaded = 0; char *wear = NULL, tmp[1500] = "", hb[1500] = ""; const StClass **cls = NULL; g_si_err[0] = g_si_next[0] = 0;
     if (!sn_profile(kind, "main")) { fprintf(stderr, "error: \"%s\" is not a kind\nnext: use person, object, vehicle or scene\n", kind); return 2; }
     if (*txt == '@' && !(txt = own = stu_slurp(txt + 1, &tn))) { fprintf(stderr, "error: cannot read %s\n", argv[2] + 1); return 2; }
     { const char *p = txt; while (*p == ' ' || *p == '\n') p++; if (*p == '{') q = sj_parse(txt, tn, er, sizeof er); else { q = sj_new(SJ_OBJ); if (*p) sj_set(q, "description", sj_str(p)); } }
@@ -166,7 +172,7 @@ static int sn_main(int argc, char **argv) {
     const int model_given = model[0] != 0;
     if (!model[0] && !person) { fprintf(stderr, "error: not available: nothing in this katana makes a realistic %s from a description. Nothing was written\nnext: give a realistic model (.glb .gltf .obj .fbx) in \"model\"; the rest of the chain runs on it\n", kind); goto end; }
     if (!model[0]) { snprintf(tmp, sizeof tmp, "%s_source.glb", base); if (!sn_person(q, &P, tmp, &R)) goto end; model = tmp; } else sn_say(&R, "source", "%s", model);
-    if (!si_load(model, &m)) { si_errout(); goto end; } loaded = 1;
+    if (!model_given && person) wear = sn_wear(tmp, q); if (!si_load(model, &m)) { si_errout(); goto end; } loaded = 1;
     si_upright(&m, NULL); si_clean(&m, 1); if (m.unit > 0 && fabs(m.unit - 1) > 1e-6) { si_xform(&m, (SiQ){0, 0, 0, 1}, m.unit, si_v(0, 0, 0)); m.unit = 1; } si_ground(&m); if (!m.nt) { fprintf(stderr, "error: the model has no triangles\n"); goto end; }
 
     /* 2. classes, subdivisao, relevo */
@@ -189,7 +195,7 @@ static int sn_main(int argc, char **argv) {
     sn_dropguides(&m); si_compact(&m); sn_mats(&m, cls); sn_images(&m);
 
     /* 5. arquivos: o inteiro e as copias de distancia */
-    { SiV lo, hi; si_box(&m, &lo, &hi); StB x = {0}; sb_f(&x, "{\"kind\":\"%s\",\"role\":\"%s\",\"size\":[%.4f,%.4f,%.4f]", kind, P.role, hi.x - lo.x, hi.y - lo.y, hi.z - lo.z); if (sp[0] > 0) sb_f(&x, ",\"speeds\":{\"walk\":%.4f,\"run\":%.4f}", sp[0], sp[1]); if (person && !model_given && sj_d(q, "age", 0) > 0) sb_f(&x, ",\"body\":{\"age\":%g}", sj_d(q, "age", 0)); if (hair) sb_f(&x, ",\"hair\":{\"technique\":\"curves\",\"file\":\"%s.kgroom\"}", name); sb_s(&x, "}");
+    { SiV lo, hi; si_box(&m, &lo, &hi); StB x = {0}; sb_f(&x, "{\"kind\":\"%s\",\"role\":\"%s\",\"size\":[%.4f,%.4f,%.4f]", kind, P.role, hi.x - lo.x, hi.y - lo.y, hi.z - lo.z); if (sp[0] > 0) sb_f(&x, ",\"speeds\":{\"walk\":%.4f,\"run\":%.4f}", sp[0], sp[1]); if (person && !model_given && sj_d(q, "age", 0) > 0) sb_f(&x, ",\"body\":{\"age\":%g}", sj_d(q, "age", 0)); if (hair) sb_f(&x, ",\"hair\":{\"technique\":\"curves\",\"file\":\"%s.kgroom\"}", name); if (wear) sb_f(&x, ",\"wear\":%s", wear); sb_s(&x, "}");
       if (!sn_write(&m, P.tex, name, x.p, glb)) { free(x.p); si_errout(); goto end; }
       StB s = {0}; int side = P.tex; long prev = m.nt; for (int l = 1; l <= P.lods; l++) { SiModel c = si_copy(&m); c.note[0] = 0; si_clean(&c, 0); si_simplify(&c, (int)(m.nt * sn_lodtris(l))); side = side > 512 ? side / 2 : side; char p[1500]; snprintf(p, sizeof p, "%s_lod%d.glb", base, l); if (c.nt > .85 * prev) { si_copyfree(&c); sn_say(&R, "note", "copy %d was not written: the mesh does not reduce below %ld triangles", l, prev); break; } prev = c.nt; const int ok = sn_write(&c, side, name, x.p, p); sb_f(&s, "%s%d triangles (%d px)", s.n ? ", " : "", c.nt, side); si_copyfree(&c); if (!ok) { free(x.p); free(s.p); si_errout(); goto end; } }
       { char ln[600] = ""; if (sn_layers(glb, ln, sizeof ln)) { sn_say(&R, "layers", "%s", ln); for (int l = 1; l <= P.lods; l++) { char p[1500]; snprintf(p, sizeof p, "%s_lod%d.glb", base, l); if (sn_size(p)) sn_layers(p, NULL, 0); } } }
@@ -213,5 +219,5 @@ static int sn_main(int argc, char **argv) {
     printf("studio generate: %s\nnext: look at the picture%s%s%s%s\n", R.bad ? "DONE, WITH DEFECTS (above)" : "ok", pic[0] ? " " : "", pic, sheet[0] ? pic[0] ? " and " : " " : "", sheet); rc = 0;
     if (game && R.bad) printf("fivem: not made, because the person above has defects\nnext: fix it, or send the .glb as it is: katana studio ship %s --kind %s\n", glb, strcmp(gk, "clothes") ? "ped" : "clothes"); else if (game) { fflush(stdout); rc = !sn_ship(q, glb, name, gk); if (hair && strcmp(gk, "clothes")) printf("pending: FiveM hair: hair, eyebrows and beard are curves and do not go into the resource yet: in the game the person has only the hair painted on the skin\n"); }
 end:
-    if (tmp[0]) unlink(tmp); if (hb[0]) unlink(hb); if (loaded) si_free(&m); free(cls); free(own); free(R.log.p); free(R.pend.p); sj_free(q); return rc;
+    if (tmp[0]) unlink(tmp); if (hb[0]) unlink(hb); if (loaded) si_free(&m); free(cls); free(wear); free(own); free(R.log.p); free(R.pend.p); sj_free(q); return rc;
 }
