@@ -84,8 +84,8 @@ static void ci_flat(const CiB *b, int lod, int mr, const double *rc) {
     double bx = b->cx, bz = b->cz, bd = 1e9; for (int i = 0; i < 81; i++) { const double x = wo_lerp(q->x0, q->x1, (i % 9 + 0.5) / 9), z = wo_lerp(q->z0, q->z1, (i / 9 + 0.5) / 9), d = ci_sdf(q, x, z); if (d < bd) { bd = d; bx = x; bz = z; } }
     if (bd > -1.7) return;
     const WoF o = wo_enter(bx, y, bz, atan2(b->box.ux, b->box.uz)); wo_entity();
-    if (b->levels > 3 && bd < -2.6) { wo_b(-1.8, 1.8, 0, 2.5, -1.6, 1.6, b->fmat == WM_BRICK ? WM_BRICK : WM_PLASTER, WO_S); wo_b(-1.95, 1.95, 2.5, 2.62, -1.75, 1.75, WM_CONCRETE, WO_S); wo_cyl(0, 0, 2.62, 4.1, 0.95, 1.08, 16, WM_PLASTICB, WO_S); }
-    else { wo_b(-0.8, 0.8, 0, 0.55, -0.8, 0.8, WM_CONCRETE, WO_S); wo_cyl(0, 0, 0.55, 1.65, 0.62, 1.1, 14, WM_PLASTICB, WO_S); wo_cyl(0, 0, 1.65, 1.78, 0.7, 0.6, 14, WM_PLASTICB, WO_S); }
+    if (b->levels > 3 && bd < -2.6) { wo_b(-1.8, 1.8, 0, 2.5, -1.6, 1.6, b->fmat == WM_BRICK ? WM_BRICK : WM_PLASTER, WO_S); wo_b(-1.95, 1.95, 2.5, 2.62, -1.75, 1.75, WM_CONCRETE, WO_S); if (g_region->tank) wo_cyl(0, 0, 2.62, 4.1, 0.95, 1.08, 16, WM_PLASTICB, WO_S); }
+    else if (g_region->tank) { wo_b(-0.8, 0.8, 0, 0.55, -0.8, 0.8, WM_CONCRETE, WO_S); wo_cyl(0, 0, 0.55, 1.65, 0.62, 1.1, 14, WM_PLASTICB, WO_S); wo_cyl(0, 0, 1.65, 1.78, 0.7, 0.6, 14, WM_PLASTICB, WO_S); }
     if (bd < -4) for (int i = 0; i < 3; i++) { wo_b(2.6, 3.4, 0.1, 0.8, -1.7 + i * 1.2, -0.9 + i * 1.2, WM_WHITE, WO_S); wo_b(2.7, 3.3, 0, 0.1, -1.6 + i * 1.2, -1.0 + i * 1.2, WM_METAL, WO_S); }
     wo_leave(o);
 }

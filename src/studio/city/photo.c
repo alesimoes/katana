@@ -48,20 +48,21 @@ static void cp_mats(const MtlGlb *g) {
 typedef struct { TqMesh m; int cv, ct; } CpFlat;
 static void cp_prim(CpFlat *o, const MtlGlb *g, const MtlJ *p, const WdM *w, double dist) {
     const MtlJ *at = mtl_jget(p, "attributes"); const int ip = (int)mtl_jnum(at, "POSITION", -1), in = (int)mtl_jnum(at, "NORMAL", -1), iu = (int)mtl_jnum(at, "TEXCOORD_0", -1), ic = (int)mtl_jnum(at, "COLOR_0", -1), ix = (int)mtl_jnum(p, "indices", -1); MtlAcc P, N, U, C, I; int mi = (int)mtl_jnum(p, "material", -1); if (mi < 0 || mi >= g_cph.nm) mi = g_cph.nm - 1;
-    if (ip < 0 || in < 0 || ix < 0 || !mtl_acc_get(g, ip, &P) || !mtl_acc_get(g, in, &N) || !mtl_acc_get(g, ix, &I) || P.ct != 5126 || N.ct != 5126) return;
-    const int hu = iu >= 0 && mtl_acc_get(g, iu, &U) && U.ct == 5126, hc = ic >= 0 && mtl_acc_get(g, ic, &C) && C.ct == 5126;
+    if (ip < 0 || in < 0 || !mtl_acc_get(g, ip, &P) || !mtl_acc_get(g, in, &N) || (ix >= 0 && !mtl_acc_get(g, ix, &I)) || P.ct != 5126 || N.ct != 5126) return;
+    if (ix < 0) { memset(&I, 0, sizeof I); I.n = P.n / 3 * 3; }      /* sem indices: cada tres vertices, um triangulo */
+    const int hu = iu >= 0 && mtl_acc_get(g, iu, &U) && U.ct == 5126, hc = ic >= 0 && mtl_acc_get(g, ic, &C) && (C.ct == 5126 || C.ct == 5123);
     /* folha longe: uma em cada st, maior, com a mesma area de copa */
     const int leaf = g_cph.m[mi].leaf && P.n > 4000 && P.n % 4 == 0 && I.n == P.n / 4 * 6, st = !leaf ? 1 : dist > 140 ? 16 : dist > 60 ? 4 : 1; const float grow = sqrtf((float)st);
     const int nv = st == 1 ? P.n : P.n / 4 / st * 4, nt = st == 1 ? I.n / 3 : nv / 2, v0 = o->m.nv, t0 = o->m.nt;
     if (v0 + nv > o->cv) { o->cv = (v0 + nv) + (v0 + nv) / 2 + 1024; o->m.p = tq_grow(o->m.p, (size_t)o->cv, sizeof(TqV)); o->m.n = tq_grow(o->m.n, (size_t)o->cv, sizeof(TqV)); o->m.uv = tq_grow(o->m.uv, (size_t)o->cv, sizeof *o->m.uv); g_cph.c = tq_grow(g_cph.c, (size_t)o->cv, sizeof *g_cph.c); }
     if (t0 + nt > o->ct) { o->ct = (t0 + nt) + (t0 + nt) / 2 + 1024; o->m.t = tq_grow(o->m.t, (size_t)o->ct, sizeof *o->m.t); o->m.m = tq_grow(o->m.m, (size_t)o->ct, 2); }
     for (int i = 0; i < nv; i++) {
-        const int s = st == 1 ? i : i / 4 * st * 4 + i % 4; float a[3], n[3], c[3] = {1, 1, 1}; memcpy(a, P.p + (size_t)P.stride * (size_t)s, 12); memcpy(n, N.p + (size_t)N.stride * (size_t)s, 12); if (st > 1 && i % 4) { float b[3]; memcpy(b, P.p + (size_t)P.stride * (size_t)(s - i % 4), 12); for (int k = 0; k < 3; k++) a[k] = b[k] + (a[k] - b[k]) * grow; } if (hc) memcpy(c, C.p + (size_t)C.stride * (size_t)s, 12);
+        const int s = st == 1 ? i : i / 4 * st * 4 + i % 4; float a[3], n[3], c[3] = {1, 1, 1}; memcpy(a, P.p + (size_t)P.stride * (size_t)s, 12); memcpy(n, N.p + (size_t)N.stride * (size_t)s, 12); if (st > 1 && i % 4) { float b[3]; memcpy(b, P.p + (size_t)P.stride * (size_t)(s - i % 4), 12); for (int k = 0; k < 3; k++) a[k] = b[k] + (a[k] - b[k]) * grow; } if (hc && C.ct == 5126) memcpy(c, C.p + (size_t)C.stride * (size_t)s, 12); else if (hc) { uint16_t e[3]; memcpy(e, C.p + (size_t)C.stride * (size_t)s, 6); for (int k = 0; k < 3; k++) c[k] = e[k] / 65535.f; }
         float x[3], y[3]; for (int r = 0; r < 3; r++) { x[r] = (float)(w->m[r] * a[0] + w->m[4 + r] * a[1] + w->m[8 + r] * a[2] + w->m[12 + r]); y[r] = (float)(w->m[r] * n[0] + w->m[4 + r] * n[1] + w->m[8 + r] * n[2]); }
         o->m.p[v0 + i] = tq_v(x[0], x[1], x[2]); o->m.n[v0 + i] = tq_norm(tq_v(y[0], y[1], y[2])); if (hu) memcpy(o->m.uv[v0 + i], U.p + (size_t)U.stride * (size_t)s, 8); else o->m.uv[v0 + i][0] = o->m.uv[v0 + i][1] = 0;
         for (int k = 0; k < 3; k++) g_cph.c[v0 + i][k] = (uint16_t)tq_clamp(c[k] * 16384.f, 0, 65535);
     }
-    for (int i = 0; i < nt; i++) { for (int k = 0; k < 3; k++) { static const int Q[6] = {0, 1, 2, 0, 2, 3}; o->m.t[t0 + i][k] = v0 + (st == 1 ? (int)mtl_idx(&I, i * 3 + k) : i / 2 * 4 + Q[i % 2 * 3 + k]); if (o->m.t[t0 + i][k] >= v0 + nv || o->m.t[t0 + i][k] < v0) o->m.t[t0 + i][k] = v0; } o->m.m[t0 + i] = (uint16_t)mi; }
+    for (int i = 0; i < nt; i++) { for (int k = 0; k < 3; k++) { static const int Q[6] = {0, 1, 2, 0, 2, 3}; o->m.t[t0 + i][k] = v0 + (ix < 0 ? i * 3 + k : st == 1 ? (int)mtl_idx(&I, i * 3 + k) : i / 2 * 4 + Q[i % 2 * 3 + k]); if (o->m.t[t0 + i][k] >= v0 + nv || o->m.t[t0 + i][k] < v0) o->m.t[t0 + i][k] = v0; } o->m.m[t0 + i] = (uint16_t)mi; }
     o->m.nv += nv; o->m.nt += nt;
 }
 static void cp_walk(CpFlat *o, const MtlGlb *g, const MtlJ *const *nd, int nn, int i, WdM up, int depth, TqV eye) {
@@ -72,7 +73,7 @@ static void cp_walk(CpFlat *o, const MtlGlb *g, const MtlJ *const *nd, int nn, i
 static void cp_sky(TqScene *s, float el, float az, float cloud) {      /* o ceu de studio/tech mais nuvens de tempo bom; a energia do sol nao muda */
     tq_env_sky(s, el, az, 1.6f, 1, .45f); TqEnv o = s->env, *e = &s->env; memset(e, 0, sizeof *e); e->w = 1536; e->h = 768; e->c = xalloc((size_t)e->w * e->h, sizeof(TqV)); const TqV sd = s->sun_d; const float up = tq_lum(tq_env_at(&o, tq_v(0, 1, 0)));
     for (int i = 0; i < e->w * e->h; i++) {
-        const TqV d = tq_env_dir(e, (float)(i % e->w) + .5f, (float)(i / e->w) + .5f); TqV c = tq_env_at(&o, d);
+        const TqV d = tq_env_dir(e, (float)(i % e->w) + .5f, (float)(i / e->w) + .5f); TqV c = tq_env_at(&o, d.y < .012f ? tq_norm(tq_v(d.x, .012f, d.z)) : d); if (d.y < 0) c = tq_mul(c, tq_lerp(1, .3f, tq_step(-.05f, -.5f, d.y)));      /* o mapa acaba: dali em diante, bruma */
         if (d.y > .015f && cloud > 0) { const float k = 1.6f / (d.y + .09f); const TqV q = tq_v(d.x * k, 3.7f, d.z * k); const float f = tq_fbm(q, 6) + .35f * tq_fbm(tq_mul(q, .37f), 3), a = tq_step(.02f, .30f, f + (cloud - .5f) * .5f) * tq_step(.015f, .14f, d.y), f2 = tq_fbm(tq_mad(q, tq_v(sd.x, 0, sd.z), .12f), 4), lit = tq_clamp(.95f + 1.3f * (f - f2), .5f, 1.35f), g = powf(tq_sat(tq_dot(d, sd)), 24); c = tq_mix(c, tq_mul(tq_v(1.02f, 1, .985f), (4.6f * lit + 5 * g) * up), .9f * a); }
         e->c[i] = c;
     }

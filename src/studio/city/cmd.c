@@ -46,8 +46,9 @@ static int cp_shots(const char *glb, const char *base, int n, int w, int h, int 
     pthread_mutex_lock(&g_mtl_mx); static MtlGlb g; static CpView v[9]; volatile int made = 0; memset(&g, 0, sizeof g); g_mtl_jmp_on = 1; if (n > 8) n = 8;
     if (!setjmp(g_mtl_jmp) && mtl_glb_read(glb, &g)) {
         int nv = cp_views(&g, v, n > 1 ? n - 1 : n); if (nv < n) nv += cp_above(&g, &v[nv]);
-        for (int i = 0; i < nv; i++) { char p[1400]; snprintf(p, sizeof p, "%s-%d.png", base, i + 1); CF_STEP("preview %d of %d: %s", i + 1, nv, v[i].what[0] ? v[i].what : "street"); if (cp_photo(&g, v[i].eye, v[i].at, v[i].fov, w, h, spp, 40, v[i].sun, 1, p)) made++; }
+        for (int i = 0; i < nv; i++) { char p[1400]; snprintf(p, sizeof p, "%s-%d.png", base, i + 1); CF_STEP("preview %d of %d: %s", i + 1, nv, v[i].what[0] ? v[i].what : "street"); if (cp_photo(&g, v[i].eye, v[i].at, v[i].fov, w, h, spp, 40, v[i].sun, .8f, p)) made++; }
     }
+    if (!made && g_mtl_err[0]) CF_STEP("no previews: %s", g_mtl_err);
     g_mtl_jmp_on = 0; cp_free(); cy_free(&g.bin); mtl_drop(); mtl_free_all(); pthread_mutex_unlock(&g_mtl_mx); return made;
 }
 static int cp_places(const char *glb, const char *out) {      /* a lista do que tem nome: o que o jogo usa e o que o usuario confere */
@@ -100,7 +101,7 @@ static int cf_cmd(int argc, char **argv) {      /* argv[0] = "city" */
     }
     if (!strcmp(v, "shot")) {
         if (argc < 10) { fputs(H, stdout); return 2; } float q[6]; for (int i = 0; i < 6; i++) q[i] = (float)atof(argv[4 + i]); static MtlGlb m; volatile int ok = 0; pthread_mutex_lock(&g_mtl_mx); g_mtl_jmp_on = 1;
-        if (!setjmp(g_mtl_jmp) && mtl_glb_read(argv[2], &m)) ok = cp_photo(&m, tq_v(q[0], q[1], q[2]), tq_v(q[3], q[4], q[5]), 52, 1280, 720, argc > 11 ? atoi(argv[11]) : 64, 40, argc > 10 ? (float)atof(argv[10]) : 60, 1, argv[3]);
+        if (!setjmp(g_mtl_jmp) && mtl_glb_read(argv[2], &m)) ok = cp_photo(&m, tq_v(q[0], q[1], q[2]), tq_v(q[3], q[4], q[5]), 52, 1280, 720, argc > 11 ? atoi(argv[11]) : 64, 40, argc > 10 ? (float)atof(argv[10]) : 60, .8f, argv[3]);
         g_mtl_jmp_on = 0; cp_free(); cy_free(&m.bin); if (!ok) printf("error: %s. Next: give a .glb made by katana studio city\n", g_mtl_err[0] ? g_mtl_err : "nothing to photograph"); mtl_drop(); mtl_free_all(); pthread_mutex_unlock(&g_mtl_mx); return !ok;
     }
     g_cf_talk = 1;

@@ -152,7 +152,7 @@ static void ci_cut_tri(CiTri *T, int whole) {
         ci_quad(ci_mesh("curb", WM_CURB, 0, 1, ax, az), wo_v(bx, yb, bz), wo_v(ax, ya, az), wo_v(ax, ya + ha, az), wo_v(bx, yb + hb, bz), NULL);
     }
     ci_split(&out, fc, WS(WS_CURB), &in, &q); ci_lay(&in, T, "curb", WM_CURB); out = q; if (out.n < 3) return;
-    ci_split(&out, fs, 0, &in, &q); ci_lay(&in, T, "sidewalk", WM_PAVER); out = q; if (out.n < 3) return;
+    ci_split(&out, fs, 0, &in, &q); ci_lay(&in, T, "sidewalk", g_region->stone ? WM_PAVER : WM_CONCRETE); out = q; if (out.n < 3) return;
     m = 0; for (int i = 1; i < 3; i++) if (fp[i] < fp[m]) m = i;
     ci_split(&out, fp, 0, &in, &q); ci_lay(&in, T, "path", g_cgr.mp[T->k[m]]); out = q; if (out.n < 3) return;
     int ids[3], n = 0; for (int i = 0; i < 3; i++) { const int l = g_cgr.ld[T->k[i]]; int dup = l < 0; for (int j = 0; j < n; j++) dup |= ids[j] == l; if (!dup) ids[n++] = l; }

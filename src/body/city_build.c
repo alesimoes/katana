@@ -99,7 +99,7 @@ static void ci_plan_b(CiB *b) {      /* medidas, forma do telhado e materiais */
 #undef T
 }
 static double ci_neighbor(int i, const double *lv, double R) {      /* mediana dos andares das vizinhas do mesmo tipo que tem altura no mapa; 0 se ha menos de 3 */
-    const CiB *b = &g_cb.b[i]; double v[64]; int n = 0; for (int k = 0; k < g_cb.n && n < 64; k++) { const CiB *o = &g_cb.b[k]; if (k != i && o->kind == b->kind && lv[k] > 0 && hypot((o->q->x0 + o->q->x1 - b->q->x0 - b->q->x1) / 2, (o->q->z0 + o->q->z1 - b->q->z0 - b->q->z1) / 2) < R) v[n++] = lv[k]; }
+    const CiB *b = &g_cb.b[i]; double v[64]; int n = 0; for (int k = 0; k < g_cb.n && n < 64; k++) { const CiB *o = &g_cb.b[k]; if (k != i && o->kind == b->kind && lv[k] > 0 && o->q->id >= 0 && hypot((o->q->x0 + o->q->x1 - b->q->x0 - b->q->x1) / 2, (o->q->z0 + o->q->z1 - b->q->z0 - b->q->z1) / 2) < R) v[n++] = lv[k]; }
     if (n < 3) return 0;
     qsort(v, (size_t)n, sizeof *v, ci_dcmp); return v[n / 2];
 }

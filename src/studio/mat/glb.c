@@ -12,7 +12,7 @@ static MtlJ *mtl_jfmt(const char *f, ...) {
     MtlJ *j = n > 0 && (size_t)n < sizeof t ? mtl_jparse(t, (size_t)n) : NULL; if (!j) mtl_fail("internal: bad JSON"); return j ? j : mtl_jnew('o', NULL, 0);
 }
 static int mtl_glb_read(const char *path, MtlGlb *g) {
-    size_t n; const uint8_t *f = mtl_read(path, (size_t)256 << 20, &n); memset(g, 0, sizeof *g); if (!f) return mtl_next("give the path of a .glb file that exists");
+    size_t n; const uint8_t *f = mtl_read(path, (size_t)2 << 30, &n); memset(g, 0, sizeof *g); if (!f) return mtl_next("give the path of a .glb file that exists");
     if (n < 20 || memcmp(f, "glTF", 4) || cy_r32le(f + 4) != 2 || cy_r32le(f + 8) > n || memcmp(f + 16, "JSON", 4)) return mtl_fail("%.200s is not a GLB file (glTF 2.0)", path);
     const size_t jl = cy_r32le(f + 12); if (jl > n - 20) return mtl_fail("%.200s is cut short", path);
     g->j = mtl_jparse((const char *)f + 20, jl); if (!g->j || g->j->t != 'o') return mtl_fail("the JSON inside %.200s is damaged", path);

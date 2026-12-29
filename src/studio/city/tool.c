@@ -1,5 +1,6 @@
 /* ---------- studio/city/tool.c: ferramenta do modulo studio_city (docs/studio/city.md) ----------
  * A cena sai de src/body/city_*.c; as texturas e os modelos do usuario entram pelo mesmo caminho do StudioWorld (studio/world/dress.c). */
+#include "weld.c"
 /* planta sem modelo do usuario: as de city_tree.c, cada uma uma vez no arquivo e repetida por referencia */
 static int ct_city_dress(const StAsk *ask, StGot *got) {
     static const struct { const char *model, *kind; int n; } P[] = {{"tree", "broad", 2}, {"tree", "round", 2}, {"pine", "pine", 1}, {"palm", "palm", 1}, {"shrub", "shrub", 2}}; char tmp[16][1300]; int nt = 0, bad = 0;
@@ -10,7 +11,7 @@ static int ct_city_dress(const StAsk *ask, StGot *got) {
         if (!keep || access(f, R_OK)) { const StAsk a = {"plant", P[i].kind, "{\"px\":512}", f, {0, 0, 0}, 11 + (uint64_t)k * 7, 0}; StGot g; if (!wd_make_by(city_tree, &a, &g)) { *got = g; bad = 1; break; } }
         StJ *l = sj_get(m, P[i].model); if (!l) { sj_set(m, P[i].model, sj_new(SJ_ARR)); l = sj_get(m, P[i].model); } sj_push(l, sj_str(f));
     }
-    int ok = 0; if (!bad) { StB s = {0}; sj_write(&s, j, 0); StAsk a = *ask; a.spec = s.p; ok = wd_make_by(city_make, &a, got); free(s.p); char *y = strstr(got->note, "\nyour models: "); if (ok && y) memcpy(y, "\nplaced once:  ", 14); }
+    int ok = 0; if (!bad) { StB s = {0}; sj_write(&s, j, 0); StAsk a = *ask; a.spec = s.p; ok = wd_make_by(city_make, &a, got); free(s.p); if (ok) cw_file(ask->out); char *y = strstr(got->note, "\nyour models: "); if (ok && y) memcpy(y, "\nplaced once:  ", 14); }
     if (!keep) for (int i = 0; i < nt; i++) remove(tmp[i]);
     sj_free(j); return ok;
 }

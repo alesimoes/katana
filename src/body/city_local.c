@@ -5,7 +5,8 @@ enum { CK_NONE, CK_COLONIAL, CK_POPULAR, CK_MODERN };
 static void ci_hex(uint32_t v, double c[3]) { for (int i = 0; i < 3; i++) c[i] = wo_min(0.9, ci_srgb((v >> (16 - 8 * i) & 255) / 255.0)); }
 static void ci_look(CiB *b, WoRng *r) {      /* antes da altura e do telhado */
     const char *t = ci_tag(b->q->t0, b->q->nt, "katana:look"); b->look = CK_NONE; if (b->part || b->minh > 0.1 || b->kind == CB_INDUSTRY || b->kind == CB_SHED || b->kind == CB_CARPORT) return;
-    const double k = wo_u(r); b->look = t && !strcmp(t, "colonial") ? CK_COLONIAL : b->kind == CB_CHURCH ? CK_COLONIAL : (b->kind == CB_APT && k >= g_region->old * 0.8) || b->kind == CB_OFFICE || (b->kind == CB_CIVIC && k >= g_region->old) ? CK_MODERN : b->q->id >= 0 && !t && k < g_region->old ? CK_COLONIAL : k > 1 - g_region->modern ? CK_MODERN : CK_POPULAR;
+    double k = wo_u(r); if (b->levels > 3 && g_region->levels < 3 && b->kind != CB_CHURCH) k = wo_max(k, g_region->old + 0.001);      /* predio alto nao e antigo onde o antigo e baixo */
+    b->look = t && !strcmp(t, "colonial") ? CK_COLONIAL : b->kind == CB_CHURCH ? CK_COLONIAL : (b->kind == CB_APT && k >= g_region->old * 0.8) || b->kind == CB_OFFICE || (b->kind == CB_CIVIC && k >= g_region->old) ? CK_MODERN : b->q->id >= 0 && !t && k < g_region->old ? CK_COLONIAL : k > 1 - g_region->modern ? CK_MODERN : CK_POPULAR;
     if (b->look == CK_COLONIAL && b->kind != CB_CHURCH && b->levels < 4) b->lh = 3.7; else if (b->look == CK_COLONIAL && b->kind != CB_CHURCH) b->lh = 3.3;
 }
 static int ci_photo_color(const CiPoly *q, double cx, double cz, WoRng *r, double c[3]);
