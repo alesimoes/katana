@@ -1,0 +1,29 @@
+#!/bin/bash
+# StudioMake (docs/studio/make-object.md): o pedido em palavras, o objeto por codigo e o recurso de FiveM. As etapas
+# com rede (imagem e 3D) nao rodam aqui: so se confere que avisam quando falta o modelo. Uso: tools/tooltest/studio_make.sh [katana]
+K=$(realpath "${1:-./katana}"); T=$(mktemp -d) || exit 1; trap 'rm -rf "${T:?}"' EXIT; cd "$T" || exit 1; export HOME=$T KATANA_MODELS=$T/none KATANA_LOG=$T/log; unset KATANA_FIVEM_RESOURCES; N=0; F=0
+has() { N=$((N+1)); case "$2" in *"$3"*) ;; *) F=$((F+1)); echo "FAIL $1: wanted [$3] in:"; echo "$2" | head -12 | sed 's/^/     /' ;; esac; }
+not() { N=$((N+1)); case "$2" in *"$3"*) F=$((F+1)); echo "FAIL $1: has [$3]" ;; esac; }
+yes() { N=$((N+1)); if ! eval "$2"; then F=$((F+1)); echo "FAIL $1"; fi; }
+t() { "$K" tool "$1" "$2" 2>/dev/null </dev/null; }
+p() { "$K" studio make-object "$@" --plan 2>&1; }
+
+# palavras
+o=$(p "faça um taco de beisebol e exporte para o FiveM"); has "bat" "$o" "object: baseball bat"; has "bat: class" "$o" "class: bat"; has "bat: by code" "$o" "made: by code"; has "bat: fivem" "$o" "fivem: yes"; has "bat: folder" "$o" "objects/taco_de_beisebol"
+has "no cedilla" "$(p "faca um taco de basebol")" "class: bat"; has "a knife is a knife" "$(p "faça uma faca de cozinha")" "class: knife"; has "english" "$(p "a black baseball bat with red tape")" "made: by code"
+o=$(p "taco de beisebol com pregos e purpurina"); has "detail goes to the picture" "$o" "from a drawn picture"; has "detail is translated" "$o" "object: baseball bat, with nails and purpurina"; has "unknown word is named" "$o" "only in the picture: purpurina"
+o=$(p "cadeira vermelha de madeira"); has "chair" "$o" "object: red wooden chair"; has "chair: class" "$o" "class: chair"
+has "size in words" "$(p "poste de luz de 5 metros de altura")" "size: 5 m"; has "size as option" "$(p "lustre de cristal" --size 80cm)" "size: 0.8 m"; has "unknown needs a size" "$(p "lustre de cristal")" "real size of \"lustre de cristal\" is not known"
+has "look" "$(p "lustre de cristal" --size 0.8 --look "crystal chandelier")" "object: crystal chandelier"; has "car is forwarded" "$(p "um carro preto com chamas")" "forwarded to: katana studio vehicle"; has "toy car is not a car" "$(p "carro de brinquedo")" "class: toy"
+has "person" "$(p "um homem de terno")" "StudioCharacter"; has "house" "$(p "uma casa")" "StudioWorld"; has "empty" "$(p "exporte para o fivem")" "does not say what to make"; has "bad way" "$(p "cadeira" --way code)" "is not possible for this object"; has "bad size" "$(p "cadeira" --size big)" "is not a size"
+has "tool: empty" "$(t StudioMake '{}')" "request is missing"; has "no image model" "$(t StudioMake '{"request":"cadeira de madeira"}')" "is not on this machine"; has "missing photo" "$(t StudioMake '{"request":"cadeira","photo":"nope.png"}')" "cannot read the photo nope.png"
+has "exporter off costs nothing" "$(KATANA_MODULES=-studio_fivem t StudioMake '{"request":"taco de beisebol","fivem":true}')" "katana module on studio_fivem"; yes "nothing written" '[ ! -e objects/taco_de_beisebol/taco_de_beisebol.glb ]'
+
+# o taco inteiro, ate o servidor
+mkdir -p srv/resources .katana; echo "fivem-resources=$T/srv" > .katana/katana.cfg
+o=$(t StudioMake '{"request":"faça um taco de beisebol e exporte para o FiveM"}'); has "made" "$o" "studio make-object: ok"; has "ensure" "$o" "ensure taco_de_beisebol"; has "chat" "$o" "/taco_de_beisebol puts one in front"; has "not a weapon, said" "$o" "not a weapon that hits"; not "progress stays out" "$o" "[1/"; not "no defect" "$o" "DEFECT"
+yes "installed" '"$K" studio fivem check "srv/resources/[katana]/taco_de_beisebol" >/dev/null 2>&1'; yes "real length" '"$K" studio import check objects/taco_de_beisebol/taco_de_beisebol.glb 2>&1 | grep -q "0\.8[45]"'
+o=$("$K" studio make-object "um taco de beisebol pro fivem" 2>&1); has "again: shape kept" "$o" "shape: kept"; has "again: finish kept" "$o" "finish: kept"
+rm -f objects/taco_de_beisebol/taco_de_beisebol.glb; o=$("$K" studio make-object "taco de beisebol" 2>&1); has "resumes at the finish" "$o" "finish: size"; has "resumes after the shape" "$o" "shape: kept"
+has "another request keeps the first" "$(p "taco de beisebol azul")" "objects/taco_de_beisebol_2"
+echo "$((N-F)) of $N"; [ $F = 0 ]

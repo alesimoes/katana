@@ -13,12 +13,12 @@ static int sd_get(SdMap *h, int a, int b, int *isnew) {      /* numero do par, n
 static void sd_unmap(SdMap *h) { free(h->k); free(h->v); }
 /* mistura de vertices (menos a posicao): UV, cor, normal, ate 4 ossos */
 static SiVx sd_mix(SiModel *m, const int *id, int n) {
-    SiVx o = si_vx0(); double c[4] = {0}, w[16]; int j[16], nj = 0; const double q = 1.0 / n; int morph = 0;
+    SiVx o = si_vx0(); double c[4] = {0}, r[2] = {0}, w[16]; int j[16], nj = 0; const double q = 1.0 / n; int morph = 0;
     for (int i = 0; i < n; i++) {
-        const SiVx *v = &m->V[id[i]]; for (int k = 0; k < 3; k++) { o.p[k] += (float)(v->p[k] * q); o.n[k] += (float)(v->n[k] * q); } for (int k = 0; k < 2; k++) o.t[k] += (float)(v->t[k] * q); for (int k = 0; k < 4; k++) c[k] += v->c[k] * q; morph |= v->mid;
+        const SiVx *v = &m->V[id[i]]; for (int k = 0; k < 3; k++) { o.p[k] += (float)(v->p[k] * q); o.n[k] += (float)(v->n[k] * q); } for (int k = 0; k < 2; k++) o.t[k] += (float)(v->t[k] * q); for (int k = 0; k < 4; k++) c[k] += v->c[k] * q; for (int k = 0; k < 2; k++) r[k] += v->mr[k] * q; morph |= v->mid;
         for (int k = 0; k < 4; k++) if (v->w[k] > 0) { int e = 0; while (e < nj && j[e] != v->j[k]) e++; if (e == nj) { j[nj] = v->j[k]; w[nj++] = 0; } w[e] += v->w[k] * q; }
     }
-    for (int k = 0; k < 4; k++) o.c[k] = (uint8_t)(c[k] + .5);
+    for (int k = 0; k < 4; k++) o.c[k] = (uint16_t)(c[k] + .5); for (int k = 0; k < 2; k++) o.mr[k] = (uint16_t)(r[k] + .5);
     double s = 0; for (int k = 0; k < 4 && k < nj; k++) { int b = k; for (int e = k + 1; e < nj; e++) if (w[e] > w[b]) b = e; const double tw = w[b]; const int tj = j[b]; w[b] = w[k]; j[b] = j[k]; w[k] = tw; j[k] = tj; s += tw; }
     for (int k = 0; k < 4 && k < nj && s > 0; k++) { o.j[k] = (uint16_t)j[k]; o.w[k] = (float)(w[k] / s); }
     if (morph) { o.mid = si_mrow(m); for (int f = 0; f < m->nmo; f++) for (int i = 0; i < n; i++) if (m->V[id[i]].mid) for (int k = 0; k < 6; k++) m->mod[((size_t)o.mid * m->nmo + f) * 6 + k] += (float)(m->mod[((size_t)m->V[id[i]].mid * m->nmo + f) * 6 + k] * q); }

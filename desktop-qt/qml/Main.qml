@@ -41,7 +41,7 @@ ApplicationWindow {
         else { sideOpen = !sideOpen; backend.setUiFlag("lateralRecolhida", !sideOpen); }
     }
     onNarrowChanged: drawerOpen = false
-    Shortcut { sequence: "Escape"; onActivated: { if (win.drawerOpen) win.drawerOpen = false; else if (backend.answering) backend.stop(); } }
+    Shortcut { sequence: "Escape"; onActivated: { if (win.drawerOpen) win.drawerOpen = false; else if (viewer.active) viewer.path = ""; else if (backend.answering) backend.stop(); } }
 
     Connections {
         target: backend
@@ -599,10 +599,25 @@ ApplicationWindow {
                 anchors.left: parent.left
                 anchors.right: parent.right
                 bottomSpace: composer.height + 24 + win.cardsHeight
+                onOpenModel: (path, models) => { viewer.models = models; viewer.path = path; }
                 onSuggestionChosen: (t) => {
                     composer.setText(t);
                     if (backend.ready) composer.submit(); else composer.input.forceActiveFocus();
                 }
+            }
+
+            // visualizador 3D: so existe enquanto esta aberto, para devolver a memoria da placa ao fechar
+            Loader {
+                id: viewer
+                property string path: ""
+                property var models: []
+                anchors.top: top.bottom
+                anchors.bottom: parent.bottom
+                anchors.left: parent.left
+                anchors.right: parent.right
+                z: 7
+                active: path.length > 0
+                sourceComponent: Viewer3D { path: viewer.path; models: viewer.models; onPicked: (p) => viewer.path = p; onClosed: viewer.path = "" }
             }
 
             // modelos: abre sozinho quando a maquina ainda nao tem nenhum modelo utilizavel

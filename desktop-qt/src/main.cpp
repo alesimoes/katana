@@ -11,6 +11,7 @@
 #include <QQuickStyle>
 #include <QQuickWindow>
 #include <QStandardPaths>
+#include <QSurfaceFormat>
 #include <QTemporaryDir>
 #include <QTimer>
 
@@ -30,12 +31,14 @@ static QString pick(const QString &given, const QStringList &cands)
 
 int main(int argc, char **argv)
 {
-    bool selftest = false, standin = false;
+    bool selftest = false, standin = false, studio = false;
     for (int i = 1; i < argc; ++i) {
         if (QByteArray(argv[i]) == "--selftest")
             selftest = true;
         if (QByteArray(argv[i]) == "--selftest-standin")
             selftest = standin = true;
+        if (QByteArray(argv[i]).startsWith("--selftest-studio"))
+            selftest = standin = studio = true;
     }
     // teste com motor de mentira: HOME temporario (o ~/.katana do dono nao e tocado) com especializacoes e um modelo de mentira
     QTemporaryDir standinDir;
@@ -53,8 +56,19 @@ int main(int argc, char **argv)
     }
     if (selftest && qEnvironmentVariableIsEmpty("KATANA_TRUST"))
         qputenv("KATANA_TRUST", "1");  // no teste automatico ninguem responde ao "confiar nesta pasta?"
-    if (selftest && qEnvironmentVariableIsEmpty("QT_QUICK_BACKEND"))
+    if (selftest && !studio && qEnvironmentVariableIsEmpty("QT_QUICK_BACKEND"))
         qputenv("QT_QUICK_BACKEND", "software");  // captura sem GPU (modo offscreen)
+
+    // o visualizador 3D (view3d.cpp) desenha com OpenGL: a janela toda usa o mesmo, tambem no Windows
+    if (qEnvironmentVariable("QT_QUICK_BACKEND") != "software") {
+        QQuickWindow::setGraphicsApi(QSGRendererInterface::OpenGL);
+        QSurfaceFormat f = QSurfaceFormat::defaultFormat();
+        f.setVersion(3, 3);
+        f.setProfile(QSurfaceFormat::CoreProfile);
+        f.setDepthBufferSize(24);
+        f.setStencilBufferSize(8);
+        QSurfaceFormat::setDefaultFormat(f);
+    }
 
     QGuiApplication app(argc, argv);
     app.setApplicationName("katana-desktop");
@@ -83,7 +97,9 @@ int main(int argc, char **argv)
     QCommandLineOption oCap("capturas", "Pasta das capturas do selftest.", "pasta");
     QCommandLineOption oStandin("selftest-standin", "Teste automatico com motor de mentira (--katana tools/standin-engine.sh), sem modelo.");
     QCommandLineOption oModel("selftest-model", "Modelo do selftest.", "arquivo", "Qwen3.6-35B-A3B-UD-Q4_K_M.gguf");
-    cli.addOptions({oKatana, oModels, oSelf, oStandin, oCap, oModel});
+    QCommandLineOption oStudio("selftest-studio", "Teste das previas do estudio e do visualizador 3D, com motor de mentira e os arquivos desta pasta (precisa de OpenGL: Xvfb serve).", "pasta");
+    QCommandLineOption oEngine("selftest-engine", "katana de verdade para o teste de exportar para FiveM.", "caminho");
+    cli.addOptions({oKatana, oModels, oSelf, oStandin, oCap, oModel, oStudio, oEngine});
     cli.process(app);
 
     const QString exe = QCoreApplication::applicationDirPath();
@@ -140,7 +156,7 @@ int main(int argc, char **argv)
     if (selftest) {
         QString cap = cli.value(oCap);
         QTimer::singleShot(0, &app, [&] {
-            int rc = standin ? runStandinTest(backend, win, cap) : runSelfTest(backend, win, cap, cli.value(oModel));
+            int rc = studio ? runStudioTest(backend, win, cap, cli.value(oStudio), cli.value(oEngine)) : standin ? runStandinTest(backend, win, cap) : runSelfTest(backend, win, cap, cli.value(oModel));
             backend.shutdown();
             QCoreApplication::exit(rc);
         });

@@ -6,11 +6,27 @@ The layout was compared field by field with one public vehicle made by others (t
 
 ```
 StudioFivem(file="truck.glb", name="wedge", out="resources/wedge")
-katana studio fivem make <model.glb> -o <folder> --name N [--kind vehicle|prop|interior] [--at x,y,z,heading] [--label "..."] [--mass kg] [--class VC_OFF_ROAD] [--audio raiden] [--petrol] [--color N] [--liveries N]
+katana studio fivem make <model.glb> -o <folder> --name N [--kind vehicle|prop|interior] [--at x,y,z,heading] [--label "..."] [--mass kg] [--class VC_OFF_ROAD] [--audio raiden] [--petrol] [--color N | --paint #rrggbb [--matte]] [--rim #rrggbb] [--liveries N]
 katana studio fivem check <model.glb | resource folder | .yft .ydr .ytd .ybn>
 katana studio fivem open <.yft | .ydr | interior folder | map folder> -o <file.glb>
 katana studio fivem make <city.glb> -o <folder> --name N --kind map --at x,y,z[,heading] [--block 128] [--tris 150000] [--objects 200] [--tex 1024] [--far 1500]
 ```
+
+## In one call, and into the server
+
+`StudioVehicle`, `StudioWorld` and `StudioFinish` take `fivem=true` and end with the resource; for a model that already exists: `katana studio ship <model.glb> [--kind prop|vehicle|interior|map] [--name N] [--at x,y,z,heading]`.
+All use `src/studio/ship.c`: `make`, `check`, then the server.
+
+Say once where the server is, with a line in `~/.katana/katana.cfg` (or the variable `KATANA_FIVEM_RESOURCES`, which wins). The file of the work folder is not read for this.
+
+```
+fivem-resources=/srv/fivem/resources
+```
+
+- The resource goes to `resources/[katana]/<name>`. With `ensure [katana]` in `server.cfg` the next ones need no new line. `server.cfg` is read, never written.
+- Each resource carries a mark with a sum of its files in `fxmanifest.lua`. A new version replaces only a folder with the mark and the sum intact. A resource with the same name made by others, or edited after it was made, stays, and the new one is `<name>_2`.
+- A building or a map without `at` goes to a place chosen here (the desert airstrip; the sea to the northwest), not yet seen in the game.
+- `/<name>` in the chat puts the player in the vehicle, for any player. On an open server delete that part of `names.lua`.
 
 ## What goes in
 

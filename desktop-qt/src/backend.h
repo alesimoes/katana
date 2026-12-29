@@ -5,6 +5,7 @@
 #include <QDir>
 #include <QObject>
 #include <QElapsedTimer>
+#include <QFileInfo>
 #include <QProcess>
 #include <QSettings>
 #include <QUrl>
@@ -138,6 +139,8 @@ class Backend : public QObject
     Q_PROPERTY(int stableSteps READ stableSteps WRITE setStableSteps NOTIFY imageChanged)   // passos do Stable: 4 ou 8 (LCM, rapido), 20 ou 40 (qualidade: Euler com guia)
     Q_PROPERTY(int stableStrength READ stableStrength WRITE setStableStrength NOTIFY imageChanged)   // fidelidade a vista do Stable, em %: 0 = automatico (35 no modo rapido, 60 no de qualidade), ou 25, 40, 55, 70, 85
     Q_PROPERTY(QString imageBackend READ imageBackend WRITE setImageBackend NOTIFY imageChanged)   // processamento do FLUX: auto, cuda, vulkan ou cpu (KATANA_BACKEND)
+    Q_PROPERTY(bool exportBusy READ exportBusy NOTIFY exportChanged)
+    Q_PROPERTY(QVariantMap exportResult READ exportResult NOTIFY exportChanged)   // da ultima exportacao: glb, ok, folder, text ({} = nenhuma)
     Q_PROPERTY(bool imageBusy READ imageBusy NOTIFY imageChanged)
     Q_PROPERTY(bool hasUsableModel READ hasUsableModel NOTIFY modelsChanged)
     Q_PROPERTY(QString pullId READ pullId NOTIFY pullChanged)             // modelo sendo baixado ("" = nenhum)
@@ -323,6 +326,17 @@ public:
     Q_INVOKABLE void openSpecsFolder();                   // abre a pasta das especializacoes (cria se faltar)
     Q_INVOKABLE void openPath(const QString &path);       // abre um arquivo com o programa padrao do sistema
     Q_INVOKABLE void openFolderOf(const QString &path);   // abre a pasta que contem o arquivo
+    // previas do estudio: o que fazer com os arquivos de um cartao "studio" (caminhos separados por \n; os que sumiram saem)
+    // {pictures: [caminho], models: [{path, label}], title, main (o .glb principal), folder}
+    Q_INVOKABLE QVariantMap studioSet(const QString &paths) const;
+    Q_INVOKABLE QString thumbPath(const QString &glb) const;      // PNG da miniatura deste .glb nesta versao do arquivo (pode nao existir ainda)
+    Q_INVOKABLE bool exists(const QString &path) const { return QFileInfo::exists(path); }
+    // exportar para FiveM: `katana studio fivem make`, um por vez; o recurso sai em fivem/<nome>, ao lado do modelo
+    Q_INVOKABLE QString fivemKind(const QString &glb) const;      // palpite pelo conteudo: vehicle, interior ou prop
+    Q_INVOKABLE QString fivemName(const QString &glb) const;      // nome aceito pelo jogo, tirado do nome do arquivo
+    Q_INVOKABLE bool exportFivem(const QString &glb, const QString &kind, const QString &name, const QString &place);
+    bool exportBusy() const { return m_fvProc != nullptr; }
+    QVariantMap exportResult() const { return m_fvResult; }
     Q_INVOKABLE void askSummary();                        // pede ao agente o resumo do que fez e do que falta
     void setTestMode(bool on) { m_testMode = on; }        // so para teste: registra o que abriria em vez de abrir
     QString lastOpened() const { return m_lastOpened; }
@@ -361,6 +375,7 @@ signals:
     void teacherKeyNeeded();
     void specsChanged();
     void imageChanged();
+    void exportChanged();
     void sentToAgent(const QString &line);  // linha enviada ao agente (para testes)
 
 private:
@@ -477,6 +492,8 @@ private:
     bool m_stopRequested = false;     // o usuario apertou Parar neste pedido: terminar sem texto e esperado
     bool m_testMode = false;
     QString m_lastOpened;
+    QProcess *m_fvProc = nullptr;
+    QVariantMap m_fvResult;
     void openLocal(const QString &path);
     QString resolveFile(const QString &f) const;
 };
