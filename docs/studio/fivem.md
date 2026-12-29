@@ -14,7 +14,8 @@ katana studio fivem open <.yft | .ydr | .ydd | folder of an interior, map, ped o
 
 ## In one call, and into the server
 
-`StudioVehicle`, `StudioWorld` and `StudioFinish` take `fivem=true` and end with the resource; for a model that already exists: `katana studio ship <model.glb> [--kind prop|vehicle|interior|map] [--name N] [--at x,y,z,heading]`.
+`StudioVehicle`, `StudioWorld`, `StudioFinish` and `StudioCharacter` take `fivem=true` and end with the resource; for a model that already exists: `katana studio ship <model.glb> [--kind prop|vehicle|interior|map|ped|clothes] [--name N] [--at x,y,z,heading] [--sex m|f]` (clothes also `--slot`, `--only`, `--bone`, `--fit`).
+Without `--kind` the file says what it is: wheels, a skinned body with legs, rooms, or a scene made as a city, hillside, farm or landscape; anything else is an object. `StudioCharacter` chooses with `kind`: `ped` (default), `clothes` or `both` (two resources, the second called `N_wear`).
 All use `src/studio/ship.c`: `make`, `check`, then the server.
 
 Say once where the server is, with a line in `~/.katana/katana.cfg` (or the variable `KATANA_FIVEM_RESOURCES`, which wins). The file of the work folder is not read for this.
@@ -51,6 +52,18 @@ Without them the shader comes from the name and the kind of the material. A mate
 | `fxmanifest.lua`, `data/*.meta`, `names.lua` | vehicle |
 | `fxmanifest.lua`, `props.lua` (prop) | the archetype registered by script (`RegisterArchetypes`), so there is no `.ytyp`; `/N` in the chat puts one in front of the player |
 
+## Large objects (`fit.c`)
+
+A house exported as an object passes the 16 MB a server advises per file. Four things are done on their own, and only when needed:
+
+- **Textures**: the ones with more points per metre than the others are halved first, until the file with its pages is under 16 MB. Relief and shine keep half the points of the color.
+- **Mesh**: when the `.ydr` is above 16 MB, triangles that barely change the shape are joined. Seams, sharp edges and borders between materials stay. The surface moves 2 mm at most (less on a small object); the output says how much.
+- **Collision**: the boxes that `StudioWorld` wrote in the file are used when there are any, else the lightest copy of the model. More than 250 solids (the limit of one object) are joined into few, with the material kept per face.
+
+- **Parts**: what is still too large is divided into several models at the same point, `N`, `N_p2`, `N_p3`..., with nothing lost. `/N` puts them together; who places the object with another script must attach the others to the first, as `props.lua` does. The collision is in the first.
+
+An object more than 150 m across gets the advice to use `--kind map`.
+
 ## Open-world map (`--kind map`)
 
 A large `.glb` (a district, a street, a farm; StudioWorld `city` or `farm`, or an imported town with separate nodes) becomes a map resource. `--at` is where the origin of the `.glb` goes in the world;
@@ -61,7 +74,7 @@ pick a free place, away from the city of the game.
 | Blocks | a grid of `--block` metres; a block above `--tris` splits in four, down to about 32 to 64 m. Triangles go to the block of their centre; edges longer than 32 m are halved first, so no crack appears |
 | Repeated objects | a mesh placed 3 times or more, only turned and scaled, is one model in `stream/N_p*.ydr` placed many times. Over `--objects` in a block, the lightest ones are merged into the block mesh |
 | Distance | each block has a near `.ymap` and a far one (`N_bXXX_lod`): a mesh joined on a grid to about 1/20 of the triangle budget, with 64 px textures. Near objects are its children; objects under 6 m just fade out. There is no SLOD level |
-| Textures | shared `N_t*.ytd` of at most 12 MB of pixels (limit of a file: 16 MB), one `N_lod.ytd` for the far level; largest side `--tex`. A drawable uses one dictionary |
+| Textures | shared `N_t*.ytd`, each filled up to 16 MB counted with the pages of the file, one `N_lod.ytd` for the far level; largest side `--tex`. A drawable uses one dictionary |
 | Collision | `N_bXXX.ybn` per block, in world coordinates: `extras.world.colliders` and nodes marked `solid` when there are colliders; else every mesh except glass, water and leaves |
 | Index | `N_bXXX.ytyp`, `N_p.ytyp`, `_manifest.ymf`, `fxmanifest.lua`, `map.lua` (`/N` in the chat goes there) |
 

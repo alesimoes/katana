@@ -5,6 +5,15 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-29, FiveM export: large objects, cities, people in one request)
+
+Branch `fivem-fix`. Details in `docs/studio/fivem.md` ("Large objects").
+
+- A house exported as an object is reduced on its own to files of at most 16 MB: textures first, then up to 2 mm of mesh simplification, then several models at the same point. Collision comes from the boxes of `StudioWorld`; more than 250 solids are joined.
+- `studio ship` guesses the kind (a city is a `map`) and takes `ped` and `clothes`; `StudioCharacter` takes `fivem=true`. The desktop has the same kinds.
+- The check of a map no longer refuses an object with a short draw distance that is far from the edge.
+- Nothing was opened in the game. The attached parts of a divided object are the first thing to look at there.
+
 ## Update (2026-12-28, Windows build)
 
 `katana.exe` is compiled, linked and tested without a model by `.github/workflows/windows.yml`. Ported: `Bash` (Git's bash), `PowerShell`, `SendInput`, `Monitor`,

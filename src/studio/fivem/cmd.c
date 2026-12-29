@@ -25,7 +25,7 @@ static int fv_models(const char *glb, int vehicle, FvModel *top, FvSay *s) {
     char p[4200], t[20]; long prev = top->tris; int k = 1; FvModel m;
     for (; k <= 4; k++) { snprintf(t, sizeof t, "_lod%d.glb", k); if (!fv_beside(glb, t, p, sizeof p)) break; char w[40]; snprintf(w, sizeof w, "distance level %d", k); if (!fv_load(p, &m, s)) continue; if (k == 1 && vehicle) fv_vehicle(&m, "main model (_lod1)", 0, s); else fv_say(s, 0, "%s: %ld triangles, %ld vertices", w, m.tris, m.verts); if (m.tris >= prev) fv_say(s, 1, "%s is not lighter than the one before", w); prev = m.tris; fv_free(&m); }
     if (k == 1 && (vehicle || top->tris > 5000)) fv_say(s, 1, "no copies for distance (<model>_lod1.glb to _lod4.glb): the full model is drawn from far away");
-    if (!fv_beside(glb, "_col.glb", p, sizeof p)) { if (vehicle) fv_say(s, 2, "no collision model (%s): a vehicle without collision crashes the game or falls through the ground", p); else fv_say(s, 1, "no collision model (<model>_col.glb): the lightest copy of the model is used as collision"); }
+    if (!fv_beside(glb, "_col.glb", p, sizeof p)) { if (vehicle) fv_say(s, 2, "no collision model (%s): a vehicle without collision crashes the game or falls through the ground", p); else fv_say(s, 1, "no collision model (<model>_col.glb): the solids written in the file, or else its lightest copy, are the collision"); }
     else if (fv_load(p, &m, s)) { fv_say(s, 0, "collision: %ld triangles", m.tris); if (m.tris > 4000) fv_say(s, 1, "collision with %ld triangles: use a few simple solids", m.tris); for (size_t i = 0; vehicle && i < sizeof FV_NEED / sizeof *FV_NEED; i++) { int has = 0; const FvNode *b = fv_node(&m, FV_NEED[i]); for (int j = 0; b && j < m.nn; j++) has |= m.n[j].mesh >= 0 && m.n[j].parent == (int)(b - m.n); if (!has) fv_say(s, 2, "collision: nothing hangs on %s", FV_NEED[i]); } fv_free(&m); }
     return 1;
 }
@@ -33,15 +33,15 @@ static int fv_inside(const char *dir, char *types, size_t cap) {      /* o .ytyp
     size_t n; char *m = stu_slurp(stu_path(dir, "fxmanifest.lua"), &n), f[200] = ""; const char *a = m ? strstr(m, "'DLC_ITYP_REQUEST'") : NULL; if (a) sscanf(a + 18, " '%199[^']", f); free(m); snprintf(types, cap, "%s", f); return f[0] != 0 && !strstr(f, "..") && !strchr(f, '*');
 }
 /* le de volta os arquivos do jogo de um recurso. want: triangulos gravados em cada um (0 = nao se sabe); devolve quantos dos obrigatorios ha */
-static int fv_stream(const char *dir, const char *name, int prop, const long *want, const FvTexs *src, FvSay *s) {
+static int fv_stream(const char *dir, const char *name, int prop, int parts, const long *want, const FvTexs *src, FvSay *s) {
     char q[90], (*nm)[64] = calloc(512, 64); if (!nm) abort(); snprintf(q, sizeof q, "stream/%s.ytd", name); FvTexs back = {0}; const int nt = fi_ytd(stu_path(dir, q), q, src ? &back : NULL, nm, 512, s); int have = nt > 0;
     if (src && nt >= 0) {      /* a perda da compressao, medida contra o que entrou */
         double worst = 1e9; const char *who = ""; int miss = 0; for (int i = 0; i < src->n; i++) { const FvTex *a = &src->t[i]; const int j = ft_find(&back, a->name); if (j < 0 || back.t[j].w != a->w || back.t[j].h != a->h) { miss++; continue; } double e = 0, w = 0; for (size_t k = 0; k < (size_t)a->w * (size_t)a->h; k++) { const double al = a->px[4 * k + 3] / 255.; w += al; for (int c = 0; c < 3; c++) { const double d = a->px[4 * k + (size_t)c] - back.t[j].px[4 * k + (size_t)c]; e += al * d * d; } } if (w > 0) { e /= 3 * w; const double db = e > 1e-9 ? 10 * log10(65025 / e) : 99; if (db < worst) { worst = db; who = a->name; } } }
         if (miss) fv_say(s, 2, "%s: %d textures did not come back", q, miss); else fv_say(s, worst < 28, "%s: compressed textures compared with the originals: %.1f dB or better (lowest: %s)", q, worst, who);
     }
     ft_free(&back);
-    for (int i = 0; i < (prop ? 1 : 2); i++) {
-        FiGot g; memset(&g, 0, sizeof g); snprintf(q, sizeof q, prop ? "stream/%s.ydr" : i ? "stream/%s_hi.yft" : "stream/%s.yft", name); const int ok = fi_check(stu_path(dir, q), q, 0, &g, s); if (!i) have += ok; else if (!ok) fv_say(s, 1, "%s is missing: the near detail level is not used", q);
+    for (int i = 0; i < (prop ? parts : 2); i++) {
+        FiGot g; char pn[80]; memset(&g, 0, sizeof g); g.inside = prop && i; if (prop) snprintf(q, sizeof q, "stream/%.60s.ydr", fz_part(name, i, pn, sizeof pn)); else snprintf(q, sizeof q, i ? "stream/%s_hi.yft" : "stream/%s.yft", name); const int ok = fi_check(stu_path(dir, q), q, 0, &g, s); if (!i) have += ok; else if (!ok && prop) { fv_say(s, 2, "%s, one of the %d parts of the model, is missing or broken", q, parts); have = 0; } else if (!ok) fv_say(s, 1, "%s is missing: the near detail level is not used", q);
         if (ok && nt >= 0) fi_needs(&g, nm, nt, q, s); const long t = g.tris[0] + g.tris[1] + g.tris[2] + g.tris[3]; if (ok && want && want[i] && t != want[i]) fv_say(s, 2, "%s: %ld triangles written and %ld read back", q, want[i], t);
         fi_drop(&g);
     }
@@ -61,7 +61,8 @@ static int fv_folder(const char *dir, const char *out) {      /* check de um rec
     static const char *const F[] = {"data/vehicles.meta", "data/handling.meta", "data/carvariations.meta"}; char id[3][64] = {"", "", ""}; static const char *const K[] = {"<modelName>", "<handlingName>", "<modelName>"};
     if (!prop) { for (int i = 0; i < 3; i++) { char *t = stu_slurp(stu_path(dir, F[i]), &n); if (!t) { fv_say(&s, 2, "%s is missing", F[i]); continue; } const char *a = strstr(t, K[i]); if (a) sscanf(a + strlen(K[i]), "%63[^< \n]", id[i]); else fv_say(&s, 2, "%s has no %s", F[i], K[i]); free(t); }
         snprintf(name, sizeof name, "%s", id[0]); for (int i = 1; i < 3; i++) if (id[i][0] && name[0] && strcasecmp(id[i], name)) fv_say(&s, 2, "%s is about \"%s\" and vehicles.meta about \"%s\"", F[i], id[i], name); }
-    const int have = fv_isname(name) ? fv_stream(dir, name, prop, NULL, NULL, &s) : 0; if (have < 2) fv_say(&s, 2, "stream/%s.%s and stream/%s.ytd are not both there: the game has no model to show", name, prop ? "ydr" : "yft", name);
+    int parts = 0; if (prop) { char *l = stu_slurp(stu_path(dir, "props.lua"), &n); for (const char *a = l; a && (a = strstr(a, "assetName = '")); a++) parts++; free(l); if (parts < 1 || parts > FZ_PARTS) { fv_say(&s, 2, "props.lua describes no model"); parts = 1; } }
+    const int have = fv_isname(name) ? fv_stream(dir, name, prop, parts, NULL, NULL, &s) : 0; if (have < 2) fv_say(&s, 2, "stream/%s.%s and stream/%s.ytd are not both there: the game has no model to show", name, prop ? "ydr" : "yft", name);
     return fv_end(&s, have < 2 ? "make the resource again with katana studio fivem make" : "copy the folder to the server's resources and add `ensure <folder>` to server.cfg");
 }
 static int fv_file(const char *path, const char *out) {      /* check ou open de um arquivo do jogo solto */
@@ -75,14 +76,20 @@ static int fv_file(const char *path, const char *out) {      /* check ou open de
     }
     ft_free(&t); fi_drop(&g); free(nm); return fv_end(&s, NULL);
 }
+/* a malha mais leve do proprio objeto como colisao */
+static void fv_selfcol(const FvSrc *g, int level, FvSols *c, FvSay *s) {
+    FvSrc one = *g; one.p = malloc(((size_t)g->np + 1) * sizeof *one.p); if (!one.p) abort(); one.np = 0; for (int i = 0; i < g->np; i++) if (g->p[i].level == level) one.p[one.np++] = g->p[i];
+    fb_solids(&one, NULL, 0, 1, c, s); free(one.p); if (c->n > 250) fvi_merge(c);
+}
 /* os arquivos do jogo: malhas, texturas, colisao. want recebe os triangulos gravados; tx, as texturas como entraram */
-static int fv_build(const char *glb, const char *dir, const char *name, int prop, const FvModel *m, double mass, long *want, FvTexs *tx, float *lo, float *hi, double *far, FvSay *s) {
-    FvSrc g, x; FvSkel k = {0}; FvSols c = {0}; char p[4200], t[20], sign[4200], er[200] = "", q[90]; int lods = 0, ok = 0; if (!prop) fk_vehicle(m, &k); const FvSkel *kp = prop ? NULL : &k;
+static int fv_build(const char *glb, const char *dir, const char *name, int prop, const FvModel *m, double mass, FzParts *P, FvTexs *tx, FvSay *s) {
+    FvSrc g, x; FvSkel k = {0}; FvSols c = {0}; char p[4200], t[20], sign[4200], er[200] = "", q[90]; int lods = 0, ok = 0, own = 0; P->n = 1; if (!prop) fk_vehicle(m, &k); const FvSkel *kp = prop ? NULL : &k;
     if (!fs_load(glb, kp, !prop, 1, &g, s)) { free(k.b); fs_free(&g); return 0; } if (!prop) fk_boot(&k, &g);
     for (; lods < 4; lods++) { snprintf(t, sizeof t, "_lod%d.glb", lods + 1); if (!fv_beside(glb, t, p, sizeof p)) break; if (!fs_load(p, kp, !prop, 1, &x, s)) { fs_free(&x); break; } fs_join(&g, &x, lods + 1); }
     if (fv_beside(glb, "_col.glb", p, sizeof p)) { if (fs_load(p, kp, !prop, 0, &x, s)) fb_solids(&x, kp, !prop, prop, &c, s); fs_free(&x); }
-    else if (prop) { FvSrc one = g; one.p = malloc((size_t)g.np * sizeof *one.p); if (!one.p) abort(); one.np = 0; for (int i = 0; i < g.np; i++) if (g.p[i].level == lods) one.p[one.np++] = g.p[i]; fb_solids(&one, NULL, 0, 1, &c, s); free(one.p); }
-    FvUse *u = calloc((size_t)g.nm + 1, sizeof *u); if (!u) abort(); fh_uses(&g, name, !prop, fv_beside(glb, "_sign_1.png", sign, sizeof sign) ? sign : NULL, u, tx, s);
+    else if (prop && !fvi_exact(glb, &g, &c)) { own = 1; fv_selfcol(&g, lods, &c, s); }
+    if (prop && c.n > 250) fvi_merge(&c);
+    FvUse *u = calloc((size_t)g.nm + 1, sizeof *u); if (!u) abort(); fh_uses(&g, name, !prop, fv_beside(glb, "_sign_1.png", sign, sizeof sign) ? sign : NULL, u, tx, s); if (prop) fz_tex(&g, u, tx, 0, s);
     snprintf(q, sizeof q, "stream/%s.ytd", name); if (!ft_dict(tx, stu_path(dir, q), er, sizeof er)) fv_say(s, 2, "%s: %s", q, er);
     if (!prop && !c.n) fv_say(s, 2, "the collision has no solids"); if (c.n > 250) fv_say(s, 2, "%d solids in the collision: at most 250", c.n);
     if (!s->bad && !prop) {
@@ -91,13 +98,42 @@ static int fv_build(const char *glb, const char *dir, const char *name, int prop
             FvLod body[4], wheel[4]; memset(body, 0, sizeof body); memset(wheel, 0, sizeof wheel); FgDone d; float dist[4] = {35, 80, 160, 500}; const int nl = hi_ || !lods ? 1 : lods; for (int L = nl - 1; L < 4; L++) dist[L] = 500;
             for (int L = 0; L < nl; L++) { const int lv = hi_ || !lods ? 0 : L + 1; fdl_make(&g, &k, lv, -1, skip, none, &body[L]); fdl_make(&g, &k, lv, wb, NULL, none, &wheel[L]); }
             if (!wheel[0].n) fv_say(s, 2, "no mesh hangs on wheel_lf: the game copies that wheel to the four corners"); if (!body[0].n) fv_say(s, 2, "no mesh besides the wheels");
-            snprintf(q, sizeof q, "stream/%s%s.yft", name, hi_ ? "_hi" : ""); if (s->bad || !fg_yft(stu_path(dir, q), name, &g, u, &k, body, wheel, &c, !hi_, dist, &d, er, sizeof er)) { ok = 0; if (er[0]) fv_say(s, 2, "%s: %s", q, er); } else { want[hi_] = d.tris; fv_say(s, 0, "%s: %.1f MB, %d geometries, %d physical groups with %d solids, %d windows that break", q, d.bytes / 1048576.0, d.geos, d.groups, d.childs, d.wins); }
+            snprintf(q, sizeof q, "stream/%s%s.yft", name, hi_ ? "_hi" : ""); if (s->bad || !fg_yft(stu_path(dir, q), name, &g, u, &k, body, wheel, &c, !hi_, dist, &d, er, sizeof er)) { ok = 0; if (er[0]) fv_say(s, 2, "%s: %s", q, er); } else { P->tris[hi_] = d.tris; fv_say(s, 0, "%s: %.1f MB, %d geometries, %d physical groups with %d solids, %d windows that break", q, d.bytes / 1048576.0, d.geos, d.groups, d.childs, d.wins); }
             for (int L = 0; L < 4; L++) { fdl_free(&body[L]); fdl_free(&wheel[L]); }
         }
         free(skip); free(none);
     } else if (!s->bad) {
-        FvLod l[4]; memset(l, 0, sizeof l); int *none = calloc((size_t)g.nm + 1, sizeof *none); if (!none) abort(); const int nl = lods > 3 ? 4 : lods + 1; for (int L = 0; L < nl; L++) fdl_make(&g, NULL, L, -1, NULL, none, &l[L]); float a[3] = {1e9f, 1e9f, 1e9f}, b[3] = {-1e9f, -1e9f, -1e9f}, r2 = 0; for (int L = 0; L < 4; L++) fdl_box(&l[L], a, b); for (int i = 0; i < 3; i++) r2 += (b[i] - a[i]) * (b[i] - a[i]) / 4; const float R = sqrtf(r2); *far = fmaxf(60, fminf(500, 40 * R)); float dist[4]; for (int L = 0; L < 4; L++) dist[L] = L >= nl - 1 ? (float)*far : fminf((float)*far, (10 + 6 * R) * (float)(1 << L));
-        FgDone d; snprintf(q, sizeof q, "stream/%s.ydr", name); if (fg_ydr(stu_path(dir, q), name, &g, u, l, &c, dist, NULL, lo, hi, &d, er, sizeof er)) { ok = 1; want[0] = d.tris; fv_say(s, 0, "%s: %.1f MB, %d geometries, %d levels, collision of %d solids", q, d.bytes / 1048576.0, d.geos, nl, d.childs); } else fv_say(s, 2, "%s: %s", q, er); for (int L = 0; L < 4; L++) fdl_free(&l[L]); free(none);
+        const int nl = lods > 3 ? 4 : lods + 1; long tris[4] = {0}, all = 0, left = 0; for (int i = 0; i < g.np; i++) if (g.p[i].level < 4) tris[g.p[i].level] += g.p[i].ni / 3; for (int L = 0; L < nl; L++) all += tris[L];
+        int *none = calloc((size_t)g.nm + 1, sizeof *none); if (!none) abort(); double cut = 1, off = 0; snprintf(q, sizeof q, "stream/%s.ydr", name);
+        const FvSols no = {0}; int *part = NULL; double cap = .9 * (double)FZ_FILE; float a[3] = {1e9f, 1e9f, 1e9f}, b[3] = {-1e9f, -1e9f, -1e9f}, r2 = 0; for (int i = 0; i < g.np; i++) for (uint32_t v = 0; v < g.p[i].nv; v++) for (int j = 0; j < 3; j++) { a[j] = fminf(a[j], g.p[i].v[v].p[j]); b[j] = fmaxf(b[j], g.p[i].v[v].p[j]); }
+        for (int i = 0; i < 3; i++) r2 += (b[i] - a[i]) * (b[i] - a[i]) / 4;
+        const float R = sqrtf(r2); const double most = fmin(.002, .0002 * R);      /* o desvio aceito: 2 mm numa casa, menos num objeto pequeno; o que ainda sobra vai em partes */
+        P->far = fmaxf(60, fminf(500, 40 * R)); float dist[4]; for (int L = 0; L < 4; L++) dist[L] = L >= nl - 1 ? (float)P->far : fminf((float)P->far, (10 + 6 * R) * (float)(1 << L));
+        for (int go = 0;; go++) {      /* grava, e enquanto um arquivo passa do limite tira triangulos que quase nao mudam a forma, e depois divide */
+            long mem = 0, tri = 0; double size = 0; int geos = 0; ok = 1;
+            for (int k = 0; k < P->n && ok; k++) {
+                FvSrc one = g; one.p = malloc(((size_t)g.np + 1) * sizeof *one.p); if (!one.p) abort(); one.np = 0; for (int i = 0; i < g.np; i++) if (!part || part[i] == k) one.p[one.np++] = g.p[i];
+                FvLod l[4]; memset(l, 0, sizeof l); for (int L = 0; L < nl; L++) fdl_make(&one, NULL, L, -1, NULL, none, &l[L]); free(one.p);
+                FgDone d; FvSols bare = no; char pn[80]; fz_part(name, k, pn, sizeof pn); snprintf(q, sizeof q, "stream/%.60s.ydr", pn); ok = fg_ydr(stu_path(dir, q), pn, &g, u, l, k ? &bare : &c, dist, NULL, P->lo[k], P->hi[k], &d, er, sizeof er) > 0; for (int L = 0; L < 4; L++) fdl_free(&l[L]);
+                if (!ok) { fv_say(s, 2, "%s: %s", q, er); break; } const long now = fz_mem(stu_path(dir, q), 0); if (now > mem) mem = now; P->tris[k] = d.tris; tri += d.tris; size += (double)d.bytes; geos += d.geos;
+            }
+            if (!ok) break;
+            if (mem > FZ_FILE && go < 8) {
+                const long had = left ? left : all; if (!part && go < 3 && off < most) {
+                    double step = 0; cut *= .95 * (double)FZ_FILE / (double)mem; left = 0; for (int L = 0; L < nl; L++) { double e = 0; left += fz_mesh(&g, L, (long)((double)tris[L] * cut), most - off, &e); step = fmax(step, e); }
+                    off += step; if (own) { fb_free(&c); fv_selfcol(&g, lods, &c, s); } if (left < had) continue;
+                }
+                free(part); part = NULL; const int n = fz_deal(&g, cap, &part); cap *= .85; if (n) { P->n = n; continue; } free(part); part = NULL;
+            }
+            if (left && left < all) fv_say(s, 0, "model: %ld triangles reduced to %ld; the surface moved %.1f mm at most", all, left, off * 1000);
+            if (P->n > 1) fv_say(s, 0, "too large for one file: %d models, %s to %s_p%d, which /%s puts together; the collision is in the first", P->n, name, name, P->n, name);
+            fv_say(s, 0, "stream/%s.ydr: %.1f MB, %ld triangles, %d geometries, %d levels, collision of %d solids", name, size / 1048576, tri, geos, nl, c.n);
+            if (R > 75) fv_say(s, 1, "%.0f m across: a place this large belongs in --kind map, which cuts it in blocks, each with its far version and its collision", 2 * R);
+            if (P->n > 1) { memcpy(P->lo[0], a, sizeof a); memcpy(P->hi[0], b, sizeof b); }      /* a primeira responde pelo todo: e ela que pousa no chao */
+            break;
+        }
+        free(part);
+        free(none);
     }
     free(u); fb_free(&c); fs_free(&g); free(k.b); return ok;
 }
@@ -145,15 +181,15 @@ static int fv_main(int argc, char **argv) {
     if (c.color < 0 || c.color > 160) { fprintf(stderr, "error: --color is a paint number of the game, 0 (black) to 160\n"); return 2; }
     FvSay s = {{0}, 0, 0}; FvModel m; if (!fv_models(glb, !prop, &m, &s)) return fv_end(&s, NULL);
     if (s.bad) { fv_free(&m); fv_say(&s, 0, "nothing was written"); return fv_end(&s, "fix the model first"); }
-    long want[2] = {0, 0}; FvTexs tx = {0}; float lo[3] = {0}, hi[3] = {0}; double far = 0; StB b = {0};
-    if (fv_build(glb, out, c.name, prop, &m, c.mass, want, &tx, lo, hi, &far, &s)) {
-        if (prop) { fv_prop_manifest(&b, c.name); fv_put(out, "fxmanifest.lua", &b, &s); fv_prop_script(&b, c.name, lo, hi, far); if (hold) fv_hold_script(&b, c.name); fv_put(out, "props.lua", &b, &s); }
+    FzParts P; memset(&P, 0, sizeof P); FvTexs tx = {0}; StB b = {0};
+    if (fv_build(glb, out, c.name, prop, &m, c.mass, &P, &tx, &s)) {
+        if (prop) { fv_prop_manifest(&b, c.name); fv_put(out, "fxmanifest.lua", &b, &s); fv_prop_script(&b, c.name, &P); if (hold) fv_hold_script(&b, c.name); fv_put(out, "props.lua", &b, &s); }
         else {
             char p[4200]; if (c.livery < 0) c.livery = fv_beside(glb, "_sign_1.png", p, sizeof p); if (c.livery > 8) c.livery = 8;
             const FvNode *w = fv_node(&m, "wheel_lf"); c.wheel = w ? .68 * w->at[1] : .27; c.label = label && label[0] ? label : c.name; c.m = &m;
             fv_manifest(&b, &c); fv_put(out, "fxmanifest.lua", &b, &s); fv_names(&b, &c); fv_put(out, "names.lua", &b, &s); fv_vehicles(&b, &c); fv_put(out, "data/vehicles.meta", &b, &s); fv_handling(&b, &c); fv_put(out, "data/handling.meta", &b, &s); fv_variations(&b, &c); fv_put(out, "data/carvariations.meta", &b, &s);
         }
-        fv_stream(out, c.name, prop, want, &tx, &s); fv_say(&s, 0, "written: %s (fxmanifest.lua, %s, stream/)", out, prop ? "props.lua" : "names.lua, data/*.meta");
+        fv_stream(out, c.name, prop, P.n, P.tris, &tx, &s); fv_say(&s, 0, "written: %s (fxmanifest.lua, %s, stream/)", out, prop ? "props.lua" : "names.lua, data/*.meta");
     }
     ft_free(&tx); fv_free(&m);
     return fv_end(&s, s.bad ? "fix the defects above" : prop ? "copy the folder to the server's resources, add `ensure <folder>` to server.cfg and type /<name> in the chat" : "copy the folder to the server's resources, add `ensure <folder>` to server.cfg and spawn it by its name, or type /<name> in the chat");

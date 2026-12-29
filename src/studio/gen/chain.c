@@ -175,7 +175,7 @@ static int sn_main(int argc, char **argv) {
       if (!sn_write(&m, P.tex, name, x.p, glb)) { free(x.p); si_errout(); goto end; }
       StB s = {0}; int side = P.tex; long prev = m.nt; for (int l = 1; l <= P.lods; l++) { SiModel c = si_copy(&m); c.note[0] = 0; si_clean(&c, 0); si_simplify(&c, (int)(m.nt * sn_lodtris(l))); side = side > 512 ? side / 2 : side; char p[1500]; snprintf(p, sizeof p, "%s_lod%d.glb", base, l); if (c.nt > .85 * prev) { si_copyfree(&c); sn_say(&R, "note", "copy %d was not written: the mesh does not reduce below %ld triangles", l, prev); break; } prev = c.nt; const int ok = sn_write(&c, side, name, x.p, p); sb_f(&s, "%s%d triangles (%d px)", s.n ? ", " : "", c.nt, side); si_copyfree(&c); if (!ok) { free(x.p); free(s.p); si_errout(); goto end; } }
       { char ln[600] = ""; if (sn_layers(glb, ln, sizeof ln)) { sn_say(&R, "layers", "%s", ln); for (int l = 1; l <= P.lods; l++) { char p[1500]; snprintf(p, sizeof p, "%s_lod%d.glb", base, l); if (sn_size(p)) sn_layers(p, NULL, 0); } } }
-      sn_say(&R, "file", "%s, %d triangles, %.1f MB", glb, m.nt, (double)sn_size(glb) / 1048576); if (s.n) sn_say(&R, "distance", "%s", s.p); free(s.p); free(x.p); }
+      if (person) sn_say(&R, "sex", "%s", sj_s(q, "sex", "female")); sn_say(&R, "file", "%s, %d triangles, %.1f MB", glb, m.nt, (double)sn_size(glb) / 1048576); if (s.n) sn_say(&R, "distance", "%s", s.p); free(s.p); free(x.p); }
 
     /* 6. conferencia do que foi gravado */
     { SiRep c = {{0}, 0}; si_check(glb, person ? 'p' : 'm', sp, 0, &c); char *sv = NULL; if (c.o.p) for (char *l = strtok_r((char *)c.o.p, "\n", &sv); l; l = strtok_r(NULL, "\n", &sv)) sb_f(&R.log, "check: %s\n", l); R.bad += c.bad; cy_free(&c.o); }

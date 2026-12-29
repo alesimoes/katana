@@ -17,7 +17,7 @@ typedef struct { double x, y, z, yaw; } FviAt;      /* yaw em radianos */
 typedef struct { FvVx v[16]; int n, room; } FviPoly;
 #define FVI_POLYS 2048
 static void fvi_free(FviPlan *p) { for (int i = 0; i < FVM_ROOMS; i++) { p->part[i].m = NULL; fs_free(&p->part[i]); free(p->col[i].t); } for (int i = 0; i < p->nl; i++) { p->leaf[i].s.m = NULL; fs_free(&p->leaf[i].s); } fs_free(&p->g); free(p->h); free(p->d); free(p->la); memset(p, 0, sizeof *p); }
-static double fvi_area(const float *a, const float *b, const float *c) { float u[3], w[3], n[3]; for (int k = 0; k < 3; k++) { u[k] = b[k] - a[k]; w[k] = c[k] - a[k]; } f3_cross(u, w, n); return sqrtf(f3_dot(n, n)) / 2; }
+static double fvi_area(const float *a, const float *b, const float *c) { return fz_area(a, b, c); }
 static void fvi_zero(float *lo, float *hi) { for (int k = 0; k < 3; k++) { lo[k] = 1e9f; hi[k] = -1e9f; } }
 static void fvi_wide(float *lo, float *hi, const float *p) { for (int k = 0; k < 3; k++) { lo[k] = fminf(lo[k], p[k]); hi[k] = fmaxf(hi[k], p[k]); } }
 static int fvi_in(const float *lo, const float *hi, const float *p, float e) { for (int k = 0; k < 3; k++) if (p[k] < lo[k] - e || p[k] > hi[k] + e) return 0; return 1; }
@@ -107,6 +107,22 @@ static void fvi_mesh(const FviTris *t, int box, FvSols *o) {
         if (o->n == o->cap) { o->cap = o->cap * 2 + 32; o->s = realloc(o->s, (size_t)o->cap * sizeof *o->s); if (!o->s) abort(); } o->s[o->n++] = b;
     }
 }
+/* muitos solidos soltos em poucos, com o material em cada face: o conjunto guarda no maximo 250 */
+static void fvi_merge(FvSols *c) {
+    FviTris t = {0}; for (int i = 0; i < c->n; i++) { const FvSol *b = &c->s[i]; for (int k = 0; k < b->nt; k++) fvi_tri(&t, b->v[b->t[k][0]], b->v[b->t[k][1]], b->v[b->t[k][2]], b->tm ? b->tm[k] : (uint64_t)b->mat); }
+    fb_free(c); fvi_mesh(&t, 0, c); free(t.t);
+}
+/* os solidos exatos que o .glb de StudioWorld traz (caixas e rampas, e as malhas marcadas): o objeto nao precisa da malha inteira como colisao. 0 = nao ha */
+static int fvi_exact(const char *glb, const FvSrc *g, FvSols *c) {
+    size_t n; char *f = stu_slurp(glb, &n), er[200] = ""; StJ *r = f ? sj_parse(f + 20, sg_u32((const uint8_t *)f + 12), er, sizeof er) : NULL; const StJ *no = sj_get(r, "nodes"), *w = NULL; for (const StJ *q = no ? no->kid : NULL; q && !w; q = q->next) w = sj_get(sj_get(q, "extras"), "world");
+    const StJ *co = sj_get(w, "colliders"); const int has = sj_len(co) > 0;
+    if (has) {
+        FviPlan *p = calloc(1, sizeof *p); FviPoly *buf = malloc(FVI_POLYS * sizeof *buf); if (!p || !buf) abort(); p->nr = 1; for (const StJ *q = co->kid; q; q = q->next) fvi_shape(p, q, buf);
+        for (int i = 0; i < g->np; i++) { const FvPrim *q = &g->p[i]; const StJ *so = q->level ? NULL : sj_get(sj_get(sj_at(no, q->node), "extras"), "solid"); if (!so || so->t != SJ_BOOL || !so->n) continue; const int mat = fvi_surface(sj_s(sj_get(sj_at(sj_get(r, "materials"), q->mat), "extras"), "surface", "")); for (uint32_t t = 0; t + 2 < q->ni; t += 3) fvi_tri(&p->col[0], q->v[q->ix[t]].p, q->v[q->ix[t + 1]].p, q->v[q->ix[t + 2]].p, (uint64_t)mat); }
+        fvi_mesh(&p->col[0], 0, c); free(p->col[0].t); free(p); free(buf);
+    }
+    sj_free(r); free(f); return has && c->n > 0;
+}
 
 /* ---- leitura da construcao ---- */
 static float fvi_num(const StJ *a, int i) { const StJ *x = sj_at(a, i); return x ? (float)x->n : 0; }
@@ -174,25 +190,10 @@ static int fvi_load(const char *glb, FviPlan *p, FvSay *s) {
 /* ---- gravacao ---- */
 static void fvi_put_quat(FvmEnt *e, double yaw, int inverse) { e->rot[0] = e->rot[1] = 0; e->rot[2] = (float)(sin(yaw / 2) * (inverse ? -1 : 1)); e->rot[3] = (float)cos(yaw / 2); }      /* o interior guarda o giro como e; qualquer outro objeto, o inverso */
 static void fvi_ball(FvmArch *a) { float d = 0; for (int k = 0; k < 3; k++) { a->c[k] = (a->lo[k] + a->hi[k]) / 2; d += (a->hi[k] - a->c[k]) * (a->hi[k] - a->c[k]); } a->rad = sqrtf(d); }
-/* um dicionario so para a casa toda, ate 16 MB na placa: o tamanho de cada textura sai de quantos metros ela cobre (um tecido que se repete a
- * cada 16 cm nao precisa dos pontos de uma parede), e a densidade desce ate caber. Relevo e brilho ficam com a metade da cor */
-static void fvi_fit(const FviPlan *p, const FvUse *u, FvTexs *tx, FvSay *s) {
-    double *m = calloc((size_t)tx->n + 1, sizeof *m); int *w = calloc((size_t)tx->n + 1, sizeof *w), *h = calloc((size_t)tx->n + 1, sizeof *h); if (!m || !w || !h) abort();
-    for (int i = 0; i < p->g.nm; i++) {
-        double a = 0, b = 0; for (int j = 0; j < p->g.np; j++) if (p->g.p[j].mat == i) { const FvPrim *q = &p->g.p[j]; for (uint32_t t = 0; t + 2 < q->ni; t += 3) { const FvVx *x = &q->v[q->ix[t]], *y = &q->v[q->ix[t + 1]], *z = &q->v[q->ix[t + 2]]; a += fvi_area(x->p, y->p, z->p); b += fabs((double)(y->uv[0] - x->uv[0]) * (z->uv[1] - x->uv[1]) - (double)(y->uv[1] - x->uv[1]) * (z->uv[0] - x->uv[0])) / 2; } }
-        const char *n[3] = {u[i].diff, u[i].bump, u[i].spec}; const double len = b > 1e-9 ? sqrt(a / b) : 0; for (int k = 0; k < 3; k++) { const int t = a > 0 && n[k][0] ? ft_find(tx, n[k]) : -1; if (t >= 0) m[t] = fmax(m[t], len); }
-    }
-    double size = 0, was = 0, d = 1024; for (int go = 0; go < 24; go++, d *= .84) {
-        size = was = 0; for (int i = 0; i < tx->n; i++) { const FvTex *t = &tx->t[i]; int cut = 0; const double want = d * m[i] * (t->linear ? .5 : 1); if (m[i] > 0) while ((t->w >> (cut + 1)) >= 64 && (t->h >> (cut + 1)) >= 64 && (t->w >> cut) > want * 1.42) cut++; w[i] = t->w >> cut; h[i] = t->h >> cut; size += (double)ft_size(w[i], h[i], t->alpha) * 4 / 3; was += (double)ft_size(t->w, t->h, t->alpha) * 4 / 3; }
-        if (size < 14.0 * (1 << 20)) break;
-    }
-    for (int i = 0; i < tx->n; i++) { FvTex *t = &tx->t[i]; if (w[i] == t->w && h[i] == t->h) continue; uint8_t *px = malloc((size_t)w[i] * (size_t)h[i] * 4); if (!px) abort(); ft_scale(t->px, t->w, t->h, px, w[i], h[i], t->linear); free(t->px); t->px = px; t->w = w[i]; t->h = h[i]; }
-    fv_say(s, 0, "textures: %d, about %.0f points per metre, %.1f MB (%.1f MB in the .glb sizes)", tx->n, d, size / 1048576, was / 1048576); free(m); free(w); free(h);
-}
 enum { FVI_DOOR = 7, FVI_DOOR_FLAGS = 1 << 17 | 1 << 26, FVI_STILL = 32, FVI_SHADOW = 0x180000 };      /* porta que gira: atributo 7, objeto dinamico, fisica de porta */
 static int fvi_write(FviPlan *p, const char *dir, const char *name, const FviAt *at, FvTexs *tx, FvSay *s) {
     char q[90], nm[40], er[200] = ""; const int bad = s->bad; FvmTypes t; memset(&t, 0, sizeof t); FvUse *u = calloc((size_t)p->g.nm + 1, sizeof *u); int *none = calloc((size_t)p->g.nm + 1, sizeof *none); t.a = calloc(FVM_ROOMS + 64, sizeof *t.a); t.e = calloc((size_t)(FVM_ROOMS + p->nd), sizeof *t.e); t.p = calloc((size_t)p->nh + 1, sizeof *t.p); if (!u || !none || !t.a || !t.e || !t.p) abort();
-    fh_uses(&p->g, name, 0, NULL, u, tx, s); fvi_fit(p, u, tx, s); snprintf(q, sizeof q, "stream/%s.ytd", name); if (!ft_dict(tx, stu_path(dir, q), er, sizeof er)) fv_say(s, 2, "%s: %s", q, er);
+    fh_uses(&p->g, name, 0, NULL, u, tx, s); fz_tex(&p->g, u, tx, 1024, s); snprintf(q, sizeof q, "stream/%s.ytd", name); if (!ft_dict(tx, stu_path(dir, q), er, sizeof er)) fv_say(s, 2, "%s: %s", q, er);
     float big = 0; for (int k = 0; k < 3; k++) big += (p->hi[k] - p->lo[k]) * (p->hi[k] - p->lo[k]); big = sqrtf(big) / 2; const float near = fminf(150, 40 + 2 * big), far = fmaxf(150, fminf(500, 40 * big)); const uint32_t id = fr_hash(name); size_t bytes = 0; int files = 0, lights = 0;
     for (int i = 0; i < p->nr + p->nl; i++) {      /* a casca, as salas, as portas */
         const int leaf = i - p->nr; FvSrc *g = leaf >= 0 ? &p->leaf[leaf].s : &p->part[i]; if (!g->np) continue; if (leaf >= 0) snprintf(nm, sizeof nm, "%s_d%d", name, leaf + 1); else if (i) snprintf(nm, sizeof nm, "%s_r%d", name, i); else snprintf(nm, sizeof nm, "%s_ext", name);

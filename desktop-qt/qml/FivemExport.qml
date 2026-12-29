@@ -2,7 +2,7 @@ import QtQuick
 import Katana
 import QtQuick.Controls
 
-// Exportar um .glb para FiveM: tipo, nome no jogo, lugar (so interior) e o resultado do motor
+// Exportar um .glb para FiveM: tipo, nome no jogo, lugar (interior e mapa) e o resultado do motor
 Column {
     id: fx
     property string path: ""
@@ -29,7 +29,7 @@ Column {
         width: parent.width
         spacing: 6
         Repeater {
-            model: [["vehicle", "Veículo"], ["prop", "Objeto"], ["interior", "Construção com interior"]]
+            model: [["vehicle", "Veículo"], ["prop", "Objeto"], ["interior", "Construção com interior"], ["map", "Cidade ou terreno"], ["ped", "Pessoa"], ["clothes", "Roupa"]]
             TextButton {
                 required property var modelData
                 objectName: "fivemKind_" + modelData[0]
@@ -43,7 +43,7 @@ Column {
         width: parent.width
         spacing: 6
         Field { id: nameF; objectName: "fivemName"; width: 190; maximumLength: 20; placeholderText: "nome no jogo"; Accessible.name: "Nome no jogo" }
-        Field { id: placeF; objectName: "fivemPlace"; visible: fx.kind === "interior"; width: 270; placeholderText: "lugar: x,y,z,direção"; Accessible.name: "Lugar no mapa" }
+        Field { id: placeF; objectName: "fivemPlace"; visible: fx.kind === "interior" || fx.kind === "map"; width: 270; placeholderText: fx.kind === "map" ? "lugar: x,y,z (vazio: no mar)" : "lugar: x,y,z,direção"; Accessible.name: "Lugar no mapa" }
         TextButton { objectName: "fivemGo"; primary: true; enabled: !backend.exportBusy; text: backend.exportBusy ? "Exportando..." : "Exportar"; onClicked: fx.go() }
         TextButton { objectName: "fivemFolder"; visible: fx.mine && backend.exportResult.ok === true; text: "Abrir pasta do recurso"; onClicked: backend.openPath(backend.exportResult.folder) }
     }

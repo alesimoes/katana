@@ -5,7 +5,6 @@
  * todos, cada um abaixo do limite; um desenho so usa materiais de um dicionario. */
 #define FVC_EDGE 32.f      /* aresta maior que isto e partida: um triangulo nao sai longe do bloco do centro dele */
 #define FVC_DRAW 60000      /* triangulos por .ydr (abaixo dos 16 MB de um arquivo) */
-#define FVC_YTD (12 << 20)      /* bytes de textura por dicionario; as paginas arredondam para cima, e o limite e 16 MB */
 #define FVC_BIG 6.f      /* diagonal a partir da qual um objeto repetido aparece na versao de longe */
 typedef struct { double x, y, z, yaw; float block, far; int tex, tris, objects; } FvcOpt;
 typedef struct { FvPrim *p; int np, uses; float lo[3], hi[3]; long tris; } FvcMesh;
@@ -148,18 +147,17 @@ static void fvc_budget(Fvc *c) {
 }
 
 /* ---- texturas: um dicionario so ate o limite; o material vai inteiro para um deles ---- */
-static size_t fvc_texbytes(const FvTex *t) { size_t n = 0; for (int i = 0, lv = ft_levels(t->w, t->h); i < lv; i++) n += ft_size(t->w >> i, t->h >> i, t->alpha); return n; }
 static int fvc_textures(Fvc *c) {
     FvSay *s = c->s; FvTexs tx = {0}; char er[200] = "", q[90], nm[64]; const int M = c->g.nm;
     int cp = 0; for (int i = 0; i < c->nmesh; i++) for (int j = 0; c->mesh[i].uses && j < c->mesh[i].np; j++) *FVC_PUSH(c->g.p, c->g.np, cp) = c->mesh[i].p[j];      /* copia rasa: so para saber quais materiais sao usados */
     c->u = calloc((size_t)M + 1, sizeof *c->u); c->lu = calloc((size_t)M + 1, sizeof *c->lu); c->bin = calloc((size_t)M + 1, sizeof *c->bin); c->none = calloc((size_t)M + 1, sizeof *c->none); if (!c->u || !c->lu || !c->bin || !c->none) abort();
     fh_uses(&c->g, c->name, 0, NULL, c->u, &tx, s);
-    for (int i = 0; i < tx.n; i++) { FvTex *t = &tx.t[i]; while (t->w > c->o.tex || t->h > c->o.tex) { const int w = t->w > 4 ? t->w / 2 : 4, h = t->h > 4 ? t->h / 2 : 4; uint8_t *p = malloc((size_t)w * (size_t)h * 4); if (!p) abort(); ft_scale(t->px, t->w, t->h, p, w, h, t->linear); free(t->px); t->px = p; t->w = w; t->h = h; } }
-    typedef struct { char *in; size_t bytes; } Bin; Bin *b = calloc((size_t)M + 1, sizeof *b); if (!b) abort();
+    for (int i = 0; i < tx.n; i++) { FvTex *t = &tx.t[i]; while (t->w > c->o.tex || t->h > c->o.tex) fz_resize(t, t->w > 4 ? t->w / 2 : 4, t->h > 4 ? t->h / 2 : 4); }
+    typedef struct { uint8_t *in; int n; } Bin; uint8_t *try = calloc((size_t)tx.n + 1, 1); if (!try) abort(); Bin *b = calloc((size_t)M + 1, sizeof *b); if (!b) abort();
     for (int m = 0; m < M; m++) {
         c->bin[m] = -1; int used = 0; for (int p = 0; p < c->g.np; p++) used |= c->g.p[p].mat == m; if (!used) continue;
         const char *names[4] = {c->u[m].diff, c->u[m].diff2, c->u[m].bump, c->u[m].spec}; int t[4]; for (int k = 0; k < 4; k++) t[k] = names[k][0] ? ft_find(&tx, names[k]) : -1;
-        int j = 0; for (;; j++) { if (j == c->nbin) { b[j].in = calloc((size_t)tx.n + 1, 1); if (!b[j].in) abort(); c->nbin++; } size_t add = 0; for (int k = 0; k < 4; k++) if (t[k] >= 0 && !b[j].in[t[k]]) add += fvc_texbytes(&tx.t[t[k]]); if (!b[j].bytes || b[j].bytes + add <= FVC_YTD) { b[j].bytes += add; break; } }
+        int j = 0; for (;; j++) { if (j == c->nbin) { b[j].in = calloc((size_t)tx.n + 1, 1); if (!b[j].in) abort(); c->nbin++; } memcpy(try, b[j].in, (size_t)tx.n); for (int k = 0; k < 4; k++) if (t[k] >= 0) try[t[k]] = 1; if (!b[j].n || fz_dict(&tx, try, NULL, NULL) <= FZ_FILE) { b[j].n++; break; } }
         for (int k = 0; k < 4; k++) if (t[k] >= 0) b[j].in[t[k]] = 1; c->bin[m] = j;
     }
     for (int j = 0; j < c->nbin; j++) {
@@ -175,8 +173,8 @@ static int fvc_textures(Fvc *c) {
         const FvTex *a = &tx.t[k]; const int w = a->w < 64 ? a->w : 64, h = a->h < 64 ? a->h : 64; FvTex *t = ft_add(&far, o->diff, w, h, 0); ft_scale(a->px, a->w, a->h, t->px, w, h, 0); t->alpha = cut && a->alpha;
     }
     snprintf(q, sizeof q, "stream/%s_lod.ytd", c->name); const size_t n = ft_dict(&far, stu_path(c->dir, q), er, sizeof er); if (!n) fv_say(s, 2, "%s: %s", q, er); c->files++; c->bytes += n;
-    fv_say(s, 0, "textures: %d in %d shared dictionaries of at most %d MB, and one small for the far level", tx.n, c->nbin, FVC_YTD >> 20);
-    free(b); ft_free(&tx); ft_free(&far); free(c->g.p); c->g.p = NULL; c->g.np = 0; return !s->bad;
+    fv_say(s, 0, "textures: %d in %d shared dictionaries of at most %ld MB, and one small for the far level", tx.n, c->nbin, FZ_FILE >> 20);
+    free(b); free(try); ft_free(&tx); ft_free(&far); free(c->g.p); c->g.p = NULL; c->g.np = 0; return !s->bad;
 }
 
 /* ---- um desenho: os triangulos pedidos viram .ydr e a descricao dele ---- */
@@ -372,7 +370,7 @@ static int fvc_check(const char *dir, FiGot *all, FvTexs *tx, double *area_out, 
             else hdtris += a[k].tris;
             /* a caixa do objeto no mundo, pela malha lida */
             if (!a[k].tris_ok || (lodmap && all == NULL)) continue; float lo[3], hi[3]; const double x = fvi_place(lodmap ? NULL : all, &got[k], &e->e, lo, hi); if (!lodmap) { area += x; if (LO) { fvi_wide(LO, HI, lo); fvi_wide(LO, HI, hi); } }
-            for (int c = 0; c < 3; c++) if (lo[c] < t->lo[c] - .1f || hi[c] > t->hi[c] + .1f || t->slo[c] > t->lo[c] - e->e.lod + .5f || t->shi[c] < t->hi[c] + e->e.lod - .5f) { fv_say(s, 2, "%s: the object %d is outside the box of its map: it would load late or never", t->file, i); break; }
+            for (int c = 0; c < 3; c++) if (lo[c] < t->lo[c] - .1f || hi[c] > t->hi[c] + .1f || t->slo[c] > lo[c] - e->e.lod + .5f || t->shi[c] < hi[c] + e->e.lod - .5f) { fv_say(s, 2, "%s: the object %d is outside the box of its map: it would load late or never", t->file, i); break; }
         }
     }
     for (int k = 0; k < na; k++) if (!a[k].used) fv_say(s, 1, "%s is used by no object", a[k].file);

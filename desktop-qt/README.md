@@ -44,7 +44,7 @@ Studio previews: after each `Studio...` tool the engine sends `STUDIO <tool>\t<p
 
 3D viewer (`Viewer3D.qml`, `src/view3d.cpp`, `src/glbmodel.cpp`): our own, with OpenGL through `QQuickFramebufferObject`, so no Qt Quick 3D is needed; the whole window therefore draws with OpenGL, on Windows too. Modes: "Girar" (drag, wheel, right button moves), "Andar" (WASD or arrows, drag to look, Shift runs; floors, stairs and walls hold you, doors let you through) and "Voar". It reads node transforms, skins in the pose of the file, PBR materials, clear coat, emission, transparency and texture placement; it does not play animations, cast shadows or use the lamps of the scene, and refuses Draco, Meshopt and Basis files. Textures are reduced until they fit 384 MB, and closing the viewer frees the card.
 
-Export to FiveM: runs `katana studio fivem make` on the model shown and writes `fivem/<name>` beside it. The kind is guessed from the file (vehicle, object, building with interior) and can be changed; an interior also needs its place in the map. The engine's own check is shown as it came.
+Export to FiveM: runs `katana studio fivem make` on the model shown and writes `fivem/<name>` beside it. The kind is guessed from the file (vehicle, object, building with interior, city or terrain, person) and can be changed, also to clothes; an interior needs its place in the map, and a city without one goes to the open sea in the northwest. The engine's own check is shown as it came.
 
 Test of these parts: `--selftest-studio FOLDER --katana tools/standin-engine.sh [--selftest-engine KATANA] [--capturas DIR]`; each subfolder of FOLDER (`.png` and `.glb`) becomes one request. It needs OpenGL; without a screen, run it under Xvfb.
 
