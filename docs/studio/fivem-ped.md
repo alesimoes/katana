@@ -25,7 +25,7 @@ Joints the game does not have (twist, hair, skirt) give their weight to the near
 | `stream/N.ymt` | which components and textures exist |
 | `peds.meta`, `client.lua`, `fxmanifest.lua` | `/N` turns the player into the person, `/N_npc` puts one in front |
 
-The person keeps its own body: nothing is stretched. The hip should be about 1.00 m above the ground, as in the people of the game; the command warns when it is not.
+The person keeps its own body: nothing is stretched. The animations of the game have the hip about 1.00 m above the ground, so the whole person is resized to it (by up to 25%, and the command says how much); beyond that it only warns.
 
 ## Clothes and armour (`clothes`)
 
@@ -72,7 +72,11 @@ rest position against its inverse, skeleton in the head and the same number of b
 
 ## Tried on
 
-The test (`tools/tooltest/fivem.sh`) makes a person of boxes and reads the result with a second reader written apart. REALRUN
+The test (`tools/tooltest/fivem.sh`) makes a person of boxes and reads the result with a second reader written apart.
+
+Two finished characters also went through (2026-12-28). One of ours became a person of 5 components, 33,850 triangles and 98 bones (52 tied to its own joints); it was resized by 1.157, and its textures take 21 MB, above the 16 MB the server advises, so the command warns. A character with Unreal joint names became a person too.
+Top, leggings and shoes of the first became clothes for both bodies: size x 1.093, shoulders x 1.339. Opened back and looked at, the person is whole; the clothes keep their shape, but the top is visibly widened at the shoulders, which is only right if the estimated body is.
+None of this was seen in the game.
 
 ## Sources
 

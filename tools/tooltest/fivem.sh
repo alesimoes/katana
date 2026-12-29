@@ -157,7 +157,7 @@ for s, x in (("L",1),("R",-1)):
 def png(path):
     ck = lambda t, d: struct.pack(">I", len(d))+t+d+struct.pack(">I", zlib.crc32(t+d)); raw = b"".join(b"\0"+bytes((20,60,200))*32 for _ in range(32)); open(path,"wb").write(b"\x89PNG\r\n\x1a\n"+ck(b"IHDR",struct.pack(">IIBBBBB",32,32,8,2,0,0,0))+ck(b"IDAT",zlib.compress(raw))+ck(b"IEND",b""))
 if __name__ == "__main__":
-    glb("man.glb", P); glb("side.glb", P, turn=math.pi/2); 
+    glb("man.glb", P); glb("side.glb", P, turn=math.pi/2); k9 = lambda v: tuple(.9*c for c in v); glb("small.glb", {m: [(k9(a), k9(b), w) for a, b, w in q] for m, q in P.items()}, J={k: (p, k9(v)) for k, (p, v) in J.items()})
     glb("vest.glb", {"kevlar": [((-.22,1.05,-.15),(.22,1.45,.15),[("chest",1)])]}); png("vest_b.png")
     glb("plate.glb", {"plate": [((-.2,1.1,.12),(.2,1.45,.16),[])]}, skin=False); glb("hat.glb", {"helmet": [((-.12,.1,-.12),(.12,.25,.2),[])]}, skin=False)
     Y = {}
@@ -215,6 +215,11 @@ $F make side.glb -o m2 --name bob --kind ped >/dev/null 2>&1; ok "person turned 
 from ydd import *
 a,b=[F(p+"/stream/bob.ydd") for p in ("m1","m2")]; k=H("feet_000_u"); assert all(abs(x-z)<1e-4 for p,q in zip(a.verts(a.dic()[k]),b.verts(b.dic()[k])) for x,z in zip(p[0]+p[1],q[0]+q[1]))
 Q'
+ok "smaller person is resized to the hip of the game" '$F make small.glb -o m6 --name bob --kind ped 2>&1 | grep -q "resized x 1.111" && python3 - <<"Q"
+from ydd import *
+a,b=[F(p+"/stream/bob.ydd") for p in ("m1","m6")]; k=H("feet_000_u"); assert all(abs(x-z)<1e-3 for p,q in zip(a.verts(a.dic()[k]),b.verts(b.dic()[k])) for x,z in zip(p[0],q[0]))
+A,B=[world(y.bones(y.P(y.P(0x30)+0x18))) for y in (F(p+"/stream/bob.yft") for p in ("m1","m6"))]; assert all(abs(x-z)<1e-3 for n in A if n[:5]=="SKEL_" for x,z in zip(A[n]([0,0,0]),B[n]([0,0,0])))      # olhos e queixo sem junta crescem com a cabeca
+Q'
 ok "same person, same bytes" '$F make man.glb -o m3 --name bob --kind ped >/dev/null 2>&1; diff -r m1 m3'
 o=$($F make mirror.glb -o m4 --name bob --kind ped 2>&1); c=$?; ok "left and right swapped" '[ $c = 1 ] && [ ! -e m4 ] && grep -q "swapped" <<<"$o"'
 o=$($F make car.glb -o r6 --name car --kind ped 2>&1); c=$?; ok "person without bones" '[ $c = 1 ] && [ ! -e r6 ] && grep -q "has no skin" <<<"$o"'
@@ -228,6 +233,9 @@ S="w1/stream/mp_m_freemode_01_mp_m_street"; d=F(S+"^jbib_000_u.ydd"); D=d.dic();
 assert all(set(w)<={35,36,37,38} and sum(w.values())==255 for _,_,w in d.verts(a)); d=F(S+"^lowr_000_u.ydd"); assert all(set(w) in ({2,3},{14,15}) for _,_,w in d.verts(d.dic()[H("lowr_000_u")]))
 y=F(S+".ymt"); assert y.ver==2; R=y.P(y.P(0x30)+8); assert list(y.m[R+4:R+16])==[255]*4+[0,255,1]+[255]*4+[2] and y.u("I",R+104)==H("mp_m_street") and y.u("H",R+24)==3 and y.u("H",R+56)==3
 Q'
+ok "clothes open as a model, one body" '$F open w1 -o street.glb >/dev/null 2>&1 && python3 -c "
+import json,struct
+b=open(\"street.glb\",\"rb\").read(); j=json.loads(b[20:20+struct.unpack(\"<I\",b[12:16])[0]]); n=sum(j[\"accessors\"][p[\"indices\"]][\"count\"] for m in j[\"meshes\"] for p in m[\"primitives\"]); assert n==180,n"'
 o=$($F make vest.glb -o w2 --name vest --kind clothes --slot task --sex m 2>&1); c=$?; ok "armour in two colors" '[ $c = 0 ] && [ -s "w2/stream/mp_m_freemode_01_mp_m_vest^task_diff_000_b_uni.ytd" ] && ! ls w2/stream | grep -q mp_f && grep -q "with 2 textures" <<<"$o"'
 rm "w2/stream/mp_m_freemode_01_mp_m_vest^task_diff_000_b_uni.ytd"; ok "color without a file" '$F check w2 2>&1 | grep -q "b_uni.ytd is missing"'
 $F make plate.glb -o w3 --name plate --kind clothes --slot task >/dev/null 2>&1; c=$?; ok "hard piece asks for its bone" '[ $c = 1 ]'

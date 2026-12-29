@@ -135,6 +135,11 @@ static void pd_ckped(const char *dir, FiGot *all, FvTexs *tx, FvSay *s) {
         for (int c = 0; c < 12; c++) for (int d = 0; d < v.c[c].n; d++) { const int r = v.c[c].d[d].mask & 16; cnt++; snprintf(w, sizeof w, "%s_%03d_%c", pd_key(c), d, r ? 'r' : 'u'); if (!pd_has(w, h, nh)) fv_say(s, 2, "%s lists %s, which is not in the .ydd", q, w); for (int k = 0; k < v.c[c].d[d].tex; k++) { snprintf(w, sizeof w, "%s_diff_%03d_%c_%s", pd_key(c), d, 'a' + k, r ? "whi" : "uni"); int has = 0; for (int j = 0; j < nt; j++) has |= !strcasecmp(nm[j], w); if (!has) fv_say(s, 2, "%s lists the texture %s, which is not in the .ytd", q, w); } } if (cnt != nh) fv_say(s, 1, "the .ydd holds %d models and the .ymt lists %d", nh, cnt); }
     fi_drop(&g); fi_drop(&y); free(nm);
 }
+/* passa as malhas de uma peca para o conjunto; `open` mostra um corpo so, senao homem e mulher sairiam um dentro do outro */
+static void pd_join(FiGot *all, FiGot *g) {
+    if (!g->nm) return; if (all->nm + g->nm > all->cm) { all->cm = all->nm + g->nm; all->m = realloc(all->m, (size_t)all->cm * sizeof *all->m); if (!all->m) abort(); }
+    memcpy(all->m + all->nm, g->m, (size_t)g->nm * sizeof *g->m); all->nm += g->nm; g->nm = 0;
+}
 static void pd_ckwear(const char *dir, const char *man, FiGot *all, FvTexs *tx, FvSay *s) {
     const char *p = man; int seen = 0; while ((p = strstr(p, "'SHOP_PED_APPAREL_META_FILE'"))) {
         char f[200] = "", ped[64], dlc[64], full[130], q[300], k[64], w[80]; sscanf(p + 28, " '%199[^']", f); p += 28; if (!f[0] || strstr(f, "..")) continue; seen++; size_t z; char *t = stu_slurp(stu_path(dir, f), &z); if (!t) { fv_say(s, 2, "%s is missing", f); continue; } pd_tag(t, "pedName", ped, sizeof ped); pd_tag(t, "dlcName", dlc, sizeof dlc); pd_tag(t, "fullDlcName", full, sizeof full); free(t);
@@ -143,9 +148,9 @@ static void pd_ckwear(const char *dir, const char *man, FiGot *all, FvTexs *tx, 
             const int prop = c >= 12; int no = 0; if (prop) for (int j = 12; j < c; j++) no += v.p[j - 12].anchor == v.p[c - 12].anchor;
             for (int d = 0; d < (prop ? 1 : v.c[c].n); d++) {
                 const int r = !prop && v.c[c].d[d].mask & 16, nt = prop ? v.p[c - 12].tex : v.c[c].d[d].tex, i = prop ? no : d; char stem[160]; snprintf(k, sizeof k, "%s", pd_key(prop ? PD_PROP + v.p[c - 12].anchor : c)); snprintf(stem, sizeof stem, prop ? "%s_p_%s" : "%s_%s", ped, dlc); if (prop) snprintf(w, sizeof w, "%s_%03d", k, i); else snprintf(w, sizeof w, "%s_%03d_%c", k, i, r ? 'r' : 'u');
-                snprintf(q, sizeof q, "stream/%s^%s.ydd", stem, w); FiGot g; memset(&g, 0, sizeof g); FiGot *e = all ? all : &g; e->nneed = 0; const int ok = fi_check(stu_path(dir, q), q, all != NULL, e, s); if (!ok) { fv_say(s, 2, "%s is missing or damaged", q); continue; } uint32_t h[8]; int nh; pd_names(stu_path(dir, q), h, 8, &nh); if (!pd_has(w, h, nh)) fv_say(s, 2, "%s does not hold the model %s", q, w);
-                char (*nm)[64] = calloc(64, 64); if (!nm) abort(); int got = 0; for (int x = 0; x < nt; x++) { char tn[80]; if (prop) snprintf(tn, sizeof tn, "%s_diff_%03d_%c", k, i, 'a' + x); else snprintf(tn, sizeof tn, "%s_diff_%03d_%c_%s", k, i, 'a' + x, r ? "whi" : "uni"); char y[300]; snprintf(y, sizeof y, "stream/%s^%s.ytd", stem, tn); const int m = fi_ytd(stu_path(dir, y), y, all && !x ? tx : NULL, nm + got, 64 - got, s); if (m < 0) { fv_say(s, 2, "%s is missing", y); continue; } int has = 0; for (int j = 0; j < m; j++) has |= !strcasecmp(nm[got + j], tn); if (!has) fv_say(s, 2, "%s does not hold the texture %s", y, tn); got += m; }
-                fi_needs(e, nm, got, q, s); free(nm); if (!all) fi_drop(&g);
+                snprintf(q, sizeof q, "stream/%s^%s.ydd", stem, w); FiGot g, *e = &g; memset(&g, 0, sizeof g); const int show = all && seen == 1, ok = fi_check(stu_path(dir, q), q, show, e, s); if (!ok) { fi_drop(&g); fv_say(s, 2, "%s is missing or damaged", q); continue; } uint32_t h[8]; int nh; pd_names(stu_path(dir, q), h, 8, &nh); if (!pd_has(w, h, nh)) fv_say(s, 2, "%s does not hold the model %s", q, w);
+                char (*nm)[64] = calloc(64, 64); if (!nm) abort(); int got = 0; for (int x = 0; x < nt; x++) { char tn[80]; if (prop) snprintf(tn, sizeof tn, "%s_diff_%03d_%c", k, i, 'a' + x); else snprintf(tn, sizeof tn, "%s_diff_%03d_%c_%s", k, i, 'a' + x, r ? "whi" : "uni"); char y[300]; snprintf(y, sizeof y, "stream/%s^%s.ytd", stem, tn); const int m = fi_ytd(stu_path(dir, y), y, show && !x ? tx : NULL, nm + got, 64 - got, s); if (m < 0) { fv_say(s, 2, "%s is missing", y); continue; } int has = 0; for (int j = 0; j < m; j++) has |= !strcasecmp(nm[got + j], tn); if (!has) fv_say(s, 2, "%s does not hold the texture %s", y, tn); got += m; }
+                fi_needs(e, nm, got, q, s); free(nm); if (show) pd_join(all, &g); fi_drop(&g);
             }
         }
     }
@@ -156,10 +161,16 @@ static int pd_folder(const char *dir, FiGot *all, FvTexs *tx, FvSay *s) {
     size_t n; char *m = stu_slurp(stu_path(dir, "fxmanifest.lua"), &n); const int ped = m && strstr(m, "'PED_METADATA_FILE'"), wear = m && strstr(m, "'SHOP_PED_APPAREL_META_FILE'"); if (ped) pd_ckped(dir, all, tx, s); else if (wear) pd_ckwear(dir, m, all, tx, s); free(m); return ped ? 1 : wear ? 0 : -1;
 }
 /* ---- fazer ---- */
+/* as animacoes do jogo poem a bacia a ~1 m do chao: a pessoa inteira muda de tamanho para o pe nao flutuar nem afundar */
+static void pd_height(SkSrc *S, FvSay *s) {
+    const float h = -S->ground; if (fabsf(h - 1) < .02f) return; if (h < .8f || h > 1.25f) { fv_say(s, 1, "the hip is %.2f m above the ground and people of the game have it at about 1.00 m: too far to resize alone, so the feet will %s", h, h < 1 ? "float" : "sink"); return; }
+    const float k = 1 / h; for (int i = 0; i < FK_N; i++) for (int c = 0; c < 3; c++) S->pose.p[i][c] *= k; for (int i = 0; i < S->g.np; i++) for (uint32_t v = 0; v < S->g.p[i].nv; v++) for (int c = 0; c < 3; c++) S->g.p[i].v[v].p[c] *= k;
+    S->ground = -1; fk_pose(&S->pose); fv_say(s, 0, "resized x %.3f: the hip was %.2f m above the ground and the animations of the game have it at about 1.00 m", k, h);
+}
 static int pd_ped(const char *glb, const char *out, const char *name, const PdOpt *q, FvSay *s) {
     SkSrc S; if (!sk_load(glb, &S, s)) { sk_free(&S); return 0; } const int fem = q->sex && q->sex[0] == 'f'; int at[FK_N], np = 0, ok = 0; FvSkel k = {0}; PdPart *P = NULL; const int nj = sk_roles(&S); if (!S.skinned) fv_say(s, 2, "%s has no skin (JOINTS_0 and WEIGHTS_0): a person needs bones and weights", glb);
     if (!s->bad && sk_stand(&S, glb, s)) {
-        fv_say(s, 0, "skeleton: %d joints tied to bones of the game, the others of its 98 placed by rule", nj); if (fabsf(S.ground + 1) > .06f) fv_say(s, 1, "the hip is %.2f m above the ground; people of the game have it at about 1.00 m, so the feet may %s by about %d cm (scale the model to fix it)", -S.ground, S.ground > -1 ? "float" : "sink", (int)(fabsf(S.ground + 1) * 100 + .5f));
+        fv_say(s, 0, "skeleton: %d joints tied to bones of the game, the others of its 98 placed by rule", nj); pd_height(&S, s);
         fk_ped(&S.pose, &k, at); P = pd_parts(&S, 1, q, -1, -1, at, &np, s); PvSet v; memset(&v, 0, sizeof v); char nm[PD_NSLOT][32], f[80], er[200] = ""; FvTexs tx = {0}; long tris = 0; float lo[3] = {1e9f, 1e9f, 1e9f}, hi[3] = {-1e9f, -1e9f, -1e9f}; int head = 0;
         for (int i = 0; i < np; i++) { snprintf(nm[i], 32, "%s_000_u", P[i].key); head |= P[i].slot == 0; v.c[P[i].slot].n = 1; v.c[P[i].slot].d[0].mask = 1; v.c[P[i].slot].d[0].tex = 1; tris += P[i].tris; fdl_box(&P[i].lod[0], lo, hi); for (int t = 0; t < P[i].tx.n; t++) { if (ft_find(&tx, P[i].tx.t[t].name) >= 0) { free(P[i].tx.t[t].px); continue; } if (tx.n == tx.cap) { tx.cap = tx.cap * 2 + 16; tx.t = realloc(tx.t, (size_t)tx.cap * sizeof *tx.t); if (!tx.t) abort(); } tx.t[tx.n++] = P[i].tx.t[t]; } P[i].tx.n = 0; fv_say(s, 0, "%s: %ld triangles, %d geometries, main material %s", nm[i], P[i].tris, P[i].lod[0].n, P[i].g.m[P[i].main].name); }
         if (!head) fv_say(s, 2, "nothing of the model is the head: the game needs it"); if (tris > 100000) fv_say(s, 1, "%ld triangles is heavy for a person on a server (advice: up to 60000)", tris);
