@@ -50,9 +50,7 @@ static void dr_starter(DrProj *p, StB *o) {
 static int dr_newer(const char *a, const char *b) {      /* a foi gravado depois de b, ou b nao existe */
     struct stat x, y; if (stat(b, &y)) return 1;
     if (stat(a, &x)) return 0;
-#ifndef _WIN32
     if (x.st_mtime == y.st_mtime) return x.st_mtim.tv_nsec > y.st_mtim.tv_nsec;
-#endif
     return x.st_mtime > y.st_mtime;
 }
 static int dr_stale(DrProj *p) {      /* o jogo montado e mais velho que o projeto? */

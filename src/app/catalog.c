@@ -20,11 +20,13 @@
 #define KATANA_REV_EMBED "e2057c5b795ebbe0890c8bebe609c53c26792a68"
 #define KATANA_HF_REV "main"
 #define KATANA_REV_QWEN4 "74559a17c57c0d1896aeeacec779c243f8083fcb"   /* enviado em 2026-12-28 */
+#define KATANA_REV_TRELLIS2 "262a1538435bf60e0566399026c41e776d4eb883"   /* enviados em 2026-12-29 */
+#define KATANA_REV_DINOV3 "e069ccffa7983e7adbd6ef14c2c41d7c4709ce3c"
 
 typedef struct { const char *remote, *dest, *sha; long long bytes; } CatFile;   /* remote: caminho no repositorio; dest: caminho dentro da pasta de modelos */
 
 typedef struct {
-    const char *id, *name, *kind;       /* kind: llm | vision | embedder | image */
+    const char *id, *name, *kind;       /* kind: llm | vision | embedder | image | 3d */
     const char *repo, *rev;
     const CatFile *files; int nfiles;
     int tier;               /* 1 leve, 2 medio, 3 grande: quanto maior, melhor a resposta */
@@ -49,6 +51,15 @@ static const CatFile cf_flux[]   = {
     { "flux-2-klein-4b-Q4_K_M.gguf", "flux2klein/gguf/flux-2-klein-4b-Q4_K_M.gguf", "0b25d143c8469b342bc5af3bce92b783bf6b0636d285f7b2f75e38af63af9a15", 2604311104LL },
     { "flux2-vae.gguf", "flux2klein/gguf/flux2-vae.gguf", "e43c1074d0a80562e7639d6c82849f3af7693f55785add404f23ab1bda511f3f", 336206784LL },
     { "qwen3-4b-text.gguf", "flux2klein/gguf/qwen3-4b-text.gguf", "3a390a0869d9507a1c80a2cbf1dbe5673b6ff8630030d86fd502cdb605e7b270", 6234412640LL } };
+/* objetos 3D a partir de uma foto, modo 512 (src/trellis/tlgen.c): os pesos ja convertidos e o codificador de imagem, que tem licenca propria */
+static const CatFile cf_trellis2[] = {
+    { "shape_dec_next_dc_f16c32_fp16.gguf", "trellis2/gguf/shape_dec_next_dc_f16c32_fp16.gguf", "113f4f86521e5d606b37a1b4a688cb31822c599c5197a6cd49aa142350d1f2b4", 948841856LL },
+    { "slat_flow_img2shape_dit_1_3B_512_bf16.gguf", "trellis2/gguf/slat_flow_img2shape_dit_1_3B_512_bf16.gguf", "28c18a23af66d9e631beac860b34cc58914689979c5d5998650efc2ae19aa95a", 2587200864LL },
+    { "slat_flow_imgshape2tex_dit_1_3B_512_bf16.gguf", "trellis2/gguf/slat_flow_imgshape2tex_dit_1_3B_512_bf16.gguf", "fd9a95099bc3e32eeff29287a6ed6570bb5eb92eb94539c6add54245b8a9c5cb", 2587200864LL },
+    { "ss_dec_conv3d_16l8_fp16.gguf", "trellis2/gguf/ss_dec_conv3d_16l8_fp16.gguf", "3585285d88e2f868c266435c73024fd399b9f432c4754065bee475e22765c754", 147823072LL },
+    { "ss_flow_img_dit_1_3B_64_bf16.gguf", "trellis2/gguf/ss_flow_img_dit_1_3B_64_bf16.gguf", "d6988b39e50b90369ed6ae8e0529dcb0ddac5df8b3f993f014825ac5b4062254", 2586905856LL },
+    { "tex_dec_next_dc_f16c32_fp16.gguf", "trellis2/gguf/tex_dec_next_dc_f16c32_fp16.gguf", "983c95d3ffe207d86ba739d5528a491a50032826c415dd5314ca2e4bc9d115de", 948779488LL } };
+static const CatFile cf_dinov3[] = { { "dino_f16.gguf", "dinov3/dino_f16.gguf", "385d8186a38a2328ec740fb2ac1f33f9194d8774efc7ccafd4aa2e51cf5f6450", 606992192LL } };
 /* Stable Diffusion 1.5 (render/sd15-*.gguf) fica fora do catalogo ate a licenca (OpenRAIL) ser revista: ver tools/release/LICENSES.md */
 
 #define CF(a) a, (int)(sizeof a / sizeof a[0])
@@ -67,6 +78,10 @@ static const CatItem g_cat[] = {
       "busca por significado nos arquivos, na memoria e nas sessoes" },
     { "flux2-klein", "FLUX.2 klein 4B (Q4_K_M)", "image", KATANA_HF_ORG "/katana-flux2-klein", KATANA_REV_FLUX, CF(cf_flux), 0, 0,
       "gera imagens de alta qualidade; precisa de uma placa de video" },
+    { "trellis2", "TRELLIS.2 4B (512)", "3d", KATANA_HF_ORG "/katana-trellis2", KATANA_REV_TRELLIS2, CF(cf_trellis2), 0, 0,
+      "objeto 3D a partir de uma foto, no modo 512; precisa tambem do dinov3" },
+    { "dinov3", "DINOv3 ViT-L/16 (F16)", "3d", KATANA_HF_ORG "/katana-dinov3", KATANA_REV_DINOV3, CF(cf_dinov3), 0, 0,
+      "le a foto para o trellis2 (Built with DINOv3; DINOv3 License)" },
 };
 #define N_CAT ((int)(sizeof g_cat / sizeof g_cat[0]))
 
@@ -233,7 +248,7 @@ static long long cat_have(const CatItem *c, const char *dir, int *installed) {
 }
 
 /* uma linha por item: id, nome, arquivo (o primeiro), bytes (soma dos arquivos), estado (installed|partial|absent), bytes ja
-   baixados, cabe (2|1|0), recomendado (1|0), nota, tipo (llm|vision|embedder|image: coluna nova, sempre a ultima) */
+   baixados, cabe (2|1|0), recomendado (1|0), nota, tipo (llm|vision|embedder|image|3d: coluna nova, sempre a ultima) */
 static int catalog_cmd(const char *dir) {
     HwInfo h; hw_probe(&h, dir);
     const CatItem *best = cat_best(&h);
@@ -387,9 +402,9 @@ static const char *models_dir(void) {
 }
 
 /* ---------- katana setup ----------
- * katana setup [pasta] [--yes] [--all] [--with vision,embedder,image,<id>...]
+ * katana setup [pasta] [--yes] [--all] [--with vision,embedder,image,3d,<id>...]
  * Mostra a maquina, escolhe o LLM recomendado que cabe e oferece os extras (visao, embedder, imagem). Padrao: LLM + visao +
- * embedder; imagem e opcional por causa do tamanho (--all marca tudo). Sem terminal e sem --yes: so imprime o plano e sai com 0. */
+ * embedder; imagem e 3d sao opcionais por causa do tamanho (--all marca tudo). Sem terminal e sem --yes: so imprime o plano e sai com 0. */
 static int dir_has_prefix(const char *dir, const char *pre) {
     DIR *d = opendir(dir); struct dirent *de; int hit = 0;
     while (d && !hit && (de = readdir(d))) hit = ci_ncmp(de->d_name, pre, (int)strlen(pre)) == 0;
@@ -418,7 +433,7 @@ static int setup_cmd(int argc, char **argv) {
         else if (!strcmp(argv[i], "--all")) all = 1;
         else if (!strcmp(argv[i], "--with") && i + 1 < argc) with = argv[++i];
         else if (argv[i][0] != '-') dir = argv[i];
-        else { fprintf(stderr, "katana setup: opcao desconhecida: %s\nuso: katana setup [pasta] [--yes] [--all] [--with vision,embedder,image]\n", argv[i]); return 2; }
+        else { fprintf(stderr, "katana setup: opcao desconhecida: %s\nuso: katana setup [pasta] [--yes] [--all] [--with vision,embedder,image,3d]\n", argv[i]); return 2; }
     }
     if (!dir) dir = models_dir();
     mkdirs(dir);
@@ -435,7 +450,7 @@ static int setup_cmd(int argc, char **argv) {
         const CatItem *c = &g_cat[i];
         const int llm = !strcmp(c->kind, "llm");
         if (llm) sel[i] = (c == best && !have_llm);
-        else if (!strcmp(c->kind, "image")) sel[i] = all;
+        else if (!strcmp(c->kind, "image") || !strcmp(c->kind, "3d")) sel[i] = all;
         else sel[i] = strcmp(c->id, "qwen4-vision") != 0 || dir_has_prefix(dir, "Qwen4-35B-A3B");      /* o projetor so serve ao modelo dele */
         if (with) {                         /* --with: lista separada por virgula de tipos ou ids; acrescenta ao padrao */
             char w[512]; snprintf(w, sizeof w, "%s", with);
@@ -457,7 +472,7 @@ static int setup_cmd(int argc, char **argv) {
     if (!tty && !yes) {
         double s = 0;
         for (int i = 0; i < N_CAT; i++) if (sel[i]) s += setup_left_gb(&g_cat[i], dir);
-        printf("\nPlan: download %.1f GB (marked [x]) with %.1f GB free. Run `katana setup --yes` to do it (add --all or --with image for the image models).\n", s, h.disk_gb);
+        printf("\nPlan: download %.1f GB (marked [x]) with %.1f GB free. Run `katana setup --yes` to do it (add --with image or --with 3d for those models, or --all).\n", s, h.disk_gb);
         return 0;
     }
     if (!yes) {
@@ -504,7 +519,7 @@ static int catalogtest(void) {
         const CatItem *c = &g_cat[i];
         char w[160];
         snprintf(w, sizeof w, "catalog item %s", c->id);
-        int ok = c->nfiles > 0 && (!strcmp(c->kind, "llm") || !strcmp(c->kind, "vision") || !strcmp(c->kind, "embedder") || !strcmp(c->kind, "image"));
+        int ok = c->nfiles > 0 && (!strcmp(c->kind, "llm") || !strcmp(c->kind, "vision") || !strcmp(c->kind, "embedder") || !strcmp(c->kind, "image") || !strcmp(c->kind, "3d"));
         for (int k = 0; k < c->nfiles; k++) {
             const CatFile *f = &c->files[k];
             ok = ok && f->bytes > 0 && strlen(f->sha) == 64 && strspn(f->sha, "0123456789abcdef") == 64 && f->dest[0] != '/' && !strstr(f->dest, "..");

@@ -1502,6 +1502,10 @@ int main(int argc, char **argv) {
             WideCharToMultiByte(CP_UTF8, 0, wargv[i], -1, u8[i], n, NULL, NULL);
         }
         argc = wargc; argv = u8;
+        /* o estudio corta e junta caminhos por '/': C:\pasta\x.glb vira C:/pasta/x.glb. JSON e texto com aspas ficam como vieram */
+        static const char *const pathy[] = {"studio", "game", "body", "trellis"}; int hit = 0;
+        for (int i = 0; argc > 2 && i < 4; i++) hit |= !strcmp(argv[1], pathy[i]);
+        for (int i = 2; hit && i < argc; i++) if (strchr(argv[i], '\\') && !strpbrk(argv[i], "{\"\n")) for (char *q = argv[i]; *q; q++) if (*q == '\\') *q = '/';
     }
     win_start();
     SetConsoleOutputCP(CP_UTF8);

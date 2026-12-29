@@ -160,10 +160,12 @@ The catalog is fixed in the engine: every file is pinned by repository revision 
 | `qwen3.6-vision` | vision | the Qwen3.6 vision projector (`mmproj`), so the model can read images | ~0.9 GB |
 | `embeddinggemma-2` | embedder | EmbeddingGemma 2 (q8_0), embeddings for `katana embed` and optional search reordering | ~0.3 GB |
 | `flux2-klein` | image | FLUX.2 klein 4B (Q4_K_M) with its text encoder and VAE, converted to GGUF by katana | ~8.5 GB |
+| `trellis2` | 3d | TRELLIS.2 4B (512 mode) with the structure decoder of TRELLIS-image-large, converted to GGUF by katana: a 3D object from one photo ([`docs/trellis.md`](docs/trellis.md)); needs `dinov3` | ~9.1 GB |
+| `dinov3` | 3d | DINOv3 ViT-L/16 (F16), the image encoder of `trellis2`; DINOv3 License, Built with DINOv3 | ~0.6 GB |
 
-The converted files (embedder, image) are hosted on Hugging Face under `alesimoes`, pinned by revision and sha256 in `src/app/catalog.c`. They are format
+The converted files (embedder, image, 3d) are hosted on Hugging Face under `alesimoes`, pinned by revision and sha256 in `src/app/catalog.c`. They are format
 conversions with no retraining; each repository has a model card with the upstream license. The vision projector is Qwen's own file, downloaded
-as published. `katana setup` marks the LLM, vision and embedder by default; image models are opt-in because of their size.
+as published. `katana setup` marks the LLM, vision and embedder by default; image and 3d models are opt-in because of their size (`--with image`, `--with 3d`).
 
 **Which architectures the engine can run** (read from the GGUF `general.architecture` field):
 

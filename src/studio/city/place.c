@@ -11,14 +11,29 @@ static int cf_have(const char *p) { struct stat s; return !stat(p, &s) && S_ISRE
 static void cf_enc(StB *o, const char *s) { for (; *s; s++) if (isalnum((unsigned char)*s) || strchr("-_.~", *s)) sb_add(o, s, 1); else sb_f(o, "%%%02X", (unsigned char)*s); }
 /* curl do sistema, sem shell. secret: cabecalho que vai pela entrada padrao, para nao aparecer na lista de processos; body: arquivo do POST. 0 = ok; > 0: codigo do curl */
 static int cf_get(const char *url, const char *out, int secs, const char *secret, const char *body) {
-    char part[1400], tm[20], data[1400]; snprintf(part, sizeof part, "%s.part", out); snprintf(tm, sizeof tm, "%d", secs); snprintf(data, sizeof data, "data@%s", body ? body : ""); int pi[2]; if (pipe(pi)) return -1;
-    const char *av[34]; int n = 0; static const char *const A[] = {"curl", "-sS", "-f", "-L", "--compressed", "--retry", "2", "--retry-delay", "3", "--proto", "=https", "--proto-redir", "=https", "--max-filesize", "2000000000", "-A", CF_AGENT, "-K", "-"}; for (size_t i = 0; i < sizeof A / sizeof *A; i++) if (!g_cf_range || strcmp(A[i], "--compressed")) av[n++] = A[i];
+    char part[1400], tm[20], data[1400]; snprintf(part, sizeof part, "%s.part", out); snprintf(tm, sizeof tm, "%d", secs); snprintf(data, sizeof data, "data@%s", body ? body : ""); 
+#ifdef _WIN32
+    char wo[PATH_MAX + 8], wb[PATH_MAX + 8]; { char t[1400]; snprintf(t, sizeof t, "%s", wc_msys(part, wo, sizeof wo)); snprintf(part, sizeof part, "%s", t); } if (body) snprintf(data, sizeof data, "data@%s", wc_msys(body, wb, sizeof wb));      /* o curl do Windows nao entende /c/pasta nem /tmp */
+    const int zip = 0;      /* o curl que vem com o Windows pode nao ter descompressao, e ai recusa --compressed */
+#else
+    int pi[2]; if (pipe(pi)) return -1;
+    const int zip = 1;
+#endif
+    const char *av[34]; int n = 0; static const char *const A[] = {"curl", "-sS", "-f", "-L", "--compressed", "--retry", "2", "--retry-delay", "3", "--proto", "=https", "--proto-redir", "=https", "--max-filesize", "2000000000", "-A", CF_AGENT, "-K", "-"}; for (size_t i = 0; i < sizeof A / sizeof *A; i++) if ((zip && !g_cf_range) || strcmp(A[i], "--compressed")) av[n++] = A[i];
     if (g_cf_range) { av[n++] = "-r"; av[n++] = g_cf_range; }
     av[n++] = "--max-time"; av[n++] = tm; if (body) { av[n++] = "--data-urlencode"; av[n++] = data; } av[n++] = "-o"; av[n++] = part; av[n++] = "--"; av[n++] = url; av[n] = NULL;
+#ifdef _WIN32
+    WinProc w; if (!win_which("curl", NULL, 0)) return 127;
+    if (!win_spawn_argv(&w, (char *const *)av, WP_IN)) return -1;
+    if (secret) { char h[700]; DWORD wr; const int k = snprintf(h, sizeof h, "header = \"%s\"\n", secret); WriteFile(w.in, h, (DWORD)k, &wr, NULL); memset(h, 0, sizeof h); }
+    CloseHandle(w.in); w.in = NULL; int rc = 128; win_exited(&w, (secs + 60) * 1000 * 3, &rc); win_close(&w, 1);
+    if (rc) { remove(part); return rc; }
+#else
     fflush(stdout); const pid_t p = fork(); if (p < 0) { close(pi[0]); close(pi[1]); return -1; }
     if (!p) { dup2(pi[0], 0); close(pi[0]); close(pi[1]); const int nul = open("/dev/null", O_WRONLY); if (nul >= 0) dup2(nul, 2); execvp("curl", (char *const *)av); _exit(127); }
     close(pi[0]); if (secret) { char h[700]; const int k = snprintf(h, sizeof h, "header = \"%s\"\n", secret); if (write(pi[1], h, (size_t)k) != k) { /* o curl acabou antes */ } memset(h, 0, sizeof h); } close(pi[1]);
     int st = 0; while (waitpid(p, &st, 0) < 0 && errno == EINTR) ; const int rc = WIFEXITED(st) ? WEXITSTATUS(st) : 128; if (rc) { remove(part); return rc; }
+#endif
     return rename(part, out) ? -1 : 0;
 }
 static int cf_net(int rc, const char *what) {

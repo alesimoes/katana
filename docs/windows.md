@@ -33,6 +33,9 @@ The whole studio is on: the same sources as on Linux, with the missing system ca
 - Vulkan is opened at run time (`vulkan-1.dll`). Without a card the parts that need one say so; the runner has no card, so GPU rendering was never tried on Windows.
 - `katana game check` finds Chrome, Chromium or Edge and talks to it through two inherited pipes (`src/app/game_win.c`). Playing a game to test it needs `node`.
 - Commands of the studio run through the `sh` of Git for Windows.
+- Real cities (`katana studio city`) download with the `curl.exe` that comes with Windows, without compression, because that build may not support it; the building outlines need `gzip`, which comes with Git.
+- `studio`, `game`, `body` and `trellis` accept `C:\folder\x.glb` on the command line: the backslashes become `/` (arguments with `{` or quotes are left alone).
+- Checked only by cross-compilation on 2026-12-29, not on Windows yet: the city download, `studio make-object` (its steps now run in the `sh` of Git), hard links and the colors of FiveM textures (they used shifts that overflow the 32-bit `long`).
 - The Godot and Unreal plugins look for the Windows programs (`godot.exe`, `Engine/Binaries/Win64`, `Build.bat`); they were tested with stand-in engines, not with the real ones.
 - Generating a mesh from a picture and the Blender plugin need their own programs and models; neither was tried on Windows.
 

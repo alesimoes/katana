@@ -20,7 +20,7 @@ Written 2026-12-28. The owner wants every tool finished. Take items from the top
 7. Drawing techniques listed in representation.md and not built yet.
 8. Scene weather; distant scenery trained from photos.
 9. Feed the mesh finishing with TRELLIS.2 output (per-vertex material versus texture baking).
-10. After the first correct object: upload `alesimoes/katana-trellis2` and `alesimoes/katana-dinov3` (with the DINOv3 license and "Built with DINOv3"), and add them to `katana pull`.
+10. Done on 2026-12-29: `alesimoes/katana-trellis2` and `alesimoes/katana-dinov3` are public and in `katana pull`. Left: the two flow models of the 1024 mode, not converted yet.
 11. Settings beyond real cities, for any era: medieval (castle, walls, village, market, church, interiors, period clothes, swords and armor, horses, medieval missions), then others (western, futuristic). One request, chosen as a parameter of the game project.
 
 ## Waiting for the owner

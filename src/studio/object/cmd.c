@@ -17,17 +17,9 @@ static int ob_run(ObJob *j, const char *log, ObSee see, const char *const *a) {
     char self[1100]; StB c = {0}; int ok = 1; const ssize_t n = readlink("/proc/self/exe", self, sizeof self - 1); if (n <= 0) return -1; self[n] = 0;
     for (int i = -1; i < 0 || a[i]; i++) { const char *w = i < 0 ? self : a[i]; const size_t l = strlen(w) * 4 + 8; char *q = malloc(l); if (!q || !shq(w, q, l)) ok = 0; else sb_f(&c, "%s%s", c.n ? " " : "", q); free(q); }
     sb_s(&c, " 2>&1 </dev/null"); FILE *lg = ok ? fopen(ob_path(j, log), "w") : NULL; if (!lg) { free(c.p); return -1; } fflush(stdout);
-#ifdef _WIN32
-    FILE *p = _popen(c.p, "r");
-#else
     FILE *p = popen(c.p, "r");
-#endif
     free(c.p); int rc = -1; char ln[2000]; if (p) { while (fgets(ln, sizeof ln, p)) { fputs(ln, lg); fflush(lg); if (see) see(j, ln); }
-#ifdef _WIN32
-        rc = _pclose(p);
-#else
         rc = pclose(p); rc = WIFEXITED(rc) ? WEXITSTATUS(rc) : 128 + (WIFSIGNALED(rc) ? WTERMSIG(rc) : 0);
-#endif
     }
     fclose(lg); return rc;
 }

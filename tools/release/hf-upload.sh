@@ -6,7 +6,7 @@
 #   <organizacao-ou-usuario>  obrigatorio, sem padrao (os repos ficam em <dono>/katana-...)
 #   --yes                     sem isto so mostra o que enviaria (arquivos e tamanhos) e sai
 #   --public                  cria os repos publicos; sem isto sao privados
-#   --only                    grupos: qwen4, flux2-klein, sd15, embeddinggemma (padrao: todos que tem cartao em cards/)
+#   --only                    grupos: qwen4, flux2-klein, sd15, embeddinggemma, trellis2, dinov3 (padrao: todos que tem cartao em cards/)
 #   --models                  pasta models/ (padrao: models/ na raiz do repositorio)
 #
 # Pre-requisitos: CLI "hf" instalada e "hf auth login" feito. Nada e enviado sem --yes.
@@ -44,6 +44,8 @@ arquivos_do_grupo() {
     sd15) ls "$MODELOS"/render/sd15-*.gguf 2>/dev/null ;;
     qwen4) ls "$MODELOS"/Qwen4-35B-A3B-Q4_K_M-0000?-of-00003.gguf "$MODELOS"/mmproj-Qwen4-35B-A3B-F16.gguf 2>/dev/null ;;
     embeddinggemma) ls "$MODELOS"/embeddinggemma-2/embeddinggemma-2-q8_0.gguf 2>/dev/null ;;
+    trellis2) ls "$MODELOS"/trellis2/gguf/*.gguf 2>/dev/null ;;
+    dinov3) ls "$MODELOS"/dinov3/dino_f16.gguf 2>/dev/null ;;
   esac
 }
 repo_do_grupo() {
@@ -52,11 +54,13 @@ repo_do_grupo() {
     sd15) echo "katana-sd15" ;;
     qwen4) echo "katana-qwen4" ;;
     embeddinggemma) echo "katana-embeddinggemma" ;;
+    trellis2) echo "katana-trellis2" ;;
+    dinov3) echo "katana-dinov3" ;;
   esac
 }
 cartao_do_grupo() { echo "$AQUI/cards/$(repo_do_grupo "$1").md"; }
 
-TODOS="qwen4 flux2-klein sd15 embeddinggemma"
+TODOS="qwen4 flux2-klein sd15 embeddinggemma trellis2 dinov3"
 if [ -n "$SO" ]; then GRUPOS=$(echo "$SO" | tr ',' ' '); else GRUPOS=$TODOS; fi
 
 # plano
@@ -96,6 +100,9 @@ for g in $LISTA; do
   # copia sem alteracao: leva o texto da licenca Apache-2.0 junto
   nota="conversao de formato, sem retreino"
   if [ "$g" = qwen4 ]; then ln -s "$RAIZ/LICENSE" "$stage/LICENSE"; nota="copia sem alteracao"; fi
+  # licencas que exigem o texto junto (MIT com o aviso de autoria; DINOv3 License)
+  if [ -f "$AQUI/licenses/$g.txt" ]; then ln -s "$AQUI/licenses/$g.txt" "$stage/LICENSE"; fi
+  if [ "$g" = dinov3 ]; then nota="copia sem alteracao, Built with DINOv3"; fi
   echo ""
   echo ">> criando $repo ($VIS)"
   if [ "$PUBLICO" = 1 ]; then

@@ -84,15 +84,24 @@ else
     has "setup: a imagem fica de fora do padrao" "$OUT" "[ ] flux2-klein"
     OUT=$("$K" setup "$M" --all </dev/null 2>&1); has "setup --all marca a imagem" "$OUT" "[x] flux2-klein"
     OUT=$("$K" setup "$M" --with image </dev/null 2>&1); has "setup --with image marca a imagem" "$OUT" "[x] flux2-klein"
+    has "setup: o gerador 3D fica de fora do padrao" "$OUT" "[ ] trellis2"
+    OUT=$("$K" setup "$M" --with 3d </dev/null 2>&1); has "setup --with 3d marca o gerador" "$OUT" "[x] trellis2"; has "setup --with 3d marca o codificador" "$OUT" "[x] dinov3"
     OUT=$(PATH="$T/fake:$PATH" FAKE_FAIL=1 "$K" setup "$M" --yes </dev/null 2>&1); RC=$?
     if printf '%s' "$OUT" | grep -q "Not enough disk"; then echo "skip download do setup: sem disco"
     else eq "setup com download que falha: codigo 1" "$RC" "1"; has "setup parado: diz para rodar de novo" "$OUT" "run \`katana setup\` again"; fi
-    rm -rf "$M"; mkdir -p "$M/embeddinggemma-2" "$M/flux2klein/gguf"
+    rm -rf "$M"; mkdir -p "$M/embeddinggemma-2" "$M/flux2klein/gguf" "$M/trellis2/gguf" "$M/dinov3"
     # todos os itens "instalados": arquivos esparsos com o tamanho do catalogo (nao ocupam disco)
     truncate -s 16947541728 "$M/gemma-4-26B-A4B-it-UD-Q4_K_M.gguf"; truncate -s 22134528992 "$M/Qwen3.6-35B-A3B-UD-Q4_K_M.gguf"
     truncate -s 899283680 "$M/mmproj-Qwen3.6-35B-A3B-F16.gguf"; truncate -s 899283200 "$M/mmproj-Qwen4-35B-A3B-F16.gguf"; truncate -s $EMB_BYTES "$M/$EMB"
     truncate -s 2604311104 "$M/flux2klein/gguf/flux-2-klein-4b-Q4_K_M.gguf"; truncate -s 336206784 "$M/flux2klein/gguf/flux2-vae.gguf"
     truncate -s 6234412640 "$M/flux2klein/gguf/qwen3-4b-text.gguf"
+    truncate -s 948841856 "$M/trellis2/gguf/shape_dec_next_dc_f16c32_fp16.gguf"
+    truncate -s 2587200864 "$M/trellis2/gguf/slat_flow_img2shape_dit_1_3B_512_bf16.gguf"
+    truncate -s 2587200864 "$M/trellis2/gguf/slat_flow_imgshape2tex_dit_1_3B_512_bf16.gguf"
+    truncate -s 147823072 "$M/trellis2/gguf/ss_dec_conv3d_16l8_fp16.gguf"
+    truncate -s 2586905856 "$M/trellis2/gguf/ss_flow_img_dit_1_3B_64_bf16.gguf"
+    truncate -s 948779488 "$M/trellis2/gguf/tex_dec_next_dc_f16c32_fp16.gguf"
+    truncate -s 606992192 "$M/dinov3/dino_f16.gguf"
     : > "$T/curl.log"
     OUT=$(PATH="$T/fake:$PATH" FAKE_FAIL=1 "$K" setup "$M" --yes --all </dev/null 2>&1); RC=$?
     eq "setup com tudo instalado: codigo 0" "$RC" "0"; has "nada a baixar" "$OUT" "Nothing to download"

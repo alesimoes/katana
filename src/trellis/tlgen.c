@@ -26,7 +26,7 @@ static int tlg_weights(char *gguf, size_t cap, const char *name, int quiet) {
     snprintf(rel, sizeof rel, "trellis2/gguf/%s.gguf", name); tlg_path(gguf, cap, rel);
     if (tlg_exists(gguf)) return 1;
     snprintf(rel, sizeof rel, "trellis2/ckpts/%s.safetensors", name); tlg_path(src, sizeof src, rel);
-    if (!tlg_exists(src)) { if (!quiet) fprintf(stderr, "trellis: faltam os pesos %s (nem o GGUF nem o safetensors)\n", src); return 0; }
+    if (!tlg_exists(src)) { if (!quiet) fprintf(stderr, "trellis: faltam os pesos %s (nem o GGUF nem o safetensors)%s\n", src, strstr(name, "_1024_") ? "; use --mode 512" : ": katana pull trellis2"); return 0; }
     mkdir_parents(gguf);
     return tlc_convert(src, gguf) == 0;
 }
@@ -106,7 +106,7 @@ static int tlg_structure(int argc, char **argv) {
     if (tlg_crop_png(p, crop, S)) printf("  gravado %s\n", p);
     /* 2. as fichas da imagem em 512 */
     tlg_path(pd, sizeof pd, "dinov3/dino_f16.gguf");
-    TlDino D; if (!tld_open(&D, pd)) { fprintf(stderr, "trellis: falta o codificador de imagem em %s\n", pd); return 1; }
+    TlDino D; if (!tld_open(&D, pd)) { fprintf(stderr, "trellis: falta o codificador de imagem em %s: katana pull dinov3\n", pd); return 1; }
     int m = 0; float *cond = tlg_cond(&D, crop, S, 512, &m);
     free(crop);
     if (!cond) return 1;
@@ -288,7 +288,7 @@ static int tlg_generate(int argc, char **argv) {
     printf("katana trellis generate: %s, objeto %d x %d, modo %d, semente %llu, %d passos\n", photo, S, S, mode, (unsigned long long)seed, steps);
     snprintf(p, sizeof p, "%s.crop.png", prefix); if (tlg_crop_png(p, crop, S)) printf("  gravado %s\n", p);
     tlg_path(pd, sizeof pd, "dinov3/dino_f16.gguf");
-    TlDino D; if (!tld_open(&D, pd)) { fprintf(stderr, "trellis: falta o codificador de imagem em %s\n", pd); return 1; }
+    TlDino D; if (!tld_open(&D, pd)) { fprintf(stderr, "trellis: falta o codificador de imagem em %s: katana pull dinov3\n", pd); return 1; }
     int m5 = 0, m10 = 0; float *c5 = tlg_cond(&D, crop, S, 512, &m5), *c10 = mode == 1024 ? tlg_cond(&D, crop, S, 1024, &m10) : NULL;
     free(crop); fxd_wdrop();
     if (!c5 || (mode == 1024 && !c10)) return 1;

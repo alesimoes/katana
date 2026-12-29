@@ -124,6 +124,9 @@ color in 8 bits shows bands in the dark. `katana studio make-object` runs the wh
 `generate --resume` keeps the structure, the shape latent and the material latent in `<prefix>.coords.bin`, `.shape.bin` and
 `.material.bin`, and a second call uses what is there; the caller must delete them when the photo changes. `--no-obj` skips the OBJ.
 
+`katana pull trellis2` and `katana pull dinov3` download the converted weights of the 512 mode and the image encoder (sha256 checked).
+The default 1024 mode needs two more flow models, which are not in the catalog: use `--mode 512`.
+
 ## Dependencies outside `models/trellis2`
 
 Decisions (owner, 2026-12-28): the image encoder was downloaded as a third-party GGUF conversion,

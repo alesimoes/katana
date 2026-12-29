@@ -39,7 +39,7 @@ static void ft_un565(unsigned v, int *c) { const int r = (int)(v >> 11 & 31), g 
 static void ft_pal(unsigned a, unsigned b, int four, int p[4][3]) { ft_un565(a, p[0]); ft_un565(b, p[1]); for (int i = 0; i < 3; i++) { p[2][i] = four ? (2 * p[0][i] + p[1][i]) / 3 : (p[0][i] + p[1][i]) / 2; p[3][i] = four ? (p[0][i] + 2 * p[1][i]) / 3 : 0; } }
 static long ft_pick(const uint8_t *px, unsigned a, unsigned b, uint32_t *ix) {
     int p[4][3]; ft_pal(a, b, 1, p); long e = 0; *ix = 0;
-    for (int i = 0; i < 16; i++) { long best = 1l << 40; int k = 0; for (int j = 0; j < 4; j++) { const int r = px[4 * i] - p[j][0], g = px[4 * i + 1] - p[j][1], c = px[4 * i + 2] - p[j][2]; const long d = 3l * r * r + 6l * g * g + (long)c * c; if (d < best) { best = d; k = j; } } e += best; *ix |= (uint32_t)k << 2 * i; }
+    for (int i = 0; i < 16; i++) { long long best = 1ll << 40; int k = 0; for (int j = 0; j < 4; j++) { const int r = px[4 * i] - p[j][0], g = px[4 * i + 1] - p[j][1], c = px[4 * i + 2] - p[j][2]; const long d = 3l * r * r + 6l * g * g + (long)c * c; if (d < best) { best = d; k = j; } } e += best; *ix |= (uint32_t)k << 2 * i; }
     return e;
 }
 static void ft_color(const uint8_t *px, uint8_t *o) {
@@ -48,7 +48,7 @@ static void ft_color(const uint8_t *px, uint8_t *o) {
     for (int it = 0; it < 6; it++) { const float x = cv[0] * d[0] + cv[1] * d[1] + cv[2] * d[2], y = cv[1] * d[0] + cv[3] * d[1] + cv[4] * d[2], z = cv[2] * d[0] + cv[4] * d[1] + cv[5] * d[2], n = fmaxf(fabsf(x), fmaxf(fabsf(y), fabsf(z))); if (n < 1e-6f) break; d[0] = x / n; d[1] = y / n; d[2] = z / n; }
     const float l = d[0] * d[0] + d[1] * d[1] + d[2] * d[2]; for (int i = 0; i < 16; i++) { float t = 0; for (int k = 0; k < 3; k++) t += (px[4 * i + k] - m[k]) * d[k]; t /= l; lo = fminf(lo, t); hi = fmaxf(hi, t); }
     for (int k = 0; k < 3; k++) { a[k] = m[k] + hi * d[k]; b[k] = m[k] + lo * d[k]; }
-    unsigned ba = 0, bb = 0; uint32_t bi = 0; long be = 1l << 60;
+    unsigned ba = 0, bb = 0; uint32_t bi = 0; long long be = 1ll << 60;
     for (int it = 0; it < 3; it++) {      /* cada volta: arredonda, escolhe, e acha por minimos quadrados as pontas melhores para as escolhas */
         unsigned qa = ft_565(a), qb = ft_565(b); if (qa < qb) { const unsigned t = qa; qa = qb; qb = t; } uint32_t ix; const long e = ft_pick(px, qa, qb, &ix); if (e < be) { be = e; ba = qa; bb = qb; bi = ix; } else break;
         if (!e || qa == qb) break;
