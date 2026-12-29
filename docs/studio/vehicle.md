@@ -1,7 +1,7 @@
 # Studio: vehicles modelled by the engine
 
 **State on 2026-12-28: built (`src/studio/hard/`, `src/studio/vehicle/`, module `studio_vehicle`). Five body types were generated, their files read back and checked, and their pictures looked at.
-The FiveM exporter (still on its own branch) turned the wedge and the sedan into resources and read its game files back. No language model has used the tool, and nothing from here has been loaded in a game.**
+The FiveM exporter (still on its own branch) turned the wedge and the sedan into resources and read its game files back, before the full cabin, engine bay and trunk were added; the export was not repeated since. No language model has used the tool, and nothing from here has been loaded in a game.**
 
 ```
 StudioVehicle(body="wedge", color="black", decal="flames", out="parts/truck")
@@ -24,7 +24,7 @@ Everything has a default. A value the generator cannot do is an error that says 
 | `doors`, `spokes`, `tint`, `lights` | 2 or 4 (`sport` has 2, `wedge` has 4); 4 to 14; glass 0 clear to 1 dark; lamps lit in the materials |
 | `length`, `width`, `height` | metres, up to 12% from the body's own. The body stretches; wheels grow with the height and stay round |
 | `mass`, `seed`, `name` | kg, written in the file; shape of the flames; file name |
-| `quality` | `game` (default, 206 to 227 thousand triangles by body; it was 168 to 189 thousand before the full interior) or `show` (354 thousand for the sedan) |
+| `quality` | `game` (default, 207 to 228 thousand triangles by body; it was 168 to 189 thousand before the full interior) or `show` (354 thousand for the sedan) |
 | `texture`, `lods` | 512 to 8192 (default 4096); 0 to 4 copies (default 4) |
 | `pictures`, `picture_size`, `samples` | `front34`, `rear34`, `side`, `front`, `rear`, `top`, `lamp`, `cabin`, and inside or opened: `driver`, `dash`, `seats`, `door`, `engine`, `trunk`, `open`, `open_rear` (default the first two, `[]` for none; up to 16); `[1280, 720]`; 96 paths per pixel |
 
@@ -78,7 +78,7 @@ At `texture: 4096` a decal takes 32 MB of video memory in the game file, and the
 
 - **Paint**: one map for the whole vehicle, five flat views (left, right, top, front, rear) at the same scale, none mirrored. Loose painted pieces (mirrors, handles) sit in the free square on the right.
 - **Everything else**: its own map per part, in 0 to 1, for a texture added later.
-- Nothing overlaps in the near model; the command checks the paint on every run and says so. In `_lod3` and `_lod4` the simplification lets paint triangles cross, over up to 1.4% of the painted area (`wedge_lod4`).
+- Nothing overlaps in the near model; the command checks the paint on every run and says so. `hatch_lod2` has 59 overlapping texels out of 16.8 million. In `_lod3` and `_lod4` the simplification lets paint triangles cross, over up to 1.4% of the painted area (`wedge_lod4`).
 
 ## How the shape is made
 
