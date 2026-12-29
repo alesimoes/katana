@@ -63,3 +63,14 @@ Settings of `shell`: `from`, `to` (along the limb), `arc`, `turn` (degrees), `ga
 on a sheet and paints colour, relief and roughness/metal; `wear_make.c` dresses. The pieces go on from the inside out, and each one is measured against the body plus everything already worn. What is completely covered is removed, and the skin near
 an edge is pulled in, so that it does not come through in motion. Weights come from the skin under the cloth; plates follow one bone each. The finished file keeps the lines
 in `extras.wear`: that is why a piece can be cut again for another body, and a person made elsewhere cannot be dressed with `--on`.
+
+## What is not good yet
+
+- **Clothes do not move by themselves.** The cloth simulation runs once, to make the folds. In motion the clothes follow the bones: a long skirt or a cape stretches with the legs and
+  does not swing. In a high kick the inside of a skirt is seen, and the inside of the plates in extreme poses.
+- **Plates** each follow one bone. On bent knees and raised arms they open gaps and may cross each other or the surcoat.
+- **Tailoring**: no lapels, no pockets, no real opening for a zip; a suit is a plain jacket over a shirt. Buttons, lacing, stitches, embroidery and emblems are painted (colour and relief), not modelled.
+- **Shoes** are the three pairs of the MakeHuman pack, dyed; a boot is a shoe with a leather leg. There are no sandals, high heels or bare toes in shoes.
+- **Emblems** by word are simple shapes. A lion, an eagle or a brand is not drawn: give a picture in `art=`.
+- **What the program does not know** by name needs a line of your own or, for a rigid object, a `.glb` from `StudioMake`. A made `.glb` is scaled to the place by its box and must face forward; soft clothes from a photo are not fitted this way.
+- Judged by eye, by the assistant, on sheets of about fifteen outfits, most of them on one man.
