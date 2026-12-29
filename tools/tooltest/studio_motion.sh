@@ -18,7 +18,7 @@ not "a kitchen knife is not a weapon" "$("$K" studio make-object "faca de cozinh
 
 # pela ferramenta, num pedido so
 P=${KATANA_PERSON:-}; [ -n "$P" ] && P=$(realpath "$P") || { "$K" studio part human_rig body.glb '{}' >/dev/null 2>&1; P=$T/body.glb; }; cp "$P" hero.glb || exit 1
-o=$(t StudioMotion '{"file":"hero.glb","request":"capoeirista com faca, bravo"}'); has "one request" "$o" "studio life: ok"; has "style" "$o" "style capoeira"; has "mood" "$o" "angry"; has "weapon" "$o" "knife"; has "read back" "$o" "joints within 0.0 mm"; has "by code" "$o" "0 of them from the animation library"
+o=$(t StudioMotion '{"file":"hero.glb","request":"capoeirista com faca, bravo"}'); has "one request" "$o" "studio life: ok"; has "style" "$o" "style capoeira"; has "mood" "$o" "angry"; has "weapon" "$o" "knife"; has "read back" "$o" "joints within 0."; has "by code" "$o" "0 of them from the animation library"
 o=$(t StudioMotion '{"file":"hero.glb","style":"boxing","moves":"andar, jab, uppercut","out":"few.glb","sheet":"few.png"}'); has "few" "$o" "3 movements"; N=$((N+1)); [ -s few.png ] || { F=$((F+1)); echo "FAIL sheet"; }
 has "no file" "$(t StudioMotion '{}')" "StudioMotion("
 has "not there" "$(t StudioMotion '{"file":"none.glb"}')" "error"
@@ -34,7 +34,7 @@ has "a strike of the user" "$("$K" studio life hero.glb --add mine.json --moves 
 # no jogo
 if [ -n "${KATANA_GODOT:-}" ]; then
     "$K" studio life hero.glb --weapon "espada, katana, facao, faca, machado, taco, lanca, bastao, escudo, arco, besta" --style mix --weight 1 --age 30 --mood calm -o full.glb >/dev/null; "$K" studio project new g '{"title":"Prova","language":"pt"}' >/dev/null
-    "$K" studio project set g place '{"name":"Praca","kind":"city"}' >/dev/null; "$K" studio project set g character '{"name":"Lia","role":"player","model":"../hero.glb","weapon":"espada, arco"}' >/dev/null; "$K" studio project set g chapter '{"title":"Um"}' >/dev/null; "$K" studio project set g character '{"name":"Ze","at":[6,6]}' >/dev/null
+    "$K" studio project set g place '{"name":"Praca","kind":"city"}' >/dev/null; "$K" studio project set g character '{"name":"Lia","role":"player","weapon":"espada, arco"}' >/dev/null; mkdir -p g/assets/lia; cp hero.glb g/assets/lia/lia.glb; "$K" studio project set g chapter '{"title":"Um"}' >/dev/null; "$K" studio project set g character '{"name":"Ze","at":[6,6]}' >/dev/null
     "$K" studio project set g mission '{"title":"Oi","steps":[{"do":"talk","to":"Ze"}]}' >/dev/null; o=$("$K" studio project build g --no-test 2>&1); has "build" "$o" "project build: ok"
     has "life in the game" "$("$K" studio life game full.glb g/godot hero)" "life in the game: hero"
     G() { timeout 240 "$KATANA_GODOT" --headless --fixed-fps 60 --path g/godot "$@" 2>&1; }

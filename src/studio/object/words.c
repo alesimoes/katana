@@ -71,7 +71,7 @@ static int ob_read(const char *text, const char *look, ObAsk *a, char *err, size
     free(f); const ObNoun *best = NULL; int at = n, len = 0, verb = -1; const int ced = strstr(text, "fa\xC3\xA7" "a") || strstr(text, "Fa\xC3\xA7" "a") || strstr(text, "FA\xC3\x87" "A");
     for (int i = 0; i < n && verb < 0; i++) if (!strcmp(w[i], "faca") && (ced || (i + 1 < n && ob_in("um|uma|o|a|me|uns|umas|dois|duas", w[i + 1])))) verb = i;      /* "faca" de fazer, nao a de cortar */
     for (int i = 0; i < n && !best; i++) for (size_t q = 0; q < sizeof OB_NOUNS / sizeof *OB_NOUNS; q++) for (const char *p = OB_NOUNS[q].say; *p;) {
-        const size_t l = strcspn(p, "|"); const int k = ob_phrase(w, n, i, p, l); if (k > len && !(i == verb && k == 1) && !(k == 1 && !strcmp(w[i], "katana") && !(i && ob_in("uma|a|an", w[i - 1])))) { best = &OB_NOUNS[q]; at = i; len = k; } p += l + (p[l] == '|');
+        const size_t l = strcspn(p, "|"); const int k = ob_phrase(w, n, i, p, l); if (k > len && !(i == verb && k == 1) && !(k == 1 && n > 1 && !strcmp(w[i], "katana") && !(i && ob_in("uma|a|an", w[i - 1])))) { best = &OB_NOUNS[q]; at = i; len = k; } p += l + (p[l] == '|');
     }
     for (int i = at; i < at + len; i++) used[i] = 1;
     a->n = best; a->way = best ? best->way : 0;
