@@ -233,18 +233,11 @@ static int su_in_list(const char *list, const char *w) {      /* w esta na lista
     for (const char *p = list; p && *p; p = strchr(p, ',') ? strchr(p, ',') + 1 : NULL) if (!strncmp(p, w, n) && (!p[n] || p[n] == ',')) return 1;
     return 0;
 }
-/* 0 = feito (ou pulado pela pessoa), 1 = algo nao foi baixado */
-static int setup_models(const char *dir, const HwInfo *h, int yes, int all, int studio, const char *with, const char *only) {
-    const int tty = K_ISATTY(0);
-    const CatItem *best = cat_best(h);
-    int have_llm = 0;
+/* o que baixar: sel[i] = 1 para os itens marcados. Devolve se ja ha um modelo de conversa do catalogo na pasta */
+static int su_pick(const char *dir, const HwInfo *h, int all, int studio, const char *with, const char *only, int *sel) {
+    const CatItem *best = cat_best(h); int have_llm = 0;
     for (int i = 0; i < N_CAT; i++) { int in; cat_have(&g_cat[i], dir, &in); if (in && !strcmp(g_cat[i].kind, "llm")) have_llm = 1; }
-    if (!best && !have_llm && !only) {
-        printf("No language model in the catalog fits this machine (minimum 24 GB of RAM).\n");
-        if (!studio) return 1;
-        printf("The studio still works from another assistant, through MCP.\n\n");
-    }
-    int sel[64] = {0}; _Static_assert(sizeof g_cat / sizeof g_cat[0] <= 64, "catalogo maior que sel");
+    _Static_assert(sizeof g_cat / sizeof g_cat[0] <= 64, "catalogo maior que sel");
     for (int i = 0; i < N_CAT; i++) {
         const CatItem *c = &g_cat[i];
         const int llm = !strcmp(c->kind, "llm");
@@ -259,6 +252,18 @@ static int setup_models(const char *dir, const HwInfo *h, int yes, int all, int 
         if (only) sel[i] = su_in_list(only, c->id) || su_in_list(only, c->kind);
         int in; cat_have(c, dir, &in);
         if (in || (llm && cat_fit(c, h) == 0)) sel[i] = 0;
+    }
+    return have_llm;
+}
+/* 0 = feito (ou pulado pela pessoa), 1 = algo nao foi baixado */
+static int setup_models(const char *dir, const HwInfo *h, int yes, int all, int studio, const char *with, const char *only) {
+    const int tty = K_ISATTY(0);
+    const CatItem *best = cat_best(h);
+    int sel[64] = {0}; const int have_llm = su_pick(dir, h, all, studio, with, only, sel);
+    if (!best && !have_llm && !only) {
+        printf("No language model in the catalog fits this machine (minimum 24 GB of RAM).\n");
+        if (!studio) return 1;
+        printf("The studio still works from another assistant, through MCP.\n\n");
     }
     printf("    %-18s %-9s %9s %9s  %s\n", "item", "kind", "size", "to fetch", "status");
     double need_gb = 0;
@@ -478,6 +483,18 @@ static int setup_selftest(void) {
     static const char *const U[] = {"mcp_servers = {}\n", "mcp_servers.a.command = \"x\"\n", "[mcp_servers]\n" SU_NAME " = { command = \"x\" }\n"};
     for (size_t i = 0; i < 3; i++) { o = su_toml(U[i], e, C, &st); SU_T(!o && st == SU_BAD, U[i]); free(o); }
     free(e); SU_T(su_in_list("a,bc", "bc") && !su_in_list("a,bc", "b") && !su_in_list("abc", "bc"), "lists");
+    {   /* o que e marcado em maquinas inventadas, numa pasta que nao existe */
+        static const struct { double ram; int all, studio; const char *with, *only, *want; } M[] = {
+            {64, 0, 0, NULL, NULL, "qwen4-35b,qwen4-vision,embeddinggemma-2,"}, {64, 0, 1, NULL, NULL, "qwen4-35b,qwen4-vision,embeddinggemma-2,flux2-klein,trellis2,dinov3,"},
+            {30, 0, 0, NULL, NULL, "qwen3.6-35b,qwen3.6-vision,embeddinggemma-2,"}, {24, 0, 0, "image", NULL, "gemma-4-26b,embeddinggemma-2,flux2-klein,"},
+            {8, 0, 1, NULL, NULL, "embeddinggemma-2,flux2-klein,trellis2,dinov3,"}, {64, 1, 1, NULL, "dinov3", "dinov3,"} };
+        for (size_t m = 0; m < sizeof M / sizeof *M; m++) {
+            HwInfo h; memset(&h, 0, sizeof h); h.ram_gb = M[m].ram; int sel[64] = {0}; char got[600] = "";
+            su_pick("/no/such/folder", &h, M[m].all, M[m].studio, M[m].with, M[m].only, sel);
+            for (int i = 0; i < N_CAT; i++) if (sel[i]) { const size_t l = strlen(got); snprintf(got + l, sizeof got - l, "%s,", g_cat[i].id); }
+            SU_T(!strcmp(got, M[m].want), got);
+        }
+    }
     printf("setup-selftest: %d tests, %d failures\n", n, bad); return bad != 0;
 #undef SU_T
 }
