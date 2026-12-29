@@ -5,8 +5,8 @@
 #include "studio/all.c"                 /* katana studio: monta, confere, joga e corrige */
 #include "studio/tool.c"                /* a ferramenta Studio */
 #include "studio/compare.c"             /* katana studio compare: duas tecnicas contra uma referencia */
-#include "studio/guide/guide.c"        /* o guia das ferramentas, para qualquer agente (docs/studio/guide.md) */
 #include "studio/tools.c"               /* uma ferramenta por capacidade; as das partes estao no modulo de cada uma */
+#include "studio/guide/guide.c"        /* o guia das ferramentas, para qualquer agente (docs/studio/guide.md) */
 static const StMaker *stu_part_at(int k) { return mod_plug("studio.part", k); }
 static const StTech *stu_tech_at(int k) { return mod_plug("studio.tech", k); }
 static const StMaker MOD_STUDIO_COMPARE = {NULL, "", "two techniques for a part, or two pictures, against a reference picture", "", 1, "compare", stu_compare_cmd};

@@ -66,7 +66,8 @@ static void gd_tools(StB *o, const GdBook *b, const char *order, const char *whe
         q += strspn(q, ", "); const size_t k = strcspn(q, ","); int n = 0;
         for (int i = 0; k && i < b->n; i++) { const GdPage *p = &b->p[i]; if (p->recipe || strlen(p->group) != k || strncmp(p->group, q, k) || !gd_on(p, has)) continue;
             if (!n++) sb_f(o, brief ? "- %.*s: " : "\n%.*s\n", (int)k, q); else if (brief) sb_s(o, ", "); if (brief) sb_s(o, p->id); else sb_f(o, "- %s: %s\n", p->id, p->about); }
-        if (n && brief) sb_s(o, "\n"); q += k;
+        if (n && brief) sb_s(o, "\n");
+        q += k;
     }
 }
 static void gd_body(StB *o, const GdBook *b, const GdPage *p, const char *where, GdHas has) {

@@ -18,6 +18,10 @@ katana mcp serve --studio --cwd /path/to/my-game --http 8765      # HTTP on this
 
 The tools are those of the modules that are on ([tools.md](tools.md), `katana module list`), with the same descriptions the katana model reads.
 
+## How the other assistant learns to use it
+
+The server carries a guide ([guide.md](guide.md)): short `instructions`, the tool `StudioGuide(topic)` (recipes, one page per tool, or the request in words), the same pages as resources (`katana://guide`, `katana://guide/<topic>`) and one prompt per recipe. Modules that are off are left out.
+
 ## Long work
 
 A client gives up on a call after a time of its own (table below), and an object can take half an hour. So a call and its work are separate things:

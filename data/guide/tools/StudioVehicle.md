@@ -12,7 +12,7 @@ Not: a bus, truck, van, motorcycle or boat is not made here; StudioMake tries it
 - `body`: only to correct: sedan, hatch, sport, pickup, wedge.
 - `color`, `decal`: only to correct; decal is none, flames, stripes or two_tone.
 - `fivem`: also the checked resource, installed when the server folder is configured.
-More keys: pictures (front34, rear34, side, driver, dash, engine, trunk, open...), texture, lods, length, width, height, mass.
+More keys: pictures (front34, rear34, side, driver, dash, engine, trunk, open), texture, lods.
 Back: vehicles/<name>/ with the .glb, copies, collision, pictures and `studio vehicle: ok`; with `fivem` the ensure line and the chat command.
 Time: a few minutes; pictures and 4096 textures take most of it.
 Error: an unknown body or color is answered with the valid ones.
