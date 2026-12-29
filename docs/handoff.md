@@ -229,6 +229,12 @@ with its own value and expiry, warning when open to the network without TLS. Wha
 decision), is in `docs/auth.md`. Checked with tiny models: `python3 tools/servertest/test_server.py --security ./katana`. Not run: Windows build, a real proxy.
 
 
+## Update (2026-12-29, game studio: one sentence to a car in the FiveM server)
+
+`StudioVehicle(request="carro preto com chamas", fivem=true)` (or `katana studio vehicle "..." --fivem`) makes the car, the resource and the check, and installs it when `fivem-resources=` is in `~/.katana/katana.cfg`
+(`src/studio/vehicle/order.c`, `src/studio/ship.c`; `docs/studio/vehicle.md`, `docs/studio/fivem.md`). `StudioWorld` and `StudioFinish` take `fivem=true` too. Checked without a model: `tools/tooltest/studio_vehicle.sh`
+(`ALL=1`: the five bodies at full quality). Not checked: a language model calling it, and the game.
+
 ## Update (2026-12-28, game studio: FiveM resources)
 
 `plugins/blender/bl_truck.py` (kit in `bl_vehicle.py`, flames in `bl_flames.py`, pictures in `bl_studio.py`) models an angular electric pickup with the bones of the game, five levels and collision.

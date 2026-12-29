@@ -1,7 +1,7 @@
 # Studio: vehicles modelled by the engine
 
 **State on 2026-12-28: built (`src/studio/hard/`, `src/studio/vehicle/`, module `studio_vehicle`). Five body types were generated, their files read back and checked, and their pictures looked at.
-The FiveM exporter (still on its own branch) turned the wedge and the sedan into resources and read its game files back, before the full cabin, engine bay and trunk were added; the export was not repeated since. No language model has used the tool, and nothing from here has been loaded in a game.**
+On 2026-12-29 each body, with its full cabin and engine bay, became a FiveM resource from one Portuguese sentence, and the game files were read back and checked. No language model has used the tool, and nothing from here has been loaded in a game.**
 
 ```
 StudioVehicle(request="carro preto com chamas", fivem=true)
