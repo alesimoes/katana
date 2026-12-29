@@ -179,7 +179,7 @@ static void sg_grow(const SgStyle *st, const SgHead *h, const SgSdf *sdf, VwV3 r
 }
 /* o fio cobre o olho, a sobrancelha ou o meio do rosto? */
 static int sg_on_face(const SgHead *h, const float (*p)[4], int np) {
-    int f = 0; for (int k = np / 12 + 1; k < np; k++) { const float x = fabsf(p[k][0] - h->c.x) / h->r.x, y = (p[k][1] - h->c.y) / h->r.y, z = (p[k][2] - h->c.z) / h->r.z; if (y <= -1.05f && y > -2.1f && x < .60f && z > -.25f) { f = 1; continue; } if (z < .25f || y < -1.05f || y > .45f) continue; if (z > .62f && y < .25f) return 2; if (y < .32f && y > -.35f && x < .72f) return 2; if (x < .66f) f = 1; }
+    int f = 0; for (int k = np / 12 + 1; k < np; k++) { const float x = fabsf(p[k][0] - h->c.x) / h->r.x, y = (p[k][1] - h->c.y) / h->r.y, z = (p[k][2] - h->c.z) / h->r.z; if (y <= -1.05f && y > -3.2f && x < .60f && z > -.25f) return 2;      /* na garganta e no decote o fio perdido parece pelo */ if (z < .25f || y < -1.05f || y > .45f) continue; if (z > .62f && y < .25f) return 2; if (y < .32f && y > -.35f && x < .72f) return 2; if (x < .66f) f = 1; }
     return f;
 }
 typedef struct { float cell; int n[3]; VwV3 o; int *head, *next; } SgGrid;      /* busca de vizinhos em grade */
