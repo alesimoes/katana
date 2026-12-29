@@ -8,6 +8,7 @@ Item {
     id: mv
     property real bottomSpace: 100
     signal suggestionChosen(string text)
+    signal openModel(string path, var models)      // abrir um .glb no visualizador 3D
     property bool stick: true
     property bool prog: false
     readonly property bool prep: /^(Retomando|Preparando|Carregando)/.test(backend.statusText)
@@ -93,6 +94,7 @@ Item {
                                : d.kind === "notify" ? notifyC
                                : d.kind === "file" ? fileC
                                : d.kind === "image" ? imageC
+                               : d.kind === "studio" ? studioC
                                : d.kind === "finding" ? findingC
                                : d.kind === "stopped" ? stoppedC
                                : d.kind === "error" ? errorC : noticeC
@@ -291,6 +293,15 @@ Item {
                             }
                         }
                     }
+                }
+            }
+            // arquivos feitos por uma ferramenta do estudio: imagens, modelos 3D e os botoes
+            Component {
+                id: studioC
+                Item {
+                    height: sc.height + 14
+                    StudioCard { id: sc; x: 38; width: Math.min(parent.width - 38, 720); paths: d.text; tool: d.name
+                        onOpenModel: (path, models) => mv.openModel(path, models) }
                 }
             }
             // SendUserFile: cartao com o arquivo e botoes para abrir o arquivo ou a pasta

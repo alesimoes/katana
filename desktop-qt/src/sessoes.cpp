@@ -180,6 +180,8 @@ QString montarContexto(const QList<Msg> &ms)
             b += "Assistente: " + umaLinha(m.texto) + "\n";
         else if (m.papel == "image" && !m.texto.isEmpty())
             b += "Imagem gerada: " + m.texto + "\n";
+        else if (m.papel == "studio")
+            b += "Arquivos feitos por " + m.nome + ": " + QString(m.texto).replace('\n', ", ") + "\n";
     }
     if (b.isEmpty())
         return {};

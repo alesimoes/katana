@@ -5,7 +5,7 @@ set(CMAKE_CXX_STANDARD 17)
 set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 
-find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Qml Quick QuickControls2 Test)
+find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Qml Quick QuickControls2 OpenGL Test)
 qt_standard_project_setup()
 
 qt_add_executable(katana-desktop-qt
@@ -15,6 +15,10 @@ qt_add_executable(katana-desktop-qt
     src/terminal.cpp
     src/terminal.h
     src/sessoes.cpp
+    src/glbmodel.cpp
+    src/glbmodel.h
+    src/view3d.cpp
+    src/view3d.h
     src/sessoes.h
     src/selftest.cpp
     src/selftest.h
@@ -43,6 +47,10 @@ qt_add_qml_module(katana-desktop-qt
         qml/AssistantBody.qml
         qml/CodeBlock.qml
         qml/ToolCard.qml
+        qml/StudioCard.qml
+        qml/Viewer3D.qml
+        qml/FivemExport.qml
+        qml/TextButton.qml
         qml/Composer.qml
         qml/TextMenu.qml
         qml/ContextMeter.qml
@@ -85,5 +93,6 @@ qt_add_resources(katana-desktop-qt fontes
         fonts/IBMPlexMono-Medium.ttf
 )
 
+target_include_directories(katana-desktop-qt PRIVATE src)      # o registro dos tipos QML inclui view3d.h
 target_link_libraries(katana-desktop-qt PRIVATE
-    Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::Test)
+    Qt6::Core Qt6::Gui Qt6::Qml Qt6::Quick Qt6::QuickControls2 Qt6::OpenGL Qt6::Test)
