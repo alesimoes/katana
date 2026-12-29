@@ -120,6 +120,7 @@ angle, in radians, that opens it) and a collision box of its own.
 
 ## Limits
 
+- Everything here is invented. For a real place from map files, see [city.md](city.md).
 - Cities are flat; only `hillside`, `farm` and `landscape` have relief. One request makes one type of surroundings.
 - Texture coordinates follow the surface in metres, so a wall has no picture of its own (posters, stains) unless a building comes from `models`.
 - Terrain blends grass, soil, rock and sand by layers with a soft edge; there is no blending by height of the material.

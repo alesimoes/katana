@@ -14,8 +14,8 @@ none() { N=$((N+1)); if [ -e "$2" ]; then F=$((F+1)); echo "FAIL $1: $2 should n
 t() { "$K" tool "$1" "$2" 2>/dev/null </dev/null; }
 
 # todas declaradas, cada uma pelo seu modulo
-o=$("$K" module show studio; for m in import finish materials physics audio view gen fivem world motion vehicle director; do "$K" module show studio_$m; done)
-for n in Studio StudioParts StudioCompare StudioClusters StudioDisplacement StudioCurves StudioSplats StudioVolume StudioParticles StudioLayers StudioCloth StudioWorld StudioMotion StudioCharacter StudioHair StudioLight StudioMechanics StudioTest StudioModel StudioAnimation StudioScene StudioExport StudioMaterial StudioPhysics StudioSound StudioRender StudioGenerate StudioFivem StudioVehicle StudioFinish GameProject GameMission; do has "$n is registered" "$o" "$n"; done
+o=$("$K" module show studio; for m in import finish materials physics audio view gen fivem world city motion vehicle director; do "$K" module show studio_$m; done)
+for n in Studio StudioParts StudioCompare StudioClusters StudioDisplacement StudioCurves StudioSplats StudioVolume StudioParticles StudioLayers StudioCloth StudioWorld StudioCity StudioMotion StudioCharacter StudioHair StudioLight StudioMechanics StudioTest StudioModel StudioAnimation StudioScene StudioExport StudioMaterial StudioPhysics StudioSound StudioRender StudioGenerate StudioFivem StudioVehicle StudioFinish GameProject GameMission; do has "$n is registered" "$o" "$n"; done
 
 # efeitos fisicos (o arquivo serve de modelo para as outras) e recusas
 has "physics" "$(t StudioPhysics '{"kind":"shatter","material":"glass","pieces":10,"out":"it'"'"'s/win.glb"}')" "studio part: ok"; file "physics file" "it's/win.glb"; cp "it's/win.glb" win.glb
@@ -63,6 +63,9 @@ has "test: no folder" "$(t StudioTest '{"folder":"nope"}')" "is not a folder"
 # lugares: a colisao, os modelos do usuario e as recusas
 o=$(t StudioWorld '{"kind":"house","seed":3,"px":64,"models":{"bed":"win.glb"},"out":"home.glb"}'); has "world" "$o" "studio part: ok"; file "world file" home.glb; has "world: the user models are named" "$o" "your models:"; has "world: collision is in the file" "$(grep -ac '"colliders":\[' home.glb)" "1"
 has "world: missing model" "$(t StudioWorld '{"kind":"house","models":{"bed":"nope.glb"},"out":"h2.glb"}')" "error:"; none "world: nothing written" h2.glb
+has "city: missing map" "$(t StudioCity '{"map":"nope.osm","out":"c1.glb"}')" "error:"; none "city: nothing written" c1.glb
+has "city: wrong op" "$(t StudioCity '{"op":"steal","place":"x","out":"c1"}')" "error: op"; has "city: fetch without a place" "$(t StudioCity '{"op":"fetch","out":"c1"}')" "place is missing"; none "city: no folder" c1
+has "city: no place" "$(t StudioCity '{"out":"c1.glb"}')" "error:"; none "city: nothing written without a place" c1.glb
 has "world: unknown thing" "$(t StudioWorld '{"kind":"house","models":{"dragon":"win.glb"},"out":"h2.glb"}')" "next:"
 
 # movimento: o boneco de teste do proprio modulo serve de bicho com esqueleto
