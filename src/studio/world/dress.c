@@ -130,7 +130,7 @@ static int wd_merge(WdJob *w, WdModel *d) {
 }
 
 /* ---- "models": {"tree":["art/oak.glb","art/elm.glb"], "car":{"file":"art/van.glb","front":"-z"}} ---- */
-static const char *wd_kind_name(int k) { static const char *const N[WG_ITEM] = {"tree", "pine", "palm", "shrub", "rock", "streetlamp", "bench", "busstop", "car", "bin", "hydrant", "sign", "house", "shop", "apartments", "barn"}; return k < WG_ITEM ? N[k] : g_wi[k - WG_ITEM].name; }
+static const char *wd_kind_name(int k) { static const char *const N[WG_ITEM] = {"tree", "pine", "palm", "shrub", "rock", "streetlamp", "bench", "busstop", "car", "bin", "hydrant", "sign", "house", "shop", "apartments", "barn", "tuft", "wheat"}; return k < WG_ITEM ? N[k] : g_wi[k - WG_ITEM].name; }
 static int wd_model(WdJob *w, int kind, const MtlJ *v) {
     char *path = v->t == 's' ? mtl_jtext(v) : mtl_jstr(v, "file"), *fr = v->t == 'o' ? mtl_jstr(v, "front") : NULL; double turn = 0; int i;
     if (!path || !path[0]) { mtl_next("write \"models\":{\"%s\":[\"art/model.glb\"]}", wd_kind_name(kind)); return mtl_fail("models.%s is not a file name", wd_kind_name(kind)); }
@@ -158,13 +158,14 @@ static int wd_place(WdJob *w, int *done) {
         const int k = s->kind; WdModel *d = &w->md[w->pick[k][s->seed % (uint32_t)w->npick[k]]]; if (!d->np && !wd_merge(w, d)) return 0;
         const double mx = d->hi[0] - d->lo[0], my = d->hi[1] - d->lo[1], mz = d->hi[2] - d->lo[2], var = (double)(s->seed >> 8 & 0xffff) / 65535; double yaw = d->turn, sc, dy = 0, dz = 0;
         const int side = fabs(sin(yaw)) > 0.5; const double fx = side ? mz : mx, fz = side ? mx : mz;      /* largura e fundo do modelo, com a frente em +Z */
-        if (k <= WG_SHRUB) { sc = s->h / my; yaw += var * 6.2832; dy = -0.02 * s->h; }
+        if (k == WG_TUFT || k == WG_WHEAT) { sc = k == WG_TUFT ? 0.75 + 0.6 * var : 1; yaw += k == WG_TUFT ? var * 6.2832 : 0; }      /* mancha de capim ou de trigo: ja no tamanho; o giro do trigo e o do lugar */
+        else if (k <= WG_SHRUB) { sc = s->h / my; yaw += var * 6.2832; dy = -0.02 * s->h; }
         else if (k == WG_ROCK) { sc = 0.5 * (s->w + s->d) / fmax(mx, mz); yaw += var * 6.2832; dy = -0.12 * my * sc; }
         else if (k == WG_CAR) { const double len = fmax(mx, mz); sc = len > 2.6 && len < 5.3 ? 1 : 4.3 / len; if (d->turn == 0 ? mz >= mx : !side) yaw += M_PI / 2; else if (side) yaw += M_PI / 2; }      /* a frente do carro da cena e +X */
         else if (k == WG_LAMP) { sc = my > 2.5 && my < s->h * 1.3 ? 1 : s->h / my; }
         else if (k >= WG_HOUSE && k <= WG_BARN) { sc = fmin(wd_fit(fx, s->w), wd_fit(fz, s->d)); if (fx * sc > s->w * 1.02 || fz * sc > s->d * 1.02) sc = fmin(s->w / fx, s->d / fz); dz = s->d / 2 - fz * sc / 2; }
         else { sc = k == WG_BIN || k == WG_HYDRANT || k == WG_SIGN ? wd_fit(my, s->h) : wd_fit(fx, s->w); if (fx * sc > s->w * 1.1) sc = s->w / fx; if (k >= WG_ITEM) dz = -fmax(0, s->d / 2 - fz * sc / 2); }      /* movel: costas na parede */
-        const double a = s->yaw + yaw, c = cos(a) * sc, q = sin(a) * sc, cx = (d->lo[0] + d->hi[0]) / 2, cz = (d->lo[2] + d->hi[2]) / 2, ox = s->x + sin(s->yaw) * dz, oz = s->z + cos(s->yaw) * dz; const int plant = k <= WG_PALM;      /* planta: o tronco (origem do modelo) no ponto, nao o meio da copa */
+        const double a = s->yaw + yaw, c = cos(a) * sc, q = sin(a) * sc, cx = (d->lo[0] + d->hi[0]) / 2, cz = (d->lo[2] + d->hi[2]) / 2, ox = s->x + sin(s->yaw) * dz, oz = s->z + cos(s->yaw) * dz; const int plant = k <= WG_PALM || k == WG_TUFT || k == WG_WHEAT;      /* planta: o tronco (origem do modelo) no ponto, nao o meio da copa */
         const double px = plant && d->lo[0] < 0 && d->hi[0] > 0 ? 0 : cx, pz = plant && d->lo[2] < 0 && d->hi[2] > 0 ? 0 : cz, by = plant && d->lo[1] < 0.3 * my && d->lo[1] > -0.1 * my ? fmin(d->lo[1], 0) : d->lo[1];
         const WdM T = {{c, 0, -q, 0, 0, sc, 0, 0, q, 0, c, 0, ox - (c * px + q * pz), s->y + dy - sc * by, oz - (-q * px + c * pz), 1}};
         for (int p = 0; p < d->np; p++) {
@@ -192,6 +193,12 @@ static const WdSurf g_wd_surf[] = {
     {"oak", "oak", "timber", "#b98d5f", 0.8, 0}, {"walnut", "walnut", "timber", "#6e4a33", 0.8, 0}, {"countertop", "countertop", "marble", "#e6e3dd", 1.3, 0}, {"porcelain_tile", "tiles", "marble", "#c9c3b8", 1.7, 0}, {"leather_camel", "leather", "leather", "#9a6238", 0.4, 0},
     {"upholstery_grey", "upholstery", "cotton", "#f0f0f0", 0.16, 1}, {"upholstery_teal", "upholstery", "cotton", "#f0f0f0", 0.16, 1}, {"cloth_terracotta", "upholstery", "cotton", "#f0f0f0", 0.16, 1}, {"cloth_mustard", "upholstery", "cotton", "#f0f0f0", 0.16, 1}, {"cloth_navy", "upholstery", "cotton", "#f0f0f0", 0.16, 1},
     {"cloth_white", "upholstery", "cotton", "#f0f0f0", 0.16, 1}, {"curtain", "curtain", "cotton", "#f0f0f0", 0.12, 1}, {"rug_ivory", "rug", "cotton", "#f0f0f0", 0.3, 1}, {"rug_charcoal", "rug", "cotton", "#f0f0f0", 0.3, 1},
+    {"rubble_stone", "castle_wall", "rubble_wall", NULL, 2.6, 0}, {"ashlar_stone", "dressed_stone", "ashlar", NULL, 2, 0}, {"daub", "daub", "daub", "#f0ece2", 2.4, 1}, {"daub_ochre", "daub", "daub", "#f0ece2", 2.4, 1}, {"limewash", "daub", "daub", "#f0ece2", 2.4, 1},
+    {"old_timber", "beam", "oak_beam", "#4d3b29", 1, 0}, {"old_planks", "old_planks", "planks", "#75593f", 1.2, 0}, {"worn_oak", "old_oak", "oak_beam", "#8a6843", 0.8, 0}, {"charred_wood", "beam", "oak_beam", "#231d19", 1, 0},
+    {"thatch", "thatch", "thatch", NULL, 1.6, 0}, {"clay_tile", "clay_roof", "clay_tiles", NULL, 1.28, 0}, {"wood_shingle", "shingles", "shingles", NULL, 1.28, 0}, {"slate_tile", "slate_roof", "slate_tiles", NULL, 1.28, 0},
+    {"flagstone", "flagstone", "flagstones", NULL, 2.4, 0}, {"street_cobble", "street", "cobblestone", "#5f5a53", 1.5, 0}, {"earth_floor", "earth_floor", "soil", "#5f4e3c", 2.2, 0}, {"straw", "straw", "straw", NULL, 0.8, 0},
+    {"wrought_iron", "ironwork", "steel", "#37342f", 0.6, 0}, {"canvas", "canvas", "cotton", "#f0f0f0", 0.12, 1}, {"cloth_madder", "canvas", "cotton", "#f0f0f0", 0.12, 1}, {"cloth_woad", "canvas", "cotton", "#f0f0f0", 0.12, 1}, {"cloth_weld", "canvas", "cotton", "#f0f0f0", 0.12, 1},
+    {"wicker", "wicker", "oak_beam", "#98774b", 0.4, 0}, {"rawhide", "hide", "leather", "#7d5b3c", 0.4, 0}, {"beaten_copper", "copperware", "copper", NULL, 0.5, 0},
 };
 typedef struct { const WdSurf *s; int mat; double tile, mean[3]; } WdTex;
 /* fotos do usuario: pasta com diff/color, nor e rough (nomes usuais), usadas como estao, sem recomprimir */
@@ -234,6 +241,13 @@ static int wd_tex(WdJob *w, const MtlJ *spec, const WdSurf *s, int px, uint32_t 
     t->mat = mtl_embed(&w->g, &x, &M.p, nm, M.how, seed); mtl_mfree(&M); for (int m = 0; m < MT_N; m++) mtl_free(x.px[m]); return 1;
 }
 static MtlJ *wd_clone(const MtlJ *o) { CyBuf b = {0}; mtl_jput(&b, o); MtlJ *c = mtl_jparse((const char *)b.p, b.n); cy_free(&b); return c; }
+/* peca que ja vem com coordenadas em metros (outras epocas: a fiada de pedra segue a parede girada): so muda para a escala da textura */
+static int wd_uv(MtlGlb *g, MtlJ *p, const double one[3], double tile, int mat) {
+    MtlJ *at = mtl_jget(p, "attributes"); const int iu = (int)mtl_jnum(at, "TEXCOORD_0", -1); MtlAcc U; (void)mat; if (iu < 0) return mtl_boxmap(g, p, one, tile);
+    if (!mtl_acc_get(g, iu, &U)) return 0;
+    const int n = U.n; float *uv = mtl_alloc((size_t)n * 8 + 8); for (int i = 0; i < n; i++) { memcpy(uv + i * 2, U.p + (size_t)U.stride * (size_t)i, 8); uv[i * 2] = (float)(uv[i * 2] / tile); uv[i * 2 + 1] = (float)(uv[i * 2 + 1] / tile); }
+    const int a = mtl_acc(g, mtl_view(g, uv, (size_t)n * 8, 0, 34962), 5126, n, "VEC2", NULL, 0); mtl_jset(at, "TEXCOORD_0", mtl_jn(a)); return 1;
+}
 /* veste os materiais da cena. As superficies planas ganham coordenadas por projecao em metros: a escala da textura e a do mundo */
 static int wd_surfaces(WdJob *w, const MtlJ *spec, int px, uint32_t seed, WdTex *list, int *nl, int *dressed) {
     MtlJ *ma = mtl_jget(w->g.j, "materials"); const int nm = mtl_jlen(ma); const double one[3] = {1, 1, 1};
@@ -245,7 +259,7 @@ static int wd_surfaces(WdJob *w, const MtlJ *spec, int px, uint32_t seed, WdTex 
         if (s->tint) for (int c = 0; c < 3; c++) { const double v = mtl_jval(mtl_jat(was, c), 1) / (photo ? 0.62 : t->mean[c]); f[c] = v > 1 ? 1 : v; }
         MtlJ *c = wd_clone(mtl_jat(ma, t->mat)); mtl_jset(c, "name", mtl_js(s->mat)); mtl_jset(mtl_jget(c, "pbrMetallicRoughness"), "baseColorFactor", mtl_jfmt("[%.4g,%.4g,%.4g,1]", f[0], f[1], f[2]));
         MtlJ *ex = wd_clone(mtl_jget(m, "extras")); mtl_jset(c, "extras", ex); m->c = c->c; m->last = c->last;
-        MTL_FOR(me, w->g.j, "meshes") MTL_FOR(p, me, "primitives") if ((int)mtl_jnum(p, "material", -1) == i && !mtl_boxmap(&w->g, p, one, t->tile)) return 0;
+        MTL_FOR(me, w->g.j, "meshes") MTL_FOR(p, me, "primitives") if ((int)mtl_jnum(p, "material", -1) == i && !wd_uv(&w->g, p, one, t->tile, i)) return 0;
         (*dressed)++;
     }
     return 1;
@@ -263,13 +277,13 @@ static int wd_ground(WdJob *w, const MtlJ *spec, int px, uint32_t seed, WdTex *l
     const int an = (int)mtl_jnum(at, "NORMAL", -1); ps->c = ps->last = NULL; const char *mp[4]; int first = 1;
     for (int k = 0; k < 4; k++) {
         double sum = 0; for (int i = 0; i < n; i++) sum += g_wo_mix[i * 5 + k]; if (k && sum < 1e-3 * n) continue; mp[k] = G[k];
-        const WdSurf *s = NULL; for (size_t q = 0; q < sizeof g_wd_surf / sizeof *g_wd_surf; q++) if (!strcmp(g_wd_surf[q].mat, mp[k])) s = &g_wd_surf[q];
+        const WdSurf *s = NULL; for (size_t q = 0; q < sizeof g_wd_surf / sizeof *g_wd_surf; q++) if (!strcmp(g_wd_surf[q].mat, g_wo_uv && k == 1 ? "earth_floor" : mp[k])) s = &g_wd_surf[q];
         WdTex *t; if (!wd_tex(w, spec, s, px, seed, list, nl, &t)) return 0;
         MtlJ *ma = mtl_jget(w->g.j, "materials"), *c = wd_clone(mtl_jat(ma, t->mat)); char nm[40]; snprintf(nm, sizeof nm, "ground_%s", G[k]); mtl_jset(c, "name", mtl_js(nm)); mtl_jset(c, "extras", mtl_jfmt("{\"surface\":\"%s\"}", G[k])); if (!first) mtl_jset(c, "alphaMode", mtl_js("BLEND"));
         const int mi = mtl_jlen(ma); mtl_jadd(ma, NULL, c); int nu = 0;
         for (int i = 0; i < n; i++) {
             const float *q = g_wo_mix + i * 5; float under = q[k]; for (int j = 0; j < k; j++) under += q[j];      /* parte desta camada sobre as de baixo */
-            const float b = 0.86f + 0.14f * mtl_sat(0.5f + 0.9f * q[4]); col[i * 4] = b; col[i * 4 + 1] = b; col[i * 4 + 2] = b * (0.94f + 0.06f * mtl_sat(0.5f - q[4])); col[i * 4 + 3] = first ? 1 : under > 1e-4f ? mtl_sat(q[k] / under) : 0;
+            const float b = g_wo_uv ? 0.68f + 0.32f * mtl_sat(0.5f + 1.1f * q[4]) : 0.86f + 0.14f * mtl_sat(0.5f + 0.9f * q[4]); col[i * 4] = b; col[i * 4 + 1] = b; col[i * 4 + 2] = b * (0.94f + 0.06f * mtl_sat(0.5f - q[4])); col[i * 4 + 3] = first ? 1 : under > 1e-4f ? mtl_sat(q[k] / under) : 0;
             uv[i * 2] = (float)(pos[i * 3] / t->tile); uv[i * 2 + 1] = (float)(pos[i * 3 + 2] / t->tile); for (int j = 0; j < 3; j++) lift[i * 3 + j] = pos[i * 3 + j] + nor[i * 3 + j] * 0.004f * (float)k;
         }
         for (int i = 0; i < ni; i += 3) if (first || col[ix[i] * 4 + 3] + col[ix[i + 1] * 4 + 3] + col[ix[i + 2] * 4 + 3] > 0.01f) { use[nu++] = ix[i]; use[nu++] = ix[i + 1]; use[nu++] = ix[i + 2]; }
@@ -285,7 +299,7 @@ static StMake g_wd_scene = world_make;      /* quem faz a cena sem textura: worl
 static int wd_make1(const StAsk *ask, StGot *got, WdJob *w) {
     const char *s = ask->spec && ask->spec[0] ? ask->spec : "{}"; MtlJ *spec = mtl_jparse(s, strlen(s)); if (!spec || spec->t != 'o') { mtl_next("write {\"kind\":\"city\"}"); return mtl_fail("the description is not a JSON object"); }
     const int px = mtl_px(spec, 1024), plain = mtl_jnum(spec, "plain", 0) != 0; if (!px || !wd_models(w, spec)) return 0;
-    MTL_FOR(t, spec, "textures") { int ok = 0; for (size_t k = 0; k < sizeof g_wd_surf / sizeof *g_wd_surf; k++) ok |= !strcmp(g_wd_surf[k].group, t->k); if (!ok) { mtl_next("use grass, soil, dirt_road, rock, sand, asphalt, sidewalk, curb, concrete, wall, brick, block, floor, roof, metal_roof, wood_floor, wood, metal, bark, inner_wall, ceiling, oak, walnut, countertop, tiles, leather, upholstery, curtain, rug"); return mtl_fail("textures.%.40s is not a surface of a scene", t->k); } }
+    MTL_FOR(t, spec, "textures") { int ok = 0; for (size_t k = 0; k < sizeof g_wd_surf / sizeof *g_wd_surf; k++) ok |= !strcmp(g_wd_surf[k].group, t->k); if (!ok) { mtl_next("use grass, soil, dirt_road, rock, sand, asphalt, sidewalk, curb, concrete, wall, brick, block, floor, roof, metal_roof, wood_floor, wood, metal, bark, inner_wall, ceiling, oak, walnut, countertop, tiles, leather, upholstery, curtain, rug; medieval: castle_wall, dressed_stone, daub, beam, old_planks, old_oak, thatch, clay_roof, shingles, slate_roof, flagstone, street, earth_floor, straw, ironwork, canvas, wicker, hide, copperware"); return mtl_fail("textures.%.40s is not a surface of a scene", t->k); } }
     StGot in; StAsk raw = *ask; raw.out = w->tmp; snprintf(w->tmp, sizeof w->tmp, "%s.part", ask->out); if (!g_wd_scene(&raw, &in)) { *got = in; return 0; }
     int dressed = 0, done[WG_N] = {0}, left[WG_N] = {0}, nl = 0; WdTex list[sizeof g_wd_surf / sizeof *g_wd_surf];
     if (!mtl_glb_read(w->tmp, &w->g)) return 0;
@@ -295,7 +309,7 @@ static int wd_make1(const StAsk *ask, StGot *got, WdJob *w) {
     for (int i = 0; i < w->nmd; i++) if (w->md[i].used) mt += w->md[i].tris;
     sb_f(&b, "%s", in.note); if (dressed) sb_f(&b, "; %d textured surfaces", dressed);
     for (int k = 0; k < WG_N; k++) if (done[k]) { sb_f(&b, "%s%d %s", nd++ ? ", " : "\nyour models: ", done[k], wd_kind_name(k)); } if (nd) sb_f(&b, " (%ld different triangles)", mt);
-    for (int k = 0; k < WG_N; k++) if (left[k] && (k < WG_HOUSE || (k > WG_BARN && !g_wo_fine))) sb_f(&b, "%s%d %s", npl++ ? ", " : "\nplain test shapes, not final: ", left[k], wd_kind_name(k)); if (npl) sb_f(&b, "; give realistic files in models");
+    for (int k = 0; k < WG_N; k++) if (left[k] && (k < WG_HOUSE || k == WG_TUFT || k == WG_WHEAT || (k > WG_WHEAT && !g_wo_fine))) sb_f(&b, "%s%d %s", npl++ ? ", " : "\nplain test shapes, not final: ", left[k], wd_kind_name(k)); if (npl) sb_f(&b, "; give realistic files in models");
     snprintf(got->note, sizeof got->note, "%s", b.p); free(b.p); return 1;
 }
 static int wd_make_by(StMake scene, const StAsk *ask, StGot *got) {

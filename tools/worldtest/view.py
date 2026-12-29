@@ -12,7 +12,7 @@ def load(path):
     j = json.loads(b[20:20 + n]); m, t2 = struct.unpack('<II', b[20 + n:28 + n]); bin_ = b[28 + n:28 + n + m]
     if t2 != 0x4E4942 or 28 + n + m != len(b) or j['buffers'][0]['byteLength'] != m: bad.append('bin chunk')
     def acc(i):
-        a = j['accessors'][i]; v = j['bufferViews'][a['bufferView']]; dt = {5126: '<f4', 5123: '<u2', 5125: '<u4'}[a['componentType']]; k = {'VEC3': 3, 'SCALAR': 1}[a['type']]
+        a = j['accessors'][i]; v = j['bufferViews'][a['bufferView']]; dt = {5126: '<f4', 5123: '<u2', 5125: '<u4'}[a['componentType']]; k = {'VEC3': 3, 'VEC2': 2, 'SCALAR': 1}[a['type']]
         if v['byteOffset'] % 4 or v['byteOffset'] + v['byteLength'] > m or a['count'] * k * np.dtype(dt).itemsize > v['byteLength']: bad.append('accessor %d' % i)
         x = np.frombuffer(bin_, dt, a['count'] * k, v['byteOffset']).reshape(-1, k)
         if 'min' in a and (np.abs(x.min(0) - a['min']).max() > 1e-5 or np.abs(x.max(0) - a['max']).max() > 1e-5): bad.append('min/max %d' % i)

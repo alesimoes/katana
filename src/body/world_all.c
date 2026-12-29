@@ -24,6 +24,10 @@
 #include "world_city.c"      /* quarteiroes, calcadas, lotes */
 #include "world_hill.c"      /* moradias densas de encosta */
 #include "world_rural.c"     /* fazenda: estrada, ponte, sede, lavouras, cercas */
+#include "world_era_core.c"  /* outras epocas (docs/studio/medieval.md): tabela, paredes, torres, telhados */
+#include "world_era_prop.c"  /* objetos e moveis de epoca */
+#include "world_era_house.c" /* casas, taverna, ferraria, igreja, moinho, salao, torre de menagem */
+#include "world_era_realm.c" /* castelo, fosso, vila, campos: o lugar inteiro */
 #include "world_check.c"     /* invariantes medidos na geometria pronta */
 #include "world_glb.c"       /* grava o GLB */
 #include "world_make.c"      /* tipos, parametros, nivel de detalhe dentro do teto de triangulos */

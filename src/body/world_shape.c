@@ -15,12 +15,14 @@ static WoTilt wq_push(double x, double y, double z, double ry, double rx, double
     g_wqm.x = e[0]; g_wqm.y = e[1]; g_wqm.z = e[2]; g_wqm.o = o; return old;
 }
 static void wq_pop(WoTilt t) { g_wqm.x = t.x; g_wqm.y = t.y; g_wqm.z = t.z; g_wqm.o = t.o; }
+static float g_wquv[2];
+static int wq_wood(int mat) { return g_wm[mat].surface[0] == 'w' && g_wm[mat].surface[2] == 'o'; }
 static int wq_v(int mat, WoV p, WoV n) {
     WoShape *q = &g_wq[mat]; const WoF f = g_sc.f; p = wo_add(g_wqm.o, wq_dir(p)); n = wo_norm(wq_dir(n)); const WoV w = wo_at(f, p.x, p.y, p.z);
-    q->v = wo_grow(q->v, (size_t)q->nv * 48, (size_t)(q->nv + 1) * 48); double *d = q->v + (size_t)q->nv * 6; d[0] = w.x; d[1] = w.y; d[2] = w.z; d[3] = f.c * n.x + f.s * n.z; d[4] = n.y; d[5] = -f.s * n.x + f.c * n.z; return q->nv++;
+    q->v = wo_grow(q->v, (size_t)q->nv * 48, (size_t)(q->nv + 1) * 48); double *d = q->v + (size_t)q->nv * 6; d[0] = w.x; d[1] = w.y; d[2] = w.z; d[3] = f.c * n.x + f.s * n.z; d[4] = n.y; d[5] = -f.s * n.x + f.c * n.z; if (g_wo_uv) { q->uv = wo_grow(q->uv, (size_t)q->nv * 8, (size_t)(q->nv + 1) * 8); q->uv[q->nv * 2] = g_wquv[0]; q->uv[q->nv * 2 + 1] = g_wquv[1]; } return q->nv++;
 }
 static void wq_t(int mat, int a, int b, int c) { WoShape *q = &g_wq[mat]; *WO_PUSH(q->ix, q->ni) = (uint32_t)a; *WO_PUSH(q->ix, q->ni) = (uint32_t)b; *WO_PUSH(q->ix, q->ni) = (uint32_t)c; }
-static void wq_quad(int mat, WoV a, WoV b, WoV c, WoV d) { const WoV n = wo_norm(wo_cross(wo_sub(b, a), wo_sub(d, a))); const int v = wq_v(mat, a, n); wq_v(mat, b, n); wq_v(mat, c, n); wq_v(mat, d, n); wq_t(mat, v, v + 1, v + 2); wq_t(mat, v, v + 2, v + 3); }
+static void wq_quad(int mat, WoV a, WoV b, WoV c, WoV d) { const WoV n = wo_norm(wo_cross(wo_sub(b, a), wo_sub(d, a))); const WoV q[4] = {a, b, c, d}; int v = 0, w = 0; if (g_wo_uv && wq_wood(mat)) { float e[3][2]; wo_plane(a, n, 0, e[0]); wo_plane(b, n, 0, e[1]); wo_plane(d, n, 0, e[2]); w = fabs(e[1][0] - e[0][0]) + fabs(e[2][0] - e[0][0]) > fabs(e[1][1] - e[0][1]) + fabs(e[2][1] - e[0][1]); } for (int k = 0; k < 4; k++) { if (g_wo_uv) wo_plane(q[k], n, w, g_wquv); const int e = wq_v(mat, q[k], n); if (!k) v = e; } wq_t(mat, v, v + 1, v + 2); wq_t(mat, v, v + 2, v + 3); }
 /* fecha o objeto: uma peca por material, com os vertices relativos ao centro dela */
 static void wq_end(void) {
     const WoF f = g_sc.f;
@@ -40,6 +42,7 @@ static void wq_solid(double x0, double x1, double y0, double y1, double z0, doub
 
 /* ---- superficies ---- */
 /* grade nu x nv com normais suaves; wrap: a ultima coluna repete a primeira. Fora = (coluna) x (linha) */
+static double g_wq_round = 2; static int g_wq_down;      /* volta fechada: a textura se ajusta para emendar a cada tantos metros; 1: a linha 0 da grade e a de cima */
 static void wq_grid(int mat, const WoV *p, int nu, int nv, int wrap, int both) {
     WoV *n = wo_alloc((size_t)nu * (size_t)nv * sizeof *n);
     for (int j = 0; j + 1 < nv; j++) for (int i = 0; i + 1 < nu; i++) {
@@ -51,15 +54,21 @@ static void wq_grid(int mat, const WoV *p, int nu, int nv, int wrap, int both) {
         const int j = e ? nv - 1 : 0; WoV s = wo_v(0, 0, 0); double w = 0; for (int i = 0; i < nu; i++) { s = wo_add(s, n[j * nu + i]); w = wo_max(w, wo_len(wo_sub(p[j * nu + i], p[j * nu]))); }
         if (w < 1e-6) for (int i = 0; i < nu; i++) n[j * nu + i] = s;
     }
+    double *lu = NULL, *lv = NULL;
+    if (g_wo_uv) {      /* metros ao longo da linha mais comprida e ao longo das colunas */
+        lu = wo_alloc((size_t)nu * sizeof *lu); lv = wo_alloc((size_t)nv * sizeof *lv); int best = 0; double top = -1; for (int j = 0; j < nv; j++) { double s = 0; for (int i = 1; i < nu; i++) s += wo_len(wo_sub(p[j * nu + i], p[j * nu + i - 1])); if (s > top) { top = s; best = j; } }
+        for (int i = 1; i < nu; i++) lu[i] = lu[i - 1] + wo_len(wo_sub(p[best * nu + i], p[best * nu + i - 1])); for (int j = 1; j < nv; j++) lv[j] = lv[j - 1] + wo_len(wo_sub(p[j * nu + nu / 2], p[(j - 1) * nu + nu / 2]));
+        const double w = top / wo_max(1, floor(top / g_wq_round + 0.5)) / g_wq_round; if (wrap && top > g_wq_round) for (int i = 0; i < nu; i++) lu[i] /= w;
+    }
     for (int side = 0; side < (both ? 2 : 1); side++) {
-        int v0 = -1; for (int i = 0; i < nu * nv; i++) { const int k = wq_v(mat, p[i], side ? wo_mul(n[i], -1) : n[i]); if (!i) v0 = k; }
+        int v0 = -1; for (int i = 0; i < nu * nv; i++) { if (lu) { g_wquv[0] = (float)lu[i % nu]; g_wquv[1] = (float)(g_wq_down ? lv[i / nu] : -lv[i / nu]); } const int k = wq_v(mat, p[i], side ? wo_mul(n[i], -1) : n[i]); if (!i) v0 = k; }
         for (int j = 0; j + 1 < nv; j++) for (int i = 0; i + 1 < nu; i++) {
             const int a = j * nu + i, b = a + 1, c = a + nu, d = c + 1;
             if (wo_len(wo_cross(wo_sub(p[b], p[a]), wo_sub(p[c], p[a]))) > 1e-12) wq_t(mat, v0 + a, v0 + (side ? c : b), v0 + (side ? b : c));
             if (wo_len(wo_cross(wo_sub(p[d], p[b]), wo_sub(p[c], p[b]))) > 1e-12) wq_t(mat, v0 + b, v0 + (side ? c : d), v0 + (side ? d : c));
         }
     }
-    wo_free(n);
+    wo_free(n); wo_free(lu); wo_free(lv);
 }
 static double wq_pow(double v, double e) { return v < 0 ? -pow(-v, e) : pow(v, e); }
 /* cortes empilhados de baixo para cima por fora (e de cima para baixo por dentro): superelipses de meias medidas rx, rz e quina e (1 = elipse,
@@ -91,6 +100,7 @@ static void wq_rbox(int mat, double x0, double x1, double y0, double y1, double 
         for (int j = 0; j < k; j++) for (int i = 0; i < k; i++) {
             double q[3], p[3], m[3]; q[ax] = s * h[ax]; q[u] = g[u][i]; q[w] = g[w][j]; double l = 0; for (int e = 0; e < 3; e++) { const double b = wo_clamp(q[e], -(h[e] - r), h[e] - r); m[e] = q[e] - b; p[e] = b; l += m[e] * m[e]; }
             if (!n) { m[0] = m[1] = m[2] = 0; m[ax] = s; l = 1; } l = sqrt(l); for (int e = 0; e < 3; e++) { m[e] /= l; p[e] += c[e] + r * m[e]; }
+            if (g_wo_uv) { const int lg = wq_wood(mat) ? h[u] > h[w] : ax == 0 ? 1 : 0, sw = wq_wood(mat) ? lg : ax == 0 ? 1 : ax == 2 ? 0 : 1; g_wquv[sw ? 1 : 0] = (float)(q[u] + c[u]) * (!wq_wood(mat) && u == 1 ? -1 : 1); g_wquv[sw ? 0 : 1] = (float)(q[w] + c[w]) * (!wq_wood(mat) && w == 1 ? -1 : 1); }
             const int v = wq_v(mat, wo_v(p[0], p[1], p[2]), wo_v(m[0], m[1], m[2])); if (v0 < 0) v0 = v;
         }
         for (int j = 0; j + 1 < k; j++) for (int i = 0; i + 1 < k; i++) { const int a = v0 + j * k + i, b = a + 1, d = a + k, e = d + 1; if (s > 0) { wq_t(mat, a, b, e); wq_t(mat, a, e, d); } else { wq_t(mat, a, e, b); wq_t(mat, a, d, e); } }

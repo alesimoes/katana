@@ -53,6 +53,7 @@ j={"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"name"
  "materials":[{"name":"asphalt"}],"meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1,"material":0}]}],"buffers":[{"byteLength":len(b)}],"bufferViews":[{"buffer":0,"byteLength":48},{"buffer":0,"byteOffset":48,"byteLength":12}],
  "accessors":[{"bufferView":0,"componentType":5126,"count":4,"type":"VEC3","min":[-90,0,-90],"max":[90,0,90]},{"bufferView":1,"componentType":5123,"count":6,"type":"SCALAR"}]}
 t=json.dumps(j).encode(); t+=b' '*(-len(t)%4); open('city.glb','wb').write(struct.pack('<4sII',b'glTF',2,28+len(t)+len(b))+struct.pack('<I4s',len(t),b'JSON')+t+struct.pack('<I4s',len(b),b'BIN\0')+b)
+j['nodes'][0]['extras']['world']['spots']={'gate':[0,0,-20],'great_hall':[-5,0,-50],'tavern':[-20,0,20]}; t=json.dumps(j).encode(); t+=b' '*(-len(t)%4); open('realm.glb','wb').write(struct.pack('<4sII',b'glTF',2,28+len(t)+len(b))+struct.pack('<I4s',len(t),b'JSON')+t+struct.pack('<I4s',len(b),b'BIN\0')+b)
 P
 cat > fake <<'P'
 #!/bin/sh
@@ -60,6 +61,7 @@ D=$(dirname "$0"); echo "$*" >> "$D/calls"
 case "$2 $3" in
 "city find") [ -f "$D/offline" ] && { echo "error: no internet"; exit 1; }; case $4 in Belo*) echo '{"name":"Belo Horizonte","center":[-19.92,-43.94],"size":[22000,0,30000],"areas":[{"name":"Centro","center":[-19.919,-43.938]},{"name":"Savassi","center":[-19.938,-43.934]}]}' ;; *) echo "error: no such place"; exit 1 ;; esac ;;
 "city make") echo "downloading the map"; [ -f "$D/offline" ] && { echo "error: the photos did not download: no internet"; exit 1; }; sleep 2; echo "modelling 40 buildings"; sleep 1; cp "$D/city.glb" "$4"; echo "Map: (c) OpenStreetMap contributors" > "${4%.glb}-credits.txt"; : > "${4%.glb}-1.png"; cp "${5#@}" "$D/asked.json"; echo "city 180 x 180 m, 40 buildings" ;;
+"part realm") cp "$D/realm.glb" "$4"; : > "${4%.glb}-1.png"; cp "${5#@}" "$D/asked-era.json"; echo "realm 240 x 240 m" ;;
 "generate person") echo "error: the person was not made (install Blender with the MPFB extension)"; exit 1 ;;
 "vehicle "*) echo "error: broken"; exit 1 ;;
 esac
@@ -79,4 +81,9 @@ has "nothing to do" "$(go)" "nothing to do"; has "city made once" "$(grep -c 'ci
 hasnt "the starter mission leaves" "$(./dr show bh 2>&1)" "primeiros_passos"; end; has "goes on after a change" "$o" "project build: ok"; has "city was not made again" "$(grep -c 'city make' calls)" "1"
 touch offline; cp bh/assets/savassi/savassi.glb kept.glb; ./dr set bh place '{"id":"savassi","size":[300,0,300]}' >/dev/null 2>&1; end; has "offline is said" "$o" "the photos did not download"; has "offline keeps the city there was" "$(cmp kept.glb bh/assets/savassi/savassi.glb && echo same)" "same"; has "offline: next" "$o" "tell the user"; rm offline; end; has "goes on when the network is back" "$o" "project build: ok"
 go >/dev/null; ./dr set bh place '{"id":"savassi","size":[400,0,300]}' >/dev/null 2>&1; o=$(go); has "another run" "$o" "working"; W=$(fuser "$T/bh/work/lock" 2>/dev/null); for w in $W; do kill -9 "$w"; done; sleep 4; has "a dead worker is told" "$(go)" "goes on from where it stopped"; end; has "and resumes" "$o" "project build: ok"
+# outra epoca: um pedido so, sem cidade real e sem pergunta
+o=$(./dr new reino '{"era":"medieval","language":"pt"}' 2>&1); i=0; while case $o in *"working,"*) i=$((i+1)); [ $i -lt 40 ] ;; *) false ;; esac; do o=$(./dr continue reino 2>&1); done
+has "medieval in one request" "$o" "project build: ok"; has "medieval: request of the place" "$(tr -d ' \n' < asked-era.json)" '"era":"medieval"'; has "medieval: pictures" "$o" "reino-1.png"; hasnt "medieval: no car" "$(ls reino/design)" "vehicles"; hasnt "medieval: no real city" "$(grep -c 'city find' calls; ls reino/design/places)" "savassi"
+has "medieval: mission at the named points" "$(cat reino/design/missions/*.json)" "great_hall"; hasnt "medieval: nothing left open" "$(./dr check reino 2>&1)" "error"
+has "an age that does not exist" "$(./dr new roma '{"era":"roman"}' 2>&1)" 'era="medieval"'
 echo "$((N-F)) of $N"; [ $F = 0 ]

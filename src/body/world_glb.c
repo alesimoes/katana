@@ -1,14 +1,17 @@
 /* ---------- body/world_glb.c: da cena para um GLB so (docs/studio/architecture.md, secao 3) ----------
  * Tudo que nao se mexe vira uma malha, com uma primitiva por material (poucas chamadas de desenho); cada folha de porta e um no com a
  * origem na dobradica. Em extras da raiz: collision (contrato), colliders (caixas exatas com a superficie), portas, comodos, vaos e ponto de partida. */
-typedef struct { float *v; int nv, ncol; uint32_t *ix; int ni; } WoPrim;      /* v: 6 ou 9 floats por vertice */
-static void wo_pv(WoPrim *q, const double p[3], const double n[3]) { q->v = wo_grow(q->v, (size_t)q->nv * 24, (size_t)(q->nv + 1) * 24); for (int k = 0; k < 3; k++) { q->v[q->nv * 6 + k] = (float)p[k]; q->v[q->nv * 6 + 3 + k] = (float)n[k]; } q->nv++; }
+typedef struct { float *v; int nv, ncol; uint32_t *ix; int ni; float *uv; } WoPrim;      /* v: 6 ou 9 floats por vertice */
+static float g_wo_puv[2];
+static void wo_pv(WoPrim *q, const double p[3], const double n[3]) { if (g_wo_uv) { q->uv = wo_grow(q->uv, (size_t)q->nv * 8, (size_t)(q->nv + 1) * 8); memcpy(q->uv + q->nv * 2, g_wo_puv, 8); } q->v = wo_grow(q->v, (size_t)q->nv * 24, (size_t)(q->nv + 1) * 24); for (int k = 0; k < 3; k++) { q->v[q->nv * 6 + k] = (float)p[k]; q->v[q->nv * 6 + 3 + k] = (float)n[k]; } q->nv++; }
 static void wo_pt(WoPrim *q, int a, int b, int c) { *WO_PUSH(q->ix, q->ni) = (uint32_t)a; *WO_PUSH(q->ix, q->ni) = (uint32_t)b; *WO_PUSH(q->ix, q->ni) = (uint32_t)c; }
 static void wo_loc(const WoPart *p, const double *l, int dir, double *o) { for (int k = 0; k < 3; k++) o[k] = (dir ? 0 : p->c[k]) + p->r[k] * l[0] + p->r[3 + k] * l[1] + p->r[6 + k] * l[2]; }
 /* poligono convexo plano, na ordem anti-horaria vista de fora */
 static void wo_poly(WoPrim *q, const WoPart *p, const double (*l)[3], int n) {
     const WoV a = wo_v(l[0][0], l[0][1], l[0][2]), nn = wo_norm(wo_cross(wo_sub(wo_v(l[1][0], l[1][1], l[1][2]), a), wo_sub(wo_v(l[2][0], l[2][1], l[2][2]), a))); const double ln[3] = {nn.x, nn.y, nn.z}; double w[3], nw[3]; wo_loc(p, ln, 1, nw); const int v = q->nv;
-    for (int i = 0; i < n; i++) { wo_loc(p, l[i], 0, w); wo_pv(q, w, nw); }
+    int sw = 0; const WoV N = wo_v(nw[0], nw[1], nw[2]); const double off = g_wo_uv ? (double)(wo_mix((uint64_t)p->ent * 77) & 1023) / 128 : 0;
+    if (g_wo_uv && wq_wood(p->mat)) { float lo[2] = {1e9f, 1e9f}, hi[2] = {-1e9f, -1e9f}, e[2]; for (int i = 0; i < n; i++) { wo_loc(p, l[i], 0, w); wo_plane(wo_v(w[0], w[1], w[2]), N, 0, e); for (int k = 0; k < 2; k++) { if (e[k] < lo[k]) lo[k] = e[k]; if (e[k] > hi[k]) hi[k] = e[k]; } } sw = hi[0] - lo[0] > hi[1] - lo[1]; }
+    for (int i = 0; i < n; i++) { wo_loc(p, l[i], 0, w); if (g_wo_uv) { wo_plane(wo_v(w[0], w[1], w[2]), N, sw, g_wo_puv); g_wo_puv[0] += (float)off; if (sw) g_wo_puv[1] += (float)off; } wo_pv(q, w, nw); }
     for (int i = 2; i < n; i++) wo_pt(q, v, v + i - 1, v + i);
 }
 static void wo_emit(const WoPart *p, WoPrim *pr) {
@@ -20,7 +23,7 @@ static void wo_emit(const WoPart *p, WoPrim *pr) {
         } break;
         case WP_CYL: {
             const int n = p->seg; const double m = wo_max(1, p->k), r0 = x / m, r1 = x / m * p->k; const int v = q->nv, cone = p->k <= 0.001;
-            for (int i = 0; i <= n; i++) { const double a = 6.283185307179586 * (i % n) / n, c = cos(a), s = sin(a); const WoV nn = wo_norm(wo_v(c, (r0 - r1) / (2 * y), s)); const double l0[3] = {c * r0, -y, s * r0}, l1[3] = {c * r1, y, s * r1}, ln[3] = {nn.x, nn.y, nn.z}; double w[3], nw[3]; wo_loc(p, ln, 1, nw); wo_loc(p, l0, 0, w); wo_pv(q, w, nw); wo_loc(p, l1, 0, w); wo_pv(q, w, nw); }
+            for (int i = 0; i <= n; i++) { const double a = 6.283185307179586 * (i % n) / n, c = cos(a), s = sin(a); const WoV nn = wo_norm(wo_v(c, (r0 - r1) / (2 * y), s)); const double l0[3] = {c * r0, -y, s * r0}, l1[3] = {c * r1, y, s * r1}, ln[3] = {nn.x, nn.y, nn.z}; double w[3], nw[3]; g_wo_puv[0] = (float)(i * 2.0 / n * wo_max(1, floor(3.14159 * r0 + 0.5))); g_wo_puv[1] = (float)y; wo_loc(p, ln, 1, nw); wo_loc(p, l0, 0, w); wo_pv(q, w, nw); g_wo_puv[1] = (float)-y; wo_loc(p, l1, 0, w); wo_pv(q, w, nw); }
             for (int i = 0; i < n; i++) { const int a = v + 2 * i; wo_pt(q, a, a + 1, a + 2); if (!cone) wo_pt(q, a + 2, a + 1, a + 3); }
             double cap[32][3]; for (int e = 0; e < 2; e++) { if (e ? cone || !(p->faces & WQ_PY) : !(p->faces & WQ_NY)) continue; for (int i = 0; i < n; i++) { const double a = 6.283185307179586 * i / n * (e ? -1 : 1), r = e ? r1 : r0; cap[i][0] = cos(a) * r; cap[i][1] = e ? y : -y; cap[i][2] = sin(a) * r; } wo_poly(q, p, (const double (*)[3])cap, n); }
         } break;
@@ -46,7 +49,7 @@ static void wo_emit(const WoPart *p, WoPrim *pr) {
             const double a = 1.5707963267948966 * i / p->seg, b = 1.5707963267948966 * (i + 1) / p->seg, ax = -x + 2 * x * cos(a), az = -z + 2 * z * sin(a), bx = -x + 2 * x * cos(b), bz = -z + 2 * z * sin(b);
             const double t[3][3] = {{-x, y, -z}, {bx, y, bz}, {ax, y, az}}, s[4][3] = {{ax, -y, az}, {ax, y, az}, {bx, y, bz}, {bx, -y, bz}}; wo_poly(q, p, t, 3); wo_poly(&pr[WM_CURB], p, s, 4);
         } break;
-        case WP_MESH: { const WoShape *m = &g_sc.x[p->mesh]; const int v = q->nv; for (int i = 0; i < m->nv; i++) { double w[3], nw[3]; wo_loc(p, m->v + (size_t)i * 6, 0, w); wo_loc(p, m->v + (size_t)i * 6 + 3, 1, nw); wo_pv(q, w, nw); } for (int i = 0; i + 2 < m->ni; i += 3) wo_pt(q, v + (int)m->ix[i], v + (int)m->ix[i + 1], v + (int)m->ix[i + 2]); } break;
+        case WP_MESH: { const WoShape *m = &g_sc.x[p->mesh]; const int v = q->nv; for (int i = 0; i < m->nv; i++) { double w[3], nw[3]; wo_loc(p, m->v + (size_t)i * 6, 0, w); wo_loc(p, m->v + (size_t)i * 6 + 3, 1, nw); if (m->uv) memcpy(g_wo_puv, m->uv + i * 2, 8); wo_pv(q, w, nw); } for (int i = 0; i + 2 < m->ni; i += 3) wo_pt(q, v + (int)m->ix[i], v + (int)m->ix[i + 1], v + (int)m->ix[i + 2]); } break;
         default: { const double a[4][3] = {{x * 0.35, -y, -z}, {-x * 0.35, -y, -z}, {-x, y, 0}, {x, y, 0}}, b[4][3] = {{x, y, 0}, {-x, y, 0}, {-x * 0.12, -y, z}, {x * 0.12, -y, z}}; wo_poly(q, p, a, 4); wo_poly(q, p, b, 4); }
     }
 }
@@ -64,9 +67,10 @@ static void wo_prim(WoOut *o, const WoPrim *q, int mat, int first) {
         if (!a) wo_sf(&o->acc, ",\"min\":[%.9g,%.9g,%.9g],\"max\":[%.9g,%.9g,%.9g]", lo[0], lo[1], lo[2], hi[0], hi[1], hi[2]);
         wo_sf(&o->acc, "}"); o->na++;
     }
+    if (q->uv) { wo_put(o, q->uv, (size_t)q->nv * 8, 34962); wo_sf(&o->acc, ",{\"bufferView\":%d,\"componentType\":5126,\"count\":%d,\"type\":\"VEC2\"}", o->nv - 1, q->nv); o->na++; }
     if (q->nv < 65535) { uint16_t *s = wo_alloc((size_t)q->ni * 2 + 2); for (int i = 0; i < q->ni; i++) s[i] = (uint16_t)q->ix[i]; wo_put(o, s, (size_t)q->ni * 2, 34963); wo_free(s); } else wo_put(o, q->ix, (size_t)q->ni * 4, 34963);
     wo_sf(&o->acc, ",{\"bufferView\":%d,\"componentType\":%d,\"count\":%d,\"type\":\"SCALAR\"}", o->nv - 1, q->nv < 65535 ? 5123 : 5125, q->ni); o->na++;
-    wo_sf(&o->mesh, "%s{\"attributes\":{\"POSITION\":%d,\"NORMAL\":%d", first ? "" : ",", at, at + 1); if (q->ncol) wo_sf(&o->mesh, ",\"COLOR_0\":%d", at + 2);
+    wo_sf(&o->mesh, "%s{\"attributes\":{\"POSITION\":%d,\"NORMAL\":%d", first ? "" : ",", at, at + 1); if (q->ncol) wo_sf(&o->mesh, ",\"COLOR_0\":%d", at + 2); if (q->uv) wo_sf(&o->mesh, ",\"TEXCOORD_0\":%d", at + k / 3);
     wo_sf(&o->mesh, "},\"indices\":%d,\"material\":%d}", o->na - 1, mat); wo_free(t);
 }
 /* almofadas em relevo nas duas faces e macaneta do lado livre. ax: coluna do eixo da largura (0 ou 6); hinge: lado da dobradica */
@@ -75,6 +79,10 @@ static void wo_door_trim(const WoPart *leaf, int ax, int hinge, WoPrim *one) {
     for (int side = -1; side <= 1; side += 2) {
 #define TRIM(u0, u1, v0, v1, d, mt) do { WoPart b_ = *leaf; b_.mat = b_.mat2 = (unsigned char)(mt); b_.mask2 = 0; b_.faces = WQ_ALL; const double l_[3] = {ax ? side * (ht + (d) / 2) : ((u0) + (u1)) / 2, ((v0) + (v1)) / 2, ax ? ((u0) + (u1)) / 2 : side * (ht + (d) / 2)}; \
     for (int k_ = 0; k_ < 3; k_++) b_.c[k_] += leaf->r[k_] * l_[0] + leaf->r[3 + k_] * l_[1] + leaf->r[6 + k_] * l_[2]; b_.h[wi] = ((u1) - (u0)) / 2; b_.h[1] = ((v1) - (v0)) / 2; b_.h[ti] = (d) / 2; wo_emit(&b_, one); } while (0)
+        if (g_wo_uv) {      /* porta de tabuas: duas ferragens da dobradica, cravos e argola */
+            for (int k = 0; k < 2; k++) { const double y = k ? hh * 0.62 : -hh * 0.62; TRIM(wo_min(hinge * hw, -hinge * hw * 0.6), wo_max(hinge * hw, -hinge * hw * 0.6), y - 0.028, y + 0.028, 0.007, WM_IRON); for (int q = 0; q < 5; q++) { const double u = hinge * hw * (0.88 - 0.34 * q); TRIM(u - 0.014, u + 0.014, y - 0.014, y + 0.014, 0.015, WM_IRON); } }
+            const double u = -hinge * (hw - 0.12), y = -hh + 1.05; TRIM(u - 0.035, u + 0.035, y - 0.05, y + 0.05, 0.008, WM_IRON); TRIM(u - 0.05, u + 0.05, y - 0.075, y - 0.055, 0.03, WM_IRON); TRIM(u - 0.05, u - 0.032, y - 0.06, y + 0.01, 0.03, WM_IRON); TRIM(u + 0.032, u + 0.05, y - 0.06, y + 0.01, 0.03, WM_IRON); continue;
+        }
         for (int k = 0; k < 2; k++) { const double a = -hw + 0.1, z = hw - 0.1, c = k ? 0.02 : -hh + 0.14, d = k ? hh - 0.13 : -0.12;
             TRIM(a, z, c, c + 0.035, 0.01, leaf->mat); TRIM(a, z, d - 0.035, d, 0.01, leaf->mat); TRIM(a, a + 0.035, c + 0.035, d - 0.035, 0.01, leaf->mat); TRIM(z - 0.035, z, c + 0.035, d - 0.035, 0.01, leaf->mat); }
         const double u = -hinge * (hw - 0.07), y = -hh + 1.02;
@@ -89,12 +97,13 @@ static void wo_write_glb(const char *path, const char *kind, double dy, double b
     for (int i = 0; i < g_sc.np; i++) g_sc.p[i].c[1] += dy;
     for (int i = 0; i < g_wo_nspot; i++) g_wo_spot[i].y += dy;
     for (int i = 0; i < g_sc.nl; i++) g_sc.l[i].p.y += dy;
+    for (int i = 0; i < g_sc.nnm; i++) g_sc.nm2[i].p.y += dy;
     free(g_wo_mix); g_wo_mix = NULL; g_wo_nmix = 0;
     for (int i = 0; i < g_sc.nm; i++) if (g_sc.m[i].mat == WM_TERRAIN && (g_wo_mix = malloc((size_t)g_sc.m[i].nv * 20 + 1))) { g_wo_nmix = g_sc.m[i].nv; for (int k = 0; k < g_wo_nmix; k++) memcpy(g_wo_mix + k * 5, g_sc.m[i].v[k].w, 20); break; }
     for (int i = 0; i < g_sc.nm; i++) for (int k = 0; k < g_sc.m[i].nv; k++) g_sc.m[i].v[k].p[1] += (float)dy;
     for (int i = 0; i < g_sc.np; i++) if (g_sc.p[i].flags & WF_HIDE) continue; else if (!(g_sc.p[i].flags & WF_LEAF)) wo_emit(&g_sc.p[i], pr); else used[g_sc.p[i].mat] = 1;
     for (int i = 0; i < WM_N; i++) used[i] |= pr[i].ni > 0;
-    if (g_wo_style) for (int i = 0; i < g_sc.np; i++) if ((g_sc.p[i].flags & WF_LEAF) && !(g_sc.p[i].flags & WF_HIDE)) used[WM_METAL] = 1;
+    const int trim = g_wo_uv ? WM_IRON : WM_METAL; if (g_wo_style || g_wo_uv) for (int i = 0; i < g_sc.np; i++) if ((g_sc.p[i].flags & WF_LEAF) && !(g_sc.p[i].flags & WF_HIDE)) used[trim] = 1;
     for (int i = 0; i < g_sc.nm; i++) used[g_sc.m[i].mat] |= g_sc.m[i].ni > 0;
     for (int i = 0; i < WM_N; i++) id[i] = used[i] ? nid++ : -1;
 #define GROWBOX(q, k, dx, d1, dz) do { const double off[3] = {dx, d1, dz}; for (int v_ = 0; v_ < (q)->nv; v_++) for (int c_ = 0; c_ < 3; c_++) { const double t_ = (q)->v[v_ * (k) + c_] + off[c_]; box[c_] = wo_min(box[c_], t_); box[3 + c_] = wo_max(box[3 + c_], t_); } } while (0)
@@ -102,21 +111,22 @@ static void wo_write_glb(const char *path, const char *kind, double dy, double b
     if (any) { wo_sf(&o.mesh, "{\"name\":\"static\",\"primitives\":["); int f = 1; for (int i = 0; i < WM_N; i++) if (pr[i].ni) { wo_prim(&o, &pr[i], id[i], f); GROWBOX(&pr[i], 6, 0, 0, 0); f = 0; } wo_sf(&o.mesh, "]}"); wo_sf(&node, ",{\"name\":\"static\",\"mesh\":%d}", o.nmesh++); nn++; }
     for (int i = 0; i < g_sc.nm; i++) {
         const WoMesh *m = &g_sc.m[i]; if (!m->ni) continue;
-        WoPrim q = {(float *)0, m->nv, m->color, m->ix, m->ni}; const int k = m->color ? 9 : 6; q.v = wo_alloc((size_t)m->nv * k * 4); for (int v = 0; v < m->nv; v++) { memcpy(q.v + v * k, m->v[v].p, 12); memcpy(q.v + v * k + 3, m->v[v].n, 12); if (k == 9) memcpy(q.v + v * k + 6, m->v[v].c, 12); }
+        WoPrim q = {(float *)0, m->nv, m->color, m->ix, m->ni, NULL}; const int k = m->color ? 9 : 6; q.v = wo_alloc((size_t)m->nv * k * 4); for (int v = 0; v < m->nv; v++) { memcpy(q.v + v * k, m->v[v].p, 12); memcpy(q.v + v * k + 3, m->v[v].n, 12); if (k == 9) memcpy(q.v + v * k + 6, m->v[v].c, 12); }
         wo_sf(&o.mesh, "%s{\"name\":\"%s\",\"primitives\":[", o.nmesh ? "," : "", m->name); wo_prim(&o, &q, id[m->mat], 1); wo_sf(&o.mesh, "]}"); GROWBOX(&q, k, 0, 0, 0); wo_sf(&node, ",{\"name\":\"%s\",\"mesh\":%d,\"extras\":{\"solid\":%s}}", m->name, o.nmesh++, m->solid ? "true" : "false"); nn++;
     }
     for (int i = 0, d = 0; i < g_sc.np; i++) {      /* folhas de porta */
         const WoPart *p = &g_sc.p[i]; if (!(p->flags & WF_LEAF) || (p->flags & WF_HIDE)) continue;
         const int ax = p->h[0] > p->h[2] ? 0 : 6; const double w = ax ? p->h[2] : p->h[0]; WoPart q = *p; const double hx = p->c[0] + p->r[ax] * w * p->k, hy = p->c[1] - p->h[1], hz = p->c[2] + p->r[ax + 2] * w * p->k; q.c[0] -= hx; q.c[1] -= hy; q.c[2] -= hz; for (int k = 0; k < WM_N; k++) one[k].nv = one[k].ni = 0;
-        wo_emit(&q, one); if (g_wo_style) wo_door_trim(&q, ax, (int)p->k, one);
-        wo_sf(&o.mesh, "%s{\"name\":\"door\",\"primitives\":[", o.nmesh ? "," : ""); wo_prim(&o, &one[p->mat], id[p->mat], 1); if (one[WM_METAL].ni && p->mat != WM_METAL) wo_prim(&o, &one[WM_METAL], id[WM_METAL], 0); wo_sf(&o.mesh, "]}"); GROWBOX(&one[p->mat], 6, hx, hy, hz);
+        wo_emit(&q, one); if (g_wo_style || g_wo_uv) wo_door_trim(&q, ax, (int)p->k, one);
+        wo_sf(&o.mesh, "%s{\"name\":\"door\",\"primitives\":[", o.nmesh ? "," : ""); wo_prim(&o, &one[p->mat], id[p->mat], 1); if (one[trim].ni && p->mat != trim) wo_prim(&o, &one[trim], id[trim], 0); wo_sf(&o.mesh, "]}"); GROWBOX(&one[p->mat], 6, hx, hy, hz);
         wo_sf(&node, ",{\"name\":\"door_%d\",\"mesh\":%d,\"translation\":[%.6g,%.6g,%.6g],\"extras\":{\"hinge\":[0,1,0],\"open\":%.4f,\"collision\":{\"shape\":\"box\",\"size\":[%.4g,%.4g,%.4g],\"mass\":25}}}", d++, o.nmesh++, hx, hy, hz, 1.5708 * p->k, ax ? 2 * p->h[0] : 2 * w, 2 * p->h[1], ax ? 2 * w : 2 * p->h[2]); nn++;
     }
     for (int i = 0; i < g_sc.nl; i++) { const WoLight *l = &g_sc.l[i]; wo_sf(&node, ",{\"name\":\"light_%d\",\"translation\":[%.5g,%.5g,%.5g],\"extensions\":{\"KHR_lights_punctual\":{\"light\":%d}}}", i, l->p.x, l->p.y, l->p.z, i); nn++; }      /* lampadas dos comodos */
     /* extras da raiz */
     wo_sf(&ex, "{\"collision\":{\"shape\":\"box\",\"size\":[%.4g,%.4g,%.4g],\"mass\":0},\"world\":{\"kind\":\"%s\",\"spawn\":[%.4g,%.4g,%.4g],\"surfaces\":{", box[3] - box[0], box[4] - box[1], box[5] - box[2], kind, g_sc.spawn.x, g_sc.spawn.y + dy, g_sc.spawn.z);
     { int f = 1; for (int i = 0; i < WM_N; i++) if (used[i]) { int dup = 0; for (int k = 0; k < i; k++) dup |= used[k] && !strcmp(g_wm[k].surface, g_wm[i].surface); if (dup) continue; wo_sf(&ex, "%s\"%s\":%.2f", f ? "" : ",", g_wm[i].surface, g_wm[i].friction); f = 0; } }
-    wo_sf(&ex, "},\"colliders\":["); int f = 1;
+    wo_sf(&ex, "}"); if (g_sc.nnm) { wo_sf(&ex, ",\"spots\":{"); for (int i = 0; i < g_sc.nnm; i++) wo_sf(&ex, "%s\"%s\":[%.5g,%.5g,%.5g]", i ? "," : "", g_sc.nm2[i].name, g_sc.nm2[i].p.x, g_sc.nm2[i].p.y, g_sc.nm2[i].p.z); wo_sf(&ex, "}"); }
+    wo_sf(&ex, ",\"colliders\":["); int f = 1;
     for (int i = 0; i < g_sc.np; i++) {      /* centro, meias medidas, quaternio (x y z w), superficie */
         const WoPart *p = &g_sc.p[i]; if (!(p->flags & WF_SOLID) || (p->flags & (WF_LEAF | WF_DECAL))) continue;
         const double *r = p->r, tr = r[0] + r[4] + r[8]; double w, x, y, z;

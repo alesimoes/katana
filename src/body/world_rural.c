@@ -47,7 +47,7 @@ static void wo_road_grade(int check_river) {
     for (int i = 0; i < g_nrd; i++) y[i] = wo_h(g_rd[i].x, g_rd[i].z);
     for (int i = 0; i < g_nrd; i++) { double a = 0; int k = 0; for (int j = i - 5; j <= i + 5; j++) if (j >= 0 && j < g_nrd) { a += y[j]; k++; } g_rd[i].y = a / k; }
     if (check_river && g_sc.nr) for (int i = 0; i < g_nrd;) {
-        WoRiv q; const double lim = 1.2 + 1.3 * cell; if (wo_river_near(g_rd[i].x, g_rd[i].z, &q) > lim) { i++; continue; }
+        WoRiv q; const double lim = 1.2 + 1.3 * cell + (g_wo_uv ? 2.4 : 0); if (wo_river_near(g_rd[i].x, g_rd[i].z, &q) > lim) { i++; continue; }
         int a = i, b = i; double lv = q.level; while (b + 1 < g_nrd && wo_river_near(g_rd[b + 1].x, g_rd[b + 1].z, &q) <= lim) { b++; lv = wo_max(lv, q.level); }
         a = a > 0 ? a - 1 : 0; b = b < g_nrd - 1 ? b + 1 : b; const double top = wo_max(lv + 1.7, wo_max(g_rd[a].y, g_rd[b].y));
         for (int j = a; j <= b; j++) { const double t = (double)(j - a) / (b - a); g_rd[j].bridge = 1; g_rd[j].y = top; if (j > a && j < b) { g_rd[j].x = wo_lerp(g_rd[a].x, g_rd[b].x, t); g_rd[j].z = wo_lerp(g_rd[a].z, g_rd[b].z, t); } }

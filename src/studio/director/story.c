@@ -14,12 +14,13 @@ static int dr_isspot(const DrProj *p, const char *w, const char **place) {
     for (const StJ *c = p->t[DR_PLACE]->kid; c; c = c->next) { const StJ *o = sj_get(c, "spots"); for (const StJ *q = o ? o->kid : NULL; q; q = q->next) { dr_slug(q->k ? q->k : "", n, sizeof n); if (!strcmp(n, s)) { if (place) *place = c->k; return 1; } } }
     return 0;
 }
+static int dr_isera(const StJ *t);
 static int dr_mapspot(const DrProj *p, const char *w);      /* idem, nos nomes que vem no proprio mapa (ground.c) */
 static void dr_ref(DrProj *p, const char *who, const char *key, const StJ *v, unsigned want) {
     if (!v || v->t != SJ_STR || dr_find(p, v->s, want, NULL)) return;
     if (want & (1u << DR_PLACE) && (dr_isspot(p, v->s, NULL) || dr_mapspot(p, v->s))) return;
     char kinds[100] = ""; size_t n = 0; for (int i = 0; i < DR_NTYPE; i++) if (want >> i & 1) n += (size_t)snprintf(kinds + n, sizeof kinds - n, "%s%s", n ? " or " : "", DR_TYPES[i].name);
-    if (want & DR_M(DR_PLACE)) for (const StJ *c = p->t[DR_PLACE]->kid; c; c = c->next) if (sj_get(c, "real")) { char f[200]; snprintf(f, sizeof f, "assets/%s/%s.glb", c->k, c->k); if (access(dr_path(p, f), F_OK)) { DR_WARN(p, "%s: \"%s\" is not in the project; it will be looked for among the streets and squares of %s once that place is made", who, v->s, c->k); return; } }
+    if (want & DR_M(DR_PLACE)) for (const StJ *c = p->t[DR_PLACE]->kid; c; c = c->next) if (sj_get(c, "real") || dr_isera(c)) { char f[200]; snprintf(f, sizeof f, "assets/%s/%s.glb", c->k, c->k); if (access(dr_path(p, f), F_OK)) { DR_WARN(p, "%s: \"%s\" is not in the project; it will be looked for among the named points of %s once that place is made", who, v->s, c->k); return; } }
     DR_ERR(p, "%s: %s is \"%s\", and there is no %s with that name; %s Or create it", who, key, v->s, kinds, dr_ids(p, want, v->s));
 }
 
