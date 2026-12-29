@@ -20,4 +20,3 @@ static SiPic mv_strip(const SiModel *m, const MvRig *r, const MvClip *c, const M
     }
     free(all.V); free(all.T); free(all.M); free(v); free(n); si_txfree(&tx); return o;
 }
-static int mv_sheet(const SiModel *m, const MvRig *r, const MvClip *c, const MvProp *pr, int np, int frames, double big, double y0, double y1, const char *path) { SiPic o = mv_strip(m, r, c, pr, np, frames, big, y0, y1); const int ok = si_png(path, o.px, o.w, o.h, 3); free(o.px); return ok; }
