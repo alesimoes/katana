@@ -55,7 +55,9 @@ Column {
         font.family: Theme.sans
         font.pixelSize: 13
         color: backend.exportResult.ok ? Theme.fg : Theme.err
-        text: !fx.mine ? "" : backend.exportResult.ok ? "Recurso pronto em " + backend.exportResult.folder : "Não deu para exportar:"
+        text: !fx.mine ? "" : backend.exportResult.ok ? "Recurso pronto em " + backend.exportResult.folder 
+              : (/^written: /m.test(backend.exportResult.text) ? "Os arquivos foram gravados, mas o motor achou defeitos:" : "Não deu para exportar:")
+                + (backend.exportResult.text.match(/^DEFECT: .*$/gm) || []).map((l) => "\n• " + l.slice(8)).join("")
     }
     Rectangle {      // o que o motor conferiu, como ele disse
         visible: fx.mine

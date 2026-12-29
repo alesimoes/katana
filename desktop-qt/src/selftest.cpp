@@ -1385,6 +1385,7 @@ int runStudioTest(Backend &be, QQuickWindow *win, const QString &capDir, const Q
         QQuickItem *b = card ? findItem(card, "studioView3d") : nullptr;
         check(b && b->isVisible(), s + ": botao Ver em 3D");
         if (!b) continue;
+        show(card);      // a miniatura que acabou de chegar pode ter mexido na lista
         c.click(b);
         check(drawn(), s + ": o visualizador desenhou o modelo");
         if (!view()) continue;
@@ -1471,9 +1472,12 @@ int runStudioTest(Backend &be, QQuickWindow *win, const QString &capDir, const Q
     be.newChat();
     waitFor([&] { return be.ready() && cards().isEmpty(); }, 20000);
     check(waitFor([&] { return be.openSession(id); }, 20000), "a conversa gravada abre");
-    check(waitFor([&] { return cards().size() == sets.size(); }, 10000), "reabrir a conversa traz os cartoes de volta");
-    QFile bad(QDir::homePath() + "/ruim.glb");
-    if (bad.open(QIODevice::WriteOnly)) { bad.write("glTF nada"); bad.close(); }
+    int back = 0;
+    for (int i = 0; i < be.messages()->count(); i++) back += be.messages()->get(i)["kind"] == "studio";
+    check(back == sets.size(), QString("reabrir a conversa traz os cartoes de volta (%1)").arg(back));
+    check(waitFor([&] { QQuickItem *k = cardOf(sets.last()), *p = k ? findItem(k, "studioPicture") : nullptr; return p && p->isVisible() && p->height() > 40; }, 60000), "o ultimo cartao aparece com a previa guardada");
+    fprintf(stderr, "  cartoes criados pela lista: %d\n", int(cards().size()));
+    c.grab("76-reaberta.png");
 
     fprintf(stderr, "== %d verificacoes ok, %d falhas\n", g_ok, g_fail);
     printf("%s\n", g_fail == 0 ? "PASSOU" : "FALHOU");
