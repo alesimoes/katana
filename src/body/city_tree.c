@@ -57,7 +57,7 @@ static int city_tree(const StAsk *ask, StGot *got) {
     if (setjmp(g_wo.jb)) { snprintf(got->error, sizeof got->error, "%s", g_wo.err); snprintf(got->next, sizeof got->next, "%s", g_wo.next); wo_mem_end(); memset(&g_sc, 0, sizeof g_sc); return 0; }
     int k = 0; while (k < CT_KINDS && strcmp(N[k], ask->kind)) k++;
     if (k == CT_KINDS) wo_fail("kind: no such plant");
-    wo_scene_begin(ask->seed); g_wo_style = 0; WoRng r = wo_rng(ask->seed, 300 + (uint64_t)k); wo_mesh("bark", WM_BARK, 0, 1); wo_mesh("leaves", WM_LEAF, 1, 0); g_ctk.bark = 0; g_ctk.leaf = 1; g_ctk.k = &g_ctk_kind[k];
+    wo_scene_begin(ask->seed); g_wo_style = 0; g_wo_uv = 0; WoRng r = wo_rng(ask->seed, 300 + (uint64_t)k); wo_mesh("bark", WM_BARK, 0, 1); wo_mesh("leaves", WM_LEAF, 1, 0); g_ctk.bark = 0; g_ctk.leaf = 1; g_ctk.k = &g_ctk_kind[k];
     if (k == CT_PALM) ct_palm(&r);
     else if (k == CT_SHRUB) { g_ctk.c = wo_v(0, 0.35, 0); g_ctk.R = 0.85; for (int i = 0; i < 8; i++) { const double a = i * 2.399963, t = wo_r(&r, 0.15, 0.75); ct_grow(wo_v(cos(a) * 0.05, -0.06, sin(a) * 0.05), wo_norm(wo_v(cos(a) * t, 1, sin(a) * t)), g_ctk_kind[k].trunk * wo_r(&r, 0.7, 1), g_ctk_kind[k].r, 0, &r); } }
     else { const double T = g_ctk_kind[k].trunk; g_ctk.c = wo_v(0, T * (k == CT_PINE ? 0.45 : 0.85), 0); g_ctk.R = k == CT_PINE ? 4.5 : T * 0.72; ct_grow(wo_v(0, -0.25, 0), wo_v(0, 1, 0), T, g_ctk_kind[k].r, 0, &r); }

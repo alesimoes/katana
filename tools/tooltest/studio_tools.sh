@@ -14,7 +14,7 @@ none() { N=$((N+1)); if [ -e "$2" ]; then F=$((F+1)); echo "FAIL $1: $2 should n
 t() { "$K" tool "$1" "$2" 2>/dev/null </dev/null; }
 
 # todas declaradas, cada uma pelo seu modulo
-o=$("$K" module show studio; for m in import finish materials physics audio view gen fivem world city motion vehicle director; do "$K" module show studio_$m; done)
+o=$("$K" module show studio; for m in import finish materials physics audio view gen fivem world city era motion vehicle director; do "$K" module show studio_$m; done)
 for n in Studio StudioParts StudioCompare StudioClusters StudioDisplacement StudioCurves StudioSplats StudioVolume StudioParticles StudioLayers StudioCloth StudioWorld StudioCity StudioMotion StudioCharacter StudioHair StudioLight StudioMechanics StudioTest StudioModel StudioAnimation StudioScene StudioExport StudioMaterial StudioPhysics StudioSound StudioRender StudioGenerate StudioFivem StudioVehicle StudioFinish GameProject GameMission; do has "$n is registered" "$o" "$n"; done
 
 # efeitos fisicos (o arquivo serve de modelo para as outras) e recusas
@@ -63,6 +63,8 @@ has "test: no folder" "$(t StudioTest '{"folder":"nope"}')" "is not a folder"
 # lugares: a colisao, os modelos do usuario e as recusas
 o=$(t StudioWorld '{"kind":"house","seed":3,"px":64,"models":{"bed":"win.glb"},"out":"home.glb"}'); has "world" "$o" "studio part: ok"; file "world file" home.glb; has "world: the user models are named" "$o" "your models:"; has "world: collision is in the file" "$(grep -ac '"colliders":\[' home.glb)" "1"
 has "world: missing model" "$(t StudioWorld '{"kind":"house","models":{"bed":"nope.glb"},"out":"h2.glb"}')" "error:"; none "world: nothing written" h2.glb
+o=$(t StudioEra '{"kind":"cottage","era":"medieval","seed":3,"px":64,"out":"cot.glb"}'); has "era" "$o" "studio part: ok"; file "era file" cot.glb
+has "era: another age" "$(t StudioEra '{"kind":"realm","era":"roman","out":"r1.glb"}')" "error:"; none "era: nothing written" r1.glb; has "era: too small" "$(t StudioEra '{"kind":"realm","size":[50,0,50],"out":"r1.glb"}')" "size"
 has "city: missing map" "$(t StudioCity '{"map":"nope.osm","out":"c1.glb"}')" "error:"; none "city: nothing written" c1.glb
 has "city: wrong op" "$(t StudioCity '{"op":"steal","place":"x","out":"c1"}')" "error: op"; has "city: fetch without a place" "$(t StudioCity '{"op":"fetch","out":"c1"}')" "place is missing"; none "city: no folder" c1
 has "city: no place" "$(t StudioCity '{"out":"c1.glb"}')" "error:"; none "city: nothing written without a place" c1.glb

@@ -50,6 +50,7 @@ tools/worldtest/worldtest
 tools/citytest/citytest
 tools/citytest/citystudio
 tools/citytest/*.inc
+tools/eratest/eratest
 tools/forensictest/forensictest
 tools/forensictest/forensictest-asan
 tools/audittest/audittest
