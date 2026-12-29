@@ -15,7 +15,7 @@ static int ci_poi_type(int t0, int nt) {
     return -1;
 }
 static void ci_pois(void) {
-    memset(&g_cp2, 0, sizeof g_cp2); double la, lo; ci_to_ll(0, 0, &la, &lo); g_cn.brazil = la > -34 && la < 5.3 && lo > -74 && lo < -34.5;
+    memset(&g_cp2, 0, sizeof g_cp2); 
     for (int i = 0; i < g_cm.nnd; i++) { const CiNode *n = &g_cm.nd[i]; if (!n->nt) continue; const int k = ci_poi_type(n->t0, n->nt); const char *nm = ci_tag(n->t0, n->nt, "name"); if (k < 0 || !nm) continue; double x, z; ci_to_m(n->lat, n->lon, &x, &z); if (ci_inbox(x, z, 0)) *WO_PUSH(g_cp2.p, g_cp2.n) = (CiPoi){x, z, i, 0, k, nm}; }
 }
 static double ci_quad_seg(const CiPt *q, CiPt a, CiPt b) {      /* distancia do quadrilatero ao segmento; 0 se tocam */
@@ -52,7 +52,7 @@ static int ci_infill(void) {
     }
     for (int i = 0; i < g_cn.nst; i++) { const CiSt *s = &g_cn.st[i]; for (int k = 0; k + 1 < s->nv; k++) *WO_PUSH(g_ci_keep, g_ci_nkeep) = (CiKeep){{ST_V(s, k)->x, ST_V(s, k)->z}, {ST_V(s, k + 1)->x, ST_V(s, k + 1)->z}, s->hw + (s->cls == CS_RAIL ? 5 : s->cls == CS_MOTOR ? 5 : wo_max(0.3, wo_max(s->sw[0], s->sw[1]) + 0.1)) + (s->bridge ? 2 : 0), i}; }
     for (int i = 0; i < g_cm.nwy; i++) { const CiWay *w = &g_cm.wy[i]; if (!ci_is(w->t0, w->nt, "waterway", "river|stream|canal|drain|ditch")) continue; int n; CiPt *p = ci_line(w, &n); const double m = ci_is(w->t0, w->nt, "waterway", "river|canal") ? 9 : 3.5; for (int k = 0; k + 1 < n; k++) if (ci_inbox(p[k].x, p[k].z, 60)) *WO_PUSH(g_ci_keep, g_ci_nkeep) = (CiKeep){p[k], p[k + 1], m, -1}; wo_free(p); }
-    double lv[256]; int nl = 0; for (int i = 0; i < was && nl < 256; i++) { const double L = ci_len(ci_tag(g_cn.bd[i].t0, g_cn.bd[i].nt, "building:levels"), 0); if (L >= 1) lv[nl++] = L; } qsort(lv, (size_t)nl, sizeof *lv, ci_dcmp); const double tall = nl > 5 ? lv[nl / 2] : 1.5;
+    double lv[256]; int nl = 0; for (int i = 0; i < was && nl < 256; i++) { const double L = ci_len(ci_tag(g_cn.bd[i].t0, g_cn.bd[i].nt, "building:levels"), 0); if (L >= 1) lv[nl++] = L; } qsort(lv, (size_t)nl, sizeof *lv, ci_dcmp); const double tall = nl > 5 ? lv[nl / 2] : g_region->levels;
     for (int pass = 0; pass < 2; pass++) for (int i = 0; i < g_cn.nst; i++) {      /* as ruas mais largas primeiro: a esquina e delas */
         const CiSt *s = &g_cn.st[i]; if (!live[i] || (s->cls <= CS_TERTIARY || s->cls == CS_PED) != !pass) continue;
         for (int sd = 0; sd < 2; sd++) {
@@ -61,15 +61,15 @@ static int ci_infill(void) {
             WoRng r = wo_rng(g_cn.seed ^ (uint64_t)(g_cm.wy[s->way].id * 2 + sd), 120); double at = 0.5, free0 = -1;
             while (at < s->len - 3) {
                 int poi = -1; double pd = 1e18; { const CiAt c = ci_along(s, at + 4); const CiPt f = ci_off(c, sg * line); for (int k = 0; k < g_cp2.n; k++) if (!g_cp2.p[k].used && g_cp2.p[k].node >= 0) { const double dx = g_cp2.p[k].x - f.x, dz = g_cp2.p[k].z - f.z, al = dx * c.ux + dz * c.uz, ac = sg * (dz * c.ux - dx * c.uz); if (fabs(al) < 7 && ac > -4 && ac < 16 && fabs(al) < pd) { pd = fabs(al); poi = k; } } }
-                const int busy = s->cls <= CS_TERTIARY || s->cls == CS_PED, pt = poi >= 0 ? g_cp2.p[poi].type : -1; const double c0 = wo_u(&r); const int col = wo_chance(&r, 0.22), apt = poi < 0 && tall > 3.4 && c0 < 0.6, shop = pt == 0 || (poi < 0 && !apt && c0 > (busy ? 0.5 : 0.93));
-                double w = pt == 2 ? wo_r(&r, 11, 15) : pt == 1 || pt == 3 ? wo_r(&r, 12, 20) : apt ? wo_r(&r, 13, 20) : col ? wo_r(&r, 8, 13) : shop ? wo_r(&r, 6.5, 12) : wo_r(&r, 6, 10.5); double dep = pt >= 1 ? wo_r(&r, 14, 20) : apt ? wo_r(&r, 14, 18) : col ? wo_r(&r, 8, 10.5) : wo_r(&r, 9, 14); if (dep < w && !shop && !apt) dep = wo_max(dep, w * 0.8);
+                const int busy = s->cls <= CS_TERTIARY || s->cls == CS_PED, pt = poi >= 0 ? g_cp2.p[poi].type : -1; const double c0 = wo_u(&r); const int col = wo_chance(&r, g_region->old), apt = poi < 0 && tall > 3.4 && c0 < 0.6, shop = pt == 0 || (poi < 0 && !apt && c0 > (busy ? 0.5 : 0.93));
+                double w = pt == 2 ? wo_r(&r, 11, 15) : pt == 1 || pt == 3 ? wo_r(&r, 12, 20) : apt ? wo_r(&r, 13, 20) : col ? wo_r(&r, g_region->w0 * 1.3, g_region->w1 * 1.25) : shop ? wo_r(&r, 6.5, 12) : wo_r(&r, g_region->w0, g_region->w1); double dep = pt >= 1 ? wo_r(&r, 14, 20) : apt ? wo_r(&r, 14, 18) : col ? wo_r(&r, 8, 10.5) : wo_r(&r, g_region->d0, g_region->d1); if (dep < w && !shop && !apt) dep = wo_max(dep, w * 0.8);
                 const double back = !shop && poi < 0 && !col && !busy && wo_chance(&r, 0.16) ? wo_r(&r, 2.6, 4) : 0; int done = 0;
                 for (int tr = 0; tr < 9 && !done; tr++) {
                     static const double wk[3] = {1, 0.75, 0.55}, dk[3] = {1, 0.75, 0.5}; const double W = wo_max(4.4, w * wk[tr / 3]), D = wo_max(5, dep * dk[tr % 3]); if (at + W > s->len) continue;
                     const CiPt a = ci_off(ci_along(s, at), sg * line), b = ci_off(ci_along(s, at + W), sg * line); const double L = hypot(b.x - a.x, b.z - a.z); if (L < 4) continue; const double ux = (b.x - a.x) / L, uz = (b.z - a.z) / L, nx = -uz * sg, nz = ux * sg;
                     for (double o = back; o < back + 1.1 && !done; o += 0.12) {
                         const CiPt q[4] = {{a.x + nx * o, a.z + nz * o}, {b.x + nx * o, b.z + nz * o}, {b.x + nx * (o + D), b.z + nz * (o + D)}, {a.x + nx * (o + D), a.z + nz * (o + D)}}; if (!ci_lot_ok(q, i, line)) { if (tr % 3 == 2 && o - back < 0.9) continue; if (o - back > 0.3) break; continue; }
-                        const int t0 = g_cm.ntg; char num[24]; const int levels = pt == 2 ? 1 : pt == 1 ? 2 : apt ? (int)wo_clamp(tall + wo_i(&r, -1, 3), 3, 24) : col ? (wo_chance(&r, 0.3) ? 2 : 1) : busy ? (wo_chance(&r, 0.6) ? 2 : wo_i(&r, 1, 3)) : wo_chance(&r, 0.48) ? 2 : 1;
+                        const int t0 = g_cm.ntg; char num[24]; const int levels = pt == 2 ? 1 : pt == 1 ? 2 : apt ? (int)wo_clamp(tall + wo_i(&r, -1, 3), 3, 24) : tall > 1.9 ? (int)wo_clamp(floor(tall + wo_r(&r, -0.6, 1)), 1, 6) : col ? (wo_chance(&r, 0.3) ? 2 : 1) : busy ? (wo_chance(&r, 0.6) ? 2 : wo_i(&r, 1, 3)) : wo_chance(&r, tall - 1) ? 2 : 1;
                         ci_put_tag("building", poi >= 0 ? T[pt] : apt ? "apartments" : shop ? "retail" : "house"); snprintf(num, sizeof num, "%d", levels); ci_put_tag("building:levels", num); if (col && poi < 1) ci_put_tag("katana:look", "colonial"); if (poi >= 0) { ci_put_tag("name", g_cp2.p[poi].name); g_cp2.p[poi].used = 1; }
                         snprintf(num, sizeof num, "%d", (int)(at + W / 2) / 2 * 2 + sd + 10); ci_put_tag("addr:housenumber", num); CiRing R = {0}; CiPt *cp = wo_alloc(4 * sizeof *cp); memcpy(cp, q, sizeof q); R.p = cp; R.n = 4; const int n0 = g_cn.nbd; ci_poly_add(&g_cn.bd, &g_cn.nbd, &R, 1, -(int64_t)(++g_cp2.made), 0, t0, g_cm.ntg - t0); if (g_cn.nbd == n0) { g_cp2.made--; break; }
                         if (free0 >= 0 && at - free0 > 0.6) { const CiPt g0 = ci_off(ci_along(s, free0), sg * line); *WO_PUSH(g_cp2.gap, g_cp2.ngap) = (CiSg){.x0 = g0.x, .z0 = g0.z, .x1 = a.x, .z1 = a.z, .st = i, .hw = line, .cut = sd, .y0 = free0, .y1 = at}; }
@@ -101,7 +101,7 @@ static void ci_spots(WoStr *o, double low) {
         if (s[i].rank != rk) continue;
         int dup = 0; for (int k = 0; k < n && !dup; k++) dup = k != i && s[k].rank < 0 && !strcmp(s[k].n, s[i].n);
         if (dup) continue;
-        for (int k = 0; k < 500; k++) { const double d = 0.45 * sqrt(k), x = s[i].x + d * cos(k * 2.399963), z = s[i].z + d * sin(k * 2.399963); if (!ci_inbox(x, z, -1.5) || ci_f(g_gr.fr, x, z) < 0.35 || ci_edge(x, z, NULL) < 0.4 || ci_f(g_gr.fw, x, z) < 1 || !ci_free(x, z, 0.35)) continue; if (out++) wo_sf(o, ","); ci_put_str(o, s[i].n); wo_sf(o, ":[%.2f,%.2f,%.2f]", x, ci_top(x, z) - low, z); s[i].rank = -1; break; }
+        for (int k = 0; k < 500; k++) { const double d = 0.45 * sqrt(k), x = s[i].x + d * cos(k * 2.399963), z = s[i].z + d * sin(k * 2.399963); if (!ci_inbox(x, z, -1.5) || ci_f(g_cgr.fr, x, z) < 0.35 || ci_edge(x, z, NULL) < 0.4 || ci_f(g_cgr.fw, x, z) < 1 || !ci_free(x, z, 0.35)) continue; if (out++) wo_sf(o, ","); ci_put_str(o, s[i].n); wo_sf(o, ":[%.2f,%.2f,%.2f]", x, ci_top(x, z) - low, z); s[i].rank = -1; break; }
     }
     wo_sf(o, "},"); wo_free(s);
 }

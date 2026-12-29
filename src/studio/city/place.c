@@ -31,28 +31,41 @@ static StJ *cf_ask(const char *url, const char *file, int secs, const char *secr
 }
 
 /* ---- o lugar ---- */
-typedef struct { char name[300], id[40]; double lat, lon, bb[4]; int64_t osm; int rel; } CfPlace;
+typedef struct { char name[300], cc[4]; double lat, lon, bb[4]; int64_t osm; int rel; } CfPlace;
 static void cf_fold(const char *s, char *o, size_t cap) {      /* minusculas sem acento */
     size_t n = 0; for (const unsigned char *p = (const unsigned char *)s; *p && n + 1 < cap; p++) { int c = *p; if (c == 0xC3 && p[1]) { static const char L[] = "aaaaaaaceeeeiiiidnooooo ouuuuy s"; c = L[*++p & 31]; } o[n++] = (char)tolower(c); } o[n] = 0;
 }
-static const char *cf_state(const char *w) {      /* sigla de estado do Brasil -> nome */
-    static const char *const S[] = {"ac", "acre", "al", "alagoas", "ap", "amapa", "am", "amazonas", "ba", "bahia", "ce", "ceara", "df", "distrito federal", "es", "espirito santo", "go", "goias", "ma", "maranhao", "mt", "mato grosso", "ms", "mato grosso do sul", "mg", "minas gerais", "pa", "para", "pb", "paraiba", "pr", "parana", "pe", "pernambuco", "pi", "piaui", "rj", "rio de janeiro", "rn", "rio grande do norte", "rs", "rio grande do sul", "ro", "rondonia", "rr", "roraima", "sc", "santa catarina", "sp", "sao paulo", "se", "sergipe", "to", "tocantins"};
-    for (size_t i = 0; i < sizeof S / sizeof *S; i += 2) if (!strcmp(S[i], w)) return S[i + 1];
-    return w;
+/* a parte pedida aparece neste resultado: no endereco, ou como sigla do estado (ISO 3166-2) ou do pais */
+static int cf_part(const StJ *r, const char *w) {
+    char d[900]; cf_fold(sj_s(r, "display_name", ""), d, sizeof d); if (strlen(w) > 3 && strstr(d, w)) return 1;
+    const StJ *a = sj_get(r, "address"); char k[60]; if (strlen(w) > 3) { cf_fold(sj_s(a, "country", ""), d, sizeof d); return strstr(d, w) != NULL; }
+    for (const StJ *v = a && a->t == SJ_OBJ ? a->kid : NULL; v; v = v->next) { if (v->t != SJ_STR) continue; cf_fold(v->s, k, sizeof k); if (!strcmp(k, w)) return 1; if (!strncmp(v->k, "ISO3166-2", 9)) { const char *h = strchr(k, '-'); if (h && !strcmp(h + 1, w)) return 1; } }
+    return 0;
 }
+static double cf_km(double a, double b, double c, double d) { return hypot((a - c) * 111.2, (b - d) * 111.2 * cos(a * M_PI / 180)); }
+/* um lugar so. Dois lugares diferentes com o mesmo nome e fama parecida: nao escolhe, lista com estado e pais */
 static int cf_find(const char *place, const char *cache, CfPlace *o) {
-    StB u = {0}; char f[1300]; char q[600]; int uf = 0; { const char *c = strrchr(place, ','); char w[80] = ""; if (c) { while (*++c == ' ') ; cf_fold(c, w, sizeof w); } uf = strlen(w) == 2 && strcmp(cf_state(w), w); } snprintf(q, sizeof q, "%s%s", place, uf ? ", Brasil" : "");
-    sb_f(&u, "https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=8&q="); cf_enc(&u, q); snprintf(f, sizeof f, "%s/find-%016llx.json", cache, (unsigned long long)stu_hash(q, strlen(q)));
+    StB u = {0}; char f[1300]; sb_s(&u, "https://nominatim.openstreetmap.org/search?format=jsonv2&addressdetails=1&limit=12&q="); cf_enc(&u, place); snprintf(f, sizeof f, "%s/find-%016llx.json", cache, (unsigned long long)stu_hash(place, strlen(place)));
     StJ *j = cf_ask(u.p, f, 40, NULL, "place search"); free(u.p); if (!j) return 0;
-    /* cada parte do pedido tem de aparecer no endereco do resultado: "Santa Luzia, MG" nao vira a de outro estado ou pais */
-    char want[8][120]; int nw = 0; { char b[600]; snprintf(b, sizeof b, "%s", place); char *sv; for (char *t = strtok_r(b, ",", &sv); t && nw < 8; t = strtok_r(NULL, ",", &sv)) { while (*t == ' ') t++; char w[120]; cf_fold(t, w, sizeof w); size_t n = strlen(w); while (n && w[n - 1] == ' ') w[--n] = 0; if (n) snprintf(want[nw++], 120, "%s", n == 2 && uf ? cf_state(w) : w); } }
-    const StJ *best = NULL; int bs = -1; for (const StJ *r = j->t == SJ_ARR ? j->kid : NULL; r; r = r->next) {
-        char d[900]; cf_fold(sj_s(r, "display_name", ""), d, sizeof d); int hit = 0; for (int i = 0; i < nw; i++) hit += strstr(d, want[i]) != NULL || (i && !strcmp(want[i], "brasil")); if (hit < nw && nw > 1) continue;
-        const char *cat = sj_s(r, "category", ""), *at = sj_s(r, "addresstype", ""); const int s = (!strcmp(cat, "boundary") ? 4 : !strcmp(cat, "place") ? 3 : !strcmp(cat, "highway") ? 2 : 1) * 2 + (!strcmp(at, "city") || !strcmp(at, "town") || !strcmp(at, "municipality") || !strcmp(at, "suburb")); if (s > bs) { bs = s; best = r; }
+    char want[8][120]; int nw = 0; { char b[600]; snprintf(b, sizeof b, "%s", place); char *sv; for (char *t = strtok_r(b, ",", &sv); t && nw < 8; t = strtok_r(NULL, ",", &sv)) { while (*t == ' ') t++; char w[120]; cf_fold(t, w, sizeof w); size_t n = strlen(w); while (n && w[n - 1] == ' ') w[--n] = 0; if (n) snprintf(want[nw++], 120, "%s", w); } }
+    const StJ *c[12]; double sc[12]; int n = 0;
+    for (const StJ *r = j->t == SJ_ARR ? j->kid : NULL; r && n < 12; r = r->next) {
+        int hit = 0; for (int i = 0; i < nw; i++) hit += cf_part(r, want[i]); if (hit < nw) continue;
+        const char *cat = sj_s(r, "category", ""); char nm[300]; cf_fold(sj_s(r, "name", ""), nm, sizeof nm); const int area = !strcmp(cat, "boundary") || !strcmp(cat, "place"); if (!area && strcmp(cat, "highway")) continue;
+        c[n] = r; sc[n++] = sj_d(r, "importance", 0) + (area ? 1 : 0) + (nw && !strcmp(nm, want[0]) ? 0.5 : 0);
     }
-    if (!best) { sj_free(j); remove(f); return cf_fail("write the name with city and state or country, for example \"Savassi, Belo Horizonte, MG\"", "place: \"%.200s\" was not found", place); }
-    memset(o, 0, sizeof *o); snprintf(o->name, sizeof o->name, "%s", sj_s(best, "display_name", place)); o->lat = atof(sj_s(best, "lat", "0")); o->lon = atof(sj_s(best, "lon", "0")); o->osm = (int64_t)sj_d(best, "osm_id", 0); o->rel = !strcmp(sj_s(best, "osm_type", ""), "relation"); snprintf(o->id, sizeof o->id, "%s %lld", sj_s(best, "osm_type", "?"), (long long)o->osm); for (int i = 0; i < 4; i++) { const StJ *v = sj_at(sj_get(best, "boundingbox"), i); o->bb[i] = v && v->t == SJ_STR ? atof(v->s) : i < 2 ? o->lat : o->lon; }
+    int b = -1; for (int i = 0; i < n; i++) if (b < 0 || sc[i] > sc[b]) b = i;
+    if (b < 0) { sj_free(j); remove(f); return cf_fail("write the name with city and state or country, separated by commas", "place: \"%.200s\" was not found", place); }
+    StB l = {0}; int others = 0; const double la = atof(sj_s(c[b], "lat", "0")), lo = atof(sj_s(c[b], "lon", "0"));
+    for (int i = 0; i < n; i++) { if (sc[b] - sc[i] > 0.12) continue; int seen = 0; const double a = atof(sj_s(c[i], "lat", "0")), d = atof(sj_s(c[i], "lon", "0")); if (i != b && cf_km(a, d, la, lo) < 25) continue; for (int k = 0; k < i && !seen; k++) seen = sc[b] - sc[k] <= 0.12 && cf_km(a, d, atof(sj_s(c[k], "lat", "0")), atof(sj_s(c[k], "lon", "0"))) < 25; if (seen) continue; const StJ *ad = sj_get(c[i], "address"); others += i != b; if (l.n < 230) sb_f(&l, "%s%.40s, %.30s, %.20s", l.n ? "; " : "", sj_s(c[i], "name", ""), sj_s(ad, "state", sj_s(ad, "county", "")), sj_s(ad, "country", "")); }
+    if (others) { cf_fail("ask the user which one, and write it with the state and the country", "place: there is more than one: %.270s", l.p); free(l.p); sj_free(j); return 0; }
+    free(l.p); const StJ *q = c[b]; if (strcmp(sj_s(q, "osm_type", ""), "relation")) for (int i = 0; i < n; i++) if (!strcmp(sj_s(c[i], "osm_type", ""), "relation") && cf_km(atof(sj_s(c[i], "lat", "0")), atof(sj_s(c[i], "lon", "0")), la, lo) < 3 && !strcmp(sj_s(c[i], "name", ""), sj_s(q, "name", "?"))) { q = c[i]; break; }      /* a mesma area, com o contorno */
+    memset(o, 0, sizeof *o); snprintf(o->name, sizeof o->name, "%s", sj_s(q, "display_name", place)); snprintf(o->cc, sizeof o->cc, "%.2s", sj_s(sj_get(q, "address"), "country_code", "")); o->lat = la; o->lon = lo; o->osm = (int64_t)sj_d(q, "osm_id", 0); o->rel = !strcmp(sj_s(q, "osm_type", ""), "relation"); for (int i = 0; i < 4; i++) { const StJ *v = sj_at(sj_get(q, "boundingbox"), i); o->bb[i] = v && v->t == SJ_STR ? atof(v->s) : i < 2 ? o->lat : o->lon; }
     sj_free(j); return 1;
+}
+/* pais de um ponto, quando o pedido so traz a posicao */
+static void cf_country(double la, double lo, const char *cache, char cc[4]) {
+    char u[300], f[1300], keep[400]; snprintf(keep, sizeof keep, "%s", g_cf_err); snprintf(u, sizeof u, "https://nominatim.openstreetmap.org/reverse?format=jsonv2&zoom=3&lat=%.2f&lon=%.2f", la, lo); snprintf(f, sizeof f, "%s/country-%.2f-%.2f.json", cache, la, lo); StJ *j = cf_ask(u, f, 40, NULL, "country"); snprintf(cc, 4, "%.2s", sj_s(sj_get(j, "address"), "country_code", "")); sj_free(j); snprintf(g_cf_err, sizeof g_cf_err, "%s", keep);
 }
 static const char *const CF_OVER[] = {"https://overpass-api.de/api/interpreter", "https://overpass.kumi.systems/api/interpreter", "https://maps.mail.ru/osm/tools/overpass/api/interpreter"};
 static int cf_overpass(const char *query, const char *out, const char *what) {
@@ -66,10 +79,19 @@ static int cf_areas(const CfPlace *p, const char *cache, StB *o) {      /* bairr
     snprintf(f, sizeof f, "%s/areas-%lld.json", cache, (long long)p->osm); if (!cf_overpass(q, f, "list of areas")) return 0;
     StJ *j = cf_json(f); typedef struct { const char *n; double la, lo, s; } A; A *a = NULL; int n = 0; for (const StJ *e = sj_get(j, "elements") ? sj_get(j, "elements")->kid : NULL; e; e = e->next) {
         const StJ *t = sj_get(e, "tags"), *c = sj_get(e, "center") ? sj_get(e, "center") : e; const char *nm = sj_s(t, "name", ""), *pl = sj_s(t, "place", ""); if (!nm[0]) continue; int dup = 0; for (int i = 0; i < n; i++) dup |= !strcmp(a[i].n, nm); if (dup) continue;
-        const double la = sj_d(c, "lat", 0), lo = sj_d(c, "lon", 0), km = hypot((la - p->lat) * 111, (lo - p->lon) * 111 * cos(p->lat * M_PI / 180)); a = realloc(a, (size_t)(n + 1) * sizeof *a); a[n++] = (A){nm, la, lo, (sj_get(t, "wikidata") || sj_get(t, "wikipedia") ? 6 : 0) + (sj_get(t, "population") ? 2 : 0) + (!strcmp(pl, "suburb") ? 2 : !strcmp(pl, "quarter") ? 1 : 0) + (strcasecmp(nm, "Centro") ? 0 : 5) - km * 0.35}; }
+        const double la = sj_d(c, "lat", 0), lo = sj_d(c, "lon", 0), km = hypot((la - p->lat) * 111, (lo - p->lon) * 111 * cos(p->lat * M_PI / 180)); a = realloc(a, (size_t)(n + 1) * sizeof *a); a[n++] = (A){nm, la, lo, (sj_get(t, "wikidata") || sj_get(t, "wikipedia") ? 6 : 0) + (sj_get(t, "population") ? 2 : 0) + (!strcmp(pl, "suburb") ? 2 : !strcmp(pl, "quarter") ? 1 : 0) + (0) - km * 0.35}; }
     for (int i = 1; i < n; i++) for (int k = i; k && a[k].s > a[k - 1].s; k--) { const A t = a[k]; a[k] = a[k - 1]; a[k - 1] = t; }
     for (int i = 0; i < n && i < 60; i++) { sb_f(o, "%s{\"name\":", i ? "," : ""); sj_quote(o, a[i].n); sb_f(o, ",\"center\":[%.6f,%.6f]}", a[i].la, a[i].lo); }
     free(a); sj_free(j); return 1;
+}
+
+/* o lugar, ou o bairro dele quando a busca nao conhece "bairro, cidade" */
+static int cf_where(const char *place, const char *cache, CfPlace *p) {
+    if (cf_find(place, cache, p)) return 1;
+    const char *c = strchr(place, ','); if (!c || strncmp(g_cf_err, "place: \"", 8)) return 0; char city[400], want[300], got[300], one[300]; snprintf(city, sizeof city, "%s", c + 1 + strspn(c + 1, " ")); snprintf(one, sizeof one, "%.*s", (int)(c - place), place); cf_fold(one, want, sizeof want);
+    char keep[400], next[300]; snprintf(keep, sizeof keep, "%s", g_cf_err); snprintf(next, sizeof next, "%s", g_cf_next); CfPlace q; StB a = {0}; int ok = 0; if (!cf_find(city, cache, &q) || !cf_areas(&q, cache, &a)) { free(a.p); return 0; }
+    StB l = {0}; sb_s(&l, "["); if (a.n) sb_add(&l, a.p, a.n); sb_s(&l, "]"); char e[200]; StJ *j = sj_parse(l.p, l.n, e, sizeof e); for (const StJ *k = j ? j->kid : NULL; k && !ok; k = k->next) { cf_fold(sj_s(k, "name", ""), got, sizeof got); if (strcmp(got, want)) continue; const StJ *o = sj_get(k, "center"); *p = q; p->lat = sj_at(o, 0)->n; p->lon = sj_at(o, 1)->n; p->rel = 0; snprintf(p->name, sizeof p->name, "%.100s, %.180s", sj_s(k, "name", ""), q.name); ok = 1; }
+    sj_free(j); free(l.p); free(a.p); if (!ok) { snprintf(g_cf_err, sizeof g_cf_err, "%s", keep); snprintf(g_cf_next, sizeof g_cf_next, "%s", next); } return ok;
 }
 
 /* ---- os arquivos do lugar. box: sul, oeste, norte, leste ---- */

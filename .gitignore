@@ -45,6 +45,8 @@ tools/mathtest/mathtest
 tools/motiontest/motiontest
 tools/worldtest/worldtest
 tools/citytest/citytest
+tools/citytest/citystudio
+tools/citytest/*.inc
 tools/forensictest/forensictest
 tools/forensictest/forensictest-asan
 tools/audittest/audittest

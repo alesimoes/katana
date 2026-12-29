@@ -12,12 +12,14 @@
 #include "city_dem.c"        /* projecao em metros; relevo .hgt e GeoTIFF */
 #include "city_poly.c"       /* poligonos: aneis, triangulos, distancias, retangulos */
 #include "city_net.c"        /* ruas: largura, eixo, cota, pontes; aguas; areas */
+#include "city_region.c"     /* o que muda de pais para pais, em tabela */
 #include "city_ground.c"     /* relevo moldado e o chao recortado em pista, guia, calcada, caminho, agua */
 #include "city_build.c"      /* construcoes no contorno: altura, janelas, fachada */
 #include "city_roof.c"       /* telhados por tipo */
 #include "city_text.c"       /* letras das placas */
 #include "city_street.c"     /* pintura, postes, fios, placas, muros, portoes, arvores */
 #include "city_lots.c"       /* construcoes supostas onde a rua do mapa esta vazia; comercio em pontos; destinos com nome */
+#include "city_foot.c"       /* contornos de um segundo arquivo; cores de fotos */
 #include "city_tree.c"       /* arvores com galhos e folhas, em arquivos proprios */
 #include "city_make.c"       /* pedido, detalhe dentro do teto, conferencia, creditos */
 #ifdef __clang__

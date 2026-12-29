@@ -1,10 +1,10 @@
 /* ---------- body/city_tree.c: arvores com galhos e folhas de verdade ----------
  * Crescimento em niveis: tronco, galhos, ramos, raminhos, folhas uma a uma. Cada arvore e um .glb proprio; a cidade usa poucos exemplares, repetidos por
  * referencia (studio/city/tool.c os entrega como modelos), entao o detalhe entra no arquivo uma vez so. Modelo do usuario sempre vem antes. */
-enum { CT_BROAD, CT_ROUND, CT_PINE, CT_PALM, CT_SHRUB, CT_N };
+enum { CT_BROAD, CT_ROUND, CT_PINE, CT_PALM, CT_SHRUB, CT_KINDS };
 typedef struct { int seg, sides, kids; double from, len, angle, wob, up, thin; } CtLv;      /* kids: filhos por galho deste nivel; from: onde comecam; len: comprimento do filho / o deste; angle: abertura; up: quanto sobe */
 typedef struct { int lv; CtLv l[4]; double trunk, r, leaf, wide, fold; int per; double col[3]; } CtKind;
-static const CtKind g_ct[CT_N] = {
+static const CtKind g_ctk_kind[CT_KINDS] = {
     [CT_BROAD] = {4, {{14, 20, 11, 0.42, 0.78, 0.95, 0.09, 0.12, 0.45}, {10, 12, 8, 0.22, 0.46, 0.85, 0.16, 0.08, 0.3}, {7, 7, 7, 0.15, 0.42, 0.8, 0.22, 0.05, 0.3}, {5, 4, 0, 0, 0, 0, 0.25, -0.02, 0.3}}, 5.0, 0.17, 0.17, 0.46, 0.35, 17, {0.085, 0.2, 0.035}},
     [CT_ROUND] = {4, {{14, 20, 12, 0.5, 0.52, 0.8, 0.05, 0.12, 0.5}, {9, 12, 8, 0.2, 0.46, 0.8, 0.14, 0.12, 0.3}, {6, 7, 7, 0.12, 0.42, 0.8, 0.2, 0.05, 0.3}, {5, 4, 0, 0, 0, 0, 0.22, 0, 0.3}}, 5.6, 0.12, 0.15, 0.52, 0.35, 17, {0.1, 0.23, 0.04}},
     [CT_PINE] = {3, {{26, 18, 74, 0.14, 0.27, 1.45, 0.015, 0.2, 0.08}, {9, 8, 15, 0.12, 0.36, 0.95, 0.05, -0.012, 0.25}, {5, 4, 0, 0, 0, 0, 0.08, 0.02, 0.3}, {0}}, 9.6, 0.15, 0.13, 0.09, 0, 46, {0.03, 0.1, 0.035}},
@@ -28,7 +28,7 @@ static void ct_leaf(WoV p, WoV d, WoV up, double L, double W, double fold, const
     wo_tri(m, a, b, t); wo_tri(m, a, t, e);
 }
 static void ct_grow(WoV p, WoV d, double L, double r0, int lv, WoRng *r) {
-    const CtKind *K = g_ctk.k; const CtLv *q = &K->l[lv]; WoV P[30], D[30]; double R[30]; const int n = q->seg + 1, pine = K == &g_ct[CT_PINE]; const WoV bend = wo_v(wo_r(r, -1, 1), wo_r(r, -0.4, 0.4), wo_r(r, -1, 1));
+    const CtKind *K = g_ctk.k; const CtLv *q = &K->l[lv]; WoV P[30], D[30]; double R[30]; const int n = q->seg + 1, pine = K == &g_ctk_kind[CT_PINE]; const WoV bend = wo_v(wo_r(r, -1, 1), wo_r(r, -0.4, 0.4), wo_r(r, -1, 1));
     for (int i = 0; i < n; i++) { const double t = (double)i / q->seg; P[i] = p; D[i] = d; R[i] = r0 * (1 - t * (1 - q->thin)) * (lv ? 1 : 1 + 0.7 * exp(-t * 22)); d = wo_norm(wo_add(wo_add(d, wo_mul(wo_add(bend, wo_v(wo_r(r, -1, 1), wo_r(r, -1, 1), wo_r(r, -1, 1))), q->wob * 0.6)), wo_v(0, q->up, 0))); p = wo_add(p, wo_mul(d, L / q->seg)); }
     ct_tube(P, R, n, q->sides);
     const double az0 = wo_r(r, 0, 6.28);
@@ -53,13 +53,13 @@ static void ct_palm(WoRng *r) {      /* tronco com aneis e folhas de foliolos */
 }
 /* StMake: kind = broad, round, pine, palm ou shrub. Altura no tamanho proprio da especie: quem coloca ajusta a do lugar */
 static int city_tree(const StAsk *ask, StGot *got) {
-    static const char *const N[CT_N] = {"broad", "round", "pine", "palm", "shrub"}; memset(got, 0, sizeof *got); wo_mem_begin((size_t)600 << 20); g_wo.err[0] = g_wo.next[0] = 0;
+    static const char *const N[CT_KINDS] = {"broad", "round", "pine", "palm", "shrub"}; memset(got, 0, sizeof *got); wo_mem_begin((size_t)600 << 20); g_wo.err[0] = g_wo.next[0] = 0;
     if (setjmp(g_wo.jb)) { snprintf(got->error, sizeof got->error, "%s", g_wo.err); snprintf(got->next, sizeof got->next, "%s", g_wo.next); wo_mem_end(); memset(&g_sc, 0, sizeof g_sc); return 0; }
-    int k = 0; while (k < CT_N && strcmp(N[k], ask->kind)) k++;
-    if (k == CT_N) wo_fail("kind: no such plant");
-    wo_scene_begin(ask->seed); g_wo_style = 0; WoRng r = wo_rng(ask->seed, 300 + (uint64_t)k); wo_mesh("bark", WM_BARK, 0, 1); wo_mesh("leaves", WM_LEAF, 1, 0); g_ctk.bark = 0; g_ctk.leaf = 1; g_ctk.k = &g_ct[k];
+    int k = 0; while (k < CT_KINDS && strcmp(N[k], ask->kind)) k++;
+    if (k == CT_KINDS) wo_fail("kind: no such plant");
+    wo_scene_begin(ask->seed); g_wo_style = 0; WoRng r = wo_rng(ask->seed, 300 + (uint64_t)k); wo_mesh("bark", WM_BARK, 0, 1); wo_mesh("leaves", WM_LEAF, 1, 0); g_ctk.bark = 0; g_ctk.leaf = 1; g_ctk.k = &g_ctk_kind[k];
     if (k == CT_PALM) ct_palm(&r);
-    else if (k == CT_SHRUB) { g_ctk.c = wo_v(0, 0.35, 0); g_ctk.R = 0.85; for (int i = 0; i < 8; i++) { const double a = i * 2.399963, t = wo_r(&r, 0.15, 0.75); ct_grow(wo_v(cos(a) * 0.05, -0.06, sin(a) * 0.05), wo_norm(wo_v(cos(a) * t, 1, sin(a) * t)), g_ct[k].trunk * wo_r(&r, 0.7, 1), g_ct[k].r, 0, &r); } }
-    else { const double T = g_ct[k].trunk; g_ctk.c = wo_v(0, T * (k == CT_PINE ? 0.45 : 0.85), 0); g_ctk.R = k == CT_PINE ? 4.5 : T * 0.72; ct_grow(wo_v(0, -0.25, 0), wo_v(0, 1, 0), T, g_ct[k].r, 0, &r); }
+    else if (k == CT_SHRUB) { g_ctk.c = wo_v(0, 0.35, 0); g_ctk.R = 0.85; for (int i = 0; i < 8; i++) { const double a = i * 2.399963, t = wo_r(&r, 0.15, 0.75); ct_grow(wo_v(cos(a) * 0.05, -0.06, sin(a) * 0.05), wo_norm(wo_v(cos(a) * t, 1, sin(a) * t)), g_ctk_kind[k].trunk * wo_r(&r, 0.7, 1), g_ctk_kind[k].r, 0, &r); } }
+    else { const double T = g_ctk_kind[k].trunk; g_ctk.c = wo_v(0, T * (k == CT_PINE ? 0.45 : 0.85), 0); g_ctk.R = k == CT_PINE ? 4.5 : T * 0.72; ct_grow(wo_v(0, -0.25, 0), wo_v(0, 1, 0), T, g_ctk_kind[k].r, 0, &r); }
     double box[6]; const long n = wo_count_tris(); wo_write_glb(ask->out, "tree", 0, box); snprintf(got->note, sizeof got->note, "%s, %ld triangles, %.1f m", N[k], n, box[4]); wo_mem_end(); memset(&g_sc, 0, sizeof g_sc); return 1;
 }

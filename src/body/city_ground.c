@@ -4,7 +4,7 @@
  * rotatoria e curva de guia resolvem-se sozinhos, sem caso especial. A uniao com canto arredondado e a "round union" de campos de distancia. */
 typedef struct { double x, z, ux, uz, hw; int st, paint, mapped; } CiCr;      /* travessia: centro, sentido da rua */
 typedef struct { double fr, fs, fp, fc, fn, fa, flat, e, ep, y, yp; int st, sp, mr, mp; } CiRd;      /* distancias: pista, calcada, caminho, pista com guia, pista sem guia; fa: pista de asfalto; flat: quanto passou da ponta reta de uma rua; e ep: ate a borda de fora da rua e do caminho; y yp: cotas */
-static struct { int nx, nz, sub; double f; float *fa, *fr, *fs, *fp, *fc, *cb, *fb, *fw, *lv, *tr; short *ld; unsigned char *mr, *mp; WoTer ter; CiCr *cr; int ncr; int *vm, *vi; } g_gr;
+static struct { int nx, nz, sub; double f; float *fa, *fr, *fs, *fp, *fc, *cb, *fb, *fw, *lv, *tr; short *ld; unsigned char *mr, *mp; WoTer ter; CiCr *cr; int ncr; int *vm, *vi; } g_cgr;
 
 static void ci_road(double x, double z, CiRd *o) {
     struct { int st; double d, ux, uz; } c[24]; int n = 0; *o = (CiRd){1e9, 1e9, 1e9, 1e9, 1e9, 1e9, -1e9, 1e9, 1e9, 0, 0, -1, -1, WM_ASPHALT, WM_CONCRETE}; double sy = 0, sw = 0, py = 0, pw = 0, bn = 1e9, bo = 1e9;
@@ -32,7 +32,7 @@ static void ci_road(double x, double z, CiRd *o) {
 }
 /* rebaixo da guia na travessia: 0 na guia, 1 na altura da calcada */
 static double ci_ramp(double x, double z) {
-    double k = 1; for (int i = 0; i < g_gr.ncr; i++) { const CiCr *c = &g_gr.cr[i]; const double dx = x - c->x, dz = z - c->z; if (fabs(dx) > 14 || fabs(dz) > 14) continue; const double u = fabs(dx * c->ux + dz * c->uz), s = fabs(-dx * c->uz + dz * c->ux) - c->hw; if (s > 2.2 || u > 2.2) continue; k = wo_min(k, wo_max(wo_clamp(s / WO_RAMP, 0, 1), wo_smooth(0.9, 2.0, u))); }
+    double k = 1; for (int i = 0; i < g_cgr.ncr; i++) { const CiCr *c = &g_cgr.cr[i]; const double dx = x - c->x, dz = z - c->z; if (fabs(dx) > 14 || fabs(dz) > 14) continue; const double u = fabs(dx * c->ux + dz * c->uz), s = fabs(-dx * c->uz + dz * c->ux) - c->hw; if (s > 2.2 || u > 2.2) continue; k = wo_min(k, wo_max(wo_clamp(s / WO_RAMP, 0, 1), wo_smooth(0.9, 2.0, u))); }
     return k;
 }
 /* travessias: as do mapa, e uma por braco nos cruzamentos de ruas com calcada onde o mapa nao tem nenhuma por perto */
@@ -42,14 +42,14 @@ static void ci_crossings(void) {
         const CiSt *s = &g_cn.st[i]; if (g_cs[s->cls].path || s->bridge || s->cls <= CS_TRUNK) continue;
         for (int k = 0; k < s->nv; k++) {
             const CiV *v = ST_V(s, k); const int vi = g_cn.vi[s->v0 + k];
-            if (!pass) { if (v->node < 0) continue; const CiNode *n = &g_cm.nd[v->node]; if (!ci_is(n->t0, n->nt, "highway", "crossing") && !ci_is(n->t0, n->nt, "crossing", "*")) continue; const CiV *a = ST_V(s, k ? k - 1 : 0), *b = ST_V(s, k + 1 < s->nv ? k + 1 : k); const double l = hypot(b->x - a->x, b->z - a->z) + 1e-9; *WO_PUSH(g_gr.cr, g_gr.ncr) = (CiCr){v->x, v->z, (b->x - a->x) / l, (b->z - a->z) / l, s->hw, i, !ci_is(n->t0, n->nt, "crossing", "unmarked") && !ci_is(n->t0, n->nt, "crossing:markings", "no"), 1}; continue; }
+            if (!pass) { if (v->node < 0) continue; const CiNode *n = &g_cm.nd[v->node]; if (!ci_is(n->t0, n->nt, "highway", "crossing") && !ci_is(n->t0, n->nt, "crossing", "*")) continue; const CiV *a = ST_V(s, k ? k - 1 : 0), *b = ST_V(s, k + 1 < s->nv ? k + 1 : k); const double l = hypot(b->x - a->x, b->z - a->z) + 1e-9; *WO_PUSH(g_cgr.cr, g_cgr.ncr) = (CiCr){v->x, v->z, (b->x - a->x) / l, (b->z - a->z) / l, s->hw, i, !ci_is(n->t0, n->nt, "crossing", "unmarked") && !ci_is(n->t0, n->nt, "crossing:markings", "no"), 1}; continue; }
             if (ar[vi] < 3 || !s->curb || s->round) continue;
             double other = 0; int main_ = s->cls <= CS_TERTIARY, bare = 0; for (int j = 0; j < g_cn.nst; j++) if (j != i && !g_cs[g_cn.st[j].cls].path && g_cn.st[j].cls != CS_SERVICE) for (int m = 0; m < g_cn.st[j].nv; m++) if (g_cn.vi[g_cn.st[j].v0 + m] == vi) { other = wo_max(other, g_cn.st[j].hw); main_ |= g_cn.st[j].cls <= CS_TERTIARY; bare |= !g_cn.st[j].curb; }
             if (other <= 0 || bare) continue;
             for (int dir = -1; dir <= 1; dir += 2) {      /* anda pelo braco ate passar a curva da guia da outra rua */
                 double go = other + 3.6; int m = k; while (m + dir >= 0 && m + dir < s->nv) { const CiV *a = ST_V(s, m), *b = ST_V(s, m + dir); const double l = hypot(b->x - a->x, b->z - a->z); if (go <= l && l > 1e-6) {
-                        const double x = a->x + (b->x - a->x) * go / l, z = a->z + (b->z - a->z) * go / l; int near = 0; for (int c = 0; c < g_gr.ncr; c++) near |= hypot(g_gr.cr[c].x - x, g_gr.cr[c].z - z) < (g_gr.cr[c].mapped ? 22 : 7);
-                        if (!near) *WO_PUSH(g_gr.cr, g_gr.ncr) = (CiCr){x, z, (b->x - a->x) / l, (b->z - a->z) / l, s->hw, i, main_, 0};
+                        const double x = a->x + (b->x - a->x) * go / l, z = a->z + (b->z - a->z) * go / l; int near = 0; for (int c = 0; c < g_cgr.ncr; c++) near |= hypot(g_cgr.cr[c].x - x, g_cgr.cr[c].z - z) < (g_cgr.cr[c].mapped ? 22 : 7);
+                        if (!near) *WO_PUSH(g_cgr.cr, g_cgr.ncr) = (CiCr){x, z, (b->x - a->x) / l, (b->z - a->z) / l, s->hw, i, main_, 0};
                         break; } go -= l; m += dir; }
             }
         }
@@ -59,20 +59,20 @@ static void ci_crossings(void) {
 /* campos e relevo; uma vez por pedido */
 static double *g_ci_base;      /* cota do terreno de cada construcao */
 static void ci_fields(double cell) {
-    memset(&g_gr, 0, sizeof g_gr); g_gr.sub = 2; const int cx = (int)(g_cn.X / cell + 0.5), cz = (int)(g_cn.Z / cell + 0.5); WoTer T = {cx + 1, cz + 1, cell, -g_cn.X / 2, -g_cn.Z / 2, NULL}; T.h = wo_alloc((size_t)T.nx * T.nz * sizeof(double)); g_gr.tr = wo_alloc((size_t)T.nx * T.nz * 4); ci_crossings();
+    memset(&g_cgr, 0, sizeof g_cgr); g_cgr.sub = 2; const int cx = (int)(g_cn.X / cell + 0.5), cz = (int)(g_cn.Z / cell + 0.5); WoTer T = {cx + 1, cz + 1, cell, -g_cn.X / 2, -g_cn.Z / 2, NULL}; T.h = wo_alloc((size_t)T.nx * T.nz * sizeof(double)); g_cgr.tr = wo_alloc((size_t)T.nx * T.nz * 4); ci_crossings();
     for (int j = 0; j < T.nz; j++) for (int i = 0; i < T.nx; i++) {
         const double x = T.ox + i * cell, z = T.oz + j * cell; CiRd r; ci_road(x, z, &r); double lv, h = ci_nat(x, z); const double w = ci_wet(x, z, &lv);
         if (w < 0) h = lv - 0.35 - wo_min(1.8, -w * 0.4); else if (w < 9) h = wo_max(lv + 0.12 + wo_min(w, 2) * 0.12, wo_lerp(lv + 0.2, h, wo_smooth(0, 9, w)));
         const double tp = 1 - wo_smooth(1.0 * cell, 1.0 * cell + 3, r.ep), t = 1 - wo_smooth(1.5 * cell, 1.5 * cell + 7, r.e); if (tp > 0) h = wo_lerp(h, r.yp, tp);
         if (t > 0) h = wo_lerp(h, r.y, t);
-        T.h[(size_t)j * T.nx + i] = h; g_gr.tr[(size_t)j * T.nx + i] = (float)wo_max(t, r.ep < cell * 1.1 ? 1 : 0);
+        T.h[(size_t)j * T.nx + i] = h; g_cgr.tr[(size_t)j * T.nx + i] = (float)wo_max(t, r.ep < cell * 1.1 ? 1 : 0);
     }
-    g_sc.ter = T; g_gr.ter = T;
+    g_sc.ter = T; g_cgr.ter = T;
     /* chao plano sob cada construcao, na cota do meio do contorno dela; perto da rua a rua manda */
     g_ci_base = wo_alloc((size_t)(g_cn.nbd + 1) * sizeof(double));
     for (int i = 0; i < g_cn.nbd; i++) { const CiPoly *q = &g_cn.bd[i]; const int n = q->rs[1]; double *h = wo_alloc((size_t)n * 2 * sizeof *h); for (int k = 0; k < n; k++) { const CiPt a = q->p[k], b = q->p[(k + 1) % n]; h[2 * k] = wo_h(a.x, a.z); h[2 * k + 1] = wo_h((a.x + b.x) / 2, (a.z + b.z) / 2); } qsort(h, (size_t)n * 2, sizeof *h, ci_dcmp); g_ci_base[i] = h[n]; wo_free(h); }
     double *nh = wo_alloc((size_t)T.nx * T.nz * sizeof *nh); memcpy(nh, T.h, (size_t)T.nx * T.nz * sizeof *nh);
-    for (int j = 0; j < T.nz; j++) for (int i = 0; i < T.nx; i++) { const size_t k = (size_t)j * T.nx + i; int b; const double d = ci_edge(T.ox + i * cell, T.oz + j * cell, &b); if (b < 0 || d > 6 + cell) continue; const double w = (1 - wo_smooth(cell * 1.2, cell + 5, d)) * (1 - g_gr.tr[k]); if (w > 0 && ci_wet(T.ox + i * cell, T.oz + j * cell, NULL) > 1) nh[k] = wo_lerp(T.h[k], g_ci_base[b], w); }
+    for (int j = 0; j < T.nz; j++) for (int i = 0; i < T.nx; i++) { const size_t k = (size_t)j * T.nx + i; int b; const double d = ci_edge(T.ox + i * cell, T.oz + j * cell, &b); if (b < 0 || d > 6 + cell) continue; const double w = (1 - wo_smooth(cell * 1.2, cell + 5, d)) * (1 - g_cgr.tr[k]); if (w > 0 && ci_wet(T.ox + i * cell, T.oz + j * cell, NULL) > 1) nh[k] = wo_lerp(T.h[k], g_ci_base[b], w); }
     memcpy(T.h, nh, (size_t)T.nx * T.nz * sizeof *nh); wo_free(nh);
     /* o terreno fica por baixo do tabuleiro das pontes */
     for (int i = 0; i < g_cn.nst; i++) { const CiSt *s = &g_cn.st[i]; if (!s->bridge) continue; double acc = 0; for (int k = 0; k + 1 < s->nv; k++) {
@@ -80,22 +80,22 @@ static void ci_fields(double cell) {
         for (int j = j0; j <= j1; j++) for (int c = i0; c <= i1; c++) { const double x = T.ox + c * cell, z = T.oz + j * cell, t = ((x - a->x) * (b->x - a->x) + (z - a->z) * (b->z - a->z)) / wo_max(l * l, 1e-9); if (t < 0 || t > 1 || fabs((x - a->x) * (b->z - a->z) - (z - a->z) * (b->x - a->x)) > R * l) continue; const double at = acc + t * l, end = wo_min(at, s->len - at); double *h = &T.h[(size_t)j * T.nx + c]; *h = wo_min(*h, wo_lerp(a->y, b->y, t) - 0.03 - wo_clamp((end - cell) * 0.5, 0, 0.9)); }
         acc += l; } }
     /* malha fina */
-    const int S = g_gr.sub, NX = cx * S + 1, NZ = cz * S + 1; const size_t N = (size_t)NX * NZ; g_gr.nx = NX; g_gr.nz = NZ; g_gr.f = cell / S;
-    float **F[] = {&g_gr.fa, &g_gr.fr, &g_gr.fs, &g_gr.fp, &g_gr.fc, &g_gr.cb, &g_gr.fb, &g_gr.fw, &g_gr.lv}; for (int i = 0; i < 9; i++) *F[i] = wo_alloc(N * 4);
-    g_gr.ld = wo_alloc(N * 2); g_gr.mr = wo_alloc(N); g_gr.mp = wo_alloc(N); g_gr.vm = wo_alloc(N * 4); g_gr.vi = wo_alloc(N * 4);
+    const int S = g_cgr.sub, NX = cx * S + 1, NZ = cz * S + 1; const size_t N = (size_t)NX * NZ; g_cgr.nx = NX; g_cgr.nz = NZ; g_cgr.f = cell / S;
+    float **F[] = {&g_cgr.fa, &g_cgr.fr, &g_cgr.fs, &g_cgr.fp, &g_cgr.fc, &g_cgr.cb, &g_cgr.fb, &g_cgr.fw, &g_cgr.lv}; for (int i = 0; i < 9; i++) *F[i] = wo_alloc(N * 4);
+    g_cgr.ld = wo_alloc(N * 2); g_cgr.mr = wo_alloc(N); g_cgr.mp = wo_alloc(N); g_cgr.vm = wo_alloc(N * 4); g_cgr.vi = wo_alloc(N * 4);
     for (int j = 0; j < NZ; j++) for (int i = 0; i < NX; i++) {
-        const size_t k = (size_t)j * NX + i; const double x = T.ox + i * g_gr.f, z = T.oz + j * g_gr.f; CiRd r; ci_road(x, z, &r); double lv; const double w = ci_wet(x, z, &lv);
-        g_gr.fr[k] = (float)r.fr; g_gr.fa[k] = (float)r.fa; g_gr.fs[k] = (float)r.fs; g_gr.fp[k] = (float)r.fp; g_gr.fc[k] = (float)r.fc; g_gr.cb[k] = (float)(WS(WS_CURB) * wo_clamp(r.fn / 3, 0, 1) * (r.e < 6 ? ci_ramp(x, z) : 1) * (r.flat > 0 ? 0 : 1)); g_gr.fb[k] = (float)ci_edge(x, z, NULL); g_gr.fw[k] = (float)wo_max(w, 0.7 - wo_min(r.e, r.ep)); g_gr.lv[k] = (float)lv; g_gr.mr[k] = (unsigned char)r.mr; g_gr.mp[k] = (unsigned char)r.mp; g_gr.ld[k] = -1;
+        const size_t k = (size_t)j * NX + i; const double x = T.ox + i * g_cgr.f, z = T.oz + j * g_cgr.f; CiRd r; ci_road(x, z, &r); double lv; const double w = ci_wet(x, z, &lv);
+        g_cgr.fr[k] = (float)r.fr; g_cgr.fa[k] = (float)r.fa; g_cgr.fs[k] = (float)r.fs; g_cgr.fp[k] = (float)r.fp; g_cgr.fc[k] = (float)r.fc; g_cgr.cb[k] = (float)(WS(WS_CURB) * wo_clamp(r.fn / 3, 0, 1) * (r.e < 6 ? ci_ramp(x, z) : 1) * (r.flat > 0 ? 0 : 1)); g_cgr.fb[k] = (float)ci_edge(x, z, NULL); g_cgr.fw[k] = (float)wo_max(w, 0.7 - wo_min(r.e, r.ep)); g_cgr.lv[k] = (float)lv; g_cgr.mr[k] = (unsigned char)r.mr; g_cgr.mp[k] = (unsigned char)r.mp; g_cgr.ld[k] = -1;
     }
     for (int q = wo_min(g_cn.nld, 32000) - 1; q >= 0; q--) {      /* do maior para o menor: o ultimo a pintar e o que vence */
-        const CiPoly *p = &g_cn.ld[q].q; const int i0 = (int)wo_max(0, floor((p->x0 - T.ox) / g_gr.f)), i1 = (int)wo_min(NX - 1, ceil((p->x1 - T.ox) / g_gr.f)), j0 = (int)wo_max(0, floor((p->z0 - T.oz) / g_gr.f)), j1 = (int)wo_min(NZ - 1, ceil((p->z1 - T.oz) / g_gr.f));
-        for (int j = j0; j <= j1; j++) for (int i = i0; i <= i1; i++) if (ci_in(p, T.ox + i * g_gr.f, T.oz + j * g_gr.f)) g_gr.ld[(size_t)j * NX + i] = (short)q;
+        const CiPoly *p = &g_cn.ld[q].q; const int i0 = (int)wo_max(0, floor((p->x0 - T.ox) / g_cgr.f)), i1 = (int)wo_min(NX - 1, ceil((p->x1 - T.ox) / g_cgr.f)), j0 = (int)wo_max(0, floor((p->z0 - T.oz) / g_cgr.f)), j1 = (int)wo_min(NZ - 1, ceil((p->z1 - T.oz) / g_cgr.f));
+        for (int j = j0; j <= j1; j++) for (int i = i0; i <= i1; i++) if (ci_in(p, T.ox + i * g_cgr.f, T.oz + j * g_cgr.f)) g_cgr.ld[(size_t)j * NX + i] = (short)q;
     }
 }
 /* valor de um campo fino no ponto */
-static double ci_f(const float *f, double x, double z) { const double u = wo_clamp((x - g_gr.ter.ox) / g_gr.f, 0, g_gr.nx - 1.001), v = wo_clamp((z - g_gr.ter.oz) / g_gr.f, 0, g_gr.nz - 1.001); const int i = (int)u, j = (int)v; const double a = u - i, b = v - j; const float *h = f + (size_t)j * g_gr.nx + i; return a >= b ? h[0] + (h[1] - h[0]) * a + (h[g_gr.nx + 1] - h[1]) * b : h[0] + (h[g_gr.nx] - h[0]) * b + (h[g_gr.nx + 1] - h[g_gr.nx]) * a; }
-static double ci_top(double x, double z) { return wo_h(x, z) + (ci_f(g_gr.fr, x, z) >= 0 ? ci_f(g_gr.cb, x, z) : 0); }      /* onde se pisa */
-static int ci_landat(double x, double z) { const int i = (int)((x - g_gr.ter.ox) / g_gr.f + 0.5), j = (int)((z - g_gr.ter.oz) / g_gr.f + 0.5); return i < 0 || j < 0 || i >= g_gr.nx || j >= g_gr.nz ? -1 : g_gr.ld[(size_t)j * g_gr.nx + i]; }
+static double ci_f(const float *f, double x, double z) { const double u = wo_clamp((x - g_cgr.ter.ox) / g_cgr.f, 0, g_cgr.nx - 1.001), v = wo_clamp((z - g_cgr.ter.oz) / g_cgr.f, 0, g_cgr.nz - 1.001); const int i = (int)u, j = (int)v; const double a = u - i, b = v - j; const float *h = f + (size_t)j * g_cgr.nx + i; return a >= b ? h[0] + (h[1] - h[0]) * a + (h[g_cgr.nx + 1] - h[1]) * b : h[0] + (h[g_cgr.nx] - h[0]) * b + (h[g_cgr.nx + 1] - h[g_cgr.nx]) * a; }
+static double ci_top(double x, double z) { return wo_h(x, z) + (ci_f(g_cgr.fr, x, z) >= 0 ? ci_f(g_cgr.cb, x, z) : 0); }      /* onde se pisa */
+static int ci_landat(double x, double z) { const int i = (int)((x - g_cgr.ter.ox) / g_cgr.f + 0.5), j = (int)((z - g_cgr.ter.oz) / g_cgr.f + 0.5); return i < 0 || j < 0 || i >= g_cgr.nx || j >= g_cgr.nz ? -1 : g_cgr.ld[(size_t)j * g_cgr.nx + i]; }
 
 /* ---- malhas por quadra de 128 m: o motor do jogo descarta o que nao ve ---- */
 #define CI_TILE 128.0
@@ -106,7 +106,7 @@ static int ci_mesh(const char *what, int mat, int color, int solid, double x, do
     uint32_t a = h & 8191; for (; g_ci_mh.key[a]; a = (a + 1) & 8191) if (g_ci_mh.key[a] == h) return g_ci_mh.id[a];
     char *nm = wo_alloc(64); snprintf(nm, 64, "%s_%s_%d_%d", what, g_wm[mat].name, tx < 0 ? 0 : tx, tz < 0 ? 0 : tz); wo_mesh(nm, mat, color, solid); g_ci_mh.key[a] = h; return g_ci_mh.id[a] = g_sc.nm - 1;
 }
-static WoV ci_nrm(double x, double z) { const double e = g_gr.ter.cell; return wo_norm(wo_v(wo_h(x - e, z) - wo_h(x + e, z), 2 * e, wo_h(x, z - e) - wo_h(x, z + e))); }
+static WoV ci_nrm(double x, double z) { const double e = g_cgr.ter.cell; return wo_norm(wo_v(wo_h(x - e, z) - wo_h(x + e, z), 2 * e, wo_h(x, z - e) - wo_h(x, z + e))); }
 static void ci_quad(int m, WoV a, WoV b, WoV c, WoV d, const double *col) {      /* anti-horario visto de fora */
     WoV n = wo_cross(wo_sub(b, a), wo_sub(d, a)); if (wo_len(n) < 1e-9) n = wo_cross(wo_sub(c, b), wo_sub(d, b));
     if (wo_len(n) < 1e-7) return;
@@ -133,17 +133,17 @@ static void ci_lay(const CiFp *p, const CiTri *T, const char *what, int mat) {  
     if (p->n < 3) return;
     const double cx = (T->x[0] + T->x[1] + T->x[2]) / 3, cz = (T->z[0] + T->z[1] + T->z[2]) / 3; const int tint = mat == WM_GRASS || mat == WM_SOIL, m = ci_mesh(what, mat, tint, 1, cx, cz); int id[16];
     for (int i = 0; i < p->n; i++) {
-        const int corner = p->a[i] == 0 && p->b[i] == 0 ? 0 : p->a[i] == 1 ? 1 : p->b[i] == 1 ? 2 : -1; if (corner >= 0 && g_gr.vm[T->k[corner]] == m * 2 + 1 + T->raise) { id[i] = g_gr.vi[T->k[corner]]; continue; }
+        const int corner = p->a[i] == 0 && p->b[i] == 0 ? 0 : p->a[i] == 1 ? 1 : p->b[i] == 1 ? 2 : -1; if (corner >= 0 && g_cgr.vm[T->k[corner]] == m * 2 + 1 + T->raise) { id[i] = g_cgr.vi[T->k[corner]]; continue; }
         const double x = ci_fv(p, i, T->x), z = ci_fv(p, i, T->z), y = wo_h(x, z) + (T->raise ? ci_fv(p, i, T->cb) : 0); double c[3]; if (tint) { c[0] = c[1] = c[2] = ci_noise(x, z); c[0] *= 1.0; c[2] *= 0.96; }
-        id[i] = wo_vtx(&g_sc.m[m], wo_v(x, y, z), ci_nrm(x, z), tint ? c : NULL); if (corner >= 0) { g_gr.vm[T->k[corner]] = m * 2 + 1 + T->raise; g_gr.vi[T->k[corner]] = id[i]; }
+        id[i] = wo_vtx(&g_sc.m[m], wo_v(x, y, z), ci_nrm(x, z), tint ? c : NULL); if (corner >= 0) { g_cgr.vm[T->k[corner]] = m * 2 + 1 + T->raise; g_cgr.vi[T->k[corner]] = id[i]; }
     }
     for (int i = 2; i < p->n; i++) { const double ax = p->a[i - 1] - p->a[0], az = p->b[i - 1] - p->b[0], bx = p->a[i] - p->a[0], bz = p->b[i] - p->b[0]; if (fabs(ax * bz - az * bx) < 1e-7) continue; wo_tri(&g_sc.m[m], id[0], id[i], id[i - 1]); }
 }
 static void ci_cut_tri(CiTri *T, int whole) {
-#define G(f) {g_gr.f[T->k[0]], g_gr.f[T->k[1]], g_gr.f[T->k[2]]}
+#define G(f) {g_cgr.f[T->k[0]], g_cgr.f[T->k[1]], g_cgr.f[T->k[2]]}
     const double fr[3] = G(fr), fs[3] = G(fs), fp[3] = G(fp), fc[3] = G(fc), fb[3] = G(fb), cb[3] = G(cb); memcpy(T->fr, fr, sizeof fr); memcpy(T->cb, cb, sizeof cb);
     CiFp all = {3, {0, 1, 0}, {0, 0, 1}}, in, out, q; int m = 0; for (int i = 1; i < 3; i++) if (fr[i] < fr[m]) m = i;
-    ci_split(&all, fr, 0, &in, &out); T->raise = 0; { const double fa[3] = G(fa); CiFp as, ot; const double top = wo_max(cb[0], wo_max(cb[1], cb[2])); if (!whole && top > 0.05 && in.n > 2) { CiFp mid, gut; ci_split(&in, fr, -0.34, &mid, &gut); ci_lay(&gut, T, "gutter", WM_CONCRETE); in = mid; } if (g_gr.mr[T->k[m]] == WM_ASPHALT) as = in, ot.n = 0; else ci_split(&in, fa, 0, &as, &ot); ci_lay(&as, T, "road", WM_ASPHALT); ci_lay(&ot, T, "road", g_gr.mr[T->k[m]]); } if (out.n < 3) return;
+    ci_split(&all, fr, 0, &in, &out); T->raise = 0; { const double fa[3] = G(fa); CiFp as, ot; const double top = wo_max(cb[0], wo_max(cb[1], cb[2])); if (!whole && top > 0.05 && in.n > 2) { CiFp mid, gut; ci_split(&in, fr, -0.34, &mid, &gut); ci_lay(&gut, T, "gutter", WM_CONCRETE); in = mid; } if (g_cgr.mr[T->k[m]] == WM_ASPHALT) as = in, ot.n = 0; else ci_split(&in, fa, 0, &as, &ot); ci_lay(&as, T, "road", WM_ASPHALT); ci_lay(&ot, T, "road", g_cgr.mr[T->k[m]]); } if (out.n < 3) return;
     T->raise = 1;
     if (!whole) for (int i = 0; i < out.n; i++) {      /* espelho da guia: onde o pedaco de fora encosta na pista */
         const int j = (i + 1) % out.n; if (fabs(ci_fv(&out, i, fr)) > 1e-6 || fabs(ci_fv(&out, j, fr)) > 1e-6) continue;
@@ -154,12 +154,12 @@ static void ci_cut_tri(CiTri *T, int whole) {
     ci_split(&out, fc, WS(WS_CURB), &in, &q); ci_lay(&in, T, "curb", WM_CURB); out = q; if (out.n < 3) return;
     ci_split(&out, fs, 0, &in, &q); ci_lay(&in, T, "sidewalk", WM_PAVER); out = q; if (out.n < 3) return;
     m = 0; for (int i = 1; i < 3; i++) if (fp[i] < fp[m]) m = i;
-    ci_split(&out, fp, 0, &in, &q); ci_lay(&in, T, "path", g_gr.mp[T->k[m]]); out = q; if (out.n < 3) return;
-    int ids[3], n = 0; for (int i = 0; i < 3; i++) { const int l = g_gr.ld[T->k[i]]; int dup = l < 0; for (int j = 0; j < n; j++) dup |= ids[j] == l; if (!dup) ids[n++] = l; }
+    ci_split(&out, fp, 0, &in, &q); ci_lay(&in, T, "path", g_cgr.mp[T->k[m]]); out = q; if (out.n < 3) return;
+    int ids[3], n = 0; for (int i = 0; i < 3; i++) { const int l = g_cgr.ld[T->k[i]]; int dup = l < 0; for (int j = 0; j < n; j++) dup |= ids[j] == l; if (!dup) ids[n++] = l; }
     for (int i = 1; i < n; i++) for (int j = i; j && ids[j] < ids[j - 1]; j--) { const int t = ids[j]; ids[j] = ids[j - 1]; ids[j - 1] = t; }
     for (int i = 0; i < n && out.n > 2; i++) {
         const CiLand *l = &g_cn.ld[ids[i]]; if (l->kind == CL_ZONE) continue;
-        double d[3]; int in3 = 1; for (int k = 0; k < 3; k++) in3 &= g_gr.ld[T->k[k]] == ids[i];
+        double d[3]; int in3 = 1; for (int k = 0; k < 3; k++) in3 &= g_cgr.ld[T->k[k]] == ids[i];
         if (in3) d[0] = d[1] = d[2] = -1; else for (int k = 0; k < 3; k++) d[k] = ci_sdf(&l->q, T->x[k], T->z[k]);
         ci_split(&out, d, 0, &in, &q); ci_lay(&in, T, l->what, l->mat); out = q;
     }
@@ -170,22 +170,22 @@ static void ci_cut_tri(CiTri *T, int whole) {
 #undef G
 }
 static void ci_ground(void) {
-    const int S = g_gr.sub, NX = g_gr.nx; const double f = g_gr.f; memset(g_gr.vm, 0, (size_t)NX * g_gr.nz * 4);
-    for (int j = 0; j + 1 < g_gr.ter.nz; j++) for (int i = 0; i + 1 < g_gr.ter.nx; i++) {
+    const int S = g_cgr.sub, NX = g_cgr.nx; const double f = g_cgr.f; memset(g_cgr.vm, 0, (size_t)NX * g_cgr.nz * 4);
+    for (int j = 0; j + 1 < g_cgr.ter.nz; j++) for (int i = 0; i + 1 < g_cgr.ter.nx; i++) {
         /* quadro inteiro se nada muda dentro dele: mesma faixa de cada campo e nenhuma borda por perto */
         const size_t k0 = (size_t)j * S * NX + (size_t)i * S; int same = 1; const double tol = 1.5 * f;
-        for (int b = 0; b <= S && same; b++) for (int a = 0; a <= S && same; a++) { const size_t k = k0 + (size_t)b * NX + a; same = fabs(g_gr.fr[k]) > tol && (g_gr.fr[k] > 0 || fabs(g_gr.fa[k]) > tol) && (g_gr.fr[k] < 0 || (fabs(g_gr.fs[k]) > tol && (g_gr.fs[k] < 0 || (fabs(g_gr.fp[k]) > tol && fabs(g_gr.fb[k] - 0.9f) > tol)))) && (g_gr.fr[k] < 0) == (g_gr.fr[k0] < 0) && (g_gr.fs[k] < 0) == (g_gr.fs[k0] < 0) && (g_gr.fp[k] < 0) == (g_gr.fp[k0] < 0) && (g_gr.fb[k] < 0.9f) == (g_gr.fb[k0] < 0.9f) && g_gr.ld[k] == g_gr.ld[k0] && g_gr.mr[k] == g_gr.mr[k0] && fabsf(g_gr.cb[k] - g_gr.cb[k0]) < 1e-6f; }
+        for (int b = 0; b <= S && same; b++) for (int a = 0; a <= S && same; a++) { const size_t k = k0 + (size_t)b * NX + a; same = fabs(g_cgr.fr[k]) > tol && (g_cgr.fr[k] > 0 || fabs(g_cgr.fa[k]) > tol) && (g_cgr.fr[k] < 0 || (fabs(g_cgr.fs[k]) > tol && (g_cgr.fs[k] < 0 || (fabs(g_cgr.fp[k]) > tol && fabs(g_cgr.fb[k] - 0.9f) > tol)))) && (g_cgr.fr[k] < 0) == (g_cgr.fr[k0] < 0) && (g_cgr.fs[k] < 0) == (g_cgr.fs[k0] < 0) && (g_cgr.fp[k] < 0) == (g_cgr.fp[k0] < 0) && (g_cgr.fb[k] < 0.9f) == (g_cgr.fb[k0] < 0.9f) && g_cgr.ld[k] == g_cgr.ld[k0] && g_cgr.mr[k] == g_cgr.mr[k0] && fabsf(g_cgr.cb[k] - g_cgr.cb[k0]) < 1e-6f; }
         const int step = same ? S : 1;
         for (int b = 0; b < S; b += step) for (int a = 0; a < S; a += step) {
             const int gi = i * S + a, gj = j * S + b, c[4][2] = {{gi, gj}, {gi + step, gj}, {gi + step, gj + step}, {gi, gj + step}};
-            for (int h = 0; h < 2; h++) { CiTri T; const int w[3] = {0, h ? 2 : 1, h ? 3 : 2}; for (int q = 0; q < 3; q++) { T.x[q] = g_gr.ter.ox + c[w[q]][0] * f; T.z[q] = g_gr.ter.oz + c[w[q]][1] * f; T.k[q] = (size_t)c[w[q]][1] * NX + c[w[q]][0]; } ci_cut_tri(&T, same); }
+            for (int h = 0; h < 2; h++) { CiTri T; const int w[3] = {0, h ? 2 : 1, h ? 3 : 2}; for (int q = 0; q < 3; q++) { T.x[q] = g_cgr.ter.ox + c[w[q]][0] * f; T.z[q] = g_cgr.ter.oz + c[w[q]][1] * f; T.k[q] = (size_t)c[w[q]][1] * NX + c[w[q]][0]; } ci_cut_tri(&T, same); }
         }
     }
     /* espelho d'agua: passa 1 m por baixo da margem, e quem desenha a beira e o relevo */
-    for (int j = 0; j + 1 < g_gr.nz; j++) for (int i = 0; i + 1 < NX; i++) {
-        const int c[4][2] = {{i, j}, {i + 1, j}, {i + 1, j + 1}, {i, j + 1}}; const size_t k0 = (size_t)j * NX + i; if (g_gr.fw[k0] > 1 && g_gr.fw[k0 + 1] > 1 && g_gr.fw[k0 + NX] > 1 && g_gr.fw[k0 + NX + 1] > 1) continue;
+    for (int j = 0; j + 1 < g_cgr.nz; j++) for (int i = 0; i + 1 < NX; i++) {
+        const int c[4][2] = {{i, j}, {i + 1, j}, {i + 1, j + 1}, {i, j + 1}}; const size_t k0 = (size_t)j * NX + i; if (g_cgr.fw[k0] > 1 && g_cgr.fw[k0 + 1] > 1 && g_cgr.fw[k0 + NX] > 1 && g_cgr.fw[k0 + NX + 1] > 1) continue;
         for (int h = 0; h < 2; h++) {
-            const int w[3] = {0, h ? 2 : 1, h ? 3 : 2}; double x[3], z[3], fw[3], lv[3]; for (int q = 0; q < 3; q++) { const size_t k = (size_t)c[w[q]][1] * NX + c[w[q]][0]; x[q] = g_gr.ter.ox + c[w[q]][0] * f; z[q] = g_gr.ter.oz + c[w[q]][1] * f; fw[q] = g_gr.fw[k]; lv[q] = g_gr.lv[k]; }
+            const int w[3] = {0, h ? 2 : 1, h ? 3 : 2}; double x[3], z[3], fw[3], lv[3]; for (int q = 0; q < 3; q++) { const size_t k = (size_t)c[w[q]][1] * NX + c[w[q]][0]; x[q] = g_cgr.ter.ox + c[w[q]][0] * f; z[q] = g_cgr.ter.oz + c[w[q]][1] * f; fw[q] = g_cgr.fw[k]; lv[q] = g_cgr.lv[k]; }
             CiFp all = {3, {0, 1, 0}, {0, 0, 1}}, in, out; ci_split(&all, fw, 1.0, &in, &out); if (in.n < 3) continue;
             const int m = ci_mesh("water", WM_WATER, 0, 0, x[0], z[0]); int id[16]; for (int q = 0; q < in.n; q++) id[q] = wo_vtx(&g_sc.m[m], wo_v(ci_fv(&in, q, x), ci_fv(&in, q, lv), ci_fv(&in, q, z)), wo_v(0, 1, 0), NULL);
             for (int q = 2; q < in.n; q++) { const double ax = in.a[q - 1] - in.a[0], az = in.b[q - 1] - in.b[0], bx = in.a[q] - in.a[0], bz = in.b[q] - in.b[0]; if (fabs(ax * bz - az * bx) > 1e-7) wo_tri(&g_sc.m[m], id[0], id[q], id[q - 1]); }
