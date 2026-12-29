@@ -65,20 +65,21 @@ static void hp_bald(HbImg *im, const HbObj *o) {
 }
 /* texture: lado maximo das imagens; max: teto de triangulos */
 /* a pele que passou para fora do pano entra de volta. seen: face da pele que fica; amostra vertices e centros de face, porque o pano pode cortar so o meio dela */
+#define HP_GAP .004
 typedef struct { BdV a, e1, e2; int next; } HpTri;
-static int hp_out(const HpTri *T, const int *row, BdV p, BdV n, double *deep) {      /* pano ate 12 mm para dentro e nenhum para fora: a pele aparece */
-    double in = 9; const int y = (int)floor(p.y * 100 + 50);
+static int hp_out(const HpTri *T, const int *row, BdV p, BdV n, double *deep) {      /* pano ate 12 mm para dentro e nenhum para fora: a pele aparece. Rente por baixo tambem conta: a subdivisao arredonda o pano e a pele furaria */
+    double in = 9, out = 9; const int y = (int)floor(p.y * 100 + 50);
     for (int r = y - 3; r <= y + 3; r++) if (r >= 0 && r < 350) for (int i = row[r]; i >= 0; i = T[i].next) {
         const BdV h = bv_cross(n, T[i].e2), s = bv_sub(p, T[i].a); const double d = bv_dot(T[i].e1, h); if (fabs(d) < 1e-12) continue; const double u = bv_dot(s, h) / d; if (u < 0 || u > 1) continue;
-        const BdV k = bv_cross(s, T[i].e1); const double v = bv_dot(n, k) / d; if (v < 0 || u + v > 1) continue; const double t = bv_dot(T[i].e2, k) / d; if (t > 0 && t < .03) return 0; if (t <= 0 && -t < .012) in = fmin(in, -t); }
-    *deep = in; return in < 1;
+        const BdV k = bv_cross(s, T[i].e1); const double v = bv_dot(n, k) / d; if (v < 0 || u + v > 1) continue; const double t = bv_dot(T[i].e2, k) / d; if (t > 0 && t < .03) out = fmin(out, t); if (t <= 0 && -t < .012) in = fmin(in, -t); }
+    if (out < 1) { *deep = -out; return out < HP_GAP; } *deep = in; return in < 1;
 }
 static void hp_tuck(const HbObj *o, BdV *p, const char *seen, const HpTri *T, const int *row) {
     double *by = BD_NEW(double, o->n);
     for (int it = 0; it < 4; it++) {
         BdV *n = hm_normals(o, p); int hit = 0; double d; memset(by, 0, sizeof(double) * (size_t)o->n);
-        for (int f = 0; f < o->nf; f++) if (seen[f] && o->on[f]) { const int *v = o->f + 4 * f, k = v[3] >= 0 ? 4 : 3; BdV c = bv(0, 0, 0), m = c; for (int e = 0; e < k; e++) { c = bv_add(c, bv_mul(p[v[e]], 1. / k)); m = bv_add(m, n[v[e]]); if (hp_out(T, row, p[v[e]], n[v[e]], &d)) { by[v[e]] = fmax(by[v[e]], d + .0015); hit++; } }
-            if (hp_out(T, row, c, bv_norm(m), &d)) { hit++; for (int e = 0; e < k; e++) by[v[e]] = fmax(by[v[e]], .7 * d + .0015); } }
+        for (int f = 0; f < o->nf; f++) if (seen[f] && o->on[f]) { const int *v = o->f + 4 * f, k = v[3] >= 0 ? 4 : 3; BdV c = bv(0, 0, 0), m = c; for (int e = 0; e < k; e++) { c = bv_add(c, bv_mul(p[v[e]], 1. / k)); m = bv_add(m, n[v[e]]); if (hp_out(T, row, p[v[e]], n[v[e]], &d)) { by[v[e]] = fmax(by[v[e]], d + HP_GAP); hit++; } }
+            if (hp_out(T, row, c, bv_norm(m), &d)) { hit++; for (int e = 0; e < k; e++) by[v[e]] = fmax(by[v[e]], .7 * d + HP_GAP); } }
         for (int i = 0; i < o->n; i++) if (by[i] > 0) p[i] = bv_mad(p[i], n[i], -by[i]); bd_free(n); if (!hit) break;
     }
     bd_free(by);
@@ -108,7 +109,7 @@ static BdGlb *hp_person(HwAsk *q, uint32_t seed, long max, int texture, int guid
         snprintf(path, sizeof path, "%s/%s/%s/%s.mhclo", g_hb.pack, P[i].dir, P[i].id, P[i].id); HbFit *f = F[i] = hb_fit(path, nv); char op[1600]; snprintf(op, sizeof op, "%s/%s/%s/%s", g_hb.pack, P[i].dir, P[i].id, f->obj); HbObj *o = O[i] = hb_obj(op, NULL, NULL); if (o->n != f->n) bd_fail(g_hb_fix, "%s and its mesh do not match", path);
         BdV *v = V[i] = BD_NEW(BdV, o->n); hb_place(f, h->p, v, 0); keep[i] = BD_NEW(char, o->nf); memset(keep[i], 1, (size_t)o->nf); const int shoe = !strncmp(P[i].id, "shoes", 5), one = halves > 1 && P[i].use[0] + P[i].use[1] == 1; if (!strcmp(P[i].dir, "teeth")) for (int k = 0; k < o->n; k++) { v[k].x *= .90; v[k].z -= .0016; v[k].y -= .0032; }      /* os dentes do pacote ficam altos, e a gengiva furava a bochecha */
         if (one) { int *isl, ni = hc_panels(o, &isl); char *lo = hc_lower(o, v, isl, ni, split, !strcmp(P[i].id, hc_g("jacket")->asset)); for (int k = 0; k < o->nf; k++) keep[i][k] = P[i].use[1] ? lo[isl[k]] : !lo[isl[k]]; bd_free(isl); bd_free(lo); }      /* so metade deste conjunto e usada */
-        for (int k = 0; k < nv; k++) if (f->hide[k]) { const double y = h->p[k].y; if (one && (P[i].use[1] ? y > split + .10 : y < split)) continue; if (shoe && bare && y > ankle + .01) continue; hide[k] = 1; }      /* a pele que a outra metade cobria volta */
+        for (int k = 0; k < nv; k++) if (f->hide[k]) { const double y = h->p[k].y; if (one && (P[i].use[1] ? y > split + .10 || fabs(h->p[k].x) > .33 * split : y < split)) continue; if (shoe && bare && y > ankle + .01) continue; hide[k] = 1; }      /* a pele que a outra metade cobria volta; a mao aberta ao lado do corpo desce ate a altura do quadril */
         if (!strcmp(P[i].dir, "clothes") && !shoe) for (int k = 0; k < o->nf; k++) if (keep[i][k]) for (int e = 0; e < 4; e++) if (o->f[4 * k + e] >= 0) { const BdV p = v[o->f[4 * k + e]]; if (p.x) hem[p.x < 0] = fmin(hem[p.x < 0], p.y); }
     }
     for (int i = 0; i < np; i++) if (!strncmp(P[i].id, "shoes", 5)) for (int k = 0; k < O[i]->nf; k++) for (int e = 0; e < 4; e++) if (O[i]->f[4 * k + e] >= 0) { const BdV p = V[i][O[i]->f[4 * k + e]]; if ((bare && p.y > ankle + .035) || p.y > hem[p.x < 0] + .02) keep[i][k] = 0; }      /* a meia do pacote: para no tornozelo, ou some acima da barra da calca, para nao furar o pano */
@@ -125,7 +126,7 @@ static BdGlb *hp_person(HwAsk *q, uint32_t seed, long max, int texture, int guid
           HbObj c = *h->base; char *kb = BD_NEW(char, c.nf); double *dn = BD_NEW(double, 2 * nv); for (int v = 0; v < nv; v++) dn[2 * v] = hp_beard(c.p[v], dn + 2 * v + 1); for (int f = 0; f < c.nf; f++) { double m = 0; for (int e = 0; e < 4; e++) if (c.f[4 * f + e] >= 0) m = fmax(m, dn[2 * c.f[4 * f + e]]); kb[f] = kp[f] && m > .01; } c.uv = dn; c.fu = c.f; c.nuv = nv;
           M[nm] = hm_build("beard", &c, h->p, kb, NULL, j4, w4, key); if (M[nm]->nt) M[nm++]->matbase = hp_mat(g, "beard", .8, -1, -1, -1, 0); } }
     for (int i = 0; i < np; i++) {
-        const char *d = P[i].dir; const int cl = !strcmp(d, "clothes"), eye = !strcmp(d, "eyes"), too = !strcmp(d, "teeth"), hr = !cl && !eye && !too, shoe = cl && !strncmp(P[i].id, "shoes", 5); int *j4; double *w4; hm_follow(F[i], J, W, nb, &j4, &w4); BdV *kd[HU_NK] = {0}; HbObj *o = O[i];
+        const char *d = P[i].dir; const int cl = !strcmp(d, "clothes"), eye = !strcmp(d, "eyes"), too = !strcmp(d, "teeth"), hr = !cl && !eye && !too, shoe = cl && !strncmp(P[i].id, "shoes", 5); int *j4; double *w4; hm_follow(F[i], J, W, nb, &j4, &w4); BdV *kd[HU_NK] = {0}; HbObj *o = O[i]; if (cl && !shoe) hm_ease(o, nb, j4, w4);
         if (hr) for (int k = 0; k < HU_NK; k++) { kd[k] = BD_NEW(BdV, o->n); hb_place(F[i], key[k], kd[k], 1); }
         if (too) { double *w = hp_jaw(o, V[i]), zm = -9; BdV *x = kd[HU_JAW] = BD_NEW(BdV, o->n); hb_place(F[i], key[HU_JAW], x, 1); for (int k = 0; k < o->n; k++) zm = fmax(zm, V[i][k].z); for (int k = 0; k < o->n; k++) x[k] = bv(-.16 * V[i][k].x * w[k] * bd_clamp((zm - V[i][k].z) / .012, 0, 1), x[k].y * w[k] * .85, x[k].z * w[k] * .9); }      /* a bochecha estica por cima dos molares */
         char mt[1600]; if (eye) { char e[24]; hp_guess_eyes(h, e, sizeof e); snprintf(mt, sizeof mt, "%s/eyes/materials/%s.mhmat", g_hb.pack, e); if (access(mt, R_OK)) snprintf(mt, sizeof mt, "%s/eyes/materials/brown.mhmat", g_hb.pack); } else snprintf(mt, sizeof mt, "%s/%s/%s/%s", g_hb.pack, d, P[i].id, F[i]->mat); hb_mat(mt, &ma); if (!ma.tx[0][0]) bd_fail(g_hb_fix, "the colors of %s are missing", P[i].id);

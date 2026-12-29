@@ -211,7 +211,7 @@ static int sn_main(int argc, char **argv) {
       if (need[0]) { char t[400]; snprintf(t, sizeof t, "%s: recorded per part in the file, not drawn by this katana yet", need); sn_pend(&R, "techniques", t); } }
     fputs(R.log.p, stdout); if (R.pend.p) fputs(R.pend.p, stdout);
     printf("studio generate: %s\nnext: look at the picture%s%s%s%s\n", R.bad ? "DONE, WITH DEFECTS (above)" : "ok", pic[0] ? " " : "", pic, sheet[0] ? pic[0] ? " and " : " " : "", sheet); rc = 0;
-    if (game && R.bad) printf("fivem: not made, because the person above has defects\nnext: fix it, or send the .glb as it is: katana studio ship %s --kind %s\n", glb, strcmp(gk, "clothes") ? "ped" : "clothes"); else if (game) { fflush(stdout); rc = !sn_ship(q, glb, name, gk); }
+    if (game && R.bad) printf("fivem: not made, because the person above has defects\nnext: fix it, or send the .glb as it is: katana studio ship %s --kind %s\n", glb, strcmp(gk, "clothes") ? "ped" : "clothes"); else if (game) { fflush(stdout); rc = !sn_ship(q, glb, name, gk); if (hair && strcmp(gk, "clothes")) printf("pending: FiveM hair: hair, eyebrows and beard are curves and do not go into the resource yet: in the game the person has only the hair painted on the skin\n"); }
 end:
     if (tmp[0]) unlink(tmp); if (hb[0]) unlink(hb); if (loaded) si_free(&m); free(cls); free(own); free(R.log.p); free(R.pend.p); sj_free(q); return rc;
 }
