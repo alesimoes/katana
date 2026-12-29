@@ -1,6 +1,6 @@
 # Studio: urban and rural surroundings (`src/body/world_*.c`, `src/studio/world/`)
 
-The module `studio_world` and its tool `StudioWorld`. It makes one GLB of a place: terrain, streets, buildings with rooms, exact collision, all checked to human scale.
+The module `studio_world` and its tool `StudioWorld`. Castles and medieval villages: [medieval.md](medieval.md). It makes one GLB of a place: terrain, streets, buildings with rooms, exact collision, all checked to human scale.
 
 **Outdoors, the code lays the place out and the look comes from your files.** Terrain, streets and walls get photo textures or materials made by the module `studio_materials`. Trees, cars,
 street lamps and whole buildings come from realistic `.glb` or `.gltf` files given in `models`. A kind with no file is a **plain test shape**, good for collision and for testing, not for a

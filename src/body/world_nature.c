@@ -84,7 +84,7 @@ static void wo_scatter(double X, double Z, double density, int lod, uint64_t see
         if (sl > 0.62) { type = WT_ROCK; H = wo_r(&rr, 0.4, 1.3); }
         else if (kind < 0.2) { type = WT_SHRUB; H = wo_r(&rr, 0.8, 1.9); }
         else if (kind < 0.27) { type = WT_ROCK; H = wo_r(&rr, 0.3, 0.9); }
-        else if (kind < 0.36 && wet < 40) { type = WT_PALM; H = wo_r(&rr, 6, 10); }
+        else if (kind < 0.36 && wet < 40 && !g_wo_uv) { type = WT_PALM; H = wo_r(&rr, 6, 10); }
         else if (kind < 0.52 || sl > 0.45) { type = WT_PINE; H = wo_r(&rr, 6, 13); }
         else { type = WT_BROAD; H = wo_r(&rr, 5, 11); }
         const double R = type == WT_PALM ? H * 0.34 + 1.4 + H * 0.12 : type == WT_BROAD ? H * 0.34 : type == WT_PINE ? H * 0.22 : H * 1.2;

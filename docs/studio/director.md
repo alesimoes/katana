@@ -53,6 +53,10 @@ my-game/
 - **mission**: `title`, `chapter`, `order`, `giver` (without one it starts alone, or on reaching `at`), `place`, `at`, `after` (default: the mission before it), `any` (one of `after` is enough), `if` (flags of choices), `steps`, `say`, `seconds`, `money`, `gives`, `hour`, `weather`, `text`.
 - **steps**: go, talk, get, deliver, drive, defeat, escape, survive, choose. `at` is a name, a spot or `[x, z]` in metres.
 
+## Another age
+
+`GameProject(op="new", era="medieval")` takes the place of `city`: the place is invented (kind `realm` of the module `studio_era`, [medieval.md](medieval.md)), so nothing is asked and nothing is downloaded. The starting hero has plain clothes, there is no car, and the first mission goes through the named points of the scene.
+
 ## What check proves
 
 References exist; no mission waits for itself; the order agrees with the chapters; what is delivered was obtained before; nobody is needed after being beaten; every mission is reached by some combination of choices (up to 4096 combinations) and no combination ends in a dead end; every target is a point one can walk to, and a car can drive to; the time limits are enough for the distance. Taste, difficulty and pace are for the user.

@@ -14,8 +14,9 @@
 #define ST_NO_PAGE
 #include "studio/api.h"
 static const StMaker WORLD = {NULL, "city|hillside|farm|landscape|house|apartments|shop|barn", "", "", 0, NULL, NULL};
+static const StMaker ERA = {NULL, "realm|castle|village|tavern", "", "", 0, NULL, NULL};
 static const StMaker CITY = {NULL, "", "", "", 1, "city", NULL};
-static const StMaker *stu_part_at(int k) { return k == 0 ? &WORLD : k == 1 ? &CITY : NULL; }
+static const StMaker *stu_part_at(int k) { return k == 0 ? &WORLD : k == 1 ? &CITY : k == 2 ? &ERA : NULL; }
 static const StTech *stu_tech_at(int k) { (void)k; return NULL; }
 static void mkdir_parents(const char *f) { char t[4500]; snprintf(t, sizeof t, "%s", f); for (char *q = t + 1; *q; q++) if (*q == '/') { *q = 0; mkdir(t, 0755); *q = '/'; } }
 static int shq(const char *s, char *o, size_t cap) { size_t n = 0; if (cap < 3) return 0; o[n++] = '\''; for (; *s; s++) { if (n + 6 > cap) return 0; if (*s == '\'') { memcpy(o + n, "'\\''", 4); n += 4; } else o[n++] = *s; } o[n++] = '\''; o[n] = 0; return 1; }

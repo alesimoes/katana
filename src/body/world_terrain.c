@@ -131,7 +131,7 @@ static void wo_landscape(double X, double Z, double cell, double relief, int riv
         const double wx = wo_noise(seed + 11, u * 0.7, v * 0.7) * 0.5, wz = wo_noise(seed + 12, u * 0.7 + 9, v * 0.7) * 0.5;      /* dominio torcido: cristas menos regulares */
         double h = 0.6 * wo_fbm(seed + 13, u + wx, v + wz, 6) + 0.4 * (0.5 - fabs(wo_fbm(seed + 14, u * 0.8 + wz, v * 0.8 + wx, 5)) * 1.6);
         const double d = (z - zc - amp * sin(ph + x / X * 6.28 * wl)) / (0.2 * Z);
-        h = h * (river ? 0.35 + 0.65 * (1 - exp(-d * d)) : 1) - (river ? 0.55 * exp(-d * d) : 0) - x / X * 0.22;
+        h = h * (river ? 0.35 + 0.65 * (1 - exp(-d * d)) : 1) - (river ? 0.55 * exp(-d * d) : 0) - x / X * 0.22; if (g_wo_uv && river) h -= 0.8 * exp(-9 * d * d);      /* outra epoca: vale marcado, o rio nao foge para a vila */
         f.h[(size_t)j * n + i] = (float)(h * relief * 0.8);
     }
     wo_erode_drops(&f, &r, n * n); wo_erode_slide(&f, 24, 0.75);
@@ -147,7 +147,7 @@ static void wo_landscape(double X, double Z, double cell, double relief, int riv
         const double w1 = wo_clamp(0.032 * L, wo_max(3.5, 1.7 * cell), 14);
         wo_river_add(&f, path, np, w1 * 0.72, w1, -1e9);
         const int main_np = np;
-        for (int k = 0; k < 2; k++) {      /* afluentes: as maiores bacias que chegam ao rio pelos lados */
+        for (int k = 0; k < (g_wo_uv ? 0 : 2); k++) {      /* afluentes: as maiores bacias que chegam ao rio pelos lados */
             int best = -1, at = 0; const int mainlen = main_np;
             for (int i = mainlen / 5; i < mainlen * 9 / 10; i++) for (int dz = -1; dz <= 1; dz++) for (int dx = -1; dx <= 1; dx++) {
                 const int c = path[i] + dz * n + dx; if (c < 0 || c >= n * n || on[c] || f.down[c] != path[i]) continue;
