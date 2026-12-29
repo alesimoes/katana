@@ -1,7 +1,7 @@
 /* ---------- studio/fivem/drw.c: malha desenhavel (.ydr, e a parte visivel do .yft): geometrias, materiais, esqueleto ---------- */
-typedef struct { int mat, use; FvVx *v; uint8_t *bone; uint32_t *ix; uint32_t nv, ni; } FvGeo;      /* ate 65535 pontos: o indice do jogo tem 16 bits */
+typedef struct { int mat, use; FvVx *v; uint8_t *bone, (*w)[8]; uint32_t *ix; uint32_t nv, ni; } FvGeo;      /* ate 65535 pontos: o indice do jogo tem 16 bits. w: 4 pesos e 4 ossos por ponto (pessoa); NULL = preso no osso bone */
 typedef struct { FvGeo *g; int n, cap; } FvLod;
-static void fdl_free(FvLod *l) { for (int i = 0; i < l->n; i++) { free(l->g[i].v); free(l->g[i].bone); free(l->g[i].ix); } free(l->g); memset(l, 0, sizeof *l); }
+static void fdl_free(FvLod *l) { for (int i = 0; i < l->n; i++) { free(l->g[i].v); free(l->g[i].bone); free(l->g[i].w); free(l->g[i].ix); } free(l->g); memset(l, 0, sizeof *l); }
 static FvGeo *fdl_new(FvLod *l, int mat, int use, uint32_t nv, uint32_t ni) {
     if (l->n == l->cap) { l->cap = l->cap * 2 + 32; l->g = realloc(l->g, (size_t)l->cap * sizeof *l->g); if (!l->g) abort(); }
     FvGeo *o = &l->g[l->n++]; memset(o, 0, sizeof *o); o->mat = mat; o->use = use; o->v = malloc(((size_t)nv + 1) * sizeof *o->v); o->bone = malloc((size_t)nv + 1); o->ix = malloc(((size_t)ni + 1) * 4); if (!o->v || !o->bone || !o->ix) abort(); return o;
@@ -31,12 +31,12 @@ static void fdl_box(const FvLod *l, float *lo, float *hi) { for (int i = 0; i < 
 static size_t fd_at(size_t *cur, size_t n, size_t al) { *cur = (*cur + al - 1) & ~(al - 1); const size_t a = *cur; *cur += n; return a; }
 /* os pontos de uma geometria no formato que o material dela pede */
 static void fd_verts(FrOut *r, int b, size_t at, const FvGeo *g, const FvUse *u, const FvMat *m, int skinned) {
-    const char *f = u->s->fmt; int uv = 0; for (const char *c = f; *c; c++) uv += *c >= '0' && *c <= '2'; const int tan = strchr(f, 'T') != NULL, lamp = !strncmp(u->s->name, "vehicle", 7) && strstr(u->s->name, "emissive");      /* alfa da cor = qual luz do carro acende (0 = sempre acesa) */
-    const size_t st = 12 + (skinned ? 8 : 0) + 12 + 4 + 8 * (size_t)uv + (tan ? 16 : 0); const uint32_t fl = 1u | (skinned ? 6u : 0) | 8u | 16u | ((1u << uv) - 1) << 6 | (tan ? 1u << 14 : 0);
+    const char *f = u->s->fmt; int uv = 0; for (const char *c = f; *c; c++) uv += *c >= '0' && *c <= '2'; const int tan = strchr(f, 'T') != NULL, two = strchr(f, 'c') != NULL, lamp = !strncmp(u->s->name, "vehicle", 7) && strstr(u->s->name, "emissive");      /* alfa da cor = qual luz do carro acende (0 = sempre acesa) */
+    const size_t st = 12 + (skinned ? 8 : 0) + 12 + (two ? 8 : 4) + 8 * (size_t)uv + (tan ? 16 : 0); const uint32_t fl = 1u | (skinned ? 6u : 0) | 8u | 16u | (two ? 32u : 0) | ((1u << uv) - 1) << 6 | (tan ? 1u << 14 : 0);
     const int d = fr_new(r, st * g->nv, 0), vb = fr_new(r, 0x80, 0), df = fr_new(r, 16, 0), ib = fr_new(r, 0x60, 0), id = fr_new(r, 2 * (size_t)g->ni, 0); uint8_t *o = r->b[d].p, *q = r->b[id].p;
     for (uint32_t i = 0; i < g->nv; i++) {
-        const FvVx *v = &g->v[i]; memcpy(o, v->p, 12); o += 12; if (skinned) { o[2] = 255; o[6] = g->bone[i]; o += 8; } memcpy(o, v->n, 12); o += 12;
-        o[0] = o[1] = 255; o[2] = 255; o[3] = (uint8_t)(m->light || lamp ? m->light : 255); o += 4;
+        const FvVx *v = &g->v[i]; memcpy(o, v->p, 12); o += 12; if (skinned) { if (g->w) memcpy(o, g->w[i], 8); else { o[2] = 255; o[6] = g->bone[i]; } o += 8; } memcpy(o, v->n, 12); o += 12;
+        o[0] = o[1] = 255; o[2] = 255; o[3] = (uint8_t)(m->light || lamp ? m->light : 255); if (two) { o[1] = 128; o[2] = 0; o += 4; } o += 4;      /* pessoa: luz fixa na primeira cor; vento e suor (a segunda) em zero */
         for (int k = 0; k < uv; k++) { memcpy(o, v->uv, 8); o += 8; } if (tan) { memcpy(o, v->t, 16); o += 16; }
     }
     for (uint32_t i = 0; i < g->ni; i++) { q[2 * i] = (uint8_t)g->ix[i]; q[2 * i + 1] = (uint8_t)(g->ix[i] >> 8); }

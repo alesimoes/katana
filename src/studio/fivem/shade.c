@@ -1,7 +1,7 @@
 /* ---------- studio/fivem/shade.c: os materiais do jogo e o que cada um le ----------
  * fmt: P posicao, N normal, C cor, 0 1 2 coordenadas de textura, T tangente. par: na ordem do arquivo; texturas sem `=`, numeros com `=`,
  * [n] = n vetores zerados. reg: registrador do ultimo numero que nao tem lugar fixo (fh_reg); os outros sobem dele, de tras para a frente.
- * FH_*: grupos que se repetem. */
+ * c: segunda cor (so nos de pessoa). FH_*: grupos que se repetem. */
 typedef struct { const char *name, *file; int bucket, reg; const char *fmt, *par; } FvShade;
 #define FH_E "envEffTexTileUV=8 envEffScale=1,.001 envEffThickness=25 "
 #define FH_I "specMapIntMask=1,0,0 "
@@ -15,6 +15,8 @@ typedef struct { const char *name, *file; int bucket, reg; const char *fmt, *par
 #define FH_A "globalAnimUV1=0,1,0 globalAnimUV0=1,0,0"
 #define FH_NS "DiffuseSampler BumpSampler SpecSampler HardAlphaBlend=1 useTessellation=0 wetnessMultiplier=1 bumpiness=1 " FH_I FH_S("1", "100", ".75")
 #define FH_GEN(f, m) FH_B4 FH_E "reflectivePower=.45 bumpiness=1 " FH_I FH_S(".15", "180", f) "dirtLevelMod=1,1,1,1 matDiffuseColor=" m " " FH_X
+#define FH_P(v) "DiffuseSampler TextureSamplerDiffPal " v "BumpSampler SpecSampler "
+#define FH_PE "bumpiness=1 detailSettings=.1,.75,40 StubbleControl=2,.6"
 static const FvShade FV_SHADES[] = {
     {"vehicle_paint4", 0, 0, 169, "PNC01", "DiffuseSampler DamageSampler DiffuseSampler2 DirtSampler SpecSampler " FH_E "diffuse2SpecMod=.8 reflectivePower=.45 " FH_L "specular2ColorIntensity=1.7 specular2Factor=40 specTexTileUV=1 " FH_I FH_S(".15", "180", ".97") FH_D "matDiffuseColor2=1,1,1,1 matDiffuseColor=2,1,1 DiffuseTexTileUV=8 " FH_X},
     {"vehicle_paint3", 0, 0, 169, "PNC01", "DiffuseSampler DamageSampler DiffuseSampler2 DirtSampler SpecSampler " FH_E "diffuse2SpecMod=.8 reflectivePower=.45 " FH_L FH_I FH_S(".15", "180", ".97") FH_D "matDiffuseColor2=1,1,1,1 matDiffuseColor=2,1,1 " FH_X},
@@ -41,13 +43,15 @@ static const FvShade FV_SHADES[] = {
     {"normal_spec", 0, 0, 160, "PNC0T", FH_NS}, {"normal_spec", "normal_spec_cutout", 3, 160, "PNC0T", FH_NS}, {"normal_spec", "normal_spec_alpha", 1, 160, "PNC0T", FH_NS},
     {"emissive", 0, 0, 160, "PNC0", "DiffuseSampler matMaterialColorScale=1,0,0,1 HardAlphaBlend=1 useTessellation=0 emissiveMultiplier=1 " FH_A},
     {"emissive", "emissive_alpha", 1, 160, "PNC0", "DiffuseSampler matMaterialColorScale=1,0,0,1 HardAlphaBlend=1 useTessellation=0 emissiveMultiplier=1 " FH_A},
+    {"ped", 0, 0, 160, "PNCc01T", FH_P("VolumeSampler ") "umGlobalParams=0,0,7,7 envEffFatThickness=25,25 " FH_S("1", "250", ".96") FH_PE}, {"ped_alpha", 0, 1, 160, "PNCc01T", FH_P("") "umGlobalParams=0,0,7,7 envEffFatThickness=25,25 " FH_S("1", "400", ".8") FH_PE},
+    {"ped_default", "ped_default_cutout", 3, 160, "PNCc0", FH_P("VolumeSampler ") "envEffFatThickness=25,25 " FH_I FH_S(".125", "100", ".97") FH_PE},
     {"glass_env", 0, 1, 160, "PNC0T", "DiffuseSampler BumpSampler SpecSampler useTessellation=0 bumpiness=.1 " FH_I FH_S("1", "400", ".96") FH_A},
 };
 static const FvShade *fh_find(const char *n) { for (size_t i = 0; i < sizeof FV_SHADES / sizeof *FV_SHADES; i++) if (!strcmp(n, FV_SHADES[i].file ? FV_SHADES[i].file : FV_SHADES[i].name)) return &FV_SHADES[i]; return NULL; }
 /* um material pronto para gravar: o do jogo e os nomes das texturas */
 typedef struct { const FvShade *s; char diff[64], diff2[64], bump[64], spec[64]; float mdc[3]; } FvUse;
 static const char *fh_tex(const FvUse *u, const char *k) {
-    static const struct { const char *k, *v; } G[] = {{"DirtSampler", "vehicle_genericmud_car"}, {"PlateBgSampler", "plate01"}, {"PlateBgBumpSampler", "plate01_n"}, {"FontSampler", "vehicle_generic_plate_font"}, {"FontNormalSampler", "vehicle_generic_plate_font_n"}};      /* do dicionario vehshare do proprio jogo; se um nome nao existir la, so aquela camada some */
+    static const struct { const char *k, *v; } G[] = {{"DirtSampler", "vehicle_genericmud_car"}, {"PlateBgSampler", "plate01"}, {"PlateBgBumpSampler", "plate01_n"}, {"FontSampler", "vehicle_generic_plate_font"}, {"FontNormalSampler", "vehicle_generic_plate_font_n"}, {"VolumeSampler", "givemechecker"}};      /* do dicionario vehshare do proprio jogo; se um nome nao existir la, so aquela camada some */
     if (!strcmp(k, "DirtSampler") && u->s->bucket == 1) return "vehicle_generic_glassdirt"; if (!strcmp(k, "DiffuseSampler")) return u->diff; if (!strcmp(k, "DiffuseSampler2")) return u->diff2; if (!strcmp(k, "BumpSampler")) return u->bump; if (!strcmp(k, "SpecSampler")) return u->spec;
     for (size_t i = 0; i < sizeof G / sizeof *G; i++) if (!strcmp(G[i].k, k)) return G[i].v; return "";
 }

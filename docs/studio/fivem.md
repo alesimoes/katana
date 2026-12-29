@@ -1,14 +1,14 @@
 # Studio: a model becomes a FiveM resource
 
-**State on 2026-12-28: `katana studio fivem make` writes the whole resource for vehicles, props and interiors ([fivem-interior.md](fivem-interior.md)), game files included, in C and with no external program
+**State on 2026-12-28: `katana studio fivem make` writes the whole resource for vehicles, props, interiors ([fivem-interior.md](fivem-interior.md)), people and clothes ([fivem-ped.md](fivem-ped.md)), game files included, in C and with no external program
 (`src/studio/fivem/`, module `studio_fivem`). No file made here has been loaded in the game: there is no GTA V on this machine. No language model has used the tool.
 The layout was compared field by field with one public vehicle made by others (two `.yft`, one `.ytd`), read locally and not kept here.**
 
 ```
 StudioFivem(file="truck.glb", name="wedge", out="resources/wedge")
-katana studio fivem make <model.glb> -o <folder> --name N [--kind vehicle|prop|interior] [--at x,y,z,heading] [--label "..."] [--mass kg] [--class VC_OFF_ROAD] [--audio raiden] [--petrol] [--color N] [--liveries N]
-katana studio fivem check <model.glb | resource folder | .yft .ydr .ytd .ybn>
-katana studio fivem open <.yft | .ydr | interior folder> -o <file.glb>
+katana studio fivem make <model.glb> -o <folder> --name N [--kind vehicle|prop|interior|ped|clothes] [--at x,y,z,heading] [--label "..."] [--mass kg] [--class VC_OFF_ROAD] [--audio raiden] [--petrol] [--color N] [--liveries N]
+katana studio fivem check <model.glb | resource folder | .yft .ydr .ydd .ytd .ymt .ybn>
+katana studio fivem open <.yft | .ydr | .ydd | folder of an interior, ped or clothes> -o <file.glb>
 ```
 
 ## What goes in
@@ -44,6 +44,7 @@ Without them the shader comes from the name and the kind of the material. A mate
 | `drw.c`, `bnd.c`, `frag.c` | drawable and skeleton; collision; the whole `.yft` and `.ydr` |
 | `read.c` | reader and checker, and the way back to `.glb` |
 | `map.c`, `mlo.c` | `.ytyp`, `.ymap` and `.ymf`, written and read; a building cut into rooms, portals, doors and collision |
+| `bones.c`, `skin.c`, `ymt.c`, `ped.c` | the person of the game: bones, models with skin, list of parts, `.ydd`, clothes |
 | `check.c`, `meta.c`, `cmd.c`, `tool.c` | model limits; texts; command; tool |
 
 The layout of the files was learned from public documentation and open projects; the code is our own and nothing of the game is in the repository.
@@ -72,5 +73,5 @@ The layout of the files was learned from public documentation and open projects;
 
 ## Other kinds
 
-`--kind clothes` and `ped` answer `not available`. Missing: fitting to the skeleton and body of the game's person (names of bones, weights, slot such as `jbib` or `task`), the `.ydd` writer (a
-dictionary of the drawables that already exist here), the `.ymt` of the component and, for a ped, `peds.meta`. Loose `.ybn` files are read; one is written only for an interior.
+People, clothes, armour and things held in the hand: [fivem-ped.md](fivem-ped.md). Buildings: [fivem-interior.md](fivem-interior.md). A weapon that shoots is not made (`--kind weapon` says why).
+Loose `.ybn` files are read; one is written only for an interior.

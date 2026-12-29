@@ -55,7 +55,7 @@ static int fi_bones(FrIn *r, uint64_t a, int vehicle, int *tags, FiGot *g, const
     char (*nm)[64] = calloc((size_t)n + 1, 64); FvXf *w = calloc((size_t)n + 1, sizeof *w); if (!nm || !w) abort(); int odd = 0, inv = 0;
     for (int i = 0; i < n; i++) {
         const uint8_t *q = b + 0x50 * i; fi_name(r, fi_u64(q + 0x38), nm[i], 64); const int p = (int16_t)fi_u16(q + 0x32); tags[i] = (int)fi_u16(q + 0x44); if (p >= i) fv_say(s, 2, "%s: the bone %s comes before its parent", what, nm[i]);
-        const int want = i ? fv_tag(nm[i]) : 0; if (want != tags[i] && odd++ < 3) fv_say(s, 1, "%s: the bone %s has the number %d; the game looks for %d", what, nm[i], tags[i], want); for (int j = 0; j < i; j++) if (tags[j] == tags[i]) fv_say(s, 2, "%s: the bones %s and %s have the same number", what, nm[j], nm[i]);
+        const int want = i ? fk_tag(nm[i]) : 0; if (want != tags[i] && odd++ < 3) fv_say(s, 1, "%s: the bone %s has the number %d; the game looks for %d", what, nm[i], tags[i], want); for (int j = 0; j < i; j++) if (tags[j] == tags[i]) fv_say(s, 2, "%s: the bones %s and %s have the same number", what, nm[j], nm[i]);
         float x[4], t[3]; for (int c = 0; c < 4; c++) x[c] = fi_f(q + 4 * c); for (int c = 0; c < 3; c++) t[c] = fi_f(q + 0x10 + 4 * c); FvXf l; const float X = x[0], Y = x[1], Z = x[2], W = x[3];
         l.r[0][0] = 1 - 2 * (Y * Y + Z * Z); l.r[0][1] = 2 * (X * Y + Z * W); l.r[0][2] = 2 * (X * Z - Y * W); l.r[1][0] = 2 * (X * Y - Z * W); l.r[1][1] = 1 - 2 * (X * X + Z * Z); l.r[1][2] = 2 * (Y * Z + X * W); l.r[2][0] = 2 * (X * Z + Y * W); l.r[2][1] = 2 * (Y * Z - X * W); l.r[2][2] = 1 - 2 * (X * X + Y * Y); memcpy(l.t, t, 12);
         if (p < 0 || p >= i) w[i] = l; else { fx_ap(&w[p], l.t, w[i].t); for (int c = 0; c < 3; c++) for (int d = 0; d < 3; d++) w[i].r[c][d] = l.r[c][0] * w[p].r[0][d] + l.r[c][1] * w[p].r[1][d] + l.r[c][2] * w[p].r[2][d]; }
@@ -78,6 +78,8 @@ static void fi_bound(FrIn *r, uint64_t a, int depth, FiGot *g, const char *what,
     if (lost) fv_say(s, 2, "%s: %ld faces of the collision have no material", what, lost);
     if (ty == 8) { const uint8_t *t = fi_at(r, fi_u64(q + 0x130), 0x80); if (!t) return; const uint32_t nn = sg_u32(t + 8); const uint8_t *no = fi_at(r, fi_u64(t), 16 * (size_t)nn); uint32_t seen = 0; for (uint32_t i = 0; no && i < nn; i++) { const unsigned c = fi_u16(no + 16 * i + 14); seen += c; if (c && fi_u16(no + 16 * i + 12) + c > np) { fv_say(s, 2, "%s: the collision tree points outside the faces", what); break; } } if (seen != np) fv_say(s, 2, "%s: the collision tree reaches %u of %u faces", what, seen, np); }
 }
+static int pd_person(FrIn *r);
+static void pd_read(FrIn *r, const char *what, int yft, int keep, FiGot *g, FvSay *s);      /* pessoa e roupa: ped.c */
 /* confere um arquivo inteiro; g acumula. Devolve 1 se deu para abrir */
 static int fi_check(const char *path, const char *what, int keep, FiGot *g, FvSay *s) {
     FrIn r; char er[200]; const char *e = strrchr(path, '.'); if (!fv_binary(path, what, s)) return 0; if (!fi_open(path, &r, er, sizeof er)) { fv_say(s, 2, "%s %s", what, er); return 0; }
@@ -86,6 +88,7 @@ static int fi_check(const char *path, const char *what, int keep, FiGot *g, FvSa
     else if (!strcmp(e, ".ydr")) { fi_draw(&r, FR_SYS, 0, 0, 0, keep, g, what, s); const uint8_t *d = fi_at(&r, FR_SYS, 0xD0); if (d && fi_u64(d + 0xC8)) fi_bound(&r, fi_u64(d + 0xC8), 0, g, what, s); else if (!g->inside) fv_say(s, 1, "%s has no collision inside: the player walks through it", what);
         if (d) { g->skel = fi_u64(d + 0x18) && fi_at(&r, fi_u64(d + 0x18), 0x70); g->lights = (int)fi_u16(d + 0xB8); const uint8_t *li = g->lights ? fi_at(&r, fi_u64(d + 0xB0), 0xA8 * (size_t)g->lights) : NULL; for (int i = 0; li && i < g->lights; i++) if (sg_fbad(li + 0xA8 * i + 8) || !(fi_f(li + 0xA8 * i + 0x2C) > 0)) fv_say(s, 2, "%s: the light %d has no place or no reach", what, i); }
         fv_say(s, 0, "%s read back: %ld triangles, %d geometries, %d materials, collision of %d solids and %d faces", what, g->tris[0], g->geos, g->shaders, g->childs, g->polys); }
+    else if (!strcmp(e, ".ydd") || (!strcmp(e, ".yft") && pd_person(&r))) pd_read(&r, what, e[2] == 'f', keep, g, s);
     else if (!strcmp(e, ".yft")) {
         const uint8_t *f = fi_at(&r, FR_SYS, 0x130); const uint64_t da = f ? fi_u64(f + 0x30) : 0; const uint8_t *d = da ? fi_at(&r, da, 0x150) : NULL; if (!d) fv_say(s, 2, "%s has no model", what);
         else {

@@ -90,14 +90,15 @@ static int ft_unpack(const uint8_t *q, size_t n, uint32_t fmt, int w, int h, uin
 /* ---- .ytd ---- */
 typedef struct { uint32_t h; int i; } FtKey;
 static int ft_cmp(const void *a, const void *b) { const FtKey *x = a, *y = b; return x->h < y->h ? -1 : x->h > y->h; }
-static size_t ft_dict(const FvTexs *s, const char *path, char *err, size_t cap) {
-    FrOut r = {0}; const int d = fr_new(&r, 0x40, 0), hs = fr_new(&r, 4 * (size_t)s->n, 0), ls = fr_new(&r, 8 * (size_t)s->n, 0); FtKey *k = malloc(((size_t)s->n + 1) * sizeof *k); if (!k) abort();
+static int ft_table(FrOut *r, const FvTexs *s) {      /* o dicionario como bloco: raiz do .ytd, ou dentro de um desenho */
+    const int d = fr_new(r, 0x40, 0), hs = fr_new(r, 4 * (size_t)s->n, 0), ls = fr_new(r, 8 * (size_t)s->n, 0); FtKey *k = malloc(((size_t)s->n + 1) * sizeof *k); if (!k) abort();
     for (int i = 0; i < s->n; i++) k[i] = (FtKey){fr_hash(s->t[i].name), i};
-    qsort(k, (size_t)s->n, sizeof *k, ft_cmp); fr_head(&r, d, 0); fr_u32(&r, d, 0x18, 1); fr_list(&r, d, 0x20, hs, 0, s->n); fr_list(&r, d, 0x30, ls, 0, s->n);
+    qsort(k, (size_t)s->n, sizeof *k, ft_cmp); fr_head(r, d, 0); fr_u32(r, d, 0x18, 1); fr_list(r, d, 0x20, hs, 0, s->n); fr_list(r, d, 0x30, ls, 0, s->n);
     for (int i = 0; i < s->n; i++) {
-        const FvTex *t = &s->t[k[i].i]; size_t n; uint8_t *px = ft_pack(t, &n); const int b = fr_new(&r, 0x90, 0), g = fr_new(&r, n, 1); fr_put(&r, g, 0, px, n); free(px);
-        fr_u32(&r, hs, 4 * (size_t)i, k[i].h); fr_ptr(&r, ls, 8 * (size_t)i, b, 0); fr_head(&r, b, 0); fr_ptr(&r, b, 0x28, fr_str(&r, t->name), 0); fr_u16(&r, b, 0x30, 1); fr_u16(&r, b, 0x32, 0x80); fr_u32(&r, b, 0x40, t->linear ? 1 : 20); fr_u32(&r, b, 0x44, 2);
-        fr_u16(&r, b, 0x50, (unsigned)t->w); fr_u16(&r, b, 0x52, (unsigned)t->h); fr_u16(&r, b, 0x54, 1); fr_u16(&r, b, 0x56, (unsigned)(t->alpha ? t->w : t->w / 2)); fr_u32(&r, b, 0x58, t->alpha ? FV_DXT5 : FV_DXT1); fr_u8(&r, b, 0x5D, (unsigned)ft_levels(t->w, t->h)); fr_ptr(&r, b, 0x70, g, 0);
+        const FvTex *t = &s->t[k[i].i]; size_t n; uint8_t *px = ft_pack(t, &n); const int b = fr_new(r, 0x90, 0), g = fr_new(r, n, 1); fr_put(r, g, 0, px, n); free(px);
+        fr_u32(r, hs, 4 * (size_t)i, k[i].h); fr_ptr(r, ls, 8 * (size_t)i, b, 0); fr_head(r, b, 0); fr_ptr(r, b, 0x28, fr_str(r, t->name), 0); fr_u16(r, b, 0x30, 1); fr_u16(r, b, 0x32, 0x80); fr_u32(r, b, 0x40, t->linear ? 1 : 20); fr_u32(r, b, 0x44, 2);
+        fr_u16(r, b, 0x50, (unsigned)t->w); fr_u16(r, b, 0x52, (unsigned)t->h); fr_u16(r, b, 0x54, 1); fr_u16(r, b, 0x56, (unsigned)(t->alpha ? t->w : t->w / 2)); fr_u32(r, b, 0x58, t->alpha ? FV_DXT5 : FV_DXT1); fr_u8(r, b, 0x5D, (unsigned)ft_levels(t->w, t->h)); fr_ptr(r, b, 0x70, g, 0);
     }
-    free(k); const size_t n = fr_save(&r, 13, path, err, cap); fr_free(&r); return n;
+    free(k); return d;
 }
+static size_t ft_dict(const FvTexs *s, const char *path, char *err, size_t cap) { FrOut r = {0}; ft_table(&r, s); const size_t n = fr_save(&r, 13, path, err, cap); fr_free(&r); return n; }
