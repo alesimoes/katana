@@ -42,7 +42,7 @@ static void vh_doorway(const VhModel *m, HsSurf *o, const VhCab *b, const HsPoly
 }
 /* coluna do meio, da soleira ao teto, por dentro das portas */
 static void vh_pillar(const VhModel *m, HsSurf *o, const VhCab *b, double zb) {
-    const VhCar *c = &m->c; const double y0 = c->s.clear + .08, y1 = c->s.H - .10, belt = b->belt - .01; HsRib r[16]; for (int e = 0; e < 2; e++) { const int n = 9; for (int i = 0; i < n; i++) { const double t = i / (n - 1.), y = e ? hs_mix(belt, y1, t) : hs_mix(y0, belt, t), x = vh_basex((void *)c, zb, y); r[i] = (HsRib){gv(x - (e ? .036 : hs_mix(.078, .060, hs_step(.7, 1, t))), y, zb), VX, VZ, e ? .019 : .024, e ? .046 : .054, 5}; } hs_ribs(o, r, n, c->detail > .4 ? 18 : 8, e ? VM_LINER : VM_JAMB, 45); }
+    const VhCar *c = &m->c; const double y0 = c->s.clear + .08, y1 = c->s.H - .10, belt = b->belt - .01; HsRib r[16]; for (int e = 0; e < 2; e++) { const int n = 9; for (int i = 0; i < n; i++) { const double t = i / (n - 1.), y = e ? hs_mix(belt, y1, t) : hs_mix(y0, belt, t), x = vh_basex((void *)c, zb, y); r[i] = (HsRib){gv(x - (e ? .036 : hs_mix(.078, .060, hs_step(.7, 1, t))), y, zb), VX, VZ, e ? .019 : .024, e ? .046 : .054, 5}; } hs_ribs(o, r, n, c->detail > .4 ? 18 : 8, e ? VM_LINER : VM_JAMB, 45); if (!e) { for (int i = 0; i < n; i++) { r[i].c.x -= .017; r[i].c.y = fmin(r[i].c.y, belt); } hs_ribs(o, r, n, c->detail > .4 ? 14 : 8, VM_TRIM, 45); } }
 }
 /* forro das portas e batentes; m->door: contornos guardados por quem cortou a chapa */
 static void vh_doors_in(VhModel *m) {

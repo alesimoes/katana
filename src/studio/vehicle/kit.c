@@ -3,7 +3,7 @@ enum { VS_N = 1024, VS_NAV = 598, VS_CLU = 614, VS_CLH = 394 };      /* linhas d
 typedef struct { double fl, wi, zd, belt, hip, zs, zr, xd, sw, dy, rec, k; int hi, two; GV3 eye, wc, wd; } VhCab;      /* medidas do interior; k: altura do painel em relacao a de um sedan */
 static VhCab vh_cab(const VhCar *c) {
     const VhSpec *s = &c->s; VhCab b; memset(&b, 0, sizeof b); b.hi = s->body == VB_WEDGE || s->body == VB_PICKUP; b.two = s->seats <= 2; b.fl = s->clear + (b.hi ? .10 : .08); b.wi = s->W - .30; b.zd = s->cowl - (b.hi ? .42 : b.two ? .50 : .40); b.belt = s->belt; b.hip = b.fl + (b.hi ? .25 : b.two ? .10 : .22); b.zs = b.zd - (b.hi ? (s->body == VB_PICKUP ? .76 : .86) : b.two ? .66 : .70); b.zr = s->body == VB_PICKUP ? s->glassr + .46 : b.zs - (b.hi ? .92 : .68);
-    b.dy = b.belt - (b.hi ? .105 : .085); b.xd = b.two || !b.hi ? .37 : .42; b.sw = b.hi ? .56 : .50; b.rec = b.two ? .36 : s->body == VB_PICKUP ? .24 : .34; b.k = geo_clamp((b.belt - b.fl) / .655, .9, 1.25); b.eye = gv(b.xd, fmin(b.hip + .72, s->H - .18), b.zs - .10); b.wd = gv_norm(gv(0, .42, -1)); b.wc = gv(b.xd, b.dy - .030, b.zd - .20); return b;
+    b.dy = b.belt - (b.hi ? .105 : .085); b.xd = b.two || !b.hi ? .37 : .42; b.sw = b.hi ? .56 : .50; b.rec = b.two ? .36 : s->body == VB_PICKUP ? .24 : .34; b.k = geo_clamp((b.belt - b.fl) / .655, .9, 1.25); b.eye = gv(b.xd, fmin(b.hip + .72, s->H - .18), b.zs - .10); b.wd = gv_norm(gv(0, .42, -1)); b.wc = gv(b.xd, b.dy - (b.hi ? .045 : .075), b.zd - .20); return b;
 }
 /* grade de pontos nr x nc; mc: material de cada coluna (nc - 1, ou nc quando fecha em volta); flip vira o lado de fora */
 static void vh_grid(HsSurf *o, const GV3 *P, int nr, int nc, const int *mc, int mat, int wrap, double crease, int flip) {

@@ -15,7 +15,7 @@ static void vh_shade(const TqMat *m, const TqPoint *p, TqSurf *s) {
         float f1, f2; uint32_t id; tq_cell(tq_mul(p->p, 1800), &f1, &f2, &id); const float a = (float)(id & 255) / 255.f, b = (float)(id >> 8 & 255) / 255.f, r = .16f * v->flake * sqrtf(a), ph = 2 * TQ_PI * b; TqV t, u; tq_basis(s->n, &t, &u); s->n = tq_norm(tq_mad(tq_mad(s->n, t, r * cosf(ph)), u, r * sinf(ph))); s->t = tq_g(0);
     }
     if (v->emit > 0) s->emit = tq_mul(s->base, v->emit);
-    if (v->trans > 0) { s->trans = v->trans; s->thin = 1; s->ior = v->two ? 1.07f : 1.5f; }
+    if (v->trans > 0) { s->trans = v->trans; s->thin = 1; s->ior = v->two ? 1.03f : 1.5f; }
 }
 /* caixa de luz no ceu do estudio: direcao (graus, em relacao a camera), tamanho, borda macia */
 typedef struct { float az, el, w, h, soft, power; TqV col; } VhBox;
