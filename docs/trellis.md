@@ -4,7 +4,7 @@ Goal (owner, 2026-12-28): katana generates a textured 3D object (GLB, ready for 
 inside the engine, in C, with no Python and no external program. The model is TRELLIS.2-4B (Microsoft, MIT), in
 `models/trellis2`.
 
-**State: under construction. No object from a photo yet.** Every stage up to a heavy mesh with one color per vertex is written
+**State: objects come out in the 512 mode (a crown from a photo, a chair from a drawn picture); the 1024 cascade has not run.** Every stage up to a heavy mesh with one color per vertex is written
 (`katana trellis generate`), and each part matches an independent numpy reference on tiny random models. With the real weights,
 what has run is the image input, the image encoder, the structure flow (on the card, 22 network calls in 264 s) and, with an
 invented structure (a sphere shell), every stage after it down to the GLB (572 s in the 512 mode; the default 1024 cascade has not run). With the structure decoder on the machine (authorized

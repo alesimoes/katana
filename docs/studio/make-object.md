@@ -34,7 +34,9 @@ A car or a pickup is forwarded to `StudioVehicle`. A bus, a truck or a motorcycl
 ## Limits
 
 - A weapon (bat, knife, pistol) enters the game as an object, not as a weapon in the hand: that needs weapon data and animations that katana does not write.
-- The 3D step was only run in the 512 mode. Thin open work (filigree, wire) comes out ragged after the finish.
+- The 3D step was only run in the 512 mode. Thin open work is filled in by the finish: a cane seat becomes a solid panel with the weave in the normal map, and a filigree crown loses most of its openings.
+- The collision is a few convex solids, coarser than the object: the space between the legs of a chair is partly blocked.
+- The resource was checked by reading its files back, not in a running game.
 - One object per request; "two bats" makes one.
 
 ## Code and checks
