@@ -26,7 +26,7 @@ func build(key: String, data: Dictionary, show_model: bool) -> void:
 	mass = float(data.mass)
 	center_of_mass_mode = RigidBody3D.CENTER_OF_MASS_MODE_CUSTOM
 	center_of_mass = Vector3((low.x + high.x) / 2, low.y + radius * 1.1, (low.z + high.z) / 2)
-	_box(Vector3(size.x * 0.94, size.y * 0.42, size.z * 0.97), Vector3((low.x + high.x) / 2, low.y + radius * 0.8 + size.y * 0.21, (low.z + high.z) / 2))
+	_hull(low, high, radius)
 	_box(Vector3(size.x * 0.76, size.y * 0.36, size.z * 0.5), Vector3((low.x + high.x) / 2, high.y - size.y * 0.19, (low.z + high.z) / 2 + size.z * 0.04))
 	var scene: Node3D = null
 	var path := "res://assets/%s.glb" % key
@@ -71,6 +71,25 @@ func build(key: String, data: Dictionary, show_model: bool) -> void:
 			lamp.visible = false
 			add_child(lamp)
 			lamps.append(lamp)
+
+
+func _hull(low: Vector3, high: Vector3, radius: float) -> void:      # as pontas sobem, como num carro de verdade: ele entra em rampa e guia sem encalhar
+	var points := PackedVector3Array()
+	var mid := (low + high) / 2
+	var half := (high - low) / 2
+	var belly := low.y + radius * 0.85
+	var nose := low.y + radius * 1.75
+	var top := maxf(nose + 0.1, low.y + radius * 0.8 + half.y * 0.84)
+	for x in [mid.x - half.x * 0.94, mid.x + half.x * 0.94]:
+		for k in [-1.0, 1.0]:
+			points.append(Vector3(x, belly, mid.z + half.z * 0.55 * k))
+			points.append(Vector3(x, nose, mid.z + half.z * 0.98 * k))
+			points.append(Vector3(x, top, mid.z + half.z * 0.98 * k))
+	var shape := ConvexPolygonShape3D.new()
+	shape.points = points
+	var node := CollisionShape3D.new()
+	node.shape = shape
+	add_child(node)
 
 
 func _box(size: Vector3, at: Vector3) -> void:

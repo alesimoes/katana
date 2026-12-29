@@ -84,7 +84,7 @@ static int dr_make1(DrProj *p, int type, const StJ *t, char *note, size_t cap) {
         if (ok && real) {      /* o que a cidade deixa ao lado: creditos, nomes e fotografias */
             static const char *const S[] = {"-credits.txt", "-places.json", "-1.png", "-2.png"}; for (int i = 0; i < 4; i++) { char a1[4700], b1[4700]; snprintf(a1, sizeof a1, "%s/new%s", dir, S[i]); snprintf(b1, sizeof b1, "%s/%s%s", dir, t->k, S[i]); if (!access(a1, F_OK)) rename(a1, b1); }
         }
-        remove(tmp); dr_tail(o, ok ? type == DR_PLACE ? "" : "studio" : "error", note, cap);
+        remove(tmp); dr_tail(o, ok ? real ? "\x01" : type == DR_PLACE ? "" : "studio" : "error", note, cap);      /* da cidade vale a ultima linha: as outras sao andamento */
         if (ok && type == DR_PLACE) { const char *q2 = o ? strstr(o, "plain test shapes") : NULL; const size_t n = strlen(note); if (q2 && n < cap) snprintf(note + n, cap - n, "; %.*s", (int)strcspn(q2, "\n"), q2); }
         if (!ok) { char nx[200]; dr_tail(o, "next:", nx, sizeof nx); const size_t n = strlen(note); if (!strncmp(nx, "next:", 5) && n < cap) snprintf(note + n, cap - n, " (%s)", nx + 6); if (strstr(note, "not available") || strstr(note, "install ")) ok = -1; }
         free(o);
