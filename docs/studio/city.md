@@ -67,6 +67,11 @@ an assumed house; and two lists, driving on the left and yellow centre lines. A 
 
 With a limit of triangles, detail is taken away far from the center first: facades, then window frames, then plants.
 
+## Colours in the file
+
+Each facade colour is a material of its own (`paint_white_00` ... up to 40 per surface) with the texture and `baseColorFactor`, so a program that ignores vertex colours still shows it. Small differences, tile by tile,
+stay in `COLOR_0` as a factor close to 1. Leaves and ground use `COLOR_0` as well.
+
 ## Credit (required)
 
 `-credits.txt` has all of them, including each photo that gave a colour. 
@@ -80,7 +85,9 @@ The generator refuses a scene with values out of range, and reports in the answe
 
 ## Limits
 
-@@TRIED@@
+- Tried on 400 m of four cities (Santa Luzia, Belo Horizonte, Lisbon, São Paulo). Where the map has few buildings most of the houses are assumed or only an outline: a street looks like one of the region, not like that street.
+- Outlines from above merge terraced houses and have no height; churches and monuments become plain volumes of their kind, not their real shape.
+- The Mapillary path was never run with a token.
 - Height data of 30 m or 90 m per pixel does not have street-level shape, and surface models (Copernicus, SRTM) include roofs and tree tops: dense centres and woods come out higher than the ground.
 - Street junctions are the union of the street widths: no turn lanes, islands or curb radii from the map. Traffic lights and signs are placed by rule around the mapped point.
 - Collision: poles, walls, gates and other pieces are in `extras.world.colliders`; ground, bridges, walls and roofs of buildings are meshes marked `"solid":true`, to be collided triangle by triangle. `katana studio walk` was not run on such a place.
