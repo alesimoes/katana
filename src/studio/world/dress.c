@@ -277,11 +277,12 @@ static int wd_ground(WdJob *w, const MtlJ *spec, int px, uint32_t seed, WdTex *l
 }
 
 /* ---- a entrada ---- */
+static StMake g_wd_scene = world_make;      /* quem faz a cena sem textura: world_make, ou city_make (modulo studio_city) durante o pedido dele; so muda com g_mtl_mx na mao */
 static int wd_make1(const StAsk *ask, StGot *got, WdJob *w) {
     const char *s = ask->spec && ask->spec[0] ? ask->spec : "{}"; MtlJ *spec = mtl_jparse(s, strlen(s)); if (!spec || spec->t != 'o') { mtl_next("write {\"kind\":\"city\"}"); return mtl_fail("the description is not a JSON object"); }
     const int px = mtl_px(spec, 1024), plain = mtl_jnum(spec, "plain", 0) != 0; if (!px || !wd_models(w, spec)) return 0;
     MTL_FOR(t, spec, "textures") { int ok = 0; for (size_t k = 0; k < sizeof g_wd_surf / sizeof *g_wd_surf; k++) ok |= !strcmp(g_wd_surf[k].group, t->k); if (!ok) { mtl_next("use grass, soil, dirt_road, rock, sand, asphalt, sidewalk, curb, concrete, wall, brick, block, floor, roof, metal_roof, wood_floor, wood, metal, bark"); return mtl_fail("textures.%.40s is not a surface of a scene", t->k); } }
-    StGot in; StAsk raw = *ask; raw.out = w->tmp; snprintf(w->tmp, sizeof w->tmp, "%s.part", ask->out); if (!world_make(&raw, &in)) { *got = in; return 0; }
+    StGot in; StAsk raw = *ask; raw.out = w->tmp; snprintf(w->tmp, sizeof w->tmp, "%s.part", ask->out); if (!g_wd_scene(&raw, &in)) { *got = in; return 0; }
     int dressed = 0, done[WG_N] = {0}, left[WG_N] = {0}, nl = 0; WdTex list[sizeof g_wd_surf / sizeof *g_wd_surf];
     if (!mtl_glb_read(w->tmp, &w->g)) return 0;
     if (!plain) { const uint32_t seed = (uint32_t)(ask->seed ^ ask->seed >> 32); if (!wd_ground(w, spec, px, seed, list, &nl, &dressed) || !wd_surfaces(w, spec, px, seed, list, &nl, &dressed)) return 0; mtl_prune(&w->g); }
@@ -293,8 +294,8 @@ static int wd_make1(const StAsk *ask, StGot *got, WdJob *w) {
     for (int k = 0; k < WG_N; k++) if (left[k] && (k < WG_HOUSE || k > WG_BARN)) sb_f(&b, "%s%d %s", npl++ ? ", " : "\nplain test shapes, not final: ", left[k], wd_kind_name(k)); if (npl) sb_f(&b, "; give realistic files in models");
     snprintf(got->note, sizeof got->note, "%s", b.p); free(b.p); return 1;
 }
-static int wd_make(const StAsk *ask, StGot *got) {
-    pthread_mutex_lock(&g_mtl_mx); volatile int ok = 0; memset(got, 0, sizeof *got); g_mtl_err[0] = g_mtl_next[0] = 0; memset(&g_mtl_photo, 0, sizeof g_mtl_photo); static WdJob w; memset(&w, 0, sizeof w); g_mtl_jmp_on = 1;
+static int wd_make_by(StMake scene, const StAsk *ask, StGot *got) {
+    pthread_mutex_lock(&g_mtl_mx); g_wd_scene = scene; volatile int ok = 0; memset(got, 0, sizeof *got); g_mtl_err[0] = g_mtl_next[0] = 0; memset(&g_mtl_photo, 0, sizeof g_mtl_photo); static WdJob w; memset(&w, 0, sizeof w); g_mtl_jmp_on = 1;
     if (!setjmp(g_mtl_jmp)) ok = wd_make1(ask, got, &w);
     g_mtl_jmp_on = 0; cy_free(&w.g.bin); mtl_drop(); mtl_free_all(); memset(&g_mtl_photo, 0, sizeof g_mtl_photo);
     free(g_wo_spot); g_wo_spot = NULL; g_wo_nspot = g_wo_cspot = 0; free(g_wo_mix); g_wo_mix = NULL; g_wo_nmix = 0; g_wo_have = 0;
@@ -302,3 +303,4 @@ static int wd_make(const StAsk *ask, StGot *got) {
     if (w.tmp[0]) remove(w.tmp);
     pthread_mutex_unlock(&g_mtl_mx); return ok;
 }
+static int wd_make(const StAsk *ask, StGot *got) { return wd_make_by(world_make, ask, got); }

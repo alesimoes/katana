@@ -28,6 +28,7 @@ One tool per capability. The model fills arguments; it does not write the code. 
 | `StudioScene` | `studio_import` | places a model in a Godot scene. Places come from `StudioWorld`; weather: not available | `import --godot --place` |
 | `StudioExport` | `studio_import` | a model to a Godot or Unreal project. A whole Studio game: not available | `import --godot`, `--unreal` |
 | `StudioWorld` | `studio_world` | a place to walk in: city, hillside homes, farm, terrain, a building with rooms; your models and textures in it, exact collision ([world.md](world.md)) | the kinds of `world.md` |
+| `StudioCity` | `studio_city` | a real place from an OpenStreetMap extract and a relief file: streets, bridges, water, buildings on their outline ([city.md](city.md)) | `part citymap` |
 | `StudioMotion` | `studio_motion` | gaits and actions on the skeleton of your realistic animal or person; a person walks a scene with collision ([engines.md](../body/engines.md), section 7) | the kind `motion`, `katana studio walk` |
 | `StudioMaterial` | `studio_materials` | a PBR material on a model or alone | `material`, `ground`, `card`, `atlas` |
 | `StudioPhysics` | `studio_physics` | shatter, collapse, splash, smoke, sparks, baked in a `.glb` | the maker, without its simple car and jointed body, which are for tests |

@@ -44,6 +44,7 @@ tmp-pqc/
 tools/mathtest/mathtest
 tools/motiontest/motiontest
 tools/worldtest/worldtest
+tools/citytest/citytest
 tools/forensictest/forensictest
 tools/forensictest/forensictest-asan
 tools/audittest/audittest
