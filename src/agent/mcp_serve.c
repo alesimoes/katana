@@ -212,6 +212,51 @@ static void mcps_tool_json(McpB *o, const char *name, const char *title, const c
     mcp_bputs(o, "},\"annotations\":{"); mcp_bputs(o, hints); mcp_bputs(o, "}}");
 }
 static void mcps_hints(char *a, size_t cap, int ro, int destr, int idem, int open) { snprintf(a, cap, "\"readOnlyHint\":%s,\"destructiveHint\":%s,\"idempotentHint\":%s,\"openWorldHint\":%s", ro ? "true" : "false", destr ? "true" : "false", idem ? "true" : "false", open ? "true" : "false"); }
+/* ---- o guia das ferramentas (encaixe "guide", docs/studio/guide.md): instrucoes, recursos, prompts e StudioGuide saem da mesma fonte ---- */
+static int mcps_has(const char *n) {
+    int own = !strcmp(n, "StudioGuide");
+#ifndef _WIN32
+    for (int i = 0; MCPW_OWN[i].name; i++) own |= !strcmp(MCPW_OWN[i].name, n);
+#endif
+    return own ? mcps_studio("Studio") : mcps_studio(n);
+}
+static const ModGuide *mcps_guide(void) { mod_poll(); return mcps_studio("Studio") ? mod_plug("guide", 0) : NULL; }
+#define MCPS_URI "katana://guide"
+static void mcps_guide_tool(McpB *o) {
+    const ModGuide *g = mcps_guide(); if (!g) return;
+    McpB d = {0}; char a[200]; ModTopic t; int n = 0; mcp_bputs(&d, "How to use this studio: which tool for which request, recipes from end to end, and one page per tool with examples, what comes back, how long it takes, errors and limits. Call it before the first use of a tool. topic: a recipe (");
+    for (int i = 0; g->topic(i, mcps_has, &t); i++) if (t.recipe) { if (n++) mcp_bputs(&d, ", "); mcp_bputs(&d, t.name); }
+    mcp_bputs(&d, "), the name of a tool, or the request of the user in his words. Without topic: the index. It makes nothing and answers at once.");
+    mcps_hints(a, sizeof a, 1, 0, 1, 0); mcps_tool_json(o, "StudioGuide", "The guide of the studio", d.p, NULL, "\"topic\": {\"type\": \"string\", \"description\": \"Like car, fivem, StudioMake, or: quero um personagem com espada\"}", "", a); free(d.p);
+}
+/* resources e prompts; 0 = nao e daqui */
+static int mcps_guide_rpc(const McpsReq *q, const char *iv, size_t il, const char *m, const char *pr) {
+    const ModGuide *g = !strncmp(m, "resources/", 10) || !strncmp(m, "prompts/", 8) ? mcps_guide() : NULL; if (!g) return 0;
+    McpB r = {0}; ModTopic t; const char *const cache = q->modern ? ",\"ttlMs\":60000,\"cacheScope\":\"private\"}" : "}";
+    if (!strcmp(m, "resources/list")) {
+        mcp_bputs(&r, "{\"resources\":[{\"uri\":\"" MCPS_URI "\",\"name\":\"guide\",\"title\":\"Studio guide: index\",\"description\":\"The rules, and which recipe or tool serves which request\",\"mimeType\":\"text/markdown\"}");
+        for (int i = 0; g->topic(i, mcps_has, &t); i++) { mcp_bputs(&r, ",{\"uri\":\"" MCPS_URI "/"); mcp_bputs(&r, t.name); mcp_bputs(&r, "\",\"name\":"); mcp_besc(&r, t.name); mcp_bputs(&r, ",\"title\":"); mcp_besc(&r, t.title); mcp_bputs(&r, ",\"description\":"); mcp_besc(&r, t.about); mcp_bputs(&r, ",\"mimeType\":\"text/markdown\"}"); }
+        mcp_bputs(&r, "]"); mcp_bputs(&r, cache);
+    } else if (!strcmp(m, "resources/templates/list")) { mcp_bputs(&r, "{\"resourceTemplates\":[]"); mcp_bputs(&r, cache); }
+    else if (!strcmp(m, "prompts/list")) {
+        int n = 0; mcp_bputs(&r, "{\"prompts\":[");
+        for (int i = 0; g->topic(i, mcps_has, &t); i++) if (t.recipe) { if (n++) mcp_bputs(&r, ","); mcp_bputs(&r, "{\"name\":"); mcp_besc(&r, t.name); mcp_bputs(&r, ",\"title\":"); mcp_besc(&r, t.title); mcp_bputs(&r, ",\"description\":"); mcp_besc(&r, t.about); mcp_bputs(&r, ",\"arguments\":[{\"name\":\"request\",\"description\":\"What you want, in your own words\",\"required\":false}]}"); }
+        mcp_bputs(&r, "]"); mcp_bputs(&r, cache);
+    } else {
+        const int read = !strcmp(m, "resources/read"); if (!read && strcmp(m, "prompts/get")) return 0;
+        char *w = pr ? mcp_dupstr(mcp_get(pr, read ? "uri" : "name")) : NULL; const size_t ul = sizeof MCPS_URI - 1; const char *id = !w ? NULL : !read ? w : strncmp(w, MCPS_URI, ul) ? NULL : !w[ul] ? "" : w[ul] == '/' ? w + ul + 1 : NULL; int ok = read && id && !*id;
+        for (int i = 0; id && !ok && g->topic(i, mcps_has, &t); i++) ok = !strcmp(t.name, id) && (read || t.recipe);
+        if (!ok) { McpB d = {0}; if (read) { mcp_bputs(&d, "{\"uri\":"); mcp_besc(&d, w ? w : ""); mcp_bputs(&d, "}"); } mcps_error(q, iv, il, read && !q->modern ? -32002 : -32602, read ? "Resource not found" : "unknown prompt", d.p); free(d.p); free(w); return 1; }
+        char *x = g->text(id, "mcp", mcps_has);
+        if (read) { mcp_bputs(&r, "{\"contents\":[{\"uri\":"); mcp_besc(&r, w); mcp_bputs(&r, ",\"mimeType\":\"text/markdown\",\"text\":"); mcp_besc(&r, x); mcp_bputs(&r, "}]"); mcp_bputs(&r, cache); }
+        else {
+            const char *a = pr ? mcp_get(pr, "arguments") : NULL; char *rq = a ? mcp_dupstr(mcp_get(a, "request")) : NULL; McpB c = {0}; mcp_bputs(&c, "Use the studio tools to do this, following the recipe below.\n\nRequest: "); mcp_bputs(&c, rq && *rq ? rq : "(ask me what I want before you start)"); mcp_bputs(&c, "\n\n"); mcp_bputs(&c, x);
+            mcp_bputs(&r, "{\"description\":"); mcp_besc(&r, t.about); mcp_bputs(&r, ",\"messages\":[{\"role\":\"user\",\"content\":{\"type\":\"text\",\"text\":"); mcp_besc(&r, c.p); mcp_bputs(&r, "}}]}"); free(c.p); free(rq);
+        }
+        free(x); free(w);
+    }
+    mcps_result(q, iv, il, r.p); free(r.p); return 1;
+}
 static void mcps_tools_list(McpB *o, int modern) {
     const char *name, *desc, *props, *req; char a[200];
     mcp_bputs(o, modern ? "{\"ttlMs\":60000,\"cacheScope\":\"private\",\"tools\":[" : "{\"tools\":[");
@@ -221,6 +266,7 @@ static void mcps_tools_list(McpB *o, int modern) {
         if (!mcps_find(t->name)) continue;
         for (int k = 0; ct_tool_info(k, &name, &desc, &props, &req); k++) if (!strcmp(name, t->name)) { mcps_hints(a, sizeof a, t->ro, t->destr, t->idem, t->open); mcps_tool_json(o, name, t->title, desc, NULL, props, req, a); break; }
     }
+    mcps_guide_tool(o);
     int own = 0; char tail[300] = " Paths are relative to the working folder of this server.";
 #ifndef _WIN32
     if (g_mcps_wait > 0) snprintf(tail, sizeof tail, " Paths are relative to the working folder of this server. If it needs more than %d s the answer is a task id: get the result with StudioTaskStatus.", g_mcps_wait);
@@ -236,18 +282,12 @@ static void mcps_tools_list(McpB *o, int modern) {
 #endif
     (void)own; mcp_bputs(o, "]}");
 }
-static const char MCPS_ABOUT[] =
-    "3D and game studio that runs on the user's machine, without a language model. Say what you want; the tools do the work and return text and pictures. "
-    "Any object from a sentence: StudioMake. A car: StudioVehicle. A person: StudioCharacter. A real city: StudioCity; an invented place or building: StudioWorld. "
-    "A whole game with story and missions: GameProject, then what its next: line says. "
-    "Work can take from a minute to an hour: when the answer is a task id, call StudioTaskStatus until it is finished, and do not repeat the call. "
-    "Then: StudioRender shows a .glb; StudioFinish makes a model from elsewhere ready; StudioMaterial, StudioMotion, StudioSound, StudioPhysics add to it; StudioFivem, or fivem=true, exports to FiveM (GTA V); StudioExport to Godot or Unreal. "
-    "Paths are relative to the working folder; nothing outside it can be read or written, except the FiveM server folder that the user has configured. ";
 /* capacidades, identidade e instrucoes: o fim comum das respostas de initialize e server/discover */
 static void mcps_about(McpB *r, int modern) {
     const char *id = g_mcps_only ? "{\"name\":\"katana-studio\",\"title\":\"katana studio: 3D objects, cities, characters and games\",\"version\":\"0.2\"}" : "{\"name\":\"katana\",\"title\":\"katana file, search and studio tools\",\"version\":\"0.2\"}";
-    mcp_bputs(r, "\"capabilities\":{\"tools\":{\"listChanged\":false}},"); mcp_bputs(r, modern ? "\"_meta\":{\"io.modelcontextprotocol/serverInfo\":" : "\"serverInfo\":"); mcp_bputs(r, id); mcp_bputs(r, modern ? "}," : ",");
-    McpB t = {0}; mcp_bputs(&t, mcps_studio("Studio") ? MCPS_ABOUT : "");
+    const ModGuide *g = mcps_guide();
+    mcp_bputs(r, g ? "\"capabilities\":{\"tools\":{\"listChanged\":false},\"resources\":{},\"prompts\":{}}," : "\"capabilities\":{\"tools\":{\"listChanged\":false}},"); mcp_bputs(r, modern ? "\"_meta\":{\"io.modelcontextprotocol/serverInfo\":" : "\"serverInfo\":"); mcp_bputs(r, id); mcp_bputs(r, modern ? "}," : ",");
+    McpB t = {0}; char *ab = g ? g->text("about", "mcp", mcps_has) : NULL; mcp_bputs(&t, ab ? ab : ""); free(ab);
     if (!g_mcps_only) mcp_bputs(&t, g_mcps_shell ? "Files, search and a shell, limited to the working folder by path (the shell is not limited). The KATANA.md rules of the folder apply." : "Files and search, limited to the working folder. The KATANA.md rules of the folder apply.");
     mcp_bputs(r, "\"instructions\":"); mcp_besc(r, t.p); free(t.p);
 }
@@ -279,7 +319,8 @@ static int mcps_handle(const McpsReq *rq, const char *o) {
         McpB d = {0}; mcp_bputs(&d, "{\"supported\":"); mcp_bputs(&d, MCPS_SUPPORTED); mcp_bputs(&d, ",\"requested\":"); mcp_besc(&d, pv[0] ? pv : q.hver); mcp_bputs(&d, "}"); mcps_error(&q, iv, il, -32022, "Unsupported protocol version", d.p); free(d.p); return 1;
     }
     char *tn = !strcmp(m, "tools/call") && pr ? mcp_dupstr(mcp_get(pr, "name")) : NULL;
-    if (q.http && q.modern && (strcmp(q.hver, pv) || strcmp(q.hmethod, m) || (tn && strcmp(q.hname, tn)))) { mcps_error(&q, iv, il, -32020, "Header mismatch: MCP-Protocol-Version, Mcp-Method and Mcp-Name must be present and equal to the body", NULL); free(tn); return 1; }
+    char *hn = tn ? strdup(tn) : pr && !strcmp(m, "resources/read") ? mcp_dupstr(mcp_get(pr, "uri")) : pr && !strcmp(m, "prompts/get") ? mcp_dupstr(mcp_get(pr, "name")) : NULL; const int other = hn && strcmp(q.hname, hn); free(hn);
+    if (q.http && q.modern && (strcmp(q.hver, pv) || strcmp(q.hmethod, m) || other)) { mcps_error(&q, iv, il, -32020, "Header mismatch: MCP-Protocol-Version, Mcp-Method and Mcp-Name must be present and equal to the body", NULL); free(tn); return 1; }
     if (!strcmp(m, "initialize") && !q.modern) {
         const char *v = pr ? mcp_get(pr, "protocolVersion") : NULL, *cp = pr ? mcp_get(pr, "capabilities") : NULL; char ver[60] = "2025-11-25", t[120];
         if (v && *v == '"') { char c[60]; mcp_dec(v, c, sizeof c); if (mcps_version(c) && strcmp(c, MCPS_MODERN)) snprintf(ver, sizeof ver, "%s", c); }
@@ -300,8 +341,9 @@ static int mcps_handle(const McpsReq *rq, const char *o) {
 #ifndef _WIN32
         for (int i = 0; tn && mcps_studio("Studio") && MCPW_OWN[i].name; i++) own |= !strcmp(MCPW_OWN[i].name, tn);
 #endif
-        char *args = ae ? strndup(av, (size_t)(ae - av)) : strdup("{}"); McpB r = {0};
-        if (!t && !st && !own) mcps_error(&q, iv, il, -32602, "unknown tool", NULL);
+        char *args = ae ? strndup(av, (size_t)(ae - av)) : strdup("{}"); McpB r = {0}; const ModGuide *g = tn && !strcmp(tn, "StudioGuide") ? mcps_guide() : NULL;
+        if (g) { char *w = ct_str(args, args + strlen(args), "topic"), *x = g->text(w, "mcp", mcps_has); mcps_text_result(&r, x, !strncmp(x, "error", 5)); mcps_result(&q, iv, il, r.p); free(w); free(x); }
+        else if (!t && !st && !own) mcps_error(&q, iv, il, -32602, "unknown tool", NULL);
         else if (t) {
             res[0] = 0;
             if (mcps_args_ok(args, args + strlen(args), res, sizeof res)) agent_tool(tn, args, args + strlen(args), res, sizeof res);
@@ -316,7 +358,7 @@ static int mcps_handle(const McpsReq *rq, const char *o) {
 #endif
         free(r.p); free(args);
     }
-    else mcps_error(&q, iv, il, -32601, "method not found", NULL);
+    else if (!mcps_guide_rpc(&q, iv, il, m, pr)) mcps_error(&q, iv, il, -32601, "method not found", NULL);
     free(tn);
     return 1;
 }

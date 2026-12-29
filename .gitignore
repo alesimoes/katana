@@ -33,6 +33,7 @@ tools/viewtest/fuzz.*
 src/studio/game/files.inc
 src/studio/director/files.inc
 src/studio/motion/files.inc
+src/studio/guide/files.inc
 tools/movetest/movetest
 katana-dev
 katana-dev2

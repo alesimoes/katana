@@ -344,7 +344,7 @@ static void ct_skill(const char *js, const char *end, char *out, size_t cap) {
         txt = sk_slurp(path);
     }
     int packed = 0;
-    if (!txt) { const ModSkill *ms = mod_skill(name); if (ms && (txt = mod_skill_text(ms)) != NULL) { packed = 1; snprintf(base, sizeof base, "built-in"); } }
+    if (!txt) { const ModSkill *ms = mod_skill(name); if (ms && (txt = ms->with ? ms->with(args) : mod_skill_text(ms)) != NULL) { packed = 1; snprintf(base, sizeof base, "built-in"); if (ms->with) { free(args); args = NULL; } } }
     McpB b = {0};
     char hd[1500];
     if (txt) {

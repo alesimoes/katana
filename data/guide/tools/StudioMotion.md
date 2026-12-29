@@ -1,0 +1,20 @@
+---
+for: movement: a person walks, fights, does capoeira, uses weapons; gaits of animals; a walk through a scene
+ask: "capoeirista com faca, bravo", "anima esse cavalo", "dá para andar por essa casa toda?"
+group: people
+---
+When: a person needs more than idle, walk and run; an animal has a skeleton and no movement; or you must prove that a place can be walked.
+Not: to see one animation use StudioAnimation.
+Not: in a game project the movements are put on by GameProject; do not call this for them.
+> StudioMotion {"file": "people/joao/joao.glb", "request": "capoeirista com faca, bravo", "sheet": "moves.png"}
+> StudioMotion {"op": "animate", "file": "art/horse.glb", "clips": ["idle", "walk", "gallop"], "out": "parts/horse.glb"}
+>> StudioMotion {"op": "walk", "file": "places/shop.glb", "out": "walk.png"}
+- `op`: life (default, a person), animate (an animal), walk (test a scene).
+- `request`: how the person fights, moves and feels, in the words of the user.
+- `style`, `weapon`: only to correct: boxing, kick, capoeira, mix; sword, katana, machete, knife, axe, bat, spear, staff, shield, bow, crossbow.
+- `moves`: only these movements. Without it a person with every weapon gets over a hundred.
+- `to`: walk: places that must be reached, each "x,y,z".
+Back: life: <file>-live.glb with one animation per movement, weapons beside it, hit times and reach in the file. animate: what was measured in the feet. walk: m2 of floor reached, and NOT reached for each place in `to` that is not.
+Time: seconds to a few minutes, more with many movements.
+Error: "has no skeleton": a person file goes first through StudioModel with kind person; an animal needs a file with bones.
+Limit: movements are made by code, not motion capture. No dance and no firearm movements.

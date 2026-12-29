@@ -1,0 +1,23 @@
+---
+for: any object from one sentence or one photo: bat, sword, chair, helmet, crate, food, toy
+ask: "faça um taco de beisebol e exporte para o FiveM", "uma cadeira vermelha de madeira", "transforme esta foto em 3D"
+group: objects
+---
+When: one object, prop, weapon or piece of furniture, from words or from a photo.
+Not: a car is StudioVehicle (a request for a car is forwarded there by itself).
+Not: a person is StudioCharacter.
+Not: a building is StudioWorld.
+Not: a model file that already exists is StudioFinish.
+>> StudioMake {"request": "taco de beisebol"}
+> StudioMake {"request": "cadeira vermelha de madeira", "fivem": true}
+> StudioMake {"request": "capacete", "photo": "photos/helmet.jpg"}
+- `request`: the words of the user, unchanged. One object per call.
+- `fivem`: true also makes the resource, and installs it when the server folder is configured.
+- `photo`: only a photo the user gave, inside the working folder. A crowded background is redrawn by the image model.
+- `size`: metres of the longest side; needed when the answer asks for it.
+- `look`: the whole object in one English phrase, for something unusual.
+- `seed`: another number, another version.
+Back: objects/<name>/<name>.glb in real size, copies for distance (_lod1..3), collision (_col), a picture; `studio make-object: ok`.
+Time: about a minute for what the code can shape: bat, wooden crate, barrel, steel drum, sword, katana, machete, knife, axe, spear, staff, shield, bow, crossbow, arrow, bolt, with a color, metal or wood, old. Everything else, or one more detail ("com pregos", "longa"), is drawn and turned into 3D by neural networks: about half an hour, one at a time, on the graphics card.
+Error: "real size" asks for `size`. If it stops, the same call goes on from there. If a network file is missing, say so and offer an object made by code.
+Limit: thin open work is filled in, collision is coarse, and a weapon enters FiveM as an object that can be held, not one that shoots or hits.
