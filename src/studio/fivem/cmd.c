@@ -25,7 +25,7 @@ static int fv_models(const char *glb, int vehicle, FvModel *top, FvSay *s) {
     char p[4200], t[20]; long prev = top->tris; int k = 1; FvModel m;
     for (; k <= 4; k++) { snprintf(t, sizeof t, "_lod%d.glb", k); if (!fv_beside(glb, t, p, sizeof p)) break; char w[40]; snprintf(w, sizeof w, "distance level %d", k); if (!fv_load(p, &m, s)) continue; if (k == 1 && vehicle) fv_vehicle(&m, "main model (_lod1)", 0, s); else fv_say(s, 0, "%s: %ld triangles, %ld vertices", w, m.tris, m.verts); if (m.tris >= prev) fv_say(s, 1, "%s is not lighter than the one before", w); prev = m.tris; fv_free(&m); }
     if (k == 1 && (vehicle || top->tris > 5000)) fv_say(s, 1, "no copies for distance (<model>_lod1.glb to _lod4.glb): the full model is drawn from far away");
-    if (!fv_beside(glb, "_col.glb", p, sizeof p)) { if (vehicle) fv_say(s, 2, "no collision model (%s): a vehicle without collision crashes the game or falls through the ground", p); else fv_say(s, 1, "no collision model (<model>_col.glb): the lightest copy of the model is used as collision"); }
+    if (!fv_beside(glb, "_col.glb", p, sizeof p)) { if (vehicle) fv_say(s, 2, "no collision model (%s): a vehicle without collision crashes the game or falls through the ground", p); else fv_say(s, 1, "no collision model (<model>_col.glb): the solids written in the file, or else its lightest copy, are the collision"); }
     else if (fv_load(p, &m, s)) { fv_say(s, 0, "collision: %ld triangles", m.tris); if (m.tris > 4000) fv_say(s, 1, "collision with %ld triangles: use a few simple solids", m.tris); for (size_t i = 0; vehicle && i < sizeof FV_NEED / sizeof *FV_NEED; i++) { int has = 0; const FvNode *b = fv_node(&m, FV_NEED[i]); for (int j = 0; b && j < m.nn; j++) has |= m.n[j].mesh >= 0 && m.n[j].parent == (int)(b - m.n); if (!has) fv_say(s, 2, "collision: nothing hangs on %s", FV_NEED[i]); } fv_free(&m); }
     return 1;
 }
@@ -41,7 +41,7 @@ static int fv_stream(const char *dir, const char *name, int prop, int parts, con
     }
     ft_free(&back);
     for (int i = 0; i < (prop ? parts : 2); i++) {
-        FiGot g; char pn[80]; memset(&g, 0, sizeof g); if (prop) snprintf(q, sizeof q, "stream/%.60s.ydr", fz_part(name, i, pn, sizeof pn)); else snprintf(q, sizeof q, i ? "stream/%s_hi.yft" : "stream/%s.yft", name); const int ok = fi_check(stu_path(dir, q), q, 0, &g, s); if (!i) have += ok; else if (!ok && prop) { fv_say(s, 2, "%s, one of the %d parts of the model, is missing or broken", q, parts); have = 0; } else if (!ok) fv_say(s, 1, "%s is missing: the near detail level is not used", q);
+        FiGot g; char pn[80]; memset(&g, 0, sizeof g); g.inside = prop && i; if (prop) snprintf(q, sizeof q, "stream/%.60s.ydr", fz_part(name, i, pn, sizeof pn)); else snprintf(q, sizeof q, i ? "stream/%s_hi.yft" : "stream/%s.yft", name); const int ok = fi_check(stu_path(dir, q), q, 0, &g, s); if (!i) have += ok; else if (!ok && prop) { fv_say(s, 2, "%s, one of the %d parts of the model, is missing or broken", q, parts); have = 0; } else if (!ok) fv_say(s, 1, "%s is missing: the near detail level is not used", q);
         if (ok && nt >= 0) fi_needs(&g, nm, nt, q, s); const long t = g.tris[0] + g.tris[1] + g.tris[2] + g.tris[3]; if (ok && want && want[i] && t != want[i]) fv_say(s, 2, "%s: %ld triangles written and %ld read back", q, want[i], t);
         fi_drop(&g);
     }
@@ -126,7 +126,7 @@ static int fv_build(const char *glb, const char *dir, const char *name, int prop
                 free(part); part = NULL; const int n = fz_deal(&g, cap, &part); cap *= .85; if (n) { P->n = n; continue; } free(part); part = NULL;
             }
             if (left && left < all) fv_say(s, 0, "model: %ld triangles reduced to %ld; the surface moved %.1f mm at most", all, left, off * 1000);
-            if (P->n > 1) fv_say(s, 0, "too large for one file: %d models, %s and %s_p2 to _p%d, which /%s puts together; the collision is in the first", P->n, name, name, P->n, name);
+            if (P->n > 1) fv_say(s, 0, "too large for one file: %d models, %s to %s_p%d, which /%s puts together; the collision is in the first", P->n, name, name, P->n, name);
             fv_say(s, 0, "stream/%s.ydr: %.1f MB, %ld triangles, %d geometries, %d levels, collision of %d solids", name, size / 1048576, tri, geos, nl, c.n);
             if (R > 75) fv_say(s, 1, "%.0f m across: a place this large belongs in --kind map, which cuts it in blocks, each with its far version and its collision", 2 * R);
             if (P->n > 1) { memcpy(P->lo[0], a, sizeof a); memcpy(P->hi[0], b, sizeof b); }      /* a primeira responde pelo todo: e ela que pousa no chao */
