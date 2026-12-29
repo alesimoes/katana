@@ -45,6 +45,11 @@ From the project documents that KATANA.md points to (a selection that matches th
 [end of context]
 ```
 
+The tools this request needs and the system prompt only names (`src/agent/reqtools.c`): a short declaration of one or two, in a
+`<tools>` block, once per conversation. They are the ones a module names in its request hook and the ones the studio guide picks
+(`docs/studio/guide.md`). The model treats as functions only what is declared, and looked in the shell for a tool it had only read about. If
+it still runs a tool name as a command, the result of Bash says that it is a function and gives the declaration.
+
 Each item appears only when it changes something for this request. A request with no item gets no block at all.
 When the pre-model layer (UIOE, `docs/uioe.md`) produced a retrieval block, that block is the context block: its
 header is the same line, the loop's items go right after the header, and the UIOE sections follow (`Question

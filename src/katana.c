@@ -93,6 +93,7 @@
 #include "agent/reqcard.c"             /* ficha do pedido: fatos que o usuario ja deu, lembrados nas mensagens seguintes */
 #include "agent/facts.c"               /* caderno de fatos e leitura por diferenca */
 #include "agent/images.c"              /* as imagens da conversa: receita de cada uma, para o pedido seguinte partir dela */
+static void rt_reset(void);            /* agent/reqtools.c */
 #include "agent/context.c"             /* compactacao do contexto */
 #include "agent/delegate.c"            /* subagente com contexto limpo (delegate) */
 /* segundo conjunto de ferramentas do agente, uma por arquivo (docs/tools.md) */
@@ -192,6 +193,7 @@
 #include "agent/flowmem.c"             /* memoria de fluxos: licoes de "falha seguida de sucesso", recuperacao pelo estado, reordenacao pelo modelo */
 #include "agent/resume.c"              /* estado duravel do trabalho: registro de eventos, carga, ponto de salvamento (docs/flow-resume.md) */
 #include "agent/resume_note.c"         /* as projecoes do estado: bloco resume, capsula, katana flow state */
+#include "agent/reqtools.c"            /* as ferramentas de que o pedido precisa, declaradas nele */
 #include "agent/reqctx.c"              /* o bloco unico de contexto de cada pedido, no fim da mensagem do usuario (docs/harness.md) */
 #include "agent/loop.c"                /* sessoes (gravar, retomar) e o laco do agente */
 #include "agent/sessfail.c"            /* katana agentlog: falhas de conversa nas sessoes gravadas (chamada repetida, fato pedido de novo, plano refeito) */

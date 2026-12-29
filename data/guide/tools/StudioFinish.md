@@ -1,6 +1,7 @@
 ---
 for: a model file that exists (downloaded, scanned, made from a photo) becomes a game asset
 ask: "deixa este modelo pronto para o jogo", "esse arquivo está pesado, arruma"
+acts: arruma|arrume|limpa|limpe|otimiza|otimize|prepara|prepare|pesado|optimize|clean+glb|gltf|obj|fbx
 group: objects
 ---
 When: a heavy or messy .glb .gltf .obj .fbx of a thing, building or vehicle needs real size, fewer triangles, clean textures, copies and collision.

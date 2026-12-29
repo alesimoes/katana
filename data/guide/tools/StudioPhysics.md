@@ -1,6 +1,7 @@
 ---
 for: a physical effect baked in a .glb: glass breaking, wall falling, splash, smoke, sparks
 ask: "uma janela quebrando"
+acts: quebrando|estilhacando|desabando|explodindo|explosao|shattering|explosion+janela|vidro|parede|muro|glb|3d|glass|wall|jogo|game
 group: sound and effects
 ---
 When: a game needs such an effect as an animation to play.

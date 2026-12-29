@@ -1,6 +1,7 @@
 ---
 for: a model goes to a Godot or Unreal project, with collision and code to use it
 ask: "coloca esse carro no meu projeto do Godot", "manda para o Unreal"
+acts: exporta|exporte|coloca|coloque|manda|mande|export|put|send+godot|unreal
 group: export
 ---
 When: the user has an engine project and wants one model in it.

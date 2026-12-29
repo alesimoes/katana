@@ -1,6 +1,7 @@
 ---
 for: see a .glb: picture with several views, turntable, one animation, or a 3D page
 ask: "mostra como ficou", "quero girar o modelo"
+acts: mostra|mostre|ver|veja|gira|girar|show|view+glb|3d
 group: look
 ---
 When: an answer brought no picture, or the user wants to see a file.

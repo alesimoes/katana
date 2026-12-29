@@ -33,7 +33,13 @@ typedef struct { const char *name, *md; char *(*text)(void); char *(*with)(const
 /* guia das ferramentas (encaixe "guide"): text devolve uma copia nova do topico (NULL ou "" = o indice, "about" = as instrucoes curtas) para quem
  * esta em where ("mcp", "agent", "shell"); has diz se uma ferramenta existe ali (NULL = a tabela do agente). topic: o i-esimo topico, 0 no fim */
 typedef struct { char name[48], title[120], about[300]; int recipe; } ModTopic;
-typedef struct { char *(*text)(const char *topic, const char *where, int (*has)(const char *tool)); int (*topic)(int i, int (*has)(const char *tool), ModTopic *t); } ModGuide;
+/* ferramenta que serve a um pedido, com os argumentos de um exemplo dela em JSON (ou "") */
+typedef struct { char name[48], ex[400]; } ModPick;
+/* pick: as ferramentas do guia que o pedido do usuario pede, a principal primeiro (agent/reqtools.c) */
+typedef struct {
+    char *(*text)(const char *topic, const char *where, int (*has)(const char *tool)); int (*topic)(int i, int (*has)(const char *tool), ModTopic *t);
+    int (*pick)(const char *req, ModPick *v, int max);
+} ModGuide;
 
 /* encaixe: o que o modulo oferece a outro, que o procura por mod_plug sem saber o nome de quem oferece. where e o nome do encaixe e what aponta
  * para o tipo que o dono do encaixe define ("studio.part": StMaker, em studio/api.h) */

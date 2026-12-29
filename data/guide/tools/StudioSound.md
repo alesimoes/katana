@@ -1,6 +1,7 @@
 ---
 for: sound effects and instrumental music as .wav
 ask: "som de passos no cascalho", "música tensa para o chefe"
+words: som musica trilha barulho ruido sound music
 group: sound and effects
 ---
 When: a game needs steps, hits, engines, animals, ambience, menu sounds or a music loop.

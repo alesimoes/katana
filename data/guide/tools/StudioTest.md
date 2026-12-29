@@ -1,6 +1,7 @@
 ---
 for: play and check a game folder by machine
 ask: "testa o jogo", "vê se dá para terminar"
+acts: testa|testar|joga|jogar|play+jogo|game
 group: games
 ---
 When: after changing a game made by Studio or StudioMechanics, or a Godot, Unreal or browser project of the user.

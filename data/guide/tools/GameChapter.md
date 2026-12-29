@@ -1,6 +1,7 @@
 ---
 for: a chapter of the timeline of a game project: date, hour, weather
 ask: "isso se passa em 1998, de noite, chovendo"
+acts: capitulo|chapter+jogo|game|chuva|noite|night
 group: games
 ---
 When: time passes between missions, or the user gives a date.

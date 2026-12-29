@@ -348,6 +348,7 @@ static int brief_guard(const char *name, const char *js, const char *end, char *
 static int brief_end_note(char *out, size_t cap);
 static void brief_track(const char *name, const char *js, const char *end, const char *res);
 static void ct_exec(const CtTool *t, const char *name, const char *js, const char *end, char *out, size_t cap);
+static void rt_shell_note(const char *cmd, char *out, size_t cap);      /* src/agent/reqtools.c */
 static int ct_dispatch(const char *name, const char *js, const char *end, char *out, size_t cap) {
     const CtTool *t = ct_core(name); int ow = -1;
     if (!t && !(t = mod_tool(name, &ow))) return 0;
@@ -367,6 +368,7 @@ static void ct_exec(const CtTool *t, const char *name, const char *js, const cha
     const char *aj = fix ? fix : js, *ae = fix ? fix + strlen(fix) : end;
     if (ct_check_args(t, aj, ae, out, cap, unk, sizeof unk, miss, sizeof miss)) { free(fix); ct_taught(name); g_ct_depth--; return; }
     t->fn(aj, ae, out, cap);
+    if (!strcmp(name, "Bash")) { char *cm = ct_str(aj, ae, "command"); rt_shell_note(cm, out, cap); free(cm); }
     free(fix);
     if (!strncmp(out, "error:", 6) && (miss[0] || unk[0]) && !strstr(out, "Usage of ")) {      /* falhou com argumento faltando ou chutado: o erro dela, o diagnostico pelo esquema e o uso */
         const size_t ol = strlen(out);
@@ -425,6 +427,7 @@ static int ct_main(int argc, char **argv) {
 /* ---- ganchos para o laco do agente (src/agent/loop.c) ---- */
 /* conversa nova: nada do que foi lido, agendado ou aberto vale para ela */
 static void ct_session_reset(void) {
+    rt_reset();
     proj_sub_reset(); mod_reset(MODR_NEW);
     ct_seen_reset(); facts_reset(); rd_delta_reset(); cp_reset();
     g_ct_taught[0] = 0;

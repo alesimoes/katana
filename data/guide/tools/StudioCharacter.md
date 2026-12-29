@@ -1,6 +1,7 @@
 ---
 for: a realistic person from a description, dressed, with hair, skeleton and idle, walk, run
 ask: "um homem forte de 45 anos de terno", "uma moça ruiva de camiseta e jeans no FiveM"
+words: homem mulher pessoa personagem menino menina moca rapaz garoto garota idoso idosa npc ped guerreiro guerreira cavaleiro soldado policial man woman person character boy girl knight warrior soldier
 group: people
 ---
 When: a person for a game, a picture or FiveM.

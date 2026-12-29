@@ -1,6 +1,8 @@
 ---
 for: a real place by its name: streets, buildings, relief, water, shop names; or only its map and photos
 ask: "faz a Savassi em 3D", "quero o mapa real de Ouro Preto"
+words: cidade bairro centro rua avenida praca quarteirao city town neighborhood neighbourhood downtown street
+acts: mapa|map+real|ruas|bairro|cidade|city
 group: places
 ---
 When: a neighbourhood or city that exists.

@@ -1,6 +1,7 @@
 ---
 for: which of two pictures or techniques is closer to a reference picture
 ask: "qual dos dois ficou mais parecido com a foto?"
+acts: compara|compare|parecido+foto|imagem|referencia|reference|photo
 group: look
 ---
 When: there is a reference picture with the same framing.

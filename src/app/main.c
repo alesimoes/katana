@@ -1086,8 +1086,10 @@ static int run_main(int argc, char **argv) {
         while (fgets(ln, sizeof ln, stdin)) {
             ln[strcspn(ln, "\r\n")] = 0;
             if (!strncmp(ln, "SAY ", 4)) {      /* teste: mensagem do usuario como chega ao modelo (com o bloco do pedido, agent/reqctx.c, quando ha o que dizer) */
-                static char ck[240], nt[8000]; rcard_user(ln + 4, ck, 200);
+                static char ck[240], nt[16000]; rcard_user(ln + 4, ck, 200);
                 RqCtx rq = {0}; int td = 0; const int tn = todo_count(&td); rq.todo_open = tn > td ? tn - td : 0; rq.plan_mode = g_plan_mode;
+                static char fc[4000], tl[6000]; if (mod_request(ln + 4, fc, sizeof fc)) rq.facts = fc;
+                if (rt_block(ln + 4, fc, tl, sizeof tl)) rq.tools = tl;
                 snprintf(nt, sizeof nt, "%s", ln + 4); rq_append(nt, sizeof nt, &rq);
                 printf("%s\n----\n", nt);
                 rr_reset(); rp_n = 0; bk_n = 0; rp_stuck = 0; rp_refused = 0; rp_fail = 0; g_todo_touched = 0; continue;

@@ -1,6 +1,7 @@
 ---
 for: an invented place: city block, hillside homes, farm, terrain, or a furnished house, shop or apartments
 ask: "uma casa moderna de dois andares", "uma fazenda com rio", "interior de loja para o FiveM"
+words: casa fazenda loja apartamento predio celeiro terreno paisagem house home farm shop building apartment barn landscape terrain
 group: places
 ---
 When: a place that does not exist in reality, of today.
