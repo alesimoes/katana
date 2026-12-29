@@ -15,7 +15,7 @@ katana studio make-object "taco azul" --plan        # what was understood, nothi
 
 | Step | Behind it | When |
 |---|---|---|
-| shape by code | `src/studio/object/shape.c` | baseball bat, wooden crate, barrel, steel drum, when every word of the request is something the code can do (color, metal or wood, old, grip tape) |
+| shape by code | `src/studio/object/shape.c` | baseball bat, wooden crate, barrel, steel drum, and weapons (sword, katana, machete, knife, axe, spear, staff, shield, bow, crossbow, arrow, bolt), when every word of the request is something the code can do (color, metal or wood, old, grip tape) |
 | picture | `katana render generate --engine flux`, plain background, cut out here | everything else, or any request with a detail the code does not know ("com pregos") |
 | 3D | `katana trellis generate --mode 512` ([trellis.md](../trellis.md)) | after a picture or a photo |
 | finish | `katana studio finish` ([finish.md](finish.md)) | always: real size, clean mesh, baked textures, copies, collision, picture |

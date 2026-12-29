@@ -11,6 +11,7 @@ var model: Node3D
 var anim: AnimationPlayer
 var clips := {}
 var pushed := Vector3.ZERO
+var life: Node            # movimento e luta (scripts/life.gd), se o projeto tem; sem ele, andar e um golpe simples
 
 
 func build(key: String, data: Dictionary, show_model: bool) -> void:
@@ -27,8 +28,17 @@ func build(key: String, data: Dictionary, show_model: bool) -> void:
 	add_child(node)
 	floor_snap_length = 0.45
 	floor_max_angle = deg_to_rad(52)
-	if not show_model:
-		return
+	if show_model:
+		_show(key, data)
+	if ResourceLoader.exists("res://scripts/life.gd") and FileAccess.file_exists("res://data/motion/%s.json" % key):
+		life = load("res://scripts/life.gd").new()
+		add_child(life)
+		if not life.setup(self, key, model):
+			life.queue_free()
+			life = null
+
+
+func _show(key: String, data: Dictionary) -> void:
 	var path := "res://assets/%s.glb" % key
 	if data.get("model", false) and ResourceLoader.exists(path):
 		model = load(path).instantiate()
@@ -74,6 +84,9 @@ func _find_clips(root: Node) -> void:
 
 
 func _animate(speed: float) -> void:
+	if life:
+		life.show_pose()
+		return
 	if anim == null or clips.is_empty():
 		return
 	var want := "idle" if speed < 0.2 else ("run" if speed > 3.2 and clips.has("run") else "walk")
@@ -86,13 +99,22 @@ func _animate(speed: float) -> void:
 
 # dir: para onde, no chao, de tamanho 0 a 1
 func walk(dir: Vector3, speed: float, delta: float, hop := 0.0) -> void:
-	var want := dir * speed
+	var free_turn := true
 	var ease_ := 1.0 - exp(-12.0 * delta)
+	if life:
+		var now: Array = life.tick(dir, speed, delta)
+		dir = now[0]
+		speed = now[1]
+		free_turn = now[2]
+		if life.busy():
+			ease_ = 1.0
+			hop = 0.0
+	var want := dir * speed
 	velocity.x = lerpf(velocity.x, want.x, ease_) + pushed.x
 	velocity.z = lerpf(velocity.z, want.z, ease_) + pushed.z
 	pushed = pushed.move_toward(Vector3.ZERO, 30.0 * delta)
 	velocity.y = hop if hop > 0.0 and is_on_floor() else velocity.y - GRAVITY * delta
-	if dir.length() > 0.1:
+	if free_turn and dir.length() > 0.1:
 		rotation.y = lerp_angle(rotation.y, atan2(-dir.x, -dir.z), 1.0 - exp(-10.0 * delta))
 	_climb(delta)
 	move_and_slide()

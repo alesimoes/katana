@@ -13,7 +13,7 @@ local me = ent('player', 0, 0, 0)
 local env = {}
 local quiet = { 'SetTextFont', 'SetTextScale', 'SetTextColour', 'SetTextOutline', 'SetTextCentre', 'SetTextWrap', 'RequestModel', 'SetModelAsNoLongerNeeded', 'SetEntityAsMissionEntity', 'SetPedMaxHealth', 'SetPedRelationshipGroupHash',
     'SetPedCombatAttributes', 'SetPedFleeAttributes', 'SetEntityInvincible', 'SetBlockingOfNonTemporaryEvents', 'TaskWanderInArea', 'FreezeEntityPosition', 'SetVehicleOnGroundProperly', 'NetworkOverrideClockTime', 'SetWeatherTypeNowPersist',
-    'SetEntityAsNoLongerNeeded', 'SetBlipColour', 'SetBlipRoute', 'DisableControlAction', 'TriggerEvent' }
+    'SetEntityAsNoLongerNeeded', 'SetBlipColour', 'SetBlipRoute', 'RequestAnimDict', 'TaskPlayAnim', 'GiveWeaponToPed', 'DisableControlAction', 'TriggerEvent' }
 for _, n in ipairs(quiet) do _G[n] = function() end end
 function GetCurrentResourceName() return 'story' end
 function GetGameTimer() return now end
@@ -26,6 +26,9 @@ function GetGroundZFor_3dCoord() return true, 30.0 end
 function GetHashKey(s) return s end
 function IsModelInCdimage() return true end
 function HasModelLoaded() return true end
+function IsWeaponValid() return true end
+function DoesAnimDictExist() return true end
+function HasAnimDictLoaded() return true end
 function CreatePed(_, _, x, y, z) return ent('ped', x, y, z) end
 function CreateVehicle(_, x, y, z) return ent('car', x, y, z) end
 function TaskCombatPed(p) ents[p].foe = true end

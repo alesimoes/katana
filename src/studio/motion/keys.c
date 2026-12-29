@@ -1,0 +1,103 @@
+/* ---------- studio/motion/keys.c: movimentos como dados (data/motion/moves.json) e a curva de cada controle ----------
+ * Um movimento e uma pose de partida e chaves no tempo; cada chave muda so o que precisa. Entre as chaves a curva nao passa do valor escrito (PCHIP), e
+ * uma chave "hit" chega com velocidade, como um golpe que bate. Um golpe novo, ou um estilo novo, e so mais uma linha: a do dono fica em
+ * ~/.katana/motion/moves.json ou no pedido ("moves"), e a mesma conta serve. */
+#define MV_MAXK 40
+#define MV_MAXM 220
+#define MV_MAXP 60
+typedef struct { double t, v; int hit; } MvK;
+typedef struct { char name[32]; double c[MV_NC]; } MvStance;
+typedef struct {      /* o que o jogo precisa saber de um golpe */
+    double t0, t1, damage, push, stun, cancel, cost; char part[12], level[8], effect[16], next[8][24]; int nnext, heavy; } MvHit;
+typedef struct {
+    char name[24], words[260], group[16], style[40], base[24], end[24], from[32], hold[24], mirror[24], say[90]; double dur, fly[2], event, spin, speed, lib0, lib1; int loop, code, upper, nk[MV_NC], own, hasgait, keep; MvK *k[MV_NC]; MvHit h; int hit;
+    struct { double T, v, dir, duty, lift, crouch, arms, bounce, lean, sway, width; } g; double nock[4]; int nnock; } MvMove;
+typedef struct { MvStance P[MV_MAXP]; MvMove M[MV_MAXM]; int np, nm; } MvBook;
+
+static int mv_chan(const char *key, int *at, int *n, int *add) {      /* "+hip.y", "footL", "chest.yaw" -> primeiro numero e quantos */
+    *add = *key == '+'; if (*add) key++; char b[24]; snprintf(b, sizeof b, "%s", key); char *dot = strchr(b, '.'); int c = -1; if (dot) { *dot++ = 0; static const char *const S[] = {"x", "y", "z", "yaw", "pitch", "roll", "el", "ext"}; static const int V[] = {0, 1, 2, 0, 1, 2, 1, 2}; for (int i = 0; i < 8; i++) if (!strcmp(dot, S[i])) c = V[i]; if (c < 0) return 0; }
+    size_t l = strlen(b); for (int i = 0; i < MV_NCH; i++) { const MvChan *h = &MV_CH[i]; int s = 0; const size_t w = strlen(h->name); if (strncmp(b, h->name, w)) continue; if (h->side) { if (l != w + 1 || (b[w] != 'L' && b[w] != 'R')) continue; s = b[w] == 'R'; } else if (l != w) continue; if (c >= h->n) { if (h->n == 2 && c == 2) c = 1; else return 0; } *at = h->at + s * h->n + (c > 0 ? c : 0); *n = c >= 0 ? 1 : h->n; return 1; } return 0;
+}
+static MvStance *mv_stance(MvBook *b, const char *n) { for (int i = b->np - 1; i >= 0; i--) if (!strcmp(b->P[i].name, n)) return &b->P[i]; return NULL; }
+static MvMove *mv_move(MvBook *b, const char *n) { for (int i = b->nm - 1; i >= 0; i--) if (!strcmp(b->M[i].name, n)) return &b->M[i]; return NULL; }
+static void mv_put(MvMove *m, int c, double t, double v, int hit) {
+    if (!m->k[c]) m->k[c] = xalloc(MV_MAXK, sizeof(MvK)); MvK *k = m->k[c]; int n = m->nk[c]; for (int i = 0; i < n; i++) if (fabs(k[i].t - t) < 1e-6) { k[i].v = v; k[i].hit = hit; return; } if (n == MV_MAXK) return; int i = n++; while (i && k[i - 1].t > t) { k[i] = k[i - 1]; i--; } k[i] = (MvK){t, v, hit}; m->nk[c] = n;
+}
+static int mv_fields(const SiJ *j, int o, const double *base, double *c, MvMove *m, double t, int hit, const char *who) {      /* escreve em c, ou como chave de m */
+    for (int q = j->v[o].kid; q >= 0; q = j->v[q].next) {
+        int at, n, add; if (!strcmp(j->v[q].k, "from")) continue; if (!mv_chan(j->v[q].k, &at, &n, &add)) return si_fail("the names are in docs/studio/motion.md, section Controls", "%s: there is no control named \"%s\"", who, j->v[q].k); double v[3] = {0}; int z = 0;
+        if (j->v[q].t == 'n') v[z++] = j->v[q].n; else if (j->v[q].t == 'a') for (int e = j->v[q].kid; e >= 0 && z < 3; e = j->v[e].next) v[z++] = j->v[e].n; if (z != n) return si_fail("one number for each part of the control", "%s: \"%s\" takes %d number(s)", who, j->v[q].k, n);
+        for (int i = 0; i < n; i++) { const double x = v[i] + (add ? base[at + i] : 0); if (m) mv_put(m, at + i, t, x, hit); else c[at + i] = x; }
+    } return 1;
+}
+static void mv_cp(char *o, size_t cap, const SiJ *j, int m, const char *k, const char *d) { snprintf(o, cap, "%s", si_jtxt(j, m, k, d)); }
+static void mv_flip(const double *a, double *b) { memcpy(b, a, MV_NC * sizeof *b); for (int i = 0; i < MV_NCH; i++) { const MvChan *h = &MV_CH[i]; for (int s = 0; s <= h->side; s++) for (int k = 0; k < h->n; k++) b[h->at + s * h->n + k] = h->mir[k] * a[h->at + (h->side ? !s : 0) * h->n + k]; } }
+static void mv_mirror(MvMove *o, const MvMove *a) {
+    for (int i = 0; i < MV_NCH; i++) { const MvChan *h = &MV_CH[i]; for (int s = 0; s <= h->side; s++) for (int k = 0; k < h->n; k++) { const int d = h->at + s * h->n + k, f = h->at + (h->side ? !s : 0) * h->n + k; o->nk[d] = a->nk[f]; if (a->nk[f]) { if (!o->k[d]) o->k[d] = xalloc(MV_MAXK, sizeof(MvK)); for (int e = 0; e < a->nk[f]; e++) { o->k[d][e] = a->k[f][e]; o->k[d][e].v *= h->mir[k]; } } } }
+}
+static void mv_side(char *p) { const size_t l = strlen(p); if (l > 1 && (p[l - 1] == 'L' || p[l - 1] == 'R')) p[l - 1] = p[l - 1] == 'L' ? 'R' : 'L'; }
+/* o valor da pose no fim: soma o que a pessoa andou, e a volta que o corpo deu (360 graus e o mesmo lugar) */
+static int mv_goes(int c) { return c == MV_HIP ? 1 : c == MV_HIP + 2 ? 2 : c == MV_FOOT || c == MV_FOOT + 3 ? 1 : c == MV_FOOT + 2 || c == MV_FOOT + 5 ? 2 : c == MV_GROUND || c == MV_GROUND + 2 ? 1 : c == MV_GROUND + 1 || c == MV_GROUND + 3 ? 2 : 0; }
+static double mv_endv(const MvMove *m, int c, double v) {
+    if (c >= MV_GO) return m->nk[c] ? m->k[c][m->nk[c] - 1].v : v; const int g = mv_goes(c); if (g && m->nk[MV_GO + g - 1]) v += m->k[MV_GO + g - 1][m->nk[MV_GO + g - 1] - 1].v;
+    if (((c >= MV_PELVIS && c < MV_CHEST) || c == MV_HEAD || c == MV_TURN || c == MV_TURN + 3) && m->nk[c]) v += 360 * floor((m->k[c][m->nk[c] - 1].v - v) / 360 + 0.5); return v;
+}
+static int mv_read(MvBook *b, const MvRig *r, const char *txt, size_t len, int own) {      /* soma um arquivo ao livro; nome repetido vale o ultimo */
+    SiJ j; int ok = si_jopen(&j, txt, len); if (!ok) { const int line = 1 + (int)({ int n = 0; for (const char *p = j.txt; p < j.p; p++) n += *p == '\n'; n; }); si_jclose(&j); return si_fail("the format is in docs/studio/motion.md", "the moves are not valid JSON (near line %d)", line); }
+    double st[MV_NC]; mv_stand(r, st); if (!b->np) { snprintf(b->P[0].name, sizeof b->P[0].name, "stand"); memcpy(b->P[0].c, st, sizeof st); b->np = 1; } const int po = si_jget(&j, 0, "poses"), mo = si_jget(&j, 0, "moves");
+    if (po >= 0) for (int q = j.v[po].kid; ok && q >= 0; q = j.v[q].next) { if (b->np == MV_MAXP) break; MvStance p, *f; memset(&p, 0, sizeof p); snprintf(p.name, sizeof p.name, "%s", j.v[q].k); const char *fr = si_jtxt(&j, q, "from", ""); f = *fr ? mv_stance(b, fr) : NULL; if (*fr && !f) { ok = si_fail("a pose comes after the one it starts from", "pose %s: there is no pose \"%s\"", p.name, fr); break; } memcpy(p.c, f ? f->c : st, sizeof p.c); double base[MV_NC]; memcpy(base, p.c, sizeof base); if (si_jnum(&j, q, "mirror", 0) > 0) mv_flip(base, p.c); ok = mv_fields(&j, q, base, p.c, NULL, 0, 0, p.name); if (ok) b->P[b->np++] = p; }
+    if (mo >= 0) for (int q = j.v[mo].kid; ok && q >= 0; q = j.v[q].next) {
+        MvMove *m = mv_move(b, si_jtxt(&j, q, "name", "")); if (!m) { if (b->nm == MV_MAXM) { ok = si_fail("remove some moves", "more than %d moves", MV_MAXM); break; } m = &b->M[b->nm++]; } else for (int c = 0; c < MV_NC; c++) free(m->k[c]); memset(m, 0, sizeof *m); m->own = own;
+        mv_cp(m->name, sizeof m->name, &j, q, "name", ""); if (!m->name[0]) { ok = si_fail("give \"name\"", "a move has no name"); break; } mv_cp(m->words, sizeof m->words, &j, q, "words", ""); mv_cp(m->say, sizeof m->say, &j, q, "say", ""); mv_cp(m->group, sizeof m->group, &j, q, "group", "move"); mv_cp(m->style, sizeof m->style, &j, q, "style", ""); mv_cp(m->base, sizeof m->base, &j, q, "base", "stand"); mv_cp(m->from, sizeof m->from, &j, q, "library", ""); mv_cp(m->hold, sizeof m->hold, &j, q, "weapon", ""); mv_cp(m->mirror, sizeof m->mirror, &j, q, "mirror", "");
+        const int mr = m->mirror[0]; if (mr) { const MvMove *s = mv_move(b, m->mirror); if (!s || s == m) { ok = si_fail("the mirrored move comes first in the file", "%s: there is no move \"%s\" to mirror", m->name, m->mirror); break; } MvMove k = *s; snprintf(k.name, sizeof k.name, "%s", m->name); snprintf(k.words, sizeof k.words, "%s", m->words); snprintf(k.say, sizeof k.say, "%s", m->say); snprintf(k.mirror, sizeof k.mirror, "%s", m->mirror); memset(k.k, 0, sizeof k.k); memset(k.nk, 0, sizeof k.nk); mv_mirror(&k, s); mv_side(k.h.part); mv_cp(k.base, sizeof k.base, &j, q, "base", s->base); snprintf(k.end, sizeof k.end, "%s", s->end); k.from[0] = 0; k.own = own; *m = k; }
+        { char e0[24]; snprintf(e0, sizeof e0, "%s", mr ? m->end : m->base); mv_cp(m->end, sizeof m->end, &j, q, "end", e0); } m->loop = si_jnum(&j, q, "loop", m->loop) > 0; m->upper = si_jnum(&j, q, "upper", m->upper) > 0; m->dur = si_jnum(&j, q, "time", mr ? m->dur : 0); m->speed = si_jnum(&j, q, "speed", 0); m->keep = si_jnum(&j, q, "keep", m->keep) > 0; float f2[4]; if (si_jarr(&j, q, "fly", f2, 2)) { m->fly[0] = f2[0]; m->fly[1] = f2[1]; } if (si_jarr(&j, q, "cut", f2, 2)) { m->lib0 = f2[0]; m->lib1 = f2[1]; } m->spin = si_jnum(&j, q, "spin", m->spin); m->event = si_jnum(&j, q, "event", m->event);
+        const int g = si_jget(&j, q, "gait"), ks = si_jget(&j, q, "keys"), hi = si_jget(&j, q, "hit"); const MvStance *p = mv_stance(b, m->base), *e = mv_stance(b, m->end); if (!p || !e) { ok = si_fail("write the pose under \"poses\"", "%s: there is no pose \"%s\"", m->name, p ? m->end : m->base); break; }
+        if (g >= 0) { m->hasgait = 1; m->loop = 1; m->g.T = si_jnum(&j, g, "period", 1); m->g.v = si_jnum(&j, g, "speed", 1.3); m->g.dir = si_jnum(&j, g, "dir", 0); m->g.duty = si_jnum(&j, g, "duty", 0.62); m->g.lift = si_jnum(&j, g, "lift", 0.06); m->g.arms = si_jnum(&j, g, "arms", 24); m->g.crouch = si_jnum(&j, g, "crouch", 0); m->g.bounce = si_jnum(&j, g, "bounce", 0.018); m->g.lean = si_jnum(&j, g, "lean", 2); m->g.sway = si_jnum(&j, g, "sway", 0.02); m->g.width = si_jnum(&j, g, "width", 0.8); m->dur = m->g.T; }
+        if (ks >= 0) for (int k = j.v[ks].kid; ok && k >= 0; k = j.v[k].next) {      /* [t, {controles} ou "pose", "hit"] */
+            const int a = j.v[k].kid, v = a >= 0 ? j.v[a].next : -1, fl = v >= 0 ? j.v[v].next : -1; if (a < 0 || v < 0 || j.v[a].t != 'n') { ok = si_fail("a key is [seconds, {controls}]", "%s: a key is not written right", m->name); break; } const double t = j.v[a].n; if (t > m->dur + 1e-6) { ok = si_fail("raise \"time\"", "%s: a key at %.2f s is after the end, %.2f s", m->name, t, m->dur); break; }
+            if (j.v[v].t == 's') { const MvStance *z = mv_stance(b, j.v[v].s); if (!z) { ok = si_fail("write the pose under \"poses\"", "%s: there is no pose \"%s\"", m->name, j.v[v].s); break; } for (int c = 0; c < MV_NC; c++) if (c < MV_GO && (m->nk[c] || z->c[c] != p->c[c] || mv_goes(c))) mv_put(m, c, t, mv_endv(m, c, z->c[c]), 0); }
+            else { char who[60]; snprintf(who, sizeof who, "%s at %.2f s", m->name, t); ok = mv_fields(&j, v, p->c, NULL, m, t, fl >= 0 && j.v[fl].t == 's' ? !strcmp(j.v[fl].s, "hit") ? 1 : 2 : 0, who); } }
+        if (hi >= 0) { MvHit *h = &m->h; m->hit = 1; float w[2] = {0, 0}; if (si_jarr(&j, hi, "at", w, 2)) { h->t0 = w[0]; h->t1 = w[1]; } h->damage = si_jnum(&j, hi, "damage", h->damage); h->push = si_jnum(&j, hi, "push", h->push > 0 ? h->push : 1); h->stun = si_jnum(&j, hi, "stun", h->stun > 0 ? h->stun : 0.3); h->cancel = si_jnum(&j, hi, "cancel", h->cancel > 0 ? h->cancel : h->t1 + 0.06); h->cost = si_jnum(&j, hi, "cost", h->cost > 0 ? h->cost : 8); mv_cp(h->part, sizeof h->part, &j, hi, "part", h->part[0] ? h->part : "handR"); mv_cp(h->level, sizeof h->level, &j, hi, "level", h->level[0] ? h->level : "high"); mv_cp(h->effect, sizeof h->effect, &j, hi, "effect", h->effect);
+            const int nx = si_jget(&j, hi, "next"); if (nx >= 0) { h->nnext = 0; for (int e2 = j.v[nx].kid; e2 >= 0 && h->nnext < 8; e2 = j.v[e2].next) snprintf(h->next[h->nnext++], 24, "%s", j.v[e2].s); } }
+        /* a perna que chuta fica no ar ate a ultima chave de kick antes do pouso */
+        if (ok && !mr) for (int s2 = 0; s2 < 2; s2++) { const int c = MV_AIR + s2, k0 = MV_KICK + 3 * s2; for (int i = 0; i + 1 < m->nk[c]; i++) if (m->k[c][i].v > 0.95 && m->k[c][i + 1].v < 0.95) { double t = -1; for (int e2 = 0; e2 < m->nk[k0]; e2++) if (m->k[k0][e2].t > m->k[c][i].t && m->k[k0][e2].t < m->k[c][i + 1].t - 1e-6) t = m->k[k0][e2].t; if (t > 0) { mv_put(m, c, t, m->k[c][i].v, 0); i++; } } }
+        /* os controles que mudam comecam e acabam na pose */
+        if (ok && !m->hasgait) for (int c = 0; c < MV_NC; c++) { const double z = mv_endv(m, c, e->c[c]); if (!m->nk[c] && z == p->c[c]) continue; if (!m->nk[c] || m->k[c][0].t > 1e-6) mv_put(m, c, 0, p->c[c], 0); if (m->k[c][m->nk[c] - 1].t < m->dur - 1e-6) mv_put(m, c, m->dur, z, 0); }
+    }
+    si_jclose(&j); return ok;
+}
+static void mv_bookfree(MvBook *b) { for (int i = 0; i < b->nm; i++) for (int c = 0; c < MV_NC; c++) free(b->M[i].k[c]); memset(b, 0, sizeof *b); }
+
+/* valor da curva no tempo t: Hermite com inclinacao que nao passa dos extremos */
+static double mv_curve(const MvK *k, int n, double t, double dur, int loop) {
+    if (n == 1) return k[0].v; if (t <= k[0].t) return k[0].v; if (t >= k[n - 1].t) return k[n - 1].v; int i = 0; while (i + 2 < n && k[i + 1].t <= t) i++; const double h = k[i + 1].t - k[i].t, s = (k[i + 1].v - k[i].v) / h; double m[2]; (void)dur;
+    for (int e = 0; e < 2; e++) {
+        const int p = i + e; double a, ha, z, hz; if (p > 0) { a = (k[p].v - k[p - 1].v) / (k[p].t - k[p - 1].t); ha = k[p].t - k[p - 1].t; } else if (loop) { a = (k[n - 1].v - k[n - 2].v) / (k[n - 1].t - k[n - 2].t); ha = k[n - 1].t - k[n - 2].t; } else { m[e] = 0; continue; }
+        if (p < n - 1) { z = (k[p + 1].v - k[p].v) / (k[p + 1].t - k[p].t); hz = k[p + 1].t - k[p].t; } else if (loop) { z = (k[1].v - k[0].v) / (k[1].t - k[0].t); hz = k[1].t - k[0].t; } else { m[e] = 0; continue; }
+        if (k[p].hit == 1 && e == 1) { m[e] = 0.75 * a; continue; } if (k[p].hit == 1) { m[e] = 0; continue; } if (k[p].hit == 2) { m[e] = s; continue; }      /* chega batendo; "line": reto */
+        if (a * z <= 0) m[e] = 0; else { const double w1 = 2 * hz + ha, w2 = hz + 2 * ha; m[e] = (w1 + w2) / (w1 / a + w2 / z); }
+    }
+    const double x = (t - k[i].t) / h, x2 = x * x, x3 = x2 * x; return (2 * x3 - 3 * x2 + 1) * k[i].v + (x3 - 2 * x2 + x) * h * m[0] + (3 * x2 - 2 * x3) * k[i + 1].v + (x3 - x2) * h * m[1];
+}
+/* passada escrita em controles: serve para andar em qualquer direcao, agachado ou armado */
+static void mv_step(const MvMove *m, double u, double *c, const MvRig *r) {
+    const double L = r->L;
+    const double D = m->g.duty, T = m->g.T, tr = m->g.v * T * D / L, dx = sin(m->g.dir * MV_DG), dz = cos(m->g.dir * MV_DG), run = D < 0.5, ph = 2 * SI_PI * u, fw = dz;
+    for (int s = 0; s < 2; s++) {
+        double t = u + (s ? 0.5 : 0); t -= floor(t); const double sg = s ? -1 : 1, x0 = c[MV_FOOT + 3 * s] * m->g.width, z0 = c[MV_FOOT + 3 * s + 2]; double a, y = 0, p; const double st = run ? 0.42 : 0.5;
+        const double hs = (run ? 6 : 20) * fabs(fw), to = run ? 52 : 50 * fabs(fw) + 14 * (1 - fabs(fw)); const double back = fw < -0.3;
+        if (t <= D) { const double f = t / D; a = st - f; p = back ? (f < 0.35 ? 38 * (1 - f / 0.35) * (1 - f / 0.35) : f > 0.8 ? -14 * pow((f - 0.8) / 0.2, 2) : 0) : f < 0.18 ? -hs * pow(1 - f / 0.18, 2) : f > 0.55 ? to * pow((f - 0.55) / 0.45, 1.8) : 0; }
+        else { const double f = (t - D) / (1 - D), f2 = f * f, f3 = f2 * f, v = -(1 - D) / D; a = (2 * f3 - 3 * f2 + 1) * (st - 1) + (f3 - 2 * f2 + f) * v * 0.7 + (3 * f2 - 2 * f3) * st + (f3 - f2) * v * 0.7; y = m->g.lift * pow(sin(SI_PI * pow(f, run ? 0.75 : 0.85)), 1.3) * (run ? 1.6 : 1); p = back ? -14 + (38 + 14) * f2 * (3 - 2 * f) : f < 0.45 ? to + (4 - to) * pow(f / 0.45, 1.2) : 4 + (-hs - 4) * pow((f - 0.45) / 0.55, 1.5); }
+        if (t > D) {      /* no balanco a sola passa livre do chao, seja qual for a inclinacao do pe */
+            const double f = (t - D) / (1 - D), clr = 0.3 * m->g.lift * L * pow(sin(SI_PI * f), 0.6); const SiQ q = si_qaxis(si_v(1, 0, 0), p * MV_DG); const SiV an = si_qrot(q, si_sub(r->J[r->map[s ? SH_RFOOT : SH_LFOOT]], r->J[r->map[s ? SH_RTOE : SH_LTOE]])); const double b = r->sole[s] + y * L + an.y, low = si_min(b + si_qrot(q, r->heel[s]).y, p > 0 ? r->sole[s] * 0.5 + y * L : b + si_qrot(q, r->tip[s]).y); if (low < clr) y += (clr - low) / L; }
+        c[MV_FOOT + 3 * s] = x0 + dx * a * tr; c[MV_FOOT + 3 * s + 1] += y; c[MV_FOOT + 3 * s + 2] = z0 * (fabs(fw) > 0.5 ? 0.6 : 1) + dz * a * tr; c[MV_TURN + 3 * s + 1] += p;
+        /* braco contra a perna do mesmo lado */
+        if (m->g.arms > 0) { const double q = -cos(2 * SI_PI * (t - (run ? 0.02 : 0))) * fw * m->g.arms - (run ? 12 : 0), el = run ? 92 : 14 + 7 * (1 - cos(2 * SI_PI * t - SI_PI)), r = sqrt(si_max(0.05, 0.5 + 0.5 * cos(el * MV_DG))), an = (q + el * 0.5) * MV_DG; c[MV_HAND + 3 * s] = sg * (run ? 0.06 : 0.15); c[MV_HAND + 3 * s + 1] = -0.985 * r * cos(an); c[MV_HAND + 3 * s + 2] = 0.985 * r * sin(an); if (run) { c[MV_GRIP + s] = 0.7; c[MV_ELBOW + s] = 12; c[MV_PALM + s] = 5; } }
+    }
+    const double fl = run ? -cos(2 * ph - 2 * SI_PI * D) : -cos(2 * (ph - 0.05)), yaw = (run ? 9 : 5) * cos(ph) * fw; c[MV_HIP] += m->g.sway * sin(ph - 0.35) * (1 - 0.6 * run); c[MV_HIP + 1] += m->g.bounce * fl - m->g.crouch - (run ? 0.045 : 0.012); c[MV_HIP + 2] += (run ? 0.02 : 0);
+    c[MV_PELVIS] += -yaw; c[MV_PELVIS + 1] += 0.5 * m->g.lean; c[MV_PELVIS + 2] += (run ? 2.5 : 3) * sin(ph); if (m->g.arms > 0) c[MV_CHEST] += 1.9 * yaw; c[MV_CHEST + 1] += 0.5 * m->g.lean; c[MV_CHEST + 2] += -(run ? 3 : 3.5) * sin(ph);
+}
+/* todos os controles no tempo t */
+static void mv_eval(const MvBook *b, const MvRig *r, const MvMove *m, double t, double *c) {
+    const MvStance *p = mv_stance((MvBook *)b, m->base); memcpy(c, p->c, MV_NC * sizeof *c); if (m->hasgait) mv_step(m, t / m->dur, c, r); for (int i = 0; i < MV_NC; i++) if (m->nk[i]) c[i] = mv_curve(m->k[i], m->nk[i], t, m->dur, m->loop);
+}

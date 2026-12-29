@@ -33,7 +33,7 @@ One tool per capability. The model fills arguments; it does not write the code. 
 | `StudioExport` | `studio_import` | a model to a Godot or Unreal project. A whole Studio game: not available | `import --godot`, `--unreal` |
 | `StudioWorld` | `studio_world` | a place to walk in: city, hillside homes, farm, terrain, a building with rooms; your models and textures in it, exact collision ([world.md](world.md)) | the kinds of `world.md` |
 | `StudioCity` | `studio_city` | any real place by its name: open map, relief, outlines, measured heights and photos (`op="fetch"` only downloads them) become streets, bridges, water, trees and buildings ([city.md](city.md)) | `city` |
-| `StudioMotion` | `studio_motion` | gaits and actions on the skeleton of your realistic animal or person; a person walks a scene with collision ([engines.md](../body/engines.md), section 7) | the kind `motion`, `katana studio walk` |
+| `StudioMotion` | `studio_motion` | every movement of a person from one request: gaits, boxing, kicks, capoeira, weapons, ready for the game ([motion.md](motion.md)); gaits of animals and a walk through a scene with collision ([engines.md](../body/engines.md), section 7) | `katana studio life`, the kind `motion`, `katana studio walk` |
 | `StudioMaterial` | `studio_materials` | a PBR material on a model or alone | `material`, `ground`, `card`, `atlas` |
 | `StudioPhysics` | `studio_physics` | shatter, collapse, splash, smoke, sparks, baked in a `.glb` | the maker, without its simple car and jointed body, which are for tests |
 | `StudioSound` | `studio_audio` | sound effects and instrumental music | the ten kinds of [audio.md](audio.md) |

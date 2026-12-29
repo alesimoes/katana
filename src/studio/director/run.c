@@ -84,7 +84,7 @@ static int dr_worker(const char *dir) {      /* todas as etapas em ordem; stdout
     g_dr_log = NULL; fflush(stdout); return rc;
 }
 static void dr_story_next(DrProj *p, StB *o) {
-    dr_say(o, "next: tell the user the game is in %s/godot (open that folder in Godot and press play; WASD walks, E talks, takes and drives)", p->dir);
+    dr_say(o, "next: tell the user the game is in %s/godot (open that folder in Godot and press play; WASD walks, E talks, takes and drives, left mouse button attacks, right one blocks or aims, Alt dodges, Tab changes the weapon)", p->dir);
     if (sj_get(p->root, "starter")) sb_s(o, ", and ask what the story is: who is the hero, what does he want, who is in the way. Record the answer with GameThing and GameMission, one call each, then GameProject(op=\"continue\")\n"); else sb_s(o, ", and ask what comes next: a mission, a person, a place, another neighbourhood. Record it, then GameProject(op=\"continue\")\n");
 }
 static int dr_locked(const DrProj *p) {      /* ha um trabalho em curso neste projeto? */
