@@ -5,7 +5,7 @@ needs: blender
 args: name
 ---
 steps:
-1. For a person use blender__human(out="$name.glb", ...) and go to step 6 => no script is written for a person
+1. For a person use StudioCharacter, not this skill => no script is written for a person
 2. Read conventions.md in this skill's folder => you know the axes, the units and the export call
 3. List the parts, their sizes in metres and their colours => every part of the request is in the list
 4. Write make_$name.py with one function per part => the file ends by exporting the GLB

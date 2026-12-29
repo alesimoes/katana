@@ -54,8 +54,8 @@ how many cross other cloth.
 
 - **Cloth still crosses itself** in dressed bodies: the note says how many triangles (`self`). They are mostly layers over each other; crossings with the skin are zero in the requests
   tried.
-- People from the plugin have no animation of their own, so `simulate` needs a file that has one.
-- The generated garments look simpler than the clothes that come with the plugin: prefer `outfit` for a person, and keep `wear` for capes, robes and bodies without clothes.
+- People made by `katana body make` have no animation of their own, so `simulate` needs a file that has one.
+- The generated garments look simpler than the ready clothes of [`models.md`](models.md): prefer `outfit` for a person, and keep `wear` for capes, robes and bodies without clothes.
 - No seams, buttons, collars, pockets or zips: a garment is the shape of the body at a distance, cut and dropped.
 - Body feathers are cards with a direction, not simulated.
 - Hair and fur are refused: they are strands, made elsewhere (`docs/studio/hair.md`), never a mesh.

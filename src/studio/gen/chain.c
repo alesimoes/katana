@@ -29,10 +29,10 @@ static const StClass *sn_class(const SiMat *M, int person) {
     c = stu_guess(M->name); return person && !strcmp(c->name, "other") ? stu_class("cloth") : c;
 }
 static const SrKind *sn_relief(const StClass *c, const char *name) {
-    const char *n = c->name; return &SR_KINDS[!strcmp(n, "skin") ? SR_SKIN : !strcmp(n, "leather") ? SR_LEATHER : !strcmp(n, "stone") ? SR_STONE : !strcmp(n, "cloth") ? sn_says(name, "jean|denim") ? SR_DENIM : SR_CLOTH : SR_NONE];
+    const char *n = c->name; return &SR_KINDS[!strcmp(n, "skin") ? SR_SKIN : !strcmp(n, "leather") ? SR_LEATHER : !strcmp(n, "stone") ? SR_STONE : !strcmp(n, "cloth") ? hw_says(name, "jean*|denim*|twill*") ? SR_DENIM : SR_CLOTH : SR_NONE];
 }
 static int sn_soft(const StClass *c) { static const char *const S[] = {"skin", "cloth", "leather", "scales", "stone", NULL}; for (int i = 0; S[i]; i++) if (!strcmp(c->name, S[i])) return 1; return 0; }      /* so estas arredondam: chapa e madeira tem quina */
-static int sn_guide(const SiMat *M) { return !strncasecmp(M->name, "eyebrow", 7) || !strncasecmp(M->name, "eyelash", 7); }      /* malha que so marca onde os fios nascem */
+static int sn_guide(const SiMat *M) { return !strncasecmp(M->name, "eyebrow", 7) || !strncasecmp(M->name, "eyelash", 7) || !strcmp(M->name, "beard"); }      /* malha que so marca onde os fios nascem */
 static void sn_dropguides(SiModel *m) { int k = 0; for (int t = 0; t < m->nt; t++) if (!sn_guide(&m->M[m->T[t].mat])) m->T[k++] = m->T[t]; m->nt = k; }
 
 /* ---- subdivide o que precisa ate passar do piso do perfil, sem passar do teto: primeiro as partes de triangulo maior (a pele conta 16 vezes: o rosto e o que se olha) ---- */
@@ -82,37 +82,48 @@ static int sn_layers(const char *path, char *note, size_t cap) {
 }
 static long sn_size(const char *p) { struct stat st; return stat(p, &st) ? 0 : (long)st.st_size; }
 
-/* ---- cabelo ---- */
-static void sn_melanin(const char *c, const char *anc, double age, char *eu, char *ph) {      /* melanina escura e clara do fio */
-    static const struct { const char *n, *eu, *ph; } K[] = {{"black", "6", "0.2"}, {"brown", "1.1", "0.5"}, {"blonde", "0.25", "0.35"}, {"red", "0.6", "2.2"}, {"gray", "0.12", "0.05"}};
-    if (!c[0]) c = age >= 62 ? "gray" : !strcmp(anc, "african") || !strcmp(anc, "asian") ? "black" : "brown"; int i = 0; for (int k = 0; k < 5; k++) if (!strcmp(c, K[k].n)) i = k; strcpy(eu, K[i].eu); strcpy(ph, K[i].ph);
-}
-/* 1 = fez; os caminhos dos fios e do retrato ficam em groom e pic */
+/* ---- cabelo: estilo, comprimento, cor e barba, ja resolvidos; 1 = fez, e os caminhos dos fios e do retrato ficam em groom e pic ---- */
 static int sn_hair(const StJ *q, const SnProfile *P, const char *glb, const char *base, char *groom, char *pic, size_t cap, SnRep *r) {
-    const char *sex = sj_s(q, "sex", "female"), *anc = sj_s(q, "ancestry", ""); const double age = sj_d(q, "age", 30); const char *st = sj_s(q, "hair", ""); char eu[8], ph[8], ns[16], *o = NULL, line[400]; groom[0] = pic[0] = 0;
-    if (!st[0]) st = !strcmp(sex, "male") ? "crop" : !strcmp(anc, "african") ? "coily" : "wavy";
-    if (!strcmp(st, "crop") && !strcmp(anc, "african")) st = "fade";      /* curto em fio crespo: baixo e fechado, nao penteado */
-    if (!strcmp(st, "none")) { sn_say(r, "hair", "none, as asked"); return 0; }
-    if (!sn_verb("draw")) { sn_pend(r, "hair, eyebrows and lashes", "the hair module (studio_gpu) is off or not in this katana"); return 0; }
-    sn_melanin(sj_s(q, "hair_color", ""), anc, age, eu, ph); snprintf(ns, sizeof ns, "%d", (int)sj_d(q, "strands", P->strands)); snprintf(groom, cap, "%s.kgroom", base); snprintf(pic, cap, "%s_portrait.png", base);
-    const char *const a[] = {"studio", "draw", "--glb", glb, "--style", st, "--strands", ns, "--eu", eu, "--ph", ph, "--save-groom", groom, "--out", pic, "--size", "1000x1200", "--az", "24", "--card", "2", NULL};
-    if (sn_run(a, &o) && sn_size(groom) && sn_size(pic)) { sn_line(o, "solid ", line, sizeof line); sn_say(r, "hair", "%s, curves over an inner mass: %s", st, line); free(o); return 1; }
+    static const struct { const char *n, *eu, *ph; } K[] = {{"brown", "1.1", "0.5"}, {"black", "6", "0.2"}, {"dark_brown", "2.4", "0.35"}, {"light_brown", "0.55", "0.5"}, {"blonde", "0.25", "0.35"}, {"platinum", "0.07", "0.10"}, {"auburn", "0.9", "1.4"}, {"red", "0.28", "1.7"}, {"gray", "0.45", "-0.38"}, {"white", "0.06", "-0.045"}};      /* melanina escura e clara do fio */
+    static const struct { const char *n; float len[3]; } L[] = {{"straight", {.15f, .27f, .42f}}, {"wavy", {.15f, .27f, .42f}}, {"curly", {.12f, .24f, .38f}}, {"coily", {.045f, .080f, .13f}}, {"braids", {.16f, .30f, .44f}}, {"back", {.12f, .17f, .20f}}};      /* metros: curto, medio, comprido */
+    const char *st = sj_s(q, "hair", "wavy"), *c = sj_s(q, "hair_color", "brown"), *ln = sj_s(q, "hair_length", ""), *bd = sj_s(q, "beard", "none"); char ns[16], le[16] = "0", *o = NULL, line[400]; int i = 0; groom[0] = pic[0] = 0; for (int k = 0; k < 10; k++) if (!strcmp(c, K[k].n)) i = k;
+    for (size_t k = 0; k < sizeof L / sizeof *L; k++) if (!strcmp(L[k].n, st)) snprintf(le, sizeof le, "%.3f", L[k].len[!strcmp(ln, "short") ? 0 : !strcmp(ln, "long") ? 2 : 1]);
+    if (!sn_verb("draw")) { sn_pend(r, "hair, beard, eyebrows and lashes", "the hair module (studio_gpu) is off or not in this katana"); return 0; }
+    snprintf(ns, sizeof ns, "%d", (int)sj_d(q, "strands", P->strands)); snprintf(groom, cap, "%s.kgroom", base); snprintf(pic, cap, "%s_portrait.png", base);
+    const char *const a[] = {"studio", "draw", "--glb", glb, "--style", st, "--length", le, "--beard", bd, "--strands", ns, "--eu", K[i].eu, "--ph", K[i].ph, "--save-groom", groom, "--out", pic, "--size", "1000x1200", "--az", "24", "--card", "2", NULL};
+    if (sn_run(a, &o) && sn_size(groom) && sn_size(pic)) { sn_line(o, "solid ", line, sizeof line); sn_say(r, "hair", "%s %s%s%s, beard %s, curves over an inner mass: %s", K[i].n, st, atof(le) > 0 ? " " : "", atof(le) > 0 ? ln : "", bd, line); free(o); return 1; }
     sn_line(o, "error", line, sizeof line); sn_say(r, "DEFECT", "hair was not made: %s", line); r->bad++; free(o); groom[0] = pic[0] = 0; return 0;
 }
 
 /* ---- pessoa: o corpo vem do modulo body ---- */
 static uint32_t sn_seed(const StJ *q) {      /* o pedido inteiro escolhe o rosto e a roupa: igual, a mesma pessoa; outro nome ou outra palavra, outra */
-    if (sj_get(q, "seed")) return (uint32_t)si_clamp(sj_d(q, "seed", 1), 0, 4294967295.0); const char *const t[2] = {sj_s(q, "description", ""), sj_s(q, "name", "")}; uint32_t h = 2166136261u; for (int k = 0; k < 2; k++) for (const char *p = t[k]; ; p++) { h = (h ^ (unsigned char)*p) * 16777619u; if (!*p) break; } return h ^ h >> 15;
+    if (sj_get(q, "seed")) return (uint32_t)si_clamp(sj_d(q, "seed", 1), 0, 4294967295.0); return hw_hash(sj_s(q, "name", ""), hw_hash(sj_s(q, "description", ""), 2166136261u));
+}
+/* le os campos soltos e a descricao, completa o que falta e devolve tudo resolvido em q, com a semente */
+static void sn_who(StJ *q, SnRep *r) {
+    static const char *const OWN[] = {"description", "name", "out", "op", "role", "model", "photo", "seed", "fivem", "kind", "triangles", "texture", "relief", "lods", "strands", "wear", "armor", "feathers", NULL};
+    HwAsk *a = xalloc(1, sizeof *a); uint32_t seed = sn_seed(q); char t[600];
+    for (const StJ *v = q->kid; v; v = v->next) { int own = 0; for (int k = 0; OWN[k]; k++) own |= !strcmp(OWN[k], v->k); if (own) continue; if (v->t == SJ_STR) snprintf(t, sizeof t, "%.590s", v->s); else if (v->t == SJ_NUM) snprintf(t, sizeof t, "%g", v->n); else continue; if (!*t) continue; if (!hw_field(a, v->k, t)) hw_say(a, "\"%.24s\" is not a field of a person: ignored", v->k); else if (!sj_get(q, "seed") && strcmp(v->k, "expression")) seed = hw_hash(t, hw_hash(v->k, seed)); }
+    hw_text(a, sj_s(q, "description", ""), 1); hw_fill(a, seed); sj_set(q, "seed", sj_num(seed)); StB s = {0};
+    for (int k = 0; k < HW_NK; k++) if (a->v[k].val[0]) { sj_set(q, HW_KEYS[k], strcmp(HW_KEYS[k], "age") ? sj_str(a->v[k].val) : sj_num(atof(a->v[k].val))); if (!a->v[k].said) sb_f(&s, "%s%s %s", s.n ? ", " : "", HW_KEYS[k], a->v[k].val); }
+    if (a->note[0]) sn_say(r, "note", "%s", a->note); if (s.n) sn_say(r, "chosen here", "%s", s.p); free(s.p); free(a);
 }
 static int sn_person(const StJ *q, const SnProfile *P, const char *tmp, SnRep *r) {
-    static const char *const K[] = {"sex", "age", "height", "build", "ancestry", "skin", "eyes", "outfit", "clothes", "wear", "armor", "top", "bottom", "top_color", "bottom_color", "pattern", "expression"}; StJ *b = sj_new(SJ_OBJ); StB s = {0}; char *o = NULL, line[500];
+    static const char *const K[] = {"seed", "wear", "armor"}; StJ *b = sj_new(SJ_OBJ); StB s = {0}; char *o = NULL;
     if (!sn_has("human")) { fprintf(stderr, "error: not available: the module body, which makes people, is off or not in this katana. Nothing was written\nnext: katana module on body, or give a realistic person of yours in \"model\"\n"); sj_free(b); return 0; }
-    for (size_t i = 0; i < sizeof K / sizeof *K; i++) if (sj_get(q, K[i])) sj_set(b, K[i], sj_copy(sj_get(q, K[i])));
-    if (!sj_get(b, "sex")) sj_set(b, "sex", sj_str("female")); if (!sj_get(b, "outfit") && !sj_get(b, "clothes")) sj_set(b, "outfit", sj_str("casual"));
-    sj_set(b, "texture", sj_num(P->tex)); sj_set(b, "guides", sj_bool(1)); sj_set(b, "seed", sj_num(sn_seed(q))); sj_write(&s, b, -1); sj_free(b);
+    for (int k = 0; k < HW_NK; k++) if (sj_get(q, HW_KEYS[k])) sj_set(b, HW_KEYS[k], sj_copy(sj_get(q, HW_KEYS[k]))); for (int i = 0; i < 3; i++) if (sj_get(q, K[i])) sj_set(b, K[i], sj_copy(sj_get(q, K[i])));
+    sj_set(b, "texture", sj_num(P->tex)); sj_set(b, "guides", sj_bool(1)); sj_write(&s, b, -1); sj_free(b);
     const char *const a[] = {"body", "make", s.p, tmp, NULL}; const int ok = sn_run(a, &o) && sn_size(tmp) > 0;
-    if (ok) { sn_line(o, "year", line, sizeof line); sn_say(r, "person", "%s", o); } else fprintf(stderr, "error: the person was not made\n%s", o ? o : "");
+    if (ok) sn_say(r, "person", "%s", o); else fprintf(stderr, "error: the person was not made\n%s", o ? o : "");
     free(o); free(s.p); return ok;
+}
+/* a pessoa pronta vira recurso de FiveM conferido e instalado (studio/ship.c). kind: ped, clothes ou both: os dois juntos sao dois recursos, cada um com o seu nome */
+static int sn_no(const char *s) { return !*s || !strcasecmp(s, "false") || !strcasecmp(s, "no") || !strcasecmp(s, "nao") || !strcmp(s, "0"); }
+static int sn_fivem(const StJ *q) { const StJ *f = sj_get(q, "fivem"); char t[4000]; if (f) return f->t == SJ_STR ? !sn_no(f->s) : f->n != 0; hw_plain(sj_s(q, "description", ""), t, sizeof t); return hw_says(t, "fivem|gta") > 0; }
+static int sn_ship(const StJ *q, const char *glb, const char *name, const char *kind) {
+    const int both = !strcmp(kind, "both"); int ok = 1;
+    for (int i = 0; i < 1 + both; i++) { const char *k = both ? i ? "clothes" : "ped" : kind; char *o = NULL, nw[64]; if (i) snprintf(nw, sizeof nw, "%.14s_wear", name); else snprintf(nw, sizeof nw, "%s", name); const char *const a[] = {"studio", "ship", glb, "--kind", k, "--name", nw, "--sex", sj_s(q, "sex", "female"), NULL}; ok &= sn_run(a, &o); if (o) fputs(o, stdout); free(o); }
+    return ok;
 }
 static const char SN_HELP[] =
 "katana studio generate <person|object|vehicle|scene> <folder> [\"description\" | JSON | @file]\n"
@@ -121,11 +132,13 @@ static const char SN_HELP[] =
 "  description  in words, English or Portuguese: \"a strong 45-year-old man with short black hair, in a suit\"\n"
 "  model        your own realistic model (.glb .gltf .obj .fbx); needed for object, vehicle and scene\n"
 "  role         main (default), medium, distant        name  a-z 0-9 _\n"
-"  person: sex age height build ancestry skin eyes outfit clothes wear armor hair (straight wavy curly coily back crop fade buzz none) hair_color (black brown blonde red gray)\n"
-"          top (tee loose_tee long_sleeve shirt jacket work_shirt suit overalls fitted_tee blouse sport_top) bottom (jeans chinos slim_jeans slim_trousers shorts skirt leggings)\n"
-"          top_color bottom_color (white black gray navy blue light_blue red burgundy green olive yellow orange brown beige pink purple teal indigo)\n"
-"          pattern (plain melange breton stripes plaid oxford herringbone pinstripe) expression (relaxed neutral smile laugh serious angry sad surprised tired)\n"
-"          seed (number): the same request and name give the same face and clothes; another seed, others\n"
+"  person: every field is optional and takes plain words, English or Portuguese; what is missing is chosen, and an unknown word uses the nearest one:\n"
+"          sex  age (30, child, idoso)  height (tall, 1.80 m)  build (very_slim slim average athletic strong chubby heavy)\n"
+"          ancestry (black white mixed indigenous east_asian southeast_asian south_asian arab mediterranean latino pacific; two of them = a mix)  skin (very_light light medium tan brown dark very_dark or #8a5a3c)\n"
+"          face (oval round square long heart diamond triangular)  eyes (brown blue green ...)  eye_shape (almond narrow hooded deep big small round)  nose (big small wide narrow hooked flat upturned bulbous straight)  mouth (full thin wide small)\n"
+"          hair (straight wavy curly coily braids back crop fade buzz none)  hair_length (short medium long)  hair_color (black dark_brown brown light_brown blonde platinum auburn red gray white)  beard (none stubble short full goatee mustache)\n"
+"          outfit (casual elegant sport work urban historical armor)  top  bottom  top_color  bottom_color  pattern  expression (relaxed neutral smile laugh serious angry sad surprised tired)\n"
+"          fivem (true: also the FiveM resource, checked and installed)  kind (for fivem: ped clothes both)  seed (number): the same request and name give the same person; another seed, another\n"
 "  expert: triangles [low, high], texture, relief (pixels, 0 = off), lods, strands\n";
 static int sn_main(int argc, char **argv) {
     if (argc < 2 || !strcmp(argv[0], "help")) { fputs(SN_HELP, argc ? stdout : stderr); return argc ? 0 : 2; }
@@ -134,7 +147,10 @@ static int sn_main(int argc, char **argv) {
     if (*txt == '@' && !(txt = own = stu_slurp(txt + 1, &tn))) { fprintf(stderr, "error: cannot read %s\n", argv[2] + 1); return 2; }
     { const char *p = txt; while (*p == ' ' || *p == '\n') p++; if (*p == '{') q = sj_parse(txt, tn, er, sizeof er); else { q = sj_new(SJ_OBJ); if (*p) sj_set(q, "description", sj_str(p)); } }
     if (!q || q->t != SJ_OBJ) { fprintf(stderr, "error: the request is not a JSON object: %s\n", er); goto end; }
-    const int person = !strcmp(kind, "person"); { StJ *said = sj_copy(q); if (person) sn_read(said, sj_s(q, "description", "")); else if (!sj_get(q, "role")) { StJ *t = sj_new(SJ_OBJ); sn_read(t, sj_s(q, "description", "")); if (sj_get(t, "role")) sj_set(said, "role", sj_copy(sj_get(t, "role"))); sj_free(t); } sj_free(q); q = said; }
+    const int person = !strcmp(kind, "person"); { StJ *said = sj_copy(q); if (!*sj_s(q, "role", "") && *sn_role(sj_s(q, "description", ""))) sj_set(said, "role", sj_str(sn_role(sj_s(q, "description", "")))); sj_free(q); q = said; }
+    const int game = person && sn_fivem(q); const char *gk = *sj_s(q, "kind", "") ? sj_s(q, "kind", "") : "ped";
+    if (person && strcmp(gk, "ped") && strcmp(gk, "clothes") && strcmp(gk, "both")) { fprintf(stderr, "error: kind is ped, clothes or both: what the FiveM resource holds\n"); goto end; }
+    if (game && !sn_verb("fivem")) { fprintf(stderr, "error: the FiveM exporter is off, so nothing was made\nnext: katana module on studio_fivem\n"); goto end; }
     const SnProfile *P0 = sn_profile(kind, sj_s(q, "role", "main")); if (!P0) { fprintf(stderr, "error: role \"%.30s\" does not exist\nnext: use main, medium or distant\n", sj_s(q, "role", "")); goto end; }
     SnProfile P = *P0; { const StJ *t = sj_get(q, "triangles"); if (sj_len(t) == 2 && sj_at(t, 0)->n > 0 && sj_at(t, 1)->n >= sj_at(t, 0)->n) { P.lo = (long)sj_at(t, 0)->n; P.hi = (long)sj_at(t, 1)->n; } else if (t) { fprintf(stderr, "error: triangles must be [low, high]\nnext: \"triangles\": [%ld, %ld]\n", P.lo, P.hi); goto end; } }
     P.tex = (int)si_clamp(sj_d(q, "texture", P.tex), 256, 8192); P.relief = (int)si_clamp(sj_d(q, "relief", P.relief), 0, 8192); P.lods = (int)si_clamp(sj_d(q, "lods", P.lods), 0, 5);
@@ -142,6 +158,8 @@ static int sn_main(int argc, char **argv) {
     if (!si_mkdirs(dir)) { fprintf(stderr, "error: cannot make the folder %s\n", dir); goto end; }
     char base[1200], glb[1300]; snprintf(base, sizeof base, "%s/%s", dir, name); snprintf(glb, sizeof glb, "%s.glb", base); if (strlen(base) > 1000) { fprintf(stderr, "error: the path of the folder is too long\n"); goto end; }
     sn_say(&R, "profile", "%s, %s: %ld to %ld triangles, textures up to %d px, relief %d px, %d copies for distance", kind, P.role, P.lo, P.hi, P.tex, P.relief, P.lods);
+
+    if (person) sn_who(q, &R);
 
     /* 1. origem */
     const char *model = sj_s(q, "model", "");
@@ -155,7 +173,7 @@ static int sn_main(int argc, char **argv) {
     cls = xalloc((size_t)m.nm + 1, sizeof *cls); { StB s = {0}; for (int k = 0; k < m.nm; k++) { cls[k] = sn_class(&m.M[k], person); if (!sn_guide(&m.M[k])) sb_f(&s, "%s%s = %s", s.n ? ", " : "", m.M[k].name, cls[k]->name); if (!m.M[k].part[0]) snprintf(m.M[k].part, sizeof m.M[k].part, "\"class\":\"%s\"", cls[k]->name); } sn_say(&R, "parts", "%s", s.p ? s.p : ""); free(s.p); }
     sn_dense(&m, cls, &P, &R); { int gd = 0; for (int t = 0; t < m.nt; t++) gd += sn_guide(&m.M[m.T[t].mat]); if (m.nt - gd > P.hi) { if (!strcmp(P.role, "main")) sn_say(&R, "note", "the model has more triangles than usual for this role; all were kept"); else { const int t0 = m.nt - gd; for (int k = 0, g = gd; k < 3 && m.nt - g > P.hi; k++) { si_simplify(&m, m.nt - (int)(m.nt - g - P.hi)); g = 0; for (int t = 0; t < m.nt; t++) g += sn_guide(&m.M[m.T[t].mat]); gd = g; }      /* a reducao tambem gasta triangulos de guia, que nao contam */
             sn_say(&R, "reduction", "%d to %d triangles, for this role", t0, m.nt - gd); } } }
-    { SrFace f; const char *anc = sj_s(q, "ancestry", ""); const uint32_t h = sn_seed(q); sr_face(&m, &f); f.seed = (float)(h % 997); f.fair = !strcmp(anc, "african") ? 0 : !strcmp(anc, "caucasian") ? 1 : .6f; f.freckle = sn_says(sj_s(q, "description", ""), "freckle*|sardas|sardent*") ? 1 : f.fair >= 1 && h / 997 % 4 == 0 ? .55f : 0;
+    { SrFace f; const char *anc = sj_s(q, "ancestry", ""); const uint32_t h = sn_seed(q); sr_face(&m, &f); f.seed = (float)(h % 997); f.fair = !strcmp(anc, "white") ? 1 : strstr(anc, "black") || strstr(sj_s(q, "skin", ""), "dark") ? 0 : .6f; f.freckle = hw_says(sj_s(q, "description", ""), "freckle*|sardas|sardent*") ? 1 : f.fair >= 1 && h / 997 % 4 == 0 ? .55f : 0;
       sn_detail(&m, cls, &P, si_clamp((sj_d(q, "age", 30) - 12) / 26, .15, 2), person && !model_given && f.on ? &f : NULL, &R); } sn_images(&m);
 
     /* 3. esqueleto e animacao */
@@ -171,7 +189,7 @@ static int sn_main(int argc, char **argv) {
     sn_dropguides(&m); si_compact(&m); sn_mats(&m, cls); sn_images(&m);
 
     /* 5. arquivos: o inteiro e as copias de distancia */
-    { SiV lo, hi; si_box(&m, &lo, &hi); StB x = {0}; sb_f(&x, "{\"kind\":\"%s\",\"role\":\"%s\",\"size\":[%.4f,%.4f,%.4f]", kind, P.role, hi.x - lo.x, hi.y - lo.y, hi.z - lo.z); if (sp[0] > 0) sb_f(&x, ",\"speeds\":{\"walk\":%.4f,\"run\":%.4f}", sp[0], sp[1]); if (hair) sb_f(&x, ",\"hair\":{\"technique\":\"curves\",\"file\":\"%s.kgroom\"}", name); sb_s(&x, "}");
+    { SiV lo, hi; si_box(&m, &lo, &hi); StB x = {0}; sb_f(&x, "{\"kind\":\"%s\",\"role\":\"%s\",\"size\":[%.4f,%.4f,%.4f]", kind, P.role, hi.x - lo.x, hi.y - lo.y, hi.z - lo.z); if (sp[0] > 0) sb_f(&x, ",\"speeds\":{\"walk\":%.4f,\"run\":%.4f}", sp[0], sp[1]); if (person && !model_given && sj_d(q, "age", 0) > 0) sb_f(&x, ",\"body\":{\"age\":%g}", sj_d(q, "age", 0)); if (hair) sb_f(&x, ",\"hair\":{\"technique\":\"curves\",\"file\":\"%s.kgroom\"}", name); sb_s(&x, "}");
       if (!sn_write(&m, P.tex, name, x.p, glb)) { free(x.p); si_errout(); goto end; }
       StB s = {0}; int side = P.tex; long prev = m.nt; for (int l = 1; l <= P.lods; l++) { SiModel c = si_copy(&m); c.note[0] = 0; si_clean(&c, 0); si_simplify(&c, (int)(m.nt * sn_lodtris(l))); side = side > 512 ? side / 2 : side; char p[1500]; snprintf(p, sizeof p, "%s_lod%d.glb", base, l); if (c.nt > .85 * prev) { si_copyfree(&c); sn_say(&R, "note", "copy %d was not written: the mesh does not reduce below %ld triangles", l, prev); break; } prev = c.nt; const int ok = sn_write(&c, side, name, x.p, p); sb_f(&s, "%s%d triangles (%d px)", s.n ? ", " : "", c.nt, side); si_copyfree(&c); if (!ok) { free(x.p); free(s.p); si_errout(); goto end; } }
       { char ln[600] = ""; if (sn_layers(glb, ln, sizeof ln)) { sn_say(&R, "layers", "%s", ln); for (int l = 1; l <= P.lods; l++) { char p[1500]; snprintf(p, sizeof p, "%s_lod%d.glb", base, l); if (sn_size(p)) sn_layers(p, NULL, 0); } } }
@@ -193,6 +211,7 @@ static int sn_main(int argc, char **argv) {
       if (need[0]) { char t[400]; snprintf(t, sizeof t, "%s: recorded per part in the file, not drawn by this katana yet", need); sn_pend(&R, "techniques", t); } }
     fputs(R.log.p, stdout); if (R.pend.p) fputs(R.pend.p, stdout);
     printf("studio generate: %s\nnext: look at the picture%s%s%s%s\n", R.bad ? "DONE, WITH DEFECTS (above)" : "ok", pic[0] ? " " : "", pic, sheet[0] ? pic[0] ? " and " : " " : "", sheet); rc = 0;
+    if (game && R.bad) printf("fivem: not made, because the person above has defects\nnext: fix it, or send the .glb as it is: katana studio ship %s --kind %s\n", glb, strcmp(gk, "clothes") ? "ped" : "clothes"); else if (game) { fflush(stdout); rc = !sn_ship(q, glb, name, gk); if (hair && strcmp(gk, "clothes")) printf("pending: FiveM hair: hair, eyebrows and beard are curves and do not go into the resource yet: in the game the person has only the hair painted on the skin\n"); }
 end:
     if (tmp[0]) unlink(tmp); if (hb[0]) unlink(hb); if (loaded) si_free(&m); free(cls); free(own); free(R.log.p); free(R.pend.p); sj_free(q); return rc;
 }

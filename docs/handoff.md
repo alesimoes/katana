@@ -5,6 +5,13 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-29, people made in C, without Blender)
+
+`src/body/human_*.c` reads the CC0 data of MakeHuman and writes the whole person: shape, face, skin, eyes, teeth, clothes, skeleton, weights, 15 shape keys
+(`docs/body/models.md`: fields, licences, download, what is approximate). `bl_human.py`, `bl_face.py`, `bl_wear.py` and `blender__human` are gone.
+A person is asked in plain words, Portuguese or English (`src/body/human_words.c`, shared with `katana studio generate`); an unknown word uses the nearest one and says so.
+Hair got `braids`, `none`, a length and beards, all in curves (`docs/studio/hair.md`). `fivem=true` in `StudioCharacter` ends in `studio ship` (`kind`: ped, clothes or both).
+
 ## Update (2026-12-29, FiveM export: large objects, cities, people in one request)
 
 Branch `fivem-fix`. Details in `docs/studio/fivem.md` ("Large objects").
@@ -175,11 +182,11 @@ sessions").
 
 `src/body/` is the module `body` (`src/modules/body.c`, `docs/modules.md`): it turns on and off, and no core file knows it.
 The meshes drawn by code (people and animals) were removed by the owner's decision: quality was poor. People now come from
-`plugins/blender/bl_human.py` (MPFB and MakeHuman assets, outside the binary), animals from a realistic GLB of the user (`docs/body/models.md`).
+the Blender plugin (replaced on 2026-12-29, next entry above), animals from a realistic GLB of the user (`docs/body/models.md`).
 `make.c` is the request (`katana body make`), `deform_*` adds cloth, armour, feathers and soft tissue, `check_*` is `katana body check <file.glb>`.
 No hair, fur, eyebrow or lash is written as a mesh (owner): `katana body make` gives people without them, and `katana studio generate` adds the strands of `docs/studio/hair.md`.
 The studio sees `ST_MAKER_BODY`, `ST_MAKER_DEFORM` and `ST_CHECK_BODY`. Tests: `tools/deformtest`, `katana body check --selftest`,
-`plugins/blender/test/test.py --real <blender>`, all without a language model.
+all without a language model.
 
 ## Update (2026-12-27, every capability is a module)
 

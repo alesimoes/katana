@@ -162,7 +162,7 @@ def big():      # 2048 x 2048 com transparencia: 5,3 MB comprimida, uma por peca
 def png(path):
     ck = lambda t, d: struct.pack(">I", len(d))+t+d+struct.pack(">I", zlib.crc32(t+d)); raw = b"".join(b"\0"+bytes((20,60,200))*32 for _ in range(32)); open(path,"wb").write(b"\x89PNG\r\n\x1a\n"+ck(b"IHDR",struct.pack(">IIBBBBB",32,32,8,2,0,0,0))+ck(b"IDAT",zlib.compress(raw))+ck(b"IEND",b""))
 if __name__ == "__main__":
-    glb("man.glb", P); glb("rich.glb", P, image=big()); glb("side.glb", P, turn=math.pi/2); k9 = lambda v: tuple(.9*c for c in v); glb("small.glb", {m: [(k9(a), k9(b), w) for a, b, w in q] for m, q in P.items()}, J={k: (p, k9(v)) for k, (p, v) in J.items()})
+    glb("man.glb", P); glb("collar.glb", {**{k: v for k, v in P.items() if k != "loose_tee"}, "odd_wool": P["loose_tee"], "under_poplin": [((-.08,1.5,-.08),(.08,1.55,.08),[("neck_1",1)])], "chinos_twill": [((-.15,.9,-.1),(.15,1.0,.1),[("pelvis",1)])]}); glb("rich.glb", P, image=big()); glb("side.glb", P, turn=math.pi/2); k9 = lambda v: tuple(.9*c for c in v); glb("small.glb", {m: [(k9(a), k9(b), w) for a, b, w in q] for m, q in P.items()}, J={k: (p, k9(v)) for k, (p, v) in J.items()})
     glb("vest.glb", {"kevlar": [((-.22,1.05,-.15),(.22,1.45,.15),[("chest",1)])]}); png("vest_b.png")
     glb("plate.glb", {"plate": [((-.2,1.1,.12),(.2,1.45,.16),[])]}, skin=False); glb("hat.glb", {"helmet": [((-.12,.1,-.12),(.12,.25,.2),[])]}, skin=False)
     Y = {}
@@ -245,6 +245,7 @@ Q'
 ok "clothes open as a model, one body" '$F open w1 -o street.glb >/dev/null 2>&1 && python3 -c "
 import json,struct
 b=open(\"street.glb\",\"rb\").read(); j=json.loads(b[20:20+struct.unpack(\"<I\",b[12:16])[0]]); n=sum(j[\"accessors\"][p[\"indices\"]][\"count\"] for m in j[\"meshes\"] for p in m[\"primitives\"]); assert n==180,n"'
+ok "a collar on the neck is not a new head, the waist of trousers is not a top" '$F make collar.glb -o wc --name dress --kind clothes --sex m >/dev/null 2>&1 && ls wc/stream | grep -q "jbib_000_u.ydd" && ls wc/stream | grep -q "lowr_000_u.ydd" && ! ls wc/stream | grep -q "head_" '
 o=$($F make vest.glb -o w2 --name vest --kind clothes --slot task --sex m 2>&1); c=$?; ok "armour in two colors" '[ $c = 0 ] && [ -s "w2/stream/mp_m_freemode_01_mp_m_vest^task_diff_000_b_uni.ytd" ] && ! ls w2/stream | grep -q mp_f && grep -q "with 2 textures" <<<"$o"'
 rm "w2/stream/mp_m_freemode_01_mp_m_vest^task_diff_000_b_uni.ytd"; ok "color without a file" '$F check w2 2>&1 | grep -q "b_uni.ytd is missing"'
 $F make plate.glb -o w3 --name plate --kind clothes --slot task >/dev/null 2>&1; c=$?; ok "hard piece asks for its bone" '[ $c = 1 ]'

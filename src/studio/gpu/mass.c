@@ -37,6 +37,12 @@ static void sg_surf_smooth(SgSurf *s, int it, float shrink) {      /* media dos 
     for (int i = 0; i < s->nv; i++) s->p[i] = vw3_sub(s->p[i], vw3_mul(s->n[i], shrink));
     free(a); free(c);
 }
+static void sg_mass_big(SgSurf *s) {      /* pedacinho solto da massa apareceria entre fios esparsos: fica so o que e grande */
+    int *r = xalloc((size_t)s->nv + 1, sizeof(int)), *c = xalloc((size_t)s->nv + 1, sizeof(int)), k = 0; for (int i = 0; i < s->nv; i++) r[i] = i;
+    #define SG_ROOT(x) ({ int a_ = (x); while (r[a_] != a_) a_ = r[a_] = r[r[a_]]; a_; })
+    for (int t = 0; t < s->nt; t++) for (int e = 1; e < 3; e++) { const int a = SG_ROOT((int)s->ix[t * 3L]), b = SG_ROOT((int)s->ix[t * 3L + e]); if (a != b) r[a > b ? a : b] = a > b ? b : a; }
+    for (int t = 0; t < s->nt; t++) c[SG_ROOT((int)s->ix[t * 3L])]++; for (int t = 0; t < s->nt; t++) if (c[SG_ROOT((int)s->ix[t * 3L])] >= 150) { memmove(s->ix + k * 3L, s->ix + t * 3L, 12); k++; } s->nt = k; free(r); free(c);
+}
 static int sg_mass_make(SgMass *m, const SgVol *v, const SgSdf *sdf, float deep) {
     const int nx = v->n[0], ny = v->n[1], nz = v->n[2]; const size_t N = (size_t)nx * ny * nz; float *mn = xalloc(N, sizeof(float)), *r = xalloc(N, sizeof(float)); uint8_t *in = xalloc(N, 1); memset(m, 0, sizeof *m);
     for (int z = 0; z < nz; z++) for (int y = 0; y < ny; y++) for (int x = 0; x < nx; x++) in[sg_vi(v, x, y, z)] = sdf && sg_sdf_at(sdf, vw_v3(v->o.x + ((float)x + .5f) * v->h, v->o.y + ((float)y + .5f) * v->h, v->o.z + ((float)z + .5f) * v->h), NULL) < 0;
@@ -51,7 +57,7 @@ static int sg_mass_make(SgMass *m, const SgVol *v, const SgSdf *sdf, float deep)
     for (size_t i = 0; i < N; i++) r[i] = v->rho[i] * v->h < .25f ? 0 : fminf(mn[i], 3 * deep);      /* so onde ha fios */
     for (size_t i = 0; i < N; i++) r[i] -= deep;
     for (size_t i = 0; i < N; i++) if (in[i]) r[i] = -.01f * deep;
-    SgSurf s; sg_nets(r, v->n, vw_v3(v->o.x + .5f * v->h, v->o.y + .5f * v->h, v->o.z + .5f * v->h), v->h, &s); if (s.nt) sg_surf_smooth(&s, 4, v->h * .6f);
+    SgSurf s; sg_nets(r, v->n, vw_v3(v->o.x + .5f * v->h, v->o.y + .5f * v->h, v->o.z + .5f * v->h), v->h, &s); sg_mass_big(&s); if (s.nt) sg_surf_smooth(&s, 4, v->h * .6f);
     m->nv = s.nv; m->nt = s.nt; m->p = s.p; m->n = s.n; m->ix = s.ix; m->t = xalloc((size_t)s.nv + 1, sizeof(VwV3));
     for (int i = 0; i < s.nv; i++) {
         const int x = (int)((s.p[i].x - v->o.x) / v->h), y = (int)((s.p[i].y - v->o.y) / v->h), z = (int)((s.p[i].z - v->o.z) / v->h); VwV3 t = vw_v3(0, 1, 0);

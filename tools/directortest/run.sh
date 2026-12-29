@@ -73,7 +73,7 @@ case "$2 $3" in
 "city find") [ -f "$D/offline" ] && { echo "error: no internet"; exit 1; }; case $4 in Belo*) echo '{"name":"Belo Horizonte","center":[-19.92,-43.94],"size":[22000,0,30000],"areas":[{"name":"Centro","center":[-19.919,-43.938]},{"name":"Savassi","center":[-19.938,-43.934]}]}' ;; *) echo "error: no such place"; exit 1 ;; esac ;;
 "city make") echo "downloading the map"; [ -f "$D/offline" ] && { echo "error: the photos did not download: no internet"; exit 1; }; sleep 2; echo "modelling 40 buildings"; sleep 1; cp "$D/city.glb" "$4"; echo "Map: (c) OpenStreetMap contributors" > "${4%.glb}-credits.txt"; : > "${4%.glb}-1.png"; cp "${5#@}" "$D/asked.json"; echo "city 180 x 180 m, 40 buildings" ;;
 "part realm") cp "$D/realm.glb" "$4"; : > "${4%.glb}-1.png"; cp "${5#@}" "$D/asked-era.json"; echo "realm 240 x 240 m" ;;
-"generate person") echo "error: the person was not made (install Blender with the MPFB extension)"; exit 1 ;;
+"generate person") echo "error: the person was not made (no internet to download the body data)"; exit 1 ;;
 "vehicle "*) echo "error: broken"; exit 1 ;;
 esac
 [ "$1 $2" = "game check" ] && echo "played"

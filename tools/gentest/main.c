@@ -12,6 +12,7 @@ static int hex_val(int ch) { return ch >= '0' && ch <= '9' ? ch - '0' : ch >= 'a
 #include "vision/resize.c"
 #include "compute/cybase.c"
 #include "compute/deflate.c"
+#include "zip.inc"        /* zp_open, zp_entry: de agent/doctext.c */
 #include "vision/rgba.c"
 #include "json.inc"
 #include "body/all.c"

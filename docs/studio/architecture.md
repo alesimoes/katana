@@ -23,7 +23,7 @@ A local model has a short context, reads slowly, and is weak at long numeric wor
 | Part | Folder | Makes | Contract |
 |---|---|---|---|
 | Spine | `src/studio/*.c`, `data/studio/` | project, build, validation, automatic play, repair, tool, flow | this document |
-| Bodies | `src/body/` ([models.md](../body/models.md)) | people through the Blender plugin, animals from a model of the user, clothing and armor, a character check | GLB, section 4 |
+| Bodies | `src/body/` ([models.md](../body/models.md)) | people from plain words, animals from a model of the user, clothing and armor, a character check | GLB, section 4 |
 | Geometry | `src/studio/geo/` | mesh processing; its generated props, terrain and buildings are test data, not game assets ([asset rule](../studio.md)) | GLB |
 | Materials | `src/studio/mat/` | PBR materials and textures | GLB with embedded images |
 | Physics | `src/studio/phys/` | collision shapes, solver | `extras.collision`, section 3 |

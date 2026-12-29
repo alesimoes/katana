@@ -31,6 +31,7 @@ vec3 envAt(vec3 d) { return mix(f.gnd.xyz, f.sky.xyz, .5 + .5 * d.y); }
 void volDir(vec3 p, float body, out float o[6]) {
     ivec3 n = f.gdim.xyz; vec3 q = clamp((p - f.grid.xyz) / f.alpha.w - .5, vec3(0), vec3(n) - 1.001); ivec3 c = ivec3(q); vec3 t = q - vec3(c); for (int d = 0; d < 6; d++) o[d] = 0;
     for (int j = 0; j < 8; j++) { ivec3 e = ivec3(j & 1, j >> 1 & 1, j >> 2), a = c + e; vec3 m = mix(1 - t, t, vec3(e)); float w = m.x * m.y * m.z; int i = ((a.z * n.y + a.y) * n.x + a.x) * 6; for (int d = 0; d < 6; d++) o[d] += w * (vdir[i + d] + body * vbody[i + d]); }
+    if (body <= 0) { float far = exp(-distance((p - f.grid.xyz) / f.alpha.w - .5, q) * f.alpha.w / .07); for (int d = 0; d < 6; d++) o[d] *= far; }
 }
 vec3 fiberAmb(vec3 p, vec3 T) {
     float n[6]; volDir(p, 1, n); for (int d = 0; d < 6; d++) n[d] = 7 * (1 - exp(-n[d] / 7)); vec3 s = vec3(0);

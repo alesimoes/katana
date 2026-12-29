@@ -4,7 +4,7 @@ static const StMaker MOD_STUDIO_GEN_PART = {NULL, "", "a finished person, object
 static const ModPlug MOD_STUDIO_GEN_PLUGS[] = { {"studio.part", &MOD_STUDIO_GEN_PART} };
 #include "studio/gen/tool.c"
 static const CtTool MOD_STUDIO_GEN_TOOLS[] = {
-    {"StudioCharacter", ct_stchar, 0, CT_STCHAR_DESC, CT_STCHAR_PROPS, "\"out\"", CTF_STEP, NULL, "*"},      /* outras chaves (docs/studio/generate.md) passam */
+    {"StudioCharacter", ct_stchar, 0, CT_STCHAR_DESC, CT_STCHAR_PROPS, "", CTF_STEP, NULL, "*"},      /* outras chaves (docs/studio/generate.md) passam */
     {"StudioGenerate", ct_stgen, 0, CT_STGEN_DESC, CT_STGEN_PROPS, "\"kind\", \"model\", \"out\"", CTF_STEP, NULL, "*"},
 };
 static const Module MOD_studio_gen = {

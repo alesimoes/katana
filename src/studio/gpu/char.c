@@ -6,7 +6,8 @@ typedef struct {
     VwScene s; VwGeo g; int on;             /* on: veio de um GLB */
     SgSurf all, scalp; int *tri;            /* all: tudo o que se desenha; tri[t]: triangulo de g; scalp: so a pele da cabeca */
     SgHead head; float *root;               /* root: por vertice de all, quanto ha de cabelo nascendo ali */
-    SgSurf brow, lash; int *cls;            /* cls: classe de material por instancia (mat.c) */
+    SgSurf brow, lash, beard; float *bden;  /* bden: por vertice da guia da barba, densidade e 1 fora do bigode */
+    int *cls;                               /* cls: classe de material por instancia (mat.c) */
     VwV3 skin;                              /* cor media da testa: a do couro cabeludo, onde o arquivo costuma ter cabelo pintado */
     SgEye eye[2]; float (*fx)[2];           /* fx, por vertice de all: quanto o olho esta aberto ao ambiente; umidade */
 } SgChar;
@@ -23,7 +24,7 @@ static void sg_surf_add(SgSurf *d, const VwGeo *g, int inst, int nv, int **tri) 
     for (int t = 0; t < g->nt; t++) if (g->tri[t].inst == inst) { for (int k = 0; k < 3; k++) d->ix[(size_t)d->nt * 3 + k] = b + g->tri[t].v[k] - v0; if (tri) (*tri)[d->nt] = t; d->nt++; }
 }
 static void sg_nets(const float *f, const int n[3], VwV3 o, float h, SgSurf *s);
-static void sg_char_free(SgChar *c) { sg_surf_free(&c->all); sg_surf_free(&c->scalp); sg_surf_free(&c->brow); sg_surf_free(&c->lash); free(c->tri); free(c->root); free(c->cls); free(c->fx); if (c->on) { vw_geo_free(&c->g); vw_free(&c->s); } memset(c, 0, sizeof *c); }
+static void sg_char_free(SgChar *c) { sg_surf_free(&c->all); sg_surf_free(&c->scalp); sg_surf_free(&c->brow); sg_surf_free(&c->lash); sg_surf_free(&c->beard); free(c->bden); free(c->tri); free(c->root); free(c->cls); free(c->fx); if (c->on) { vw_geo_free(&c->g); vw_free(&c->s); } memset(c, 0, sizeof *c); }
 static void sg_neutral(SgChar *c) {      /* cabeca lisa sobre um pescoco: so para testar */
     const float q = .003f; const VwV3 lo = vw_v3(-.21f, 1.30f, -.18f); const int n[3] = {141, 154, 118}; float *f = xalloc((size_t)n[0] * n[1] * n[2], sizeof(float)); size_t i = 0;
     for (int z = 0; z < n[2]; z++) for (int y = 0; y < n[1]; y++) for (int x = 0; x < n[0]; x++) {
@@ -70,6 +71,7 @@ static int sg_char_load(SgChar *c, const char *glb) {
     VwV3 lo = vw_v3(1e9f, 1e9f, 1e9f), hi = vw_v3(-1e9f, -1e9f, -1e9f); long nh = 0;
     for (int i = 0; i < c->g.ninst; i++) {
         const VwInst *in = &c->g.inst[i]; const VwPrim *p = &c->s.prim[in->prim]; const VwNode *nd = &c->s.node[in->node]; char nm[200]; snprintf(nm, sizeof nm, "%s %s %s", nd->name, c->s.mesh[nd->mesh].name, c->s.mat[p->mat].name);
+        if (!strcmp(nd->name, "beard")) { c->cls[i] = SG_C_BROW; if (!c->beard.nt && p->uv[0]) { sg_surf_add(&c->beard, &c->g, i, p->nv, NULL); c->bden = xalloc((size_t)p->nv + 1, 8); memcpy(c->bden, p->uv[0], (size_t)p->nv * 8); } continue; }
         const int k0 = c->cls[i] = sg_class_of(nm); if (k0 == SG_C_BROW) { if (strstr(nm, "eyebrow")) sg_surf_add(&c->brow, &c->g, i, p->nv, NULL); continue; }
         if (k0 == SG_C_LASH) { sg_surf_add(&c->lash, &c->g, i, p->nv, NULL); continue; }
         if (k0 == SG_C_HAIR) continue;
@@ -110,7 +112,22 @@ static int sg_brows(SgGroom *g, const SgChar *c, const SgStyle *hair) {
         const float side = q.x > c->head.c.x ? 1.f : -1.f, k = vw_clampf(fabsf(q.x - c->head.c.x) / W, 0, 1), up = .95f - 1.15f * k; VwV3 d = vw_v3(side * (.25f + k), up * (1 - .5f * sg_rnd(i, 5)) + (sg_rnd(i, 6) - .5f) * .35f, 0); d = vw3_norm(vw3_sub(d, vw3_mul(nn, vw3_dot(d, nn))));
         h[n].p = vw3_add(q, vw3_mul(nn, .0001f)); h[n].d = vw3_add(d, vw3_mul(nn, .28f)); h[n].bend = vw3_add(vw3_mul(nn, -.30f), vw_v3(side * .25f, -.25f * k, 0)); h[n++].len = (.0085f - .0015f * k) * (.7f + .5f * sg_rnd(i, 7));
     }
-    SgStyle st = *hair; st.np = 8; st.len = .009f; st.len_rnd = .1f; st.wave_r = 0; st.clump = 0; st.frizz = .02f; st.rad = 42e-6f; st.tip = .22f; st.eu = fmaxf(st.eu * 1.2f, 2.2f); st.ph *= .5f; st.bm = .40f; if (n) sg_hairlets(g, h, n, &st); free(h); free(cum); return n;
+    SgStyle st = *hair; st.np = 8; st.len = .009f; st.len_rnd = .1f; st.wave_r = 0; st.clump = 0; st.frizz = .02f; st.rad = 42e-6f; st.tip = .22f; st.eu = st.eu < .2f ? st.eu * 1.6f : fmaxf(st.eu * 1.2f, 2.2f); st.ph *= .5f; st.bm = .40f; if (n) sg_hairlets(g, h, n, &st); free(h); free(cum); return n;
+}
+/* barba: a guia e a pele do rosto com a densidade por vertice (body/human_make.c) */
+static const struct { const char *name; float len, rnd; int n, chin, cheek, lip; } SG_BEARD[] = {{"stubble", .0034f, .5f, 24000, 1, 1, 1}, {"short", .0105f, .45f, 32000, 1, 1, 1}, {"full", .040f, .35f, 40000, 1, 1, 1}, {"goatee", .015f, .4f, 13000, 1, 0, 1}, {"mustache", .014f, .35f, 10000, 0, 0, 1}};
+static int sg_beard_of(const char *n) { for (int i = 0; i < 5; i++) if (!strcmp(SG_BEARD[i].name, n)) return i; return -1; }
+static int sg_beard(SgGroom *g, const SgChar *c, const SgStyle *hair, int kind) {
+    const SgSurf *b = &c->beard; if (!b->nt || kind < 0) return 0; const float L = SG_BEARD[kind].len; const int want = SG_BEARD[kind].n, full = kind == 2;
+    double tot = 0, *cum = xalloc((size_t)b->nt, sizeof *cum); for (int t = 0; t < b->nt; t++) { const uint32_t *x = b->ix + t * 3L; tot += vw3_len(vw3_cross(vw3_sub(b->p[x[1]], b->p[x[0]]), vw3_sub(b->p[x[2]], b->p[x[0]]))); cum[t] = tot; } SgHairlet *h = xalloc((size_t)want, sizeof *h); int n = 0;
+    for (uint32_t i = 0; n < want && i < (uint32_t)want * 12u; i++) {
+        const double r = tot * fmod((double)i * 0.6180339887498949, 1.0); int lo = 0, hi = b->nt - 1; while (lo < hi) { const int q = (lo + hi) / 2; if (cum[q] > r) hi = q; else lo = q + 1; } const uint32_t *x = b->ix + lo * 3L; float u = sg_rnd(i, 52), v = sg_rnd(i, 53); if (u + v > 1) { u = 1 - u; v = 1 - v; } const float w = 1 - u - v;
+        const float den = c->bden[x[0] * 2] * w + c->bden[x[1] * 2] * u + c->bden[x[2] * 2] * v, lip = 1 - (c->bden[x[0] * 2 + 1] * w + c->bden[x[1] * 2 + 1] * u + c->bden[x[2] * 2 + 1] * v); VwV3 p = vw3_add(vw3_mul(b->p[x[0]], w), vw3_add(vw3_mul(b->p[x[1]], u), vw3_mul(b->p[x[2]], v)));
+        const VwV3 nn = vw3_norm(vw3_add(vw3_mul(b->n[x[0]], w), vw3_add(vw3_mul(b->n[x[1]], u), vw3_mul(b->n[x[2]], v)))); const float ax = (p.x - c->head.c.x) / c->head.r.x, side = ax > 0 ? 1.f : -1.f, k = fabsf(ax), mus = lip > .5f; float keep = den * den; if (mus ? !SG_BEARD[kind].lip : !SG_BEARD[kind].chin) keep = 0; if (!mus && !SG_BEARD[kind].cheek) keep *= sg_smooth(.46f, .36f, k); if (sg_rnd(i, 54) > keep) continue;
+        const float ly = (p.y - c->head.c.y) / c->head.r.y, chin = sg_smooth(.75f, .15f, k) * sg_smooth(-.45f, -.85f, ly); VwV3 d = mus ? vw_v3(side * (.25f + 1.4f * k), -.75f, .05f) : vw_v3(ax * .25f, -1.f, .25f * chin); d = vw3_add(d, vw_v3((sg_rnd(i, 55) - .5f) * .5f, (sg_rnd(i, 56) - .5f) * .3f, (sg_rnd(i, 57) - .5f) * .3f)); d = vw3_norm(vw3_sub(d, vw3_mul(nn, vw3_dot(d, nn))));
+        const float len = L * (1 + SG_BEARD[kind].rnd * (sg_rnd(i, 58) - .5f)) * (.45f + .55f * sg_smooth(.2f, .9f, den)) * (full ? mus ? .42f : .30f + .70f * chin : 1.f); h[n].p = p; h[n].d = vw3_add(d, vw3_mul(nn, kind ? .30f : .55f)); h[n].bend = mus ? vw_v3(side * .25f, -.55f, -.10f) : vw3_add(vw_v3(0, full ? -1.5f : -.5f, 0), vw3_mul(nn, -.25f)); h[n++].len = len;
+    }
+    SgStyle st = *hair; st.np = kind ? full ? 24 : 12 : 5; st.len = L; st.len_rnd = .15f; st.wave_r = full ? .0016f : kind ? .0006f : 0; st.wave_l = full ? .016f : .009f; st.flat = 1; st.clump = 0; st.frizz = kind ? .05f : .02f; st.rad = kind ? 50e-6f : 46e-6f; st.tip = kind ? .4f : .8f; if (n) sg_hairlets(g, h, n, &st); free(h); free(cum); return n;
 }
 #define SG_LID 20
 static int sg_lashes(SgGroom *g, const SgChar *c, const SgStyle *hair) {      /* a tira do arquivo diz onde estao as palpebras; delas sai uma linha de raizes por palpebra, e os fios nascem por igual ao longo dela */
