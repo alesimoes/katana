@@ -35,7 +35,7 @@ static void smf_tap(const Img *im, float u, float v, int lin, float *o) {
 static float smf_alpha(const SmfHigh *h, int t, float a, float b, float c) {
     const SiModel *m = &h->m; const SiT *q = &m->T[t]; const SiMat *M = &m->M[q->mat]; const SiVx *x = &m->V[q->v[0]], *y = &m->V[q->v[1]], *z = &m->V[q->v[2]]; float al = M->base[3]; const Img *im = smf_tex(h, M->tb);
     if (im && im->alpha) { float o[4]; smf_tap(im, a * x->t[0] + b * y->t[0] + c * z->t[0], a * x->t[1] + b * y->t[1] + c * z->t[1], 0, o); al *= o[3]; }
-    if (m->has_c) al *= (a * x->c[3] + b * y->c[3] + c * z->c[3]) / 255;
+    if (m->has_c) al *= (a * x->c[3] + b * y->c[3] + c * z->c[3]) / 65535;
     if (M->alpha == 2 && strstr(M->ext, "transmission") && al > .99f) al = .35f; return al;
 }
 /* grupo por triangulo: ha gerador que marca o material inteiro como transparente; vale o que a textura diz. Uma votacao com os vizinhos tira o chuvisco */

@@ -1,0 +1,42 @@
+# Any object from one sentence (`studio make-object`)
+
+One request, in Portuguese or English, becomes a finished object and, when asked, a FiveM resource. No other tool and no outside program take part. Module `studio_make`, tool `StudioMake`.
+
+```
+StudioMake(request="faça um taco de beisebol e exporte para o FiveM")
+katana studio make-object "faça um taco de beisebol e exporte para o FiveM"
+katana studio make-object "cadeira vermelha de madeira" --fivem
+katana studio make-object "lustre de cristal" --size 80cm --look "crystal chandelier with brass arms"
+katana studio make-object "capacete" --photo helmet.jpg
+katana studio make-object "taco azul" --plan        # what was understood, nothing is made
+```
+
+## The steps
+
+| Step | Behind it | When |
+|---|---|---|
+| shape by code | `src/studio/object/shape.c` | baseball bat, wooden crate, barrel, steel drum, when every word of the request is something the code can do (color, metal or wood, old, grip tape) |
+| picture | `katana render generate --engine flux`, plain background, cut out here | everything else, or any request with a detail the code does not know ("com pregos") |
+| 3D | `katana trellis generate --mode 512` ([trellis.md](../trellis.md)) | after a picture or a photo |
+| finish | `katana studio finish` ([finish.md](finish.md)) | always: real size, clean mesh, baked textures, copies, collision, picture |
+| FiveM | `katana studio ship` ([fivem.md](fivem.md)) | with `fivem=true`, or "FiveM" in the request |
+
+- **One at a time.** Each step is its own process, so only one model is in memory. For the picture and 3D steps the tool first releases the graphics card of the language model and takes it back at the end.
+- **It goes on from where it stopped.** What each step makes stays in `<folder>/work`. The same request again uses what is there: the picture, each finished part of the 3D (`trellis --resume`), the finish. A different request with the same name gets a new folder (`_2`).
+- **Progress** is one short line per step, and about one per minute in the 3D step. Complete logs: `<folder>/work/*.log`.
+- **A picture is checked** before the long step: plain background, one object, not cut by the edge. Up to 4 are drawn. A photo with a busy background goes through the image model, which takes the object out of it; that object is a redrawing, not the pixels of the photo.
+
+## Words
+
+`src/studio/object/words.c` holds about 170 objects with their class and real size, colors, materials and sizes in the text ("80 cm", "5 metros de altura"). The real size of an object that is not there is asked for (`size`), never guessed. Words it does not know go to the image model as they are; `look` (English) replaces the whole description.
+A car or a pickup is forwarded to `StudioVehicle`. A bus, a truck or a motorcycle goes through the picture; if its wheels can be separated it is tried as a vehicle, otherwise it is an object and the answer says so. A person is `StudioCharacter`, a building `StudioWorld`.
+
+## Limits
+
+- A weapon (bat, knife, pistol) enters the game as an object, not as a weapon in the hand: that needs weapon data and animations that katana does not write.
+- The 3D step was only run in the 512 mode. Thin open work (filigree, wire) comes out ragged after the finish.
+- One object per request; "two bats" makes one.
+
+## Code and checks
+
+`words.c` (the request), `shape.c` (objects by code), `cmd.c` (the steps), `tool.c`, module `src/modules/studio_make.c`. `tools/tooltest/studio_make.sh ./katana` checks the words, the errors, and the bat from the sentence to the installed resource, without any model.

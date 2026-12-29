@@ -1,4 +1,5 @@
 /* ---------- studio/finish/bake.c: texturas da malha alta na UV da baixa: cor, normal, rugosidade e metal, brilho proprio ----------
+ * O material da alta vem da textura, do vertice (cor, metal e rugosidade por ponto, como sai de katana trellis) ou dos dois multiplicados.
  * De cada ponto do texel sai um raio para fora e outro para dentro; vale o toque mais perto que olha para o mesmo lado, na mesma parte e grupo. */
 typedef struct { int W; uint8_t *base, *orm, *nrm, *emis, *cov; long miss, hit; } SmfMaps;      /* base: 4 canais; os outros: 3 */
 static void smf_maps_free(SmfMaps *b) { free(b->base); free(b->orm); free(b->nrm); free(b->emis); free(b->cov); memset(b, 0, sizeof *b); }
@@ -35,11 +36,11 @@ static void smf_bake_band(void *q, int band) {
             const double px = x + (s % S + .5) / S - U[0], py = y + (s / S + .5) / S - V[0], w1 = (px * (V[2] - V[0]) - (U[2] - U[0]) * py) / A, w2 = ((U[1] - U[0]) * py - px * (V[1] - V[0])) / A, w0 = 1 - w1 - w2; if (w0 < 0 || w1 < 0 || w2 < 0) continue;
             GV3 P = gv(0, 0, 0), N = P, T = P; const double L[3] = {w0, w1, w2}; for (int k = 0; k < 3; k++) { P = gv_mad(P, l->p[l->t[t][k]], L[k]); const float *n = l->nr[3 * t + k], *g = l->tg[3 * t + k]; N = gv_mad(N, gv(n[0], n[1], n[2]), L[k]); T = gv_mad(T, gv(g[0], g[1], g[2]), L[k]); }
             N = gv_norm(N); GV3 dir = N; if (gv_dot(N, fl) < .3) dir = gv_norm(gv_add(N, fl)); int ht; double w[3]; const int how = smf_touch(b, l->mat[t], P, dir, &ht, w); if (!how) continue; if (how == 1) miss++; hit++;
-            const SiT *q3 = &m->T[ht]; const SiMat *M = &m->M[q3->mat]; const SiVx *v[3] = {&m->V[q3->v[0]], &m->V[q3->v[1]], &m->V[q3->v[2]]}; float tu = 0, tv = 0, c[4] = {M->base[0], M->base[1], M->base[2], M->base[3]}, vc[4] = {0}, k4[4]; GV3 H = gv(0, 0, 0);
-            for (int k = 0; k < 3; k++) { tu += (float)w[k] * v[k]->t[0]; tv += (float)w[k] * v[k]->t[1]; H = gv_mad(H, gv(v[k]->n[0], v[k]->n[1], v[k]->n[2]), w[k]); for (int e = 0; e < 4; e++) vc[e] += (float)w[k] * v[k]->c[e] / 255; }
+            const SiT *q3 = &m->T[ht]; const SiMat *M = &m->M[q3->mat]; const SiVx *v[3] = {&m->V[q3->v[0]], &m->V[q3->v[1]], &m->V[q3->v[2]]}; float tu = 0, tv = 0, c[4] = {M->base[0], M->base[1], M->base[2], M->base[3]}, vc[4] = {0}, mr[2] = {0}, k4[4]; GV3 H = gv(0, 0, 0);
+            for (int k = 0; k < 3; k++) { tu += (float)w[k] * v[k]->t[0]; tv += (float)w[k] * v[k]->t[1]; H = gv_mad(H, gv(v[k]->n[0], v[k]->n[1], v[k]->n[2]), w[k]); for (int e = 0; e < 4; e++) vc[e] += (float)w[k] * v[k]->c[e] / 65535; for (int e = 0; e < 2; e++) mr[e] += (float)w[k] * v[k]->mr[e] / 65534; }
             if (m->has_c) for (int e = 0; e < 4; e++) c[e] *= vc[e];
             const Img *im; if ((im = smf_tex(b->h, M->tb))) { smf_tap(im, tu, tv, 1, k4); for (int e = 0; e < 4; e++) c[e] *= k4[e]; } if (strstr(M->ext, "transmission") && c[3] > .99f) c[3] = .35f;
-            float ro = M->rough, me = M->metal, em[3] = {M->emis[0], M->emis[1], M->emis[2]}; if ((im = smf_tex(b->h, M->tmr))) { smf_tap(im, tu, tv, 0, k4); ro *= k4[1]; me *= k4[2]; } if ((im = smf_tex(b->h, M->te))) { smf_tap(im, tu, tv, 1, k4); for (int e = 0; e < 3; e++) em[e] *= k4[e]; }
+            const int own = v[0]->mr[0] != 65535 && v[1]->mr[0] != 65535 && v[2]->mr[0] != 65535; float ro = own ? mr[1] : M->rough, me = own ? mr[0] : M->metal, em[3] = {M->emis[0], M->emis[1], M->emis[2]}; if ((im = smf_tex(b->h, M->tmr))) { smf_tap(im, tu, tv, 0, k4); ro *= k4[1]; me *= k4[2]; } if ((im = smf_tex(b->h, M->te))) { smf_tap(im, tu, tv, 1, k4); for (int e = 0; e < 3; e++) em[e] *= k4[e]; }
             const GV3 p0 = gv(v[0]->p[0], v[0]->p[1], v[0]->p[2]), e1 = gv_sub(gv(v[1]->p[0], v[1]->p[1], v[1]->p[2]), p0), e2 = gv_sub(gv(v[2]->p[0], v[2]->p[1], v[2]->p[2]), p0), F = gv_norm(gv_cross(e1, e2)); H = gv_norm(H); if (gv_len(H) < .5) H = F; if (gv_dot(H, F) < 0) H = gv_mul(H, -1);
             if ((im = smf_tex(b->h, M->tn))) {
                 const double du1 = v[1]->t[0] - v[0]->t[0], dv1 = v[1]->t[1] - v[0]->t[1], du2 = v[2]->t[0] - v[0]->t[0], dv2 = v[2]->t[1] - v[0]->t[1], det = du1 * dv2 - du2 * dv1;

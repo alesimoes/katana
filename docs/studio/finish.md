@@ -27,7 +27,7 @@ The agent has it as the tool `StudioFinish(file, class, out, ...)`.
 3. **Clean.** Weld, degenerate faces, T-junctions, direction, edges with more than two faces, small holes. If more than 6% of the edges are still broken, a new closed surface is made around what can be reached from outside (`--mesh shell` forces it, `--mesh keep` forbids it) and pulled back to the original.
 4. **Reduce** by quadric error to the triangles of the class. The report gives how far the surface moved.
 5. **UV** without overlap, checked triangle by triangle, then normals and tangents.
-6. **Bake** from the heavy mesh: base color with alpha, roughness and metal, tangent normal map, emission when there is any. Rays go out and in from each texel and only reach the same part and the same kind of surface. The space between UV pieces is filled from the nearest color.
+6. **Bake** from the heavy mesh, from its textures or from the color, metal and roughness of each vertex (`COLOR_0`, `_METALLIC`, `_ROUGHNESS`, what `katana trellis` writes): base color with alpha, roughness and metal, tangent normal map, emission when there is any. Rays go out and in from each texel and only reach the same part and the same kind of surface. The space between UV pieces is filled from the nearest color.
 7. **Copies, collision, files, picture.** A copy uses the same UV while the seams allow it; when they block the reduction it gets its own UV and textures. The farthest copies of a model with many pieces are one closed surface around it, otherwise the pieces fall apart. Every wheel keeps a share of the triangles.
 
 Lines that start with `DEFECT` say what did not work. Look at the picture before using the asset.
