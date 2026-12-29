@@ -12,7 +12,7 @@ One tool per capability. The model fills arguments; it does not write the code. 
 | Tool | Module | Does | Behind it |
 |---|---|---|---|
 | `Studio` | `studio` | a whole game from a description: make, status, catalog | `katana studio make` |
-| `GameProject`, `GameThing`, `GameChapter`, `GameMission` | `studio_director` | a game project that grows by conversation: city, cast, cars, chapters and missions, checked, played from beginning to end in Godot, exported as a FiveM resource ([director.md](director.md)) | `katana studio project` |
+| `GameProject`, `GameThing`, `GameChapter`, `GameMission` | `studio_director` | a game project that grows by conversation: city, cast, cars, chapters and missions, checked, played from beginning to end, for Godot, the browser or Unreal ([targets.md](targets.md)), exported as a FiveM resource ([director.md](director.md)) | `katana studio project` |
 | `StudioMake` | `studio_make` | any object from one sentence or one photo: picture, 3D, finish, and with `fivem=true` the resource checked and installed ([make-object.md](make-object.md)) | `katana studio make-object` |
 | `StudioTest` | `studio` | plays and checks a game folder; engine projects run their own check | `katana studio make`, `katana game check` |
 | `StudioCharacter` | `studio_gen` | a finished realistic person from a description: body, clothes, relief, movement, hair, copies, check, pictures ([generate.md](generate.md)). **Not available** without the module `body` and Blender with MPFB. `fivem=true`: also the FiveM resource, `kind` ped, clothes or both. `op=style`: colors of hair and clothes of a photo | `katana studio generate person`, `katana studio import style` |

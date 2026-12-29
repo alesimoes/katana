@@ -43,7 +43,7 @@ func _point(delta: float) -> void:      # a ponta do modelo e +Y
 
 func _physics_process(delta: float) -> void:
 	age += delta
-	if age > 25.0:
+	if age > Life.R.shot.life:
 		queue_free()
 	if not flying:
 		return
@@ -67,11 +67,11 @@ func _physics_process(delta: float) -> void:
 		var s: PackedVector3Array = n.shape()
 		for k in 2:
 			var near := Geometry3D.get_closest_points_between_segments(from, end, s[k], s[k + 1])
-			if near[0].distance_to(near[1]) < Life.BODY + 0.02:
+			if near[0].distance_to(near[1]) < Life.R.hit.body + Life.R.shot.width:
 				var way := Vector3(speed.x, 0, speed.z).normalized()
-				var head: bool = near[1].distance_to(s[2]) < 0.14
-				var hurt := float(data.get("damage", 20)) * power * (speed.length() / first) * (1.6 if head else 1.0)
-				var hit := {"level": "high" if head else "mid", "push": 1.5, "stun": 0.45}
+				var head: bool = near[1].distance_to(s[2]) < Life.R.shot.head_near
+				var hurt: float = float(data.get("damage", 20)) * power * (speed.length() / first) * (Life.R.shot.head if head else 1.0)
+				var hit := {"level": "high" if head else "mid", "push": Life.R.shot.push, "stun": Life.R.shot.stun}
 				if is_instance_valid(owner_life):
 					owner_life._hurt(n, hurt, way, hit)
 				else:

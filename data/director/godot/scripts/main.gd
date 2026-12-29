@@ -615,20 +615,20 @@ func _find_prompt() -> Dictionary:
 	if player.car:
 		return {"do": "out", "text": Words.say("e_out")} if player.car.linear_velocity.length() < 4.0 else {}
 	var s := story.current_step()
-	if not s.is_empty() and s["do"] in ["talk", "deliver"] and people.has(s.who) and _near(people[s.who].global_position, 2.4):
+	if not s.is_empty() and s["do"] in ["talk", "deliver"] and people.has(s.who) and _near(people[s.who].global_position, Player.RULES.mission.talk):
 		return {"do": "talk", "text": Words.say("e_talk", game.characters[s.who].name)}
 	for l in loot:
-		if _near(l.node.global_position, 1.9):
+		if _near(l.node.global_position, Player.RULES.mission.take):
 			return {"do": "take", "loot": l, "text": Words.say("e_take", game.items[l.item].name)}
 	if story.mission == "":
 		for m in story.open_missions():
-			if m.has("giver") and people.has(m.giver) and _near(people[m.giver].global_position, 2.4):
+			if m.has("giver") and people.has(m.giver) and _near(people[m.giver].global_position, Player.RULES.mission.talk):
 				return {"do": "mission", "id": m.id, "text": Words.say("e_mission", m.title)}
 	for c in cars.values():
-		if _near(c.global_position, 3.2):
+		if _near(c.global_position, Player.RULES.mission.car):
 			return {"do": "car", "car": c, "text": Words.say("e_car", c.info.name)}
 	for d in doors:
-		if _near(d.pos, 2.0):
+		if _near(d.pos, Player.RULES.mission.door):
 			return {"do": "door", "door": d, "text": Words.say("e_leave" if d.leave else "e_enter", game.places[d.to].name)}
 	return {}
 
@@ -805,10 +805,10 @@ func _physics_process(delta: float) -> void:
 	match s["do"]:
 		"go":
 			var there: Vector3 = people[s.who].global_position if s.has("who") and people.has(s.who) else v3(s.pos)
-			if _near(there, 7.0 if player.car else 3.0):
+			if _near(there, Player.RULES.mission.go_car if player.car else Player.RULES.mission.go):
 				say(s.get("say", []), _step_done)
 		"drive":
-			if player.car and player.car.id == s.vehicle and Vector2(player.car.global_position.x - s.pos[0], player.car.global_position.z - s.pos[2]).length() < 6.0:
+			if player.car and player.car.id == s.vehicle and Vector2(player.car.global_position.x - s.pos[0], player.car.global_position.z - s.pos[2]).length() < Player.RULES.mission.drive:
 				say(s.get("say", []), _step_done)
 		"escape":
 			var gap := 1e9
@@ -816,7 +816,7 @@ func _physics_process(delta: float) -> void:
 				if f.has_meta("step"):
 					gap = minf(gap, f.global_position.distance_to(player.global_position))
 			held = held + delta if gap > float(s.distance) else 0.0
-			if held > 0.5:
+			if held > Player.RULES.mission.escape:
 				_step_done()
 
 
@@ -825,7 +825,7 @@ func _offer() -> void:      # missoes que comecam sozinhas ou ao chegar num pont
 	for m in list:
 		if m.has("giver"):
 			continue
-		if not m.has("pos") or (m.place == place and _near(v3(m.pos), 3.0)):
+		if not m.has("pos") or (m.place == place and _near(v3(m.pos), Player.RULES.mission.start)):
 			_mission_begin(m.id)
 			return
 	if list.is_empty() and not ended:

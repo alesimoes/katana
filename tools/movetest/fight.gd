@@ -124,12 +124,12 @@ func _hands(a: String, b: String) -> void:
 	await wait(0.2)
 	check("a block at the last moment turns the blow", r[1].health == 100.0 and r[0].life.state == "stun", [r[1].health, r[0].life.state])
 	r = await pair(a, b, 1.0)
-	if clips.has("cocorinha"):      # parado no fundo da cocorinha, sem a protecao da esquiva
+	if r[1].life.clips.has("cocorinha"):      # parado no fundo da cocorinha, sem a protecao da esquiva
 		r[1].life._start("cocorinha", "stun")
 		r[1].life.span = 99.0
 		r[1].life.t = 50.0
-	await swing(r[0], "cross")
-	check("a punch at the head passes over who is down on his heels", r[1].health == 100.0, r[1].health)
+		await swing(r[0], "cross")
+		check("a punch at the head passes over who is down on his heels", r[1].health == 100.0, r[1].health)
 	r = await pair(a, b, 0.75)
 	await swing(r[0], "sweep" if clips.has("sweep") else "low_kick")
 	if clips.has("sweep"):
@@ -166,13 +166,14 @@ func _hands(a: String, b: String) -> void:
 			await wait(0.1)
 			await swing(r[0], c, r[1])
 			check("%s, %s" % [w.name, c], r[0].life.held.get("name", "") == w.name and r[1].health < 100.0, [r[0].life.held.get("name", ""), r[1].health])
-	r = await pair(a, b, 6.0)
-	r[0].life.equip("knife")
-	await wait(2.0)
-	r[0].life.foe = r[1]
-	r[0].life.throw()
-	await wait(2.0)
-	check("a thrown knife hits and leaves the hand", r[1].health < 100.0 and r[0].life.held.is_empty(), [r[1].health, r[0].life.held.get("name", "")])
+	if r[0].life.arms.has("knife"):
+		r = await pair(a, b, 6.0)
+		r[0].life.equip("knife")
+		await wait(2.0)
+		r[0].life.foe = r[1]
+		r[0].life.throw()
+		await wait(2.0)
+		check("a thrown knife hits and leaves the hand", r[1].health < 100.0 and r[0].life.held.is_empty(), [r[1].health, r[0].life.held.get("name", "")])
 	r = await pair(a, b, 3.0)
 	for x in r:
 		x.life.order.clear()

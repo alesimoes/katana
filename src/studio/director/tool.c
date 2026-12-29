@@ -1,13 +1,14 @@
 /* ---------- studio/director/tool.c: as quatro ferramentas do projeto de jogo ----------
  * O modelo descreve uma coisa por chamada; nomes, posicoes, ordem e modelos 3D sao do codigo. Cada resposta acaba com a proxima acao. */
 static const char CT_GPROJ_DESC[] =
-    "A whole game that grows with the user: a real or invented city, people, cars, story in missions, playable in Godot. When the user asks for a game in a city: GameProject(op=\"new\", city=\"Belo Horizonte, MG\", language=\"pt\"). For a medieval game: GameProject(op=\"new\", era=\"medieval\", title=\"...\", language=\"pt\"). "
+    "A whole game that grows with the user: a real or invented city, people, cars, story in missions, playable in Godot, in a web browser or in Unreal: say which with target. When the user asks for a game in a city: GameProject(op=\"new\", city=\"Belo Horizonte, MG\", language=\"pt\"). For a medieval game: GameProject(op=\"new\", era=\"medieval\", title=\"...\", language=\"pt\"). "
     "Then do what the next: line says. continue does all that is missing by itself, in order (map, photos, models, game), and goes on from where it stopped. Add the story with GameThing, GameChapter and GameMission, then continue again. "
     "show says what exists; check looks for missions nobody can reach; fivem writes the missions for a FiveM server.";
 static const char CT_GPROJ_PROPS[] =
     "\"op\": {\"type\": \"string\", \"enum\": [\"new\", \"continue\", \"show\", \"check\", \"make\", \"build\", \"test\", \"fivem\"]}, "
     "\"city\": {\"type\": \"string\", \"description\": \"A real city, with its state or country\"}, \"area\": {\"type\": \"string\", \"description\": \"The neighbourhood the user chose\"}, "
     "\"era\": {\"type\": \"string\", \"enum\": [\"medieval\"], \"description\": \"Instead of city: an invented place of that age, with castle and village\"}, "
+    "\"target\": {\"type\": \"string\", \"enum\": [\"godot\", \"web\", \"unreal\", \"all\"], \"description\": \"new, continue, build: the engine of the game; web runs in a browser with nothing to install. Default godot\"}, "
     "\"folder\": {\"type\": \"string\", \"description\": \"The project; may be left out when there is only one here\"}, "
     "\"title\": {\"type\": \"string\"}, \"about\": {\"type\": \"string\", \"description\": \"The story in one or two sentences\"}, \"language\": {\"type\": \"string\", \"enum\": [\"pt\", \"en\"]}, "
     "\"only\": {\"type\": \"string\", \"description\": \"show, make: one thing, by name\"}";
@@ -51,7 +52,7 @@ static void dr_toolset(const char *js, const char *end, char *out, size_t cap, c
 }
 STT_TOOL(ct_gproject, {
     char *op = ct_str(js, end, "op"), *only = ct_str(js, end, "only"); if (!op || !dr_word("new|continue|show|check|make|build|test|fivem", op)) snprintf(out, cap, "error: op must be new, continue, show, check, make, build, test or fivem\nnext: GameProject(op=\"new\", title=\"...\", about=\"...\") starts a game; GameProject(op=\"show\") says where it stands");
-    else { const int one = only && *only && *only != '-' && dr_word("show|make", op); dr_tool(js, end, out, cap, op, NULL, dr_word("new|continue", op) ? NULL : one ? only : ""); }
+    else { const int one = only && *only && *only != '-' && dr_word("show|make", op); dr_tool(js, end, out, cap, op, NULL, dr_word("new|continue|build", op) ? NULL : one ? only : ""); }
     free(op); free(only);
 })
 STT_TOOL(ct_gthing, {

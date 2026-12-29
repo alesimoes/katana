@@ -91,8 +91,8 @@ static int dr_worker(const char *dir) {      /* todas as etapas em ordem; stdout
             { char pic[200]; snprintf(pic, sizeof pic, "assets/%s/%s-1.png", c->k, c->k); if (r > 0 && t == DR_PLACE && !access(dr_path(&p, pic), F_OK)) printf("pictures of the place to show the user: %s\n", dr_path(&p, pic)); } fflush(stdout);
             if (r > 0) remove(dr_failfile(&p, c->k)); else { StJ *q = dr_request(t, c); dr_savej(dr_failfile(&p, c->k), q); sj_free(q); if (c == mp) { rc = 1; printf("next: tell the user what the line above says. When it is solved: GameProject(op=\"continue\"); what was already downloaded or made is kept\n"); } }
         } else if (dr_stale(&p)) {
-            more = 1; k++; dr_step_log(lg, k, k, "building the game and playing it from beginning to end"); stu_save(dr_path(&p, "work/building"), "", 0); StJ *g = dr_compile(&p); StB o = {0}; sb_add(&o, "", 0); const int ok = g && dr_godot(&p, g, &o); int r = 1; sj_free(g); sb_s(&o, p.msg.p); fputs(o.p, stdout); fflush(stdout); free(o.p); if (ok) r = dr_play_test(&p);
-            printf("project build: %s\n", r == 1 ? "FAILED" : r == 3 ? "written, NOT PLAYED (no Godot found: set KATANA_GODOT to its executable)" : "ok"); if (r == 1) { rc = 1; printf("next: correct what the first error above says, then GameProject(op=\"continue\")\n"); }
+            more = 1; k++; dr_step_log(lg, k, k, "building the game and playing it from beginning to end"); stu_save(dr_path(&p, "work/building"), "", 0); StJ *g = dr_compile(&p); StB o = {0}; sb_add(&o, "", 0); const int ok = g && dr_export(&p, g, &o); int r = 1; sj_free(g); sb_s(&o, p.msg.p); fputs(o.p, stdout); fflush(stdout); free(o.p); if (ok) r = dr_play_test(&p);
+            printf("project build: %s\n", dr_verdict(ok, r)); if (r == 1) { rc = 1; printf("next: correct what the first error above says, then GameProject(op=\"continue\")\n"); }
             else { char from[4500]; snprintf(from, sizeof from, "%s", dr_path(&p, "work/building")); if (rename(from, dr_path(&p, "work/built"))) rc = 1; }      /* a hora e a do inicio: o que mudou durante a montagem monta de novo */
         }
         dr_land_free(); dr_close(&p);
@@ -100,7 +100,7 @@ static int dr_worker(const char *dir) {      /* todas as etapas em ordem; stdout
     g_dr_log = NULL; fflush(stdout); return rc;
 }
 static void dr_story_next(DrProj *p, StB *o) {
-    dr_say(o, "next: tell the user the game is in %s/godot (open that folder in Godot and press play; WASD walks, E talks, takes and drives, left mouse button attacks, right one blocks or aims, Alt dodges, Tab changes the weapon)", p->dir);
+    sb_s(o, "next: tell the user the game is ready and how to play: "); dr_open_how(p, o);
     if (sj_get(p->root, "starter")) sb_s(o, ", and ask what the story is: who is the hero, what does he want, who is in the way. Record the answer with GameThing and GameMission, one call each, then GameProject(op=\"continue\")\n"); else sb_s(o, ", and ask what comes next: a mission, a person, a place, another neighbourhood. Record it, then GameProject(op=\"continue\")\n");
 }
 static int dr_locked(const DrProj *p) {      /* ha um trabalho em curso neste projeto? */
