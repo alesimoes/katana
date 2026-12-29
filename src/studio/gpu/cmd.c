@@ -18,7 +18,7 @@ static void sg_reach(SgGroom *g, const SgGroom *b) {      /* b usa a grade de lu
 }
 static int sg_shot_make(SgShot *s, const SgOpt *o) {
     memset(s, 0, sizeof *s); const double t = sg_now(); if (!sg_char_load(&s->c, o->glb)) return 0; s->expo = vw_clampf(powf(.33f / fmaxf(.3f * s->c.skin.x + .6f * s->c.skin.y + .1f * s->c.skin.z, .01f), .22f), .78f, 1.25f); const VwV3 hc = s->c.head.c; const SgStyle *st = sg_style(o->style); if (!st) { fprintf(stderr, "error: unknown style %s\n", o->style); return 0; } SgStyle q = *st; const int bald = !strcmp(q.name, "none"); if (o->strands && !bald) q.strands = o->strands; if (o->len > 0) q.len = vw_clampf(o->len, .002f, .60f);
-    if (o->eu >= 0) q.eu = o->eu; if (o->ph >= 0) q.ph = o->ph;
+    if (o->eu >= 0) q.eu = o->eu; if (o->ph > -5) q.ph = o->ph;      /* negativo tira o amarelo: grisalho e branco */
     sg_sdf_make(&s->sdf, &s->c.all, vw_v3(hc.x - .27f, hc.y - .42f, hc.z - .27f), vw_v3(hc.x + .27f, hc.y + .16f, hc.z + .27f), .003f, .02f);
     if (o->groom ? !sg_groom_load(&s->g[0], o->groom) : !sg_groom_make(&s->g[0], &q, &s->c.scalp, &s->c.head, &s->sdf, 1)) { fprintf(stderr, "error: cannot make the groom\n"); return 0; }
     if (o->wind > 0 && o->time > 0) { const float a = o->az * SG_PI / 180 + 2.3f; s->sim = (SgSim){{o->wind * sinf(a), .10f * o->wind, o->wind * cosf(a)}, 0, 1.f / 120, 1, s->g[0].ng, (int)(o->time * 120 + .5f), 0}; s->rest = sg_sim_cpu(&s->g[0], &s->sim, &s->sdf); }
@@ -64,7 +64,7 @@ static int sg_draw(const SgOpt *o) {
     free(px); return bad;
 }
 static int sg_main(int argc, char **argv) {
-    SgOpt o = {.style = "straight", .out = "draw.png", .w = 900, .h = 1100, .ss = 2, .az = 35, .el = 4, .dist = 1.2f, .fov = 24, .deep = 10, .up = -.03f, .eu = -1, .ph = -1, .frames = 16, .lod = 1, .tau = .5f, .time = 1};
+    SgOpt o = {.style = "straight", .out = "draw.png", .w = 900, .h = 1100, .ss = 2, .az = 35, .el = 4, .dist = 1.2f, .fov = 24, .deep = 10, .up = -.03f, .eu = -1, .ph = -9, .frames = 16, .lod = 1, .tau = .5f, .time = 1};
     if (!argc) { fprintf(stderr, "katana studio draw --card 2 --glb <person.glb> --style wavy --out <picture.png>   --card 1 only the card, 2 the card or else the CPU, 0 the CPU (docs/studio/renderer.md)\n"); return 2; }
     for (int i = 0; i < argc; i++) {
         const char *k = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL; if (!v) { fprintf(stderr, "error: %s needs a value\n", k); return 2; } i++;

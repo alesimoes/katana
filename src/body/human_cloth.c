@@ -11,8 +11,8 @@ static const HcGarment *hc_g(const char *n) { for (int i = 0; i < HC_NG; i++) if
 static const struct { const char *name, *top[2], *low[2], *shoes; } HC_SET[] = {
     {"casual", {"tee|loose_tee|long_sleeve|shirt|jacket|work_shirt", "fitted_tee|blouse|shirt|jacket|long_sleeve|loose_tee"}, {"jeans|jeans|chinos", "slim_jeans|slim_jeans|slim_trousers|skirt"}, "shoes01|shoes02|shoes04|shoes05|shoes06"},
     {"work", {"overalls|work_shirt", "overalls|work_shirt"}, {"jeans", "jeans"}, "shoes01|shoes03|shoes04"}, {"elegant", {"suit", "blouse|blouse|suit"}, {"chinos", "skirt|slim_trousers"}, "shoes03|shoes04"},
-    {"sport", {"tee|long_sleeve", "sport_top|fitted_tee"}, {"chinos", "leggings"}, "shoes05|shoes06"}, {"urban", {"loose_tee|jacket|loose_tee|long_sleeve", "loose_tee|jacket|long_sleeve|sport_top"}, {"jeans|chinos", "slim_jeans|jeans|leggings"}, "shoes05|shoes06"},
-    {"historical", {"long_sleeve", "long_sleeve"}, {"chinos", "slim_trousers"}, "shoes01"}, {"armor", {"long_sleeve", "long_sleeve"}, {"chinos", "leggings"}, "shoes01"} };
+    {"sport", {"tee", "sport_top|fitted_tee"}, {"chinos", "leggings"}, "shoes05|shoes06"}, {"urban", {"loose_tee|jacket|loose_tee|long_sleeve", "loose_tee|jacket|long_sleeve|sport_top"}, {"jeans|chinos", "slim_jeans|jeans|leggings"}, "shoes05|shoes06"},
+    {"historical", {"long_sleeve", "long_sleeve"}, {"chinos", "slim_trousers"}, "shoes03"}, {"armor", {"long_sleeve", "long_sleeve"}, {"chinos", "leggings"}, "shoes03"} };
 static const struct { const char *name, *hex; } HC_COLOR[] = {{"white", "#dcdad4"}, {"black", "#1d1d20"}, {"gray", "#84878c"}, {"navy", "#232f4a"}, {"blue", "#3c5f8f"}, {"light_blue", "#8ba6bf"}, {"red", "#9c2b2b"}, {"burgundy", "#63202b"}, {"green", "#31503c"}, {"olive", "#5a5a40"}, {"yellow", "#c79c3a"}, {"orange", "#b5632f"}, {"brown", "#5e4433"}, {"beige", "#c2ad8c"}, {"pink", "#c78f92"}, {"purple", "#54406b"}, {"teal", "#2b6268"}, {"indigo", "#27354f"}};
 /* por tecido: cores e estampas que a semente sorteia, aspereza do material e o tecido fotografado de KATANA_FABRICS */
 static const struct { const char *name, *dyes, *pats; double rough; const char *scan; } HC_CLOTH[] = {

@@ -5,18 +5,18 @@ typedef struct { const char *t; double w; } HuBias;      /* "@" vira l e r */
 /* os dados tem tres bases de rosto (african, asian, caucasian). As outras ascendencias sao misturas dessas com ajustes leves de osso, nariz e olho, por aproximacao */
 typedef struct { const char *name; double race[3]; const char *lo, *hi; HuBias b[7]; } HuPeople;      /* lo, hi: do tom mais claro ao mais escuro que a semente sorteia */
 static const HuPeople HU_PEOPLE[] = {
-    {"black", {1, 0, 0}, "#8a5f49", "#47302a", {{0, 0}}},
-    {"east_asian", {0, 1, 0}, "#dfbb9b", "#c0906c", {{0, 0}}},
+    {"black", {1, 0, 0}, "#7a5240", "#3a2620", {{0, 0}}},
+    {"east_asian", {0, 1, 0}, "#d6b08f", "#b48460", {{0, 0}}},
     {"white", {0, 0, 1}, "#e6c1aa", "#c4957a", {{0, 0}}},
-    {"southeast_asian", {.20, .68, .12}, "#c99a72", "#8d6143", {{"nose/nose-width2-incr", .15}, {"mouth/mouth-lowerlip-volume-incr", .15}}},
-    {"indigenous", {.08, .60, .32}, "#b9825d", "#80523a", {{"cheek/@-cheek-bones-incr", .40}, {"nose/nose-hump-incr", .30}, {"nose/nose-width2-incr", .25}, {"chin/chin-width-incr", .20}, {"head/head-scale-horiz-incr", .15}}},
-    {"south_asian", {.16, .10, .74}, "#bb8862", "#6b4732", {{"eyes/@-eye-scale-incr", .20}, {"nose/nose-hump-incr", .20}, {"mouth/mouth-lowerlip-volume-incr", .20}, {"eyes/@-eye-bag-incr", .12}}},
-    {"arab", {.12, .02, .86}, "#d6a987", "#a07250", {{"nose/nose-hump-incr", .35}, {"nose/nose-scale-vert-incr", .20}, {"eyebrows/eyebrows-trans-down", .15}}},
-    {"mediterranean", {.06, .02, .92}, "#ddb294", "#b98a68", {{"nose/nose-hump-incr", .20}}},
-    {"latino", {.18, .30, .52}, "#cfa07d", "#94684a", {{"cheek/@-cheek-bones-incr", .15}}},
-    {"pacific", {.34, .42, .24}, "#a97855", "#6c4836", {{"nose/nose-width2-incr", .25}, {"chin/chin-width-incr", .20}, {"head/head-scale-horiz-incr", .15}}},
-    {"mixed", {0, 0, 0}, "#cda282", "#7f5840", {{0, 0}}} };
-static const struct { const char *name, *hex; } HU_TONE[] = {{"very_light", "#eecdb9"}, {"light", "#dfb59b"}, {"medium", "#c99b7b"}, {"tan", "#b5835f"}, {"brown", "#8f6247"}, {"dark", "#684635"}, {"very_dark", "#442e27"}};
+    {"southeast_asian", {.20, .68, .12}, "#b98a62", "#7d5439", {{"nose/nose-width2-incr", .15}, {"mouth/mouth-lowerlip-volume-incr", .15}}},
+    {"indigenous", {.08, .60, .32}, "#a5714e", "#6e4530", {{"cheek/@-cheek-bones-incr", .40}, {"nose/nose-hump-incr", .30}, {"nose/nose-width2-incr", .25}, {"chin/chin-width-incr", .20}, {"head/head-scale-horiz-incr", .15}}},
+    {"south_asian", {.16, .10, .74}, "#a67450", "#573829", {{"eyes/@-eye-scale-incr", .20}, {"nose/nose-hump-incr", .20}, {"mouth/mouth-lowerlip-volume-incr", .20}, {"eyes/@-eye-bag-incr", .12}}},
+    {"arab", {.12, .02, .86}, "#c2946f", "#8a5e40", {{"nose/nose-hump-incr", .35}, {"nose/nose-scale-vert-incr", .20}, {"eyebrows/eyebrows-trans-down", .15}}},
+    {"mediterranean", {.06, .02, .92}, "#cfa184", "#a87a59", {{"nose/nose-hump-incr", .20}}},
+    {"latino", {.18, .30, .52}, "#b98863", "#7d543a", {{"cheek/@-cheek-bones-incr", .15}}},
+    {"pacific", {.34, .42, .24}, "#99694a", "#5c3b2b", {{"nose/nose-width2-incr", .25}, {"chin/chin-width-incr", .20}, {"head/head-scale-horiz-incr", .15}}},
+    {"mixed", {0, 0, 0}, "#b98a69", "#6a4833", {{0, 0}}} };
+static const struct { const char *name, *hex; } HU_TONE[] = {{"very_light", "#eecdb9"}, {"light", "#dfb59b"}, {"medium", "#b98a69"}, {"tan", "#a07050"}, {"brown", "#7a5039"}, {"dark", "#573829"}, {"very_dark", "#38241d"}};
 
 /* tracos sorteados: (menos, mais, quanto) */
 static const struct { const char *less, *more; double amp; } HU_TRAIT[] = {
@@ -104,6 +104,7 @@ static void hu_face(HuMan *h) {
     const char *f = hw_get(q, "face"); if (!strcmp(f, "long")) f = "rectangular"; else if (!strcmp(f, "heart")) f = "invertedtriangular"; char t[80]; const double u = hw_rnd(&h->rng); const int hi = (int)(hw_rnd(&h->rng) * 7); snprintf(t, sizeof t, "head/head-%s", *f ? f : (h->woman ? HU_HEADW : HU_HEAD)[hi > 6 ? 6 : hi]); hu_add(h, t, (*f ? .60 + .20 * u : .10 + .35 * u) * k);
     if (!strcmp(f, "rectangular") && *hw_get(q, "face")) hu_add(h, "head/head-scale-vert-incr", .25); if (!strcmp(f, "round") && *hw_get(q, "face")) hu_add(h, "cheek/@-cheek-volume-incr", .35);
     int used = 0; for (int i = 0; i < 4; ) { int a = (int)(hw_rnd(&h->rng) * 10); if (a > 9) a = 9; if (used >> a & 1) continue; used |= 1 << a; snprintf(t, sizeof t, "asym/%s-%c", HU_ASYM[a], "lr"[hw_rnd(&h->rng) < .5]); hu_add(h, t, .10 + .20 * hw_rnd(&h->rng)); i++; }      /* nenhum rosto e igual dos dois lados */
+    if (h->age < 13) { hu_add(h, "head/head-age-decr", .45); hu_add(h, "eyes/@-eye-scale-incr", .25); hu_add(h, "cheek/@-cheek-volume-incr", .25); }
     if (h->woman && h->age >= 13) { static const HuBias W[] = {{"chin/chin-width-decr", .30}, {"chin/chin-bones-decr", .22}, {"neck/neck-scale-horiz-decr", .30}, {"neck/neck-scale-depth-decr", .20}, {"eyes/@-eye-scale-incr", .16}, {"nose/nose-scale-horiz-decr", .14}, {"nose/nose-scale-depth-decr", .12}}; for (size_t i = *f == 's' ? 2 : 0; i < sizeof W / sizeof *W; i++) hu_add(h, W[i].t, W[i].w * (.6 + .8 * hw_rnd(&h->rng))); }      /* a mulher da base tem o queixo e o pescoco quase iguais aos do homem */
     int np = 1; for (const char *p = an; *p; p++) np += *p == ',';
     for (size_t i = 0; i < sizeof HU_PEOPLE / sizeof *HU_PEOPLE; i++) { const char *p = strstr(an, HU_PEOPLE[i].name); const size_t l = strlen(HU_PEOPLE[i].name); if (!p || (p > an && p[-1] != ',') || (p[l] && p[l] != ',')) continue; for (int j = 0; j < 7 && HU_PEOPLE[i].b[j].t; j++) hu_add(h, HU_PEOPLE[i].b[j].t, HU_PEOPLE[i].b[j].w * (.5 + hw_rnd(&h->rng)) * k / np); }      /* de metade a uma vez e meia: tendencia, nunca molde */

@@ -80,7 +80,8 @@ static void bck_place(Bck *C) {
     const BckScene *S = &C->S; const BckRig *R = &C->R; char fx[420]; const double H = C->H;
     static const double lim[BS_N][2] = { { 1.40, 2.15 }, { 0.20, 1.30 }, { 0.22, 0.45 }, { 0.90, 2.70 }, { 0.06, 2.80 } };       /* altura total aceita sem aviso */
     static const double mean[BS_N] = { 1.75, 0.75, 0.32, 2.1, 0.33 };
-    if (H < lim[R->sp][0] || H > lim[R->sp][1]) {
+    if (S->age > 0 && S->age < 16 && R->sp == BS_HUMAN && H > .5 && H < 1.95) {}      /* crianca, dito pelo arquivo */
+    else if (H < lim[R->sp][0] || H > lim[R->sp][1]) {
         const double k = mean[R->sp] / H; const int cm = k > 0.005 && k < 0.02, mm = k > 0.0005 && k < 0.002, in = k > 50 && k < 200;
         const int bad = H < lim[R->sp][0] * 0.6 || H > lim[R->sp][1] * 1.3;
         bck_add(C, bad ? BF_ERROR : BF_WARN, "scale.size", NULL, cm ? "the model is in centimetres: scale everything by 0.01 and apply the scale (object.transform_apply)" : mm ? "the model is in millimetres: scale by 0.001 and apply the scale" : in ? "the model is 100 times too small: scale by 100 and apply the scale" : BFIX("scale the armature and the meshes together by %.4g and apply the scale; if this size is intended (a child, a giant), ignore this line", k),

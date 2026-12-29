@@ -29,7 +29,7 @@ static const StClass *sn_class(const SiMat *M, int person) {
     c = stu_guess(M->name); return person && !strcmp(c->name, "other") ? stu_class("cloth") : c;
 }
 static const SrKind *sn_relief(const StClass *c, const char *name) {
-    const char *n = c->name; return &SR_KINDS[!strcmp(n, "skin") ? SR_SKIN : !strcmp(n, "leather") ? SR_LEATHER : !strcmp(n, "stone") ? SR_STONE : !strcmp(n, "cloth") ? hw_says(name, "jean*|denim*") ? SR_DENIM : SR_CLOTH : SR_NONE];
+    const char *n = c->name; return &SR_KINDS[!strcmp(n, "skin") ? SR_SKIN : !strcmp(n, "leather") ? SR_LEATHER : !strcmp(n, "stone") ? SR_STONE : !strcmp(n, "cloth") ? hw_says(name, "jean*|denim*|twill*") ? SR_DENIM : SR_CLOTH : SR_NONE];
 }
 static int sn_soft(const StClass *c) { static const char *const S[] = {"skin", "cloth", "leather", "scales", "stone", NULL}; for (int i = 0; S[i]; i++) if (!strcmp(c->name, S[i])) return 1; return 0; }      /* so estas arredondam: chapa e madeira tem quina */
 static int sn_guide(const SiMat *M) { return !strncasecmp(M->name, "eyebrow", 7) || !strncasecmp(M->name, "eyelash", 7) || !strcmp(M->name, "beard"); }      /* malha que so marca onde os fios nascem */
@@ -84,7 +84,7 @@ static long sn_size(const char *p) { struct stat st; return stat(p, &st) ? 0 : (
 
 /* ---- cabelo: estilo, comprimento, cor e barba, ja resolvidos; 1 = fez, e os caminhos dos fios e do retrato ficam em groom e pic ---- */
 static int sn_hair(const StJ *q, const SnProfile *P, const char *glb, const char *base, char *groom, char *pic, size_t cap, SnRep *r) {
-    static const struct { const char *n, *eu, *ph; } K[] = {{"brown", "1.1", "0.5"}, {"black", "6", "0.2"}, {"dark_brown", "2.4", "0.35"}, {"light_brown", "0.55", "0.5"}, {"blonde", "0.25", "0.35"}, {"platinum", "0.07", "0.10"}, {"auburn", "0.9", "1.4"}, {"red", "0.6", "2.2"}, {"gray", "0.12", "0.05"}, {"white", "0.03", "0.01"}};      /* melanina escura e clara do fio */
+    static const struct { const char *n, *eu, *ph; } K[] = {{"brown", "1.1", "0.5"}, {"black", "6", "0.2"}, {"dark_brown", "2.4", "0.35"}, {"light_brown", "0.55", "0.5"}, {"blonde", "0.25", "0.35"}, {"platinum", "0.07", "0.10"}, {"auburn", "0.9", "1.4"}, {"red", "0.28", "1.7"}, {"gray", "0.80", "-0.54"}, {"white", "0.06", "-0.04"}};      /* melanina escura e clara do fio */
     static const struct { const char *n; float len[3]; } L[] = {{"straight", {.15f, .27f, .42f}}, {"wavy", {.15f, .27f, .42f}}, {"curly", {.12f, .24f, .38f}}, {"coily", {.045f, .080f, .13f}}, {"braids", {.16f, .30f, .44f}}, {"back", {.12f, .17f, .20f}}};      /* metros: curto, medio, comprido */
     const char *st = sj_s(q, "hair", "wavy"), *c = sj_s(q, "hair_color", "brown"), *ln = sj_s(q, "hair_length", ""), *bd = sj_s(q, "beard", "none"); char ns[16], le[16] = "0", *o = NULL, line[400]; int i = 0; groom[0] = pic[0] = 0; for (int k = 0; k < 10; k++) if (!strcmp(c, K[k].n)) i = k;
     for (size_t k = 0; k < sizeof L / sizeof *L; k++) if (!strcmp(L[k].n, st)) snprintf(le, sizeof le, "%.3f", L[k].len[!strcmp(ln, "short") ? 0 : !strcmp(ln, "long") ? 2 : 1]);

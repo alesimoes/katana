@@ -15,7 +15,7 @@ typedef struct {
     int *weld, nweld;               /* vertices no mesmo lugar tem o mesmo numero */
     long bad_index, bad_num, w_zero, w_sum, bad_joint;
 } BckMesh;
-typedef struct { BckNode *nd; int nn; BckMesh *m; int nm; int njoint, nskin, nanim, posed, skipped, lods; char err[300]; } BckScene;
+typedef struct { BckNode *nd; int nn; BckMesh *m; int nm; int njoint, nskin, nanim, posed, skipped, lods; double age; char err[300]; } BckScene;      /* age: idade que o arquivo diz (extras.body), 0 = nao diz */
 
 static int bck_finite(float f) { uint32_t u; memcpy(&u, &f, 4); return (u & 0x7f800000u) != 0x7f800000u; }      /* o -ffast-math tira o isnan */
 static void bck_mul(double *o, const double *a, const double *b) {
@@ -242,7 +242,7 @@ static int bck_load_mem(const uint8_t *b, size_t n, BckScene *S) {
     const JV *an = jget(&js, "animations"), *sk = jget(&js, "skins"); S->nanim = an ? (int)an->n : 0; S->nskin = sk ? (int)sk->n : 0;
     S->nn = nn; S->nd = xalloc((size_t)nn, sizeof *S->nd); memset(S->nd, 0, (size_t)nn * sizeof *S->nd);
     double *lm = xalloc((size_t)nn * 16, sizeof *lm);
-    for (int i = 0; i < nn; i++) { const char *s = jstr(&nj->v[i], "name"); snprintf(S->nd[i].name, sizeof S->nd[i].name, "%s", s ? s : ""); S->nd[i].parent = -1; { const char *ro = jstr(jget(&nj->v[i], "extras"), "role"); S->nd[i].given = ro ? bck_given(ro) : 0; } bck_local(&nj->v[i], lm + i * 16, S->nd[i].scale); }
+    for (int i = 0; i < nn; i++) { const char *s = jstr(&nj->v[i], "name"); snprintf(S->nd[i].name, sizeof S->nd[i].name, "%s", s ? s : ""); S->nd[i].parent = -1; { const char *ro = jstr(jget(&nj->v[i], "extras"), "role"); S->nd[i].given = ro ? bck_given(ro) : 0; const JV *ag = jget(jget(jget(&nj->v[i], "extras"), "body"), "age"); if (ag && ag->t == J_NUM) S->age = ag->num; } bck_local(&nj->v[i], lm + i * 16, S->nd[i].scale); }
     for (int i = 0; i < nn; i++) { const JV *c = jget(&nj->v[i], "children"); if (c) for (size_t k = 0; k < c->n; k++) { const int64_t q = c->v[k].i; if (q >= 0 && q < nn && q != i) S->nd[q].parent = i; } }
     for (int i = 0; i < nn; i++) {      /* do no para a raiz; limite contra ciclo */
         memcpy(S->nd[i].m, lm + i * 16, 128); int d = 0;

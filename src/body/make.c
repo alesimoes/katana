@@ -17,8 +17,8 @@ static int body_person(const StAsk *a, const char *out, long tris, StGot *g, cha
     if (!*hw_get(q, "height") && a->size[1] > 0) { snprintf(t, sizeof t, "%g", a->size[1]); hw_field(q, "height", t); }
     if (bj_get(o, "seed")) seed = (uint32_t)bd_clamp(bj_d(o, "seed", 1), 0, 4294967295.0); hw_fill(q, seed);
     BdGlb *b = hp_person(q, seed, tris, (int)bj_d(o, "texture", 2048), bj_d(o, "guides", 0) != 0, who, sizeof who); bd_write(b, out);
-    const int plate = hw_is(q, "outfit", "armor") && !bj_get(o, "armor"), old = hw_is(q, "outfit", "historical") && !bj_get(o, "wear"); static const char AR[] = "[\"cuirass\",\"fauld\",\"pauldron\",\"rerebrace\",\"couter\",\"vambrace\",\"gauntlet\",\"cuisse\",\"poleyn\",\"greave\",\"sabaton\"]"; if (plate) bj_set(o, "armor", bj_parse(AR, sizeof AR - 1, "armor"));      /* sem elmo: o cabelo e o rosto ficam a vista */
-    if (old) bj_set(o, "wear", bj_parse(hw_is(q, "sex", "female") ? "[\"robe\"]" : "[\"robe\",\"boots\"]", strlen(hw_is(q, "sex", "female") ? "[\"robe\"]" : "[\"robe\",\"boots\"]"), "wear"));
+    const int plate = hw_is(q, "outfit", "armor") && !bj_get(o, "armor"), old = hw_is(q, "outfit", "historical") && !bj_get(o, "wear"); static const char AR[] = "[\"cuirass\",\"fauld\",\"pauldron\",\"rerebrace\",\"couter\",\"vambrace\",\"gauntlet\",\"cuisse\",\"poleyn\",\"greave\"]"; if (plate) bj_set(o, "armor", bj_parse(AR, sizeof AR - 1, "armor")), bj_get(o, "armor_color") ? (void)0 : bj_set(o, "armor_color", bj_str("#7d8288"));      /* sem elmo nem sapato de ferro: o cabelo e o rosto ficam a vista */
+    if (old) bj_set(o, "wear", bj_parse(hw_is(q, "sex", "female") ? "[\"robe\"]" : "[\"cape\",\"boots\"]", strlen(hw_is(q, "sex", "female") ? "[\"robe\"]" : "[\"cape\",\"boots\"]"), "wear"));
     if (plate || old) { BdBuf w = {0}; bj_write(&w, o); *more = xalloc(w.n + 1, 1); memcpy(*more, w.p, w.n); }
     snprintf(g->note, sizeof g->note, "%s%s%.300s", who, q->note[0] ? "; note: " : "", q->note); free(q); return bd_end(g, 1);
 }

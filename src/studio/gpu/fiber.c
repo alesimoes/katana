@@ -90,6 +90,7 @@ typedef struct { int n[3]; VwV3 o; float h; float *rho; float *dir, *body; float
 static void sg_vol_free(SgVol *v) { free(v->rho); free(v->dir); free(v->body); free(v->tan); memset(v, 0, sizeof *v); }
 static size_t sg_vi(const SgVol *v, int x, int y, int z) { return ((size_t)z * v->n[1] + y) * v->n[0] + x; }
 static void sg_vol_soft(SgVol *v);
+#define SG_FAR(d) expf(-(d) / .07f)
 static void sg_vol_make(SgVol *v, const float (*pt)[4], int ns, int np, const SgSdf *sdf, float h, const VwV3 *box) {
     VwV3 lo = vw_v3(1e9f, 1e9f, 1e9f), hi = vw_v3(-1e9f, -1e9f, -1e9f); for (long i = 0; i < (long)ns * np; i++) { const VwV3 p = vw_v3(pt[i][0], pt[i][1], pt[i][2]); lo = vw3_min(lo, p); hi = vw3_max(hi, p); } if (box) { lo = vw3_min(lo, box[0]); hi = vw3_max(hi, box[1]); }
     v->h = h; v->o = vw3_sub(lo, vw_v3(2 * h, 2 * h, 2 * h)); v->n[0] = (int)((hi.x - lo.x) / h) + 5; v->n[1] = (int)((hi.y - lo.y) / h) + 5; v->n[2] = (int)((hi.z - lo.z) / h) + 5;
@@ -103,7 +104,7 @@ static void sg_vol_make(SgVol *v, const float (*pt)[4], int ns, int np, const Sg
         const int ax = d / 2, up = !(d & 1), st = ax == 0 ? 1 : ax == 1 ? v->n[0] : v->n[0] * v->n[1];      /* d = para onde se olha: soma do ponto ate la */
         for (int z = 0; z < v->n[2]; z++) for (int y = 0; y < v->n[1]; y++) for (int x = 0; x < v->n[0]; x++) {
             const int X = up && ax == 0 ? v->n[0] - 1 - x : x, Y = up && ax == 1 ? v->n[1] - 1 - y : y, Z = up && ax == 2 ? v->n[2] - 1 - z : z; const size_t i = sg_vi(v, X, Y, Z); const int c = ax == 0 ? X : ax == 1 ? Y : Z; float r = v->rho[i] * h * .5f, w = 1;
-            if (up ? c < v->n[ax] - 1 : c > 0) { const size_t j = up ? i + (size_t)st : i - (size_t)st; r += v->dir[j * 6 + (size_t)d] + v->rho[j] * h * .5f; w = v->body[j * 6 + (size_t)d]; }
+            if (up ? c < v->n[ax] - 1 : c > 0) { const size_t j = up ? i + (size_t)st : i - (size_t)st; r += v->dir[j * 6 + (size_t)d] + v->rho[j] * h * .5f; w = v->body[j * 6 + (size_t)d]; } if (v->rho[i] <= 0) r = fminf(r, 6) * SG_FAR(h);      /* longe do cabelo ele tapa cada vez menos ceu */
             if (sdf && sg_sdf_at(sdf, vw_v3(v->o.x + ((float)X + .5f) * h, v->o.y + ((float)Y + .5f) * h, v->o.z + ((float)Z + .5f) * h), NULL) < -h) w = 0;
             v->dir[i * 6 + (size_t)d] = r; v->body[i * 6 + (size_t)d] = w;
         }
@@ -120,6 +121,7 @@ static void sg_vol_dir(const SgVol *v, VwV3 p, float o[6], float body) {
     for (int k = 0; k < 3; k++) { const float q = vw_clampf(f[k], 0, (float)v->n[k] - 1.001f); c[k] = (int)q; t[k] = q - (float)c[k]; }
     for (int d = 0; d < 6; d++) o[d] = 0;
     for (int q = 0; q < 8; q++) { const float w = (q & 1 ? t[0] : 1 - t[0]) * (q & 2 ? t[1] : 1 - t[1]) * (q & 4 ? t[2] : 1 - t[2]); const float *s = v->dir + sg_vi(v, c[0] + (q & 1), c[1] + (q >> 1 & 1), c[2] + (q >> 2)) * 6; const float *e = v->body + (s - v->dir); for (int d = 0; d < 6; d++) o[d] += w * (s[d] + body * e[d]); }
+    if (body <= 0) { float q2 = 0; for (int k = 0; k < 3; k++) { const float e = (f[k] - vw_clampf(f[k], 0, (float)v->n[k] - 1.001f)) * v->h; q2 += e * e; } if (q2 > 0) for (int d = 0; d < 6; d++) o[d] *= SG_FAR(sqrtf(q2)); }
 }
 static const float SG_AX[6][3] = {{1, 0, 0}, {-1, 0, 0}, {0, 1, 0}, {0, -1, 0}, {0, 0, 1}, {0, 0, -1}};
 static VwV3 sg_env(const SgFrame *f, VwV3 d) { const float k = .5f + .5f * d.y; return sg_mix(vw_v3(f->gnd[0], f->gnd[1], f->gnd[2]), vw_v3(f->sky[0], f->sky[1], f->sky[2]), k); }
