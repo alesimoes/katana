@@ -8,7 +8,7 @@ katana.cfg
 ref/
 *.heat
 .claude/settings.local.json
-katana
+/katana
 tools/vkq4k/vkmm
 .claude/worktrees/
 tools/tokref/vendor/
@@ -33,6 +33,7 @@ tools/viewtest/fuzz.*
 src/studio/game/files.inc
 src/studio/director/files.inc
 src/studio/motion/files.inc
+src/studio/guide/files.inc
 tools/movetest/movetest
 katana-dev
 katana-dev2

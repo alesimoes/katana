@@ -27,8 +27,13 @@ typedef struct { const char *name; int (*fn)(int argc, char **argv); const char 
 typedef struct { const char *method, *path, *query, *body; size_t nbody; int status; const char *type; Buf out; } ModReq;
 typedef struct { const char *path; void (*fn)(ModReq *r); } ModRoute;
 
-/* skill embutida: o SKILL.md em md, ou text devolve uma copia nova dele (free de quem chama) */
-typedef struct { const char *name, *md; char *(*text)(void); } ModSkill;
+/* skill embutida: o SKILL.md em md, ou text devolve uma copia nova dele (free de quem chama). with: o texto depende dos argumentos (skill por topicos) */
+typedef struct { const char *name, *md; char *(*text)(void); char *(*with)(const char *args); } ModSkill;
+
+/* guia das ferramentas (encaixe "guide"): text devolve uma copia nova do topico (NULL ou "" = o indice, "about" = as instrucoes curtas) para quem
+ * esta em where ("mcp", "agent", "shell"); has diz se uma ferramenta existe ali (NULL = a tabela do agente). topic: o i-esimo topico, 0 no fim */
+typedef struct { char name[48], title[120], about[300]; int recipe; } ModTopic;
+typedef struct { char *(*text)(const char *topic, const char *where, int (*has)(const char *tool)); int (*topic)(int i, int (*has)(const char *tool), ModTopic *t); } ModGuide;
 
 /* encaixe: o que o modulo oferece a outro, que o procura por mod_plug sem saber o nome de quem oferece. where e o nome do encaixe e what aponta
  * para o tipo que o dono do encaixe define ("studio.part": StMaker, em studio/api.h) */

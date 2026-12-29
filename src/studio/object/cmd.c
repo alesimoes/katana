@@ -139,7 +139,8 @@ static int ob_main(int argc, char **argv) {
     if (!ob_opts(argc, argv, &j->o) || !ob_plan(j)) return 1; const char w = j->a.way; const int code = w && strchr("bckd" OB_ARMS, w);
     if (j->o.plan) {
         if (w == 'v') { printf("forwarded to: katana studio vehicle\n"); return 0; }
-        printf("object: %s\nclass: %s\nmade: %s\nsize: %s%.3g%s\nfivem: %s\nfolder: %s\n", j->a.en, j->cls, code ? "by code, in about a minute" : j->o.photo ? "from the photo, in about half an hour" : "from a drawn picture, in about half an hour", j->size > 0 ? "" : "usual of the class", j->size, j->size > 0 ? " m" : "", j->o.fivem ? "yes" : "no", j->dir); if (j->a.odd[0]) printf("only in the picture: %s\n", j->a.odd); return 0;
+        char sz[40] = "usual of the class"; if (j->size > 0) snprintf(sz, sizeof sz, "%.3g m", j->size);
+        printf("object: %s\nclass: %s\nmade: %s\nsize: %s\nfivem: %s\nfolder: %s\n", j->a.en, j->cls, code ? "by code, in about a minute" : j->o.photo ? "from the photo, in about half an hour" : "from a drawn picture, in about half an hour", sz, j->o.fivem ? "yes" : "no", j->dir); if (j->a.odd[0]) printf("only in the picture: %s\n", j->a.odd); return 0;
     }
     if (w == 'v') {      /* carros tem gerador proprio */
         const char *a[8] = {"studio", "vehicle", j->o.text}; int n = 3; if (j->o.fivem) a[n++] = "--fivem"; if (j->o.out) { a[n++] = "-o"; a[n++] = j->o.out; } a[n] = NULL; int rc; char *t = sh_run(a, &rc); if (t) fputs(t, stdout); free(t); return rc ? 1 : 0;
