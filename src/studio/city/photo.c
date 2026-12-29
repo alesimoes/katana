@@ -79,6 +79,10 @@ static void cph_sky(TqScene *s, float el, float az, float cloud) {      /* o ceu
     }
     tq_env_done(e); free(o.c); free(o.cdf); free(o.row);
 }
+static int g_cph_try;      /* 1: antes da foto, uma olhada pequena; ponto tapado ou dentro de construcao nao vira previa */
+static int cph_blocked(const TqScene *S, TqV eye, TqV at, float fov) {
+    enum { W = 64, H = 36 }; const TqCam c = tq_camera(eye, at, fov, W, H); g_cph.pix = 1 / c.k; TqImg m = tq_img(W, H); tq_draw(S, &c, &m, 6); double lum = 0; int near = 0; for (int i = 0; i < W * H; i++) { lum += fmin(1, tq_lum(m.c[i])); near += m.z[i] < 2.2f; } tq_img_free(&m); return lum < 0.035 * W * H || near * 2 > W * H;
+}
 /* eye at: metros, no sistema do arquivo. 1 = gravou */
 static int cph_photo(const MtlGlb *g, TqV eye, TqV at, float fov, int w, int h, int spp, float sun_el, float sun_az, float exposure, const char *out) {
     const MtlJ *ns = mtl_jget(g->j, "nodes"), *sc = mtl_jat(mtl_jget(g->j, "scenes"), (int)mtl_jnum(g->j, "scene", 0)); const int nn = mtl_jlen(ns); const MtlJ **nd = xalloc((size_t)nn + 1, sizeof *nd); { int i = 0; for (const MtlJ *n = ns ? ns->c : NULL; n; n = n->next) nd[i++] = n; }
@@ -86,7 +90,7 @@ static int cph_photo(const MtlGlb *g, TqV eye, TqV at, float fov, int w, int h, 
     MTL_FOR(c, sc, "nodes") cph_walk(&o, g, nd, nn, (int)mtl_jval(c, -1), WD_ID, 0, eye);
     free(nd); if (!o.m.nt) { tq_mesh_free(&o.m); return 0; }
     TqScene S; tq_scene_init(&S); o.m.k = xalloc((size_t)o.m.nv + 1, 4); S.mesh = o.m; for (int i = 0; i < g_cph.nm; i++) { TqMat q = {0}; q.fn = cph_shade; q.ior = 1.5f; q.rough = .6f; q.a[0] = (float)i; tq_scene_mat(&S, &q); }
-    cph_sky(&S, sun_el, sun_az, .5f); const TqCam cam = tq_camera(eye, at, fov, w, h); g_cph.g = &S.mesh; g_cph.pix = 1 / cam.k; S.clamp = 5; S.depth = 7; TqImg m = tq_img(w, h); tq_draw(&S, &cam, &m, spp);
+    cph_sky(&S, sun_el, sun_az, .5f); const TqCam cam = tq_camera(eye, at, fov, w, h); g_cph.g = &S.mesh; S.clamp = 5; S.depth = 7; if (g_cph_try && cph_blocked(&S, eye, at, fov)) { tq_scene_free(&S); free(g_cph.c); g_cph.c = NULL; return 0; } g_cph.pix = 1 / cam.k; TqImg m = tq_img(w, h); tq_draw(&S, &cam, &m, spp);
     for (int i = 0; i < w * h; i++) if (m.z[i] < TQ_BIG) { const float f = m.a[i] * (1 - expf(-m.z[i] / 2600.f)); m.c[i] = tq_mix(m.c[i], tq_v(.30f, .36f, .44f), f * .6f); }      /* ar entre a camera e o longe */
     const int ok = tq_img_png(&m, out, exposure, 1); tq_img_free(&m); tq_scene_free(&S); free(g_cph.c); g_cph.c = NULL; return ok;
 }

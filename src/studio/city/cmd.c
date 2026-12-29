@@ -45,11 +45,12 @@ static int cph_above(const MtlGlb *g, CphView *o) {
 static int cph_shots(const char *glb, const char *base, int n, int w, int h, int spp) {
     pthread_mutex_lock(&g_mtl_mx); static MtlGlb g; static CphView v[9]; volatile int made = 0; memset(&g, 0, sizeof g); g_mtl_jmp_on = 1; if (n > 8) n = 8;
     if (!setjmp(g_mtl_jmp) && mtl_glb_read(glb, &g)) {
-        int nv = cph_views(&g, v, n > 1 ? n - 1 : n); if (nv < n) nv += cph_above(&g, &v[nv]);
-        for (int i = 0; i < nv; i++) { char p[1400]; snprintf(p, sizeof p, "%s-%d.png", base, i + 1); CF_STEP("preview %d of %d: %s", i + 1, nv, v[i].what[0] ? v[i].what : "street"); if (cph_photo(&g, v[i].eye, v[i].at, v[i].fov, w, h, spp, 40, v[i].sun, .8f, p)) made++; }
+        const int road = n > 1 ? n - 1 : n, nv = cph_views(&g, v, road < 5 ? road + 3 : 8); CphView up; int left = n; char p[1400]; g_cph_try = 1;      /* candidatas a mais: a que estiver tapada da lugar a seguinte */
+        for (int i = 0; i < nv && made < road; i++) { snprintf(p, sizeof p, "%s-%d.png", base, made + 1); CF_STEP("preview %d of %d: %s", made + 1, n, v[i].what[0] ? v[i].what : "street"); if (cph_photo(&g, v[i].eye, v[i].at, v[i].fov, w, h, spp, 40, v[i].sun, .8f, p)) { made++; left--; } else CF_STEP("preview %d: the view is blocked, trying another street", made + 1); }
+        g_cph_try = 0; if (left > 0 && cph_above(&g, &up)) { snprintf(p, sizeof p, "%s-%d.png", base, made + 1); CF_STEP("preview %d of %d: from above", made + 1, n); if (cph_photo(&g, up.eye, up.at, up.fov, w, h, spp, 40, up.sun, .8f, p)) made++; }
     }
     if (!made && g_mtl_err[0]) CF_STEP("no previews: %s", g_mtl_err);
-    g_mtl_jmp_on = 0; cph_free(); cy_free(&g.bin); mtl_drop(); mtl_free_all(); pthread_mutex_unlock(&g_mtl_mx); return made;
+    g_cph_try = 0; g_mtl_jmp_on = 0; cph_free(); cy_free(&g.bin); mtl_drop(); mtl_free_all(); pthread_mutex_unlock(&g_mtl_mx); return made;
 }
 static int cph_places(const char *glb, const char *out) {      /* a lista do que tem nome: o que o jogo usa e o que o usuario confere */
     size_t n; char *s = stu_slurp(glb, &n); if (!s || n < 20) { free(s); return 0; } uint32_t jl; memcpy(&jl, s + 12, 4); if (jl > n - 20) jl = (uint32_t)(n - 20); char e[200]; StJ *j = sj_parse(s + 20, jl, e, sizeof e); free(s); const StJ *p = sj_get(sj_get(sj_get(j, "extras"), "map"), "places"); const int k = (int)sj_len(p); if (p) { StB b = {0}; sj_write(&b, p, 1); stu_save(out, b.p, b.n); free(b.p); } sj_free(j); return k;
