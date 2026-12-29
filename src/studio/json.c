@@ -125,7 +125,8 @@ typedef struct { char *p; size_t n, cap; } StB;
 static void sb_add(StB *b, const void *s, size_t n) { if (b->n + n + 1 > b->cap) { b->cap = (b->cap + n) * 2 + 256; b->p = realloc(b->p, b->cap); if (!b->p) abort(); } if (n) memcpy(b->p + b->n, s, n); b->n += n; b->p[b->n] = 0; }
 static void sb_s(StB *b, const char *s) { sb_add(b, s, strlen(s)); }
 __attribute__((format(printf, 2, 3))) static void sb_f(StB *b, const char *f, ...) {
-    va_list a; va_start(a, f); char t[1024]; const int n = vsnprintf(t, sizeof t, f, a); va_end(a); sb_add(b, t, n < 0 ? 0 : (size_t)n < sizeof t ? (size_t)n : sizeof t - 1); }
+    va_list a; va_start(a, f); char t[1024]; const int n = vsnprintf(t, sizeof t, f, a); va_end(a); if (n < 0) return; if ((size_t)n < sizeof t) { sb_add(b, t, (size_t)n); return; }
+    char *l = xalloc((size_t)n + 1, 1); va_start(a, f); vsnprintf(l, (size_t)n + 1, f, a); va_end(a); sb_add(b, l, (size_t)n); free(l); }
 static void sj_quote(StB *b, const char *s) {
     sb_s(b, "\"");
     for (; *s; s++) { const unsigned char c = (unsigned char)*s; if (c == '"' || c == '\\') { sb_f(b, "\\%c", c); } else if (c == '\n') sb_s(b, "\\n"); else if (c < 32 || c == '<') sb_f(b, "\\u%04x", c); else sb_add(b, s, 1); }

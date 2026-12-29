@@ -142,7 +142,7 @@ static WrMesh *wr_cape(WrBody *b, const WrPart *s, uint32_t *rng) {
     wm_smooth(m, 10, NULL, .5); wr_push(b, m, .008, 3); wm_smooth(m, 3, NULL, .4);
     /* a borda da frente entra na conta da gola; um molde so */
     memcpy(m->r, m->p, sizeof(BdV) * (size_t)m->n); for (int i = 0; i < m->n; i++) { const int j = i / nu, c = i % nu; const double e = (c < nu - 1 - c ? c : nu - 1 - c) * step; m->a[WA_N * i + WA_NECK] = (float)fmin(e, j * .013); m->a[WA_N * i + WA_HEM] = (float)((rows - 1 - j) * step); m->a[WA_N * i + WA_CUFF] = 1; }
-    wr_flatten(b, m); char *pin = BD_NEW(char, m->n); for (int i = 0; i < nu * 2; i++) pin[i] = abs(i % nu - nu / 2) > nu / 6 || i < nu ? 2 : 0; double *room = BD_NEW(double, m->n); for (int i = 0; i < m->n; i++) room[i] = .006 + .12 * fmax(0, yt - m->p[i].y); wr_drape(b, m, s->mat, pin, .01, 1.8, room); bd_free(room); bd_free(pin); wm_loop(m); wr_push(b, m, .003, 2); wm_ease(m, 10); return m;
+    wr_flatten(b, m); char *pin = BD_NEW(char, m->n); for (int i = 0; i < nu * 2; i++) pin[i] = abs(i % nu - nu / 2) > nu / 6 || i < nu ? 2 : 0; double *room = BD_NEW(double, m->n); for (int i = 0; i < m->n; i++) room[i] = .006 + .12 * fmax(0, yt - m->p[i].y); wr_drape(b, m, s->mat, pin, .01, 1.8, room); bd_free(room); bd_free(pin); wm_loop(m); for (int z = 0; z < 2; z++) { wm_smooth(m, 5, NULL, .5); wr_push(b, m, .005, 2); } wm_smooth(m, 2, NULL, .4); wm_ease(m, 10); return m;
 }
 /* capuz ou coifa: casca em volta da cabeca, aberta no rosto, que desce ate os ombros */
 static WrMesh *wr_hood(WrBody *b, const WrPart *s, uint32_t *rng) {

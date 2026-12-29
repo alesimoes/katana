@@ -176,5 +176,5 @@ static WrBody *wr_body(const HuMan *h, const HuBone *B, int nb, const int *J, co
 /* altura de uma medida de comprimento: 0 cintura, 1 virilha, 2 joelho, 3 tornozelo, 3.4 chao */
 static double wr_level(const WrBody *b, double k) { const double y[5] = {b->waist, b->crotch, b->knee, b->ankle, b->floor + .012}; if (k <= 0) return y[0] - k * (b->neck.y - b->waist); if (k < 3) { const int i = (int)k; return y[i] + (k - i) * (y[i + 1] - y[i]); } return y[3] + bd_clamp((k - 3) / .4, 0, 1) * (y[4] - y[3]); }
 /* empurra para fora de tudo o que ja esta vestido */
-static double wr_scale(const WrBody *b) { return bd_clamp((b->neck.y - b->waist) / .47, .4, 1.3); }      /* tamanho do tronco, 1 = homem de 1,80 m */
+static double wr_scale(const WrBody *b) { return bd_clamp((b->neck.y - b->floor) / 1.51, .4, 1.3); }      /* tamanho do corpo, 1 = 1,80 m: folga e enfeite de crianca sao menores */
 static void wr_push(const WrBody *b, WrMesh *m, double gap, int it) { for (int z = 0; z < it; z++) { int hit = 0; for (int i = 0; i < m->n; i++) { BdHit h; if (bd_nearest(b->bvh, m->p[i], .06, &h) && h.d < gap) { m->p[i] = bv_mad(m->p[i], h.n, gap - h.d); hit++; } } if (!hit) break; } }

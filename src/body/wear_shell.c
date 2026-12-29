@@ -27,7 +27,7 @@ static double wr_smax(double a, double b, double k) { const double h = fmax(k - 
 /* uma casca de um lado do corpo */
 static WrMesh *wr_shell1(WrBody *b, const WrPart *s, int side) {
     WrAxis X; if (!wr_axis(b, s->limb, side, &X)) bd_fail("use limb=torso, neck, head, arm, forearm, thigh, shin, foot, shoulder, elbow or knee", "\"%s\" is not a place of the body", s->limb);
-    const int cup = P_(dome) > 0, torso = !strcmp(s->limb, "torso"), head = !strcmp(s->limb, "head"), lames = (int)bd_clamp(P_(lames), 1, 12); const double K = .01, gap = P_(gap) * K, gap2 = (P_(gap2) < 0 ? P_(gap) : P_(gap2)) * K, step = .007; const WrMat *mt = wr_mat(s->mat); const int metal = mt && mt->metal > .5, rigid = metal && mt->kind != WK_MAIL;
+    const int cup = P_(dome) > 0, torso = !strcmp(s->limb, "torso"), head = !strcmp(s->limb, "head"), lames = (int)bd_clamp(P_(lames), 1, 12); const double K = .01 * wr_scale(b), gap = P_(gap) * K, gap2 = (P_(gap2) < 0 ? P_(gap) : P_(gap2)) * K, step = .007; const WrMat *mt = wr_mat(s->mat); const int metal = mt && mt->metal > .5, rigid = metal && mt->kind != WK_MAIL;
     const BdV ax = bv_norm(bv_sub(X.b, X.a)); BdV f = bv_norm(bv_mad(X.f, ax, -bv_dot(X.f, ax))); if (bv_len(bv_cross(X.f, ax)) < .05) f = bv_perp(ax); const BdV g = bv_cross(f, ax); const double L = bv_dist(X.a, X.b), turn = P_(turn) * BD_PI / 180 * (side ? -1 : 1), arc = bd_clamp(P_(arc), 3, 360) * BD_PI / 180; const int full = arc > 6.28; WrMesh *M = wm_new(b->nb);
     for (int lm = 0; lm < (cup ? 1 : lames); lm++) {
         WrMesh *m = wm_new(b->nb); double from = P_(from), to = P_(to); const double span = (to - from) / lames; if (!cup) { from += span * lm; to = from + span * (lm + 1 < lames ? 1.18 : 1); }
