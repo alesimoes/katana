@@ -2,6 +2,8 @@
 
 **State on 2026-12-27: built; checked with `tools/tooltest/studio_tools.sh`, without a model. No model has used them yet.**
 
+How to use them, for the local model and for any other agent: the guide, [guide.md](guide.md). Each tool needs a page there; a test asks for it.
+
 The same tools serve other assistants (Claude, ChatGPT, Grok...) through `katana mcp serve --studio`: [mcp.md](mcp.md).
 
 One tool per capability. The model fills arguments; it does not write the code. Each tool belongs to a module (`docs/modules.md`): module off, tool gone. The work runs in another process

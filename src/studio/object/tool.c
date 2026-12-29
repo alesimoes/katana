@@ -2,7 +2,7 @@
 static const char CT_STMAKE_DESC[] =
     "Make any 3D object from one sentence, and its finished FiveM resource. One call does the whole request, no other tool is needed: StudioMake(request=\"taco de beisebol\", fivem=true). "
     "Use it for: faca, crie, gere, monte, modele um objeto, item, prop, movel, arma, brinquedo, comida (bat, crate, chair, helmet, bottle, tree...). request = the user's own words, Portuguese or English. "
-    "fivem=true also exports, checks, and installs in the server when its folder is configured. Bat, crate, barrel and drum take about a minute; anything else is drawn and turned into 3D here, about half an hour: tell the user before. "
+    "fivem=true also exports, checks, and installs in the server when its folder is configured. A bat, crate, barrel, drum, sword, knife, axe, spear, staff, shield, bow or crossbow with only a color or material takes about a minute; anything else, or any other detail, is drawn and turned into 3D here, about half an hour: tell the user before. "
     "If it stops, the same call goes on from there. A car goes to the car maker by itself; a person is StudioCharacter, a building is StudioWorld. Then give the user the last lines of the answer.";
 static const char CT_STMAKE_PROPS[] =
     "\"request\": {\"type\": \"string\", \"description\": \"The user's words: cadeira vermelha de madeira\"}, \"fivem\": {\"type\": \"boolean\", \"description\": \"true when the user wants it in FiveM or GTA\"}, "
