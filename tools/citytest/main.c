@@ -20,6 +20,7 @@ static unsigned char *slurp(const char *p, size_t *n) { *n = 0; FILE *f = fopen(
 static int same(const char *a, const char *b) { size_t n, m; unsigned char *p = slurp(a, &n), *q = slurp(b, &m); const int r = n && n == m && !memcmp(p, q, n); free(p); free(q); return r; }
 int main(int argc, char **argv) {
     StGot g; setvbuf(stdout, NULL, _IOLBF, 0);
+    if (argc > 3 && !strcmp(argv[1], "tree")) { StAsk a = {"plant", argv[2], "{}", argv[3], {0, 0, 0}, 7, 0}; const int r = city_tree(&a, &g); printf("%s%s\n", g.note, g.error); return !r; }
     if (argc > 2) { const int r = mk(argv[2], argc > 3 ? strtoull(argv[3], 0, 10) : 1, argc > 5 ? atof(argv[4]) : 0, argc > 5 ? atof(argv[5]) : 0, argc > 6 ? atol(argv[6]) : 0, argv[1], &g); if (r) printf("%s\n", g.note); else printf("error: %s\nnext: %s\n", g.error, g.next); return !r; }
     if (argc < 2) { printf("citytest <folder of sample.py>\n"); return 2; }
     const char *d = argv[1]; char a[600], b[600], js[1500]; snprintf(a, sizeof a, "%s/a.glb", d); snprintf(b, sizeof b, "%s/b.glb", d);

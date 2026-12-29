@@ -15,7 +15,7 @@ enum { CL_GRASS, CL_WOOD, CL_PAVER, CL_ASPHALT, CL_SOIL, CL_SAND, CL_ROCK, CL_PO
 typedef struct { CiPoly q; int kind, mat, built; double wood, bush; const char *what; } CiLand;      /* wood, bush: plantas por 100 m2; built: 1 = zona construida */
 typedef struct { int nx, nz, *head, *next, *item, n; double x0, z0, cell; } CiBk;      /* baldes: cada item em todos os quadros que toca com folga */
 static struct {
-    double X, Z, base, cosr; int flat, miss; uint64_t seed; CiV *v; int nv, *vi, nvi; CiSt *st; int nst; CiSg *sg; int nsg; CiBk sb;
+    double X, Z, base, cosr; int flat, miss, infill, brazil; uint64_t seed; CiV *v; int nv, *vi, nvi; CiSt *st; int nst; CiSg *sg; int nsg; CiBk sb;
     CiWs *ws; int nws; CiWa *wa; int nwa; CiLand *ld; int nld; CiPoly *bd, *pt; int nbd, npt; int *bar, nbar, *pow, npow, *row, nrow, *coast, ncoast; CiPt *cp; int *cr, ncp; int tunnels, bridges, minclear_bad; double clear;
     CiSg *be; int nbe; CiBk bb;      /* arestas das construcoes; st = construcao */
 } g_cn;
@@ -128,6 +128,11 @@ static double ci_edge(double x, double z, int *who) {      /* distancia ate a pa
     return d;
 }
 static int ci_dcmp(const void *a, const void *b) { const double x = *(const double *)a, y = *(const double *)b; return x < y ? -1 : x > y; }
+static int ci_infill(void); static void ci_pois(void);
+static void ci_edges(void) {      /* as paredes, repartidas por quadros */
+    g_cn.nbe = 0; ci_bk_make(&g_cn.bb, 12, 30);
+    for (int i = 0; i < g_cn.nbd; i++) for (int k = 0; k < g_cn.bd[i].nr; k++) for (int a = g_cn.bd[i].rs[k], n = g_cn.bd[i].rs[k + 1], m = a, j = n - 1; m < n; j = m++) { const CiPt *p = g_cn.bd[i].p; ci_bk_put(&g_cn.bb, g_cn.nbe, wo_min(p[j].x, p[m].x) - 24, wo_max(p[j].x, p[m].x) + 24, wo_min(p[j].z, p[m].z) - 24, wo_max(p[j].z, p[m].z) + 24); *WO_PUSH(g_cn.be, g_cn.nbe) = (CiSg){.x0 = p[j].x, .z0 = p[j].z, .x1 = p[m].x, .z1 = p[m].z, .st = i}; }
+}
 /* le do mapa tudo que a cena usa */
 static void ci_collect(void) {
     int *seen = wo_alloc((size_t)(g_cm.nnd + 1) * sizeof *seen); CiPoly *q = NULL; int nq = 0;
@@ -148,9 +153,7 @@ static void ci_collect(void) {
     ci_shape(q, nq); if (g_cn.nld > 1) qsort(g_cn.ld, (size_t)g_cn.nld, sizeof *g_cn.ld, ci_land_cmp);
     wo_free(seen);
     for (int i = 0, nc = 0; i < g_cn.ncoast; i++) { int m; CiPt *p = ci_line(&g_cm.wy[g_cn.coast[i]], &m); for (int k = 0; k < m; k++) { *WO_PUSH(g_cn.cr, nc) = k == 0; *WO_PUSH(g_cn.cp, g_cn.ncp) = p[k]; } wo_free(p); }
-    /* paredes em baldes */
-    ci_bk_make(&g_cn.bb, 12, 30);
-    for (int i = 0; i < g_cn.nbd; i++) for (int k = 0; k < g_cn.bd[i].nr; k++) for (int a = g_cn.bd[i].rs[k], n = g_cn.bd[i].rs[k + 1], m = a, j = n - 1; m < n; j = m++) { const CiPt *p = g_cn.bd[i].p; ci_bk_put(&g_cn.bb, g_cn.nbe, wo_min(p[j].x, p[m].x) - 24, wo_max(p[j].x, p[m].x) + 24, wo_min(p[j].z, p[m].z) - 24, wo_max(p[j].z, p[m].z) + 24); *WO_PUSH(g_cn.be, g_cn.nbe) = (CiSg){.x0 = p[j].x, .z0 = p[j].z, .x1 = p[m].x, .z1 = p[m].z, .st = i}; }
+    ci_edges();
     /* calcada quando o mapa nao diz: rua com construcoes perto, ou dentro de zona urbana. E a pista suposta cede para caber entre as fachadas */
     for (int i = 0; i < g_cn.nst; i++) {
         CiSt *s = &g_cn.st[i]; double *d = wo_alloc((size_t)s->nv * sizeof *d); int near = 0; for (int k = 0; k < s->nv; k++) { d[k] = fabs(ci_edge(ST_V(s, k)->x, ST_V(s, k)->z, NULL)); near += d[k] < 22; if (k) s->len += hypot(ST_V(s, k)->x - ST_V(s, k - 1)->x, ST_V(s, k)->z - ST_V(s, k - 1)->z); }
@@ -159,6 +162,7 @@ static void ci_collect(void) {
         if (!s->wsrc && !s->bridge && s->cls != CS_RAIL) { qsort(d, (size_t)s->nv, sizeof *d, ci_dcmp); const double room = d[s->nv / 10] - 0.15, walk = wo_max(s->sw[0], s->sw[1]); if (room < s->hw + walk) { const double keep = wo_min(walk, 1.2); s->hw = wo_max(g_cs[s->cls].path ? 0.6 : 1.5, wo_min(s->hw, room - keep)); for (int e = 0; e < 2; e++) s->sw[e] = wo_min(s->sw[e], wo_max(0.6, room - s->hw)); if (s->hw < 2.5) s->lanes = 1; } }
         wo_free(d);
     }
+    ci_pois(); if (g_cn.infill && ci_infill()) ci_edges();
 }
 
 /* ---- agua: o nivel so desce no sentido da via (a regra do mapa: desenhada no sentido da corrente) ---- */

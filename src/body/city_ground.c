@@ -143,7 +143,7 @@ static void ci_cut_tri(CiTri *T, int whole) {
 #define G(f) {g_gr.f[T->k[0]], g_gr.f[T->k[1]], g_gr.f[T->k[2]]}
     const double fr[3] = G(fr), fs[3] = G(fs), fp[3] = G(fp), fc[3] = G(fc), fb[3] = G(fb), cb[3] = G(cb); memcpy(T->fr, fr, sizeof fr); memcpy(T->cb, cb, sizeof cb);
     CiFp all = {3, {0, 1, 0}, {0, 0, 1}}, in, out, q; int m = 0; for (int i = 1; i < 3; i++) if (fr[i] < fr[m]) m = i;
-    ci_split(&all, fr, 0, &in, &out); T->raise = 0; { const double fa[3] = G(fa); CiFp as, ot; if (g_gr.mr[T->k[m]] == WM_ASPHALT) as = in, ot.n = 0; else ci_split(&in, fa, 0, &as, &ot); ci_lay(&as, T, "road", WM_ASPHALT); ci_lay(&ot, T, "road", g_gr.mr[T->k[m]]); } if (out.n < 3) return;
+    ci_split(&all, fr, 0, &in, &out); T->raise = 0; { const double fa[3] = G(fa); CiFp as, ot; const double top = wo_max(cb[0], wo_max(cb[1], cb[2])); if (!whole && top > 0.05 && in.n > 2) { CiFp mid, gut; ci_split(&in, fr, -0.34, &mid, &gut); ci_lay(&gut, T, "gutter", WM_CONCRETE); in = mid; } if (g_gr.mr[T->k[m]] == WM_ASPHALT) as = in, ot.n = 0; else ci_split(&in, fa, 0, &as, &ot); ci_lay(&as, T, "road", WM_ASPHALT); ci_lay(&ot, T, "road", g_gr.mr[T->k[m]]); } if (out.n < 3) return;
     T->raise = 1;
     if (!whole) for (int i = 0; i < out.n; i++) {      /* espelho da guia: onde o pedaco de fora encosta na pista */
         const int j = (i + 1) % out.n; if (fabs(ci_fv(&out, i, fr)) > 1e-6 || fabs(ci_fv(&out, j, fr)) > 1e-6) continue;

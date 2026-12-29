@@ -17,6 +17,8 @@
 #include "city_roof.c"       /* telhados por tipo */
 #include "city_text.c"       /* letras das placas */
 #include "city_street.c"     /* pintura, postes, fios, placas, muros, portoes, arvores */
+#include "city_lots.c"       /* construcoes supostas onde a rua do mapa esta vazia; comercio em pontos; destinos com nome */
+#include "city_tree.c"       /* arvores com galhos e folhas, em arquivos proprios */
 #include "city_make.c"       /* pedido, detalhe dentro do teto, conferencia, creditos */
 #ifdef __clang__
 #pragma float_control(pop)

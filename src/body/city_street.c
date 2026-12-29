@@ -33,6 +33,9 @@ static void ci_paint(const CiSt *s, double s0, double s1, double v0, double v1, 
         a = b;
     }
 }
+static void ci_patch_road(const CiSt *s, double at, double len, double v, double hw, double k) {      /* asfalto refeito, mais escuro */
+    const double c[3] = {k * 0.09, k * 0.09, k * 0.094}; for (double a = at; a < at + len - 0.05 && a < s->len - 1; a += 0.5) { const double b = wo_min(at + len, a + 0.5); const CiAt A = ci_along(s, a), Z = ci_along(s, b); const CiPt p[4] = {ci_off(A, v - hw), ci_off(A, v + hw), ci_off(Z, v + hw), ci_off(Z, v - hw)}; WoV q[4]; int in = 1; for (int i = 0; i < 4; i++) { in &= ci_inbox(p[i].x, p[i].z, -0.2) && ci_f(g_gr.fr, p[i].x, p[i].z) < -0.4; q[i] = wo_v(p[i].x, wo_h(p[i].x, p[i].z) + 0.007, p[i].z); } if (in) ci_quad(ci_mesh("patches", WM_WHITE, 1, 0, p[0].x, p[0].z), q[0], q[1], q[2], q[3], c); }
+}
 static void ci_marks(void) {
     char *cut = wo_alloc((size_t)g_cn.nv + 1); for (int i = 0; i < g_cn.nst; i++) { const CiSt *s = &g_cn.st[i]; if (g_cs[s->cls].path || s->cls == CS_SERVICE) continue; for (int k = 0; k < s->nv; k++) { const int v = g_cn.vi[s->v0 + k]; cut[v] = (char)(cut[v] + (k && k + 1 < s->nv ? 2 : 1) > 100 ? 100 : cut[v] + (k && k + 1 < s->nv ? 2 : 1)); } }
     const int mid = g_cu.yellow ? WM_OCHRE : WM_PAINT;
@@ -54,6 +57,11 @@ static void ci_marks(void) {
         for (int e = -1; e <= 1; e += 2) { const double q = at + e * 3.2; if (q < 1 || q > s->len - 1 || (s->oneway && e == s->oneway)) continue; const double r = g_cu.lefty ? -1 : 1, v = s->oneway ? 0 : -e * r; ci_paint(s, q - 0.15, q + 0.15, s->oneway ? -s->hw + 0.2 : wo_min(0.2 * v, v * (s->hw - 0.2)), s->oneway ? s->hw - 0.2 : wo_max(0.2 * v, v * (s->hw - 0.2)), WM_PAINT); }
     }
     wo_free(cut);
+    for (int i = 0; i < g_cn.nst && g_cu.lod; i++) {      /* remendos, trincas seladas e tampas de rede */
+        const CiSt *s = &g_cn.st[i]; if (g_cs[s->cls].path || s->mat != WM_ASPHALT || s->bridge || s->len < 12) continue; WoRng r = wo_rng(g_cn.seed ^ (uint64_t)g_cm.wy[s->way].id, 150);
+        for (double at = 4; at < s->len - 4; at += wo_r(&r, 5, 15)) { const double k = wo_u(&r), v = wo_r(&r, -0.8, 0.8) * s->hw; if (k < 0.45) ci_patch_road(s, at, wo_r(&r, 0.5, 2.4), v, wo_r(&r, 0.4, 1.1), wo_r(&r, 0.55, 0.8)); else if (k < 0.62) ci_patch_road(s, at, wo_r(&r, 5, 11), v, 0.3, 0.62); else if (k < 0.85) ci_patch_road(s, at, wo_r(&r, 1, 4), v, 0.02, 0.4);
+            else { const CiPt p = ci_off(ci_along(s, at), v * 0.6); if (ci_inbox(p.x, p.z, -1) && ci_f(g_gr.fr, p.x, p.z) < -0.6) { const WoV n = ci_nrm(p.x, p.z); wo_entity(); const WoV c = wo_v(p.x, wo_h(p.x, p.z), p.z); WoPart *q = wo_beam(WP_CYL, wo_add(c, wo_mul(n, -0.04)), wo_add(c, wo_mul(n, 0.012)), 0.31, 0, WM_GREY, WF_DECAL); q->seg = 32; q = wo_beam(WP_CYL, wo_add(c, wo_mul(n, -0.04)), wo_add(c, wo_mul(n, 0.016)), 0.27, 0, WM_RUST, WF_DECAL); q->seg = 32; } } }
+    }
 }
 
 /* ---- postes, luz e fios ---- */
@@ -65,8 +73,8 @@ static void ci_pole(double x, double z, double yaw, int lamp) {      /* poste de
     wo_leave(o); ci_take(x, z, 0.35);
 }
 static void ci_wires(CiPt a, double ya, CiPt b, double yb, double wa, double wb) {      /* tres fios na cruzeta e dois mais baixos; wa wb: giros dos postes */
-    const double L = hypot(a.x - b.x, a.z - b.z); if (L > 70 || L < 2) return; const int n = g_cu.lod ? 7 : 4; wo_entity(); const double flip = cos(wa - wb) < 0 ? -1 : 1;
-    for (int k = 0; k < 5; k++) { const double h = k < 3 ? 7.95 : 7.05 - 0.28 * (k - 3), o = k < 3 ? -0.6 + 0.6 * k : 0.12; wu_wire(wo_v(a.x + sin(wa) * o, ya + h, a.z + cos(wa) * o), wo_v(b.x + sin(wb) * o * flip, yb + h, b.z + cos(wb) * o * flip), L * 0.014 + (k > 2 ? 0.12 : 0), n); }
+    const double L = hypot(a.x - b.x, a.z - b.z); if (L > 70 || L < 2) return; const int n = g_cu.lod ? 14 : 4; wo_entity(); const double flip = cos(wa - wb) < 0 ? -1 : 1;
+    for (int k = 0; k < 8; k++) { const double h = k < 3 ? 7.95 : k < 5 ? 7.05 - 0.28 * (k - 3) : 5.95 - 0.16 * (k - 5), o = k < 3 ? -0.6 + 0.6 * k : 0.12; wu_wire(wo_v(a.x + sin(wa) * o, ya + h, a.z + cos(wa) * o), wo_v(b.x + sin(wb) * o * flip, yb + h, b.z + cos(wb) * o * flip), L * 0.014 + (k > 4 ? 0.2 + 0.06 * k : k > 2 ? 0.12 : 0), n); }
 }
 static void ci_drop(CiPt p, double y, const CiB *b) {      /* ramal do poste ate a fachada */
     if (b->front < 0) return; const CiPt u = b->q->p[b->front], v = b->q->p[(b->front + 1) % b->q->rs[1]]; const double t = wo_clamp(((p.x - u.x) * (v.x - u.x) + (p.z - u.z) * (v.z - u.z)) / (pow(v.x - u.x, 2) + pow(v.z - u.z, 2)), 0.1, 0.9), x = wo_lerp(u.x, v.x, t), z = wo_lerp(u.z, v.z, t);
@@ -299,6 +307,8 @@ static void ci_steps_rails(void) {
         }
     }
 }
+static void ci_gap_walls(void);
 static void ci_details(void) {
-    g_cu.nocc = 0; ci_marks(); ci_steps_rails(); ci_bridges(); ci_barriers(); ci_power(); ci_node_things(); if (g_cu.fill) { ci_corner_signs(); ci_lots(); } ci_cars(); ci_plants();
+    g_cu.nocc = 0; ci_marks(); ci_steps_rails(); ci_bridges(); ci_barriers(); ci_power(); ci_node_things(); if (g_cu.fill) { ci_corner_signs(); ci_lots(); ci_gap_walls(); } ci_cars(); ci_plants();
+    if (g_cu.lod) for (int i = 0; i < g_sc.np; i++) { WoPart *p = &g_sc.p[i]; if (p->shape != WP_CYL || p->mat == WM_WIRE || p->k <= 0.001 || (p->h[1] < 0.02 && (p->seg == 8 || p->seg == 3)) || (p->flags & WF_HIDE)) continue; const double r = wo_max(p->h[0], p->h[2]); const int n = r > 0.25 ? 32 : r > 0.09 ? 24 : r > 0.03 ? 16 : 10; if (p->seg < n) p->seg = (unsigned char)n; }      /* nada redondo com lados a vista; as placas de 8 e 3 lados ficam */
 }

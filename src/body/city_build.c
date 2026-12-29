@@ -9,8 +9,8 @@ enum { CR_FLAT, CR_GABLED, CR_HIPPED, CR_PYRAMID, CR_SKILLION, CR_ROUND, CR_GAMB
 static const char *const g_cr_name[CR_N] = {"flat", "gabled", "hipped", "pyramidal", "skillion", "round", "gambrel", "mansard", "dome", "saltbox"};
 enum { CH_TAG, CH_LEVELS, CH_NEAR, CH_RULE };
 typedef struct { int edge; double u; } CiDoor;      /* entrada marcada no mapa: aresta e posicao a partir do meio */
-typedef struct {
-    const CiPoly *q; int part, bd, kind, levels, hsrc, shape, shaped, fmat, ftint, rmat, rtint, style, nr, front, street, tight, ndoor; double lh, floor, wall, minh, rise, fcol[3], rcol[3], rect[8][4], cx, cz, foot; CiBox box; CiDoor door[6]; const char *name, *num; uint64_t seed;
+typedef struct CiB_ {
+    const CiPoly *q; int look, part, bd, kind, levels, hsrc, shape, shaped, fmat, ftint, rmat, rtint, style, nr, front, street, tight, ndoor; double lh, floor, wall, minh, rise, fcol[3], rcol[3], rect[8][4], cx, cz, foot; CiBox box; CiDoor door[6]; const char *name, *num; uint64_t seed;
 } CiB;
 static struct { CiB *b; int n, by[4], flat, detailed, inside, askinside; } g_cb;
 
@@ -23,6 +23,7 @@ static int ci_color(const char *s, double c[3]) {      /* #rrggbb, #rgb ou nome 
     for (int i = 0; i < 3; i++) c[i] = wo_min(0.9, ci_srgb((v >> (16 - 8 * i) & 255) / 255.0) * 1.05);
     return 1;
 }
+static void ci_look(struct CiB_ *b, WoRng *r); static void ci_look_color(struct CiB_ *b, WoRng *r);
 static int ci_kind(const CiPoly *q) {
     const int t0 = q->t0, nt = q->nt;
 #define IS(k, v) ci_is(t0, nt, k, v)
@@ -69,11 +70,11 @@ static void ci_plan_b(CiB *b) {      /* medidas, forma do telhado e materiais */
     const CiPoly *q = b->q; const int t0 = q->t0, nt = q->nt; WoRng r = wo_rng(b->seed, 31);
 #define T(k) ci_tag(t0, nt, k)
     b->box = ci_mbr(q->p, q->rs[1]); b->nr = q->nr == 1 ? ci_rects(q->p, q->rs[1], &b->box, b->rect, 8) : 0;
-    b->cx = b->box.x; b->cz = b->box.z; b->lh = g_cb_lh[b->kind]; b->name = T("name"); b->num = T("addr:housenumber");
+    b->cx = b->box.x; b->cz = b->box.z; b->lh = g_cb_lh[b->kind]; ci_look(b, &r); b->name = T("name"); b->num = T("addr:housenumber");
     if (b->kind == CB_SHED || b->kind == CB_CARPORT) b->foot = 0.02; else b->foot = 0.15;
     /* telhado: a forma do mapa; senao a do tipo */
     b->shape = ci_shape_of(T("roof:shape")); b->shaped = b->shape >= 0; const double hu = b->box.hu, hv = b->box.hv, sq = q->area / (4 * hu * hv);
-    if (b->shape < 0) { const double k = wo_u(&r); b->shape = b->nr && b->kind == CB_HOUSE && b->levels <= 3 && hv < 9 ? (k < 0.5 ? CR_GABLED : k < 0.82 ? CR_HIPPED : CR_FLAT) : b->nr == 1 && b->kind == CB_INDUSTRY ? CR_GABLED : b->nr && b->kind == CB_CHURCH ? CR_GABLED : b->kind == CB_SHED && b->nr == 1 && k < 0.6 ? CR_SKILLION : CR_FLAT; if (b->part) b->shape = CR_FLAT; }
+    if (b->shape < 0) { const double k = b->look == 1 ? 0.6 * wo_u(&r) : b->look == 2 && b->q->id < 0 ? 0.3 + wo_u(&r) : b->look == 3 ? 0.9 : wo_u(&r); b->shape = b->look == 1 && b->nr == 1 && b->kind != CB_CHURCH ? (k < 0.42 ? CR_GABLED : CR_HIPPED) : b->nr && b->kind == CB_HOUSE && b->levels <= 3 && hv < 9 ? (k < 0.5 ? CR_GABLED : k < 0.82 ? CR_HIPPED : CR_FLAT) : b->nr == 1 && b->kind == CB_INDUSTRY ? CR_GABLED : b->nr && b->kind == CB_CHURCH ? CR_GABLED : b->kind == CB_SHED && b->nr == 1 && k < 0.6 ? CR_SKILLION : CR_FLAT; if (b->part) b->shape = CR_FLAT; }
     if (b->shape == CR_DOME && q->nr > 1) b->shape = CR_FLAT;
     if (b->shape == CR_HIPPED && !b->nr) b->shape = CR_GABLED;      /* contorno torto: duas aguas recortadas nele */
     if ((b->shape == CR_ROUND || b->shape == CR_GAMBREL || b->shape == CR_MANSARD || b->shape == CR_SALTBOX) && !b->nr) b->shape = sq > 0.5 ? CR_GABLED : CR_FLAT;
@@ -87,11 +88,13 @@ static void ci_plan_b(CiB *b) {      /* medidas, forma do telhado e materiais */
     /* paredes e telhas: cor e material do mapa; senao uma paleta */
     static const uint32_t pal[] = {0xefece2, 0xe8dcc0, 0xf2efe8, 0xdcc9a0, 0xd9b98a, 0xcfd8d2, 0xc4d3dd, 0xe2c2a8, 0xd8a78c, 0xb9c7ae, 0xe6e2da, 0xc9c5bd, 0xd9d2b4, 0xbfa58c}; char hx[10]; const char *m = T("building:material");
     const char *col = T("building:colour"); if (!col) col = T("building:color");
-    b->fmat = WM_WHITE; b->ftint = 1; snprintf(hx, sizeof hx, "#%06x", pal[wo_i(&r, 0, (int)(sizeof pal / sizeof *pal) - 1)]); if (!ci_color(col, b->fcol)) { ci_color(hx, b->fcol); if (m && !strcmp(m, "brick")) { b->fmat = WM_BRICK; b->ftint = 0; } else if (m && (!strcmp(m, "concrete") || !strcmp(m, "stone") || !strcmp(m, "cement_block"))) { b->fmat = WM_CONCRETE; b->ftint = 0; } else if (m && !strcmp(m, "wood")) { b->fmat = WM_WOOD; b->ftint = 0; } else if (m && !strncmp(m, "metal", 5)) { b->fmat = WM_ZINC; b->ftint = 0; } else if (!m && b->kind == CB_INDUSTRY && wo_chance(&r, 0.5)) { b->fmat = WM_ZINC; b->ftint = 0; } else if (!m && b->kind == CB_HOUSE && wo_chance(&r, 0.1)) { b->fmat = WM_BRICK; b->ftint = 0; } }
+    b->fmat = WM_WHITE; b->ftint = 1; snprintf(hx, sizeof hx, "#%06x", pal[wo_i(&r, 0, (int)(sizeof pal / sizeof *pal) - 1)]); if (!ci_color(col, b->fcol)) { ci_color(hx, b->fcol); if (!m) ci_look_color(b, &r); if (m && !strcmp(m, "brick")) { b->fmat = WM_BRICK; b->ftint = 0; } else if (m && (!strcmp(m, "concrete") || !strcmp(m, "stone") || !strcmp(m, "cement_block"))) { b->fmat = WM_CONCRETE; b->ftint = 0; } else if (m && !strcmp(m, "wood")) { b->fmat = WM_WOOD; b->ftint = 0; } else if (m && !strncmp(m, "metal", 5)) { b->fmat = WM_ZINC; b->ftint = 0; } else if (!m && b->kind == CB_INDUSTRY && wo_chance(&r, 0.5)) { b->fmat = WM_ZINC; b->ftint = 0; } else if (!m && !b->look && b->kind == CB_HOUSE && wo_chance(&r, 0.1)) { b->fmat = WM_BRICK; b->ftint = 0; } }
     m = T("roof:material"); col = T("roof:colour"); if (!col) col = T("roof:color");
     b->rmat = b->shape == CR_FLAT ? WM_CONCRETE : b->kind == CB_INDUSTRY || b->kind == CB_SHED || b->kind == CB_CARPORT || b->shape == CR_ROUND ? WM_ZINC : WM_ROOFTILE; if (m) b->rmat = !strcmp(m, "roof_tiles") || !strcmp(m, "tile") || !strcmp(m, "slate") ? WM_ROOFTILE : !strncmp(m, "metal", 5) || !strcmp(m, "zinc") || !strcmp(m, "copper") || !strcmp(m, "eternit") ? WM_ZINC : !strcmp(m, "concrete") || !strcmp(m, "tar_paper") || !strcmp(m, "gravel") ? WM_CONCRETE : !strcmp(m, "grass") ? WM_GRASS : b->rmat;
     if (ci_color(col, b->rcol) && !(b->rmat == WM_ROOFTILE && b->rcol[0] > 1.8 * b->rcol[2])) { b->rmat = WM_WHITE; b->rtint = 1; }      /* telha avermelhada fica com a textura de telha */
+    if (b->look == 2 && !m && b->shape != CR_FLAT && b->q->id < 0 && wo_chance(&r, 0.25)) b->rmat = WM_ZINC;
     b->style = b->fmat == WM_BRICK ? WY_BRICK : b->kind == CB_HOUSE ? (b->shape == CR_FLAT ? WY_MODERN : wo_chance(&r, 0.7) ? WY_CLASSIC : WY_MODERN) : b->kind == CB_APT || b->kind == CB_OFFICE ? WY_MODERN : b->kind == CB_CHURCH || b->kind == CB_CIVIC ? WY_CLASSIC : WY_MODERN;
+    if (b->look == 1) b->style = WY_CLASSIC;
 #undef T
 }
 static double ci_neighbor(int i, const double *lv, double R) {      /* mediana dos andares das vizinhas do mesmo tipo que tem altura no mapa; 0 se ha menos de 3 */
@@ -99,6 +102,7 @@ static double ci_neighbor(int i, const double *lv, double R) {      /* mediana d
     if (n < 3) return 0;
     qsort(v, (size_t)n, sizeof *v, ci_dcmp); return v[n / 2];
 }
+static void ci_names(void);
 static void ci_plan_all(void) {
     memset(&g_cb, 0, sizeof g_cb); g_cb.b = wo_alloc((size_t)(g_cn.nbd + g_cn.npt + 1) * sizeof *g_cb.b);
     for (int i = 0; i < g_cn.nbd; i++) {      /* construcao descrita por partes: valem as partes, nao o contorno */
@@ -121,7 +125,7 @@ static void ci_plan_all(void) {
         if (hi + 0.03 > b->floor) b->floor = wo_min(hi + 0.03, b->floor + 0.7);
         for (int j = (int)wo_max(0, (q->z0 - T->oz) / T->cell); j < T->nz && T->oz + j * T->cell < q->z1; j++) for (int a = (int)wo_max(0, (q->x0 - T->ox) / T->cell); a < T->nx && T->ox + a * T->cell < q->x1; a++) { const double x = T->ox + a * T->cell, z = T->oz + j * T->cell; double *h = &T->h[(size_t)j * T->nx + a]; if (*h > b->floor - 0.1 && ci_in(q, x, z) && ci_f(g_gr.fr, x, z) > T->cell * 1.5) *h = b->floor - 0.1; }
     }
-    wo_free(lv);
+    wo_free(lv); ci_names();
 }
 
 /* ---- parede ---- */
@@ -172,25 +176,27 @@ static int ci_layout(const CiB *b, WoF f0, int edge, double L, double blind, CiO
     for (int i = 0; i < b->ndoor; i++) if (b->door[i].edge == edge && base < 0.1 && blind < 0.5) { const double w = b->kind == CB_HOUSE ? 0.95 : 1.3; if (!dw) { dw = w; du = wo_clamp(b->door[i].u, -L / 2 + w / 2 + 0.25, L / 2 - w / 2 - 0.25); PUT(WO_ENTRY, du, dw, 0, wo_min(2.15, H - 0.3)); } }
     if (front && !dw && base < 0.1 && L > 1.7) {
         const double w = b->kind == CB_HOUSE ? 0.95 : b->kind == CB_SHED ? wo_min(L - 0.6, 2.4) : b->kind == CB_INDUSTRY ? wo_min(L - 1, 4.2) : b->kind == CB_CHURCH ? wo_min(L - 0.8, 2) : 1.4;
-        dw = w; du = b->kind == CB_HOUSE && L > 5 ? wo_r(&r, -0.12, 0.12) * L : 0; if (b->kind == CB_HOUSE && L > 7.4) { gw = 2.6; gu = (wo_chance(&r, 0.5) ? 1 : -1) * (L / 2 - 0.45 - gw / 2); if (fabs(gu - du) < (gw + dw) / 2 + 0.4) du = gu > 0 ? gu - (gw + dw) / 2 - 0.6 : gu + (gw + dw) / 2 + 0.6; }
+        dw = w; du = b->kind == CB_HOUSE && L > 5 ? wo_r(&r, -0.12, 0.12) * L : 0; if (b->kind == CB_HOUSE && b->look != 1 && L > (b->look ? 6.2 : 7.4)) { gw = 2.6; gu = (wo_chance(&r, 0.5) ? 1 : -1) * (L / 2 - 0.45 - gw / 2); if (fabs(gu - du) < (gw + dw) / 2 + 0.4) du = gu > 0 ? gu - (gw + dw) / 2 - 0.6 : gu + (gw + dw) / 2 + 0.6; }
         double g0[2]; for (int e = 0; e < 2; e++) { const WoV p = wo_at(f0, e ? gu : du, 0, 0.5); g0[e] = wo_clamp(ci_top(wo_clamp(p.x, -g_cn.X / 2, g_cn.X / 2), wo_clamp(p.z, -g_cn.Z / 2, g_cn.Z / 2)) - b->floor, -2.5, 0); }
         if (g0[1] < -0.8) gw = 0;      /* carro nao sobe degrau: porta de garagem so onde o piso esta perto do chao, e ela desce ate ele */
         const int gar = b->kind == CB_SHED || b->kind == CB_INDUSTRY; const WoV p = wo_at(f0, du, 0, 0.3); const double y0 = !gar && !b->tight && 0.9 + ceil(-g0[0] / 0.18) * 0.3 < ci_f(g_gr.fs, p.x, p.z) ? 0 : g0[0];      /* sem espaco para a escada ate a calcada: a porta fica na cota da rua */
-        PUT(gar ? CO_GARAGE : WO_ENTRY, du, dw, y0, (gar ? 0 : y0) + wo_min(b->kind == CB_INDUSTRY ? 4 : b->kind == CB_CHURCH ? 3.2 : 2.15, H - 0.3)); if (gw > 0) PUT(CO_GARAGE, gu, gw, g0[1], wo_min(2.2, H - 0.35));
+        PUT(gar ? CO_GARAGE : WO_ENTRY, du, dw, y0, (gar ? 0 : y0) + wo_min(b->kind == CB_INDUSTRY ? 4 : b->kind == CB_CHURCH ? 3.2 : b->look == 1 ? 2.75 : 2.15, H - 0.3)); if (gw > 0) PUT(CO_GARAGE, gu, gw, g0[1], wo_min(2.2, H - 0.35));
     }
     if (front && b->kind == CB_SHOP && base < 0.1 && L > 3.2) { shopf = 1; const double x0 = -L / 2 + 0.3, x1 = L / 2 - 0.3, h = wo_min(2.7, H - 0.7); for (int s = 0; s < 2; s++) { const double a = s ? du + dw / 2 + 0.25 : x0, c = s ? x1 : du - dw / 2 - 0.25; if (c - a < 0.8) continue; const int m = (int)ceil((c - a) / 4.2); for (int i = 0; i < m; i++) { const double w = (c - a) / m; PUT(WO_SHOPWIN, a + (i + 0.5) * w, w - (m > 1 ? 0.25 : 0), 0.45, h); } } }
     if (b->kind == CB_SHED) return n;
     double pitch = b->kind == CB_HOUSE ? 3.1 : b->kind == CB_APT ? 2.9 : b->kind == CB_OFFICE ? 2.5 : b->kind == CB_INDUSTRY ? 5 : b->kind == CB_CHURCH ? 3.6 : 3.0, w = b->kind == CB_HOUSE ? 1.3 : b->kind == CB_APT ? 1.45 : b->kind == CB_OFFICE ? 2.1 : b->kind == CB_INDUSTRY ? 3 : b->kind == CB_CHURCH ? 0.9 : 1.7;
+    if (b->look == 1 && b->kind != CB_CHURCH) { pitch = 2.35; w = 1.05; }
     if (L < 1.5) return n;
     const int m = (int)wo_max(1, floor((L - 0.5) / pitch)); const double step = (L - 0.4) / m; w = wo_min(w, step - 0.7); if (w < 0.45) return n;
     for (int f = 0; f < b->levels; f++) {
-        const double y = f * H, sill = b->kind == CB_INDUSTRY ? H * 0.68 : b->kind == CB_CHURCH ? H * 0.3 : b->kind == CB_OFFICE ? 0.75 : b->style == WY_MODERN && b->kind == CB_APT && f && edge % 2 == 0 ? 0.12 : 0.95, head = wo_min(H - 0.35, b->kind == CB_INDUSTRY ? H * 0.85 : b->kind == CB_CHURCH ? H * 0.8 : b->kind == CB_OFFICE ? 2.75 : 2.2);
+        const double y = f * H, sill = b->kind == CB_INDUSTRY ? H * 0.68 : b->kind == CB_CHURCH ? H * 0.3 : b->kind == CB_OFFICE ? 0.75 : b->style == WY_MODERN && b->kind == CB_APT && f && edge % 2 == 0 ? 0.12 : 0.95, head = b->look == 1 && b->kind != CB_CHURCH ? 2.75 : wo_min(H - 0.35, b->kind == CB_INDUSTRY ? H * 0.85 : b->kind == CB_CHURCH ? H * 0.8 : b->kind == CB_OFFICE ? 2.75 : 2.2);
         if (y < base - 0.1 || y + H > top + 0.3 || y + 0.2 < blind || (f == 0 && shopf) || head - sill < 0.4) continue;
         for (int i = 0; i < m; i++) { const double u = -L / 2 + 0.2 + (i + 0.5) * step; if (f == 0 && ((dw > 0 && fabs(u - du) < (dw + w) / 2 + 0.35) || (gw > 0 && fabs(u - gu) < (gw + w) / 2 + 0.35))) continue; PUT(WO_WIN, u, w, y + sill, y + head); }
     }
 #undef PUT
     return n;
 }
+#include "city_local.c"
 static double ci_blind(const CiB *b, double x, double z, double nx, double nz, double ux, double uz, double L) {      /* altura (sobre o piso) ate onde a parede esta encostada em outra construcao */
     double top = 0; for (int i = 0; i < 5; i++) { const double u = (i - 2) * 0.23 * L, px = x + ux * u, pz = z + uz * u; for (int d = 0; d < 2; d++) { const double X = px + nx * (d ? 1.1 : 0.4), Z = pz + nz * (d ? 1.1 : 0.4); int last = -1; CI_NEAR(&g_cn.bb, X, Z, k) { const int t = g_cn.be[k].st; if (t == last) continue; last = t; if (!ci_in(&g_cn.bd[t], X, Z)) continue; if (t == b->bd && !b->part) continue; for (int q = 0; q < g_cb.n; q++) { const CiB *o = &g_cb.b[q]; if (o->bd == t && o != b && ci_in(o->q, X, Z)) top = wo_max(top, o->floor + o->wall - b->floor); } } } }
     return top;
@@ -201,33 +207,35 @@ static void ci_walls(const CiB *b, int lod) {
     const CiPoly *q = b->q; CiOp *op = wo_alloc(1200 * sizeof *op); WoRng r = wo_rng(b->seed, 50); const int mw = ci_mesh("walls", b->fmat, b->ftint, 1, b->cx, b->cz); const double up = b->wall + ci_parapet(b);
     for (int k = 0, edge = 0; k < q->nr; k++) for (int i = q->rs[k], e = q->rs[k + 1]; i < e; i++, edge++) {
         const CiPt a = q->p[i], c = q->p[i + 1 < e ? i + 1 : q->rs[k]]; const double L = hypot(c.x - a.x, c.z - a.z); if (L < 0.02) continue;
-        const double nx = (c.z - a.z) / L, nz = -(c.x - a.x) / L, mx = (a.x + c.x) / 2, mz = (a.z + c.z) / 2; WoF f = wo_frame(g_wo_id, mx, b->floor, mz, atan2(nx, nz)); const CiWl W = {f, L, mw, b->ftint, b->fcol, b->cx, b->cz};
+        const double nx = (c.z - a.z) / L, nz = -(c.x - a.x) / L, mx = (a.x + c.x) / 2, mz = (a.z + c.z) / 2; WoF f = wo_frame(g_wo_id, mx, b->floor, mz, atan2(nx, nz)); const int raw = b->look == 2 && b->q->id < 0 && !k && i != b->front && (b->seed >> 17 & 3) < 2; const CiWl W = {f, L, raw ? ci_mesh("walls", b->seed >> 19 & 1 ? WM_BLOCK : WM_CONCRETE, 0, 1, b->cx, b->cz) : mw, raw ? 0 : b->ftint, b->fcol, b->cx, b->cz};
         double lo = b->minh; if (b->minh < 0.1) { for (int s = 0; s <= 4; s++) lo = wo_min(lo, wo_h(wo_lerp(a.x, c.x, s / 4.0) + nx * 0.2, wo_lerp(a.z, c.z, s / 4.0) + nz * 0.2) - b->floor); lo -= 0.35; }
         if (b->kind == CB_CARPORT) { if (L > 2) for (int s = 0; s <= (int)(L / 6); s++) { const double t = (0.3 + (L - 0.6) * s / wo_max(1, (int)(L / 6))) / L, x = wo_lerp(a.x, c.x, t) - nx * 0.3, z = wo_lerp(a.z, c.z, t) - nz * 0.3; const WoF o = wo_enter(x, 0, z, 0); wo_entity(); wo_cyl(0, 0, wo_h(x, z) - 0.3, b->floor + b->wall, 0.09, 1, 10, WM_METAL, WO_S); wo_leave(o); } ci_wall_mesh(&W, b->wall - 0.35, up, NULL, 0); continue; }
         const double bl = ci_blind(b, mx, mz, nx, nz, (c.x - a.x) / L, (c.z - a.z) / L, L); int n = ci_layout(b, f, k ? 1000 + edge : i, L, bl, op, 1200);
         qsort(op, (size_t)n, sizeof *op, ci_op_cmp); if (lod) ci_wall_mesh(&W, lo, up, op, n); else ci_wall_mesh(&W, lo, up, NULL, 0);
         for (int s = 0; s < n; s++) ci_opening(&W, &op[s], lod, b, &r);
         if (b->kind == CB_SHOP && i == b->front && !k && L > 3 && lod) {      /* letreiro com o nome que esta no mapa */
-            const double y = wo_min(2.95, b->lh - 0.15); const WoF was = g_sc.f; g_sc.f = f; wo_b(-L / 2 + 0.2, L / 2 - 0.2, y, y + 0.7, 0.01, 0.12, b->seed & 2 ? WM_METAL : WM_BLUEW, WF_DECAL); g_sc.f = was; const char *nm = b->name ? b->name : ci_tag(q->t0, q->nt, "brand"); if (nm) ci_sign_text(nm, f, 0, y + 0.17, 0.125, 0.36, L - 0.9, WM_WHITE, b->cx, b->cz); }
+            const double y = wo_min(2.95, b->lh - 0.15); const WoF was = g_sc.f; g_sc.f = f; if (b->look) { static const uint32_t SB[8] = {0xb3221c, 0x1b4f9c, 0xf2c21a, 0x14703a, 0xf4f3ef, 0x222428, 0xe0701c, 0x6a2c7a}; double sc[3]; ci_hex(SB[b->seed >> 3 & 7], sc); ci_box(&W, ci_mesh("board", WM_WHITE, 1, 1, b->cx, b->cz), -L / 2 + 0.2, L / 2 - 0.2, y, y + 0.7, 0.01, 0.12, sc); } else wo_b(-L / 2 + 0.2, L / 2 - 0.2, y, y + 0.7, 0.01, 0.12, b->seed & 2 ? WM_METAL : WM_BLUEW, WF_DECAL); g_sc.f = was; const char *nm = b->name ? b->name : ci_tag(q->t0, q->nt, "brand"); if (nm) ci_sign_text(nm, f, 0, y + 0.17, 0.125, 0.36, L - 0.9, b->look && ((b->seed >> 3 & 7) == 2 || (b->seed >> 3 & 7) == 4) ? WM_METAL : WM_WHITE, b->cx, b->cz); }
+        else if (b->name && (b->kind == CB_CIVIC || b->kind == CB_CHURCH || b->kind == CB_OFFICE || b->kind == CB_APT) && i == b->front && !k && L > 4 && lod) ci_sign_text(b->name, f, 0, b->wall - 0.72, 0.05, 0.32, L - 1.4, WM_METAL, b->cx, b->cz);
         if (lod < 2 || L < 0.8) continue;
         /* acabamento de world_facade.c: uma planta com a largura desta parede e profundidade zero, so a face da frente (as outras ficam tapadas por um vao falso) */
         WoPlan P; memset(&P, 0, sizeof P); P.W = L; P.D = 0; P.H = b->lh; P.storeys = b->levels; P.facade = b->fmat; P.base = -lo; g_wo_nfo = 0; g_wo_style = b->style; const int trim = b->style == WY_BRICK || b->fcol[0] > 0.72 ? WM_CURB : WM_WHITE;
         g_wo_fo[g_wo_nfo++] = (WoFop){0, WO_VOID, 0, 1e6, -1e6, 1e6, 0}; g_wo_fo[g_wo_nfo++] = (WoFop){2, WO_VOID, 0, 1e6, -1e6, 1e6, 0}; g_wo_fo[g_wo_nfo++] = (WoFop){3, WO_VOID, 0, 1e6, -1e6, 1e6, 0};
         for (int s = 0; s < n && g_wo_nfo < 256; s++) { const double y = wo_max(0, floor(op[s].lo / b->lh)) * b->lh; g_wo_fo[g_wo_nfo++] = (WoFop){1, op[s].type >= CO_GARAGE ? WO_VOID : op[s].type, op[s].u, op[s].w, op[s].lo - y, op[s].hi - y, y}; }
+        if (b->look) ci_local(b, &W, op, n, lo, bl, i == b->front && !k, &r);
         const WoF was = g_sc.f; g_sc.f = f;
-        if (b->minh < 0.1 && b->kind != CB_INDUSTRY) { wo_band(&P, wo_max(lo, -2.5), b->style == WY_MODERN ? 0.12 : 0.42, 0.045, b->style == WY_MODERN ? WM_GREY : b->style == WY_BRICK ? WM_CONCRETE : WM_CURB); }
+        if (!b->look && b->minh < 0.1 && b->kind != CB_INDUSTRY) { wo_band(&P, wo_max(lo, -2.5), b->style == WY_MODERN ? 0.12 : 0.42, 0.045, b->style == WY_MODERN ? WM_GREY : b->style == WY_BRICK ? WM_CONCRETE : WM_CURB); }
         for (int s = 3; s < g_wo_nfo; s++) {
-            const WoFop *o = &g_wo_fo[s]; if (b->kind != CB_INDUSTRY) wo_surround(&P, o, trim);
-            if (b->style == WY_CLASSIC && b->kind == CB_HOUSE && o->type == WO_WIN && o->w > 0.75) wo_shutters(&P, o, b->seed & 4 ? WM_BARN : WM_PLASTICG);
-            if (b->style == WY_MODERN && o->type == WO_WIN && o->sill < 0.3 && o->y > 1) wo_juliet(&P, o);
+            const WoFop *o = &g_wo_fo[s]; if (!b->look && b->kind != CB_INDUSTRY) wo_surround(&P, o, trim);
+            if (!b->look && b->style == WY_CLASSIC && b->kind == CB_HOUSE && o->type == WO_WIN && o->w > 0.75) wo_shutters(&P, o, b->seed & 4 ? WM_BARN : WM_PLASTICG);
+            if ((!b->look || b->look == 3) && b->style == WY_MODERN && o->type == WO_WIN && o->sill < 0.3 && o->y > 1) wo_juliet(&P, o);
             if (o->type == WO_ENTRY && o->y < 0.1) {
                 const WoV d = wo_at(f, o->u, 0, 1.0); const double rise = b->floor - ci_top(wo_clamp(d.x, -g_cn.X / 2, g_cn.X / 2), wo_clamp(d.z, -g_cn.Z / 2, g_cn.Z / 2));
-                if (b->tight || rise < 0.02 || o->sill < -0.02) { wo_fb(&P, 1, o->u - o->w / 2 - 0.25, o->u + o->w / 2 + 0.25, o->head + 0.22, o->head + 0.3, 0, 0.55, WM_GREY, WF_DECAL); wo_lamp_at(&P, 1, o->u + o->w / 2 + 0.28, 1.75 + o->sill); }
+                if (b->tight || rise < 0.02 || o->sill < -0.02) { if (!b->look) wo_fb(&P, 1, o->u - o->w / 2 - 0.25, o->u + o->w / 2 + 0.25, o->head + 0.22, o->head + 0.3, 0, 0.55, WM_GREY, WF_DECAL); wo_lamp_at(&P, 1, o->u + o->w / 2 + 0.28, 1.75 + o->sill); }
                 else { P.base = wo_min(rise, 3); wo_entry(&P, o, trim); P.base = -lo; const int ns = (int)ceil(rise / 0.18); const double st = rise / ns; for (int t = 1; t < ns && ns > 2; t++) wo_fb(&P, 1, o->u - o->w / 2 - 0.35, o->u + o->w / 2 + 0.35, -rise - 0.3, -t * st, 0.9 + (t - 1) * 0.3, 0.9 + t * 0.3, WM_CURB, WO_S); }
                 if (b->num) ci_sign_text(b->num, f, o->u - o->w / 2 - 0.42, 1.62 + o->sill, 0.02, 0.17, 0.7, WM_METAL, b->cx, b->cz);
             }
         }
-        if (b->kind != CB_INDUSTRY && b->kind != CB_SHED) {
+        if (!b->look && b->kind != CB_INDUSTRY && b->kind != CB_SHED) {
             for (int s = 1; s < b->levels && s < 60; s++) if (s * b->lh > b->minh + 0.3) { if (b->style == WY_MODERN) wo_band(&P, s * b->lh - 0.17, s * b->lh + 0.01, 0.06, WM_GREY); else wo_band(&P, s * b->lh - 0.12, s * b->lh, 0.07, trim); }
             const double t = b->wall; if (b->style == WY_CLASSIC) { wo_band(&P, t - 0.22, t - 0.12, 0.06, trim); wo_band(&P, t - 0.12, t, 0.12, trim); } else if (b->style == WY_BRICK) wo_band(&P, t - 0.1, t, 0.08, WM_CURB);
         }
