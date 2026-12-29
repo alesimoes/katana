@@ -73,12 +73,13 @@ class Stdio:
             return None
 
 
-def workers():      # processos deste teste que ainda rodam uma chamada
+def workers():      # processos deste teste que ainda rodam uma chamada; o vigia (__reap) vive enquanto o servidor vive
     n = 0
     for p in os.listdir("/proc"):
         try:
-            if p.isdigit() and os.readlink(f"/proc/{p}/cwd").startswith(WORK) and b"serve" not in open(f"/proc/{p}/cmdline", "rb").read():
-                n += 1
+            if p.isdigit() and os.readlink(f"/proc/{p}/cwd").startswith(WORK):
+                c = open(f"/proc/{p}/cmdline", "rb").read()
+                n += b"serve" not in c and b"__reap" not in c
         except OSError:
             pass
     return n
