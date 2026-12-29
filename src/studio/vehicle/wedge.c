@@ -12,7 +12,7 @@ static void vh_wedge(VhModel *m) {
     const double sill = s->clear + .185, z0 = a0 - .735, z2 = a1 + .715, z1 = (z0 + z2) / 2 - .02, yb0 = s->belt, yb2 = s->beltr, yfa = .800, yla = .690, hoody = s->hood, taily = s->deck - .13;      /* sill: topo da soleira; yfa/yla: chapa da frente e faixa dos farois */
 #define BELT(z) hs_mix(yb0, yb2, (z0 - (z)) / (z0 - z2))
 #define RAIL(z) hs_at(&c->deck, z)
-    const double cw = s->cowl, ap = s->rooff, zro = ap - 1.02, xs = .035;
+    const double sr_ = .80 * w, cw = s->cowl, ap = s->rooff, zro = ap - 1.02, xs = .035;
     /* ---- vistas de cima: capo, para-brisa, teto, cobertura da cacamba ---- */
     VhCuts hood = vh_cuts(m), wind = vh_cuts(m), roof = vh_cuts(m), ton = vh_cuts(m); const double zh = zf - .085;
 #define RX(z) (hs_at(&c->railx, z) - xs)
@@ -20,7 +20,7 @@ static void vh_wedge(VhModel *m) {
     { const HsCP q[] = {{-1, ap + .02, 0}, {RX(ap), ap + .02, .02}, {RX((cw + ap) / 2), (cw + ap) / 2, 0}, {RX(cw), cw - .012, .02}, {-1, cw - .012, 0}}; vh_cut(&wind, HS_TOP, 1, q, 5, G); }
     { const HsCP q[] = {{-1, zro, 0}, {RX(zro), zro, .02}, {RX((ap + zro) / 2), (ap + zro) / 2, 0}, {RX(ap), ap - .02, .02}, {-1, ap - .02, 0}}; vh_cut(&roof, HS_TOP, 1, q, 5, G); }
     { const HsCP q[] = {{-1, zr + .10, 0}, {RX(zr + .12) - .03, zr + .10, .03}, {RX((zro + zr) / 2), (zro + zr) / 2, 0}, {RX(zro - .03), zro - .03, .02}, {-1, zro - .03, 0}}; vh_cut(&ton, HS_TOP, 1, q, 5, G); }
-    HsSurf *bon = vh_part(m, "bonnet", "chassis", gv(0, RAIL(cw) - .03, cw + .02)); HsSheet pl = vh_sheet(m, VM_PAINT); pl.back = VM_JAMB; vh_panel(m, bon, VT(VT_DECK) | VT(VT_RING), 0, &hood, pl);
+    HsSurf *bon = vh_part(m, "bonnet", "chassis", gv(0, RAIL(cw) - .03, cw + .02)); HsSheet pl = vh_sheet(m, VM_PAINT); pl.back = VM_JAMB; vh_panel(m, bon, VT(VT_DECK) | VT(VT_RING), 0, &hood, pl); vh_liner(m, bon, &hood, VT(VT_DECK) | VT(VT_RING), .085, .020, VM_CARPET);
     vh_glass(m, vh_part(m, "windscreen", "chassis", gv(0, 0, 0)), VT(VT_DECK) | VT(VT_RING), 0, &wind, .045, VM_GLASS, 0); vh_glass(m, B, VT(VT_DECK) | VT(VT_RING), 0, &roof, .05, VM_TINT, 0);
     {      /* cobertura de ripas: cada ripa e um painel */
         const int n = c->detail > .4 ? 15 : 5; const double za = zro - .03, zb = zr + .10; for (int i = 0; i < n; i++) { VhCuts k = ton; vh_rect(&k, HS_TOP, 1, -2, 2, hs_mix(za, zb, (i + 1.) / n), hs_mix(za, zb, (double)i / n), 0, .0032); HsSheet o = vh_sheet(m, VM_TRIM); o.roll = .005; o.depth = .012; vh_panel(m, B, VT(VT_DECK) | VT(VT_RING), 0, &k, o); }
@@ -29,18 +29,18 @@ static void vh_wedge(VhModel *m) {
     const double zfo = zf - .30, zro2 = zr + .07; VhCuts door[2], win[2]; const double yb = .036;
     { door[0] = vh_cuts(m); const HsCP q[] = {{z0, sill, .03}, {z1, sill, .02}, {z1, BELT(z1), .008}, {z0 + .0, BELT(z0), .02}}; vh_cut(&door[0], HS_SIDE, 1, q, 4, G); door[1] = vh_cuts(m); const HsCP p[] = {{z1, sill, .02}, {z2 + .06, sill, .05}, {z2 - .055, BELT(z2), .02}, {z1, BELT(z1), .008}}; vh_cut(&door[1], HS_SIDE, 1, p, 4, G); }
     { win[0] = vh_cuts(m); const double t = .082; const HsCP q[] = {{z0 - .01, BELT(z0) + .004, .02}, {z1, BELT(z1) + .004, .010}, {z1, RAIL(z1) - t, .010}, {ap - .02, RAIL(ap) - t - .012, .05}, {z0 - .01, fmax(BELT(z0) + .05, RAIL(z0 - .01) - t - .01), .02}}; vh_cut(&win[0], HS_SIDE, 1, q, 5, G); win[1] = vh_cuts(m); const HsCP p[] = {{z1, BELT(z1) + .004, .010}, {z2 - .055, BELT(z2) + .004, .03}, {z2 + .16, RAIL(z2 + .16) - t, .03}, {z1, RAIL(z1) - t, .010}}; vh_cut(&win[1], HS_SIDE, 1, p, 4, G); }
-    HsSheet dr = vh_sheet(m, VM_PAINT); dr.back = VM_TRIM; dr.depth = .045; static const char *const DN[4] = {"door_dside_f", "door_pside_f", "door_dside_r", "door_pside_r"}, *const WN[4] = {"window_lf", "window_rf", "window_lr", "window_rr"};
+    for (int d = 0; d < 2; d++) m->door[d] = door[d].c[0].g; m->zb = z1; m->hood = hood.c[0].g; m->bootx = sr_ - .10; m->booty = .75;
+    HsSheet dr = vh_sheet(m, VM_PAINT); dr.back = VM_TRIM; dr.depth = .035; static const char *const DN[4] = {"door_dside_f", "door_pside_f", "door_dside_r", "door_pside_r"}, *const WN[4] = {"window_lf", "window_rf", "window_lr", "window_rr"};
     for (int d = 0; d < 2; d++) {
         HsSurf t = hs_new(); const double zh0 = d ? z1 : z0, ze = d ? z2 : z1; const GV3 pv = gv(.93 * w, .85, zh0 - .03); vh_panel(m, &t, VT(VT_RING), 1, &door[d], dr);
-        /* macaneta embutida, forro com braco e porta-objetos */
+        /* macaneta embutida */
         { VhCuts h = vh_cuts(m); const double zc = ze + .115, yc = BELT(ze + .1) - .032; vh_rect(&h, HS_SIDE, 1, zc - .055, zc + .055, yc - .012, yc + .012, .010, 0); HsSheet o = vh_sheet(m, VM_GLOSS); o.lift = .0022; o.roll = .0018; o.depth = .004; vh_panel(m, &t, VT(VT_RING), 1, &h, o); }
-        { const double zc = (zh0 + ze) / 2; GV3 p = gv(w, .95, zc); vh_side(c, zc, .95, &p, NULL); HsRib r[5]; for (int i = 0; i < 5; i++) { const double u = i / 4. - .5; r[i] = (HsRib){gv(p.x - .085, .90, zc + u * .62), VX, VY, .045 * (fabs(u) > .4 ? .6 : 1), .030 * (fabs(u) > .4 ? .6 : 1), 3}; } hs_ribs(&t, r, 5, 12, VM_SEAT, 50); }
         if (!d) { GV3 p, n; vh_side(c, z0 - .13, BELT(z0) + .015, &p, &n); vh_mirror(&t, p, 1.12, VM_TRIM, 1, c->detail); }
         vh_both(m, DN[2 * d], DN[2 * d + 1], "chassis", "chassis", pv, &t); hs_free(&t); t = hs_new(); vh_glass(m, &t, VT(VT_RING), 1, &win[d], .026, VM_GLASS, -.001); vh_both(m, WN[2 * d], WN[2 * d + 1], DN[2 * d], DN[2 * d + 1], pv, &t); hs_free(&t);
     }
     /* chapa fixa do lado: tudo o que nao e porta, vidro, arco, capo */
     VhCuts fix = vh_cuts(m); vh_side_cuts(m, &fix); for (int d = 0; d < 2; d++) { vh_cutg(&fix, HS_SIDE, -1, door[d].c[0].g, G); vh_cutg(&fix, HS_SIDE, -1, win[d].c[0].g, G); } vh_cutg(&fix, HS_TOP, -1, hood.c[0].g, G); vh_cutg(&fix, HS_TOP, -1, wind.c[0].g, G); vh_cutg(&fix, HS_TOP, -1, roof.c[0].g, G); vh_cutg(&fix, HS_TOP, -1, ton.c[0].g, G);
-    const double sf = .815 * w, sr = .80 * w;      /* onde a frente e a traseira viram lado, no caminho em volta */
+    const double sf = .815 * w, sr = sr_;      /* onde a frente e a traseira viram lado, no caminho em volta */
     { VhCuts k = fix; vh_rect(&k, HS_SIDE, 1, z0, 9, yla, 9, 0, G); vh_rect(&k, HS_FROMF, -1, -1, sf, -1, 9, 0, G); HsSheet o = vh_sheet(m, VM_PAINT); HsSurf t = hs_new(); vh_panel(m, &t, VT(VT_RING) | VT(VT_DECK), 1, &k, o); vh_sym(B, &t); }
     { VhCuts k = fix; vh_rect(&k, HS_SIDE, 1, -9, z0, sill, 9, 0, G); vh_rect(&k, HS_FROMR, -1, -1, sr, -1, 9, 0, G); vh_rect(&k, HS_SIDE, -1, -9, a1 - .3, -1, .70, 0, G); HsSheet o = vh_sheet(m, VM_PAINT); HsSurf t = hs_new(); vh_panel(m, &t, VT(VT_RING) | VT(VT_DECK), 1, &k, o); vh_sym(B, &t); }
     {      /* soleira de plastico com degrau */
@@ -68,13 +68,14 @@ static void vh_wedge(VhModel *m) {
     }
     /* ---- traseira ---- */
     HsSurf *boot = vh_part(m, "boot", "chassis", gv(0, .74, zr + .03)); const double tb0 = taily + .012, tb1 = taily + .062;
-    { VhCuts k = vh_cuts(m); vh_rect(&k, HS_FROMR, 1, -1, sr, .74, tb0, .0, G); HsSheet o = vh_sheet(m, VM_PAINT); o.back = VM_JAMB; o.depth = .05; vh_panel(m, boot, VT(VT_RING), 0, &k, o); VhCuts l = vh_cuts(m); vh_rect(&l, HS_FROMR, 1, -1, sr, tb0, tb1, 0, G); vh_lightbar(m, B, VT(VT_RING), &l, .024, .012, VM_RED, VM_REDLENS);
+    { VhCuts k = vh_cuts(m); vh_rect(&k, HS_FROMR, 1, -1, sr, .74, tb0, .0, G); HsSheet o = vh_sheet(m, VM_PAINT); o.back = VM_JAMB; o.depth = .05; vh_panel(m, boot, VT(VT_RING), 0, &k, o); vh_liner(m, boot, &k, VT(VT_RING), .060, .051, VM_TRIM); VhCuts l = vh_cuts(m); vh_rect(&l, HS_FROMR, 1, -1, sr, tb0, tb1, 0, G); vh_lightbar(m, B, VT(VT_RING), &l, .024, .012, VM_RED, VM_REDLENS);
       VhCuts q = vh_cuts(m); vh_rect(&q, HS_FROMR, 1, -1, sr, tb1, 9, 0, G); vh_cutg(&q, HS_TOP, -1, ton.c[0].g, G); HsSheet p = vh_sheet(m, VM_PAINT); vh_panel(m, B, VT(VT_RING) | VT(VT_DECK), 0, &q, p);
     }
     { VhCuts k = vh_cuts(m); vh_side_cuts(m, &k); vh_rect(&k, HS_SIDE, 1, -9, a1 - .3, -1, .70, 0, G); HsSheet o = vh_sheet(m, VM_TRIM); o.lift = .012; o.roll = .009; o.depth = .035; vh_panel(m, R, VT(VT_RING), 0, &k, o); VhCuts j = vh_cuts(m); vh_rect(&j, HS_FROMR, 1, -1, sr, .70, .74, 0, .001); HsSheet q = vh_sheet(m, VM_GLOSS); q.lift = -.012; vh_panel(m, B, VT(VT_RING), 0, &j, q); VhCuts st = vh_cuts(m); vh_rect(&st, HS_FROMR, 1, -1, .62, .655, .688, .008, 0); HsSheet sp = vh_sheet(m, VM_TRIM); sp.lift = .035; sp.roll = .008; sp.depth = .04; vh_panel(m, R, VT(VT_RING), 0, &st, sp); vh_plate(m, R, 1, .60);
       for (int e = -1; e <= 1; e += 2) { GV3 p = vh_rearp(m, e * .70, .60, NULL); hs_box(R, hs_aim(gv_mad(p, VZ, -.012), gv(0, 0, -1), VY), .16, .040, .022, .008, 2, VM_REDLENS); p = vh_rearp(m, e * .50, .60, NULL); hs_box(R, hs_aim(gv_mad(p, VZ, -.012), gv(0, 0, -1), VY), .10, .040, .022, .008, 2, VM_LED); } GV3 p = vh_rearp(m, 0, .53, NULL); hs_box(R, hs_at_xf(0, .50, p.z + .02), .10, .07, .10, .012, 2, VM_DARK); }
     /* ---- estrutura escura atras das frestas, com os vaos abertos ---- */
-    { VhCuts k = vh_cuts(m); vh_side_cuts(m, &k); for (int d = 0; d < 2; d++) { vh_cutg(&k, HS_SIDE, -1, door[d].c[0].g, -.030); vh_cutg(&k, HS_SIDE, -1, win[d].c[0].g, -.016); } vh_cutg(&k, HS_TOP, -1, hood.c[0].g, -.03); vh_cutg(&k, HS_TOP, -1, wind.c[0].g, -.03); vh_cutg(&k, HS_TOP, -1, roof.c[0].g, -.03); vh_rect(&k, HS_FROMF, -1, -1, sf - .02, yla - .3, 9, 0, 0); vh_shell(m, B, VT(VT_RING) | VT(VT_DECK), 0, &k, .021); }
+    { VhCuts k = vh_cuts(m); vh_side_cuts(m, &k); for (int d = 0; d < 2; d++) { vh_cutg(&k, HS_SIDE, -1, door[d].c[0].g, -.030); vh_cutg(&k, HS_SIDE, -1, win[d].c[0].g, -.016); const double a = (d ? z2 : z1) + (d ? .01 : .04), e = (d ? z1 : z0) - .05; const HsCP q[] = {{a, BELT(a) - .06, 0}, {e, BELT(e) - .06, 0}, {e, BELT(e) + .04, 0}, {a, BELT(a) + .04, 0}}; vh_cut(&k, HS_SIDE, -1, q, 4, 0); } vh_cutg(&k, HS_TOP, -1, hood.c[0].g, -.03); vh_cutg(&k, HS_TOP, -1, wind.c[0].g, -.03); vh_cutg(&k, HS_TOP, -1, roof.c[0].g, -.03); vh_rect(&k, HS_FROMF, -1, -1, sf - .02, yla - .3, 9, 0, 0); vh_rect(&k, HS_FROMR, -1, -1, sr - .02, .74, tb0, 0, 0); vh_shell(m, B, VT(VT_RING) | VT(VT_DECK), 0, &k, .021); }
+    { VhCuts k = vh_cuts(m); for (int d = 0; d < 2; d++) { vh_cutg(&k, HS_SIDE, -1, door[d].c[0].g, -.030); vh_cutg(&k, HS_SIDE, -1, win[d].c[0].g, -.016); const double a = (d ? z2 : z1) + (d ? .01 : .04), e = (d ? z1 : z0) - .05; const HsCP q[] = {{a, BELT(a) - .06, 0}, {e, BELT(e) - .06, 0}, {e, BELT(e) + .04, 0}, {a, BELT(a) + .04, 0}}; vh_cut(&k, HS_SIDE, -1, q, 4, 0); } vh_cutg(&k, HS_TOP, -1, wind.c[0].g, -.03); vh_cutg(&k, HS_TOP, -1, roof.c[0].g, -.03); vh_rect(&k, HS_SIDE, 1, zro - .10, cw - .02, s->belt - .10, 9, 0, 0); HsSurf r = vh_region(m, VT(VT_RING) | VT(VT_DECK), 0, &k, 0); hs_offset(B, &r, -.030, VM_LINER, 1); hs_free(&r); HsSurf q = vh_region(m, VT(VT_RING) | VT(VT_DECK), 0, &ton, 0); hs_offset(B, &q, -.016, VM_TRIM, 1); hs_free(&q); }
     { VhCuts k = vh_cuts(m); vh_rect(&k, HS_FROMF, 1, -1, sf, yla - .30, hoody + .02, 0, -.02); HsSurf r = vh_region(m, VT(VT_RING), 0, &k, 0); hs_offset(B, &r, -.092, VM_DARK, 0); hs_free(&r); }
     vh_arches(m, B); vh_under(m, B);
     vh_wiper(m, B, .62, cw - .01, .02, cw - .05); vh_wiper(m, B, -.10, cw - .01, -.68, cw - .05);

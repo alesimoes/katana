@@ -128,7 +128,7 @@ cat > man.py <<'Q'
 import json, struct, zlib, math
 J = {"root": (None,(0,0,0)), "pelvis": ("root",(0,1,0)), "spine_1": ("pelvis",(0,1.1,0)), "chest": ("spine_1",(0,1.28,0)), "neck_1": ("chest",(0,1.52,0)), "head": ("neck_1",(0,1.62,.02))}
 for s, x in (("L",1),("R",-1)): J.update({f"clavicle_{s}": ("chest",(.03*x,1.48,0)), f"upper_arm_{s}": (f"clavicle_{s}",(.2*x,1.46,0)), f"forearm_{s}": (f"upper_arm_{s}",(.48*x,1.46,0)), f"hand_{s}": (f"forearm_{s}",(.74*x,1.46,0)), f"thigh_{s}": ("pelvis",(.1*x,.92,0)), f"shin_{s}": (f"thigh_{s}",(.1*x,.5,0)), f"foot_{s}": (f"shin_{s}",(.1*x,.09,-.02)), f"toes_{s}": (f"foot_{s}",(.1*x,.03,.12))})
-def glb(path, parts, J=J, turn=0, skin=True, drop=()):
+def glb(path, parts, J=J, turn=0, skin=True, drop=(), image=None):
     N = [k for k in J if k not in drop]; ix = {k: i for i, k in enumerate(N)}; mats = []; prims = []; acc = []; views = []; b = b""
     c, s = math.cos(turn), math.sin(turn); R = lambda p: (c*p[0]+s*p[2], p[1], -s*p[0]+c*p[2]); W = {k: R(J[k][1]) for k in N}
     def put(d, ct, n, ty, **k):
@@ -148,16 +148,21 @@ def glb(path, parts, J=J, turn=0, skin=True, drop=()):
     j = {"asset": {"version": "2.0"}, "scene": 0, "scenes": [{"nodes": [0, len(N)] if skin else [0]}], "materials": mats, "meshes": [{"primitives": prims}]}
     if skin: j["skins"] = [{"joints": list(range(len(N))), "inverseBindMatrices": put(b"".join(struct.pack("<16f",1,0,0,0,0,1,0,0,0,0,1,0,-W[k][0],-W[k][1],-W[k][2],1) for k in N), 5126, len(N), "MAT4")}]; j["nodes"] = nodes+[{"name": "mesh", "mesh": 0, "skin": 0}]
     else: j["nodes"] = [{"name": "mesh", "mesh": 0}]
+    if image:
+        b += b"\0" * (-len(b) % 4); views.append({"buffer": 0, "byteOffset": len(b), "byteLength": len(image)}); b += image; j["images"] = [{"mimeType": "image/png", "bufferView": len(views)-1}]; j["textures"] = [{"source": 0}]
+        for m in mats: m["pbrMetallicRoughness"] = {"baseColorTexture": {"index": 0}}
     j["accessors"] = acc; j["bufferViews"] = views; b += b"\0" * (-len(b) % 4); j["buffers"] = [{"byteLength": len(b)}]; t = json.dumps(j).encode(); t += b" " * (-len(t) % 4)
     open(path,"wb").write(struct.pack("<3I",0x46546C67,2,28+len(t)+len(b))+struct.pack("<2I",len(t),0x4E4F534A)+t+struct.pack("<2I",len(b),0x4E4942)+b)
 P = {"skin": [((-.1,1.55,-.1),(.1,1.8,.1),[("head",1)])], "hair": [((-.11,1.78,-.11),(.11,1.82,.11),[("head",1)])], "loose_tee": [((-.2,1.0,-.12),(.2,1.5,.12),[("spine_1",.5),("chest",.5)])], "slim_jeans": [], "shoes06": []}
 for s, x in (("L",1),("R",-1)):
     q = lambda a, z: (min(a*x,z*x), max(a*x,z*x)); a, z = q(.2,.7); P["skin"].append(((a,1.42,-.04),(z,1.5,.04),[(f"upper_arm_{s}",.6),(f"forearm_{s}",.4)])); a, z = q(.7,.9); P["skin"].append(((a,1.44,-.04),(z,1.48,.04),[(f"hand_{s}",1)]))
     a, z = q(.03,.17); P["slim_jeans"].append(((a,.1,-.07),(z,1.0,.07),[(f"thigh_{s}",.7),(f"shin_{s}",.3)])); P["shoes06"].append(((a,0,-.08),(z,.1,.18),[(f"foot_{s}",1)]))
+def big():      # 2048 x 2048 com transparencia: 5,3 MB comprimida, uma por peca
+    ck = lambda t, d: struct.pack(">I", len(d))+t+d+struct.pack(">I", zlib.crc32(t+d)); raw = b"".join(b"\0"+bytes((200, y//8, 90, 200))*2048 for y in range(2048)); return b"\x89PNG\r\n\x1a\n"+ck(b"IHDR",struct.pack(">IIBBBBB",2048,2048,8,6,0,0,0))+ck(b"IDAT",zlib.compress(raw))+ck(b"IEND",b"")
 def png(path):
     ck = lambda t, d: struct.pack(">I", len(d))+t+d+struct.pack(">I", zlib.crc32(t+d)); raw = b"".join(b"\0"+bytes((20,60,200))*32 for _ in range(32)); open(path,"wb").write(b"\x89PNG\r\n\x1a\n"+ck(b"IHDR",struct.pack(">IIBBBBB",32,32,8,2,0,0,0))+ck(b"IDAT",zlib.compress(raw))+ck(b"IEND",b""))
 if __name__ == "__main__":
-    glb("man.glb", P); glb("side.glb", P, turn=math.pi/2); k9 = lambda v: tuple(.9*c for c in v); glb("small.glb", {m: [(k9(a), k9(b), w) for a, b, w in q] for m, q in P.items()}, J={k: (p, k9(v)) for k, (p, v) in J.items()})
+    glb("man.glb", P); glb("rich.glb", P, image=big()); glb("side.glb", P, turn=math.pi/2); k9 = lambda v: tuple(.9*c for c in v); glb("small.glb", {m: [(k9(a), k9(b), w) for a, b, w in q] for m, q in P.items()}, J={k: (p, k9(v)) for k, (p, v) in J.items()})
     glb("vest.glb", {"kevlar": [((-.22,1.05,-.15),(.22,1.45,.15),[("chest",1)])]}); png("vest_b.png")
     glb("plate.glb", {"plate": [((-.2,1.1,.12),(.2,1.45,.16),[])]}, skin=False); glb("hat.glb", {"helmet": [((-.12,.1,-.12),(.12,.25,.2),[])]}, skin=False)
     Y = {}
@@ -219,6 +224,10 @@ ok "smaller person is resized to the hip of the game" '$F make small.glb -o m6 -
 from ydd import *
 a,b=[F(p+"/stream/bob.ydd") for p in ("m1","m6")]; k=H("feet_000_u"); assert all(abs(x-z)<1e-3 for p,q in zip(a.verts(a.dic()[k]),b.verts(b.dic()[k])) for x,z in zip(p[0],q[0]))
 A,B=[world(y.bones(y.P(y.P(0x30)+0x18))) for y in (F(p+"/stream/bob.yft") for p in ("m1","m6"))]; assert all(abs(x-z)<1e-3 for n in A if n[:5]=="SKEL_" for x,z in zip(A[n]([0,0,0]),B[n]([0,0,0])))      # olhos e queixo sem junta crescem com a cabeca
+Q'
+o=$($F make rich.glb -o m7 --name bob --kind ped 2>&1); c=$?; ok "textures of a person fit in 16 MB, the face keeps its size" '[ $c = 0 ] && grep -q "reduced from" <<<"$o" && ! grep -q "above 16 MB" <<<"$o" && python3 - <<"Q"
+from ydd import *
+f=F("m7/stream/bob.ytd"); W={f.s_(t+0x28): f.u("H",t+0x50) for t in (f.P(f.P(0x30)+8*i) for i in range(f.u("H",0x28)))}; assert W["head_diff_000_a_uni"]==2048 and W["lowr_diff_000_a_uni"]==1024,W
 Q'
 ok "same person, same bytes" '$F make man.glb -o m3 --name bob --kind ped >/dev/null 2>&1; diff -r m1 m3'
 o=$($F make mirror.glb -o m4 --name bob --kind ped 2>&1); c=$?; ok "left and right swapped" '[ $c = 1 ] && [ ! -e m4 ] && grep -q "swapped" <<<"$o"'

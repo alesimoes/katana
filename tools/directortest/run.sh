@@ -1,0 +1,82 @@
+#!/bin/sh
+# O projeto de jogo sozinho (src/studio/director), sem o katana inteiro e sem modelo: gravar, conferir, montar e a missao de FiveM jogada com natives de mentira.
+# Uso: sh tools/directortest/run.sh
+cd "$(dirname "$0")/../.." || exit 1
+R=$PWD; T=$(mktemp -d "${TMPDIR:-/tmp}/director.XXXXXX") || exit 1
+trap 'rm -rf "${T:?}"' EXIT
+sh tools/genstudio.sh && sh tools/gendirector.sh && ${CC:-gcc} -O1 -g -ffast-math -fsanitize=address,undefined -Wall -Wextra -Wno-unused-function -Wno-misleading-indentation -I src tools/directortest/main.c -o "$T/dr" -lm || exit 1
+cd "$T" || exit 1
+N=0; F=0
+has() { N=$((N+1)); case $2 in *"$3"*) echo "ok   $1" ;; *) F=$((F+1)); echo "FAIL $1: wanted [$3] in:"; printf '%s\n' "$2" | sed 's/^/     /' ;; esac; }
+hasnt() { N=$((N+1)); case $2 in *"$3"*) F=$((F+1)); echo "FAIL $1: did not want [$3] in:"; printf '%s\n' "$2" | sed 's/^/     /' ;; *) echo "ok   $1" ;; esac; }
+s() { t=$1; shift; ./dr set g "$t" "$@" 2>&1; }
+c() { ./dr check g 2>&1; }
+
+has "the fields of the tools are valid JSON" "$(python3 "$R/tools/directortest/props.py" "$R/src/studio/director/tool.c" 2>&1)" "4 valid"
+has "no project" "$(./dr show g 2>&1)" "next: GameProject(op=\"new\""
+has "new" "$(./dr new g '{"title":"A Volta","language":"pt"}' 2>&1)" "next: create the main place"
+has "place" "$(s place '{"name":"Centro","kind":"city"}')" "next: create who the user plays"
+has "place inside" "$(s place '{"name":"Casa da Maria","kind":"house","in":"Centro"}')" "created place casa_da_maria"
+has "first character is the player" "$(s character '{"name":"João","look":"homem de 35 anos"}')" "role player"
+has "one player only" "$(s character '{"name":"Ana","role":"player"}')" "joao is already the player"
+s character '{"name":"Maria","place":"Casa da Maria"}' >/dev/null; s character '{"name":"Capanga","role":"enemy"}' >/dev/null; s vehicle '{"name":"Picape"}' >/dev/null; s item '{"name":"Carta"}' >/dev/null
+has "wrong role lists them" "$(s character '{"name":"X","role":"boss"}')" "player friend enemy civil"
+has "wrong key lists them" "$(s item '{"name":"X","colour":"red"}')" "has no \"colour\""
+has "nothing saved after an error" "$(./dr show g x 2>&1)" "there is nothing named"
+has "no such step" "$(s mission '{"title":"M","steps":[{"do":"fly","to":"Maria"}]}')" "do=\"fly\" does not exist"
+has "step without its target" "$(s mission '{"title":"M","steps":[{"do":"deliver","to":"Maria"}]}')" "needs item"
+has "name used twice" "$(s item '{"name":"Maria"}')" "already the name of a character"
+has "mission" "$(s mission '{"title":"A carta","steps":[{"do":"go","to":"Casa da Maria"},{"do":"talk","to":"Maria","say":["Maria: Oi.","player: Oi: cade ele?"]},{"do":"get","item":"Carta"}]}')" "created mission a_carta"
+has "steps as text, one step, other words" "$(s mission '{"title":"A fuga","steps":"[{\"do\":\"flee\",\"target\":\"capanga\"}]"}')" "after a_carta"
+has "choice" "$(s mission '{"title":"Escolha","steps":[{"do":"choose","ask":"?","options":[{"text":"Sim","flag":"sim"},{"text":"Não","flag":"nao"}]}]}')" "created"
+s mission '{"title":"Fim um","if":"sim","steps":[{"do":"drive","vehicle":"Picape","to":"Maria"}]}' >/dev/null; s mission '{"title":"Fim dois","if":"nao","after":"Escolha","steps":[{"do":"survive","seconds":5,"who":"Capanga"}]}' >/dev/null
+has "check ok" "$(c)" "project check: ok"
+has "reference that does not exist" "$(s mission '{"title":"Ruim","steps":[{"do":"talk","to":"Mara"}]}')" "did you mean \"maria\"?"
+has "check fails" "$(c)" "project check: FAILED"
+has "remove" "$(./dr remove g ruim 2>&1)" "removed mission ruim"; has "ok again" "$(c)" "project check: ok"
+s mission '{"id":"a_carta","after":["fim_um"]}' >/dev/null; has "cycle" "$(c)" "in a circle"; s mission '{"id":"a_carta","after":""}' >/dev/null; has "cycle undone" "$(c)" "project check: ok"
+s mission '{"title":"Nunca","if":"talvez","steps":[{"do":"go","to":"Centro"}]}' >/dev/null; has "unreachable" "$(c)" "mission nunca"; ./dr remove g nunca >/dev/null
+s mission '{"title":"Tarde","after":["fim_um","fim_dois"],"steps":[{"do":"go","to":"Centro"}]}' >/dev/null; has "needs both sides of a choice" "$(c)" "mission tarde"; s mission '{"id":"tarde","any":true}' >/dev/null; has "any side" "$(c)" "project check: ok"
+o=$(./dr build g --no-test 2>&1); has "build" "$o" "project build: ok"; has "stand-ins are named" "$o" "stand-ins"
+echo "# meu" > g/godot/scripts/extra.gd; echo "# velho" > g/godot/scripts/main.gd; ./dr build g --no-test >/dev/null 2>&1
+has "extra.gd is kept" "$(cat g/godot/scripts/extra.gd)" "# meu"; hasnt "main.gd is written again" "$(cat g/godot/scripts/main.gd)" "# velho"
+has "game.json is valid" "$(python3 -c 'import json;g=json.load(open("g/godot/data/game.json"));print(len(g["missions"]))')" "6"
+s place '{"id":"casa_da_maria","fivem_at":[1700,3300,41]}' >/dev/null; o=$(./dr fivem g 2>&1); has "fivem" "$o" "project fivem: ok"; has "fivem says what is not converted" "$o" "no FiveM version yet"
+if command -v texlua >/dev/null; then for i in 1 2; do has "fivem story played, option $i" "$(texlua "$R/tools/directortest/fivem_mock.lua" g/fivem/a_volta_story $i 2>&1 | tail -1)" "story over after 5 missions"; done; else echo "skip fivem story: no texlua"; fi
+printf '{"title": ' > g/design/missions/quebrada.json; has "damaged file is named" "$(c)" "quebrada.json"
+
+# o projeto que anda sozinho, com um katana de mentira que "baixa" a cidade
+python3 - <<'P'
+import json,struct
+v=[(-90,0,-90),(90,0,-90),(90,0,90),(-90,0,90)]; b=b''.join(struct.pack('<3f',*p) for p in v)+struct.pack('<6H',0,2,1,0,3,2)
+j={"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"name":"root","children":[1],"extras":{"world":{"spawn":[0,0,0],"colliders":[],"spots":{"Praca Sete":[20,0,20]}}}},{"mesh":0,"extras":{"solid":True}}],
+ "materials":[{"name":"asphalt"}],"meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1,"material":0}]}],"buffers":[{"byteLength":len(b)}],"bufferViews":[{"buffer":0,"byteLength":48},{"buffer":0,"byteOffset":48,"byteLength":12}],
+ "accessors":[{"bufferView":0,"componentType":5126,"count":4,"type":"VEC3","min":[-90,0,-90],"max":[90,0,90]},{"bufferView":1,"componentType":5123,"count":6,"type":"SCALAR"}]}
+t=json.dumps(j).encode(); t+=b' '*(-len(t)%4); open('city.glb','wb').write(struct.pack('<4sII',b'glTF',2,28+len(t)+len(b))+struct.pack('<I4s',len(t),b'JSON')+t+struct.pack('<I4s',len(b),b'BIN\0')+b)
+P
+cat > fake <<'P'
+#!/bin/sh
+D=$(dirname "$0"); echo "$*" >> "$D/calls"
+case "$2 $3" in
+"city find") [ -f "$D/offline" ] && { echo "error: no internet"; exit 1; }; case $4 in Belo*) echo '{"name":"Belo Horizonte","center":[-19.92,-43.94],"size":[22000,0,30000],"areas":[{"name":"Centro","center":[-19.919,-43.938]},{"name":"Savassi","center":[-19.938,-43.934]}]}' ;; *) echo "error: no such place"; exit 1 ;; esac ;;
+"city make") echo "downloading the map"; [ -f "$D/offline" ] && { echo "error: the photos did not download: no internet"; exit 1; }; sleep 2; echo "modelling 40 buildings"; sleep 1; cp "$D/city.glb" "$4"; echo "Map: (c) OpenStreetMap contributors" > "${4%.glb}-credits.txt"; : > "${4%.glb}-1.png"; cp "${5#@}" "$D/asked.json"; echo "city 180 x 180 m, 40 buildings" ;;
+"generate person") echo "error: the person was not made (install Blender with the MPFB extension)"; exit 1 ;;
+"vehicle "*) echo "error: broken"; exit 1 ;;
+esac
+[ "$1 $2" = "game check" ] && echo "played"
+exit 0
+P
+chmod +x fake; export KATANA_BIN="$T/fake" KATANA_PROJECT_WAIT=1.5; go() { ./dr continue bh "$@" 2>&1; }
+end() { i=0; while o=$(go); case $o in "working,"*) i=$((i+1)); [ $i -lt 40 ] ;; *) false ;; esac; do :; done; }
+has "a city that does not exist" "$(./dr new x '{"city":"Xanadu"}' 2>&1)" "did not find"
+o=$(./dr new bh '{"city":"Belo Horizonte, MG","language":"pt"}' 2>&1); has "big city: asks the neighbourhood" "$o" "Centro, Savassi"; has "asks and stops" "$o" "ask the user now"
+has "asks again while not answered" "$(go)" "Which one?"; has "title from the city" "$(cat bh/design/project.json)" '"title": "Belo Horizonte"'
+o=$(go '{"area":"savassi"}'); has "starts in the background" "$o" "working, step 1 of"; has "progress of the map" "$o" "downloading the map"; end
+has "report" "$o" "project build: ok"; has "person stays a stand-in" "$o" "character protagonista: stays a stand-in"; has "asks for the story" "$o" "ask what the story is"
+has "credits go with the game" "$(cat bh/godot/data/credits.txt)" "OpenStreetMap"; has "pictures are offered" "$o" "savassi-1.png"; has "request of the city" "$(cat asked.json)" '"place": "Savassi, Belo Horizonte, MG"'; has "center of the neighbourhood" "$(tr -d ' \n' < asked.json)" "[-19.938,-43.934]"
+has "nothing to do" "$(go)" "nothing to do"; has "city made once" "$(grep -c 'city make' calls)" "1"
+./dr set bh character '{"name":"Rita"}' >/dev/null 2>&1; ./dr set bh mission '{"title":"Encontro","steps":[{"do":"talk","to":"Rita"},{"do":"go","to":"Praca Sete"}]}' >/dev/null 2>&1
+hasnt "the starter mission leaves" "$(./dr show bh 2>&1)" "primeiros_passos"; end; has "goes on after a change" "$o" "project build: ok"; has "city was not made again" "$(grep -c 'city make' calls)" "1"
+touch offline; cp bh/assets/savassi/savassi.glb kept.glb; ./dr set bh place '{"id":"savassi","size":[300,0,300]}' >/dev/null 2>&1; end; has "offline is said" "$o" "the photos did not download"; has "offline keeps the city there was" "$(cmp kept.glb bh/assets/savassi/savassi.glb && echo same)" "same"; has "offline: next" "$o" "tell the user"; rm offline; end; has "goes on when the network is back" "$o" "project build: ok"
+go >/dev/null; ./dr set bh place '{"id":"savassi","size":[400,0,300]}' >/dev/null 2>&1; o=$(go); has "another run" "$o" "working"; W=$(fuser "$T/bh/work/lock" 2>/dev/null); for w in $W; do kill -9 "$w"; done; sleep 4; has "a dead worker is told" "$(go)" "goes on from where it stopped"; end; has "and resumes" "$o" "project build: ok"
+echo "$((N-F)) of $N"; [ $F = 0 ]

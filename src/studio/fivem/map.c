@@ -88,18 +88,18 @@ static void fvm_ent(FvmRec *r, const FvmEnt *e) {      /* 5: sem versao para lon
 static size_t fvm_ytyp(const FvmTypes *t, const char *path, char *err, size_t cap) {
     FvmOut *o = calloc(1, sizeof *o); FvmRec root = fvm_rec("CMapTypes"); uint32_t *p = calloc((size_t)(t->na + t->ne) + 2, 4); uint8_t *rm = calloc((size_t)t->nr + 1, 112), *pm = calloc((size_t)t->np + 1, 64); if (!o || !p || !rm || !pm) abort(); fvm_put(o, &root);      /* a raiz tem de ser o primeiro bloco */
     for (int i = 0; i < t->na; i++) { FvmRec a = fvm_rec("CBaseArchetypeDef"); fvm_arch(&a, &t->a[i]); p[i] = fvm_put(o, &a); }
-    FvmRec m = fvm_rec("CMloArchetypeDef"); fvm_arch(&m, &t->mlo);
+    FvmRec m = fvm_rec("CMloArchetypeDef"); fvm_arch(&m, &t->mlo);      /* sem interior (has = 0) so as descricoes */
     uint32_t *ep = p + t->na + 1; for (int i = 0; i < t->ne; i++) { FvmRec e = fvm_rec("CEntityDef"); fvm_ent(&e, &t->e[i]); ep[i] = fvm_put(o, &e); } fvm_ptrs(o, &m, "entities", ep, t->ne);
     for (int i = 0; i < t->nr; i++) {
         const FvmRoom *q = &t->r[i]; FvmRec r = fvm_rec("CMloRoomDef"); fvm_list(&r, "name", fvm_add(o, FVM_CHARS, q->name, strlen(q->name) + 1, 0), (int)strlen(q->name)); fvm_v(&r, "bbMin", q->lo, 3); fvm_v(&r, "bbMax", q->hi, 3); fvm_f(&r, "blend", 1); fvm_u(&r, "flags", q->flags); fvm_u(&r, "portalCount", (uint32_t)q->portals); fvm_u(&r, "floorId", (uint32_t)q->floor); fvm_u(&r, "exteriorVisibiltyDepth", 0xFFFFFFFFu); fvm_uints(o, &r, "attachedObjects", q->at, q->nat); memcpy(rm + 112 * i, r.b, 112);
     }
-    fvm_list(&m, "rooms", fvm_add(o, fvm_hash("CMloRoomDef"), rm, 112 * (size_t)t->nr, 1), t->nr);
+    if (t->nr) fvm_list(&m, "rooms", fvm_add(o, fvm_hash("CMloRoomDef"), rm, 112 * (size_t)t->nr, 1), t->nr);
     for (int i = 0; i < t->np; i++) {
         const FvmPortal *q = &t->p[i]; FvmRec r = fvm_rec("CMloPortalDef"); uint8_t c[64] = {0}; for (int k = 0; k < 12; k++) { uint32_t u; memcpy(&u, &q->c[k / 3][k % 3], 4); fvm_le(c + 16 * (k / 3) + 4 * (k % 3), u); }
         fvm_u(&r, "roomFrom", (uint32_t)q->from); fvm_u(&r, "roomTo", (uint32_t)q->to); fvm_u(&r, "flags", q->flags); fvm_list(&r, "corners", fvm_add(o, FVM_VEC, c, 64, 1), 4); fvm_uints(o, &r, "attachedObjects", q->at, q->nat); memcpy(pm + 64 * i, r.b, 64);
     }
     if (t->np) fvm_list(&m, "portals", fvm_add(o, fvm_hash("CMloPortalDef"), pm, 64 * (size_t)t->np, 1), t->np);
-    p[t->na] = fvm_put(o, &m); fvm_ptrs(o, &root, "archetypes", p, t->na + 1); fvm_u(&root, "name", t->name); memcpy(o->b[0].d.p, root.b, (size_t)root.s->size);
+    if (t->has) p[t->na] = fvm_put(o, &m); fvm_ptrs(o, &root, "archetypes", p, t->na + (t->has != 0)); fvm_u(&root, "name", t->name); memcpy(o->b[0].d.p, root.b, (size_t)root.s->size);
     const size_t n = fvm_save(o, "CMapTypes CBaseArchetypeDef CMloArchetypeDef CMloRoomDef CMloPortalDef CMloEntitySet CMloTimeCycleModifier CEntityDef", path, err, cap); free(o); free(p); free(rm); free(pm); return n;
 }
 static size_t fvm_ymap(const FvmMap *m, const char *path, char *err, size_t cap) {
@@ -113,14 +113,14 @@ static void fvm_pu16(StB *b, unsigned v) { const uint8_t c[2] = {(uint8_t)(v >> 
 static void fvm_pu32(StB *b, uint32_t v) { fvm_pu16(b, v >> 16); fvm_pu16(b, v & 0xFFFF); }
 static void fvm_plist(StB *b, uint32_t ptr, int n) { fvm_pu32(b, n ? ptr : 0); fvm_pu32(b, 0); fvm_pu16(b, (unsigned)n); fvm_pu16(b, (unsigned)n); fvm_pu32(b, 0); }
 static void fvm_pfield(StB *b, uint32_t name, int type, int sub, int off, uint32_t ref) { const uint8_t t[2] = {(uint8_t)type, (uint8_t)sub}; fvm_pu32(b, name); sb_add(b, t, 2); fvm_pu16(b, (unsigned)off); fvm_pu32(b, ref); }
-static int fvm_ymf(const char *const *map, const int *inside, int nm, const char *types, const char *mlo, const char *path) {
-    enum { STR = 11, STRUCT = 12, LIST = 13, ENUM = 14, FLAGS = 15 }; const uint32_t AI = 0x100; StB hs = {0}, dep = {0}, in = {0}, root = {0};
-    for (int i = 0; i < nm; i++) { fvm_pu32(&dep, fr_hash(map[i])); fvm_pu32(&dep, inside[i] ? 1 : 0); fvm_plist(&dep, 4u | (uint32_t)hs.n << 12, 1); fvm_pu32(&hs, fr_hash(types)); }
-    fvm_pu32(&in, fr_hash(mlo)); fvm_pu32(&in, 0); fvm_plist(&in, 4u | (uint32_t)hs.n << 12, 1); fvm_pu32(&hs, fr_hash(mlo));
-    for (int i = 0; i < 3; i++) fvm_plist(&root, 0, 0); fvm_plist(&root, 2, nm); fvm_plist(&root, 0, 0); fvm_plist(&root, 3, 1);
-    StB o = {0}; const StB *B[4] = {&root, &dep, &in, &hs}; const uint32_t N[4] = {fvm_hash("CPackFileMetaData"), fvm_hash("CImapDependencies"), fvm_hash("CInteriorBoundsFiles"), 6}; uint32_t at = 16; size_t tot = 16; for (int i = 0; i < 4; i++) tot += B[i]->n;
-    sb_s(&o, "PSIN"); fvm_pu32(&o, (uint32_t)tot); fvm_pu32(&o, 0); fvm_pu32(&o, 0); for (int i = 0; i < 4; i++) sb_add(&o, B[i]->p, B[i]->n);
-    sb_s(&o, "PMAP"); fvm_pu32(&o, 16 + 16 * 4); fvm_pu32(&o, 1); fvm_pu16(&o, 4); fvm_pu16(&o, 0x7070); for (int i = 0; i < 4; i++) { fvm_pu32(&o, N[i]); fvm_pu32(&o, at); fvm_pu32(&o, 0); fvm_pu32(&o, (uint32_t)B[i]->n); at += (uint32_t)B[i]->n; }
+static int fvm_ymf(const char *const *map, const int *inside, int nm, const char *const *types, int nt, const char *mlo, const char *path) {      /* types: nt por mapa; mlo NULL: nenhum interior */
+    enum { STR = 11, STRUCT = 12, LIST = 13, ENUM = 14, FLAGS = 15 }; const uint32_t AI = 0x100; StB hs = {0}, dep = {0}, in = {0}, root = {0}; const uint32_t hb = mlo ? 4 : 3;
+    for (int i = 0; i < nm; i++) { fvm_pu32(&dep, fr_hash(map[i])); fvm_pu32(&dep, inside[i] ? 1 : 0); fvm_plist(&dep, hb | (uint32_t)hs.n << 12, nt); for (int k = 0; k < nt; k++) fvm_pu32(&hs, fr_hash(types[i * nt + k])); }
+    if (mlo) { fvm_pu32(&in, fr_hash(mlo)); fvm_pu32(&in, 0); fvm_plist(&in, hb | (uint32_t)hs.n << 12, 1); fvm_pu32(&hs, fr_hash(mlo)); }
+    for (int i = 0; i < 3; i++) fvm_plist(&root, 0, 0); fvm_plist(&root, 2, nm); fvm_plist(&root, 0, 0); fvm_plist(&root, mlo ? 3 : 0, mlo ? 1 : 0);
+    StB o = {0}; const int nb = mlo ? 4 : 3; const StB *B[4] = {&root, &dep, mlo ? &in : &hs, &hs}; const uint32_t N[4] = {fvm_hash("CPackFileMetaData"), fvm_hash("CImapDependencies"), fvm_hash("CInteriorBoundsFiles"), 6}, BN[4] = {N[0], N[1], mlo ? N[2] : N[3], N[3]}; uint32_t at = 16; size_t tot = 16; for (int i = 0; i < nb; i++) tot += B[i]->n;
+    sb_s(&o, "PSIN"); fvm_pu32(&o, (uint32_t)tot); fvm_pu32(&o, 0); fvm_pu32(&o, 0); for (int i = 0; i < nb; i++) sb_add(&o, B[i]->p, B[i]->n);
+    sb_s(&o, "PMAP"); fvm_pu32(&o, 16 + 16 * (uint32_t)nb); fvm_pu32(&o, 1); fvm_pu16(&o, (unsigned)nb); fvm_pu16(&o, 0x7070); for (int i = 0; i < nb; i++) { fvm_pu32(&o, BN[i]); fvm_pu32(&o, at); fvm_pu32(&o, 0); fvm_pu32(&o, (uint32_t)B[i]->n); at += (uint32_t)B[i]->n; }
     StB s[4] = {{0}}; const uint32_t SN[4] = {N[0], N[1], N[2], fvm_hash("manifestFlags")};
     static const struct { const char *item, *list; } R[6] = {{"CMapDataGroup", "MapDataGroups"}, {"CHDTxdAssetBinding", "HDTxdBindingArray"}, {"CImapDependency", "imapDependencies"}, {"CImapDependencies", "imapDependencies_2"}, {"CItypDependencies", "itypDependencies_2"}, {"CInteriorBoundsFiles", "Interiors"}};
     fvm_pu32(&s[0], 12); fvm_pu32(&s[0], 96); fvm_pu32(&s[0], 0); for (int i = 0; i < 6; i++) { fvm_pfield(&s[0], AI, STRUCT, 0, 0, fvm_hash(R[i].item)); fvm_pfield(&s[0], fvm_hash(R[i].list), LIST, 0, 16 * i, 2 * (uint32_t)i); }
@@ -174,14 +174,15 @@ static int fvm_rmap(const char *path, const char *what, FvmMap *t, FvSay *s) {
     fvm_close(&m, what, s); fv_say(s, 0, "%s read back: %d objects placed", what, t->ne); return 1;
 }
 /* do .ymf: os pares (mapa, tipos) e (interior, colisao). Segue os blocos pelo nome, como o jogo */
-typedef struct { uint32_t map[8], types[8], in[8], ybn[8]; int flags[8], nm, ni; } FvmManifest;
+#define FVM_MAPS 1024
+typedef struct { uint32_t map[FVM_MAPS], types[FVM_MAPS][4], in[8], ybn[8]; int flags[FVM_MAPS], nt[FVM_MAPS], nm, ni; } FvmManifest;
 static uint32_t fvm_pg(const uint8_t *p) { return (uint32_t)p[0] << 24 | (uint32_t)p[1] << 16 | (uint32_t)p[2] << 8 | p[3]; }
 static int fvm_rmf(const char *path, const char *what, FvmManifest *o, FvSay *s) {
     size_t n; memset(o, 0, sizeof *o); uint8_t *f = (uint8_t *)stu_slurp(path, &n); if (!f) return 0; size_t at = 0, map = 0, ml = 0; int bad = n < 32 || memcmp(f, "PSIN", 4); while (!bad && at + 8 <= n) { const size_t l = fvm_pg(f + at + 4); if (l < 8 || l > n - at) { bad = 1; break; } if (!memcmp(f + at, "PMAP", 4)) { map = at; ml = l; } at += l; }
     const int nb = !bad && map && ml >= 16 ? f[map + 12] << 8 | f[map + 13] : 0; bad |= !nb || 16 + 16 * (size_t)nb > ml;
 #define FP_LIST(P_, EACH_, N_, Q_) do { const uint32_t v_ = fvm_pg(P_); (N_) = (P_)[8] << 8 | (P_)[9]; (Q_) = NULL; if (N_) { const int b_ = (int)(v_ & 0xFFF) - 1; const uint8_t *e_ = b_ >= 0 && b_ < nb ? f + map + 16 + 16 * b_ : NULL; const size_t o_ = v_ >> 12; if (e_ && (size_t)fvm_pg(e_ + 4) + fvm_pg(e_ + 12) <= n && o_ + (size_t)(EACH_) * (size_t)(N_) <= fvm_pg(e_ + 12)) (Q_) = f + fvm_pg(e_ + 4) + o_; else { bad = 1; (N_) = 0; } } } while (0)
     if (!bad) { const int rb = (int)fvm_pg(f + map + 8) - 1; const uint8_t *e = rb >= 0 && rb < nb ? f + map + 16 + 16 * rb : NULL, *r = e && fvm_pg(e) == fvm_hash("CPackFileMetaData") && fvm_pg(e + 12) >= 96 && (size_t)fvm_pg(e + 4) + 96 <= n ? f + fvm_pg(e + 4) : NULL, *q, *h; int k, c; bad = !r;
-        if (r) { FP_LIST(r + 48, 24, k, q); for (int i = 0; i < k && i < 8; i++) { o->map[o->nm] = fvm_pg(q + 24 * i); o->flags[o->nm] = (int)fvm_pg(q + 24 * i + 4); FP_LIST(q + 24 * i + 8, 4, c, h); o->types[o->nm++] = c ? fvm_pg(h) : 0; } FP_LIST(r + 80, 24, k, q); for (int i = 0; i < k && i < 8; i++) { o->in[o->ni] = fvm_pg(q + 24 * i); FP_LIST(q + 24 * i + 8, 4, c, h); o->ybn[o->ni++] = c ? fvm_pg(h) : 0; } } }
+        if (r) { FP_LIST(r + 48, 24, k, q); for (int i = 0; i < k && i < FVM_MAPS; i++) { o->map[o->nm] = fvm_pg(q + 24 * i); o->flags[o->nm] = (int)fvm_pg(q + 24 * i + 4); FP_LIST(q + 24 * i + 8, 4, c, h); for (int j = 0; j < c && j < 4; j++) o->types[o->nm][o->nt[o->nm]++] = fvm_pg(h + 4 * j); o->nm++; } FP_LIST(r + 80, 24, k, q); for (int i = 0; i < k && i < 8; i++) { o->in[o->ni] = fvm_pg(q + 24 * i); FP_LIST(q + 24 * i + 8, 4, c, h); o->ybn[o->ni++] = c ? fvm_pg(h) : 0; } } }
 #undef FP_LIST
     free(f); if (bad) fv_say(s, 2, "%s is damaged", what); else fv_say(s, 0, "%s read back: %d maps, %d interiors with collision", what, o->nm, o->ni); return !bad;
 }

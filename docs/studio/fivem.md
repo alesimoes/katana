@@ -1,14 +1,15 @@
 # Studio: a model becomes a FiveM resource
 
-**State on 2026-12-28: `katana studio fivem make` writes the whole resource for vehicles, props, interiors ([fivem-interior.md](fivem-interior.md)), people and clothes ([fivem-ped.md](fivem-ped.md)), game files included, in C and with no external program
+**State on 2026-12-28: `katana studio fivem make` writes the whole resource for vehicles, props, interiors ([fivem-interior.md](fivem-interior.md)), open-world maps, people and clothes ([fivem-ped.md](fivem-ped.md)), game files included, in C and with no external program
 (`src/studio/fivem/`, module `studio_fivem`). No file made here has been loaded in the game: there is no GTA V on this machine. No language model has used the tool.
 The layout was compared field by field with one public vehicle made by others (two `.yft`, one `.ytd`), read locally and not kept here.**
 
 ```
 StudioFivem(file="truck.glb", name="wedge", out="resources/wedge")
-katana studio fivem make <model.glb> -o <folder> --name N [--kind vehicle|prop|interior|ped|clothes] [--at x,y,z,heading] [--label "..."] [--mass kg] [--class VC_OFF_ROAD] [--audio raiden] [--petrol] [--color N] [--liveries N]
+katana studio fivem make <model.glb> -o <folder> --name N [--kind vehicle|prop|interior|map|ped|clothes] [--at x,y,z,heading] [--label "..."] [--mass kg] [--class VC_OFF_ROAD] [--audio raiden] [--petrol] [--color N] [--liveries N]
+katana studio fivem make <city.glb> -o <folder> --name N --kind map --at x,y,z[,heading] [--block 128] [--tris 150000] [--objects 200] [--tex 1024] [--far 1500]
 katana studio fivem check <model.glb | resource folder | .yft .ydr .ydd .ytd .ymt .ybn>
-katana studio fivem open <.yft | .ydr | .ydd | folder of an interior, ped or clothes> -o <file.glb>
+katana studio fivem open <.yft | .ydr | .ydd | folder of an interior, map, ped or clothes> -o <file.glb>
 ```
 
 ## What goes in
@@ -34,6 +35,24 @@ Without them the shader comes from the name and the kind of the material. A mate
 | `fxmanifest.lua`, `data/*.meta`, `names.lua` | vehicle |
 | `fxmanifest.lua`, `props.lua` (prop) | the archetype registered by script (`RegisterArchetypes`), so there is no `.ytyp`; `/N` in the chat puts one in front of the player |
 
+## Open-world map (`--kind map`)
+
+A large `.glb` (a district, a street, a farm; StudioWorld `city` or `farm`, or an imported town with separate nodes) becomes a map resource. `--at` is where the origin of the `.glb` goes in the world;
+pick a free place, away from the city of the game.
+
+| Part | How |
+|---|---|
+| Blocks | a grid of `--block` metres; a block above `--tris` splits in four, down to about 32 to 64 m. Triangles go to the block of their centre; edges longer than 32 m are halved first, so no crack appears |
+| Repeated objects | a mesh placed 3 times or more, only turned and scaled, is one model in `stream/N_p*.ydr` placed many times. Over `--objects` in a block, the lightest ones are merged into the block mesh |
+| Distance | each block has a near `.ymap` and a far one (`N_bXXX_lod`): a mesh joined on a grid to about 1/20 of the triangle budget, with 64 px textures. Near objects are its children; objects under 6 m just fade out. There is no SLOD level |
+| Textures | shared `N_t*.ytd` of at most 12 MB of pixels (limit of a file: 16 MB), one `N_lod.ytd` for the far level; largest side `--tex`. A drawable uses one dictionary |
+| Collision | `N_bXXX.ybn` per block, in world coordinates: `extras.world.colliders` and nodes marked `solid` when there are colliders; else every mesh except glass, water and leaves |
+| Index | `N_bXXX.ytyp`, `N_p.ytyp`, `_manifest.ymf`, `fxmanifest.lua`, `map.lua` (`/N` in the chat goes there) |
+
+`check <folder>` reads everything back: maps and their parents, models and boxes, texture dictionaries and their size, collision, manifest. `make` also compares the surface and the corners of the near level
+with the `.glb`. Only the game can confirm: the link between the near and far maps (`parentIndex`, `childLodDist`, `contentFlags`, map `flags`), that a new `.ybn` streams from its own bounds
+(and the `physicsDictionaries` of the map), the draw distances and the popping between levels. Not made: car paths, pedestrian navigation (`.ynd`, `.ynv`), occlusion, water, lights of the streets at night.
+
 ## Code
 
 | File | Part |
@@ -43,6 +62,7 @@ Without them the shader comes from the name and the kind of the material. A mate
 | `src.c`, `shade.c` | geometry, bones and materials of the `.glb`; table of shaders and their parameters |
 | `drw.c`, `bnd.c`, `frag.c` | drawable and skeleton; collision; the whole `.yft` and `.ydr` |
 | `read.c` | reader and checker, and the way back to `.glb` |
+| `district.c` | open-world map: blocks, far level, shared dictionaries, check |
 | `map.c`, `mlo.c` | `.ytyp`, `.ymap` and `.ymf`, written and read; a building cut into rooms, portals, doors and collision |
 | `bones.c`, `skin.c`, `ymt.c`, `ped.c` | the person of the game: bones, models with skin, list of parts, `.ydd`, clothes |
 | `check.c`, `meta.c`, `cmd.c`, `tool.c` | model limits; texts; command; tool |
@@ -74,4 +94,4 @@ The layout of the files was learned from public documentation and open projects;
 ## Other kinds
 
 People, clothes, armour and things held in the hand: [fivem-ped.md](fivem-ped.md). Buildings: [fivem-interior.md](fivem-interior.md). A weapon that shoots is not made (`--kind weapon` says why).
-Loose `.ybn` files are read; one is written only for an interior.
+Loose `.ybn` files are read; one is written only for an interior or a map.

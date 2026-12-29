@@ -21,7 +21,7 @@ Joints the game does not have (twist, hair, skirt) give their weight to the near
 |---|---|
 | `stream/N.ydd` | one model per component: the names of materials and meshes say which (`hair`, `jeans`, `shoes`, `tee`...), the bones say the rest; skin is cut into head and arms/torso. The head carries the skeleton |
 | `stream/N.yft` | the 98-bone skeleton of a common person, with the proportions of the model. No physical body |
-| `stream/N.ytd` | textures: color up to 2048, relief and shine up to 1024 |
+| `stream/N.ytd` | textures: color up to 2048, relief and shine up to 1024; when the file would pass 16 MB of video memory, the heaviest are halved, relief and shine first and the face last |
 | `stream/N.ymt` | which components and textures exist |
 | `peds.meta`, `client.lua`, `fxmanifest.lua` | `/N` turns the player into the person, `/N_npc` puts one in front |
 
@@ -74,7 +74,7 @@ rest position against its inverse, skeleton in the head and the same number of b
 
 The test (`tools/tooltest/fivem.sh`) makes a person of boxes and reads the result with a second reader written apart.
 
-Two finished characters also went through (2026-12-28). One of ours became a person of 5 components, 33,850 triangles and 98 bones (52 tied to its own joints); it was resized by 1.157, and its textures take 21 MB, above the 16 MB the server advises, so the command warns. A character with Unreal joint names became a person too.
+Two finished characters also went through (2026-12-28). One of ours became a person of 5 components, 33,850 triangles and 98 bones (52 tied to its own joints); it was resized by 1.157, and its textures were reduced on their own from 19.3 to 14.3 MB (15 MB as a file, under the 16 MB the server advises). A character with Unreal joint names became a person too.
 Top, leggings and shoes of the first became clothes for both bodies: size x 1.093, shoulders x 1.339. Opened back and looked at, the person is whole; the clothes keep their shape, but the top is visibly widened at the shoulders, which is only right if the estimated body is.
 None of this was seen in the game.
 

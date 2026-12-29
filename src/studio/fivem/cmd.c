@@ -1,13 +1,15 @@
 /* ---------- studio/fivem/cmd.c: katana studio fivem ---------- */
 static const char FV_HELP[] =
 "katana studio fivem: a model becomes a FiveM resource (docs/studio/fivem.md)\n"
-"  make <model.glb> -o <folder> --name N [--kind vehicle|prop|interior|ped|clothes]   the whole resource: game files, manifest, metas, checks\n"
+"  make <model.glb> -o <folder> --name N [--kind vehicle|prop|interior|map|ped|clothes]   the whole resource: game files, manifest, metas, checks\n"
 "      --label \"Name in the game\"\n"
 "      vehicle: --mass kg  --class VC_OFF_ROAD  --audio raiden  --petrol  --color N  --liveries N\n"
 "      interior: a building of StudioWorld (house, shop, apartments, barn) with rooms, portals and doors; --at x,y,z,heading  where it stands\n"
+"      map: a large open-world .glb (streets, farm) split in blocks with far levels; --at x,y,z[,heading] where its origin goes\n"
+"          --block m (128)  --tris per block (150000)  --objects per block (200)  --tex largest texture side (1024)  --far m (1500)\n"
 "      beside the model: <model>_lod1.glb to _lod4.glb (distance), <model>_col.glb (collision), <model>_sign_1.png (livery over the paint)\n"
 "  check <model.glb | resource folder | .yft .ydr .ydd .ytd .ymt .ybn>   limits, bones, direction; the game files are opened and followed to the end\n"
-"  open <.yft | .ydr | .ydd | folder of an interior, ped or clothes> -o <file.glb>   game files back to a model, to look at it\n"
+"  open <.yft | .ydr | .ydd | folder of an interior, map, ped or clothes> -o <file.glb>   game files back to a model, to look at it\n"
 "      ped: a person with skin and bones becomes a new model; --sex m|f\n"
 "      clothes: pieces for the freemode person, from a dressed person or a garment with skin; --slot auto|jbib|lowr|feet|task|p_head...  --sex m|f|both\n"
 "               --only names  --bone SKEL_Spine3 (hard piece without skin)  --fit joints.json|body.glb  --two-sided; colors: <model>_b.png, <model>_jbib_b.png\n"
@@ -45,13 +47,16 @@ static int fv_stream(const char *dir, const char *name, int prop, const long *wa
     }
     free(nm); return have;
 }
-static int fv_folder(const char *dir, const char *out) {      /* check de um recurso pronto: o nome do modelo sai do vehicles.meta, ou do manifesto quando e objeto. out: o interior remontado num .glb */
-    char ty[200]; if (fv_inside(dir, ty, sizeof ty)) {
+static int fv_folder(const char *dir, const char *out) {      /* check de um recurso pronto: o nome do modelo sai do vehicles.meta, ou do manifesto quando e objeto. out: o interior ou o mapa remontado num .glb */
+    char ty[200]; { size_t n; char *m = stu_slurp(stu_path(dir, "fxmanifest.lua"), &n); const int map = m && strstr(m, "\nkatana_map 'yes'"); free(m); if (map) {
+        FvSay z = {{0}, 0, 0}; FiGot all; FvTexs t = {0}; memset(&all, 0, sizeof all); fvc_check(dir, out ? &all : NULL, out ? &t : NULL, NULL, NULL, NULL, &z); if (out) { if (all.nm && fi_glb(out, &all, &t)) fv_say(&z, 0, "written: %s", out); else fv_say(&z, 2, "%s cannot be written", out); }
+        ft_free(&t); fi_drop(&all); return fv_end(&z, out ? NULL : z.bad ? "make the resource again with katana studio fivem make --kind map" : "copy the folder to the server's resources and add `ensure <folder>` to server.cfg"); } }
+    if (fv_inside(dir, ty, sizeof ty)) {
         FvSay z = {{0}, 0, 0}; FiGot all; FvTexs t = {0}; memset(&all, 0, sizeof all); fvi_check(dir, ty, NULL, out ? &all : NULL, out ? &t : NULL, &z); if (out) { if (all.nm && fi_glb(out, &all, &t)) fv_say(&z, 0, "written: %s", out); else fv_say(&z, 2, "%s cannot be written", out); }
         ft_free(&t); fi_drop(&all); return fv_end(&z, out ? NULL : z.bad ? "make the resource again with katana studio fivem make" : "copy the folder to the server's resources and add `ensure <folder>` to server.cfg");
     }
     { FvSay z = {{0}, 0, 0}; FiGot all; FvTexs t = {0}; memset(&all, 0, sizeof all); const int k = pd_folder(dir, out ? &all : NULL, out ? &t : NULL, &z); if (k >= 0) { if (out) { if (all.nm && fi_glb(out, &all, &t)) fv_say(&z, 0, "written: %s", out); else fv_say(&z, 2, "%s cannot be written", out); } ft_free(&t); fi_drop(&all); return fv_end(&z, out ? NULL : z.bad ? "make the resource again with katana studio fivem make" : "copy the folder to the server's resources and add `ensure <folder>` to server.cfg"); } }
-    if (out) { fprintf(stderr, "error: open takes a .yft, .ydr or .ydd, or the folder of an interior, a person or clothes\n"); return 2; }
+    if (out) { fprintf(stderr, "error: open takes a .yft, .ydr or .ydd, or the folder of an interior, a map, a person or clothes\n"); return 2; }
     FvSay s = {{0}, 0, 0}; size_t n; char name[64] = "", *m = stu_slurp(stu_path(dir, "fxmanifest.lua"), &n); if (!m) fv_say(&s, 2, "no fxmanifest.lua: the server does not see this folder as a resource"); const int prop = m && strstr(m, "props.lua") != NULL; if (prop) { const char *a = strstr(m, "\nname '"); if (a) sscanf(a + 7, "%63[^']", name); } free(m);
     static const char *const F[] = {"data/vehicles.meta", "data/handling.meta", "data/carvariations.meta"}; char id[3][64] = {"", "", ""}; static const char *const K[] = {"<modelName>", "<handlingName>", "<modelName>"};
     if (!prop) { for (int i = 0; i < 3; i++) { char *t = stu_slurp(stu_path(dir, F[i]), &n); if (!t) { fv_say(&s, 2, "%s is missing", F[i]); continue; } const char *a = strstr(t, K[i]); if (a) sscanf(a + strlen(K[i]), "%63[^< \n]", id[i]); else fv_say(&s, 2, "%s has no %s", F[i], K[i]); free(t); }
@@ -105,25 +110,33 @@ static int fv_interior(const char *glb, const char *out, const char *name, const
 }
 static int fv_main(int argc, char **argv) {
     if (argc < 1 || !strcmp(argv[0], "help") || !strcmp(argv[0], "--help")) { fputs(FV_HELP, stdout); return argc < 1 ? 2 : 0; }
-    const char *verb = argv[0], *glb = NULL, *out = NULL, *kind = "vehicle", *label = NULL, *where = NULL; FvCar c = {.cls = "VC_OFF_ROAD", .audio = NULL, .mass = 2200, .electric = 1, .livery = -1, .color = 0}; PdOpt w; memset(&w, 0, sizeof w); int hold = 0;
+    const char *verb = argv[0], *glb = NULL, *out = NULL, *kind = "vehicle", *label = NULL, *where = NULL; FvcOpt wo = {.block = 128, .far = 1500, .tex = 1024, .tris = 150000, .objects = 200}; FvCar c = {.cls = "VC_OFF_ROAD", .audio = NULL, .mass = 2200, .electric = 1, .livery = -1, .color = 0}; PdOpt w; memset(&w, 0, sizeof w); int hold = 0;
     for (int i = 1; i < argc; i++) {
         const char *a = argv[i]; if (!strcmp(a, "--petrol")) { c.electric = 0; continue; } if (!strcmp(a, "--hold")) { hold = 1; continue; } if (!strcmp(a, "--two-sided")) { w.two = 1; continue; } if (a[0] != '-') { if (glb) { fprintf(stderr, "error: too many arguments: %s\n", a); return 2; } glb = a; continue; }
         if (i + 1 >= argc) { fprintf(stderr, "error: %s needs a value, or is not an option\n", a); return 2; } const char *v = argv[++i];
-        if (!strcmp(a, "-o")) out = v; else if (!strcmp(a, "--name")) c.name = v; else if (!strcmp(a, "--kind")) kind = v; else if (!strcmp(a, "--label")) label = v; else if (!strcmp(a, "--at")) where = v; else if (!strcmp(a, "--slot")) w.slot = v; else if (!strcmp(a, "--sex")) w.sex = v; else if (!strcmp(a, "--only")) w.only = v; else if (!strcmp(a, "--bone")) w.bone = v; else if (!strcmp(a, "--fit")) w.fit = v; else if (!strcmp(a, "--class")) c.cls = v; else if (!strcmp(a, "--audio")) c.audio = v; else if (!strcmp(a, "--mass")) c.mass = atof(v); else if (!strcmp(a, "--color")) c.color = atoi(v); else if (!strcmp(a, "--liveries")) c.livery = atoi(v); else { fprintf(stderr, "error: %s is not an option\n", a); return 2; }
+        if (!strcmp(a, "-o")) out = v; else if (!strcmp(a, "--name")) c.name = v; else if (!strcmp(a, "--kind")) kind = v; else if (!strcmp(a, "--label")) label = v; else if (!strcmp(a, "--at")) where = v; else if (!strcmp(a, "--block")) wo.block = (float)atof(v); else if (!strcmp(a, "--far")) wo.far = (float)atof(v); else if (!strcmp(a, "--tex")) wo.tex = atoi(v); else if (!strcmp(a, "--tris")) wo.tris = atoi(v); else if (!strcmp(a, "--objects")) wo.objects = atoi(v); else if (!strcmp(a, "--slot")) w.slot = v; else if (!strcmp(a, "--sex")) w.sex = v; else if (!strcmp(a, "--only")) w.only = v; else if (!strcmp(a, "--bone")) w.bone = v; else if (!strcmp(a, "--fit")) w.fit = v; else if (!strcmp(a, "--class")) c.cls = v; else if (!strcmp(a, "--audio")) c.audio = v; else if (!strcmp(a, "--mass")) c.mass = atof(v); else if (!strcmp(a, "--color")) c.color = atoi(v); else if (!strcmp(a, "--liveries")) c.livery = atoi(v); else { fprintf(stderr, "error: %s is not an option\n", a); return 2; }
     }
     if (!glb) { fputs(FV_HELP, stderr); return 2; }
-    const char *ext = strrchr(glb, '.'); const int game = ext && (!strcmp(ext, ".yft") || !strcmp(ext, ".ydr") || !strcmp(ext, ".ytd") || !strcmp(ext, ".ybn") || !strcmp(ext, ".ydd") || !strcmp(ext, ".ymt")), prop = !strcmp(kind, "prop"), inside = !strcmp(kind, "interior"); struct stat st; const int dir = !stat(glb, &st) && S_ISDIR(st.st_mode);
-    if (!strcmp(verb, "open")) { if (dir && out) return fv_folder(glb, out); if (!game || !out || !strcmp(ext, ".ytd") || !strcmp(ext, ".ybn") || !strcmp(ext, ".ymt")) { fprintf(stderr, "error: open takes a .yft, .ydr or .ydd, or the folder of an interior, a person or clothes, and -o <file.glb>\n"); return 2; } return fv_file(glb, out); }
+    const char *ext = strrchr(glb, '.'); const int game = ext && (!strcmp(ext, ".yft") || !strcmp(ext, ".ydr") || !strcmp(ext, ".ytd") || !strcmp(ext, ".ybn") || !strcmp(ext, ".ydd") || !strcmp(ext, ".ymt")), prop = !strcmp(kind, "prop"), inside = !strcmp(kind, "interior"), world = !strcmp(kind, "map"); struct stat st; const int dir = !stat(glb, &st) && S_ISDIR(st.st_mode);
+    if (!strcmp(verb, "open")) { if (dir && out) return fv_folder(glb, out); if (!game || !out || !strcmp(ext, ".ytd") || !strcmp(ext, ".ybn") || !strcmp(ext, ".ymt")) { fprintf(stderr, "error: open takes a .yft, .ydr or .ydd, or the folder of an interior, a map, a person or clothes, and -o <file.glb>\n"); return 2; } return fv_file(glb, out); }
+    if (!strcmp(verb, "check") && world && !dir) { fprintf(stderr, "error: check of a map takes the resource folder\n"); return 2; }
     const int person = !strcmp(kind, "ped"), wear = !strcmp(kind, "clothes");
     if (!strcmp(verb, "check")) { if (dir) return fv_folder(glb, NULL); if (game) return fv_file(glb, NULL); FvSay s = {{0}, 0, 0}; if (person || wear) { SkSrc S; if (sk_load(glb, &S, &s)) { const int nj = sk_roles(&S); if (!S.skinned) fv_say(&s, 1, "no skin: it can only be a hard piece on one bone (--bone) or a prop"); else if (sk_stand(&S, glb, &s)) fv_say(&s, 0, "person: %d joints with a bone of the game, hip %.2f m above the ground", nj, -S.ground); } sk_free(&S); return fv_end(&s, NULL); } FvModel m; if (inside) { FviPlan *p = calloc(1, sizeof *p); if (!p) abort(); fvi_load(glb, p, &s); fvi_free(p); free(p); return fv_end(&s, NULL); } if (fv_models(glb, !prop, &m, &s)) fv_free(&m); return fv_end(&s, NULL); }
     if (strcmp(verb, "make")) { fprintf(stderr, "error: %s is not a command\n%s", verb, FV_HELP); return 2; }
-    if (strcmp(kind, "vehicle") && !prop && !inside && !person && !wear) {
+    if (strcmp(kind, "vehicle") && !prop && !inside && !world && !person && !wear) {
         if (!strcmp(kind, "weapon")) { printf("not available: fivem kind weapon (one that shoots). Missing: the metas of a weapon and a way to confirm them. Nothing was written.\nnext: --kind prop --hold puts the model in the hand; docs/studio/fivem-ped.md, section \"Weapons\"\n"); return 3; }
-        fprintf(stderr, "error: --kind takes vehicle, prop, interior, ped or clothes\n"); return 2;
+        fprintf(stderr, "error: --kind takes vehicle, prop, interior, map, ped or clothes\n"); return 2;
     }
     if (!out) { fprintf(stderr, "error: say where to write: -o <folder>\n"); return 2; }
     if (!fv_isname(c.name)) { fprintf(stderr, "error: --name takes small letters, digits and _, at most 20, starting with a letter: it is the spawn name\n"); return 2; }
     if (person || wear) return pd_make(glb, out, c.name, person, &w);
+    if (world) {
+        double deg = 0; int used = 0, got = where ? sscanf(where, "%lf , %lf , %lf%n , %lf%n", &wo.x, &wo.y, &wo.z, &used, &deg, &used) : 0;
+        if (got < 3 || where[used] || !(fabs(wo.x) <= 16000 && fabs(wo.y) <= 16000 && fabs(wo.z) <= 3000 && fabs(deg) <= 360)) { fprintf(stderr, "error: a map needs the place of its origin: --at x,y,z[,heading], in metres and degrees, away from the city of the game: --at -3000,6000,30\n"); return 2; } wo.yaw = deg * .017453292519943;
+        if (!(wo.block >= 64 && wo.block <= 512 && wo.tex >= 64 && wo.tex <= 2048 && wo.tris >= 10000 && wo.objects >= 20 && wo.objects <= 5000 && wo.far >= 500 && wo.far <= 5000)) { fprintf(stderr, "error: --block 64 to 512, --tex 64 to 2048, --tris from 10000, --objects 20 to 5000, --far 500 to 5000\n"); return 2; }
+        FvSay s = {{0}, 0, 0}; if (fvc_make(glb, out, c.name, &wo, &s)) fv_say(&s, 0, "written: %s (fxmanifest.lua, map.lua, stream/)", out);
+        return fv_end(&s, s.bad ? "fix the defects above" : "copy the folder to the server's resources, add `ensure <folder>` to server.cfg and type /<name> in the chat");
+    }
     if (inside) { if (!where) { fprintf(stderr, "error: an interior needs its place in the map: --at x,y,z,heading, like --at 1520.5,3100.0,40.2,90 (stand there in the game and read the coordinates)\n"); return 2; } return fv_interior(glb, out, c.name, where); }
     if (!c.audio) c.audio = c.electric ? "raiden" : "sandking";
     if (!fv_word(c.cls) || !fv_word(c.audio)) { fprintf(stderr, "error: --class and --audio take a name of the game, like VC_OFF_ROAD and raiden\n"); return 2; }

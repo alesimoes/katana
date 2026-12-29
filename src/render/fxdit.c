@@ -114,6 +114,9 @@ static const FxdWE *fxd_wget(const FxDit *F, const SdgInfo *t) {
     return e;
 }
 
+/* solta os paineis em cache (quem troca de modelo no mesmo processo: trellis) */
+static void fxd_wdrop(void) { for (int i = 0; i < g_fxd_nwc; i++) { vt_free(g_fxd_wc[i].f); vt_free(g_fxd_wc[i].h); } g_fxd_nwc = 0; }
+
 /* nucleo com painel F16: igual ao do produto de vision/tensor.c, com b carregado como metades e convertido */
 #ifdef __AVX2__
 VT_512 VT_INL void fxd_k512h(const int mr, const float *a, size_t lda, const uint16_t *b, int k, float *c, size_t ldc, int add) {

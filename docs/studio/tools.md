@@ -8,6 +8,7 @@ One tool per capability. The model fills arguments; it does not write the code. 
 | Tool | Module | Does | Behind it |
 |---|---|---|---|
 | `Studio` | `studio` | a whole game from a description: make, status, catalog | `katana studio make` |
+| `GameProject`, `GameThing`, `GameChapter`, `GameMission` | `studio_director` | a game project that grows by conversation: city, cast, cars, chapters and missions, checked, played from beginning to end in Godot, exported as a FiveM resource ([director.md](director.md)) | `katana studio project` |
 | `StudioTest` | `studio` | plays and checks a game folder; engine projects run their own check | `katana studio make`, `katana game check` |
 | `StudioCharacter` | `studio_gen` | a finished realistic person from a description: body, clothes, relief, movement, hair, copies, check, pictures ([generate.md](generate.md)). **Not available** without the module `body` and Blender with MPFB. `op=style`: colors of hair and clothes of a photo | `katana studio generate person`, `katana studio import style` |
 | `StudioGenerate` | `studio_gen` | the same finish for an object, a vehicle or a scene; it needs a realistic `model` | `katana studio generate` |
@@ -15,7 +16,7 @@ One tool per capability. The model fills arguments; it does not write the code. 
 
 | `StudioVehicle` | `studio_vehicle` | a car or pickup modelled by the engine from words, with no model file: separate doors, lamps, cabin, flames or stripes, bones of the game, copies, collision, pictures ([vehicle.md](vehicle.md)) | `katana studio vehicle` |
 
-| `StudioFivem` | `studio_fivem` | a finished FiveM (GTA V) resource from a `.glb`: game files, collision, manifest, metas, read back and checked; vehicles, props, interiors, people and clothes ([fivem.md](fivem.md)) | `katana studio fivem` |
+| `StudioFivem` | `studio_fivem` | a finished FiveM (GTA V) resource from a `.glb`: game files, collision, manifest, metas, read back and checked; vehicles, props, interiors, open-world maps, people and clothes ([fivem.md](fivem.md)) | `katana studio fivem` |
 | `StudioMechanics` | `studio`, with `studio_mechanics` on | mechanics, enemy AI, proved levels, balance, or a whole web or Godot project | `level`, `mechanics`, `balance`, `katana game new --mechanics` |
 | `StudioParts` | `studio` | material class and drawing technique of each part of a `.glb` ([representation.md](representation.md)) | `katana studio parts` |
 | `StudioCompare` | `studio` | two techniques or pictures against a reference picture | `katana studio compare` |
