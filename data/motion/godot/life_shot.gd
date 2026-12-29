@@ -62,7 +62,7 @@ func _physics_process(delta: float) -> void:
 	if not wall.is_empty():
 		end = wall.position
 	for n in Life.everyone:
-		if not is_instance_valid(n) or n == owner_life or not n.alive() or (is_instance_valid(owner_life) and owner_life.side != "" and n.side == owner_life.side):
+		if not is_instance_valid(n) or n == owner_life or not n.alive() or (is_instance_valid(owner_life) and not owner_life.against(n)):
 			continue
 		var s: PackedVector3Array = n.shape()
 		for k in 2:

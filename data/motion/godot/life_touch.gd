@@ -45,12 +45,10 @@ func _legs(s: Skeleton3D, delta: float) -> void:
 	var v := Vector2(life.body.velocity.x, life.body.velocity.z).length()
 	step = fmod(step + delta * clampf(v / maxf(float(life.clips[last].get("speed", 1.0)), 0.1), 0.4, 1.6), a.length)
 	for b in legs:
-		var path := NodePath("")
 		for t in a.get_track_count():
 			if a.track_get_type(t) == Animation.TYPE_ROTATION_3D and a.track_get_path(t).get_concatenated_subnames() == s.get_bone_name(b):
 				s.set_bone_pose_rotation(b, s.get_bone_pose_rotation(b).slerp(a.rotation_track_interpolate(t, step), mix))
 				break
-		path = path
 
 
 func _feet(s: Skeleton3D, delta: float) -> void:      # so parado ou devagar, no chao

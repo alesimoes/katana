@@ -32,6 +32,7 @@ func _physics_process(delta: float) -> void:
 		last = p.global_position
 		return
 	var near_foe := _foe_near(p)
+	p.rival = null
 	var s: Dictionary = main.story.current_step()
 	if s.get("do", "") == "escape":
 		_away(p, near_foe)
@@ -53,6 +54,11 @@ func _foe_near(p: Node3D) -> Node3D:
 func _fight(p: Node, foe: Node3D) -> void:      # bate e recua
 	var d: Vector3 = foe.global_position - p.global_position
 	d.y = 0
+	if p.life and foe.life:      # luta com os mesmos golpes e a mesma cabeca dos inimigos
+		p.rival = foe
+		p.push = d.normalized()
+		goal = Vector3.INF
+		return
 	p.attack()
 	p.fast = true
 	p.push = d.normalized() if d.length() > 1.5 and p.clock >= p.next_hit - 0.15 else -d.normalized() * 0.8

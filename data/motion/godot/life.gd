@@ -45,13 +45,14 @@ var clock := 0.0
 var brain := 0.0            # inimigo: tempo ate decidir de novo
 var plan := ""
 var last_hit := 0.0
+var spent: Array[String] = []      # armas arremessadas
+var strength := {}          # arma achada no jogo: o dano que o projeto deu a ela, 1 = o comum
 
 var player: AnimationPlayer
 var names := {}             # nome do dado -> nome no AnimationPlayer
 var skeleton: Skeleton3D
 var touch: Touch
 var now := ""
-var pace := 1.0
 var models := {}            # arma -> {hand, back, mesh, ammo}
 
 
@@ -95,7 +96,7 @@ func setup(owner_body: CharacterBody3D, id: String, model: Node3D) -> bool:
 	style = facts.style
 	for w in facts.weapons:
 		arms[w.name] = w
-		if not _is_partner(w.name):
+		if w.name in facts.get("own", []) and not _is_partner(w.name):
 			order.append(w.name)
 	everyone = everyone.filter(func(n): return is_instance_valid(n))
 	everyone.append(self)
@@ -238,6 +239,38 @@ func ranged() -> bool:
 
 func busy() -> bool:
 	return state in ["act", "stun", "down", "dead"]
+
+
+func against(other: Node) -> bool:      # so quem luta, e nunca os do mesmo lado
+	return side != "" and other.side != "" and side != other.side
+
+
+func label(language: String) -> String:
+	return String(held.get("pt" if language == "pt" else "name", "-")).capitalize()
+
+
+func carried(items: Dictionary, about: Dictionary) -> void:      # a arma que ele pegou no jogo entra na mao; a que ele nao tem mais, sai
+	for i in facts.get("carry", {}):
+		var w: String = facts.carry[i]
+		var has := int(items.get(i, 0)) > 0
+		if has and not w in order and not w in spent:
+			order.append(w)
+			strength[w] = float(about.get(i, {}).get("damage", 25)) / 25.0
+			if state == "free":
+				equip(w)
+		elif not has and w in order and not w in facts.get("own", []):
+			order.erase(w)
+			if held.get("name", "") == w:
+				held = {}
+				_wear()
+
+
+func stand() -> void:      # de volta, inteiro
+	state = "free"
+	then = ""
+	stamina = 100.0
+	crouched = false
+	now = ""
 
 
 func alive() -> bool:
@@ -600,7 +633,7 @@ func _blade(t0: float, t1: float, hit: Dictionary) -> void:      # o caminho da 
 		var p := _world(_sample(hit.a, x))
 		var q := _world(_sample(hit.b, x))
 		for other in everyone:
-			if other == self or other.body == null or other in hit_already or not other.alive() or (side != "" and other.side == side):
+			if other == self or other.body == null or other in hit_already or not other.alive() or not against(other):
 				continue
 			if other.body.global_position.distance_to(body.global_position) > 5.0:
 				continue
@@ -613,7 +646,7 @@ func _blade(t0: float, t1: float, hit: Dictionary) -> void:      # o caminho da 
 				hit_already.append(other)
 				var way: Vector3 = other.body.global_position - body.global_position
 				way.y = 0
-				var power := float(hit.damage) * scale_ * float(facts.who.power) * (float(held.damage) if hit.part == "weapon" else 1.0)
+				var power := float(hit.damage) * scale_ * float(facts.who.power) * (float(held.damage) * float(strength.get(held.name, 1.0)) if hit.part == "weapon" else 1.0)
 				_hurt(other, power, way.normalized(), hit)
 
 
@@ -635,7 +668,7 @@ func _shoot(thrown: bool) -> void:
 	var s := Shot.new()
 	s.owner_life = self
 	s.data = held.shot
-	s.power = scale_
+	s.power = scale_ * float(strength.get(held.name, 1.0))
 	var file: String = held.name if thrown else held.ammo
 	body.get_parent().add_child(s)
 	var from := muzzle()
@@ -645,6 +678,7 @@ func _shoot(thrown: bool) -> void:
 	s.launch(from, Shot.lob(from, to, float(held.shot.speed), float(held.shot.gravity)), "res://assets/weapons/%s.glb" % file if skeleton else "")
 	if thrown:      # a arma foi embora
 		var gone_name: String = held.name
+		spent.append(gone_name)
 		arms.erase(gone_name)
 		order.erase(gone_name)
 		if models.has(gone_name):
@@ -665,7 +699,7 @@ func _play(clip: String, blend := 0.15, again := false, speed := 1.0) -> void:
 	player.play(names[clip], blend, speed)
 
 
-func show_pose(delta: float) -> void:      # chamado depois de andar: escolhe o passo pela velocidade de verdade
+func show_pose() -> void:      # chamado depois de andar: escolhe o passo pela velocidade de verdade
 	if state in ["act", "stun", "down", "dead"] or player == null:
 		return
 	var flat := Vector3(body.velocity.x, 0, body.velocity.z)
@@ -706,7 +740,6 @@ func show_pose(delta: float) -> void:      # chamado depois de andar: escolhe o 
 			player.seek(phase * float(clips[want].time))
 	player.speed_scale = 1.0
 	player.speed_scale = speed
-	pace = delta
 
 
 func _fighting() -> bool:
@@ -725,8 +758,6 @@ func fight(who: Node3D, gap: float, speed: float, delta: float, along: Vector3) 
 	if state == "block" and brain <= 0.0:
 		block(false)
 	if state != "free" and state != "aim":
-		if state == "act" and clips[act].has("hit") and queued == "" and t > float(clips[act].hit.at[1]) and brain < -10.0 + 0.0:
-			pass
 		return [Vector3.ZERO, 0.0]
 	if held.is_empty() and not order.is_empty() and gap < 25.0:
 		equip(order[0])
@@ -758,12 +789,21 @@ func fight(who: Node3D, gap: float, speed: float, delta: float, along: Vector3) 
 		return [-ahead, 1.2]
 	if gap > far:
 		return [ahead, minf(speed, 2.2)]
+	if brain <= 0.0 and _crowd():      # um de cada vez: os outros cercam
+		brain = 0.3
 	if brain <= 0.0:
 		brain = randf_range(0.7, 1.5)
 		if attack(randf() < 0.25, who) and randf() < 0.55:
 			_again()
 		return [Vector3.ZERO, 0.0]
 	return [ahead.cross(Vector3.UP) * (1.0 if int(clock * 0.4) % 2 == 0 else -1.0), 0.8]
+
+
+func _crowd() -> bool:
+	for n in everyone:
+		if n != self and n.side == side and n.state == "act" and n.clips[n.act].has("hit"):
+			return true
+	return false
 
 
 func _again() -> void:      # o inimigo tambem emenda
@@ -795,8 +835,5 @@ func _snipe(who: Node3D, gap: float, speed: float, along: Vector3, ahead: Vector
 
 func _sees(at: Vector3) -> bool:
 	var q := PhysicsRayQueryParameters3D.create(muzzle(), at)
-	for n in everyone:
-		if is_instance_valid(n) and n.body:
-			q.exclude.append(n.body.get_rid())
 	q.exclude = everyone.filter(func(n): return is_instance_valid(n) and n.body).map(func(n): return n.body.get_rid())
 	return body.get_world_3d().direct_space_state.intersect_ray(q).is_empty()

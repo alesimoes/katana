@@ -547,6 +547,8 @@ func _restart(id: String) -> void:      # do comeco da missao, no lugar em que e
 	choosing = false
 	hud.close_talk()
 	player.health = player.full
+	if player.life:
+		player.life.stand()
 	var m: Dictionary = story.by_id.get(id, {})
 	for s in m.get("steps", []):      # o que foi pego nesta tentativa volta para o mundo
 		if s["do"] == "get":
