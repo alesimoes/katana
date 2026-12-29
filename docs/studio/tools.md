@@ -2,6 +2,8 @@
 
 **State on 2026-12-27: built; checked with `tools/tooltest/studio_tools.sh`, without a model. No model has used them yet.**
 
+The same tools serve other assistants (Claude, ChatGPT, Grok...) through `katana mcp serve --studio`: [mcp.md](mcp.md).
+
 One tool per capability. The model fills arguments; it does not write the code. Each tool belongs to a module (`docs/modules.md`): module off, tool gone. The work runs in another process
 (`katana studio ...`), so a fault in a part does not end the conversation. What is not built says `not available:`, writes nothing and names what can be used today.
 

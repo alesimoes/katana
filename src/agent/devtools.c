@@ -28,13 +28,19 @@ static int shq(const char *s, char *o, size_t cap) {
 }
 
 /* executa o comando (com 2>&1 dentro dele) e devolve a saida (ate maxb bytes) num buffer novo; *rc = codigo de saida */
+static void (*g_cmd_tap)(const char *, size_t);      /* agent/exec.c */
 static char *run_capture(const char *cmd, size_t maxb, int *rc, size_t *nout) {
     FILE *f = popen(cmd, "r");
     char *b = (char *)malloc(maxb + 1);
     if (!f || !b) { if (f) pclose(f); free(b); *rc = -1; *nout = 0; return NULL; }
     size_t n = 0, r;
-    while (n < maxb && (r = fread(b + n, 1, maxb - n, f)) > 0) n += r;
     char sink[4096];
+#ifndef _WIN32
+    if (g_cmd_tap) for (ssize_t k; (k = read(fileno(f), sink, sizeof sink)) > 0 || (k < 0 && errno == EINTR); ) if (k > 0) {      /* a medida que chega, para quem mostra o andamento */
+        g_cmd_tap(sink, (size_t)k); const size_t t = (size_t)k < maxb - n ? (size_t)k : maxb - n; memcpy(b + n, sink, t); n += t;
+    }
+#endif
+    while (n < maxb && (r = fread(b + n, 1, maxb - n, f)) > 0) n += r;
     while (fread(sink, 1, sizeof sink, f) > 0) ;
     const int st = pclose(f);
     *rc = WIFEXITED(st) ? WEXITSTATUS(st) : 128 + (WIFSIGNALED(st) ? WTERMSIG(st) : 0);

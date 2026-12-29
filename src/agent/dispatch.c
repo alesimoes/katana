@@ -57,23 +57,29 @@ static void uif_scan(UiFiles *u, const char *dir, int depth) {
     closedir(d);
 }
 static char *ct_str(const char *js, const char *end, const char *key);
+static void uif_cited(UiFiles *u, const char *res) {      /* os arquivos citados na resposta */
+    char w[4400];
+    for (const char *p = res; *p; ) {
+        p += strspn(p, " \t\r\n\"'(),;=");
+        size_t l = strcspn(p, " \t\r\n\"'(),;="), k = l;
+        while (k && strchr(".:]", p[k - 1])) k--;
+        if (k > 4 && k < sizeof w) { memcpy(w, p, k); w[k] = 0; uif_add(u, w); }
+        p += l;
+    }
+}
+static void uif_collect(UiFiles *u, const char *js, const char *end, const char *res) {
+    uif_cited(u, res);
+    static const char *const K[] = {"out", "folder"};
+    for (int i = 0; i < 2; i++) {
+        char *o = ct_str(js, end, K[i]); struct stat st;
+        if (o && !stat(o, &st)) { if (S_ISDIR(st.st_mode)) uif_scan(u, o, 2); else uif_add(u, o); }
+        free(o);
+    }
+}
 static void ui_studio(const char *name, const char *js, const char *end, const char *res) {
     if (!g_uif_t0) return;
     if (getenv("KATANA_UI") && !strncmp(name, "Studio", 6) && strncmp(res, "error", 5)) {      /* erro nao gravou nada: o arquivo de mesmo nome e de uma chamada anterior */
-        UiFiles u = {0}; char w[4400];
-        for (const char *p = res; *p; ) {
-            p += strspn(p, " \t\r\n\"'(),;=");
-            size_t l = strcspn(p, " \t\r\n\"'(),;="), k = l;
-            while (k && strchr(".:]", p[k - 1])) k--;
-            if (k > 4 && k < sizeof w) { memcpy(w, p, k); w[k] = 0; uif_add(&u, w); }
-            p += l;
-        }
-        static const char *const K[] = {"out", "folder"};
-        for (int i = 0; i < 2; i++) {
-            char *o = ct_str(js, end, K[i]); struct stat st;
-            if (o && !stat(o, &st)) { if (S_ISDIR(st.st_mode)) uif_scan(&u, o, 2); else uif_add(&u, o); }
-            free(o);
-        }
+        UiFiles u = {0}; uif_collect(&u, js, end, res);
         if (u.n) {
             printf("\x01" "STUDIO %s", name);
             for (int i = 0; i < u.n; i++) { printf("\t%s", u.p[i]); free(u.p[i]); }

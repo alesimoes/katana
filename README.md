@@ -451,6 +451,7 @@ katana export <out.jsonl> <sessions> [--bench results.jsonl]   agent sessions ->
 katana learn <model> [--rounds N] [--repeat K] [-- train options]   learns from its own use: solve, keep what passed, train, prove
 katana agent <model>             chat with tools
 katana mcp                       start the configured MCP servers and list their tools
+katana mcp serve --studio        the 3D and game studio for other assistants (Claude, ChatGPT, Codex, Grok...), without a model (docs/studio/mcp.md)
 katana coder <sub>               code intelligence without a model: index, search, symbols, def, refs, callers, callees, uses, outline, at, deps, impact, kb, status, verify, compact (`katana coder` lists them)
 katana convert <hf-folder> <out.gguf> [type]   Hugging Face checkpoint (safetensors) -> GGUF, streaming; default q4_k_m (docs/convert.md; tested on tiny checkpoints only)
 katana embed <model.gguf> [--task code|search|document|raw] [--dim 128|256|512|768] "text"...   text embeddings with EmbeddingGemma 2 (text tower, CPU, float32); the GGUF comes from `katana convert` (docs/embed.md)

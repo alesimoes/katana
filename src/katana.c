@@ -53,6 +53,7 @@
 #include "vision/webp.c"               /* WebP com e sem perda, com transparencia */
 #include "agent/doctext.c"             /* texto de PDF e de arquivos de escritorio (docx, xlsx, pptx, odt), sem biblioteca */
 #include "vision/jpeg.c"               /* JPEG sequencial e progressivo; escolha do formato */
+#include "vision/jpegenc.c"            /* gravar JPEG na memoria */
 #include "vision/rgba.c"               /* PNG com alfa: ler e gravar */
 #include "vision/resize.c"             /* tamanho pela regra de referencia, bicubico, recortes */
 #include "vision/vit.c"                /* projetor (GGUF) e codificador de imagem */
