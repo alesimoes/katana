@@ -41,7 +41,7 @@ def run(*a, limit=300, cwd=None, env=None):
 
 def tool(name, js, want):
     rc, o = run("tool", name, json.dumps(js))
-    ok(f"{name} finds its data", want in o, o)
+    ok(f"{name} finds its data", want in o, f"exit {rc}\n{o}")
 
 
 def put(path, text):

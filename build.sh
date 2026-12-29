@@ -31,4 +31,4 @@ sh tools/genmodules.sh || exit 1
 [ -n "$KATANA_WITHOUT" ] && EXTRA="$EXTRA -Wno-unused-function"      # o nucleo guarda funcoes que so os modulos usam
 # ultimas mudancas (assuntos dos commits) embutidas no binario: katana version --changes; a tela de abertura do desktop mostra
 { git log -6 --format=%s 2>/dev/null | cut -c1-120 | sed 's/\\/\\\\/g; s/"/\\"/g; s/^/"- /; s/$/\\n"/'; echo '""'; } > src/app/changes.inc
-exec "$CC" -DKATANA_BUILD="\"${V:-?} $(date +%Y-%m-%d)\"" -O2 -mavx2 -mfma -mf16c -ffast-math -Wall -I . -I src -I vk/include $EXTRA src/katana.c -o katana -lm -lpthread -ldl "$@"
+exec "$CC" -DKATANA_BUILD="\"${V:-?} $(date +%Y-%m-%d)\"" -O2 -mavx2 -mfma -mf16c -ffast-math -Wall -Werror=implicit-function-declaration -I . -I src -I vk/include $EXTRA src/katana.c -o katana -lm -lpthread -ldl "$@"

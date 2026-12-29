@@ -46,6 +46,11 @@
 #include <sys/stat.h>
 #define _putenv(s) putenv((char *)(s))
 #endif
+#ifdef __GLIBC__
+/* a glibc antiga so as declara com _GNU_SOURCE, que o katana nao define: sem o prototipo, a volta seria int e o ponteiro sairia cortado */
+extern void *(memmem)(const void *h, size_t hn, const void *n, size_t nn);
+extern char *(strcasestr)(const char *h, const char *n);
+#endif
 #ifdef _WIN32
 #include <winsock2.h>
 #include <ws2tcpip.h>                 /* inet_pton, socklen_t (servidor) */

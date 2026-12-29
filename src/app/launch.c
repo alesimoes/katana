@@ -1383,6 +1383,7 @@ static void lc_usage(FILE *f) {
         "      --system-prompt-file F  troca as regras do prompt de sistema; --append-system-prompt TEXTO acrescenta\n"
         "      --session-id ID         grava (ou retoma) a sessao com este id; --no-session nao grava\n"
         "      --quiet                 sem o progresso no erro padrao\n"
+        "katana setup [--studio] [--mcp]        baixa os modelos, prepara o estudio e registra nos assistentes (docs/setup.md)\n"
         "katana install [--dir DIR] [--force]   coloca o comando katana no PATH (link simbolico)   katana uninstall\n"
         "katana adopt [dir] --instructions ARQ --mcp ARQ --skills PASTA [--dry-run] [--force]   traz a configuracao de um projeto\n"
         "katana help PALAVRA           so as linhas das ajudas (opcoes, subcomandos, comandos do console) que tem a palavra\n"

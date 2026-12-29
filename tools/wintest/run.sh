@@ -23,6 +23,7 @@ t calltest "$K" calltest
 t compacttest "$K" compacttest
 t samplertest "$K" samplertest
 t catalogtest "$K" catalogtest
+t setup-selftest "$K" setup-selftest
 t tokenizador-sintetico "$K" toktest --spm-synth
 # o estudio de jogos, sem modelo: provas de dentro do programa, o que cada parte oferece, uma peca pequena de cada tipo
 t studio-import-selftest "$K" studio import selftest

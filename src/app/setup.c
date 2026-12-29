@@ -305,14 +305,10 @@ static int setup_models(const char *dir, const HwInfo *h, int yes, int all, int 
 }
 
 /* ======== o que mais o estudio usa ======== */
-static int g_su_git;      /* o Git acabou de ser instalado: o win_sh so procura uma vez por processo */
-static int su_has_sh(void) {
 #ifdef _WIN32
-    return g_su_git || win_sh() != NULL;
-#else
-    return 1;
+static int g_su_git;      /* o Git acabou de ser instalado: o win_sh so procura uma vez por processo */
+static int su_has_sh(void) { return g_su_git || win_sh() != NULL; }
 #endif
-}
 /* programas que faltam: o que tem conserto por comando oficial do sistema e feito (com --yes no Windows, onde nao pede senha) ou oferecido */
 static void su_fix(int yes) {
     const int tty = K_ISATTY(0);
