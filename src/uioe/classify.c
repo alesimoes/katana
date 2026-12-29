@@ -69,6 +69,7 @@ static const char *const g_ui_m_org[] = {"minha agenda", "na agenda", "meus comp
 static const char *const g_ui_v_make[] = {"gere", "gerar", "gera", "gerou", "crie", "criar", "cria", "criando", "criou", "faca", "fazer", "desenhe", "desenhar", "desenha", "monte", "coloque", "transforme", "edite", "ilustre", "componha", "renderize", "refaca", "quero",
     "generate", "create", "draw", "make", "paint", "render", "compose", "edit", NULL};
 static const char *const g_ui_n_media[] = {"imagem", "imagens", "foto", "fotos", "fotografia", "desenho", "ilustracao", "retrato", "logotipo", "poster", "wallpaper", "avatar", "personagem", "personagens", "musica", "musicas", "melodia", "wav", "mp3",
+    "carro", "picape", "caminhonete", "sedan", "car", "pickup",      /* StudioVehicle faz sozinha */
     "image", "images", "picture", "photo", "drawing", "illustration", "portrait", "character", "song", "music", NULL};
 static const char *const g_ui_n_notmedia[] = {"funcao", "funcoes", "function", "script", "classe", "class", "endpoint", "docker", "container", "dockerfile", "codigo", "code", "componente", "component", "modulo", "module", "programa", "program", "parser", "api",
     "teste", "testes", "test", "tests", "banco", "tabela", "table", "upload", "tela", "pagina", "botao", "button", "iso", "prompt", "app", "aplicativo", NULL};

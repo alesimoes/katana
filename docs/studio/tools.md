@@ -13,9 +13,8 @@ One tool per capability. The model fills arguments; it does not write the code. 
 | `StudioTest` | `studio` | plays and checks a game folder; engine projects run their own check | `katana studio make`, `katana game check` |
 | `StudioCharacter` | `studio_gen` | a finished realistic person from a description: body, clothes, relief, movement, hair, copies, check, pictures ([generate.md](generate.md)). **Not available** without the module `body` and Blender with MPFB. `op=style`: colors of hair and clothes of a photo | `katana studio generate person`, `katana studio import style` |
 | `StudioGenerate` | `studio_gen` | the same finish for an object, a vehicle or a scene; it needs a realistic `model` | `katana studio generate` |
-| `StudioFivem` | `studio_fivem` | a finished FiveM (GTA V) resource from a `.glb`: game files, collision, manifest, metas, read back and checked; vehicles and props ([fivem.md](fivem.md)) | `katana studio fivem` |
 
-| `StudioVehicle` | `studio_vehicle` | a car or pickup modelled by the engine from words, with no model file: separate doors, lamps, cabin, flames or stripes, bones of the game, copies, collision, pictures ([vehicle.md](vehicle.md)) | `katana studio vehicle` |
+| `StudioVehicle` | `studio_vehicle` | a car or pickup modelled by the engine from one sentence, English or Portuguese, and with `fivem=true` the resource checked and installed in the server; no model file: separate doors, lamps, cabin, flames or stripes, bones of the game, copies, collision, pictures ([vehicle.md](vehicle.md)) | `katana studio vehicle` |
 
 | `StudioFivem` | `studio_fivem` | a finished FiveM (GTA V) resource from a `.glb`: game files, collision, manifest, metas, read back and checked; vehicles, props, interiors and open-world maps ([fivem.md](fivem.md)) | `katana studio fivem` |
 | `StudioMechanics` | `studio`, with `studio_mechanics` on | mechanics, enemy AI, proved levels, balance, or a whole web or Godot project | `level`, `mechanics`, `balance`, `katana game new --mechanics` |

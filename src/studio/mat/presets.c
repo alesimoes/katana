@@ -66,6 +66,18 @@ static const MtlPreset g_mtl_presets[] = {
 "fib = noise sx=220 sy=5 octaves=3 gain=0.6\npores = strands count=6000 length=0.025 width=0.0011 angle=90 spread=3 out=mask\ndirt = noise scale=5 octaves=6\n"
 "dark = tone $color bright=0.5 sat=1.05\nc1 = mix $color dark ring amount=0.4\nc2 = mix c1 dark late amount=0.5\nc3 = tone c2 fib vary=0.4\nc4 = tone c3 id vary=0.55 warm=0.35\nc5 = mix c4 #24160d pores amount=0.4\nc6 = tone c5 dirt vary=0.45\nalbedo = mix #0f0a07 c6 gap\n"
 "lift = mul id 0.12\na = mul fib 0.05\nb = mul pores -0.05\nc = add 0.75 lift a b\nheight = mul gap c\nr = levels dirt lo=0.2 hi=0.8 to0=0.48 to1=0.75\nrough = mix 0.95 r gap\n"},
+{"parquet", "parquet taco assoalho encerado polido polished hardwood floor",
+"param color #a97c50\nparam boards 8\nset size_m=1.2 height_m=0.0012 density=700 friction=0.45 bounce=0.3 clearcoat=0.2 clearcoat_rough=0.25\n"
+"wx = noise sx=10 sy=2 octaves=3\nring = wood wx boards=$boards rings=5 warp=0.012 seed=1\ngap = bricks cols=1 rows=$boards dir=v gap=0.0016 bevel=0.0016 shift=random out=height\nid = bricks cols=1 rows=$boards dir=v shift=random out=id\n"
+"fib = noise sx=220 sy=5 octaves=3 gain=0.6\npores = strands count=5000 length=0.022 width=0.0008 angle=90 spread=3 out=mask\ndark = tone $color bright=0.72 sat=1.05\nc1 = mix $color dark ring amount=0.3\nc2 = tone c1 fib vary=0.16\nc3 = tone c2 id vary=0.24 warm=0.15\nc4 = mix c3 #4a3020 pores amount=0.16\nalbedo = mix #3a2616 c4 gap\n"
+"a = mul fib 0.04\nc = add 0.9 a\nheight = mul gap c\nr = levels fib to0=0.34 to1=0.44\nrough = mix 0.8 r gap\n"},
+{"timber", "madeira lisa folheada veneer envernizada movel moveis furniture",
+"param color #b08256\nset size_m=0.8 height_m=0.0003 density=700 friction=0.45 bounce=0.3 clearcoat=0.15 clearcoat_rough=0.3\n"
+"wx = noise sx=5 sy=1 octaves=4\nring = wood wx rings=10 warp=0.03 seed=1\nfib = noise sx=180 sy=4 octaves=3 gain=0.6\npores = strands count=4200 length=0.024 width=0.001 angle=90 spread=2 out=mask\nbig = noise sx=4 sy=1 octaves=3\n"
+"dark = tone $color bright=0.7 sat=1.05\nc1 = mix $color dark ring amount=0.34\nc2 = tone c1 fib vary=0.18\nc3 = tone c2 big vary=0.16 warm=0.1\nalbedo = mix c3 dark pores amount=0.3\na = mul fib 0.4\nb = mul pores -0.3\nheight = add a b 0.5\nrough = levels fib to0=0.38 to1=0.5\n"},
+{"wall_paint", "tinta parede interna lisa interior paint matte fosca",
+"param color #ece8e0\nset size_m=1.5 height_m=0.0006 density=1300 friction=0.7 bounce=0.15\n"
+"fine = noise scale=110 octaves=3\nmid = noise scale=40 octaves=3\nbig = noise scale=2 octaves=4\na = mul fine 0.6\nb = mul mid 0.4\nheight = add a b\nalbedo = tone $color big vary=0.035\nrough = levels fine to0=0.82 to1=0.92\n"},
 {"bark", "casca bark tronco trunk arvore tree",
 "param color #6b5440\nset size_m=0.6 height_m=0.03 density=500 friction=0.9 bounce=0.1\n"
 "wx = noise sx=6 sy=4 octaves=4\nwy = noise sx=6 sy=4 octaves=4 seed=1\ne = cells wx wy sx=11 sy=4 out=edge warp=0.13\nplate = smooth e lo=0.02 hi=0.4\nfib = noise wx wy sx=60 sy=12 octaves=4 type=ridged warp=0.06\nfine = noise scale=30 octaves=5\nid = cells wx wy sx=11 sy=4 out=id warp=0.13\n"
