@@ -15,7 +15,7 @@ static const char CT_GTHING_DESC[] =
 static const char CT_GTHING_PROPS[] =
     "\"type\": {\"type\": \"string\", \"enum\": [\"place\", \"character\", \"vehicle\", \"item\"]}, \"name\": {\"type\": \"string\"}, "
     "\"look\": {\"type\": \"string\", \"description\": \"What it looks like: age, body, hair and clothes of a person; body and color of a car\"}, "
-    "\"kind\": {\"type\": \"string\", \"description\": \Invented place: city, house, shop, apartments. Item: object, key, weapon, heal\"}, "
+    "\"kind\": {\"type\": \"string\", \"description\": \"Invented place: city, house, shop, apartments. Item: object, key, weapon, heal\"}, "
     "\"real\": {\"type\": \"string\", \"description\": \"Place: a real neighbourhood to add: Lourdes, Belo Horizonte, MG\"}, "
     "\"role\": {\"type\": \"string\", \"enum\": [\"player\", \"friend\", \"enemy\", \"civil\"]}, "
     "\"place\": {\"type\": \"string\", \"description\": \"Where it is\"}, \"in\": {\"type\": \"string\", \"description\": \"Place: the city whose door leads to it\"}, "

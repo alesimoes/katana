@@ -18,6 +18,8 @@ var talk := PanelContainer.new()
 var who := Label.new()
 var line := Label.new()
 var options := VBoxContainer.new()
+var source := Label.new()
+var credits := ""
 var card := ColorRect.new()
 var card_title := Label.new()
 var card_text := Label.new()
@@ -56,6 +58,8 @@ func _ready() -> void:
 	_place(_label(money, 24, Color(0.75, 0.95, 0.75)), Control.PRESET_TOP_RIGHT, Rect2(-280, 28, 250, 34))
 	money.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	life.show_percentage = false
+	_place(_label(source, 13, Color(1, 1, 1, 0.7)), Control.PRESET_BOTTOM_RIGHT, Rect2(-330, -28, 320, 22))
+	source.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_place(life, Control.PRESET_BOTTOM_LEFT, Rect2(32, -46, 260, 12))
 	_place(_label(hint, 24), Control.PRESET_CENTER_BOTTOM, Rect2(-400, -110, 800, 36))
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
@@ -135,6 +139,15 @@ func open_menu(title: String, about: String, entries: Array) -> void:
 	var keys := _label(Label.new(), 18, Color(0.65, 0.65, 0.65))
 	keys.text = Words.say("keys")
 	sheet_box.add_child(keys)
+	if credits != "":
+		var roll := ScrollContainer.new()
+		roll.custom_minimum_size = Vector2(760, 130)
+		var small := _label(Label.new(), 13, Color(0.65, 0.65, 0.65))
+		small.text = credits
+		small.custom_minimum_size.x = 740
+		small.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
+		roll.add_child(small)
+		sheet_box.add_child(roll)
 	sheet.visible = true
 	Input.mouse_mode = Input.MOUSE_MODE_VISIBLE
 

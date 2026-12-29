@@ -63,6 +63,7 @@ func _ready() -> void:
 	add_child(hud)
 	hud.picked.connect(pick)
 	hud.menu.connect(_menu)
+	_credits()
 	_sky()
 	for id in game.vehicles:
 		var v: Dictionary = game.vehicles[id]
@@ -78,6 +79,13 @@ func _ready() -> void:
 	else:
 		var saved := FileAccess.file_exists(_save_path())
 		hud.open_menu(game.title, game.get("about", ""), ["continue", "new", "quit"] if saved else ["new", "quit"])
+
+
+func _credits() -> void:      # mapas e fotos livres pedem que o credito apareca: no menu e no canto da tela
+	var text := FileAccess.get_file_as_string("res://data/credits.txt") if FileAccess.file_exists("res://data/credits.txt") else ""
+	hud.credits = text
+	if "OpenStreetMap" in text:
+		hud.source.text = "\u00a9 OpenStreetMap contributors"
 
 
 func _keys() -> void:

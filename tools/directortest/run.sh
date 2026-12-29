@@ -12,6 +12,7 @@ hasnt() { N=$((N+1)); case $2 in *"$3"*) F=$((F+1)); echo "FAIL $1: did not want
 s() { t=$1; shift; ./dr set g "$t" "$@" 2>&1; }
 c() { ./dr check g 2>&1; }
 
+has "the fields of the tools are valid JSON" "$(python3 "$R/tools/directortest/props.py" "$R/src/studio/director/tool.c" 2>&1)" "4 valid"
 has "no project" "$(./dr show g 2>&1)" "next: GameProject(op=\"new\""
 has "new" "$(./dr new g '{"title":"A Volta","language":"pt"}' 2>&1)" "next: create the main place"
 has "place" "$(s place '{"name":"Centro","kind":"city"}')" "next: create who the user plays"
@@ -58,7 +59,7 @@ cat > fake <<'P'
 D=$(dirname "$0"); echo "$*" >> "$D/calls"
 case "$2 $3" in
 "city find") [ -f "$D/offline" ] && { echo "error: no internet"; exit 1; }; case $4 in Belo*) echo '{"name":"Belo Horizonte","center":[-19.92,-43.94],"size":[22000,0,30000],"areas":[{"name":"Centro","center":[-19.919,-43.938]},{"name":"Savassi","center":[-19.938,-43.934]}]}' ;; *) echo "error: no such place"; exit 1 ;; esac ;;
-"city make") echo "downloading the map"; [ -f "$D/offline" ] && { echo "error: the photos did not download: no internet"; exit 1; }; sleep 2; echo "modelling 40 buildings"; sleep 1; cp "$D/city.glb" "$4"; cp "${5#@}" "$D/asked.json"; echo "city 180 x 180 m, 40 buildings" ;;
+"city make") echo "downloading the map"; [ -f "$D/offline" ] && { echo "error: the photos did not download: no internet"; exit 1; }; sleep 2; echo "modelling 40 buildings"; sleep 1; cp "$D/city.glb" "$4"; echo "Map: (c) OpenStreetMap contributors" > "${4%.glb}-credits.txt"; : > "${4%.glb}-1.png"; cp "${5#@}" "$D/asked.json"; echo "city 180 x 180 m, 40 buildings" ;;
 "generate person") echo "error: the person was not made (install Blender with the MPFB extension)"; exit 1 ;;
 "vehicle "*) echo "error: broken"; exit 1 ;;
 esac
@@ -72,7 +73,7 @@ o=$(./dr new bh '{"city":"Belo Horizonte, MG","language":"pt"}' 2>&1); has "big 
 has "asks again while not answered" "$(go)" "Which one?"; has "title from the city" "$(cat bh/design/project.json)" '"title": "Belo Horizonte"'
 o=$(go '{"area":"savassi"}'); has "starts in the background" "$o" "working, step 1 of"; has "progress of the map" "$o" "downloading the map"; end
 has "report" "$o" "project build: ok"; has "person stays a stand-in" "$o" "character protagonista: stays a stand-in"; has "asks for the story" "$o" "ask what the story is"
-has "request of the city" "$(cat asked.json)" '"place": "Savassi, Belo Horizonte, MG"'; has "center of the neighbourhood" "$(tr -d ' \n' < asked.json)" "[-19.938,-43.934]"
+has "credits go with the game" "$(cat bh/godot/data/credits.txt)" "OpenStreetMap"; has "pictures are offered" "$o" "savassi-1.png"; has "request of the city" "$(cat asked.json)" '"place": "Savassi, Belo Horizonte, MG"'; has "center of the neighbourhood" "$(tr -d ' \n' < asked.json)" "[-19.938,-43.934]"
 has "nothing to do" "$(go)" "nothing to do"; has "city made once" "$(grep -c 'city make' calls)" "1"
 ./dr set bh character '{"name":"Rita"}' >/dev/null 2>&1; ./dr set bh mission '{"title":"Encontro","steps":[{"do":"talk","to":"Rita"},{"do":"go","to":"Praca Sete"}]}' >/dev/null 2>&1
 hasnt "the starter mission leaves" "$(./dr show bh 2>&1)" "primeiros_passos"; end; has "goes on after a change" "$o" "project build: ok"; has "city was not made again" "$(grep -c 'city make' calls)" "1"

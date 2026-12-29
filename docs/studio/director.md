@@ -65,10 +65,10 @@ A model that does not exist does not stop the game. A place without a model is a
 
 ## Interfaces
 
-**The maker of real cities** is the `studio.part` with the verb `city` (it was not in this branch when this was written; checked against a fake one):
+**The maker of real cities** is the `studio.part` with the verb `city` (module `studio_city`, made in another branch; here it was checked only against a fake one):
 
 - `katana studio city find "<name>"` prints `{"name", "center":[lat,lon], "size":[x,0,z] or [x,z] in metres, "areas":[{"name","center"}]}`, best-known areas first; an unknown name or no network gives a line `error: ...` and an exit code other than 0;
-- `katana studio city make <out.glb> @request.json`, request `{"place", "size", "center", "cache", "seed"}`: downloads what is missing into `cache`, models, writes the file; prints a line when each stage begins, shown as progress.
+- `katana studio city make <out.glb> @request.json`, request `{"place", "size", "center", "cache", "seed", "previews"}`: downloads what is missing into `cache`, models, writes the file; prints a line when each stage begins, shown as progress. Beside the file it may leave `<name>-credits.txt`, `<name>-places.json` and `<name>-1.png`, ...: the credits go to the menu, the corner of the screen and `CREDITS.txt` of the game, the pictures are offered to the user.
 
 The file follows the rules below. **Any other part that makes places** only has to be a `studio.part` maker (`src/studio/api.h`) whose `kinds` contain the `kind` of the place. It is called as `katana studio part <kind> <out.glb> @request.json`; the request is the place itself: `kind`, `description` (from `look`), `title` and every key this module does not know. The `.glb` is in metres, +Y up, with:
 

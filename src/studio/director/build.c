@@ -132,6 +132,8 @@ static StJ *dr_compile(DrProj *p) {      /* NULL = ha erros em p->msg */
 
 /* ---- Godot ---- */
 static char *dr_file(const char *path) { for (int i = 0; DR_FILES[i].path; i++) if (!strcmp(DR_FILES[i].path, path)) { StB t = {0}; stu_unb64(&t, DR_FILES[i].b64); return t.p; } return NULL; }
+/* os creditos dos mapas e das fotos: a licenca pede que aparecam junto do lugar */
+static void dr_credits(const DrProj *p, StB *o) { for (const StJ *c = p->t[DR_PLACE]->kid; c; c = c->next) { char f[200]; snprintf(f, sizeof f, "assets/%s/%s-credits.txt", c->k, c->k); char *t = stu_slurp(dr_path(p, f), NULL); if (t) dr_say(o, "%s\n", t); free(t); } }
 static int dr_godot(DrProj *p, const StJ *game, StB *out) {      /* grava <projeto>/godot; o que o dono pode ter mudado (project.godot, main.tscn, extra.gd) fica */
     int nf = 0, bad = 0; char rel[300]; const char *title = sj_s(game, "title", "Game");
     for (int i = 0; DR_FILES[i].path; i++) if (!strncmp(DR_FILES[i].path, "godot/", 6)) { StFile f = DR_FILES[i]; char to[300]; snprintf(to, sizeof to, "%s", f.path); if (!strcmp(f.path, "godot/gitignore")) snprintf(to, sizeof to, "godot/.gitignore"); f.path = to; const int own = strstr(to, "project.godot") || strstr(to, "main.tscn") || strstr(to, "extra.gd"); bad |= !stu_put(p->dir, &f, title, own); nf++; }
@@ -140,6 +142,7 @@ static int dr_godot(DrProj *p, const StJ *game, StB *out) {      /* grava <proje
     for (int g = 0; g < 4; g++) for (const StJ *c = sj_get(game, G[g])->kid; c; c = c->next) {
         if (!g) { char from[4500]; snprintf(rel, sizeof rel, "assets/%s/%s.ground", c->k, c->k); snprintf(from, sizeof from, "%s", dr_path(p, rel)); snprintf(rel, sizeof rel, "godot/data/%s.ground", c->k); bad |= !dr_copy(from, dr_path(p, rel)); }
         if (sj_d(c, "model", 0)) { char from[4500]; snprintf(from, sizeof from, "%s", dr_glb(p, c->k)); snprintf(rel, sizeof rel, "godot/assets/%s.glb", c->k); bad |= !dr_copy(from, dr_path(p, rel)); real++; } else { dr_say(&miss, "%s%s", plain ? ", " : "", c->k); plain++; } }
+    { StB cr = {0}; dr_credits(p, &cr); if (cr.n) bad |= !stu_save(dr_path(p, "godot/data/credits.txt"), cr.p, cr.n) || !stu_save(dr_path(p, "godot/CREDITS.txt"), cr.p, cr.n); else remove(dr_path(p, "godot/data/credits.txt")); free(cr.p); }
     if (bad) DR_ERR(p, "some files of the game could not be written in %s/godot: check the folder and the free space", p->dir);
     else { dr_say(out, "godot: wrote %s/godot (%ld missions, %d models)\n", p->dir, sj_len(sj_get(game, "missions")), real); if (plain) dr_say(out, "stand-ins, plain shapes until the model is made: %s\n", miss.p); }
     free(miss.p); return !bad;
