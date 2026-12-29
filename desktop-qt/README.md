@@ -119,7 +119,7 @@ second run with `KATANA_THEME=dark`). It also checks the welcome screen (visible
 conversation, disappears after sending, does not appear in an old session, returns on 'Nova conversa').
 
 Limitations: reasoning off (`KATANA_THINK=0`); the agent reads one line per turn (line breaks
-become spaces); on Windows, stop kills the agent; the Windows version was neither compiled nor tested.
+become spaces); on Windows, stop kills the agent; the embedded terminal is Linux only.
 
 ## Models screen
 
@@ -130,15 +130,16 @@ starts that model. An installed app keeps models in `~/.katana/models` (or `KATA
 
 ## Packaging
 
-`packaging/appimage.sh` builds `packaging/out/katana-x86_64.AppImage` (engine, app and Qt inside). An AppImage
-only runs on systems with a glibc at least as new as the build machine, so the workflow
-`.github/workflows/pacotes.yml` (manual trigger) builds it on Ubuntu 22.04. Not yet executed.
+`.github/workflows/pacotes.yml` (manual trigger) builds and checks the Linux AppImage and tar.gz (Ubuntu 22.04, so glibc 2.35
+or newer) and the Windows installer (Qt MSVC, Inno Setup). What each one does and `katana setup`: `docs/setup.md`.
+`packaging/appimage.sh` makes both Linux packages, `packaging/windows.sh` the Windows one; `packaging/stage.sh` is what goes
+beside the engine in all of them. `--selftest-open FILE.png` opens the window with the real engine, saves a picture and exits
+(0 = the engine answered and the window was drawn).
 
 ## Install at the repository root
 
-Do not copy the binary: it needs the `Katana/` folder (QML module) that sits next to it in `desktop-qt/build/`.
-Use a symbolic link (Qt resolves the real path): `ln -sf desktop-qt/build/katana-desktop-qt katana-desktop`.
-Copying the binary alone gives the error `Module "Katana" contains no type named "Main"`.
+Use a symbolic link, so that a new build is used at once: `ln -sf desktop-qt/build/katana-desktop-qt katana-desktop`. The QML files are
+inside the executable, so a copy also works.
 
 ## Dock and application menu (GNOME/Ubuntu)
 

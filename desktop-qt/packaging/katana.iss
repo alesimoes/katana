@@ -3,7 +3,7 @@
 [Setup]
 AppId={{6C1D3B0E-6E0B-4A57-9B0D-7C2F5A9E41D3}
 AppName=Katana Studio
-AppVersion={#Ver}
+AppVersion={#KtVer}
 AppPublisher=Katana
 AppPublisherURL=https://github.com/alesimoes/katana
 DefaultDirName={localappdata}\Programs\Katana
@@ -13,8 +13,8 @@ PrivilegesRequired=lowest
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
 MinVersion=10.0.17763
-LicenseFile={#Src}\licenses\LICENSE
-SetupIconFile={#Ico}
+LicenseFile={#KtSrc}\licenses\LICENSE
+SetupIconFile={#KtIco}
 UninstallDisplayIcon={app}\katana-desktop.exe
 OutputBaseFilename=katana-studio-setup-x64
 Compression=lzma2
@@ -57,7 +57,7 @@ Type: filesandordirs; Name: "{app}\data"
 Type: filesandordirs; Name: "{app}\plugins"
 
 [Files]
-Source: "{#Src}\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
+Source: "{#KtSrc}\*"; DestDir: "{app}"; Flags: recursesubdirs ignoreversion
 
 [Icons]
 Name: "{autoprograms}\Katana"; Filename: "{app}\katana-desktop.exe"

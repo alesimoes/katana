@@ -17,5 +17,5 @@ for f in "$(cygpath -u "$VCToolsRedistDir")"/x64/Microsoft.VC*.CRT/*.dll; do cp 
 sh "$here/stage.sh" "$w" "$w/licenses" "$(qmake -query QT_VERSION)"
 iscc="$(command -v ISCC || true)"; [ -n "$iscc" ] || iscc="$(cygpath -u "${ProgramFiles_x86:-C:\\Program Files (x86)}")/Inno Setup 6/ISCC.exe"
 v="$(date +%Y.%-m.%-d)"
-MSYS2_ARG_CONV_EXCL='*' "$iscc" /Qp "/DVer=$v" "/DSrc=$(cygpath -w "$w")" "/DIco=$(cygpath -w "$b/katana.ico")" "/O$(cygpath -w "$out")" "$(cygpath -w "$here/katana.iss")"
+MSYS2_ARG_CONV_EXCL='*' "$iscc" /Qp "/DKtVer=$v" "/DKtSrc=$(cygpath -w "$w")" "/DKtIco=$(cygpath -w "$b/katana.ico")" "/O$(cygpath -w "$out")" "$(cygpath -w "$here/katana.iss")"
 ls -l "$out"
