@@ -80,6 +80,9 @@ fits the compute-only Vulkan layer the project already has.
 - Self shadowing by deep opacity maps (depth layers of accumulated density seen from each light).
 - Multiple scattering approximated from the density map; without it light hair looks dark.
 - The groom casts shadows on the face and receives them from the body.
+- Hair takes sky light from the skin and clothes near it; the effect fades with distance (`SG_FAR`), so long hair does not darken the whole chest.
+- The portrait sets its exposure from the skin tone, partly: light skin does not wash out and dark skin does not disappear.
+- Gray and white hair have little pigment and a small negative yellow term: a neutral gray, tuned by eye.
 
 ## Motion
 

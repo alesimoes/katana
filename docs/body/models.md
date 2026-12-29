@@ -52,6 +52,7 @@ finished file. Without a triangle limit the person is not reduced. There is no a
   tuned by eye, not measured on people. `indigenous` is mostly the Asian base with some European, wider cheekbones and copper skin: it stands for the
   peoples of the Americas in general, not for one people. A tendency is never a rule: the seed moves 23 traits of every face.
 - **Skin.** The pack has one skin per base, sex and three age bands; the tone is changed over it. Boys under 15 use the female skin, which has no beard shadow.
+- **Chubby and heavy**: the largest weight of the macro shapes is still slim, so belly, hips, arms and legs are added with the shapes of each part; tuned by eye.
 - **Children** come from the 1 and 10 year shapes of MakeHuman; there is no skin made for them.
 - **Historical** (cape and boots, or a long skirt) **and armor** (plates, no helmet) are the simple pieces of [`deform.md`](deform.md) over plain clothes: the pack has no period clothes.
 - **Clothes** are the cuts of the pack ([generate.md](../studio/generate.md), Limits).
