@@ -24,7 +24,7 @@ Everything has a default. A value the generator cannot do is an error that says 
 | `doors`, `spokes`, `tint`, `lights` | 2 or 4 (`sport` has 2, `wedge` has 4); 4 to 14; glass 0 clear to 1 dark; lamps lit in the materials |
 | `length`, `width`, `height` | metres, up to 12% from the body's own. The body stretches; wheels grow with the height and stay round |
 | `mass`, `seed`, `name` | kg, written in the file; shape of the flames; file name |
-| `quality` | `game` (default, under 200 thousand triangles) or `show` (about 400 thousand) |
+| `quality` | `game` (default, 206 to 227 thousand triangles by body; it was 168 to 189 thousand before the full interior) or `show` (354 thousand for the sedan) |
 | `texture`, `lods` | 512 to 8192 (default 4096); 0 to 4 copies (default 4) |
 | `pictures`, `picture_size`, `samples` | `front34`, `rear34`, `side`, `front`, `rear`, `top`, `lamp`, `cabin`, and inside or opened: `driver`, `dash`, `seats`, `door`, `engine`, `trunk`, `open`, `open_rear` (default the first two, `[]` for none; up to 16); `[1280, 720]`; 96 paths per pixel |
 
@@ -89,7 +89,7 @@ At `texture: 4096` a decal takes 32 MB of video memory in the game file, and the
 5. **Cabin** (`vehicle/cabin.c`): dash, instruments, navigation screen, steering wheel, console, shifter, pedals, seats, belts, visors, mirror. Seams are real stitches, four triangles each.
 6. **Doors** (`vehicle/door.c`): the panel follows the skin at a thickness that varies (armrest, pocket, soft top); door frame, seal, sill plate and pillars follow the outline of the same cut that made the door.
 7. **Engine bay and trunk** (`vehicle/bay.c`): a tub that follows the hood opening, a generic in-line engine with its parts, a lined trunk or a truck bed. The sizes come from the room the body leaves.
-8. **Paint** (`vehicle/paint.c`): the drawing is evaluated at the 3D point of each texel, so a flame crosses a door gap without a seam. Flames have three layers, each with its shadow, dark airbrushed edge and pin line.
+8. **Paint** (`vehicle/paint.c`): the drawing is evaluated at the 3D point of each texel, so a flame crosses a door gap without a seam. Flames have three layers, each with its shadow, dark airbrushed edge and pin line. They start as points on the front fender and run back; the front of the car keeps the paint color.
 
 `src/studio/hard/` knows nothing about cars: it is meant for armour, weapons and props too, but only vehicles use it today. There is no boolean of solids in it; `geo_bool` ([geometry.md](geometry.md)) does that.
 
