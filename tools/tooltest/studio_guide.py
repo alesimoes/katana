@@ -119,7 +119,7 @@ for name, (head, body) in sorted(pages.items()):
     for l in body.split("\n"):
         if l.startswith(">"):
             continue
-        near = own | {p for t in TOOLISH.findall(l) if t in schema for p in schema[t]["properties"]}
+        near = own | {p for t in TOOLISH.findall(l if tool else body) if t in schema for p in schema[t]["properties"]}
         for w in re.findall(r"`([a-z_]+)`", l):
             check(f"{name}: `{w}` is a parameter", w in near, l)
         for w in re.findall(r"\b([a-z_]+)=(?=true|false|[\"0-9])", l):

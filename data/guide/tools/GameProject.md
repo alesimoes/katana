@@ -16,4 +16,4 @@ Not: one place, person or object without a game has its own tool.
 Back: a question for the user, or `working, step 2 of 5: ...`, or the report, always with a `next:` line. While it says working, tell the user in one line and call continue again. The end is `project build: ok`.
 Time: long the first time: download, city, each person, each car, game, one after the other. A call answers after at most 90 s and the work goes on by itself.
 Error: do only what `next:` says. Never edit the map, the models or godot/data by hand.
-Limit: one player, no traffic, no police, no firearms, no recorded voices. Without Godot on the machine the game is written but not played; without Blender with MPFB people are stand-ins; `build` lists them.
+Limit: one player, no traffic, no police, no firearms, no recorded voices. Without Godot on the machine the game is written but not played; without Blender with MPFB people are stand-ins; the report lists them.

@@ -12,4 +12,4 @@ needs: StudioVehicle
 > StudioFinish {"file": "art/truck.glb", "class": "truck", "out": "parts", "fivem": true}
 4. For Godot or Unreal send the .glb with kind vehicle: the wheels turn and it can be driven.
 > StudioExport {"engine": "godot", "project": "godot-game", "file": "vehicles/sedan_black_flames/sedan_black_flames.glb", "kind": "vehicle"}
-5. Give the user the folder, the `ensure` line and the chat command. Brands and real models are not made: say so if asked.
+5. Give the user the folder, the ensure line and the chat command. Brands and real models are not made: say so if asked.

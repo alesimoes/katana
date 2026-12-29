@@ -5,6 +5,7 @@ group: games
 ---
 When: after changing a game made by Studio or StudioMechanics, or a Godot, Unreal or browser project of the user.
 Not: a game project tests itself: GameProject with op test.
+Not: a StudioMechanics project of kind caves or puzzle: it is refused; in the terminal, `katana game check FOLDER`.
 >> StudioTest {"folder": "vault"}
 Back: each level, whether it can be won, errors, and a picture when the engine gives one.
 Time: seconds to minutes.

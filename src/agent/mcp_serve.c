@@ -319,7 +319,7 @@ static int mcps_handle(const McpsReq *rq, const char *o) {
         McpB d = {0}; mcp_bputs(&d, "{\"supported\":"); mcp_bputs(&d, MCPS_SUPPORTED); mcp_bputs(&d, ",\"requested\":"); mcp_besc(&d, pv[0] ? pv : q.hver); mcp_bputs(&d, "}"); mcps_error(&q, iv, il, -32022, "Unsupported protocol version", d.p); free(d.p); return 1;
     }
     char *tn = !strcmp(m, "tools/call") && pr ? mcp_dupstr(mcp_get(pr, "name")) : NULL;
-    char *hn = tn ? strdup(tn) : pr && !strcmp(m, "resources/read") ? mcp_dupstr(mcp_get(pr, "uri")) : pr && !strcmp(m, "prompts/get") ? mcp_dupstr(mcp_get(pr, "name")) : NULL; const int other = hn && strcmp(q.hname, hn); free(hn);
+    char *hn = tn ? strdup(tn) : pr && !strcmp(m, "resources/read") ? mcp_dupstr(mcp_get(pr, "uri")) : pr && !strcmp(m, "prompts/get") ? mcp_dupstr(mcp_get(pr, "name")) : NULL; const int other = q.http && q.modern && hn && strcmp(q.hname, hn); free(hn);
     if (q.http && q.modern && (strcmp(q.hver, pv) || strcmp(q.hmethod, m) || other)) { mcps_error(&q, iv, il, -32020, "Header mismatch: MCP-Protocol-Version, Mcp-Method and Mcp-Name must be present and equal to the body", NULL); free(tn); return 1; }
     if (!strcmp(m, "initialize") && !q.modern) {
         const char *v = pr ? mcp_get(pr, "protocolVersion") : NULL, *cp = pr ? mcp_get(pr, "capabilities") : NULL; char ver[60] = "2025-11-25", t[120];

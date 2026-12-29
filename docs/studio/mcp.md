@@ -9,7 +9,7 @@ katana mcp serve --studio --cwd /path/to/my-game --http 8765      # HTTP on this
 
 | Option | Meaning |
 |---|---|
-| `--studio` | only the studio tools: `Studio*`, `Game*`, `Render`, and the three task tools. Without it, the file and search tools are there too (`Read`, `Write`, `Edit`, `Grep`, `Find`, `Symbols`, `NotebookEdit`) |
+| `--studio` | only the studio tools: `Studio*`, `Game*`, `Render`, the guide (`StudioGuide`) and the three task tools. Without it, the file and search tools are there too (`Read`, `Write`, `Edit`, `Grep`, `Find`, `Symbols`, `NotebookEdit`) |
 | `--cwd DIR` | the working folder. Give it always: a desktop client may start the server in any folder. `/` and the home folder are refused |
 | `--root DIR` | allow this folder instead of the working folder (repeat for more) |
 | `--wait N` | seconds a call may take before the answer becomes a task id. Default 50; `0` waits for the end |

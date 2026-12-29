@@ -11,5 +11,5 @@ needs: StudioMake
 > StudioMake {"request": "caneca", "look": "a brown ceramic beer mug with a thick handle", "seed": 2}
 4. For Godot or Unreal send the finished file to the project; for the web the .glb is the file.
 > StudioExport {"engine": "godot", "project": "godot-game", "file": "objects/taco_de_beisebol/taco_de_beisebol.glb", "name": "bat"}
-5. Tell the user the folder, the `ensure` line and the chat command as the answer gives them, and that it was not opened inside GTA V.
+5. Tell the user the folder, the ensure line and the chat command as the answer gives them, and that it was not opened inside GTA V.
 Several objects: one call each, one after the other.
