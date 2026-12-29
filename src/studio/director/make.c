@@ -67,6 +67,20 @@ static int dr_bring(const DrProj *p, int type, const StJ *t, const char *model, 
     if (glb && dr_copy(from, to)) { snprintf(note, cap, "your model, copied as it is (the import said: %.150s)", why); return 1; } snprintf(note, cap, "%.190s", why); return 0;
 }
 static int dr_has_city(void) { for (int i = 0; stu_part_at(i); i++) if (stu_part_at(i)->verb && !strcmp(stu_part_at(i)->verb, "city")) return 1; return 0; }
+/* a pessoa que se move e luta (modulo de movimento, se estiver ligado): assets/<id>/<id>-live.glb, refeita so quando o pedido ou o modelo muda.
+ * As armas que o jogador pode achar vao no pedido dele. 1 = ha uma pessoa viva; 0 = fica o modelo sem golpes, e *note diz por que */
+static int dr_has_life(void) { for (int i = 0; stu_part_at(i); i++) if (stu_part_at(i)->verb && !strcmp(stu_part_at(i)->verb, "life")) return 1; return 0; }
+static const char *dr_livefile(const DrProj *p, const char *id) { char f[200]; snprintf(f, sizeof f, "assets/%s/%s-live.glb", id, id); return dr_path(p, f); }
+static int dr_live(DrProj *p, const StJ *c, char *note, size_t cap) {
+    char from[4500], to[4500], rq[4600], at[4700], *o = NULL; note[0] = 0; snprintf(from, sizeof from, "%s", dr_glb(p, c->k)); snprintf(to, sizeof to, "%s", dr_livefile(p, c->k)); if (!dr_has_life() || access(from, R_OK)) return 0;
+    const char *role = sj_s(c, "role", "friend"), *w = sj_s(c, "weapon", ""), *look = sj_s(c, "look", ""); const int fights = !strcmp(role, "player") || !strcmp(role, "enemy"); StJ *q = sj_new(SJ_OBJ); sj_set(q, "file", sj_str(from)); sj_set(q, "out", sj_str(to)); if (*look) sj_set(q, "request", sj_str(look));
+    if (*w) sj_set(q, "weapon", sj_str(w)); if (*sj_s(c, "style", "")) sj_set(q, "style", sj_str(sj_s(c, "style", ""))); if (*sj_s(c, "mood", "")) sj_set(q, "mood", sj_str(sj_s(c, "mood", "")));
+    if (!strcmp(role, "player")) { StJ *k = sj_new(SJ_OBJ); for (const StJ *i = p->t[DR_ITEM]->kid; i; i = i->next) if (!strcmp(sj_s(i, "kind", ""), "weapon")) { StB s = {0}; dr_say(&s, "%s, %s", dr_label(i, i->k), sj_s(i, "look", "")); sj_set(k, i->k, sj_str(s.p)); free(s.p); } sj_set(q, "carry", k); }
+    if (!fights && !*w) sj_set(q, "moves", sj_str("idle, talk, walk, run, jump, fall, land, hit_head, hit_body, knockdown, get_up, die"));
+    snprintf(rq, sizeof rq, "%.4400s/life.json", dr_path(p, "assets")); { char f[200]; snprintf(f, sizeof f, "assets/%s/life.json", c->k); snprintf(rq, sizeof rq, "%s", dr_path(p, f)); }
+    char *old = stu_slurp(rq, NULL); StB b = {0}; sj_write(&b, q, 0); struct stat a, l; const int same = old && !strncmp(old, b.p, b.n) && !stat(from, &a) && !stat(to, &l) && l.st_mtime >= a.st_mtime; free(old); free(b.p); if (same) { sj_free(q); return 1; }
+    remove(to); int ok = dr_savej(rq, q); sj_free(q); snprintf(at, sizeof at, "@%s", rq); const char *const v[] = {"studio", "life", at, NULL}; ok = ok && dr_run(v, &o) && !access(to, R_OK); if (!ok) { remove(rq); dr_tail(o, "error", note, cap); } else if (o && strstr(o, "weapon model missing")) dr_tail(o, "weapon model missing", note, cap); free(o); return ok;
+}
 static const char *dr_failfile(const DrProj *p, const char *id) { char f[200]; snprintf(f, sizeof f, "assets/%s/failed.json", id); return dr_path(p, f); }
 static int dr_make1(DrProj *p, int type, const StJ *t, char *note, size_t cap) {      /* 1 = o recurso existe agora; 0 = falhou; -1 = nada aqui sabe fazer */
     const char *model = sj_s(t, "model", ""); StJ *q = dr_request(type, t); char dir[4500], to[4500], rq[4500], at[4600], *o = NULL; int ok = 0; snprintf(to, sizeof to, "%s", dr_glb(p, t->k)); snprintf(dir, sizeof dir, "%s", to); *strrchr(dir, '/') = 0; snprintf(rq, sizeof rq, "%.4400s/request.json", dir); mkdir_parents(to);

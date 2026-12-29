@@ -8,7 +8,7 @@ enum { DR_PLACE, DR_CHAR, DR_CAR, DR_ITEM, DR_CHAP, DR_MISS, DR_NTYPE };
 /* campos: s texto, f arquivo, n numero, b sim ou nao, l lista de nomes, p posicao, o objeto, e=a|b opcoes. open: chaves a mais vao para a ferramenta que faz o recurso */
 static const struct { const char *name, *dir; int open; const char *fields; } DR_TYPES[DR_NTYPE] = {
     {"place", "places", 1, "name:s kind:s real:s look:s model:f in:s at:p spots:o fivem_at:o text:s"},
-    {"character", "characters", 0, "name:s role:e=" DR_ROLES " look:s model:f place:s at:p count:n health:n damage:n ped:s text:s"},
+    {"character", "characters", 0, "name:s role:e=" DR_ROLES " look:s model:f place:s at:p count:n health:n damage:n style:e=boxing|kick|capoeira|mix weapon:s mood:s ped:s text:s"},
     {"vehicle", "vehicles", 1, "name:s look:s model:f place:s at:p gta:s text:s"},
     {"item", "items", 0, "name:s kind:e=" DR_ITEMS " look:s model:f place:s at:p damage:n amount:n gta:s text:s"},
     {"chapter", "chapters", 0, "title:s order:n when:s text:s hour:n weather:e=" DR_SKY},

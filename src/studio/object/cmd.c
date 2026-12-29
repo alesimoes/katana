@@ -103,7 +103,7 @@ static const char OB_HELP[] =
     "  --look \"...\"     how it looks, in English, for the drawn picture\n"
     "  --name N, -o F   file name and folder (default objects/<name>)\n"
     "  --class C        katana studio finish classes; --axis height|width|length|longest\n"
-    "  --way code|image bat, crate, barrel and drum are made by code in seconds; image forces the picture and the 3D model\n"
+    "  --way code|image bat, crate, barrel, drum, sword, knife, axe, spear, shield, bow and crossbow are made by code in seconds; image forces the picture and the 3D model\n"
     "  --seed N         another picture and another shape;  --plan: only says what would be done\n"
     "The same request again goes on from where it stopped.\n";
 static int ob_opts(int argc, char **argv, ObOpt *o) {
@@ -119,7 +119,7 @@ static int ob_opts(int argc, char **argv, ObOpt *o) {
 static int ob_plan(ObJob *j) {
     ObOpt *o = &j->o; ObAsk *a = &j->a; char err[600], b[60]; if (!ob_read(o->text ? o->text : o->look ? o->look : "", o->look, a, err, sizeof err)) { printf("error: %s\n", err); return 0; }
     if (a->way == 'p') return ob_bad("StudioCharacter(...) (katana studio generate person)", "a person is made by another tool"); if (a->way == 'h') return ob_bad("StudioWorld(kind=\"house\", ...)", "a building or a city is made by another tool");
-    o->fivem |= a->fivem; if (o->way && strcmp(o->way, "auto")) { const char w = a->n ? a->n->way : 0; if (!strcmp(o->way, "image")) a->way = a->way == 'V' ? 'V' : 0; else if (!strcmp(o->way, "code") && strchr("bckd", w) && w) a->way = w; else return ob_bad("leave way out", "way \"%.30s\" is not possible for this object", o->way); }
+    o->fivem |= a->fivem; if (o->way && strcmp(o->way, "auto")) { const char w = a->n ? a->n->way : 0; if (!strcmp(o->way, "image")) a->way = a->way == 'V' ? 'V' : 0; else if (!strcmp(o->way, "code") && strchr("bckd" OB_ARMS, w) && w) a->way = w; else return ob_bad("leave way out", "way \"%.30s\" is not possible for this object", o->way); }
     if (o->photo) { if (access(o->photo, R_OK)) return ob_bad("give the path of a PNG or JPEG", "cannot read the photo %s", o->photo); if (a->way != 'V') a->way = 0; }
     snprintf(j->cls, sizeof j->cls, "%s", o->cls ? o->cls : a->n ? a->n->cls : "object"); const char *car; if (!smf_class(j->cls, &car)) return ob_bad("katana studio finish classes", "class \"%.40s\" does not exist", j->cls);
     j->size = o->size > 0 ? o->size : a->size; const char ax = o->size > 0 ? 'm' : a->axis; snprintf(j->axis, sizeof j->axis, "%s", o->axis ? o->axis : ax == 'h' ? "height" : ax == 'w' ? "width" : ax == 'l' ? "length" : ax == 'm' ? "longest" : "");
@@ -136,7 +136,7 @@ static int ob_plan(ObJob *j) {
 static void ob_forget(ObJob *j) { static const char *const F[] = {"request.txt", "finish.txt", "ref.png", "cut.png", "new.png", "heavy.glb", "heavy.coords.bin", "heavy.shape.bin", "heavy.material.bin", "heavy.crop.png"}; for (size_t i = 0; i < sizeof F / sizeof *F; i++) remove(ob_path(j, F[i])); }
 static int ob_main(int argc, char **argv) {
     static ObJob J; ObJob *j = &J; memset(j, 0, sizeof *j); j->o.seed = 1; if (argc < 1 || !strcmp(argv[0], "help") || !strcmp(argv[0], "--help")) { fputs(OB_HELP, stdout); return argc < 1 ? 2 : 0; }
-    if (!ob_opts(argc, argv, &j->o) || !ob_plan(j)) return 1; const char w = j->a.way; const int code = w && strchr("bckd", w);
+    if (!ob_opts(argc, argv, &j->o) || !ob_plan(j)) return 1; const char w = j->a.way; const int code = w && strchr("bckd" OB_ARMS, w);
     if (j->o.plan) {
         if (w == 'v') { printf("forwarded to: katana studio vehicle\n"); return 0; }
         printf("object: %s\nclass: %s\nmade: %s\nsize: %s%.3g%s\nfivem: %s\nfolder: %s\n", j->a.en, j->cls, code ? "by code, in about a minute" : j->o.photo ? "from the photo, in about half an hour" : "from a drawn picture, in about half an hour", j->size > 0 ? "" : "usual of the class", j->size, j->size > 0 ? " m" : "", j->o.fivem ? "yes" : "no", j->dir); if (j->a.odd[0]) printf("only in the picture: %s\n", j->a.odd); return 0;

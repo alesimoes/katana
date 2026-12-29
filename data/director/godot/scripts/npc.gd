@@ -20,10 +20,15 @@ func setup(game_node: Node, what: String) -> void:
 	health = float(info.get("health", 60))
 	damage = float(info.get("damage", 8))
 	home = global_position
+	if life:
+		life.side = "foe" if mode == "hunt" else ""
+		life.scale_ = damage / 12.0
 
 
 func _physics_process(delta: float) -> void:
 	if down:
+		if life:      # cai ate o fim
+			walk(Vector3.ZERO, 0, delta)
 		return
 	var who: Node3D = main.player
 	var gap := global_position.distance_to(who.global_position)
@@ -60,6 +65,14 @@ func _along() -> Vector3:
 
 
 func _hunt(who: Node3D, gap: float, delta: float) -> void:
+	if life and who.life:
+		if think <= 0.0 or leg >= way.size():
+			way = main.ground.way(global_position, who.global_position)
+			leg = mini(1, way.size())
+			think = 0.4
+		var plan: Array = life.fight(who, gap, speed, delta, _along() if gap > 2.5 else (who.global_position - global_position).normalized() * Vector3(1, 0, 1))
+		walk(plan[0], plan[1], delta)
+		return
 	if swing >= 0.0:      # o golpe demora: da tempo de sair de perto
 		swing -= delta
 		walk(Vector3.ZERO, 0, delta)
@@ -86,12 +99,25 @@ func hurt(amount: float, from: Vector3) -> void:
 	pushed = from * 2.0
 	if mode != "hunt":
 		mode = "hunt"
+	_check()
+
+
+func wound(amount: float) -> void:      # o corpo ja reagiu (life.take)
+	if not down:
+		health -= amount
+		_check()
+
+
+func _check() -> void:
 	if health > 0.0:
 		return
 	down = true
 	collision_layer = 0
 	main.foe_down(self)
-	if model:
+	if life:
+		life.die()
+		get_tree().create_timer(6.0, false, true).timeout.connect(queue_free)
+	elif model:
 		var t := create_tween()
 		t.tween_property(model, "rotation:x", -PI / 2, 0.5)
 		t.tween_interval(4.0)

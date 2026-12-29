@@ -103,6 +103,37 @@ local function model(name)
     return h
 end
 
+-- ---- how they move: only what the game already has, by name. Movements of the project need .ycd files, which katana does not write ----
+local ARMS = {      -- words of `weapon` -> the closest one of the game; bows and crossbows do not exist there, so those people use their hands
+    { 'facao', 'WEAPON_MACHETE' }, { 'machete', 'WEAPON_MACHETE' }, { 'espada', 'WEAPON_MACHETE' }, { 'katana', 'WEAPON_MACHETE' }, { 'sword', 'WEAPON_MACHETE' }, { 'faca', 'WEAPON_KNIFE' }, { 'knife', 'WEAPON_KNIFE' },
+    { 'punhal', 'WEAPON_KNIFE' }, { 'machado', 'WEAPON_HATCHET' }, { 'axe', 'WEAPON_HATCHET' }, { 'taco', 'WEAPON_BAT' }, { 'bat', 'WEAPON_BAT' }, { 'lanca', 'WEAPON_POOLCUE' }, { 'spear', 'WEAPON_POOLCUE' }, { 'staff', 'WEAPON_POOLCUE' },
+}
+local GESTURES = { { 'gestures@m@standing@casual', 'gesture_hand_down' }, { 'gestures@m@standing@casual', 'gesture_shrug_hard' } }
+
+local function arm(ped, words)
+    if not words then return end
+    words = words:lower():gsub('ã', 'a'):gsub('ç', 'c')
+    for _, a in ipairs(ARMS) do
+        if words:find(a[1], 1, true) then
+            local h = GetHashKey(a[2])
+            if IsWeaponValid(h) then GiveWeaponToPed(ped, h, 1, false, true) end
+            return
+        end
+    end
+end
+
+local function gesture(ped, n)
+    local g = GESTURES[n % #GESTURES + 1]
+    if not ped or not DoesEntityExist(ped) or not DoesAnimDictExist(g[1]) then return end
+    RequestAnimDict(g[1])
+    local limit = GetGameTimer() + 1000
+    while not HasAnimDictLoaded(g[1]) do
+        if GetGameTimer() > limit then return end
+        Wait(10)
+    end
+    TaskPlayAnim(ped, g[1], g[2], 4.0, -4.0, 2500, 48, 0.0, false, false, false)      -- 48: upper body, while standing
+end
+
 -- ---- people, vehicles and things: made near the player, removed far from him ----
 local function make_ped(id, pos, foe)
     local c = G.characters[id]
@@ -118,6 +149,7 @@ local function make_ped(id, pos, foe)
         SetPedRelationshipGroupHash(ped, GetHashKey('HATES_PLAYER'))
         SetPedCombatAttributes(ped, 46, true)
         SetPedFleeAttributes(ped, 0, false)
+        arm(ped, c.weapon)
         TaskCombatPed(ped, PlayerPedId(), 0, 16)
     else
         SetEntityInvincible(ped, true)
@@ -455,8 +487,13 @@ local function draw()
     elseif blip then RemoveBlip(blip); blip = nil end
 end
 
+local spoken, turn = nil, 0
 local function talk()
     local l = lines[1]
+    if l ~= spoken then
+        spoken, turn = l, turn + 1
+        gesture(cast[l.who], turn)
+    end
     local c = l.who == 'player' and G.characters[G.player] or G.characters[l.who]
     write((c and c.name .. ': ' or '') .. l.text, 0.5, 0.82, 0.5, true)
     hint(W.next)

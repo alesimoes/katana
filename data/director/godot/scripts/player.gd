@@ -1,6 +1,7 @@
 extends "res://scripts/mover.gd"
 # O jogador: camera em terceira pessoa, andar, correr, pular, bater ou usar a arma que carrega.
 
+const Words := preload("res://scripts/words.gd")
 const WALK := 2.2
 const RUN := 5.4
 
@@ -17,6 +18,7 @@ var pivot := Node3D.new()
 var push := Vector3.ZERO      # o jogador automatico escreve aqui e em fast
 var fast := false
 var driven := false
+var rival: Node3D             # com quem o jogador automatico luta
 
 
 func setup(game_node: Node) -> void:
@@ -36,6 +38,10 @@ func setup(game_node: Node) -> void:
 	eye.far = 6000
 	eye.current = true
 	look(rotation.y)
+	if life:
+		life.keys()
+		life.side = "player"
+		life.did.connect(func(what): if what == "equip" and not driven: main.hud.show_note(Words.say("weapon", life.label(main.game.language))))
 
 
 func look(yaw: float) -> void:
@@ -71,8 +77,15 @@ func _physics_process(delta: float) -> void:
 	var dir := Vector3.ZERO
 	var run := false
 	var hop := 0.0
+	var pace := 0.0
+	if life:
+		life.carried(main.story.items, main.game.items)
 	if main.can_act():
-		if driven:
+		if driven and life and rival and is_instance_valid(rival) and rival.life:
+			var plan: Array = life.fight(rival, global_position.distance_to(rival.global_position), RUN, delta, push)
+			dir = plan[0]
+			pace = plan[1]
+		elif driven:
 			dir = push
 			run = fast
 		else:
@@ -80,11 +93,59 @@ func _physics_process(delta: float) -> void:
 			dir = Basis(Vector3.UP, pivot.rotation.y) * Vector3(v.x, 0, v.y)
 			run = Input.is_action_pressed("run")
 			hop = 6.0 if Input.is_action_just_pressed("jump") else 0.0
-			if Input.is_action_pressed("attack"):
+			if life:
+				_orders(dir)
+			elif Input.is_action_pressed("attack"):
 				attack()
-	walk(dir, RUN if run else WALK, delta, hop)
+	walk(dir, pace if pace > 0.0 else RUN if run else WALK, delta, hop)
 	if global_position.y < -60.0:
 		main.fail("fell")
+
+
+func _orders(dir: Vector3) -> void:      # os botoes de quem luta de verdade
+	life.foe = _ahead(6.0)
+	var far := eye.global_position - eye.global_basis.z * 60.0
+	var q := PhysicsRayQueryParameters3D.create(eye.global_position, far, 0xffffffff, [get_rid()])
+	var hit := get_world_3d().direct_space_state.intersect_ray(q)
+	var at: Vector3 = hit.position if not hit.is_empty() else far
+	if life.ranged():      # segura para mirar, solta para guardar; o clique dispara
+		life.aim(Input.is_action_pressed("block") or Input.is_action_pressed("attack"), at)
+		if Input.is_action_pressed("attack"):
+			life.shoot()
+	else:
+		life.goal = at
+		life.block(Input.is_action_pressed("block"))
+		if Input.is_action_just_pressed("attack"):
+			attack()
+		if Input.is_action_just_pressed("heavy"):
+			life.attack(true)
+		if Input.is_action_just_pressed("throw"):
+			life.throw()
+	if life.state == "block":
+		face(life.foe.global_position if life.foe else global_position - Basis(Vector3.UP, pivot.rotation.y).z, 0.05)
+	if Input.is_action_just_pressed("dodge"):
+		life.dodge(dir)
+	if Input.is_action_just_pressed("crouch"):
+		life.crouch(not life.crouched)
+	if Input.is_action_just_pressed("weapon"):
+		life.next_weapon()
+
+
+func _ahead(far: float) -> Node3D:      # o inimigo mais perto, contando mais o que esta para onde a camera olha
+	var best: Node3D = null
+	var near := far
+	var front := -Basis(Vector3.UP, pivot.rotation.y).z
+	for foe in main.foes:
+		var d: Vector3 = foe.global_position - global_position
+		var cost := d.length() * (1.4 - 0.4 * d.normalized().dot(front))
+		if cost < near and not foe.down:
+			near = cost
+			best = foe
+	return best
+
+
+func wound(damage: float) -> void:
+	hurt(damage)
 
 
 func weapon() -> Dictionary:      # a melhor que ele carrega; sem nenhuma, os punhos
@@ -97,7 +158,12 @@ func weapon() -> Dictionary:      # a melhor que ele carrega; sem nenhuma, os pu
 
 
 func attack() -> void:
-	if clock < next_hit or car:
+	if car:
+		return
+	if life and (life.foe == null or life.foe.life):
+		life.attack(false)
+		return
+	if clock < next_hit:
 		return
 	next_hit = clock + 0.55
 	var w := weapon()
@@ -114,8 +180,14 @@ func attack() -> void:
 
 
 func hurt(damage: float) -> void:
+	if health <= 0.0:
+		return
 	hurt_at = clock
 	health -= damage
 	if health <= 0.0:
 		health = 0.0
-		main.fail("down")
+		if life:      # cai antes de a missao recomecar
+			life.die()
+			get_tree().create_timer(1.8, false, true).timeout.connect(func(): if health <= 0.0: main.fail("down"))
+		else:
+			main.fail.call_deferred("down")

@@ -1,6 +1,8 @@
 /* ---------- studio/object/shape.c: objetos de forma simples feitos por codigo, em segundos: taco, caixa, barril, tambor ----------
  * Cada peca e uma superficie parametrica densa (um ponto a cada 0,5 a 2 mm) com cor, metal e rugosidade por vertice, na mesma forma da malha que
  * sai de katana trellis: quem reduz, abre a UV e assa as texturas e studio/finish. Metros. */
+#ifndef OB_SHAPE
+#define OB_SHAPE
 typedef struct { double p[3], col[3], metal, rough; } ObPt;      /* col: linear */
 typedef struct { double body[3], grip[3]; int has_body, has_grip, metal, worn, tape; uint64_t seed; double size; } ObLook;
 typedef void (*ObSurf)(double u, double v, void *q, ObPt *o);      /* u em volta, v ao longo, de 0 a 1; dv x du aponta para fora */
@@ -129,8 +131,11 @@ static void ob_make_crate(SiModel *m, const ObLook *k) {
 #undef OB_P
     }
 }
-/* kind: b taco, c caixa, k barril, d tambor */
+#include "studio/object/arms.c"
+/* kind: b taco, c caixa, k barril, d tambor; as letras de AR_KINDS: armas */
 static int ob_shape(char kind, const ObLook *k, const char *path) {
+    const int held = kind == 'B'; if (held) kind = 'b';      /* B: o taco de pe, com a pegada na origem, como as armas */
     SiModel m; memset(&m, 0, sizeof m); SiMat a = si_mat0("surface"); a.two = 0; a.rough = .6f; si_madd(&m, a); si_oadd(&m, "object"); m.has_c = m.has_n = 1;
-    if (kind == 'b') ob_make_bat(&m, k); else if (kind == 'c') ob_make_crate(&m, k); else ob_make_cask(&m, k, kind == 'd'); const int ok = si_glb_write(&m, "object", NULL, path); si_free(&m); return ok;
+    if (kind == 'b') ob_make_bat(&m, k); else if (kind == 'c') ob_make_crate(&m, k); else if (!ar_make(&m, kind, k)) ob_make_cask(&m, k, kind == 'd'); if (held) for (int i = 0; i < m.nv; i++) { SiV p = si_f3(m.V[i].p), n = si_f3(m.V[i].n); si_put3(m.V[i].p, si_v(p.x, p.z - .19, -p.y)); si_put3(m.V[i].n, si_v(n.x, n.z, -n.y)); } const int ok = si_glb_write(&m, "object", NULL, path); si_free(&m); return ok;
 }
+#endif

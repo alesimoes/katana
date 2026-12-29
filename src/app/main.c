@@ -1512,6 +1512,7 @@ int main(int argc, char **argv) {
 #endif
     /* interface: stdin sem buffer, para que poll no descritor veja toda linha que chegou (STEER, console.c) */
     if (getenv("KATANA_UI")) setvbuf(stdin, NULL, _IONBF, 0);
+    if (getenv("KATANA_LINEBUF")) setvbuf(stdout, NULL, _IOLBF, 1 << 16);      /* quem chamou mostra o andamento (agent/mcp_work.c) */
     reap_start(argc, argv);
     pool_init();
     vnni_init();

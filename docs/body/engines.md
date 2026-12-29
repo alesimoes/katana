@@ -152,6 +152,8 @@ speed, and blend two gaits at the same phase, not the same time.
 
 ## 7. In the studio
 
+People have a set of their own, with fights and weapons: [motion.md](../studio/motion.md). This section is for animals, and for the simple clips.
+
 ### Animations on your model
 
 `StudioMotion(op="animate")`, or:

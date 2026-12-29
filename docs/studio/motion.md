@@ -1,0 +1,170 @@
+# Movement and fighting of people
+
+Module `studio_motion` (`src/modules/studio_motion.c`, code in `src/studio/motion/`). It puts every movement of a person on a skeleton, with the times, reach and damage that a game needs, and carries the fight into the game project. Gaits of animals and the walk through a scene are the other half of the module: [engines.md](../body/engines.md), section 7.
+
+`katana module off studio_motion` turns it off: nothing in the core or in the other modules needs it. The game project then goes back to its simple people.
+
+## Use
+
+One request is enough. In a game project not even that: `GameProject(op="build")` calls it for each character.
+
+```
+StudioMotion(file="art/hero.glb", request="capoeirista com faca, bravo")
+```
+
+```
+katana studio life hero.glb --request "arqueiro velho e cansado"      writes hero-live.glb
+katana studio life hero.glb --style boxing --weapon "espada, arco" --mood proud --sheet moves.png
+katana studio life hero.glb --moves "andar, correr, voadora"           only these
+katana studio life list [words]                                        the movements, with damage and time
+katana studio life weapon espada -o sword.glb                          one weapon ready for the hand
+katana studio life library UAL1.glb UAL2.glb                           installs animations you already have
+katana studio life game hero-live.glb <godot folder> hero              the fight in a Godot game
+```
+
+| Key | Values |
+|---|---|
+| `style` | `boxing`, `kick`, `capoeira`, `mix` (default). Words in Portuguese or English: "boxeador", "muay thai", "briga de rua" |
+| `weapon` | one or more: `sword`, `katana`, `machete`, `knife`, `axe`, `bat`, `spear`, `staff`, `shield`, `bow`, `crossbow` |
+| `mood` | `calm`, `happy`, `sad`, `angry`, `tired`, `proud`, `scared`, `drunk` |
+| `weight`, `age` | default: read from the body (`extras.body` of the root and the volume of the mesh) |
+| `moves` | default: everything of the style and of the weapons |
+| `add` | a `.json` with movements, styles or weapons of yours |
+
+The answer says what was made, by code or from the library, and what was measured in the written file: distance of the joints from what was calculated, sliding of planted feet, feet under the floor.
+
+**What comes out.** The same `.glb`, with the skin, bones and textures it had, plus one animation per movement and, in `extras` of the root, `motion` (one entry per movement) and `life` (the person, the style and the weapons). Models of the weapons are in `weapons/` beside it. Movements that travel (roll, flying kick, dodge) are written **in place**; the path is in `extras.motion.<name>.travel`, and the game moves the body.
+
+## The movements
+
+118 with every weapon, 40 for a capoeirista without weapons.
+
+- **Life**: idle (breathes, shifts the weight, looks around), talk.
+- **Moving**: walk (forward, back, sides), run, sprint, turn, crouch, crouch walk, jump, fall, land, roll, get up.
+- **Boxing**: jab, cross, hook, uppercut, overhand; slips to both sides.
+- **Kicks**: front, side, roundhouse, low, flying kick (voadora).
+- **Capoeira**: ginga, au, meia-lua de frente (`half_moon`), meia-lua de compasso (`compasso`), martelo, armada, rasteira (`sweep`), cocorinha, esquiva, negativa.
+- **Defence and pain**: block, dodges, hit on the head, body and leg, broken guard, knock down, death.
+- **Each weapon**: draw, put away, ready, walk armed, block and attacks; bow: nock, draw, hold, release, lower; crossbow: span the string with the foot in the stirrup, raise, aim, shoot, lower; knife and spear are also thrown.
+
+### By code and from a library
+
+| Source | What |
+|---|---|
+| Code (default) | **all of them**. Nothing has to be installed |
+| Library, if installed | `talk`, `sprint`, `knockdown`, `die`, `get_up` use a clip when it fits this body; if its feet slide or enter the floor, the version by code is used |
+
+Fighting stays by code even with a library, because the hit times, the reach and the combos are tied to the poses. No movement here is motion capture: poses were drawn by hand as data and judged by eye on frame sheets. "By code" means good balance, timing and contact with the floor, not the detail of a real athlete.
+
+## How it is made
+
+1. **Controls, not bones** (`human.c`). A movement says where the hip, feet and hands are, where the trunk and head turn and where the weapon points. Lengths are in legs and arms of the person, so a child and a tall man need no version of their own. Inverse kinematics finds the bones, and what is written is the difference from the rest pose. So one movement serves our skeleton and the names of Unreal, Mixamo and VRM.
+2. **Keys** (`keys.c`). The curve between two keys does not pass the written value (monotone cubic), and a `hit` key arrives with speed.
+3. **Gaits** come from period, speed and the share of time with the foot down. A planted foot goes back exactly at the speed of the body.
+4. **Variation** (`frames.c`). Weight, age and mood change the pace, stride, sway, arms, stoop and lift. In a strike they enter only in part: the posture changes, the aim does not.
+5. **Library clips** are transferred by the direction of each limb, then their feet are planted again.
+6. **Weapons** (`arms.c`). Grip at the origin, tip at +Y, edge at +Z. The main hand obeys the direction of the weapon and the other hand goes to the handle, or to the string.
+
+Transitions are made in the game, by blending (0.08 to 0.2 s) with the state machine below.
+
+## In the game (Godot)
+
+`GameProject(op="build")` gives this to each character that has a model. Characters accept `style`, `weapon` and `mood`; an enemy with nothing written fights with the hands. Civilians and friends without a weapon only get the everyday movements. A weapon found as an `item` of `kind` weapon goes to the hand.
+
+| Keys | |
+|---|---|
+| left button, right shoulder of a pad | attack; again during the strike continues the combo. With a bow or crossbow: shoot |
+| right button, left trigger | block, or aim |
+| Q | heavy strike |
+| Alt | dodge; running, it is a roll |
+| C | crouch |
+| Tab | next weapon, then free hands |
+| G | throw the knife or spear |
+
+`scripts/life.gd` is the state machine: `free`, `act`, `block`, `aim`, `stun`, `down`, `dead`.
+
+- **A hit is geometry.** The path of the fist, foot or blade was measured in the animation. During the hit window it is swept against the feet, hip and head of the other body where they are at that moment: a duck goes under a hook, and a sweep only takes who is on the floor.
+- **Block** stops most of the damage from the front and spends stamina; a block raised just before the hit is a parry and opens the attacker. No stamina: the guard breaks. An empty bar also stops heavy strikes.
+- **Dodge and roll** have a short time in which nothing hits.
+- **Combos**: each strike says which ones may follow and from when.
+- **Arrow, bolt, knife, spear** (`life_shot.gd`) fly with gravity and drag, stay in what they hit, and stop at walls. The aim corrects the drop.
+- **Enemies** come close, keep the distance of their weapon, take turns when they are many, block, dodge and flank. Archers look for a clear line and step back.
+- **On the skeleton** (`life_touch.gd`): feet follow steps and slopes, the trunk aims up and down, the head looks at who is in front, and the arms can do one thing while the legs do another.
+- People of the same side do not hit each other. Without a screen the fight is the same, because the numbers come from `data/motion/<id>.json`.
+
+To use a person in another Godot game: `katana studio life game`, then a `CharacterBody3D` with `life.gd` as a child, `setup(body, id, model)`, and `tick()` in each physics step. `scripts/mover.gd` of a built game is the example.
+
+## Data: a new strike, style or weapon
+
+`data/motion/moves.json` and `data/motion/weapons.json` are the source. Yours go in `~/.katana/motion/moves.json` and `weapons.json`, or in `add`. A repeated name replaces, and `from` starts from an existing one.
+
+```json
+{"moves": [{"name": "elbow", "words": "cotovelada", "group": "punch", "style": "kick mix", "base": "guard", "time": 0.5,
+  "keys": [[0.10, {"+pelvis.yaw": -8}],
+           [0.18, {"reachR": [0.02, 0.10, 0.62], "elbowR": 80, "pelvis.yaw": 22}, "hit"],
+           [0.36, {"+reachR": [0, 0, 0.04]}]],
+  "hit": {"at": [0.15, 0.22], "part": "handR", "damage": 11, "level": "high", "push": 0.8, "stun": 0.3, "cancel": 0.28, "cost": 7, "next": ["low_kick"]}}]}
+```
+
+- `keys`: `[seconds, {control: value}, "hit"]`. Controls: `hip` (from the standing hip), `pelvis`, `chest`, `head` (yaw, pitch, roll in degrees), `foot`, `turn`, `knee`, `air` (1 = the leg obeys `kick`), `kick` (yaw, elevation, extension), `ankle`, `hand` (from the shoulder), `free` (1 = the hand obeys `reach`), `reach` (from the base of the neck), `floor` and `ground` (hand on the ground), `elbow`, `palm`, `grip`, `blade` (yaw, elevation), `armed`, `two`, `draw`, `string`, `go`. Those with a side end in `L` or `R`. `+` adds to the base pose. What is not named stays.
+- `base` is a pose of `poses`; without `end` the movement goes back to it.
+- `hit`: `at` (window in seconds), `part` (`handL`, `handR`, `footL`, `footR`, `weapon`), `level` (`high`, `mid`, `low`), `cancel` (from when the next one may start), `next`.
+- `styles`: `stance`, `walk`, `light`, `heavy`, `air`, `block`, `dodge` are names of movements.
+- `weapons`: `kind` (`melee`, `shield`, `bow`, `crossbow`, `gun`), `hand`, `hands`, `tilt` (of the handle in the hand), `second` (metres to the other hand), `holster` (bone, place, direction of the tip), a movement for each action, `attacks`, `projectile` (`speed`, `gravity`, `drag`, `damage`, `spin`), `ammo`, `model` (a `.glb` of yours in the frame of item 6 above).
+
+**Firearms** are open and not made: `kind: "gun"` is accepted and aims and shoots by the same states as the crossbow, but there is no weapon, pose or muzzle flash for it yet, and the path was never run.
+
+**Models of weapons** are made by code (`src/studio/object/shape.c`, `arms.c`) and finished once in `~/.katana/motion/weapons/`; delete that folder to have them made again. The same shapes answer `StudioMake("espada")` ([make-object.md](make-object.md)).
+
+## Skeleton: what a person must bring
+
+- Names of katana (`pelvis`, `spine_1`, `spine_2`, `chest`, `clavicle_L`, `upper_arm_L`, `forearm_L`, `hand_L`, `neck_1`, `head`, `thigh_L`, `shin_L`, `foot_L`, `toes_L`, fingers `index_1_L`..), Unreal, Mixamo or VRM. Toes are required; fingers are optional, and without them the hand does not close.
+- Metres, Y up, facing +Z, left at +X, standing on y = 0, legs straight, at most 400 bones. T pose or A pose.
+- `extras.body` `{species, sex, age, height}` on the root is used for the variation; without it, 30 years.
+- Bones that hang from other helper bones (sleeves and skirts of some VRM) do not follow the arm by themselves.
+
+A generator of people only has to keep these names and the rest pose. Extra bones are kept still relative to their parent.
+
+## FiveM
+
+Movements of your own need a `.ycd` file. **katana does not write it**: there is no real `.ycd` on this machine to read back and compare, and a file that nobody can check would be a guess. What the resource does (`data/director/fivem/client.lua`):
+
+- people of the story use the walk and the fight of the game itself;
+- `weapon` becomes the nearest weapon of the game: machete, knife, hatchet, bat, pool cue for a staff. Bow, crossbow, spear and shield do not exist there: those people fight with the hands;
+- who speaks makes a gesture of the game, by name, only if the dictionary exists.
+
+The names were written from memory and never tried on a real server; the test uses a stand-in for the game.
+
+## Animations on this machine and worth downloading
+
+| Pack | Licence | Where |
+|---|---|---|
+| Universal Animation Library 1 and 2 (Quaternius), `UAL1.glb`, `UAL2.glb`, 7.6 and 8.1 MB, 65 bones with Unreal names | CC0 1.0, text beside the files | already here, outside the repository. Install with `studio life library` |
+| VRM sample (pixiv, `VRM1_Constraint_Twist_Sample`) | the file itself allows use, change and redistribution, credit not needed | a person, no animation; used to test the VRM names |
+
+Nothing was downloaded and nothing of these is in the repository. To decide (sizes and terms from memory, **to be confirmed on the page of each one**):
+
+| Pack | Licence, as remembered | Why |
+|---|---|---|
+| Universal Animation Library, complete versions | CC0; the complete pack is paid | more gaits, and turns, starts and stops |
+| Mixamo | free with an account, use in games allowed, the raw files may not be passed on | the widest choice of fights; each user would have to download it |
+| CMU Motion Capture Database | free to use, also in products; the data itself may not be resold | real people, some martial arts; needs cleaning |
+| 100STYLE | CC BY 4.0 | walks in 100 moods and ages |
+| LAFAN1 | CC BY-NC-ND: **not for a game that is sold** | listed only so that it is not taken by mistake |
+
+A `.glb` with animations and one of the four skeleton names can be installed as it is. `.fbx` and `.bvh` have to become `.glb` first.
+
+## Limits
+
+- Poses were judged by eye, by the assistant, on sheets and on films of the game. No athlete, fencer or capoeirista looked at them, and no person has played the fight yet.
+- In the `au` one hand leaves the floor for a moment, and the stirrup of the crossbow enters the floor a little while it is spanned.
+- No grappling, no fight on the ground, no riding, swimming or climbing. No reaction for each place of the body.
+- Hands on the weapon are right in the poses. In the blend between two movements the second hand may leave the handle for some frames.
+- Cloth and hair do not react to these movements here.
+- A person with a sword and a shield uses them together, not the sword alone.
+
+## Tests
+
+- `sh tools/tooltest/studio_motion.sh ./katana`: the tool and the commands, and the game when Godot is there.
+- `sh tools/movetest/build.sh <out>`: the same commands in a small program that compiles in seconds.
+- `tools/movetest/fight.gd`: the rules of the fight in an empty arena (86 checks with an adult that has every weapon). `tools/movetest/hands.gd`: every key of the player, pressed one by one.
