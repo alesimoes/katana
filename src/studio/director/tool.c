@@ -1,12 +1,14 @@
 /* ---------- studio/director/tool.c: as quatro ferramentas do projeto de jogo ----------
  * O modelo descreve uma coisa por chamada; nomes, posicoes, ordem e modelos 3D sao do codigo. Cada resposta acaba com a proxima acao. */
 static const char CT_GPROJ_DESC[] =
-    "A whole game that grows with the user: a real or invented city, people, cars, story in missions, playable in Godot. When the user asks for a game in a city: GameProject(op=\"new\", city=\"Belo Horizonte, MG\", language=\"pt\"). "
+    "A whole game that grows with the user: a real or invented city, people, cars, story in missions, playable in Godot, in a web browser or in Unreal: say which with target. When the user asks for a game in a city: GameProject(op=\"new\", city=\"Belo Horizonte, MG\", language=\"pt\"). For a medieval game: GameProject(op=\"new\", era=\"medieval\", title=\"...\", language=\"pt\"). "
     "Then do what the next: line says. continue does all that is missing by itself, in order (map, photos, models, game), and goes on from where it stopped. Add the story with GameThing, GameChapter and GameMission, then continue again. "
     "show says what exists; check looks for missions nobody can reach; fivem writes the missions for a FiveM server.";
 static const char CT_GPROJ_PROPS[] =
     "\"op\": {\"type\": \"string\", \"enum\": [\"new\", \"continue\", \"show\", \"check\", \"make\", \"build\", \"test\", \"fivem\"]}, "
     "\"city\": {\"type\": \"string\", \"description\": \"A real city, with its state or country\"}, \"area\": {\"type\": \"string\", \"description\": \"The neighbourhood the user chose\"}, "
+    "\"era\": {\"type\": \"string\", \"enum\": [\"medieval\"], \"description\": \"Instead of city: an invented place of that age, with castle and village\"}, "
+    "\"target\": {\"type\": \"string\", \"enum\": [\"godot\", \"web\", \"unreal\", \"all\"], \"description\": \"new, continue, build: the engine of the game; web runs in a browser with nothing to install. Default godot\"}, "
     "\"folder\": {\"type\": \"string\", \"description\": \"The project; may be left out when there is only one here\"}, "
     "\"title\": {\"type\": \"string\"}, \"about\": {\"type\": \"string\", \"description\": \"The story in one or two sentences\"}, \"language\": {\"type\": \"string\", \"enum\": [\"pt\", \"en\"]}, "
     "\"only\": {\"type\": \"string\", \"description\": \"show, make: one thing, by name\"}";
@@ -15,7 +17,7 @@ static const char CT_GTHING_DESC[] =
 static const char CT_GTHING_PROPS[] =
     "\"type\": {\"type\": \"string\", \"enum\": [\"place\", \"character\", \"vehicle\", \"item\"]}, \"name\": {\"type\": \"string\"}, "
     "\"look\": {\"type\": \"string\", \"description\": \"What it looks like: age, body, hair and clothes of a person; body and color of a car\"}, "
-    "\"kind\": {\"type\": \"string\", \"description\": \"Invented place: city, house, shop, apartments. Item: object, key, weapon, heal\"}, "
+    "\"kind\": {\"type\": \"string\", \"description\": \"Invented place: city, house, shop, apartments; medieval: realm, castle, village, tavern, church, smithy, keep. Item: object, key, weapon, heal\"}, "
     "\"real\": {\"type\": \"string\", \"description\": \"Place: a real neighbourhood to add: Lourdes, Belo Horizonte, MG\"}, "
     "\"role\": {\"type\": \"string\", \"enum\": [\"player\", \"friend\", \"enemy\", \"civil\"]}, "
     "\"place\": {\"type\": \"string\", \"description\": \"Where it is\"}, \"in\": {\"type\": \"string\", \"description\": \"Place: the city whose door leads to it\"}, "
@@ -37,7 +39,7 @@ static const char CT_GMISS_PROPS[] =
 static void dr_tool(const char *js, const char *end, char *out, size_t cap, const char *op, const char *type, const char *only) {
     char *dir = ct_str(js, end, "folder"), at[610]; if (dir && dir[0] == '-') { snprintf(out, cap, "error: folder cannot begin with -\nnext: give another folder"); free(dir); return; }
     StRun r = stt_new("studio"); stt_word(&r, "project"); stt_word(&r, op);
-    if ((!dir || !*dir) && !strcmp(op, "new")) { char *t = ct_str(js, end, "title"), s[48] = ""; if (!t || !*t) { free(t); t = ct_str(js, end, "city"); if (t) t[strcspn(t, ",")] = 0; } if (t) dr_slug(t, s, sizeof s); stt_word(&r, s); free(t); } else stt_word(&r, dir ? dir : "");
+    if ((!dir || !*dir) && !strcmp(op, "new")) { char *t = ct_str(js, end, "title"), s[48] = ""; if (!t || !*t) { free(t); t = ct_str(js, end, "city"); if (t) t[strcspn(t, ",")] = 0; } if (!t || !*t) { free(t); t = ct_str(js, end, "era"); } if (t) dr_slug(t, s, sizeof s); stt_word(&r, s); free(t); } else stt_word(&r, dir ? dir : "");
     if (type) stt_word(&r, type);
     if (only) { if (*only) stt_word(&r, only); }
     else { const char *p = ct_obj(js, end), *e = p ? ct_skip(p, end) : NULL; if (!e) r.bad = 1; else { stt_file(&r, p, (size_t)(e - p)); snprintf(at, sizeof at, "@%s", r.tmp); stt_word(&r, at); } }
@@ -50,7 +52,7 @@ static void dr_toolset(const char *js, const char *end, char *out, size_t cap, c
 }
 STT_TOOL(ct_gproject, {
     char *op = ct_str(js, end, "op"), *only = ct_str(js, end, "only"); if (!op || !dr_word("new|continue|show|check|make|build|test|fivem", op)) snprintf(out, cap, "error: op must be new, continue, show, check, make, build, test or fivem\nnext: GameProject(op=\"new\", title=\"...\", about=\"...\") starts a game; GameProject(op=\"show\") says where it stands");
-    else { const int one = only && *only && *only != '-' && dr_word("show|make", op); dr_tool(js, end, out, cap, op, NULL, dr_word("new|continue", op) ? NULL : one ? only : ""); }
+    else { const int one = only && *only && *only != '-' && dr_word("show|make", op); dr_tool(js, end, out, cap, op, NULL, dr_word("new|continue|build", op) ? NULL : one ? only : ""); }
     free(op); free(only);
 })
 STT_TOOL(ct_gthing, {

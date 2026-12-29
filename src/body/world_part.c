@@ -28,19 +28,23 @@ typedef struct { double x0, x1, z0, z1; WoV start; int t0, t1; const char *what;
 typedef struct { WoF f; double hx, hz; } WoBand;                       /* faixa livre: nada solido ate 2,10 m */
 typedef struct { float p[3], n[3], c[3], w[5]; } WoVtx;                /* w (so no relevo): quanto ha de relva, terra, pedra e areia, e a variacao de brilho */
 typedef struct { const char *name; int mat, color, solid; WoVtx *v; int nv; uint32_t *ix; int ni; } WoMesh;      /* malha livre: relevo, rio, estrada, lavoura */
-typedef struct { double *v; int nv; uint32_t *ix; int ni; } WoShape;      /* v: ponto e normal, 6 por vertice, relativos ao centro da peca */
+typedef struct { double *v; int nv; uint32_t *ix; int ni; float *uv; } WoShape;      /* v: ponto e normal, 6 por vertice, relativos ao centro da peca; uv: metros sobre a superficie, so com g_wo_uv */
+typedef struct { char name[32]; WoV p; } WoNamed;      /* ponto com nome para a historia do jogo: portao, taverna, poco */
 typedef struct { WoV p; double cd, range; } WoLight;                    /* lampada: posicao no mundo, candelas, alcance */
 typedef struct { int nx, nz; double cell, ox, oz; double *h; } WoTer;
 typedef struct { double x, z, w, level, bed, s; } WoRiv;                 /* ponto do rio: largura, nivel da agua, fundo, distancia desde a nascente */
 typedef struct {
-    WoPart *p; int np; WoDoor *d; int nd; WoTarget *t; int nt; WoSpace *sp; int nsp; WoOpen *op; int nop; WoNav *nav; int nnav; WoBand *b; int nb; WoMesh *m; int nm; WoShape *x; int nx; WoLight *l; int nl;
+    WoPart *p; int np; WoDoor *d; int nd; WoTarget *t; int nt; WoSpace *sp; int nsp; WoOpen *op; int nop; WoNav *nav; int nnav; WoBand *b; int nb; WoMesh *m; int nm; WoShape *x; int nx; WoLight *l; int nl; WoNamed *nm2; int nnm;
     WoTer ter; WoRiv *rv; int nrv; int rseg[8][2]; int nr;                /* rseg: trechos [ini, fim) do vetor de pontos: rio principal e afluentes */
     WoF f; int ent, nent; long tris; uint64_t seed; WoV spawn; int buildings, enterable, plants, storeys; const char *bad;      /* bad: o sorteio nao deu cena; tentar outro */
 } WoScene;
 static WoScene g_sc;
+/* 1: toda superficie sai com coordenadas proprias, em metros (u na horizontal, v para baixo; madeira: v no comprimento). Numa casa girada a fiada segue a parede */
+static int g_wo_uv;
+static void wo_plane(WoV p, WoV n, int swap, float *uv) { const WoV t = fabs(n.y) > 0.999 ? wo_v(1, 0, 0) : wo_norm(wo_cross(wo_v(0, 1, 0), n)), b = wo_cross(n, t); const double u = wo_dot(p, t), v = -wo_dot(p, b); uv[swap] = (float)u; uv[1 - swap] = (float)v; }
 /* lugares: cada arvore, carro, poste, movel ou construcao da cena, com o tamanho reservado. O modulo do estudio (studio/world/dress.c)
  * poe neles os modelos realistas do usuario; g_wo_have diz quais tipos ele tem, e a forma gerada desses fica so na colisao. */
-enum { WG_TREE, WG_PINE, WG_PALM, WG_SHRUB, WG_ROCK, WG_LAMP, WG_BENCH, WG_BUS, WG_CAR, WG_BIN, WG_HYDRANT, WG_SIGN, WG_HOUSE, WG_SHOP, WG_APT, WG_BARN, WG_ITEM, WG_N = WG_ITEM + 32 };      /* WG_ITEM + k: movel k */
+enum { WG_TREE, WG_PINE, WG_PALM, WG_SHRUB, WG_ROCK, WG_LAMP, WG_BENCH, WG_BUS, WG_CAR, WG_BIN, WG_HYDRANT, WG_SIGN, WG_HOUSE, WG_SHOP, WG_APT, WG_BARN, WG_TUFT, WG_WHEAT, WG_ITEM, WG_N = WG_ITEM + 32 };      /* WG_ITEM + k: movel k */
 typedef struct { int kind, hidden; double x, y, z, yaw, w, h, d; uint32_t seed; } WoSpot;      /* x y z: meio da base; w h d no referencial do lugar, frente em +Z */
 static uint64_t g_wo_have; static WoSpot *g_wo_spot; static int g_wo_nspot, g_wo_cspot; static float *g_wo_mix; static int g_wo_nmix;      /* g_wo_mix: WoVtx.w do relevo, 5 por vertice */
 static int wo_has(int kind) { return (int)(g_wo_have >> kind & 1); }

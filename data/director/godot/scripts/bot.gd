@@ -59,6 +59,8 @@ func _fight(p: Node, foe: Node3D) -> void:      # bate e recua
 		p.push = d.normalized()
 		goal = Vector3.INF
 		return
+	if p.life:      # inimigo ainda sem modelo: o golpe simples precisa do alvo
+		p.life.foe = foe
 	p.attack()
 	p.fast = true
 	p.push = d.normalized() if d.length() > 1.5 and p.clock >= p.next_hit - 0.15 else -d.normalized() * 0.8

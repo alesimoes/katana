@@ -1,0 +1,26 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="katana" content="serve">
+<title>@@TITLE@@</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<canvas id="view"></canvas>
+<div id="hud">
+  <div id="goal"></div><div id="clock"></div><div id="money"></div>
+  <div id="mark" hidden></div><div id="hint"></div><div id="note" hidden></div>
+  <div class="bar"><div id="life"></div></div><div class="bar low"><div id="breath"></div></div>
+  <div id="source"></div>
+  <div id="talk" hidden><div id="who"></div><div id="line"></div><div id="options"></div></div>
+  <div id="card" hidden><h1 id="cardTitle"></h1><p id="cardText"></p></div>
+  <div id="menu" hidden><h1 id="title"></h1><p id="about"></p><div id="entries"></div><p id="keys"></p><pre id="credits" hidden></pre></div>
+  <div id="loading">...</div>
+</div>
+<script>if (location.protocol === "file:") document.getElementById("loading").textContent = "Este jogo precisa do seu servidor / this game needs its server:  katana game run <folder>";</script>
+<script type="module" src="js/main.js"></script>
+</body>
+</html>

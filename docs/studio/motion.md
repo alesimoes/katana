@@ -67,7 +67,9 @@ Fighting stays by code even with a library, because the hit times, the reach and
 
 Transitions are made in the game, by blending (0.08 to 0.2 s) with the state machine below.
 
-## In the game (Godot)
+## In the game
+
+The rules below are the same in Godot, in the browser and in Unreal, and their numbers are in `data/motion/rules.json` ([targets.md](targets.md)). The file names are those of Godot.
 
 `GameProject(op="build")` gives this to each character that has a model. Characters accept `style`, `weapon` and `mood`; an enemy with nothing written fights with the hands. Civilians and friends without a weapon only get the everyday movements. A weapon found as an `item` of `kind` weapon goes to the hand.
 

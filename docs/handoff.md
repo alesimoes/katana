@@ -314,6 +314,11 @@ Module `src/defense/net/` (one entry point, `module.c`; tool `NetDefense`): read
 language, web code review, check of the user's own site (confirmation outside localhost), threat model and attack catalog; details and limits in
 `docs/network-defense.md`. It is the module `netdefense` (needs `auth`). Checked without a model by `tools/tooltest/netdefense.sh`. Not run: a real model calling the tool; nothing measured.
 
+## Update (2026-12-29, places of another age: module `studio_era`, tool `StudioEra`)
+
+A medieval realm in one request: castle, moat, drawbridge, village, church, tavern, smithy, market, mill, fields, all furnished and walkable (`docs/studio/medieval.md`; code in `src/body/world_era_*.c` and `src/studio/era/`).
+`GameProject(op="new", era="medieval")` makes the whole game from it. The age is one row of a table, `g_era[]`. Open: period clothes, armour and horses; the drawbridge does not move.
+
 ## Update (2026-12-28, movement on the user's models and a walk through a scene: module `studio_motion`, tool `StudioMotion`)
 
 - Gaits and actions go on the skeleton of a realistic animal or person that the user has, with every triangle kept; the bones are recognised by the shape of the skeleton. `docs/body/engines.md`, section 7.

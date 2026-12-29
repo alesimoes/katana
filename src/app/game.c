@@ -273,6 +273,7 @@ static int gm_stat(GmWeb *w, GmStat *s) {
     free(v);
     return ok;
 }
+static int gm_true(GmWeb *w, const char *js) { McpB p = {0}; mcp_bputs(&p, "{\"returnByValue\":true,\"expression\":"); mcp_besc(&p, js); mcp_bputs(&p, "}"); char *r = gm_call(w, "Runtime.evaluate", p.p, 1, 30); free(p.p); const char *v = r ? mcp_get(mcp_get(mcp_get(r, "result"), "result"), "value") : NULL; const int ok = v && !strncmp(v, "true", 4); free(r); return ok; }
 static uint8_t *gm_shot(GmWeb *w, size_t *n) {      /* PNG da tela, em memoria nova */
     char *r = gm_call(w, "Page.captureScreenshot", "{\"format\":\"png\"}", 1, 10); if (!r) return NULL;
     const char *d = mcp_get(mcp_get(r, "result"), "data");
@@ -336,16 +337,16 @@ static int gm_picture(int argc, char **argv) {
 }
 
 /* testes de regras do jogo: node tests.js, com prazo; 1 = falhou */
-static int gm_tests(const char *dir) {
+static int gm_tests(const char *dir, int secs) {
     char p[4500]; snprintf(p, sizeof p, "%s/tests.js", dir);
     if (!gm_isfile(p)) { printf("tests: none (write tests.js: the rules can run in node without a page)\n"); return 0; }
     if (!mcp_which("node")) { printf("tests: not run (node is not installed)\n"); return 0; }
     char q[4600], cmd[5000]; if (!shq(dir, q, sizeof q)) return 0;
-    snprintf(cmd, sizeof cmd, "cd %s && timeout -k 2 30 node tests.js 2>&1 </dev/null", q);
+    snprintf(cmd, sizeof cmd, "cd %s && timeout -k 2 %d node tests.js 2>&1 </dev/null", q, secs);
     int rc; size_t n; char *o = run_capture(cmd, 60000, &rc, &n);
     if (!o) return 0;
     if (rc == 0) { const char *t = tail_lines(o, n, 1, 200); printf("tests: ok, %.*s\n", (int)strcspn(t, "\r\n"), t); }
-    else printf("error: %s %s:\n%.1500s%s", p, rc == 124 ? "did not end in 30 seconds" : "failed", o, n && o[n - 1] == '\n' ? "" : "\n");
+    else printf("error: %s %s:\n%.1500s%s", p, rc == 124 ? "did not end in time (an endless loop?)" : "failed", o, n && o[n - 1] == '\n' ? "" : "\n");
     free(o);
     return rc != 0;
 }
@@ -357,11 +358,12 @@ static void gm_url(const char *path, char *out, size_t cap) {      /* caminho ab
     }
     out[n] = 0;
 }
+#include "app/webgame.c"               /* katana game run de um jogo de navegador que carrega arquivos: servidor so desta maquina */
 /* game check de um jogo de navegador; 0 ok, 1 o jogo falhou, 3 falta programa */
 static int gm_check_web(const char *dir, const char *url_arg, const char *shot_arg, double tmo) {
     char abs[4200], work[4400], prof[4500], shot[4500], furl[6000], url[6100];
     if (!realpath(dir, abs)) { fprintf(stderr, "error: cannot open %s\n", dir); return 2; }
-    const int tests_bad = gm_tests(dir);
+    const int served = !url_arg && gw_served(dir), tests_bad = gm_tests(dir, served ? (int)tmo : 30);
     const char *chrome = gm_chrome();
     if (!chrome) { printf("error: no headless browser on this machine (google-chrome or chromium; KATANA_CHROME names another)\ngame check: NOT RUN, the page was not opened\n"); return 3; }
     snprintf(work, sizeof work, "%s/.katana/game", abs);
@@ -373,7 +375,7 @@ static int gm_check_web(const char *dir, const char *url_arg, const char *shot_a
     }
     if (!mkdtemp(prof)) { fprintf(stderr, "error: cannot write in %s: %s\n", work, strerror(errno)); return 2; }
     if (shot_arg) snprintf(shot, sizeof shot, "%s", shot_arg); else snprintf(shot, sizeof shot, "%s/shot.png", work);
-    gm_url(abs, furl, sizeof furl);
+    gm_url(abs, furl, sizeof furl); if (served) { const int port = gw_start(abs, 0); if (!port) return 3; snprintf(furl, sizeof furl, "http://127.0.0.1:%d", port); }
     if (url_arg) snprintf(url, sizeof url, "%s", url_arg); else snprintf(url, sizeof url, "%s/index.html", furl);
 
     GmWeb w; memset(&w, 0, sizeof w); w.dir = dir; w.abs = abs; w.furl = furl;
@@ -397,6 +399,7 @@ static int gm_check_web(const char *dir, const char *url_arg, const char *shot_a
         w.loaded = 0; gm_send(&w, "Page.navigate", n.p, 1); free(n.p);
         free(gm_wait(&w, -1, now_sec() + tmo));
         if (!w.loaded) { stop = "the page did not finish loading: a script blocks it (an endless loop?) or a file never arrives"; goto report; }
+        if (served) { const double end = now_sec() + tmo; int up; while (!(up = gm_true(&w, "window.__katana_ready===true")) && now_sec() < end) gm_pump(&w, 0.5); if (!up) { stop = "the game did not finish loading: window.__katana_ready never became true"; goto report; } }
         gm_pump(&w, 0.8);
         if (!gm_stat(&w, &s0) || !(a = gm_shot(&w, &an))) { stop = "the page stopped answering after it loaded: a script never returns (an endless loop?)"; goto report; }
         /* entrada: as teclas comuns e um clique no meio do canvas; um erro no tratador delas aparece como erro da pagina */
@@ -404,7 +407,7 @@ static int gm_check_web(const char *dir, const char *url_arg, const char *shot_a
         gm_key(&w, " ", "Space", 32, " "); gm_key(&w, "Enter", "Enter", 13, "\\r");
         for (int i = 0; i < 2; i++) { char m[200]; snprintf(m, sizeof m, "{\"type\":\"%s\",\"x\":%d,\"y\":%d,\"button\":\"left\",\"clickCount\":1}", i ? "mouseReleased" : "mousePressed", s0.x + s0.w / 2, s0.y + s0.h / 2); gm_send(&w, "Input.dispatchMouseEvent", m, 1); }
         gm_key(&w, "ArrowRight", "ArrowRight", 39, NULL);
-        gm_pump(&w, 0.4);
+        gm_pump(&w, served ? 7 : 0.4);      /* o jogo servido abre com o titulo do capitulo por alguns segundos */
         if (!gm_stat(&w, &s1) || !(b = gm_shot(&w, &bn))) { stop = "the page stopped answering after key presses and a click: a handler never returns (an endless loop?)"; goto report; }
     }
 report:
@@ -679,7 +682,8 @@ static int gm_usage(FILE *f, int rc) {
     fprintf(f, "katana game new <folder> [--title TEXT] [--engine NAME]   a small game that already runs, with its KATANA.md and tests\n"
                "      --mechanics WHAT   start from ready mechanics (web or godot): a game.json, or words such as \"dungeon with quests and a shop\"\n"
                "katana game check <folder> [--shot FILE] [--timeout S] [--url URL]   run the game without a screen and report as text; exit code 0 = ok\n"
-               "katana game run|shot|script <folder> ...   engine projects only: run a scene, take a picture, run an editor script (the plugin's README)\n"
+               "katana game run <folder> [--port N] [--no-open]   a browser game that loads models: serves it to this machine only and opens the browser\n"
+               "katana game run|shot|script <folder> ...   engine projects: run a scene, take a picture, run an editor script (the plugin's README)\n"
                "katana game sprite <image> --out <sprite.png> [--size 64]   remove the background, crop and fit to a fixed size\n"
                "katana game sheet --out <sheet.png> <sprite.png>... [--js NAME]   pack sprites and write the index of the cells\n"
                "katana game picture <screen.png> [<earlier.png>]   what a screenshot shows, as text: drawn and changed pixels\n"
@@ -703,14 +707,16 @@ static int game_main(int argc, char **argv) {
     if (!ex_isdir(dir)) { fprintf(stderr, "error: %s is not a folder\n", dir); return 2; }
     static GamePlug pv[16]; const int np = gm_plugins(pv, 16); const GamePlug *g = gm_plug_for(dir, pv, np);
     if (g) { argv[1] = dir; return gm_plug_exec(g, v, argc - 1, argv + 1); }
-    const char *url = NULL, *shot = NULL; double tmo = 15;
+    if (!strcmp(v, "run") && gw_served(dir)) return gw_run(dir, argc - 2, argv + 2);
+    const char *url = NULL, *shot = NULL; double tmo = gw_served(dir) ? 240 : 15;
     for (int i = 2; i < argc; i++) {
         if (!strcmp(argv[i], "--url") && i + 1 < argc) url = argv[++i];
         else if (!strcmp(argv[i], "--shot") && i + 1 < argc) shot = argv[++i];
         else if (!strcmp(argv[i], "--timeout") && i + 1 < argc) tmo = atof(argv[++i]);
+        else if (!strcmp(argv[i], "--no-shot")) continue;
         else { fprintf(stderr, "error: unexpected argument %s\n", argv[i]); return 2; }
     }
-    if (tmo < 1 || tmo > 600) tmo = 15;
+    if (tmo < 1 || tmo > 1200) tmo = 15;
     char ix[4300]; snprintf(ix, sizeof ix, "%s/index.html", dir);
     if (!url && !gm_isfile(ix)) {
         fprintf(stderr, "error: %s has no index.html and no engine plugin knows this folder (plugins here:", dir);

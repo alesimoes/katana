@@ -41,6 +41,17 @@ o=$(./dr build g --no-test 2>&1); has "build" "$o" "project build: ok"; has "sta
 echo "# meu" > g/godot/scripts/extra.gd; echo "# velho" > g/godot/scripts/main.gd; ./dr build g --no-test >/dev/null 2>&1
 has "extra.gd is kept" "$(cat g/godot/scripts/extra.gd)" "# meu"; hasnt "main.gd is written again" "$(cat g/godot/scripts/main.gd)" "# velho"
 has "game.json is valid" "$(python3 -c 'import json;g=json.load(open("g/godot/data/game.json"));print(len(g["missions"]))')" "6"
+# o mesmo jogo para outros motores (docs/studio/targets.md)
+has "a target that does not exist" "$(./dr build g '{"target":"unity"}' --no-test 2>&1)" "target is godot, web or unreal"
+o=$(./dr build g '{"target":"navegador, unreal"}' --no-test 2>&1); has "two targets in one request" "$o" "project build: ok"; has "web is written" "$o" "wrote g/web"; has "unreal is written" "$o" "wrote g/unreal"; hasnt "only what was asked" "$o" "wrote g/godot"
+for f in web unreal/Content/Katana; do has "$f has the neutral game" "$(cmp g/game/data/game.json g/$f/data/game.json && cmp g/game/data/rules.json g/$f/data/rules.json && cmp g/game/data/centro.ground g/$f/data/centro.ground && echo same)" "same"; done
+has "the files of unreal are valid" "$(python3 -c 'import json,ast,configparser;j=json.load(open("g/unreal/Katana.uproject"));ast.parse(open("g/unreal/Content/Python/katana_import.py").read());print(j["Description"],j["Modules"][0]["Name"])' 2>&1)" "A Volta Katana"; has "ignored by git" "$(cat g/unreal/.gitignore)" "Intermediate/"
+cp g/design/project.json title.json; python3 -c 'import json;p="g/design/project.json";j=json.load(open(p));j["title"]="O \"Rei\" \\ Eu";json.dump(j,open(p,"w"))'; ./dr build g '{"target":"godot, unreal"}' --no-test >/dev/null 2>&1
+has "a title with quotes does not break the project files" "$(python3 -c 'import json;print(json.load(open("g/unreal/Katana.uproject"))["Description"])' 2>&1) $(grep config/name g/godot/project.godot)" "O 'Rei' / Eu"; cp title.json g/design/project.json; ./dr build g '{"target":"web, unreal"}' --no-test >/dev/null 2>&1
+echo "// meu" > g/web/js/extra.js; echo "// velho" > g/web/js/game.js; echo "// meu" > g/unreal/Source/Katana/KatanaExtra.cpp; echo '{"move":{"run":6.5}}' > g/design/rules.json; ./dr build g --no-test >/dev/null 2>&1
+has "the target stays in the project" "$(cat g/design/project.json)" '"web,unreal"'; has "extra.js is kept" "$(cat g/web/js/extra.js)" "// meu"; has "KatanaExtra.cpp is kept" "$(cat g/unreal/Source/Katana/KatanaExtra.cpp)" "// meu"; hasnt "game.js is written again" "$(cat g/web/js/game.js)" "// velho"
+has "rules of this game, over the usual ones" "$(python3 -c 'import json;a,b=(json.load(open(f"g/{d}/data/rules.json"))["move"] for d in ("web","unreal/Content/Katana"));print(a["run"],b["run"],"walk" in a)')" "6.5 6.5 True"
+echo '[1]' > g/design/rules.json; has "damaged rules are told" "$(./dr build g --no-test 2>&1)" "design/rules.json is not a JSON object"; rm g/design/rules.json; ./dr build g '{"target":"godot"}' --no-test >/dev/null 2>&1
 s place '{"id":"casa_da_maria","fivem_at":[1700,3300,41]}' >/dev/null; o=$(./dr fivem g 2>&1); has "fivem" "$o" "project fivem: ok"; has "fivem says what is not converted" "$o" "no FiveM version yet"
 if command -v texlua >/dev/null; then for i in 1 2; do has "fivem story played, option $i" "$(texlua "$R/tools/directortest/fivem_mock.lua" g/fivem/a_volta_story $i 2>&1 | tail -1)" "story over after 5 missions"; done; else echo "skip fivem story: no texlua"; fi
 printf '{"title": ' > g/design/missions/quebrada.json; has "damaged file is named" "$(c)" "quebrada.json"
@@ -53,6 +64,7 @@ j={"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"name"
  "materials":[{"name":"asphalt"}],"meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1,"material":0}]}],"buffers":[{"byteLength":len(b)}],"bufferViews":[{"buffer":0,"byteLength":48},{"buffer":0,"byteOffset":48,"byteLength":12}],
  "accessors":[{"bufferView":0,"componentType":5126,"count":4,"type":"VEC3","min":[-90,0,-90],"max":[90,0,90]},{"bufferView":1,"componentType":5123,"count":6,"type":"SCALAR"}]}
 t=json.dumps(j).encode(); t+=b' '*(-len(t)%4); open('city.glb','wb').write(struct.pack('<4sII',b'glTF',2,28+len(t)+len(b))+struct.pack('<I4s',len(t),b'JSON')+t+struct.pack('<I4s',len(b),b'BIN\0')+b)
+j['nodes'][0]['extras']['world']['spots']={'gate':[0,0,-20],'great_hall':[-5,0,-50],'tavern':[-20,0,20]}; t=json.dumps(j).encode(); t+=b' '*(-len(t)%4); open('realm.glb','wb').write(struct.pack('<4sII',b'glTF',2,28+len(t)+len(b))+struct.pack('<I4s',len(t),b'JSON')+t+struct.pack('<I4s',len(b),b'BIN\0')+b)
 P
 cat > fake <<'P'
 #!/bin/sh
@@ -60,6 +72,7 @@ D=$(dirname "$0"); echo "$*" >> "$D/calls"
 case "$2 $3" in
 "city find") [ -f "$D/offline" ] && { echo "error: no internet"; exit 1; }; case $4 in Belo*) echo '{"name":"Belo Horizonte","center":[-19.92,-43.94],"size":[22000,0,30000],"areas":[{"name":"Centro","center":[-19.919,-43.938]},{"name":"Savassi","center":[-19.938,-43.934]}]}' ;; *) echo "error: no such place"; exit 1 ;; esac ;;
 "city make") echo "downloading the map"; [ -f "$D/offline" ] && { echo "error: the photos did not download: no internet"; exit 1; }; sleep 2; echo "modelling 40 buildings"; sleep 1; cp "$D/city.glb" "$4"; echo "Map: (c) OpenStreetMap contributors" > "${4%.glb}-credits.txt"; : > "${4%.glb}-1.png"; cp "${5#@}" "$D/asked.json"; echo "city 180 x 180 m, 40 buildings" ;;
+"part realm") cp "$D/realm.glb" "$4"; : > "${4%.glb}-1.png"; cp "${5#@}" "$D/asked-era.json"; echo "realm 240 x 240 m" ;;
 "generate person") echo "error: the person was not made (no internet to download the body data)"; exit 1 ;;
 "vehicle "*) echo "error: broken"; exit 1 ;;
 esac
@@ -79,4 +92,9 @@ has "nothing to do" "$(go)" "nothing to do"; has "city made once" "$(grep -c 'ci
 hasnt "the starter mission leaves" "$(./dr show bh 2>&1)" "primeiros_passos"; end; has "goes on after a change" "$o" "project build: ok"; has "city was not made again" "$(grep -c 'city make' calls)" "1"
 touch offline; cp bh/assets/savassi/savassi.glb kept.glb; ./dr set bh place '{"id":"savassi","size":[300,0,300]}' >/dev/null 2>&1; end; has "offline is said" "$o" "the photos did not download"; has "offline keeps the city there was" "$(cmp kept.glb bh/assets/savassi/savassi.glb && echo same)" "same"; has "offline: next" "$o" "tell the user"; rm offline; end; has "goes on when the network is back" "$o" "project build: ok"
 go >/dev/null; ./dr set bh place '{"id":"savassi","size":[400,0,300]}' >/dev/null 2>&1; o=$(go); has "another run" "$o" "working"; W=$(fuser "$T/bh/work/lock" 2>/dev/null); for w in $W; do kill -9 "$w"; done; sleep 4; has "a dead worker is told" "$(go)" "goes on from where it stopped"; end; has "and resumes" "$o" "project build: ok"
+# outra epoca: um pedido so, sem cidade real e sem pergunta
+o=$(./dr new reino '{"era":"medieval","language":"pt"}' 2>&1); i=0; while case $o in *"working,"*) i=$((i+1)); [ $i -lt 40 ] ;; *) false ;; esac; do o=$(./dr continue reino 2>&1); done
+has "medieval in one request" "$o" "project build: ok"; has "medieval: request of the place" "$(tr -d ' \n' < asked-era.json)" '"era":"medieval"'; has "medieval: pictures" "$o" "reino-1.png"; hasnt "medieval: no car" "$(ls reino/design)" "vehicles"; hasnt "medieval: no real city" "$(grep -c 'city find' calls; ls reino/design/places)" "savassi"
+has "medieval: mission at the named points" "$(cat reino/design/missions/*.json)" "great_hall"; hasnt "medieval: nothing left open" "$(./dr check reino 2>&1)" "error"
+has "an age that does not exist" "$(./dr new roma '{"era":"roman"}' 2>&1)" 'era="medieval"'
 echo "$((N-F)) of $N"; [ $F = 0 ]

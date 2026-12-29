@@ -14,6 +14,12 @@ static int dr_saveroot(DrProj *p) { return dr_savej(dr_path(p, "design/project.j
 
 /* 1 = o recorte da cidade esta decidido; 0 = falta o dono escolher, ou houve erro: `o` ja diz o que fazer */
 static int dr_area(DrProj *p, StB *o) {
+    const char *era = sj_s(p->root, "era", ""); if (*era && !*sj_s(p->root, "city", "") && !sj_get(p->root, "area_ok")) {      /* outra epoca: o lugar e inventado, inteiro, sem pergunta */
+        const StMaker *m = stu_maker("realm"); if (!m) { sb_s(o, "error: this katana has no maker of other ages (module studio_era)\nnext: katana module on studio_era\n"); return 0; }
+        if (strcmp(era, "medieval")) { dr_say(o, "error: era \"%.40s\" does not exist yet\nnext: GameProject(op=\"continue\", era=\"medieval\")\n", era); return 0; }
+        if (!dr_main(p)) { const int pt = dr_pt(p); const char *nm = pt ? "Reino" : "Realm"; char id[48]; dr_slug(nm, id, sizeof id); StJ *q = sj_new(SJ_OBJ); sj_set(q, "name", sj_str(nm)); sj_set(q, "kind", sj_str("realm")); sj_set(q, "era", sj_str(era)); sj_set(q, "seed", sj_num((double)(stu_hash(p->dir, strlen(p->dir)) % 9000 + 1))); StB quiet = {0}; sb_add(&quiet, "", 0); const int ok = dr_set(p, DR_PLACE, q, &quiet); if (!ok) sb_s(o, quiet.p); free(quiet.p); sj_free(q); if (!ok) return 0; sj_set(p->root, "place", sj_str(id)); }
+        sj_set(p->root, "area_ok", sj_bool(1)); return dr_saveroot(p);
+    }
     const char *city = sj_s(p->root, "city", ""), *area = sj_s(p->root, "area", ""); if (!*city || sj_get(p->root, "area_ok")) return 1;
     if (!dr_has_city()) { sb_s(o, "error: this katana has no maker of real cities (module studio_city)\nnext: katana module on studio_city; or make an invented one: GameThing(type=\"place\", name=\"...\", kind=\"city\") and GameProject(op=\"continue\", city=\"none\")\n"); return 0; }
     char er[200], why[300]; StJ *j = dr_readj(dr_path(p, "work/city.json"), er, sizeof er); if (j && strcmp(sj_s(j, "asked", ""), city)) { sj_free(j); j = NULL; }
@@ -38,6 +44,16 @@ static int dr_area(DrProj *p, StB *o) {
 /* o minimo para a cidade ja ser jogavel; o dono troca tudo depois */
 static void dr_starter(DrProj *p, StB *o) {
     const int pt = dr_pt(p); StB q = {0}; sb_add(&q, "", 0); int n = 0; if (!dr_main(p)) { free(q.p); return; }
+    if (dr_isera(dr_main(p))) {      /* sem carro nem roupa de hoje; a missao anda pelos pontos que a cena traz */
+        if (!dr_player(p)) { dr_put(p, DR_CHAR, pt ? "{\"name\":\"Protagonista\",\"role\":\"player\",\"look\":\"homem de 28 anos, corpo atletico, cabelo castanho medio, barba curta, camisa creme de manga comprida, calca marrom e botas marrons\"}" : "{\"name\":\"Hero\",\"role\":\"player\",\"look\":\"28-year-old man, athletic body, medium brown hair, short beard, cream long-sleeve shirt, brown trousers and brown boots\"}", &q); n++; }
+        if (!p->t[DR_MISS]->kid && !strcmp(dr_placekind(dr_main(p)), "realm")) {
+            const int alone = sj_len(p->t[DR_CHAR]) <= 1; if (alone) dr_put(p, DR_CHAR, pt ? "{\"name\":\"Taverneiro\",\"role\":\"friend\",\"at\":\"tavern\",\"look\":\"homem de 50 anos, corpo forte, cabelo grisalho curto, barba, camisa branca, calca marrom e botas marrons\"}" : "{\"name\":\"Innkeeper\",\"role\":\"friend\",\"at\":\"tavern\",\"look\":\"50-year-old man, strong body, short gray hair, beard, white shirt, brown trousers and brown boots\"}", &q);
+            char m[700]; const char *k = pt ? "taverneiro" : "innkeeper"; if (alone) snprintf(m, sizeof m, pt ? "{\"title\":\"Primeiros passos\",\"steps\":[{\"do\":\"talk\",\"to\":\"%s\",\"say\":[\"%s: Forasteiro, o senhor do castelo procura voce.\"]},{\"do\":\"go\",\"to\":\"gate\",\"text\":\"Atravesse a ponte levadica\"},{\"do\":\"go\",\"to\":\"great_hall\",\"text\":\"Entre no salao do castelo\"}]}" : "{\"title\":\"First steps\",\"steps\":[{\"do\":\"talk\",\"to\":\"%s\",\"say\":[\"%s: Stranger, the lord of the castle is looking for you.\"]},{\"do\":\"go\",\"to\":\"gate\",\"text\":\"Cross the drawbridge\"},{\"do\":\"go\",\"to\":\"great_hall\",\"text\":\"Enter the great hall\"}]}", k, k); else snprintf(m, sizeof m, "{\"title\":\"%s\",\"steps\":[{\"do\":\"go\",\"to\":\"gate\"},{\"do\":\"go\",\"to\":\"great_hall\"}]}", pt ? "Primeiros passos" : "First steps");
+            if (dr_put(p, DR_MISS, m, &q)) { sj_set(p->root, "starter", sj_str(pt ? "primeiros_passos" : "first_steps")); dr_saveroot(p); } n++;
+        }
+        if (n) sb_s(o, "started with a plain hero, an innkeeper and one small mission, only so that the place can be played; the user's story takes their place\n");
+        free(q.p); return;
+    }
     if (!dr_player(p)) { dr_put(p, DR_CHAR, pt ? "{\"name\":\"Protagonista\",\"role\":\"player\",\"look\":\"homem de 30 anos, corpo medio, cabelo preto curto, camiseta cinza, jeans azul e tenis\"}" : "{\"name\":\"Hero\",\"role\":\"player\",\"look\":\"30-year-old man, average body, short black hair, gray t-shirt, blue jeans and sneakers\"}", &q); n++; }
     if (!p->t[DR_MISS]->kid) {
         if (!p->t[DR_CAR]->kid) dr_put(p, DR_CAR, pt ? "{\"name\":\"Carro\",\"look\":\"hatch prata\"}" : "{\"name\":\"Car\",\"look\":\"silver hatch\"}", &q);
@@ -75,8 +91,8 @@ static int dr_worker(const char *dir) {      /* todas as etapas em ordem; stdout
             { char pic[200]; snprintf(pic, sizeof pic, "assets/%s/%s-1.png", c->k, c->k); if (r > 0 && t == DR_PLACE && !access(dr_path(&p, pic), F_OK)) printf("pictures of the place to show the user: %s\n", dr_path(&p, pic)); } fflush(stdout);
             if (r > 0) remove(dr_failfile(&p, c->k)); else { StJ *q = dr_request(t, c); dr_savej(dr_failfile(&p, c->k), q); sj_free(q); if (c == mp) { rc = 1; printf("next: tell the user what the line above says. When it is solved: GameProject(op=\"continue\"); what was already downloaded or made is kept\n"); } }
         } else if (dr_stale(&p)) {
-            more = 1; k++; dr_step_log(lg, k, k, "building the game and playing it from beginning to end"); stu_save(dr_path(&p, "work/building"), "", 0); StJ *g = dr_compile(&p); StB o = {0}; sb_add(&o, "", 0); const int ok = g && dr_godot(&p, g, &o); int r = 1; sj_free(g); sb_s(&o, p.msg.p); fputs(o.p, stdout); fflush(stdout); free(o.p); if (ok) r = dr_play_test(&p);
-            printf("project build: %s\n", r == 1 ? "FAILED" : r == 3 ? "written, NOT PLAYED (no Godot found: set KATANA_GODOT to its executable)" : "ok"); if (r == 1) { rc = 1; printf("next: correct what the first error above says, then GameProject(op=\"continue\")\n"); }
+            more = 1; k++; dr_step_log(lg, k, k, "building the game and playing it from beginning to end"); stu_save(dr_path(&p, "work/building"), "", 0); StJ *g = dr_compile(&p); StB o = {0}; sb_add(&o, "", 0); const int ok = g && dr_export(&p, g, &o); int r = 1; sj_free(g); sb_s(&o, p.msg.p); fputs(o.p, stdout); fflush(stdout); free(o.p); if (ok) r = dr_play_test(&p);
+            printf("project build: %s\n", dr_verdict(ok, r)); if (r == 1) { rc = 1; printf("next: correct what the first error above says, then GameProject(op=\"continue\")\n"); }
             else { char from[4500]; snprintf(from, sizeof from, "%s", dr_path(&p, "work/building")); if (rename(from, dr_path(&p, "work/built"))) rc = 1; }      /* a hora e a do inicio: o que mudou durante a montagem monta de novo */
         }
         dr_land_free(); dr_close(&p);
@@ -84,7 +100,7 @@ static int dr_worker(const char *dir) {      /* todas as etapas em ordem; stdout
     g_dr_log = NULL; fflush(stdout); return rc;
 }
 static void dr_story_next(DrProj *p, StB *o) {
-    dr_say(o, "next: tell the user the game is in %s/godot (open that folder in Godot and press play; WASD walks, E talks, takes and drives, left mouse button attacks, right one blocks or aims, Alt dodges, Tab changes the weapon)", p->dir);
+    sb_s(o, "next: tell the user the game is ready and how to play: "); dr_open_how(p, o);
     if (sj_get(p->root, "starter")) sb_s(o, ", and ask what the story is: who is the hero, what does he want, who is in the way. Record the answer with GameThing and GameMission, one call each, then GameProject(op=\"continue\")\n"); else sb_s(o, ", and ask what comes next: a mission, a person, a place, another neighbourhood. Record it, then GameProject(op=\"continue\")\n");
 }
 static int dr_locked(const DrProj *p) {      /* ha um trabalho em curso neste projeto? */

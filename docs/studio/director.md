@@ -2,7 +2,7 @@
 
 **State on 2026-12-28: built. Checked without a language model by `tools/directortest/run.sh` and `tools/tooltest/studio_director.sh`; no model has used the tools yet, and the FiveM resource was run only against fake natives, never on a server.**
 
-A game that grows by conversation: the user asks for a city, people, cars, a story; the model records one thing per call; the program chooses positions, makes the 3D models with the studio parts that exist, writes a playable Godot game and plays it to the end. Module `studio_director`, code in `src/studio/director/`, the files of the game in `data/director/`.
+A game that grows by conversation: the user asks for a city, people, cars, a story; the model records one thing per call; the program chooses positions, makes the 3D models with the studio parts that exist, writes a playable game for Godot, the browser or Unreal (`target`, [targets.md](targets.md)) and plays it to the end. Module `studio_director`, code in `src/studio/director/`, the files of the game in `data/director/`.
 
 ## Tools
 
@@ -35,11 +35,13 @@ The same from the terminal: `katana studio project help`. The skill `game-projec
 
 ```
 my-game/
-  design/project.json               title, about, language (pt, en), city, area, place (the main one), fivem_at
+  design/project.json               title, about, language (pt, en), target, city, area, place (the main one), fivem_at
+  design/rules.json                 optional: the rules of moving and fighting that this game changes
   design/<places|characters|vehicles|items|chapters|missions>/<id>.json
   work/                             progress, report, maps and photos already downloaded
   assets/<id>/                      the model, its copies, request.json (what it was made from), <id>.ground for places
-  godot/                            the game (build)
+  game/                             the game as data, for any engine (build)
+  godot/, web/, unreal/             the game in each target asked for (build)
   fivem/<title>_story/              the FiveM resource (fivem), and one resource per converted model beside it
 ```
 
@@ -53,11 +55,15 @@ my-game/
 - **mission**: `title`, `chapter`, `order`, `giver` (without one it starts alone, or on reaching `at`), `place`, `at`, `after` (default: the mission before it), `any` (one of `after` is enough), `if` (flags of choices), `steps`, `say`, `seconds`, `money`, `gives`, `hour`, `weather`, `text`.
 - **steps**: go, talk, get, deliver, drive, defeat, escape, survive, choose. `at` is a name, a spot or `[x, z]` in metres.
 
+## Another age
+
+`GameProject(op="new", era="medieval")` takes the place of `city`: the place is invented (kind `realm` of the module `studio_era`, [medieval.md](medieval.md)), so nothing is asked and nothing is downloaded. The starting hero has plain clothes, there is no car, and the first mission goes through the named points of the scene.
+
 ## What check proves
 
 References exist; no mission waits for itself; the order agrees with the chapters; what is delivered was obtained before; nobody is needed after being beaten; every mission is reached by some combination of choices (up to 4096 combinations) and no combination ends in a dead end; every target is a point one can walk to, and a car can drive to; the time limits are enough for the distance. Taste, difficulty and pace are for the user.
 
-`build` then has the game played in Godot without a screen: `tests/run_tests.gd` walks, drives, talks, fights and chooses, once for each option, until every mission was finished. No picture is taken in this step: drawn by the processor, a whole city takes longer than the check allows.
+`build` then has each target played without a screen ([targets.md](targets.md) says what each one proves). In Godot, `tests/run_tests.gd` walks, drives, talks, fights and chooses, once for each option, until every mission was finished. No picture is taken in this step: drawn by the processor, a whole city takes longer than the check allows.
 
 ## What is a stand-in
 

@@ -10,7 +10,7 @@ One tool per capability. The model fills arguments; it does not write the code. 
 | Tool | Module | Does | Behind it |
 |---|---|---|---|
 | `Studio` | `studio` | a whole game from a description: make, status, catalog | `katana studio make` |
-| `GameProject`, `GameThing`, `GameChapter`, `GameMission` | `studio_director` | a game project that grows by conversation: city, cast, cars, chapters and missions, checked, played from beginning to end in Godot, exported as a FiveM resource ([director.md](director.md)) | `katana studio project` |
+| `GameProject`, `GameThing`, `GameChapter`, `GameMission` | `studio_director` | a game project that grows by conversation: city, cast, cars, chapters and missions, checked, played from beginning to end, for Godot, the browser or Unreal ([targets.md](targets.md)), exported as a FiveM resource ([director.md](director.md)) | `katana studio project` |
 | `StudioMake` | `studio_make` | any object from one sentence or one photo: picture, 3D, finish, and with `fivem=true` the resource checked and installed ([make-object.md](make-object.md)) | `katana studio make-object` |
 | `StudioWear` | `studio_wear` | dresses a person in any garment from words, saves the piece, puts it on another body, exports it ([wardrobe.md](../body/wardrobe.md)) | `katana studio wear` |
 | `StudioTest` | `studio` | plays and checks a game folder; engine projects run their own check | `katana studio make`, `katana game check` |
@@ -34,6 +34,7 @@ One tool per capability. The model fills arguments; it does not write the code. 
 | `StudioExport` | `studio_import` | a model to a Godot or Unreal project. A whole Studio game: not available | `import --godot`, `--unreal` |
 | `StudioWorld` | `studio_world` | a place to walk in: city, hillside homes, farm, terrain, a building with rooms; your models and textures in it, exact collision ([world.md](world.md)) | the kinds of `world.md` |
 | `StudioCity` | `studio_city` | any real place by its name: open map, relief, outlines, measured heights and photos (`op="fetch"` only downloads them) become streets, bridges, water, trees and buildings ([city.md](city.md)) | `city` |
+| `StudioEra` | `studio_era` | an invented place of another age, medieval first: castle, village, or one furnished building ([medieval.md](medieval.md)) | the kinds of `medieval.md` |
 | `StudioMotion` | `studio_motion` | every movement of a person from one request: gaits, boxing, kicks, capoeira, weapons, ready for the game ([motion.md](motion.md)); gaits of animals and a walk through a scene with collision ([engines.md](../body/engines.md), section 7) | `katana studio life`, the kind `motion`, `katana studio walk` |
 | `StudioMaterial` | `studio_materials` | a PBR material on a model or alone | `material`, `ground`, `card`, `atlas` |
 | `StudioPhysics` | `studio_physics` | shatter, collapse, splash, smoke, sparks, baked in a `.glb` | the maker, without its simple car and jointed body, which are for tests |

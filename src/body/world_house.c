@@ -2,8 +2,8 @@
  * Toda planta e um corredor ao longo da profundidade com vagas (comodos, escada, elevador, apartamentos) dos dois lados. A escada em U
  * ocupa a mesma vaga em todos os andares e abre para o corredor, entao todo comodo tem caminho ate a rua por construcao.
  * Referencial: origem no centro da planta, y = 0 no piso do terreo, fachada principal em +Z. */
-enum { WR_CORR, WR_LIVING, WR_KITCHEN, WR_BED, WR_BATH, WR_STAIR, WR_ELEV, WR_UNIT, WR_SHOP, WR_OFFICE, WR_STORE, WR_DINING, WR_LAUNDRY, WR_CLOSET, WR_N };
-static const char *const g_wr_name[WR_N] = {"corridor", "living", "kitchen", "bedroom", "bathroom", "stair", "elevator", "unit", "shop", "office", "storage", "dining", "laundry", "closet"};
+enum { WR_CORR, WR_LIVING, WR_KITCHEN, WR_BED, WR_BATH, WR_STAIR, WR_ELEV, WR_UNIT, WR_SHOP, WR_OFFICE, WR_STORE, WR_DINING, WR_LAUNDRY, WR_CLOSET, WR_COMMON, WR_FORGE, WR_NAVE, WR_MILL, WR_HALL, WR_CHAMBER, WR_GUARD, WR_WALK, WR_YARD, WR_N };
+static const char *const g_wr_name[WR_N] = {"corridor", "living", "kitchen", "bedroom", "bathroom", "stair", "elevator", "unit", "shop", "office", "storage", "dining", "laundry", "closet", "common room", "forge", "nave", "mill", "great hall", "chamber", "guard room", "wall walk", "courtyard"};
 enum { WD_ROOM, WD_ENTRY, WD_ELEV, WD_BARN };
 enum { WO_DOOR = 1, WO_WIN, WO_VOID, WO_SHOPWIN, WO_ENTRY, WO_LIFT };
 typedef struct { double p, w, sill, head; int type; } WoOp;

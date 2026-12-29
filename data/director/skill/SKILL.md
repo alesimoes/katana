@@ -1,11 +1,11 @@
 ---
 name: game-project
-when: Create or continue a game in a real or invented city, with characters, cars, story and missions, step by step with the user
+when: Create or continue a game in a real or invented city, or in the Middle Ages, with characters, cars, story and missions, step by step with the user
 needs: folder
 args: folder
 ---
 steps:
-1. New game in a real city: GameProject(op="new", city="CITY, STATE", language=LANGUAGE OF THE USER). Existing game: GameProject(op="show", folder="$folder") => a `question` or a `next:` line
+1. New game in a real city: GameProject(op="new", city="CITY, STATE", language=LANGUAGE OF THE USER). Medieval game: GameProject(op="new", era="medieval", title=TITLE, language=LANGUAGE OF THE USER), no question comes. If the user named an engine, add target="godot", "web" (browser) or "unreal"; without a word about it, leave target out. Existing game: GameProject(op="show", folder="$folder") => a `question` or a `next:` line
 2. If the answer has a question for the user, ask it and stop; then GameProject(op="continue", area=ANSWER) => "working, step ..."
 3. While the answer begins with "working", tell the user the progress in one short line and call GameProject(op="continue") again => "project build: ok"
 4. Tell the user how to open the game, say which things are still stand-ins, and ask what the story is => the user told who the hero is, what he wants and who is in the way
@@ -14,4 +14,4 @@ steps:
 7. GameProject(op="continue") as in step 3, then ask what comes next and go back to step 5 => the user chose
 done: GameProject continue ends with "project build: ok"
 report: how to open and play it, what is still a stand-in, what the automatic player finished; fun and looks are for the user to judge
-fail: do only what the `next:` line says. Never write the map, the models or the game files by hand; never edit godot/data or godot/scripts
+fail: do only what the `next:` line says. Never write the map, the models or the game files by hand; never edit the folders game, godot, web and unreal, except extra.gd, js/extra.js and KatanaExtra.cpp

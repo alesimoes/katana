@@ -2,8 +2,8 @@ extends "res://scripts/mover.gd"
 # O jogador: camera em terceira pessoa, andar, correr, pular, bater ou usar a arma que carrega.
 
 const Words := preload("res://scripts/words.gd")
-const WALK := 2.2
-const RUN := 5.4
+static var WALK: float = RULES.move.walk
+static var RUN: float = RULES.move.run
 
 var main: Node
 var health := 100.0
@@ -69,8 +69,8 @@ func _process(delta: float) -> void:
 
 func _physics_process(delta: float) -> void:
 	clock += delta
-	if clock - hurt_at > 6.0:
-		health = minf(full, health + 8.0 * delta)
+	if clock - hurt_at > RULES.player.heal_after:
+		health = minf(full, health + RULES.player.heal * delta)
 	if car:
 		global_position = car.global_position + Vector3.UP * 0.2
 		return
@@ -92,7 +92,7 @@ func _physics_process(delta: float) -> void:
 			var v := Input.get_vector("left", "right", "forward", "back")
 			dir = Basis(Vector3.UP, pivot.rotation.y) * Vector3(v.x, 0, v.y)
 			run = Input.is_action_pressed("run")
-			hop = 6.0 if Input.is_action_just_pressed("jump") else 0.0
+			hop = RULES.move.jump if Input.is_action_just_pressed("jump") else 0.0
 			if life:
 				_orders(dir)
 			elif Input.is_action_pressed("attack"):
@@ -149,7 +149,7 @@ func wound(damage: float) -> void:
 
 
 func weapon() -> Dictionary:      # a melhor que ele carrega; sem nenhuma, os punhos
-	var best := {"damage": 12.0, "reach": 1.9}
+	var best := {"damage": RULES.player.fists, "reach": 1.9}
 	for i in main.story.items:
 		var it: Dictionary = main.game.items.get(i, {})
 		if it.get("kind", "") == "weapon" and int(main.story.items[i]) > 0 and float(it.get("damage", 25)) > best.damage:
@@ -188,6 +188,6 @@ func hurt(damage: float) -> void:
 		health = 0.0
 		if life:      # cai antes de a missao recomecar
 			life.die()
-			get_tree().create_timer(1.8, false, true).timeout.connect(func(): if health <= 0.0: main.fail("down"))
+			get_tree().create_timer(RULES.player.fallen, false, true).timeout.connect(func(): if health <= 0.0: main.fail("down"))
 		else:
 			main.fail.call_deferred("down")
