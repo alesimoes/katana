@@ -294,6 +294,7 @@ public:
     Q_INVOKABLE void answerAsk(bool yes);                 // resposta ao pedido de permissao do agente (confiar na pasta, gravar fora dela...)
     Q_INVOKABLE bool setWorkspace(const QString &path);   // pasta de trabalho do agente (/cd no agente em execucao)
     QString workspace() const;
+    static QString setupValue(const QByteArray &key);      // o que o katana setup gravou em ~/.katana/katana.cfg (models=, studio=)
     bool workspaceTrusted() const { return m_wsTrusted; }
     Q_INVOKABLE bool enqueue(const QString &text);  // mensagem para depois: so enquanto o agente responde
     Q_INVOKABLE bool steer(const QString &text, const QString &image = QString());    // mensagem para o modelo agora, no meio do ciclo (\x01STEER): so enquanto o agente responde

@@ -69,3 +69,7 @@ src/app/build_win.rsp
 tools/vehicletest/vehicletest
 tools/vehicletest/json.inc
 tools/finishtest/json.inc
+desktop-qt/packaging/AppDir/
+desktop-qt/packaging/win/
+desktop-qt/packaging/out/
+desktop-qt/packaging/tools/

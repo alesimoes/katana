@@ -6,7 +6,8 @@ set(CMAKE_CXX_STANDARD_REQUIRED ON)
 set(CMAKE_AUTOMOC ON)
 
 find_package(Qt6 6.5 REQUIRED COMPONENTS Core Gui Qml Quick QuickControls2 OpenGL Test)
-qt_standard_project_setup()
+# 6.5: o modulo QML vai dentro do executavel em :/qt/qml, onde o Qt procura (sem isso so abre com a pasta Katana/ da compilacao ao lado)
+qt_standard_project_setup(REQUIRES 6.5)
 
 qt_add_executable(katana-desktop-qt
     src/main.cpp
@@ -92,6 +93,15 @@ qt_add_resources(katana-desktop-qt fontes
         fonts/IBMPlexMono-Regular.ttf
         fonts/IBMPlexMono-Medium.ttf
 )
+
+if(WIN32)
+    set_target_properties(katana-desktop-qt PROPERTIES WIN32_EXECUTABLE TRUE)      # sem janela de console
+    if(KATANA_ICO)
+        file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/katana.rc" "1 ICON \"${KATANA_ICO}\"\n")
+        enable_language(RC)
+        target_sources(katana-desktop-qt PRIVATE "${CMAKE_CURRENT_BINARY_DIR}/katana.rc")
+    endif()
+endif()
 
 target_include_directories(katana-desktop-qt PRIVATE src)      # o registro dos tipos QML inclui view3d.h
 target_link_libraries(katana-desktop-qt PRIVATE

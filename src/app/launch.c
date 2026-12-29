@@ -1359,7 +1359,7 @@ static void lc_cleanup_tmp(void) { if (g_mcp_tmp[0]) remove(g_mcp_tmp); }
 static int lc_known_cmd(const char *a) {
     static const char *const K[] = {"serve", "mcp", "jsontest", "toolrun", "tool", "agentsys", "toolparse", "calibrar", "agent", "routing", "sparsity", "tune",
         "verify", "pack", "prepare", "micro", "vkmicro", "bench", "vkcheck", "qtest", "quantize", "convert", "knowledge", "agentlog", 
-        "selftest", "snaptest", "snapreplay", "attbench", "rawlogits", "bdiff", "q4check", "q4bench", "q4gpu", "toktest", "tokenize", "hw", "catalog", "setup", "pull", "sha256", "models", "info", "chat", "run",
+        "selftest", "snaptest", "snapreplay", "attbench", "rawlogits", "bdiff", "q4check", "q4bench", "q4gpu", "toktest", "tokenize", "hw", "catalog", "setup", "setup-selftest", "pull", "sha256", "models", "info", "chat", "run",
         "install", "uninstall", "adopt", "init", "skill", "brief", "memory", "calltest", "samplertest", "catalogtest", "lbtest", "compacttest", "codebench", "coder", "docsel", "uioe", 
         "spectime", "coldprobe", "placenote", "version", "update", "module", NULL};      /* a mesma lista do main.c: acrescente aqui os subcomandos novos */
     for (int i = 0; K[i]; i++) if (!strcmp(a, K[i])) return 1;
@@ -1394,6 +1394,8 @@ static void main_usage(FILE *f) {
         "Uso:\n"
         "  katana [opcoes] [\"mensagem\"]   console do agente na pasta atual (katana --help; docs/console.md); katana -p \"pedido\" e o modo headless\n"
         "  katana install | uninstall     coloca o comando katana no PATH; katana adopt traz a configuracao de outro projeto\n"
+        "  katana setup [pasta] [--yes] [--studio] [--work PASTA] [--mcp] [--no-models]   baixa os modelos que cabem na maquina; --studio prepara o estudio\n"
+        "                                 (pasta, guia, imagem e 3D); --mcp registra o estudio nos assistentes instalados, --remove-mcp tira; --check so confere\n"
         "  katana module [list | show NOME | on NOME... | off NOME...]   liga e desliga capacidades (docs/modules.md); vale na hora, tambem no que ja esta aberto\n"
         "  katana info <modelo.gguf>\n"
         "  katana selftest <modelo.gguf>\n"

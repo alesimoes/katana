@@ -1432,7 +1432,20 @@ QString Backend::workspace() const
     const QString saved = m_ui ? m_ui->value("workspace").toString() : QString();
     if (!saved.isEmpty() && QDir(saved).exists())
         return saved;
+    const QString studio = setupValue("studio");      // instalado: a pasta do estudio, nao a pasta do programa
+    if (!studio.isEmpty() && QDir(studio).exists())
+        return studio;
     return QDir::currentPath();
+}
+
+QString Backend::setupValue(const QByteArray &key)
+{
+    QFile f(QDir::homePath() + "/.katana/katana.cfg");
+    if (f.open(QIODevice::ReadOnly))
+        for (const QByteArray &l : f.readAll().split('\n'))
+            if (l.startsWith(key + "="))
+                return QString::fromUtf8(l.mid(key.size() + 1)).trimmed();
+    return {};
 }
 
 void Backend::undo()

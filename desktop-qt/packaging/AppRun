@@ -1,0 +1,7 @@
+#!/bin/sh
+# Entrada do AppImage: sem argumentos abre o aplicativo; "cli" (ou um link chamado katana) chama o motor.
+#   katana-x86_64.AppImage cli setup --studio --mcp      prepara o estudio, registra nos assistentes, baixa os modelos
+here="$(dirname "$(readlink -f "$0")")"
+if [ "$1" = cli ]; then shift; exec "$here/usr/bin/katana" "$@"; fi
+[ "$(basename "${ARGV0:-x}")" = katana ] && exec "$here/usr/bin/katana" "$@"
+exec "$here/usr/bin/katana-desktop" "$@"

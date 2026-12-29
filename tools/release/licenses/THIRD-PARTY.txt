@@ -1,0 +1,35 @@
+Katana: libraries and files distributed with this package
+=========================================================
+
+Katana itself (the engine and the desktop application) is under the Apache License 2.0: see LICENSE.
+
+Qt 6.8 (Qt Core, Gui, Qml, Quick, Quick Controls, OpenGL, Test and their plugins)
+    Copyright (C) The Qt Company Ltd. and other contributors.
+    Used under the GNU Lesser General Public License version 3: lgpl-3.0.txt, which supplements gpl-3.0.txt.
+    The libraries are the unmodified official builds and are linked dynamically: they are separate files of this
+    package, and you may replace them with your own build of the same version. You may also modify them and
+    reverse engineer the application as far as needed to debug such modifications.
+    Source code of the exact version (the number is in QT-VERSION.txt): https://download.qt.io/official_releases/qt/
+    If that address stops working, ask at https://github.com/alesimoes/katana/issues and a copy will be provided.
+    Qt contains third-party code (FreeType, HarfBuzz, PCRE2, libpng, libjpeg-turbo, SQLite, ICU and others) under
+    their own licenses, listed at https://doc.qt.io/qt-6.8/licenses-used-in-qt.html
+
+JetBrains Mono and IBM Plex fonts (inside the desktop application)
+    SIL Open Font License 1.1: OFL-JetBrainsMono.txt, OFL-IBMPlex.txt.
+
+Vulkan headers (used to compile the engine)
+    Copyright The Khronos Group Inc. Apache License 2.0 or MIT.
+
+Windows package only
+    opengl32sw.dll: Mesa 3D software renderer, as distributed with Qt. MIT license:
+    https://docs.mesa3d.org/license.html
+    msvcp140*.dll, vcruntime140*.dll, concrt140.dll: Microsoft Visual C++ Runtime, redistributed under the terms of
+    the Microsoft Visual Studio license ("Distributable Code").
+
+Linux package only
+    Libraries of Ubuntu 22.04 that the desktop application needs are in usr/lib; the copyright file of each one is
+    in usr/share/doc/<package>/copyright.
+
+Models are not part of this package. `katana setup` downloads them when you agree, each under its own license:
+FLUX.2 klein and EmbeddingGemma 2 (Apache 2.0), Qwen (Apache 2.0), TRELLIS.2 (MIT: trellis2.txt),
+DINOv3 (DINOv3 License: dinov3.txt). Built with DINOv3.

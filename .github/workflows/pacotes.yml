@@ -1,13 +1,21 @@
-# Monta o AppImage do katana numa base antiga (Ubuntu 22.04, glibc 2.35), para rodar em distribuicoes mais velhas
-# que a maquina de desenvolvimento. So roda quando pedido: aba Actions > pacotes > Run workflow, ou
-#   gh workflow run pacotes.yml
-# O arquivo pronto fica nos artefatos da execucao (katana-appimage).
+# Os pacotes para distribuir, com o motor, o aplicativo e o Qt dentro. So roda quando pedido: aba Actions > pacotes > Run workflow, ou
+#   gh workflow run pacotes.yml [--ref RAMO]
+# Linux, numa base antiga (Ubuntu 22.04, glibc 2.35): katana-x86_64.AppImage e katana-studio-linux-x86_64.tar.gz (install.sh).
+# Windows: katana-studio-setup-x64.exe (Inno Setup, por usuario). Cada pacote e instalado e conferido na propria execucao.
 name: pacotes
 on:
   workflow_dispatch:
+    inputs:
+      otimizado:
+        description: motor do Windows com /O2 (cerca de 30 min sem cache); desligado, so para conferir o empacotamento
+        type: boolean
+        default: true
+permissions:
+  contents: read
 jobs:
-  appimage:
+  linux:
     runs-on: ubuntu-22.04
+    timeout-minutes: 60
     steps:
       - uses: actions/checkout@v4
         with:
@@ -16,19 +24,135 @@ jobs:
         uses: jurplel/install-qt-action@v4
         with:
           version: '6.8.*'
-          modules: ''
           cache: true
       - name: Dependencias
-        run: sudo apt-get update && sudo apt-get install -y build-essential cmake ninja-build libgl1-mesa-dev libxkbcommon-dev libxkbcommon-x11-0 libxcb-cursor0 libfuse2 file
+        run: sudo apt-get update && sudo apt-get install -y build-essential cmake ninja-build libgl1-mesa-dev libxkbcommon-dev libxkbcommon-x11-0 libxcb-cursor0 libxcb-icccm4 libxcb-image0 libxcb-keysyms1 libxcb-render-util0 libxcb-shape0 libxcb-xinerama0 libfuse2 file xvfb
       - name: Motor
-        run: ./build.sh
+        run: sh build.sh
       - name: Aplicativo
         run: cd desktop-qt && cmake -S . -B build -DCMAKE_BUILD_TYPE=Release && cmake --build build -j4
-      - name: AppImage
+      - name: AppImage e pacote com instalador
         run: QMAKE=$(which qmake6 || which qmake) desktop-qt/packaging/appimage.sh
-      - name: Confere que abre
-        run: QT_QPA_PLATFORM=offscreen desktop-qt/packaging/out/katana-x86_64.AppImage --appimage-extract-and-run --help
+      # daqui em diante sem o Qt da maquina: o pacote tem de se bastar. O repositorio some para nada depender dele
+      - name: Separa os pacotes do repositorio
+        run: |
+          mkdir -p "$RUNNER_TEMP/p" && cp desktop-qt/packaging/out/* tools/packtest/check.py "$RUNNER_TEMP/p/"
+          rm -rf desktop-qt/build desktop-qt/packaging/AppDir katana data plugins
+      - name: Confere o AppImage
+        working-directory: ${{ runner.temp }}/p
+        env: { LD_LIBRARY_PATH: '', QT_PLUGIN_PATH: '', QML2_IMPORT_PATH: '', QT_ROOT_DIR: '' }
+        run: |
+          python3 -I check.py ./katana-x86_64.AppImage cli
+          export HOME="$RUNNER_TEMP/h1"; mkdir -p "$HOME"
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software timeout 90 ./katana-x86_64.AppImage --selftest-open "$PWD/tela-appimage-offscreen.png"
+          LIBGL_ALWAYS_SOFTWARE=1 timeout 90 xvfb-run -a -s "-screen 0 1400x900x24" ./katana-x86_64.AppImage --selftest-open "$PWD/tela-appimage-xcb.png"
+      - name: Confere o tar.gz com instalador
+        working-directory: ${{ runner.temp }}/p
+        env: { LD_LIBRARY_PATH: '', QT_PLUGIN_PATH: '', QML2_IMPORT_PATH: '', QT_ROOT_DIR: '' }
+        run: |
+          export HOME="$RUNNER_TEMP/h 2"; mkdir -p "$HOME/.codex"; unset XDG_DATA_HOME XDG_CONFIG_HOME
+          tar xzf katana-studio-linux-x86_64.tar.gz
+          sh katana-studio-linux-x86_64/install.sh --yes --no-models
+          rm -rf katana-studio-linux-x86_64
+          grep -q katana-studio "$HOME/.codex/config.toml"
+          python3 -I check.py --pull "$HOME/.local/bin/katana"
+          ls "$HOME/.local/share/katana-app/usr/share/licenses/katana" "$HOME/.local/share/katana-app/usr/share/doc" | head -60
+          QT_QPA_PLATFORM=offscreen QT_QUICK_BACKEND=software timeout 90 "$HOME/.local/bin/katana-desktop" --selftest-open "$PWD/tela-tar.png"
+          sh "$HOME/.local/share/katana-app/uninstall.sh"
+          ! grep -q katana-studio "$HOME/.codex/config.toml"
+          test ! -e "$HOME/.local/bin/katana" && test ! -e "$HOME/.local/share/katana-app" && test ! -e "$HOME/.local/share/applications/katana-desktop.desktop"
       - uses: actions/upload-artifact@v4
         with:
-          name: katana-appimage
-          path: desktop-qt/packaging/out/katana-x86_64.AppImage
+          name: katana-linux
+          path: |
+            ${{ runner.temp }}/p/katana-x86_64.AppImage
+            ${{ runner.temp }}/p/katana-studio-linux-x86_64.tar.gz
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: capturas-linux
+          path: ${{ runner.temp }}/p/*.png
+
+  windows:
+    runs-on: windows-latest
+    timeout-minutes: 90
+    env:
+      KATANA_OPT: ${{ inputs.otimizado && '/O2' || '/Od' }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 6
+      # o mesmo cache do windows.yml: com as mesmas fontes, o motor ja compilado
+      - id: feito
+        uses: actions/cache/restore@v4
+        with:
+          path: katana.exe
+          key: katana-exe${{ env.KATANA_OPT }}-${{ hashFiles('src/**', 'vk/**', 'web/**', 'data/**', 'tools/gen*.sh', 'tools/katana.manifest', 'build.bat') }}
+      - name: Motor
+        if: steps.feito.outputs.cache-hit != 'true'
+        shell: cmd
+        run: build.bat
+      - if: steps.feito.outputs.cache-hit != 'true'
+        uses: actions/cache/save@v4
+        with:
+          path: katana.exe
+          key: ${{ steps.feito.outputs.cache-primary-key }}
+      - name: Qt 6.8
+        uses: jurplel/install-qt-action@v4
+        with:
+          version: '6.8.*'
+          arch: win64_msvc2022_64
+          cache: true
+      - uses: ilammy/msvc-dev-cmd@v1
+      - name: Aplicativo e instalador
+        shell: bash
+        run: sh desktop-qt/packaging/windows.sh
+      - name: Instala em modo silencioso, numa pasta com espaco
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Force "$env:USERPROFILE\.codex" | Out-Null
+          $p = Start-Process desktop-qt\packaging\out\katana-studio-setup-x64.exe -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES','/NORESTART','/LOG=install.log','/DIR="D:\a\Katana Teste"' -Wait -PassThru
+          Get-Content install.log -Tail 25
+          if ($p.ExitCode -ne 0) { throw "instalador saiu com $($p.ExitCode)" }
+          Get-ChildItem 'D:\a\Katana Teste' | Format-Table Name, Length
+          if (-not (Select-String -Quiet katana-studio "$env:USERPROFILE\.codex\config.toml")) { throw 'o instalador nao registrou o MCP' }
+          if (-not (Test-Path "$env:USERPROFILE\katana-studio\AGENTS.md")) { throw 'sem a pasta do estudio' }
+          if ([Environment]::GetEnvironmentVariable('Path','User') -notlike '*Katana Teste*') { throw 'fora do PATH' }
+          if (-not (Test-Path "$([Environment]::GetFolderPath('Programs'))\Katana.lnk")) { throw 'sem atalho no menu' }
+          if (-not (Test-Path "$([Environment]::GetFolderPath('Desktop'))\Katana.lnk")) { throw 'sem atalho na area de trabalho' }
+      - name: Confere o que foi instalado
+        shell: bash
+        run: |
+          mkdir -p "$RUNNER_TEMP/p" && cp tools/packtest/check.py "$RUNNER_TEMP/p/" && cd "$RUNNER_TEMP/p"
+          python -I check.py --pull "D:/a/Katana Teste/katana.exe"
+      - name: Abre o aplicativo instalado, sem o Qt da maquina
+        shell: pwsh
+        run: |
+          $env:PATH = 'C:\Windows\System32;C:\Windows;C:\Program Files\Git\cmd'
+          Remove-Item Env:QT_PLUGIN_PATH, Env:QML2_IMPORT_PATH, Env:QT_ROOT_DIR, Env:Qt6_DIR -ErrorAction SilentlyContinue
+          function Abre($nome) {
+            $p = Start-Process 'D:\a\Katana Teste\katana-desktop.exe' -ArgumentList '--selftest-open',"$env:RUNNER_TEMP\p\$nome.png" -PassThru
+            if (-not $p.WaitForExit(90000)) { $p.Kill(); throw "$nome`: nao terminou" }
+            if ($p.ExitCode -ne 0) { throw "$nome`: saiu com $($p.ExitCode)" }
+            "$nome`: ok"
+          }
+          $env:QT_QPA_PLATFORM = 'offscreen'; $env:QT_QUICK_BACKEND = 'software'; Abre 'tela-offscreen'
+          Remove-Item Env:QT_QPA_PLATFORM, Env:QT_QUICK_BACKEND; Abre 'tela-windows'
+      - name: Desinstala
+        shell: pwsh
+        run: |
+          Start-Process 'D:\a\Katana Teste\unins000.exe' -ArgumentList '/VERYSILENT','/SUPPRESSMSGBOXES' -Wait
+          Start-Sleep 5
+          if (Test-Path 'D:\a\Katana Teste\katana.exe') { throw 'o programa ficou' }
+          if (Select-String -Quiet katana-studio "$env:USERPROFILE\.codex\config.toml") { throw 'o registro do MCP ficou' }
+          if ([Environment]::GetEnvironmentVariable('Path','User') -like '*Katana Teste*') { throw 'ficou no PATH' }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: katana-windows-instalador${{ !inputs.otimizado && '-lento' || '' }}
+          path: desktop-qt/packaging/out/katana-studio-setup-x64.exe
+          if-no-files-found: error
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: capturas-windows
+          path: ${{ runner.temp }}/p/*.png

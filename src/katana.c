@@ -225,6 +225,7 @@ static const char KATANA_CHANGES[] = "";
 #include "app/update.c"                /* katana update: compila, confere e troca o programa instalado */
 #include "app/catalog.c"               /* maquina, catalogo de modelos e download (hw, catalog, pull) */
 #include "app/launch.c"                /* katana sem subcomando: console na pasta atual, headless (-p), install, adopt */
+#include "app/setup.c"                 /* katana setup: modelos, estudio (--studio) e registro como servidor MCP (--mcp) */
 #include "app/deeptest.c"              /* katana selftest --deep: caminhos, estado, contexto longo, precisao */
 #include "app/attbench.c"              /* katana attbench: custo da atencao do qwen35moe por posicao */
 #include "app/snaptest.c"              /* katana snaptest e snapreplay: fotos do estado recorrente */

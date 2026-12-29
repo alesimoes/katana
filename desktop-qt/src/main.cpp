@@ -14,10 +14,17 @@
 #include <QSurfaceFormat>
 #include <QTemporaryDir>
 #include <QTimer>
+#include <memory>
 
 #include "backend.h"
 #include "terminal.h"
 #include "selftest.h"
+
+#ifdef Q_OS_WIN
+#define EXE ".exe"
+#else
+#define EXE ""
+#endif
 
 static QString pick(const QString &given, const QStringList &cands)
 {
@@ -99,14 +106,15 @@ int main(int argc, char **argv)
     QCommandLineOption oModel("selftest-model", "Modelo do selftest.", "arquivo", "Qwen3.6-35B-A3B-UD-Q4_K_M.gguf");
     QCommandLineOption oStudio("selftest-studio", "Teste das previas do estudio e do visualizador 3D, com motor de mentira e os arquivos desta pasta (precisa de OpenGL: Xvfb serve).", "pasta");
     QCommandLineOption oEngine("selftest-engine", "katana de verdade para o teste de exportar para FiveM.", "caminho");
-    cli.addOptions({oKatana, oModels, oSelf, oStandin, oCap, oModel, oStudio, oEngine});
+    QCommandLineOption oOpen("selftest-open", "Abre a janela com o motor de verdade, espera ele responder, grava a captura e sai (0 = tudo certo).", "arquivo.png");
+    cli.addOptions({oOpen, oKatana, oModels, oSelf, oStandin, oCap, oModel, oStudio, oEngine});
     cli.process(app);
 
     const QString exe = QCoreApplication::applicationDirPath();
     const QString cwd = QDir::currentPath();
     const QString katana = pick(cli.value(oKatana),
-                                {exe + "/katana", exe + "/../katana", exe + "/../../katana", exe + "/../../../katana",
-                                 cwd + "/katana", cwd + "/../katana"});
+                                {exe + "/katana" EXE, exe + "/../katana" EXE, exe + "/../../katana" EXE, exe + "/../../../katana" EXE,
+                                 cwd + "/katana" EXE, cwd + "/../katana" EXE});
     const QString models = standin ? standinDir.path() + "/models" : pick(cli.value(oModels),
                                 {exe + "/models", exe + "/../models", exe + "/../../models", exe + "/../../../models",
                                  cwd + "/models", cwd + "/../models",
@@ -116,6 +124,8 @@ int main(int argc, char **argv)
     QString modelsDir = models;
     if (!QFileInfo::exists(modelsDir)) {
         modelsDir = qEnvironmentVariable("KATANA_MODELS");
+        if (modelsDir.isEmpty()) modelsDir = Backend::setupValue("models");      // pasta escolhida na instalacao (katana setup)
+        if (!QFileInfo(modelsDir).isDir() && qEnvironmentVariableIsEmpty("KATANA_MODELS")) modelsDir.clear();
         if (modelsDir.isEmpty()) modelsDir = QDir::homePath() + "/.katana/models";
         QDir().mkpath(modelsDir);
     }
@@ -160,6 +170,22 @@ int main(int argc, char **argv)
             backend.shutdown();
             QCoreApplication::exit(rc);
         });
+    } else if (cli.isSet(oOpen)) {      // conferencia do pacote instalado: a janela desenha e o motor responde version, hw e catalog
+        auto *t = new QTimer(&app);
+        auto left = std::make_shared<int>(60);
+        QObject::connect(t, &QTimer::timeout, &app, [&, t, left] {
+            const bool up = !backend.machine().isEmpty() && !backend.catalog().isEmpty() && !backend.engineVersion().startsWith("versao do motor");
+            if (!up && --*left > 0) return;
+            t->stop();
+            QTimer::singleShot(1500, &app, [&, up] {
+                const QImage im = win->grabWindow();
+                const bool drawn = !im.isNull() && im.save(cli.value(oOpen));
+                fprintf(stderr, "selftest-open: engine %s, window %s\n", up ? "ok" : "FAILED", drawn ? "ok" : "FAILED");
+                backend.shutdown();
+                QCoreApplication::exit(up && drawn ? 0 : 3);
+            });
+        });
+        t->start(500);
     } else {
         QTimer::singleShot(0, &backend, &Backend::autoStartDefault);
     }
