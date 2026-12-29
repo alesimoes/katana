@@ -9,7 +9,7 @@ static int g_cf_talk;      /* 1: uma linha por etapa na saida padrao */
 /* ---- previas: escolhe sozinho de onde olhar ---- */
 typedef struct { TqV eye, at; float fov, sun; double score; char what[160]; } CphView;
 static int cph_views(const MtlGlb *g, CphView *v, int want) {
-    const MtlJ *mp = mtl_jget(mtl_jget(g->j, "extras"), "map"), *bs = mtl_jget(mp, "buildings"); int nb = 0, n = 0; double (*b)[4] = mtl_alloc((size_t)(mtl_jlen(bs) + 1) * sizeof *b);
+    const MtlJ *mp = mtl_jget(mtl_jget(g->j, "extras"), "map"), *bs = mtl_jget(mp, "buildings"); const double hx = mtl_jval(mtl_jat(mtl_jget(mp, "size"), 0), 1e6) / 2, hz = mtl_jval(mtl_jat(mtl_jget(mp, "size"), 1), 1e6) / 2; int nb = 0, n = 0; double (*b)[4] = mtl_alloc((size_t)(mtl_jlen(bs) + 1) * sizeof *b);
     for (const MtlJ *q = bs ? bs->c : NULL; q; q = q->next) { const MtlJ *a = mtl_jget(q, "at"); b[nb][0] = mtl_jval(mtl_jat(a, 0), 0); b[nb][1] = mtl_jval(mtl_jat(a, 2), 0); b[nb][2] = mtl_jnum(q, "height", 4); b[nb++][3] = mtl_jget(q, "way") || mtl_jget(q, "relation"); }
     for (int k = 0; k < want; k++) {
         CphView best; memset(&best, 0, sizeof best); best.score = -1;
@@ -21,7 +21,7 @@ static int cph_views(const MtlGlb *g, CphView *v, int want) {
             const double w = mtl_jnum(s, "width", 6); double tot = 0, len = 0; for (int i = 1; i < m; i++) len += hypot(p[i][0] - p[i - 1][0], p[i][2] - p[i - 1][2]); if (len < 45) continue;
             for (tot = 3; tot + 34 < len; tot += 7) for (int back = 0; back < 2; back++) {
                 double at[2][3] = {{0}}, wn[2] = {back ? len - tot : tot, back ? len - tot - 30 : tot + 30}; for (int e = 0; e < 2; e++) { double a = 0; for (int i = 1; i < m; i++) { const double L = hypot(p[i][0] - p[i - 1][0], p[i][2] - p[i - 1][2]); if (a + L >= wn[e] || i == m - 1) { const double t = L > 0 ? fmin(1, (wn[e] - a) / L) : 0; for (int c = 0; c < 3; c++) at[e][c] = p[i - 1][c] + (p[i][c] - p[i - 1][c]) * t; break; } a += L; } }
-                double ux = at[1][0] - at[0][0], uz = at[1][2] - at[0][2]; const double L = hypot(ux, uz); if (L < 20) continue; ux /= L; uz /= L; double sd[2] = {0, 0}, real = 0;
+                double ux = at[1][0] - at[0][0], uz = at[1][2] - at[0][2]; const double L = hypot(ux, uz); if (L < 20 || fabs(at[0][0]) > hx - 3 || fabs(at[0][2]) > hz - 3 || fabs(at[1][0]) > hx - 20 || fabs(at[1][2]) > hz - 20) continue; ux /= L; uz /= L; double sd[2] = {0, 0}, real = 0;
                 for (int i = 0; i < nb; i++) { const double dx = b[i][0] - at[0][0], dz = b[i][1] - at[0][2], al = dx * ux + dz * uz, ac = dz * ux - dx * uz; if (al > 4 && al < 55 && fabs(ac) < 22 && fabs(ac) > w / 2) { sd[ac > 0] += fmin(2, b[i][2] / 4); real += b[i][3]; } }
                 double sc = fmin(9, fmin(sd[0], sd[1])) * 2 + fmin(12, sd[0] + sd[1]) + fmin(2, real * 0.3) - fabs(at[1][1] - at[0][1]) * 0.25 - hypot(at[0][0], at[0][2]) * 0.004; for (int i = 0; i < k; i++) if (hypot(v[i].eye.x - at[0][0], v[i].eye.z - at[0][2]) < 60) sc = -1;
                 if (sc <= best.score) continue;
@@ -80,7 +80,7 @@ static int cf_tool(const StAsk *ask, StGot *got) {
     }
     {
         char o[1300]; snprintf(o, sizeof o, "%s-places.json", base); const int np = cph_places(ask->out, o); snprintf(o, sizeof o, "%s-credits.txt", base); StB b = {0}; sb_f(&b, "%s\n%.6f, %.6f\n\nShow these credits with the game:\n", p.name, la, lo); sb_add(&b, f.credits.p, f.credits.n); stu_save(o, b.p, b.n); free(b.p); CF_STEP("written: %s-places.json, %s-credits.txt", base, base);
-        const int made = want > 0 ? cph_shots(ask->out, base, want, 1280, 720, 64) : 0; char tail[400]; const char *bn = strrchr(base, '/'); bn = bn ? bn + 1 : base; snprintf(tail, sizeof tail, "\n%.90s; %d named places, %d photos%s; beside the file: %.60s-places.json, %.60s-credits.txt", p.name, np, f.nphoto, f.nrelief ? "" : ", no relief here", bn, bn); if (made) { const size_t k = strlen(tail); snprintf(tail + k, sizeof tail - k, ", %.60s-1.png to -%d.png", bn, made); }
+        const int made = want > 0 ? cph_shots(ask->out, base, want, 1280, 720, 96) : 0; char tail[400]; const char *bn = strrchr(base, '/'); bn = bn ? bn + 1 : base; snprintf(tail, sizeof tail, "\n%.90s; %d named places, %d photos%s; beside the file: %.60s-places.json, %.60s-credits.txt", p.name, np, f.nphoto, f.nrelief ? "" : ", no relief here", bn, bn); if (made) { const size_t k = strlen(tail); snprintf(tail + k, sizeof tail - k, ", %.60s-1.png to -%d.png", bn, made); }
         const size_t r = sizeof got->note - strlen(tail) - 1; if (strlen(got->note) > r) got->note[r] = 0; strcat(got->note, tail);
     }
 end:
@@ -89,7 +89,7 @@ end:
 }
 static int cf_say(const StGot *g, int ok) { if (ok) printf("%s\n", g->note); else printf("error: %s. Next: %s\n", g->error, g->next); return !ok; }
 static int cf_nope(void) { printf("error: %s. Next: %s\n", g_cf_err, g_cf_next); return 1; }
-static int cf_cmd(int argc, char **argv) {      /* argv[0] = "city" */
+static int cf_cmd(int argc, char **argv) {      /* argv[1]: a primeira palavra depois de city */
     static const char H[] = "katana studio city \"<place>\" [--area <name>] [--size x,z] [--photos folder] [--previews n] [-o folder]\n   any city: downloads its map, relief, building outlines and free photos, models it and photographs it\nkatana studio city find \"<place>\"\nkatana studio city make <out.glb> @request.json\nkatana studio city shot <city.glb> <out.png> <from x y z> <to x y z> [sun azimuth] [paths per pixel]\n"; const char *v = argc > 1 ? argv[1] : ""; StGot g; memset(&g, 0, sizeof g);
     const char *hm = getenv("XDG_CACHE_HOME"), *h0 = getenv("HOME"); char cd[1100]; if (hm && hm[0]) snprintf(cd, sizeof cd, "%.1000s/katana/city", hm); else snprintf(cd, sizeof cd, "%.1000s/.cache/katana/city", h0 ? h0 : ".");
     if (!v[0] || !strcmp(v, "help") || !strcmp(v, "--help")) { fputs(H, stdout); return 0; }
@@ -115,3 +115,4 @@ static int cf_cmd(int argc, char **argv) {      /* argv[0] = "city" */
     StJ *j = sj_new(SJ_OBJ); sj_set(j, "place", sj_str(pl)); sj_set(j, "cache", sj_str(cd)); sj_set(j, "previews", sj_num(shots)); if (own) sj_set(j, "photos", sj_str(own)); StAsk a = {"city", "citymap", NULL, o, {0, 0, 0}, 1, 0}; if (size) { char *e; a.size[0] = strtod(size, &e); a.size[2] = *e ? strtod(e + 1, NULL) : a.size[0]; }
     StB b = {0}; sj_write(&b, j, 0); a.spec = b.p; const int ok = cf_tool(&a, &g); free(b.p); sj_free(j); if (ok) printf("%s\n", o); return cf_say(&g, ok);
 }
+static int cf_verb(int argc, char **argv) { return cf_cmd(argc + 1, argv - 1); }      /* a espinha entrega as palavras depois de city; antes delas ha sempre o nome do comando */

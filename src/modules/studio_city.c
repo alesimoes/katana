@@ -4,7 +4,7 @@
 #include "studio/city/place.c"      /* nome do lugar -> mapa, relevo, contornos, fotos */
 #include "studio/city/photo.c"      /* fotografia da cidade pronta */
 #include "studio/city/cmd.c"        /* o comando inteiro */
-static const StMaker MOD_STUDIO_CITY_PART = {ct_city_make, "citymap", CITY_HELP, CITY_SAMPLE, 0, "city", cf_cmd};
+static const StMaker MOD_STUDIO_CITY_PART = {ct_city_make, "citymap", CITY_HELP, CITY_SAMPLE, 0, "city", cf_verb};
 static const ModPlug MOD_STUDIO_CITY_PLUGS[] = { {"studio.part", &MOD_STUDIO_CITY_PART} };
 static const CtTool MOD_STUDIO_CITY_TOOLS[] = {
     {"StudioCity", ct_stcity, 0, CT_STCITY_DESC, CT_STCITY_PROPS, "\"out\"", CTF_STEP, NULL, "*"},      /* outras chaves da descricao passam: a parte confere */

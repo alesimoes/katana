@@ -180,7 +180,7 @@ static int wd_place(WdJob *w, int *done) {
 /* ---- superficies: cada material da cena, a textura pronta que o veste e o nome que o usuario usa para trocar por fotos ---- */
 typedef struct { const char *mat, *group, *preset, *color; double tile; int tint; } WdSurf;      /* tint: textura clara, colorida pela cor do material da cena */
 static const WdSurf g_wd_surf[] = {
-    {"grass", "grass", "grass", NULL, 1.2, 0}, {"soil", "soil", "soil", NULL, 2, 0}, {"dirt_road", "dirt_road", "soil", "#7d6046", 3, 0}, {"rock", "rock", "rock", NULL, 3, 0}, {"asphalt", "asphalt", "asphalt", NULL, 1.5, 0},
+    {"grass", "grass", "grass", "#475530", 1.2, 0}, {"soil", "soil", "soil", NULL, 2, 0}, {"dirt_road", "dirt_road", "soil", "#7d6046", 3, 0}, {"rock", "rock", "rock", NULL, 3, 0}, {"asphalt", "asphalt", "asphalt", NULL, 1.5, 0},
     {"concrete", "concrete", "concrete", NULL, 2, 0}, {"curb_stone", "curb", "granite", "#b5b1aa", 0.6, 0}, {"paver", "sidewalk", "cobblestone", "#8f867c", 1.5, 0},
     {"plaster", "wall", "plaster", "#f0f0f0", 2, 1}, {"paint_white", "wall", "plaster", "#f0f0f0", 2, 1}, {"paint_cream", "wall", "plaster", "#f0f0f0", 2, 1}, {"paint_ochre", "wall", "plaster", "#f0f0f0", 2, 1}, {"paint_rose", "wall", "plaster", "#f0f0f0", 2, 1},
     {"paint_blue", "wall", "plaster", "#f0f0f0", 2, 1}, {"paint_green", "wall", "plaster", "#f0f0f0", 2, 1}, {"paint_grey", "wall", "plaster", "#f0f0f0", 2, 1},
