@@ -45,8 +45,8 @@ static void cp_mats(const MtlGlb *g) {
     }
     g_cph.m[n] = (CpMat){{.6f, .6f, .6f}, 0, .8f, 1, -1, -1, -1, 0, 0, 0}; free(seen);
 }
-typedef struct { TqMesh m; int cv, ct; } CpOut;
-static void cp_prim(CpOut *o, const MtlGlb *g, const MtlJ *p, const WdM *w, double dist) {
+typedef struct { TqMesh m; int cv, ct; } CpFlat;
+static void cp_prim(CpFlat *o, const MtlGlb *g, const MtlJ *p, const WdM *w, double dist) {
     const MtlJ *at = mtl_jget(p, "attributes"); const int ip = (int)mtl_jnum(at, "POSITION", -1), in = (int)mtl_jnum(at, "NORMAL", -1), iu = (int)mtl_jnum(at, "TEXCOORD_0", -1), ic = (int)mtl_jnum(at, "COLOR_0", -1), ix = (int)mtl_jnum(p, "indices", -1); MtlAcc P, N, U, C, I; int mi = (int)mtl_jnum(p, "material", -1); if (mi < 0 || mi >= g_cph.nm) mi = g_cph.nm - 1;
     if (ip < 0 || in < 0 || ix < 0 || !mtl_acc_get(g, ip, &P) || !mtl_acc_get(g, in, &N) || !mtl_acc_get(g, ix, &I) || P.ct != 5126 || N.ct != 5126) return;
     const int hu = iu >= 0 && mtl_acc_get(g, iu, &U) && U.ct == 5126, hc = ic >= 0 && mtl_acc_get(g, ic, &C) && C.ct == 5126;
@@ -64,7 +64,7 @@ static void cp_prim(CpOut *o, const MtlGlb *g, const MtlJ *p, const WdM *w, doub
     for (int i = 0; i < nt; i++) { for (int k = 0; k < 3; k++) { static const int Q[6] = {0, 1, 2, 0, 2, 3}; o->m.t[t0 + i][k] = v0 + (st == 1 ? (int)mtl_idx(&I, i * 3 + k) : i / 2 * 4 + Q[i % 2 * 3 + k]); if (o->m.t[t0 + i][k] >= v0 + nv || o->m.t[t0 + i][k] < v0) o->m.t[t0 + i][k] = v0; } o->m.m[t0 + i] = (uint16_t)mi; }
     o->m.nv += nv; o->m.nt += nt;
 }
-static void cp_walk(CpOut *o, const MtlGlb *g, const MtlJ *const *nd, int nn, int i, WdM up, int depth, TqV eye) {
+static void cp_walk(CpFlat *o, const MtlGlb *g, const MtlJ *const *nd, int nn, int i, WdM up, int depth, TqV eye) {
     if (i < 0 || i >= nn || depth > 32) return;
     const WdM l = wd_node(nd[i]); const WdM w = wd_mul(&up, &l); const int me = (int)mtl_jnum(nd[i], "mesh", -1); const double D = mtl_jget(nd[i], "matrix") ? hypot(w.m[12] - eye.x, w.m[14] - eye.z) : 0; if (me >= 0 && D < 420) MTL_FOR(p, mtl_jat(mtl_jget(g->j, "meshes"), me), "primitives") cp_prim(o, g, p, &w, D);
     MTL_FOR(c, nd[i], "children") cp_walk(o, g, nd, nn, (int)mtl_jval(c, -1), w, depth + 1, eye);
@@ -81,7 +81,7 @@ static void cp_sky(TqScene *s, float el, float az, float cloud) {      /* o ceu 
 /* eye at: metros, no sistema do arquivo. 1 = gravou */
 static int cp_photo(const MtlGlb *g, TqV eye, TqV at, float fov, int w, int h, int spp, float sun_el, float sun_az, float exposure, const char *out) {
     const MtlJ *ns = mtl_jget(g->j, "nodes"), *sc = mtl_jat(mtl_jget(g->j, "scenes"), (int)mtl_jnum(g->j, "scene", 0)); const int nn = mtl_jlen(ns); const MtlJ **nd = xalloc((size_t)nn + 1, sizeof *nd); { int i = 0; for (const MtlJ *n = ns ? ns->c : NULL; n; n = n->next) nd[i++] = n; }
-    CpOut o; memset(&o, 0, sizeof o); if (!g_cph.m) cp_mats(g);
+    CpFlat o; memset(&o, 0, sizeof o); if (!g_cph.m) cp_mats(g);
     MTL_FOR(c, sc, "nodes") cp_walk(&o, g, nd, nn, (int)mtl_jval(c, -1), WD_ID, 0, eye);
     free(nd); if (!o.m.nt) { tq_mesh_free(&o.m); return 0; }
     TqScene S; tq_scene_init(&S); o.m.k = xalloc((size_t)o.m.nv + 1, 4); S.mesh = o.m; for (int i = 0; i < g_cph.nm; i++) { TqMat q = {0}; q.fn = cp_shade; q.ior = 1.5f; q.rough = .6f; q.a[0] = (float)i; tq_scene_mat(&S, &q); }
