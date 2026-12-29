@@ -92,6 +92,27 @@ static void fs_mats(const StJ *r, FvSrc *g, int vehicle) {
         snprintf(o->sh, sizeof o->sh, "%s", sh);
     }
 }
+/* uma primitiva do .glb nos eixos do jogo, levada pela matriz M do no; 0 = nao e de triangulos ou nao sobrou nada */
+static int fs_prim(StGlb *e, const StJ *r, const uint8_t *bin, size_t nb, const StJ *q, const double *M, int nm, const char *who, FvPrim *o, FvSay *s) {
+    const double C[3][3] = {{M[5] * M[10] - M[6] * M[9], M[6] * M[8] - M[4] * M[10], M[4] * M[9] - M[5] * M[8]}, {M[9] * M[2] - M[10] * M[1], M[10] * M[0] - M[8] * M[2], M[8] * M[1] - M[9] * M[0]}, {M[1] * M[6] - M[2] * M[5], M[2] * M[4] - M[0] * M[6], M[0] * M[5] - M[1] * M[4]}};
+    const int flip = M[0] * C[0][0] + M[1] * C[0][1] + M[2] * C[0][2] < 0;
+    const StJ *at = sj_get(q, "attributes"); StAcc P, N, U, T, I; if (sj_d(q, "mode", 4) != 4) { fv_say(s, 1, "%s: a primitive that is not triangles was left out", who); return 0; }
+    if (!sg_acc(e, r, bin, nb, sj_get(at, "POSITION"), "POSITION", &P) || P.type != 3) return 0;
+    const int hn = sg_acc(e, r, bin, nb, sj_get(at, "NORMAL"), "NORMAL", &N) && N.n == P.n && N.type == 3, hu = sg_acc(e, r, bin, nb, sj_get(at, "TEXCOORD_0"), "TEXCOORD_0", &U) && U.n == P.n && U.type == 2, ht = sg_acc(e, r, bin, nb, sj_get(at, "TANGENT"), "TANGENT", &T) && T.n == P.n && T.type == 4, hi = sj_get(q, "indices") && sg_acc(e, r, bin, nb, sj_get(q, "indices"), "indices", &I);
+    if (sj_get(q, "indices") && !hi) return 0;
+    memset(o, 0, sizeof *o); o->mat = (int)sj_d(q, "material", 0); if (o->mat < 0 || o->mat >= nm) o->mat = 0; o->uv = hu; o->nv = (uint32_t)P.n; o->ni = (uint32_t)((hi ? I.n : P.n) / 3 * 3); o->v = calloc((size_t)o->nv + 1, sizeof *o->v); o->ix = malloc(((size_t)o->ni + 1) * 4); if (!o->v || !o->ix) abort();
+    for (uint32_t v = 0; v < o->nv; v++) {
+        double a[3], w[3]; for (int c = 0; c < 3; c++) a[c] = sg_val(&P, v, c); for (int c = 0; c < 3; c++) w[c] = M[c] * a[0] + M[4 + c] * a[1] + M[8 + c] * a[2] + M[12 + c]; FvVx *x = &o->v[v]; x->p[0] = (float)w[0]; x->p[1] = (float)-w[2]; x->p[2] = (float)w[1];
+        if (hn) { for (int c = 0; c < 3; c++) a[c] = sg_val(&N, v, c); for (int c = 0; c < 3; c++) w[c] = (C[0][c] * a[0] + C[1][c] * a[1] + C[2][c] * a[2]) * (flip ? -1 : 1); x->n[0] = (float)w[0]; x->n[1] = (float)-w[2]; x->n[2] = (float)w[1]; }
+        if (hu) { x->uv[0] = (float)sg_val(&U, v, 0); x->uv[1] = (float)sg_val(&U, v, 1); }
+        if (ht) { for (int c = 0; c < 3; c++) a[c] = sg_val(&T, v, c); for (int c = 0; c < 3; c++) w[c] = M[c] * a[0] + M[4 + c] * a[1] + M[8 + c] * a[2]; x->t[0] = (float)w[0]; x->t[1] = (float)-w[2]; x->t[2] = (float)w[1]; f3_norm(x->t); x->t[3] = (float)(sg_val(&T, v, 3) < 0 ? -1 : 1) * (flip ? -1 : 1); }
+    }
+    uint32_t w = 0; for (uint32_t t = 0; t + 2 < o->ni; t += 3) { uint32_t a[3]; for (int c = 0; c < 3; c++) a[c] = hi ? (uint32_t)sg_val(&I, t + (uint32_t)c, 0) : t + (uint32_t)c; if (a[0] >= o->nv || a[1] >= o->nv || a[2] >= o->nv || a[0] == a[1] || a[1] == a[2] || a[0] == a[2]) continue; o->ix[w] = a[0]; o->ix[w + 1] = a[flip ? 2 : 1]; o->ix[w + 2] = a[flip ? 1 : 2]; w += 3; }
+    o->ni = w; if (!w) { free(o->v); free(o->ix); return 0; }
+    if (!hn) fs_normals(o); for (uint32_t v = 0; v < o->nv; v++) if (f3_norm(o->v[v].n) < 1e-12f) { o->v[v].n[0] = o->v[v].n[1] = 0; o->v[v].n[2] = 1; }
+    if (!ht) fs_tangents(o);
+    return 1;
+}
 /* so triangulos; aceita nomes de osso so do esqueleto k (NULL: tudo no osso 0) */
 static int fs_load(const char *path, const FvSkel *k, int vehicle, int images, FvSrc *g, FvSay *s) {
     memset(g, 0, sizeof *g); FvModel m; if (!fv_load(path, &m, s)) return 0;
@@ -101,26 +122,10 @@ static int fs_load(const char *path, const FvSkel *k, int vehicle, int images, F
     for (int i = 0; i < m.nn; i++) {
         if (m.n[i].mesh < 0) continue;
         int bone = 0; if (k) { int q = i; bone = -1; while (q >= 0 && (m.n[q].mesh >= 0 || (bone = fk_find(k, m.n[q].name)) < 0)) q = m.n[q].parent; if (bone < 0) { bone = 0; lost++; } }
-        const double *M = m.n[i].m; const double C[3][3] = {{M[5] * M[10] - M[6] * M[9], M[6] * M[8] - M[4] * M[10], M[4] * M[9] - M[5] * M[8]}, {M[9] * M[2] - M[10] * M[1], M[10] * M[0] - M[8] * M[2], M[8] * M[1] - M[9] * M[0]}, {M[1] * M[6] - M[2] * M[5], M[2] * M[4] - M[0] * M[6], M[0] * M[5] - M[1] * M[4]}};
-        const int flip = M[0] * C[0][0] + M[1] * C[0][1] + M[2] * C[0][2] < 0; const StJ *ps = sj_get(sj_at(sj_get(r, "meshes"), m.n[i].mesh), "primitives");
+        const StJ *ps = sj_get(sj_at(sj_get(r, "meshes"), m.n[i].mesh), "primitives");
         for (const StJ *q = ps ? ps->kid : NULL; q; q = q->next) {
-            const StJ *at = sj_get(q, "attributes"); StAcc P, N, U, T, I; if (sj_d(q, "mode", 4) != 4) { fv_say(s, 1, "%s: a primitive that is not triangles was left out", m.n[i].name); continue; }
-            if (!sg_acc(&e, r, bin, nb, sj_get(at, "POSITION"), "POSITION", &P) || P.type != 3) continue;
-            const int hn = sg_acc(&e, r, bin, nb, sj_get(at, "NORMAL"), "NORMAL", &N) && N.n == P.n && N.type == 3, hu = sg_acc(&e, r, bin, nb, sj_get(at, "TEXCOORD_0"), "TEXCOORD_0", &U) && U.n == P.n && U.type == 2, ht = sg_acc(&e, r, bin, nb, sj_get(at, "TANGENT"), "TANGENT", &T) && T.n == P.n && T.type == 4, hi = sj_get(q, "indices") && sg_acc(&e, r, bin, nb, sj_get(q, "indices"), "indices", &I);
-            if (sj_get(q, "indices") && !hi) continue;
             if (g->np == g->cp) { g->cp = g->cp * 2 + 64; g->p = realloc(g->p, (size_t)g->cp * sizeof *g->p); if (!g->p) abort(); }
-            FvPrim *o = &g->p[g->np]; memset(o, 0, sizeof *o); o->mat = (int)sj_d(q, "material", 0); if (o->mat < 0 || o->mat >= g->nm) o->mat = 0; o->bone = bone; o->node = i; o->uv = hu; o->nv = (uint32_t)P.n; o->ni = (uint32_t)((hi ? I.n : P.n) / 3 * 3); o->v = calloc((size_t)o->nv + 1, sizeof *o->v); o->ix = malloc(((size_t)o->ni + 1) * 4); if (!o->v || !o->ix) abort();
-            for (uint32_t v = 0; v < o->nv; v++) {
-                double a[3], w[3]; for (int c = 0; c < 3; c++) a[c] = sg_val(&P, v, c); for (int c = 0; c < 3; c++) w[c] = M[c] * a[0] + M[4 + c] * a[1] + M[8 + c] * a[2] + M[12 + c]; FvVx *x = &o->v[v]; x->p[0] = (float)w[0]; x->p[1] = (float)-w[2]; x->p[2] = (float)w[1];
-                if (hn) { for (int c = 0; c < 3; c++) a[c] = sg_val(&N, v, c); for (int c = 0; c < 3; c++) w[c] = (C[0][c] * a[0] + C[1][c] * a[1] + C[2][c] * a[2]) * (flip ? -1 : 1); x->n[0] = (float)w[0]; x->n[1] = (float)-w[2]; x->n[2] = (float)w[1]; }
-                if (hu) { x->uv[0] = (float)sg_val(&U, v, 0); x->uv[1] = (float)sg_val(&U, v, 1); }
-                if (ht) { for (int c = 0; c < 3; c++) a[c] = sg_val(&T, v, c); for (int c = 0; c < 3; c++) w[c] = M[c] * a[0] + M[4 + c] * a[1] + M[8 + c] * a[2]; x->t[0] = (float)w[0]; x->t[1] = (float)-w[2]; x->t[2] = (float)w[1]; f3_norm(x->t); x->t[3] = (float)(sg_val(&T, v, 3) < 0 ? -1 : 1) * (flip ? -1 : 1); }
-            }
-            uint32_t w = 0; for (uint32_t t = 0; t + 2 < o->ni; t += 3) { uint32_t a[3]; for (int c = 0; c < 3; c++) a[c] = hi ? (uint32_t)sg_val(&I, t + (uint32_t)c, 0) : t + (uint32_t)c; if (a[0] >= o->nv || a[1] >= o->nv || a[2] >= o->nv || a[0] == a[1] || a[1] == a[2] || a[0] == a[2]) continue; o->ix[w] = a[0]; o->ix[w + 1] = a[flip ? 2 : 1]; o->ix[w + 2] = a[flip ? 1 : 2]; w += 3; }
-            o->ni = w; if (!w) { free(o->v); free(o->ix); continue; }
-            if (!hn) fs_normals(o); for (uint32_t v = 0; v < o->nv; v++) if (f3_norm(o->v[v].n) < 1e-12f) { o->v[v].n[0] = o->v[v].n[1] = 0; o->v[v].n[2] = 1; }
-            if (!ht) fs_tangents(o);
-            g->np++;
+            FvPrim *o = &g->p[g->np]; if (!fs_prim(&e, r, bin, nb, q, m.n[i].m, g->nm, m.n[i].name, o, s)) continue; o->bone = bone; o->node = i; g->np++;
         }
     }
     if (lost) fv_say(s, 1, "%d meshes hang on nothing the skeleton has and went to the chassis", lost);
