@@ -1,7 +1,7 @@
 /* ---------- body/world_part.c: a cena como lista de pecas no espaco do mundo ----------
  * Cada peca e uma caixa orientada (centro, meias medidas, rotacao) com uma forma dentro: a malha, a colisao e a conferencia saem
  * todas da mesma peca, entao o que se ve, o que se bate e o que se confere nao podem divergir. */
-enum { WP_BOX, WP_CYL, WP_BLOB, WP_GABLE, WP_WEDGE, WP_QUARTER, WP_LEAFQUAD };
+enum { WP_BOX, WP_CYL, WP_BLOB, WP_GABLE, WP_WEDGE, WP_QUARTER, WP_LEAFQUAD, WP_MESH };      /* WP_MESH: vertices proprios (world_shape.c); a caixa e so o limite */
 enum { WF_SOLID = 1,      /* colide */
        WF_DECAL = 2,      /* pintura ou chapa fina: nao colide nem entra na conferencia de sobreposicao */
        WF_SOFT = 4,       /* copa de planta: nao colide, mas nao pode atravessar construcao */
@@ -16,7 +16,7 @@ enum { WQ_PX = 1, WQ_NX = 2, WQ_PY = 4, WQ_NY = 8, WQ_PZ = 16, WQ_NZ = 32, WQ_AL
 typedef struct {
     double c[3], h[3], r[9];      /* r: colunas sao os eixos locais (x, y, z) no mundo */
     double k;                     /* cilindro: raio de cima / raio de baixo; folha de porta: -1 ou 1, lado da dobradica */
-    int ent, flags; uint32_t seed;
+    int ent, flags, mesh; uint32_t seed;
     unsigned char shape, mat, mat2, mask2, faces, seg;
 } WoPart;
 typedef struct { double x, y, z, yaw, c, s; } WoF;                    /* referencial corrente: giro em Y e translacao */
@@ -28,17 +28,19 @@ typedef struct { double x0, x1, z0, z1; WoV start; int t0, t1; const char *what;
 typedef struct { WoF f; double hx, hz; } WoBand;                       /* faixa livre: nada solido ate 2,10 m */
 typedef struct { float p[3], n[3], c[3], w[5]; } WoVtx;                /* w (so no relevo): quanto ha de relva, terra, pedra e areia, e a variacao de brilho */
 typedef struct { const char *name; int mat, color, solid; WoVtx *v; int nv; uint32_t *ix; int ni; } WoMesh;      /* malha livre: relevo, rio, estrada, lavoura */
+typedef struct { double *v; int nv; uint32_t *ix; int ni; } WoShape;      /* v: ponto e normal, 6 por vertice, relativos ao centro da peca */
+typedef struct { WoV p; double cd, range; } WoLight;                    /* lampada: posicao no mundo, candelas, alcance */
 typedef struct { int nx, nz; double cell, ox, oz; double *h; } WoTer;
 typedef struct { double x, z, w, level, bed, s; } WoRiv;                 /* ponto do rio: largura, nivel da agua, fundo, distancia desde a nascente */
 typedef struct {
-    WoPart *p; int np; WoDoor *d; int nd; WoTarget *t; int nt; WoSpace *sp; int nsp; WoOpen *op; int nop; WoNav *nav; int nnav; WoBand *b; int nb; WoMesh *m; int nm;
+    WoPart *p; int np; WoDoor *d; int nd; WoTarget *t; int nt; WoSpace *sp; int nsp; WoOpen *op; int nop; WoNav *nav; int nnav; WoBand *b; int nb; WoMesh *m; int nm; WoShape *x; int nx; WoLight *l; int nl;
     WoTer ter; WoRiv *rv; int nrv; int rseg[8][2]; int nr;                /* rseg: trechos [ini, fim) do vetor de pontos: rio principal e afluentes */
     WoF f; int ent, nent; long tris; uint64_t seed; WoV spawn; int buildings, enterable, plants, storeys; const char *bad;      /* bad: o sorteio nao deu cena; tentar outro */
 } WoScene;
 static WoScene g_sc;
 /* lugares: cada arvore, carro, poste, movel ou construcao da cena, com o tamanho reservado. O modulo do estudio (studio/world/dress.c)
  * poe neles os modelos realistas do usuario; g_wo_have diz quais tipos ele tem, e a forma gerada desses fica so na colisao. */
-enum { WG_TREE, WG_PINE, WG_PALM, WG_SHRUB, WG_ROCK, WG_LAMP, WG_BENCH, WG_BUS, WG_CAR, WG_BIN, WG_HYDRANT, WG_SIGN, WG_HOUSE, WG_SHOP, WG_APT, WG_BARN, WG_ITEM, WG_N = WG_ITEM + 15 };      /* WG_ITEM + k: movel k */
+enum { WG_TREE, WG_PINE, WG_PALM, WG_SHRUB, WG_ROCK, WG_LAMP, WG_BENCH, WG_BUS, WG_CAR, WG_BIN, WG_HYDRANT, WG_SIGN, WG_HOUSE, WG_SHOP, WG_APT, WG_BARN, WG_ITEM, WG_N = WG_ITEM + 32 };      /* WG_ITEM + k: movel k */
 typedef struct { int kind, hidden; double x, y, z, yaw, w, h, d; uint32_t seed; } WoSpot;      /* x y z: meio da base; w h d no referencial do lugar, frente em +Z */
 static uint64_t g_wo_have; static WoSpot *g_wo_spot; static int g_wo_nspot, g_wo_cspot; static float *g_wo_mix; static int g_wo_nmix;      /* g_wo_mix: WoVtx.w do relevo, 5 por vertice */
 static int wo_has(int kind) { return (int)(g_wo_have >> kind & 1); }
@@ -71,6 +73,7 @@ static int wo_part_tris(const WoPart *p) {
         case WP_GABLE: return 8 - (p->faces & WQ_NY ? 0 : 2);
         case WP_WEDGE: return 8 - (p->faces & WQ_NY ? 0 : 2);
         case WP_QUARTER: return p->seg * 3;
+        case WP_MESH: return g_sc.x[p->mesh].ni / 3;
         default: return 4;
     }
 }
