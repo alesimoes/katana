@@ -46,3 +46,5 @@ static void vh_shell(VhModel *m, HsSurf *o, unsigned tags, int side, const VhCut
 static void vh_lightbar(VhModel *m, HsSurf *o, unsigned tags, const VhCuts *k, double depth, double margin, int led, int lens) {
     HsSurf r = vh_region(m, tags, 0, k, 0); hs_well(o, &r, -.002, depth, 0, VM_GLOSS, VM_GLOSS); hs_free(&r); HsSheet e = vh_sheet(m, led); e.lift = -depth * .55; e.depth = .004; e.roll = .002; HsSurf q = vh_region(m, tags, 0, k, margin); hs_sheet(o, &q, k->c, k->n, margin, &e); hs_free(&q); HsSheet l = vh_sheet(m, lens); l.lift = -.001; l.roll = .0025; l.depth = .006; vh_panel(m, o, tags, 0, k, l);
 }
+/* manta por dentro do capo e forro da tampa de tras */
+static void vh_liner(VhModel *m, HsSurf *o, const VhCuts *k, unsigned tags, double inset, double in, int mat) { if (m->c.detail < .4) return; HsSurf r = vh_region(m, tags, 0, k, inset), f = hs_new(); for (int i = 0; i < r.nv; i++) { hs_v(&f, r.p[i], gv_mul(r.n[i], -1), r.st[i][0], r.st[i][1]); } for (int i = 0; i < r.nt; i++) hs_t(&f, r.t[i][0], r.t[i][2], r.t[i][1], 0, 0); const HsSheet q = {.008, .012, in, 1e-3, 2, mat, -1, -1}; hs_sheet(o, &f, k->c, k->n, inset, &q); hs_free(&f); hs_free(&r); }
