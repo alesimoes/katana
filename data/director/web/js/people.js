@@ -4,7 +4,7 @@ import { Life } from "./life.js";
 
 export class Mover {
 	constructor(game, id, info, at, look = id) {      // look: qual dos corpos do grupo (bandido, bandido_2); quem ele e na historia continua sendo id
-		this.game = game; this.id = id; this.look = look; this.info = info; this.R = game.rules.move;
+		this.game = game; this.id = id; this.bodyOf = look; this.info = info; this.R = game.rules.move;
 		this.tall = clamp((game.data.characters[look] || info).tall || 1.75, 0.6, 2.6); this.radius = this.R.radius;
 		this.pos = [...at]; this.yaw = 0; this.vel = [0, 0, 0]; this.pushed = [0, 0, 0]; this.onFloor = true; this.solid = true; this.down = false;
 		const m = game.motion[look];

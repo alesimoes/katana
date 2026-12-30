@@ -37,7 +37,7 @@ export class View {
 	forget(things) { const s = new Set(things); this.gl.things = this.gl.things.filter(t => !s.has(t)); }
 	async enter(n) {
 		const a = { stand: true, remove: () => { a.gone = true; } }; this.actors.set(n, a);
-		const g = (this.game.data.characters[n.look] || n.info).model ? await this.model(`assets/${n.look}.glb`) : null;
+		const g = (this.game.data.characters[n.bodyOf] || n.info).model ? await this.model(`assets/${n.bodyOf}.glb`) : null;
 		if (a.gone) return;
 		this.actors.set(n, g ? new Actor(this, g, n) : new Plain(this, n));
 	}
