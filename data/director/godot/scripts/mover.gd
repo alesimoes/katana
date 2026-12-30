@@ -14,11 +14,14 @@ var pushed := Vector3.ZERO
 var life: Node            # movimento e luta (scripts/life.gd), se o projeto tem; sem ele, andar e um golpe simples
 
 
-func build(key: String, data: Dictionary, show_model: bool) -> void:
+func build(key: String, data: Dictionary, show_model: bool, look := "", body := {}) -> void:      # look, body: qual dos corpos do grupo (bandido_2); na historia ele continua sendo key
 	id = key
 	info = data
 	name = key
-	tall = clampf(float(data.get("tall", 1.75)), 0.6, 2.6)
+	if look == "":
+		look = key
+		body = data
+	tall = clampf(float(body.get("tall", 1.75)), 0.6, 2.6)
 	var shape := CapsuleShape3D.new()
 	shape.radius = RULES.move.radius
 	shape.height = tall
@@ -29,11 +32,11 @@ func build(key: String, data: Dictionary, show_model: bool) -> void:
 	floor_snap_length = 0.45
 	floor_max_angle = deg_to_rad(RULES.move.slope)
 	if show_model:
-		_show(key, data)
-	if ResourceLoader.exists("res://scripts/life.gd") and FileAccess.file_exists("res://data/motion/%s.json" % key):
+		_show(look, body)
+	if ResourceLoader.exists("res://scripts/life.gd") and FileAccess.file_exists("res://data/motion/%s.json" % look):
 		life = load("res://scripts/life.gd").new()
 		add_child(life)
-		if not life.setup(self, key, model):
+		if not life.setup(self, look, model):
 			life.queue_free()
 			life = null
 

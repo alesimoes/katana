@@ -117,7 +117,7 @@ void FKatanaPlay::sky(double Hour, const std::string& Weather)
 
 void FKatanaPlay::Dress(const kg::Mover& M, FKatanaPerson& P)
 {
-	const kg::Json& A = Assets[M.id];
+	const kg::Json& A = Assets[M.look];
 	if (USkeletalMesh* S = Cast<USkeletalMesh>(World->Load(Text(A["skeletal"].s)))) { P.Body = World->NewSkeletal(S); P.Body->SetAnimationMode(EAnimationMode::AnimationSingleNode); }
 	else { P.Plain = World->NewStatic(Shape(TEXT("Cylinder"))); P.Plain->SetWorldScale3D(FVector(0.56, 0.56, M.tall)); }
 	if (!M.life || !P.Body) return;
@@ -167,7 +167,7 @@ void FKatanaPlay::Show(const kg::Mover& M, FKatanaPerson& P)
 	else { Q.clip = Speed < 0.2 ? "idle" : Speed > 3.2 ? "run" : "walk"; Q.speed = Speed < 0.2 ? 1 : kg::clampd(Speed / (Speed > 3.2 ? 4.5 : 1.4), 0.6, 1.6); }
 	if (Q.clip != P.Clip || Q.serial != P.Serial)
 	{
-		if (UAnimSequence* S = Cast<UAnimSequence>(World->Load(Text(Assets[M.id]["clips"][Q.clip].s))))
+		if (UAnimSequence* S = Cast<UAnimSequence>(World->Load(Text(Assets[M.look]["clips"][Q.clip].s))))
 		{
 			const kg::Clip* C = M.life ? M.life->clip(Q.clip) : nullptr;
 			P.Body->PlayAnimation(S, !C || C->loop);

@@ -48,7 +48,7 @@ my-game/
 `design/` is the only source; the rest can be deleted and made again. An id is the name in a-z 0-9 _ and is unique in the whole project. `set` merges: only what changes is sent, `null` removes a key.
 
 - **place**: `kind` (city, house, shop, ... any kind of [world.md](world.md)), `real` ("Savassi, Belo Horizonte, MG": a real place), `center`, `size`, `look`, `model`, `in` (the place whose door leads here), `at`, `spots` (`{"church": [x, z]}`), `fivem_at` (`[x, y, z]` on the map of the game). Other keys go to the part that makes the place.
-- **character**: `role` player, friend, enemy, civil; `look`, `model`, `place`, `at`, `count`, `health`, `damage`, `style` boxing, kick, capoeira, mix, `weapon` ("espada, arco"), `mood`, `ped` (a model of the game, for FiveM). How they move and fight: [motion.md](motion.md).
+- **character**: `role` player, friend, enemy, civil; `look`, `model`, `place`, `at`, `count` (a group; up to three different bodies take turns in it), `health`, `damage`, `style` boxing, kick, capoeira, mix, `weapon` ("espada, arco"), `mood`, `ped` (a model of the game, for FiveM). How they move and fight: [motion.md](motion.md).
 - **vehicle**: `look` (body, color and drawing are read from the words, in Portuguese or English), `model`, `place`, `at`, `gta`; other keys go to [vehicle.md](vehicle.md).
 - **item**: `kind` object, key, weapon, heal; `model`, `place`, `at`, `damage`, `amount`.
 - **chapter**: `title`, `order`, `when`, `text`, `hour`, `weather` clear, cloudy, rain, fog.

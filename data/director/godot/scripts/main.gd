@@ -34,6 +34,7 @@ var lines: Array = []
 var after_lines := Callable()
 var choosing := false
 var state := "menu"
+var turn := 0          # reveza os corpos de um grupo (looks)
 var left := 0          # quantos faltam no objetivo atual
 var timer := -1.0
 var held := 0.0
@@ -346,7 +347,10 @@ func _plain(side: float, y: float, color: Color) -> void:
 
 func add_person(id: String, at: Vector3, mode: String) -> Npc:
 	var n := Npc.new()
-	n.build(id, game.characters[id], show_models)
+	var looks: Array = game.characters[id].get("looks", [id])
+	turn += 1
+	var look: String = looks[turn % looks.size()]
+	n.build(id, game.characters[id], show_models, look, game.characters[look])
 	n.position = at + Vector3.UP * 0.05      # antes de entrar: senao empurra quem estiver na origem
 	world.add_child(n)
 	n.rotation.y = deg_to_rad(float(game.characters[id].get("yaw", 0)))

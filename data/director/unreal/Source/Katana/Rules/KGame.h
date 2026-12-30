@@ -30,8 +30,8 @@ struct Spot { V3 pos; double yaw = 0; };
 
 class Mover : public Body {
 public:
-	Game& game; std::string id; const Json& info; std::unique_ptr<Life> own; bool isPlayer = false;
-	Mover(Game& g, const std::string& name, const Json& about, const V3& at);
+	Game& game; std::string id, look; const Json& info; std::unique_ptr<Life> own; bool isPlayer = false;
+	Mover(Game& g, const std::string& name, const Json& about, const V3& at, const std::string& body = "");      // body: qual dos corpos do grupo (bandido_2); quem ele e na historia continua sendo name
 	void walk(V3 dir, double speed, double dt, double hop = 0);      // dir: para onde, no chao, de tamanho 0 a 1
 private:
 	void others();
@@ -40,7 +40,7 @@ private:
 class Npc : public Mover {      // parada (olha para quem chega), passeando, ou atras do jogador
 public:
 	std::string mode; double health, damage, speed = 4.2, think = 0, swing = -1; std::vector<V3> way; size_t leg = 0; V3 home; bool forStep = false;
-	Npc(Game& g, const std::string& name, const Json& about, const V3& at, const std::string& how);
+	Npc(Game& g, const std::string& name, const Json& about, const V3& at, const std::string& how, const std::string& body = "");
 	void step(double dt);
 	void hurt(double amount, const V3& from) { if (down) return; health -= amount; pushed = from * 2; mode = "hunt"; fallen(); }
 	void wound(double amount) override { if (!down) { health -= amount; fallen(); } }      // o corpo ja reagiu (Life::take)
@@ -100,7 +100,7 @@ struct Target { bool on = false; V3 pos; std::string what; };
 
 class Game : public Arena {
 public:
-	Json data; std::map<std::string, Motion> motion; std::map<std::string, CarInfo> carInfo; std::map<std::string, std::unique_ptr<Ground>> grounds; Ground* ground = nullptr; Screen* ui = nullptr; Controls keys; Story story;
+	size_t turn = 0; Json data; std::map<std::string, Motion> motion; std::map<std::string, CarInfo> carInfo; std::map<std::string, std::unique_ptr<Ground>> grounds; Ground* ground = nullptr; Screen* ui = nullptr; Controls keys; Story story;
 	std::unique_ptr<Player> player; std::vector<std::unique_ptr<Npc>> all; std::vector<Npc*> npcs, foes; std::map<std::string, Npc*> cast; std::map<std::string, std::unique_ptr<Car>> cars; std::map<std::string, std::pair<std::string, Spot>> carAt; std::vector<Loot> loot; std::vector<Door> doors; std::set<std::string> taken;
 	std::string where, state = "menu", chapter, bad; std::vector<std::pair<std::string, std::string>> lines; bool choosing = false, busy = false, ended = false, testing = false, pt = true; double timer = -1, apart = 0; int left = 0; Prompt prompt; std::function<std::string(const std::string&)> file;
 
@@ -146,7 +146,7 @@ public:
 		hour(); busy = false; told("place", where); const std::function<void()> f = std::move(toNext); toNext = nullptr; if (f) f();
 		return true;
 	}
-	Npc* person(const std::string& id, const V3& at, const std::string& mode) { all.push_back(std::make_unique<Npc>(*this, id, data["characters"][id], at, mode)); npcs.push_back(all.back().get()); return npcs.back(); }
+	Npc* person(const std::string& id, const V3& at, const std::string& mode) { const Json& L = data["characters"][id]["looks"]; const std::string body = L.size() ? L.a[++turn % L.size()].s : id; all.push_back(std::make_unique<Npc>(*this, id, data["characters"][id], at, mode, body)); npcs.push_back(all.back().get()); return npcs.back(); }
 	void drop(Npc* n) {      // sai de cena; a memoria fica ate a troca de lugar, porque outros ainda podem apontar para ele
 		npcs.erase(std::remove(npcs.begin(), npcs.end(), n), npcs.end()); n->gone = true; if (n->life) fighters.erase(std::remove(fighters.begin(), fighters.end(), n->life), fighters.end());
 		if (player->life && player->life->foe == n) player->life->foe = nullptr;
@@ -332,8 +332,8 @@ private:
 };
 
 // ---- quem anda ----
-inline Mover::Mover(Game& g, const std::string& name, const Json& about, const V3& at) : game(g), id(name), info(about) {
-	pos = at; tall = clampd(about["tall"].num(1.75), 0.6, 2.6); radius = g.rules("move.radius"); const auto m = g.motion.find(name); if (m != g.motion.end()) { own = std::make_unique<Life>(this, &g, &m->second); life = own.get(); }      // sem os movimentos no projeto, andar e um golpe simples
+inline Mover::Mover(Game& g, const std::string& name, const Json& about, const V3& at, const std::string& body) : game(g), id(name), look(body.empty() ? name : body), info(about) {
+	pos = at; tall = clampd((body.empty() ? about : g.data["characters"][look])["tall"].num(1.75), 0.6, 2.6); radius = g.rules("move.radius"); const auto m = g.motion.find(look); if (m != g.motion.end()) { own = std::make_unique<Life>(this, &g, &m->second); life = own.get(); }      // sem os movimentos no projeto, andar e um golpe simples
 }
 inline void Mover::walk(V3 dir, double speed, double dt, double hop) {
 	const Rules& R = game.rules; const Ground& G = *game.ground; bool free_ = true; double ease = 1 - std::exp(-R("move.ease") * dt); if (life) { free_ = life->tick(dir, speed, dt); if (life->busy()) { ease = 1; hop = 0; } }
@@ -358,7 +358,7 @@ inline void Mover::others() {      // corpos e veiculos ocupam lugar
 	for (const auto& c : game.cars) c.second->shove(*this);
 }
 
-inline Npc::Npc(Game& g, const std::string& name, const Json& about, const V3& at, const std::string& how) : Mover(g, name, about, at), mode(how), health(about["health"].num(60)), damage(about["damage"].num(8)), home(at) { yaw = about["yaw"].num() * KPi / 180; if (life) { life->side = how == "hunt" ? "foe" : ""; life->scale = damage / 12; } }
+inline Npc::Npc(Game& g, const std::string& name, const Json& about, const V3& at, const std::string& how, const std::string& body) : Mover(g, name, about, at, body), mode(how), health(about["health"].num(60)), damage(about["damage"].num(8)), home(at) { yaw = about["yaw"].num() * KPi / 180; if (life) { life->side = how == "hunt" ? "foe" : ""; life->scale = damage / 12; } }
 inline void Npc::step(double dt) {
 	const V3 still; if (down) { if (life) walk(still, 0, dt); return; }      // cai ate o fim
 	Player& who = *game.player; const double gap = dist(pos, who.pos); if (gap > 90) return;      // longe: nada para calcular

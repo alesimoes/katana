@@ -101,10 +101,10 @@ static uint32_t sn_seed(const StJ *q) {      /* o pedido inteiro escolhe o rosto
 }
 /* le os campos soltos e a descricao, completa o que falta e devolve tudo resolvido em q, com a semente */
 static void sn_who(StJ *q, SnRep *r) {
-    static const char *const OWN[] = {"description", "name", "out", "op", "role", "model", "photo", "seed", "fivem", "kind", "triangles", "texture", "relief", "lods", "strands", "wear", "armor", "feathers", "clothes", NULL};
+    static const char *const OWN[] = {"description", "name", "out", "op", "role", "crowd", "model", "photo", "seed", "fivem", "kind", "triangles", "texture", "relief", "lods", "strands", "wear", "armor", "feathers", "clothes", NULL};
     HwAsk *a = xalloc(1, sizeof *a); uint32_t seed = sn_seed(q); char t[600];
     for (const StJ *v = q->kid; v; v = v->next) { int own = 0; for (int k = 0; OWN[k]; k++) own |= !strcmp(OWN[k], v->k); if (own) continue; if (v->t == SJ_STR) snprintf(t, sizeof t, "%.590s", v->s); else if (v->t == SJ_NUM) snprintf(t, sizeof t, "%g", v->n); else continue; if (!*t) continue; if (!hw_field(a, v->k, t)) hw_say(a, "\"%.24s\" is not a field of a person: ignored", v->k); else if (!sj_get(q, "seed") && strcmp(v->k, "expression")) seed = hw_hash(t, hw_hash(v->k, seed)); }
-    hw_text(a, sj_s(q, "description", ""), 1); hw_fill(a, seed); sj_set(q, "seed", sj_num(seed)); StB s = {0};
+    hw_text(a, sj_s(q, "description", ""), 1); if (sj_get(q, "crowd")) hw_crowd(a, seed); hw_fill(a, seed); sj_set(q, "seed", sj_num(seed)); StB s = {0};
     for (int k = 0; k < HW_NK; k++) if (a->v[k].val[0]) { sj_set(q, HW_KEYS[k], strcmp(HW_KEYS[k], "age") ? sj_str(a->v[k].val) : sj_num(atof(a->v[k].val))); if (!a->v[k].said) sb_f(&s, "%s%s %s", s.n ? ", " : "", HW_KEYS[k], a->v[k].val); }
     if (a->note[0]) sn_say(r, "note", "%s", a->note); if (s.n) sn_say(r, "chosen here", "%s", s.p); free(s.p); free(a);
 }
@@ -140,6 +140,7 @@ static const char SN_HELP[] =
 "  role         main (default), medium, distant        name  a-z 0-9 _\n"
 "  person: every field is optional and takes plain words, English or Portuguese; what is missing is chosen, and an unknown word uses the nearest one:\n"
 "          sex  age (30, child, idoso)  height (tall, 1.80 m)  build (very_slim slim average athletic strong chubby heavy)\n"
+"          muscle (weak average strong very_strong)  shoulders, hips (narrow wide)  legs (short long)  neck (short long thick thin)  hands, head (small big)\n"
 "          ancestry (black white mixed indigenous east_asian southeast_asian south_asian arab mediterranean latino pacific; two of them = a mix)  skin (very_light light medium tan brown dark very_dark or #8a5a3c)\n"
 "          face (oval round square long heart diamond triangular)  eyes (brown blue green ...)  eye_shape (almond narrow hooded deep big small round)  nose (big small wide narrow hooked flat upturned bulbous straight)  mouth (full thin wide small)\n"
 "          hair (straight wavy curly coily braids back crop fade buzz none)  hair_length (short medium long)  hair_color (black dark_brown brown light_brown blonde platinum auburn red gray white)  beard (none stubble short full goatee mustache)\n"

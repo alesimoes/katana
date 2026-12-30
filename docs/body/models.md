@@ -26,6 +26,11 @@ drawn value, and the answer says which.
 | `age` | 1 to 90, "uns 40 anos", `child`, `teen`, `young`, `adult`, `elderly` |
 | `height` | `short`, `average`, `tall`, `very_tall`, or 0.5 to 2.4 m |
 | `build` | `very_slim`, `slim`, `average`, `athletic`, `strong`, `chubby`, `heavy` |
+| `muscle` | `weak`, `average`, `strong`, `very_strong`, apart from the build: "baixo e gordo, mas forte" |
+| `shoulders`, `hips` | `narrow`, `wide` |
+| `legs` | `short`, `long` |
+| `neck` | `short`, `long`, `thick`, `thin` |
+| `hands`, `head` | `small`, `big` |
 | `ancestry` | `black`, `white`, `mixed`, `latino`, `indigenous`, `east_asian`, `southeast_asian`, `south_asian`, `arab`, `mediterranean`, `pacific`; two of them ("black and asian") give the mean |
 | `skin` | `very_light`, `light`, `medium`, `tan`, `brown`, `dark`, `very_dark`, or `"#rrggbb"`; without it, a tone in the range of the ancestry |
 | `face` | `oval`, `round`, `square`, `long`, `heart`, `diamond`, `triangular` |
@@ -45,6 +50,20 @@ How it is made: `human_data.c` finds and reads the files; `human_shape.c` mixes 
 the clothes; `human_mesh.c` triangulates, keeps UV seams, computes normals and reduces; `human_make.c` puts it together. The result has 53 bones named as in
 [`rig.md`](rig.md), up to 4 weights per vertex, 15 shape keys of the face, one material per cloth, metres, ground at zero. No hair, eyebrow or lash is a mesh in a
 finished file. Without a triangle limit the person is not reduced. There is no animation here.
+
+### Proportions, and nobody equal to anybody
+
+The base mesh has an upper arm about 12% shorter than a real one (0.144 of the height, against 0.162), and in several bodies shorter than the forearm. The
+joints are in the right place in that mesh, so it is the mesh that is corrected: `hu_limbs` moves the length shapes of upper arm, forearm, hand, thigh and shin
+until each segment, measured from joint centre to joint centre, has the length wanted for the age and sex. The same shapes move skin, joints and clothes together,
+so weights stay valid. The reference is de Leva (1996) for adults, cited from memory; for children it is interpolated and approximate.
+
+Around that mean each person has a place of their own, drawn from the seed: height, fat, muscle, trunk against legs, arms, hands, shoulders, hips, neck, head and
+23 traits of the face (`hu_frame`, `hu_face`). A word moves the draw, it does not fix it: two people asked with the same words still differ. In a game project
+a character of role `civil` or `enemy` with `count` above 1 gets up to three bodies, which share sex and clothes and differ in the rest.
+
+`sh tools/bodytest/build.sh <out> && <out>` prints the segments of 17 bodies against their range and three groups of ten people, and fails if one is out of range or
+two are too alike. It draws nothing.
 
 ### What is approximate
 

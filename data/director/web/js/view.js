@@ -18,7 +18,7 @@ export class View {
 	async place(id, info, ground) {
 		this.hud.loading(`${say("loading")}: ${info.name}`);
 		const g = info.model ? await this.model(`assets/${id}.glb`) : null, D = this.game.data;
-		await Promise.all(Object.keys(D.characters).filter(c => D.characters[c].model && (D.characters[c].place === id || c === D.player)).map(c => this.model(`assets/${c}.glb`)));      // o elenco entra junto, nao depois
+		await Promise.all(Object.keys(D.characters).filter(c => D.characters[c].model && (D.characters[D.characters[c].twin || c].place === id || c === D.player)).map(c => this.model(`assets/${c}.glb`)));      // o elenco entra junto, nao depois
 		await Promise.all(Object.keys(D.vehicles).filter(c => D.vehicles[c].model && (this.game.carAt[c] || {}).place === id).map(c => this.model(`assets/${c}.glb`)));
 		for (const c of this.cars.values()) this.forget(c.things);
 		for (const l of [...this.loot.values(), ...this.shots.values()]) this.forget(l.things);
@@ -37,7 +37,7 @@ export class View {
 	forget(things) { const s = new Set(things); this.gl.things = this.gl.things.filter(t => !s.has(t)); }
 	async enter(n) {
 		const a = { stand: true, remove: () => { a.gone = true; } }; this.actors.set(n, a);
-		const g = n.info.model ? await this.model(`assets/${n.id}.glb`) : null;
+		const g = (this.game.data.characters[n.look] || n.info).model ? await this.model(`assets/${n.look}.glb`) : null;
 		if (a.gone) return;
 		this.actors.set(n, g ? new Actor(this, g, n) : new Plain(this, n));
 	}
