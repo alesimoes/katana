@@ -1,5 +1,5 @@
 /* ---------- studio/gpu/cmd.c: katana studio draw ---------- */
-typedef struct { const char *style, *beard, *out, *glb, *groom, *save; int check, card, frames, lod, w, h, ss, show, strands, sheet; float len, az, el, dist, fov, deep, up, eu, ph, tau, wind, time; } SgOpt;
+typedef struct { const char *style, *beard, *out, *glb, *groom, *save, *tris; int check, card, frames, lod, w, h, ss, show, strands, sheet; float len, az, el, dist, fov, deep, up, eu, ph, tau, wind, time; } SgOpt;
 static void sg_lights(SgFrame *f, float az) {      /* luz de estudio: principal, enchimento, contraluz; acompanha a camera */
     static const float L[3][6] = {{-.75f, .85f, .75f, 2.9f, 2.7f, 2.45f}, {.9f, .15f, .55f, .55f, .62f, .75f}, {.55f, .75f, -.95f, 3.2f, 3.3f, 3.5f}};
     f->nlight = 3; for (int i = 0; i < 3; i++) { const float s = sinf(az), c = cosf(az), x = L[i][0], z = L[i][2]; f->light[i].dir[0] = x * c + z * s; f->light[i].dir[1] = L[i][1]; f->light[i].dir[2] = z * c - x * s; for (int k = 0; k < 3; k++) f->light[i].col[k] = L[i][3 + k]; }
@@ -65,21 +65,23 @@ static int sg_sheet(SgShot *s, const SgOpt *o, uint8_t *px) {
     }
     free(im); return bad;
 }
+#include "studio/gpu/cards.c"     /* o penteado em triangulos */
 static int sg_draw(const SgOpt *o) {
     if (o->beard && strcmp(o->beard, "none") && sg_beard_of(o->beard) < 0) { fprintf(stderr, "error: unknown beard %s: use none, stubble, short, full, goatee or mustache\n", o->beard); return 1; }
     SgShot s; if (!sg_shot_make(&s, o)) return 1;
     { char bs[1600]; int sv = !o->save || sg_groom_save(&s.g[0], o->save); for (int i = 1; o->save && sv && i < s.ng; i++) { snprintf(bs, sizeof bs, "%.1500s.%d", o->save, i); sv = sg_groom_save(&s.g[i], bs); }      /* sobrancelha, cilios e barba em <arquivo>.1, .2 e .3 */
       if (!sv) { fprintf(stderr, "error: cannot write %s\n", o->save); sg_shot_free(&s); return 1; } }
+    if (o->tris) { const int bad = sg_cards(&s, o->tris); sg_shot_free(&s); return bad; }
     uint8_t *px = xalloc((size_t)o->w * o->h, 4); memset(px, 255, (size_t)o->w * o->h * 4); int bad = o->sheet ? sg_sheet(&s, o, px) : sg_view(&s, o, 0, px); sg_shot_free(&s);
     if (!bad && !o->check && !rgba_png_write(o->out, px, o->w, o->h)) { fprintf(stderr, "error: cannot write %s\n", o->out); bad = 1; }
     free(px); return bad;
 }
 static int sg_main(int argc, char **argv) {
     SgOpt o = {.style = "straight", .out = "draw.png", .w = 900, .h = 1100, .ss = 2, .az = 35, .el = 4, .dist = 1.2f, .fov = 24, .deep = 10, .up = -.03f, .eu = -1, .ph = -9, .frames = 16, .lod = 1, .tau = .5f, .time = 1};
-    if (!argc) { fprintf(stderr, "katana studio draw --card 2 --glb <person.glb> --style wavy --out <picture.png>   --card 1 only the card, 2 the card or else the CPU, 0 the CPU (docs/studio/renderer.md)\n"); return 2; }
+    if (!argc) { fprintf(stderr, "katana studio draw --card 2 --glb <person.glb> --style wavy --out <picture.png>   --card 1 only the card, 2 the card or else the CPU, 0 the CPU (docs/studio/renderer.md)\n  --triangles <hair.glb>   no picture: the same hair, eyebrows, lashes and beard as triangles with a strand texture, for a game that does not draw curves (docs/studio/hair.md)\n"); return 2; }
     for (int i = 0; i < argc; i++) {
         const char *k = argv[i], *v = i + 1 < argc ? argv[i + 1] : NULL; if (!v) { fprintf(stderr, "error: %s needs a value\n", k); return 2; } i++;
-        if (!strcmp(k, "--style")) o.style = v; else if (!strcmp(k, "--beard")) o.beard = v; else if (!strcmp(k, "--length")) o.len = (float)atof(v); else if (!strcmp(k, "--out")) o.out = v; else if (!strcmp(k, "--glb")) o.glb = v; else if (!strcmp(k, "--groom")) o.groom = v; else if (!strcmp(k, "--save-groom")) o.save = v;
+        if (!strcmp(k, "--style")) o.style = v; else if (!strcmp(k, "--beard")) o.beard = v; else if (!strcmp(k, "--length")) o.len = (float)atof(v); else if (!strcmp(k, "--out")) o.out = v; else if (!strcmp(k, "--glb")) o.glb = v; else if (!strcmp(k, "--groom")) o.groom = v; else if (!strcmp(k, "--save-groom")) o.save = v; else if (!strcmp(k, "--triangles")) o.tris = v;
         else if (!strcmp(k, "--size")) { if (sscanf(v, "%dx%d", &o.w, &o.h) != 2 || o.w < 16 || o.h < 16 || o.w > 8192 || o.h > 8192) return fprintf(stderr, "error: --size WxH\n"), 2; }
         else if (!strcmp(k, "--ss")) o.ss = atoi(v); else if (!strcmp(k, "--sheet")) o.sheet = atoi(v); else if (!strcmp(k, "--show")) o.show = atoi(v); else if (!strcmp(k, "--strands")) o.strands = atoi(v); else if (!strcmp(k, "--az")) o.az = (float)atof(v); else if (!strcmp(k, "--el")) o.el = (float)atof(v); else if (!strcmp(k, "--dist")) o.dist = (float)atof(v); else if (!strcmp(k, "--fov")) o.fov = (float)atof(v); else if (!strcmp(k, "--check")) o.check = atoi(v); else if (!strcmp(k, "--card")) o.card = atoi(v); else if (!strcmp(k, "--frames")) o.frames = atoi(v); else if (!strcmp(k, "--lod")) o.lod = atoi(v); else if (!strcmp(k, "--error")) o.tau = (float)atof(v); else if (!strcmp(k, "--wind")) o.wind = (float)atof(v); else if (!strcmp(k, "--time")) o.time = (float)atof(v); else if (!strcmp(k, "--up")) o.up = (float)atof(v); else if (!strcmp(k, "--eu")) o.eu = (float)atof(v); else if (!strcmp(k, "--ph")) o.ph = (float)atof(v); else if (!strcmp(k, "--deep")) o.deep = (float)atof(v);
         else { fprintf(stderr, "error: unknown option %s\n", k); return 2; }

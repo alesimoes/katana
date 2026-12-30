@@ -1,5 +1,5 @@
 /* ---------- studio/fivem/tex.c: texturas: blocos de 4 x 4 comprimidos (DXT1, DXT5), copias menores, dicionario .ytd ---------- */
-typedef struct { char name[64]; int w, h, alpha, linear; uint8_t *px; } FvTex;      /* px: RGBA; linear: mapa de numeros (relevo, brilho), nao cor */
+typedef struct { char name[64]; int w, h, alpha, linear, cut; uint8_t *px; } FvTex;      /* cut: o jogo corta pela transparencia;  px: RGBA; linear: mapa de numeros (relevo, brilho), nao cor */
 typedef struct { FvTex *t; int n, cap; } FvTexs;
 #define FV_DXT1 0x31545844u
 #define FV_DXT5 0x35545844u
@@ -68,12 +68,17 @@ static void ft_alpha(const uint8_t *px, uint8_t *o) {
 static void ft_block(const uint8_t *px, int w, int h, int x, int y, uint8_t *o) { for (int j = 0; j < 4; j++) for (int i = 0; i < 4; i++) memcpy(o + 16 * j + 4 * i, px + 4 * ((size_t)(y + j < h ? y + j : h - 1) * w + (x + i < w ? x + i : w - 1)), 4); }
 static size_t ft_size(int w, int h, int a) { return (size_t)((w + 3) / 4) * (size_t)((h + 3) / 4) * (a ? 16 : 8); }
 static int ft_levels(int w, int h) { int n = 1; while (w >= 8 && h >= 8) { w /= 2; h /= 2; n++; } return n; }      /* ate o lado menor chegar a 4 */
+/* fracao dos pontos que o corte por transparencia deixa ver, com a transparencia vezes k */
+static double ft_cut(const uint8_t *p, int w, int h, double k) { long n = 0; const long N = (long)w * h; for (long i = 0; i < N; i++) n += p[4 * i + 3] * k >= 127.5; return (double)n / (double)N; }
+static void ft_cover(uint8_t *p, int w, int h, double want) {      /* a copia menor mistura fio e vazio e sumiria no corte: a transparencia dela sobe ate cobrir o mesmo que a grande */
+    double a = .25, b = 8; for (int i = 0; i < 18; i++) { const double k = (a + b) / 2; if (ft_cut(p, w, h, k) < want) a = k; else b = k; } for (long i = 0, N = (long)w * h; i < N; i++) { const double v = p[4 * i + 3] * b; p[4 * i + 3] = (uint8_t)(v > 255 ? 255 : v); }
+}
 static uint8_t *ft_pack(const FvTex *t, size_t *n) {      /* todos os tamanhos, um depois do outro */
     const int lv = ft_levels(t->w, t->h), bs = t->alpha ? 16 : 8; *n = 0; for (int i = 0; i < lv; i++) *n += ft_size(t->w >> i, t->h >> i, t->alpha);
     uint8_t *o = malloc(*n), *q = o, *px = t->px; if (!o) abort();
     for (int i = 0, w = t->w, h = t->h; i < lv; i++) {
         for (int y = 0; y < h; y += 4) for (int x = 0; x < w; x += 4, q += bs) { uint8_t b[64]; ft_block(px, w, h, x, y, b); if (t->alpha) ft_alpha(b, q); ft_color(b, q + bs - 8); }
-        if (i + 1 < lv) { uint8_t *s = malloc((size_t)w * h); if (!s) abort(); ft_scale(px, w, h, s, w / 2, h / 2, t->linear); if (px != t->px) free(px); px = s; w /= 2; h /= 2; }
+        if (i + 1 < lv) { uint8_t *s = malloc((size_t)w * h); if (!s) abort(); ft_scale(px, w, h, s, w / 2, h / 2, t->linear); if (px != t->px) free(px); px = s; w /= 2; h /= 2; if (t->cut) ft_cover(px, w, h, ft_cut(t->px, t->w, t->h, 1)); }
     }
     if (px != t->px) free(px);
     return o;
