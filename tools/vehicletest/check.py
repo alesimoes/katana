@@ -65,6 +65,22 @@ for f in sys.argv[1:]:
         if len(ext)==2:
             A,B=ext.values(); g=[B[abs(B[:,1]-y)<.05][:,2].min()-A[abs(A[:,1]-y)<.05][:,2].max() for y in np.arange(max(A[:,1].min(),B[:,1].min())+.1,min(A[:,1].max(),B[:,1].max())-.1,.05)]
             if min(g)<.002: bad.append('doors overlap or touch: gap %.1f mm'%(1000*min(g)))
+    if not col and '_lod' not in f:      # cada osso de luz fica sobre a lampada que acende, e os dois lados sao espelhados
+        at={n.get('name'):np.array(n.get('translation',[0,0,0]),float) for n in N}; up={c:n for n in N for c in n.get('children',[])}; L={}
+        for i,n in enumerate(N):
+            if 'mesh' not in n: continue
+            o=np.zeros(3); k=n
+            while k is not None: o=o+np.array(k.get('translation',[0,0,0]),float); k=up.get(N.index(k))
+            for p in j['meshes'][n['mesh']]['primitives']:
+                m=mats[p['material']]['name']
+                if m.startswith('light_'): L.setdefault(m,[]).append((acc(p['attributes']['POSITION'])+o)[acc(p['indices']).ravel()])
+        for b,m in (('headlight_','light_head_'),('taillight_','light_tail_'),('brakelight_','light_brake_'),('indicator_','light_ind_'),('reversinglight_','light_rev_')):
+            for e in (('lf','rf'),('lr','rr')) if b=='indicator_' else (('l','r'),):
+                if np.abs(at[b+e[0]]*[-1,1,1]-at[b+e[1]]).max()>1e-4: bad.append(b+e[0]+' and '+b+e[1]+' are not mirrored')
+                for x in e:
+                    if m+x not in L: bad.append('no '+m+x); continue
+                    d=np.linalg.norm(np.concatenate(L[m+x])-at[b+x],axis=1).min()
+                    if d>.09: bad.append('%s is %.0f mm from its lamp'%(b+x,1000*d))
     s='%s: %d nodes, %d meshes, %d vertices, %d triangles, uv %.3f..%.3f'%(f.split('/')[-1],len(N),len(j['meshes']),verts,tri,*rng)
     if paint: U=np.concatenate(paint); o,c,n=overlap(U,np.arange(len(U)).reshape(-1,3),4096); s+=', paint covers %.0f%% of the map, %d texels overlap'%(100*c/n,o)
     if paint and o and not any('_lod%d'%k in f for k in (3,4)) and o>20: bad.append('paint overlaps')
