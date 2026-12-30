@@ -4,6 +4,7 @@ Made by the game project one folder up. The story, the people and the places cha
 
 - `Source/Katana/Rules/`: the whole game in plain C++, without the engine: movement, fights, shots, vehicles, missions. The same rules and numbers as the Godot and web versions.
 - `Source/Katana/KatanaWorld.cpp`: what shows it in the engine: models, animations, camera, light, keys, texts.
+- `Source/Katana/Rules/KSway.h`: cape, long skirt and long hair swinging; numbers and wind in `Content/Katana/data/rules.json`, `sway`.
 - `Source/Katana/KatanaExtra.cpp`: yours. Rules only of this game; building again keeps it. `Config/*.ini` are kept too.
 - `Content/Katana/data/`: the game as data. `Import/`: the models in .glb. `Content/Katana/data/assets.json`: where the import put each one.
 

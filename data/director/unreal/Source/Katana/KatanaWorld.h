@@ -2,6 +2,7 @@
 // modelos, animacoes, camera, luz, teclado e textos. Regras so deste jogo: KatanaExtra.cpp, que gerar de novo nao apaga.
 #pragma once
 #include "CoreMinimal.h"
+#include "Components/SkeletalMeshComponent.h"
 #include "GameFramework/Actor.h"
 #include "GameFramework/GameModeBase.h"
 #include "GameFramework/HUD.h"
@@ -17,6 +18,22 @@ class UStaticMesh;
 class UStaticMeshComponent;
 struct FKatanaPlay;
 
+// O corpo de uma pessoa: depois da animacao, a capa, a saia e o cabelo comprido balancam (Rules/KSway.h) antes de a pose ir para a tela.
+UCLASS()
+class KATANA_API UKatanaBody : public USkeletalMeshComponent
+{
+	GENERATED_BODY()
+
+public:
+	virtual void FinalizeBoneTransform() override;
+	bool SetupSway(const FString& Rules);      // Rules: o texto de data/rules.json. false = o modelo nao tem ossos de pano
+	void Wake(bool bOn, const FVector& Wind, double Floor);      // chamado a cada quadro; bOn falso = longe da camera, fica a animacao
+
+private:
+	struct FSwayState;
+	TSharedPtr<FSwayState> Sway;
+};
+
 UCLASS()
 class KATANA_API AKatanaWorld : public AActor
 {
@@ -31,7 +48,7 @@ public:
 	TSharedPtr<FKatanaPlay> Play;      // a partida e o que esta na tela: KatanaWorld.cpp
 
 	UStaticMeshComponent* NewStatic(UStaticMesh* Mesh);
-	class USkeletalMeshComponent* NewSkeletal(class USkeletalMesh* Mesh);
+	UKatanaBody* NewSkeletal(class USkeletalMesh* Mesh);
 	UObject* Load(const FString& Path);
 
 	UPROPERTY() TObjectPtr<USceneComponent> Base;

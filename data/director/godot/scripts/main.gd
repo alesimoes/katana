@@ -8,6 +8,7 @@ const Story := preload("res://scripts/story.gd")
 const Ground := preload("res://scripts/ground.gd")
 const Player := preload("res://scripts/player.gd")
 const Npc := preload("res://scripts/npc.gd")
+const Sway := preload("res://scripts/sway.gd")
 const Car := preload("res://scripts/car.gd")
 const Hud := preload("res://scripts/hud.gd")
 const Extra := preload("res://scripts/extra.gd")
@@ -179,6 +180,7 @@ func set_time(hour: float, weather: String) -> void:
 	var up := sin((hour - 6.0) / 12.0 * PI)      # 0 no nascer e no por do sol, 1 ao meio-dia, negativo a noite
 	var night := up < 0.0
 	var dull := weather != "clear"
+	Sway.blow = Sway.R.get("wind", {}).get(weather, 0.8)
 	sun.rotation = Vector3(-maxf(absf(up), 0.12) * 1.25, deg_to_rad(-60 + (hour - 12.0) * 12.0), 0)
 	var warm := clampf(1.0 - up * 2.2, 0, 1)
 	sun.light_color = Color(0.62, 0.72, 1.0) if night else Color(1, 0.97, 0.92).lerp(Color(1, 0.62, 0.36), warm)

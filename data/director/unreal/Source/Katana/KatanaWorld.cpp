@@ -17,6 +17,7 @@
 #include "KatanaExtra.h"
 #include "Misc/FileHelper.h"
 #include "Misc/Paths.h"
+#include "Rules/KSway.h"
 
 // ---- dos eixos do jogo (metros, Y para cima, frente -Z) para os do motor (centimetros, Z para cima): a importacao de glTF troca Y com Z ----
 static FVector Where(const kg::V3& P) { return FVector(P.x, P.z, P.y) * 100.0; }
@@ -38,9 +39,64 @@ static std::string ReadData(const FString& Path)
 	return std::string(reinterpret_cast<const char*>(Bytes.GetData()), static_cast<size_t>(Bytes.Num()));
 }
 
+// ---- pano e cabelo: a mesma troca de eixos, nos dois sentidos ----
+static kg::Bone ToGame(const FTransform& T) { const FVector P = T.GetLocation() / 100.0; const FQuat Q = T.GetRotation(); kg::Bone B; B.p = kg::V3(P.X, P.Z, P.Y); B.q = {-Q.X, -Q.Z, -Q.Y, Q.W}; return B; }
+struct UKatanaBody::FSwayState { kg::Sway Rules; std::vector<kg::Bone> Rest; std::vector<int> Moved; bool bOn = false; kg::V3 Wind; double Floor = 0; double Last = -1; };
+
+bool UKatanaBody::SetupSway(const FString& Rules)
+{
+	Sway.Reset();
+	const USkeletalMesh* M = GetSkeletalMeshAsset();
+	if (!M) return false;
+	const FReferenceSkeleton& R = M->GetRefSkeleton();
+	TSharedPtr<FSwayState> S = MakeShared<FSwayState>();
+	TArray<FTransform> Whole;
+	for (int32 I = 0; I < R.GetNum(); I++)
+	{
+		const int32 Up = R.GetParentIndex(I);
+		Whole.Add(Up >= 0 ? R.GetRefBonePose()[I] * Whole[Up] : R.GetRefBonePose()[I]);
+		kg::Bone B = ToGame(Whole[I]);
+		B.name = TCHAR_TO_UTF8(*R.GetBoneName(I).ToString());
+		B.up = Up;
+		S->Rest.push_back(B);
+	}
+	if (!S->Rules.setup(S->Rest, kg::Json::parse(TCHAR_TO_UTF8(*Rules))["sway"])) return false;
+	for (const auto& N : S->Rules.nets) S->Moved.insert(S->Moved.end(), N.bones.begin(), N.bones.end());
+	Sway = S;
+	return true;
+}
+
+void UKatanaBody::Wake(bool bOn, const FVector& Wind, double Floor)
+{
+	if (!Sway) return;
+	if (!bOn) Sway->Rules.forget();
+	Sway->bOn = bOn; Sway->Floor = Floor; Sway->Wind = kg::V3(Wind.X, Wind.Z, Wind.Y);
+}
+
+void UKatanaBody::FinalizeBoneTransform()
+{
+	const double Now = GetWorld() ? GetWorld()->GetTimeSeconds() : 0;
+	TArray<FTransform>& T = GetEditableComponentSpaceTransforms();
+	if (Sway && Sway->bOn && T.Num() == static_cast<int32>(Sway->Rest.size()))
+	{
+		std::vector<kg::Bone> Pose;
+		for (const FTransform& X : T) Pose.push_back(ToGame(X));
+		const kg::Bone At = ToGame(GetComponentTransform());
+		if (Sway->Last >= 0) Sway->Rules.step(Now - Sway->Last, Pose, At.p, At.q, Sway->Wind, Sway->Floor);
+		Sway->Last = Now;
+		for (const int I : Sway->Moved)
+		{
+			const kg::Bone& B = Pose[static_cast<size_t>(I)];
+			T[I].SetLocation(FVector(B.p.x, B.p.z, B.p.y) * 100.0);
+			T[I].SetRotation(FQuat(-B.q.x, -B.q.z, -B.q.y, B.q.w).GetNormalized());
+		}
+	}
+	Super::FinalizeBoneTransform();      // daqui a pose segue para o desenho
+}
+
 struct FKatanaPerson
 {
-	USkeletalMeshComponent* Body = nullptr;
+	UKatanaBody* Body = nullptr;
 	UStaticMeshComponent* Plain = nullptr;      // forma lisa no lugar do modelo que ainda nao foi feito
 	std::string Clip;
 	int Serial = -1;
@@ -60,6 +116,9 @@ struct FKatanaPlay : kg::Screen
 	std::string Who, Line, Ask, Note, CardTitle, CardText;
 	double NoteTime = 0, CardTime = 0, Rest = 0;
 	bool Menu = true, HasSave = false;
+	kg::Json Sway;      // rules.json, "sway"
+	std::string Weather = "clear";
+	int Swaying = 0;      // quantas pessoas balancam neste quadro
 
 	FString SaveFile() const { return FPaths::ProjectSavedDir() / TEXT("katana_story.json"); }
 	virtual void place(const std::string&) override;
@@ -106,6 +165,7 @@ void FKatanaPlay::place(const std::string& Id)
 
 void FKatanaPlay::sky(double Hour, const std::string& Weather)
 {
+	this->Weather = Weather;
 	const double Up = FMath::Sin((Hour - 6) / 12 * kg::KPi);
 	const bool bNight = Up < 0, bDull = Weather != "clear";
 	const double Height = FMath::RadiansToDegrees(FMath::Max(FMath::Abs(Up), 0.12) * 1.25);
@@ -118,7 +178,7 @@ void FKatanaPlay::sky(double Hour, const std::string& Weather)
 void FKatanaPlay::Dress(const kg::Mover& M, FKatanaPerson& P)
 {
 	const kg::Json& A = Assets[M.look];
-	if (USkeletalMesh* S = Cast<USkeletalMesh>(World->Load(Text(A["skeletal"].s)))) { P.Body = World->NewSkeletal(S); P.Body->SetAnimationMode(EAnimationMode::AnimationSingleNode); }
+	if (USkeletalMesh* S = Cast<USkeletalMesh>(World->Load(Text(A["skeletal"].s)))) { P.Body = World->NewSkeletal(S); P.Body->SetAnimationMode(EAnimationMode::AnimationSingleNode); P.Body->SetupSway(FString(UTF8_TO_TCHAR(ReadData(FPaths::ProjectContentDir() / TEXT("Katana/data/rules.json")).c_str()))); }
 	else { P.Plain = World->NewStatic(Shape(TEXT("Cylinder"))); P.Plain->SetWorldScale3D(FVector(0.56, 0.56, M.tall)); }
 	if (!M.life || !P.Body) return;
 	for (const auto& W : M.life->data->arms)
@@ -177,6 +237,10 @@ void FKatanaPlay::Show(const kg::Mover& M, FKatanaPerson& P)
 	if (Q.at >= 0) { P.Body->SetPlayRate(0.f); P.Body->SetPosition(static_cast<float>(Q.at), false); }      // golpe: o instante e o das regras, para a mao estar onde o dano esta
 	else P.Body->SetPlayRate(static_cast<float>(Q.speed));
 	if (M.life) Arm(*M.life, P);
+	const kg::Json& Air = Sway["wind"][Weather];
+	const bool bNear = Swaying < Sway["people"].num() && FVector::Dist(World->Camera->GetComponentLocation(), Where(M.pos)) < Sway["far"].num() * 100.0;
+	if (bNear && !bRiding) Swaying++;
+	P.Body->Wake(bNear && !bRiding, Where(kg::Sway::wind(World->GetWorld()->GetTimeSeconds(), Air.num(0.8))) / 100.0, M.onFloor ? M.pos.y : M.pos.y - 100.0);      // no ar nao ha chao debaixo dos pes para a barra bater
 }
 
 void FKatanaPlay::Update()
@@ -184,6 +248,7 @@ void FKatanaPlay::Update()
 	std::vector<const kg::Mover*> Now{Game.player.get()};
 	for (const kg::Npc* N : Game.npcs) Now.push_back(N);
 	for (auto I = People.begin(); I != People.end();) if (std::find(Now.begin(), Now.end(), I->first) == Now.end()) { Forget(I->second); I = People.erase(I); } else ++I;
+	Swaying = 0;
 	for (const kg::Mover* M : Now) { const bool bNew = !People.count(M); FKatanaPerson& P = People[M]; if (bNew) Dress(*M, P); Show(*M, P); }
 	for (const auto& C : Game.cars)
 	{
@@ -294,9 +359,9 @@ UStaticMeshComponent* AKatanaWorld::NewStatic(UStaticMesh* Mesh)
 	return C;
 }
 
-USkeletalMeshComponent* AKatanaWorld::NewSkeletal(USkeletalMesh* Mesh)
+UKatanaBody* AKatanaWorld::NewSkeletal(USkeletalMesh* Mesh)
 {
-	USkeletalMeshComponent* C = NewObject<USkeletalMeshComponent>(this);
+	UKatanaBody* C = NewObject<UKatanaBody>(this);
 	C->SetMobility(EComponentMobility::Movable);
 	C->SetCollisionEnabled(ECollisionEnabled::NoCollision);
 	C->SetSkeletalMesh(Mesh);
@@ -313,6 +378,7 @@ void AKatanaWorld::BeginPlay()
 	Play->World = this;
 	Play->Game.ui = Play.Get();
 	Play->Assets = kg::Json::parse(ReadData(Data / TEXT("assets.json")));
+	Play->Sway = kg::Json::parse(ReadData(Data / TEXT("rules.json")))["sway"];
 	Play->HasSave = FPaths::FileExists(Play->SaveFile());
 	if (!Play->Game.load([Data](const std::string& P) { return ReadData(Data / Text(P)); }, FPlatformTime::Cycles()))
 	{

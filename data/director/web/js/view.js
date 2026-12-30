@@ -43,6 +43,7 @@ export class View {
 	}
 	leave(n) { const a = this.actors.get(n); if (a) a.remove(); this.actors.delete(n); this.hud.tag(n, null); }
 	sky(hour, weather) {
+		this.weather = weather;
 		const up = Math.sin((hour - 6) / 12 * Math.PI), night = up < 0, dull = weather !== "clear", warm = clamp(1 - up * 2.2, 0, 1), S = this.gl.sky, el = Math.max(Math.abs(up), 0.12) * 1.25, az = (-60 + (hour - 12) * 12) * Math.PI / 180;
 		S.sun = norm([Math.sin(az) * Math.cos(el), Math.sin(el), Math.cos(az) * Math.cos(el)]);
 		const e = (night ? 0.16 : lerp(1.6, 3.6, clamp(up, 0, 1))) * (dull ? 0.3 : 1); S.color = (night ? [0.62, 0.72, 1] : mix([1, 0.95, 0.88], [1, 0.5, 0.22], warm)).map(c => c * e);
@@ -98,6 +99,7 @@ export class View {
 			const y = e.s.dir, x = norm(Math.abs(y[1]) > 0.999 ? [1, 0, 0] : [-y[2], 0, y[0]]), z = [x[1] * y[2] - x[2] * y[1], x[2] * y[0] - x[0] * y[2], x[0] * y[1] - x[1] * y[0]];
 			const w = worlds(e.g, mmul(new Float32Array([...x, 0, ...y, 0, ...z, 0, ...e.s.pos, 1]), trs([0, 0, 0], qaxis([1, 0, 0], e.s.turn), [1, 1, 1]))); for (const t of e.things) { t.m = w[t.node]; t.ball = ball(t.mesh, t.m); }
 		}
+		this.time = (this.time || 0) + dt; this.swaying = 0;      // para o pano: o vento, e quantas pessoas balancam neste quadro
 		for (const [n, a] of this.actors) if (a.update && (n === g.player || this.near(n.pos, 90))) a.update(dt);
 		for (const l of this.leaves) {
 			const want = Math.hypot(...sub(l.at, g.player.pos)) < 2.3 ? l.open : 0, was = l.now; l.now = lerp(l.now, want, 1 - Math.exp(-5 * dt));

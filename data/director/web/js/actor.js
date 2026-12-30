@@ -2,6 +2,7 @@
 import { angle, clamp, lerp, lerpAngle, mad, mix, mmul, mput, norm, cross, dist, dot, len, qarc, qaxis, qinv, qmul, qnorm, qrot, qslerp, spin, sub, toward, trs, UP } from "./math.js";
 import { ball } from "./gl.js";
 import { worlds } from "./gltf.js";
+import { Sway, wind } from "./sway.js";
 
 const LEFT = [-1, 0, 0];      // a direita do corpo, no espaco do modelo (que olha para +Z)
 
@@ -18,7 +19,11 @@ export class Actor {
 		for (const x of glb.nodes) if (x.mesh >= 0) this.things.push({ mesh: glb.meshes[x.mesh], node: x.i, skin: x.skin >= 0, m: new Float32Array(16), bones: x.skin >= 0 ? this.bones : null, ball: [0, 0, 0, 1] });
 		this.arms = {}; if (this.facts) for (const w of this.facts.weapons) this.forge(w);
 		view.gl.things.push(...this.things);
+		const R = mover.game.rules.sway, r = this.rest();
+		this.sway = R && R.on !== false ? new Sway(glb.nodes.map(x => x.name), glb.nodes.map(x => x.up), r.P, r.Q, R) : null;      // capa, saia e cabelo que balancam
+		if (this.sway && !this.sway.nets.length) this.sway = null;
 	}
+	rest() { for (const x of this.g.nodes) { this.lt[x.i] = x.t; this.lq[x.i] = x.q; } this.globals(); return { P: [...this.gp], Q: [...this.gq] }; }
 	async forge(w) {
 		const make = async name => { const g = await this.view.model(`assets/weapons/${name}.glb`); if (!g || this.gone) return null; const l = g.nodes.filter(x => x.mesh >= 0).map(x => ({ mesh: g.meshes[x.mesh], node: x.i, m: new Float32Array(16), ball: [0, 0, 0, 1], on: false })); this.view.gl.things.push(...l); return { g, l }; };
 		const a = this.arms[w.name] = { w, hand: w.bone ? this.g.nodes.findIndex(x => x.name === w.bone) : -1, back: w.holster_bone ? this.g.nodes.findIndex(x => x.name === w.holster_bone) : -1 };
@@ -70,6 +75,11 @@ export class Actor {
 		if (this.blend < 1) { this.blend = Math.min(1, this.blend + dt / this.take); const k = this.blend * this.blend * (3 - 2 * this.blend); for (let i = 0; i < this.lt.length; i++) { this.lt[i] = mix(this.pt[i], this.lt[i], k); this.lq[i] = qslerp(this.pq[i], this.lq[i], k); } }
 		this.globals();
 		if (l && this.at.hips >= 0 && this.view.near(m.pos, 30)) { this.feet(dt, speed); this.eyes(dt); }
+		if (this.sway) {
+			const R = this.sway.R, v = this.view;
+			if (!m.car && this.view.near(m.pos, R.far) && v.swaying < R.people) { v.swaying++; this.sway.step(dt, this.gp, this.gq, m.pos, qaxis(UP, m.yaw + Math.PI), wind(v.time, R.wind[v.weather] ?? 0.8), m.onFloor ? m.pos[1] : m.pos[1] - 100); }      // no ar nao ha chao debaixo dos pes para a barra bater
+			else this.sway.forget();      // longe: fica o balanco gravado na animacao
+		}
 		this.place();
 	}
 	feet(dt, speed) {      // so parado ou devagar, no chao: cada pe na altura do degrau ou da rampa

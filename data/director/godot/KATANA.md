@@ -8,4 +8,5 @@ A Godot 4.4+ project written by katana from the game project one folder above (`
 - `tests/run_tests.gd` is an automatic player: it walks, drives, talks, fights and chooses until the story ends.
 - Keys: WASD walk, Shift run, Space jump, C crouch, E talk, take, enter or drive, Esc menu. Fight: left mouse button attacks (again and again makes a combo), right one blocks or aims, Q heavy hit, Alt dodge, Tab next weapon, G throw.
 - `scripts/life.gd` moves the people and decides every hit; its numbers (when a hit lands, reach, damage, combos, weapons) are in `data/motion/<id>.json`.
+- `scripts/sway.gd` makes the cape, the long skirt and the long hair swing; its numbers and the wind of each weather are in `data/rules.json`, `sway`.
 - To export, add `data/*` to the filter of non-resource files in the export window: the story, the ground and the credits of the maps are there.

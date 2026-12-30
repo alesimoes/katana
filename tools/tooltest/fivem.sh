@@ -174,6 +174,10 @@ if __name__ == "__main__":
     glb("dense.glb", {**P, "loose_tee": [tube(1.0, 1.5, .2, 220, [("spine_1",.5),("chest",.5)])]}); glb("densetee.glb", {"loose_tee": [tube(1.0, 1.5, .2, 220, [("spine_1",.5),("chest",.5)])]})
     glb("vest.glb", {"kevlar": [((-.22,1.05,-.15),(.22,1.45,.15),[("chest",1)])]}); png("vest_b.png")
     glb("plate.glb", {"plate": [((-.2,1.1,.12),(.2,1.45,.16),[])]}, skin=False); glb("hat.glb", {"helmet": [((-.12,.1,-.12),(.12,.25,.2),[])]}, skin=False)
+    C = {f"cape_{c}_{e}": (f"cape_{c}_{e-1}" if e else "chest", (-.18+.12*c, 1.45-.25*e, -.16-.03*e)) for c in range(4) for e in range(4)}; ring = [(math.sin(math.pi*c/4), math.cos(math.pi*c/4)) for c in range(8)]
+    C.update({f"skirt_{c}_{e}": (f"skirt_{c}_{e-1}" if e else "pelvis", ((.2+.05*e)*x, .95-.25*e, (.16+.05*e)*z)) for c, (x, z) in enumerate(ring) for e in range(3)})
+    piece = lambda k: [((q[0]-.05, q[1]-.24, q[2]-.01), (q[0]+.05, q[1], q[2]+.01), [(n, 1)]) for n, (_, q) in C.items() if n.startswith(k)]
+    glb("caped.glb", {**P, "cape_wool": piece("cape"), "dress_wool": piece("skirt")}, J={**J, **C})
     Y = {}
     sw = lambda k: k and (k[:-1]+{"L":"R","R":"L"}[k[-1]] if k[-2:] in ("_L","_R") else k)
     for k, (p, v) in J.items(): Y[sw(k)] = (sw(p), v)
@@ -250,6 +254,27 @@ Q'
 o=$($F make densetee.glb -o w9 --name street --kind clothes --sex m 2>&1); c=$?; ok "a heavy garment is made lighter" '[ $c = 0 ] && grep -q "96800 triangles became 1[0-9]*$" <<<"$o" && ! grep -q "heavy" <<<"$o"'
 cp man.glb hairy.glb; echo broken > hairy.kgroom; o=$($F make hairy.glb -o m9 --name bob --kind ped 2>&1); c=$?; ok "hair that does not open is a warning, not a failure" '[ $c = 0 ] && grep -q "goes without it" <<<"$o"'
 ok "same person, same bytes" '$F make man.glb -o m3 --name bob --kind ped >/dev/null 2>&1; diff -r m1 m3'
+o=$($F make caped.glb -o m10 --name bob --kind ped 2>&1); c=$?; ok "cape and skirt become bones with springs" '[ $c = 0 ] && grep -q "swing: 20 bones" <<<"$o" && $F check m10 >/dev/null 2>&1 && grep -q "<ExpressionName>bob<" m10/peds.meta && grep -q "<ExpressionSetName>null<" m10/peds.meta && [ ! -e m1/stream/bob.yed ] && grep -q "<ExpressionName>null<" m1/peds.meta && python3 - <<"Q"
+from ydd import *
+import math
+y,e,d=[F("m10/stream/bob."+x) for x in ("yft","yed","ydd")]; assert e.ver==25; B=y.bones(y.P(y.P(0x30)+0x18)); T={t:n for n,t,*_ in B}; N=[b[0] for b in B]; assert len(B)==118 and len(T)==118
+D=e.dic(); assert set(D)=={H("bob")}; x=D[H("bob")]; assert e.s_(x+0x60)=="pack:/bob.expr"; n=e.u("H",x+0x48); sp,tr,st=e.P(x+0x40),e.P(x+0x30),e.P(e.P(x+0x20)); assert n==20 and e.u("H",x+0x38)==40 and e.u("H",x+0x28)==1
+# o fluxo: hash, bytes, bytes, quantas instrucoes; molas de 176 bytes com as pistas; por fim uma instrucao por byte
+assert e.u("I",st+4)==176*n and e.u("I",st+8)==0 and e.u("H",st+12)==n+1 and e.m[st+16+176*n:st+17+177*n]==b"\x0e"*n+b"\0"; crc=0
+for i in range(n):
+    a=st+16+176*i; b=e.m[a:a+160]; t=e.u("H",a+0x9c); assert b==e.m[sp+160*i:sp+160*i+160] and T[t].startswith(("cape_","skirt_")); r,p=e.u("I",a+160),e.u("I",a+164)
+    assert (e.u("H",tr+4*r),e.m[tr+4*r+2],e.m[tr+4*r+3])==(t,1,1) and (e.u("H",tr+4*p),e.m[tr+4*p+2],e.m[tr+4*p+3])==(t,0,0)
+    for k in (1<<16|t,t): crc=zlib.crc32(struct.pack("<I",k),crc)
+    lo,hi=[[e.u("f",a+o+4*k) for k in range(3)] for o in (0x60,0x70)]; assert all(-.35<u<=0<=v<1.2 for u,v in zip(lo,hi)) and lo[2]>-.06 and hi[2]>.3
+assert crc==e.u("I",x+0x74)
+# abrir para fora: girar no z do osso leva a ponta para tras (capa) ou para longe do meio (saia)
+W=world(B); O=lambda k,v=(0,0,0): W[k](list(v)); q=(math.cos(.5),math.sin(.5),0)
+assert O("cape_1_0",q)[1]<O("cape_1_0",(1,0,0))[1]-.3
+for c in range(8): o,a,b=O(f"skirt_{c}"),O(f"skirt_{c}",(1,0,0)),O(f"skirt_{c}",q); assert (b[0]-a[0])*o[0]+(b[1]-a[1])*o[1]>0,c
+K=set()
+for v in d.dic().values(): K|={N[k] for p,_,w in d.verts(v) for k in w}
+assert {k for k in N if k.startswith(("cape_","skirt_"))}<=K
+Q'
 o=$($F make mirror.glb -o m4 --name bob --kind ped 2>&1); c=$?; ok "left and right swapped" '[ $c = 1 ] && [ ! -e m4 ] && grep -q "swapped" <<<"$o"'
 o=$($F make car.glb -o r6 --name car --kind ped 2>&1); c=$?; ok "person without bones" '[ $c = 1 ] && [ ! -e r6 ] && grep -q "has no skin" <<<"$o"'
 cp -r m1 m5; cp m1/stream/bob.ytd m5/stream/bob.ydd; ok "wrong file as models" '! $F check m5 >/dev/null 2>&1'; rm m5/stream/bob.ymt; ok "person without the list of parts" '$F check m5 2>&1 | grep -q "bob.ymt is missing"'
