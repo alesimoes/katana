@@ -109,23 +109,26 @@ func measure(what: String, fast: bool, seconds: float, shots := "") -> void:
 	key(KEY_SHIFT, false)
 	var share := [0.0, 0.0]
 	var slide := [0.0, 0.0]
+	var cycle: float = p.life.player.get_animation(p.life.player.current_animation).length / maxf(rate, 0.01) * 60.0
+	rows.resize(mini(rows.size(), int(round(floorf((rows.size() - 1) / cycle) * cycle)) + 1))      # so passadas inteiras
 	var n := rows.size()
 	var went: float = rows[0][0].distance_to(rows[-1][0]) / ((n - 1) / 60.0)
+	# apoiado = o pe quase parado no mundo. A altura nao serve: a rua sobe e desce mais que o pe
 	for f in 2:
-		var low := 1e9
-		for r in rows:
-			low = minf(low, r[f + 1].y - r[0].y)
+		var pace: Array = []
+		for i in range(1, n - 1):
+			var d: Vector3 = rows[i + 1][f + 1] - rows[i - 1][f + 1]
+			pace.append(Vector2(d.x, d.z).length() * 30.0)
 		var down := 0
 		var sum := 0.0
 		var many := 0
-		for i in n:
-			if rows[i][f + 1].y - rows[i][0].y < low + 0.012:
+		for i in pace.size():
+			if pace[i] < went * 0.35:
 				down += 1
-				if i > 1 and i < n - 2 and rows[i - 2][f + 1].y - rows[i - 2][0].y < low + 0.012 and rows[i + 2][f + 1].y - rows[i + 2][0].y < low + 0.012:
-					var d: Vector3 = rows[i + 1][f + 1] - rows[i - 1][f + 1]
-					sum += Vector2(d.x, d.z).length() * 30.0
+				if i > 1 and i < pace.size() - 2 and pace[i - 2] < went * 0.35 and pace[i + 2] < went * 0.35:
+					sum += pace[i]
 					many += 1
-		share[f] = float(down) / n
+		share[f] = float(down) / pace.size()
 		slide[f] = sum / maxi(many, 1)
 	var ahead: Vector3 = (rows[-1][0] - rows[0][0]).normalized()
 	var behind := 0.0      # quem manca leva um pe sempre atras do outro
