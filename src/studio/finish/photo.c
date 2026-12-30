@@ -4,7 +4,7 @@
  * sem a luz dela (dividido pela media em volta), nas faces que ela mostra e nas espelhadas, quando o objeto e simetrico. */
 typedef struct { double yaw, pitch, roll, per, s, cx, cy; } SmfPose;      /* graus; per: tamanho do objeto / distancia da camera; s: pixels por tamanho do objeto */
 typedef struct { int nv, nt; GV3 *p; const int (*t)[3]; float (*c)[3]; } SmfToy;      /* posicao com o centro em 0 e tamanho 1; cor sRGB */
-typedef struct { int w, h; float *rgb; uint8_t *in; } SmfShot;      /* cor sRGB 0..1; in: dentro do objeto */
+typedef struct { int w, h; float *rgb; uint8_t *in; float bg[3]; int plain; } SmfShot;      /* cor sRGB 0..1; in: dentro do objeto; bg: a cor do fundo, quando ele e liso */
 enum { SMF_LUT = 17 };
 typedef struct { int w, h; GV3 ctr, eye; double D; SmfPose q; GV3 r, u, d; float *z, *px; float lut[SMF_LUT * SMF_LUT * SMF_LUT][3]; int mx, mz; double fit; } SmfPhoto;      /* px: cor linear e peso por ponto da foto; mx, mz: o objeto e o seu espelho em X, em Z */
 static void smf_photo_free(SmfPhoto *f) { if (f) { free(f->z); free(f->px); free(f); } }
@@ -26,7 +26,7 @@ static void smf_toy_draw(const SmfToy *m, const SmfPose *q, int W, int H, double
     }
 }
 static SmfShot smf_shot_half(const SmfShot *a, int k) {
-    SmfShot o = {a->w / k, a->h / k, NULL, NULL}; o.rgb = xalloc((size_t)o.w * o.h, 12); o.in = xalloc((size_t)o.w * o.h, 1);
+    SmfShot o = {a->w / k, a->h / k, NULL, NULL, {0}, 0}; o.rgb = xalloc((size_t)o.w * o.h, 12); o.in = xalloc((size_t)o.w * o.h, 1);
     for (int y = 0; y < o.h; y++) for (int x = 0; x < o.w; x++) { float c[3] = {0}; int n = 0; for (int j = 0; j < k; j++) for (int i = 0; i < k; i++) { const size_t q = (size_t)(y * k + j) * a->w + (x * k + i); if (a->in[q]) { n++; for (int e = 0; e < 3; e++) c[e] += a->rgb[3 * q + e]; } } const size_t q = (size_t)y * o.w + x; o.in[q] = 2 * n >= k * k; for (int e = 0; e < 3; e++) o.rgb[3 * q + e] = n ? c[e] / (float)n : 0; } return o;
 }
 typedef struct { const SmfToy *m; const SmfShot *s; double k; float *z, *rgb, *X; } SmfPoseTry;
@@ -57,6 +57,8 @@ static int smf_photo_open(const char *path, SmfShot *s, double *bx) {      /* PN
     size_t n; uint8_t *f = si_read(path, &n, (size_t)64 << 20); if (!f) return 0; Img im; char e[200] = ""; const int w = im_want_alpha; im_want_alpha = 1; const int ok = img_decode(f, n, &im, 0, e, sizeof e); im_want_alpha = w; free(f); if (!ok) return 0; if (!im.alpha) { free(im.rgb); return 0; }
     s->w = im.w; s->h = im.h; const size_t N = (size_t)im.w * im.h; s->rgb = xalloc(N, 12); s->in = xalloc(N, 1); bx[0] = bx[1] = 1e30; bx[2] = bx[3] = -1e30; size_t in = 0;
     for (size_t i = 0; i < N; i++) { for (int c = 0; c < 3; c++) s->rgb[3 * i + c] = (float)im.rgb[3 * i + c] / 255; if (im.alpha[i] > 128) { s->in[i] = 1; in++; const double x = (double)(i % (size_t)im.w), y = (double)(i / (size_t)im.w); bx[0] = fmin(bx[0], x); bx[1] = fmin(bx[1], y); bx[2] = fmax(bx[2], x + 1); bx[3] = fmax(bx[3], y + 1); } }
+    double b[3] = {0}, q[3] = {0}; size_t nb = 0; for (size_t i = 0; i < N; i++) if (im.alpha[i] < 20) { nb++; for (int c = 0; c < 3; c++) { const double v = s->rgb[3 * i + c]; b[c] += v; q[c] += v * v; } }
+    s->plain = nb > N / 20; for (int c = 0; c < 3 && nb; c++) { b[c] /= (double)nb; s->bg[c] = (float)b[c]; s->plain &= q[c] / (double)nb - b[c] * b[c] < .05 * .05; } if (b[0] + b[1] + b[2] < .06) s->plain = 0;      /* preto: o recorte apagou o fundo */
     free(im.rgb); free(im.alpha); return in > 1000 && in < N;
 }
 /* media em volta, so com os pontos que valem: tres passadas de caixa nos dois sentidos. v [N][4]: cor vezes peso, e peso */
@@ -104,11 +106,17 @@ static SmfPhoto *smf_photo(const SmfHigh *h, const GeoBvh *b, const int *map, co
         size_t good = 0; for (size_t i = 0; i < N; i++) good += far[i] > 4 * full; const size_t st = good / 5000 + 1; float (*ex)[6] = xalloc(5200, sizeof *ex); int ne = 0; size_t at = 0; for (size_t i = 0; i < N && ne < 5200; i++) if (far[i] > 4 * full && at++ % st == 0) { memcpy(ex[ne], R + 3 * i, 12); memcpy(ex[ne++] + 3, sh.rgb + 3 * i, 12); }
         SmfLearn L = {f, (const float (*)[6])ex, ne}; smf_each(SMF_LUT, smf_learn_job, &L); free(ex);
         /* o desenho da foto sobre a media do objeto */
-        float *a = xalloc(N, 16), *g = xalloc(N, 16); for (size_t i = 0; i < N; i++) { if (!(far[i] > 1.5f * full)) continue; float o[3]; smf_lut_at(f, R + 3 * i, o); for (int e = 0; e < 3; e++) { a[4 * i + e] = smf_lin1(sh.rgb[3 * i + e]); g[4 * i + e] = smf_lin1(o[e]); f->px[4 * i + e] = a[4 * i + e]; } a[4 * i + 3] = g[4 * i + 3] = 1; }
+        float *gap = NULL; if (sh.plain) { gap = xalloc(N, 4); for (size_t i = 0; i < N; i++) { if (!sh.in[i] || !(f->z[i] > -1e29f)) continue; float o[3], dd = 0, pd = 0, pp = 0, far1 = 0; smf_lut_at(f, R + 3 * i, o); for (int e = 0; e < 3; e++) { const float d = sh.bg[e] - o[e], p = sh.rgb[3 * i + e] - o[e]; far1 = fmaxf(far1, fabsf(sh.bg[e] - sh.rgb[3 * i + e])); dd += d * d; pd += p * d; pp += p * p; } const float t = dd > .06f ? pd / dd : 0; if (dd > .06f && far1 < .13f) gap[i] = 1; else if (t > 0 && t < 2 && pp - t * pd < .02f) gap[i] = fminf(t, .8f); } }
+        float *a = xalloc(N, 16), *g = xalloc(N, 16); for (size_t i = 0; i < N; i++) { if (!(far[i] > 1.5f * full)) continue; float o[3], v[3]; memcpy(v, sh.rgb + 3 * i, 12); smf_lut_at(f, R + 3 * i, o);
+            if (gap && gap[i] > .25f) {      /* fresta (palha, grade): a foto mostra o fundo; aqui vira sombra, e nao pinta de cinza. O brilho na madeira tambem vai para o cinza, mas nunca chega nele */
+                int core = 0; const int x = (int)(i % (size_t)W), y = (int)(i / (size_t)W), n = (int)ceilf(2 * full); for (int j = -n; j <= n && !core; j++) for (int g2 = -n; g2 <= n; g2++) if (x + g2 >= 0 && x + g2 < W && y + j >= 0 && y + j < Ht && gap[(size_t)(y + j) * W + x + g2] > .8f) { core = 1; break; }
+                if (core) for (int e = 0; e < 3; e++) v[e] = o[e] * (1 - .55f * (float)si_clamp((gap[i] - .25) / .4, 0, 1));
+            }
+            for (int e = 0; e < 3; e++) { a[4 * i + e] = smf_lin1(v[e]); g[4 * i + e] = smf_lin1(o[e]); f->px[4 * i + e] = a[4 * i + e]; } a[4 * i + 3] = g[4 * i + 3] = 1; }
         const int r = (int)fmaxf(3, 14 * full); smf_soft(a, W, Ht, r); smf_soft(g, W, Ht, r);
         for (size_t i = 0; i < N; i++) { if (!(far[i] > 1.5f * full) || !(a[4 * i + 3] > 0)) continue; double off = 0; for (int e = 0; e < 3; e++) { const float p = a[4 * i + e] / a[4 * i + 3], q = g[4 * i + e] / g[4 * i + 3]; off += fabs(smf_enc1(p) - smf_enc1(q)); f->px[4 * i + e] = fminf(1, f->px[4 * i + e] * fminf(fmaxf((q + .003f) / (p + .003f), .4f), 2.5f)); }
             f->px[4 * i + 3] = (float)(si_clamp((far[i] / full - 1.5) / 5, 0, 1) * exp(-(off / 3) * (off / 3) / (2 * .14 * .14))); }
-        free(a); free(g); free(R); free(far); GeoBvh *lb = geo_bvh(l); if (lb) { f->mx = smf_mirror(l, lb, f->ctr, 0, f->D); f->mz = smf_mirror(l, lb, f->ctr, 1, f->D); geo_bvh_free(lb); }
+        free(a); free(g); free(gap); free(R); free(far); GeoBvh *lb = geo_bvh(l); if (lb) { f->mx = smf_mirror(l, lb, f->ctr, 0, f->D); f->mz = smf_mirror(l, lb, f->ctr, 1, f->D); geo_bvh_free(lb); }
     }
     for (int k = 0; k < 2; k++) { free(toy[k].p); free(toy[k].c); } geo_free(s); free(sh.rgb); free(sh.in); if (!ok) { smf_photo_free(f); return NULL; } return f;
 }

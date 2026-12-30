@@ -128,4 +128,4 @@ katana studio-tech particles --scene rain
 
 ## Studio photo of a finished model (`photo.c`)
 
-`katana studio-tech photo --glb m.glb --out x.png [--az 35 --el 16 --zoom 1 --at x,y,z --spp 64 --size 960x720]` path traces a `.glb` with its own textures (color, roughness, metal, normal, light) under the same lights and floor as the pictures of the vehicles. `StudioMake` calls it at the end.
+`katana studio-tech photo --glb m.glb --out x.png [--az 35 --el 16 --zoom 1 --at x,y,z --spp 64 --size 960x720]` path traces a `.glb` with its own textures (color, roughness, metal, normal, light) under the lights of the pictures of the vehicles, on a darker floor. A blade lies flat. The grain is filtered on the floor only; the object stays as it was traced. `StudioMake` calls it at the end.

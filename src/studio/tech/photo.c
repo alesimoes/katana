@@ -38,14 +38,30 @@ static void tq_photo_mat(const TqMat *q, const TqPoint *p, TqSurf *s) {
     if ((t = tq_photo_tex(m->emi))) s->emit = tq_had(m->emit, tq_texel(t, p->uv, 0)); else s->emit = m->emit;
     if (m->blend) { s->trans = 1; s->thin = 1; s->ior = 1.5f; s->rough = fmaxf(s->rough, .02f); }
 }
+/* o grao do chao e do fundo: media so entre pontos de chao com luz parecida; o objeto fica como foi tracado. nt: triangulos antes do chao */
+typedef struct { const TqImg *m; const TqV *in; TqV *out; const uint8_t *fl; int step; } TqCalm;
+static void tq_calm_row(void *v, int y) {
+    const TqCalm *q = v; const int w = q->m->w, h = q->m->h; for (int x = 0; x < w; x++) {
+        const size_t i = (size_t)y * w + x; if (!q->fl[i]) { q->out[i] = q->in[i]; continue; } const TqV c = q->in[i]; const float l = tq_lum(c); TqV s = {0}; float ws = 0;
+        for (int b = -2; b < 3; b++) for (int a = -2; a < 3; a++) { const int X = x + a * q->step, Y = y + b * q->step; if (X < 0 || Y < 0 || X >= w || Y >= h) continue; const size_t j = (size_t)Y * w + X; if (!q->fl[j]) continue; const float d = (tq_lum(q->in[j]) - l) / (.35f * l + .004f), g = expf(-.5f * d * d / (q->step > 1 ? .3f : 2)) * (float[]){6, 4, 1}[abs(a)] * (float[]){6, 4, 1}[abs(b)]; s = tq_mad(s, q->in[j], g); ws += g; }
+        q->out[i] = tq_mul(s, 1 / ws);
+    }
+}
+static void tq_calm(const TqScene *s, const TqCam *c, TqImg *m, int nt) {
+    const size_t N = (size_t)m->w * m->h; uint8_t *f = xalloc(N, 1); for (int y = 0; y < m->h; y++) for (int x = 0; x < m->w; x++) { const TqV d = tq_add(tq_mul(c->F, c->k), tq_add(tq_mul(c->R, x + .5f - .5f * c->w), tq_mul(c->U, .5f * c->h - y - .5f))); const TqRay r = {c->eye, tq_norm(d), 0, TQ_BIG}; TqHit h; f[(size_t)y * m->w + x] = !tq_bvh_ray(&s->bvh, &r, &h, 0) || h.id >= nt; }
+    uint8_t *g = xalloc(N, 1); for (int y = 0; y < m->h; y++) for (int x = 0; x < m->w; x++) { int ok = 1; for (int b = -1; b < 2; b++) for (int a = -1; a < 2; a++) { const int X = x + a, Y = y + b; if (X >= 0 && Y >= 0 && X < m->w && Y < m->h) ok &= f[(size_t)Y * m->w + X]; } g[(size_t)y * m->w + x] = (uint8_t)ok; }
+    TqV *t = xalloc(N, sizeof *t); for (int k = 0; k < 4; k++) { TqCalm q = {m, k & 1 ? t : m->c, k & 1 ? m->c : t, g, 1 << k}; tq_par(m->h, tq_calm_row, &q); } free(t); free(f); free(g);
+}
 static int tq_cmd_photo(const TqArg *a) {      /* az e el em graus; zoom > 1 chega perto de at (fracao da caixa) */
     int w = 960, h = 720; if (!tq_size(a, &w, &h)) return 2; const char *glb = tq_opt(a, "glb", NULL), *out = tq_opt(a, "out", "photo.png"); if (!glb) { fprintf(stderr, "error: --glb model.glb is missing\n"); return 2; }
     TqGlb g; char e[300]; g_tq_maps = 1; const int got = tq_glb_load(&g, glb, e, sizeof e); g_tq_maps = 0; if (!got) { fprintf(stderr, "error: %s\n", e); return 1; }
-    TqV lo, hi; tq_mesh_box(&g.mesh, &lo, &hi); const TqV d0 = tq_sub(hi, lo); const float k = 4.6f / fmaxf(tq_len(d0), 1e-9f); tq_mesh_move(&g.mesh, k, tq_v(-.5f * k * (lo.x + hi.x), -k * lo.y + .002f, -.5f * k * (lo.z + hi.z))); const TqV d = tq_mul(d0, k);
-    const int thin = d.z > 3 * fmaxf(d.x, d.y); const float az = tq_optf(a, "az", thin ? 68 : 35), el = tq_optf(a, "el", thin ? 26 : 16), fov = 27, A = az * TQ_PI / 180, E = el * TQ_PI / 180, zoom = fmaxf(tq_optf(a, "zoom", 1), .1f); const TqV dir = tq_v(sinf(A) * cosf(E), sinf(E), cosf(A) * cosf(E));
+    TqV lo, hi; tq_mesh_box(&g.mesh, &lo, &hi); { const TqV b = tq_sub(hi, lo); if (b.x < .4f * b.y && b.z > 2 * b.y && !tq_opt(a, "az", NULL)) { for (int i = 0; i < g.mesh.nv; i++) { TqV *p = &g.mesh.p[i], *n = &g.mesh.n[i]; *p = tq_v(-p->y, p->x, p->z); *n = tq_v(-n->y, n->x, n->z); } tq_mesh_box(&g.mesh, &lo, &hi); } }      /* espada, faca: deitada, com a face para cima */
+    const TqV d0 = tq_sub(hi, lo); const float k = 4.6f / fmaxf(tq_len(d0), 1e-9f); tq_mesh_move(&g.mesh, k, tq_v(-.5f * k * (lo.x + hi.x), -k * lo.y + .002f, -.5f * k * (lo.z + hi.z))); const TqV d = tq_mul(d0, k);
+    const int thin = d.z > 3 * fmaxf(d.x, d.y); const float az = tq_optf(a, "az", thin ? 68 : 35), el = tq_optf(a, "el", thin ? 38 : 16), fov = 27, A = az * TQ_PI / 180, E = el * TQ_PI / 180, zoom = fmaxf(tq_optf(a, "zoom", 1), .1f); const TqV dir = tq_v(sinf(A) * cosf(E), sinf(E), cosf(A) * cosf(E));
     TqV at = tq_v(0, .5f * d.y, 0); { const char *s = tq_opt(a, "at", NULL); TqV f; if (s && sscanf(s, "%f,%f,%f", &f.x, &f.y, &f.z) == 3) at = tq_v((f.x - .5f) * d.x, f.y * d.y, (f.z - .5f) * d.z); }
     float D = 0; { const TqCam c = tq_camera(tq_add(at, dir), at, fov, w, h); const float ty = .5f * h / c.k * .84f, tx = .5f * w / c.k * .84f; for (int i = 0; i < 8; i++) { const TqV p = tq_sub(tq_v((i & 1 ? .5f : -.5f) * d.x, i & 2 ? d.y : 0, (i & 4 ? .5f : -.5f) * d.z), tq_v(0, .5f * d.y, 0)); D = fmaxf(D, fmaxf(fabsf(tq_dot(p, c.R)) / tx, fabsf(tq_dot(p, c.U)) / ty) - tq_dot(p, c.F)); } }
     TqScene s; tq_scene_init(&s); for (int i = 0; i < g.nmat; i++) { TqMat q = {0}; q.fn = tq_photo_mat; q.base = g.mat[i].base; q.tex = g.mat[i].tex >= 0 && g.tex[g.mat[i].tex].px ? &g.tex[g.mat[i].tex] : NULL; q.ior = 1.5f; q.rough = .5f; q.a[0] = (float)i; tq_scene_mat(&s, &q); }
-    tq_scene_mesh(&s, &g.mesh, -1); tq_photo_set(&s, az); g_tq_photo.g = &g; g_tq_photo.m = &s.mesh; s.clamp = 4; s.depth = 8;
-    const TqCam c = tq_camera(tq_add(at, tq_mul(dir, D / zoom)), at, fov, w, h); const int ok = tq_render_png(&s, &c, tq_opti(a, "spp", 64), tq_optf(a, "exposure", 1), out); tq_scene_free(&s); tq_glb_free(&g); return !ok;
+    tq_scene_mesh(&s, &g.mesh, -1); tq_photo_set(&s, az); s.mat[s.nmat - 1].base = tq_mul(s.mat[s.nmat - 1].base, .4f); g_tq_photo.g = &g; g_tq_photo.m = &s.mesh; s.clamp = 4; s.depth = 8;
+    const TqCam c = tq_camera(tq_add(at, tq_mul(dir, D / zoom)), at, fov, w, h); const double t0 = tq_now(); const int spp = tq_opti(a, "spp", 64); TqImg im = tq_img(w, h); tq_draw(&s, &c, &im, spp); tq_calm(&s, &c, &im, g.mesh.nt);
+    const int ok = tq_img_png(&im, out, tq_optf(a, "exposure", 1), 1); tq_img_free(&im); if (!ok) fprintf(stderr, "error: cannot write %s\n", out); else printf("%s: %dx%d, %d paths per pixel, %d triangles, %.1f s\n", out, w, h, spp, g.mesh.nt, tq_now() - t0); tq_scene_free(&s); tq_glb_free(&g); return !ok;
 }

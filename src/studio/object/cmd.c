@@ -83,7 +83,7 @@ static int ob_finish(ObJob *j, int code) {
     if (same) { ob_say(j, "finish: kept from the last time"); return 1; } remove(ob_path(j, "finish.txt")); ob_say(j, "finish: size, clean mesh, textures, copies for distance, collision (about 1 to 4 minutes)");
     const char *a[24] = {"studio", "finish", in, "-o", j->dir, "--name", j->name, "--class", j->cls}; int k = 9; if (j->size > 0) { snprintf(sz, sizeof sz, "%.4f", j->size); a[k++] = "--size"; a[k++] = sz; if (j->axis[0]) { a[k++] = "--axis"; a[k++] = j->axis; } } char cut[1400]; snprintf(cut, sizeof cut, "%s", ob_path(j, "cut.png")); if (code) { a[k++] = "--texture"; a[k++] = "4096"; } else if (ob_have(cut)) { a[k++] = "--photo"; a[k++] = cut; } a[k] = NULL;
     const int rc = ob_run(j, "finish.log", NULL, a); if (rc || !ob_have(glb)) { printf("error: the finish failed (exit code %d)\n", rc); ob_tail(j, "finish.log", 5); return 0; }
-    { char ph[1400]; snprintf(ph, sizeof ph, "%s/%s_photo.png", j->dir, j->name); remove(ph); const char *const p[] = {"studio-tech", "photo", "--glb", glb, "--out", ph, "--size", "960x720", "--spp", "48", NULL}; ob_say(j, "photo of the finished object (about a minute)"); ob_run(j, "photo.log", NULL, p); }      /* sem ela o objeto continua pronto */
+    { char ph[1400]; snprintf(ph, sizeof ph, "%s/%s_photo.png", j->dir, j->name); remove(ph); const char *const p[] = {"studio-tech", "photo", "--glb", glb, "--out", ph, "--size", "960x720", "--spp", "128", NULL}; ob_say(j, "photo of the finished object (about a minute)"); ob_run(j, "photo.log", NULL, p); }      /* sem ela o objeto continua pronto */
     stu_save(ob_path(j, "finish.txt"), key, strlen(key)); return 1;
 }
 static int ob_ship(ObJob *j) {
