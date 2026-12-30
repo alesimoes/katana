@@ -64,7 +64,7 @@ j={"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"name"
  "materials":[{"name":"asphalt"}],"meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1,"material":0}]}],"buffers":[{"byteLength":len(b)}],"bufferViews":[{"buffer":0,"byteLength":48},{"buffer":0,"byteOffset":48,"byteLength":12}],
  "accessors":[{"bufferView":0,"componentType":5126,"count":4,"type":"VEC3","min":[-90,0,-90],"max":[90,0,90]},{"bufferView":1,"componentType":5123,"count":6,"type":"SCALAR"}]}
 t=json.dumps(j).encode(); t+=b' '*(-len(t)%4); open('city.glb','wb').write(struct.pack('<4sII',b'glTF',2,28+len(t)+len(b))+struct.pack('<I4s',len(t),b'JSON')+t+struct.pack('<I4s',len(b),b'BIN\0')+b)
-j['nodes'][0]['extras']['world']['spots']={'gate':[0,0,-20],'great_hall':[-5,0,-50],'tavern':[-20,0,20],'smithy':[20,0,20],'drawbridge':[0,0,-10]}; t=json.dumps(j).encode(); t+=b' '*(-len(t)%4); open('realm.glb','wb').write(struct.pack('<4sII',b'glTF',2,28+len(t)+len(b))+struct.pack('<I4s',len(t),b'JSON')+t+struct.pack('<I4s',len(b),b'BIN\0')+b)
+j['nodes'][0]['extras']['world']['spots']={'gate':[0,0,-20],'great_hall':[-5,0,-50],'tavern':[-20,0,20],'smithy':[20,0,20],'drawbridge':[0,0,-10],'market':[0,0,0]}; t=json.dumps(j).encode(); t+=b' '*(-len(t)%4); open('realm.glb','wb').write(struct.pack('<4sII',b'glTF',2,28+len(t)+len(b))+struct.pack('<I4s',len(t),b'JSON')+t+struct.pack('<I4s',len(b),b'BIN\0')+b)
 P
 cat > fake <<'P'
 #!/bin/sh

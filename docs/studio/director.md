@@ -57,7 +57,7 @@ my-game/
 
 ## Another age
 
-`GameProject(op="new", era="medieval")` takes the place of `city`: the place is invented (kind `realm` of the module `studio_era`, [medieval.md](medieval.md)), so nothing is asked and nothing is downloaded. The starting hero has plain clothes and there is no car. The first mission is a whole small game: the innkeeper tells that two bandits took the bridge, the hero takes the sword at the smithy, fights them, goes to the castle hall and comes back for the reward.
+`GameProject(op="new", era="medieval")` takes the place of `city`: the place is invented (kind `realm` of the module `studio_era`, [medieval.md](medieval.md)), so nothing is asked and nothing is downloaded. The starting hero has plain clothes and there is no car. The first mission is a whole small game: the innkeeper tells that two bandits took the bridge, the hero takes the sword at the smithy, fights them, goes to the castle hall and comes back for the reward; five villagers walk around the market.
 
 ## Map, save and sound
 
