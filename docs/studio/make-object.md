@@ -18,7 +18,8 @@ katana studio make-object "taco azul" --plan        # what was understood, nothi
 | shape by code | `src/studio/object/shape.c` | baseball bat, wooden crate, barrel, steel drum, and weapons (sword, katana, machete, knife, axe, spear, staff, shield, bow, crossbow, arrow, bolt), when every word of the request is something the code can do (color, metal or wood, old, grip tape) |
 | picture | `katana render generate --engine flux`, plain background, cut out here | everything else, or any request with a detail the code does not know ("com pregos") |
 | 3D | `katana trellis generate --mode 512` ([trellis.md](../trellis.md)) | after a picture or a photo |
-| finish | `katana studio finish` ([finish.md](finish.md)) | always: real size, clean mesh, baked textures, copies, collision, picture |
+| finish | `katana studio finish` ([finish.md](finish.md)) | always: real size, clean mesh, baked textures, copies, collision, picture. After a picture, its colors and drawing go back on the object (`--photo`) |
+| photo | `katana studio-tech photo` ([techniques.md](techniques.md)) | always, when the module `studio_tech` is on: `<name>_photo.png`, path traced in a studio |
 | FiveM | `katana studio ship` ([fivem.md](fivem.md)) | with `fivem=true`, or "FiveM" in the request |
 
 - **One at a time.** Each step is its own process, so only one model is in memory. For the picture and 3D steps the tool first releases the graphics card of the language model and takes it back at the end.
@@ -30,6 +31,10 @@ katana studio make-object "taco azul" --plan        # what was understood, nothi
 
 `src/studio/object/words.c` holds about 170 objects with their class and real size, colors, materials and sizes in the text ("80 cm", "5 metros de altura"). The real size of an object that is not there is asked for (`size`), never guessed. Words it does not know go to the image model as they are; `look` (English) replaces the whole description.
 A car or a pickup is forwarded to `StudioVehicle`. A bus, a truck or a motorcycle goes through the picture; if its wheels can be separated it is tried as a vehicle, otherwise it is an object and the answer says so. A person is `StudioCharacter`, a building `StudioWorld`.
+
+## What cannot be done is said
+
+A request can ask for something this tool does not make. The object is made without it, and the answer has one line for each, `NOT DONE (tell the user): ...`: parts that move, sound, behaviour (shoots, explodes, works), light of its own, readable text or a logo, and more than one object. `--plan` shows the same lines before anything is made. When the finish closed openings of the object, that is said too. A detail that was only described to the image model is listed as `not certain`: nothing checks that it is in the picture.
 
 ## Limits
 

@@ -19,6 +19,11 @@ has "person" "$(p "um homem de terno")" "StudioCharacter"; has "house" "$(p "uma
 has "tool: empty" "$(t StudioMake '{}')" "request is missing"; has "no image model" "$(t StudioMake '{"request":"cadeira de madeira"}')" "is not on this machine"; has "missing photo" "$(t StudioMake '{"request":"cadeira","photo":"nope.png"}')" "cannot read the photo nope.png"
 has "exporter off costs nothing" "$(KATANA_MODULES=-studio_fivem t StudioMake '{"request":"taco de beisebol","fivem":true}')" "katana module on studio_fivem"; yes "nothing written" '[ ! -e objects/taco_de_beisebol/taco_de_beisebol.glb ]'
 
+# o que nao da para fazer e dito, sem acusar o que da
+has "motion" "$(p "caixote de madeira que abre")" "NOT DONE (tell the user): parts that move"; has "motion keeps the code" "$(p "caixote de madeira que abre")" "made: by code"; has "light" "$(p "espada que brilha")" "light of its own"
+has "two" "$(p "dois tacos de beisebol")" "more than one object"; has "shoots" "$(p "um arco que atira")" "behaviour"; has "text" "$(p "caneca com meu nome escrito")" "readable text"
+for q in "taco de beisebol" "cadeira de tres pernas" "caixa de som" "espada de liga de metal" "capacete com acessorios"; do not "nothing refused: $q" "$(p "$q")" "NOT DONE"; done; has "three legs" "$(p "cadeira de tres pernas")" "three"
+
 # o taco inteiro, ate o servidor
 mkdir -p srv/resources .katana; echo "fivem-resources=$T/srv" > .katana/katana.cfg
 o=$(t StudioMake '{"request":"faça um taco de beisebol e exporte para o FiveM"}'); has "made" "$o" "studio make-object: ok"; has "ensure" "$o" "ensure taco_de_beisebol"; has "chat" "$o" "/taco_de_beisebol puts one in front"; has "not a weapon, said" "$o" "not a weapon that hits"; not "progress stays out" "$o" "[1/"; not "no defect" "$o" "DEFECT"
