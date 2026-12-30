@@ -154,7 +154,7 @@ export class Player extends Mover {      // camera em terceira pessoa, andar, co
 		if (l.ranged) { l.aim(k.held("block") || k.held("attack"), at); if (k.held("attack")) l.shoot(); }      // segura para mirar, solta para guardar; o clique dispara
 		else { l.goal = at; l.block(k.held("block")); if (k.hit("attack")) this.attack(); if (k.hit("heavy")) l.attack(true); if (k.hit("throw")) l.throw(); }
 		if (l.state === "block") this.face(l.foe ? l.foe.pos : mad(this.pos, axisZ(c.yaw), -1), 0.05);
-		if (k.hit("dodge")) l.dodge(dir);
+		if (k.hit("dodge")) { const side = k.axis("left", "right"); l.dodge(dir, Math.abs(side) > 0.5 && Math.abs(side) > Math.abs(k.axis("forward", "back")) * 1.5 ? Math.sign(side) : 0); }      // so A ou D: rola de lado
 		if (k.hit("crouch")) l.crouch(!l.crouched);
 		if (k.hit("weapon")) l.nextWeapon();
 	}
