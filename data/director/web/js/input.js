@@ -1,6 +1,6 @@
 // Teclado, mouse e controle viram acoes. Os nomes sao os mesmos do jogo em Godot.
-const KEYS = { KeyA: "left", ArrowLeft: "left", KeyD: "right", ArrowRight: "right", KeyW: "forward", ArrowUp: "forward", KeyS: "back", ArrowDown: "back", ShiftLeft: "run", ShiftRight: "run", Space: "jump", KeyE: "use", KeyQ: "heavy", AltLeft: "dodge", KeyC: "crouch", Tab: "weapon", KeyG: "throw" };
-const PAD = { 0: "jump", 1: "dodge", 2: "use", 3: "heavy", 4: "run", 5: "attack", 6: "block", 9: "pause", 11: "crouch", 12: "weapon", 15: "throw" };
+const KEYS = { KeyA: "left", ArrowLeft: "left", KeyD: "right", ArrowRight: "right", KeyW: "forward", ArrowUp: "forward", KeyS: "back", ArrowDown: "back", ShiftLeft: "run", ShiftRight: "run", Space: "jump", KeyE: "use", KeyQ: "heavy", AltLeft: "dodge", KeyC: "crouch", Tab: "weapon", KeyG: "throw", KeyM: "map" };
+const PAD = { 0: "jump", 1: "dodge", 2: "use", 3: "heavy", 4: "run", 5: "attack", 6: "block", 8: "map", 9: "pause", 11: "crouch", 12: "weapon", 15: "throw" };
 
 export class Input {
 	constructor(canvas) {

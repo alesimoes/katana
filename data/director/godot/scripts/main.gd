@@ -61,6 +61,8 @@ func _ready() -> void:
 				fought[s.who] = true
 	hud = Hud.new()
 	add_child(hud)
+	hud.small.main = self
+	hud.large.main = self
 	hud.picked.connect(pick)
 	hud.menu.connect(_menu)
 	_credits()
@@ -89,8 +91,8 @@ func _credits() -> void:      # mapas e fotos livres pedem que o credito apareca
 
 
 func _keys() -> void:
-	var keys := {"left": [KEY_A, KEY_LEFT], "right": [KEY_D, KEY_RIGHT], "forward": [KEY_W, KEY_UP], "back": [KEY_S, KEY_DOWN], "run": [KEY_SHIFT], "jump": [KEY_SPACE], "use": [KEY_E], "pause": [KEY_ESCAPE], "attack": [], "look_left": [], "look_right": [], "look_up": [], "look_down": []}
-	var pads := {"jump": JOY_BUTTON_A, "use": JOY_BUTTON_X, "attack": JOY_BUTTON_RIGHT_SHOULDER, "run": JOY_BUTTON_LEFT_SHOULDER, "pause": JOY_BUTTON_START}
+	var keys := {"left": [KEY_A, KEY_LEFT], "right": [KEY_D, KEY_RIGHT], "forward": [KEY_W, KEY_UP], "back": [KEY_S, KEY_DOWN], "run": [KEY_SHIFT], "jump": [KEY_SPACE], "use": [KEY_E], "pause": [KEY_ESCAPE], "map": [KEY_M], "attack": [], "look_left": [], "look_right": [], "look_up": [], "look_down": []}
+	var pads := {"jump": JOY_BUTTON_A, "use": JOY_BUTTON_X, "attack": JOY_BUTTON_RIGHT_SHOULDER, "run": JOY_BUTTON_LEFT_SHOULDER, "pause": JOY_BUTTON_START, "map": JOY_BUTTON_BACK}
 	var axes := {"left": [JOY_AXIS_LEFT_X, -1], "right": [JOY_AXIS_LEFT_X, 1], "forward": [JOY_AXIS_LEFT_Y, -1], "back": [JOY_AXIS_LEFT_Y, 1], "look_left": [JOY_AXIS_RIGHT_X, -1], "look_right": [JOY_AXIS_RIGHT_X, 1], "look_up": [JOY_AXIS_RIGHT_Y, -1], "look_down": [JOY_AXIS_RIGHT_Y, 1]}
 	for a in keys:
 		if InputMap.has_action(a):
@@ -348,13 +350,21 @@ func _add_loot(item: String, at: Vector3, from_step: bool) -> void:
 		var path := "res://assets/%s.glb" % item
 		if game.items[item].model and ResourceLoader.exists(path):
 			node.add_child(load(path).instantiate())
+		var blade: String = player.life.facts.get("carry", {}).get(item, "") if player.life else ""      # arma sem modelo proprio: a mesma que vai para a mao
+		var hilt := "res://assets/weapons/%s.glb" % blade
+		var drawn: bool = game.items[item].model or (blade != "" and ResourceLoader.exists(hilt))
+		if drawn and not game.items[item].model:
+			var w: Node3D = load(hilt).instantiate()
+			w.position.y = 0.78
+			w.rotation = Vector3(deg_to_rad(172), 0.6, 0)
+			node.add_child(w)
 		var glow := OmniLight3D.new()
 		glow.light_color = Color(1, 0.8, 0.45)
 		glow.omni_range = 2.5
 		glow.light_energy = 1.2
 		glow.position.y = 0.7
 		node.add_child(glow)
-		if not game.items[item].model:
+		if not drawn:
 			var ball := SphereMesh.new()
 			ball.radius = 0.12
 			ball.height = 0.24
@@ -397,11 +407,20 @@ func start(resume: bool) -> void:
 			story.from_data(d.get("story", {}))
 			taken = d.get("taken", {})
 			set_meta("chapter", d.get("chapter", ""))
-			var had := story.mission      # a missao em curso recomeca do primeiro objetivo
+			var had := story.mission      # a missao em curso volta no objetivo em que estava; a que corre contra o tempo, do comeco
+			var at: Array = d.get("at", [])
+			var where: String = d.get("place", game.place) if game.places.has(d.get("place", "")) else game.place
 			story.mission = ""
-			open_place(d.get("place", game.place) if game.places.has(d.get("place", "")) else game.place)
+			open_place(where, v3(at) if at.size() == 3 and where == d.get("place", "") else null)
 			if had != "":
-				_mission_begin(had)
+				var m: Dictionary = story.by_id[had]
+				var goal := int(d.get("step", 0))
+				if goal > 0 and goal < m.steps.size() and float(m.get("seconds", 0)) == 0.0:
+					story.mission = had
+					story.step = goal
+					_step_begin()
+				else:
+					_mission_begin(had)
 	_hour()
 	extra.started(self)
 
@@ -441,6 +460,7 @@ func _step_begin() -> void:
 	told.emit("step", "%d %s" % [story.step + 1, s["do"]])
 	set_meta("spots", s.get("spots", []).duplicate())
 	_step_things()
+	_save()
 	if s["do"] == "choose":
 		choosing = true
 		hud.show_options(s.ask, s.options)
@@ -854,10 +874,16 @@ func _process(delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event.is_action_pressed("pause") and state in ["play", "pause"]:
+	if state == "map" and (event.is_action_pressed("map") or event.is_action_pressed("pause")):
+		state = "play"
+		hud.large.visible = false
+	elif event.is_action_pressed("map") and state == "play":
+		state = "map"
+		hud.large.visible = true
+	elif event.is_action_pressed("pause") and state in ["play", "pause"]:
 		if state == "play":
 			state = "pause"
-			hud.open_menu(game.title, "", ["resume", "again", "quit"] if story.mission != "" else ["resume", "quit"])
+			hud.open_menu(game.title, "", ["resume", "save", "again", "quit"] if story.mission != "" else ["resume", "save", "quit"])
 		else:
 			_menu("resume")
 	elif event.is_action_pressed("use"):
@@ -877,12 +903,18 @@ func _menu(what: String) -> void:
 			start(true)
 		"resume":
 			state = "play"
+		"save":
+			state = "play"
+			_save()
+			hud.show_note(Words.say("saved"))
 		"again":
 			state = "play"
 			if player.car:
 				leave_car()
 			_restart(story.mission)
 		"quit":
+			if state == "pause":
+				_save()
 			get_tree().quit()
 
 
@@ -893,6 +925,7 @@ func _save_path() -> String:
 func _save() -> void:
 	if testing:
 		return
+	var at := player.global_position
 	var f := FileAccess.open(_save_path(), FileAccess.WRITE)
 	if f:
-		f.store_string(JSON.stringify({"story": story.to_data(), "taken": taken, "place": place, "chapter": get_meta("chapter", "")}))
+		f.store_string(JSON.stringify({"story": story.to_data(), "taken": taken, "place": place, "chapter": get_meta("chapter", ""), "step": story.step, "at": [at.x, at.y, at.z]}))

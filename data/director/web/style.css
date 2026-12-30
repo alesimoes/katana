@@ -11,7 +11,9 @@ html, body { height: 100%; overflow: hidden; background: #000; color: #fff; font
 .tag { color: #fff; font-size: 15px; }
 #hint { left: 0; right: 0; bottom: 88px; text-align: center; font-size: 24px; }
 #note { left: 10vw; right: 10vw; top: 130px; text-align: center; font-size: 30px; white-space: pre-line; }
-.bar { left: 32px; bottom: 38px; width: 260px; height: 11px; background: #0009; border-radius: 5px; overflow: hidden; }
+#small { left: 32px; bottom: 62px; width: 200px; height: 200px; opacity: .9; border: 2px solid #fff6; border-radius: 4px; }
+#large { left: 50%; top: 50%; width: min(86vh, 86vw); height: min(86vh, 86vw); transform: translate(-50%, -50%); border: 2px solid #fff6; }
+.bar { left: 32px; bottom: 38px; width: 200px; height: 11px; background: #0009; border-radius: 5px; overflow: hidden; }
 .bar.low { bottom: 28px; height: 5px; }
 .bar div { height: 100%; background: #d8533f; }
 .bar.low div { background: #d9c069; }

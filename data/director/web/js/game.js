@@ -89,12 +89,14 @@ export class Game {
 		this.state = "play";
 		if (saved) {
 			this.story.load(saved.story || {}); this.taken = saved.taken || {}; this.chapter = saved.chapter || "";
-			const had = this.story.mission; this.story.mission = "";      // a missao em curso recomeca do primeiro objetivo
-			await this.open(this.data.places[saved.place] ? saved.place : this.data.place);
-			if (had) this.missionBegin(had);
+			const had = this.story.mission, m = this.story.byId[had], goal = (saved.story || {}).step || 0, here = !!this.data.places[saved.place]; this.story.mission = "";      // a missao em curso volta no objetivo em que estava; a que corre contra o tempo, do comeco
+			await this.open(here ? saved.place : this.data.place, here && saved.at || null);
+			if (had && goal > 0 && goal < m.steps.length && !m.seconds) { this.story.mission = had; this.story.step = goal; this.stepBegin(); }
+			else if (had) this.missionBegin(had);
 		}
 		this.hour(); extra.started(this);
 	}
+	keep() { if (this.ui && !this.testing) this.ui.save({ story: this.story.save(), taken: this.taken, place: this.place, chapter: this.chapter, at: [...this.player.pos] }); }      // grava a partida
 	canAct() { return this.state === "play" && !this.lines.length && !this.choosing && !this.busy; }
 	missionBegin(id) {
 		this.story.begin(id);
@@ -110,7 +112,7 @@ export class Game {
 		this.left = s.count || 1;
 		if (s.seconds) this.timer = s.seconds; else if (!this.story.current().seconds) this.timer = -1;
 		this.held = 0; this.told("step", `${this.story.step + 1} ${s.do}`);
-		this.spots = [...(s.spots || [])]; this.stepThings();
+		this.spots = [...(s.spots || [])]; this.stepThings(); this.keep();
 		if (s.do === "choose") { this.choosing = true; if (this.ui) this.ui.options(s.ask, s.options); }
 		else if (["defeat", "escape", "survive"].includes(s.do)) this.say(s.say || [], () => { });
 	}
@@ -140,7 +142,7 @@ export class Game {
 		if (!this.story.advance()) { this.stepBegin(); return; }
 		this.timer = -1;
 		this.note(say("done", m.title) + (m.gives.length ? "\n" + say("gained", m.gives.map(i => this.data.items[i].name).join(", ")) : ""));
-		if (this.ui && !this.testing) this.ui.save({ story: this.story.save(), taken: this.taken, place: this.place, chapter: this.chapter });
+		this.keep();
 		this.told("mission_done", m.id); extra.missionDone(this, m.id);
 	}
 	fail(why) {

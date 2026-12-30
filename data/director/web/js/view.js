@@ -71,9 +71,10 @@ export class View {
 	}
 	async item(l) {
 		const e = { things: [], l }; this.loot.set(l, e);
-		const g = this.game.data.items[l.item].model ? await this.model(`assets/${l.item}.glb`) : null;
+		const life = this.game.player.life, own = this.game.data.items[l.item].model, blade = !own && life && (life.facts.carry || {})[l.item];      // arma sem modelo proprio: a mesma que vai para a mao
+		const g = own ? await this.model(`assets/${l.item}.glb`) : blade ? await this.model(`assets/weapons/${blade}.glb`) : null;
 		if (this.loot.get(l) !== e) return;
-		if (g) { const w = worlds(g, trs(l.pos, [0, 0, 0, 1], [1, 1, 1])); e.things = g.nodes.filter(x => x.mesh >= 0).map(x => ({ mesh: g.meshes[x.mesh], m: w[x.i], ball: ball(g.meshes[x.mesh], w[x.i]) })); }
+		if (g) { const w = worlds(g, own ? trs(l.pos, [0, 0, 0, 1], [1, 1, 1]) : trs(mad(l.pos, UP, 0.78), qmul(qaxis(UP, 0.6), qaxis([1, 0, 0], 3.0)), [1, 1, 1])); e.things = g.nodes.filter(x => x.mesh >= 0).map(x => ({ mesh: g.meshes[x.mesh], m: w[x.i], ball: ball(g.meshes[x.mesh], w[x.i]) })); }
 		else { const m = trs(mad(l.pos, UP, 0.7), [0, 0, 0, 1], [1, 1, 1]); this.dot = this.dot || round(this.gl, 0.12, 0.24, { base: [1, 0.85, 0.5, 1], glow: [2.5, 1.7, 0.7] }); e.things = [{ mesh: this.dot, m, ball: ball(this.dot, m) }]; }
 		this.gl.things.push(...e.things);
 	}

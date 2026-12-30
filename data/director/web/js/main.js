@@ -6,6 +6,7 @@ import { Hud } from "./hud.js";
 import { Input } from "./input.js";
 import { View } from "./view.js";
 import { slug } from "./story.js";
+import { say } from "./words.js";
 
 const get = async p => { const r = await fetch(p); if (!r.ok) throw new Error(`${p}: ${r.status}`); return r; };
 const files = { json: async p => (await get(p)).json(), bytes: async p => (await get(p)).arrayBuffer(), text: async p => { const r = await fetch(p); return r.ok ? r.text() : ""; } };
@@ -18,15 +19,17 @@ async function begin() {
 	const credits = g.data.credits ? await files.text("data/credits.txt") : "";
 	if (credits.includes("OpenStreetMap")) document.getElementById("source").textContent = "\u00a9 OpenStreetMap contributors";
 	let saved = null, bot = null; try { saved = JSON.parse(localStorage.getItem(view.key)); } catch (e) { saved = null; }
-	const menu = () => { g.state = "pause"; hud.menu(g.data.title, "", g.story.mission ? ["resume", "again"] : ["resume"]); input.lock(false); };
+	const menu = () => { g.state = "pause"; hud.menu(g.data.title, "", g.story.mission ? ["resume", "save", "again"] : ["resume", "save"]); input.lock(false); };
 	hud.onPick = i => { g.pick(i); input.lock(true); };
 	hud.onMenu = async what => {
 		hud.closeMenu(); input.lock(true); input.calm();
-		if (what === "new") await g.start(); else if (what === "continue") await g.start(saved); else { g.state = "play"; if (what === "again") { if (g.player.car) g.leaveCar(); await g.restart(g.story.mission); } }
+		if (what === "new") await g.start(); else if (what === "continue") await g.start(saved); else { g.state = "play"; if (what === "save") { g.keep(); g.note(say("saved")); } if (what === "again") { if (g.player.car) g.leaveCar(); await g.restart(g.story.mission); } }
 	};
 	input.onAction = (a, n) => {
 		if (hud.menuOpen) return;
-		if (a === "pause" || a === "unlock") { if (g.state === "play" && !g.choosing) menu(); }
+		if (g.state === "map") { if (a === "map" || a === "pause" || a === "unlock") { g.state = "play"; hud.map(false); if (a !== "map") input.lock(true); } return; }
+		if (a === "map") { if (g.state === "play") { g.state = "map"; hud.map(true); } }
+		else if (a === "pause" || a === "unlock") { if (g.state === "play" && !g.choosing) menu(); }
 		else if (a === "use") g.use(); else if (a === "jump" && g.lines.length) g.nextLine(); else if (a === "pick") g.pick(n); else if (a === "attack" && !input.locked && g.state === "play" && !g.choosing) input.lock(true);
 	};
 	await g.open(g.data.place);
