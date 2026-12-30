@@ -90,7 +90,7 @@ static SiV mv_ik(SiV a, SiV b, double l1, double l2, SiV pole, double lim, doubl
     const double ca = si_clamp((l1 * l1 + l * l - l2 * l2) / (2 * l1 * l), -1, 1); *end = si_add(a, si_mul(d, l)); return si_add(a, si_add(si_mul(d, l1 * ca), si_mul(mv_orth(pole, d), l1 * sqrt(1 - ca * ca))));
 }
 /* fecha a mao: cada falange vai para uma direcao escrita na mao (dedos, polegar, palma), entao os dedos abertos do descanso se juntam no punho */
-static double mv_under(const MvHold *h) { return h->str == 2 ? -0.047 : h->level && h->second > 0.05 ? -0.052 : 0; }      /* altura do meio da telha, onde a mao da frente segura por baixo */
+static double mv_under(const MvHold *h) { return h->str == 2 ? -0.054 : h->level && h->second > 0.05 ? -0.060 : 0; }      /* altura do meio da telha, onde a mao da frente segura por baixo */
 static void mv_fingers(const MvRig *r, MvPose *o, int s, SiQ hand, double grip, double thick, double slope, int trigger) {      /* trigger: o indicador segue reto ao lado da arma e so a ponta dobra no gatilho */
     static const double C[3] = {82, 178, 238}; static const SiV T[3] = {{0.80, 0.22, 0.56}, {0.42, -0.20, 0.88}, {0.05, -0.93, 0.36}}; const SiV hd = r->hd[s], th = r->th[s], pn = r->pn[s]; const double g = si_clamp(grip, 0, 1.05);
     /* cabo de raio thick: cada falange encosta nele e segue a volta; o polegar vem pelo outro lado. slope: quanto o cabo inclina na palma */
@@ -124,7 +124,7 @@ static void mv_arm(const MvRig *r, MvPose *o, int s, SiQ chest, SiV up, SiV targ
     const int cl = r->map[s ? SH_RSHO : SH_LSHO], a = r->map[s ? SH_RUA : SH_LUA], b = r->map[s ? SH_RLA : SH_LLA], c = r->map[s ? SH_RHAND : SH_LHAND]; const double sg = s ? -1 : 1, l1 = si_len(si_sub(r->J[b], r->J[a])), l2 = si_len(si_sub(r->J[c], r->J[b])); const int top = r->spine[r->ns - 1];
     SiV sh = si_add(o->P[top], si_qrot(chest, si_sub(r->J[a], r->J[top])));
     if (cl >= 0) {      /* a clavicula acompanha o braco: sobe com ele e avanca com o soco */
-        const SiV c0 = si_add(o->P[top], si_qrot(chest, si_sub(r->J[cl], r->J[top]))), loc = si_mul(si_qrot(si_qinv(chest), si_sub(target, sh)), 1 / (l1 + l2)); const double raise = 26 * si_clamp(loc.y + 0.25, 0, 1.1), fwd = 15 * si_clamp(loc.z, -0.25, 1), rot = 10 * si_clamp(sg * -loc.x, 0, 1);
+        const SiV c0 = si_add(o->P[top], si_qrot(chest, si_sub(r->J[cl], r->J[top]))), loc = si_mul(si_qrot(si_qinv(chest), si_sub(target, sh)), 1 / (l1 + l2)); const double raise = 22 * si_clamp(loc.y + 0.25, 0, 1.1), fwd = 15 * si_clamp(loc.z, -0.25, 1), rot = 10 * si_clamp(sg * -loc.x, 0, 1);
         const SiQ q = si_qmul(chest, si_qmul(si_qaxis(si_v(0, 1, 0), -sg * (fwd + rot) * MV_DG), si_qaxis(si_v(0, 0, 1), sg * raise * MV_DG))); o->D[cl] = q; o->on[cl] = 1; sh = si_add(c0, si_qrot(q, si_sub(r->J[a], r->J[cl])));
     }
     (void)up; const SiV d = si_unit(si_sub(target, sh)); const double up1 = si_dot(si_qrot(si_qinv(chest), d), si_v(0, 1.1, 0));      /* mao acima do ombro: o cotovelo vai para a frente, nao para tras da cabeca */ /* braco levado para tras: a direcao fixa ficava na linha do proprio braco e o cotovelo saltava para fora, torcendo o ombro; aqui ela gira junto, para tras e para cima */
