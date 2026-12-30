@@ -284,6 +284,12 @@ ApplicationWindow {
                         onClicked: win.toggleSide()
                     }
                     Item { Layout.fillWidth: true }
+                    TextButton {
+                        objectName: "openModelButton"
+                        implicitHeight: 30
+                        text: "Abrir 3D"
+                        onClicked: modelDlg.open()
+                    }
                     IconButton {
                         objectName: "storeButton"
                         glyph: "download"
@@ -568,6 +574,13 @@ ApplicationWindow {
                                 }
                             }
                         }
+                    }
+                    FileDialog {
+                        id: modelDlg
+                        title: "Abrir um modelo 3D"
+                        nameFilters: ["Modelos 3D (*.glb)"]
+                        currentFolder: "file://" + backend.workspace
+                        onAccepted: { win.openFile = ""; win.openFile = decodeURIComponent(selectedFile.toString().replace(/^file:\/\/(\/(?=[A-Za-z]:))?/, "")); }
                     }
                     FolderDialog {
                         id: folderDlg
