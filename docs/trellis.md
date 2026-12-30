@@ -307,13 +307,8 @@ is linear). One object, one seed, judged by eye: it says the chain is not grossl
 3. Speed: at the 49152-token limit the attention, which grows with the square of the tokens, is nearly all of the 189 s per call. The
    sparse decoders are separate work.
 4. Cards without CUDA (Vulkan): the image encoder and the flow run on them (`tlflow_vk.c`, above). Missing there: an attention
-   kernel on the cooperative matrices (the plain one is 63% of a 4096-token call and nearly all of a 49152-token one), a run on a card
-   of another maker, and the shape and material stages measured.
-4. Cards without CUDA (Vulkan): the decoders run on them (`tlshape_vk.c`); the encoder and the flow do not yet. What exists: the cooperative-matrix product already reads
-   BF16 (`mm.comp`, `WT=6`) with the input in two halves (`XS`), and FLUX has layer norm and an attention for heads of 128 with N = M.
-   Missing: an F16 weight variant of the product (encoder); an attention with N queries against M keys, heads of 64 and 128, separate
-   Q K V and enough precision; shaders for the bias, for rms + RoPE in both pairings, for the two GELUs and for the narrow F32 product;
-   and the host side: BF16/F16 weights in VRAM with a budget and streaming, and the forward of the two networks.
+   kernel on the cooperative matrices (the plain one is 63% of a 4096-token call and nearly all of a 49152-token one), a run on an AMD
+   card, and the whole `generate` through Vulkan. The decoders also run on Vulkan (`tlshape_vk.c`).
 3. Speed and memory of the sparse stages. Attention grows with the square of the tokens: the 1024 stage allows up to 49152 and
    its activations for the attention kernel alone take about 2.7 GB in the current layout. The residual stream should stay on
    the card (as in FLUX) instead of travelling at each product, the cross attention keys and values can be computed once per

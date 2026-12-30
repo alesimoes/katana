@@ -2,7 +2,7 @@
  * Um motor de jogo nao le .kgroom: aqui uma parte dos fios vira linhas (GL_LINES, a mesma curva, um ponto da tela de largura) presas ao osso
  * da cabeca, sobre um miolo de triangulos que fica por baixo: a massa interna e o couro cabeludo onde nasce cabelo. */
 typedef struct { uint8_t *d; size_t n, cap; } SgBuf;
-static size_t sg_put(SgBuf *b, const void *p, size_t n) { while (b->n & 3) b->d[b->n++] = 0; if (b->n + n + 4 > b->cap) { b->cap = (b->n + n + 4) * 2; b->d = realloc(b->d, b->cap); if (!b->d) abort(); } const size_t at = b->n; memcpy(b->d + at, p, n); b->n += n; return at; }
+static size_t sg_bin_put(SgBuf *b, const void *p, size_t n) { while (b->n & 3) b->d[b->n++] = 0; if (b->n + n + 4 > b->cap) { b->cap = (b->n + n + 4) * 2; b->d = realloc(b->d, b->cap); if (!b->d) abort(); } const size_t at = b->n; memcpy(b->d + at, p, n); b->n += n; return at; }
 typedef struct { float (*p)[3], (*n)[3]; uint8_t (*c)[4], (*j)[4], (*w)[4]; uint32_t *ix; int nv, ni, cv, ci; } SgPart;
 static void sg_part_free(SgPart *a) { free(a->p); free(a->n); free(a->c); free(a->j); free(a->w); free(a->ix); memset(a, 0, sizeof *a); }
 typedef struct { const SgHead *h; int j[2]; } SgHold;      /* ossos: a cabeca e o tronco, que leva o cabelo que cai abaixo do queixo */
@@ -37,9 +37,9 @@ static StJ *sg_acc_add(StJ *root, StJ *view, int type, const char *shape, int n,
 }
 static void sg_prim(StJ *root, StJ *prims, SgBuf *b, const SgPart *a, int mode, int mat) {
     if (!a->ni) return; const size_t n = (size_t)a->nv; StJ *p = sj_new(SJ_OBJ), *at = sj_new(SJ_OBJ);
-    #define SG_AT(name, ptr, bytes, type, shape, norm, box) { const size_t o_ = sg_put(b, ptr, n * (bytes)); sj_set(at, name, sg_acc_add(root, sg_view_add(root, o_, n * (bytes), 34962), type, shape, a->nv, norm, box)); }
+    #define SG_AT(name, ptr, bytes, type, shape, norm, box) { const size_t o_ = sg_bin_put(b, ptr, n * (bytes)); sj_set(at, name, sg_acc_add(root, sg_view_add(root, o_, n * (bytes), 34962), type, shape, a->nv, norm, box)); }
     SG_AT("POSITION", a->p, 12, 5126, "VEC3", 0, (const float (*)[3])a->p) SG_AT("NORMAL", a->n, 12, 5126, "VEC3", 0, NULL) SG_AT("COLOR_0", a->c, 4, 5121, "VEC4", 1, NULL) SG_AT("JOINTS_0", a->j, 4, 5121, "VEC4", 0, NULL) SG_AT("WEIGHTS_0", a->w, 4, 5121, "VEC4", 1, NULL)
-    sj_set(p, "attributes", at); const size_t o = sg_put(b, a->ix, (size_t)a->ni * 4); sj_set(p, "indices", sg_acc_add(root, sg_view_add(root, o, (size_t)a->ni * 4, 34963), 5125, "SCALAR", a->ni, 0, NULL)); sj_set(p, "mode", sg_i(mode)); sj_set(p, "material", sg_i(mat)); sj_push(prims, p);
+    sj_set(p, "attributes", at); const size_t o = sg_bin_put(b, a->ix, (size_t)a->ni * 4); sj_set(p, "indices", sg_acc_add(root, sg_view_add(root, o, (size_t)a->ni * 4, 34963), 5125, "SCALAR", a->ni, 0, NULL)); sj_set(p, "mode", sg_i(mode)); sj_set(p, "material", sg_i(mat)); sj_push(prims, p);
 }
 static int sg_hair_mat(StJ *root, const SgStyle *st) {      /* a cor do fio espalhada muitas vezes, vista de longe */
     StJ *M = (StJ *)sj_get(root, "materials"), *m = sj_new(SJ_OBJ), *p = sj_new(SJ_OBJ), *c = sj_new(SJ_ARR); const float s[3] = {st->eu * .419f + st->ph * .187f, st->eu * .697f + st->ph * .4f, st->eu * 1.37f + st->ph * 1.05f};
@@ -60,7 +60,7 @@ static int sg_bake(const SgOpt *o) {      /* 0 = feito */
     K.j[0] = K.j[1] = at[head]; { int t = up[head]; if (t >= 0 && up[t] >= 0 && up[t] < 1024 && at[up[t]] >= 0) t = up[t]; if (t >= 0 && t < 1024 && at[t] >= 0 && at[t] < 256) K.j[1] = at[t]; }      /* cabeca, pescoco, tronco */
     if (!(have = sg_shot_make(&s, o))) { why = "the person or the hair cannot be read"; goto end; }
     memcpy(H, f + 20 + H[3], 8); const size_t bin = 28 + ((uint32_t *)f)[3]; if (H[1] != 0x004E4942u || bin + H[0] > n) { why = "it has no data"; goto end; }
-    b.cap = (size_t)H[0] + (64u << 20); b.d = xalloc(b.cap, 1); sg_put(&b, f + bin, H[0]);
+    b.cap = (size_t)H[0] + (64u << 20); b.d = xalloc(b.cap, 1); sg_bin_put(&b, f + bin, H[0]);
     StJ *P = sj_new(SJ_ARR); const VwV3 hc = s.c.head.c, far_ = vw_v3(.3f, .4f, .3f); const int bald = !strcmp(s.g[0].st.name, "none"); int lines = 0, tris = 0;
     for (int i = 0; i < s.ng; i++) {
         if (!i && bald) continue; SgPart a = {0}; const int mat = sg_hair_mat(root, &s.g[i].st);
