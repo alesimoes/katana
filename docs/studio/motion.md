@@ -124,6 +124,8 @@ To use a person in another Godot game: `katana studio life game`, then a `Charac
 - Metres, Y up, facing +Z, left at +X, standing on y = 0, legs straight, at most 400 bones. T pose or A pose.
 - `extras.body` `{species, sex, age, height}` on the root is used for the variation; without it, 30 years.
 - Bones that hang from other helper bones (sleeves and skirts of some VRM) do not follow the arm by themselves.
+- The cape and the skirt of a person made here have their own bones (`cape_c_e`, `skirt_c_e`; [wardrobe.md](../body/wardrobe.md)). `motion/swing.c` runs them as a net of points with weight, air and
+  inertia over each finished movement, keeps them outside the legs, the torso and the floor, closes the loop, and writes the result as ordinary joint rotations: any engine that plays the clip shows the swing.
 
 A generator of people only has to keep these names and the rest pose. Extra bones are kept still relative to their parent.
 

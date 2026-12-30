@@ -20,6 +20,12 @@ static void wr_rigid(const WrBody *b, WrMesh *m, int v0, int v1, const char *bon
     float av[HU_NB] = {0}; for (int i = 0; i < b->nb; i++) if (bone && !strncmp(b->B[i].name, bone, strlen(bone)) && (b->side[i] == side || b->side[i] < 0)) { av[i] = 1; break; } if (!bone) { for (int v = v0; v < v1; v++) for (int i = 0; i < b->nb; i++) av[i] += wm_w(m, v)[i]; float t = 0; for (int i = 0; i < b->nb; i++) t += av[i]; for (int i = 0; i < b->nb; i++) av[i] /= t > 0 ? t : 1; }
     for (int v = v0; v < v1; v++) memcpy(wm_w(m, v), av, (size_t)b->nb * 4);
 }
+/* a chapa da junta (joelho, cotovelo, ombro) e na vida real um jogo de lamelas: a beira de cima segue o osso de cima, a de baixo o de baixo, e o meio
+ * fica entre os dois. Presa a um osso so, ela abria como uma tampa quando a perna dobrava */
+static int wr_joint(const WrBody *b, WrMesh *m, const char *limb, int side) {
+    const int k = !strcmp(limb, "knee") ? 0 : !strcmp(limb, "elbow") ? 1 : !strcmp(limb, "shoulder") ? 2 : -1; if (k < 0) return 0; static const char *const UP[] = {"thigh", "upper_arm", "clavicle"}, *const DN[] = {"shin", "forearm", "upper_arm"}; int u = -1, d = -1; for (int i = 0; i < b->nb; i++) if (b->side[i] == side) { if (!strncmp(b->B[i].name, UP[k], strlen(UP[k]))) u = i; if (!strncmp(b->B[i].name, DN[k], strlen(DN[k]))) d = i; } if (u < 0 || d < 0) return 0;
+    const BdV c = b->B[d].a, ax = bv_norm(bv_add(bv_norm(bv_sub(b->B[d].b, c)), bv_norm(bv_sub(c, b->B[u].a)))); const double r = (k == 2 ? .10 : .07) * wr_scale(b), lo = k == 2 ? .30 : .12; for (int v = 0; v < m->n; v++) { float *w = wm_w(m, v); memset(w, 0, (size_t)b->nb * 4); const double t = lo + (.88 - lo) * bd_smooth(-r, r, bv_dot(bv_sub(m->p[v], c), ax)); w[d] = (float)t; w[u] = (float)(1 - t); } return 1;
+}
 static int wr_hard(const char *mat) { const WrMat *m = wr_mat(mat); return m && m->kind == WK_PLATE; }
 /* borda virada: um cordao em relevo na beira da chapa */
 static void wr_rim(WrMesh *m, const WrPart *s) { if (P_(rim) <= 0) return; BdV *n = wm_normals(m); const double w = P_(rim) / 1000 * 1.6; for (int v = 0; v < m->n; v++) { const double e = fmin(m->a[WA_N * v], fmin(m->a[WA_N * v + 1], m->a[WA_N * v + 2])); m->p[v] = bv_mad(m->p[v], n[v], .55 * w * exp(-pow((e - .6 * w) / w, 2))); } bd_free(n); }
@@ -58,7 +64,7 @@ static WrMesh *wr_shell1(WrBody *b, const WrPart *s, int side) {
               double v = 0; for (int i = 0; i < m->nt; i++) if (m->ch[i] == 2) { const int *t = m->t + 3 * i; v += bv_cross(bv_sub(m->p[t[1]], m->p[t[0]]), bv_sub(m->p[t[2]], m->p[t[0]])).y; } if (v < 0) for (int i = 0; i < m->nt; i++) if (m->ch[i] == 2) { const int t = m->t[3 * i]; m->t[3 * i] = m->t[3 * i + 1]; m->t[3 * i + 1] = t; } wm_compact(m); }
         if (P_(slit) > 0 && head) { const double y0 = X.b.y + (X.a.y - X.b.y) * -.18, h = P_(slit) * K / 2; double *q = BD_NEW(double, m->n); for (int i = 0; i < m->n; i++) { const BdV p = m->p[i]; q[i] = p.z < X.b.z || fabs(p.x) > .068 ? .05 : fmax(fabs(p.y - y0) - h, .008 - fabs(p.x)); } wm_split(m, q, 1); bd_free(q); }
         if (X.mask == WR_LEGL || X.mask == WR_LEGR) for (int i = 0; i < m->n; i++) m->p[i].x = side ? fmin(m->p[i].x, -.004) : fmax(m->p[i].x, .004);      /* coxa grossa: a chapa de uma perna nao entra na outra */
-        memcpy(m->r, m->p, sizeof(BdV) * (size_t)m->n); for (int i = 0; i < m->n; i++) wr_skinw(b, g_wr_nude, m->p[i], wm_w(m, i)); if (rigid || head || (X.bone && strcmp(s->limb, "shin"))) wr_rigid(b, m, 0, m->n, !strcmp(s->limb, "shoulder") ? "upper_arm" : torso && P_(from) >= 0 ? "pelvis" : X.bone, side); else wm_ease(m, 12);
+        memcpy(m->r, m->p, sizeof(BdV) * (size_t)m->n); for (int i = 0; i < m->n; i++) wr_skinw(b, g_wr_nude, m->p[i], wm_w(m, i)); if (rigid && wr_joint(b, m, s->limb, side)) {} else if (rigid || head || (X.bone && strcmp(s->limb, "shin"))) wr_rigid(b, m, 0, m->n, !strcmp(s->limb, "shoulder") ? "upper_arm" : torso && P_(from) >= 0 ? "pelvis" : X.bone, side); else wm_ease(m, 12);
         wr_flatten(b, m); { double lo = 9; for (int i = 0; i < m->n; i++) lo = fmin(lo, m->r[i].y); wr_edges(b, m, lo, 0); }
         int ch = 0; for (int i = 0; i < M->nt; i++) if (M->ch[i] >= ch) ch = M->ch[i] + 1; wm_add(M, m, ch); wm_free(m); bd_free(R); bd_free(O); bd_free(D); bd_free(id);
     }

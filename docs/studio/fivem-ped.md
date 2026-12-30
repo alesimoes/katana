@@ -16,7 +16,8 @@ katana studio fivem check <resource folder | .ydd | .yft | .ymt>      katana stu
 ## A whole person (`ped`)
 
 Input: a `.glb` with skin and bones, standing, Y up, in metres, looking to any side. Joint names understood: ours (`thigh_L`, `upper_arm_L`), UE, VRM, Mixamo and the ones of the game (`SKEL_...`).
-Joints the game does not have (twist, hair, skirt) give their weight to the nearest ancestor that has a place.
+Joints the game does not have (twist, hair, skirt) give their weight to the nearest ancestor that has a place. The cape and skirt bones of a person made here are different: the game plays its own
+animations and would leave those bones still, so the cape goes with the chest and the skirt is shared between the pelvis, the thighs and the calves. **They do not swing in the game**; the export says so.
 
 | File | Contents |
 |---|---|
@@ -27,6 +28,20 @@ Joints the game does not have (twist, hair, skirt) give their weight to the near
 | `peds.meta`, `client.lua`, `fxmanifest.lua` | `/N` turns the player into the person, `/N_npc` puts one in front |
 
 The person keeps its own body: nothing is stretched. The animations of the game have the hip about 1.00 m above the ground, so the whole person is resized to it (by up to 25%, and the command says how much); beyond that it only warns.
+
+### Hair
+
+Our hair is curves (`person.kgroom` beside the `.glb`), and the game only draws triangles. When that file is there, the hair module makes the same style in triangles (`katana studio draw --glb person.glb --groom person.kgroom --triangles hair.glb`,
+`src/studio/gpu/cards.c`) and the exporter adds it to the person: an inner mass with a closed texture of strands, and over it strips that follow real strands of the style, with locks painted in a texture with cut-out transparency.
+Eyebrows, lashes and beard are small strips that go with the head. Hair and strips hang on the head; what falls below the chin also follows the neck and the chest. The `.glb` and our own pictures keep the curves.
+Without the module `studio_gpu` the person is still made, without hair, and a warning says so. The smaller copies of a cut-out texture keep the same covered area, or the strands would vanish from afar.
+
+### Weight
+
+A person is brought to about 64,000 triangles with hair, and a garment to 18,000, before anything is written. The budget is shared by the size and the detail of each component, the head gets more, and the command says how many triangles each one lost and
+how far the surface moved at most. Points are only removed, never moved, so weights, seams and texture positions stay exact; edges longer than 3.5 cm are not created, so knees and elbows still bend. A light model is not touched.
+The game draws only the front of a triangle. Where the back of an open plate, a cape or a skirt can be seen from outside, it gets triangles of its own (whole pieces, up to an eighth of the budget); `--two-sided` does it for all.
+Every component also gets three copies for distance (about 42%, 16% and 5% of the triangles, from 12, 30 and 75 m); of the hair strips fewer remain, and wider. `studio fivem open ... --level 1|2|3` shows a copy.
 
 ## Clothes and armour (`clothes`)
 
@@ -69,7 +84,8 @@ rest position against its inverse, skeleton in the head and the same number of b
 4. Registers and values of the shaders `ped`, `ped_alpha` and `ped_default_cutout`: names, order and vertex layout come from public tables, registers from the rule of the other shaders.
 5. Meaning of the flags left at zero in the `.ymt`, and the values of `peds.meta` (those of an ordinary passer-by).
 6. The turn of props (head and wrists) and the grip of `--hold`.
-7. No facial animation is promised: eyes and jaw move with their bones if the model has them; the other face bones exist but hold no point. No cloth simulation, no first-person model, no lighter copies for distance.
+7. No facial animation is promised: eyes and jaw move with their bones if the model has them; the other face bones exist but hold no point. No cloth simulation, no first-person model.
+8. The hair uses `ped_default_cutout` (strips) and `ped` (inner mass): there is no hair shader in our public tables, so the shine of the strands is that of a common surface. The distances of the lighter copies are ours.
 
 ## Tried on
 

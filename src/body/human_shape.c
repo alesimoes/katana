@@ -118,7 +118,7 @@ static void hu_face(HuMan *h) {
 }
 
 /* ----- esqueleto: 53 ossos, pelos centros dos cubos de junta; nomes e papeis de docs/body/rig.md ----- */
-#define HU_NB 53
+#define HU_NB 96      /* 53 do corpo e os do pano que balanca (wear_swing.c) */
 typedef struct { char name[32], role[16]; int parent, src; BdV a, b; BdM m; } HuBone;      /* a, b: comeco e fim; src: posicao no arquivo de pesos */
 static const struct { const char *from, *to, *role; } HU_BONE[] = {{"Root", "root", "root"}, {"pelvis", "pelvis", "pelvis"}, {"spine_01", "spine_1", "spine"}, {"spine_02", "spine_2", "spine"}, {"spine_03", "chest", "chest"}, {"neck_01", "neck_1", "neck"}, {"head", "head", "head"}, {"clavicle", "clavicle", "girdle"}, {"upperarm", "upper_arm", "fore_1"}, {"lowerarm", "forearm", "fore_2"}, {"hand", "hand", "fore_3"}, {"thigh", "thigh", "hind_1"}, {"calf", "shin", "hind_2"}, {"foot", "foot", "hind_3"}, {"ball", "toes", "hind_4"}};
 static BdV hu_cube(const HuMan *h, const BdJ *e) {

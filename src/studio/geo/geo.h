@@ -121,7 +121,7 @@ GEO_API GeoMesh *geo_from_field(GeoField f, void *user, GV3 lo, GV3 hi, double c
 GEO_API GeoMesh *geo_voxel(const GeoMesh *m, double cell, double offset);            /* refaz como solido fechado; aceita malha quebrada */
 
 /* ---- simplificacao e niveis de detalhe (simplify.c) ---- */
-typedef struct { int target; double max_err; int lock_border; } GeoSimplify;         /* target em triangulos; max_err em metros, 0 = sem teto */
+typedef struct { int target; double max_err; int lock_border; double max_edge; } GeoSimplify;         /* target em triangulos; max_err e max_edge (aresta mais longa que pode nascer) em metros, 0 = sem teto */
 GEO_API int geo_simplify(GeoMesh *m, const GeoSimplify *o, double *err);             /* 1 se chegou ao alvo; 0 = parou antes (malha segue valida) */
 GEO_API int geo_lods(const GeoMesh *m, const double *ratio, int n, GeoMesh **out, double *err);
 

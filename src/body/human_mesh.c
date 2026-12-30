@@ -30,12 +30,12 @@ static HmMesh *hm_build(const char *name, const HbObj *o, const BdV *p, const ch
 }
 /* pesos de uma peca: os dos tres vertices do corpo em que cada ponto se apoia. J, W do corpo: BD_K por vertice */
 static void hm_follow(const HbFit *f, const int *J, const double *W, int nb, int **oj, double **ow) {
-    int *j = BD_NEW(int, 4 * f->n); double *w = BD_NEW(double, 4 * f->n), acc[64];
+    int *j = BD_NEW(int, 4 * f->n); double *w = BD_NEW(double, 4 * f->n), acc[HU_NB];
     for (int i = 0; i < f->n; i++) { memset(acc, 0, sizeof acc); for (int c = 0; c < 3; c++) { const int v = f->v[3 * i + c]; const double k = f->w[3 * i + c]; if (k > 0) for (int e = 0; e < BD_K; e++) acc[J[v * BD_K + e]] += k * W[v * BD_K + e]; } hu_four(acc, nb, j + 4 * i, w + 4 * i); } *oj = j; *ow = w;
 }
 /* na axila o pano pula do osso do peito para o do braco de um vertice ao outro e estica ao correr: a passagem vira gradual, so onde ha salto */
 static void hm_ease(const HbObj *o, int nb, int *j, double *w) {
-    const size_t S = (size_t)o->n * (size_t)nb; double *a = BD_NEW(double, S), *s = BD_NEW(double, S), t[64]; int *c = BD_NEW(int, o->n); for (int i = 0; i < o->n; i++) for (int e = 0; e < 4; e++) a[(size_t)i * (size_t)nb + (size_t)j[4 * i + e]] += w[4 * i + e];
+    const size_t S = (size_t)o->n * (size_t)nb; double *a = BD_NEW(double, S), *s = BD_NEW(double, S), t[HU_NB]; int *c = BD_NEW(int, o->n); for (int i = 0; i < o->n; i++) for (int e = 0; e < 4; e++) a[(size_t)i * (size_t)nb + (size_t)j[4 * i + e]] += w[4 * i + e];
     for (int it = 0; it < 8; it++) {
         memset(s, 0, S * sizeof *s); memset(c, 0, sizeof(int) * (size_t)o->n);
         for (int f = 0; f < o->nf; f++) { const int *v = o->f + 4 * f, k = v[3] >= 0 ? 4 : 3; for (int e = 0; e < k; e++) { const int x = v[e], y = v[(e + 1) % k]; c[x]++; c[y]++; for (int b = 0; b < nb; b++) { s[(size_t)x * (size_t)nb + (size_t)b] += a[(size_t)y * (size_t)nb + (size_t)b]; s[(size_t)y * (size_t)nb + (size_t)b] += a[(size_t)x * (size_t)nb + (size_t)b]; } } }

@@ -20,6 +20,7 @@
 #include "studio/fivem/district.c"  /* mapa de mundo aberto: blocos, niveis de longe, texturas comuns */
 #include "studio/fivem/skin.c"       /* malha com pele: juntas, pose, mudanca de corpo */
 #include "studio/fivem/ymt.c"        /* a lista de pecas de uma pessoa (.ymt), nos dois sentidos */
+#include "studio/fivem/slim.c"       /* pessoa e roupa no peso de um jogo, e as copias para longe */
 #include "studio/fivem/ped.c"        /* pessoa, roupa, armadura e objetos presos: .ydd, .yft, metas, conferencia */
 #include "studio/fivem/cmd.c"        /* katana studio fivem */
 #include "studio/fivem/tool.c"       /* ferramenta StudioFivem */

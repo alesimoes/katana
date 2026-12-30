@@ -61,14 +61,15 @@ Settings of `shell`: `from`, `to` (along the limb), `arc`, `turn` (degrees), `ga
 
 `wear_spec.c` reads the words; `wear_surf.c` has the mesh and the measured body; `wear_cloth.c` and `wear_shell.c` make the parts; `wear_paint.c` lays the patterns
 on a sheet and paints colour, relief and roughness/metal; `wear_make.c` dresses. The pieces go on from the inside out, and each one is measured against the body plus everything already worn. What is completely covered is removed, and the skin near
-an edge is pulled in, so that it does not come through in motion. Weights come from the skin under the cloth; plates follow one bone each. The finished file keeps the lines
+an edge is pulled in, so that it does not come through in motion. Weights come from the skin under the cloth; a plate follows one bone, and the domes of the shoulder, elbow and knee follow the two bones of the joint, half way. Under the plates there is mail (`voiders`, mail hose), so an open joint shows mail and not padding. The finished file keeps the lines
 in `extras.wear`: that is why a piece can be cut again for another body, and a person made elsewhere cannot be dressed with `--on`.
 
 ## What is not good yet
 
-- **Clothes do not move by themselves.** The cloth simulation runs once, to make the folds. In motion the clothes follow the bones: a long skirt or a cape stretches with the legs and
-  does not swing. In a high kick the inside of a skirt is seen, and the inside of the plates in extreme poses.
-- **Plates** each follow one bone. On bent knees and raised arms they open gaps and may cross each other or the surcoat.
+- **Only capes and long skirts swing.** They have their own bones (`cape_c_e`: 4 columns of 4; `skirt_c_e`: 8 columns of 3, for a hem below the middle of the thigh), and `StudioLife` writes the
+  swing into each movement ([motion.md](../studio/motion.md)). The cloth between two columns is skinned, not simulated: a shoe or a knee can still show through in a fast run or a kick. Sleeves and short skirts follow the body.
+  In a movement that was not made by `StudioLife`, the cape and the skirt hang from the chest and the pelvis and stay still.
+- **Plates** still stand off the arm on raised arms, and may cross each other or the surcoat in extreme poses; what shows between them is mail.
 - **Tailoring**: no lapels, no pockets, no real opening for a zip; a suit is a plain jacket over a shirt. Buttons, lacing, stitches, embroidery and emblems are painted (colour and relief), not modelled.
 - The **poncho** is still a very wide shirt, and small tears may show in a surcoat worn between mail and plates.
 - **Shoes** are the three pairs of the MakeHuman pack, dyed; a boot is a shoe with a leather leg. There are no sandals, high heels or bare toes in shoes.

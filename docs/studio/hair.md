@@ -10,6 +10,8 @@ groom is therefore far from real time.** What is still missing is at the end.
 
 ## Rule 1 (owner)
 
+(A game that only draws triangles gets another version of the same hair, made on export: `--triangles`, [fivem-ped.md](fivem-ped.md#hair).)
+
 **Every visible hair is a curve, and triangles are only a hidden filling.** The contour, fringe, loose hairs, eyebrows and lashes
 are curves from the asset to the pixel, at every distance and quality level: no cards, shells, tubes or strips. Under them there
 may be an inner mass of triangles, close to the scalp and in the core of the style, shaded with the same fiber model and the

@@ -119,6 +119,7 @@ static void mvl_bake(SiModel *m, const MvRig *r, const MvClip *k, const char *na
             if (tr[i]) { const SiQ l = si_qnorm(si_qmul(si_qinv(si_mrot(&P)), si_qmul(p->D[i], si_mrot(&G[i])))); q[0] = (float)l.x; q[1] = (float)l.y; q[2] = (float)l.z; q[3] = (float)l.w; SiTrack *w = &c.tr[tr[i] - 1]; w->tm[f] = tm; if (f) { const float *o = w->val + 4 * (f - 1); if (o[0] * q[0] + o[1] * q[1] + o[2] * q[2] + o[3] * q[3] < 0) for (int z = 0; z < 4; z++) q[z] = -q[z]; } memcpy(w->val + 4 * f, q, 16);
                 if (i == H) { const SiM iv = si_minv(P); si_put3(t, si_mp(&iv, si_v(p->hip.x - p->go[0], p->hip.y + r->gy, p->hip.z - p->go[1]))); SiTrack *y = &c.tr[tp]; y->tm[f] = tm; memcpy(y->val + 3 * f, t, 12); } }
             N[i] = si_mm(P, si_trs(t, q, b->s)); } }
+    swg_clip(m, G, r, k, &c);
     for (int i = 0; i < c.n; i++) { SiTrack *t = &c.tr[i]; const int w = t->path == 1 ? 4 : 3; float d = 0; for (int f = 1; f < n; f++) for (int z = 0; z < w; z++) d = fmaxf(d, fabsf(t->val[w * f + z] - t->val[z])); if (d < 1e-4f) { t->n = 2; t->tm[1] = t->tm[n - 1]; memcpy(t->val + w, t->val, (size_t)w * 4); } }
     for (int i = 0; i < m->nc; i++) if (!strcmp(m->C[i].name, c.name)) { si_clipfree(&m->C[i]); m->C[i] = m->C[--m->nc]; i--; } m->C = realloc(m->C, (size_t)(m->nc + 1) * sizeof c); if (!m->C) die("out of memory"); m->C[m->nc++] = c; free(G); free(N); free(tr);
 }
