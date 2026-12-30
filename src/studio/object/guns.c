@@ -1,4 +1,4 @@
-/* ---------- studio/object/guns.c: armas de fogo por codigo: pistola, revolver, rifle, escopeta, metralhadora ----------
+/* ---------- studio/object/guns.c: armas de fogo, barra e raquete por codigo ----------
  * O mesmo sistema de src/studio/object/arms.c: o meio do punho na origem, o cano em +Y, o topo em -Z, o punho desce para +Z. A mao da frente segura por
  * baixo em z -0.052 (studio/motion/human.c). Formas genericas: nenhuma marca nem modelo que exista. Metros. */
 #define GN(sec, mat, ...) AR(sec, mat, 0, 0, AR_Q0, O, __VA_ARGS__)
@@ -50,5 +50,16 @@ static void gn_machinegun(SiModel *m, const ObLook *k) {
     for (int e = -1; e < 2; e += 2) { const ArS s[] = {{0, 0, .0042, .0042}, {.215, 0, .0042, .0042}, {.220, 0, .0090, .0110}, {.232, 0, .0090, .0110}}; ar_put(m, k, s, 4, ARM_OVAL, ARM_GUNMETAL, 0, 0, si_qmul(si_qaxis(si_v(0, 0, 1), GEO_PI + e * .035), AR_Q0), si_v(e * .017, .560, -.048)); }      /* bipe dobrado */
     { ArS s[15]; for (int i = 0; i < 15; i++) { const double t = GEO_PI * i / 14; s[i] = (ArS){.150 - .055 * cos(t), -.104 - .034 * pow(sin(t), .6), .0040, .0065}; } ar_put(m, k, s, 15, ARM_OVAL, ARM_POLYMER, 3, 0, AR_Q0, O); }      /* alca */
     GN(ARM_BOX, ARM_POLYMER, {-.330, -.046, .0600, .0180}, {-.325, -.046, .0620, .0200}, {-.26, -.050, .0500, .0205}, {-.17, -.060, .0320, .0200}, {-.080, -.064, .0290, .0195}, {-.074, -.064, .0260, .0170}); GN(ARM_BOX, ARM_RUBBER, {-.342, -.046, .0590, .0180}, {-.338, -.046, .0620, .0202}, {-.329, -.046, .0620, .0202}, {-.328, -.046, .0560, .0170});
+}
+/* ---- barra de musculacao e raquete: o mesmo sistema. A barra corre em +Y e a mao direita segura na origem; mid: onde fica o meio dela ---- */
+static void gn_barbell(SiModel *m, const ObLook *k, double mid) {
+    const SiV O = {0, mid, 0}; for (int e = -1; e < 2; e += 2) { const SiQ q = e > 0 ? AR_Q0 : si_qaxis(si_v(0, 0, 1), GEO_PI);
+        AR(ARM_OVAL, ARM_STEEL, 0, 0, q, O, {0, 0, .0140, .0140}, {.655, 0, .0140, .0140}); AR(ARM_OVAL, ARM_STEEL, 0, 0, q, O, {.655, 0, .0300, .0300}, {.675, 0, .0300, .0300}, {.675, 0, .0250, .0250}, {.985, 0, .0250, .0250}, {.990, 0, .0225, .0225});
+        AR(ARM_OVAL, ARM_RUBBER, 0, 0, q, O, {.680, 0, .2150, .2150}, {.684, 0, .2250, .2250}, {.726, 0, .2250, .2250}, {.730, 0, .2150, .2150}, {.730, 0, .1700, .1700}, {.724, 0, .1600, .1600}, {.724, 0, .0600, .0600}, {.730, 0, .0550, .0550}); AR(ARM_OVAL, ARM_RUBBER, 0, 0, q, O, {.734, 0, .1600, .1600}, {.737, 0, .1680, .1680}, {.764, 0, .1680, .1680}, {.767, 0, .1600, .1600}); AR(ARM_OVAL, ARM_IRON, 0, 0, q, O, {.770, 0, .0360, .0360}, {.800, 0, .0360, .0360}); }
+}
+static void gn_racket(SiModel *m, const ObLook *k) {
+    const SiV O = {0, 0, 0}; AR(ARM_OVAL, ARM_LEATHER, 1, 0, AR_Q0, O, {-.095, 0, .0195, .0175}, {-.085, 0, .0175, .0155}, {.09, 0, .0165, .0148}, {.110, 0, .0150, .0135}); for (int e = -1; e < 2; e += 2) { ArS s[7]; for (int i = 0; i < 7; i++) { const double t = i / 6.0; s[i] = (ArS){.105 + .135 * t, e * (.004 + .064 * t * t), .0065, .0095}; } ar_put(m, k, s, 7, ARM_OVAL, ARM_GUNMETAL, 3, 0, AR_Q0, O); }
+    { ArS s[33]; for (int i = 0; i < 33; i++) { const double t = -GEO_PI / 2 + 2 * GEO_PI * i / 32; s[i] = (ArS){.385 + .172 * sin(t), .132 * cos(t), .0060, .0105}; } ar_put(m, k, s, 33, ARM_OVAL, ARM_GUNMETAL, 3, 0, AR_Q0, O); }
+    for (int i = -7; i < 8; i++) { const double z = i * .0165, h = .170 * sqrt(si_max(0, 1 - pow(z / .131, 2))); if (h < .02) continue; const ArS s[] = {{.385 - h, z, .0008, .0008}, {.385 + h, z, .0008, .0008}}; ar_put(m, k, s, 2, ARM_OVAL, ARM_CORD, 0, 0, AR_Q0, O); } for (int i = -9; i < 10; i++) { const double y = i * .0175, h = .130 * sqrt(si_max(0, 1 - pow(y / .171, 2))); if (h < .02) continue; const ArS s[] = {{-h, 0, .0008, .0008}, {h, 0, .0008, .0008}}; ar_put(m, k, s, 2, ARM_OVAL, ARM_CORD, 0, 0, AR_X90, si_v(.0012, .385 + y, 0)); }
 }
 #undef GN
