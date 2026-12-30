@@ -40,7 +40,7 @@ static void mv_side(char *p) { const size_t l = strlen(p); if (l > 1 && (p[l - 1
 static int mv_goes(int c) { return c == MV_HIP ? 1 : c == MV_HIP + 2 ? 2 : c == MV_FOOT || c == MV_FOOT + 3 ? 1 : c == MV_FOOT + 2 || c == MV_FOOT + 5 ? 2 : c == MV_GROUND || c == MV_GROUND + 2 ? 1 : c == MV_GROUND + 1 || c == MV_GROUND + 3 ? 2 : c == MV_HIP + 1 || c == MV_FOOT + 1 || c == MV_FOOT + 4 ? 3 : 0; }
 static double mv_endv(const MvMove *m, int c, double v) {
     if (c >= MV_GO) return m->nk[c] ? m->k[c][m->nk[c] - 1].v : v; const int g = mv_goes(c); if (g && m->nk[MV_GO + g - 1]) v += m->k[MV_GO + g - 1][m->nk[MV_GO + g - 1] - 1].v;
-    if (((c >= MV_PELVIS && c < MV_CHEST) || c == MV_HEAD || c == MV_TURN || c == MV_TURN + 3) && m->nk[c]) v += 360 * floor((m->k[c][m->nk[c] - 1].v - v) / 360 + 0.5); return v;
+    if (((c >= MV_PELVIS && c < MV_CHEST) || c == MV_HEAD || c == MV_TURN || c == MV_TURN + 3 || c == MV_KICK + 1 || c == MV_KICK + 4) && m->nk[c]) v += 360 * floor((m->k[c][m->nk[c] - 1].v - v) / 360 + 0.5); return v;
 }
 static int mv_read(MvBook *b, const MvRig *r, const char *txt, size_t len, int own) {      /* soma um arquivo ao livro; nome repetido vale o ultimo */
     SiJ j; int ok = si_jopen(&j, txt, len); if (!ok) { const int line = 1 + (int)({ int n = 0; for (const char *p = j.txt; p < j.p; p++) n += *p == '\n'; n; }); si_jclose(&j); return si_fail("the format is in docs/studio/motion.md", "the moves are not valid JSON (near line %d)", line); }

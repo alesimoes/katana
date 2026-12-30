@@ -42,9 +42,6 @@ static double mv_angle(SiQ q) { return 2 * acos(si_clamp(fabs(q.w), 0, 1)); }
 static SiV mv_orth(SiV v, SiV d) { return si_unit(si_sub(v, si_mul(d, si_dot(v, d)))); }
 /* giro que leva o par (direcao, lado) de descanso ao par novo */
 static SiQ mv_align(SiV d0, SiV s0, SiV d, SiV s) { d0 = si_unit(d0); d = si_unit(d); s0 = mv_orth(s0, d0); s = mv_orth(s, d); return si_qnorm(si_qmul(si_qcols(d, s, si_cross(d, s)), si_qinv(si_qcols(d0, s0, si_cross(d0, s0))))); }
-/* lado de um osso b do par que dobra no plano (d, pole): gira junto com ele. Projetar pole no osso dava o mesmo ate 90 graus de d e o contrario depois, e o braco virava ao avesso
- * num quadro quando a mao chegava perto do ombro */
-static SiV mv_bendside(SiV b, SiV d, SiV pole) { return si_sub(si_mul(pole, si_dot(b, d)), si_mul(d, si_dot(b, pole))); }
 static SiV mv_dir(double yaw, double el) { yaw *= MV_DG; el *= MV_DG; return si_v(cos(el) * sin(yaw), sin(el), cos(el) * cos(yaw)); }
 
 /* nomes do VRoid (J_Bip_L_UpperArm) alem dos que o modulo de importacao ja conhece */
@@ -106,9 +103,12 @@ static void mv_fingers(const MvRig *r, MvPose *o, int s, SiQ hand, double grip, 
 static void mv_walk(const MvRig *r, const SiBone *B, MvPose *o) {
     const int h = r->map[SH_HIPS]; for (int i = 0; i < r->nb; i++) { const int p = B[i].parent; if (i == h) o->P[i] = o->hip; else if (p < 0) { o->P[i] = r->J[i]; } else { if (!o->on[i]) o->D[i] = o->D[p]; o->P[i] = si_add(o->P[p], si_qrot(o->D[p], si_sub(r->J[i], r->J[p]))); } }
 }
+/* lado de um osso b do par que dobra no plano (d, pole): gira junto com ele. Projetar pole no osso dava o mesmo ate 90 graus de d e o contrario depois, e o braco virava ao avesso
+ * num quadro quando a mao chegava perto do ombro */
+static SiV mv_bendside(SiV b, SiV d, SiV pole) { return si_sub(si_mul(pole, si_dot(b, d)), si_mul(d, si_dot(b, pole))); }
 static void mv_leg(const MvRig *r, MvPose *o, int s, SiV hipj, SiV ankle, SiV cap) {
-    const int a = r->map[s ? SH_RUL : SH_LUL], b = r->map[s ? SH_RLL : SH_LLL], c = r->map[s ? SH_RFOOT : SH_LFOOT]; const double l1 = si_len(si_sub(r->J[b], r->J[a])), l2 = si_len(si_sub(r->J[c], r->J[b])); SiV e; const SiV k = mv_ik(hipj, ankle, l1, l2, cap, o->gait ? 0.992 : 0.97, 0.18, &e); const SiV Z = {0, 0, 1};
-    o->D[a] = mv_align(si_sub(r->J[b], r->J[a]), Z, si_sub(k, hipj), cap); o->D[b] = mv_align(si_sub(r->J[c], r->J[b]), Z, si_sub(e, k), si_cross(si_cross(si_sub(ankle, hipj), cap), si_sub(e, k))); o->on[a] = o->on[b] = o->on[c] = 1;
+    const int a = r->map[s ? SH_RUL : SH_LUL], b = r->map[s ? SH_RLL : SH_LLL], c = r->map[s ? SH_RFOOT : SH_LFOOT]; const double l1 = si_len(si_sub(r->J[b], r->J[a])), l2 = si_len(si_sub(r->J[c], r->J[b])); const SiV d = si_unit(si_sub(ankle, hipj)); cap = mv_orth(cap, d); SiV e; const SiV k = mv_ik(hipj, ankle, l1, l2, cap, o->gait ? 0.992 : 0.97, 0.18, &e); const SiV Z = {0, 0, 1};
+    o->D[a] = mv_align(si_sub(r->J[b], r->J[a]), Z, si_sub(k, hipj), mv_bendside(si_unit(si_sub(k, hipj)), d, cap)); o->D[b] = mv_align(si_sub(r->J[c], r->J[b]), Z, si_sub(e, k), mv_bendside(si_unit(si_sub(e, k)), d, cap)); o->on[a] = o->on[b] = o->on[c] = 1;
 }
 /* arma na mao principal: posicao do cabo e base (y: para a ponta, z: para o corte) no mundo */
 typedef struct { SiV p; SiQ q; } MvAt;
@@ -172,13 +172,13 @@ static void mv_solve(const MvRig *r, const SiBone *B, const double *c, const MvH
     SiV give = {0, 0, 0}; const int both = h && !h->str && h->hands == 2 && c[MV_ARMED] > 0.5 && c[MV_TWO] > 0.5; for (int round = 0; round < (both ? 6 : 1); round++) { double off = 0;      /* se a outra mao nao alcanca o cabo, a arma vem para ela */
     for (int e = 0; e < 2; e++) {
         const int s = e ? !main_ : main_, sj = q[s ? SH_RUA : SH_LUA], hb = q[s ? SH_RHAND : SH_LHAND]; const double *p = c + MV_HAND + 3 * s, *u = c + MV_REACH + 3 * s, *gr = c + MV_GROUND + 2 * s; const SiV sh = si_add(o->P[top], si_qrot(chest, si_sub(r->J[sj], r->J[top])));
-        SiV t = si_add(sh, si_qrot(chest, si_v(p[0] * A, p[1] * A, p[2] * A))); t = si_mix(t, si_add(neck, si_v(u[0] * A, u[1] * A, u[2] * A)), si_clamp(c[MV_FREE + s], 0, 1)); if (!e) t = si_add(t, give); const double fl = si_clamp(c[MV_FLOOR + s], 0, 1); const SiV gp = si_v(gr[0] * L, (0.085 + c[MV_HIGH + s]) * L, gr[1] * L + r->J[H].z); t = si_mix(t, gp, fl); if (o->low && fl < 0.01) t.y = si_max(t.y, 0.032 * r->H / 1.75);
+        SiV t = si_add(sh, si_qrot(chest, si_v(p[0] * A, p[1] * A, p[2] * A))); t = si_mix(t, si_add(neck, si_v(u[0] * A, u[1] * A, u[2] * A)), si_clamp(c[MV_FREE + s], 0, 1)); if (!e) t = si_add(t, give); const double fl = si_clamp(c[MV_FLOOR + s], 0, 1); const SiV gp = si_v(gr[0] * L, (0.085 + c[MV_HIGH + s]) * L, gr[1] * L + r->J[H].z); const int bar = fl > 0 && c[MV_HIGH + s] > 0.05 && c[MV_GRIP + s] > 0.55; const SiV bc = si_v(gr[0] * L, c[MV_HIGH + s] * L, gr[1] * L + r->J[H].z), t0 = t; t = si_mix(t, gp, fl); if (o->low && fl < 0.01) t.y = si_max(t.y, 0.032 * r->H / 1.75);
         SiV f, eb, d, th; const int arm = h && c[MV_ARMED] > 0.001; MvAt w = {{0, 0, 0}, {0, 0, 0, 1}}; double wt = 0; SiV wd = {0, 0, 0}, wp = {0, 0, 0};
-        double flat = 0, ws = 0, thick = arm && !e ? h->thick : 0, slope = 0; if (thick > 0) slope = h->level || h->str == 2 ? -1 / tan(h->tilt * MV_DG) : tan(h->tilt * MV_DG); if (e && arm && (h->hands == 2 || h->str)) {      /* a outra mao: no cabo ou na corda */
+        const SiV ba = si_qrot(si_qaxis(si_v(0, 1, 0), (s ? -1 : 1) * c[MV_PALM + s] * MV_DG), si_v(s ? 1 : -1, 0, 0));      /* barra fixa no mundo (guidao, degrau, barra de porta): palma por cima dela, polegar para dentro */ double flat = 0, ws = 0, thick = arm && !e ? h->thick : 0, slope = 0; if (thick > 0) slope = h->level || h->str == 2 ? -1 / tan(h->tilt * MV_DG) : tan(h->tilt * MV_DG); if (e && arm && (h->hands == 2 || h->str)) {      /* a outra mao: no cabo ou na corda */
             w = mv_weapon_at(r, o, h); ws = h->str ? si_clamp(c[MV_STRING], 0, 1) : 0; const double wh = h->hands == 2 ? si_clamp(c[MV_TWO], 0, 1) * (1 - ws) : 0; wt = ws + wh; wp = si_add(w.p, si_qrot(w.q, si_v(0, h->second, h->str == 2 ? 0.01 : h->level && h->second > 0.05 ? -0.052 : 0))); wd = si_qrot(w.q, si_v(0, 1, 0));
             const double pc = 0.125 * A * 2 * 0.72; const SiV sp = si_add(w.p, si_qrot(w.q, si_mix(h->n0, h->n1, si_clamp(c[MV_DRAW], 0, 1)))), pull = si_qrot(w.q, h->str == 1 ? si_v(0, 0, -1) : si_v(0, -0.8, -0.6)); if (wt > 0) t = si_mix(t, si_mix(si_add(wp, si_mul(si_unit(si_sub(sh, wp)), pc)), si_add(sp, si_mul(pull, pc * 1.15)), ws / wt), wt);
         }
-        const double fix = wt > 0 && ws < wt ? (wt - ws) / wt * wt : 0; for (int it = 0; it < (fix > 0 ? 5 : 1); it++) {      /* a segunda mao: vira, mede onde a palma ficou e volta, ate o cabo cair nela */
+        const double fix = wt > 0 && ws < wt ? (wt - ws) / wt * wt : 0; for (int it = 0; it < (fix > 0 || bar ? 5 : 1); it++) {      /* a segunda mao: vira, mede onde a palma ficou e volta, ate o cabo cair nela */
         mv_arm(r, o, s, chest, sh, t, c[MV_ELBOW + s], &f, &eb); d = f; th = mv_thumb(s, f, eb, c[MV_PALM + s]);
         if (!e && arm) { SiV hd2, th2; mv_wield(h, f, eb, mv_dir(c[MV_BLADE], c[MV_BLADE + 1]), &hd2, &th2); const SiQ a = mv_align(r->hd[s], r->th[s], d, th), b = mv_align(r->hd[s], r->th[s], hd2, th2), m = mv_slerp(a, b, si_clamp(c[MV_ARMED], 0, 1)); d = si_qrot(m, r->hd[s]); th = si_qrot(m, r->th[s]); }
         if (wt > 0) {
@@ -186,11 +186,13 @@ static void mv_solve(const MvRig *r, const SiBone *B, const double *c, const MvH
             SiQ b = mv_align(r->hd[s], r->th[s], hd2, th2); if (ws > 0) { const SiQ g = h->str == 1 ? mv_align(r->hd[s], r->th[s], si_qrot(w.q, si_v(0, 0, 1)), wd) : mv_align(r->hd[s], r->th[s], si_qrot(w.q, si_v(0, 0.8, 0.6)), si_qrot(w.q, si_v(s ? 1 : -1, 0, 0))); b = ws >= wt ? g : mv_slerp(b, g, ws / wt); }
             const SiQ m = mv_slerp(mv_align(r->hd[s], r->th[s], d, th), b, wt); d = si_qrot(m, r->hd[s]); th = si_qrot(m, r->th[s]); }
         if ((o->ov & 1) && fix > 0) { const SiQ g = si_qmul(chest, o->hq[s]); d = si_qrot(g, r->hd[s]); th = si_qrot(g, r->th[s]); }
+        if (bar) { const SiV b0 = mv_orth(f, ba); const SiQ m = mv_slerp(mv_align(r->hd[s], r->th[s], d, th), mv_align(r->hd[s], r->th[s], b0, ba), fl); d = si_qrot(m, r->hd[s]); th = si_qrot(m, r->th[s]); if (o->ov & 1) { const SiQ g = si_qmul(chest, o->hq[s]); d = si_qrot(g, r->hd[s]); th = si_qrot(g, r->th[s]); } if (it == 4) break; t = si_mix(t0, si_sub(bc, si_qrot(mv_align(r->hd[s], r->th[s], d, th), mv_palm(r, s, 0.016))), fl); continue; }
         if (fix <= 0 || it == 4) break; { const SiQ g = mv_align(r->hd[s], r->th[s], d, th); t = si_add(t, si_mul(si_sub(si_sub(wp, si_qrot(g, mv_palm(r, s, h->thick2))), o->P[hb]), it ? 0.9 * fix : fix)); } }
         if (fix > 0.5) { thick = h->thick2; slope = h->bar || h->level || h->str == 2 ? 0 : tan(h->tilt * MV_DG); }
         if (o->low && fl < 0.01 && !arm && wt <= 0) {      /* mao solta que chega ao chao deita nele, palma para baixo */
             const double w2 = si_clamp((0.13 - o->P[hb].y) / 0.08, 0, 1); flat = w2; if (w2 > 0) { SiV out = si_v(f.x, 0, f.z); if (si_len(out) < 0.05) out = si_v(s ? -1 : 1, 0, 0.3); out = si_unit(out); const SiV tg = si_mul(si_cross(out, si_v(0, -1, 0)), s ? 1 : -1); const SiQ m = mv_slerp(mv_align(r->hd[s], r->th[s], d, th), mv_align(r->hd[s], r->th[s], out, tg), w2); d = si_qrot(m, r->hd[s]); th = si_qrot(m, r->th[s]); } }
-        if (fl > 0) { SiV out = si_v(gp.x - base.x, 0, gp.z - base.z); if (si_len(out) < 0.02) out = si_v(0, 0, 1); const double y = c[MV_PALM + s] * MV_DG; out = si_qrot(si_qaxis(si_v(0, 1, 0), (s ? -1 : 1) * y), si_unit(out)); const SiV tg = si_mul(si_cross(out, si_v(0, -1, 0)), s ? 1 : -1); const SiQ a = mv_align(r->hd[s], r->th[s], d, th), b = mv_align(r->hd[s], r->th[s], out, tg), m = mv_slerp(a, b, fl); d = si_qrot(m, r->hd[s]); th = si_qrot(m, r->th[s]); }
+        if (bar) { thick = 0.016; slope = 0; }
+        if (fl > 0 && !bar) { SiV out = si_v(gp.x - base.x, 0, gp.z - base.z); if (si_len(out) < 0.02) out = si_v(0, 0, 1); const double y = c[MV_PALM + s] * MV_DG; out = si_qrot(si_qaxis(si_v(0, 1, 0), (s ? -1 : 1) * y), si_unit(out)); const SiV tg = si_mul(si_cross(out, si_v(0, -1, 0)), s ? 1 : -1); const SiQ a = mv_align(r->hd[s], r->th[s], d, th), b = mv_align(r->hd[s], r->th[s], out, tg), m = mv_slerp(a, b, fl); d = si_qrot(m, r->hd[s]); th = si_qrot(m, r->th[s]); }
         if (o->low && fl < 0.5) {      /* dedos e polegar por cima do chao */
             const double y = o->P[hb].y - 0.014, dl = 2.05 * r->knuck[s], dn = -si_clamp(y / dl, -0.2, 1), tn = -si_clamp(y / (0.8 * r->knuck[s]), -0.2, 1); if (d.y < dn) { SiV q = si_v(d.x, 0, d.z); if (si_len(q) < 0.05) q = si_v(f.x, 0, f.z); if (si_len(q) < 0.05) q = si_v(s ? -1 : 1, 0, 0); q = si_add(si_mul(si_unit(q), sqrt(1 - dn * dn)), si_v(0, dn, 0)); const SiQ m = si_qarc(d, q); d = si_qrot(m, d); th = si_qrot(m, th); }
             if (th.y < tn) { const SiV x = si_cross(d, th); const double R = hypot(th.y, x.y); if (R > 1e-3) { const double f0 = atan2(x.y, th.y), w3 = acos(si_clamp(tn / R, -1, 1)); double a = f0 - w3, b = f0 + w3; a -= 2 * SI_PI * floor(a / (2 * SI_PI) + 0.5); b -= 2 * SI_PI * floor(b / (2 * SI_PI) + 0.5); th = si_qrot(si_qaxis(d, fabs(a) < fabs(b) ? a : b), th); } } }
