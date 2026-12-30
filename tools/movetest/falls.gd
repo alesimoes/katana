@@ -43,6 +43,10 @@ func _initialize() -> void:
 	var p: Node = main.player
 	var l: Node = p.life
 	var home: Vector3 = p.global_position
+	for n in root.find_children("*", "CharacterBody3D", true, false):      # os figurantes nascem em lugar sorteado: um deles no caminho encurtava a rolagem de um lado so
+		if n != p:
+			n.queue_free()
+	var went_left := 0.0
 	for run in [false, true]:
 		for side in [[KEY_A, "roll_left", -1.0], [KEY_D, "roll_right", 1.0]]:
 			p.global_position = home
@@ -62,6 +66,10 @@ func _initialize() -> void:
 			await wait(60)
 			var went: float = (p.global_position - at).dot(right) * float(side[2])
 			check("Alt + %s, %s" % ["A" if side[2] < 0.0 else "D", "running" if run else "standing"], clip, side[1], "%.2f m to that side" % went)
+			if side[2] < 0.0:
+				went_left = went
+			else:
+				check("both sides, %s" % ("running" if run else "standing"), "same" if absf(went - went_left) < 0.1 else "different", "same", "%.2f and %.2f m" % [went_left, went])
 	for blow in [[Vector3(0, 0, 1), "knockdown", "knockdown", "from the front"], [Vector3(0, 0, -1), "knockdown", "fall_front", "from behind"], [Vector3(-1, 0, 0), "knockdown", "fall_left", "from the right"], [Vector3(1, 0, 0), "knockdown", "fall_right", "from the left"]]:
 		p.global_position = home
 		await rest()
