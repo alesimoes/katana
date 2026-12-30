@@ -102,8 +102,7 @@ static void hp_islands(const HbObj *o, char *kp) {
     bd_free(r); bd_free(c);
 }
 static BdGlb *hp_person(HwAsk *q, uint32_t seed, long max, int texture, int guides, const WrList *wear, const char *saved, char *note, size_t ncap) {
-    HuMan *h = BD_NEW(HuMan, 1); h->q = q; h->rng = seed * 2654435761u + 17; h->wear = seed * 2246822519u + 29; for (int i = 0; i < 8; i++) { hw_rnd(&h->rng); hw_rnd(&h->wear); }
-    hu_who(h); hu_body(h); hu_face(h); bd_tick("body"); HuBone *B = BD_NEW(HuBone, HU_NB); int nb = hu_rig(h, B); const int nv = h->base->n; int *J; double *W; hu_weights(h, B, nb, &J, &W); nb = wg_bones(B, nb, wear); double hip = 0, ankle = 0; for (int i = 0; i < nb; i++) { if (!strcmp(B[i].name, "thigh_L")) hip = B[i].a.y; if (!strcmp(B[i].name, "foot_L")) ankle = B[i].a.y; }
+    HuMan *h = BD_NEW(HuMan, 1); hu_make(h, q, seed); bd_tick("body"); HuBone *B = BD_NEW(HuBone, HU_NB); int nb = hu_rig(h, B); const int nv = h->base->n; int *J; double *W; hu_weights(h, B, nb, &J, &W); nb = wg_bones(B, nb, wear); double hip = 0, ankle = 0; for (int i = 0; i < nb; i++) { if (!strcmp(B[i].name, "thigh_L")) hip = B[i].a.y; if (!strcmp(B[i].name, "foot_L")) ankle = B[i].a.y; }
 
     /* pecas: olhos, dentes, roupa, guias */
     HpPiece *P = BD_NEW(HpPiece, 10); int np = 0; const int dress = !hw_is(q, "outfit", "none") || h->age < 18; snprintf(P[np].dir, 24, "eyes"); snprintf(P[np++].id, 40, "high-poly"); snprintf(P[np].dir, 24, "teeth"); snprintf(P[np++].id, 40, "teeth_base"); HcOutfit fit; memset(&fit, 0, sizeof fit); const int cov = wr_cover(wear); const WrPart *shoe_ = NULL; for (int i = 0; i < wear->n; i++) for (int k = 0; k < wear->v[i].n; k++) if (!strcmp(wear->v[i].p[k].type, "shoe")) shoe_ = &wear->v[i].p[k];
