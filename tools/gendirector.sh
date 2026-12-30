@@ -12,6 +12,7 @@ trap 'rm -f "$T"' EXIT
     printf '{"%s",\n' "$f"; base64 -w 120 "data/director/$f" | sed 's/.*/"&"/'; echo '},'
   done
   printf '{"rules.json",\n'; base64 -w 120 data/motion/rules.json | sed 's/.*/"&"/'; echo '},'      # as regras de movimento e luta, as mesmas em todo motor
+  printf '{"godot/scripts/sway.gd",\n'; base64 -w 120 data/motion/godot/sway.gd | sed 's/.*/"&"/'; echo '},'      # o pano que balanca, tambem para quem nao tem os movimentos
   echo "{0,0}};"
 } > "$T" || exit 1
 mv "$T" "$OUT"

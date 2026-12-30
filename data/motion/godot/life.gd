@@ -9,6 +9,7 @@ signal did(what: String)                     # attack, block, dodge, shoot, stun
 
 const Touch := preload("res://scripts/life_touch.gd")
 const Shot := preload("res://scripts/life_shot.gd")
+const Sway := preload("res://scripts/sway.gd")
 static var R: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://data/rules.json"))      # as regras, iguais em todo motor
 
 static var everyone: Array[Node] = []
@@ -143,6 +144,7 @@ func _dress(model: Node3D) -> void:
 	for n in arms:
 		_forge(arms[n])
 	_wear()
+	Sway.attach(model, body)      # por ultimo: capa, saia e cabelo seguem o corpo ja ajustado
 
 
 static func _place(a: Array) -> Transform3D:

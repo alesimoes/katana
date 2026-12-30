@@ -3,6 +3,7 @@ extends CharacterBody3D
 
 static var RULES: Dictionary = JSON.parse_string(FileAccess.get_file_as_string("res://data/rules.json"))      # as regras, iguais em todo motor
 static var STEP: float = RULES.move.step
+const Sway := preload("res://scripts/sway.gd")      # capa, saia e cabelo que balancam
 
 var id := ""
 var info := {}
@@ -39,6 +40,8 @@ func build(key: String, data: Dictionary, show_model: bool, look := "", body := 
 		if not life.setup(self, look, model):
 			life.queue_free()
 			life = null
+	if model and life == null:
+		Sway.attach(model, self)
 
 
 func _show(key: String, data: Dictionary) -> void:
