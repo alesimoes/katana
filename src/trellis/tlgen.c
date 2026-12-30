@@ -491,7 +491,7 @@ static int tlg_deccheck(const char *prefix) {
         double t0 = sdt_now();
         if (!tls_decode(&SD, z, co, n, res0, -1, NULL, &sh[k]) || sh[k].C != 7) { fprintf(stderr, "trellis: o decodificador de forma falhou\n"); return 1; }
         ts[k] = sdt_now() - t0; fxd_wdrop();
-        if (!k) { on = g_tsc.n_gpu > 0; tsc_report(); }
+        if (!k) on = tsc_report() > 0;
         if (zt) {
             if (!tlg_weights(p, sizeof p, "tex_dec_next_dc_f16c32_fp16", 0)) return 1;
             FxDit TD; if (!fxd_open(&TD, p)) return 1;
@@ -501,7 +501,7 @@ static int tlg_deccheck(const char *prefix) {
             if (!k) tsc_report();
         }
         printf("  %s: forma %.1f s (%d voxels na grade %d), material %.1f s\n", k ? "CPU" : "placa", ts[k], sh[k].n, sh[k].res, tt[k]);
-        if (!k && !on) { printf("  a placa nao entrou (sem CUDA, desligada, ou nada coube): nada a comparar\n"); g_tsc.off = 0; return 1; }
+        if (!k && !on) { printf("  a placa nao entrou (sem CUDA nem Vulkan, desligada, ou nada coube): nada a comparar\n"); g_tsc.off = 0; return 1; }
     }
     g_tsc.off = 0;
     double ds = tlg_dec_diff("forma", &sh[0], &sh[1]), dt = 0;

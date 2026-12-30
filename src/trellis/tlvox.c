@@ -36,9 +36,9 @@ static void tlv_gather_job(void *cx, int i0, int i1) {
         }
     }
 }
-static int tsc_conv(const SdgFile *g, const char *base, float *Y, const float *X, int n, const int *nb, int ci, int silu, const char *tail);      /* tlshape_cu.c: a mesma conta na placa */
+static int tsc_conv(const SdgFile *g, const char *base, float *Y, const float *X, int n, const int *nb, int ci, int silu, const char *tail);      /* tlshape_vk.c: a mesma conta na placa (CUDA ou Vulkan) */
 /* Y[n][saida] = convolucao de X[n][ci] com <base>.weight e <base>.bias; devolve a largura da saida, 0 se falhou. Y nao pode ser X.
- * Na placa quando ha uma e cabe (tlshape_cu.c); senao aqui, na CPU */
+ * Na placa quando ha uma e cabe (tlshape_vk.c); senao aqui, na CPU */
 static int tlv_conv(const SdgFile *g, const char *base, float *Y, const float *X, int n, const int *nb, int ci) {
     { const int r = tsc_conv(g, base, Y, X, n, nb, ci, 0, NULL); if (r) return r; }
     const SdgInfo *w = tl_t(g, "%s.weight", base);

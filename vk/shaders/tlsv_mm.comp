@@ -1,0 +1,102 @@
+#version 450
+// Decodificadores do TRELLIS na GPU (src/trellis/tlshape_vk.c): Y[r][c] = vies[c] + soma_k A[r][k] W[c][k], W em F16 como esta no GGUF ([saida][K]).
+// NBM = 1: A[r][k] = X[viz[r][k / ci]][k % ci], zero quando o vizinho nao existe (a convolucao 3x3x3, sem juntar os vizinhos na memoria);
+// NBM = 0: A = X, com ci = K (os produtos do MLP). SiLU opcional na entrada. Ladrilho de 64 linhas x 64 saidas, 256 fios.
+// COOP = 1: matriz cooperativa 16x16x16 fp16 x fp16 -> fp32 (subgrupos de 32; saida multipla de 64, linhas de Y ate multiplo de 64).
+// COOP = 0: tudo em F32, sem extensao nenhuma, para qualquer placa.
+#extension GL_EXT_control_flow_attributes : require
+#if COOP
+#extension GL_KHR_cooperative_matrix : require
+#extension GL_KHR_memory_scope_semantics : require
+#extension GL_KHR_shader_subgroup_basic : require
+#extension GL_EXT_shader_explicit_arithmetic_types_float16 : require
+#endif
+layout(local_size_x = 256) in;
+layout(constant_id = 0) const uint NBM = 1;
+layout(std430, binding = 0) readonly buffer BX { vec4 x[]; };
+layout(std430, binding = 1) readonly buffer BN { int nb[]; };
+layout(std430, binding = 2) readonly buffer BW { uint w[]; };
+layout(std430, binding = 3) readonly buffer BB { float bias[]; };        // COOP: 16 copias da linha de vieses, uma embaixo da outra
+layout(std430, binding = 4) writeonly buffer BY { float y[]; };
+layout(push_constant) uniform P { uint n, K, cout_, ci, silu, r0; } pc;   // r0: primeira linha deste despacho
+
+vec4 load_a(uint r, uint k) {       // A[r][k .. k + 3], k multiplo de 4
+    if (r >= pc.n || k >= pc.K) return vec4(0.0);
+    uint p = r, c = k;
+    if (NBM != 0u) {
+        const uint cell = k / pc.ci;
+        const int v = nb[r * 27u + cell];
+        if (v < 0) return vec4(0.0);
+        p = uint(v); c = k - cell * pc.ci;
+    }
+    vec4 v = x[p * (pc.ci >> 2) + (c >> 2)];
+    if (pc.silu != 0u) v = v / (1.0 + exp(-v));
+    return v;
+}
+#if COOP
+#define T 16
+#define ST 72
+shared float16_t sa[64 * ST];      // [linha][k]
+shared float16_t sb[64 * ST];      // [k][saida]
+void main() {
+    const uint id = gl_LocalInvocationID.x, wr = (gl_SubgroupID & 3u) * 16u, wc = (gl_SubgroupID >> 2) * 32u;      // cada subgrupo: 16 linhas x 32 saidas
+    const uint p0 = pc.r0 + gl_WorkGroupID.y * 64u, c0 = gl_WorkGroupID.x * 64u;
+    coopmat<float, gl_ScopeSubgroup, T, T, gl_MatrixUseAccumulator> a0, a1;
+    coopMatLoad(a0, bias, c0 + wc, pc.cout_, gl_CooperativeMatrixLayoutRowMajor);
+    coopMatLoad(a1, bias, c0 + wc + 16u, pc.cout_, gl_CooperativeMatrixLayoutRowMajor);
+    for (uint kt = 0; kt < pc.K; kt += 64u) {
+        [[unroll]] for (uint i = 0; i < 4u; i++) {
+            const uint u = id + i * 256u, r = u >> 4, k = (u & 15u) * 4u, o = r * ST + k;
+            const vec4 v = clamp(load_a(p0 + r, kt + k), -65504.0, 65504.0);
+            sa[o] = float16_t(v.x); sa[o + 1u] = float16_t(v.y); sa[o + 2u] = float16_t(v.z); sa[o + 3u] = float16_t(v.w);
+        }
+        [[unroll]] for (uint i = 0; i < 8u; i++) {
+            const uint u = id + i * 256u, c = u >> 5, k = (u & 31u) * 2u;
+            const vec2 v = kt + k < pc.K ? unpackHalf2x16(w[(c0 + c) * (pc.K >> 1) + ((kt + k) >> 1)]) : vec2(0.0);
+            sb[k * ST + c] = float16_t(v.x); sb[(k + 1u) * ST + c] = float16_t(v.y);
+        }
+        barrier();
+        [[unroll]] for (uint k = 0; k < 64u; k += 16u) {
+            coopmat<float16_t, gl_ScopeSubgroup, T, T, gl_MatrixUseA> a;
+            coopmat<float16_t, gl_ScopeSubgroup, T, T, gl_MatrixUseB> b;
+            coopMatLoad(a, sa, wr * ST + k, ST, gl_CooperativeMatrixLayoutRowMajor);
+            coopMatLoad(b, sb, k * ST + wc, ST, gl_CooperativeMatrixLayoutRowMajor);
+            a0 = coopMatMulAdd(a, b, a0);
+            coopMatLoad(b, sb, k * ST + wc + 16u, ST, gl_CooperativeMatrixLayoutRowMajor);
+            a1 = coopMatMulAdd(a, b, a1);
+        }
+        barrier();
+    }
+    coopMatStore(a0, y, (p0 + wr) * pc.cout_ + c0 + wc, pc.cout_, gl_CooperativeMatrixLayoutRowMajor);
+    coopMatStore(a1, y, (p0 + wr) * pc.cout_ + c0 + wc + 16u, pc.cout_, gl_CooperativeMatrixLayoutRowMajor);
+}
+#else
+shared float ta[16][64];       // [k][linha]
+shared float tb[16][64];       // [k][saida]
+void main() {
+    const uint id = gl_LocalInvocationID.x, tx = id & 15u, ty = id >> 4, m = id >> 2, kq = (id & 3u) * 4u;
+    const uint p0 = pc.r0 + gl_WorkGroupID.y * 64u, c0 = gl_WorkGroupID.x * 64u;
+    const uint co = c0 + m;
+    mat4 acc = mat4(0.0);           // acc[j] = as 4 linhas da saida j
+    for (uint kt = 0; kt < pc.K; kt += 16u) {
+        const vec4 a = load_a(p0 + m, kt + kq);
+        vec4 b = vec4(0.0);
+        if (co < pc.cout_ && kt + kq < pc.K) {
+            const uint o = co * (pc.K >> 1) + ((kt + kq) >> 1);
+            b = vec4(unpackHalf2x16(w[o]), unpackHalf2x16(w[o + 1u]));
+        }
+        [[unroll]] for (uint e = 0; e < 4u; e++) { ta[kq + e][m] = a[e]; tb[kq + e][m] = b[e]; }
+        barrier();
+        [[unroll]] for (uint k = 0; k < 16u; k++) {
+            const vec4 av = vec4(ta[k][ty * 4u], ta[k][ty * 4u + 1u], ta[k][ty * 4u + 2u], ta[k][ty * 4u + 3u]);
+            const vec4 bv = vec4(tb[k][tx * 4u], tb[k][tx * 4u + 1u], tb[k][tx * 4u + 2u], tb[k][tx * 4u + 3u]);
+            [[unroll]] for (uint j = 0; j < 4u; j++) acc[j] += av * bv[j];
+        }
+        barrier();
+    }
+    for (uint i = 0; i < 4u; i++) for (uint j = 0; j < 4u; j++) {
+        const uint r = p0 + ty * 4u + i, c = c0 + tx * 4u + j;
+        if (r < pc.n && c < pc.cout_) y[r * pc.cout_ + c] = acc[j][i] + bias[c];
+    }
+}
+#endif

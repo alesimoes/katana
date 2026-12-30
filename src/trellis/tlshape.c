@@ -17,7 +17,7 @@
  * (logito > 0) do voxel, ao longo de x, y ou z, da um quadrilatero com os 4 voxels em volta dela; se um deles nao existe, nada.
  * O quadrilatero e cortado pela diagonal 0-2 se peso0 * peso2 > peso1 * peso3, senao pela 1-3 (peso = softplus).
  *
- * As convolucoes e o MLP dos blocos vao para a placa (tlshape_cu.c); o resto, e tudo quando nao ha placa, na CPU. Estado: ver docs/trellis.md. */
+ * As convolucoes e o MLP dos blocos vao para a placa (tlshape_cu.c, tlshape_vk.c); o resto, e tudo quando nao ha placa, na CPU. Estado: ver docs/trellis.md. */
 
 /* ---------- hash das coordenadas e tabela de vizinhos ---------- */
 typedef struct { uint64_t *k; int32_t *v; size_t mask; } TlsHash;
@@ -99,7 +99,7 @@ static int tls_decode(const FxDit *F, const float *z, const int *co0, int n0, in
             for (; tls_has(g, "blocks.%d.%d.conv.weight", lev, j); j++) {
                 const double t0 = sdt_now();
                 char cv[176]; snprintf(cv, sizeof cv, "blocks.%d.%d.conv", lev, j); snprintf(nm, sizeof nm, "blocks.%d.%d", lev, j);
-                if (tsc_conv(g, cv, t, x, n, nb, C, 0, nm) != C) {      /* o bloco inteiro na placa (tlshape_cu.c); senao, na CPU */
+                if (tsc_conv(g, cv, t, x, n, nb, C, 0, nm) != C) {      /* o bloco inteiro na placa (tsc_conv, tlshape_vk.c); senao, na CPU */
                     if (tlv_conv(g, cv, t, x, n, nb, C) != C) goto done;
                     snprintf(nm, sizeof nm, "blocks.%d.%d.norm", lev, j); if (!tls_norm(g, nm, t, n, C, 0)) goto done;
                     if (!tl_lin(F, u, t, n, C, 1, "blocks.%d.%d.mlp.0", lev, j)) goto done;

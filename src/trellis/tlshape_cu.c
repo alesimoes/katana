@@ -10,9 +10,9 @@
  * a tabela de vizinhos, a reparticao dos filhos e os produtos pequenos (from_latent, to_subdiv, output_layer) seguem na CPU.
  *
  * Memoria: se X e a tabela nao cabem na VRAM, os vizinhos sao juntados na CPU e col sobe em blocos (o produto continua na placa);
- * o bloco de linhas encolhe ate 128 antes de desistir. So entao a chamada devolve 0 e quem chamou faz a conta na CPU.
- * Fica de fora (CPU): entrada que nao e multipla de 32 canais, peso que nao e F16 nem F32, ativacao acima do alcance do F16 (o sconv
- * converte a entrada para F16 ao carregar o ladrilho). KATANA_TRELLIS_GPU=0 desliga; sem placa NVIDIA tudo roda na CPU.
+ * o bloco de linhas encolhe ate 128 antes de desistir. So entao a chamada devolve 0 e a conta passa para o Vulkan (tlshape_vk.c) e, por fim, para a CPU.
+ * Fica de fora: entrada que nao e multipla de 32 canais, peso que nao e F16 nem F32, ativacao acima do alcance do F16 (o sconv
+ * converte a entrada para F16 ao carregar o ladrilho). KATANA_TRELLIS_GPU=0 desliga; sem placa NVIDIA o caminho e o do tlshape_vk.c.
  *
  * Estado: ver docs/trellis.md. */
 
@@ -93,7 +93,7 @@ static void tsc_max_job(void *cx, int r0, int r1) {
 /* Y = convolucao de X [n][ci] pela tabela nb [n][27] com <base>.weight/.bias, na placa; silu = SiLU na entrada (silu(0) = 0, entao o
  * vizinho ausente continua zero). tail = prefixo de um bloco ConvNeXt (ou NULL): o que sai da convolucao passa ainda por
  * <tail>.norm, <tail>.mlp.0, SiLU e <tail>.mlp.2, e Y e [n][ci]. Devolve a largura de Y; 0 = nao foi feito (quem chamou usa a CPU). */
-static int tsc_conv(const SdgFile *g, const char *base, float *Y, const float *X, int n, const int *nb, int ci, int silu, const char *tail) {
+static int tsc_conv_cu(const SdgFile *g, const char *base, float *Y, const float *X, int n, const int *nb, int ci, int silu, const char *tail) {
     if (ci < 32 || ci % 32 || n < 1 || !tsc_on()) return 0;
     char nm[220]; snprintf(nm, sizeof nm, "%s.weight", base);
     const SdgInfo *w = sdg_find(g, nm);
@@ -175,10 +175,10 @@ out:
     cu_free(dW); cu_free(dB); cu_free(dX); cu_free(dNb); cu_free(dCol); cu_free(dOut); cu_free(dU); cu_free(dG); cu_free(dBn); cu_free(dW0); cu_free(dB0); cu_free(dW2); cu_free(dB2);
     free(bias); free(ng); free(nbi); free(b0); free(b2); if (hcol) vt_free(hcol);
     g_tsc.t_all += sdt_now() - t0;
-    if (!done && getenv("KATANA_TRELLIS_VERBOSE")) fprintf(stderr, "  decodificador: %s nao coube na placa (%d voxels x %d canais), segue na CPU\n", base, n, ci);
+    if (!done && getenv("KATANA_TRELLIS_VERBOSE")) fprintf(stderr, "  decodificador: %s nao coube na CUDA (%d voxels x %d canais)\n", base, n, ci);
     return done ? cy : 0;
 }
-static void tsc_report(void) {
+static void tsc_report_cu(void) {
     if (!g_tsc.n_gpu) return;
     fprintf(stderr, "trellis: decodificadores na placa: %d convolucoes em %.1f s (ida e volta das ativacoes %.1f s; %d com os vizinhos juntados na CPU), %.1f TFLOP/s\n",
             g_tsc.n_gpu, g_tsc.t_all, g_tsc.t_io, g_tsc.n_host, g_tsc.t_all > 0 ? g_tsc.flop / g_tsc.t_all / 1e12 : 0.0);

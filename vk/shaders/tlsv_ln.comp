@@ -1,0 +1,17 @@
+#version 450
+// Decodificadores do TRELLIS: norma de camada no lugar, com ganho e vies, uma linha [C] por fio (C multiplo de 4).
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) buffer BX { vec4 x[]; };
+layout(std430, binding = 1) readonly buffer BG { vec4 g[]; };      // ganho [C] e depois vies [C]
+layout(push_constant) uniform P { uint n, C, r0; float eps; } pc;
+void main() {
+    const uint r = pc.r0 + gl_GlobalInvocationID.x, q = pc.C >> 2;
+    if (r >= pc.n) return;
+    vec4 s = vec4(0.0);
+    for (uint i = 0; i < q; i++) s += x[r * q + i];
+    const float m = dot(s, vec4(1.0)) / float(pc.C);
+    s = vec4(0.0);
+    for (uint i = 0; i < q; i++) { const vec4 d = x[r * q + i] - m; s += d * d; }
+    const float f = 1.0 / sqrt(dot(s, vec4(1.0)) / float(pc.C) + pc.eps);
+    for (uint i = 0; i < q; i++) x[r * q + i] = (x[r * q + i] - m) * f * g[i] + g[q + i];
+}
