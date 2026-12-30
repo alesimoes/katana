@@ -10,7 +10,7 @@ typedef struct { char name[32]; double c[MV_NC]; } MvStance;
 typedef struct {      /* o que o jogo precisa saber de um golpe */
     double t0, t1, damage, push, stun, cancel, cost; char part[12], level[8], effect[16], next[8][24]; int nnext, heavy; } MvHit;
 typedef struct {
-    char name[24], words[260], group[16], style[40], base[24], end[24], from[32], hold[24], mirror[24], say[90]; char set[12]; double dur, fly[2], event, spin, speed, lib0, lib1; int rest, loop, code, upper, nk[MV_NC], own, hasgait, keep; MvK *k[MV_NC]; MvHit h; int hit;
+    char name[24], words[260], group[16], style[40], base[24], end[24], from[32], hold[24], mirror[24], say[140]; char set[12]; double dur, fly[2], event, spin, speed, lib0, lib1; int rest, loop, code, upper, nk[MV_NC], own, hasgait, keep; MvK *k[MV_NC]; MvHit h; int hit;
     struct { double T, v, dir, duty, lift, crouch, arms, bounce, lean, sway, width, even; } g; double nock[4]; int nnock; } MvMove;
 typedef struct { MvStance P[MV_MAXP]; MvMove M[MV_MAXM]; int np, nm; } MvBook;
 
@@ -25,7 +25,7 @@ static void mv_put(MvMove *m, int c, double t, double v, int hit) {
 }
 static int mv_fields(const SiJ *j, int o, const double *base, double *c, MvMove *m, double t, int hit, const char *who) {      /* escreve em c, ou como chave de m */
     for (int q = j->v[o].kid; q >= 0; q = j->v[q].next) {
-        int at, n, add; if (!strcmp(j->v[q].k, "from")) continue; if (!mv_chan(j->v[q].k, &at, &n, &add)) return si_fail("the names are in docs/studio/motion.md, section Controls", "%s: there is no control named \"%s\"", who, j->v[q].k); double v[3] = {0}; int z = 0;
+        int at, n, add; if (!strcmp(j->v[q].k, "from") || !strcmp(j->v[q].k, "mirror")) continue; if (!mv_chan(j->v[q].k, &at, &n, &add)) return si_fail("the names are in docs/studio/motion.md, section Controls", "%s: there is no control named \"%s\"", who, j->v[q].k); double v[3] = {0}; int z = 0;
         if (j->v[q].t == 'n') v[z++] = j->v[q].n; else if (j->v[q].t == 'a') for (int e = j->v[q].kid; e >= 0 && z < 3; e = j->v[e].next) v[z++] = j->v[e].n; if (z != n) return si_fail("one number for each part of the control", "%s: \"%s\" takes %d number(s)", who, j->v[q].k, n);
         for (int i = 0; i < n; i++) { const double x = v[i] + (add ? base[at + i] : 0); if (m) mv_put(m, at + i, t, x, hit); else c[at + i] = x; }
     } return 1;
