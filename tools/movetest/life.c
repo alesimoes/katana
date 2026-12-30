@@ -49,11 +49,13 @@ static char *run_capture(const char *cmd, size_t maxb, int *rc, size_t *nout) {
 #include "studio/motion/make.c"
 #include "studio/object/shape.c"
 #include "studio/motion/human.c"
+#include "studio/motion/ground.c"
 #include "studio/motion/keys.c"
 #include "studio/motion/frames.c"
 #include "studio/motion/arms.c"
 #include "studio/motion/sheet.c"
 #include "studio/motion/swing.c"
+#include "studio/motion/check.c"
 #include "studio/motion/life.c"
 #include "studio/director/all.c"
 static const StMaker WORLD = {NULL, "city|house", "", "", 0, NULL, NULL}, LIFE = {mvl_make, MVL_KIND, MVL_HELP, MVL_SAMPLE, 0, "life", mvl_main};
@@ -89,4 +91,40 @@ static int sheet_main(int c, char **v) {
     static MvLife L; static SiModel m, w; MvLife *l = &L; l->who = (MvWho){1, 30, 1, 0, "calm", 0, 0, 0, 0, 0, 0, 0, 0, 0}; if (!si_load(v[0], &m) || !mv_rig(&l->r, &m) || !mvl_data(l, "")) { fprintf(stderr, "%s\n", g_si_err); return 1; } mv_who(&l->who); if (c > 3) mvl_arms(l, v[3]);
     const MvMove *k = mv_move(&l->b, v[1]); if (!k) return 1; MvArm *a = c > 3 && l->na ? l->arm[0] : NULL; MvProp pr = {&w, a, 0, 0, 0}; int np = 0; if (a) { const char *p = mvl_weapon(a->name, a); np = p && si_load(p, &w); } MvClip g; mvl_clip(l, &m, k, a, &g); SiPic s = mv_strip(&m, &l->r, &g, &pr, np, 12, 0.72, 90, 0); return !si_png(v[2], s.px, s.w, s.h, 3);
 }
-int main(int c, char **v) { if (c > 2 && !strcmp(v[1], "arms")) return arms_main(c - 2, v + 2); if (c > 2 && !strcmp(v[1], "floor")) return floor_main(c - 2, v + 2); if (c > 4 && !strcmp(v[1], "sheet")) return sheet_main(c - 2, v + 2); if (c > 2 && !strcmp(v[1], "gait")) return gait_main(c - 2, v + 2); return c > 1 && !strcmp(v[1], "project") ? dr_main_cmd(c - 2, v + 2) : c > 1 && !strcmp(v[1], "life") ? mvl_main(c - 2, v + 2) : 2; }
+/* movetest where pessoa.glb movimento [n]: onde cada mao esta, nos numeros de handL e handR (do ombro, no tronco), e as medidas do braco; para escrever uma chave que continue de onde a mao ja esta */
+static int where_main(int c, char **v) {
+    static MvLife L; static SiModel m; MvLife *l = &L; l->who = (MvWho){1, 30, 1, 0, "calm", 0, 0, 0, 0, 0, 0, 0, 0, 0}; if (!si_load(v[0], &m) || !mv_rig(&l->r, &m) || !mvl_data(l, "")) return 1; mv_who(&l->who); const MvMove *k = mv_move(&l->b, v[1]); if (!k) return 1; const MvRig *r = &l->r; const int n = c > 2 ? atoi(v[2]) : 12, top = r->spine[r->ns - 1];
+    MvClip g; mvl_clip(l, &m, k, k->hold[0] ? mva_find(&l->arms, k->hold) : NULL, &g); for (int i = 0; i <= n; i++) { const int f = (int)((double)i / n * (g.n - 1) + 0.5); const MvPose *p = &g.f[f]; printf("%5.2f s", g.dur * f / (g.n - 1)); for (int s = 0; s < 2; s++) { const SiV h = si_mul(si_qrot(si_qinv(p->D[top]), si_sub(p->P[r->map[s ? SH_RHAND : SH_LHAND]], p->P[r->map[s ? SH_RUA : SH_LUA]])), 1 / r->A); const int a = r->map[s ? SH_RUA : SH_LUA]; double x[MVQ_N]; mv_armuse(si_qnorm(si_qmul(si_qinv(p->D[top]), p->D[a])), si_unit(si_sub(r->J[r->map[s ? SH_RLA : SH_LLA]], r->J[a])), s ? -1 : 1, x); printf("   hand%c [%5.2f,%5.2f,%5.2f] back+ %3.0f cross %3.0f twist %3.0f", s ? 'R' : 'L', h.x, h.y, h.z, x[0], x[1], x[2]); } printf("\n"); } return 0;
+}
+/* movetest look pessoa.glb folha.png movimentos...: a mesma folha de `katana studio life --sheet`, de quantos se pedir, com a arma de cada um */
+static int look_main(int c, char **v) {
+    static MvLife L; static SiModel m; MvLife *l = &L; l->who = (MvWho){1, 30, 1, 0, "calm", 0, 0, 0, 0, 0, 0, 0, 0, 0}; if (c < 3 || !si_load(v[0], &m) || !mv_rig(&l->r, &m) || !mvl_data(l, "")) return 1; mv_who(&l->who);
+    for (int i = 2; i < c; i++) { const MvMove *k = mv_move(&l->b, v[i]); if (!k) { fprintf(stderr, "no movement %s\n", v[i]); continue; } MvArm *a = k->hold[0] ? mva_find(&l->arms, k->hold) : NULL; MvClip g; mvl_clip(l, &m, k, a, &g); mvl_draw(l, &m, k, &g, a); mv_clipfree(&g); }
+    return !l->pic.px || !si_png(v[1], l->pic.px, l->pic.w, l->pic.h, 3);
+}
+/* movetest board pessoa.glb folha.png quadros tamanho andar jab ...: varios movimentos na mesma folha, um embaixo do outro; "-hands" aproxima as maos */
+static const char *raw_weapon(const char *name) {      /* a forma da arma sem o acabamento: basta para olhar a mao */
+    static char f[300]; const char *t = getenv("TMPDIR"); snprintf(f, sizeof f, "%s/raw_%s.glb", t ? t : ".", name); struct stat st; if (!stat(f, &st)) return f; ObLook k; memset(&k, 0, sizeof k); k.seed = 1; k.tape = 1; for (int i = 0; i < AR_N; i++) if (!strcmp(AR_KINDS[i].name, name)) return ob_shape(AR_KINDS[i].kind, &k, f) ? f : NULL; return NULL;
+}
+/* movetest hands pessoa.glb folha.png movimento@segundo ...: de perto, a mao principal e a outra, por quatro lados */
+static int hands_main(int c, char **v) {
+    static MvLife L; static SiModel m; MvLife *l = &L; l->who = (MvWho){1, 30, 1, 0, "calm", 0, 0, 0, 0, 0, 0, 0, 0, 0}; if (c < 3 || !si_load(v[0], &m) || !mv_rig(&l->r, &m) || !mvl_data(l, "")) { fprintf(stderr, "%s\n", g_si_err); return 1; } mv_who(&l->who); const int S = 210; SiPic all = si_pic(8 * S, (c - 2) * S);
+    for (int i = 2; i < c; i++) { char nm[60]; snprintf(nm, sizeof nm, "%s", v[i]); char *at = strchr(nm, '@'); const double t = at ? atof(at + 1) : 0; if (at) *at = 0; const MvMove *k = mv_move(&l->b, nm); if (!k) { fprintf(stderr, "no movement %s\n", nm); continue; } MvArm *a = k->hold[0] ? mva_find(&l->arms, k->hold) : NULL; static SiModel w; const char *p = a ? raw_weapon(a->name) : NULL; const int np = p && si_load(p, &w); MvClip g; mvl_clip(l, &m, k, a, &g);
+        const MvPose *f = &g.f[(int)si_clamp(t / g.dur * (g.n - 1), 0, g.n - 1)]; SiModel j; memset(&j, 0, sizeof j); SiTx tx = {0}; mv_join(&j, &tx, &m); if (np) mv_join(&j, &tx, &w); j.has_n = 1; SiV *q = xalloc((size_t)j.nv, sizeof *q), *n = xalloc((size_t)j.nv, sizeof *n); mv_shown(&m, &l->r, f, q, n); if (np) { const MvAt o = mv_weapon_at(&l->r, f, &a->h); for (int e = 0; e < w.nv; e++) { q[m.nv + e] = si_add(o.p, si_qrot(o.q, si_f3(w.V[e].p))); n[m.nv + e] = si_qrot(o.q, si_f3(w.V[e].n)); } }
+        for (int s = 0; s < 2; s++) { const int main_ = a ? a->h.hand : 1, h = s ? !main_ : main_; const int hb = l->r.map[h ? SH_RHAND : SH_LHAND]; const SiV ce = si_add(f->P[hb], si_qrot(f->D[hb], si_mul(l->r.hd[h], 0.07))); static const double Y[] = {90, 0, -90, 20}, X[] = {5, 5, 5, 75}; for (int e = 0; e < 4; e++) si_view1(&all, (s * 4 + e) * S, (i - 2) * S, S, S, &j, &tx, q, n, Y[e], X[e], ce, 0.30); }
+        free(j.V); free(j.T); free(j.M); free(q); free(n); si_txfree(&tx); mv_clipfree(&g); if (np) si_free(&w); }
+    return !si_png(v[1], all.px, all.w, all.h, 3);
+}
+static int board_main(int c, char **v) {
+    static MvLife L; static SiModel m; MvLife *l = &L; l->who = (MvWho){1, 30, 1, 0, "calm", 0, 0, 0, 0, 0, 0, 0, 0, 0}; if (c < 5 || !si_load(v[0], &m) || !mv_rig(&l->r, &m) || !mvl_data(l, "")) { fprintf(stderr, "%s\n", g_si_err); return 1; } mv_who(&l->who); SiPic all = {0};
+    for (int i = 4; i < c; i++) { const MvMove *k = mv_move(&l->b, v[i]); if (!k) { fprintf(stderr, "no movement %s\n", v[i]); continue; } MvArm *a = k->hold[0] ? mva_find(&l->arms, k->hold) : NULL; static SiModel w; int np = 0; if (a) { const char *p = raw_weapon(a->name); np = p && si_load(p, &w); if (!np) fprintf(stderr, "no model of %s: %s\n", a->name, g_si_err); } MvProp pr = {&w, a, 0, 0, 0}; MvClip g; mvl_clip(l, &m, k, a, &g);
+        SiPic s = mv_strip(&m, &l->r, &g, &pr, np, atoi(v[2]), atof(v[3]), 90, 25); all.px = realloc(all.px, (size_t)s.w * 3 * (size_t)(all.h + s.h)); memcpy(all.px + (size_t)s.w * 3 * all.h, s.px, (size_t)s.w * 3 * s.h); all.w = s.w; all.h += s.h; free(s.px); mv_clipfree(&g); if (np) si_free(&w); }
+    return !all.h || !si_png(v[1], all.px, all.w, all.h, 3);
+}
+/* movetest check pessoa.glb: a conferencia de `katana studio life check`, so em texto */
+static int check_main(int c, char **v) {
+    static MvLife L; static SiModel m; MvLife *l = &L; l->who = (MvWho){1, 30, 1, 0, "calm", 0, 0, 0, 0, 0, 0, 0, 0, 0}; if (!si_load(v[0], &m) || !mv_rig(&l->r, &m) || !mvl_data(l, "")) return 1; mv_who(&l->who); int n = 0, bad = 0;
+    for (int i = 0; i < l->b.nm; i++) { const MvMove *k = &l->b.M[i]; MvArm *w = k->hold[0] ? mva_find(&l->arms, k->hold) : NULL; if (w && !strcmp(w->kind, "shield")) w = mva_find(&l->arms, w->with); MvClip g; mvl_clip(l, &m, k, w, &g); const MvCheck o = mvc_run(&l->b, &l->r, &m, k, w, &g); char s[300]; n++; if (mvc_bad(&o, k, &g, s, sizeof s)) { bad++; printf("FAIL %-16s %s\n", k->name, s); } mv_clipfree(&g); }
+    printf("check: %d of %d movements need a look\n", bad, n); return bad != 0;
+}
+int main(int c, char **v) { if (c > 2 && !strcmp(v[1], "check")) return check_main(c - 2, v + 2); if (c > 3 && !strcmp(v[1], "where")) return where_main(c - 2, v + 2); if (c > 4 && !strcmp(v[1], "look")) return look_main(c - 2, v + 2); if (c > 4 && !strcmp(v[1], "hands")) return hands_main(c - 2, v + 2); if (c > 6 && !strcmp(v[1], "board")) return board_main(c - 2, v + 2); if (c > 2 && !strcmp(v[1], "floor")) return floor_main(c - 2, v + 2); if (c > 2 && !strcmp(v[1], "arms")) return arms_main(c - 2, v + 2); if (c > 4 && !strcmp(v[1], "sheet")) return sheet_main(c - 2, v + 2); if (c > 2 && !strcmp(v[1], "gait")) return gait_main(c - 2, v + 2); return c > 1 && !strcmp(v[1], "project") ? dr_main_cmd(c - 2, v + 2) : c > 1 && !strcmp(v[1], "life") ? mvl_main(c - 2, v + 2) : 2; }
