@@ -129,6 +129,7 @@ To use a person in another Godot game: `katana studio life game`, then a `Charac
 ```
 
 - `keys`: `[seconds, {control: value}, "hit"]`. Controls: `hip` (from the standing hip), `pelvis`, `chest`, `head` (yaw, pitch, roll in degrees), `foot`, `turn`, `knee`, `air` (1 = the leg obeys `kick`), `kick` (yaw, elevation, extension), `ankle`, `hand` (from the shoulder), `free` (1 = the hand obeys `reach`), `reach` (from the base of the neck), `floor` and `ground` (hand on the ground), `elbow`, `palm`, `grip`, `blade` (yaw, elevation), `armed`, `two`, `draw`, `string`, `go`, `limp` (1 = loose arms), `high` (height in metres of a fixed bar or rung held by that hand), `rise` (the body goes up in the world). Those with a side end in `L` or `R`. `+` adds to the base pose. What is not named stays.
+- `side`: degrees that turn the whole movement (90 = to the left): the side rolls are the front roll with `side`.
 - `base` is a pose of `poses`; without `end` the movement goes back to it.
 - Other fields of a movement: `loop`, `keep` (the end does not go back), `fly` (both feet in the air, from and to), `event` (the moment of the touch or of the shot), `rest` (settles on the floor), `mirror` (the same for the other side), `set` (group that waits to be asked), `speed`.
 - `hit`: `at` (window in seconds), `part` (`handL`, `handR`, `footL`, `footR`, `weapon`), `level` (`high`, `mid`, `low`), `cancel` (from when the next one may start), `next`.
@@ -197,5 +198,7 @@ A `.glb` with animations and one of the four skeleton names can be installed as 
 - `sh tools/tooltest/studio_motion.sh ./katana`: the tool and the commands, and the game when Godot is there.
 - `sh tools/movetest/build.sh <out>`: the same commands in a small program that compiles in seconds.
 - `movetest gait person.glb [walk run ..]` prints the angles of knee, thigh and foot over the cycle beside human ones; `movetest sheet person.glb walk out.png [weapon]` draws 12 frames from the side and the front.
+- `movetest arms person.glb` lists every movement whose elbow, shoulder or arm speed goes past what a person does; `movetest floor` the ones that go through the floor; `movetest check` the full check in text (hands on the handle, jumps, seams). `movetest where person.glb move [n]` prints where each hand is, in the numbers of `handL` and `handR`.
+- `movetest look person.glb out.png moves...` draws any movements, eight frames each, from the side and three quarters, with the weapon in the hand. Look at it after changing a movement: the numbers do not see a bent knee in someone who only stands.
 - `tools/movetest/walk.gd`: presses the keys in a built game and measures the bones in the world: time on the floor of each foot, sliding and pace; with a folder and a screen it takes pictures.
 - `tools/movetest/fight.gd`: the rules of the fight in an empty arena (86 checks with an adult that has every weapon). `tools/movetest/hands.gd`: every key of the player, pressed one by one.
