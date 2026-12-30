@@ -2,7 +2,7 @@
  * Nao confia no que o gravador sabe: parte so do arquivo, segue cada ponteiro com limite e refaz as contas. Serve para arquivos daqui e de fora.
  * Tambem devolve a malha com texturas num .glb, para olhar o que o jogo vai ler. */
 typedef struct { float (*p)[3], (*n)[3], (*uv)[2]; uint32_t *ix; uint32_t nv, ni; int wheel; char tex[64], over[64], sh[40]; } FiMesh;
-typedef struct { FiMesh *m; int nm, cm; float wh[10][3]; int nwh; long tris[4], verts; int geos, shaders, bones, childs, polys; double mass; char need[256][64]; int nneed; float lo[3], hi[3]; int inside, skel, lights; float rl[32][3], rh[32][3]; } FiGot;      /* inside: peca de interior, a colisao fica fora dela; rl, rh: caixa do piso de cada sala */
+typedef struct { FiMesh *m; int nm, cm; float wh[10][3]; int nwh; long tris[4], verts; int geos, shaders, bones, childs, polys; double mass; char need[256][64]; int nneed; float lo[3], hi[3]; int inside, skel, lights, tag[128]; float rl[32][3], rh[32][3]; } FiGot;      /* inside: peca de interior, a colisao fica fora dela; rl, rh: caixa do piso de cada sala */
 static void fi_drop(FiGot *g) { for (int i = 0; i < g->nm; i++) { free(g->m[i].p); free(g->m[i].n); free(g->m[i].uv); free(g->m[i].ix); } free(g->m); memset(g, 0, sizeof *g); }
 static float fi_f(const uint8_t *p) { return sg_f(p); }
 static int fi_shader(FrIn *r, const uint8_t *s, char *tex, char *over, char *name, FiGot *g, const char *what, FvSay *say) {

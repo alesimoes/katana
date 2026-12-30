@@ -1,6 +1,6 @@
 # Studio: people, clothes and armour for FiveM
 
-**State on 2026-12-28: `--kind ped` and `--kind clothes` write the whole resource in C (`bones.c`, `skin.c`, `ymt.c`, `ped.c` in `src/studio/fivem/`), with no external program, and read it back.
+**State on 2026-12-28: `--kind ped` and `--kind clothes` write the whole resource in C (`bones.c`, `skin.c`, `ymt.c`, `yed.c`, `ped.c` in `src/studio/fivem/`), with no external program, and read it back.
 No file made here has been loaded in the game: there is no GTA V on this machine. The list of what only the game can confirm is long, and is below.**
 
 ```
@@ -17,17 +17,32 @@ katana studio fivem check <resource folder | .ydd | .yft | .ymt>      katana stu
 
 Input: a `.glb` with skin and bones, standing, Y up, in metres, looking to any side. Joint names understood: ours (`thigh_L`, `upper_arm_L`), UE, VRM, Mixamo and the ones of the game (`SKEL_...`).
 Joints the game does not have (twist, hair, skirt) give their weight to the nearest ancestor that has a place. The cape and skirt bones of a person made here are different: the game plays its own
-animations and would leave those bones still, so the cape goes with the chest and the skirt is shared between the pelvis, the thighs and the calves. **They do not swing in the game**; the export says so.
+animations and would leave those bones still. In a whole person they become springs (below); in clothes the cape goes with the chest and the skirt is shared between the pelvis, the thighs and the calves, and **they do not swing**; the export says so.
 
 | File | Contents |
 |---|---|
 | `stream/N.ydd` | one model per component: the names of materials and meshes say which (`hair`, `jeans`, `shoes`, `tee`...), the bones say the rest; skin is cut into head and arms/torso. The head carries the skeleton |
-| `stream/N.yft` | the 98-bone skeleton of a common person, with the proportions of the model. No physical body |
+| `stream/N.yft` | the 98-bone skeleton of a common person, with the proportions of the model, plus the bones that swing. No physical body |
 | `stream/N.ytd` | textures: color up to 2048, relief and shine up to 1024; when the file would pass 16 MB of video memory, the heaviest are halved, relief and shine first and the face last |
+| `stream/N.yed` | springs of the cape, skirt and long hair; only when there are any |
 | `stream/N.ymt` | which components and textures exist |
 | `peds.meta`, `client.lua`, `fxmanifest.lua` | `/N` turns the player into the person, `/N_npc` puts one in front |
 
 The person keeps its own body: nothing is stretched. The animations of the game have the hip about 1.00 m above the ground, so the whole person is resized to it (by up to 25%, and the command says how much); beyond that it only warns.
+
+### Cape, skirt and long hair (`stream/N.yed`)
+
+The game has an expression dictionary per person, a small program that runs after the animation; one of its instructions ties a bone to a spring. `yed.c` adds up to 30 bones to the skeleton (128 in all): `cape_c_e` 4 x 3 from the chest, `skirt_c` 8 around the
+legs, `hair_c_e` 5 x 2 from the head when the hair passes the chin, and writes a spring for each: stiffness, damping, limits of the turn on each axis, weight. `peds.meta` names the file.
+
+- A spring has no collision and no wind. What keeps the cloth out of the body is the limit of the turn: 3 degrees inwards (1 from the second bone of a chain on), 40 to 65 outwards. So the skirt also keeps part of its weights on the legs, or a raised knee would come through.
+- If the game ignores the springs, the person looks as before: cape with the chest, skirt with the legs, hair with the head.
+- The file takes the place of the game's own expression set for this person (`ExpressionSetName` is `null`). That one drives the face and the muscle helpers, which our people do not use.
+- The check opens the file again: sizes, signature, limits, and that every spring has its bone in the `.yft`.
+- **Not confirmed**: nobody ran it in the game. The layout comes from public readers; the units of stiffness and damping are not public and were taken as 1/s2 and 1/s. If the cloth is too loose or stiff in the game, the table is `FY_KIND` in `yed.c`.
+
+Clothes of the freemode person use the skeleton of the game, which cannot get bones. There the only real way is the cloth of the game (`.yld`), a simulated mesh with its own collision and pins. **katana does not write it yet**: public readers
+describe the file, but it is a whole mesh with edges, pins and collision that must agree with the drawable, a wrong one closes the game, and there is no file here to compare with. A person of its own (`--kind ped`) is the way to have a cape that swings. No script native moves a single bone of a person, so a client script cannot do it either.
 
 ### Hair
 
@@ -84,7 +99,8 @@ rest position against its inverse, skeleton in the head and the same number of b
 4. Registers and values of the shaders `ped`, `ped_alpha` and `ped_default_cutout`: names, order and vertex layout come from public tables, registers from the rule of the other shaders.
 5. Meaning of the flags left at zero in the `.ymt`, and the values of `peds.meta` (those of an ordinary passer-by).
 6. The turn of props (head and wrists) and the grip of `--hold`.
-7. No facial animation is promised: eyes and jaw move with their bones if the model has them; the other face bones exist but hold no point. No cloth simulation, no first-person model.
+7. No facial animation is promised: eyes and jaw move with their bones if the model has them; the other face bones exist but hold no point. No first-person model.
+9. The springs of the `.yed`: that they run, their units and their limits.
 8. The hair uses `ped_default_cutout` (strips) and `ped` (inner mass): there is no hair shader in our public tables, so the shine of the strands is that of a common surface. The distances of the lighter copies are ours.
 
 ## Tried on
@@ -93,10 +109,11 @@ The test (`tools/tooltest/fivem.sh`) makes a person of boxes and reads the resul
 
 Two finished characters also went through (2026-12-28). One of ours became a person of 5 components, 33,850 triangles and 98 bones (52 tied to its own joints); it was resized by 1.157, and its textures were reduced on their own from 19.3 to 14.3 MB (15 MB as a file, under the 16 MB the server advises). A character with Unreal joint names became a person too.
 Top, leggings and shoes of the first became clothes for both bodies: size x 1.093, shoulders x 1.339. Opened back and looked at, the person is whole; the clothes keep their shape, but the top is visibly widened at the shoulders, which is only right if the estimated body is.
+A woman with a long dress, a cape and long hair (2026-12-30) became a person of 128 bones, 30 of them with springs. With every spring at its inner limit, the ends of the cape stay 13 cm from the axis of the legs and trunk (18 at rest), those of the skirt 12 (13 at rest) and those of the hair 11 (12 at rest).
 None of this was seen in the game.
 
 ## Sources
 
 Facts only; no code was copied and nothing was kept: bone order, numbers and `peds.meta` values, [gta-v-data-dumps](https://github.com/DurtyFree/gta-v-data-dumps); bone lengths and axes, [qbx-editor](https://github.com/Qbox-project/qbx-editor) (GPL);
-shader parameters and vertex layouts, [fivefury](https://github.com/Hancapo/fivefury); file naming and `.ymt` contents, [durty-cloth-tool](https://github.com/DurtyFree/durty-cloth-tool) and
+shader parameters, vertex layouts and the `.yed`, [fivefury](https://github.com/Hancapo/fivefury); the spring values of the `.yed`, [CodeWalker](https://github.com/dexyfex/CodeWalker) and openrage; file naming and `.ymt` contents, [durty-cloth-tool](https://github.com/DurtyFree/durty-cloth-tool) and
 [star-clthn](https://github.com/Eministar/star-clthn); collections, [Cfx.re documentation](https://docs.fivem.net/docs/).

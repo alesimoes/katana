@@ -2,7 +2,9 @@
  * Le a malha na pose em que o arquivo a mostra, acha qual osso do jogo cada junta e (fk_role), vira o corpo para +Y com a bacia na origem e,
  * para roupa, leva cada ponto do nosso corpo para o do jogo: um movimento por osso (lugar, direcao e tamanho dele), misturado pelos pesos. */
 typedef struct { float w[4]; int j[4]; } SkW;      /* j: no do .glb; w somam 1; tudo zero = malha sem pele */
-typedef struct { FvSrc g; SkW **w; FvModel m; int *role; int skinned, native; FkPose pose; float ground; } SkSrc;      /* role: osso do jogo de cada no; native: o arquivo ja usa os ossos do jogo */
+enum { FY_MAX = 30 };      /* ossos a mais, os que balancam (yed.c): 98 + 30 = 128, o teto que o resto do exportador usa */
+typedef struct { char name[24]; int role, up, kind; float p[3], q[3], out[3]; FvXf w; } FyBone;      /* role: osso do jogo que o segura; up: outro destes, ou -1; p, q: comeco e fim; out: para fora do corpo; kind: 0 capa, 1 saia, 2 cabelo */
+typedef struct { FvSrc g; SkW **w; FvModel m; int *role; int skinned, native; FkPose pose; float ground; FyBone x[FY_MAX]; int nx; } SkSrc;      /* role: osso do jogo de cada no; native: o arquivo ja usa os ossos do jogo */
 static void sk_free(SkSrc *s) { for (int i = 0; s->w && i < s->g.np; i++) free(s->w[i]); free(s->w); free(s->role); fs_free(&s->g); fv_free(&s->m); memset(s, 0, sizeof *s); }
 static int sk_load(const char *path, SkSrc *S, FvSay *s) {
     memset(S, 0, sizeof *S); FvModel *m = &S->m; FvSrc *g = &S->g; if (!fv_load(path, m, s)) return 0;
@@ -49,9 +51,9 @@ static int sk_roles(SkSrc *S) {
 /* o jogo nao move os ossos de pano (cape_c_e, skirt_c_e: body/wear_swing.c): la a capa e a saia seguem o tronco e as pernas, conforme a altura do ponto.
  * Devolve quantos pontos mudaram */
 static float sk_ramp(float a, float b, float x) { x = fminf(1, fmaxf(0, (x - a) / (b - a))); return x * x * (3 - 2 * x); }
-static long sk_cloth(SkSrc *S) {
+static long sk_cloth(SkSrc *S, int skirt) {      /* skirt: so a saia; a capa fica nos ossos dela */
     const FvModel *m = &S->m; const FkPose *o = &S->pose; static const char *const N[] = {"SKEL_Pelvis", "SKEL_L_Thigh", "SKEL_R_Thigh", "SKEL_L_Calf", "SKEL_R_Calf", "SKEL_Spine3"}; int nd[6]; uint8_t *kind = calloc((size_t)m->nn + 1, 1); if (!kind) abort(); int any = 0; long n = 0;
-    for (int i = 0; i < m->nn; i++) any |= kind[i] = !strncmp(m->n[i].name, "skirt_", 6) ? 1 : !strncmp(m->n[i].name, "cape_", 5) ? 2 : 0; for (int k = 0; k < 6; k++) { nd[k] = -1; for (int i = 0; i < m->nn && nd[k] < 0; i++) if (!kind[i] && S->role[i] == fk_gta(N[k])) nd[k] = i; if (nd[k] < 0) any = 0; } if (!any) { free(kind); return 0; }
+    for (int i = 0; i < m->nn; i++) any |= kind[i] = !strncmp(m->n[i].name, "skirt_", 6) ? 1 : !skirt && !strncmp(m->n[i].name, "cape_", 5) ? 2 : 0; for (int k = 0; k < 6; k++) { nd[k] = -1; for (int i = 0; i < m->nn && nd[k] < 0; i++) if (!kind[i] && S->role[i] == fk_gta(N[k])) nd[k] = i; if (nd[k] < 0) any = 0; } if (!any) { free(kind); return 0; }
     const float *hl = o->p[fk_gta(N[1])], *hr = o->p[fk_gta(N[2])]; const float hip = hl[2], kn = o->p[fk_gta(N[3])][2], top = o->p[fk_gta(N[5])][2], mid = (hl[0] + hr[0]) / 2, sg = hl[0] > hr[0] ? 1.f : -1.f;
     for (int i = 0; i < S->g.np; i++) for (uint32_t v = 0; v < S->g.p[i].nv; v++) {
         SkW *w = &S->w[i][v]; float c[2] = {0}, a[6] = {0}, bw[10]; int bj[10], nb = 0; for (int k = 0; k < 4; k++) if (w->w[k] > 0) { const int q = kind[w->j[k]]; if (q) c[q - 1] += w->w[k]; else { bj[nb] = w->j[k]; bw[nb++] = w->w[k]; } } if (c[0] + c[1] <= 0) continue; n++;
@@ -72,6 +74,7 @@ static int sk_stand(SkSrc *S, const char *what, FvSay *s) {
     double a = atan2(l[1], l[0]); const double q = floor(a / 1.5707963267948966 + .5) * 1.5707963267948966; if (fabs(a - q) < .17) a = q; a = 3.141592653589793 - a; const float ca = (float)cos(a), sa = (float)sin(a); float lo = 1e9f;
 #define TURN(V_) do { const float x_ = (V_)[0], y_ = (V_)[1]; (V_)[0] = ca * x_ - sa * y_; (V_)[1] = sa * x_ + ca * y_; } while (0)
     for (int i = 0; i < FK_N; i++) if (o->has[i]) { for (int k = 0; k < 3; k++) o->p[i][k] -= c[k]; TURN(o->p[i]); }
+    for (int i = 0; i < S->nx; i++) { FyBone *x = &S->x[i]; for (int k = 0; k < 3; k++) { x->p[k] -= c[k]; x->q[k] -= c[k]; } TURN(x->p); TURN(x->q); TURN(x->out); }
     for (int i = 0; i < S->g.np; i++) for (uint32_t v = 0; v < S->g.p[i].nv; v++) { FvVx *x = &S->g.p[i].v[v]; for (int k = 0; k < 3; k++) x->p[k] -= c[k]; TURN(x->p); TURN(x->n); TURN(x->t); lo = fminf(lo, x->p[2]); }
     S->ground = lo; for (int r = 0; r < 2; r++) { const int f = fk_side("SKEL_%c_Foot", r); if (o->has[f + 1] && o->p[f + 1][1] < o->p[f][1]) { fv_say(s, 2, "%s: the toes point backwards: left and right are swapped in the names", what); return 0; } }
 #undef TURN
@@ -95,9 +98,9 @@ static void sk_fit(SkSrc *S, const FkPose *to, FvSay *s) {
 }
 /* os 4 ossos de um ponto como o arquivo guarda: pesos e depois lugares na lista, somando 255. O mais forte fica no terceiro lugar */
 static int sk_pack(const SkSrc *S, int p, uint32_t v, const int *at, int one, uint8_t *o) {
-    float b[FK_N] = {0}; const SkW *w = &S->w[p][v]; if (one >= 0) b[one] = 1; else for (int c = 0; c < 4; c++) if (w->w[c] > 0) { int r = S->role[w->j[c]]; while (at && at[r] < 0) r = FK_GTA[r].up; b[r] += w->w[c]; }
-    static const int SL[4] = {2, 1, 0, 3}; int left = 255, top = 0, ix[4], q[4]; memset(o, 0, 8); for (int c = 0; c < 4; c++) { int m = 0; for (int i = 1; i < FK_N; i++) if (b[i] > b[m]) m = i; ix[c] = m; q[c] = b[m] > 0 ? (int)(b[m] * 255 + .5f) : 0; if (!c) top = m; b[m] = 0; } if (!q[0]) q[0] = 255;
-    int sum = 0; for (int c = 0; c < 4; c++) sum += q[c]; for (int c = 1; c < 4; c++) { q[c] = q[c] * 255 / sum; left -= q[c]; } q[0] = left; for (int c = 0; c < 4; c++) { o[SL[c]] = (uint8_t)q[c]; o[4 + SL[c]] = (uint8_t)(q[c] ? at ? at[ix[c]] : ix[c] : 0); } return top;
+    const int nb = FK_N + S->nx; float b[FK_N + FY_MAX] = {0}; const SkW *w = &S->w[p][v]; if (one >= 0) b[one] = 1; else for (int c = 0; c < 4; c++) if (w->w[c] > 0) { int r = S->role[w->j[c]]; while (at && at[r] < 0) r = FK_GTA[r].up; b[r] += w->w[c]; }
+    static const int SL[4] = {2, 1, 0, 3}; int left = 255, top = 0, ix[4], q[4]; memset(o, 0, 8); for (int c = 0; c < 4; c++) { int m = 0; for (int i = 1; i < nb; i++) if (b[i] > b[m]) m = i; ix[c] = m; q[c] = b[m] > 0 ? (int)(b[m] * 255 + .5f) : 0; if (!c) top = m; b[m] = 0; } if (!q[0]) q[0] = 255;
+    int sum = 0; for (int c = 0; c < 4; c++) sum += q[c]; for (int c = 1; c < 4; c++) { q[c] = q[c] * 255 / sum; left -= q[c]; } q[0] = left; for (int c = 0; c < 4; c++) { o[SL[c]] = (uint8_t)q[c]; o[4 + SL[c]] = (uint8_t)(q[c] ? at ? at[ix[c]] : ix[c] : 0); } return top < FK_N ? top : S->x[top - FK_N].role;
 }
 /* onde as juntas do corpo do jogo estao: um .json {"SKEL_L_Hand": [x, y, z]} em metros no espaco do ped, ou um .glb com os ossos dele */
 static int sk_target(const char *path, FkPose *o, FvSay *s) {
