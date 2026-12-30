@@ -23,7 +23,7 @@ export class Game {
 	constructor(data, rules, motion, ui, input, seed) {
 		speak(data.language);
 		this.data = data; this.rules = rules; this.motion = motion; this.ui = ui; this.input = input; this.dice = new Dice(seed);
-		this.story = new Story(data); this.told = () => { }; this.struck = (by, who, damage) => { if (this.ui) this.ui.struck(by, who, damage); };
+		this.story = new Story(data); this.told = () => { }; this.struck = (by, who, damage) => { if (this.ui) this.ui.struck(by, who, damage); }; this.heard = (life, what) => { if (this.ui) this.ui.did(life.body, what); };
 		this.people = []; this.shots = []; this.later = []; this.time = 0;      // o que life.js espera de uma arena
 		this.cast = {}; this.npcs = []; this.cars = new Map(); this.carAt = {}; this.foes = []; this.loot = []; this.doors = []; this.taken = {};
 		this.place = ""; this.ground = null; this.lines = []; this.afterLines = null; this.choosing = false; this.state = "menu"; this.left = 0; this.timer = -1; this.held = 0; this.prompt = null;
@@ -89,12 +89,14 @@ export class Game {
 		this.state = "play";
 		if (saved) {
 			this.story.load(saved.story || {}); this.taken = saved.taken || {}; this.chapter = saved.chapter || "";
-			const had = this.story.mission; this.story.mission = "";      // a missao em curso recomeca do primeiro objetivo
-			await this.open(this.data.places[saved.place] ? saved.place : this.data.place);
-			if (had) this.missionBegin(had);
+			const had = this.story.mission, m = this.story.byId[had], goal = (saved.story || {}).step || 0, here = !!this.data.places[saved.place]; this.story.mission = "";      // a missao em curso volta no objetivo em que estava; a que corre contra o tempo, do comeco
+			await this.open(here ? saved.place : this.data.place, here && saved.at || null);
+			if (had && goal > 0 && goal < m.steps.length && !m.seconds) { this.story.mission = had; this.story.step = goal; this.stepBegin(); }
+			else if (had) this.missionBegin(had);
 		}
 		this.hour(); extra.started(this);
 	}
+	keep() { if (this.ui && !this.testing) this.ui.save({ story: this.story.save(), taken: this.taken, place: this.place, chapter: this.chapter, at: [...this.player.pos] }); }      // grava a partida
 	canAct() { return this.state === "play" && !this.lines.length && !this.choosing && !this.busy; }
 	missionBegin(id) {
 		this.story.begin(id);
@@ -107,10 +109,10 @@ export class Game {
 	stepBegin() {
 		const s = this.story.goal();
 		if (!s) return;
-		this.left = s.count || 1;
+		this.left = s.count || 1; this.began = { place: this.place, at: [...this.player.pos] };
 		if (s.seconds) this.timer = s.seconds; else if (!this.story.current().seconds) this.timer = -1;
 		this.held = 0; this.told("step", `${this.story.step + 1} ${s.do}`);
-		this.spots = [...(s.spots || [])]; this.stepThings();
+		this.spots = [...(s.spots || [])]; this.stepThings(); this.keep();
 		if (s.do === "choose") { this.choosing = true; if (this.ui) this.ui.options(s.ask, s.options); }
 		else if (["defeat", "escape", "survive"].includes(s.do)) this.say(s.say || [], () => { });
 	}
@@ -140,7 +142,7 @@ export class Game {
 		if (!this.story.advance()) { this.stepBegin(); return; }
 		this.timer = -1;
 		this.note(say("done", m.title) + (m.gives.length ? "\n" + say("gained", m.gives.map(i => this.data.items[i].name).join(", ")) : ""));
-		if (this.ui && !this.testing) this.ui.save({ story: this.story.save(), taken: this.taken, place: this.place, chapter: this.chapter });
+		this.keep();
 		this.told("mission_done", m.id); extra.missionDone(this, m.id);
 	}
 	fail(why) {
@@ -148,20 +150,21 @@ export class Game {
 		const had = this.story.mission;
 		this.told("mission_failed", `${had}: ${why}`); this.note(say("failed", say(why)));
 		if (this.player.car) this.leaveCar();
-		return this.restart(had);
+		return this.restart(had, this.story.step);
 	}
-	async restart(id) {      // do comeco da missao, no lugar em que ela comeca
-		const p = this.player, m = this.story.byId[id] || { steps: [] };
+	async restart(id, step = 0) {      // no comeco do objetivo em que caiu; pedido no menu, ou contra o tempo, do comeco da missao
+		const p = this.player, m = this.story.byId[id] || { steps: [] }, from = this.began && step > 0 && step < m.steps.length && !m.seconds ? step : 0;
 		this.clearStep(); this.lines = []; this.choosing = false; if (this.ui) this.ui.closeTalk();
 		p.health = p.full; if (p.life) p.life.stand();
-		for (const s of m.steps) { if (s.do === "get") delete this.story.items[s.item]; if (s.do === "drive" && this.cars.has(s.vehicle)) this.carHome(this.cars.get(s.vehicle)); }      // o que foi pego nesta tentativa volta para o mundo
+		for (const s of m.steps.slice(from)) { if (s.do === "get") delete this.story.items[s.item]; if (s.do === "drive" && this.cars.has(s.vehicle)) this.carHome(this.cars.get(s.vehicle)); }      // o que foi pego nesta tentativa volta para o mundo
 		this.story.mission = ""; this.story.step = 0; this.timer = -1;
+		if (from) { await this.open(this.began.place, this.began.at); this.story.mission = id; this.story.step = from; this.stepBegin(); return; }
 		const who = m.giver && this.data.characters[m.giver];
 		await this.open(who ? who.place || this.place : m.place || this.place, who ? add(who.pos, [0.8, 0, 0.8]) : null);
 		if (id) this.missionBegin(id);
 	}
 	say(list, then) { this.lines = [...list]; this.afterLines = then; if (this.lines.length) this.line(); else then(); }
-	line() { const l = this.lines[0], c = this.data.characters[l.who === "player" ? this.data.player : l.who]; if (this.ui) this.ui.line(c ? c.name : "", l.text); }
+	line() { this.told("line", this.lines[0].who); const l = this.lines[0], c = this.data.characters[l.who === "player" ? this.data.player : l.who]; if (this.ui) this.ui.line(c ? c.name : "", l.text); }
 	nextLine() { this.lines.shift(); if (this.lines.length) this.line(); else { if (this.ui) this.ui.closeTalk(); this.afterLines(); } }
 	pick(i) {
 		const s = this.story.goal();
@@ -197,7 +200,7 @@ export class Game {
 	}
 	take(l) {
 		const it = this.data.items[l.item], p = this.player;
-		this.loot = this.loot.filter(x => x !== l);
+		this.loot = this.loot.filter(x => x !== l); this.told("taken", l.item);
 		if (it.kind === "heal") p.health = Math.min(p.full, p.health + (it.amount || 50)); else this.story.items[l.item] = (this.story.items[l.item] || 0) + 1;
 		if (!l.step) { this.taken[l.item] = true; return; }
 		this.spots = this.spots.filter(q => dist(q, l.pos) > 0.1);

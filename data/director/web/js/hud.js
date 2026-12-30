@@ -1,9 +1,11 @@
 // Tudo o que aparece sobre a imagem: objetivo, marca, falas, escolhas, avisos, vida, cartao de capitulo e menu.
 import { say } from "./words.js";
+import { Chart } from "./chart.js";
 const $ = id => document.getElementById(id);
 
 export class Hud {
-	constructor() { this.onPick = () => { }; this.onMenu = () => { }; this.tags = new Map(); }
+	constructor() { this.onPick = () => { }; this.onMenu = () => { }; this.tags = new Map(); this.small = new Chart($("small"), false); this.large = new Chart($("large"), true); }
+	map(on) { $("large").hidden = !on; }
 	text(id, t) { const e = $(id); if (e.textContent !== t) e.textContent = t; }
 	line(who, text) { $("talk").hidden = false; $("who").hidden = !who; this.text("who", who); this.text("line", text); $("options").replaceChildren(); }
 	options(ask, list) { this.line("", ask); $("options").replaceChildren(...list.map((o, i) => { const b = document.createElement("button"); b.textContent = `${i + 1}. ${o.text}`; b.onclick = () => this.onPick(i); return b; })); $("options").firstChild.focus(); }
@@ -22,6 +24,7 @@ export class Hud {
 	frame(g, place) {
 		this.text("goal", g.goalText()); this.text("clock", g.timer > 0 ? `${Math.floor(g.timer / 60)}:${String(Math.floor(g.timer) % 60).padStart(2, "0")}` : ""); this.text("money", say("money", g.story.money)); this.text("hint", g.prompt ? g.prompt.text : "");
 		$("life").style.width = `${100 * g.player.health / g.player.full}%`; if (g.player.life) $("breath").style.width = `${g.player.life.stamina}%`;
+		this.small.draw(g); if (!$("large").hidden) this.large.draw(g);
 		const t = g.canAct() ? g.target() : null, m = $("mark"); m.hidden = !t;
 		if (t) { const p = place([t.pos[0], t.pos[1] + 2, t.pos[2]], true); m.style.transform = `translate(${p[0]}px, ${p[1]}px) translate(-50%, -100%)`; this.text("mark", `${say("metres", Math.round(p[2]))}\n\u25bc`); }
 	}

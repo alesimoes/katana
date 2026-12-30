@@ -41,7 +41,7 @@ The scene passes the same checks as the other places ([world.md](world.md)): not
 
 ## In a game project
 
-`GameProject(op="new", era="medieval", title="...", language="pt")` asks nothing: it makes a realm from the name of the folder, a plain hero, an innkeeper and a first mission (tavern, drawbridge, great hall), builds the Godot game and plays it. `GameThing(type="place", kind="tavern", name="...")` adds one building; the kinds above are valid there. See [director.md](director.md).
+`GameProject(op="new", era="medieval", title="...", language="pt")` asks nothing: it makes a realm from the name of the folder, a plain hero, an innkeeper, two bandits, a sword and a first mission (tavern, smithy, drawbridge, great hall, tavern), builds the Godot game and plays it. `GameThing(type="place", kind="tavern", name="...")` adds one building; the kinds above are valid there. See [director.md](director.md).
 
 ## Look
 

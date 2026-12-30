@@ -19,7 +19,9 @@ export class Ground {
 		this.n = n;
 		this.at = new Int32Array(buffer.slice(at, at + n * 4)); at += n * 4;
 		this.y = new Float32Array(buffer.slice(at, at + n * 4)); at += n * 4;
-		this.link = new Int32Array(buffer.slice(at, at + n * 16)); at += n * 16 + json;
+		this.link = new Int32Array(buffer.slice(at, at + n * 16)); at += n * 16;
+		this.spots = {}; try { if (json) this.spots = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, at, json)).replace(/\0+$/, "")) || {}; } catch (e) { this.spots = {}; }      // nome -> ponto, os que vieram no arquivo do lugar
+		at += json;
 		this.mark = new Uint8Array(buffer.slice(at, at + n));
 		this.low = this.spawn[1];
 		this.first = new Map();      // celula -> pontos dela (andares)

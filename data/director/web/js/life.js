@@ -21,8 +21,8 @@ export class Life {
 		this.already = []; this.queued = ""; this.stamina = this.R.stamina.full; this.rest = 0; this.slow = 0; this.crouched = false;
 		this.scale = 1;            // o dano desta pessoa: 1 = o que esta nos dados
 		this.side = "";            // quem e do mesmo lado nao se acerta
-		this.foe = null; this.goal = null; this.loaded = false; this.then = ""; this.air = 0; this.clock = 0; this.brain = 0; this.plan = ""; this.lastHit = 0;
-		this.spent = []; this.strength = {}; this.shownAmmo = false; this.said = () => { };
+		this.foe = null; this.goal = null; this.loaded = false; this.then = ""; this.air = 0; this.clock = 0; this.brain = 0; this.plan = ""; this.lastHit = 0; this.firm = 0; this.struck = -9;
+		this.spent = []; this.strength = {}; this.shownAmmo = false; this.said = what => { if (this.arena.heard) this.arena.heard(this, what); };
 		this.serial = 0;           // muda a cada movimento novo: a animacao recomeca
 		arena.people.push(this);
 	}
@@ -147,8 +147,8 @@ export class Life {
 		const facing = -dot(this.ahead, from) > this.R.hit.front, effect = hit.effect || "", push = hit.push === undefined ? 1 : hit.push;
 		if (this.state === "block" && facing) {
 			const keep = (this.held && this.held.guard !== undefined ? this.held.guard : B.guard) * (hit.level === "low" ? B.low : 1);
-			if (this.t < B.parry && who && who.parried) { who.parried(); return 0; }      // aparou na hora certa
-			this.stamina -= amount * this.R.stamina.block; this.rest = this.R.stamina.block_rest; this.body.pushed = mad(this.body.pushed, from, push * B.push);
+			if (this.t < B.parry && who && who.parried) { this.said("guard"); who.parried(); return 0; }      // aparou na hora certa
+			this.said("guard"); this.stamina -= amount * this.R.stamina.block; this.rest = this.R.stamina.block_rest; this.body.pushed = mad(this.body.pushed, from, push * B.push);
 			if (effect === "break" || this.stamina <= 0) { this.stamina = Math.max(this.stamina, 0); this.stun("guard_break", B.broken); }
 			return amount * (1 - keep);
 		}
@@ -160,7 +160,10 @@ export class Life {
 		return amount;
 	}
 	parried() { this.stun("guard_break", this.R.block.parried); }
-	stun(clip, time) { this.said("stunned"); if (this.start(this.clips[clip] ? clip : "hit_head", "stun")) this.span = Math.max(this.span, time); }
+	stun(clip, time) {      // quem joga, logo depois de um tranco, sente o golpe mas nao para: dois inimigos nao o prendem
+		if (this.side === "player" && this.state !== "block" && this.clock < this.firm) return;
+		this.said("stunned"); if (this.start(this.clips[clip] ? clip : "hit_head", "stun")) { this.span = Math.max(this.span, time); this.firm = this.clock + this.span + this.R.hit.firm; }
+	}
 	die() { if (this.state === "dead") return; if (this.state === "down") this.state = "dead"; else this.start("die", "dead"); }
 
 	// ---- cada passo da fisica ---- dir, speed: o que quem manda pediu. Devolve [dir, speed, giro livre] que o corpo deve fazer
@@ -309,10 +312,10 @@ export class Life {
 		if (this.stamina < 25) return [mul(ahead, -1), 1.2];
 		if (gap > far) return [ahead, Math.min(speed, 2.2)];
 		if (this.brain <= 0 && this.crowd()) this.brain = 0.3;      // um de cada vez: os outros cercam
-		if (this.brain <= 0) { this.brain = d.range(0.7, 1.5); if (this.attack(d.next() < 0.25, who) && d.next() < 0.55) this.again(); return still; }
+		if (this.brain <= 0) { this.brain = d.range(0.7, 1.5); if (this.attack(d.next() < 0.25, who)) { this.struck = this.clock; if (d.next() < 0.55) this.again(); } return still; }
 		return [mul(cross(ahead, UP), Math.floor(this.clock * 0.4) % 2 === 0 ? 1 : -1), 0.8];
 	}
-	crowd() { return this.arena.people.some(n => n !== this && n.side === this.side && n.state === "act" && n.clips[n.act].hit); }
+	crowd() { return this.arena.people.some(n => n !== this && n.side === this.side && (n.state === "act" && n.clips[n.act].hit || n.clock - n.struck < this.R.hit.apart)); }
 	again() { const c = this.clips[this.act]; if (this.state === "act" && c.hit) this.arena.after(c.hit.at[0] * 0.7, () => { if (this.state === "act") this.attack(false); }); }      // o inimigo tambem emenda
 	snipe(who, gap, speed, along, ahead) {
 		const at = mad(who.pos, UP, 1.05), d = this.arena.dice;

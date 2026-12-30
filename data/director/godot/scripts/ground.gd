@@ -3,6 +3,8 @@ extends RefCounted
 
 const CAR := 2
 const WIDE := 4
+const ROAD := 1
+const ROOF := 8
 
 var body: StaticBody3D
 var spawn := Vector3.ZERO
@@ -13,6 +15,8 @@ var feet := AStar3D.new()
 var wheels := AStar3D.new()
 var parked := {}      # os veiculos deste lugar: quem anda a pe da a volta neles
 var patch := {}       # quadra de 4 m -> pontos dela
+var chart: Image      # o lugar visto de cima, um ponto por celula: caminho, chao, interior e o resto escuro
+var spots := {}       # nome -> ponto, os que vieram no arquivo do lugar
 
 
 func open(path: String) -> bool:
@@ -53,6 +57,9 @@ func open(path: String) -> bool:
 	var heights := b.slice(at + n * 4, at + n * 8).to_float32_array()
 	var links := b.slice(at + n * 8, at + n * 24).to_int32_array()
 	var marks := b.slice(at + n * 24 + json, at + n * 25 + json)
+	var info: Variant = JSON.parse_string(b.slice(at + n * 24, at + n * 24 + json).get_string_from_utf8()) if json > 0 else null
+	spots = info if info is Dictionary else {}
+	_draw_chart(w, h, cells, heights, marks)
 	feet.reserve_space(maxi(n, 1))
 	low = spawn.y
 	for i in n:
@@ -72,6 +79,25 @@ func open(path: String) -> bool:
 				_join(i, a, marks)
 				_join(east, south, marks)
 	return true
+
+
+func _draw_chart(w: int, h: int, cells: PackedInt32Array, heights: PackedFloat32Array, marks: PackedByteArray) -> void:
+	var paint := PackedByteArray()
+	paint.resize(maxi(w * h, 1) * 4)
+	for i in range(0, paint.size(), 4):
+		paint[i] = 38
+		paint[i + 1] = 44
+		paint[i + 2] = 52
+		paint[i + 3] = 255
+	for i in cells.size():
+		var at := cells[i] * 4
+		if at < 0 or at + 3 >= paint.size():
+			continue
+		var c := [186, 160, 116] if marks[i] & ROAD else [128, 98, 74] if marks[i] & ROOF else [96, 118, 72]
+		var k := 1.0 if marks[i] & (ROAD | ROOF) else clampf(0.86 + (heights[i] - spawn.y) * 0.03, 0.62, 1.3)
+		for e in 3:
+			paint[at + e] = clampi(int(c[e] * k), 0, 255)
+	chart = Image.create_from_data(maxi(w, 1), maxi(h, 1), false, Image.FORMAT_RGBA8, paint)
 
 
 func _fence() -> void:      # ninguem cai da borda do lugar

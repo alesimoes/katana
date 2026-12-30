@@ -82,6 +82,7 @@ The rules below are the same in Godot, in the browser and in Unreal, and their n
 | C | crouch |
 | Tab | next weapon, then free hands |
 | G | throw the knife or spear |
+| M | map |
 
 `scripts/life.gd` is the state machine: `free`, `act`, `block`, `aim`, `stun`, `down`, `dead`.
 
@@ -165,6 +166,7 @@ A `.glb` with animations and one of the four skeleton names can be installed as 
 - No grappling, no fight on the ground, no riding, swimming or climbing. No reaction for each place of the body.
 - Hands on the weapon are right in the poses. In the blend between two movements the second hand may leave the handle for some frames.
 - Cloth and hair do not react to these movements here.
+- `rules.json`, `hit`: `firm` is how long after a blow the player cannot be stopped again, `apart` the pause between two attackers of the same side.
 - A person with a sword and a shield uses them together, not the sword alone.
 
 ## Tests

@@ -19,7 +19,7 @@ export class Story {
 		this.mission = ""; this.step = 0;
 		return true;
 	}
-	save() { return { done: this.done, flags: this.flags, items: this.items, beaten: this.beaten, money: this.money, mission: this.mission }; }
+	save() { return { done: this.done, flags: this.flags, items: this.items, beaten: this.beaten, money: this.money, mission: this.mission, step: this.step }; }
 	load(d) { for (const k of ["done", "flags", "items", "beaten"]) this[k] = d[k] || {}; this.money = d.money || 0; this.mission = this.byId[d.mission] ? d.mission : ""; this.step = 0; }
 }
 // as vias so usam a-z 0-9 _: a mesma forma que o projeto grava

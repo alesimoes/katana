@@ -11,11 +11,13 @@ const Npc := preload("res://scripts/npc.gd")
 const Car := preload("res://scripts/car.gd")
 const Hud := preload("res://scripts/hud.gd")
 const Extra := preload("res://scripts/extra.gd")
+const Sound := preload("res://scripts/sound.gd")
 
 var game := {}
 var story := Story.new()
 var extra := Extra.new()
 var hud: Hud
+var sound: Sound      # nada, sem tela
 var player: Player
 var ground: Ground
 var place := ""
@@ -44,6 +46,10 @@ var sky := ProceduralSkyMaterial.new()
 var air := Environment.new()
 var rain: GPUParticles3D
 var ended := false
+var pace := 0.016      # segundos por quadro, na media
+var calm := 0.0        # desde a ultima mudanca de qualidade
+var thrift := 0        # quantos efeitos ja sairam
+var began := {}         # onde e em que lugar o objetivo atual comecou
 
 
 func _ready() -> void:
@@ -61,6 +67,8 @@ func _ready() -> void:
 				fought[s.who] = true
 	hud = Hud.new()
 	add_child(hud)
+	hud.small.main = self
+	hud.large.main = self
 	hud.picked.connect(pick)
 	hud.menu.connect(_menu)
 	_credits()
@@ -73,6 +81,11 @@ func _ready() -> void:
 	player.build(game.player, game.characters[game.player], show_models)
 	add_child(player)
 	player.setup(self)
+	if show_models:
+		sound = Sound.new()
+		add_child(sound)
+		sound.setup(self)
+		sound.person(player)
 	open_place(game.place)
 	if testing:
 		start(false)
@@ -89,8 +102,8 @@ func _credits() -> void:      # mapas e fotos livres pedem que o credito apareca
 
 
 func _keys() -> void:
-	var keys := {"left": [KEY_A, KEY_LEFT], "right": [KEY_D, KEY_RIGHT], "forward": [KEY_W, KEY_UP], "back": [KEY_S, KEY_DOWN], "run": [KEY_SHIFT], "jump": [KEY_SPACE], "use": [KEY_E], "pause": [KEY_ESCAPE], "attack": [], "look_left": [], "look_right": [], "look_up": [], "look_down": []}
-	var pads := {"jump": JOY_BUTTON_A, "use": JOY_BUTTON_X, "attack": JOY_BUTTON_RIGHT_SHOULDER, "run": JOY_BUTTON_LEFT_SHOULDER, "pause": JOY_BUTTON_START}
+	var keys := {"left": [KEY_A, KEY_LEFT], "right": [KEY_D, KEY_RIGHT], "forward": [KEY_W, KEY_UP], "back": [KEY_S, KEY_DOWN], "run": [KEY_SHIFT], "jump": [KEY_SPACE], "use": [KEY_E], "pause": [KEY_ESCAPE], "map": [KEY_M], "attack": [], "look_left": [], "look_right": [], "look_up": [], "look_down": []}
+	var pads := {"jump": JOY_BUTTON_A, "use": JOY_BUTTON_X, "attack": JOY_BUTTON_RIGHT_SHOULDER, "run": JOY_BUTTON_LEFT_SHOULDER, "pause": JOY_BUTTON_START, "map": JOY_BUTTON_BACK}
 	var axes := {"left": [JOY_AXIS_LEFT_X, -1], "right": [JOY_AXIS_LEFT_X, 1], "forward": [JOY_AXIS_LEFT_Y, -1], "back": [JOY_AXIS_LEFT_Y, 1], "look_left": [JOY_AXIS_RIGHT_X, -1], "look_right": [JOY_AXIS_RIGHT_X, 1], "look_up": [JOY_AXIS_RIGHT_Y, -1], "look_down": [JOY_AXIS_RIGHT_Y, 1]}
 	for a in keys:
 		if InputMap.has_action(a):
@@ -126,6 +139,21 @@ func _car_start(v: Dictionary) -> Transform3D:
 func _sky() -> void:
 	var dome := Sky.new()
 	dome.sky_material = sky
+	if show_models:
+		var puff := FastNoiseLite.new()
+		puff.frequency = 0.004
+		puff.fractal_octaves = 6
+		puff.seed = 4
+		var ramp := Gradient.new()
+		ramp.offsets = PackedFloat32Array([0.52, 0.72, 1.0])
+		ramp.colors = PackedColorArray([Color(0, 0, 0), Color(0.6, 0.6, 0.6), Color(1, 1, 1)])
+		var cover := NoiseTexture2D.new()
+		cover.width = 2048
+		cover.height = 1024
+		cover.seamless = true
+		cover.noise = puff
+		cover.color_ramp = ramp
+		sky.sky_cover = cover
 	air.background_mode = Environment.BG_SKY
 	air.sky = dome
 	air.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
@@ -162,6 +190,7 @@ func set_time(hour: float, weather: String) -> void:
 		low = low.lerp(Color(gray, gray, gray * 1.05), 0.8)
 	sky.sky_top_color = top
 	sky.sky_horizon_color = low
+	sky.sky_cover_modulate = Color(0.1, 0.11, 0.15) if night else low.lerp(Color(1, 1, 1), 0.4) * (0.25 if dull else 0.6)
 	sky.ground_horizon_color = low
 	sky.ground_bottom_color = top.darkened(0.4)
 	air.ambient_light_energy = 0.9 if not night else 1.6
@@ -288,6 +317,11 @@ func _scenery(id: String, info: Dictionary) -> void:
 	if info.model and ResourceLoader.exists(path):
 		var scene: Node3D = load(path).instantiate()
 		world.add_child(scene)
+		for l: Light3D in scene.find_children("*", "Light3D", true, false):      # o modelo diz candelas; aqui o sol vale 2
+			l.light_energy = minf(l.light_energy * 0.012, 2.5)
+			l.distance_fade_enabled = true
+			l.distance_fade_begin = 45.0
+			l.distance_fade_length = 15.0
 		for n in scene.find_children("door_*", "Node3D", true, false):
 			var x: Variant = n.get_meta("extras") if n.has_meta("extras") else null
 			if x is Dictionary and x.has("open"):
@@ -317,6 +351,9 @@ func add_person(id: String, at: Vector3, mode: String) -> Npc:
 	world.add_child(n)
 	n.rotation.y = deg_to_rad(float(game.characters[id].get("yaw", 0)))
 	n.setup(self, mode)
+	n.add_to_group("walkers")
+	if sound:
+		sound.person(n)
 	return n
 
 
@@ -348,13 +385,21 @@ func _add_loot(item: String, at: Vector3, from_step: bool) -> void:
 		var path := "res://assets/%s.glb" % item
 		if game.items[item].model and ResourceLoader.exists(path):
 			node.add_child(load(path).instantiate())
+		var blade: String = player.life.facts.get("carry", {}).get(item, "") if player.life else ""      # arma sem modelo proprio: a mesma que vai para a mao
+		var hilt := "res://assets/weapons/%s.glb" % blade
+		var drawn: bool = game.items[item].model or (blade != "" and ResourceLoader.exists(hilt))
+		if drawn and not game.items[item].model:
+			var w: Node3D = load(hilt).instantiate()
+			w.position.y = 0.78
+			w.rotation = Vector3(deg_to_rad(172), 0.6, 0)
+			node.add_child(w)
 		var glow := OmniLight3D.new()
 		glow.light_color = Color(1, 0.8, 0.45)
 		glow.omni_range = 2.5
 		glow.light_energy = 1.2
 		glow.position.y = 0.7
 		node.add_child(glow)
-		if not game.items[item].model:
+		if not drawn:
 			var ball := SphereMesh.new()
 			ball.radius = 0.12
 			ball.height = 0.24
@@ -397,11 +442,20 @@ func start(resume: bool) -> void:
 			story.from_data(d.get("story", {}))
 			taken = d.get("taken", {})
 			set_meta("chapter", d.get("chapter", ""))
-			var had := story.mission      # a missao em curso recomeca do primeiro objetivo
+			var had := story.mission      # a missao em curso volta no objetivo em que estava; a que corre contra o tempo, do comeco
+			var at: Array = d.get("at", [])
+			var where: String = d.get("place", game.place) if game.places.has(d.get("place", "")) else game.place
 			story.mission = ""
-			open_place(d.get("place", game.place) if game.places.has(d.get("place", "")) else game.place)
+			open_place(where, v3(at) if at.size() == 3 and where == d.get("place", "") else null)
 			if had != "":
-				_mission_begin(had)
+				var m: Dictionary = story.by_id[had]
+				var goal := int(d.get("step", 0))
+				if goal > 0 and goal < m.steps.size() and float(m.get("seconds", 0)) == 0.0:
+					story.mission = had
+					story.step = goal
+					_step_begin()
+				else:
+					_mission_begin(had)
 	_hour()
 	extra.started(self)
 
@@ -433,6 +487,7 @@ func _step_begin() -> void:
 	if s.is_empty():
 		return
 	left = int(s.get("count", 1))
+	began = {"place": place, "at": player.global_position}
 	if s.has("seconds"):
 		timer = float(s.seconds)
 	elif story.current().get("seconds", 0) == 0:
@@ -441,6 +496,7 @@ func _step_begin() -> void:
 	told.emit("step", "%d %s" % [story.step + 1, s["do"]])
 	set_meta("spots", s.get("spots", []).duplicate())
 	_step_things()
+	_save()
 	if s["do"] == "choose":
 		choosing = true
 		hud.show_options(s.ask, s.options)
@@ -538,10 +594,10 @@ func fail(why: String) -> void:
 	hud.show_note(Words.say("failed", Words.say(why)))
 	if player.car:
 		leave_car()
-	_restart(had)
+	_restart(had, story.step)
 
 
-func _restart(id: String) -> void:      # do comeco da missao, no lugar em que ela comeca
+func _restart(id: String, step := 0) -> void:      # no comeco do objetivo em que caiu; pedido no menu, ou contra o tempo, do comeco da missao
 	_clear_step()
 	lines.clear()
 	choosing = false
@@ -550,7 +606,8 @@ func _restart(id: String) -> void:      # do comeco da missao, no lugar em que e
 	if player.life:
 		player.life.stand()
 	var m: Dictionary = story.by_id.get(id, {})
-	for s in m.get("steps", []):      # o que foi pego nesta tentativa volta para o mundo
+	var from := step if step > 0 and step < m.get("steps", []).size() and not m.has("seconds") and not began.is_empty() else 0
+	for s in m.get("steps", []).slice(from):      # o que foi pego nesta tentativa volta para o mundo
 		if s["do"] == "get":
 			story.items.erase(s.item)
 		if s["do"] == "drive" and cars.has(s.vehicle):
@@ -558,6 +615,12 @@ func _restart(id: String) -> void:      # do comeco da missao, no lugar em que e
 	story.mission = ""
 	story.step = 0
 	timer = -1.0
+	if from > 0:
+		open_place(began.place, began.at)
+		story.mission = id
+		story.step = from
+		_step_begin()
+		return
 	var home: String = game.characters[m.giver].get("place", place) if m.has("giver") else m.get("place", place)
 	open_place(home, v3(game.characters[m.giver].pos) + Vector3(0.8, 0, 0.8) if m.has("giver") else null)
 	if id != "":
@@ -575,6 +638,7 @@ func say(list: Array, then: Callable) -> void:
 
 func _line() -> void:
 	var l: Dictionary = lines[0]
+	told.emit("line", l.who)
 	var speaker := ""
 	if l.who == "player":
 		speaker = game.characters[game.player].name
@@ -662,6 +726,7 @@ func use() -> void:
 
 func _take(l: Dictionary) -> void:
 	loot.erase(l)
+	told.emit("taken", l.item)
 	var at: Vector3 = l.node.global_position
 	l.node.queue_free()
 	var it: Dictionary = game.items[l.item]
@@ -835,9 +900,30 @@ func _offer() -> void:      # missoes que comecam sozinhas ou ao chegar num pont
 			hud.show_card(Words.say("the_end"), Words.say("ended"))
 
 
+func _pace(delta: float) -> void:      # placa lenta: tira um efeito de cada vez, e por ultimo desenha com menos pontos
+	pace = lerpf(pace, delta, 0.03)
+	calm += delta
+	if state != "play" or calm < 3.0 or pace < 0.021 or thrift >= 5:
+		return
+	calm = 0.0
+	thrift += 1
+	match thrift:
+		1:      # a sombra desenha o lugar inteiro uma vez por faixa: e o mais caro
+			sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+			sun.directional_shadow_max_distance = 120
+		2:
+			air.ssil_enabled = false
+		3:
+			air.ssao_enabled = false
+		4, 5:
+			get_viewport().scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR
+			get_viewport().scaling_3d_scale = 0.77 if thrift == 4 else 0.59
+
+
 func _process(delta: float) -> void:
 	if player == null or hud == null:
 		return
+	_pace(delta)
 	hud.goal.text = goal_text()
 	hud.clock.text = "%d:%02d" % [int(timer) / 60, int(timer) % 60] if timer > 0.0 else ""
 	hud.money.text = Words.say("money", story.money)
@@ -854,10 +940,16 @@ func _process(delta: float) -> void:
 
 
 func _unhandled_input(event: InputEvent) -> void:
-	if event.is_action_pressed("pause") and state in ["play", "pause"]:
+	if state == "map" and (event.is_action_pressed("map") or event.is_action_pressed("pause")):
+		state = "play"
+		hud.large.visible = false
+	elif event.is_action_pressed("map") and state == "play":
+		state = "map"
+		hud.large.visible = true
+	elif event.is_action_pressed("pause") and state in ["play", "pause"]:
 		if state == "play":
 			state = "pause"
-			hud.open_menu(game.title, "", ["resume", "again", "quit"] if story.mission != "" else ["resume", "quit"])
+			hud.open_menu(game.title, "", ["resume", "save", "again", "quit"] if story.mission != "" else ["resume", "save", "quit"])
 		else:
 			_menu("resume")
 	elif event.is_action_pressed("use"):
@@ -877,12 +969,18 @@ func _menu(what: String) -> void:
 			start(true)
 		"resume":
 			state = "play"
+		"save":
+			state = "play"
+			_save()
+			hud.show_note(Words.say("saved"))
 		"again":
 			state = "play"
 			if player.car:
 				leave_car()
 			_restart(story.mission)
 		"quit":
+			if state == "pause":
+				_save()
 			get_tree().quit()
 
 
@@ -893,6 +991,7 @@ func _save_path() -> String:
 func _save() -> void:
 	if testing:
 		return
+	var at := player.global_position
 	var f := FileAccess.open(_save_path(), FileAccess.WRITE)
 	if f:
-		f.store_string(JSON.stringify({"story": story.to_data(), "taken": taken, "place": place, "chapter": get_meta("chapter", "")}))
+		f.store_string(JSON.stringify({"story": story.to_data(), "taken": taken, "place": place, "chapter": get_meta("chapter", ""), "step": story.step, "at": [at.x, at.y, at.z]}))

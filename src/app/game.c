@@ -682,6 +682,7 @@ static int gm_usage(FILE *f, int rc) {
     fprintf(f, "katana game new <folder> [--title TEXT] [--engine NAME]   a small game that already runs, with its KATANA.md and tests\n"
                "      --mechanics WHAT   start from ready mechanics (web or godot): a game.json, or words such as \"dungeon with quests and a shop\"\n"
                "katana game check <folder> [--shot FILE] [--timeout S] [--url URL]   run the game without a screen and report as text; exit code 0 = ok\n"
+               "katana game play <folder> [godot|web]   opens the game on the screen, to be played; the folder may be the one of a game project\n"
                "katana game run <folder> [--port N] [--no-open]   a browser game that loads models: serves it to this machine only and opens the browser\n"
                "katana game run|shot|script <folder> ...   engine projects: run a scene, take a picture, run an editor script (the plugin's README)\n"
                "katana game sprite <image> --out <sprite.png> [--size 64]   remove the background, crop and fit to a fixed size\n"
@@ -701,13 +702,21 @@ static int game_main(int argc, char **argv) {
     if (!strcmp(v, "picture")) return gm_picture(argc - 1, argv + 1);
     if (!strcmp(v, "engines")) return gm_engines();
     if (!strcmp(v, "setup")) return gm_setup();
-    if (strcmp(v, "check") && strcmp(v, "run") && strcmp(v, "shot") && strcmp(v, "script")) return gm_usage(stderr, 2);
+    if (strcmp(v, "check") && strcmp(v, "run") && strcmp(v, "shot") && strcmp(v, "script") && strcmp(v, "play")) return gm_usage(stderr, 2);
     if (argc < 2 || argv[1][0] == '-') { fprintf(stderr, "usage: katana game %s <folder>\n", v); return 2; }
     char dir[4200]; snprintf(dir, sizeof dir, "%s", argv[1]); { size_t l = strlen(dir); while (l > 1 && dir[l - 1] == '/') dir[--l] = 0; }
     if (!ex_isdir(dir)) { fprintf(stderr, "error: %s is not a folder\n", dir); return 2; }
+    if (!strcmp(v, "play")) {      /* a pasta de um projeto de jogo: o alvo pedido, ou o do Godot, ou o do navegador */
+        char f[4300]; snprintf(f, sizeof f, "%s/design/project.json", dir); const char *want = argc > 2 && argv[2][0] != '-' ? argv[2] : "";
+        if (gm_isfile(f)) {
+            int hit = 0; for (int i = 0; i < 2 && !hit; i++) { static const char *const T[2][2] = {{"godot", "project.godot"}, {"web", "index.html"}}; if (*want && strcmp(want, T[i][0])) continue; snprintf(f, sizeof f, "%s/%s/%s", dir, T[i][0], T[i][1]); if (gm_isfile(f)) { const size_t l = strlen(dir); snprintf(dir + l, sizeof dir - l, "/%s", T[i][0]); hit = 1; } }
+            if (!hit) { fprintf(stderr, "error: this project has no %s game built yet\nnext: katana studio project build %s\n", *want ? want : "godot or web", dir); return 1; }
+        }
+        if (*want) { argc--; for (int i = 2; i < argc; i++) argv[i] = argv[i + 1]; }
+    }
     static GamePlug pv[16]; const int np = gm_plugins(pv, 16); const GamePlug *g = gm_plug_for(dir, pv, np);
     if (g) { argv[1] = dir; return gm_plug_exec(g, v, argc - 1, argv + 1); }
-    if (!strcmp(v, "run") && gw_served(dir)) return gw_run(dir, argc - 2, argv + 2);
+    if ((!strcmp(v, "run") || !strcmp(v, "play")) && gw_served(dir)) return gw_run(dir, argc - 2, argv + 2);
     const char *url = NULL, *shot = NULL; double tmo = gw_served(dir) ? 240 : 15;
     for (int i = 2; i < argc; i++) {
         if (!strcmp(argv[i], "--url") && i + 1 < argc) url = argv[++i];

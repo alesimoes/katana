@@ -57,7 +57,15 @@ my-game/
 
 ## Another age
 
-`GameProject(op="new", era="medieval")` takes the place of `city`: the place is invented (kind `realm` of the module `studio_era`, [medieval.md](medieval.md)), so nothing is asked and nothing is downloaded. The starting hero has plain clothes, there is no car, and the first mission goes through the named points of the scene.
+`GameProject(op="new", era="medieval")` takes the place of `city`: the place is invented (kind `realm` of the module `studio_era`, [medieval.md](medieval.md)), so nothing is asked and nothing is downloaded. The starting hero has plain clothes and there is no car. The first mission is a whole small game: the innkeeper tells that two bandits took the bridge, the hero takes the sword at the smithy, fights them, goes to the castle hall and comes back for the reward; five villagers walk around the market.
+
+## Map, save and sound
+
+Every game has them, in Godot and in the browser.
+
+- **Map.** A small one in the corner and the whole place with M (Back on a pad). It is painted from the `.ground` file: paths, ground, insides of buildings; what nobody can walk on stays dark. It shows the player, people, enemies, doors and the objective, and names the points it knows (`SPOTS` in `words.gd` and `words.js`).
+- **Save.** By itself at each objective, and with Save in the pause menu. Continue goes back to the same objective and the same point; a mission against the clock starts again. One save for each game.
+- **Sound.** `build` asks the audio part ([audio.md](audio.md)) for 16 files in `game/assets/sounds`: calm music, fight music, the air of the place, steps, blows, a stopped blow, notices. The music changes when an enemy is within 16 m. What cannot be made is silent, and the report says so. To change one, put another `.wav` with the same name there: it is only made again when its request changes.
 
 ## What check proves
 

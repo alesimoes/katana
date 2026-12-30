@@ -60,6 +60,7 @@ export class Renderer {
 		gl.bindTexture(gl.TEXTURE_2D, this.white); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, 1, 1, 0, gl.RGBA, gl.UNSIGNED_BYTE, new Uint8Array([255, 255, 255, 255]));
 		this.near = this.shadow(2048, 16); this.far = this.shadow(2048, 90);
 		this.scenes = []; this.things = []; this.lamps = []; this.scale = 1; this.frames = 0; this.slow = 0; this.t = 0; this.drawn = 0;
+		const e = gl.getExtension("WEBGL_debug_renderer_info"); this.soft = /SwiftShader|llvmpipe|Software|Basic Render/i.test(String(gl.getParameter(e ? e.UNMASKED_RENDERER_WEBGL : gl.RENDERER))); if (this.soft) this.scale = 0.5;      // sem placa de video: o processador desenha
 		this.sky = { top: [0.16, 0.34, 0.66], low: [0.66, 0.76, 0.88], sun: norm([0.4, 0.8, 0.3]), color: [3, 2.9, 2.7], fog: 0.0006, expose: 0.9, cloud: 0.55, rain: false, mist: 0 };
 		gl.enable(gl.DEPTH_TEST); gl.enable(gl.CULL_FACE);
 	}
@@ -85,7 +86,7 @@ export class Renderer {
 		[points, normals].forEach((d, k) => { gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(d), gl.STATIC_DRAW); gl.enableVertexAttribArray(k); gl.vertexAttribPointer(k, 3, gl.FLOAT, false, 0, 0); });
 		gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(index), gl.STATIC_DRAW); gl.bindVertexArray(null);
 		let r = 0; for (let i = 0; i < points.length; i += 3) r = Math.max(r, Math.hypot(points[i], points[i + 1], points[i + 2]));
-		return { name: "", mid: [0, 0, 0], r, parts: [{ vao, count: index.length, type: gl.UNSIGNED_INT, at: 0, skin: false, pull: false, color: false, mat: { base: [1, 1, 1, 1], metal: 0, rough: 0.9, glow: [0, 0, 0], bump: 0, cut: 0, blend: false, both: true, ...mat } }] };
+		return { name: "", mid: [0, 0, 0], r, parts: [{ vao, kind: gl.TRIANGLES, count: index.length, type: gl.UNSIGNED_INT, at: 0, skin: false, pull: false, color: false, mat: { base: [1, 1, 1, 1], metal: 0, rough: 0.9, glow: [0, 0, 0], bump: 0, cut: 0, blend: false, both: true, ...mat } }] };
 	}
 
 	// things: {mesh, m (matriz), bones, pull}; scenes: grupos {mesh, list: [matriz], ball: [[x, y, z, r]]}
@@ -108,6 +109,7 @@ export class Renderer {
 		if (S.rain) { const r = this.rainP; gl.useProgram(r.p); gl.uniformMatrix4fv(r.u.uV, false, V); gl.uniform3fv(r.u.uEye, cam.pos); gl.uniform1f(r.u.uTime, this.t % 1000); gl.bindVertexArray(this.empty); gl.depthMask(false); gl.drawArrays(gl.LINES, 0, 8000); gl.depthMask(true); }
 		gl.disable(gl.BLEND);
 	}
+	wait() { this.gl.readPixels(0, 0, 1, 1, this.gl.RGBA, this.gl.UNSIGNED_BYTE, new Uint8Array(4)); }      // so volta quando o quadro ficou pronto
 	pace(ms) {      // maquina lenta: menos pontos, antes de menos quadros
 		this.slow = this.slow * 0.95 + ms * 0.05;
 		if (this.frames % 60 === 0 && this.frames > 60) { if (this.slow > 24 && this.scale > 0.5) this.scale = Math.max(0.5, this.scale - 0.12); else if (this.slow < 17.5 && this.scale < Math.min(devicePixelRatio, 1.5)) this.scale = Math.min(this.scale + 0.06, Math.min(devicePixelRatio, 1.5)); }
@@ -143,8 +145,8 @@ export class Renderer {
 				if (!p.skin) gl.vertexAttribI4ui(5, 0, 0, 0, 0);
 				this.paint(u, p.mat, lit);
 				gl.uniform1i(u.uSkin, p.skin && bones ? 1 : 0); gl.uniform1f(u.uPull, pull); gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, bones || this.white);
-				if (many) p.type ? gl.drawElementsInstanced(gl.TRIANGLES, p.count, p.type, p.at, n) : gl.drawArraysInstanced(gl.TRIANGLES, 0, p.count, n);
-				else p.type ? gl.drawElements(gl.TRIANGLES, p.count, p.type, p.at) : gl.drawArrays(gl.TRIANGLES, 0, p.count);
+				if (many) p.type ? gl.drawElementsInstanced(p.kind, p.count, p.type, p.at, n) : gl.drawArraysInstanced(p.kind, 0, p.count, n);
+				else p.type ? gl.drawElements(p.kind, p.count, p.type, p.at) : gl.drawArrays(p.kind, 0, p.count);
 				this.drawn += p.count / 3 * n;
 			}
 		}

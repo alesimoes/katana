@@ -18,6 +18,7 @@ static const StMaker WORLD = {NULL, "city|hillside|farm|landscape|house|apartmen
 static const StMaker ERA = {NULL, "realm|castle|village|tavern", "", "", 0, NULL, NULL};
 static const StMaker CITY = {NULL, "", "", "", 1, "city", NULL};
 static const StMaker *stu_part_at(int k) { return k == 0 ? &WORLD : k == 1 ? &CITY : k == 2 ? &ERA : NULL; }
+static void *xalloc(size_t n, size_t z) { void *p = calloc(n ? n : 1, z); if (!p) abort(); return p; }
 static int fs_is_abs(const char *p) { return *p == '/'; }
 static const StTech *stu_tech_at(int k) { (void)k; return NULL; }
 static void mkdir_parents(const char *f) { char t[4500]; snprintf(t, sizeof t, "%s", f); for (char *q = t + 1; *q; q++) if (*q == '/') { *q = 0; mkdir(t, 0755); *q = '/'; } }

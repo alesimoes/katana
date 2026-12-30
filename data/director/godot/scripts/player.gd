@@ -41,7 +41,7 @@ func setup(game_node: Node) -> void:
 	if life:
 		life.keys()
 		life.side = "player"
-		life.did.connect(func(what): if what == "equip" and not driven: main.hud.show_note(Words.say("weapon", life.label(main.game.language))))
+		life.did.connect(func(what): if what == "equip" and life.then == "" and not driven: main.hud.show_note(Words.say("weapon", life.label(main.game.language))))
 
 
 func look(yaw: float) -> void:

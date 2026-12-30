@@ -45,13 +45,31 @@ static int dr_area(DrProj *p, StB *o) {
 static void dr_starter(DrProj *p, StB *o) {
     const int pt = dr_pt(p); StB q = {0}; sb_add(&q, "", 0); int n = 0; if (!dr_main(p)) { free(q.p); return; }
     if (dr_isera(dr_main(p))) {      /* sem carro nem roupa de hoje; a missao anda pelos pontos que a cena traz */
-        if (!dr_player(p)) { dr_put(p, DR_CHAR, pt ? "{\"name\":\"Protagonista\",\"role\":\"player\",\"look\":\"homem de 28 anos, corpo atletico, cabelo castanho medio, barba curta, camisa creme de manga comprida, calca marrom e botas marrons\"}" : "{\"name\":\"Hero\",\"role\":\"player\",\"look\":\"28-year-old man, athletic body, medium brown hair, short beard, cream long-sleeve shirt, brown trousers and brown boots\"}", &q); n++; }
+        if (!dr_player(p)) { dr_put(p, DR_CHAR, pt ? "{\"name\":\"Protagonista\",\"role\":\"player\",\"look\":\"homem de 28 anos, corpo atletico, cabelo castanho curto, barba curta, camisa creme de manga comprida, calca marrom e botas marrons\"}" : "{\"name\":\"Hero\",\"role\":\"player\",\"look\":\"28-year-old man, athletic body, short brown hair, short beard, cream long-sleeve shirt, brown trousers and brown boots\"}", &q); n++; }
         if (!p->t[DR_MISS]->kid && !strcmp(dr_placekind(dr_main(p)), "realm")) {
-            const int alone = sj_len(p->t[DR_CHAR]) <= 1; if (alone) dr_put(p, DR_CHAR, pt ? "{\"name\":\"Taverneiro\",\"role\":\"friend\",\"at\":\"tavern\",\"look\":\"homem de 50 anos, corpo forte, cabelo grisalho curto, barba, camisa branca, calca marrom e botas marrons\"}" : "{\"name\":\"Innkeeper\",\"role\":\"friend\",\"at\":\"tavern\",\"look\":\"50-year-old man, strong body, short gray hair, beard, white shirt, brown trousers and brown boots\"}", &q);
-            char m[700]; const char *k = pt ? "taverneiro" : "innkeeper"; if (alone) snprintf(m, sizeof m, pt ? "{\"title\":\"Primeiros passos\",\"steps\":[{\"do\":\"talk\",\"to\":\"%s\",\"say\":[\"%s: Forasteiro, o senhor do castelo procura voce.\"]},{\"do\":\"go\",\"to\":\"gate\",\"text\":\"Atravesse a ponte levadica\"},{\"do\":\"go\",\"to\":\"great_hall\",\"text\":\"Entre no salao do castelo\"}]}" : "{\"title\":\"First steps\",\"steps\":[{\"do\":\"talk\",\"to\":\"%s\",\"say\":[\"%s: Stranger, the lord of the castle is looking for you.\"]},{\"do\":\"go\",\"to\":\"gate\",\"text\":\"Cross the drawbridge\"},{\"do\":\"go\",\"to\":\"great_hall\",\"text\":\"Enter the great hall\"}]}", k, k); else snprintf(m, sizeof m, "{\"title\":\"%s\",\"steps\":[{\"do\":\"go\",\"to\":\"gate\"},{\"do\":\"go\",\"to\":\"great_hall\"}]}", pt ? "Primeiros passos" : "First steps");
-            if (dr_put(p, DR_MISS, m, &q)) { sj_set(p->root, "starter", sj_str(pt ? "primeiros_passos" : "first_steps")); dr_saveroot(p); } n++;
+            const int alone = sj_len(p->t[DR_CHAR]) <= 1; char m[2000];      /* uma missao inteira, com fala, busca, luta e volta: ja e um jogo do comeco ao fim */
+            if (alone) {
+                dr_put(p, DR_CHAR, pt ? "{\"name\":\"Taverneiro\",\"role\":\"friend\",\"at\":\"tavern\",\"look\":\"homem de 50 anos, corpo forte, cabelo grisalho curto, barba, camisa branca, calca marrom e botas marrons\"}" : "{\"name\":\"Innkeeper\",\"role\":\"friend\",\"at\":\"tavern\",\"look\":\"50-year-old man, strong body, short gray hair, beard, white shirt, brown trousers and brown boots\"}", &q);
+                dr_put(p, DR_CHAR, pt ? "{\"name\":\"Bandido\",\"role\":\"enemy\",\"count\":2,\"health\":60,\"weapon\":\"espada\",\"at\":\"drawbridge\",\"look\":\"homem de 35 anos, corpo forte, cabelo preto curto, barba, camisa preta, calca marrom e botas pretas\"}" : "{\"name\":\"Bandit\",\"role\":\"enemy\",\"count\":2,\"health\":60,\"weapon\":\"sword\",\"at\":\"drawbridge\",\"look\":\"35-year-old man, strong body, short black hair, beard, black shirt, brown trousers and black boots\"}", &q);
+                dr_put(p, DR_CHAR, pt ? "{\"name\":\"Aldeã\",\"role\":\"civil\",\"count\":5,\"at\":\"market\",\"look\":\"mulher de 30 anos, corpo medio, cabelo castanho longo, camisa bege de manga comprida, calca marrom e botas marrons\"}" : "{\"name\":\"Villager\",\"role\":\"civil\",\"count\":5,\"at\":\"market\",\"look\":\"30-year-old woman, average body, long brown hair, beige long-sleeve shirt, brown trousers and brown boots\"}", &q);
+                dr_put(p, DR_ITEM, pt ? "{\"name\":\"Espada\",\"kind\":\"weapon\",\"look\":\"espada longa de aco\"}" : "{\"name\":\"Sword\",\"kind\":\"weapon\",\"look\":\"long steel sword\"}", &q);
+                snprintf(m, sizeof m, "%s", pt ?
+                    "{\"title\":\"A ponte tomada\",\"hour\":16,\"money\":50,\"steps\":["
+                    "{\"do\":\"talk\",\"to\":\"taverneiro\",\"say\":[\"taverneiro: Forasteiro, dois bandidos tomaram a ponte do castelo.\",\"player: E ninguém os enfrentou?\",\"taverneiro: Ninguém tem coragem. Há uma espada na ferraria. Pegue-a e livre o caminho.\"]},"
+                    "{\"do\":\"get\",\"item\":\"espada\",\"at\":\"smithy\",\"text\":\"Pegue a espada na ferraria\"},"
+                    "{\"do\":\"defeat\",\"who\":\"bandido\",\"count\":2,\"at\":\"drawbridge\",\"text\":\"Livre a ponte dos bandidos\"},"
+                    "{\"do\":\"go\",\"to\":\"great_hall\",\"text\":\"Vá ao salão do castelo\",\"say\":[\"narrator: O salão está em paz outra vez. O senhor do castelo manda uma bolsa de moedas para quem limpou a ponte.\"]},"
+                    "{\"do\":\"talk\",\"to\":\"taverneiro\",\"text\":\"Volte e conte ao taverneiro\",\"say\":[\"player: A ponte está livre.\",\"taverneiro: O reino deve a você, forasteiro. Hoje a comida é por minha conta.\"]}]}" :
+                    "{\"title\":\"The taken bridge\",\"hour\":16,\"money\":50,\"steps\":["
+                    "{\"do\":\"talk\",\"to\":\"innkeeper\",\"say\":[\"innkeeper: Stranger, two bandits took the bridge of the castle.\",\"player: And nobody faced them?\",\"innkeeper: Nobody dares. There is a sword at the smithy. Take it and clear the way.\"]},"
+                    "{\"do\":\"get\",\"item\":\"sword\",\"at\":\"smithy\",\"text\":\"Take the sword at the smithy\"},"
+                    "{\"do\":\"defeat\",\"who\":\"bandit\",\"count\":2,\"at\":\"drawbridge\",\"text\":\"Clear the bridge of bandits\"},"
+                    "{\"do\":\"go\",\"to\":\"great_hall\",\"text\":\"Go to the great hall of the castle\",\"say\":[\"narrator: The hall is at peace again. The lord of the castle sends a purse of coins to whoever cleared the bridge.\"]},"
+                    "{\"do\":\"talk\",\"to\":\"innkeeper\",\"text\":\"Go back and tell the innkeeper\",\"say\":[\"player: The bridge is clear.\",\"innkeeper: The realm owes you, stranger. Today the food is on me.\"]}]}");
+            } else snprintf(m, sizeof m, "{\"title\":\"%s\",\"steps\":[{\"do\":\"go\",\"to\":\"gate\"},{\"do\":\"go\",\"to\":\"great_hall\"}]}", pt ? "Primeiros passos" : "First steps");
+            if (dr_put(p, DR_MISS, m, &q)) { sj_set(p->root, "starter", sj_str(alone ? pt ? "a_ponte_tomada" : "the_taken_bridge" : pt ? "primeiros_passos" : "first_steps")); dr_saveroot(p); } n++;
         }
-        if (n) sb_s(o, "started with a plain hero, an innkeeper and one small mission, only so that the place can be played; the user's story takes their place\n");
+        if (n) sb_s(o, "started with a plain hero and one whole mission (an innkeeper, a sword at the smithy, two bandits on the bridge, the castle hall): it is a complete small game; a story of the user takes its place\n");
         free(q.p); return;
     }
     if (!dr_player(p)) { dr_put(p, DR_CHAR, pt ? "{\"name\":\"Protagonista\",\"role\":\"player\",\"look\":\"homem de 30 anos, corpo medio, cabelo preto curto, camiseta cinza, jeans azul e tenis\"}" : "{\"name\":\"Hero\",\"role\":\"player\",\"look\":\"30-year-old man, average body, short black hair, gray t-shirt, blue jeans and sneakers\"}", &q); n++; }
@@ -100,8 +118,9 @@ static int dr_worker(const char *dir) {      /* todas as etapas em ordem; stdout
     g_dr_log = NULL; fflush(stdout); return rc;
 }
 static void dr_story_next(DrProj *p, StB *o) {
+    if (sj_get(p->root, "starter")) sb_s(o, "This is already a whole game, with its mission played to the end. Call no more tools in this answer: a story is only written after the user says which one\n");
     sb_s(o, "next: tell the user the game is ready and how to play: "); dr_open_how(p, o);
-    if (sj_get(p->root, "starter")) sb_s(o, ", and ask what the story is: who is the hero, what does he want, who is in the way. Record the answer with GameThing and GameMission, one call each, then GameProject(op=\"continue\")\n"); else sb_s(o, ", and ask what comes next: a mission, a person, a place, another neighbourhood. Record it, then GameProject(op=\"continue\")\n");
+    if (sj_get(p->root, "starter")) sb_s(o, ", and ask what the story should be: who is the hero, what does he want, who is in the way. When the user answers, record it with GameThing and GameMission, one call each, then GameProject(op=\"continue\")\n"); else sb_s(o, ", and ask what comes next: a mission, a person, a place, another neighbourhood. Record it, then GameProject(op=\"continue\")\n");
 }
 static int dr_locked(const DrProj *p) {      /* ha um trabalho em curso neste projeto? */
 #ifdef _WIN32

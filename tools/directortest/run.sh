@@ -64,7 +64,7 @@ j={"asset":{"version":"2.0"},"scene":0,"scenes":[{"nodes":[0]}],"nodes":[{"name"
  "materials":[{"name":"asphalt"}],"meshes":[{"primitives":[{"attributes":{"POSITION":0},"indices":1,"material":0}]}],"buffers":[{"byteLength":len(b)}],"bufferViews":[{"buffer":0,"byteLength":48},{"buffer":0,"byteOffset":48,"byteLength":12}],
  "accessors":[{"bufferView":0,"componentType":5126,"count":4,"type":"VEC3","min":[-90,0,-90],"max":[90,0,90]},{"bufferView":1,"componentType":5123,"count":6,"type":"SCALAR"}]}
 t=json.dumps(j).encode(); t+=b' '*(-len(t)%4); open('city.glb','wb').write(struct.pack('<4sII',b'glTF',2,28+len(t)+len(b))+struct.pack('<I4s',len(t),b'JSON')+t+struct.pack('<I4s',len(b),b'BIN\0')+b)
-j['nodes'][0]['extras']['world']['spots']={'gate':[0,0,-20],'great_hall':[-5,0,-50],'tavern':[-20,0,20]}; t=json.dumps(j).encode(); t+=b' '*(-len(t)%4); open('realm.glb','wb').write(struct.pack('<4sII',b'glTF',2,28+len(t)+len(b))+struct.pack('<I4s',len(t),b'JSON')+t+struct.pack('<I4s',len(b),b'BIN\0')+b)
+j['nodes'][0]['extras']['world']['spots']={'gate':[0,0,-20],'great_hall':[-5,0,-50],'tavern':[-20,0,20],'smithy':[20,0,20],'drawbridge':[0,0,-10],'market':[0,0,0]}; t=json.dumps(j).encode(); t+=b' '*(-len(t)%4); open('realm.glb','wb').write(struct.pack('<4sII',b'glTF',2,28+len(t)+len(b))+struct.pack('<I4s',len(t),b'JSON')+t+struct.pack('<I4s',len(b),b'BIN\0')+b)
 P
 cat > fake <<'P'
 #!/bin/sh
@@ -85,7 +85,7 @@ has "a city that does not exist" "$(./dr new x '{"city":"Xanadu"}' 2>&1)" "did n
 o=$(./dr new bh '{"city":"Belo Horizonte, MG","language":"pt"}' 2>&1); has "big city: asks the neighbourhood" "$o" "Centro, Savassi"; has "asks and stops" "$o" "ask the user now"
 has "asks again while not answered" "$(go)" "Which one?"; has "title from the city" "$(cat bh/design/project.json)" '"title": "Belo Horizonte"'
 o=$(go '{"area":"savassi"}'); has "starts in the background" "$o" "working, step 1 of"; has "progress of the map" "$o" "downloading the map"; end
-has "report" "$o" "project build: ok"; has "person stays a stand-in" "$o" "character protagonista: stays a stand-in"; has "asks for the story" "$o" "ask what the story is"
+has "report" "$o" "project build: ok"; has "person stays a stand-in" "$o" "stand-ins, plain shapes until the model is made: protagonista"; has "asks for the story" "$o" "ask what the story should be"
 has "credits go with the game" "$(cat bh/godot/data/credits.txt)" "OpenStreetMap"; has "pictures are offered" "$o" "savassi-1.png"; has "request of the city" "$(cat asked.json)" '"place": "Savassi, Belo Horizonte, MG"'; has "center of the neighbourhood" "$(tr -d ' \n' < asked.json)" "[-19.938,-43.934]"
 has "nothing to do" "$(go)" "nothing to do"; has "city made once" "$(grep -c 'city make' calls)" "1"
 ./dr set bh character '{"name":"Rita"}' >/dev/null 2>&1; ./dr set bh mission '{"title":"Encontro","steps":[{"do":"talk","to":"Rita"},{"do":"go","to":"Praca Sete"}]}' >/dev/null 2>&1

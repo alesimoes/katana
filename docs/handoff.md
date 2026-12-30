@@ -5,6 +5,12 @@ Vulkan backend. To resume: read this file, then `knowledge.md` (everything that 
 `comparisons.md` (all comparison tables) and `plan.md` (priorities).
 
 
+## Update (2026-12-30, a medieval game that can be played)
+
+Branch `game`. A medieval project starts with a whole mission (`docs/studio/director.md`), and both players (Godot, browser) have a map, save, sound, hair and compressed textures.
+`katana game play <project> [godot|web]` opens it. Enemies attack one at a time with a pause between them, a blow does not stop the player again right after the last one,
+and who falls goes back to the objective, not to the start of the mission. On a slow card the Godot game drops one effect at a time. The Unreal player has none of this yet.
+
 ## Update (2026-12-29, people made in C, without Blender)
 
 `src/body/human_*.c` reads the CC0 data of MakeHuman and writes the whole person: shape, face, skin, eyes, teeth, clothes, skeleton, weights, 15 shape keys

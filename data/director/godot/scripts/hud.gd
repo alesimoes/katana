@@ -5,6 +5,7 @@ signal picked(index: int)
 signal menu(what: String)
 
 const Words := preload("res://scripts/words.gd")
+const Chart := preload("res://scripts/chart.gd")
 
 var root := Control.new()
 var goal := Label.new()
@@ -27,6 +28,8 @@ var sheet := ColorRect.new()
 var sheet_box := VBoxContainer.new()
 var card_tween: Tween
 var note_tween: Tween
+var small := Chart.new()      # o mapa do canto
+var large := Chart.new()      # o mapa inteiro, com M
 
 
 func _label(l: Label, size: int, color := Color.WHITE) -> Label:
@@ -58,9 +61,14 @@ func _ready() -> void:
 	_place(_label(money, 24, Color(0.75, 0.95, 0.75)), Control.PRESET_TOP_RIGHT, Rect2(-280, 28, 250, 34))
 	money.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	life.show_percentage = false
+	for k in ["fill", "background"]:
+		var bar := StyleBoxFlat.new()
+		bar.bg_color = Color(0.86, 0.3, 0.24) if k == "fill" else Color(0, 0, 0, 0.55)
+		life.add_theme_stylebox_override(k, bar)
 	_place(_label(source, 13, Color(1, 1, 1, 0.7)), Control.PRESET_BOTTOM_RIGHT, Rect2(-330, -28, 320, 22))
 	source.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
-	_place(life, Control.PRESET_BOTTOM_LEFT, Rect2(32, -46, 260, 12))
+	_place(small, Control.PRESET_BOTTOM_LEFT, Rect2(32, -264, 200, 200))
+	_place(life, Control.PRESET_BOTTOM_LEFT, Rect2(32, -50, 200, 12))
 	_place(_label(hint, 24), Control.PRESET_CENTER_BOTTOM, Rect2(-400, -110, 800, 36))
 	hint.horizontal_alignment = HORIZONTAL_ALIGNMENT_CENTER
 	_place(_label(note, 30), Control.PRESET_CENTER_TOP, Rect2(-600, 130, 1200, 90))
@@ -83,6 +91,9 @@ func _ready() -> void:
 	line.autowrap_mode = TextServer.AUTOWRAP_WORD_SMART
 	box.add_child(options)
 	talk.visible = false
+	_place(large, Control.PRESET_CENTER, Rect2(-390, -390, 780, 780))
+	large.whole = true
+	large.visible = false
 	_cover(card, Color(0, 0, 0, 1), [_label(card_title, 58), _label(card_text, 26, Color(0.8, 0.8, 0.8))])
 	card.mouse_filter = Control.MOUSE_FILTER_IGNORE
 	card.visible = false

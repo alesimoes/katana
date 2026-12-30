@@ -78,9 +78,12 @@ static int dr_live(DrProj *p, const StJ *c, char *note, size_t cap) {
     if (*w) sj_set(q, "weapon", sj_str(w)); if (*sj_s(c, "style", "")) sj_set(q, "style", sj_str(sj_s(c, "style", ""))); if (*sj_s(c, "mood", "")) sj_set(q, "mood", sj_str(sj_s(c, "mood", "")));
     if (!strcmp(role, "player")) { StJ *k = sj_new(SJ_OBJ); for (const StJ *i = p->t[DR_ITEM]->kid; i; i = i->next) if (!strcmp(sj_s(i, "kind", ""), "weapon")) { StB s = {0}; dr_say(&s, "%s, %s", dr_label(i, i->k), sj_s(i, "look", "")); sj_set(k, i->k, sj_str(s.p)); free(s.p); } sj_set(q, "carry", k); }
     if (!fights && !*w) sj_set(q, "moves", sj_str("idle, talk, walk, run, jump, fall, land, hit_head, hit_body, knockdown, get_up, die"));
+    char gr[4500]; { char f[200]; snprintf(f, sizeof f, "assets/%s/%s.kgroom", c->k, c->k); snprintf(gr, sizeof gr, "%s", dr_path(p, f)); } const int hair = !access(gr, R_OK); if (hair) sj_set(q, "hair", sj_num(1));
     snprintf(rq, sizeof rq, "%.4400s/life.json", dr_path(p, "assets")); { char f[200]; snprintf(f, sizeof f, "assets/%s/life.json", c->k); snprintf(rq, sizeof rq, "%s", dr_path(p, f)); }
     char *old = stu_slurp(rq, NULL); StB b = {0}; sj_write(&b, q, 0); struct stat a, l; const int same = old && !strncmp(old, b.p, b.n) && !stat(from, &a) && !stat(to, &l) && l.st_mtime >= a.st_mtime; free(old); free(b.p); if (same) { sj_free(q); return 1; }
-    remove(to); int ok = dr_savej(rq, q); sj_free(q); snprintf(at, sizeof at, "@%s", rq); const char *const v[] = {"studio", "life", at, NULL}; ok = ok && dr_run(v, &o) && !access(to, R_OK); if (!ok) { remove(rq); dr_tail(o, "error", note, cap); } else if (o && strstr(o, "weapon model missing")) dr_tail(o, "weapon model missing", note, cap); free(o); return ok;
+    remove(to); int ok = dr_savej(rq, q); sj_free(q); snprintf(at, sizeof at, "@%s", rq); const char *const v[] = {"studio", "life", at, NULL}; ok = ok && dr_run(v, &o) && !access(to, R_OK); if (!ok) { remove(rq); dr_tail(o, "error", note, cap); } else if (o && strstr(o, "weapon model missing")) dr_tail(o, "weapon model missing", note, cap); free(o);
+    if (ok && hair) { const char *const h[] = {"studio", "draw", "--glb", from, "--groom", gr, "--bake", to, NULL}; o = NULL; if (!dr_run(h, &o)) dr_tail(o, "error", note, cap); free(o); }      /* o jogo nao le .kgroom: os fios entram no modelo */
+    return ok;
 }
 static const char *dr_failfile(const DrProj *p, const char *id) { char f[200]; snprintf(f, sizeof f, "assets/%s/failed.json", id); return dr_path(p, f); }
 static int dr_make1(DrProj *p, int type, const StJ *t, char *note, size_t cap) {      /* 1 = o recurso existe agora; 0 = falhou; -1 = nada aqui sabe fazer */

@@ -5,7 +5,7 @@ extends Node
 # Espaco dos dados: metros, frente +Z, esquerda +X. Frente do no: -Z.
 
 signal struck(who: Node, damage: float)      # acertou alguem
-signal did(what: String)                     # attack, block, dodge, shoot, stunned, down, up, equip: os testes ouvem
+signal did(what: String)                     # attack, block, dodge, shoot, stunned, down, up, equip, guard (parou um golpe): os testes ouvem
 
 const Touch := preload("res://scripts/life_touch.gd")
 const Shot := preload("res://scripts/life_shot.gd")
@@ -44,6 +44,8 @@ var clock := 0.0
 var brain := 0.0            # inimigo: tempo ate decidir de novo
 var plan := ""
 var last_hit := 0.0
+var firm := 0.0             # ate quando um golpe nao o faz parar
+var tried := -9.0          # quando atacou por ultimo
 var spent: Array[String] = []      # armas arremessadas
 var strength := {}          # arma achada no jogo: o dano que o projeto deu a ela, 1 = o comum
 
@@ -382,18 +384,20 @@ func crouch(on: bool) -> void:
 func equip(what: String) -> bool:      # "" = guardar
 	if state != "free" or what == held.get("name", "") or (what != "" and not arms.has(what)):
 		return false
-	did.emit("equip")
 	if not held.is_empty():
 		var clip: String = held.get("sheathe", "")
 		if not _start(clip, "act", "equip:" + what):
 			held = {}
 			_wear()
 			return equip(what) if what != "" else true
+		if what == "":
+			did.emit("equip")
 		return true
 	held = arms[what]
 	loaded = held.kind == "crossbow"
 	if not _start(held.get("draw", ""), "act"):
 		_wear()
+	did.emit("equip")
 	return true
 
 
@@ -453,8 +457,10 @@ func take(amount: float, from: Vector3, hit: Dictionary, who: Node) -> float:
 		if hit.get("level", "") == "low":
 			keep *= R.block.low
 		if t < R.block.parry and who and who.has_method("parried"):      # aparou na hora certa
+			did.emit("guard")
 			who.parried()
 			return 0.0
+		did.emit("guard")
 		stamina -= amount * R.stamina.block
 		rest = R.stamina.block_rest
 		body.pushed += from * float(hit.get("push", 1.0)) * R.block.push
@@ -483,10 +489,13 @@ func parried() -> void:
 	_stun("guard_break", R.block.parried)
 
 
-func _stun(clip: String, time: float) -> void:
+func _stun(clip: String, time: float) -> void:      # quem joga, logo depois de um tranco, sente o golpe mas nao para: dois inimigos nao o prendem
+	if side == "player" and state != "block" and clock < firm:
+		return
 	did.emit("stunned")
 	if _start(clip if clips.has(clip) else "hit_head", "stun", "", 0.05):
 		span = maxf(span, time)
+		firm = clock + span + float(R.hit.firm)
 
 
 func die() -> void:
@@ -804,15 +813,17 @@ func fight(who: Node3D, gap: float, speed: float, delta: float, along: Vector3) 
 		brain = 0.3
 	if brain <= 0.0:
 		brain = randf_range(0.7, 1.5)
-		if attack(randf() < 0.25, who) and randf() < 0.55:
-			_again()
+		if attack(randf() < 0.25, who):
+			tried = clock
+			if randf() < 0.55:
+				_again()
 		return [Vector3.ZERO, 0.0]
 	return [ahead.cross(Vector3.UP) * (1.0 if int(clock * 0.4) % 2 == 0 else -1.0), 0.8]
 
 
 func _crowd() -> bool:
 	for n in everyone:
-		if n != self and n.side == side and n.state == "act" and n.clips[n.act].has("hit"):
+		if n != self and n.side == side and ((n.state == "act" and n.clips[n.act].has("hit")) or n.clock - n.tried < float(R.hit.apart)):
 			return true
 	return false
 
