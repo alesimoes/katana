@@ -2,10 +2,12 @@
 // QQuickFramebufferObject (parte publica do Qt Quick); a malha vem de glbmodel.cpp, lida fora da linha da interface.
 #pragma once
 #include <QElapsedTimer>
+#include <QHash>
 #include <QMatrix4x4>
 #include <QQuickFramebufferObject>
 #include <QSet>
 #include <QTimer>
+#include <QVariantList>
 #include <QVector3D>
 #include <QtQml/qqmlregistration.h>
 #include <atomic>
@@ -36,6 +38,15 @@ class View3D : public QQuickFramebufferObject
     Q_PROPERTY(int triangles READ triangles NOTIFY statusChanged)
     Q_PROPERTY(QVector3D size READ size NOTIFY statusChanged)                          // metros: largura, altura, comprimento
     Q_PROPERTY(QVector3D eye READ eye NOTIFY cameraChanged)
+    Q_PROPERTY(QRectF freeArea MEMBER m_free NOTIFY cameraChanged)                     // parte sem paineis por cima: ao girar, o modelo fica no meio dela (vazia = tudo)
+    // animacoes do arquivo; tocam sempre em repeticao
+    Q_PROPERTY(QVariantList clips READ clips NOTIFY statusChanged)                     // {name, family, say, weapon, time, number}
+    Q_PROPERTY(int clip READ clip WRITE setClip NOTIFY clipChanged)                    // -1 = pose do arquivo
+    Q_PROPERTY(bool playing READ playing WRITE setPlaying NOTIFY playingChanged)
+    Q_PROPERTY(double speed READ speed WRITE setSpeed NOTIFY speedChanged)
+    Q_PROPERTY(double time READ time WRITE setTime NOTIFY timeChanged)                 // segundos
+    Q_PROPERTY(double duration READ duration NOTIFY clipChanged)
+    Q_PROPERTY(QString weapon READ weapon NOTIFY weaponChanged)                        // arma do clipe, ou por que ela nao aparece
 public:
     explicit View3D(QQuickItem *parent = nullptr);
     ~View3D() override;
@@ -56,6 +67,17 @@ public:
     int triangles() const;
     QVector3D size() const;
     QVector3D eye() const;
+    QVariantList clips() const { return m_clips; }
+    int clip() const { return m_clip; }
+    void setClip(int i);
+    bool playing() const { return m_playing; }
+    void setPlaying(bool p);
+    double speed() const { return m_speed; }
+    void setSpeed(double s);
+    double time() const;
+    void setTime(double t);
+    double duration() const;
+    QString weapon() const;
     Q_INVOKABLE void frame();      // enquadra o modelo de novo
     Q_INVOKABLE void zoom(qreal steps);
 
@@ -67,6 +89,11 @@ signals:
     void statusChanged();
     void drawnChanged();
     void cameraChanged();
+    void clipChanged();
+    void playingChanged();
+    void speedChanged();
+    void timeChanged();
+    void weaponChanged();
 
 protected:
     void componentComplete() override;
@@ -89,6 +116,9 @@ private:
     bool advance(float dt);        // false = parado
     QVector3D forward() const;
     QMatrix4x4 viewProj(float aspect) const;
+    void tick();                   // um quadro da animacao
+    void runTick();                // liga ou desliga o relogio da animacao
+    void loadWeapons();
     void moved() { emit cameraChanged(); update(); }
 
     QString m_source, m_mode = QStringLiteral("orbit"), m_status = QStringLiteral("empty"), m_error;
@@ -97,6 +127,7 @@ private:
     std::shared_ptr<std::atomic_bool> m_cancel;
     int m_ticket = 0;
     // girar: centro, angulos (graus) e distancia; andar e voar: pes e olhar
+    QRectF m_free;
     QVector3D m_center, m_feet;
     float m_az = 35, m_el = 18, m_dist = 5, m_yaw = 0, m_pitch = 0, m_fall = 0;
     bool m_placed = false;
@@ -105,4 +136,11 @@ private:
     QPointF m_last;
     QTimer m_timer;
     QElapsedTimer m_clock;
+    QVariantList m_clips;
+    int m_clip = -1;
+    bool m_playing = true;
+    double m_speed = 1, m_time = 0;
+    QTimer m_animTimer;
+    QElapsedTimer m_animClock;
+    QHash<QString, std::shared_ptr<GlbModel>> m_weapons;      // por nome de arquivo; nulo = lendo
 };

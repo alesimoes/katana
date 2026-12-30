@@ -1,7 +1,13 @@
 // Selftest de ponta a ponta: sobe o agente com o modelo pequeno, digita e envia pela interface
 // (eventos de teclado e mouse reais na janela QML), confere cartoes de ferramenta, sessoes,
 // dropdown, apagar com confirmacao, parar com SIGINT, e grava capturas PNG da janela.
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
 #include <QTemporaryDir>
+#include <QTimer>
+#include <QtEndian>
+#include <cmath>
 #include "selftest.h"
 
 #include <QDateTime>
@@ -19,6 +25,7 @@
 #include <functional>
 
 #include "backend.h"
+#include "glbmodel.h"
 #include "sessoes.h"
 
 namespace {
@@ -1479,6 +1486,201 @@ int runStudioTest(Backend &be, QQuickWindow *win, const QString &capDir, const Q
     fprintf(stderr, "  cartoes criados pela lista: %d\n", int(cards().size()));
     c.grab("76-reaberta.png");
 
+    fprintf(stderr, "== %d verificacoes ok, %d falhas\n", g_ok, g_fail);
+    printf("%s\n", g_fail == 0 ? "PASSOU" : "FALHOU");
+    return g_fail == 0 ? 0 : 1;
+}
+
+// monta um .glb pequeno: uma tira presa em dois ossos e quatro clipes de conta conhecida
+static bool writeAnimSample(const QString &path)
+{
+    QByteArray bin;
+    QJsonArray views, acc;
+    auto put = [&](const std::vector<float> &f, const char *type, int comps) {
+        views.append(QJsonObject{{"buffer", 0}, {"byteOffset", double(bin.size())}, {"byteLength", double(f.size() * 4)}});
+        bin.append(reinterpret_cast<const char *>(f.data()), qsizetype(f.size() * 4));
+        acc.append(QJsonObject{{"bufferView", views.size() - 1}, {"componentType", 5126}, {"count", int(f.size()) / comps}, {"type", type}});
+        return int(acc.size()) - 1;
+    };
+    const float h = std::sqrt(0.5f);
+    const int pos = put({0, 0, 0, 0.1f, 0, 0, 0, 2, 0}, "VEC3", 3), jo = put({0, 0, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0}, "VEC4", 4), we = put({1, 0, 0, 0, 1, 0, 0, 0, 1, 0, 0, 0}, "VEC4", 4),
+              ibm = put({1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 1, 0, 0, 0, 0, 1, 0, 0, 0, 0, 1, 0, 0, -1, 0, 1}, "MAT4", 16),
+              t01 = put({0, 1}, "SCALAR", 1), rot = put({0, 0, 0, 1, 0, 0, h, h}, "VEC4", 4), mv = put({0, 0, 0, 2, 0, 0}, "VEC3", 3),
+              cub = put({0, 0, 0, 0, 0, 0, 3, 0, 0, 0, 0, 0, 2, 0, 0, 0, 0, 0}, "VEC3", 3), big = put({1, 1, 1, 3, 3, 3}, "VEC3", 3);
+    // JOINTS_0 em ponto flutuante nao vale no formato: troca por bytes
+    views[jo] = QJsonObject{{"buffer", 0}, {"byteOffset", double(bin.size())}, {"byteLength", 12}};
+    bin.append(QByteArray::fromHex("000000000000000001000000"));
+    acc[jo] = QJsonObject{{"bufferView", jo}, {"componentType", 5121}, {"count", 3}, {"type", "VEC4"}};
+    auto clip = [&](const char *name, int node, const char *what, int values, const char *ip) {
+        return QJsonObject{{"name", name}, {"channels", QJsonArray{QJsonObject{{"sampler", 0}, {"target", QJsonObject{{"node", node}, {"path", what}}}}}},
+                           {"samplers", QJsonArray{QJsonObject{{"input", t01}, {"output", values}, {"interpolation", ip}}}}};
+    };
+    const QJsonObject extras{{"motion", QJsonObject{{"braco_gira", QJsonObject{{"weapon", "vara"}, {"event", 0.5}, {"loop", false}}}}},
+                             {"life", QJsonObject{{"weapons", QJsonArray{QJsonObject{{"name", "vara"}, {"bone", "ponta"}, {"hand", QJsonArray{0, 0.5, 0, 0, 0, 0, 1}}, {"holster_bone", "base"}, {"holster", QJsonArray{0.25, 0, 0, 0, 0, 0, 1}}, {"draw", "braco_gira"}}}}}}};
+    const QJsonObject j{{"asset", QJsonObject{{"version", "2.0"}}}, {"scene", 0}, {"scenes", QJsonArray{QJsonObject{{"nodes", QJsonArray{0}}}}},
+        {"nodes", QJsonArray{QJsonObject{{"name", "raiz"}, {"children", QJsonArray{1, 3}}, {"extras", extras}}, QJsonObject{{"name", "base"}, {"children", QJsonArray{2}}},
+                             QJsonObject{{"name", "ponta"}, {"translation", QJsonArray{0, 1, 0}}}, QJsonObject{{"name", "corpo"}, {"mesh", 0}, {"skin", 0}}}},
+        {"skins", QJsonArray{QJsonObject{{"joints", QJsonArray{1, 2}}, {"inverseBindMatrices", ibm}}}},
+        {"meshes", QJsonArray{QJsonObject{{"primitives", QJsonArray{QJsonObject{{"attributes", QJsonObject{{"POSITION", pos}, {"JOINTS_0", jo}, {"WEIGHTS_0", we}}}}}}}}},
+        {"animations", QJsonArray{clip("braco_gira", 1, "rotation", rot, "LINEAR"), clip("salto", 1, "translation", mv, "STEP"), clip("braco_curva", 1, "translation", cub, "CUBICSPLINE"), clip("cresce", 1, "scale", big, "LINEAR")}},
+        {"accessors", acc}, {"bufferViews", views}, {"buffers", QJsonArray{QJsonObject{{"byteLength", double(bin.size())}}}}};
+    QByteArray js = QJsonDocument(j).toJson(QJsonDocument::Compact);
+    while (js.size() % 4) js.append(' ');
+    auto u32 = [](quint32 v) { QByteArray b(4, 0); qToLittleEndian(v, b.data()); return b; };
+    QFile f(path);
+    return f.open(QIODevice::WriteOnly) && f.write(u32(0x46546C67) + u32(2) + u32(quint32(28 + js.size() + bin.size())) + u32(quint32(js.size())) + u32(0x4E4F534A) + js + u32(quint32(bin.size())) + u32(0x004E4942) + bin) > 0;
+}
+
+int runAnimTest(const QString &glb)
+{
+    g_ok = g_fail = 0;
+    QTemporaryDir tmp;
+    const std::atomic_bool stop{false};
+    const QString sample = tmp.filePath("amostra.glb");
+    check(writeAnimSample(sample), "amostra escrita");
+    const auto m = GlbModel::load(sample, GlbModel::Whole, stop);
+    check(m->error.isEmpty() && m->clips.size() == 4, QString("4 clipes lidos (%1) %2").arg(m->clips.size()).arg(m->error));
+    auto idOf = [](const GlbModel &g, const QString &n) { for (size_t i = 0; i < g.clips.size(); i++) if (g.clips[i].name == n) return int(i); return -1; };
+    auto nodeOf = [](const GlbModel &g, const QString &n) { for (size_t i = 0; i < g.nodes.size(); i++) if (g.nodes[i].name == n) return int(i); return -1; };
+    std::vector<QMatrix4x4> w;
+    auto at = [&](const char *clip, float t, const char *bone, QVector3D want) {
+        const int c = idOf(*m, clip), b = nodeOf(*m, bone);
+        if (c < 0 || b < 0) { check(false, QString("%1 / %2 existe").arg(clip, bone)); return; }
+        m->pose(c, t, &w);
+        const QVector3D p = w[size_t(b)].column(3).toVector3D();
+        check((p - want).length() < 1e-4f, QString("%1 em t=%2: %3 em (%4, %5, %6)").arg(clip).arg(double(t)).arg(bone).arg(double(p.x()), 0, 'f', 4).arg(double(p.y()), 0, 'f', 4).arg(double(p.z()), 0, 'f', 4));
+    };
+    const float h = std::sqrt(0.5f);
+    at("braco_gira", 0, "ponta", {0, 1, 0});
+    at("braco_gira", 0.5f, "ponta", {-h, h, 0});              // 45 graus em volta de z
+    at("braco_gira", 1, "ponta", {-1, 0, 0});
+    at("salto", 0.99f, "ponta", {0, 1, 0});                    // STEP: so muda na chave
+    at("salto", 1, "ponta", {2, 1, 0});
+    at("braco_curva", 0.5f, "ponta", {1.375f, 1, 0});         // 2 * 0,5 + 3 * 0,125
+    at("cresce", 0.5f, "ponta", {0, 2, 0});
+    at("cresce", 9, "ponta", {0, 3, 0});                       // depois do fim fica na ultima chave
+    if (m->clips.size() == 4) {
+        check(m->clips[0].name == "braco_gira" && m->clips[1].name == "braco_curva" && m->clips[1].family == "braco" && m->clips[2].family == "outros", "agrupados pelo comeco do nome");
+        const int c = idOf(*m, "braco_gira");
+        m->pose(c, 1, &w);
+        const auto &sk = m->skin[2];                           // o vertice de cima segue a ponta: a mesma conta que a placa faz
+        const auto &b = m->bones[sk.j[0]];
+        const QVector3D p = (w[size_t(b.first)] * b.second).map(QVector3D(sk.p[0], sk.p[1], sk.p[2]));
+        check((p - QVector3D(-2, 0, 0)).length() < 1e-4f, "a pele acompanha o osso");
+        auto held = m->held(c, 1, w);
+        check(held.size() == 1 && held[0].file == "vara" && (held[0].at.column(3).toVector3D() - QVector3D(-1.5f, 0, 0)).length() < 1e-4f, "arma na mao depois do evento");
+        m->pose(c, 0, &w); held = m->held(c, 0, w);
+        check(held.size() == 1 && (held[0].at.column(3).toVector3D() - QVector3D(0.25f, 0, 0)).length() < 1e-4f, "arma guardada antes do evento");
+    }
+    if (!glb.isEmpty()) {
+        QElapsedTimer t;
+        t.start();
+        const auto g = GlbModel::load(glb, GlbModel::Whole, stop);
+        check(g->error.isEmpty() && !g->clips.empty(), QString("%1: %2 movimentos, %3 ossos, lido em %4 ms %5").arg(QFileInfo(glb).fileName()).arg(g->clips.size()).arg(g->bones.size()).arg(t.elapsed()).arg(g->error));
+        QString fam;
+        QStringList names;
+        for (const GlbClip &c : g->clips) { if (c.family != fam) { if (!names.isEmpty()) printf("%s: %s\n", qPrintable(fam), qPrintable(names.join(", "))); names.clear(); fam = c.family; } names << QString("%1 (%2 s%3)").arg(c.name).arg(double(c.time), 0, 'f', 2).arg(c.weapon.isEmpty() ? QString() : ", " + c.weapon); }
+        printf("%s: %s\n", qPrintable(fam), qPrintable(names.join(", ")));
+        for (const GlbArm &a : g->arms) if (a.hand >= 0) {      // para conferir com outro leitor
+            for (size_t i = 0; i < g->clips.size(); i++) if (g->clips[i].weapon == a.name) {
+                const float x = g->clips[i].time * 0.37f;
+                g->pose(int(i), x, &w);
+                const QVector3D p = w[size_t(a.hand)].column(3).toVector3D();
+                printf("OSSO %s %.6f %s %.5f %.5f %.5f\n", qPrintable(g->clips[i].name), double(x), qPrintable(g->nodes[size_t(a.hand)].name), double(p.x()), double(p.y()), double(p.z()));
+                break;
+            }
+        }
+        t.restart();
+        const int n = 1000;
+        for (int i = 0; i < n && !g->clips.empty(); i++) g->pose(i % int(g->clips.size()), 0.3f, &w);
+        fprintf(stderr, "  pose: %.3f ms cada\n", double(t.nsecsElapsed()) * 1e-6 / n);
+    }
+    fprintf(stderr, "== %d verificacoes ok, %d falhas\n", g_ok, g_fail);
+    printf("%s\n", g_fail == 0 ? "PASSOU" : "FALHOU");
+    return g_fail == 0 ? 0 : 1;
+}
+
+int runViewerTest(Backend &be, QQuickWindow *win, const QString &capDir, const QString &glb)
+{
+    g_ok = g_fail = 0;
+    Ctx c{win, &be, capDir};
+    be.setTestMode(true);
+    QTest::qWait(300);
+    // maior buraco entre dois giros da linha da interface: se a leitura travasse a janela, apareceria aqui
+    QElapsedTimer beat;
+    qint64 gap = 0;
+    beat.start();
+    QTimer pulse;
+    QObject::connect(&pulse, &QTimer::timeout, win, [&] { gap = qMax(gap, beat.restart()); });
+    pulse.start(5);
+    win->setProperty("openFile", QFileInfo(glb).absoluteFilePath());
+    auto view = [&] { return c.item("view3d"); };
+    check(waitFor([&] { return view() && view()->property("drawn").toBool(); }, 90000), "o modelo aparece");
+    if (!view()) { printf("FALHOU\n"); return 1; }
+    fprintf(stderr, "  maior pausa da janela ao abrir: %lld ms\n", static_cast<long long>(gap));
+    const QVariantList clips = view()->property("clips").toList();
+    check(!clips.isEmpty(), QString("%1 movimentos na lista").arg(clips.size()));
+    auto clip = [&] { return view()->property("clip").toInt(); };
+    auto time = [&] { return view()->property("time").toDouble(); };
+    auto playing = [&] { return view()->property("playing").toBool(); };
+    auto name = [&] { return clips.value(clip()).toMap()["name"].toString(); };
+    auto area = [&] {      // o meio da janela, onde esta o modelo, sem os paineis
+        const QImage im = win->grabWindow();
+        return im.copy(im.width() * 52 / 100, im.height() / 6, im.width() * 45 / 100, im.height() / 2);
+    };
+    double a = time();
+    gap = 0;
+    check(clip() == 0 && playing() && waitFor([&] { return std::abs(time() - a) > 0.2; }, 5000), "o primeiro toca sozinho");
+    QTest::qWait(1000);
+    fprintf(stderr, "  maior pausa da janela tocando: %lld ms\n", static_cast<long long>(gap));
+    c.grab("80-movimentos.png");
+    QTest::keyClick(win, Qt::Key_Space);
+    check(!playing(), "espaco pausa");
+    a = time(); QTest::qWait(200);
+    check(time() == a, "pausado, o tempo para");
+    if (clips.size() > 1) {
+        QTest::keyClick(win, Qt::Key_Right);
+        check(clip() == 1, "seta: proximo");
+        QTest::keyClick(win, Qt::Key_Left); QTest::keyClick(win, Qt::Key_Left);
+        check(clip() == clips.size() - 1, "seta: anterior, dando a volta");
+    }
+    view()->setProperty("clip", 0);
+    c.click(c.item("moveSpeed_2"));
+    check(view()->property("speed").toDouble() == 2, "velocidade 2x");
+    c.click(c.item("moveSpeed_1"));
+    // a barra de tempo muda a imagem: a pele segue o clipe
+    QQuickItem *bar = c.item("moveTime");
+    view()->setProperty("time", 0.0); QTest::qWait(300);
+    const QImage i0 = area();
+    c.click(bar);
+    check(std::abs(time() - view()->property("duration").toDouble() / 2) < 0.1 * view()->property("duration").toDouble(), "clicar na barra de tempo");
+    QStringList want;
+    for (const char *k : {"run", "roundhouse", "sword_cut", "sword_draw", "shield_block", "bow_aim", "rifle_shoot", "deadlift", "die"}) for (const QVariant &v : clips) if (v.toMap()["name"] == k) want << k;
+    if (want.isEmpty()) want << clips.last().toMap()["name"].toString();
+    int shot = 81;
+    for (const QString &k : want) {      // pela busca, como o dono faria
+        QQuickItem *in = c.item("moveSearch");
+        c.click(in);
+        QTest::keyClick(win, Qt::Key_A, Qt::ControlModifier); QTest::keyClick(win, Qt::Key_Delete);
+        typeText(win, k);
+        QQuickItem *hit = nullptr;
+        waitFor([&] { QList<QQuickItem *> l; findAll(c.root(), "moveItem", l); hit = nullptr; for (QQuickItem *q : l) if (clips.value(q->property("modelData").toMap()["clip"].toInt()).toMap()["name"] == k) hit = q; return hit != nullptr; }, 3000);
+        check(hit, "a busca acha " + k);
+        if (!hit) continue;
+        if (shot == 81) c.grab("80-busca.png");
+        c.click(hit);
+        check(name() == k, k + " escolhido");
+        view()->setProperty("time", view()->property("duration").toDouble() * 0.45);
+        const QString arm = clips.value(clip()).toMap()["weapon"].toString();
+        if (!arm.isEmpty()) check(waitFor([&] { const QString s = view()->property("weapon").toString(); return !s.isEmpty() && !s.contains(':'); }, 20000), k + ": arma na mao: " + view()->property("weapon").toString());
+        QTest::qWait(400);
+        check(area() != i0, k + ": a imagem mudou");
+        c.grab(QString("%1-%2.png").arg(shot++).arg(k));
+    }
+    QTest::keyClick(win, Qt::Key_Space);
+    check(playing(), "espaco volta a tocar");
+    QTest::keyClick(win, Qt::Key_Escape);
+    check(waitFor([&] { return !c.item("viewer3d"); }, 5000), "Esc fecha");
     fprintf(stderr, "== %d verificacoes ok, %d falhas\n", g_ok, g_fail);
     printf("%s\n", g_fail == 0 ? "PASSOU" : "FALHOU");
     return g_fail == 0 ? 0 : 1;

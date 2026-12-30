@@ -1,6 +1,7 @@
 #include "view3d.h"
 
 #include <QCoreApplication>
+#include <QFileInfo>
 #include <QOpenGLContext>
 #include <QOpenGLExtraFunctions>
 #include <QOpenGLFramebufferObject>
@@ -11,18 +12,39 @@
 #include <QSGRendererInterface>
 #include <QThreadPool>
 #include <QtMath>
+#include <algorithm>
+#include <map>
 
 #include "glbmodel.h"
 
-static const float kEye = 1.68f, kBody = 0.28f, kStep = 0.55f;      // altura dos olhos, raio de quem anda, degrau que sobe
+static const float kEye = 1.68f, kBody = 0.28f, kStep = 0.55f, kLens = 15;      // altura dos olhos, raio de quem anda, degrau que sobe; meia abertura da lente ao girar (graus): estreita, para nada perto da camera parecer maior
 
 // ---------- desenho (linha de execucao do Qt Quick) ----------
 
 static const char *VS = R"(
 in vec3 aP; in vec3 aN; in vec2 aT; in vec4 aC;
-uniform mat4 uVP; uniform vec3 uEye;
+in vec4 aJ; in vec4 aW; in vec3 aMP; in vec3 aMN;      // ossos e pesos; forma (corda do arco)
+uniform mat4 uVP; uniform vec3 uEye; uniform mat4 uModel; uniform float uMorph; uniform float uSkin;
+uniform highp sampler2D tPose;      // 3 pontos por osso: as linhas da matriz
 out vec3 vP; out vec3 vN; out vec2 vT; out vec4 vC;
-void main() { vP = aP - uEye; vN = aN; vT = aT; vC = aC; gl_Position = uVP * vec4(vP, 1.0); }
+void bone(float j, float w, inout vec4 a, inout vec4 b, inout vec4 c) {
+    if (w <= 0.0) return;
+    int i = int(j + 0.5); ivec2 q = ivec2((i % 512) * 3, i / 512);
+    a += texelFetch(tPose, q, 0) * w; b += texelFetch(tPose, q + ivec2(1, 0), 0) * w; c += texelFetch(tPose, q + ivec2(2, 0), 0) * w;
+}
+void main() {
+    vec4 p = vec4(aP, 1.0); vec3 n = aN;
+    if (uMorph > 0.0) { p.xyz += aMP * uMorph; n += aMN * uMorph; }
+    if (uSkin > 0.5) {
+        vec4 a = vec4(0.0), b = vec4(0.0), c = vec4(0.0);
+        bone(aJ.x, aW.x, a, b, c); bone(aJ.y, aW.y, a, b, c); bone(aJ.z, aW.z, a, b, c); bone(aJ.w, aW.w, a, b, c);
+        p = vec4(vec3(dot(a, p), dot(b, p), dot(c, p)) / max(dot(aW, vec4(1.0)), 1e-4), 1.0);
+        vec3 k = cross(b.xyz, c.xyz);      // cofatores: certo tambem com tamanho diferente por eixo
+        n = vec3(dot(k, n), dot(cross(c.xyz, a.xyz), n), dot(cross(a.xyz, b.xyz), n)) * (dot(a.xyz, k) < 0.0 ? -1.0 : 1.0);
+        n = dot(n, n) > 0.0 ? normalize(n) : aN;
+    }
+    vP = (uModel * p).xyz - uEye; vN = mat3(uModel) * n; vT = aT; vC = aC; gl_Position = uVP * vec4(vP, 1.0);
+}
 )";
 
 static const char *FS_LIGHT = R"(
@@ -152,6 +174,8 @@ public:
     {
         auto *v = static_cast<View3D *>(item);
         if (v->m_model != m_model) { m_model = v->m_model; m_fresh = true; m_done = false; }
+        m_clip = v->m_clip; m_time = float(v->time());
+        m_weapons = v->m_weapons;
         const float aspect = v->height() > 0 ? float(v->width() / v->height()) : 1.f;
         m_vp = v->viewProj(aspect);
         m_eye = v->eye();
@@ -165,14 +189,16 @@ public:
     void render() override
     {
         if (!m_ready) init();
-        if (m_fresh) { dropModel(); m_fresh = false; upload(); }
+        if (m_fresh) { dropModel(); m_fresh = false; upload(m_main, m_model); }
         glDisable(GL_SCISSOR_TEST);
         glViewport(0, 0, framebufferObject()->width(), framebufferObject()->height());
         glClearColor(0, 0, 0, 0);
         glDepthMask(GL_TRUE);
         glClear(GL_COLOR_BUFFER_BIT | GL_DEPTH_BUFFER_BIT);
-        if (m_ok && m_model && m_vao) {
-            bool more = textures();
+        if (m_ok && m_model && m_main.vao) {
+            pose();
+            bool more = textures(m_main);
+            for (const GlbHeld &h : m_held) if (auto it = m_parts.find(h.file); it != m_parts.end()) more = textures(it->second) || more;
             draw();
             if (more) update();
             else if (!m_done) { m_done = true; emit m_relay->drawn(m_model.get()); }
@@ -192,6 +218,7 @@ private:
             p.addShaderFromSourceCode(QOpenGLShader::Vertex, head + vs);
             p.addShaderFromSourceCode(QOpenGLShader::Fragment, head + fs);
             p.bindAttributeLocation("aP", 0); p.bindAttributeLocation("aN", 1); p.bindAttributeLocation("aT", 2); p.bindAttributeLocation("aC", 3);
+            p.bindAttributeLocation("aJ", 4); p.bindAttributeLocation("aW", 5); p.bindAttributeLocation("aMP", 6); p.bindAttributeLocation("aMN", 7);
             if (p.link()) return true;
             qWarning("view3d: %s", qPrintable(p.log()));
             return false;
@@ -214,32 +241,87 @@ private:
         if (c->hasExtension("GL_EXT_texture_filter_anisotropic")) glGetFloatv(0x84FF, &m_aniso);
     }
 
-    void upload()
+    struct Mesh {      // um modelo na placa: o principal ou uma arma
+        std::shared_ptr<GlbModel> model;
+        GLuint vao = 0, buf[3] = {0, 0, 0};
+        std::vector<GLuint> tex;
+        size_t next = 0;
+    };
+
+    void upload(Mesh &g, const std::shared_ptr<GlbModel> &model)
     {
-        if (!m_ok || !m_model || m_model->idx.empty()) return;
-        glGenVertexArrays(1, &m_vao); glGenBuffers(2, m_buf);
-        glBindVertexArray(m_vao);
-        glBindBuffer(GL_ARRAY_BUFFER, m_buf[0]);
-        glBufferData(GL_ARRAY_BUFFER, qsizetype(m_model->v.size() * sizeof(GlbVertex)), m_model->v.data(), GL_STATIC_DRAW);
-        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, m_buf[1]);
-        glBufferData(GL_ELEMENT_ARRAY_BUFFER, qsizetype(m_model->idx.size() * 4), m_model->idx.data(), GL_STATIC_DRAW);
+        if (!m_ok || !model || model->idx.empty()) return;
+        g.model = model;
+        glGenVertexArrays(1, &g.vao); glGenBuffers(3, g.buf);
+        glBindVertexArray(g.vao);
+        glBindBuffer(GL_ARRAY_BUFFER, g.buf[0]);
+        glBufferData(GL_ARRAY_BUFFER, qsizetype(model->v.size() * sizeof(GlbVertex)), model->v.data(), GL_STATIC_DRAW);
+        glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, g.buf[1]);
+        glBufferData(GL_ELEMENT_ARRAY_BUFFER, qsizetype(model->idx.size() * 4), model->idx.data(), GL_STATIC_DRAW);
         auto at = [&](GLuint i, int n, GLenum t, bool norm, size_t off) { glEnableVertexAttribArray(i); glVertexAttribPointer(i, n, t, norm, sizeof(GlbVertex), reinterpret_cast<const void *>(off)); };
         at(0, 3, GL_FLOAT, false, offsetof(GlbVertex, p)); at(1, 3, GL_FLOAT, false, offsetof(GlbVertex, n));
         at(2, 2, GL_FLOAT, false, offsetof(GlbVertex, uv)); at(3, 4, GL_UNSIGNED_BYTE, true, offsetof(GlbVertex, c));
+        const bool rig = !model->skin.empty(), morph = model->morph.size() == model->v.size() * 6;
+        if (rig || morph) {
+            glBindBuffer(GL_ARRAY_BUFFER, g.buf[2]);
+            if (rig) glBufferData(GL_ARRAY_BUFFER, qsizetype(model->skin.size() * sizeof(GlbSkinVertex)), model->skin.data(), GL_STATIC_DRAW);
+            else glBufferData(GL_ARRAY_BUFFER, qsizetype(model->morph.size() * sizeof(float)), model->morph.data(), GL_STATIC_DRAW);
+            auto more = [&](GLuint i, int n, GLenum t, bool norm, int stride, size_t off) { glEnableVertexAttribArray(i); glVertexAttribPointer(i, n, t, norm, stride, reinterpret_cast<const void *>(off)); };
+            if (rig) {      // no lugar da posicao parada, a de repouso
+                const int s = sizeof(GlbSkinVertex);
+                more(0, 3, GL_FLOAT, false, s, offsetof(GlbSkinVertex, p)); more(1, 3, GL_FLOAT, false, s, offsetof(GlbSkinVertex, n));
+                more(4, 4, GL_UNSIGNED_SHORT, false, s, offsetof(GlbSkinVertex, j)); more(5, 4, GL_UNSIGNED_SHORT, true, s, offsetof(GlbSkinVertex, w));
+            } else { more(6, 3, GL_FLOAT, false, 24, 0); more(7, 3, GL_FLOAT, false, 24, 12); }
+        }
         glBindVertexArray(0);
-        m_tex.assign(m_model->images.size(), 0);
-        m_next = 0;
+        g.tex.assign(model->images.size(), 0);
+        g.next = 0;
     }
 
-    bool textures()      // poucas por quadro, para a janela nao travar; true = ainda falta
+    void pose()      // ossos do instante e armas na mao; a pele fica por conta da placa
+    {
+        m_held.clear();
+        if (m_model->skin.empty()) return;
+        m_model->pose(m_clip, m_time, &m_world);
+        const size_t n = m_model->bones.size(), rows = (n + 511) / 512;
+        m_bones.assign(rows * 512 * 12, 0.f);
+        for (size_t i = 0; i < n; i++) {
+            const auto &[node, inv] = m_model->bones[i];
+            const QMatrix4x4 m = node < 0 ? inv : m_world[size_t(node)] * inv;
+            for (int r = 0; r < 3; r++) for (int c = 0; c < 4; c++) m_bones[i * 12 + size_t(r * 4 + c)] = m(r, c);
+        }
+        glActiveTexture(GL_TEXTURE5);
+        if (!m_poseTex) {
+            glGenTextures(1, &m_poseTex);
+            glBindTexture(GL_TEXTURE_2D, m_poseTex);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE); glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            m_poseRows = 0;
+        }
+        glBindTexture(GL_TEXTURE_2D, m_poseTex);
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+        glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
+        if (m_poseRows != rows) glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA32F, 1536, GLsizei(rows), 0, GL_RGBA, GL_FLOAT, m_bones.data());
+        else glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, 1536, GLsizei(rows), GL_RGBA, GL_FLOAT, m_bones.data());
+        m_poseRows = rows;
+        for (const GlbHeld &h : m_model->held(m_clip, m_time, m_world)) {
+            const auto w = m_weapons.constFind(h.file);
+            if (w == m_weapons.constEnd() || !*w || (*w)->idx.empty()) continue;
+            Mesh &g = m_parts[h.file];
+            if (!g.vao) upload(g, *w);
+            if (g.vao) m_held.push_back(h);
+        }
+    }
+
+    bool textures(Mesh &m)      // poucas por quadro, para a janela nao travar; true = ainda falta
     {
         qint64 left = 12 * 1048576;
-        for (; m_next < m_tex.size() && left > 0; m_next++) {
-            const GlbImage &g = m_model->images[m_next];
+        for (; m.next < m.tex.size() && left > 0; m.next++) {
+            const GlbImage &g = m.model->images[m.next];
             if (g.im.isNull()) continue;
             glActiveTexture(GL_TEXTURE0);
-            glGenTextures(1, &m_tex[m_next]);
-            glBindTexture(GL_TEXTURE_2D, m_tex[m_next]);
+            glGenTextures(1, &m.tex[m.next]);
+            glBindTexture(GL_TEXTURE_2D, m.tex[m.next]);
             glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
             glPixelStorei(GL_UNPACK_ROW_LENGTH, 0);
             glTexImage2D(GL_TEXTURE_2D, 0, g.srgb ? GL_SRGB8_ALPHA8 : GL_RGBA8, g.im.width(), g.im.height(), 0, GL_RGBA, GL_UNSIGNED_BYTE, g.im.constBits());
@@ -251,7 +333,7 @@ private:
             if (m_aniso > 1) glTexParameterf(GL_TEXTURE_2D, 0x84FE, qMin(m_aniso, 8.f));
             left -= g.im.sizeInBytes();
         }
-        return m_next < m_tex.size();
+        return m.next < m.tex.size();
     }
 
     void draw()
@@ -278,39 +360,57 @@ private:
         m_prog.setUniformValue("uEye", m_eye);
         static const char *const S[] = {"tBase", "tMr", "tNormal", "tEmissive", "tOcclusion"};
         for (int i = 0; i < 5; i++) m_prog.setUniformValue(S[i], i);
-        glBindVertexArray(m_vao);
+        m_prog.setUniformValue("tPose", 5);
+        glActiveTexture(GL_TEXTURE5); glBindTexture(GL_TEXTURE_2D, m_model->skin.empty() ? m_white : m_poseTex);
         for (int pass = 0; pass < 2; pass++) {      // transparentes por ultimo, sem gravar profundidade
             if (pass) { glEnable(GL_BLEND); glBlendFuncSeparate(GL_ONE, GL_ONE_MINUS_SRC_ALPHA, GL_ONE, GL_ONE_MINUS_SRC_ALPHA); glDepthMask(GL_FALSE); }
-            for (const GlbGroup &g : m_model->groups) {
-                const GlbMaterial &m = m_model->materials[size_t(g.material)];
-                if ((m.alpha == 2) != (pass == 1)) continue;
-                const int t[5] = {m.tBase, m.tMr, m.tNormal, m.tEmissive, m.tOcclusion};
-                for (int i = 0; i < 5; i++) { glActiveTexture(GLenum(GL_TEXTURE0 + i)); glBindTexture(GL_TEXTURE_2D, t[i] >= 0 && m_tex[size_t(t[i])] ? m_tex[size_t(t[i])] : m_white); }
-                m_prog.setUniformValue("uBase", m.base[0], m.base[1], m.base[2], m.base[3]);
-                m_prog.setUniformValue("uEmissive", m.emissive[0], m.emissive[1], m.emissive[2]);
-                m_prog.setUniformValue("uPbr", m.metal, m.rough, m.normalScale, m.tOcclusion >= 0 ? m.occlusion : 0.f);
-                m_prog.setUniformValue("uCoat", m.coat, m.coatRough, m.cut, float(m.alpha));
-                m_prog.setUniformValue("uHas", m.tNormal >= 0 && m_tex[size_t(m.tNormal)] ? 1.f : 0.f, m.unlit ? 1.f : 0.f, 0.f, 0.f);
-                if (m.twoSided) glDisable(GL_CULL_FACE); else { glEnable(GL_CULL_FACE); glCullFace(GL_BACK); }
-                glDrawElements(GL_TRIANGLES, GLsizei(g.count), GL_UNSIGNED_INT, reinterpret_cast<const void *>(size_t(g.first) * 4));
-            }
+            draw(m_main, QMatrix4x4(), 0, pass);
+            for (const GlbHeld &h : m_held) draw(m_parts[h.file], h.at, h.draw, pass);
         }
         glDepthMask(GL_TRUE); glDisable(GL_BLEND);
         glBindVertexArray(0);
         m_prog.release();
     }
 
+    void draw(const Mesh &mesh, const QMatrix4x4 &at, float morph, int pass)
+    {
+        glBindVertexArray(mesh.vao);
+        m_prog.setUniformValue("uModel", at);
+        m_prog.setUniformValue("uSkin", mesh.model->skin.empty() ? 0.f : 1.f);
+        m_prog.setUniformValue("uMorph", mesh.model->morph.empty() ? 0.f : morph);
+        for (const GlbGroup &g : mesh.model->groups) {
+            const GlbMaterial &m = mesh.model->materials[size_t(g.material)];
+            if ((m.alpha == 2) != (pass == 1)) continue;
+            const int t[5] = {m.tBase, m.tMr, m.tNormal, m.tEmissive, m.tOcclusion};
+            for (int i = 0; i < 5; i++) { glActiveTexture(GLenum(GL_TEXTURE0 + i)); glBindTexture(GL_TEXTURE_2D, t[i] >= 0 && mesh.tex[size_t(t[i])] ? mesh.tex[size_t(t[i])] : m_white); }
+            m_prog.setUniformValue("uBase", m.base[0], m.base[1], m.base[2], m.base[3]);
+            m_prog.setUniformValue("uEmissive", m.emissive[0], m.emissive[1], m.emissive[2]);
+            m_prog.setUniformValue("uPbr", m.metal, m.rough, m.normalScale, m.tOcclusion >= 0 ? m.occlusion : 0.f);
+            m_prog.setUniformValue("uCoat", m.coat, m.coatRough, m.cut, float(m.alpha));
+            m_prog.setUniformValue("uHas", m.tNormal >= 0 && mesh.tex[size_t(m.tNormal)] ? 1.f : 0.f, m.unlit ? 1.f : 0.f, 0.f, 0.f);
+            if (m.twoSided) glDisable(GL_CULL_FACE); else { glEnable(GL_CULL_FACE); glCullFace(GL_BACK); }
+            glDrawElements(GL_TRIANGLES, GLsizei(g.count), GL_UNSIGNED_INT, reinterpret_cast<const void *>(size_t(g.first) * 4));
+        }
+    }
+
+    void dropMesh(Mesh &g)
+    {
+        if (g.vao) { glDeleteVertexArrays(1, &g.vao); glDeleteBuffers(3, g.buf); }
+        for (GLuint t : g.tex) if (t) glDeleteTextures(1, &t);
+        g = Mesh();
+    }
     void dropModel()
     {
-        if (m_vao) { glDeleteVertexArrays(1, &m_vao); glDeleteBuffers(2, m_buf); m_vao = 0; }
-        for (GLuint t : m_tex) if (t) glDeleteTextures(1, &t);
-        m_tex.clear();
+        dropMesh(m_main);
+        for (auto &p : m_parts) dropMesh(p.second);
+        m_parts.clear(); m_held.clear();
     }
     void drop()
     {
         if (!m_ready || !QOpenGLContext::currentContext()) return;
         dropModel();
         if (m_white) glDeleteTextures(1, &m_white);
+        if (m_poseTex) glDeleteTextures(1, &m_poseTex);
         if (m_fullVao) { glDeleteVertexArrays(1, &m_fullVao); glDeleteBuffers(1, &m_fullBuf); }
     }
 
@@ -319,10 +419,17 @@ private:
     QMatrix4x4 m_vp;
     QVector3D m_eye;
     bool m_ready = false, m_ok = false, m_fresh = false, m_done = false, m_dark = true;
-    GLuint m_vao = 0, m_buf[2] = {0, 0}, m_white = 0, m_fullVao = 0, m_fullBuf = 0;
+    GLuint m_white = 0, m_poseTex = 0, m_fullVao = 0, m_fullBuf = 0;
     std::unique_ptr<View3DRelay> m_relay;
-    std::vector<GLuint> m_tex;
-    size_t m_next = 0;
+    Mesh m_main;
+    std::map<QString, Mesh> m_parts;                         // armas ja na placa
+    std::vector<GlbHeld> m_held;
+    QHash<QString, std::shared_ptr<GlbModel>> m_weapons;
+    std::vector<QMatrix4x4> m_world;
+    std::vector<float> m_bones;
+    size_t m_poseRows = 0;
+    int m_clip = -1;
+    float m_time = 0;
     float m_aniso = 0;
 };
 
@@ -337,6 +444,10 @@ View3D::View3D(QQuickItem *parent) : QQuickFramebufferObject(parent)
     m_timer.setInterval(15);
     m_timer.setTimerType(Qt::PreciseTimer);
     connect(&m_timer, &QTimer::timeout, this, &View3D::step);
+    m_animTimer.setInterval(16);
+    m_animTimer.setTimerType(Qt::PreciseTimer);
+    connect(&m_animTimer, &QTimer::timeout, this, &View3D::tick);
+    connect(this, &QQuickItem::visibleChanged, this, &View3D::runTick);
 }
 
 View3D::~View3D() { if (m_cancel) *m_cancel = true; }
@@ -389,23 +500,103 @@ void View3D::load()
     if (m_cancel) *m_cancel = true;      // a leitura anterior para sozinha; o resultado dela e ignorado pela senha
     m_model.reset();
     m_drawn = false; m_placed = false; m_error.clear(); m_keys.clear(); m_timer.stop();
+    m_clips.clear(); m_weapons.clear(); m_clip = -1; m_time = 0; runTick();
     m_status = m_source.isEmpty() ? QStringLiteral("empty") : QStringLiteral("loading");
-    emit statusChanged(); emit drawnChanged();
+    emit statusChanged(); emit drawnChanged(); emit clipChanged(); emit timeChanged(); emit weaponChanged();
     update();
     if (m_source.isEmpty()) return;
     m_cancel = std::make_shared<std::atomic_bool>(false);
     const int ticket = ++m_ticket;
     QPointer<View3D> me(this);
     QThreadPool::globalInstance()->start([me, ticket, path = m_source, thumb = m_thumb, cancel = m_cancel] {
-        auto m = GlbModel::load(path, thumb, *cancel);
+        auto m = GlbModel::load(path, thumb ? GlbModel::Thumb : GlbModel::Whole, *cancel);
         QMetaObject::invokeMethod(QCoreApplication::instance(), [me, ticket, m] {      // de volta na linha da interface
             if (!me || me->m_ticket != ticket) return;
             if (!m->error.isEmpty() || m->idx.empty()) { me->m_error = m->error; me->m_status = QStringLiteral("error"); }
             else { me->m_model = m; me->m_status = QStringLiteral("ready"); me->frame(); if (me->m_mode != "orbit") me->place(); }
+            if (me->m_model) for (const GlbClip &c : m->clips) me->m_clips.append(QVariantMap{{"name", c.name}, {"family", c.family}, {"say", c.say}, {"weapon", c.weapon}, {"time", c.time}, {"number", c.number}});
             emit me->statusChanged();
+            if (!me->m_clips.isEmpty()) me->setClip(0);
             me->update();
         }, Qt::QueuedConnection);
     });
+}
+
+// ---------- animacao ----------
+
+static const double kRest = 0.6;      // movimento que nao e um ciclo: descansa no fim antes de repetir
+
+double View3D::duration() const { return m_model && m_clip >= 0 ? double(m_model->clips[size_t(m_clip)].time) : 0; }
+double View3D::time() const { return qMin(m_time, duration()); }
+
+void View3D::setClip(int i)
+{
+    if (!m_model || i < -1 || i >= int(m_model->clips.size())) return;
+    m_clip = i; m_time = 0;
+    loadWeapons();
+    runTick();
+    emit clipChanged(); emit timeChanged(); emit weaponChanged();
+    update();
+}
+
+void View3D::setPlaying(bool p) { if (p != m_playing) { m_playing = p; runTick(); emit playingChanged(); } }
+void View3D::setSpeed(double s) { s = qBound(0.05, s, 4.0); if (!qFuzzyCompare(s, m_speed)) { m_speed = s; emit speedChanged(); } }
+void View3D::setTime(double t) { m_time = qBound(0.0, t, duration()); emit timeChanged(); update(); }
+
+void View3D::runTick()
+{
+    const bool on = m_playing && m_clip >= 0 && isVisible() && duration() > 0;
+    if (on && !m_animTimer.isActive()) { m_animClock.restart(); m_animTimer.start(); }
+    else if (!on) m_animTimer.stop();
+}
+
+void View3D::tick()
+{
+    if (!m_model || m_clip < 0) { m_animTimer.stop(); return; }
+    const double all = duration() + (m_model->clips[size_t(m_clip)].loop ? 0 : kRest);
+    m_time += qMin(0.25, double(m_animClock.nsecsElapsed()) * 1e-9) * m_speed;
+    m_animClock.restart();
+    if (m_time >= all) m_time = std::fmod(m_time, all);
+    emit timeChanged();
+    update();
+}
+
+// as armas ficam em weapons/ ao lado do modelo; cada uma e lida na primeira vez que um clipe a pede
+void View3D::loadWeapons()
+{
+    const QString dir = QFileInfo(m_source).absolutePath() + "/weapons/";
+    for (const QString &f : m_model->weaponFiles(m_clip)) {
+        if (m_weapons.contains(f)) continue;
+        m_weapons.insert(f, nullptr);
+        QPointer<View3D> me(this);
+        QThreadPool::globalInstance()->start([me, f, path = dir + f + ".glb", ticket = m_ticket, cancel = m_cancel] {
+            auto m = GlbModel::load(path, GlbModel::Part, *cancel);
+            QMetaObject::invokeMethod(QCoreApplication::instance(), [me, f, ticket, m] {
+                if (!me || me->m_ticket != ticket) return;
+                me->m_weapons.insert(f, m);
+                emit me->weaponChanged();
+                me->update();
+            }, Qt::QueuedConnection);
+        });
+    }
+}
+
+QString View3D::weapon() const
+{
+    if (!m_model || m_clip < 0) return {};
+    const QString w = m_model->clips[size_t(m_clip)].weapon;
+    if (w.isEmpty()) return {};
+    const QStringList files = m_model->weaponFiles(m_clip);
+    if (files.isEmpty()) return QStringLiteral("%1: o arquivo não diz onde fica na mão").arg(w);
+    QStringList names;
+    for (const QString &f : files) {
+        QString label = f;
+        for (const GlbArm &a : m_model->arms) if (a.name == f) label = a.label;
+        const auto m = m_weapons.value(f);
+        if (m && m->idx.empty()) return QStringLiteral("%1: falta weapons/%2.glb").arg(label, f);
+        if (m && std::any_of(m_model->arms.begin(), m_model->arms.end(), [&](const GlbArm &a) { return a.name == f; })) names << label;
+    }
+    return names.join(" e ");
 }
 
 int View3D::triangles() const { return m_model ? int(m_model->idx.size() / 3) : 0; }
@@ -437,7 +628,8 @@ void View3D::frame()
     const float r = qMax(0.05f, (m_model->hi - m_model->lo).length() / 2);
     m_az = m_model->front < 0 ? 145 : 35;
     m_el = r > 25 ? 32 : 16;
-    m_dist = r / std::sin(qDegreesToRadians(20.f)) * (r > 25 ? 0.8f : 0.86f);
+    m_dist = r / std::sin(qDegreesToRadians(kLens)) * (r > 25 ? 0.8f : 0.86f);
+    if (!m_model->clips.empty()) m_dist *= 1.35f;      // folga para bracos, pernas e armas
     moved();
 }
 
@@ -499,7 +691,14 @@ QMatrix4x4 View3D::viewProj(float aspect) const
     QMatrix4x4 p, v;
     const float r = m_model ? (m_model->hi - m_model->lo).length() / 2 : 1;
     if (m_mode == "orbit") {
-        const float fov = aspect >= 1 ? 40.f : qRadiansToDegrees(2 * std::atan(std::tan(qDegreesToRadians(20.f)) / aspect));
+        const bool part = m_free.width() > 60 && m_free.height() > 60 && width() > 0 && height() > 0;
+        if (part) {      // a lente vale para a parte livre; o resto da tela continua a mesma imagem
+            const QPointF c = m_free.center();
+            p.translate(float(2 * c.x() / width() - 1), float(1 - 2 * c.y() / height()));
+            p.scale(float(m_free.width() / width()), float(m_free.height() / height()));
+            aspect = float(m_free.width() / m_free.height());
+        }
+        const float fov = aspect >= 1 ? 2 * kLens : qRadiansToDegrees(2 * std::atan(std::tan(qDegreesToRadians(kLens)) / aspect));
         p.perspective(fov, aspect, qMax(m_dist * 0.01f, (m_dist - r * 1.1f) * 0.5f), m_dist + r * 8 + 30);
         v.lookAt({}, m_center - eye(), {0, 1, 0});
     } else {
@@ -567,7 +766,7 @@ void View3D::mouseMoveEvent(QMouseEvent *e)
         m_az -= float(d.x()) * 0.4f; m_el = qBound(-88.f, m_el + float(d.y()) * 0.4f, 88.f);
     } else {      // arrasta o centro
         const QVector3D look = (m_center - eye()).normalized(), side = QVector3D::crossProduct(look, {0, 1, 0}).normalized(), up = QVector3D::crossProduct(side, look);
-        const float k = 2 * m_dist * std::tan(qDegreesToRadians(20.f)) / qMax(1.f, float(height()));
+        const float k = 2 * m_dist * std::tan(qDegreesToRadians(kLens)) / qMax(1.f, float(m_free.height() > 60 ? m_free.height() : height()));
         m_center += (up * float(d.y()) - side * float(d.x())) * k;
     }
     moved();
@@ -584,6 +783,10 @@ void View3D::keyPressEvent(QKeyEvent *e)
 {
     static const QSet<int> K = {Qt::Key_W, Qt::Key_A, Qt::Key_S, Qt::Key_D, Qt::Key_Up, Qt::Key_Down, Qt::Key_Left, Qt::Key_Right, Qt::Key_E, Qt::Key_Q, Qt::Key_C, Qt::Key_Space};
     m_fast = e->modifiers() & Qt::ShiftModifier || e->key() == Qt::Key_Shift;
+    if (m_mode == "orbit" && !m_clips.isEmpty() && (e->key() == Qt::Key_Left || e->key() == Qt::Key_Right || e->key() == Qt::Key_Up || e->key() == Qt::Key_Down || e->key() == Qt::Key_Space)) {
+        e->ignore();      // com animacoes, as setas trocam de movimento e o espaco pausa (Viewer3D.qml)
+        return;
+    }
     if (m_mode == "orbit" && (e->key() == Qt::Key_Left || e->key() == Qt::Key_Right || e->key() == Qt::Key_Up || e->key() == Qt::Key_Down)) {
         m_az += e->key() == Qt::Key_Left ? -6 : e->key() == Qt::Key_Right ? 6 : 0;
         m_el = qBound(-88.f, m_el + (e->key() == Qt::Key_Up ? 6.f : e->key() == Qt::Key_Down ? -6.f : 0.f), 88.f);

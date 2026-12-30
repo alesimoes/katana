@@ -46,6 +46,10 @@ int main(int argc, char **argv)
             selftest = standin = true;
         if (QByteArray(argv[i]).startsWith("--selftest-studio"))
             selftest = standin = studio = true;
+        if (QByteArray(argv[i]).startsWith("--selftest-viewer"))
+            selftest = standin = studio = true;
+        if (QByteArray(argv[i]) == "--selftest-anim")      // so texto: sem janela, sem placa, sem motor
+            return runAnimTest(i + 1 < argc ? QString::fromLocal8Bit(argv[i + 1]) : QString());
     }
     // teste com motor de mentira: HOME temporario (o ~/.katana do dono nao e tocado) com especializacoes e um modelo de mentira
     QTemporaryDir standinDir;
@@ -108,7 +112,9 @@ int main(int argc, char **argv)
     QCommandLineOption oEngine("selftest-engine", "katana de verdade para o teste de exportar para FiveM.", "caminho");
     QCommandLineOption oOpen("selftest-open", "Abre a janela com o motor de verdade, espera ele responder, grava a captura e sai (0 = tudo certo).", "arquivo.png");
     QCommandLineOption oView("view", "Abre um arquivo .glb no visualizador 3D (o arquivo solto na janela tambem abre).", "arquivo.glb");
-    cli.addOptions({oView, oOpen, oKatana, oModels, oSelf, oStandin, oCap, oModel, oStudio, oEngine});
+    QCommandLineOption oViewer("selftest-viewer", "Teste dos movimentos no visualizador 3D com este arquivo, com motor de mentira (precisa de OpenGL: Xvfb serve).", "arquivo.glb");
+    QCommandLineOption oAnim("selftest-anim", "Teste em texto da leitura de animacoes, sem janela; com um arquivo, lista os movimentos dele.");
+    cli.addOptions({oViewer, oAnim, oView, oOpen, oKatana, oModels, oSelf, oStandin, oCap, oModel, oStudio, oEngine});
     cli.process(app);
 
     const QString exe = QCoreApplication::applicationDirPath();
@@ -172,7 +178,7 @@ int main(int argc, char **argv)
     if (selftest) {
         QString cap = cli.value(oCap);
         QTimer::singleShot(0, &app, [&] {
-            int rc = studio ? runStudioTest(backend, win, cap, cli.value(oStudio), cli.value(oEngine)) : standin ? runStandinTest(backend, win, cap) : runSelfTest(backend, win, cap, cli.value(oModel));
+            int rc = cli.isSet(oViewer) ? runViewerTest(backend, win, cap, cli.value(oViewer)) : studio ? runStudioTest(backend, win, cap, cli.value(oStudio), cli.value(oEngine)) : standin ? runStandinTest(backend, win, cap) : runSelfTest(backend, win, cap, cli.value(oModel));
             backend.shutdown();
             QCoreApplication::exit(rc);
         });
