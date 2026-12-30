@@ -1,5 +1,6 @@
 #!/bin/bash
 # modulo studio_fivem: recurso de FiveM a partir de um .glb feito aqui mesmo. Sem modelo de linguagem, sem Blender, sem placa. Uso: tools/tooltest/fivem.sh [katana]
+# Por padrao so modelos pequenos escritos aqui e conferidos por texto; a casa gerada (interior e objeto) leva minutos e so roda com VISUAL=1.
 K=$(realpath "${1:-./katana}"); T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; cd "$T" || exit 1; bad=0; n=0; export HOME=$T
 ok() { n=$((n+1)); if eval "$2"; then echo "ok   $1"; else echo "FAIL $1"; bad=$((bad+1)); fi; }
 python3 - <<'P'
@@ -73,6 +74,7 @@ python3 -c "b=bytearray(open('r1/stream/car.yft','rb').read()); b[4]=171; open('
 o=$($F make box.glb -o p1 --name box --kind prop 2>&1); c=$?; ok "prop is ready" '[ $c = 0 ] && [ -s p1/stream/box.ydr ] && [ -s p1/stream/box.ytd ] && grep -q RegisterArchetypes p1/props.lua && $F check p1 >/dev/null 2>&1'
 ok "image resized and kept" 'grep -Eq "[3-9][0-9]\.[0-9] dB or better" <<<"$o"'
 ok "same request, same bytes" '$F make box.glb -o p2 --name box --kind prop >/dev/null 2>&1; diff -r p1 p2'
+if [ "${VISUAL:-}" = 1 ]; then
 # interior: uma casa gerada aqui; o segundo leitor segue o arquivo pela descricao que ele mesmo traz
 $K studio part house home.glb '{"style":"classic","size":[10,0,11],"storeys":2,"seed":3}' >/dev/null 2>&1
 o=$($F make home.glb -o i1 --kind interior --name home --at 100,200,30,90 2>&1); c=$?; ok "interior is ready" '[ $c = 0 ] && [ -s i1/stream/home.ytyp ] && [ -s i1/stream/home_milo.ymap ] && [ -s i1/stream/home.ybn ] && [ -s i1/stream/_manifest.ymf ] && grep -q DLC_ITYP_REQUEST i1/fxmanifest.lua'
@@ -119,6 +121,7 @@ rm -rf ix; cp -r i1 ix; rm ix/stream/home_r1.ydr; ok "model without a file" '$F 
 ok "interior opens as a model" '$F open i1 -o inside.glb >/dev/null 2>&1 && [ -s inside.glb ]'
 ok "same interior, same bytes" '$F make home.glb -o i2 --kind interior --name home --at 100,200,30,90 >/dev/null 2>&1; diff -r i1 i2'
 $F make home.glb -o i3 --kind interior --name home >/dev/null 2>&1; c=$?; ok "interior without a place" '[ $c = 2 ] && [ ! -e i3 ]'
+fi
 o=$($F make box.glb -o i4 --kind interior --name home --at 1,2,3,4 2>&1); c=$?; ok "model without rooms" '[ $c = 1 ] && [ ! -e i4 ] && grep -q "where its rooms are" <<<"$o"'
 o=$($F make nowheel.glb -o r5 --name car 2>&1); c=$?; ok "missing wheel writes nothing" '[ $c = 1 ] && [ ! -e r5 ] && grep -q "wheel_rr is missing" <<<"$o"'
 ok "backwards" '$F check back.glb 2>&1 | grep -q backwards'
@@ -308,6 +311,7 @@ for p in sys.argv[1:]: s,g=map(size,struct.unpack("<2I",open(p,"rb").read(16)[8:
 Q
 }
 ok "map: every file fits in 16 MB" 'mem c1/stream/*.y[tdb][dnr]'
+if [ "${VISUAL:-}" = 1 ]; then
 # casa inteira como objeto: textura e malha passam de 16 MB e sao reduzidas; a colisao e a do gerador
 o=$($F make home.glb -o h1 --name home --kind prop 2>&1); c=$?; ok "house as an object fits in 16 MB" '[ $c = 0 ] && ! grep -q "above 16 MB" <<<"$o" && grep -Eq "textures: .*MB in the .glb sizes" <<<"$o" && mem h1/stream/home*.ydr h1/stream/home.ytd && $F check h1 >/dev/null 2>&1'
 cat > same.py <<'Q'
@@ -327,6 +331,7 @@ Q
 $F make box.glb -o h2o --name one --kind prop >/dev/null 2>&1; for f in h1/stream/*.ydr; do $F open $f -o h1_$(basename $f .ydr).glb >/dev/null 2>&1; done; ok "house: same size when opened again" 'python3 same.py home.glb h1_*.glb'
 ok "house: every part is described and put together" '[ $(ls h1/stream/*.ydr | wc -l) = $(grep -c "assetName = " h1/props.lua) ] && [ $(ls h1/stream/*.ydr | wc -l) -gt 1 ] && grep -q AttachEntityToEntity h1/props.lua && ! grep -q AttachEntityToEntity h2o/props.lua'
 rm h1/stream/home_p2.ydr; ok "house: a missing part is a defect" '! $F check h1 >/dev/null 2>&1'
+fi
 # muitos solidos soltos: 300 caixas num objeto so viram poucos, com todas as faces
 python3 - <<'Q'
 import json, struct
@@ -343,7 +348,9 @@ o=$(ship man.glb --kind clothes --name street --sex m); ok "clothes into the ser
 o=$(ship vest.glb --kind clothes --name vest --slot task); ok "armour into the server" 'grep -q "studio ship: ok" <<<"$o" && ls "$I/vest/stream" | grep -q "task_000_u.ydd"'
 o=$(ship man.glb --name bob); ok "the same person again takes the place of the old one" 'grep -q "studio ship: ok" <<<"$o" && [ -d "$I/bob" ] && [ ! -e "$I/bob_2" ]'
 o=$(ship town.glb --name town); ok "a city is a map without being told" 'grep -q "^kind: map" <<<"$o" && grep -q "studio ship: ok" <<<"$o"'
+if [ "${VISUAL:-}" = 1 ]; then
 o=$(ship home.glb --name casa); ok "a house with rooms is an interior without being told" 'grep -q "^kind: interior" <<<"$o" && grep -q "studio ship: ok" <<<"$o"'
+fi
 ship man.glb --kind ped --slot task >/dev/null; c=$?; ok "option of another kind" '[ $c = 2 ]'
 ship man.glb --kind hat >/dev/null; c=$?; ok "kind that does not exist" '[ $c = 2 ]'
 o=$(KATANA_FIVEM_RESOURCES=$PWD/srv/resources $K tool StudioCharacter '{"description":"a man","out":"p","fivem":true,"kind":"hat"}' 2>&1); ok "tool: kind of a person" 'grep -q "ped, clothes or both" <<<"$o" && [ ! -e p ]'
