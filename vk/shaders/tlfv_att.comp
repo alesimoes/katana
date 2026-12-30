@@ -1,0 +1,81 @@
+#version 450
+// trellis: atencao de n consultas contra m chaves, cabecas de HD (64 ou 128), Q K V separados em F32 por linha ([fichas][D]):
+// O = softmax(Q K^T * escala) V por cabeca, com soma online (a matriz n x m nunca existe); a saida fica por cima das consultas.
+// Grupo = (bloco de 64 consultas a partir de q0, cabeca), 256 threads, ladrilhos de 64 chaves. Memoria partilhada: 24,8 KB
+// (cabe no minimo de 32 KB da especificacao): os ladrilhos de Q/K (16 dimensoes por vez) e o de V usam a mesma area.
+#ifndef HD
+#define HD 128
+#endif
+#define NJ (HD / 16)
+#define VK (2048 / HD)
+layout(local_size_x = 256) in;
+layout(std430, binding = 0) buffer Q { float q[]; };
+layout(std430, binding = 1) readonly buffer K { float kb[]; };
+layout(std430, binding = 2) readonly buffer V { float vb[]; };
+layout(push_constant) uniform P { uint n, m, D, q0; float scale; } pc;
+shared float sS[64 * 64];
+shared float sT[2048];
+shared float sal[64];
+void main() {
+    const uint tid = gl_LocalInvocationID.x, ty = tid >> 4, tx = tid & 15u, h = gl_WorkGroupID.y, qb = pc.q0 + gl_WorkGroupID.x * 64, n = pc.n, m = pc.m;
+    float acc[4][NJ];
+    for (uint i = 0; i < 4; i++) for (uint j = 0; j < NJ; j++) acc[i][j] = 0.0;
+    float rmx = -1e30, rl = 0.0;                 // maximo e soma correntes da consulta tid (so nas 64 primeiras threads)
+    for (uint kt = 0; kt < m; kt += 64) {
+        float s[4][4];
+        for (uint i = 0; i < 4; i++) for (uint j = 0; j < 4; j++) s[i][j] = 0.0;
+        for (uint dc = 0; dc < HD; dc += 16) {
+            barrier();
+            for (uint e = 0; e < 4; e++) {
+                const uint idx = tid + e * 256, r = idx >> 4, dd = idx & 15u, gq = qb + r, gk = kt + r;
+                sT[r * 16 + dd] = gq < n ? q[gq * pc.D + h * HD + dc + dd] : 0.0;
+                sT[1024 + r * 16 + dd] = gk < m ? kb[gk * pc.D + h * HD + dc + dd] : 0.0;
+            }
+            barrier();
+            for (uint dd = 0; dd < 16; dd++) {
+                float a[4], b[4];
+                for (uint i = 0; i < 4; i++) a[i] = sT[(ty * 4 + i) * 16 + dd];
+                for (uint j = 0; j < 4; j++) b[j] = sT[1024 + (tx + 16 * j) * 16 + dd];
+                for (uint i = 0; i < 4; i++) for (uint j = 0; j < 4; j++) s[i][j] += a[i] * b[j];
+            }
+        }
+        for (uint i = 0; i < 4; i++) for (uint j = 0; j < 4; j++) {
+            const uint col = tx + 16 * j;
+            sS[(ty * 4 + i) * 64 + col] = (kt + col < m) ? s[i][j] * pc.scale : -1e30;
+        }
+        barrier();
+        if (tid < 64) {
+            float mx = rmx;
+            for (uint c = 0; c < 64; c++) mx = max(mx, sS[tid * 64 + c]);
+            const float al = exp(rmx - mx);
+            float sum = 0.0;
+            for (uint c = 0; c < 64; c++) { const float p = exp(sS[tid * 64 + c] - mx); sS[tid * 64 + c] = p; sum += p; }
+            rl = rl * al + sum; rmx = mx; sal[tid] = al;
+        }
+        barrier();
+        for (uint i = 0; i < 4; i++) { const float al = sal[ty * 4 + i]; for (uint j = 0; j < NJ; j++) acc[i][j] *= al; }
+        for (uint kc = 0; kc < 64; kc += VK) {
+            for (uint e = 0; e < 8; e++) {
+                const uint idx = tid + e * 256, kk = idx / HD, dd = idx % HD, gk = kt + kc + kk;
+                sT[kk * HD + dd] = gk < m ? vb[gk * pc.D + h * HD + dd] : 0.0;
+            }
+            barrier();
+            for (uint kk = 0; kk < VK; kk++) {
+                float p[4], v[NJ];
+                for (uint i = 0; i < 4; i++) p[i] = sS[(ty * 4 + i) * 64 + kc + kk];
+                for (uint j = 0; j < NJ; j++) v[j] = sT[kk * HD + tx + 16 * j];
+                for (uint i = 0; i < 4; i++) for (uint j = 0; j < NJ; j++) acc[i][j] += p[i] * v[j];
+            }
+            barrier();
+        }
+    }
+    barrier();
+    if (tid < 64) sal[tid] = rl;
+    barrier();
+    for (uint i = 0; i < 4; i++) {
+        const uint gq = qb + ty * 4 + i;
+        if (gq >= n) continue;
+        const float inv = 1.0 / sal[ty * 4 + i];
+        for (uint j = 0; j < NJ; j++) q[gq * pc.D + h * HD + tx + 16 * j] = acc[i][j] * inv;
+    }
+}

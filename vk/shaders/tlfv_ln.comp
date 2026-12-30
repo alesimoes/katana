@@ -1,0 +1,41 @@
+#version 450
+// trellis (fluxo e codificador de imagem): norma de camada de um bloco de linhas, com ganho/escala e vies opcionais, gravada ja
+// transposta para o produto (y[i*B + r], entrada [colunas][fichas] do mm.comp) ou por linha (y[ooff + r*d + i]). Um grupo por linha.
+//   v = (x - media) / sqrt(var + eps);  se scoff: v *= (one + m[scoff + i]);  se shoff: v += m[shoff + i]
+// modo bit 0: sem norma (so copia/transpoe); bit 1: saida por linha. Linhas a partir de nv (sobra do bloco) saem zeradas.
+layout(local_size_x = 256) in;
+layout(std430, binding = 0) readonly buffer X { float x[]; };
+layout(std430, binding = 1) readonly buffer M { float m[]; };
+layout(std430, binding = 2) writeonly buffer Y { float y[]; };
+layout(push_constant) uniform P { uint d, ioff, nv, B, scoff, shoff, mode, ooff; float eps, one; } pc;
+shared float red[256];
+float total(float v) {
+    const uint l = gl_LocalInvocationID.x;
+    barrier(); red[l] = v; barrier();
+    for (uint s = 128; s > 0; s >>= 1) { if (l < s) red[l] += red[l + s]; barrier(); }
+    const float r = red[0];
+    return r;
+}
+void main() {
+    const uint l = gl_LocalInvocationID.x, d = pc.d, r = gl_WorkGroupID.x, bi = pc.ioff + r * d;
+    const bool live = r < pc.nv, rowmajor = (pc.mode & 2u) != 0u;
+    float mean = 0.0, inv = 1.0;
+    if ((pc.mode & 1u) == 0u) {
+        float s = 0.0;
+        if (live) for (uint i = l; i < d; i += 256) s += x[bi + i];
+        mean = total(s) / float(d);
+        float s2 = 0.0;
+        if (live) for (uint i = l; i < d; i += 256) { const float v = x[bi + i] - mean; s2 += v * v; }
+        inv = 1.0 / sqrt(total(s2) / float(d) + pc.eps);
+    }
+    for (uint i = l; i < d; i += 256) {
+        float v = 0.0;
+        if (live) {
+            v = (x[bi + i] - mean) * inv;
+            if (pc.scoff != 0xffffffffu) v *= pc.one + m[pc.scoff + i];
+            if (pc.shoff != 0xffffffffu) v += m[pc.shoff + i];
+        }
+        if (rowmajor) { if (live) y[pc.ooff + r * d + i] = v; }
+        else y[i * pc.B + r] = v;
+    }
+}

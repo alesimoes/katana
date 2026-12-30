@@ -13,8 +13,8 @@
  * * frequencia, pares (2k, 2k+1); o par que sobra (64 - 63) nao gira. mod(t) = adaLN( silu( mlp( senoidal(t, 256) ) ) ), t em [0, 1000].
  * Saida: out_layer( LN(h) ) com eps 1e-5 (as normas de dentro dos blocos usam 1e-6).
  *
- * Com placa NVIDIA a rede inteira roda nela (tlc_flow, tlflow_cu.c). O que esta aqui e a CPU: a referencia e a reserva para quando nao
- * ha placa ou ela falha. Os produtos com os pesos sao os do FLUX (fxd_lin, render/fxdit.c); a atencao e a simples.
+ * Com placa NVIDIA a rede inteira roda nela (tlc_flow, tlflow_cu.c); nas outras placas, pelo Vulkan (tlfv_flow, tlflow_vk.c). O que esta
+ * aqui e a CPU: a referencia e a reserva para quando nao ha placa ou ela falha. Os produtos com os pesos sao os do FLUX (fxd_lin, render/fxdit.c); a atencao e a simples.
  *
  * Estado: confere com a referencia em numpy (tools/trellis/tiny_ref.py) em modelos minusculos de pesos aleatorios, denso e esparso,
  * e o amostrador tambem. Com os pesos de verdade nada foi rodado. */
@@ -24,6 +24,8 @@ typedef struct { float *mod, *emb, *blk0; } TlfProbe;      /* destinos opcionais
 
 static int tlc_flow(const TlFlow *M, const float *x, const int *coords, int n, float t, const float *cond, int m, float *out, const TlfProbe *pr);      /* tlflow_cu.c */
 static void tlc_release(void);
+static int tlfv_flow(const TlFlow *M, const float *x, const int *coords, int n, float t, const float *cond, int m, float *out, const TlfProbe *pr);      /* tlflow_vk.c */
+static void tlfv_release(void);
 
 /* ---------- pecas comuns do modulo ---------- */
 static const SdgInfo *tl_t(const SdgFile *g, const char *fmt, ...) {
@@ -162,7 +164,7 @@ static int tlf_open(TlFlow *M, const char *path) {
 }
 
 /* fecha o modelo: solta os paineis da CPU e os pesos da placa (o arquivo mapeado fica; e do processo) */
-static void tlf_close(TlFlow *M) { (void)M; fxd_wdrop(); tlc_release(); }
+static void tlf_close(TlFlow *M) { (void)M; fxd_wdrop(); tlc_release(); tlfv_release(); }
 
 /* modulacao do passo: mod(t) [6 dim] */
 static int tlf_mod(const TlFlow *M, float t, float *mod) {
@@ -182,7 +184,7 @@ static int tlf_forward(const TlFlow *M, const float *x, const int *coords, int n
     const FxDit *F = &M->F; const SdgFile *g = &F->g;
     const int D = M->dim, H = M->heads, hd = M->hd; const size_t D1 = (size_t)D;
     int ok = 0;
-    if (tlc_flow(M, x, coords, n, t, cond, m, out, pr)) return 1;
+    if (tlc_flow(M, x, coords, n, t, cond, m, out, pr) || tlfv_flow(M, x, coords, n, t, cond, m, out, pr)) return 1;
     float *h = xalloc((size_t)n * D, 4), *a = xalloc((size_t)n * D, 4), *y = xalloc((size_t)n * D, 4), *o = xalloc((size_t)n * D, 4);
     float *qkv = xalloc((size_t)n * 3 * D, 4), *kv = xalloc((size_t)m * 2 * D, 4), *u = xalloc((size_t)n * M->mlp, 4);
     float *cs = xalloc((size_t)n * (hd / 2), 4), *sn = xalloc((size_t)n * (hd / 2), 4), *mod = xalloc(6 * D1, 4), *mods = xalloc(6 * D1, 4);

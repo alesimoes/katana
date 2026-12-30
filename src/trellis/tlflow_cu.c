@@ -140,7 +140,8 @@ static void tlc_done(double t0) { g_tlc.t_net += sdt_now() - t0; g_tlc.calls++; 
 /* ---------- o transformador de fluxo: mesmas contas de tlf_forward ---------- */
 /* vetores pequenos de um bloco, em multiplos de D (o vies de mlp.0, de M valores, vem por ultimo) */
 enum { TFS_GQ = 0, TFS_GK = 1, TFS_BQKV = 2, TFS_BO = 5, TFS_CGQ = 6, TFS_CGK = 7, TFS_NW = 8, TFS_NB = 9, TFS_CBQ = 10, TFS_CBKV = 11, TFS_CBO = 13, TFS_BM2 = 14, TFS_ONE = 15, TFS_BM0 = 16 };
-static int tlc_flow_small(const TlFlow *M) {
+/* os vetores pequenos do modelo num so bloco (memoria nova, *n valores); NULL se falta algum. Tambem serve ao caminho Vulkan (tlflow_vk.c) */
+static float *tlc_flow_vec(const TlFlow *M, size_t *n) {
     const SdgFile *g = &M->F.g; const size_t D = (size_t)M->dim, S = TFS_BM0 * D + (size_t)M->mlp, tail = (size_t)M->inc * D + D + (size_t)M->outc * D + (size_t)M->outc;
     float *v = xalloc(S * (size_t)M->nblk + tail, 4), *p = v; int ok = 1;
     for (int b = 0; b < M->nblk && ok; b++) {
@@ -151,9 +152,11 @@ static int tlc_flow_small(const TlFlow *M) {
         if (ok) { for (size_t i = 0; i < D; i++) *p++ = 1.0f; ok = tlc_put(g, &p, (size_t)M->mlp, "blocks.%d.mlp.mlp.0.bias", b); }
     }
     ok = ok && tlc_put(g, &p, (size_t)M->inc * D, "input_layer.weight", 0) && tlc_put(g, &p, D, "input_layer.bias", 0) && tlc_put(g, &p, (size_t)M->outc * D, "out_layer.weight", 0) && tlc_put(g, &p, (size_t)M->outc, "out_layer.bias", 0);
-    if (!ok) { free(v); return 0; }
-    return tlc_small(g, v, S * (size_t)M->nblk + tail);
+    if (!ok) { free(v); return NULL; }
+    *n = S * (size_t)M->nblk + tail;
+    return v;
 }
+static int tlc_flow_small(const TlFlow *M) { size_t n = 0; float *v = tlc_flow_vec(M, &n); return v ? tlc_small(&M->F.g, v, n) : 0; }
 static int tlc_flow(const TlFlow *M, const float *x, const int *coords, int n, float t, const float *cond, int m, float *out, const TlfProbe *pr) {
     const FxDit *F = &M->F; const SdgFile *g = &F->g;
     const int D = M->dim, H = M->heads, hd = M->hd, U = M->mlp; const size_t D4 = (size_t)D * 4;
@@ -235,7 +238,7 @@ done:
 
 /* ---------- o codificador de imagem: as camadas de tld_forward, a partir das fichas ja montadas ---------- */
 enum { TDS_W1 = 0, TDS_B1 = 1, TDS_L1 = 2, TDS_BQ = 3, TDS_BK = 4, TDS_BV = 5, TDS_BO = 6, TDS_W2 = 7, TDS_B2 = 8, TDS_L2 = 9, TDS_BD = 10, TDS_BU = 11 };
-static int tlc_dino_small(const TlDino *M) {
+static float *tlc_dino_vec(const TlDino *M, size_t *n) {
     const SdgFile *g = &M->F.g; const size_t D = (size_t)M->dim, S = (TDS_BU * D + (size_t)M->mlp) * (size_t)M->layers;
     float *v = xalloc(S, 4), *p = v; int ok = 1;
     for (int l = 0; l < M->layers && ok; l++) {
@@ -245,9 +248,11 @@ static int tlc_dino_small(const TlDino *M) {
         ok = ok && tlc_put(g, &p, D, "layer.%d.attention.v_proj.bias", l) && tlc_put(g, &p, D, "layer.%d.attention.o_proj.bias", l) && tlc_put(g, &p, D, "layer.%d.norm2.weight", l) && tlc_put(g, &p, D, "layer.%d.norm2.bias", l)
              && tlc_put(g, &p, D, "layer.%d.layer_scale2.lambda1", l) && tlc_put(g, &p, D, "layer.%d.mlp.down_proj.bias", l) && tlc_put(g, &p, (size_t)M->mlp, "layer.%d.mlp.up_proj.bias", l);
     }
-    if (!ok) { free(v); return 0; }
-    return tlc_small(g, v, S);
+    if (!ok) { free(v); return NULL; }
+    *n = S;
+    return v;
 }
+static int tlc_dino_small(const TlDino *M) { size_t n = 0; float *v = tlc_dino_vec(M, &n); return v ? tlc_small(&M->F.g, v, n) : 0; }
 /* x [n][dim] entra com as fichas (classe, registros, patches) e sai normalizado; cs/sn [n - npre][hd/2]. Se falhar, x fica como entrou */
 static int tlc_dino(const TlDino *M, float *x, int n, int npre, const float *cs, const float *sn) {
     const FxDit *F = &M->F; const SdgFile *g = &F->g;

@@ -3,6 +3,7 @@
 #include "trellis/tlflow.c"              /* transformador de fluxo (denso e esparso) e amostrador */
 #include "trellis/tldino.c"              /* codificador de imagem (DINOv3 ViT) */
 #include "trellis/tlflow_cu.c"           /* o codificador e o fluxo na placa (CUDA), com o fluxo residual residente */
+#include "trellis/tlflow_vk.c"           /* o mesmo pelo Vulkan, para placas sem CUDA */
 #include "trellis/tlvox.c"               /* convolucao 3D por tabela de vizinhos e decodificador da estrutura */
 #include "trellis/tlshape_cu.c"          /* as convolucoes e o MLP dos decodificadores na placa (CUDA) */
 #include "trellis/tlshape.c"             /* decodificador esparso (forma e material) e a malha */

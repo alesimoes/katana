@@ -11,7 +11,7 @@
  * metades do vetor e o giro junta o valor i com o i + hd/2: y[i] = x[i] cos - x[i + hd/2] sin; y[i + hd/2] = x[i + hd/2] cos + x[i] sin.
  *
  * Entrada de tld_forward: img [H][W][3] ja normalizada ((v/255 - media) / desvio, media 0.485 0.456 0.406, desvio 0.229 0.224 0.225).
- * Com placa NVIDIA as camadas rodam nela (tlc_dino, tlflow_cu.c); aqui ficam a montagem das fichas e a conta na CPU, referencia e reserva.
+ * Com placa NVIDIA as camadas rodam nela (tlc_dino, tlflow_cu.c), nas outras pelo Vulkan (tlfv_dino, tlflow_vk.c); aqui ficam a montagem das fichas e a conta na CPU, referencia e reserva.
  * Estado: confere com a referencia em numpy num modelo minusculo de pesos aleatorios. Os pesos de verdade
  * nao foram rodados. O arquivo da maquina (models/dinov3/dino_f16.gguf, conversao de terceiros) tem os mesmos nomes de tensores e as
  * chaves trellis2.dino.* lidas aqui (conferido no cabecalho dele); o nosso conversor grava as mesmas chaves. */
@@ -51,8 +51,9 @@ typedef struct { float *X; size_t n; } TldAct;
 static void tld_gelu_job(void *cx, int r0, int r1) { const TldAct *j = cx; for (size_t i = (size_t)r0 * 4096; i < (size_t)r1 * 4096 && i < j->n; i++) j->X[i] = 0.5f * j->X[i] * (1.0f + erff(j->X[i] * 0.70710678f)); }
 
 static int tlc_dino(const TlDino *M, float *x, int n, int npre, const float *cs, const float *sn);      /* tlflow_cu.c */
+static int tlfv_dino(const TlDino *M, float *x, int n, int npre, const float *cs, const float *sn);     /* tlflow_vk.c */
 /* fecha o modelo: solta os paineis da CPU e os pesos da placa */
-static void tld_close(TlDino *M) { (void)M; fxd_wdrop(); tlc_release(); }
+static void tld_close(TlDino *M) { (void)M; fxd_wdrop(); tlc_release(); tlfv_release(); }
 
 /* img [H][W][3] normalizada, H e W multiplos do patch; out [tld_tokens][dim]. 1 = ok */
 static int tld_forward(const TlDino *M, const float *img, int H, int W, float *out) {
@@ -88,7 +89,7 @@ static int tld_forward(const TlDino *M, const float *img, int H, int W, float *o
             cs[(size_t)p * (hd / 2) + ax * (hd / 4) + j] = (float)cos(ang); sn[(size_t)p * (hd / 2) + ax * (hd / 4) + j] = (float)sin(ang);
         }
     }
-    if (tlc_dino(M, x, n, npre, cs, sn)) { ok = 1; goto done; }
+    if (tlc_dino(M, x, n, npre, cs, sn) || tlfv_dino(M, x, n, npre, cs, sn)) { ok = 1; goto done; }
     for (int l = 0; l < M->layers; l++) {
         char kn[100]; snprintf(kn, sizeof kn, "layer.%d.attention.k_proj.bias", l);
         const int kb = sdg_find(g, kn) != NULL;

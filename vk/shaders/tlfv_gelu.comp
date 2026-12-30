@@ -1,0 +1,19 @@
+#version 450
+// trellis: vies + GELU sobre a saida do produto, no lugar (h[i*B + r], que ja e a entrada [colunas][fichas] do produto seguinte).
+// exact 0: forma com tanh (fluxo); 1: forma exata, erf por Abramowitz-Stegun 7.1.26 (erro 1.5e-7; codificador).
+layout(local_size_x = 256) in;
+layout(std430, binding = 0) buffer H { float hb[]; };
+layout(std430, binding = 1) readonly buffer S { float sm[]; };
+layout(push_constant) uniform P { uint n, B, boff, exact; } pc;
+float erf_(float x) {
+    const float a = abs(x), t = 1.0 / (1.0 + 0.3275911 * a);
+    const float y = 1.0 - (((((1.061405429 * t - 1.453152027) * t) + 1.421413741) * t - 0.284496736) * t + 0.254829592) * t * exp(-a * a);
+    return x < 0.0 ? -y : y;
+}
+void main() {
+    const uint idx = gl_GlobalInvocationID.x;
+    if (idx >= pc.n) return;
+    const float v = hb[idx] + sm[pc.boff + idx / pc.B];
+    hb[idx] = pc.exact != 0u ? 0.5 * v * (1.0 + erf_(v * 0.70710678))
+                             : 0.5 * v * (1.0 + tanh(clamp(0.7978845608 * (v + 0.044715 * v * v * v), -15.0, 15.0)));
+}

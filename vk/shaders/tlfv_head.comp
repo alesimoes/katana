@@ -1,0 +1,46 @@
+#version 450
+// trellis: da saida do produto (h[(f0 + j)*B + r], F32) para Q, K ou V por linha: soma o vies, faz o rms por cabeca
+// (x / max(|x|, 1e-12) * sqrt(hd) * gamma) e gira pelo RoPE. Um grupo por (ficha do bloco, cabeca); cabecas de ate 128.
+// rope 0: nao gira; 1: pares (2k, 2k+1), o do fluxo; 2: metades (k, k + hd/2), o do codificador, so nas fichas a partir de npre.
+// As tabelas cs/sn tem hd/2 valores por ficha (a ficha row0 + r - npre).
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) readonly buffer H { float hb[]; };
+layout(std430, binding = 1) readonly buffer S { float sm[]; };
+layout(std430, binding = 2) readonly buffer CS { float cs[]; };
+layout(std430, binding = 3) readonly buffer SN { float sn[]; };
+layout(std430, binding = 4) writeonly buffer DST { float dst[]; };
+layout(push_constant) uniform P { uint B, f0, row0, hd, boff, goff, rope, npre, D; } pc;
+shared float sv[128];
+shared float red[64];
+void main() {
+    const uint l = gl_LocalInvocationID.x, r = gl_WorkGroupID.x, h = gl_WorkGroupID.y, hd = pc.hd, tok = pc.row0 + r, hf = hd / 2;
+    for (uint i = l; i < hd; i += 64) {
+        float v = hb[(pc.f0 + h * hd + i) * pc.B + r];
+        if (pc.boff != 0xffffffffu) v += sm[pc.boff + h * hd + i];
+        sv[i] = v;
+    }
+    float s = 0.0;
+    for (uint i = l; i < hd; i += 64) s += sv[i] * sv[i];
+    barrier(); red[l] = s; barrier();
+    for (uint st = 32; st > 0; st >>= 1) { if (l < st) red[l] += red[l + st]; barrier(); }
+    const bool norm = pc.goff != 0xffffffffu;
+    const float inv = norm ? sqrt(float(hd)) / max(sqrt(red[0]), 1e-12) : 1.0;
+    const bool spin = pc.rope == 1u || (pc.rope == 2u && tok >= pc.npre);
+    const uint tb = (tok - (pc.rope == 2u ? pc.npre : 0u)) * hf;
+    for (uint i = l; i < hd; i += 64) {
+        float a = sv[i] * inv;
+        if (norm) a *= sm[pc.goff + h * hd + i];
+        if (spin) {
+            const uint j = pc.rope == 1u ? (i ^ 1u) : (i < hf ? i + hf : i - hf);
+            const uint k = pc.rope == 1u ? (i >> 1) : (i < hf ? i : i - hf);
+            if (k < hf && j < hd) {
+                float b = sv[j] * inv;
+                if (norm) b *= sm[pc.goff + h * hd + j];
+                const float c = cs[tb + k], sn_ = sn[tb + k];
+                const bool first = pc.rope == 1u ? (i & 1u) == 0u : i < hf;
+                a = first ? a * c - b * sn_ : a * c + b * sn_;
+            }
+        }
+        dst[tok * pc.D + h * hd + i] = a;
+    }
+}
