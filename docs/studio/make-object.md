@@ -40,6 +40,7 @@ A request can ask for something this tool does not make. The object is made with
 
 - A weapon (bat, knife, pistol) enters the game as an object, not as a weapon in the hand: that needs weapon data and animations that katana does not write.
 - The 3D step was only run in the 512 mode. Thin open work is filled in by the finish: a cane seat becomes a solid panel with the weave in the normal map, and a filigree crown loses most of its openings.
+- The 3D network can invent a part. A white sneaker came back with a thick ragged platform under its sole; the outlines still matched 89%, so the finish only says that the shape differs. Another `seed` gives another shape.
 - The collision is a few convex solids, coarser than the object: the space between the legs of a chair is partly blocked.
 - The resource was checked by reading its files back, not in a running game.
 - One object per request; "two bats" makes one.

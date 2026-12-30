@@ -20,7 +20,7 @@ Not: a model file that already exists is StudioFinish.
 - `look`: the whole object in one English phrase, for something unusual.
 - `seed`: another number, another version.
 Back: objects/<name>/<name>.glb in real size, copies for distance (_lod1..3), collision (_col), a picture, a studio photo (_photo.png); `studio make-object: ok`.
-Time: about a minute for what the code can shape: bat, wooden crate, barrel, steel drum, sword, katana, machete, knife, axe, spear, staff, shield, bow, crossbow, arrow, bolt, with a color, metal or wood, old. Everything else, or one more detail ("com pregos", "longa"), is drawn and turned into 3D by neural networks: about half an hour, one at a time, on the graphics card.
+Time: one to five minutes for what the code can shape: bat, wooden crate, barrel, steel drum, sword, katana, machete, knife, axe, spear, staff, shield, bow, crossbow, arrow, bolt, with a color, metal or wood, old. Everything else, or one more detail ("com pregos", "longa"), is drawn and turned into 3D by neural networks: about half an hour, one at a time, on the graphics card.
 Answer: repeat to the user every `NOT DONE` and `not certain` line, in the language of the user.
 Error: "real size" asks for `size`. If it stops, the same call goes on from there. If a network file is missing, say so and offer an object made by code.
-Limit: thin open work is filled in, collision is coarse, and a weapon enters FiveM as an object that can be held, not one that shoots or hits.
+Limit: thin open work is filled in, the 3D network can invent a part the picture does not show (look at the photo before saying it is ready), collision is coarse, and a weapon enters FiveM as an object that can be held, not one that shoots or hits.
