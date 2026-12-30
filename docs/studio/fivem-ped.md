@@ -40,7 +40,7 @@ Without the module `studio_gpu` the person is still made, without hair, and a wa
 
 A person is brought to about 64,000 triangles with hair, and a garment to 18,000, before anything is written. The budget is shared by the size and the detail of each component, the head gets more, and the command says how many triangles each one lost and
 how far the surface moved at most. Points are only removed, never moved, so weights, seams and texture positions stay exact; edges longer than 3.5 cm are not created, so knees and elbows still bend. A light model is not touched.
-The game draws only the front of a triangle. Where the back of an open plate, a cape or a skirt can be seen from outside, it gets triangles of its own (up to a tenth of the budget, the largest first); `--two-sided` does it for all.
+The game draws only the front of a triangle. Where the back of an open plate, a cape or a skirt can be seen from outside, it gets triangles of its own (whole pieces, up to an eighth of the budget); `--two-sided` does it for all.
 Every component also gets three copies for distance (about 42%, 16% and 5% of the triangles, from 12, 30 and 75 m); of the hair strips fewer remain, and wider. `studio fivem open ... --level 1|2|3` shows a copy.
 
 ## Clothes and armour (`clothes`)
