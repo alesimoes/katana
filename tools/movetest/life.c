@@ -49,11 +49,13 @@ static char *run_capture(const char *cmd, size_t maxb, int *rc, size_t *nout) {
 #include "studio/motion/make.c"
 #include "studio/object/shape.c"
 #include "studio/motion/human.c"
+#include "studio/motion/ground.c"
 #include "studio/motion/keys.c"
 #include "studio/motion/frames.c"
 #include "studio/motion/arms.c"
 #include "studio/motion/sheet.c"
 #include "studio/motion/swing.c"
+#include "studio/motion/check.c"
 #include "studio/motion/life.c"
 #include "studio/director/all.c"
 static const StMaker WORLD = {NULL, "city|house", "", "", 0, NULL, NULL}, LIFE = {mvl_make, MVL_KIND, MVL_HELP, MVL_SAMPLE, 0, "life", mvl_main};

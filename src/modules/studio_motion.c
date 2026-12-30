@@ -11,11 +11,13 @@
 #include "studio/motion/walk.c"
 #include "studio/object/shape.c"      /* as armas por codigo */
 #include "studio/motion/human.c"
+#include "studio/motion/ground.c"
 #include "studio/motion/keys.c"
 #include "studio/motion/frames.c"
 #include "studio/motion/arms.c"
 #include "studio/motion/sheet.c"
 #include "studio/motion/swing.c"
+#include "studio/motion/check.c"
 #include "studio/motion/life.c"
 #ifdef __clang__
 #pragma float_control(pop)

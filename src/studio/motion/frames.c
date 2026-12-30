@@ -14,13 +14,15 @@ static SiV mv_com(const MvRig *r, const MvPose *o) {
 static int mv_down(const double *c, int s) { return c[MV_AIR + s] < 0.35 && c[MV_FOOT + 3 * s + 1] < 0.012; }
 static void mv_code(const MvBook *b, const MvRig *r, const SiBone *B, const MvMove *m, const MvHold *h, MvClip *o) {
     const int n = m->hasgait ? 2 * (int)si_clamp(floor(m->dur * MV_FPS + 0.5), 4, MV_MAXF / 2 - 1) + 1 /* 60 por segundo e par: o meio do ciclo cai num quadro e as duas pernas saem iguais */ : (int)si_clamp(floor(m->dur * MV_FPS + 0.5) + 1, 2, MV_MAXF); memset(o, 0, sizeof *o); o->n = n; o->loop = m->loop; o->dur = m->dur; o->src = 'c'; o->f = xalloc((size_t)n, sizeof *o->f); double (*c)[MV_NC] = xalloc((size_t)n, sizeof *c); const double dt = m->dur / (n - 1), G = 9.81;
-    for (int i = 0; i < n; i++) { mv_eval(b, r, m, m->loop && i == n - 1 ? 0 : i * dt, c[i]); o->f[i].gait = (char)m->hasgait; mv_solve(r, B, c[i], h, &o->f[i]); }
+    for (int i = 0; i < n; i++) { mv_eval(b, r, m, m->loop && i == n - 1 ? 0 : i * dt, c[i]); o->f[i].gait = (char)m->hasgait; o->f[i].low = (char)m->rest; mv_solve(r, B, c[i], h, &o->f[i]); }
+    if (m->rest) mvg_rest(r, B, h, n, c, o->f);
     /* passada: o quadril inteiro desce o que a perna mais esticada pede. Ceder so nos quadros em que falta perna daria um tranco a cada passo */
     if (m->hasgait) { double dr = 0; for (int i = 0; i < n; i++) dr = si_max(dr, o->f[i].drop); for (int i = 0; i < n; i++) { c[i][MV_HIP + 1] -= dr / r->L; mv_solve(r, B, c[i], h, &o->f[i]); } }
     SiV *cm = xalloc((size_t)n, sizeof *cm);
     /* no ar: o centro de massa segue a parabola entre a saida e a chegada, e anda sem mudar de velocidade */
     if (m->fly[1] > m->fly[0]) { const double ta = m->fly[0], tb = m->fly[1]; for (int it = 0; it < 3; it++) { for (int i = 0; i < n; i++) cm[i] = mv_com(r, &o->f[i]); const int a = (int)ceil(ta / dt - 1e-6), z = (int)floor(tb / dt + 1e-6); if (z - a < 2 || z >= n) break; const double T = (z - a) * dt, y0 = cm[a].y, y1 = cm[z].y, v = (y1 - y0) / T + G * T / 2; double top = 0;
             for (int i = a; i <= z; i++) { const double t = (i - a) * dt, y = y0 + v * t - G * t * t / 2, f = (double)(i - a) / (z - a); c[i][MV_HIP + 1] += (y - cm[i].y) / r->L; c[i][MV_HIP] += (cm[a].x + (cm[z].x - cm[a].x) * f - cm[i].x) / r->L; c[i][MV_HIP + 2] += (cm[a].z + (cm[z].z - cm[a].z) * f - cm[i].z) / r->L; top = si_max(top, y - y0); mv_solve(r, B, c[i], h, &o->f[i]); } o->fall = top; } }
+    if (m->rest) { mvg_rest(r, B, h, n, c, o->f); mvg_limp(r, B, h, n, dt, c, o->f); }
     /* em pe: o ponto de apoio (centro de massa menos a aceleracao) tem de cair na area dos pes; o quadril cede ate caber */
     double last = 1e9; double (*was)[2] = xalloc((size_t)n, sizeof *was); for (int i = 0; i < n; i++) { was[i][0] = c[i][MV_HIP]; was[i][1] = c[i][MV_HIP + 2]; }
     if (!m->hasgait) for (int it = 0; it < 5; it++) {
@@ -35,7 +37,9 @@ static void mv_code(const MvBook *b, const MvRig *r, const SiBone *B, const MvMo
         for (int i = 0; i < n; i++) { double sx = 0, sz = 0, sw = 0; for (int e = -6; e <= 6; e++) { int q = i + e; if (m->loop) q = ((q % (n - 1)) + n - 1) % (n - 1); if (q < 0 || q >= n) continue; const double w = 1 + cos(SI_PI * e / 7.0); sx += w * ex[2 * q]; sz += w * ex[2 * q + 1]; sw += w; } double edge = 1; if (!m->loop) edge = si_min(1, si_min(i, n - 1 - i) / 4.0); if (m->fly[1] > m->fly[0] && i * dt >= m->fly[0] && i * dt <= m->fly[1]) edge = 0; c[i][MV_HIP] += 0.55 * edge * sx / sw / r->L; c[i][MV_HIP + 2] += 0.55 * edge * sz / sw / r->L; for (int k = 0; k < 2; k++) c[i][MV_HIP + 2 * k] = si_clamp(c[i][MV_HIP + 2 * k], was[i][k] - 0.14, was[i][k] + 0.14); mv_solve(r, B, c[i], h, &o->f[i]); }
         free(ex);
     }
+    mvg_calm(r, B, h, n, dt, m->loop, c, o->f);
     if (m->hasgait) { o->speed = m->g.v; o->dir = m->g.dir; }
+    else if (m->loop && m->speed > 0) o->speed = m->speed;
     free(c); free(cm); free(was);
 }
 
@@ -92,7 +96,7 @@ static void mv_who(MvWho *w) {
 }
 /* peso 0..: o que e de cada um entra inteiro ao andar e parado, e so em parte num golpe (a postura muda, a mira nao) */
 static void mv_vary(const MvRig *r, const SiBone *B, const MvWho *w, const MvMove *m, MvClip *o) {
-    const int loco = !strcmp(m->group, "move") || !strcmp(m->group, "idle"), n = o->n; const double k = loco ? 1 : 0.3, still = o->speed < 0.05; const int *q = r->map; SiQ mean[2][3]; SiV hm = {0, 0, 0}; if (!strcmp(m->group, "floor")) return;
+    const int loco = !strcmp(m->group, "move") || !strcmp(m->group, "idle"), n = o->n; const double k = loco ? 1 : 0.3, still = o->speed < 0.05; const int *q = r->map; SiQ mean[2][3]; SiV hm = {0, 0, 0}; if (!strcmp(m->group, "floor") || m->rest || m->set[0]) return;
     if (loco && o->loop) { for (int s = 0; s < 2; s++) for (int e = 0; e < 3; e++) { SiQ a = {0, 0, 0, 0}, f0 = {0, 0, 0, 1}; const int b = q[(s ? SH_RUA : SH_LUA) + e]; for (int i = 0; i + 1 < n; i++) { SiQ x = si_qmul(si_qinv(o->f[i].D[r->spine[r->ns - 1]]), o->f[i].D[b]); if (!i) f0 = x; if (x.x * f0.x + x.y * f0.y + x.z * f0.z + x.w * f0.w < 0) { x.x = -x.x; x.y = -x.y; x.z = -x.z; x.w = -x.w; } a.x += x.x; a.y += x.y; a.z += x.z; a.w += x.w; } mean[s][e] = si_qnorm(a); } for (int i = 0; i + 1 < n; i++) hm = si_add(hm, si_mul(o->f[i].hip, 1.0 / (n - 1))); }
     for (int i = 0; i < n; i++) {
         MvPose *p = &o->f[i]; SiV an[2]; for (int s = 0; s < 2; s++) an[s] = p->P[q[s ? SH_RFOOT : SH_LFOOT]]; const SiQ top0 = p->D[r->spine[r->ns - 1]];
