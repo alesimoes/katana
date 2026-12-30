@@ -1,8 +1,8 @@
 /* ============================ CUDA: kernels em PTX, emitidos por C ===============================
- * Nao ha compilador de CUDA nesta maquina nem no repositorio: os kernels sao escritos como PTX (o assembly virtual da NVIDIA) e emitidos
+ * Os produtos sao escritos direto em PTX (o assembly virtual da NVIDIA) e emitidos
  * por funcoes C que desenrolam os lacos (a forma de cada ladrilho e parametro). O driver compila o PTX para a placa (cuModuleLoadDataEx).
  *
- * gemm: Y[n][rows] = X[n][K] * W^T, X em F16 (linhas preenchidas ate multiplo de 128), W quantizado [rows][K] (Q4_K, Q5_K) ou BF16.
+ * gemm: Y[n][rows] = X[n][K] * W^T, X em F16 (linhas preenchidas ate multiplo de 128), W quantizado [rows][K] (Q4_K, Q5_K), BF16 ou F16.
  *   Ladrilho 128 x 128 x 64, 8 warps (2 x 4, cada um 64 x 32), mma.sync m16n8k16 (f16 -> f32), ldmatrix, A por cp.async em S estagios,
  *   B desquantizado em registradores e gravado em F16 na memoria compartilhada (os pesos nunca existem em F16 na VRAM); trocas de
  *   banco evitadas por troca de blocos de 16 bytes (XOR com a linha). Epilogos: 0 grava F32, 1 R += G[col] * acc (residual com portao),
@@ -15,7 +15,8 @@ static int cpx_F(void) { return cpx_f++; }
 static int cpx_D(void) { return cpx_d++; }
 static int cpx_P(void) { return cpx_p++; }
 
-enum { GQ_BF16 = 0, GQ_Q4K = 4, GQ_Q5K = 5 };
+enum { GQ_BF16 = 0, GQ_F16 = 1, GQ_Q4K = 4, GQ_Q5K = 5 };
+#define GQ_RAW(qt) ((qt) <= GQ_F16)      /* pesos de 16 bits, sem blocos: BF16 vira F16 ao gravar o ladrilho, F16 vai como esta */
 #define GBM 128
 #define GBN 128
 #define GBK 64
@@ -26,7 +27,7 @@ typedef struct { int st, sb; int qs[4], hd[4], sx[4], sy[4], sz[4], qh[4], bf[4]
 static void cpx_load_b(int qt, int tr, const int rowp[4], const int pr[4], int jj, int hi, int jf, CpB *B) {
     const int blk = qt == GQ_Q4K ? 144 : 176;
     int tq = cpx_R(), tb = cpx_R(), off = cpx_R(), sb = cpx_R();
-    if (qt != GQ_BF16) {
+    if (!GQ_RAW(qt)) {
         PP("and.b32 %%r%d,%%r%d,3;\n", tq, tr);                     /* t&3 */
         PP("shr.u32 %%r%d,%%r%d,2;\n", tb, tr);                     /* t>>2 */
         PP("shl.b32 %%r%d,%%r%d,1;\n", sb, tq);                     /* 2*(t&3) */
@@ -34,7 +35,7 @@ static void cpx_load_b(int qt, int tr, const int rowp[4], const int pr[4], int j
     }
     for (int i = 0; i < 4; i++) {
         const int a = cpx_D(), a2 = cpx_D(), t64 = cpx_D();
-        if (qt == GQ_BF16) {
+        if (GQ_RAW(qt)) {
             /* 16 bytes a partir da coluna t*64 + j*8 */
             PP("shl.b32 %%r%d,%%r%d,6;\n", off, tr); PP("add.u32 %%r%d,%%r%d,%%r%d;\n", off, off, jf);   /* jf = j*8 */
             PP("mul.wide.u32 %%d%d,%%r%d,2;\n", t64, off);
@@ -78,7 +79,9 @@ static void cpx_store_b(int qt, int soff[4], int sbase, int hi, const CpB *B) {
     for (int i = 0; i < 4; i++) {
         int pk[4];
         for (int c = 0; c < 4; c++) pk[c] = cpx_R();
-        if (qt == GQ_BF16) {
+        if (qt == GQ_F16) {
+            for (int c = 0; c < 4; c++) PP("mov.b32 %%r%d,%%r%d;\n", pk[c], B->bf[i][c]);
+        } else if (qt == GQ_BF16) {
             for (int c = 0; c < 4; c++) {
                 const int lo = cpx_R(), hh = cpx_R(), fl = cpx_F(), fh = cpx_F();
                 PP("shl.b32 %%r%d,%%r%d,16;\n", lo, B->bf[i][c]); PP("and.b32 %%r%d,%%r%d,0xffff0000;\n", hh, B->bf[i][c]);
@@ -168,7 +171,7 @@ static void cpx_gemm(int qt, int S, const char *name) {
     /* numero de ladrilhos de k e bytes por linha do peso */
     const int nt = cpx_R(), rowbytes = cpx_R(), kk256 = cpx_R();
     PP("shr.u32 %%r%d,%%r%d,6;\n", nt, pK);
-    if (qt == GQ_BF16) PP("shl.b32 %%r%d,%%r%d,1;\n", rowbytes, pK);
+    if (GQ_RAW(qt)) PP("shl.b32 %%r%d,%%r%d,1;\n", rowbytes, pK);
     else { PP("shr.u32 %%r%d,%%r%d,8;\n", kk256, pK); PP("mul.lo.u32 %%r%d,%%r%d,%d;\n", rowbytes, kk256, qt == GQ_Q4K ? 144 : 176); }
     /* A: 4 pedacos de 16 bytes por thread */
     const int rA = cpx_R(), cA = cpx_R(), swz = cpx_R(), sAoff = cpx_R(), t7 = cpx_R();
@@ -299,7 +302,7 @@ static void cpx_load_bx(int qt, int tr, const int rowp[2], const int pr[2], int 
     B->sb = sb; B->hi = hi;
     for (int i = 0; i < 2; i++) {
         const int a = cpx_D(), t64 = cpx_D();
-        if (qt == GQ_BF16) {
+        if (GQ_RAW(qt)) {
             const int jf = cpx_R();
             PP("shl.b32 %%r%d,%%r%d,5;\nshl.b32 %%r%d,%%r%d,3;\nadd.u32 %%r%d,%%r%d,%%r%d;\n", off, tr, jf, j, off, off, jf);
             PP("mul.wide.u32 %%d%d,%%r%d,2;\nadd.u64 %%d%d,%%d%d,%%d%d;\n", t64, off, a, rowp[i], t64);
@@ -336,7 +339,9 @@ static void cpx_store_bx(int qt, const int soffh[2], const int soffl[2], int wl,
     for (int i = 0; i < 2; i++) {
         int ph[4], pl[4];
         for (int c = 0; c < 4; c++) { ph[c] = cpx_R(); pl[c] = cpx_R(); }
-        if (qt == GQ_BF16) {
+        if (qt == GQ_F16) {
+            for (int c = 0; c < 4; c++) PP("mov.b32 %%r%d,%%r%d;\n", ph[c], B->bf[i][c]);
+        } else if (qt == GQ_BF16) {
             for (int c = 0; c < 4; c++) {
                 const int lo = cpx_R(), hh = cpx_R(), fl = cpx_F(), fh = cpx_F();
                 PP("shl.b32 %%r%d,%%r%d,16;\nand.b32 %%r%d,%%r%d,0xffff0000;\nmov.b32 %%f%d,%%r%d;\nmov.b32 %%f%d,%%r%d;\n", lo, B->bf[i][c], hh, B->bf[i][c], fl, lo, fh, hh);
@@ -377,14 +382,14 @@ static void cpx_store_bx(int qt, const int soffh[2], const int soffl[2], int wl,
             }
         }
         PP("st.shared.v4.u32 [%%r%d],{%%r%d,%%r%d,%%r%d,%%r%d};\n", soffh[i], ph[0], ph[1], ph[2], ph[3]);
-        if (wl && qt != GQ_BF16) PP("st.shared.v4.u32 [%%r%d],{%%r%d,%%r%d,%%r%d,%%r%d};\n", soffl[i], pl[0], pl[1], pl[2], pl[3]);
+        if (wl && !GQ_RAW(qt)) PP("st.shared.v4.u32 [%%r%d],{%%r%d,%%r%d,%%r%d,%%r%d};\n", soffl[i], pl[0], pl[1], pl[2], pl[3]);
     }
 }
 
 static void cpx_gemmx(int qt, int S, int fl, const char *name) {
     char *body = malloc(1 << 20), *save = cpx_b; cpx_b = body;
     cpx_r = 0; cpx_f = 0; cpx_d = 0; cpx_p = 0;
-    const int xl = fl & 1, wl = (fl & 2) && qt != GQ_BF16, fl2 = (fl & 4) != 0;      /* fl2: acumulador parcial por ladrilho somado em F32 (o mma acumula com menos precisao que a soma IEEE) */
+    const int xl = fl & 1, wl = (fl & 2) && !GQ_RAW(qt), fl2 = (fl & 4) != 0;      /* fl2: acumulador parcial por ladrilho somado em F32 (o mma acumula com menos precisao que a soma IEEE) */
     const int SA = 8192, OAL = SA, OBH = SA * (1 + xl), OBL = OBH + SA, ST = SA * (2 + xl + wl);
     const int tid = cpx_R(), lane = cpx_R(), warp = cpx_R(), wm = cpx_R(), wn = cpx_R(), m0 = cpx_R(), n0 = cpx_R(), smb = cpx_R();
     const int dX = cpx_D(), dXL = cpx_D(), dW = cpx_D(), dY = cpx_D(), dG = cpx_D(), pn = cpx_R(), prow = cpx_R(), pK = cpx_R(), pmode = cpx_R();
@@ -398,7 +403,7 @@ static void cpx_gemmx(int qt, int S, int fl, const char *name) {
     for (int i = 0; i < 16; i++) for (int c = 0; c < 4; c++) { acc[i][c] = cpx_F(); PP("mov.f32 %%f%d,0f00000000;\n", acc[i][c]); }
     const int nt = cpx_R(), rowbytes = cpx_R(), kk256 = cpx_R();
     PP("shr.u32 %%r%d,%%r%d,5;\n", nt, pK);
-    if (qt == GQ_BF16) PP("shl.b32 %%r%d,%%r%d,1;\n", rowbytes, pK);
+    if (GQ_RAW(qt)) PP("shl.b32 %%r%d,%%r%d,1;\n", rowbytes, pK);
     else PP("shr.u32 %%r%d,%%r%d,8;\nmul.lo.u32 %%r%d,%%r%d,%d;\n", kk256, pK, rowbytes, kk256, qt == GQ_Q4K ? 144 : 176);
     /* A: 2 pedacos de 16 bytes por thread (linha (tid>>2) + 64 i, pedaco tid&3); smem: linha*64 + ((pedaco ^ ((linha>>1)&3)) << 4) */
     const int rA = cpx_R(), cA = cpx_R(), swz = cpx_R(), sAoff = cpx_R(), t7 = cpx_R();

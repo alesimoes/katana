@@ -181,14 +181,16 @@ crop, color times alpha, Lanczos to 512 / 1024). Without transparency only a pla
 the border, the background is what is reached from the border through similar pixels, and a picture whose border is not one
 color is refused with a message.
 
-On the card (`tlflow_cu.c`, CUDA only): the weight products and the attention of the flow transformer go through the kernels FLUX
-already has (`gemm_bf16`, `attn`/`attnx` of `render/fxdit_cu.c`), with no new kernel: there is no CUDA compiler on this machine,
-so a new kernel could not be built. The attention kernel was written for heads of 128 in rows of 3072; the flow also has heads of
-128, so its 12 heads are laid in the first 1536 columns. The kernel only knows n queries against n keys, so the cross attention
-runs in groups of m queries against the m image tokens. Norms, rms, RoPE, GELU and sums stay on the CPU, and the activations go
-to the card and back at each product (95 of the 165 s spent on the card in the structure stage were this transfer). Not on the
-card: the image encoder (its file is F16; the products read BF16 or quantized weights) and the sparse decoders. Vulkan: nothing;
-its product kernels only read Q4_K / Q5_K weights.
+On the card (`tlflow_cu.c`, CUDA): the image encoder and the flow transformer run there whole. The residual stream is created on the
+card and stays there; per network call only the input, the step vectors and the output travel (and the weights that do not fit in
+VRAM, layer by layer). Products: `gemm_bf16` for the flow, `gemm_f16` (new, same emitter) for the encoder, whose file is F16. The rest
+of the block is in `tools/cuda/tlkern.cu`: layer norm, bias, rms and RoPE per head (both pairings), GELU (both forms), a narrow F32
+product for the ends of the network, and an attention kernel of N queries against M keys with heads of 64 or 128 that writes over its
+own queries. Those kernels are compiled to PTX by clang (`tools/cuda/gen.sh tlkern`, any LLVM with the nvptx64 target; no SDK, no
+NVRTC); the PTX is in the repository, so building katana needs neither. Activations: 28 KB per token in VRAM for the 1536-wide flow
+(residual F32, Q K V in two F16 halves). The CPU is the fallback: no NVIDIA card, `KATANA_TRELLIS_GPU=0`, or a failed call.
+`KATANA_CUDA_PREC=fast` uses plain F16 products. `katana trellis gpucheck` compares card and CPU: `gpucheck <tokens> <condition tokens>`
+for the flow, `gpucheck image <photo> [512|1024]` for the encoder.
 
 ## What ran with the real weights (2026-12-28, RTX 3050 4 GB, 4 threads; not a benchmark)
 

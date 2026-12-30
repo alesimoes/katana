@@ -13,14 +13,17 @@
  * * frequencia, pares (2k, 2k+1); o par que sobra (64 - 63) nao gira. mod(t) = adaLN( silu( mlp( senoidal(t, 256) ) ) ), t em [0, 1000].
  * Saida: out_layer( LN(h) ) com eps 1e-5 (as normas de dentro dos blocos usam 1e-6).
  *
- * Os produtos com os pesos sao os do FLUX (fxd_lin, render/fxdit.c). A atencao aqui e a simples (uma tarefa por cabeca e consulta):
- * serve de referencia. Com placa NVIDIA os produtos grandes e a atencao vao para ela (tlflow_cu.c); o que nao cabe la cai aqui.
+ * Com placa NVIDIA a rede inteira roda nela (tlc_flow, tlflow_cu.c). O que esta aqui e a CPU: a referencia e a reserva para quando nao
+ * ha placa ou ela falha. Os produtos com os pesos sao os do FLUX (fxd_lin, render/fxdit.c); a atencao e a simples.
  *
  * Estado: confere com a referencia em numpy (tools/trellis/tiny_ref.py) em modelos minusculos de pesos aleatorios, denso e esparso,
  * e o amostrador tambem. Com os pesos de verdade nada foi rodado. */
 
 typedef struct { FxDit F; int dim, heads, hd, nblk, inc, outc, cond, mlp, res; } TlFlow;
 typedef struct { float *mod, *emb, *blk0; } TlfProbe;      /* destinos opcionais: [6 dim], [n][dim], [n][dim] */
+
+static int tlc_flow(const TlFlow *M, const float *x, const int *coords, int n, float t, const float *cond, int m, float *out, const TlfProbe *pr);      /* tlflow_cu.c */
+static void tlc_release(void);
 
 /* ---------- pecas comuns do modulo ---------- */
 static const SdgInfo *tl_t(const SdgFile *g, const char *fmt, ...) {
@@ -42,7 +45,7 @@ static int tl_lin(const FxDit *F, float *Y, const float *X, int n, int in, int b
     const SdgInfo *w = tl_t(&F->g, "%s.weight", base);
     if (!w) return 0;
     if (w->nd != 2 || (int)w->dim[0] != in) { fprintf(stderr, "trellis: %s.weight com forma inesperada (entrada %d)\n", base, in); return 0; }
-    if (!tlc_lin(F, Y, X, n, w)) fxd_lin(F, Y, X, n, w);
+    fxd_lin(F, Y, X, n, w);
     if (!bias) return 1;
     const int out = (int)w->dim[1];
     float *b = tl_vec(&F->g, (uint64_t)out, "%s.bias", base);
@@ -100,7 +103,6 @@ static void tl_att_job(void *cx, int i0, int i1) {
     free(sc);
 }
 static void tl_attention(float *O, const float *Q, size_t ldq, const float *K, size_t ldk, const float *V, size_t ldv, int n, int m, int nh, int hd) {
-    if (tlc_attn(O, Q, ldq, K, ldk, V, ldv, n, m, nh, hd)) return;      /* na placa (tlflow_cu.c) */
     TlAtt j = { Q, K, V, O, n, m, nh, hd, ldq, ldk, ldv }; pool_for(tl_att_job, &j, n * nh, 4);
 }
 
@@ -162,27 +164,30 @@ static int tlf_open(TlFlow *M, const char *path) {
 /* fecha o modelo: solta os paineis da CPU e os pesos da placa (o arquivo mapeado fica; e do processo) */
 static void tlf_close(TlFlow *M) { (void)M; fxd_wdrop(); tlc_release(); }
 
+/* modulacao do passo: mod(t) [6 dim] */
+static int tlf_mod(const TlFlow *M, float t, float *mod) {
+    const FxDit *F = &M->F; const int D = M->dim;
+    float emb[256], *t1 = xalloc((size_t)D, 4), *t2 = xalloc((size_t)D, 4);
+    for (int i = 0; i < 128; i++) { const double ang = (double)t * exp(-log(10000.0) * (double)i / 128.0); emb[i] = (float)cos(ang); emb[128 + i] = (float)sin(ang); }
+    int r = tl_lin(F, t1, emb, 1, 256, 1, "t_embedder.mlp.0");
+    for (int i = 0; i < D; i++) t1[i] = fxd_silu(t1[i]);
+    r = r && tl_lin(F, t2, t1, 1, D, 1, "t_embedder.mlp.2");
+    for (int i = 0; i < D; i++) t2[i] = fxd_silu(t2[i]);
+    r = r && tl_lin(F, mod, t2, 1, D, 1, "adaLN_modulation.1");
+    free(t1); free(t2);
+    return r;
+}
 /* a ida: x [n][inc] (para o material, ruido e forma ja colados), coords [n][3], t em [0, 1000], cond [m][cond]; out [n][outc]. 1 = ok */
 static int tlf_forward(const TlFlow *M, const float *x, const int *coords, int n, float t, const float *cond, int m, float *out, const TlfProbe *pr) {
     const FxDit *F = &M->F; const SdgFile *g = &F->g;
     const int D = M->dim, H = M->heads, hd = M->hd; const size_t D1 = (size_t)D;
     int ok = 0;
-    tlc_plan(n, m, D, M->mlp > 3 * D ? M->mlp : 3 * D);
+    if (tlc_flow(M, x, coords, n, t, cond, m, out, pr)) return 1;
     float *h = xalloc((size_t)n * D, 4), *a = xalloc((size_t)n * D, 4), *y = xalloc((size_t)n * D, 4), *o = xalloc((size_t)n * D, 4);
     float *qkv = xalloc((size_t)n * 3 * D, 4), *kv = xalloc((size_t)m * 2 * D, 4), *u = xalloc((size_t)n * M->mlp, 4);
     float *cs = xalloc((size_t)n * (hd / 2), 4), *sn = xalloc((size_t)n * (hd / 2), 4), *mod = xalloc(6 * D1, 4), *mods = xalloc(6 * D1, 4);
     float *gq = NULL, *gk = NULL, *nw = NULL, *nb = NULL, *bm = NULL;
-    {   /* modulacao do passo */
-        float emb[256], *t1 = xalloc(D1, 4), *t2 = xalloc(D1, 4);
-        for (int i = 0; i < 128; i++) { const double ang = (double)t * exp(-log(10000.0) * (double)i / 128.0); emb[i] = (float)cos(ang); emb[128 + i] = (float)sin(ang); }
-        int r = tl_lin(F, t1, emb, 1, 256, 1, "t_embedder.mlp.0");
-        for (int i = 0; i < D; i++) t1[i] = fxd_silu(t1[i]);
-        r = r && tl_lin(F, t2, t1, 1, D, 1, "t_embedder.mlp.2");
-        for (int i = 0; i < D; i++) t2[i] = fxd_silu(t2[i]);
-        r = r && tl_lin(F, mod, t2, 1, D, 1, "adaLN_modulation.1");
-        free(t1); free(t2);
-        if (!r) goto done;
-    }
+    if (!tlf_mod(M, t, mod)) goto done;
     if (!tl_lin(F, h, x, n, M->inc, 1, "input_layer")) goto done;
     if (pr && pr->mod) memcpy(pr->mod, mod, 6 * D1 * 4);
     if (pr && pr->emb) memcpy(pr->emb, h, (size_t)n * D * 4);

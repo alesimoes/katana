@@ -8,10 +8,10 @@
 static struct {
     int tried, ok;
     void *mg, *mk;                                 /* modulo dos produtos, modulo dos kernels de apoio */
-    void *f_gemm[3];                               /* bf16, q4k, q5k */
+    void *f_gemm[4];                               /* bf16, q4k, q5k, f16 */
     void *f_cast, *f_ln, *f_qkv, *f_swi, *f_att, *f_attx;
     int prec;                                      /* 1 = produtos de 3 termos (padrao, dentro da tolerancia), 0 = F16 simples (rapido) */
-    int smem[3];
+    int smem[4];
     const SdgInfo *wt[FXC_NW]; CUdptr_ wd[FXC_NW]; int nw; size_t wbytes;
     int stages;
     size_t wbudget, streamed; double stream_s;
@@ -35,17 +35,17 @@ static int fxc_init(void) {
     char *ptx = malloc(8 << 20), *p = ptx;
     p += sprintf(p, ".version 7.0\n.target sm_80\n.address_size 64\n.extern .shared .align 16 .b8 sm[];\n");
     cpx_b = p;
-    if (g_fc.prec) { cpx_gemmx(GQ_BF16, S, 7, "gemm_bf16"); cpx_gemmx(GQ_Q4K, S, 7, "gemm_q4k"); cpx_gemmx(GQ_Q5K, S, 7, "gemm_q5k"); g_fc.smem[0] = S * 8192 * 3; g_fc.smem[1] = g_fc.smem[2] = S * 8192 * 4; }
-    else { cpx_gemm(GQ_BF16, S, "gemm_bf16"); cpx_gemm(GQ_Q4K, S, "gemm_q4k"); cpx_gemm(GQ_Q5K, S, "gemm_q5k"); g_fc.smem[0] = g_fc.smem[1] = g_fc.smem[2] = S * 32768; }
+    if (g_fc.prec) { cpx_gemmx(GQ_BF16, S, 7, "gemm_bf16"); cpx_gemmx(GQ_Q4K, S, 7, "gemm_q4k"); cpx_gemmx(GQ_Q5K, S, 7, "gemm_q5k"); cpx_gemmx(GQ_F16, S, 7, "gemm_f16"); g_fc.smem[0] = g_fc.smem[3] = S * 8192 * 3; g_fc.smem[1] = g_fc.smem[2] = S * 8192 * 4; }
+    else { cpx_gemm(GQ_BF16, S, "gemm_bf16"); cpx_gemm(GQ_Q4K, S, "gemm_q4k"); cpx_gemm(GQ_Q5K, S, "gemm_q5k"); cpx_gemm(GQ_F16, S, "gemm_f16"); g_fc.smem[0] = g_fc.smem[1] = g_fc.smem[2] = g_fc.smem[3] = S * 32768; }
     g_fc.mg = cu_module(ptx); free(ptx);
     g_fc.mk = cu_kmod();
     if (!g_fc.mg || !g_fc.mk) return 0;
-    g_fc.f_gemm[0] = cu_fn(g_fc.mg, "gemm_bf16"); g_fc.f_gemm[1] = cu_fn(g_fc.mg, "gemm_q4k"); g_fc.f_gemm[2] = cu_fn(g_fc.mg, "gemm_q5k");
+    g_fc.f_gemm[0] = cu_fn(g_fc.mg, "gemm_bf16"); g_fc.f_gemm[1] = cu_fn(g_fc.mg, "gemm_q4k"); g_fc.f_gemm[2] = cu_fn(g_fc.mg, "gemm_q5k"); g_fc.f_gemm[3] = cu_fn(g_fc.mg, "gemm_f16");
     g_fc.f_cast = cu_fn(g_fc.mk, "cast_f32_f16"); g_fc.f_ln = cu_fn(g_fc.mk, "ln_mod"); g_fc.f_qkv = cu_fn(g_fc.mk, "qkv_prep");
     g_fc.f_swi = cu_fn(g_fc.mk, "swiglu"); g_fc.f_att = cu_fn(g_fc.mk, "attn"); g_fc.f_attx = cu_fn(g_fc.mk, "attnx");
-    for (int i = 0; i < 3; i++) if (!g_fc.f_gemm[i]) return 0;
+    for (int i = 0; i < 4; i++) if (!g_fc.f_gemm[i]) return 0;
     if (!g_fc.f_cast || !g_fc.f_ln || !g_fc.f_qkv || !g_fc.f_swi || !g_fc.f_att || !g_fc.f_attx) return 0;
-    for (int i = 0; i < 3; i++) cuapi.FuncSetAttribute(g_fc.f_gemm[i], 8, g_fc.smem[i]);
+    for (int i = 0; i < 4; i++) cuapi.FuncSetAttribute(g_fc.f_gemm[i], 8, g_fc.smem[i]);
     cuapi.FuncSetAttribute(g_fc.f_att, 8, 65536); cuapi.FuncSetAttribute(g_fc.f_attx, 8, 65536);
     g_fc.ok = 1;
     if (cu_dev.debug) fprintf(stderr, "cuda: %s, %d SMs, %.0f MHz, %.1f TFLOPS f16 (pico), %.0f GB/s, VRAM livre %.2f GB\n", cu_dev.name, cu_dev.sm_count,
@@ -58,7 +58,7 @@ static int fxc_init(void) {
  * e fica valido ate o proximo envio no mesmo slot. Devolve 0 so se nem o buffer de passagem coube (o chamador usa a CPU). */
 static size_t fxc_tbytes(const SdgInfo *t) {
     const size_t cols = (size_t)t->dim[0], rows = t->nd > 1 ? (size_t)t->dim[1] : 1;
-    return t->type == T_F32 ? cols * rows * 4 : t->type == T_BF16 ? cols * rows * 2 : t->type == T_Q4_K ? rows * (cols / 256) * 144 : rows * (cols / 256) * 176;
+    return t->type == T_F32 ? cols * rows * 4 : t->type == T_BF16 || t->type == T_F16 ? cols * rows * 2 : t->type == T_Q4_K ? rows * (cols / 256) * 144 : rows * (cols / 256) * 176;
 }
 static CUdptr_ fxc_weight(const FxDit *F, const SdgInfo *t, int slot) {
     for (int i = 0; i < g_fc.nw; i++) if (g_fc.wt[i] == t) return g_fc.wd[i];
@@ -97,7 +97,7 @@ static double g_fc_t0;
 /* Y[n][rows] = X[n][K] (F16, linhas ate multiplo de 128 alocadas) * W^T; modo 0 grava F32, 1 Y += G[col]*acc, 2 grava F16 */
 static int fxc_linw(CUdptr_ W, CUdptr_ X, CUdptr_ XL, int n, const SdgInfo *t, CUdptr_ Y, int mode, CUdptr_ G) {
     const int K = (int)t->dim[0], rows = (int)t->dim[1];
-    const int ty = t->type == T_BF16 ? 0 : t->type == T_Q4_K ? 1 : 2;
+    const int ty = t->type == T_BF16 ? 0 : t->type == T_Q4_K ? 1 : t->type == T_F16 ? 3 : 2;
     void *fn = g_fc.f_gemm[ty];
     void *a0[] = { &X, (void *)&W, &Y, &G, &n, &rows, (void *)&K, &mode };
     void *a1[] = { &X, &XL, (void *)&W, &Y, &G, &n, &rows, (void *)&K, &mode };

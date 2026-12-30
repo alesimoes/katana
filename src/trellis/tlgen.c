@@ -14,7 +14,8 @@
  * katana trellis generate <foto> <prefixo> [--mode 512|1024] [--seed N] [--steps N] [--structure sphere|<coords.bin>] [--no-material] [--resume] [--no-obj]
  *     todas as etapas ate a malha pesada com cor por vertice: <prefixo>.obj e <prefixo>.glb (a entrada do acabamento).
  *     --resume aproveita o que uma rodada interrompida com os MESMOS argumentos ja gravou: .coords.bin, .shape.bin, .material.bin
- * katana trellis gpucheck [fichas] [fichas da condicao]      a rede da estrutura com entrada aleatoria: placa contra CPU
+ * katana trellis gpucheck [fichas] [fichas da condicao] [card]      a rede da estrutura com entrada aleatoria: placa contra CPU (card: so a placa)
+ * katana trellis gpucheck image <foto> [512|1024]            o codificador de imagem com uma foto: placa contra CPU
  *
  * Estado: ver docs/trellis.md. O ruido e o do gerador do katana (nao o da referencia): a mesma semente nao da o mesmo objeto la e aqui. */
 
@@ -111,7 +112,7 @@ static int tlg_structure(int argc, char **argv) {
     free(crop);
     if (!cond) return 1;
     tlg_stats("fichas da imagem", cond, (size_t)m * D.dim);
-    fxd_wdrop();                                               /* os paineis do codificador nao servem mais */
+    tld_close(&D);
     /* 3. o latente da estrutura */
     if (!tlg_weights(p, sizeof p, "ss_flow_img_dit_1_3B_64_bf16", 0)) return 1;
     TlFlow M; if (!tlf_open(&M, p)) return 1;
@@ -290,7 +291,7 @@ static int tlg_generate(int argc, char **argv) {
     tlg_path(pd, sizeof pd, "dinov3/dino_f16.gguf");
     TlDino D; if (!tld_open(&D, pd)) { fprintf(stderr, "trellis: falta o codificador de imagem em %s: katana pull dinov3\n", pd); return 1; }
     int m5 = 0, m10 = 0; float *c5 = tlg_cond(&D, crop, S, 512, &m5), *c10 = mode == 1024 ? tlg_cond(&D, crop, S, 1024, &m10) : NULL;
-    free(crop); fxd_wdrop();
+    free(crop); tlc_report(); tld_close(&D);
     if (!c5 || (mode == 1024 && !c10)) return 1;
     /* 2. a estrutura: voxels ocupados numa grade de 32 */
     int n = 0, *co = NULL;
@@ -377,8 +378,40 @@ static int tlg_generate(int argc, char **argv) {
     return ok ? 0 : 1;
 }
 
+/* infinito ou NaN pelos bits: com -ffast-math o compilador pode supor que eles nao existem, e a comparacao comum deixaria passar */
+static int tli_nonfinite(float f) { uint32_t u; memcpy(&u, &f, 4); return (u & 0x7f800000u) == 0x7f800000u; }
+/* maior diferenca entre a [n] (placa) e b [n] (CPU) sobre o maior valor, e o desvio quadratico relativo; 1 = passa */
+static int tlg_gpudiff(const float *a, const float *b, size_t n, double tg, double tc) {
+    double mx = 0, rm = 0, d2 = 0, b2 = 0; size_t bad = 0;
+    for (size_t i = 0; i < n; i++) {
+        if (tli_nonfinite(a[i]) || tli_nonfinite(b[i])) { bad++; continue; }
+        const double d = fabs((double)a[i] - b[i]), v = fabs((double)b[i]); if (d > mx) mx = d; if (v > rm) rm = v; d2 += d * d; b2 += v * v;
+    }
+    const int ok = !bad && rm > 0 && mx / rm < 2e-3;
+    printf("  placa %.2f s, CPU %.1f s; maior diferenca / maior |valor| = %.2e, diferenca relativa (norma) %.2e, nao finitos %zu  %s\n", tg, tc, rm > 0 ? mx / rm : mx, b2 > 0 ? sqrt(d2 / b2) : 0, bad, ok ? "OK" : "FALHOU");
+    return ok;
+}
+static int tlg_gpucheck_image(const char *photo, int res) {
+    char p[4400]; int S = 0;
+    if (res < 64 || res % 16) { fprintf(stderr, "trellis: resolucao %d (multiplo de 16)\n", res); return 1; }
+    uint8_t *crop = tli_prepare(photo, &S); if (!crop) return 1;
+    tlg_path(p, sizeof p, "dinov3/dino_f16.gguf");
+    TlDino D; if (!tld_open(&D, p)) return 1;
+    float *img = tli_tensor(crop, S, res); const size_t n = (size_t)tld_tokens(&D, res, res), nv = n * (size_t)D.dim;
+    float *a = xalloc(nv, 4), *b = xalloc(nv, 4); double tg[2];
+    printf("katana trellis gpucheck image: %s em %d, %zu fichas\n", photo, res, n);
+    for (int i = 0; i < 2; i++) { const double t0 = sdt_now(); if (!tld_forward(&D, img, res, res, a)) return 1; tg[i] = sdt_now() - t0; }
+    if (g_tlc.calls < 2) { printf("  a placa nao entrou (sem CUDA, ou desligada): nada a comparar\n"); return 1; }
+    tlc_report(); tlc_release(); g_tlc.off = 1;
+    const double t0 = sdt_now(); if (!tld_forward(&D, img, res, res, b)) return 1;
+    const double tc = sdt_now() - t0; g_tlc.off = 0;
+    printf("  placa: primeira ida (com o envio dos pesos) %.2f s, segunda %.2f s\n", tg[0], tg[1]);
+    const int ok = tlg_gpudiff(a, b, nv, tg[1], tc);
+    tld_close(&D); free(crop); free(img); free(a); free(b);
+    return ok ? 0 : 1;
+}
 /* a rede da estrutura com entrada aleatoria (fichas esparsas numa grade de 32), na placa e na CPU: maior diferenca sobre o maior valor */
-static int tlg_gpucheck(int n, int m) {
+static int tlg_gpucheck(int n, int m, int cardonly) {
     char p[4400];
     if (!tlg_weights(p, sizeof p, "ss_flow_img_dit_1_3B_64_bf16", 0)) return 1;
     TlFlow M; if (!tlf_open(&M, p)) return 1;
@@ -393,18 +426,20 @@ static int tlg_gpucheck(int n, int m) {
     printf("katana trellis gpucheck: %d fichas, condicao %d fichas, %d blocos\n", n, m, M.nblk);
     double t0 = sdt_now();
     if (!tlf_forward(&M, x, co, n, 500.0f, cond, m, a, NULL)) return 1;
-    const double tg = sdt_now() - t0; const int on_gpu = g_tlc.on;
+    printf("  placa: primeira ida, com o envio dos pesos, %.2f s\n", sdt_now() - t0);
+    t0 = sdt_now();
+    if (!tlf_forward(&M, x, co, n, 500.0f, cond, m, a, NULL)) return 1;
+    const double tg = sdt_now() - t0; const int on_gpu = g_tlc.calls > 1;
     tlc_report();
     if (!on_gpu) { printf("  a placa nao entrou (sem CUDA, ou desligada): nada a comparar\n"); return 1; }
+    if (cardonly) { printf("  so a placa: segunda ida em %.2f s\n", tg); tlg_stats("saida", a, (size_t)n * M.outc); tlf_close(&M); return 0; }
     tlc_release(); g_tlc.off = 1;
     t0 = sdt_now();
     if (!tlf_forward(&M, x, co, n, 500.0f, cond, m, b, NULL)) return 1;
     const double tc = sdt_now() - t0;
     g_tlc.off = 0;
-    double mx = 0, rm = 0;
-    for (size_t i = 0; i < (size_t)n * M.outc; i++) { const double d = fabs((double)a[i] - b[i]); if (!(d <= mx)) mx = d; if (fabs((double)b[i]) > rm) rm = fabs((double)b[i]); }
     tlg_stats("saida na CPU", b, (size_t)n * M.outc);
-    printf("  placa %.1f s, CPU %.1f s; maior diferenca / maior |valor| = %.2e  %s\n", tg, tc, rm > 0 ? mx / rm : mx, rm > 0 && mx / rm < 2e-3 ? "OK" : "FALHOU");
+    const int ok = tlg_gpudiff(a, b, (size_t)n * M.outc, tg, tc);
     tlf_close(&M);
-    return rm > 0 && mx / rm < 2e-3 ? 0 : 1;
+    return ok ? 0 : 1;
 }
