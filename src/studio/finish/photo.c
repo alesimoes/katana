@@ -75,7 +75,8 @@ static float smf_enc1(float c) { return c <= .0031308f ? 12.92f * c : 1.055f * p
 typedef struct { SmfPhoto *f; const float (*s)[6]; int n; } SmfLearn;
 static void smf_learn_job(void *q, int b) {
     SmfLearn *l = q; for (int g = 0; g < SMF_LUT; g++) for (int r = 0; r < SMF_LUT; r++) { const float x[3] = {(float)r / (SMF_LUT - 1), (float)g / (SMF_LUT - 1), (float)b / (SMF_LUT - 1)}; double w = 2, o[3] = {0};      /* 2: sem exemplo perto, a cor fica como esta */
-        for (int i = 0; i < l->n; i++) { const float *s = l->s[i]; const float d = (s[0] - x[0]) * (s[0] - x[0]) + (s[1] - x[1]) * (s[1] - x[1]) + (s[2] - x[2]) * (s[2] - x[2]), k = expf(-d / (2 * .07f * .07f)); w += k; for (int e = 0; e < 3; e++) o[e] += k * (s[3 + e] - s[e]); } for (int e = 0; e < 3; e++) l->f->lut[(b * SMF_LUT + g) * SMF_LUT + r][e] = (float)(o[e] / w); }
+        for (int i = 0; i < l->n; i++) { const float *s = l->s[i]; const float d = (s[0] - x[0]) * (s[0] - x[0]) + (s[1] - x[1]) * (s[1] - x[1]) + (s[2] - x[2]) * (s[2] - x[2]), k = expf(-d / (2 * .07f * .07f)); w += k; for (int e = 0; e < 3; e++) o[e] += k * (s[3 + e] - s[e]); } for (int e = 0; e < 3; e++) o[e] /= w;
+        const double L = .30 * o[0] + .59 * o[1] + .11 * o[2]; for (int e = 0; e < 3; e++) l->f->lut[(b * SMF_LUT + g) * SMF_LUT + r][e] = (float)(o[e] - (L < 0 ? .75 * L : 0)); }      /* mais escuro na foto e quase sempre a sombra dela, nao a tinta: o branco continua branco */
 }
 /* o objeto e igual ao seu espelho no eixo ax? */
 static int smf_mirror(const GeoMesh *l, const GeoBvh *b, GV3 c, int ax, double D) { double s = 0; int n = 0; for (int i = 0; i < l->nv; i += l->nv / 1500 + 1) { GV3 p = l->p[i]; if (ax) p.z = 2 * c.z - p.z; else p.x = 2 * c.x - p.x; const double d = geo_nearest(b, p, .05 * D, NULL); s += d < 0 ? .05 * D : d; n++; } return n && s / n < .004 * D; }
