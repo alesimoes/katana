@@ -46,7 +46,7 @@ export async function readGlb(buffer, gl, most = 2048) {
 	const materials = (j.materials || []).map(material), plain = material();
 	const meshes = (j.meshes || []).map(m => {
 		const names = (m.extras || {}).targetNames || [], lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9];
-		const parts = m.primitives.filter(p => (p.mode === undefined || p.mode === 4) && p.attributes.POSITION !== undefined).map(p => {
+		const parts = m.primitives.filter(p => (p.mode === undefined || p.mode === 4 || p.mode === 1) && p.attributes.POSITION !== undefined).map(p => {
 			const A = p.attributes, vao = gl.createVertexArray(), acc = accs[A.POSITION]; gl.bindVertexArray(vao);
 			const bind = (k, a) => { if (a === undefined) return; const x = attr(a); gl.bindBuffer(gl.ARRAY_BUFFER, x.buf); gl.enableVertexAttribArray(k); if (k === 5) gl.vertexAttribIPointer(k, x.size, x.type, x.step, x.at); else gl.vertexAttribPointer(k, x.size, x.type, x.norm, x.step, x.at); };
 			bind(0, A.POSITION); bind(1, A.NORMAL); bind(2, A.TEXCOORD_0); bind(3, A.COLOR_0); bind(5, A.JOINTS_0); bind(6, A.WEIGHTS_0);
@@ -55,7 +55,7 @@ export async function readGlb(buffer, gl, most = 2048) {
 			if (p.indices !== undefined) { const x = accs[p.indices]; count = x.count; type = x.componentType; gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, buf(x.bufferView, gl.ELEMENT_ARRAY_BUFFER)); }
 			gl.bindVertexArray(null);
 			for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], acc.min ? acc.min[k] : -1); hi[k] = Math.max(hi[k], acc.max ? acc.max[k] : 1); }
-			return { vao, count, type, at: p.indices !== undefined ? accs[p.indices].byteOffset || 0 : 0, mat: p.material === undefined ? plain : materials[p.material], skin: A.JOINTS_0 !== undefined, pull: pull !== undefined && pull !== false, color: A.COLOR_0 !== undefined };
+			return { vao, kind: p.mode === 1 ? gl.LINES : gl.TRIANGLES, count, type, at: p.indices !== undefined ? accs[p.indices].byteOffset || 0 : 0, mat: p.material === undefined ? plain : materials[p.material], skin: A.JOINTS_0 !== undefined, pull: pull !== undefined && pull !== false, color: A.COLOR_0 !== undefined };
 		});
 		const mid = lo.map((a, k) => (a + hi[k]) / 2);
 		return { name: m.name || "", parts, mid, r: Math.hypot(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) / 2, lo, hi };

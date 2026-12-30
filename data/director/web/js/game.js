@@ -109,7 +109,7 @@ export class Game {
 	stepBegin() {
 		const s = this.story.goal();
 		if (!s) return;
-		this.left = s.count || 1;
+		this.left = s.count || 1; this.began = { place: this.place, at: [...this.player.pos] };
 		if (s.seconds) this.timer = s.seconds; else if (!this.story.current().seconds) this.timer = -1;
 		this.held = 0; this.told("step", `${this.story.step + 1} ${s.do}`);
 		this.spots = [...(s.spots || [])]; this.stepThings(); this.keep();
@@ -150,14 +150,15 @@ export class Game {
 		const had = this.story.mission;
 		this.told("mission_failed", `${had}: ${why}`); this.note(say("failed", say(why)));
 		if (this.player.car) this.leaveCar();
-		return this.restart(had);
+		return this.restart(had, this.story.step);
 	}
-	async restart(id) {      // do comeco da missao, no lugar em que ela comeca
-		const p = this.player, m = this.story.byId[id] || { steps: [] };
+	async restart(id, step = 0) {      // no comeco do objetivo em que caiu; pedido no menu, ou contra o tempo, do comeco da missao
+		const p = this.player, m = this.story.byId[id] || { steps: [] }, from = this.began && step > 0 && step < m.steps.length && !m.seconds ? step : 0;
 		this.clearStep(); this.lines = []; this.choosing = false; if (this.ui) this.ui.closeTalk();
 		p.health = p.full; if (p.life) p.life.stand();
-		for (const s of m.steps) { if (s.do === "get") delete this.story.items[s.item]; if (s.do === "drive" && this.cars.has(s.vehicle)) this.carHome(this.cars.get(s.vehicle)); }      // o que foi pego nesta tentativa volta para o mundo
+		for (const s of m.steps.slice(from)) { if (s.do === "get") delete this.story.items[s.item]; if (s.do === "drive" && this.cars.has(s.vehicle)) this.carHome(this.cars.get(s.vehicle)); }      // o que foi pego nesta tentativa volta para o mundo
 		this.story.mission = ""; this.story.step = 0; this.timer = -1;
+		if (from) { await this.open(this.began.place, this.began.at); this.story.mission = id; this.story.step = from; this.stepBegin(); return; }
 		const who = m.giver && this.data.characters[m.giver];
 		await this.open(who ? who.place || this.place : m.place || this.place, who ? add(who.pos, [0.8, 0, 0.8]) : null);
 		if (id) this.missionBegin(id);

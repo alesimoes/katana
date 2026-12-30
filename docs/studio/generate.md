@@ -92,7 +92,7 @@ scene's `extras`. No mesh of hair, eyebrow or lash is in it; the ones of MakeHum
 
 ## Limits
 
-- Other engines do not read `.kgroom`.
+- Other engines do not read `.kgroom`; a game project puts the hair into the model as lines ([hair.md](hair.md), "In a game").
 - The cuts of clothes are those of the pack. It has no dress, hoodie, sweatpants, men's shorts, long coat, uniform, sandals or boots; asking for men's shorts gives jeans.
 - Expressions move the skin but make no new wrinkles, and there is no tongue.
 - Short hair is `crop` (long on top, short at the sides), or `fade` for coily hair. There are no other cuts and no fringe.

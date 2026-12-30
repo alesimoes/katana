@@ -46,6 +46,7 @@ var sky := ProceduralSkyMaterial.new()
 var air := Environment.new()
 var rain: GPUParticles3D
 var ended := false
+var began := {}         # onde e em que lugar o objetivo atual comecou
 
 
 func _ready() -> void:
@@ -462,6 +463,7 @@ func _step_begin() -> void:
 	if s.is_empty():
 		return
 	left = int(s.get("count", 1))
+	began = {"place": place, "at": player.global_position}
 	if s.has("seconds"):
 		timer = float(s.seconds)
 	elif story.current().get("seconds", 0) == 0:
@@ -568,10 +570,10 @@ func fail(why: String) -> void:
 	hud.show_note(Words.say("failed", Words.say(why)))
 	if player.car:
 		leave_car()
-	_restart(had)
+	_restart(had, story.step)
 
 
-func _restart(id: String) -> void:      # do comeco da missao, no lugar em que ela comeca
+func _restart(id: String, step := 0) -> void:      # no comeco do objetivo em que caiu; pedido no menu, ou contra o tempo, do comeco da missao
 	_clear_step()
 	lines.clear()
 	choosing = false
@@ -580,7 +582,8 @@ func _restart(id: String) -> void:      # do comeco da missao, no lugar em que e
 	if player.life:
 		player.life.stand()
 	var m: Dictionary = story.by_id.get(id, {})
-	for s in m.get("steps", []):      # o que foi pego nesta tentativa volta para o mundo
+	var from := step if step > 0 and step < m.get("steps", []).size() and not m.has("seconds") and not began.is_empty() else 0
+	for s in m.get("steps", []).slice(from):      # o que foi pego nesta tentativa volta para o mundo
 		if s["do"] == "get":
 			story.items.erase(s.item)
 		if s["do"] == "drive" and cars.has(s.vehicle):
@@ -588,6 +591,12 @@ func _restart(id: String) -> void:      # do comeco da missao, no lugar em que e
 	story.mission = ""
 	story.step = 0
 	timer = -1.0
+	if from > 0:
+		open_place(began.place, began.at)
+		story.mission = id
+		story.step = from
+		_step_begin()
+		return
 	var home: String = game.characters[m.giver].get("place", place) if m.has("giver") else m.get("place", place)
 	open_place(home, v3(game.characters[m.giver].pos) + Vector3(0.8, 0, 0.8) if m.has("giver") else null)
 	if id != "":

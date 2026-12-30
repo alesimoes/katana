@@ -86,7 +86,7 @@ export class Renderer {
 		[points, normals].forEach((d, k) => { gl.bindBuffer(gl.ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(d), gl.STATIC_DRAW); gl.enableVertexAttribArray(k); gl.vertexAttribPointer(k, 3, gl.FLOAT, false, 0, 0); });
 		gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, gl.createBuffer()); gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(index), gl.STATIC_DRAW); gl.bindVertexArray(null);
 		let r = 0; for (let i = 0; i < points.length; i += 3) r = Math.max(r, Math.hypot(points[i], points[i + 1], points[i + 2]));
-		return { name: "", mid: [0, 0, 0], r, parts: [{ vao, count: index.length, type: gl.UNSIGNED_INT, at: 0, skin: false, pull: false, color: false, mat: { base: [1, 1, 1, 1], metal: 0, rough: 0.9, glow: [0, 0, 0], bump: 0, cut: 0, blend: false, both: true, ...mat } }] };
+		return { name: "", mid: [0, 0, 0], r, parts: [{ vao, kind: gl.TRIANGLES, count: index.length, type: gl.UNSIGNED_INT, at: 0, skin: false, pull: false, color: false, mat: { base: [1, 1, 1, 1], metal: 0, rough: 0.9, glow: [0, 0, 0], bump: 0, cut: 0, blend: false, both: true, ...mat } }] };
 	}
 
 	// things: {mesh, m (matriz), bones, pull}; scenes: grupos {mesh, list: [matriz], ball: [[x, y, z, r]]}
@@ -145,8 +145,8 @@ export class Renderer {
 				if (!p.skin) gl.vertexAttribI4ui(5, 0, 0, 0, 0);
 				this.paint(u, p.mat, lit);
 				gl.uniform1i(u.uSkin, p.skin && bones ? 1 : 0); gl.uniform1f(u.uPull, pull); gl.activeTexture(gl.TEXTURE7); gl.bindTexture(gl.TEXTURE_2D, bones || this.white);
-				if (many) p.type ? gl.drawElementsInstanced(gl.TRIANGLES, p.count, p.type, p.at, n) : gl.drawArraysInstanced(gl.TRIANGLES, 0, p.count, n);
-				else p.type ? gl.drawElements(gl.TRIANGLES, p.count, p.type, p.at) : gl.drawArrays(gl.TRIANGLES, 0, p.count);
+				if (many) p.type ? gl.drawElementsInstanced(p.kind, p.count, p.type, p.at, n) : gl.drawArraysInstanced(p.kind, 0, p.count, n);
+				else p.type ? gl.drawElements(p.kind, p.count, p.type, p.at) : gl.drawArrays(p.kind, 0, p.count);
 				this.drawn += p.count / 3 * n;
 			}
 		}
