@@ -1,7 +1,7 @@
 /* ---------- studio/motion/check.c: confere cada movimento em numeros, sem desenhar nada (katana studio life check) ----------
  * Corpo dentro do chao, joelho, cotovelo, quadril e ombro fora do que um corpo faz, tranco entre dois quadros, comeco e fim fora da pose que o
  * movimento seguinte espera, e a mao: palma no cabo, dedos em volta dele sem entrar, a segunda mao no ponto. */
-typedef struct { double dig, knee, elbow, hip, jump, seam, palm, into, open, loop; char at[80]; } MvCheck;
+typedef struct { double dig, knee, elbow, hip, jump, seam, palm, into, open, loop, back, cross, twist; char at[80]; } MvCheck;
 static double mvc_ang(SiV a, SiV b) { return acos(si_clamp(si_dot(si_unit(a), si_unit(b)), -1, 1)) / MV_DG; }
 /* a mao s em volta do eixo (p, d) de raio R: quanto a pele entra no cabo e quanto os dedos ficam longe dele */
 static void mvc_hand(const MvRig *r, const SiModel *m, const MvPose *o, int s, SiV p, SiV d, double R, MvCheck *k) {
@@ -26,12 +26,13 @@ static MvCheck mvc_run(const MvBook *b, const MvRig *r, const SiModel *m, const 
             if (p->two > 0.97 && w->h.hands == 2 && p->string < 0.03) { const SiV x = si_add(a.p, si_qrot(a.q, si_v(0, w->h.second, w->h.str == 2 ? 0.01 : w->h.level && w->h.second > 0.05 ? -0.052 : 0))), y = si_qrot(a.q, si_v(0, 1, 0)); const int hb = q[s ? SH_LHAND : SH_RHAND]; const double miss = si_len(si_sub(si_add(p->P[hb], si_qrot(p->D[hb], mv_palm(r, !s, w->h.thick2))), x)); if (miss > o.palm) { o.palm = miss; if (miss > 0.02) mvc_note(&o, "second hand off the handle", t); } if (w->h.second > 0.05 || w->h.second < -0.05 || !w->h.level) mvc_hand(r, m, p, !s, x, y, w->h.thick2, &o); }
         }
     }
+    { MvArmCheck a; mv_armcheck(r, c, &a); o.back = a.v[MVQ_BACK]; o.cross = a.v[MVQ_CROSS]; o.twist = a.v[MVQ_TWIST]; for (int e = 0; e < MVQ_SNAP; e++) if (a.v[e] > MVQ_LIM[e] + 15) { char z[60]; snprintf(z, sizeof z, "shoulder %c", a.side[e]); mvc_note(&o, z, a.t[e]); } }
     if (c->loop) for (int e = 0; e < SH_N; e++) if (q[e] >= 0) o.loop = si_max(o.loop, si_len(si_sub(c->f[0].P[q[e]], c->f[c->n - 1].P[q[e]])));
     for (int e = 0; e < 2 && c->src == 'c' && !k->hasgait && !k->loop; e++) { const MvStance *z = mv_stance((MvBook *)b, e ? k->end : k->base); static MvPose u; double g[MV_NC]; memcpy(g, z->c, sizeof g); u.gait = 0; u.low = (char)k->rest; mv_solve(r, m->B, g, NULL, &u); for (int it = 0; k->rest && it < 5; it++) { const double low = mvg_low(r, &u, 1); if (low > -0.0008) break; g[MV_HIP + 1] -= low / r->L; mv_solve(r, m->B, g, NULL, &u); } const MvPose *p = &c->f[e ? c->n - 1 : 0]; const SiV d = si_sub(si_sub(p->P[q[SH_HIPS]], si_v(p->go[0], p->rise, p->go[1])), u.P[q[SH_HIPS]]); const double s = si_len(d) + 0.25 * mv_angle(si_qmul(p->D[top], si_qinv(u.D[top]))); if (s > o.seam) { o.seam = s; if (s > 0.12) mvc_note(&o, e ? "the end is not the pose written" : "the start is not the pose written", e ? c->dur : 0); } }
     return o;
 }
 /* devolve quantas coisas estao fora do limite e escreve quais */
 static int mvc_bad(const MvCheck *o, const MvMove *k, const MvClip *c, char *s, size_t cap) {
-    int n = 0; size_t z = 0; s[0] = 0; const struct { const char *w; double v, lim, k; const char *u; } T[] = {{"floor", o->dig, 0.045, 1000, "mm"}, {"knee", o->knee, 158, 1, "deg"}, {"elbow", o->elbow, 155, 1, "deg"}, {"hip back", o->hip, 60, 1, "deg"}, {"jump", o->jump, 2600, 1, "deg/s"}, {"seam", o->seam, 0.12, 1000, "mm"}, {"loop", o->loop, 0.004, 1000, "mm"}, {"second hand", o->palm, 0.02, 1000, "mm"}, {"skin in handle", o->into, 0.0095, 1000, "mm"}, {"fingers open", o->open, 0.022, 1000, "mm"}};
+    int n = 0; size_t z = 0; s[0] = 0; const struct { const char *w; double v, lim, k; const char *u; } T[] = {{"floor", o->dig, 0.045, 1000, "mm"}, {"knee", o->knee, 158, 1, "deg"}, {"elbow", o->elbow, 155, 1, "deg"}, {"hip back", o->hip, 60, 1, "deg"}, {"jump", o->jump, 2600, 1, "deg/s"}, {"shoulder back over", o->back, 15, 1, "deg"}, {"shoulder across", o->cross, 70, 1, "deg"}, {"shoulder twist", o->twist, 115, 1, "deg"}, {"seam", o->seam, 0.12, 1000, "mm"}, {"loop", o->loop, 0.004, 1000, "mm"}, {"second hand", o->palm, 0.02, 1000, "mm"}, {"skin in handle", o->into, 0.0095, 1000, "mm"}, {"fingers open", o->open, 0.022, 1000, "mm"}};
     for (size_t i = 0; i < sizeof T / sizeof *T; i++) if (T[i].v > T[i].lim) { n++; if (z < cap) z += (size_t)snprintf(s + z, cap - z, " %s %.0f %s;", T[i].w, T[i].v * T[i].k, T[i].u); } if (c->dur < 0.15 || c->dur > 12) { n++; if (z < cap) z += (size_t)snprintf(s + z, cap - z, " lasts %.2f s;", c->dur); } (void)k; if (n && o->at[0] && z < cap) snprintf(s + z, cap - z, " (%s)", o->at); return n;
 }

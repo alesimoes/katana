@@ -29,7 +29,7 @@ typedef struct {
     SiV heel[2], tip[2];      /* calcanhar e ponta, a partir do tornozelo */
     MvSkin hull[MV_HULL]; int nh; double knuck[2], palm[2], fat[2];      /* mao: do pulso ao no dos dedos, do osso a pele da palma, meia grossura do dedo */
 } MvRig;
-typedef struct { SiQ D[MV_MAXB]; SiV P[MV_MAXB]; SiV pol[2]; SiQ hq[2]; double tw[2]; char on[MV_MAXB], gait, low, ov; SiV hip; double go[2], rise, draw, string, two, armed, drop; } MvPose;      /* D: giro global desde o descanso; P: posicao; on: osso com trilha propria; gait: passada, o joelho pode quase esticar; drop: quanto o quadril teve de ceder para o pe alcancar o chao; pol, hq: lado do cotovelo e giro da mao, no peito; ov: 1 = valem os que ja estao escritos, 2 = o giro do antebraco continua o de tw */
+typedef struct { SiQ D[MV_MAXB]; SiV P[MV_MAXB]; SiQ hq[2]; double tw[2]; char on[MV_MAXB], gait, low, ov; SiV hip; double go[2], rise, draw, string, two, armed, drop; SiV sh[2], tg[2], pole[2]; char poled; } MvPose;      /* D: giro global desde o descanso; P: posicao; on: osso com trilha propria; gait: passada, o joelho pode quase esticar; drop: quanto o quadril teve de ceder para o pe alcancar o chao; sh, tg: ombro e alvo da mao; pole: para onde o cotovelo aponta, no peito, ja escolhido se poled; hq: giro da mao, no peito; ov: 1 = vale o hq que ja esta escrito, 2 = o giro do antebraco continua o de tw */
 /* como a arma fica na mao (weapon.c): grip na origem, ponta em +Y, corte em +Z (arco: flecha em +Z) */
 typedef struct { int hand, hands, str, level, bar; double tilt, second, thick, thick2; SiV n0, n1; } MvHold;      /* hand: 0 E, 1 D; tilt: graus que o cabo inclina na mao; second: metros do cabo ate a outra mao; str: 1 arco, 2 besta; n0, n1: meio da corda solta e puxada */
 
@@ -42,6 +42,9 @@ static double mv_angle(SiQ q) { return 2 * acos(si_clamp(fabs(q.w), 0, 1)); }
 static SiV mv_orth(SiV v, SiV d) { return si_unit(si_sub(v, si_mul(d, si_dot(v, d)))); }
 /* giro que leva o par (direcao, lado) de descanso ao par novo */
 static SiQ mv_align(SiV d0, SiV s0, SiV d, SiV s) { d0 = si_unit(d0); d = si_unit(d); s0 = mv_orth(s0, d0); s = mv_orth(s, d); return si_qnorm(si_qmul(si_qcols(d, s, si_cross(d, s)), si_qinv(si_qcols(d0, s0, si_cross(d0, s0))))); }
+/* lado de um osso b do par que dobra no plano (d, pole): gira junto com ele. Projetar pole no osso dava o mesmo ate 90 graus de d e o contrario depois, e o braco virava ao avesso
+ * num quadro quando a mao chegava perto do ombro */
+static SiV mv_bendside(SiV b, SiV d, SiV pole) { return si_sub(si_mul(pole, si_dot(b, d)), si_mul(d, si_dot(b, pole))); }
 static SiV mv_dir(double yaw, double el) { yaw *= MV_DG; el *= MV_DG; return si_v(cos(el) * sin(yaw), sin(el), cos(el) * cos(yaw)); }
 
 /* nomes do VRoid (J_Bip_L_UpperArm) alem dos que o modulo de importacao ja conhece */
@@ -118,15 +121,16 @@ static void mv_arm(const MvRig *r, MvPose *o, int s, SiQ chest, SiV up, SiV targ
     const int cl = r->map[s ? SH_RSHO : SH_LSHO], a = r->map[s ? SH_RUA : SH_LUA], b = r->map[s ? SH_RLA : SH_LLA], c = r->map[s ? SH_RHAND : SH_LHAND]; const double sg = s ? -1 : 1, l1 = si_len(si_sub(r->J[b], r->J[a])), l2 = si_len(si_sub(r->J[c], r->J[b])); const int top = r->spine[r->ns - 1];
     SiV sh = si_add(o->P[top], si_qrot(chest, si_sub(r->J[a], r->J[top])));
     if (cl >= 0) {      /* a clavicula acompanha o braco: sobe com ele e avanca com o soco */
-        const SiV c0 = si_add(o->P[top], si_qrot(chest, si_sub(r->J[cl], r->J[top]))), loc = si_mul(si_qrot(si_qinv(chest), si_sub(target, sh)), 1 / (l1 + l2)); const double raise = 26 * si_clamp(loc.y + 0.25, 0, 1.1), fwd = 15 * si_clamp(loc.z, -0.5, 1), rot = 10 * si_clamp(sg * -loc.x, 0, 1);
+        const SiV c0 = si_add(o->P[top], si_qrot(chest, si_sub(r->J[cl], r->J[top]))), loc = si_mul(si_qrot(si_qinv(chest), si_sub(target, sh)), 1 / (l1 + l2)); const double raise = 26 * si_clamp(loc.y + 0.25, 0, 1.1), fwd = 15 * si_clamp(loc.z, -0.25, 1), rot = 10 * si_clamp(sg * -loc.x, 0, 1);
         const SiQ q = si_qmul(chest, si_qmul(si_qaxis(si_v(0, 1, 0), -sg * (fwd + rot) * MV_DG), si_qaxis(si_v(0, 0, 1), sg * raise * MV_DG))); o->D[cl] = q; o->on[cl] = 1; sh = si_add(c0, si_qrot(q, si_sub(r->J[a], r->J[cl])));
     }
-    (void)up; const SiV d = si_unit(si_sub(target, sh)); const double up1 = si_dot(si_qrot(si_qinv(chest), d), si_v(0, 1.1, 0));      /* mao acima do ombro: o cotovelo vai para a frente, nao para tras da cabeca */ SiV pole = mv_orth(si_qrot(chest, si_v(sg * 0.12, -1, -0.38 + 1.5 * si_clamp(up1, 0, 1))), d); const SiV out = si_qrot(chest, si_v(sg, 0, 0)); if (fabs(elbow) > 1e-6) { SiV sd = si_cross(pole, d); if (si_dot(sd, out) < 0) sd = si_mul(sd, -1); pole = si_add(si_mul(pole, cos(elbow * MV_DG)), si_mul(sd, sin(elbow * MV_DG))); }
-    if (o->ov & 1) pole = mv_orth(si_qrot(chest, o->pol[s]), d); o->pol[s] = si_qrot(si_qinv(chest), pole);
+    (void)up; const SiV d = si_unit(si_sub(target, sh)); const double up1 = si_dot(si_qrot(si_qinv(chest), d), si_v(0, 1.1, 0));      /* mao acima do ombro: o cotovelo vai para a frente, nao para tras da cabeca */ /* braco levado para tras: a direcao fixa ficava na linha do proprio braco e o cotovelo saltava para fora, torcendo o ombro; aqui ela gira junto, para tras e para cima */
+    const double bk = si_clamp(-3 * si_dot(si_qrot(si_qinv(chest), d), si_v(0, 0, 1)), 0, 1) * si_clamp(1 - up1 * 4, 0, 1); SiV pole = mv_orth(si_qrot(chest, si_v(sg * 0.12, -1 + 1.3 * bk, -0.38 - bk + 1.5 * si_clamp(up1, 0, 1))), d); const SiV out = si_qrot(chest, si_v(sg, 0, 0)); if (fabs(elbow) > 1e-6) { SiV sd = si_cross(pole, d); if (si_dot(sd, out) < 0) sd = si_mul(sd, -1); pole = si_add(si_mul(pole, cos(elbow * MV_DG)), si_mul(sd, sin(elbow * MV_DG))); }
+    o->sh[s] = sh; o->tg[s] = target; if (o->poled & (1 << s)) pole = mv_orth(si_qrot(chest, o->pole[s]), d); else o->pole[s] = si_qrot(si_qinv(chest), pole);
     if (o->low) {      /* perto do chao o cotovelo gira so o que falta para ficar por cima dele */
         SiV e0; const SiV k0 = mv_ik(sh, target, l1, l2, pole, 0.97, 0.22, &e0), m0 = si_add(sh, si_mul(d, si_dot(si_sub(k0, sh), d))), p0 = si_sub(k0, m0), q0 = si_cross(d, p0); const double need = 0.036 * r->H / 1.75, R = hypot(p0.y, q0.y); if (k0.y < need && R > 1e-4) { const double f0 = atan2(q0.y, p0.y), x = (need - m0.y) / R, w = x >= 1 ? 0 : x <= -1 ? SI_PI : acos(x); double a = f0 - w, b = f0 + w; a -= 2 * SI_PI * floor(a / (2 * SI_PI) + 0.5); b -= 2 * SI_PI * floor(b / (2 * SI_PI) + 0.5); const double t = fabs(a) < fabs(b) ? a : b; pole = si_unit(si_add(si_mul(p0, cos(t)), si_mul(q0, sin(t)))); } }
-    SiV e; const SiV k = mv_ik(sh, target, l1, l2, pole, 0.97, 0.22, &e); const SiV u = si_unit(si_sub(k, sh)), f = si_unit(si_sub(e, k)), Z = {0, 0, -1}; const SiV nn = si_cross(d, mv_orth(pole, d)), pe = si_cross(nn, u);      /* o lado de cada osso sai do plano do braco: com o cotovelo muito dobrado, a direcao do polo o viraria do avesso */
-    o->D[a] = mv_align(si_sub(r->J[b], r->J[a]), Z, u, pe); const SiV pf = si_unit(si_cross(nn, f)); o->D[b] = mv_align(si_sub(r->J[c], r->J[b]), Z, f, pf); o->P[c] = e; o->on[a] = o->on[b] = o->on[c] = 1; *fore = f; *elb = pf;
+    SiV e; const SiV k = mv_ik(sh, target, l1, l2, pole, 0.97, 0.22, &e); const SiV u = si_unit(si_sub(k, sh)), f = si_unit(si_sub(e, k)), Z = {0, 0, -1};
+    o->D[a] = mv_align(si_sub(r->J[b], r->J[a]), Z, u, mv_bendside(u, d, pole)); const SiV pf = mv_bendside(f, d, pole); o->D[b] = mv_align(si_sub(r->J[c], r->J[b]), Z, f, pf); o->P[c] = e; o->on[a] = o->on[b] = o->on[c] = 1; *fore = f; *elb = pf;
 }
 static void mv_hand(const MvRig *r, MvPose *o, int s, SiV fore, SiV elb, SiV hd, SiV th) {      /* vira a mao; metade do giro sai do antebraco */
     const int b = r->map[s ? SH_RLA : SH_LLA], c = r->map[s ? SH_RHAND : SH_LHAND]; o->D[c] = mv_align(r->hd[s], r->th[s], hd, th); const SiV t = mv_orth(th, fore), n = si_mul(elb, -1); double a = atan2(si_dot(si_cross(n, t), fore), si_dot(n, t)); if (si_len(si_cross(si_unit(th), fore)) < 0.15) a = 0; const double sg = s ? -1 : 1;

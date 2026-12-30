@@ -48,8 +48,7 @@ static void mvg_limp(const MvRig *r, const SiBone *B, const MvHold *h, int n, do
 static void mvg_calm(const MvRig *r, const SiBone *B, const MvHold *h, int n, double dt, int loop, double (*c)[MV_NC], MvPose *f) {
     const double lim = 1500 * MV_DG * dt; for (int round = 0; round < 4; round++) { int any = 0; for (int s = 0; s < 2; s++) for (int it = 0; it < 60; it++) { int hit = 0;
         for (int i = 0; i + 1 < n; i++) { MvPose *a = &f[i], *b = &f[i + 1]; const int fa = !i && !loop, fb = i + 2 == n && !loop; const double wa = fa ? 0 : fb ? 1 : 0.5, wb = fb ? 0 : fa ? 1 : 0.5; if (fa && fb) continue;
-            const double x = mv_angle(si_qmul(si_qinv(a->hq[s]), b->hq[s])); if (x > lim * 1.02) { const SiQ p = a->hq[s], q = b->hq[s]; a->hq[s] = mv_slerp(p, q, wa * (x - lim) / x); b->hq[s] = mv_slerp(q, p, wb * (x - lim) / x); hit = 1; }
-            const double y = acos(si_clamp(si_dot(a->pol[s], b->pol[s]), -1, 1)); if (y > lim * 1.02) { SiV ax = si_cross(a->pol[s], b->pol[s]); if (si_len(ax) < 1e-3) ax = si_cross(a->pol[s], si_v(0.3, 0.1, 1)); ax = si_unit(ax); a->pol[s] = si_unit(si_qrot(si_qaxis(ax, wa * (y - lim)), a->pol[s])); b->pol[s] = si_unit(si_qrot(si_qaxis(ax, -wb * (y - lim)), b->pol[s])); hit = 1; } }
-        if (loop && hit) { f[0].hq[s] = f[n - 1].hq[s] = mv_slerp(f[0].hq[s], f[n - 1].hq[s], 0.5); f[0].pol[s] = f[n - 1].pol[s] = si_unit(si_add(f[0].pol[s], f[n - 1].pol[s])); } any |= hit; if (!hit) break; }
+            const double x = mv_angle(si_qmul(si_qinv(a->hq[s]), b->hq[s])); if (x > lim * 1.02) { const SiQ p = a->hq[s], q = b->hq[s]; a->hq[s] = mv_slerp(p, q, wa * (x - lim) / x); b->hq[s] = mv_slerp(q, p, wb * (x - lim) / x); hit = 1; } }
+        if (loop && hit) { f[0].hq[s] = f[n - 1].hq[s] = mv_slerp(f[0].hq[s], f[n - 1].hq[s], 0.5); } any |= hit; if (!hit) break; }
     if (!any && round) break; for (int i = 0; i < n; i++) { f[i].ov = i ? 3 : 1; if (i) { f[i].tw[0] = f[i - 1].tw[0]; f[i].tw[1] = f[i - 1].tw[1]; } mv_solve(r, B, c[i], h, &f[i]); f[i].ov = 0; } }
 }
