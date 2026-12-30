@@ -13,13 +13,11 @@ static float *tlt_ref(const char *dir, const char *name, size_t want) {
     float *o = xalloc((size_t)sz, 1); memcpy(o, b, (size_t)sz);
     return o;
 }
-/* infinito ou NaN pelos bits: com -ffast-math o compilador pode supor que eles nao existem, e a comparacao comum deixaria passar */
-static int tlt_bad(float f) { uint32_t u; memcpy(&u, &f, 4); return (u & 0x7f800000u) == 0x7f800000u; }
 static int tlt_cmp(const char *dir, const char *what, const char *file, const float *a, size_t n) {
     float *b = tlt_ref(dir, file, n);
     if (!b) { printf("  %-52s FALHOU (sem referencia)\n", what); return 1; }
     double mx = 0, rm = 0;
-    for (size_t i = 0; i < n; i++) if (tlt_bad(a[i]) || tlt_bad(b[i])) { printf("  %-52s FALHOU (infinito ou NaN no valor %zu)\n", what, i); free(b); return 1; }
+    for (size_t i = 0; i < n; i++) if (tli_nonfinite(a[i]) || tli_nonfinite(b[i])) { printf("  %-52s FALHOU (infinito ou NaN no valor %zu)\n", what, i); free(b); return 1; }
     for (size_t i = 0; i < n; i++) { const double d = fabs((double)a[i] - b[i]); if (d > mx) mx = d; if (fabs((double)b[i]) > rm) rm = fabs((double)b[i]); }
     const double rel = rm > 0 ? mx / rm : mx; const int ok = rel < 2e-4 && rm > 0;
     printf("  %-52s %s  erro max/|ref|max %.2e\n", what, ok ? "OK    " : "FALHOU", rel);
@@ -140,7 +138,8 @@ static int trellis_main(int argc, char **argv) {
     if (argc >= 3 && !strcmp(argv[0], "image")) return tlg_image(argv[1], argv[2]);
     if (argc >= 3 && !strcmp(argv[0], "structure")) return tlg_structure(argc - 1, argv + 1);
     if (argc >= 3 && !strcmp(argv[0], "generate")) return tlg_generate(argc - 1, argv + 1);
-    if (argc >= 1 && !strcmp(argv[0], "gpucheck")) return tlg_gpucheck(argc >= 2 ? atoi(argv[1]) : 512, argc >= 3 ? atoi(argv[2]) : 320);
+    if (argc >= 3 && !strcmp(argv[0], "gpucheck") && !strcmp(argv[1], "image")) return tlg_gpucheck_image(argv[2], argc >= 4 ? atoi(argv[3]) : 512);
+    if (argc >= 1 && !strcmp(argv[0], "gpucheck")) return tlg_gpucheck(argc >= 2 ? atoi(argv[1]) : 512, argc >= 3 ? atoi(argv[2]) : 320, argc >= 4 && !strcmp(argv[3], "card"));
     if (argc >= 3 && !strcmp(argv[0], "convert")) return tlc_convert(argv[1], argv[2]);
     if (argc >= 2 && !strcmp(argv[0], "selftest")) return tlt_selftest(argv[1]);
     if (argc >= 3 && !strcmp(argv[0], "check") && !strcmp(argv[1], "dino")) {      /* so o cabecalho: formas e chaves */
@@ -153,6 +152,6 @@ static int trellis_main(int argc, char **argv) {
         printf("fluxo: dim %d, %d cabecas de %d, %d blocos, entrada %d, saida %d, condicao %d, MLP %d, resolucao %d\n", M.dim, M.heads, M.hd, M.nblk, M.inc, M.outc, M.cond, M.mlp, M.res);
         return 0;
     }
-    fprintf(stderr, "uso: katana trellis image <foto> <saida.png>                    o recorte que o codificador de imagem vai ver\n     katana trellis structure <foto> <prefixo> [--seed N] [--steps N]      a primeira etapa: latente da estrutura (e ocupacao, com o decodificador)\n     katana trellis generate <foto> <prefixo> [--mode 512|1024] [--seed N] [--steps N] [--structure sphere|<coords.bin>] [--no-material]      ate a malha pesada (.obj, .glb com cor por vertice)\n     katana trellis gpucheck [fichas] [fichas da condicao]      a rede da estrutura, placa contra CPU\n     katana trellis convert <arquivo.safetensors> <saida.gguf>\n     katana trellis check dino|flow <arquivo.gguf>      so o cabecalho: formas e chaves\n     katana trellis selftest <pasta de tools/trellis/selftest.sh>\n(docs/trellis.md: o gerador de objetos 3D a partir de uma foto ainda nao gera uma malha; so estas pecas existem)\n");
+    fprintf(stderr, "uso: katana trellis image <foto> <saida.png>                    o recorte que o codificador de imagem vai ver\n     katana trellis structure <foto> <prefixo> [--seed N] [--steps N]      a primeira etapa: latente da estrutura (e ocupacao, com o decodificador)\n     katana trellis generate <foto> <prefixo> [--mode 512|1024] [--seed N] [--steps N] [--structure sphere|<coords.bin>] [--no-material]      ate a malha pesada (.obj, .glb com cor por vertice)\n     katana trellis gpucheck [fichas] [fichas da condicao] [card]      a rede da estrutura, placa contra CPU (card: so a placa)\n     katana trellis gpucheck image <foto> [512|1024]            o codificador de imagem, placa contra CPU\n     katana trellis convert <arquivo.safetensors> <saida.gguf>\n     katana trellis check dino|flow <arquivo.gguf>      so o cabecalho: formas e chaves\n     katana trellis selftest <pasta de tools/trellis/selftest.sh>\n(docs/trellis.md: o gerador de objetos 3D a partir de uma foto ainda nao gera uma malha; so estas pecas existem)\n");
     return 1;
 }

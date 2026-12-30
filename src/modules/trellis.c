@@ -1,8 +1,8 @@
 /* ---------- modulo trellis: objetos 3D a partir de uma foto (TRELLIS.2, docs/trellis.md). Em construcao: so conversor e pecas ---------- */
 #include "trellis/tlconvert.c"           /* katana trellis convert: checkpoints (safetensors) -> GGUF */
-#include "trellis/tlflow_cu.c"           /* produtos e atencao na placa (CUDA), pelos kernels do FLUX */
 #include "trellis/tlflow.c"              /* transformador de fluxo (denso e esparso) e amostrador */
-#include "trellis/tldino.c"              /* codificador de imagem (DINOv3 ViT), CPU */
+#include "trellis/tldino.c"              /* codificador de imagem (DINOv3 ViT) */
+#include "trellis/tlflow_cu.c"           /* as duas redes acima na placa (CUDA), com o fluxo residual residente */
 #include "trellis/tlvox.c"               /* convolucao 3D por tabela de vizinhos e decodificador da estrutura, CPU */
 #include "trellis/tlshape.c"             /* decodificador esparso (forma e material) e a malha, CPU */
 #include "trellis/tlimage.c"             /* entrada da imagem: recorte por alfa ou fundo liso, Lanczos */
