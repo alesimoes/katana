@@ -45,7 +45,7 @@ static const char *dr_placekind(const StJ *t) {      /* o tipo pedido, ou o que 
 /* o pedido completo de uma coisa: tudo o que muda o recurso, e nada mais (posicao e papel na historia nao o refazem) */
 static StJ *dr_request(int type, const StJ *t) {
     StJ *q = sj_new(SJ_OBJ); const char *look = sj_s(t, "look", ""); sj_set(q, "name", sj_str(t->k)); if (sj_get(t, "model")) sj_set(q, "model", sj_copy(sj_get(t, "model")));
-    if (type == DR_CHAR) sj_set(q, "description", sj_str(look));
+    if (type == DR_CHAR) { sj_set(q, "description", sj_str(look)); if (sj_get(t, "twin")) { sj_set(q, "crowd", sj_num(1)); sj_set(q, "role", sj_str("medium")); } }
     else if (type == DR_ITEM) { if (*look) sj_set(q, "description", sj_str(look)); }
     else { for (const StJ *c = t->kid; c; c = c->next) if (!dr_fmt(type, c->k)) sj_set(q, c->k, sj_copy(c)); if (type == DR_CAR) dr_carlook(q, look); else { sj_set(q, "kind", sj_str(dr_placekind(t))); sj_set(q, "title", sj_str(dr_label(t, t->k))); if (*look) sj_set(q, "description", sj_str(look)); if (sj_get(t, "real")) sj_set(q, "place", sj_copy(sj_get(t, "real"))); if (!sj_get(q, "seed")) sj_set(q, "seed", sj_num((double)(stu_hash(t->k, strlen(t->k)) % 9000 + 1))); } }
     return q;

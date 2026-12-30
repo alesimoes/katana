@@ -73,3 +73,4 @@ desktop-qt/packaging/AppDir/
 desktop-qt/packaging/win/
 desktop-qt/packaging/out/
 desktop-qt/packaging/tools/
+tools/bodytest/parts.inc

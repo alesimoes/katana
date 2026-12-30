@@ -26,14 +26,14 @@ static double *hp_jaw(const HbObj *o, const BdV *p) {
 typedef struct { char id[40], dir[24]; HcPick pk[2]; int use[2]; } HpPiece;      /* dir: eyes, teeth, clothes...; use: metade de cima, de baixo */
 typedef struct { char skin[8], hair_note[60]; int tris, bones; double height; } HpDone;
 static void hp_guess_eyes(HuMan *h, char *o, size_t cap) { const char *e = hw_get(h->q, "eyes"); if (*e) { snprintf(o, cap, "%s", e); return; } const double u = hw_rnd(&h->rng); snprintf(o, cap, "%s", h->race[2] < .6 || strstr(hw_get(h->q, "ancestry"), "south_asian") ? u < .95 ? "brown" : "brownlight" : h->race[2] < .97 ? u < .82 ? "brown" : u < .92 ? "brownlight" : "green" : u < .36 ? "brown" : u < .5 ? "brownlight" : u < .74 ? "blue" : u < .88 ? "green" : "grey"); }
-/* onde a barba nasce, medido na malha base (dm), que e a mesma em toda pessoa. Volta a densidade; *lip: 1 no bigode */
+/* onde a barba nasce, medido na malha base (dm), que e a mesma em toda pessoa. Volta a densidade; *lip: 1 no bigode. O bigode desce pelo canto da boca e encontra a barba */
 static double hp_beard(BdV b, double *lip) {
-    const double x = fabs(b.x) * 10, y = b.y * 10, z = b.z * 10; *lip = 0; if (y > 7.5 || y < 5.9 || z < .48) return 0;
-    if (x < .34 && y > 6.685) { *lip = 1; return z < 1.46 ? 0 : bd_smooth(6.685, 6.71, y) * bd_smooth(6.835 - .25 * x, 6.79 - .25 * x, y) * bd_smooth(.36, .30, x) * (.45 + .55 * bd_smooth(.01, .05, x)); }
-    if (x < .33 && y > 6.53 && z < 1.47) return 0;      /* dentro da boca */
-    const double lp = hypot(x / .345, (y - 6.625) / .085), up = 6.60 + .62 * bd_smooth(.26, .72, x) + .28 * bd_smooth(.70, .78, x), low = 6.13 + .30 * bd_smooth(1.00, .45, z); double d = bd_smooth(up + .03, up - .08, y) * bd_smooth(low - .06, low + .05, y) * bd_smooth(1.02, 1.30, lp);
-    if (x < .12 && y > 6.42) d *= bd_smooth(.0, .035, fabs(x - .055)) * .8 + .2;      /* embaixo do labio: a mosca no meio e uma falha de cada lado */
-    return d * bd_smooth(.48, .60, z);      /* a orelha fica de fora */
+    const double x = fabs(b.x) * 10, y = b.y * 10, z = b.z * 10; *lip = 0; if (y > 7.5 || y < 5.9 || z < .48 || (x < .42 && y > 6.52 && z < 1.50 - .55 * x)) return 0;      /* z pequeno perto da boca: e o lado de dentro dela */
+    const double lp = hypot(x / .330, (y - 6.625) / .080), top = 6.850 - .22 * x - .10 * bd_smooth(.30, .50, x), mus = bd_smooth(6.655, 6.70, y + .30 * bd_smooth(.24, .38, x)) * bd_smooth(top, top - .05, y) * bd_smooth(.56, .44, x) * (.6 + .4 * bd_smooth(.01, .05, x));
+    const double up = 6.60 + .08 * bd_smooth(.24, .44, x) + .50 * bd_smooth(.40, .78, x) + .28 * bd_smooth(.70, .78, x), low = 6.13 + .30 * bd_smooth(1.00, .45, z); double d = bd_smooth(up + .03, up - .09, y) * bd_smooth(low - .06, low + .05, y);
+    if (y > 6.40) d *= 1 - .40 * bd_smooth(.035, .075, x) * bd_smooth(.14, .10, x) * bd_smooth(6.40, 6.46, y);      /* embaixo do labio: a mosca no meio e, de cada lado, um pouco menos de fio */
+    const double ear = .48 + .17 * bd_smooth(6.72, 6.82, y);      /* a orelha e o lobo ficam de fora */
+    *lip = mus > d; return fmax(mus, d) * bd_smooth(.98, 1.14, lp) * bd_smooth(ear, ear + .11, z);
 }
 static const char *hp_brow(HuMan *h) {
     static const char *const M[] = {"eyebrow001", "eyebrow004", "eyebrow008", "eyebrow012", "eyebrow002"}, *const F[] = {"eyebrow001", "eyebrow010", "eyebrow011", "eyebrow002", "eyebrow010"}; const int i = (int)(hw_rnd(&h->wear) * 4.999); return h->age < 14 ? "eyebrow001" : h->woman ? F[i] : M[i];
@@ -102,8 +102,7 @@ static void hp_islands(const HbObj *o, char *kp) {
     bd_free(r); bd_free(c);
 }
 static BdGlb *hp_person(HwAsk *q, uint32_t seed, long max, int texture, int guides, const WrList *wear, const char *saved, char *note, size_t ncap) {
-    HuMan *h = BD_NEW(HuMan, 1); h->q = q; h->rng = seed * 2654435761u + 17; h->wear = seed * 2246822519u + 29; for (int i = 0; i < 8; i++) { hw_rnd(&h->rng); hw_rnd(&h->wear); }
-    hu_who(h); hu_body(h); hu_face(h); bd_tick("body"); HuBone *B = BD_NEW(HuBone, HU_NB); int nb = hu_rig(h, B); const int nv = h->base->n; int *J; double *W; hu_weights(h, B, nb, &J, &W); nb = wg_bones(B, nb, wear); double hip = 0, ankle = 0; for (int i = 0; i < nb; i++) { if (!strcmp(B[i].name, "thigh_L")) hip = B[i].a.y; if (!strcmp(B[i].name, "foot_L")) ankle = B[i].a.y; }
+    HuMan *h = BD_NEW(HuMan, 1); hu_make(h, q, seed); bd_tick("body"); HuBone *B = BD_NEW(HuBone, HU_NB); int nb = hu_rig(h, B); const int nv = h->base->n; int *J; double *W; hu_weights(h, B, nb, &J, &W); nb = wg_bones(B, nb, wear); double hip = 0, ankle = 0; for (int i = 0; i < nb; i++) { if (!strcmp(B[i].name, "thigh_L")) hip = B[i].a.y; if (!strcmp(B[i].name, "foot_L")) ankle = B[i].a.y; }
 
     /* pecas: olhos, dentes, roupa, guias */
     HpPiece *P = BD_NEW(HpPiece, 10); int np = 0; const int dress = !hw_is(q, "outfit", "none") || h->age < 18; snprintf(P[np].dir, 24, "eyes"); snprintf(P[np++].id, 40, "high-poly"); snprintf(P[np].dir, 24, "teeth"); snprintf(P[np++].id, 40, "teeth_base"); HcOutfit fit; memset(&fit, 0, sizeof fit); const int cov = wr_cover(wear); const WrPart *shoe_ = NULL; for (int i = 0; i < wear->n; i++) for (int k = 0; k < wear->v[i].n; k++) if (!strcmp(wear->v[i].p[k].type, "shoe")) shoe_ = &wear->v[i].p[k];

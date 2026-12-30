@@ -80,6 +80,15 @@ static int dr_cmpm(const void *a, const void *b) {      /* missoes: pela ordem d
 }
 static void dr_order(DrProj *p) { for (int i = 0; i < DR_NTYPE; i++) dr_sort(p->t[i], dr_cmp); g_dr_sort = p; dr_sort(p->t[DR_MISS], dr_cmpm); }
 static void dr_close(DrProj *p) { sj_free(p->root); for (int i = 0; i < DR_NTYPE; i++) sj_free(p->t[i]); free(p->msg.p); memset(p, 0, sizeof *p); }
+/* um grupo (count > 1) nao anda todo com o mesmo corpo: ate DR_LOOKS pessoas parecidas no papel e na roupa, cada uma com altura, porte e rosto seus.
+ * As outras (bandido_2, bandido_3) existem so na memoria, com "twin": nao ficam em design/, nao aparecem sozinhas no jogo e somem se count voltar a 1 */
+#define DR_LOOKS 3
+static int dr_group(const StJ *c) { const char *r = sj_s(c, "role", ""); const double n = sj_d(c, "count", 1); return (!strcmp(r, "civil") || !strcmp(r, "enemy")) && !sj_get(c, "model") && *sj_s(c, "look", "") && n > 1 ? n > DR_LOOKS ? DR_LOOKS : (int)n : 1; }
+static void dr_twins(DrProj *p) {
+    StJ *C = p->t[DR_CHAR], *end = C->last; for (StJ *c = C->kid; c; c = c->next) {
+        const int n = dr_group(c); for (int k = 2; k <= n; k++) { char id[64]; snprintf(id, sizeof id, "%.56s_%d", c->k, k); if (sj_get(C, id)) continue; StJ *t = sj_new(SJ_OBJ); static const char *const K[] = {"name", "role", "look", "weapon", "style", "mood", "health", "damage", "ped"}; for (size_t i = 0; i < sizeof K / sizeof *K; i++) if (sj_get(c, K[i])) sj_set(t, K[i], sj_copy(sj_get(c, K[i]))); sj_set(t, "twin", sj_str(c->k)); sj_set(C, id, t); }
+        if (c == end) break; }
+}
 static int dr_open(DrProj *p, const char *dir) {      /* 0 = nao e um projeto, ou um arquivo esta estragado; p->bad diz o que e o que fazer */
     memset(p, 0, sizeof *p); sb_add(&p->msg, "", 0); char er[200] = ""; if (strlen(dir) > 2000) { snprintf(p->bad, sizeof p->bad, "the folder path is too long"); return 0; }
     snprintf(p->dir, sizeof p->dir, "%s", dir); for (size_t n = strlen(p->dir); n > 1 && p->dir[n - 1] == '/'; ) p->dir[--n] = 0;
@@ -96,7 +105,7 @@ static int dr_open(DrProj *p, const char *dir) {      /* 0 = nao e um projeto, o
         }
         closedir(d);
     }
-    dr_order(p); return 1;
+    dr_order(p); dr_twins(p); return 1;
 }
 /* sem pasta dita: a atual, se for um projeto, ou o unico projeto que houver dentro dela */
 static int dr_folder(const char *said, char *o, size_t cap, char *why, size_t wc) {

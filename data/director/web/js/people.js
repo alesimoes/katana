@@ -4,11 +4,11 @@ import { Life } from "./life.js";
 import { say } from "./words.js";
 
 export class Mover {
-	constructor(game, id, info, at) {
-		this.game = game; this.id = id; this.info = info; this.R = game.rules.move;
-		this.tall = clamp(info.tall || 1.75, 0.6, 2.6); this.radius = this.R.radius;
+	constructor(game, id, info, at, look = id) {      // look: qual dos corpos do grupo (bandido, bandido_2); quem ele e na historia continua sendo id
+		this.game = game; this.id = id; this.bodyOf = look; this.info = info; this.R = game.rules.move;
+		this.tall = clamp((game.data.characters[look] || info).tall || 1.75, 0.6, 2.6); this.radius = this.R.radius;
 		this.pos = [...at]; this.yaw = 0; this.vel = [0, 0, 0]; this.pushed = [0, 0, 0]; this.onFloor = true; this.solid = true; this.down = false;
-		const m = game.motion[id];
+		const m = game.motion[look];
 		this.life = m ? new Life(this, game, m) : null;      // sem os movimentos no projeto, andar e um golpe simples
 	}
 	remove() { if (this.life) this.life.leave(); this.gone = true; }
@@ -61,8 +61,8 @@ export class Mover {
 }
 
 export class Npc extends Mover {      // parada (olha para quem chega), passeando, ou atras do jogador
-	constructor(game, id, info, at, mode) {
-		super(game, id, info, at);
+	constructor(game, id, info, at, mode, look) {
+		super(game, id, info, at, look);
 		this.mode = mode; this.health = info.health || 60; this.damage = info.damage || 8; this.speed = 4.2; this.way = []; this.leg = 0; this.think = 0; this.swing = -1; this.home = [...at];
 		this.yaw = (info.yaw || 0) * Math.PI / 180;
 		if (this.life) { this.life.side = mode === "hunt" ? "foe" : ""; this.life.scale = this.damage / 12; }

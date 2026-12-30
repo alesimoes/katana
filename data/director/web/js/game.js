@@ -71,7 +71,7 @@ export class Game {
 		this.hour(); extra.placeOpened(this, id); this.told("place", id);
 	}
 	wanted(c) { return this.data.missions.some(m => m.giver === c || m.steps.some(s => (s.do === "talk" || s.do === "deliver") && s.who === c)); }      // inimigo com quem tambem se fala fica no lugar dele
-	person(id, at, mode) { const n = new Npc(this, id, this.data.characters[id], at, mode); this.npcs.push(n); if (this.ui) this.ui.enter(n); return n; }
+	person(id, at, mode) { const L = this.data.characters[id].looks, k = this.turn = (this.turn || 0) + 1, n = new Npc(this, id, this.data.characters[id], at, mode, L ? L[k % L.length] : id); this.npcs.push(n); if (this.ui) this.ui.enter(n); return n; }
 	drop(n) { const i = this.npcs.indexOf(n); if (i < 0) return; this.npcs.splice(i, 1); n.remove(); if (this.ui) this.ui.leave(n); }
 	keepCars() { for (const [id, c] of this.cars) this.carAt[id] = { place: this.place, at: c.at() }; }
 	carHome(c) { const s = this.carStart(this.data.vehicles[c.id]); c.pos = s.pos; c.yaw = s.yaw; c.speed = c.vy = c.steer = 0; }

@@ -62,6 +62,11 @@ with brows and lashes.
   guide plus a fixed offset. Braids do not swing with the wind, and they are not kept from crossing each other.
 - **Beard** (`sg_beard`, `--beard stubble|short|full|goatee|mustache`): curves born on the skin of the face, with the density that `body/human_make.c` writes per
   vertex on the base mesh, where the place of the mouth, jaw and neck is the same for everyone. A model of your own has no such guide and gets no beard.
+  The mustache comes down past the corners of the mouth into the beard; ears and earlobes stay clean. The skin under a beard is shaded like the scalp
+  (`sg_beard_cover`, counted from the roots), and a light hair gets a beard somewhat darker and warmer than the hair: in the same colour, light strands over light
+  skin looked like sprinkled salt. In the game version (`--bake`) the beard has its own hidden core, the covered skin raised a little less than the strands, with
+  its edge sunk into the skin, and up to 16,000 lines; a full beard also has the core of the volume below the chin. Hair colour there is fitted to how each
+  colour looks from afar (`sg_hair_mat`), because the absorption of one strand alone turned brown and red into dark blonde.
 
 ## Hairline
 
