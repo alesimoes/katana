@@ -80,7 +80,7 @@ static int mv_rig(MvRig *r, const SiModel *m) {
 }
 /* os controles de quem esta de pe, bracos ao lado */
 static void mv_stand(const MvRig *r, double *c) {
-    memset(c, 0, MV_NC * sizeof *c); c[MV_HIP + 1] = -0.012; const int *q = r->map;
+    memset(c, 0, MV_NC * sizeof *c); c[MV_HIP + 1] = 0.003 /* em pe de verdade: joelho quase reto */; const int *q = r->map;
     for (int s = 0; s < 2; s++) { const double g = s ? -1 : 1; const SiV b = r->J[q[s ? SH_RTOE : SH_LTOE]], h = r->J[q[SH_HIPS]]; c[MV_FOOT + 3 * s] = g * si_max(0.08, si_min(0.13, fabs(b.x - h.x) / r->L)); c[MV_FOOT + 3 * s + 2] = 0.13; c[MV_TURN + 3 * s] = g * 7; c[MV_KICK + 3 * s + 1] = -90; c[MV_KICK + 3 * s + 2] = 0.98; c[MV_HAND + 3 * s] = g * 0.16; c[MV_HAND + 3 * s + 1] = -0.965; c[MV_HAND + 3 * s + 2] = 0.10; c[MV_REACH + 3 * s + 2] = 0.8; c[MV_PALM + s] = 12; c[MV_GRIP + s] = 0.22; }
 }
 static SiV mv_ik(SiV a, SiV b, double l1, double l2, SiV pole, double lim, double bend, SiV *end) {      /* cotovelo ou joelho; end: onde a ponta fica, se o alvo esta fora do alcance */
@@ -108,7 +108,7 @@ static void mv_walk(const MvRig *r, const SiBone *B, MvPose *o) {
  * num quadro quando a mao chegava perto do ombro */
 static SiV mv_bendside(SiV b, SiV d, SiV pole) { return si_sub(si_mul(pole, si_dot(b, d)), si_mul(d, si_dot(b, pole))); }
 static void mv_leg(const MvRig *r, MvPose *o, int s, SiV hipj, SiV ankle, SiV cap) {
-    const int a = r->map[s ? SH_RUL : SH_LUL], b = r->map[s ? SH_RLL : SH_LLL], c = r->map[s ? SH_RFOOT : SH_LFOOT]; const double l1 = si_len(si_sub(r->J[b], r->J[a])), l2 = si_len(si_sub(r->J[c], r->J[b])); const SiV d = si_unit(si_sub(ankle, hipj)); cap = mv_orth(cap, d); SiV e; const SiV k = mv_ik(hipj, ankle, l1, l2, cap, o->gait ? 0.992 : 0.97, 0.18, &e); const SiV Z = {0, 0, 1};
+    const int a = r->map[s ? SH_RUL : SH_LUL], b = r->map[s ? SH_RLL : SH_LLL], c = r->map[s ? SH_RFOOT : SH_LFOOT]; const double l1 = si_len(si_sub(r->J[b], r->J[a])), l2 = si_len(si_sub(r->J[c], r->J[b])); const SiV d = si_unit(si_sub(ankle, hipj)); cap = mv_orth(cap, d); SiV e; const SiV k = mv_ik(hipj, ankle, l1, l2, cap, o->gait ? 0.992 : 0.996, 0.18, &e); const SiV Z = {0, 0, 1};
     o->D[a] = mv_align(si_sub(r->J[b], r->J[a]), Z, si_sub(k, hipj), mv_bendside(si_unit(si_sub(k, hipj)), d, cap)); o->D[b] = mv_align(si_sub(r->J[c], r->J[b]), Z, si_sub(e, k), mv_bendside(si_unit(si_sub(e, k)), d, cap)); o->on[a] = o->on[b] = o->on[c] = 1;
 }
 /* arma na mao principal: posicao do cabo e base (y: para a ponta, z: para o corte) no mundo */
@@ -155,7 +155,7 @@ static void mv_solve(const MvRig *r, const SiBone *B, const double *c, const MvH
     /* pes: bola do pe -> tornozelo; pe apoiado que nao alcanca baixa o quadril */
     SiV an[2]; SiQ fq[2]; double air[2]; for (int s = 0; s < 2; s++) { const SiV bl = r->J[q[s ? SH_RTOE : SH_LTOE]], ak = r->J[q[s ? SH_RFOOT : SH_LFOOT]]; const double *f = c + MV_FOOT + 3 * s, *t = c + MV_TURN + 3 * s; fq[s] = mv_euler(t[0], t[1], t[2]); an[s] = si_add(si_v(f[0] * L, r->sole[s] + f[1] * L, f[2] * L + r->J[H].z), si_qrot(fq[s], si_sub(ak, bl))); air[s] = si_clamp(c[MV_AIR + s], 0, 1); if (o->low && t[1] > 25) an[s].y += 0.04 * L * si_clamp((t[1] - 25) / 30, 0, 1);      /* de joelhos: os dedos do pe dobrados tem grossura */
         if (air[s] < 0.99) { const double hy = si_qrot(fq[s], r->heel[s]).y + an[s].y, ty = si_qrot(fq[s], r->tip[s]).y + an[s].y, low = t[1] > 0 ? hy : si_min(hy, ty); if (low < 0 && t[1] <= 0) an[s].y -= low; } }
-    double drop = 0; for (int s = 0; s < 2; s++) if (air[s] < 0.5) { const SiV j = si_add(base, si_qrot(pel, si_sub(r->J[q[s ? SH_RUL : SH_LUL]], r->J[H]))); const double m = (o->gait ? 0.995 : 0.977) * L, dx = an[s].x - j.x, dz = an[s].z - j.z, v = m * m - dx * dx - dz * dz, top = an[s].y + sqrt(si_max(v, 0.02 * L * L)); if (j.y > top) drop = si_max(drop, (j.y - top) * (1 - air[s])); } base.y -= drop; o->drop = drop;
+    double drop = 0; for (int s = 0; s < 2; s++) if (air[s] < 0.5) { const SiV j = si_add(base, si_qrot(pel, si_sub(r->J[q[s ? SH_RUL : SH_LUL]], r->J[H]))); const double m = (o->gait ? 0.995 : 0.9975) * L, dx = an[s].x - j.x, dz = an[s].z - j.z, v = m * m - dx * dx - dz * dz, top = an[s].y + sqrt(si_max(v, 0.02 * L * L)); if (j.y > top) drop = si_max(drop, (j.y - top) * (1 - air[s])); } base.y -= drop; o->drop = drop;
     o->hip = base; o->D[H] = pel; o->on[H] = 1; for (int i = 0; i < r->ns; i++) { const double f = r->ns == 1 ? 1 : (i + 1.0) / r->ns; o->D[r->spine[i]] = i == r->ns - 1 ? chest : si_qmul(pel, mv_slerp((SiQ){0, 0, 0, 1}, ch, f)); o->on[r->spine[i]] = 1; }
     mv_walk(r, B, o); const int top = r->spine[r->ns - 1], hd = q[SH_HEAD];
     /* pernas */
