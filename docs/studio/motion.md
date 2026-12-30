@@ -25,10 +25,10 @@ katana studio life game hero-live.glb <godot folder> hero              the fight
 | Key | Values |
 |---|---|
 | `style` | `boxing`, `kick`, `capoeira`, `mix` (default). Words in Portuguese or English: "boxeador", "muay thai", "briga de rua" |
-| `weapon` | one or more: `sword`, `katana`, `machete`, `knife`, `axe`, `bat`, `spear`, `staff`, `shield`, `bow`, `crossbow` |
+| `weapon` | one or more: `sword`, `katana`, `machete`, `knife`, `axe`, `bat`, `spear`, `staff`, `shield`, `bow`, `crossbow`, `pistol`, `revolver`, `rifle`, `shotgun`, `machinegun` |
 | `mood` | `calm`, `happy`, `sad`, `angry`, `tired`, `proud`, `scared`, `drunk` |
 | `weight`, `age` | default: read from the body (`extras.body` of the root and the volume of the mesh) |
-| `moves` | default: everything of the style and of the weapons |
+| `moves` | default: everything of the style and of the weapons, without the groups of the next section that wait to be asked; `tudo` = all |
 | `add` | a `.json` with movements, styles or weapons of yours |
 
 The answer says what was made, by code or from the library, and what was measured in the written file: distance of the joints from what was calculated, sliding of planted feet, feet under the floor.
@@ -37,15 +37,28 @@ The answer says what was made, by code or from the library, and what was measure
 
 ## The movements
 
-118 with every weapon, 40 for a capoeirista without weapons.
+329 in all; 69 of them wait in the groups below until somebody asks. The files are `data/motion/moves.json` and one per group in `data/motion/extra/`.
 
 - **Life**: idle (breathes, shifts the weight, looks around), talk.
 - **Moving**: walk (forward, back, sides), run, sprint, turn, crouch, crouch walk, jump, fall, land, roll, get up.
 - **Boxing**: jab, cross, hook, uppercut, overhand; slips to both sides.
 - **Kicks**: front, side, roundhouse, low, flying kick (voadora).
 - **Capoeira**: ginga, au, meia-lua de frente (`half_moon`), meia-lua de compasso (`compasso`), martelo, armada, rasteira (`sweep`), cocorinha, esquiva, negativa.
-- **Defence and pain**: block, dodges, hit on the head, body and leg, broken guard, knock down, death.
-- **Each weapon**: draw, put away, ready, walk armed, block and attacks; bow: nock, draw, hold, release, lower; crossbow: span the string with the foot in the stirrup, raise, aim, shoot, lower; knife and spear are also thrown.
+- **Defence and pain**: block, dodges, hit on the head, body and leg, broken guard.
+- **Deaths** (`die*`, `knockdown*`, `knockout`): one for each cause and side: shot in the head, chest or by a burst, blade from the front or the back, blow, fall. The knees give way first, the trunk follows, the arms and the head come late and loose.
+- **Impacts and falls**: hit by a car (front, side, back, over the hood), thrown from a motorcycle, a bicycle and a skateboard, shot in the chest, belly or leg, wounded on the ground, heavy blow, dizzy, fall from a height, slip, trip, push, explosion, burning, electric shock, and ways to get up.
+- **Everyday**: sit, lie, sleep, eat, drink, phone, wave, clap, cry, surrender, carry, push, drag, open a door, limp, ladder, stairs, vault, climb a wall, hang, crawl, swim, dive.
+- **Each weapon**: draw, put away, ready, walk armed, block and attacks; bow: nock, draw, hold, release, lower; crossbow: span the string with the foot in the stirrup, raise, aim, shoot, lower; knife and spear are also thrown. Guns: draw, put away, ready, walk, run, raise, aim, walk aiming, shoot, reload, lower; pistol and rifle also crouched and prone.
+
+These groups enter only when the request, the style or `moves` names them, so that a common person does not carry them (`set` of the movement):
+
+| Group | Movements | Models |
+|---|---|---|
+| `ride` | motorcycle, bicycle, skateboard, steering wheel; getting on and off | none: only the body |
+| `gym` | bench press, squat, deadlift, curl, shoulder press, row; push up, plank, sit up, pull up, treadmill, jumping jack, lunge, stretch | the barbell; not the bench, the high bar and the treadmill |
+| `football` | run with the ball, dribble, step over, pass, shots, header, chest, juggling, tackle, throw-in, keeper, celebration | none: the ball belongs to the game; `event` is the moment of the touch |
+| `sport` | basketball, volleyball, tennis, punching bag, skipping rope | the racket; not the ball, the bag and the rope |
+| `dance` | party, samba, hip hop, funk, slow | |
 
 ### By code and from a library
 
@@ -64,7 +77,8 @@ Fighting stays by code even with a library, because the hit times, the reach and
    A pose of guard has one foot ahead. In a gait both feet return to the same line (`even` of the gait, 1 by default when walking forward or back; 0 keeps the pose), otherwise the person limps. The arms and the weapon stay where the pose puts them.
 4. **Variation** (`frames.c`). Weight, age and mood change the pace, stride, sway, arms, stoop and lift. In a strike they enter only in part: the posture changes, the aim does not.
 5. **Library clips** are transferred by the direction of each limb, then their feet are planted again.
-6. **Weapons** (`arms.c`). Grip at the origin, tip at +Y, edge at +Z. The main hand obeys the direction of the weapon and the other hand goes to the handle, or to the string.
+6. **Weapons** (`arms.c`). Grip at the origin, tip at +Y, edge at +Z. The main hand obeys the direction of the weapon and the other hand goes to the handle, or to the string. The fingers close by the bones of this hand until they touch a handle of `thick` metres, the thumb goes round the other side, and on a gun the index stays on the trigger.
+7. **Loose bodies** (`ground.c`). In falls and deaths `limp` hands the arms to gravity, `mvg_rest` lets the body settle on the floor by its own skin, and nothing passes through it.
 
 Transitions are made in the game, by blending (0.08 to 0.2 s) with the state machine below.
 
@@ -114,13 +128,14 @@ To use a person in another Godot game: `katana studio life game`, then a `Charac
   "hit": {"at": [0.15, 0.22], "part": "handR", "damage": 11, "level": "high", "push": 0.8, "stun": 0.3, "cancel": 0.28, "cost": 7, "next": ["low_kick"]}}]}
 ```
 
-- `keys`: `[seconds, {control: value}, "hit"]`. Controls: `hip` (from the standing hip), `pelvis`, `chest`, `head` (yaw, pitch, roll in degrees), `foot`, `turn`, `knee`, `air` (1 = the leg obeys `kick`), `kick` (yaw, elevation, extension), `ankle`, `hand` (from the shoulder), `free` (1 = the hand obeys `reach`), `reach` (from the base of the neck), `floor` and `ground` (hand on the ground), `elbow`, `palm`, `grip`, `blade` (yaw, elevation), `armed`, `two`, `draw`, `string`, `go`. Those with a side end in `L` or `R`. `+` adds to the base pose. What is not named stays.
+- `keys`: `[seconds, {control: value}, "hit"]`. Controls: `hip` (from the standing hip), `pelvis`, `chest`, `head` (yaw, pitch, roll in degrees), `foot`, `turn`, `knee`, `air` (1 = the leg obeys `kick`), `kick` (yaw, elevation, extension), `ankle`, `hand` (from the shoulder), `free` (1 = the hand obeys `reach`), `reach` (from the base of the neck), `floor` and `ground` (hand on the ground), `elbow`, `palm`, `grip`, `blade` (yaw, elevation), `armed`, `two`, `draw`, `string`, `go`, `limp` (1 = loose arms), `high` (height in metres of a fixed bar or rung held by that hand), `rise` (the body goes up in the world). Those with a side end in `L` or `R`. `+` adds to the base pose. What is not named stays.
 - `base` is a pose of `poses`; without `end` the movement goes back to it.
+- Other fields of a movement: `loop`, `keep` (the end does not go back), `fly` (both feet in the air, from and to), `event` (the moment of the touch or of the shot), `rest` (settles on the floor), `mirror` (the same for the other side), `set` (group that waits to be asked), `speed`.
 - `hit`: `at` (window in seconds), `part` (`handL`, `handR`, `footL`, `footR`, `weapon`), `level` (`high`, `mid`, `low`), `cancel` (from when the next one may start), `next`.
 - `styles`: `stance`, `walk`, `light`, `heavy`, `air`, `block`, `dodge` are names of movements.
-- `weapons`: `kind` (`melee`, `shield`, `bow`, `crossbow`, `gun`), `hand`, `hands`, `tilt` (of the handle in the hand), `second` (metres to the other hand), `holster` (bone, place, direction of the tip), a movement for each action, `attacks`, `projectile` (`speed`, `gravity`, `drag`, `damage`, `spin`), `ammo`, `model` (a `.glb` of yours in the frame of item 6 above).
+- `weapons`: `kind` (`melee`, `shield`, `bow`, `crossbow`, `gun`), `hand`, `hands`, `tilt` (of the handle in the hand), `second` (metres to the other hand), `holster` (bone, place, direction of the tip), a movement for each action, `attacks`, `projectile` (`speed`, `gravity`, `drag`, `damage`, `spin`), `ammo`, `thick` and `thick2` (radius of the handle, metres), `bar` (-1 = both hands over a bar), for guns `rounds`, `rate` (seconds between shots, 0 = one for each press) and `pellets`, `model` (a `.glb` of yours in the frame of item 6 above).
 
-**Firearms** are open and not made: `kind: "gun"` is accepted and aims and shoots by the same states as the crossbow, but there is no weapon, pose or muzzle flash for it yet, and the path was never run.
+**Firearms** use the states of the crossbow with rounds in the magazine: `kind: "gun"`. The person keeps aiming after a shot, reloads when it is empty and goes on shooting while the button is held if `rate` is given. There is no muzzle flash and no shell. The shapes (`src/studio/object/guns.c`) are generic, of no brand. This path in the game was compiled and not played.
 
 **Models of weapons** are made by code (`src/studio/object/shape.c`, `arms.c`) and finished once in `~/.katana/motion/weapons/`; delete that folder to have them made again. The same shapes answer `StudioMake("espada")` ([make-object.md](make-object.md)).
 
@@ -168,7 +183,8 @@ A `.glb` with animations and one of the four skeleton names can be installed as 
 
 - Poses were judged by eye, by the assistant, on sheets and on films of the game. No athlete, fencer or capoeirista looked at them, and no person has played the fight yet.
 - In the `au` one hand leaves the floor for a moment, and the stirrup of the crossbow enters the floor a little while it is spanned.
-- No grappling, no fight on the ground, no riding, swimming or climbing. No reaction for each place of the body.
+- No grappling and no fight on the ground. Vehicles, balls and gym machines are not made here: the movement is only of the body, and the game has to put the thing in the hands or under the feet.
+- `life check` still finds these a little outside the limits: `jump` (its end is not the first pose of `fall`), `negativa`, `get_up_front`, `blade2_rise`, `blade2_thrust`, `blade2_heavy`, `pole_thrust`, `pole_sweep`, `pole_smash`.
 - Hands on the weapon are right in the poses. In the blend between two movements the second hand may leave the handle for some frames.
 - Cloth and hair do not react to these movements here.
 - `rules.json`, `hit`: `firm` is how long after a blow the player cannot be stopped again, `apart` the pause between two attackers of the same side.
@@ -176,6 +192,8 @@ A `.glb` with animations and one of the four skeleton names can be installed as 
 
 ## Tests
 
+- `katana studio life check person.glb`: every movement against what a body does, in text: floor, knee, elbow, shoulder, hip, sudden jumps, seams, the second hand on its place, skin inside the handle, fingers open. `bash tools/tooltest/studio_moves.sh ./katana` does the same and fails on anything new.
+- `movetest board person.glb out.png 9 0.5 shot header ..` draws a sheet to look at; `movetest hands person.glb out.png squat@1 ..` draws both hands close.
 - `sh tools/tooltest/studio_motion.sh ./katana`: the tool and the commands, and the game when Godot is there.
 - `sh tools/movetest/build.sh <out>`: the same commands in a small program that compiles in seconds.
 - `movetest gait person.glb [walk run ..]` prints the angles of knee, thigh and foot over the cycle beside human ones; `movetest sheet person.glb walk out.png [weapon]` draws 12 frames from the side and the front.
