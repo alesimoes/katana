@@ -808,7 +808,7 @@ func fight(who: Node3D, gap: float, speed: float, delta: float, along: Vector3) 
 	if stamina < 25.0:
 		return [-ahead, 1.2]
 	if gap > far:
-		return [ahead, minf(speed, 2.2)]
+		return [ahead, minf(speed, 1.9)]
 	if brain <= 0.0 and _crowd():      # um de cada vez: os outros cercam
 		brain = 0.3
 	if brain <= 0.0:

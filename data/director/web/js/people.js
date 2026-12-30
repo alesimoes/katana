@@ -1,6 +1,7 @@
 // Quem anda: corpo com degraus e paredes (Mover), uma pessoa do jogo (Npc) e o jogador (Player). Nada aqui desenha.
 import { add, angle, axisX, axisZ, clamp, dist, flat, len, lerp, lerpAngle, mad, mul, norm, spin, sub, toward, UP, yawOf } from "./math.js";
 import { Life } from "./life.js";
+import { say } from "./words.js";
 
 export class Mover {
 	constructor(game, id, info, at) {
@@ -117,6 +118,16 @@ export class Player extends Mover {      // camera em terceira pessoa, andar, co
 		if (this.life) this.life.side = "player";
 	}
 	look(yaw) { this.cam.yaw = yaw; this.cam.pitch = -0.18; }
+	noted(what) {      // o que a vida dele fez: a arma na mao mostra os botoes; o primeiro ataque com ela encerra a dica
+		if (this.driven || !this.life) return;
+		if (what === "equip" && this.life.then === "") this.showKeys = true; else if ((what === "attack" || what === "shoot") && this.life.held) { this.learned = true; this.game.ui.hideTip(); }
+	}
+	teach() {      // volta diante de um inimigo enquanto ele nao tiver atacado
+		const l = this.life, ui = this.game.ui; if (!ui || !ui.tip || !l.held || l.state !== "free") return;
+		if (this.showKeys) { this.showKeys = false; ui.note(say("weapon", l.label(this.game.data.language))); } else if (!l.foe) return;
+		if (this.learned || this.clock - (this.taught ?? -99) < 20) return;
+		this.taught = this.clock; ui.tip(say(l.ranged ? "tip_ranged" : "tip_melee", l.label(this.game.data.language)));
+	}
 	step(dt) {
 		const P = this.game.rules.player, g = this.game, k = g.input;
 		this.clock += dt;
@@ -139,7 +150,7 @@ export class Player extends Mover {      // camera em terceira pessoa, andar, co
 	}
 	orders(dir, k) {      // os botoes de quem luta de verdade
 		const l = this.life, c = this.cam, far = mad(c.pos, norm(sub(c.at, c.pos)), 60), wall = this.game.ray(c.pos, far), at = wall && dist(wall.p, c.pos) > dist(c.pos, this.pos) ? wall.p : far;
-		l.foe = this.ahead(6);
+		l.foe = this.ahead(6); this.teach();
 		if (l.ranged) { l.aim(k.held("block") || k.held("attack"), at); if (k.held("attack")) l.shoot(); }      // segura para mirar, solta para guardar; o clique dispara
 		else { l.goal = at; l.block(k.held("block")); if (k.hit("attack")) this.attack(); if (k.hit("heavy")) l.attack(true); if (k.hit("throw")) l.throw(); }
 		if (l.state === "block") this.face(l.foe ? l.foe.pos : mad(this.pos, axisZ(c.yaw), -1), 0.05);

@@ -310,7 +310,7 @@ export class Life {
 			if (r < 0.45 && this.dodge(d.pick([x, mul(x, -1), axisZ(b.yaw)]))) return still;
 		} else if (o && o.state !== "act") this.plan = "";
 		if (this.stamina < 25) return [mul(ahead, -1), 1.2];
-		if (gap > far) return [ahead, Math.min(speed, 2.2)];
+		if (gap > far) return [ahead, Math.min(speed, 1.9)];
 		if (this.brain <= 0 && this.crowd()) this.brain = 0.3;      // um de cada vez: os outros cercam
 		if (this.brain <= 0) { this.brain = d.range(0.7, 1.5); if (this.attack(d.next() < 0.25, who)) { this.struck = this.clock; if (d.next() < 0.55) this.again(); } return still; }
 		return [mul(cross(ahead, UP), Math.floor(this.clock * 0.4) % 2 === 0 ? 1 : -1), 0.8];

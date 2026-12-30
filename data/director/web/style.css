@@ -11,9 +11,10 @@ html, body { height: 100%; overflow: hidden; background: #000; color: #fff; font
 .tag { color: #fff; font-size: 15px; }
 #hint { left: 0; right: 0; bottom: 88px; text-align: center; font-size: 24px; }
 #note { left: 10vw; right: 10vw; top: 130px; text-align: center; font-size: 30px; white-space: pre-line; }
-#small { left: 32px; bottom: 62px; width: 200px; height: 200px; opacity: .9; border: 2px solid #fff6; border-radius: 4px; }
+#tip { left: 50%; bottom: 150px; transform: translateX(-50%); padding: 14px 26px; background: #0a0d12dd; border-radius: 6px; font-size: 21px; line-height: 1.5; text-align: center; white-space: pre-line; }
+#small { left: 24px; bottom: 52px; width: 252px; height: 252px; }
 #large { left: 50%; top: 50%; width: min(86vh, 86vw); height: min(86vh, 86vw); transform: translate(-50%, -50%); border: 2px solid #fff6; }
-.bar { left: 32px; bottom: 38px; width: 200px; height: 11px; background: #0009; border-radius: 5px; overflow: hidden; }
+.bar { left: 32px; bottom: 38px; width: 236px; height: 11px; background: #0009; border-radius: 5px; overflow: hidden; }
 .bar.low { bottom: 28px; height: 5px; }
 .bar div { height: 100%; background: #d8533f; }
 .bar.low div { background: #d9c069; }
@@ -28,6 +29,9 @@ button:hover, button:focus { background: #3d4a5e; outline: 2px solid #ffdc73; }
 h1 { font-size: 58px; font-weight: 600; }
 #cardText, #about { max-width: 760px; margin-top: 14px; color: #ccc; white-space: pre-line; }
 #entries { width: 340px; }
-#keys { max-width: 900px; margin-top: 18px; font-size: 17px; color: #aaa; white-space: pre-line; }
+h2 { font-size: 23px; font-weight: 600; color: #ffdc73; margin-top: 14px; }
+#keys { columns: 2; column-gap: 40px; font-size: 17px; color: #bbb; text-align: left; }
+#keys div { break-inside: avoid; padding: 2px 0; }
+#keys b { display: inline-block; width: 190px; margin-right: 14px; text-align: right; color: #fff; font-weight: 600; }
 #credits { max-width: 760px; max-height: 130px; overflow: auto; font: 13px system-ui, sans-serif; color: #aaa; white-space: pre-wrap; }
 #loading { inset: 0; display: flex; align-items: center; justify-content: center; padding: 10vw; background: #05070a; font-size: 26px; }

@@ -18,6 +18,8 @@ var pivot := Node3D.new()
 var push := Vector3.ZERO      # o jogador automatico escreve aqui e em fast
 var fast := false
 var driven := false
+var learned := false          # ja usou uma arma: a dica dos botoes nao volta
+var taught := -99.0
 var rival: Node3D             # com quem o jogador automatico luta
 
 
@@ -41,7 +43,25 @@ func setup(game_node: Node) -> void:
 	if life:
 		life.keys()
 		life.side = "player"
-		life.did.connect(func(what): if what == "equip" and life.then == "" and not driven: main.hud.show_note(Words.say("weapon", life.label(main.game.language))))
+		life.did.connect(_noted)
+
+
+func _noted(what: String) -> void:
+	if driven:
+		return
+	if what == "equip" and life.then == "":
+		main.hud.show_note(Words.say("weapon", life.label(main.game.language)))
+		_teach()
+	elif what in ["attack", "shoot"] and not life.held.is_empty():
+		learned = true
+		main.hud.hide_tip()
+
+
+func _teach() -> void:      # a primeira arma na mao: que botao faz o que. Volta diante de um inimigo enquanto ele nao tiver atacado
+	if learned or life.held.is_empty() or clock - taught < 20.0:
+		return
+	taught = clock
+	main.hud.show_tip(Words.say("tip_ranged" if life.ranged() else "tip_melee", life.label(main.game.language)))
 
 
 func look(yaw: float) -> void:
@@ -104,6 +124,8 @@ func _physics_process(delta: float) -> void:
 
 func _orders(dir: Vector3) -> void:      # os botoes de quem luta de verdade
 	life.foe = _ahead(6.0)
+	if life.foe:
+		_teach()
 	var far := eye.global_position - eye.global_basis.z * 60.0
 	var q := PhysicsRayQueryParameters3D.create(eye.global_position, far, 0xffffffff, [get_rid()])
 	var hit := get_world_3d().direct_space_state.intersect_ray(q)
