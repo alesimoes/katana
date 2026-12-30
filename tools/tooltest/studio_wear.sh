@@ -1,5 +1,5 @@
 #!/bin/bash
-# Guarda-roupa (docs/body/wardrobe.md): palavras em portugues e ingles viram pecas, sem fazer nenhuma malha; com FULL=1 (dados do MakeHuman instalados,
+# Guarda-roupa (docs/body/wardrobe.md): palavras em portugues e ingles viram pecas, sem fazer nenhuma malha; com VISUAL=1 (dados do MakeHuman instalados,
 # por tools/heavy.sh) tambem veste uma pessoa, guarda a peca e veste outra. Uso: tools/tooltest/studio_wear.sh [katana]
 K=$(realpath "${1:-./katana}"); T=$(mktemp -d) || exit 1; trap 'rm -rf "${T:?}"' EXIT; cd "$T" || exit 1; export KATANA_WEAR=$T/wear KATANA_LOG=$T/log; N=0; F=0
 has() { N=$((N+1)); case "$2" in *"$3"*) ;; *) F=$((F+1)); echo "FAIL $1: wanted [$3] in:"; echo "$2" | head -12 | sed 's/^/     /' ;; esac; }
@@ -20,7 +20,7 @@ has "unknown" "$(w "xyzzy")" "no known piece"
 mkdir -p wear; echo "sash_demo : faixa ninja|ninja sash : + layer=6 : shell limb=torso from=-.05 to=.16 gap=.3 mat=silk dye=black" > wear/mine.wear
 has "own piece" "$(w "faixa ninja vermelha")" "mat=silk dye=red"; echo "bad : bad : t : cloth nope=1" > wear/mine.wear; has "own piece with a mistake" "$(w "bad")" "is not a setting of a piece"; rm -r wear
 has "tool: empty" "$(t StudioWear '{}')" "request is missing"; has "tool: list" "$(t StudioWear '{"op":"list"}')" "hauberk"; has "tool: not ours" "$(t StudioWear '{"request":"coroa","on":"nope.glb"}')" "not a person made by this katana"
-if [ -n "$FULL" ]; then
+if [ "${VISUAL:-}" = 1 ]; then
   "$K" body make '{"kind":"human","sex":"male","age":30,"seed":3,"outfit":"casual","clothes":"tunica verde com cinto"}' a.glb 200000 > a.txt 2>&1; has "dressed" "$(cat a.txt)" "check: OK"
   o=$("$K" studio wear "tunica verde, bota de couro" --person "homem de 40 anos forte" -o p --role distant --save piece.glb 2>&1); has "person" "$o" "saved piece"; yes "piece" '[ -s piece.glb ]'
   o=$("$K" studio wear piece.glb --person "mulher baixa de 60 anos" -o r --role distant 2>&1); has "another body" "$o" "tunic"; yes "file" '[ -s r/r.glb ]'
