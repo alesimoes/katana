@@ -77,7 +77,9 @@ static void mv_code(const MvBook *b, const MvRig *r, const SiBone *B, const MvMo
         free(ex);
     }
     if (!m->hasgait || !(m->g.arms > 0) || h) { const int first = h ? h->hand : 1; for (int e = 0; e < 2; e++) { mv_swivel(r, o, e ? !first : first); for (int i = 0; i < n; i++) mv_solve(r, B, c[i], h, &o->f[i]); } }      /* a outra mao pode seguir a arma: vem depois */
-    mvg_calm(r, B, h, n, dt, m->loop, c, o->f); if (m->rest) mvg_lift(r, B, h, n, c, o->f);
+    mvg_calm(r, B, h, n, dt, m->loop, c, o->f);
+    if (h && h->hands == 2) { const int first = h->hand; for (int it = 0; it < 2; it++) { for (int e = 0; e < 2; e++) { mv_swivel(r, o, e ? !first : first); for (int i = 0; i < n; i++) { MvPose *f = o->f; f[i].ov = i ? 3 : 1; if (i) { f[i].tw[0] = f[i - 1].tw[0]; f[i].tw[1] = f[i - 1].tw[1]; } mv_solve(r, B, c[i], h, &f[i]); f[i].ov = 0; } } } }      /* a palma acalmada muda onde o punho fica: o cotovelo e escolhido de novo, com as palmas presas */
+    if (m->rest) mvg_lift(r, B, h, n, c, o->f);
     if (m->side) mv_aside(r, B, o, m->side);
     if (m->hasgait) { o->speed = m->g.v; o->dir = m->g.dir; }
     else if (m->loop && m->speed > 0) o->speed = m->speed;
