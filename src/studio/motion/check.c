@@ -32,7 +32,7 @@ static MvCheck mvc_run(const MvBook *b, const MvRig *r, const SiModel *m, const 
         const MvStance *z = mv_stance((MvBook *)b, e ? k->end : k->base); double s = 1e9; for (int fl = 0; fl <= (k->mirror[0] != 0); fl++) {
             static MvPose u; double g[MV_NC]; if (fl) mv_flip(z->c, g); else memcpy(g, z->c, sizeof g); u.gait = 0; u.low = (char)k->rest; mv_solve(r, m->B, g, NULL, &u); for (int it = 0; k->rest && it < 5; it++) { const double low = mvg_low(r, &u, 1); if (low > -0.0008) break; g[MV_HIP + 1] -= low / r->L; mv_solve(r, m->B, g, NULL, &u); }
             const MvPose *p = &c->f[e ? c->n - 1 : 0]; const SiV d = si_sub(si_sub(p->P[q[SH_HIPS]], si_v(p->go[0], p->rise, p->go[1])), u.P[q[SH_HIPS]]); s = si_min(s, si_len(d) + 0.25 * mv_angle(si_qmul(p->D[top], si_qinv(u.D[top])))); }
-        if (e && k->rest && !k->loop && c->src == 'c' && z->c[MV_LIMP] > 0.5) s = 0;      /* corpo sem vida assenta sozinho: a pose escrita e so o ponto de partida */
+        if (e && k->rest && !k->loop && c->src == 'c' && k->nk[MV_LIMP] && k->k[MV_LIMP][k->nk[MV_LIMP] - 1].v > 0.5) s = 0;      /* corpo sem vida assenta sozinho: a pose escrita e so o ponto de partida */
         if (s > o.seam) { o.seam = s; if (s > 0.12) mvc_note(&o, e ? "the end is not the pose written" : "the start is not the pose written", e ? c->dur : 0); } }
     return o;
 }
