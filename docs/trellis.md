@@ -192,6 +192,28 @@ NVRTC); the PTX is in the repository, so building katana needs neither. Activati
 `KATANA_CUDA_PREC=fast` uses plain F16 products: about twice as fast, but
 the flow then differs from the CPU by 1e-2, so it is not the default. `katana trellis gpucheck` compares card and CPU: `gpucheck <tokens> <condition tokens>`
 for the flow, `gpucheck image <photo> [512|1024]` for the encoder.
+On the card (`tlflow_cu.c`, CUDA only): the weight products and the attention of the flow transformer go through the kernels FLUX
+already has (`gemm_bf16`, `attn`/`attnx` of `render/fxdit_cu.c`), with no new kernel: there is no CUDA compiler on this machine,
+so a new kernel could not be built. The attention kernel was written for heads of 128 in rows of 3072; the flow also has heads of
+128, so its 12 heads are laid in the first 1536 columns. The kernel only knows n queries against n keys, so the cross attention
+runs in groups of m queries against the m image tokens. Norms, rms, RoPE, GELU and sums stay on the CPU, and the activations go
+to the card and back at each product (95 of the 165 s spent on the card in the structure stage were this transfer). Vulkan: nothing;
+its product kernels only read Q4_K / Q5_K weights.
+
+Decoders on the card (`tlshape_cu.c`, CUDA only; 2026-12-30): the 3x3x3 convolutions of the three decoders (structure, shape,
+material) and the MLP of the ConvNeXt blocks. One new kernel, `tl_gather`, written by hand in PTX (30 lines, no tensor cores):
+it copies the 27 neighbors of each voxel from the activations into a row of `27 * channels` values, zero where the neighbor does
+not exist. The product of those rows with the weight is the `sconv` kernel Stable Diffusion already has, called with a 1x1
+kernel (then it is a plain matrix product with an F16 weight `[out][K]`, which is how the GGUF stores it, a bias and an optional
+SiLU on the input). For a ConvNeXt block the same rows go on, without leaving the card, through `lnorm`, `mlp.0` and SiLU +
+`mlp.2` (`sconv` again). The activations and the neighbor table stay whole in the VRAM during one convolution and the gathered
+rows are made in blocks (up to 768 MB); when the activations do not fit, the neighbors are gathered on the CPU and the rows are
+uploaded block by block (the product stays on the card); only when not even 128 rows fit does the call give up and the CPU does
+that convolution. Input and output of each call live on the host. Still on the CPU: the loose norms, the neighbor table (hash),
+the split into children, the small products (`from_latent`, `to_subdiv`, `output_layer`) and the mesh. `sconv` turns the input
+into F16 when it loads a tile, so an input above 60000 sends that convolution to the CPU. `KATANA_TRELLIS_GPU=0` turns it off,
+`KATANA_TRELLIS_VRAM_MB` caps the VRAM it plans with (to test the blocks). `katana trellis deccheck <prefix>` runs the decoders
+on the card and on the CPU with the latents `generate --resume` keeps and prints times and the largest difference.
 
 ## What ran with the real weights (2026-12-28, RTX 3050 4 GB, 4 threads; not a benchmark)
 
@@ -218,6 +240,9 @@ for the flow, `gpucheck image <photo> [512|1024]` for the encoder.
 | flow at the limit of the 1024 mode, 49152 tokens, 4101 of condition, random input | not run | 189 s per call, it fits in 4 GB | not compared |
 
 About the run of 2026-12-28 with the sphere: it is a smoke test, not an object. The mesh is a shell around the invented sphere (radius 0.31 to 0.35), edges
+| `katana trellis deccheck <prefix>` (2026-12-30; the three decoders with the kept latents of a chair, 1568 voxels at 32^3 -> 628 thousand at 512, card against CPU in the same process, three runs; the CPU was at 93 to 96 C and other jobs were compiling, so the CPU times are not clean) | shape decoder 3.0 s on the card (4.0 and 4.4 s in the runs with the VRAM capped), 15.8 to 34.5 s on the CPU; material decoder 2.9 s, against 15.9 to 33.2 s; structure decoder 2.2 to 3.1 s (with the one-time kernel compile), against 2.3 to 6.0 s. Of the 3.0 s, 2.2 s are the 40 convolutions on the card (0.6 s of it moving activations, 2.8 TFLOP/s), the rest is the CPU part. Shape, same children: largest difference 0.082 of a largest value of 104 (7.9e-4), rms error 3.0e-4 of the rms value. Material, same children: largest difference 1.0e-3 of 1.0, rms 7.4e-5. Structure logits: 0.096 of 202 (4.8e-4); 1 of 6953 occupied voxels changes side. Left alone, the card gave 628180 fine voxels and the CPU 628206: a child logit near zero changes sign in 26 of 628 thousand. With `KATANA_TRELLIS_VRAM_MB=700` everything ran in smaller blocks with the same numbers; with 300, one convolution did not fit and went to the CPU, one had its neighbors gathered on the CPU, and the differences stayed the same size |
+
+About the sphere run: it is a smoke test, not an object. The mesh is a shell around the invented sphere (radius 0.31 to 0.35), edges
 about one voxel long, 86% of the edges with exactly two faces (5% open, 9% with more than two); the material is inside [0, 1.06] and
 its mean color is a bronze close to the object of the photo. That says the stages connect and give finite, plausible numbers; it
 does not say they are right. Nobody looked at a rendering of it.
@@ -243,6 +268,11 @@ is linear). One object, one seed, judged by eye: it says the chain is not grossl
    Missing: an F16 weight variant of the product (encoder); an attention with N queries against M keys, heads of 64 and 128, separate
    Q K V and enough precision; shaders for the bias, for rms + RoPE in both pairings, for the two GELUs and for the narrow F32 product;
    and the host side: BF16/F16 weights in VRAM with a budget and streaming, and the forward of the two networks.
+3. Speed and memory of the sparse stages. Attention grows with the square of the tokens: the 1024 stage allows up to 49152 and
+   its activations for the attention kernel alone take about 2.7 GB in the current layout. The residual stream should stay on
+   the card (as in FLUX) instead of travelling at each product, the cross attention keys and values can be computed once per
+   stage. In the sparse decoders the activations still go to the card and back at each convolution.
+4. The image encoder at 1024 on the CPU uses the simple attention (heads of 64 do not fit the card kernel).
 5. Thin open objects (filigree) lose their shape in the finish.
 7. Background removal for photos without transparency and without a plain background, if the owner wants it.
 

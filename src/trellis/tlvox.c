@@ -1,4 +1,4 @@
-/* ============================ trellis: convolucao 3D por tabela de vizinhos e o decodificador da estrutura (CPU) ===============================
+/* ============================ trellis: convolucao 3D por tabela de vizinhos e o decodificador da estrutura ===============================
  * Uma convolucao 3x3x3 sobre n voxels e um produto de matrizes depois de juntar, para cada voxel, os valores dos 27 vizinhos:
  * Y[v] = W [vizinhos de v, 27 * entrada] + vies, com o peso guardado no GGUF como [saida][27][entrada] (o conversor ja deixa assim).
  * A tabela viz[n][27] da o indice de cada vizinho, ou -1 quando ele nao existe (borda da grade, ou voxel vazio no caso esparso).
@@ -36,8 +36,11 @@ static void tlv_gather_job(void *cx, int i0, int i1) {
         }
     }
 }
-/* Y[n][saida] = convolucao de X[n][ci] com <base>.weight e <base>.bias; devolve a largura da saida, 0 se falhou. Y nao pode ser X */
+static int tsc_conv(const SdgFile *g, const char *base, float *Y, const float *X, int n, const int *nb, int ci, int silu, const char *tail);      /* tlshape_cu.c: a mesma conta na placa */
+/* Y[n][saida] = convolucao de X[n][ci] com <base>.weight e <base>.bias; devolve a largura da saida, 0 se falhou. Y nao pode ser X.
+ * Na placa quando ha uma e cabe (tlshape_cu.c); senao aqui, na CPU */
 static int tlv_conv(const SdgFile *g, const char *base, float *Y, const float *X, int n, const int *nb, int ci) {
+    { const int r = tsc_conv(g, base, Y, X, n, nb, ci, 0, NULL); if (r) return r; }
     const SdgInfo *w = tl_t(g, "%s.weight", base);
     if (!w) return 0;
     if (w->nd != 3 || (int)w->dim[0] != ci || w->dim[1] != 27 || w->type > 1) { fprintf(stderr, "trellis: %s.weight nao e [saida][27][%d] em F32 ou F16\n", base, ci); return 0; }

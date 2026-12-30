@@ -141,7 +141,7 @@ static int tlg_structure(int argc, char **argv) {
     int Ro = 0, Co = 0;
     const double td = sdt_now();
     float *lg = tlv_ssdec(&g, x, R, &Ro, &Co);
-    free(x);
+    free(x); tsc_report();
     if (!lg || Co != 1) { fprintf(stderr, "trellis: o decodificador da estrutura falhou\n"); free(lg); return 1; }
     /* ocupado = logito > 0; o modo padrao junta 2x2x2 (maximo) para a grade de 32 */
     const int Rc = 32, q = Ro / Rc;
@@ -340,6 +340,7 @@ static int tlg_generate(int argc, char **argv) {
     if (!tls_decode(&SD, slat, co, n, res0, -1, NULL, &sh) || sh.C != 7) { fprintf(stderr, "trellis: o decodificador de forma falhou\n"); return 1; }
     fxd_wdrop();
     printf("  forma: %d voxels na grade %d, %.0f s\n", sh.n, sh.res, sdt_now() - t0);
+    tsc_report();
     tlg_stats("saida da forma", sh.f, (size_t)sh.n * 7);
     TlsMesh mesh; tls_mesh(sh.co, sh.f, sh.n, sh.res, &mesh);
     printf("  malha: %d vertices, %d triangulos\n", mesh.nv, mesh.nt);
@@ -363,6 +364,7 @@ static int tlg_generate(int argc, char **argv) {
         fxd_wdrop(); free(ts);
         for (size_t i = 0; i < (size_t)tx.n * 6; i++) tx.f[i] = tx.f[i] * 0.5f + 0.5f;
         printf("  material: %d voxels, %.0f s\n", tx.n, sdt_now() - t0);
+        tsc_report();
         tlg_stats("material (cor, metalico, rugosidade, alfa)", tx.f, (size_t)tx.n * 6);
         /* cada vertice da malha e o vertice dual de um voxel (mesh.vox): leva o material desse voxel; os dois decodificadores
          * dao os voxels na mesma ordem, porque o de material segue os filhos do de forma */
@@ -442,4 +444,88 @@ static int tlg_gpucheck(int n, int m, int cardonly) {
     const int ok = tlg_gpudiff(a, b, (size_t)n * M.outc, tg, tc);
     tlf_close(&M);
     return ok ? 0 : 1;
+}
+
+/* os dois decodificadores esparsos com os latentes guardados por `generate --resume` (<prefixo>.shape.bin e .material.bin), na placa e na
+ * CPU: tempo de cada um e maior diferenca sobre o maior valor. Os filhos (quais voxels existem) tem de sair iguais nos dois */
+static double tlg_dec_diff(const char *what, const TlsOut *a, const TlsOut *b) {
+    if (a->n != b->n || a->C != b->C || memcmp(a->co, b->co, (size_t)a->n * 12)) {
+        printf("  %s: os voxels diferem (placa %d, CPU %d): um logito de filho trocou de sinal\n", what, a->n, b->n); return -1;
+    }
+    double mx = 0, rm = 0, se = 0, sr = 0; const size_t N = (size_t)a->n * a->C;
+    for (size_t i = 0; i < N; i++) { const double d = fabs((double)a->f[i] - b->f[i]), r = fabs((double)b->f[i]); if (!(d <= mx)) mx = d; if (r > rm) rm = r; se += d * d; sr += r * r; }
+    printf("  %s: %d voxels x %d; maior diferenca %.3e, maior |valor| %.3f, razao %.2e; erro rms / valor rms %.2e\n", what, a->n, a->C, mx, rm, rm > 0 ? mx / rm : mx, sr > 0 ? sqrt(se / sr) : 0.0);
+    return rm > 0 ? mx / rm : mx;
+}
+static int tlg_deccheck(const char *prefix) {
+    char p[4400]; int *co = NULL, n = 0, *co2 = NULL, n2 = 0, res0 = 32;
+    float *z = tlg_kept(prefix, ".shape.bin", 32, &co, &n);
+    if (!z) { res0 = 64; z = tlg_kept(prefix, ".shape.bin", 64, &co, &n); }
+    if (!z) { fprintf(stderr, "trellis: sem %s.shape.bin (generate --resume guarda)\n", prefix); return 1; }
+    float *zt = tlg_kept(prefix, ".material.bin", res0, &co2, &n2);
+    if (zt && n2 != n) { free(zt); zt = NULL; }
+    free(co2);
+    printf("katana trellis deccheck: %d voxels na grade %d%s\n", n, res0, zt ? "" : " (sem latente de material: so a forma)");
+    {   /* o decodificador da estrutura, se o latente dela (<prefixo>.ss_latent.bin, 16^3 x 8) esta guardado */
+        char sp[2100]; snprintf(sp, sizeof sp, "%s.ss_latent.bin", prefix);
+        int64_t sz = 0; const uint8_t *b = tlg_exists(sp) ? map_file(sp, &sz) : NULL; SdgFile sg;
+        if (b && sz == 16 * 16 * 16 * 8 * 4 && tlg_weights(p, sizeof p, "ss_dec_conv3d_16l8_fp16", 1) && sdg_open(&sg, p)) {
+            float *zs = xalloc(16 * 16 * 16 * 8, 4), *lg[2] = { NULL, NULL }; memcpy(zs, b, (size_t)sz);
+            double te[2]; int Ro = 0, Co = 0;
+            for (int k = 0; k < 2; k++) { g_tsc.off = k; const double t0 = sdt_now(); lg[k] = tlv_ssdec(&sg, zs, 16, &Ro, &Co); te[k] = sdt_now() - t0; if (!k) tsc_report(); }
+            g_tsc.off = 0;
+            if (lg[0] && lg[1]) {
+                const size_t N = (size_t)Ro * Ro * Ro * Co; double mx = 0, rm = 0; size_t flip = 0, occ = 0;
+                for (size_t i = 0; i < N; i++) { const double d = fabs((double)lg[0][i] - lg[1][i]); if (!(d <= mx)) mx = d; if (fabs((double)lg[1][i]) > rm) rm = fabs((double)lg[1][i]); flip += (lg[0][i] > 0) != (lg[1][i] > 0); occ += lg[1][i] > 0; }
+                printf("  estrutura (%d^3): placa %.1f s, CPU %.1f s (%.1fx); maior diferenca %.3e, maior |logito| %.2f, razao %.2e; %zu de %zu voxels ocupados trocam\n", Ro, te[0], te[1], te[0] > 0 ? te[1] / te[0] : 0.0, mx, rm, rm > 0 ? mx / rm : mx, flip, occ);
+            }
+            free(zs); free(lg[0]); free(lg[1]);
+        }
+    }
+    TlsOut sh[2], tx[2]; double ts[2] = { 0, 0 }, tt[2] = { 0, 0 }; int on = 0;
+    memset(sh, 0, sizeof sh); memset(tx, 0, sizeof tx);
+    for (int k = 0; k < 2; k++) {       /* 0 = placa, 1 = CPU */
+        g_tsc.off = k;
+        if (!tlg_weights(p, sizeof p, "shape_dec_next_dc_f16c32_fp16", 0)) return 1;
+        FxDit SD; if (!fxd_open(&SD, p)) return 1;
+        double t0 = sdt_now();
+        if (!tls_decode(&SD, z, co, n, res0, -1, NULL, &sh[k]) || sh[k].C != 7) { fprintf(stderr, "trellis: o decodificador de forma falhou\n"); return 1; }
+        ts[k] = sdt_now() - t0; fxd_wdrop();
+        if (!k) { on = g_tsc.n_gpu > 0; tsc_report(); }
+        if (zt) {
+            if (!tlg_weights(p, sizeof p, "tex_dec_next_dc_f16c32_fp16", 0)) return 1;
+            FxDit TD; if (!fxd_open(&TD, p)) return 1;
+            t0 = sdt_now();
+            if (!tls_decode(&TD, zt, co, n, res0, -1, &sh[k], &tx[k]) || tx[k].C != 6) { fprintf(stderr, "trellis: o decodificador de material falhou\n"); return 1; }
+            tt[k] = sdt_now() - t0; fxd_wdrop();
+            if (!k) tsc_report();
+        }
+        printf("  %s: forma %.1f s (%d voxels na grade %d), material %.1f s\n", k ? "CPU" : "placa", ts[k], sh[k].n, sh[k].res, tt[k]);
+        if (!k && !on) { printf("  a placa nao entrou (sem CUDA, desligada, ou nada coube): nada a comparar\n"); g_tsc.off = 0; return 1; }
+    }
+    g_tsc.off = 0;
+    double ds = tlg_dec_diff("forma", &sh[0], &sh[1]), dt = 0;
+    const int same = ds >= 0;
+    if (!same) {
+        /* um filho a mais ou a menos muda a lista de voxels e nada mais casa: a placa refaz a forma com os filhos da CPU, para comparar os valores */
+        TlsOut g2; memset(&g2, 0, sizeof g2);
+        if (tlg_weights(p, sizeof p, "shape_dec_next_dc_f16c32_fp16", 0)) { FxDit SD; if (fxd_open(&SD, p) && tls_decode(&SD, z, co, n, res0, -1, &sh[1], &g2)) { ds = tlg_dec_diff("forma, com os filhos da CPU", &g2, &sh[1]); } fxd_wdrop(); }
+        tls_out_free(&g2);
+    }
+    if (zt) {
+        /* o material segue os filhos da forma: para comparar so o decodificador de material, a placa refaz com os filhos da CPU se diferirem */
+        if (!same) { tls_out_free(&tx[0]); if (tlg_weights(p, sizeof p, "tex_dec_next_dc_f16c32_fp16", 0)) { FxDit TD; if (fxd_open(&TD, p)) tls_decode(&TD, zt, co, n, res0, -1, &sh[1], &tx[0]); fxd_wdrop(); } }
+        dt = tx[0].f ? tlg_dec_diff("material", &tx[0], &tx[1]) : -1;
+    }
+    if (same) {
+        TlsMesh ma, mb; tls_mesh(sh[0].co, sh[0].f, sh[0].n, sh[0].res, &ma); tls_mesh(sh[1].co, sh[1].f, sh[1].n, sh[1].res, &mb);
+        double mv = 0; if (ma.nv == mb.nv) for (size_t i = 0; i < (size_t)ma.nv * 3; i++) { const double d = fabs((double)ma.v[i] - mb.v[i]); if (d > mv) mv = d; }
+        printf("  malha: placa %d vertices e %d triangulos, CPU %d e %d%s", ma.nv, ma.nt, mb.nv, mb.nt, ma.nv == mb.nv ? "" : "\n");
+        if (ma.nv == mb.nv) printf("; maior desvio de vertice %.2e (o voxel fino mede %.2e)\n", mv, 1.0 / sh[0].res);
+        tls_mesh_free(&ma); tls_mesh_free(&mb);
+    }
+    printf("  forma: placa %.1f s, CPU %.1f s (%.1fx); material: placa %.1f s, CPU %.1f s (%.1fx)\n", ts[0], ts[1], ts[0] > 0 ? ts[1] / ts[0] : 0.0, tt[0], tt[1], tt[0] > 0 ? tt[1] / tt[0] : 0.0);
+    for (int k = 0; k < 2; k++) { tls_out_free(&sh[k]); tls_out_free(&tx[k]); }
+    free(z); free(zt); free(co);
+    return ds >= 0 && ds < 2e-2 && dt >= 0 && dt < 2e-2 ? 0 : 1;
 }
