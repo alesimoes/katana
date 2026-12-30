@@ -114,4 +114,10 @@ $G -V --target-env vulkan1.2 -DBIAS --vn fx_tpb_spv -o fx_tpb.h fx_tp.comp || ex
 $G -V --target-env vulkan1.2 -DBIAS -DRES --vn fx_tpbr_spv -o fx_tpbr.h fx_tp.comp || exit 1
 $G -V --target-env vulkan1.2 --vn fx_im2col_spv -o fx_im2col.h fx_im2col.comp || exit 1
 for m in 0 1 2; do $G -V --target-env vulkan1.2 -DMODE=$m --vn fx_gn${m}_spv -o fx_gn$m.h fx_gn.comp || exit 1; done
+# trellis (codificador de imagem e fluxo, trellis/tlflow_vk.c): pecas do bloco e o produto com peso F16 cru (WT=7), so as variantes precisas
+for n in ln head gelu axpy mat; do $G -V --target-env vulkan1.2 --vn tlfv_${n}_spv -o tlfv_$n.h tlfv_$n.comp || exit 1; done
+for hd in 64 128; do $G -V --target-env vulkan1.2 -DHD=$hd --vn tlfv_att${hd}_spv -o tlfv_att$hd.h tlfv_att.comp || exit 1; done
+t=7
+mmx $t 64x64 64 64 4 2 xs 1 & mmx $t 64x32w4 64 32 4 1 xs 1 & mmxt $t 64x64 64 64 4 2 xs 1 & mmxt $t 64x32w4 64 32 4 1 xs 1 &
+wait
 echo gen ok

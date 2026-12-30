@@ -1,0 +1,16 @@
+#version 450
+// trellis: soma no fluxo residual a saida de um produto: z[zoff + r*D + i] += g[i] * (y[i*B + r] + vies[i]), r < nv.
+// goff = 0xffffffff: portao 1. O vies e o portao podem vir de buffers diferentes (modelo e passo).
+layout(local_size_x = 256) in;
+layout(std430, binding = 0) readonly buffer Y { float y[]; };
+layout(std430, binding = 1) buffer Z { float z[]; };
+layout(std430, binding = 2) readonly buffer SB { float sb[]; };
+layout(std430, binding = 3) readonly buffer SG { float sg[]; };
+layout(push_constant) uniform P { uint D, B, nv, zoff, boff, goff; } pc;
+void main() {
+    const uint idx = gl_GlobalInvocationID.x, r = idx / pc.D, i = idx % pc.D;
+    if (r >= pc.nv) return;
+    float v = y[i * pc.B + r] + sb[pc.boff + i];
+    if (pc.goff != 0xffffffffu) v *= sg[pc.goff + i];
+    z[pc.zoff + idx] += v;
+}

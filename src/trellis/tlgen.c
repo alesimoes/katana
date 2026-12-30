@@ -127,7 +127,7 @@ static int tlg_structure(int argc, char **argv) {
     printf("  estrutura: %d fichas de %d canais, %d blocos, condicao %d fichas\n", n, M.inc, M.nblk, m);
     if (!tl_sample(tlg_call, &call, x, (size_t)n * M.inc, cond, neg, &sp)) { fprintf(stderr, "trellis: o amostrador da estrutura falhou\n"); return 1; }
     printf("  estrutura: %d chamadas da rede em %.0f s\n", call.calls, sdt_now() - call.t0);
-    tlc_report();
+    tl_card_report();
     tlf_close(&M);
     free(cond); free(neg); free(co);
     tlg_stats("latente da estrutura", x, (size_t)n * M.inc);
@@ -184,7 +184,7 @@ static float *tlg_slat(const char *name, const char *what, const int *co, int n,
     printf("  %s: %d voxels de %d canais (entrada da rede %d), condicao %d fichas\n", what, n, M.outc, M.inc, m);
     const int ok = tl_sample(tlg_call, &call, x, (size_t)n * M.outc, cond, neg, sp);
     printf("  %s: %d chamadas da rede em %.0f s\n", what, call.calls, sdt_now() - call.t0);
-    tlc_report();
+    tl_card_report();
     tlf_close(&M); free(neg);
     if (!ok) { fprintf(stderr, "trellis: o amostrador falhou (%s)\n", what); free(x); return NULL; }
     tlg_stats(what, x, (size_t)n * M.outc);
@@ -291,7 +291,7 @@ static int tlg_generate(int argc, char **argv) {
     tlg_path(pd, sizeof pd, "dinov3/dino_f16.gguf");
     TlDino D; if (!tld_open(&D, pd)) { fprintf(stderr, "trellis: falta o codificador de imagem em %s: katana pull dinov3\n", pd); return 1; }
     int m5 = 0, m10 = 0; float *c5 = tlg_cond(&D, crop, S, 512, &m5), *c10 = mode == 1024 ? tlg_cond(&D, crop, S, 1024, &m10) : NULL;
-    free(crop); tlc_report(); tld_close(&D);
+    free(crop); tl_card_report(); tld_close(&D);
     if (!c5 || (mode == 1024 && !c10)) return 1;
     /* 2. a estrutura: voxels ocupados numa grade de 32 */
     int n = 0, *co = NULL;
@@ -403,10 +403,11 @@ static int tlg_gpucheck_image(const char *photo, int res) {
     float *a = xalloc(nv, 4), *b = xalloc(nv, 4); double tg[2];
     printf("katana trellis gpucheck image: %s em %d, %zu fichas\n", photo, res, n);
     for (int i = 0; i < 2; i++) { const double t0 = sdt_now(); if (!tld_forward(&D, img, res, res, a)) return 1; tg[i] = sdt_now() - t0; }
-    if (g_tlc.calls < 2) { printf("  a placa nao entrou (sem CUDA, ou desligada): nada a comparar\n"); return 1; }
-    tlc_report(); tlc_release(); g_tlc.off = 1;
+    if (tl_card_calls() < 2) { printf("  a placa nao entrou (sem CUDA nem Vulkan, ou desligada): nada a comparar\n"); return 1; }
+    printf("  camada: %s\n", tl_card_name());
+    tl_card_report(); tl_card_off(1);
     const double t0 = sdt_now(); if (!tld_forward(&D, img, res, res, b)) return 1;
-    const double tc = sdt_now() - t0; g_tlc.off = 0;
+    const double tc = sdt_now() - t0; tl_card_off(0);
     printf("  placa: primeira ida (com o envio dos pesos) %.2f s, segunda %.2f s\n", tg[0], tg[1]);
     const int ok = tlg_gpudiff(a, b, nv, tg[1], tc);
     tld_close(&D); free(crop); free(img); free(a); free(b);
@@ -431,15 +432,16 @@ static int tlg_gpucheck(int n, int m, int cardonly) {
     printf("  placa: primeira ida, com o envio dos pesos, %.2f s\n", sdt_now() - t0);
     t0 = sdt_now();
     if (!tlf_forward(&M, x, co, n, 500.0f, cond, m, a, NULL)) return 1;
-    const double tg = sdt_now() - t0; const int on_gpu = g_tlc.calls > 1;
-    tlc_report();
-    if (!on_gpu) { printf("  a placa nao entrou (sem CUDA, ou desligada): nada a comparar\n"); return 1; }
+    const double tg = sdt_now() - t0; const int on_gpu = tl_card_calls() > 1;
+    if (on_gpu) printf("  camada: %s\n", tl_card_name());
+    tl_card_report();
+    if (!on_gpu) { printf("  a placa nao entrou (sem CUDA nem Vulkan, ou desligada): nada a comparar\n"); return 1; }
     if (cardonly) { printf("  so a placa: segunda ida em %.2f s\n", tg); tlg_stats("saida", a, (size_t)n * M.outc); tlf_close(&M); return 0; }
-    tlc_release(); g_tlc.off = 1;
+    tl_card_off(1);
     t0 = sdt_now();
     if (!tlf_forward(&M, x, co, n, 500.0f, cond, m, b, NULL)) return 1;
     const double tc = sdt_now() - t0;
-    g_tlc.off = 0;
+    tl_card_off(0);
     tlg_stats("saida na CPU", b, (size_t)n * M.outc);
     const int ok = tlg_gpudiff(a, b, (size_t)n * M.outc, tg, tc);
     tlf_close(&M);

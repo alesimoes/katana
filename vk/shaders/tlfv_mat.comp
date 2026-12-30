@@ -1,0 +1,17 @@
+#version 450
+// trellis: produto estreito em F32 (camadas de entrada e de saida): y[yoff + r*R + j] = sum_k x[xoff + r*K + k] * w[woff + j*K + k] + w[boff + j]
+layout(local_size_x = 64) in;
+layout(std430, binding = 0) readonly buffer X { float x[]; };
+layout(std430, binding = 1) readonly buffer W { float w[]; };
+layout(std430, binding = 2) writeonly buffer Y { float y[]; };
+layout(push_constant) uniform P { uint n, K, R, xoff, woff, boff, yoff, wide; } pc;
+void main() {
+    const uint idx = gl_GlobalInvocationID.x + gl_GlobalInvocationID.y * pc.wide;
+    if (idx >= pc.n * pc.R) return;
+    const uint r = idx / pc.R, j = idx % pc.R, xb = pc.xoff + r * pc.K, wb = pc.woff + j * pc.K;
+    float s0 = 0.0, s1 = 0.0, s2 = 0.0, s3 = 0.0;
+    uint k = 0;
+    for (; k + 4 <= pc.K; k += 4) { s0 += x[xb + k] * w[wb + k]; s1 += x[xb + k + 1] * w[wb + k + 1]; s2 += x[xb + k + 2] * w[wb + k + 2]; s3 += x[xb + k + 3] * w[wb + k + 3]; }
+    for (; k < pc.K; k++) s0 += x[xb + k] * w[wb + k];
+    y[pc.yoff + idx] = (s0 + s1) + (s2 + s3) + w[pc.boff + j];
+}
