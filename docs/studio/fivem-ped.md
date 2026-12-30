@@ -109,7 +109,7 @@ The test (`tools/tooltest/fivem.sh`) makes a person of boxes and reads the resul
 
 Two finished characters also went through (2026-12-28). One of ours became a person of 5 components, 33,850 triangles and 98 bones (52 tied to its own joints); it was resized by 1.157, and its textures were reduced on their own from 19.3 to 14.3 MB (15 MB as a file, under the 16 MB the server advises). A character with Unreal joint names became a person too.
 Top, leggings and shoes of the first became clothes for both bodies: size x 1.093, shoulders x 1.339. Opened back and looked at, the person is whole; the clothes keep their shape, but the top is visibly widened at the shoulders, which is only right if the estimated body is.
-A woman with a long dress, a cape and long hair (2026-12-30) became a person of 128 bones, 30 of them with springs. With every spring at its inner limit, the ends of the cape stay 13 cm from the axis of the legs and trunk (18 at rest), those of the skirt 12 (13 at rest) and those of the hair 11 (12 at rest).
+A woman with a long dress, a cape and long hair (2026-12-30) became a person of 128 bones, 30 of them with springs. With every spring at its inner limit, the ends of the cape stay 14 cm from the axis of the legs and trunk (18 at rest), those of the skirt 12 (13 at rest) and those of the hair 11 (12 at rest).
 None of this was seen in the game.
 
 ## Sources
