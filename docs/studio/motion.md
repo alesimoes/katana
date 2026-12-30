@@ -184,7 +184,7 @@ A `.glb` with animations and one of the four skeleton names can be installed as 
 - Poses were judged by eye, by the assistant, on sheets and on films of the game. No athlete, fencer or capoeirista looked at them, and no person has played the fight yet.
 - In the `au` one hand leaves the floor for a moment, and the stirrup of the crossbow enters the floor a little while it is spanned.
 - No grappling and no fight on the ground. Vehicles, balls and gym machines are not made here: the movement is only of the body, and the game has to put the thing in the hands or under the feet.
-- `life check` still finds these a little outside the limits: `jump` (its end is not the first pose of `fall`), `negativa`, `get_up_front`, `blade2_rise`, `blade2_thrust`, `blade2_heavy`, `pole_thrust`, `pole_sweep`, `pole_smash`.
+- `life check` still finds these a little outside the limits: `jump` (its end is not the first pose of `fall`), `negativa`, `get_up_front`, and by 1 or 2 mm of palm in the handle `blade2_heavy`, `pole_thrust`, `pole_smash`.
 - Hands on the weapon are right in the poses. In the blend between two movements the second hand may leave the handle for some frames.
 - Cloth and hair do not react to these movements here.
 - `rules.json`, `hit`: `firm` is how long after a blow the player cannot be stopped again, `apart` the pause between two attackers of the same side.
