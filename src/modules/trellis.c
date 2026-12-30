@@ -6,6 +6,7 @@
 #include "trellis/tlflow_vk.c"           /* o mesmo pelo Vulkan, para placas sem CUDA */
 #include "trellis/tlvox.c"               /* convolucao 3D por tabela de vizinhos e decodificador da estrutura */
 #include "trellis/tlshape_cu.c"          /* as convolucoes e o MLP dos decodificadores na placa (CUDA) */
+#include "trellis/tlshape_vk.c"          /* o mesmo em Vulkan, para placa sem CUDA, e a escolha entre os dois */
 #include "trellis/tlshape.c"             /* decodificador esparso (forma e material) e a malha */
 #include "trellis/tlimage.c"             /* entrada da imagem: recorte por alfa ou fundo liso, Lanczos */
 #include "trellis/tlgen.c"               /* as etapas do gerador com os pesos de verdade (por enquanto, a estrutura) */
