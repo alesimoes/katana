@@ -135,13 +135,15 @@ def glb(path, parts, J=J, turn=0, skin=True, drop=(), image=None):
         nonlocal b; b += b"\0" * (-len(b) % 4); views.append({"buffer": 0, "byteOffset": len(b), "byteLength": len(d)}); b += d; acc.append({"bufferView": len(views)-1, "componentType": ct, "count": n, "type": ty, **k}); return len(acc)-1
     for mat, boxes in parts.items():
         V, F, U, K, Q = [], [], [], [], []
-        for (x0,y0,z0), (x1,y1,z1), w in boxes:
+        for bx in boxes:
+            if bx[0] == "mesh": o = len(V); V += [R(v) for v in bx[1]]; U += bx[4]; F += [o+i for i in bx[2]]; e = [(ix[j], v) for j, v in bx[3]]+[(0,0)]*(4-len(bx[3])); K += [[a for a, _ in e]]*len(bx[1]); Q += [[v for _, v in e]]*len(bx[1]); continue
+            (x0,y0,z0), (x1,y1,z1), w = bx
             o = len(V); V += [R((x,y,z)) for x in (x0,x1) for y in (y0,y1) for z in (z0,z1)]; U += [(i%2, i//4) for i in range(8)]
             F += [o+i for i in (0,1,3,0,3,2, 4,6,7,4,7,5, 0,4,5,0,5,1, 2,3,7,2,7,6, 0,2,6,0,6,4, 1,5,7,1,7,3)]
             for i in range(8): e = [(ix[j], v) for j, v in w]+[(0,0)]*(4-len(w)); K.append([a for a, _ in e]); Q.append([v for _, v in e])
         at = {"POSITION": put(b"".join(struct.pack("<3f",*v) for v in V), 5126, len(V), "VEC3", min=[min(v[k] for v in V) for k in range(3)], max=[max(v[k] for v in V) for k in range(3)]), "TEXCOORD_0": put(b"".join(struct.pack("<2f",*v) for v in U), 5126, len(U), "VEC2")}
         if skin: at["JOINTS_0"] = put(b"".join(struct.pack("<4B",*v) for v in K), 5121, len(K), "VEC4"); at["WEIGHTS_0"] = put(b"".join(struct.pack("<4f",*v) for v in Q), 5126, len(Q), "VEC4")
-        prims.append({"attributes": at, "indices": put(struct.pack("<%dH"%len(F),*F), 5123, len(F), "SCALAR"), "material": len(mats)}); mats.append({"name": mat, "pbrMetallicRoughness": {"baseColorFactor": [.6,.4,.3,1]}})
+        prims.append({"attributes": at, "indices": put(struct.pack("<%dI"%len(F),*F), 5125, len(F), "SCALAR"), "material": len(mats)}); mats.append({"name": mat, "pbrMetallicRoughness": {"baseColorFactor": [.6,.4,.3,1]}})
     nodes = [{"name": k, "translation": [W[k][i]-(W[J[k][0]][i] if J[k][0] in W else 0) for i in range(3)], "children": [ix[q] for q in N if J[q][0] == k]} for k in N]
     for n in nodes:
         if not n["children"]: del n["children"]
@@ -157,12 +159,16 @@ P = {"skin": [((-.1,1.55,-.1),(.1,1.8,.1),[("head",1)])], "hair": [((-.11,1.78,-
 for s, x in (("L",1),("R",-1)):
     q = lambda a, z: (min(a*x,z*x), max(a*x,z*x)); a, z = q(.2,.7); P["skin"].append(((a,1.42,-.04),(z,1.5,.04),[(f"upper_arm_{s}",.6),(f"forearm_{s}",.4)])); a, z = q(.7,.9); P["skin"].append(((a,1.44,-.04),(z,1.48,.04),[(f"hand_{s}",1)]))
     a, z = q(.03,.17); P["slim_jeans"].append(((a,.1,-.07),(z,1.0,.07),[(f"thigh_{s}",.7),(f"shin_{s}",.3)])); P["shoes06"].append(((a,0,-.08),(z,.1,.18),[(f"foot_{s}",1)]))
+def tube(y0, y1, r, n, w):      # um tronco liso com 2 n n triangulos
+    V = [((r+.004*math.sin(9*a)*math.sin(40*y))*math.cos(a), y, .7*r*math.sin(a)) for i in range(n+1) for y in [y0+(y1-y0)*i/n] for a in [2*math.pi*k/n for k in range(n+1)]]; m = n+1
+    return ("mesh", V, [v for i in range(n) for k in range(n) for v in (i*m+k,(i+1)*m+k,i*m+k+1, i*m+k+1,(i+1)*m+k,(i+1)*m+k+1)], w, [(k/n, i/n) for i in range(n+1) for k in range(n+1)])
 def big():      # 2048 x 2048 com transparencia: 5,3 MB comprimida, uma por peca
     ck = lambda t, d: struct.pack(">I", len(d))+t+d+struct.pack(">I", zlib.crc32(t+d)); raw = b"".join(b"\0"+bytes((200, y//8, 90, 200))*2048 for y in range(2048)); return b"\x89PNG\r\n\x1a\n"+ck(b"IHDR",struct.pack(">IIBBBBB",2048,2048,8,6,0,0,0))+ck(b"IDAT",zlib.compress(raw))+ck(b"IEND",b"")
 def png(path):
     ck = lambda t, d: struct.pack(">I", len(d))+t+d+struct.pack(">I", zlib.crc32(t+d)); raw = b"".join(b"\0"+bytes((20,60,200))*32 for _ in range(32)); open(path,"wb").write(b"\x89PNG\r\n\x1a\n"+ck(b"IHDR",struct.pack(">IIBBBBB",32,32,8,2,0,0,0))+ck(b"IDAT",zlib.compress(raw))+ck(b"IEND",b""))
 if __name__ == "__main__":
     glb("man.glb", P); glb("collar.glb", {**{k: v for k, v in P.items() if k != "loose_tee"}, "odd_wool": P["loose_tee"], "under_poplin": [((-.08,1.5,-.08),(.08,1.55,.08),[("neck_1",1)])], "chinos_twill": [((-.15,.9,-.1),(.15,1.0,.1),[("pelvis",1)])]}); glb("rich.glb", P, image=big()); glb("side.glb", P, turn=math.pi/2); k9 = lambda v: tuple(.9*c for c in v); glb("small.glb", {m: [(k9(a), k9(b), w) for a, b, w in q] for m, q in P.items()}, J={k: (p, k9(v)) for k, (p, v) in J.items()})
+    glb("dense.glb", {**P, "loose_tee": [tube(1.0, 1.5, .2, 220, [("spine_1",.5),("chest",.5)])]}); glb("densetee.glb", {"loose_tee": [tube(1.0, 1.5, .2, 220, [("spine_1",.5),("chest",.5)])]})
     glb("vest.glb", {"kevlar": [((-.22,1.05,-.15),(.22,1.45,.15),[("chest",1)])]}); png("vest_b.png")
     glb("plate.glb", {"plate": [((-.2,1.1,.12),(.2,1.45,.16),[])]}, skin=False); glb("hat.glb", {"helmet": [((-.12,.1,-.12),(.12,.25,.2),[])]}, skin=False)
     Y = {}
@@ -229,6 +235,17 @@ o=$($F make rich.glb -o m7 --name bob --kind ped 2>&1); c=$?; ok "textures of a 
 from ydd import *
 f=F("m7/stream/bob.ytd"); W={f.s_(t+0x28): f.u("H",t+0x50) for t in (f.P(f.P(0x30)+8*i) for i in range(f.u("H",0x28)))}; assert W["head_diff_000_a_uni"]==2048 and W["lowr_diff_000_a_uni"]==1024,W
 Q'
+o=$($F make dense.glb -o m8 --name bob --kind ped 2>&1); c=$?; ok "a heavy person is made lighter, with copies for distance" '[ $c = 0 ] && ! grep -q "heavy for a person" <<<"$o" && python3 - <<"Q"
+import re,sys,subprocess
+from ydd import *
+f=F("m8/stream/bob.ydd"); d=f.dic()[H("jbib_000_u")]; n=[]
+for L in range(4):
+    a=f.u("Q",d+0x50+8*L); assert a; m=f.P(f.P(a-0x50000000)); g=f.P(m+8); n.append(sum(f.u("I",f.P(g+8*i)+0x58)//3 for i in range(f.u("H",m+0x10))))
+D=[f.u("f",d+0x70+4*L) for L in range(4)]; assert 20000<n[0]<=64000 and n[0]>2*n[1]>4*n[2]>4*n[3]>0 and D==sorted(D) and D[0]<20,(n,D)
+V=f.verts(d); assert all(abs(((p[0]/.2)**2+(p[1]/.14)**2)**.5-1)<.04 and sum(w.values())==255 and len(w)==2 for p,_,w in V)
+Q'
+o=$($F make densetee.glb -o w9 --name street --kind clothes --sex m 2>&1); c=$?; ok "a heavy garment is made lighter" '[ $c = 0 ] && grep -q "96800 triangles became 1[0-9]*$" <<<"$o" && ! grep -q "heavy" <<<"$o"'
+cp man.glb hairy.glb; echo broken > hairy.kgroom; o=$($F make hairy.glb -o m9 --name bob --kind ped 2>&1); c=$?; ok "hair that does not open is a warning, not a failure" '[ $c = 0 ] && grep -q "goes without it" <<<"$o"'
 ok "same person, same bytes" '$F make man.glb -o m3 --name bob --kind ped >/dev/null 2>&1; diff -r m1 m3'
 o=$($F make mirror.glb -o m4 --name bob --kind ped 2>&1); c=$?; ok "left and right swapped" '[ $c = 1 ] && [ ! -e m4 ] && grep -q "swapped" <<<"$o"'
 o=$($F make car.glb -o r6 --name car --kind ped 2>&1); c=$?; ok "person without bones" '[ $c = 1 ] && [ ! -e r6 ] && grep -q "has no skin" <<<"$o"'

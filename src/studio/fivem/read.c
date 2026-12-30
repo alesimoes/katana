@@ -16,7 +16,8 @@ static int fi_shader(FrIn *r, const uint8_t *s, char *tex, char *over, char *nam
     }
     return 1;
 }
-/* uma malha desenhavel; sh = grupo de materiais (o da raiz vale para os filhos). keep: guarda a malha do nivel mais fino */
+/* uma malha desenhavel; sh = grupo de materiais (o da raiz vale para os filhos). keep: guarda a malha do nivel fi_level */
+static int fi_level = 0;
 static void fi_draw(FrIn *r, uint64_t a, uint64_t sg, int nbone, int wheel, int keep, FiGot *g, const char *what, FvSay *s) {
     const uint8_t *d = fi_at(r, a, 0xA8); if (!d) return; if (!sg) sg = fi_u64(d + 0x10); const uint8_t *sp = sg ? fi_at(r, sg, 0x40) : NULL; const int ns = sp ? (int)fi_u16(sp + 0x18) : 0; const uint8_t *sl = sp ? fi_at(r, fi_u64(sp + 0x10), 8 * (size_t)ns) : NULL; if (!wheel) g->shaders = ns;
     float bb[6]; for (int k = 0; k < 3; k++) { bb[k] = fi_f(d + 0x30 + 4 * k); bb[3 + k] = fi_f(d + 0x40 + 4 * k); }
@@ -40,7 +41,7 @@ static void fi_draw(FrIn *r, uint64_t a, uint64_t sg, int nbone, int wheel, int 
                 if (ix_bad) fv_say(s, 2, "%s: level %d, geometry %d: %ld indices past the last point", what, L, j, ix_bad); if (pos_bad) fv_say(s, 2, "%s: level %d, geometry %d: %ld points outside the box of the model", what, L, j, pos_bad);
                 if (bi_bad) fv_say(s, 2, "%s: level %d, geometry %d: %ld points tied to no bone", what, L, j, bi_bad); if (nr_bad) fv_say(s, 1, "%s: level %d, geometry %d: %ld normals are not unit length", what, L, j, nr_bad);
                 const uint8_t *sa = sl ? fi_at(r, fi_u64(sl + 8 * sx), 0x30) : NULL; char tex[64] = "", ov[64] = "", nm2[40] = ""; if (sa) { bk |= 1u << (sa[0x11] & 31); fi_shader(r, sa, tex, ov, nm2, g, what, s); }
-                if (keep && L == 0 && plain && !ix_bad) {
+                if (keep && L == fi_level && plain && !ix_bad) {
                     if (g->nm == g->cm) { g->cm = g->cm * 2 + 32; g->m = realloc(g->m, (size_t)g->cm * sizeof *g->m); if (!g->m) abort(); } FiMesh *o = &g->m[g->nm++]; memset(o, 0, sizeof *o); o->nv = nv; o->ni = ni; o->wheel = wheel; snprintf(o->tex, 64, "%s", tex); snprintf(o->over, 64, "%s", ov); snprintf(o->sh, 40, "%s", nm2);
                     o->p = calloc((size_t)nv + 1, 12); o->n = calloc((size_t)nv + 1, 12); o->uv = calloc((size_t)nv + 1, 8); o->ix = malloc(((size_t)ni + 1) * 4); if (!o->p || !o->n || !o->uv || !o->ix) abort(); for (uint32_t k = 0; k < ni; k++) o->ix[k] = fi_u16(id + 2 * k);
                     for (uint32_t v = 0; v < nv; v++) { const uint8_t *e = vd + (size_t)v * st; for (int k = 0; k < 3; k++) { o->p[v][k] = fi_f(e + 4 * k); if (fl & 8) o->n[v][k] = fi_f(e + of[3] + 4 * k); } if (fl & 64) for (int k = 0; k < 2; k++) o->uv[v][k] = fi_f(e + of[6] + 4 * k); }
@@ -135,7 +136,7 @@ static int fi_glb(const char *out, const FiGot *g, const FvTexs *t) {
         const int v0 = nv; FG_VIEW(p, 12 * (size_t)m->nv); FG_VIEW(n, 12 * (size_t)m->nv); FG_VIEW(m->uv, 8 * (size_t)m->nv); FG_VIEW(m->ix, 4 * (size_t)m->ni); free(p); free(n);
         sb_f(&a, "%s{\"bufferView\":%d,\"componentType\":5126,\"count\":%u,\"type\":\"VEC3\",\"min\":[%.6f,%.6f,%.6f],\"max\":[%.6f,%.6f,%.6f]},{\"bufferView\":%d,\"componentType\":5126,\"count\":%u,\"type\":\"VEC3\"},{\"bufferView\":%d,\"componentType\":5126,\"count\":%u,\"type\":\"VEC2\"},{\"bufferView\":%d,\"componentType\":5125,\"count\":%u,\"type\":\"SCALAR\"}", na ? "," : "", v0, m->nv, lo[0], lo[1], lo[2], hi[0], hi[1], hi[2], v0 + 1, m->nv, v0 + 2, m->nv, v0 + 3, m->ni);
         sb_f(&me, "%s{\"primitives\":[{\"attributes\":{\"POSITION\":%d,\"NORMAL\":%d,\"TEXCOORD_0\":%d},\"indices\":%d,\"material\":%d}]}", i ? "," : "", na, na + 1, na + 2, na + 3, i); na += 4;
-        int k = m->over[0] ? ft_find(t, m->over) : -1; if (k >= 0 && t->t[k].w == 16) k = -1; if (k < 0) k = ft_find(t, m->tex); sb_f(&mt, "%s{\"name\":\"%s\",%s\"pbrMetallicRoughness\":{\"metallicFactor\":0,\"roughnessFactor\":0.5", i ? "," : "", m->sh, strstr(m->sh, "glass") ? "\"alphaMode\":\"BLEND\"," : "");
+        int k = m->over[0] ? ft_find(t, m->over) : -1; if (k >= 0 && t->t[k].w == 16) k = -1; if (k < 0) k = ft_find(t, m->tex); sb_f(&mt, "%s{\"name\":\"%s\",%s\"pbrMetallicRoughness\":{\"metallicFactor\":0,\"roughnessFactor\":0.5", i ? "," : "", m->sh, strstr(m->sh, "glass") || strstr(m->sh, "alpha") ? "\"alphaMode\":\"BLEND\"," : !strcmp(m->sh, "ped_default") || strstr(m->sh, "cutout") ? "\"alphaMode\":\"MASK\"," : "");
         if (k >= 0) {
             if (ti[k] < 0) { char tp[4400]; size_t pn; snprintf(tp, sizeof tp, "%s.tex%d.png", out, (int)getpid()); if (rgba_png_write(tp, t->t[k].px, t->t[k].w, t->t[k].h)) { char *f = stu_slurp(tp, &pn); if (f) { sb_f(&im, "%s{\"name\":\"%s\",\"mimeType\":\"image/png\",\"bufferView\":%d}", ni ? "," : "", t->t[k].name, nv); sb_f(&tx, "%s{\"source\":%d}", ni ? "," : "", ni); FG_VIEW(f, pn); free(f); ti[k] = ni++; } remove(tp); } }
             if (ti[k] >= 0) sb_f(&mt, ",\"baseColorTexture\":{\"index\":%d}", ti[k]);

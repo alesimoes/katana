@@ -127,7 +127,7 @@ GEO_API int geo_simplify(GeoMesh *m, const GeoSimplify *o, double *err) {
     for (int v = 0; v < m->nv; v++) gsx_offers(s, v, 0);
     while (s->hn && s->alive > o->target) {
         SxItem x = gsx_pop(s); double d; if (x.eu != s->ver[x.u] || x.ev != s->ver[x.v]) continue;
-        if (!gsx_ok(s, x.u, x.v, 0.3, o->max_err > 0 ? o->max_err : -1, 0, &d)) continue;
+        if (!gsx_ok(s, x.u, x.v, 0.3, o->max_err > 0 ? o->max_err : -1, o->max_edge, &d)) continue;
         gsx_do(s, x.u, x.v, d); gsx_offers(s, x.v, 1);
     }
     int ok = s->alive <= o->target; gsx_free(s);

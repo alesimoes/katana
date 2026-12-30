@@ -46,6 +46,22 @@ static int sk_roles(SkSrc *S) {
     for (int i = 0; i < nn; i++) { int p = i, left = FV_NODES; while (p >= 0 && S->role[p] < 0 && left--) p = m->n[p].parent; if (S->role[i] < 0 && p >= 0) S->role[i] = -2 - S->role[p]; } for (int i = 0; i < nn; i++) { if (S->role[i] <= -2) S->role[i] = -2 - S->role[i]; if (any && (S->role[i] < 0 || S->role[i] == root)) S->role[i] = pel; }
     return found;
 }
+/* o jogo nao move os ossos de pano (cape_c_e, skirt_c_e: body/wear_swing.c): la a capa e a saia seguem o tronco e as pernas, conforme a altura do ponto.
+ * Devolve quantos pontos mudaram */
+static float sk_ramp(float a, float b, float x) { x = fminf(1, fmaxf(0, (x - a) / (b - a))); return x * x * (3 - 2 * x); }
+static long sk_cloth(SkSrc *S) {
+    const FvModel *m = &S->m; const FkPose *o = &S->pose; static const char *const N[] = {"SKEL_Pelvis", "SKEL_L_Thigh", "SKEL_R_Thigh", "SKEL_L_Calf", "SKEL_R_Calf", "SKEL_Spine3"}; int nd[6]; uint8_t *kind = calloc((size_t)m->nn + 1, 1); if (!kind) abort(); int any = 0; long n = 0;
+    for (int i = 0; i < m->nn; i++) any |= kind[i] = !strncmp(m->n[i].name, "skirt_", 6) ? 1 : !strncmp(m->n[i].name, "cape_", 5) ? 2 : 0; for (int k = 0; k < 6; k++) { nd[k] = -1; for (int i = 0; i < m->nn && nd[k] < 0; i++) if (!kind[i] && S->role[i] == fk_gta(N[k])) nd[k] = i; if (nd[k] < 0) any = 0; } if (!any) { free(kind); return 0; }
+    const float *hl = o->p[fk_gta(N[1])], *hr = o->p[fk_gta(N[2])]; const float hip = hl[2], kn = o->p[fk_gta(N[3])][2], top = o->p[fk_gta(N[5])][2], mid = (hl[0] + hr[0]) / 2, sg = hl[0] > hr[0] ? 1.f : -1.f;
+    for (int i = 0; i < S->g.np; i++) for (uint32_t v = 0; v < S->g.p[i].nv; v++) {
+        SkW *w = &S->w[i][v]; float c[2] = {0}, a[6] = {0}, bw[10]; int bj[10], nb = 0; for (int k = 0; k < 4; k++) if (w->w[k] > 0) { const int q = kind[w->j[k]]; if (q) c[q - 1] += w->w[k]; else { bj[nb] = w->j[k]; bw[nb++] = w->w[k]; } } if (c[0] + c[1] <= 0) continue; n++;
+        const float x = (S->g.p[i].v[v].p[0] - mid) * sg, z = S->g.p[i].v[v].p[2], L = sk_ramp(-.09f, .09f, x); float leg = sk_ramp(hip + .10f, hip - .12f, z), low = .72f * sk_ramp(kn + .10f, kn - .20f, z); a[0] = c[0] * (1 - leg); a[1] = c[0] * leg * L * (1 - low); a[2] = c[0] * leg * (1 - L) * (1 - low); a[3] = c[0] * leg * L * low; a[4] = c[0] * leg * (1 - L) * low;
+        const float LC = sk_ramp(-.18f, .18f, x), d = sk_ramp(top - .05f, hip, z), e = .6f * sk_ramp(hip, kn, z); a[5] += c[1] * (1 - d); a[0] += c[1] * d * (1 - e); a[1] += c[1] * d * e * LC; a[2] += c[1] * d * e * (1 - LC);
+        for (int k = 0; k < 6; k++) if (a[k] > 0) { int q = 0; while (q < nb && bj[q] != nd[k]) q++; if (q == nb) { bj[nb] = nd[k]; bw[nb++] = a[k]; } else bw[q] += a[k]; }
+        float sum = 0; memset(w, 0, sizeof *w); for (int k = 0; k < 4; k++) { int b = 0; for (int q = 1; q < nb; q++) if (bw[q] > bw[b]) b = q; if (bw[b] <= 0) break; w->j[k] = bj[b]; w->w[k] = bw[b]; sum += bw[b]; bw[b] = 0; } for (int k = 0; k < 4; k++) w->w[k] /= sum;
+    }
+    free(kind); return n;
+}
 /* corpo de pe, frente +Y, bacia na origem. need: juntas sem as quais nao ha pessoa */
 static int sk_stand(SkSrc *S, const char *what, FvSay *s) {
     static const char *const NEED[] = {"SKEL_Pelvis", "SKEL_Head", "SKEL_L_Thigh", "SKEL_R_Thigh", "SKEL_L_Calf", "SKEL_R_Calf", "SKEL_L_Foot", "SKEL_R_Foot", "SKEL_L_UpperArm", "SKEL_R_UpperArm", "SKEL_L_Forearm", "SKEL_R_Forearm", "SKEL_L_Hand", "SKEL_R_Hand"}; FkPose *o = &S->pose; StB b = {0}; for (size_t i = 0; i < sizeof NEED / sizeof *NEED; i++) if (!o->has[fk_gta(NEED[i])]) sb_f(&b, " %s", NEED[i]);

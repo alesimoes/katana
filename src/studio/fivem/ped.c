@@ -5,6 +5,8 @@
 static int fv_isname(const char *s); static int fv_end(FvSay *s, const char *next); static int fv_beside(const char *glb, const char *tail, char *o, size_t cap);      /* cmd.c */
 #define PD_SKIN (-2)
 #define PD_PROP 100      /* + lugar do corpo */
+#define PD_BUDGET 64000      /* triangulos de uma pessoa vestida, com cabelo */
+#define PD_WEAR 18000        /* de uma peca de roupa */
 typedef struct { const char *slot, *sex, *only, *bone, *fit, *label; int two; } PdOpt;
 typedef struct { int slot; char key[16]; FvSrc g; FvLod lod[4]; FvUse *u; FvTexs tx; int main; long tris; } PdPart;
 static const struct { const char *k; int v; const char *of; } PD_SLOT[] = {{"head", 0, "head"}, {"berd", 1, "mask"}, {"hair", 2, "hair"}, {"uppr", 3, "arms and torso"}, {"lowr", 4, "legs"}, {"hand", 5, "bag"}, {"feet", 6, "shoes"}, {"teef", 7, "scarf, chain"}, {"accs", 8, "undershirt"}, {"task", 9, "armour, vest"}, {"decl", 10, "decal"}, {"jbib", 11, "top"},
@@ -41,13 +43,13 @@ static PdPart *pd_parts(SkSrc *S, int ped, const PdOpt *q, int slot, int one, co
     for (int z = 0; z < PD_NSLOT; z++) {
         const int sl = PD_SLOT[z].v; PdPart *o = &P[*np]; o->g = *g; o->g.np = 0; o->g.p = calloc((size_t)g->np + 1, sizeof *o->g.p); o->g.m = malloc(((size_t)g->nm + 1) * sizeof *o->g.m); double *area = calloc((size_t)g->nm + 1, sizeof *area); if (!o->g.p || !o->g.m || !area) abort(); memcpy(o->g.m, g->m, (size_t)g->nm * sizeof *g->m); memset(&o->tx, 0, sizeof o->tx);
         for (int m = 0; m < g->nm; m++) {
-            FvGeo *e = NULL; uint32_t need = 0; for (int i = 0; i < g->np; i++) if (tri[i] && g->p[i].mat == m) for (uint32_t t = 0; t < g->p[i].ni / 3; t++) need += tri[i][t] == sl ? 3 : 0; if (!need) continue; need *= q->two ? 2 : 1;
+            FvGeo *e = NULL; uint32_t need = 0; for (int i = 0; i < g->np; i++) if (tri[i] && g->p[i].mat == m) for (uint32_t t = 0; t < g->p[i].ni / 3; t++) need += tri[i][t] == sl ? 3 : 0; if (!need) continue; 
             for (int i = 0; i < g->np; i++) {
                 const FvPrim *p = &g->p[i]; if (!tri[i] || p->mat != m) continue; int any = 0; for (uint32_t t = 0; t < p->ni / 3 && !any; t++) any = tri[i][t] == sl; if (!any) continue; o->g.p[o->g.np++] = *p; const size_t tn = ((size_t)p->nv + 1) * 4; uint32_t *to = malloc(tn); if (!to) abort();
-                for (int back = 0; back <= q->two; back++) { memset(to, 255, tn);
+                memset(to, 255, tn);
                     for (uint32_t t = 0; t < p->ni / 3; t++) { if (tri[i][t] != sl) continue; if (!e || e->nv + 3 > 65535) { e = fdl_new(&o->lod[0], m, 0, 65535, need); e->w = malloc(65536 * sizeof *e->w); if (!e->w) abort(); memset(to, 255, tn); }
                         const FvVx *a = p->v; const uint32_t *x = p->ix + 3 * t; float u[3], v[3], n[3]; for (int k = 0; k < 3; k++) { u[k] = a[x[1]].p[k] - a[x[0]].p[k]; v[k] = a[x[2]].p[k] - a[x[0]].p[k]; } f3_cross(u, v, n); area[m] += sqrtf(f3_dot(n, n));
-                        for (int c = 0; c < 3; c++) { const uint32_t j = x[back ? 2 - c : c]; if (to[j] == UINT32_MAX) { to[j] = e->nv; e->v[e->nv] = p->v[j]; if (back) for (int k = 0; k < 3; k++) e->v[e->nv].n[k] *= -1; memcpy(e->w[e->nv], w[i][j], 8); e->bone[e->nv++] = 0; } e->ix[e->ni++] = to[j]; } need -= 3; o->tris++; } }
+                        for (int c = 0; c < 3; c++) { const uint32_t j = x[c]; if (to[j] == UINT32_MAX) { to[j] = e->nv; e->v[e->nv] = p->v[j]; memcpy(e->w[e->nv], w[i][j], 8); e->bone[e->nv++] = 0; } e->ix[e->ni++] = to[j]; } need -= 3; o->tris++; }
                 free(to);
             }
         }
@@ -59,6 +61,27 @@ static PdPart *pd_parts(SkSrc *S, int ped, const PdOpt *q, int slot, int one, co
         snprintf(t, sizeof t, sl >= PD_PROP ? "%s_diff_000_a" : "%s_diff_000_a_uni", o->key); pd_rename(o, u->diff, offsetof(FvUse, diff), t); snprintf(t, sizeof t, "%s_normal_000", o->key); pd_rename(o, u->bump, offsetof(FvUse, bump), t); snprintf(t, sizeof t, "%s_spec_000", o->key); pd_rename(o, u->spec, offsetof(FvUse, spec), t); pd_cap(&o->tx);
     }
     for (int i = 0; i < g->np; i++) { free(tri[i]); free(w[i]); } free(tri); free(w); free(base); return P;
+}
+/* deixa as pecas juntas com no maximo `total` triangulos, contando o cabelo em faixas, que ja sai no peso certo. A cabeca se ve de perto e conta mais */
+static void pd_slim(PdPart *P, int np, long total, int two, int back, FvSay *s) {      /* back: o avesso que se ve de fora ganha triangulos, dentro do mesmo total */
+    FvLod *l[PD_NSLOT]; int nm[PD_NSLOT], far = 0; double k[PD_NSLOT]; long fix = 0, was = 0, now = 0, c[4] = {0}; for (int i = 0; i < np; i++) { PdPart *o = &P[i]; l[i] = o->lod; nm[i] = o->g.nm; k[i] = o->slot == 0 ? 1.5 : 1; was += o->tris; for (int g = 0; g < o->lod[0].n; g++) if (sl_cards(&o->lod[0].g[g])) fix += o->lod[0].g[g].ni / 3; }
+    const double err = sl_levels(l, nm, k, np, (long)fmax((double)(total - fix), .5 * (double)total) - (back ? total / 10 : 0)); const long in = back && was > 2000 ? sl_inside(l, np, total / 10) : 0; for (int i = 0; i < np; i++) { PdPart *o = &P[i]; const long n0 = o->tris; if (two) for (int L = 0; L < 4; L++) sl_two(&o->lod[L]); o->tris = sl_tris(&o->lod[0]); now += o->tris; far |= o->lod[1].n; if (o->tris < n0) fv_say(s, 0, "%s: %ld triangles became %ld", o->key, n0, o->tris); }
+    for (int i = 0; i < np; i++) for (int L = 0; L < 4; L++) c[L] += sl_tris(&P[i].lod[P[i].lod[L].n ? L : 0]); if (in) fv_say(s, 0, "inside: %ld triangles for the back of open plates and cloth that can be seen", in); if (far) fv_say(s, 0, "weight: %ld triangles in the model, %ld in the game, at most %.1f mm from the original, and copies for distance with %ld (from %.0f m), %ld (%.0f m) and %ld (%.0f m)", was, now, 1000 * err, c[1], SL_DIST[0], c[2], SL_DIST[1], c[3], SL_DIST[2]);
+}
+/* o cabelo de uma pessoa daqui e em curvas e fica num arquivo ao lado (.kgroom): o modulo do cabelo o refaz em triangulos, e ele entra preso na cabeca;
+ * o que passa do queixo segue tambem o pescoco e o peito */
+static void pd_hair(SkSrc *S, const char *glb, const char *out, FvSay *s) {
+    char g[4400], t[4400]; if (!fv_beside(glb, ".kgroom", g, sizeof g)) return; snprintf(t, sizeof t, "%s.hair%d.glb", out, (int)getpid()); const char *const a[] = {"studio", "draw", "--glb", glb, "--groom", g, "--triangles", t, NULL}; int rc = 1; char *o = sh_run(a, &rc);
+    if (rc || access(t, R_OK)) { const char *e = o ? strstr(o, "error") : NULL; fv_say(s, 1, "the hair is in curves (%s) and did not become triangles, so the person goes without it: %.160s", g, e ? e : "the module studio_gpu, which does it, is off or not in this katana"); free(o); remove(t); return; } free(o);
+    SkSrc H; FvSay q = {{0}, 0, 0}; const int ok = sk_load(t, &H, &q); remove(t); free(q.out.p); if (!ok) { fv_say(s, 1, "the hair in triangles does not open: the person goes without it"); sk_free(&H); return; }
+    int nd[3] = {-1, -1, -1}; static const char *const B[3] = {"SKEL_Head", "SKEL_Neck_1", "SKEL_Spine3"}; for (int i = 0; i < S->m.nn; i++) for (int k = 0; k < 3; k++) if (nd[k] < 0 && S->role[i] == fk_gta(B[k])) nd[k] = i; if (nd[0] < 0) { sk_free(&H); return; } const float hz = S->pose.p[fk_gta(B[0])][2], nz = nd[1] >= 0 ? S->pose.p[fk_gta(B[1])][2] : hz - .1f; long n = 0;
+    S->w = realloc(S->w, (size_t)(S->g.np + H.g.np + 1) * sizeof *S->w); if (!S->w) abort();
+    for (int i = 0; i < H.g.np; i++) {
+        FvPrim *p = &H.g.p[i]; SkW *w = H.w[i]; const int face = pd_class(H.g.m[p->mat].name) == 0; n += p->ni / 3; p->node = nd[0];
+        for (uint32_t v = 0; v < p->nv; v++) { const float z = p->v[v].p[2]; float k = face ? 0 : fminf(1, fmaxf(0, (hz + .01f - z) / fmaxf(.05f, hz - nz + .03f))); k = k * k * (3 - 2 * k); const float d = fminf(1, fmaxf(0, (nz - z) / .14f)); memset(&w[v], 0, sizeof w[v]); w[v].j[0] = nd[0]; w[v].w[0] = 1; if (nd[1] < 0 || nd[2] < 0) continue; const float c = .85f * d, b = (1 - c) * .75f * k; w[v].w[0] = 1 - b - c; w[v].j[1] = nd[1]; w[v].w[1] = b; w[v].j[2] = nd[2]; w[v].w[2] = c; }
+        S->w[S->g.np + i] = w; H.w[i] = NULL;
+    }
+    fs_join(&S->g, &H.g, 0); sk_free(&H); fv_say(s, 0, "hair: %ld triangles made from the curves of %s: an inner mass and strips with strands, eyebrows, lashes and beard with the head", n, strrchr(g, '/') ? strrchr(g, '/') + 1 : g);
 }
 /* ---- gravar ---- */
 static void pd_inside(FrOut *r, int x0, int sg, const FvTexs *t) {      /* texturas dentro do desenho: os materiais apontam para elas, nao so para o nome */
@@ -72,7 +95,7 @@ static size_t pd_ydd(const char *path, PdPart *p, char (*name)[32], int n, const
     for (int i = 0; i < n; i++) {
         PdPart *o = &p[q[i].i]; const int x0 = r.nx, w = fr_new(&r, 0xD0, 0); int *use = malloc(((size_t)o->g.nm + 1) * sizeof *use); if (!use) abort(); const int ns = fg_use(&o->g, o->lod, 4, o->u, use); float lo[3] = {1e9f, 1e9f, 1e9f}, hi[3] = {-1e9f, -1e9f, -1e9f}; fdl_box(&o->lod[0], lo, hi); char dn[48]; snprintf(dn, sizeof dn, "%s.#dd", name[q[i].i]);
         fr_u32(&r, hs, 4 * (size_t)i, q[i].h); fr_ptr(&r, ls, 8 * (size_t)i, w, 0); fr_head(&r, w, 1079456120); const int sg = fd_shaders(&r, w, &o->g, o->u, use, ns); if (in) pd_inside(&r, x0, sg, &o->tx); if (k && o->slot == 0) fd_skeleton(&r, w, k);
-        fd_base(&r, w, lo, hi); fr_u16(&r, w, 0x9A, (unsigned)fd_models(&r, w, o->lod, o->u, &o->g, o->slot >= PD_PROP ? 0 : bones, NULL)); fr_ptr(&r, w, 0xA8, fr_str(&r, dn), 0); free(use);
+        fd_base(&r, w, lo, hi); fr_u16(&r, w, 0x9A, (unsigned)fd_models(&r, w, o->lod, o->u, &o->g, o->slot >= PD_PROP ? 0 : bones, o->lod[1].n ? SL_DIST : NULL)); fr_ptr(&r, w, 0xA8, fr_str(&r, dn), 0); free(use);
     }
     free(q); const size_t z = fr_save(&r, 165, path, err, cap); fr_free(&r); return z;
 }
@@ -119,7 +142,7 @@ static void pd_read(FrIn *r, const char *what, int yft, int keep, FiGot *g, FvSa
         for (int k = 0; tl && k < nt; k++) { const uint8_t *x = fi_at(r, fi_u64(tl + 8 * k), 0x90); if (!x) continue; char q[64]; fi_name(r, fi_u64(x + 0x28), q, sizeof q); fi_at(r, fi_u64(x + 0x70), 16); for (int j = 0; j < g->nneed; j++) if (!strcmp(g->need[j], q)) { memcpy(g->need[j], g->need[--g->nneed], 64); break; } }
     }
     for (int j = 0; j < g->nneed; j++) if (!strcmp(g->need[j], "givemechecker")) { memcpy(g->need[j], g->need[--g->nneed], 64); break; }      /* textura do proprio jogo */
-    fv_say(s, 0, "%s read back: %d models, %ld triangles, %d geometries%s", what, n, g->tris[0], g->geos, g->skel ? ", with skeleton" : "");
+    char far[90] = ""; if (g->tris[1]) snprintf(far, sizeof far, " (far copies: %ld, %ld, %ld)", g->tris[1], g->tris[2], g->tris[3]); fv_say(s, 0, "%s read back: %d models, %ld triangles%s, %d geometries%s", what, n, g->tris[0], far, g->geos, g->skel ? ", with skeleton" : "");
 }
 static uint32_t pd_names(const char *path, uint32_t *o, int cap, int *n) {      /* os resumos dos desenhos do dicionario */
     FrIn r; char er[200]; *n = 0; if (!fi_open(path, &r, er, sizeof er)) return 0; const uint8_t *d = fi_at(&r, FR_SYS, 0x40); const int k = d ? (int)fi_u16(d + 0x28) : 0; const uint8_t *h = k ? fi_at(&r, fi_u64(d + 0x20), 4 * (size_t)k) : NULL; for (int i = 0; h && i < k && i < cap; i++) o[(*n)++] = sg_u32(h + 4 * i); fi_free(&r); return 1;
@@ -173,7 +196,7 @@ static size_t pd_ytd(FvTexs *tx, int face, const char *path, FvSay *s, char *er,
     double was = 0, size = 0; int cut = 0; for (int i = 0; i < tx->n; i++) was += (double)ft_size(tx->t[i].w, tx->t[i].h, tx->t[i].alpha) * 4 / 3; size = was;
     for (double most = 15.5 * (1 << 20);; most -= 1.5 * (1 << 20)) {
         while (size > most) {
-            int k = -1; double top = 0; for (int i = 0; i < tx->n; i++) { const FvTex *t = &tx->t[i]; if (t->w < 256 || t->h < 256) continue; const double v = (double)ft_size(t->w, t->h, t->alpha) * (t->linear ? 4.5 : 1) * (i < face ? .2 : 1); if (v > top) { top = v; k = i; } } if (k < 0) break;
+            int k = -1; double top = 0; for (int i = 0; i < tx->n; i++) { const FvTex *t = &tx->t[i]; if (t->w < 256 || t->h < 256) continue; const double v = (double)ft_size(t->w, t->h, t->alpha) * (t->linear ? 4.5 : t->cut ? .3 : 1) * (i < face ? .2 : 1); if (v > top) { top = v; k = i; } } if (k < 0) break;
             FvTex *t = &tx->t[k]; size -= (double)ft_size(t->w, t->h, t->alpha) * 4 / 3; fz_resize(t, t->w / 2, t->h / 2); size += (double)ft_size(t->w, t->h, t->alpha) * 4 / 3; cut++;
         }
         const size_t n = ft_dict(tx, path, er, cap); if (!n) return 0; if (fz_mem(path, 1) > FZ_FILE && most > 4.0 * (1 << 20)) continue;
@@ -181,12 +204,12 @@ static size_t pd_ytd(FvTexs *tx, int face, const char *path, FvSay *s, char *er,
     }
 }
 static int pd_ped(const char *glb, const char *out, const char *name, const PdOpt *q, FvSay *s) {
-    SkSrc S; if (!sk_load(glb, &S, s)) { sk_free(&S); return 0; } const int fem = q->sex && q->sex[0] == 'f'; int at[FK_N], np = 0, ok = 0; FvSkel k = {0}; PdPart *P = NULL; const int nj = sk_roles(&S); if (!S.skinned) fv_say(s, 2, "%s has no skin (JOINTS_0 and WEIGHTS_0): a person needs bones and weights", glb);
+    SkSrc S; if (!sk_load(glb, &S, s)) { sk_free(&S); return 0; } const int fem = q->sex && q->sex[0] == 'f'; int at[FK_N], np = 0, ok = 0; FvSkel k = {0}; PdPart *P = NULL; const int nj = sk_roles(&S); if (sk_cloth(&S)) fv_say(s, 1, "the cape and the skirt swing in the .glb, but not in the game: there they follow the body and the legs"); if (S.skinned) pd_hair(&S, glb, out, s); if (!S.skinned) fv_say(s, 2, "%s has no skin (JOINTS_0 and WEIGHTS_0): a person needs bones and weights", glb);
     if (!s->bad && sk_stand(&S, glb, s)) {
         fv_say(s, 0, "skeleton: %d joints tied to bones of the game, the others of its 98 placed by rule", nj); pd_height(&S, s);
-        fk_ped(&S.pose, &k, at); P = pd_parts(&S, 1, q, -1, -1, at, &np, s); PvSet v; memset(&v, 0, sizeof v); char nm[PD_NSLOT][32], f[80], er[200] = ""; FvTexs tx = {0}; long tris = 0; float lo[3] = {1e9f, 1e9f, 1e9f}, hi[3] = {-1e9f, -1e9f, -1e9f}; int head = 0, face = 0;
+        fk_ped(&S.pose, &k, at); P = pd_parts(&S, 1, q, -1, -1, at, &np, s); pd_slim(P, np, PD_BUDGET, 0, 1, s); PvSet v; memset(&v, 0, sizeof v); char nm[PD_NSLOT][32], f[80], er[200] = ""; FvTexs tx = {0}; long tris = 0; float lo[3] = {1e9f, 1e9f, 1e9f}, hi[3] = {-1e9f, -1e9f, -1e9f}; int head = 0, face = 0;
         for (int i = 0; i < np; i++) { snprintf(nm[i], 32, "%s_000_u", P[i].key); head |= P[i].slot == 0; v.c[P[i].slot].n = 1; v.c[P[i].slot].d[0].mask = 1; v.c[P[i].slot].d[0].tex = 1; tris += P[i].tris; fdl_box(&P[i].lod[0], lo, hi); for (int t = 0; t < P[i].tx.n; t++) { if (ft_find(&tx, P[i].tx.t[t].name) >= 0) { free(P[i].tx.t[t].px); continue; } if (tx.n == tx.cap) { tx.cap = tx.cap * 2 + 16; tx.t = realloc(tx.t, (size_t)tx.cap * sizeof *tx.t); if (!tx.t) abort(); } tx.t[tx.n++] = P[i].tx.t[t]; } P[i].tx.n = 0; if (!P[i].slot) face = tx.n; fv_say(s, 0, "%s: %ld triangles, %d geometries, main material %s", nm[i], P[i].tris, P[i].lod[0].n, P[i].g.m[P[i].main].name); }
-        if (!head) fv_say(s, 2, "nothing of the model is the head: the game needs it"); if (tris > 100000) fv_say(s, 1, "%ld triangles is heavy for a person on a server (advice: up to 60000)", tris);
+        if (!head) fv_say(s, 2, "nothing of the model is the head: the game needs it"); if (tris > 70000) fv_say(s, 1, "%ld triangles is heavy for a person on a server (advice: up to 70000)", tris);
         if (!s->bad) {
             StB b = {0}; ok = 1; snprintf(f, sizeof f, "stream/%s.ydd", name); if (!pd_ydd(stu_path(out, f), P, nm, np, &k, k.n, 0, er, sizeof er)) { fv_say(s, 2, "%s: %s", f, er); ok = 0; } snprintf(f, sizeof f, "stream/%s.yft", name); if (!pd_yft(stu_path(out, f), name, &k, lo, hi, er, sizeof er)) { fv_say(s, 2, "%s: %s", f, er); ok = 0; } snprintf(f, sizeof f, "stream/%s.ytd", name); if (!pd_ytd(&tx, face, stu_path(out, f), s, er, sizeof er)) { fv_say(s, 2, "%s: %s", f, er); ok = 0; }
             v.dlc = 0; snprintf(f, sizeof f, "stream/%s.ymt", name); if (!pv_save(&v, stu_path(out, f), er, sizeof er)) { fv_say(s, 2, "%s: %s", f, er); ok = 0; } pd_meta(&b, name, fem); fv_put(out, "peds.meta", &b, s); pd_client(&b, name); fv_put(out, "client.lua", &b, s);
@@ -202,8 +225,8 @@ static int pd_wear1(const char *glb, const char *out, const char *name, int fem,
     if (rigid) {      /* sem pele: objeto com a origem no osso da cabeca, ou peca dura no lugar dela no corpo, presa num osso so */
         if (slot < PD_PROP && one < 0) fv_say(s, 2, "%s has no skin: say which bone holds it (--bone SKEL_Spine3), with the piece where it is worn on a person standing at the origin; or make it a prop (--slot p_head)", glb); else if (slot >= PD_PROP + 6) fv_say(s, 2, "a wrist piece needs the arm it is worn on: a model with skin and bones");
         S.pose = body; const float up = slot >= PD_PROP ? 0 : 1; const float *h = body.p[fk_gta("SKEL_Head")]; for (int i = 0; i < S.g.np; i++) for (uint32_t v = 0; v < S.g.p[i].nv; v++) { FvVx *x = &S.g.p[i].v[v]; for (int k = 0; k < 2; k++) { x->p[k] *= -1; x->n[k] *= -1; x->t[k] *= -1; } x->p[2] -= up; if (slot >= PD_PROP) for (int k = 0; k < 3; k++) x->p[k] += h[k]; }
-    } else { sk_roles(&S); if (sk_stand(&S, glb, s)) { if (S.native) fv_say(s, 0, "the model already uses the bones of the game: its shape is not changed"); else if (slot < PD_PROP) sk_fit(&S, &body, s); } }
-    if (s->bad == ns) P = pd_parts(&S, 0, q, slot, one, NULL, &np, s); if (s->bad == ns && !np) fv_say(s, 2, "no clothing in the model: name what to take with --only (materials or meshes) and --slot");
+    } else { sk_roles(&S); if (sk_cloth(&S)) fv_say(s, 1, "the cape and the skirt swing in the .glb, but not in the game: there they follow the body and the legs"); if (sk_stand(&S, glb, s)) { if (S.native) fv_say(s, 0, "the model already uses the bones of the game: its shape is not changed"); else if (slot < PD_PROP) sk_fit(&S, &body, s); } }
+    if (s->bad == ns) P = pd_parts(&S, 0, q, slot, one, NULL, &np, s); if (s->bad == ns) for (int i = 0; i < np; i++) pd_slim(P + i, 1, q->two ? PD_WEAR / 2 : PD_WEAR, q->two, !q->two, s); if (s->bad == ns && !np) fv_say(s, 2, "no clothing in the model: name what to take with --only (materials or meshes) and --slot");
     if (s->bad == ns) {
         const char *ped = fem ? "mp_f_freemode_01" : "mp_m_freemode_01"; char dlc[60], f[300], er[200] = "", side[4300], tail[60]; snprintf(dlc, sizeof dlc, "mp_%c_%s", fem ? 'f' : 'm', name); PvSet v; memset(&v, 0, sizeof v); v.dlc = fr_hash(dlc); ok = 1; sb_f(lua, "    [GetHashKey('%s')] = { '%s', {", ped, dlc);
         for (int i = 0; i < np; i++) {
@@ -213,7 +236,7 @@ static int pd_wear1(const char *glb, const char *out, const char *name, int fem,
                 char L = (char)('a' + nt); if (nt) { snprintf(tail, sizeof tail, "_%s_%c.png", o->key, L); int has = fv_beside(glb, tail, side, sizeof side); if (!has && np == 1) { snprintf(tail, sizeof tail, "_%c.png", L); has = fv_beside(glb, tail, side, sizeof side); } if (!has) break; ft_free(&one1); snprintf(tn, sizeof tn, prop ? "%s_diff_000_%c" : "%s_diff_000_%c_uni", o->key, L); size_t z; char *im = stu_slurp(side, &z); if (!im || !ft_image(&one1, tn, (const uint8_t *)im, z, 0, er, sizeof er)) { fv_say(s, 2, "%s: %s", side, er); free(im); break; } free(im); pd_cap(&one1); }
                 snprintf(f, sizeof f, "stream/%s^%s.ytd", stem, tn); if (!ft_dict(&one1, stu_path(out, f), er, sizeof er)) { fv_say(s, 2, "%s: %s", f, er); ok = 0; }
             }
-            ft_free(&one1); snprintf(f, sizeof f, "stream/%s^%s.ydd", stem, nm[0]); if (!pd_ydd(stu_path(out, f), o, nm, 1, NULL, FK_N, 1, er, sizeof er)) { fv_say(s, 2, "%s: %s", f, er); ok = 0; } if (o->tris > 40000) fv_say(s, 1, "%s: %ld triangles is heavy for one piece of clothing (advice: up to 20000)", nm[0], o->tris);
+            ft_free(&one1); snprintf(f, sizeof f, "stream/%s^%s.ydd", stem, nm[0]); if (!pd_ydd(stu_path(out, f), o, nm, 1, NULL, FK_N, 1, er, sizeof er)) { fv_say(s, 2, "%s: %s", f, er); ok = 0; } if (o->tris > 20000) fv_say(s, 1, "%s: %ld triangles is heavy for one piece of clothing (advice: up to 20000)", nm[0], o->tris);
             if (prop) { v.p[v.np].anchor = o->slot - PD_PROP; v.p[v.np].flags = o->u[o->main].s->bucket == 1 ? 1 : o->u[o->main].s->bucket == 3 ? 4 : 0; v.p[v.np++].tex = nt; } else { v.c[o->slot].n = 1; v.c[o->slot].d[0].mask = 1; v.c[o->slot].d[0].tex = nt; } sb_f(lua, " { %d, %s },", prop ? o->slot - PD_PROP : o->slot, prop ? "true" : "false"); fv_say(s, 0, "%s: %ld triangles, %d colors, main material %s", nm[0], o->tris, nt, o->g.m[o->main].name);
         }
         sb_s(lua, " } },\n"); snprintf(f, sizeof f, "stream/%s_%s.ymt", ped, dlc); if (!pv_save(&v, stu_path(out, f), er, sizeof er)) { fv_say(s, 2, "%s: %s", f, er); ok = 0; }
