@@ -62,7 +62,7 @@ In the address: `?play=bot` lets the automatic player play on the screen, `?choi
 
 After another `build`, run the import again; only changed files are imported.
 
-Simpler than the other two targets: weather is only light and fog (no rain drops), clips change without blending, there is no correction of feet and aim on the skeleton, and there is no sound, map or save.
+Simpler than the other two targets: weather is only light and fog (no rain drops), clips change without blending, there is no correction of feet and aim on the skeleton, there is no sound and no map, and Continue starts the mission again.
 
 ## Checked, and not checked
 
