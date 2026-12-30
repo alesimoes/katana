@@ -44,6 +44,9 @@ To move only one person: `katana studio life data <live.glb> <folder> <id>` writ
 
 Keys and pad are the same in all ([motion.md](motion.md)). A rule changed in one language must be changed in the three; the same fight checks (`tools/movetest/fight.gd`, `fight.mjs`, `fight.cpp`) hold them together.
 
+Cape, long skirt and long hair swing in real time in the three, with weight, wind of the weather and collision with the body; `sway.gd`, `sway.js` and `KSway.h` are the same rule, held together by `tools/movetest/sway.*` ([motion.md](motion.md)).
+In Unreal, `UKatanaBody` changes the bones after the animation of the frame. The cloth of the engine itself needs assets painted in its editor, which an import script cannot make.
+
 ### Web
 
 Nothing is installed and nothing comes from the internet: no library, no CDN. `js/game.js`, `people.js`, `life.js`, `shot.js`, `car.js`, `ground.js` and `story.js` are the rules and do not touch the page, so node runs them. `gltf.js`, `gl.js`, `actor.js`, `view.js`, `hud.js` and `input.js` are the screen: skeletons on the video card, blending of clips, feet and aim corrected on the skeleton, sun with shadows, sky, fog, rain.
