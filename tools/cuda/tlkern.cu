@@ -22,7 +22,7 @@ DEV u32 smaddr(const void *p) { u64 a; asm("cvta.to.shared.u64 %0,%1;" : "=l"(a)
 DEV float ex2(float x) { float r; asm("ex2.approx.f32 %0,%1;" : "=f"(r) : "f"(x)); return r; }
 DEV float rsq(float x) { float r; asm("rsqrt.approx.f32 %0,%1;" : "=f"(r) : "f"(x)); return r; }
 DEV float fmx(float a, float b) { return a > b ? a : b; }
-DEV float shx(float v, int o) { float r; asm volatile("shfl.sync.xor.b32 %0,%1,%2,31,-1;" : "=f"(r) : "f"(v), "r"(o)); return r; }   /* troca com a faixa (lane ^ o); shfl.xor sem sync nao existe em sm_70+ */
+DEV float shx(float v, int o) { float r; asm volatile("shfl.sync.bfly.b32 %0,%1,%2,31,-1;" : "=f"(r) : "f"(v), "r"(o)); return r; }      // troca com a faixa (lane ^ o)
 DEV void mma16816(float *c, u32 a0, u32 a1, u32 a2, u32 a3, u32 b0, u32 b1) {
     asm volatile("mma.sync.aligned.m16n8k16.row.col.f32.f16.f16.f32 {%0,%1,%2,%3},{%4,%5,%6,%7},{%8,%9},{%0,%1,%2,%3};"
                  : "+f"(c[0]), "+f"(c[1]), "+f"(c[2]), "+f"(c[3]) : "r"(a0), "r"(a1), "r"(a2), "r"(a3), "r"(b0), "r"(b1));

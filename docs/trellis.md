@@ -189,7 +189,8 @@ product for the ends of the network, and an attention kernel of N queries agains
 own queries. Those kernels are compiled to PTX by clang (`tools/cuda/gen.sh tlkern`, any LLVM with the nvptx64 target; no SDK, no
 NVRTC); the PTX is in the repository, so building katana needs neither. Activations: 28 KB per token in VRAM for the 1536-wide flow
 (residual F32, Q K V in two F16 halves). The CPU is the fallback: no NVIDIA card, `KATANA_TRELLIS_GPU=0`, or a failed call.
-`KATANA_CUDA_PREC=fast` uses plain F16 products. `katana trellis gpucheck` compares card and CPU: `gpucheck <tokens> <condition tokens>`
+`KATANA_CUDA_PREC=fast` uses plain F16 products: about twice as fast, but
+the flow then differs from the CPU by 1e-2, so it is not the default. `katana trellis gpucheck` compares card and CPU: `gpucheck <tokens> <condition tokens>`
 for the flow, `gpucheck image <photo> [512|1024]` for the encoder.
 
 ## What ran with the real weights (2026-12-28, RTX 3050 4 GB, 4 threads; not a benchmark)
@@ -204,7 +205,19 @@ for the flow, `gpucheck image <photo> [512|1024]` for the encoder.
 
 | `katana trellis generate <photo> <prefix> --mode 512 --structure sphere` (invented structure: a sphere shell of 2728 voxels) | all stages after the structure ran: shape flow 21 calls in 234 s, shape decoder 75 s (CPU), 1.29 M voxels at 512, mesh of 1.29 M vertices and 2.84 M triangles, material flow 12 calls in 146 s, material decoder 84 s (CPU), GLB of 65 MB; 572 s in all |
 
-About that last run: it is a smoke test, not an object. The mesh is a shell around the invented sphere (radius 0.31 to 0.35), edges
+**Whole networks on the card (2026-12-30, same machine, other jobs running at the same time, so the CPU times are high):**
+
+| what | before | now | largest difference card / CPU, over the largest value |
+| --- | --- | --- | --- |
+| image encoder at 512 (1029 tokens) | 12.9 s (CPU; 7.7 s on a quiet machine) | 0.26 s, 0.6 s with the upload of the weights | 1.9e-6 |
+| image encoder at 1024 (4101 tokens) | 378 s (CPU) | 1.34 s | 1.7e-5 |
+| flow, 512 tokens, 320 of condition | 12.4 s (CPU) | 0.38 s | 9.3e-5 |
+| flow, 4096 tokens, 1029 of condition | 14 to 28 s (products on the card, the rest on the CPU; 11 to 12 s on a quiet machine) | 3.1 to 4.5 s | not run on the CPU at this size |
+| `structure`, 3 steps (6 network calls), photo to occupancy | 162 s | 32 s | against the previous version: same occupied voxels |
+| `generate --mode 512 --structure sphere`, 12 steps | 572 s (shape flow 234 s, material flow 146 s) | 296 s (57 s and 29 s; 208 s are the two sparse decoders, on the CPU) | mesh with the same size as before (1.29 M vertices, 2.84 M triangles) |
+| flow at the limit of the 1024 mode, 49152 tokens, 4101 of condition, random input | not run | 189 s per call, it fits in 4 GB | not compared |
+
+About the run of 2026-12-28 with the sphere: it is a smoke test, not an object. The mesh is a shell around the invented sphere (radius 0.31 to 0.35), edges
 about one voxel long, 86% of the edges with exactly two faces (5% open, 9% with more than two); the material is inside [0, 1.06] and
 its mean color is a bronze close to the object of the photo. That says the stages connect and give finite, plausible numbers; it
 does not say they are right. Nobody looked at a rendering of it.
@@ -223,11 +236,13 @@ is linear). One object, one seed, judged by eye: it says the chain is not grossl
 
 1. More objects and the 1024 cascade (the default mode), which has not run.
 2. A reference tensor of the real model (one run of the public pipeline anywhere), to compare stage by stage.
-3. Speed and memory of the sparse stages. Attention grows with the square of the tokens: the 1024 stage allows up to 49152 and
-   its activations for the attention kernel alone take about 2.7 GB in the current layout. The residual stream should stay on
-   the card (as in FLUX) instead of travelling at each product, the cross attention keys and values can be computed once per
-   stage, and the sparse decoders (F16 weights, tens of trillions of operations at 1024) run on the CPU only.
-4. The image encoder at 1024 on the CPU uses the simple attention (heads of 64 do not fit the card kernel).
+3. Speed: at the 49152-token limit the attention, which grows with the square of the tokens, is nearly all of the 189 s per call. The
+   sparse decoders are separate work.
+4. Cards without CUDA (Vulkan): nothing here runs on them, they use the CPU. What exists: the cooperative-matrix product already reads
+   BF16 (`mm.comp`, `WT=6`) with the input in two halves (`XS`), and FLUX has layer norm and an attention for heads of 128 with N = M.
+   Missing: an F16 weight variant of the product (encoder); an attention with N queries against M keys, heads of 64 and 128, separate
+   Q K V and enough precision; shaders for the bias, for rms + RoPE in both pairings, for the two GELUs and for the narrow F32 product;
+   and the host side: BF16/F16 weights in VRAM with a budget and streaming, and the forward of the two networks.
 5. Thin open objects (filigree) lose their shape in the finish.
 7. Background removal for photos without transparency and without a plain background, if the owner wants it.
 

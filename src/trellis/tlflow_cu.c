@@ -10,7 +10,7 @@
  *
  * tlc_flow e tlc_dino devolvem 1 se fizeram a conta; 0 = sem placa NVIDIA, forma que os kernels nao cobrem (os modelos minusculos do
  * selftest) ou falta de VRAM: quem chamou faz tudo na CPU, a reserva. KATANA_TRELLIS_GPU=0 desliga; KATANA_CUDA_PREC=fast usa o F16
- * simples (metade dos produtos, erro ~10x maior).
+ * simples (metade do tempo ou menos, erro ~100x maior: 1e-2 na rede de fluxo, fora da tolerancia).
  *
  * Estado: ver docs/trellis.md (o que foi comparado com a CPU e em que tamanho). */
 
