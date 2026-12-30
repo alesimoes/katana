@@ -107,7 +107,8 @@ int main(int argc, char **argv)
     QCommandLineOption oStudio("selftest-studio", "Teste das previas do estudio e do visualizador 3D, com motor de mentira e os arquivos desta pasta (precisa de OpenGL: Xvfb serve).", "pasta");
     QCommandLineOption oEngine("selftest-engine", "katana de verdade para o teste de exportar para FiveM.", "caminho");
     QCommandLineOption oOpen("selftest-open", "Abre a janela com o motor de verdade, espera ele responder, grava a captura e sai (0 = tudo certo).", "arquivo.png");
-    cli.addOptions({oOpen, oKatana, oModels, oSelf, oStandin, oCap, oModel, oStudio, oEngine});
+    QCommandLineOption oView("view", "Abre um arquivo .glb no visualizador 3D (o arquivo solto na janela tambem abre).", "arquivo.glb");
+    cli.addOptions({oView, oOpen, oKatana, oModels, oSelf, oStandin, oCap, oModel, oStudio, oEngine});
     cli.process(app);
 
     const QString exe = QCoreApplication::applicationDirPath();
@@ -159,6 +160,11 @@ int main(int argc, char **argv)
         return 2;
     auto *win = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
     QObject::connect(&app, &QCoreApplication::aboutToQuit, &backend, &Backend::shutdown);
+    // --view ARQUIVO, ou o .glb como unico argumento (abrir com)
+    QString view = cli.value(oView);
+    if (view.isEmpty() && !cli.positionalArguments().isEmpty()) view = cli.positionalArguments().first();
+    if (QFileInfo(view).isFile() && view.endsWith(".glb", Qt::CaseInsensitive))
+        win->setProperty("openFile", QFileInfo(view).absoluteFilePath());
 
     fprintf(stderr, "katana-desktop | katana: %s | models: %s | dados: %s\n", qPrintable(katana), qPrintable(modelsDir),
             qPrintable(home));

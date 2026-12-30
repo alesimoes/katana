@@ -41,6 +41,8 @@ ApplicationWindow {
         else { sideOpen = !sideOpen; backend.setUiFlag("lateralRecolhida", !sideOpen); }
     }
     onNarrowChanged: drawerOpen = false
+    property string openFile: ""      // .glb pedido na linha de comando ou solto na janela
+    onOpenFileChanged: if (openFile.length > 0) { viewer.models = [{ label: openFile.split(/[\\/]/).pop(), path: openFile }]; viewer.path = openFile; }
     Shortcut { sequence: "Escape"; onActivated: { if (win.drawerOpen) win.drawerOpen = false; else if (viewer.active) viewer.path = ""; else if (backend.answering) backend.stop(); } }
 
     Connections {
@@ -618,6 +620,17 @@ ApplicationWindow {
                 z: 7
                 active: path.length > 0
                 sourceComponent: Viewer3D { path: viewer.path; models: viewer.models; onPicked: (p) => viewer.path = p; onClosed: viewer.path = "" }
+            }
+
+            DropArea {      // um .glb solto na janela abre no visualizador
+                anchors.fill: parent
+                onDropped: (drop) => {
+                    if (!drop.hasUrls) return;
+                    const u = drop.urls[0].toString();
+                    if (!u.toLowerCase().endsWith(".glb")) return;
+                    win.openFile = "";
+                    win.openFile = decodeURIComponent(u.replace(/^file:\/\/(\/(?=[A-Za-z]:))?/, ""));
+                }
             }
 
             // modelos: abre sozinho quando a maquina ainda nao tem nenhum modelo utilizavel
