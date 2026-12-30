@@ -40,7 +40,10 @@ async function begin() {
 		const dt = Math.min((now - last) / 1000, 0.1); last = now; input.poll(dt);
 		const c = g.player.cam; c.yaw -= input.turn[0]; c.pitch = clamp(c.pitch - input.turn[1], -1.2, 0.5); input.turn = [0, 0];
 		for (rest += dt; rest >= STEP; rest -= STEP) { if (bot) { bot.step(STEP); c.yaw = lerpTo(c.yaw, g.player.yaw); } g.step(STEP); }
-		view.frame(dt); view.gl.pace(now - (loop.was || now)); loop.was = now;
+		if (view.gl.soft) {      // um lugar inteiro leva segundos por quadro no processador: desenha e deixa a pagina responder tres vezes esse tempo
+			if (now >= (loop.next || 0)) { const t = performance.now(); view.frame(dt); view.gl.wait(); loop.next = performance.now() + 3 * (performance.now() - t); }
+		} else { view.frame(dt); view.gl.pace(now - (loop.was || now)); }
+		loop.was = now;
 		window.__katana_ready = true; requestAnimationFrame(loop);
 	};
 	requestAnimationFrame(loop);
