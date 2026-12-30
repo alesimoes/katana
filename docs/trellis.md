@@ -192,13 +192,27 @@ NVRTC); the PTX is in the repository, so building katana needs neither. Activati
 `KATANA_CUDA_PREC=fast` uses plain F16 products: about twice as fast, but
 the flow then differs from the CPU by 1e-2, so it is not the default. `katana trellis gpucheck` compares card and CPU: `gpucheck <tokens> <condition tokens>`
 for the flow, `gpucheck image <photo> [512|1024]` for the encoder.
+On cards without CUDA (`tlflow_vk.c`, Vulkan, 2026-12-30): the same two networks whole on the card over the `kvk` layer, with the same
+design: the residual stream is created on the card and only the input, the step vectors and the output travel. CUDA is still tried
+first; this path enters when there is no CUDA (or with `KATANA_BACKEND=vulkan`, which turns CUDA off), and the CPU is the reserve of
+both. Products: the cooperative-matrix kernel of the engine (`vk/shaders/mm.comp`) in variants of its own (`tlfv_mm*`): F32 activation
+in two fp16 halves, the 16-bit weight exact in one, BF16 (`WT=6`, flow) and a new raw F16 type (`WT=7`, encoder); on a card without
+cooperative matrices the blocked-register variants of the same kernel are used (`KATANA_VK_FORCE_TILED=1` forces them). Weights go up
+as they are in the GGUF, only interleaved by 32 rows, and stay resident while they fit in 92% of the VRAM budget the driver reports
+(`KATANA_TRELLIS_VRAM_MB` caps it); the rest is sent at each use into two streaming slots. The rest of the block is in
+`vk/shaders/tlfv_*.comp`: layer norm written already transposed for the product, bias + rms + RoPE per head in both pairings, bias +
+GELU in both forms (erf by Abramowitz-Stegun 7.1.26), the gated sum into the residual, the narrow F32 product of the two ends and an
+attention of N queries against M keys for heads of 64 or 128 that writes over its own queries (online softmax, 24.8 KB of shared
+memory, so it fits the 32 KB minimum of the specification). All activations are F32: 24.6 KB per token for the 1536-wide flow. A
+BF16 weight of 65536 or more does not fit the fp16 tile and sends the call to the CPU (none in these files). What is not done: the
+attention is a plain F32 tile kernel (0.9 TFLOP/s against 3.2 of the products on the RTX 3050), so it is what makes this path 1.3 to
+3.3 times slower than CUDA; and the path was only run on this NVIDIA card, never on a card of another maker.
 On the card (`tlflow_cu.c`, CUDA only): the weight products and the attention of the flow transformer go through the kernels FLUX
 already has (`gemm_bf16`, `attn`/`attnx` of `render/fxdit_cu.c`), with no new kernel: there is no CUDA compiler on this machine,
 so a new kernel could not be built. The attention kernel was written for heads of 128 in rows of 3072; the flow also has heads of
 128, so its 12 heads are laid in the first 1536 columns. The kernel only knows n queries against n keys, so the cross attention
 runs in groups of m queries against the m image tokens. Norms, rms, RoPE, GELU and sums stay on the CPU, and the activations go
-to the card and back at each product (95 of the 165 s spent on the card in the structure stage were this transfer). Vulkan: nothing;
-its product kernels only read Q4_K / Q5_K weights.
+to the card and back at each product (95 of the 165 s spent on the card in the structure stage were this transfer).
 
 Decoders on the card (`tlshape_cu.c`, CUDA only; 2026-12-30): the 3x3x3 convolutions of the three decoders (structure, shape,
 material) and the MLP of the ConvNeXt blocks. One new kernel, `tl_gather`, written by hand in PTX (30 lines, no tensor cores):
@@ -239,6 +253,24 @@ on the card and on the CPU with the latents `generate --resume` keeps and prints
 | `generate --mode 512 --structure sphere`, 12 steps | 572 s (shape flow 234 s, material flow 146 s) | 296 s (57 s and 29 s; 208 s are the two sparse decoders, on the CPU) | mesh with the same size as before (1.29 M vertices, 2.84 M triangles) |
 | flow at the limit of the 1024 mode, 49152 tokens, 4101 of condition, random input | not run | 189 s per call, it fits in 4 GB | not compared |
 
+**The same networks through Vulkan with CUDA turned off (`KATANA_BACKEND=vulkan`, 2026-12-30, same machine and card, CPU at 88 to 95 C with other jobs running; one run each):**
+
+| what | Vulkan | CUDA, same session | CPU, same session | largest difference Vulkan / CPU over the largest value (CUDA / CPU) |
+| --- | --- | --- | --- | --- |
+| image encoder at 512 (1029 tokens), `gpucheck image` | 0.32 s (0.66 s with the upload of the weights) | 0.18 s | 4.9 to 5.2 s | 1.9e-5 (2.4e-6) |
+| image encoder at 1024 (4101 tokens) | 3.0 s | 0.94 s | 139 to 142 s | 1.9e-5 (2.8e-5) |
+| flow, 512 tokens, 320 of condition, `gpucheck 512 320` | 0.36 to 0.38 s (1.2 to 3.0 s the first call, with the weights) | 0.27 s | 5.0 s | 3.2e-4, norm 1.1e-4 (9.3e-5, norm 3.0e-5) |
+| flow, 4096 tokens, 1029 of condition, card only | 6.4 s | 2.8 s | not run | same mean, deviation, min and max of the output to 4 digits |
+| the same with `KATANA_TRELLIS_VRAM_MB=1500`, 512 tokens | 0.60 s, 1.2 GB of weights resident and 1.2 GB streamed per call | - | - | same output statistics |
+| the same without cooperative matrices (`KATANA_VK_FORCE_TILED=1`), 512 tokens | 1.35 s | - | - | same output statistics |
+| `structure`, 3 steps (6 network calls of 4096 tokens), photo of a chair to occupancy | 42 s (6.4 s per call; the decoder on the CPU, 2.4 s) | 19 s (2.9 s per call) | not run | 2721 occupied voxels at 64^3 against 2722 with CUDA (814 / 815 at 32^3) |
+
+Of the 6.4 s of a 4096-token call, 63% is the attention (profile with `KATANA_TRELLIS_PROF=1`: products of q k v 0.5 s, self attention
+3.4 s, output and cross products 0.6 s, cross attention 0.9 s, MLP 1.4 s per call). The flow differs from the CPU three times more
+than the CUDA path does; which part does it was not found (the tolerance of `gpucheck` is 2e-3). The 1024 encoder and the forced
+variants ran before the weight half of the product was dropped, which made the 512-token flow go from 0.49 to 0.36 s. Not run: the
+shape and material stages, `generate` whole, the 49152-token limit and any card that is not this one.
+
 About the run of 2026-12-28 with the sphere: it is a smoke test, not an object. The mesh is a shell around the invented sphere (radius 0.31 to 0.35), edges
 | `katana trellis deccheck <prefix>` (2026-12-30; the three decoders with the kept latents of a chair, 1568 voxels at 32^3 -> 628 thousand at 512, card against CPU in the same process, three runs; the CPU was at 93 to 96 C and other jobs were compiling, so the CPU times are not clean) | shape decoder 3.0 s on the card (4.0 and 4.4 s in the runs with the VRAM capped), 15.8 to 34.5 s on the CPU; material decoder 2.9 s, against 15.9 to 33.2 s; structure decoder 2.2 to 3.1 s (with the one-time kernel compile), against 2.3 to 6.0 s. Of the 3.0 s, 2.2 s are the 40 convolutions on the card (0.6 s of it moving activations, 2.8 TFLOP/s), the rest is the CPU part. Shape, same children: largest difference 0.082 of a largest value of 104 (7.9e-4), rms error 3.0e-4 of the rms value. Material, same children: largest difference 1.0e-3 of 1.0, rms 7.4e-5. Structure logits: 0.096 of 202 (4.8e-4); 1 of 6953 occupied voxels changes side. Left alone, the card gave 628180 fine voxels and the CPU 628206: a child logit near zero changes sign in 26 of 628 thousand. With `KATANA_TRELLIS_VRAM_MB=700` everything ran in smaller blocks with the same numbers; with 300, one convolution did not fit and went to the CPU, one had its neighbors gathered on the CPU, and the differences stayed the same size |
 
@@ -263,11 +295,9 @@ is linear). One object, one seed, judged by eye: it says the chain is not grossl
 2. A reference tensor of the real model (one run of the public pipeline anywhere), to compare stage by stage.
 3. Speed: at the 49152-token limit the attention, which grows with the square of the tokens, is nearly all of the 189 s per call. The
    sparse decoders are separate work.
-4. Cards without CUDA (Vulkan): nothing here runs on them, they use the CPU. What exists: the cooperative-matrix product already reads
-   BF16 (`mm.comp`, `WT=6`) with the input in two halves (`XS`), and FLUX has layer norm and an attention for heads of 128 with N = M.
-   Missing: an F16 weight variant of the product (encoder); an attention with N queries against M keys, heads of 64 and 128, separate
-   Q K V and enough precision; shaders for the bias, for rms + RoPE in both pairings, for the two GELUs and for the narrow F32 product;
-   and the host side: BF16/F16 weights in VRAM with a budget and streaming, and the forward of the two networks.
+4. Cards without CUDA (Vulkan): the image encoder and the flow run on them (`tlflow_vk.c`, above). Missing there: an attention
+   kernel on the cooperative matrices (the plain one is 63% of a 4096-token call and nearly all of a 49152-token one), a run on a card
+   of another maker, and the shape and material stages measured.
 3. Speed and memory of the sparse stages. Attention grows with the square of the tokens: the 1024 stage allows up to 49152 and
    its activations for the attention kernel alone take about 2.7 GB in the current layout. The residual stream should stay on
    the card (as in FLUX) instead of travelling at each product, the cross attention keys and values can be computed once per

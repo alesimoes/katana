@@ -2,8 +2,8 @@
  * O mesmo desenho de tlflow_cu.c para placas sem CUDA (camada kvk): as duas redes inteiras na placa, o fluxo residual nasce la,
  * atravessa os blocos e so a saida volta ao hospedeiro. A CUDA continua na frente quando existe (tlc_flow/tlc_dino sao chamados antes);
  * a CPU e a reserva das duas.
- *   - produtos: o kernel de matriz cooperativa do motor (vk/shaders/mm.comp) nas variantes precisas (xs: ativacao F32 em duas partes
- *     fp16, peso exato), WT=6 para BF16 (fluxo) e WT=7 para F16 (codificador); sem matriz cooperativa, as variantes _tiled. Os pesos sobem
+ *   - produtos: o kernel de matriz cooperativa do motor (vk/shaders/mm.comp) em variantes proprias (ativacao F32 em duas partes fp16,
+ *     peso de 16 bits exato numa so), WT=6 para BF16 (fluxo) e WT=7 para F16 (codificador); sem matriz cooperativa, o ladrilho por registro. Os pesos sobem
  *     como estao no GGUF, so entrelacados de 32 em 32 linhas (o layout do mm.comp), e ficam residentes na VRAM enquanto couberem no
  *     orcamento; os que nao cabem sobem a cada uso para duas vagas de passagem;
  *   - o resto do bloco: vk/shaders/tlfv_*.comp: norma (ja transposta para o produto), vies + rms + RoPE das cabecas nos dois
@@ -25,10 +25,14 @@
 #include "vk/shaders/tlfv_mat.h"
 #include "vk/shaders/tlfv_att64.h"
 #include "vk/shaders/tlfv_att128.h"
-#include "vk/shaders/mm_t7_64x64_xs.h"
-#include "vk/shaders/mm_t7_64x32w4_xs.h"
-#include "vk/shaders/mm_t7_64x64_xs_tiled.h"
-#include "vk/shaders/mm_t7_64x32w4_xs_tiled.h"
+#include "vk/shaders/tlfv_mm6_64.h"
+#include "vk/shaders/tlfv_mm6_32.h"
+#include "vk/shaders/tlfv_mm6_64t.h"
+#include "vk/shaders/tlfv_mm6_32t.h"
+#include "vk/shaders/tlfv_mm7_64.h"
+#include "vk/shaders/tlfv_mm7_32.h"
+#include "vk/shaders/tlfv_mm7_64t.h"
+#include "vk/shaders/tlfv_mm7_32t.h"
 
 enum { FB_Z, FB_XT, FB_H, FB_H2, FB_Q, FB_K, FB_V, FB_C, FB_CS, FB_SN, FB_MOD, FB_IN, FB_OUT, FB_N };
 enum { TLFV_NW = 640, TLFV_NONE = 0xffffffffu };
@@ -42,7 +46,7 @@ static struct {
     KvkBuf stg[2]; size_t stgcap[2];
     size_t wbytes, limit, maxw; double streamed;
     int *co, nco;                               /* coordenadas das tabelas de RoPE que estao na placa */
-    char name[128];
+    char name[256];
     double t_net, flop; int calls;
 } g_tlfv;
 
@@ -66,7 +70,7 @@ static int tlfv_on(void) {
         for (int i = 0; i < I.n_coop; i++)
             if (I.coop[i].m == 16 && I.coop[i].n == 16 && I.coop[i].k == 16 && I.coop[i].a_type == 0 && I.coop[i].b_type == 0 && I.coop[i].c_type == 1 && I.coop[i].r_type == 1 && I.coop[i].scope == 3) g_tlfv.coop = 1;
         if (!I.coopmat || getenv("KATANA_VK_FORCE_TILED")) g_tlfv.coop = 0;
-        g_tlfv.bn = I.max_shared >= 45056 ? 64 : 32;         /* o ladrilho 64x64 preciso pede 44 KB de memoria partilhada; o 64x32, 32 KB */
+        g_tlfv.bn = I.max_shared >= 35840 ? 64 : 32;         /* o ladrilho 64x64 pede 35 KB de memoria partilhada; o 64x32, 23 KB */
         g_tlfv.ln = kvk_pipe_create(tlfv_ln_spv, sizeof tlfv_ln_spv, 3, 40, NULL, NULL, 0);
         g_tlfv.head = kvk_pipe_create(tlfv_head_spv, sizeof tlfv_head_spv, 5, 36, NULL, NULL, 0);
         g_tlfv.gelu = kvk_pipe_create(tlfv_gelu_spv, sizeof tlfv_gelu_spv, 2, 16, NULL, NULL, 0);
@@ -75,8 +79,8 @@ static int tlfv_on(void) {
         g_tlfv.att[0] = kvk_pipe_create(tlfv_att64_spv, sizeof tlfv_att64_spv, 3, 20, NULL, NULL, 0);
         g_tlfv.att[1] = kvk_pipe_create(tlfv_att128_spv, sizeof tlfv_att128_spv, 3, 20, NULL, NULL, 0);
         const int w64 = g_tlfv.bn == 64;
-#define TLFV_MM(T) (g_tlfv.coop ? (w64 ? kvk_pipe_create(mm_t##T##_64x64_xs_spv, sizeof mm_t##T##_64x64_xs_spv, 3, 32, NULL, NULL, 0) : kvk_pipe_create(mm_t##T##_64x32w4_xs_spv, sizeof mm_t##T##_64x32w4_xs_spv, 3, 32, NULL, NULL, 0)) \
-                                : (w64 ? kvk_pipe_create(mm_t##T##_64x64_xs_tiled_spv, sizeof mm_t##T##_64x64_xs_tiled_spv, 3, 32, NULL, NULL, 0) : kvk_pipe_create(mm_t##T##_64x32w4_xs_tiled_spv, sizeof mm_t##T##_64x32w4_xs_tiled_spv, 3, 32, NULL, NULL, 0)))
+#define TLFV_MM(T) (g_tlfv.coop ? (w64 ? kvk_pipe_create(tlfv_mm##T##_64_spv, sizeof tlfv_mm##T##_64_spv, 3, 32, NULL, NULL, 0) : kvk_pipe_create(tlfv_mm##T##_32_spv, sizeof tlfv_mm##T##_32_spv, 3, 32, NULL, NULL, 0)) \
+                                : (w64 ? kvk_pipe_create(tlfv_mm##T##_64t_spv, sizeof tlfv_mm##T##_64t_spv, 3, 32, NULL, NULL, 0) : kvk_pipe_create(tlfv_mm##T##_32t_spv, sizeof tlfv_mm##T##_32t_spv, 3, 32, NULL, NULL, 0)))
         g_tlfv.mm[0] = TLFV_MM(6); g_tlfv.mm[1] = TLFV_MM(7);
 #undef TLFV_MM
         if (!g_tlfv.ln.p || !g_tlfv.head.p || !g_tlfv.gelu.p || !g_tlfv.axpy.p || !g_tlfv.mat.p || !g_tlfv.att[0].p || !g_tlfv.att[1].p || !g_tlfv.mm[0].p || !g_tlfv.mm[1].p) why = kvk_error();
@@ -101,7 +105,7 @@ static size_t tlfv_limit(void) {
     return (size_t)(b / 100 * 92);
 }
 static void tlfv_wdrop(void) {
-    for (int i = 0; i < g_tlfv.nw; i++) if (g_tlfv.w[i].b.b) kvk_buf_destroy(&g_tlfv.w[i].b);
+    for (int i = 0; i < g_tlfv.nw; i++) if (g_tlfv.w[i].state == 1 && g_tlfv.w[i].b.b) kvk_buf_destroy(&g_tlfv.w[i].b);      /* os de passagem apontam para as vagas */
     g_tlfv.nw = 0; g_tlfv.wbytes = 0;
 }
 /* solta tudo o que e do modelo aberto (pesos e vetores na VRAM) e as ativacoes: chamar ao trocar de modelo */
@@ -250,6 +254,16 @@ static int tlfv_small(const SdgFile *g, float *v, size_t n) {
     free(v); if (ok) g_tlfv.model = g->base;
     return ok;
 }
+/* KATANA_TRELLIS_PROF=1: espera a placa no fim de cada parte do bloco e soma o tempo por parte (a ida fica um pouco mais lenta) */
+static double g_tlfv_tp[6]; static int g_tlfv_prof = -1;
+static void tlfv_tick(int k) {
+    static double last;
+    if (g_tlfv_prof < 0) g_tlfv_prof = getenv("KATANA_TRELLIS_PROF") != NULL;
+    if (!g_tlfv_prof) return;
+    kvk_wait();
+    const double now = sdt_now(); if (k >= 0) g_tlfv_tp[k] += now - last;
+    last = now;
+}
 static void tlfv_done(double t0) { g_tlfv.t_net += sdt_now() - t0; g_tlfv.calls++; g_tlfv.fails = 0; }
 
 /* ---------- o transformador de fluxo: mesmas contas de tlf_forward ---------- */
@@ -300,6 +314,7 @@ static int tlfv_flow(const TlFlow *M, const float *x, const int *coords, int n, 
         if (!wqkv || !wo || !wq || !wkv || !wco || !w0 || !w2) { what = "um peso de forma inesperada"; goto done; }
         const TlfvW *W, *W2;
         /* atencao propria */
+        tlfv_tick(-1);
         if (!(W = tlfv_weight(g, wqkv, 0))) goto done;
         for (int r = 0; r < n; r += CH) {
             const int k = n - r < CH ? n - r : CH, B = TLFV_PAD(k);
@@ -307,7 +322,10 @@ static int tlfv_flow(const TlFlow *M, const float *x, const int *coords, int n, 
             if (!tlfv_head(h, B, 0, r, k, H, hd, SV(TFS_BQKV), SV(TFS_GQ), 1, 0, FB(Q), D) || !tlfv_head(h, B, D, r, k, H, hd, SV(TFS_BQKV + 1), SV(TFS_GK), 1, 0, FB(K), D)
                 || !tlfv_head(h, B, 2 * D, r, k, H, hd, SV(TFS_BQKV + 2), TLFV_NONE, 0, 0, FB(V), D)) goto done;
         }
-        if (!tlfv_attn(n, n, H, hd) || !(W = tlfv_weight(g, wo, 0))) goto done;
+        tlfv_tick(0);
+        if (!tlfv_attn(n, n, H, hd)) goto done;
+        tlfv_tick(1);
+        if (!(W = tlfv_weight(g, wo, 0))) goto done;
         for (int r = 0; r < n; r += CH) {
             const int k = n - r < CH ? n - r : CH, B = TLFV_PAD(k);
             if (!tlfv_ln(FB(Q), (size_t)r * D1, k, B, sm, TLFV_NONE, TLFV_NONE, 0, 0, 1, xt, D) || !tlfv_mm(W, xt, h2, B) || !tlfv_axpy(h2, B, k, (size_t)r * D1, SV(TFS_BO), FB(MOD), MV(2), D)) goto done;
@@ -324,12 +342,16 @@ static int tlfv_flow(const TlFlow *M, const float *x, const int *coords, int n, 
             if (!tlfv_ln(FB(C), (size_t)r * C, k, B, sm, TLFV_NONE, TLFV_NONE, 0, 0, 1, xt, C) || !tlfv_mm(W, xt, h, B)
                 || !tlfv_head(h, B, 0, r, k, H, hd, SV(TFS_CBKV), SV(TFS_CGK), 0, 0, FB(K), D) || !tlfv_head(h, B, D, r, k, H, hd, SV(TFS_CBKV + 1), TLFV_NONE, 0, 0, FB(V), D)) goto done;
         }
-        if (!tlfv_attn(n, m, H, hd) || !(W = tlfv_weight(g, wco, 0))) goto done;
+        tlfv_tick(2);
+        if (!tlfv_attn(n, m, H, hd)) goto done;
+        tlfv_tick(3);
+        if (!(W = tlfv_weight(g, wco, 0))) goto done;
         for (int r = 0; r < n; r += CH) {
             const int k = n - r < CH ? n - r : CH, B = TLFV_PAD(k);
             if (!tlfv_ln(FB(Q), (size_t)r * D1, k, B, sm, TLFV_NONE, TLFV_NONE, 0, 0, 1, xt, D) || !tlfv_mm(W, xt, h2, B) || !tlfv_axpy(h2, B, k, (size_t)r * D1, SV(TFS_CBO), sm, TLFV_NONE, D)) goto done;
         }
         /* MLP */
+        tlfv_tick(2);
         if (!(W = tlfv_weight(g, w0, 0)) || !(W2 = tlfv_weight(g, w2, 1))) goto done;
         for (int r = 0; r < n; r += CH) {
             const int k = n - r < CH ? n - r : CH, B = TLFV_PAD(k);
@@ -338,6 +360,7 @@ static int tlfv_flow(const TlFlow *M, const float *x, const int *coords, int n, 
         }
 #undef SV
 #undef MV
+        tlfv_tick(4);
         if (!kvk_flush()) goto done;
         if (b == 0 && pr && pr->blk0 && !kvk_buf_read(z, 0, pr->blk0, (size_t)n * D1 * 4)) goto done;
     }
@@ -381,6 +404,7 @@ static int tlfv_dino(const TlDino *M, float *x, int n, int npre, const float *cs
         const SdgInfo *wo = tlfv_w(g, D, D, "layer.%d.attention.o_proj.weight", l), *w0 = tlfv_w(g, D, U, "layer.%d.mlp.up_proj.weight", l), *w2 = tlfv_w(g, U, D, "layer.%d.mlp.down_proj.weight", l);
         if (!w[0] || !w[1] || !w[2] || !wo || !w0 || !w2) { what = "um peso de forma inesperada"; goto done; }
         const KvkBuf dst[3] = { FB(Q), FB(K), FB(V) }; const TlfvW *W, *W2;
+        tlfv_tick(-1);
         for (int i = 0; i < 3; i++) {       /* um peso por vez: a vaga de passagem e uma so */
             if (!(W = tlfv_weight(g, w[i], 0))) goto done;
             for (int r = 0; r < n; r += CH) {
@@ -389,11 +413,15 @@ static int tlfv_dino(const TlDino *M, float *x, int n, int npre, const float *cs
                     || !tlfv_head(h, B, 0, r, k, H, hd, SV(TDS_BQ + i), TLFV_NONE, i < 2 ? 2 : 0, npre, dst[i], D)) goto done;
             }
         }
-        if (!tlfv_attn(n, n, H, hd) || !(W = tlfv_weight(g, wo, 0))) goto done;
+        tlfv_tick(0);
+        if (!tlfv_attn(n, n, H, hd)) goto done;
+        tlfv_tick(1);
+        if (!(W = tlfv_weight(g, wo, 0))) goto done;
         for (int r = 0; r < n; r += CH) {
             const int k = n - r < CH ? n - r : CH, B = TLFV_PAD(k);
             if (!tlfv_ln(FB(Q), (size_t)r * D1, k, B, sm, TLFV_NONE, TLFV_NONE, 0, 0, 1, xt, D) || !tlfv_mm(W, xt, h2, B) || !tlfv_axpy(h2, B, k, (size_t)r * D1, SV(TDS_BO), sm, SV(TDS_L1), D)) goto done;
         }
+        tlfv_tick(2);
         if (!(W = tlfv_weight(g, w0, 0)) || !(W2 = tlfv_weight(g, w2, 1))) goto done;
         for (int r = 0; r < n; r += CH) {
             const int k = n - r < CH ? n - r : CH, B = TLFV_PAD(k);
@@ -401,6 +429,7 @@ static int tlfv_dino(const TlDino *M, float *x, int n, int npre, const float *cs
                 || !tlfv_mm(W2, h, h2, B) || !tlfv_axpy(h2, B, k, (size_t)r * D1, SV(TDS_BD), sm, SV(TDS_L2), D)) goto done;
         }
 #undef SV
+        tlfv_tick(4);
         if (!kvk_flush()) goto done;
     }
     what = "a saida";
@@ -416,6 +445,8 @@ static void tlfv_report(void) {
     if (!g_tlfv.tried || !g_tlfv.on || !g_tlfv.calls) return;
     fprintf(stderr, "trellis: na placa (Vulkan): %d idas em %.1f s (%.2f s cada, %.2f TFLOP/s); pesos residentes %.0f MB, por passagem %.0f MB\n",
             g_tlfv.calls, g_tlfv.t_net, g_tlfv.t_net / g_tlfv.calls, g_tlfv.flop / (g_tlfv.t_net > 0 ? g_tlfv.t_net : 1) / 1e12, g_tlfv.wbytes / 1048576.0, g_tlfv.streamed / 1048576.0);
+    if (g_tlfv_prof > 0) fprintf(stderr, "trellis: por parte: produtos de q k v %.2f s, atencao propria %.2f s, produtos de saida e da cruzada %.2f s, atencao cruzada %.2f s, MLP %.2f s\n", g_tlfv_tp[0], g_tlfv_tp[1], g_tlfv_tp[2], g_tlfv_tp[3], g_tlfv_tp[4]);
+    memset(g_tlfv_tp, 0, sizeof g_tlfv_tp);
     g_tlfv.calls = 0; g_tlfv.t_net = 0; g_tlfv.flop = 0; g_tlfv.streamed = 0;
 }
 #undef FB

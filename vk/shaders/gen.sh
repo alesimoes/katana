@@ -114,10 +114,13 @@ $G -V --target-env vulkan1.2 -DBIAS --vn fx_tpb_spv -o fx_tpb.h fx_tp.comp || ex
 $G -V --target-env vulkan1.2 -DBIAS -DRES --vn fx_tpbr_spv -o fx_tpbr.h fx_tp.comp || exit 1
 $G -V --target-env vulkan1.2 --vn fx_im2col_spv -o fx_im2col.h fx_im2col.comp || exit 1
 for m in 0 1 2; do $G -V --target-env vulkan1.2 -DMODE=$m --vn fx_gn${m}_spv -o fx_gn$m.h fx_gn.comp || exit 1; done
-# trellis (codificador de imagem e fluxo, trellis/tlflow_vk.c): pecas do bloco e o produto com peso F16 cru (WT=7), so as variantes precisas
+# trellis (codificador de imagem e fluxo, trellis/tlflow_vk.c): pecas do bloco e o produto com peso de 16 bits cru (BF16 e F16, WT=6 e 7):
+# ativacao F32 em duas partes (XS) e peso numa so (WS=0: o peso de 16 bits ja e exato no ladrilho), com e sem matriz cooperativa
 for n in ln head gelu axpy mat; do $G -V --target-env vulkan1.2 --vn tlfv_${n}_spv -o tlfv_$n.h tlfv_$n.comp || exit 1; done
 for hd in 64 128; do $G -V --target-env vulkan1.2 -DHD=$hd --vn tlfv_att${hd}_spv -o tlfv_att$hd.h tlfv_att.comp || exit 1; done
-t=7
-mmx $t 64x64 64 64 4 2 xs 1 & mmx $t 64x32w4 64 32 4 1 xs 1 & mmxt $t 64x64 64 64 4 2 xs 1 & mmxt $t 64x32w4 64 32 4 1 xs 1 &
+tlmm() { # tipo nome BN SN COOP
+  $G -V --target-env vulkan1.3 -DWT=$1 -DBM=64 -DBN=$3 -DSM=4 -DSN=$4 -DXF32=1 -DXS=1 -DWS=0 -DSCTAB=0 -DBR=1 -DGLU=0 -DYH=0 -DCOOP=$5 --vn tlfv_mm$1_$2_spv -o tlfv_mm$1_$2.h mm.comp > /dev/null || { echo FALHOU tlmm $*; exit 1; }
+}
+for t in 6 7; do tlmm $t 64 64 2 1 & tlmm $t 32 32 1 1 & tlmm $t 64t 64 2 0 & tlmm $t 32t 32 1 0 & done
 wait
 echo gen ok
