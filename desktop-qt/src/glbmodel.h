@@ -57,7 +57,7 @@ struct GlbClip {
     float time = 0, event = -1, ammo[2] = {0, -1};
     bool loop = true;
     std::vector<float> draw;                                   // corda do arco ao longo do clipe
-    int number = 0;                                            // posicao no arquivo, a partir de 1
+    int number = 0;                                            // posicao em ordem alfabetica, a partir de 1
     quint32 first = 0, count = 0;                              // em GlbModel::tracks
 };
 

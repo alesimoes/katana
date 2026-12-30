@@ -469,6 +469,10 @@ void GlbModel::readClips(const Reader &r)
     };
     std::map<QString, int> family;
     int number = 0;
+    // o numero mostrado e a posicao em ordem alfabetica, igual nos outros visualizadores
+    QStringList sorted;
+    for (const QJsonValue &av : r.j["animations"].toArray()) sorted << av.toObject()["name"].toString();
+    sorted.sort();
     for (const QJsonValue &av : r.j["animations"].toArray()) {
         const QJsonObject a = av.toObject();
         const QJsonArray samplers = a["samplers"].toArray();
@@ -476,6 +480,7 @@ void GlbModel::readClips(const Reader &r)
         c.number = ++number;
         c.name = a["name"].toString();
         if (c.name.isEmpty()) c.name = QStringLiteral("animacao %1").arg(number);
+        else c.number = int(sorted.indexOf(c.name)) + 1;
         c.first = quint32(tracks.size());
         for (const QJsonValue &cv : a["channels"].toArray()) {
             const QJsonObject ch = cv.toObject(), to = ch["target"].toObject(), s = samplers.at(ch["sampler"].toInt(-1)).toObject();
