@@ -46,6 +46,9 @@ var sky := ProceduralSkyMaterial.new()
 var air := Environment.new()
 var rain: GPUParticles3D
 var ended := false
+var pace := 0.016      # segundos por quadro, na media
+var calm := 0.0        # desde a ultima mudanca de qualidade
+var thrift := 0        # quantos efeitos ja sairam
 var began := {}         # onde e em que lugar o objetivo atual comecou
 
 
@@ -298,6 +301,11 @@ func _scenery(id: String, info: Dictionary) -> void:
 	if info.model and ResourceLoader.exists(path):
 		var scene: Node3D = load(path).instantiate()
 		world.add_child(scene)
+		for l: Light3D in scene.find_children("*", "Light3D", true, false):      # o modelo diz candelas; aqui o sol vale 2
+			l.light_energy = minf(l.light_energy * 0.012, 2.5)
+			l.distance_fade_enabled = true
+			l.distance_fade_begin = 45.0
+			l.distance_fade_length = 15.0
 		for n in scene.find_children("door_*", "Node3D", true, false):
 			var x: Variant = n.get_meta("extras") if n.has_meta("extras") else null
 			if x is Dictionary and x.has("open"):
@@ -876,9 +884,30 @@ func _offer() -> void:      # missoes que comecam sozinhas ou ao chegar num pont
 			hud.show_card(Words.say("the_end"), Words.say("ended"))
 
 
+func _pace(delta: float) -> void:      # placa lenta: tira um efeito de cada vez, e por ultimo desenha com menos pontos
+	pace = lerpf(pace, delta, 0.03)
+	calm += delta
+	if state != "play" or calm < 3.0 or pace < 0.021 or thrift >= 5:
+		return
+	calm = 0.0
+	thrift += 1
+	match thrift:
+		1:
+			air.ssil_enabled = false
+		2:
+			sun.directional_shadow_mode = DirectionalLight3D.SHADOW_PARALLEL_2_SPLITS
+			sun.directional_shadow_max_distance = 120
+		3:
+			air.ssao_enabled = false
+		4, 5:
+			get_viewport().scaling_3d_mode = Viewport.SCALING_3D_MODE_FSR
+			get_viewport().scaling_3d_scale = 0.77 if thrift == 4 else 0.59
+
+
 func _process(delta: float) -> void:
 	if player == null or hud == null:
 		return
+	_pace(delta)
 	hud.goal.text = goal_text()
 	hud.clock.text = "%d:%02d" % [int(timer) / 60, int(timer) % 60] if timer > 0.0 else ""
 	hud.money.text = Words.say("money", story.money)

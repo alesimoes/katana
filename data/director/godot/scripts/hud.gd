@@ -61,6 +61,10 @@ func _ready() -> void:
 	_place(_label(money, 24, Color(0.75, 0.95, 0.75)), Control.PRESET_TOP_RIGHT, Rect2(-280, 28, 250, 34))
 	money.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	life.show_percentage = false
+	for k in ["fill", "background"]:
+		var bar := StyleBoxFlat.new()
+		bar.bg_color = Color(0.86, 0.3, 0.24) if k == "fill" else Color(0, 0, 0, 0.55)
+		life.add_theme_stylebox_override(k, bar)
 	_place(_label(source, 13, Color(1, 1, 1, 0.7)), Control.PRESET_BOTTOM_RIGHT, Rect2(-330, -28, 320, 22))
 	source.horizontal_alignment = HORIZONTAL_ALIGNMENT_RIGHT
 	_place(small, Control.PRESET_BOTTOM_LEFT, Rect2(32, -264, 200, 200))

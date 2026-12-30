@@ -384,18 +384,20 @@ func crouch(on: bool) -> void:
 func equip(what: String) -> bool:      # "" = guardar
 	if state != "free" or what == held.get("name", "") or (what != "" and not arms.has(what)):
 		return false
-	did.emit("equip")
 	if not held.is_empty():
 		var clip: String = held.get("sheathe", "")
 		if not _start(clip, "act", "equip:" + what):
 			held = {}
 			_wear()
 			return equip(what) if what != "" else true
+		if what == "":
+			did.emit("equip")
 		return true
 	held = arms[what]
 	loaded = held.kind == "crossbow"
 	if not _start(held.get("draw", ""), "act"):
 		_wear()
+	did.emit("equip")
 	return true
 
 
