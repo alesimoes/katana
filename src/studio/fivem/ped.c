@@ -93,7 +93,8 @@ static size_t pd_ydd(const char *path, PdPart *p, char (*name)[32], int n, const
     FrOut r = {0}; const int d = fr_new(&r, 0x40, 0), hs = fr_new(&r, 4 * (size_t)n, 0), ls = fr_new(&r, 8 * (size_t)n, 0); FtKey *q = malloc(((size_t)n + 1) * sizeof *q); if (!q) abort(); for (int i = 0; i < n; i++) q[i] = (FtKey){fr_hash(name[i]), i}; qsort(q, (size_t)n, sizeof *q, ft_cmp);
     fr_head(&r, d, 0x40573588); fr_u32(&r, d, 0x18, 1); fr_list(&r, d, 0x20, hs, 0, n); fr_list(&r, d, 0x30, ls, 0, n);
     for (int i = 0; i < n; i++) {
-        PdPart *o = &p[q[i].i]; const int x0 = r.nx, w = fr_new(&r, 0xD0, 0); int *use = malloc(((size_t)o->g.nm + 1) * sizeof *use); if (!use) abort(); const int ns = fg_use(&o->g, o->lod, 4, o->u, use); float lo[3] = {1e9f, 1e9f, 1e9f}, hi[3] = {-1e9f, -1e9f, -1e9f}; fdl_box(&o->lod[0], lo, hi); char dn[48]; snprintf(dn, sizeof dn, "%s.#dd", name[q[i].i]);
+        PdPart *o = &p[q[i].i]; const int x0 = r.nx, w = fr_new(&r, 0xD0, 0); int *use = malloc(((size_t)o->g.nm + 1) * sizeof *use); if (!use) abort(); const int ns = fg_use(&o->g, o->lod, 4, o->u, use); float lo[3] = {1e9f, 1e9f, 1e9f}, hi[3] = {-1e9f, -1e9f, -1e9f}; for (int L = 0; L < 4; L++) fdl_box(&o->lod[L], lo, hi);      char dn[48];      /* a caixa vale para os quatro niveis: de longe as faixas de cabelo sao mais largas */
+        snprintf(dn, sizeof dn, "%s.#dd", name[q[i].i]);
         fr_u32(&r, hs, 4 * (size_t)i, q[i].h); fr_ptr(&r, ls, 8 * (size_t)i, w, 0); fr_head(&r, w, 1079456120); const int sg = fd_shaders(&r, w, &o->g, o->u, use, ns); if (in) pd_inside(&r, x0, sg, &o->tx); if (k && o->slot == 0) fd_skeleton(&r, w, k);
         fd_base(&r, w, lo, hi); fr_u16(&r, w, 0x9A, (unsigned)fd_models(&r, w, o->lod, o->u, &o->g, o->slot >= PD_PROP ? 0 : bones, o->lod[1].n ? SL_DIST : NULL)); fr_ptr(&r, w, 0xA8, fr_str(&r, dn), 0); free(use);
     }
