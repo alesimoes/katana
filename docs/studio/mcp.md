@@ -62,12 +62,8 @@ Read in the official documentation on 2026-12-29. **None of these clients was ru
 |---|---|---|---|
 | Claude Code | yes | yes | about 28 h by default; 25,000 tokens per result |
 | Claude Desktop, local server | yes | no, remote servers are connectors | 240 s |
-| claude.ai connector | no | no, it needs a public HTTPS address; a fixed `Authorization` header is accepted | 240 s |
 | Codex CLI, IDE extension, ChatGPT desktop app | yes | yes | 60 s, `tool_timeout_sec` |
-| ChatGPT on the web | through OpenAI's Secure MCP Tunnel | no: OAuth or no authentication, a fixed token is not mentioned | 120 s through the tunnel |
 | Grok Build (terminal) | yes | yes | 6000 s, `tool_timeout_sec` |
-| grok.com connector | no | no, it needs a public address; local ones are refused | not stated |
-| xAI API, remote MCP tool | no | no, it needs an address xAI can reach; the token goes in `authorization` | not stated |
 | Gemini CLI | yes | yes | `timeout` |
 
 **Claude Code** ([docs](https://code.claude.com/docs/en/mcp))
@@ -83,8 +79,6 @@ claude mcp add --transport http katana-studio http://127.0.0.1:8765/mcp --header
 {"mcpServers": {"katana-studio": {"command": "/usr/local/bin/katana", "args": ["mcp", "serve", "--studio", "--cwd", "/home/me/my-game"]}}}
 ```
 
-**claude.ai** ([docs](https://claude.com/docs/connectors/custom/remote-mcp), [limits](https://claude.com/docs/connectors/building)): Customize, Connectors, Add custom connector, with the public `https://.../mcp` address of your tunnel or proxy. Choose the API key sign-in, sent as `Authorization: Bearer`, or add the request header `authorization` with the value `Bearer TOKEN`. Anthropic's servers make the connection, not your computer.
-
 **Codex CLI, the Codex IDE extension and the ChatGPT desktop app** share `~/.codex/config.toml` ([docs](https://learn.chatgpt.com/docs/extend/mcp)). In the app: Settings, MCP servers, Add server, STDIO.
 
 ```toml
@@ -98,17 +92,6 @@ tool_timeout_sec = 120
 # bearer_token_env_var = "KATANA_MCP_TOKEN"
 ```
 
-**ChatGPT on the web** ([custom servers](https://developers.openai.com/api/docs/guides/developer-mode), [tunnel](https://developers.openai.com/api/docs/guides/secure-mcp-tunnels)) does not connect to a local server directly. OpenAI's own way is the Secure MCP Tunnel: a program of theirs, `tunnel-client`, runs on your machine, starts katana by stdio and makes only outgoing connections, so no port is opened. It needs a tunnel created in the OpenAI Platform settings, an API key, and permission to add custom servers in your workspace.
-
-```
-export CONTROL_PLANE_API_KEY="sk-..."
-tunnel-client init --sample sample_mcp_stdio_local --profile katana --tunnel-id tunnel_... \
-  --mcp-command "/usr/local/bin/katana mcp serve --studio --cwd /home/me/my-game"
-tunnel-client run --profile katana
-```
-
-Then in ChatGPT: Plugins, the plus button, Add custom MCP server, Connection: Tunnel. Its 120 s limit is absolute and progress does not extend it; the default `--wait` fits.
-
 **Grok Build** ([docs](https://docs.grok.com/build/features/mcp-servers))
 
 ```
@@ -116,7 +99,7 @@ grok mcp add katana-studio -- /usr/local/bin/katana mcp serve --studio --cwd /ho
 grok mcp add --transport http katana-studio http://127.0.0.1:8765/mcp --header "Authorization: Bearer ${KATANA_MCP_TOKEN}"
 ```
 
-**grok.com** ([docs](https://docs.grok.com/grok/connectors), [tunnels](https://docs.grok.com/grok/connectors/custom-mcp-tunneling)): Connectors, New Connector, Custom, with a public address. The page says to "complete any required authentication" and does not say whether a fixed token can be typed in. If it cannot, this server will refuse the connection, and that is intended. For the **xAI API** the token goes in `authorization` of the MCP tool ([docs](https://docs.grok.com/developers/tools/remote-mcp)).
+Web assistants (claude.ai, ChatGPT on the web, grok.com) and remote APIs would need this server reachable from outside your machine. katana does not do that and it is not documented here: use a client that runs on the same machine.
 
 **Gemini CLI** ([docs](https://github.com/google-gemini/gemini-cli/blob/main/docs/tools/mcp-server.md)), in `~/.gemini/settings.json`:
 
@@ -126,20 +109,9 @@ grok mcp add --transport http katana-studio http://127.0.0.1:8765/mcp --header "
 
 For HTTP use `"httpUrl": "http://127.0.0.1:8765/mcp"` with `"headers": {"Authorization": "Bearer ..."}`.
 
-## Reaching it from the internet
+## Other computers
 
-katana does not do this, and it is not needed for any client that runs on the same machine. A web client that only takes an address (claude.ai, grok.com, the xAI API) needs a public HTTPS name in front of `127.0.0.1:8765`: a tunnel service, or a reverse proxy with TLS on a server of yours. You would install it, start it, and give the client the address and the token.
-
-What you accept by doing it:
-
-- Anyone with the address and the token can use your processor, graphics card and disk, read models and pictures of the working folder through the tools, overwrite what is in it, and install resources in the configured FiveM server.
-- `StudioTest` and `GameProject` run the code of a game in the folder, so the token is close to the right to run programs as your user.
-- The tunnel company can see the traffic, token included. So can the assistant's company, which also keeps the conversation and the pictures.
-- Text that reaches the assistant from elsewhere (a web page, a shared document) can try to make it call these tools.
-
-If you still want it: a folder only for this, never a home or source folder; a separate user account or a virtual machine; the tunnel running only while you use it; a new token afterwards (delete `~/.katana/mcp-token` and restart). Do not remove the token to please a client; use a proxy with OAuth in front instead. One trap: xAI's page says that Cloudflare quick tunnels do not carry server-sent events, and katana answers a studio call with them when the client accepts them.
-
-To use it from another computer of yours, `ssh -L 8765:127.0.0.1:8765 this-machine` is enough and publishes nothing.
+The studio is meant to run on your machine and is not published on any server. To use it from another computer of yours, `ssh -L 8765:127.0.0.1:8765 this-machine` is enough and publishes nothing.
 
 ## Code and checks
 
