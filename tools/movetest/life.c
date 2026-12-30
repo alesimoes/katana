@@ -137,15 +137,15 @@ static int board_main(int c, char **v) {
         SiPic s = mv_strip(&m, &l->r, &g, &pr, np, atoi(v[2]), atof(v[3]), 90, 25); all.px = realloc(all.px, (size_t)s.w * 3 * (size_t)(all.h + s.h)); memcpy(all.px + (size_t)s.w * 3 * all.h, s.px, (size_t)s.w * 3 * s.h); all.w = s.w; all.h += s.h; free(s.px); mv_clipfree(&g); if (np) si_free(&w); }
     return !all.h || !si_png(v[1], all.px, all.w, all.h, 3);
 }
-/* objetos simples de cena (muro, banco, barra, bola, veiculo), so para olhar: tools/movetest/props.json. Metros de uma pessoa de 1,75 m; "keys": [t,x,y,z], ligadas em linha reta
+/* objetos simples de cena (muro, banco, barra, bola, veiculo), so para olhar: tools/movetest/props.json. Metros de uma pessoa de 1,75 m; "keys": [t,x,y,z] e, se quiser, mais os tres giros, ligadas em linha reta
  * (com "arc", em parabola); "hold": L, R ou both = preso na mao; "flow": metros por segundo; "from"/"to": so aparece nesse tempo */
-typedef struct { char shape[8]; SiV size, at, rot, flow; char hold[8]; double key[24][4]; int nk, arc; double t0, t1; float col[3]; } RvObj;
+typedef struct { char shape[8]; SiV size, at, rot, flow; char hold[8]; double key[24][7]; int nk, arc; double t0, t1; float col[3]; } RvObj;
 static SiV rv_v(const StJ *j) { SiV v = {0, 0, 0}; const StJ *k = j ? j->kid : NULL; if (k) { v.x = k->n; k = k->next; } if (k) { v.y = k->n; k = k->next; } if (k) v.z = k->n; return v; }
 static int rv_props(const char *name, RvObj *o, int cap) {
     static StJ *root; if (!root) { char f[1000]; snprintf(f, sizeof f, "%s", __FILE__); char *e = strrchr(f, '/'); snprintf(e ? e + 1 : f, sizeof f - (e ? (size_t)(e + 1 - f) : 0), "props.json"); const char *u = getenv("MT_PROPS"); size_t n; char er[200]; char *t = stu_slurp(u ? u : f, &n); root = t ? sj_parse(t, n, er, sizeof er) : NULL; if (!root) { fprintf(stderr, "no props\n"); root = sj_new(SJ_OBJ); } free(t); }
     const StJ *a = sj_get(root, name); if (a && a->t == SJ_STR) a = sj_get(root, a->s); int n = 0; if (a) for (const StJ *k = a->kid; k && n < cap; k = k->next) { RvObj *q = &o[n++]; memset(q, 0, sizeof *q); const StJ *x; static const char *const S[] = {"box", "ball", "rod"}; for (int i = 0; i < 3; i++) if ((x = sj_get(k, S[i]))) { snprintf(q->shape, sizeof q->shape, "%s", S[i]); q->size = x->t == SJ_ARR ? rv_v(x) : si_v(x->n, x->n, x->n); }
         q->at = rv_v(sj_get(k, "at")); q->rot = rv_v(sj_get(k, "rot")); q->flow = rv_v(sj_get(k, "flow")); if ((x = sj_get(k, "hold"))) snprintf(q->hold, sizeof q->hold, "%s", x->s); if ((x = sj_get(k, "from"))) q->t0 = x->n; if ((x = sj_get(k, "to"))) q->t1 = x->n; q->arc = sj_get(k, "arc") != NULL; SiV c = si_v(0.55, 0.55, 0.58); if ((x = sj_get(k, "color"))) c = rv_v(x); q->col[0] = (float)c.x; q->col[1] = (float)c.y; q->col[2] = (float)c.z;
-        if ((x = sj_get(k, "keys"))) for (const StJ *e = x->kid; e && q->nk < 24; e = e->next, q->nk++) { int i = 0; for (const StJ *z = e->kid; z && i < 4; z = z->next) q->key[q->nk][i++] = z->n; } }
+        if ((x = sj_get(k, "keys"))) for (const StJ *e = x->kid; e && q->nk < 24; e = e->next, q->nk++) { int i = 0; for (const StJ *z = e->kid; z && i < 7; z = z->next) q->key[q->nk][i++] = z->n; } }
     return n;
 }
 static void rv_shape(const RvObj *o, double k, SiModel *m) {      /* box: largura, altura, fundo; ball: raio; rod: raio, comprimento, deitado em x */
@@ -157,8 +157,8 @@ static void rv_shape(const RvObj *o, double k, SiModel *m) {      /* box: largur
 }
 static MvAt *rv_path(const RvObj *o, const MvRig *r, const MvClip *g) {
     const double k = r->H / 1.75; MvAt *p = xalloc((size_t)g->n, sizeof *p); const SiQ rq = mv_euler(o->rot.x, o->rot.y, o->rot.z);
-    for (int f = 0; f < g->n; f++) { const double t = g->dur * f / (g->n - 1); SiV a = o->at; if (o->nk) { int i = 0; while (i < o->nk - 1 && t > o->key[i + 1][0]) i++; const double *x = o->key[i], *y = o->key[i < o->nk - 1 ? i + 1 : i]; const double d = y[0] - x[0], u = d > 1e-6 ? si_clamp((t - x[0]) / d, 0, 1) : 0; a = si_v(x[1] + (y[1] - x[1]) * u, x[2] + (y[2] - x[2]) * u + (o->arc && hypot(y[1] - x[1], y[3] - x[3]) > 0.08 ? 4.9 * d * d * u * (1 - u) : 0), x[3] + (y[3] - x[3]) * u); }
-        a = si_mul(si_add(a, si_mul(o->flow, t)), k); p[f].p = a; p[f].q = rq; const MvPose *q = &g->f[f];
+    for (int f = 0; f < g->n; f++) { const double t = g->dur * f / (g->n - 1); SiV a = o->at; SiQ rk = {0, 0, 0, 1}; if (o->nk) { int i = 0; while (i < o->nk - 1 && t > o->key[i + 1][0]) i++; const double *x = o->key[i], *y = o->key[i < o->nk - 1 ? i + 1 : i]; const double d = y[0] - x[0], u = d > 1e-6 ? si_clamp((t - x[0]) / d, 0, 1) : 0; a = si_v(x[1] + (y[1] - x[1]) * u, x[2] + (y[2] - x[2]) * u + (o->arc && hypot(y[1] - x[1], y[3] - x[3]) > 0.08 ? 4.9 * d * d * u * (1 - u) : 0), x[3] + (y[3] - x[3]) * u); rk = mv_euler(x[4] + (y[4] - x[4]) * u, x[5] + (y[5] - x[5]) * u, x[6] + (y[6] - x[6]) * u); }
+        a = si_mul(si_add(a, si_mul(o->flow, t)), k); p[f].p = a; p[f].q = si_qmul(rk, rq); const MvPose *q = &g->f[f];
         if (o->hold[0]) { SiV c[2]; for (int s = 0; s < 2; s++) { const int h = r->map[s ? SH_RHAND : SH_LHAND]; c[s] = si_add(q->P[h], si_qrot(q->D[h], si_add(si_mul(r->hd[s], 0.085 * k), si_mul(r->pn[s], 0.035 * k)))); } if (o->hold[0] == 'b') p[f].p = si_add(si_mul(si_add(c[0], c[1]), 0.5), a); else { const int s = o->hold[0] == 'R', h = r->map[s ? SH_RHAND : SH_LHAND]; p[f].q = si_qmul(q->D[h], rq); p[f].p = si_add(c[s], si_qrot(q->D[h], a)); } }
         if (o->t1 > 0 && (t < o->t0 || t > o->t1)) p[f].p.y -= 50; }
     return p;

@@ -61,7 +61,7 @@ static const struct { int at, n; double hz, damp, lead; } MV_MASS[] = {      /* 
 static void mv_mass(const MvBook *b, const MvRig *r, const MvMove *m, int n, double dt, double (*c)[MV_NC]) {
     double hit[MV_MAXK]; int nh = 0; for (int q = 0; q < MV_NC; q++) for (int k = 0; k < m->nk[q]; k++) if (m->k[q][k].hit == 1) { int had = 0; for (int e = 0; e < nh; e++) had |= fabs(hit[e] - m->k[q][k].t) < 0.02; if (!had && nh < MV_MAXK) hit[nh++] = m->k[q][k].t; }
     const double dur = (n - 1) * dt; const int sub = 4, turns = m->loop ? 3 : 1; double *x = xalloc((size_t)n, sizeof *x);
-    for (size_t g = 0; g < sizeof MV_MASS / sizeof *MV_MASS; g++) for (int q = MV_MASS[g].at; q < MV_MASS[g].at + MV_MASS[g].n; q++) { if (m->nk[q] < 2) continue;
+    for (size_t g = 0; g < sizeof MV_MASS / sizeof *MV_MASS; g++) for (int q = MV_MASS[g].at; q < MV_MASS[g].at + MV_MASS[g].n; q++) { if (m->nk[q] < 2 || (m->loop && m->dur / m->nk[q] < 0.13)) continue;      /* tremor e rajada sao mais rapidos que a mola: ficam como escritos */
         const double w = 2 * SI_PI * MV_MASS[g].hz, z = MV_MASS[g].damp, lead = 2 * z / w + MV_MASS[g].lead, h = dt / sub; double p = c[0][q], v = 0;
         for (int u = 0; u < turns; u++) for (int i = 0; i < n; i++) { if (i || (u && m->loop)) x[i] = p; else x[i] = p; if (i + 1 < n) for (int e = 0; e < sub; e++) { double t = i * dt + e * h + lead; if (m->loop) t -= dur * floor(t / dur); const double a = w * w * (mv_curve(m->k[q], m->nk[q], t, m->dur, m->loop) - p) - 2 * z * w * v; v += a * h; p += v * h; } }
         if (m->loop) x[n - 1] = x[0]; else { const double miss = c[n - 1][q] - x[n - 1], T = si_min(0.3, 0.5 * dur); for (int i = 0; i < n; i++) { const double f = si_clamp((i * dt - (dur - T)) / T, 0, 1); x[i] += miss * f * f * (3 - 2 * f); } }
@@ -83,7 +83,7 @@ static void mv_code(const MvBook *b, const MvRig *r, const SiBone *B, const MvMo
     for (int i = 0; i < n; i++) mv_eval(b, r, m, m->loop && i == n - 1 ? 0 : i * dt, c[i]);
     if (!m->hasgait) { mv_mass(b, r, m, n, dt, c); mv_breathe(m, n, dt, c); }
     for (int i = 0; i < n; i++) { o->f[i].gait = (char)m->hasgait; o->f[i].low = (char)m->rest; mv_solve(r, B, c[i], h, &o->f[i]); }
-    if (m->rest) mvg_rest(r, B, h, n, c, o->f);
+    if (m->rest) { if (!m->loop) mvg_lay(r, B, h, n, dt, c, o->f); mvg_rest(r, B, h, n, c, o->f); }
     /* passada: o quadril inteiro desce o que a perna mais esticada pede. Ceder so nos quadros em que falta perna daria um tranco a cada passo */
     if (m->hasgait) { double dr = 0; for (int i = 0; i < n; i++) dr = si_max(dr, o->f[i].drop); for (int i = 0; i < n; i++) { c[i][MV_HIP + 1] -= dr / r->L; mv_solve(r, B, c[i], h, &o->f[i]); } }
     SiV *cm = xalloc((size_t)n, sizeof *cm);

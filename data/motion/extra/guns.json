@@ -2,12 +2,12 @@
 "pistol": {"footL":[0.15,0,0.24],"footR":[-0.16,0,-0.06],"turnL":[4,0,0],"turnR":[-30,0,0],"hip":[0,-0.05,0.04],"pelvis":[-14,3,0],"chest":[4,8,0],"head":[0,2,0],"reachR":[-0.1,-0.62,0.56],"elbowR":14,"elbowL":14,"blade":[6,-38],"armed":1,"two":1,"freeR":1,"gripR":0.9,"gripL":0.75},
 "pistolaim": {"from":"pistol","hip":[0,-0.07,0.08],"chest":[4,10,0],"reachR":[-0.05,0.1,0.88],"blade":[0,0],"head":[0,6,-2],"elbowR":22,"elbowL":22},
 "pistolcrouch": {"from":"pistolaim","footL":[0.13,0,0.4],"footR":[-0.15,0,-0.3],"turnL":[4,0,0],"turnR":[-16,46,0],"hip":[0,-0.47,0.02],"pelvis":[-12,8,0],"chest":[2,12,0]},
-"pistolprone": {"from":"prone","hip":[0,-0.9,0.4],"chest":[0,-26,0],"head":[0,2,0],"tuck":0,"reachR":[-0.05,0.02,0.84],"blade":[0,0],"elbowR":40,"elbowL":40,"kickL":[14,-181,0.95],"kickR":[-14,-181,0.95],"armed":1,"two":1,"freeR":1,"gripR":0.9,"gripL":0.75},
+"pistolprone": {"from":"prone","hip":[0,-0.9,0.4],"chest":[0,-26,0],"head":[0,2,0],"tuck":0,"reachR":[-0.05,0.02,0.84],"blade":[0,0],"elbowR":40,"elbowL":40,"kickL":[14,-173,0.95],"kickR":[-14,-173,0.95],"armed":1,"two":1,"freeR":1,"gripR":0.9,"gripL":0.75},
 "rifle": {"footL":[0.12,0,0.32],"footR":[-0.17,0,-0.14],"turnL":[-6,0,0],"turnR":[-44,0,0],"hip":[-0.01,-0.05,0.05],"pelvis":[-30,3,0],"chest":[-4,8,0],"head":[0,3,0],"reachR":[-0.3,-0.44,0.38],"elbowR":22,"elbowL":12,"blade":[16,-34],"armed":1,"two":1,"freeR":1,"gripR":0.9,"gripL":0.75},
 "rifleaim": {"from":"rifle","hip":[-0.01,-0.07,0.09],"chest":[-4,12,0],"reachR":[-0.2,-0.04,0.5],"blade":[0,0],"elbowR":44,"elbowL":8,"head":[0,8,-13]},
 "riflehip": {"from":"rifle","hip":[-0.01,-0.11,0.06],"chest":[-6,12,0],"reachR":[-0.42,-0.92,0.26],"blade":[2,0],"elbowR":10,"elbowL":10,"head":[0,4,0]},
 "riflecrouch": {"from":"rifleaim","footL":[0.1,0,0.42],"footR":[-0.16,0,-0.3],"turnL":[-4,0,0],"turnR":[-30,46,0],"hip":[0,-0.47,0.02],"pelvis":[-26,8,0],"chest":[-4,14,0]},
-"rifleprone": {"from":"prone","hip":[0,-0.9,0.4],"pelvis":[-6,90,0],"chest":[0,-28,0],"head":[0,6,-12],"tuck":0,"reachR":[-0.2,-0.04,0.5],"blade":[0,0],"elbowR":50,"elbowL":20,"kickL":[14,-181,0.95],"kickR":[-20,-181,0.95],"armed":1,"two":1,"freeR":1,"gripR":0.9,"gripL":0.75},
+"rifleprone": {"from":"prone","hip":[0,-0.9,0.4],"pelvis":[-6,90,0],"chest":[0,-28,0],"head":[0,6,-12],"tuck":0,"reachR":[-0.2,-0.04,0.5],"blade":[0,0],"elbowR":50,"elbowL":20,"kickL":[14,-173,0.95],"kickR":[-20,-173,0.95],"armed":1,"two":1,"freeR":1,"gripR":0.9,"gripL":0.75},
 "rifleport": {"from":"rifle","reachR":[-0.34,-0.66,0.42],"blade":[62,34],"pelvis":[-6,2,0],"chest":[-4,4,0]}
 },
 "weapons": [
