@@ -58,17 +58,26 @@ static char *run_capture(const char *cmd, size_t maxb, int *rc, size_t *nout) {
 #include "studio/director/all.c"
 static const StMaker WORLD = {NULL, "city|house", "", "", 0, NULL, NULL}, LIFE = {mvl_make, MVL_KIND, MVL_HELP, MVL_SAMPLE, 0, "life", mvl_main};
 static const StMaker *stu_part_at(int k) { return k == 0 ? &WORLD : k == 1 ? &LIFE : NULL; }
-/* movetest gait pessoa.glb [andar...]: as curvas de cada passada em 20 pontos, sem gravar nada: joelho, coxa e pe em graus, quadril em mm */
+/* movetest gait pessoa.glb [andar...]: so texto, em menos de um segundo; falha se alguem manca, patina ou quebra o ombro. As curvas de cada passada em 20 pontos, sem gravar nada: joelho, coxa e pe em graus, quadril em mm */
 static int gait_main(int c, char **v) {
+    int bad = 0;
     static MvLife L; static SiModel m; MvLife *l = &L; l->who = (MvWho){1, 30, 1, 0, "calm", 0, 0, 0, 0, 0, 0, 0, 0, 0}; if (!c || !si_load(v[0], &m) || !mv_rig(&l->r, &m) || !mvl_data(l, "")) { fprintf(stderr, "%s\n", g_si_err); return 1; } mv_who(&l->who); const MvRig *r = &l->r; const int *q = r->map;
     for (int i = 0; i < l->b.nm; i++) { const MvMove *k = &l->b.M[i]; int on = c < 2; for (int a = 1; a < c; a++) on |= !strcmp(v[a], k->name); if (!k->hasgait || !on) continue; MvClip g; mvl_clip(l, &m, k, NULL, &g); const int h = (g.n - 1) / 2; double as = 0, y0 = 9, y1 = 0; for (int f = 0; f < g.n; f++) { const SiV a = g.f[f].P[q[SH_LFOOT]], b = g.f[(f + h) % (g.n - 1)].P[q[SH_RFOOT]]; as = si_max(as, si_len(si_v(a.x + b.x, a.y - b.y, a.z - b.z))); const double y = g.f[f].P[q[SH_HIPS]].y; y0 = si_min(y0, y); y1 = si_max(y1, y); }
-        l->slip = l->dig = 0; mvl_feet(l, k, &g); printf("%s: T %.2f v %.2f, legs differ %.1f mm, slide %.1f mm, dig %.1f mm, hip %.0f..%.0f mm, passo %.2f m\n", k->name, g.dur, g.speed, as * 1000, l->slip * 1000, l->dig * 1000, y0 * 1000, y1 * 1000, g.speed * g.dur);
+        l->slip = l->dig = l->limp = l->arms_ = l->elbow = 0; mvl_feet(l, k, &g); printf("%s: T %.2f v %.2f, legs differ %.1f mm, slide %.1f mm, dig %.1f mm, hip %.0f..%.0f mm, passo %.2f m, arms differ %.1f mm, elbow off the back %.0f graus\n", k->name, g.dur, g.speed, as * 1000, l->slip * 1000, l->dig * 1000, y0 * 1000, y1 * 1000, g.speed * g.dur, l->arms_ * 1000, l->elbow);
+        if (l->limp > 0.003 || l->slip > 0.016 || l->dig > 0.004 || l->arms_ > 0.003 || l->elbow > 30) { bad++; printf("FAIL %s: limps %.1f mm, slides %.1f, floor %.1f, arms %.1f, elbow %.0f\n", k->name, l->limp * 1000, l->slip * 1000, l->dig * 1000, l->arms_ * 1000, l->elbow); }
         for (int w = 0; w < 4; w++) { printf("  %s", (const char *[]){"knee ", "thigh", "foot ", "hip  "}[w]); for (int e = 0; e < 20; e++) { const MvPose *p = &g.f[e * (g.n - 1) / 20]; const SiV a = p->P[q[SH_LUL]], b = p->P[q[SH_LLL]], f = p->P[q[SH_LFOOT]], t = p->P[q[SH_LTOE]], u = si_unit(si_sub(b, a)), z = si_unit(si_sub(f, b)); printf(" %4.0f", w == 0 ? acos(si_clamp(si_dot(u, z), -1, 1)) / MV_DG : w == 1 ? atan2(u.z, -u.y) / MV_DG : w == 2 ? atan2(t.y - f.y, t.z - f.z) / MV_DG : p->P[q[SH_HIPS]].y * 1000); } printf("\n"); } mv_clipfree(&g); }
-    printf("  uma pessoa andando (Winter), joelho: 5 12 18 15 10 7 6 7 12 22 38 55 65 62 50 32 13 3 1 3; correndo: 15 30 42 42 32 22 20 35 60 85 100 105 100 85 65 45 25 12 10 12\n"); return 0;
+    printf("  uma pessoa andando (Winter), joelho: 5 12 18 15 10 7 6 7 12 22 38 55 65 62 50 32 13 3 1 3; correndo: 15 30 42 42 32 22 20 35 60 85 100 105 100 85 65 45 25 12 10 12\n%s\n", bad ? "gait: FAILED" : "gait: ok"); return bad != 0;
+}
+/* movetest arms pessoa.glb: todos os movimentos, com a arma de cada um; so texto. Lista os que passam do que um braco faz */
+static int arms_main(int c, char **v) {
+    static MvLife L; static SiModel m; MvLife *l = &L; l->who = (MvWho){1, 30, 1, 0, "calm", 0, 0, 0, 0, 0, 0, 0, 0, 0}; if (!si_load(v[0], &m) || !mv_rig(&l->r, &m) || !mvl_data(l, "")) return 1; mv_who(&l->who); int bad = 0, n = 0;
+    for (int i = 0; i < l->b.nm; i++) { const MvMove *k = &l->b.M[i]; MvClip g; mvl_clip(l, &m, k, k->hold[0] ? mva_find(&l->arms, k->hold) : NULL, &g); MvArmCheck a; mv_armcheck(&l->r, &g, &a); int f = 0; for (int q = 0; q < MVQ_N; q++) f |= a.v[q] > MVQ_LIM[q]; n++; bad += f;
+        if (f || c > 1) { printf("%s %-14s", f ? "FAIL" : "ok  ", k->name); for (int q = 0; q < MVQ_N; q++) { printf("  %s%s %4.0f", (const char *[]){"back+", "cross", "twist", "deg/s"}[q], a.v[q] > MVQ_LIM[q] ? "!" : " ", a.v[q]); if (a.v[q] > MVQ_LIM[q]) printf(" (%c %.2f s)", a.side[q], a.t[q]); } printf("\n"); } mv_clipfree(&g); }
+    printf("arms: %d of %d movements past the limits\n", bad, n); return bad != 0;
 }
 /* movetest sheet pessoa.glb andar saida.png [arma]: 12 quadros do ciclo, de lado em cima e de frente embaixo */
 static int sheet_main(int c, char **v) {
     static MvLife L; static SiModel m, w; MvLife *l = &L; l->who = (MvWho){1, 30, 1, 0, "calm", 0, 0, 0, 0, 0, 0, 0, 0, 0}; if (!si_load(v[0], &m) || !mv_rig(&l->r, &m) || !mvl_data(l, "")) { fprintf(stderr, "%s\n", g_si_err); return 1; } mv_who(&l->who); if (c > 3) mvl_arms(l, v[3]);
     const MvMove *k = mv_move(&l->b, v[1]); if (!k) return 1; MvArm *a = c > 3 && l->na ? l->arm[0] : NULL; MvProp pr = {&w, a, 0, 0, 0}; int np = 0; if (a) { const char *p = mvl_weapon(a->name, a); np = p && si_load(p, &w); } MvClip g; mvl_clip(l, &m, k, a, &g); SiPic s = mv_strip(&m, &l->r, &g, &pr, np, 12, 0.72, 90, 0); return !si_png(v[2], s.px, s.w, s.h, 3);
 }
-int main(int c, char **v) { if (c > 4 && !strcmp(v[1], "sheet")) return sheet_main(c - 2, v + 2); if (c > 2 && !strcmp(v[1], "gait")) return gait_main(c - 2, v + 2); return c > 1 && !strcmp(v[1], "project") ? dr_main_cmd(c - 2, v + 2) : c > 1 && !strcmp(v[1], "life") ? mvl_main(c - 2, v + 2) : 2; }
+int main(int c, char **v) { if (c > 2 && !strcmp(v[1], "arms")) return arms_main(c - 2, v + 2); if (c > 4 && !strcmp(v[1], "sheet")) return sheet_main(c - 2, v + 2); if (c > 2 && !strcmp(v[1], "gait")) return gait_main(c - 2, v + 2); return c > 1 && !strcmp(v[1], "project") ? dr_main_cmd(c - 2, v + 2) : c > 1 && !strcmp(v[1], "life") ? mvl_main(c - 2, v + 2) : 2; }
