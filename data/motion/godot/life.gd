@@ -606,7 +606,8 @@ func tick(dir: Vector3, speed: float, delta: float) -> Array:
 		var before := t
 		t += delta
 		var c: Dictionary = clips[act]
-		if c.loop and t >= span:
+		var turns: bool = c.loop and not (state == "act" and act == held.get("shoot", ""))      # a rajada acaba quando o dedo solta: cada volta e um tiro pedido
+		if turns and t >= span:
 			t = fmod(t, span)
 			before = minf(before, t)
 		if c.has("hit") and state == "act":
@@ -623,7 +624,7 @@ func tick(dir: Vector3, speed: float, delta: float) -> Array:
 			if foe and is_instance_valid(foe) and c.has("hit") and t < float(c.hit.at[0]):      # vira para quem vai acertar
 				var d := foe.global_position - body.global_position
 				body.face(body.global_position + d.rotated(Vector3.UP, -_slant(c.hit)), delta * 2.5)
-		if t >= span and not clips[act].loop:
+		if t >= span and not turns:
 			_done()
 	shown_ammo = _ammo()
 	var out := dir

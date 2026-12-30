@@ -17,6 +17,7 @@ static void mvg_hull(MvRig *r, const SiModel *m) {
 }
 /* sobe o quadril o que falta para o corpo encostar no chao em vez de entrar nele */
 static void mvg_rest(const MvRig *r, const SiBone *B, const MvHold *h, int n, double (*c)[MV_NC], MvPose *f) { if (r->nh) for (int i = 0; i < n; i++) for (int it = 0; it < 5; it++) { const double low = mvg_low(r, &f[i], c[i][MV_LIMP] < 0.5); if (low > -0.0008) break; c[i][MV_HIP + 1] -= low / r->L; mv_solve(r, B, c[i], h, &f[i]); } }
+static double mv_between(SiV a, SiV b) { return atan2(si_len(si_cross(a, b)), si_dot(a, b)); }
 typedef struct { SiV p, v; } MvgBob;
 static void mvg_step(MvgBob *b, SiV hold, double lo, double hi, double floor, double dt) {      /* peso preso por um fio entre lo e hi, com chao */
     b->v.y -= 9.81 * dt; b->v = si_mul(b->v, 1 - 1.6 * dt); SiV p = si_add(b->p, si_mul(b->v, dt)); SiV d = si_sub(p, hold); const double l = si_len(d); if (l > 1e-6 && (l > hi || l < lo)) p = si_add(hold, si_mul(d, (l > hi ? hi : lo) / l));
@@ -39,6 +40,12 @@ static void mvg_limp(const MvRig *r, const SiBone *B, const MvHold *h, int n, do
             if (w < 0.01) continue; double *o = c[i]; for (int s = 0; s < 2; s++) o[MV_GRIP + s] = c0[i][MV_GRIP + s] * (1 - w) + 0.24 * w; for (int s = 0; s < 2; s++) { const SiV t = si_mul(si_sub(si_mix(anim[s], b[s].p, w), hold[2]), 1 / A); o[MV_FREE + s] = 1; o[MV_REACH + 3 * s] = t.x; o[MV_REACH + 3 * s + 1] = t.y; o[MV_REACH + 3 * s + 2] = t.z; o[MV_FLOOR + s] = c0[i][MV_FLOOR + s] * (1 - w); }
             { const SiV l = si_mul(si_qrot(ic, si_sub(b[2].p, hold[2])), 1 / hl); const double pt = asin(si_clamp(l.z, -1, 1)) / MV_DG, ro = atan2(-l.x, l.y) / MV_DG, v = w; o[MV_HEAD + 1] = c0[i][MV_HEAD + 1] * (1 - v) + pt * v; o[MV_HEAD + 2] = c0[i][MV_HEAD + 2] * (1 - v) + ro * v; o[MV_TUCK] = si_max(c0[i][MV_TUCK], v); }
         }
+        /* a mao que bate no tronco ou no chao muda de rumo de uma vez: o braco leva alguns centesimos */
+        for (int it = 0; it < 2; it++) for (int e = MV_REACH; e < MV_REACH + 6; e++) { double was = c[0][e]; for (int i = 1; i + 1 < n; i++) { const double now = c[i][e]; if (c0[i][MV_LIMP] >= 0.01 && c0[i - 1][MV_LIMP] >= 0.01) c[i][e] = 0.25 * was + 0.5 * now + 0.25 * (c0[i + 1][MV_LIMP] >= 0.01 ? c[i + 1][e] : now); was = now; } }
+        for (int s = 0; s < 2; s++) { const int ua = q[s ? SH_RUA : SH_LUA]; const double lim = 1100 * MV_DG * dt; for (int it = 0; it < 80; it++) { int hit = 0; for (int i = 0; i + 1 < n; i++) {
+            if (c0[i][MV_LIMP] < 0.01 || c0[i + 1][MV_LIMP] < 0.01) continue; SiV d[2], o[2]; double w[2]; for (int k = 0; k < 2; k++) { const double *u = c[i + k] + MV_REACH + 3 * s; o[k] = si_sub(f[i + k].P[ua], f[i + k].P[nk]); d[k] = si_sub(si_v(u[0] * A, u[1] * A, u[2] * A), o[k]); }
+            const double y = mv_between(d[0], d[1]); if (y <= lim * 1.02) continue; hit = 1; w[0] = !i || c0[i - 1][MV_LIMP] < 0.01 ? 0 : i + 2 == n ? 1 : 0.5; w[1] = 1 - w[0]; SiV ax = si_cross(d[0], d[1]); if (si_len(ax) < 1e-6) ax = si_v(0, 1, 0); ax = si_unit(ax);
+            for (int k = 0; k < 2; k++) { const SiV v = si_mul(si_add(si_qrot(si_qaxis(ax, (k ? -1 : 1) * w[k] * (y - lim)), d[k]), o[k]), 1 / A); double *u = c[i + k] + MV_REACH + 3 * s; u[0] = v.x; u[1] = v.y; u[2] = v.z; } } if (!hit) break; } }
         for (int i = 0; i < n; i++) if (c0[i][MV_LIMP] >= 0.01) mv_solve(r, B, c[i], h, &f[i]);
     }
     free(c0);

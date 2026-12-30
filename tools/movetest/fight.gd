@@ -260,6 +260,11 @@ func _guns(a: String, b: String) -> void:      # cada arma de fogo que a pessoa 
 		await wait(0.6)
 		check("%s hits at 9 m and spends one round" % name, r[1].health < 100.0 and s.left() == full - 1, [r[1].health, s.left()])
 		check("%s stays aimed after the shot" % name, s.state in ["aim", "act"], s.state)
+		s.aim(false, at)      # o dedo soltou: nao sai mais nada
+		await wait(1.5)
+		var out := world.get_child_count()
+		await wait(1.0)
+		check("%s stops when the trigger is let go" % name, s.state == "free" and s.left() == full - 1 and world.get_child_count() <= out, [s.state, s.left(), world.get_child_count(), out])
 		var shots := 1
 		var t := 0.0
 		r[1].position = Vector3(0, 0, 40)
