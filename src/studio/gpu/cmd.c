@@ -37,6 +37,7 @@ static int sg_shot_make(SgShot *s, const SgOpt *o) {
     if (o->groom && s->ng == 1) for (int i = 1; i < 4; i++) { char bs[1600]; snprintf(bs, sizeof bs, "%.1500s.%d", o->groom, i); if (sg_groom_load(&s->g[s->ng], bs)) sg_reach(&s->g[0], &s->g[s->ng++]); }      /* o personagem pronto nao tem mais as malhas de guia */
     if (strcmp(s->g[0].st.name, "none")) { const float k = 1 - .58f * vw_clampf((s->g[0].st.eu + .4f * s->g[0].st.ph) / 1.8f, 0, 1); s->c.skin = vw3_mul(s->c.skin, k); }      /* entre as raizes ve-se a pele com fios escuros brotando, nao a pele limpa */
     else memset(s->c.root, 0, (size_t)s->c.all.nv * sizeof(float));      /* careca: a pele da cabeca aparece como e */
+    for (int i = 1; i < s->ng; i++) if (s->c.on && sg_is_beard(&s->g[i].st)) { float *w = sg_beard_cover(&s->c, &s->g[i]); const float k = s->g[i].st.len < .005f ? .45f : .85f; for (int v = 0; v < s->c.all.nv; v++) s->c.root[v] = fmaxf(s->c.root[v], k * w[v]); free(w); }      /* a pele debaixo da barba fica na sombra dela, sem brilho: sem isto o fio claro parece salpico */
     sg_shot_cam(s, o);
     fprintf(stderr, "solid %d triangles, %d strands, %d points, %d brow, lash and beard strands: %.1f s\n", s->c.all.nt, s->g[0].ns, s->g[0].ns * s->g[0].st.np, s->g[1].ns + s->g[2].ns + s->g[3].ns, sg_now() - t); return 1;
 }

@@ -28,6 +28,13 @@ static void sg_part_core(SgPart *a, const SgHold *H, const SgChar *c, const SgMa
     for (int t = 0; t < c->all.nt; t++) { const uint32_t *x = c->all.ix + t * 3L; if (c->root[x[0]] < .45f || c->root[x[1]] < .45f || c->root[x[2]] < .45f) continue; for (int e = 0; e < 3; e++) { const uint32_t v = x[e]; if (id[v] < 0) id[v] = (int)sg_part_v(a, H, vw3_add(c->all.p[v], vw3_mul(c->all.n[v], .0008f + .0014f * sg_smooth(.45f, .9f, c->root[v]))), c->all.n[v], .55f); sg_part_i(a, (uint32_t)id[v]); } }
     free(id);
 }
+/* o miolo da barba: a pele que ela cobre, erguida um pouco menos que os fios. Na beira ele entra na pele, e o contorno que se ve e o dos fios:
+ * from e alto para a borda ficar onde ja ha fio que a esconda, porque ela segue a malha, que e grossa */
+static void sg_part_beard(SgPart *a, const SgHold *H, const SgChar *c, const SgGroom *g) {
+    float *w = sg_beard_cover(c, g); const float L = g->st.len, up = L < .005f ? .0004f : fminf(.0006f + .05f * L, .0028f), from = .58f; int *id = xalloc((size_t)c->all.nv + 1, sizeof *id); memset(id, 255, (size_t)c->all.nv * sizeof *id);
+    for (int t = 0; t < c->all.nt; t++) { const uint32_t *x = c->all.ix + t * 3L; if (w[x[0]] + w[x[1]] + w[x[2]] < 3 * from) continue; for (int e = 0; e < 3; e++) { const uint32_t v = x[e]; if (id[v] < 0) { const float k = sg_smooth(from, .92f, w[v]), r = sg_rnd(sg_hash(v), 3); id[v] = (int)sg_part_v(a, H, vw3_add(c->all.p[v], vw3_mul(c->all.n[v], up * k * (.8f + .4f * r) - .0004f * (1 - k))), c->all.n[v], .46f + .16f * r + .10f * k); } sg_part_i(a, (uint32_t)id[v]); } }
+    free(id); free(w);
+}
 static StJ *sg_i(double v) { return sj_num(v); }
 static StJ *sg_view_add(StJ *root, size_t at, size_t n, int target) { StJ *V = (StJ *)sj_get(root, "bufferViews"), *v = sj_new(SJ_OBJ); sj_set(v, "buffer", sg_i(0)); sj_set(v, "byteOffset", sg_i((double)at)); sj_set(v, "byteLength", sg_i((double)n)); sj_set(v, "target", sg_i(target)); const long i = sj_len(V); sj_push(V, v); return sg_i((double)i); }
 static StJ *sg_acc_add(StJ *root, StJ *view, int type, const char *shape, int n, int norm, const float (*p)[3]) {
@@ -42,8 +49,11 @@ static void sg_prim(StJ *root, StJ *prims, SgBuf *b, const SgPart *a, int mode, 
     sj_set(p, "attributes", at); const size_t o = sg_bin_put(b, a->ix, (size_t)a->ni * 4); sj_set(p, "indices", sg_acc_add(root, sg_view_add(root, o, (size_t)a->ni * 4, 34963), 5125, "SCALAR", a->ni, 0, NULL)); sj_set(p, "mode", sg_i(mode)); sj_set(p, "material", sg_i(mat)); sj_push(prims, p);
 }
 static int sg_hair_mat(StJ *root, const SgStyle *st) {      /* a cor do fio espalhada muitas vezes, vista de longe */
-    StJ *M = (StJ *)sj_get(root, "materials"), *m = sj_new(SJ_OBJ), *p = sj_new(SJ_OBJ), *c = sj_new(SJ_ARR); const float s[3] = {st->eu * .419f + st->ph * .187f, st->eu * .697f + st->ph * .4f, st->eu * 1.37f + st->ph * 1.05f};
-    for (int k = 0; k < 3; k++) sj_push(c, sg_i(vw_clampf(1.25f * expf(-2.6f * sqrtf(fmaxf(s[k], 0))), .004f, .9f))); sj_push(c, sg_i(1));
+    StJ *M = (StJ *)sj_get(root, "materials"), *m = sj_new(SJ_OBJ), *p = sj_new(SJ_OBJ), *c = sj_new(SJ_ARR); float o[3];
+    static const float K[3][4] = {{.38f, -2.18f, .04f, -.17f}, {.54f, -3.20f, .38f, -.99f}, {.28f, -3.88f, .69f, -1.78f}};      /* ajustado a cor que cada cabelo tem de longe: a absorcao de um fio so fazia do castanho e do ruivo um louro escuro */
+    for (int k = 0; k < 3; k++) o[k] = vw_clampf(expf(K[k][0] + K[k][1] * sqrtf(fmaxf(st->eu, 0)) + K[k][2] * st->eu + K[k][3] * st->ph), .004f, .9f);
+    if (st->ph <= 0) o[2] = fmaxf(o[2], .92f * o[1]);      /* grisalho e branco nao amarelam */
+    for (int k = 0; k < 3; k++) sj_push(c, sg_i(o[k])); sj_push(c, sg_i(1));
     sj_set(p, "baseColorFactor", c); sj_set(p, "metallicFactor", sg_i(0)); sj_set(p, "roughnessFactor", sg_i(.62)); sj_set(m, "name", sj_str("hair")); sj_set(m, "pbrMetallicRoughness", p); sj_set(m, "doubleSided", sj_bool(1)); const long i = sj_len(M); sj_push(M, m); return (int)i;
 }
 static int sg_bake(const SgOpt *o) {      /* 0 = feito */
@@ -65,7 +75,11 @@ static int sg_bake(const SgOpt *o) {      /* 0 = feito */
     for (int i = 0; i < s.ng; i++) {
         if (!i && bald) continue; SgPart a = {0}; const int mat = sg_hair_mat(root, &s.g[i].st);
         if (!i) { SgHair h; sg_hair_build(&h, &s.g[0], &s.sdf, &s.f, vw3_sub(hc, far_), vw3_add(hc, far_), o->deep, NULL, NULL, 0); sg_part_core(&a, &K, &s.c, &h.mass); tris += a.ni / 3; sg_prim(root, P, &b, &a, 4, mat); sg_part_free(&a); sg_hair_free(&h); }
-        sg_part_hair(&a, &K, &s.g[i], i ? NULL : &s.sdf, i ? 6000 : o->bake_n); lines += a.ni / 2; sg_prim(root, P, &b, &a, 1, mat); sg_part_free(&a);
+        else if (sg_is_beard(&s.g[i].st)) {      /* a barba tem miolo proprio; a comprida, tambem o do volume que cai do queixo */
+            sg_part_beard(&a, &K, &s.c, &s.g[i]); if (s.g[i].st.len > .03f) { SgHair h; sg_hair_build(&h, &s.g[i], NULL, &s.f, vw3_sub(hc, far_), vw3_add(hc, far_), 3.f, NULL, NULL, 0); const uint32_t v0 = (uint32_t)a.nv; for (int v = 0; v < h.mass.nv; v++) sg_part_v(&a, &K, h.mass.p[v], h.mass.n[v], .50f + .16f * sg_rnd(sg_hash((uint32_t)v), 3)); for (int k = 0; k < h.mass.nt * 3; k++) sg_part_i(&a, v0 + h.mass.ix[k]); sg_hair_free(&h); }
+            tris += a.ni / 3; sg_prim(root, P, &b, &a, 4, mat); sg_part_free(&a);
+        }
+        sg_part_hair(&a, &K, &s.g[i], i ? NULL : &s.sdf, !i ? o->bake_n : sg_is_beard(&s.g[i].st) ? 16000 : 6000); lines += a.ni / 2; sg_prim(root, P, &b, &a, 1, mat); sg_part_free(&a);
     }
     StJ *m = sj_new(SJ_OBJ), *x = sj_new(SJ_OBJ); const long mi = sj_len(M); sj_set(m, "name", sj_str("hair")); sj_set(m, "primitives", P); sj_push(M, m); sj_set(x, "name", sj_str("hair")); sj_set(x, "mesh", sg_i((double)mi)); sj_set(x, "skin", sg_i(0)); sj_push(N, x);
     { StJ *sc = (StJ *)sj_get(root, "scenes"); const int k = (int)sj_d(root, "scene", 0); sc = sc ? sc->kid : NULL; for (int i = 0; sc && i < k; i++) sc = sc->next; StJ *l = sc ? (StJ *)sj_get(sc, "nodes") : NULL; if (!l) { why = "it has no scene"; goto end; } sj_push(l, sg_i(nn)); }

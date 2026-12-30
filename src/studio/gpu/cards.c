@@ -93,7 +93,7 @@ static void sg_braid_cards(GeoMesh *m, const SgGroom *g, int mat) {      /* cada
         }
     }
 }
-static int sg_face_kind(const SgStyle *st) { return fabsf(st->len - .009f) < 1e-5f ? 0 : fabsf(st->len - .010f) < 1e-5f ? 1 : 2; }      /* sobrancelha, cilios, barba */
+static int sg_face_kind(const SgStyle *st) { return !sg_is_beard(st) ? fabsf(st->len - .009f) < 1e-5f ? 0 : 1 : 2; }      /* sobrancelha, cilios, barba */
 /* o penteado s em triangulos, num .glb so dele, no lugar em que esta na pessoa */
 static int sg_cards(SgShot *s, const char *out) {
     const SgGroom *g = &s->g[0]; const SgStyle *st = &g->st; const SgBase B = {&s->c.head, &s->sdf}; const int bald = !strcmp(st->name, "none"), braid = !strcmp(st->name, "braids"), radial = st->comb == 2; char tmp[1700]; snprintf(tmp, sizeof tmp, "%.1600s.png", out);
