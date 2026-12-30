@@ -1,7 +1,7 @@
 #!/bin/bash
 # StudioMake (docs/studio/make-object.md): o pedido em palavras, o objeto por codigo e o recurso de FiveM. As etapas
 # com rede (imagem e 3D) nao rodam aqui: so se confere que avisam quando falta o modelo. Uso: tools/tooltest/studio_make.sh [katana]
-K=$(realpath "${1:-./katana}"); T=$(mktemp -d) || exit 1; trap 'rm -rf "${T:?}"' EXIT; cd "$T" || exit 1; export HOME=$T KATANA_MODELS=$T/none KATANA_LOG=$T/log; unset KATANA_FIVEM_RESOURCES; N=0; F=0
+K=$(realpath "${1:-./katana}"); T=$(mktemp -d) || exit 1; trap 'rm -rf "${T:?}"' EXIT; cd "$T" || exit 1; export HOME=$T KATANA_MODELS=$T/none KATANA_MODULES=-studio_tech KATANA_LOG=$T/log; unset KATANA_FIVEM_RESOURCES; N=0; F=0
 has() { N=$((N+1)); case "$2" in *"$3"*) ;; *) F=$((F+1)); echo "FAIL $1: wanted [$3] in:"; echo "$2" | head -12 | sed 's/^/     /' ;; esac; }
 not() { N=$((N+1)); case "$2" in *"$3"*) F=$((F+1)); echo "FAIL $1: has [$3]" ;; esac; }
 yes() { N=$((N+1)); if ! eval "$2"; then F=$((F+1)); echo "FAIL $1"; fi; }
@@ -17,7 +17,9 @@ has "size in words" "$(p "poste de luz de 5 metros de altura")" "size: 5 m"; has
 has "look" "$(p "lustre de cristal" --size 0.8 --look "crystal chandelier")" "object: crystal chandelier"; has "car is forwarded" "$(p "um carro preto com chamas")" "forwarded to: katana studio vehicle"; has "toy car is not a car" "$(p "carro de brinquedo")" "class: toy"
 has "person" "$(p "um homem de terno")" "StudioCharacter"; has "house" "$(p "uma casa")" "StudioWorld"; has "empty" "$(p "exporte para o fivem")" "does not say what to make"; has "bad way" "$(p "cadeira" --way code)" "is not possible for this object"; has "bad size" "$(p "cadeira" --size big)" "is not a size"
 has "tool: empty" "$(t StudioMake '{}')" "request is missing"; has "no image model" "$(t StudioMake '{"request":"cadeira de madeira"}')" "is not on this machine"; has "missing photo" "$(t StudioMake '{"request":"cadeira","photo":"nope.png"}')" "cannot read the photo nope.png"
-has "exporter off costs nothing" "$(KATANA_MODULES=-studio_fivem t StudioMake '{"request":"taco de beisebol","fivem":true}')" "katana module on studio_fivem"; yes "nothing written" '[ ! -e objects/taco_de_beisebol/taco_de_beisebol.glb ]'
+has "exporter off costs nothing" "$(KATANA_MODULES=-studio_fivem,-studio_tech t StudioMake '{"request":"taco de beisebol","fivem":true}')" "katana module on studio_fivem"; yes "nothing written" '[ ! -e objects/taco_de_beisebol/taco_de_beisebol.glb ]'
+
+has "two colors" "$(p "tenis de corrida branco e azul")" "object: white and blue running shoe"; has "two colors in the detail" "$(p "caneca com listras vermelhas e pretas")" "red and black"
 
 # o que nao da para fazer e dito, sem acusar o que da
 has "motion" "$(p "caixote de madeira que abre")" "NOT DONE (tell the user): parts that move"; has "motion keeps the code" "$(p "caixote de madeira que abre")" "made: by code"; has "light" "$(p "espada que brilha")" "light of its own"

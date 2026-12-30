@@ -50,6 +50,11 @@ end: free(id); free(st); free(im.rgba); return ok;
 }
 /* objeto claro pede fundo escuro: senao o recorte come o objeto */
 static int ob_light(const char *en) { static const char *const L[] = {"white", "silver", "chrome", "beige", "toilet", "refrigerator", "washing", "sink", "ceramic mug", "bone", "bathtub", "milk", "plate", "skull", "aluminum"}; for (size_t i = 0; i < sizeof L / sizeof *L; i++) if (strstr(en, L[i])) return 1; return 0; }
+/* o que o modelo de imagem erra quando so ouve o nome: a forma dita com palavras, e as duas cores nos seus lugares */
+static const char *ob_form(const ObJob *j) {
+    static char b[500]; const int shoe = !strcmp(j->cls, "shoe"), two = strstr(j->a.en, " and ") != NULL && strstr(j->a.en, " and ") < strstr(j->a.en, j->a.n ? j->a.n->en : " and "); if (j->o.look || j->o.photo) return "";
+    snprintf(b, sizeof b, "%s%s", shoe ? " One shoe for one foot, seen from its outer side: a rounded toe at the front end, laces on top, one ankle opening and one heel at the back end." : "", two ? " Both colors are clearly visible: the first one on the main body, the second one on large parts, panels and trim." : ""); return b;
+}
 static int ob_picture(ObJob *j) {
     char ref[1400], cut[1400], why[200] = ""; snprintf(ref, sizeof ref, "%s", ob_path(j, "ref.png")); snprintf(cut, sizeof cut, "%s", ob_path(j, "cut.png")); if (ob_have(cut)) { ob_say(j, "picture: kept from the last time"); return 1; }
     if (j->o.photo && ob_cut(j->o.photo, cut, 1, why, sizeof why)) { ob_say(j, "picture: your photo, cut from its background"); return 1; }
@@ -57,8 +62,8 @@ static int ob_picture(ObJob *j) {
     if (j->o.photo) ob_say(j, "picture: %s; the image model takes the object out of it (about a minute or more)", why); else ob_say(j, "picture: drawing \"%s\" (about a minute or more)", j->a.en);
     int dark = ob_light(j->a.en); char pr[1600];
     for (int t = 0; t < 4; t++) {
-        snprintf(pr, sizeof pr, "%s %s. The whole object is visible and centered, with wide empty margin on every side, seen from a three-quarter view slightly above. It floats in front of a perfectly plain, uniform, solid %s background, with no floor, no shadow, no reflection, no text, no logo, no people and no other object. Even soft light from all sides, sharp focus, realistic materials, high detail.",
-            j->o.photo ? "Studio product photograph of only the object of the reference image, the same shape, colors and materials:" : "Studio product photograph of a single", j->a.en, dark ? "dark slate gray" : "light gray");
+        snprintf(pr, sizeof pr, "%s %s.%s The whole object is visible and centered, with wide empty margin on every side, seen from a three-quarter view slightly above. It floats in front of a perfectly plain, uniform, solid %s background, with no floor, no shadow, no reflection, no text, no logo, no people and no other object. Even soft light from all sides, sharp focus, realistic materials, high detail.",
+            j->o.photo ? "Studio product photograph of only the object of the reference image, the same shape, colors and materials:" : "Studio product photograph of a single", j->a.en, ob_form(j), dark ? "dark neutral gray" : "light gray");
         char sd[24], nw[1400]; snprintf(sd, sizeof sd, "%ld", j->o.seed + t * 101); snprintf(nw, sizeof nw, "%s", ob_path(j, "new.png")); remove(nw); const char *a[24] = {"render", "generate", "--engine", "flux", "--prompt", pr, "--size", "1024x1024", "--steps", "4", "--seed", sd, "--out", nw}; int n = 14; if (j->o.photo) { a[n++] = "--init"; a[n++] = j->o.photo; } a[n] = NULL;
         const int rc = ob_run(j, "picture.log", NULL, a); if (rc || !ob_have(nw)) { printf("error: the picture was not made (exit code %d)\n", rc); ob_tail(j, "picture.log", 4); return 0; }
         if (ob_cut(nw, cut, 0, why, sizeof why)) { rename(nw, ref); ob_say(j, "picture: ready, %s", ref); return 1; } if (strstr(why, "blends")) dark = !dark; if (t < 3) ob_say(j, "picture: %s; drawing another", why); rename(nw, ref);
@@ -83,7 +88,7 @@ static int ob_finish(ObJob *j, int code) {
     if (same) { ob_say(j, "finish: kept from the last time"); return 1; } remove(ob_path(j, "finish.txt")); ob_say(j, "finish: size, clean mesh, textures, copies for distance, collision (about 1 to 4 minutes)");
     const char *a[24] = {"studio", "finish", in, "-o", j->dir, "--name", j->name, "--class", j->cls}; int k = 9; if (j->size > 0) { snprintf(sz, sizeof sz, "%.4f", j->size); a[k++] = "--size"; a[k++] = sz; if (j->axis[0]) { a[k++] = "--axis"; a[k++] = j->axis; } } char cut[1400]; snprintf(cut, sizeof cut, "%s", ob_path(j, "cut.png")); if (code) { a[k++] = "--texture"; a[k++] = "4096"; } else if (ob_have(cut)) { a[k++] = "--photo"; a[k++] = cut; } a[k] = NULL;
     const int rc = ob_run(j, "finish.log", NULL, a); if (rc || !ob_have(glb)) { printf("error: the finish failed (exit code %d)\n", rc); ob_tail(j, "finish.log", 5); return 0; }
-    { char ph[1400]; snprintf(ph, sizeof ph, "%s/%s_photo.png", j->dir, j->name); remove(ph); const char *const p[] = {"studio-tech", "photo", "--glb", glb, "--out", ph, "--size", "960x720", "--spp", "128", NULL}; ob_say(j, "photo of the finished object (about a minute)"); ob_run(j, "photo.log", NULL, p); }      /* sem ela o objeto continua pronto */
+    { char ph[1400]; snprintf(ph, sizeof ph, "%s/%s_photo.png", j->dir, j->name); remove(ph); const char *const p[] = {"studio-tech", "photo", "--glb", glb, "--out", ph, "--size", "960x720", "--spp", "128", NULL}; ob_say(j, "photo of the finished object (1 to 2 minutes)"); ob_run(j, "photo.log", NULL, p); }      /* sem ela o objeto continua pronto */
     stu_save(ob_path(j, "finish.txt"), key, strlen(key)); return 1;
 }
 static int ob_ship(ObJob *j) {
