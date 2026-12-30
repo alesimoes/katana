@@ -27,7 +27,8 @@ static void vh_arches(VhModel *m, HsSurf *o) {
         { GeoMesh *l = geo_new(); const double xi = m->rx - c->s.tw / 2 - .10; for (int i = 0; i < n; i++) { const double x = vh_basex(c, p[i].x, p[i].y); geo_vert(l, gv(x - .012, p[i].y, p[i].x)); geo_vert(l, gv(xi, p[i].y, p[i].x)); } for (int i = 0; i + 1 < n; i++) geo_quad(l, 2 * i, 2 * i + 1, 2 * i + 3, 2 * i + 2, 0); const int v = geo_vert(l, gv(xi, c->s.R * .7, c->ax[a])); for (int i = 0; i + 1 < n; i++) geo_tri(l, v, 2 * i + 3, 2 * i + 1, 0); GeoMesh *b = geo_copy(l); geo_flip(b); hs_put(&s, l, geo_xf_id(), VM_DARK, 40); geo_free(b); } vh_sym(o, &s); free(p);
     }
 }
-static void vh_plate(VhModel *m, HsSurf *o, int rear, double y) { GV3 n, p = rear ? vh_rearp(m, 0, y, &n) : vh_frontp(m, 0, y, &n); n.x = 0; n = gv_norm(n); const GeoXf x = hs_aim(gv_mad(p, n, .008), n, VY); hs_box(o, x, .36, .155, .012, .005, 1, VM_TRIM); const GeoXf q = hs_aim(gv_mad(p, n, .0135), n, VY); hs_box(o, q, .325, .120, .005, .002, 1, VM_PLATE); }
+/* lift: quanto a chapa de baixo esta afastada da superficie-mae */
+static void vh_plate(VhModel *m, HsSurf *o, int rear, double y, double lift) { GV3 n, p = rear ? vh_rearp(m, 0, y, &n) : vh_frontp(m, 0, y, &n); n.x = 0; n = gv_norm(n); const GeoXf x = hs_aim(gv_mad(p, n, lift + .008), n, VY); hs_box(o, x, .36, .155, .012, .005, 1, VM_TRIM); const GeoXf q = hs_aim(gv_mad(p, n, lift + .0135), n, VY); hs_box(o, q, .325, .120, .005, .002, 1, VM_PLATE); }
 /* limpador: braco e palheta deitados sobre o vidro */
 static void vh_wiper(VhModel *m, HsSurf *o, double x0, double z0, double x1, double z1) {
     GV3 a[9], b[9], n; for (int i = 0; i < 9; i++) { const double t = i / 8.; GV3 p = vh_topp(m, hs_mix(x0, x1, t), hs_mix(z0, z1, t), &n); a[i] = gv_mad(p, n, .012 + .012 * sin(GEO_PI * t)); const double u = .28 + .95 * t; p = vh_topp(m, hs_mix(x0, x1, u) + .012, hs_mix(z0, z1, u) + .018, &n); b[i] = gv_mad(p, n, .007); }

@@ -37,7 +37,7 @@ Everything has a default. A value the generator cannot do is an error that says 
 | `mass`, `seed`, `name` | kg, written in the file; shape of the flames; file name |
 | `quality` | `game` (default, 207 to 228 thousand triangles by body; it was 168 to 189 thousand before the full interior) or `show` (354 thousand for the sedan) |
 | `texture`, `lods` | 512 to 8192 (default 4096); 0 to 4 copies (default 4) |
-| `pictures`, `picture_size`, `samples` | `front34`, `rear34`, `side`, `front`, `rear`, `top`, `lamp`, `cabin`, and inside or opened: `driver`, `dash`, `seats`, `door`, `engine`, `trunk`, `open`, `open_rear` (default the first two, `[]` for none; up to 16); `[1280, 720]`; 96 paths per pixel |
+| `pictures`, `picture_size`, `samples` | `front34`, `front34_r` (the other side), `rear34`, `side`, `front`, `rear`, `top`, `lamp`, `cabin`, and inside or opened: `driver`, `dash`, `seats`, `door`, `engine`, `trunk`, `open`, `open_rear` (default the first two, `[]` for none; up to 16); `[1280, 720]`; 96 paths per pixel |
 
 ## Files
 
@@ -96,7 +96,8 @@ At `texture: 4096` a decal takes 32 MB of video memory in the game file, and the
 1. **Mother surface** (`vehicle/hull.c`): one smooth body with no gaps, from a plan, a roof line and side profiles. Its normals are kept to the end, so a cut never dents the reflection.
 2. **Cuts** (`hard/surf.c`): curves drawn in side, top or front view cut the mesh exactly, keeping the normals.
 3. **Panels** (`hard/panel.c`): each region gets half the gap, a rolled edge, an inward fold and, if it opens, a back.
-4. **Trim, lamps, wheels**: profiles, ribs, lathes and wires from `hard/part.c`.
+4. **Trim, lamps, wheels**: profiles, ribs, lathes and wires from `hard/part.c`. A headlight is a band that follows the edge of the hood at a fixed distance, from beside the grille round the corner of the fender; the top of the grille,
+   the bumper seam and the light bones are derived from it. Rear lamps: red above, reverse light and amber indicator below.
 5. **Cabin** (`vehicle/cabin.c`): dash, instruments, navigation screen, steering wheel, console, shifter, pedals, seats, belts, visors, mirror. Seams are real stitches, four triangles each.
 6. **Doors** (`vehicle/door.c`): the panel follows the skin at a thickness that varies (armrest, pocket, soft top); door frame, seal, sill plate and pillars follow the outline of the same cut that made the door.
 7. **Engine bay and trunk** (`vehicle/bay.c`): a tub that follows the hood opening, a generic in-line engine with its parts, a lined trunk or a truck bed. The sizes come from the room the body leaves.
@@ -108,7 +109,7 @@ At `texture: 4096` a decal takes 32 MB of video memory in the game file, and the
 
 ```
 sh tools/vehicletest/build.sh && tools/vehicletest/vehicletest out/car '{"body": "sport"}'      the generator alone, built in seconds
-python3 tools/vehicletest/check.py out/car/*.glb      reads the files back (needs numpy): UV, normals, winding, closed convex solids, gap between the doors
+python3 tools/vehicletest/check.py out/car/*.glb      reads the files back (needs numpy): UV, normals, winding, closed convex solids, gap between the doors, every light bone on its lamp and mirrored
 ```
 
 ## Limits

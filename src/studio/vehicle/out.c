@@ -122,7 +122,7 @@ static void vo_look(VhView *v, GV3 eye, GV3 d, double fov, double ex) { const do
 static int vo_view(const VhWhole *w, const VhAskd *q, const char *n, VhView *v) {
     const VhSpec *s = &q->s; const double L = s->L * q->k[2], H = s->H * q->k[1], zf = s->L / 2; const VhCab b = vh_cab(&w->m->c); *v = (VhView){40, 5, 1.62 * L, 27, gv(0, H * .47, 0), q->w, q->h, q->spp, 1.0};
 #define IS(t) (!strcmp(n, t))
-    if (IS("rear34")) v->az = 145, v->el = 8; else if (IS("side")) v->az = 90, v->el = 3; else if (IS("front")) v->az = 0, v->el = 4, v->dist = 1.3 * L; else if (IS("rear")) v->az = 180, v->el = 5, v->dist = 1.3 * L; else if (IS("top")) v->az = 90, v->el = 62;
+    if (IS("front34_r")) v->az = -40; else if (IS("rear34")) v->az = 145, v->el = 8; else if (IS("side")) v->az = 90, v->el = 3; else if (IS("front")) v->az = 0, v->el = 4, v->dist = 1.3 * L; else if (IS("rear")) v->az = 180, v->el = 5, v->dist = 1.3 * L; else if (IS("top")) v->az = 90, v->el = 62;
     else if (IS("lamp")) v->az = 32, v->el = 6, v->dist = .52 * L, v->at = gv(s->W * .33, s->hood * .88 * q->k[1], L / 2 - .1); else if (IS("cabin")) v->az = 62, v->el = 16, v->dist = .72 * L, v->at = gv(0, H * .72, s->cowl * .4);
     else if (IS("driver")) vo_look(v, vo_scale(q, b.eye), gv(-.20, -.29, 1), 58, 1.8), v->open = 8; else if (IS("dash")) vo_look(v, vo_scale(q, gv(0, b.belt + .20, b.zd - .78)), gv(0, -.24, 1), 52, 1.8), v->open = 8; else if (IS("seats")) vo_look(v, vo_scale(q, gv(.06, b.belt + .20, b.zd + .02)), gv(-.10, -.36, -1), 68, 1.8), v->open = 8;
     else if (IS("open")) { v->az = 48; v->el = 13; v->dist = 1.75 * L; v->exposure = 1.25; return 7; } else if (IS("open_rear")) { v->az = 146; v->el = 17; v->dist = 1.75 * L; v->exposure = 1.25; return 7; }
@@ -138,7 +138,7 @@ static const char VH_HELP[] =
     "  body sedan|hatch|sport|pickup|wedge   color, color2, wheel_color, caliper_color, trim_color, interior_color: name or #rrggbb\n"
     "  finish metallic|gloss|pearl|satin|matte   decal none|flames|stripes|two_tone, decal_colors, decal_length   doors 2|4   spokes 4..14\n"
     "  length width height (metres, 12% around the body's own)   tint 0..1   lights true|false   mass   seed   name\n"
-    "  quality game|show   texture 512..8192   lods 0..4   pictures [front34, rear34, side, front, rear, top, lamp, cabin, driver, dash, seats, door, engine, trunk, open, open_rear]   picture_size [w, h]   samples\n";
+    "  quality game|show   texture 512..8192   lods 0..4   pictures [front34, rear34, side, front, rear, top, lamp, cabin, driver, dash, seats, door, engine, trunk, open, open_rear, front34_r]   picture_size [w, h]   samples\n";
 static int vh_main(int argc, char **argv) {
     if (argc < 1 || !strcmp(argv[0], "help") || argv[0][0] == '-') { fputs(VH_HELP, argc ? stdout : stderr); return argc ? 0 : 2; }
     const char *dir = argv[0], *txt = argc > 1 ? argv[1] : "{}"; char *own = NULL, er[200] = ""; size_t tn = strlen(txt); int rc = 1; StJ *j = NULL; VhAskd *q = xalloc(1, sizeof *q); const double t = tq_now();
