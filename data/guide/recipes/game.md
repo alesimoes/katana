@@ -17,5 +17,5 @@ needs: GameProject, GameThing, GameMission
 > GameMission {"title": "O recado", "giver": "Maria", "steps": [{"do": "talk", "to": "Maria", "say": ["maria: Preciso de ajuda."]}, {"do": "survive", "seconds": 30}]}
 7. op continue again: it makes what is missing, builds, and plays every mission to the end.
 8. Tell how to open it, what is still a stand-in, and ask what comes next.
-9. Another engine later: op build with `target` web, unreal or all. The web one opens with `katana game run FOLDER/web`; the Unreal one was never opened in the engine, say so.
+9. Another engine later: op build with `target` web, unreal or all. The user opens the game with `katana game play FOLDER web`; the Unreal one was never opened in the engine, say so.
 10. FiveM, only when asked: op fivem writes the missions as a resource.

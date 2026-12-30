@@ -39,7 +39,7 @@ To move only one person: `katana studio life data <live.glb> <folder> <id>` writ
 | Rules in | GDScript, `scripts/` | JavaScript, `js/` | C++17 without the engine, `Source/Katana/Rules/` |
 | Drawn by | Godot | own WebGL 2 renderer | the engine, `KatanaWorld.cpp` |
 | Yours, kept by `build` | `scripts/extra.gd`, `project.godot`, `main.tscn` | `js/extra.js` | `Source/Katana/KatanaExtra.cpp`, `Config/*.ini` |
-| Open it | the folder in Godot | `katana game run <project>/web` | `Katana.uproject`, then the import script once |
+| Open it | `katana game play <project> godot` | `katana game play <project> web` | `Katana.uproject`, then the import script once |
 | Check it | `katana game check <project>/godot` | `katana game check <project>/web` | `katana game check <project>/unreal` |
 
 Keys and pad are the same in all ([motion.md](motion.md)). A rule changed in one language must be changed in the three; the same fight checks (`tools/movetest/fight.gd`, `fight.mjs`, `fight.cpp`) hold them together.

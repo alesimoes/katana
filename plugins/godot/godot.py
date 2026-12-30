@@ -2,7 +2,7 @@
 """katana game plugin for the Godot engine (4.x). Standard library only; the engine is a program of the user, never installed here.
 
 run doctor | new <folder> --title T | check <folder> [--no-shot] [--frames N] | run <folder> [scene] [--frames N]
-    | shot <folder> [scene] [--frames N] [--shot FILE] [--display] | script <folder> <file.gd> [args...]
+    | play <folder> (on the screen, to be played) | shot <folder> [scene] [--frames N] [--shot FILE] [--display] | script <folder> <file.gd> [args...]
 Exit code: 0 passed, 1 the project failed, 2 wrong arguments, 3 the engine is missing (nothing was checked)."""
 import glob, os, re, shutil, signal, subprocess, sys, tempfile
 
@@ -200,7 +200,7 @@ def main(argv):
     folder, scene = plain[0], plain[1] if len(plain) > 1 else None
     if verb == "new":
         return new(folder, options["--title"])
-    if verb not in ("check", "run", "shot", "script"):
+    if verb not in ("check", "run", "play", "shot", "script"):
         print(__doc__)
         return 2
     if not engine:
@@ -211,6 +211,12 @@ def main(argv):
     if scene and verb != "script" and not scene.startswith("res://"):
         scene = "res://" + os.path.relpath(scene, folder) if os.path.exists(scene) else "res://" + scene
     base = [engine, "--headless", "--path", folder]
+    if verb == "play":      # a window of the user; the first time the engine has to import the models
+        if not os.path.isdir(os.path.join(folder, ".godot", "imported")):
+            print("importing the models, only the first time...", flush=True)
+            if not step(folder, "import", base + ["--import"], 1200)[0]:
+                return 1
+        return subprocess.run([engine, "--path", folder]).returncode
     if verb == "script":
         if not scene:
             print("usage: katana game script <folder> <file.gd> [args...]")
