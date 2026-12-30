@@ -1,7 +1,8 @@
 #!/bin/bash
 # Movimento e luta de pessoas (docs/studio/motion.md) pela ferramenta que o modelo chama e pelos comandos, sem modelo de linguagem e sem rede.
-# Usa o boneco do proprio katana; com KATANA_PERSON=pessoa.glb usa essa. As armas sao feitas numa pasta nova (cerca de 20 s cada uma).
-# Com Godot (KATANA_GODOT), as regras da luta e as teclas do jogador num jogo montado. Uso: tools/tooltest/studio_motion.sh [katana]
+# Por padrao so compara texto, num boneco de caixas pronto (fixtures/man.glb), sem fazer arma nem figura. VISUAL=1 tambem roda o pedido inteiro
+# no boneco do katana (KATANA_PERSON=pessoa.glb usa essa) com armas (cerca de 20 s cada), a figura e, com KATANA_GODOT, a luta num jogo.
+# Uso: tools/tooltest/studio_motion.sh [katana]
 K=$(realpath "${1:-./katana}"); R=$(cd "$(dirname "$0")/../.." && pwd); T=$(mktemp -d) || exit 1; trap 'rm -rf "${T:?}"' EXIT; cd "$T" || exit 1
 export HOME=$T/home KATANA_LOG=$T/log KATANA_BIN=$K; unset KATANA_MOTION_LIB; mkdir -p "$HOME"; N=0; F=0
 has() { N=$((N+1)); case "$2" in *"$3"*) ;; *) F=$((F+1)); echo "FAIL $1: wanted [$3] in:"; echo "$2" | head -12 | sed 's/^/     /' ;; esac; }
@@ -16,21 +17,25 @@ o=$("$K" studio life list "voadora"); has "word in portuguese" "$o" "flying_kick
 for w in espada katana faca machado lança bastão escudo arco besta flecha virote; do has "make-object $w by code" "$("$K" studio make-object "$w" --plan 2>&1)" "made: by code"; done
 not "a kitchen knife is not a weapon" "$("$K" studio make-object "faca de cozinha" --plan 2>&1)" "made: by code"
 
-# pela ferramenta, num pedido so
-P=${KATANA_PERSON:-}; [ -n "$P" ] && P=$(realpath "$P") || { "$K" studio part human_rig body.glb '{}' >/dev/null 2>&1; P=$T/body.glb; }; cp "$P" hero.glb || exit 1
-o=$(t StudioMotion '{"file":"hero.glb","request":"capoeirista com faca, bravo"}'); has "one request" "$o" "studio life: ok"; has "style" "$o" "style capoeira"; has "mood" "$o" "angry"; has "weapon" "$o" "knife"; has "read back" "$o" "joints within 0."; has "by code" "$o" "0 of them from the animation library"
-o=$(t StudioMotion '{"file":"hero.glb","style":"boxing","moves":"andar, jab, uppercut","out":"few.glb","sheet":"few.png"}'); has "few" "$o" "3 movements"; N=$((N+1)); [ -s few.png ] || { F=$((F+1)); echo "FAIL sheet"; }
+# erros e um pedido curto, pelo texto da resposta
+cp "$R/tools/tooltest/fixtures/man.glb" hero.glb || exit 1
 has "no file" "$(t StudioMotion '{}')" "StudioMotion("
 has "not there" "$(t StudioMotion '{"file":"none.glb"}')" "error"
 has "wrong style" "$(t StudioMotion '{"file":"hero.glb","style":"sumo"}')" "error"
-has "wrong mood" "$("$K" studio life hero.glb --mood verde)" "there is no mood"
-has "wrong move" "$("$K" studio life hero.glb --moves "voar de costas")" "there is no movement"
+has "wrong mood" "$("$K" studio life hero.glb --mood verde 2>&1)" "there is no mood"
+has "wrong move" "$("$K" studio life hero.glb --moves "voar de costas" 2>&1)" "there is no movement"
+o=$(t StudioMotion '{"file":"hero.glb","style":"boxing","moves":"andar, jab, uppercut","out":"few.glb"}'); has "few" "$o" "3 movements"; has "read back" "$o" "joints within 0."; has "by code" "$o" "0 of them from the animation library"
 # um golpe novo, so com dados
 echo '{"moves":[{"name":"elbow","words":"cotovelada","group":"punch","style":"mix","base":"guard","time":0.5,"keys":[[0.18,{"reachR":[0.02,0.1,0.62],"elbowR":80},"hit"]],"hit":{"at":[0.15,0.22],"part":"handR","damage":11,"level":"high"}}]}' > mine.json
 has "a strike of the user" "$("$K" studio life hero.glb --add mine.json --moves cotovelada -o e.glb)" "1 movements"
 # desligado, o resto continua
 "$K" module off studio_motion >/dev/null; o=$("$K" studio life list 2>&1); not "off" "$o" "flying_kick"; "$K" module on studio_motion >/dev/null; has "on again" "$("$K" studio life list)" "flying_kick"
 
+if [ "${VISUAL:-}" = 1 ]; then
+# pela ferramenta, num pedido so
+P=${KATANA_PERSON:-}; [ -n "$P" ] && P=$(realpath "$P") || { "$K" studio part human_rig body.glb '{}' >/dev/null 2>&1; P=$T/body.glb; }; cp "$P" hero.glb || exit 1
+o=$(t StudioMotion '{"file":"hero.glb","request":"capoeirista com faca, bravo"}'); has "one request" "$o" "studio life: ok"; has "style" "$o" "style capoeira"; has "mood" "$o" "angry"; has "weapon" "$o" "knife"; has "read back" "$o" "joints within 0."; has "by code" "$o" "0 of them from the animation library"
+o=$(t StudioMotion '{"file":"hero.glb","style":"boxing","moves":"andar, jab, uppercut","out":"few.glb","sheet":"few.png"}'); N=$((N+1)); [ -s few.png ] || { F=$((F+1)); echo "FAIL sheet"; }
 # no jogo
 if [ -n "${KATANA_GODOT:-}" ]; then
     "$K" studio life hero.glb --weapon "espada, katana, facao, faca, machado, taco, lanca, bastao, escudo, arco, besta" --style mix --weight 1 --age 30 --mood calm -o full.glb >/dev/null; "$K" studio project new g '{"title":"Prova","language":"pt"}' >/dev/null
@@ -41,4 +46,5 @@ if [ -n "${KATANA_GODOT:-}" ]; then
     G --import >/dev/null; o=$(G --script "$R/tools/movetest/fight.gd" -- hero hero hero hero); echo "$o" | grep "^FAIL\|^fight:"; not "rules of the fight" "$o" "FAIL"; has "the fight ran" "$o" "fight:"
     o=$(G --script "$R/tools/movetest/hands.gd"); echo "$o" | grep "^FAIL"; has "keys of the player" "$o" " 0 failed"
 else echo "skip the fight in the game: set KATANA_GODOT"; fi
+fi
 echo "studio_motion: $((N-F)) of $N"; [ $F = 0 ]
