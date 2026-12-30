@@ -1,6 +1,6 @@
 extends SceneTree
 # As regras da luta, num chao vazio e sem tela (docs/studio/motion.md). Uso, dentro de um jogo montado com pessoas vivas:
-#   godot --headless --path <jogo> --script <este arquivo> -- <quem bate> <quem apanha> [<quem atira com arco> <com besta>]
+#   godot --headless --path <jogo> --script <este arquivo> -- <quem bate> <quem apanha> [<quem atira com arco> <com besta> [<com arma de fogo>]]
 
 const Mover := preload("res://scripts/mover.gd")
 const STEP := 1.0 / 60.0
@@ -85,6 +85,8 @@ func _initialize() -> void:
 	if a.size() > 3:
 		await _shots(a[2], a[1], false)
 		await _shots(a[3], a[1], true)
+	if a.size() > 4:
+		await _guns(a[4], a[1])
 	print("fight: %d of %d" % [ok, ok + bad])
 	quit(1 if bad else 0)
 
@@ -236,3 +238,45 @@ func _shots(a: String, b: String, bolt: bool) -> void:
 	s.shoot()
 	await wait(1.5)
 	check("a wall stops the shot of the %s" % name, r[1].health == 100.0 and wall.get_child_count() == 2, [r[1].health, wall.get_child_count()])
+
+
+func _guns(a: String, b: String) -> void:      # cada arma de fogo que a pessoa tem: acerta, gasta o tambor, recarrega
+	for name in ["pistol", "revolver", "rifle", "shotgun", "machinegun"]:
+		var r: Array = await pair(a, b, 9.0)
+		var s: Node = r[0].life
+		if not s.arms.has(name):
+			continue
+		s.equip(name)
+		await wait(2.0)
+		var at: Vector3 = r[1].global_position + Vector3.UP * 1.1
+		var limit := 0
+		while not s.ready_to_shoot() and limit < 600:
+			s.aim(true, at)
+			limit += 1
+			await physics_frame
+		var full: int = s.left()
+		check("%s comes loaded" % name, full == int(s.held.rounds) and limit < 600, [full, limit])
+		s.shoot()
+		await wait(0.6)
+		check("%s hits at 9 m and spends one round" % name, r[1].health < 100.0 and s.left() == full - 1, [r[1].health, s.left()])
+		check("%s stays aimed after the shot" % name, s.state in ["aim", "act"], s.state)
+		var shots := 1
+		var t := 0.0
+		r[1].position = Vector3(0, 0, 40)
+		while s.left() > 0 and t < 120.0:
+			s.aim(true, at)
+			if s.shoot():
+				shots += 1
+			t += STEP
+			await physics_frame
+		check("%s empties with its rounds" % name, shots == full, [shots, full])
+		if s.held.has("rate"):
+			check("%s goes on by itself" % name, t < full * (float(s.held.rate) + 0.06), t)
+		await wait(0.2)
+		check("%s does not shoot empty" % name, not s.shoot(), s.state)
+		t = 0.0
+		while s.left() <= 0 and t < 30.0:
+			s.aim(true, at)
+			t += STEP
+			await physics_frame
+		check("%s reloads by the hands" % name, s.left() == full and t > 0.4, [s.left(), t])

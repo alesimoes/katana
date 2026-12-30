@@ -38,12 +38,12 @@ has "a strike of the user" "$("$K" studio life hero.glb --add mine.json --moves 
 
 # no jogo
 if [ -n "${KATANA_GODOT:-}" ]; then
-    "$K" studio life hero.glb --weapon "espada, katana, facao, faca, machado, taco, lanca, bastao, escudo, arco, besta" --style mix --weight 1 --age 30 --mood calm -o full.glb >/dev/null; "$K" studio project new g '{"title":"Prova","language":"pt"}' >/dev/null
+    "$K" studio life hero.glb --weapon "espada, katana, facao, faca, machado, taco, lanca, bastao, escudo, arco, besta, pistola, revolver, rifle, escopeta, metralhadora" --style mix --weight 1 --age 30 --mood calm -o full.glb >/dev/null; "$K" studio project new g '{"title":"Prova","language":"pt"}' >/dev/null
     "$K" studio project set g place '{"name":"Praca","kind":"city"}' >/dev/null; "$K" studio project set g character '{"name":"Lia","role":"player","weapon":"espada, arco"}' >/dev/null; mkdir -p g/assets/lia; cp hero.glb g/assets/lia/lia.glb; "$K" studio project set g chapter '{"title":"Um"}' >/dev/null; "$K" studio project set g character '{"name":"Ze","at":[6,6]}' >/dev/null
     "$K" studio project set g mission '{"title":"Oi","steps":[{"do":"talk","to":"Ze"}]}' >/dev/null; o=$("$K" studio project build g --no-test 2>&1); has "build" "$o" "project build: ok"
     has "life in the game" "$("$K" studio life game full.glb g/godot hero)" "life in the game: hero"
     G() { timeout 240 "$KATANA_GODOT" --headless --fixed-fps 60 --path g/godot "$@" 2>&1; }
-    G --import >/dev/null; o=$(G --script "$R/tools/movetest/fight.gd" -- hero hero hero hero); echo "$o" | grep "^FAIL\|^fight:"; not "rules of the fight" "$o" "FAIL"; has "the fight ran" "$o" "fight:"
+    G --import >/dev/null; o=$(G --script "$R/tools/movetest/fight.gd" -- hero hero hero hero hero); echo "$o" | grep "^FAIL\|^fight:"; not "rules of the fight" "$o" "FAIL"; has "the fight ran" "$o" "fight:"
     o=$(G --script "$R/tools/movetest/hands.gd"); echo "$o" | grep "^FAIL"; has "keys of the player" "$o" " 0 failed"
 else echo "skip the fight in the game: set KATANA_GODOT"; fi
 echo "studio_motion: $((N-F)) of $N"; [ $F = 0 ]
