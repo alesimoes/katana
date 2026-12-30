@@ -22,7 +22,7 @@ export class Life {
 		this.scale = 1;            // o dano desta pessoa: 1 = o que esta nos dados
 		this.side = "";            // quem e do mesmo lado nao se acerta
 		this.foe = null; this.goal = null; this.loaded = false; this.then = ""; this.air = 0; this.clock = 0; this.brain = 0; this.plan = ""; this.lastHit = 0;
-		this.spent = []; this.strength = {}; this.shownAmmo = false; this.said = () => { };
+		this.spent = []; this.strength = {}; this.shownAmmo = false; this.said = what => { if (this.arena.heard) this.arena.heard(this, what); };
 		this.serial = 0;           // muda a cada movimento novo: a animacao recomeca
 		arena.people.push(this);
 	}
@@ -147,8 +147,8 @@ export class Life {
 		const facing = -dot(this.ahead, from) > this.R.hit.front, effect = hit.effect || "", push = hit.push === undefined ? 1 : hit.push;
 		if (this.state === "block" && facing) {
 			const keep = (this.held && this.held.guard !== undefined ? this.held.guard : B.guard) * (hit.level === "low" ? B.low : 1);
-			if (this.t < B.parry && who && who.parried) { who.parried(); return 0; }      // aparou na hora certa
-			this.stamina -= amount * this.R.stamina.block; this.rest = this.R.stamina.block_rest; this.body.pushed = mad(this.body.pushed, from, push * B.push);
+			if (this.t < B.parry && who && who.parried) { this.said("guard"); who.parried(); return 0; }      // aparou na hora certa
+			this.said("guard"); this.stamina -= amount * this.R.stamina.block; this.rest = this.R.stamina.block_rest; this.body.pushed = mad(this.body.pushed, from, push * B.push);
 			if (effect === "break" || this.stamina <= 0) { this.stamina = Math.max(this.stamina, 0); this.stun("guard_break", B.broken); }
 			return amount * (1 - keep);
 		}

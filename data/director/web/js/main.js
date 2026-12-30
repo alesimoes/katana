@@ -15,14 +15,14 @@ window.__katana_ready = false;
 
 async function begin() {
 	const input = new Input(canvas), view = new View(canvas, files, hud), g = await Game.load(files, view, input, +ask.get("seed") || Date.now());
-	view.game = g; view.key = "katana-" + slug(g.data.title); document.title = g.data.title; document.documentElement.lang = g.data.language; window.game = g; window.view = view;
+	view.game = g; g.told = what => view.sound.told(what); view.key = "katana-" + slug(g.data.title); document.title = g.data.title; document.documentElement.lang = g.data.language; window.game = g; window.view = view;
 	const credits = g.data.credits ? await files.text("data/credits.txt") : "";
 	if (credits.includes("OpenStreetMap")) document.getElementById("source").textContent = "\u00a9 OpenStreetMap contributors";
 	let saved = null, bot = null; try { saved = JSON.parse(localStorage.getItem(view.key)); } catch (e) { saved = null; }
 	const menu = () => { g.state = "pause"; hud.menu(g.data.title, "", g.story.mission ? ["resume", "save", "again"] : ["resume", "save"]); input.lock(false); };
 	hud.onPick = i => { g.pick(i); input.lock(true); };
 	hud.onMenu = async what => {
-		hud.closeMenu(); input.lock(true); input.calm();
+		hud.closeMenu(); input.lock(true); input.calm(); view.sound.wake();
 		if (what === "new") await g.start(); else if (what === "continue") await g.start(saved); else { g.state = "play"; if (what === "save") { g.keep(); g.note(say("saved")); } if (what === "again") { if (g.player.car) g.leaveCar(); await g.restart(g.story.mission); } }
 	};
 	input.onAction = (a, n) => {

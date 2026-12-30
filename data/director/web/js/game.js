@@ -23,7 +23,7 @@ export class Game {
 	constructor(data, rules, motion, ui, input, seed) {
 		speak(data.language);
 		this.data = data; this.rules = rules; this.motion = motion; this.ui = ui; this.input = input; this.dice = new Dice(seed);
-		this.story = new Story(data); this.told = () => { }; this.struck = (by, who, damage) => { if (this.ui) this.ui.struck(by, who, damage); };
+		this.story = new Story(data); this.told = () => { }; this.struck = (by, who, damage) => { if (this.ui) this.ui.struck(by, who, damage); }; this.heard = (life, what) => { if (this.ui) this.ui.did(life.body, what); };
 		this.people = []; this.shots = []; this.later = []; this.time = 0;      // o que life.js espera de uma arena
 		this.cast = {}; this.npcs = []; this.cars = new Map(); this.carAt = {}; this.foes = []; this.loot = []; this.doors = []; this.taken = {};
 		this.place = ""; this.ground = null; this.lines = []; this.afterLines = null; this.choosing = false; this.state = "menu"; this.left = 0; this.timer = -1; this.held = 0; this.prompt = null;
@@ -163,7 +163,7 @@ export class Game {
 		if (id) this.missionBegin(id);
 	}
 	say(list, then) { this.lines = [...list]; this.afterLines = then; if (this.lines.length) this.line(); else then(); }
-	line() { const l = this.lines[0], c = this.data.characters[l.who === "player" ? this.data.player : l.who]; if (this.ui) this.ui.line(c ? c.name : "", l.text); }
+	line() { this.told("line", this.lines[0].who); const l = this.lines[0], c = this.data.characters[l.who === "player" ? this.data.player : l.who]; if (this.ui) this.ui.line(c ? c.name : "", l.text); }
 	nextLine() { this.lines.shift(); if (this.lines.length) this.line(); else { if (this.ui) this.ui.closeTalk(); this.afterLines(); } }
 	pick(i) {
 		const s = this.story.goal();
@@ -199,7 +199,7 @@ export class Game {
 	}
 	take(l) {
 		const it = this.data.items[l.item], p = this.player;
-		this.loot = this.loot.filter(x => x !== l);
+		this.loot = this.loot.filter(x => x !== l); this.told("taken", l.item);
 		if (it.kind === "heal") p.health = Math.min(p.full, p.health + (it.amount || 50)); else this.story.items[l.item] = (this.story.items[l.item] || 0) + 1;
 		if (!l.step) { this.taken[l.item] = true; return; }
 		this.spots = this.spots.filter(q => dist(q, l.pos) > 0.1);

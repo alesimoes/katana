@@ -11,11 +11,13 @@ const Npc := preload("res://scripts/npc.gd")
 const Car := preload("res://scripts/car.gd")
 const Hud := preload("res://scripts/hud.gd")
 const Extra := preload("res://scripts/extra.gd")
+const Sound := preload("res://scripts/sound.gd")
 
 var game := {}
 var story := Story.new()
 var extra := Extra.new()
 var hud: Hud
+var sound: Sound      # nada, sem tela
 var player: Player
 var ground: Ground
 var place := ""
@@ -75,6 +77,11 @@ func _ready() -> void:
 	player.build(game.player, game.characters[game.player], show_models)
 	add_child(player)
 	player.setup(self)
+	if show_models:
+		sound = Sound.new()
+		add_child(sound)
+		sound.setup(self)
+		sound.person(player)
 	open_place(game.place)
 	if testing:
 		start(false)
@@ -319,6 +326,9 @@ func add_person(id: String, at: Vector3, mode: String) -> Npc:
 	world.add_child(n)
 	n.rotation.y = deg_to_rad(float(game.characters[id].get("yaw", 0)))
 	n.setup(self, mode)
+	n.add_to_group("walkers")
+	if sound:
+		sound.person(n)
 	return n
 
 
@@ -595,6 +605,7 @@ func say(list: Array, then: Callable) -> void:
 
 func _line() -> void:
 	var l: Dictionary = lines[0]
+	told.emit("line", l.who)
 	var speaker := ""
 	if l.who == "player":
 		speaker = game.characters[game.player].name
@@ -682,6 +693,7 @@ func use() -> void:
 
 func _take(l: Dictionary) -> void:
 	loot.erase(l)
+	told.emit("taken", l.item)
 	var at: Vector3 = l.node.global_position
 	l.node.queue_free()
 	var it: Dictionary = game.items[l.item]

@@ -5,7 +5,7 @@ extends Node
 # Espaco dos dados: metros, frente +Z, esquerda +X. Frente do no: -Z.
 
 signal struck(who: Node, damage: float)      # acertou alguem
-signal did(what: String)                     # attack, block, dodge, shoot, stunned, down, up, equip: os testes ouvem
+signal did(what: String)                     # attack, block, dodge, shoot, stunned, down, up, equip, guard (parou um golpe): os testes ouvem
 
 const Touch := preload("res://scripts/life_touch.gd")
 const Shot := preload("res://scripts/life_shot.gd")
@@ -453,8 +453,10 @@ func take(amount: float, from: Vector3, hit: Dictionary, who: Node) -> float:
 		if hit.get("level", "") == "low":
 			keep *= R.block.low
 		if t < R.block.parry and who and who.has_method("parried"):      # aparou na hora certa
+			did.emit("guard")
 			who.parried()
 			return 0.0
+		did.emit("guard")
 		stamina -= amount * R.stamina.block
 		rest = R.stamina.block_rest
 		body.pushed += from * float(hit.get("push", 1.0)) * R.block.push

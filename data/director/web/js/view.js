@@ -4,9 +4,10 @@ import { ball, Renderer } from "./gl.js";
 import { readGlb, worlds } from "./gltf.js";
 import { Actor } from "./actor.js";
 import { say } from "./words.js";
+import { Sound } from "./sound.js";
 
 export class View {
-	constructor(canvas, files, hud) { this.gl = new Renderer(canvas); this.files = files; this.hud = hud; this.models = new Map(); this.actors = new Map(); this.cars = new Map(); this.shots = new Map(); this.loot = new Map(); this.leaves = []; this.fixed = []; this.game = null; this.hits = []; }
+	constructor(canvas, files, hud) { this.gl = new Renderer(canvas); this.files = files; this.hud = hud; this.models = new Map(); this.actors = new Map(); this.cars = new Map(); this.shots = new Map(); this.loot = new Map(); this.leaves = []; this.fixed = []; this.game = null; this.hits = []; this.sound = new Sound(files); }
 	model(path) {      // null = nao ha, ou nao se le: entra a forma lisa
 		if (!this.models.has(path)) this.models.set(path, this.files.bytes(path).then(b => readGlb(b, this.gl.gl)).catch(e => { console.warn(`${path}: ${e.message}`); return null; }));
 		return this.models.get(path);
@@ -51,7 +52,8 @@ export class View {
 	}
 	note(t) { this.hud.note(t); } card(a, b) { this.hud.card(a, b); } line(a, b) { this.hud.line(a, b); } options(a, b) { this.hud.options(a, b); } closeTalk() { this.hud.closeTalk(); }
 	save(d) { try { localStorage.setItem(this.key, JSON.stringify(d)); } catch (e) { console.warn("the game was not saved: " + e.message); } }
-	struck(by, who, damage) { if (this.hits.length < 12) this.hits.push(who); }
+	did(who, what) { this.sound.did(who, what); }
+	struck(by, who, damage) { this.sound.struck(who.body); if (this.hits.length < 12) this.hits.push(who); }
 
 	// ---- cada quadro ----
 	async car(c) {
@@ -104,6 +106,7 @@ export class View {
 			for (const i of l.kids) if (i !== l.x.i) { const x = l.g.nodes[i]; m[i] = mmul(m[x.up], x.rest || trs(x.t, x.q, x.s)); }
 			for (const [i, q] of l.groups) { q.list[0] = m[i]; q.ball[0] = ball(q.mesh, m[i]); }
 		}
+		this.sound.frame(g, dt);
 		gl.lamps = [...this.fixed, ...g.loot.map(l => ({ p: mad(l.pos, UP, 0.7), r: 2.5, c: [1.2, 0.9, 0.5] }))];
 		if (this.night) for (const c of g.cars.values()) if (c.rider) for (const k of [-0.6, 0.6]) gl.lamps.push({ p: c.world([k, 0.7, c.info.low[2] - 3]), r: 16, c: [9, 8, 6.5] });
 		const c = g.player.cam; gl.draw({ pos: c.pos, dir: norm(sub(c.at, c.pos)), fov: 62 * Math.PI / 180 }, dt);

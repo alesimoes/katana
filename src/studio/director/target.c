@@ -51,6 +51,21 @@ static int dr_rules(DrProj *p) {      /* as regras de fabrica com o que design/r
     if (!access(dr_path(p, "design/rules.json"), F_OK)) { o = dr_readj(dr_path(p, "design/rules.json"), er, sizeof er); if (!o || o->t != SJ_OBJ) { DR_ERR(p, "design/rules.json is not a JSON object: %s", o ? "" : er); sj_free(o); sj_free(r); return 0; } dr_over(r, o); sj_free(o); }
     const int ok = dr_savej(dr_path(p, "game/data/rules.json"), r); sj_free(r); return ok;
 }
+/* os sons, calculados pela parte de audio; um som que falhe, ou a parte desligada, deixa so silencio */
+static void dr_sounds(DrProj *p, StB *out) {
+    const int era = dr_isera(dr_main(p)); const struct { const char *name, *kind, *city, *era; } S[] = {
+        {"music_calm", "music", "{\"mood\":\"explore\",\"seed\":3}", "{\"mood\":\"village\",\"seed\":3}"}, {"music_fight", "music", "{\"mood\":\"combat\",\"seed\":3}", NULL}, {"ambience", "sound_ambience", "{\"type\":\"city\"}", "{\"type\":\"wind\",\"intensity\":0.35}"},
+        {"step_1", "sound_step", "{\"type\":\"concrete\",\"variant\":1}", "{\"type\":\"gravel\",\"variant\":1}"}, {"step_2", "sound_step", "{\"type\":\"concrete\",\"variant\":2}", "{\"type\":\"gravel\",\"variant\":2}"}, {"step_3", "sound_step", "{\"type\":\"concrete\",\"variant\":3}", "{\"type\":\"gravel\",\"variant\":3}"},
+        {"hit_1", "sound_hit", "{\"type\":\"flesh\",\"variant\":1}", NULL}, {"hit_2", "sound_hit", "{\"type\":\"flesh\",\"variant\":2,\"force\":1.5}", NULL}, {"swing", "sound_fx", "{\"type\":\"whoosh\"}", NULL}, {"clang", "sound_hit", "{\"type\":\"metal\",\"force\":1.5}", NULL}, {"draw", "sound_fx", "{\"type\":\"sword\"}", NULL},
+        {"take", "sound_fx", "{\"type\":\"coin\"}", NULL}, {"begin", "sound_ui", "{\"type\":\"notify\"}", NULL}, {"done", "sound_ui", "{\"type\":\"levelup\"}", NULL}, {"failed", "sound_ui", "{\"type\":\"gameover\"}", NULL}, {"line", "sound_ui", "{\"type\":\"click\"}", NULL}};
+    int bad = 0; char why[200] = "";
+    for (size_t i = 0; i < sizeof S / sizeof *S; i++) {
+        char rel[100], to[4500], key[4500], *o = NULL; const char *q = era && S[i].era ? S[i].era : S[i].city; snprintf(rel, sizeof rel, "game/assets/sounds/%s.wav", S[i].name); snprintf(to, sizeof to, "%s", dr_path(p, rel)); snprintf(rel, sizeof rel, "work/sounds/%s.json", S[i].name); snprintf(key, sizeof key, "%s", dr_path(p, rel));
+        char *old = stu_slurp(key, NULL); const int same = old && !strcmp(old, q) && !access(to, R_OK); free(old); if (same) continue;      /* pedido igual: o mesmo som */
+        mkdir_parents(to); mkdir_parents(key); const char *const a[] = {"studio", "part", S[i].kind, to, q, NULL}; if (dr_run(a, &o) && !access(to, R_OK)) stu_save(key, q, strlen(q)); else if (!bad++) dr_tail(o, "error", why, sizeof why); free(o);
+    }
+    if (bad) dr_say(out, "%d of %d sounds were not made, the game is silent there: %s\n", bad, (int)(sizeof S / sizeof *S), why);
+}
 /* o jogo neutro, em <projeto>/game */
 static int dr_neutral(DrProj *p, StJ *game, StB *out) {
     static const char *const G[] = {"places", "characters", "vehicles", "items"}; int bad = !dr_rules(p), real = 0, plain = 0, alive = 0; char rel[300], from[4500]; if (p->nerr) return 0; StB miss = {0}; sb_add(&miss, "", 0);
@@ -68,6 +83,7 @@ static int dr_neutral(DrProj *p, StJ *game, StB *out) {
         }
         snprintf(rel, sizeof rel, "game/assets/%s.glb", c->k); bad |= !dr_copy(from, dr_path(p, rel));
     }
+    dr_sounds(p, out);
     StB cr = {0}; dr_credits(p, &cr); if (cr.n) bad |= !stu_save(dr_path(p, "game/data/credits.txt"), cr.p, cr.n); else remove(dr_path(p, "game/data/credits.txt")); sj_set(game, "credits", sj_bool(cr.n > 0)); free(cr.p);
     bad |= !dr_savej(dr_path(p, "game/data/game.json"), game);
     if (bad) DR_ERR(p, "some files of the game could not be written in %s/game: check the folder and the free space", p->dir);
