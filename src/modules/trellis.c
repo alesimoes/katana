@@ -3,8 +3,9 @@
 #include "trellis/tlflow_cu.c"           /* produtos e atencao na placa (CUDA), pelos kernels do FLUX */
 #include "trellis/tlflow.c"              /* transformador de fluxo (denso e esparso) e amostrador */
 #include "trellis/tldino.c"              /* codificador de imagem (DINOv3 ViT), CPU */
-#include "trellis/tlvox.c"               /* convolucao 3D por tabela de vizinhos e decodificador da estrutura, CPU */
-#include "trellis/tlshape.c"             /* decodificador esparso (forma e material) e a malha, CPU */
+#include "trellis/tlvox.c"               /* convolucao 3D por tabela de vizinhos e decodificador da estrutura */
+#include "trellis/tlshape_cu.c"          /* as convolucoes e o MLP dos decodificadores na placa (CUDA) */
+#include "trellis/tlshape.c"             /* decodificador esparso (forma e material) e a malha */
 #include "trellis/tlimage.c"             /* entrada da imagem: recorte por alfa ou fundo liso, Lanczos */
 #include "trellis/tlgen.c"               /* as etapas do gerador com os pesos de verdade (por enquanto, a estrutura) */
 #include "trellis/tltest.c"              /* katana trellis selftest e a entrada dos comandos */

@@ -141,6 +141,7 @@ static int trellis_main(int argc, char **argv) {
     if (argc >= 3 && !strcmp(argv[0], "structure")) return tlg_structure(argc - 1, argv + 1);
     if (argc >= 3 && !strcmp(argv[0], "generate")) return tlg_generate(argc - 1, argv + 1);
     if (argc >= 1 && !strcmp(argv[0], "gpucheck")) return tlg_gpucheck(argc >= 2 ? atoi(argv[1]) : 512, argc >= 3 ? atoi(argv[2]) : 320);
+    if (argc >= 2 && !strcmp(argv[0], "deccheck")) return tlg_deccheck(argv[1]);
     if (argc >= 3 && !strcmp(argv[0], "convert")) return tlc_convert(argv[1], argv[2]);
     if (argc >= 2 && !strcmp(argv[0], "selftest")) return tlt_selftest(argv[1]);
     if (argc >= 3 && !strcmp(argv[0], "check") && !strcmp(argv[1], "dino")) {      /* so o cabecalho: formas e chaves */
@@ -153,6 +154,6 @@ static int trellis_main(int argc, char **argv) {
         printf("fluxo: dim %d, %d cabecas de %d, %d blocos, entrada %d, saida %d, condicao %d, MLP %d, resolucao %d\n", M.dim, M.heads, M.hd, M.nblk, M.inc, M.outc, M.cond, M.mlp, M.res);
         return 0;
     }
-    fprintf(stderr, "uso: katana trellis image <foto> <saida.png>                    o recorte que o codificador de imagem vai ver\n     katana trellis structure <foto> <prefixo> [--seed N] [--steps N]      a primeira etapa: latente da estrutura (e ocupacao, com o decodificador)\n     katana trellis generate <foto> <prefixo> [--mode 512|1024] [--seed N] [--steps N] [--structure sphere|<coords.bin>] [--no-material]      ate a malha pesada (.obj, .glb com cor por vertice)\n     katana trellis gpucheck [fichas] [fichas da condicao]      a rede da estrutura, placa contra CPU\n     katana trellis convert <arquivo.safetensors> <saida.gguf>\n     katana trellis check dino|flow <arquivo.gguf>      so o cabecalho: formas e chaves\n     katana trellis selftest <pasta de tools/trellis/selftest.sh>\n(docs/trellis.md: o gerador de objetos 3D a partir de uma foto ainda nao gera uma malha; so estas pecas existem)\n");
+    fprintf(stderr, "uso: katana trellis image <foto> <saida.png>                    o recorte que o codificador de imagem vai ver\n     katana trellis structure <foto> <prefixo> [--seed N] [--steps N]      a primeira etapa: latente da estrutura (e ocupacao, com o decodificador)\n     katana trellis generate <foto> <prefixo> [--mode 512|1024] [--seed N] [--steps N] [--structure sphere|<coords.bin>] [--no-material]      ate a malha pesada (.obj, .glb com cor por vertice)\n     katana trellis gpucheck [fichas] [fichas da condicao]      a rede da estrutura, placa contra CPU\n     katana trellis deccheck <prefixo>      os decodificadores de forma e material com os latentes guardados (--resume), placa contra CPU\n     katana trellis convert <arquivo.safetensors> <saida.gguf>\n     katana trellis check dino|flow <arquivo.gguf>      so o cabecalho: formas e chaves\n     katana trellis selftest <pasta de tools/trellis/selftest.sh>\n(docs/trellis.md: o gerador de objetos 3D a partir de uma foto ainda nao gera uma malha; so estas pecas existem)\n");
     return 1;
 }

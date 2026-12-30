@@ -186,9 +186,23 @@ already has (`gemm_bf16`, `attn`/`attnx` of `render/fxdit_cu.c`), with no new ke
 so a new kernel could not be built. The attention kernel was written for heads of 128 in rows of 3072; the flow also has heads of
 128, so its 12 heads are laid in the first 1536 columns. The kernel only knows n queries against n keys, so the cross attention
 runs in groups of m queries against the m image tokens. Norms, rms, RoPE, GELU and sums stay on the CPU, and the activations go
-to the card and back at each product (95 of the 165 s spent on the card in the structure stage were this transfer). Not on the
-card: the image encoder (its file is F16; the products read BF16 or quantized weights) and the sparse decoders. Vulkan: nothing;
+to the card and back at each product (95 of the 165 s spent on the card in the structure stage were this transfer). Vulkan: nothing;
 its product kernels only read Q4_K / Q5_K weights.
+
+Decoders on the card (`tlshape_cu.c`, CUDA only; 2026-12-30): the 3x3x3 convolutions of the three decoders (structure, shape,
+material) and the MLP of the ConvNeXt blocks. One new kernel, `tl_gather`, written by hand in PTX (30 lines, no tensor cores):
+it copies the 27 neighbors of each voxel from the activations into a row of `27 * channels` values, zero where the neighbor does
+not exist. The product of those rows with the weight is the `sconv` kernel Stable Diffusion already has, called with a 1x1
+kernel (then it is a plain matrix product with an F16 weight `[out][K]`, which is how the GGUF stores it, a bias and an optional
+SiLU on the input). For a ConvNeXt block the same rows go on, without leaving the card, through `lnorm`, `mlp.0` and SiLU +
+`mlp.2` (`sconv` again). The activations and the neighbor table stay whole in the VRAM during one convolution and the gathered
+rows are made in blocks (up to 768 MB); when the activations do not fit, the neighbors are gathered on the CPU and the rows are
+uploaded block by block (the product stays on the card); only when not even 128 rows fit does the call give up and the CPU does
+that convolution. Input and output of each call live on the host. Still on the CPU: the loose norms, the neighbor table (hash),
+the split into children, the small products (`from_latent`, `to_subdiv`, `output_layer`) and the mesh. `sconv` turns the input
+into F16 when it loads a tile, so an input above 60000 sends that convolution to the CPU. `KATANA_TRELLIS_GPU=0` turns it off,
+`KATANA_TRELLIS_VRAM_MB` caps the VRAM it plans with (to test the blocks). `katana trellis deccheck <prefix>` runs the decoders
+on the card and on the CPU with the latents `generate --resume` keeps and prints times and the largest difference.
 
 ## What ran with the real weights (2026-12-28, RTX 3050 4 GB, 4 threads; not a benchmark)
 
@@ -224,7 +238,7 @@ is linear). One object, one seed, judged by eye: it says the chain is not grossl
 3. Speed and memory of the sparse stages. Attention grows with the square of the tokens: the 1024 stage allows up to 49152 and
    its activations for the attention kernel alone take about 2.7 GB in the current layout. The residual stream should stay on
    the card (as in FLUX) instead of travelling at each product, the cross attention keys and values can be computed once per
-   stage, and the sparse decoders (F16 weights, tens of trillions of operations at 1024) run on the CPU only.
+   stage. In the sparse decoders the activations still go to the card and back at each convolution.
 4. The image encoder at 1024 on the CPU uses the simple attention (heads of 64 do not fit the card kernel).
 5. Thin open objects (filigree) lose their shape in the finish.
 7. Background removal for photos without transparency and without a plain background, if the owner wants it.
