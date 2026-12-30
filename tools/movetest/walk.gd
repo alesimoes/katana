@@ -9,6 +9,7 @@ var bad := 0
 var out := ""
 var rows: Array = []
 var on := false
+var frame := -1
 
 
 func check(what: String, good: bool, seen: Variant = "") -> void:
@@ -39,6 +40,9 @@ func _seen() -> void:
 	for f in ["foot_l", "foot_r"]:
 		var b: int = l.touch.bone[f]
 		row.append(s.global_transform * s.get_bone_global_pose(s.get_bone_children(b)[0]).origin)      # a bola do pe
+	if Engine.get_physics_frames() == frame:      # o esqueleto pode avisar duas vezes no mesmo passo: vale a ultima
+		rows.pop_back()
+	frame = Engine.get_physics_frames()
 	rows.append(row)
 
 
@@ -76,6 +80,7 @@ func measure(what: String, fast: bool, seconds: float, shots := "") -> void:
 	key(KEY_W, true)
 	await wait(55)
 	rows.clear()
+	frame = -1
 	on = true
 	var eye: Camera3D
 	if shots != "" and out != "":
@@ -122,8 +127,13 @@ func measure(what: String, fast: bool, seconds: float, shots := "") -> void:
 					many += 1
 		share[f] = float(down) / n
 		slide[f] = sum / maxi(many, 1)
-	print("%s: clip %s x%.2f at %.2f m/s; foot down L %.0f%% R %.0f%%; slides L %.3f R %.3f m/s" % [what, clip, rate, went, share[0] * 100, share[1] * 100, slide[0], slide[1]])
+	var ahead: Vector3 = (rows[-1][0] - rows[0][0]).normalized()
+	var behind := 0.0      # quem manca leva um pe sempre atras do outro
+	for r in rows:
+		behind += (r[1] - r[2]).dot(ahead) / n
+	print("%s: clip %s x%.2f at %.2f m/s; one foot ahead of the other %.0f mm on average; foot down L %.0f%% R %.0f%%; slides L %.3f R %.3f m/s" % [what, clip, rate, went, absf(behind) * 1000, share[0] * 100, share[1] * 100, slide[0], slide[1]])
 	if out == "":
+		check(what + ": no leg stays behind", absf(behind) < 0.03, behind)
 		check(what + ": both feet stay down the same time", absf(share[0] - share[1]) < 0.05, "%.2f %.2f" % share)
 		check(what + ": the planted foot does not slide", maxf(slide[0], slide[1]) < 0.12 * maxf(went, 1.0), "%.3f %.3f" % slide)
 		check(what + ": the pace of the legs is human", rate > 0.8 and rate < 1.35, rate)
@@ -148,6 +158,10 @@ func _initialize() -> void:
 	main.choosing = false
 	main.hud.close_talk()
 	var l: Node = main.player.life
+	if l and l.skeleton == null:      # sem tela o jogo nao carrega o modelo: aqui ele e preciso
+		main.player._show(main.player.id, main.player.info)
+		l._dress(main.player.model)
+		await wait(5)
 	if l == null or l.skeleton == null:
 		print("no person with a skeleton on the screen")
 		quit(1)
