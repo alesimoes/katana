@@ -139,6 +139,21 @@ func _car_start(v: Dictionary) -> Transform3D:
 func _sky() -> void:
 	var dome := Sky.new()
 	dome.sky_material = sky
+	if show_models:
+		var puff := FastNoiseLite.new()
+		puff.frequency = 0.004
+		puff.fractal_octaves = 6
+		puff.seed = 4
+		var ramp := Gradient.new()
+		ramp.offsets = PackedFloat32Array([0.52, 0.72, 1.0])
+		ramp.colors = PackedColorArray([Color(0, 0, 0), Color(0.6, 0.6, 0.6), Color(1, 1, 1)])
+		var cover := NoiseTexture2D.new()
+		cover.width = 2048
+		cover.height = 1024
+		cover.seamless = true
+		cover.noise = puff
+		cover.color_ramp = ramp
+		sky.sky_cover = cover
 	air.background_mode = Environment.BG_SKY
 	air.sky = dome
 	air.ambient_light_source = Environment.AMBIENT_SOURCE_SKY
@@ -175,6 +190,7 @@ func set_time(hour: float, weather: String) -> void:
 		low = low.lerp(Color(gray, gray, gray * 1.05), 0.8)
 	sky.sky_top_color = top
 	sky.sky_horizon_color = low
+	sky.sky_cover_modulate = Color(0.1, 0.11, 0.15) if night else low.lerp(Color(1, 1, 1), 0.4) * (0.25 if dull else 0.6)
 	sky.ground_horizon_color = low
 	sky.ground_bottom_color = top.darkened(0.4)
 	air.ambient_light_energy = 0.9 if not night else 1.6
