@@ -1,6 +1,7 @@
 #!/bin/bash
 # StudioVehicle de um pedido so: palavras em portugues e ingles, recurso de FiveM, instalacao no servidor. Sem modelo de linguagem.
-# Uso: tools/tooltest/studio_vehicle.sh [katana]     ALL=1: as cinco carrocerias com a qualidade de verdade (minutos)
+# Por padrao so compara texto (--plan e erros). VISUAL=1 tambem gera os carros, a casa e o objeto e instala no servidor;
+# ALL=1: as cinco carrocerias com a qualidade de verdade (minutos). Uso: tools/tooltest/studio_vehicle.sh [katana]
 K=$(realpath "${1:-./katana}"); T=$(mktemp -d); trap 'rm -rf "$T"' EXIT; cd "$T" || exit 1; export HOME=$T; unset KATANA_FIVEM_RESOURCES; N=0; F=0
 has() { N=$((N+1)); case "$2" in *"$3"*) ;; *) F=$((F+1)); echo "FAIL $1"; echo "$2" | head -12 | sed 's/^/     /' ;; esac; }
 not() { N=$((N+1)); case "$2" in *"$3"*) F=$((F+1)); echo "FAIL $1: has $3" ;; esac; }
@@ -26,6 +27,7 @@ has "tool: empty" "$(t StudioVehicle '{}')" "request is missing"; has "tool: bad
 has "off exporter costs nothing" "$(KATANA_MODULES=-studio_fivem t StudioVehicle '{"request":"carro preto","fivem":true}')" "katana module on studio_fivem"
 
 # um pedido ate o servidor, com pouca qualidade para ser rapido
+if [ "${VISUAL:-}" = 1 ] || [ "${ALL:-}" = 1 ]; then
 Q='"lods":1,"pictures":[],"texture":512'; mkdir -p srv/resources/\[cars\]/sedan_black srv/resources/\[local\]; echo "fx_version 'cerulean'" > srv/resources/\[cars\]/sedan_black/fxmanifest.lua; echo 'ensure [katana]' > srv/server.cfg
 o=$(t StudioVehicle "{\"request\":\"carro preto\",\"fivem\":true,$Q}"); has "no server: ready" "$o" "studio vehicle: ok"; has "no server: folder" "$o" "vehicles/sedan_black/fivem/sedan_black ("; has "no server: ensure" "$o" "ensure sedan_black "; has "no server: chat" "$o" "/sedan_black puts the player"; has "no server: how to configure" "$o" "fivem-resources="
 yes "short answer" '[ $(wc -l <<<"$o") -le 12 ]'; yes "folder checks" '"$K" studio fivem check vehicles/sedan_black/fivem/sedan_black >/dev/null 2>&1'; yes "exact color" 'grep -q "SetVehicleCustomPrimaryColour(car, 17, 18, 20)" vehicles/sedan_black/fivem/sedan_black/names.lua'
@@ -40,6 +42,7 @@ o=$(KATANA_FIVEM_RESOURCES=$T/none t StudioVehicle "{\"request\":\"hatch branco\
 rm -f .katana/katana.cfg; o=$(t StudioWorld '{"kind":"house","size":[10,0,11],"seed":3,"px":64,"out":"home.glb","fivem":true}'); has "house" "$o" "studio ship: ok"; has "house: place" "$o" "chosen here and not seen in the game"; yes "house checks" '"$K" studio fivem check fivem/home >/dev/null 2>&1'
 "$K" studio part crystal rock.glb '{"kind":"crystal"}' >/dev/null 2>&1; o=$(t StudioFinish '{"file":"rock.glb","class":"rock","out":"props","name":"pedra","fivem":true}'); has "prop" "$o" "studio ship: ok"; has "prop: chat" "$o" "/pedra puts one in front"
 
+fi
 if [ "${ALL:-}" = 1 ]; then for b in "sedã preto com chamas" "hatch branco com faixas vermelhas" "esportivo amarelo" "picape azul escuro" "picape angular preta com chamas"; do
     o=$(t StudioVehicle "{\"request\":\"$b\",\"fivem\":true,\"out\":\"${KEEP:-$T/all}/${b// /_}\"}"); echo "== $b"; echo "$o"; has "$b" "$o" "studio vehicle: ok"; not "$b: size" "$o" "above 16 MB"
 done; fi
