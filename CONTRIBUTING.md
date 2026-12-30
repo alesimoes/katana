@@ -56,7 +56,7 @@ The desktop app (`desktop-qt/`) needs Qt 6.5+ and CMake 3.21+ (`sh desktop-qt/bu
 
 ## Checks
 
-Compiling must pass with no new errors. After changing the engine, run `./katana selftest <model.gguf>` (GPU and CPU products against exact float math). Smaller checks that need no model: `./katana samplertest`, `./katana advcrypto test`, `./katana toktest --spm-synth`, and the shell tests in `tools/tooltest/`. Say in your change what you ran and what you did not; do not present an estimate as a measurement.
+Compiling must pass with no new errors. After changing the engine, run `./katana selftest <model.gguf>` (GPU and CPU products against exact float math). Smaller checks that need no model: `./katana samplertest`, `./katana advcrypto test`, `./katana toktest --spm-synth`, and the shell tests in `tools/tooltest/`. A test compares expected text with what came out (dry runs, headers, printed numbers, small ready files in `tools/tooltest/fixtures/`) and each script should finish in under a minute; what needs rendering, asset generation or a game engine runs only with `VISUAL=1`. Say in your change what you ran and what you did not; do not present an estimate as a measurement.
 
 ## What never goes into git
 
