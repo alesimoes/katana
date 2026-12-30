@@ -136,7 +136,7 @@ To use a person in another Godot game: `katana studio life game`, then a `Charac
 - `styles`: `stance`, `walk`, `light`, `heavy`, `air`, `block`, `dodge` are names of movements.
 - `weapons`: `kind` (`melee`, `shield`, `bow`, `crossbow`, `gun`), `hand`, `hands`, `tilt` (of the handle in the hand), `second` (metres to the other hand), `holster` (bone, place, direction of the tip), a movement for each action, `attacks`, `projectile` (`speed`, `gravity`, `drag`, `damage`, `spin`), `ammo`, `thick` and `thick2` (radius of the handle, metres), `bar` (-1 = both hands over a bar), for guns `rounds`, `rate` (seconds between shots, 0 = one for each press) and `pellets`, `model` (a `.glb` of yours in the frame of item 6 above).
 
-**Firearms** use the states of the crossbow with rounds in the magazine: `kind: "gun"`. The person keeps aiming after a shot, reloads when it is empty and goes on shooting while the button is held if `rate` is given. There is no muzzle flash and no shell. The shapes (`src/studio/object/guns.c`) are generic, of no brand. This path in the game was compiled and not played.
+**Firearms** use the states of the crossbow with rounds in the magazine: `kind: "gun"`. The person keeps aiming after a shot, reloads when it is empty and goes on shooting while the button is held if `rate` is given. There is no muzzle flash and no shell. The shapes (`src/studio/object/guns.c`) are generic, of no brand. `tools/movetest/fight.gd` checks each gun in a game without a screen: it hits, spends its rounds, stops when the trigger is let go and reloads. Nobody has played with one yet.
 
 **Models of weapons** are made by code (`src/studio/object/shape.c`, `arms.c`) and finished once in `~/.katana/motion/weapons/`; delete that folder to have them made again. The same shapes answer `StudioMake("espada")` ([make-object.md](make-object.md)).
 
@@ -185,7 +185,7 @@ A `.glb` with animations and one of the four skeleton names can be installed as 
 - Poses were judged by eye, by the assistant, on sheets and on films of the game. No athlete, fencer or capoeirista looked at them, and no person has played the fight yet.
 - In the `au` one hand leaves the floor for a moment, and the stirrup of the crossbow enters the floor a little while it is spanned.
 - No grappling and no fight on the ground. Vehicles, balls and gym machines are not made here: the movement is only of the body, and the game has to put the thing in the hands or under the feet.
-- `life check` still finds three a little outside the limits, by 1 to 3 mm of palm in the handle: `blade2_heavy`, `pole_thrust`, `pole_smash`.
+- `life check` still finds three a little outside the limits, by 1 to 3 mm of palm in the handle: `blade2_heavy`, `pole_thrust`, `pole_smash`. Another body changes the list a little: on the plain mannequin the front roll puts the head 6 cm into the floor (`roll`, `fall_roll`), and on a person with longer arms `au` and `negativa` turn a shoulder or a forearm too fast.
 - Hands on the weapon are right in the poses. In the blend between two movements the second hand may leave the handle for some frames.
 - Cloth and hair do not react to these movements here.
 - `rules.json`, `hit`: `firm` is how long after a blow the player cannot be stopped again, `apart` the pause between two attackers of the same side.

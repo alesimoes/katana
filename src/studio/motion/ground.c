@@ -59,13 +59,13 @@ static void mvg_calm(const MvRig *r, const SiBone *B, const MvHold *h, int n, do
             { const double y = acos(si_clamp(si_dot(a->pole[s], b->pole[s]), -1, 1)); if (y > lim * 1.02) { SiV ax = si_cross(a->pole[s], b->pole[s]); if (si_len(ax) < 1e-3) ax = si_v(0, 1, 0); ax = si_unit(ax); a->pole[s] = si_unit(si_qrot(si_qaxis(ax, wa * (y - lim)), a->pole[s])); b->pole[s] = si_unit(si_qrot(si_qaxis(ax, -wb * (y - lim)), b->pole[s])); hit = 1; } }
             const double x = mv_angle(si_qmul(si_qinv(a->hq[s]), b->hq[s])); if (x > lim * 1.02) { const SiQ p = a->hq[s], q = b->hq[s]; a->hq[s] = mv_slerp(p, q, wa * (x - lim) / x); b->hq[s] = mv_slerp(q, p, wb * (x - lim) / x); hit = 1; } }
         if (loop && hit) { f[0].hq[s] = f[n - 1].hq[s] = mv_slerp(f[0].hq[s], f[n - 1].hq[s], 0.5); } any |= hit; if (!hit) break; }
-    if (!any && round) break; for (int i = 0; i < n; i++) { f[i].ov = i ? 3 : 1; if (i) { f[i].tw[0] = f[i - 1].tw[0]; f[i].tw[1] = f[i - 1].tw[1]; } mv_solve(r, B, c[i], h, &f[i]); f[i].ov = 0; } }
+    if (!any && round) break; for (int i = 0; i < n; i++) { f[i].ov = i ? 3 : 1; if (i) { f[i].tw[0] = f[i - 1].tw[0]; f[i].tw[1] = f[i - 1].tw[1]; f[i].away[0] = f[i - 1].away[0]; f[i].away[1] = f[i - 1].away[1]; } mv_solve(r, B, c[i], h, &f[i]); f[i].ov = 0; } }
 }
 /* o que ainda sobrar de dedo dentro do chao: a mao sobe isso, um pouco antes e um pouco depois, sem degrau */
 static void mvg_lift(const MvRig *r, const SiBone *B, const MvHold *h, int n, double (*c)[MV_NC], MvPose *f) {
     const int top = r->spine[r->ns - 1]; double *up = xalloc((size_t)n, sizeof *up); for (int it = 0; it < 3; it++) { int any = 0; for (int s = 0; s < 2; s++) {
         const int hb = r->map[s ? SH_RHAND : SH_LHAND]; int hit = 0; for (int i = 0; i < n; i++) { double y = 0; for (int k = 0; k < r->nh; k++) if (r->hull[k].kind == MVG_ARM) { int b = r->hull[k].b, u = 0; while (b >= 0 && b != hb && u++ < 8) b = B[b].parent; if (b == hb) y = si_min(y, f[i].P[r->hull[k].b].y + si_qrot(f[i].D[r->hull[k].b], r->hull[k].o).y); } up[i] = si_max(0, -0.012 - y); hit |= up[i] > 0; }
         if (!hit) continue; any = 1; for (int i = 0; i < n; i++) { double v = 0; for (int e = -7; e <= 7; e++) { const int j = i + e; if (j >= 0 && j < n) v = si_max(v, up[j] * (1 + cos(SI_PI * e / 8.0)) / 2); } if (v <= 0) continue; const double fr = si_clamp(c[i][MV_FREE + s], 0, 1); c[i][MV_REACH + 3 * s + 1] += v * fr / r->A; const SiV l = si_mul(si_qrot(si_qinv(f[i].D[top]), si_v(0, v, 0)), (1 - fr) / r->A); c[i][MV_HAND + 3 * s] += l.x; c[i][MV_HAND + 3 * s + 1] += l.y; c[i][MV_HAND + 3 * s + 2] += l.z; } }
-        if (!any) break; for (int i = 0; i < n; i++) { f[i].ov = i ? 3 : 1; if (i) { f[i].tw[0] = f[i - 1].tw[0]; f[i].tw[1] = f[i - 1].tw[1]; } mv_solve(r, B, c[i], h, &f[i]); f[i].ov = 0; } }
+        if (!any) break; for (int i = 0; i < n; i++) { f[i].ov = i ? 3 : 1; if (i) { f[i].tw[0] = f[i - 1].tw[0]; f[i].tw[1] = f[i - 1].tw[1]; f[i].away[0] = f[i - 1].away[0]; f[i].away[1] = f[i - 1].away[1]; } mv_solve(r, B, c[i], h, &f[i]); f[i].ov = 0; } }
     free(up);
 }
