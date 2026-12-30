@@ -469,14 +469,20 @@ static int tlg_deccheck(const char *prefix) {
         if (!k && !on) { printf("  a placa nao entrou (sem CUDA, desligada, ou nada coube): nada a comparar\n"); g_tsc.off = 0; return 1; }
     }
     g_tsc.off = 0;
-    const double ds = tlg_dec_diff("forma", &sh[0], &sh[1]);
-    double dt = 0;
+    double ds = tlg_dec_diff("forma", &sh[0], &sh[1]), dt = 0;
+    const int same = ds >= 0;
+    if (!same) {
+        /* um filho a mais ou a menos muda a lista de voxels e nada mais casa: a placa refaz a forma com os filhos da CPU, para comparar os valores */
+        TlsOut g2; memset(&g2, 0, sizeof g2);
+        if (tlg_weights(p, sizeof p, "shape_dec_next_dc_f16c32_fp16", 0)) { FxDit SD; if (fxd_open(&SD, p) && tls_decode(&SD, z, co, n, res0, -1, &sh[1], &g2)) { ds = tlg_dec_diff("forma, com os filhos da CPU", &g2, &sh[1]); } fxd_wdrop(); }
+        tls_out_free(&g2);
+    }
     if (zt) {
         /* o material segue os filhos da forma: para comparar so o decodificador de material, a placa refaz com os filhos da CPU se diferirem */
-        if (ds < 0) { tls_out_free(&tx[0]); if (tlg_weights(p, sizeof p, "tex_dec_next_dc_f16c32_fp16", 0)) { FxDit TD; if (fxd_open(&TD, p)) tls_decode(&TD, zt, co, n, res0, -1, &sh[1], &tx[0]); fxd_wdrop(); } }
+        if (!same) { tls_out_free(&tx[0]); if (tlg_weights(p, sizeof p, "tex_dec_next_dc_f16c32_fp16", 0)) { FxDit TD; if (fxd_open(&TD, p)) tls_decode(&TD, zt, co, n, res0, -1, &sh[1], &tx[0]); fxd_wdrop(); } }
         dt = tx[0].f ? tlg_dec_diff("material", &tx[0], &tx[1]) : -1;
     }
-    if (ds >= 0) {
+    if (same) {
         TlsMesh ma, mb; tls_mesh(sh[0].co, sh[0].f, sh[0].n, sh[0].res, &ma); tls_mesh(sh[1].co, sh[1].f, sh[1].n, sh[1].res, &mb);
         double mv = 0; if (ma.nv == mb.nv) for (size_t i = 0; i < (size_t)ma.nv * 3; i++) { const double d = fabs((double)ma.v[i] - mb.v[i]); if (d > mv) mv = d; }
         printf("  malha: placa %d vertices e %d triangulos, CPU %d e %d%s", ma.nv, ma.nt, mb.nv, mb.nt, ma.nv == mb.nv ? "" : "\n");

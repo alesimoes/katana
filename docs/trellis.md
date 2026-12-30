@@ -216,7 +216,9 @@ on the card and on the CPU with the latents `generate --resume` keeps and prints
 
 | `katana trellis generate <photo> <prefix> --mode 512 --structure sphere` (invented structure: a sphere shell of 2728 voxels) | all stages after the structure ran: shape flow 21 calls in 234 s, shape decoder 75 s (CPU), 1.29 M voxels at 512, mesh of 1.29 M vertices and 2.84 M triangles, material flow 12 calls in 146 s, material decoder 84 s (CPU), GLB of 65 MB; 572 s in all |
 
-About that last run: it is a smoke test, not an object. The mesh is a shell around the invented sphere (radius 0.31 to 0.35), edges
+| `katana trellis deccheck <prefix>` (2026-12-30; the three decoders with the kept latents of a chair, 1568 voxels at 32^3, card against CPU, same process; the CPU was at 93 C and throttled, so the CPU times are high) | shape decoder 3.0 s on the card, 15.8 s on the CPU; material decoder 2.9 s and 16.2 s; structure decoder 3.1 s (with the one-time kernel compile) and 2.3 s. Of the 3.0 s, 2.2 s are the 40 convolutions on the card (0.6 s of it moving activations), the rest is the CPU part. Material, same children: largest difference 1.0e-3 of a largest value of 1.0, rms error 7.4e-5 of the rms value. Structure logits: largest difference 0.096 of 202 (4.8e-4); 1 of 6953 occupied voxels changes side. Shape: the card gave 628180 fine voxels, the CPU 628206 (a child logit near zero changes sign in 26 of 628 thousand) |
+
+About the sphere run: it is a smoke test, not an object. The mesh is a shell around the invented sphere (radius 0.31 to 0.35), edges
 about one voxel long, 86% of the edges with exactly two faces (5% open, 9% with more than two); the material is inside [0, 1.06] and
 its mean color is a bronze close to the object of the photo. That says the stages connect and give finite, plausible numbers; it
 does not say they are right. Nobody looked at a rendering of it.
