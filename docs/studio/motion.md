@@ -82,6 +82,7 @@ The rules below are the same in Godot, in the browser and in Unreal, and their n
 | C | crouch |
 | Tab | next weapon, then free hands |
 | G | throw the knife or spear |
+| M | map |
 
 `scripts/life.gd` is the state machine: `free`, `act`, `block`, `aim`, `stun`, `down`, `dead`.
 
