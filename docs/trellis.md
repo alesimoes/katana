@@ -200,7 +200,7 @@ runs in groups of m queries against the m image tokens. Norms, rms, RoPE, GELU a
 to the card and back at each product (95 of the 165 s spent on the card in the structure stage were this transfer). Vulkan: nothing;
 its product kernels only read Q4_K / Q5_K weights.
 
-Decoders on the card (`tlshape_cu.c`, CUDA only; 2026-12-30): the 3x3x3 convolutions of the three decoders (structure, shape,
+Decoders on the card (`tlshape_cu.c`, CUDA; the Vulkan path is below; 2026-12-30): the 3x3x3 convolutions of the three decoders (structure, shape,
 material) and the MLP of the ConvNeXt blocks. One new kernel, `tl_gather`, written by hand in PTX (30 lines, no tensor cores):
 it copies the 27 neighbors of each voxel from the activations into a row of `27 * channels` values, zero where the neighbor does
 not exist. The product of those rows with the weight is the `sconv` kernel Stable Diffusion already has, called with a 1x1
@@ -208,12 +208,22 @@ kernel (then it is a plain matrix product with an F16 weight `[out][K]`, which i
 SiLU on the input). For a ConvNeXt block the same rows go on, without leaving the card, through `lnorm`, `mlp.0` and SiLU +
 `mlp.2` (`sconv` again). The activations and the neighbor table stay whole in the VRAM during one convolution and the gathered
 rows are made in blocks (up to 768 MB); when the activations do not fit, the neighbors are gathered on the CPU and the rows are
-uploaded block by block (the product stays on the card); only when not even 128 rows fit does the call give up and the CPU does
-that convolution. Input and output of each call live on the host. Still on the CPU: the loose norms, the neighbor table (hash),
+uploaded block by block (the product stays on the card); only when not even 128 rows fit does the call give up and Vulkan, or
+else the CPU, does that convolution. Input and output of each call live on the host. Still on the CPU: the loose norms, the neighbor table (hash),
 the split into children, the small products (`from_latent`, `to_subdiv`, `output_layer`) and the mesh. `sconv` turns the input
-into F16 when it loads a tile, so an input above 60000 sends that convolution to the CPU. `KATANA_TRELLIS_GPU=0` turns it off,
+into F16 when it loads a tile, so an input above 60000 leaves CUDA (Vulkan has an F32 product for it). `KATANA_TRELLIS_GPU=0` turns it off,
 `KATANA_TRELLIS_VRAM_MB` caps the VRAM it plans with (to test the blocks). `katana trellis deccheck <prefix>` runs the decoders
 on the card and on the CPU with the latents `generate --resume` keeps and prints times and the largest difference.
+
+Decoders on the card without CUDA (`tlshape_vk.c`, Vulkan; 2026-12-30): the same work, for AMD, Intel and NVIDIA cards. The order is
+CUDA, then Vulkan (also for a convolution CUDA had no memory for), then the CPU; `KATANA_BACKEND=vulkan` skips CUDA. The product
+(`vk/shaders/tlsv_mm.comp`) reads the 27 neighbors straight from the activations while it fills its tile, so the gathered rows never
+exist in memory. It has two forms: 16x16x16 cooperative matrix (input rounded to F16, sum in F32) when the card has it, and plain F32
+with no extension, for any other card, for inputs above 60000 and for outputs that are not a multiple of 64
+(`KATANA_VK_FORCE_TILED=1` forces it). `tlsv_ln.comp` is the norm of the block. When the activations do not fit, each block of rows takes only
+the voxels its rows name, with the neighbor table renumbered; when the weight of a loose convolution does not fit, it is cut into
+ranges of output channels. Each submission carries at most 4e10 operations, so a slow card does not hit the system's time limit. A
+Vulkan driver that runs on the CPU (llvmpipe) is refused. Headers: `sh vk/shaders/tlsv_gen.sh`. What stays on the CPU is the same as with CUDA.
 
 ## What ran with the real weights (2026-12-28, RTX 3050 4 GB, 4 threads; not a benchmark)
 
@@ -241,6 +251,7 @@ on the card and on the CPU with the latents `generate --resume` keeps and prints
 
 About the run of 2026-12-28 with the sphere: it is a smoke test, not an object. The mesh is a shell around the invented sphere (radius 0.31 to 0.35), edges
 | `katana trellis deccheck <prefix>` (2026-12-30; the three decoders with the kept latents of a chair, 1568 voxels at 32^3 -> 628 thousand at 512, card against CPU in the same process, three runs; the CPU was at 93 to 96 C and other jobs were compiling, so the CPU times are not clean) | shape decoder 3.0 s on the card (4.0 and 4.4 s in the runs with the VRAM capped), 15.8 to 34.5 s on the CPU; material decoder 2.9 s, against 15.9 to 33.2 s; structure decoder 2.2 to 3.1 s (with the one-time kernel compile), against 2.3 to 6.0 s. Of the 3.0 s, 2.2 s are the 40 convolutions on the card (0.6 s of it moving activations, 2.8 TFLOP/s), the rest is the CPU part. Shape, same children: largest difference 0.082 of a largest value of 104 (7.9e-4), rms error 3.0e-4 of the rms value. Material, same children: largest difference 1.0e-3 of 1.0, rms 7.4e-5. Structure logits: 0.096 of 202 (4.8e-4); 1 of 6953 occupied voxels changes side. Left alone, the card gave 628180 fine voxels and the CPU 628206: a child logit near zero changes sign in 26 of 628 thousand. With `KATANA_TRELLIS_VRAM_MB=700` everything ran in smaller blocks with the same numbers; with 300, one convolution did not fit and went to the CPU, one had its neighbors gathered on the CPU, and the differences stayed the same size |
+| the same `deccheck` through Vulkan (2026-12-30, one run each, other jobs on the machine, CPU hot; CPU 15.3 to 18.0 s for each of the two sparse decoders) | RTX 3050, cooperative matrix: shape 2.8 s, material 2.8 s (CUDA in the same session: 3.1 and 3.0 s); same children: shape 5.3e-4 of the largest value (rms 3.0e-4), material 8.9e-4 (rms 7.4e-5); left alone 628198 voxels against 628206. RTX 3050, F32 form: 4.2 and 4.2 s, shape 3.2e-6 (rms 1.6e-6), material 5.9e-6. Structure: 0.7 to 0.9 s (2.4 s in the first run) against 2.4 to 2.7 s, no occupied voxel changes side. `KATANA_TRELLIS_VRAM_MB=300`: 3.1 and 3.0 s, 78 blocks for 40 convolutions, all on the card, same numbers. Intel UHD (integrated, no cooperative matrix, F32 form): same 628206 voxels as the CPU, shape 3.3e-6, material 6.2e-6, but it is slower than this CPU: structure 4.2 s against 2.7 s, shape 28.2 against 16.5 s, material 27.0 against 16.6 s. No AMD card was tested |
 
 About the sphere run: it is a smoke test, not an object. The mesh is a shell around the invented sphere (radius 0.31 to 0.35), edges
 about one voxel long, 86% of the edges with exactly two faces (5% open, 9% with more than two); the material is inside [0, 1.06] and
@@ -263,7 +274,7 @@ is linear). One object, one seed, judged by eye: it says the chain is not grossl
 2. A reference tensor of the real model (one run of the public pipeline anywhere), to compare stage by stage.
 3. Speed: at the 49152-token limit the attention, which grows with the square of the tokens, is nearly all of the 189 s per call. The
    sparse decoders are separate work.
-4. Cards without CUDA (Vulkan): nothing here runs on them, they use the CPU. What exists: the cooperative-matrix product already reads
+4. Cards without CUDA (Vulkan): the decoders run on them (`tlshape_vk.c`); the encoder and the flow do not yet. What exists: the cooperative-matrix product already reads
    BF16 (`mm.comp`, `WT=6`) with the input in two halves (`XS`), and FLUX has layer norm and an attention for heads of 128 with N = M.
    Missing: an F16 weight variant of the product (encoder); an attention with N queries against M keys, heads of 64 and 128, separate
    Q K V and enough precision; shaders for the bias, for rms + RoPE in both pairings, for the two GELUs and for the narrow F32 product;

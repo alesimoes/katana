@@ -13,7 +13,7 @@
  * Cada envio leva no maximo TLSV_FLOP de conta, para a placa lenta nao passar do tempo limite do sistema.
  *
  * Escolha: CUDA, depois Vulkan, depois CPU (tsc_conv, no fim). KATANA_BACKEND=vulkan pula a CUDA; KATANA_TRELLIS_GPU=0 desliga as duas;
- * KATANA_TRELLIS_VRAM_MB limita a VRAM do plano; KATANA_TRELLIS_COOPMAT=0 forca o F32 puro. Estado: ver docs/trellis.md. */
+ * KATANA_TRELLIS_VRAM_MB limita a VRAM do plano; KATANA_VK_FORCE_TILED=1 forca o F32 puro. Estado: ver docs/trellis.md. */
 #include "vk/shaders/tlsv_mm.h"
 #include "vk/shaders/tlsv_mmc.h"
 #include "vk/shaders/tlsv_ln.h"
@@ -29,7 +29,7 @@ static struct {
 static int tlsv_on(void) {
     if (!g_tlsv.tried) {
         g_tlsv.tried = 1;
-        const char *e = getenv("KATANA_TRELLIS_GPU"), *c = getenv("KATANA_CPU"), *be = getenv("KATANA_BACKEND"), *cm = getenv("KATANA_TRELLIS_COOPMAT");
+        const char *e = getenv("KATANA_TRELLIS_GPU"), *c = getenv("KATANA_CPU"), *be = getenv("KATANA_BACKEND"), *cm = getenv("KATANA_VK_FORCE_TILED");
         if ((e && !atoi(e)) || (c && atoi(c)) || (be && *be && strcmp(be, "vulkan"))) return 0;
         fxv_init();      /* antes: numa placa sem matriz cooperativa ele encerra o kvk, e levaria junto os pipelines daqui */
         KvkInfo I;
@@ -40,7 +40,7 @@ static int tlsv_on(void) {
         for (int k = 0; k < 2; k++) g_tlsv.mm[k] = kvk_pipe_create(tlsv_mm_spv, sizeof tlsv_mm_spv, 5, 24, &id, &v[k], 1);
         g_tlsv.ln = kvk_pipe_create(tlsv_ln_spv, sizeof tlsv_ln_spv, 2, 16, NULL, NULL, 0);
         if (!g_tlsv.mm[0].p || !g_tlsv.mm[1].p || !g_tlsv.ln.p) { fprintf(stderr, "trellis: pipelines Vulkan falharam (%s)\n", kvk_error()); return 0; }
-        if (!(cm && !atoi(cm)) && I.coopmat && I.fp16 && I.subgroup_size == 32 && I.max_shared >= 18432)
+        if (!(cm && atoi(cm)) && I.coopmat && I.fp16 && I.subgroup_size == 32 && I.max_shared >= 18432)
             for (int i = 0; i < I.n_coop; i++)
                 if (I.coop[i].m == 16 && I.coop[i].n == 16 && I.coop[i].k == 16 && I.coop[i].a_type == 0 && I.coop[i].b_type == 0 && I.coop[i].c_type == 1 && I.coop[i].r_type == 1 && I.coop[i].scope == 3) g_tlsv.coop = 1;
         if (g_tlsv.coop) {
@@ -253,6 +253,7 @@ out:
 static int tsc_conv(const SdgFile *g, const char *base, float *Y, const float *X, int n, const int *nb, int ci, int silu, const char *tail) {
     if (g_tsc.off) return 0;
     const int r = tsc_conv_cu(g, base, Y, X, n, nb, ci, silu, tail);
+    if (!r && ci < 32 && tsc_on()) return 0;      /* a CUDA nao pega menos de 32 canais (a entrada da estrutura, 16^3 x 8): nao vale abrir o Vulkan so para ela */
     return r ? r : tlsv_conv(g, base, Y, X, n, nb, ci, silu, tail);
 }
 /* o que foi para a placa desde o ultimo relatorio; devolve quantas convolucoes */
