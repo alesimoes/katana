@@ -50,7 +50,7 @@ pushing the point outward made every short hair stand up.
 
 Another engine does not read `.kgroom`. `katana studio draw --glb person.glb --groom person.kgroom --bake game.glb [--lines 9000]` puts the hair into the model of the game: a part of the
 strands (hair, beard, brows, lashes) as lines one pixel wide, so what is seen is still a curve, over the inner mass and the scalp under them, in triangles. It follows the
-head, and below the chin the chest. It does not swing. A game project does this for everyone by itself.
+head, and below the chin the chest. Hair that passes the chin also gets 6 chains of 4 bones (`hair_c_e`), and swings in the game ([motion.md](motion.md)). A game project does this for everyone by itself.
 
 ## Styles, length, beard
 
