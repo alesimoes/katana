@@ -125,3 +125,7 @@ katana studio-tech particles --scene rain
 `tq_scene_init`, `tq_scene_mat`, `tq_scene_mesh`, `tq_scene_ball`, `tq_scene_light`, `tq_env_sky` or `tq_env_studio`, `tq_camera`, `tq_draw`,
 `tq_img_png`, `tq_scene_free`. Path tracing with multiple importance sampling; light focused by glass and water comes from a photon map
 (`photons`, `photon_r`), so it has no stray bright dots. Bright indirect light is limited (`clamp`), which loses a little energy.
+
+## Studio photo of a finished model (`photo.c`)
+
+`katana studio-tech photo --glb m.glb --out x.png [--az 35 --el 16 --zoom 1 --at x,y,z --spp 64 --size 960x720]` path traces a `.glb` with its own textures (color, roughness, metal, normal, light) under the lights of the pictures of the vehicles, on a darker floor. A blade lies flat. The grain is filtered on the floor only; the object stays as it was traced. `StudioMake` calls it at the end.

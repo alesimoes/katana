@@ -160,8 +160,10 @@ static int tq_cmd_particles(const TqArg *a) {      /* faiscas de esmeril que bat
     if (!rain) for (int b = 0; b < 12; b++) { const float x0 = -.46f + .085f * b; TqV c = {0}, L = {0}; float W = 0; for (int i = 0; i < ps.n; i++) { const TqPart *q = &ps.p[i]; if (q->p.x < x0 || q->p.x >= x0 + .085f) continue; const TqV e = tq_mul(tq_black(q->temp), 4 * TQ_PI * TQ_PI * q->size * q->size); const float u = tq_lum(e); c = tq_mad(c, q->p, u); L = tq_add(L, e); W += u; } tq_bb_init(); if (W <= 0) continue; c = tq_mul(c, 1 / W); const float r = .012f; if (s.nlight < 15) s.light[s.nlight++] = (TqLight){tq_v(c.x, fmaxf(c.y, .02f), c.z + .0f), {0}, {0}, tq_mul(L, 20 / (4 * TQ_PI * TQ_PI * r * r)), r, 1}; }
     printf("%s: %d particles\n", what, ps.n); const TqCam c = tq_camera(tq_v(-.05f, .42f, 1.9f), tq_v(.02f, .20f, 0), 30, w, h); const int ok = tq_finish(&s, &c, tq_opti(a, "spp", 128), tq_optf(a, "exposure", 1), &ps, rain ? 1.5f : 26, rain ? 0 : .06f, out); tq_parts_free(&ps); tq_scene_free(&s); return !ok;
 }
+#include "studio/tech/photo.c"
 typedef struct { const char *name; int (*fn)(const TqArg *); const char *help; } TqCmd;
 static const TqCmd TQ_CMDS[] = {
+    {"photo", tq_cmd_photo, "  photo     the studio photo of a finished model, with all its textures: --glb model.glb [--az --el degrees] [--zoom k [--at x,y,z from 0 to 1 in its box]]\n"},
     {"shade", tq_cmd_shade, "  shade     layered materials: --mat eye,glass,carpaint,... (list: katana studio-tech mats) [--glb model.glb] [--amount 0..1] [--color r,g,b] [--color2 r,g,b]\n"},
     {"displace", tq_cmd_displace, "  displace  micro relief as real geometry: --relief weave,twill,knit,scales,hammer,leather,pores,stone,scratch,image [--image gray.png] [--glb model.glb] [--save out.glb]\n            [--px pixels per edge | --edge metres] [--depth metres] [--scale metres] [--tris limit]\n"},
     {"cloth", tq_cmd_cloth, "  cloth     simulated cloth: --scene drape|pile|hang, or --body model.glb [--part name of a garment in it [--hold metres held at its top]]\n            [--res m] [--time s] [--thick m] [--bend N.m] [--friction f] [--wind m/s] [--relief weave|twill|knit] [--save out.glb]\n"},

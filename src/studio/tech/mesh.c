@@ -93,7 +93,8 @@ static void tq_mesh_add(TqMesh *d, const TqMesh *s, int mat) {      /* junta s e
 }
 
 /* ---- GLB: malhas na pose de descanso (com a pele aplicada), cor e textura de base. Arquivo de fora: tudo conferido ---- */
-typedef struct { char name[64]; TqV base; float metal, rough, cut; int tex, blend; } TqGMat;
+typedef struct { char name[64]; TqV base, emit; float metal, rough, cut, metal1, rough1; int tex, blend, mr, nrm, emi; } TqGMat;      /* metal1, rough1: os fatores do arquivo; mr, nrm, emi: imagens lidas so com g_tq_maps */
+static int g_tq_maps;
 typedef struct { TqMesh mesh; int nmat, ntex; TqGMat *mat; TqTex *tex; char (*part)[64]; int npart; uint16_t *pt; } TqGlb;      /* pt: parte (nome da malha) de cada triangulo */
 static void tq_glb_free(TqGlb *g) { tq_mesh_free(&g->mesh); for (int i = 0; i < g->ntex; i++) free(g->tex[i].px); free(g->tex); free(g->mat); free(g->part); free(g->pt); memset(g, 0, sizeof *g); }
 typedef struct { JV js; const uint8_t *bin; size_t nbin; } TqGF;
@@ -148,10 +149,12 @@ static int tq_glb_load(TqGlb *o, const char *path, char *err, size_t cap) {
         TqGMat *m = &o->mat[i]; const JV *q = tq_gat(js, "materials", i), *pb = jget(q, "pbrMetallicRoughness"); float c[4] = {1, 1, 1, 1}; const char *nm = jstr(q, "name"), *am = jstr(q, "alphaMode"); snprintf(m->name, sizeof m->name, "%s", nm ? nm : ""); tq_gfloats(pb, "baseColorFactor", c, 4);
         m->base = tq_v(c[0], c[1], c[2]); m->metal = (float)jnum(pb, "metallicFactor", 1); m->rough = (float)jnum(pb, "roughnessFactor", 1); m->blend = am && strcmp(am, "OPAQUE"); m->cut = (float)jnum(q, "alphaCutoff", .5);
         const JV *t = tq_gat(js, "textures", tq_gint(jget(pb, "baseColorTexture"), "index", -1)); m->tex = t ? tq_gint(t, "source", -1) : -1; if (m->tex >= o->ntex) m->tex = -1;
+        m->metal1 = m->metal; m->rough1 = m->rough; m->mr = m->nrm = m->emi = -1; { float ef[3] = {0}; tq_gfloats(q, "emissiveFactor", ef, 3); m->emit = tq_v(ef[0], ef[1], ef[2]); }
+        if (g_tq_maps) { const JV *x[3] = {jget(pb, "metallicRoughnessTexture"), jget(q, "normalTexture"), jget(q, "emissiveTexture")}; int *o3[3] = {&m->mr, &m->nrm, &m->emi}; for (int k = 0; k < 3; k++) { const JV *y = tq_gat(js, "textures", tq_gint(x[k], "index", -1)); if (y) *o3[k] = tq_gint(y, "source", -1); if (*o3[k] >= o->ntex) *o3[k] = -1; } }
         if (jget(pb, "metallicRoughnessTexture") && m->rough >= 1) { m->rough = .6f; m->metal = 0; }      /* so a cor e lida das texturas */
     }
     for (int i = 0; i < o->ntex; i++) {
-        int used = 0; for (int k = 0; k < o->nmat; k++) used |= o->mat[k].tex == i; const JV *im = tq_gat(js, "images", i), *bv = tq_gat(js, "bufferViews", tq_gint(im, "bufferView", -1)); if (!used || !bv) continue;
+        int used = 0; for (int k = 0; k < o->nmat; k++) used |= o->mat[k].tex == i || (g_tq_maps && (o->mat[k].mr == i || o->mat[k].nrm == i || o->mat[k].emi == i)); const JV *im = tq_gat(js, "images", i), *bv = tq_gat(js, "bufferViews", tq_gint(im, "bufferView", -1)); if (!used || !bv) continue;
         const double of = jnum(bv, "byteOffset", 0), ln = jnum(bv, "byteLength", 0); if (of < 0 || ln < 8 || of + ln > (double)g.nbin) continue; Img px; char e[200] = ""; memset(&px, 0, sizeof px); im_want_alpha = 1; const int good = img_decode(g.bin + (size_t)of, (size_t)ln, &px, 0, e, sizeof e); im_want_alpha = 0; if (!good) continue;
         TqTex *t = &o->tex[i]; t->w = px.w; t->h = px.h; t->px = xalloc((size_t)px.w * px.h, 4); for (size_t q = 0; q < (size_t)px.w * px.h; q++) { memcpy(t->px + 4 * q, px.rgb + 3 * q, 3); t->px[4 * q + 3] = px.alpha ? px.alpha[q] : 255; } free(px.rgb); free(px.alpha);
     }

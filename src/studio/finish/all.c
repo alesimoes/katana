@@ -9,6 +9,7 @@
 #endif
 #include "studio/finish/class.c"      /* classes: tamanho, direcao, pivo */
 #include "studio/finish/prep.c"       /* o que se ve, limpeza, malha nova */
+#include "studio/finish/photo.c"      /* a cor da foto de volta no objeto */
 #include "studio/finish/bake.c"       /* texturas da alta na baixa */
 #include "studio/finish/solid.c"      /* colisao: cascos convexos */
 #include "studio/finish/cmd.c"        /* encadeamento, arquivos, comando */

@@ -76,7 +76,7 @@ GEO_API int geo_orient(GeoMesh *m) {
         GeoMesh pos; memset(&pos, 0, sizeof pos); pos = *m; pos.t = (int (*)[3])geo_zalloc(12 * (size_t)m->nt);      /* todas para fora, para medir quem esta dentro de quem */
         for (int t = 0; t < m->nt; t++) { int s = vol[comp[t]] < 0; pos.t[t][0] = m->t[t][0]; pos.t[t][1] = m->t[t][s ? 2 : 1]; pos.t[t][2] = m->t[t][s ? 1 : 2]; }
         GeoBvh *b = geo_bvh(&pos);
-        for (int c = 0; c < nc; c++) if (vol[c] < 0) { GV3 x = gv_norm(geo_tn(&pos, rep[c])), p = m->p[m->t[rep[c]][0]]; p = gv_mul(gv_add(p, gv_add(m->p[m->t[rep[c]][1]], m->p[m->t[rep[c]][2]])), 1.0 / 3); double w = geo_winding(b, gv_mad(p, x, geo_diag(m) * 1e-6)); if (((int)floor(fabs(w) + .5) & 1) == 0) turn[c] = 1; }
+        const double tiny = geo_diag(m) * 1e-6; for (int c = 0; c < nc; c++) if (vol[c] < 0) { GV3 x = gv_norm(geo_tn(&pos, rep[c])), p = m->p[m->t[rep[c]][0]]; p = gv_mul(gv_add(p, gv_add(m->p[m->t[rep[c]][1]], m->p[m->t[rep[c]][2]])), 1.0 / 3); double w = geo_winding(b, gv_mad(p, x, tiny)); if (((int)floor(fabs(w) + .5) & 1) == 0) turn[c] = 1; }
         geo_bvh_free(b); free(pos.t);
     }
     for (int t = 0; t < m->nt; t++) if (turn[comp[t]]) { int x = m->t[t][1]; m->t[t][1] = m->t[t][2]; m->t[t][2] = x; r[t] ^= 1; }

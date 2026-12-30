@@ -90,6 +90,16 @@ static void smf_look(SmfHigh *h) {
     m->nt = k; for (int i = 0; i < m->nv; i++) if (turn[i]) for (int e = 0; e < 3; e++) m->V[i].n[e] = -m->V[i].n[e];
     for (int g = 0; g < 3; g++) h->two[g] = gb[g] > .03 * ga[g]; free(turn); free(A); free(V); free(F); free(B); free(pid); free(pc); free(p); free(t); free(gl); free(s.front); free(s.back);
 }
+/* farelo solto que a rede deixa em volta do objeto (so em malha de rede: metal e rugosidade por ponto): peca miuda e afastada das grandes.
+ * Sai antes de medir o objeto, senao entra no tamanho e no pivo. Devolve quantas */
+static int smf_dust(SiModel *m) {
+    if (!m->nt || !m->nv || m->V[m->T[0].v[0]].mr[0] == 65535) return 0;
+    int np, n, *pid = si_posid(m, &np), *pc = si_pieces(m, pid, np, &n), gone = 0, k = 0; double *A = xalloc((size_t)n + 1, 8), top = 0; SiV *lo = xalloc((size_t)n + 1, sizeof *lo), *hi = xalloc((size_t)n + 1, sizeof *hi), a, b; si_box(m, &a, &b); const double D = si_len(si_sub(b, a)); for (int i = 0; i < n; i++) { lo[i] = si_v(1e30, 1e30, 1e30); hi[i] = si_v(-1e30, -1e30, -1e30); }
+    for (int t = 0; t < m->nt; t++) { const int i = pc[pid[m->T[t].v[0]]]; A[i] += si_len(si_tn(m, t)); for (int e = 0; e < 3; e++) { const float *p = m->V[m->T[t].v[e]].p; lo[i] = si_v(si_min(lo[i].x, p[0]), si_min(lo[i].y, p[1]), si_min(lo[i].z, p[2])); hi[i] = si_v(si_max(hi[i].x, p[0]), si_max(hi[i].y, p[1]), si_max(hi[i].z, p[2])); } }
+    for (int i = 0; i < n; i++) top = si_max(top, A[i]); char *drop = xalloc((size_t)n + 1, 1); for (int i = 0; i < n; i++) if (A[i] > 0 && A[i] < .004 * top && si_len(si_sub(hi[i], lo[i])) < .08 * D) { drop[i] = 1; gone++; }
+    if (gone) { for (int t = 0; t < m->nt; t++) if (!drop[pc[pid[m->T[t].v[0]]]]) m->T[k++] = m->T[t]; m->nt = k; char *on = xalloc((size_t)m->nv + 1, 1); int *to = xalloc((size_t)m->nv + 1, sizeof *to), nv = 0; for (int t = 0; t < k; t++) for (int e = 0; e < 3; e++) on[m->T[t].v[e]] = 1; for (int i = 0; i < m->nv; i++) if (on[i]) { to[i] = nv; m->V[nv++] = m->V[i]; } m->nv = nv; for (int t = 0; t < k; t++) for (int e = 0; e < 3; e++) m->T[t].v[e] = to[m->T[t].v[e]]; free(on); free(to); }
+    free(pid); free(pc); free(A); free(lo); free(hi); free(drop); return gone;
+}
 /* pecas da malha de trabalho por posicao; devolve quantas */
 static int smf_pieces(const GeoMesh *m, int *id) { int *u = GEO_NEW(int, m->nv), n = 0; for (int i = 0; i < m->nv; i++) u[i] = i; for (int t = 0; t < m->nt; t++) { uf_join(u, m->t[t][0], m->t[t][1]); uf_join(u, m->t[t][0], m->t[t][2]); } int *o = GEO_NEW(int, m->nv); for (int i = 0; i < m->nv; i++) { const int r = uf_find(u, i); o[i] = r == i ? n++ : o[r]; } for (int t = 0; t < m->nt; t++) id[t] = o[m->t[t][0]]; free(u); free(o); return n; }
 /* tira as pecas menores que `size` e, com see, as que nao se veem; devolve quantas */

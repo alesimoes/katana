@@ -27,7 +27,7 @@ static const ObNoun OB_NOUNS[] = {
     {"faca de cozinha|kitchen knife", "kitchen knife", "knife", 0, 0, 0}, {"faca de caca|faca de combate|faca|knife|dagger|punhal|adaga", "knife", "knife", .287, 0, 'f'}, {"katana sword|katana|espada samurai", "katana sword", "sword", .969, 0, 'n'}, {"facao|machete", "machete", "sword", .547, 0, 'j'}, {"espada medieval|espada|sword", "sword", "sword", .93, 0, 's'}, {"escudo|shield", "shield", "sign", .62, 0, 'e'}, {"arco e flecha|arco|bow", "archery bow", "sword", 1.491, 0, 'o'},
     {"lanca|spear", "spear", "sword", 2.022, 0, 'l'}, {"cajado|bastao de luta|staff", "wooden staff", "sword", 1.708, 0, 't'}, {"besta|crossbow", "crossbow", "rifle", .725, 0, 'q'}, {"flecha|arrow", "arrow", "sword", .786, 0, 'r'}, {"virote|crossbow bolt", "crossbow bolt", "sword", .376, 0, 'w'},
     {"pistola|revolver|pistol|handgun", "pistol", "pistol", 0, 0, 0}, {"submetralhadora|smg", "submachine gun", "smg", 0, 0, 0}, {"fuzil|rifle|assault rifle|metralhadora|machine gun|arma|gun", "assault rifle", "rifle", 0, 0, 0}, {"espingarda|escopeta|shotgun", "pump action shotgun", "shotgun", 0, 0, 0}, {"granada|grenade", "hand grenade", "bottle", .11, 0, 0},
-    {"capacete|helmet", "helmet", "helmet", 0, 0, 0}, {"coroa|crown", "crown", "hat", .22, 0, 0}, {"chapeu|bone|baseball cap|hat|cap", "hat", "hat", 0, 0, 0}, {"mascara|mask", "mask", "helmet", .25, 0, 0}, {"oculos|glasses|sunglasses", "glasses", "hat", .15, 0, 0}, {"tenis|sapato|sneaker|shoe", "single sneaker", "shoe", 0, 0, 0}, {"bota|boot", "single boot", "shoe", 0, 0, 0}, {"relogio de parede|wall clock|relogio|clock", "wall clock", "hat", .30, 0, 0}, {"guarda chuva|umbrella", "closed umbrella", "bat", .85, 0, 0},
+    {"capacete|helmet", "helmet", "helmet", 0, 0, 0}, {"coroa|crown", "crown", "hat", .22, 0, 0}, {"chapeu|bone|baseball cap|hat|cap", "hat", "hat", 0, 0, 0}, {"mascara|mask", "mask", "helmet", .25, 0, 0}, {"oculos|glasses|sunglasses", "glasses", "hat", .15, 0, 0}, {"tenis de corrida|running shoe", "running shoe", "shoe", 0, 0, 0}, {"tenis|sapato|sneaker|shoe", "sneaker", "shoe", 0, 0, 0}, {"bota|boot", "single boot", "shoe", 0, 0, 0}, {"relogio de parede|wall clock|relogio|clock", "wall clock", "hat", .30, 0, 0}, {"guarda chuva|umbrella", "closed umbrella", "bat", .85, 0, 0},
     {"bola de futebol|soccer ball|football", "soccer ball", "ball", 0, 0, 0}, {"bola de basquete|basketball", "basketball", "ball", .24, 0, 0}, {"bola|ball", "ball", "ball", 0, 0, 0}, {"skate|skateboard", "skateboard", "bench", .80, 'm', 0}, {"prancha de surf|prancha|surfboard", "surfboard", "door", 1.9, 'm', 0}, {"raquete|racket", "tennis racket", "axe", .68, 0, 0}, {"halter|dumbbell", "dumbbell", "crate", .30, 0, 0}, {"luva de boxe|boxing glove", "boxing glove", "hat", .30, 0, 0},
     {"guitarra|electric guitar", "electric guitar", "guitar", 0, 0, 0}, {"violao|guitar", "acoustic guitar", "guitar", 0, 0, 0}, {"piano", "upright piano", "cabinet", 1.25, 0, 0}, {"bateria|drum kit", "drum kit", "sofa", 1.6, 0, 0}, {"violino|violin", "violin", "guitar", .60, 0, 0},
     {"carro de brinquedo|carrinho de brinquedo|carrinho|toy car", "toy car", "toy", .12, 0, 0}, {"urso de pelucia|ursinho de pelucia|ursinho|teddy bear", "teddy bear", "toy", .35, 0, 0}, {"pato de borracha|rubber duck", "rubber duck", "toy", .10, 0, 0}, {"boneca|doll", "doll", "toy", .30, 0, 0}, {"brinquedo|toy", "toy", "toy", 0, 0, 0}, {"dado|dice", "dice", "crate", .02, 0, 0},
@@ -50,11 +50,21 @@ static const ObAdj OB_ADJ[] = {
 };
 #define OB_FILL "faca|fazer|faz|crie|cria|criar|gere|gera|gerar|quero|queria|preciso|monte|modele|construa|produza|make|create|generate|build|model|want|need|exporte|exporta|exportar|export|exported|mande|coloque|ponha|instale|install|put|um|uma|uns|umas|a|an|the|o|os|as|me|mim|one|de|do|da|em|no|na|para|pra|pro|por|e|and|for|to|in|into|of|it|ele|ela|isso|favor|please|fivem|gta|servidor|server|jogo|game|3d|objeto|object|prop|arquivo|file|tamanho|real|size|cor|color|colour|cores|painted|pintad*|feit*|made|katana_|que|seja|bem|muito|very|com|with|estilo|style|bonit*|nice|meu|minha|my|como|dois|duas|tres|two|three|mim"
 typedef struct {
-    const ObNoun *n; char way, axis; double size; int fivem, worn, metal; char name[24], en[900], odd[300]; uint32_t col, grip; int has_col, has_grip, tape;
+    const ObNoun *n; char way, axis; double size; int fivem, worn, metal; char name[24], en[900], odd[300]; uint32_t col, grip; int has_col, has_grip, tape; unsigned cant;
 } ObAsk;      /* size em metros, 0 = o da classe; way: a da tabela, ou 0 quando o pedido diz algo que a forma por codigo nao faz */
 static int ob_in(const char *list, const char *w) {      /* w esta na lista a|b|radical* ? */
     const size_t n = strlen(w); for (const char *p = list; *p;) { const size_t k = strcspn(p, "|"); if (k == n && !memcmp(p, w, n)) return 1; if (k && p[k - 1] == '*' && n >= k && !memcmp(p, w, k - 1) && (!strcmp(w + k - 1, "o") || !strcmp(w + k - 1, "a") || !strcmp(w + k - 1, "os") || !strcmp(w + k - 1, "as"))) return 1; p += k + (p[k] == '|'); } return 0;
 }
+/* o que se pede e nao sai daqui: a resposta diz (ObAsk.cant, um bit por linha) */
+enum { OB_MANY = 5 };      /* a linha de "mais de um" em OB_CANT */
+static const struct { const char *say, *why; int keep; } OB_CANT[] = {      /* keep: a palavra ainda vai para a imagem */
+    {"abre|abrem|abrir|abrindo|opens|opening|openable|fecha|gira|giram|girar|girando|spins|spinning|rotating|mexe|mexem|move|moves|moving|voa|flies|animad*|animated|animacao|animation|dobravel|articulad*|articulated", "parts that move: the object is one fixed piece", 0},
+    {"som|sons|sounds|barulho|fala|falam|talks", "sound", 0},
+    {"atira|atirar|atirando|dispara|disparar|shoots|shooting|explode|explodir|explodes|funciona|funcione|funcionar|funcionando|funcional|works|working|functional", "behaviour (shooting, exploding, turning on): only the look of the object is made", 0},
+    {"pisca|piscando|piscar|acende|acenda|acendendo|acesa|aceso|acesas|acesos|brilha|brilhando|glows|glowing|blinks|blinking|neon|led|leds", "light of its own: a lit part comes out painted, it does not light anything", 1},
+    {"escrito|escrita|escritos|texto|letras|letreiro|frase|written|lettering|text|letters|logo|logotipo|logomarca|marca|brand", "readable text or a logo: letters come out as scribbles", 1},
+    {"dois|duas|tres|quatro|cinco|two|three|four|five|par|pair|conjunto", "more than one object: one was made; ask for the others in other calls", 0},
+};
 static const ObAdj *ob_adj(const char *w) { for (size_t i = 0; i < sizeof OB_ADJ / sizeof *OB_ADJ; i++) if (ob_in(OB_ADJ[i].say, w)) return &OB_ADJ[i]; return NULL; }
 #define OB_MAXW 220
 /* frase da tabela nas palavras a partir de i? devolve quantas palavras ela tem; aceita o plural */
@@ -83,7 +93,7 @@ static int ob_read(const char *text, const char *look, ObAsk *a, char *err, size
     if (!a->size && best) { a->size = best->size; a->axis = best->ax; }
     /* cores, materiais, estado, cabo; o que sobra depois do objeto e detalhe que so a imagem mostra */
     int extra = 0, grip = 0, no = 0, tail = n; for (int i = at + len; i < n; i++) if (ob_in("com|with|e_", w[i])) { tail = i; break; }
-    char head[300] = "", rest[500] = ""; size_t hn = 0, rn = 0, on = 0;
+    char head[300] = "", rest[500] = ""; size_t hn = 0, rn = 0, on = 0; int hc = -9, rc = -9;      /* onde ficou a ultima cor: "branco e azul" vira "white and blue" */
 #define OB_PUT(b, m, t) do { const char *t_ = (t); if (*t_) m += (size_t)snprintf(b + m, sizeof b - m, "%s%s", m ? " " : "", t_); if (m >= sizeof b) m = sizeof b - 1; } while (0)
     for (int i = 0; i < n; i++) {
         if (used[i] || !strcmp(w[i], "katana")) continue; const ObAdj *d = ob_adj(w[i]); const int bat = a->n && a->n->way == 'b', isg = bat && ob_in("fita|grip|cabo|empunhadura|pegada|tape|handle|punho", w[i]);
@@ -94,8 +104,14 @@ static int ob_read(const char *text, const char *look, ObAsk *a, char *err, size
             if (d->k == 'c') { const int next = bat && i + 1 < n && ob_in("fita|grip|cabo|tape|handle", w[i + 1]); if ((grip || next) && !a->has_grip) { a->grip = d->hex; a->has_grip = 1; } else if (!a->has_col) { a->col = d->hex; a->has_col = 1; } else extra = 1; }
             else if (d->k == 'm') { const int metal = ob_in("metal|aluminum|steel|iron", d->en); if (!(metal ? a->way == 'b' || a->way == 'd' : !strcmp(d->en, "wooden") && a->way != 'd')) { if (metal && a->way == 'k') a->way = 'd'; else extra = 1; } if (metal) a->metal = 1; }
             else if (d->k == 'p') extra = 1; else if (ob_in("old|worn|dirty", d->en) || (!strcmp(d->en, "rusty") && a->way == 'd')) a->worn = 1; else if (strcmp(d->en, "brand new") && d->en[0]) extra = 1;
-            if (i > tail) OB_PUT(rest, rn, d->en); else if (!(a->n && strstr(a->n->en, d->en))) OB_PUT(head, hn, d->en); continue;
+            if (i > tail) { if (d->k == 'c' && rc >= i - 2 && !(rn > 4 && !strcmp(rest + rn - 4, " and"))) OB_PUT(rest, rn, "and"); OB_PUT(rest, rn, d->en); if (d->k == 'c') rc = i; }
+            else if (!(a->n && strstr(a->n->en, d->en))) { if (d->k == 'c' && hc >= i - 2) OB_PUT(head, hn, "and"); OB_PUT(head, hn, d->en); if (d->k == 'c') hc = i; } continue;
         }
+        int cant = -1; for (size_t c = 0; c < sizeof OB_CANT / sizeof *OB_CANT && cant < 0; c++) if (ob_in(OB_CANT[c].say, w[i])) cant = (int)c; if (cant == OB_MANY && (i > at || on || hn)) {      /* "cadeira de tres pernas": conta uma peca, nao os objetos */
+            static const char *const NUM[] = {"dois|duas", "two", "tres", "three", "quatro", "four", "cinco", "five"}; const char *e = w[i]; for (int q = 0; q < 8; q += 2) if (ob_in(NUM[q], w[i])) e = NUM[q + 1]; extra = 1; OB_PUT(rest, rn, e); continue;
+        }
+        if (cant == 0 && !strcmp(w[i], "abre") && i + 1 < n && ob_in("lata*|garrafa*|carta*", w[i + 1])) cant = -1;
+        if (cant >= 0) { a->cant |= 1u << cant; if (!OB_CANT[cant].keep) continue; }
         if (ob_in(OB_FILL, w[i])) { if (i > tail && ob_in("de|e|and|of", w[i]) && rn) OB_PUT(rest, rn, ob_in("e|and", w[i]) ? "and" : "of"); continue; }
         extra = 1; OB_PUT(a->odd, on, w[i]); OB_PUT(rest, rn, w[i]);
     }

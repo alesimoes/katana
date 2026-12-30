@@ -36,11 +36,13 @@ static void ob_at(const ObLine *l, double t, int smooth, double *r, double *y) {
     }
     *r = si_max(o[0], 0); *y = o[1];
 }
-/* madeira cortada de um tronco cujo miolo passa em `pith` ao longo de Z: aneis de crescimento, fibra e poros */
+/* madeira cortada de um tronco cujo miolo passa em `pith` ao longo de Z. Os aneis sao finos e discretos: cada ano tem a sua largura e a sua forca, e some e
+ * volta ao longo da peca; por cima, a fibra e os poros, riscos curtos no sentido do comprimento, e uma variacao larga de tom e de brilho */
 static void ob_wood(GV3 p, uint64_t s, const double *lo, const double *hi, double ring, ObPt *o) {
-    const double wx = .012 * gkd_noise(gv(p.x * 9, p.y * 9, p.z * 2.2), s), wy = .012 * gkd_noise(gv(p.x * 9, p.y * 9, p.z * 2.2), s + 7), R = hypot(p.x + wx, p.y + wy) / ring + .35 * gkd_noise(gv(p.x * 60, p.y * 60, p.z * 5), s + 3), f = R - floor(R);
-    const double late = ob_step(.45, .93, f) * (1 - ob_step(.95, 1, f)), fib = gkd_noise(gv(p.x * 1700, p.y * 1700, p.z * 28), s + 11), pore = ob_step(.45, .8, gkd_noise(gv(p.x * 2300, p.y * 2300, p.z * 75), s + 13)) * (1 - late), big = gkd_noise(gv(p.x * 14, p.y * 14, p.z * 3), s + 17);
-    const double t = geo_clamp(.12 + .62 * late + .10 * fib + .13 * big + .22 * pore, 0, 1); for (int i = 0; i < 3; i++) o->col[i] = ob_mix(lo[i], hi[i], t); o->rough = .36 + .10 * pore + .05 * fib; o->metal = 0;
+    const double wx = .007 * gkd_noise(gv(p.x * 8, p.y * 8, p.z * 1.6), s) + .0012 * gkd_noise(gv(p.x * 40, p.y * 40, p.z * 5), s + 5), wy = .007 * gkd_noise(gv(p.x * 8, p.y * 8, p.z * 1.6), s + 7); double R = hypot(p.x + wx, p.y + wy) / (.46 * ring);
+    R += .85 * gkd_noise(gv(R * .31, 0, 0), s + 3) + 1.6 * gkd_noise(gv(R * .07, 0, 3), s + 4); const double id = floor(R), f = R - id, year = .5 + .5 * gkd_hash((int64_t)id, 5, 1, s), late = ob_step(.25, .88, f) * (1 - ob_step(.90, 1, f));
+    const double fade = ob_step(-.45, .5, gkd_noise(gv(p.x * 22, p.y * 22, p.z * 3.5), s + 9)), fib = .45 * gkd_noise(gv(p.x * 1100, p.y * 1100, p.z * 10), s + 11) + .55 * gkd_noise(gv(p.x * 420, p.y * 420, p.z * 4), s + 12), pore = ob_step(.38, .75, gkd_noise(gv(p.x * 1900, p.y * 1900, p.z * 55), s + 13)) * (1 - .6 * late), big = gkd_noise(gv(p.x * 16, p.y * 16, p.z * 2.4), s + 17), warm = gkd_noise(gv(p.x * 11, p.y * 11, p.z * 1.7), s + 19);
+    const double t = geo_clamp(.13 + late * (.12 + .46 * year * year) * (.35 + .65 * fade) + .17 * fib + .12 * big + .24 * pore, 0, 1); static const double TINT[3] = {.045, 0, -.07}; for (int i = 0; i < 3; i++) o->col[i] = ob_mix(lo[i], hi[i], t) * (1 + TINT[i] * warm); o->rough = .37 + .10 * pore + .05 * fib + .06 * big - .05 * late * year; o->metal = 0;
 }
 
 /* ---- taco de beisebol: deitado, ao longo de Z, ponta grossa em +Z ---- */
@@ -53,7 +55,7 @@ static void ob_bat(double u, double v, void *q, ObPt *o) {
         ob_hex(0xc3c7cb, base); if (k->has_body) memcpy(base, k->body, sizeof base); const double br = gkd_noise(gv(c * 3, s * 3, y * 2600), sd) * .5 + gkd_noise(gv(c * 9, s * 9, y * 900), sd + 1) * .5; for (int i = 0; i < 3; i++) o->col[i] = base[i] * (1 + .07 * br); o->metal = k->has_body ? .85 : 1; o->rough = .27 + .07 * br;
         const double cap = ob_step(.8085, .8092, y); if (cap > 0) { ob_tint(o->col, DARK, cap); o->metal *= 1 - cap; o->rough = ob_mix(o->rough, .7, cap); }
     } else {
-        double lo[3], hi[3]; ob_hex(0xe3bd86, lo); ob_hex(0x9a6431, hi); ob_wood(gv(p.x + .085, p.y - .03, p.z), sd, lo, hi, .0042, o);
+        double lo[3], hi[3]; ob_hex(0xe3bd86, lo); ob_hex(0x9a6431, hi); ob_wood(gv(p.x + .125, p.y - .03, p.z), sd, lo, hi, .0042, o);
         if (k->has_body) { double hidden[3]; memcpy(hidden, o->col, sizeof hidden); const double chip = k->worn ? ob_step(.30, .40, gkd_fbm(gv(p.x * 45, p.y * 45, p.z * 22), 4, sd + 31)) * ob_step(.45, .62, y) : 0; for (int i = 0; i < 3; i++) o->col[i] = k->body[i] * (1 + .5 * (hidden[i] - .3)); ob_tint(o->col, hidden, chip); o->rough = ob_mix(.30, .62, chip); dr -= .00025 * chip; }
         const double ring = si_max(ob_step(.3725, .3730, y) * (1 - ob_step(.3765, .3770, y)), ob_step(.3805, .3810, y) * (1 - ob_step(.3820, .3825, y))); ob_tint(o->col, DARK, .92 * ring);      /* dois filetes pintados */
     }
@@ -62,9 +64,9 @@ static void ob_bat(double u, double v, void *q, ObPt *o) {
     static const double SOIL[3] = {.10, .062, .035}; if (!k->metal) { ob_tint(o->col, SOIL, w * (.30 * sm + .22 * scr)); o->rough += w * (.20 * sm + .12 * scr); } else { o->rough += w * (.10 * sm + .16 * scr); for (int i = 0; i < 3; i++) o->col[i] *= 1 - .12 * w * (sm + scr); } dr -= w * .00012 * scr + w * .00018 * sm;
     /* fita enrolada: a sobreposicao sobe em espiral, com a trama e a borda gasta */
     if (k->tape && y > G0 && y < G1 + .012 && v < .7) {
-        const double pitch = .0235, h = (y + pitch * u) / pitch, f = h - floor(h), edge = ob_step(0, .06, f), on = ob_step(G0, G0 + .001, y) * (1 - ob_step(G1, G1 + .0006, y)), band = ob_step(G1 - .011, G1 - .0105, y) * on; double g[3] = {.016, .015, .015}; if (k->has_grip) memcpy(g, k->grip, sizeof g);
-        const double weave = sin(a * 170) * sin(y * 5200), grain = gkd_fbm(gv(p.x * 420, p.y * 420, p.z * 420), 3, sd + 51), rub = ob_step(.05, .5, gkd_fbm(gv(p.x * 60, p.y * 60, p.z * 30), 3, sd + 53)); const double e = .0011 + .00075 * edge * (1 - .55 * f) + .00006 * weave + .00012 * grain + .0004 * band;
-        for (int i = 0; i < 3; i++) { const double x = g[i] * (1 + .18 * weave + .5 * grain) * (.55 + .45 * edge) + .035 * rub * (.35 + w * .4) * (.4 + f); o->col[i] = ob_mix(o->col[i], x, on); } if (band > 0) for (int i = 0; i < 3; i++) o->col[i] *= 1 - .45 * band;
+        const double pitch = .0185, h = (y + pitch * u) / pitch, f = h - floor(h), edge = ob_step(0, .05, f), on = ob_step(G0, G0 + .001, y) * (1 - ob_step(G1, G1 + .0006, y)), band = ob_step(G1 - .011, G1 - .0105, y) * on; double g[3] = {.034, .033, .034}; if (k->has_grip) memcpy(g, k->grip, sizeof g);
+        const double weave = sin(a * 170) * sin(y * 5200), grain = gkd_fbm(gv(p.x * 420, p.y * 420, p.z * 420), 3, sd + 51), rub = ob_step(.05, .5, gkd_fbm(gv(p.x * 60, p.y * 60, p.z * 30), 3, sd + 53)); const double lip = edge * (1 - ob_step(.05, .30, f)), e = .0010 + .0014 * edge * (1 - .8 * f) + .00009 * weave + .00014 * grain + .0004 * band;      /* cada volta comeca alta, por cima da anterior, e desce */
+        for (int i = 0; i < 3; i++) { const double x = g[i] * (1 + .18 * weave + .5 * grain) * (.35 + .65 * edge) * (1 - .35 * ob_step(.80, 1, f)) + .035 * rub * (.35 + w * .4) * (.4 + f) + .030 * lip; o->col[i] = ob_mix(o->col[i], x, on); } if (band > 0) for (int i = 0; i < 3; i++) o->col[i] *= 1 - .45 * band;
         o->metal *= 1 - on; o->rough = ob_mix(o->rough, .74 - .14 * rub, on); dr = ob_mix(dr, e, on);
     }
     r = si_max(0, r + (r > .002 ? dr : 0)); o->p[0] = r * c; o->p[1] = r * s; o->p[2] = y;
