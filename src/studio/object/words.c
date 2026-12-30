@@ -50,11 +50,20 @@ static const ObAdj OB_ADJ[] = {
 };
 #define OB_FILL "faca|fazer|faz|crie|cria|criar|gere|gera|gerar|quero|queria|preciso|monte|modele|construa|produza|make|create|generate|build|model|want|need|exporte|exporta|exportar|export|exported|mande|coloque|ponha|instale|install|put|um|uma|uns|umas|a|an|the|o|os|as|me|mim|one|de|do|da|em|no|na|para|pra|pro|por|e|and|for|to|in|into|of|it|ele|ela|isso|favor|please|fivem|gta|servidor|server|jogo|game|3d|objeto|object|prop|arquivo|file|tamanho|real|size|cor|color|colour|cores|painted|pintad*|feit*|made|katana_|que|seja|bem|muito|very|com|with|estilo|style|bonit*|nice|meu|minha|my|como|dois|duas|tres|two|three|mim"
 typedef struct {
-    const ObNoun *n; char way, axis; double size; int fivem, worn, metal; char name[24], en[900], odd[300]; uint32_t col, grip; int has_col, has_grip, tape;
+    const ObNoun *n; char way, axis; double size; int fivem, worn, metal; char name[24], en[900], odd[300]; uint32_t col, grip; int has_col, has_grip, tape; unsigned cant;
 } ObAsk;      /* size em metros, 0 = o da classe; way: a da tabela, ou 0 quando o pedido diz algo que a forma por codigo nao faz */
 static int ob_in(const char *list, const char *w) {      /* w esta na lista a|b|radical* ? */
     const size_t n = strlen(w); for (const char *p = list; *p;) { const size_t k = strcspn(p, "|"); if (k == n && !memcmp(p, w, n)) return 1; if (k && p[k - 1] == '*' && n >= k && !memcmp(p, w, k - 1) && (!strcmp(w + k - 1, "o") || !strcmp(w + k - 1, "a") || !strcmp(w + k - 1, "os") || !strcmp(w + k - 1, "as"))) return 1; p += k + (p[k] == '|'); } return 0;
 }
+/* o que se pede e nao sai daqui: a resposta diz (ObAsk.cant, um bit por linha) */
+static const struct { const char *say, *why; int keep; } OB_CANT[] = {      /* keep: a palavra ainda vai para a imagem */
+    {"abre|abrem|abrir|abrindo|opens|opening|openable|fecha|gira|giram|girar|girando|spins|spinning|rotating|mexe|mexem|move|moves|moving|voa|flies|animad*|animated|animacao|animation|dobravel|articulad*|articulated", "parts that move: the object is one fixed piece", 0},
+    {"som|sons|sound|sounds|barulho|musica|music|toca|fala|talks", "sound", 0},
+    {"atira|atirar|atirando|dispara|disparar|shoots|shooting|explode|explodir|explodes|funciona|funcione|funcionar|funcionando|funcional|works|working|functional|liga|desliga", "behaviour (shooting, exploding, turning on): only the look of the object is made", 0},
+    {"pisca|piscando|piscar|acende|acenda|acendendo|aces*|brilha|brilhando|glows|glowing|blinks|blinking|neon|led|leds", "light of its own: a lit part comes out painted, it does not light anything", 1},
+    {"escrito|escrita|escritos|texto|letras|letreiro|frase|written|lettering|text|letters|logo|logotipo|logomarca|marca|brand", "readable text or a logo: letters come out as scribbles", 1},
+    {"dois|duas|tres|quatro|cinco|two|three|four|five|par|pair|conjunto|kit|set", "more than one object: one was made; ask for the others in other calls", 0},
+};
 static const ObAdj *ob_adj(const char *w) { for (size_t i = 0; i < sizeof OB_ADJ / sizeof *OB_ADJ; i++) if (ob_in(OB_ADJ[i].say, w)) return &OB_ADJ[i]; return NULL; }
 #define OB_MAXW 220
 /* frase da tabela nas palavras a partir de i? devolve quantas palavras ela tem; aceita o plural */
@@ -96,6 +105,7 @@ static int ob_read(const char *text, const char *look, ObAsk *a, char *err, size
             else if (d->k == 'p') extra = 1; else if (ob_in("old|worn|dirty", d->en) || (!strcmp(d->en, "rusty") && a->way == 'd')) a->worn = 1; else if (strcmp(d->en, "brand new") && d->en[0]) extra = 1;
             if (i > tail) OB_PUT(rest, rn, d->en); else if (!(a->n && strstr(a->n->en, d->en))) OB_PUT(head, hn, d->en); continue;
         }
+        int cant = -1; for (size_t c = 0; c < sizeof OB_CANT / sizeof *OB_CANT && cant < 0; c++) if (ob_in(OB_CANT[c].say, w[i])) cant = (int)c; if (cant >= 0) { a->cant |= 1u << cant; if (!OB_CANT[cant].keep) continue; }
         if (ob_in(OB_FILL, w[i])) { if (i > tail && ob_in("de|e|and|of", w[i]) && rn) OB_PUT(rest, rn, ob_in("e|and", w[i]) ? "and" : "of"); continue; }
         extra = 1; OB_PUT(a->odd, on, w[i]); OB_PUT(rest, rn, w[i]);
     }
