@@ -20,6 +20,11 @@ not "a kitchen knife is not a weapon" "$("$K" studio make-object "faca de cozinh
 P=${KATANA_PERSON:-}; [ -n "$P" ] && P=$(realpath "$P") || { "$K" studio part human_rig body.glb '{}' >/dev/null 2>&1; P=$T/body.glb; }; cp "$P" hero.glb || exit 1
 o=$(t StudioMotion '{"file":"hero.glb","request":"capoeirista com faca, bravo"}'); has "one request" "$o" "studio life: ok"; has "style" "$o" "style capoeira"; has "mood" "$o" "angry"; has "weapon" "$o" "knife"; has "read back" "$o" "joints within 0."; has "by code" "$o" "0 of them from the animation library"
 o=$(t StudioMotion '{"file":"hero.glb","style":"boxing","moves":"andar, jab, uppercut","out":"few.glb","sheet":"few.png"}'); has "few" "$o" "3 movements"; N=$((N+1)); [ -s few.png ] || { F=$((F+1)); echo "FAIL sheet"; }
+# andar sem mancar: as duas pernas iguais com meio ciclo de diferenca, o pe apoiado preso ao chao, com ou sem arma, em qualquer corpo
+most() { N=$((N+1)); local v; v=$(sed -n "s/.*$3 at most \([0-9.]*\) mm.*/\1/p" <<< "$2" | head -1); awk -v v="${v:-999}" -v m="$4" 'BEGIN{exit !(v+0 <= m)}' || { F=$((F+1)); echo "FAIL $1: ${v:-nothing} mm, at most $4"; }; }
+for who in "weight 1 age 28 mood calm" "weight 1.4 age 60 mood tired" "weight 0.9 age 20 mood happy"; do set -- $who
+    o=$("$K" studio life hero.glb --weapon "espada, arco, lanca" --weight $2 --age $4 --mood $6 --moves "walk,run,sprint,crouch_walk,guard_walk,sword_walk,bow_walk,pole_walk" -o gait.glb 2>&1); has "gaits, $who" "$o" "8 movements"
+    most "limps, $who" "$o" "left and right steps differ by" 3; most "foot slides, $who" "$o" "planted feet slide" 16; done
 has "no file" "$(t StudioMotion '{}')" "StudioMotion("
 has "not there" "$(t StudioMotion '{"file":"none.glb"}')" "error"
 has "wrong style" "$(t StudioMotion '{"file":"hero.glb","style":"sumo"}')" "error"
