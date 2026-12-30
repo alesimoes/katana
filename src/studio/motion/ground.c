@@ -17,6 +17,12 @@ static void mvg_hull(MvRig *r, const SiModel *m) {
 }
 /* sobe o quadril o que falta para o corpo encostar no chao em vez de entrar nele */
 static void mvg_rest(const MvRig *r, const SiBone *B, const MvHold *h, int n, double (*c)[MV_NC], MvPose *f) { if (r->nh) for (int i = 0; i < n; i++) for (int it = 0; it < 5; it++) { const double low = mvg_low(r, &f[i], c[i][MV_LIMP] < 0.5); if (low > -0.0008) break; c[i][MV_HIP + 1] -= low / r->L; mv_solve(r, B, c[i], h, &f[i]); } }
+/* rolamentos e quedas de quem segue em pe: a cabeca e as costas nao entram no chao em corpo nenhum. O quadril sobe o que falta, um pouco antes e um pouco depois, sem degrau */
+static void mvg_over(const MvRig *r, const SiBone *B, const MvHold *h, int n, double (*c)[MV_NC], MvPose *f) {
+    double *up = xalloc((size_t)n, sizeof *up); for (int it = 0; it < 3 && r->nh; it++) { int hit = 0; for (int i = 0; i < n; i++) { const double low = mvg_low(r, &f[i], 1); up[i] = low < -0.002 ? -low : 0; hit |= up[i] > 0; } if (!hit) break;
+        for (int i = 0; i < n; i++) { double v = 0; for (int e = -9; e <= 9; e++) { const int j = i + e; if (j >= 0 && j < n) v = si_max(v, up[j] * (1 + cos(SI_PI * e / 10.0)) / 2); } if (v <= 0) continue; c[i][MV_HIP + 1] += v / r->L; mv_solve(r, B, c[i], h, &f[i]); } }
+    free(up);
+}
 static double mv_between(SiV a, SiV b) { return atan2(si_len(si_cross(a, b)), si_dot(a, b)); }
 typedef struct { SiV p, v; } MvgBob;
 static void mvg_step(MvgBob *b, SiV hold, double lo, double hi, double floor, double dt) {      /* peso preso por um fio entre lo e hi, com chao */

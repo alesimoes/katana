@@ -127,7 +127,10 @@ func walk(dir: Vector3, speed: float, delta: float, hop := 0.0) -> void:
 # degrau: sobe, avanca e desce; so vale se ha chao firme la em cima
 func _climb(delta: float) -> void:
 	var flat := Vector3(velocity.x, 0, velocity.z) * delta
-	if not is_on_floor() or flat.length() < 0.002 or not test_move(global_transform, flat.normalized() * (flat.length() + 0.02)):
+	var wall := KinematicCollision3D.new()
+	if not is_on_floor() or flat.length() < 0.002 or not test_move(global_transform, flat.normalized() * (flat.length() + 0.02), wall):
+		return
+	if wall.get_normal().y > cos(floor_max_angle):      # rampa: move_and_slide ja sobe. Tratada como degrau, cada quadro empurrava 16 cm e subir ficava muito mais rapido
 		return
 	var up := Vector3.UP * STEP
 	var to := global_transform

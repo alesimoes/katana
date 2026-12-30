@@ -6,8 +6,8 @@ if [ -n "${KATANA_PERSON:-}" ]; then P=$(realpath "$KATANA_PERSON"); else P=$T/b
 bad() { F=$((F+1)); echo "FAIL $1"; }
 # passam do limite por pouco e estao em docs/studio/motion.md (Limits); quem sair do limite fora desta lista e defeito novo
 KNOWN=" blade2_heavy pole_thrust pole_smash "
-# so no boneco cinza, de cabeca maior e bracos curtos: o rolamento encosta 6 cm da cabeca no chao, dois bracos passam da velocidade por 4%
-[ -n "${KATANA_PERSON:-}" ] || KNOWN="$KNOWN roll roll_left roll_right fall_roll heavy_swing die_burst "
+# so no boneco cinza, de cabeca maior e bracos curtos: dois bracos passam da velocidade por 4%
+[ -n "${KATANA_PERSON:-}" ] || KNOWN="$KNOWN heavy_swing die_burst "
 "$K" studio life check "$P" -v > "$T/check" 2>"$T/err"; N=$((N+1)); grep -q "movements checked" "$T/check" || { bad "check: $(head -3 "$T/err")"; exit 1; }
 while read -r _ name rest; do N=$((N+1)); case "$KNOWN" in *" $name "*) ;; *) bad "$name $rest" ;; esac; done < <(grep "^FAIL" "$T/check")
 for m in pistol_aim pistol_reload revolver_reload rifle_burst rifle_prone shotgun_shoot machinegun_hip die_head die_burst knockout hit_by_car_hood fall_motorcycle fall_bicycle fall_skate shot_leg fall_height slip trip explosion_back \
